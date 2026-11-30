@@ -437,6 +437,7 @@ rollback_install() {
       disabled) systemctl unmask "$service_name" 2>/dev/null || true; systemctl disable "$service_name" 2>/dev/null || true ;;
       masked) systemctl mask "$service_name" 2>/dev/null || true ;;
       masked-runtime) systemctl mask --runtime "$service_name" 2>/dev/null || true ;;
+      not-found|static|indirect|generated|transient) systemctl disable "$service_name" 2>/dev/null || true ;;
       *) : ;;
     esac
     case "$active_state" in
