@@ -204,26 +204,47 @@ ensure_mihomo() {
       return 1
     }
 
-  # 按发行标签严格匹配资产名，不猜测
+  # 按发行标签严格匹配资产名，不猜测；先初始化变量以兼容 set -u。
+  release_tag=""
+  asset_url=""
   read -r release_tag asset_url < <(python3 -c '
 import json, re, sys
-d=json.load(sys.stdin)
-tag=d.get("tag_name", "")
-assets=d.get("assets", [])
-arch=sys.argv[1]
+try:
+    d = json.load(sys.stdin)
+except (json.JSONDecodeError, TypeError):
+    print("❌ Mihomo Release JSON 无效。", file=sys.stderr)
+    raise SystemExit(0)
+if not isinstance(d, dict):
+    print("❌ Mihomo Release JSON 结构无效。", file=sys.stderr)
+    raise SystemExit(0)
+tag = d.get("tag_name", "")
+assets = d.get("assets", [])
+if not isinstance(assets, list):
+    print("❌ Mihomo Release assets 字段格式无效。", file=sys.stderr)
+    raise SystemExit(0)
+arch = sys.argv[1]
+if not isinstance(tag, str) or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+    print("❌ Mihomo Release 标签缺失或格式不受支持。", file=sys.stderr)
+    raise SystemExit(0)
 if arch == "amd64":
-    expected = f"mihomo-linux-amd64-v1-{tag}.gz" if tag else ""
+    expected = f"mihomo-linux-amd64-v1-{tag}.gz"
 elif arch == "arm64":
-    expected = f"mihomo-linux-arm64-{tag}.gz" if tag else ""
+    expected = f"mihomo-linux-arm64-{tag}.gz"
 else:
     expected = ""
-matches=[a.get("browser_download_url", "") for a in assets
-         if a.get("name", "") == expected and a.get("browser_download_url", "").startswith("https://github.com/")]
-if not tag or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag) or len(matches) != 1:
-    print("", "")
-else:
+matches = [
+    a.get("browser_download_url", "")
+    for a in assets
+    if isinstance(a, dict)
+    and a.get("name") == expected
+    and isinstance(a.get("browser_download_url"), str)
+    and a["browser_download_url"].startswith("https://github.com/")
+]
+if len(matches) == 1:
     print(tag, matches[0])
-' "$arch" <<<"$release_json")
+elif len(matches) > 1:
+    print("❌ Mihomo Release 存在重复匹配资产，拒绝自动选择。", file=sys.stderr)
+' "$arch" <<<"$release_json") || true
 
   if [[ -z "$release_tag" || -z "$asset_url" ]]; then
     echo "❌ 最新稳定版中未找到名称与发行标签严格匹配的 Linux $arch 二进制包。" >&2
@@ -272,7 +293,7 @@ for a in d.get("assets", []):
   fi
   echo "✅ 已安装主控 Mihomo：$(head -n 1 /tmp/s5m-mihomo-version.txt)"
 }
-ensure_mihomo
+# Mihomo 安装延后到完整快照建立并启用错误回滚后执行。
 
 # 创建 s5m-server 系统用户和私有目录
 if ! getent passwd s5m-server >/dev/null; then useradd --system --home-dir "$DB_DIR" --shell /usr/sbin/nologin s5m-server; fi
@@ -285,7 +306,14 @@ chmod -R go-rwx "$DB_DIR"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 BACKUP="/var/backups/s5m-server-install-$STAMP"
 install -d -m 0700 "$BACKUP"
-[[ -f "$DB_DIR/s5m.db" ]] && sqlite3 "$DB_DIR/s5m.db" ".backup '$BACKUP/s5m.db'"
+if [[ -f "$DB_DIR/s5m.db" ]]; then
+  if ! sqlite3 "$DB_DIR/s5m.db" ".backup '$BACKUP/s5m.db'"; then
+    echo "❌ SQLite 数据库备份失败，停止安装；未开始修改应用配置。" >&2
+    exit 1
+  fi
+else
+  : > "$BACKUP/database-absent"
+fi
 # 标记文件区分“原本不存在”和“存在但为空”
 if [[ -e "$ENV_FILE" ]]; then cp -a "$ENV_FILE" "$BACKUP/s5m-server.env"; else : > "$BACKUP/env-file-absent"; fi
 if [[ -e "$OLD_ENV_FILE" ]]; then cp -a "$OLD_ENV_FILE" "$BACKUP/legacy-server.env"; else : > "$BACKUP/legacy-env-absent"; fi
@@ -300,6 +328,11 @@ if [[ -f /etc/systemd/system/mihomo.service ]]; then
   cp -a /etc/systemd/system/mihomo.service "$BACKUP/mihomo.service"
 else
   : > "$BACKUP/mihomo-service-absent"
+fi
+if [[ -f "$MIHOMO_BIN" ]]; then
+  cp -a "$MIHOMO_BIN" "$BACKUP/mihomo.bin"
+else
+  : > "$BACKUP/mihomo-bin-absent"
 fi
 
 # 首次配置 HTTPS 前也备份 nginx 站点文件
@@ -316,11 +349,36 @@ if [[ -n "$S5M_DOMAIN" && "$HTTPS_ALREADY_CONFIGURED" -eq 0 ]]; then
   fi
 fi
 
+# 只有完整备份完成后，错误处理器才允许恢复快照。
+SNAPSHOT_READY=1
+ROLLBACK_IN_PROGRESS=0
+BUILD_DIR=""
+
 # 回滚函数：快照存在后任何失败都调用它
 rollback_install() {
+  ROLLBACK_IN_PROGRESS=1
+  trap - ERR
+  set +e
   local reason="${1:-unknown failure}"
   echo "❌ 安装失败：${reason}，正在恢复安装前的文件和服务配置..." >&2
   systemctl stop "$UNIT" 2>/dev/null || true
+  # 新版本可能已在启动时执行数据库迁移；失败回滚必须同时恢复数据库快照。
+  if [[ -s "$BACKUP/s5m.db" ]]; then
+    if [[ "$(sqlite3 "$BACKUP/s5m.db" 'PRAGMA integrity_check;' 2>/dev/null || true)" == "ok" ]]; then
+      local db_restore="$DB_DIR/s5m.db.rollback"
+      if sqlite3 "$BACKUP/s5m.db" ".backup '$db_restore'"         && chown s5m-server:s5m-server "$db_restore"         && chmod 0600 "$db_restore"         && mv -f "$db_restore" "$DB_DIR/s5m.db"; then
+        rm -f "$DB_DIR/s5m.db-wal" "$DB_DIR/s5m.db-shm"
+        echo "✅ 已恢复安装前 SQLite 数据库快照。"
+      else
+        rm -f "$db_restore"
+        echo "❌ 数据库自动恢复失败；原始快照保留在 $BACKUP/s5m.db" >&2
+      fi
+    else
+      echo "❌ 数据库快照完整性校验失败；原始文件保留在 $BACKUP/s5m.db" >&2
+    fi
+  elif [[ -f "$BACKUP/database-absent" ]]; then
+    rm -f "$DB_DIR/s5m.db" "$DB_DIR/s5m.db-wal" "$DB_DIR/s5m.db-shm"
+  fi
   if [[ -f "$BACKUP/S5M-Server.bin" ]]; then
     install -o root -g root -m 0755 "$BACKUP/S5M-Server.bin" "$BIN"
     setcap cap_net_bind_service=+ep "$BIN" 2>/dev/null || true
@@ -336,6 +394,11 @@ rollback_install() {
     cp -a "$BACKUP/mihomo.service" /etc/systemd/system/mihomo.service
   elif [[ -f "$BACKUP/mihomo-service-absent" ]]; then
     rm -f /etc/systemd/system/mihomo.service
+  fi
+  if [[ -f "$BACKUP/mihomo.bin" ]]; then
+    install -o root -g root -m 0755 "$BACKUP/mihomo.bin" "$MIHOMO_BIN"
+  elif [[ -f "$BACKUP/mihomo-bin-absent" ]]; then
+    rm -f "$MIHOMO_BIN"
   fi
   if [[ -f "$BACKUP/s5m-server.env" ]]; then cp -a "$BACKUP/s5m-server.env" "$ENV_FILE"; elif [[ -f "$BACKUP/env-file-absent" ]]; then rm -f "$ENV_FILE"; fi
   if [[ -f "$BACKUP/legacy-server.env" ]]; then install -d -m 0750 "$(dirname "$OLD_ENV_FILE")"; cp -a "$BACKUP/legacy-server.env" "$OLD_ENV_FILE"; elif [[ -f "$BACKUP/legacy-env-absent" ]]; then rm -f "$OLD_ENV_FILE"; fi
@@ -371,6 +434,31 @@ rollback_install() {
   # 提示数据库备份位置，供人工恢复
   echo "ℹ️ 安装前数据库备份保留在：$BACKUP/s5m.db（若存在），供人工恢复使用。" >&2
 }
+
+
+# 捕获未被显式处理的命令失败，避免 set -e 直接退出而遗留半更新状态。
+handle_install_error() {
+  local status="${1:-1}" line="${2:-unknown}" command="${3:-unknown}"
+  trap - ERR
+  set +e
+  echo "❌ 安装脚本在第 ${line} 行失败（退出码 ${status}）：${command}" >&2
+  if [[ "${SNAPSHOT_READY:-0}" == "1" && "${ROLLBACK_IN_PROGRESS:-0}" == "0" ]]; then
+    ROLLBACK_IN_PROGRESS=1
+    rollback_install "未处理的命令失败（第 ${line} 行）"
+  fi
+  exit "$status"
+}
+trap 'handle_install_error "$?" "$LINENO" "$BASH_COMMAND"' ERR
+
+cleanup_install() {
+  if [[ -n "${BUILD_DIR:-}" && -d "$BUILD_DIR" ]]; then
+    rm -rf -- "$BUILD_DIR"
+  fi
+}
+trap cleanup_install EXIT
+
+# Mihomo 必须在备份完成和回滚陷阱启用后安装，确保后续失败可恢复旧二进制。
+ensure_mihomo
 
 # 迁移旧路径 env 文件
 if [[ -f "$OLD_ENV_FILE" && ! -f "$ENV_FILE" ]]; then mv "$OLD_ENV_FILE" "$ENV_FILE"
@@ -519,18 +607,21 @@ cp -a "$SRC/." "$BUILD_DIR/"
 # 拉依赖、完整测试并编译；任何一步失败都不触碰现有主控二进制。
 cd "$BUILD_DIR"
 if ! go mod download; then
-  echo "❌ go mod download 失败（旧版本未受影响），备份在 $BACKUP" >&2
+  echo "❌ go mod download 失败，正在恢复安装前状态；备份在 $BACKUP" >&2
+  rollback_install "go mod download 失败"
   exit 1
 fi
 if [[ "${SKIP_TEST:-0}" != "1" ]]; then
   if ! go test ./...; then
-    echo "❌ go test 失败（旧二进制未替换，服务仍在运行），备份在 $BACKUP" >&2
+    echo "❌ go test 失败，正在恢复安装前状态；备份在 $BACKUP" >&2
     echo "   如需跳过测试重新安装，可使用：SKIP_TEST=1 sudo -E bash scripts/install.sh" >&2
+    rollback_install "go test 失败"
     exit 1
   fi
 fi
 if ! go build -trimpath -ldflags='-s -w' -o "$BUILD_DIR/S5M-Server.new" .; then
-  echo "❌ go build 失败（旧版本未受影响，服务仍在运行），备份在 $BACKUP" >&2
+  echo "❌ go build 失败，正在恢复安装前状态；备份在 $BACKUP" >&2
+  rollback_install "go build 失败"
   exit 1
 fi
 install -o root -g root -m 0755 "$BUILD_DIR/S5M-Server.new" "$BIN"
