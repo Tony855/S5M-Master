@@ -120,6 +120,13 @@ for f in web/index.html web/app.js web/vendor/vue.global.prod.js web/vendor/elem
   if [[ ! -s "$SRC/$f" ]]; then echo "❌ 缺少前端资源: $SRC/$f" >&2; exit 1; fi
 done
 
+# 在 apt 安装任何可选服务前记录其原始状态，避免首次安装 Nginx/Certbot 后快照失真。
+declare -A PRE_INSTALL_ENABLED PRE_INSTALL_ACTIVE
+for service_name in "$UNIT" mihomo nginx certbot.timer; do
+  PRE_INSTALL_ENABLED["$service_name"]="$(systemctl is-enabled "$service_name" 2>/dev/null || true)"
+  PRE_INSTALL_ACTIVE["$service_name"]="$(systemctl is-active "$service_name" 2>/dev/null || true)"
+done
+
 # 安装系统依赖（含可选的 nginx/certbot）
 apt_packages=(ca-certificates curl git build-essential golang-go sqlite3 libcap2-bin openssl python3 gzip)
 if [[ -n "$S5M_DOMAIN" ]]; then apt_packages+=(nginx certbot python3-certbot-nginx); fi
@@ -330,11 +337,11 @@ else
   : > "$BACKUP/mihomo-service-absent"
 fi
 # 记录升级前的 systemd 启用/运行状态；回滚时恢复状态而非一律 enable/restart。
-for service_name in "$UNIT" mihomo; do
-  enabled_state="$(systemctl is-enabled "$service_name" 2>/dev/null || true)"
-  active_state="$(systemctl is-active "$service_name" 2>/dev/null || true)"
-  printf '%s\n' "${enabled_state:-not-found}" > "$BACKUP/$service_name.enabled"
-  printf '%s\n' "${active_state:-inactive}" > "$BACKUP/$service_name.active"
+for service_name in "$UNIT" mihomo nginx certbot.timer; do
+  enabled_state="${PRE_INSTALL_ENABLED[$service_name]:-not-found}"
+  active_state="${PRE_INSTALL_ACTIVE[$service_name]:-inactive}"
+  printf '%s\n' "$enabled_state" > "$BACKUP/$service_name.enabled"
+  printf '%s\n' "$active_state" > "$BACKUP/$service_name.active"
 done
 if [[ -f "$MIHOMO_BIN" ]]; then
   cp -a "$MIHOMO_BIN" "$BACKUP/mihomo.bin"
@@ -447,6 +454,10 @@ rollback_install() {
   }
   restore_systemd_state mihomo
   restore_systemd_state "$UNIT"
+  if [[ -n "$S5M_DOMAIN" ]]; then
+    restore_systemd_state nginx
+    restore_systemd_state certbot.timer
+  fi
   # 提示数据库备份位置，供人工恢复
   echo "ℹ️ 安装前数据库备份保留在：$BACKUP/s5m.db（若存在），供人工恢复使用。" >&2
 }
