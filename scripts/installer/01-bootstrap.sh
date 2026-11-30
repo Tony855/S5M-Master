@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # S5M-Master installer phase 1: 01-bootstrap.sh
 # Sourced by scripts/install.sh in a single strict-mode shell.
 # 定位源码目录

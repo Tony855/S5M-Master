@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # S5M-Master installer phase 6: 06-build-deploy.sh
 # Sourced by scripts/install.sh in a single strict-mode shell.
 # 只在临时构建目录准备源码；/opt/S5M-Server 仅保留运行所需的主控二进制。

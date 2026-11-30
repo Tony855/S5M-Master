@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # S5M-Master installer phase 5: 05-configure.sh
 # Sourced by scripts/install.sh in a single strict-mode shell.
 # 迁移旧路径 env 文件

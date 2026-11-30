@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # S5M-Master installer phase 7: 07-verify-https.sh
 # Sourced by scripts/install.sh in a single strict-mode shell.
 # 解析端口并做健康检查（最多 20 秒）

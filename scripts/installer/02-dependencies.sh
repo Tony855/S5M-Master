@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # S5M-Master installer phase 2: 02-dependencies.sh
 # Sourced by scripts/install.sh in a single strict-mode shell.
 # 域名格式校验

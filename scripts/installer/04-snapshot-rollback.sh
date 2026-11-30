@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # S5M-Master installer phase 4: 04-snapshot-rollback.sh
 # Sourced by scripts/install.sh in a single strict-mode shell.
 # 创建 s5m-server 系统用户和私有目录

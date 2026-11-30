@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # S5M-Master installer phase 3: 03-mihomo.sh
 # Sourced by scripts/install.sh in a single strict-mode shell.
 # 确保主控 Mihomo 存在；已存在的正常版本直接复用
