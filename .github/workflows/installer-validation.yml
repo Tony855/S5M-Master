@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "scripts/install.sh"
+      - "scripts/installer/**"
       - "scripts/installer-service-state.sh"
       - "scripts/test-installer-service-state.sh"
       - "scripts/parse-mihomo-release.py"
@@ -26,7 +27,10 @@ jobs:
           sudo apt-get install -y shellcheck
 
       - name: Validate Bash syntax
-        run: for file in scripts/install.sh scripts/installer-service-state.sh scripts/test-installer-service-state.sh; do bash -n "$file"; done
+        run: |
+          for file in scripts/install.sh scripts/installer/*.sh scripts/installer-service-state.sh scripts/test-installer-service-state.sh; do
+            bash -n "$file"
+          done
 
       - name: Test APT partial-failure service rollback
         run: bash scripts/test-installer-service-state.sh
@@ -35,4 +39,4 @@ jobs:
         run: python3 scripts/test-mihomo-release-parser.py
 
       - name: Check critical ShellCheck errors
-        run: shellcheck --severity=error scripts/install.sh scripts/installer-service-state.sh scripts/test-installer-service-state.sh
+        run: shellcheck --severity=error scripts/install.sh scripts/installer/*.sh scripts/installer-service-state.sh scripts/test-installer-service-state.sh
