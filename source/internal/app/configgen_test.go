@@ -1183,3 +1183,115 @@ func TestBuildConfigForMachineUsesPersistedNodeGameMode(t *testing.T) {
 		t.Fatal("node's ordinary proxy should remain available for explicit game/domain routing choices")
 	}
 }
+
+func TestSyncAuthorizedNodeConfigsPrunesDeletedProxyGroupReferences(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-prune-proxy-groups.db"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.db.Close()
+
+	if err := store.UpdateSettings(map[string]string{
+		"agent_machine_node-a":       "agent-token",
+		"agent_mihomo_secret_node-a": "node-secret",
+	}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
+	}
+	if err := store.CreateProxy(&Proxy{
+		Name: "kept-node", Mode: "proxy", Type: "socks5",
+		Server: "192.0.2.10", Port: 1080, MachineCode: "node-a",
+		Enabled: true,
+	}); err != nil {
+		t.Fatalf("CreateProxy: %v", err)
+	}
+	const customYAML = `mixed-port: 7890
+secret: keep-secret
+proxies:
+  - name: deleted-node
+    type: socks5
+    server: 192.0.2.11
+    port: 1080
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies:
+      - deleted-node
+      - kept-node
+      - DIRECT
+  - name: EMPTY
+    type: select
+    proxies:
+      - deleted-node
+  - name: NESTED
+    type: select
+    proxies:
+      - EMPTY
+      - PROXY
+  - name: PROVIDER
+    type: select
+    use:
+      - remote-provider
+rules:
+  - MATCH,PROXY
+`
+	if err := store.SaveNodeConfig("node-a", customYAML); err != nil {
+		t.Fatalf("SaveNodeConfig: %v", err)
+	}
+
+	app := &App{store: store}
+	if err := app.syncAuthorizedNodeConfigs(); err != nil {
+		t.Fatalf("syncAuthorizedNodeConfigs: %v", err)
+	}
+	got, err := store.GetNodeConfig("node-a")
+	if err != nil {
+		t.Fatalf("GetNodeConfig: %v", err)
+	}
+	var config map[string]any
+	if err := yaml.Unmarshal([]byte(got.YAML), &config); err != nil {
+		t.Fatalf("decode synced YAML: %v", err)
+	}
+	groups, ok := config["proxy-groups"].([]any)
+	if !ok {
+		t.Fatalf("proxy-groups missing or invalid: %#v", config["proxy-groups"])
+	}
+	byName := map[string]map[string]any{}
+	for _, raw := range groups {
+		group, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		name, _ := group["name"].(string)
+		byName[name] = group
+	}
+	if _, exists := byName["EMPTY"]; exists {
+		t.Fatal("group with only deleted proxy references should be removed")
+	}
+	if _, exists := byName["PROXY"]; !exists {
+		t.Fatal("group with surviving proxy should be preserved")
+	}
+	if _, exists := byName["NESTED"]; !exists {
+		t.Fatal("nested group with surviving child should be preserved")
+	}
+	if _, exists := byName["PROVIDER"]; !exists {
+		t.Fatal("provider-backed group should be preserved")
+	}
+	proxyMembers, _ := byName["PROXY"]["proxies"].([]any)
+	for _, member := range proxyMembers {
+		if member == "deleted-node" {
+			t.Fatal("deleted proxy reference remains in PROXY group")
+		}
+	}
+	nestedMembers, _ := byName["NESTED"]["proxies"].([]any)
+	for _, member := range nestedMembers {
+		if member == "EMPTY" {
+			t.Fatal("reference to removed empty group remains in NESTED group")
+		}
+	}
+	if !strings.Contains(got.YAML, "secret: keep-secret") {
+		t.Fatal("node secret should be preserved")
+	}
+	if !strings.Contains(got.YAML, "MATCH,kept-node") {
+		t.Fatalf("generated rules should route through the remaining proxy: %s", got.YAML)
+	}
+}
+
