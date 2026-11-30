@@ -30,7 +30,10 @@ jobs:
           from pathlib import Path
           import sys
 
-          script = Path(sys.argv[1]).read_text(encoding="utf-8")
+          script = Path(sys.argv[1]).read_text(encoding="utf-8") + "\n" + "\n".join(
+    path.read_text(encoding="utf-8")
+    for path in sorted(Path(sys.argv[1]).parent.joinpath("installer").glob("*.sh"))
+)
           assert 'BUILD_DIR="$(mktemp -d /tmp/s5m-server-build.XXXXXX)"' in script
           assert 'cp -a "$SRC/." "$BUILD_DIR/"' in script
           assert 'go test ./...' in script
