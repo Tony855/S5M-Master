@@ -2,7 +2,7 @@
 """Guard against regressions in the embedded S5M control-center UI."""
 from pathlib import Path
 
-installer_script = installer_script + "\n" + "\n".join(
+installer_script = Path("scripts/install.sh").read_text(encoding="utf-8") + "\n" + "\n".join(
     path.read_text(encoding="utf-8")
     for path in sorted(Path("scripts/installer").glob("*.sh"))
 )
