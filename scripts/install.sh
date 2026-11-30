@@ -214,10 +214,13 @@ try:
 except (json.JSONDecodeError, TypeError):
     print("❌ Mihomo Release JSON 无效。", file=sys.stderr)
     raise SystemExit(0)
+if not isinstance(d, dict):
+    print("❌ Mihomo Release JSON 结构无效。", file=sys.stderr)
+    raise SystemExit(0)
 tag = d.get("tag_name", "")
 assets = d.get("assets", [])
 arch = sys.argv[1]
-if not isinstance(tag, str) or not re.fullmatch(r"v[0-9]+\\.[0-9]+\\.[0-9]+", tag):
+if not isinstance(tag, str) or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
     print("❌ Mihomo Release 标签缺失或格式不受支持。", file=sys.stderr)
     raise SystemExit(0)
 if arch == "amd64":
