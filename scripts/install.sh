@@ -204,26 +204,41 @@ ensure_mihomo() {
       return 1
     }
 
-  # 按发行标签严格匹配资产名，不猜测
+  # 按发行标签严格匹配资产名，不猜测；先初始化变量以兼容 set -u。
+  release_tag=""
+  asset_url=""
   read -r release_tag asset_url < <(python3 -c '
 import json, re, sys
-d=json.load(sys.stdin)
-tag=d.get("tag_name", "")
-assets=d.get("assets", [])
-arch=sys.argv[1]
+try:
+    d = json.load(sys.stdin)
+except (json.JSONDecodeError, TypeError):
+    print("❌ Mihomo Release JSON 无效。", file=sys.stderr)
+    raise SystemExit(0)
+tag = d.get("tag_name", "")
+assets = d.get("assets", [])
+arch = sys.argv[1]
+if not isinstance(tag, str) or not re.fullmatch(r"v[0-9]+\\.[0-9]+\\.[0-9]+", tag):
+    print("❌ Mihomo Release 标签缺失或格式不受支持。", file=sys.stderr)
+    raise SystemExit(0)
 if arch == "amd64":
-    expected = f"mihomo-linux-amd64-v1-{tag}.gz" if tag else ""
+    expected = f"mihomo-linux-amd64-v1-{tag}.gz"
 elif arch == "arm64":
-    expected = f"mihomo-linux-arm64-{tag}.gz" if tag else ""
+    expected = f"mihomo-linux-arm64-{tag}.gz"
 else:
     expected = ""
-matches=[a.get("browser_download_url", "") for a in assets
-         if a.get("name", "") == expected and a.get("browser_download_url", "").startswith("https://github.com/")]
-if not tag or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag) or len(matches) != 1:
-    print("", "")
-else:
+matches = [
+    a.get("browser_download_url", "")
+    for a in assets
+    if isinstance(a, dict)
+    and a.get("name") == expected
+    and isinstance(a.get("browser_download_url"), str)
+    and a["browser_download_url"].startswith("https://github.com/")
+]
+if len(matches) == 1:
     print(tag, matches[0])
-' "$arch" <<<"$release_json")
+elif len(matches) > 1:
+    print("❌ Mihomo Release 存在重复匹配资产，拒绝自动选择。", file=sys.stderr)
+' "$arch" <<<"$release_json") || true
 
   if [[ -z "$release_tag" || -z "$asset_url" ]]; then
     echo "❌ 最新稳定版中未找到名称与发行标签严格匹配的 Linux $arch 二进制包。" >&2
