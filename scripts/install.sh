@@ -120,24 +120,34 @@ for f in web/index.html web/app.js web/vendor/vue.global.prod.js web/vendor/elem
   if [[ ! -s "$SRC/$f" ]]; then echo "❌ 缺少前端资源: $SRC/$f" >&2; exit 1; fi
 done
 
-# 在 apt 安装任何可选服务前记录其原始状态，避免首次安装 Nginx/Certbot 后快照失真。
+# 在 apt 安装任何可选服务前记录原始状态；APT 的 maintainer scripts 可能启动服务。
+source "$ROOT/scripts/installer-service-state.sh"
 declare -A PRE_INSTALL_ENABLED PRE_INSTALL_ACTIVE
-for service_name in "$UNIT" mihomo nginx certbot.timer; do
+PRE_INSTALL_SERVICES=("$UNIT" mihomo nginx certbot.service certbot.timer)
+for service_name in "${PRE_INSTALL_SERVICES[@]}"; do
   PRE_INSTALL_ENABLED["$service_name"]="$(systemctl is-enabled "$service_name" 2>/dev/null || true)"
   PRE_INSTALL_ACTIVE["$service_name"]="$(systemctl is-active "$service_name" 2>/dev/null || true)"
+  PRE_INSTALL_ENABLED["$service_name"]="${PRE_INSTALL_ENABLED[$service_name]:-not-found}"
+  PRE_INSTALL_ACTIVE["$service_name"]="${PRE_INSTALL_ACTIVE[$service_name]:-inactive}"
 done
 
-# 安装系统依赖（含可选的 nginx/certbot）
+# 安装系统依赖（含可选的 nginx/certbot）。此时完整文件/数据库快照尚未建立，
+# 因此 APT 任一步骤失败时，只恢复本次可能触及服务的安装前状态，不清理已安装软件包。
 apt_packages=(ca-certificates curl git build-essential golang-go sqlite3 libcap2-bin openssl python3 gzip)
 if [[ -n "$S5M_DOMAIN" ]]; then apt_packages+=(nginx certbot python3-certbot-nginx); fi
-# [修复 P2-8] apt 失败时给出明确提示
-if ! apt-get update -qq; then
-  echo "❌ apt-get update 失败，请检查网络或 apt 源配置" >&2
-  exit 1
+if installer_apt_with_service_rollback "${PRE_INSTALL_SERVICES[@]}" apt-get update -qq; then
+  :
+else
+  apt_status=$?
+  echo "❌ apt-get update 失败，请检查网络或 apt 源配置（退出码：$apt_status）" >&2
+  exit "$apt_status"
 fi
-if ! apt-get install -y -qq "${apt_packages[@]}" > /dev/null; then
-  echo "❌ apt-get install 失败：${apt_packages[*]}" >&2
-  exit 1
+if installer_apt_with_service_rollback "${PRE_INSTALL_SERVICES[@]}" apt-get install -y -qq "${apt_packages[@]}" > /dev/null; then
+  :
+else
+  apt_status=$?
+  echo "❌ apt-get install 失败：${apt_packages[*]}（退出码：$apt_status）" >&2
+  exit "$apt_status"
 fi
 
 # 判断 S5M 后端监听端口

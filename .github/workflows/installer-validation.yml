@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - "scripts/install.sh"
+      - "scripts/installer-service-state.sh"
+      - "scripts/test-installer-service-state.sh"
       - ".github/workflows/installer-validation.yml"
 
 permissions:
@@ -22,7 +24,10 @@ jobs:
           sudo apt-get install -y shellcheck
 
       - name: Validate Bash syntax
-        run: bash -n scripts/install.sh
+        run: for file in scripts/install.sh scripts/installer-service-state.sh scripts/test-installer-service-state.sh; do bash -n "$file"; done
+
+      - name: Test APT partial-failure service rollback
+        run: bash scripts/test-installer-service-state.sh
 
       - name: Check critical ShellCheck errors
-        run: shellcheck --severity=error scripts/install.sh
+        run: shellcheck --severity=error scripts/install.sh scripts/installer-service-state.sh scripts/test-installer-service-state.sh
