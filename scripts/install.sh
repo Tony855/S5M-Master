@@ -331,9 +331,10 @@ else
 fi
 # 记录升级前的 systemd 启用/运行状态；回滚时恢复状态而非一律 enable/restart。
 for service_name in "$UNIT" mihomo; do
-  systemctl is-enabled "$service_name" 2>/dev/null || true
-  systemctl is-enabled "$service_name" 2>/dev/null > "$BACKUP/$service_name.enabled" || printf 'not-found\n' > "$BACKUP/$service_name.enabled"
-  systemctl is-active "$service_name" 2>/dev/null > "$BACKUP/$service_name.active" || printf 'inactive\n' > "$BACKUP/$service_name.active"
+  enabled_state="$(systemctl is-enabled "$service_name" 2>/dev/null || true)"
+  active_state="$(systemctl is-active "$service_name" 2>/dev/null || true)"
+  printf '%s\n' "${enabled_state:-not-found}" > "$BACKUP/$service_name.enabled"
+  printf '%s\n' "${active_state:-inactive}" > "$BACKUP/$service_name.active"
 done
 if [[ -f "$MIHOMO_BIN" ]]; then
   cp -a "$MIHOMO_BIN" "$BACKUP/mihomo.bin"
