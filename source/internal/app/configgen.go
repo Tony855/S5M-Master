@@ -456,6 +456,83 @@ func (a *App) getOrCreateMihomoSecret(key string) (string, error) {
 	return secret, nil
 }
 
+// pruneDanglingProxyGroupReferences removes references to proxy nodes that are no longer
+// present in the database-generated proxy inventory. It preserves user-defined groups,
+// nested groups, built-in Mihomo policies, and provider-backed groups (use: [...]).
+func pruneDanglingProxyGroupReferences(configDoc, generatedDoc map[string]any) {
+	valid := map[string]bool{
+		"DIRECT": true, "REJECT": true, "PASS": true, "COMPATIBLE": true,
+		"GLOBAL": true, "BLOCK": true,
+	}
+	if proxies, ok := generatedDoc["proxies"].([]any); ok {
+		for _, raw := range proxies {
+			if proxy, ok := raw.(map[string]any); ok {
+				if name, ok := proxy["name"].(string); ok && strings.TrimSpace(name) != "" {
+					valid[name] = true
+				}
+			}
+		}
+	}
+	groups, ok := configDoc["proxy-groups"].([]any)
+	if !ok {
+		return
+	}
+	groupNames := make(map[string]bool, len(groups))
+	for _, raw := range groups {
+		if group, ok := raw.(map[string]any); ok {
+			if name, ok := group["name"].(string); ok && strings.TrimSpace(name) != "" {
+				groupNames[name] = true
+			}
+		}
+	}
+	for name := range groupNames {
+		valid[name] = true
+	}
+
+	// Remove stale members first, then remove groups left with no usable source.
+	// Repeat because removing an empty nested group can orphan its parent group.
+	for pass := 0; pass <= len(groups); pass++ {
+		changed := false
+		kept := make([]any, 0, len(groups))
+		for _, raw := range groups {
+			group, ok := raw.(map[string]any)
+			if !ok {
+				kept = append(kept, raw)
+				continue
+			}
+			members, hasMembers := group["proxies"].([]any)
+			if hasMembers {
+				filtered := make([]any, 0, len(members))
+				for _, member := range members {
+					name, isName := member.(string)
+					if !isName || valid[name] {
+						filtered = append(filtered, member)
+					} else {
+						changed = true
+					}
+				}
+				group["proxies"] = filtered
+				members = filtered
+			}
+			providers, hasProviders := group["use"].([]any)
+			hasProvider := hasProviders && len(providers) > 0
+			if hasMembers && len(members) == 0 && !hasProvider {
+				name, _ := group["name"].(string)
+				delete(valid, name)
+				delete(groupNames, name)
+				changed = true
+				continue
+			}
+			kept = append(kept, raw)
+		}
+		groups = kept
+		if !changed {
+			break
+		}
+	}
+	configDoc["proxy-groups"] = groups
+}
+
 // syncAuthorizedNodeConfigs refreshes cached YAML for machines with dedicated tokens.
 // It does not publish or reload the controller's own Mihomo configuration.
 func (a *App) syncAuthorizedNodeConfigs() error {
@@ -499,6 +576,7 @@ func (a *App) syncAuthorizedNodeConfigs() error {
 					currentDoc[section] = value
 				}
 			}
+			pruneDanglingProxyGroupReferences(currentDoc, generatedDoc)
 			marshaled, marshalErr := yaml.Marshal(currentDoc)
 			if marshalErr != nil {
 				return fmt.Errorf("序列化机器 %s 的独立配置失败: %w", machineCode, marshalErr)
@@ -922,6 +1000,7 @@ func mergeManagedProxySections(customYAML, generatedYAML string) (string, error)
 			customDoc[section] = value
 		}
 	}
+	pruneDanglingProxyGroupReferences(customDoc, generatedDoc)
 	merged, err := yaml.Marshal(customDoc)
 	if err != nil {
 		return "", fmt.Errorf("序列化全局 YAML 失败: %w", err)
