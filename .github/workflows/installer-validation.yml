@@ -6,6 +6,8 @@ on:
       - "scripts/install.sh"
       - "scripts/installer-service-state.sh"
       - "scripts/test-installer-service-state.sh"
+      - "scripts/parse-mihomo-release.py"
+      - "scripts/test-mihomo-release-parser.py"
       - ".github/workflows/installer-validation.yml"
 
 permissions:
@@ -28,6 +30,9 @@ jobs:
 
       - name: Test APT partial-failure service rollback
         run: bash scripts/test-installer-service-state.sh
+
+      - name: Test Mihomo Release JSON parser
+        run: python3 scripts/test-mihomo-release-parser.py
 
       - name: Check critical ShellCheck errors
         run: shellcheck --severity=error scripts/install.sh scripts/installer-service-state.sh scripts/test-installer-service-state.sh

@@ -222,60 +222,15 @@ ensure_mihomo() {
     }
 
   # 按发行标签严格匹配资产名，不猜测；先初始化变量以兼容 set -u。
-  release_tag=""
-  asset_url=""
-  read -r release_tag asset_url < <(python3 -c '
-import json, re, sys
-try:
-    d = json.load(sys.stdin)
-except (json.JSONDecodeError, TypeError):
-    print("❌ Mihomo Release JSON 无效。", file=sys.stderr)
-    raise SystemExit(0)
-if not isinstance(d, dict):
-    print("❌ Mihomo Release JSON 结构无效。", file=sys.stderr)
-    raise SystemExit(0)
-tag = d.get("tag_name", "")
-assets = d.get("assets", [])
-if not isinstance(assets, list):
-    print("❌ Mihomo Release assets 字段格式无效。", file=sys.stderr)
-    raise SystemExit(0)
-arch = sys.argv[1]
-if not isinstance(tag, str) or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
-    print("❌ Mihomo Release 标签缺失或格式不受支持。", file=sys.stderr)
-    raise SystemExit(0)
-if arch == "amd64":
-    expected = f"mihomo-linux-amd64-v1-{tag}.gz"
-elif arch == "arm64":
-    expected = f"mihomo-linux-arm64-{tag}.gz"
-else:
-    expected = ""
-matches = [
-    a.get("browser_download_url", "")
-    for a in assets
-    if isinstance(a, dict)
-    and a.get("name") == expected
-    and isinstance(a.get("browser_download_url"), str)
-    and a["browser_download_url"].startswith("https://github.com/")
-]
-if len(matches) == 1:
-    print(tag, matches[0])
-elif len(matches) > 1:
-    print("❌ Mihomo Release 存在重复匹配资产，拒绝自动选择。", file=sys.stderr)
-' "$arch" <<<"$release_json") || true
-
+  # 由独立解析器统一处理 JSON 校验、资产匹配和错误诊断，避免失败后再次解析异常响应。
+  local release_info
+  if ! release_info="$(python3 "$ROOT/scripts/parse-mihomo-release.py" "$arch" <<<"$release_json")"; then
+    echo "❌ Mihomo Release 响应无法解析或没有唯一匹配的官方 Linux/$arch 资产。" >&2
+    return 1
+  fi
+  IFS=$'\t' read -r release_tag asset_url <<<"$release_info"
   if [[ -z "$release_tag" || -z "$asset_url" ]]; then
-    echo "❌ 最新稳定版中未找到名称与发行标签严格匹配的 Linux $arch 二进制包。" >&2
-    echo "   请检查 GitHub Releases 资产命名；为避免下载错误架构或变体，安装器不会猜测资产。" >&2
-    python3 -c '
-import json, sys
-d=json.load(sys.stdin)
-print("   发行标签:", d.get("tag_name", "(缺失)"))
-print("   可用 Linux 资产:")
-for a in d.get("assets", []):
-    n=a.get("name", "")
-    if n.startswith("mihomo-linux-"):
-        print("    -", n)
-' <<<"$release_json" >&2
+    echo "❌ Mihomo Release 解析结果不完整，拒绝继续安装。" >&2
     return 1
   fi
 
