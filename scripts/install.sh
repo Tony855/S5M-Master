@@ -306,7 +306,14 @@ chmod -R go-rwx "$DB_DIR"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 BACKUP="/var/backups/s5m-server-install-$STAMP"
 install -d -m 0700 "$BACKUP"
-[[ -f "$DB_DIR/s5m.db" ]] && sqlite3 "$DB_DIR/s5m.db" ".backup '$BACKUP/s5m.db'"
+if [[ -f "$DB_DIR/s5m.db" ]]; then
+  if ! sqlite3 "$DB_DIR/s5m.db" ".backup '$BACKUP/s5m.db'"; then
+    echo "❌ SQLite 数据库备份失败，停止安装；未开始修改应用配置。" >&2
+    exit 1
+  fi
+else
+  : > "$BACKUP/database-absent"
+fi
 # 标记文件区分“原本不存在”和“存在但为空”
 if [[ -e "$ENV_FILE" ]]; then cp -a "$ENV_FILE" "$BACKUP/s5m-server.env"; else : > "$BACKUP/env-file-absent"; fi
 if [[ -e "$OLD_ENV_FILE" ]]; then cp -a "$OLD_ENV_FILE" "$BACKUP/legacy-server.env"; else : > "$BACKUP/legacy-env-absent"; fi
@@ -347,6 +354,23 @@ rollback_install() {
   local reason="${1:-unknown failure}"
   echo "❌ 安装失败：${reason}，正在恢复安装前的文件和服务配置..." >&2
   systemctl stop "$UNIT" 2>/dev/null || true
+  # 新版本可能已在启动时执行数据库迁移；失败回滚必须同时恢复数据库快照。
+  if [[ -s "$BACKUP/s5m.db" ]]; then
+    if [[ "$(sqlite3 "$BACKUP/s5m.db" 'PRAGMA integrity_check;' 2>/dev/null || true)" == "ok" ]]; then
+      local db_restore="$DB_DIR/s5m.db.rollback"
+      if sqlite3 "$BACKUP/s5m.db" ".backup '$db_restore'"         && chown s5m-server:s5m-server "$db_restore"         && chmod 0600 "$db_restore"         && mv -f "$db_restore" "$DB_DIR/s5m.db"; then
+        rm -f "$DB_DIR/s5m.db-wal" "$DB_DIR/s5m.db-shm"
+        echo "✅ 已恢复安装前 SQLite 数据库快照。"
+      else
+        rm -f "$db_restore"
+        echo "❌ 数据库自动恢复失败；原始快照保留在 $BACKUP/s5m.db" >&2
+      fi
+    else
+      echo "❌ 数据库快照完整性校验失败；原始文件保留在 $BACKUP/s5m.db" >&2
+    fi
+  elif [[ -f "$BACKUP/database-absent" ]]; then
+    rm -f "$DB_DIR/s5m.db" "$DB_DIR/s5m.db-wal" "$DB_DIR/s5m.db-shm"
+  fi
   if [[ -f "$BACKUP/S5M-Server.bin" ]]; then
     install -o root -g root -m 0755 "$BACKUP/S5M-Server.bin" "$BIN"
     setcap cap_net_bind_service=+ep "$BIN" 2>/dev/null || true
