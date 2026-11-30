@@ -293,7 +293,7 @@ for a in d.get("assets", []):
   fi
   echo "✅ 已安装主控 Mihomo：$(head -n 1 /tmp/s5m-mihomo-version.txt)"
 }
-ensure_mihomo
+# Mihomo 安装延后到完整快照建立并启用错误回滚后执行。
 
 # 创建 s5m-server 系统用户和私有目录
 if ! getent passwd s5m-server >/dev/null; then useradd --system --home-dir "$DB_DIR" --shell /usr/sbin/nologin s5m-server; fi
@@ -328,6 +328,11 @@ if [[ -f /etc/systemd/system/mihomo.service ]]; then
   cp -a /etc/systemd/system/mihomo.service "$BACKUP/mihomo.service"
 else
   : > "$BACKUP/mihomo-service-absent"
+fi
+if [[ -f "$MIHOMO_BIN" ]]; then
+  cp -a "$MIHOMO_BIN" "$BACKUP/mihomo.bin"
+else
+  : > "$BACKUP/mihomo-bin-absent"
 fi
 
 # 首次配置 HTTPS 前也备份 nginx 站点文件
@@ -390,6 +395,11 @@ rollback_install() {
   elif [[ -f "$BACKUP/mihomo-service-absent" ]]; then
     rm -f /etc/systemd/system/mihomo.service
   fi
+  if [[ -f "$BACKUP/mihomo.bin" ]]; then
+    install -o root -g root -m 0755 "$BACKUP/mihomo.bin" "$MIHOMO_BIN"
+  elif [[ -f "$BACKUP/mihomo-bin-absent" ]]; then
+    rm -f "$MIHOMO_BIN"
+  fi
   if [[ -f "$BACKUP/s5m-server.env" ]]; then cp -a "$BACKUP/s5m-server.env" "$ENV_FILE"; elif [[ -f "$BACKUP/env-file-absent" ]]; then rm -f "$ENV_FILE"; fi
   if [[ -f "$BACKUP/legacy-server.env" ]]; then install -d -m 0750 "$(dirname "$OLD_ENV_FILE")"; cp -a "$BACKUP/legacy-server.env" "$OLD_ENV_FILE"; elif [[ -f "$BACKUP/legacy-env-absent" ]]; then rm -f "$OLD_ENV_FILE"; fi
   if [[ -f "$BACKUP/config.yaml" ]]; then cp -a "$BACKUP/config.yaml" "$DB_DIR/config.yaml"; elif [[ -f "$BACKUP/config-file-absent" ]]; then rm -f "$DB_DIR/config.yaml"; fi
@@ -446,6 +456,9 @@ cleanup_install() {
   fi
 }
 trap cleanup_install EXIT
+
+# Mihomo 必须在备份完成和回滚陷阱启用后安装，确保后续失败可恢复旧二进制。
+ensure_mihomo
 
 # 迁移旧路径 env 文件
 if [[ -f "$OLD_ENV_FILE" && ! -f "$ENV_FILE" ]]; then mv "$OLD_ENV_FILE" "$ENV_FILE"
