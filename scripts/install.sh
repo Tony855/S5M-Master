@@ -329,6 +329,13 @@ if [[ -f /etc/systemd/system/mihomo.service ]]; then
 else
   : > "$BACKUP/mihomo-service-absent"
 fi
+# 记录升级前的 systemd 启用/运行状态；回滚时恢复状态而非一律 enable/restart。
+for service_name in "$UNIT" mihomo; do
+  enabled_state="$(systemctl is-enabled "$service_name" 2>/dev/null || true)"
+  active_state="$(systemctl is-active "$service_name" 2>/dev/null || true)"
+  printf '%s\n' "${enabled_state:-not-found}" > "$BACKUP/$service_name.enabled"
+  printf '%s\n' "${active_state:-inactive}" > "$BACKUP/$service_name.active"
+done
 if [[ -f "$MIHOMO_BIN" ]]; then
   cp -a "$MIHOMO_BIN" "$BACKUP/mihomo.bin"
 else
@@ -421,16 +428,25 @@ rollback_install() {
     fi
   fi
   systemctl daemon-reload
-  if [[ -f "$BACKUP/mihomo.service" ]]; then
-    systemctl restart mihomo || echo "❌ Mihomo 回滚启动失败，请检查 journalctl -u mihomo" >&2
-  else
-    systemctl stop mihomo 2>/dev/null || true
-  fi
-  if [[ -f "$BACKUP/S5M-Server.bin" ]]; then
-    systemctl start "$UNIT" || echo "❌ 旧版 S5M-Server 启动失败，请检查 journalctl -u $UNIT" >&2
-  else
-    systemctl stop "$UNIT" 2>/dev/null || true
-  fi
+  restore_systemd_state() {
+    local service_name="$1" enabled_state active_state
+    enabled_state="$(cat "$BACKUP/$service_name.enabled" 2>/dev/null || printf 'not-found')"
+    active_state="$(cat "$BACKUP/$service_name.active" 2>/dev/null || printf 'inactive')"
+    case "$enabled_state" in
+      enabled) systemctl unmask "$service_name" 2>/dev/null || true; systemctl enable "$service_name" 2>/dev/null || true ;;
+      disabled) systemctl unmask "$service_name" 2>/dev/null || true; systemctl disable "$service_name" 2>/dev/null || true ;;
+      masked) systemctl mask "$service_name" 2>/dev/null || true ;;
+      masked-runtime) systemctl mask --runtime "$service_name" 2>/dev/null || true ;;
+      not-found|static|indirect|generated|transient) systemctl disable "$service_name" 2>/dev/null || true ;;
+      *) : ;;
+    esac
+    case "$active_state" in
+      active) systemctl restart "$service_name" || echo "❌ $service_name 回滚启动失败，请检查 journalctl -u $service_name" >&2 ;;
+      *) systemctl stop "$service_name" 2>/dev/null || true ;;
+    esac
+  }
+  restore_systemd_state mihomo
+  restore_systemd_state "$UNIT"
   # 提示数据库备份位置，供人工恢复
   echo "ℹ️ 安装前数据库备份保留在：$BACKUP/s5m.db（若存在），供人工恢复使用。" >&2
 }
