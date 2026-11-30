@@ -337,6 +337,11 @@ if [[ -n "$S5M_DOMAIN" && "$HTTPS_ALREADY_CONFIGURED" -eq 0 ]]; then
   fi
 fi
 
+# 只有完整备份完成后，错误处理器才允许恢复快照。
+SNAPSHOT_READY=1
+ROLLBACK_IN_PROGRESS=0
+BUILD_DIR=""
+
 # 回滚函数：快照存在后任何失败都调用它
 rollback_install() {
   local reason="${1:-unknown failure}"
@@ -392,6 +397,28 @@ rollback_install() {
   # 提示数据库备份位置，供人工恢复
   echo "ℹ️ 安装前数据库备份保留在：$BACKUP/s5m.db（若存在），供人工恢复使用。" >&2
 }
+
+
+# 捕获未被显式处理的命令失败，避免 set -e 直接退出而遗留半更新状态。
+handle_install_error() {
+  local status="${1:-1}" line="${2:-unknown}" command="${3:-unknown}"
+  trap - ERR
+  set +e
+  echo "❌ 安装脚本在第 ${line} 行失败（退出码 ${status}）：${command}" >&2
+  if [[ "${SNAPSHOT_READY:-0}" == "1" && "${ROLLBACK_IN_PROGRESS:-0}" == "0" ]]; then
+    ROLLBACK_IN_PROGRESS=1
+    rollback_install "未处理的命令失败（第 ${line} 行）"
+  fi
+  exit "$status"
+}
+trap 'handle_install_error "$?" "$LINENO" "$BASH_COMMAND"' ERR
+
+cleanup_install() {
+  if [[ -n "${BUILD_DIR:-}" && -d "$BUILD_DIR" ]]; then
+    rm -rf -- "$BUILD_DIR"
+  fi
+}
+trap cleanup_install EXIT
 
 # 迁移旧路径 env 文件
 if [[ -f "$OLD_ENV_FILE" && ! -f "$ENV_FILE" ]]; then mv "$OLD_ENV_FILE" "$ENV_FILE"
@@ -540,18 +567,21 @@ cp -a "$SRC/." "$BUILD_DIR/"
 # 拉依赖、完整测试并编译；任何一步失败都不触碰现有主控二进制。
 cd "$BUILD_DIR"
 if ! go mod download; then
-  echo "❌ go mod download 失败（旧版本未受影响），备份在 $BACKUP" >&2
+  echo "❌ go mod download 失败，正在恢复安装前状态；备份在 $BACKUP" >&2
+  rollback_install "go mod download 失败"
   exit 1
 fi
 if [[ "${SKIP_TEST:-0}" != "1" ]]; then
   if ! go test ./...; then
-    echo "❌ go test 失败（旧二进制未替换，服务仍在运行），备份在 $BACKUP" >&2
+    echo "❌ go test 失败，正在恢复安装前状态；备份在 $BACKUP" >&2
     echo "   如需跳过测试重新安装，可使用：SKIP_TEST=1 sudo -E bash scripts/install.sh" >&2
+    rollback_install "go test 失败"
     exit 1
   fi
 fi
 if ! go build -trimpath -ldflags='-s -w' -o "$BUILD_DIR/S5M-Server.new" .; then
-  echo "❌ go build 失败（旧版本未受影响，服务仍在运行），备份在 $BACKUP" >&2
+  echo "❌ go build 失败，正在恢复安装前状态；备份在 $BACKUP" >&2
+  rollback_install "go build 失败"
   exit 1
 fi
 install -o root -g root -m 0755 "$BUILD_DIR/S5M-Server.new" "$BIN"
