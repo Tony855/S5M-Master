@@ -351,6 +351,9 @@ BUILD_DIR=""
 
 # 回滚函数：快照存在后任何失败都调用它
 rollback_install() {
+  ROLLBACK_IN_PROGRESS=1
+  trap - ERR
+  set +e
   local reason="${1:-unknown failure}"
   echo "❌ 安装失败：${reason}，正在恢复安装前的文件和服务配置..." >&2
   systemctl stop "$UNIT" 2>/dev/null || true
