@@ -38,5 +38,8 @@ jobs:
       - name: Test Mihomo Release JSON parser
         run: python3 scripts/test-mihomo-release-parser.py
 
+      - name: Run repository-wide web and installer regression guards
+        run: python3 scripts/check-web-regressions.py
+
       - name: Check critical ShellCheck errors
         run: shellcheck --severity=error scripts/install.sh scripts/installer/*.sh scripts/installer-service-state.sh scripts/test-installer-service-state.sh
