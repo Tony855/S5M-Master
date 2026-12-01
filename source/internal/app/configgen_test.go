@@ -197,6 +197,34 @@ proxies:
 	}
 }
 
+func TestBuildConfigForMachineDoesNotInheritLegacyGlobalTUNSetting(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "node-tun-default.db"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.db.Close()
+
+	if err := store.UpdateSettings(map[string]string{"tun_enable": "true"}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
+	}
+	app := &App{store: store}
+	yml, err := app.BuildConfigForMachine("new-node")
+	if err != nil {
+		t.Fatalf("BuildConfigForMachine: %v", err)
+	}
+	var config map[string]any
+	if err := yaml.Unmarshal([]byte(yml), &config); err != nil {
+		t.Fatalf("decode generated YAML: %v", err)
+	}
+	tun, ok := config["tun"].(map[string]any)
+	if !ok {
+		t.Fatalf("tun section missing or invalid: %#v", config["tun"])
+	}
+	if tun["enable"] != false {
+		t.Fatalf("new node inherited legacy global TUN setting: tun.enable = %#v", tun["enable"])
+	}
+}
+
 func TestBuildConfigForMachineUsesSeparateControllerAndAgentProxyPorts(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "config-ports.db"))
 	if err != nil {
