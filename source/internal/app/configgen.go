@@ -415,10 +415,8 @@ func (a *App) BuildConfigForMachine(machineCode string) (string, error) {
 			return "", err
 		}
 	}
-	// TUN is opt-in for generated configs. Existing saved per-node YAML remains authoritative.
-	if strings.EqualFold(strings.TrimSpace(settings["tun_enable"]), "true") {
-		yml = strings.Replace(yml, "tun:\n    enable: false", "tun:\n    enable: true", 1)
-	}
+	// New node configs always start with TUN disabled. TUN is a node-scoped
+	// runtime setting; never inherit the controller's legacy global toggle.
 	return yml, nil
 }
 
