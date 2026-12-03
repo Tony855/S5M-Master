@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
     paths:
+      - "server/internal/app/**"
+      - "server/go.mod"
+      - "server/go.sum"
       - "scripts/lab/smartdns-dns-ingress/**"
       - "scripts/host-ingress/**"
       - "scripts/deploy-s5m-agent.sh"
@@ -12,6 +15,9 @@ on:
       - ".github/workflows/smartdns-real-daemon-ingress.yml"
   pull_request:
     paths:
+      - "server/internal/app/**"
+      - "server/go.mod"
+      - "server/go.sum"
       - "scripts/lab/smartdns-dns-ingress/**"
       - "scripts/host-ingress/**"
       - "scripts/deploy-s5m-agent.sh"
@@ -28,8 +34,25 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@0a12ed9d6a96ab950c8f026ed9f722fe0da7ef32 # v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
       - name: Verify all external Actions use immutable commit pins
         run: bash scripts/tests/verify-workflow-action-pins.sh
+      - name: Export the exact production-generated SmartDNS config
+        env:
+          S5M_SMARTDNS_FIXTURE_OUTPUT: scripts/lab/smartdns-dns-ingress/.runtime/production-smartdns.conf
+        run: |
+          mkdir -p scripts/lab/smartdns-dns-ingress/.runtime
+          cd server
+          go test ./internal/app -run '^TestWriteSmartDNSPerClientConfigForRoutedLab$' -count=1
+          cd ..
+          test -s scripts/lab/smartdns-dns-ingress/.runtime/production-smartdns.conf
+          grep -Fq 'bind 172.31.0.10:6055' scripts/lab/smartdns-dns-ingress/.runtime/production-smartdns.conf
+          grep -Fq 'bind 127.0.0.1:6054 -group china-dot' scripts/lab/smartdns-dns-ingress/.runtime/production-smartdns.conf
+          grep -Fq 'group-match -client-ip 192.168.50.0/24' scripts/lab/smartdns-dns-ingress/.runtime/production-smartdns.conf
+          grep -Fq 'group-match -client-ip 192.168.60.0/24' scripts/lab/smartdns-dns-ingress/.runtime/production-smartdns.conf
       - name: Build the pinned SmartDNS daemon
         run: |
           docker build --target smartdns-builder --tag s5m-smartdns-lab-builder -f s5m-agent/Dockerfile.smartdns .
