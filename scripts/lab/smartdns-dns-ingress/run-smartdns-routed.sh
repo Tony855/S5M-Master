@@ -245,6 +245,9 @@ assert_client_route() {
   # Each unique request must complete a real TLS/DoT exchange and return the
   # deterministic A/AAAA answer. SmartDNS may reuse a pooled SOCKS/TLS session,
   # so a new CONNECT log line is not required for every DNS question.
+  ip netns exec "$ns" python3 "$ROOT/dns-wire-query.py" \
+    --server 172.31.0.10 --port 6055 --qname "$domain" --qtype "$qtype" \
+    --transport "$transport" --expect-rcode NOERROR --expect-answer-family "$qtype"
   ip netns exec "$ns" python3 "$ROOT/client-probe.py" "$domain" "$transport" "$qtype"
   local expected_connects unexpected
   expected_connects="$(grep ' CONNECT ' "$expected_log" 2>/dev/null || true)"
@@ -290,6 +293,9 @@ for transport in udp tcp; do
     a_before="$(log_count "$LOG_DIR/proxy-a.log")"
     b_before="$(log_count "$LOG_DIR/proxy-b.log")"
     query_name="unmapped-$transport-$qtype-$(date +%s%N).s5m-lab.test"
+    ip netns exec "$NS_C" python3 "$ROOT/dns-wire-query.py" \
+      --server 172.31.0.10 --port 6055 --qname "$query_name" --qtype "$qtype" \
+      --transport "$transport" --expect-rcode SERVFAIL
     ip netns exec "$NS_C" python3 "$ROOT/client-query.py" \
       "$query_name" SERVFAIL "$transport" "$qtype"
     wait_for_quiet
@@ -317,6 +323,9 @@ for transport in udp tcp; do
     domain="cross-client-cache-$transport-${qtype,,}-$(date +%s%N).s5m-lab.test"
     a_before="$(log_count "$LOG_DIR/dot-a.log")"
     b_before="$(log_count "$LOG_DIR/dot-b.log")"
+    ip netns exec "$NS_A" python3 "$ROOT/dns-wire-query.py" \
+      --server 172.31.0.10 --port 6055 --qname "$domain" --qtype "$qtype" \
+      --transport "$transport" --expect-rcode NOERROR --expect-answer-family "$qtype"
     ip netns exec "$NS_A" python3 "$ROOT/client-probe.py" "$domain" "$transport" "$qtype"
     for _ in $(seq 1 40); do
       grep -Fq "QUERY $domain $qtype" "$LOG_DIR/dot-a.log" 2>/dev/null && break
@@ -331,6 +340,9 @@ for transport in udp tcp; do
       exit 1
     }
     a_after="$(log_count "$LOG_DIR/dot-a.log")"
+    ip netns exec "$NS_B" python3 "$ROOT/dns-wire-query.py" \
+      --server 172.31.0.10 --port 6055 --qname "$domain" --qtype "$qtype" \
+      --transport "$transport" --expect-rcode NOERROR --expect-answer-family "$qtype"
     ip netns exec "$NS_B" python3 "$ROOT/client-probe.py" "$domain" "$transport" "$qtype"
     for _ in $(seq 1 40); do
       grep -Fq "QUERY $domain $qtype" "$LOG_DIR/dot-b.log" 2>/dev/null && break
