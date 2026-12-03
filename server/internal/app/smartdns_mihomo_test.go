@@ -733,9 +733,28 @@ rules: [MATCH,REJECT]
 	for _, want := range []string{
 		"bind 172.31.0.10:6055", "bind-tcp 172.31.0.10:6055",
 		"bind [2001:db8:31::10]:6055", "bind-tcp [2001:db8:31::10]:6055",
-		"bind 127.0.0.1:6053", "bind 127.0.0.1:6054 -group china-dot", "bind-tcp 127.0.0.1:6054 -group china-dot", "server-tls 223.5.5.5:853 -host-name dns.alidns.com -tls-host-verify dns.alidns.com -group china-dot -exclude-default-group", "No default upstream",
+		"bind 127.0.0.1:6053", "bind 127.0.0.1:6054 -group china-dot", "bind-tcp 127.0.0.1:6054 -group china-dot", "No default upstream",
 	} {
 		if !strings.Contains(smartdns, want) { t.Errorf("generated ingress config missing %q:\\n%s", want, smartdns) }
+	}
+	// The shared domestic resolver must have a complete, independently
+	// verified DoT pool. Every upstream is pinned to china-dot and excluded
+	// from the default group so 6053 cannot silently inherit this pool.
+	for _, upstream := range []string{
+		"server-tls 223.5.5.5:853 -host-name dns.alidns.com -tls-host-verify dns.alidns.com -group china-dot -exclude-default-group",
+		"server-tls 223.6.6.6:853 -host-name dns.alidns.com -tls-host-verify dns.alidns.com -group china-dot -exclude-default-group",
+		"server-tls [2400:3200::1]:853 -host-name dns.alidns.com -tls-host-verify dns.alidns.com -group china-dot -exclude-default-group",
+		"server-tls [2400:3200:baba::1]:853 -host-name dns.alidns.com -tls-host-verify dns.alidns.com -group china-dot -exclude-default-group",
+		"server-tls 1.12.12.12:853 -host-name dot.pub -tls-host-verify dot.pub -group china-dot -exclude-default-group",
+		"server-tls 120.53.53.53:853 -host-name dot.pub -tls-host-verify dot.pub -group china-dot -exclude-default-group",
+	} {
+		if !strings.Contains(smartdns, upstream) {
+			t.Errorf("shared china-dot resolver is missing an isolated verified DoT upstream %q:\\n%s", upstream, smartdns)
+		}
+	}
+	if strings.Contains(smartdns, "server-tls 223.5.5.5:853 -group default") ||
+		strings.Contains(smartdns, "server-tls 1.12.12.12:853 -group default") {
+		t.Fatalf("domestic DoT upstream leaked into the default resolver group:\\n%s", smartdns)
 	}
 	if _, _, _, err := buildSmartDNSPerClientRuntimeConfigsWithIngress(input, cfg, proxies, "", "2001:db8:31::10"); err == nil {
 		t.Fatal("missing IPv4 ingress address accepted")
