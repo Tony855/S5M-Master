@@ -364,10 +364,28 @@ run_tls_negative_case() {
   grep -q '^READY ' "$bad_log" || { docker logs "$DOT_A"; echo "negative TLS server failed to start: $label" >&2; exit 1; }
   for transport in udp tcp; do
     for qtype in A AAAA; do
+      proxy_a_before="$(log_count "$LOG_DIR/proxy-a.log")"
       proxy_b_before="$(log_count "$LOG_DIR/proxy-b.log")"
+      query_name="tls-$label-$transport-$qtype-$(date +%s%N).s5m-lab.test"
       ip netns exec "$NS_A" python3 "$ROOT/client-query.py" \
-        "tls-$label-$transport-$qtype-$(date +%s%N).s5m-lab.test" SERVFAIL "$transport" "$qtype"
+        "$query_name" SERVFAIL "$transport" "$qtype"
       wait_for_quiet
+      if [[ "$(log_count "$LOG_DIR/proxy-a.log")" == "$proxy_a_before" ]]; then
+        echo "FAIL: client-A negative query did not reach its assigned SOCKS relay ($label/$transport/$qtype/$query_name)" >&2
+        echo "--- SmartDNS console log ---" >&2
+        docker exec "$SERVER" cat /tmp/smartdns.log 2>/dev/null >&2 || true
+        echo "--- SmartDNS debug log ---" >&2
+        docker exec "$SERVER" cat /tmp/smartdns-debug.log 2>/dev/null >&2 || true
+        echo "--- Mihomo log ---" >&2
+        docker logs "$MIHOMO" 2>&1 >&2 || true
+        echo "--- client-A SOCKS relay log ---" >&2
+        cat "$LOG_DIR/proxy-a.log" 2>/dev/null >&2 || true
+        echo "--- client-B SOCKS relay log ---" >&2
+        cat "$LOG_DIR/proxy-b.log" 2>/dev/null >&2 || true
+        echo "--- SmartDNS namespace TCP sockets ---" >&2
+        docker exec "$SERVER" ss -ntp 2>&1 >&2 || true
+        exit 1
+      fi
       if ! grep -q '^TLS_REJECT ' "$bad_log"; then
         echo "FAIL: no TLS_REJECT record during $label test; full sidecar/proxy/daemon diagnostics follow" >&2
         echo "--- invalid-cert DoT server log ---" >&2
