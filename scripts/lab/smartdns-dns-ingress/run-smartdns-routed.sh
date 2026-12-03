@@ -121,6 +121,10 @@ route="$(docker exec "$SERVER" ip route show default)"
 echo "PASS: container keeps default bridge egress route via $default_gateway while routed LAN ingress is attached at 172.31.0.10."
 
 LOG_DIR="$(mktemp -d)"
+# The hosted Docker daemon may map container root to a non-root host UID.
+# This directory contains only ephemeral test logs, so make it writable by
+# the isolated sidecars while keeping the mounted certificate directory read-only.
+chmod 0777 "$LOG_DIR"
 # Each client proxy terminates at a distinct local DoT server. Both servers
 # present a trusted certificate with the exact production TLS hostnames.
 docker run -d --name "$DOT_A" --restart no --network "container:$SERVER" \
