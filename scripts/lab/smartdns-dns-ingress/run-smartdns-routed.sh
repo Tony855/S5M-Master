@@ -17,7 +17,12 @@ DOT_A=s5m-smartdns-dot-a
 DOT_B=s5m-smartdns-dot-b
 LOG_DIR=""
 LIFECYCLE_DIR=""
+CAPTURE_PID=""
 cleanup() {
+  if [[ -n "$CAPTURE_PID" ]]; then
+    kill -INT "$CAPTURE_PID" >/dev/null 2>&1 || true
+    wait "$CAPTURE_PID" >/dev/null 2>&1 || true
+  fi
   docker rm -f "$MIHOMO" "$PROXY_A" "$PROXY_B" "$DOT_A" "$DOT_B" "$SERVER" >/dev/null 2>&1 || true
   docker network rm "$NET_IN" >/dev/null 2>&1 || true
   if [[ -n "$LIFECYCLE_DIR" && -f "$LIFECYCLE_DIR/firewall.json" ]]; then
@@ -338,7 +343,24 @@ run_tls_negative_case() {
   echo "PASS: SmartDNS daemon returned SERVFAIL for A/AAAA over UDP/TCP with $label and did not complete an upstream DNS transaction."
 }
 
+# Capture the SmartDNS container network namespace while both TLS failure
+# cases run. Any outbound UDP/TCP plaintext DNS packet to port 53 is a hard fail.
+SMARTDNS_PID="$(docker inspect -f '{{.State.Pid}}' "$SERVER")"
+nsenter -t "$SMARTDNS_PID" -n tcpdump -U -nn -i any -w "$LOG_DIR/plaintext-dns.pcap" 'dst port 53' \\
+  >"$LOG_DIR/tcpdump.log" 2>&1 &
+CAPTURE_PID=$!
+sleep 1
 run_tls_negative_case "wrong-host.crt" "wrong-host.key" "hostname-mismatch"
 run_tls_negative_case "untrusted-dot.crt" "untrusted-dot.key" "untrusted-ca"
+kill -INT "$CAPTURE_PID" >/dev/null 2>&1 || true
+wait "$CAPTURE_PID" >/dev/null 2>&1 || true
+CAPTURE_PID=""
+tcpdump -nn -r "$LOG_DIR/plaintext-dns.pcap" >"$LOG_DIR/plaintext-dns.txt" 2>"$LOG_DIR/tcpdump-read.log" || true
+if [[ -s "$LOG_DIR/plaintext-dns.txt" ]]; then
+  echo "FAIL: plaintext DNS egress to port 53 observed during TLS certificate failures:" >&2
+  cat "$LOG_DIR/plaintext-dns.txt" >&2
+  exit 1
+fi
+echo "PASS: no outbound plaintext DNS packets to port 53 during invalid-CA/SNI failures."
 echo "PASS: production-generated SmartDNS completed verified TLS/DoT DNS transactions for A and AAAA over UDP and TCP, isolated each client to its assigned SOCKS/DoT path, and kept unmapped clients fail-closed."
 echo "LIMIT: same-host IPv4 ingress lab only; Agent deployment, IPv6 client ingress, physical LAN/router acceptance and production proxy egress remain separate acceptance gates."
