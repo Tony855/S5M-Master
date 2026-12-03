@@ -310,7 +310,7 @@ done
 run_tls_negative_case() {
   local cert="$1" key="$2" label="$3"
   local bad_log="$LOG_DIR/dot-a-$label.log"
-  local proxy_a_before proxy_b_before
+  local proxy_b_before
   docker rm -f "$DOT_A" >/dev/null 2>&1 || true
   docker run -d --name "$DOT_A" --restart no --network "container:$SERVER" \
     -v "$ROOT/.runtime:/test-certs:ro" -v "$LOG_DIR:/logs" \
@@ -324,7 +324,6 @@ run_tls_negative_case() {
   grep -q '^READY ' "$bad_log" || { docker logs "$DOT_A"; echo "negative TLS server failed to start: $label" >&2; exit 1; }
   for transport in udp tcp; do
     for qtype in A AAAA; do
-      proxy_a_before="$(log_count "$LOG_DIR/proxy-a.log")"
       proxy_b_before="$(log_count "$LOG_DIR/proxy-b.log")"
       ip netns exec "$NS_A" python3 "$ROOT/client-query.py" \
         "tls-$label-$transport-$qtype-$(date +%s%N).s5m-lab.test" SERVFAIL "$transport" "$qtype"
@@ -346,8 +345,7 @@ run_tls_negative_case() {
 # Capture the SmartDNS container network namespace while both TLS failure
 # cases run. Any outbound UDP/TCP plaintext DNS packet to port 53 is a hard fail.
 SMARTDNS_PID="$(docker inspect -f '{{.State.Pid}}' "$SERVER")"
-nsenter -t "$SMARTDNS_PID" -n tcpdump -U -nn -i any -w "$LOG_DIR/plaintext-dns.pcap" 'dst port 53' \\
-  >"$LOG_DIR/tcpdump.log" 2>&1 &
+nsenter -t "$SMARTDNS_PID" -n tcpdump -U -nn -i any -w "$LOG_DIR/plaintext-dns.pcap" \ 'dst port 53' >"$LOG_DIR/tcpdump.log" 2>&1 &
 CAPTURE_PID=$!
 sleep 1
 run_tls_negative_case "wrong-host.crt" "wrong-host.key" "hostname-mismatch"
