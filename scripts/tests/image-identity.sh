@@ -11,7 +11,7 @@ docker() {
   }
   case "${MOCK_IDENTITY:-valid}" in
     valid) printf '%s|%s\n' "$S5M_OFFICIAL_IMAGE_SOURCE" "0123456789abcdef0123456789abcdef01234567" ;;
-    wrong-source) printf '%s|%s\n' "https://github.com/Tony855/S5M-Master" "0123456789abcdef0123456789abcdef01234567" ;;
+    wrong-source) printf '%s|%s\n' "https://github.com/Tony855/S5M-Agent-SmartDNS" "0123456789abcdef0123456789abcdef01234567" ;;
     missing-revision) printf '%s|%s\n' "$S5M_OFFICIAL_IMAGE_SOURCE" "" ;;
     malformed-revision) printf '%s|%s\n' "$S5M_OFFICIAL_IMAGE_SOURCE" "sha-0123456789" ;;
   esac
@@ -32,7 +32,7 @@ for mode in wrong-source missing-revision malformed-revision; do
 done
 for script in "$ROOT/scripts/deploy-agent.sh" "$ROOT/scripts/deploy-s5m-agent.sh"; do
   grep -Fq 's5m_validate_image_identity()' "$script"
-  grep -Fq 'https://github.com/Tony855/S5M-Agent-SmartDNS' "$script"
+  grep -Fq 'https://github.com/Tony855/S5M-Master' "$script"
 done
 grep -Fq 'IMAGE="ghcr.io/tony855/s5m-agent-smartdns:latest"' "$ROOT/scripts/deploy-s5m-agent.sh"
 grep -Fq 'NO_SMARTDNS_IMAGE="ghcr.io/tony855/s5m-agent-no-smartdns:latest"' "$ROOT/scripts/deploy-s5m-agent.sh"
