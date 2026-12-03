@@ -175,6 +175,11 @@ grep -q '^A READY ' "$LOG_DIR/proxy-a.log" && grep -q '^B READY ' "$LOG_DIR/prox
   for failed in "$PROXY_A" "$PROXY_B"; do docker logs "$failed" 2>&1 || true; done
   exit 1
 }
+# Prove the lab TLS client accepts the trusted DoT certificate and rejects
+# both a hostname mismatch and a certificate chain outside the isolated test CA.
+# This is a TLS-library negative control, not yet a SmartDNS-daemon SERVFAIL test.
+docker exec "$SERVER" python3 /usr/local/bin/verify-dot-tls-negative.py \
+  127.0.0.1 8853 /usr/local/share/ca-certificates/s5m-test-dot-ca.crt
 mkdir -p "$LOG_DIR/mihomo"
 docker run -d --name "$MIHOMO" --restart no --network "container:$SERVER" \
   -v "$ROOT/mihomo-per-client.yaml:/etc/mihomo/config.yaml:ro" -v "$LOG_DIR:/logs" \
