@@ -539,6 +539,8 @@ kill -0 "$CAPTURE_PID" 2>/dev/null || {
 }
 # Require SERVFAIL over both client transports and both address families, with
 # no successful DNS transaction, then restore the endpoint and prove recovery.
+dot_ready_before="$(grep -c '^READY ' "$LOG_DIR/dot-a.log" 2>/dev/null || true)"
+proxy_failures_before="$(grep -c '^A UPSTREAM_CONNECT_FAILED ' "$LOG_DIR/proxy-a.log" 2>/dev/null || true)"
 docker stop "$DOT_A" >/dev/null
 for transport in udp tcp; do
   for qtype in A AAAA; do
@@ -551,8 +553,9 @@ for transport in udp tcp; do
     fi
   done
 done
-grep -q '^A UPSTREAM_CONNECT_FAILED ' "$LOG_DIR/proxy-a.log" || {
-  echo "FAIL: outage test did not prove failed upstream connections at the assigned SOCKS relay" >&2
+proxy_failures_after="$(grep -c '^A UPSTREAM_CONNECT_FAILED ' "$LOG_DIR/proxy-a.log" 2>/dev/null || true)"
+(( proxy_failures_after > proxy_failures_before )) || {
+  echo "FAIL: outage test did not observe a new failed upstream connection at the assigned SOCKS relay" >&2
   tail -n 80 "$LOG_DIR/proxy-a.log" >&2 || true
   exit 1
 }
@@ -579,10 +582,12 @@ echo "PASS: no outbound DNS/DoH packets to port 53 or 443 during complete DoT ou
 
 docker start "$DOT_A" >/dev/null
 for _ in $(seq 1 40); do
-  if grep -q '^READY ' "$LOG_DIR/dot-a.log" 2>/dev/null; then break; fi
+  ready_after="$(grep -c '^READY ' "$LOG_DIR/dot-a.log" 2>/dev/null || true)"
+  if (( ready_after > dot_ready_before )); then break; fi
   sleep 0.25
 done
-grep -q '^READY ' "$LOG_DIR/dot-a.log" || {
+ready_after="$(grep -c '^READY ' "$LOG_DIR/dot-a.log" 2>/dev/null || true)"
+(( ready_after > dot_ready_before )) || {
   docker logs "$DOT_A" >&2 || true
   echo "FAIL: DoT endpoint did not recover after all-upstream outage" >&2
   exit 1
