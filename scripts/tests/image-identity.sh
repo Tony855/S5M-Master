@@ -11,7 +11,8 @@ docker() {
   }
   case "${MOCK_IDENTITY:-valid}" in
     valid) printf '%s|%s\n' "$S5M_OFFICIAL_IMAGE_SOURCE" "0123456789abcdef0123456789abcdef01234567" ;;
-    wrong-source) printf '%s|%s\n' "https://github.com/Tony855/S5M-Agent-SmartDNS" "0123456789abcdef0123456789abcdef01234567" ;;
+    legacy-source) printf '%s|%s\n' "https://github.com/Tony855/S5M-Agent-SmartDNS" "0123456789abcdef0123456789abcdef01234567" ;;
+    wrong-source) printf '%s|%s\n' "https://example.invalid/untrusted-source" "0123456789abcdef0123456789abcdef01234567" ;;
     missing-revision) printf '%s|%s\n' "$S5M_OFFICIAL_IMAGE_SOURCE" "" ;;
     malformed-revision) printf '%s|%s\n' "$S5M_OFFICIAL_IMAGE_SOURCE" "sha-0123456789" ;;
   esac
@@ -19,6 +20,7 @@ docker() {
 
 s5m_validate_image_identity ghcr.io/tony855/s5m-agent-smartdns:latest smartdns
 s5m_validate_image_identity ghcr.io/tony855/s5m-agent-no-smartdns:v1.4.1 no-smartdns
+MOCK_IDENTITY=legacy-source s5m_validate_image_identity ghcr.io/tony855/s5m-agent-smartdns:latest smartdns
 if s5m_validate_image_identity ghcr.io/tony855/s5m-agent:latest >/dev/null 2>&1; then
   echo "Legacy ambiguous GHCR package was accepted" >&2; exit 1
 fi
