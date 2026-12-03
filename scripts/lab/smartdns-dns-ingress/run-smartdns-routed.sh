@@ -336,6 +336,14 @@ run_tls_negative_case() {
         cat "$LOG_DIR/proxy-a.log" 2>/dev/null >&2 || true
         echo "--- SmartDNS daemon log ---" >&2
         docker exec "$SERVER" cat /tmp/smartdns.log 2>/dev/null >&2 || true
+        echo "--- DoT sidecar container log ---" >&2
+        docker logs "$DOT_A" 2>&1 >&2 || true
+        echo "--- SOCKS relay container log ---" >&2
+        docker logs "$PROXY_A" 2>&1 >&2 || true
+        echo "--- SmartDNS namespace TCP sockets ---" >&2
+        docker exec "$SERVER" ss -ntp 2>&1 >&2 || true
+        echo "--- SmartDNS namespace UDP sockets ---" >&2
+        docker exec "$SERVER" ss -nup 2>&1 >&2 || true
         exit 1
       fi
       [[ "$(log_count "$LOG_DIR/proxy-b.log")" == "$proxy_b_before" ]] || {
