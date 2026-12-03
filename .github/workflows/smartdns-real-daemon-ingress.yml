@@ -61,8 +61,13 @@ jobs:
             -addext "keyUsage=critical,digitalSignature,keyCertSign,cRLSign" \
             -addext "extendedKeyUsage=serverAuth" \
             -addext "subjectAltName=DNS:cloudflare-dns.com,DNS:dns.google"
+          test -s scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt
+          test -s scripts/lab/smartdns-dns-ingress/.runtime/test-dot.key
+          openssl pkey -in scripts/lab/smartdns-dns-ingress/.runtime/test-dot.key -noout
           openssl verify -CAfile scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt \
             scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt
+          openssl x509 -in scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt \
+            -noout -subject -ext subjectAltName
       - name: Build the pinned SmartDNS daemon
         run: |
           docker build --target smartdns-builder --tag s5m-smartdns-lab-builder -f s5m-agent/Dockerfile.smartdns .
