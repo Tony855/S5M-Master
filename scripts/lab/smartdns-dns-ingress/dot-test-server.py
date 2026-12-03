@@ -64,8 +64,12 @@ class Handler(socketserver.BaseRequestHandler):
         tls = None
         peer = f"{self.client_address[0]}:{self.client_address[1]}"
         log(f"TCP_ACCEPT peer={peer}")
+        # Bound the handshake so a client that opens TCP but never sends a
+        # TLS ClientHello cannot leave an unobservable handler blocked forever.
+        self.request.settimeout(6)
         try:
             tls = CONTEXT.wrap_socket(self.request, server_side=True)
+            tls.settimeout(6)
             log(f"TLS_ACCEPT peer={peer} handshake-complete")
             while True:
                 size = struct.unpack("!H", read_exact(tls, 2))[0]
@@ -77,9 +81,13 @@ class Handler(socketserver.BaseRequestHandler):
         except ssl.SSLError as exc:
             log(f"TLS_REJECT peer={peer} {type(exc).__name__}: {exc}")
             return
+        except socket.timeout as exc:
+            phase = "TLS_HANDSHAKE_TIMEOUT" if tls is None else "TLS_SESSION_TIMEOUT"
+            log(f"{phase} peer={peer} {type(exc).__name__}: {exc}")
+            return
         except (ConnectionError, OSError) as exc:
-            if tls is not None:
-                log(f"TLS_PEER_CLOSED_WITHOUT_DNS peer={peer} {type(exc).__name__}: {exc}")
+            phase = "TLS_HANDSHAKE_IO_ERROR" if tls is None else "TLS_PEER_CLOSED_WITHOUT_DNS"
+            log(f"{phase} peer={peer} {type(exc).__name__}: {exc}")
             return
         except Exception as exc:
             log(f"ERROR {type(exc).__name__}: {exc}")
