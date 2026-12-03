@@ -348,12 +348,26 @@ SMARTDNS_PID="$(docker inspect -f '{{.State.Pid}}' "$SERVER")"
 nsenter -t "$SMARTDNS_PID" -n tcpdump -U -nn -i any -w "$LOG_DIR/plaintext-dns.pcap" 'dst port 53' >"$LOG_DIR/tcpdump.log" 2>&1 &
 CAPTURE_PID=$!
 sleep 1
+kill -0 "$CAPTURE_PID" 2>/dev/null || {
+  cat "$LOG_DIR/tcpdump.log" >&2
+  echo "FAIL: plaintext DNS capture did not start" >&2
+  exit 1
+}
 run_tls_negative_case "wrong-host.crt" "wrong-host.key" "hostname-mismatch"
 run_tls_negative_case "untrusted-dot.crt" "untrusted-dot.key" "untrusted-ca"
 kill -INT "$CAPTURE_PID" >/dev/null 2>&1 || true
 wait "$CAPTURE_PID" >/dev/null 2>&1 || true
 CAPTURE_PID=""
-tcpdump -nn -r "$LOG_DIR/plaintext-dns.pcap" >"$LOG_DIR/plaintext-dns.txt" 2>"$LOG_DIR/tcpdump-read.log" || true
+[[ -s "$LOG_DIR/plaintext-dns.pcap" ]] || {
+  cat "$LOG_DIR/tcpdump.log" >&2
+  echo "FAIL: plaintext DNS capture produced no pcap file" >&2
+  exit 1
+}
+tcpdump -nn -r "$LOG_DIR/plaintext-dns.pcap" >"$LOG_DIR/plaintext-dns.txt" 2>"$LOG_DIR/tcpdump-read.log" || {
+  cat "$LOG_DIR/tcpdump-read.log" >&2
+  echo "FAIL: unable to inspect plaintext DNS capture" >&2
+  exit 1
+}
 if [[ -s "$LOG_DIR/plaintext-dns.txt" ]]; then
   echo "FAIL: plaintext DNS egress to port 53 observed during TLS certificate failures:" >&2
   cat "$LOG_DIR/plaintext-dns.txt" >&2
