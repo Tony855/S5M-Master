@@ -152,13 +152,17 @@ wait_for_quiet() {
   local previous_a previous_b current_a current_b stable=0
   previous_a="$(log_count "$LOG_DIR/proxy-a.log")"
   previous_b="$(log_count "$LOG_DIR/proxy-b.log")"
+  # The test SOCKS observers deliberately reject the tunnel after logging
+  # the CONNECT target. SmartDNS may retry a failed DoT attempt after a delay,
+  # so require a longer quiet window before attributing later CONNECTs to the
+  # next DNS question.
   for _ in $(seq 1 40); do
     sleep 0.25
     current_a="$(log_count "$LOG_DIR/proxy-a.log")"
     current_b="$(log_count "$LOG_DIR/proxy-b.log")"
     if [[ "$current_a" == "$previous_a" && "$current_b" == "$previous_b" ]]; then
       stable=$((stable + 1))
-      if (( stable >= 4 )); then return 0; fi
+      if (( stable >= 20 )); then return 0; fi
     else
       stable=0
     fi
