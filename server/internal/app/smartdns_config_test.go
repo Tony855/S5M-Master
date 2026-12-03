@@ -202,3 +202,56 @@ func TestBuildSmartDNSPerClientConfigWithIngressRejectsNonCanonicalAddress(t *te
 		t.Fatal("non-canonical ingress address accepted")
 	}
 }
+
+func TestBuildSmartDNSPerClientConfigRequiresVerifiedDoTForEveryUpstream(t *testing.T) {
+	mappings := []SmartDNSClientRuntimeMapping{
+		{ClientCIDR: "192.168.50.10/32", ProxyName: "node-a", ListenerName: "s5m-smartdns-16000", ListenerAddress: "127.0.0.1", ListenerPort: 16000},
+		{ClientCIDR: "192.168.50.20/32", ProxyName: "node-b", ListenerName: "s5m-smartdns-16001", ListenerAddress: "127.0.0.1", ListenerPort: 16001},
+	}
+	got, err := buildSmartDNSPerClientConfig(mappings)
+	if err != nil {
+		t.Fatalf("build SmartDNS config: %v", err)
+	}
+	var tlsServers int
+	for _, raw := range strings.Split(got, "\n") {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "server ") || strings.HasPrefix(line, "server-https ") ||
+			strings.HasPrefix(line, "server-tcp ") || strings.HasPrefix(line, "server-udp ") {
+			t.Errorf("unencrypted or non-DoT upstream directive is forbidden: %q", line)
+		}
+		if !strings.HasPrefix(line, "server-tls ") {
+			continue
+		}
+		tlsServers++
+		if !strings.Contains(line, " -host-name ") || !strings.Contains(line, " -tls-host-verify ") {
+			t.Errorf("every DoT upstream must set both SNI and certificate hostname verification: %q", line)
+		}
+		if strings.Contains(line, " -group china-dot ") {
+			if strings.Contains(line, " -proxy ") || !strings.Contains(line, " -exclude-default-group") {
+				t.Errorf("shared domestic DoT upstream must stay in china-dot without inheriting a client proxy: %q", line)
+			}
+			continue
+		}
+		matched := false
+		for _, mapping := range mappings {
+			group := fmt.Sprintf(" -group s5m-smartdns-group-%d ", mapping.ListenerPort)
+			proxy := fmt.Sprintf(" -proxy s5m-smartdns-%d ", mapping.ListenerPort)
+			if strings.Contains(line, group) {
+				matched = true
+				if !strings.Contains(line, proxy) || !strings.Contains(line, " -exclude-default-group") {
+					t.Errorf("per-client DoT upstream is not pinned to its assigned SOCKS listener: %q", line)
+				}
+			}
+		}
+		if !matched {
+			t.Errorf("DoT upstream is not assigned to a known client group: %q", line)
+		}
+	}
+	wantTLS := 6 + len(mappings)*4 // six domestic DoT endpoints plus four per mapped client
+	if tlsServers != wantTLS {
+		t.Fatalf("expected %d verified DoT upstreams, got %d", wantTLS, tlsServers)
+	}
+	if strings.Contains(got, "No default upstream") == false {
+		t.Fatal("unmapped clients must remain without a default upstream")
+	}
+}
