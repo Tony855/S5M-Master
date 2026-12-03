@@ -216,7 +216,7 @@ assert_upstream_route() {
 for transport in udp tcp; do
   ip netns exec "$NS_A" python3 "$ROOT/client-query.py" probe-a.test 192.0.2.10 "$transport"
   ip netns exec "$NS_B" python3 "$ROOT/client-query.py" probe-b.test 192.0.2.20 "$transport"
-  ip netns exec "$NS_C" python3 "$ROOT/client-query.py" probe-a.test NONE "$transport"
+  ip netns exec "$NS_C" python3 "$ROOT/client-query.py" probe-a.test SERVFAIL "$transport"
 
   # Four-way proof: each client must use its own SOCKS listener for both
   # domain classes, and each class must select its own DoT upstream group.
