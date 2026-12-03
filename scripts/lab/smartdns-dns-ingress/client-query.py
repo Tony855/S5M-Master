@@ -13,7 +13,7 @@ if QTYPE_NAME not in QTYPES or TRANSPORT not in ("udp", "tcp"):
     raise SystemExit("usage: client-query.py DOMAIN SERVFAIL udp|tcp A|AAAA")
 QTYPE = QTYPES[QTYPE_NAME]
 QID = b"\x5a\xa5"
-QNAME = b"".join(bytes([len(x)]) + x.encode("ascii") for x in NAME.split(".")) + b"\\0"
+QNAME = b"".join(bytes([len(x)]) + x.encode("ascii") for x in NAME.split(".")) + b"\0"
 QUESTION = QID + b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00" + QNAME + struct.pack("!HH", QTYPE, 1)
 
 def parse(packet):
