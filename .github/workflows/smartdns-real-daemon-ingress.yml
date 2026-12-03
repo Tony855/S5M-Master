@@ -109,7 +109,10 @@ jobs:
             scripts/lab/smartdns-dns-ingress/socks-dot-relay.py \
             scripts/lab/smartdns-dns-ingress/client-probe.py \
             scripts/lab/smartdns-dns-ingress/client-query.py \
-            scripts/lab/smartdns-dns-ingress/verify-dot-tls-negative.py
+            scripts/lab/smartdns-dns-ingress/verify-dot-tls-negative.py \
+            scripts/lab/smartdns-dns-ingress/dns-wire-query.py \
+            scripts/lab/smartdns-dns-ingress/test_dns_wire_query.py
+          python3 -m unittest discover -s scripts/lab/smartdns-dns-ingress -p 'test_dns_wire_query.py' -v
           bash -n scripts/lab/smartdns-dns-ingress/run-smartdns-routed.sh
       - name: Build the pinned SmartDNS daemon
         run: |
