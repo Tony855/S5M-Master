@@ -304,6 +304,46 @@ for transport in udp tcp; do
     }
   done
 done
+
+# Re-query the exact same uncached name from both mapped clients. Per-client
+# isolation must survive cache lookups: client B must perform its own upstream
+# transaction through B's SOCKS/DoT path rather than inherit A's cached answer.
+for transport in udp tcp; do
+  for qtype in A AAAA; do
+    domain="cross-client-cache-$transport-$qtype-$(date +%s%N).s5m-lab.test"
+    a_before="$(log_count "$LOG_DIR/dot-a.log")"
+    b_before="$(log_count "$LOG_DIR/dot-b.log")"
+    ip netns exec "$NS_A" python3 "$ROOT/client-probe.py" "$domain" "$transport" "$qtype"
+    for _ in $(seq 1 40); do
+      grep -Fq "QUERY $domain $qtype" "$LOG_DIR/dot-a.log" 2>/dev/null && break
+      sleep 0.25
+    done
+    grep -Fq "QUERY $domain $qtype" "$LOG_DIR/dot-a.log" || {
+      echo "same-name client-A query did not reach its assigned DoT upstream: $domain/$qtype" >&2
+      exit 1
+    }
+    [[ "$(log_count "$LOG_DIR/dot-b.log")" == "$b_before" ]] || {
+      echo "same-name client-A query leaked into client-B DoT upstream: $domain/$qtype" >&2
+      exit 1
+    }
+    a_after="$(log_count "$LOG_DIR/dot-a.log")"
+    ip netns exec "$NS_B" python3 "$ROOT/client-probe.py" "$domain" "$transport" "$qtype"
+    for _ in $(seq 1 40); do
+      grep -Fq "QUERY $domain $qtype" "$LOG_DIR/dot-b.log" 2>/dev/null && break
+      sleep 0.25
+    done
+    grep -Fq "QUERY $domain $qtype" "$LOG_DIR/dot-b.log" || {
+      echo "same-name client-B query was served without its own assigned DoT transaction (possible cross-client cache bypass): $domain/$qtype" >&2
+      exit 1
+    }
+    [[ "$(log_count "$LOG_DIR/dot-a.log")" == "$a_after" ]] || {
+      echo "same-name client-B query leaked into client-A DoT upstream: $domain/$qtype" >&2
+      exit 1
+    }
+    echo "PASS: same QNAME/QTYPE independently traversed client A and client B DoT paths ($transport/$qtype)."
+  done
+done
+
 # Exercise certificate failures inside the real SmartDNS daemon, not only in a
 # standalone TLS client. Each client-A DoT endpoint is routed through proxy A
 # to this single local TLS server, so a failed handshake must produce SERVFAIL.
