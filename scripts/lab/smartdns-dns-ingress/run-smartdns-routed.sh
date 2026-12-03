@@ -523,6 +523,31 @@ if [[ -s "$LOG_DIR/unexpected-dns-egress.txt" ]]; then
 fi
 echo "PASS: no outbound DNS/DoH packets to port 53 or 443 during invalid-CA/SNI failures."
 
+# Restore the original trusted DoT endpoint after the invalid-certificate
+# controls. Those controls intentionally replace DOT_A with a bad certificate;
+# the outage/recovery test must not accidentally exercise the untrusted cert.
+docker rm -f "$DOT_A" >/dev/null 2>&1 || true
+: > "$LOG_DIR/dot-a.log"
+docker run -d --name "$DOT_A" --restart no --network "container:$SERVER" \
+  -v "$ROOT/.runtime:/test-certs:ro" -v "$LOG_DIR:/logs" \
+  --cap-drop ALL --security-opt no-new-privileges:true --entrypoint python3 \
+  s5m-smartdns-routed-lab /usr/local/bin/dot-test-server.py \
+  /test-certs/test-ca.crt /etc/ssl/private/s5m-test-dot.key 8853 /logs/dot-a.log >/dev/null
+for _ in $(seq 1 40); do
+  grep -q '^READY ' "$LOG_DIR/dot-a.log" 2>/dev/null && break
+  sleep 0.25
+done
+grep -q '^READY ' "$LOG_DIR/dot-a.log" || {
+  docker logs "$DOT_A" >&2 || true
+  echo "FAIL: trusted DoT endpoint did not restart after TLS negative controls" >&2
+  exit 1
+}
+transport=udp
+trusted_probe="trusted-dot-restored-$(date +%s%N).s5m-lab.test"
+assert_client_route "$NS_A" "$trusted_probe" A \
+  "$LOG_DIR/proxy-a.log" "$LOG_DIR/proxy-b.log" "$LOG_DIR/dot-a.log" "$LOG_DIR/dot-b.log"
+echo "PASS: restored trusted DoT endpoint completed a fresh production SmartDNS DNS transaction."
+
 # Exercise a complete outage of the client-A DoT pool. The two Cloudflare/Google
 # upstream addresses in this isolated production-generated client group both
 # traverse SOCKS relay A, which terminates at DOT_A. Stopping that one endpoint
