@@ -299,5 +299,46 @@ for transport in udp tcp; do
     }
   done
 done
+# Exercise certificate failures inside the real SmartDNS daemon, not only in a
+# standalone TLS client. Each client-A DoT endpoint is routed through proxy A
+# to this single local TLS server, so a failed handshake must produce SERVFAIL.
+run_tls_negative_case() {
+  local cert="$1" key="$2" label="$3"
+  local bad_log="$LOG_DIR/dot-a-$label.log"
+  local proxy_a_before proxy_b_before
+  docker rm -f "$DOT_A" >/dev/null 2>&1 || true
+  docker run -d --name "$DOT_A" --restart no --network "container:$SERVER" \
+    -v "$ROOT/.runtime:/test-certs:ro" -v "$LOG_DIR:/logs" \
+    --cap-drop ALL --security-opt no-new-privileges:true --entrypoint python3 \
+    s5m-smartdns-routed-lab /usr/local/bin/dot-test-server.py \
+    "/test-certs/$cert" "/test-certs/$key" 8853 "/logs/dot-a-$label.log" >/dev/null
+  for _ in $(seq 1 40); do
+    grep -q '^READY ' "$bad_log" 2>/dev/null && break
+    sleep 0.25
+  done
+  grep -q '^READY ' "$bad_log" || { docker logs "$DOT_A"; echo "negative TLS server failed to start: $label" >&2; exit 1; }
+  for transport in udp tcp; do
+    for qtype in A AAAA; do
+      proxy_a_before="$(log_count "$LOG_DIR/proxy-a.log")"
+      proxy_b_before="$(log_count "$LOG_DIR/proxy-b.log")"
+      ip netns exec "$NS_A" python3 "$ROOT/client-query.py" \
+        "tls-$label-$transport-$qtype-$(date +%s%N).s5m-lab.test" SERVFAIL "$transport" "$qtype"
+      wait_for_quiet
+      [[ "$(log_count "$LOG_DIR/proxy-a.log")" -gt "$proxy_a_before" ]] || {
+        echo "SmartDNS did not attempt the expected encrypted client-A route during $label test" >&2; exit 1;
+      }
+      [[ "$(log_count "$LOG_DIR/proxy-b.log")" == "$proxy_b_before" ]] || {
+        echo "client-A TLS failure escaped into client-B SOCKS route during $label test" >&2; exit 1;
+      }
+      ! grep -q '^QUERY ' "$bad_log" || {
+        echo "invalid TLS certificate was accepted and a DNS query reached the upstream during $label test" >&2; exit 1;
+      }
+    done
+  done
+  echo "PASS: SmartDNS daemon returned SERVFAIL for A/AAAA over UDP/TCP with $label and did not complete an upstream DNS transaction."
+}
+
+run_tls_negative_case "wrong-host.crt" "wrong-host.key" "hostname-mismatch"
+run_tls_negative_case "untrusted-dot.crt" "untrusted-dot.key" "untrusted-ca"
 echo "PASS: production-generated SmartDNS completed verified TLS/DoT DNS transactions for A and AAAA over UDP and TCP, isolated each client to its assigned SOCKS/DoT path, and kept unmapped clients fail-closed."
 echo "LIMIT: same-host IPv4 ingress lab only; Agent deployment, IPv6 client ingress, physical LAN/router acceptance and production proxy egress remain separate acceptance gates."
