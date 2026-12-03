@@ -193,6 +193,14 @@ assert_upstream_route() {
   unexpected="$(tail -n "+$((expected_before + 1))" "$expected_log" | grep -Fvx "CONNECT $expected:853" || true)"
   [[ -z "$unexpected" ]] || {
     echo "query $domain also attempted an unexpected DoT upstream: $unexpected" >&2
+    echo "SmartDNS daemon log:" >&2
+    docker exec "$SERVER" cat /tmp/smartdns.log 2>/dev/null >&2 || true
+    echo "Mihomo daemon log:" >&2
+    cat "$LOG_DIR/mihomo"/mihomo.log 2>/dev/null >&2 || true
+    echo "Expected SOCKS observer log:" >&2
+    cat "$expected_log" 2>/dev/null >&2 || true
+    echo "Other SOCKS observer log:" >&2
+    cat "$other_log" 2>/dev/null >&2 || true
     exit 1
   }
   if [[ "$other_log" == "$LOG_DIR/proxy-a.log" ]]; then
