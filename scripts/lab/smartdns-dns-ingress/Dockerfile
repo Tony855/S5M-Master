@@ -10,7 +10,5 @@ RUN set -eux; \
     chmod 0755 /usr/local/bin/mihomo; \
     /usr/local/bin/mihomo -v
 COPY .runtime/smartdns /usr/sbin/smartdns
-COPY smartdns-per-client.conf /etc/smartdns/smartdns.conf
-COPY domestic-domains.txt /etc/smartdns/domestic-domains.txt
-COPY socks-observer.py /usr/local/bin/socks-observer.py
+COPY .runtime/production-smartdns.conf /etc/smartdns/smartdns.conf
 ENTRYPOINT ["/usr/sbin/smartdns", "-f", "-c", "/etc/smartdns/smartdns.conf"]
