@@ -310,7 +310,7 @@ done
 # transaction through B's SOCKS/DoT path rather than inherit A's cached answer.
 for transport in udp tcp; do
   for qtype in A AAAA; do
-    domain="cross-client-cache-$transport-$qtype-$(date +%s%N).s5m-lab.test"
+    domain="cross-client-cache-$transport-${qtype,,}-$(date +%s%N).s5m-lab.test"
     a_before="$(log_count "$LOG_DIR/dot-a.log")"
     b_before="$(log_count "$LOG_DIR/dot-b.log")"
     ip netns exec "$NS_A" python3 "$ROOT/client-probe.py" "$domain" "$transport" "$qtype"
