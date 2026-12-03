@@ -1,9 +1,18 @@
+import importlib.util
+from pathlib import Path
 import socket
 import struct
-import threading
 import unittest
 
-from dns_wire_query import build_query, parse_response, decode_name
+MODULE_PATH = Path(__file__).with_name("dns-wire-query.py")
+SPEC = importlib.util.spec_from_file_location("dns_wire_query", MODULE_PATH)
+if SPEC is None or SPEC.loader is None:
+    raise RuntimeError("cannot load DNS wire probe module")
+dns_wire_query = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(dns_wire_query)
+build_query = dns_wire_query.build_query
+parse_response = dns_wire_query.parse_response
+decode_name = dns_wire_query.decode_name
 
 
 def make_response(query, *, flags=0x8180, answer_type=None, answer=b""):
@@ -70,8 +79,7 @@ class DNSWireQueryTests(unittest.TestCase):
             right.sendall(b"\x00\x05")
             right.close()
             with self.assertRaisesRegex(ValueError, "closed"):
-                from dns_wire_query import _recv_exact
-                _recv_exact(left, 5)
+                dns_wire_query._recv_exact(left, 5)
         finally:
             left.close()
 
