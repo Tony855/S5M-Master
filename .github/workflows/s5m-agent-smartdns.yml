@@ -530,23 +530,23 @@ jobs:
           fi
           docker exec "$container" pidof mihomo >/dev/null
           docker exec "$container" pidof smartdns >/dev/null
-          # Use TXT queries: Mihomo Fake-IP synthesizes A/AAAA answers and those
-          # responses do not prove which upstream nameserver-policy selected.
+          # Use SOA queries: Mihomo Fake-IP synthesizes A/AAAA answers; TXT
+          # availability is not guaranteed for every public zone.
           docker exec "$container" sh -ec '
             set -x
-            domestic="$(dig +short +time=8 +tries=1 @127.0.0.1 -p 5353 www.qq.com TXT)"
-            printf "Mihomo policy domestic www.qq.com TXT -> %s\n" "$domestic"
-            printf "%s\n" "$domestic" | grep -q .
-            international="$(dig +short +time=8 +tries=1 @127.0.0.1 -p 5353 cloudflare.com TXT)"
-            printf "Mihomo policy international cloudflare.com TXT -> %s\n" "$international"
-            printf "%s\n" "$international" | grep -q .
+            domestic="$(dig +short +time=8 +tries=1 @127.0.0.1 -p 5353 qq.com SOA)"
+            printf "Mihomo policy domestic qq.com SOA -> %s\\n" "$domestic"
+            printf "%s\\n" "$domestic" | grep -q .
+            international="$(dig +short +time=8 +tries=1 @127.0.0.1 -p 5353 cloudflare.com SOA)"
+            printf "Mihomo policy international cloudflare.com SOA -> %s\\n" "$international"
+            printf "%s\\n" "$international" | grep -q .
           '
-          docker logs "$container" 2>&1 | grep -E 'result: www\.qq\.com, .*qtype: 16, .*group: china-dot' || {
+          docker logs "$container" 2>&1 | grep -E 'result: qq\\.com, .*qtype: 6, .*group: china-dot' || {
             echo "Mihomo geosite:cn policy did not reach SmartDNS china-dot group on 6054" >&2
             docker logs "$container" >&2 || true
             exit 1
           }
-          docker logs "$container" 2>&1 | grep -E 'result: cloudflare\.com, .*qtype: 16, .*group: default' || {
+          docker logs "$container" 2>&1 | grep -E 'result: cloudflare\\.com, .*qtype: 6, .*group: default' || {
             echo "Mihomo international policy did not reach SmartDNS default group on 6053" >&2
             docker logs "$container" >&2 || true
             exit 1
