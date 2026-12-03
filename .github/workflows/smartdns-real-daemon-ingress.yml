@@ -31,7 +31,7 @@ permissions:
 jobs:
   smartdns-routed-group-match:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@0a12ed9d6a96ab950c8f026ed9f722fe0da7ef32 # v5
@@ -126,3 +126,36 @@ jobs:
         run: docker build --tag s5m-smartdns-routed-lab scripts/lab/smartdns-dns-ingress
       - name: Verify real SmartDNS client-IP group selection over routed ingress
         run: sudo bash scripts/lab/smartdns-dns-ingress/run-smartdns-routed.sh
+      - name: Export production-generated shared china-dot configuration
+        env:
+          S5M_SMARTDNS_CHINA_DOT_OUTPUT: ${{ github.workspace }}/scripts/lab/smartdns-dns-ingress/.runtime/china-dot-smartdns.conf
+        run: |
+          mkdir -p scripts/lab/smartdns-dns-ingress/.runtime
+          cd server
+          go test ./internal/app -run '^TestWriteSmartDNSChinaDotConfigForLab$' -count=1
+          cd ..
+          test -s scripts/lab/smartdns-dns-ingress/.runtime/china-dot-smartdns.conf
+          cp scripts/lab/smartdns-dns-ingress/.runtime/china-dot-smartdns.conf scripts/lab/smartdns-dns-ingress/.runtime/production-smartdns.conf
+          grep -q 'bind 127.0.0.1:6054 -group china-dot' scripts/lab/smartdns-dns-ingress/.runtime/china-dot-smartdns.conf
+          test "$(grep -c 'server-tls .* -group china-dot ' scripts/lab/smartdns-dns-ingress/.runtime/china-dot-smartdns.conf)" -eq 6
+      - name: Create isolated DoT certificate for china-dot production hostnames
+        run: |
+          openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 2 \
+            -keyout scripts/lab/smartdns-dns-ingress/.runtime/test-dot.key \
+            -out scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt \
+            -subj "/CN=S5M china-dot isolated test CA" \
+            -addext "basicConstraints=critical,CA:TRUE" \
+            -addext "keyUsage=critical,digitalSignature,keyCertSign,cRLSign" \
+            -addext "extendedKeyUsage=serverAuth" \
+            -addext "subjectAltName=DNS:dns.alidns.com,DNS:dot.pub"
+          chmod 0644 scripts/lab/smartdns-dns-ingress/.runtime/test-dot.key
+          openssl verify -CAfile scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt
+      - name: Rebuild isolated SmartDNS image with china-dot test trust
+        run: docker build --tag s5m-smartdns-routed-lab scripts/lab/smartdns-dns-ingress
+      - name: Install DNS query and packet capture tools for china-dot lab
+        run: sudo apt-get update && sudo apt-get install -y dnsutils tcpdump
+      - name: Run production-generated 6054 china-dot outage and recovery lab
+        run: |
+          python3 -m py_compile scripts/lab/smartdns-dns-ingress/china-dot-test-server.py
+          bash -n scripts/lab/smartdns-dns-ingress/run-china-dot-outage.sh
+          sudo bash scripts/lab/smartdns-dns-ingress/run-china-dot-outage.sh
