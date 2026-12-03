@@ -146,8 +146,31 @@ for _ in $(seq 1 40); do
      grep -q '^B READY ' "$LOG_DIR/proxy-b.log" 2>/dev/null; then break; fi
   sleep 0.25
 done
-grep -q '^READY ' "$LOG_DIR/dot-a.log" && grep -q '^READY ' "$LOG_DIR/dot-b.log"
-grep -q '^A READY ' "$LOG_DIR/proxy-a.log" && grep -q '^B READY ' "$LOG_DIR/proxy-b.log"
+for container in "$DOT_A" "$DOT_B" "$PROXY_A" "$PROXY_B"; do
+  state="$(docker inspect -f '{{.State.Status}}' "$container")"
+  if [[ "$state" != running ]]; then
+    echo "test sidecar $container failed to start (state=$state)" >&2
+    docker logs "$container" 2>&1 || true
+    exit 1
+  fi
+done
+for spec in "$LOG_DIR/dot-a.log" "$LOG_DIR/dot-b.log" "$LOG_DIR/proxy-a.log" "$LOG_DIR/proxy-b.log"; do
+  if [[ ! -s "$spec" ]]; then
+    echo "test sidecar did not create expected startup log: $spec" >&2
+    docker logs "$DOT_A" "$DOT_B" "$PROXY_A" "$PROXY_B" 2>&1 || true
+    exit 1
+  fi
+done
+grep -q '^READY ' "$LOG_DIR/dot-a.log" && grep -q '^READY ' "$LOG_DIR/dot-b.log" || {
+  echo "local DoT server readiness assertion failed" >&2
+  docker logs "$DOT_A" "$DOT_B" 2>&1 || true
+  exit 1
+}
+grep -q '^A READY ' "$LOG_DIR/proxy-a.log" && grep -q '^B READY ' "$LOG_DIR/proxy-b.log" || {
+  echo "SOCKS-to-DoT relay readiness assertion failed" >&2
+  docker logs "$PROXY_A" "$PROXY_B" 2>&1 || true
+  exit 1
+}
 mkdir -p "$LOG_DIR/mihomo"
 docker run -d --name "$MIHOMO" --restart no --network "container:$SERVER" \
   -v "$ROOT/mihomo-per-client.yaml:/etc/mihomo/config.yaml:ro" -v "$LOG_DIR:/logs" \
