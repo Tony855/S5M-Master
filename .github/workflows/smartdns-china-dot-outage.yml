@@ -42,6 +42,7 @@ jobs:
           go test ./internal/app -run '^TestWriteSmartDNSChinaDotConfigForLab$' -count=1
           cd ..
           test -s scripts/lab/smartdns-dns-ingress/.runtime/china-dot-smartdns.conf
+          cp scripts/lab/smartdns-dns-ingress/.runtime/china-dot-smartdns.conf scripts/lab/smartdns-dns-ingress/.runtime/production-smartdns.conf
           grep -q 'bind 127.0.0.1:6054 -group china-dot' scripts/lab/smartdns-dns-ingress/.runtime/china-dot-smartdns.conf
           test "$(grep -c 'server-tls .* -group china-dot ' scripts/lab/smartdns-dns-ingress/.runtime/china-dot-smartdns.conf)" -eq 6
       - name: Create isolated trusted DoT certificate for both production hostnames
