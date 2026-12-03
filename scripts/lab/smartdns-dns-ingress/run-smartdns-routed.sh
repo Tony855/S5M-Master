@@ -601,8 +601,20 @@ recovery_domain="all-dot-upstreams-recovered-$(date +%s%N).s5m-lab.test"
 # assert_client_route uses the active transport loop variable; set it
 # explicitly because the recovery probe runs after the UDP/TCP matrix.
 transport=udp
-assert_client_route "$NS_A" "$recovery_domain" A \
-  "$LOG_DIR/proxy-a.log" "$LOG_DIR/proxy-b.log" "$LOG_DIR/dot-a.log" "$LOG_DIR/dot-b.log"
+if ! assert_client_route "$NS_A" "$recovery_domain" A \
+  "$LOG_DIR/proxy-a.log" "$LOG_DIR/proxy-b.log" "$LOG_DIR/dot-a.log" "$LOG_DIR/dot-b.log"; then
+  echo "FAIL: client-A DoT DNS routing did not recover; collect daemon and sidecar evidence before cleanup." >&2
+  docker exec "$SERVER" sh -c 'tail -n 160 /tmp/smartdns.log' >&2 || true
+  echo "=== proxy A relay log ===" >&2
+  tail -n 160 "$LOG_DIR/proxy-a.log" >&2 || true
+  echo "=== proxy B relay log ===" >&2
+  tail -n 80 "$LOG_DIR/proxy-b.log" >&2 || true
+  echo "=== DoT A stdout ===" >&2
+  docker logs "$DOT_A" >&2 || true
+  echo "=== DoT A mounted log ===" >&2
+  cat "$LOG_DIR/dot-a.log" >&2 || true
+  exit 1
+fi
 echo "PASS: client-A DoT DNS routing recovered after the complete upstream outage."
 
 echo "PASS: production-generated SmartDNS completed verified TLS/DoT DNS transactions for A and AAAA over UDP and TCP, isolated each client to its assigned SOCKS/DoT path, and kept unmapped clients fail-closed."
