@@ -14,5 +14,7 @@ COPY .runtime/production-smartdns.conf /etc/smartdns/smartdns.conf
 COPY socks-dot-relay.py /usr/local/bin/socks-dot-relay.py
 COPY dot-test-server.py /usr/local/bin/dot-test-server.py
 COPY .runtime/test-ca.crt /usr/local/share/ca-certificates/s5m-test-dot-ca.crt
-RUN update-ca-certificates
+# Test-only private key for the isolated local DoT endpoint; never used in production.
+COPY .runtime/test-dot.key /etc/ssl/private/s5m-test-dot.key
+RUN chmod 0600 /etc/ssl/private/s5m-test-dot.key && update-ca-certificates
 ENTRYPOINT ["/usr/sbin/smartdns", "-f", "-c", "/etc/smartdns/smartdns.conf"]
