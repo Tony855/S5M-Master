@@ -198,18 +198,24 @@ wait_for_quiet() {
 }
 assert_client_route() {
   local ns="$1" domain="$2" qtype="$3" expected_log="$4" other_log="$5" expected_dot="$6" other_dot="$7"
-  local a_before b_before expected_before other_before
-  a_before="$(log_count "$LOG_DIR/proxy-a.log")"
-  b_before="$(log_count "$LOG_DIR/proxy-b.log")"
-  expected_before="$([[ "$expected_log" == "$LOG_DIR/proxy-a.log" ]] && echo "$a_before" || echo "$b_before")"
-  other_before="$([[ "$other_log" == "$LOG_DIR/proxy-a.log" ]] && echo "$a_before" || echo "$b_before")"
+  local other_before
+  other_before="$(log_count "$other_log")"
 
-  # Each request is unique and the probe validates the actual A/AAAA answer.
+  # Each unique request must complete a real TLS/DoT exchange and return the
+  # deterministic A/AAAA answer. SmartDNS may reuse a pooled SOCKS/TLS session,
+  # so a new CONNECT log line is not required for every DNS question.
   ip netns exec "$ns" python3 "$ROOT/client-probe.py" "$domain" "$transport" "$qtype"
-  wait_for_log_increase "$expected_log" "$expected_before" || {
-    echo "query $domain/$qtype did not reach its assigned SOCKS listener" >&2
+  local expected_connects unexpected
+  expected_connects="$(grep ' CONNECT ' "$expected_log" 2>/dev/null || true)"
+  [[ -n "$expected_connects" ]] || {
+    echo "query $domain/$qtype has no successful connection through its assigned SOCKS listener" >&2
     cat "$LOG_DIR/proxy-a.log" "$LOG_DIR/proxy-b.log" 2>/dev/null || true
     docker exec "$SERVER" cat /tmp/smartdns.log 2>/dev/null || true
+    exit 1
+  }
+  unexpected="$(printf '%s\\n' "$expected_connects" | grep -Ev '^(A|B) CONNECT (1\\.1\\.1\\.1|2606:4700:4700::1111|8\\.8\\.8\\.8|2001:4860:4860::8888):853 -> 127\\.0\\.0\\.1:(8853|8854)$' || true)"
+  [[ -z "$unexpected" ]] || {
+    echo "assigned SOCKS listener connected to an endpoint outside the generated DoT set: $unexpected" >&2
     exit 1
   }
   for _ in $(seq 1 40); do
@@ -225,16 +231,6 @@ assert_client_route() {
     echo "query $domain/$qtype leaked into the other client's DoT upstream" >&2
     exit 1
   fi
-  wait_for_quiet
-
-  # Only generated Cloudflare / Google endpoints may be requested by 6053.
-  local unexpected
-  unexpected="$(tail -n "+$((expected_before + 1))" "$expected_log" | grep -Ev '^(A|B) CONNECT (1\.1\.1\.1|2606:4700:4700::1111|8\.8\.8\.8|2001:4860:4860::8888):853 -> 127\.0\.0\.1:(8853|8854)$' || true)"
-  [[ -z "$unexpected" ]] || {
-    echo "query $domain reached an endpoint outside the generated per-client DoT set: $unexpected" >&2
-    cat "$expected_log" "$other_log" 2>/dev/null || true
-    exit 1
-  }
   [[ "$(log_count "$other_log")" == "$other_before" ]] || {
     echo "query $domain leaked to the other client's SOCKS listener" >&2
     exit 1
