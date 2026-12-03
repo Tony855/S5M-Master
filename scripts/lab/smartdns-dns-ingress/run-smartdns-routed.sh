@@ -289,19 +289,23 @@ for transport in udp tcp; do
   for qtype in A AAAA; do
     a_before="$(log_count "$LOG_DIR/proxy-a.log")"
     b_before="$(log_count "$LOG_DIR/proxy-b.log")"
-    dot_a_before="$(log_count "$LOG_DIR/dot-a.log")"
-    dot_b_before="$(log_count "$LOG_DIR/dot-b.log")"
+    query_name="unmapped-$transport-$qtype-$(date +%s%N).s5m-lab.test"
     ip netns exec "$NS_C" python3 "$ROOT/client-query.py" \
-      "unmapped-$transport-$qtype-$(date +%s%N).s5m-lab.test" SERVFAIL "$transport" "$qtype"
+      "$query_name" SERVFAIL "$transport" "$qtype"
     wait_for_quiet
     [[ "$(log_count "$LOG_DIR/proxy-a.log")" == "$a_before" && "$(log_count "$LOG_DIR/proxy-b.log")" == "$b_before" ]] || {
       echo "unmapped $qtype client unexpectedly reached a named SOCKS listener" >&2
       exit 1
     }
-    [[ "$(log_count "$LOG_DIR/dot-a.log")" == "$dot_a_before" && "$(log_count "$LOG_DIR/dot-b.log")" == "$dot_b_before" ]] || {
-      echo "unmapped $qtype client unexpectedly reached a successful DoT upstream" >&2
+    # DoT servers may still log delayed retries from an earlier mapped query
+    # on an already pooled connection. Attribute leakage by the unique QNAME,
+    # not by unrelated aggregate sidecar log growth. This catches both a new
+    # TLS connection and reuse of an existing TLS session for this client.
+    if grep -Fq "QUERY $query_name $qtype" "$LOG_DIR/dot-a.log" 2>/dev/null || \
+       grep -Fq "QUERY $query_name $qtype" "$LOG_DIR/dot-b.log" 2>/dev/null; then
+      echo "unmapped $qtype client query reached a successful DoT upstream: $query_name" >&2
       exit 1
-    }
+    fi
   done
 done
 
