@@ -68,6 +68,29 @@ jobs:
             scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt
           openssl x509 -in scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt \
             -noout -subject -ext subjectAltName
+          # Trusted-CA certificate with the wrong SAN: SmartDNS must reject it.
+          openssl req -new -newkey rsa:2048 -nodes \
+            -keyout scripts/lab/smartdns-dns-ingress/.runtime/wrong-host.key \
+            -out scripts/lab/smartdns-dns-ingress/.runtime/wrong-host.csr \
+            -subj "/CN=wrong-host.invalid"
+          printf 'subjectAltName=DNS:wrong-host.invalid\nextendedKeyUsage=serverAuth\nkeyUsage=digitalSignature,keyEncipherment\n' > scripts/lab/smartdns-dns-ingress/.runtime/wrong-host.ext
+          openssl x509 -req -in scripts/lab/smartdns-dns-ingress/.runtime/wrong-host.csr \
+            -CA scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt \
+            -CAkey scripts/lab/smartdns-dns-ingress/.runtime/test-dot.key -CAcreateserial \
+            -out scripts/lab/smartdns-dns-ingress/.runtime/wrong-host.crt -days 2 -sha256 \
+            -extfile scripts/lab/smartdns-dns-ingress/.runtime/wrong-host.ext
+          # Correct production hostnames but a CA absent from the container trust store.
+          openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 2 \
+            -keyout scripts/lab/smartdns-dns-ingress/.runtime/untrusted-dot.key \
+            -out scripts/lab/smartdns-dns-ingress/.runtime/untrusted-dot.crt \
+            -subj "/CN=cloudflare-dns.com" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth" \
+            -addext "subjectAltName=DNS:cloudflare-dns.com,DNS:dns.google"
+          for artifact in wrong-host.crt wrong-host.key untrusted-dot.crt untrusted-dot.key; do
+            test -s "scripts/lab/smartdns-dns-ingress/.runtime/$artifact"
+          done
       - name: Syntax-check routed DoT test harness
         run: |
           python3 -m py_compile \
