@@ -75,6 +75,8 @@ fi
 # Shared OCI identity checks for both supported Agent deployment entry points.
 # This intentionally accepts only the two canonical GHCR packages from this repo.
 S5M_OFFICIAL_IMAGE_SOURCE="https://github.com/Tony855/S5M-Master"
+# Accept already-published official images during the repository provenance migration.
+S5M_LEGACY_IMAGE_SOURCE="https://github.com/Tony855/S5M-Agent-SmartDNS"
 
 s5m_validate_image_identity() {
   local image_ref="${1:-}" variant="${2:-any}" metadata source revision repository
@@ -100,7 +102,7 @@ s5m_validate_image_identity() {
   }
   source="${metadata%%|*}"
   revision="${metadata#*|}"
-  if [[ "$source" != "$S5M_OFFICIAL_IMAGE_SOURCE" ]]; then
+  if [[ "$source" != "$S5M_OFFICIAL_IMAGE_SOURCE" && "$source" != "$S5M_LEGACY_IMAGE_SOURCE" ]]; then
     printf '[S5M-Agent][ERROR] 镜像来源不匹配：%s（source=%s）\n' "$image_ref" "$source" >&2
     return 1
   fi
