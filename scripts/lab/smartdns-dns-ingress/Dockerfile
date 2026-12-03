@@ -11,5 +11,8 @@ RUN set -eux; \
     /usr/local/bin/mihomo -v
 COPY .runtime/smartdns /usr/sbin/smartdns
 COPY .runtime/production-smartdns.conf /etc/smartdns/smartdns.conf
-COPY socks-observer.py /usr/local/bin/socks-observer.py
+COPY socks-dot-relay.py /usr/local/bin/socks-dot-relay.py
+COPY dot-test-server.py /usr/local/bin/dot-test-server.py
+COPY .runtime/test-ca.crt /usr/local/share/ca-certificates/s5m-test-dot-ca.crt
+RUN update-ca-certificates
 ENTRYPOINT ["/usr/sbin/smartdns", "-f", "-c", "/etc/smartdns/smartdns.conf"]
