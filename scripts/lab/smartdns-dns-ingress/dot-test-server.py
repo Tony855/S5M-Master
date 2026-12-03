@@ -71,7 +71,10 @@ class Handler(socketserver.BaseRequestHandler):
                 packet = read_exact(tls, size)
                 response = answer(packet)
                 tls.sendall(struct.pack("!H", len(response)) + response)
-        except (ConnectionError, OSError, ssl.SSLError):
+        except ssl.SSLError as exc:
+            log(f"TLS_REJECT {type(exc).__name__}: {exc}")
+            return
+        except (ConnectionError, OSError):
             return
         except Exception as exc:
             log(f"ERROR {type(exc).__name__}: {exc}")
