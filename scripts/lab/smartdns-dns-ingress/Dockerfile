@@ -16,5 +16,5 @@ COPY dot-test-server.py /usr/local/bin/dot-test-server.py
 COPY .runtime/test-ca.crt /usr/local/share/ca-certificates/s5m-test-dot-ca.crt
 # Test-only private key for the isolated local DoT endpoint; never used in production.
 COPY .runtime/test-dot.key /etc/ssl/private/s5m-test-dot.key
-RUN chmod 0644 /etc/ssl/private/s5m-test-dot.key && update-ca-certificates
+RUN chmod 0600 /etc/ssl/private/s5m-test-dot.key && update-ca-certificates
 ENTRYPOINT ["/usr/sbin/smartdns", "-f", "-c", "/etc/smartdns/smartdns.conf"]
