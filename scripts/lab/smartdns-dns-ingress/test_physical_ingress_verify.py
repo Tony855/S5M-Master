@@ -45,7 +45,7 @@ def ipv6_udp(src, dst, sport, dport, payload, hop_by_hop=False):
                      next_header, 64, VERIFY.ipaddress.ip_address(src).packed,
                      VERIFY.ipaddress.ip_address(dst).packed)
     if hop_by_hop:
-        ip += struct.pack("!BB6s", 17, 0, b"\\x00" * 6)
+        ip += struct.pack("!BB6s", 17, 0, b"\x00" * 6)
     return ip + udp
 
 
@@ -58,7 +58,7 @@ def ipv6_tcp(src, dst, sport, dport, seq, ack, flags=0x02, payload=b""):
 
 
 def ethernet_ipv6(ip_packet):
-    return b"\\x00" * 12 + struct.pack("!H", 0x86DD) + ip_packet
+    return b"\x00" * 12 + struct.pack("!H", 0x86DD) + ip_packet
 
 
 class PhysicalIngressVerifierTests(unittest.TestCase):
