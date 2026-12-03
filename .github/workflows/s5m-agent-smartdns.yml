@@ -535,18 +535,18 @@ jobs:
           docker exec "$container" sh -ec '
             set -x
             domestic="$(dig +short +time=8 +tries=1 @127.0.0.1 -p 5353 www.qq.com TXT)"
-            printf "Mihomo policy domestic www.qq.com TXT -> %s\\n" "$domestic"
-            printf "%s\\n" "$domestic" | grep -q .
+            printf "Mihomo policy domestic www.qq.com TXT -> %s\n" "$domestic"
+            printf "%s\n" "$domestic" | grep -q .
             international="$(dig +short +time=8 +tries=1 @127.0.0.1 -p 5353 cloudflare.com TXT)"
-            printf "Mihomo policy international cloudflare.com TXT -> %s\\n" "$international"
-            printf "%s\\n" "$international" | grep -q .
+            printf "Mihomo policy international cloudflare.com TXT -> %s\n" "$international"
+            printf "%s\n" "$international" | grep -q .
           '
-          docker logs "$container" 2>&1 | grep -E 'result: www\\.qq\\.com, .*qtype: 16, .*group: china-dot' || {
+          docker logs "$container" 2>&1 | grep -E 'result: www\.qq\.com, .*qtype: 16, .*group: china-dot' || {
             echo "Mihomo geosite:cn policy did not reach SmartDNS china-dot group on 6054" >&2
             docker logs "$container" >&2 || true
             exit 1
           }
-          docker logs "$container" 2>&1 | grep -E 'result: cloudflare\\.com, .*qtype: 16, .*group: default' || {
+          docker logs "$container" 2>&1 | grep -E 'result: cloudflare\.com, .*qtype: 16, .*group: default' || {
             echo "Mihomo international policy did not reach SmartDNS default group on 6053" >&2
             docker logs "$container" >&2 || true
             exit 1
