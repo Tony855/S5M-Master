@@ -28,11 +28,14 @@ class Handler(socketserver.BaseRequestHandler):
     def handle(self):
         client = self.request
         upstream = None
+        peer = f"{self.client_address[0]}:{self.client_address[1]}"
+        log(f"TCP_ACCEPT peer={peer}")
         try:
             version, count = read_exact(client, 2)
             if version != 5:
                 return
             methods = read_exact(client, count)
+            log(f"SOCKS_GREETING peer={peer} methods={methods.hex()}")
             if 0 not in methods:
                 client.sendall(b"\x05\xff")
                 return
@@ -51,11 +54,17 @@ class Handler(socketserver.BaseRequestHandler):
             else:
                 return
             port = struct.unpack("!H", read_exact(client, 2))[0]
+            log(f"SOCKS_REQUEST peer={peer} command={command} target={host}:{port}")
             if port != 853:
                 client.sendall(b"\x05\x02\x00\x01\x00\x00\x00\x00\x00\x00")
                 log(f"REJECT {host}:{port}")
                 return
-            upstream = socket.create_connection(("127.0.0.1", TARGET_PORT), timeout=3)
+            try:
+                upstream = socket.create_connection(("127.0.0.1", TARGET_PORT), timeout=3)
+            except OSError as exc:
+                log(f"UPSTREAM_CONNECT_FAILED peer={peer} target=127.0.0.1:{TARGET_PORT} error={type(exc).__name__}: {exc}")
+                client.sendall(b"\\x05\\x05\\x00\\x01\\x00\\x00\\x00\\x00\\x00\\x00")
+                return
             client.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")
             client.settimeout(None)
             upstream.settimeout(None)
@@ -72,7 +81,7 @@ class Handler(socketserver.BaseRequestHandler):
                     target = upstream if source is client else client
                     target.sendall(data)
         except (ConnectionError, OSError, ValueError) as exc:
-            log(f"ERROR {type(exc).__name__}: {exc}")
+            log(f"HANDSHAKE_OR_RELAY_ERROR peer={peer} {type(exc).__name__}: {exc}")
         finally:
             if upstream is not None:
                 try: upstream.close()
