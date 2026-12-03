@@ -63,7 +63,7 @@ class Handler(socketserver.BaseRequestHandler):
                 upstream = socket.create_connection(("127.0.0.1", TARGET_PORT), timeout=3)
             except OSError as exc:
                 log(f"UPSTREAM_CONNECT_FAILED peer={peer} target=127.0.0.1:{TARGET_PORT} error={type(exc).__name__}: {exc}")
-                client.sendall(b"\\x05\\x05\\x00\\x01\\x00\\x00\\x00\\x00\\x00\\x00")
+                client.sendall(b"\x05\x05\x00\x01\x00\x00\x00\x00\x00\x00")
                 return
             client.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")
             client.settimeout(None)
