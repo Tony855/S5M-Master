@@ -102,7 +102,7 @@ for _ in range(20):
     try:
         rcode, answers = parse(exchange())
         if EXPECTED == "SERVFAIL" and rcode == 2 and not answers:
-            print(f"PASS {TRANSPORT} {NAME} {QTYPE_NAME} returned SERVFAIL for an unmapped client (fail-closed)")
+            print(f"PASS {TRANSPORT} {NAME} {QTYPE_NAME} returned SERVFAIL (fail-closed)")
             sys.exit(0)
         if rcode != 0:
             raise ValueError(f"DNS response has unexpected RCODE={rcode}")
