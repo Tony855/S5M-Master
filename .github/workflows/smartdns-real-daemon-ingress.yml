@@ -68,6 +68,14 @@ jobs:
             scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt
           openssl x509 -in scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt \
             -noout -subject -ext subjectAltName
+      - name: Syntax-check routed DoT test harness
+        run: |
+          python3 -m py_compile \
+            scripts/lab/smartdns-dns-ingress/dot-test-server.py \
+            scripts/lab/smartdns-dns-ingress/socks-dot-relay.py \
+            scripts/lab/smartdns-dns-ingress/client-probe.py \
+            scripts/lab/smartdns-dns-ingress/client-query.py
+          bash -n scripts/lab/smartdns-dns-ingress/run-smartdns-routed.sh
       - name: Build the pinned SmartDNS daemon
         run: |
           docker build --target smartdns-builder --tag s5m-smartdns-lab-builder -f s5m-agent/Dockerfile.smartdns .
