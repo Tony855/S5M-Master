@@ -86,7 +86,7 @@ done
 if docker exec "$DNS" dig @127.0.0.1 -p 6053 isolated-control.example.com A +time=2 +tries=1 +noall +comments 2>&1 | grep -q 'status: NOERROR'; then
   echo "FAIL: unmatched 6053 client unexpectedly resolved via shared 6054" >&2; exit 1
 fi
-tcpdump -i any -U -w "$PCAP" '(udp dst port 53 or tcp dst port 53 or tcp dst port 443)' >/dev/null 2>&1 &
+nsenter -t "$PID" -n tcpdump -i any -U -w "$PCAP" '(udp dst port 53 or tcp dst port 53 or tcp dst port 443)' >/dev/null 2>&1 &
 CAPTURE=$!
 sleep .5
 stop_servers
