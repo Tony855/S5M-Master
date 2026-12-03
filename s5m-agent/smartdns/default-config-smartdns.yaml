@@ -26,6 +26,8 @@ dns:
   fake-ip-filter-mode: blacklist
   fake-ip-filter:
     - "*.lan"
+    - "*.local"
+    - "geosite:private"
     - "v2net.cc"
     - "*.v2net.cc"
     - "+.v2net.cc"
