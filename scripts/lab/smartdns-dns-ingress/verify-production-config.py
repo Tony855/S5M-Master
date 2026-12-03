@@ -61,11 +61,16 @@ for cidr, (group_name, proxy_name) in expected_clients.items():
     proxy_lines = [line for line in lines if line.startswith("proxy-server ") and f"-name {proxy_name}" in line]
     if len(proxy_lines) != 1 or f"socks5://127.0.0.1:{proxy_name.rsplit('-', 1)[1]}" not in proxy_lines[0]:
         raise SystemExit(f"FAIL: missing or mismatched SOCKS mapping for {cidr}")
-    upstreams = [line for line in block if line.startswith("server-tls ")]
+    # Production emits server-tls declarations before group-begin; the
+    # group name on each declaration is the association, not textual nesting.
+    upstreams = [
+        line for line in lines
+        if line.startswith("server-tls ") and f"-group {group_name}" in line
+    ]
     if len(upstreams) != 4:
         raise SystemExit(f"FAIL: expected four generated DoT endpoints for {cidr}, got {len(upstreams)}")
     for line in upstreams:
-        if f"-group {group_name}" not in line or f"-proxy {proxy_name}" not in line or "-exclude-default-group" not in line:
+        if f"-proxy {proxy_name}" not in line or "-exclude-default-group" not in line:
             raise SystemExit(f"FAIL: client DoT endpoint escapes its assigned group/proxy: {line}")
 
 print("PASS: production SmartDNS config has the expected 6053/6054/6055 topology and exact per-client SOCKS/DoT mappings.")
