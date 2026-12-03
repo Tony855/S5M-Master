@@ -252,12 +252,12 @@ assert_client_route() {
     echo "query $domain/$qtype has no successful connection through its assigned SOCKS listener" >&2
     cat "$LOG_DIR/proxy-a.log" "$LOG_DIR/proxy-b.log" 2>/dev/null || true
     docker exec "$SERVER" cat /tmp/smartdns.log 2>/dev/null || true
-    exit 1
+    return 1
   }
   unexpected="$(printf '%s\n' "$expected_connects" | grep -Ev '^(A|B) CONNECT (1\.1\.1\.1|2606:4700:4700::1111|8\.8\.8\.8|2001:4860:4860::8888):853 -> 127\.0\.0\.1:(8853|8854)$' || true)"
   [[ -z "$unexpected" ]] || {
     echo "assigned SOCKS listener connected to an endpoint outside the generated DoT set: $unexpected" >&2
-    exit 1
+    return 1
   }
   for _ in $(seq 1 40); do
     grep -Fq "QUERY $domain_dns_canonical $qtype" "$expected_dot" 2>/dev/null && break
@@ -266,15 +266,15 @@ assert_client_route() {
   grep -Fq "QUERY $domain_dns_canonical $qtype" "$expected_dot" || {
     echo "successful DNS transaction did not reach the DoT server assigned to this client: $domain/$qtype" >&2
     cat "$expected_dot" "$other_dot" 2>/dev/null || true
-    exit 1
+    return 1
   }
   if grep -Fq "QUERY $domain_dns_canonical $qtype" "$other_dot" 2>/dev/null; then
     echo "query $domain/$qtype leaked into the other client's DoT upstream" >&2
-    exit 1
+    return 1
   fi
   [[ "$(log_count "$other_log")" == "$other_before" ]] || {
     echo "query $domain leaked to the other client's SOCKS listener" >&2
-    exit 1
+    return 1
   }
 }
 
