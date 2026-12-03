@@ -344,6 +344,37 @@ for transport in udp tcp; do
   done
 done
 
+# SmartDNS pools DoT upstream TCP sessions. Replacing the test sidecar alone
+# does not guarantee a fresh TLS handshake: the daemon may retain a connection
+# to the previous listener. Restart only the SmartDNS process after each
+# certificate swap so the next query must establish a new SOCKS/DoT session.
+restart_smartdns_for_tls_negative() {
+  docker exec "$SERVER" sh -c '
+    pids="$(pidof smartdns 2>/dev/null || true)"
+    [ -n "$pids" ] || { echo "SmartDNS process is not running before TLS negative restart" >&2; exit 1; }
+    kill -TERM $pids
+    stopped=0
+    for _ in $(seq 1 40); do
+      pids="$(pidof smartdns 2>/dev/null || true)"
+      if [ -z "$pids" ]; then stopped=1; break; fi
+      sleep 0.25
+    done
+    [ "$stopped" -eq 1 ] || { echo "SmartDNS did not stop before TLS negative restart" >&2; exit 1; }
+  '
+  docker exec -d "$SERVER" /bin/sh -c '/usr/sbin/smartdns -f -c /etc/smartdns/smartdns.conf >>/tmp/smartdns.log 2>&1'
+  for _ in $(seq 1 40); do
+    if docker exec "$SERVER" sh -c 'pidof smartdns >/dev/null 2>&1' && \
+       docker exec "$SERVER" python3 -c 'import socket; s=socket.create_connection(("172.31.0.10",6055),timeout=1); s.close()' >/dev/null 2>&1; then
+      echo "PASS: SmartDNS restarted with fresh DoT connection state for TLS negative control."
+      return 0
+    fi
+    sleep 0.25
+  done
+  echo "FAIL: SmartDNS did not return with routed TCP ingress after TLS negative restart" >&2
+  docker exec "$SERVER" cat /tmp/smartdns.log >&2 || true
+  return 1
+}
+
 # Exercise certificate failures inside the real SmartDNS daemon, not only in a
 # standalone TLS client. Each client-A DoT endpoint is routed through proxy A
 # to this single local TLS server, so a failed handshake must produce SERVFAIL.
@@ -362,6 +393,7 @@ run_tls_negative_case() {
     sleep 0.25
   done
   grep -q '^READY ' "$bad_log" || { docker logs "$DOT_A"; echo "negative TLS server failed to start: $label" >&2; exit 1; }
+  restart_smartdns_for_tls_negative
   for transport in udp tcp; do
     for qtype in A AAAA; do
       proxy_a_before="$(log_count "$LOG_DIR/proxy-a.log")"
