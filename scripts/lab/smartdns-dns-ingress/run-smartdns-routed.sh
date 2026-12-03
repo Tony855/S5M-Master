@@ -131,12 +131,12 @@ docker run -d --name "$DOT_A" --restart no --network "container:$SERVER" \
   -v "$ROOT/.runtime:/test-certs:ro" -v "$LOG_DIR:/logs" \
   --cap-drop ALL --security-opt no-new-privileges:true --entrypoint python3 \
   s5m-smartdns-routed-lab /usr/local/bin/dot-test-server.py \
-  /test-certs/test-ca.crt /test-certs/test-dot.key 8853 /logs/dot-a.log >/dev/null
+  /test-certs/test-ca.crt /etc/ssl/private/s5m-test-dot.key 8853 /logs/dot-a.log >/dev/null
 docker run -d --name "$DOT_B" --restart no --network "container:$SERVER" \
   -v "$ROOT/.runtime:/test-certs:ro" -v "$LOG_DIR:/logs" \
   --cap-drop ALL --security-opt no-new-privileges:true --entrypoint python3 \
   s5m-smartdns-routed-lab /usr/local/bin/dot-test-server.py \
-  /test-certs/test-ca.crt /test-certs/test-dot.key 8854 /logs/dot-b.log >/dev/null
+  /test-certs/test-ca.crt /etc/ssl/private/s5m-test-dot.key 8854 /logs/dot-b.log >/dev/null
 docker run -d --name "$PROXY_A" --restart no --network "container:$SERVER" -v "$LOG_DIR:/logs" \
   --cap-drop ALL --security-opt no-new-privileges:true --entrypoint python3 \
   s5m-smartdns-routed-lab /usr/local/bin/socks-dot-relay.py 19091 A 8853 /logs/proxy-a.log >/dev/null
