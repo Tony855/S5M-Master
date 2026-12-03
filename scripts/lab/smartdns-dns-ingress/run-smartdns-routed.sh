@@ -13,10 +13,12 @@ NS_C=s5m-smart-client-c
 PROXY_A=s5m-smart-socks-a
 PROXY_B=s5m-smart-socks-b
 MIHOMO=s5m-mihomo-real-listener-lab
+DOT_A=s5m-smartdns-dot-a
+DOT_B=s5m-smartdns-dot-b
 LOG_DIR=""
 LIFECYCLE_DIR=""
 cleanup() {
-  docker rm -f "$MIHOMO" "$PROXY_A" "$PROXY_B" "$SERVER" >/dev/null 2>&1 || true
+  docker rm -f "$MIHOMO" "$PROXY_A" "$PROXY_B" "$DOT_A" "$DOT_B" "$SERVER" >/dev/null 2>&1 || true
   docker network rm "$NET_IN" >/dev/null 2>&1 || true
   if [[ -n "$LIFECYCLE_DIR" && -f "$LIFECYCLE_DIR/firewall.json" ]]; then
     S5M_INGRESS_ATTESTATION="$LIFECYCLE_DIR/attestation.json" \
@@ -119,12 +121,33 @@ route="$(docker exec "$SERVER" ip route show default)"
 echo "PASS: container keeps default bridge egress route via $default_gateway while routed LAN ingress is attached at 172.31.0.10."
 
 LOG_DIR="$(mktemp -d)"
+# Each client proxy terminates at a distinct local DoT server. Both servers
+# present a trusted certificate with the exact production TLS hostnames.
+docker run -d --name "$DOT_A" --restart no --network "container:$SERVER" \
+  -v "$ROOT/.runtime:/test-certs:ro" -v "$LOG_DIR:/logs" \
+  --cap-drop ALL --security-opt no-new-privileges:true --entrypoint python3 \
+  s5m-smartdns-routed-lab /usr/local/bin/dot-test-server.py \
+  /test-certs/test-ca.crt /test-certs/test-dot.key 8853 /logs/dot-a.log >/dev/null
+docker run -d --name "$DOT_B" --restart no --network "container:$SERVER" \
+  -v "$ROOT/.runtime:/test-certs:ro" -v "$LOG_DIR:/logs" \
+  --cap-drop ALL --security-opt no-new-privileges:true --entrypoint python3 \
+  s5m-smartdns-routed-lab /usr/local/bin/dot-test-server.py \
+  /test-certs/test-ca.crt /test-certs/test-dot.key 8854 /logs/dot-b.log >/dev/null
 docker run -d --name "$PROXY_A" --restart no --network "container:$SERVER" -v "$LOG_DIR:/logs" \
   --cap-drop ALL --security-opt no-new-privileges:true --entrypoint python3 \
-  s5m-smartdns-routed-lab /usr/local/bin/socks-observer.py 19091 /logs/proxy-a.log >/dev/null
+  s5m-smartdns-routed-lab /usr/local/bin/socks-dot-relay.py 19091 A 8853 /logs/proxy-a.log >/dev/null
 docker run -d --name "$PROXY_B" --restart no --network "container:$SERVER" -v "$LOG_DIR:/logs" \
   --cap-drop ALL --security-opt no-new-privileges:true --entrypoint python3 \
-  s5m-smartdns-routed-lab /usr/local/bin/socks-observer.py 19092 /logs/proxy-b.log >/dev/null
+  s5m-smartdns-routed-lab /usr/local/bin/socks-dot-relay.py 19092 B 8854 /logs/proxy-b.log >/dev/null
+for _ in $(seq 1 40); do
+  if grep -q '^READY ' "$LOG_DIR/dot-a.log" 2>/dev/null && \
+     grep -q '^READY ' "$LOG_DIR/dot-b.log" 2>/dev/null && \
+     grep -q '^A READY ' "$LOG_DIR/proxy-a.log" 2>/dev/null && \
+     grep -q '^B READY ' "$LOG_DIR/proxy-b.log" 2>/dev/null; then break; fi
+  sleep 0.25
+done
+grep -q '^READY ' "$LOG_DIR/dot-a.log" && grep -q '^READY ' "$LOG_DIR/dot-b.log"
+grep -q '^A READY ' "$LOG_DIR/proxy-a.log" && grep -q '^B READY ' "$LOG_DIR/proxy-b.log"
 mkdir -p "$LOG_DIR/mihomo"
 docker run -d --name "$MIHOMO" --restart no --network "container:$SERVER" \
   -v "$ROOT/mihomo-per-client.yaml:/etc/mihomo/config.yaml:ro" -v "$LOG_DIR:/logs" \
@@ -176,53 +199,72 @@ wait_for_quiet() {
   return 1
 }
 assert_client_route() {
-  local ns="$1" domain="$2" expected_log="$3" other_log="$4"
-  local a_before b_before expected_before unexpected
+  local ns="$1" domain="$2" qtype="$3" expected_log="$4" other_log="$5" expected_dot="$6" other_dot="$7"
+  local a_before b_before expected_before other_before
   a_before="$(log_count "$LOG_DIR/proxy-a.log")"
   b_before="$(log_count "$LOG_DIR/proxy-b.log")"
   expected_before="$([[ "$expected_log" == "$LOG_DIR/proxy-a.log" ]] && echo "$a_before" || echo "$b_before")"
+  other_before="$([[ "$other_log" == "$LOG_DIR/proxy-a.log" ]] && echo "$a_before" || echo "$b_before")"
 
-  # Unique uncached name per client / transport / attempt. The generated
-  # production config has no fixture-only static answers or domestic rules.
-  ip netns exec "$ns" python3 "$ROOT/client-probe.py" "$domain" "$transport"
+  # Each request is unique and the probe validates the actual A/AAAA answer.
+  ip netns exec "$ns" python3 "$ROOT/client-probe.py" "$domain" "$transport" "$qtype"
   wait_for_log_increase "$expected_log" "$expected_before" || {
-    echo "query $domain did not reach its assigned client SOCKS listener" >&2
+    echo "query $domain/$qtype did not reach its assigned SOCKS listener" >&2
     cat "$LOG_DIR/proxy-a.log" "$LOG_DIR/proxy-b.log" 2>/dev/null || true
     docker exec "$SERVER" cat /tmp/smartdns.log 2>/dev/null || true
     exit 1
   }
+  for _ in $(seq 1 40); do
+    grep -Fq "QUERY $domain $qtype" "$expected_dot" 2>/dev/null && break
+    sleep 0.25
+  done
+  grep -Fq "QUERY $domain $qtype" "$expected_dot" || {
+    echo "successful DNS transaction did not reach the DoT server assigned to this client: $domain/$qtype" >&2
+    cat "$expected_dot" "$other_dot" 2>/dev/null || true
+    exit 1
+  }
+  if grep -Fq "QUERY $domain $qtype" "$other_dot" 2>/dev/null; then
+    echo "query $domain/$qtype leaked into the other client's DoT upstream" >&2
+    exit 1
+  fi
   wait_for_quiet
 
-  # Both IPv4 and IPv6 Cloudflare / Google DoT endpoints are valid members
-  # of each generated per-client group. We assert listener isolation here,
-  # not which healthy upstream wins a parallel/retry race.
-  unexpected="$(tail -n "+$((expected_before + 1))" "$expected_log" | grep -Ev '^CONNECT (1\.1\.1\.1|2606:4700:4700::1111|8\.8\.8\.8|2001:4860:4860::8888):853$' || true)"
+  # Only generated Cloudflare / Google endpoints may be requested by 6053.
+  local unexpected
+  unexpected="$(tail -n "+$((expected_before + 1))" "$expected_log" | grep -Ev '^(A|B) CONNECT (1\.1\.1\.1|2606:4700:4700::1111|8\.8\.8\.8|2001:4860:4860::8888):853 -> 127\.0\.0\.1:(8853|8854)$' || true)"
   [[ -z "$unexpected" ]] || {
     echo "query $domain reached an endpoint outside the generated per-client DoT set: $unexpected" >&2
     cat "$expected_log" "$other_log" 2>/dev/null || true
     exit 1
   }
-  if [[ "$other_log" == "$LOG_DIR/proxy-a.log" ]]; then
-    [[ "$(log_count "$other_log")" == "$a_before" ]] || { echo "query $domain leaked to client A SOCKS listener" >&2; exit 1; }
-  else
-    [[ "$(log_count "$other_log")" == "$b_before" ]] || { echo "query $domain leaked to client B SOCKS listener" >&2; exit 1; }
-  fi
+  [[ "$(log_count "$other_log")" == "$other_before" ]] || {
+    echo "query $domain leaked to the other client's SOCKS listener" >&2
+    exit 1
+  }
 }
 
 for transport in udp tcp; do
-  assert_client_route "$NS_A" "client-a-$transport-$(date +%s%N).s5m-lab.test" "$LOG_DIR/proxy-a.log" "$LOG_DIR/proxy-b.log"
-  assert_client_route "$NS_B" "client-b-$transport-$(date +%s%N).s5m-lab.test" "$LOG_DIR/proxy-b.log" "$LOG_DIR/proxy-a.log"
+  for qtype in A AAAA; do
+    assert_client_route "$NS_A" "client-a-$transport-$qtype-$(date +%s%N).s5m-lab.test" "$qtype" "$LOG_DIR/proxy-a.log" "$LOG_DIR/proxy-b.log" "$LOG_DIR/dot-a.log" "$LOG_DIR/dot-b.log"
+    assert_client_route "$NS_B" "client-b-$transport-$qtype-$(date +%s%N).s5m-lab.test" "$qtype" "$LOG_DIR/proxy-b.log" "$LOG_DIR/proxy-a.log" "$LOG_DIR/dot-b.log" "$LOG_DIR/dot-a.log"
+  done
 
   # Unmapped client must receive SERVFAIL and must not reach either named
-  # per-client SOCKS listener. This validates production fail-closed behavior.
+  # per-client SOCKS listener or either successful DoT upstream.
   a_before="$(log_count "$LOG_DIR/proxy-a.log")"
   b_before="$(log_count "$LOG_DIR/proxy-b.log")"
+  dot_a_before="$(log_count "$LOG_DIR/dot-a.log")"
+  dot_b_before="$(log_count "$LOG_DIR/dot-b.log")"
   ip netns exec "$NS_C" python3 "$ROOT/client-query.py" "unmapped-$transport-$(date +%s%N).s5m-lab.test" SERVFAIL "$transport"
   wait_for_quiet
   [[ "$(log_count "$LOG_DIR/proxy-a.log")" == "$a_before" && "$(log_count "$LOG_DIR/proxy-b.log")" == "$b_before" ]] || {
     echo "unmapped client unexpectedly reached a named SOCKS listener" >&2
     exit 1
   }
+  [[ "$(log_count "$LOG_DIR/dot-a.log")" == "$dot_a_before" && "$(log_count "$LOG_DIR/dot-b.log")" == "$dot_b_before" ]] || {
+    echo "unmapped client unexpectedly reached a successful DoT upstream" >&2
+    exit 1
+  }
 done
-echo "PASS: real SmartDNS loaded the production-generated config, routed mapped clients only through their assigned Mihomo SOCKS listeners, and kept unmapped clients fail-closed over UDP and TCP."
-echo "LIMIT: same-host IPv4 lab only; the SOCKS observers deliberately reject tunnels, so successful TLS/DoT/DNS egress is not proven. Agent deployment, IPv6, physical LAN/router acceptance and production proxy egress remain separate acceptance gates."
+echo "PASS: production-generated SmartDNS completed verified TLS/DoT DNS transactions for A and AAAA over UDP and TCP, isolated each client to its assigned SOCKS/DoT path, and kept unmapped clients fail-closed."
+echo "LIMIT: same-host IPv4 ingress lab only; Agent deployment, IPv6 client ingress, physical LAN/router acceptance and production proxy egress remain separate acceptance gates."
