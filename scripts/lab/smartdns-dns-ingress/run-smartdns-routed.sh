@@ -175,10 +175,8 @@ wait_for_quiet() {
   local previous_a previous_b current_a current_b stable=0
   previous_a="$(log_count "$LOG_DIR/proxy-a.log")"
   previous_b="$(log_count "$LOG_DIR/proxy-b.log")"
-  # The test SOCKS observers deliberately reject the tunnel after logging
-  # the CONNECT target. SmartDNS may retry a failed DoT attempt after a delay,
-  # so require a longer quiet window before attributing later CONNECTs to the
-  # next DNS question.
+  # SmartDNS can retry DoT attempts after a delay. Require a stable
+  # interval before attributing subsequent CONNECTs to the next DNS question.
   for _ in $(seq 1 40); do
     sleep 0.25
     current_a="$(log_count "$LOG_DIR/proxy-a.log")"
@@ -192,7 +190,7 @@ wait_for_quiet() {
     previous_a="$current_a"
     previous_b="$current_b"
   done
-  echo "SOCKS observers did not become quiet; proxy-a log:" >&2
+  echo "SOCKS relays did not become quiet; proxy-a log:" >&2
   cat "$LOG_DIR/proxy-a.log" 2>/dev/null >&2 || true
   echo "proxy-b log:" >&2
   cat "$LOG_DIR/proxy-b.log" 2>/dev/null >&2 || true
