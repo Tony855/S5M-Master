@@ -522,5 +522,46 @@ if [[ -s "$LOG_DIR/unexpected-dns-egress.txt" ]]; then
   exit 1
 fi
 echo "PASS: no outbound DNS/DoH packets to port 53 or 443 during invalid-CA/SNI failures."
+
+# Exercise a complete outage of the client-A DoT pool. The two Cloudflare/Google
+# upstream addresses in this isolated production-generated client group both
+# traverse SOCKS relay A, which terminates at DOT_A. Stopping that one endpoint
+# therefore makes every configured upstream for this client group unavailable.
+# Require SERVFAIL over both client transports and both address families, with
+# no successful DNS transaction, then restore the endpoint and prove recovery.
+docker stop "$DOT_A" >/dev/null
+for transport in udp tcp; do
+  for qtype in A AAAA; do
+    query_name="all-dot-upstreams-down-$transport-$qtype-$(date +%s%N).s5m-lab.test"
+    ip netns exec "$NS_A" python3 "$ROOT/client-query.py" \
+      "$query_name" SERVFAIL "$transport" "$qtype"
+    if grep -Fq "QUERY $query_name" "$LOG_DIR/dot-a.log"; then
+      echo "FAIL: DNS query reached an unavailable DoT upstream: $query_name" >&2
+      exit 1
+    fi
+  done
+done
+grep -q '^A UPSTREAM_CONNECT_FAILED ' "$LOG_DIR/proxy-a.log" || {
+  echo "FAIL: outage test did not prove failed upstream connections at the assigned SOCKS relay" >&2
+  tail -n 80 "$LOG_DIR/proxy-a.log" >&2 || true
+  exit 1
+}
+echo "PASS: all client-A DoT upstreams unavailable returned SERVFAIL for A/AAAA over UDP/TCP."
+
+docker start "$DOT_A" >/dev/null
+for _ in $(seq 1 40); do
+  if grep -q '^READY ' "$LOG_DIR/dot-a.log" 2>/dev/null; then break; fi
+  sleep 0.25
+done
+grep -q '^READY ' "$LOG_DIR/dot-a.log" || {
+  docker logs "$DOT_A" >&2 || true
+  echo "FAIL: DoT endpoint did not recover after all-upstream outage" >&2
+  exit 1
+}
+recovery_domain="all-dot-upstreams-recovered-$(date +%s%N).s5m-lab.test"
+assert_client_route "$NS_A" "$recovery_domain" udp A \
+  "$LOG_DIR/proxy-a.log" "$LOG_DIR/proxy-b.log" "$LOG_DIR/dot-a.log" "$LOG_DIR/dot-b.log"
+echo "PASS: client-A DoT DNS routing recovered after the complete upstream outage."
+
 echo "PASS: production-generated SmartDNS completed verified TLS/DoT DNS transactions for A and AAAA over UDP and TCP, isolated each client to its assigned SOCKS/DoT path, and kept unmapped clients fail-closed."
 echo "LIMIT: same-host IPv4 ingress lab only; Agent deployment, IPv6 client ingress, physical LAN/router acceptance and production proxy egress remain separate acceptance gates."
