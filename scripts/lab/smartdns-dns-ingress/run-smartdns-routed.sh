@@ -181,6 +181,7 @@ assert_upstream_route() {
   wait_for_log_increase "$expected_log" "$expected_before" || {
     echo "query $domain did not reach expected per-client SOCKS listener" >&2
     cat "$LOG_DIR/proxy-a.log" "$LOG_DIR/proxy-b.log" 2>/dev/null || true
+    docker exec "$SERVER" cat /tmp/smartdns.log 2>/dev/null || true
     exit 1
   }
   wait_for_quiet
