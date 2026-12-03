@@ -527,6 +527,16 @@ echo "PASS: no outbound DNS/DoH packets to port 53 or 443 during invalid-CA/SNI 
 # upstream addresses in this isolated production-generated client group both
 # traverse SOCKS relay A, which terminates at DOT_A. Stopping that one endpoint
 # therefore makes every configured upstream for this client group unavailable.
+# Capture the SmartDNS network namespace throughout the outage to reject both
+# plaintext DNS and DoH fallback while every configured upstream is unavailable.
+nsenter -t "$SMARTDNS_PID" -n tcpdump -U -nn -i any -w "$LOG_DIR/outage-dns-egress.pcap" '(dst port 53 or dst port 443)' >"$LOG_DIR/outage-tcpdump.log" 2>&1 &
+CAPTURE_PID=$!
+sleep 1
+kill -0 "$CAPTURE_PID" 2>/dev/null || {
+  cat "$LOG_DIR/outage-tcpdump.log" >&2
+  echo "FAIL: upstream-outage DNS/DoH capture did not start" >&2
+  exit 1
+}
 # Require SERVFAIL over both client transports and both address families, with
 # no successful DNS transaction, then restore the endpoint and prove recovery.
 docker stop "$DOT_A" >/dev/null
@@ -547,6 +557,25 @@ grep -q '^A UPSTREAM_CONNECT_FAILED ' "$LOG_DIR/proxy-a.log" || {
   exit 1
 }
 echo "PASS: all client-A DoT upstreams unavailable returned SERVFAIL for A/AAAA over UDP/TCP."
+kill -INT "$CAPTURE_PID" >/dev/null 2>&1 || true
+wait "$CAPTURE_PID" >/dev/null 2>&1 || true
+CAPTURE_PID=""
+[[ -s "$LOG_DIR/outage-dns-egress.pcap" ]] || {
+  cat "$LOG_DIR/outage-tcpdump.log" >&2
+  echo "FAIL: upstream-outage DNS/DoH capture produced no pcap file" >&2
+  exit 1
+}
+tcpdump -nn -r "$LOG_DIR/outage-dns-egress.pcap" >"$LOG_DIR/outage-dns-egress.txt" 2>"$LOG_DIR/outage-tcpdump-read.log" || {
+  cat "$LOG_DIR/outage-tcpdump-read.log" >&2
+  echo "FAIL: unable to inspect upstream-outage DNS/DoH capture" >&2
+  exit 1
+}
+if [[ -s "$LOG_DIR/outage-dns-egress.txt" ]]; then
+  echo "FAIL: plaintext DNS/DoH egress observed while all client-A DoT upstreams were unavailable:" >&2
+  cat "$LOG_DIR/outage-dns-egress.txt" >&2
+  exit 1
+fi
+echo "PASS: no outbound DNS/DoH packets to port 53 or 443 during complete DoT outage."
 
 docker start "$DOT_A" >/dev/null
 for _ in $(seq 1 40); do
