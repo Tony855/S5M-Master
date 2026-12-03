@@ -50,6 +50,19 @@ jobs:
           cd ..
           test -s scripts/lab/smartdns-dns-ingress/.runtime/production-smartdns.conf
           python3 scripts/lab/smartdns-dns-ingress/verify-production-config.py scripts/lab/smartdns-dns-ingress/.runtime/production-smartdns.conf
+      - name: Generate isolated test CA for verified DoT upstreams
+        run: |
+          mkdir -p scripts/lab/smartdns-dns-ingress/.runtime
+          openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 2 \
+            -keyout scripts/lab/smartdns-dns-ingress/.runtime/test-dot.key \
+            -out scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt \
+            -subj "/CN=S5M isolated DoT test CA" \
+            -addext "basicConstraints=critical,CA:TRUE" \
+            -addext "keyUsage=critical,digitalSignature,keyCertSign,cRLSign" \
+            -addext "extendedKeyUsage=serverAuth" \
+            -addext "subjectAltName=DNS:cloudflare-dns.com,DNS:dns.google"
+          openssl verify -CAfile scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt \
+            scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt
       - name: Build the pinned SmartDNS daemon
         run: |
           docker build --target smartdns-builder --tag s5m-smartdns-lab-builder -f s5m-agent/Dockerfile.smartdns .
