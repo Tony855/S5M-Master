@@ -19,8 +19,6 @@ def parse(packet):
     if flags & 0x7800:
         raise ValueError("unexpected DNS opcode")
     rcode = flags & 0x000f
-    if rcode != 0:
-        raise ValueError(f"DNS response has RCODE={rcode}")
     qd, an, ns, ar = struct.unpack("!HHHH", packet[4:12])
     if qd != 1:
         raise ValueError(f"unexpected question count {qd}")
@@ -70,7 +68,7 @@ def parse(packet):
         off += size
         if typ == 1 and cls == 1 and size == 4:
             answers.append(socket.inet_ntoa(data))
-    return answers
+    return rcode, answers
 
 
 def exchange():
@@ -98,9 +96,14 @@ def exchange():
 error = None
 for _ in range(20):
     try:
-        answers = parse(exchange())
+        rcode, answers = parse(exchange())
+        if EXPECTED == "SERVFAIL" and rcode == 2 and not answers:
+            print(f"PASS {TRANSPORT} {NAME} returned SERVFAIL for an unmapped client (fail-closed)")
+            sys.exit(0)
+        if rcode != 0:
+            raise ValueError(f"DNS response has unexpected RCODE={rcode}")
         if EXPECTED == "NONE" and not answers:
-            print(f"PASS {TRANSPORT} {NAME} returned NOERROR without an A answer for an unmapped client")
+            print(f"PASS {TRANSPORT} {NAME} returned NOERROR without an A answer")
             sys.exit(0)
         if answers == [EXPECTED]:
             print(f"PASS {TRANSPORT} {NAME} -> {EXPECTED}")
