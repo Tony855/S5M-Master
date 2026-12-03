@@ -64,6 +64,7 @@ class Handler(socketserver.BaseRequestHandler):
         tls = None
         try:
             tls = CONTEXT.wrap_socket(self.request, server_side=True)
+            log("TLS_ACCEPT handshake-complete")
             while True:
                 size = struct.unpack("!H", read_exact(tls, 2))[0]
                 if size < 12 or size > 65535:
@@ -74,7 +75,9 @@ class Handler(socketserver.BaseRequestHandler):
         except ssl.SSLError as exc:
             log(f"TLS_REJECT {type(exc).__name__}: {exc}")
             return
-        except (ConnectionError, OSError):
+        except (ConnectionError, OSError) as exc:
+            if tls is not None:
+                log(f"TLS_PEER_CLOSED_WITHOUT_DNS {type(exc).__name__}: {exc}")
             return
         except Exception as exc:
             log(f"ERROR {type(exc).__name__}: {exc}")
