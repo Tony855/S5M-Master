@@ -281,20 +281,23 @@ for transport in udp tcp; do
 
   # Unmapped client must receive SERVFAIL and must not reach either named
   # per-client SOCKS listener or either successful DoT upstream.
-  a_before="$(log_count "$LOG_DIR/proxy-a.log")"
-  b_before="$(log_count "$LOG_DIR/proxy-b.log")"
-  dot_a_before="$(log_count "$LOG_DIR/dot-a.log")"
-  dot_b_before="$(log_count "$LOG_DIR/dot-b.log")"
-  ip netns exec "$NS_C" python3 "$ROOT/client-query.py" "unmapped-$transport-$(date +%s%N).s5m-lab.test" SERVFAIL "$transport"
-  wait_for_quiet
-  [[ "$(log_count "$LOG_DIR/proxy-a.log")" == "$a_before" && "$(log_count "$LOG_DIR/proxy-b.log")" == "$b_before" ]] || {
-    echo "unmapped client unexpectedly reached a named SOCKS listener" >&2
-    exit 1
-  }
-  [[ "$(log_count "$LOG_DIR/dot-a.log")" == "$dot_a_before" && "$(log_count "$LOG_DIR/dot-b.log")" == "$dot_b_before" ]] || {
-    echo "unmapped client unexpectedly reached a successful DoT upstream" >&2
-    exit 1
-  }
+  for qtype in A AAAA; do
+    a_before="$(log_count "$LOG_DIR/proxy-a.log")"
+    b_before="$(log_count "$LOG_DIR/proxy-b.log")"
+    dot_a_before="$(log_count "$LOG_DIR/dot-a.log")"
+    dot_b_before="$(log_count "$LOG_DIR/dot-b.log")"
+    ip netns exec "$NS_C" python3 "$ROOT/client-query.py" \
+      "unmapped-$transport-$qtype-$(date +%s%N).s5m-lab.test" SERVFAIL "$transport" "$qtype"
+    wait_for_quiet
+    [[ "$(log_count "$LOG_DIR/proxy-a.log")" == "$a_before" && "$(log_count "$LOG_DIR/proxy-b.log")" == "$b_before" ]] || {
+      echo "unmapped $qtype client unexpectedly reached a named SOCKS listener" >&2
+      exit 1
+    }
+    [[ "$(log_count "$LOG_DIR/dot-a.log")" == "$dot_a_before" && "$(log_count "$LOG_DIR/dot-b.log")" == "$dot_b_before" ]] || {
+      echo "unmapped $qtype client unexpectedly reached a successful DoT upstream" >&2
+      exit 1
+    }
+  done
 done
 echo "PASS: production-generated SmartDNS completed verified TLS/DoT DNS transactions for A and AAAA over UDP and TCP, isolated each client to its assigned SOCKS/DoT path, and kept unmapped clients fail-closed."
 echo "LIMIT: same-host IPv4 ingress lab only; Agent deployment, IPv6 client ingress, physical LAN/router acceptance and production proxy egress remain separate acceptance gates."
