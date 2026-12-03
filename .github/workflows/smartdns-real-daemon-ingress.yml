@@ -74,7 +74,8 @@ jobs:
             scripts/lab/smartdns-dns-ingress/dot-test-server.py \
             scripts/lab/smartdns-dns-ingress/socks-dot-relay.py \
             scripts/lab/smartdns-dns-ingress/client-probe.py \
-            scripts/lab/smartdns-dns-ingress/client-query.py
+            scripts/lab/smartdns-dns-ingress/client-query.py \
+            scripts/lab/smartdns-dns-ingress/verify-dot-tls-negative.py
           bash -n scripts/lab/smartdns-dns-ingress/run-smartdns-routed.sh
       - name: Build the pinned SmartDNS daemon
         run: |
