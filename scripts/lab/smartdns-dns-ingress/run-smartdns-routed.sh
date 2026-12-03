@@ -345,7 +345,7 @@ run_tls_negative_case() {
 # Capture the SmartDNS container network namespace while both TLS failure
 # cases run. Any outbound UDP/TCP plaintext DNS packet to port 53 is a hard fail.
 SMARTDNS_PID="$(docker inspect -f '{{.State.Pid}}' "$SERVER")"
-nsenter -t "$SMARTDNS_PID" -n tcpdump -U -nn -i any -w "$LOG_DIR/plaintext-dns.pcap" \ 'dst port 53' >"$LOG_DIR/tcpdump.log" 2>&1 &
+nsenter -t "$SMARTDNS_PID" -n tcpdump -U -nn -i any -w "$LOG_DIR/plaintext-dns.pcap" 'dst port 53' >"$LOG_DIR/tcpdump.log" 2>&1 &
 CAPTURE_PID=$!
 sleep 1
 run_tls_negative_case "wrong-host.crt" "wrong-host.key" "hostname-mismatch"
