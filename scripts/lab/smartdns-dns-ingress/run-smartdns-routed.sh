@@ -397,20 +397,9 @@ run_tls_negative_case() {
     sleep 0.25
   done
   grep -q '^READY ' "$bad_log" || { docker logs "$DOT_A"; echo "negative TLS server failed to start: $label" >&2; exit 1; }
-  # Prove the replacement DoT listener is reachable in the shared network
-  # namespace before running the real DNS transaction. Clear this probe event
-  # afterwards so the TLS assertions only count the SmartDNS-originated flow.
-  docker exec "$SERVER" python3 -c 'import socket; s=socket.create_connection(("127.0.0.1",8853),timeout=2); s.close()'
-  for _ in $(seq 1 40); do
-    grep -q '^TCP_ACCEPT ' "$bad_log" 2>/dev/null && break
-    sleep 0.1
-  done
-  grep -q '^TCP_ACCEPT ' "$bad_log" 2>/dev/null || {
-    echo "FAIL: replacement DoT sidecar is not reachable on 127.0.0.1:8853 ($label)" >&2
-    docker exec "$SERVER" ss -lntp >&2 || true
-    docker logs "$DOT_A" >&2 || true
-    exit 1
-  }
+  # The READY event is emitted only after the listener has bound successfully.
+  # Avoid a synthetic TCP probe: the first accepted connection must come from
+  # the real SmartDNS transaction under test.
   : > "$bad_log"
   restart_smartdns_for_tls_negative
   for transport in udp tcp; do
@@ -423,6 +412,8 @@ run_tls_negative_case() {
       ip netns exec "$NS_A" python3 "$ROOT/client-query.py" \
         "$query_name" SERVFAIL "$transport" "$qtype"
       wait_for_quiet
+      # Use the sidecar process stdout as the canonical event stream.
+      docker logs "$DOT_A" > "$bad_log" 2>&1
       proxy_a_connects_after="$(grep -c '^A CONNECT ' "$LOG_DIR/proxy-a.log" 2>/dev/null || true)"
       dot_accepts_after="$(grep -c '^TCP_ACCEPT ' "$bad_log" 2>/dev/null || true)"
       if (( proxy_a_connects_after <= proxy_a_connects_before )); then
