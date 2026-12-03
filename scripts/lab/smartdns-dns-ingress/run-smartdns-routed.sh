@@ -418,22 +418,20 @@ run_tls_negative_case() {
         docker exec "$SERVER" ss -ntp 2>&1 >&2 || true
         exit 1
       fi
-      # The DoT server cannot directly know whether the client rejected its
-      # certificate for hostname/CA reasons. Depending on the TLS version and
-      # alert timing, Python/OpenSSL may report TLS_REJECT or a peer close.
-      # Prove the fresh SOCKS connection reached this exact negative-test
-      # listener, that the TLS handshake never completed, and that no DNS
-      # question was accepted. A TLS_ACCEPT or QUERY is a hard failure.
+      # The test server emits TLS_REJECT only when its TLS handshake raises
+      # ssl.SSLError. TLS_ACCEPT means the client completed the handshake and
+      # must fail this negative control; a bare TCP accept/close is not proof
+      # of certificate validation. Require the explicit TLS alert evidence.
       for _ in $(seq 1 40); do
-        if grep -Eq '^(TLS_REJECT|TLS_PEER_CLOSED_WITHOUT_DNS) ' "$bad_log" 2>/dev/null || \
+        if grep -q '^TLS_REJECT ' "$bad_log" 2>/dev/null || \
            grep -q '^TLS_ACCEPT ' "$bad_log" 2>/dev/null; then break; fi
         sleep 0.25
       done
       if ! grep -q '^TCP_ACCEPT ' "$bad_log" 2>/dev/null || \
+         ! grep -q '^TLS_REJECT ' "$bad_log" 2>/dev/null || \
          grep -q '^TLS_ACCEPT ' "$bad_log" 2>/dev/null || \
-         grep -q '^QUERY ' "$bad_log" 2>/dev/null || \
-         ! grep -Eq '^(TLS_REJECT|TLS_PEER_CLOSED_WITHOUT_DNS) ' "$bad_log" 2>/dev/null; then
-        echo "FAIL: negative TLS case did not prove a rejected handshake at its dedicated DoT listener ($label); expected TCP_ACCEPT plus TLS_REJECT/peer-close, with no TLS_ACCEPT or QUERY" >&2
+         grep -q '^QUERY ' "$bad_log" 2>/dev/null; then
+        echo "FAIL: negative TLS case lacks explicit server-side TLS rejection evidence ($label); expected TCP_ACCEPT + TLS_REJECT and no TLS_ACCEPT/QUERY" >&2
         echo "--- invalid-cert DoT server log ---" >&2
         cat "$bad_log" 2>/dev/null >&2 || true
         echo "--- assigned SOCKS relay log ---" >&2
