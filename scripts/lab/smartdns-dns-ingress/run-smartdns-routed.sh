@@ -213,7 +213,7 @@ assert_client_route() {
     docker exec "$SERVER" cat /tmp/smartdns.log 2>/dev/null || true
     exit 1
   }
-  unexpected="$(printf '%s\\n' "$expected_connects" | grep -Ev '^(A|B) CONNECT (1\\.1\\.1\\.1|2606:4700:4700::1111|8\\.8\\.8\\.8|2001:4860:4860::8888):853 -> 127\\.0\\.0\\.1:(8853|8854)$' || true)"
+  unexpected="$(printf '%s\n' "$expected_connects" | grep -Ev '^(A|B) CONNECT (1\.1\.1\.1|2606:4700:4700::1111|8\.8\.8\.8|2001:4860:4860::8888):853 -> 127\.0\.0\.1:(8853|8854)$' || true)"
   [[ -z "$unexpected" ]] || {
     echo "assigned SOCKS listener connected to an endpoint outside the generated DoT set: $unexpected" >&2
     exit 1
