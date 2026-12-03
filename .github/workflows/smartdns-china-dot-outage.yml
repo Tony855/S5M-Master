@@ -1,0 +1,76 @@
+name: SmartDNS shared china-dot outage and recovery
+on:
+  pull_request:
+    paths:
+      - "server/internal/app/smartdns_config.go"
+      - "server/internal/app/smartdns_config_china_dot_fixture_test.go"
+      - "server/go.mod"
+      - "server/go.sum"
+      - "scripts/lab/smartdns-dns-ingress/china-dot-test-server.py"
+      - "scripts/lab/smartdns-dns-ingress/run-china-dot-outage.sh"
+      - "scripts/lab/smartdns-dns-ingress/Dockerfile"
+      - ".github/workflows/smartdns-china-dot-outage.yml"
+  push:
+    branches: [main]
+    paths:
+      - "server/internal/app/smartdns_config.go"
+      - "server/internal/app/smartdns_config_china_dot_fixture_test.go"
+      - "scripts/lab/smartdns-dns-ingress/china-dot-test-server.py"
+      - "scripts/lab/smartdns-dns-ingress/run-china-dot-outage.sh"
+      - ".github/workflows/smartdns-china-dot-outage.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  china-dot-outage-recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@0a12ed9d6a96ab950c8f026ed9f722fe0da7ef32 # v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Verify immutable action pins
+        run: bash scripts/tests/verify-workflow-action-pins.sh
+      - name: Export exact production-generated SmartDNS configuration
+        env:
+          S5M_SMARTDNS_CHINA_DOT_OUTPUT: ${{ github.workspace }}/scripts/lab/smartdns-dns-ingress/.runtime/china-dot-smartdns.conf
+        run: |
+          mkdir -p scripts/lab/smartdns-dns-ingress/.runtime
+          cd server
+          go test ./internal/app -run '^TestWriteSmartDNSChinaDotConfigForLab$' -count=1
+          cd ..
+          test -s scripts/lab/smartdns-dns-ingress/.runtime/china-dot-smartdns.conf
+          grep -q 'bind 127.0.0.1:6054 -group china-dot' scripts/lab/smartdns-dns-ingress/.runtime/china-dot-smartdns.conf
+          test "$(grep -c 'server-tls .* -group china-dot ' scripts/lab/smartdns-dns-ingress/.runtime/china-dot-smartdns.conf)" -eq 6
+      - name: Create isolated trusted DoT certificate for both production hostnames
+        run: |
+          mkdir -p scripts/lab/smartdns-dns-ingress/.runtime
+          openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 2 \
+            -keyout scripts/lab/smartdns-dns-ingress/.runtime/test-dot.key \
+            -out scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt \
+            -subj "/CN=S5M china-dot isolated test CA" \
+            -addext "basicConstraints=critical,CA:TRUE" \
+            -addext "keyUsage=critical,digitalSignature,keyCertSign,cRLSign" \
+            -addext "extendedKeyUsage=serverAuth" \
+            -addext "subjectAltName=DNS:dns.alidns.com,DNS:dot.pub"
+          chmod 0644 scripts/lab/smartdns-dns-ingress/.runtime/test-dot.key
+          openssl verify -CAfile scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt
+          openssl x509 -in scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt -noout -ext subjectAltName
+      - name: Build pinned SmartDNS daemon and test image
+        run: |
+          docker build --target smartdns-builder --tag s5m-smartdns-lab-builder -f s5m-agent/Dockerfile.smartdns .
+          id="$(docker create s5m-smartdns-lab-builder)"
+          docker cp "$id:/out/usr/sbin/smartdns" scripts/lab/smartdns-dns-ingress/.runtime/smartdns
+          docker rm "$id"
+          docker build --tag s5m-smartdns-routed-lab scripts/lab/smartdns-dns-ingress
+      - name: Install DNS query and packet capture tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nftables dnsutils tcpdump
+      - name: Syntax-check and run real 6054 daemon outage/recovery lab
+        run: |
+          python3 -m py_compile scripts/lab/smartdns-dns-ingress/china-dot-test-server.py
+          bash -n scripts/lab/smartdns-dns-ingress/run-china-dot-outage.sh
+          sudo bash scripts/lab/smartdns-dns-ingress/run-china-dot-outage.sh
