@@ -110,7 +110,7 @@ jobs:
       - name: Install nftables for the routed firewall lab
         run: |
           sudo apt-get update
-          sudo apt-get install -y nftables
+          sudo apt-get install -y nftables tcpdump
       - name: Build isolated SmartDNS test image
         run: docker build --tag s5m-smartdns-routed-lab scripts/lab/smartdns-dns-ingress
       - name: Verify real SmartDNS client-IP group selection over routed ingress
