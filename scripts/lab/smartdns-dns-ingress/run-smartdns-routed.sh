@@ -598,7 +598,10 @@ ready_after="$(grep -c '^READY ' "$LOG_DIR/dot-a.log" 2>/dev/null || true)"
   exit 1
 }
 recovery_domain="all-dot-upstreams-recovered-$(date +%s%N).s5m-lab.test"
-assert_client_route "$NS_A" "$recovery_domain" udp A \
+# assert_client_route uses the active transport loop variable; set it
+# explicitly because the recovery probe runs after the UDP/TCP matrix.
+transport=udp
+assert_client_route "$NS_A" "$recovery_domain" A \
   "$LOG_DIR/proxy-a.log" "$LOG_DIR/proxy-b.log" "$LOG_DIR/dot-a.log" "$LOG_DIR/dot-b.log"
 echo "PASS: client-A DoT DNS routing recovered after the complete upstream outage."
 
