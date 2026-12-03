@@ -16,6 +16,9 @@ def log(message):
     with LOCK, open(LOG, "a", encoding="utf-8") as stream:
         stream.write(message + "\n")
         stream.flush()
+    # Mirror every event to container stdout so CI can collect an immutable
+    # process log even if a bind-mounted file is truncated or replaced.
+    print(message, flush=True)
 
 def read_exact(sock, size):
     data = bytearray()
