@@ -150,3 +150,47 @@ func TestAgentDNSDefaultsKeepSystemDNSHijackAndFailClosedRules(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentSmartDNSSharedModeSeparatesDomesticInternationalAndControllerDNS(t *testing.T) {
+	doc := readAgentDNSDefault(t, "../../../s5m-agent/smartdns/default-config-smartdns.yaml")
+	dns, ok := doc["dns"].(map[string]any)
+	if !ok {
+		t.Fatal("SmartDNS-enabled default has no dns object")
+	}
+	// Shared-mode contract: international/default answers go through 6053,
+	// while the domestic geosite policy uses the separate shared 6054 resolver.
+	if got := asStringList(dns["nameserver"]); len(got) != 1 || got[0] != "127.0.0.1:6053" {
+		t.Fatalf("international/default DNS must use only 6053, got %#v", got)
+	}
+	policy, ok := dns["nameserver-policy"].(map[string]any)
+	if !ok {
+		t.Fatal("SmartDNS-enabled default has no nameserver-policy")
+	}
+	if got := asStringList(policy["geosite:cn"]); len(got) != 1 || got[0] != "127.0.0.1:6054" {
+		t.Fatalf("domestic geosite:cn must use only shared 6054, got %#v", got)
+	}
+	// Controller-domain resolution must bypass local SmartDNS listeners so
+	// the control plane can recover independently and avoid a resolver loop.
+	controller := asStringList(policy["+.v2net.cc"])
+	if len(controller) != 2 || !hasString(controller, "tls://223.5.5.5") || !hasString(controller, "tls://223.6.6.6") {
+		t.Fatalf("controller domains must use the two encrypted literal-IP bootstrap resolvers, got %#v", controller)
+	}
+	for _, resolver := range controller {
+		if strings.Contains(resolver, "6053") || strings.Contains(resolver, "6054") || strings.HasPrefix(resolver, "udp://") || strings.HasPrefix(resolver, "https://") {
+			t.Errorf("controller resolver must not recurse through local SmartDNS or use unexpected transport: %q", resolver)
+		}
+	}
+	for _, field := range []string{"default-nameserver", "proxy-server-nameserver"} {
+		resolvers := asStringList(dns[field])
+		if len(resolvers) != 2 || !hasString(resolvers, "tls://223.5.5.5") || !hasString(resolvers, "tls://223.6.6.6") {
+			t.Errorf("%s must use the independent encrypted bootstrap resolvers, got %#v", field, resolvers)
+		}
+	}
+	rules := asStringList(doc["rules"])
+	if !hasString(rules, "DOMAIN-SUFFIX,v2net.cc,DIRECT") {
+		t.Errorf("controller domain must retain its direct control-plane route, got %#v", rules)
+	}
+	if !hasString(rules, "MATCH,REJECT") {
+		t.Errorf("shared-mode configuration must remain fail-closed when no explicit route matches, got %#v", rules)
+	}
+}
