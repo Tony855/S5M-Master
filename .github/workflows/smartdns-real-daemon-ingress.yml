@@ -51,8 +51,8 @@ jobs:
           test -s scripts/lab/smartdns-dns-ingress/.runtime/production-smartdns.conf
           grep -Fq 'bind 172.31.0.10:6055' scripts/lab/smartdns-dns-ingress/.runtime/production-smartdns.conf
           grep -Fq 'bind 127.0.0.1:6054 -group china-dot' scripts/lab/smartdns-dns-ingress/.runtime/production-smartdns.conf
-          grep -Fq 'group-match -client-ip 192.168.50.0/24' scripts/lab/smartdns-dns-ingress/.runtime/production-smartdns.conf
-          grep -Fq 'group-match -client-ip 192.168.60.0/24' scripts/lab/smartdns-dns-ingress/.runtime/production-smartdns.conf
+          grep -Fq 'group-match -client-ip 192.168.50.10/32' scripts/lab/smartdns-dns-ingress/.runtime/production-smartdns.conf
+          grep -Fq 'group-match -client-ip 192.168.50.20/32' scripts/lab/smartdns-dns-ingress/.runtime/production-smartdns.conf
       - name: Build the pinned SmartDNS daemon
         run: |
           docker build --target smartdns-builder --tag s5m-smartdns-lab-builder -f s5m-agent/Dockerfile.smartdns .
