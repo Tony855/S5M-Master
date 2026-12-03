@@ -582,10 +582,15 @@ echo "PASS: no outbound DNS/DoH packets to port 53 or 443 during complete DoT ou
 
 docker start "$DOT_A" >/dev/null
 for _ in $(seq 1 40); do
+  # The bind-mounted log file is not updated while the stopped container is
+  # down. Refresh it from Docker's retained stdout stream after every poll so
+  # the new READY event emitted by the restarted process becomes observable.
+  docker logs "$DOT_A" > "$LOG_DIR/dot-a.log" 2>&1
   ready_after="$(grep -c '^READY ' "$LOG_DIR/dot-a.log" 2>/dev/null || true)"
   if (( ready_after > dot_ready_before )); then break; fi
   sleep 0.25
 done
+docker logs "$DOT_A" > "$LOG_DIR/dot-a.log" 2>&1
 ready_after="$(grep -c '^READY ' "$LOG_DIR/dot-a.log" 2>/dev/null || true)"
 (( ready_after > dot_ready_before )) || {
   docker logs "$DOT_A" >&2 || true
