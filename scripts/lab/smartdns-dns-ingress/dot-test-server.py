@@ -68,6 +68,15 @@ class Handler(socketserver.BaseRequestHandler):
         # TLS ClientHello cannot leave an unobservable handler blocked forever.
         self.request.settimeout(6)
         try:
+            log(f"TLS_HANDSHAKE_BEGIN peer={peer}")
+            # Peek without consuming bytes so the next TLS layer receives the
+            # original ClientHello. This separates TCP-only connects from a
+            # client that actually starts the TLS handshake.
+            first_byte = self.request.recv(1, socket.MSG_PEEK)
+            if not first_byte:
+                log(f"TLS_HANDSHAKE_EOF peer={peer} before-client-hello")
+                return
+            log(f"TLS_HANDSHAKE_FIRST_BYTE peer={peer} hex={first_byte.hex()}")
             tls = CONTEXT.wrap_socket(self.request, server_side=True)
             tls.settimeout(6)
             log(f"TLS_ACCEPT peer={peer} handshake-complete")
