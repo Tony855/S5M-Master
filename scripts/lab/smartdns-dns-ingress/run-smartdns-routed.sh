@@ -493,12 +493,12 @@ run_tls_negative_case() {
 # Capture the SmartDNS container network namespace while both TLS failure
 # cases run. Any outbound UDP/TCP plaintext DNS packet to port 53 is a hard fail.
 SMARTDNS_PID="$(docker inspect -f '{{.State.Pid}}' "$SERVER")"
-nsenter -t "$SMARTDNS_PID" -n tcpdump -U -nn -i any -w "$LOG_DIR/plaintext-dns.pcap" 'dst port 53' >"$LOG_DIR/tcpdump.log" 2>&1 &
+nsenter -t "$SMARTDNS_PID" -n tcpdump -U -nn -i any -w "$LOG_DIR/unexpected-dns-egress.pcap" '(dst port 53 or dst port 443)' >"$LOG_DIR/tcpdump.log" 2>&1 &
 CAPTURE_PID=$!
 sleep 1
 kill -0 "$CAPTURE_PID" 2>/dev/null || {
   cat "$LOG_DIR/tcpdump.log" >&2
-  echo "FAIL: plaintext DNS capture did not start" >&2
+  echo "FAIL: DNS/DoH egress capture did not start" >&2
   exit 1
 }
 run_tls_negative_case "wrong-host.crt" "wrong-host.key" "hostname-mismatch"
@@ -506,21 +506,21 @@ run_tls_negative_case "untrusted-dot.crt" "untrusted-dot.key" "untrusted-ca"
 kill -INT "$CAPTURE_PID" >/dev/null 2>&1 || true
 wait "$CAPTURE_PID" >/dev/null 2>&1 || true
 CAPTURE_PID=""
-[[ -s "$LOG_DIR/plaintext-dns.pcap" ]] || {
+[[ -s "$LOG_DIR/unexpected-dns-egress.pcap" ]] || {
   cat "$LOG_DIR/tcpdump.log" >&2
-  echo "FAIL: plaintext DNS capture produced no pcap file" >&2
+  echo "FAIL: DNS/DoH egress capture produced no pcap file" >&2
   exit 1
 }
-tcpdump -nn -r "$LOG_DIR/plaintext-dns.pcap" >"$LOG_DIR/plaintext-dns.txt" 2>"$LOG_DIR/tcpdump-read.log" || {
+tcpdump -nn -r "$LOG_DIR/unexpected-dns-egress.pcap" >"$LOG_DIR/unexpected-dns-egress.txt" 2>"$LOG_DIR/tcpdump-read.log" || {
   cat "$LOG_DIR/tcpdump-read.log" >&2
-  echo "FAIL: unable to inspect plaintext DNS capture" >&2
+  echo "FAIL: unable to inspect DNS/DoH egress capture" >&2
   exit 1
 }
-if [[ -s "$LOG_DIR/plaintext-dns.txt" ]]; then
-  echo "FAIL: plaintext DNS egress to port 53 observed during TLS certificate failures:" >&2
-  cat "$LOG_DIR/plaintext-dns.txt" >&2
+if [[ -s "$LOG_DIR/unexpected-dns-egress.txt" ]]; then
+  echo "FAIL: unexpected DNS/DoH egress to port 53 or 443 observed during TLS certificate failures:" >&2
+  cat "$LOG_DIR/unexpected-dns-egress.txt" >&2
   exit 1
 fi
-echo "PASS: no outbound plaintext DNS packets to port 53 during invalid-CA/SNI failures."
+echo "PASS: no outbound DNS/DoH packets to port 53 or 443 during invalid-CA/SNI failures."
 echo "PASS: production-generated SmartDNS completed verified TLS/DoT DNS transactions for A and AAAA over UDP and TCP, isolated each client to its assigned SOCKS/DoT path, and kept unmapped clients fail-closed."
 echo "LIMIT: same-host IPv4 ingress lab only; Agent deployment, IPv6 client ingress, physical LAN/router acceptance and production proxy egress remain separate acceptance gates."
