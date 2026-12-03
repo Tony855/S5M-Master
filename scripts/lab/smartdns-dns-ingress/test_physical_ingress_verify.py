@@ -38,6 +38,29 @@ def pcap(linktype, frames):
     return data
 
 
+def ipv6_udp(src, dst, sport, dport, payload, hop_by_hop=False):
+    udp = struct.pack("!HHHH", sport, dport, 8 + len(payload), 0) + payload
+    next_header = 0 if hop_by_hop else 17
+    ip = struct.pack("!IHBB16s16s", 6 << 28, len(udp) + (8 if hop_by_hop else 0),
+                     next_header, 64, VERIFY.ipaddress.ip_address(src).packed,
+                     VERIFY.ipaddress.ip_address(dst).packed)
+    if hop_by_hop:
+        ip += struct.pack("!BB6s", 17, 0, b"\\x00" * 6)
+    return ip + udp
+
+
+def ipv6_tcp(src, dst, sport, dport, seq, ack, flags=0x02, payload=b""):
+    tcp = struct.pack("!HHIIHHHH", sport, dport, seq, ack, (5 << 12) | flags, 65535, 0, 0) + payload
+    ip = struct.pack("!IHBB16s16s", 6 << 28, len(tcp), 6, 64,
+                     VERIFY.ipaddress.ip_address(src).packed,
+                     VERIFY.ipaddress.ip_address(dst).packed)
+    return ip + tcp
+
+
+def ethernet_ipv6(ip_packet):
+    return b"\\x00" * 12 + struct.pack("!H", 0x86DD) + ip_packet
+
+
 class PhysicalIngressVerifierTests(unittest.TestCase):
     def test_reads_ethernet_udp_probe_tuple_and_marker(self):
         marker = b"S5M-INGRESS-PROBE:0123456789abcdef01234567"
@@ -68,6 +91,40 @@ class PhysicalIngressVerifierTests(unittest.TestCase):
         self.assertEqual(packets[0]["dport"], 6055)
         self.assertEqual(packets[0]["seq"], 123)
         self.assertEqual(packets[0]["ack"], 0)
+
+
+    def test_reads_ethernet_ipv6_udp_probe_with_hop_by_hop_extension(self):
+        marker = b"S5M-INGRESS-PROBE:ipv6-udp"
+        frame = ethernet_ipv6(ipv6_udp(
+            "2001:db8:50::10", "2001:db8:31::2", 42000, 6055, marker,
+            hop_by_hop=True,
+        ))
+        with tempfile.TemporaryDirectory() as td:
+            path = pathlib.Path(td) / "ipv6-udp.pcap"
+            path.write_bytes(pcap(1, [frame]))
+            packets = VERIFY.pcap_packets(path, require_root=False)
+        self.assertEqual(len(packets), 1)
+        packet = packets[0]
+        self.assertEqual(
+            (packet["src"], packet["dst"], packet["sport"], packet["dport"], packet["proto"]),
+            ("2001:db8:50::10", "2001:db8:31::2", 42000, 6055, "udp"),
+        )
+        self.assertEqual(packet["payload"], marker)
+
+    def test_reads_ethernet_ipv6_tcp_syn_and_sequence(self):
+        frame = ethernet_ipv6(ipv6_tcp(
+            "2001:db8:50::20", "2001:db8:31::2", 43000, 6055, 12345, 0,
+        ))
+        with tempfile.TemporaryDirectory() as td:
+            path = pathlib.Path(td) / "ipv6-tcp.pcap"
+            path.write_bytes(pcap(1, [frame]))
+            packets = VERIFY.pcap_packets(path, require_root=False)
+        self.assertEqual(len(packets), 1)
+        packet = packets[0]
+        self.assertEqual((packet["src"], packet["dst"]), ("2001:db8:50::20", "2001:db8:31::2"))
+        self.assertEqual((packet["sport"], packet["dport"], packet["proto"]), (43000, 6055, "tcp"))
+        self.assertEqual((packet["seq"], packet["ack"]), (12345, 0))
+        self.assertEqual(packet["flags"] & 0x02, 0x02)
 
     def test_rejects_invalid_pcap_timestamp_fraction(self):
         frame = ethernet(ipv4_udp("192.168.50.10", "172.31.0.10", 42000, 6055, b"probe"))
