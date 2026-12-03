@@ -324,8 +324,8 @@ run_tls_negative_case() {
       ip netns exec "$NS_A" python3 "$ROOT/client-query.py" \
         "tls-$label-$transport-$qtype-$(date +%s%N).s5m-lab.test" SERVFAIL "$transport" "$qtype"
       wait_for_quiet
-      [[ "$(log_count "$LOG_DIR/proxy-a.log")" -gt "$proxy_a_before" ]] || {
-        echo "SmartDNS did not attempt the expected encrypted client-A route during $label test" >&2; exit 1;
+      grep -q '^TLS_REJECT ' "$bad_log" || {
+        echo "SmartDNS did not reach the test DoT server or TLS rejection was not observed during $label test" >&2; exit 1;
       }
       [[ "$(log_count "$LOG_DIR/proxy-b.log")" == "$proxy_b_before" ]] || {
         echo "client-A TLS failure escaped into client-B SOCKS route during $label test" >&2; exit 1;
