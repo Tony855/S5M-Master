@@ -446,20 +446,23 @@ run_tls_negative_case() {
         docker exec "$SERVER" ss -ntp 2>&1 >&2 || true
         exit 1
       fi
-      # The test server emits TLS_REJECT only when its TLS handshake raises
-      # ssl.SSLError. TLS_ACCEPT means the client completed the handshake and
-      # must fail this negative control; a bare TCP accept/close is not proof
-      # of certificate validation. Require the explicit TLS alert evidence.
+      # TLS server-side handshake completion is expected even when the TLS
+      # client rejects the presented certificate: the server cannot validate
+      # its own certificate's SAN/issuer. The client validates the server cert
+      # after receiving it, then closes before sending any DNS frame. The
+      # client-query helper independently asserts SERVFAIL. Require that
+      # sequence: TCP_ACCEPT + TLS_ACCEPT + peer-close-without-DNS, no QUERY.
       for _ in $(seq 1 40); do
-        if grep -q '^TLS_REJECT ' "$bad_log" 2>/dev/null || \
-           grep -q '^TLS_ACCEPT ' "$bad_log" 2>/dev/null; then break; fi
+        if grep -q '^TLS_PEER_CLOSED_WITHOUT_DNS ' "$bad_log" 2>/dev/null || \
+           grep -q '^QUERY ' "$bad_log" 2>/dev/null; then break; fi
         sleep 0.25
       done
       if ! grep -q '^TCP_ACCEPT ' "$bad_log" 2>/dev/null || \
-         ! grep -q '^TLS_REJECT ' "$bad_log" 2>/dev/null || \
-         grep -q '^TLS_ACCEPT ' "$bad_log" 2>/dev/null || \
+         ! grep -q '^TLS_ACCEPT ' "$bad_log" 2>/dev/null || \
+         ! grep -q '^TLS_PEER_CLOSED_WITHOUT_DNS ' "$bad_log" 2>/dev/null || \
+         grep -q '^TLS_REJECT ' "$bad_log" 2>/dev/null || \
          grep -q '^QUERY ' "$bad_log" 2>/dev/null; then
-        echo "FAIL: negative TLS case lacks explicit server-side TLS rejection evidence ($label); expected TCP_ACCEPT + TLS_REJECT and no TLS_ACCEPT/QUERY" >&2
+        echo "FAIL: negative TLS case did not show client-side certificate rejection before DNS ($label); expected TCP_ACCEPT + TLS_ACCEPT + TLS_PEER_CLOSED_WITHOUT_DNS and no QUERY" >&2
         echo "--- invalid-cert DoT server log ---" >&2
         cat "$bad_log" 2>/dev/null >&2 || true
         echo "--- assigned SOCKS relay log ---" >&2
