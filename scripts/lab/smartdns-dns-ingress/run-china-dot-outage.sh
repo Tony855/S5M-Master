@@ -8,8 +8,9 @@ for cmd in docker nft dig tcpdump python3; do command -v "$cmd" >/dev/null || { 
 DNS=s5m-china-dot-daemon
 LOG="$(mktemp -d)"
 PCAP="$LOG/dns-leak.pcap"
-V4PID="" V6PID=""
+V4PID="" V6PID="" CAPTURE=""
 cleanup() {
+  [[ -z "$CAPTURE" ]] || kill -INT "$CAPTURE" >/dev/null 2>&1 || true
   [[ -z "$V4PID" ]] || kill "$V4PID" >/dev/null 2>&1 || true
   [[ -z "$V6PID" ]] || kill "$V6PID" >/dev/null 2>&1 || true
   docker rm -f "$DNS" >/dev/null 2>&1 || true
@@ -18,11 +19,14 @@ cleanup() {
 }
 trap cleanup EXIT
 cleanup
+mkdir -p "$LOG"
 nft add table inet s5m_china_dot_lab
 nft 'add chain inet s5m_china_dot_lab output { type nat hook output priority -100; policy accept; }'
 nft add rule inet s5m_china_dot_lab output ip daddr '{' 223.5.5.5, 223.6.6.6, 1.12.12.12, 120.53.53.53 '}' tcp dport 853 counter dnat to 127.0.0.1:8853
 nft add rule inet s5m_china_dot_lab output ip6 daddr '{' 2400:3200::1, 2400:3200:baba::1 '}' tcp dport 853 counter dnat to '[::1]:8854'
 start_servers() {
+  : >"$LOG/v4.log"
+  : >"$LOG/v6.log"
   python3 "$ROOT/china-dot-test-server.py" v4 "$RUNTIME/test-ca.crt" "$RUNTIME/test-dot.key" 8853 "$LOG/v4.log" >"$LOG/v4.stdout" 2>&1 &
   V4PID=$!
   python3 "$ROOT/china-dot-test-server.py" v6 "$RUNTIME/test-ca.crt" "$RUNTIME/test-dot.key" 8854 "$LOG/v6.log" >"$LOG/v6.stdout" 2>&1 &
@@ -51,6 +55,8 @@ for _ in $(seq 1 40); do
   sleep .25
 done
 [[ "$(docker inspect -f '{{.State.Running}}' "$DNS")" == true ]] || { docker logs "$DNS"; exit 1; }
+container_id_before="$(docker inspect -f '{{.Id}}' "$DNS")"
+restart_count_before="$(docker inspect -f '{{.RestartCount}}' "$DNS")"
 query_ok() {
   local qname="$1" qtype="$2" tcp="$3" expected="$4" output
   local -a args=(dig @127.0.0.1 -p 6054 "$qname" "$qtype" +time=8 +tries=1 +noall +comments +answer)
@@ -89,6 +95,9 @@ CAPTURE=""
 leaks="$(tcpdump -nn -r "$PCAP" 2>/dev/null | wc -l)"
 [[ "$leaks" -eq 0 ]] || { echo "FAIL: observed $leaks plaintext DNS/DoH egress packets" >&2; tcpdump -nn -r "$PCAP" >&2 || true; exit 1; }
 start_servers
+[[ "$(docker inspect -f '{{.State.Running}}' "$DNS")" == true ]] || { docker logs "$DNS"; echo "SmartDNS daemon exited during upstream outage" >&2; exit 1; }
+[[ "$(docker inspect -f '{{.Id}}' "$DNS")" == "$container_id_before" ]] || { echo "SmartDNS container was replaced during recovery" >&2; exit 1; }
+[[ "$(docker inspect -f '{{.RestartCount}}' "$DNS")" == "$restart_count_before" ]] || { echo "SmartDNS container restarted during recovery" >&2; exit 1; }
 for spec in "A no 198.51.100.53" "AAAA no 2001:db8::53" "A yes 198.51.100.53" "AAAA yes 2001:db8::53"; do
   read -r type tcp expected <<<"$spec"
   query_ok "recovery-$RANDOM-$type-$tcp.example.com" "$type" "$tcp" "$expected"
