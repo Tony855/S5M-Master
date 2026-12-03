@@ -194,7 +194,7 @@ assert_upstream_route() {
   [[ -z "$unexpected" ]] || {
     echo "query $domain also attempted an unexpected DoT upstream: $unexpected" >&2
     echo "SmartDNS daemon log:" >&2
-    docker exec "$SERVER" cat /tmp/smartdns.log 2>/dev/null >&2 || true
+    docker exec "$SERVER" cat /tmp/smartdns-debug.log 2>/dev/null >&2 || true
     echo "Mihomo daemon log:" >&2
     cat "$LOG_DIR/mihomo"/mihomo.log 2>/dev/null >&2 || true
     echo "Expected SOCKS observer log:" >&2
