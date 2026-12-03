@@ -603,14 +603,35 @@ recovery_domain="all-dot-upstreams-recovered-$(date +%s%N).s5m-lab.test"
 transport=udp
 if ! assert_client_route "$NS_A" "$recovery_domain" A \
   "$LOG_DIR/proxy-a.log" "$LOG_DIR/proxy-b.log" "$LOG_DIR/dot-a.log" "$LOG_DIR/dot-b.log"; then
-  echo "FAIL: client-A DoT DNS routing did not recover; collect daemon and sidecar evidence before cleanup." >&2
+  echo "WARN: client-A DoT DNS did not recover with the existing SOCKS relay; run a controlled relay-restart diagnostic." >&2
   docker exec "$SERVER" sh -c 'tail -n 160 /tmp/smartdns.log' >&2 || true
-  echo "=== proxy A relay log ===" >&2
+  echo "=== proxy A relay log before diagnostic restart ===" >&2
+  tail -n 160 "$LOG_DIR/proxy-a.log" >&2 || true
+  echo "=== DoT A stdout ===" >&2
+  docker logs "$DOT_A" >&2 || true
+  # Restarting the relay deliberately destroys any pooled upstream TCP
+  # connection without restarting SmartDNS. If a fresh DNS query succeeds
+  # only after this action, the evidence points to stale upstream connection
+  # reuse rather than a DoT daemon that failed to become ready. This remains
+  # a test failure: production recovery must not require an operator to restart
+  # the relay container.
+  docker restart "$PROXY_A" >/dev/null
+  relay_ready=0
+  for _ in $(seq 1 40); do
+    if grep -q '^A READY ' "$LOG_DIR/proxy-a.log" 2>/dev/null; then relay_ready=1; break; fi
+    sleep 0.25
+  done
+  diagnostic_domain="relay-restart-diagnostic-$(date +%s%N).s5m-lab.test"
+  if (( relay_ready == 1 )) && assert_client_route "$NS_A" "$diagnostic_domain" A \
+    "$LOG_DIR/proxy-a.log" "$LOG_DIR/proxy-b.log" "$LOG_DIR/dot-a.log" "$LOG_DIR/dot-b.log"; then
+    echo "DIAGNOSTIC: DNS recovered only after SOCKS relay restart; stale pooled upstream connection is strongly suspected." >&2
+  else
+    echo "DIAGNOSTIC: DNS still failed after SOCKS relay restart; inspect SmartDNS state and DoT readiness." >&2
+  fi
+  echo "=== proxy A relay log after diagnostic restart ===" >&2
   tail -n 160 "$LOG_DIR/proxy-a.log" >&2 || true
   echo "=== proxy B relay log ===" >&2
   tail -n 80 "$LOG_DIR/proxy-b.log" >&2 || true
-  echo "=== DoT A stdout ===" >&2
-  docker logs "$DOT_A" >&2 || true
   echo "=== DoT A mounted log ===" >&2
   cat "$LOG_DIR/dot-a.log" >&2 || true
   exit 1
