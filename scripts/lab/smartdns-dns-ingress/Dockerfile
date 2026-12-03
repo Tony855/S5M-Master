@@ -11,4 +11,5 @@ RUN set -eux; \
     /usr/local/bin/mihomo -v
 COPY .runtime/smartdns /usr/sbin/smartdns
 COPY .runtime/production-smartdns.conf /etc/smartdns/smartdns.conf
+COPY socks-observer.py /usr/local/bin/socks-observer.py
 ENTRYPOINT ["/usr/sbin/smartdns", "-f", "-c", "/etc/smartdns/smartdns.conf"]
