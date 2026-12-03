@@ -225,7 +225,11 @@ wait_for_quiet() {
 }
 assert_client_route() {
   local ns="$1" domain="$2" qtype="$3" expected_log="$4" other_log="$5" expected_dot="$6" other_dot="$7"
-  local other_before
+  local other_before domain_dns_canonical
+  # DNS QNAME comparison is case-insensitive; SmartDNS and the DoT server
+  # normalize labels to lowercase before logging. Keep the full transaction
+  # name and QTYPE match, but compare against the canonical DNS spelling.
+  domain_dns_canonical="${domain,,}"
   other_before="$(log_count "$other_log")"
 
   # Each unique request must complete a real TLS/DoT exchange and return the
@@ -246,15 +250,15 @@ assert_client_route() {
     exit 1
   }
   for _ in $(seq 1 40); do
-    grep -Fq "QUERY $domain $qtype" "$expected_dot" 2>/dev/null && break
+    grep -Fq "QUERY $domain_dns_canonical $qtype" "$expected_dot" 2>/dev/null && break
     sleep 0.25
   done
-  grep -Fq "QUERY $domain $qtype" "$expected_dot" || {
+  grep -Fq "QUERY $domain_dns_canonical $qtype" "$expected_dot" || {
     echo "successful DNS transaction did not reach the DoT server assigned to this client: $domain/$qtype" >&2
     cat "$expected_dot" "$other_dot" 2>/dev/null || true
     exit 1
   }
-  if grep -Fq "QUERY $domain $qtype" "$other_dot" 2>/dev/null; then
+  if grep -Fq "QUERY $domain_dns_canonical $qtype" "$other_dot" 2>/dev/null; then
     echo "query $domain/$qtype leaked into the other client's DoT upstream" >&2
     exit 1
   fi
