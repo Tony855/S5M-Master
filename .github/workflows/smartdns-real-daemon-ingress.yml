@@ -91,6 +91,17 @@ jobs:
           for artifact in wrong-host.crt wrong-host.key untrusted-dot.crt untrusted-dot.key; do
             test -s "scripts/lab/smartdns-dns-ingress/.runtime/$artifact"
           done
+          # These certificates are ephemeral CI fixtures mounted read-only into
+          # an unprivileged sidecar. OpenSSL creates private keys as 0600, which
+          # the image's non-root UID cannot read through the bind mount.
+          # Keep the permission relaxation scoped to disposable test keys only.
+          chmod 0644 scripts/lab/smartdns-dns-ingress/.runtime/wrong-host.crt \
+            scripts/lab/smartdns-dns-ingress/.runtime/wrong-host.key \
+            scripts/lab/smartdns-dns-ingress/.runtime/untrusted-dot.crt \
+            scripts/lab/smartdns-dns-ingress/.runtime/untrusted-dot.key
+          for artifact in wrong-host.crt wrong-host.key untrusted-dot.crt untrusted-dot.key; do
+            test -r "scripts/lab/smartdns-dns-ingress/.runtime/$artifact"
+          done
       - name: Syntax-check routed DoT test harness
         run: |
           python3 -m py_compile \
