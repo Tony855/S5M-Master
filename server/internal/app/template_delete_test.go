@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strconv"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -37,7 +38,7 @@ func newTemplateDeleteTestApp(t *testing.T) (*App, func()) {
 
 func seedTemplateDeleteTest(t *testing.T, a *App, current int, versions ...int) {
 	t.Helper()
-	if _, err := a.store.db.Exec(`INSERT INTO settings(key,value) VALUES('mihomo_template_current_version',?) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, current); err != nil {
+	if _, err := a.store.db.Exec(`INSERT INTO settings(key,value) VALUES('mihomo_template_current_version',?) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, strconv.Itoa(current)); err != nil {
 		t.Fatalf("seed current version: %v", err)
 	}
 	for _, version := range versions {
