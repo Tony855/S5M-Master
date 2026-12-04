@@ -26,8 +26,11 @@ if grep -R -nF "WITH ADMIN OPTION" scripts/server-installer server/postgres/init
 fi
 
 installer_roles="scripts/server-installer/00-preflight.sh"
-grep -Fq "ALTER ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB" "$installer_roles"
-grep -Fq "ALTER ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER CREATEDB" "$installer_roles"
+grep -Fq "ALTER ROLE %I WITH LOGIN INHERIT NOSUPERUSER NOCREATEDB NOREPLICATION NOBYPASSRLS PASSWORD %L" "$installer_roles"
+grep -Fq "ALTER ROLE %I WITH LOGIN INHERIT NOSUPERUSER CREATEDB NOREPLICATION NOBYPASSRLS PASSWORD %L" "$installer_roles"
 grep -Fq "GRANT %I TO %I" "$installer_roles"
+compose_roles="server/postgres/init/10-create-app-db.sh"
+grep -Fq "CREATE ROLE %I LOGIN INHERIT NOSUPERUSER NOCREATEDB NOREPLICATION NOBYPASSRLS PASSWORD %L" "$compose_roles"
+grep -Fq "CREATE ROLE %I LOGIN INHERIT NOSUPERUSER CREATEDB NOREPLICATION NOBYPASSRLS PASSWORD %L" "$compose_roles"
 
 echo "PostgreSQL-only dependency, SQL, and installer role guard passed."
