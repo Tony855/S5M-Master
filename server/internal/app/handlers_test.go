@@ -1170,6 +1170,8 @@ func TestAgentCommandAckIsAtomicAndRejectsStaleIDs(t *testing.T) {
 
 	const code = "cmd_atomic_01"
 	if err := store.UpdateSettings(map[string]string{
+		"agent_token": "global-token",
+		"agent_machine_" + code: "dedicated-token",
 		"agent_command_" + code: `{"id":"cmd-1","type":"update_mihomo","version":"v1.2.3"}`,
 	}); err != nil {
 		t.Fatalf("seed pending command: %v", err)
