@@ -10,6 +10,7 @@ maintenance_user="s5m_master_maintenance"
 database_name="s5m_master"
 app_password="s5m-app-ci-password"
 admin_password="s5m-maintenance-ci-password"
+bootstrap_password="s5m-bootstrap-ci-password"
 
 cat > "$env_file" <<EOF
 S5M_DATABASE_PASSWORD=$app_password
