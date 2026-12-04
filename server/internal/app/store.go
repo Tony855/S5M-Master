@@ -73,17 +73,29 @@ func OpenStore(databaseURL string) (*Store, error) {
 		if testURL == "" {
 			return nil, fmt.Errorf("S5M_DATABASE_URL 必须是 PostgreSQL URL")
 		}
+		// Each filesystem-style test fixture gets a separate ephemeral PostgreSQL
+		// database. Do not emulate SQLite files or share one schema: tests that
+		// intentionally drop a table must never affect another test's database.
 		hash := sha256.Sum256([]byte(databaseURL))
-		schema := "s5m_test_" + hex.EncodeToString(hash[:8])
+		testDatabase := "s5m_test_" + hex.EncodeToString(hash[:8])
 		admin, err := sqlx.Open("pgx", testURL)
 		if err != nil { return nil, fmt.Errorf("打开 PostgreSQL 测试数据库失败: %w", err) }
 		defer admin.Close()
 		if err := admin.Ping(); err != nil { return nil, fmt.Errorf("连接 PostgreSQL 测试数据库失败: %w", err) }
-		if _, err := admin.Exec("CREATE SCHEMA IF NOT EXISTS " + schema); err != nil { return nil, fmt.Errorf("创建隔离测试 Schema 失败: %w", err) }
+		var exists bool
+		if err := admin.Get(&exists, "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname=$1)", testDatabase); err != nil {
+			return nil, fmt.Errorf("检查隔离 PostgreSQL 测试数据库失败: %w", err)
+		}
+		if !exists {
+			if _, err := admin.Exec("CREATE DATABASE " + testDatabase); err != nil {
+				return nil, fmt.Errorf("创建隔离 PostgreSQL 测试数据库失败: %w", err)
+			}
+		}
 		u, err := url.Parse(testURL)
 		if err != nil { return nil, fmt.Errorf("S5M_TEST_DATABASE_URL 无效: %w", err) }
+		u.Path = "/" + testDatabase
 		q := u.Query()
-		q.Set("search_path", schema)
+		q.Del("search_path")
 		u.RawQuery = q.Encode()
 		databaseURL = u.String()
 	}
