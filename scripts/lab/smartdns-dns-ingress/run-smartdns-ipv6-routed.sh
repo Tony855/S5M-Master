@@ -118,7 +118,7 @@ python3 "$ROOT/../../host-ingress/controller.py" apply --config "$LIFECYCLE_DIR/
 python3 "$ROOT/../../host-ingress/network-lifecycle.py" provision \
   --config "$LIFECYCLE_DIR/network.json" --firewall-config "$LIFECYCLE_DIR/firewall.json"
 
-docker exec -d "$SERVER" /usr/sbin/smartdns -f -c /etc/smartdns/smartdns.conf
+docker exec -d "$SERVER" /bin/sh -c '/usr/sbin/smartdns -f -c /etc/smartdns/smartdns.conf >/tmp/smartdns-ipv6.log 2>&1'
 for attempt in $(seq 1 40); do
   if docker exec "$SERVER" python3 -c 'import socket; socket.create_connection(("fd31:31:10::10",6055),timeout=.5).close()' >/dev/null 2>&1; then break; fi
   sleep 0.25
@@ -173,25 +173,33 @@ wait_for_dot_quiet() {
 for transport in udp tcp; do
   for qtype in A AAAA; do
     domain="mapped-v6-$transport-$qtype-$(date +%s%N).s5m-lab.test"
+    domain_dns_canonical="$(printf '%s' "$domain" | tr '[:upper:]' '[:lower:]')"
     ip netns exec "$NS_A" python3 "$ROOT/dns-wire-query.py" \
       --server fd31:31:10::10 --port 6055 --qname "$domain" --qtype "$qtype" \
       --transport "$transport" --expect-rcode NOERROR --expect-answer-family "$qtype"
     for attempt in $(seq 1 40); do
-      grep -Fq "QUERY $domain $qtype" "$LOG_DIR/dot-v6.log" 2>/dev/null && break
+      grep -Fq "QUERY $domain_dns_canonical $qtype" "$LOG_DIR/dot-v6.log" 2>/dev/null && break
       sleep 0.25
     done
-    grep -Fq "QUERY $domain $qtype" "$LOG_DIR/dot-v6.log" || { echo "mapped IPv6 query missed its assigned DoT path: $domain/$qtype" >&2; exit 1; }
+    grep -Fq "QUERY $domain_dns_canonical $qtype" "$LOG_DIR/dot-v6.log" || {
+      echo "mapped IPv6 query missed its assigned DoT path: $domain/$qtype" >&2
+      cat "$LOG_DIR/proxy-v6.log" "$LOG_DIR/dot-v6.log" >&2 || true
+      docker exec "$SERVER" cat /tmp/smartdns-ipv6.log >&2 || true
+      docker logs "$MIHOMO" >&2 || true
+      exit 1
+    }
     wait_for_dot_quiet
     grep -q '^C CONNECT ' "$LOG_DIR/proxy-v6.log" || { echo "mapped IPv6 query did not use its dedicated SOCKS listener" >&2; exit 1; }
 
     before="$(wc -l < "$LOG_DIR/proxy-v6.log")"
     unmapped="unmapped-v6-$transport-$qtype-$(date +%s%N).s5m-lab.test"
+    unmapped_dns_canonical="$(printf '%s' "$unmapped" | tr '[:upper:]' '[:lower:]')"
     ip netns exec "$NS_C" python3 "$ROOT/dns-wire-query.py" \
       --server fd31:31:10::10 --port 6055 --qname "$unmapped" --qtype "$qtype" \
       --transport "$transport" --expect-rcode SERVFAIL
     after="$(wc -l < "$LOG_DIR/proxy-v6.log")"
     [[ "$after" == "$before" ]] || { echo "unmapped IPv6 query reached SOCKS upstream" >&2; exit 1; }
-    if grep -Fq "QUERY $unmapped $qtype" "$LOG_DIR/dot-v6.log"; then
+    if grep -Fq "QUERY $unmapped_dns_canonical $qtype" "$LOG_DIR/dot-v6.log"; then
       echo "unmapped IPv6 query reached the DoT upstream: $unmapped" >&2
       exit 1
     fi
