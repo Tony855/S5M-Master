@@ -92,7 +92,8 @@ func (a *App) handleDownloadBackup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "需要管理员权限")
 		return
 	}
-	tmp, err := os.CreateTemp("", ".s5m-postgres-backup-*.dump")
+	if err := os.MkdirAll(a.cfg.BackupDir, 0o700); err != nil { writeErr(w, http.StatusInternalServerError, "创建备份目录失败"); return }
+	tmp, err := os.CreateTemp(a.cfg.BackupDir, ".s5m-postgres-backup-*.dump")
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "创建 PostgreSQL 备份临时文件失败")
 		return
@@ -139,7 +140,8 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	if r.MultipartForm != nil {
 		defer r.MultipartForm.RemoveAll()
 	}
-	tmp, err := os.CreateTemp("", ".s5m-postgres-restore-*.dump")
+	if err := os.MkdirAll(a.cfg.BackupDir, 0o700); err != nil { writeErr(w, http.StatusInternalServerError, "创建恢复目录失败"); return }
+	tmp, err := os.CreateTemp(a.cfg.BackupDir, ".s5m-postgres-restore-*.dump")
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "创建恢复临时文件失败")
 		return
