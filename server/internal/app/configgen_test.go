@@ -559,7 +559,7 @@ func TestSaveNodeConfigsRollsBackEntireBatchOnWriteFailure(t *testing.T) {
 	if err := store.SaveNodeConfig("node-a", "mode: old\n"); err != nil {
 		t.Fatalf("seed node-a config: %v", err)
 	}
-	if _, err := store.db.Exec(`ALTER TABLE node_configs ADD CONSTRAINT test_reject_node_b CHECK (machine_code <> 'node-b')`); err != nil {
+	if _, err := store.db.Exec(`ALTER TABLE node_configs ADD CONSTRAINT test_reject_node_b CHECK (machine_code <> 'node-b' OR yaml_text NOT LIKE 'mode: new%')`); err != nil {
 		t.Fatalf("create failure trigger: %v", err)
 	}
 
