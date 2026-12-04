@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Validate internal links in the repository's documentation entry points."""
 from pathlib import Path
-import re
 import sys
 from urllib.parse import unquote
 
@@ -12,18 +11,27 @@ SOURCES = (
     "docs/DEPLOYMENT_GUIDE_CN.md",
     "docs/INSTALL_DEPLOY_RUNBOOK_CN.md",
 )
-LINK = re.compile(r"!?\\[[^\\]]*\\]\\(([^)]+)\\)")
 
 
-def links_without_code_fences(text: str):
+def links_without_code_fences(text):
     in_fence = False
     for line in text.splitlines():
         stripped = line.lstrip()
         if stripped.startswith(chr(96) * 3) or stripped.startswith("~~~"):
             in_fence = not in_fence
             continue
-        if not in_fence:
-            yield from LINK.findall(line)
+        if in_fence:
+            continue
+        cursor = 0
+        while True:
+            start = line.find("](", cursor)
+            if start < 0:
+                break
+            end = line.find(")", start + 2)
+            if end < 0:
+                break
+            yield line[start + 2:end]
+            cursor = end + 1
 
 
 errors = []
@@ -48,7 +56,7 @@ for source in SOURCES:
             errors.append(f"{source}: broken internal link: {target}")
 
 if errors:
-    print("\\n".join(errors), file=sys.stderr)
+    print(*errors, sep=chr(10), file=sys.stderr)
     raise SystemExit(1)
 
 print(f"Documentation entry links verified: {checked} internal links across {len(SOURCES)} files.")
