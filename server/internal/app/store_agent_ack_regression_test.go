@@ -53,6 +53,8 @@ func TestAckAgentCommandTreatsSameCompletedIDAsDuplicateOnlyWithoutPendingComman
 	const machineCode = "ack_node"
 	const result = `{"id":"cmd-done","type":"update_mihomo","status":"success"}`
 	if err := store.UpdateSettings(map[string]string{
+		"agent_token": "global-token",
+		"agent_machine_" + machineCode: "dedicated-token",
 		"agent_command_result_" + machineCode: result,
 	}); err != nil {
 		t.Fatalf("seed command result: %v", err)
