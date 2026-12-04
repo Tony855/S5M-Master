@@ -18,8 +18,9 @@ func TestWriteSmartDNSPerClientConfigForRoutedLab(t *testing.T) {
 	mappings := []SmartDNSClientRuntimeMapping{
 		{ClientCIDR: "192.168.50.10/32", ProxyName: "node-a-egress", ListenerName: "s5m-smartdns-16000", ListenerAddress: "127.0.0.1", ListenerPort: 16000},
 		{ClientCIDR: "192.168.50.20/32", ProxyName: "node-b-egress", ListenerName: "s5m-smartdns-16001", ListenerAddress: "127.0.0.1", ListenerPort: 16001},
+		{ClientCIDR: "fd31:50::10/128", ProxyName: "node-v6-egress", ListenerName: "s5m-smartdns-16002", ListenerAddress: "127.0.0.1", ListenerPort: 16002},
 	}
-	config, err := buildSmartDNSPerClientConfigWithIngress(mappings, "172.31.0.10", "")
+	config, err := buildSmartDNSPerClientConfigWithIngress(mappings, "172.31.0.10", "fd31:31:1::10")
 	if err != nil {
 		t.Fatalf("generate production SmartDNS config: %v", err)
 	}
