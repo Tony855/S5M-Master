@@ -101,7 +101,7 @@ chmod 600 "$CONFIG_FILE"
 # shellcheck disable=SC1090
 source "$CONFIG_FILE"
 # Migrate saved references from the legacy shared GHCR package names.
-case "$IMAGE" in
+case "${IMAGE:-}" in
   ghcr.io/tony855/s5m-agent-smartdns:*) IMAGE="${IMAGE/ghcr.io\/tony855\/s5m-agent-smartdns/ghcr.io\/tony855\/s5m-master-agent-smartdns}"; log "已迁移旧 SmartDNS Agent 镜像引用：$IMAGE" ;;
   ghcr.io/tony855/s5m-agent-no-smartdns:*) IMAGE="${IMAGE/ghcr.io\/tony855\/s5m-agent-no-smartdns/ghcr.io\/tony855\/s5m-master-agent-no-smartdns}"; log "已迁移旧无 SmartDNS Agent 镜像引用：$IMAGE" ;;
 esac
