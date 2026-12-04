@@ -32,8 +32,8 @@
 
 以下两个通用 Linux 容器镜像发布到 GHCR，均包含 `linux/amd64` 与 `linux/arm64`：
 
-- SmartDNS 版本：`ghcr.io/tony855/s5m-agent-smartdns:VERSION`
-- 无 SmartDNS 版本：`ghcr.io/tony855/s5m-agent-no-smartdns:VERSION`
+- SmartDNS 版本：`ghcr.io/tony855/s5m-master-agent-smartdns:VERSION`
+- 无 SmartDNS 版本：`ghcr.io/tony855/s5m-master-agent-no-smartdns:VERSION`
 
 **RouterOS 镜像只发布为 GitHub Release 附件，不发布到 GHCR。** RouterOS 使用独立的 `Dockerfile.routeros`，不包含 SmartDNS；请按设备架构下载对应的 `routeros-amd64` 或 `routeros-arm64` 归档。
 
