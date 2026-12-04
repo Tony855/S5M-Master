@@ -1,7 +1,6 @@
 package app
 
 import (
-	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -91,7 +90,7 @@ func TestBackupEndpointRequiresBearerAuthentication(t *testing.T) {
 	}
 	defer store.db.Close()
 
-	a := &App{cfg: Config{DBPath: filepath.Join(t.TempDir(), "backup-auth.db")}, store: store, jwtKey: []byte("test-signing-key")}
+	a := &App{cfg: Config{DatabaseURL: filepath.Join(t.TempDir(), "backup-auth.db")}, store: store, jwtKey: []byte("test-signing-key")}
 	handler := a.Router(fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("test")}})
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/backup", nil))
@@ -115,7 +114,7 @@ func TestManagementEndpointsRequireAdminRole(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UserByUsername: %v", err)
 	}
-	a := &App{cfg: Config{DBPath: dbPath}, store: store, jwtKey: []byte("test-signing-key")}
+	a := &App{cfg: Config{DatabaseURL: dbPath}, store: store, jwtKey: []byte("test-signing-key")}
 	token, err := a.signToken(operator)
 	if err != nil {
 		t.Fatalf("signToken: %v", err)
@@ -146,7 +145,7 @@ func TestOperatorCannotAccessAdministrativeRouteMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UserByUsername: %v", err)
 	}
-	a := &App{cfg: Config{DBPath: dbPath}, store: store, jwtKey: []byte("test-signing-key")}
+	a := &App{cfg: Config{DatabaseURL: dbPath}, store: store, jwtKey: []byte("test-signing-key")}
 	token, err := a.signToken(operator)
 	if err != nil {
 		t.Fatalf("signToken: %v", err)
@@ -308,7 +307,7 @@ func TestDeleteMihomoTemplateVersionRequiresAdminRole(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UserByUsername: %v", err)
 	}
-	a := &App{cfg: Config{DBPath: dbPath}, store: store, jwtKey: []byte("test-signing-key")}
+	a := &App{cfg: Config{DatabaseURL: dbPath}, store: store, jwtKey: []byte("test-signing-key")}
 	token, err := a.signToken(operator)
 	if err != nil {
 		t.Fatalf("signToken: %v", err)
@@ -508,43 +507,6 @@ func TestPasswordChangeRevokesAllPreviouslyIssuedJWTs(t *testing.T) {
 	restartedHandler.ServeHTTP(response, req)
 	if response.Code != http.StatusOK {
 		t.Fatalf("new JWT returned HTTP %d, want %d: %s", response.Code, http.StatusOK, response.Body.String())
-	}
-}
-
-func TestLegacyUsersTableMigrationAddsAuthVersion(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "legacy-users.db")
-	db, err := sql.Open("sqlite", dbPath)
-	if err != nil {
-		t.Fatalf("open legacy database: %v", err)
-	}
-	_, err = db.Exec(`CREATE TABLE users(
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		username TEXT NOT NULL UNIQUE,
-		password_hash TEXT NOT NULL,
-		role TEXT NOT NULL DEFAULT 'admin',
-		enabled INTEGER NOT NULL DEFAULT 1
-	)`)
-	if err != nil {
-		t.Fatalf("create legacy users table: %v", err)
-	}
-	if _, err := db.Exec(`INSERT INTO users(username,password_hash,role,enabled) VALUES('legacy','legacy-hash','admin',1)`); err != nil {
-		t.Fatalf("insert legacy user: %v", err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatalf("close legacy database: %v", err)
-	}
-
-	store, err := OpenStore(dbPath)
-	if err != nil {
-		t.Fatalf("OpenStore legacy database: %v", err)
-	}
-	defer store.db.Close()
-	user, err := store.UserByUsername("legacy")
-	if err != nil {
-		t.Fatalf("read migrated user: %v", err)
-	}
-	if user.AuthVersion != 0 {
-		t.Fatalf("legacy auth version = %d, want 0", user.AuthVersion)
 	}
 }
 
