@@ -10,7 +10,7 @@ import (
 
 type Config struct {
 	Addr             string
-	DBPath            string
+	DatabaseURL       string
 	ConfigPath        string
 	BackupDir         string
 	JWTSecret         string
@@ -64,7 +64,7 @@ func jwtSecret(configured string) string {
 func LoadEnv() Config {
 	return Config{
 		Addr:             env("S5M_ADDR", ":80"),
-		DBPath:           env("S5M_DB", "/var/lib/s5m-server/s5m.db"),
+		DatabaseURL:      env("S5M_DATABASE_URL", ""),
 		ConfigPath:       env("S5M_CONFIG", "/var/lib/s5m-server/config.yaml"),
 		BackupDir:        env("S5M_BACKUP", "/var/lib/s5m-server/backups"),
 		JWTSecret:        jwtSecret(env("S5M_JWT_SECRET", "")),
