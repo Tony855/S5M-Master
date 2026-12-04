@@ -285,20 +285,20 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	var active int
 	if err := admin.QueryRowContext(ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE datname=$1 AND pid<>pg_backend_pid()", targetName).Scan(&active); err != nil || active != 0 {
 		_, _ = admin.ExecContext(ctx, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS true")
-		a.store, _ = OpenStore(a.cfg.DatabaseURL)
+		if reopenErr := reopenStore(); reopenErr != nil { slog.Error("failed to reopen PostgreSQL store after aborted restore", "error", reopenErr) }
 		writeErr(w, http.StatusConflict, "检测到其他主控进程仍连接数据库；已取消恢复，请先停止其他主控实例")
 		return
 	}
 	if _, err := admin.ExecContext(ctx, "ALTER DATABASE "+qTarget+" RENAME TO "+qBackup); err != nil {
 		_, _ = admin.ExecContext(ctx, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS true")
-		a.store, _ = OpenStore(a.cfg.DatabaseURL)
+		if reopenErr := reopenStore(); reopenErr != nil { slog.Error("failed to reopen PostgreSQL store after aborted restore", "error", reopenErr) }
 		writeErr(w, http.StatusInternalServerError, "保留恢复前数据库失败")
 		return
 	}
 	if _, err := admin.ExecContext(ctx, "ALTER DATABASE "+qTemp+" RENAME TO "+qTarget); err != nil {
 		_, _ = admin.ExecContext(ctx, "ALTER DATABASE "+qBackup+" RENAME TO "+qTarget)
 		_, _ = admin.ExecContext(ctx, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS true")
-		a.store, _ = OpenStore(a.cfg.DatabaseURL)
+		if reopenErr := reopenStore(); reopenErr != nil { slog.Error("failed to reopen PostgreSQL store after aborted restore", "error", reopenErr) }
 		writeErr(w, http.StatusInternalServerError, "切换恢复数据库失败，已尝试回滚")
 		return
 	}
@@ -311,7 +311,7 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		_, _ = admin.ExecContext(ctx, "ALTER DATABASE "+qTarget+" RENAME TO "+qTemp)
 		_, _ = admin.ExecContext(ctx, "ALTER DATABASE "+qBackup+" RENAME TO "+qTarget)
 		_, _ = admin.ExecContext(ctx, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS true")
-		a.store, _ = OpenStore(a.cfg.DatabaseURL)
+		if reopenErr := reopenStore(); reopenErr != nil { slog.Error("failed to reopen PostgreSQL store after aborted restore", "error", reopenErr) }
 		writeErr(w, http.StatusInternalServerError, "恢复数据库无法由主控账号重新打开；已尝试恢复旧数据库")
 		return
 	}
