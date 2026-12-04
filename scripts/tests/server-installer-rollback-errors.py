@@ -25,8 +25,8 @@ for operation in (
     '清理本次新建的 config.yaml',
     '移除待替换的 systemd-tmpfiles 配置',
     '清理本次新建的 systemd-tmpfiles 配置',
-    '清理本次新建的 SQLite 数据库及 sidecar 文件',
-    '清理 SQLite WAL/SHM sidecar 文件',
+    '清理本次新建的 PostgreSQL 数据库',
+    '创建 PostgreSQL 回滚隔离数据库',
     '移除待恢复的 Certbot 资源：$target',
     '准备 Certbot 资源父目录：$target',
     '恢复 Certbot 资源：$target',
@@ -56,7 +56,7 @@ for operation in (
     assert operation in rollback, f"missing rollback error accounting: {operation}"
 assert 'ROLLBACK_ERRORS+=("$1")' in rollback
 assert '_record_rollback_error "恢复 S5M-Server 二进制文件"' in rollback
-assert '_record_rollback_error "恢复 SQLite 数据库备份"' in rollback
+assert '_record_rollback_error "将 PostgreSQL 备份恢复到隔离数据库"' in rollback
 assert '_record_rollback_error "恢复数据目录元数据/ACL：$DB_DIR"' in rollback
 assert '_record_rollback_error "恢复运行时锁目录元数据/ACL：/run/lock/s5m-server"' in rollback
 assert '_rollback_fs "恢复 Certbot 资源：$target" cp -a "$BACKUP/$name" "$target"' in rollback
