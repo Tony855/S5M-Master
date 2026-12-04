@@ -14,8 +14,8 @@ cleanup
 docker network create --subnet 172.30.10.0/24 "$NET_A" >/dev/null
 docker network create --subnet 172.30.20.0/24 "$NET_B" >/dev/null
 docker run -d --name "$SERVER" --restart no -p "$GW:$PORT:6055/udp" -p "$GW:$PORT:6055/tcp" -v "$ROOT/server.py:/lab/server.py:ro" python:3.12-alpine python -u /lab/server.py >/dev/null
-for _ in $(seq 1 30); do docker logs "$SERVER" 2>&1 | grep -q 'READY tcp' && break; sleep 1; done
-docker logs "$SERVER" 2>&1 | grep -q 'READY tcp'
+for _ in $(seq 1 30); do docker logs "$SERVER" 2>&1 | grep -F 'READY tcp' >/dev/null && break; sleep 1; done
+docker logs "$SERVER" 2>&1 | grep -F 'READY tcp' >/dev/null
 for spec in "$NET_A 172.30.10.10" "$NET_B 172.30.20.10"; do
   read -r network address <<<"$spec"
   docker run --rm --network "$network" --ip "$address" -v "$ROOT/client.py:/lab/client.py:ro" python:3.12-alpine python /lab/client.py "$GW" "$PORT"
