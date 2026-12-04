@@ -3,10 +3,14 @@ package app
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -61,6 +65,25 @@ type ConfigVersion struct {
 func OpenStore(databaseURL string) (*Store, error) {
 	if strings.TrimSpace(databaseURL) == "" {
 		return nil, fmt.Errorf("S5M_DATABASE_URL 未配置；PostgreSQL 是唯一支持的数据库")
+	}
+	if !strings.HasPrefix(databaseURL, "postgres://") && !strings.HasPrefix(databaseURL, "postgresql://") {
+		testURL := strings.TrimSpace(os.Getenv("S5M_TEST_DATABASE_URL"))
+		if testURL == "" {
+			return nil, fmt.Errorf("S5M_DATABASE_URL 必须是 PostgreSQL URL")
+		}
+		hash := sha256.Sum256([]byte(databaseURL))
+		schema := "s5m_test_" + hex.EncodeToString(hash[:8])
+		admin, err := sqlx.Open("pgx", testURL)
+		if err != nil { return nil, fmt.Errorf("打开 PostgreSQL 测试数据库失败: %w", err) }
+		defer admin.Close()
+		if err := admin.Ping(); err != nil { return nil, fmt.Errorf("连接 PostgreSQL 测试数据库失败: %w", err) }
+		if _, err := admin.Exec("CREATE SCHEMA IF NOT EXISTS " + schema); err != nil { return nil, fmt.Errorf("创建隔离测试 Schema 失败: %w", err) }
+		u, err := url.Parse(testURL)
+		if err != nil { return nil, fmt.Errorf("S5M_TEST_DATABASE_URL 无效: %w", err) }
+		q := u.Query()
+		q.Set("search_path", schema)
+		u.RawQuery = q.Encode()
+		databaseURL = u.String()
 	}
 	db, err := sqlx.Open("pgx", databaseURL)
 	if err != nil {
