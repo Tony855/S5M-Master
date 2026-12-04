@@ -51,4 +51,11 @@ printf 'database owner: %s\n' "$owner"
 connected_user="$(docker exec -e PGPASSWORD="$app_password" "$container" psql -h 127.0.0.1 -U "$app_user" -d "$database_name" -Atc "SELECT current_user")"
 [[ "$connected_user" == "$app_user" ]]
 
-echo "PostgreSQL Compose bootstrap passed for $database_name with isolated roles."
+# The maintenance role must be able to stage, rename, and remove restore
+# databases through membership in the application owner role, without
+# superuser privileges.
+docker exec -e PGPASSWORD="$admin_password" "$container" psql -h 127.0.0.1 -U "$maintenance_user" -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE s5m_restore_probe OWNER $app_user" >/dev/null
+docker exec -e PGPASSWORD="$admin_password" "$container" psql -h 127.0.0.1 -U "$maintenance_user" -d postgres -v ON_ERROR_STOP=1 -c "ALTER DATABASE s5m_restore_probe RENAME TO s5m_restore_probe_renamed" >/dev/null
+docker exec -e PGPASSWORD="$admin_password" "$container" psql -h 127.0.0.1 -U "$maintenance_user" -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE s5m_restore_probe_renamed" >/dev/null
+
+echo "PostgreSQL Compose bootstrap and restore-role checks passed for $database_name."
