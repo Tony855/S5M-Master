@@ -18,6 +18,11 @@ if grep -R -nE --exclude=assert-postgresql-only.sh "$pattern" "${scan_paths[@]}"
   exit 1
 fi
 
+if grep -nE 'modernc\\.org/|github\\.com/mattn/go-sqlite3|github\\.com/ncruces/go-sqlite3' server/go.mod server/go.sum; then
+  echo "Obsolete SQLite Go module checksums or dependencies remain." >&2
+  exit 1
+fi
+
 if grep -R -nF "WITH ADMIN OPTION" scripts/server-installer server/postgres/init; then
   echo "Unnecessary PostgreSQL role ADMIN OPTION grant remains." >&2
   exit 1
