@@ -79,18 +79,18 @@ for proto in udp tcp; do
     q="intl-$stamp-$proto-$t.s5m-lab.test"
     if [[ "$proto" == tcp ]]; then query_tcp "$q" "$t"; else query_udp "$q" "$t"; fi
     if grep -Fq "QUERY $q $t" "$LOG/default-v4.log" 2>/dev/null; then wait_query "$q" "$t" default-v4.log; else wait_query "$q" "$t" default-v6.log; fi
-    assert_absent "$q" "$t" china-v4.log; assert_absent "$q" "$t" china-v6.log
+    assert_absent "$q" "$t" china-v4.log; assert_absent "$q" "$t" china-v6.log; assert_absent "$q" "$t" bootstrap.log
     q="cn-$stamp-$proto-$t.s5m-cn.test"
     if [[ "$proto" == tcp ]]; then query_tcp "$q" "$t"; else query_udp "$q" "$t"; fi
     if grep -Fq "QUERY $q $t" "$LOG/china-v4.log" 2>/dev/null; then wait_query "$q" "$t" china-v4.log; else wait_query "$q" "$t" china-v6.log; fi
-    assert_absent "$q" "$t" default-v4.log; assert_absent "$q" "$t" default-v6.log
+    assert_absent "$q" "$t" default-v4.log; assert_absent "$q" "$t" default-v6.log; assert_absent "$q" "$t" bootstrap.log
   done
 done
 echo "PASS: Mihomo A/AAAA UDP/TCP selected SmartDNS 6053 default and 6054 domestic pools."
 q="bootstrap-$stamp.v2net.cc"
 query_udp "$q" A
 wait_query "$q" A bootstrap.log
-assert_absent "$q" A default-v4.log; assert_absent "$q" A china-v4.log
+assert_absent "$q" A default-v4.log; assert_absent "$q" A default-v6.log; assert_absent "$q" A china-v4.log; assert_absent "$q" A china-v6.log
 echo "PASS: controller suffix used independent literal-IP DoT bootstrap."
 dns_id="$(docker inspect -f '{{.Id}}' "$DNS")"
 mihomo_id="$(docker inspect -f '{{.Id}}' "$MIHOMO")"
@@ -105,7 +105,7 @@ for proto in udp tcp; do
     q="cn-outage-$stamp-$proto-$t.s5m-cn.test"
     if [[ "$proto" == tcp ]]; then out="$(docker exec "$DNS" dig @127.0.0.1 -p 5353 "$q" "$t" +tcp +time=20 +tries=1 +noall +comments 2>&1 || true)"; else out="$(docker exec "$DNS" dig @127.0.0.1 -p 5353 "$q" "$t" +time=20 +tries=1 +noall +comments 2>&1 || true)"; fi
     grep -q 'status: SERVFAIL' <<<"$out" || { echo "expected SERVFAIL: $out" >&2; exit 1; }
-    assert_absent "$q" "$t" default-v4.log; assert_absent "$q" "$t" default-v6.log
+    assert_absent "$q" "$t" default-v4.log; assert_absent "$q" "$t" default-v6.log; assert_absent "$q" "$t" bootstrap.log
   done
 done
 sleep .5
