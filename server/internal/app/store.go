@@ -277,7 +277,7 @@ func (s *Store) queueAuthorizedAgentCommand(machineCode, commandJSON string) err
 	if err != nil {
 		return fmt.Errorf("读取 Agent 绑定授权失败: %w", err)
 	}
-	err = tx.QueryRow(`SELECT value FROM settings WHERE key='agent_token' FOR UPDATE`).Scan(&globalToken)
+	err = tx.QueryRow(`SELECT value FROM settings WHERE key='agent_token' FOR SHARE`).Scan(&globalToken)
 	if err != nil && err != sql.ErrNoRows {
 		return fmt.Errorf("读取全局 Agent 授权配置失败: %w", err)
 	}
@@ -375,7 +375,7 @@ func (s *Store) AckAgentCommandWithConfig(machineCode, commandID, status, messag
 		}
 		return false, false, fmt.Errorf("锁定 Agent 绑定授权失败: %w", err)
 	}
-	if err := tx.QueryRow(`SELECT value FROM settings WHERE key='agent_token' FOR UPDATE`).Scan(&globalToken); err != nil && err != sql.ErrNoRows {
+	if err := tx.QueryRow(`SELECT value FROM settings WHERE key='agent_token' FOR SHARE`).Scan(&globalToken); err != nil && err != sql.ErrNoRows {
 		return false, false, fmt.Errorf("锁定全局 Agent 授权配置失败: %w", err)
 	}
 	if strings.TrimSpace(bindingToken) == "" || bindingToken == globalToken {
