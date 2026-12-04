@@ -181,7 +181,7 @@ jobs:
         run: go mod tidy
       - name: Show resolved module graph changes
         working-directory: server
-        run: git diff -- go.mod go.sum
+        run: git diff --exit-code -- go.mod go.sum
       - name: Create least-privilege PostgreSQL test role
         env:
           PGPASSWORD: postgres
