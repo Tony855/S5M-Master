@@ -24,7 +24,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: s5m-server:local
+    image: s5m-master-server:local
     restart: unless-stopped
     init: true
     ports:
