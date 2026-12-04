@@ -411,8 +411,12 @@ jobs:
         run: |
           docker build --platform linux/amd64 \
             --build-arg SMARTDNS_COMMIT="${SMARTDNS_COMMIT}" \
+            --label org.opencontainers.image.revision="${GITHUB_SHA}" \
             -f s5m-agent/Dockerfile.smartdns \
             -t s5m-agent-smartdns:test .
+
+      - name: Test live Docker deployment rollback and persistent bind mount
+        run: sudo --preserve-env=GITHUB_SHA bash scripts/tests/deploy-s5m-agent-live-docker.sh
 
       - name: Test image contents
         run: |
