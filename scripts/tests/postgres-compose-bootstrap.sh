@@ -52,11 +52,16 @@ printf 'database owner: %s\n' "$owner"
 connected_user="$(docker exec -e PGPASSWORD="$app_password" "$container" psql -h 127.0.0.1 -U "$app_user" -d "$database_name" -Atc "SELECT current_user")"
 [[ "$connected_user" == "$app_user" ]]
 
-# The maintenance role must be able to stage, rename, and remove restore
-# databases through membership in the application owner role, without
-# superuser privileges.
+# Verify the actual custom-format backup/restore flow with the non-superuser
+# application and maintenance roles, not just the ability to create a database.
+docker exec -e PGPASSWORD="$app_password" "$container" psql -h 127.0.0.1 -U "$app_user" -d "$database_name" -v ON_ERROR_STOP=1 -c "CREATE TABLE public.restore_probe_data(id INTEGER PRIMARY KEY, value TEXT NOT NULL); INSERT INTO public.restore_probe_data VALUES (1, 'postgresql-restore-ok')" >/dev/null
+docker exec -e PGPASSWORD="$app_password" "$container" pg_dump -h 127.0.0.1 -U "$app_user" -d "$database_name" --format=custom --no-owner --no-privileges -f /tmp/s5m-restore-probe.dump
 docker exec -e PGPASSWORD="$admin_password" "$container" psql -h 127.0.0.1 -U "$maintenance_user" -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE s5m_restore_probe OWNER $app_user" >/dev/null
+docker exec -e PGPASSWORD="$app_password" "$container" pg_restore --exit-on-error --no-owner --no-privileges -h 127.0.0.1 -U "$app_user" -d s5m_restore_probe /tmp/s5m-restore-probe.dump
+restored_value="$(docker exec -e PGPASSWORD="$app_password" "$container" psql -h 127.0.0.1 -U "$app_user" -d s5m_restore_probe -Atc "SELECT value FROM public.restore_probe_data WHERE id=1")"
+[[ "$restored_value" == "postgresql-restore-ok" ]]
 docker exec -e PGPASSWORD="$admin_password" "$container" psql -h 127.0.0.1 -U "$maintenance_user" -d postgres -v ON_ERROR_STOP=1 -c "ALTER DATABASE s5m_restore_probe RENAME TO s5m_restore_probe_renamed" >/dev/null
 docker exec -e PGPASSWORD="$admin_password" "$container" psql -h 127.0.0.1 -U "$maintenance_user" -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE s5m_restore_probe_renamed" >/dev/null
+docker exec "$container" rm -f /tmp/s5m-restore-probe.dump
 
 echo "PostgreSQL Compose bootstrap and restore-role checks passed for $database_name."
