@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -113,5 +114,45 @@ func TestSplitPostgresStatementsStandardStringBackslashDoesNotEscapeQuote(t *tes
 	got := splitPostgresStatements(script)
 	if len(got) != 2 {
 		t.Fatalf("splitPostgresStatements() = %#v, want two statements", got)
+	}
+}
+
+func TestOpenStoreRejectsForeignProductIdentity(t *testing.T) {
+	adminURL := os.Getenv("S5M_TEST_DATABASE_URL")
+	appURLRaw := os.Getenv("S5M_TEST_APP_DATABASE_URL")
+	if adminURL == "" || appURLRaw == "" {
+		t.Skip("PostgreSQL product identity test requires S5M_TEST_DATABASE_URL and S5M_TEST_APP_DATABASE_URL")
+	}
+	admin, err := sql.Open("pgx", adminURL)
+	if err != nil { t.Fatal(err) }
+	defer admin.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if err := admin.PingContext(ctx); err != nil { t.Fatal(err) }
+	appURL, err := url.Parse(appURLRaw)
+	if err != nil || appURL.User == nil { t.Fatalf("invalid S5M_TEST_APP_DATABASE_URL: %v", err) }
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil { t.Fatal(err) }
+	databaseName := "s5m_product_identity_" + hex.EncodeToString(suffix[:])
+	quotedDatabase := pgx.Identifier{databaseName}.Sanitize()
+	quotedOwner := pgx.Identifier{appURL.User.Username()}.Sanitize()
+	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+quotedDatabase+" OWNER "+quotedOwner); err != nil { t.Fatal(err) }
+	defer func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cleanupCancel()
+		_, _ = admin.ExecContext(cleanupCtx, "DROP DATABASE IF EXISTS "+quotedDatabase+" WITH (FORCE)")
+	}()
+	appURL.Path = "/" + databaseName
+	store, err := OpenStore(appURL.String())
+	if err != nil { t.Fatalf("OpenStore() on a fresh PostgreSQL database: %v", err) }
+	foreignProduct := "s5m_master"
+	if databaseProductIdentity == foreignProduct { foreignProduct = "s5m_agent_smartdns" }
+	if _, err := store.db.Exec("UPDATE s5m_product_identity SET product_id=?", foreignProduct); err != nil {
+		_ = store.db.Close()
+		t.Fatalf("set foreign product identity: %v", err)
+	}
+	if err := store.db.Close(); err != nil { t.Fatal(err) }
+	if _, err := OpenStore(appURL.String()); err == nil || !strings.Contains(err.Error(), "产品身份验证失败") {
+		t.Fatalf("OpenStore() error = %v, want foreign product identity rejection", err)
 	}
 }
