@@ -85,11 +85,6 @@ func OpenStore(databaseURL string) (*Store, error) {
 		if err := admin.QueryRow("SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname=$1)", testDatabase).Scan(&exists); err != nil {
 			return nil, fmt.Errorf("检查隔离 PostgreSQL 测试数据库失败: %w", err)
 		}
-		if !exists {
-			if _, err := admin.Exec("CREATE DATABASE " + testDatabase); err != nil {
-				return nil, fmt.Errorf("创建隔离 PostgreSQL 测试数据库失败: %w", err)
-			}
-		}
 		// Create isolated test databases with the maintenance/test-bootstrap
 		// connection, but run the application and schema migrations as the
 		// least-privilege application role. CI sets this explicitly so a
