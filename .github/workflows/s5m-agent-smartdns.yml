@@ -187,7 +187,7 @@ jobs:
           PGPASSWORD: postgres
         run: |
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 \
-            -c "CREATE ROLE s5m_test_app LOGIN NOSUPERUSER NOCREATEDB PASSWORD 's5m-test-app-password'" \
+            -c "CREATE ROLE s5m_test_app LOGIN INHERIT NOSUPERUSER NOCREATEDB NOREPLICATION NOBYPASSRLS PASSWORD 's5m-test-app-password'" \
             -c "ALTER DATABASE s5m_test OWNER TO s5m_test_app"
 
       - name: Enforce PostgreSQL-only database contract
