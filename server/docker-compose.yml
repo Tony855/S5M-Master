@@ -34,8 +34,8 @@ services:
       S5M_ADDR: ":8080"
       S5M_DATABASE_URL: postgres://s5m_master_app:${S5M_DATABASE_PASSWORD:?Set S5M_DATABASE_PASSWORD in .env}@postgres:5432/s5m_master?sslmode=disable
       S5M_DATABASE_ADMIN_URL: postgres://s5m_master_maintenance:${S5M_DATABASE_ADMIN_PASSWORD:?Set S5M_DATABASE_ADMIN_PASSWORD in .env}@postgres:5432/postgres?sslmode=disable
-      S5M_CONFIG: /data/s5m-server/config.yaml
-      S5M_BACKUP: /data/s5m-server/backups
+      S5M_CONFIG: /data/s5m-master-server/config.yaml
+      S5M_BACKUP: /data/s5m-master-server/backups
       S5M_ADMIN_USER: ${S5M_ADMIN_USER:-admin}
       S5M_ADMIN_PASSWORD: ${S5M_ADMIN_PASSWORD:?Set S5M_ADMIN_PASSWORD in .env before starting}
       S5M_JWT_SECRET: ${S5M_JWT_SECRET:?Set S5M_JWT_SECRET in .env before starting}
@@ -84,8 +84,11 @@ services:
 
 volumes:
   postgres-data:
+    name: s5m-master-postgres-data
   s5m-data:
+    name: s5m-master-data
   mihomo-config:
+    name: s5m-master-mihomo-config
 
 networks:
   s5m-internal:
