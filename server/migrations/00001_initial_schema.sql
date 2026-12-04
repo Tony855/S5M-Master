@@ -83,3 +83,11 @@ CREATE TABLE node_template_history (
 CREATE INDEX idx_node_template_history_machine
     ON node_template_history(machine_code, id DESC);
 
+-- Bind this database and every backup to this repository product.
+CREATE TABLE s5m_product_identity (
+    singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+    product_id TEXT NOT NULL CHECK (product_id = 's5m_master')
+);
+INSERT INTO s5m_product_identity(singleton, product_id)
+VALUES (TRUE, 's5m_master');
+
