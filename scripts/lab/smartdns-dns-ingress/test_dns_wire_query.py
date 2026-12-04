@@ -2,6 +2,7 @@ import importlib.util
 from pathlib import Path
 import socket
 import struct
+import threading
 import unittest
 
 MODULE_PATH = Path(__file__).with_name("dns-wire-query.py")
@@ -82,6 +83,54 @@ class DNSWireQueryTests(unittest.TestCase):
                 dns_wire_query._recv_exact(left, 5)
         finally:
             left.close()
+
+    def _ipv6_exchange(self, transport):
+        socktype = socket.SOCK_STREAM if transport == "tcp" else socket.SOCK_DGRAM
+        try:
+            listener = socket.socket(socket.AF_INET6, socktype)
+            listener.bind(("::1", 0))
+        except OSError as exc:
+            self.skipTest(f"IPv6 loopback is unavailable: {exc}")
+        port = listener.getsockname()[1]
+        observed = []
+
+        def serve():
+            try:
+                if transport == "udp":
+                    query, peer = listener.recvfrom(65535)
+                    observed.append(query)
+                    answer = socket.inet_pton(socket.AF_INET6, "2001:db8::55")
+                    listener.sendto(make_response(query, answer_type=28, answer=answer), peer)
+                else:
+                    listener.listen(1)
+                    conn, _ = listener.accept()
+                    with conn:
+                        size = struct.unpack("!H", dns_wire_query._recv_exact(conn, 2))[0]
+                        query = dns_wire_query._recv_exact(conn, size)
+                        observed.append(query)
+                        answer = socket.inet_pton(socket.AF_INET6, "2001:db8::55")
+                        response = make_response(query, answer_type=28, answer=answer)
+                        conn.sendall(struct.pack("!H", len(response)) + response)
+            finally:
+                listener.close()
+
+        worker = threading.Thread(target=serve, daemon=True)
+        worker.start()
+        try:
+            result = dns_wire_query.exchange("::1", port, "ipv6-transport.example.test", "AAAA", transport, 2.0)
+            worker.join(timeout=2.0)
+            self.assertFalse(worker.is_alive(), "IPv6 DNS fixture did not finish")
+            self.assertEqual(result["rcode"], 0)
+            self.assertEqual(result["answers"][0]["address"], "2001:db8::55")
+            self.assertEqual(len(observed), 1)
+        finally:
+            listener.close()
+
+    def test_ipv6_udp_socket_transaction(self):
+        self._ipv6_exchange("udp")
+
+    def test_ipv6_tcp_socket_transaction(self):
+        self._ipv6_exchange("tcp")
 
 
 if __name__ == "__main__":
