@@ -9,16 +9,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jmoiron/sqlx"
 	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 	"s5m-server/migrations"
 )
 
@@ -26,7 +26,6 @@ var ErrAgentCommandPending = errors.New("pending command already exists")
 
 type Store struct{ db *sqlx.DB }
 
-var gooseMigrateMu sync.Mutex
 
 type User struct {
 	ID           int64  `json:"id"`
@@ -132,17 +131,61 @@ func (s *Store) migrate() error {
 		_, _ = conn.ExecContext(unlockCtx, "SELECT pg_advisory_unlock(741236987)")
 	}()
 
-	// Goose's legacy configuration is process-global; serialize configuration and
-	// migration execution in-process as well as across server processes.
-	gooseMigrateMu.Lock()
-	defer gooseMigrateMu.Unlock()
-	if err := goose.SetDialect("postgres"); err != nil {
-		return err
+	if _, err := s.db.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version BIGINT PRIMARY KEY,
+			applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)
+	`); err != nil {
+		return fmt.Errorf("创建 PostgreSQL 迁移版本表失败: %w", err)
 	}
-	goose.SetBaseFS(migrations.FS)
-	return goose.Up(s.db.DB, ".")
-}
 
+	files, err := fs.Glob(migrations.FS, "*.sql")
+	if err != nil {
+		return fmt.Errorf("读取 PostgreSQL 迁移列表失败: %w", err)
+	}
+	sort.Strings(files)
+	for _, file := range files {
+		prefix := strings.SplitN(file, "_", 2)[0]
+		version, err := strconv.ParseInt(prefix, 10, 64)
+		if err != nil || version < 1 {
+			return fmt.Errorf("无效的 PostgreSQL 迁移文件名: %s", file)
+		}
+		var applied bool
+		if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=$1)", version).Scan(&applied); err != nil {
+			return fmt.Errorf("检查 PostgreSQL 迁移版本 %d 失败: %w", version, err)
+		}
+		if applied {
+			continue
+		}
+		migrationSQL, err := fs.ReadFile(migrations.FS, file)
+		if err != nil {
+			return fmt.Errorf("读取 PostgreSQL 迁移 %s 失败: %w", file, err)
+		}
+		tx, err := s.db.BeginTxx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("启动 PostgreSQL 迁移 %s 事务失败: %w", file, err)
+		}
+		for _, rawStatement := range strings.Split(string(migrationSQL), ";") {
+			statement := strings.TrimSpace(rawStatement)
+			if statement == "" {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, statement); err != nil {
+				_ = tx.Rollback()
+				return fmt.Errorf("执行 PostgreSQL 迁移 %s 失败: %w", file, err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version) VALUES($1)", version); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("记录 PostgreSQL 迁移 %s 失败: %w", file, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("提交 PostgreSQL 迁移 %s 失败: %w", file, err)
+		}
+	}
+	return nil
+}
 func (s *Store) initializeSettings() error {
 	buf := make([]byte, 16)
 	if _, err := rand.Read(buf); err != nil {
