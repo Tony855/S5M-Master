@@ -111,8 +111,9 @@ WRAPPER
 chmod 0755 "$WRAPPER_DIR/docker"
 
 run_case() {
-  local mode="$1" marker="$2" old_id restored_id state inject_mode="$mode"
+  local mode="$1" marker="$2" old_id restored_id state inject_mode
   local -a deploy_flags=()
+  inject_mode="$mode"
   if [[ "$mode" == "full-reset-run-failure" ]]; then
     inject_mode="run-failure"
     deploy_flags+=(FULL_RESET=true WIPE_DATA=true ALLOW_DATA_WIPE=true "CONFIRM_DATA_WIPE=DELETE:$DATA_DIR")
