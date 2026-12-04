@@ -17,7 +17,7 @@ import (
 
 // BenchmarkAgentHTTPHeartbeatEndToEnd measures the complete HTTP heartbeat
 // handler path, including request construction, JSON decoding, authentication,
-// the shared heartbeat mutex, and SQLite persistence. It is intentionally
+// the shared heartbeat mutex, and PostgreSQL persistence. It is intentionally
 // separate from BenchmarkAgentHeartbeatPersistence so the two measurements
 // are not mistaken for equivalent workloads.
 func BenchmarkAgentHTTPHeartbeatEndToEnd(b *testing.B) {
