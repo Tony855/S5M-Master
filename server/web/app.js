@@ -887,7 +887,7 @@ createApp({
         const objectUrl = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = objectUrl;
-        link.download = 's5m_backup.db';
+        link.download = 's5m_postgres_backup.dump';
         document.body.appendChild(link);
         link.click();
         link.remove();
@@ -911,7 +911,7 @@ createApp({
         await ElementPlus.ElMessageBox.confirm(
           '恢复数据库会覆盖当前代理、节点、设置和任务数据。请先下载当前备份；恢复后需要重新登录。',
           '确认恢复数据库',
-          { type: 'warning', confirmButtonText: '确认覆盖', cancelButtonText: '取消' }
+          { type: 'warning', confirmButtonText: '确认恢复', cancelButtonText: '取消' }
         );
       } catch (_) {
         return;
