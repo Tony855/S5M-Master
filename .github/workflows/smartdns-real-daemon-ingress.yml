@@ -12,6 +12,14 @@ on:
       - "scripts/tests/deploy-s5m-agent-rollback.sh"
       - "docs/SMARTDNS-PER-CLIENT-DNS-INGRESS-ADR-CN.md"
       - "s5m-agent/Dockerfile.smartdns"
+      - "server/internal/app/**"
+      - "server/migrations/**"
+      - "server/postgres/**"
+      - "server/go.mod"
+      - "server/go.sum"
+      - "scripts/server-installer/**"
+      - "scripts/tests/assert-postgresql-only.sh"
+      - "scripts/tests/postgres-compose-bootstrap.sh"
       - ".github/workflows/smartdns-real-daemon-ingress.yml"
   pull_request:
     paths:
@@ -24,6 +32,14 @@ on:
       - "scripts/tests/deploy-s5m-agent-rollback.sh"
       - "docs/SMARTDNS-PER-CLIENT-DNS-INGRESS-ADR-CN.md"
       - "s5m-agent/Dockerfile.smartdns"
+      - "server/internal/app/**"
+      - "server/migrations/**"
+      - "server/postgres/**"
+      - "server/go.mod"
+      - "server/go.sum"
+      - "scripts/server-installer/**"
+      - "scripts/tests/assert-postgresql-only.sh"
+      - "scripts/tests/postgres-compose-bootstrap.sh"
       - ".github/workflows/smartdns-real-daemon-ingress.yml"
   workflow_dispatch:
 permissions:
