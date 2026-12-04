@@ -58,13 +58,15 @@ docker run -d --name "$MIHOMO" --restart no --network "container:$DNS" -v "$MIHO
 for _ in $(seq 1 60); do docker exec "$DNS" python3 -c 'import socket; s=socket.create_connection(("127.0.0.1",5353),timeout=.3); s.close()' >/dev/null 2>&1 && break; sleep .25; done
 [[ "$(docker inspect -f '{{.State.Running}}' "$MIHOMO")" == true ]] || { docker logs "$MIHOMO"; exit 1; }
 wait_query() {
-  for _ in $(seq 1 60); do grep -Fq "QUERY $1 $2" "$LOG/$3" 2>/dev/null && return 0; sleep .25; done
+  local qname="${1,,}"
+  for _ in $(seq 1 60); do grep -Fq "QUERY $qname $2" "$LOG/$3" 2>/dev/null && return 0; sleep .25; done
   echo "query $1/$2 missing from $3" >&2
   for f in "$LOG"/*.log; do echo "--- $f"; tail -n 30 "$f" || true; done
   return 1
 }
 assert_absent() {
-  if grep -Fq "QUERY $1 $2" "$LOG/$3" 2>/dev/null; then echo "wrong DNS pool: $3" >&2; return 1; fi
+  local qname="${1,,}"
+  if grep -Fq "QUERY $qname $2" "$LOG/$3" 2>/dev/null; then echo "wrong DNS pool: $3" >&2; return 1; fi
 }
 query_udp() {
   docker exec "$DNS" python3 /tmp/dns-wire-query.py --server 127.0.0.1 --port 5353 \
