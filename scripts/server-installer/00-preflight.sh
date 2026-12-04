@@ -8,9 +8,9 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 if [[ -f "$ROOT/server/main.go" && -f "$ROOT/server/go.mod" ]]; then SRC="$ROOT/server"; elif [[ -f "$ROOT/main.go" && -f "$ROOT/go.mod" ]]; then SRC="$ROOT"; else echo "❌ 缺少 server/ 主控源码（main.go/go.mod）" >&2; exit 1; fi
 
 # 全局路径与变量
-ENV_FILE="/etc/s5m-server.env"
-OLD_ENV_FILE="/etc/s5m-server/server.env"
-DB_DIR="/var/lib/s5m-server"
+ENV_FILE="/etc/s5m-master-server.env"
+OLD_ENV_FILE="/etc/s5m-master-server/server.env"
+DB_DIR="/var/lib/s5m-master-server"
 S5M_DOMAIN="${S5M_DOMAIN:-}"
 S5M_EMAIL="${S5M_EMAIL:-}"
 REQUESTED_DOMAIN="$S5M_DOMAIN"
