@@ -58,6 +58,11 @@ on:
   pull_request:
     paths:
       - "docs/DEPLOYMENT_GUIDE_CN.md"
+      - "docs/INSTALLATION_GUIDE_CN.md"
+      - "docs/AGENT-DEPLOYMENT.md"
+      - "docs/ADMIN_UI_REFACTOR_CN.md"
+      - "scripts/host-ingress/README.md"
+      - ".github/workflows/smartdns-image.yml"
       - "scripts/tests/agent-upgrade-doc-safety.sh"
       - "scripts/install.sh"
       - "scripts/install-server.sh"
