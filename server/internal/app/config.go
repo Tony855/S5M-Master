@@ -1,4 +1,3 @@
-		DatabaseAdminURL: env("S5M_DATABASE_ADMIN_URL", ""),
 package app
 
 import (
