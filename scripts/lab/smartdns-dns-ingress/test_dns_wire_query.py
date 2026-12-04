@@ -91,6 +91,10 @@ class DNSWireQueryTests(unittest.TestCase):
             listener.bind(("::1", 0))
         except OSError as exc:
             self.skipTest(f"IPv6 loopback is unavailable: {exc}")
+        if transport == "tcp":
+            # Listen before the client thread connects; binding alone leaves
+            # the TCP socket in CLOSED and makes the test timing-dependent.
+            listener.listen(1)
         port = listener.getsockname()[1]
         observed = []
 
@@ -102,7 +106,6 @@ class DNSWireQueryTests(unittest.TestCase):
                     answer = socket.inet_pton(socket.AF_INET6, "2001:db8::55")
                     listener.sendto(make_response(query, answer_type=28, answer=answer), peer)
                 else:
-                    listener.listen(1)
                     conn, _ = listener.accept()
                     with conn:
                         size = struct.unpack("!H", dns_wire_query._recv_exact(conn, 2))[0]
