@@ -970,7 +970,7 @@ func (s *Store) SaveNodeConfigs(configs map[string]string) error {
 	}
 	defer tx.Rollback()
 
-	stmt, err := tx.Preparex(s.db.Rebind(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?) ON CONFLICT(machine_code) DO UPDATE SET yaml_text=excluded.yaml_text, updated_at=excluded.updated_at`))
+	stmt, err := tx.Preparex(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?) ON CONFLICT(machine_code) DO UPDATE SET yaml_text=excluded.yaml_text, updated_at=excluded.updated_at`)
 	if err != nil {
 		return err
 	}
@@ -1011,9 +1011,9 @@ func (s *Store) SaveNodeConfigsIfUnchanged(expected, configs map[string]string) 
 	tx, err := s.db.Beginx()
 	if err != nil { return err }
 	defer tx.Rollback()
-	stmt, err := tx.Preparex(s.db.Rebind(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?)
+	stmt, err := tx.Preparex(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?)
 		ON CONFLICT(machine_code) DO UPDATE SET yaml_text=excluded.yaml_text,updated_at=excluded.updated_at
-		WHERE node_configs.yaml_text=?`))
+		WHERE node_configs.yaml_text=?)
 	if err != nil { return err }
 	defer stmt.Close()
 	now := time.Now().Format(time.RFC3339)
