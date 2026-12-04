@@ -10,9 +10,9 @@ import stat
 import subprocess
 import sys
 
-LOCK_DIR = os.environ.get("MIHOMO_INSTALL_LOCK_DIR", "/run/lock/s5m-server")
+LOCK_DIR = os.environ.get("MIHOMO_INSTALL_LOCK_DIR", "/run/lock/s5m-master-server")
 NEW_LOCK = os.environ.get("MIHOMO_UPDATE_LOCK_FILE", os.path.join(LOCK_DIR, "mihomo-update.lock"))
-LEGACY_LOCK = os.environ.get("MIHOMO_LEGACY_UPDATE_LOCK_FILE", "/var/lib/s5m-server/.mihomo-update.lock")
+LEGACY_LOCK = os.environ.get("MIHOMO_LEGACY_UPDATE_LOCK_FILE", "/var/lib/s5m-master-server/.mihomo-update.lock")
 
 
 def fail(message):
