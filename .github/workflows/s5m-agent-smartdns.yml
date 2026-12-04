@@ -154,7 +154,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      S5M_DATABASE_URL: postgres://postgres:postgres@localhost:5432/s5m_test?sslmode=disable
+      S5M_DATABASE_URL: postgres://s5m_test_app:s5m-test-app-password@localhost:5432/s5m_test?sslmode=disable
       GOTOOLCHAIN: local
       S5M_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/s5m_test?sslmode=disable
       S5M_TEST_APP_DATABASE_URL: postgres://s5m_test_app:s5m-test-app-password@localhost:5432/s5m_test?sslmode=disable
