@@ -306,9 +306,9 @@ class NetworkSafetyTests(unittest.TestCase):
         previous_name = "s5m-agent.rollback.123"
         detached = {"State": {"Running": False}, "NetworkSettings": {"Networks": {"bridge": {}}, "Ports": {}}}
         attached = self.previous_container(cfg)
-        with patch.object(nl, "inspect_container", side_effect=[detached, attached]) as inspect, \\
-             patch.object(nl, "run", side_effect=nl.LifecycleError("Docker CLI timed out after daemon attach")) as command, \\
-             patch.object(nl, "validate_dns_port_bindings"), \\
+        with patch.object(nl, "inspect_container", side_effect=[detached, attached]) as inspect, \
+             patch.object(nl, "run", side_effect=nl.LifecycleError("Docker CLI timed out after daemon attach")) as command, \
+             patch.object(nl, "validate_dns_port_bindings"), \
              patch.object(nl, "validate_default_bridge_egress") as validate_egress:
             nl.restore_previous_endpoint(previous_name, cfg)
             self.assertEqual(inspect.call_count, 2)
@@ -319,7 +319,7 @@ class NetworkSafetyTests(unittest.TestCase):
         cfg = self.write_config()
         previous_name = "s5m-agent.rollback.123"
         detached = {"State": {"Running": False}, "NetworkSettings": {"Networks": {"bridge": {}}, "Ports": {}}}
-        with patch.object(nl, "inspect_container", side_effect=[detached, detached]), \\
+        with patch.object(nl, "inspect_container", side_effect=[detached, detached]), \
              patch.object(nl, "run", side_effect=nl.LifecycleError("Docker connect failed")):
             with self.assertRaisesRegex(nl.LifecycleError, "Docker connect failed"):
                 nl.restore_previous_endpoint(previous_name, cfg)
