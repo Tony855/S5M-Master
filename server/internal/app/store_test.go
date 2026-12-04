@@ -660,3 +660,33 @@ func TestOpenStoreUsesIndependentPostgresTestDatabases(t *testing.T) {
 		t.Fatalf("test fixtures share PostgreSQL database %q; want isolation", firstName)
 	}
 }
+
+
+func TestValidateProductIdentityRejectsForeignDatabase(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "product-identity-test"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+
+	if _, err := store.db.Exec("ALTER TABLE s5m_product_identity DROP CONSTRAINT s5m_product_identity_product_id_check"); err != nil {
+		t.Fatalf("drop identity check for negative test: %v", err)
+	}
+	if _, err := store.db.Exec("UPDATE s5m_product_identity SET product_id=? WHERE singleton=TRUE", "foreign-s5m-product"); err != nil {
+		t.Fatalf("write foreign identity fixture: %v", err)
+	}
+	if err := store.validateProductIdentity(); err == nil {
+		t.Fatal("validateProductIdentity accepted a foreign product database")
+	}
+}
+
+func TestMigrateRejectsChangedAppliedMigrationChecksum(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "migration-checksum-test"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+
+	if _, err := store.db.Exec("UPDATE schema_migrations SET checksum=? WHERE version=1", "tampered"); err != nil {
+		t.Fatalf("tamper migration checksum fixture: %v", err)
+	}
+	if err := store.migrate(); err == nil || !strings.Contains(err.Error(), "内容校验失败") {
+		t.Fatalf("migrate() error = %v, want migration checksum mismatch", err)
+	}
+}
