@@ -141,7 +141,7 @@ jobs:
           config["fixed-cidr-v6"] = "fd31:5:17::/64"
           config["ip6tables"] = True
           tmp = path.with_suffix(".json.s5m-tmp")
-          tmp.write_text(json.dumps(config, indent=2) + "\\n")
+          tmp.write_text(json.dumps(config, indent=2) + "\n")
           tmp.chmod(0o644)
           tmp.replace(path)
           PY
