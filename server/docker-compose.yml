@@ -3,10 +3,11 @@ services:
     image: postgres:17
     restart: unless-stopped
     environment:
-      POSTGRES_USER: s5m_master_maintenance
-      POSTGRES_PASSWORD: ${S5M_DATABASE_ADMIN_PASSWORD:?Set S5M_DATABASE_ADMIN_PASSWORD in .env before starting}
+      POSTGRES_USER: s5m_bootstrap
+      POSTGRES_PASSWORD: ${S5M_DATABASE_BOOTSTRAP_PASSWORD:?Set S5M_DATABASE_BOOTSTRAP_PASSWORD in .env before starting}
       POSTGRES_DB: postgres
       S5M_MAINTENANCE_USER: s5m_master_maintenance
+      S5M_MAINTENANCE_PASSWORD: ${S5M_DATABASE_ADMIN_PASSWORD:?Set S5M_DATABASE_ADMIN_PASSWORD in .env before starting}
       S5M_APP_USER: s5m_master_app
       S5M_DATABASE_PASSWORD: ${S5M_DATABASE_PASSWORD:?Set S5M_DATABASE_PASSWORD in .env before starting}
       S5M_APP_DATABASE: s5m_master
@@ -15,7 +16,7 @@ services:
       - ./postgres/init/10-create-app-db.sh:/docker-entrypoint-initdb.d/10-create-app-db.sh:ro
     networks: [s5m-internal]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U s5m_master_maintenance -d postgres"]
+      test: ["CMD-SHELL", "pg_isready -U s5m_bootstrap -d postgres"]
       interval: 10s
       timeout: 5s
       retries: 10
