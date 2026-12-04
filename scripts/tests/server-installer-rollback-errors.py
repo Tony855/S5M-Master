@@ -58,7 +58,7 @@ assert 'ROLLBACK_ERRORS+=("$1")' in rollback
 assert '_record_rollback_error "恢复 S5M-Server 二进制文件"' in rollback
 assert '_record_rollback_error "将 PostgreSQL 备份恢复到隔离数据库"' in rollback
 assert '_record_rollback_error "恢复数据目录元数据/ACL：$DB_DIR"' in rollback
-assert '_record_rollback_error "恢复运行时锁目录元数据/ACL：/run/lock/s5m-server"' in rollback
+assert '_record_rollback_error "恢复运行时锁目录元数据/ACL：/run/lock/s5m-master-server"' in rollback
 assert '_rollback_fs "恢复 Certbot 资源：$target" cp -a "$BACKUP/$name" "$target"' in rollback
 assert 'cp -a "$BACKUP/nginx-s5m-server.conf" "$NGINX_SITE" || _record_rollback_error "恢复 S5M Nginx 站点配置"' in rollback
 assert 'printf \'%s\\\\n\' "${ROLLBACK_ERRORS[@]}" > "$error_tmp"' in rollback
