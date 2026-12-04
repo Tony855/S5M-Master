@@ -18,6 +18,7 @@ func bindPostgres(query string) string {
 		switch {
 		case query[i] == 39:
 			start := i
+			escapeString := i > 0 && (query[i-1] == 'E' || query[i-1] == 'e') && (i < 2 || !(query[i-2] == '_' || query[i-2] >= 'a' && query[i-2] <= 'z' || query[i-2] >= 'A' && query[i-2] <= 'Z' || query[i-2] >= '0' && query[i-2] <= '9'))
 			i++
 			for i < len(query) {
 				if query[i] == 39 {
@@ -25,7 +26,7 @@ func bindPostgres(query string) string {
 					if i < len(query) && query[i] == 39 { i++; continue }
 					break
 				}
-				if query[i] == 92 && i+1 < len(query) { i += 2; continue }
+				if escapeString && query[i] == 92 && i+1 < len(query) { i += 2; continue }
 				i++
 			}
 			out.WriteString(query[start:i])
@@ -93,9 +94,10 @@ func splitPostgresStatements(script string) []string {
 	for i := 0; i < len(script); {
 		switch {
 		case script[i] == 39:
+			escapeString := i > 0 && (script[i-1] == 'E' || script[i-1] == 'e') && (i < 2 || !(script[i-2] == '_' || script[i-2] >= 'a' && script[i-2] <= 'z' || script[i-2] >= 'A' && script[i-2] <= 'Z' || script[i-2] >= '0' && script[i-2] <= '9'))
 			i++
 			for i < len(script) {
-				if script[i] == 92 && i+1 < len(script) { i += 2; continue }
+				if escapeString && script[i] == 92 && i+1 < len(script) { i += 2; continue }
 				if script[i] == 39 {
 					i++
 					if i < len(script) && script[i] == 39 { i++; continue }
