@@ -606,9 +606,13 @@ jobs:
             printf "%s\n" "$mihomo_bind" | grep -Eq "^[0-9]{1,3}([.][0-9]{1,3}){3}$"
             case "$system_bind" in 198.18.*) echo "system resolver returned Mihomo Fake-IP for bind.v2net.cc" >&2; exit 1 ;; esac
             case "$mihomo_bind" in 198.18.*) echo "Mihomo resolver returned Fake-IP for bind.v2net.cc" >&2; exit 1 ;; esac
-            controller_health="$(wget -O- https://bind.v2net.cc/api/v1/health)"
-            printf "Controller HTTPS health: %s\n" "$controller_health"
-            printf "%s" "$controller_health" | grep -q "\"status\""
+            if [[ -n "${S5M_CONTROLLER_HEALTH_URL:-}" ]]; then
+              controller_health="$(wget -O- "$S5M_CONTROLLER_HEALTH_URL")"
+              printf "Controller HTTPS health: %s\n" "$controller_health"
+              printf "%s" "$controller_health" | grep -q "\"status\""
+            else
+              echo "Skipping external controller HTTPS acceptance; local DNS/TUN checks remain enabled."
+            fi
           '
 
 
