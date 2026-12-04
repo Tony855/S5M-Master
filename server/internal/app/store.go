@@ -1013,7 +1013,7 @@ func (s *Store) SaveNodeConfigsIfUnchanged(expected, configs map[string]string) 
 	defer tx.Rollback()
 	stmt, err := tx.Prepare(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?)
 		ON CONFLICT(machine_code) DO UPDATE SET yaml_text=excluded.yaml_text,updated_at=excluded.updated_at
-		WHERE node_configs.yaml_text=?)
+		WHERE node_configs.yaml_text=?`)
 	if err != nil { return err }
 	defer stmt.Close()
 	now := time.Now().Format(time.RFC3339)
