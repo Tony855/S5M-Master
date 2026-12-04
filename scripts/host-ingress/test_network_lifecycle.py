@@ -301,6 +301,29 @@ class NetworkSafetyTests(unittest.TestCase):
             with self.assertRaises(nl.LifecycleError):
                 nl.validate_network_endpoint_state({"Containers": {}}, cfg, {"Id": "new-id"}, False, previous_name)
 
+    def test_restore_previous_endpoint_accepts_attach_completed_before_cli_error(self):
+        cfg = self.write_config()
+        previous_name = "s5m-agent.rollback.123"
+        detached = {"State": {"Running": False}, "NetworkSettings": {"Networks": {"bridge": {}}, "Ports": {}}}
+        attached = self.previous_container(cfg)
+        with patch.object(nl, "inspect_container", side_effect=[detached, attached]) as inspect, \\
+             patch.object(nl, "run", side_effect=nl.LifecycleError("Docker CLI timed out after daemon attach")) as command, \\
+             patch.object(nl, "validate_dns_port_bindings"), \\
+             patch.object(nl, "validate_default_bridge_egress") as validate_egress:
+            nl.restore_previous_endpoint(previous_name, cfg)
+            self.assertEqual(inspect.call_count, 2)
+            command.assert_called_once()
+            validate_egress.assert_called_once_with(previous_name, attached["NetworkSettings"]["Networks"]["bridge"], [4, 6])
+
+    def test_restore_previous_endpoint_propagates_error_when_attach_did_not_complete(self):
+        cfg = self.write_config()
+        previous_name = "s5m-agent.rollback.123"
+        detached = {"State": {"Running": False}, "NetworkSettings": {"Networks": {"bridge": {}}, "Ports": {}}}
+        with patch.object(nl, "inspect_container", side_effect=[detached, detached]), \\
+             patch.object(nl, "run", side_effect=nl.LifecycleError("Docker connect failed")):
+            with self.assertRaisesRegex(nl.LifecycleError, "Docker connect failed"):
+                nl.restore_previous_endpoint(previous_name, cfg)
+
     def test_restore_previous_endpoint_uses_low_gateway_priority_and_is_idempotent(self):
         cfg = self.write_config()
         previous_name = "s5m-agent.rollback.123"
