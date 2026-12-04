@@ -29,10 +29,18 @@ trap cleanup EXIT
 container="$("${compose[@]}" ps -q postgres)"
 test -n "$container"
 
+echo "Checking mounted PostgreSQL initialization script:"
+docker exec "$container" sh -lc 'ls -la /docker-entrypoint-initdb.d && test -f /docker-entrypoint-initdb.d/10-create-app-db.sh'
+
 app_attrs="$(docker exec "$container" psql -U "$maintenance_user" -d postgres -Atc "SELECT rolcanlogin || ':' || rolsuper || ':' || rolcreatedb FROM pg_roles WHERE rolname='$app_user'")"
 maintenance_attrs="$(docker exec "$container" psql -U "$maintenance_user" -d postgres -Atc "SELECT rolcanlogin || ':' || rolsuper || ':' || rolcreatedb FROM pg_roles WHERE rolname='$maintenance_user'")"
 membership="$(docker exec "$container" psql -U "$maintenance_user" -d postgres -Atc "SELECT pg_has_role('$maintenance_user','$app_user','MEMBER')")"
 owner="$(docker exec "$container" psql -U "$maintenance_user" -d postgres -Atc "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='$database_name'")"
+
+printf 'app role attributes: %s\n' "$app_attrs"
+printf 'maintenance role attributes: %s\n' "$maintenance_attrs"
+printf 'maintenance membership: %s\n' "$membership"
+printf 'database owner: %s\n' "$owner"
 
 [[ "$app_attrs" == "t:f:f" ]]
 [[ "$maintenance_attrs" == "t:f:t" ]]
