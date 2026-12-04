@@ -4,7 +4,7 @@
 S5M_OFFICIAL_IMAGE_SOURCE="https://github.com/Tony855/S5M-Master"
 
 s5m_validate_image_identity() {
-  local image_ref="${1:-}" variant="${2:-any}" metadata source revision repository
+  local image_ref="${1:-}" variant="${2:-any}" inspect_ref="${3:-${1:-}}" metadata source revision repository
   case "$image_ref" in
     ghcr.io/tony855/s5m-master-agent-smartdns:*) repository="smartdns" ;;
     ghcr.io/tony855/s5m-master-agent-no-smartdns:*) repository="no-smartdns" ;;
@@ -21,7 +21,7 @@ s5m_validate_image_identity() {
     printf '[S5M-Agent][ERROR] 镜像类型不匹配：要求 %s，实际 %s\n' "$variant" "$repository" >&2
     return 1
   fi
-  metadata="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.source" }}|{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image_ref" 2>/dev/null)" || {
+  metadata="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.source" }}|{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$inspect_ref" 2>/dev/null)" || {
     printf '[S5M-Agent][ERROR] 无法读取镜像 OCI 身份标签：%s\n' "$image_ref" >&2
     return 1
   }

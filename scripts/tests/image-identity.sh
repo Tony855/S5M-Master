@@ -9,6 +9,10 @@ docker() {
     echo "unexpected docker invocation: $*" >&2
     return 90
   }
+  if [[ -n "${MOCK_EXPECT_INSPECT_REF:-}" && "$5" != "$MOCK_EXPECT_INSPECT_REF" ]]; then
+    echo "OCI metadata was not inspected on the pinned image ID: $5" >&2
+    return 91
+  fi
   case "${MOCK_IDENTITY:-valid}" in
     valid) printf '%s|%s\n' "$S5M_OFFICIAL_IMAGE_SOURCE" "0123456789abcdef0123456789abcdef01234567" ;;
     wrong-source) printf '%s|%s\n' "https://github.com/Tony855/S5M-Agent-SmartDNS" "0123456789abcdef0123456789abcdef01234567" ;;
@@ -19,6 +23,9 @@ docker() {
 
 s5m_validate_image_identity ghcr.io/tony855/s5m-master-agent-smartdns:latest smartdns
 s5m_validate_image_identity ghcr.io/tony855/s5m-master-agent-no-smartdns:v1.4.1 no-smartdns
+MOCK_EXPECT_INSPECT_REF="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" \
+  s5m_validate_image_identity ghcr.io/tony855/s5m-master-agent-smartdns:latest smartdns \
+  sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 if s5m_validate_image_identity ghcr.io/tony855/s5m-agent-smartdns:latest >/dev/null 2>&1; then
   echo "Legacy colliding GHCR package was accepted" >&2; exit 1
 fi
@@ -32,6 +39,8 @@ for mode in wrong-source missing-revision malformed-revision; do
 done
 for script in "$ROOT/scripts/deploy-agent.sh" "$ROOT/scripts/deploy-s5m-agent.sh"; do
   grep -Fq 's5m_validate_image_identity()' "$script"
+  grep -Fq 's5m_validate_image_identity "$IMAGE" any "$IMAGE_ID"' "$script" ||
+    grep -Fq 's5m_validate_image_identity "${IMAGE}" any "${image_id}"' "$script"
   grep -Fq 'https://github.com/Tony855/S5M-Master' "$script"
 done
 grep -Fq 'IMAGE="ghcr.io/tony855/s5m-master-agent-smartdns:latest"' "$ROOT/scripts/deploy-s5m-agent.sh"
