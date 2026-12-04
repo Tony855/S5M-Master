@@ -486,9 +486,25 @@ def restore_previous_endpoint(previous_container, cfg):
         if 6 in cfg["_networks"]:
             args += ["--ip6", str(cfg["_networks"][6][2])]
         args += [cfg["network"], previous_container]
-        run(args)
-        restored = inspect_container(previous_container)
-        networks = restored.get("NetworkSettings", {}).get("Networks") or {}
+        try:
+            run(args)
+        except Exception as connect_error:
+            # Docker may complete the endpoint attach before the CLI reports a
+            # timeout or transport failure. Reconcile against daemon state
+            # rather than reporting a false rollback failure or retrying blindly.
+            try:
+                restored = inspect_container(previous_container)
+            except Exception as inspect_error:
+                raise LifecycleError(
+                    f"previous endpoint connect failed and its state could not be verified: "
+                    f"{connect_error}; inspect failed: {inspect_error}"
+                ) from connect_error
+            networks = restored.get("NetworkSettings", {}).get("Networks") or {}
+            if cfg["network"] not in networks:
+                raise connect_error
+        else:
+            restored = inspect_container(previous_container)
+            networks = restored.get("NetworkSettings", {}).get("Networks") or {}
     if cfg["network"] not in networks or "bridge" not in networks:
         raise LifecycleError("previous Agent endpoint was not restored to routed and default bridge networks")
     endpoint = networks[cfg["network"]]
