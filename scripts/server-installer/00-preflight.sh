@@ -195,7 +195,7 @@ SELECT format('ALTER ROLE %I WITH LOGIN PASSWORD %L', :'app_user', :'app_passwor
 SELECT format('CREATE ROLE %I LOGIN PASSWORD %L CREATEDB', :'maintenance_user', :'maintenance_password')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'maintenance_user') \gexec
 SELECT format('ALTER ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER CREATEDB', :'maintenance_user', :'maintenance_password') \gexec
-SELECT format('GRANT %I TO %I WITH ADMIN OPTION', :'app_user', :'maintenance_user') \gexec
+SELECT format('GRANT %I TO %I', :'app_user', :'maintenance_user') \gexec
 SELECT format('CREATE DATABASE %I OWNER %I', :'app_database', :'app_user')
 WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'app_database') \gexec
 SELECT format('ALTER DATABASE %I OWNER TO %I', :'app_database', :'app_user') \gexec
