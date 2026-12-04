@@ -72,8 +72,8 @@ fi
 
 # Migrate saved references from the legacy shared GHCR package names.
 case "${IMAGE}" in
-  ghcr.io/tony855/s5m-agent-smartdns:*) IMAGE="${IMAGE/ghcr.io\\/tony855\\/s5m-agent-smartdns/ghcr.io\\/tony855\\/s5m-master-agent-smartdns}"; LEGACY_IMAGE_MIGRATED="true"; printf '[S5M-Agent][WARN] 旧 SmartDNS Agent 镜像引用已迁移为：%s\\n' "${IMAGE}" >&2 ;;
-  ghcr.io/tony855/s5m-agent-no-smartdns:*) IMAGE="${IMAGE/ghcr.io\\/tony855\\/s5m-agent-no-smartdns/ghcr.io\\/tony855\\/s5m-master-agent-no-smartdns}"; LEGACY_IMAGE_MIGRATED="true"; printf '[S5M-Agent][WARN] 旧无 SmartDNS Agent 镜像引用已迁移为：%s\\n' "${IMAGE}" >&2 ;;
+  ghcr.io/tony855/s5m-agent-smartdns:*) IMAGE="${IMAGE/ghcr.io\/tony855\/s5m-agent-smartdns/ghcr.io\/tony855\/s5m-master-agent-smartdns}"; LEGACY_IMAGE_MIGRATED="true"; printf '[S5M-Agent][WARN] 旧 SmartDNS Agent 镜像引用已迁移为：%s\n' "${IMAGE}" >&2 ;;
+  ghcr.io/tony855/s5m-agent-no-smartdns:*) IMAGE="${IMAGE/ghcr.io\/tony855\/s5m-agent-no-smartdns/ghcr.io\/tony855\/s5m-master-agent-no-smartdns}"; LEGACY_IMAGE_MIGRATED="true"; printf '[S5M-Agent][WARN] 旧无 SmartDNS Agent 镜像引用已迁移为：%s\n' "${IMAGE}" >&2 ;;
 esac
 # Enforce canonical GHCR package and OCI source/revision before deployment.
 # shellcheck disable=SC1091
