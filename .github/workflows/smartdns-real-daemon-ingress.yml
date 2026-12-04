@@ -38,6 +38,9 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
+      - name: Tidy server modules
+        working-directory: server
+        run: go mod tidy
       - name: Verify all external Actions use immutable commit pins
         run: bash scripts/tests/verify-workflow-action-pins.sh
       - name: Export the exact production-generated SmartDNS config
