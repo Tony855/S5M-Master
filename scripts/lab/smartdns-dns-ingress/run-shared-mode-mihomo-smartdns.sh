@@ -32,7 +32,7 @@ for _ in $(seq 1 40); do PID="$(docker inspect -f '{{.State.Pid}}' "$DNS" 2>/dev
 nsenter -t "$PID" -n nft add table inet s5m_shared_mode
 nsenter -t "$PID" -n nft 'add chain inet s5m_shared_mode output { type nat hook output priority -100; policy accept; }'
 nsenter -t "$PID" -n nft add rule inet s5m_shared_mode output ip daddr '{' 1.1.1.1, 8.8.8.8 '}' tcp dport 853 dnat to 127.0.0.1:8853
-nsenter -t "$PID" -n nft add rule inet s5m_shared_mode output ip6 daddr '{' 2606:4700::1111, 2001:4860::8888 '}' tcp dport 853 dnat to '[::1]:8854'
+nsenter -t "$PID" -n nft add rule inet s5m_shared_mode output ip6 daddr '{' 2606:4700:4700::1111, 2001:4860:4860::8888 '}' tcp dport 853 dnat to '[::1]:8854'
 nsenter -t "$PID" -n nft add rule inet s5m_shared_mode output ip daddr '{' 223.5.5.5, 223.6.6.6, 1.12.12.12, 120.53.53.53 '}' tcp dport 853 dnat to 127.0.0.1:8855
 nsenter -t "$PID" -n nft add rule inet s5m_shared_mode output ip6 daddr '{' 2400:3200::1, 2400:3200:baba::1 '}' tcp dport 853 dnat to '[::1]:8856'
 nsenter -t "$PID" -n nft add rule inet s5m_shared_mode output ip daddr '{' 198.51.100.1, 198.51.100.2 '}' tcp dport 853 dnat to 127.0.0.1:8857
@@ -50,7 +50,9 @@ start_server "$C6" v6 8856 china-v6.log
 start_server "$BOOT" v4 8857 bootstrap.log
 for f in default-v4.log default-v6.log china-v4.log china-v6.log bootstrap.log; do wait_ready "$f"; done
 MIHOMO_CONFIG="$LOG/mihomo.yaml"
-sed -e 's/geosite:cn/+.s5m-cn.test/' -e 's|tls://223.5.5.5|tls://198.51.100.1|' -e 's|tls://223.6.6.6|tls://198.51.100.2|' -e 's/secret: __S5M_GENERATED_SECRET__/secret: "s5m-shared-lab-secret"/' -e '/^tun:/,/^[^ ]/ s/  enable: true/  enable: false/' "$ROOT/../../s5m-agent/smartdns/default-config-smartdns.yaml" > "$MIHOMO_CONFIG"
+# redir-host forces Mihomo to resolve upstream names immediately; fake-ip can
+# synthesize an address without exercising the SmartDNS nameserver-policy path.
+sed -e 's/enhanced-mode: fake-ip/enhanced-mode: redir-host/' -e 's/geosite:cn/+.s5m-cn.test/' -e 's|tls://223.5.5.5|tls://198.51.100.1|' -e 's|tls://223.6.6.6|tls://198.51.100.2|' -e 's/secret: __S5M_GENERATED_SECRET__/secret: "s5m-shared-lab-secret"/' -e '/^tun:/,/^[^ ]/ s/  enable: true/  enable: false/' "$ROOT/../../s5m-agent/smartdns/default-config-smartdns.yaml" > "$MIHOMO_CONFIG"
 docker run -d --name "$MIHOMO" --restart no --network "container:$DNS" -v "$MIHOMO_CONFIG:/etc/mihomo.yaml:ro" --cap-drop ALL --security-opt no-new-privileges:true --entrypoint /usr/local/bin/mihomo s5m-smartdns-routed-lab -d /tmp/mihomo -f /etc/mihomo.yaml >/dev/null
 for _ in $(seq 1 60); do docker exec "$DNS" python3 -c 'import socket; s=socket.create_connection(("127.0.0.1",5353),timeout=.3); s.close()' >/dev/null 2>&1 && break; sleep .25; done
 [[ "$(docker inspect -f '{{.State.Running}}' "$MIHOMO")" == true ]] || { docker logs "$MIHOMO"; exit 1; }
