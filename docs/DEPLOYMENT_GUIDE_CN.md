@@ -46,13 +46,13 @@ sudo journalctl -u s5m-server -n 100 --no-pager
 sudo journalctl -u mihomo -n 100 --no-pager
 ```
 
-健康接口应返回成功状态的 JSON。安装脚本首次为新环境生成的管理员凭据通常保存在 `/root/S5M-Server-credentials.txt`；立即登录并修改密码。该文件和 `/etc/s5m-server.env` 可能含有敏感信息，不要粘贴到公开工单或聊天中。
+健康接口应返回成功状态的 JSON。安装脚本首次为新环境生成的管理员凭据通常保存在 `/root/S5M-Server-credentials.txt`；立即登录并修改密码。该文件和 `/etc/s5m-master-server.env` 可能含有敏感信息，不要粘贴到公开工单或聊天中。
 
 主控关键路径：
 
 - 程序：`/opt/S5M-Server/S5M-Server`
-- 环境配置：`/etc/s5m-server.env`
-- 数据和 Mihomo 配置：`/var/lib/s5m-server/`
+- 环境配置：`/etc/s5m-master-server.env`
+- 数据和 Mihomo 配置：`/var/lib/s5m-master-server/`
 - 服务：`s5m-server.service`、`mihomo.service`
 
 如果主控已部署且健康检查通过，可以跳过本节。
