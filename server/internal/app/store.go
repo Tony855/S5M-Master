@@ -13,6 +13,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -24,6 +25,8 @@ import (
 var ErrAgentCommandPending = errors.New("pending command already exists")
 
 type Store struct{ db *sqlx.DB }
+
+var gooseMigrateMu sync.Mutex
 
 type User struct {
 	ID           int64  `json:"id"`
@@ -113,6 +116,26 @@ func OpenStore(databaseURL string) (*Store, error) {
 }
 
 func (s *Store) migrate() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	conn, err := s.db.Connx(ctx)
+	if err != nil {
+		return fmt.Errorf("获取 PostgreSQL 迁移连接失败: %w", err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock(741236987)"); err != nil {
+		return fmt.Errorf("获取 PostgreSQL Schema 迁移锁失败: %w", err)
+	}
+	defer func() {
+		unlockCtx, unlockCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer unlockCancel()
+		_, _ = conn.ExecContext(unlockCtx, "SELECT pg_advisory_unlock(741236987)")
+	}()
+
+	// Goose's legacy configuration is process-global; serialize configuration and
+	// migration execution in-process as well as across server processes.
+	gooseMigrateMu.Lock()
+	defer gooseMigrateMu.Unlock()
 	if err := goose.SetDialect("postgres"); err != nil {
 		return err
 	}
@@ -198,7 +221,7 @@ func (s *Store) queueAuthorizedAgentCommand(machineCode, commandJSON string) err
 	if err != nil {
 		return fmt.Errorf("读取 Agent 绑定授权失败: %w", err)
 	}
-	err = tx.QueryRow(`SELECT value FROM settings WHERE key='agent_token'`).Scan(&globalToken)
+	err = tx.QueryRow(`SELECT value FROM settings WHERE key='agent_token' FOR UPDATE`).Scan(&globalToken)
 	if err != nil && err != sql.ErrNoRows {
 		return fmt.Errorf("读取全局 Agent 授权配置失败: %w", err)
 	}
@@ -288,6 +311,20 @@ func (s *Store) AckAgentCommandWithConfig(machineCode, commandID, status, messag
 		return false, false, err
 	}
 	defer tx.Rollback()
+
+	var bindingToken, globalToken string
+	if err := tx.QueryRow(`SELECT value FROM settings WHERE key=? FOR UPDATE`, "agent_machine_"+machineCode).Scan(&bindingToken); err != nil {
+		if err == sql.ErrNoRows {
+			return false, false, nil
+		}
+		return false, false, fmt.Errorf("锁定 Agent 绑定授权失败: %w", err)
+	}
+	if err := tx.QueryRow(`SELECT value FROM settings WHERE key='agent_token' FOR UPDATE`).Scan(&globalToken); err != nil && err != sql.ErrNoRows {
+		return false, false, fmt.Errorf("锁定全局 Agent 授权配置失败: %w", err)
+	}
+	if strings.TrimSpace(bindingToken) == "" || bindingToken == globalToken {
+		return false, false, nil
+	}
 
 	pendingKey := "agent_command_" + machineCode
 	resultKey := "agent_command_result_" + machineCode
