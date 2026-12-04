@@ -15,7 +15,7 @@ This project intentionally does not import, convert, attach, dual-write, or fall
 
 The two repositories can use separate PostgreSQL 17 databases on one PostgreSQL service, or separate PostgreSQL instances. Database names, login roles, credentials, migration-version tables, backup archives, and ownership remain independent. Never share application roles or database volumes between repositories.
 
-The Go management server connects using its non-superuser application role. The separate maintenance role is also non-superuser, has only the database-creation capability needed for restore staging, and is used for backup/restore operations. A bootstrap superuser is used only during first-time PostgreSQL container initialization and its credential is never passed to the application container. Agent processes do not connect to PostgreSQL; they continue communicating with the management server through the existing authenticated protocol. Agent processes do not connect to PostgreSQL; they continue communicating with the management server through the existing authenticated protocol.
+The Go management server connects using its non-superuser application role. The separate maintenance role is also non-superuser, has only the database-creation capability needed for restore staging, and is used for backup/restore operations. A bootstrap superuser is used only during first-time PostgreSQL container initialization and its credential is never passed to the application container. Agent processes do not connect to PostgreSQL; they continue communicating with the management server through the existing authenticated protocol.
 
 ## Schema and migrations
 
