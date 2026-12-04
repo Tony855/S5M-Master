@@ -90,13 +90,37 @@ func OpenStore(databaseURL string) (*Store, error) {
 				return nil, fmt.Errorf("创建隔离 PostgreSQL 测试数据库失败: %w", err)
 			}
 		}
-		u, err := url.Parse(testURL)
+		// Create isolated test databases with the maintenance/test-bootstrap
+		// connection, but run the application and schema migrations as the
+		// least-privilege application role. CI sets this explicitly so a
+		// PostgreSQL superuser cannot hide missing runtime grants.
+		appTestURL := strings.TrimSpace(os.Getenv("S5M_TEST_APP_DATABASE_URL"))
+		if appTestURL == "" {
+			// Keep local development convenient; CI must always provide the
+			// dedicated non-superuser test URL.
+			appTestURL = testURL
+		}
+		adminURL, err := url.Parse(testURL)
 		if err != nil { return nil, fmt.Errorf("S5M_TEST_DATABASE_URL 无效: %w", err) }
-		u.Path = "/" + testDatabase
-		q := u.Query()
+		appURL, err := url.Parse(appTestURL)
+		if err != nil || appURL.User == nil || appURL.User.Username() == "" || appURL.Host != adminURL.Host {
+			return nil, fmt.Errorf("S5M_TEST_APP_DATABASE_URL 必须使用同一 PostgreSQL 实例上的有效应用账号 URL")
+		}
+		appUser := appURL.User.Username()
+		if !exists {
+			quoteIdentifier := func(value string) string {
+				return "\"" + strings.ReplaceAll(value, "\"", "\"\"") + "\""
+			}
+			statement := "CREATE DATABASE " + quoteIdentifier(testDatabase) + " OWNER " + quoteIdentifier(appUser)
+			if _, err := admin.Exec(statement); err != nil {
+				return nil, fmt.Errorf("创建应用账号所有的隔离 PostgreSQL 测试数据库失败: %w", err)
+			}
+		}
+		appURL.Path = "/" + testDatabase
+		q := appURL.Query()
 		q.Del("search_path")
-		u.RawQuery = q.Encode()
-		databaseURL = u.String()
+		appURL.RawQuery = q.Encode()
+		databaseURL = appURL.String()
 	}
 	rawDB, err := sql.Open("pgx", databaseURL)
 	if err != nil {
