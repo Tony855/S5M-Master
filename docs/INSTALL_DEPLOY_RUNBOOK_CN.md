@@ -8,7 +8,7 @@
 
 - **S5M-Server 主控**：Debian/Ubuntu 原生 systemd 服务，提供 Web/API、节点注册、授权、配置下发；由 `scripts/install.sh` 安装。
 - **Agent 节点**：独立 Docker 容器，包含 Agent 与 Mihomo；SmartDNS 版本还包含 SmartDNS。每个节点单独持有持久化目录 `/data`。
-- **数据库**：主控使用 PostgreSQL 17，SQLite 已废弃，不提供 SQLite 兼容或旧 SQLite 数据迁移。数据库、应用账号、维护账号和密钥必须独立于其他 S5M 项目。
+- **数据库**：主控使用 PostgreSQL 17，SQLite 已废弃，不提供 SQLite 兼容或旧 SQLite 数据迁移。数据库、应用账号、维护账号和密钥必须独立于其他 S5M 项目。 本仓库安装器创建的数据库为 `s5m_master`，应用角色为 `s5m_master_app`，维护角色为 `s5m_master_maintenance`。
 - **连接方向**：Agent 主动连接主控 HTTPS 地址。Agent 容器不连接 PostgreSQL；主控不需要直接访问 Agent 的 Mihomo API。
 
 | 端口 | 绑定原则 |
@@ -128,7 +128,7 @@ sudo /usr/local/sbin/s5m-agent-deploy
 | `WEB_PORT` | `80`；设为 `0` 可禁用注册页面端口 |
 | `PROXY_PORT` | `0`，默认不发布 7890 |
 | `DNS_PORT` | 必须为 `0`；当前 SmartDNS 仅监听容器回环 |
-| `DATA_DIR` | `/var/lib/s5m-master-server`，必须持久化 |
+| `DATA_DIR` | `/opt/s5m-agent/data`，必须持久化；与主控数据库目录分开 |
 | `ENABLE_TUN` | `1`；启用时需要 NET_ADMIN 与 `/dev/net/tun` |
 | `PULL_IMAGE` | `1`，部署前拉取所选镜像 |
 
@@ -175,14 +175,14 @@ curl -fsS http://127.0.0.1:80/api/hostname
 ### 升级前备份
 
 - 主控：使用 PostgreSQL 原生 custom-format 备份，另行备份环境配置、主控 Mihomo 配置及证书配置。
-- Agent：备份 `/var/lib/s5m-master-server`（即部署配置中的 DATA_DIR），并记录当前镜像引用。
+- Agent：备份 `/opt/s5m-agent/data`（即部署配置中的 DATA_DIR），并记录当前镜像引用。
 
 示例（先确认环境文件中的数据库 URL 变量名及本机 PostgreSQL 权限）：
 
 ```bash
 sudo install -d -m 0700 /var/backups/s5m
 sudo cp -a /etc/s5m-master-server.env /var/backups/s5m/
-sudo tar -czf /var/backups/s5m/agent-data-$(date +%F-%H%M).tar.gz -C "$(dirname "/var/lib/s5m-master-server")" "$(basename "/var/lib/s5m-master-server")"
+sudo tar -czf /var/backups/s5m/agent-data-$(date +%F-%H%M).tar.gz -C "$(dirname "/opt/s5m-agent/data")" "$(basename "/opt/s5m-agent/data")"
 ```
 
 数据库备份应使用项目维护流程中的 PostgreSQL 备份/恢复工具；不要将应用账号密码写入命令行参数或 shell history。恢复前必须核对产品身份和目标数据库，先在隔离环境验证，再切换生产数据库。
