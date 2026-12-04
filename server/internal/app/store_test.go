@@ -624,3 +624,21 @@ func TestQueueAuthorizedAgentCommandCannotSurviveConcurrentBindingRevocation(t *
 	}
 }
 
+func TestPostgresMigrationRunnerIsIdempotent(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "migration.schema"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.db.Close()
+
+	if err := store.migrate(); err != nil {
+		t.Fatalf("second migration pass: %v", err)
+	}
+	var applied int
+	if err := store.db.Get(&applied, "SELECT COUNT(*) FROM schema_migrations"); err != nil {
+		t.Fatalf("count applied migrations: %v", err)
+	}
+	if applied != 1 {
+		t.Fatalf("applied migration count=%d, want 1", applied)
+	}
+}
