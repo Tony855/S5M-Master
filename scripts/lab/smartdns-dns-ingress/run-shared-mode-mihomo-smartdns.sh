@@ -32,9 +32,9 @@ for _ in $(seq 1 40); do PID="$(docker inspect -f '{{.State.Pid}}' "$DNS" 2>/dev
 nsenter -t "$PID" -n nft add table inet s5m_shared_mode
 nsenter -t "$PID" -n nft 'add chain inet s5m_shared_mode output { type nat hook output priority -100; policy accept; }'
 nsenter -t "$PID" -n nft add rule inet s5m_shared_mode output ip daddr '{' 1.1.1.1, 8.8.8.8 '}' tcp dport 853 dnat to 127.0.0.1:8853
-nsenter -t "$PID" -n nft add rule inet s5m_shared_mode output ip6 daddr '{' 2606:4700::1111, 2001:4860::8888 '}' tcp dport 853 dnat to '[::1]:8854
+nsenter -t "$PID" -n nft add rule inet s5m_shared_mode output ip6 daddr '{' 2606:4700::1111, 2001:4860::8888 '}' tcp dport 853 dnat to '[::1]:8854'
 nsenter -t "$PID" -n nft add rule inet s5m_shared_mode output ip daddr '{' 223.5.5.5, 223.6.6.6, 1.12.12.12, 120.53.53.53 '}' tcp dport 853 dnat to 127.0.0.1:8855
-nsenter -t "$PID" -n nft add rule inet s5m_shared_mode output ip6 daddr '{' 2400:3200::1, 2400:3200:baba::1 '}' tcp dport 853 dnat to '[::1]:8856
+nsenter -t "$PID" -n nft add rule inet s5m_shared_mode output ip6 daddr '{' 2400:3200::1, 2400:3200:baba::1 '}' tcp dport 853 dnat to '[::1]:8856'
 nsenter -t "$PID" -n nft add rule inet s5m_shared_mode output ip daddr '{' 198.51.100.1, 198.51.100.2 '}' tcp dport 853 dnat to 127.0.0.1:8857
 start_server() {
   docker run -d --name "$1" --restart no --network "container:$DNS" -v "$LOG:/logs" --cap-drop ALL --security-opt no-new-privileges:true --entrypoint python3 s5m-smartdns-routed-lab /usr/local/bin/china-dot-test-server.py "$2" /usr/local/share/ca-certificates/s5m-test-dot-ca.crt /etc/ssl/private/s5m-test-dot.key "$3" "/logs/$4" >/dev/null
