@@ -308,10 +308,20 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Roll back to the retained pre-restore database if the new database
 		// cannot be reopened by the runtime role.
-		_, _ = admin.ExecContext(ctx, "ALTER DATABASE "+qTarget+" RENAME TO "+qTemp)
-		_, _ = admin.ExecContext(ctx, "ALTER DATABASE "+qBackup+" RENAME TO "+qTarget)
-		_, _ = admin.ExecContext(ctx, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS true")
-		if reopenErr := reopenStore(); reopenErr != nil { slog.Error("failed to reopen PostgreSQL store after aborted restore", "error", reopenErr) }
+		if _, rollbackErr := admin.ExecContext(ctx, "ALTER DATABASE "+qTarget+" RENAME TO "+qTemp); rollbackErr != nil {
+			slog.Error("failed to move rejected restored database aside", "error", rollbackErr)
+		} else {
+			tempCreated = true
+		}
+		if _, rollbackErr := admin.ExecContext(ctx, "ALTER DATABASE "+qBackup+" RENAME TO "+qTarget); rollbackErr != nil {
+			slog.Error("failed to restore pre-restore PostgreSQL database name", "error", rollbackErr)
+		}
+		if _, rollbackErr := admin.ExecContext(ctx, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS true"); rollbackErr != nil {
+			slog.Error("failed to re-enable pre-restore PostgreSQL database", "error", rollbackErr)
+		}
+		if reopenErr := reopenStore(); reopenErr != nil {
+			slog.Error("failed to reopen PostgreSQL store after aborted restore", "error", reopenErr)
+		}
 		writeErr(w, http.StatusInternalServerError, "恢复数据库无法由主控账号重新打开；已尝试恢复旧数据库")
 		return
 	}
