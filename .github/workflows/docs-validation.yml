@@ -16,6 +16,6 @@ jobs:
     name: Validate documentation entry links
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Validate internal documentation links
         run: python3 scripts/tests/docs-index-links.py
