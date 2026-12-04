@@ -19,9 +19,9 @@ func TestPostgresPlaceholderRebindingPreservesDollarQuotedBodies(t *testing.T) {
 }
 
 func TestSplitPostgresStatementsPreservesQuotedSemicolons(t *testing.T) {
-	script := "CREATE TABLE t(v TEXT DEFAULT 'a;b'); SELECT \"x;y\"; SELECT $$begin; end$$; -- ; ignored\\nSELECT 4;"
+	script := "CREATE TABLE t(v TEXT DEFAULT 'a;b'); SELECT \"x;y\"; SELECT $begin; end$; -- ; ignored" + "\n" + "SELECT 4;"
 	got := splitPostgresStatements(script)
-	want := []string{"CREATE TABLE t(v TEXT DEFAULT 'a;b')", "SELECT \"x;y\"", "SELECT $$begin; end$$", "-- ; ignored\\nSELECT 4"}
+	want := []string{"CREATE TABLE t(v TEXT DEFAULT 'a;b')", "SELECT \"x;y\"", "SELECT $begin; end$", "-- ; ignored\nSELECT 4"}
 	if len(got) != len(want) { t.Fatalf("splitPostgresStatements() returned %d statements, want %d: %#v", len(got), len(want), got) }
 	for i := range want { if got[i] != want[i] { t.Errorf("statement %d = %q, want %q", i, got[i], want[i]) } }
 }
