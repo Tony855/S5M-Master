@@ -166,7 +166,7 @@ func (s *Store) queueAuthorizedAgentCommand(machineCode, commandJSON string) err
 	if err != nil { return err }
 	defer tx.Rollback()
 	var token, globalToken string
-	err = tx.QueryRow(`SELECT value FROM settings WHERE key=?`, "agent_machine_"+machineCode).Scan(&token)
+	err = tx.QueryRow(`SELECT value FROM settings WHERE key=? FOR UPDATE`, "agent_machine_"+machineCode).Scan(&token)
 	if err == sql.ErrNoRows {
 		return fmt.Errorf("Agent binding is no longer authorized")
 	}
@@ -267,7 +267,7 @@ func (s *Store) AckAgentCommandWithConfig(machineCode, commandID, status, messag
 	pendingKey := "agent_command_" + machineCode
 	resultKey := "agent_command_result_" + machineCode
 	var raw string
-	err = tx.QueryRow(`SELECT value FROM settings WHERE key=?`, pendingKey).Scan(&raw)
+	err = tx.QueryRow(`SELECT value FROM settings WHERE key=? FOR UPDATE`, pendingKey).Scan(&raw)
 	pendingExists := err == nil
 	if err == sql.ErrNoRows {
 		raw = ""
@@ -337,7 +337,7 @@ func (s *Store) AckAgentCommandWithConfig(machineCode, commandID, status, messag
 	}
 
 	var previous string
-	err = tx.QueryRow(`SELECT value FROM settings WHERE key=?`, resultKey).Scan(&previous)
+	err = tx.QueryRow(`SELECT value FROM settings WHERE key=? FOR UPDATE`, resultKey).Scan(&previous)
 	if err != nil && err != sql.ErrNoRows {
 		return false, false, err
 	}
@@ -359,7 +359,7 @@ func (s *Store) CountUsers() (int, error) {
 func (s *Store) CountEnabledAdmins() (int, error) {
 	var n int
 	err := s.db.QueryRow(`SELECT COUNT(*) FROM users
-		WHERE role='admin' AND enabled=1
+		WHERE role='admin' AND enabled=TRUE
 			AND trim(username) <> '' AND trim(password_hash) <> ''`).Scan(&n)
 	return n, err
 }
@@ -376,7 +376,7 @@ func (s *Store) UserByUsername(name string) (*User, error) {
 	if err != nil {
 		return nil, err
 	}
-	u.Enabled = en == 1
+	u.Enabled = en
 	return u, nil
 }
 
@@ -656,7 +656,7 @@ func (s *Store) BindProxiesToMachine(ids []int64, machineCode string) error {
 
 func (s *Store) NextVersion() (int, error) {
 	var v int
-	err := s.db.QueryRow(`SELECT COALESCE(MAX(version),0)+1 FROM config_versions`).Scan(&v)
+	err := s.db.QueryRow(`SELECT nextval('config_versions_version_seq')::integer`).Scan(&v)
 	return v, err
 }
 
