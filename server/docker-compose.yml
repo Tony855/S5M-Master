@@ -3,11 +3,11 @@ services:
     image: postgres:17
     restart: unless-stopped
     environment:
-      POSTGRES_USER: s5m_maintenance
+      POSTGRES_USER: s5m_master_maintenance
       POSTGRES_PASSWORD: ${S5M_DATABASE_ADMIN_PASSWORD:?Set S5M_DATABASE_ADMIN_PASSWORD in .env before starting}
       POSTGRES_DB: postgres
-      S5M_MAINTENANCE_USER: s5m_maintenance
-      S5M_APP_USER: s5m_app
+      S5M_MAINTENANCE_USER: s5m_master_maintenance
+      S5M_APP_USER: s5m_master_app
       S5M_APP_PASSWORD: ${S5M_DATABASE_PASSWORD:?Set S5M_DATABASE_PASSWORD in .env before starting}
       S5M_APP_DATABASE: s5m_master
     volumes:
@@ -15,7 +15,7 @@ services:
       - ./postgres/init/10-create-app-db.sh:/docker-entrypoint-initdb.d/10-create-app-db.sh:ro
     networks: [s5m-internal]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U s5m_maintenance -d postgres"]
+      test: ["CMD-SHELL", "pg_isready -U s5m_master_maintenance -d postgres"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -31,8 +31,8 @@ services:
       - "${S5M_SERVER_PORT:-18081}:8080"
     environment:
       S5M_ADDR: ":8080"
-      S5M_DATABASE_URL: postgres://s5m_app:${S5M_DATABASE_PASSWORD:?Set S5M_DATABASE_PASSWORD in .env}@postgres:5432/s5m_master?sslmode=disable
-      S5M_DATABASE_ADMIN_URL: postgres://s5m_maintenance:${S5M_DATABASE_ADMIN_PASSWORD:?Set S5M_DATABASE_ADMIN_PASSWORD in .env}@postgres:5432/postgres?sslmode=disable
+      S5M_DATABASE_URL: postgres://s5m_master_app:${S5M_DATABASE_PASSWORD:?Set S5M_DATABASE_PASSWORD in .env}@postgres:5432/s5m_master?sslmode=disable
+      S5M_DATABASE_ADMIN_URL: postgres://s5m_master_maintenance:${S5M_DATABASE_ADMIN_PASSWORD:?Set S5M_DATABASE_ADMIN_PASSWORD in .env}@postgres:5432/postgres?sslmode=disable
       S5M_CONFIG: /data/s5m-server/config.yaml
       S5M_BACKUP: /data/s5m-server/backups
       S5M_ADMIN_USER: ${S5M_ADMIN_USER:-admin}
