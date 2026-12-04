@@ -616,12 +616,12 @@
         </div>
         <div class="card-panel">
           <div class="card-title">数据库备份与恢复</div>
-          <p class="import-note">备份会下载 SQLite 数据库快照。恢复操作会覆盖当前数据库，请务必先备份；仅接受有效的 S5M SQLite 数据库，上传上限 128 MiB。</p>
+          <p class="import-note">备份会下载 PostgreSQL custom-format 数据库备份。恢复操作会覆盖当前数据库，请务必先备份；仅接受有效的 PostgreSQL custom-format 备份，上传上限 128 MiB。</p>
           <div class="backup-actions" role="group" aria-label="数据库备份与恢复操作" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
             <el-button type="primary" @click="downloadBackup">下载数据库备份</el-button>
             <label class="el-button" :class="{ 'is-loading': restoringBackup }" style="margin-left:0;">
               {{ restoringBackup ? '正在恢复…' : '选择备份并恢复' }}
-              <input class="backup-file-input-visually-hidden" type="file" aria-label="选择用于恢复的 SQLite 数据库备份文件" accept=".db,.sqlite,.sqlite3,application/octet-stream" :disabled="restoringBackup" @change="restoreBackup">
+              <input class="backup-file-input-visually-hidden" type="file" aria-label="选择用于恢复的 PostgreSQL 数据库备份文件" accept=".dump,application/octet-stream" :disabled="restoringBackup" @change="restoreBackup">
             </label>
           </div>
         </div>
