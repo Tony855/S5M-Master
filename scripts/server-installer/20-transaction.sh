@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 快照前只读取状态；此阶段不创建用户、目录或改写系统配置。
-MIHOMO_UPDATE_LOCK="/run/lock/s5m-server/mihomo-update.lock"
+MIHOMO_UPDATE_LOCK="/run/lock/s5m-master-server/mihomo-update.lock"
 if [[ -L "$MIHOMO_UPDATE_LOCK" || ! -f "$MIHOMO_UPDATE_LOCK" ]]; then
   echo "❌ Mihomo 更新锁文件缺失、不是普通文件或为符号链接，拒绝继续。" >&2
   exit 1
@@ -27,11 +27,11 @@ if getent passwd s5m-server >/dev/null; then : > "$BACKUP/server-user-present"; 
 if getent group s5m-server >/dev/null; then : > "$BACKUP/server-group-present"; else : > "$BACKUP/server-group-absent"; fi
 if [[ -d "$DB_DIR" ]]; then : > "$BACKUP/db-dir-present"; else : > "$BACKUP/db-dir-absent"; fi
 if [[ -d "$DB_DIR/backups" ]]; then : > "$BACKUP/db-backups-dir-present"; else : > "$BACKUP/db-backups-dir-absent"; fi
-TMPFILES_CONF="/etc/tmpfiles.d/s5m-server.conf"
+TMPFILES_CONF="/etc/tmpfiles.d/s5m-master-server.conf"
 if [[ -e "$TMPFILES_CONF" || -L "$TMPFILES_CONF" ]]; then cp -a "$TMPFILES_CONF" "$BACKUP/s5m-server.tmpfiles.conf"; else : > "$BACKUP/tmpfiles-conf-absent"; fi
 # 运行时锁由父进程持有；只备份 inode 元数据，绝不在回滚时 unlink/替换锁文件。
-if [[ -d /run/lock/s5m-server ]]; then
-  getfacl --recursive --physical --absolute-names --numeric /run/lock/s5m-server > "$BACKUP/runtime-lock.acl"
+if [[ -d /run/lock/s5m-master-server ]]; then
+  getfacl --recursive --physical --absolute-names --numeric /run/lock/s5m-master-server > "$BACKUP/runtime-lock.acl"
 else
   : > "$BACKUP/runtime-lock-acl-absent"
 fi
@@ -198,7 +198,7 @@ rollback_install() {
   fi
   # 恢复运行时锁目录/文件的原始 owner、mode 和 ACL；保留同一 inode，不删除锁文件。
   if [[ -s "$BACKUP/runtime-lock.acl" ]]; then
-    setfacl --restore="$BACKUP/runtime-lock.acl" || _record_rollback_error "恢复运行时锁目录元数据/ACL：/run/lock/s5m-server"
+    setfacl --restore="$BACKUP/runtime-lock.acl" || _record_rollback_error "恢复运行时锁目录元数据/ACL：/run/lock/s5m-master-server"
   fi
   # 恢复 tmpfiles 配置文件本身；不再次执行 tmpfiles，避免覆盖刚恢复的运行时锁元数据。
   if [[ -f "$BACKUP/s5m-server.tmpfiles.conf" ]]; then
