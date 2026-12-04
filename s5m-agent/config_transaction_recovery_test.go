@@ -639,7 +639,7 @@ func TestConfigTransactionCrashBoundariesRecoverAsAtomicSet(t *testing.T) {
 			want := map[string]string{
 				"smartdns.conf": "old-smartdns",
 				"config.yaml": "old-mihomo",
-				"controller-route-cidrs.json": "[\\"192.0.2.10/32\\"]",
+				"controller-route-cidrs.json": "[\"192.0.2.10/32\"]",
 				"controller-config.yaml": "old-controller-hash",
 			}
 			if stage.committed {
