@@ -55,7 +55,7 @@ func (db *postgresDB) Select(dest any, query string, args ...any) error {
 	return db.DB.Select(dest, bindPostgres(query), args...)
 }
 func (db *postgresDB) SelectContext(ctx context.Context, dest any, query string, args ...any) error {
-	return db.DB.SelectContext(ctx, bindPostgres(query), args...)
+	return db.DB.SelectContext(ctx, dest, bindPostgres(query), args...)
 }
 func (db *postgresDB) Preparex(query string) (*sqlx.Stmt, error) {
 	return db.DB.Preparex(bindPostgres(query))
@@ -118,7 +118,7 @@ func (tx *postgresTx) Select(dest any, query string, args ...any) error {
 	return tx.Tx.Select(dest, bindPostgres(query), args...)
 }
 func (tx *postgresTx) SelectContext(ctx context.Context, dest any, query string, args ...any) error {
-	return tx.Tx.SelectContext(ctx, bindPostgres(query), args...)
+	return tx.Tx.SelectContext(ctx, dest, bindPostgres(query), args...)
 }
 func (tx *postgresTx) Preparex(query string) (*sqlx.Stmt, error) {
 	return tx.Tx.Preparex(bindPostgres(query))
