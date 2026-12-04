@@ -40,6 +40,8 @@ jobs:
           cache-dependency-path: server/go.sum
       - name: Tidy server modules
         working-directory: server
+        env:
+          GOTOOLCHAIN: local
         run: go mod tidy
       - name: Verify all external Actions use immutable commit pins
         run: bash scripts/tests/verify-workflow-action-pins.sh
