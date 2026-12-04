@@ -17,7 +17,7 @@
 
 ## 2. 主控端：Debian/Ubuntu 原生安装
 
-推荐全新 Debian/Ubuntu 服务器，具有 sudo/root 权限、可访问 GitHub，建议先配置 DNS、系统时间和安全组。安装脚本会安装 Go、SQLite、systemd 相关依赖并构建服务。
+推荐全新 Debian/Ubuntu 服务器，具有 sudo/root 权限、可访问 GitHub，建议先配置 DNS、系统时间和安全组。安装脚本会安装 Go、PostgreSQL 17、systemd 相关依赖并构建服务。
 
 ```bash
 sudo apt-get update
@@ -180,18 +180,17 @@ docker run --rm --platform linux/arm64 --entrypoint /bin/sh s5m-agent:local-arm6
 
 ## 8. 升级、备份与恢复
 
-升级前备份主控数据库、环境文件和 Mihomo 配置；Agent 侧备份持久化数据目录。示例：
+升级前备份 PostgreSQL 主控数据库、环境文件和 Mihomo 配置；Agent 侧备份持久化数据目录。示例：
 
 ```bash
 sudo install -d -m 0700 /var/backups/s5m-manual
-sudo sqlite3 /var/lib/s5m-server/s5m.db \
-  '.backup /var/backups/s5m-manual/s5m.db'
+sudo bash -c 'set -a; source /etc/s5m-server.env; set +a; pg_dump --format=custom --no-owner --no-privileges --file=/var/backups/s5m-manual/s5m.dump "$S5M_DATABASE_URL"'
 sudo cp -a /etc/s5m-server.env /var/backups/s5m-manual/
 sudo cp -a /var/lib/s5m-server/config.yaml /var/backups/s5m-manual/
 sudo tar -C /opt/s5m-agent -czf /var/backups/s5m-manual/agent-data.tgz data
 ```
 
-升级后执行健康检查、查看服务日志，并确认 Agent 在主控中在线。不要删除旧数据库或 Agent 的 `/data` 卷来解决普通升级问题；其中包含注册状态与本地配置。
+恢复 PostgreSQL 备份时应先停止主控服务，在维护窗口使用 `pg_restore --clean --if-exists --single-transaction`，并确认目标数据库与当前迁移版本匹配。升级后执行健康检查、查看服务日志，并确认 Agent 在主控中在线。不要删除旧数据库或 Agent 的 `/data` 卷来解决普通升级问题；其中包含注册状态与本地配置。
 
 ## 9. 故障排查清单
 
