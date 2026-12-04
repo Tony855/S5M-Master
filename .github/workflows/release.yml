@@ -21,8 +21,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE_NAME: ghcr.io/tony855/s5m-agent-smartdns
-  NO_SMARTDNS_IMAGE_NAME: ghcr.io/tony855/s5m-agent-no-smartdns
+  IMAGE_NAME: ghcr.io/tony855/s5m-master-agent-smartdns
+  NO_SMARTDNS_IMAGE_NAME: ghcr.io/tony855/s5m-master-agent-no-smartdns
   SMARTDNS_COMMIT: 21c940edc65520849ba03544c5cf8d9cf326e680
 
 jobs:
@@ -523,14 +523,14 @@ jobs:
           set -Eeuo pipefail
           major_minor="${VERSION%.*}"
           for image in \
-            ghcr.io/tony855/s5m-agent-smartdns \
-            ghcr.io/tony855/s5m-agent-no-smartdns; do
+            ghcr.io/tony855/s5m-master-agent-smartdns \
+            ghcr.io/tony855/s5m-master-agent-no-smartdns; do
             docker buildx imagetools inspect "${image}:${VERSION}" >/dev/null
           done
           # Do not move latest/major.minor until both immutable images exist.
           for image in \
-            ghcr.io/tony855/s5m-agent-smartdns \
-            ghcr.io/tony855/s5m-agent-no-smartdns; do
+            ghcr.io/tony855/s5m-master-agent-smartdns \
+            ghcr.io/tony855/s5m-master-agent-no-smartdns; do
             docker buildx imagetools create --tag "${image}:${major_minor}" "${image}:${VERSION}"
             docker buildx imagetools create --tag "${image}:latest" "${image}:${VERSION}"
           done
@@ -587,9 +587,9 @@ jobs:
           sudo apt-get install -y skopeo
           for variant in smartdns no-smartdns; do
             if [[ "$variant" == smartdns ]]; then
-              image="ghcr.io/tony855/s5m-agent-smartdns"
+              image="ghcr.io/tony855/s5m-master-agent-smartdns"
             else
-              image="ghcr.io/tony855/s5m-agent-no-smartdns"
+              image="ghcr.io/tony855/s5m-master-agent-no-smartdns"
             fi
 
             # Fail the Release if the published tag is not a real two-architecture OCI index.
@@ -662,14 +662,14 @@ jobs:
 
             **S5M Agent + SmartDNS**
             ```bash
-            docker pull ghcr.io/tony855/s5m-agent-smartdns:${{ needs.prepare.outputs.version }}
+            docker pull ghcr.io/tony855/s5m-master-agent-smartdns:${{ needs.prepare.outputs.version }}
             ```
-            [Open SmartDNS image package](https://github.com/users/Tony855/packages/container/package/s5m-agent-smartdns)
+            [Open SmartDNS image package](https://github.com/users/Tony855/packages/container/package/s5m-master-agent-smartdns)
 
             **S5M Agent without SmartDNS**
             ```bash
-            docker pull ghcr.io/tony855/s5m-agent-no-smartdns:${{ needs.prepare.outputs.version }}
+            docker pull ghcr.io/tony855/s5m-master-agent-no-smartdns:${{ needs.prepare.outputs.version }}
             ```
-            [Open no-SmartDNS image package](https://github.com/users/Tony855/packages/container/package/s5m-agent-no-smartdns)
+            [Open no-SmartDNS image package](https://github.com/users/Tony855/packages/container/package/s5m-master-agent-no-smartdns)
           prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
           fail_on_unmatched_files: true
