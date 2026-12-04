@@ -124,6 +124,7 @@ jobs:
             scripts/lab/smartdns-dns-ingress/test_dns_wire_query.py
           python3 -m unittest discover -s scripts/lab/smartdns-dns-ingress -p 'test_dns_wire_query.py' -v
           python3 -m unittest discover -s scripts/lab/smartdns-dns-ingress -p 'test_ipv6_routed_probe.py' -v
+          python3 -m unittest discover -s scripts/lab/smartdns-dns-ingress -p 'test_physical_ingress_verify.py' -v
           python3 -m unittest discover -s scripts/host-ingress -p 'test_network_lifecycle.py' -v
           bash -n scripts/lab/smartdns-dns-ingress/run-smartdns-ipv6-routed.sh
           bash -n scripts/lab/smartdns-dns-ingress/run-smartdns-routed.sh
