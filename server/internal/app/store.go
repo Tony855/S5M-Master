@@ -17,7 +17,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jmoiron/sqlx"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"s5m-server/migrations"
 )
@@ -78,12 +77,12 @@ func OpenStore(databaseURL string) (*Store, error) {
 		// intentionally drop a table must never affect another test's database.
 		hash := sha256.Sum256([]byte(databaseURL))
 		testDatabase := "s5m_test_" + hex.EncodeToString(hash[:8])
-		admin, err := sqlx.Open("pgx", testURL)
+		admin, err := sql.Open("pgx", testURL)
 		if err != nil { return nil, fmt.Errorf("打开 PostgreSQL 测试数据库失败: %w", err) }
 		defer admin.Close()
 		if err := admin.Ping(); err != nil { return nil, fmt.Errorf("连接 PostgreSQL 测试数据库失败: %w", err) }
 		var exists bool
-		if err := admin.Get(&exists, "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname=$1)", testDatabase); err != nil {
+		if err := admin.QueryRow("SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname=$1)", testDatabase).Scan(&exists); err != nil {
 			return nil, fmt.Errorf("检查隔离 PostgreSQL 测试数据库失败: %w", err)
 		}
 		if !exists {
@@ -99,7 +98,7 @@ func OpenStore(databaseURL string) (*Store, error) {
 		u.RawQuery = q.Encode()
 		databaseURL = u.String()
 	}
-	rawDB, err := sqlx.Open("pgx", databaseURL)
+	rawDB, err := sql.Open("pgx", databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("打开 PostgreSQL 数据库失败: %w", err)
 	}
@@ -130,7 +129,7 @@ func OpenStore(databaseURL string) (*Store, error) {
 func (s *Store) migrate() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	conn, err := s.db.Connx(ctx)
+	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("获取 PostgreSQL 迁移连接失败: %w", err)
 	}
