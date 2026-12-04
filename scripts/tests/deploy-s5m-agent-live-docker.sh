@@ -111,7 +111,12 @@ WRAPPER
 chmod 0755 "$WRAPPER_DIR/docker"
 
 run_case() {
-  local mode="$1" marker="$2" old_id restored_id state
+  local mode="$1" marker="$2" old_id restored_id state inject_mode="$mode"
+  local -a deploy_flags=()
+  if [[ "$mode" == "full-reset-run-failure" ]]; then
+    inject_mode="run-failure"
+    deploy_flags+=(FULL_RESET=true WIPE_DATA=true ALLOW_DATA_WIPE=true "CONFIRM_DATA_WIPE=DELETE:$DATA_DIR")
+  fi
   printf '%s\n' "$marker" >"$DATA_DIR/rollback-marker"
   "$REAL_DOCKER" run -d --name "$CONTAINER_NAME" --restart no \
     -v "$DATA_DIR:/data" "$OLD_IMAGE" >/dev/null
@@ -119,9 +124,9 @@ run_case() {
   state="$("$REAL_DOCKER" inspect --format '{{.State.Status}}' "$CONTAINER_NAME")"
   [[ "$state" == "running" ]] || { echo "old fixture did not start" >&2; exit 1; }
 
-  if PATH="$WRAPPER_DIR:$PATH" DOCKER_REAL_BIN="$REAL_DOCKER" \
-      INJECT_CANDIDATE_MODE="$mode" UNHEALTHY_IMAGE="$UNHEALTHY_IMAGE" \
-      CONFIG_FILE="$CONFIG_FILE" bash "$DEPLOY_SCRIPT" deploy; then
+  if env PATH="$WRAPPER_DIR:$PATH" DOCKER_REAL_BIN="$REAL_DOCKER" \
+      INJECT_CANDIDATE_MODE="$inject_mode" UNHEALTHY_IMAGE="$UNHEALTHY_IMAGE" \
+      CONFIG_FILE="$CONFIG_FILE" "${deploy_flags[@]}" bash "$DEPLOY_SCRIPT" deploy; then
     echo "deployment unexpectedly succeeded for injected mode: $mode" >&2
     exit 1
   fi
@@ -145,6 +150,17 @@ run_case() {
     echo "persistent bind-mounted data changed during rollback ($mode)" >&2
     exit 1
   }
+  [[ "$("$REAL_DOCKER" exec "$CONTAINER_NAME" cat /data/rollback-marker)" == "$marker" ]] || {
+    echo "restored container cannot read the restored /data marker ($mode)" >&2
+    exit 1
+  }
+  if [[ "$mode" == "full-reset-run-failure" ]]; then
+    backup_path="$(find "$(dirname "$DATA_DIR")" -maxdepth 1 -type f -name "$(basename "$DATA_DIR").backup.*.tar.gz" -print -quit)"
+    [[ -n "$backup_path" && "$(stat -c '%u' "$backup_path")" == "0" && "$(stat -c '%a' "$backup_path")" == "600" ]] || {
+      echo "full-reset rollback archive was not retained as root-owned mode 0600" >&2
+      exit 1
+    }
+  fi
   if "$REAL_DOCKER" ps -a --format '{{.Names}}' | grep -q '^s5m-agent-rollback-'; then
     echo "rollback left an unexpected named backup container behind" >&2
     exit 1
@@ -155,3 +171,4 @@ run_case() {
 
 run_case run-failure "preserve-after-start-failure"
 run_case unhealthy "preserve-after-health-failure"
+run_case full-reset-run-failure "restore-after-full-reset-start-failure"
