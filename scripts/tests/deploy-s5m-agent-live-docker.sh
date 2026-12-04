@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# Exercise the real deployment script against a real Docker daemon. The only
+# fault injection is at the candidate docker run boundary; stop/rename/start,
+# health inspection, bind mounts and rollback all use the real Docker CLI.
+set -Eeuo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+DEPLOY_SCRIPT="$ROOT/scripts/deploy-s5m-agent.sh"
+REAL_DOCKER="$(command -v docker)"
+IMAGE_REF="ghcr.io/tony855/s5m-agent-smartdns:ci-rollback-test"
+OLD_IMAGE="s5m-agent-rollback-old:ci"
+UNHEALTHY_IMAGE="s5m-agent-rollback-unhealthy:ci"
+TEST_ROOT="$(mktemp -d /tmp/s5m-agent-live-rollback.XXXXXX)"
+DATA_DIR="$TEST_ROOT/data"
+CONFIG_FILE="$TEST_ROOT/agent.conf"
+WRAPPER_DIR="$TEST_ROOT/bin"
+CONTAINER_NAME="s5m-agent"
+
+cleanup() {
+  "$REAL_DOCKER" rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+  rm -rf -- "$TEST_ROOT"
+}
+trap cleanup EXIT
+
+[[ "$EUID" -eq 0 ]] || { echo "run this integration test as root" >&2; exit 1; }
+"$REAL_DOCKER" info >/dev/null
+
+# The old container is deliberately minimal and has no healthcheck. Its
+# identity and bind-mounted marker let the test prove the exact old container
+# (not merely a replacement with the same name) was restored.
+"$REAL_DOCKER" build -t "$OLD_IMAGE" - <<'DOCKER'
+FROM alpine:3.20
+HEALTHCHECK NONE
+CMD ["sh", "-c", "sleep 3600"]
+DOCKER
+
+# Candidate health-failure fixture. The deployment script still validates and
+# resolves the real, provenance-labelled S5M image; the wrapper substitutes
+# this local image only at docker run to force a genuine unhealthy container.
+"$REAL_DOCKER" build -t "$UNHEALTHY_IMAGE" - <<'DOCKER'
+FROM alpine:3.20
+HEALTHCHECK --interval=1s --timeout=1s --retries=1 CMD ["sh", "-c", "exit 1"]
+CMD ["sh", "-c", "sleep 3600"]
+DOCKER
+
+# The combined image is built earlier in the same CI job. Add the exact commit
+# revision label required by the production deployer's OCI identity gate.
+"$REAL_DOCKER" tag s5m-agent-smartdns:test "$IMAGE_REF"
+revision="${GITHUB_SHA:-}"
+[[ "$revision" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || {
+  echo "GITHUB_SHA must be a full commit SHA for OCI provenance validation" >&2
+  exit 1
+}
+actual_revision="$("$REAL_DOCKER" image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE_REF")"
+[[ "$actual_revision" == "$revision" ]] || {
+  echo "candidate image revision label mismatch: $actual_revision != $revision" >&2
+  exit 1
+}
+
+mkdir -p "$DATA_DIR" "$WRAPPER_DIR"
+chmod 0700 "$TEST_ROOT" "$DATA_DIR" "$WRAPPER_DIR"
+cat >"$CONFIG_FILE" <<EOF
+CONTAINER_NAME='s5m-agent'
+IMAGE='$IMAGE_REF'
+DATA_DIR='$DATA_DIR'
+TZ_VAL='UTC'
+RESTART_POLICY='no'
+ENABLE_PER_CLIENT_INGRESS='0'
+ENABLE_PER_CLIENT_INGRESS_IPV6='0'
+PORT_MAP=()
+DEVICE_MAP=()
+CAP_ADD=()
+EXTRA_ENVS=()
+EOF
+chmod 0600 "$CONFIG_FILE"
+
+cat >"$WRAPPER_DIR/docker" <<'WRAPPER'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+real="${DOCKER_REAL_BIN:?}"
+# CI already built and locally tagged the verified candidate. Avoid a network
+# registry dependency while preserving all image-inspect/provenance operations.
+if [[ "${1:-}" == "pull" ]]; then
+  printf 'PASS: using locally built provenance-verified candidate image\n'
+  exit 0
+fi
+if [[ "${1:-}" == "run" ]]; then
+  args=("$@")
+  name=""
+  for ((i=0; i<${#args[@]}; i++)); do
+    if [[ "${args[$i]}" == "--name" && $((i+1)) -lt ${#args[@]} ]]; then
+      name="${args[$((i+1))]}"
+      break
+    fi
+  done
+  if [[ "$name" == "s5m-agent" ]]; then
+    case "${INJECT_CANDIDATE_MODE:-}" in
+      run-failure)
+        echo "INJECTED: candidate docker run failure" >&2
+        exit 86
+        ;;
+      unhealthy)
+        args[$((${#args[@]}-1))]="${UNHEALTHY_IMAGE:?}"
+        exec "$real" "${args[@]}"
+        ;;
+    esac
+  fi
+fi
+exec "$real" "$@"
+WRAPPER
+chmod 0755 "$WRAPPER_DIR/docker"
+
+run_case() {
+  local mode="$1" marker="$2" old_id restored_id state
+  printf '%s\n' "$marker" >"$DATA_DIR/rollback-marker"
+  "$REAL_DOCKER" run -d --name "$CONTAINER_NAME" --restart no \
+    -v "$DATA_DIR:/data" "$OLD_IMAGE" >/dev/null
+  old_id="$("$REAL_DOCKER" inspect --format '{{.Id}}' "$CONTAINER_NAME")"
+  state="$("$REAL_DOCKER" inspect --format '{{.State.Status}}' "$CONTAINER_NAME")"
+  [[ "$state" == "running" ]] || { echo "old fixture did not start" >&2; exit 1; }
+
+  if PATH="$WRAPPER_DIR:$PATH" DOCKER_REAL_BIN="$REAL_DOCKER" \
+      INJECT_CANDIDATE_MODE="$mode" UNHEALTHY_IMAGE="$UNHEALTHY_IMAGE" \
+      CONFIG_FILE="$CONFIG_FILE" bash "$DEPLOY_SCRIPT" deploy; then
+    echo "deployment unexpectedly succeeded for injected mode: $mode" >&2
+    exit 1
+  fi
+
+  restored_id="$("$REAL_DOCKER" inspect --format '{{.Id}}' "$CONTAINER_NAME")"
+  state="$("$REAL_DOCKER" inspect --format '{{.State.Status}}' "$CONTAINER_NAME")"
+  [[ "$restored_id" == "$old_id" ]] || {
+    echo "rollback restored a different container: old=$old_id restored=$restored_id" >&2
+    exit 1
+  }
+  [[ "$state" == "running" ]] || {
+    echo "restored old container is not running: $state" >&2
+    exit 1
+  }
+  [[ "$(cat "$DATA_DIR/rollback-marker")" == "$marker" ]] || {
+    echo "persistent bind-mounted data changed during rollback ($mode)" >&2
+    exit 1
+  }
+  if "$REAL_DOCKER" ps -a --format '{{.Names}}' | grep -q '^s5m-agent-rollback-'; then
+    echo "rollback left an unexpected named backup container behind" >&2
+    exit 1
+  fi
+  printf 'PASS: real Docker %s rollback restored the same container ID and /data marker\n' "$mode"
+  "$REAL_DOCKER" rm -f "$CONTAINER_NAME" >/dev/null
+}
+
+run_case run-failure "preserve-after-start-failure"
+run_case unhealthy "preserve-after-health-failure"
