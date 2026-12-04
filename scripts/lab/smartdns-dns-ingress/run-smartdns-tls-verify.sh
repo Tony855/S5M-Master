@@ -66,6 +66,7 @@ for _ in $(seq 1 40); do
   sleep .25
 done
 [[ -n "$PID" && "$PID" != 0 ]] || { docker logs "$DNS"; echo "SmartDNS failed to start" >&2; exit 1; }
+DAEMON_PID_BEFORE="$PID"
 
 start_endpoint() {
   local name="$1" cert="$2" key="$3" port="$4" log="$5"
@@ -139,6 +140,14 @@ leaks="$(tcpdump -nn -r "$PCAP" 2>/dev/null | wc -l)"
   exit 1
 }
 echo "PASS: wrong hostname and untrusted CA each produced SERVFAIL for A/AAAA UDP/TCP; no plaintext DNS/DoH egress captured."
+for log in "$LOG/wrong-host.log" "$LOG/untrusted-ca.log"; do
+  grep -q '^TLS_HANDSHAKE_BEGIN ' "$log" || { echo "FAIL: SmartDNS never attempted the invalid DoT endpoint recorded in $log" >&2; exit 1; }
+  if grep -q '^QUERY ' "$log"; then
+    echo "FAIL: an invalid-certificate DoT endpoint completed a DNS query: $log" >&2
+    cat "$log" >&2
+    exit 1
+  fi
+done
 
 # Restore a trusted certificate at the same endpoint and prove SmartDNS
 # recovers without restarting its daemon process/container.
@@ -153,6 +162,10 @@ for attempt in $(seq 1 45); do
   sleep 2
 done
 [[ "$recovered" -eq 1 ]] || { echo "FAIL: SmartDNS did not recover after trusted certificate restoration" >&2; docker logs "$DNS" >&2 || true; exit 1; }
+for spec in "A udp" "AAAA udp" "A tcp" "AAAA tcp"; do
+  read -r qtype transport <<<"$spec"
+  query_status 6056 "restored-host-final-$stamp-$qtype-$transport.example.com" "$qtype" "$transport" NOERROR
+done
 
 docker rm -f "$BAD_CA" >/dev/null
 start_endpoint "$BAD_CA" test-ca.crt test-dot.key 8855 untrusted-restored.log
@@ -165,7 +178,12 @@ for attempt in $(seq 1 45); do
   sleep 2
 done
 [[ "$recovered" -eq 1 ]] || { echo "FAIL: SmartDNS did not recover after trusted CA restoration" >&2; docker logs "$DNS" >&2 || true; exit 1; }
+for spec in "A udp" "AAAA udp" "A tcp" "AAAA tcp"; do
+  read -r qtype transport <<<"$spec"
+  query_status 6058 "restored-ca-final-$stamp-$qtype-$transport.example.com" "$qtype" "$transport" NOERROR
+done
 
 [[ "$(docker inspect -f '{{.State.Running}}' "$DNS")" == true ]] || { echo "FAIL: SmartDNS daemon stopped during certificate failure/recovery" >&2; exit 1; }
+[[ "$(docker inspect -f '{{.State.Pid}}' "$DNS")" == "$DAEMON_PID_BEFORE" ]] || { echo "FAIL: SmartDNS daemon process restarted during certificate recovery" >&2; exit 1; }
 echo "PASS: SmartDNS daemon recovered after replacing invalid certificates with trusted ones, without daemon restart."
 echo "LIMIT: isolated same-host daemon TLS validation; not physical LAN, RouterOS, production CA store, or public upstream egress acceptance."
