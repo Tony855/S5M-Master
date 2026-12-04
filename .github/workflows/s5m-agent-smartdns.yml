@@ -48,6 +48,9 @@ on:
       - "server/internal/app/config.go"
       - "server/internal/app/template.go"
       - "server/internal/app/postgres_backup.go"
+      - "server/internal/app/postgres_db.go"
+      - "server/internal/app/postgres_db_test.go"
+      - "server/postgres/**"
       - "server/internal/app/restore_test.go"
       - "server/internal/app/store_test.go"
       - "server/internal/app/router_test.go"
@@ -63,6 +66,7 @@ on:
       - ".github/workflows/smartdns-dns-ingress-lab.yml"
       - ".github/workflows/smartdns-real-daemon-ingress.yml"
       - ".github/workflows/s5m-agent-smartdns.yml"
+      - ".github/workflows/installer-validation.yml"
       - ".github/workflows/release.yml"
   push:
     branches: [main, feat/smartdns-per-client-egress]
@@ -115,6 +119,7 @@ on:
       - ".github/workflows/smartdns-dns-ingress-lab.yml"
       - ".github/workflows/smartdns-real-daemon-ingress.yml"
       - ".github/workflows/s5m-agent-smartdns.yml"
+      - ".github/workflows/installer-validation.yml"
       - ".github/workflows/release.yml"
   workflow_dispatch:
     inputs:
