@@ -15,7 +15,7 @@ Set `S5M_DATABASE_PASSWORD` and `S5M_DATABASE_ADMIN_PASSWORD` in `.env` to indep
 cp .env.example .env
 # Edit .env and replace all placeholder secrets. Do not commit .env.
 docker compose config
-docker compose up -d --build
+docker compose -p s5m-master up -d --build
 docker compose ps
 curl -fsS http://127.0.0.1:18081/api/v1/health
 ```
@@ -25,11 +25,11 @@ curl -fsS http://127.0.0.1:18081/api/v1/health
 ```sh
 docker compose logs --tail=200 -f s5m-server
 docker compose pull mihomo
-docker compose up -d --build
-docker compose down
+docker compose -p s5m-master up -d --build
+docker compose -p s5m-master down
 ```
 
-`docker compose down -v` deletes persistent data volumes and must not be used for routine updates.
+`docker compose -p s5m-master down -v` deletes persistent data volumes and must not be used for routine updates.
 
 ## Important limitations
 
