@@ -26,10 +26,10 @@ For a local image load, use a single platform and add `--load`. A multi-platform
 
 ## GHCR
 
-The workflow `.github/workflows/smartdns-image.yml` builds and smoke-tests the AMD64 image on pull requests to `dev`. On pushes to `dev`, it builds and publishes a multi-platform manifest to:
+The workflow `.github/workflows/smartdns-image.yml` builds and smoke-tests AMD64 and ARM64 images on pull requests to `main`. Publishing is deliberately manual: run the workflow from `main` with `publish=true` after both architecture checks pass. The published package is uniquely namespaced to this repository:
 
-- `ghcr.io/tony855/smartdns:dev`
-- `ghcr.io/tony855/smartdns:latest`
+- `ghcr.io/tony855/s5m-master-smartdns:main`
+- `ghcr.io/tony855/s5m-master-smartdns:latest`
 - an immutable commit-SHA tag
 
 The upstream SmartDNS source is pinned to an immutable commit in the Dockerfile; manual publishing is opt-in.

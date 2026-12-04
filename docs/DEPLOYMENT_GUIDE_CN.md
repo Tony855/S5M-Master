@@ -31,8 +31,8 @@
 ```bash
 sudo apt-get update
 sudo apt-get install -y ca-certificates curl git
-git clone https://github.com/Tony855/S5M-Agent-SmartDNS.git
-cd S5M-Agent-SmartDNS
+git clone https://github.com/Tony855/S5M-Master.git
+cd S5M-Master
 sudo bash scripts/install.sh
 ```
 

@@ -1,11 +1,11 @@
-# S5M-Agent-SmartDNS 一键部署
+# S5M-Master 一键部署
 
 ## 运行方式
 
 在 Debian/Ubuntu 主机上以 root 执行：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Tony855/S5M-Agent-SmartDNS/main/scripts/deploy-agent.sh -o /usr/local/sbin/s5m-agent-deploy
+curl -fsSL https://raw.githubusercontent.com/Tony855/S5M-Master/main/scripts/deploy-agent.sh -o /usr/local/sbin/s5m-agent-deploy
 chmod 0755 /usr/local/sbin/s5m-agent-deploy
 /usr/local/sbin/s5m-agent-deploy
 ```
@@ -38,14 +38,14 @@ Compose 示例允许通过环境变量覆盖镜像引用，默认值保持现有
 | Compose 服务 | 环境变量 | 默认镜像 |
 |---|---|---|
 | Agent（两个 Compose 示例） | `S5M_AGENT_IMAGE` | `ghcr.io/tony855/s5m-agent-smartdns:dev` |
-| 独立 SmartDNS | `SMARTDNS_IMAGE` | `ghcr.io/tony855/smartdns:latest` |
+| 独立 SmartDNS | `SMARTDNS_IMAGE` | `ghcr.io/tony855/s5m-master-smartdns:latest` |
 | 主控 Mihomo | `MIHOMO_IMAGE` | `metacubex/mihomo:v1.19.12` |
 
 在 Compose 项目目录（通常是执行 `docker compose` 命令的工作目录）创建仅本机使用的 `.env`，并填入经过验证的固定版本标签或 digest。若从其他目录调用 Compose，请使用 `--project-directory` 明确指定项目目录，避免 `.env` 被从错误位置读取：
 
 ```dotenv
 S5M_AGENT_IMAGE=ghcr.io/tony855/s5m-agent-smartdns@sha256:替换为已验证的多架构manifest-digest
-SMARTDNS_IMAGE=ghcr.io/tony855/smartdns@sha256:替换为已验证的digest
+SMARTDNS_IMAGE=ghcr.io/tony855/s5m-master-smartdns@sha256:替换为已验证的digest
 MIHOMO_IMAGE=metacubex/mihomo@sha256:替换为已验证的digest
 ```
 
