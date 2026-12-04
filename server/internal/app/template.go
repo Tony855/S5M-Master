@@ -239,7 +239,7 @@ func (a *App) handleDeleteMihomoTemplateVersion(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	// Load settings before opening the transaction. The SQLite store may use
+	// Load settings before opening the transaction. The PostgreSQL store may use
 	// a single connection; calling Store.GetSettings while a transaction is
 	// active can wait forever for that same connection.
 	settings, settingsErr := a.store.GetSettings()
@@ -325,7 +325,7 @@ func (a *App) handleDeleteMihomoTemplateVersion(w http.ResponseWriter, r *http.R
 		return
 	}
 	// Finish reading and close the cursor before modifying the table it queried.
-	// This avoids depending on SQLite behavior for writes while a read cursor on
+	// This avoids depending on PostgreSQL behavior for writes while a read cursor on
 	// the same table is still active inside the transaction.
 	for _, machineCode := range orphanBindings {
 		if _, err := tx.ExecContext(r.Context(),
