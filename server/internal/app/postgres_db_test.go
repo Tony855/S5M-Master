@@ -156,3 +156,19 @@ func TestOpenStoreRejectsForeignProductIdentity(t *testing.T) {
 		t.Fatalf("OpenStore() error = %v, want foreign product identity rejection", err)
 	}
 }
+
+func TestPostgresPlaceholderRebindingPreservesEscapeStringLiterals(t *testing.T) {
+	query := `SELECT E'abc\\'?', ?`
+	want := `SELECT E'abc\\'?', $1`
+	if got := bindPostgres(query); got != want {
+		t.Fatalf("bindPostgres() = %q, want %q", got, want)
+	}
+}
+
+func TestSplitPostgresStatementsPreservesEscapeStringSemicolons(t *testing.T) {
+	script := `SELECT E'abc\\';def'; SELECT 2;`
+	got := splitPostgresStatements(script)
+	if len(got) != 2 {
+		t.Fatalf("splitPostgresStatements() = %#v, want two statements", got)
+	}
+}
