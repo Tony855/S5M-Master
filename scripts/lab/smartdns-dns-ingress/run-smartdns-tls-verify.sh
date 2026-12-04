@@ -4,7 +4,7 @@ set -Eeuo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 RUNTIME="$ROOT/.runtime"
 [[ "$EUID" -eq 0 ]] || { echo "run as root" >&2; exit 1; }
-for cmd in docker nsenter tcpdump dig; do
+for cmd in docker nsenter tcpdump; do
   command -v "$cmd" >/dev/null || { echo "missing required command: $cmd" >&2; exit 1; }
 done
 for artifact in smartdns test-ca.crt test-dot.key wrong-host.crt wrong-host.key untrusted-dot.crt untrusted-dot.key; do
@@ -58,6 +58,7 @@ docker run -d --name "$DNS" --restart no --network bridge \
   --cap-drop ALL --security-opt no-new-privileges:true \
   -v "$CONFIG:/etc/smartdns/tls-verify.conf:ro" \
   -v "$RUNTIME:/test-certs:ro" \
+  -v "$ROOT/dns-wire-query.py:/usr/local/bin/dns-wire-query.py:ro" \
   --entrypoint /usr/sbin/smartdns s5m-smartdns-routed-lab -f -c /etc/smartdns/tls-verify.conf >/dev/null
 
 for _ in $(seq 1 40); do
@@ -88,25 +89,13 @@ start_endpoint "$BAD_HOST" wrong-host.crt wrong-host.key 8854 wrong-host.log
 start_endpoint "$BAD_CA" untrusted-dot.crt untrusted-dot.key 8855 untrusted-ca.log
 
 query_status() {
-  local port="$1" qname="$2" qtype="$3" transport="$4" expected="$5" output
-  local -a args=(dig @127.0.0.1 -p "$port" "$qname" "$qtype" +time=2 +tries=1 +noall +comments +answer)
-  [[ "$transport" != tcp ]] || args+=(+tcp)
-  output="$(docker exec "$DNS" "${args[@]}" 2>&1 || true)"
-  if ! grep -q "status: $expected" <<<"$output"; then
-    echo "FAIL: port=$port qname=$qname qtype=$qtype transport=$transport expected=$expected" >&2
-    echo "$output" >&2
-    docker logs "$DNS" >&2 || true
-    return 1
-  fi
+  local port="$1" qname="$2" qtype="$3" transport="$4" expected="$5"
+  local -a args=(python3 /usr/local/bin/dns-wire-query.py --server 127.0.0.1 --port "$port"
+    --qname "$qname" --qtype "$qtype" --transport "$transport" --expect-rcode "$expected")
   if [[ "$expected" == NOERROR ]]; then
-    local answer
-    case "$qtype" in
-      A) answer="198.51.100.53" ;;
-      AAAA) answer="2001:db8::53" ;;
-      *) echo "unsupported qtype $qtype" >&2; return 1 ;;
-    esac
-    grep -Fq "$answer" <<<"$output" || { echo "FAIL: expected answer $answer: $output" >&2; return 1; }
+    args+=(--expect-answer-family "$qtype")
   fi
+  docker exec "$DNS" "${args[@]}"
 }
 
 stamp="$(date +%s)-$RANDOM"
