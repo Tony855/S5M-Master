@@ -136,6 +136,11 @@ run_case() {
     echo "restored old container is not running: $state" >&2
     exit 1
   }
+  mounts="$("$REAL_DOCKER" inspect --format '{{range .Mounts}}{{.Source}}:{{.Destination}} {{end}}' "$CONTAINER_NAME")"
+  [[ "$mounts" == *"$DATA_DIR:/data"* ]] || {
+    echo "restored old container lost its original /data bind mount: $mounts" >&2
+    exit 1
+  }
   [[ "$(cat "$DATA_DIR/rollback-marker")" == "$marker" ]] || {
     echo "persistent bind-mounted data changed during rollback ($mode)" >&2
     exit 1
