@@ -16,7 +16,7 @@ chmod 0755 /usr/local/sbin/s5m-agent-deploy
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `IMAGE` | `ghcr.io/tony855/s5m-master-agent-smartdns:dev` | Agent 镜像 |
+| `IMAGE` | `ghcr.io/tony855/s5m-master-agent-smartdns:latest` | Agent 镜像 |
 | `CONTAINER_NAME` | `s5m-agent` | 容器名称 |
 | `S5M_HOSTNAME` | 空（自动使用系统 hostname） | Agent 上报主机名 |
 | `BIND_IP` | `0.0.0.0` | DNS 端口等通用宿主机绑定地址 |

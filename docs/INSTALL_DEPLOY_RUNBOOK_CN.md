@@ -134,8 +134,8 @@ sudo /usr/local/sbin/s5m-agent-deploy
 
 部署脚本会校验镜像 OCI 来源/版本元数据，并在替换容器前解析不可变 Image ID；启动检查失败时会尝试恢复旧容器。脚本不会自动删除数据目录。不要绕过镜像身份校验，也不要手工先删除旧容器。
 
-如需使用无 SmartDNS 版本，请只选择该仓库对应的官方无 SmartDNS 镜像，并保持 SmartDNS 专属功能关闭：
-`ghcr.io/tony855/s5m-master-agent-no-smartdns:dev`。
+如需使用无 SmartDNS 版本，请只选择该仓库对应的官方无 SmartDNS 镜像，并保持 SmartDNS 专属功能关闭。以下为部署脚本的可变默认标签，生产环境应替换为已验证的正式版本标签或 digest：
+`ghcr.io/tony855/s5m-master-agent-no-smartdns:latest`。
 
 ### 3.3 管理页面访问
 

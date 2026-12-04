@@ -1,68 +1,19 @@
-# S5M Agent WebSocket migration plan
+# S5M Agent WebSocket 迁移记录
 
-## Status
+> 文档状态：历史迁移记录，不是当前协议规范或部署操作手册。
 
-Implementation is on `fix/websocket-control-plane`; PR #178 is closed pending follow-up fixes and target-device validation. The Agent now uses one persistent authenticated WebSocket session for runtime status, configuration synchronization, command delivery, and command acknowledgements. HTTP is limited to initial registration and controller reachability probing; there is no HTTP fallback for runtime data. Do not merge until CI passes and staging/target-device validation is complete.
+早期迁移目标是将 Agent 的运行状态、配置同步、命令投递和命令确认从周期性 HTTP 轮询切换为 Agent 主动建立的认证 WebSocket 长连接。当前 main 已采用持久认证 WebSocket 作为运行时控制通道；HTTP 仅保留注册和必要的连通性探测用途，不应据此恢复运行时 HTTP 轮询或降级回退。
 
-## Goal
+## 当前权威来源
 
-Replace the Agent's 30-second command/config polling with an Agent-initiated, authenticated WebSocket connection. Keep HTTP only for initial registration and a lightweight controller reachability probe; the new Agent must never use HTTP for runtime status, configuration, commands, or ACK fallback.
+- 当前 API、认证、注册、消息、能力和兼容行为： [Agent API 契约](AGENT_API_CONTRACT.md)。
+- 当前服务端与 Agent 实现：以本仓库 main 分支源码和自动化测试为准。
+- 当前安装、升级和访问方式： [安装与部署运行手册](INSTALL_DEPLOY_RUNBOOK_CN.md)。
 
-## Compatibility guardrails
+## 历史分支说明
 
-- Do not merge this branch into `main` unless explicitly requested.
-- Do not restore Docker/RouterOS remote container-management APIs, UI, or task polling.
-- Keep the existing registration flow, machine-code binding, per-Agent token, heartbeat telemetry schema, Mihomo config validation/reload/rollback, and kernel update SHA-256 verification.
-- The Agent initiates outbound connections; no inbound RouterOS port is required.
-- Use `wss://` in production. If the configured controller URL is `https://host/base`, derive `wss://host/base/api/v1/agent/ws`; for local development only, `http://` maps to `ws://`.
-- Do not expose Mihomo's controller API beyond loopback `127.0.0.1:8088`.
+早期 WebSocket 迁移分支不再是当前实现来源。旧版提案中的消息样例、阶段计划和分支合并要求仅用于理解迁移背景；若与当前 API 契约、源码或测试不一致，以当前实现为准。
 
-## Proposed protocol
+## 持续维护规则
 
-Endpoint: `GET /api/v1/agent/ws` (WebSocket upgrade).
-
-Authentication: use the existing Agent bearer token in the HTTP Upgrade request's `Authorization: Bearer <token>` header. Validate it using the same machine-bound Agent credential logic as existing Agent endpoints before upgrading. Do not put credentials in the URL query string. Restrict Origin policy deliberately; Agent clients are not browsers and should not need an arbitrary Origin.
-
-Messages are UTF-8 JSON envelopes with a versioned schema:
-
-- Server -> Agent: `{"type":"welcome","protocol":1,"heartbeat_interval_sec":30}`
-- Agent -> Server: `{"type":"heartbeat","id":"...","sent_at":"RFC3339","status":{...}}`
-- Server -> Agent: `{"type":"config.changed","id":"...","sha256":"..."}`
-- Server -> Agent: `{"type":"command","id":"...","command":{"id":"...","type":"update_mihomo","version":"vX.Y.Z","sha256":"..."}}`
-- Agent -> Server: `{"type":"command.ack","id":"...","status":"success|failed","message":"..."}`
-- Agent -> Server: `{"type":"config.sync.request","id":"...","local_sha256":"..."}`
-- Server -> Agent: `{"type":"config.sync","id":"...","sha256":"...","yaml":"..."}`
-- Either direction may send protocol-level ping/pong control frames; JSON ping messages are not a substitute for WebSocket control frames.
-
-The config payload must pass the same validation and safe-apply/rollback path as the current HTTP config response. The server must only send config for the authenticated machine code.
-
-## Delivery and reconnection semantics
-
-- Each application message has a bounded size and an ID. Reject unknown message types, invalid JSON, oversized payloads, and unexpected fields where practical.
-- Commands are acknowledged only after execution finishes. The server persists the command/result before clearing pending work; reconnecting Agents can request pending work again.
-- Command handlers must remain idempotent. A lost ACK must not cause an unsafe repeated kernel replacement.
-- One goroutine owns WebSocket writes and one owns reads. Apply write deadlines, read limits, heartbeat deadlines, bounded outbound queues, and connection cleanup.
-- Reconnect with exponential backoff capped at 60 seconds plus up to 50% jitter. Reset backoff after a connection session remains stable for at least two minutes.
-- The refactored Agent must not use HTTP config/heartbeat/command fallback. Legacy HTTP endpoints may remain temporarily for older Agent versions, but the new Agent must never call them. Do not run two command consumers for the same machine code.
-- On a WebSocket disconnect, the UI should mark the transport disconnected after a freshness timeout; a successful heartbeat still does not prove all proxy routes are healthy.
-
-## Implementation phases
-
-1. Add contract tests and this protocol document.
-2. Implement the server WebSocket endpoint, shared Agent-token authentication, per-machine connection registry, lifecycle cleanup, heartbeat persistence, and config/command delivery without changing the Agent's default transport.
-3. Implement the Agent WebSocket client with reconnect/backoff, ping/pong, message limits, command ACK, and existing config/kernel safety functions.
-4. Add integration tests for unauthorized handshake, duplicate machine connections, disconnect cleanup, reconnect/resync, stale config hash, duplicate command/ACK, and oversized/malformed messages.
-5. Validate the WebSocket-only runtime path in CI/staging. Legacy HTTP runtime endpoints may remain server-side temporarily for older Agent releases, but this Agent must not call them.
-6. Test on actual RouterOS 7.21.5 AMD64/ARM64 hardware or verified target devices: outbound WSS, DNS/TLS, long idle connection, reboot, temporary WAN loss, CGNAT, config sync, kernel update and rollback.
-7. After successful verification, merge the PR into `dev` first. Do not merge into `main` or publish a stable release automatically.
-
-## Acceptance criteria
-
-- The refactored Agent performs registration over HTTP, then uses HTTP only for reachability probes; all runtime status/config/commands/ACKs use WebSocket. Legacy HTTP endpoints remain server-side only for compatibility during rollout.
-- An authorized Agent can establish WSS and only receives messages for its own machine code.
-- Unauthorized or revoked tokens are rejected before upgrade.
-- Heartbeat/online state becomes stale when the connection is lost and recovers after reconnect.
-- Config change delivery applies atomically through the existing validation/reload/rollback path.
-- Kernel update commands retain official download URL validation, SHA-256 verification, health checks, and rollback.
-- No container-management endpoints, UI, or tasks are reintroduced.
-- Go tests, vet, builds, static checks, and RouterOS image smoke tests pass.
+协议字段、消息大小、心跳、重连、命令幂等性、ACK 持久化和配置事务行为发生变化时，先更新 Agent API 契约，再同步实现和测试。不要在本历史记录中复制第二份可执行协议定义。

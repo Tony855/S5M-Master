@@ -187,17 +187,15 @@ PR #223 的同主机 Linux 网络命名空间实验已通过：
 因此，routed bridge + SmartDNS group-match + 真实 Mihomo Listener/outbound 选择已具有同主机 IPv4 自动化证据；但生产 per-client 功能仍不批准启用。Server API 继续拒绝保存 per_client 模式，Agent validator 继续拒绝未经 ingress provisioning 的配置，PR #217/#218 继续 Draft。
 
 
-## 2026-11-15 production implementation status（PR #242）
+## 当前实现状态（2026-12-05）
 
-本 ADR 第 9.5 节及其后原有结论记录的是当时尚未完成生产部署代码的历史状态。当前 Draft PR #242 已在 main 83d5a7bb 基础上补齐以下代码路径：
+本节取代下方早期记录中的“PR #242 仍为 Draft / 不合并”等历史状态。Agent-SmartDNS PR #242 已于 2026-11-25 合并到 main。合并后的主线包含 routed Docker ingress 生命周期、root-only source-CIDR firewall、host/Agent attestation、SmartDNS 精确监听地址校验，以及 Mihomo + SmartDNS 联合配置事务和恢复路径。PR #242 的合并不代表生产现场验收完成。
 
-- Agent routed Docker ingress 生命周期：独立 root-only network-lifecycle helper 创建/复用专用 IPv4 routed bridge、固定地址、低 gateway priority，验证普通 bridge 仍是唯一默认 IPv4 egress，并对失败 attach 做回滚；卸载仅删除精确归属且无意外容器连接的网络。
-- 持久 source-CIDR firewall：独立 nftables controller 只管理专属 table，逐条 read-back 比较完整规则集；systemd timer 必须 enabled 且 active；attestation 原子刷新并 fail-closed。
-- 真实状态 attestation：host controller 结合当前网卡、Docker container/network immutable identity、live nftables 和 HMAC 签名的物理双端抓包 evidence；Agent 再独立观察实际接口地址及 SmartDNS UDP/TCP socket owner。
-- contract-bound Agent validation：Master contract 的 Ready 位不能替代本机 proof；Agent 在 mutation 前和 commit marker 前分别重新核对本机 attestation、CIDR、ingress IP 和接口状态。
-- WebSocket 与事务恢复：配置 hash/contract refresh、provisioning recovery、重复命令 journal、重连/重启恢复和联合 Mihomo/SmartDNS rollback 均有自动化回归覆盖；s6 service 在启动及运行期间持续 fail-closed 检查。
-- Master 原 ingress readiness gate 未移除，shared-mode 全局 validator 未放宽；通用设置 API 仍拒绝用户保存 per_client，PR #217/#218 继续 Draft。
+当前边界：
 
-当前实现只允许 IPv4 per-client ingress。IPv6 因 Docker routed IPv6 published-port 安全设计尚未证明而继续 fail-closed；不得将其描述为已支持。PR #242 最新代码 head 9167ee4504aa871838d23f7e6c7ccc105fa5a567 的 Server tests/race/vet、Agent tests/race/vet、AMD64/ARM64 builds/runtime smoke、installer validation、host ingress lab、real SmartDNS daemon routed group-match 和 routing validation 均通过。
+- IPv4 per-client ingress 的代码路径已进入主线；必须按本机 attestation、精确 CIDR、接口和 socket 状态进行 fail-closed 校验。
+- IPv6 有显式 opt-in 的 provisioning 代码路径，但默认关闭；未完成真实 LAN 双端 UDP/TCP 源地址验收前，不得在生产启用或宣传为已验收能力。
+- PR #217（WebSocket per-client runtime）和 PR #218（CIDR routing UI）仍为 Draft；通用设置/API gate 继续 fail-closed，不得因后端 ingress 基础设施已合并就开放 UI 或用户配置入口。
+- GitHub Actions、Docker namespace、同机 SmartDNS daemon 和 Mihomo 集成测试证明的是代码/实验环境行为，不能替代路由器静态路由、真实 LAN IPv4/IPv6 UDP/TCP 双端抓包、真实客户端 group 选择、代理 CONNECT/DoT 与公网出口 IP 关联、主机重启和故障恢复验收。
 
-仍然必须在真实目标环境完成：路由器静态路由、真实 LAN IPv4 UDP/TCP 源地址双端抓包、SmartDNS 实际客户端 group 选择、真实代理 CONNECT/DoT 与公网出口 IP 关联、TUN on/off、主机重启/断线重连/配置回滚。IPv6 另需先有安全实现，再做真实 LAN IPv6 UDP/TCP 验收。上述现场项目未完成前，per-client 不开放，PR #242 保持 Draft，不合并。
+**发布/启用门槛：** 真实目标环境证据必须单独收集、审查并归档；在证据完成前，per-client 通用配置入口保持关闭，IPv6 ingress 保持关闭。

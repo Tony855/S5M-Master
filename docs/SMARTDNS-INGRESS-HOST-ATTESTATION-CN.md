@@ -1,8 +1,8 @@
 # SmartDNS per-client：宿主机 ingress attestation 合同
 
-## 当前实现状态（2026-11-20，PR #242）
+## 当前实现状态（更新于 2026-12-05；Agent-SmartDNS PR #242）
 
-仓库已包含 Agent 对 host attestation 的安全读取、root-only nftables controller、独立 routed Docker network lifecycle helper、物理抓包证据 verifier，以及 Master/Agent 的 readiness 和事务校验。PR #242 仍为 Draft；本文件描述的是代码合同，不表示目标生产主机或真实 LAN 已验收。
+仓库已包含 Agent 对 host attestation 的安全读取、root-only nftables controller、独立 routed Docker network lifecycle helper、物理抓包证据 verifier，以及 Master/Agent 的 readiness 和事务校验。Agent-SmartDNS PR #242 已于 2026-11-25 合并到 main；本文件描述的是代码合同，不表示目标生产主机或真实 LAN 已验收。
 
 **代码提供 IPv4 per-client ingress，并提供显式 opt-in 的双栈 IPv4/IPv6 provisioning 路径；IPv6 默认关闭且尚未通过生产现场验收。** 两个部署入口和 network lifecycle helper 都实现了 IPv6 前置条件、loopback-only `::1` host mapping、routed `::` 空 HostPort、IPv6 默认出口路由校验和失败回滚。不要把 GitHub Actions/namespace 试验当成真实 LAN 源地址证明；现场验收完成前必须保持生产 IPv6 ingress 关闭。
 
