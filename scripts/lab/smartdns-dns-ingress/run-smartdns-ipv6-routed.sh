@@ -50,9 +50,9 @@ sysctl -w net.ipv6.conf.all.forwarding=1 >/dev/null
 for spec in "$NS_A 192.168.60.10 fd31:50::10 v6a" "$NS_C 192.168.60.30 fd31:50::30 v6c"; do
   read -r ns address address6 veth <<<"$spec"
   ip netns add "$ns"
-  ip link add "\${veth}-host" type veth peer name eth0 netns "$ns"
-  ip link set "\${veth}-host" master "$LAN_BR"
-  ip link set "\${veth}-host" up
+  ip link add "${veth}-host" type veth peer name eth0 netns "$ns"
+  ip link set "${veth}-host" master "$LAN_BR"
+  ip link set "${veth}-host" up
   ip -n "$ns" link set lo up
   ip -n "$ns" addr add "$address/24" dev eth0
   ip -n "$ns" -6 addr add "$address6/64" dev eth0
