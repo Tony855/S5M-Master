@@ -212,7 +212,13 @@ jobs:
           openssl verify -CAfile scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt
           cp scripts/lab/smartdns-dns-ingress/.runtime/shared-mode-smartdns.conf scripts/lab/smartdns-dns-ingress/.runtime/production-smartdns.conf
           docker build --tag s5m-smartdns-routed-lab scripts/lab/smartdns-dns-ingress
-      - name: Run real Mihomo shared-mode 6053/6054 integration
+      - name: Validate stock shared-mode profile and integration harness
         run: |
+          grep -Fqx 'bind 127.0.0.1:6053' scripts/lab/smartdns-dns-ingress/.runtime/shared-mode-smartdns.conf
+          grep -Fqx 'bind 127.0.0.1:6054 -group china-dot' scripts/lab/smartdns-dns-ingress/.runtime/shared-mode-smartdns.conf
+          grep -Fqx 'server-tls [2606:4700:4700::1111]:853 -host-name cloudflare-dns.com -tls-host-verify cloudflare-dns.com' scripts/lab/smartdns-dns-ingress/.runtime/shared-mode-smartdns.conf
+          grep -Fqx 'server-tls [2001:4860:4860::8888]:853 -host-name dns.google -tls-host-verify dns.google' scripts/lab/smartdns-dns-ingress/.runtime/shared-mode-smartdns.conf
+          python3 -m py_compile scripts/lab/smartdns-dns-ingress/china-dot-test-server.py
           bash -n scripts/lab/smartdns-dns-ingress/run-shared-mode-mihomo-smartdns.sh
-          sudo bash scripts/lab/smartdns-dns-ingress/run-shared-mode-mihomo-smartdns.sh
+      - name: Run real Mihomo shared-mode 6053/6054 integration
+        run: sudo bash scripts/lab/smartdns-dns-ingress/run-shared-mode-mihomo-smartdns.sh
