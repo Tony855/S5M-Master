@@ -128,10 +128,6 @@ func (a *App) handleDownloadBackup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
-	if strings.TrimSpace(a.cfg.DatabaseAdminURL) == "" {
-		writeErr(w, http.StatusServiceUnavailable, "未配置 S5M_DATABASE_ADMIN_URL；数据库恢复需要独立维护账号")
-		return
-	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxPostgresBackupSize+(1<<20))
 	file, _, err := r.FormFile("file")
 	if err != nil {
@@ -174,6 +170,10 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	if err := exec.CommandContext(ctx, "pg_restore", "--list", archivePath).Run(); err != nil {
 		writeErr(w, http.StatusBadRequest, "文件不是有效的 PostgreSQL custom-format 备份")
+		return
+	}
+	if strings.TrimSpace(a.cfg.DatabaseAdminURL) == "" {
+		writeErr(w, http.StatusServiceUnavailable, "未配置 S5M_DATABASE_ADMIN_URL；数据库恢复需要独立维护账号")
 		return
 	}
 
