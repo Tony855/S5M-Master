@@ -125,8 +125,26 @@ for f in web/index.html web/app.js web/vendor/vue.global.prod.js web/vendor/elem
 done
 
 # 安装系统依赖（含可选的 nginx/certbot）
-apt_packages=(ca-certificates curl git build-essential golang-go sqlite3 libcap2-bin openssl python3 gzip iproute2 util-linux acl)
+apt_packages=(ca-certificates curl git build-essential golang-go postgresql-17 postgresql-client-17 libcap2-bin openssl python3 gzip iproute2 util-linux acl)
 if [[ -n "$S5M_DOMAIN" ]]; then apt_packages+=(nginx certbot python3-certbot-nginx); fi
+# PostgreSQL 17 is the only supported application database.
+# Use the official PGDG repository so Ubuntu's older distribution snapshot cannot silently install PostgreSQL 16.
+. /etc/os-release
+if [[ "${ID:-}" != "debian" && "${ID:-}" != "ubuntu" ]] || [[ -z "${VERSION_CODENAME:-}" ]]; then
+  echo "❌ PostgreSQL 17 安装仅支持具有 VERSION_CODENAME 的 Debian/Ubuntu 系统。" >&2
+  exit 1
+fi
+install -d -m 0755 /usr/share/postgresql-common/pgdg
+curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+cat > /etc/apt/sources.list.d/pgdg.sources <<PGDGEOF
+Types: deb
+URIs: https://apt.postgresql.org/pub/repos/apt
+Suites: ${VERSION_CODENAME}-pgdg
+Architectures: $(dpkg --print-architecture)
+Components: main
+Signed-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+PGDGEOF
+
 # [修复 P2-8] apt 失败时给出明确提示
 if ! apt-get update -qq; then
   echo "❌ apt-get update 失败，请检查网络或 apt 源配置" >&2
@@ -136,6 +154,59 @@ if ! apt-get install -y -qq "${apt_packages[@]}" > /dev/null; then
   echo "❌ apt-get install 失败：${apt_packages[*]}" >&2
   exit 1
 fi
+
+# 启动 PostgreSQL 17，并为本仓库创建独立数据库与最小权限账号。
+systemctl enable --now postgresql
+PG_PORT="$(pg_lsclusters 2>/dev/null | awk '$1 == "17" && $2 == "main" && $4 == "online" { print $3; exit }')"
+if [[ -z "$PG_PORT" ]]; then
+  echo "❌ PostgreSQL 17 main cluster 未运行；请检查 pg_lsclusters 与 journalctl -u postgresql。" >&2
+  exit 1
+fi
+for _ in $(seq 1 30); do
+  pg_isready -h 127.0.0.1 -p "$PG_PORT" -U postgres -d postgres >/dev/null 2>&1 && break
+  sleep 1
+done
+pg_isready -h 127.0.0.1 -p "$PG_PORT" -U postgres -d postgres >/dev/null 2>&1 || {
+  echo "❌ PostgreSQL 17 未能在 127.0.0.1:$PG_PORT 就绪。" >&2
+  exit 1
+}
+
+DATABASE_NAME="s5m_master"
+DATABASE_USER="s5m_app"
+DATABASE_ADMIN_USER="s5m_maintenance"
+DATABASE_EXISTED_BEFORE_INSTALL=0
+if runuser -u postgres -- psql -p "$PG_PORT" -tAc "SELECT 1 FROM pg_database WHERE datname='$DATABASE_NAME'" | grep -qx 1; then
+  DATABASE_EXISTED_BEFORE_INSTALL=1
+fi
+DB_PASSWORD="$(sed -n 's/^S5M_DATABASE_PASSWORD=//p' "$ENV_FILE" 2>/dev/null | tail -n1)"
+DB_ADMIN_PASSWORD="$(sed -n 's/^S5M_DATABASE_ADMIN_PASSWORD=//p' "$ENV_FILE" 2>/dev/null | tail -n1)"
+DB_PASSWORD="${DB_PASSWORD:-$(openssl rand -hex 32)}"
+DB_ADMIN_PASSWORD="${DB_ADMIN_PASSWORD:-$(openssl rand -hex 32)}"
+
+runuser -u postgres -- psql -p "$PG_PORT" --set=ON_ERROR_STOP=1 \
+  --set=app_user="$DATABASE_USER" \
+  --set=app_password="$DB_PASSWORD" \
+  --set=app_database="$DATABASE_NAME" \
+  --set=maintenance_user="$DATABASE_ADMIN_USER" \
+  --set=maintenance_password="$DB_ADMIN_PASSWORD" <<'PGSQL'
+SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'app_user', :'app_password')
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'app_user') \gexec
+SELECT format('ALTER ROLE %I WITH LOGIN PASSWORD %L', :'app_user', :'app_password') \gexec
+SELECT format('CREATE ROLE %I LOGIN PASSWORD %L CREATEDB', :'maintenance_user', :'maintenance_password')
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'maintenance_user') \gexec
+SELECT format('ALTER ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER CREATEDB', :'maintenance_user', :'maintenance_password') \gexec
+SELECT format('GRANT %I TO %I WITH ADMIN OPTION', :'app_user', :'maintenance_user') \gexec
+SELECT format('CREATE DATABASE %I OWNER %I', :'app_database', :'app_user')
+WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'app_database') \gexec
+SELECT format('ALTER DATABASE %I OWNER TO %I', :'app_database', :'app_user') \gexec
+PGSQL
+
+S5M_DATABASE_PASSWORD="$DB_PASSWORD"
+S5M_DATABASE_ADMIN_PASSWORD="$DB_ADMIN_PASSWORD"
+S5M_DATABASE_URL="postgresql://$DATABASE_USER:$DB_PASSWORD@127.0.0.1:$PG_PORT/$DATABASE_NAME?sslmode=disable"
+S5M_DATABASE_ADMIN_URL="postgresql://$DATABASE_ADMIN_USER:$DB_ADMIN_PASSWORD@127.0.0.1:$PG_PORT/postgres?sslmode=disable"
+export DATABASE_NAME DATABASE_USER DATABASE_ADMIN_USER DATABASE_EXISTED_BEFORE_INSTALL
+export S5M_DATABASE_PASSWORD S5M_DATABASE_ADMIN_PASSWORD S5M_DATABASE_URL S5M_DATABASE_ADMIN_URL
 
 # 判断 S5M 后端监听端口
 PORT_TO_USE=""
