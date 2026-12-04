@@ -147,7 +147,11 @@ func TestOpenStoreRejectsForeignProductIdentity(t *testing.T) {
 	if err != nil { t.Fatalf("OpenStore() on a fresh PostgreSQL database: %v", err) }
 	foreignProduct := "s5m_master"
 	if databaseProductIdentity == foreignProduct { foreignProduct = "s5m_agent_smartdns" }
-	if _, err := store.db.Exec("ALTER TABLE s5m_product_identity DROP CONSTRAINT s5m_product_identity_product_id_check"); err != nil {\n\t\t_ = store.db.Close()\n\t\tt.Fatalf("prepare foreign product identity fixture: %v", err)\n\t}\n\tif _, err := store.db.Exec("UPDATE s5m_product_identity SET product_id=?", foreignProduct); err != nil {
+	if _, err := store.db.Exec("ALTER TABLE s5m_product_identity DROP CONSTRAINT s5m_product_identity_product_id_check"); err != nil {
+		_ = store.db.Close()
+		t.Fatalf("prepare foreign product identity fixture: %v", err)
+	}
+	if _, err := store.db.Exec("UPDATE s5m_product_identity SET product_id=?", foreignProduct); err != nil {
 		_ = store.db.Close()
 		t.Fatalf("set foreign product identity: %v", err)
 	}
