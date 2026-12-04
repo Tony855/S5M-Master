@@ -8,7 +8,9 @@ services:
       POSTGRES_DB: postgres
       S5M_MAINTENANCE_USER: s5m_master_maintenance
       S5M_APP_USER: s5m_master_app
-      S5M_APP_PASSWORD: ${S5M_DATABASE_PASSWORD:?Set S5M_DATABASE_PASSWORD in .env before starting}
+      S5M_DATABASE_PASSWORD: ${S5M_DATABASE_PASSWORD:?Set S5M_DATABASE_PASSWORD in .env before starting}
+      S5M_APP_DATABASE: s5m_master
+      S5M_MAINTENANCE_USER: s5m_master_maintenance
       S5M_APP_DATABASE: s5m_master
     volumes:
       - postgres-data:/var/lib/postgresql/data
