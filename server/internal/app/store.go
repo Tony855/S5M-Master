@@ -165,6 +165,7 @@ func (s *Store) migrate() error {
 	if _, err := s.db.ExecContext(ctx, `
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version BIGINT PRIMARY KEY,
+			checksum TEXT NOT NULL,
 			applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)
 	`); err != nil {
@@ -176,38 +177,45 @@ func (s *Store) migrate() error {
 		return fmt.Errorf("读取 PostgreSQL 迁移列表失败: %w", err)
 	}
 	sort.Strings(files)
+	seenVersions := make(map[int64]string, len(files))
 	for _, file := range files {
 		prefix := strings.SplitN(file, "_", 2)[0]
 		version, err := strconv.ParseInt(prefix, 10, 64)
 		if err != nil || version < 1 {
 			return fmt.Errorf("无效的 PostgreSQL 迁移文件名: %s", file)
 		}
-		var applied bool
-		if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=$1)", version).Scan(&applied); err != nil {
-			return fmt.Errorf("检查 PostgreSQL 迁移版本 %d 失败: %w", version, err)
+		if previous, exists := seenVersions[version]; exists {
+			return fmt.Errorf("重复的 PostgreSQL 迁移版本 %d: %s 与 %s", version, previous, file)
 		}
-		if applied {
-			continue
-		}
+		seenVersions[version] = file
 		migrationSQL, err := fs.ReadFile(migrations.FS, file)
 		if err != nil {
 			return fmt.Errorf("读取 PostgreSQL 迁移 %s 失败: %w", file, err)
+		}
+		digest := sha256.Sum256(migrationSQL)
+		checksum := hex.EncodeToString(digest[:])
+		var appliedChecksum string
+		err = s.db.QueryRowContext(ctx, "SELECT checksum FROM schema_migrations WHERE version=$1", version).Scan(&appliedChecksum)
+		if err == nil {
+			if appliedChecksum != checksum {
+				return fmt.Errorf("PostgreSQL 迁移 %d 内容校验失败：已应用迁移文件不可修改", version)
+			}
+			continue
+		}
+		if err != sql.ErrNoRows {
+			return fmt.Errorf("检查 PostgreSQL 迁移版本 %d 失败: %w", version, err)
 		}
 		tx, err := s.db.BeginTxx(ctx, nil)
 		if err != nil {
 			return fmt.Errorf("启动 PostgreSQL 迁移 %s 事务失败: %w", file, err)
 		}
-		for _, rawStatement := range strings.Split(string(migrationSQL), ";") {
-			statement := strings.TrimSpace(rawStatement)
-			if statement == "" {
-				continue
-			}
+		for _, statement := range splitPostgresStatements(string(migrationSQL)) {
 			if _, err := tx.ExecContext(ctx, statement); err != nil {
 				_ = tx.Rollback()
 				return fmt.Errorf("执行 PostgreSQL 迁移 %s 失败: %w", file, err)
 			}
 		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version) VALUES($1)", version); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version,checksum) VALUES($1,$2)", version, checksum); err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("记录 PostgreSQL 迁移 %s 失败: %w", file, err)
 		}
