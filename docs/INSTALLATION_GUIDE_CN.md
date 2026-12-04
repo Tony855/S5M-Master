@@ -11,7 +11,7 @@
 
 | 组件 | 默认端口 | 说明 |
 | --- | ---: | --- |
-| 主控 Web/API | 80/tcp | 可在 `/etc/s5m-server.env` 的 `S5M_ADDR` 中修改 |
+| 主控 Web/API | 80/tcp | 可在 `/etc/s5m-master-server.env` 的 `S5M_ADDR` 中修改 |
 | Agent 绑定页面 | 81/tcp | 建议只向管理网开放；首次绑定后仍需保护 |
 | Agent Mihomo API | 8088/tcp | 仅容器内部使用，不要发布到公网 |
 
@@ -64,15 +64,15 @@ sudo ss -lntp
 
 ### 主控配置文件与服务
 
-- 环境变量：`/etc/s5m-server.env`，权限应为 `0600`。
-- 数据库、主控 Mihomo 配置和备份目录：默认位于 `/var/lib/s5m-server/`。
+- 环境变量：`/etc/s5m-master-server.env`，权限应为 `0600`。
+- 数据库、主控 Mihomo 配置和备份目录：默认位于 `/var/lib/s5m-master-server/`。
 - 主控程序：`/opt/S5M-Server/S5M-Server`。
 - systemd 单元：`s5m-server.service`、`mihomo.service`。
 
 查看配置时不要把 JWT、管理员密码、Agent 授权密钥或 Mihomo secret 粘贴到公开 issue/日志中：
 
 ```bash
-sudo stat -c '%a %U:%G %n' /etc/s5m-server.env /var/lib/s5m-server/config.yaml
+sudo stat -c '%a %U:%G %n' /etc/s5m-master-server.env /var/lib/s5m-master-server/config.yaml
 sudo systemctl is-enabled s5m-server mihomo
 ```
 
@@ -184,9 +184,9 @@ docker run --rm --platform linux/arm64 --entrypoint /bin/sh s5m-agent:local-arm6
 
 ```bash
 sudo install -d -m 0700 /var/backups/s5m-manual
-sudo bash -c 'set -a; source /etc/s5m-server.env; set +a; pg_dump --format=custom --no-owner --no-privileges --file=/var/backups/s5m-manual/s5m.dump "$S5M_DATABASE_URL"'
-sudo cp -a /etc/s5m-server.env /var/backups/s5m-manual/
-sudo cp -a /var/lib/s5m-server/config.yaml /var/backups/s5m-manual/
+sudo bash -c 'set -a; source /etc/s5m-master-server.env; set +a; pg_dump --format=custom --no-owner --no-privileges --file=/var/backups/s5m-manual/s5m.dump "$S5M_DATABASE_URL"'
+sudo cp -a /etc/s5m-master-server.env /var/backups/s5m-manual/
+sudo cp -a /var/lib/s5m-master-server/config.yaml /var/backups/s5m-manual/
 sudo tar -C /opt/s5m-agent -czf /var/backups/s5m-manual/agent-data.tgz data
 ```
 
@@ -194,7 +194,7 @@ sudo tar -C /opt/s5m-agent -czf /var/backups/s5m-manual/agent-data.tgz data
 
 ## 9. 故障排查清单
 
-- **主控安装失败**：检查 `sudo journalctl -u s5m-server -n 150 --no-pager`、Go 下载是否成功，以及 `/var/lib/s5m-server` 权限。
+- **主控安装失败**：检查 `sudo journalctl -u s5m-server -n 150 --no-pager`、Go 下载是否成功，以及 `/var/lib/s5m-master-server` 权限。
 - **主控 Mihomo 版本/状态不可见**：检查 `sudo systemctl status mihomo`、`sudo journalctl -u mihomo -n 150 --no-pager`、配置中的 `external-controller` 是否为 loopback 地址、`secret` 是否与环境配置一致。
 - **Agent 容器不断重启**：`docker logs --tail 200 s5m-agent`；检查 Mihomo 配置是否能通过启动校验、持久化目录是否可写、容器架构是否正确。
 - **Agent 页面打开但节点不在线**：检查主控地址、授权密钥、主控健康接口、两端网络/时间和 Agent 日志；绑定页显示凭据存在并不能单独证明连接正常。
