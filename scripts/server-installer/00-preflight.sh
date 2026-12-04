@@ -189,12 +189,12 @@ runuser -u postgres -- psql -p "$PG_PORT" --set=ON_ERROR_STOP=1 \
   --set=app_database="$DATABASE_NAME" \
   --set=maintenance_user="$DATABASE_ADMIN_USER" \
   --set=maintenance_password="$DB_ADMIN_PASSWORD" <<'PGSQL'
-SELECT format('CREATE ROLE %I LOGIN INHERIT NOSUPERUSER NOCREATEDB NOREPLICATION NOBYPASSRLS PASSWORD %L', :'app_user', :'app_password')
+SELECT format('CREATE ROLE %I LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'app_user', :'app_password')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'app_user') \gexec
-SELECT format('ALTER ROLE %I WITH LOGIN INHERIT NOSUPERUSER NOCREATEDB NOREPLICATION NOBYPASSRLS PASSWORD %L', :'app_user', :'app_password') \gexec
-SELECT format('CREATE ROLE %I LOGIN INHERIT NOSUPERUSER CREATEDB NOREPLICATION NOBYPASSRLS PASSWORD %L', :'maintenance_user', :'maintenance_password')
+SELECT format('ALTER ROLE %I WITH LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'app_user', :'app_password') \gexec
+SELECT format('CREATE ROLE %I LOGIN INHERIT NOSUPERUSER CREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'maintenance_user', :'maintenance_password')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'maintenance_user') \gexec
-SELECT format('ALTER ROLE %I WITH LOGIN INHERIT NOSUPERUSER CREATEDB NOREPLICATION NOBYPASSRLS PASSWORD %L', :'maintenance_user', :'maintenance_password') \gexec
+SELECT format('ALTER ROLE %I WITH LOGIN INHERIT NOSUPERUSER CREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'maintenance_user', :'maintenance_password') \gexec
 SELECT format('GRANT %I TO %I', :'app_user', :'maintenance_user') \gexec
 SELECT format('CREATE DATABASE %I OWNER %I', :'app_database', :'app_user')
 WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'app_database') \gexec
