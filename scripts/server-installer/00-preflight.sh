@@ -172,8 +172,8 @@ pg_isready -h 127.0.0.1 -p "$PG_PORT" -U postgres -d postgres >/dev/null 2>&1 ||
 }
 
 DATABASE_NAME="s5m_master"
-DATABASE_USER="s5m_app"
-DATABASE_ADMIN_USER="s5m_maintenance"
+DATABASE_USER="s5m_master_app"
+DATABASE_ADMIN_USER="s5m_master_maintenance"
 DATABASE_EXISTED_BEFORE_INSTALL=0
 if runuser -u postgres -- psql -p "$PG_PORT" -tAc "SELECT 1 FROM pg_database WHERE datname='$DATABASE_NAME'" | grep -qx 1; then
   DATABASE_EXISTED_BEFORE_INSTALL=1
