@@ -6,6 +6,7 @@ on:
     paths:
       - "docs/DEPLOYMENT_GUIDE_CN.md"
       - "docs/INSTALLATION_GUIDE_CN.md"
+      - "docs/INSTALL_DEPLOY_RUNBOOK_CN.md"
       - "docs/AGENT-DEPLOYMENT.md"
       - "docs/ADMIN_UI_REFACTOR_CN.md"
       - "scripts/host-ingress/README.md"
@@ -59,6 +60,7 @@ on:
     paths:
       - "docs/DEPLOYMENT_GUIDE_CN.md"
       - "docs/INSTALLATION_GUIDE_CN.md"
+      - "docs/INSTALL_DEPLOY_RUNBOOK_CN.md"
       - "docs/AGENT-DEPLOYMENT.md"
       - "docs/ADMIN_UI_REFACTOR_CN.md"
       - "scripts/host-ingress/README.md"
