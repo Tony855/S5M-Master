@@ -17,6 +17,6 @@ psql --set ON_ERROR_STOP=1 \
   --set=maintenance_password="$S5M_MAINTENANCE_PASSWORD" <<'SQL'
 SELECT format('CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB PASSWORD %L', :'app_user', :'app_password') \gexec
 SELECT format('CREATE ROLE %I LOGIN NOSUPERUSER CREATEDB PASSWORD %L', :'maintenance_user', :'maintenance_password') \gexec
-SELECT format('GRANT %I TO %I WITH ADMIN OPTION', :'app_user', :'maintenance_user') \gexec
+SELECT format('GRANT %I TO %I ', :'app_user', :'maintenance_user') \gexec
 SELECT format('CREATE DATABASE %I OWNER %I', :'app_database', :'app_user') \gexec
 SQL
