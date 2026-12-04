@@ -15,11 +15,6 @@ proxies:
     server: 127.0.0.1
     port: 19092
     udp: true
-  - name: node-v6-egress
-    type: socks5
-    server: 127.0.0.1
-    port: 19093
-    udp: true
 listeners:
   - name: s5m-smartdns-16000
     type: socks
@@ -33,11 +28,5 @@ listeners:
     port: 16001
     udp: true
     proxy: node-b-egress
-  - name: s5m-smartdns-16002
-    type: socks
-    listen: 127.0.0.1
-    port: 16002
-    udp: true
-    proxy: node-v6-egress
 rules:
   - MATCH,REJECT
