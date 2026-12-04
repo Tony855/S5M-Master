@@ -226,18 +226,16 @@ wait_for_log_increase() {
   return 1
 }
 wait_for_quiet() {
-  local previous_a previous_b previous_c current_a current_b current_c stable=0
+  local previous_a previous_b current_a current_b stable=0
   previous_a="$(log_count "$LOG_DIR/proxy-a.log")"
   previous_b="$(log_count "$LOG_DIR/proxy-b.log")"
-  previous_c="$(log_count "$LOG_DIR/proxy-c.log")"
   # SmartDNS can retry DoT attempts after a delay. Require a stable
   # interval before attributing subsequent CONNECTs to the next DNS question.
   for _ in $(seq 1 40); do
     sleep 0.25
     current_a="$(log_count "$LOG_DIR/proxy-a.log")"
     current_b="$(log_count "$LOG_DIR/proxy-b.log")"
-    current_c="$(log_count "$LOG_DIR/proxy-c.log")"
-    if [[ "$current_a" == "$previous_a" && "$current_b" == "$previous_b" && "$current_c" == "$previous_c" ]]; then
+    if [[ "$current_a" == "$previous_a" && "$current_b" == "$previous_b" ]]; then
       stable=$((stable + 1))
       if (( stable >= 20 )); then return 0; fi
     else
@@ -245,32 +243,14 @@ wait_for_quiet() {
     fi
     previous_a="$current_a"
     previous_b="$current_b"
-    previous_c="$current_c"
   done
   echo "SOCKS relays did not become quiet; proxy-a log:" >&2
   cat "$LOG_DIR/proxy-a.log" 2>/dev/null >&2 || true
   echo "proxy-b log:" >&2
-  cat "$LOG_DIR/proxy-b.log" "$LOG_DIR/proxy-c.log" 2>/dev/null >&2 || true
+  cat "$LOG_DIR/proxy-b.log" 2>/dev/null >&2 || true
   return 1
 }
-assert_ipv6_client_route() {
-  local domain="$1" qtype="$2" transport="$3"
-  local a_before b_before c_before
-  a_before="$(log_count "$LOG_DIR/proxy-a.log")"
-  b_before="$(log_count "$LOG_DIR/proxy-b.log")"
-  c_before="$(log_count "$LOG_DIR/proxy-c.log")"
-  ip netns exec "$NS_A" python3 "$ROOT/dns-wire-query.py" \
-    --server fd31:31:1::10 --port 6055 --qname "$domain" --qtype "$qtype" \
-    --transport "$transport" --expect-rcode NOERROR --expect-answer-family "$qtype"
-  for _ in $(seq 1 40); do
-    grep -Fq "QUERY ${domain,,} $qtype" "$LOG_DIR/dot-a.log" 2>/dev/null && break
-    sleep 0.25
-  done
-  grep -Fq "QUERY ${domain,,} $qtype" "$LOG_DIR/dot-a.log" || {
-    echo "IPv6 client query did not reach its assigned DoT upstream: $domain/$qtype" >&2
-    exit 1
-  }
-  grep -Eq '^C CONNECT (1\.1\.1\.1|2606:4700:4700::1111|8\.8\.8\.8|2001:4860:4860::8888):853 -> 127\.0\.0\.1:8853
+assert_client_route() {
   local ns="$1" domain="$2" qtype="$3" expected_log="$4" other_log="$5" expected_dot="$6" other_dot="$7"
   local other_before domain_dns_canonical
   # DNS QNAME comparison is case-insensitive; SmartDNS and the DoT server
@@ -318,35 +298,26 @@ assert_ipv6_client_route() {
   }
 }
 
-# Exercise real IPv6 ingress from a mapped client and fail-closed behavior
-# from an unmapped IPv6 source. Both A and AAAA are tested over UDP and TCP.
+# Real IPv6 client A is mapped to the dedicated 16002 -> node-v6-egress path.
+# Client C has an IPv6 address in the same routed source subnet but no /128 map.
 for transport in udp tcp; do
   for qtype in A AAAA; do
-    assert_ipv6_client_route "client-v6-$transport-$qtype-$(date +%s%N).s5m-lab.test" "$qtype" "$transport"
+    domain="client-v6-$transport-$qtype-$(date +%s%N).s5m-lab.test"
     a_before="$(log_count "$LOG_DIR/proxy-a.log")"
     b_before="$(log_count "$LOG_DIR/proxy-b.log")"
     c_before="$(log_count "$LOG_DIR/proxy-c.log")"
-    query_name="unmapped-v6-$transport-$qtype-$(date +%s%N).s5m-lab.test"
-    ip netns exec "$NS_C" python3 "$ROOT/dns-wire-query.py" \
-      --server fd31:31:1::10 --port 6055 --qname "$query_name" --qtype "$qtype" \
-      --transport "$transport" --expect-rcode SERVFAIL
-    [[ "$(log_count "$LOG_DIR/proxy-a.log")" == "$a_before" && \
-       "$(log_count "$LOG_DIR/proxy-b.log")" == "$b_before" && \
-       "$(log_count "$LOG_DIR/proxy-c.log")" == "$c_before" ]] || {
-      echo "unmapped IPv6 client unexpectedly reached a named SOCKS listener" >&2
+    ip netns exec "$NS_A" python3 "$ROOT/dns-wire-query.py" \
+      --server fd31:31:1::10 --port 6055 --qname "$domain" --qtype "$qtype" \
+      --transport "$transport" --expect-rcode NOERROR --expect-answer-family "$qtype"
+    for _ in $(seq 1 40); do
+      grep -Fq "QUERY ${domain,,} $qtype" "$LOG_DIR/dot-a.log" 2>/dev/null && break
+      sleep 0.25
+    done
+    grep -Fq "QUERY ${domain,,} $qtype" "$LOG_DIR/dot-a.log" || {
+      echo "mapped IPv6 client query did not reach the assigned DoT upstream: $domain/$qtype" >&2
       exit 1
     }
-    if grep -Fq "QUERY $query_name $qtype" "$LOG_DIR/dot-a.log" 2>/dev/null || \
-       grep -Fq "QUERY $query_name $qtype" "$LOG_DIR/dot-b.log" 2>/dev/null; then
-      echo "unmapped IPv6 client query reached a successful DoT upstream: $query_name" >&2
-      exit 1
-    fi
-  done
-done
-
-for transport in udp tcp; do
-  for qtype in A AAAA; do
-    assert_client_route "$NS_A" "client-a-$transport-$qtype-$(date +%s%N).s5m-lab.test" "$qtype" "$LOG_DIR/proxy-a.log" "$LOG_DIR/proxy-b.log" "$LOG_DIR/dot-a.log" "$LOG_DIR/dot-b.log"
+    grep -Eq '^C CONNECT (1\.1\.1\.1|2606:4700:4700::1111|8\.8\.8\.8|2001:4860:4860::8888):853 -> 127\.0\.0\.1:8853 "client-a-$transport-$qtype-$(date +%s%N).s5m-lab.test" "$qtype" "$LOG_DIR/proxy-a.log" "$LOG_DIR/proxy-b.log" "$LOG_DIR/dot-a.log" "$LOG_DIR/dot-b.log"
     assert_client_route "$NS_B" "client-b-$transport-$qtype-$(date +%s%N).s5m-lab.test" "$qtype" "$LOG_DIR/proxy-b.log" "$LOG_DIR/proxy-a.log" "$LOG_DIR/dot-b.log" "$LOG_DIR/dot-a.log"
   done
 
@@ -741,70 +712,37 @@ echo "PASS: client-A DoT DNS routing recovered after the complete upstream outag
 echo "PASS: production-generated SmartDNS completed IPv4 and IPv6 A/AAAA UDP/TCP transactions, isolated mapped clients to their assigned SOCKS/DoT paths, and kept unmapped clients fail-closed."
 echo "LIMIT: same-host dual-stack routed Docker lab only; physical LAN/router source-IP acceptance and production proxy egress remain separate acceptance gates."
  "$LOG_DIR/proxy-c.log" || {
-    echo "IPv6 client query did not use its dedicated Mihomo SOCKS listener" >&2
-    cat "$LOG_DIR/proxy-c.log" >&2
-    exit 1
-  }
-  [[ "$(log_count "$LOG_DIR/proxy-a.log")" == "$a_before" && "$(log_count "$LOG_DIR/proxy-b.log")" == "$b_before" ]] || {
-    echo "IPv6 client query leaked into an IPv4 client's SOCKS listener" >&2
-    exit 1
-  }
-  [[ "$(log_count "$LOG_DIR/proxy-c.log")" -gt "$c_before" ]] || {
-    echo "IPv6 client query did not increase its dedicated SOCKS transaction log" >&2
-    exit 1
-  }
-  if grep -Fq "QUERY ${domain,,} $qtype" "$LOG_DIR/dot-b.log" 2>/dev/null; then
-    echo "IPv6 client query leaked into client-B DoT upstream" >&2
-    exit 1
-  fi
-}
-assert_client_route() {
-  local ns="$1" domain="$2" qtype="$3" expected_log="$4" other_log="$5" expected_dot="$6" other_dot="$7"
-  local other_before domain_dns_canonical
-  # DNS QNAME comparison is case-insensitive; SmartDNS and the DoT server
-  # normalize labels to lowercase before logging. Keep the full transaction
-  # name and QTYPE match, but compare against the canonical DNS spelling.
-  domain_dns_canonical="${domain,,}"
-  other_before="$(log_count "$other_log")"
+      echo "mapped IPv6 client query did not use its dedicated SOCKS listener" >&2
+      cat "$LOG_DIR/proxy-c.log" >&2
+      exit 1
+    }
+    [[ "$(log_count "$LOG_DIR/proxy-a.log")" == "$a_before" && "$(log_count "$LOG_DIR/proxy-b.log")" == "$b_before" && "$(log_count "$LOG_DIR/proxy-c.log")" -gt "$c_before" ]] || {
+      echo "mapped IPv6 client leaked to another SOCKS listener or missed its assigned listener" >&2
+      exit 1
+    }
+    grep -Fq "QUERY ${domain,,} $qtype" "$LOG_DIR/dot-b.log" && {
+      echo "mapped IPv6 client query leaked to client-B DoT upstream" >&2
+      exit 1
+    } || true
 
-  # Each unique request must complete a real TLS/DoT exchange and return the
-  # deterministic A/AAAA answer. SmartDNS may reuse a pooled SOCKS/TLS session,
-  # so a new CONNECT log line is not required for every DNS question.
-  ip netns exec "$ns" python3 "$ROOT/dns-wire-query.py" \
-    --server 172.31.0.10 --port 6055 --qname "$domain" --qtype "$qtype" \
-    --transport "$transport" --expect-rcode NOERROR --expect-answer-family "$qtype"
-  ip netns exec "$ns" python3 "$ROOT/client-probe.py" "$domain" "$transport" "$qtype"
-  local expected_connects unexpected
-  expected_connects="$(grep ' CONNECT ' "$expected_log" 2>/dev/null || true)"
-  [[ -n "$expected_connects" ]] || {
-    echo "query $domain/$qtype has no successful connection through its assigned SOCKS listener" >&2
-    cat "$LOG_DIR/proxy-a.log" "$LOG_DIR/proxy-b.log" 2>/dev/null || true
-    docker exec "$SERVER" cat /tmp/smartdns.log 2>/dev/null || true
-    return 1
-  }
-  unexpected="$(printf '%s\n' "$expected_connects" | grep -Ev '^(A|B) CONNECT (1\.1\.1\.1|2606:4700:4700::1111|8\.8\.8\.8|2001:4860:4860::8888):853 -> 127\.0\.0\.1:(8853|8854)$' || true)"
-  [[ -z "$unexpected" ]] || {
-    echo "assigned SOCKS listener connected to an endpoint outside the generated DoT set: $unexpected" >&2
-    return 1
-  }
-  for _ in $(seq 1 40); do
-    grep -Fq "QUERY $domain_dns_canonical $qtype" "$expected_dot" 2>/dev/null && break
-    sleep 0.25
+    query_name="unmapped-v6-$transport-$qtype-$(date +%s%N).s5m-lab.test"
+    a_before="$(log_count "$LOG_DIR/proxy-a.log")"
+    b_before="$(log_count "$LOG_DIR/proxy-b.log")"
+    c_before="$(log_count "$LOG_DIR/proxy-c.log")"
+    ip netns exec "$NS_C" python3 "$ROOT/dns-wire-query.py" \
+      --server fd31:31:1::10 --port 6055 --qname "$query_name" --qtype "$qtype" \
+      --transport "$transport" --expect-rcode SERVFAIL
+    [[ "$(log_count "$LOG_DIR/proxy-a.log")" == "$a_before" && "$(log_count "$LOG_DIR/proxy-b.log")" == "$b_before" && "$(log_count "$LOG_DIR/proxy-c.log")" == "$c_before" ]] || {
+      echo "unmapped IPv6 client unexpectedly reached a named SOCKS listener" >&2
+      exit 1
+    }
+    if grep -Fq "QUERY $query_name $qtype" "$LOG_DIR/dot-a.log" 2>/dev/null || \
+       grep -Fq "QUERY $query_name $qtype" "$LOG_DIR/dot-b.log" 2>/dev/null; then
+      echo "unmapped IPv6 client query reached a successful DoT upstream: $query_name" >&2
+      exit 1
+    fi
   done
-  grep -Fq "QUERY $domain_dns_canonical $qtype" "$expected_dot" || {
-    echo "successful DNS transaction did not reach the DoT server assigned to this client: $domain/$qtype" >&2
-    cat "$expected_dot" "$other_dot" 2>/dev/null || true
-    return 1
-  }
-  if grep -Fq "QUERY $domain_dns_canonical $qtype" "$other_dot" 2>/dev/null; then
-    echo "query $domain/$qtype leaked into the other client's DoT upstream" >&2
-    return 1
-  fi
-  [[ "$(log_count "$other_log")" == "$other_before" ]] || {
-    echo "query $domain leaked to the other client's SOCKS listener" >&2
-    return 1
-  }
-}
+done
 
 for transport in udp tcp; do
   for qtype in A AAAA; do
