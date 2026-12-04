@@ -25,4 +25,9 @@ if grep -R -nF "WITH ADMIN OPTION" scripts/server-installer server/postgres/init
   exit 1
 fi
 
-echo "PostgreSQL-only dependency and SQL guard passed."
+installer_roles="scripts/server-installer/00-preflight.sh"
+grep -Fq "ALTER ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB" "$installer_roles"
+grep -Fq "ALTER ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER CREATEDB" "$installer_roles"
+grep -Fq "GRANT %I TO %I" "$installer_roles"
+
+echo "PostgreSQL-only dependency, SQL, and installer role guard passed."
