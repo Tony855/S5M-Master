@@ -11,7 +11,7 @@ docker() {
   }
   case "${MOCK_IDENTITY:-valid}" in
     valid) printf '%s|%s\n' "$S5M_OFFICIAL_IMAGE_SOURCE" "0123456789abcdef0123456789abcdef01234567" ;;
-    wrong-source) printf '%s|%s\n' "https://example.invalid/untrusted-source" "0123456789abcdef0123456789abcdef01234567" ;;
+    wrong-source) printf '%s|%s\n' "https://github.com/Tony855/S5M-Agent-SmartDNS" "0123456789abcdef0123456789abcdef01234567" ;;
     missing-revision) printf '%s|%s\n' "$S5M_OFFICIAL_IMAGE_SOURCE" "" ;;
     malformed-revision) printf '%s|%s\n' "$S5M_OFFICIAL_IMAGE_SOURCE" "sha-0123456789" ;;
   esac
