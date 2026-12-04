@@ -188,25 +188,31 @@ fi
 
 # 拉依赖、完整测试并编译；任何一步失败都不触碰现有主控二进制。
 cd "$BUILD_DIR"
-echo "ℹ️ [Go 1/3] 下载依赖..."
-if ! GOMAXPROCS="$GO_MAX_PROCS" GOGC="$GO_GC_PERCENT" go mod download; then
+echo "ℹ️ [Go 1/3] 整理 PostgreSQL 模块依赖..."
+if ! GOTOOLCHAIN=local GOMAXPROCS="$GO_MAX_PROCS" GOGC="$GO_GC_PERCENT" go mod tidy; then
+  rollback_install "Go 模块整理失败"
+  echo "❌ go mod tidy 失败，已尝试恢复安装前状态；备份在 $BACKUP" >&2
+  exit 1
+fi
+echo "ℹ️ [Go 2/3] 下载依赖..."
+if ! GOTOOLCHAIN=local GOMAXPROCS="$GO_MAX_PROCS" GOGC="$GO_GC_PERCENT" go mod download; then
   rollback_install "Go 依赖下载失败"
   echo "❌ go mod download 失败，已尝试恢复安装前状态；备份在 $BACKUP" >&2
   exit 1
 fi
 if [[ "${SKIP_TEST:-0}" != "1" ]]; then
-  echo "ℹ️ [Go 2/3] 运行完整测试（含 go vet，包并行度=$GO_BUILD_PARALLELISM，GOMAXPROCS=$GO_MAX_PROCS，GOGC=$GO_GC_PERCENT）..."
-  if ! GOMAXPROCS="$GO_MAX_PROCS" GOGC="$GO_GC_PERCENT" go test -p "$GO_BUILD_PARALLELISM" ./...; then
+  echo "ℹ️ [Go 3/3] 运行完整测试（含 go vet，包并行度=$GO_BUILD_PARALLELISM，GOMAXPROCS=$GO_MAX_PROCS，GOGC=$GO_GC_PERCENT）..."
+  if ! GOTOOLCHAIN=local GOMAXPROCS="$GO_MAX_PROCS" GOGC="$GO_GC_PERCENT" go test -p "$GO_BUILD_PARALLELISM" ./...; then
     rollback_install "Go 单元测试失败"
     echo "❌ go test 失败，已尝试恢复安装前状态；备份在 $BACKUP" >&2
     echo "   注意：生产安装不建议跳过测试；请先检查内存/OOM 日志。" >&2
     exit 1
   fi
 else
-  echo "⚠️ [Go 2/3] 按显式设置跳过测试（SKIP_TEST=1）。"
+  echo "⚠️ [Go 3/3] 按显式设置跳过测试（SKIP_TEST=1）。"
 fi
-echo "ℹ️ [Go 3/3] 编译 S5M-Server（包并行度=$GO_BUILD_PARALLELISM，GOMAXPROCS=$GO_MAX_PROCS，GOGC=$GO_GC_PERCENT）..."
-if ! GOMAXPROCS="$GO_MAX_PROCS" GOGC="$GO_GC_PERCENT" go build -p "$GO_BUILD_PARALLELISM" -trimpath -ldflags='-s -w' -o "$BUILD_DIR/S5M-Server.new" .; then
+echo "ℹ️ [Go 4/4] 编译 S5M-Server（包并行度=$GO_BUILD_PARALLELISM，GOMAXPROCS=$GO_MAX_PROCS，GOGC=$GO_GC_PERCENT）..."
+if ! GOTOOLCHAIN=local GOMAXPROCS="$GO_MAX_PROCS" GOGC="$GO_GC_PERCENT" go build -p "$GO_BUILD_PARALLELISM" -trimpath -ldflags='-s -w' -o "$BUILD_DIR/S5M-Server.new" .; then
   rollback_install "S5M-Server 编译失败"
   echo "❌ go build 失败，已尝试恢复安装前状态；备份在 $BACKUP" >&2
   exit 1
