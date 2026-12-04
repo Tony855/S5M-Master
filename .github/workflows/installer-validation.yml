@@ -201,7 +201,7 @@ jobs:
           runtime = Path("scripts/server-installer/30-runtime.sh").read_text(encoding="utf-8")
           assert 'scripts/recover-mihomo-update.sh' in runtime
           assert 'ExecStartPre=/opt/S5M-Server/recover-mihomo-update.sh' in runtime
-          assert 'mihomoUpdateJournalPath = "/var/lib/s5m-server/.mihomo-update.pending"' in handlers
+          assert 'mihomoUpdateJournalPath = "/var/lib/s5m-master-server/.mihomo-update.pending"' in handlers
           assert 'writeMihomoUpdateJournal(mihomoUpdateJournalPath, currentVersion, backupPath)' in handlers
           stop_failure = handlers[handlers.index('systemctl", "stop", "mihomo").CombinedOutput()'):]
           assert 'clearMihomoUpdateJournal(mihomoUpdateJournalPath)' in stop_failure.split('if err := os.Rename(candidatePath, binaryPath)', 1)[0]
