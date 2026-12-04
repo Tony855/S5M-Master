@@ -124,7 +124,7 @@ func (a *App) handleDownloadBackup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "PostgreSQL 备份为空或超过 128 MiB 限制")
 		return
 	}
-	w.Header().Set("Content-Disposition", "attachment; filename=s5m_postgres_backup.dump")
+	w.Header().Set("Content-Disposition", "attachment; filename=s5m_master_postgres_backup.dump")
 	w.Header().Set("Content-Type", "application/octet-stream")
 	http.ServeFile(w, r, path)
 }
