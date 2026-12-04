@@ -20,13 +20,13 @@ The Go management server connects using its non-superuser application role. The 
 ## Schema and migrations
 
 - Embedded SQL migrations are applied in filename/version order.
-- `schema_migrations` records applied versions.
+- `schema_migrations` records applied versions and SHA-256 checksums; startup rejects modified historical migration files and duplicate version numbers.
 - A PostgreSQL advisory lock serializes schema upgrades across concurrent server starts.
 - Each migration executes transactionally; a failed migration is rolled back and its version is not recorded.
 - Runtime queries use PostgreSQL dollar placeholders through the centralized `database/sql` rebinding layer and pgx stdlib driver.
 - PostgreSQL-native types are used for booleans, JSON documents, timestamps, identity keys, and transactional locking.
 
-Migrations are forward-only. No SQLite schema or data is read.
+Migrations are forward-only. Each database also carries an immutable repository product identity (`s5m_master`); startup and isolated restore validation reject a database or backup from the other S5M repository. No SQLite schema or data is read.
 
 ## Backups and restore
 
