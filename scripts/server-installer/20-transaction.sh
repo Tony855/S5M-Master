@@ -15,10 +15,10 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 install -d -m 0755 /var/backups
 BACKUP="$(mktemp -d "/var/backups/s5m-server-install-${STAMP}.XXXXXX")"
 chmod 0700 "$BACKUP"
-if [[ -f "$DB_DIR/s5m.db" ]]; then
-  sqlite3 "$DB_DIR/s5m.db" ".backup '$BACKUP/s5m.db'"
-  [[ -s "$BACKUP/s5m.db" ]] || { echo "❌ 数据库备份未生成，停止安装。" >&2; exit 1; }
-  sqlite3 "$BACKUP/s5m.db" "PRAGMA quick_check;" | grep -qx "ok" || { echo "❌ 数据库备份完整性检查失败，停止安装。" >&2; exit 1; }
+if [[ "${DATABASE_EXISTED_BEFORE_INSTALL:-0}" == "1" ]]; then
+  PGPASSWORD="$DB_PASSWORD" pg_dump --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_USER" --dbname="$DATABASE_NAME" --format=custom --no-owner --no-privileges --file="$BACKUP/s5m.dump"
+  [[ -s "$BACKUP/s5m.dump" ]] || { echo "❌ PostgreSQL 备份未生成，停止安装。" >&2; exit 1; }
+  pg_restore --list "$BACKUP/s5m.dump" >/dev/null || { echo "❌ PostgreSQL 备份归档校验失败，停止安装。" >&2; exit 1; }
 else
   : > "$BACKUP/database-absent"
 fi
@@ -173,8 +173,14 @@ rollback_install() {
     rmdir "$MIHOMO_DIR" 2>/dev/null || true
   fi
   if [[ -f "$BACKUP/mihomo-config.md5" ]]; then _rollback_fs "恢复 Mihomo 配置校验文件" cp -a "$BACKUP/mihomo-config.md5" "$MIHOMO_HASH_FILE"; elif [[ -f "$BACKUP/mihomo-hash-absent" ]]; then _rollback_fs "清理本次新建的 Mihomo 配置校验文件" rm -f "$MIHOMO_HASH_FILE"; fi
-  if [[ -f "$BACKUP/s5m.db" ]]; then
-    install -o s5m-server -g s5m-server -m 0600 "$BACKUP/s5m.db" "$DB_DIR/s5m.db" || _record_rollback_error "恢复 SQLite 数据库备份"
+  if [[ -f "$BACKUP/s5m.dump" ]]; then
+    if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="DROP DATABASE IF EXISTS \"$DATABASE_NAME\" WITH (FORCE)"; then
+      _record_rollback_error "删除待回滚 PostgreSQL 数据库"
+    elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="CREATE DATABASE \"$DATABASE_NAME\" OWNER \"$DATABASE_USER\""; then
+      _record_rollback_error "重建安装前 PostgreSQL 数据库"
+    elif ! PGPASSWORD="$DB_PASSWORD" pg_restore --exit-on-error --single-transaction --no-owner --no-privileges --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_USER" --dbname="$DATABASE_NAME" "$BACKUP/s5m.dump"; then
+      _record_rollback_error "恢复 PostgreSQL 数据库备份"
+    fi
   fi
   if [[ -f "$BACKUP/s5m-server.env" ]]; then cp -a "$BACKUP/s5m-server.env" "$ENV_FILE" || _record_rollback_error "恢复主控环境配置"; elif [[ -f "$BACKUP/env-file-absent" ]]; then _rollback_fs "清理本次新建的主控环境配置" rm -f "$ENV_FILE"; fi
   if [[ -f "$BACKUP/legacy-server.env" ]]; then _rollback_fs "准备旧版环境配置目录" install -d -m 0750 "$(dirname "$OLD_ENV_FILE")"; _rollback_fs "恢复旧版环境配置" cp -a "$BACKUP/legacy-server.env" "$OLD_ENV_FILE"; elif [[ -f "$BACKUP/legacy-env-absent" ]]; then _rollback_fs "清理本次新建的旧版环境配置" rm -f "$OLD_ENV_FILE"; fi
@@ -197,11 +203,11 @@ rollback_install() {
   elif [[ -f "$BACKUP/tmpfiles-conf-absent" ]]; then
     _rollback_fs "清理本次新建的 systemd-tmpfiles 配置" rm -f "$TMPFILES_CONF"
   fi
-  # Remove SQLite sidecars only after ACL restoration; they may be listed in the metadata snapshot.
+  # If this was a first install, remove only the PostgreSQL database created by this attempt.
   if [[ -f "$BACKUP/database-absent" ]]; then
-    _rollback_fs "清理本次新建的 SQLite 数据库及 sidecar 文件" rm -f "$DB_DIR/s5m.db" "$DB_DIR/s5m.db-wal" "$DB_DIR/s5m.db-shm"
-  else
-    _rollback_fs "清理 SQLite WAL/SHM sidecar 文件" rm -f "$DB_DIR/s5m.db-wal" "$DB_DIR/s5m.db-shm"
+    if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="DROP DATABASE IF EXISTS \"$DATABASE_NAME\" WITH (FORCE)"; then
+      _record_rollback_error "清理本次新建的 PostgreSQL 数据库"
+    fi
   fi
   if [[ -n "$S5M_DOMAIN" && -f "$BACKUP/https-service-state-snapshot" ]]; then
     # Restore only the snapshotted Certbot lineage/assets. Never remove shared
@@ -298,7 +304,7 @@ rollback_install() {
       echo "❌ 回滚步骤未报告失败，但 rollback-complete 标记写入失败；回滚状态无法确认：$BACKUP" >&2
     fi
   fi
-  echo "ℹ️ 安装前数据库备份保留在：$BACKUP/s5m.db（若存在），供人工恢复使用。" >&2
+  echo "ℹ️ 安装前 PostgreSQL 备份保留在：$BACKUP/s5m.dump（若存在），供人工恢复使用。" >&2
 }
 
 on_install_error() {
