@@ -207,7 +207,7 @@ func (s *Store) migrate() error {
 		}
 		seenVersions[version] = file
 	}
-	appliedRows, err := s.db.QueryContext(ctx, "SELECT version FROM schema_migrations ORDER BY version")
+	appliedRows, err := conn.QueryContext(ctx, "SELECT version FROM schema_migrations ORDER BY version")
 	if err != nil { return fmt.Errorf("读取 PostgreSQL 已应用迁移历史失败: %w", err) }
 	var appliedVersions []int64
 	for appliedRows.Next() {
