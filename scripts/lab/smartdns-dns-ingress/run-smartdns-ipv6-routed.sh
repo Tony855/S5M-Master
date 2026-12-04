@@ -16,7 +16,9 @@ PROXY=s5m-smartdns-ipv6-proxy
 MIHOMO=s5m-smartdns-ipv6-mihomo
 LOG_DIR="$(mktemp -d /tmp/s5m-smartdns-ipv6.XXXXXX)"
 LIFECYCLE_DIR=""
+CAPTURE_PID=""
 cleanup() {
+  if [[ -n "$CAPTURE_PID" ]]; then kill -INT "$CAPTURE_PID" >/dev/null 2>&1 || true; wait "$CAPTURE_PID" >/dev/null 2>&1 || true; fi
   docker rm -f "$MIHOMO" "$PROXY" "$DOT" "$SERVER" >/dev/null 2>&1 || true
   docker network rm "$NET_IN" >/dev/null 2>&1 || true
   if [[ -n "$LIFECYCLE_DIR" && -f "$LIFECYCLE_DIR/attestation.json" ]]; then
@@ -151,6 +153,18 @@ done
 grep -q '^READY ' "$LOG_DIR/dot-v6.log"
 grep -q '^C READY ' "$LOG_DIR/proxy-v6.log"
 docker exec "$SERVER" python3 -c 'import socket; socket.create_connection(("127.0.0.1",16002),timeout=1).close()'
+
+# Capture outbound traffic from the SmartDNS container's default-bridge
+# addresses while exercising IPv6 clients. Any direct DNS, DoH, or DoT
+# egress bypassing the dedicated SOCKS/DoT relay is a hard failure.
+bridge_ipv4="$(docker inspect -f '{{.NetworkSettings.Networks.bridge.IPAddress}}' "$SERVER")"
+bridge_ipv6="$(docker inspect -f '{{.NetworkSettings.Networks.bridge.GlobalIPv6Address}}' "$SERVER")"
+[[ -n "$bridge_ipv4" && -n "$bridge_ipv6" ]] || { echo "SmartDNS container lacks dual-stack default-bridge addresses" >&2; exit 1; }
+egress_filter="(src host $bridge_ipv4 or src host $bridge_ipv6) and (udp port 53 or tcp port 53 or tcp port 443 or udp port 443 or tcp port 853 or udp port 853)"
+tcpdump -i any -nn -U -w "$LOG_DIR/ipv6-egress.pcap" "$egress_filter" >/dev/null 2>&1 &
+CAPTURE_PID=$!
+sleep 0.5
+
 wait_for_dot_quiet() {
   local previous current stable=0
   previous="$(wc -l < "$LOG_DIR/dot-v6.log")"
@@ -206,5 +220,16 @@ for transport in udp tcp; do
   done
 done
 
+kill -INT "$CAPTURE_PID" >/dev/null 2>&1 || true
+wait "$CAPTURE_PID" >/dev/null 2>&1 || true
+CAPTURE_PID=""
+egress_packets="$(tcpdump -nn -r "$LOG_DIR/ipv6-egress.pcap" 2>/dev/null || true)"
+if [[ -n "$egress_packets" ]]; then
+  echo "unexpected plaintext DNS/DoH/direct-DoT egress from SmartDNS container during IPv6 ingress tests:" >&2
+  printf '%s\n' "$egress_packets" >&2
+  exit 1
+fi
+
 echo "PASS: production-generated IPv6 client /128 completed A/AAAA UDP/TCP over routed ingress; unmapped IPv6 source returned SERVFAIL without SOCKS/DoT egress."
+echo "PASS: IPv6 ingress transactions produced no direct UDP/TCP 53, DoH 443, or DoT 853 egress from the SmartDNS container."
 echo "LIMIT: same-host Docker routed-ingress lab; physical RouterOS/LAN source-IP and public proxy egress remain separate acceptance gates."
