@@ -178,6 +178,8 @@ jobs:
         run: git diff -- go.mod go.sum
       - name: Enforce PostgreSQL-only database contract
         run: bash scripts/tests/assert-postgresql-only.sh
+      - name: Verify Compose PostgreSQL bootstrap and role isolation
+        run: bash scripts/tests/postgres-compose-bootstrap.sh
       - name: Run server tests
         working-directory: server
         run: go test ./...
