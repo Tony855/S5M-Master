@@ -200,7 +200,7 @@ jobs:
       - name: Prepare stock shared-mode SmartDNS profile and test trust
         run: |
           {
-            printf 'ca-file /usr/local/share/ca-certificates/s5m-test-dot-ca.crt\\n'
+            printf 'ca-file /usr/local/share/ca-certificates/s5m-test-dot-ca.crt\n'
             cat s5m-agent/smartdns/smartdns.conf
           } > scripts/lab/smartdns-dns-ingress/.runtime/shared-mode-smartdns.conf
           openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 2 \
