@@ -645,7 +645,7 @@ func TestPostgresMigrationRunnerIsIdempotent(t *testing.T) {
 
 func TestOpenStoreRejectsFilesystemDatabasePath(t *testing.T) {
 	t.Setenv("S5M_TEST_DATABASE_URL", "")
-	_, err := OpenStore(filepath.Join(t.TempDir(), "legacy.db"))
+	_, err := OpenStore(filepath.Join(t.TempDir(), "legacy-path"))
 	if err == nil {
 		t.Fatal("OpenStore accepted a filesystem database path; PostgreSQL URL is required")
 	}
