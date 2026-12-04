@@ -17,7 +17,7 @@ Use the controller and Agent sources from the same repository revision/release t
 docker build --platform linux/amd64 --build-arg SMARTDNS_COMMIT=21c940edc65520849ba03544c5cf8d9cf326e680 -f s5m-agent/Dockerfile.smartdns -t s5m-agent-smartdns:local .
 ```
 
-See [SmartDNS guide](s5m-agent/smartdns/README.md), [installation](docs/INSTALLATION_GUIDE_CN.md), [deployment](docs/DEPLOYMENT_GUIDE_CN.md), and [Agent API contract](docs/AGENT_API_CONTRACT.md).
+See [SmartDNS guide](s5m-agent/smartdns/README.md), [文档索引](docs/README.md), [安装与部署运行手册](docs/INSTALL_DEPLOY_RUNBOOK_CN.md), [部署入口](docs/DEPLOYMENT_GUIDE_CN.md), and [Agent API contract](docs/AGENT_API_CONTRACT.md).
 
 This repository is the canonical source for the controller and Agent deployment pair. Do not use the legacy `Tony855/S5M-Agent-SmartDNS` repository as the controller installer source.
 
