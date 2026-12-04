@@ -34,8 +34,8 @@ test -n "$container"
 echo "Checking mounted PostgreSQL initialization script:"
 docker exec "$container" sh -lc 'ls -la /docker-entrypoint-initdb.d && test -f /docker-entrypoint-initdb.d/10-create-app-db.sh'
 
-app_attrs="$(docker exec -e PGPASSWORD="$admin_password" "$container" psql -h 127.0.0.1 -U "$maintenance_user" -d postgres -Atc "SELECT rolcanlogin || ':' || rolsuper || ':' || rolcreatedb FROM pg_roles WHERE rolname='$app_user'")"
-maintenance_attrs="$(docker exec "$container" psql -U "$maintenance_user" -d postgres -Atc "SELECT rolcanlogin || ':' || rolsuper || ':' || rolcreatedb FROM pg_roles WHERE rolname='$maintenance_user'")"
+app_attrs="$(docker exec -e PGPASSWORD="$admin_password" "$container" psql -h 127.0.0.1 -U "$maintenance_user" -d postgres -Atc "SELECT rolcanlogin || ':' || rolsuper || ':' || rolcreatedb || ':' || rolreplication || ':' || rolbypassrls || ':' || rolinherit FROM pg_roles WHERE rolname='$app_user'")"
+maintenance_attrs="$(docker exec "$container" psql -U "$maintenance_user" -d postgres -Atc "SELECT rolcanlogin || ':' || rolsuper || ':' || rolcreatedb || ':' || rolreplication || ':' || rolbypassrls || ':' || rolinherit FROM pg_roles WHERE rolname='$maintenance_user'")"
 membership="$(docker exec "$container" psql -U "$maintenance_user" -d postgres -Atc "SELECT pg_has_role('$maintenance_user','$app_user','MEMBER')")"
 membership_admin_option="$(docker exec "$container" psql -U "$maintenance_user" -d postgres -Atc "SELECT admin_option FROM pg_auth_members WHERE roleid=(SELECT oid FROM pg_roles WHERE rolname='$app_user') AND member=(SELECT oid FROM pg_roles WHERE rolname='$maintenance_user')")"
 owner="$(docker exec "$container" psql -U "$maintenance_user" -d postgres -Atc "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='$database_name'")"
@@ -46,8 +46,8 @@ printf 'maintenance membership: %s\n' "$membership"
 printf 'maintenance membership admin option: %s\n' "$membership_admin_option"
 printf 'database owner: %s\n' "$owner"
 
-[[ "$app_attrs" == "true:false:false" ]]
-[[ "$maintenance_attrs" == "true:false:true" ]]
+[[ "$app_attrs" == "true:false:false:false:false:true" ]]
+[[ "$maintenance_attrs" == "true:false:true:false:false:true" ]]
 [[ "$membership" == "t" ]]
 [[ "$membership_admin_option" == "f" ]]
 [[ "$owner" == "$app_user" ]]
