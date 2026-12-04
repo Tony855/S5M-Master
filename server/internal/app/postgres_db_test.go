@@ -102,15 +102,15 @@ func TestPostgresMigrationsSerializeConcurrentStartup(t *testing.T) {
 }
 
 func TestPostgresPlaceholderRebindingStandardStringBackslashDoesNotEscapeQuote(t *testing.T) {
-	query := `SELECT 'abc\\', ?`
-	want := `SELECT 'abc\\', $1`
+	query := `SELECT 'abc\', ?`
+	want := `SELECT 'abc\', $1`
 	if got := bindPostgres(query); got != want {
 		t.Fatalf("bindPostgres() = %q, want %q", got, want)
 	}
 }
 
 func TestSplitPostgresStatementsStandardStringBackslashDoesNotEscapeQuote(t *testing.T) {
-	script := `SELECT 'abc\\'; SELECT 2;`
+	script := `SELECT 'abc\'; SELECT 2;`
 	got := splitPostgresStatements(script)
 	if len(got) != 2 {
 		t.Fatalf("splitPostgresStatements() = %#v, want two statements", got)
