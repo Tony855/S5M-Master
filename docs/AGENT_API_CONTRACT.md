@@ -41,7 +41,7 @@ This document records the currently implemented controller/Agent contract and di
 ## Unified data/config directory
 
 - Agent uses `MIHOMO_HOME` as the single Mihomo data directory; it defaults to `/data`, and the main config is always `${MIHOMO_HOME}/config.yaml`.
-- Controller uses `S5M_DATA_DIR` as its unified data directory; it defaults to `/data`, with `s5m.db`, `config.yaml`, and `backups/` under that directory. `S5M_DB`, `S5M_CONFIG`, and `S5M_BACKUP` remain optional explicit overrides.
+- Controller uses `S5M_DATA_DIR` for generated config and application backup files; it defaults to `/data`, with `config.yaml` and `backups/` under that directory. PostgreSQL is stored and managed by the configured database service through `S5M_DATABASE_URL` and `S5M_DATABASE_ADMIN_URL`; it is not a file under `S5M_DATA_DIR`. `S5M_CONFIG` and `S5M_BACKUP` remain optional explicit overrides. The retired `S5M_DB` SQLite path is unsupported.
 - `/data/s5m-next/config.yaml` is not an active default path. The Agent entrypoint only checks it for a one-time migration when the new `/data/config.yaml` does not exist.
 
 ## UI behavior
