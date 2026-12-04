@@ -20,4 +20,9 @@ if grep -R -nE "$pattern" "${scan_paths[@]}"; then
   exit 1
 fi
 
+if grep -R -nF "WITH ADMIN OPTION" scripts/server-installer server/postgres/init; then
+  echo "Unnecessary PostgreSQL role ADMIN OPTION grant remains." >&2
+  exit 1
+fi
+
 echo "PostgreSQL-only dependency and SQL guard passed."
