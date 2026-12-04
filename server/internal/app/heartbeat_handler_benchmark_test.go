@@ -16,7 +16,7 @@ import (
 // BenchmarkHTTPAgentHeartbeatHandler measures the complete HTTP heartbeat handler
 // for concurrent requests from one authenticated Agent. Unlike the persistence-only
 // benchmark, this includes JSON decoding, token and machine-binding validation,
-// the global heartbeat lock, and SQLite persistence. It is not a multi-Agent fleet
+// the global heartbeat lock, and PostgreSQL persistence. It is not a multi-Agent fleet
 // benchmark; the persistence benchmark remains responsible for varying fleet size.
 func BenchmarkHTTPAgentHeartbeatHandler(b *testing.B) {
 	store, err := OpenStore(filepath.Join(b.TempDir(), "http-heartbeat-benchmark.db"))

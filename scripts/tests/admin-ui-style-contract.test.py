@@ -103,7 +103,7 @@ assert '.node-yaml-editor textarea{min-height:360px}' in css, "node YAML editor 
 # System operations expose navigable logs and clearly grouped destructive/maintenance actions.
 assert 'class="system-log-viewer" role="region" aria-label="最近 100 行 S5M 系统日志" tabindex="0"' in html, "system log viewer needs a keyboard-accessible region"
 assert 'class="backup-actions" role="group" aria-label="数据库备份与恢复操作"' in html, "backup and restore actions need a semantic group"
-assert 'aria-label="选择用于恢复的 SQLite 数据库备份文件"' in html, "database restore file input needs an accessible label"
+assert 'aria-label="选择用于恢复的 PostgreSQL 数据库备份文件"' in html, "database restore file input needs an accessible label"
 assert 'class="settings-grid main-mihomo-status-grid" role="group" aria-label="主控服务器 Mihomo 状态"' in html, "main Mihomo status cards need a semantic group"
 assert 'class="main-mihomo-actions" role="group" aria-label="主控 Mihomo 状态与更新操作"' in html, "main Mihomo actions need a semantic group"
 assert '@media(max-width:600px)' in css and '.backup-actions{display:grid!important' in css, "backup controls must stack on mobile"
@@ -149,8 +149,8 @@ for binding in (
 
 # The database restore picker must remain keyboard reachable inside its visible label.
 assert 'class="backup-file-input-visually-hidden" type="file"' in html, "restore file picker must use a visually-hidden, focusable input"
-assert 'aria-label="选择用于恢复的 SQLite 数据库备份文件"' in html, "restore file picker needs an accessible name"
-assert 'style="display:none;"' not in html[html.find('aria-label="选择用于恢复的 SQLite 数据库备份文件"')-120:html.find('aria-label="选择用于恢复的 SQLite 数据库备份文件"')+260], "restore file picker must not be removed from keyboard navigation"
+assert 'aria-label="选择用于恢复的 PostgreSQL 数据库备份文件"' in html, "restore file picker needs an accessible name"
+assert 'style="display:none;"' not in html[html.find('aria-label="选择用于恢复的 PostgreSQL 数据库备份文件"')-120:html.find('aria-label="选择用于恢复的 PostgreSQL 数据库备份文件"')+260], "restore file picker must not be removed from keyboard navigation"
 assert '.backup-actions>label.el-button:focus-within' in css, "restore picker label needs a visible focus indicator"
 
 

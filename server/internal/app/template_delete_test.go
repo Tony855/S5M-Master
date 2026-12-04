@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strconv"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -37,11 +38,11 @@ func newTemplateDeleteTestApp(t *testing.T) (*App, func()) {
 
 func seedTemplateDeleteTest(t *testing.T, a *App, current int, versions ...int) {
 	t.Helper()
-	if _, err := a.store.db.Exec(`INSERT OR REPLACE INTO settings(key,value) VALUES('mihomo_template_current_version',?)`, current); err != nil {
+	if _, err := a.store.db.Exec(`INSERT INTO settings(key,value) VALUES('mihomo_template_current_version',?) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, strconv.Itoa(current)); err != nil {
 		t.Fatalf("seed current version: %v", err)
 	}
 	for _, version := range versions {
-		if _, err := a.store.db.Exec(`INSERT OR REPLACE INTO mihomo_template_versions(version,yaml_text) VALUES(?,?)`, version, "mixed-port: 7890"); err != nil {
+		if _, err := a.store.db.Exec(`INSERT INTO mihomo_template_versions(version,yaml_text,sha256,note,created_at) VALUES(?,?,?,'',CURRENT_TIMESTAMP) ON CONFLICT(version) DO UPDATE SET yaml_text=EXCLUDED.yaml_text,sha256=EXCLUDED.sha256`, version, "mixed-port: 7890", hashConfig("mixed-port: 7890")); err != nil {
 			t.Fatalf("seed template version %d: %v", version, err)
 		}
 	}
@@ -106,10 +107,10 @@ func TestDeleteMihomoTemplateVersionRejectsBoundVersionWithoutMutation(t *testin
 	seedTemplateDeleteTest(t, a, 4, 3, 4)
 	// Model a still-registered Agent: a dedicated credential means this
 	// binding must block deletion even when the global fallback token exists.
-	if _, err := a.store.db.Exec(`INSERT OR REPLACE INTO settings(key,value) VALUES('agent_token','global-token'),('agent_machine_node-a','dedicated-token')`); err != nil {
+	if _, err := a.store.db.Exec(`INSERT INTO settings(key,value) VALUES('agent_token','global-token'),('agent_machine_node-a','dedicated-token') ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`); err != nil {
 		t.Fatalf("seed Agent credentials: %v", err)
 	}
-	if _, err := a.store.db.Exec(`INSERT INTO node_template_bindings(machine_code,template_version,source) VALUES('node-a',3,'template')`); err != nil {
+	if _, err := a.store.db.Exec(`INSERT INTO node_template_bindings(machine_code,template_version,source,updated_at) VALUES('node-a',3,'template',CURRENT_TIMESTAMP)`); err != nil {
 		t.Fatalf("seed node binding: %v", err)
 	}
 	rec := callDeleteTemplateVersion(a, "3")
@@ -175,10 +176,10 @@ func TestDeleteMihomoTemplateVersionCleansOrphanBindingsAfterCursorRead(t *testi
 	a, cleanup := newTemplateDeleteTestApp(t)
 	defer cleanup()
 	seedTemplateDeleteTest(t, a, 4, 2, 4)
-	if _, err := a.store.db.Exec(`INSERT OR REPLACE INTO settings(key,value) VALUES('agent_token','global-token')`); err != nil {
+	if _, err := a.store.db.Exec(`INSERT INTO settings(key,value) VALUES('agent_token','global-token') ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`); err != nil {
 		t.Fatalf("seed global Agent token: %v", err)
 	}
-	if _, err := a.store.db.Exec(`INSERT INTO node_template_bindings(machine_code,template_version,source) VALUES('revoked-node',2,'template')`); err != nil {
+	if _, err := a.store.db.Exec(`INSERT INTO node_template_bindings(machine_code,template_version,source,updated_at) VALUES('revoked-node',2,'template',CURRENT_TIMESTAMP)`); err != nil {
 		t.Fatalf("seed orphan binding: %v", err)
 	}
 

@@ -12,6 +12,14 @@ on:
       - "scripts/tests/deploy-s5m-agent-rollback.sh"
       - "docs/SMARTDNS-PER-CLIENT-DNS-INGRESS-ADR-CN.md"
       - "s5m-agent/Dockerfile.smartdns"
+      - "server/internal/app/**"
+      - "server/migrations/**"
+      - "server/postgres/**"
+      - "server/go.mod"
+      - "server/go.sum"
+      - "scripts/server-installer/**"
+      - "scripts/tests/assert-postgresql-only.sh"
+      - "scripts/tests/postgres-compose-bootstrap.sh"
       - ".github/workflows/smartdns-real-daemon-ingress.yml"
   pull_request:
     paths:
@@ -24,6 +32,14 @@ on:
       - "scripts/tests/deploy-s5m-agent-rollback.sh"
       - "docs/SMARTDNS-PER-CLIENT-DNS-INGRESS-ADR-CN.md"
       - "s5m-agent/Dockerfile.smartdns"
+      - "server/internal/app/**"
+      - "server/migrations/**"
+      - "server/postgres/**"
+      - "server/go.mod"
+      - "server/go.sum"
+      - "scripts/server-installer/**"
+      - "scripts/tests/assert-postgresql-only.sh"
+      - "scripts/tests/postgres-compose-bootstrap.sh"
       - ".github/workflows/smartdns-real-daemon-ingress.yml"
   workflow_dispatch:
 permissions:
@@ -32,12 +48,36 @@ jobs:
   smartdns-routed-group-match:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: s5m_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d s5m_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      GOTOOLCHAIN: local
+      S5M_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/s5m_test?sslmode=disable
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@0a12ed9d6a96ab950c8f026ed9f722fe0da7ef32 # v5
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
+      - name: Tidy server modules
+        working-directory: server
+        env:
+          GOTOOLCHAIN: local
+        run: go mod tidy
+      - name: Require committed tidy PostgreSQL module graph
+        run: git diff --exit-code -- go.mod go.sum
       - name: Verify all external Actions use immutable commit pins
         run: bash scripts/tests/verify-workflow-action-pins.sh
       - name: Export the exact production-generated SmartDNS config

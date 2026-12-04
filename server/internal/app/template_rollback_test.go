@@ -15,10 +15,6 @@ func newTemplateRollbackTestApp(t *testing.T) (*App, func()) {
 		t.Fatalf("OpenStore: %v", err)
 	}
 	a := &App{store: store}
-	if err := a.ensureTemplateSchema(); err != nil {
-		store.db.Close()
-		t.Fatalf("ensureTemplateSchema: %v", err)
-	}
 	if _, err := store.db.Exec(`INSERT INTO settings(key,value) VALUES('agent_token','global'),('agent_machine_node-a','dedicated') ON CONFLICT(key) DO UPDATE SET value=excluded.value`); err != nil {
 		store.db.Close()
 		t.Fatalf("seed credentials: %v", err)
@@ -29,11 +25,11 @@ func newTemplateRollbackTestApp(t *testing.T) (*App, func()) {
 func seedTemplateRollback(t *testing.T, a *App, withCurrent bool) {
 	t.Helper()
 	if withCurrent {
-		if _, err := a.store.db.Exec(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES('node-a','current-yaml','now')`); err != nil {
+		if _, err := a.store.db.Exec(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES('node-a','current-yaml',CURRENT_TIMESTAMP)`); err != nil {
 			t.Fatalf("seed current config: %v", err)
 		}
 	}
-	if _, err := a.store.db.Exec(`INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,created_at) VALUES('node-a','previous-yaml',7,'template','then')`); err != nil {
+	if _, err := a.store.db.Exec(`INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,created_at) VALUES('node-a','previous-yaml',7,'template',CURRENT_TIMESTAMP)`); err != nil {
 		t.Fatalf("seed history: %v", err)
 	}
 }

@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// BenchmarkAgentHeartbeatPersistence measures the SQLite persistence portion of
+// BenchmarkAgentHeartbeatPersistence measures the PostgreSQL persistence portion of
 // Agent heartbeat handling for different fleet sizes. It intentionally does not
 // include HTTP authentication, JSON decoding, or agentWSMu contention; use it as
 // a baseline before changing synchronization in the live handlers.

@@ -10,7 +10,8 @@ import (
 
 type Config struct {
 	Addr             string
-	DBPath            string
+	DatabaseURL       string
+	DatabaseAdminURL  string
 	ConfigPath        string
 	BackupDir         string
 	JWTSecret         string
@@ -64,14 +65,15 @@ func jwtSecret(configured string) string {
 func LoadEnv() Config {
 	return Config{
 		Addr:             env("S5M_ADDR", ":80"),
-		DBPath:           env("S5M_DB", "/var/lib/s5m-server/s5m.db"),
-		ConfigPath:       env("S5M_CONFIG", "/var/lib/s5m-server/config.yaml"),
-		BackupDir:        env("S5M_BACKUP", "/var/lib/s5m-server/backups"),
+		DatabaseURL:      env("S5M_DATABASE_URL", ""),
+		DatabaseAdminURL: env("S5M_DATABASE_ADMIN_URL", ""),
+		ConfigPath:       env("S5M_CONFIG", "/var/lib/s5m-master-server/config.yaml"),
+		BackupDir:        env("S5M_BACKUP", "/var/lib/s5m-master-server/backups"),
 		JWTSecret:        jwtSecret(env("S5M_JWT_SECRET", "")),
 		AdminUser:        env("S5M_ADMIN_USER", "admin"),
 		AdminPass:        env("S5M_ADMIN_PASSWORD", ""),
 		MihomoAPI:        env("MIHOMO_API", "http://127.0.0.1:8088"),
 		MihomoSecret:     env("MIHOMO_SECRET", ""),
-		MihomoConfigPath: env("MIHOMO_CONFIG_PATH", "/var/lib/s5m-server/config.yaml"),
+		MihomoConfigPath: env("MIHOMO_CONFIG_PATH", "/var/lib/s5m-master-server/config.yaml"),
 	}
 }

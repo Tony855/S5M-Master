@@ -2045,8 +2045,9 @@ func TestAgentWebSocketConfigRequestDoesNotHoldGlobalLockDuringDatabaseIO(t *tes
 		t.Fatalf("read welcome: payload=%#v err=%v", welcome, err)
 	}
 
-	// Occupy SQLite's single connection so the config request blocks in its
+	// Limit this test's pool to one PostgreSQL connection so the config request blocks in its
 	// credential/config read after entering the per-Agent critical section.
+	app.store.db.SetMaxOpenConns(1)
 	waitCountBefore := app.store.db.Stats().WaitCount
 	tx, err := app.store.db.Begin()
 	if err != nil { t.Fatalf("begin blocking transaction: %v", err) }
@@ -2062,7 +2063,7 @@ func TestAgentWebSocketConfigRequestDoesNotHoldGlobalLockDuringDatabaseIO(t *tes
 		if lock != nil { refs = lock.refs }
 		app.agentWSCommandMu.Unlock()
 		if refs > 0 && app.store.db.Stats().WaitCount > waitCountBefore { break }
-		if time.Now().After(deadline) { _ = tx.Rollback(); t.Fatal("config request did not block on SQLite inside per-Agent critical section") }
+		if time.Now().After(deadline) { _ = tx.Rollback(); t.Fatal("config request did not block on PostgreSQL inside per-Agent critical section") }
 		time.Sleep(time.Millisecond)
 	}
 
@@ -2070,10 +2071,10 @@ func TestAgentWebSocketConfigRequestDoesNotHoldGlobalLockDuringDatabaseIO(t *tes
 	go func() { app.agentWSMu.Lock(); close(globalLockAcquired); app.agentWSMu.Unlock() }()
 	select {
 	case <-globalLockAcquired:
-		// SQLite is blocked, but unrelated Agent session state remains available.
+		// PostgreSQL is blocked, but unrelated Agent session state remains available.
 	case <-time.After(250*time.Millisecond):
 		_ = tx.Rollback()
-		t.Fatal("config request held agentWSMu while blocked on SQLite")
+		t.Fatal("config request held agentWSMu while blocked on PostgreSQL")
 	}
 	if err := tx.Rollback(); err != nil { t.Fatalf("release blocking transaction: %v", err) }
 	var response map[string]any

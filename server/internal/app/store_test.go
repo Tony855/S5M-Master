@@ -76,9 +76,7 @@ func TestSaveNodeConfigsRollsBackWholeBatchOnFailure(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed node configs: %v", err)
 	}
-	if _, err := store.db.Exec(`CREATE TRIGGER fail_node_b_update BEFORE UPDATE ON node_configs
-		WHEN OLD.machine_code = 'node-b'
-		BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END`); err != nil {
+	if _, err := store.db.Exec(`ALTER TABLE node_configs ADD CONSTRAINT test_reject_node_b CHECK (machine_code <> 'node-b' OR yaml_text NOT LIKE 'proxies: [new-b]%')`); err != nil {
 		t.Fatalf("create failure trigger: %v", err)
 	}
 
@@ -123,15 +121,6 @@ func TestDeleteAgentBindingRemovesLiveTemplateBindingAndAgentSettings(t *testing
 	}
 	defer store.db.Close()
 
-	if _, err := store.db.Exec(`CREATE TABLE node_template_bindings (
-		machine_code TEXT PRIMARY KEY,
-		template_version INTEGER NOT NULL DEFAULT 0,
-		config_sha256 TEXT NOT NULL DEFAULT '',
-		source TEXT NOT NULL DEFAULT 'template',
-		updated_at TEXT NOT NULL DEFAULT ''
-	)`); err != nil {
-		t.Fatalf("create template binding table: %v", err)
-	}
 	if err := store.UpdateSettings(map[string]string{
 		"agent_machine_node-a":        "dedicated-token",
 		"agent_lastseen_node-a":       "123",
@@ -147,7 +136,7 @@ func TestDeleteAgentBindingRemovesLiveTemplateBindingAndAgentSettings(t *testing
 	}); err != nil {
 		t.Fatalf("seed Agent settings: %v", err)
 	}
-	if _, err := store.db.Exec(`INSERT INTO node_template_bindings(machine_code,template_version) VALUES('node-a',3),('node-b',3)`); err != nil {
+	if _, err := store.db.Exec(`INSERT INTO node_template_bindings(machine_code,template_version,updated_at) VALUES('node-a',3,CURRENT_TIMESTAMP),('node-b',3,CURRENT_TIMESTAMP)`); err != nil {
 		t.Fatalf("seed template bindings: %v", err)
 	}
 
@@ -241,40 +230,11 @@ func TestFreshStoreDoesNotCreateLegacyAgentTasksTable(t *testing.T) {
 	defer store.db.Close()
 
 	var count int
-	if err := store.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'agent_tasks'`).Scan(&count); err != nil {
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'agent_tasks'`).Scan(&count); err != nil {
 		t.Fatalf("check legacy table: %v", err)
 	}
 	if count != 0 {
 		t.Fatal("fresh database unexpectedly created retired agent_tasks table")
-	}
-}
-
-func TestStoreMigrationPreservesExistingLegacyAgentTasksTable(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "legacy-store.db")
-	store, err := OpenStore(dbPath)
-	if err != nil {
-		t.Fatalf("initial OpenStore: %v", err)
-	}
-	if _, err := store.db.Exec(`CREATE TABLE agent_tasks (id TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'pending')`); err != nil {
-		store.db.Close()
-		t.Fatalf("create legacy table fixture: %v", err)
-	}
-	if err := store.db.Close(); err != nil {
-		t.Fatalf("close initial store: %v", err)
-	}
-
-	reopened, err := OpenStore(dbPath)
-	if err != nil {
-		t.Fatalf("reopen legacy database: %v", err)
-	}
-	defer reopened.db.Close()
-
-	var count int
-	if err := reopened.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'agent_tasks'`).Scan(&count); err != nil {
-		t.Fatalf("check legacy table after migration: %v", err)
-	}
-	if count != 1 {
-		t.Fatal("migration removed the existing legacy agent_tasks table")
 	}
 }
 
@@ -380,39 +340,7 @@ func TestSaveNodeConfigsIfUnchangedInitializesMissingRowsAndRejectsRacingInsert(
 }
 
 
-func TestStoreMigrationAddsMissingProxyMachineCodeColumn(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "legacy-proxies.db")
-	db, err := sql.Open("sqlite", "file:"+dbPath)
-	if err != nil { t.Fatalf("open legacy database: %v", err) }
-	_, err = db.Exec(`CREATE TABLE proxies(
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		name TEXT NOT NULL UNIQUE,
-		mode TEXT NOT NULL DEFAULT 'rule',
-		type TEXT NOT NULL,
-		server TEXT NOT NULL,
-		port INTEGER NOT NULL,
-		source_cidr TEXT NOT NULL DEFAULT '0.0.0.0/0',
-		config_json TEXT NOT NULL DEFAULT '{}',
-		enabled INTEGER NOT NULL DEFAULT 1
-	)`)
-	if err != nil { db.Close(); t.Fatalf("create legacy proxies table: %v", err) }
-	if _, err := db.Exec(`INSERT INTO proxies(name,type,server,port) VALUES('legacy','socks5','127.0.0.1',1080)`); err != nil {
-		db.Close(); t.Fatalf("seed legacy proxy: %v", err)
-	}
-	if err := db.Close(); err != nil { t.Fatalf("close legacy database: %v", err) }
-
-	store, err := OpenStore(dbPath)
-	if err != nil { t.Fatalf("OpenStore should migrate legacy proxies table: %v", err) }
-	defer store.db.Close()
-
-	var machineCode string
-	if err := store.db.QueryRow(`SELECT machine_code FROM proxies WHERE name='legacy'`).Scan(&machineCode); err != nil {
-		t.Fatalf("read migrated machine_code: %v", err)
-	}
-	if machineCode != "" { t.Fatalf("legacy machine_code = %q, want empty default", machineCode) }
-}
-
-func TestStoreMigrationRepairsBlankAgentTokenWithoutOverwritingExistingToken(t *testing.T) {
+func TestInitializeSettingsRepairsBlankAgentTokenWithoutOverwritingExistingToken(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "agent-token-migration.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
@@ -420,7 +348,7 @@ func TestStoreMigrationRepairsBlankAgentTokenWithoutOverwritingExistingToken(t *
 	if _, err := store.db.Exec(`UPDATE settings SET value='' WHERE key='agent_token'`); err != nil {
 		t.Fatalf("blank agent token: %v", err)
 	}
-	if err := store.migrate(); err != nil { t.Fatalf("migrate blank agent token: %v", err) }
+	if err := store.initializeSettings(); err != nil { t.Fatalf("initialize blank agent token: %v", err) }
 	repaired, err := store.GetSetting("agent_token")
 	if err != nil { t.Fatalf("read repaired token: %v", err) }
 	if strings.TrimSpace(repaired) == "" { t.Fatal("migration left Agent registration token blank") }
@@ -429,7 +357,7 @@ func TestStoreMigrationRepairsBlankAgentTokenWithoutOverwritingExistingToken(t *
 	if _, err := store.db.Exec(`UPDATE settings SET value=? WHERE key='agent_token'`, operatorToken); err != nil {
 		t.Fatalf("set operator token: %v", err)
 	}
-	if err := store.migrate(); err != nil { t.Fatalf("migrate existing operator token: %v", err) }
+	if err := store.initializeSettings(); err != nil { t.Fatalf("initialize existing operator token: %v", err) }
 	got, err := store.GetSetting("agent_token")
 	if err != nil { t.Fatalf("read operator token: %v", err) }
 	if got != operatorToken { t.Fatalf("migration overwrote operator token: got %q", got) }
@@ -442,11 +370,8 @@ func TestProxyReadsRejectCorruptExtensionJSON(t *testing.T) {
 	}
 	defer store.db.Close()
 
-	result, err := store.db.Exec(`INSERT INTO proxies(name,mode,type,server,port,config_json,enabled) VALUES('broken','rule','socks5','127.0.0.1',1080,'{invalid-json',1)`)
-	if err != nil {
-		t.Fatalf("insert corrupt proxy fixture: %v", err)
-	}
-	id, err := result.LastInsertId()
+	var id int64
+	err = store.db.QueryRow(`INSERT INTO proxies(name,mode,type,server,port,config_json,enabled) VALUES('broken','rule','socks5','127.0.0.1',1080,'[]'::jsonb,TRUE) RETURNING id`).Scan(&id)
 	if err != nil {
 		t.Fatalf("read proxy fixture ID: %v", err)
 	}
@@ -688,40 +613,80 @@ func TestQueueAuthorizedAgentCommandCannotSurviveConcurrentBindingRevocation(t *
 	}
 }
 
-func TestLegacySmartDNSRoutingMigratesOncePerAuthorizedNode(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "smartdns-routing-migration.db"))
-	if err != nil { t.Fatal(err) }
+func TestPostgresMigrationRunnerIsIdempotent(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "migration.schema"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
 	defer store.db.Close()
-	if _, err := store.db.Exec("DELETE FROM settings WHERE key='smartdns_routing_migrated_v1'"); err != nil { t.Fatal(err) }
-	if err := store.UpdateSettings(map[string]string{
-		"agent_token":"global-token",
-		"agent_machine_node-a":"token-a",
-		"agent_machine_node-b":"token-b",
-		"agent_machine_node-d":"token-d",
-		"agent_machine_revoked":"global-token",
-		"smartdns_routing_config":`{"mode":"shared","strategy":"url-test"}`,
-		"smartdns_routing_config_node-b":`{"mode":"shared","strategy":"select"}`,
-		"smartdns_routing_config_node-d":"",
-	}); err != nil { t.Fatal(err) }
-	// Re-run the migration SQL as a restart would. Existing node values win and
-	// only currently dedicated-token bindings are eligible.
-	if err := store.migrateLegacySmartDNSRoutingSettings(); err != nil { t.Fatal(err) }
-	for key, want := range map[string]string{
-		"smartdns_routing_config_node-a": `{"mode":"shared","strategy":"url-test"}`,
-		"smartdns_routing_config_node-b": `{"mode":"shared","strategy":"select"}`,
-		"smartdns_routing_config_node-d": "",
-	} {
-		got, err := store.GetSetting(key)
-		if err != nil || got != want { t.Fatalf("%s = %q, err=%v; want %q", key, got, err, want) }
+
+	if err := store.migrate(); err != nil {
+		t.Fatalf("second migration pass: %v", err)
 	}
-	if _, err := store.GetSetting("smartdns_routing_config_revoked"); err == nil {
-		t.Fatal("global registration token must not be treated as an authorized node")
+	var applied int
+	if err := store.db.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil {
+		t.Fatalf("count applied migrations: %v", err)
 	}
-	// Mark migration complete; adding a new node later must not inherit the legacy value.
-	if err := store.UpdateSettings(map[string]string{"smartdns_routing_migrated_v1":"true","agent_machine_node-c":"token-c"}); err != nil { t.Fatal(err) }
-	if err := store.migrateLegacySmartDNSRoutingSettings(); err != nil { t.Fatal(err) }
-	if _, err := store.GetSetting("smartdns_routing_config_node-c"); err == nil {
-		t.Fatal("new node must not inherit the legacy global strategy after migration")
+	if applied != 1 {
+		t.Fatalf("applied migration count=%d, want 1", applied)
 	}
 }
 
+func TestOpenStoreRejectsFilesystemDatabasePath(t *testing.T) {
+	t.Setenv("S5M_TEST_DATABASE_URL", "")
+	_, err := OpenStore(filepath.Join(t.TempDir(), "legacy-path"))
+	if err == nil {
+		t.Fatal("OpenStore accepted a filesystem database path; PostgreSQL URL is required")
+	}
+	if !strings.Contains(err.Error(), "PostgreSQL URL") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestOpenStoreUsesIndependentPostgresTestDatabases(t *testing.T) {
+	firstPath := filepath.Join(t.TempDir(), "first-fixture")
+	secondPath := filepath.Join(t.TempDir(), "second-fixture")
+	first, err := OpenStore(firstPath)
+	if err != nil { t.Fatalf("open first test store: %v", err) }
+	defer first.db.Close()
+	second, err := OpenStore(secondPath)
+	if err != nil { t.Fatalf("open second test store: %v", err) }
+	defer second.db.Close()
+
+	var firstName, secondName string
+	if err := first.db.QueryRow("SELECT current_database()").Scan(&firstName); err != nil { t.Fatal(err) }
+	if err := second.db.QueryRow("SELECT current_database()").Scan(&secondName); err != nil { t.Fatal(err) }
+	if firstName == secondName {
+		t.Fatalf("test fixtures share PostgreSQL database %q; want isolation", firstName)
+	}
+}
+
+
+func TestValidateProductIdentityRejectsForeignDatabase(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "product-identity-test"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+
+	if _, err := store.db.Exec("ALTER TABLE s5m_product_identity DROP CONSTRAINT s5m_product_identity_product_id_check"); err != nil {
+		t.Fatalf("drop identity check for negative test: %v", err)
+	}
+	if _, err := store.db.Exec("UPDATE s5m_product_identity SET product_id=? WHERE singleton=TRUE", "foreign-s5m-product"); err != nil {
+		t.Fatalf("write foreign identity fixture: %v", err)
+	}
+	if err := store.validateProductIdentity(); err == nil {
+		t.Fatal("validateProductIdentity accepted a foreign product database")
+	}
+}
+
+func TestMigrateRejectsChangedAppliedMigrationChecksum(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "migration-checksum-test"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+
+	if _, err := store.db.Exec("UPDATE schema_migrations SET checksum=? WHERE version=1", "tampered"); err != nil {
+		t.Fatalf("tamper migration checksum fixture: %v", err)
+	}
+	if err := store.migrate(); err == nil || !strings.Contains(err.Error(), "内容校验失败") {
+		t.Fatalf("migrate() error = %v, want migration checksum mismatch", err)
+	}
+}

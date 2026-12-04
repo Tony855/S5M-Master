@@ -1111,10 +1111,10 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	// The credential may have been revoked after the initial JWT check but
 	// before the WebSocket upgrade completed. Revalidate under the same lock
 	// used by revocation before registering this socket: telemetry intentionally
-	// relies on the registered session generation instead of querying SQLite
+	// relies on the registered session generation instead of querying PostgreSQL
 	// for every frame.
 	// The per-Agent lock fences revocation and replacement while this
-	// credential lookup runs. Keep SQLite reads outside the global session mutex.
+	// credential lookup runs. Keep PostgreSQL reads outside the global session mutex.
 	currentCode, authErr := a.agentMachineFromRequest(r)
 	if authErr != nil || currentCode != machineCode {
 		unlockCommand()
@@ -1213,7 +1213,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			// Serialize persisted state changes per Agent, not globally. Revocation
 			// and session replacement take the same per-Agent lock before agentWSMu.
 			// This keeps a node's heartbeat/telemetry snapshots ordered while allowing
-			// unrelated nodes to proceed during SQLite I/O.
+			// unrelated nodes to proceed during PostgreSQL I/O.
 			unlockNode := a.lockAgentWSCommand(machineCode)
 			a.agentWSMu.Lock()
 			if a.agentWSGeneration[machineCode] != generation || a.agentWSConnections[machineCode] != session {
@@ -1359,11 +1359,11 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 		now := strconv.FormatInt(receivedAt.Unix(), 10)
 		// Serialize this Agent's heartbeat with its telemetry persistence and
 		// revocation/session replacement, but never hold the global session mutex
-		// while SQLite performs a potentially blocking write.
+		// while PostgreSQL performs a potentially blocking write.
 		unlockNode := a.lockAgentWSCommand(machineCode)
 		// Revocation and session replacement also take unlockNode first, so
 		// credential lookup can safely happen without holding the global mutex.
-		// This avoids blocking unrelated Agents on a SQLite read.
+		// This avoids blocking unrelated Agents on a PostgreSQL read.
 		authorizedCode, authErr := a.agentMachineFromRequest(r)
 		a.agentWSMu.Lock()
 		if a.agentWSGeneration[machineCode] != generation {

@@ -1146,8 +1146,8 @@ func isGzipHeader(header []byte) bool {
 	return len(header) >= 2 && header[0] == 0x1f && header[1] == 0x8b
 }
 
-const mihomoServerUpdateLockPath = "/run/lock/s5m-server/mihomo-update.lock"
-const mihomoUpdateJournalPath = "/var/lib/s5m-server/.mihomo-update.pending"
+const mihomoServerUpdateLockPath = "/run/lock/s5m-master-server/mihomo-update.lock"
+const mihomoUpdateJournalPath = "/var/lib/s5m-master-server/.mihomo-update.pending"
 
 var mihomoServerUpdateMu sync.Mutex
 
@@ -1728,237 +1728,6 @@ func (a *App) handleGetLogs(w http.ResponseWriter, r *http.Request) {
 		result = append(result, line)
 	}
 	writeJSON(w, 200, map[string]string{"logs": strings.Join(result, "\n")})
-}
-
-// copyDatabaseFileAtomic creates a durable, private rollback copy of a
-// closed SQLite database without ever moving the live database out of place.
-func copyDatabaseFileAtomic(source, destination string) error {
-	in, err := os.Open(source)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	info, err := in.Stat()
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("SQLite 数据库备份源不是普通文件")
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(destination), ".s5m-db-copy-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath)
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := io.Copy(tmp, in); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, destination); err != nil {
-		return err
-	}
-	return syncConfigDirectory(destination)
-}
-
-func syncDatabaseFile(path string) error {
-	file, err := os.OpenFile(path, os.O_RDONLY, 0)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	return file.Sync()
-}
-
-func (a *App) handleDownloadBackup(w http.ResponseWriter, r *http.Request) {
-	u := currentUser(r)
-	if u == nil || !u.Enabled {
-		writeErr(w, http.StatusUnauthorized, "未登录或账号已禁用")
-		return
-	}
-	if u.Role != "admin" {
-		writeErr(w, http.StatusForbidden, "需要管理员权限")
-		return
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(a.cfg.DBPath), ".s5m-backup-*.db")
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "创建数据库快照失败")
-		return
-	}
-	snapshotPath := tmp.Name()
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(snapshotPath)
-		writeErr(w, http.StatusInternalServerError, "准备数据库快照失败")
-		return
-	}
-	if err := os.Remove(snapshotPath); err != nil {
-		writeErr(w, http.StatusInternalServerError, "准备数据库快照失败")
-		return
-	}
-	defer os.Remove(snapshotPath)
-	if _, err := a.store.db.ExecContext(r.Context(), "VACUUM INTO ?", snapshotPath); err != nil {
-		slog.Error("创建数据库备份快照失败", "error", err)
-		writeErr(w, http.StatusInternalServerError, "创建一致性数据库快照失败")
-		return
-	}
-	if err := os.Chmod(snapshotPath, 0600); err != nil {
-		writeErr(w, http.StatusInternalServerError, "保护数据库快照权限失败")
-		return
-	}
-	w.Header().Set("Content-Disposition", "attachment; filename=s5m_backup.db")
-	w.Header().Set("Content-Type", "application/octet-stream")
-	http.ServeFile(w, r, snapshotPath)
-}
-func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
-	const maxBackupSize = int64(128 << 20)
-	if strings.TrimSpace(a.cfg.DBPath) == "" || a.cfg.DBPath == ":memory:" {
-		writeErr(w, http.StatusBadRequest, "当前数据库路径不支持文件恢复")
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxBackupSize+(1<<20))
-	file, _, err := r.FormFile("file")
-	if err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			writeErr(w, http.StatusRequestEntityTooLarge, "备份上传超过大小限制")
-		} else {
-			writeErr(w, http.StatusBadRequest, "上传失败：请提供有效的备份文件")
-		}
-		return
-	}
-	defer file.Close()
-	if r.MultipartForm != nil {
-		defer r.MultipartForm.RemoveAll()
-	}
-	dbDir := filepath.Dir(a.cfg.DBPath)
-	tmp, err := os.CreateTemp(dbDir, ".s5m-restore-*.db")
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "创建恢复临时文件失败")
-		return
-	}
-	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath)
-	written, copyErr := io.Copy(tmp, io.LimitReader(file, maxBackupSize+1))
-	if copyErr != nil {
-		_ = tmp.Close()
-		writeErr(w, http.StatusBadRequest, "读取备份文件失败")
-		return
-	}
-	if written == 0 || written > maxBackupSize {
-		_ = tmp.Close()
-		writeErr(w, http.StatusRequestEntityTooLarge, "备份文件为空或超过 128 MiB 限制")
-		return
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		writeErr(w, http.StatusInternalServerError, "写入恢复临时文件失败")
-		return
-	}
-	if err := tmp.Close(); err != nil {
-		writeErr(w, http.StatusInternalServerError, "关闭恢复临时文件失败")
-		return
-	}
-
-	// OpenStore validates the SQLite file and applies any compatible schema migrations.
-	candidate, err := OpenStore(tmpPath)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, "备份不是有效的 S5M 数据库")
-		return
-	}
-	var integrity string
-	if err := candidate.db.QueryRow("PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
-		_ = candidate.db.Close()
-		writeErr(w, http.StatusBadRequest, "备份数据库完整性检查失败")
-		return
-	}
-	// A restored backup may contain older auth versions and commands that
-	// were pending at backup time. Invalidate sessions and drop all queued
-	// commands before this database can replace the live store.
-	if err := candidate.InvalidateRestoredSecurityState(); err != nil {
-		_ = candidate.db.Close()
-		writeErr(w, http.StatusInternalServerError, "清理备份中的旧登录凭证和待执行命令失败，拒绝恢复")
-		return
-	}
-	admins, err := candidate.CountEnabledAdmins()
-	if err != nil || admins < 1 {
-		_ = candidate.db.Close()
-		writeErr(w, http.StatusBadRequest, "备份缺少启用的管理员账户，拒绝恢复")
-		return
-	}
-	if err := candidate.db.Close(); err != nil {
-		writeErr(w, http.StatusInternalServerError, "关闭校验数据库失败")
-		return
-	}
-
-	backupFile, err := os.CreateTemp(dbDir, ".s5m-before-restore-*.db")
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "创建恢复前备份路径失败")
-		return
-	}
-	backupPath := backupFile.Name()
-	if err := backupFile.Close(); err != nil {
-		_ = os.Remove(backupPath)
-		writeErr(w, http.StatusInternalServerError, "准备恢复前备份失败")
-		return
-	}
-	if err := os.Remove(backupPath); err != nil {
-		writeErr(w, http.StatusInternalServerError, "准备恢复前备份失败")
-		return
-	}
-	// Flush the WAL before closing the live store. A raw main-database copy
-	// must never omit committed transactions still present in the WAL.
-	var walBusy, walFrames, walCheckpointed int
-	if err := a.store.db.QueryRowContext(r.Context(), "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&walBusy, &walFrames, &walCheckpointed); err != nil {
-		writeErr(w, http.StatusInternalServerError, "刷新当前数据库 WAL 失败，拒绝恢复")
-		return
-	}
-	if walBusy != 0 || (walFrames >= 0 && walCheckpointed < walFrames) {
-		writeErr(w, http.StatusConflict, "当前数据库 WAL 仍有未完成事务，拒绝恢复以避免丢失已提交数据")
-		return
-	}
-	if err := a.store.db.Close(); err != nil {
-		writeErr(w, http.StatusInternalServerError, "关闭当前数据库失败；请重启服务后重试")
-		return
-	}
-	if err := syncDatabaseFile(a.cfg.DBPath); err != nil {
-		writeErr(w, http.StatusInternalServerError, "同步当前数据库失败；请重启服务后检查")
-		return
-	}
-	// Preserve the old database with a durable copy. Do not rename the live
-	// database away: a crash at any point must leave DBPath present.
-	if err := copyDatabaseFileAtomic(a.cfg.DBPath, backupPath); err != nil {
-		writeErr(w, http.StatusInternalServerError, "创建恢复前数据库备份失败；原数据库文件保持不变")
-		return
-	}
-	if err := os.Rename(tmpPath, a.cfg.DBPath); err != nil {
-		writeErr(w, http.StatusInternalServerError, "替换数据库失败；原数据库文件保持不变")
-		return
-	}
-	if err := syncConfigDirectory(a.cfg.DBPath); err != nil {
-		rollbackErr := copyDatabaseFileAtomic(backupPath, a.cfg.DBPath)
-		if rollbackErr != nil {
-			slog.Error("数据库恢复目录同步失败且自动回滚失败", "sync_error", err, "rollback_error", rollbackErr, "backup", backupPath)
-			writeErr(w, http.StatusInternalServerError, "数据库替换持久化失败且自动回滚失败；请保留备份文件并立即检查服务器")
-			return
-		}
-		writeErr(w, http.StatusInternalServerError, "数据库替换持久化失败，已恢复原数据库；请重启服务")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{
-		"message": "数据库恢复成功；恢复前数据库已保存在同目录的备份文件中，请重启面板完成切换",
-		"backup":  backupPath,
-	})
 }
 
 func (a *App) handleSubscribe(w http.ResponseWriter, r *http.Request) {
@@ -3005,7 +2774,7 @@ func (a *App) handleAgentCommandAck(w http.ResponseWriter, r *http.Request) {
 	in.Message = sanitizeAgentWebSocketText(in.Message)
 
 	// Serialize ACK persistence with revocation using the per-node lock. Recheck
-	// the credential after decoding the body, but keep SQLite I/O outside the
+	// the credential after decoding the body, but keep PostgreSQL I/O outside the
 	// process-wide session mutex.
 	unlockNode := a.lockAgentWSCommand(code)
 	defer unlockNode()
@@ -3073,7 +2842,7 @@ func (a *App) handleAgentHeartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Serialize the fallback heartbeat with WebSocket heartbeats and revocation
-	// for this node. Credential reads and SQLite writes must not hold agentWSMu,
+	// for this node. Credential reads and PostgreSQL writes must not hold agentWSMu,
 	// which protects every Agent's in-memory session state.
 	unlockNode := a.lockAgentWSCommand(code)
 	defer unlockNode()
@@ -3123,7 +2892,7 @@ func (a *App) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 	unlockCommand := a.lockAgentWSCommand(code)
 	defer unlockCommand()
 	// The per-node lock fences concurrent heartbeats, commands, ACKs and
-	// reconnects. Keep the global session mutex free while SQLite revokes the
+	// reconnects. Keep the global session mutex free while PostgreSQL revokes the
 	// credential and removes its associated records.
 	if err := a.store.DeleteAgentBinding(code); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

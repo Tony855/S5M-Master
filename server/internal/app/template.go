@@ -79,33 +79,15 @@ type mihomoTemplateVersion struct {
 	CreatedAt string `json:"created_at"`
 }
 
-func (a *App) ensureTemplateSchema() error {
-	_, err := a.store.db.Exec(`
-CREATE TABLE IF NOT EXISTS mihomo_template_versions (
- version INTEGER PRIMARY KEY,
- yaml_text TEXT NOT NULL,
- sha256 TEXT NOT NULL,
- note TEXT NOT NULL DEFAULT '',
- created_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS node_template_bindings (
- machine_code TEXT PRIMARY KEY,
- template_version INTEGER NOT NULL DEFAULT 0,
- config_sha256 TEXT NOT NULL DEFAULT '',
- source TEXT NOT NULL DEFAULT 'independent',
- updated_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS node_template_history (
- id INTEGER PRIMARY KEY AUTOINCREMENT,
- machine_code TEXT NOT NULL,
- previous_yaml TEXT NOT NULL,
- previous_template_version INTEGER NOT NULL DEFAULT 0,
- previous_source TEXT NOT NULL DEFAULT 'independent',
- created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_node_template_history_machine ON node_template_history(machine_code, id DESC);
-`)
-	return err
+// normalizeTemplateHistorySource canonicalizes provenance when writing a new
+// history row. Empty values retain the historical independent meaning; unknown
+// non-empty values remain unknown so rollback cannot silently upgrade trust.
+func normalizeTemplateHistorySource(source string) string {
+	source = strings.ToLower(strings.TrimSpace(source))
+	if source == "" {
+		return "independent"
+	}
+	return source
 }
 
 func validateMihomoTemplate(yml string) error {
@@ -229,7 +211,7 @@ func (a *App) handlePublishMihomoTemplate(w http.ResponseWriter, r *http.Request
 		writeErr(w, 400, err.Error())
 		return
 	}
-	tx, err := a.store.db.Begin()
+	tx, err := a.store.db.Beginx()
 	if err != nil {
 		writeErr(w, 500, "创建模板版本失败")
 		return
@@ -268,7 +250,7 @@ func (a *App) handleDeleteMihomoTemplateVersion(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	// Load settings before opening the transaction. The SQLite store may use
+	// Load settings before opening the transaction. The PostgreSQL store may use
 	// a single connection; calling Store.GetSettings while a transaction is
 	// active can wait forever for that same connection.
 	settings, settingsErr := a.store.GetSettings()
@@ -277,7 +259,7 @@ func (a *App) handleDeleteMihomoTemplateVersion(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	tx, err := a.store.db.BeginTx(r.Context(), nil)
+	tx, err := a.store.db.BeginTxx(r.Context(), nil)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "开始删除模板版本事务失败")
 		return
@@ -354,7 +336,7 @@ func (a *App) handleDeleteMihomoTemplateVersion(w http.ResponseWriter, r *http.R
 		return
 	}
 	// Finish reading and close the cursor before modifying the table it queried.
-	// This avoids depending on SQLite behavior for writes while a read cursor on
+	// This avoids depending on PostgreSQL behavior for writes while a read cursor on
 	// the same table is still active inside the transaction.
 	for _, machineCode := range orphanBindings {
 		if _, err := tx.ExecContext(r.Context(),
@@ -507,7 +489,7 @@ func (a *App) handleApplyMihomoTemplate(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 404, "节点未授权")
 		return
 	}
-	tx, err := a.store.db.Begin()
+	tx, err := a.store.db.Beginx()
 	if err != nil {
 		writeErr(w, 500, "开始应用模板事务失败")
 		return
@@ -621,7 +603,7 @@ func (a *App) handleRollbackNodeTemplate(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 404, "节点未授权")
 		return
 	}
-	tx, err := a.store.db.Begin()
+	tx, err := a.store.db.Beginx()
 	if err != nil {
 		writeErr(w, 500, "开始恢复事务失败")
 		return

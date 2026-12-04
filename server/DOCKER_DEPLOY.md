@@ -2,18 +2,20 @@
 
 ## Files and persistence
 
-- `s5m-data` stores SQLite, generated config and application backups under `/data/s5m-server`.
+- `postgres-data` stores the PostgreSQL 17 database. `s5m-data` stores generated Mihomo config and application backup files under `/data/s5m-master-server`.
 - `mihomo-config` is reserved for Mihomo's runtime config.
 - The management service runs as an unprivileged user, drops Linux capabilities, uses a read-only root filesystem and does not publish the Mihomo controller port.
 - The management UI is exposed on host port `18081` by default. This is separate from the legacy S5M service.
 
 ## Start
 
+Set `S5M_DATABASE_PASSWORD`, `S5M_DATABASE_ADMIN_PASSWORD`, and `S5M_DATABASE_BOOTSTRAP_PASSWORD` in `.env` to three independent 64-character hexadecimal secrets (generate each with `openssl rand -hex 32`). Compose uses the bootstrap credential only for PostgreSQL first-time initialization; the management server receives only the non-superuser maintenance credential and its application credential. The Master and Agent-SmartDNS repositories use separate database names and role names. Do not reuse a database volume between repositories.
+
 ```sh
 cp .env.example .env
 # Edit .env and replace all placeholder secrets. Do not commit .env.
 docker compose config
-docker compose up -d --build
+docker compose -p s5m-master up -d --build
 docker compose ps
 curl -fsS http://127.0.0.1:18081/api/v1/health
 ```
@@ -23,11 +25,11 @@ curl -fsS http://127.0.0.1:18081/api/v1/health
 ```sh
 docker compose logs --tail=200 -f s5m-server
 docker compose pull mihomo
-docker compose up -d --build
-docker compose down
+docker compose -p s5m-master up -d --build
+docker compose -p s5m-master down
 ```
 
-`docker compose down -v` deletes persistent data volumes and must not be used for routine updates.
+`docker compose -p s5m-master down -v` deletes persistent data volumes and must not be used for routine updates.
 
 ## Important limitations
 

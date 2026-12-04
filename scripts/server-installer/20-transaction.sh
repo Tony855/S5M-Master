@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 快照前只读取状态；此阶段不创建用户、目录或改写系统配置。
-MIHOMO_UPDATE_LOCK="/run/lock/s5m-server/mihomo-update.lock"
+MIHOMO_UPDATE_LOCK="/run/lock/s5m-master-server/mihomo-update.lock"
 if [[ -L "$MIHOMO_UPDATE_LOCK" || ! -f "$MIHOMO_UPDATE_LOCK" ]]; then
   echo "❌ Mihomo 更新锁文件缺失、不是普通文件或为符号链接，拒绝继续。" >&2
   exit 1
@@ -15,10 +15,10 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 install -d -m 0755 /var/backups
 BACKUP="$(mktemp -d "/var/backups/s5m-server-install-${STAMP}.XXXXXX")"
 chmod 0700 "$BACKUP"
-if [[ -f "$DB_DIR/s5m.db" ]]; then
-  sqlite3 "$DB_DIR/s5m.db" ".backup '$BACKUP/s5m.db'"
-  [[ -s "$BACKUP/s5m.db" ]] || { echo "❌ 数据库备份未生成，停止安装。" >&2; exit 1; }
-  sqlite3 "$BACKUP/s5m.db" "PRAGMA quick_check;" | grep -qx "ok" || { echo "❌ 数据库备份完整性检查失败，停止安装。" >&2; exit 1; }
+if [[ "${DATABASE_EXISTED_BEFORE_INSTALL:-0}" == "1" ]]; then
+  PGPASSWORD="$DB_PASSWORD" pg_dump --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_USER" --dbname="$DATABASE_NAME" --format=custom --no-owner --no-privileges --file="$BACKUP/s5m.dump"
+  [[ -s "$BACKUP/s5m.dump" ]] || { echo "❌ PostgreSQL 备份未生成，停止安装。" >&2; exit 1; }
+  pg_restore --list "$BACKUP/s5m.dump" >/dev/null || { echo "❌ PostgreSQL 备份归档校验失败，停止安装。" >&2; exit 1; }
 else
   : > "$BACKUP/database-absent"
 fi
@@ -27,11 +27,11 @@ if getent passwd s5m-server >/dev/null; then : > "$BACKUP/server-user-present"; 
 if getent group s5m-server >/dev/null; then : > "$BACKUP/server-group-present"; else : > "$BACKUP/server-group-absent"; fi
 if [[ -d "$DB_DIR" ]]; then : > "$BACKUP/db-dir-present"; else : > "$BACKUP/db-dir-absent"; fi
 if [[ -d "$DB_DIR/backups" ]]; then : > "$BACKUP/db-backups-dir-present"; else : > "$BACKUP/db-backups-dir-absent"; fi
-TMPFILES_CONF="/etc/tmpfiles.d/s5m-server.conf"
+TMPFILES_CONF="/etc/tmpfiles.d/s5m-master-server.conf"
 if [[ -e "$TMPFILES_CONF" || -L "$TMPFILES_CONF" ]]; then cp -a "$TMPFILES_CONF" "$BACKUP/s5m-server.tmpfiles.conf"; else : > "$BACKUP/tmpfiles-conf-absent"; fi
 # 运行时锁由父进程持有；只备份 inode 元数据，绝不在回滚时 unlink/替换锁文件。
-if [[ -d /run/lock/s5m-server ]]; then
-  getfacl --recursive --physical --absolute-names --numeric /run/lock/s5m-server > "$BACKUP/runtime-lock.acl"
+if [[ -d /run/lock/s5m-master-server ]]; then
+  getfacl --recursive --physical --absolute-names --numeric /run/lock/s5m-master-server > "$BACKUP/runtime-lock.acl"
 else
   : > "$BACKUP/runtime-lock-acl-absent"
 fi
@@ -173,8 +173,18 @@ rollback_install() {
     rmdir "$MIHOMO_DIR" 2>/dev/null || true
   fi
   if [[ -f "$BACKUP/mihomo-config.md5" ]]; then _rollback_fs "恢复 Mihomo 配置校验文件" cp -a "$BACKUP/mihomo-config.md5" "$MIHOMO_HASH_FILE"; elif [[ -f "$BACKUP/mihomo-hash-absent" ]]; then _rollback_fs "清理本次新建的 Mihomo 配置校验文件" rm -f "$MIHOMO_HASH_FILE"; fi
-  if [[ -f "$BACKUP/s5m.db" ]]; then
-    install -o s5m-server -g s5m-server -m 0600 "$BACKUP/s5m.db" "$DB_DIR/s5m.db" || _record_rollback_error "恢复 SQLite 数据库备份"
+  if [[ -f "$BACKUP/s5m.dump" ]]; then
+    ROLLBACK_DATABASE_NAME="${DATABASE_NAME}_rollback_${STAMP//-/}"
+    if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="CREATE DATABASE \"$ROLLBACK_DATABASE_NAME\" OWNER \"$DATABASE_USER\""; then
+      _record_rollback_error "创建 PostgreSQL 回滚隔离数据库"
+    elif ! PGPASSWORD="$DB_PASSWORD" pg_restore --exit-on-error --single-transaction --no-owner --no-privileges --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_USER" --dbname="$ROLLBACK_DATABASE_NAME" "$BACKUP/s5m.dump"; then
+      _record_rollback_error "将 PostgreSQL 备份恢复到隔离数据库"
+      PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="DROP DATABASE IF EXISTS \"$ROLLBACK_DATABASE_NAME\" WITH (FORCE)" || _record_rollback_error "清理失败的 PostgreSQL 回滚隔离数据库"
+    elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="DROP DATABASE IF EXISTS \"$DATABASE_NAME\" WITH (FORCE)"; then
+      _record_rollback_error "替换安装失败期间的 PostgreSQL 数据库"
+    elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$ROLLBACK_DATABASE_NAME\" RENAME TO \"$DATABASE_NAME\""; then
+      _record_rollback_error "切换回安装前 PostgreSQL 数据库"
+    fi
   fi
   if [[ -f "$BACKUP/s5m-server.env" ]]; then cp -a "$BACKUP/s5m-server.env" "$ENV_FILE" || _record_rollback_error "恢复主控环境配置"; elif [[ -f "$BACKUP/env-file-absent" ]]; then _rollback_fs "清理本次新建的主控环境配置" rm -f "$ENV_FILE"; fi
   if [[ -f "$BACKUP/legacy-server.env" ]]; then _rollback_fs "准备旧版环境配置目录" install -d -m 0750 "$(dirname "$OLD_ENV_FILE")"; _rollback_fs "恢复旧版环境配置" cp -a "$BACKUP/legacy-server.env" "$OLD_ENV_FILE"; elif [[ -f "$BACKUP/legacy-env-absent" ]]; then _rollback_fs "清理本次新建的旧版环境配置" rm -f "$OLD_ENV_FILE"; fi
@@ -188,7 +198,7 @@ rollback_install() {
   fi
   # 恢复运行时锁目录/文件的原始 owner、mode 和 ACL；保留同一 inode，不删除锁文件。
   if [[ -s "$BACKUP/runtime-lock.acl" ]]; then
-    setfacl --restore="$BACKUP/runtime-lock.acl" || _record_rollback_error "恢复运行时锁目录元数据/ACL：/run/lock/s5m-server"
+    setfacl --restore="$BACKUP/runtime-lock.acl" || _record_rollback_error "恢复运行时锁目录元数据/ACL：/run/lock/s5m-master-server"
   fi
   # 恢复 tmpfiles 配置文件本身；不再次执行 tmpfiles，避免覆盖刚恢复的运行时锁元数据。
   if [[ -f "$BACKUP/s5m-server.tmpfiles.conf" ]]; then
@@ -197,11 +207,11 @@ rollback_install() {
   elif [[ -f "$BACKUP/tmpfiles-conf-absent" ]]; then
     _rollback_fs "清理本次新建的 systemd-tmpfiles 配置" rm -f "$TMPFILES_CONF"
   fi
-  # Remove SQLite sidecars only after ACL restoration; they may be listed in the metadata snapshot.
+  # If this was a first install, remove only the PostgreSQL database created by this attempt.
   if [[ -f "$BACKUP/database-absent" ]]; then
-    _rollback_fs "清理本次新建的 SQLite 数据库及 sidecar 文件" rm -f "$DB_DIR/s5m.db" "$DB_DIR/s5m.db-wal" "$DB_DIR/s5m.db-shm"
-  else
-    _rollback_fs "清理 SQLite WAL/SHM sidecar 文件" rm -f "$DB_DIR/s5m.db-wal" "$DB_DIR/s5m.db-shm"
+    if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="DROP DATABASE IF EXISTS \"$DATABASE_NAME\" WITH (FORCE)"; then
+      _record_rollback_error "清理本次新建的 PostgreSQL 数据库"
+    fi
   fi
   if [[ -n "$S5M_DOMAIN" && -f "$BACKUP/https-service-state-snapshot" ]]; then
     # Restore only the snapshotted Certbot lineage/assets. Never remove shared
@@ -298,7 +308,7 @@ rollback_install() {
       echo "❌ 回滚步骤未报告失败，但 rollback-complete 标记写入失败；回滚状态无法确认：$BACKUP" >&2
     fi
   fi
-  echo "ℹ️ 安装前数据库备份保留在：$BACKUP/s5m.db（若存在），供人工恢复使用。" >&2
+  echo "ℹ️ 安装前 PostgreSQL 备份保留在：$BACKUP/s5m.dump（若存在），供人工恢复使用。" >&2
 }
 
 on_install_error() {
