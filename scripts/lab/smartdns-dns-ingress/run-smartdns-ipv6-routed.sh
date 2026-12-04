@@ -145,6 +145,24 @@ done
 grep -q '^READY ' "$LOG_DIR/dot-v6.log"
 grep -q '^C READY ' "$LOG_DIR/proxy-v6.log"
 docker exec "$SERVER" python3 -c 'import socket; socket.create_connection(("127.0.0.1",16002),timeout=1).close()'
+wait_for_dot_quiet() {
+  local previous current stable=0
+  previous="$(wc -l < "$LOG_DIR/dot-v6.log")"
+  for attempt in $(seq 1 40); do
+    sleep 0.25
+    current="$(wc -l < "$LOG_DIR/dot-v6.log")"
+    if [[ "$current" == "$previous" ]]; then
+      stable=$((stable + 1))
+      if (( stable >= 8 )); then return 0; fi
+    else
+      stable=0
+    fi
+    previous="$current"
+  done
+  echo "IPv6 DoT server did not become quiet after a mapped query" >&2
+  cat "$LOG_DIR/dot-v6.log" >&2
+  return 1
+}
 
 for transport in udp tcp; do
   for qtype in A AAAA; do
@@ -157,6 +175,7 @@ for transport in udp tcp; do
       sleep 0.25
     done
     grep -Fq "QUERY $domain $qtype" "$LOG_DIR/dot-v6.log" || { echo "mapped IPv6 query missed its assigned DoT path: $domain/$qtype" >&2; exit 1; }
+    wait_for_dot_quiet
     grep -q '^C CONNECT ' "$LOG_DIR/proxy-v6.log" || { echo "mapped IPv6 query did not use its dedicated SOCKS listener" >&2; exit 1; }
 
     before="$(wc -l < "$LOG_DIR/proxy-v6.log")"
