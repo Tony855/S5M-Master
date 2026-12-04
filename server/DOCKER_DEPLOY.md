@@ -2,12 +2,14 @@
 
 ## Files and persistence
 
-- `s5m-data` stores SQLite, generated config and application backups under `/data/s5m-server`.
+- `postgres-data` stores the PostgreSQL 17 database. `s5m-data` stores generated Mihomo config and application backup files under `/data/s5m-server`.
 - `mihomo-config` is reserved for Mihomo's runtime config.
 - The management service runs as an unprivileged user, drops Linux capabilities, uses a read-only root filesystem and does not publish the Mihomo controller port.
 - The management UI is exposed on host port `18081` by default. This is separate from the legacy S5M service.
 
 ## Start
+
+Set `S5M_DATABASE_PASSWORD` and `S5M_DATABASE_ADMIN_PASSWORD` in `.env` to independent 64-character hexadecimal secrets (generate each with `openssl rand -hex 32`). Compose creates a dedicated application role/database and a separate maintenance role; the Master and Agent-SmartDNS repositories use different database names. Do not reuse a database volume between repositories.
 
 ```sh
 cp .env.example .env
