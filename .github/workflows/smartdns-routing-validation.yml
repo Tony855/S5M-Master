@@ -61,6 +61,8 @@ jobs:
           cache-dependency-path: server/go.sum
       - name: Tidy server modules
         run: go mod tidy
+      - name: Show resolved module graph changes
+        run: git diff -- go.mod go.sum
       - name: Download dependencies
         run: go mod download
       - name: Unit tests
