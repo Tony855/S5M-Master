@@ -3,34 +3,39 @@ set -euo pipefail
 
 python3 - <<'PY'
 from pathlib import Path
-import subprocess
 
-doc = Path("docs/DEPLOYMENT_GUIDE_CN.md").read_text(encoding="utf-8")
-section = doc.split("## 8. 升级与回滚", 1)[1].split("## 9. 故障排查", 1)[0]
-required = [
-    "scripts/deploy-agent.sh",
-    "NEW_IMAGE_REF=",
-    "docker image inspect --format '{{.Id}}'",
-    'BACKUP="s5m-agent.rollback.',
-    'docker rename "$NAME" "$BACKUP"',
-    'docker rename "$BACKUP" "$NAME"',
-    "docker start \"$NAME\"",
-    "--cap-add NET_ADMIN",
-    "--device /dev/net/tun:/dev/net/tun",
-    "127.0.0.1:80:80/tcp",
-    "/api/machine-id",
-    "OLD_STAGED",
-    "NEW_ATTEMPTED",
-    "if (( NEW_ATTEMPTED )); then",
+entry = Path("docs/DEPLOYMENT_GUIDE_CN.md").read_text(encoding="utf-8")
+runbook = Path("docs/INSTALL_DEPLOY_RUNBOOK_CN.md").read_text(encoding="utf-8")
+installer = Path("scripts/deploy-agent.sh").read_text(encoding="utf-8")
+
+assert "INSTALL_DEPLOY_RUNBOOK_CN.md" in entry, "deployment entry page must link to the canonical runbook"
+assert "scripts/deploy-agent.sh" in runbook, "canonical runbook must identify the deployment script"
+section = runbook.split("## 5. 升级、备份与回滚", 1)[1].split("## 6. 发布与镜像来源", 1)[0]
+required_docs = [
+    "/usr/local/sbin/s5m-agent-deploy",
+    "不要先删除现有容器",
+    "启动/健康检查失败",
+    "/opt/s5m-agent/data",
+    "容器回滚不等于回滚共享",
+    "记录镜像 tag、Image ID 和数据备份",
 ]
-for value in required:
-    assert value in section, f"missing safe-upgrade safeguard: {value}"
+for value in required_docs:
+    assert value in section, f"missing safe-upgrade documentation: {value}"
 
-assert "--init \\" not in section, "manual upgrade must not override s6-overlay PID 1"
-block = section.split("sudo bash <<'BASH'", 1)[1].split("\nBASH", 1)[0]
-assert "sudo docker " not in block, "root-run upgrade block must not require nested sudo"
-subprocess.run(["bash", "-n"], input=block, text=True, check=True)
-assert "docker rm s5m-agent" not in section, "manual upgrade must not delete the old container before validation"
-assert "docker stop s5m-agent\ndocker rm" not in section, "destructive stop/remove upgrade sequence remains"
-print("Manual Agent upgrade and rollback documentation safeguards verified.")
+required_impl = [
+    "resolve_image_id()",
+    "s5m_validate_image_identity",
+    "BACKUP_NAME=",
+    "restore_previous()",
+    "rollback_on_exit()",
+    'docker rename "$CONTAINER_NAME" "$BACKUP_NAME"',
+    'docker rename "$BACKUP_NAME" "$CONTAINER_NAME"',
+    'docker start "$CONTAINER_NAME"',
+    "healthy",
+    "docker rm",
+]
+for value in required_impl:
+    assert value in installer, f"deployment script is missing documented rollback safeguard: {value}"
+
+print("Canonical Agent upgrade/rollback documentation matches deployment script safeguards.")
 PY
