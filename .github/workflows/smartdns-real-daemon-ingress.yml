@@ -114,6 +114,7 @@ jobs:
             scripts/lab/smartdns-dns-ingress/test_dns_wire_query.py
           python3 -m unittest discover -s scripts/lab/smartdns-dns-ingress -p 'test_dns_wire_query.py' -v
           bash -n scripts/lab/smartdns-dns-ingress/run-smartdns-routed.sh
+          bash -n scripts/lab/smartdns-dns-ingress/run-smartdns-tls-verify.sh
       - name: Build the pinned SmartDNS daemon
         run: |
           docker build --target smartdns-builder --tag s5m-smartdns-lab-builder -f s5m-agent/Dockerfile.smartdns .
@@ -153,6 +154,37 @@ jobs:
             -addext "subjectAltName=DNS:dns.alidns.com,DNS:dot.pub"
           chmod 0644 scripts/lab/smartdns-dns-ingress/.runtime/test-dot.key
           openssl verify -CAfile scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt
+          # Sign a wrong-SAN leaf with the trusted test CA, then create a
+          # matching-hostname leaf whose self-signed chain is not trusted.
+          openssl req -new -newkey rsa:2048 -nodes \
+            -keyout scripts/lab/smartdns-dns-ingress/.runtime/wrong-host.key \
+            -out scripts/lab/smartdns-dns-ingress/.runtime/wrong-host.csr \
+            -subj "/CN=wrong-host.invalid"
+          printf 'subjectAltName=DNS:wrong-host.invalid\nextendedKeyUsage=serverAuth\nkeyUsage=digitalSignature,keyEncipherment\n' > scripts/lab/smartdns-dns-ingress/.runtime/wrong-host.ext
+          openssl x509 -req -in scripts/lab/smartdns-dns-ingress/.runtime/wrong-host.csr \
+            -CA scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt \
+            -CAkey scripts/lab/smartdns-dns-ingress/.runtime/test-dot.key -CAcreateserial \
+            -out scripts/lab/smartdns-dns-ingress/.runtime/wrong-host.crt -days 2 -sha256 \
+            -extfile scripts/lab/smartdns-dns-ingress/.runtime/wrong-host.ext
+          openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 2 \
+            -keyout scripts/lab/smartdns-dns-ingress/.runtime/untrusted-dot.key \
+            -out scripts/lab/smartdns-dns-ingress/.runtime/untrusted-dot.crt \
+            -subj "/CN=dns.alidns.com" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth" \
+            -addext "subjectAltName=DNS:dns.alidns.com"
+          chmod 0644 scripts/lab/smartdns-dns-ingress/.runtime/wrong-host.crt \
+            scripts/lab/smartdns-dns-ingress/.runtime/wrong-host.key \
+            scripts/lab/smartdns-dns-ingress/.runtime/untrusted-dot.crt \
+            scripts/lab/smartdns-dns-ingress/.runtime/untrusted-dot.key
+          openssl verify -CAfile scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt \
+            scripts/lab/smartdns-dns-ingress/.runtime/wrong-host.crt
+          if openssl verify -CAfile scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt \
+            scripts/lab/smartdns-dns-ingress/.runtime/untrusted-dot.crt; then
+            echo "untrusted test certificate unexpectedly chains to the trusted CA" >&2
+            exit 1
+          fi
       - name: Rebuild isolated SmartDNS image with china-dot test trust
         run: docker build --tag s5m-smartdns-routed-lab scripts/lab/smartdns-dns-ingress
       - name: Install DNS query and packet capture tools for china-dot lab
@@ -162,3 +194,5 @@ jobs:
           python3 -m py_compile scripts/lab/smartdns-dns-ingress/china-dot-test-server.py
           bash -n scripts/lab/smartdns-dns-ingress/run-china-dot-outage.sh
           sudo bash scripts/lab/smartdns-dns-ingress/run-china-dot-outage.sh
+      - name: Run SmartDNS-daemon TLS hostname and CA fail-closed lab
+        run: sudo bash scripts/lab/smartdns-dns-ingress/run-smartdns-tls-verify.sh
