@@ -79,6 +79,17 @@ type mihomoTemplateVersion struct {
 	CreatedAt string `json:"created_at"`
 }
 
+// normalizeTemplateHistorySource canonicalizes provenance when writing a new
+// history row. Empty values retain the historical independent meaning; unknown
+// non-empty values remain unknown so rollback cannot silently upgrade trust.
+func normalizeTemplateHistorySource(source string) string {
+	source = strings.ToLower(strings.TrimSpace(source))
+	if source == "" {
+		return "independent"
+	}
+	return source
+}
+
 func validateMihomoTemplate(yml string) error {
 	if strings.TrimSpace(yml) == "" {
 		return fmt.Errorf("模板 YAML 不能为空")
