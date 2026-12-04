@@ -2,7 +2,7 @@ package app
 
 import (
 	"crypto/rand"
-	"database/sql"
+	"context"\n\t"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"github.com/jmoiron/sqlx"\n\t_ "github.com/jackc/pgx/v5/stdlib"\n\t"github.com/pressly/goose/v3"\n\t"s5m-server/migrations"
 )
 
 var ErrAgentCommandPending = errors.New("pending command already exists")
 
-type Store struct{ db *sql.DB }
+type Store struct{ db *sqlx.DB }
 
 type User struct {
 	ID           int64  `json:"id"`
@@ -56,179 +56,62 @@ type ConfigVersion struct {
 	CreatedAt string `json:"created_at"`
 }
 
-func b2i(b bool) int {
-	if b {
-		return 1
+func OpenStore(databaseURL string) (*Store, error) {
+	if strings.TrimSpace(databaseURL) == "" {
+		return nil, fmt.Errorf("S5M_DATABASE_URL 未配置；PostgreSQL 是唯一支持的数据库")
 	}
-	return 0
-}
-
-func OpenStore(path string) (*Store, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
-	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sqlx.Open("pgx", databaseURL)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("打开 PostgreSQL 数据库失败: %w", err)
 	}
-	db.SetMaxOpenConns(1)
-	s := &Store{db: db}
-	if err := db.Ping(); err != nil {
+	db.SetMaxOpenConns(25)
+	db.SetMaxIdleConns(5)
+	db.SetConnMaxLifetime(30 * time.Minute)
+	db.SetConnMaxIdleTime(5 * time.Minute)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("连接 SQLite 数据库失败: %w", err)
+		return nil, fmt.Errorf("连接 PostgreSQL 数据库失败: %w", err)
 	}
+	s := &Store{db: db}
 	if err := s.migrate(); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("数据库迁移失败: %w", err)
+		return nil, fmt.Errorf("执行 PostgreSQL 数据库迁移失败: %w", err)
+	}
+	if err := s.initializeSettings(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("初始化数据库设置失败: %w", err)
 	}
 	return s, nil
 }
 
 func (s *Store) migrate() error {
-	schema := `
-CREATE TABLE IF NOT EXISTS users(
- id INTEGER PRIMARY KEY AUTOINCREMENT,
- username TEXT NOT NULL UNIQUE,
- password_hash TEXT NOT NULL,
- role TEXT NOT NULL DEFAULT 'admin',
- enabled INTEGER NOT NULL DEFAULT 1,
- auth_version INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS instances(
- id INTEGER PRIMARY KEY AUTOINCREMENT,
- name TEXT NOT NULL UNIQUE,
- machine_code TEXT NOT NULL DEFAULT '',
- api_url TEXT NOT NULL DEFAULT ''
-);
-CREATE TABLE IF NOT EXISTS proxies(
- id INTEGER PRIMARY KEY AUTOINCREMENT,
- name TEXT NOT NULL UNIQUE,
- mode TEXT NOT NULL DEFAULT 'rule',
- type TEXT NOT NULL,
- server TEXT NOT NULL,
- port INTEGER NOT NULL,
- source_cidr TEXT NOT NULL DEFAULT '0.0.0.0/0',
- machine_code TEXT NOT NULL DEFAULT '',
- config_json TEXT NOT NULL DEFAULT '{}',
- enabled INTEGER NOT NULL DEFAULT 1
-);
-CREATE TABLE IF NOT EXISTS config_versions(
- id INTEGER PRIMARY KEY AUTOINCREMENT,
- version INTEGER NOT NULL UNIQUE,
- sha256 TEXT NOT NULL,
- yaml_text TEXT NOT NULL,
- status TEXT NOT NULL,
- created_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS node_configs(
-    machine_code TEXT PRIMARY KEY,
-    yaml_text TEXT NOT NULL DEFAULT '',
-    updated_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS settings(
- key TEXT PRIMARY KEY,
- value TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_cv_version ON config_versions(version DESC);
-`
-	_, err := s.db.Exec(schema)
-	if err != nil {
+	if err := goose.SetDialect("postgres"); err != nil {
 		return err
 	}
-// Add a persistent authentication version to existing databases. Old JWTs
-	// without this claim are rejected by auth(), while newly issued tokens bind
-	// to the current version. The default preserves existing user accounts.
-	var authVersionColumn int
-	if err := s.db.QueryRow("SELECT count(*) FROM pragma_table_info('users') WHERE name='auth_version'").Scan(&authVersionColumn); err != nil {
-		return fmt.Errorf("检查 users.auth_version 字段失败: %w", err)
-	}
-	if authVersionColumn == 0 {
-		if _, err := s.db.Exec("ALTER TABLE users ADD COLUMN auth_version INTEGER NOT NULL DEFAULT 0"); err != nil {
-			return fmt.Errorf("补全 users.auth_version 字段失败: %w", err)
-		}
-	}
-
-	// Remove the obsolete table used only by the deleted container-management telemetry.
-	if _, err := s.db.Exec(`DROP TABLE IF EXISTS agent_status`); err != nil {
-		return fmt.Errorf("清理已废弃的 Agent 状态表失败: %w", err)
-	}
-	// 安全补全旧表字段
-	var count int
-	if err := s.db.QueryRow("SELECT count(*) FROM pragma_table_info('proxies') WHERE name='machine_code'").Scan(&count); err != nil {
-		return fmt.Errorf("检查 proxies.machine_code 字段失败: %w", err)
-	}
-	if count == 0 {
-		if _, err := s.db.Exec("ALTER TABLE proxies ADD COLUMN machine_code TEXT NOT NULL DEFAULT ''"); err != nil {
-			return fmt.Errorf("补全 proxies.machine_code 字段失败: %w", err)
-		}
-	}
-
-	// Routing policy belongs to a machine, never to an individual proxy record.
-	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS machine_proxy_settings (
-		machine_code TEXT PRIMARY KEY,
-		routing_mode TEXT NOT NULL DEFAULT 'rule',
-		updated_at TEXT NOT NULL
-	)`); err != nil { return fmt.Errorf("创建机器代理模式表失败: %w", err) }
-	// One-time compatibility migration: preserve the earliest valid legacy mode
-	// for each machine. Global/unbound records are deliberately excluded.
-	if _, err := s.db.Exec(`INSERT OR IGNORE INTO machine_proxy_settings(machine_code,routing_mode,updated_at)
-		SELECT p.machine_code,
-			CASE p.mode WHEN 'proxy' THEN 'return' WHEN 'china' THEN 'split' ELSE p.mode END,
-			?
-		FROM proxies p
-		WHERE trim(p.machine_code) <> '' AND p.machine_code <> '__GLOBAL__'
-			AND p.enabled=1 AND p.mode IN ('global','split','rule','return','game','proxy','china')
-			AND p.id=(SELECT MIN(p2.id) FROM proxies p2 WHERE p2.machine_code=p.machine_code AND p2.enabled=1 AND p2.mode IN ('global','split','rule','return','game','proxy','china'))`, time.Now().Format(time.RFC3339)); err != nil {
-		return fmt.Errorf("迁移旧代理模式到机器设置失败: %w", err)
-	}
-
-	if err := s.migrateLegacySmartDNSRoutingSettings(); err != nil { return err }
-
-	// 首次启动时自动生成随机 Agent 注册密钥（不再硬编码默认值）
-	var atCount int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM settings WHERE key='agent_token' AND trim(value) != ''`).Scan(&atCount); err != nil {
-		return fmt.Errorf("检查 Agent 注册密钥失败: %w", err)
-	}
-	if atCount == 0 {
-		buf := make([]byte, 16)
-		if _, err := rand.Read(buf); err != nil {
-			return fmt.Errorf("生成 Agent 注册密钥失败: %w", err)
-		}
-		token := fmt.Sprintf("s5m-%x", buf)
-		if _, err := s.db.Exec(`INSERT INTO settings (key, value) VALUES ('agent_token', ?)
-			ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE trim(settings.value) = ''`, token); err != nil {
-			return fmt.Errorf("保存 Agent 注册密钥失败: %w", err)
-		}
-		// Another initializer may have populated the key first. Never overwrite
-		// a non-empty operator-managed token; verify that a usable value exists.
-		var savedToken string
-		if err := s.db.QueryRow(`SELECT value FROM settings WHERE key='agent_token'`).Scan(&savedToken); err != nil {
-			return fmt.Errorf("验证 Agent 注册密钥失败: %w", err)
-		}
-		if strings.TrimSpace(savedToken) == "" {
-			return fmt.Errorf("Agent 注册密钥初始化后仍为空")
-		}
-	}
-	return nil
+	goose.SetBaseFS(migrations.FS)
+	return goose.Up(s.db.DB, ".")
 }
 
-
-func (s *Store) migrateLegacySmartDNSRoutingSettings() error {
-	// Existing per-node values always win; new nodes never inherit later global edits.
-	if _, err := s.db.Exec(`INSERT OR IGNORE INTO settings(key,value)
-		SELECT 'smartdns_routing_config_' || substr(machine.key,15), legacy.value
-		FROM settings AS machine
-		JOIN settings AS legacy ON legacy.key='smartdns_routing_config'
-		LEFT JOIN settings AS global_token ON global_token.key='agent_token'
-		WHERE substr(machine.key,1,14)='agent_machine_'
-			AND trim(machine.value) <> '' AND trim(machine.value) <> trim(COALESCE(global_token.value,''))
-			AND NOT EXISTS (SELECT 1 FROM settings WHERE key='smartdns_routing_migrated_v1')`); err != nil {
-		return fmt.Errorf("迁移旧 SmartDNS 出口策略到节点设置失败: %w", err)
+func (s *Store) initializeSettings() error {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Errorf("生成 Agent 注册密钥失败: %w", err)
 	}
-	if _, err := s.db.Exec(`INSERT INTO settings(key,value) VALUES('smartdns_routing_migrated_v1','true')
-		ON CONFLICT(key) DO NOTHING`); err != nil {
-		return fmt.Errorf("记录 SmartDNS 节点策略迁移状态失败: %w", err)
+	token := fmt.Sprintf("s5m-%x", buf)
+	if _, err := s.db.Exec(`INSERT INTO settings(key,value) VALUES('agent_token',?)
+		ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
+		WHERE BTRIM(settings.value) = ''`, token); err != nil {
+		return fmt.Errorf("保存 Agent 注册密钥失败: %w", err)
+	}
+	var savedToken string
+	if err := s.db.QueryRow(`SELECT value FROM settings WHERE key='agent_token'`).Scan(&savedToken); err != nil {
+		return fmt.Errorf("验证 Agent 注册密钥失败: %w", err)
+	}
+	if strings.TrimSpace(savedToken) == "" {
+		return fmt.Errorf("Agent 注册密钥初始化后仍为空")
 	}
 	return nil
 }
@@ -279,7 +162,7 @@ func (s *Store) CreateSettingIfAbsent(key, value string) (bool, error) {
 // queueAuthorizedAgentCommand serializes authorization checks and command insertion
 // with binding revocation, so a command cannot be queued for a just-revoked Agent.
 func (s *Store) queueAuthorizedAgentCommand(machineCode, commandJSON string) error {
-	tx, err := s.db.Begin()
+	tx, err := s.db.Beginx()
 	if err != nil { return err }
 	defer tx.Rollback()
 	var token, globalToken string
@@ -488,7 +371,7 @@ func (s *Store) CreateUser(username, hash, role string) error {
 
 func (s *Store) UserByUsername(name string) (*User, error) {
 	u := &User{}
-	var en int
+	var en bool
 	err := s.db.QueryRow(`SELECT id,username,password_hash,role,enabled,auth_version FROM users WHERE username=?`, name).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &en, &u.AuthVersion)
 	if err != nil {
 		return nil, err
@@ -536,15 +419,10 @@ func (s *Store) ListInstances() ([]Instance, error) {
 }
 
 func (s *Store) CreateInstance(i *Instance) error {
-	res, err := s.db.Exec(`INSERT INTO instances(name,machine_code,api_url) VALUES(?,?,?)`, i.Name, i.MachineCode, i.APIURL)
+	err := s.db.QueryRow(`INSERT INTO instances(name,machine_code,api_url) VALUES(?,?,?) RETURNING id`, i.Name, i.MachineCode, i.APIURL).Scan(&i.ID)
 	if err != nil {
 		return err
 	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return fmt.Errorf("读取新建实例 ID 失败: %w", err)
-	}
-	i.ID = id
 	return nil
 }
 
@@ -607,7 +485,7 @@ func (s *Store) ListProxies() ([]Proxy, error) {
 		if err := rows.Scan(&p.ID, &p.Name, &p.Mode, &p.Type, &p.Server, &p.Port, &p.SourceCIDR, &p.MachineCode, &extra, &en); err != nil {
 			return nil, err
 		}
-		p.Enabled = en == 1
+		p.Enabled = en
 		p.Extra = map[string]any{}
 		if err := json.Unmarshal([]byte(extra), &p.Extra); err != nil {
 			return nil, fmt.Errorf("解析代理 %d 的扩展配置失败: %w", p.ID, err)
@@ -650,15 +528,10 @@ func (s *Store) CreateProxy(p *Proxy) error {
 	if err != nil {
 		return fmt.Errorf("序列化代理扩展配置失败: %w", err)
 	}
-	res, err := s.db.Exec(`INSERT INTO proxies(name,mode,type,server,port,source_cidr,machine_code,config_json,enabled) VALUES(?,?,?,?,?,?,?,?,?)`, p.Name, p.Mode, p.Type, p.Server, p.Port, p.SourceCIDR, p.MachineCode, string(extra), b2i(p.Enabled))
+	err = s.db.QueryRow(`INSERT INTO proxies(name,mode,type,server,port,source_cidr,machine_code,config_json,enabled) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id`, p.Name, p.Mode, p.Type, p.Server, p.Port, p.SourceCIDR, p.MachineCode, string(extra), p.Enabled).Scan(&p.ID)
 	if err != nil {
 		return err
 	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return fmt.Errorf("读取新建代理 ID 失败: %w", err)
-	}
-	p.ID = id
 	return nil
 }
 
@@ -879,14 +752,8 @@ func (s *Store) DeleteAgentBinding(machineCode string) error {
 	// Remove the live template binding in the same transaction as revoking the
 	// machine credential. Keep node_configs and node_template_history for audit
 	// and possible re-registration; only the active binding must disappear.
-	var hasTemplateBindings int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='node_template_bindings'`).Scan(&hasTemplateBindings); err != nil {
+	if _, err := tx.Exec(`DELETE FROM node_template_bindings WHERE machine_code=?`, machineCode); err != nil {
 		return err
-	}
-	if hasTemplateBindings > 0 {
-		if _, err := tx.Exec(`DELETE FROM node_template_bindings WHERE machine_code=?`, machineCode); err != nil {
-			return err
-		}
 	}
 	return tx.Commit()
 }
@@ -962,7 +829,7 @@ func (s *Store) SaveNodeConfigs(configs map[string]string) error {
 	}
 	defer tx.Rollback()
 
-	stmt, err := tx.Prepare(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?) ON CONFLICT(machine_code) DO UPDATE SET yaml_text=excluded.yaml_text, updated_at=excluded.updated_at`)
+	stmt, err := tx.Preparex(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?) ON CONFLICT(machine_code) DO UPDATE SET yaml_text=excluded.yaml_text, updated_at=excluded.updated_at`)
 	if err != nil {
 		return err
 	}
