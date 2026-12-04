@@ -42,7 +42,7 @@ func seedTemplateDeleteTest(t *testing.T, a *App, current int, versions ...int) 
 		t.Fatalf("seed current version: %v", err)
 	}
 	for _, version := range versions {
-		if _, err := a.store.db.Exec(`INSERT INTO mihomo_template_versions(version,yaml_text) VALUES(?,?) ON CONFLICT(version) DO UPDATE SET yaml_text=EXCLUDED.yaml_text`, version, "mixed-port: 7890"); err != nil {
+		if _, err := a.store.db.Exec(`INSERT INTO mihomo_template_versions(version,yaml_text,sha256,note,created_at) VALUES(?,?,?,'',CURRENT_TIMESTAMP) ON CONFLICT(version) DO UPDATE SET yaml_text=EXCLUDED.yaml_text,sha256=EXCLUDED.sha256`, version, "mixed-port: 7890", hashConfig("mixed-port: 7890")); err != nil {
 			t.Fatalf("seed template version %d: %v", version, err)
 		}
 	}
