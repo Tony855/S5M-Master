@@ -123,7 +123,11 @@ dns_id="$(docker inspect -f '{{.Id}}' "$DNS")"
 mihomo_id="$(docker inspect -f '{{.Id}}' "$MIHOMO")"
 smartdns_pid="$(docker exec "$DNS" pidof smartdns)"
 mihomo_pid="$(docker inspect -f '{{.State.Pid}}' "$MIHOMO")"
-nsenter -t "$PID" -n tcpdump -i any -U -w "$LOG/leak.pcap" '(dst port 53 or dst port 443)' >/dev/null 2>&1 &
+# Capture plaintext DNS and HTTPS to well-known public DoH resolver endpoints.
+# Do not classify arbitrary TCP/443 as DoH: Mihomo may legitimately fetch
+# geodata/control-plane assets over HTTPS (e.g. GitHub), which is not DNS egress.
+LEAK_BPF='dst port 53 or (dst port 443 and (dst host 1.1.1.1 or dst host 1.0.0.1 or dst host 8.8.8.8 or dst host 8.8.4.4 or dst host 9.9.9.9 or dst host 149.112.112.112 or dst host 94.140.14.14 or dst host 94.140.15.15 or dst host 208.67.222.222 or dst host 208.67.220.220 or dst host 2606:4700:4700::1111 or dst host 2606:4700:4700::1001 or dst host 2001:4860:4860::8888 or dst host 2001:4860:4860::8844 or dst host 2620:fe::fe or dst host 2620:fe::9 or dst host 2a10:50c0::ad1:ff or dst host 2a10:50c0::ad2:ff or dst host 2620:119:35::35 or dst host 2620:119:53::53))'
+nsenter -t "$PID" -n tcpdump -i any -U -w "$LOG/leak.pcap" "$LEAK_BPF" >/dev/null 2>&1 &
 CAPTURE=$!
 sleep 1
 docker rm -f "$C4" "$C6" >/dev/null 2>&1 || true
