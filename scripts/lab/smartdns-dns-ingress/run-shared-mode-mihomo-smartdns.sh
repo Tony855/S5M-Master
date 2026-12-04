@@ -140,7 +140,7 @@ done
 for proto in udp tcp; do
   for t in A AAAA; do
     q="ci-outage-$stamp-$proto-${t,,}.baidu.com"
-    docker exec "$DNS" python3 "$ROOT/dns-wire-query.py" --server 127.0.0.1 --port 5353 \
+    docker exec "$DNS" python3 /tmp/dns-wire-query.py --server 127.0.0.1 --port 5353 \
       --qname "$q" --qtype "$t" --transport "$proto" --expect-rcode SERVFAIL
     assert_absent "$q" "$t" default-v4.log
     assert_absent "$q" "$t" default-v6.log
