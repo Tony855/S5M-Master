@@ -24,7 +24,7 @@ import (
 
 var ErrAgentCommandPending = errors.New("pending command already exists")
 
-type Store struct{ db *sqlx.DB }
+type Store struct{ db *postgresDB }
 
 
 type User struct {
@@ -87,10 +87,11 @@ func OpenStore(databaseURL string) (*Store, error) {
 		u.RawQuery = q.Encode()
 		databaseURL = u.String()
 	}
-	db, err := sqlx.Open("pgx", databaseURL)
+	rawDB, err := sqlx.Open("pgx", databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("打开 PostgreSQL 数据库失败: %w", err)
 	}
+	db := &postgresDB{DB: rawDB}
 	db.SetMaxOpenConns(25)
 	db.SetMaxIdleConns(5)
 	db.SetConnMaxLifetime(30 * time.Minute)
