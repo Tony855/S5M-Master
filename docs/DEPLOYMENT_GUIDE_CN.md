@@ -62,8 +62,8 @@ sudo journalctl -u mihomo -n 100 --no-pager
 当前主线工作流为 `.github/workflows/s5m-agent-smartdns.yml`。PR 阶段分别构建并测试 AMD64/ARM64；只有代码合并并推送到 `main` 后，发布 job 才会在两项测试通过后推送多架构镜像到 GHCR。
 
 ```bash
-sudo docker pull ghcr.io/tony855/s5m-agent-smartdns:dev
-sudo docker image inspect ghcr.io/tony855/s5m-agent-smartdns:dev --format 'OS={{.Os}} ARCH={{.Architecture}}'
+sudo docker pull ghcr.io/tony855/s5m-master-agent-smartdns:dev
+sudo docker image inspect ghcr.io/tony855/s5m-master-agent-smartdns:dev --format 'OS={{.Os}} ARCH={{.Architecture}}'
 ```
 
 Docker 会按宿主机架构自动选择 `linux/amd64` 或 `linux/arm64`，无需手动下载不同架构的 Actions Artifact。生产环境建议固定经过验证的版本标签或镜像 digest；`dev` 会随 main 更新，不适合作为不可变版本。
@@ -71,8 +71,8 @@ Docker 会按宿主机架构自动选择 `linux/amd64` 或 `linux/arm64`，无�
 如需离线传输，可在联网的 Docker 主机拉取对应架构镜像后导出：
 
 ```bash
-docker pull --platform linux/amd64 ghcr.io/tony855/s5m-agent-smartdns:dev
-docker save ghcr.io/tony855/s5m-agent-smartdns:dev -o s5m-agent-smartdns-amd64.tar
+docker pull --platform linux/amd64 ghcr.io/tony855/s5m-master-agent-smartdns:dev
+docker save ghcr.io/tony855/s5m-master-agent-smartdns:dev -o s5m-agent-smartdns-amd64.tar
 sha256sum s5m-agent-smartdns-amd64.tar > s5m-agent-smartdns-amd64.tar.sha256
 ```
 
@@ -96,9 +96,9 @@ uname -m
 ### 5.2 拉取镜像
 
 ```bash
-sudo docker pull ghcr.io/tony855/s5m-agent-smartdns:dev
-sudo docker image ls ghcr.io/tony855/s5m-agent-smartdns
-sudo docker tag ghcr.io/tony855/s5m-agent-smartdns:dev s5m-agent:local
+sudo docker pull ghcr.io/tony855/s5m-master-agent-smartdns:dev
+sudo docker image ls ghcr.io/tony855/s5m-master-agent-smartdns
+sudo docker tag ghcr.io/tony855/s5m-master-agent-smartdns:dev s5m-agent:local
 ```
 
 若 GHCR 包设置为私有，先使用有读取 packages 权限的账号登录；不要把访问令牌写入脚本或公开日志。离线导入方式见第 4 节。
@@ -242,7 +242,7 @@ sudo bash <<'BASH'
 set -Eeuo pipefail
 NAME='s5m-agent'
 # 填写上面导入或拉取的精确 tag/digest。
-NEW_IMAGE_REF='ghcr.io/tony855/s5m-agent-smartdns@sha256:替换为已验证的digest'
+NEW_IMAGE_REF='ghcr.io/tony855/s5m-master-agent-smartdns@sha256:替换为已验证的digest'
 NEW_IMAGE_ID="$(docker image inspect --format '{{.Id}}' "$NEW_IMAGE_REF")"
 [[ "$NEW_IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "镜像不存在或 Image ID 无效" >&2; exit 1; }
 BACKUP="s5m-agent.rollback.$(date +%s)"
