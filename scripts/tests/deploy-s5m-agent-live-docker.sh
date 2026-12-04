@@ -68,7 +68,6 @@ RESTART_POLICY='no'
 ENABLE_PER_CLIENT_INGRESS='0'
 ENABLE_PER_CLIENT_INGRESS_IPV6='0'
 PORT_MAP=()
-DEVICE_MAP=()
 CAP_ADD=('--cap-add' 'NET_ADMIN' '--cap-add' 'NET_RAW')
 DEVICE_MAP=('--device' '/dev/net/tun:/dev/net/tun')
 EXTRA_ENVS=()
