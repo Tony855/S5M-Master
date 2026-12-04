@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-LOCK_FILE="${MIHOMO_UPDATE_LOCK_FILE:-/run/lock/s5m-server/mihomo-update.lock}"
-PENDING_FILE="${MIHOMO_UPDATE_PENDING_FILE:-/var/lib/s5m-server/.mihomo-update.pending}"
+LOCK_FILE="${MIHOMO_UPDATE_LOCK_FILE:-/run/lock/s5m-master-server/mihomo-update.lock}"
+PENDING_FILE="${MIHOMO_UPDATE_PENDING_FILE:-/var/lib/s5m-master-server/.mihomo-update.pending}"
 BACKUP_FILE="${MIHOMO_UPDATE_BACKUP_FILE:-/opt/mihomo/mihomo.bak}"
 BINARY_FILE="${MIHOMO_UPDATE_BINARY_FILE:-/opt/mihomo/mihomo}"
 MIHOMO_DIR="$(dirname "$BINARY_FILE")"
