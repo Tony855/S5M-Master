@@ -39,6 +39,7 @@ maintenance_attrs="$(docker exec "$container" psql -U "$maintenance_user" -d pos
 membership="$(docker exec "$container" psql -U "$maintenance_user" -d postgres -Atc "SELECT pg_has_role('$maintenance_user','$app_user','MEMBER')")"
 membership_admin_option="$(docker exec "$container" psql -U "$maintenance_user" -d postgres -Atc "SELECT admin_option FROM pg_auth_members WHERE roleid=(SELECT oid FROM pg_roles WHERE rolname='$app_user') AND member=(SELECT oid FROM pg_roles WHERE rolname='$maintenance_user')")"
 owner="$(docker exec "$container" psql -U "$maintenance_user" -d postgres -Atc "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='$database_name'")"
+product_identity="$(docker exec -e PGPASSWORD="$app_password" "$container" psql -h 127.0.0.1 -U "$app_user" -d "$database_name" -Atc "SELECT product_id FROM s5m_product_identity WHERE singleton=TRUE")"
 
 printf 'app role attributes: %s\n' "$app_attrs"
 printf 'maintenance role attributes: %s\n' "$maintenance_attrs"
@@ -51,6 +52,7 @@ printf 'database owner: %s\n' "$owner"
 [[ "$membership" == "t" ]]
 [[ "$membership_admin_option" == "f" ]]
 [[ "$owner" == "$app_user" ]]
+[[ "$product_identity" == "s5m_master" ]]
 
 connected_user="$(docker exec -e PGPASSWORD="$app_password" "$container" psql -h 127.0.0.1 -U "$app_user" -d "$database_name" -Atc "SELECT current_user")"
 [[ "$connected_user" == "$app_user" ]]
