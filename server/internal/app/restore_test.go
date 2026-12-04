@@ -25,7 +25,7 @@ func restoreRequest(t *testing.T, data []byte) *http.Request {
 }
 
 func TestRestoreBackupRejectsInvalidPostgresArchive(t *testing.T) {
-	app := &App{}
+	app := &App{cfg: Config{BackupDir: t.TempDir()}}
 	rec := httptest.NewRecorder()
 	app.handleRestoreBackup(rec, restoreRequest(t, []byte("not a PostgreSQL custom-format archive")))
 	if rec.Code != http.StatusBadRequest {
