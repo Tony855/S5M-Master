@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
+env_dir="$(mktemp -d)"
+env_file="$env_dir/compose.env"
+project="s5m-master-pg-ci"
+app_user="s5m_master_app"
+maintenance_user="s5m_master_maintenance"
+database_name="s5m_master"
+app_password="s5m-app-ci-password"
+admin_password="s5m-maintenance-ci-password"
+
+cat > "$env_file" <<EOF
+S5M_DATABASE_PASSWORD=$app_password
+S5M_DATABASE_ADMIN_PASSWORD=$admin_password
+S5M_ADMIN_PASSWORD=s5m-admin-ci-password
+S5M_JWT_SECRET=s5m-ci-jwt-secret-at-least-32-characters
+EOF
+
+compose=(docker compose --project-name "$project" --env-file "$env_file" -f "$repo_root/server/docker-compose.yml")
+cleanup() {
+  "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
+  rm -rf "$env_dir"
+}
+trap cleanup EXIT
+
+"${compose[@]}" up -d --wait postgres
+container="$("${compose[@]}" ps -q postgres)"
+test -n "$container"
+
+app_attrs="$(docker exec "$container" psql -U "$maintenance_user" -d postgres -Atc "SELECT rolcanlogin || ':' || rolsuper || ':' || rolcreatedb FROM pg_roles WHERE rolname='$app_user'")"
+maintenance_attrs="$(docker exec "$container" psql -U "$maintenance_user" -d postgres -Atc "SELECT rolcanlogin || ':' || rolsuper || ':' || rolcreatedb FROM pg_roles WHERE rolname='$maintenance_user'")"
+membership="$(docker exec "$container" psql -U "$maintenance_user" -d postgres -Atc "SELECT pg_has_role('$maintenance_user','$app_user','MEMBER')")"
+owner="$(docker exec "$container" psql -U "$maintenance_user" -d postgres -Atc "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='$database_name'")"
+
+[[ "$app_attrs" == "t:f:f" ]]
+[[ "$maintenance_attrs" == "t:f:t" ]]
+[[ "$membership" == "t" ]]
+[[ "$owner" == "$app_user" ]]
+
+connected_user="$(docker exec -e PGPASSWORD="$app_password" "$container" psql -h 127.0.0.1 -U "$app_user" -d "$database_name" -Atc "SELECT current_user")"
+[[ "$connected_user" == "$app_user" ]]
+
+echo "PostgreSQL Compose bootstrap passed for $database_name with isolated roles."
