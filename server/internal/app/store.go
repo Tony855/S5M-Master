@@ -180,7 +180,7 @@ func (s *Store) migrate() error {
 		_, _ = conn.ExecContext(unlockCtx, "SELECT pg_advisory_unlock(741236987)")
 	}()
 
-	if _, err := s.db.ExecContext(ctx, `
+	if _, err := conn.ExecContext(ctx, `
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version BIGINT PRIMARY KEY,
 			checksum TEXT NOT NULL,
@@ -213,7 +213,7 @@ func (s *Store) migrate() error {
 		digest := sha256.Sum256(migrationSQL)
 		checksum := hex.EncodeToString(digest[:])
 		var appliedChecksum string
-		err = s.db.QueryRowContext(ctx, "SELECT checksum FROM schema_migrations WHERE version=$1", version).Scan(&appliedChecksum)
+		err = conn.QueryRowContext(ctx, "SELECT checksum FROM schema_migrations WHERE version=$1", version).Scan(&appliedChecksum)
 		if err == nil {
 			if appliedChecksum != checksum {
 				return fmt.Errorf("PostgreSQL 迁移 %d 内容校验失败：已应用迁移文件不可修改", version)
@@ -223,7 +223,7 @@ func (s *Store) migrate() error {
 		if err != sql.ErrNoRows {
 			return fmt.Errorf("检查 PostgreSQL 迁移版本 %d 失败: %w", version, err)
 		}
-		tx, err := s.db.BeginTxx(ctx, nil)
+		tx, err := conn.BeginTx(ctx, nil)
 		if err != nil {
 			return fmt.Errorf("启动 PostgreSQL 迁移 %s 事务失败: %w", file, err)
 		}
