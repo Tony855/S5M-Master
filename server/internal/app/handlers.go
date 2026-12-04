@@ -1146,8 +1146,8 @@ func isGzipHeader(header []byte) bool {
 	return len(header) >= 2 && header[0] == 0x1f && header[1] == 0x8b
 }
 
-const mihomoServerUpdateLockPath = "/run/lock/s5m-server/mihomo-update.lock"
-const mihomoUpdateJournalPath = "/var/lib/s5m-server/.mihomo-update.pending"
+const mihomoServerUpdateLockPath = "/run/lock/s5m-master-server/mihomo-update.lock"
+const mihomoUpdateJournalPath = "/var/lib/s5m-master-server/.mihomo-update.pending"
 
 var mihomoServerUpdateMu sync.Mutex
 
