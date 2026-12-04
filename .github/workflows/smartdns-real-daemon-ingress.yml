@@ -113,6 +113,8 @@ jobs:
             scripts/lab/smartdns-dns-ingress/dns-wire-query.py \
             scripts/lab/smartdns-dns-ingress/test_dns_wire_query.py
           python3 -m unittest discover -s scripts/lab/smartdns-dns-ingress -p 'test_dns_wire_query.py' -v
+          python3 -m unittest discover -s scripts/lab/smartdns-dns-ingress -p 'test_ipv6_routed_probe.py' -v
+          python3 -m unittest discover -s scripts/host-ingress -p 'test_network_lifecycle.py' -v
           bash -n scripts/lab/smartdns-dns-ingress/run-smartdns-routed.sh
           bash -n scripts/lab/smartdns-dns-ingress/run-smartdns-tls-verify.sh
       - name: Build the pinned SmartDNS daemon
@@ -126,6 +128,32 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y nftables tcpdump
+      - name: Enable IPv6 on Docker default bridge for dual-stack ingress acceptance
+        run: |
+          sudo python3 - <<'PY'
+          import json
+          from pathlib import Path
+          path = Path("/etc/docker/daemon.json")
+          config = json.loads(path.read_text()) if path.exists() else {}
+          if not isinstance(config, dict):
+              raise SystemExit("Docker daemon.json must contain a JSON object")
+          config["ipv6"] = True
+          config["fixed-cidr-v6"] = "fd31:5:17::/64"
+          config["ip6tables"] = True
+          tmp = path.with_suffix(".json.s5m-tmp")
+          tmp.write_text(json.dumps(config, indent=2) + "\\n")
+          tmp.chmod(0o644)
+          tmp.replace(path)
+          PY
+          sudo systemctl restart docker
+          for attempt in $(seq 1 30); do
+            if docker info >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          docker info >/dev/null
+          docker network inspect bridge --format '{{.EnableIPv6}} {{.IPAM.Config}}'
+          docker network inspect bridge --format '{{.EnableIPv6}}' | grep -qx true
+          docker network inspect bridge --format '{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}}{{end}}' | grep -q 'fd31:5:17::/64'
       - name: Build isolated SmartDNS test image
         run: docker build --tag s5m-smartdns-routed-lab scripts/lab/smartdns-dns-ingress
       - name: Verify real SmartDNS client-IP group selection over routed ingress
