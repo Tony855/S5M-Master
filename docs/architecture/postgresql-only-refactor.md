@@ -5,7 +5,7 @@
 This repository's Go management server will use PostgreSQL as its only supported application database.
 
 - PostgreSQL 17+ is the supported database.
-- Use pgx v5 + sqlx for PostgreSQL access and an embedded, forward-only SQL migration runner with advisory locking. Do not use a migration dependency that reintroduces SQLite into the module graph.
+- Use the pgx v5 stdlib driver through database/sql, with project-owned PostgreSQL placeholder rebinding and an embedded, forward-only SQL migration runner with advisory locking. Do not use a migration dependency that reintroduces SQLite into the module graph.
 - SQLite is retired completely: no SQLite runtime driver, SQLite schema, compatibility mode, fallback mode, import path, or SQLite data migration.
 - Existing SQLite files and their contents are intentionally abandoned. A fresh PostgreSQL database is initialized from the repository's canonical migrations.
 - Agent runtime processes and Mihomo do not connect to PostgreSQL. Only this repository's management server accesses its own database.
