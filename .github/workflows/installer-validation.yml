@@ -225,21 +225,21 @@ jobs:
           # Installer and the running API updater must share one cross-process lock.
           transaction = Path("scripts/server-installer/20-transaction.sh").read_text(encoding="utf-8")
           handlers = Path("server/internal/app/handlers.go").read_text(encoding="utf-8")
-          assert 'MIHOMO_UPDATE_LOCK="/run/lock/s5m-server/mihomo-update.lock"' in transaction
+          assert 'MIHOMO_UPDATE_LOCK="/run/lock/s5m-master-server/mihomo-update.lock"' in transaction
           assert 'systemd-tmpfiles --create "$TMPFILES_CONF"' in transaction
-          assert 'TMPFILES_CONF="/etc/tmpfiles.d/s5m-server.conf"' in transaction
+          assert 'TMPFILES_CONF="/etc/tmpfiles.d/s5m-master-server.conf"' in transaction
           assert 'server-user-absent' in transaction
           assert 'runtime-lock.acl' in transaction
           assert 'root:s5m-server:660' in transaction
           assert 'mihomo-update.pending' in transaction
-          assert 'mihomoServerUpdateLockPath = "/run/lock/s5m-server/mihomo-update.lock"' in handlers
+          assert 'mihomoServerUpdateLockPath = "/run/lock/s5m-master-server/mihomo-update.lock"' in handlers
           lock_helper = Path("scripts/server-installer/with-mihomo-update-lock.py").read_text(encoding="utf-8")
           assert 'O_NOFOLLOW' in lock_helper
           assert 'LEGACY_LOCK' in lock_helper
           tmpfiles = Path("scripts/server-installer/s5m-server-tmpfiles.conf").read_text(encoding="utf-8")
           assert 's5m-server/mihomo-update.lock' in tmpfiles
-          assert 'z /run/lock/s5m-server 0755 root root -' in tmpfiles
-          assert 'z /run/lock/s5m-server/mihomo-update.lock 0660 root s5m-server -' in tmpfiles
+          assert 'z /run/lock/s5m-master-server 0755 root root -' in tmpfiles
+          assert 'z /run/lock/s5m-master-server/mihomo-update.lock 0660 root s5m-server -' in tmpfiles
           assert 'with-mihomo-update-lock.py' in installer_entry
           assert 'with-mihomo-update-lock.py" -- bash "$0" "$@"' in installer_entry
           assert 'syscall.Flock' in handlers
