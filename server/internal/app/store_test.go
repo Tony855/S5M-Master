@@ -76,9 +76,7 @@ func TestSaveNodeConfigsRollsBackWholeBatchOnFailure(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed node configs: %v", err)
 	}
-	if _, err := store.db.Exec(`CREATE TRIGGER fail_node_b_update BEFORE UPDATE ON node_configs
-		WHEN OLD.machine_code = 'node-b'
-		BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END`); err != nil {
+	if _, err := store.db.Exec(`ALTER TABLE node_configs ADD CONSTRAINT test_reject_node_b CHECK (machine_code <> 'node-b')`); err != nil {
 		t.Fatalf("create failure trigger: %v", err)
 	}
 
@@ -123,15 +121,6 @@ func TestDeleteAgentBindingRemovesLiveTemplateBindingAndAgentSettings(t *testing
 	}
 	defer store.db.Close()
 
-	if _, err := store.db.Exec(`CREATE TABLE node_template_bindings (
-		machine_code TEXT PRIMARY KEY,
-		template_version INTEGER NOT NULL DEFAULT 0,
-		config_sha256 TEXT NOT NULL DEFAULT '',
-		source TEXT NOT NULL DEFAULT 'template',
-		updated_at TEXT NOT NULL DEFAULT ''
-	)`); err != nil {
-		t.Fatalf("create template binding table: %v", err)
-	}
 	if err := store.UpdateSettings(map[string]string{
 		"agent_machine_node-a":        "dedicated-token",
 		"agent_lastseen_node-a":       "123",
