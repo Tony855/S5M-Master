@@ -3,17 +3,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 
-scan_paths=(
-  server
-  scripts/server-installer
-  scripts/tests
-  docs
-  .github/workflows
-)
+scan_paths=(.)
 
 pattern='github\.com/jmoiron/sqlx|github\.com/pressly/goose|modernc\.org/sqlite|github\.com/mattn/go-sqlite3|sqlite_master|PRAGMA[[:space:]]|AUTOINCREMENT|INSERT[[:space:]]+OR[[:space:]]+(IGNORE|REPLACE)|last_insert_rowid|LastInsertId|sqlite3[[:space:]]+\.backup'
 
-if grep -R -nE --exclude=assert-postgresql-only.sh "$pattern" "${scan_paths[@]}"; then
+if grep -R -nE --exclude-dir=.git --exclude=assert-postgresql-only.sh "$pattern" "${scan_paths[@]}"; then
   echo "SQLite runtime, SQL, or migration coupling remains in PostgreSQL-only paths." >&2
   exit 1
 fi
