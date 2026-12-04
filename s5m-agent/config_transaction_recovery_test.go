@@ -533,3 +533,137 @@ func TestRejectDuplicateJSONKeysChecksNestedObjectsWithoutCrossObjectCollisions(
 		t.Fatal("escaped duplicate member in nested array object must be rejected")
 	}
 }
+
+
+// TestConfigTransactionCrashSubprocessHelper exits without running defers at
+// selected durable transaction boundaries. The parent test then starts a new
+// Agent process path and verifies prepared rollback vs committed preservation.
+func TestConfigTransactionCrashSubprocessHelper(t *testing.T) {
+	if os.Getenv("S5M_TEST_CONFIG_TRANSACTION_CRASH_CHILD") != "1" {
+		return
+	}
+	dir := os.Getenv("MIHOMO_HOME")
+	if dir == "" {
+		t.Fatal("MIHOMO_HOME is required")
+	}
+	smartDNSConfigPath = filepath.Join(dir, "smartdns.conf")
+	stage := os.Getenv("S5M_TEST_CONFIG_TRANSACTION_CRASH_STAGE")
+
+	transactionMergeMihomo = func(_ []byte, _ string) (bool, error) {
+		if err := atomicWriteFile(mihomoConfigPath(), []byte("candidate-mihomo"), 0600); err != nil {
+			return false, err
+		}
+		if err := atomicWriteFile(managedRouteCIDRsPath(), []byte("candidate-routes"), 0600); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	transactionReloadMihomo = func() error { return nil }
+	transactionWaitSmartDNSHealthy = func(time.Duration) bool { return true }
+	transactionApplySmartDNS = func(data []byte, _ bool) (string, error) {
+		if err := atomicWriteFile(smartDNSConfigPath, data, 0600); err != nil {
+			return "", err
+		}
+		if stage == "after-smartdns" {
+			os.Exit(77)
+		}
+		return "", nil
+	}
+	transactionWriteControllerConfig = func(data []byte) error {
+		if err := atomicWriteFile(controllerConfigPath(), data, 0600); err != nil {
+			return err
+		}
+		if stage == "after-controller" {
+			os.Exit(78)
+		}
+		return nil
+	}
+	actualWriteJournal := transactionWriteRecoveryRecord
+	transactionWriteRecoveryRecord = func(record configTransactionRecoveryRecord) error {
+		if err := actualWriteJournal(record); err != nil {
+			return err
+		}
+		if stage == "after-commit" && record.Phase == "committed" {
+			os.Exit(79)
+		}
+		return nil
+	}
+
+	if err := applyAgentConfigTransactionWithSmartDNSApply(
+		[]byte("candidate-mihomo-yaml"),
+		[]byte("candidate-smartdns"),
+		true,
+		"",
+		false,
+		[]byte("candidate-controller"),
+		false,
+		transactionApplySmartDNS,
+		nil,
+	); err != nil {
+		t.Fatalf("run crash-injected joint transaction: %v", err)
+	}
+	t.Fatalf("crash injection stage %q did not terminate the child", stage)
+}
+
+func TestConfigTransactionCrashBoundariesRecoverAsAtomicSet(t *testing.T) {
+	stages := []struct {
+		name       string
+		exitCode   int
+		committed  bool
+	}{
+		{name: "after-smartdns", exitCode: 77},
+		{name: "after-controller", exitCode: 78},
+		{name: "after-commit", exitCode: 79, committed: true},
+	}
+	for _, stage := range stages {
+		t.Run(stage.name, func(t *testing.T) {
+			dir, _ := setupConfigTransactionFixture(t)
+			cmd := exec.Command(os.Args[0], "-test.run=^TestConfigTransactionCrashSubprocessHelper$")
+			cmd.Env = append(os.Environ(),
+				"S5M_TEST_CONFIG_TRANSACTION_CRASH_CHILD=1",
+				"S5M_TEST_CONFIG_TRANSACTION_CRASH_STAGE="+stage.name,
+				"MIHOMO_HOME="+dir,
+			)
+			output, err := cmd.CombinedOutput()
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != stage.exitCode {
+				t.Fatalf("crash subprocess exit = %v, want code %d; output=%s", err, stage.exitCode, output)
+			}
+
+			// This is the same recovery entrypoint called before supervised
+			// services start after a real Agent/container process restart.
+			if err := recoverInterruptedConfigTransactionBeforeServices(); err != nil {
+				t.Fatalf("recover %s transaction after process exit: %v", stage.name, err)
+			}
+
+			want := map[string]string{
+				"smartdns.conf": "old-smartdns",
+				"config.yaml": "old-mihomo",
+				"controller-route-cidrs.json": "[\"192.0.2.10/32\"]",
+				"controller-config.yaml": "old-controller-hash",
+			}
+			if stage.committed {
+				want = map[string]string{
+					"smartdns.conf": "candidate-smartdns",
+					"config.yaml": "candidate-mihomo",
+					"controller-route-cidrs.json": "candidate-routes",
+					"controller-config.yaml": "candidate-controller",
+				}
+			}
+			for name, expected := range want {
+				got, readErr := os.ReadFile(filepath.Join(dir, name))
+				if readErr != nil || string(got) != expected {
+					t.Fatalf("%s after %s recovery = %q, err=%v; want %q", name, stage.name, got, readErr, expected)
+				}
+			}
+			if _, err := os.Lstat(configTransactionRecoveryPath()); !os.IsNotExist(err) {
+				t.Fatalf("%s recovery journal should be removed only after full reconciliation: %v", stage.name, err)
+			}
+			for _, name := range []string{"smartdns.conf.previous", "config.yaml.previous", "controller-route-cidrs.json.previous", "controller-config.yaml.previous"} {
+				if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+					t.Fatalf("%s left transaction sidecar %s after reconciliation: %v", stage.name, name, err)
+				}
+			}
+		})
+	}
+}

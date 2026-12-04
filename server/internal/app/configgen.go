@@ -821,6 +821,22 @@ func restoreAgentDNSNameserver(yml, fallbackYML string) (string, bool, error) {
 	return yml, false, nil
 }
 
+// removeSmartDNSFallback disables Mihomo's parallel fallback pool while SmartDNS
+// is healthy. SmartDNS owns DNS answer selection and caching in this mode; leaving
+// fallback/fallback-filter active creates a second independent answer path and can
+// bypass the configured SmartDNS upstream policy. The unhealthy-runtime path
+// deliberately keeps its independent resolvers and does not call this helper.
+func removeSmartDNSFallback(dns *yaml.Node) {
+	if dns == nil || dns.Kind != yaml.MappingNode { return }
+	kept := make([]*yaml.Node, 0, len(dns.Content))
+	for i := 0; i+1 < len(dns.Content); i += 2 {
+		key := dns.Content[i].Value
+		if key == "fallback" || key == "fallback-filter" { continue }
+		kept = append(kept, dns.Content[i], dns.Content[i+1])
+	}
+	dns.Content = kept
+}
+
 // routeAgentDNSViaSmartDNS changes only the ordinary nameserver list. Bootstrap
 // and proxy-server DNS stay on literal IP resolvers to avoid resolver loops.
 func routeAgentDNSViaSmartDNS(yml string) (string, error) {
@@ -837,6 +853,7 @@ func routeAgentDNSViaSmartDNS(yml string) (string, error) {
 		if root.Content[i].Value == "dns" { dns = root.Content[i+1]; break }
 	}
 	if dns == nil || dns.Kind != yaml.MappingNode { return "", fmt.Errorf("Agent DNS 配置缺少 dns 对象") }
+	removeSmartDNSFallback(dns)
 	var nameserver *yaml.Node
 	for i := 0; i+1 < len(dns.Content); i += 2 {
 		if dns.Content[i].Value == "nameserver" { nameserver = dns.Content[i+1]; break }
@@ -875,6 +892,7 @@ func routeAgentDNSViaSmartDNSWithDomestic(yml string) (string, error) {
 	if dns == nil || dns.Kind != yaml.MappingNode {
 		return "", fmt.Errorf("Agent DNS 配置缺少 dns 对象")
 	}
+	removeSmartDNSFallback(dns)
 	setScalar := func(mapping *yaml.Node, key, value string) error {
 		if mapping == nil || mapping.Kind != yaml.MappingNode { return fmt.Errorf("%s 必须是 YAML 对象", key) }
 		for i := 0; i+1 < len(mapping.Content); i += 2 {

@@ -74,6 +74,20 @@ func TestValidateAgentSmartDNSConfigSnapshotRequiresTLSHostVerification(t *testi
 	}
 }
 
+func TestValidateAgentSmartDNSConfigSnapshotRejectsTLSCertificateVerificationBypass(t *testing.T) {
+	valid := validAgentSmartDNSConfigSnapshotForTest()
+	original := "server-tls 1.1.1.1:853 -host-name cloudflare-dns.com -tls-host-verify cloudflare-dns.com -group s5m-smartdns-group-10001 -proxy s5m-smartdns-10001 -exclude-default-group"
+	for _, flag := range []string{"-no-check-certificate", "-k"} {
+		t.Run(flag, func(t *testing.T) {
+			line := original + " " + flag
+			config := strings.Replace(valid, original, line, 1)
+			if err := validateAgentSmartDNSConfigSnapshot(config); err == nil {
+				t.Fatalf("TLS verification bypass flag %q must be rejected", flag)
+			}
+		})
+	}
+}
+
 func TestValidateAgentSmartDNSConfigSnapshotRejectsMismatchedOrDuplicateTLSNames(t *testing.T) {
 	valid := validAgentSmartDNSConfigSnapshotForTest()
 	original := "server-tls 1.1.1.1:853 -host-name cloudflare-dns.com -tls-host-verify cloudflare-dns.com -group s5m-smartdns-group-10001 -proxy s5m-smartdns-10001 -exclude-default-group"

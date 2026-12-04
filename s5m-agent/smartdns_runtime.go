@@ -431,6 +431,8 @@ func validateSmartDNSUpstreamEndpoint(directive, endpoint string, options []stri
 	hostNameCount, verifyNameCount := 0, 0
 	for i := 0; i < len(options); i++ {
 		switch options[i] {
+		case "-no-check-certificate", "-k":
+			return fmt.Errorf("禁止关闭上游 TLS 证书校验（%s）", options[i])
 		case "-host-name":
 			hostNameCount++
 			if i+1 >= len(options) || !validSmartDNSTLSName(options[i+1]) {

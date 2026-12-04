@@ -236,6 +236,16 @@ fi
 [[ "$(cat "$TMP/state")" == "s5m-agent|running" ]]
 grep -Eq '^rename s5m-agent-rollback-[^ ]+ s5m-agent$' "$TMP/docker.log"
 
+# The restored old container must be checked after docker start; a successful
+# start command alone is not sufficient evidence that rollback completed.
+restore_start_line="$(grep -n '^start s5m-agent$' "$TMP/docker.log" | tail -n1 | cut -d: -f1)"
+restore_health_line="$(grep -nF 'inspect s5m-agent --format {{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}' "$TMP/docker.log" | tail -n1 | cut -d: -f1)"
+[[ -n "$restore_start_line" && -n "$restore_health_line" && "$restore_health_line" -gt "$restore_start_line" ]] || {
+  echo "restored old container was not health-checked after restart" >&2
+  cat "$TMP/docker.log" >&2
+  exit 1
+}
+
 # If archive extraction fails, never start the old container against an empty
 # or partial data directory. Keep its stopped rollback copy and archive.
 mkdir -p "$TMP/restore-failure-data"

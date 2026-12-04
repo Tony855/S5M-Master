@@ -20,6 +20,25 @@ func TestHealthcheckRequiresSmartDNSWhenEnabled(t *testing.T) {
 	runHealthcheckFixture(t, false, true)
 }
 
+func TestSmartDNSDisabledHealthcheckAcceptsNOERRORNODATAForAAAA(t *testing.T) {
+	config := `{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true,"connected":true}`
+	// The standalone Mihomo fallback path must use the same valid AAAA response semantics.
+	runHealthcheckFixtureWithAgentConfig(t, true, false, true, config, false, false, false, true)
+}
+
+func TestSmartDNSHealthcheckAcceptsNOERRORNODATAForAAAA(t *testing.T) {
+	config := `{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true,"connected":true}`
+	// NOERROR/NODATA is a valid DNS response even when the queried name has no AAAA record.
+	runHealthcheckFixtureWithAgentConfig(t, false, true, true, config, false, false, false, true)
+}
+
+func TestSmartDNSHealthcheckRejectsNXDOMAINForMihomoAAAA(t *testing.T) {
+	config := `{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true,"connected":true}`
+	// NXDOMAIN is not a healthy response for a known existing domain. NOERROR/NODATA
+	// remains acceptable because IPv4-only upstreams may legitimately lack AAAA.
+	runHealthcheckFixtureWithAgentConfig(t, false, true, false, config, false, true, true)
+}
+
 func TestHealthcheckAllowsUnboundBootstrapWithoutSmartDNSListener(t *testing.T) {
 	config := `{"config_exists":false,"config_readable":true,"config_valid":true,"has_token":false,"connected":false}`
 	// SmartDNS waits for the host ingress attestation and is intentionally stopped
@@ -42,7 +61,9 @@ func runHealthcheckFixtureExpected(t *testing.T, disabled, smartDNSRunning, want
 		`{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true,"connected":true}`, false)
 }
 
-func runHealthcheckFixtureWithAgentConfig(t *testing.T, disabled, smartDNSRunning, wantSuccess bool, agentConfig string, digFail bool) {
+func runHealthcheckFixtureWithAgentConfig(t *testing.T, disabled, smartDNSRunning, wantSuccess bool, agentConfig string, digFail bool, extra ...bool) {
+	mockNXDomain := len(extra) > 0 && extra[0]
+	smartDNSOnly := len(extra) > 1 && extra[1]
 	t.Helper()
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "data")
@@ -65,14 +86,16 @@ func runHealthcheckFixtureWithAgentConfig(t *testing.T, disabled, smartDNSRunnin
 	stubs := map[string]string{
 		"wget": "#!/bin/sh\nprintf '%s\\n' \"$MOCK_AGENT_CONFIG\"\nexit 0\n",
 		"pidof": "#!/bin/sh\ncase \"$1\" in mihomo) exit 0 ;; smartdns) [ \"$MOCK_SMARTDNS\" = 1 ] ;; *) exit 1 ;; esac\n",
-		"dig": "#!/bin/sh\n[ \"$MOCK_DIG_FAIL\" != 1 ] || exit 1\nfor arg in \"$@\"; do last=\"$arg\"; done\ncase \"$last\" in AAAA) echo 2001:db8::1 ;; *) echo 192.0.2.1 ;; esac\n",
+		"dig": "#!/bin/sh\n[ \"$MOCK_DIG_FAIL\" != 1 ] || exit 1\nif [ \"$MOCK_DNS_NXDOMAIN\" = 1 ]; then case \" $* \" in *\" -p 5353 \"*\" AAAA \"*) echo ';; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN'; exit 0 ;; esac; fi\nif [ \"$MOCK_DNS_NODATA\" = 1 ]; then case \" $* \" in *\" +noall \"*\" AAAA \"*) echo ';; ->>HEADER<<- opcode: QUERY, status: NOERROR'; exit 0 ;; esac; fi\nfor arg in \"$@\"; do last=\"$arg\"; done\ncase \"$last\" in AAAA) echo 2001:db8::1 ;; *) echo 192.0.2.1 ;; esac\n",
 	}
 	for name, content := range stubs {
 		path := filepath.Join(binDir, name)
 		if err := os.WriteFile(path, []byte(content), 0700); err != nil { t.Fatal(err) }
 	}
 
-	for _, scriptName := range []string{"healthcheck.sh", filepath.Join("smartdns", "healthcheck.sh")} {
+	scriptNames := []string{"healthcheck.sh", filepath.Join("smartdns", "healthcheck.sh")}
+	if smartDNSOnly { scriptNames = scriptNames[1:] }
+	for _, scriptName := range scriptNames {
 		t.Run(scriptName, func(t *testing.T) {
 			script, err := os.ReadFile(scriptName)
 			if err != nil { t.Fatal(err) }
@@ -88,6 +111,8 @@ func runHealthcheckFixtureWithAgentConfig(t *testing.T, disabled, smartDNSRunnin
 				"MOCK_SMARTDNS="+map[bool]string{true:"1", false:"0"}[smartDNSRunning],
 				"MOCK_AGENT_CONFIG="+agentConfig,
 				"MOCK_DIG_FAIL="+map[bool]string{true:"1", false:"0"}[digFail],
+				"MOCK_DNS_NXDOMAIN="+map[bool]string{true:"1", false:"0"}[mockNXDomain],
+				"MOCK_DNS_NODATA="+map[bool]string{true:"1", false:"0"}[len(extra) > 2 && extra[2]],
 			)
 			output, err := cmd.CombinedOutput()
 			if wantSuccess && err != nil {

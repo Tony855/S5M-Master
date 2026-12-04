@@ -529,6 +529,17 @@ func TestValidateSmartDNSConfigRestrictsPersistentCachePathsAndOptions(t *testin
 	}
 }
 
+func TestValidateSmartDNSConfigRejectsTLSCertificateVerificationBypass(t *testing.T) {
+	for _, flag := range []string{"-no-check-certificate", "-k"} {
+		t.Run(flag, func(t *testing.T) {
+			config := []byte("bind 127.0.0.1:6053\nbind-tcp 127.0.0.1:6053\nserver-tls 1.1.1.1:853 -host-name cloudflare-dns.com -tls-host-verify cloudflare-dns.com " + flag + "\n")
+			if err := validateSmartDNSConfig(config); err == nil {
+				t.Fatalf("TLS verification bypass flag %q must be rejected", flag)
+			}
+		})
+	}
+}
+
 func TestValidateSmartDNSConfigRequiresEncryptedUpstream(t *testing.T) {
 	secure := []byte("bind 127.0.0.1:6053\nbind-tcp 127.0.0.1:6053\nserver-tls 1.1.1.1:853 -host-name cloudflare-dns.com -tls-host-verify cloudflare-dns.com\n")
 	if err := validateSmartDNSConfig(secure); err != nil {

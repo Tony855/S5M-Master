@@ -59,6 +59,8 @@ func validateAgentSmartDNSTLSOptions(options []string, lineNo int) (string, erro
 	hostNameCount, verifyNameCount := 0, 0
 	for i := 0; i < len(options); i++ {
 		switch options[i] {
+		case "-no-check-certificate", "-k":
+			return "", fmt.Errorf("TLS certificate verification bypass is forbidden at line %d", lineNo)
 		case "-host-name":
 			hostNameCount++
 			if i+1 >= len(options) || !validAgentSmartDNSTLSName(options[i+1]) {
