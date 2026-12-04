@@ -3,17 +3,110 @@ package app
 import (
 	"context"
 	"database/sql"
-
-	"github.com/jmoiron/sqlx"
+	"strconv"
+	"strings"
 )
 
-func bindPostgres(query string) string { return sqlx.Rebind(sqlx.DOLLAR, query) }
+// bindPostgres converts database/sql-style '?' parameters to PostgreSQL
+// numbered parameters. It ignores question marks inside quoted strings,
+// quoted identifiers, dollar-quoted bodies, and SQL comments.
+func bindPostgres(query string) string {
+	var out strings.Builder
+	out.Grow(len(query) + 8)
+	next := 1
+	for i := 0; i < len(query); {
+		switch {
+		case query[i] == '\'':
+			start := i
+			i++
+			for i < len(query) {
+				if query[i] == '\'' {
+					i++
+					if i < len(query) && query[i] == '\'' {
+						i++
+						continue
+					}
+					break
+				}
+				if query[i] == '\\' && i+1 < len(query) {
+					i += 2
+					continue
+				}
+				i++
+			}
+			out.WriteString(query[start:i])
+		case query[i] == '"':
+			start := i
+			i++
+			for i < len(query) {
+				if query[i] == '"' {
+					i++
+					if i < len(query) && query[i] == '"' {
+						i++
+						continue
+					}
+					break
+				}
+				i++
+			}
+			out.WriteString(query[start:i])
+		case i+1 < len(query) && query[i:i+2] == "--":
+			start := i
+			for i < len(query) && query[i] != '\n' {
+				i++
+			}
+			out.WriteString(query[start:i])
+		case i+1 < len(query) && query[i:i+2] == "/*":
+			start := i
+			i += 2
+			depth := 1
+			for i < len(query) && depth > 0 {
+				switch {
+				case i+1 < len(query) && query[i:i+2] == "/*":
+					depth++
+					i += 2
+				case i+1 < len(query) && query[i:i+2] == "*/":
+					depth--
+					i += 2
+				default:
+					i++
+				}
+			}
+			out.WriteString(query[start:i])
+		case query[i] == '$':
+			// Preserve PostgreSQL dollar-quoted strings (e.g. $$...$$, $tag$...$tag$).
+			j := i + 1
+			for j < len(query) && (query[j] == '_' || query[j] >= 'a' && query[j] <= 'z' || query[j] >= 'A' && query[j] <= 'Z' || query[j] >= '0' && query[j] <= '9') {
+				j++
+			}
+			if j < len(query) && query[j] == '$' {
+				tag := query[i : j+1]
+				rel := strings.Index(query[j+1:], tag)
+				if rel >= 0 {
+					end := j + 1 + rel + len(tag)
+					out.WriteString(query[i:end])
+					i = end
+					continue
+				}
+			}
+			out.WriteByte(query[i])
+			i++
+		case query[i] == '?':
+			out.WriteByte('$')
+			out.WriteString(strconv.Itoa(next))
+			next++
+			i++
+		default:
+			out.WriteByte(query[i])
+			i++
+		}
+	}
+	return out.String()
+}
 
-// postgresDB centralizes sqlx placeholder rebinding. The existing store SQL
-// uses database/sql-style '?' placeholders; PostgreSQL requires $1, $2, ....
-// Every Store and App query must pass through this wrapper so transactions,
-// handlers and background workers behave consistently.
-type postgresDB struct{ *sqlx.DB }
+// postgresDB centralizes PostgreSQL parameter rebinding for the store and
+// management handlers. It uses only database/sql and the pgx stdlib driver.
+type postgresDB struct{ *sql.DB }
 
 func (db *postgresDB) Exec(query string, args ...any) (sql.Result, error) {
 	return db.DB.Exec(bindPostgres(query), args...)
@@ -33,50 +126,26 @@ func (db *postgresDB) QueryRow(query string, args ...any) *sql.Row {
 func (db *postgresDB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	return db.DB.QueryRowContext(ctx, bindPostgres(query), args...)
 }
-func (db *postgresDB) Queryx(query string, args ...any) (*sqlx.Rows, error) {
-	return db.DB.Queryx(bindPostgres(query), args...)
-}
-func (db *postgresDB) QueryxContext(ctx context.Context, query string, args ...any) (*sqlx.Rows, error) {
-	return db.DB.QueryxContext(ctx, bindPostgres(query), args...)
-}
-func (db *postgresDB) QueryRowx(query string, args ...any) *sqlx.Row {
-	return db.DB.QueryRowx(bindPostgres(query), args...)
-}
-func (db *postgresDB) QueryRowxContext(ctx context.Context, query string, args ...any) *sqlx.Row {
-	return db.DB.QueryRowxContext(ctx, bindPostgres(query), args...)
-}
-func (db *postgresDB) Get(dest any, query string, args ...any) error {
-	return db.DB.Get(dest, bindPostgres(query), args...)
-}
-func (db *postgresDB) GetContext(ctx context.Context, dest any, query string, args ...any) error {
-	return db.DB.GetContext(ctx, dest, bindPostgres(query), args...)
-}
-func (db *postgresDB) Select(dest any, query string, args ...any) error {
-	return db.DB.Select(dest, bindPostgres(query), args...)
-}
-func (db *postgresDB) SelectContext(ctx context.Context, dest any, query string, args ...any) error {
-	return db.DB.SelectContext(ctx, dest, bindPostgres(query), args...)
-}
-func (db *postgresDB) Preparex(query string) (*sqlx.Stmt, error) {
-	return db.DB.Preparex(bindPostgres(query))
+func (db *postgresDB) Preparex(query string) (*sql.Stmt, error) {
+	return db.DB.Prepare(bindPostgres(query))
 }
 func (db *postgresDB) Beginx() (*postgresTx, error) {
-	tx, err := db.DB.Beginx()
+	tx, err := db.DB.Begin()
 	if err != nil {
 		return nil, err
 	}
 	return &postgresTx{Tx: tx}, nil
 }
 func (db *postgresDB) BeginTxx(ctx context.Context, opts *sql.TxOptions) (*postgresTx, error) {
-	tx, err := db.DB.BeginTxx(ctx, opts)
+	tx, err := db.DB.BeginTx(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
 	return &postgresTx{Tx: tx}, nil
 }
 
-// postgresTx applies the same placeholder conversion inside transactions.
-type postgresTx struct{ *sqlx.Tx }
+// postgresTx applies identical parameter rebinding inside transactions.
+type postgresTx struct{ *sql.Tx }
 
 func (tx *postgresTx) Exec(query string, args ...any) (sql.Result, error) {
 	return tx.Tx.Exec(bindPostgres(query), args...)
@@ -96,30 +165,6 @@ func (tx *postgresTx) QueryRow(query string, args ...any) *sql.Row {
 func (tx *postgresTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	return tx.Tx.QueryRowContext(ctx, bindPostgres(query), args...)
 }
-func (tx *postgresTx) Queryx(query string, args ...any) (*sqlx.Rows, error) {
-	return tx.Tx.Queryx(bindPostgres(query), args...)
-}
-func (tx *postgresTx) QueryxContext(ctx context.Context, query string, args ...any) (*sqlx.Rows, error) {
-	return tx.Tx.QueryxContext(ctx, bindPostgres(query), args...)
-}
-func (tx *postgresTx) QueryRowx(query string, args ...any) *sqlx.Row {
-	return tx.Tx.QueryRowx(bindPostgres(query), args...)
-}
-func (tx *postgresTx) QueryRowxContext(ctx context.Context, query string, args ...any) *sqlx.Row {
-	return tx.Tx.QueryRowxContext(ctx, bindPostgres(query), args...)
-}
-func (tx *postgresTx) Get(dest any, query string, args ...any) error {
-	return tx.Tx.Get(dest, bindPostgres(query), args...)
-}
-func (tx *postgresTx) GetContext(ctx context.Context, dest any, query string, args ...any) error {
-	return tx.Tx.GetContext(ctx, dest, bindPostgres(query), args...)
-}
-func (tx *postgresTx) Select(dest any, query string, args ...any) error {
-	return tx.Tx.Select(dest, bindPostgres(query), args...)
-}
-func (tx *postgresTx) SelectContext(ctx context.Context, dest any, query string, args ...any) error {
-	return tx.Tx.SelectContext(ctx, dest, bindPostgres(query), args...)
-}
-func (tx *postgresTx) Preparex(query string) (*sqlx.Stmt, error) {
-	return tx.Tx.Preparex(bindPostgres(query))
+func (tx *postgresTx) Preparex(query string) (*sql.Stmt, error) {
+	return tx.Tx.Prepare(bindPostgres(query))
 }
