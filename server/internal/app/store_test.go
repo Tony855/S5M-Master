@@ -76,7 +76,7 @@ func TestSaveNodeConfigsRollsBackWholeBatchOnFailure(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed node configs: %v", err)
 	}
-	if _, err := store.db.Exec(`ALTER TABLE node_configs ADD CONSTRAINT test_reject_node_b CHECK (machine_code <> 'node-b')`); err != nil {
+	if _, err := store.db.Exec(`ALTER TABLE node_configs ADD CONSTRAINT test_reject_node_b CHECK (machine_code <> 'node-b' OR yaml_text NOT LIKE 'proxies: [new-b]%')`); err != nil {
 		t.Fatalf("create failure trigger: %v", err)
 	}
 
@@ -136,7 +136,7 @@ func TestDeleteAgentBindingRemovesLiveTemplateBindingAndAgentSettings(t *testing
 	}); err != nil {
 		t.Fatalf("seed Agent settings: %v", err)
 	}
-	if _, err := store.db.Exec(`INSERT INTO node_template_bindings(machine_code,template_version) VALUES('node-a',3),('node-b',3)`); err != nil {
+	if _, err := store.db.Exec(`INSERT INTO node_template_bindings(machine_code,template_version,updated_at) VALUES('node-a',3,CURRENT_TIMESTAMP),('node-b',3,CURRENT_TIMESTAMP)`); err != nil {
 		t.Fatalf("seed template bindings: %v", err)
 	}
 
