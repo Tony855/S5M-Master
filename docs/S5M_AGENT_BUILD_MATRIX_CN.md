@@ -6,7 +6,7 @@
 
 | 目标 | 构建定义 | 发布产物 | 适用环境 |
 |---|---|---|---|
-| 通用 Linux 容器 | `s5m-agent/Dockerfile` | `ghcr.io/tony855/s5m-agent-no-smartdns:dev`、版本标签及 SHA 标签 | 标准 Linux Docker/兼容容器运行时 |
+| 通用 Linux 容器 | `s5m-agent/Dockerfile` | `ghcr.io/tony855/s5m-master-agent-no-smartdns:dev`、版本标签及 SHA 标签 | 标准 Linux Docker/兼容容器运行时 |
 | RouterOS AMD64 | `s5m-agent/Dockerfile.routeros` | `s5m-agent-routeros-amd64.tar` 和 SHA-256 文件 | RouterOS `/container`，仅 AMD64/x86_64 |
 | RouterOS ARM64 | `s5m-agent/Dockerfile.routeros` | `s5m-agent-routeros-arm64.tar` 和 SHA-256 文件 | RouterOS `/container`，仅 ARM64/aarch64 |
 
