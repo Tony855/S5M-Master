@@ -29,6 +29,7 @@ docker network create --driver bridge --ipv6 --subnet 172.31.254.0/24 --subnet f
 docker run -d --name "$DNS" --restart no --network "$NET" --cap-drop ALL --security-opt no-new-privileges:true -v "$RUNTIME/shared-mode-smartdns.conf:/etc/smartdns/smartdns.conf:ro" --entrypoint /usr/sbin/smartdns s5m-smartdns-routed-lab -f -c /etc/smartdns/smartdns.conf >/dev/null
 for _ in $(seq 1 40); do PID="$(docker inspect -f '{{.State.Pid}}' "$DNS" 2>/dev/null || true)"; [[ -n "$PID" && "$PID" != 0 ]] && break; sleep .25; done
 [[ -n "$PID" && "$PID" != 0 ]] || { docker logs "$DNS"; exit 1; }
+docker cp "$ROOT/dns-wire-query.py" "$DNS:/tmp/dns-wire-query.py" >/dev/null
 nsenter -t "$PID" -n nft add table inet s5m_shared_mode
 nsenter -t "$PID" -n nft 'add chain inet s5m_shared_mode output { type nat hook output priority -100; policy accept; }'
 nsenter -t "$PID" -n nft add rule inet s5m_shared_mode output ip daddr '{' 1.1.1.1, 8.8.8.8 '}' tcp dport 853 dnat to 127.0.0.1:8853
@@ -66,14 +67,12 @@ assert_absent() {
   if grep -Fq "QUERY $1 $2" "$LOG/$3" 2>/dev/null; then echo "wrong DNS pool: $3" >&2; return 1; fi
 }
 query_udp() {
-  local out
-  out="$(docker exec "$DNS" dig @127.0.0.1 -p 5353 "$1" "$2" +time=8 +tries=1 +noall +comments +answer 2>&1)" || { echo "$out" >&2; return 1; }
-  grep -q 'status: NOERROR' <<<"$out" || { echo "$out" >&2; return 1; }
+  docker exec "$DNS" python3 /tmp/dns-wire-query.py --server 127.0.0.1 --port 5353 \
+    --qname "$1" --qtype "$2" --transport udp --expect-rcode NOERROR --expect-answer-family "$2"
 }
 query_tcp() {
-  local out
-  out="$(docker exec "$DNS" dig @127.0.0.1 -p 5353 "$1" "$2" +tcp +time=8 +tries=1 +noall +comments +answer 2>&1)" || { echo "$out" >&2; return 1; }
-  grep -q 'status: NOERROR' <<<"$out" || { echo "$out" >&2; return 1; }
+  docker exec "$DNS" python3 /tmp/dns-wire-query.py --server 127.0.0.1 --port 5353 \
+    --qname "$1" --qtype "$2" --transport tcp --expect-rcode NOERROR --expect-answer-family "$2"
 }
 stamp="$(date +%s%N)"
 for proto in udp tcp; do
@@ -105,8 +104,8 @@ docker rm -f "$C4" "$C6" >/dev/null 2>&1 || true
 for proto in udp tcp; do
   for t in A AAAA; do
     q="cn-outage-$stamp-$proto-$t.s5m-cn.test"
-    if [[ "$proto" == tcp ]]; then out="$(docker exec "$DNS" dig @127.0.0.1 -p 5353 "$q" "$t" +tcp +time=20 +tries=1 +noall +comments 2>&1 || true)"; else out="$(docker exec "$DNS" dig @127.0.0.1 -p 5353 "$q" "$t" +time=20 +tries=1 +noall +comments 2>&1 || true)"; fi
-    grep -q 'status: SERVFAIL' <<<"$out" || { echo "expected SERVFAIL: $out" >&2; exit 1; }
+    docker exec "$DNS" python3 /tmp/dns-wire-query.py --server 127.0.0.1 --port 5353 \
+      --qname "$q" --qtype "$t" --transport "$proto" --expect-rcode SERVFAIL
     assert_absent "$q" "$t" default-v4.log; assert_absent "$q" "$t" default-v6.log; assert_absent "$q" "$t" bootstrap.log
   done
 done
