@@ -3,8 +3,8 @@
 Unified source repository for both the S5M-Server controller and the S5M Agent. The two components are built and deployed independently from this repository:
 
 - **Controller (S5M-Server):** native Linux service, installed with `sudo bash scripts/install.sh`; systemd service `s5m-server`.
-- **Agent with SmartDNS:** `ghcr.io/tony855/s5m-agent-smartdns:dev`.
-- **Agent without SmartDNS:** `ghcr.io/tony855/s5m-agent-no-smartdns:dev` (separate GHCR package to prevent collisions with legacy images from other repositories).
+- **Agent with SmartDNS:** `ghcr.io/tony855/s5m-master-agent-smartdns:dev`.
+- **Agent without SmartDNS:** `ghcr.io/tony855/s5m-master-agent-no-smartdns:dev` (separate GHCR package to prevent collisions with legacy images from other repositories).
 - **Architectures:** Linux AMD64 and ARM64 for both Agent image variants.
 - **SmartDNS listener (SmartDNS image only):** container loopback `127.0.0.1:6053` (UDP/TCP).
 - **Persistent Agent data:** `/data`.
@@ -23,4 +23,4 @@ This repository is the canonical source for the controller and Agent deployment 
 
 ## Compose image references
 
-Compose examples accept explicit image overrides: `S5M_AGENT_IMAGE`, `SMARTDNS_IMAGE`, and `MIHOMO_IMAGE`. Set them in a local, uncommitted `.env` file to a verified release tag or content-addressed reference such as `ghcr.io/tony855/s5m-agent-smartdns@sha256:<multi-arch-index-digest>`. Defaults remain unchanged. For production, pin the multi-architecture index digest, verify image platforms with `docker buildx imagetools inspect`, and retain the previous reference for rollback. See [deployment guidance](docs/AGENT-DEPLOYMENT.md#compose-镜像版本固定与覆盖).
+Compose examples accept explicit image overrides: `S5M_AGENT_IMAGE`, `SMARTDNS_IMAGE`, and `MIHOMO_IMAGE`. Set them in a local, uncommitted `.env` file to a verified release tag or content-addressed reference such as `ghcr.io/tony855/s5m-master-agent-smartdns@sha256:<multi-arch-index-digest>`. Defaults remain unchanged. For production, pin the multi-architecture index digest, verify image platforms with `docker buildx imagetools inspect`, and retain the previous reference for rollback. See [deployment guidance](docs/AGENT-DEPLOYMENT.md#compose-镜像版本固定与覆盖).

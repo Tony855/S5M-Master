@@ -26,7 +26,7 @@ case "${1:-} ${2:-}" in
         printf '%s\n' '1.4.7'
       fi
     elif [[ "${3:-}" == "--format" ]]; then
-      printf '%s|%s\n' 'https://github.com/Tony855/S5M-Agent-SmartDNS' '0123456789abcdef0123456789abcdef01234567'
+      printf '%s|%s\n' 'https://github.com/Tony855/S5M-Master' '0123456789abcdef0123456789abcdef01234567'
     fi
     exit 0
     ;;
@@ -65,14 +65,27 @@ IMAGE=ghcr.io/tony855/s5m-agent:dev
 CONF
 : > "$TMP/docker.log"
 run_menu_exit "$TMP/legacy.conf"
-grep -Fxq 'IMAGE=ghcr.io/tony855/s5m-agent-no-smartdns:dev' "$TMP/legacy.conf"
-grep -Fq '已迁移为：ghcr.io/tony855/s5m-agent-no-smartdns:dev' "$TMP/output.log"
+grep -Fxq 'IMAGE=ghcr.io/tony855/s5m-master-agent-no-smartdns:dev' "$TMP/legacy.conf"
+grep -Fq '已迁移为：ghcr.io/tony855/s5m-master-agent-no-smartdns:dev' "$TMP/output.log"
 if grep -Eq '^(stop|rm|run|restart|pull) ' "$TMP/docker.log"; then
   echo "Legacy image migration unexpectedly changed Docker resources" >&2
   cat "$TMP/docker.log" >&2
   exit 1
 fi
 
+# Existing saved Master configs using the colliding SmartDNS package are migrated.
+cat > "$TMP/legacy-smartdns.conf" <<'CONF'
+IMAGE=ghcr.io/tony855/s5m-agent-smartdns:dev
+CONF
+: > "$TMP/docker.log"
+run_menu_exit "$TMP/legacy-smartdns.conf"
+grep -Fxq 'IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:dev' "$TMP/legacy-smartdns.conf"
+grep -Fq '旧 SmartDNS Agent 镜像引用已迁移为：ghcr.io/tony855/s5m-master-agent-smartdns:dev' "$TMP/output.log"
+if grep -Eq '^(stop|rm|run|restart|pull) ' "$TMP/docker.log"; then
+  echo "Legacy SmartDNS package migration unexpectedly changed Docker resources" >&2
+  cat "$TMP/docker.log" >&2
+  exit 1
+fi
 # Existing saved configs must migrate the previous loopback-only Web default
 # without changing the Mihomo loopback mappings.
 cat > "$TMP/legacy-ports.conf" <<'CONF'
@@ -88,8 +101,8 @@ grep -Fq '127.0.0.1:7890:7890/tcp' "$TMP/output.log"
 grep -Fq '127.0.0.1:7890:7890/udp' "$TMP/output.log"
 
 # The interactive image selector offers only the two canonical package names.
-grep -Fq 'SMARTDNS_IMAGE="ghcr.io/tony855/s5m-agent-smartdns:latest"' "$SCRIPT"
-grep -Fq 'NO_SMARTDNS_IMAGE="ghcr.io/tony855/s5m-agent-no-smartdns:latest"' "$SCRIPT"
+grep -Fq 'SMARTDNS_IMAGE="ghcr.io/tony855/s5m-master-agent-smartdns:latest"' "$SCRIPT"
+grep -Fq 'NO_SMARTDNS_IMAGE="ghcr.io/tony855/s5m-master-agent-no-smartdns:latest"' "$SCRIPT"
 grep -Fq '只允许使用上述两个官方镜像' "$SCRIPT"
 grep -Fq '0.0.0.0:80:80/tcp' "$SCRIPT"
 grep -Fq '127.0.0.1:7890:7890/tcp' "$SCRIPT"
@@ -99,17 +112,17 @@ grep -Fq 'HTTP 无 TLS' "$SCRIPT"
 
 # Successful pull selects and persists only the no-SmartDNS image.
 cat > "$TMP/success.conf" <<'CONF'
-IMAGE=ghcr.io/tony855/s5m-agent-smartdns:dev
+IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:dev
 CONF
 : > "$TMP/docker.log"
 run_menu "$TMP/success.conf"
 echo '--- success output ---' >&2; cat "$TMP/output.log" >&2
 echo '--- docker calls ---' >&2; cat "$TMP/docker.log" >&2
-grep -Fxq 'IMAGE=ghcr.io/tony855/s5m-agent-no-smartdns:1.4.7' "$TMP/success.conf"
-grep -Fq 'pull ghcr.io/tony855/s5m-agent-smartdns:latest' "$TMP/docker.log"
-grep -Fq 'pull ghcr.io/tony855/s5m-agent-no-smartdns:latest' "$TMP/docker.log"
-grep -Fq 'tag ghcr.io/tony855/s5m-agent-smartdns:latest ghcr.io/tony855/s5m-agent-smartdns:1.4.7' "$TMP/docker.log"
-grep -Fq 'tag ghcr.io/tony855/s5m-agent-no-smartdns:latest ghcr.io/tony855/s5m-agent-no-smartdns:1.4.7' "$TMP/docker.log"
+grep -Fxq 'IMAGE=ghcr.io/tony855/s5m-master-agent-no-smartdns:1.4.7' "$TMP/success.conf"
+grep -Fq 'pull ghcr.io/tony855/s5m-master-agent-smartdns:latest' "$TMP/docker.log"
+grep -Fq 'pull ghcr.io/tony855/s5m-master-agent-no-smartdns:latest' "$TMP/docker.log"
+grep -Fq 'tag ghcr.io/tony855/s5m-master-agent-smartdns:latest ghcr.io/tony855/s5m-master-agent-smartdns:1.4.7' "$TMP/docker.log"
+grep -Fq 'tag ghcr.io/tony855/s5m-master-agent-no-smartdns:latest ghcr.io/tony855/s5m-master-agent-no-smartdns:1.4.7' "$TMP/docker.log"
 if grep -Eq '^(stop|rm|run|restart) ' "$TMP/docker.log"; then
   echo "Image selection unexpectedly changed container lifecycle" >&2
   cat "$TMP/docker.log" >&2
@@ -118,7 +131,7 @@ fi
 
 # Failed pull must not change the selected image or persisted configuration.
 cat > "$TMP/failure.conf" <<'CONF'
-IMAGE=ghcr.io/tony855/s5m-agent-smartdns:dev
+IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:dev
 CONF
 cp "$TMP/failure.conf" "$TMP/failure.expected"
 : > "$TMP/docker.log"
@@ -132,7 +145,7 @@ fi
 
 # A successful pull followed by a failed local inspect must also keep selection.
 cat > "$TMP/inspect-failure.conf" <<'CONF'
-IMAGE=ghcr.io/tony855/s5m-agent-smartdns:dev
+IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:dev
 CONF
 cp "$TMP/inspect-failure.conf" "$TMP/inspect-failure.expected"
 : > "$TMP/docker.log"
@@ -141,7 +154,7 @@ cmp -s "$TMP/inspect-failure.expected" "$TMP/inspect-failure.conf"
 
 # Different stable versions must fail closed without changing config.
 cat > "$TMP/version-mismatch.conf" <<'CONF'
-IMAGE=ghcr.io/tony855/s5m-agent-smartdns:dev
+IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:dev
 CONF
 cp "$TMP/version-mismatch.conf" "$TMP/version-mismatch.expected"
 : > "$TMP/docker.log"

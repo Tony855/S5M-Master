@@ -47,7 +47,7 @@ permissions:
   contents: read
 
 env:
-  IMAGE_NAME: ghcr.io/tony855/s5m-agent-no-smartdns
+  IMAGE_NAME: ghcr.io/tony855/s5m-master-agent-no-smartdns
 
 jobs:
   test:

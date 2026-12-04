@@ -11,24 +11,22 @@ docker() {
   }
   case "${MOCK_IDENTITY:-valid}" in
     valid) printf '%s|%s\n' "$S5M_OFFICIAL_IMAGE_SOURCE" "0123456789abcdef0123456789abcdef01234567" ;;
-    legacy-source) printf '%s|%s\n' "https://github.com/Tony855/S5M-Agent-SmartDNS" "0123456789abcdef0123456789abcdef01234567" ;;
-    wrong-source) printf '%s|%s\n' "https://example.invalid/untrusted-source" "0123456789abcdef0123456789abcdef01234567" ;;
+    wrong-source) printf '%s|%s\n' "https://github.com/Tony855/S5M-Agent-SmartDNS" "0123456789abcdef0123456789abcdef01234567" ;;
     missing-revision) printf '%s|%s\n' "$S5M_OFFICIAL_IMAGE_SOURCE" "" ;;
     malformed-revision) printf '%s|%s\n' "$S5M_OFFICIAL_IMAGE_SOURCE" "sha-0123456789" ;;
   esac
 }
 
-s5m_validate_image_identity ghcr.io/tony855/s5m-agent-smartdns:latest smartdns
-s5m_validate_image_identity ghcr.io/tony855/s5m-agent-no-smartdns:v1.4.1 no-smartdns
-MOCK_IDENTITY=legacy-source s5m_validate_image_identity ghcr.io/tony855/s5m-agent-smartdns:latest smartdns
-if s5m_validate_image_identity ghcr.io/tony855/s5m-agent:latest >/dev/null 2>&1; then
-  echo "Legacy ambiguous GHCR package was accepted" >&2; exit 1
+s5m_validate_image_identity ghcr.io/tony855/s5m-master-agent-smartdns:latest smartdns
+s5m_validate_image_identity ghcr.io/tony855/s5m-master-agent-no-smartdns:v1.4.1 no-smartdns
+if s5m_validate_image_identity ghcr.io/tony855/s5m-agent-smartdns:latest >/dev/null 2>&1; then
+  echo "Legacy colliding GHCR package was accepted" >&2; exit 1
 fi
-if s5m_validate_image_identity ghcr.io/tony855/s5m-agent-smartdns:latest no-smartdns >/dev/null 2>&1; then
+if s5m_validate_image_identity ghcr.io/tony855/s5m-master-agent-smartdns:latest no-smartdns >/dev/null 2>&1; then
   echo "Wrong image variant was accepted" >&2; exit 1
 fi
 for mode in wrong-source missing-revision malformed-revision; do
-  if MOCK_IDENTITY="$mode" s5m_validate_image_identity ghcr.io/tony855/s5m-agent-smartdns:latest >/dev/null 2>&1; then
+  if MOCK_IDENTITY="$mode" s5m_validate_image_identity ghcr.io/tony855/s5m-master-agent-smartdns:latest >/dev/null 2>&1; then
     echo "Invalid OCI identity was accepted: $mode" >&2; exit 1
   fi
 done
@@ -36,9 +34,9 @@ for script in "$ROOT/scripts/deploy-agent.sh" "$ROOT/scripts/deploy-s5m-agent.sh
   grep -Fq 's5m_validate_image_identity()' "$script"
   grep -Fq 'https://github.com/Tony855/S5M-Master' "$script"
 done
-grep -Fq 'IMAGE="ghcr.io/tony855/s5m-agent-smartdns:latest"' "$ROOT/scripts/deploy-s5m-agent.sh"
-grep -Fq 'NO_SMARTDNS_IMAGE="ghcr.io/tony855/s5m-agent-no-smartdns:latest"' "$ROOT/scripts/deploy-s5m-agent.sh"
-grep -Fq 'IMAGE="ghcr.io/tony855/s5m-agent-smartdns:latest"' "$ROOT/scripts/deploy-agent.sh"
-grep -Fq 's5m-agent-no-smartdns:* && "$ENABLE_PER_CLIENT_INGRESS" == "1"' "$ROOT/scripts/deploy-s5m-agent.sh"
-grep -Fq 's5m-agent-no-smartdns:* && "$ENABLE_PER_CLIENT_INGRESS" == "1"' "$ROOT/scripts/deploy-agent.sh"
-echo "Official GHCR image source, revision and variant validation tests passed."
+grep -Fq 'IMAGE="ghcr.io/tony855/s5m-master-agent-smartdns:latest"' "$ROOT/scripts/deploy-s5m-agent.sh"
+grep -Fq 'NO_SMARTDNS_IMAGE="ghcr.io/tony855/s5m-master-agent-no-smartdns:latest"' "$ROOT/scripts/deploy-s5m-agent.sh"
+grep -Fq 'IMAGE="ghcr.io/tony855/s5m-master-agent-smartdns:latest"' "$ROOT/scripts/deploy-agent.sh"
+grep -Fq 's5m-master-agent-no-smartdns:* && "$ENABLE_PER_CLIENT_INGRESS" == "1"' "$ROOT/scripts/deploy-s5m-agent.sh"
+grep -Fq 's5m-master-agent-no-smartdns:* && "$ENABLE_PER_CLIENT_INGRESS" == "1"' "$ROOT/scripts/deploy-agent.sh"
+echo "Master-isolated GHCR image source, revision and variant validation tests passed."

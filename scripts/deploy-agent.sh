@@ -71,7 +71,7 @@ if [[ ! -e "$CONFIG_FILE" ]]; then
   install -d -m 0755 "$(dirname "$CONFIG_FILE")"
   cat >"$CONFIG_FILE" <<'CONFIG'
 # S5M-Agent-SmartDNS 一键部署配置
-IMAGE="ghcr.io/tony855/s5m-agent-smartdns:latest"
+IMAGE="ghcr.io/tony855/s5m-master-agent-smartdns:latest"
 CONTAINER_NAME="s5m-agent"
 S5M_HOSTNAME=""
 BIND_IP="0.0.0.0"
@@ -100,24 +100,27 @@ chmod 600 "$CONFIG_FILE"
 
 # shellcheck disable=SC1090
 source "$CONFIG_FILE"
+# Migrate saved references from the legacy shared GHCR package names.
+case "${IMAGE:-}" in
+  ghcr.io/tony855/s5m-agent-smartdns:*) IMAGE="${IMAGE/ghcr.io\/tony855\/s5m-agent-smartdns/ghcr.io\/tony855\/s5m-master-agent-smartdns}"; log "已迁移旧 SmartDNS Agent 镜像引用：$IMAGE" ;;
+  ghcr.io/tony855/s5m-agent-no-smartdns:*) IMAGE="${IMAGE/ghcr.io\/tony855\/s5m-agent-no-smartdns/ghcr.io\/tony855\/s5m-master-agent-no-smartdns}"; log "已迁移旧无 SmartDNS Agent 镜像引用：$IMAGE" ;;
+esac
 # shellcheck disable=SC1091
 # Shared OCI identity checks for both supported Agent deployment entry points.
 # This intentionally accepts only the two canonical GHCR packages from this repo.
 S5M_OFFICIAL_IMAGE_SOURCE="https://github.com/Tony855/S5M-Master"
-# Accept already-published official images during the repository provenance migration.
-S5M_LEGACY_IMAGE_SOURCE="https://github.com/Tony855/S5M-Agent-SmartDNS"
 
 s5m_validate_image_identity() {
   local image_ref="${1:-}" variant="${2:-any}" metadata source revision repository
   case "$image_ref" in
-    ghcr.io/tony855/s5m-agent-smartdns:*) repository="smartdns" ;;
-    ghcr.io/tony855/s5m-agent-no-smartdns:*) repository="no-smartdns" ;;
+    ghcr.io/tony855/s5m-master-agent-smartdns:*) repository="smartdns" ;;
+    ghcr.io/tony855/s5m-master-agent-no-smartdns:*) repository="no-smartdns" ;;
     *)
       printf '[S5M-Agent][ERROR] 拒绝非官方镜像仓库：%s\n' "$image_ref" >&2
       return 1
       ;;
   esac
-  if [[ "$image_ref" == *"@"* || ! "$image_ref" =~ ^ghcr\.io/tony855/s5m-agent-(smartdns|no-smartdns):[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+  if [[ "$image_ref" == *"@"* || ! "$image_ref" =~ ^ghcr\.io/tony855/s5m-master-agent-(smartdns|no-smartdns):[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
     printf '[S5M-Agent][ERROR] 镜像引用格式不合法：%s\n' "$image_ref" >&2
     return 1
   fi
@@ -131,7 +134,7 @@ s5m_validate_image_identity() {
   }
   source="${metadata%%|*}"
   revision="${metadata#*|}"
-  if [[ "$source" != "$S5M_OFFICIAL_IMAGE_SOURCE" && "$source" != "$S5M_LEGACY_IMAGE_SOURCE" ]]; then
+  if [[ "$source" != "$S5M_OFFICIAL_IMAGE_SOURCE" ]]; then
     printf '[S5M-Agent][ERROR] 镜像来源不匹配：%s（source=%s）\n' "$image_ref" "$source" >&2
     return 1
   fi
@@ -142,7 +145,7 @@ s5m_validate_image_identity() {
   printf '[S5M-Agent] 镜像身份验证通过：%s（%s）\n' "$image_ref" "$revision"
 }
 
-IMAGE="${IMAGE:-ghcr.io/tony855/s5m-agent-smartdns:latest}"
+IMAGE="${IMAGE:-ghcr.io/tony855/s5m-master-agent-smartdns:latest}"
 CONTAINER_NAME="${CONTAINER_NAME:-s5m-agent}"
 S5M_HOSTNAME="${S5M_HOSTNAME:-$(hostname)}"
 BIND_IP="${BIND_IP:-0.0.0.0}"
@@ -183,7 +186,7 @@ fi
 if [[ "$ENABLE_PER_CLIENT_INGRESS_IPV6" == "1" && "$ENABLE_PER_CLIENT_INGRESS" != "1" ]]; then
   die "ENABLE_PER_CLIENT_INGRESS_IPV6=1 requires ENABLE_PER_CLIENT_INGRESS=1."
 fi
-if [[ "$IMAGE" == ghcr.io/tony855/s5m-agent-no-smartdns:* && "$ENABLE_PER_CLIENT_INGRESS" == "1" ]]; then
+if [[ "$IMAGE" == ghcr.io/tony855/s5m-master-agent-no-smartdns:* && "$ENABLE_PER_CLIENT_INGRESS" == "1" ]]; then
   die "无 SmartDNS 镜像不支持 per-client DNS ingress。"
 fi
 if [[ "$ENABLE_PER_CLIENT_INGRESS" == "1" ]]; then

@@ -7,7 +7,7 @@ set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 DEPLOY_SCRIPT="$ROOT/scripts/deploy-s5m-agent.sh"
 REAL_DOCKER="$(command -v docker)"
-IMAGE_REF="ghcr.io/tony855/s5m-agent-smartdns:ci-rollback-test"
+IMAGE_REF="ghcr.io/tony855/s5m-master-agent-smartdns:ci-rollback-test"
 OLD_IMAGE="s5m-agent-rollback-old:ci"
 UNHEALTHY_IMAGE="s5m-agent-rollback-unhealthy:ci"
 TEST_ROOT="$(mktemp -d /tmp/s5m-agent-live-rollback.XXXXXX)"

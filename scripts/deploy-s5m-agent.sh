@@ -10,8 +10,8 @@ CONFIG_FILE="${CONFIG_FILE:-/root/.s5m-agent.conf}"
 
 # ================= 默认配置 =================
 CONTAINER_NAME="s5m-agent"
-SMARTDNS_IMAGE="ghcr.io/tony855/s5m-agent-smartdns:latest"
-NO_SMARTDNS_IMAGE="ghcr.io/tony855/s5m-agent-no-smartdns:latest"
+SMARTDNS_IMAGE="ghcr.io/tony855/s5m-master-agent-smartdns:latest"
+NO_SMARTDNS_IMAGE="ghcr.io/tony855/s5m-master-agent-no-smartdns:latest"
 IMAGE="${SMARTDNS_IMAGE}"
 DATA_DIR="/opt/s5m-agent/data"
 TZ_VAL="Asia/Shanghai"
@@ -65,30 +65,33 @@ done
 LEGACY_IMAGE_MIGRATED="false"
 if [[ "${IMAGE}" =~ ^ghcr\.io/tony855/s5m-agent:([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})$ ]]; then
   LEGACY_IMAGE_TAG="${BASH_REMATCH[1]}"
-  IMAGE="ghcr.io/tony855/s5m-agent-no-smartdns:${LEGACY_IMAGE_TAG}"
+  IMAGE="ghcr.io/tony855/s5m-master-agent-no-smartdns:${LEGACY_IMAGE_TAG}"
   LEGACY_IMAGE_MIGRATED="true"
   printf '[S5M-Agent][WARN] 检测到已废弃镜像名，已迁移为：%s\n' "${IMAGE}" >&2
 fi
 
+# Migrate saved references from the legacy shared GHCR package names.
+case "${IMAGE}" in
+  ghcr.io/tony855/s5m-agent-smartdns:*) IMAGE="${IMAGE/ghcr.io\/tony855\/s5m-agent-smartdns/ghcr.io\/tony855\/s5m-master-agent-smartdns}"; LEGACY_IMAGE_MIGRATED="true"; printf '[S5M-Agent][WARN] 旧 SmartDNS Agent 镜像引用已迁移为：%s\n' "${IMAGE}" >&2 ;;
+  ghcr.io/tony855/s5m-agent-no-smartdns:*) IMAGE="${IMAGE/ghcr.io\/tony855\/s5m-agent-no-smartdns/ghcr.io\/tony855\/s5m-master-agent-no-smartdns}"; LEGACY_IMAGE_MIGRATED="true"; printf '[S5M-Agent][WARN] 旧无 SmartDNS Agent 镜像引用已迁移为：%s\n' "${IMAGE}" >&2 ;;
+esac
 # Enforce canonical GHCR package and OCI source/revision before deployment.
 # shellcheck disable=SC1091
 # Shared OCI identity checks for both supported Agent deployment entry points.
 # This intentionally accepts only the two canonical GHCR packages from this repo.
 S5M_OFFICIAL_IMAGE_SOURCE="https://github.com/Tony855/S5M-Master"
-# Accept already-published official images during the repository provenance migration.
-S5M_LEGACY_IMAGE_SOURCE="https://github.com/Tony855/S5M-Agent-SmartDNS"
 
 s5m_validate_image_identity() {
   local image_ref="${1:-}" variant="${2:-any}" metadata source revision repository
   case "$image_ref" in
-    ghcr.io/tony855/s5m-agent-smartdns:*) repository="smartdns" ;;
-    ghcr.io/tony855/s5m-agent-no-smartdns:*) repository="no-smartdns" ;;
+    ghcr.io/tony855/s5m-master-agent-smartdns:*) repository="smartdns" ;;
+    ghcr.io/tony855/s5m-master-agent-no-smartdns:*) repository="no-smartdns" ;;
     *)
       printf '[S5M-Agent][ERROR] 拒绝非官方镜像仓库：%s\n' "$image_ref" >&2
       return 1
       ;;
   esac
-  if [[ "$image_ref" == *"@"* || ! "$image_ref" =~ ^ghcr\.io/tony855/s5m-agent-(smartdns|no-smartdns):[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+  if [[ "$image_ref" == *"@"* || ! "$image_ref" =~ ^ghcr\.io/tony855/s5m-master-agent-(smartdns|no-smartdns):[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
     printf '[S5M-Agent][ERROR] 镜像引用格式不合法：%s\n' "$image_ref" >&2
     return 1
   fi
@@ -102,7 +105,7 @@ s5m_validate_image_identity() {
   }
   source="${metadata%%|*}"
   revision="${metadata#*|}"
-  if [[ "$source" != "$S5M_OFFICIAL_IMAGE_SOURCE" && "$source" != "$S5M_LEGACY_IMAGE_SOURCE" ]]; then
+  if [[ "$source" != "$S5M_OFFICIAL_IMAGE_SOURCE" ]]; then
     printf '[S5M-Agent][ERROR] 镜像来源不匹配：%s（source=%s）\n' "$image_ref" "$source" >&2
     return 1
   fi
@@ -368,7 +371,7 @@ validate_ingress_options() {
     err "ENABLE_PER_CLIENT_INGRESS_IPV6=1 需要同时启用 ENABLE_PER_CLIENT_INGRESS"
     return 1
   fi
-  if [[ "$IMAGE" == ghcr.io/tony855/s5m-agent-no-smartdns:* && "$ENABLE_PER_CLIENT_INGRESS" == "1" ]]; then
+  if [[ "$IMAGE" == ghcr.io/tony855/s5m-master-agent-no-smartdns:* && "$ENABLE_PER_CLIENT_INGRESS" == "1" ]]; then
     err "当前选择的是无 SmartDNS 镜像，不能启用 per-client DNS ingress"
     return 1
   fi
@@ -538,8 +541,8 @@ s5m_image_version() {
 LATEST_RELEASE_VERSION=""
 pull_latest_release_image_pair() {
   local smartdns_latest no_smartdns_latest smartdns_version no_smartdns_version
-  smartdns_latest="ghcr.io/tony855/s5m-agent-smartdns:latest"
-  no_smartdns_latest="ghcr.io/tony855/s5m-agent-no-smartdns:latest"
+  smartdns_latest="ghcr.io/tony855/s5m-master-agent-smartdns:latest"
+  no_smartdns_latest="ghcr.io/tony855/s5m-master-agent-no-smartdns:latest"
 
   log "直接从 GHCR 拉取 SmartDNS 稳定版：$smartdns_latest"
   docker pull "$smartdns_latest" || { err "GHCR SmartDNS latest 镜像拉取失败"; return 1; }
@@ -557,11 +560,11 @@ pull_latest_release_image_pair() {
   fi
 
   # Create local immutable version aliases only after both images passed checks.
-  docker tag "$smartdns_latest" "ghcr.io/tony855/s5m-agent-smartdns:$smartdns_version" || {
+  docker tag "$smartdns_latest" "ghcr.io/tony855/s5m-master-agent-smartdns:$smartdns_version" || {
     err "无法为 SmartDNS 镜像创建固定版本标签"
     return 1
   }
-  docker tag "$no_smartdns_latest" "ghcr.io/tony855/s5m-agent-no-smartdns:$no_smartdns_version" || {
+  docker tag "$no_smartdns_latest" "ghcr.io/tony855/s5m-master-agent-no-smartdns:$no_smartdns_version" || {
     err "无法为无 SmartDNS 镜像创建固定版本标签"
     return 1
   }
@@ -577,14 +580,14 @@ do_pull() {
   }
   version="$LATEST_RELEASE_VERSION"
   case "$IMAGE" in
-    ghcr.io/tony855/s5m-agent-smartdns:*) variant="smartdns" ;;
-    ghcr.io/tony855/s5m-agent-no-smartdns:*) variant="no-smartdns" ;;
+    ghcr.io/tony855/s5m-master-agent-smartdns:*) variant="smartdns" ;;
+    ghcr.io/tony855/s5m-master-agent-no-smartdns:*) variant="no-smartdns" ;;
     *) err "当前镜像不是受支持的官方 Agent 类型：$IMAGE"; return 1 ;;
   esac
   if [[ "$variant" == "smartdns" ]]; then
-    IMAGE="ghcr.io/tony855/s5m-agent-smartdns:$version"
+    IMAGE="ghcr.io/tony855/s5m-master-agent-smartdns:$version"
   else
-    IMAGE="ghcr.io/tony855/s5m-agent-no-smartdns:$version"
+    IMAGE="ghcr.io/tony855/s5m-master-agent-no-smartdns:$version"
   fi
   save_config
   log "两个 GHCR 官方镜像均已更新到 v$version；当前选择保持为 $variant：$IMAGE"
@@ -598,7 +601,7 @@ do_pull_no_smartdns() {
     return 1
   }
   version="$LATEST_RELEASE_VERSION"
-  IMAGE="ghcr.io/tony855/s5m-agent-no-smartdns:$version"
+  IMAGE="ghcr.io/tony855/s5m-master-agent-no-smartdns:$version"
   ENABLE_PER_CLIENT_INGRESS="0"
   ENABLE_PER_CLIENT_INGRESS_IPV6="0"
   save_config
@@ -831,13 +834,13 @@ do_recreate() {
   # Resolve the moving "latest" alias to an immutable version before deployment.
   # Resolve moving GHCR latest directly from the image's OCI metadata.
   # Explicit version pins remain untouched.
-  if [[ "${IMAGE}" == ghcr.io/tony855/s5m-agent-smartdns:latest ||
-        "${IMAGE}" == ghcr.io/tony855/s5m-agent-no-smartdns:latest ]]; then
+  if [[ "${IMAGE}" == ghcr.io/tony855/s5m-master-agent-smartdns:latest ||
+        "${IMAGE}" == ghcr.io/tony855/s5m-master-agent-no-smartdns:latest ]]; then
     local latest_ref latest_version latest_variant
     latest_ref="${IMAGE}"
     case "${IMAGE}" in
-      ghcr.io/tony855/s5m-agent-smartdns:latest) latest_variant="smartdns" ;;
-      ghcr.io/tony855/s5m-agent-no-smartdns:latest) latest_variant="no-smartdns" ;;
+      ghcr.io/tony855/s5m-master-agent-smartdns:latest) latest_variant="smartdns" ;;
+      ghcr.io/tony855/s5m-master-agent-no-smartdns:latest) latest_variant="no-smartdns" ;;
     esac
     log "直接从 GHCR 拉取最新稳定镜像：${latest_ref}"
     docker pull "${latest_ref}" || { err "GHCR latest 镜像拉取失败；现有容器和数据保持不变"; return 1; }
@@ -1143,12 +1146,12 @@ change_image() {
   local repository variant default_tag tag_input candidate
   case "${input}" in
     1)
-      repository="ghcr.io/tony855/s5m-agent-smartdns"
+      repository="ghcr.io/tony855/s5m-master-agent-smartdns"
       variant="smartdns"
       default_tag="latest"
       ;;
     2)
-      repository="ghcr.io/tony855/s5m-agent-no-smartdns"
+      repository="ghcr.io/tony855/s5m-master-agent-no-smartdns"
       variant="no-smartdns"
       default_tag="latest"
       ;;

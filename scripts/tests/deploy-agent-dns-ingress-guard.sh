@@ -17,7 +17,7 @@ DOCKER
 chmod +x "$TMP/bin/docker"
 
 cat >"$TMP/agent.conf" <<CONF
-IMAGE="ghcr.io/tony855/s5m-agent-smartdns:dev"
+IMAGE="ghcr.io/tony855/s5m-master-agent-smartdns:dev"
 CONTAINER_NAME="s5m-agent-ingress-guard-test"
 S5M_HOSTNAME="ingress-guard-test"
 BIND_IP="127.0.0.1"

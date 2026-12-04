@@ -16,7 +16,7 @@ chmod 0755 /usr/local/sbin/s5m-agent-deploy
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `IMAGE` | `ghcr.io/tony855/s5m-agent-smartdns:dev` | Agent 镜像 |
+| `IMAGE` | `ghcr.io/tony855/s5m-master-agent-smartdns:dev` | Agent 镜像 |
 | `CONTAINER_NAME` | `s5m-agent` | 容器名称 |
 | `S5M_HOSTNAME` | 空（自动使用系统 hostname） | Agent 上报主机名 |
 | `BIND_IP` | `0.0.0.0` | DNS 端口等通用宿主机绑定地址 |
@@ -37,14 +37,14 @@ Compose 示例允许通过环境变量覆盖镜像引用，默认值保持现有
 
 | Compose 服务 | 环境变量 | 默认镜像 |
 |---|---|---|
-| Agent（两个 Compose 示例） | `S5M_AGENT_IMAGE` | `ghcr.io/tony855/s5m-agent-smartdns:dev` |
+| Agent（两个 Compose 示例） | `S5M_AGENT_IMAGE` | `ghcr.io/tony855/s5m-master-agent-smartdns:dev` |
 | 独立 SmartDNS | `SMARTDNS_IMAGE` | `ghcr.io/tony855/s5m-master-smartdns:latest` |
 | 主控 Mihomo | `MIHOMO_IMAGE` | `metacubex/mihomo:v1.19.12` |
 
 在 Compose 项目目录（通常是执行 `docker compose` 命令的工作目录）创建仅本机使用的 `.env`，并填入经过验证的固定版本标签或 digest。若从其他目录调用 Compose，请使用 `--project-directory` 明确指定项目目录，避免 `.env` 被从错误位置读取：
 
 ```dotenv
-S5M_AGENT_IMAGE=ghcr.io/tony855/s5m-agent-smartdns@sha256:替换为已验证的多架构manifest-digest
+S5M_AGENT_IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns@sha256:替换为已验证的多架构manifest-digest
 SMARTDNS_IMAGE=ghcr.io/tony855/s5m-master-smartdns@sha256:替换为已验证的digest
 MIHOMO_IMAGE=metacubex/mihomo@sha256:替换为已验证的digest
 ```
@@ -52,7 +52,7 @@ MIHOMO_IMAGE=metacubex/mihomo@sha256:替换为已验证的digest
 使用前先确认目标镜像确实包含设备所需架构，并核对 digest：
 
 ```bash
-docker buildx imagetools inspect ghcr.io/tony855/s5m-agent-smartdns:dev
+docker buildx imagetools inspect ghcr.io/tony855/s5m-master-agent-smartdns:dev
 docker compose config
 docker compose pull
 docker compose up -d
