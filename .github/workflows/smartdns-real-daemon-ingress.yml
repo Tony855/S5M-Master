@@ -196,3 +196,23 @@ jobs:
           sudo bash scripts/lab/smartdns-dns-ingress/run-china-dot-outage.sh
       - name: Run SmartDNS-daemon TLS hostname and CA fail-closed lab
         run: sudo bash scripts/lab/smartdns-dns-ingress/run-smartdns-tls-verify.sh
+
+      - name: Prepare stock shared-mode SmartDNS profile and test trust
+        run: |
+          cp s5m-agent/smartdns/smartdns.conf scripts/lab/smartdns-dns-ingress/.runtime/shared-mode-smartdns.conf
+          openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 2 \\
+            -keyout scripts/lab/smartdns-dns-ingress/.runtime/test-dot.key \\
+            -out scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt \\
+            -subj "/CN=S5M shared-mode isolated test CA" \\
+            -addext "basicConstraints=critical,CA:TRUE" \\
+            -addext "keyUsage=critical,digitalSignature,keyCertSign,cRLSign" \\
+            -addext "extendedKeyUsage=serverAuth" \\
+            -addext "subjectAltName=DNS:cloudflare-dns.com,DNS:dns.google,DNS:dns.alidns.com,DNS:dot.pub,IP:198.51.100.1,IP:198.51.100.2"
+          chmod 0644 scripts/lab/smartdns-dns-ingress/.runtime/test-dot.key
+          openssl verify -CAfile scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt scripts/lab/smartdns-dns-ingress/.runtime/test-ca.crt
+          cp scripts/lab/smartdns-dns-ingress/.runtime/shared-mode-smartdns.conf scripts/lab/smartdns-dns-ingress/.runtime/production-smartdns.conf
+          docker build --tag s5m-smartdns-routed-lab scripts/lab/smartdns-dns-ingress
+      - name: Run real Mihomo shared-mode 6053/6054 integration
+        run: |
+          bash -n scripts/lab/smartdns-dns-ingress/run-shared-mode-mihomo-smartdns.sh
+          sudo bash scripts/lab/smartdns-dns-ingress/run-shared-mode-mihomo-smartdns.sh
