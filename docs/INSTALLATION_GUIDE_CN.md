@@ -1,6 +1,6 @@
 # S5M 主控与 Agent 安装、配置和编译部署指南
 
-本文对应仓库 `Tony855/S5M-Agent-SmartDNS` 的 `main` 分支。主控服务在 Debian/Ubuntu 上原生安装；Agent 可作为 Docker 容器部署。请先固定使用同一发布版本/提交，避免主控与 Agent API 不匹配。
+本文对应仓库 `Tony855/S5M-Master` 的 `main` 分支。主控服务在 Debian/Ubuntu 上原生安装；Agent 可作为 Docker 容器部署。请先固定使用同一发布版本/提交，避免主控与 Agent API 不匹配。
 
 ## 1. 架构与端口
 
@@ -22,8 +22,8 @@
 ```bash
 sudo apt-get update
 sudo apt-get install -y ca-certificates curl git
-git clone https://github.com/Tony855/S5M-Agent-SmartDNS.git
-cd S5M-Agent-SmartDNS
+git clone https://github.com/Tony855/S5M-Master.git
+cd S5M-Master
 sudo bash scripts/install.sh
 ```
 
@@ -32,7 +32,7 @@ sudo bash scripts/install.sh
 如果主控需要通过公网供 Agent 绑定，建议使用域名并在安装时自动申请 Let's Encrypt 证书。先将域名的 A/AAAA 记录指向主控服务器，并确保公网 TCP 80、443 未被安全组/防火墙拦截：
 
 ```bash
-cd S5M-Agent-SmartDNS
+cd S5M-Master
 sudo env S5M_DOMAIN=panel.example.com S5M_EMAIL=admin@example.com bash scripts/install.sh
 ```
 
@@ -107,7 +107,7 @@ sudo systemctl is-enabled s5m-server mihomo
 安装 Go 后，从仓库根目录运行：
 
 ```bash
-cd S5M-Agent-SmartDNS/s5m-agent
+cd S5M-Master/s5m-agent
 go mod download
 gofmt -w .
 go test -race -count=1 ./...
@@ -123,7 +123,7 @@ go build -trimpath -o ./s5m-agent .
 在仓库根目录执行：
 
 ```bash
-cd S5M-Agent-SmartDNS/s5m-agent
+cd S5M-Master/s5m-agent
 go mod download
 go test ./...
 go vet ./...
@@ -174,7 +174,7 @@ docker run --rm --platform linux/arm64 --entrypoint /bin/sh s5m-agent:local-arm6
 
 `S5M CI` 工作流负责脚本语法、Go 格式、依赖、测试、静态检查和 amd64/arm64 交叉编译。
 
-`S5M Agent + SmartDNS image` 工作流（[Actions](https://github.com/Tony855/S5M-Agent-SmartDNS/actions/workflows/s5m-agent-smartdns.yml)）负责 Agent 单元测试、AMD64/ARM64 镜像构建和运行冒烟测试。PR 阶段只验证，不发布镜像；合并到 `main` 本身也不会自动发布 GHCR 镜像。需要在 `main` 分支手动触发该工作流，并显式设置 `publish=true`，且验证任务通过后才会发布 `dev` 与 commit-SHA 标签。正式版本通过 [Release 工作流](https://github.com/Tony855/S5M-Agent-SmartDNS/actions/workflows/release.yml) 手动触发：必须从 `main` 创建语义化版本（例如 `v1.2.0`），AMD64/ARM64 构建和运行验证通过后才会创建 GitHub Release；只有同时显式设置 `publish=true` 才会推送对应的 GHCR 版本镜像。部署时 Docker 会根据镜像多架构清单选择匹配架构。生产环境应使用已验证的正式版本标签或 digest，避免使用可变的 `dev` 标签；发布前先确认对应版本镜像确实存在。离线部署可用 `docker save` 导出 tar，再用 `docker load` 导入。详细操作见 [部署教程](DEPLOYMENT_GUIDE_CN.md)。
+`S5M Agent + SmartDNS image` 工作流（[Actions](https://github.com/Tony855/S5M-Master/actions/workflows/s5m-agent-smartdns.yml)）负责 Agent 单元测试、AMD64/ARM64 镜像构建和运行冒烟测试。PR 阶段只验证，不发布镜像；合并到 `main` 本身也不会自动发布 GHCR 镜像。需要在 `main` 分支手动触发该工作流，并显式设置 `publish=true`，且验证任务通过后才会发布 `dev` 与 commit-SHA 标签。正式版本通过 [Release 工作流](https://github.com/Tony855/S5M-Master/actions/workflows/release.yml) 手动触发：必须从 `main` 创建语义化版本（例如 `v1.2.0`），AMD64/ARM64 构建和运行验证通过后才会创建 GitHub Release；只有同时显式设置 `publish=true` 才会推送对应的 GHCR 版本镜像。部署时 Docker 会根据镜像多架构清单选择匹配架构。生产环境应使用已验证的正式版本标签或 digest，避免使用可变的 `dev` 标签；发布前先确认对应版本镜像确实存在。离线部署可用 `docker save` 导出 tar，再用 `docker load` 导入。详细操作见 [部署教程](DEPLOYMENT_GUIDE_CN.md)。
 
 稳定发布通过 `s5m-agent-vX.Y.Z` 标签或 Actions 手动触发并填写语义化版本号（`X.Y.Z`）进行。只有确认 CI、两个架构镜像构建和 smoke test 全部通过后，才应将发布包用于生产环境。
 
