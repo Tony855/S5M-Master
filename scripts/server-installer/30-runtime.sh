@@ -56,15 +56,12 @@ for entry in \
     printf '%s\n' "$entry" >> "$ENV_FILE"
   fi
 done
-# SQLite is no longer a supported runtime database. Remove only the obsolete env key;
-# leave any old unreferenced file untouched rather than silently importing or deleting user data.
-sed -i '/^S5M_DB=/d' "$ENV_FILE"
 set_env_value() {
   local key="$1" value="$2"
   if grep -qE "^$key=" "$ENV_FILE"; then
     sed -i "s#^$key=.*#$key=$value#" "$ENV_FILE"
   else
-    printf '%s=%s\\n' "$key" "$value" >> "$ENV_FILE"
+    printf '%s=%s\n' "$key" "$value" >> "$ENV_FILE"
   fi
 }
 set_env_value S5M_DATABASE_PASSWORD "$S5M_DATABASE_PASSWORD"
