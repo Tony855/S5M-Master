@@ -76,6 +76,8 @@ jobs:
         env:
           GOTOOLCHAIN: local
         run: go mod tidy
+      - name: Require committed tidy PostgreSQL module graph
+        run: git diff --exit-code -- go.mod go.sum
       - name: Verify all external Actions use immutable commit pins
         run: bash scripts/tests/verify-workflow-action-pins.sh
       - name: Export the exact production-generated SmartDNS config
