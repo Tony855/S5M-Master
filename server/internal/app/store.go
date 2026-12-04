@@ -21,6 +21,8 @@ import (
 	"s5m-server/migrations"
 )
 
+const databaseProductIdentity = "s5m_master"
+
 var ErrAgentCommandPending = errors.New("pending command already exists")
 
 type Store struct{ db *postgresDB }
@@ -138,11 +140,27 @@ func OpenStore(databaseURL string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("执行 PostgreSQL 数据库迁移失败: %w", err)
 	}
+	if err := s.validateProductIdentity(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("PostgreSQL 数据库产品身份验证失败: %w", err)
+	}
 	if err := s.initializeSettings(); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("初始化数据库设置失败: %w", err)
 	}
 	return s, nil
+}
+
+
+func (s *Store) validateProductIdentity() error {
+	var identity string
+	if err := s.db.QueryRow("SELECT product_id FROM s5m_product_identity WHERE singleton=TRUE").Scan(&identity); err != nil {
+		return fmt.Errorf("读取数据库产品身份失败: %w", err)
+	}
+	if identity != databaseProductIdentity {
+		return fmt.Errorf("数据库产品身份不匹配：期望 %s，实际 %s", databaseProductIdentity, identity)
+	}
+	return nil
 }
 
 func (s *Store) migrate() error {
