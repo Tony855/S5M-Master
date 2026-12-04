@@ -172,6 +172,9 @@ jobs:
       - name: Tidy server Go modules
         working-directory: server
         run: go mod tidy
+      - name: Show resolved module graph changes
+        working-directory: server
+        run: git diff -- go.mod go.sum
       - name: Run server tests
         working-directory: server
         run: go test ./...
