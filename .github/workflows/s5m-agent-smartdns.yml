@@ -176,6 +176,8 @@ jobs:
       - name: Show resolved module graph changes
         working-directory: server
         run: git diff -- go.mod go.sum
+      - name: Enforce PostgreSQL-only database contract
+        run: bash scripts/tests/assert-postgresql-only.sh
       - name: Run server tests
         working-directory: server
         run: go test ./...
