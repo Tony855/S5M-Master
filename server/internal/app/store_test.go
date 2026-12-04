@@ -642,3 +642,21 @@ func TestOpenStoreRejectsFilesystemDatabasePath(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
+
+func TestOpenStoreUsesIndependentPostgresTestDatabases(t *testing.T) {
+	firstPath := filepath.Join(t.TempDir(), "first-fixture")
+	secondPath := filepath.Join(t.TempDir(), "second-fixture")
+	first, err := OpenStore(firstPath)
+	if err != nil { t.Fatalf("open first test store: %v", err) }
+	defer first.db.Close()
+	second, err := OpenStore(secondPath)
+	if err != nil { t.Fatalf("open second test store: %v", err) }
+	defer second.db.Close()
+
+	var firstName, secondName string
+	if err := first.db.QueryRow("SELECT current_database()").Scan(&firstName); err != nil { t.Fatal(err) }
+	if err := second.db.QueryRow("SELECT current_database()").Scan(&secondName); err != nil { t.Fatal(err) }
+	if firstName == secondName {
+		t.Fatalf("test fixtures share PostgreSQL database %q; want isolation", firstName)
+	}
+}
