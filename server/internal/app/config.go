@@ -13,7 +13,6 @@ type Config struct {
 	Addr             string
 	DatabaseURL       string
 	DatabaseAdminURL  string
-	DatabaseAdminURL  string
 	ConfigPath        string
 	BackupDir         string
 	JWTSecret         string
