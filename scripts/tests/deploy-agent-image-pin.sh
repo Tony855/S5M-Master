@@ -28,7 +28,7 @@ for deploy_script in scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh; do
   # shellcheck disable=SC1091
   source "$TMP/resolve.sh"
 
-  resolved="$(resolve_image_id ghcr.io/tony855/s5m-agent-smartdns:dev)"
+  resolved="$(resolve_image_id ghcr.io/tony855/s5m-master-agent-smartdns:dev)"
   [[ "$resolved" == "$IMAGE_ID_OK" ]]
 
   if MOCK_IMAGE_ID="not-an-image-id" resolve_image_id test:tag >/dev/null 2>&1; then
