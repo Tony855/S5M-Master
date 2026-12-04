@@ -45,3 +45,30 @@ The databases may be hosted by one PostgreSQL service, but must not share applic
 ## Scope guard
 
 This PR is the implementation entry point. The plan is not a claim that the database conversion is already implemented. Keep changes limited to this repository. Do not copy the other repository's application code or merge its database into this one.
+
+## Initial source audit — 2026-12-04
+
+The following SQLite coupling is confirmed on the repository's `main` branch and must be removed, not shimmed:
+
+- `server/go.mod`: direct `modernc.org/sqlite` dependency and SQLite-only transitive dependencies.
+- `server/internal/app/store.go` (1,034 lines): SQLite file DSN, WAL/foreign-key/busy-timeout pragmas, single-connection pool, inline schema creation, PRAGMA table introspection, SQLite compatibility migrations, question-mark placeholders, and SQLite-specific `INSERT OR IGNORE` / `sqlite_master` logic.
+- `server/internal/app/template.go`: creates three additional tables at application startup, including an `AUTOINCREMENT` history key; this schema must move into Goose migrations.
+- `server/internal/app/handlers.go` (3,600+ lines): database-file download/restore, temporary SQLite snapshots, `PRAGMA integrity_check`, WAL checkpoint, atomic file replacement, and SQLite-specific rollback assumptions.
+- `server/internal/app/router.go`: startup calls `OpenStore(cfg.DBPath)`; health checks ping the database. The new PostgreSQL DSN and migration readiness must be wired here.
+- Additional SQL access exists in `agent_websocket.go`, `smartdns_ingress_readiness.go`, and the template subsystem. All SQL callers—not only `store.go`—must be covered.
+- Native installer `scripts/server-installer/20-transaction.sh` snapshots `s5m.db` with `sqlite3 .backup`, validates with `PRAGMA quick_check`, and restores the SQLite file plus WAL/SHM sidecars during rollback.
+- `scripts/server-installer/30-runtime.sh`, `server/Dockerfile`, `server/docker-compose.yml`, installation docs, and installer-validation assertions hard-code the SQLite path and tools.
+- Tests and benchmarks create SQLite files directly, inspect `sqlite_master` / PRAGMA metadata, and assert file-copy backup/restore behavior. Replace these with PostgreSQL-backed tests; do not retain SQLite test fixtures as a compatibility test suite.
+
+### PostgreSQL conversion risks to address
+
+1. **Parameter binding:** the existing SQL uses `?` placeholders. PostgreSQL requires numbered placeholders. Select and test one consistent binding strategy across DB, transaction, prepared-statement, and context-aware calls.
+2. **Boolean representation:** SQLite stores `enabled` as integer and code uses `b2i`; migrate to PostgreSQL BOOLEAN and remove integer conversion assumptions.
+3. **Time representation:** timestamps are currently formatted as RFC3339 strings. Store native TIMESTAMPTZ and scan/serialize consistently without changing API timestamp contracts.
+4. **Concurrency:** current command queue/revocation/ACK correctness depends on SQLite's single-connection serialization and in-process per-Agent locks. PostgreSQL must enforce correctness across multiple server processes using row-level locks, unique constraints, and explicit transaction isolation; process-local locks are not a substitute.
+5. **Conditional writes:** node config compare-and-set uses SQLite conflict/upsert semantics. Preserve atomic compare-and-set behavior under concurrent writers.
+6. **Backup/restore:** file rename and WAL checkpoint cannot be translated literally. Replace with a PostgreSQL custom-format dump, isolated restore/validation database, security-state invalidation, and controlled restore transaction/swap strategy. Installer rollback must restore database state through PostgreSQL tooling, not copy data-directory files.
+7. **Schema ownership:** move all startup-created tables into ordered Goose migrations. Application startup must not mutate schema outside the migration system.
+8. **No legacy import:** do not inspect, convert, attach, or import existing `s5m.db` files. Fresh PostgreSQL bootstrap is the only supported installation path.
+
+The two repositories have similar storage foundations but different application behavior and source revisions. This inventory is not permission to copy one repository's implementation into the other; each PR must independently reconcile its own call sites, workflows, tests, and runtime configuration.
