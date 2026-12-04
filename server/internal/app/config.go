@@ -1,3 +1,4 @@
+		DatabaseAdminURL: env("S5M_DATABASE_ADMIN_URL", ""),
 package app
 
 import (
@@ -11,6 +12,7 @@ import (
 type Config struct {
 	Addr             string
 	DatabaseURL       string
+	DatabaseAdminURL  string
 	DatabaseAdminURL  string
 	ConfigPath        string
 	BackupDir         string
