@@ -13,8 +13,8 @@ assert_image_override() {
   [[ "$count" == 1 ]] || { echo "$file has unexpected image override count: $count" >&2; exit 1; }
 }
 
-assert_image_override "s5m-agent/docker-compose.yml" "S5M_AGENT_IMAGE" "ghcr.io/tony855/s5m-agent-smartdns:dev"
-assert_image_override "s5m-agent/smartdns/docker-compose.example.yml" "S5M_AGENT_IMAGE" "ghcr.io/tony855/s5m-agent-smartdns:dev"
+assert_image_override "s5m-agent/docker-compose.yml" "S5M_AGENT_IMAGE" "ghcr.io/tony855/s5m-master-agent-smartdns:dev"
+assert_image_override "s5m-agent/smartdns/docker-compose.example.yml" "S5M_AGENT_IMAGE" "ghcr.io/tony855/s5m-master-agent-smartdns:dev"
 assert_image_override "docker/smartdns/compose.example.yaml" "SMARTDNS_IMAGE" "ghcr.io/tony855/s5m-master-smartdns:latest"
 assert_image_override "server/docker-compose.yml" "MIHOMO_IMAGE" "metacubex/mihomo:v1.19.12"
 
