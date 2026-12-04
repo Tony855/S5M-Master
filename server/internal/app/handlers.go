@@ -2774,7 +2774,7 @@ func (a *App) handleAgentCommandAck(w http.ResponseWriter, r *http.Request) {
 	in.Message = sanitizeAgentWebSocketText(in.Message)
 
 	// Serialize ACK persistence with revocation using the per-node lock. Recheck
-	// the credential after decoding the body, but keep SQLite I/O outside the
+	// the credential after decoding the body, but keep PostgreSQL I/O outside the
 	// process-wide session mutex.
 	unlockNode := a.lockAgentWSCommand(code)
 	defer unlockNode()
@@ -2842,7 +2842,7 @@ func (a *App) handleAgentHeartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Serialize the fallback heartbeat with WebSocket heartbeats and revocation
-	// for this node. Credential reads and SQLite writes must not hold agentWSMu,
+	// for this node. Credential reads and PostgreSQL writes must not hold agentWSMu,
 	// which protects every Agent's in-memory session state.
 	unlockNode := a.lockAgentWSCommand(code)
 	defer unlockNode()
@@ -2892,7 +2892,7 @@ func (a *App) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 	unlockCommand := a.lockAgentWSCommand(code)
 	defer unlockCommand()
 	// The per-node lock fences concurrent heartbeats, commands, ACKs and
-	// reconnects. Keep the global session mutex free while SQLite revokes the
+	// reconnects. Keep the global session mutex free while PostgreSQL revokes the
 	// credential and removes its associated records.
 	if err := a.store.DeleteAgentBinding(code); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
