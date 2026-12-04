@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,7 +14,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jmoiron/sqlx"
 )
 
 const maxPostgresBackupSize = int64(128 << 20)
@@ -199,7 +199,7 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "维护数据库 URL 必须连接同一 PostgreSQL 实例上的独立维护数据库")
 		return
 	}
-	admin, err := sqlx.Open("pgx", a.cfg.DatabaseAdminURL)
+	admin, err := sql.Open("pgx", a.cfg.DatabaseAdminURL)
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, "连接 PostgreSQL 维护数据库失败")
 		return
