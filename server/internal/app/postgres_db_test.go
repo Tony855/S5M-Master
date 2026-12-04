@@ -99,3 +99,19 @@ func TestPostgresMigrationsSerializeConcurrentStartup(t *testing.T) {
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil { t.Fatal(err) }
 	if applied != 1 { t.Fatalf("applied migration count = %d, want exactly 1", applied) }
 }
+
+func TestPostgresPlaceholderRebindingStandardStringBackslashDoesNotEscapeQuote(t *testing.T) {
+	query := `SELECT 'abc\\', ?`
+	want := `SELECT 'abc\\', $1`
+	if got := bindPostgres(query); got != want {
+		t.Fatalf("bindPostgres() = %q, want %q", got, want)
+	}
+}
+
+func TestSplitPostgresStatementsStandardStringBackslashDoesNotEscapeQuote(t *testing.T) {
+	script := `SELECT 'abc\\'; SELECT 2;`
+	got := splitPostgresStatements(script)
+	if len(got) != 2 {
+		t.Fatalf("splitPostgresStatements() = %#v, want two statements", got)
+	}
+}
