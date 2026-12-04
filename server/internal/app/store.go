@@ -1,9 +1,9 @@
 package app
 
 import (
-	"crypto/rand"
 	"context"
-\t"database/sql"
+	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,9 +12,10 @@ import (
 	"time"
 
 	"github.com/jmoiron/sqlx"
-\t_ "github.com/jackc/pgx/v5/stdlib"
-\t"github.com/pressly/goose/v3"
-\t"s5m-server/migrations"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
+	"s5m-server/migrations"
+
 )
 
 var ErrAgentCommandPending = errors.New("pending command already exists")
