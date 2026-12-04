@@ -70,7 +70,7 @@ func runPostgresCLI(ctx context.Context, name string, args []string, databaseURL
 	if err != nil {
 		return err
 	}
-	args = append(args, "--dbname", cliURL)
+	args = append([]string{"--dbname", cliURL}, args...)
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = append(os.Environ(), extraEnv...)
 	output, err := cmd.CombinedOutput()
