@@ -341,7 +341,25 @@ func (s *Store) UpdateSettings(updates map[string]string) error {
 	for key := range updates {
 		keys = append(keys, key)
 	}
-	sort.Strings(keys)
+	sort.Slice(keys, func(i, j int) bool {
+		rank := func(key string) int {
+			switch {
+			case strings.HasPrefix(key, "agent_machine_"):
+				return 0
+			case key == "agent_token":
+				return 1
+			case strings.HasPrefix(key, "agent_command_"):
+				return 2
+			default:
+				return 3
+			}
+		}
+		left, right := rank(keys[i]), rank(keys[j])
+		if left != right {
+			return left < right
+		}
+		return keys[i] < keys[j]
+	})
 	for _, k := range keys {
 		v := updates[k]
 		if _, err := tx.Exec(
