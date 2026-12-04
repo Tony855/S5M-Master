@@ -382,7 +382,7 @@ func TestProxyReadsRejectCorruptExtensionJSON(t *testing.T) {
 	defer store.db.Close()
 
 	var id int64
-	err := store.db.QueryRow(`INSERT INTO proxies(name,mode,type,server,port,config_json,enabled) VALUES('broken','rule','socks5','127.0.0.1',1080,'[]'::jsonb,TRUE) RETURNING id`).Scan(&id)
+	err = store.db.QueryRow(`INSERT INTO proxies(name,mode,type,server,port,config_json,enabled) VALUES('broken','rule','socks5','127.0.0.1',1080,'[]'::jsonb,TRUE) RETURNING id`).Scan(&id)
 	if err != nil {
 		t.Fatalf("read proxy fixture ID: %v", err)
 	}
