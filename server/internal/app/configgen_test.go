@@ -559,9 +559,7 @@ func TestSaveNodeConfigsRollsBackEntireBatchOnWriteFailure(t *testing.T) {
 	if err := store.SaveNodeConfig("node-a", "mode: old\n"); err != nil {
 		t.Fatalf("seed node-a config: %v", err)
 	}
-	if _, err := store.db.Exec(`CREATE TRIGGER reject_node_b_config BEFORE INSERT ON node_configs
-		WHEN NEW.machine_code = 'node-b'
-		BEGIN SELECT RAISE(ABORT, 'simulated node-b write failure'); END`); err != nil {
+	if _, err := store.db.Exec(`ALTER TABLE node_configs ADD CONSTRAINT test_reject_node_b CHECK (machine_code <> 'node-b')`); err != nil {
 		t.Fatalf("create failure trigger: %v", err)
 	}
 
@@ -1002,7 +1000,7 @@ func TestMachineRoutingModeIsIndependentFromProxyCRUDAndMigratesLegacyMode(t *te
 	store, err := OpenStore(path)
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	// Simulate a pre-migration database containing an old per-proxy mode.
-	_, err = store.db.Exec(`INSERT INTO proxies(name,mode,type,server,port,machine_code,enabled) VALUES(?,?,?,?,?,?,1)`, "legacy-first", "split", "socks5", "192.0.2.1", 1080, "node-a")
+	_, err = store.db.Exec(`INSERT INTO proxies(name,mode,type,server,port,machine_code,enabled) VALUES(?,?,?,?,?,?,TRUE)`, "legacy-first", "split", "socks5", "192.0.2.1", 1080, "node-a")
 	if err != nil { t.Fatalf("insert legacy proxy: %v", err) }
 	if err := store.db.Close(); err != nil { t.Fatalf("close store: %v", err) }
 
@@ -1032,10 +1030,10 @@ func TestMachineProxyModeMigrationIsDeterministicAndExcludesGlobalOrDisabled(t *
 	store, err := OpenStore(path)
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	_, err = store.db.Exec(`INSERT INTO proxies(name,mode,type,server,port,machine_code,enabled) VALUES
-		('disabled-old','global','socks5','192.0.2.1',1080,'node-a',0),
-		('first-valid','split','socks5','192.0.2.2',1081,'node-a',1),
-		('second-valid','return','socks5','192.0.2.3',1082,'node-a',1),
-		('shared-global','return','socks5','192.0.2.4',1083,'__GLOBAL__',1)`)
+		('disabled-old','global','socks5','192.0.2.1',1080,'node-a',FALSE),
+		('first-valid','split','socks5','192.0.2.2',1081,'node-a',TRUE),
+		('second-valid','return','socks5','192.0.2.3',1082,'node-a',TRUE),
+		('shared-global','return','socks5','192.0.2.4',1083,'__GLOBAL__',TRUE)`)
 	if err != nil { t.Fatalf("insert legacy rows: %v", err) }
 	if err := store.db.Close(); err != nil { t.Fatalf("close store: %v", err) }
 
