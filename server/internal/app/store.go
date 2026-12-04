@@ -206,6 +206,31 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("重复的 PostgreSQL 迁移版本 %d: %s 与 %s", version, previous, file)
 		}
 		seenVersions[version] = file
+	}
+	appliedRows, err := s.db.QueryContext(ctx, "SELECT version FROM schema_migrations ORDER BY version")
+	if err != nil { return fmt.Errorf("读取 PostgreSQL 已应用迁移历史失败: %w", err) }
+	var appliedVersions []int64
+	for appliedRows.Next() {
+		var version int64
+		if err := appliedRows.Scan(&version); err != nil {
+			_ = appliedRows.Close()
+			return fmt.Errorf("读取 PostgreSQL 已应用迁移版本失败: %w", err)
+		}
+		appliedVersions = append(appliedVersions, version)
+	}
+	if err := appliedRows.Err(); err != nil {
+		_ = appliedRows.Close()
+		return fmt.Errorf("遍历 PostgreSQL 已应用迁移历史失败: %w", err)
+	}
+	if err := appliedRows.Close(); err != nil { return fmt.Errorf("关闭 PostgreSQL 迁移历史结果失败: %w", err) }
+	for _, version := range appliedVersions {
+		if _, exists := seenVersions[version]; !exists {
+			return fmt.Errorf("PostgreSQL 迁移历史包含仓库中已不存在的版本 %d", version)
+		}
+	}
+	for _, file := range files {
+		prefix := strings.SplitN(file, "_", 2)[0]
+		version, _ := strconv.ParseInt(prefix, 10, 64)
 		migrationSQL, err := fs.ReadFile(migrations.FS, file)
 		if err != nil {
 			return fmt.Errorf("读取 PostgreSQL 迁移 %s 失败: %w", file, err)
