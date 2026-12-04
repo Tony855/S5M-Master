@@ -628,7 +628,7 @@ func (s *Store) GetProxy(id int64) (*Proxy, error) {
 }
 
 func (s *Store) CreateProxy(p *Proxy) error {
-	// Legacy mode is retained in the DB only for one-time migration compatibility.
+	// Proxy rows retain a neutral mode; routing policy is stored per machine.
 	p.Mode = "rule"
 	extra, err := json.Marshal(p.Extra)
 	if err != nil {
