@@ -13,7 +13,7 @@ scan_paths=(
   scripts/server-installer
 )
 
-pattern='modernc\.org/sqlite|github\.com/mattn/go-sqlite3|sqlite_master|PRAGMA[[:space:]]|AUTOINCREMENT|INSERT[[:space:]]+OR[[:space:]]+(IGNORE|REPLACE)|last_insert_rowid|LastInsertId|sqlite3[[:space:]]+\.backup'
+pattern='github\\.com/jmoiron/sqlx|github\\.com/pressly/goose|modernc\.org/sqlite|github\.com/mattn/go-sqlite3|sqlite_master|PRAGMA[[:space:]]|AUTOINCREMENT|INSERT[[:space:]]+OR[[:space:]]+(IGNORE|REPLACE)|last_insert_rowid|LastInsertId|sqlite3[[:space:]]+\.backup'
 
 if grep -R -nE "$pattern" "${scan_paths[@]}"; then
   echo "SQLite runtime, SQL, or migration coupling remains in PostgreSQL-only paths." >&2
