@@ -111,6 +111,24 @@ jobs:
   validate-installer:
     name: Validate native S5M-Server installer
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: s5m_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d s5m_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      GOTOOLCHAIN: local
+      S5M_DATABASE_URL: postgres://postgres:postgres@localhost:5432/s5m_test?sslmode=disable
+      S5M_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/s5m_test?sslmode=disable
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -401,6 +419,8 @@ jobs:
       - name: Go tests
         working-directory: server
         run: |
+          go mod tidy
+          git diff -- go.mod go.sum
           go mod download
           go test ./...
           go vet ./...
