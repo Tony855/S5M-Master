@@ -38,6 +38,8 @@ app_attrs="$(docker exec -e PGPASSWORD="$admin_password" "$container" psql -h 12
 maintenance_attrs="$(docker exec "$container" psql -U "$maintenance_user" -d postgres -Atc "SELECT rolcanlogin || ':' || rolsuper || ':' || rolcreatedb || ':' || rolcreaterole || ':' || rolreplication || ':' || rolbypassrls || ':' || rolinherit FROM pg_roles WHERE rolname='$maintenance_user'")"
 membership="$(docker exec "$container" psql -U "$maintenance_user" -d postgres -Atc "SELECT pg_has_role('$maintenance_user','$app_user','MEMBER')")"
 membership_admin_option="$(docker exec "$container" psql -U "$maintenance_user" -d postgres -Atc "SELECT admin_option FROM pg_auth_members WHERE roleid=(SELECT oid FROM pg_roles WHERE rolname='$app_user') AND member=(SELECT oid FROM pg_roles WHERE rolname='$maintenance_user')")"
+# Apply the repository's canonical PostgreSQL schema as the application role.
+docker exec -i -e PGPASSWORD="$app_password" "$container" psql -h 127.0.0.1 -U "$app_user" -d "$database_name" -v ON_ERROR_STOP=1 < "$repo_root/server/migrations/00001_initial_schema.sql" >/dev/null
 owner="$(docker exec "$container" psql -U "$maintenance_user" -d postgres -Atc "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='$database_name'")"
 product_identity="$(docker exec -e PGPASSWORD="$app_password" "$container" psql -h 127.0.0.1 -U "$app_user" -d "$database_name" -Atc "SELECT product_id FROM s5m_product_identity WHERE singleton=TRUE")"
 
