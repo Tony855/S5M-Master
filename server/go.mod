@@ -12,5 +12,6 @@ require (
 )
 
 require (
+	github.com/rogpeppe/go-internal v1.13.1 // indirect
 	golang.org/x/sys v0.28.0 // indirect
 )
