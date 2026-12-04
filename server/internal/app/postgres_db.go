@@ -126,7 +126,7 @@ func (db *postgresDB) QueryRow(query string, args ...any) *sql.Row {
 func (db *postgresDB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	return db.DB.QueryRowContext(ctx, bindPostgres(query), args...)
 }
-func (db *postgresDB) Preparex(query string) (*sql.Stmt, error) {
+func (db *postgresDB) Prepare(query string) (*sql.Stmt, error) {
 	return db.DB.Prepare(bindPostgres(query))
 }
 func (db *postgresDB) Beginx() (*postgresTx, error) {
@@ -165,6 +165,6 @@ func (tx *postgresTx) QueryRow(query string, args ...any) *sql.Row {
 func (tx *postgresTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	return tx.Tx.QueryRowContext(ctx, bindPostgres(query), args...)
 }
-func (tx *postgresTx) Preparex(query string) (*sql.Stmt, error) {
+func (tx *postgresTx) Prepare(query string) (*sql.Stmt, error) {
 	return tx.Tx.Prepare(bindPostgres(query))
 }
