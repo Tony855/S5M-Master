@@ -160,7 +160,12 @@ docker exec "$SERVER" python3 -c 'import socket; socket.create_connection(("127.
 bridge_ipv4="$(docker inspect -f '{{.NetworkSettings.Networks.bridge.IPAddress}}' "$SERVER")"
 bridge_ipv6="$(docker inspect -f '{{.NetworkSettings.Networks.bridge.GlobalIPv6Address}}' "$SERVER")"
 [[ -n "$bridge_ipv4" && -n "$bridge_ipv6" ]] || { echo "SmartDNS container lacks dual-stack default-bridge addresses" >&2; exit 1; }
-egress_filter="(src host $bridge_ipv4 or src host $bridge_ipv6) and (udp port 53 or tcp port 53 or tcp port 443 or udp port 443 or tcp port 853 or udp port 853)"
+# SmartDNS performs TCP/443 reachability probes against returned A/AAAA
+# answers using the synthetic TEST-NET fixtures below. Those two exact
+# destinations are test-answer speed probes, not DoH upstreams. Keep detecting
+# all DNS/DoT egress and all other TCP/UDP 443 destinations from this namespace.
+egress_filter="(src host $bridge_ipv4 or src host $bridge_ipv6) and ((udp port 53 or tcp port 53 or tcp port 853 or udp port 853) or ((tcp port 443 or udp port 443) and not (dst host 198.51.100.53 or dst host 2001:db8::53)))"
+tcpdump -d "$egress_filter" >/dev/null
 tcpdump -i any -nn -U -w "$LOG_DIR/ipv6-egress.pcap" "$egress_filter" >/dev/null 2>&1 &
 CAPTURE_PID=$!
 sleep 0.5
