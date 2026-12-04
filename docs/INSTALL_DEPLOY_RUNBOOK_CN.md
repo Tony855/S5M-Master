@@ -57,7 +57,9 @@ sudo systemctl status s5m-server --no-pager -l
 sudo systemctl status mihomo --no-pager -l
 sudo journalctl -u s5m-server -n 100 --no-pager
 sudo journalctl -u mihomo -n 100 --no-pager
-curl -fsS http://127.0.0.1/api/v1/health
+ADDR="$(sudo sed -n 's/^S5M_ADDR=//p' /etc/s5m-master-server.env | tail -n1)"
+PORT="${ADDR##*:}"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/health"
 sudo nginx -t
 sudo systemctl is-enabled s5m-server mihomo
 ```
@@ -120,7 +122,7 @@ sudo /usr/local/sbin/s5m-agent-deploy
 
 | 变量 | 默认/说明 |
 |---|---|
-| `IMAGE` | `ghcr.io/tony855/s5m-master-agent-smartdns:dev`；使用本仓库官方镜像，正式环境固定已验证版本标签 |
+| `IMAGE` | `ghcr.io/tony855/s5m-master-agent-smartdns:latest`（部署脚本初始默认值）；首次部署前应改为已验证的正式版本标签 |
 | `CONTAINER_NAME` | `s5m-agent` |
 | `WEB_BIND_IP` | `127.0.0.1`，新部署仅本机访问 |
 | `WEB_PORT` | `80`；设为 `0` 可禁用注册页面端口 |
