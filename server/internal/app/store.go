@@ -337,7 +337,13 @@ func (s *Store) UpdateSettings(updates map[string]string) error {
 	}
 	defer tx.Rollback()
 
-	for k, v := range updates {
+	keys := make([]string, 0, len(updates))
+	for key := range updates {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		v := updates[k]
 		if _, err := tx.Exec(
 			`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
 			k, v,
