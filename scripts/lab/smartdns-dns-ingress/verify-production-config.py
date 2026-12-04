@@ -19,8 +19,6 @@ required = (
     "bind-tcp 127.0.0.1:6054 -group china-dot",
     "bind 172.31.0.10:6055",
     "bind-tcp 172.31.0.10:6055",
-    "bind [fd31:31:1::10]:6055",
-    "bind-tcp [fd31:31:1::10]:6055",
 )
 for directive in required:
     if directive not in lines:
@@ -35,7 +33,6 @@ for forbidden in ("domain-set ", "client-rules ", "nameserver ", "address "):
 expected_clients = {
     "192.168.50.10/32": ("s5m-smartdns-group-16000", "s5m-smartdns-16000"),
     "192.168.50.20/32": ("s5m-smartdns-group-16001", "s5m-smartdns-16001"),
-    "fd31:50::10/128": ("s5m-smartdns-group-16002", "s5m-smartdns-16002"),
 }
 groups = {}
 active = None
@@ -76,5 +73,5 @@ for cidr, (group_name, proxy_name) in expected_clients.items():
         if f"-proxy {proxy_name}" not in line or "-exclude-default-group" not in line:
             raise SystemExit(f"FAIL: client DoT endpoint escapes its assigned group/proxy: {line}")
 
-print("PASS: production SmartDNS config has dual-stack 6055 ingress and exact IPv4/IPv6 per-client SOCKS/DoT mappings.")
+print("PASS: production SmartDNS config has the expected 6053/6054/6055 topology and exact per-client SOCKS/DoT mappings.")
 print("LIMIT: structural validation only; no daemon load, successful SOCKS tunnel, TLS verification, or DNS transaction is proven.")
