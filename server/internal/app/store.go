@@ -211,7 +211,7 @@ func (s *Store) QueueAgentSmartDNSReadCommand(machineCode, commandJSON string) e
 // when that backup was taken. It is safe to call only on the isolated candidate
 // database before that database replaces the live store.
 func (s *Store) InvalidateRestoredSecurityState() error {
-	tx, err := s.db.Begin()
+	tx, err := s.db.Beginx()
 	if err != nil {
 		return err
 	}
@@ -227,7 +227,7 @@ func (s *Store) InvalidateRestoredSecurityState() error {
 }
 
 func (s *Store) UpdateSettings(updates map[string]string) error {
-	tx, err := s.db.Begin()
+	tx, err := s.db.Beginx()
 	if err != nil {
 		return err
 	}
@@ -258,7 +258,7 @@ func pendingString(values map[string]any, key string) string {
 }
 
 func (s *Store) AckAgentCommandWithConfig(machineCode, commandID, status, message, config string, updatedAt int64) (duplicate bool, matched bool, err error) {
-	tx, err := s.db.Begin()
+	tx, err := s.db.Beginx()
 	if err != nil {
 		return false, false, err
 	}
@@ -481,7 +481,7 @@ func (s *Store) ListProxies() ([]Proxy, error) {
 	for rows.Next() {
 		var p Proxy
 		var extra string
-		var en int
+		var en bool
 		if err := rows.Scan(&p.ID, &p.Name, &p.Mode, &p.Type, &p.Server, &p.Port, &p.SourceCIDR, &p.MachineCode, &extra, &en); err != nil {
 			return nil, err
 		}
@@ -504,13 +504,13 @@ func (s *Store) ListProxies() ([]Proxy, error) {
 func (s *Store) GetProxy(id int64) (*Proxy, error) {
 	var p Proxy
 	var extra string
-	var en int
+	var en bool
 	err := s.db.QueryRow(`SELECT id,name,mode,type,server,port,source_cidr,machine_code,config_json,enabled FROM proxies WHERE id=?`, id).
 		Scan(&p.ID, &p.Name, &p.Mode, &p.Type, &p.Server, &p.Port, &p.SourceCIDR, &p.MachineCode, &extra, &en)
 	if err != nil {
 		return nil, err
 	}
-	p.Enabled = en == 1
+	p.Enabled = en
 	p.Extra = map[string]any{}
 	if err := json.Unmarshal([]byte(extra), &p.Extra); err != nil {
 		return nil, fmt.Errorf("解析代理 %d 的扩展配置失败: %w", p.ID, err)
@@ -540,7 +540,7 @@ func (s *Store) UpdateProxy(p *Proxy) error {
 	if err != nil {
 		return fmt.Errorf("序列化代理配置失败: %w", err)
 	}
-	result, err := s.db.Exec(`UPDATE proxies SET name=?,type=?,server=?,port=?,source_cidr=?,machine_code=?,config_json=?,enabled=? WHERE id=?`, p.Name, p.Type, p.Server, p.Port, p.SourceCIDR, p.MachineCode, string(extra), b2i(p.Enabled), p.ID)
+	result, err := s.db.Exec(`UPDATE proxies SET name=?,type=?,server=?,port=?,source_cidr=?,machine_code=?,config_json=?,enabled=? WHERE id=?`, p.Name, p.Type, p.Server, p.Port, p.SourceCIDR, p.MachineCode, string(extra), p.Enabled, p.ID)
 	if err != nil {
 		return err
 	}
@@ -586,7 +586,7 @@ func (s *Store) DeleteProxies(ids []int64) error {
 		seen[id] = struct{}{}
 	}
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.Beginx()
 	if err != nil {
 		return err
 	}
@@ -633,7 +633,7 @@ func (s *Store) BindProxiesToMachine(ids []int64, machineCode string) error {
 		seen[id] = struct{}{}
 	}
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.Beginx()
 	if err != nil {
 		return err
 	}
@@ -710,7 +710,7 @@ func (s *Store) VersionYAML(version int) (string, error) {
 }
 
 func (s *Store) DeleteSettings(keys []string) error {
-	tx, err := s.db.Begin()
+	tx, err := s.db.Beginx()
 	if err != nil {
 		return err
 	}
@@ -726,7 +726,7 @@ func (s *Store) DeleteSettings(keys []string) error {
 // DeleteAgentBinding atomically revokes a machine credential and clears live node status.
 // The node's YAML is retained for audit/re-registration.
 func (s *Store) DeleteAgentBinding(machineCode string) error {
-	tx, err := s.db.Begin()
+	tx, err := s.db.Beginx()
 	if err != nil {
 		return err
 	}
@@ -823,7 +823,7 @@ func (s *Store) SaveNodeConfigs(configs map[string]string) error {
 	}
 	sort.Strings(keys)
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.Beginx()
 	if err != nil {
 		return err
 	}
@@ -867,10 +867,10 @@ func (s *Store) SaveNodeConfigsIfUnchanged(expected, configs map[string]string) 
 		keys = append(keys, machineCode)
 	}
 	sort.Strings(keys)
-	tx, err := s.db.Begin()
+	tx, err := s.db.Beginx()
 	if err != nil { return err }
 	defer tx.Rollback()
-	stmt, err := tx.Prepare(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?)
+	stmt, err := tx.Preparex(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?)
 		ON CONFLICT(machine_code) DO UPDATE SET yaml_text=excluded.yaml_text,updated_at=excluded.updated_at
 		WHERE node_configs.yaml_text=?`)
 	if err != nil { return err }
