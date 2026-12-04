@@ -9,7 +9,7 @@
 
 ## Start
 
-Set `S5M_DATABASE_PASSWORD` and `S5M_DATABASE_ADMIN_PASSWORD` in `.env` to independent 64-character hexadecimal secrets (generate each with `openssl rand -hex 32`). Compose creates a dedicated application role/database and a separate maintenance role; the Master and Agent-SmartDNS repositories use separate database names and role names. Do not reuse a database volume between repositories.
+Set `S5M_DATABASE_PASSWORD`, `S5M_DATABASE_ADMIN_PASSWORD`, and `S5M_DATABASE_BOOTSTRAP_PASSWORD` in `.env` to three independent 64-character hexadecimal secrets (generate each with `openssl rand -hex 32`). Compose uses the bootstrap credential only for PostgreSQL first-time initialization; the management server receives only the non-superuser maintenance credential and its application credential. The Master and Agent-SmartDNS repositories use separate database names and role names. Do not reuse a database volume between repositories.
 
 ```sh
 cp .env.example .env
