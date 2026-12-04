@@ -12,7 +12,6 @@ type Config struct {
 	Addr             string
 	DatabaseURL       string
 	DatabaseAdminURL  string
-\tDatabaseAdminURL  string
 	ConfigPath        string
 	BackupDir         string
 	JWTSecret         string
@@ -67,7 +66,7 @@ func LoadEnv() Config {
 	return Config{
 		Addr:             env("S5M_ADDR", ":80"),
 		DatabaseURL:      env("S5M_DATABASE_URL", ""),
-\t\tDatabaseAdminURL: env("S5M_DATABASE_ADMIN_URL", ""),
+		DatabaseAdminURL: env("S5M_DATABASE_ADMIN_URL", ""),
 		ConfigPath:       env("S5M_CONFIG", "/var/lib/s5m-server/config.yaml"),
 		BackupDir:        env("S5M_BACKUP", "/var/lib/s5m-server/backups"),
 		JWTSecret:        jwtSecret(env("S5M_JWT_SECRET", "")),
