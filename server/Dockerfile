@@ -13,7 +13,6 @@ RUN apk add --no-cache ca-certificates tzdata postgresql17-client && addgroup -S
 WORKDIR /app
 COPY --from=builder /out/S5M-Server /app/S5M-Server
 ENV S5M_ADDR=:8080 \
-    S5M_DB=/data/s5m-server/s5m.db \
     S5M_CONFIG=/data/s5m-server/config.yaml \
     S5M_BACKUP=/data/s5m-server/backups
 USER s5m
