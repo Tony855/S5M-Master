@@ -3,8 +3,8 @@ package app
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -130,6 +130,15 @@ func (a *App) handleDownloadBackup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r)
+	if u == nil || !u.Enabled {
+		writeErr(w, http.StatusUnauthorized, "未登录或账号已禁用")
+		return
+	}
+	if u.Role != "admin" {
+		writeErr(w, http.StatusForbidden, "需要管理员权限")
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxPostgresBackupSize+(1<<20))
 	file, _, err := r.FormFile("file")
 	if err != nil {
@@ -201,11 +210,16 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	suffix, err := randomHex(8), error(nil)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "生成恢复数据库标识失败")
-		return
+	reopenStore := func() error {
+		store, err := OpenStore(a.cfg.DatabaseURL)
+		if err != nil {
+			return err
+		}
+		a.store = store
+		return nil
 	}
+
+	suffix := randomHex(8)
 	tempName := "s5m_restore_" + suffix
 	backupName := "s5m_before_restore_" + suffix
 	qTemp := pgx.Identifier{tempName}.Sanitize()
@@ -257,11 +271,14 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 
 	// Stop accepting connections before checking for other server processes.
 	if err := a.store.db.Close(); err != nil {
+		if reopenErr := reopenStore(); reopenErr != nil {
+			slog.Error("failed to reopen current PostgreSQL store after close error", "error", reopenErr)
+		}
 		writeErr(w, http.StatusInternalServerError, "关闭当前数据库连接池失败")
 		return
 	}
 	if _, err := admin.ExecContext(ctx, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS false"); err != nil {
-		a.store, _ = OpenStore(a.cfg.DatabaseURL)
+		if reopenErr := reopenStore(); reopenErr != nil { slog.Error("failed to reopen PostgreSQL store after aborted restore", "error", reopenErr) }
 		writeErr(w, http.StatusInternalServerError, "无法进入数据库维护窗口")
 		return
 	}
