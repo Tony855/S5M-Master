@@ -2,7 +2,7 @@
 
 ## Files and persistence
 
-- `postgres-data` stores the PostgreSQL 17 database. `s5m-data` stores generated Mihomo config and application backup files under `/data/s5m-server`.
+- `postgres-data` stores the PostgreSQL 17 database. `s5m-data` stores generated Mihomo config and application backup files under `/data/s5m-master-server`.
 - `mihomo-config` is reserved for Mihomo's runtime config.
 - The management service runs as an unprivileged user, drops Linux capabilities, uses a read-only root filesystem and does not publish the Mihomo controller port.
 - The management UI is exposed on host port `18081` by default. This is separate from the legacy S5M service.
