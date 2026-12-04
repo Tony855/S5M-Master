@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -Eeuo pipefail
+set -Eeuxo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 [[ "$EUID" -eq 0 ]] || { echo "run with sudo/root" >&2; exit 1; }
 for cmd in docker ip sysctl nft python3; do command -v "$cmd" >/dev/null || { echo "$cmd is required" >&2; exit 1; }; done
@@ -26,6 +26,9 @@ cleanup() {
   fi
   ip netns del "$NS_A" >/dev/null 2>&1 || true
   ip netns del "$NS_C" >/dev/null 2>&1 || true
+  ip link del v6a-host >/dev/null 2>&1 || true
+  ip link del v6c-host >/dev/null 2>&1 || true
+  ip link set "$LAN_BR" down >/dev/null 2>&1 || true
   ip link del "$LAN_BR" >/dev/null 2>&1 || true
   [[ -z "$LIFECYCLE_DIR" ]] || rm -rf "$LIFECYCLE_DIR"
   rm -rf "$LOG_DIR"
@@ -35,9 +38,12 @@ cleanup
 mkdir -p "$LOG_DIR/data" "$LOG_DIR/mihomo"
 chmod 0777 "$LOG_DIR" "$LOG_DIR/data"
 
+ip link del v6a-host >/dev/null 2>&1 || true
+ip link del v6c-host >/dev/null 2>&1 || true
+ip link del "$LAN_BR" >/dev/null 2>&1 || true
 ip link add "$LAN_BR" type bridge
-ip addr add 192.168.60.1/24 dev "$LAN_BR"
-ip -6 addr add fd31:50::1/64 dev "$LAN_BR"
+ip addr replace 192.168.60.1/24 dev "$LAN_BR"
+ip -6 addr replace fd31:50::1/64 dev "$LAN_BR"
 ip link set "$LAN_BR" up
 sysctl -w net.ipv4.ip_forward=1 >/dev/null
 sysctl -w net.ipv6.conf.all.forwarding=1 >/dev/null
