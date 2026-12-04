@@ -53,7 +53,11 @@ for f in default-v4.log default-v6.log china-v4.log china-v6.log bootstrap.log; 
 MIHOMO_CONFIG="$LOG/mihomo.yaml"
 # redir-host forces Mihomo to resolve upstream names immediately; fake-ip can
 # synthesize an address without exercising the SmartDNS nameserver-policy path.
-sed -e 's/enhanced-mode: fake-ip/enhanced-mode: redir-host/' -e 's/geosite:cn/+.s5m-cn.test/' -e 's|tls://223.5.5.5|tls://198.51.100.1|' -e 's|tls://223.6.6.6|tls://198.51.100.2|' -e 's/secret: __S5M_GENERATED_SECRET__/secret: "s5m-shared-lab-secret"/' -e '/^tun:/,/^[^ ]/ s/  enable: true/  enable: false/' "$ROOT/../../../s5m-agent/smartdns/default-config-smartdns.yaml" > "$MIHOMO_CONFIG"
+sed -e 's/enhanced-mode: fake-ip/enhanced-mode: redir-host/' -e 's|tls://223.5.5.5|tls://198.51.100.1|' -e 's|tls://223.6.6.6|tls://198.51.100.2|' -e 's/secret: __S5M_GENERATED_SECRET__/secret: "s5m-shared-lab-secret"/' -e '/^tun:/,/^[^ ]/ s/  enable: true/  enable: false/' "$ROOT/../../../s5m-agent/smartdns/default-config-smartdns.yaml"
+# Keep the real production geosite:cn key and add a deterministic private
+# suffix alongside it. The latter remains useful for fault-injection cases;
+# it must never replace coverage of the actual Mihomo geosite database.
+sed -i '/"geosite:cn": 127.0.0.1:6054/a\    "+.s5m-cn.test": 127.0.0.1:6054' "$MIHOMO_CONFIG"
 docker run -d --name "$MIHOMO" --restart no --network "container:$DNS" -v "$MIHOMO_CONFIG:/etc/mihomo.yaml:ro" --cap-drop ALL --security-opt no-new-privileges:true --entrypoint /usr/local/bin/mihomo s5m-smartdns-routed-lab -d /tmp/mihomo -f /etc/mihomo.yaml >/dev/null
 for _ in $(seq 1 60); do docker exec "$DNS" python3 -c 'import socket; s=socket.create_connection(("127.0.0.1",5353),timeout=.3); s.close()' >/dev/null 2>&1 && break; sleep .25; done
 [[ "$(docker inspect -f '{{.State.Running}}' "$MIHOMO")" == true ]] || { docker logs "$MIHOMO"; exit 1; }
@@ -89,7 +93,27 @@ for proto in udp tcp; do
     assert_absent "$q" "$t" default-v4.log; assert_absent "$q" "$t" default-v6.log; assert_absent "$q" "$t" bootstrap.log
   done
 done
-echo "PASS: Mihomo A/AAAA UDP/TCP selected SmartDNS 6053 default and 6054 domestic pools."
+echo "PASS: deterministic private-suffix control selected SmartDNS 6053 default and 6054 domestic pools."
+
+# Exercise the unmodified production geosite:cn key against Mihomo's actual
+# downloaded geosite database. A unique subdomain avoids DNS-cache reuse while
+# remaining under baidu.com, a stable China-domain entry in the geosite set.
+for proto in udp tcp; do
+  for t in A AAAA; do
+    q="ci-$stamp-$proto-${t,,}.baidu.com"
+    if [[ "$proto" == tcp ]]; then query_tcp "$q" "$t"; else query_udp "$q" "$t"; fi
+    if grep -Fq "QUERY $q $t" "$LOG/china-v4.log" 2>/dev/null; then
+      wait_query "$q" "$t" china-v4.log
+    else
+      wait_query "$q" "$t" china-v6.log
+    fi
+    assert_absent "$q" "$t" default-v4.log
+    assert_absent "$q" "$t" default-v6.log
+    assert_absent "$q" "$t" bootstrap.log
+  done
+done
+echo "PASS: actual geosite:cn database selected the domestic 6054 DoT pool for A/AAAA UDP/TCP."
+
 q="bootstrap-$stamp.v2net.cc"
 query_udp "$q" A
 wait_query "$q" A bootstrap.log
@@ -111,6 +135,18 @@ for proto in udp tcp; do
     assert_absent "$q" "$t" default-v4.log; assert_absent "$q" "$t" default-v6.log; assert_absent "$q" "$t" bootstrap.log
   done
 done
+# The same actual geosite:cn path must also fail closed when the domestic pool
+# is unavailable; it must not escape to the default 6053 pool.
+for proto in udp tcp; do
+  for t in A AAAA; do
+    q="ci-outage-$stamp-$proto-${t,,}.baidu.com"
+    docker exec "$DNS" python3 "$ROOT/dns-wire-query.py" --server 127.0.0.1 --port 5353 \
+      --qname "$q" --qtype "$t" --transport "$proto" --expect-rcode SERVFAIL
+    assert_absent "$q" "$t" default-v4.log
+    assert_absent "$q" "$t" default-v6.log
+    assert_absent "$q" "$t" bootstrap.log
+  done
+done
 sleep .5
 kill -INT "$CAPTURE" >/dev/null 2>&1 || true; wait "$CAPTURE" >/dev/null 2>&1 || true; CAPTURE=""
 tcpdump -nn -r "$LOG/leak.pcap" > "$LOG/leak.txt" 2>/dev/null || true
@@ -126,4 +162,4 @@ query_udp "$q" A
 if grep -Fq "QUERY $q A" "$LOG/china-recovery-v4.log" 2>/dev/null; then wait_query "$q" A china-recovery-v4.log; else wait_query "$q" A china-recovery-v6.log; fi
 [[ "$(docker exec "$DNS" pidof smartdns)" == "$smartdns_pid" && "$(docker inspect -f '{{.State.Pid}}' "$MIHOMO")" == "$mihomo_pid" ]]
 echo "PASS: domestic resolver recovered without restarting either daemon."
-echo "LIMIT: same-host isolated lab; private suffix replaces geosite:cn for deterministic matching. Does not prove real proxy egress or physical router acceptance."
+echo "LIMIT: same-host isolated lab; actual geosite:cn database and deterministic private-suffix control both tested. Does not prove real public proxy egress or physical router acceptance."
