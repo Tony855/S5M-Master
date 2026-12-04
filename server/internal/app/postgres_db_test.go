@@ -1,6 +1,18 @@
 package app
 
-import "testing"
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"net/url"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
 
 func TestPostgresPlaceholderRebinding(t *testing.T) {
 	query := "UPDATE users SET enabled=? WHERE id=? AND username='?' /* ? */ -- ?\n AND role=?"
@@ -30,4 +42,60 @@ func TestSplitPostgresStatementsPreservesNestedComments(t *testing.T) {
 	script := "SELECT 1 /* outer ; /* nested ; */ still outer ; */; SELECT 2;"
 	got := splitPostgresStatements(script)
 	if len(got) != 2 { t.Fatalf("got %d statements, want 2: %#v", len(got), got) }
+}
+
+func TestPostgresMigrationsSerializeConcurrentStartup(t *testing.T) {
+	adminURL := os.Getenv("S5M_TEST_DATABASE_URL")
+	appURLRaw := os.Getenv("S5M_TEST_APP_DATABASE_URL")
+	if adminURL == "" || appURLRaw == "" {
+		t.Skip("PostgreSQL migration concurrency test requires S5M_TEST_DATABASE_URL and S5M_TEST_APP_DATABASE_URL")
+	}
+	admin, err := sql.Open("pgx", adminURL)
+	if err != nil { t.Fatal(err) }
+	defer admin.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if err := admin.PingContext(ctx); err != nil { t.Fatal(err) }
+
+	appURL, err := url.Parse(appURLRaw)
+	if err != nil || appURL.User == nil { t.Fatalf("invalid S5M_TEST_APP_DATABASE_URL: %v", err) }
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil { t.Fatal(err) }
+	databaseName := "s5m_migration_lock_" + hex.EncodeToString(suffix[:])
+	quotedDatabase := pgx.Identifier{databaseName}.Sanitize()
+	quotedOwner := pgx.Identifier{appURL.User.Username()}.Sanitize()
+	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+quotedDatabase+" OWNER "+quotedOwner); err != nil { t.Fatal(err) }
+	defer func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cleanupCancel()
+		_, _ = admin.ExecContext(cleanupCtx, "DROP DATABASE IF EXISTS "+quotedDatabase+" WITH (FORCE)")
+	}()
+
+	appURL.Path = "/" + databaseName
+	db, err := sql.Open("pgx", appURL.String())
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	db.SetMaxOpenConns(4)
+	if err := db.PingContext(ctx); err != nil { t.Fatal(err) }
+	store := &Store{db: &postgresDB{DB: db}}
+
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			errs <- store.migrate()
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs { if err != nil { t.Errorf("concurrent migration failed: %v", err) } }
+
+	var applied int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil { t.Fatal(err) }
+	if applied != 1 { t.Fatalf("applied migration count = %d, want exactly 1", applied) }
 }
