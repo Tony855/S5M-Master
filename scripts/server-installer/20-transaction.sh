@@ -174,12 +174,16 @@ rollback_install() {
   fi
   if [[ -f "$BACKUP/mihomo-config.md5" ]]; then _rollback_fs "恢复 Mihomo 配置校验文件" cp -a "$BACKUP/mihomo-config.md5" "$MIHOMO_HASH_FILE"; elif [[ -f "$BACKUP/mihomo-hash-absent" ]]; then _rollback_fs "清理本次新建的 Mihomo 配置校验文件" rm -f "$MIHOMO_HASH_FILE"; fi
   if [[ -f "$BACKUP/s5m.dump" ]]; then
-    if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="DROP DATABASE IF EXISTS \"$DATABASE_NAME\" WITH (FORCE)"; then
-      _record_rollback_error "删除待回滚 PostgreSQL 数据库"
-    elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="CREATE DATABASE \"$DATABASE_NAME\" OWNER \"$DATABASE_USER\""; then
-      _record_rollback_error "重建安装前 PostgreSQL 数据库"
-    elif ! PGPASSWORD="$DB_PASSWORD" pg_restore --exit-on-error --single-transaction --no-owner --no-privileges --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_USER" --dbname="$DATABASE_NAME" "$BACKUP/s5m.dump"; then
-      _record_rollback_error "恢复 PostgreSQL 数据库备份"
+    ROLLBACK_DATABASE_NAME="${DATABASE_NAME}_rollback_${STAMP//-/}"
+    if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="CREATE DATABASE \"$ROLLBACK_DATABASE_NAME\" OWNER \"$DATABASE_USER\""; then
+      _record_rollback_error "创建 PostgreSQL 回滚隔离数据库"
+    elif ! PGPASSWORD="$DB_PASSWORD" pg_restore --exit-on-error --single-transaction --no-owner --no-privileges --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_USER" --dbname="$ROLLBACK_DATABASE_NAME" "$BACKUP/s5m.dump"; then
+      _record_rollback_error "将 PostgreSQL 备份恢复到隔离数据库"
+      PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="DROP DATABASE IF EXISTS \"$ROLLBACK_DATABASE_NAME\" WITH (FORCE)" || _record_rollback_error "清理失败的 PostgreSQL 回滚隔离数据库"
+    elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="DROP DATABASE IF EXISTS \"$DATABASE_NAME\" WITH (FORCE)"; then
+      _record_rollback_error "替换安装失败期间的 PostgreSQL 数据库"
+    elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$ROLLBACK_DATABASE_NAME\" RENAME TO \"$DATABASE_NAME\""; then
+      _record_rollback_error "切换回安装前 PostgreSQL 数据库"
     fi
   fi
   if [[ -f "$BACKUP/s5m-server.env" ]]; then cp -a "$BACKUP/s5m-server.env" "$ENV_FILE" || _record_rollback_error "恢复主控环境配置"; elif [[ -f "$BACKUP/env-file-absent" ]]; then _rollback_fs "清理本次新建的主控环境配置" rm -f "$ENV_FILE"; fi
