@@ -226,9 +226,9 @@ jobs:
           assert 'syscall.Flock' in handlers
           assert '"$BACKUP/mihomo.bin"' in installer
           assert '"$BACKUP/mihomo-bin-absent"' in installer
-          assert 'PRAGMA quick_check;' in installer
-          assert '"$BACKUP/s5m.db"' in installer
-          assert 'rm -f "$DB_DIR/s5m.db-wal" "$DB_DIR/s5m.db-shm"' in installer
+          assert 'pg_dump --host=127.0.0.1' in installer
+          assert '"$BACKUP/s5m.dump"' in installer
+          assert 'pg_restore --list "$BACKUP/s5m.dump"' in installer
           assert '"$BACKUP/mihomo-config.md5"' in installer
           assert 'rollback_install "Go 依赖下载失败"' in installer
           assert 'rollback_install "Go 单元测试失败"' in installer
@@ -245,8 +245,12 @@ jobs:
           assert 'if [[ -n "$S5M_DOMAIN" && -f "$BACKUP/https-service-state-snapshot" ]]; then' in transaction
           assert 'if [[ -f "$BACKUP/https-service-state-snapshot" ]]; then' in transaction
           assert 'setfacl --restore="$BACKUP/db-dir.acl"' in transaction
-          assert transaction.index('setfacl --restore="$BACKUP/db-dir.acl"') < transaction.index("# Remove SQLite sidecars only after ACL restoration")
-          assert "acl)" in Path("scripts/server-installer/00-preflight.sh").read_text(encoding="utf-8")
+          assert transaction.index('setfacl --restore="$BACKUP/db-dir.acl"') < transaction.index("# If this was a first install, remove only the PostgreSQL database created by this attempt.")
+          preflight = Path("scripts/server-installer/00-preflight.sh").read_text(encoding="utf-8")
+          assert "postgresql-17" in preflight
+          assert "S5M_DATABASE_URL=" in preflight
+          assert "S5M_DATABASE_ADMIN_URL=" in preflight
+          assert "acl)" in preflight
           assert 'allow-lan: false' in installer
           assert 'systemctl enable mihomo' in installer
           assert 'systemctl enable "$UNIT"' in installer
