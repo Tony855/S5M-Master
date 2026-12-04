@@ -642,3 +642,14 @@ func TestPostgresMigrationRunnerIsIdempotent(t *testing.T) {
 		t.Fatalf("applied migration count=%d, want 1", applied)
 	}
 }
+
+func TestOpenStoreRejectsFilesystemDatabasePath(t *testing.T) {
+	t.Setenv("S5M_TEST_DATABASE_URL", "")
+	_, err := OpenStore(filepath.Join(t.TempDir(), "legacy.db"))
+	if err == nil {
+		t.Fatal("OpenStore accepted a filesystem database path; PostgreSQL URL is required")
+	}
+	if !strings.Contains(err.Error(), "PostgreSQL URL") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
