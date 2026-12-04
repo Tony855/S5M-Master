@@ -53,7 +53,7 @@ for f in default-v4.log default-v6.log china-v4.log china-v6.log bootstrap.log; 
 MIHOMO_CONFIG="$LOG/mihomo.yaml"
 # redir-host forces Mihomo to resolve upstream names immediately; fake-ip can
 # synthesize an address without exercising the SmartDNS nameserver-policy path.
-sed -e 's/enhanced-mode: fake-ip/enhanced-mode: redir-host/' -e 's/geosite:cn/+.s5m-cn.test/' -e 's|tls://223.5.5.5|tls://198.51.100.1|' -e 's|tls://223.6.6.6|tls://198.51.100.2|' -e 's/secret: __S5M_GENERATED_SECRET__/secret: "s5m-shared-lab-secret"/' -e '/^tun:/,/^[^ ]/ s/  enable: true/  enable: false/' "$ROOT/../../s5m-agent/smartdns/default-config-smartdns.yaml" > "$MIHOMO_CONFIG"
+sed -e 's/enhanced-mode: fake-ip/enhanced-mode: redir-host/' -e 's/geosite:cn/+.s5m-cn.test/' -e 's|tls://223.5.5.5|tls://198.51.100.1|' -e 's|tls://223.6.6.6|tls://198.51.100.2|' -e 's/secret: __S5M_GENERATED_SECRET__/secret: "s5m-shared-lab-secret"/' -e '/^tun:/,/^[^ ]/ s/  enable: true/  enable: false/' "$ROOT/../../../s5m-agent/smartdns/default-config-smartdns.yaml" > "$MIHOMO_CONFIG"
 docker run -d --name "$MIHOMO" --restart no --network "container:$DNS" -v "$MIHOMO_CONFIG:/etc/mihomo.yaml:ro" --cap-drop ALL --security-opt no-new-privileges:true --entrypoint /usr/local/bin/mihomo s5m-smartdns-routed-lab -d /tmp/mihomo -f /etc/mihomo.yaml >/dev/null
 for _ in $(seq 1 60); do docker exec "$DNS" python3 -c 'import socket; s=socket.create_connection(("127.0.0.1",5353),timeout=.3); s.close()' >/dev/null 2>&1 && break; sleep .25; done
 [[ "$(docker inspect -f '{{.State.Running}}' "$MIHOMO")" == true ]] || { docker logs "$MIHOMO"; exit 1; }
