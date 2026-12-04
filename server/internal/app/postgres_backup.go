@@ -220,8 +220,10 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	suffix := randomHex(8)
-	tempName := "s5m_restore_" + suffix
-	backupName := "s5m_before_restore_" + suffix
+	// Prefix staging databases with this product's target database name so
+	// concurrent restores of Master and Agent-SmartDNS cannot collide.
+	tempName := targetName + "_restore_" + suffix
+	backupName := targetName + "_before_restore_" + suffix
 	qTemp := pgx.Identifier{tempName}.Sanitize()
 	qBackup := pgx.Identifier{backupName}.Sanitize()
 	qTarget := pgx.Identifier{targetName}.Sanitize()
