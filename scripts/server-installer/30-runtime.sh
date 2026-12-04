@@ -20,7 +20,10 @@ if [[ ! -f "$ENV_FILE" ]]; then
   fi
   cat > "$ENV_FILE" <<ENVEOF
 S5M_ADDR=$S5M_ADDR_DEFAULT
-S5M_DB=$DB_DIR/s5m.db
+S5M_DATABASE_PASSWORD=$S5M_DATABASE_PASSWORD
+S5M_DATABASE_ADMIN_PASSWORD=$S5M_DATABASE_ADMIN_PASSWORD
+S5M_DATABASE_URL=$S5M_DATABASE_URL
+S5M_DATABASE_ADMIN_URL=$S5M_DATABASE_ADMIN_URL
 S5M_CONFIG=$DB_DIR/config.yaml
 S5M_BACKUP=$DB_DIR/backups
 S5M_ADMIN_USER=admin
@@ -45,7 +48,6 @@ if [[ -n "$S5M_DOMAIN" ]]; then
 fi
 for entry in \
   "S5M_ADDR=:${PORT_TO_USE}" \
-  "S5M_DB=$DB_DIR/s5m.db" \
   "S5M_CONFIG=$DB_DIR/config.yaml" \
   "S5M_BACKUP=$DB_DIR/backups" \
   "S5M_ADMIN_USER=admin"; do
@@ -54,6 +56,21 @@ for entry in \
     printf '%s\n' "$entry" >> "$ENV_FILE"
   fi
 done
+# SQLite is no longer a supported runtime database. Remove only the obsolete env key;
+# leave any old unreferenced file untouched rather than silently importing or deleting user data.
+sed -i '/^S5M_DB=/d' "$ENV_FILE"
+set_env_value() {
+  local key="$1" value="$2"
+  if grep -qE "^$key=" "$ENV_FILE"; then
+    sed -i "s#^$key=.*#$key=$value#" "$ENV_FILE"
+  else
+    printf '%s=%s\\n' "$key" "$value" >> "$ENV_FILE"
+  fi
+}
+set_env_value S5M_DATABASE_PASSWORD "$S5M_DATABASE_PASSWORD"
+set_env_value S5M_DATABASE_ADMIN_PASSWORD "$S5M_DATABASE_ADMIN_PASSWORD"
+set_env_value S5M_DATABASE_URL "$S5M_DATABASE_URL"
+set_env_value S5M_DATABASE_ADMIN_URL "$S5M_DATABASE_ADMIN_URL"
 chmod 0600 "$ENV_FILE"
 
 # 保留旧 config 里的 secret / external-controller，避免升级破坏 API
