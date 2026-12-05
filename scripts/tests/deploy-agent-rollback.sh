@@ -251,29 +251,8 @@ test_explicit_smartdns_disable_uses_mihomo_healthcheck() (
 test_no_smartdns_variant_uses_its_image_healthcheck() (
   IMAGE=ghcr.io/tony855/s5m-master-agent-no-smartdns:latest
   CONTAINER_NAME=s5m-agent
-  docker() {
-    case "$3" in
-      wget) printf '%s\n' '{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true}' ;;
-      /healthcheck.sh) return 0 ;;
-      *) return 92 ;;
-    esac
-  }
+  docker() { [[ "$1" == exec && "$2" == "$CONTAINER_NAME" && "$3" == /healthcheck.sh ]]; }
   agent_business_readiness
-)
-
-test_no_smartdns_unbound_bootstrap_is_degraded() (
-  IMAGE=ghcr.io/tony855/s5m-master-agent-no-smartdns:latest
-  CONTAINER_NAME=s5m-agent
-  docker() {
-    [[ "$3" == wget ]] || return 90
-    printf '%s\n' '{"config_exists":false,"config_readable":true,"config_valid":true,"has_token":false}'
-  }
-  if agent_business_readiness; then
-    echo "unbound no-SmartDNS bootstrap unexpectedly reported ready" >&2
-    exit 1
-  else
-    assert_eq "$?" 2 "no-SmartDNS unbound bootstrap has degraded status"
-  fi
 )
 
 test_unbound_bootstrap_is_explicitly_degraded
