@@ -12,7 +12,7 @@ awk '
 ' "$DEPLOY" >"$tmp"
 # shellcheck disable=SC1090
 CONTAINER_NAME=s5m-agent
-DATA_DIR="$ingress_tmp/data"
+export DATA_DIR="$ingress_tmp/data"
 log() { :; }
 source "$tmp"
 trap - EXIT
