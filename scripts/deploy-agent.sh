@@ -442,6 +442,30 @@ agent_business_readiness() {
   return 0
 }
 
+# An unbound first install is a normal registration state, not a degraded feature.
+# Keep the container and registration UI. Only a genuinely fresh install may enter
+# this state; an unbound replacement must roll back to protect the previous service.
+handle_agent_business_readiness() {
+  local readiness_status
+  if agent_business_readiness; then
+    log "Agent 生产就绪检查通过（代理路由、SmartDNS 配置与容器内 DNS 健康检查均通过）。"
+    return 0
+  else
+    readiness_status=$?
+  fi
+
+  if [[ "$readiness_status" == "2" && "$HAD_OLD" == "0" ]]; then
+    BOOTSTRAP_PENDING=1
+    log "等待绑定主控：注册页面已启动并保留；绑定后将重新执行代理路由、SmartDNS 配置与 DNS 健康检查。DNS 保持 fail-closed，当前尚未生产就绪。"
+    return 0
+  fi
+  if [[ "$readiness_status" == "2" ]]; then
+    deployment_failed "升级候选容器未绑定主控；为保护原有绑定服务，已回滚旧容器。"
+    return 1
+  fi
+  deployment_failed "Agent 生产就绪验收失败（配置应用、代理路由或 DNS 健康检查未通过），已回滚旧容器（如存在）。"
+  return 1
+}
 if docker container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
   HAD_OLD=1
   log "暂存旧容器：$CONTAINER_NAME"
@@ -484,31 +508,6 @@ for _ in $(seq 1 60); do
   sleep 2
 done
 (( ready == 1 )) || deployment_failed "等待新容器启动超时，已回滚旧容器（如存在）。"
-
-# An unbound first install is a normal registration state, not a degraded feature.
-# Keep the container and registration UI. Only a genuinely fresh install may enter
-# this state; an unbound replacement must roll back to protect the previous service.
-handle_agent_business_readiness() {
-  local readiness_status
-  if agent_business_readiness; then
-    log "Agent 生产就绪检查通过（代理路由、SmartDNS 配置与容器内 DNS 健康检查均通过）。"
-    return 0
-  else
-    readiness_status=$?
-  fi
-
-  if [[ "$readiness_status" == "2" && "$HAD_OLD" == "0" ]]; then
-    BOOTSTRAP_PENDING=1
-    log "等待绑定主控：注册页面已启动并保留；绑定后将重新执行代理路由、SmartDNS 配置与 DNS 健康检查。DNS 保持 fail-closed，当前尚未生产就绪。"
-    return 0
-  fi
-  if [[ "$readiness_status" == "2" ]]; then
-    deployment_failed "升级候选容器未绑定主控；为保护原有绑定服务，已回滚旧容器。"
-    return 1
-  fi
-  deployment_failed "Agent 生产就绪验收失败（配置应用、代理路由或 DNS 健康检查未通过），已回滚旧容器（如存在）。"
-  return 1
-}
 
 handle_agent_business_readiness
 
