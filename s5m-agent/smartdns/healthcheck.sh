@@ -79,6 +79,20 @@ if printf '%s\n' "$agent_state" | grep -Eq '"config_exists"[[:space:]]*:[[:space
   exit 0
 fi
 
+# Keep the registration UI healthy during first-time binding or rejected
+# credentials, but never claim DNS readiness before a safe egress route exists.
+if /app/s5m-agent --validate-smartdns-upstream-before-service >/dev/null 2>&1; then
+  :
+else
+  status=$?
+  if [ "$status" -eq 2 ]; then
+    pidof smartdns >/dev/null 2>&1 && fail "SmartDNS is running without a usable proxy egress route"
+    printf 'Bootstrap pending: no usable SmartDNS proxy egress; registration remains available and DNS stays fail-closed\\n'
+    exit 0
+  fi
+  fail "Mihomo configuration is invalid; SmartDNS cannot start safely"
+fi
+
 pidof smartdns >/dev/null 2>&1 || fail "SmartDNS process is not running"
 
 # Require real A records; AAAA accepts NOERROR/NODATA or a valid IPv6 answer over both transports.
