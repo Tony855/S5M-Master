@@ -174,6 +174,15 @@ MIHOMO_SERVICE_EOF
 # source/main.go 使用 go:embed 将 web 资源编入二进制，运行时不需要源码或前端文件。
 BUILD_DIR="$(mktemp -d "$INSTALL_TMP_DIR/build.XXXXXX")"
 cp -a "$SRC/." "$BUILD_DIR/"
+# Go regression tests read the Agent's canonical default YAML files using
+# ../../../s5m-agent paths relative to server/internal/app. Recreate that
+# repository-relative layout in the private installer scratch directory.
+if [[ ! -d "$ROOT/s5m-agent" ]]; then
+  echo "❌ 缺少完整测试所需的 s5m-agent 配置目录：$ROOT/s5m-agent" >&2
+  rollback_install "Go 测试资源目录缺失"
+  exit 1
+fi
+cp -a "$ROOT/s5m-agent" "$INSTALL_TMP_DIR/s5m-agent"
 
 # Use function positional parameters for every Go build setting. The installer
 # sources phases into one Bash process and enables strict nounset; positional
@@ -202,11 +211,10 @@ _s5m_build_server() {
   fi
 
   if [[ "${SKIP_TEST:-0}" != "1" ]]; then
-    echo "ℹ️ [Go 3/4] 运行完整测试（含 go vet，包并行度=$3，GOMAXPROCS=$4，GOGC=$5）..."
-    if ! GOTOOLCHAIN=local GOMAXPROCS="$4" GOGC="$5" go test -p "$3" ./...; then
+    if ! bash "$ROOT/scripts/server-installer/run-postgres-tests.sh" "$1" "$3" "$4" "$5"; then
       rollback_install "Go 单元测试失败"
-      echo "❌ go test 失败，已尝试恢复安装前状态；备份在 $BACKUP" >&2
-      echo "   注意：生产安装不建议跳过测试；请先检查内存/OOM 日志。" >&2
+      echo "❌ Go 完整测试失败，已尝试恢复安装前状态；备份在 $BACKUP" >&2
+      echo "   测试使用独立的一次性 PostgreSQL 17 集群，不会连接或修改生产数据库。" >&2
       exit 1
     fi
   else
