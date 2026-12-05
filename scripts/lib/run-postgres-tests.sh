@@ -35,7 +35,7 @@ if [[ "${S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE:-0}" == "1" ]]; then
   fi
   if ! python3 - "${S5M_TEST_DATABASE_URL}" "${S5M_TEST_APP_DATABASE_URL}" <<'PY'
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 allowed_hosts = {"localhost", "127.0.0.1", "::1", "postgres"}
 for raw in sys.argv[1:]:
@@ -48,6 +48,14 @@ for raw in sys.argv[1:]:
             raise ValueError("host is not an approved disposable CI endpoint")
         if database != "s5m_test":
             raise ValueError("database must be s5m_test")
+        # PostgreSQL URI query parameters can override authority/path values.
+        # Reject all connection-routing/database overrides, including encoded keys.
+        query = parse_qsl(parsed.query, keep_blank_values=True)
+        forbidden = {"host", "hostaddr", "service", "dbname", "database"}
+        if any(key.lower() in forbidden for key, _ in query):
+            raise ValueError("URI query must not override host or database")
+        if any(key.lower() not in {"sslmode", "connect_timeout", "application_name"} for key, _ in query):
+            raise ValueError("unsupported PostgreSQL URI query parameter")
         if parsed.fragment:
             raise ValueError("URL fragments are not allowed")
     except (TypeError, ValueError) as exc:
@@ -108,6 +116,39 @@ SOCKET_DIR="$TEST_ROOT/socket"
 
 PG_START_ATTEMPTED=0
 
+# pg_ctl relies on postmaster.pid. Independently inspect /proc so a missing or
+# damaged PID file cannot make a still-running server look safely stopped.
+postgres_process_running_for_data_dir() {
+  python3 - "$PGDATA" <<'PY'
+import os
+import sys
+
+data_dir = os.path.realpath(sys.argv[1])
+try:
+    entries = os.scandir("/proc")
+except OSError as exc:
+    print(f"cannot inspect /proc: {exc}", file=sys.stderr)
+    sys.exit(2)
+
+for entry in entries:
+    if not entry.name.isdigit():
+        continue
+    base = os.path.join("/proc", entry.name)
+    try:
+        executable = os.path.basename(os.readlink(os.path.join(base, "exe")))
+        cwd = os.path.realpath(os.readlink(os.path.join(base, "cwd")))
+    except FileNotFoundError:
+        continue
+    except PermissionError:
+        continue
+    except OSError:
+        continue
+    if executable == "postgres" and cwd == data_dir:
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+
 cleanup_test_cluster() {
   local test_status=$?
   local pg_status=0
@@ -143,15 +184,28 @@ cleanup_test_cluster() {
 
     # pg_ctl status=3 means not running. Other non-zero statuses are not
     # proof of shutdown; use the PID as an additional guard, then fail closed.
+    if [[ -s "$PGDATA/postmaster.pid" ]]; then
+      IFS= read -r postmaster_pid < "$PGDATA/postmaster.pid" || true
+    fi
+    if [[ "$postmaster_pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$postmaster_pid" 2>/dev/null; then
+      echo "❌ PostgreSQL postmaster PID $postmaster_pid 仍存活；保留目录：$TEST_ROOT" >&2
+      trap - EXIT
+      exit 1
+    fi
     if [[ "$pg_status" -ne 3 ]]; then
-      if [[ -s "$PGDATA/postmaster.pid" ]]; then
-        IFS= read -r postmaster_pid < "$PGDATA/postmaster.pid" || true
-      fi
-      if [[ "$postmaster_pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$postmaster_pid" 2>/dev/null; then
-        echo "❌ PostgreSQL postmaster PID $postmaster_pid 仍存活；为避免破坏运行中的数据库，保留目录：$TEST_ROOT" >&2
-      else
-        echo "❌ 无法确认 PostgreSQL 已停止（pg_ctl status=$pg_status）；为避免破坏运行中的数据库，保留目录：$TEST_ROOT" >&2
-      fi
+      echo "❌ 无法确认 PostgreSQL 已停止（pg_ctl status=$pg_status）；保留目录：$TEST_ROOT" >&2
+      trap - EXIT
+      exit 1
+    fi
+    if postgres_process_running_for_data_dir; then
+      echo "❌ PostgreSQL 进程仍使用该数据目录；保留目录：$TEST_ROOT" >&2
+      trap - EXIT
+      exit 1
+    else
+      process_status=$?
+    fi
+    if [[ "$process_status" -ne 1 ]]; then
+      echo "❌ 无法独立确认 PostgreSQL 进程状态（检查码=$process_status）；保留目录：$TEST_ROOT" >&2
       trap - EXIT
       exit 1
     fi
@@ -208,6 +262,16 @@ for attempt in 1 2 3 4 5; do
   fi
   if [[ "$pg_status" -ne 3 ]]; then
     echo "❌ PostgreSQL 启动失败且无法确认服务状态；保留目录：$TEST_ROOT" >&2
+    exit 1
+  fi
+  if postgres_process_running_for_data_dir; then
+    echo "❌ PostgreSQL 启动命令失败，但进程仍使用该数据目录；保留目录：$TEST_ROOT" >&2
+    exit 1
+  else
+    process_status=$?
+  fi
+  if [[ "$process_status" -ne 1 ]]; then
+    echo "❌ 无法独立确认 PostgreSQL 进程状态；保留目录：$TEST_ROOT" >&2
     exit 1
   fi
   if ! grep -Eiq 'address already in use|could not bind .*address|could not create listen socket' "$TEST_ROOT/postgresql.log"; then
