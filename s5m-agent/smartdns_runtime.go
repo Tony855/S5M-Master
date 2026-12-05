@@ -145,6 +145,72 @@ func validateAgentSmartDNSDNSMode(mihomoYAML []byte, enabled bool) error {
 	return nil
 }
 
+
+var errSmartDNSUpstreamRouteNotReady = errors.New("SmartDNS 尚无可用的 fail-closed 代理出口路由")
+
+func validateSmartDNSUpstreamRoute(data []byte) error {
+	if len(data) == 0 || len(data) > 2<<20 { return fmt.Errorf("Mihomo 配置为空或超过 2 MiB") }
+	var config map[string]any
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return fmt.Errorf("解析 Mihomo SmartDNS 出口配置失败: %w", err)
+	}
+	proxyNames := map[string]bool{}
+	if values, ok := config["proxies"].([]any); ok {
+		for _, raw := range values {
+			if item, ok := raw.(map[string]any); ok {
+				if name, ok := item["name"].(string); ok && strings.TrimSpace(name) != "" { proxyNames[name] = true }
+			}
+		}
+	}
+	groups := map[string][]string{}
+	if values, ok := config["proxy-groups"].([]any); ok {
+		for _, raw := range values {
+			item, ok := raw.(map[string]any); if !ok { continue }
+			name, ok := item["name"].(string); if !ok || strings.TrimSpace(name) == "" { continue }
+			members := []string{}
+			if list, ok := item["proxies"].([]any); ok {
+				for _, value := range list { if member, ok := value.(string); ok { members = append(members, member) } }
+			}
+			groups[name] = members
+		}
+	}
+	rules := []string{}
+	if values, ok := config["rules"].([]any); ok {
+		for _, raw := range values { if rule, ok := raw.(string); ok { rules = append(rules, rule) } }
+	}
+	var reachesProxy func(string, map[string]bool) bool
+	reachesProxy = func(target string, visiting map[string]bool) bool {
+		target = strings.TrimSpace(target)
+		if target == "" || strings.EqualFold(target, "DIRECT") || strings.EqualFold(target, "REJECT") || strings.EqualFold(target, "REJECT-DROP") { return false }
+		if proxyNames[target] { return true }
+		members, ok := groups[target]; if !ok || visiting[target] { return false }
+		visiting[target] = true; defer delete(visiting, target)
+		for _, member := range members { if reachesProxy(member, visiting) { return true } }
+		return false
+	}
+	for _, rule := range rules {
+		parts := strings.Split(rule, ",")
+		if len(parts) >= 3 && strings.EqualFold(strings.TrimSpace(parts[0]), "PROCESS-NAME") && strings.EqualFold(strings.TrimSpace(parts[1]), "smartdns") {
+			if reachesProxy(parts[2], map[string]bool{}) { return nil }
+			return errSmartDNSUpstreamRouteNotReady
+		}
+	}
+	for i := len(rules)-1; i >= 0; i-- {
+		parts := strings.Split(rules[i], ",")
+		if len(parts) >= 2 && strings.EqualFold(strings.TrimSpace(parts[0]), "MATCH") {
+			if reachesProxy(parts[1], map[string]bool{}) { return nil }
+			return errSmartDNSUpstreamRouteNotReady
+		}
+	}
+	return errSmartDNSUpstreamRouteNotReady
+}
+
+func validateSmartDNSUpstreamRouteBeforeServiceStart() error {
+	data, err := os.ReadFile(mihomoConfigPath())
+	if err != nil { return fmt.Errorf("读取 Mihomo 配置失败: %w", err) }
+	return validateSmartDNSUpstreamRoute(data)
+}
+
 func smartDNSRuntimeEnabled() bool {
 	_, err := os.Lstat(smartDNSDisabledPath)
 	if err == nil { return false }
