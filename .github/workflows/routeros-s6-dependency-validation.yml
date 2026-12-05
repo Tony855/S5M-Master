@@ -68,6 +68,12 @@ jobs:
           trap cleanup EXIT
           docker volume create "$data_volume" >/dev/null
 
+          # Seed a CI-only binding token: a clean volume is intentionally unhealthy while registration is pending.
+          # This test validates the bound RouterOS runtime and s6 supervision, not the registration state.
+          docker run --rm --platform "$PLATFORM" --entrypoint /bin/sh \
+            -v "$data_volume:/data" "s5m-agent-routeros-s6:$ARCH" \
+            -ec 'printf "%s\n" "{\"central_url\":\"https://master.invalid\",\"token\":\"ci-test-binding-token\"}" > /data/agent.json; chmod 0600 /data/agent.json'
+
           docker run -d --platform "$PLATFORM" --name "$container" --restart no \
             -v "$data_volume:/data" \
             "s5m-agent-routeros-s6:$ARCH" >/dev/null
