@@ -31,6 +31,7 @@ confirm_data_wipe
 prepare_agent_data_dir
 [[ "$DATA_RESET" == "1" && "$HAD_DATA" == "1" ]]
 grep -Fxq 'bound-master-config' "$BACKUP_DATA_DIR/config.yaml"
+[[ "$(stat -c %a "$BACKUP_DATA_DIR")" == "750" ]]
 [[ ! -e "$DATA_DIR/config.yaml" ]]
 
 # A reset without the exact path-bound confirmation is rejected before data moves.
@@ -51,5 +52,4 @@ grep -Fq 'confirm_data_wipe || die' "$SCRIPT"
 grep -Fq 'prepare_agent_data_dir || deployment_failed' "$SCRIPT"
 grep -Fq '普通安装 / 更新：保留现有 Agent 数据、目录权限和主控绑定配置。' "$SCRIPT"
 grep -Fq 'if [[ ! -d "$DATA_DIR" ]]; then install -d -m 0700 "$DATA_DIR"' "$SCRIPT"
-[[ "$(stat -c %a "$BACKUP_DATA_DIR")" == "750" ]]
 echo "Agent normal-update data preservation and explicit full-reset tests passed"
