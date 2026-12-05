@@ -203,6 +203,9 @@ jobs:
           assert 'S5M_DATABASE_URL="$APP_URL"' in test_runner
           assert 'go test -p "$GO_JOBS" ./...' in test_runner
           assert 'rm -rf -- "$TEST_ROOT"' in test_runner
+          assert 'pg_ctl" -D "$PGDATA" status' in test_runner
+          assert '为避免破坏运行中的数据库，保留目录' in test_runner
+          assert test_runner.index('pg_ctl" -D "$PGDATA" status') < test_runner.index('rm -rf -- "$TEST_ROOT"')
           assert 'go build -p "$3"' in installer
           assert 'go build -p "$3" -trimpath' in installer
           assert '$go_jobs' not in installer and '$go_procs' not in installer and '$go_gc' not in installer
