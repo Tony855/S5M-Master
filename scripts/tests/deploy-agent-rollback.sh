@@ -442,11 +442,13 @@ echo "Agent deployment stop/rollback and DNS ingress guard tests passed"
 # Clean-install data must be replaced only after the old container handoff,
 # and its rollback copy must survive until the candidate is accepted.
 data_move_line="$(grep -nF 'mv -- "$DATA_DIR" "$BACKUP_DATA_DIR"' "$DEPLOY" | cut -d: -f1)"
-data_create_line="$(grep -nF 'install -d -m 0700 "$DATA_DIR" || die "无法创建全新的 Agent 数据目录。"' "$DEPLOY" | cut -d: -f1)"
+data_create_line="$(grep -nF 'install -d -m 0700 "$DATA_DIR" || { log "无法创建全新的 Agent 数据目录。"; return 1; }' "$DEPLOY" | cut -d: -f1)"
+old_container_handoff_line="$(grep -nF 'docker rename "$CONTAINER_NAME" "$BACKUP_NAME"' "$DEPLOY" | cut -d: -f1)"
+data_prepare_call_line="$(grep -nF 'prepare_agent_data_dir || deployment_failed' "$DEPLOY" | cut -d: -f1)"
 candidate_run_line="$(grep -nF 'if ! docker "${args[@]}"; then' "$DEPLOY" | cut -d: -f1)"
 data_backup_cleanup_line="$(grep -nF 'if rm -rf -- "$BACKUP_DATA_DIR"; then' "$DEPLOY" | cut -d: -f1)"
-[[ -n "$data_move_line" && -n "$data_create_line" && -n "$candidate_run_line" && -n "$data_backup_cleanup_line" ]]
-(( data_move_line < data_create_line && data_create_line < candidate_run_line && candidate_run_line < data_backup_cleanup_line )) || {
+[[ -n "$data_move_line" && -n "$data_create_line" && -n "$old_container_handoff_line" && -n "$data_prepare_call_line" && -n "$candidate_run_line" && -n "$data_backup_cleanup_line" ]]
+(( data_move_line < data_create_line && old_container_handoff_line < data_prepare_call_line && data_prepare_call_line < candidate_run_line && candidate_run_line < data_backup_cleanup_line )) || {
   echo "Agent data reset/cleanup ordering is unsafe" >&2
   exit 1
 }

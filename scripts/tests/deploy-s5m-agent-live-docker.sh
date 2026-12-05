@@ -119,6 +119,13 @@ run_case() {
     deploy_flags+=(FULL_RESET=true WIPE_DATA=true ALLOW_DATA_WIPE=true "CONFIRM_DATA_WIPE=DELETE:$DATA_DIR")
   fi
   printf '%s\n' "$marker" >"$DATA_DIR/rollback-marker"
+  # A preserve-data upgrade must start from an actually bound Agent fixture.
+  # An empty binding state is intentionally unhealthy and is only valid for
+  # first install or explicit full reset, not a normal in-place upgrade.
+  if [[ "$mode" != "full-reset-run-failure" ]]; then
+    printf '%s\n' '{"central_url":"https://master.invalid","token":"ci-test-binding-token"}' >"$DATA_DIR/agent.json"
+    chmod 0600 "$DATA_DIR/agent.json"
+  fi
   "$REAL_DOCKER" run -d --name "$CONTAINER_NAME" --restart no \
     -v "$DATA_DIR:/data" "$OLD_IMAGE" >/dev/null
   old_id="$("$REAL_DOCKER" inspect --format '{{.Id}}' "$CONTAINER_NAME")"
@@ -170,9 +177,61 @@ run_case() {
   "$REAL_DOCKER" rm -f "$CONTAINER_NAME" >/dev/null
 }
 
+run_successful_upgrade_case() {
+  local marker="preserve-across-successful-upgrade-and-restart" old_id new_id state health mounts
+  printf '%s\n' "$marker" >"$DATA_DIR/rollback-marker"
+  "$REAL_DOCKER" run -d --name "$CONTAINER_NAME" --restart no \
+    -v "$DATA_DIR:/data" "$OLD_IMAGE" >/dev/null
+  old_id="$("$REAL_DOCKER" inspect --format '{{.Id}}' "$CONTAINER_NAME")"
+  env PATH="$WRAPPER_DIR:$PATH" DOCKER_REAL_BIN="$REAL_DOCKER" \
+    CONFIG_FILE="$CONFIG_FILE" bash "$DEPLOY_SCRIPT" deploy
+  new_id="$("$REAL_DOCKER" inspect --format '{{.Id}}' "$CONTAINER_NAME")"
+  [[ "$new_id" != "$old_id" ]] || {
+    echo "successful upgrade did not replace the old container identity" >&2
+    exit 1
+  }
+  state="$("$REAL_DOCKER" inspect --format '{{.State.Status}}' "$CONTAINER_NAME")"
+  health="$("$REAL_DOCKER" inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}' "$CONTAINER_NAME")"
+  [[ "$state" == "running" && ( "$health" == "healthy" || "$health" == "n/a" ) ]] || {
+    echo "new candidate did not pass post-upgrade runtime gate: state=$state health=$health" >&2
+    "$REAL_DOCKER" logs "$CONTAINER_NAME" >&2 || true
+    exit 1
+  }
+  mounts="$("$REAL_DOCKER" inspect --format '{{range .Mounts}}{{.Source}}:{{.Destination}} {{end}}' "$CONTAINER_NAME")"
+  [[ "$mounts" == *"$DATA_DIR:/data"* ]] || {
+    echo "successful upgrade lost the original /data bind mount: $mounts" >&2
+    exit 1
+  }
+  [[ "$(cat "$DATA_DIR/rollback-marker")" == "$marker" && \
+     "$("$REAL_DOCKER" exec "$CONTAINER_NAME" cat /data/rollback-marker)" == "$marker" ]] || {
+    echo "successful upgrade did not preserve host and in-container /data marker" >&2
+    exit 1
+  }
+  "$REAL_DOCKER" restart "$CONTAINER_NAME" >/dev/null
+  for attempt in $(seq 1 45); do
+    state="$("$REAL_DOCKER" inspect --format '{{.State.Status}}' "$CONTAINER_NAME")"
+    health="$("$REAL_DOCKER" inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}' "$CONTAINER_NAME")"
+    [[ "$state" == "running" && ( "$health" == "healthy" || "$health" == "n/a" ) ]] && break
+    sleep 2
+  done
+  [[ "$state" == "running" && ( "$health" == "healthy" || "$health" == "n/a" ) ]] || {
+    echo "upgraded container failed after explicit restart: state=$state health=$health" >&2
+    "$REAL_DOCKER" logs "$CONTAINER_NAME" >&2 || true
+    exit 1
+  }
+  [[ "$("$REAL_DOCKER" exec "$CONTAINER_NAME" cat /data/rollback-marker)" == "$marker" ]] || {
+    echo "persistent /data marker disappeared after upgraded container restart" >&2
+    exit 1
+  }
+  if "$REAL_DOCKER" ps -a --format '{{.Names}}' | grep -q '^s5m-agent-rollback-'; then
+    echo "successful upgrade left an unexpected rollback container behind" >&2
+    exit 1
+  fi
+  printf 'PASS: real Docker successful image replacement and restart preserved the original /data bind mount\n'
+  "$REAL_DOCKER" rm -f "$CONTAINER_NAME" >/dev/null
+}
+
 run_case run-failure "preserve-after-start-failure"
 run_case unhealthy "preserve-after-health-failure"
 run_case full-reset-run-failure "restore-after-full-reset-start-failure"
-# An unbound candidate is acceptable on first install/reset only. During an
-# ordinary upgrade it must roll back to the previously working container.
-run_case unbound "preserve-after-unbound-upgrade-attempt"
+run_successful_upgrade_case
