@@ -58,9 +58,12 @@ fi
 
 # Migrate the previous default loopback Web mapping in existing saved configs.
 # Preserve all other custom mappings and keep Mihomo ports loopback-only.
+LEGACY_PORTS_MIGRATED="false"
 for port_index in "${!PORT_MAP[@]}"; do
   if [[ "${PORT_MAP[$port_index]}" == "127.0.0.1:80:80/tcp" ]]; then
     PORT_MAP[$port_index]="0.0.0.0:80:80/tcp"
+    LEGACY_PORTS_MIGRATED="true"
+    printf '[S5M-Agent][WARN] 已迁移旧 Web 端口映射：%s\\n' "${PORT_MAP[$port_index]}" >&2
   fi
 done
 
@@ -375,7 +378,7 @@ save_config() {
 
 # Persist a legacy image-name migration immediately so the retired alias is
 # not reintroduced on the next menu invocation.
-if [[ "${LEGACY_IMAGE_MIGRATED}" == "true" ]]; then
+if [[ "${LEGACY_IMAGE_MIGRATED}" == "true" || "${LEGACY_PORTS_MIGRATED}" == "true" ]]; then
   save_config
 fi
 
