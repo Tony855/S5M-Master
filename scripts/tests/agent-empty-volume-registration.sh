@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Verify a fresh, unbound Agent volume stays running but not-ready,
-# with its registration page reachable and SmartDNS fail-closed.
+# with its registration page reachable and DNS fail-closed.
 set -Eeuo pipefail
 
 image_ref="${1:?usage: $0 <image-ref>}"
@@ -17,7 +17,7 @@ trap cleanup EXIT
 docker image inspect "$image_ref" >/dev/null
 
 # A genuinely empty persistent volume: do not seed agent.json, config.yaml,
-# SmartDNS configuration, or host-ingress attestation.
+# Mihomo/SmartDNS runtime configuration, or host-ingress attestation.
 if [[ -n "$(find "$data_dir" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
   echo "Test data directory is not empty" >&2
   exit 1
