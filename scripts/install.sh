@@ -64,7 +64,7 @@ git -C "$REPO_DIR" checkout --detach --force "$resolved_sha" ||
 [[ -s "$REPO_DIR/server/main.go" && -s "$REPO_DIR/server/go.mod" ]] ||
   die "仓库缺少 server/ 主控源码，拒绝执行安装。"
 
-log_success "安装版本：$INSTALL_REF（$resolved_sha）"
+log_success "安装版本：${INSTALL_REF}（${resolved_sha}）"
 log_info "开始安装 S5M-Server 主控；不会安装 Agent 镜像、SmartDNS 容器或 Docker。"
 log_info "源码目录：$REPO_DIR/server"
 log_info "运行目录：/opt/S5M-Server（仅部署主控二进制及必要运行状态文件）"
