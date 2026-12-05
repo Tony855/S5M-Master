@@ -1105,7 +1105,7 @@ do_logs_follow() {
 
 do_logs_tail() {
   if ! container_exists; then warn "容器 ${CONTAINER_NAME} 不存在"; return 1; fi
-  docker logs --tail=200 "${CONTAINER_NAME}" 2>&1 || true
+  docker logs --tail=200 "${CONTAINER_NAME}" 2>&1
 }
 
 do_inspect() {
