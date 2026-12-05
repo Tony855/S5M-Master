@@ -191,10 +191,15 @@ jobs:
           assert "MASTER_DIR" not in entry
 
           assert 'SRC="$ROOT/server"' in installer
-          assert 'go test -p "$GO_BUILD_PARALLELISM" ./...' in installer
-          assert 'GOMAXPROCS="$GO_MAX_PROCS" GOGC="$GO_GC_PERCENT"' in installer
-          assert 'go build -p "$GO_BUILD_PARALLELISM"' in installer
-          assert 'go build -p "$GO_BUILD_PARALLELISM" -trimpath' in installer
+          assert "_s5m_build_server() {" in installer
+          assert 'local go_jobs="${S5M_GO_PARALLELISM:-1}"' in installer
+          assert 'local go_procs="${S5M_GO_MAX_PROCS:-1}"' in installer
+          assert 'local go_gc="${S5M_GO_GC:-50}"' in installer
+          assert 'GOMAXPROCS="$go_procs" GOGC="$go_gc"' in installer
+          assert 'go test -p "$go_jobs" ./...' in installer
+          assert 'go build -p "$go_jobs"' in installer
+          assert 'go build -p "$go_jobs" -trimpath' in installer
+          assert '_s5m_build_server "$BUILD_DIR" "$BIN"' in installer
           assert 'BIN="/opt/S5M-Server/S5M-Server"' in installer
           assert 'BUILD_DIR="$(mktemp -d "$INSTALL_TMP_DIR/build.' in installer
           assert 'trap \'rm -rf "$INSTALL_TMP_DIR"\' EXIT' in installer
