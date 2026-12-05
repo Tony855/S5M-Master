@@ -35,6 +35,7 @@ on:
       - "scripts/deploy-s5m-agent.sh"
       - "scripts/lib/agent-image-export.sh"
       - "scripts/tests/agent-image-export.sh"
+      - "scripts/tests/deploy-agent-data-policy.sh"
       - "scripts/tests/deploy-s5m-agent-data-policy.sh"
       - "scripts/host-ingress/**"
       - "scripts/s5m-deploy.sh"
