@@ -476,3 +476,42 @@ jobs:
           S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE=1 bash ../scripts/lib/run-postgres-tests.sh "$PWD" 1 1 50
           go vet ./...
           CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/S5M-Server .
+
+  validate-local-postgres17-runner:
+    name: Validate local PostgreSQL 17 test runner
+    runs-on: ubuntu-latest
+    container:
+      image: postgres:17
+      options: --user root
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install runner prerequisites
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git openssl python3 tar gzip util-linux
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.23.x"
+          cache-dependency-path: server/go.sum
+
+      - name: Verify PostgreSQL 17 isolated-cluster prerequisites
+        run: |
+          test "$(id -u)" -eq 0
+          id postgres
+          test -d /var/lib/postgresql
+          for binary in initdb pg_ctl postgres; do
+            test -x "/usr/lib/postgresql/17/bin/$binary"
+          done
+          command -v runuser
+          command -v openssl
+          command -v python3
+
+      - name: Run the production-default local PostgreSQL 17 test path
+        run: |
+          env -u S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE \
+            bash scripts/lib/run-postgres-tests.sh "$GITHUB_WORKSPACE/server" 1 1 50
