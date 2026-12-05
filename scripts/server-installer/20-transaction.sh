@@ -97,6 +97,10 @@ if [[ -n "$S5M_DOMAIN" && "$HTTPS_ALREADY_CONFIGURED" -eq 0 ]]; then
   CERTBOT_RENEWAL_CONF="/etc/letsencrypt/renewal/$S5M_DOMAIN.conf"
   CERTBOT_OPTIONS_FILE="/etc/letsencrypt/options-ssl-nginx.conf"
   CERTBOT_DHPARAMS_FILE="/etc/letsencrypt/ssl-dhparams.pem"
+  CERTBOT_DEPLOY_HOOK_DIR="/etc/letsencrypt/renewal-hooks/deploy"
+  CERTBOT_DEPLOY_HOOK="$CERTBOT_DEPLOY_HOOK_DIR/s5m-server-nginx-reload"
+  if [[ -d "$CERTBOT_DEPLOY_HOOK_DIR" ]]; then : > "$BACKUP/certbot-deploy-hook-dir-present"; else : > "$BACKUP/certbot-deploy-hook-dir-absent"; fi
+  if [[ -e "$CERTBOT_DEPLOY_HOOK" || -L "$CERTBOT_DEPLOY_HOOK" ]]; then cp -a "$CERTBOT_DEPLOY_HOOK" "$BACKUP/certbot-deploy-hook"; else : > "$BACKUP/certbot-deploy-hook-absent"; fi
   CERTBOT_SNAPSHOT_TARGETS=(
     "$CERTBOT_LIVE_DIR"
     "$CERTBOT_ARCHIVE_DIR"
@@ -259,6 +263,16 @@ rollback_install() {
   if [[ -n "$S5M_DOMAIN" && -f "$BACKUP/https-service-state-snapshot" ]]; then
     # Restore only the snapshotted Certbot lineage/assets. Never remove shared
     # account registration data or certificates belonging to another domain.
+    if [[ -e "$BACKUP/certbot-deploy-hook" || -L "$BACKUP/certbot-deploy-hook" ]]; then
+      _rollback_fs "移除待恢复的 Certbot Nginx deploy hook" rm -f -- "$CERTBOT_DEPLOY_HOOK"
+      _rollback_fs "准备 Certbot deploy hook 目录" mkdir -p "$CERTBOT_DEPLOY_HOOK_DIR"
+      _rollback_fs "恢复 Certbot Nginx deploy hook" cp -a "$BACKUP/certbot-deploy-hook" "$CERTBOT_DEPLOY_HOOK"
+    elif [[ -f "$BACKUP/certbot-deploy-hook-absent" ]]; then
+      _rollback_fs "清理本次新建的 Certbot Nginx deploy hook" rm -f -- "$CERTBOT_DEPLOY_HOOK"
+    fi
+    if [[ -f "$BACKUP/certbot-deploy-hook-dir-absent" ]]; then
+      rmdir "$CERTBOT_DEPLOY_HOOK_DIR" 2>/dev/null || true
+    fi
     for i in "${!CERTBOT_SNAPSHOT_TARGETS[@]}"; do
       target="${CERTBOT_SNAPSHOT_TARGETS[$i]}"
       name="${CERTBOT_SNAPSHOT_NAMES[$i]}"

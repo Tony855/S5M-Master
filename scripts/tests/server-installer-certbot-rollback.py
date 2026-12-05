@@ -12,11 +12,20 @@ rollback = transaction[transaction.index("rollback_install() {"):transaction.ind
 # can parse and rewrite server blocks outside the S5M site file.
 assert "certbot certonly --webroot" in https
 assert "--webroot-path \"$ACME_WEBROOT\"" in https
-assert '--cert-name "$S5M_DOMAIN" --deploy-hook \'if systemctl is-active --quiet nginx; then nginx -t && systemctl reload nginx; fi\' -d "$S5M_DOMAIN"' in https
-assert "--nginx" not in https
-assert "nginx -t && systemctl reload nginx" in https
-assert "if systemctl is-active --quiet nginx; then" in https
+assert '--cert-name "$S5M_DOMAIN" -d "$S5M_DOMAIN"' in https
+assert "--deploy-hook" not in https
+assert 'CERTBOT_DEPLOY_HOOK_DIR="/etc/letsencrypt/renewal-hooks/deploy"' in https
+assert 'CERTBOT_DEPLOY_HOOK="$CERTBOT_DEPLOY_HOOK_DIR/s5m-server-nginx-reload"' in https
+assert 'install -o root -g root -m 0755 "$INSTALL_TMP_DIR/s5m-server-nginx-reload" "$CERTBOT_DEPLOY_HOOK"' in https
+assert "nginx -t" in https and "systemctl reload nginx" in https
+assert "set -Eeuo pipefail" in https
 assert "ACME_WEBROOT=\"/var/www/s5m-server-acme\"" in transaction
+assert 'CERTBOT_DEPLOY_HOOK_DIR="/etc/letsencrypt/renewal-hooks/deploy"' in transaction
+assert 'CERTBOT_DEPLOY_HOOK="$CERTBOT_DEPLOY_HOOK_DIR/s5m-server-nginx-reload"' in transaction
+assert "certbot-deploy-hook-dir-absent" in transaction
+assert "certbot-deploy-hook-absent" in transaction
+assert 'cp -a "$CERTBOT_DEPLOY_HOOK" "$BACKUP/certbot-deploy-hook"' in transaction
+assert "恢复 Certbot Nginx deploy hook" in transaction
 assert 'if [[ -d "$ACME_WEBROOT" ]]; then : > "$BACKUP/acme-webroot-present"; else : > "$BACKUP/acme-webroot-absent"; fi' in snapshot
 for marker in ("acme-webroot-absent", "acme-well-known-absent", "acme-challenge-absent"):
     assert f'if [[ -f "$BACKUP/{marker}" ]]; then' in rollback
