@@ -30,6 +30,7 @@ chmod 0755 /usr/local/sbin/s5m-agent-deploy
 | `ENABLE_TUN` | `1` | 默认启用 TUN；设为 `0` 可关闭，启用时需要 NET_ADMIN 和 /dev/net/tun |
 | `EXTRA_ENV_FILE` | 空 | 可选 Docker env-file 路径 |
 | `PULL_IMAGE` | `1` | 是否先拉取镜像；设为 `0` 使用本地镜像 |
+| `ALLOW_DEGRADED_BOOTSTRAP` | `0` | 首次未绑定时是否允许仅启动注册控制面；设为 `1` 会明确标记为降级，不代表代理/DNS 已就绪 |
 
 ## Compose 镜像版本固定与覆盖
 
@@ -63,6 +64,12 @@ docker compose up -d
 ## Docker Compose 管理页面绑定
 
 `s5m-agent/docker-compose.yml` 与 `s5m-agent/smartdns/docker-compose.example.yml` 的管理页面默认只绑定宿主机回环地址：`127.0.0.1:80`。如需由其他主机上的反向代理访问，应在 Compose 环境中显式设置可信的 `WEB_BIND_IP`，并可通过 `WEB_PORT` 修改宿主机端口；不要将管理页面直接绑定到公网地址。远程维护建议使用 SSH 本地端口转发或受认证的反向代理。
+
+## 部署就绪与首次注册
+
+部署脚本不会再把 Docker 的 `healthy` 状态直接当作生产就绪。已绑定的 SmartDNS Agent 必须通过代理出口路由校验，并且容器内完整 DNS 健康检查成功，部署事务才会提交并删除旧容器备份。无可用代理出口、Mihomo 配置校验失败或 SmartDNS DNS 探测失败都会触发失败回滚；不会关闭 fail-closed 或切换 DIRECT 来绕过检查。
+
+全新安装尚未绑定主控时，注册控制面可以按需单独启动，但默认 `ALLOW_DEGRADED_BOOTSTRAP=0` 会拒绝将其作为成功部署。若确实要先启动注册页面，再从主控完成绑定，可在 `/etc/default/s5m-agent-smartdns` 显式设置 `ALLOW_DEGRADED_BOOTSTRAP=1` 后重新部署。此时脚本只报告“降级引导状态”，不输出“部署流程完成”；代理出口和 SmartDNS 仍未就绪，DNS 保持 fail-closed。绑定主控并收到有效代理配置后，再执行部署以完成生产就绪验收。
 
 ## 自定义环境变量
 
