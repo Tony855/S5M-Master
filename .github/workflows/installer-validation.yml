@@ -195,12 +195,15 @@ jobs:
           assert '_s5m_build_server "$BUILD_DIR" "$BIN" "${S5M_GO_PARALLELISM:-1}" "${S5M_GO_MAX_PROCS:-1}" "${S5M_GO_GC:-50}"' in installer
           assert 'GOMAXPROCS="$4" GOGC="$5"' in installer
           assert 'run-postgres-tests.sh' in installer
+          assert 'env -u S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE bash "$ROOT/scripts/lib/run-postgres-tests.sh"' in installer
           assert 'cp -a "$ROOT/s5m-agent" "$INSTALL_TMP_DIR/s5m-agent"' in installer
           test_runner = Path("scripts/lib/run-postgres-tests.sh").read_text(encoding="utf-8")
           assert 'initdb' in test_runner and 'pg_ctl' in test_runner
           assert 'S5M_TEST_DATABASE_URL="$ADMIN_URL"' in test_runner
           assert 'S5M_TEST_APP_DATABASE_URL="$APP_URL"' in test_runner
           assert 'S5M_DATABASE_URL="$APP_URL"' in test_runner
+          assert 'S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE' in test_runner
+          assert 'S5M_TEST_DATABASE_URL="$S5M_TEST_DATABASE_URL"' in test_runner
           assert 'go test -p "$GO_JOBS" ./...' in test_runner
           assert 'rm -rf -- "$TEST_ROOT"' in test_runner
           assert 'pg_ctl" -D "$PGDATA" status' in test_runner
