@@ -13,23 +13,29 @@ func TestHealthcheckSupportsSmartDNSDisabledMode(t *testing.T) {
 }
 
 func TestHealthcheckRejectsRunningSmartDNSWhenDisabled(t *testing.T) {
-	runHealthcheckFixtureExpected(t, true, true, false)
+	config := `{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true,"connected":true}`
+	// Only SmartDNS-enabled images enforce the SmartDNS process contract.
+	runHealthcheckFixtureWithAgentConfig(t, true, true, false, config, false, false, false, false, false, true)
+	runHealthcheckFixtureWithAgentConfig(t, true, true, false, config, false, true)
 }
 
 func TestHealthcheckRequiresSmartDNSWhenEnabled(t *testing.T) {
-	runHealthcheckFixture(t, false, true)
+	config := `{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true,"connected":true}`
+	// No-SmartDNS and RouterOS images have different process contracts.
+	runHealthcheckFixtureWithAgentConfig(t, false, true, true, config, false, false, false, false, false, true)
+	runHealthcheckFixtureWithAgentConfig(t, false, true, true, config, false, true)
 }
 
 func TestSmartDNSDisabledHealthcheckAcceptsNOERRORNODATAForAAAA(t *testing.T) {
 	config := `{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true,"connected":true}`
 	// The standalone Mihomo fallback path must use the same valid AAAA response semantics.
-	runHealthcheckFixtureWithAgentConfig(t, true, false, true, config, false, false, false, true)
+	runHealthcheckFixtureWithAgentConfig(t, true, false, true, config, false, false, true, false, false, true)
 }
 
 func TestSmartDNSHealthcheckAcceptsNOERRORNODATAForAAAA(t *testing.T) {
 	config := `{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true,"connected":true}`
 	// NOERROR/NODATA is a valid DNS response even when the queried name has no AAAA record.
-	runHealthcheckFixtureWithAgentConfig(t, false, true, true, config, false, false, false, true)
+	runHealthcheckFixtureWithAgentConfig(t, false, true, true, config, false, true, true)
 }
 
 func TestSmartDNSHealthcheckRejectsNXDOMAINForMihomoAAAA(t *testing.T) {
@@ -121,7 +127,7 @@ func runHealthcheckFixtureWithAgentConfig(t *testing.T, disabled, smartDNSRunnin
 		"wget": "#!/bin/sh\nprintf '%s\\n' \"$MOCK_AGENT_CONFIG\"\nexit 0\n",
 		"s5m-agent": "#!/bin/sh\n[ \"$MOCK_ROUTE_READY\" = 1 ] && exit 0\nexit 2\n",
 		"pidof": "#!/bin/sh\ncase \"$1\" in mihomo) exit 0 ;; smartdns) [ \"$MOCK_SMARTDNS\" = 1 ] ;; *) exit 1 ;; esac\n",
-		"dig": "#!/bin/sh\n[ \"$MOCK_DIG_FAIL\" != 1 ] || exit 1\nif [ \"$MOCK_DNS_NXDOMAIN\" = 1 ]; then case \" $* \" in *\" -p 5353 \"*\" AAAA \"*) echo ';; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN'; exit 0 ;; esac; fi\nif [ \"$MOCK_DNS_NODATA\" = 1 ]; then case \" $* \" in *\" +noall \"*\" AAAA \"*) echo ';; ->>HEADER<<- opcode: QUERY, status: NOERROR'; exit 0 ;; esac; fi\nfor arg in \"$@\"; do last=\"$arg\"; done\ncase \"$last\" in AAAA) echo 2001:db8::1 ;; *) echo 192.0.2.1 ;; esac\n",
+		"dig": "#!/bin/sh\n[ \"$MOCK_DIG_FAIL\" != 1 ] || exit 1\nif [ \"$MOCK_DNS_NXDOMAIN\" = 1 ]; then case \" $* \" in *\" -p 5353 \"*\" AAAA \"*) echo ';; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN'; exit 0 ;; esac; fi\nif [ \"$MOCK_DNS_NODATA\" = 1 ]; then case \" $* \" in *\" +noall \"*\" AAAA \"*) echo ';; ->>HEADER<<- opcode: QUERY, status: NOERROR'; exit 0 ;; esac; fi\\ncase \" $* \" in *\" +noall \"* AAAA \"*) echo ';; ->>HEADER<<- opcode: QUERY, status: NOERROR'; exit 0 ;; esac\\nfor arg in \"$@\"; do last=\"$arg\"; done\ncase \"$last\" in AAAA) echo 2001:db8::1 ;; *) echo 192.0.2.1 ;; esac\n",
 	}
 	for name, content := range stubs {
 		path := filepath.Join(binDir, name)
