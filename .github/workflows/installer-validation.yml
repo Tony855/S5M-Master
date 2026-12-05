@@ -192,14 +192,12 @@ jobs:
 
           assert 'SRC="$ROOT/server"' in installer
           assert "_s5m_build_server() {" in installer
-          assert 'local go_jobs="${S5M_GO_PARALLELISM:-1}"' in installer
-          assert 'local go_procs="${S5M_GO_MAX_PROCS:-1}"' in installer
-          assert 'local go_gc="${S5M_GO_GC:-50}"' in installer
-          assert 'GOMAXPROCS="$go_procs" GOGC="$go_gc"' in installer
-          assert 'go test -p "$go_jobs" ./...' in installer
-          assert 'go build -p "$go_jobs"' in installer
-          assert 'go build -p "$go_jobs" -trimpath' in installer
-          assert '_s5m_build_server "$BUILD_DIR" "$BIN"' in installer
+          assert '_s5m_build_server "$BUILD_DIR" "$BIN" "${S5M_GO_PARALLELISM:-1}" "${S5M_GO_MAX_PROCS:-1}" "${S5M_GO_GC:-50}"' in installer
+          assert 'GOMAXPROCS="$4" GOGC="$5"' in installer
+          assert 'go test -p "$3" ./...' in installer
+          assert 'go build -p "$3"' in installer
+          assert 'go build -p "$3" -trimpath' in installer
+          assert '$go_jobs' not in installer and '$go_procs' not in installer and '$go_gc' not in installer
           assert 'BIN="/opt/S5M-Server/S5M-Server"' in installer
           assert 'BUILD_DIR="$(mktemp -d "$INSTALL_TMP_DIR/build.' in installer
           assert 'trap \'rm -rf "$INSTALL_TMP_DIR"\' EXIT' in installer
