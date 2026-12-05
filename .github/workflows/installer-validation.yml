@@ -219,7 +219,8 @@ jobs:
           assert 'go test -p "$GO_JOBS" ./...' in test_runner
           assert 'rm -rf -- "$TEST_ROOT"' in test_runner
           assert 'pg_ctl" -D "$PGDATA" status' in test_runner
-          assert '为避免破坏运行中的数据库，保留目录' in test_runner
+          assert 'PostgreSQL postmaster PID' in test_runner
+          assert '仍存活；保留目录' in test_runner
           assert 'trap - EXIT' in test_runner
           assert 'exit 1' in test_runner
           assert test_runner.index('pg_ctl" -D "$PGDATA" status') < test_runner.index('rm -rf -- "$TEST_ROOT"')
