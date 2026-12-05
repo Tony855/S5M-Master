@@ -31,6 +31,7 @@ class ExternalDatabaseGuardTests(unittest.TestCase):
             "PATH": str(self.bin) + os.pathsep + self.env.get("PATH", ""),
             "GO_MARKER": str(self.marker),
             "S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE": "1",
+            "S5M_TEST_DATABASE_IS_DISPOSABLE": "1",
             "S5M_TEST_DATABASE_URL": "postgres://postgres:pw@localhost:5432/s5m_test?sslmode=disable",
             "S5M_TEST_APP_DATABASE_URL": "postgres://app:pw@127.0.0.1:5432/s5m_test?sslmode=disable",
         })
