@@ -58,6 +58,30 @@ func TestPostgresURLPartsAndCLISecretRedaction(t *testing.T) {
 	if len(env) != 1 || env[0] != "PGPASSWORD=topsecret" { t.Fatalf("unexpected CLI environment: %#v", env) }
 }
 
+func TestPostgresRestoreRecoveryContextSurvivesRequestCancellation(t *testing.T) {
+	raw := strings.TrimSpace(os.Getenv("S5M_TEST_DATABASE_URL"))
+	if raw == "" {
+		t.Skip("S5M_TEST_DATABASE_URL is not configured")
+	}
+	db, err := sql.Open("pgx", raw)
+	if err != nil {
+		t.Fatalf("open PostgreSQL test database: %v", err)
+	}
+	defer db.Close()
+
+	requestCtx, cancelRequest := context.WithCancel(context.Background())
+	cancelRequest()
+	if _, err := db.ExecContext(requestCtx, "SELECT 1"); err == nil {
+		t.Fatal("request context unexpectedly remained usable after cancellation")
+	}
+
+	recoveryCtx, cancelRecovery := postgresRestoreRecoveryContext()
+	defer cancelRecovery()
+	if _, err := db.ExecContext(recoveryCtx, "SELECT 1"); err != nil {
+		t.Fatalf("recovery context must remain usable after request cancellation: %v", err)
+	}
+}
+
 func TestPostgresRestoreLockSerializesSameTarget(t *testing.T) {
 	raw := strings.TrimSpace(os.Getenv("S5M_TEST_DATABASE_URL"))
 	if raw == "" {
