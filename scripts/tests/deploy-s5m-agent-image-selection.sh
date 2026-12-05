@@ -5,7 +5,7 @@ run_as_root() {
   if (( EUID == 0 )); then
     "$@"
   else
-    run_as_root "$@"
+    command sudo "$@"
   fi
 }
 
