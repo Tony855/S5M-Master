@@ -25,6 +25,10 @@ done
 # URLs to known CI hosts and the dedicated s5m_test database; never accept an
 # arbitrary hostname or database name from the environment.
 if [[ "${S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE:-0}" == "1" ]]; then
+  if [[ "${S5M_TEST_DATABASE_IS_DISPOSABLE:-0}" != "1" ]]; then
+    echo "❌ 外部数据库模式必须显式确认目标为一次性测试数据库（S5M_TEST_DATABASE_IS_DISPOSABLE=1）。" >&2
+    exit 1
+  fi
   if [[ -z "${S5M_TEST_DATABASE_URL:-}" || -z "${S5M_TEST_APP_DATABASE_URL:-}" ]]; then
     echo "❌ CI 外部测试模式必须同时提供 S5M_TEST_DATABASE_URL 和 S5M_TEST_APP_DATABASE_URL。" >&2
     exit 1
@@ -102,7 +106,6 @@ TEST_ROOT="$(mktemp -d /var/lib/postgresql/s5m-installer-test.XXXXXX)"
 PGDATA="$TEST_ROOT/data"
 SOCKET_DIR="$TEST_ROOT/socket"
 
-PG_STARTED=0
 PG_START_ATTEMPTED=0
 
 cleanup_test_cluster() {
@@ -189,7 +192,6 @@ for attempt in 1 2 3 4 5; do
     -l "$TEST_ROOT/postgresql.log" \
     -o "-h 127.0.0.1 -p $TEST_PORT -k $SOCKET_DIR -c listen_addresses=127.0.0.1 -c unix_socket_directories=$SOCKET_DIR -c max_connections=100" \
     -w start >/dev/null; then
-    PG_STARTED=1
     port_started=1
     break
   fi
@@ -200,7 +202,6 @@ for attempt in 1 2 3 4 5; do
     pg_status=$?
   fi
   if [[ "$pg_status" -eq 0 ]]; then
-    PG_STARTED=1
     echo "❌ PostgreSQL 启动命令失败，但服务实际仍在运行；停止并保留诊断信息。" >&2
     exit 1
   fi
