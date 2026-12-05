@@ -148,13 +148,48 @@ rollback_install() {
       _record_rollback_error "$description"
     fi
   }
+  # Never replace a binary or PostgreSQL database while its owning service may
+  # still be running. A failed/ambiguous stop is recorded and restoration fails closed.
+  _rollback_stop_service() {
+    local description="$1"
+    local unit="$2"
+    local active_state
+    if ! active_state="$(systemctl show --property=ActiveState --value "$unit" 2>/dev/null)"; then
+      _record_rollback_error "$description（无法确认服务状态：$unit）"
+      return 1
+    fi
+    case "$active_state" in
+      inactive|failed) return 0 ;;
+      active) ;;
+      *)
+        _record_rollback_error "$description（服务状态不明确：$unit=$active_state）"
+        return 1
+        ;;
+    esac
+    if ! systemctl stop "$unit" 2>/dev/null; then
+      _record_rollback_error "$description（停止命令失败：$unit）"
+      return 1
+    fi
+    if ! active_state="$(systemctl show --property=ActiveState --value "$unit" 2>/dev/null)" ||
+       [[ "$active_state" != inactive && "$active_state" != failed ]]; then
+      _record_rollback_error "$description（停止后仍未确认服务已停止：$unit=${active_state:-unknown}）"
+      return 1
+    fi
+    return 0
+  }
   echo "❌ 安装失败：${reason}，正在恢复安装前的文件和服务配置..." >&2
-  systemctl stop "$UNIT" 2>/dev/null || true
-  if [[ -f "$BACKUP/S5M-Server.bin" ]]; then
-    install -o root -g root -m 0755 "$BACKUP/S5M-Server.bin" "$BIN" || _record_rollback_error "恢复 S5M-Server 二进制文件"
-    setcap cap_net_bind_service=+ep "$BIN" 2>/dev/null || _record_rollback_error "恢复 S5M-Server 二进制文件 capabilities"
-  elif [[ -f "$BACKUP/server-bin-absent" ]]; then
-    _rollback_fs "清理本次新建的 S5M-Server 二进制文件" rm -f "$BIN"
+  local SERVER_STOPPED=1 MIHOMO_STOPPED=1
+  _rollback_stop_service "停止 S5M-Server 以安全恢复程序和数据库" "$UNIT" || SERVER_STOPPED=0
+  _rollback_stop_service "停止 Mihomo 以安全恢复程序文件" mihomo || MIHOMO_STOPPED=0
+  if (( SERVER_STOPPED )); then
+    if [[ -f "$BACKUP/S5M-Server.bin" ]]; then
+      install -o root -g root -m 0755 "$BACKUP/S5M-Server.bin" "$BIN" || _record_rollback_error "恢复 S5M-Server 二进制文件"
+      setcap cap_net_bind_service=+ep "$BIN" 2>/dev/null || _record_rollback_error "恢复 S5M-Server 二进制文件 capabilities"
+    elif [[ -f "$BACKUP/server-bin-absent" ]]; then
+      _rollback_fs "清理本次新建的 S5M-Server 二进制文件" rm -f "$BIN"
+    fi
+  else
+    echo "⚠️ S5M-Server 未能确认停止；跳过二进制和 PostgreSQL 数据库恢复，避免覆盖运行中服务的数据。" >&2
   fi
   if [[ -f "$BACKUP/s5m-server.service" ]]; then
     cp -a "$BACKUP/s5m-server.service" /etc/systemd/system/s5m-server.service || _record_rollback_error "恢复 S5M-Server systemd 单元"
@@ -166,15 +201,20 @@ rollback_install() {
   elif [[ -f "$BACKUP/mihomo-service-absent" ]]; then
     _rollback_fs "清理本次新建的 Mihomo systemd 单元" rm -f /etc/systemd/system/mihomo.service
   fi
-  if [[ -f "$BACKUP/mihomo.bin" ]]; then
-    install -o root -g root -m 0755 "$BACKUP/mihomo.bin" "$MIHOMO_BIN" || _record_rollback_error "恢复 Mihomo 二进制文件"
-  elif [[ -f "$BACKUP/mihomo-bin-absent" ]]; then
-    _rollback_fs "清理本次新建的 Mihomo 二进制文件" rm -f "$MIHOMO_BIN"
-    rmdir "$MIHOMO_DIR" 2>/dev/null || true
+  if (( MIHOMO_STOPPED )); then
+    if [[ -f "$BACKUP/mihomo.bin" ]]; then
+      install -o root -g root -m 0755 "$BACKUP/mihomo.bin" "$MIHOMO_BIN" || _record_rollback_error "恢复 Mihomo 二进制文件"
+    elif [[ -f "$BACKUP/mihomo-bin-absent" ]]; then
+      _rollback_fs "清理本次新建的 Mihomo 二进制文件" rm -f "$MIHOMO_BIN"
+      rmdir "$MIHOMO_DIR" 2>/dev/null || true
+    fi
+  else
+    echo "⚠️ Mihomo 未能确认停止；跳过 Mihomo 二进制恢复。" >&2
   fi
   if [[ -f "$BACKUP/mihomo-config.md5" ]]; then _rollback_fs "恢复 Mihomo 配置校验文件" cp -a "$BACKUP/mihomo-config.md5" "$MIHOMO_HASH_FILE"; elif [[ -f "$BACKUP/mihomo-hash-absent" ]]; then _rollback_fs "清理本次新建的 Mihomo 配置校验文件" rm -f "$MIHOMO_HASH_FILE"; fi
-  if [[ -f "$BACKUP/s5m.dump" ]]; then
-    ROLLBACK_DATABASE_NAME="${DATABASE_NAME}_rollback_${STAMP//-/}"
+  if (( SERVER_STOPPED )); then
+    if [[ -f "$BACKUP/s5m.dump" ]]; then
+      ROLLBACK_DATABASE_NAME="${DATABASE_NAME}_rollback_${STAMP//-/}"
     if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="CREATE DATABASE \"$ROLLBACK_DATABASE_NAME\" OWNER \"$DATABASE_USER\""; then
       _record_rollback_error "创建 PostgreSQL 回滚隔离数据库"
     elif ! PGPASSWORD="$DB_PASSWORD" pg_restore --exit-on-error --single-transaction --no-owner --no-privileges --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_USER" --dbname="$ROLLBACK_DATABASE_NAME" "$BACKUP/s5m.dump"; then
@@ -185,6 +225,9 @@ rollback_install() {
     elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$ROLLBACK_DATABASE_NAME\" RENAME TO \"$DATABASE_NAME\""; then
       _record_rollback_error "切换回安装前 PostgreSQL 数据库"
     fi
+    fi
+  elif [[ -f "$BACKUP/s5m.dump" ]]; then
+    echo "⚠️ S5M-Server 未停止；跳过 PostgreSQL 数据库恢复，备份保留在：$BACKUP/s5m.dump" >&2
   fi
   if [[ -f "$BACKUP/s5m-server.env" ]]; then cp -a "$BACKUP/s5m-server.env" "$ENV_FILE" || _record_rollback_error "恢复主控环境配置"; elif [[ -f "$BACKUP/env-file-absent" ]]; then _rollback_fs "清理本次新建的主控环境配置" rm -f "$ENV_FILE"; fi
   if [[ -f "$BACKUP/legacy-server.env" ]]; then _rollback_fs "准备旧版环境配置目录" install -d -m 0750 "$(dirname "$OLD_ENV_FILE")"; _rollback_fs "恢复旧版环境配置" cp -a "$BACKUP/legacy-server.env" "$OLD_ENV_FILE"; elif [[ -f "$BACKUP/legacy-env-absent" ]]; then _rollback_fs "清理本次新建的旧版环境配置" rm -f "$OLD_ENV_FILE"; fi
@@ -208,7 +251,7 @@ rollback_install() {
     _rollback_fs "清理本次新建的 systemd-tmpfiles 配置" rm -f "$TMPFILES_CONF"
   fi
   # If this was a first install, remove only the PostgreSQL database created by this attempt.
-  if [[ -f "$BACKUP/database-absent" ]]; then
+  if (( SERVER_STOPPED )) && [[ -f "$BACKUP/database-absent" ]]; then
     if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="DROP DATABASE IF EXISTS \"$DATABASE_NAME\" WITH (FORCE)"; then
       _record_rollback_error "清理本次新建的 PostgreSQL 数据库"
     fi
@@ -283,15 +326,19 @@ rollback_install() {
   else
     _rollback_systemctl "恢复 S5M-Server 开机禁用状态" disable "$UNIT"
   fi
-  if [[ -f "$BACKUP/mihomo-active" && -f "$BACKUP/mihomo.service" ]]; then
-    _rollback_systemctl "恢复 Mihomo 运行状态" restart mihomo
+  if (( MIHOMO_STOPPED )); then
+    if [[ -f "$BACKUP/mihomo-active" && -f "$BACKUP/mihomo.service" ]]; then
+      _rollback_systemctl "恢复 Mihomo 运行状态" restart mihomo
+    fi
   else
-    systemctl stop mihomo 2>/dev/null || true
+    echo "⚠️ Mihomo 未能确认停止；跳过 Mihomo 重启。" >&2
   fi
-  if [[ -f "$BACKUP/server-active" && -f "$BACKUP/S5M-Server.bin" && -f "$BACKUP/s5m-server.service" ]]; then
-    _rollback_systemctl "恢复旧版 S5M-Server 运行状态" start "$UNIT"
+  if (( SERVER_STOPPED )); then
+    if [[ -f "$BACKUP/server-active" && -f "$BACKUP/S5M-Server.bin" && -f "$BACKUP/s5m-server.service" ]]; then
+      _rollback_systemctl "恢复旧版 S5M-Server 运行状态" start "$UNIT"
+    fi
   else
-    systemctl stop "$UNIT" 2>/dev/null || true
+    echo "⚠️ S5M-Server 未能确认停止；跳过主控服务重启。" >&2
   fi
   # 只清理本次创建且已空置的目录/账户；不递归删除任何持久化数据。
   if [[ -f "$BACKUP/db-backups-dir-absent" ]]; then rmdir "$DB_DIR/backups" 2>/dev/null || true; fi
