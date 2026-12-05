@@ -39,8 +39,8 @@
     <button class="btn-copy" onclick="copyMachineId()">复制</button>
   </div>
   <label>注册密钥</label>
-  <input type="password" id="secret" placeholder="请输入<密钥>绑定设备" autocomplete="off" required oninput="updateBindButton()">
-  <button id="btn" onclick="save()" disabled>绑定设备</button>
+  <input type="password" id="secret" placeholder="请输入<密钥>绑定主控" autocomplete="off" required oninput="updateBindButton()">
+  <button id="btn" onclick="save()" disabled>绑定主控</button>
   <div id="msg"></div>
   <div class="status">
     <div class="dot" id="statusDot"></div>
@@ -104,18 +104,18 @@
         btn.innerText = '重试绑定';
         setStatus('error', '绑定信息异常，请联系管理员处理');
       } else if (!data.has_token) {
-        btn.innerText = '绑定设备';
+        btn.innerText = '绑定主控';
         setStatus('', data.config_exists ? '未检测到有效绑定<密钥>，请重新绑定主控' : '等待绑定主控');
       } else if (data.connected) {
-        btn.innerText = '重新绑定';
+        btn.innerText = '重新绑定主控';
         setStatus('active', '✅节点设备已绑定成功，连接正常');
         const msg = document.getElementById('msg');
         if (msg) msg.style.display = 'none';
       } else if (data.connection_error) {
-        btn.innerText = '重新绑定';
+        btn.innerText = '重新绑定主控';
         setStatus('error', '主控端暂时无法连接，Agent 将自动重试；请检查网络和主控服务');
       } else {
-        btn.innerText = '重新绑定';
+        btn.innerText = '重新绑定主控';
         setStatus('', '已保存绑定信息，正在建立主控连接…');
       }
       updateBindButton();
@@ -145,7 +145,7 @@
     if (!url) return showMsg('主控服务器地址未配置，请联系管理员。', false);
     if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
     if (/^https?:\/\/$/i.test(url)) return showMsg('主控服务器地址配置无效，请联系管理员。', false);
-    const btn = document.getElementById('btn'); bindingStatusRevision++; bindingInProgress = true; btn.innerText = '正在绑定...'; updateBindButton(); setStatus('', '正在绑定设备…');
+    const btn = document.getElementById('btn'); bindingStatusRevision++; bindingInProgress = true; btn.innerText = '正在绑定...'; updateBindButton(); setStatus('', '正在绑定主控…');
     try {
       const res = await fetchWithTimeout('/api/bind', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({central_url: url, secret: secret}) }, 20000);
       const text = await res.text(); let data = {};
@@ -156,7 +156,7 @@
       document.getElementById('secret').value = '';
       // Registration only persists credentials; the WebSocket connects asynchronously.
       // Re-enable the button so a failed/expired connection can be retried without reload.
-      btn.innerText = '重新绑定';
+      btn.innerText = '重新绑定主控';
       bindingStatusRevision++;
       setStatus('', '绑定成功，正在连接主控端…');
       await refreshBindingStatus();
