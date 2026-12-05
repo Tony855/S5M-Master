@@ -273,18 +273,6 @@ if [[ -e "$MIHOMO_BIN" ]]; then
   MIHOMO_EXISTED_BEFORE_INSTALL=1
 fi
 
-# A sourced phase must finish successfully when Mihomo is absent; with set -e,
-# a bare false && assignment would terminate the entire installer here.
- "$PGDG_KEYRING_TMP"; then
-  rm -f -- "$PGDG_KEYRING_TMP"
-  echo "❌ 下载的 PGDG keyring 不是有效的 ASCII-armored OpenPGP 公钥文件。" >&2
-  exit 1
-fi
-chmod 0644 "$PGDG_KEYRING_TMP"
-mv -f -- "$PGDG_KEYRING_TMP" "$PGDG_KEYRING"
-if ! s5m_prepare_pgdg_keyring_read_access "$PGDG_KEYRING"; then
-  exit 1
-fi
 cat > /etc/apt/sources.list.d/pgdg.sources <<PGDGEOF
 Types: deb
 URIs: https://apt.postgresql.org/pub/repos/apt
