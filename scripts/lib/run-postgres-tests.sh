@@ -21,13 +21,6 @@ for value in "$GO_JOBS" "$GO_PROCS" "$GO_GC"; do
   fi
 done
 
-for binary in initdb pg_ctl postgres; do
-  if [[ ! -x "$PG_BIN/$binary" ]]; then
-    echo "❌ 缺少 PostgreSQL 17 测试组件：$PG_BIN/$binary" >&2
-    exit 1
-  fi
-done
-
 # CI may explicitly reuse its disposable PostgreSQL service container. This
 # switch is never set by the production installer; the default path below
 # always creates and destroys a private local PostgreSQL 17 cluster.
@@ -47,6 +40,13 @@ if [[ "${S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE:-0}" == "1" ]]; then
     go test -p "$GO_JOBS" ./...
   exit $?
 fi
+
+for binary in initdb pg_ctl postgres; do
+  if [[ ! -x "$PG_BIN/$binary" ]]; then
+    echo "❌ 缺少 PostgreSQL 17 测试组件：$PG_BIN/$binary" >&2
+    exit 1
+  fi
+done
 
 if [[ ! -d /var/lib/postgresql ]]; then
   echo "❌ PostgreSQL 数据目录不存在，无法创建隔离测试集群。" >&2
