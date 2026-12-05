@@ -174,11 +174,11 @@ test_unbound_first_install_enters_registration_mode_automatically() (
   CONTAINER_NAME=s5m-agent
   HAD_OLD=0
   DATA_RESET=0
-  BOOTSTRAP_PENDING=0
+  REGISTRATION_PENDING=0
   agent_business_readiness() { return 2; }
   deployment_failed() { echo "first-install registration must not roll back: $*" >&2; exit 1; }
   handle_agent_business_readiness
-  assert_eq "$BOOTSTRAP_PENDING" 1 "fresh unbound install enters registration mode by default"
+  assert_eq "$REGISTRATION_PENDING" 1 "fresh unbound install enters registration mode by default"
 )
 
 test_unbound_healthcheck_keeps_container_without_ready_status() (
@@ -225,7 +225,7 @@ test_unbound_upgrade_restores_previous_container() (
   CONTAINER_NAME=s5m-agent
   HAD_OLD=1
   DATA_RESET=0
-  BOOTSTRAP_PENDING=0
+  REGISTRATION_PENDING=0
   failure_message=""
   agent_business_readiness() { return 2; }
   deployment_failed() { failure_message="$1"; }
@@ -237,7 +237,7 @@ test_unbound_upgrade_restores_previous_container() (
     echo "unbound upgrade did not request rollback: $failure_message" >&2
     exit 1
   }
-  assert_eq "$BOOTSTRAP_PENDING" 0 "upgrade never enters first-install registration mode"
+  assert_eq "$REGISTRATION_PENDING" 0 "upgrade never enters first-install registration mode"
 )
 
 test_clean_reinstall_unbound_keeps_registration_mode() (
@@ -245,11 +245,11 @@ test_clean_reinstall_unbound_keeps_registration_mode() (
   CONTAINER_NAME=s5m-agent
   HAD_OLD=1
   DATA_RESET=1
-  BOOTSTRAP_PENDING=0
+  REGISTRATION_PENDING=0
   agent_business_readiness() { return 2; }
   deployment_failed() { echo "intentional clean reinstall must keep registration: $*" >&2; exit 1; }
   handle_agent_business_readiness
-  assert_eq "$BOOTSTRAP_PENDING" 1 "clean reinstall enters registration mode after intentional data reset"
+  assert_eq "$REGISTRATION_PENDING" 1 "clean reinstall enters registration mode after intentional data reset"
 )
 
 test_bound_route_failure_is_hard_failure() (
@@ -325,10 +325,35 @@ test_explicit_smartdns_disable_uses_mihomo_healthcheck() (
   assert_eq "$route_calls" 0 "explicit SmartDNS disable skips SmartDNS route guard"
 )
 
+test_no_smartdns_first_install_enters_registration_mode() (
+  IMAGE=ghcr.io/tony855/s5m-master-agent-no-smartdns:latest
+  CONTAINER_NAME=s5m-agent
+  docker() {
+    case "$3" in
+      wget) printf '%s\\n' '{"config_exists":false,"config_readable":true,"config_valid":true,"has_token":false}' ;;
+      /healthcheck.sh) echo "unbound no-SmartDNS image must not claim readiness" >&2; return 91 ;;
+      *) return 92 ;;
+    esac
+  }
+  if agent_business_readiness; then
+    echo "unbound no-SmartDNS image unexpectedly passed readiness" >&2
+    exit 1
+  else
+    assert_eq "$?" 2 "unbound no-SmartDNS image enters registration-pending state"
+  fi
+)
+
+test_no_smartdns_first_install_enters_registration_mode
 test_no_smartdns_variant_uses_its_image_healthcheck() (
   IMAGE=ghcr.io/tony855/s5m-master-agent-no-smartdns:latest
   CONTAINER_NAME=s5m-agent
-  docker() { [[ "$1" == exec && "$2" == "$CONTAINER_NAME" && "$3" == /healthcheck.sh ]]; }
+  docker() {
+    case "$3" in
+      wget) printf '%s\\n' '{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true,"connected":true}' ;;
+      /healthcheck.sh) return 0 ;;
+      *) return 92 ;;
+    esac
+  }
   agent_business_readiness
 )
 
