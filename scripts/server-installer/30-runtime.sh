@@ -12,7 +12,6 @@ elif [[ -f "$OLD_ENV_FILE" && -f "$ENV_FILE" ]]; then mv "$OLD_ENV_FILE" "$OLD_E
 
 # [修复 P0-2] 新 env 的 S5M_ADDR 必须与 PORT_TO_USE 一致
 if [[ ! -f "$ENV_FILE" ]]; then
-  ADMIN_PASS="$(openssl rand -hex 24)"
   if [[ -n "$S5M_DOMAIN" ]]; then
     S5M_ADDR_DEFAULT="127.0.0.1:${PORT_TO_USE}"
   else
@@ -69,6 +68,11 @@ set_env_value S5M_DATABASE_ADMIN_PASSWORD "$S5M_DATABASE_ADMIN_PASSWORD"
 set_env_value S5M_DATABASE_URL "$S5M_DATABASE_URL"
 set_env_value S5M_DATABASE_ADMIN_URL "$S5M_DATABASE_ADMIN_URL"
 chmod 0600 "$ENV_FILE"
+
+# Generate a first-install password if absent, and keep the root-only recovery
+# file synchronized on upgrades without rotating an existing password.
+source "$ROOT/scripts/lib/admin-credentials.sh"
+ensure_admin_credentials "$ENV_FILE" "/root/S5M-Server-credentials.txt"
 
 # 保留旧 config 里的 secret / external-controller，避免升级破坏 API
 EXISTING_MIHOMO_SECRET=""
