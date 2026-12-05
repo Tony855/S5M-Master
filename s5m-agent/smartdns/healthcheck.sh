@@ -74,10 +74,10 @@ if printf '%s\n' "$agent_state" | grep -Eq '"config_exists"[[:space:]]*:[[:space
    printf '%s\n' "$agent_state" | grep -Eq '"config_readable"[[:space:]]*:[[:space:]]*true' &&
    printf '%s\n' "$agent_state" | grep -Eq '"config_valid"[[:space:]]*:[[:space:]]*true' &&
    printf '%s\n' "$agent_state" | grep -Eq '"has_token"[[:space:]]*:[[:space:]]*false'; then
-  # An unbound first install is healthy only while SmartDNS remains stopped.
+  # Registration remains available, but Docker must report not-ready until binding.
   pidof smartdns >/dev/null 2>&1 && fail "SmartDNS is running while Agent is unbound"
-  printf 'Bootstrap pending: Agent is not bound; DNS remains fail-closed until Master configuration arrives\n'
-  exit 0
+  printf 'Registration pending: Agent is not bound; DNS is NOT ready until Master configuration arrives\n' >&2
+  exit 1
 fi
 
 # Keep the registration UI healthy during first-time binding or rejected
@@ -88,8 +88,8 @@ else
   status=$?
   if [ "$status" -eq 2 ]; then
     pidof smartdns >/dev/null 2>&1 && fail "SmartDNS is running without a usable proxy egress route"
-    printf 'Bootstrap pending: no usable SmartDNS proxy egress; registration remains available and DNS stays fail-closed\\n'
-    exit 0
+    printf 'Registration pending: no usable SmartDNS proxy egress; DNS is NOT ready\n' >&2
+    exit 1
   fi
   fail "Mihomo configuration is invalid; SmartDNS cannot start safely"
 fi
