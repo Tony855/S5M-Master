@@ -1,10 +1,30 @@
 #!/usr/bin/env bash
-# 安装全部验证成功后，关闭自动回滚，保留当前新版本。
+# This phase runs only after service and HTTPS health checks have succeeded.
+# Final reporting must never turn a successful installation into a failure.
 ROLLBACK_READY=0
 trap - ERR INT TERM HUP
 
-# 成功输出
-echo "✅ S5M-Server 安装成功"
-echo "   服务: $UNIT（端口 $PORT）"
-echo "   健康: $(cat "$INSTALL_TMP_DIR/server-health.json")"
-if [[ -n "$S5M_DOMAIN" ]]; then echo "   HTTPS: https://$S5M_DOMAIN"; else echo "   HTTPS: 未配置（设置 S5M_DOMAIN 与 S5M_EMAIL 可启用 Let's Encrypt）"; fi
+_service_unit="${UNIT:-s5m-server}"
+_service_port="${PORT:-unknown}"
+_health_file=""
+if [[ -n "${INSTALL_TMP_DIR:-}" ]]; then
+  _health_file="${INSTALL_TMP_DIR}/server-health.json"
+fi
+_domain="${S5M_DOMAIN:-}"
+
+printf '✅ S5M-Server 安装成功\n'
+printf '   服务: %s（端口 %s）\n' "$_service_unit" "$_service_port"
+if [[ -n "$_health_file" && -r "$_health_file" ]]; then
+  printf '   健康: '
+  cat -- "$_health_file"
+  printf '\n'
+else
+  printf '   健康: 安装阶段已通过健康检查（结果文件不可用，跳过摘要输出）\n'
+fi
+if [[ -n "$_domain" ]]; then
+  printf '   HTTPS: https://%s\n' "$_domain"
+else
+  printf "   HTTPS: 未配置（设置 S5M_DOMAIN 与 S5M_EMAIL 可启用 Let's Encrypt）\n"
+fi
+
+unset _service_unit _service_port _health_file _domain
