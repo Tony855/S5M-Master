@@ -91,6 +91,8 @@ ENABLE_PER_CLIENT_INGRESS="0"
 ENABLE_PER_CLIENT_INGRESS_IPV6="0"
 EXTRA_ENV_FILE=""
 PULL_IMAGE="1"
+# Permit an explicitly acknowledged first-install control-plane-only bootstrap.
+ALLOW_DEGRADED_BOOTSTRAP="0"
 CONFIG
   chmod 600 "$CONFIG_FILE"
   log "已生成配置文件：$CONFIG_FILE"
@@ -163,6 +165,7 @@ ENABLE_PER_CLIENT_INGRESS="${ENABLE_PER_CLIENT_INGRESS:-0}"
 ENABLE_PER_CLIENT_INGRESS_IPV6="${ENABLE_PER_CLIENT_INGRESS_IPV6:-0}"
 EXTRA_ENV_FILE="${EXTRA_ENV_FILE:-}"
 PULL_IMAGE="${PULL_IMAGE:-1}"
+ALLOW_DEGRADED_BOOTSTRAP="${ALLOW_DEGRADED_BOOTSTRAP:-0}"
 
 valid_port() {
   local p="$1" name="$2"
@@ -220,6 +223,7 @@ PY
   [[ "$?" == "0" ]] || die "IPv6 routed ingress prerequisites are not satisfied; refusing container replacement."
 fi
 [[ "$PULL_IMAGE" == "0" || "$PULL_IMAGE" == "1" ]] || die "PULL_IMAGE 只能是 0 或 1。"
+[[ "$ALLOW_DEGRADED_BOOTSTRAP" == "0" || "$ALLOW_DEGRADED_BOOTSTRAP" == "1" ]] || die "ALLOW_DEGRADED_BOOTSTRAP 只能是 0 或 1。"
 [[ "$BIND_IP" =~ ^[0-9a-fA-F:.]+$ ]] || die "BIND_IP 格式不正确。"
 if (( WEB_PORT > 0 )); then
   [[ "$WEB_BIND_IP" =~ ^[0-9a-fA-F:.]+$ ]] || die "WEB_BIND_IP 格式不正确。"
@@ -342,6 +346,7 @@ HAD_OLD=0
 NEW_STARTED=0
 DEPLOY_OK=0
 ROLLBACK_ARMED=0
+DEGRADED_BOOTSTRAP=0
 restore_previous() {
   if (( NEW_STARTED )); then
     if docker container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
@@ -416,6 +421,25 @@ except Exception as exc:
 PY
 }
 
+# Docker HEALTHCHECK intentionally keeps an unbound first install available for registration.
+# Deployment success is stricter: bound SmartDNS images must have a validated proxy
+# egress route and pass the full in-container DNS probe before the old container is removed.
+# Return 2 only for the explicit, clean unbound bootstrap state; all other failures return 1.
+agent_business_readiness() {
+  local config_json
+  if [[ "$IMAGE" == *no-smartdns* ]]; then
+    docker exec "$CONTAINER_NAME" /healthcheck.sh >/dev/null 2>&1 || return 1
+    return 0
+  fi
+  config_json="$(docker exec "$CONTAINER_NAME" wget -q -T 3 -O - http://127.0.0.1:80/api/config)" || return 1
+  if printf '%s' "$config_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("config_exists") is False and d.get("config_readable") is True and d.get("config_valid") is True and d.get("has_token") is False else 1)' >/dev/null 2>&1; then
+    return 2
+  fi
+  docker exec "$CONTAINER_NAME" /app/s5m-agent --validate-smartdns-upstream-before-service >/dev/null 2>&1 || return 1
+  docker exec "$CONTAINER_NAME" /healthcheck.sh >/dev/null 2>&1 || return 1
+  return 0
+}
+
 if docker container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
   HAD_OLD=1
   log "暂存旧容器：$CONTAINER_NAME"
@@ -459,6 +483,23 @@ for _ in $(seq 1 60); do
 done
 (( ready == 1 )) || deployment_failed "等待新容器启动超时，已回滚旧容器（如存在）。"
 
+# Require business-level readiness before committing the deployment transaction.
+# A fresh unbound SmartDNS Agent is a deliberate exception only when the operator
+# explicitly opts in; it remains visibly degraded and is never reported as ready.
+if agent_business_readiness; then
+  log "Agent 业务就绪检查通过（代理出口与 DNS 健康检查均通过）。"
+else
+  readiness_status=$?
+  if [[ "$readiness_status" == "2" && "$ALLOW_DEGRADED_BOOTSTRAP" == "1" ]]; then
+    DEGRADED_BOOTSTRAP=1
+    log "警告：首次安装尚未绑定主控；仅保留注册控制面，代理出口与 SmartDNS 尚未就绪。DNS 保持 fail-closed。"
+  elif [[ "$readiness_status" == "2" ]]; then
+    deployment_failed "Agent 尚未绑定主控。若要仅启动注册控制面，请显式设置 ALLOW_DEGRADED_BOOTSTRAP=1；DNS 仍保持 fail-closed。"
+  else
+    deployment_failed "Agent 业务就绪检查失败（配置应用、代理出口或 DNS 检查未通过），已回滚旧容器（如存在）。"
+  fi
+fi
+
 # If per-client ingress was explicitly requested, do not discard the rollback
 # container until the routed network lifecycle has completed successfully.
 previous_container=""
@@ -483,4 +524,8 @@ printf '\n配置文件：%s\n数据目录：%s\n' "$CONFIG_FILE" "$DATA_DIR"
 if [[ "$ENABLE_PER_CLIENT_INGRESS" == "1" ]]; then
   log "Per-client DNS ingress 端口仅绑定宿主机 loopback；配置仍需上游路由器静态路由和真实 LAN UDP/TCP 源地址验收。"
 fi
-log "部署流程完成。"
+if (( DEGRADED_BOOTSTRAP )); then
+  log "部署已启动，但处于降级引导状态；尚未通过代理出口与 DNS 生产就绪验收。"
+else
+  log "部署流程完成。"
+fi
