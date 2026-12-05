@@ -28,6 +28,31 @@
 - 配置正确的 DNS、系统时间和防火墙。
 - 准备专用主控域名；公网 Agent 绑定必须使用有效 HTTPS。
 
+### PostgreSQL PGDG 软件源权限故障
+
+安装器通过 PostgreSQL 官方 PGDG 仓库安装 PostgreSQL 17，并使用独立的 `Signed-By` 公钥文件。APT 会以低权限的 `_apt` 用户读取该文件，因此 keyring 文件必须可读、父目录必须可遍历。安装器会在首次 APT 更新前修复其自己管理的 root-owned keyring 权限，并以 `0644` 安装公钥、以 `0755` 设置 keyring 目录；不会关闭签名验证，也不会使用 `trusted=yes`。
+
+如果看到 `sqv ... apt.postgresql.org.asc ... Permission denied`，先检查路径权限：
+
+```bash
+sudo namei -l /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+sudo stat -c '%A %a %U:%G %n' /usr/share/postgresql-common/pgdg /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+```
+
+仅当目录和文件确认为 root 拥有的真实目录/普通文件（不是符号链接）时，才修复权限：
+
+```bash
+sudo test -d /usr/share/postgresql-common/pgdg
+sudo test ! -L /usr/share/postgresql-common/pgdg
+sudo test -f /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+sudo test ! -L /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+sudo chmod 0755 /usr/share/postgresql-common/pgdg
+sudo chmod 0644 /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+sudo apt-get update
+```
+
+如果所有权不正确、路径组件是符号链接，或 `apt-get update` 仍失败，请停止操作并先审计 APT 源/keyring；不要直接 `chown -R`、删除密钥、改用不安全仓库或关闭签名验证。
+
 ### 安装
 
 安装入口固定使用 `/root/S5M-Master`。先将仓库克隆到该目录，再执行安装器；不要在普通用户 home 下 clone 后直接运行相对路径，也不要把 clone 和安装命令混为同一个工作目录。
