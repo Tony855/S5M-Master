@@ -175,56 +175,61 @@ MIHOMO_SERVICE_EOF
 BUILD_DIR="$(mktemp -d "$INSTALL_TMP_DIR/build.XXXXXX")"
 cp -a "$SRC/." "$BUILD_DIR/"
 
-# 小内存主机限制 Go 并行度，避免 vet/编译并发耗尽 RAM。
-# 可通过 S5M_GO_PARALLELISM / S5M_GO_MAX_PROCS / S5M_GO_GC 显式覆盖。
-GO_BUILD_PARALLELISM="${S5M_GO_PARALLELISM:-1}"
-GO_MAX_PROCS="${S5M_GO_MAX_PROCS:-1}"
-GO_GC_PERCENT="${S5M_GO_GC:-50}"
-if [[ ! "$GO_BUILD_PARALLELISM" =~ ^[1-9][0-9]*$ || ! "$GO_MAX_PROCS" =~ ^[1-9][0-9]*$ || ! "$GO_GC_PERCENT" =~ ^[1-9][0-9]*$ ]]; then
-  echo "❌ Go 资源参数必须为正整数（S5M_GO_PARALLELISM / S5M_GO_MAX_PROCS / S5M_GO_GC）。" >&2
-  rollback_install "Go 资源参数无效"
-  exit 1
-fi
+# Keep all Go build settings in a single function-local scope. The installer
+# sources multiple phases in one long-lived Bash process; function-local lowercase
+# names prevent ambient shell hooks or unrelated phase globals from colliding.
+_s5m_build_server() {
+  local build_dir="$1"
+  local binary_path="$2"
+  local go_jobs="${S5M_GO_PARALLELISM:-1}"
+  local go_procs="${S5M_GO_MAX_PROCS:-1}"
+  local go_gc="${S5M_GO_GC:-50}"
 
-# 拉依赖、完整测试并编译；任何一步失败都不触碰现有主控二进制。
-cd "$BUILD_DIR"
-echo "ℹ️ [Go 1/3] 整理 PostgreSQL 模块依赖..."
-if ! GOTOOLCHAIN=local GOMAXPROCS="$GO_MAX_PROCS" GOGC="$GO_GC_PERCENT" go mod tidy; then
-  rollback_install "Go 模块整理失败"
-  echo "❌ go mod tidy 失败，已尝试恢复安装前状态；备份在 $BACKUP" >&2
-  exit 1
-fi
-echo "ℹ️ [Go 2/3] 下载依赖..."
-if ! GOTOOLCHAIN=local GOMAXPROCS="$GO_MAX_PROCS" GOGC="$GO_GC_PERCENT" go mod download; then
-  rollback_install "Go 依赖下载失败"
-  echo "❌ go mod download 失败，已尝试恢复安装前状态；备份在 $BACKUP" >&2
-  exit 1
-fi
-
-# Reassert validated defaults after external Go commands. This keeps nounset-safe
-# behavior even if a sourced phase or wrapper unexpectedly clears shell state.
-: "${GO_BUILD_PARALLELISM:=${S5M_GO_PARALLELISM:-1}}"
-: "${GO_MAX_PROCS:=${S5M_GO_MAX_PROCS:-1}}"
-: "${GO_GC_PERCENT:=${S5M_GO_GC:-50}}"
-if [[ "${SKIP_TEST:-0}" != "1" ]]; then
-  echo "ℹ️ [Go 3/3] 运行完整测试（含 go vet，包并行度=$GO_BUILD_PARALLELISM，GOMAXPROCS=$GO_MAX_PROCS，GOGC=$GO_GC_PERCENT）..."
-  if ! GOTOOLCHAIN=local GOMAXPROCS="$GO_MAX_PROCS" GOGC="$GO_GC_PERCENT" go test -p "$GO_BUILD_PARALLELISM" ./...; then
-    rollback_install "Go 单元测试失败"
-    echo "❌ go test 失败，已尝试恢复安装前状态；备份在 $BACKUP" >&2
-    echo "   注意：生产安装不建议跳过测试；请先检查内存/OOM 日志。" >&2
+  if [[ ! "$go_jobs" =~ ^[1-9][0-9]*$ || ! "$go_procs" =~ ^[1-9][0-9]*$ || ! "$go_gc" =~ ^[1-9][0-9]*$ ]]; then
+    echo "❌ Go 资源参数必须为正整数（S5M_GO_PARALLELISM / S5M_GO_MAX_PROCS / S5M_GO_GC）。" >&2
+    rollback_install "Go 资源参数无效"
     exit 1
   fi
-else
-  echo "⚠️ [Go 3/3] 按显式设置跳过测试（SKIP_TEST=1）。"
-fi
-echo "ℹ️ [Go 4/4] 编译 S5M-Server（包并行度=$GO_BUILD_PARALLELISM，GOMAXPROCS=$GO_MAX_PROCS，GOGC=$GO_GC_PERCENT）..."
-if ! GOTOOLCHAIN=local GOMAXPROCS="$GO_MAX_PROCS" GOGC="$GO_GC_PERCENT" go build -p "$GO_BUILD_PARALLELISM" -trimpath -ldflags='-s -w' -o "$BUILD_DIR/S5M-Server.new" .; then
-  rollback_install "S5M-Server 编译失败"
-  echo "❌ go build 失败，已尝试恢复安装前状态；备份在 $BACKUP" >&2
-  exit 1
-fi
-install -o root -g root -m 0755 "$BUILD_DIR/S5M-Server.new" "$BIN"
-setcap cap_net_bind_service=+ep "$BIN" || true
+
+  # 拉依赖、完整测试并编译；任何一步失败都不触碰现有主控二进制。
+  cd "$build_dir"
+  echo "ℹ️ [Go 1/4] 整理 PostgreSQL 模块依赖（GOMAXPROCS=$go_procs，GOGC=$go_gc）..."
+  if ! GOTOOLCHAIN=local GOMAXPROCS="$go_procs" GOGC="$go_gc" go mod tidy; then
+    rollback_install "Go 模块整理失败"
+    echo "❌ go mod tidy 失败，已尝试恢复安装前状态；备份在 $BACKUP" >&2
+    exit 1
+  fi
+
+  echo "ℹ️ [Go 2/4] 下载依赖..."
+  if ! GOTOOLCHAIN=local GOMAXPROCS="$go_procs" GOGC="$go_gc" go mod download; then
+    rollback_install "Go 依赖下载失败"
+    echo "❌ go mod download 失败，已尝试恢复安装前状态；备份在 $BACKUP" >&2
+    exit 1
+  fi
+
+  if [[ "${SKIP_TEST:-0}" != "1" ]]; then
+    echo "ℹ️ [Go 3/4] 运行完整测试（含 go vet，包并行度=$go_jobs，GOMAXPROCS=$go_procs，GOGC=$go_gc）..."
+    if ! GOTOOLCHAIN=local GOMAXPROCS="$go_procs" GOGC="$go_gc" go test -p "$go_jobs" ./...; then
+      rollback_install "Go 单元测试失败"
+      echo "❌ go test 失败，已尝试恢复安装前状态；备份在 $BACKUP" >&2
+      echo "   注意：生产安装不建议跳过测试；请先检查内存/OOM 日志。" >&2
+      exit 1
+    fi
+  else
+    echo "⚠️ [Go 3/4] 按显式设置跳过测试（SKIP_TEST=1）。"
+  fi
+
+  echo "ℹ️ [Go 4/4] 编译 S5M-Server（包并行度=$go_jobs，GOMAXPROCS=$go_procs，GOGC=$go_gc）..."
+  if ! GOTOOLCHAIN=local GOMAXPROCS="$go_procs" GOGC="$go_gc" go build -p "$go_jobs" -trimpath -ldflags='-s -w' -o "$build_dir/S5M-Server.new" .; then
+    rollback_install "S5M-Server 编译失败"
+    echo "❌ go build 失败，已尝试恢复安装前状态；备份在 $BACKUP" >&2
+    exit 1
+  fi
+  install -o root -g root -m 0755 "$build_dir/S5M-Server.new" "$binary_path"
+  setcap cap_net_bind_service=+ep "$binary_path" || true
+}
+_s5m_build_server "$BUILD_DIR" "$BIN"
+unset -f _s5m_build_server
 
 # 写入 s5m-server.service
 cat > /etc/systemd/system/s5m-server.service <<SERVICEEOF
