@@ -43,6 +43,19 @@ class ExternalDatabaseGuardTests(unittest.TestCase):
             env=self.env, text=True, capture_output=True, check=False,
         )
 
+
+    def test_port_start_log_uses_braced_printf_expansion(self):
+        source = RUNNER.read_text(encoding="utf-8")
+        expected = "printf 'ℹ️ 启动一次性 PostgreSQL 17 测试集群（127.0.0.1:%s，尝试 %s/5）...\\\\n' \"\u0024{TEST_PORT}\" \"\u0024{attempt}\""
+        self.assertIn(expected, source)
+        result = subprocess.run(
+            ["bash", "-c", "set -Eeuo pipefail; TEST_PORT=54321; attempt=1; " + expected],
+            text=True, capture_output=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("127.0.0.1:54321", result.stdout)
+        self.assertIn("尝试 1/5", result.stdout)
+
     def test_allows_disposable_localhost_database(self):
         result = self.run_runner()
         self.assertEqual(result.returncode, 0, result.stderr)
