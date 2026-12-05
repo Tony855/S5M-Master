@@ -354,6 +354,19 @@ grep -Fq 'COPY s5m-agent/smartdns/healthcheck.sh /healthcheck.sh' "$SMARTDNS_DOC
 grep -Fq '/app/s5m-agent --validate-smartdns-upstream-for-deployment' "$HEALTHCHECK"
 grep -Fq 'Registration pending: Agent is not bound' "$SMARTDNS_HEALTHCHECK"
 grep -Fq 'exit 1' "$SMARTDNS_HEALTHCHECK"
+NO_SMARTDNS_HEALTHCHECK="$ROOT/s5m-agent/healthcheck-no-smartdns.sh"
+NO_SMARTDNS_DOCKERFILE="$ROOT/s5m-agent/Dockerfile"
+grep -Fq 'COPY s5m-agent/healthcheck-no-smartdns.sh /healthcheck.sh' "$NO_SMARTDNS_DOCKERFILE"
+grep -Fq 'Registration pending: Agent is not bound' "$NO_SMARTDNS_HEALTHCHECK"
+grep -Fq 'exit 1' "$NO_SMARTDNS_HEALTHCHECK"
+no_smartdns_registration_line="$(grep -n 'Registration pending: Agent is not bound' "$NO_SMARTDNS_HEALTHCHECK" | cut -d: -f1)"
+no_smartdns_config_line="$(grep -nF '[ -s "$CONFIG_FILE" ]' "$NO_SMARTDNS_HEALTHCHECK" | cut -d: -f1)"
+no_smartdns_mihomo_line="$(grep -nF 'pidof mihomo' "$NO_SMARTDNS_HEALTHCHECK" | cut -d: -f1)"
+[[ -n "$no_smartdns_registration_line" && -n "$no_smartdns_config_line" && -n "$no_smartdns_mihomo_line" ]]
+(( no_smartdns_registration_line < no_smartdns_config_line && no_smartdns_registration_line < no_smartdns_mihomo_line )) || {
+  echo "no-SmartDNS registration gate must run before config and Mihomo readiness checks" >&2
+  exit 1
+}
 unbound_health_block="$(sed -n '/Registration pending: Agent is not bound/,/fi/p' "$HEALTHCHECK")"
 grep -Fq 'exit 1' <<<"$unbound_health_block"
 ! grep -Fq 'exit 0' <<<"$unbound_health_block"
