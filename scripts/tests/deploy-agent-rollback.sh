@@ -199,6 +199,27 @@ test_unbound_healthcheck_keeps_container_without_ready_status() (
   assert_eq "$?" 0 "unbound first install remains running while Docker reports unhealthy"
 )
 
+test_unbound_upgrade_healthcheck_rolls_back_without_data_reset() (
+  CONTAINER_NAME=s5m-agent
+  HAD_OLD=1
+  DATA_RESET=0
+  failure_message=""
+  docker() {
+    [[ "$1" == inspect && "$2" == -f ]] || return 90
+    if [[ "$3" == '{{.State.Status}}' ]]; then printf 'running\n'; else printf 'unhealthy\n'; fi
+  }
+  agent_business_readiness() { return 2; }
+  deployment_failed() { failure_message="$1"; }
+  if wait_for_agent_container_startup; then
+    echo "unexpected unbound upgrade was kept without a data reset" >&2
+    exit 1
+  fi
+  [[ "$failure_message" == *"业务健康检查失败"* ]] || {
+    echo "unbound upgrade did not enter rollback path: $failure_message" >&2
+    exit 1
+  }
+)
+
 test_unbound_upgrade_restores_previous_container() (
   IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
   CONTAINER_NAME=s5m-agent
