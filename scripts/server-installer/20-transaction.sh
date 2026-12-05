@@ -269,8 +269,20 @@ rollback_install() {
     fi
   fi
   _rollback_systemctl "重新加载 systemd 单元" daemon-reload
-  if [[ -f "$BACKUP/mihomo-enabled" ]]; then _rollback_systemctl "恢复 Mihomo 开机启用状态" enable mihomo; else _rollback_systemctl "恢复 Mihomo 开机禁用状态" disable mihomo; fi
-  if [[ -f "$BACKUP/server-enabled" ]]; then _rollback_systemctl "恢复 S5M-Server 开机启用状态" enable "$UNIT"; else _rollback_systemctl "恢复 S5M-Server 开机禁用状态" disable "$UNIT"; fi
+  if [[ -f "$BACKUP/mihomo-service-absent" ]]; then
+    : # 原系统没有该 unit；回滚已移除本次新建文件，无需调用 systemctl disable。
+  elif [[ -f "$BACKUP/mihomo-enabled" ]]; then
+    _rollback_systemctl "恢复 Mihomo 开机启用状态" enable mihomo
+  else
+    _rollback_systemctl "恢复 Mihomo 开机禁用状态" disable mihomo
+  fi
+  if [[ -f "$BACKUP/server-service-absent" ]]; then
+    : # 首次安装前 unit 不存在；跳过对不存在 unit 的 disable 操作。
+  elif [[ -f "$BACKUP/server-enabled" ]]; then
+    _rollback_systemctl "恢复 S5M-Server 开机启用状态" enable "$UNIT"
+  else
+    _rollback_systemctl "恢复 S5M-Server 开机禁用状态" disable "$UNIT"
+  fi
   if [[ -f "$BACKUP/mihomo-active" && -f "$BACKUP/mihomo.service" ]]; then
     _rollback_systemctl "恢复 Mihomo 运行状态" restart mihomo
   else
