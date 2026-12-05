@@ -57,6 +57,28 @@ class MihomoReleaseTests(unittest.TestCase):
         with self.assertRaises(mihomo_release.ReleaseError):
             mihomo_release.resolve_asset(document, "amd64")
 
+    def test_rejects_untrusted_download_redirect(self):
+        handler = mihomo_release.RestrictedRedirectHandler()
+        request = mihomo_release.urllib.request.Request(
+            "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.20/asset.gz")
+        for target in (
+            "http://release-assets.githubusercontent.com/asset",
+            "https://evil.example/asset",
+            "https://user@release-assets.githubusercontent.com/asset",
+"https://release-assets.githubusercontent.com:444/asset",
+            "https://release-assets.githubusercontent.com:notaport/asset",
+        ):
+            with self.subTest(target=target), self.assertRaises(mihomo_release.ReleaseError):
+                handler.redirect_request(request, None, 302, "Found", {}, target)
+
+    def test_allows_official_github_release_asset_redirect(self):
+        handler = mihomo_release.RestrictedRedirectHandler()
+        request = mihomo_release.urllib.request.Request(
+            "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.20/asset.gz")
+        redirected = handler.redirect_request(
+            request, None, 302, "Found", {}, "https://release-assets.githubusercontent.com/asset")
+        self.assertEqual(redirected.full_url, "https://release-assets.githubusercontent.com/asset")
+
     def test_rejects_missing_or_duplicate_assets(self):
         document, _ = self.release()
         with self.assertRaises(mihomo_release.ReleaseError):
@@ -70,7 +92,7 @@ class MihomoReleaseTests(unittest.TestCase):
         asset = mihomo_release.resolve_asset(document, "amd64")
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "mihomo"
-            with patch.object(mihomo_release.urllib.request, "urlopen", return_value=io.BytesIO(payload)):
+            with patch.object(mihomo_release, "_open_verified_url", return_value=io.BytesIO(payload)):
                 tag = mihomo_release.download_verified(asset, output)
             self.assertEqual(tag, "v1.19.20")
             self.assertEqual(output.read_bytes(), b"mihomo-test-binary")
@@ -81,7 +103,7 @@ class MihomoReleaseTests(unittest.TestCase):
         asset = mihomo_release.resolve_asset(document, "amd64")
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "mihomo"
-            with patch.object(mihomo_release.urllib.request, "urlopen", return_value=io.BytesIO(payload)):
+            with patch.object(mihomo_release, "_open_verified_url", return_value=io.BytesIO(payload)):
                 with self.assertRaises(mihomo_release.ReleaseError):
                     mihomo_release.download_verified(asset, output)
             self.assertFalse(output.exists())
@@ -93,7 +115,7 @@ class MihomoReleaseTests(unittest.TestCase):
             output = Path(directory) / "mihomo"
             output.write_bytes(b"old-binary")
             with patch.object(mihomo_release, "MAX_ARCHIVE_BYTES", 1), \
-                 patch.object(mihomo_release.urllib.request, "urlopen", return_value=io.BytesIO(payload)):
+                 patch.object(mihomo_release, "_open_verified_url", return_value=io.BytesIO(payload)):
                 with self.assertRaises(mihomo_release.ReleaseError):
                     mihomo_release.download_verified(asset, output)
             self.assertEqual(output.read_bytes(), b"old-binary")
@@ -106,7 +128,7 @@ class MihomoReleaseTests(unittest.TestCase):
             output = Path(directory) / "mihomo"
             output.write_bytes(b"old-binary")
             with patch.object(mihomo_release, "MAX_BINARY_BYTES", 5), \
-                 patch.object(mihomo_release.urllib.request, "urlopen", return_value=io.BytesIO(payload)):
+                 patch.object(mihomo_release, "_open_verified_url", return_value=io.BytesIO(payload)):
                 with self.assertRaises(mihomo_release.ReleaseError):
                     mihomo_release.download_verified(asset, output)
             self.assertEqual(output.read_bytes(), b"old-binary")
@@ -120,7 +142,7 @@ class MihomoReleaseTests(unittest.TestCase):
                  hashlib.sha256(bad_payload).hexdigest())
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "mihomo"
-            with patch.object(mihomo_release.urllib.request, "urlopen", return_value=io.BytesIO(bad_payload)):
+            with patch.object(mihomo_release, "_open_verified_url", return_value=io.BytesIO(bad_payload)):
                 with self.assertRaises(mihomo_release.ReleaseError):
                     mihomo_release.download_verified(asset, output)
             self.assertFalse(output.exists())
