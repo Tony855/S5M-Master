@@ -3,7 +3,7 @@
 # cluster. Never point installer tests at the live application database.
 set -Eeuo pipefail
 
-if [[ "$EUID" -ne 0 ]]; then
+if [[ "$EUID" -ne 0 && "${S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE:-0}" != "1" ]]; then
   echo "❌ PostgreSQL 测试集群必须由 root 启动，以便安全切换到 postgres 系统用户。" >&2
   exit 1
 fi
