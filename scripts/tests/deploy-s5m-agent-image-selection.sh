@@ -122,6 +122,9 @@ run_menu_exit "$TMP/legacy-ports.conf"
 grep -Fq '0.0.0.0:80:80/tcp' "$TMP/output.log"
 grep -Fq '127.0.0.1:7890:7890/tcp' "$TMP/output.log"
 grep -Fq '127.0.0.1:7890:7890/udp' "$TMP/output.log"
+grep -Fq '0.0.0.0:80:80/tcp' "$TMP/legacy-ports.conf"
+grep -Fq '127.0.0.1:7890:7890/tcp' "$TMP/legacy-ports.conf"
+grep -Fq '127.0.0.1:7890:7890/udp' "$TMP/legacy-ports.conf"
 
 # The interactive image selector offers only the two canonical package names.
 grep -Fq 'SMARTDNS_IMAGE="ghcr.io/tony855/s5m-master-agent-smartdns:latest"' "$SCRIPT"
