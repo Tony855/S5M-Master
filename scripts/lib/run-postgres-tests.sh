@@ -240,7 +240,7 @@ for attempt in 1 2 3 4 5; do
     exit 1
   fi
 
-  echo "ℹ️ 启动一次性 PostgreSQL 17 测试集群（127.0.0.1:$TEST_PORT，尝试 $attempt/5）..."
+  printf 'ℹ️ 启动一次性 PostgreSQL 17 测试集群（127.0.0.1:%s，尝试 %s/5）...\n' "${TEST_PORT}" "${attempt}"
   rm -f -- "$TEST_ROOT/postgresql.log"
   PG_START_ATTEMPTED=1
   if runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PGDATA" \
