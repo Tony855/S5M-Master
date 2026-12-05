@@ -12,6 +12,7 @@ awk '
 ' "$DEPLOY" >"$tmp"
 # shellcheck disable=SC1090
 CONTAINER_NAME=s5m-agent
+export DATA_DIR="$ingress_tmp/data"
 log() { :; }
 source "$tmp"
 trap - EXIT
@@ -22,6 +23,11 @@ assert_eq() {
 test_successful_restore() (
   CONTAINER_NAME=s5m-agent BACKUP_NAME=s5m-agent.rollback.test
   HAD_OLD=1 NEW_STARTED=1 NEW_PRESENT=1 BACKUP_PRESENT=1 OLD_RUNNING=0
+  DATA_RESET=1 HAD_DATA=1
+  BACKUP_DATA_DIR="$ingress_tmp/data.rollback.test"
+  mkdir -p "$BACKUP_DATA_DIR" "$DATA_DIR"
+  printf '%s\n' 'previous-agent-config' >"$BACKUP_DATA_DIR/config.yaml"
+  printf '%s\n' 'candidate-agent-config' >"$DATA_DIR/config.yaml"
   docker() {
     case "$1" in
       container)
@@ -40,6 +46,9 @@ test_successful_restore() (
   assert_eq "$BACKUP_PRESENT" 0 "old backup renamed back"
   assert_eq "$OLD_RUNNING" 1 "old container restarted"
   assert_eq "$HAD_OLD" 0 "rollback state cleared"
+  grep -Fxq 'previous-agent-config' "$DATA_DIR/config.yaml"
+  assert_eq "$DATA_RESET" 0 "data rollback state cleared"
+  [[ ! -e "$BACKUP_DATA_DIR" ]] || { echo "data backup should have been restored" >&2; exit 1; }
 )
 test_failed_new_container_removal_preserves_backup() (
   CONTAINER_NAME=s5m-agent BACKUP_NAME=s5m-agent.rollback.test
@@ -159,3 +168,15 @@ grep -Fq 'if (( DNS_PORT > 0 )); then' "$DEPLOY"
 grep -Fq 'DNS_PORT 暂不可用：当前 SmartDNS 仅监听容器回环地址' "$DEPLOY"
 
 echo "Agent deployment stop/rollback and DNS ingress guard tests passed"
+ 
+# Clean-install data must be replaced only after the old container handoff,
+# and its rollback copy must survive until the candidate is accepted.
+data_move_line="$(grep -nF 'mv -- "$DATA_DIR" "$BACKUP_DATA_DIR"' "$DEPLOY" | cut -d: -f1)"
+data_create_line="$(grep -nF 'install -d -m 0700 "$DATA_DIR" || die "无法创建全新的 Agent 数据目录。"' "$DEPLOY" | cut -d: -f1)"
+candidate_run_line="$(grep -nF 'if ! docker "${args[@]}"; then' "$DEPLOY" | cut -d: -f1)"
+data_backup_cleanup_line="$(grep -nF 'if rm -rf -- "$BACKUP_DATA_DIR"; then' "$DEPLOY" | cut -d: -f1)"
+[[ -n "$data_move_line" && -n "$data_create_line" && -n "$candidate_run_line" && -n "$data_backup_cleanup_line" ]]
+(( data_move_line < data_create_line && data_create_line < candidate_run_line && candidate_run_line < data_backup_cleanup_line )) || {
+  echo "Agent data reset/cleanup ordering is unsafe" >&2
+  exit 1
+}
