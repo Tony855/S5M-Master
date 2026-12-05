@@ -182,7 +182,7 @@ if [[ ! -d "$ROOT/s5m-agent" ]]; then
   rollback_install "Go 测试资源目录缺失"
   exit 1
 fi
-cp -a "$ROOT/s5m-agent" "$BUILD_DIR/s5m-agent"
+cp -a "$ROOT/s5m-agent" "$INSTALL_TMP_DIR/s5m-agent"
 
 # Use function positional parameters for every Go build setting. The installer
 # sources phases into one Bash process and enables strict nounset; positional
