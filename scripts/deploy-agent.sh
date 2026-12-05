@@ -427,13 +427,13 @@ PY
 # Return 2 only for the explicit, clean unbound bootstrap state; all other failures return 1.
 agent_business_readiness() {
   local config_json
-  config_json="$(docker exec "$CONTAINER_NAME" wget -q -T 3 -O - http://127.0.0.1:80/api/config)" || return 1
-  if printf '%s' "$config_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("config_exists") is False and d.get("config_readable") is True and d.get("config_valid") is True and d.get("has_token") is False else 1)' >/dev/null 2>&1; then
-    return 2
-  fi
   if [[ "$IMAGE" == *no-smartdns* ]]; then
     docker exec "$CONTAINER_NAME" /healthcheck.sh >/dev/null 2>&1 || return 1
     return 0
+  fi
+  config_json="$(docker exec "$CONTAINER_NAME" wget -q -T 3 -O - http://127.0.0.1:80/api/config)" || return 1
+  if printf '%s' "$config_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("config_exists") is False and d.get("config_readable") is True and d.get("config_valid") is True and d.get("has_token") is False else 1)' >/dev/null 2>&1; then
+    return 2
   fi
   # A deliberate SmartDNS disable is supported: verify the Mihomo fallback path
   # with the image healthcheck, but do not require a SmartDNS upstream route.
