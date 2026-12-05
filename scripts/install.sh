@@ -15,15 +15,15 @@ INSTALLER="$REPO_DIR/scripts/install-server.sh"
 [[ $EUID -eq 0 ]] || die "需要 root 权限。请执行：sudo env S5M_INSTALL_REF=main bash scripts/install.sh"
 [[ -n "$INSTALL_REF" && "$INSTALL_REF" != -* && "$INSTALL_REF" != *[[:space:]]* ]] ||
   die "S5M_INSTALL_REF 无效；请使用分支名、正式 tag 或完整 commit SHA。"
-git check-ref-format "$INSTALL_REF" >/dev/null 2>&1 ||
-  [[ "$INSTALL_REF" =~ ^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$ ]] ||
-  die "S5M_INSTALL_REF 格式无效：$INSTALL_REF"
-
 if ! command -v git >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq || die "apt-get update 失败，无法安装 Git。"
   apt-get install -y -qq git ca-certificates curl >/dev/null || die "Git/CA 证书安装失败。"
 fi
+
+git check-ref-format "$INSTALL_REF" >/dev/null 2>&1 ||
+  [[ "$INSTALL_REF" =~ ^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$ ]] ||
+  die "S5M_INSTALL_REF 格式无效：$INSTALL_REF"
 
 if [[ ! -e "$REPO_DIR" ]]; then
   log_info "首次获取 S5M-Master 安装源：$REPO_URL（ref: $INSTALL_REF）"
