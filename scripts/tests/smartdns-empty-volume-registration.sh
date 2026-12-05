@@ -56,7 +56,7 @@ if [[ "$health" != "unhealthy" ]]; then
   exit 1
 fi
 
-# The clean registration-pending is intentionally not a bound/ready DNS service.
+# This registration-pending state is intentionally not a bound/ready DNS service.
 # The API must report the exact empty-config state accepted by healthcheck.
 docker exec "$container" sh -exc '
   set -eu
