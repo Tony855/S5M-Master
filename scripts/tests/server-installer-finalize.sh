@@ -24,6 +24,7 @@ output="$(
 )"
 grep -Fq 'S5M-Server 安装成功' <<<"$output"
 grep -Fq '服务: s5m-server（端口 unknown）' <<<"$output"
+grep -Fq '管理员凭据: /root/S5M-Server-credentials.txt（权限 0600）' <<<"$output"
 grep -Fq '健康: 安装阶段已通过健康检查' <<<"$output"
 
 # Full context must preserve the actual service, port, health payload and HTTPS domain.
