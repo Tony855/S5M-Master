@@ -125,11 +125,22 @@ s5m_validate_image_identity() {
 FULL_RESET="${FULL_RESET:-false}"
 WIPE_DATA="${WIPE_DATA:-false}"
 CLEAN_LEGACY_IMAGES="${CLEAN_LEGACY_IMAGES:-false}"
-# ============================================
 
 log()  { printf '\033[1;32m[+]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*"; }
 err()  { printf '\033[1;31m[x]\033[0m %s\n' "$*" >&2; }
+
+normalize_data_wipe_flag() {
+  case "${1,,}" in
+    1|true|yes|on) printf 'true\n' ;;
+    0|false|no|off|'') printf 'false\n' ;;
+    *) err "WIPE_DATA 只能是 true/false、1/0、yes/no 或 on/off"; return 1 ;;
+  esac
+}
+FULL_RESET="$(normalize_data_wipe_flag "$FULL_RESET")" || exit 2
+WIPE_DATA="$(normalize_data_wipe_flag "$WIPE_DATA")" || exit 2
+[[ "$FULL_RESET" == "true" ]] && WIPE_DATA="true"
+# ============================================
 
 # Resolve the pulled image reference to a content-addressed local image ID.
 # The configured IMAGE remains unchanged for subsequent update/pull operations.
