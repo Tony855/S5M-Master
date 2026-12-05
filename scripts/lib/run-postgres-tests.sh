@@ -82,7 +82,7 @@ for binary in initdb pg_ctl postgres; do
     exit 1
   fi
 done
-for binary in bash python3 runuser openssl psql go mktemp chown chmod install rm; do
+for binary in bash python3 runuser openssl psql go mktemp chown chmod install rm id grep env; do
   require_command "$binary"
 done
 if [[ "$(id -u)" -ne 0 ]]; then
