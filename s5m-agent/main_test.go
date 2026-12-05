@@ -2050,28 +2050,50 @@ func TestAgentWebSocketHelpersRefreshExpiredDeadlines(t *testing.T) {
 	}
 }
 
-func TestGeoIPDownloadFailureDetection(t *testing.T) {
-	if !isGeoIPDownloadFailure([]byte("can't initial GeoIP: can't download MMDB: EOF")) {
-		t.Fatal("expected transient GeoIP download failure to be recognized")
-	}
-	if isGeoIPDownloadFailure([]byte("yaml: line 4: did not find expected key")) {
-		t.Fatal("YAML syntax errors must not be classified as GeoIP download failures")
-	}
-}
+func TestMergeConfigFailsClosedWhenGeoIPBootstrapValidationFails(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("MIHOMO_HOME", home)
+	t.Setenv("S5M_ROUTEROS", "1")
+	binDir := filepath.Join(home, "bin")
+	if err := os.MkdirAll(binDir, 0700); err != nil { t.Fatal(err) }
+	fakeMihomo := filepath.Join(binDir, "mihomo")
+	script := "#!/bin/sh\necho \"can't initial GeoIP: can't download MMDB: EOF\" >&2\nexit 1\n"
+	if err := os.WriteFile(fakeMihomo, []byte(script), 0700); err != nil { t.Fatal(err) }
 
-func TestDisableGeoIPFallbackForValidationOnly(t *testing.T) {
-	cfg := map[string]interface{}{
-		"fallback-filter": map[string]interface{}{"geoip": true, "geoip-code": "CN"},
+	oldConfig := []byte(`secret: old-secret
+tun:
+  enable: true
+dns:
+  enable: true
+rules:
+  - MATCH,REJECT
+`)
+	newConfig := []byte(`secret: incoming-secret
+tun:
+  enable: true
+dns:
+  enable: true
+fallback-filter:
+  geoip: true
+  geoip-code: CN
+rules:
+  - DOMAIN,example.test,REJECT
+  - MATCH,REJECT
+`)
+	mainPath := mihomoConfigPath()
+	if err := os.WriteFile(mainPath, oldConfig, 0600); err != nil { t.Fatal(err) }
+
+	changed, err := mergeConfig(newConfig)
+	if err == nil || changed {
+		t.Fatalf("MMDB validation failure must fail closed: changed=%v err=%v", changed, err)
 	}
-	if !disableGeoIPFallbackForValidation(cfg) {
-		t.Fatal("expected enabled GeoIP fallback filter to be disabled for validation copy")
+	got, readErr := os.ReadFile(mainPath)
+	if readErr != nil { t.Fatal(readErr) }
+	if string(got) != string(oldConfig) {
+		t.Fatalf("failed validation replaced the active config:\\n%s", got)
 	}
-	fallback := cfg["fallback-filter"].(map[string]interface{})
-	if fallback["geoip"] != false || fallback["geoip-code"] != "CN" {
-		t.Fatalf("unexpected validation-only fallback filter: %#v", fallback)
-	}
-	if disableGeoIPFallbackForValidation(map[string]interface{}{"fallback-filter": map[string]interface{}{"geoip": false}}) {
-		t.Fatal("must not modify a disabled GeoIP fallback filter")
+	if _, statErr := os.Stat(mainPath + ".tmp"); !os.IsNotExist(statErr) {
+		t.Fatalf("failed validation left a candidate file: stat err=%v", statErr)
 	}
 }
 
