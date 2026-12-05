@@ -41,7 +41,7 @@ func TestSmartDNSHealthcheckRejectsNXDOMAINForMihomoAAAA(t *testing.T) {
 
 func TestNoSmartDNSHealthcheckReportsUnboundRegistrationAsNotReady(t *testing.T) {
 	config := `{"config_exists":false,"config_readable":true,"config_valid":true,"has_token":false,"connected":false}`
-	runHealthcheckFixtureWithAgentConfig(t, false, false, false, config, false, false, false, false, false, true)
+	runHealthcheckFixtureWithAgentConfig(t, false, false, false, config, false, false, false, false, false, false, true)
 }
 
 func TestHealthcheckReportsUnboundBootstrapAsNotReadyWithoutSmartDNSListener(t *testing.T) {
