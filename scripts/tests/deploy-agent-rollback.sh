@@ -26,8 +26,8 @@ test_successful_restore() (
   DATA_RESET=1 HAD_DATA=1
   BACKUP_DATA_DIR="$ingress_tmp/data.rollback.test"
   mkdir -p "$BACKUP_DATA_DIR" "$DATA_DIR"
-  printf 'previous-agent-config\\n' >"$BACKUP_DATA_DIR/config.yaml"
-  printf 'candidate-agent-config\\n' >"$DATA_DIR/config.yaml"
+  printf '%s\n' 'previous-agent-config' >"$BACKUP_DATA_DIR/config.yaml"
+  printf '%s\n' 'candidate-agent-config' >"$DATA_DIR/config.yaml"
   docker() {
     case "$1" in
       container)
