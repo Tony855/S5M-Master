@@ -46,7 +46,7 @@ func TestHealthcheckAllowsUnboundBootstrapWithoutSmartDNSListener(t *testing.T) 
 	runHealthcheckFixtureWithAgentConfig(t, false, false, true, config, true)
 }
 
-func TestHealthcheckAllowsUnboundBootstrapWithSmartDNSListener(t *testing.T) {
+func TestHealthcheckRejectsSmartDNSDuringUnboundBootstrap(t *testing.T) {
 	config := `{"config_exists":false,"config_readable":true,"config_valid":true,"has_token":false,"connected":false}`
 	runHealthcheckFixtureWithAgentConfig(t, false, true, false, config, true)
 }
