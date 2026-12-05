@@ -343,7 +343,7 @@ HAD_OLD=0
 NEW_STARTED=0
 DEPLOY_OK=0
 ROLLBACK_ARMED=0
-BOOTSTRAP_PENDING=0
+REGISTRATION_PENDING=0
 # Every invocation is a clean Agent install: keep host deployment settings in
 # CONFIG_FILE, but replace the mounted runtime DATA_DIR (including config.yaml).
 # Move the old directory aside on the same filesystem so rollback is atomic.
@@ -604,7 +604,7 @@ printf '\n配置文件：%s\n数据目录：%s\n' "$CONFIG_FILE" "$DATA_DIR"
 if [[ "$ENABLE_PER_CLIENT_INGRESS" == "1" ]]; then
   log "Per-client DNS ingress 端口仅绑定宿主机 loopback；配置仍需上游路由器静态路由和真实 LAN UDP/TCP 源地址验收。"
 fi
-if (( BOOTSTRAP_PENDING )); then
+if (( REGISTRATION_PENDING )); then
   log "Agent 注册模式运行中：等待绑定主控；代理路由、SmartDNS 与 DNS 完整验收尚未通过，DNS 保持 fail-closed。"
 else
   log "Agent 生产就绪：代理路由、SmartDNS 配置与 DNS 健康检查全部通过。"
