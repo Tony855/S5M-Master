@@ -85,9 +85,15 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-TEST_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
+# Initialize before command substitution so nounset cannot observe an
+# unset variable if port discovery itself fails.
+TEST_PORT=""
+if ! TEST_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"; then
+  echo "❌ 无法为隔离 PostgreSQL 测试集群分配 TCP 端口（端口探测命令失败）。" >&2
+  exit 1
+fi
 if [[ ! "$TEST_PORT" =~ ^[1-9][0-9]*$ ]]; then
-  echo "❌ 无法为隔离 PostgreSQL 测试集群分配 TCP 端口。" >&2
+  echo "❌ 无法为隔离 PostgreSQL 测试集群分配 TCP 端口（返回值无效）。" >&2
   exit 1
 fi
 
