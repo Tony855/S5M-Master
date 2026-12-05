@@ -156,7 +156,7 @@ sudo /usr/local/sbin/s5m-agent-deploy
 |---|---|
 | `IMAGE` | `ghcr.io/tony855/s5m-master-agent-smartdns:latest`（部署脚本初始默认值）；首次部署前应改为已验证的正式版本标签 |
 | `CONTAINER_NAME` | `s5m-agent` |
-| `WEB_BIND_IP` | `127.0.0.1`，新部署仅本机访问 |
+| `WEB_BIND_IP` | `0.0.0.0`，注册页面监听所有宿主机网络接口 |
 | `WEB_PORT` | `80`；设为 `0` 可禁用注册页面端口 |
 | `PROXY_PORT` | `0`，默认不发布 7890 |
 | `DNS_PORT` | 必须为 `0`；当前 SmartDNS 仅监听容器回环 |
@@ -171,13 +171,7 @@ sudo /usr/local/sbin/s5m-agent-deploy
 
 ### 3.3 管理页面访问
 
-新部署默认只监听宿主机回环地址。远程管理员可使用 SSH 本地端口转发，例如：
-
-```bash
-ssh -L 18080:127.0.0.1:80 user@AGENT_NODE
-```
-
-然后在本机浏览器打开 `http://127.0.0.1:18080/`。如需 LAN 管理，显式设置 `WEB_BIND_IP` 为受信任的 LAN 地址，并在主机/上游防火墙限制管理来源；不要直接绑定公网地址。
+新部署注册页面默认绑定 `0.0.0.0:80`，首次安装后可直接在浏览器打开 `http://AGENT_HOST:80/` 完成主控绑定。该地址监听所有宿主机网络接口；必须通过主机/上游防火墙限制可信管理来源，禁止将注册页面无保护地暴露给不可信公网。
 
 ### 3.4 验证
 
@@ -241,7 +235,7 @@ sudo tar -czf /var/backups/s5m/agent-data-$(date +%F-%H%M).tar.gz -C "$(dirname 
 | 主控安装失败 | 检查安装器终端输出、`journalctl -u s5m-server`、PostgreSQL 服务与数据库连接 |
 | HTTPS 健康检查失败 | 检查 DNS、80/443、安全组、Nginx 配置、证书和 certbot timer |
 | Agent 容器无法启动 | `docker logs s5m-agent`；核对架构、镜像身份、目录权限、TUN 设备和配置 |
-| Agent 注册页面无法访问 | 检查 `WEB_BIND_IP`、`WEB_PORT`、SSH 隧道和防火墙 |
+| Agent 注册页面无法访问 | 检查 Agent 容器端口映射、`WEB_PORT` 和防火墙来源规则 |
 | 节点绑定但离线 | 检查主控 HTTPS 可达性、系统时间、Token、Agent 日志和心跳 |
 | SmartDNS 端口映射无响应 | 当前 6053 只监听容器回环；`DNS_PORT` 必须保持 0，不能当作 LAN DNS 服务 |
 
