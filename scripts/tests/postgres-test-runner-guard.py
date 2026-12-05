@@ -80,6 +80,33 @@ class ExternalDatabaseGuardTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.marker.exists())
 
+    def test_rejects_query_parameter_host_override(self):
+        self.env["S5M_TEST_DATABASE_URL"] = (
+            "postgres://postgres:pw@localhost:5432/s5m_test?host=production.example"
+        )
+        result = self.run_runner()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("host or database", result.stderr)
+        self.assertFalse(self.marker.exists())
+
+    def test_rejects_query_parameter_database_override(self):
+        self.env["S5M_TEST_APP_DATABASE_URL"] = (
+            "postgres://app:pw@localhost:5432/s5m_test?dbname=production"
+        )
+        result = self.run_runner()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("host or database", result.stderr)
+        self.assertFalse(self.marker.exists())
+
+    def test_rejects_encoded_query_parameter_host_override(self):
+        self.env["S5M_TEST_DATABASE_URL"] = (
+            "postgres://postgres:pw@localhost:5432/s5m_test?%68ost=production.example"
+        )
+        result = self.run_runner()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("host or database", result.stderr)
+        self.assertFalse(self.marker.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
