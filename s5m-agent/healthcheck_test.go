@@ -41,17 +41,17 @@ func TestSmartDNSHealthcheckRejectsNXDOMAINForMihomoAAAA(t *testing.T) {
 
 func TestRouterOSHealthcheckReportsUnboundRegistrationAsNotReady(t *testing.T) {
 	config := `{"config_exists":false,"config_readable":true,"config_valid":true,"has_token":false,"connected":false}`
-	runHealthcheckFixtureWithAgentConfig(t, false, false, false, config, false, false, false, false, false, false, false, true))
+	runHealthcheckFixtureWithAgentConfig(t, false, false, false, config, false, false, false, false, false, false, false, true)
 }
 
 func TestRouterOSHealthcheckAllowsBoundAgent(t *testing.T) {
 	config := `{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true,"connected":true}`
-	runHealthcheckFixtureWithAgentConfig(t, false, false, true, config, false, false, false, false, false, false, false, true))
+	runHealthcheckFixtureWithAgentConfig(t, false, false, true, config, false, false, false, false, false, false, false, true)
 }
 
 func TestNoSmartDNSHealthcheckReportsUnboundRegistrationAsNotReady(t *testing.T) {
 	config := `{"config_exists":false,"config_readable":true,"config_valid":true,"has_token":false,"connected":false}`
-	runHealthcheckFixtureWithAgentConfig(t, false, false, false, config, false, false, false, false, false, false, true))
+	runHealthcheckFixtureWithAgentConfig(t, false, false, false, config, false, false, false, false, false, false, true)
 }
 
 func TestHealthcheckReportsUnboundRegistrationAsNotReadyWithoutSmartDNSListener(t *testing.T) {
