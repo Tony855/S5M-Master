@@ -160,19 +160,34 @@ grep -Fq 'DNS_PORT 暂不可用：当前 SmartDNS 仅监听容器回环地址' "
 
 
 # Business readiness must not confuse Docker healthy with proxy/DNS readiness.
-test_unbound_bootstrap_is_explicitly_degraded() (
+test_unbound_first_install_enters_registration_mode_automatically() (
   IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
   CONTAINER_NAME=s5m-agent
-  docker() {
-    [[ "$1" == exec && "$2" == "$CONTAINER_NAME" && "$3" == wget ]] || return 90
-    printf '%s\n' '{"config_exists":false,"config_readable":true,"config_valid":true,"has_token":false}'
-  }
-  if agent_business_readiness; then
-    echo "unbound bootstrap unexpectedly reported production-ready" >&2
+  HAD_OLD=0
+  BOOTSTRAP_PENDING=0
+  agent_business_readiness() { return 2; }
+  deployment_failed() { echo "first-install registration must not roll back: $*" >&2; exit 1; }
+  handle_agent_business_readiness
+  assert_eq "$BOOTSTRAP_PENDING" 1 "fresh unbound install enters registration mode by default"
+)
+
+test_unbound_upgrade_restores_previous_container() (
+  IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
+  CONTAINER_NAME=s5m-agent
+  HAD_OLD=1
+  BOOTSTRAP_PENDING=0
+  failure_message=""
+  agent_business_readiness() { return 2; }
+  deployment_failed() { failure_message="$1"; }
+  if handle_agent_business_readiness; then
+    echo "unbound upgrade unexpectedly kept the candidate container" >&2
     exit 1
-  else
-    assert_eq "$?" 2 "unbound bootstrap has a distinct degraded status"
   fi
+  [[ "$failure_message" == *"保护原有绑定服务"* ]] || {
+    echo "unbound upgrade did not request rollback: $failure_message" >&2
+    exit 1
+  }
+  assert_eq "$BOOTSTRAP_PENDING" 0 "upgrade never enters first-install registration mode"
 )
 
 test_bound_route_failure_is_not_degraded_bootstrap() (
@@ -255,13 +270,16 @@ test_no_smartdns_variant_uses_its_image_healthcheck() (
   agent_business_readiness
 )
 
-test_unbound_bootstrap_is_explicitly_degraded
+test_unbound_first_install_enters_registration_mode_automatically
+test_unbound_upgrade_restores_previous_container
 test_bound_route_failure_is_not_degraded_bootstrap
 test_bound_agent_requires_full_dns_healthcheck
 test_bound_agent_passes_only_after_dns_healthcheck
 test_no_smartdns_variant_uses_its_image_healthcheck
 
-grep -Fq 'ALLOW_DEGRADED_BOOTSTRAP="0"' "$DEPLOY"
-grep -Fq '部署已启动，但处于降级引导状态' "$DEPLOY"
+grep -Fq 'WEB_BIND_IP="0.0.0.0"' "$DEPLOY"
+! grep -Fq 'ALLOW_DEGRADED_BOOTSTRAP' "$DEPLOY"
+grep -Fq '等待绑定主控' "$DEPLOY"
+grep -Fq 'Agent 注册模式运行中' "$DEPLOY"
 
 echo "Agent deployment stop/rollback and DNS ingress guard tests passed"
