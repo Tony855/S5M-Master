@@ -13,7 +13,7 @@ func TestValidateSmartDNSUpstreamRoute(t *testing.T) {
 		{name: "return mode terminal proxy", yaml: "proxies:\n  - name: node-a\nproxy-groups:\n  - name: PROXY\n    type: select\n    proxies: [node-a]\nrules:\n  - DOMAIN-SUFFIX,v2net.cc,DIRECT\n  - MATCH,PROXY\n"},
 		{name: "process rule cannot be overridden by match", yaml: "proxies:\n  - name: node-a\nproxy-groups:\n  - name: PROXY\n    type: select\n    proxies: [node-a]\nrules:\n  - PROCESS-NAME,smartdns,REJECT\n  - MATCH,PROXY\n", wantErr: true},
 		{name: "direct is not an acceptable DNS egress", yaml: "proxies:\n  - name: node-a\nrules:\n  - PROCESS-NAME,smartdns,DIRECT\n  - MATCH,node-a\n", wantErr: true},
-		{name: "group with direct fallback is unsafe", yaml: "proxies:\\n  - name: node-a\\nproxy-groups:\\n  - name: SMARTDNS-PROXY\\n    type: fallback\\n    proxies: [node-a, DIRECT]\\nrules:\\n  - PROCESS-NAME,smartdns,SMARTDNS-PROXY\\n  - MATCH,REJECT\\n", wantErr: true},
+		{name: "group with direct fallback is unsafe", yaml: "proxies:\n  - name: node-a\nproxy-groups:\n  - name: SMARTDNS-PROXY\n    type: fallback\n    proxies: [node-a, DIRECT]\nrules:\n  - PROCESS-NAME,smartdns,SMARTDNS-PROXY\n  - MATCH,REJECT\n", wantErr: true},
 		{name: "empty proxy group is not ready", yaml: "proxies: []\nproxy-groups:\n  - name: SMARTDNS-PROXY\n    type: fallback\n    proxies: []\nrules:\n  - PROCESS-NAME,smartdns,SMARTDNS-PROXY\n  - MATCH,REJECT\n", wantErr: true},
 	}
 	for _, tt := range tests {
