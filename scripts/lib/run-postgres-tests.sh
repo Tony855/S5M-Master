@@ -54,15 +54,14 @@ if [[ ! -d /var/lib/postgresql ]]; then
 fi
 
 TEST_ROOT="$(mktemp -d /var/lib/postgresql/s5m-installer-test.XXXXXX)"
-chown postgres:postgres "$TEST_ROOT"
-chmod 0700 "$TEST_ROOT"
 PGDATA="$TEST_ROOT/data"
 SOCKET_DIR="$TEST_ROOT/socket"
-install -o postgres -g postgres -m 0700 -d "$PGDATA" "$SOCKET_DIR"
 
 cleanup_test_cluster() {
   local status=$?
-  # Never delete PGDATA while the disposable postmaster may still be alive.
+  local postmaster_pid=""
+
+  # Never remove a data directory while its postmaster may still be alive.
   if [[ -s "$PGDATA/postmaster.pid" ]]; then
     if ! runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PGDATA" -m fast -w stop >/dev/null 2>&1; then
       if runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PGDATA" status >/dev/null 2>&1; then
@@ -70,8 +69,18 @@ cleanup_test_cluster() {
         trap - EXIT
         exit 1
       fi
+
+      # pg_ctl status can fail for a damaged/stale PID file. Check the PID
+      # directly as a second guard; if it is alive, retain the data directory.
+      IFS= read -r postmaster_pid < "$PGDATA/postmaster.pid" || true
+      if [[ "$postmaster_pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$postmaster_pid" 2>/dev/null; then
+        echo "❌ PostgreSQL postmaster PID $postmaster_pid 仍然存活；为避免删除活动数据目录，保留：$TEST_ROOT" >&2
+        trap - EXIT
+        exit 1
+      fi
     fi
   fi
+
   if runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PGDATA" status >/dev/null 2>&1; then
     echo "❌ 一次性 PostgreSQL 测试集群仍在运行；为避免破坏数据目录，保留目录：$TEST_ROOT" >&2
     trap - EXIT
@@ -84,6 +93,12 @@ trap cleanup_test_cluster EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
+
+# Install the cleanup trap before changing ownership or creating PGDATA so
+# every failure after mktemp removes only this uniquely-created test directory.
+chown postgres:postgres "$TEST_ROOT"
+chmod 0700 "$TEST_ROOT"
+install -o postgres -g postgres -m 0700 -d "$PGDATA" "$SOCKET_DIR"
 
 # Keep the assignment in this shell. With errexit enabled, a failed
 # probe exits through the EXIT cleanup trap; preserve its original status.
