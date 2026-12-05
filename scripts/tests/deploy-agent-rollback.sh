@@ -181,6 +181,24 @@ test_unbound_first_install_enters_registration_mode_automatically() (
   assert_eq "$BOOTSTRAP_PENDING" 1 "fresh unbound install enters registration mode by default"
 )
 
+test_unbound_healthcheck_keeps_container_without_ready_status() (
+  CONTAINER_NAME=s5m-agent
+  HAD_OLD=0
+  DATA_RESET=0
+  docker() {
+    [[ "$1" == inspect && "$2" == -f ]] || return 90
+    if [[ "$3" == '{{.State.Status}}' ]]; then
+      printf 'running\n'
+    else
+      printf 'unhealthy\n'
+    fi
+  }
+  agent_business_readiness() { return 2; }
+  deployment_failed() { echo "unbound first install must not roll back: $*" >&2; exit 1; }
+  wait_for_agent_container_startup
+  assert_eq "$?" 0 "unbound first install remains running while Docker reports unhealthy"
+)
+
 test_unbound_upgrade_restores_previous_container() (
   IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
   CONTAINER_NAME=s5m-agent
@@ -294,6 +312,7 @@ test_no_smartdns_variant_uses_its_image_healthcheck() (
 )
 
 test_unbound_first_install_enters_registration_mode_automatically
+test_unbound_healthcheck_keeps_container_without_ready_status
 test_clean_reinstall_unbound_keeps_registration_mode
 test_unbound_upgrade_restores_previous_container
 test_bound_route_failure_is_hard_failure
@@ -309,6 +328,9 @@ grep -Fq 'Agent 注册模式运行中' "$DEPLOY"
 
 HEALTHCHECK="$ROOT/s5m-agent/healthcheck.sh"
 grep -Fq '/app/s5m-agent --validate-smartdns-upstream-for-deployment' "$HEALTHCHECK"
+unbound_health_block="$(sed -n '/Bootstrap pending: Agent is not bound/,/fi/p' "$HEALTHCHECK")"
+grep -Fq 'exit 1' <<<"$unbound_health_block"
+! grep -Fq 'exit 0' <<<"$unbound_health_block"
 bootstrap_line="$(grep -n 'Bootstrap pending: Agent is not bound' "$HEALTHCHECK" | cut -d: -f1)"
 route_guard_line="$(grep -n '/app/s5m-agent --validate-smartdns-upstream-for-deployment' "$HEALTHCHECK" | cut -d: -f1)"
 dns_probe_line="$(grep -n 'pidof smartdns' "$HEALTHCHECK" | tail -n1 | cut -d: -f1)"
