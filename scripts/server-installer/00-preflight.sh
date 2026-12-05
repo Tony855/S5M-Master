@@ -152,15 +152,16 @@ if ! curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o "$PGDG_KEY
   echo "❌ 下载 PostgreSQL 官方 PGDG 签名密钥失败。" >&2
   exit 1
 fi
-if ! grep -q '^-----BEGIN PGP PUBLIC KEY BLOCK-----
-cat > /etc/apt/sources.list.d/pgdg.sources <<PGDGEOF
-Types: deb
-URIs: https://apt.postgresql.org/pub/repos/apt
-Suites: ${VERSION_CODENAME}-pgdg
-Architectures: $(dpkg --print-architecture)
-Components: main
-Signed-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
-PGDGEOF
+if ! grep -q '^-----BEGIN PGP PUBLIC KEY BLOCK-----' "$PGDG_KEYRING_TMP"; then
+  rm -f -- "$PGDG_KEYRING_TMP"
+  echo "❌ 下载的 PGDG keyring 不是有效的 ASCII-armored OpenPGP 公钥文件。" >&2
+  exit 1
+fi
+chmod 0644 "$PGDG_KEYRING_TMP"
+mv -f -- "$PGDG_KEYRING_TMP" "$PGDG_KEYRING"
+if ! s5m_prepare_pgdg_keyring_read_access "$PGDG_KEYRING"; then
+  exit 1
+fi
 
 # [修复 P2-8] apt 失败时给出明确提示
 if ! apt-get update -qq; then
