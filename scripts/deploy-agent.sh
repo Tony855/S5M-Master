@@ -437,9 +437,6 @@ except Exception as exc:
 PY
 }
 
-# Arm rollback before moving any persistent state. The same reset path applies
-# to first install and image re-pull/reinstall, even when PULL_IMAGE=0.
-ROLLBACK_ARMED=1
 if docker container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
   HAD_OLD=1
   log "暂存旧容器：$CONTAINER_NAME"
@@ -452,6 +449,9 @@ if docker container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
     die "暂存旧容器失败，已取消部署。"
   fi
 fi
+# Only arm rollback after the old container has been safely renamed. A failed
+# stop/rename must leave the original container untouched and running.
+ROLLBACK_ARMED=1
 
 # A clean install always starts with an empty Agent runtime directory. Keep
 # the previous directory outside the mount until candidate health and ingress
