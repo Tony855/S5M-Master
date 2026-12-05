@@ -28,6 +28,26 @@ for binary in initdb pg_ctl postgres; do
   fi
 done
 
+# CI may explicitly reuse its disposable PostgreSQL service container. This
+# switch is never set by the production installer; the default path below
+# always creates and destroys a private local PostgreSQL 17 cluster.
+if [[ "${S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE:-0}" == "1" ]]; then
+  if [[ -z "${S5M_TEST_DATABASE_URL:-}" || -z "${S5M_TEST_APP_DATABASE_URL:-}" ]]; then
+    echo "❌ CI 外部测试模式必须同时提供 S5M_TEST_DATABASE_URL 和 S5M_TEST_APP_DATABASE_URL。" >&2
+    exit 1
+  fi
+  cd "$BUILD_DIR"
+  env \
+    GOTOOLCHAIN=local \
+    GOMAXPROCS="$GO_PROCS" \
+    GOGC="$GO_GC" \
+    S5M_DATABASE_URL="$S5M_TEST_APP_DATABASE_URL" \
+    S5M_TEST_DATABASE_URL="$S5M_TEST_DATABASE_URL" \
+    S5M_TEST_APP_DATABASE_URL="$S5M_TEST_APP_DATABASE_URL" \
+    go test -p "$GO_JOBS" ./...
+  exit $?
+fi
+
 if [[ ! -d /var/lib/postgresql ]]; then
   echo "❌ PostgreSQL 数据目录不存在，无法创建隔离测试集群。" >&2
   exit 1
