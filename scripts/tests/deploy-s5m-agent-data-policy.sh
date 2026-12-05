@@ -8,6 +8,7 @@ awk '/^normalize_data_wipe_flag\(\)/ { copy=1 } copy { print } copy && /^}$/ { e
 [[ -s "$TMP/normalize.sh" ]]
 # shellcheck disable=SC1090
 source "$TMP/normalize.sh"
+err() { :; }
 for value in 1 true TRUE yes on; do [[ "$(normalize_data_wipe_flag "$value")" == true ]]; done
 for value in 0 false FALSE no off ''; do [[ "$(normalize_data_wipe_flag "$value")" == false ]]; done
 if normalize_data_wipe_flag maybe >/dev/null 2>&1; then
