@@ -96,7 +96,8 @@ s5m_export_agent_image() {
   }
 
   temp="$(mktemp "$parent/.s5m-agent-image-export.XXXXXX")" || return 1
-  if ! docker image save --output "$temp" "$save_ref"; then
+  if ! # Save by immutable image ID; a mutable tag is display metadata only.
+  docker image save --output "$temp" "$image_id"; then
     rm -f -- "$temp"
     printf '[S5M-Agent][ERROR] Docker 镜像导出失败\n' >&2
     return 1
