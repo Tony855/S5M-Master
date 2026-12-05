@@ -88,7 +88,9 @@ trap 'exit 129' HUP
 # Initialize before command substitution so nounset cannot observe an
 # unset variable if port discovery itself fails.
 TEST_PORT=""
-if ! TEST_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"; then
+if TEST_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"; then
+  :
+else
   echo "❌ 无法为隔离 PostgreSQL 测试集群分配 TCP 端口（端口探测命令失败）。" >&2
   exit 1
 fi
