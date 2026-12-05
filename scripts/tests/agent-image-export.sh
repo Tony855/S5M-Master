@@ -10,11 +10,20 @@ export MOCK_IMAGE_ID="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 export MOCK_TAG="ghcr.io/tony855/s5m-master-agent-smartdns:v1.0.0"
 export MOCK_ARCH="amd64"
 export MOCK_SIZE="1024"
+export MOCK_SOURCE="https://github.com/Tony855/S5M-Master"
+export MOCK_DISK_AVAILABLE="900000000"
+export MOCK_CONTAINER_PRESENT="1"
+export MOCK_SAVE_FAIL="0"
 
 docker() {
   case "$1 $2" in
     "container inspect")
-      if [[ "${3:-}" == "--format" ]]; then printf '%s\n' "$MOCK_IMAGE_ID"; else return 0; fi
+      if [[ "${3:-}" == "--format" ]]; then
+        [[ "${5:-}" == "s5m-agent" && "$MOCK_CONTAINER_PRESENT" == "1" ]] || return 1
+        printf '%s\n' "$MOCK_IMAGE_ID"
+      else
+        [[ "${3:-}" != "missing" && "$MOCK_CONTAINER_PRESENT" == "1" ]]
+      fi
       ;;
     "image inspect")
       case "${3:-}" in
@@ -22,7 +31,7 @@ docker() {
           case "$4" in
             *Architecture*) printf '%s|linux|%s\n' "$MOCK_ARCH" "$MOCK_SIZE" ;;
             *RepoTags*) printf '%s\n' "$MOCK_TAG" ;;
-            *Config.Labels*) printf '%s|%s\n' "https://github.com/Tony855/S5M-Master" "0123456789abcdef0123456789abcdef01234567" ;;
+            *Config.Labels*) printf '%s|%s\n' "$MOCK_SOURCE" "0123456789abcdef0123456789abcdef01234567" ;;
             *'{{.Id}}'*) printf '%s\n' "$MOCK_IMAGE_ID" ;;
             *) return 2 ;;
           esac
@@ -31,7 +40,7 @@ docker() {
       esac
       ;;
     "image save")
-      [[ "$3" == --output ]] || return 3
+      [[ "$MOCK_SAVE_FAIL" == "0" && "$3" == --output ]] || return 3
       printf 'mock image payload\n' > "$4"
       tar -cf "$4" -C "$tmp" --files-from /dev/null
       printf 'manifest.json\n' > "$tmp/manifest.json"
@@ -41,15 +50,44 @@ docker() {
   esac
 }
 
-df() { printf 'Filesystem 1B-blocks Used Available Use%% Mounted on\nmock 1000000000 1 900000000 1%% %s\n' "$1"; }
-export -f docker df
+df() { printf 'Filesystem 1B-blocks Used Available Use%% Mounted on\nmock 1000000000 1 %s 1%% %s\n' "$MOCK_DISK_AVAILABLE" "$1"; }
 
 test_path="$tmp/agent.tar"
 s5m_export_agent_image s5m-agent "$test_path"
 [[ -s "$test_path" ]]
 tar -tf "$test_path" | grep -Fxq manifest.json
+
 if s5m_export_agent_image missing "$tmp/missing.tar"; then
   echo "missing container unexpectedly exported" >&2
   exit 1
 fi
-echo "Agent image export tests passed"
+
+MOCK_DISK_AVAILABLE=1024
+if s5m_export_agent_image s5m-agent "$tmp/insufficient.tar"; then
+  echo "insufficient disk space unexpectedly accepted" >&2
+  exit 1
+fi
+[[ ! -e "$tmp/insufficient.tar" ]]
+
+MOCK_DISK_AVAILABLE=900000000
+MOCK_SOURCE="https://example.invalid/untrusted"
+if s5m_export_agent_image s5m-agent "$tmp/untrusted.tar"; then
+  echo "untrusted OCI source unexpectedly exported" >&2
+  exit 1
+fi
+[[ ! -e "$tmp/untrusted.tar" ]]
+
+MOCK_SOURCE="https://github.com/Tony855/S5M-Master"
+MOCK_SAVE_FAIL=1
+if s5m_export_agent_image s5m-agent "$tmp/save-failed.tar"; then
+  echo "failed docker save unexpectedly accepted" >&2
+  exit 1
+fi
+[[ ! -e "$tmp/save-failed.tar" ]]
+! compgen -G "$tmp/.s5m-agent-image-export.*" >/dev/null
+
+grep -Fq '1) do_recreate false false' "$ROOT/scripts/deploy-s5m-agent.sh"
+grep -Fq 'do_recreate false true' "$ROOT/scripts/deploy-s5m-agent.sh"
+grep -Fq '9) s5m_export_agent_image' "$ROOT/scripts/deploy-s5m-agent.sh"
+
+echo "Agent image export and slim menu tests passed"
