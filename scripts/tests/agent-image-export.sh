@@ -4,13 +4,20 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck disable=SC1091
 source "$ROOT/scripts/lib/agent-image-export.sh"
 
+S5M_OFFICIAL_IMAGE_SOURCE="$(sed -n 's/^S5M_OFFICIAL_IMAGE_SOURCE="\(.*\)"/\1/p' "$ROOT/scripts/deploy-s5m-agent.sh" | head -n1)"
+[[ -n "$S5M_OFFICIAL_IMAGE_SOURCE" ]] || { echo "missing official image source in manager" >&2; exit 1; }
+export S5M_OFFICIAL_IMAGE_SOURCE
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export MOCK_IMAGE_ID="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-export MOCK_TAG="ghcr.io/tony855/s5m-master-agent-smartdns:v1.0.0"
+if grep -Fq 'SMARTDNS_IMAGE="ghcr.io/tony855/s5m-agent-smartdns:latest"' "$ROOT/scripts/deploy-s5m-agent.sh"; then
+  export MOCK_TAG="ghcr.io/tony855/s5m-agent-smartdns:v1.0.0"
+else
+  export MOCK_TAG="ghcr.io/tony855/s5m-master-agent-smartdns:v1.0.0"
+fi
 export MOCK_ARCH="amd64"
 export MOCK_SIZE="1024"
-export MOCK_SOURCE="https://github.com/Tony855/S5M-Master"
+export MOCK_SOURCE="$S5M_OFFICIAL_IMAGE_SOURCE"
 export MOCK_DISK_AVAILABLE="900000000"
 export MOCK_CONTAINER_PRESENT="1"
 export MOCK_SAVE_FAIL="0"
@@ -77,7 +84,7 @@ if s5m_export_agent_image s5m-agent "$tmp/untrusted.tar"; then
 fi
 [[ ! -e "$tmp/untrusted.tar" ]]
 
-MOCK_SOURCE="https://github.com/Tony855/S5M-Master"
+MOCK_SOURCE="$S5M_OFFICIAL_IMAGE_SOURCE"
 MOCK_SAVE_FAIL=1
 if s5m_export_agent_image s5m-agent "$tmp/save-failed.tar"; then
   echo "failed docker save unexpectedly accepted" >&2
