@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -11,12 +12,54 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
 const maxPostgresBackupSize = int64(128 << 20)
+
+var errPostgresRestoreInProgress = errors.New("PostgreSQL restore already in progress")
+
+// acquirePostgresRestoreLock serializes restore/swap operations for one target
+// database across all server processes sharing the PostgreSQL instance.
+func acquirePostgresRestoreLock(ctx context.Context, db *sql.DB, targetName string) (*sql.Conn, func(), error) {
+	// A failed unlock must not return a still-locked session to the pool.
+	db.SetMaxIdleConns(0)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	key := "s5m-postgres-restore:" + targetName
+	var acquired bool
+	if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, key).Scan(&acquired); err != nil {
+		_ = conn.Close()
+		return nil, nil, err
+	}
+	if !acquired {
+		_ = conn.Close()
+		return nil, nil, errPostgresRestoreInProgress
+	}
+
+	var once sync.Once
+	release := func() {
+		once.Do(func() {
+			unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			var unlocked bool
+			if err := conn.QueryRowContext(unlockCtx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key).Scan(&unlocked); err != nil {
+				slog.Error("failed to release PostgreSQL restore advisory lock", "error", err)
+			} else if !unlocked {
+				slog.Error("PostgreSQL restore advisory lock was not held during release")
+			}
+			if err := conn.Close(); err != nil {
+				slog.Error("failed to close PostgreSQL restore lock connection", "error", err)
+			}
+		})
+	}
+	return conn, release, nil
+}
 
 func postgresDatabaseURL(raw, databaseName string) (string, error) {
 	u, err := url.Parse(raw)
@@ -210,6 +253,18 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+
+	restoreConn, releaseRestoreLock, err := acquirePostgresRestoreLock(ctx, admin, targetName)
+	if errors.Is(err, errPostgresRestoreInProgress) {
+		writeErr(w, http.StatusConflict, "当前数据库已有恢复任务运行；请等待该任务完成后重试")
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, "获取 PostgreSQL 恢复锁失败")
+		return
+	}
+	defer releaseRestoreLock()
+
 	reopenStore := func() error {
 		store, err := OpenStore(a.cfg.DatabaseURL)
 		if err != nil {
@@ -229,14 +284,18 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	qTarget := pgx.Identifier{targetName}.Sanitize()
 	qOwner := pgx.Identifier{appUser}.Sanitize()
 
-	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+qTemp+" OWNER "+qOwner); err != nil {
+	if _, err := restoreConn.ExecContext(ctx, "CREATE DATABASE "+qTemp+" OWNER "+qOwner); err != nil {
 		writeErr(w, http.StatusInternalServerError, "创建隔离恢复数据库失败")
 		return
 	}
 	tempCreated := true
 	defer func() {
 		if tempCreated {
-			_, _ = admin.Exec("DROP DATABASE IF EXISTS " + qTemp + " WITH (FORCE)")
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if _, err := restoreConn.ExecContext(cleanupCtx, "DROP DATABASE IF EXISTS " + qTemp + " WITH (FORCE)"); err != nil {
+				slog.Error("failed to drop temporary PostgreSQL restore database", "error", err)
+			}
 		}
 	}()
 	tempURL, err := postgresDatabaseURL(a.cfg.DatabaseURL, tempName)
@@ -279,46 +338,46 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "关闭当前数据库连接池失败")
 		return
 	}
-	if _, err := admin.ExecContext(ctx, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS false"); err != nil {
+	if _, err := restoreConn.ExecContext(ctx, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS false"); err != nil {
 		if reopenErr := reopenStore(); reopenErr != nil { slog.Error("failed to reopen PostgreSQL store after aborted restore", "error", reopenErr) }
 		writeErr(w, http.StatusInternalServerError, "无法进入数据库维护窗口")
 		return
 	}
 	var active int
-	if err := admin.QueryRowContext(ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE datname=$1 AND pid<>pg_backend_pid()", targetName).Scan(&active); err != nil || active != 0 {
-		_, _ = admin.ExecContext(ctx, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS true")
+	if err := restoreConn.QueryRowContext(ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE datname=$1 AND pid<>pg_backend_pid()", targetName).Scan(&active); err != nil || active != 0 {
+		_, _ = restoreConn.ExecContext(ctx, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS true")
 		if reopenErr := reopenStore(); reopenErr != nil { slog.Error("failed to reopen PostgreSQL store after aborted restore", "error", reopenErr) }
 		writeErr(w, http.StatusConflict, "检测到其他主控进程仍连接数据库；已取消恢复，请先停止其他主控实例")
 		return
 	}
-	if _, err := admin.ExecContext(ctx, "ALTER DATABASE "+qTarget+" RENAME TO "+qBackup); err != nil {
-		_, _ = admin.ExecContext(ctx, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS true")
+	if _, err := restoreConn.ExecContext(ctx, "ALTER DATABASE "+qTarget+" RENAME TO "+qBackup); err != nil {
+		_, _ = restoreConn.ExecContext(ctx, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS true")
 		if reopenErr := reopenStore(); reopenErr != nil { slog.Error("failed to reopen PostgreSQL store after aborted restore", "error", reopenErr) }
 		writeErr(w, http.StatusInternalServerError, "保留恢复前数据库失败")
 		return
 	}
-	if _, err := admin.ExecContext(ctx, "ALTER DATABASE "+qTemp+" RENAME TO "+qTarget); err != nil {
-		_, _ = admin.ExecContext(ctx, "ALTER DATABASE "+qBackup+" RENAME TO "+qTarget)
-		_, _ = admin.ExecContext(ctx, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS true")
+	if _, err := restoreConn.ExecContext(ctx, "ALTER DATABASE "+qTemp+" RENAME TO "+qTarget); err != nil {
+		_, _ = restoreConn.ExecContext(ctx, "ALTER DATABASE "+qBackup+" RENAME TO "+qTarget)
+		_, _ = restoreConn.ExecContext(ctx, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS true")
 		if reopenErr := reopenStore(); reopenErr != nil { slog.Error("failed to reopen PostgreSQL store after aborted restore", "error", reopenErr) }
 		writeErr(w, http.StatusInternalServerError, "切换恢复数据库失败，已尝试回滚")
 		return
 	}
 	tempCreated = false
-	_, _ = admin.ExecContext(ctx, "ALTER DATABASE "+qBackup+" WITH ALLOW_CONNECTIONS true")
+	_, _ = restoreConn.ExecContext(ctx, "ALTER DATABASE "+qBackup+" WITH ALLOW_CONNECTIONS true")
 	restored, err := OpenStore(a.cfg.DatabaseURL)
 	if err != nil {
 		// Roll back to the retained pre-restore database if the new database
 		// cannot be reopened by the runtime role.
-		if _, rollbackErr := admin.ExecContext(ctx, "ALTER DATABASE "+qTarget+" RENAME TO "+qTemp); rollbackErr != nil {
+		if _, rollbackErr := restoreConn.ExecContext(ctx, "ALTER DATABASE "+qTarget+" RENAME TO "+qTemp); rollbackErr != nil {
 			slog.Error("failed to move rejected restored database aside", "error", rollbackErr)
 		} else {
 			tempCreated = true
 		}
-		if _, rollbackErr := admin.ExecContext(ctx, "ALTER DATABASE "+qBackup+" RENAME TO "+qTarget); rollbackErr != nil {
+		if _, rollbackErr := restoreConn.ExecContext(ctx, "ALTER DATABASE "+qBackup+" RENAME TO "+qTarget); rollbackErr != nil {
 			slog.Error("failed to restore pre-restore PostgreSQL database name", "error", rollbackErr)
 		}
-		if _, rollbackErr := admin.ExecContext(ctx, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS true"); rollbackErr != nil {
+		if _, rollbackErr := restoreConn.ExecContext(ctx, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS true"); rollbackErr != nil {
 			slog.Error("failed to re-enable pre-restore PostgreSQL database", "error", rollbackErr)
 		}
 		if reopenErr := reopenStore(); reopenErr != nil {
