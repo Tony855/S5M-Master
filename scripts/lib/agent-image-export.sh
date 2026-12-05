@@ -61,13 +61,17 @@ s5m_export_agent_image() {
   fi
   [[ "$destination" == /* ]] || destination="$PWD/$destination"
   parent="$(dirname -- "$destination")"
-  install -d -m 0750 -- "$parent" || return 1
+  if [[ ! -d "$parent" ]]; then install -d -m 0750 -- "$parent" || return 1; fi
   [[ ! -L "$parent" && -d "$parent" ]] || {
     printf '[S5M-Agent][ERROR] 导出目录不安全：%s\n' "$parent" >&2
     return 1
   }
   [[ ! -L "$destination" ]] || {
     printf '[S5M-Agent][ERROR] 导出目标不能是符号链接：%s\n' "$destination" >&2
+    return 1
+  }
+  [[ ! -d "$destination" ]] || {
+    printf '[S5M-Agent][ERROR] 导出目标不能是目录：%s\\n' "$destination" >&2
     return 1
   }
   if [[ -e "$destination" ]]; then
@@ -97,7 +101,7 @@ s5m_export_agent_image() {
     printf '[S5M-Agent][ERROR] Docker 镜像导出失败\n' >&2
     return 1
   fi
-  if [[ ! -s "$temp" ]] || ! tar -tf "$temp" | grep -Fxq 'manifest.json'; then
+  if [[ ! -s "$temp" ]] || ! tar -tf "$temp" | grep -Fx 'manifest.json' >/dev/null; then
     rm -f -- "$temp"
     printf '[S5M-Agent][ERROR] 导出归档校验失败（缺少 manifest.json）\n' >&2
     return 1
