@@ -14,6 +14,7 @@ _domain="${S5M_DOMAIN:-}"
 
 printf '✅ S5M-Server 安装成功\n'
 printf '   服务: %s（端口 %s）\n' "$_service_unit" "$_service_port"
+printf '   管理员凭据: /root/S5M-Server-credentials.txt（权限 0600）\n'
 if [[ -n "$_health_file" && -r "$_health_file" ]]; then
   printf '   健康: '
   cat -- "$_health_file"
