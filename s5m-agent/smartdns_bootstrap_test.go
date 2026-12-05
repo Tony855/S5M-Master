@@ -1,0 +1,29 @@
+package main
+
+import (
+	"errors"
+	"testing"
+)
+
+func TestValidateSmartDNSUpstreamRoute(t *testing.T) {
+	tests := []struct { name, yaml string; wantErr bool }{
+		{name: "fresh install fail closed", yaml: "proxies: []\nproxy-groups: []\nrules:\n  - DOMAIN-SUFFIX,v2net.cc,DIRECT\n  - MATCH,REJECT\n", wantErr: true},
+		{name: "process rule to real proxy", yaml: "proxies:\n  - name: node-a\nproxy-groups: []\nrules:\n  - PROCESS-NAME,smartdns,node-a\n  - MATCH,REJECT\n"},
+		{name: "process rule to managed group", yaml: "proxies:\n  - name: node-a\nproxy-groups:\n  - name: SMARTDNS-PROXY\n    type: fallback\n    proxies: [node-a]\nrules:\n  - PROCESS-NAME,smartdns,SMARTDNS-PROXY\n  - MATCH,REJECT\n"},
+		{name: "return mode terminal proxy", yaml: "proxies:\n  - name: node-a\nproxy-groups:\n  - name: PROXY\n    type: select\n    proxies: [node-a]\nrules:\n  - DOMAIN-SUFFIX,v2net.cc,DIRECT\n  - MATCH,PROXY\n"},
+		{name: "process rule cannot be overridden by match", yaml: "proxies:\n  - name: node-a\nproxy-groups:\n  - name: PROXY\n    type: select\n    proxies: [node-a]\nrules:\n  - PROCESS-NAME,smartdns,REJECT\n  - MATCH,PROXY\n", wantErr: true},
+		{name: "direct is not an acceptable DNS egress", yaml: "proxies:\n  - name: node-a\nrules:\n  - PROCESS-NAME,smartdns,DIRECT\n  - MATCH,node-a\n", wantErr: true},
+		{name: "empty proxy group is not ready", yaml: "proxies: []\nproxy-groups:\n  - name: SMARTDNS-PROXY\n    type: fallback\n    proxies: []\nrules:\n  - PROCESS-NAME,smartdns,SMARTDNS-PROXY\n  - MATCH,REJECT\n", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateSmartDNSUpstreamRoute([]byte(tt.yaml))
+			if tt.wantErr {
+				if err == nil { t.Fatal("expected route validation failure") }
+				if !errors.Is(err, errSmartDNSUpstreamRouteNotReady) { t.Fatalf("error = %v, want route-not-ready sentinel", err) }
+				return
+			}
+			if err != nil { t.Fatalf("unexpected route validation error: %v", err) }
+		})
+	}
+}
