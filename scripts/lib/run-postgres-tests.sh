@@ -89,10 +89,11 @@ CREATE ROLE s5m_test_app
   NOREPLICATION
   NOBYPASSRLS
   PASSWORD :'app_password';
+CREATE DATABASE s5m_test OWNER s5m_test_app;
 PGSQL
 
 ADMIN_URL="postgres://postgres@127.0.0.1:$TEST_PORT/postgres?sslmode=disable"
-APP_URL="postgres://s5m_test_app:$TEST_APP_PASSWORD@127.0.0.1:$TEST_PORT/postgres?sslmode=disable"
+APP_URL="postgres://s5m_test_app:$TEST_APP_PASSWORD@127.0.0.1:$TEST_PORT/s5m_test?sslmode=disable"
 
 echo "ℹ️ [Go 3/4] 在隔离 PostgreSQL 数据库中运行完整测试..."
 cd "$BUILD_DIR"
