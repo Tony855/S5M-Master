@@ -148,9 +148,9 @@ cleanup_test_cluster() {
         IFS= read -r postmaster_pid < "$PGDATA/postmaster.pid" || true
       fi
       if [[ "$postmaster_pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$postmaster_pid" 2>/dev/null; then
-        echo "❌ PostgreSQL postmaster PID $postmaster_pid 仍存活；保留目录：$TEST_ROOT" >&2
+        echo "❌ PostgreSQL postmaster PID $postmaster_pid 仍存活；为避免破坏运行中的数据库，保留目录：$TEST_ROOT" >&2
       else
-        echo "❌ 无法确认 PostgreSQL 已停止（pg_ctl status=$pg_status）；保留目录：$TEST_ROOT" >&2
+        echo "❌ 无法确认 PostgreSQL 已停止（pg_ctl status=$pg_status）；为避免破坏运行中的数据库，保留目录：$TEST_ROOT" >&2
       fi
       trap - EXIT
       exit 1
@@ -173,6 +173,7 @@ trap 'exit 129' HUP
 chown postgres:postgres "$TEST_ROOT"
 chmod 0700 "$TEST_ROOT"
 install -o postgres -g postgres -m 0700 -d "$PGDATA" "$SOCKET_DIR"
+runuser -u postgres -- "$PG_BIN/initdb" -D "$PGDATA" --no-locale --encoding=UTF8 --auth-local=trust --auth-host=trust -U postgres >/dev/null
 
 # The ephemeral-port probe has a small TOCTOU window. Retry only when
 # PostgreSQL explicitly reports an address-in-use bind failure; surface every
