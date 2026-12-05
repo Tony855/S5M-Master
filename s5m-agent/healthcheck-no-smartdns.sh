@@ -31,9 +31,17 @@ run_dns_response_probe() {
   fi
 }
 
+agent_state="$(wget -q -T 3 -O - http://127.0.0.1:80/api/config)" || fail "Agent API is not ready"
+if printf '%s' "$agent_state" | grep -Eq '"config_exists"[[:space:]]*:[[:space:]]*false' &&
+   printf '%s' "$agent_state" | grep -Eq '"config_readable"[[:space:]]*:[[:space:]]*true' &&
+   printf '%s' "$agent_state" | grep -Eq '"config_valid"[[:space:]]*:[[:space:]]*true' &&
+   printf '%s' "$agent_state" | grep -Eq '"has_token"[[:space:]]*:[[:space:]]*false'; then
+  printf 'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\\n' >&2
+  exit 1
+fi
+
 CONFIG_FILE="${MIHOMO_HOME:-/data}/config.yaml"
 [ -s "$CONFIG_FILE" ] || fail "Mihomo config is missing or empty: $CONFIG_FILE"
-wget -q -T 3 -O /dev/null http://127.0.0.1:80/api/config || fail "Agent API is not ready"
 pidof mihomo >/dev/null 2>&1 || fail "Mihomo process is not running"
 if command -v smartdns >/dev/null 2>&1 || pidof smartdns >/dev/null 2>&1; then
   fail "SmartDNS must not be installed or running in this image"
