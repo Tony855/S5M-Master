@@ -11,54 +11,50 @@ stop_smartdns() {
     SMARTDNS_PID=
   fi
 }
-
-terminate() {
-  stop_smartdns
-  exit 0
-}
+terminate() { stop_smartdns; exit 0; }
 trap terminate TERM INT
 
 wait_until_enabled() {
-  while [ -f "$SMARTDNS_DISABLED" ]; do
-    sleep 1
-  done
+  while [ -f "$SMARTDNS_DISABLED" ]; do sleep 1; done
 }
-
 wait_for_ingress_proof() {
-  if /app/s5m-agent --validate-smartdns-ingress-before-service; then
-    return 0
-  fi
+  if /app/s5m-agent --validate-smartdns-ingress-before-service; then return 0; fi
   echo "SmartDNS ingress proof is unavailable or stale; keeping the resolver stopped" >&2
   while ! /app/s5m-agent --validate-smartdns-ingress-before-service; do
-    sleep 5
-    wait_until_enabled
+    sleep 5; wait_until_enabled
   done
 }
-
+wait_for_upstream_route() {
+  if /app/s5m-agent --validate-smartdns-upstream-before-service; then return 0; fi
+  echo "SmartDNS has no usable proxy egress route; keeping the resolver stopped (bootstrap remains available)" >&2
+  while ! /app/s5m-agent --validate-smartdns-upstream-before-service; do
+    sleep 5; wait_until_enabled
+  done
+}
 start_smartdns() {
   /usr/sbin/smartdns -f -x -c /data/smartdns.conf &
   SMARTDNS_PID=$!
 }
 
-# A persisted per-client config must never make SmartDNS bind before the host
-# controller has restored a fresh source-CIDR firewall attestation after reboot.
+# A fresh install starts with no proxy route and MATCH,REJECT. Do not start
+# SmartDNS until authenticated Master config provides a usable proxy egress.
 wait_until_enabled
 wait_for_ingress_proof
+wait_for_upstream_route
 start_smartdns
 
-# Keep the actual daemon behind a small supervisor. If the host proof expires,
-# the ingress address disappears, or SmartDNS is disabled, stop the listener
-# immediately and wait for a fresh proof/enable transition before restarting.
+# Stop if host ingress proof expires, SmartDNS is disabled, or the fail-closed
+# upstream route disappears.
 while :; do
-  if ! kill -0 "$SMARTDNS_PID" 2>/dev/null; then
-    wait "$SMARTDNS_PID"
-    exit $?
-  fi
+  if ! kill -0 "$SMARTDNS_PID" 2>/dev/null; then wait "$SMARTDNS_PID"; exit $?; fi
   sleep 5
-  if [ -f "$SMARTDNS_DISABLED" ] || ! /app/s5m-agent --validate-smartdns-ingress-before-service; then
+  if [ -f "$SMARTDNS_DISABLED" ] ||
+     ! /app/s5m-agent --validate-smartdns-ingress-before-service ||
+     ! /app/s5m-agent --validate-smartdns-upstream-before-service; then
     stop_smartdns
     wait_until_enabled
     wait_for_ingress_proof
+    wait_for_upstream_route
     start_smartdns
   fi
 done

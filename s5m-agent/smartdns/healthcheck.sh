@@ -74,9 +74,24 @@ if printf '%s\n' "$agent_state" | grep -Eq '"config_exists"[[:space:]]*:[[:space
    printf '%s\n' "$agent_state" | grep -Eq '"config_readable"[[:space:]]*:[[:space:]]*true' &&
    printf '%s\n' "$agent_state" | grep -Eq '"config_valid"[[:space:]]*:[[:space:]]*true' &&
    printf '%s\n' "$agent_state" | grep -Eq '"has_token"[[:space:]]*:[[:space:]]*false'; then
-  # SmartDNS intentionally stays stopped until the host restores a fresh ingress proof.
+  # An unbound first install is healthy only while SmartDNS remains stopped.
+  pidof smartdns >/dev/null 2>&1 && fail "SmartDNS is running while Agent is unbound"
   printf 'Bootstrap pending: Agent is not bound; DNS remains fail-closed until Master configuration arrives\n'
   exit 0
+fi
+
+# Keep the registration UI healthy during first-time binding or rejected
+# credentials, but never claim DNS readiness before a safe egress route exists.
+if /app/s5m-agent --validate-smartdns-upstream-before-service >/dev/null 2>&1; then
+  :
+else
+  status=$?
+  if [ "$status" -eq 2 ]; then
+    pidof smartdns >/dev/null 2>&1 && fail "SmartDNS is running without a usable proxy egress route"
+    printf 'Bootstrap pending: no usable SmartDNS proxy egress; registration remains available and DNS stays fail-closed\\n'
+    exit 0
+  fi
+  fail "Mihomo configuration is invalid; SmartDNS cannot start safely"
 fi
 
 pidof smartdns >/dev/null 2>&1 || fail "SmartDNS process is not running"

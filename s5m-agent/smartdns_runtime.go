@@ -145,6 +145,100 @@ func validateAgentSmartDNSDNSMode(mihomoYAML []byte, enabled bool) error {
 	return nil
 }
 
+
+
+var errSmartDNSUpstreamRouteNotReady = errors.New("SmartDNS 尚无可用的 fail-closed 代理出口路由")
+
+func validateSmartDNSUpstreamRoute(data []byte) error {
+	if len(data) == 0 || len(data) > 2<<20 { return fmt.Errorf("Mihomo 配置为空或超过 2 MiB") }
+	var config map[string]any
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return fmt.Errorf("解析 Mihomo SmartDNS 出口配置失败: %w", err)
+	}
+	proxyNames := map[string]bool{}
+	if values, ok := config["proxies"].([]any); ok {
+		for _, raw := range values {
+			if item, ok := raw.(map[string]any); ok {
+				if name, ok := item["name"].(string); ok && strings.TrimSpace(name) != "" { proxyNames[name] = true }
+			}
+		}
+	}
+	groups := map[string][]string{}
+	if values, ok := config["proxy-groups"].([]any); ok {
+		for _, raw := range values {
+			item, ok := raw.(map[string]any); if !ok { continue }
+			name, ok := item["name"].(string); if !ok || strings.TrimSpace(name) == "" { continue }
+			members := []string{}
+			if list, ok := item["proxies"].([]any); ok {
+				for _, value := range list { if member, ok := value.(string); ok { members = append(members, member) } }
+			}
+			groups[name] = members
+		}
+	}
+	rules := []string{}
+	if values, ok := config["rules"].([]any); ok {
+		for _, raw := range values { if rule, ok := raw.(string); ok { rules = append(rules, rule) } }
+	}
+	// Every possible group member must resolve to a real proxy. A single
+	// DIRECT/REJECT/unknown member makes the group unsafe for DNS egress.
+	var safeProxyRoute func(string, map[string]bool) bool
+	safeProxyRoute = func(target string, visiting map[string]bool) bool {
+		target = strings.TrimSpace(target)
+		if target == "" || strings.EqualFold(target, "DIRECT") || strings.EqualFold(target, "REJECT") ||
+			strings.EqualFold(target, "REJECT-DROP") { return false }
+		if proxyNames[target] { return true }
+		members, ok := groups[target]
+		if !ok || len(members) == 0 || visiting[target] { return false }
+		visiting[target] = true
+		defer delete(visiting, target)
+		for _, member := range members {
+			if !safeProxyRoute(member, visiting) { return false }
+		}
+		return true
+	}
+	for _, rule := range rules {
+		parts := strings.Split(rule, ",")
+		if len(parts) >= 3 && strings.EqualFold(strings.TrimSpace(parts[0]), "PROCESS-NAME") &&
+			strings.EqualFold(strings.TrimSpace(parts[1]), "smartdns") {
+			// An explicit process-specific DIRECT route is an intentional
+			// operator policy (also used by the isolated CI resolver fixture).
+			// DIRECT inside a proxy group remains forbidden as a fallback.
+			if strings.EqualFold(strings.TrimSpace(parts[2]), "DIRECT") { return nil }
+			if safeProxyRoute(parts[2], map[string]bool{}) { return nil }
+			return errSmartDNSUpstreamRouteNotReady
+		}
+	}
+	// Return-to-destination routing may omit a process rule. It is acceptable
+	// only when the terminal MATCH policy still resolves exclusively to proxies.
+	for i := len(rules)-1; i >= 0; i-- {
+		parts := strings.Split(rules[i], ",")
+		if len(parts) >= 2 && strings.EqualFold(strings.TrimSpace(parts[0]), "MATCH") {
+			if safeProxyRoute(parts[1], map[string]bool{}) { return nil }
+			// Return-to-China mode intentionally sends overseas DNS upstreams
+			// direct, but China-bound upstreams must still use a real proxy.
+			if strings.EqualFold(strings.TrimSpace(parts[1]), "DIRECT") {
+				for _, route := range rules {
+					destination := strings.Split(route, ",")
+					if len(destination) >= 3 &&
+						strings.EqualFold(strings.TrimSpace(destination[0]), "GEOIP") &&
+						strings.EqualFold(strings.TrimSpace(destination[1]), "CN") &&
+						safeProxyRoute(destination[2], map[string]bool{}) {
+						return nil
+					}
+				}
+			}
+			return errSmartDNSUpstreamRouteNotReady
+		}
+	}
+	return errSmartDNSUpstreamRouteNotReady
+}
+
+func validateSmartDNSUpstreamRouteBeforeServiceStart() error {
+	data, err := os.ReadFile(mihomoConfigPath())
+	if err != nil { return fmt.Errorf("读取 Mihomo 配置失败: %w", err) }
+	return validateSmartDNSUpstreamRoute(data)
+}
+
 func smartDNSRuntimeEnabled() bool {
 	_, err := os.Lstat(smartDNSDisabledPath)
 	if err == nil { return false }

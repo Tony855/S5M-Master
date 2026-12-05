@@ -46,9 +46,15 @@ func TestHealthcheckAllowsUnboundBootstrapWithoutSmartDNSListener(t *testing.T) 
 	runHealthcheckFixtureWithAgentConfig(t, false, false, true, config, true)
 }
 
-func TestHealthcheckAllowsUnboundBootstrapWithSmartDNSListener(t *testing.T) {
+func TestHealthcheckRejectsSmartDNSDuringUnboundBootstrap(t *testing.T) {
 	config := `{"config_exists":false,"config_readable":true,"config_valid":true,"has_token":false,"connected":false}`
-	runHealthcheckFixtureWithAgentConfig(t, false, true, true, config, true)
+	runHealthcheckFixtureWithAgentConfig(t, false, true, false, config, true, false, true)
+}
+
+func TestHealthcheckAllowsBoundBootstrapWhileWaitingForMasterRoute(t *testing.T) {
+	config := `{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true,"connected":false}`
+	// A token may exist while the controller has not authenticated or delivered a usable route.
+	runHealthcheckFixtureWithAgentConfig(t, false, false, true, config, false, false, true)
 }
 
 func runHealthcheckFixture(t *testing.T, disabled, smartDNSRunning bool) {
@@ -85,6 +91,7 @@ func runHealthcheckFixtureWithAgentConfig(t *testing.T, disabled, smartDNSRunnin
 
 	stubs := map[string]string{
 		"wget": "#!/bin/sh\nprintf '%s\\n' \"$MOCK_AGENT_CONFIG\"\nexit 0\n",
+		"s5m-agent": "#!/bin/sh\n[ \"$MOCK_ROUTE_READY\" = 1 ] && exit 0\nexit 2\n",
 		"pidof": "#!/bin/sh\ncase \"$1\" in mihomo) exit 0 ;; smartdns) [ \"$MOCK_SMARTDNS\" = 1 ] ;; *) exit 1 ;; esac\n",
 		"dig": "#!/bin/sh\n[ \"$MOCK_DIG_FAIL\" != 1 ] || exit 1\nif [ \"$MOCK_DNS_NXDOMAIN\" = 1 ]; then case \" $* \" in *\" -p 5353 \"*\" AAAA \"*) echo ';; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN'; exit 0 ;; esac; fi\nif [ \"$MOCK_DNS_NODATA\" = 1 ]; then case \" $* \" in *\" +noall \"*\" AAAA \"*) echo ';; ->>HEADER<<- opcode: QUERY, status: NOERROR'; exit 0 ;; esac; fi\nfor arg in \"$@\"; do last=\"$arg\"; done\ncase \"$last\" in AAAA) echo 2001:db8::1 ;; *) echo 192.0.2.1 ;; esac\n",
 	}
@@ -102,6 +109,7 @@ func runHealthcheckFixtureWithAgentConfig(t *testing.T, disabled, smartDNSRunnin
 			body := strings.ReplaceAll(string(script), "/data/smartdns.disabled", markerPath)
 			body = strings.ReplaceAll(body, "/data/config.yaml", configPath)
 			body = strings.ReplaceAll(body, "/data/smartdns.conf", smartConfigPath)
+			body = strings.ReplaceAll(body, "/app/s5m-agent", filepath.Join(binDir, "s5m-agent"))
 			scriptPath := filepath.Join(root, "healthcheck.sh")
 			if err := os.WriteFile(scriptPath, []byte(body), 0700); err != nil { t.Fatal(err) }
 
@@ -110,6 +118,7 @@ func runHealthcheckFixtureWithAgentConfig(t *testing.T, disabled, smartDNSRunnin
 				"PATH="+binDir+":"+os.Getenv("PATH"),
 				"MOCK_SMARTDNS="+map[bool]string{true:"1", false:"0"}[smartDNSRunning],
 				"MOCK_AGENT_CONFIG="+agentConfig,
+				"MOCK_ROUTE_READY="+map[bool]string{true:"1", false:"0"}[strings.Contains(agentConfig, "\"has_token\":true") && strings.Contains(agentConfig, "\"connected\":true")],
 				"MOCK_DIG_FAIL="+map[bool]string{true:"1", false:"0"}[digFail],
 				"MOCK_DNS_NXDOMAIN="+map[bool]string{true:"1", false:"0"}[mockNXDomain],
 				"MOCK_DNS_NODATA="+map[bool]string{true:"1", false:"0"}[len(extra) > 2 && extra[2]],
