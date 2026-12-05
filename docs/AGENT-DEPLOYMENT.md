@@ -63,7 +63,7 @@ docker compose up -d
 
 ## Docker Compose 管理页面绑定
 
-`s5m-agent/docker-compose.yml` 与 `s5m-agent/smartdns/docker-compose.example.yml` 的管理页面默认只绑定宿主机回环地址：`127.0.0.1:80`。如需由其他主机上的反向代理访问，应在 Compose 环境中显式设置可信的 `WEB_BIND_IP`，并可通过 `WEB_PORT` 修改宿主机端口；不要将管理页面直接绑定到公网地址。远程维护建议使用 SSH 本地端口转发或受认证的反向代理。
+`s5m-agent/docker-compose.yml` 与 `s5m-agent/smartdns/docker-compose.example.yml` 的注册页面默认绑定 `0.0.0.0:80`，首次安装后可直接访问。该设置监听所有宿主机网络接口，必须通过主机/上游防火墙限制可信管理来源；不要无保护地暴露给不可信公网。
 
 ## 部署就绪与首次注册
 
