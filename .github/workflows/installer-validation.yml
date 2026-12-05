@@ -35,7 +35,8 @@ on:
       - "scripts/deploy-s5m-agent.sh"
       - "scripts/lib/agent-image-export.sh"
       - "scripts/tests/agent-image-export.sh"
-      - "scripts/tests/deploy-agent-data-policy.sh"
+      - "scripts/tests/deploy-agent-data-policy.sh scripts/tests/deploy-s5m-agent-data-policy.sh"
+      - "scripts/tests/deploy-s5m-agent-data-policy.sh"
       - "scripts/host-ingress/**"
       - "scripts/s5m-deploy.sh"
       - "scripts/tests/s5m-deploy-access-message.sh"
@@ -96,6 +97,7 @@ on:
       - "scripts/lib/agent-image-export.sh"
       - "scripts/tests/agent-image-export.sh"
       - "scripts/tests/deploy-agent-data-policy.sh"
+      - "scripts/tests/deploy-s5m-agent-data-policy.sh"
       - "scripts/host-ingress/**"
       - "scripts/s5m-deploy.sh"
       - "scripts/tests/s5m-deploy-image-identity.sh"
@@ -474,6 +476,7 @@ jobs:
           bash scripts/tests/deploy-agent-dns-ingress-guard.sh
           bash scripts/tests/agent-image-export.sh
           bash scripts/tests/deploy-agent-data-policy.sh
+          bash scripts/tests/deploy-s5m-agent-data-policy.sh
 
       - name: Test no-SmartDNS image selection and pull failure paths
         run: bash scripts/tests/deploy-s5m-agent-image-selection.sh
