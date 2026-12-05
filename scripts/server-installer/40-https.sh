@@ -36,7 +36,21 @@ NGINXEOF
     exit 1
   fi
 
-  if ! certbot certonly --webroot --webroot-path "$ACME_WEBROOT" --non-interactive --agree-tos --email "$S5M_EMAIL" --cert-name "$S5M_DOMAIN" --deploy-hook 'if systemctl is-active --quiet nginx; then nginx -t && systemctl reload nginx; fi' -d "$S5M_DOMAIN"; then
+  # Certbot deploy hooks must be executable files, not inline shell snippets.
+  # The standard deploy-hook directory is invoked after successful issuance/renewal.
+  CERTBOT_DEPLOY_HOOK_DIR="/etc/letsencrypt/renewal-hooks/deploy"
+  CERTBOT_DEPLOY_HOOK="$CERTBOT_DEPLOY_HOOK_DIR/s5m-server-nginx-reload"
+  install -d -o root -g root -m 0755 "$CERTBOT_DEPLOY_HOOK_DIR"
+  cat > "$INSTALL_TMP_DIR/s5m-server-nginx-reload" <<'HOOKEOF'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+nginx -t
+systemctl reload nginx
+HOOKEOF
+  chmod 0755 "$INSTALL_TMP_DIR/s5m-server-nginx-reload"
+  install -o root -g root -m 0755 "$INSTALL_TMP_DIR/s5m-server-nginx-reload" "$CERTBOT_DEPLOY_HOOK"
+
+  if ! certbot certonly --webroot --webroot-path "$ACME_WEBROOT" --non-interactive --agree-tos --email "$S5M_EMAIL" --cert-name "$S5M_DOMAIN" -d "$S5M_DOMAIN"; then
     echo "❌ Let's Encrypt 证书签发失败。请确认域名 DNS 已指向本机，且公网 TCP 80 可访问。" >&2
     rollback_install "HTTPS 证书签发失败"
     exit 1
