@@ -5,7 +5,7 @@
 s5m_export_agent_image() {
   local container_name="${1:-s5m-agent}"
   local destination="${2:-${S5M_EXPORT_PATH:-}}"
-  local image_id image_meta architecture os image_size save_ref tag metadata source revision
+  local image_id image_meta architecture os image_size save_ref tag metadata source revision expected_source
   local parent available required temp checksum
 
   command -v docker >/dev/null 2>&1 || { printf '[S5M-Agent][ERROR] Docker 不可用\n' >&2; return 1; }
@@ -33,14 +33,19 @@ s5m_export_agent_image() {
   metadata="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.source" }}|{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image_id")" || return 1
   source="${metadata%%|*}"
   revision="${metadata#*|}"
-  [[ "$source" == "https://github.com/Tony855/S5M-Master" && "$revision" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || {
-    printf '[S5M-Agent][ERROR] 当前镜像 OCI 来源或 revision 校验失败，拒绝导出\n' >&2
+  expected_source="${S5M_OFFICIAL_IMAGE_SOURCE:-https://github.com/Tony855/S5M-Master}"
+  [[ "$source" == "$expected_source" && "$revision" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || {
+    printf '[S5M-Agent][ERROR] 当前镜像 OCI 来源或 revision 校验失败，拒绝导出（期望来源：%s）\n' "$expected_source" >&2
     return 1
   }
 
   save_ref="$image_id"
   while IFS= read -r tag; do
-    [[ "$tag" == ghcr.io/tony855/s5m-master-agent-smartdns:* || "$tag" == ghcr.io/tony855/s5m-master-agent-no-smartdns:* ]] || continue
+    case "$tag" in
+      ghcr.io/tony855/s5m-master-agent-smartdns:*|ghcr.io/tony855/s5m-master-agent-no-smartdns:*|\
+      ghcr.io/tony855/s5m-agent-smartdns:*|ghcr.io/tony855/s5m-agent-no-smartdns:*) ;;
+      *) continue ;;
+    esac
     if [[ "$(docker image inspect --format '{{.Id}}' "$tag" 2>/dev/null)" == "$image_id" ]]; then
       save_ref="$tag"
       break
