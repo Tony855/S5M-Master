@@ -39,6 +39,16 @@ func TestSmartDNSHealthcheckRejectsNXDOMAINForMihomoAAAA(t *testing.T) {
 	runHealthcheckFixtureWithAgentConfig(t, false, true, false, config, false, true, true)
 }
 
+func TestRouterOSHealthcheckReportsUnboundRegistrationAsNotReady(t *testing.T) {
+	config := `{"config_exists":false,"config_readable":true,"config_valid":true,"has_token":false,"connected":false}`
+	runHealthcheckFixtureWithAgentConfig(t, false, false, false, config, false, false, false, false, false, false, true)
+}
+
+func TestRouterOSHealthcheckAllowsBoundAgent(t *testing.T) {
+	config := `{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true,"connected":true}`
+	runHealthcheckFixtureWithAgentConfig(t, false, false, true, config, false, false, false, false, false, false, true)
+}
+
 func TestNoSmartDNSHealthcheckReportsUnboundRegistrationAsNotReady(t *testing.T) {
 	config := `{"config_exists":false,"config_readable":true,"config_valid":true,"has_token":false,"connected":false}`
 	runHealthcheckFixtureWithAgentConfig(t, false, false, false, config, false, false, false, false, false, false, true)
@@ -87,6 +97,7 @@ func runHealthcheckFixtureWithAgentConfig(t *testing.T, disabled, smartDNSRunnin
 	smartDNSOnly := len(extra) > 1 && extra[1]
 	healthcheckOnly := len(extra) > 4 && extra[4]
 	noSmartDNSOnly := len(extra) > 5 && extra[5]
+	routerOSOnly := len(extra) > 6 && extra[6]
 	t.Helper()
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "data")
@@ -117,10 +128,11 @@ func runHealthcheckFixtureWithAgentConfig(t *testing.T, disabled, smartDNSRunnin
 		if err := os.WriteFile(path, []byte(content), 0700); err != nil { t.Fatal(err) }
 	}
 
-	scriptNames := []string{"healthcheck.sh", filepath.Join("smartdns", "healthcheck.sh"), "healthcheck-no-smartdns.sh"}
+	scriptNames := []string{"healthcheck.sh", filepath.Join("smartdns", "healthcheck.sh"), "healthcheck-no-smartdns.sh", "healthcheck-routeros.sh"}
 	if smartDNSOnly { scriptNames = []string{scriptNames[1]} }
 	if healthcheckOnly { scriptNames = []string{scriptNames[0]} }
 	if noSmartDNSOnly { scriptNames = []string{scriptNames[2]} }
+	if routerOSOnly { scriptNames = []string{scriptNames[3]} }
 	for _, scriptName := range scriptNames {
 		t.Run(scriptName, func(t *testing.T) {
 			script, err := os.ReadFile(scriptName)
