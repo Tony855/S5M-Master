@@ -518,8 +518,8 @@ jobs:
         timeout-minutes: 3
         run: python3 scripts/tests/mihomo-fallback-runtime.py s5m-agent-smartdns:test
 
-      - name: Verify clean empty-volume unbound bootstrap
-        run: bash scripts/tests/smartdns-empty-volume-bootstrap.sh s5m-agent-smartdns:test
+      - name: Verify clean empty-volume registration-pending state
+        run: bash scripts/tests/smartdns-empty-volume-registration.sh s5m-agent-smartdns:test
 
       - name: Test Agent, Mihomo and SmartDNS startup plus UDP/TCP DNS
         shell: bash
@@ -871,8 +871,8 @@ jobs:
           build-args: |
             SMARTDNS_COMMIT=${{ env.SMARTDNS_COMMIT }}
 
-      - name: Verify clean empty-volume unbound bootstrap (linux/arm64)
-        run: bash scripts/tests/smartdns-empty-volume-bootstrap.sh s5m-agent-smartdns:arm64-test
+      - name: Verify clean empty-volume registration-pending state (linux/arm64)
+        run: bash scripts/tests/smartdns-empty-volume-registration.sh s5m-agent-smartdns:arm64-test
 
       - name: Test Mihomo fallback runtime failover (linux/arm64)
         timeout-minutes: 3
