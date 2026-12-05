@@ -11,8 +11,9 @@ if [[ -f "$ROOT/server/main.go" && -f "$ROOT/server/go.mod" ]]; then SRC="$ROOT/
 ENV_FILE="/etc/s5m-master-server.env"
 OLD_ENV_FILE="/etc/s5m-master-server/server.env"
 DB_DIR="/var/lib/s5m-master-server"
-S5M_DOMAIN="${S5M_DOMAIN:-}"
-S5M_EMAIL="${S5M_EMAIL:-}"
+: "${S5M_DOMAIN:=}"
+: "${S5M_EMAIL:=}"
+export S5M_DOMAIN S5M_EMAIL
 REQUESTED_DOMAIN="$S5M_DOMAIN"
 HTTPS_ALREADY_CONFIGURED=0
 NGINX_SITE="/etc/nginx/sites-available/s5m-server"
@@ -73,7 +74,7 @@ if command -v nginx >/dev/null 2>&1; then
     if nginx -t >/dev/null 2>&1; then
       S5M_DOMAIN="$detected_domain"
       HTTPS_ALREADY_CONFIGURED=1
-      echo "🔐 检测到现有 S5M HTTPS 配置：$S5M_DOMAIN（$source_file），复用现有证书，不重新询问域名或签发证书。"
+      printf '🔐 检测到现有 S5M HTTPS 配置：%s（%s），复用现有证书，不重新询问域名或签发证书。\n' "${S5M_DOMAIN:-}" "${source_file:-}"
       break
     fi
   done < <(nginx -T 2>/dev/null | python3 -c '
