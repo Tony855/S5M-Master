@@ -342,6 +342,25 @@ HAD_OLD=0
 NEW_STARTED=0
 DEPLOY_OK=0
 ROLLBACK_ARMED=0
+# Every invocation is a clean Agent install: keep host deployment settings in
+# CONFIG_FILE, but replace the mounted runtime DATA_DIR (including config.yaml).
+# Move the old directory aside on the same filesystem so rollback is atomic.
+BACKUP_DATA_DIR="${DATA_DIR}.rollback.$"
+HAD_DATA=0
+DATA_RESET=0
+restore_data_dir() {
+  (( DATA_RESET )) || return 0
+  if [[ -e "$DATA_DIR" || -L "$DATA_DIR" ]]; then
+    rm -rf -- "$DATA_DIR" || { log "错误：无法清理失败部署的数据目录；保留数据备份：$BACKUP_DATA_DIR"; return 1; }
+  fi
+  if (( HAD_DATA )); then
+    [[ -d "$BACKUP_DATA_DIR" && ! -L "$BACKUP_DATA_DIR" ]] || { log "错误：找不到安全的数据回滚目录：$BACKUP_DATA_DIR"; return 1; }
+    mv -- "$BACKUP_DATA_DIR" "$DATA_DIR" || { log "错误：无法恢复 Agent 数据；旧容器保持停止，数据备份保留：$BACKUP_DATA_DIR"; return 1; }
+    HAD_DATA=0
+    log "已恢复原 Agent 数据和运行配置。"
+  fi
+  DATA_RESET=0
+}
 restore_previous() {
   if (( NEW_STARTED )); then
     if docker container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
@@ -349,6 +368,8 @@ restore_previous() {
     fi
     NEW_STARTED=0
   fi
+  # Restore the original mounted data before the old container can be started.
+  restore_data_dir || return 1
   if (( HAD_OLD )); then
     docker container inspect "$BACKUP_NAME" >/dev/null 2>&1 || { log "错误：找不到旧容器备份 $BACKUP_NAME；不会启动其他容器"; return 1; }
     docker rename "$BACKUP_NAME" "$CONTAINER_NAME" >/dev/null 2>&1 || { log "错误：无法恢复旧容器名称；备份仍保留：$BACKUP_NAME"; return 1; }
@@ -416,6 +437,9 @@ except Exception as exc:
 PY
 }
 
+# Arm rollback before moving any persistent state. The same reset path applies
+# to first install and image re-pull/reinstall, even when PULL_IMAGE=0.
+ROLLBACK_ARMED=1
 if docker container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
   HAD_OLD=1
   log "暂存旧容器：$CONTAINER_NAME"
@@ -428,7 +452,19 @@ if docker container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
     die "暂存旧容器失败，已取消部署。"
   fi
 fi
-ROLLBACK_ARMED=1
+
+# A clean install always starts with an empty Agent runtime directory. Keep
+# the previous directory outside the mount until candidate health and ingress
+# provisioning pass; a failed deployment restores it before old-container start.
+if [[ -e "$DATA_DIR" ]]; then
+  [[ -d "$DATA_DIR" && ! -L "$DATA_DIR" ]] || die "Agent 数据目录不是安全的普通目录：$DATA_DIR"
+  [[ ! -e "$BACKUP_DATA_DIR" && ! -L "$BACKUP_DATA_DIR" ]] || die "数据回滚路径已存在，拒绝覆盖：$BACKUP_DATA_DIR"
+  mv -- "$DATA_DIR" "$BACKUP_DATA_DIR" || die "无法暂存旧 Agent 数据目录，未清空数据。"
+  HAD_DATA=1
+fi
+DATA_RESET=1
+install -d -m 0700 "$DATA_DIR" || die "无法创建全新的 Agent 数据目录。"
+log "已创建干净的 Agent 运行目录；宿主机部署参数保留在：$CONFIG_FILE"
 
 # 不要添加 --init：镜像使用 s6-overlay 的 /init 作为 PID 1。
 args+=("$IMAGE_ID")
@@ -469,6 +505,15 @@ fi
 
 DEPLOY_OK=1
 ROLLBACK_ARMED=0
+DATA_RESET=0
+if (( HAD_DATA )); then
+  if rm -rf -- "$BACKUP_DATA_DIR"; then
+    HAD_DATA=0
+    log "已清理旧 Agent 数据和配置备份。"
+  else
+    log "警告：新 Agent 已部署成功，但旧数据备份未能删除：$BACKUP_DATA_DIR"
+  fi
+fi
 if (( HAD_OLD )); then
   if docker rm "$BACKUP_NAME" >/dev/null; then HAD_OLD=0; else log "警告：新容器已运行，但旧容器暂存项未能删除：$BACKUP_NAME"; fi
 fi
