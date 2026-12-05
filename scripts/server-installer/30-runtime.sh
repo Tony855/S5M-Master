@@ -200,6 +200,12 @@ if ! GOTOOLCHAIN=local GOMAXPROCS="$GO_MAX_PROCS" GOGC="$GO_GC_PERCENT" go mod d
   echo "❌ go mod download 失败，已尝试恢复安装前状态；备份在 $BACKUP" >&2
   exit 1
 fi
+
+# Reassert validated defaults after external Go commands. This keeps nounset-safe
+# behavior even if a sourced phase or wrapper unexpectedly clears shell state.
+: "${GO_BUILD_PARALLELISM:=${S5M_GO_PARALLELISM:-1}}"
+: "${GO_MAX_PROCS:=${S5M_GO_MAX_PROCS:-1}}"
+: "${GO_GC_PERCENT:=${S5M_GO_GC:-50}}"
 if [[ "${SKIP_TEST:-0}" != "1" ]]; then
   echo "ℹ️ [Go 3/3] 运行完整测试（含 go vet，包并行度=$GO_BUILD_PARALLELISM，GOMAXPROCS=$GO_MAX_PROCS，GOGC=$GO_GC_PERCENT）..."
   if ! GOTOOLCHAIN=local GOMAXPROCS="$GO_MAX_PROCS" GOGC="$GO_GC_PERCENT" go test -p "$GO_BUILD_PARALLELISM" ./...; then
