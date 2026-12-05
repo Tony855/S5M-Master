@@ -39,6 +39,11 @@ func TestSmartDNSHealthcheckRejectsNXDOMAINForMihomoAAAA(t *testing.T) {
 	runHealthcheckFixtureWithAgentConfig(t, false, true, false, config, false, true, true)
 }
 
+func TestNoSmartDNSHealthcheckReportsUnboundRegistrationAsNotReady(t *testing.T) {
+	config := `{"config_exists":false,"config_readable":true,"config_valid":true,"has_token":false,"connected":false}`
+	runHealthcheckFixtureWithAgentConfig(t, false, false, false, config, false, false, false, false, false, true)
+}
+
 func TestHealthcheckReportsUnboundBootstrapAsNotReadyWithoutSmartDNSListener(t *testing.T) {
 	config := `{"config_exists":false,"config_readable":true,"config_valid":true,"has_token":false,"connected":false}`
 	// The registration UI remains available, but Docker health must not report DNS-ready.
@@ -81,6 +86,7 @@ func runHealthcheckFixtureWithAgentConfig(t *testing.T, disabled, smartDNSRunnin
 	mockNXDomain := len(extra) > 0 && extra[0]
 	smartDNSOnly := len(extra) > 1 && extra[1]
 	healthcheckOnly := len(extra) > 4 && extra[4]
+	noSmartDNSOnly := len(extra) > 5 && extra[5]
 	t.Helper()
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "data")
@@ -111,9 +117,10 @@ func runHealthcheckFixtureWithAgentConfig(t *testing.T, disabled, smartDNSRunnin
 		if err := os.WriteFile(path, []byte(content), 0700); err != nil { t.Fatal(err) }
 	}
 
-	scriptNames := []string{"healthcheck.sh", filepath.Join("smartdns", "healthcheck.sh")}
-	if smartDNSOnly { scriptNames = scriptNames[1:] }
-	if healthcheckOnly { scriptNames = scriptNames[:1] }
+	scriptNames := []string{"healthcheck.sh", filepath.Join("smartdns", "healthcheck.sh"), "healthcheck-no-smartdns.sh"}
+	if smartDNSOnly { scriptNames = []string{scriptNames[1]} }
+	if healthcheckOnly { scriptNames = []string{scriptNames[0]} }
+	if noSmartDNSOnly { scriptNames = []string{scriptNames[2]} }
 	for _, scriptName := range scriptNames {
 		t.Run(scriptName, func(t *testing.T) {
 			script, err := os.ReadFile(scriptName)
@@ -128,6 +135,7 @@ func runHealthcheckFixtureWithAgentConfig(t *testing.T, disabled, smartDNSRunnin
 			cmd := exec.Command("sh", scriptPath)
 			cmd.Env = append(os.Environ(),
 				"PATH="+binDir+":"+os.Getenv("PATH"),
+				"MIHOMO_HOME="+dataDir,
 				"MOCK_SMARTDNS="+map[bool]string{true:"1", false:"0"}[smartDNSRunning],
 				"MOCK_AGENT_CONFIG="+agentConfig,
 				"MOCK_ROUTE_READY="+map[bool]string{true:"1", false:"0"}[strings.Contains(agentConfig, "\"has_token\":true") && strings.Contains(agentConfig, "\"connected\":true")],
