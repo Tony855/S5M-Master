@@ -139,7 +139,7 @@ jobs:
         run: |
           bash -n scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh
           python3 -m py_compile scripts/server-installer/with-mihomo-update-lock.py
-          bash -n scripts/install.sh scripts/lib/pgdg-keyring.sh scripts/tests/pgdg-keyring-permissions.sh
+          bash -n scripts/install.sh scripts/lib/pgdg-keyring.sh scripts/lib/run-postgres-tests.sh scripts/tests/pgdg-keyring-permissions.sh
           for script in scripts/install-server.sh scripts/server-installer/*.sh; do bash -n "$script"; done
           bash scripts/tests/pgdg-keyring-permissions.sh
           bash -n scripts/deploy-agent.sh
@@ -196,7 +196,7 @@ jobs:
           assert 'GOMAXPROCS="$4" GOGC="$5"' in installer
           assert 'run-postgres-tests.sh' in installer
           assert 'cp -a "$ROOT/s5m-agent" "$INSTALL_TMP_DIR/s5m-agent"' in installer
-          test_runner = Path("scripts/server-installer/run-postgres-tests.sh").read_text(encoding="utf-8")
+          test_runner = Path("scripts/lib/run-postgres-tests.sh").read_text(encoding="utf-8")
           assert 'initdb' in test_runner and 'pg_ctl' in test_runner
           assert 'S5M_TEST_DATABASE_URL="$ADMIN_URL"' in test_runner
           assert 'S5M_TEST_APP_DATABASE_URL="$APP_URL"' in test_runner
@@ -388,7 +388,7 @@ jobs:
           sudo apt-get install -y shellcheck
 
       - name: Run ShellCheck errors
-        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/s5m-deploy.sh scripts/tests/deploy-agent-rollback.sh scripts/tests/deploy-s5m-agent-rollback.sh scripts/tests/s5m-deploy-access-message.sh scripts/tests/s5m-deploy-image-identity.sh scripts/host-ingress/install-host-controller.sh scripts/host-ingress/uninstall-host-controller.sh scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh
+        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/s5m-deploy.sh scripts/tests/deploy-agent-rollback.sh scripts/tests/deploy-s5m-agent-rollback.sh scripts/tests/s5m-deploy-access-message.sh scripts/tests/s5m-deploy-image-identity.sh scripts/host-ingress/install-host-controller.sh scripts/host-ingress/uninstall-host-controller.sh scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh
 
       - name: Verify immutable GitHub Action references
         run: bash scripts/tests/verify-workflow-action-pins.sh
