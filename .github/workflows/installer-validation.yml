@@ -194,7 +194,15 @@ jobs:
           assert "_s5m_build_server() {" in installer
           assert '_s5m_build_server "$BUILD_DIR" "$BIN" "${S5M_GO_PARALLELISM:-1}" "${S5M_GO_MAX_PROCS:-1}" "${S5M_GO_GC:-50}"' in installer
           assert 'GOMAXPROCS="$4" GOGC="$5"' in installer
-          assert 'go test -p "$3" ./...' in installer
+          assert 'run-postgres-tests.sh' in installer
+          assert 'cp -a "$ROOT/s5m-agent" "$INSTALL_TMP_DIR/s5m-agent"' in installer
+          test_runner = Path("scripts/server-installer/run-postgres-tests.sh").read_text(encoding="utf-8")
+          assert 'initdb' in test_runner and 'pg_ctl' in test_runner
+          assert 'S5M_TEST_DATABASE_URL="$ADMIN_URL"' in test_runner
+          assert 'S5M_TEST_APP_DATABASE_URL="$APP_URL"' in test_runner
+          assert 'S5M_DATABASE_URL="$APP_URL"' in test_runner
+          assert 'go test -p "$GO_JOBS" ./...' in test_runner
+          assert 'rm -rf -- "$TEST_ROOT"' in test_runner
           assert 'go build -p "$3"' in installer
           assert 'go build -p "$3" -trimpath' in installer
           assert '$go_jobs' not in installer and '$go_procs' not in installer and '$go_gc' not in installer
@@ -291,6 +299,8 @@ jobs:
           assert '"$BACKUP/server-active"' in installer
           assert '_rollback_systemctl "恢复 Mihomo 运行状态" restart mihomo' in transaction
           assert '_rollback_systemctl "恢复旧版 S5M-Server 运行状态" start "$UNIT"' in transaction
+          assert 'if [[ -f "$BACKUP/server-service-absent" ]]; then' in transaction
+          assert 'if [[ -f "$BACKUP/mihomo-service-absent" ]]; then' in transaction
           assert 'trap on_install_error ERR' in installer
           assert "trap 'on_install_signal INT 130' INT" in installer
           assert "trap 'on_install_signal TERM 143' TERM" in installer
