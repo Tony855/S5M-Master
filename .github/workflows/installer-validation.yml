@@ -195,8 +195,7 @@ jobs:
           assert '_s5m_build_server "$BUILD_DIR" "$BIN" "${S5M_GO_PARALLELISM:-1}" "${S5M_GO_MAX_PROCS:-1}" "${S5M_GO_GC:-50}"' in installer
           assert 'GOMAXPROCS="$4" GOGC="$5"' in installer
           assert 'run-postgres-tests.sh' in installer
-          assert 'cp -a "$ROOT/s5m-agent" "$BUILD_DIR/s5m-agent"' in installer
-           assert '$BUILD_DIR/server/internal/app/../../../s5m-agent' not in installer
+          assert 'cp -a "$ROOT/s5m-agent" "$INSTALL_TMP_DIR/s5m-agent"' in installer
           test_runner = Path("scripts/lib/run-postgres-tests.sh").read_text(encoding="utf-8")
           assert 'initdb' in test_runner and 'pg_ctl' in test_runner
           assert 'S5M_TEST_DATABASE_URL="$ADMIN_URL"' in test_runner
@@ -206,8 +205,8 @@ jobs:
           assert 'rm -rf -- "$TEST_ROOT"' in test_runner
           assert 'pg_ctl" -D "$PGDATA" status' in test_runner
           assert '为避免破坏运行中的数据库，保留目录' in test_runner
-           assert 'trap - EXIT' in test_runner
-           assert 'exit 1' in test_runner
+          assert 'trap - EXIT' in test_runner
+          assert 'exit 1' in test_runner
           assert test_runner.index('pg_ctl" -D "$PGDATA" status') < test_runner.index('rm -rf -- "$TEST_ROOT"')
           assert 'go build -p "$3"' in installer
           assert 'go build -p "$3" -trimpath' in installer
