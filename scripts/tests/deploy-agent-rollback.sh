@@ -379,6 +379,14 @@ grep -Fq 'COPY s5m-agent/smartdns/healthcheck.sh /healthcheck.sh' "$SMARTDNS_DOC
 grep -Fq '/app/s5m-agent --validate-smartdns-upstream-for-deployment' "$HEALTHCHECK"
 grep -Fq 'Registration pending: Agent is not bound' "$SMARTDNS_HEALTHCHECK"
 grep -Fq 'exit 1' "$SMARTDNS_HEALTHCHECK"
+smartdns_registration_line="$(grep -n 'Registration pending: Agent is not bound' "$SMARTDNS_HEALTHCHECK" | cut -d: -f1)"
+smartdns_disabled_line="$(grep -nF 'if [ -f /data/smartdns.disabled ]' "$SMARTDNS_HEALTHCHECK" | cut -d: -f1)"
+smartdns_mihomo_line="$(grep -nF 'pidof mihomo' "$SMARTDNS_HEALTHCHECK" | cut -d: -f1)"
+[[ -n "$smartdns_registration_line" && -n "$smartdns_disabled_line" && -n "$smartdns_mihomo_line" ]]
+(( smartdns_registration_line < smartdns_disabled_line && smartdns_registration_line < smartdns_mihomo_line )) || {
+  echo "SmartDNS registration gate must precede disabled-mode and Mihomo readiness checks" >&2
+  exit 1
+}
 NO_SMARTDNS_HEALTHCHECK="$ROOT/s5m-agent/healthcheck-no-smartdns.sh"
 NO_SMARTDNS_DOCKERFILE="$ROOT/s5m-agent/Dockerfile"
 grep -Fq 'COPY s5m-agent/healthcheck-no-smartdns.sh /healthcheck.sh' "$NO_SMARTDNS_DOCKERFILE"
