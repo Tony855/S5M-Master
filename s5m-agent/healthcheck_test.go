@@ -44,13 +44,13 @@ func TestNoSmartDNSHealthcheckReportsUnboundRegistrationAsNotReady(t *testing.T)
 	runHealthcheckFixtureWithAgentConfig(t, false, false, false, config, false, false, false, false, false, false, true)
 }
 
-func TestHealthcheckReportsUnboundBootstrapAsNotReadyWithoutSmartDNSListener(t *testing.T) {
+func TestHealthcheckReportsUnboundRegistrationAsNotReadyWithoutSmartDNSListener(t *testing.T) {
 	config := `{"config_exists":false,"config_readable":true,"config_valid":true,"has_token":false,"connected":false}`
 	// The registration UI remains available, but Docker health must not report DNS-ready.
 	runHealthcheckFixtureWithAgentConfig(t, false, false, false, config, true, false, false, false, true)
 }
 
-func TestHealthcheckReportsUnboundBootstrapAsNotReadyWithoutMihomoOrSmartDNS(t *testing.T) {
+func TestHealthcheckReportsUnboundRegistrationAsNotReadyWithoutMihomoOrSmartDNS(t *testing.T) {
 	config := `{"config_exists":false,"config_readable":true,"config_valid":true,"has_token":false,"connected":false}`
 	runHealthcheckFixtureWithAgentConfig(t, false, false, false, config, false, false, false, true, true)
 }
@@ -61,7 +61,7 @@ func TestHealthcheckReportsUnboundNotReadyWhenSmartDNSDisabled(t *testing.T) {
 	runHealthcheckFixtureWithAgentConfig(t, true, false, false, config, false, false, false, false, true)
 }
 
-func TestHealthcheckRejectsSmartDNSDuringUnboundBootstrap(t *testing.T) {
+func TestHealthcheckRejectsSmartDNSWhileRegistrationPending(t *testing.T) {
 	config := `{"config_exists":false,"config_readable":true,"config_valid":true,"has_token":false,"connected":false}`
 	runHealthcheckFixtureWithAgentConfig(t, false, true, false, config, true, false, true)
 }
