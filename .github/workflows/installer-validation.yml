@@ -179,6 +179,7 @@ jobs:
           assert 'git check-ref-format "$INSTALL_REF"' in entry
           assert 'git -C "$REPO_DIR" fetch --force --no-tags origin "$INSTALL_REF"' in entry
           assert 'git -C "$REPO_DIR" checkout --detach --force "$resolved_sha"' in entry
+          assert entry.index("if ! command -v git") < entry.index('git check-ref-format "$INSTALL_REF"')
           assert 'REPO_BRANCH="main"' not in entry
           assert 'exec bash "$INSTALLER" "$@"' in entry
           assert 'server/main.go' in entry and 'server/go.mod' in entry
