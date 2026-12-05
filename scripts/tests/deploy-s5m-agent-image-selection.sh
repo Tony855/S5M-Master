@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+run_as_root() {
+  if (( EUID == 0 )); then
+    "$@"
+  else
+    run_as_root "$@"
+  fi
+}
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SCRIPT="$ROOT/scripts/deploy-s5m-agent.sh"
 TMP="$(mktemp -d)"
@@ -40,33 +48,33 @@ chmod +x "$TMP/bin/docker"
 run_menu() {
   local config="$1" status=0
   shift
-  sudo chown root:root "$config"
-  sudo chmod 0600 "$config"
-  if ! printf '20\n0\n' | sudo env PATH="$TMP/bin:$PATH" \
+  run_as_root chown root:root "$config"
+  run_as_root chmod 0600 "$config"
+  if ! printf '20\n0\n' | run_as_root env PATH="$TMP/bin:$PATH" \
     CONFIG_FILE="$config" DOCKER_CALL_LOG="$TMP/docker.log" "$@" \
     bash "$SCRIPT" menu >"$TMP/output.log" 2>&1; then
     cat "$TMP/output.log" >&2
     cat "$TMP/docker.log" >&2
     status=1
   fi
-  sudo chown "$(id -u):$(id -g)" "$config" 2>/dev/null || true
-  sudo chmod 0600 "$config" 2>/dev/null || true
+  run_as_root chown "$(id -u):$(id -g)" "$config" 2>/dev/null || true
+  run_as_root chmod 0600 "$config" 2>/dev/null || true
   return "$status"
 }
 
 run_menu_exit() {
   local config="$1" status=0
-  sudo chown root:root "$config"
-  sudo chmod 0600 "$config"
-  if ! printf '0\n' | sudo env PATH="$TMP/bin:$PATH" \
+  run_as_root chown root:root "$config"
+  run_as_root chmod 0600 "$config"
+  if ! printf '0\n' | run_as_root env PATH="$TMP/bin:$PATH" \
     CONFIG_FILE="$config" DOCKER_CALL_LOG="$TMP/docker.log" \
     bash "$SCRIPT" menu >"$TMP/output.log" 2>&1; then
     cat "$TMP/output.log" >&2
     cat "$TMP/docker.log" >&2
     status=1
   fi
-  sudo chown "$(id -u):$(id -g)" "$config" 2>/dev/null || true
-  sudo chmod 0600 "$config" 2>/dev/null || true
+  run_as_root chown "$(id -u):$(id -g)" "$config" 2>/dev/null || true
+  run_as_root chmod 0600 "$config" 2>/dev/null || true
   return "$status"
 }
 
@@ -228,7 +236,7 @@ grep -Fq 'if [[ "${wipe_data}" == "true" ]] && ! confirm_data_wipe; then' "$SCRI
 # A non-interactive full reset without an explicit path confirmation must stop
 # before touching any container, image, or data directory.
 : > "$TMP/docker.log"
-if sudo env PATH="$TMP/bin:$PATH" CONFIG_FILE="$TMP/empty.conf" \
+if run_as_root env PATH="$TMP/bin:$PATH" CONFIG_FILE="$TMP/empty.conf" \
   DATA_DIR="$TMP/auto-reset-data" DOCKER_CALL_LOG="$TMP/docker.log" FULL_RESET=true \
   bash "$SCRIPT" deploy >"$TMP/auto-reset.log" 2>&1; then
   echo "Automatic full reset unexpectedly proceeded without data-wipe consent" >&2
