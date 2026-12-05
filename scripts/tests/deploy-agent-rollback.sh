@@ -332,6 +332,13 @@ unbound_health_block="$(sed -n '/Bootstrap pending: Agent is not bound/,/fi/p' "
 grep -Fq 'exit 1' <<<"$unbound_health_block"
 ! grep -Fq 'exit 0' <<<"$unbound_health_block"
 bootstrap_line="$(grep -n 'Bootstrap pending: Agent is not bound' "$HEALTHCHECK" | cut -d: -f1)"
+disabled_line="$(grep -nF 'if [ -f /data/smartdns.disabled ]' "$HEALTHCHECK" | head -n1 | cut -d: -f1)"
+mihomo_line="$(grep -nF 'pidof mihomo' "$HEALTHCHECK" | head -n1 | cut -d: -f1)"
+[[ -n "$bootstrap_line" && -n "$disabled_line" && -n "$mihomo_line" ]]
+(( bootstrap_line < disabled_line && bootstrap_line < mihomo_line )) || {
+  echo "unbound registration gate must run before SmartDNS-disabled and Mihomo readiness branches" >&2
+  exit 1
+}
 route_guard_line="$(grep -n '/app/s5m-agent --validate-smartdns-upstream-for-deployment' "$HEALTHCHECK" | cut -d: -f1)"
 dns_probe_line="$(grep -n 'pidof smartdns' "$HEALTHCHECK" | tail -n1 | cut -d: -f1)"
 [[ -n "$bootstrap_line" && -n "$route_guard_line" && -n "$dns_probe_line" ]]
