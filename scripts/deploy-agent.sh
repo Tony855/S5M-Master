@@ -375,9 +375,8 @@ NEW_STARTED=0
 DEPLOY_OK=0
 ROLLBACK_ARMED=0
 BOOTSTRAP_PENDING=0
-# Every invocation is a clean Agent install: keep host deployment settings in
-# CONFIG_FILE, but replace the mounted runtime DATA_DIR (including config.yaml).
-# Move the old directory aside on the same filesystem so rollback is atomic.
+# Runtime data is preserved for normal deployments. An explicit full reset
+# moves DATA_DIR aside on the same filesystem and keeps it until readiness passes.
 BACKUP_DATA_DIR="${DATA_DIR}.rollback.${BASHPID}"
 HAD_DATA=0
 DATA_RESET=0
