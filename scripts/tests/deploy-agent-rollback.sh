@@ -190,7 +190,7 @@ test_unbound_upgrade_restores_previous_container() (
   assert_eq "$BOOTSTRAP_PENDING" 0 "upgrade never enters first-install registration mode"
 )
 
-test_bound_route_failure_is_not_degraded_bootstrap() (
+test_bound_route_failure_is_hard_failure() (
   IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
   CONTAINER_NAME=s5m-agent
   docker() {
@@ -272,7 +272,7 @@ test_no_smartdns_variant_uses_its_image_healthcheck() (
 
 test_unbound_first_install_enters_registration_mode_automatically
 test_unbound_upgrade_restores_previous_container
-test_bound_route_failure_is_not_degraded_bootstrap
+test_bound_route_failure_is_hard_failure
 test_bound_agent_requires_full_dns_healthcheck
 test_bound_agent_passes_only_after_dns_healthcheck
 test_no_smartdns_variant_uses_its_image_healthcheck
@@ -281,5 +281,16 @@ grep -Fq 'WEB_BIND_IP="0.0.0.0"' "$DEPLOY"
 ! grep -Fq 'ALLOW_DEGRADED_BOOTSTRAP' "$DEPLOY"
 grep -Fq '等待绑定主控' "$DEPLOY"
 grep -Fq 'Agent 注册模式运行中' "$DEPLOY"
+
+HEALTHCHECK="$ROOT/s5m-agent/healthcheck.sh"
+grep -Fq '/app/s5m-agent --validate-smartdns-upstream-for-deployment' "$HEALTHCHECK"
+bootstrap_line="$(grep -n 'Bootstrap pending: Agent is not bound' "$HEALTHCHECK" | cut -d: -f1)"
+route_guard_line="$(grep -n '/app/s5m-agent --validate-smartdns-upstream-for-deployment' "$HEALTHCHECK" | cut -d: -f1)"
+dns_probe_line="$(grep -n 'pidof smartdns' "$HEALTHCHECK" | tail -n1 | cut -d: -f1)"
+[[ -n "$bootstrap_line" && -n "$route_guard_line" && -n "$dns_probe_line" ]]
+(( bootstrap_line < route_guard_line && route_guard_line < dns_probe_line )) || {
+  echo "healthcheck must skip route/DNS readiness while unbound, then validate proxy route before DNS probes" >&2
+  exit 1
+}
 
 echo "Agent deployment stop/rollback and DNS ingress guard tests passed"
