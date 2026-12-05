@@ -14,7 +14,7 @@ if printf '%s' "$agent_state" | grep -Eq '"config_exists"[[:space:]]*:[[:space:]
    printf '%s' "$agent_state" | grep -Eq '"config_readable"[[:space:]]*:[[:space:]]*true' &&
    printf '%s' "$agent_state" | grep -Eq '"config_valid"[[:space:]]*:[[:space:]]*true' &&
    printf '%s' "$agent_state" | grep -Eq '"has_token"[[:space:]]*:[[:space:]]*false'; then
-  printf 'Registration pending: Agent is not bound; DNS is NOT ready\\n' >&2
+  printf 'Registration pending: Agent is not bound; DNS is NOT ready\n' >&2
   exit 1
 fi
 pidof mihomo >/dev/null 2>&1 \
