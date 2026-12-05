@@ -3,6 +3,10 @@ package app
 import (
 	"bytes"
 	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"time"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -52,4 +56,44 @@ func TestPostgresURLPartsAndCLISecretRedaction(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	if strings.Contains(cliURL, "topsecret") { t.Fatal("password leaked into PostgreSQL CLI arguments") }
 	if len(env) != 1 || env[0] != "PGPASSWORD=topsecret" { t.Fatalf("unexpected CLI environment: %#v", env) }
+}
+
+func TestPostgresRestoreLockSerializesSameTarget(t *testing.T) {
+	raw := strings.TrimSpace(os.Getenv("S5M_TEST_DATABASE_URL"))
+	if raw == "" {
+		t.Skip("S5M_TEST_DATABASE_URL is not configured")
+	}
+	db, err := sql.Open("pgx", raw)
+	if err != nil {
+		t.Fatalf("open PostgreSQL test database: %v", err)
+	}
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	target := "restore-lock-test-" + randomHex(8)
+
+	_, releaseFirst, err := acquirePostgresRestoreLock(ctx, db, target)
+	if err != nil {
+		t.Fatalf("acquire first restore lock: %v", err)
+	}
+	t.Cleanup(releaseFirst)
+
+	if _, _, err := acquirePostgresRestoreLock(ctx, db, target); !errors.Is(err, errPostgresRestoreInProgress) {
+		t.Fatalf("second restore lock error=%v, want errPostgresRestoreInProgress", err)
+	}
+
+	// Different target databases must not block each other.
+	_, releaseOther, err := acquirePostgresRestoreLock(ctx, db, target+"-other")
+	if err != nil {
+		t.Fatalf("acquire independent restore lock: %v", err)
+	}
+	releaseOther()
+
+	releaseFirst()
+	_, releaseSecond, err := acquirePostgresRestoreLock(ctx, db, target)
+	if err != nil {
+		t.Fatalf("acquire restore lock after release: %v", err)
+	}
+	t.Cleanup(releaseSecond)
 }
