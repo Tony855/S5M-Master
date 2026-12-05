@@ -29,6 +29,8 @@ class ExternalDatabaseGuardTests(unittest.TestCase):
         self.env = os.environ.copy()
         self.env.update({
             "PATH": str(self.bin) + os.pathsep + self.env.get("PATH", ""),
+            "LANG": "C.UTF-8",
+            "LC_ALL": "C.UTF-8",
             "GO_MARKER": str(self.marker),
             "S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE": "1",
             "S5M_TEST_DATABASE_IS_DISPOSABLE": "1",
@@ -40,7 +42,8 @@ class ExternalDatabaseGuardTests(unittest.TestCase):
     def run_runner(self):
         return subprocess.run(
             ["bash", str(RUNNER), str(self.build), "1", "1", "50"],
-            env=self.env, text=True, capture_output=True, check=False,
+            env=self.env, text=True, encoding="utf-8", errors="replace",
+            capture_output=True, check=False,
         )
 
 
@@ -48,17 +51,22 @@ class ExternalDatabaseGuardTests(unittest.TestCase):
         source = RUNNER.read_text(encoding="utf-8")
         self.assertIn("127.0.0.1:%s，尝试 %s/5", source)
         self.assertIn('"\u0024{TEST_PORT}" "\u0024{attempt}"', source)
+        # Keep argv ASCII-only: some minimal Debian locales cannot encode
+        # Chinese/emoji when Python launches a subprocess. The source assertions
+        # above verify the real log format; this checks nounset-safe expansion.
         command = (
             "set -Eeuo pipefail; TEST_PORT=54321; attempt=1; "
-            "printf 'ℹ️ 启动一次性 PostgreSQL 17 测试集群（127.0.0.1:%s，尝试 %s/5）...\\n' "
+            "printf 'port=%s attempt=%s\\n' "
             '"\u0024{TEST_PORT}" "\u0024{attempt}"'
         )
         result = subprocess.run(
-            ["bash", "-c", command], text=True, capture_output=True, check=False,
+            ["bash", "-c", command], text=True, encoding="utf-8",
+            errors="replace", capture_output=True, check=False,
+            env={**os.environ, "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"},
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("127.0.0.1:54321", result.stdout)
-        self.assertIn("尝试 1/5", result.stdout)
+        self.assertIn("port=54321", result.stdout)
+        self.assertIn("attempt=1", result.stdout)
 
     def test_allows_disposable_localhost_database(self):
         result = self.run_runner()
