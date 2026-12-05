@@ -74,7 +74,8 @@ if printf '%s\n' "$agent_state" | grep -Eq '"config_exists"[[:space:]]*:[[:space
    printf '%s\n' "$agent_state" | grep -Eq '"config_readable"[[:space:]]*:[[:space:]]*true' &&
    printf '%s\n' "$agent_state" | grep -Eq '"config_valid"[[:space:]]*:[[:space:]]*true' &&
    printf '%s\n' "$agent_state" | grep -Eq '"has_token"[[:space:]]*:[[:space:]]*false'; then
-  # SmartDNS intentionally stays stopped until the host restores a fresh ingress proof.
+  # An unbound first install is healthy only while SmartDNS remains stopped.
+  pidof smartdns >/dev/null 2>&1 && fail "SmartDNS is running while Agent is unbound"
   printf 'Bootstrap pending: Agent is not bound; DNS remains fail-closed until Master configuration arrives\n'
   exit 0
 fi
