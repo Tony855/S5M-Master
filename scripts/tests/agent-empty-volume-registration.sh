@@ -67,6 +67,7 @@ docker exec "$container" sh -exc '
   printf "%s\\n" "$response" | grep -Eq \"config_valid\"[[:space:]]*:[[:space:]]*true
   printf "%s\\n" "$response" | grep -Eq \"has_token\"[[:space:]]*:[[:space:]]*false
   test ! -e /data/agent.json
+  test -x /healthcheck.sh
   if /healthcheck.sh; then
     echo "Unbound Agent healthcheck must not report DNS-ready" >&2
     exit 1
