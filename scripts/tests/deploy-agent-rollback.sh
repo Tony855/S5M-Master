@@ -400,6 +400,18 @@ no_smartdns_mihomo_line="$(grep -nF 'pidof mihomo' "$NO_SMARTDNS_HEALTHCHECK" | 
   echo "no-SmartDNS registration gate must run before config and Mihomo readiness checks" >&2
   exit 1
 }
+ROUTEROS_HEALTHCHECK="$ROOT/s5m-agent/healthcheck-routeros.sh"
+ROUTEROS_DOCKERFILE="$ROOT/s5m-agent/Dockerfile.routeros"
+grep -Fq 'COPY s5m-agent/healthcheck-routeros.sh /healthcheck.sh' "$ROUTEROS_DOCKERFILE"
+grep -Fq 'Registration pending: Agent is not bound' "$ROUTEROS_HEALTHCHECK"
+grep -Fq 'exit 1' "$ROUTEROS_HEALTHCHECK"
+routeros_registration_line="$(grep -n 'Registration pending: Agent is not bound' "$ROUTEROS_HEALTHCHECK" | cut -d: -f1)"
+routeros_mihomo_line="$(grep -nF 'pidof mihomo' "$ROUTEROS_HEALTHCHECK" | cut -d: -f1)"
+[[ -n "$routeros_registration_line" && -n "$routeros_mihomo_line" ]]
+(( routeros_registration_line < routeros_mihomo_line )) || {
+  echo "RouterOS registration gate must run before Mihomo readiness checks" >&2
+  exit 1
+}
 unbound_health_block="$(sed -n '/Registration pending: Agent is not bound/,/fi/p' "$HEALTHCHECK")"
 grep -Fq 'exit 1' <<<"$unbound_health_block"
 ! grep -Fq 'exit 0' <<<"$unbound_health_block"
