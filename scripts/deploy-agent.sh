@@ -439,7 +439,7 @@ except Exception as exc:
 PY
 }
 
-# Docker HEALTHCHECK intentionally keeps a clean, unbound Agent available for registration.
+# A clean, unbound Agent keeps running for registration while Docker HEALTHCHECK reports not-ready.
 # A first install or deliberate data reset is a normal registration state; DNS remains fail-closed.
 agent_business_readiness() {
   local config_json
