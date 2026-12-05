@@ -49,5 +49,7 @@ grep -Fq 'WIPE_DATA="${WIPE_DATA:-0}"' "$SCRIPT"
 grep -Fq 'if [[ "$FULL_RESET" == "true" ]]; then WIPE_DATA=1; fi' "$SCRIPT"
 grep -Fq 'confirm_data_wipe || die' "$SCRIPT"
 grep -Fq 'prepare_agent_data_dir || deployment_failed' "$SCRIPT"
-grep -Fq '普通安装 / 更新：保留现有 Agent 数据和主控绑定配置。' "$SCRIPT"
+grep -Fq '普通安装 / 更新：保留现有 Agent 数据、目录权限和主控绑定配置。' "$SCRIPT"
+grep -Fq 'if [[ ! -d "$DATA_DIR" ]]; then install -d -m 0700 "$DATA_DIR"' "$SCRIPT"
+[[ "$(stat -c %a "$BACKUP_DATA_DIR")" == "750" ]]
 echo "Agent normal-update data preservation and explicit full-reset tests passed"
