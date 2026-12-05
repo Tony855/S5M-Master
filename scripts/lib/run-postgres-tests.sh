@@ -54,15 +54,14 @@ if [[ ! -d /var/lib/postgresql ]]; then
 fi
 
 TEST_ROOT="$(mktemp -d /var/lib/postgresql/s5m-installer-test.XXXXXX)"
-chown postgres:postgres "$TEST_ROOT"
-chmod 0700 "$TEST_ROOT"
 PGDATA="$TEST_ROOT/data"
 SOCKET_DIR="$TEST_ROOT/socket"
-install -o postgres -g postgres -m 0700 -d "$PGDATA" "$SOCKET_DIR"
 
 cleanup_test_cluster() {
   local status=$?
-  # Never delete PGDATA while the disposable postmaster may still be alive.
+  local postmaster_pid=""
+
+  # Never remove a data directory while its postmaster may still be alive.
   if [[ -s "$PGDATA/postmaster.pid" ]]; then
     if ! runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PGDATA" -m fast -w stop >/dev/null 2>&1; then
       if runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PGDATA" status >/dev/null 2>&1; then
@@ -70,8 +69,18 @@ cleanup_test_cluster() {
         trap - EXIT
         exit 1
       fi
+
+      # pg_ctl status can fail for a damaged/stale PID file. Check the PID
+      # directly as a second guard; if it is alive, retain the data directory.
+      IFS= read -r postmaster_pid < "$PGDATA/postmaster.pid" || true
+      if [[ "$postmaster_pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$postmaster_pid" 2>/dev/null; then
+        echo "❌ PostgreSQL postmaster PID $postmaster_pid 仍然存活；为避免删除活动数据目录，保留：$TEST_ROOT" >&2
+        trap - EXIT
+        exit 1
+      fi
     fi
   fi
+
   if runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PGDATA" status >/dev/null 2>&1; then
     echo "❌ 一次性 PostgreSQL 测试集群仍在运行；为避免破坏数据目录，保留目录：$TEST_ROOT" >&2
     trap - EXIT
@@ -85,17 +94,23 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-# Initialize before command substitution so nounset cannot observe an
-# unset variable if port discovery itself fails.
-TEST_PORT=""
-if ! TEST_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"; then
-  echo "❌ 无法为隔离 PostgreSQL 测试集群分配 TCP 端口（端口探测命令失败）。" >&2
+# Install the cleanup trap before changing ownership or creating PGDATA so
+# every failure after mktemp removes only this uniquely-created test directory.
+chown postgres:postgres "$TEST_ROOT"
+chmod 0700 "$TEST_ROOT"
+install -o postgres -g postgres -m 0700 -d "$PGDATA" "$SOCKET_DIR"
+
+# Use a plain assignment so the detected value is unambiguously set in
+# this shell. errexit routes probe failures through the EXIT cleanup trap.
+TEST_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
+
+if [[ -z "${TEST_PORT:-}" || ! "$TEST_PORT" =~ ^[1-9][0-9]*$ ]]; then
+  echo "❌ 无法为隔离 PostgreSQL 测试集群分配有效 TCP 端口。" >&2
   exit 1
 fi
-if [[ ! "$TEST_PORT" =~ ^[1-9][0-9]*$ ]]; then
-  echo "❌ 无法为隔离 PostgreSQL 测试集群分配 TCP 端口（返回值无效）。" >&2
-  exit 1
-fi
+
+# Fail immediately at the assignment boundary if shell scope is ever altered.
+declare -p TEST_PORT >/dev/null
 
 echo "ℹ️ 启动一次性 PostgreSQL 17 测试集群（127.0.0.1:$TEST_PORT）..."
 runuser -u postgres -- "$PG_BIN/initdb" -D "$PGDATA" --no-locale --encoding=UTF8 --auth-local=trust --auth-host=trust -U postgres >/dev/null
