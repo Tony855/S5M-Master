@@ -59,10 +59,14 @@ docker() {
 
 df() { printf 'Filesystem 1B-blocks Used Available Use%% Mounted on\nmock 1000000000 1 %s 1%% %s\n' "$MOCK_DISK_AVAILABLE" "$1"; }
 
-test_path="$tmp/agent.tar"
+export_dir="$tmp/export"
+mkdir -p "$export_dir"
+chmod 0711 "$export_dir"
+test_path="$export_dir/agent.tar"
 s5m_export_agent_image s5m-agent "$test_path"
 [[ -s "$test_path" ]]
-tar -tf "$test_path" | grep -Fxq manifest.json
+[[ "$(stat -c %a "$export_dir")" == "711" ]]
+tar -tf "$test_path" | grep -Fx manifest.json >/dev/null
 
 if s5m_export_agent_image missing "$tmp/missing.tar"; then
   echo "missing container unexpectedly exported" >&2
@@ -75,6 +79,11 @@ if s5m_export_agent_image s5m-agent "$tmp/insufficient.tar"; then
   exit 1
 fi
 [[ ! -e "$tmp/insufficient.tar" ]]
+mkdir -p "$tmp/destination-directory"
+if s5m_export_agent_image s5m-agent "$tmp/destination-directory"; then
+  echo "directory export destination unexpectedly accepted" >&2
+  exit 1
+fi
 
 MOCK_DISK_AVAILABLE=900000000
 MOCK_SOURCE="https://example.invalid/untrusted"
