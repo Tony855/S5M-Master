@@ -175,6 +175,7 @@ jobs:
 
           assert "https://github.com/Tony855/S5M-Master.git" in entry
           assert 'INSTALL_REF="${S5M_INSTALL_REF:-main}"' in entry
+          assert '安装版本：${INSTALL_REF}（${resolved_sha}）' in entry
           assert 'REPO_DIR="/root/S5M-Master"' in entry
           assert 'git check-ref-format --branch "$INSTALL_REF"' in entry
           assert 'git check-ref-format "refs/tags/$INSTALL_REF"' in entry
