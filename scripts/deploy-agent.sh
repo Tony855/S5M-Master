@@ -267,7 +267,7 @@ if [[ "$ENABLE_TUN" == "0" && -f "$DATA_DIR/config.yaml" ]] && config_uses_tun "
   die "现有 config.yaml 中 tun.enable=true；为避免升级后 TUN 失效，请使用 ENABLE_TUN=1 或先明确关闭 TUN。"
 fi
 
-install -d -m 0700 "$DATA_DIR"
+if [[ ! -d "$DATA_DIR" ]]; then install -d -m 0700 "$DATA_DIR" || die "无法创建 Agent 数据目录。"; fi
 # An empty attestation directory is fail-closed; it does not provision or open DNS ingress.
 prepare_ingress_attestation_dir
 if [[ "$PULL_IMAGE" == "1" ]]; then
@@ -363,8 +363,10 @@ prepare_agent_data_dir() {
     log "完整重装：已创建空 Agent 数据目录；旧数据暂存于 $BACKUP_DATA_DIR"
   else
     DATA_RESET=0
-    install -d -m 0700 "$DATA_DIR" || { log "无法确保 Agent 数据目录存在。"; return 1; }
-    log "普通安装 / 更新：保留现有 Agent 数据和主控绑定配置。"
+    if [[ ! -d "$DATA_DIR" ]]; then
+      install -d -m 0700 "$DATA_DIR" || { log "无法确保 Agent 数据目录存在。"; return 1; }
+    fi
+    log "普通安装 / 更新：保留现有 Agent 数据、目录权限和主控绑定配置。"
   fi
 }
 
