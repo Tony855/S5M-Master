@@ -174,11 +174,50 @@ test_unbound_first_install_enters_registration_mode_automatically() (
   CONTAINER_NAME=s5m-agent
   HAD_OLD=0
   DATA_RESET=0
-  BOOTSTRAP_PENDING=0
+  REGISTRATION_PENDING=0
   agent_business_readiness() { return 2; }
   deployment_failed() { echo "first-install registration must not roll back: $*" >&2; exit 1; }
   handle_agent_business_readiness
-  assert_eq "$BOOTSTRAP_PENDING" 1 "fresh unbound install enters registration mode by default"
+  assert_eq "$REGISTRATION_PENDING" 1 "fresh unbound install enters registration mode by default"
+)
+
+test_unbound_healthcheck_keeps_container_without_ready_status() (
+  CONTAINER_NAME=s5m-agent
+  HAD_OLD=0
+  DATA_RESET=0
+  docker() {
+    [[ "$1" == inspect && "$2" == -f ]] || return 90
+    if [[ "$3" == '{{.State.Status}}' ]]; then
+      printf 'running\n'
+    else
+      printf 'unhealthy\n'
+    fi
+  }
+  agent_business_readiness() { return 2; }
+  deployment_failed() { echo "unbound first install must not roll back: $*" >&2; exit 1; }
+  wait_for_agent_container_startup
+  assert_eq "$?" 0 "unbound first install remains running while Docker reports unhealthy"
+)
+
+test_unbound_upgrade_healthcheck_rolls_back_without_data_reset() (
+  CONTAINER_NAME=s5m-agent
+  HAD_OLD=1
+  DATA_RESET=0
+  failure_message=""
+  docker() {
+    [[ "$1" == inspect && "$2" == -f ]] || return 90
+    if [[ "$3" == '{{.State.Status}}' ]]; then printf 'running\n'; else printf 'unhealthy\n'; fi
+  }
+  agent_business_readiness() { return 2; }
+  deployment_failed() { failure_message="$1"; }
+  if wait_for_agent_container_startup; then
+    echo "unexpected unbound upgrade was kept without a data reset" >&2
+    exit 1
+  fi
+  [[ "$failure_message" == *"业务健康检查失败"* ]] || {
+    echo "unbound upgrade did not enter rollback path: $failure_message" >&2
+    exit 1
+  }
 )
 
 test_unbound_upgrade_restores_previous_container() (
@@ -186,7 +225,7 @@ test_unbound_upgrade_restores_previous_container() (
   CONTAINER_NAME=s5m-agent
   HAD_OLD=1
   DATA_RESET=0
-  BOOTSTRAP_PENDING=0
+  REGISTRATION_PENDING=0
   failure_message=""
   agent_business_readiness() { return 2; }
   deployment_failed() { failure_message="$1"; }
@@ -198,7 +237,7 @@ test_unbound_upgrade_restores_previous_container() (
     echo "unbound upgrade did not request rollback: $failure_message" >&2
     exit 1
   }
-  assert_eq "$BOOTSTRAP_PENDING" 0 "upgrade never enters first-install registration mode"
+  assert_eq "$REGISTRATION_PENDING" 0 "upgrade never enters first-install registration mode"
 )
 
 test_clean_reinstall_unbound_keeps_registration_mode() (
@@ -206,11 +245,11 @@ test_clean_reinstall_unbound_keeps_registration_mode() (
   CONTAINER_NAME=s5m-agent
   HAD_OLD=1
   DATA_RESET=1
-  BOOTSTRAP_PENDING=0
+  REGISTRATION_PENDING=0
   agent_business_readiness() { return 2; }
   deployment_failed() { echo "intentional clean reinstall must keep registration: $*" >&2; exit 1; }
   handle_agent_business_readiness
-  assert_eq "$BOOTSTRAP_PENDING" 1 "clean reinstall enters registration mode after intentional data reset"
+  assert_eq "$REGISTRATION_PENDING" 1 "clean reinstall enters registration mode after intentional data reset"
 )
 
 test_bound_route_failure_is_hard_failure() (
@@ -286,19 +325,45 @@ test_explicit_smartdns_disable_uses_mihomo_healthcheck() (
   assert_eq "$route_calls" 0 "explicit SmartDNS disable skips SmartDNS route guard"
 )
 
+test_no_smartdns_first_install_enters_registration_mode() (
+  IMAGE=ghcr.io/tony855/s5m-master-agent-no-smartdns:latest
+  CONTAINER_NAME=s5m-agent
+  docker() {
+    case "$3" in
+      wget) printf '%s\n' '{"config_exists":false,"config_readable":true,"config_valid":true,"has_token":false}' ;;
+      /healthcheck.sh) echo "unbound no-SmartDNS image must not claim readiness" >&2; return 91 ;;
+      *) return 92 ;;
+    esac
+  }
+  if agent_business_readiness; then
+    echo "unbound no-SmartDNS image unexpectedly passed readiness" >&2
+    exit 1
+  else
+    assert_eq "$?" 2 "unbound no-SmartDNS image enters registration-pending state"
+  fi
+)
+
 test_no_smartdns_variant_uses_its_image_healthcheck() (
   IMAGE=ghcr.io/tony855/s5m-master-agent-no-smartdns:latest
   CONTAINER_NAME=s5m-agent
-  docker() { [[ "$1" == exec && "$2" == "$CONTAINER_NAME" && "$3" == /healthcheck.sh ]]; }
+  docker() {
+    case "$3" in
+      wget) printf '%s\n' '{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true,"connected":true}' ;;
+      /healthcheck.sh) return 0 ;;
+      *) return 92 ;;
+    esac
+  }
   agent_business_readiness
 )
 
 test_unbound_first_install_enters_registration_mode_automatically
+test_unbound_healthcheck_keeps_container_without_ready_status
 test_clean_reinstall_unbound_keeps_registration_mode
 test_unbound_upgrade_restores_previous_container
 test_bound_route_failure_is_hard_failure
 test_bound_agent_requires_full_dns_healthcheck
 test_bound_agent_passes_only_after_dns_healthcheck
+test_no_smartdns_first_install_enters_registration_mode
 test_no_smartdns_variant_uses_its_image_healthcheck
 
 grep -Fq 'WEB_BIND_IP="0.0.0.0"' "$DEPLOY"
@@ -308,12 +373,60 @@ grep -Fq '等待绑定主控' "$DEPLOY"
 grep -Fq 'Agent 注册模式运行中' "$DEPLOY"
 
 HEALTHCHECK="$ROOT/s5m-agent/healthcheck.sh"
+SMARTDNS_HEALTHCHECK="$ROOT/s5m-agent/smartdns/healthcheck.sh"
+SMARTDNS_DOCKERFILE="$ROOT/s5m-agent/Dockerfile.smartdns"
+grep -Fq 'COPY s5m-agent/smartdns/healthcheck.sh /healthcheck.sh' "$SMARTDNS_DOCKERFILE"
 grep -Fq '/app/s5m-agent --validate-smartdns-upstream-for-deployment' "$HEALTHCHECK"
-bootstrap_line="$(grep -n 'Bootstrap pending: Agent is not bound' "$HEALTHCHECK" | cut -d: -f1)"
+grep -Fq 'Registration pending: Agent is not bound' "$SMARTDNS_HEALTHCHECK"
+grep -Fq 'exit 1' "$SMARTDNS_HEALTHCHECK"
+smartdns_registration_line="$(grep -n 'Registration pending: Agent is not bound' "$SMARTDNS_HEALTHCHECK" | cut -d: -f1)"
+smartdns_disabled_line="$(grep -nF 'if [ -f /data/smartdns.disabled ]' "$SMARTDNS_HEALTHCHECK" | cut -d: -f1)"
+smartdns_mihomo_line="$(grep -nF 'pidof mihomo' "$SMARTDNS_HEALTHCHECK" | cut -d: -f1)"
+[[ -n "$smartdns_registration_line" && -n "$smartdns_disabled_line" && -n "$smartdns_mihomo_line" ]]
+(( smartdns_registration_line < smartdns_disabled_line && smartdns_registration_line < smartdns_mihomo_line )) || {
+  echo "SmartDNS registration gate must precede disabled-mode and Mihomo readiness checks" >&2
+  exit 1
+}
+NO_SMARTDNS_HEALTHCHECK="$ROOT/s5m-agent/healthcheck-no-smartdns.sh"
+NO_SMARTDNS_DOCKERFILE="$ROOT/s5m-agent/Dockerfile"
+grep -Fq 'COPY s5m-agent/healthcheck-no-smartdns.sh /healthcheck.sh' "$NO_SMARTDNS_DOCKERFILE"
+grep -Fq 'Registration pending: Agent is not bound' "$NO_SMARTDNS_HEALTHCHECK"
+grep -Fq 'exit 1' "$NO_SMARTDNS_HEALTHCHECK"
+no_smartdns_registration_line="$(grep -n 'Registration pending: Agent is not bound' "$NO_SMARTDNS_HEALTHCHECK" | cut -d: -f1)"
+no_smartdns_config_line="$(grep -nF '[ -s "$CONFIG_FILE" ]' "$NO_SMARTDNS_HEALTHCHECK" | cut -d: -f1)"
+no_smartdns_mihomo_line="$(grep -nF 'pidof mihomo' "$NO_SMARTDNS_HEALTHCHECK" | cut -d: -f1)"
+[[ -n "$no_smartdns_registration_line" && -n "$no_smartdns_config_line" && -n "$no_smartdns_mihomo_line" ]]
+(( no_smartdns_registration_line < no_smartdns_config_line && no_smartdns_registration_line < no_smartdns_mihomo_line )) || {
+  echo "no-SmartDNS registration gate must run before config and Mihomo readiness checks" >&2
+  exit 1
+}
+ROUTEROS_HEALTHCHECK="$ROOT/s5m-agent/healthcheck-routeros.sh"
+ROUTEROS_DOCKERFILE="$ROOT/s5m-agent/Dockerfile.routeros"
+grep -Fq 'COPY s5m-agent/healthcheck-routeros.sh /healthcheck.sh' "$ROUTEROS_DOCKERFILE"
+grep -Fq 'Registration pending: Agent is not bound' "$ROUTEROS_HEALTHCHECK"
+grep -Fq 'exit 1' "$ROUTEROS_HEALTHCHECK"
+routeros_registration_line="$(grep -n 'Registration pending: Agent is not bound' "$ROUTEROS_HEALTHCHECK" | cut -d: -f1)"
+routeros_mihomo_line="$(grep -nF 'pidof mihomo' "$ROUTEROS_HEALTHCHECK" | cut -d: -f1)"
+[[ -n "$routeros_registration_line" && -n "$routeros_mihomo_line" ]]
+(( routeros_registration_line < routeros_mihomo_line )) || {
+  echo "RouterOS registration gate must run before Mihomo readiness checks" >&2
+  exit 1
+}
+unbound_health_block="$(sed -n '/Registration pending: Agent is not bound/,/fi/p' "$HEALTHCHECK")"
+grep -Fq 'exit 1' <<<"$unbound_health_block"
+! grep -Fq 'exit 0' <<<"$unbound_health_block"
+registration_line="$(grep -n 'Registration pending: Agent is not bound' "$HEALTHCHECK" | cut -d: -f1)"
+disabled_line="$(grep -nF 'if [ -f /data/smartdns.disabled ]' "$HEALTHCHECK" | head -n1 | cut -d: -f1)"
+mihomo_line="$(grep -nF 'pidof mihomo' "$HEALTHCHECK" | head -n1 | cut -d: -f1)"
+[[ -n "$registration_line" && -n "$disabled_line" && -n "$mihomo_line" ]]
+(( registration_line < disabled_line && registration_line < mihomo_line )) || {
+  echo "unbound registration gate must run before SmartDNS-disabled and Mihomo readiness branches" >&2
+  exit 1
+}
 route_guard_line="$(grep -n '/app/s5m-agent --validate-smartdns-upstream-for-deployment' "$HEALTHCHECK" | cut -d: -f1)"
 dns_probe_line="$(grep -n 'pidof smartdns' "$HEALTHCHECK" | tail -n1 | cut -d: -f1)"
-[[ -n "$bootstrap_line" && -n "$route_guard_line" && -n "$dns_probe_line" ]]
-(( bootstrap_line < route_guard_line && route_guard_line < dns_probe_line )) || {
+[[ -n "$registration_line" && -n "$route_guard_line" && -n "$dns_probe_line" ]]
+(( registration_line < route_guard_line && route_guard_line < dns_probe_line )) || {
   echo "healthcheck must skip route/DNS readiness while unbound, then validate proxy route before DNS probes" >&2
   exit 1
 }

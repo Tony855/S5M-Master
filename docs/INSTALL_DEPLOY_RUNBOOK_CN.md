@@ -14,7 +14,7 @@
 | 端口 | 绑定原则 |
 |---|---|
 | 主控 Web/API | 默认本机服务端口；公网访问应由 HTTPS 反向代理提供 |
-| Agent Web 注册页面 | 新部署默认仅绑定 `127.0.0.1:80`，通过 SSH 隧道或受认证反向代理访问 |
+| Agent Web 注册页面 | 新部署默认绑定 `0.0.0.0:80`，可直接访问；必须用防火墙限制可信管理来源 |
 | Mihomo API `8088` | 容器内部回环，不得映射到宿主机或公网 |
 | Mihomo 代理端口 `7890` | 默认不发布；如确需发布，只绑定可信接口并限制来源 |
 | SmartDNS `6053` | 当前容器回环监听，不得将 Docker 端口映射误认为 LAN DNS 已开放 |
@@ -184,7 +184,7 @@ curl -fsS http://127.0.0.1:80/api/machine-id
 curl -fsS http://127.0.0.1:80/api/hostname
 ```
 
-容器应保持运行，健康检查不得持续为 unhealthy；机器 ID/主机名接口应返回有效数据。若启用 SmartDNS，仍需单独确认容器内 SmartDNS 运行状态；这不代表 LAN DNS ingress 已启用。
+未绑定主控期间容器应保持 running，Docker 健康状态为 `unhealthy` 属于预期，注册页面仍可访问；完成绑定后，只有代理路由、SmartDNS 配置和完整 DNS 探测全部通过，健康状态才应转为 `healthy`。机器 ID/主机名接口应返回有效数据；这不代表 LAN DNS ingress 已启用。
 
 ## 4. Agent 与主控绑定
 

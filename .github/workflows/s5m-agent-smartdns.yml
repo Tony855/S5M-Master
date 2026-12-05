@@ -28,6 +28,7 @@ on:
       - "s5m-agent/go.sum"
       - "s5m-agent/index.html"
       - "s5m-agent/healthcheck.sh"
+      - "s5m-agent/healthcheck-no-smartdns.sh"
       - "s5m-agent/healthcheck-routeros.sh"
       - "s5m-agent/cont-init.d/**"
       - "s5m-agent/services/**"
@@ -262,6 +263,8 @@ jobs:
             test -f /etc/s6-overlay/s6-rc.d/mihomo/dependencies.d/base
             test -s /etc/s6-overlay/s6-rc.d/mihomo/run
           '
+          # Exercise first-install registration state before testing a bound RouterOS Agent.
+          bash scripts/tests/agent-empty-volume-registration.sh "s5m-agent-routeros:${ARCH}"
           # Exercise the RouterOS image entrypoint and its dedicated healthcheck without privileged TUN.
           runtime_name="s5m-routeros-runtime-${ARCH}"
           cleanup() { docker rm -f "$runtime_name" >/dev/null 2>&1 || true; }
@@ -269,6 +272,7 @@ jobs:
           # Use an ephemeral tmpfs volume: the container intentionally chmods /data to 0700,
           # which must not mutate runner-owned host directory permissions.
           docker run -d --platform "$PLATFORM" --name "$runtime_name" --restart no -p 127.0.0.1::80 --tmpfs /data:rw,exec,nosuid,size=512m "s5m-agent-routeros:${ARCH}" >/dev/null
+          docker exec "$runtime_name" sh -c 'mkdir -p /data && printf "%s\\n" "{\"central_url\":\"https://master.invalid\",\"token\":\"ci-test-binding-token\"}" > /data/agent.json && chmod 0600 /data/agent.json'
           for attempt in $(seq 1 45); do
             state="$(docker inspect --format '{{.State.Status}}' "$runtime_name")"
             health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' "$runtime_name")"
@@ -283,6 +287,7 @@ jobs:
           }
           host_port="$(docker port "$runtime_name" 80/tcp | sed 's/.*://')"
           curl --fail --show-error --silent "http://127.0.0.1:${host_port}/api/config" >/dev/null
+          docker exec "$runtime_name" /healthcheck.sh
           docker exec "$runtime_name" pidof mihomo >/dev/null
           docker exec "$runtime_name" test -s /data/config.yaml
           sha256sum "dist/s5m-agent-routeros-${ARCH}.tar" > "dist/s5m-agent-routeros-${ARCH}.tar.sha256"
@@ -518,8 +523,8 @@ jobs:
         timeout-minutes: 3
         run: python3 scripts/tests/mihomo-fallback-runtime.py s5m-agent-smartdns:test
 
-      - name: Verify clean empty-volume unbound bootstrap
-        run: bash scripts/tests/smartdns-empty-volume-bootstrap.sh s5m-agent-smartdns:test
+      - name: Verify clean empty-volume registration-pending state
+        run: bash scripts/tests/agent-empty-volume-registration.sh s5m-agent-smartdns:test
 
       - name: Test Agent, Mihomo and SmartDNS startup plus UDP/TCP DNS
         shell: bash
@@ -871,8 +876,8 @@ jobs:
           build-args: |
             SMARTDNS_COMMIT=${{ env.SMARTDNS_COMMIT }}
 
-      - name: Verify clean empty-volume unbound bootstrap (linux/arm64)
-        run: bash scripts/tests/smartdns-empty-volume-bootstrap.sh s5m-agent-smartdns:arm64-test
+      - name: Verify clean empty-volume registration-pending state (linux/arm64)
+        run: bash scripts/tests/agent-empty-volume-registration.sh s5m-agent-smartdns:arm64-test
 
       - name: Test Mihomo fallback runtime failover (linux/arm64)
         timeout-minutes: 3

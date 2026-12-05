@@ -400,7 +400,7 @@ jobs:
               'WEB_BIND_IP="0.0.0.0"',
               'WEB_PORT 必须大于 0',
               'WEB_BIND_ADDR:$WEB_PORT:80/tcp',
-              'BOOTSTRAP_PENDING=0',
+              'REGISTRATION_PENDING=0',
               '等待绑定主控',
           ):
               assert required in agent, f"Missing Agent deployment safeguard: {required}"

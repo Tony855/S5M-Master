@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Verify a fresh, unbound SmartDNS Agent volume stays healthy while the
-# host-ingress attestation is absent and the SmartDNS listener remains stopped.
+# Verify a fresh, unbound Agent volume stays running but not-ready,
+# with its registration page reachable and DNS fail-closed.
 set -Eeuo pipefail
 
 image_ref="${1:?usage: $0 <image-ref>}"
-container="s5m-empty-bootstrap-$RANDOM-$$"
+container="s5m-empty-registration-$RANDOM-$$"
 data_dir="$(mktemp -d)"
 host_port=""
 
@@ -17,7 +17,7 @@ trap cleanup EXIT
 docker image inspect "$image_ref" >/dev/null
 
 # A genuinely empty persistent volume: do not seed agent.json, config.yaml,
-# SmartDNS configuration, or host-ingress attestation.
+# Mihomo/SmartDNS runtime configuration, or host-ingress attestation.
 if [[ -n "$(find "$data_dir" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
   echo "Test data directory is not empty" >&2
   exit 1
@@ -36,7 +36,7 @@ docker run -d --name "$container" --restart no \
   -p 127.0.0.1::80/tcp -v "$data_dir:/data" \
   "$image_ref" >/dev/null
 
-for attempt in $(seq 1 60); do
+for attempt in $(seq 1 90); do
   state="$(docker inspect --format '{{.State.Status}}' "$container")"
   health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' "$container")"
   if [[ "$state" != "running" ]]; then
@@ -44,19 +44,19 @@ for attempt in $(seq 1 60); do
     echo "Fresh-volume container stopped: $state" >&2
     exit 1
   fi
-  [[ "$health" == "healthy" ]] && break
+  [[ "$health" == "unhealthy" ]] && break
   sleep 2
 done
 
 health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' "$container")"
-if [[ "$health" != "healthy" ]]; then
+if [[ "$health" != "unhealthy" ]]; then
   docker inspect "$container" --format '{{json .State.Health}}' >&2 || true
   docker logs "$container" >&2 || true
-  echo "Fresh unbound volume did not become healthy: $health" >&2
+  echo "Fresh unbound volume must remain running but unhealthy: $health" >&2
   exit 1
 fi
 
-# The clean bootstrap is intentionally not a bound/ready DNS service.
+# This registration-pending state is intentionally not a bound/ready DNS service.
 # The API must report the exact empty-config state accepted by healthcheck.
 docker exec "$container" sh -exc '
   set -eu
@@ -67,14 +67,19 @@ docker exec "$container" sh -exc '
   printf "%s\\n" "$response" | grep -Eq \"config_valid\"[[:space:]]*:[[:space:]]*true
   printf "%s\\n" "$response" | grep -Eq \"has_token\"[[:space:]]*:[[:space:]]*false
   test ! -e /data/agent.json
-  /healthcheck.sh
+  test -x /healthcheck.sh
+  if /healthcheck.sh; then
+    echo "Unbound Agent healthcheck must not report DNS-ready" >&2
+    exit 1
+  fi
   if pidof smartdns >/dev/null 2>&1; then
-    echo "SmartDNS must remain stopped until fresh host-ingress attestation exists" >&2
+    echo "SmartDNS must remain stopped until a valid registration and route exist" >&2
     exit 1
   fi
 '
 
 host_port="$(docker port "$container" 80/tcp | sed 's/.*://')"
+curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:${host_port}/" | grep -Fq '等待绑定主控'
 curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:${host_port}/api/config" >/dev/null
 
-echo "PASS: fresh empty volume is healthy, unbound, and SmartDNS remains fail-closed"
+echo "PASS: fresh empty volume remains running and unhealthy, registration UI is reachable, DNS is fail-closed"

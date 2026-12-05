@@ -75,7 +75,7 @@ IMAGE="ghcr.io/tony855/s5m-master-agent-smartdns:latest"
 CONTAINER_NAME="s5m-agent"
 S5M_HOSTNAME=""
 BIND_IP="0.0.0.0"
-# Agent registration UI/API is local-only on fresh installs; use SSH tunnel or explicitly bind a trusted LAN IP.
+# Agent registration UI/API is published on all host interfaces; restrict access with the host firewall.
 WEB_BIND_IP="0.0.0.0"
 WEB_PORT="80"
 # 代理端口默认不映射；启用时默认只绑定本机回环地址。
@@ -343,7 +343,7 @@ HAD_OLD=0
 NEW_STARTED=0
 DEPLOY_OK=0
 ROLLBACK_ARMED=0
-BOOTSTRAP_PENDING=0
+REGISTRATION_PENDING=0
 # Every invocation is a clean Agent install: keep host deployment settings in
 # CONFIG_FILE, but replace the mounted runtime DATA_DIR (including config.yaml).
 # Move the old directory aside on the same filesystem so rollback is atomic.
@@ -439,17 +439,17 @@ except Exception as exc:
 PY
 }
 
-# Docker HEALTHCHECK intentionally keeps a clean, unbound Agent available for registration.
+# A clean, unbound Agent keeps running for registration while Docker HEALTHCHECK reports not-ready.
 # A first install or deliberate data reset is a normal registration state; DNS remains fail-closed.
 agent_business_readiness() {
   local config_json
-  if [[ "$IMAGE" == *no-smartdns* ]]; then
-    docker exec "$CONTAINER_NAME" /healthcheck.sh >/dev/null 2>&1 || return 1
-    return 0
-  fi
   config_json="$(docker exec "$CONTAINER_NAME" wget -q -T 3 -O - http://127.0.0.1:80/api/config)" || return 1
   if printf '%s' "$config_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("config_exists") is False and d.get("config_readable") is True and d.get("config_valid") is True and d.get("has_token") is False else 1)' >/dev/null 2>&1; then
     return 2
+  fi
+  if [[ "$IMAGE" == *no-smartdns* ]]; then
+    docker exec "$CONTAINER_NAME" /healthcheck.sh >/dev/null 2>&1 || return 1
+    return 0
   fi
   if docker exec "$CONTAINER_NAME" test -f /data/smartdns.disabled >/dev/null 2>&1; then
     docker exec "$CONTAINER_NAME" /healthcheck.sh >/dev/null 2>&1 || return 1
@@ -472,7 +472,7 @@ handle_agent_business_readiness() {
   fi
 
   if [[ "$readiness_status" == "2" && ( "$HAD_OLD" == "0" || "$DATA_RESET" == "1" ) ]]; then
-    BOOTSTRAP_PENDING=1
+    REGISTRATION_PENDING=1
     log "等待绑定主控：注册页面已启动并保留；绑定后 Docker 健康检查将重新执行代理路由、SmartDNS 配置与完整 DNS 健康检查。DNS 保持 fail-closed，当前尚未生产就绪。"
     return 0
   fi
@@ -483,6 +483,48 @@ handle_agent_business_readiness() {
   deployment_failed "Agent 生产就绪验收失败（配置应用、代理路由或 DNS 健康检查未通过），已回滚旧容器（如存在）。"
   return 1
 }
+
+# Wait for the container process without confusing registration-pending with DNS-ready.
+# An unbound clean install deliberately has an unhealthy Docker health status until binding;
+# keep the running container only when this is a first install or an intentional DATA_DIR reset.
+wait_for_agent_container_startup() {
+  local state health readiness_status
+  log "等待容器启动检查（最多 120 秒）..."
+  for _ in $(seq 1 60); do
+    state="$(docker inspect -f '{{.State.Status}}' "$CONTAINER_NAME" 2>/dev/null || true)"
+    health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$CONTAINER_NAME" 2>/dev/null || true)"
+
+    if [[ "$state" == "running" ]]; then
+      if [[ "$health" == "healthy" || "$health" == "none" ]]; then
+        return 0
+      fi
+      if [[ "$health" == "starting" || "$health" == "unhealthy" ]]; then
+        if agent_business_readiness; then
+          return 0
+        else
+          readiness_status=$?
+        fi
+        if [[ "$readiness_status" == "2" && ( "$HAD_OLD" == "0" || "$DATA_RESET" == "1" ) ]]; then
+          log "容器进程已启动但 Agent 尚未绑定主控；保留注册页面，Docker 健康状态保持 unhealthy，直到绑定后代理路由和 DNS 完整验收通过。"
+          return 0
+        fi
+        if [[ "$health" == "unhealthy" ]]; then
+          deployment_failed "新容器启动或业务健康检查失败，已回滚旧容器（如存在）。"
+          return 1
+        fi
+      fi
+    fi
+
+    if [[ "$state" == "exited" || "$state" == "dead" ]]; then
+      deployment_failed "新容器启动失败，已回滚旧容器（如存在）。"
+      return 1
+    fi
+    sleep 2
+  done
+  deployment_failed "等待新容器启动超时，已回滚旧容器（如存在）。"
+  return 1
+}
+
 if docker container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
   HAD_OLD=1
   log "暂存旧容器：$CONTAINER_NAME"
@@ -525,21 +567,7 @@ if ! validate_ingress_port_publication; then
   deployment_failed "per-client DNS ingress 端口映射不安全，已回滚旧容器。"
 fi
 
-log "等待容器启动检查（最多 120 秒）..."
-ready=0
-for _ in $(seq 1 60); do
-  state="$(docker inspect -f '{{.State.Status}}' "$CONTAINER_NAME" 2>/dev/null || true)"
-  health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$CONTAINER_NAME" 2>/dev/null || true)"
-  if [[ "$state" == "running" && ( "$health" == "healthy" || "$health" == "none" ) ]]; then
-    ready=1
-    break
-  fi
-  if [[ "$state" == "exited" || "$state" == "dead" || "$health" == "unhealthy" ]]; then
-    deployment_failed "新容器启动或健康检查失败，已回滚旧容器（如存在）。"
-  fi
-  sleep 2
-done
-(( ready == 1 )) || deployment_failed "等待新容器启动超时，已回滚旧容器（如存在）。"
+wait_for_agent_container_startup
 
 handle_agent_business_readiness
 
@@ -576,7 +604,7 @@ printf '\n配置文件：%s\n数据目录：%s\n' "$CONFIG_FILE" "$DATA_DIR"
 if [[ "$ENABLE_PER_CLIENT_INGRESS" == "1" ]]; then
   log "Per-client DNS ingress 端口仅绑定宿主机 loopback；配置仍需上游路由器静态路由和真实 LAN UDP/TCP 源地址验收。"
 fi
-if (( BOOTSTRAP_PENDING )); then
+if (( REGISTRATION_PENDING )); then
   log "Agent 注册模式运行中：等待绑定主控；代理路由、SmartDNS 与 DNS 完整验收尚未通过，DNS 保持 fail-closed。"
 else
   log "Agent 生产就绪：代理路由、SmartDNS 配置与 DNS 健康检查全部通过。"

@@ -36,6 +36,21 @@ run_dns_response_probe() {
 }
 
 agent_state="$(wget -q -T 3 -O - http://127.0.0.1:80/api/config)" || fail "Agent API is not ready"
+
+# A clean data volume has no registration credentials yet. Keep the
+# container available for first-time binding, but do not claim DNS readiness:
+# SmartDNS upstream traffic remains fail-closed until the Master sends a route.
+if printf '%s\n' "$agent_state" | grep -Eq '"config_exists"[[:space:]]*:[[:space:]]*false' &&
+   printf '%s\n' "$agent_state" | grep -Eq '"config_readable"[[:space:]]*:[[:space:]]*true' &&
+   printf '%s\n' "$agent_state" | grep -Eq '"config_valid"[[:space:]]*:[[:space:]]*true' &&
+   printf '%s\n' "$agent_state" | grep -Eq '"has_token"[[:space:]]*:[[:space:]]*false'; then
+  # Registration remains available, but Docker must report not-ready until binding.
+  pidof smartdns >/dev/null 2>&1 && fail "SmartDNS is running while Agent is unbound"
+  printf 'Registration pending: Agent is not bound; DNS is NOT ready until Master configuration arrives\n' >&2
+  exit 1
+fi
+
+
 pidof mihomo >/dev/null 2>&1 || fail "Mihomo process is not running"
 
 # A deliberate disable is healthy only after SmartDNS has fully stopped.
@@ -67,18 +82,6 @@ if [ -f /data/smartdns.disabled ]; then
   exit 0
 fi
 
-# A clean data volume has no registration credentials yet. Keep the
-# container available for first-time binding, but do not claim DNS readiness:
-# SmartDNS upstream traffic remains fail-closed until the Master sends a route.
-if printf '%s\n' "$agent_state" | grep -Eq '"config_exists"[[:space:]]*:[[:space:]]*false' &&
-   printf '%s\n' "$agent_state" | grep -Eq '"config_readable"[[:space:]]*:[[:space:]]*true' &&
-   printf '%s\n' "$agent_state" | grep -Eq '"config_valid"[[:space:]]*:[[:space:]]*true' &&
-   printf '%s\n' "$agent_state" | grep -Eq '"has_token"[[:space:]]*:[[:space:]]*false'; then
-  # An unbound first install is healthy only while SmartDNS remains stopped.
-  pidof smartdns >/dev/null 2>&1 && fail "SmartDNS is running while Agent is unbound"
-  printf 'Bootstrap pending: Agent is not bound; DNS remains fail-closed until Master configuration arrives\n'
-  exit 0
-fi
 
 # Keep the registration UI healthy during first-time binding or rejected
 # credentials, but never claim DNS readiness before a safe egress route exists.
@@ -88,8 +91,8 @@ else
   status=$?
   if [ "$status" -eq 2 ]; then
     pidof smartdns >/dev/null 2>&1 && fail "SmartDNS is running without a usable proxy egress route"
-    printf 'Bootstrap pending: no usable SmartDNS proxy egress; registration remains available and DNS stays fail-closed\\n'
-    exit 0
+    printf 'Registration pending: no usable SmartDNS proxy egress; DNS is NOT ready\n' >&2
+    exit 1
   fi
   fail "Mihomo configuration is invalid; SmartDNS cannot start safely"
 fi

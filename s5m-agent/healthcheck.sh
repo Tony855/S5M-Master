@@ -19,6 +19,22 @@ run_dns_probe() {
 }
 
 agent_state="$(wget -q -T 3 -O - http://127.0.0.1:80/api/config)" || fail "Agent API is not ready"
+
+# A clean data volume has no registration credentials yet. Keep the
+# container available for first-time binding, but do not claim DNS readiness:
+# SmartDNS upstream traffic remains fail-closed until the Master sends a route.
+if printf '%s\n' "$agent_state" | grep -Eq '"config_exists"[[:space:]]*:[[:space:]]*false' &&
+   printf '%s\n' "$agent_state" | grep -Eq '"config_readable"[[:space:]]*:[[:space:]]*true' &&
+   printf '%s\n' "$agent_state" | grep -Eq '"config_valid"[[:space:]]*:[[:space:]]*true' &&
+   printf '%s\n' "$agent_state" | grep -Eq '"has_token"[[:space:]]*:[[:space:]]*false'; then
+  # SmartDNS intentionally stays stopped until the host restores a fresh ingress proof.
+  printf 'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\n'
+  # Keep the container running, but report Docker health as unhealthy until binding
+  # completes the proxy-route guard and full DNS probes.
+  exit 1
+fi
+
+
 pidof mihomo >/dev/null 2>&1 || fail "Mihomo process is not running"
 
 # A deliberate disable is healthy only after SmartDNS has fully stopped.
@@ -50,17 +66,6 @@ if [ -f /data/smartdns.disabled ]; then
   exit 0
 fi
 
-# A clean data volume has no registration credentials yet. Keep the
-# container available for first-time binding, but do not claim DNS readiness:
-# SmartDNS upstream traffic remains fail-closed until the Master sends a route.
-if printf '%s\n' "$agent_state" | grep -Eq '"config_exists"[[:space:]]*:[[:space:]]*false' &&
-   printf '%s\n' "$agent_state" | grep -Eq '"config_readable"[[:space:]]*:[[:space:]]*true' &&
-   printf '%s\n' "$agent_state" | grep -Eq '"config_valid"[[:space:]]*:[[:space:]]*true' &&
-   printf '%s\n' "$agent_state" | grep -Eq '"has_token"[[:space:]]*:[[:space:]]*false'; then
-  # SmartDNS intentionally stays stopped until the host restores a fresh ingress proof.
-  printf 'Bootstrap pending: Agent is not bound; DNS remains fail-closed until Master configuration arrives\n'
-  exit 0
-fi
 
 # Once registration is committed, every Docker healthcheck revalidates the
 # SmartDNS proxy route before probing DNS. This promotes the same container
