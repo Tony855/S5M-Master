@@ -272,7 +272,7 @@ jobs:
           # Use an ephemeral tmpfs volume: the container intentionally chmods /data to 0700,
           # which must not mutate runner-owned host directory permissions.
           docker run -d --platform "$PLATFORM" --name "$runtime_name" --restart no -p 127.0.0.1::80 --tmpfs /data:rw,exec,nosuid,size=512m "s5m-agent-routeros:${ARCH}" >/dev/null
-          docker exec "$runtime_name" sh -c 'printf "%s\\n" "{\"central_url\":\"https://master.invalid\",\"token\":\"ci-test-binding-token\"}" > /data/agent.json && chmod 0600 /data/agent.json'
+          docker exec "$runtime_name" sh -c 'mkdir -p /data && printf "%s\\n" "{\"central_url\":\"https://master.invalid\",\"token\":\"ci-test-binding-token\"}" > /data/agent.json && chmod 0600 /data/agent.json'
           for attempt in $(seq 1 45); do
             state="$(docker inspect --format '{{.State.Status}}' "$runtime_name")"
             health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' "$runtime_name")"
