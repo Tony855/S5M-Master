@@ -493,7 +493,7 @@ done
 # A fresh unbound SmartDNS Agent is a deliberate exception only when the operator
 # explicitly opts in; it remains visibly degraded and is never reported as ready.
 if agent_business_readiness; then
-  log "Agent 业务就绪检查通过（代理出口与 DNS 健康检查均通过）。"
+  log "Agent 业务就绪检查通过（SmartDNS 代理路由配置与容器内 DNS 健康检查均通过）。"
 else
   readiness_status=$?
   if [[ "$readiness_status" == "2" && "$ALLOW_DEGRADED_BOOTSTRAP" == "1" ]]; then
@@ -502,7 +502,7 @@ else
   elif [[ "$readiness_status" == "2" ]]; then
     deployment_failed "Agent 尚未绑定主控。若要仅启动注册控制面，请显式设置 ALLOW_DEGRADED_BOOTSTRAP=1；DNS 仍保持 fail-closed。"
   else
-    deployment_failed "Agent 业务就绪检查失败（配置应用、代理出口或 DNS 检查未通过），已回滚旧容器（如存在）。"
+    deployment_failed "Agent 业务就绪检查失败（配置应用、SmartDNS 代理路由或 DNS 检查未通过），已回滚旧容器（如存在）。"
   fi
 fi
 
