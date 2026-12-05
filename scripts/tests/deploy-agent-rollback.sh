@@ -321,6 +321,8 @@ dns_probe_line="$(grep -n 'pidof smartdns' "$HEALTHCHECK" | tail -n1 | cut -d: -
 REGISTRATION_PAGE="$ROOT/s5m-agent/index.html"
 grep -Fq '等待绑定主控' "$REGISTRATION_PAGE"
 grep -Fq "btn.innerText = data.has_token ? '重新绑定主控' : '绑定主控';" "$REGISTRATION_PAGE"
+grep -Fq "btn.innerText = '绑定主控';" "$REGISTRATION_PAGE"
+grep -Fq "正在绑定主控…" "$REGISTRATION_PAGE"
 
 echo "Agent deployment stop/rollback and DNS ingress guard tests passed"
  
