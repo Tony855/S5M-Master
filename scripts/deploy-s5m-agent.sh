@@ -63,7 +63,7 @@ for port_index in "${!PORT_MAP[@]}"; do
   if [[ "${PORT_MAP[$port_index]}" == "127.0.0.1:80:80/tcp" ]]; then
     PORT_MAP[$port_index]="0.0.0.0:80:80/tcp"
     LEGACY_PORTS_MIGRATED="true"
-    printf '[S5M-Agent][WARN] 已迁移旧 Web 端口映射：%s\\n' "${PORT_MAP[$port_index]}" >&2
+    printf '[S5M-Agent][WARN] 已迁移旧 Web 端口映射：%s\n' "${PORT_MAP[$port_index]}" >&2
   fi
 done
 
