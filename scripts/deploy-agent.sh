@@ -163,6 +163,9 @@ ENABLE_PER_CLIENT_INGRESS="${ENABLE_PER_CLIENT_INGRESS:-0}"
 ENABLE_PER_CLIENT_INGRESS_IPV6="${ENABLE_PER_CLIENT_INGRESS_IPV6:-0}"
 EXTRA_ENV_FILE="${EXTRA_ENV_FILE:-}"
 PULL_IMAGE="${PULL_IMAGE:-1}"
+WIPE_DATA="${WIPE_DATA:-0}"
+FULL_RESET="${FULL_RESET:-false}"
+if [[ "$FULL_RESET" == "true" ]]; then WIPE_DATA=1; fi
 
 valid_port() {
   local p="$1" name="$2"
@@ -249,6 +252,16 @@ config_uses_tun() {
   ' "$1"
 }
 validate_data_dir_path || die "数据目录路径不安全，拒绝挂载。"
+[[ "$WIPE_DATA" == "0" || "$WIPE_DATA" == "1" ]] || die "WIPE_DATA 只能是 0 或 1。"
+confirm_data_wipe() {
+  [[ "$WIPE_DATA" == "0" ]] && return 0
+  local expected="DELETE:${DATA_DIR}"
+  [[ "${CONFIRM_DATA_WIPE:-}" == "$expected" ]] || {
+    printf '[S5M-Agent][ERROR] 清空数据需要显式确认：CONFIRM_DATA_WIPE=%s\n' "$expected" >&2
+    return 1
+  }
+}
+confirm_data_wipe || die "数据清空确认失败，未触碰现有 Agent。"
 
 if [[ "$ENABLE_TUN" == "0" && -f "$DATA_DIR/config.yaml" ]] && config_uses_tun "$DATA_DIR/config.yaml"; then
   die "现有 config.yaml 中 tun.enable=true；为避免升级后 TUN 失效，请使用 ENABLE_TUN=1 或先明确关闭 TUN。"
@@ -335,6 +348,24 @@ provision_per_client_ingress() {
     return 1
   fi
   log "Routed DNS ingress network attached; firewall/physical proof gates remain enforced."
+}
+
+prepare_agent_data_dir() {
+  if [[ "$WIPE_DATA" == "1" ]]; then
+    if [[ -e "$DATA_DIR" ]]; then
+      [[ -d "$DATA_DIR" && ! -L "$DATA_DIR" ]] || { log "拒绝清理非普通 Agent 数据目录：$DATA_DIR"; return 1; }
+      [[ ! -e "$BACKUP_DATA_DIR" && ! -L "$BACKUP_DATA_DIR" ]] || { log "数据回滚路径已存在，拒绝覆盖：$BACKUP_DATA_DIR"; return 1; }
+      mv -- "$DATA_DIR" "$BACKUP_DATA_DIR" || { log "无法暂存旧 Agent 数据目录，未清空数据。"; return 1; }
+      HAD_DATA=1
+    fi
+    DATA_RESET=1
+    install -d -m 0700 "$DATA_DIR" || { log "无法创建全新的 Agent 数据目录。"; return 1; }
+    log "完整重装：已创建空 Agent 数据目录；旧数据暂存于 $BACKUP_DATA_DIR"
+  else
+    DATA_RESET=0
+    install -d -m 0700 "$DATA_DIR" || { log "无法确保 Agent 数据目录存在。"; return 1; }
+    log "普通安装 / 更新：保留现有 Agent 数据和主控绑定配置。"
+  fi
 }
 
 # 保留旧容器直到新容器通过启动检查；失败时自动恢复旧容器。
@@ -499,18 +530,9 @@ fi
 # stop/rename must leave the original container untouched and running.
 ROLLBACK_ARMED=1
 
-# A clean install always starts with an empty Agent runtime directory. Keep
-# the previous directory outside the mount until candidate health and ingress
-# provisioning pass; a failed deployment restores it before old-container start.
-if [[ -e "$DATA_DIR" ]]; then
-  [[ -d "$DATA_DIR" && ! -L "$DATA_DIR" ]] || die "Agent 数据目录不是安全的普通目录：$DATA_DIR"
-  [[ ! -e "$BACKUP_DATA_DIR" && ! -L "$BACKUP_DATA_DIR" ]] || die "数据回滚路径已存在，拒绝覆盖：$BACKUP_DATA_DIR"
-  mv -- "$DATA_DIR" "$BACKUP_DATA_DIR" || die "无法暂存旧 Agent 数据目录，未清空数据。"
-  HAD_DATA=1
-fi
-DATA_RESET=1
-install -d -m 0700 "$DATA_DIR" || die "无法创建全新的 Agent 数据目录。"
-log "已创建干净的 Agent 运行目录；宿主机部署参数保留在：$CONFIG_FILE"
+# Keep runtime data and the Master binding during normal install/update.
+# Only the explicit WIPE_DATA/FULL_RESET path replaces DATA_DIR.
+prepare_agent_data_dir || deployment_failed "Agent 数据目录准备失败，已回滚旧容器（如存在）。"
 
 # 不要添加 --init：镜像使用 s6-overlay 的 /init 作为 PID 1。
 args+=("$IMAGE_ID")
