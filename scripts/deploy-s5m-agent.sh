@@ -810,7 +810,7 @@ rollback_recreate() {
 }
 
 do_recreate() {
-  local remove_image="${1:-false}"
+  # The legacy first argument is ignored; deployment never prunes host-wide Docker images.
   local wipe_data="${2:-false}"
   local backup_container=""
   local wipe_backup_path=""
@@ -1040,10 +1040,6 @@ do_recreate() {
   if [[ -n "${backup_container}" ]]; then
     log "新容器健康且 ingress provisioning 通过，删除回滚副本 ${backup_container}"
     docker rm "${backup_container}" >/dev/null 2>&1 || warn "回滚副本未能清理，可手动删除"
-  fi
-  if [[ "${remove_image}" == "true" ]]; then
-    log "清理旧的 dangling 镜像"
-    docker image prune -f >/dev/null 2>&1 || true
   fi
   return 0
 }
@@ -1351,11 +1347,9 @@ main_menu() {
 exec_deploy_auto() {
   require_root
 
-  local remove_image="false"
   local wipe="${WIPE_DATA}"
 
   if [[ "${FULL_RESET}" == "true" ]]; then
-    remove_image="true"
     wipe="true"
   fi
 
@@ -1364,7 +1358,7 @@ exec_deploy_auto() {
     docker rmi -f s5m-agent:local s5m-agent:amd64-test >/dev/null 2>&1 || true
   fi
 
-  do_recreate "${remove_image}" "${wipe}"
+  do_recreate false "${wipe}"
 
   log "常用命令："
   echo "  docker logs -f ${CONTAINER_NAME}"
