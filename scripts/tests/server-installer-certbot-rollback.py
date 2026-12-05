@@ -19,7 +19,16 @@ assert 'CERTBOT_DEPLOY_HOOK="$CERTBOT_DEPLOY_HOOK_DIR/s5m-server-nginx-reload"' 
 assert 'install -o root -g root -m 0755 "$INSTALL_TMP_DIR/s5m-server-nginx-reload" "$CERTBOT_DEPLOY_HOOK"' in https
 assert "nginx -t" in https and "systemctl reload nginx" in https
 assert "set -Eeuo pipefail" in https
+assert 'install -o root -g root -m 0755 "$INSTALL_TMP_DIR/s5m-server-nginx-reload" "$CERTBOT_DEPLOY_HOOK"' in https
+assert "nginx -t" in https and "systemctl reload nginx" in https
+assert "set -Eeuo pipefail" in https
 assert "ACME_WEBROOT=\"/var/www/s5m-server-acme\"" in transaction
+assert 'CERTBOT_DEPLOY_HOOK_DIR="/etc/letsencrypt/renewal-hooks/deploy"' in transaction
+assert 'CERTBOT_DEPLOY_HOOK="$CERTBOT_DEPLOY_HOOK_DIR/s5m-server-nginx-reload"' in transaction
+assert "certbot-deploy-hook-dir-absent" in transaction
+assert "certbot-deploy-hook-absent" in transaction
+assert 'cp -a "$CERTBOT_DEPLOY_HOOK" "$BACKUP/certbot-deploy-hook"' in transaction
+assert "恢复 Certbot Nginx deploy hook" in transaction
 assert 'CERTBOT_DEPLOY_HOOK_DIR="/etc/letsencrypt/renewal-hooks/deploy"' in transaction
 assert 'CERTBOT_DEPLOY_HOOK="$CERTBOT_DEPLOY_HOOK_DIR/s5m-server-nginx-reload"' in transaction
 assert 'certbot-deploy-hook-dir-absent' in transaction
