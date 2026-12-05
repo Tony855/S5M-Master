@@ -483,6 +483,48 @@ handle_agent_business_readiness() {
   deployment_failed "Agent 生产就绪验收失败（配置应用、代理路由或 DNS 健康检查未通过），已回滚旧容器（如存在）。"
   return 1
 }
+
+# Wait for the container process without confusing registration-pending with DNS-ready.
+# An unbound clean install deliberately has an unhealthy Docker health status until binding;
+# keep the running container only when this is a first install or an intentional DATA_DIR reset.
+wait_for_agent_container_startup() {
+  local state health readiness_status
+  log "等待容器启动检查（最多 120 秒）..."
+  for _ in $(seq 1 60); do
+    state="$(docker inspect -f '{{.State.Status}}' "$CONTAINER_NAME" 2>/dev/null || true)"
+    health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$CONTAINER_NAME" 2>/dev/null || true)"
+
+    if [[ "$state" == "running" ]]; then
+      if [[ "$health" == "healthy" || "$health" == "none" ]]; then
+        return 0
+      fi
+      if [[ "$health" == "starting" || "$health" == "unhealthy" ]]; then
+        if agent_business_readiness; then
+          return 0
+        else
+          readiness_status=$?
+        fi
+        if [[ "$readiness_status" == "2" && ( "$HAD_OLD" == "0" || "$DATA_RESET" == "1" ) ]]; then
+          log "容器进程已启动但 Agent 尚未绑定主控；保留注册页面，Docker 健康状态保持 unhealthy，直到绑定后代理路由和 DNS 完整验收通过。"
+          return 0
+        fi
+        if [[ "$health" == "unhealthy" ]]; then
+          deployment_failed "新容器启动或业务健康检查失败，已回滚旧容器（如存在）。"
+          return 1
+        fi
+      fi
+    fi
+
+    if [[ "$state" == "exited" || "$state" == "dead" ]]; then
+      deployment_failed "新容器启动失败，已回滚旧容器（如存在）。"
+      return 1
+    fi
+    sleep 2
+  done
+  deployment_failed "等待新容器启动超时，已回滚旧容器（如存在）。"
+  return 1
+}
+
 if docker container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
   HAD_OLD=1
   log "暂存旧容器：$CONTAINER_NAME"
@@ -525,21 +567,7 @@ if ! validate_ingress_port_publication; then
   deployment_failed "per-client DNS ingress 端口映射不安全，已回滚旧容器。"
 fi
 
-log "等待容器启动检查（最多 120 秒）..."
-ready=0
-for _ in $(seq 1 60); do
-  state="$(docker inspect -f '{{.State.Status}}' "$CONTAINER_NAME" 2>/dev/null || true)"
-  health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$CONTAINER_NAME" 2>/dev/null || true)"
-  if [[ "$state" == "running" && ( "$health" == "healthy" || "$health" == "none" ) ]]; then
-    ready=1
-    break
-  fi
-  if [[ "$state" == "exited" || "$state" == "dead" || "$health" == "unhealthy" ]]; then
-    deployment_failed "新容器启动或健康检查失败，已回滚旧容器（如存在）。"
-  fi
-  sleep 2
-done
-(( ready == 1 )) || deployment_failed "等待新容器启动超时，已回滚旧容器（如存在）。"
+wait_for_agent_container_startup
 
 handle_agent_business_readiness
 
