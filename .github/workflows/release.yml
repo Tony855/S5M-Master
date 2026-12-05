@@ -153,7 +153,7 @@ jobs:
           }
           trap cleanup EXIT
           # Exercise the exact first-install registration-pending state before seeding the DNS fixture.
-          bash scripts/tests/smartdns-empty-volume-registration.sh s5m-agent-smartdns:release-amd64
+          bash scripts/tests/agent-empty-volume-registration.sh s5m-agent-smartdns:release-amd64
           # CI-only fixture allows SmartDNS DoT while other processes stay fail-closed.
           install -m 0600 "$GITHUB_WORKSPACE/s5m-agent/smartdns/tests/ci-mihomo-config.yaml" "$data_dir/config.yaml"
           # Model a successfully bound Agent; the empty-volume test above deliberately remains unbound.
@@ -238,7 +238,7 @@ jobs:
           }
           trap cleanup EXIT
           # Exercise the exact first-install registration-pending state on ARM64 before seeding the DNS fixture.
-          bash scripts/tests/smartdns-empty-volume-registration.sh s5m-agent-smartdns:release-arm64
+          bash scripts/tests/agent-empty-volume-registration.sh s5m-agent-smartdns:release-arm64
           # CI-only fixture allows SmartDNS DoT while other processes stay fail-closed.
           install -m 0600 "$GITHUB_WORKSPACE/s5m-agent/smartdns/tests/ci-mihomo-config.yaml" "$data_dir/config.yaml"
           # Model a successfully bound Agent; the empty-volume test above deliberately remains unbound.
