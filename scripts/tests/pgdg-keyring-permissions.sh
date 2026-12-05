@@ -27,4 +27,10 @@ if s5m_prepare_pgdg_keyring_read_access "$tmp/linked.asc"; then
   exit 1
 fi
 
+ln -s "$keyring_dir" "$tmp/linked-dir"
+if s5m_prepare_pgdg_keyring_read_access "$tmp/linked-dir/new-key.asc"; then
+  echo "Expected symlink directory rejection" >&2
+  exit 1
+fi
+
 echo "PGDG keyring permission repair tests passed."
