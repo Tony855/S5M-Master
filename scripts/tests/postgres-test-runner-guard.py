@@ -49,6 +49,13 @@ class ExternalDatabaseGuardTests(unittest.TestCase):
         self.assertTrue(self.marker.exists())
         self.assertEqual(self.marker.read_text().strip(), "test -p 1 ./...")
 
+    def test_requires_explicit_disposable_confirmation(self):
+        self.env.pop("S5M_TEST_DATABASE_IS_DISPOSABLE")
+        result = self.run_runner()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("必须显式确认", result.stderr)
+        self.assertFalse(self.marker.exists())
+
     def test_rejects_remote_database_host(self):
         self.env["S5M_TEST_DATABASE_URL"] = (
             "postgres://postgres:pw@production.example:5432/s5m_test"
