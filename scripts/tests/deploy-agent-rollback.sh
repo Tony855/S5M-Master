@@ -231,6 +231,23 @@ test_bound_agent_passes_only_after_dns_healthcheck() (
   assert_eq "$healthcheck_calls" 1 "full DNS healthcheck passed before readiness"
 )
 
+test_explicit_smartdns_disable_uses_mihomo_healthcheck() (
+  IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
+  CONTAINER_NAME=s5m-agent
+  route_calls=0
+  docker() {
+    case "$3" in
+      wget) printf '%s\n' '{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true}' ;;
+      test) return 0 ;;
+      /healthcheck.sh) return 0 ;;
+      /app/s5m-agent) route_calls=$((route_calls + 1)); return 91 ;;
+      *) return 92 ;;
+    esac
+  }
+  agent_business_readiness
+  assert_eq "$route_calls" 0 "explicit SmartDNS disable skips SmartDNS route guard"
+)
+
 test_no_smartdns_variant_uses_its_image_healthcheck() (
   IMAGE=ghcr.io/tony855/s5m-master-agent-no-smartdns:latest
   CONTAINER_NAME=s5m-agent
