@@ -479,7 +479,7 @@ jobs:
           bash scripts/tests/deploy-s5m-agent-data-policy.sh
 
       - name: Test no-SmartDNS image selection and pull failure paths
-        run: bash scripts/tests/deploy-s5m-agent-image-selection.sh
+        run: sudo bash scripts/tests/deploy-s5m-agent-image-selection.sh
 
       - name: Test legacy Agent redeploy rollback paths
         run: bash scripts/tests/deploy-s5m-agent-rollback.sh
