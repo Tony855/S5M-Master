@@ -184,7 +184,7 @@ curl -fsS http://127.0.0.1:80/api/machine-id
 curl -fsS http://127.0.0.1:80/api/hostname
 ```
 
-容器应保持运行，健康检查不得持续为 unhealthy；机器 ID/主机名接口应返回有效数据。若启用 SmartDNS，仍需单独确认容器内 SmartDNS 运行状态；这不代表 LAN DNS ingress 已启用。
+未绑定主控期间容器应保持 running，Docker 健康状态为 `unhealthy` 属于预期，注册页面仍可访问；完成绑定后，只有代理路由、SmartDNS 配置和完整 DNS 探测全部通过，健康状态才应转为 `healthy`。机器 ID/主机名接口应返回有效数据；这不代表 LAN DNS ingress 已启用。
 
 ## 4. Agent 与主控绑定
 
