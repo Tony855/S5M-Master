@@ -115,13 +115,22 @@ cleanup_test_cluster() {
   # stopped state permits deletion. Unknown status, missing PID metadata with
   # an unconfirmed server state, or a failed stop retains the whole directory.
   if [[ "$PG_START_ATTEMPTED" == "1" ]]; then
-    runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PGDATA" status >/dev/null 2>&1
-    pg_status=$?
-    if [[ "$pg_status" -eq 0 ]]; then
-      runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PGDATA" -m fast -w stop >/dev/null 2>&1
-      stop_status=$?
-      runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PGDATA" status >/dev/null 2>&1
+    if runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PGDATA" status >/dev/null 2>&1; then
+      pg_status=0
+    else
       pg_status=$?
+    fi
+    if [[ "$pg_status" -eq 0 ]]; then
+      if runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PGDATA" -m fast -w stop >/dev/null 2>&1; then
+        stop_status=0
+      else
+        stop_status=$?
+      fi
+      if runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PGDATA" status >/dev/null 2>&1; then
+        pg_status=0
+      else
+        pg_status=$?
+      fi
       if [[ "$pg_status" -eq 0 ]]; then
         echo "❌ 无法停止 PostgreSQL 测试集群（stop=$stop_status）；保留目录：$TEST_ROOT" >&2
         trap - EXIT
@@ -174,6 +183,7 @@ for attempt in 1 2 3 4 5; do
   fi
 
   echo "ℹ️ 启动一次性 PostgreSQL 17 测试集群（127.0.0.1:$TEST_PORT，尝试 $attempt/5）..."
+  rm -f -- "$TEST_ROOT/postgresql.log"
   PG_START_ATTEMPTED=1
   if runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PGDATA" \
     -l "$TEST_ROOT/postgresql.log" \
@@ -184,8 +194,11 @@ for attempt in 1 2 3 4 5; do
     break
   fi
 
-  runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PGDATA" status >/dev/null 2>&1
-  pg_status=$?
+  if runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PGDATA" status >/dev/null 2>&1; then
+    pg_status=0
+  else
+    pg_status=$?
+  fi
   if [[ "$pg_status" -eq 0 ]]; then
     PG_STARTED=1
     echo "❌ PostgreSQL 启动命令失败，但服务实际仍在运行；停止并保留诊断信息。" >&2
