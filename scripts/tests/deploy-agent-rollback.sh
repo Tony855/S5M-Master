@@ -165,7 +165,7 @@ test_unbound_bootstrap_is_explicitly_degraded() (
   CONTAINER_NAME=s5m-agent
   docker() {
     [[ "$1" == exec && "$2" == "$CONTAINER_NAME" && "$3" == wget ]] || return 90
-    printf '%s\\n' '{"config_exists":false,"config_readable":true,"config_valid":true,"has_token":false}'
+    printf '%s\n' '{"config_exists":false,"config_readable":true,"config_valid":true,"has_token":false}'
   }
   if agent_business_readiness; then
     echo "unbound bootstrap unexpectedly reported production-ready" >&2
@@ -180,7 +180,7 @@ test_bound_route_failure_is_not_degraded_bootstrap() (
   CONTAINER_NAME=s5m-agent
   docker() {
     case "$3" in
-      wget) printf '%s\\n' '{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true}' ;;
+      wget) printf '%s\n' '{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true}' ;;
       /app/s5m-agent) return 2 ;;
       /healthcheck.sh) echo "DNS healthcheck must not run after route failure" >&2; return 91 ;;
       *) return 92 ;;
@@ -200,7 +200,7 @@ test_bound_agent_requires_full_dns_healthcheck() (
   healthcheck_calls=0
   docker() {
     case "$3" in
-      wget) printf '%s\\n' '{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true}' ;;
+      wget) printf '%s\n' '{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true}' ;;
       /app/s5m-agent) return 0 ;;
       /healthcheck.sh) healthcheck_calls=$((healthcheck_calls + 1)); return 1 ;;
       *) return 92 ;;
@@ -221,7 +221,7 @@ test_bound_agent_passes_only_after_dns_healthcheck() (
   healthcheck_calls=0
   docker() {
     case "$3" in
-      wget) printf '%s\\n' '{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true}' ;;
+      wget) printf '%s\n' '{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true}' ;;
       /app/s5m-agent) return 0 ;;
       /healthcheck.sh) healthcheck_calls=$((healthcheck_calls + 1)); return 0 ;;
       *) return 92 ;;
