@@ -15,12 +15,14 @@ log() { :; }
 DATA_DIR="$TMP/data"
 BACKUP_DATA_DIR="$TMP/data.rollback.test"
 mkdir -p "$DATA_DIR"
+chmod 0750 "$DATA_DIR"
 printf 'bound-master-config\n' > "$DATA_DIR/config.yaml"
 WIPE_DATA=0
 DATA_RESET=0
 HAD_DATA=0
 prepare_agent_data_dir
 grep -Fxq 'bound-master-config' "$DATA_DIR/config.yaml"
+[[ "$(stat -c %a "$DATA_DIR")" == "750" ]]
 [[ "$DATA_RESET" == "0" && "$HAD_DATA" == "0" && ! -e "$BACKUP_DATA_DIR" ]]
 
 WIPE_DATA=1
