@@ -443,13 +443,13 @@ PY
 # A first install or deliberate data reset is a normal registration state; DNS remains fail-closed.
 agent_business_readiness() {
   local config_json
-  if [[ "$IMAGE" == *no-smartdns* ]]; then
-    docker exec "$CONTAINER_NAME" /healthcheck.sh >/dev/null 2>&1 || return 1
-    return 0
-  fi
   config_json="$(docker exec "$CONTAINER_NAME" wget -q -T 3 -O - http://127.0.0.1:80/api/config)" || return 1
   if printf '%s' "$config_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("config_exists") is False and d.get("config_readable") is True and d.get("config_valid") is True and d.get("has_token") is False else 1)' >/dev/null 2>&1; then
     return 2
+  fi
+  if [[ "$IMAGE" == *no-smartdns* ]]; then
+    docker exec "$CONTAINER_NAME" /healthcheck.sh >/dev/null 2>&1 || return 1
+    return 0
   fi
   if docker exec "$CONTAINER_NAME" test -f /data/smartdns.disabled >/dev/null 2>&1; then
     docker exec "$CONTAINER_NAME" /healthcheck.sh >/dev/null 2>&1 || return 1
@@ -472,7 +472,7 @@ handle_agent_business_readiness() {
   fi
 
   if [[ "$readiness_status" == "2" && ( "$HAD_OLD" == "0" || "$DATA_RESET" == "1" ) ]]; then
-    BOOTSTRAP_PENDING=1
+    REGISTRATION_PENDING=1
     log "等待绑定主控：注册页面已启动并保留；绑定后 Docker 健康检查将重新执行代理路由、SmartDNS 配置与完整 DNS 健康检查。DNS 保持 fail-closed，当前尚未生产就绪。"
     return 0
   fi
