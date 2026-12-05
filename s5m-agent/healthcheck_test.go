@@ -109,6 +109,7 @@ func runHealthcheckFixtureWithAgentConfig(t *testing.T, disabled, smartDNSRunnin
 			body := strings.ReplaceAll(string(script), "/data/smartdns.disabled", markerPath)
 			body = strings.ReplaceAll(body, "/data/config.yaml", configPath)
 			body = strings.ReplaceAll(body, "/data/smartdns.conf", smartConfigPath)
+			body = strings.ReplaceAll(body, "/app/s5m-agent", filepath.Join(binDir, "s5m-agent"))
 			scriptPath := filepath.Join(root, "healthcheck.sh")
 			if err := os.WriteFile(scriptPath, []byte(body), 0700); err != nil { t.Fatal(err) }
 
