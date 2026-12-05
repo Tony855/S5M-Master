@@ -145,7 +145,9 @@ fi
 PGDG_KEYRING_DIR="/usr/share/postgresql-common/pgdg"
 PGDG_KEYRING="$PGDG_KEYRING_DIR/apt.postgresql.org.asc"
 install -d -m 0755 "$PGDG_KEYRING_DIR"
-chmod 0755 "$PGDG_KEYRING_DIR"
+if ! s5m_prepare_pgdg_keyring_read_access "$PGDG_KEYRING"; then
+  exit 1
+fi
 PGDG_KEYRING_TMP="$(mktemp "$PGDG_KEYRING_DIR/.apt.postgresql.org.asc.XXXXXX")"
 if ! curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o "$PGDG_KEYRING_TMP"; then
   rm -f -- "$PGDG_KEYRING_TMP"
