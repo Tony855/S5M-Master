@@ -345,7 +345,7 @@ ROLLBACK_ARMED=0
 # Every invocation is a clean Agent install: keep host deployment settings in
 # CONFIG_FILE, but replace the mounted runtime DATA_DIR (including config.yaml).
 # Move the old directory aside on the same filesystem so rollback is atomic.
-BACKUP_DATA_DIR="${DATA_DIR}.rollback.$"
+BACKUP_DATA_DIR="${DATA_DIR}.rollback.${BASHPID}"
 HAD_DATA=0
 DATA_RESET=0
 restore_data_dir() {
