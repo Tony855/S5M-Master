@@ -42,8 +42,18 @@ install -o postgres -g postgres -m 0700 -d "$PGDATA" "$SOCKET_DIR"
 
 cleanup_test_cluster() {
   local status=$?
+  # Never delete PGDATA while the disposable postmaster may still be alive.
   if [[ -s "$PGDATA/postmaster.pid" ]]; then
-    runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PGDATA" -m fast -w stop >/dev/null 2>&1 || true
+    if ! runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PGDATA" -m fast -w stop >/dev/null 2>&1; then
+      if runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PGDATA" status >/dev/null 2>&1; then
+        echo "❌ 无法停止一次性 PostgreSQL 测试集群；为避免破坏运行中的数据库，保留目录：$TEST_ROOT" >&2
+        return 1
+      fi
+    fi
+  fi
+  if runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PGDATA" status >/dev/null 2>&1; then
+    echo "❌ 一次性 PostgreSQL 测试集群仍在运行；为避免破坏数据目录，保留目录：$TEST_ROOT" >&2
+    return 1
   fi
   rm -rf -- "$TEST_ROOT"
   return "$status"
