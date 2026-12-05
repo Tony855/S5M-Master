@@ -47,7 +47,7 @@ docker() {
       esac
       ;;
     "image save")
-      [[ "$MOCK_SAVE_FAIL" == "0" && "$3" == --output ]] || return 3
+      [[ "$MOCK_SAVE_FAIL" == "0" && "$3" == --output && "$5" == "$MOCK_IMAGE_ID" ]] || return 3
       printf 'mock image payload\n' > "$4"
       tar -cf "$4" -C "$tmp" --files-from /dev/null
       printf 'manifest.json\n' > "$tmp/manifest.json"
