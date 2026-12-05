@@ -5,6 +5,27 @@ import (
 	"testing"
 )
 
+func TestValidateSmartDNSUpstreamRouteForDeployment(t *testing.T) {
+ tests := []struct { name, yaml string; wantErr bool }{
+  {name: "production process proxy", yaml: "proxies:\\n  - name: node-a\\nproxy-groups: []\\nrules:\\n  - PROCESS-NAME,smartdns,node-a\\n  - MATCH,REJECT\\n"},
+  {name: "production rejects process direct", yaml: "proxies:\\n  - name: node-a\\nrules:\\n  - PROCESS-NAME,smartdns,DIRECT\\n  - MATCH,REJECT\\n", wantErr: true},
+  {name: "production rejects return mode direct fallback", yaml: "proxies:\\n  - name: node-a\\nproxy-groups:\\n  - name: PROXY\\n    type: select\\n    proxies: [node-a]\\nrules:\\n  - GEOIP,CN,PROXY\\n  - MATCH,DIRECT\\n", wantErr: true},
+  {name: "production allows terminal proxy", yaml: "proxies:\\n  - name: node-a\\nproxy-groups:\\n  - name: PROXY\\n    type: select\\n    proxies: [node-a]\\nrules:\\n  - MATCH,PROXY\\n"},
+  {name: "process proxy shields terminal direct", yaml: "proxies:\\n  - name: node-a\\nrules:\\n  - PROCESS-NAME,smartdns,node-a\\n  - MATCH,DIRECT\\n"},
+ }
+ for _, tt := range tests {
+  t.Run(tt.name, func(t *testing.T) {
+   err := validateSmartDNSUpstreamRouteForDeployment([]byte(tt.yaml))
+   if tt.wantErr {
+    if err == nil { t.Fatal("expected production route validation failure") }
+    if !errors.Is(err, errSmartDNSUpstreamRouteNotReady) { t.Fatalf("error = %v, want route-not-ready sentinel", err) }
+    return
+   }
+   if err != nil { t.Fatalf("unexpected production route validation error: %v", err) }
+  })
+ }
+}
+
 func TestValidateSmartDNSUpstreamRoute(t *testing.T) {
 	tests := []struct { name, yaml string; wantErr bool }{
 		{name: "fresh install fail closed", yaml: "proxies: []\nproxy-groups: []\nrules:\n  - DOMAIN-SUFFIX,v2net.cc,DIRECT\n  - MATCH,REJECT\n", wantErr: true},
