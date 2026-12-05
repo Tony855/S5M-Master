@@ -26,6 +26,14 @@ fi
 
 # 所有临时文件放入仅 root 可访问的私有目录，避免使用可预测的 /tmp 文件名。
 umask 077
+
+# 先修复旧安装留下的 PGDG keyring 权限，再执行任何 apt-get update。
+# curl 在 umask 077 下创建的 keyring 默认为 0600，APT 的 _apt 用户无法读取。
+source "$ROOT/scripts/lib/pgdg-keyring.sh"
+if ! s5m_prepare_pgdg_keyring_read_access; then
+  exit 1
+fi
+
 INSTALL_TMP_DIR="$(mktemp -d /tmp/s5m-server-install.XXXXXX)"
 trap 'rm -rf "$INSTALL_TMP_DIR"' EXIT
 
@@ -134,8 +142,139 @@ if [[ "${ID:-}" != "debian" && "${ID:-}" != "ubuntu" ]] || [[ -z "${VERSION_CODE
   echo "❌ PostgreSQL 17 安装仅支持具有 VERSION_CODENAME 的 Debian/Ubuntu 系统。" >&2
   exit 1
 fi
-install -d -m 0755 /usr/share/postgresql-common/pgdg
-curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+PGDG_KEYRING_DIR="/usr/share/postgresql-common/pgdg"
+PGDG_KEYRING="$PGDG_KEYRING_DIR/apt.postgresql.org.asc"
+install -d -m 0755 "$PGDG_KEYRING_DIR"
+if ! s5m_prepare_pgdg_keyring_read_access "$PGDG_KEYRING"; then
+  exit 1
+fi
+PGDG_KEYRING_TMP="$(mktemp "$PGDG_KEYRING_DIR/.apt.postgresql.org.asc.XXXXXX")"
+if ! curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o "$PGDG_KEYRING_TMP"; then
+  rm -f -- "$PGDG_KEYRING_TMP"
+  echo "❌ 下载 PostgreSQL 官方 PGDG 签名密钥失败。" >&2
+  exit 1
+fi
+if ! grep -q '^-----BEGIN PGP PUBLIC KEY BLOCK-----' "$PGDG_KEYRING_TMP"; then
+  rm -f -- "$PGDG_KEYRING_TMP"
+  echo "❌ 下载的 PGDG keyring 不是有效的 ASCII-armored OpenPGP 公钥文件。" >&2
+  exit 1
+fi
+chmod 0644 "$PGDG_KEYRING_TMP"
+mv -f -- "$PGDG_KEYRING_TMP" "$PGDG_KEYRING"
+if ! s5m_prepare_pgdg_keyring_read_access "$PGDG_KEYRING"; then
+  exit 1
+fi
+
+# [修复 P2-8] apt 失败时给出明确提示
+if ! apt-get update -qq; then
+  echo "❌ apt-get update 失败，请检查网络或 apt 源配置" >&2
+  exit 1
+fi
+if ! apt-get install -y -qq "${apt_packages[@]}" > /dev/null; then
+  echo "❌ apt-get install 失败：${apt_packages[*]}" >&2
+  exit 1
+fi
+
+# 启动 PostgreSQL 17，并为本仓库创建独立数据库与最小权限账号。
+systemctl enable --now postgresql
+PG_PORT="$(pg_lsclusters 2>/dev/null | awk '$1 == "17" && $2 == "main" && $4 == "online" { print $3; exit }')"
+if [[ -z "$PG_PORT" ]]; then
+  echo "❌ PostgreSQL 17 main cluster 未运行；请检查 pg_lsclusters 与 journalctl -u postgresql。" >&2
+  exit 1
+fi
+for _ in $(seq 1 30); do
+  pg_isready -h 127.0.0.1 -p "$PG_PORT" -U postgres -d postgres >/dev/null 2>&1 && break
+  sleep 1
+done
+pg_isready -h 127.0.0.1 -p "$PG_PORT" -U postgres -d postgres >/dev/null 2>&1 || {
+  echo "❌ PostgreSQL 17 未能在 127.0.0.1:$PG_PORT 就绪。" >&2
+  exit 1
+}
+
+DATABASE_NAME="s5m_master"
+DATABASE_USER="s5m_master_app"
+DATABASE_ADMIN_USER="s5m_master_maintenance"
+DATABASE_EXISTED_BEFORE_INSTALL=0
+if runuser -u postgres -- psql -p "$PG_PORT" -tAc "SELECT 1 FROM pg_database WHERE datname='$DATABASE_NAME'" | grep -qx 1; then
+  DATABASE_EXISTED_BEFORE_INSTALL=1
+fi
+DB_PASSWORD="$(sed -n 's/^S5M_DATABASE_PASSWORD=//p' "$ENV_FILE" 2>/dev/null | tail -n1)"
+DB_ADMIN_PASSWORD="$(sed -n 's/^S5M_DATABASE_ADMIN_PASSWORD=//p' "$ENV_FILE" 2>/dev/null | tail -n1)"
+DB_PASSWORD="${DB_PASSWORD:-$(openssl rand -hex 32)}"
+DB_ADMIN_PASSWORD="${DB_ADMIN_PASSWORD:-$(openssl rand -hex 32)}"
+
+runuser -u postgres -- psql -p "$PG_PORT" --set=ON_ERROR_STOP=1 \
+  --set=app_user="$DATABASE_USER" \
+  --set=app_password="$DB_PASSWORD" \
+  --set=app_database="$DATABASE_NAME" \
+  --set=maintenance_user="$DATABASE_ADMIN_USER" \
+  --set=maintenance_password="$DB_ADMIN_PASSWORD" <<'PGSQL'
+SELECT format('CREATE ROLE %I LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'app_user', :'app_password')
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'app_user') \gexec
+SELECT format('ALTER ROLE %I WITH LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'app_user', :'app_password') \gexec
+SELECT format('CREATE ROLE %I LOGIN INHERIT NOSUPERUSER CREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'maintenance_user', :'maintenance_password')
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'maintenance_user') \gexec
+SELECT format('ALTER ROLE %I WITH LOGIN INHERIT NOSUPERUSER CREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'maintenance_user', :'maintenance_password') \gexec
+SELECT format('GRANT %I TO %I', :'app_user', :'maintenance_user') \gexec
+SELECT format('CREATE DATABASE %I OWNER %I', :'app_database', :'app_user')
+WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'app_database') \gexec
+SELECT format('ALTER DATABASE %I OWNER TO %I', :'app_database', :'app_user') \gexec
+PGSQL
+
+S5M_DATABASE_PASSWORD="$DB_PASSWORD"
+S5M_DATABASE_ADMIN_PASSWORD="$DB_ADMIN_PASSWORD"
+S5M_DATABASE_URL="postgresql://$DATABASE_USER:$DB_PASSWORD@127.0.0.1:$PG_PORT/$DATABASE_NAME?sslmode=disable"
+S5M_DATABASE_ADMIN_URL="postgresql://$DATABASE_ADMIN_USER:$DB_ADMIN_PASSWORD@127.0.0.1:$PG_PORT/postgres?sslmode=disable"
+export DATABASE_NAME DATABASE_USER DATABASE_ADMIN_USER DATABASE_EXISTED_BEFORE_INSTALL
+export S5M_DATABASE_PASSWORD S5M_DATABASE_ADMIN_PASSWORD S5M_DATABASE_URL S5M_DATABASE_ADMIN_URL
+
+# 判断 S5M 后端监听端口
+PORT_TO_USE=""
+if [[ -n "$S5M_DOMAIN" ]]; then
+  # HTTPS 模式下固定走 127.0.0.1:8080
+  PORT_TO_USE=8080
+elif [[ -r "$ENV_FILE" ]]; then
+  # 无域名但已有 env：沿用原 S5M_ADDR 端口
+  EXISTING_ADDR="$(sed -n 's/^S5M_ADDR=//p' "$ENV_FILE" | tail -n1)"
+  if [[ "$EXISTING_ADDR" =~ :([0-9]+)$ ]]; then PORT_TO_USE="${BASH_REMATCH[1]}"; fi
+fi
+if [[ -z "$PORT_TO_USE" ]]; then
+  if command -v nginx >/dev/null 2>&1 && systemctl is-active --quiet nginx 2>/dev/null; then
+    PORT_TO_USE=8080
+  else
+    PORT_TO_USE=80
+  fi
+fi
+
+if [[ ! "$PORT_TO_USE" =~ ^[0-9]{1,5}$ ]] || (( PORT_TO_USE < 1 || PORT_TO_USE > 65535 )); then
+  echo "❌ 后端端口配置无效：${PORT_TO_USE:-空值}；必须是 1–65535 的整数。" >&2
+  exit 1
+fi
+
+# 端口冲突检测，识别占用进程
+if ss -lntp 2>/dev/null | grep -Eq "[:.]${PORT_TO_USE}[[:space:]]"; then
+    echo "⚠️ S5M 后端端口 ${PORT_TO_USE} 已被占用，正在识别进程..."
+    OLD_PID="$(ss -lntp 2>/dev/null | grep -E "[:.]${PORT_TO_USE}[[:space:]]" | grep -oP 'pid=\K[0-9]+' | head -n1 || true)"
+    OLD_CMD="$(ps -p "$OLD_PID" -o comm= 2>/dev/null || true)"
+    if [[ "$OLD_CMD" == *"S5M-Server"* ]]; then
+        echo "ℹ️ 检测到现有 S5M-Server（PID: $OLD_PID），保留进程，不强制停止。"
+    elif [[ "$OLD_CMD" == *"nginx"* && "$PORT_TO_USE" == "80" ]]; then
+        echo "ℹ️ 端口 80 是现有 Nginx 的公共入口；不将其误判为 S5M 后端冲突。"
+    else
+        echo "❌ S5M 后端端口 ${PORT_TO_USE} 被其他程序 ($OLD_CMD, PID: ${OLD_PID:-未知}) 占用！" >&2
+        echo "为避免中断现有服务，安装器停止操作；请先确认后端端口配置。" >&2
+        exit 1
+    fi
+fi
+
+# 确保主控 Mihomo 存在；已存在的正常版本直接复用
+MIHOMO_DIR="/opt/mihomo"
+MIHOMO_BIN="$MIHOMO_DIR/mihomo"
+MIHOMO_EXISTED_BEFORE_INSTALL=0
+if [[ -e "$MIHOMO_BIN" ]]; then
+  MIHOMO_EXISTED_BEFORE_INSTALL=1
+fi
+
 cat > /etc/apt/sources.list.d/pgdg.sources <<PGDGEOF
 Types: deb
 URIs: https://apt.postgresql.org/pub/repos/apt
