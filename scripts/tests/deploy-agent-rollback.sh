@@ -158,4 +158,93 @@ rollback_reprovision_line="$(grep -n 'network-lifecycle.py provision' "$DEPLOY" 
 grep -Fq 'if (( DNS_PORT > 0 )); then' "$DEPLOY"
 grep -Fq 'DNS_PORT 暂不可用：当前 SmartDNS 仅监听容器回环地址' "$DEPLOY"
 
+
+# Business readiness must not confuse Docker healthy with proxy/DNS readiness.
+test_unbound_bootstrap_is_explicitly_degraded() (
+  IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
+  CONTAINER_NAME=s5m-agent
+  docker() {
+    [[ "$1" == exec && "$2" == "$CONTAINER_NAME" && "$3" == wget ]] || return 90
+    printf '%s\\n' '{"config_exists":false,"config_readable":true,"config_valid":true,"has_token":false}'
+  }
+  if agent_business_readiness; then
+    echo "unbound bootstrap unexpectedly reported production-ready" >&2
+    exit 1
+  else
+    assert_eq "$?" 2 "unbound bootstrap has a distinct degraded status"
+  fi
+)
+
+test_bound_route_failure_is_not_degraded_bootstrap() (
+  IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
+  CONTAINER_NAME=s5m-agent
+  docker() {
+    case "$3" in
+      wget) printf '%s\\n' '{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true}' ;;
+      /app/s5m-agent) return 2 ;;
+      /healthcheck.sh) echo "DNS healthcheck must not run after route failure" >&2; return 91 ;;
+      *) return 92 ;;
+    esac
+  }
+  if agent_business_readiness; then
+    echo "bound Agent without a usable route unexpectedly passed" >&2
+    exit 1
+  else
+    assert_eq "$?" 1 "bound route failure is a hard readiness failure"
+  fi
+)
+
+test_bound_agent_requires_full_dns_healthcheck() (
+  IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
+  CONTAINER_NAME=s5m-agent
+  healthcheck_calls=0
+  docker() {
+    case "$3" in
+      wget) printf '%s\\n' '{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true}' ;;
+      /app/s5m-agent) return 0 ;;
+      /healthcheck.sh) healthcheck_calls=$((healthcheck_calls + 1)); return 1 ;;
+      *) return 92 ;;
+    esac
+  }
+  if agent_business_readiness; then
+    echo "failed DNS healthcheck unexpectedly passed" >&2
+    exit 1
+  else
+    assert_eq "$?" 1 "DNS healthcheck failure blocks deployment"
+  fi
+  assert_eq "$healthcheck_calls" 1 "full DNS healthcheck was executed"
+)
+
+test_bound_agent_passes_only_after_dns_healthcheck() (
+  IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
+  CONTAINER_NAME=s5m-agent
+  healthcheck_calls=0
+  docker() {
+    case "$3" in
+      wget) printf '%s\\n' '{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true}' ;;
+      /app/s5m-agent) return 0 ;;
+      /healthcheck.sh) healthcheck_calls=$((healthcheck_calls + 1)); return 0 ;;
+      *) return 92 ;;
+    esac
+  }
+  agent_business_readiness
+  assert_eq "$healthcheck_calls" 1 "full DNS healthcheck passed before readiness"
+)
+
+test_no_smartdns_variant_uses_its_image_healthcheck() (
+  IMAGE=ghcr.io/tony855/s5m-master-agent-no-smartdns:latest
+  CONTAINER_NAME=s5m-agent
+  docker() { [[ "$1" == exec && "$2" == "$CONTAINER_NAME" && "$3" == /healthcheck.sh ]]; }
+  agent_business_readiness
+)
+
+test_unbound_bootstrap_is_explicitly_degraded
+test_bound_route_failure_is_not_degraded_bootstrap
+test_bound_agent_requires_full_dns_healthcheck
+test_bound_agent_passes_only_after_dns_healthcheck
+test_no_smartdns_variant_uses_its_image_healthcheck
+
+grep -Fq 'ALLOW_DEGRADED_BOOTSTRAP="0"' "$DEPLOY"
+grep -Fq '部署已启动，但处于降级引导状态' "$DEPLOY"
+
 echo "Agent deployment stop/rollback and DNS ingress guard tests passed"
