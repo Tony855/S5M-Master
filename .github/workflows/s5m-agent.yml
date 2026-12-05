@@ -142,6 +142,10 @@ jobs:
           # migrates DNS only while preserving identity, proxy and custom rules.
           legacy_name="${name}-legacy"
           legacy_data="$(mktemp -d)"
+          # This is an upgrade/migration fixture, not a first-boot registration test.
+          # Preserve a binding token so health validation can proceed to DNS probes.
+          cp "$data/agent.json" "$legacy_data/agent.json"
+          chmod 0600 "$legacy_data/agent.json"
           cat > "$legacy_data/config.yaml" <<'YAML'
           secret: keep-existing-agent-secret
           allow-lan: true
