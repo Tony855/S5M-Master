@@ -211,7 +211,7 @@ _s5m_build_server() {
   fi
 
   if [[ "${SKIP_TEST:-0}" != "1" ]]; then
-    if ! bash "$ROOT/scripts/lib/run-postgres-tests.sh" "$1" "$3" "$4" "$5"; then
+    if ! env -u S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE bash "$ROOT/scripts/lib/run-postgres-tests.sh" "$1" "$3" "$4" "$5"; then
       rollback_install "Go 单元测试失败"
       echo "❌ Go 完整测试失败，已尝试恢复安装前状态；备份在 $BACKUP" >&2
       echo "   测试使用独立的一次性 PostgreSQL 17 集群，不会连接或修改生产数据库。" >&2
