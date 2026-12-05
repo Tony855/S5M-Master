@@ -48,13 +48,13 @@ func TestHealthcheckAllowsUnboundBootstrapWithoutSmartDNSListener(t *testing.T) 
 
 func TestHealthcheckRejectsSmartDNSDuringUnboundBootstrap(t *testing.T) {
 	config := `{"config_exists":false,"config_readable":true,"config_valid":true,"has_token":false,"connected":false}`
-	runHealthcheckFixtureWithAgentConfig(t, false, true, false, config, true, true)
+	runHealthcheckFixtureWithAgentConfig(t, false, true, false, config, true, false, true)
 }
 
 func TestHealthcheckAllowsBoundBootstrapWhileWaitingForMasterRoute(t *testing.T) {
 	config := `{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true,"connected":false}`
 	// A token may exist while the controller has not authenticated or delivered a usable route.
-	runHealthcheckFixtureWithAgentConfig(t, false, false, true, config, false, true)
+	runHealthcheckFixtureWithAgentConfig(t, false, false, true, config, false, false, true)
 }
 
 func runHealthcheckFixture(t *testing.T, disabled, smartDNSRunning bool) {
