@@ -207,8 +207,17 @@ DATABASE_EXISTED_BEFORE_INSTALL=0
 if runuser -u postgres -- psql -p "$PG_PORT" -tAc "SELECT 1 FROM pg_database WHERE datname='$DATABASE_NAME'" | grep -qx 1; then
   DATABASE_EXISTED_BEFORE_INSTALL=1
 fi
-DB_PASSWORD="$(sed -n 's/^S5M_DATABASE_PASSWORD=//p' "$ENV_FILE" 2>/dev/null | tail -n1)"
-DB_ADMIN_PASSWORD="$(sed -n 's/^S5M_DATABASE_ADMIN_PASSWORD=//p' "$ENV_FILE" 2>/dev/null | tail -n1)"
+# 首次安装时环境文件尚不存在；不要在 set -euo pipefail 下对缺失文件执行 sed。
+DB_PASSWORD=""
+DB_ADMIN_PASSWORD=""
+if [[ -e "$ENV_FILE" || -L "$ENV_FILE" ]]; then
+  if [[ ! -f "$ENV_FILE" || ! -r "$ENV_FILE" ]]; then
+    echo "❌ 数据库环境文件存在但不是可读取的普通文件：$ENV_FILE" >&2
+    exit 1
+  fi
+  DB_PASSWORD="$(sed -n 's/^S5M_DATABASE_PASSWORD=//p' "$ENV_FILE" | tail -n1)"
+  DB_ADMIN_PASSWORD="$(sed -n 's/^S5M_DATABASE_ADMIN_PASSWORD=//p' "$ENV_FILE" | tail -n1)"
+fi
 DB_PASSWORD="${DB_PASSWORD:-$(openssl rand -hex 32)}"
 DB_ADMIN_PASSWORD="${DB_ADMIN_PASSWORD:-$(openssl rand -hex 32)}"
 
