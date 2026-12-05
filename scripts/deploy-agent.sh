@@ -75,7 +75,7 @@ IMAGE="ghcr.io/tony855/s5m-master-agent-smartdns:latest"
 CONTAINER_NAME="s5m-agent"
 S5M_HOSTNAME=""
 BIND_IP="0.0.0.0"
-# Agent registration UI/API is local-only on fresh installs; use SSH tunnel or explicitly bind a trusted LAN IP.
+# Agent registration UI/API is published on all host interfaces; restrict access with the host firewall.
 WEB_BIND_IP="0.0.0.0"
 WEB_PORT="80"
 # 代理端口默认不映射；启用时默认只绑定本机回环地址。
