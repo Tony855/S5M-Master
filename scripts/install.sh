@@ -32,7 +32,7 @@ else
 fi
 
 if [[ ! -e "$REPO_DIR" ]]; then
-  log_info "首次获取 S5M-Master 安装源：$REPO_URL（ref: $INSTALL_REF）"
+  log_info "首次获取 S5M-Master 安装源：${REPO_URL}（ref: ${INSTALL_REF}）"
   install -d -m 0755 "$REPO_DIR"
   git -C "$REPO_DIR" init -q ||
     die "初始化安装源目录失败。"

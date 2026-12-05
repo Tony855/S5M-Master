@@ -306,8 +306,8 @@ for _ in $(seq 1 20); do
 done
 
 if [[ "$HEALTH_OK" -ne 1 ]] || ! grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"' "$INSTALL_TMP_DIR/server-health.json" 2>/dev/null; then
-  echo "❌ 健康检查失败（端口 $PORT），正在恢复安装前状态..." >&2
-  rollback_install "健康检查失败（端口 $PORT）"
+  echo "❌ 健康检查失败（端口 ${PORT}），正在恢复安装前状态..." >&2
+  rollback_install "健康检查失败（端口 ${PORT}）"
   exit 1
 fi
 
