@@ -159,24 +159,24 @@ rollback_install() {
     local unit="$2"
     local active_state
     if ! active_state="$(systemctl show --property=ActiveState --value "$unit" 2>/dev/null)"; then
-      _record_rollback_error "$description（无法确认服务状态：$unit）"
+      _record_rollback_error "${description}（无法确认服务状态：${unit}）"
       return 1
     fi
     case "$active_state" in
       inactive|failed) return 0 ;;
       active) ;;
       *)
-        _record_rollback_error "$description（服务状态不明确：$unit=$active_state）"
+        _record_rollback_error "${description}（服务状态不明确：$unit=${active_state}）"
         return 1
         ;;
     esac
     if ! systemctl stop "$unit" 2>/dev/null; then
-      _record_rollback_error "$description（停止命令失败：$unit）"
+      _record_rollback_error "${description}（停止命令失败：${unit}）"
       return 1
     fi
     if ! active_state="$(systemctl show --property=ActiveState --value "$unit" 2>/dev/null)" ||
        [[ "$active_state" != inactive && "$active_state" != failed ]]; then
-      _record_rollback_error "$description（停止后仍未确认服务已停止：$unit=${active_state:-unknown}）"
+      _record_rollback_error "${description}（停止后仍未确认服务已停止：$unit=${active_state:-unknown}）"
       return 1
     fi
     return 0
@@ -389,7 +389,7 @@ on_install_error() {
   local line="${BASH_LINENO[0]:-unknown}"
   if [[ "$ROLLBACK_READY" -eq 1 && "$ROLLBACK_DONE" -eq 0 ]]; then
     trap - ERR
-    rollback_install "未处理的安装命令失败（退出码 $status，脚本行 $line）"
+    rollback_install "未处理的安装命令失败（退出码 ${status}，脚本行 ${line}）"
   fi
   exit "$status"
 }
