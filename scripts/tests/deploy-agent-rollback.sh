@@ -343,7 +343,6 @@ test_no_smartdns_first_install_enters_registration_mode() (
   fi
 )
 
-test_no_smartdns_first_install_enters_registration_mode
 test_no_smartdns_variant_uses_its_image_healthcheck() (
   IMAGE=ghcr.io/tony855/s5m-master-agent-no-smartdns:latest
   CONTAINER_NAME=s5m-agent
@@ -364,6 +363,7 @@ test_unbound_upgrade_restores_previous_container
 test_bound_route_failure_is_hard_failure
 test_bound_agent_requires_full_dns_healthcheck
 test_bound_agent_passes_only_after_dns_healthcheck
+test_no_smartdns_first_install_enters_registration_mode
 test_no_smartdns_variant_uses_its_image_healthcheck
 
 grep -Fq 'WEB_BIND_IP="0.0.0.0"' "$DEPLOY"
