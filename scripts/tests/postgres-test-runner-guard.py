@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Regression tests for the PostgreSQL runner's external-database safety gate."""
+import os
+import pathlib
+import subprocess
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+RUNNER = ROOT / "scripts/lib/run-postgres-tests.sh"
+
+
+class ExternalDatabaseGuardTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = pathlib.Path(self.tmp.name)
+        self.build = self.root / "build"
+        self.build.mkdir()
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.marker = self.root / "go-invoked"
+        go = self.bin / "go"
+        go.write_text(
+            "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" > \"$GO_MARKER\"\n",
+            encoding="utf-8",
+        )
+        go.chmod(0o755)
+        self.env = os.environ.copy()
+        self.env.update({
+            "PATH": str(self.bin) + os.pathsep + self.env.get("PATH", ""),
+            "GO_MARKER": str(self.marker),
+            "S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE": "1",
+            "S5M_TEST_DATABASE_IS_DISPOSABLE": "1",
+            "S5M_TEST_DATABASE_URL": "postgres://postgres:pw@localhost:5432/s5m_test?sslmode=disable",
+            "S5M_TEST_APP_DATABASE_URL": "postgres://app:pw@127.0.0.1:5432/s5m_test?sslmode=disable",
+        })
+        self.env.pop("BASH_ENV", None)
+
+    def run_runner(self):
+        return subprocess.run(
+            ["bash", str(RUNNER), str(self.build), "1", "1", "50"],
+            env=self.env, text=True, capture_output=True, check=False,
+        )
+
+    def test_allows_disposable_localhost_database(self):
+        result = self.run_runner()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.marker.exists())
+        self.assertEqual(self.marker.read_text().strip(), "test -p 1 ./...")
+
+    def test_requires_explicit_disposable_confirmation(self):
+        self.env.pop("S5M_TEST_DATABASE_IS_DISPOSABLE")
+        result = self.run_runner()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("必须显式确认", result.stderr)
+        self.assertFalse(self.marker.exists())
+
+    def test_rejects_remote_database_host(self):
+        self.env["S5M_TEST_DATABASE_URL"] = (
+            "postgres://postgres:pw@production.example:5432/s5m_test"
+        )
+        result = self.run_runner()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("拒绝不安全", result.stderr)
+        self.assertFalse(self.marker.exists())
+
+    def test_rejects_non_test_database_name(self):
+        self.env["S5M_TEST_APP_DATABASE_URL"] = (
+            "postgres://app:pw@localhost:5432/production"
+        )
+        result = self.run_runner()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("拒绝不安全", result.stderr)
+        self.assertFalse(self.marker.exists())
+
+    def test_rejects_non_postgres_scheme(self):
+        self.env["S5M_TEST_DATABASE_URL"] = "https://localhost/s5m_test"
+        result = self.run_runner()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.marker.exists())
+
+    def test_rejects_query_parameter_host_override(self):
+        self.env["S5M_TEST_DATABASE_URL"] = (
+            "postgres://postgres:pw@localhost:5432/s5m_test?host=production.example"
+        )
+        result = self.run_runner()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("host or database", result.stderr)
+        self.assertFalse(self.marker.exists())
+
+    def test_rejects_query_parameter_database_override(self):
+        self.env["S5M_TEST_APP_DATABASE_URL"] = (
+            "postgres://app:pw@localhost:5432/s5m_test?dbname=production"
+        )
+        result = self.run_runner()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("host or database", result.stderr)
+        self.assertFalse(self.marker.exists())
+
+    def test_rejects_encoded_query_parameter_host_override(self):
+        self.env["S5M_TEST_DATABASE_URL"] = (
+            "postgres://postgres:pw@localhost:5432/s5m_test?%68ost=production.example"
+        )
+        result = self.run_runner()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("host or database", result.stderr)
+        self.assertFalse(self.marker.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -21,6 +21,7 @@ on:
       - "scripts/server-installer/**"
       - "scripts/lib/mihomo-release.py"
       - "scripts/lib/run-postgres-tests.sh"
+      - "scripts/tests/postgres-test-runner-guard.py"
       - "scripts/tests/test_mihomo_release.py"
       - "scripts/tests/test_mihomo_update_lock.py"
       - "scripts/deploy-agent.sh"
@@ -75,6 +76,7 @@ on:
       - "scripts/tests/server-installer-rollback-errors.py"
       - "scripts/lib/mihomo-release.py"
       - "scripts/lib/run-postgres-tests.sh"
+      - "scripts/tests/postgres-test-runner-guard.py"
       - "scripts/tests/test_mihomo_release.py"
       - "scripts/tests/test_mihomo_update_lock.py"
       - "scripts/deploy-agent.sh"
@@ -217,7 +219,8 @@ jobs:
           assert 'go test -p "$GO_JOBS" ./...' in test_runner
           assert 'rm -rf -- "$TEST_ROOT"' in test_runner
           assert 'pg_ctl" -D "$PGDATA" status' in test_runner
-          assert '为避免破坏运行中的数据库，保留目录' in test_runner
+          assert 'PostgreSQL postmaster PID' in test_runner
+          assert '仍存活；保留目录' in test_runner
           assert 'trap - EXIT' in test_runner
           assert 'exit 1' in test_runner
           assert test_runner.index('pg_ctl" -D "$PGDATA" status') < test_runner.index('rm -rf -- "$TEST_ROOT"')
@@ -342,7 +345,13 @@ jobs:
           assert 'BACKUP="$(mktemp -d "/var/backups/s5m-server-install-${STAMP}.XXXXXX")"' in installer
           assert 'if [[ -e /root/S5M-Server-credentials.txt ]]; then cp -a /root/S5M-Server-credentials.txt' in installer
           assert 'cp -a "$BACKUP/S5M-Server-credentials.txt" /root/S5M-Server-credentials.txt' in installer
-          assert installer.index('ROLLBACK_READY=1') < installer.index('ensure_mihomo\n')
+          # The Mihomo function is defined in 10-mihomo.sh, but invoked only
+          # from 30-runtime.sh after 20-transaction.sh has armed rollback.
+          # Verify phase order plus the invocation site, not the definition's
+          # textual position in the concatenated source.
+          assert expected_phases.index("20-transaction.sh") < expected_phases.index("30-runtime.sh")
+          assert "ensure_mihomo" in Path("scripts/server-installer/10-mihomo.sh").read_text(encoding="utf-8")
+          assert "ensure_mihomo" in runtime
           assert installer.index('ROLLBACK_READY=1') < installer.index('chown -R s5m-server:s5m-server "$DB_DIR"')
           assert 'iproute2 util-linux acl)' in installer
           assert 'server-health.json' in installer
@@ -404,6 +413,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y shellcheck
+
+      - name: Test PostgreSQL runner external database guard
+        run: python3 scripts/tests/postgres-test-runner-guard.py
 
       - name: Run ShellCheck errors
         run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/s5m-deploy.sh scripts/tests/deploy-agent-rollback.sh scripts/tests/deploy-s5m-agent-rollback.sh scripts/tests/s5m-deploy-access-message.sh scripts/tests/s5m-deploy-image-identity.sh scripts/host-ingress/install-host-controller.sh scripts/host-ingress/uninstall-host-controller.sh scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh
@@ -473,7 +485,7 @@ jobs:
           go mod tidy
           git diff --exit-code -- go.mod go.sum
           go mod download
-          S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE=1 bash ../scripts/lib/run-postgres-tests.sh "$PWD" 1 1 50
+          S5M_TEST_DATABASE_IS_DISPOSABLE=1 S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE=1 bash ../scripts/lib/run-postgres-tests.sh "$PWD" 1 1 50
           go vet ./...
           CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/S5M-Server .
 
