@@ -4,7 +4,7 @@
 set -Eeuo pipefail
 
 image_ref="${1:?usage: $0 <image-ref>}"
-container="s5m-empty-bootstrap-$RANDOM-$$"
+container="s5m-empty-registration-$RANDOM-$$"
 data_dir="$(mktemp -d)"
 host_port=""
 
@@ -56,7 +56,7 @@ if [[ "$health" != "unhealthy" ]]; then
   exit 1
 fi
 
-# The clean bootstrap is intentionally not a bound/ready DNS service.
+# The clean registration-pending is intentionally not a bound/ready DNS service.
 # The API must report the exact empty-config state accepted by healthcheck.
 docker exec "$container" sh -exc '
   set -eu
