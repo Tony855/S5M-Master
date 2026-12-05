@@ -176,10 +176,12 @@ jobs:
           assert "https://github.com/Tony855/S5M-Master.git" in entry
           assert 'INSTALL_REF="${S5M_INSTALL_REF:-main}"' in entry
           assert 'REPO_DIR="/root/S5M-Master"' in entry
-          assert 'git check-ref-format "$INSTALL_REF"' in entry
+          assert 'git check-ref-format --branch "$INSTALL_REF"' in entry
+          assert 'git check-ref-format "refs/tags/$INSTALL_REF"' in entry
+          assert 'Full immutable commit SHA.' in entry
           assert 'git -C "$REPO_DIR" fetch --force --no-tags origin "$INSTALL_REF"' in entry
           assert 'git -C "$REPO_DIR" checkout --detach --force "$resolved_sha"' in entry
-          assert entry.index("if ! command -v git") < entry.index('git check-ref-format "$INSTALL_REF"')
+          assert entry.index("if ! command -v git") < entry.index('git check-ref-format --branch "$INSTALL_REF"')
           assert 'REPO_BRANCH="main"' not in entry
           assert 'exec bash "$INSTALLER" "$@"' in entry
           assert 'server/main.go' in entry and 'server/go.mod' in entry

@@ -21,9 +21,15 @@ if ! command -v git >/dev/null 2>&1; then
   apt-get install -y -qq git ca-certificates curl >/dev/null || die "Git/CA 证书安装失败。"
 fi
 
-git check-ref-format "$INSTALL_REF" >/dev/null 2>&1 ||
-  [[ "$INSTALL_REF" =~ ^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$ ]] ||
+if [[ "$INSTALL_REF" =~ ^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$ ]]; then
+  : # Full immutable commit SHA.
+elif git check-ref-format --branch "$INSTALL_REF" >/dev/null 2>&1; then
+  : # Branch name (for example: main or release/stable).
+elif git check-ref-format "refs/tags/$INSTALL_REF" >/dev/null 2>&1; then
+  : # Tag name.
+else
   die "S5M_INSTALL_REF 格式无效：$INSTALL_REF"
+fi
 
 if [[ ! -e "$REPO_DIR" ]]; then
   log_info "首次获取 S5M-Master 安装源：$REPO_URL（ref: $INSTALL_REF）"
