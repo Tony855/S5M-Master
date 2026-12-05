@@ -167,6 +167,161 @@ rollback_reprovision_line="$(grep -n 'network-lifecycle.py provision' "$DEPLOY" 
 grep -Fq 'if (( DNS_PORT > 0 )); then' "$DEPLOY"
 grep -Fq 'DNS_PORT 暂不可用：当前 SmartDNS 仅监听容器回环地址' "$DEPLOY"
 
+
+# Business readiness must not confuse Docker healthy with proxy/DNS readiness.
+test_unbound_first_install_enters_registration_mode_automatically() (
+  IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
+  CONTAINER_NAME=s5m-agent
+  HAD_OLD=0
+  DATA_RESET=0
+  BOOTSTRAP_PENDING=0
+  agent_business_readiness() { return 2; }
+  deployment_failed() { echo "first-install registration must not roll back: $*" >&2; exit 1; }
+  handle_agent_business_readiness
+  assert_eq "$BOOTSTRAP_PENDING" 1 "fresh unbound install enters registration mode by default"
+)
+
+test_unbound_upgrade_restores_previous_container() (
+  IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
+  CONTAINER_NAME=s5m-agent
+  HAD_OLD=1
+  DATA_RESET=0
+  BOOTSTRAP_PENDING=0
+  failure_message=""
+  agent_business_readiness() { return 2; }
+  deployment_failed() { failure_message="$1"; }
+  if handle_agent_business_readiness; then
+    echo "unbound upgrade unexpectedly kept the candidate container" >&2
+    exit 1
+  fi
+  [[ "$failure_message" == *"保护原有绑定服务"* ]] || {
+    echo "unbound upgrade did not request rollback: $failure_message" >&2
+    exit 1
+  }
+  assert_eq "$BOOTSTRAP_PENDING" 0 "upgrade never enters first-install registration mode"
+)
+
+test_clean_reinstall_unbound_keeps_registration_mode() (
+  IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
+  CONTAINER_NAME=s5m-agent
+  HAD_OLD=1
+  DATA_RESET=1
+  BOOTSTRAP_PENDING=0
+  agent_business_readiness() { return 2; }
+  deployment_failed() { echo "intentional clean reinstall must keep registration: $*" >&2; exit 1; }
+  handle_agent_business_readiness
+  assert_eq "$BOOTSTRAP_PENDING" 1 "clean reinstall enters registration mode after intentional data reset"
+)
+
+test_bound_route_failure_is_hard_failure() (
+  IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
+  CONTAINER_NAME=s5m-agent
+  docker() {
+    case "$3" in
+      wget) printf '%s\n' '{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true}' ;;
+      /app/s5m-agent) return 2 ;;
+      /healthcheck.sh) echo "DNS healthcheck must not run after route failure" >&2; return 91 ;;
+      *) return 92 ;;
+    esac
+  }
+  if agent_business_readiness; then
+    echo "bound Agent without a usable route unexpectedly passed" >&2
+    exit 1
+  else
+    assert_eq "$?" 1 "bound route failure is a hard readiness failure"
+  fi
+)
+
+test_bound_agent_requires_full_dns_healthcheck() (
+  IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
+  CONTAINER_NAME=s5m-agent
+  healthcheck_calls=0
+  docker() {
+    case "$3" in
+      wget) printf '%s\n' '{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true}' ;;
+      /app/s5m-agent) return 0 ;;
+      /healthcheck.sh) healthcheck_calls=$((healthcheck_calls + 1)); return 1 ;;
+      *) return 92 ;;
+    esac
+  }
+  if agent_business_readiness; then
+    echo "failed DNS healthcheck unexpectedly passed" >&2
+    exit 1
+  else
+    assert_eq "$?" 1 "DNS healthcheck failure blocks deployment"
+  fi
+  assert_eq "$healthcheck_calls" 1 "full DNS healthcheck was executed"
+)
+
+test_bound_agent_passes_only_after_dns_healthcheck() (
+  IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
+  CONTAINER_NAME=s5m-agent
+  healthcheck_calls=0
+  docker() {
+    case "$3" in
+      wget) printf '%s\n' '{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true}' ;;
+      /app/s5m-agent) return 0 ;;
+      /healthcheck.sh) healthcheck_calls=$((healthcheck_calls + 1)); return 0 ;;
+      *) return 92 ;;
+    esac
+  }
+  agent_business_readiness
+  assert_eq "$healthcheck_calls" 1 "full DNS healthcheck passed before readiness"
+)
+
+test_explicit_smartdns_disable_uses_mihomo_healthcheck() (
+  IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
+  CONTAINER_NAME=s5m-agent
+  route_calls=0
+  docker() {
+    case "$3" in
+      wget) printf '%s\n' '{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true}' ;;
+      test) return 0 ;;
+      /healthcheck.sh) return 0 ;;
+      /app/s5m-agent) route_calls=$((route_calls + 1)); return 91 ;;
+      *) return 92 ;;
+    esac
+  }
+  agent_business_readiness
+  assert_eq "$route_calls" 0 "explicit SmartDNS disable skips SmartDNS route guard"
+)
+
+test_no_smartdns_variant_uses_its_image_healthcheck() (
+  IMAGE=ghcr.io/tony855/s5m-master-agent-no-smartdns:latest
+  CONTAINER_NAME=s5m-agent
+  docker() { [[ "$1" == exec && "$2" == "$CONTAINER_NAME" && "$3" == /healthcheck.sh ]]; }
+  agent_business_readiness
+)
+
+test_unbound_first_install_enters_registration_mode_automatically
+test_clean_reinstall_unbound_keeps_registration_mode
+test_unbound_upgrade_restores_previous_container
+test_bound_route_failure_is_hard_failure
+test_bound_agent_requires_full_dns_healthcheck
+test_bound_agent_passes_only_after_dns_healthcheck
+test_no_smartdns_variant_uses_its_image_healthcheck
+
+grep -Fq 'WEB_BIND_IP="0.0.0.0"' "$DEPLOY"
+grep -Fq 'WEB_PORT 必须大于 0' "$DEPLOY"
+! grep -Fq 'ALLOW_DEGRADED_BOOTSTRAP' "$DEPLOY"
+grep -Fq '等待绑定主控' "$DEPLOY"
+grep -Fq 'Agent 注册模式运行中' "$DEPLOY"
+
+HEALTHCHECK="$ROOT/s5m-agent/healthcheck.sh"
+grep -Fq '/app/s5m-agent --validate-smartdns-upstream-for-deployment' "$HEALTHCHECK"
+bootstrap_line="$(grep -n 'Bootstrap pending: Agent is not bound' "$HEALTHCHECK" | cut -d: -f1)"
+route_guard_line="$(grep -n '/app/s5m-agent --validate-smartdns-upstream-for-deployment' "$HEALTHCHECK" | cut -d: -f1)"
+dns_probe_line="$(grep -n 'pidof smartdns' "$HEALTHCHECK" | tail -n1 | cut -d: -f1)"
+[[ -n "$bootstrap_line" && -n "$route_guard_line" && -n "$dns_probe_line" ]]
+(( bootstrap_line < route_guard_line && route_guard_line < dns_probe_line )) || {
+  echo "healthcheck must skip route/DNS readiness while unbound, then validate proxy route before DNS probes" >&2
+  exit 1
+}
+
+REGISTRATION_PAGE="$ROOT/s5m-agent/index.html"
+grep -Fq '等待绑定主控' "$REGISTRATION_PAGE"
+grep -Fq "btn.innerText = data.has_token ? '重新绑定主控' : '绑定主控';" "$REGISTRATION_PAGE"
+
 echo "Agent deployment stop/rollback and DNS ingress guard tests passed"
  
 # Clean-install data must be replaced only after the old container handoff,

@@ -156,28 +156,22 @@ sudo /usr/local/sbin/s5m-agent-deploy
 |---|---|
 | `IMAGE` | `ghcr.io/tony855/s5m-master-agent-smartdns:latest`（部署脚本初始默认值）；首次部署前应改为已验证的正式版本标签 |
 | `CONTAINER_NAME` | `s5m-agent` |
-| `WEB_BIND_IP` | `127.0.0.1`，新部署仅本机访问 |
-| `WEB_PORT` | `80`；设为 `0` 可禁用注册页面端口 |
+| `WEB_BIND_IP` | `0.0.0.0`，注册页面监听所有宿主机网络接口 |
+| `WEB_PORT` | `80`；首次注册期间必须保持大于 `0` |
 | `PROXY_PORT` | `0`，默认不发布 7890 |
 | `DNS_PORT` | 必须为 `0`；当前 SmartDNS 仅监听容器回环 |
 | `DATA_DIR` | `/opt/s5m-agent/data`，必须持久化；与主控数据库目录分开 |
 | `ENABLE_TUN` | `1`；启用时需要 NET_ADMIN 与 `/dev/net/tun` |
 | `PULL_IMAGE` | `1`，部署前拉取所选镜像 |
 
-部署脚本会校验镜像 OCI 来源/版本元数据，并在替换容器前解析不可变 Image ID；启动检查失败时会尝试恢复旧容器。脚本不会自动删除数据目录。不要绕过镜像身份校验，也不要手工先删除旧容器。
+部署脚本会校验镜像 OCI 来源/版本元数据，并在替换容器前解析不可变 Image ID。每次执行都会先暂存旧 `DATA_DIR`，再创建干净运行目录；候选容器完成启动及 ingress 验收后才清理旧数据备份，失败时恢复旧数据和旧容器。该流程会清除原有 Agent 绑定配置，重新安装后需要再次绑定主控。执行前请先备份需要保留的数据。不要绕过镜像身份校验，也不要手工先删除旧容器。
 
 如需使用无 SmartDNS 版本，请只选择该仓库对应的官方无 SmartDNS 镜像，并保持 SmartDNS 专属功能关闭。以下为部署脚本的可变默认标签，生产环境应替换为已验证的正式版本标签或 digest：
 `ghcr.io/tony855/s5m-master-agent-no-smartdns:latest`。
 
 ### 3.3 管理页面访问
 
-新部署默认只监听宿主机回环地址。远程管理员可使用 SSH 本地端口转发，例如：
-
-```bash
-ssh -L 18080:127.0.0.1:80 user@AGENT_NODE
-```
-
-然后在本机浏览器打开 `http://127.0.0.1:18080/`。如需 LAN 管理，显式设置 `WEB_BIND_IP` 为受信任的 LAN 地址，并在主机/上游防火墙限制管理来源；不要直接绑定公网地址。
+新部署注册页面默认绑定 `0.0.0.0:80`，首次安装后可直接在浏览器打开 `http://AGENT_HOST:80/` 完成主控绑定。该地址监听所有宿主机网络接口；必须通过主机/上游防火墙限制可信管理来源，禁止将注册页面无保护地暴露给不可信公网。
 
 ### 3.4 验证
 
@@ -195,7 +189,7 @@ curl -fsS http://127.0.0.1:80/api/hostname
 ## 4. Agent 与主控绑定
 
 1. 在主控管理页面创建该节点的注册授权密钥。
-2. 通过 SSH 隧道或受保护的管理网络打开 Agent 注册页面。
+2. 直接打开 `http://AGENT_HOST:80/`；注册页面默认监听 `0.0.0.0`。请确保防火墙仅允许可信管理来源访问。
 3. 填写主控完整 HTTPS 地址和该节点授权密钥，提交绑定。
 4. 返回主控节点列表确认节点已注册。
 5. 至少等待一个心跳周期，确认在线状态、心跳和状态上报持续正常。
@@ -241,7 +235,7 @@ sudo tar -czf /var/backups/s5m/agent-data-$(date +%F-%H%M).tar.gz -C "$(dirname 
 | 主控安装失败 | 检查安装器终端输出、`journalctl -u s5m-server`、PostgreSQL 服务与数据库连接 |
 | HTTPS 健康检查失败 | 检查 DNS、80/443、安全组、Nginx 配置、证书和 certbot timer |
 | Agent 容器无法启动 | `docker logs s5m-agent`；核对架构、镜像身份、目录权限、TUN 设备和配置 |
-| Agent 注册页面无法访问 | 检查 `WEB_BIND_IP`、`WEB_PORT`、SSH 隧道和防火墙 |
+| Agent 注册页面无法访问 | 检查 Agent 容器端口映射、`WEB_PORT` 和防火墙来源规则 |
 | 节点绑定但离线 | 检查主控 HTTPS 可达性、系统时间、Token、Agent 日志和心跳 |
 | SmartDNS 端口映射无响应 | 当前 6053 只监听容器回环；`DNS_PORT` 必须保持 0，不能当作 LAN DNS 服务 |
 

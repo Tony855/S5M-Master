@@ -76,7 +76,7 @@ CONTAINER_NAME="s5m-agent"
 S5M_HOSTNAME=""
 BIND_IP="0.0.0.0"
 # Agent registration UI/API is local-only on fresh installs; use SSH tunnel or explicitly bind a trusted LAN IP.
-WEB_BIND_IP="127.0.0.1"
+WEB_BIND_IP="0.0.0.0"
 WEB_PORT="80"
 # 代理端口默认不映射；启用时默认只绑定本机回环地址。
 PROXY_PORT="0"
@@ -149,8 +149,8 @@ IMAGE="${IMAGE:-ghcr.io/tony855/s5m-master-agent-smartdns:latest}"
 CONTAINER_NAME="${CONTAINER_NAME:-s5m-agent}"
 S5M_HOSTNAME="${S5M_HOSTNAME:-$(hostname)}"
 BIND_IP="${BIND_IP:-0.0.0.0}"
-# Legacy config files without WEB_BIND_IP retain their previous BIND_IP behavior.
-WEB_BIND_IP="${WEB_BIND_IP:-$BIND_IP}"
+# Registration must be reachable immediately after first install; bind the UI/API on all host interfaces.
+WEB_BIND_IP="0.0.0.0"
 WEB_PORT="${WEB_PORT:-80}"
 PROXY_PORT="${PROXY_PORT:-0}"
 # Legacy config files without PROXY_BIND_IP retain their previous BIND_IP behavior.
@@ -170,6 +170,7 @@ valid_port() {
   (( p >= 0 && p <= 65535 )) || die "$name 超出范围。"
 }
 valid_port "$WEB_PORT" WEB_PORT
+(( WEB_PORT > 0 )) || die "WEB_PORT 必须大于 0，首次注册页面不能禁用。"
 valid_port "$PROXY_PORT" PROXY_PORT
 valid_port "$DNS_PORT" DNS_PORT
 # SmartDNS currently binds only to container loopback (127.0.0.1/[::1]).
@@ -342,6 +343,7 @@ HAD_OLD=0
 NEW_STARTED=0
 DEPLOY_OK=0
 ROLLBACK_ARMED=0
+BOOTSTRAP_PENDING=0
 # Every invocation is a clean Agent install: keep host deployment settings in
 # CONFIG_FILE, but replace the mounted runtime DATA_DIR (including config.yaml).
 # Move the old directory aside on the same filesystem so rollback is atomic.
@@ -437,6 +439,50 @@ except Exception as exc:
 PY
 }
 
+# Docker HEALTHCHECK intentionally keeps a clean, unbound Agent available for registration.
+# A first install or deliberate data reset is a normal registration state; DNS remains fail-closed.
+agent_business_readiness() {
+  local config_json
+  if [[ "$IMAGE" == *no-smartdns* ]]; then
+    docker exec "$CONTAINER_NAME" /healthcheck.sh >/dev/null 2>&1 || return 1
+    return 0
+  fi
+  config_json="$(docker exec "$CONTAINER_NAME" wget -q -T 3 -O - http://127.0.0.1:80/api/config)" || return 1
+  if printf '%s' "$config_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("config_exists") is False and d.get("config_readable") is True and d.get("config_valid") is True and d.get("has_token") is False else 1)' >/dev/null 2>&1; then
+    return 2
+  fi
+  if docker exec "$CONTAINER_NAME" test -f /data/smartdns.disabled >/dev/null 2>&1; then
+    docker exec "$CONTAINER_NAME" /healthcheck.sh >/dev/null 2>&1 || return 1
+    return 0
+  fi
+  docker exec "$CONTAINER_NAME" /app/s5m-agent --validate-smartdns-upstream-for-deployment >/dev/null 2>&1 || return 1
+  docker exec "$CONTAINER_NAME" /healthcheck.sh >/dev/null 2>&1 || return 1
+  return 0
+}
+
+# An unbound first install or explicit clean reinstall keeps the registration UI.
+# If data was not deliberately reset, an unbound replacement is unexpected and rolls back.
+handle_agent_business_readiness() {
+  local readiness_status
+  if agent_business_readiness; then
+    log "Agent 生产就绪检查通过（代理路由、SmartDNS 配置与容器内 DNS 健康检查均通过）。"
+    return 0
+  else
+    readiness_status=$?
+  fi
+
+  if [[ "$readiness_status" == "2" && ( "$HAD_OLD" == "0" || "$DATA_RESET" == "1" ) ]]; then
+    BOOTSTRAP_PENDING=1
+    log "等待绑定主控：注册页面已启动并保留；绑定后 Docker 健康检查将重新执行代理路由、SmartDNS 配置与完整 DNS 健康检查。DNS 保持 fail-closed，当前尚未生产就绪。"
+    return 0
+  fi
+  if [[ "$readiness_status" == "2" ]]; then
+    deployment_failed "未执行数据重置但候选容器意外未绑定主控；为保护原有绑定服务，已回滚旧容器。"
+    return 1
+  fi
+  deployment_failed "Agent 生产就绪验收失败（配置应用、代理路由或 DNS 健康检查未通过），已回滚旧容器（如存在）。"
+  return 1
+}
 if docker container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
   HAD_OLD=1
   log "暂存旧容器：$CONTAINER_NAME"
@@ -495,6 +541,8 @@ for _ in $(seq 1 60); do
 done
 (( ready == 1 )) || deployment_failed "等待新容器启动超时，已回滚旧容器（如存在）。"
 
+handle_agent_business_readiness
+
 # If per-client ingress was explicitly requested, do not discard the rollback
 # container until the routed network lifecycle has completed successfully.
 previous_container=""
@@ -528,4 +576,8 @@ printf '\n配置文件：%s\n数据目录：%s\n' "$CONFIG_FILE" "$DATA_DIR"
 if [[ "$ENABLE_PER_CLIENT_INGRESS" == "1" ]]; then
   log "Per-client DNS ingress 端口仅绑定宿主机 loopback；配置仍需上游路由器静态路由和真实 LAN UDP/TCP 源地址验收。"
 fi
-log "部署流程完成。"
+if (( BOOTSTRAP_PENDING )); then
+  log "Agent 注册模式运行中：等待绑定主控；代理路由、SmartDNS 与 DNS 完整验收尚未通过，DNS 保持 fail-closed。"
+else
+  log "Agent 生产就绪：代理路由、SmartDNS 配置与 DNS 健康检查全部通过。"
+fi

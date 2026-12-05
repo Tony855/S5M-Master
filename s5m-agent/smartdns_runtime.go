@@ -233,6 +233,49 @@ func validateSmartDNSUpstreamRoute(data []byte) error {
 	return errSmartDNSUpstreamRouteNotReady
 }
 
+
+ // validateSmartDNSUpstreamRouteForDeployment rejects the CI-only DIRECT exceptions
+ // accepted by the service-start validator. Production deployment must never claim
+ // DNS readiness when SmartDNS can bypass its configured proxy route.
+ func validateSmartDNSUpstreamRouteForDeployment(data []byte) error {
+  if err := validateSmartDNSUpstreamRoute(data); err != nil {
+   return err
+  }
+  var config map[string]any
+  if err := yaml.Unmarshal(data, &config); err != nil {
+   return fmt.Errorf("解析 Mihomo SmartDNS 部署路由失败: %w", err)
+  }
+  values, _ := config["rules"].([]any)
+  hasSmartDNSProcessRule := false
+  for _, raw := range values {
+   rule, ok := raw.(string)
+   if !ok { continue }
+   parts := strings.Split(rule, ",")
+   if len(parts) < 3 { continue }
+   kind := strings.TrimSpace(parts[0])
+   match := strings.TrimSpace(parts[1])
+   target := strings.TrimSpace(parts[2])
+   if strings.EqualFold(kind, "PROCESS-NAME") && strings.EqualFold(match, "smartdns") {
+    hasSmartDNSProcessRule = true
+    if strings.EqualFold(target, "DIRECT") {
+     return fmt.Errorf("%w: production deployment forbids PROCESS-NAME,smartdns,DIRECT", errSmartDNSUpstreamRouteNotReady)
+    }
+   }
+  }
+  if !hasSmartDNSProcessRule {
+   for i := len(values)-1; i >= 0; i-- {
+    rule, ok := values[i].(string)
+    if !ok { continue }
+    parts := strings.Split(rule, ",")
+    if len(parts) >= 2 && strings.EqualFold(strings.TrimSpace(parts[0]), "MATCH") &&
+     strings.EqualFold(strings.TrimSpace(parts[1]), "DIRECT") {
+     return fmt.Errorf("%w: production deployment forbids terminal MATCH,DIRECT without a SmartDNS proxy rule", errSmartDNSUpstreamRouteNotReady)
+    }
+   }
+  }
+  return nil
+ }
+ 
 func validateSmartDNSUpstreamRouteBeforeServiceStart() error {
 	data, err := os.ReadFile(mihomoConfigPath())
 	if err != nil { return fmt.Errorf("读取 Mihomo 配置失败: %w", err) }

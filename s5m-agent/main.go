@@ -3174,6 +3174,12 @@ func serveAgentRegistrationPage(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, "/app/index.html")
 }
 
+func validateSmartDNSUpstreamRouteForDeploymentBeforeServiceStart() error {
+ data, err := os.ReadFile(mihomoConfigPath())
+ if err != nil { return fmt.Errorf("读取 Mihomo 配置失败: %w", err) }
+ return validateSmartDNSUpstreamRouteForDeployment(data)
+}
+
 func main() {
 	if len(os.Args) == 3 && os.Args[1] == "--check-controller-dns" {
 		if err := checkAgentControlPlaneDNS(os.Args[2]); err != nil {
@@ -3190,6 +3196,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "--validate-smartdns-upstream-for-deployment" {
+  if err := validateSmartDNSUpstreamRouteForDeploymentBeforeServiceStart(); err != nil {
+   fmt.Fprintf(os.Stderr, "SmartDNS deployment route guard rejected readiness: %v\\n", err)
+   os.Exit(1)
+  }
+  return
+ }
 	if len(os.Args) == 2 && os.Args[1] == "--validate-smartdns-ingress-before-service" {
 		if err := validateSmartDNSIngressBeforeServiceStart(); err != nil {
 			fmt.Fprintf(os.Stderr, "SmartDNS ingress service guard rejected startup: %v\\n", err)

@@ -9,8 +9,8 @@ compose_files=(
 for compose_file in "${compose_files[@]}"; do
   [[ -f "$compose_file" ]] || { echo "missing $compose_file" >&2; exit 1; }
 
-  grep -Fq '      - "${WEB_BIND_IP:-127.0.0.1}:${WEB_PORT:-80}:80"' "$compose_file" || {
-    echo "$compose_file management UI must bind to loopback by default" >&2
+  grep -Fq '      - "${WEB_BIND_IP:-0.0.0.0}:${WEB_PORT:-80}:80"' "$compose_file" || {
+    echo "$compose_file registration UI must bind to all host interfaces by default" >&2
     exit 1
   }
 

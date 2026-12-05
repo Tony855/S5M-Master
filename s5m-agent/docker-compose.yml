@@ -7,9 +7,8 @@ services:
       # Pass the host OS hostname; otherwise Docker may expose the container ID.
       S5M_HOSTNAME: ${S5M_HOSTNAME:-}
     ports:
-      # Management UI is loopback-only by default. Set WEB_BIND_IP explicitly
-      # when a reverse proxy on another host must reach this service.
-      - "${WEB_BIND_IP:-127.0.0.1}:${WEB_PORT:-80}:80"
+      # Registration UI is reachable on all host interfaces by default; restrict access with the host firewall.
+      - "${WEB_BIND_IP:-0.0.0.0}:${WEB_PORT:-80}:80"
     volumes:
       - ./data:/data
     # TUN is enabled by default in generated node configs; grant the required
