@@ -26,15 +26,12 @@ S5M_DATABASE_ADMIN_URL=$S5M_DATABASE_ADMIN_URL
 S5M_CONFIG=$DB_DIR/config.yaml
 S5M_BACKUP=$DB_DIR/backups
 S5M_ADMIN_USER=admin
-S5M_ADMIN_PASSWORD=$ADMIN_PASS
 S5M_JWT_SECRET=$(openssl rand -hex 32)
 MIHOMO_API=http://127.0.0.1:8088
 MIHOMO_SECRET=$(openssl rand -hex 24)
 MIHOMO_CONFIG_PATH=$DB_DIR/config.yaml
 ENVEOF
   chmod 0600 "$ENV_FILE"
-  printf '用户名: admin\n密码: %s\n' "$ADMIN_PASS" > /root/S5M-Server-credentials.txt
-  chmod 0600 /root/S5M-Server-credentials.txt
 fi
 
 # 旧 env 补齐字段；HTTPS 模式下强制 S5M_ADDR 指向本地后端端口
