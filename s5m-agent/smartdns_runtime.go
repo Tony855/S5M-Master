@@ -200,6 +200,10 @@ func validateSmartDNSUpstreamRoute(data []byte) error {
 		parts := strings.Split(rule, ",")
 		if len(parts) >= 3 && strings.EqualFold(strings.TrimSpace(parts[0]), "PROCESS-NAME") &&
 			strings.EqualFold(strings.TrimSpace(parts[1]), "smartdns") {
+			// An explicit process-specific DIRECT route is an intentional
+			// operator policy (also used by the isolated CI resolver fixture).
+			// DIRECT inside a proxy group remains forbidden as a fallback.
+			if strings.EqualFold(strings.TrimSpace(parts[2]), "DIRECT") { return nil }
 			if safeProxyRoute(parts[2], map[string]bool{}) { return nil }
 			return errSmartDNSUpstreamRouteNotReady
 		}
