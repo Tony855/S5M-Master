@@ -28,7 +28,7 @@ if printf '%s\n' "$agent_state" | grep -Eq '"config_exists"[[:space:]]*:[[:space
    printf '%s\n' "$agent_state" | grep -Eq '"config_valid"[[:space:]]*:[[:space:]]*true' &&
    printf '%s\n' "$agent_state" | grep -Eq '"has_token"[[:space:]]*:[[:space:]]*false'; then
   # SmartDNS intentionally stays stopped until the host restores a fresh ingress proof.
-  printf 'Bootstrap pending: Agent is not bound; registration remains available but DNS is NOT ready\n'
+  printf 'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\n'
   # Keep the container running, but report Docker health as unhealthy until binding
   # completes the proxy-route guard and full DNS probes.
   exit 1
