@@ -146,6 +146,7 @@ func validateAgentSmartDNSDNSMode(mihomoYAML []byte, enabled bool) error {
 }
 
 
+
 var errSmartDNSUpstreamRouteNotReady = errors.New("SmartDNS 尚无可用的 fail-closed 代理出口路由")
 
 func validateSmartDNSUpstreamRoute(data []byte) error {
@@ -178,27 +179,37 @@ func validateSmartDNSUpstreamRoute(data []byte) error {
 	if values, ok := config["rules"].([]any); ok {
 		for _, raw := range values { if rule, ok := raw.(string); ok { rules = append(rules, rule) } }
 	}
-	var reachesProxy func(string, map[string]bool) bool
-	reachesProxy = func(target string, visiting map[string]bool) bool {
+	// Every possible group member must resolve to a real proxy. A single
+	// DIRECT/REJECT/unknown member makes the group unsafe for DNS egress.
+	var safeProxyRoute func(string, map[string]bool) bool
+	safeProxyRoute = func(target string, visiting map[string]bool) bool {
 		target = strings.TrimSpace(target)
-		if target == "" || strings.EqualFold(target, "DIRECT") || strings.EqualFold(target, "REJECT") || strings.EqualFold(target, "REJECT-DROP") { return false }
+		if target == "" || strings.EqualFold(target, "DIRECT") || strings.EqualFold(target, "REJECT") ||
+			strings.EqualFold(target, "REJECT-DROP") { return false }
 		if proxyNames[target] { return true }
-		members, ok := groups[target]; if !ok || visiting[target] { return false }
-		visiting[target] = true; defer delete(visiting, target)
-		for _, member := range members { if reachesProxy(member, visiting) { return true } }
-		return false
+		members, ok := groups[target]
+		if !ok || len(members) == 0 || visiting[target] { return false }
+		visiting[target] = true
+		defer delete(visiting, target)
+		for _, member := range members {
+			if !safeProxyRoute(member, visiting) { return false }
+		}
+		return true
 	}
 	for _, rule := range rules {
 		parts := strings.Split(rule, ",")
-		if len(parts) >= 3 && strings.EqualFold(strings.TrimSpace(parts[0]), "PROCESS-NAME") && strings.EqualFold(strings.TrimSpace(parts[1]), "smartdns") {
-			if reachesProxy(parts[2], map[string]bool{}) { return nil }
+		if len(parts) >= 3 && strings.EqualFold(strings.TrimSpace(parts[0]), "PROCESS-NAME") &&
+			strings.EqualFold(strings.TrimSpace(parts[1]), "smartdns") {
+			if safeProxyRoute(parts[2], map[string]bool{}) { return nil }
 			return errSmartDNSUpstreamRouteNotReady
 		}
 	}
+	// Return-to-destination routing may omit a process rule. It is acceptable
+	// only when the terminal MATCH policy still resolves exclusively to proxies.
 	for i := len(rules)-1; i >= 0; i-- {
 		parts := strings.Split(rules[i], ",")
 		if len(parts) >= 2 && strings.EqualFold(strings.TrimSpace(parts[0]), "MATCH") {
-			if reachesProxy(parts[1], map[string]bool{}) { return nil }
+			if safeProxyRoute(parts[1], map[string]bool{}) { return nil }
 			return errSmartDNSUpstreamRouteNotReady
 		}
 	}
