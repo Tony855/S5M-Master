@@ -78,7 +78,7 @@ docker exec "$container" sh -exc '
 '
 
 host_port="$(docker port "$container" 80/tcp | sed 's/.*://')"
-curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:\${host_port}/" | grep -Fq '等待绑定主控'
-curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:\${host_port}/api/config" >/dev/null
+curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:${host_port}/" | grep -Fq '等待绑定主控'
+curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:${host_port}/api/config" >/dev/null
 
 echo "PASS: fresh empty volume remains running and unhealthy, registration UI is reachable, SmartDNS is fail-closed"
