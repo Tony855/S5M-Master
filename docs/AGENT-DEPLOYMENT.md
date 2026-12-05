@@ -20,7 +20,7 @@ chmod 0755 /usr/local/sbin/s5m-agent-deploy
 | `CONTAINER_NAME` | `s5m-agent` | 容器名称 |
 | `S5M_HOSTNAME` | 空（自动使用系统 hostname） | Agent 上报主机名 |
 | `BIND_IP` | `0.0.0.0` | DNS 端口等通用宿主机绑定地址 |
-| `WEB_BIND_IP` | `127.0.0.1`（新配置） | Agent 注册管理页面/API 独立绑定地址 |
+| `WEB_BIND_IP` | `0.0.0.0` | Agent 注册管理页面/API 监听所有宿主机网络接口，首次安装后可直接访问 |
 | `WEB_PORT` | `80` | 映射容器 Web 端口；设为 `0` 禁用 |
 | `PROXY_PORT` | `0` | 映射容器代理端口 7890；设为 `0` 禁用 |
 | `PROXY_BIND_IP` | `127.0.0.1`（新配置） | 代理端口独立绑定地址；旧配置缺少此项时沿用 `BIND_IP`，保持升级兼容 |
@@ -30,7 +30,7 @@ chmod 0755 /usr/local/sbin/s5m-agent-deploy
 | `ENABLE_TUN` | `1` | 默认启用 TUN；设为 `0` 可关闭，启用时需要 NET_ADMIN 和 /dev/net/tun |
 | `EXTRA_ENV_FILE` | 空 | 可选 Docker env-file 路径 |
 | `PULL_IMAGE` | `1` | 是否先拉取镜像；设为 `0` 使用本地镜像 |
-| `ALLOW_DEGRADED_BOOTSTRAP` | `0` | 首次未绑定时是否允许仅启动注册控制面；设为 `1` 会明确标记为降级，不代表代理/DNS 已就绪 |
+
 
 ## Compose 镜像版本固定与覆盖
 
@@ -69,7 +69,7 @@ docker compose up -d
 
 部署脚本不会再把 Docker 的 `healthy` 状态直接当作生产就绪。已绑定的 SmartDNS Agent 必须通过 SmartDNS 代理路由配置校验，并且容器内完整 DNS 健康检查成功，部署事务才会提交并删除旧容器备份。无可用代理出口、Mihomo 配置校验失败或 SmartDNS DNS 探测失败都会触发失败回滚；不会关闭 fail-closed 或切换 DIRECT 来绕过检查。
 
-全新安装的 SmartDNS Agent 尚未绑定主控时，注册控制面可以按需单独启动，但默认 `ALLOW_DEGRADED_BOOTSTRAP=0` 会拒绝将其作为成功部署。若确实要先启动注册页面，再从主控完成绑定，可在 `/etc/default/s5m-agent-smartdns` 显式设置 `ALLOW_DEGRADED_BOOTSTRAP=1` 后重新部署。此时脚本只报告“降级引导状态”，不输出“部署流程完成”；代理出口和 SmartDNS 仍未就绪，DNS 保持 fail-closed。绑定主控并收到有效代理配置后，再执行部署以完成生产就绪验收。
+全新安装的 SmartDNS Agent 启动后会自动检测是否已绑定主控。若尚未绑定，部署脚本会保留容器和注册页面，页面状态显示“等待绑定主控”，无需设置任何降级环境变量，也不会回滚首次安装容器。注册页面默认映射到宿主机 `0.0.0.0:80`，可直接通过 `http://AGENT_HOST:80` 访问。此时 Agent 尚未生产就绪，代理/DNS 保持 fail-closed，不会宣称 DNS 已就绪。完成主控绑定并收到配置后，Agent 执行代理路由、SmartDNS 配置和完整 DNS 健康检查；全部通过后才进入生产就绪状态。首次安装注册状态不会被当作生产部署成功。升级时若候选容器意外变成未绑定状态，则回滚并恢复原容器，保护已有绑定。
 
 ## 自定义环境变量
 
@@ -92,8 +92,8 @@ EXTRA_ENV_FILE="/etc/s5m-agent-smartdns.env"
 
 - 代理端口默认不发布（`PROXY_PORT=0`）。新配置即使启用 `PROXY_PORT`，也默认只绑定 `127.0.0.1`；需要 LAN 客户端访问时，显式设置 `PROXY_BIND_IP` 为指定 LAN 地址，并配置防火墙来源 IP 白名单或 Mihomo 代理认证。不要绑定 `0.0.0.0` 后直接暴露公网。
 - 为兼容旧部署，已有配置文件若没有 `PROXY_BIND_IP`，升级脚本继续沿用原来的 `BIND_IP`，不会擅自把既有 7890 映射改成回环地址。
-- Agent 注册页面和 `/api/bind` 会改变节点主控地址及注册凭据。新配置默认将 Web 端口绑定到 `127.0.0.1`，建议通过 SSH 本地转发或受认证的反向代理访问。确需 LAN 访问时，显式设置 `WEB_BIND_IP` 为可信 LAN 地址并配置防火墙白名单；不要直接暴露到公网。
-- 为兼容旧部署，已有配置文件若没有 `WEB_BIND_IP`，升级脚本继续沿用原来的 `BIND_IP`，不会擅自改变既有 Web 端口映射。
+- Agent 注册页面和 `/api/bind` 会改变节点主控地址及注册凭据。注册页面默认绑定 `0.0.0.0`，即所有宿主机网络接口；部署后应通过防火墙限制可信管理来源，避免将注册页面直接暴露给不可信公网。
+- `WEB_BIND_IP` 由部署脚本固定为 `0.0.0.0`，确保首次安装时注册页面可直接访问。
 - Agent 内部 API 端口 8088 不会映射到宿主机。
 - SmartDNS 当前只监听容器回环地址（`127.0.0.1` / `::1`）。旧版 `DNS_PORT` 的 Docker 端口映射并不能到达该监听，因此部署脚本现在拒绝任何非零 `DNS_PORT`，避免用户误以为 LAN DNS 已经可用。只有独立 DNS ingress 完成来源 IP 保留、UDP/TCP、IPv4/IPv6 和真实客户端出口验收后，才会重新开放 LAN DNS 发布。
 - TUN 默认启用。部署前确认宿主机存在 `/dev/net/tun`；脚本会授予容器 NET_ADMIN 和设备映射。若需关闭，显式设置 `ENABLE_TUN=0`。
