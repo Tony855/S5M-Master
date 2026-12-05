@@ -75,8 +75,8 @@ IMAGE="ghcr.io/tony855/s5m-master-agent-smartdns:latest"
 CONTAINER_NAME="s5m-agent"
 S5M_HOSTNAME=""
 BIND_IP="0.0.0.0"
-# Agent registration UI/API is local-only on fresh installs; use SSH tunnel or explicitly bind a trusted LAN IP.
-WEB_BIND_IP="127.0.0.1"
+# Agent registration UI/API is reachable on all host interfaces for first-time registration.
+WEB_BIND_IP="0.0.0.0"
 WEB_PORT="80"
 # 代理端口默认不映射；启用时默认只绑定本机回环地址。
 PROXY_PORT="0"
@@ -91,8 +91,6 @@ ENABLE_PER_CLIENT_INGRESS="0"
 ENABLE_PER_CLIENT_INGRESS_IPV6="0"
 EXTRA_ENV_FILE=""
 PULL_IMAGE="1"
-# Permit an explicitly acknowledged first-install control-plane-only bootstrap.
-ALLOW_DEGRADED_BOOTSTRAP="0"
 CONFIG
   chmod 600 "$CONFIG_FILE"
   log "已生成配置文件：$CONFIG_FILE"
@@ -151,8 +149,8 @@ IMAGE="${IMAGE:-ghcr.io/tony855/s5m-master-agent-smartdns:latest}"
 CONTAINER_NAME="${CONTAINER_NAME:-s5m-agent}"
 S5M_HOSTNAME="${S5M_HOSTNAME:-$(hostname)}"
 BIND_IP="${BIND_IP:-0.0.0.0}"
-# Legacy config files without WEB_BIND_IP retain their previous BIND_IP behavior.
-WEB_BIND_IP="${WEB_BIND_IP:-$BIND_IP}"
+# Registration must be reachable immediately after first install; bind the UI/API on all host interfaces.
+WEB_BIND_IP="0.0.0.0"
 WEB_PORT="${WEB_PORT:-80}"
 PROXY_PORT="${PROXY_PORT:-0}"
 # Legacy config files without PROXY_BIND_IP retain their previous BIND_IP behavior.
@@ -165,7 +163,6 @@ ENABLE_PER_CLIENT_INGRESS="${ENABLE_PER_CLIENT_INGRESS:-0}"
 ENABLE_PER_CLIENT_INGRESS_IPV6="${ENABLE_PER_CLIENT_INGRESS_IPV6:-0}"
 EXTRA_ENV_FILE="${EXTRA_ENV_FILE:-}"
 PULL_IMAGE="${PULL_IMAGE:-1}"
-ALLOW_DEGRADED_BOOTSTRAP="${ALLOW_DEGRADED_BOOTSTRAP:-0}"
 
 valid_port() {
   local p="$1" name="$2"
@@ -223,7 +220,6 @@ PY
   [[ "$?" == "0" ]] || die "IPv6 routed ingress prerequisites are not satisfied; refusing container replacement."
 fi
 [[ "$PULL_IMAGE" == "0" || "$PULL_IMAGE" == "1" ]] || die "PULL_IMAGE 只能是 0 或 1。"
-[[ "$ALLOW_DEGRADED_BOOTSTRAP" == "0" || "$ALLOW_DEGRADED_BOOTSTRAP" == "1" ]] || die "ALLOW_DEGRADED_BOOTSTRAP 只能是 0 或 1。"
 [[ "$BIND_IP" =~ ^[0-9a-fA-F:.]+$ ]] || die "BIND_IP 格式不正确。"
 if (( WEB_PORT > 0 )); then
   [[ "$WEB_BIND_IP" =~ ^[0-9a-fA-F:.]+$ ]] || die "WEB_BIND_IP 格式不正确。"
@@ -346,7 +342,7 @@ HAD_OLD=0
 NEW_STARTED=0
 DEPLOY_OK=0
 ROLLBACK_ARMED=0
-DEGRADED_BOOTSTRAP=0
+BOOTSTRAP_PENDING=0
 restore_previous() {
   if (( NEW_STARTED )); then
     if docker container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
@@ -489,22 +485,32 @@ for _ in $(seq 1 60); do
 done
 (( ready == 1 )) || deployment_failed "等待新容器启动超时，已回滚旧容器（如存在）。"
 
-# Require business-level readiness before committing the deployment transaction.
-# A fresh unbound SmartDNS Agent is a deliberate exception only when the operator
-# explicitly opts in; it remains visibly degraded and is never reported as ready.
-if agent_business_readiness; then
-  log "Agent 业务就绪检查通过（SmartDNS 代理路由配置与容器内 DNS 健康检查均通过）。"
-else
-  readiness_status=$?
-  if [[ "$readiness_status" == "2" && "$ALLOW_DEGRADED_BOOTSTRAP" == "1" ]]; then
-    DEGRADED_BOOTSTRAP=1
-    log "警告：首次安装尚未绑定主控；仅保留注册控制面，代理出口与 SmartDNS 尚未就绪。DNS 保持 fail-closed。"
-  elif [[ "$readiness_status" == "2" ]]; then
-    deployment_failed "Agent 尚未绑定主控。若要仅启动注册控制面，请显式设置 ALLOW_DEGRADED_BOOTSTRAP=1；DNS 仍保持 fail-closed。"
+# An unbound first install is a normal registration state, not a degraded feature.
+# Keep the container and registration UI. Only a genuinely fresh install may enter
+# this state; an unbound replacement must roll back to protect the previous service.
+handle_agent_business_readiness() {
+  local readiness_status
+  if agent_business_readiness; then
+    log "Agent 生产就绪检查通过（代理路由、SmartDNS 配置与容器内 DNS 健康检查均通过）。"
+    return 0
   else
-    deployment_failed "Agent 业务就绪检查失败（配置应用、SmartDNS 代理路由或 DNS 检查未通过），已回滚旧容器（如存在）。"
+    readiness_status=$?
   fi
-fi
+
+  if [[ "$readiness_status" == "2" && "$HAD_OLD" == "0" ]]; then
+    BOOTSTRAP_PENDING=1
+    log "等待绑定主控：注册页面已启动并保留；绑定后将重新执行代理路由、SmartDNS 配置与 DNS 健康检查。DNS 保持 fail-closed，当前尚未生产就绪。"
+    return 0
+  fi
+  if [[ "$readiness_status" == "2" ]]; then
+    deployment_failed "升级候选容器未绑定主控；为保护原有绑定服务，已回滚旧容器。"
+    return 1
+  fi
+  deployment_failed "Agent 生产就绪验收失败（配置应用、代理路由或 DNS 健康检查未通过），已回滚旧容器（如存在）。"
+  return 1
+}
+
+handle_agent_business_readiness
 
 # If per-client ingress was explicitly requested, do not discard the rollback
 # container until the routed network lifecycle has completed successfully.
@@ -530,8 +536,8 @@ printf '\n配置文件：%s\n数据目录：%s\n' "$CONFIG_FILE" "$DATA_DIR"
 if [[ "$ENABLE_PER_CLIENT_INGRESS" == "1" ]]; then
   log "Per-client DNS ingress 端口仅绑定宿主机 loopback；配置仍需上游路由器静态路由和真实 LAN UDP/TCP 源地址验收。"
 fi
-if (( DEGRADED_BOOTSTRAP )); then
-  log "部署已启动，但处于降级引导状态；尚未通过代理出口与 DNS 生产就绪验收。"
+if (( BOOTSTRAP_PENDING )); then
+  log "Agent 注册模式运行中：等待绑定主控；代理路由、SmartDNS 与 DNS 完整验收尚未通过，DNS 保持 fail-closed。"
 else
-  log "部署流程完成。"
+  log "Agent 生产就绪：代理路由、SmartDNS 配置与 DNS 健康检查全部通过。"
 fi
