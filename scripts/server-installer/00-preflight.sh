@@ -276,7 +276,7 @@ if ss -lntp 2>/dev/null | grep -Eq "[:.]${PORT_TO_USE}[[:space:]]"; then
     OLD_PID="$(ss -lntp 2>/dev/null | grep -E "[:.]${PORT_TO_USE}[[:space:]]" | grep -oP 'pid=\K[0-9]+' | head -n1 || true)"
     OLD_CMD="$(ps -p "$OLD_PID" -o comm= 2>/dev/null || true)"
     if [[ "$OLD_CMD" == *"S5M-Server"* ]]; then
-        echo "ℹ️ 检测到现有 S5M-Server（PID: $OLD_PID），保留进程，不强制停止。"
+        echo "ℹ️ 检测到现有 S5M-Server（PID: ${OLD_PID}），保留进程，不强制停止。"
     elif [[ "$OLD_CMD" == *"nginx"* && "$PORT_TO_USE" == "80" ]]; then
         echo "ℹ️ 端口 80 是现有 Nginx 的公共入口；不将其误判为 S5M 后端冲突。"
     else
