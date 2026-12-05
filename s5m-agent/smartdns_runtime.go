@@ -210,6 +210,19 @@ func validateSmartDNSUpstreamRoute(data []byte) error {
 		parts := strings.Split(rules[i], ",")
 		if len(parts) >= 2 && strings.EqualFold(strings.TrimSpace(parts[0]), "MATCH") {
 			if safeProxyRoute(parts[1], map[string]bool{}) { return nil }
+			// Return-to-China mode intentionally sends overseas DNS upstreams
+			// direct, but China-bound upstreams must still use a real proxy.
+			if strings.EqualFold(strings.TrimSpace(parts[1]), "DIRECT") {
+				for _, route := range rules {
+					destination := strings.Split(route, ",")
+					if len(destination) >= 3 &&
+						strings.EqualFold(strings.TrimSpace(destination[0]), "GEOIP") &&
+						strings.EqualFold(strings.TrimSpace(destination[1]), "CN") &&
+						safeProxyRoute(destination[2], map[string]bool{}) {
+						return nil
+					}
+				}
+			}
 			return errSmartDNSUpstreamRouteNotReady
 		}
 	}
