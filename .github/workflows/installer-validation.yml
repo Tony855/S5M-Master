@@ -157,7 +157,7 @@ jobs:
           import re
 
           paths = [Path("scripts/install.sh"), Path("scripts/install-server.sh"), *sorted(Path("scripts/server-installer").glob("*.sh"))]
-          unsafe = re.compile(r"\\$[A-Za-z_][A-Za-z0-9_]*[^\\x00-\\x7f]")
+          unsafe = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7f]")
           failures = []
           for path in paths:
               for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
@@ -166,7 +166,7 @@ jobs:
                   if unsafe.search(line):
                       failures.append(f"{path}:{number}: unbraced variable before Unicode character: {line}")
           if failures:
-              raise SystemExit("\\n".join(failures))
+              raise SystemExit("\n".join(failures))
           print("Installer Unicode-adjacent shell expansions are safely delimited.")
           PY
 
