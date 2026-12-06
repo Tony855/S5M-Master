@@ -97,6 +97,7 @@ RUN apk add --no-cache ca-certificates tzdata bind-tools \
 COPY --from=s6-overlay-fetch /out/ /
 WORKDIR /app
 COPY --from=agent-builder /out/s5m-agent /app/s5m-agent
+COPY --from=agent-builder /out/mmdb-verify /usr/local/bin/mmdb-verify
 COPY --from=mihomo-fetch /out/mihomo /usr/local/bin/mihomo.initial
 COPY --from=mmdb-fetch /out/Country.mmdb /app/Country.mmdb
 COPY s5m-agent/index.html /app/index.html
