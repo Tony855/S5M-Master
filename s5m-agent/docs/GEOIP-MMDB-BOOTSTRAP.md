@@ -28,7 +28,10 @@ that verified artifact. During s6 container initialization, the Agent:
 3. Verifies the staged copy, flushes it, then atomically renames it to
    `Country.mmdb`.
 4. Leaves an existing database untouched if staging or verification fails.
-5. Runs `mihomo -t` against the exact persisted config and MMDB before any
+5. Keeps rollback copies of the previous database and version marker until the
+   candidate passes `mihomo -t`; validation, marker-write, or sync failure restores
+   the previous pair before the container exits.
+6. Runs `mihomo -t` against the exact persisted config and MMDB before any
    supervised Mihomo or SmartDNS service starts.
 
 This makes first boot independent of runtime DNS and avoids a GeoIP download
