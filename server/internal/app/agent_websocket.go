@@ -65,6 +65,8 @@ type browserControlMessage struct {
 	ProxyPayload    json.RawMessage `json:"proxy"`
 	YAML            string          `json:"yaml"`
 	ImportContent   string          `json:"content"`
+	ImportMachineCodes []string `json:"machine_codes"`
+	ImportMachineCode string `json:"machine_code"`
 	Version         string          `json:"version"`
 	TemplateVersion int             `json:"template_version"`
 	SHA256          string          `json:"sha256"`
@@ -325,7 +327,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "代理导入请求超过 1 MiB 限制"})
 				continue
 			}
-			body, _ := json.Marshal(map[string]string{"content": message.ImportContent})
+			body, _ := json.Marshal(map[string]any{"content": message.ImportContent, "machine_codes": message.ImportMachineCodes, "machine_code": message.ImportMachineCode})
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/proxies/import", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
 			a.runBrowserHTTPHandler(client, message.RequestID, a.handleImportProxies, req)
