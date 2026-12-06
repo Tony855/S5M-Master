@@ -5,7 +5,7 @@
 The Agent images embed the full MetaCubeX `country.mmdb` artifact from the
 MetaCubeX/meta-rules-dat release snapshot published on 2026-12-05:
 
-- Release: `latest` snapshot, GitHub release ID `469995017`
+- Release: GitHub release ID `469995017` (published 2026-12-05; tag observed as `latest` at investigation time)
 - Asset: `country.mmdb`, GitHub asset ID `835123985`
 - SHA-256: `4d6e48b9e08fc4e7c5caa7dcda5f12d56648e515dcfc9303954b27c28963dfd9`
 - Download: `https://api.github.com/repos/MetaCubeX/meta-rules-dat/releases/assets/835123985` with `Accept: application/octet-stream`
