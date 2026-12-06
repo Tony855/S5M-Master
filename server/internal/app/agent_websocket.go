@@ -546,14 +546,19 @@ type agentWSConnection struct {
 }
 
 type agentWSMessage struct {
-	Type          string         `json:"type"`
-	ID            string         `json:"id,omitempty"`
-	Status        map[string]any `json:"status,omitempty"`
-	ConfigHash    string         `json:"config_sha256,omitempty"`
-	SmartDNSHash  string         `json:"smartdns_config_sha256,omitempty"`
-	CommandStatus string         `json:"command_status,omitempty"`
-	Message       string         `json:"message,omitempty"`
-	Config        string         `json:"config,omitempty"`
+	Type                    string         `json:"type"`
+	ID                      string         `json:"id,omitempty"`
+	Status                  map[string]any `json:"status,omitempty"`
+	ConfigHash              string         `json:"config_sha256,omitempty"`
+	SmartDNSHash            string         `json:"smartdns_config_sha256,omitempty"`
+	ConfigGeneration        uint64         `json:"config_generation,omitempty"`
+	ApplyState              string         `json:"apply_state,omitempty"`
+	AppliedSHA256           string         `json:"applied_sha256,omitempty"`
+	SmartDNSAppliedSHA256   string         `json:"smartdns_applied_sha256,omitempty"`
+	RollbackState           string         `json:"rollback_state,omitempty"`
+	CommandStatus           string         `json:"command_status,omitempty"`
+	Message                 string         `json:"message,omitempty"`
+	Config                  string         `json:"config,omitempty"`
 }
 
 // rejectDuplicateAgentJSONMembers rejects ambiguous object members before
@@ -1316,6 +1321,8 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 				err = a.sendAgentWSCommand(conn, machineCode, msg.ID)
 			case "command.ack":
 				err = a.ackAgentWSCommand(machineCode, msg.ID, msg.CommandStatus, msg.Message, msg.Config)
+			case "config.ack":
+				err = a.ackAgentWSApply(machineCode, msg)
 			}
 			unlockNode()
 			if err != nil {
@@ -1332,6 +1339,13 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			if msg.Type == "command.ack" {
 				if err := writeAgentWSJSON(conn, machineCode, map[string]any{"type": "command.acknowledged", "id": msg.ID, "ok": true}); err != nil {
+					return
+				}
+			} else if msg.Type == "config.ack" {
+				if err := writeAgentWSJSON(conn, machineCode, map[string]any{
+					"type": "config.acknowledged", "id": msg.ID,
+					"config_generation": msg.ConfigGeneration, "ok": true,
+				}); err != nil {
 					return
 				}
 			}
@@ -1641,6 +1655,24 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 		return fmt.Errorf("发送配置失败: %w", err)
 	}
 	fmt.Printf("agent_ws: config delivered machine_code=%q request_id=%q bytes=%d sha256=%s smartdns_bytes=%d smartdns_sha256=%s\n", machineCode, requestID, len(yml), hash, len(smartDNSYAML), smartDNSHash)
+	return nil
+}
+
+// ackAgentWSApply binds the receipt to the authenticated WebSocket machine identity.
+func (a *App) ackAgentWSApply(machineCode string, msg agentWSMessage) error {
+	if msg.ConfigGeneration == 0 || strings.TrimSpace(msg.ID) == "" {
+		return fmt.Errorf("Agent Apply ACK 缺少 generation 或 request ID")
+	}
+	message := sanitizeAgentWebSocketText(msg.Message)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := a.store.AckAgentApply(ctx, machineCode, msg.ID, msg.ConfigGeneration,
+		msg.ApplyState, msg.AppliedSHA256, msg.SmartDNSAppliedSHA256,
+		msg.RollbackState, message); err != nil {
+		return fmt.Errorf("持久化 Agent Apply ACK 失败: %w", err)
+	}
+	fmt.Printf("agent_ws: config ack durably persisted machine_code=%q generation=%d request_id=%q state=%q\\n",
+		machineCode, msg.ConfigGeneration, msg.ID, msg.ApplyState)
 	return nil
 }
 
