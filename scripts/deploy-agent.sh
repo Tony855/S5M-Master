@@ -473,8 +473,27 @@ PY
 
 # A clean, unbound Agent keeps running for registration while Docker HEALTHCHECK reports not-ready.
 # A first install or deliberate data reset is a normal registration state; DNS remains fail-closed.
+# The container must attest the pinned MMDB independently of Docker health.
+# This runs before the registration-pending branch so a clean first install
+# cannot hide a missing or modified GeoIP database behind the registration UI.
+agent_mmdb_readiness() {
+  docker exec "$CONTAINER_NAME" sh -ec '
+    expected_sha256=4d6e48b9e08fc4e7c5caa7dcda5f12d56648e515dcfc9303954b27c28963dfd9
+    database=/data/Country.mmdb
+    status_file=/data/mmdb-bootstrap.status
+    [ -f "$status_file" ] && [ ! -L "$status_file" ] || { echo "GeoIP MMDB readiness status is missing or unsafe" >&2; exit 1; }
+    grep -Fxq "state=ready" "$status_file" || { cat "$status_file" >&2; echo "GeoIP MMDB bootstrap is not ready" >&2; exit 1; }
+    grep -Fxq "expected_sha256=$expected_sha256" "$status_file" || { cat "$status_file" >&2; echo "GeoIP MMDB expected digest does not match this image" >&2; exit 1; }
+    grep -Fxq "actual_sha256=$expected_sha256" "$status_file" || { cat "$status_file" >&2; echo "GeoIP MMDB status digest is invalid" >&2; exit 1; }
+    [ -f "$database" ] && [ ! -L "$database" ] || { echo "GeoIP MMDB database is missing or unsafe" >&2; exit 1; }
+    actual_sha256="$(sha256sum "$database" | awk "{print \\$1}")"
+    [ "$actual_sha256" = "$expected_sha256" ] || { echo "GeoIP MMDB digest mismatch: $actual_sha256" >&2; exit 1; }
+  '
+}
+
 agent_business_readiness() {
   local config_json
+  agent_mmdb_readiness || return 1
   config_json="$(docker exec "$CONTAINER_NAME" wget -q -T 3 -O - http://127.0.0.1:80/api/config)" || return 1
   if printf '%s' "$config_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("config_exists") is False and d.get("config_readable") is True and d.get("config_valid") is True and d.get("has_token") is False else 1)' >/dev/null 2>&1; then
     return 2
