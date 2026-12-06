@@ -95,10 +95,14 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 		"apply_state":"applied","applied_sha256":firstHash,"smartdns_applied_sha256":"",
 		"rollback_state":"none","message":"applied",
 	});err!=nil{conn.Close();t.Fatal(err)}
-	var appliedAck map[string]any
-	if err:=conn.ReadJSON(&appliedAck);err!=nil{conn.Close();t.Fatal(err)}
-	if appliedAck["type"]!="config.acknowledged" || appliedAck["ok"]!=true {conn.Close();t.Fatalf("invalid durable applied ACK: %#v",appliedAck)}
+	conn.Close() // Simulate loss of the ACK response after Master committed it.
 
+	conn=dial()
+	recovered:=request(conn,"stable-pending-request",firstHash)
+	if recovered["type"]!="config.acknowledged" || recovered["config_generation"]!=float64(1) ||
+		recovered["ok"]!=true || recovered["applied_sha256"]!=firstHash {
+		conn.Close();t.Fatalf("terminal durable ACK was not replayed after reconnect: %#v",recovered)
+	}
 	unchanged:=request(conn,"fresh-unchanged-request",firstHash)
 	if unchanged["type"]!="config.unchanged" || unchanged["config_generation"]!=float64(1) {
 		conn.Close();t.Fatalf("active identical snapshot should return generation-aware unchanged: %#v",unchanged)
