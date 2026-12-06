@@ -34,7 +34,8 @@ if [ -f "$TARGET" ]; then
 fi
 if [ "$target_sha" != "$EXPECTED_SHA256" ]; then
   tmp="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.tmp.XXXXXX")" || fail "cannot create MMDB temporary file"
-  trap 'rm -f "$tmp"' EXIT HUP INT TERM
+  trap 'rm -f "$tmp"' EXIT
+  trap 'exit 1' HUP INT TERM
   cp "$SOURCE" "$tmp" || fail "cannot stage the pinned MMDB"
   chmod 0600 "$tmp"
   staged_sha="$(sha256sum "$tmp" | awk '{print $1}')"
