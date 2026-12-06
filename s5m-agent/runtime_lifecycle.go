@@ -230,7 +230,8 @@ func acknowledgeAgentManagedPolicy(generation uint64, requestID, policyDigest st
 	state, err := readAgentRuntimeLifecycleState()
 	if err != nil { return err }
 	if state.Mode != agentRuntimeManagedPending || state.AppliedGeneration != generation ||
-		state.PendingRequestID != requestID || state.AppliedSHA256 != policyDigest {
+		state.PendingRequestID != requestID || state.AppliedSHA256 != policyDigest ||
+		state.AppliedSmartDNSSHA256 != state.PendingSmartDNSSHA256 {
 		return fmt.Errorf("Master acknowledgement does not match the applied Agent transaction")
 	}
 	state.AcknowledgedGeneration = generation
@@ -273,7 +274,6 @@ func abortAgentManagedPolicyApply(rollbackSucceeded bool, restoredDigest string)
 		state.Mode = agentRuntimeLocked
 	} else if state.PendingFrom == agentRuntimeBootstrapDirect && !state.EverManaged {
 		state.Mode = agentRuntimeBootstrapDirect
-		state.Generation = state.AppliedGeneration
 	} else if state.PendingFrom == agentRuntimeManaged && state.LastKnownGoodSHA256 != "" &&
 		restoredDigest == state.LastKnownGoodSHA256 {
 		state.Mode = agentRuntimeManaged
