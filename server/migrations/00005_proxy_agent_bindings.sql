@@ -1,6 +1,6 @@
--- This repository has no earlier stable Agent identity table. Create it here
--- and backfill identities from registered per-Agent credentials before copying
--- legacy proxy authorization into explicit binding rows.
+-- Migration 00002 already creates agent_identities in Master. Keep this
+-- idempotent guard for databases restored from older snapshots, then backfill
+-- any dedicated Agent credentials registered since that migration.
 CREATE TABLE IF NOT EXISTS agent_identities (
     agent_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     machine_code TEXT NOT NULL UNIQUE,
