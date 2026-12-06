@@ -1191,8 +1191,6 @@ func (a *App) syncAuthorizedNodeConfigs() error {
 		return fmt.Errorf("读取机器授权失败: %w", err)
 	}
 	const prefix = "agent_machine_"
-	configs := make(map[string]string)
-	expectedConfigs := make(map[string]string)
 	reviewUpdates := make(map[string]string)
 	for key, token := range settings {
 		if !strings.HasPrefix(key, prefix) || strings.TrimSpace(token) == "" {
@@ -1266,20 +1264,13 @@ func (a *App) syncAuthorizedNodeConfigs() error {
 			return fmt.Errorf("机器 %s 的 YAML 内容为空", machineCode)
 		}
 		if existing == nil || strings.TrimSpace(existing.YAML) == "" {
-			// First registration may receive an initial generated baseline. Existing
-			// administrator-owned policy is never silently overwritten.
-			expectedConfigs[machineCode] = expectedYAML
-			configs[machineCode] = generated
-			reviewUpdates[machineCode] = ""
+			// Bootstrap Direct remains active until an administrator explicitly
+			// saves the first managed policy. Never auto-create an approved YAML.
+			reviewUpdates[machineCode] = "尚无管理员批准的 Agent YAML；请复核初始策略并显式保存后再 Apply"
 		} else if strings.TrimSpace(generated) != strings.TrimSpace(existing.YAML) {
 			reviewUpdates[machineCode] = "代理授权或路由输入已变化；请复核并显式保存该 Agent 的完整 YAML 后再 Apply"
 		} else {
 			reviewUpdates[machineCode] = ""
-		}
-	}
-	if len(configs) > 0 {
-		if err := a.store.SaveNodeConfigsIfUnchanged(expectedConfigs, configs); err != nil {
-			return fmt.Errorf("保存首次注册 Agent 默认配置失败: %w", err)
 		}
 	}
 	for machineCode, reason := range reviewUpdates {
