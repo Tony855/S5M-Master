@@ -1917,3 +1917,20 @@ func TestGetNodeConfigReturnsInitialCandidateWithoutPersistingApproval(t *testin
 	stored,err:=app.store.GetNodeConfig(machineCode);if err!=nil{t.Fatal(err)}
 	if stored!=nil{t.Fatalf("GET must not persist or approve initial managed YAML: %+v",stored)}
 }
+
+
+func TestSaveNodeConfigExplicitApprovalClearsPolicyReviewGate(t *testing.T) {
+	app,machineCode,_:=websocketTestApp(t)
+	if err:=app.store.SetAgentPolicyReview(machineCode,"proxy authorization changed");err!=nil{t.Fatal(err)}
+	yamlText:="mixed-port: 7890\nsecret: approved-secret\nmode: rule\ntun:\n  enable: false\ndns:\n  enable: true\n"
+	body,err:=json.Marshal(map[string]string{"config_yaml":yamlText});if err!=nil{t.Fatal(err)}
+	req:=httptest.NewRequest(http.MethodPut,"/api/v1/nodes/"+machineCode+"/config",strings.NewReader(string(body)))
+	req.SetPathValue("code",machineCode)
+	recorder:=httptest.NewRecorder()
+	app.handleSaveNodeConfig(recorder,req)
+	if recorder.Code!=http.StatusOK{t.Fatalf("save status=%d body=%s",recorder.Code,recorder.Body.String())}
+	reason,err:=app.store.AgentPolicyReview(machineCode)
+	if err!=nil||reason!=""{t.Fatalf("explicit save did not clear review gate: reason=%q err=%v",reason,err)}
+	stored,err:=app.store.GetNodeConfig(machineCode)
+	if err!=nil||stored==nil||!strings.Contains(stored.YAML,"approved-secret"){t.Fatalf("explicitly approved YAML not stored: %+v err=%v",stored,err)}
+}
