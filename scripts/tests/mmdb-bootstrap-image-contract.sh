@@ -34,11 +34,11 @@ grep -Fq '/etc/cont-init.d/18-mmdb-bootstrap' "$ROOT/s5m-agent/Dockerfile.smartd
 grep -Fq '/etc/cont-init.d/18-mmdb-bootstrap' "$ROOT/s5m-agent/Dockerfile.routeros"
 
 
-grep -Fq 'state=ready' "$ROOT/s5m-agent/cont-init.d/18-mmdb-bootstrap"
-grep -Fq 'state=stale' "$ROOT/s5m-agent/cont-init.d/18-mmdb-bootstrap"
-grep -Fq 'state=corrupt' "$ROOT/s5m-agent/cont-init.d/18-mmdb-bootstrap"
-grep -Fq 'state=bootstrap_failed' "$ROOT/s5m-agent/cont-init.d/18-mmdb-bootstrap"
-grep -Fq 'state=mihomo_validation_failed' "$ROOT/s5m-agent/cont-init.d/18-mmdb-bootstrap"
+grep -Fq 'write_status ready' "$ROOT/s5m-agent/cont-init.d/18-mmdb-bootstrap"
+grep -Fq 'write_status stale' "$ROOT/s5m-agent/cont-init.d/18-mmdb-bootstrap"
+grep -Fq 'write_status corrupt' "$ROOT/s5m-agent/cont-init.d/18-mmdb-bootstrap"
+grep -Fq 'fail bootstrap_failed' "$ROOT/s5m-agent/cont-init.d/18-mmdb-bootstrap"
+grep -Fq 'fail mihomo_validation_failed' "$ROOT/s5m-agent/cont-init.d/18-mmdb-bootstrap"
 grep -Fq 'mmdb-bootstrap.status' "$ROOT/s5m-agent/healthcheck.sh"
 grep -Fq 'S5M_MMDB_STATE=download_failed' "$ROOT/s5m-agent/Dockerfile"
 
