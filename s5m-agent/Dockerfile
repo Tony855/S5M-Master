@@ -44,6 +44,27 @@ RUN set -eux; \
     chmod 0755 /usr/local/bin/mihomo; \
     /usr/local/bin/mihomo -v
 
+FROM ${ALPINE_IMAGE} AS mmdb-fetch
+RUN apk add --no-cache ca-certificates python3
+COPY scripts/lib/https-allowlist-download.py /usr/local/bin/https-allowlist-download.py
+RUN set -eux; \
+    mkdir -p /out; \
+    for attempt in 1 2 3; do \
+      if python3 /usr/local/bin/https-allowlist-download.py \
+        --url "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb" \
+        --output /out/Country.mmdb \
+        --sha256 "4d6e48b9e08fc4e7c5caa7dcda5f12d56648e515dcfc9303954b27c28963dfd9" \
+        --max-bytes 16777216 \
+        --allowed-host github.com \
+        --allowed-host release-assets.githubusercontent.com \
+        --allowed-host objects.githubusercontent.com; then \
+        break; \
+      fi; \
+      if [ "$attempt" -eq 3 ]; then exit 1; fi; \
+      sleep "$attempt"; \
+    done; \
+    test -s /out/Country.mmdb
+
 FROM ${ALPINE_IMAGE} AS s6-overlay-fetch
 ARG TARGETARCH
 ARG S6_OVERLAY_VERSION
@@ -75,12 +96,13 @@ COPY --from=s6-overlay-fetch /out/ /
 WORKDIR /app
 COPY --from=agent-builder /out/s5m-agent /app/s5m-agent
 COPY --from=mihomo-fetch /usr/local/bin/mihomo /usr/local/bin/mihomo
+COPY --from=mmdb-fetch /out/Country.mmdb /app/Country.mmdb
 COPY s5m-agent/index.html /app/index.html
 COPY s5m-agent/healthcheck-no-smartdns.sh /healthcheck.sh
 COPY s5m-agent/default-config-no-smartdns.yaml /app/default-config.yaml
 COPY s5m-agent/cont-init.d/ /etc/cont-init.d/
 COPY s5m-agent/services/ /etc/s6-overlay/s6-rc.d/
-RUN chmod 0755 /healthcheck.sh /etc/cont-init.d/10-mihomo-config /etc/cont-init.d/15-no-smartdns-migrate \
+RUN chmod 0755 /healthcheck.sh /etc/cont-init.d/10-mihomo-config /etc/cont-init.d/15-no-smartdns-migrate /etc/cont-init.d/18-mmdb-bootstrap \
     /etc/s6-overlay/s6-rc.d/mihomo/run \
     /etc/s6-overlay/s6-rc.d/agent/run \
     && chmod 0644 /etc/s6-overlay/s6-rc.d/mihomo/type \

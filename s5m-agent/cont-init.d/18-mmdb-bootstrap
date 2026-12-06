@@ -1,0 +1,62 @@
+#!/command/with-contenv sh
+# shellcheck shell=sh
+set -eu
+umask 077
+
+# MetaCubeX/meta-rules-dat release 2026-12-05 (release ID 469995017),
+# country.mmdb asset ID 835123985. The immutable SHA-256 pin prevents the
+# mutable "latest" tag from changing the accepted bytes without a code review.
+EXPECTED_SHA256=4d6e48b9e08fc4e7c5caa7dcda5f12d56648e515dcfc9303954b27c28963dfd9
+MIHOMO_HOME="${MIHOMO_HOME:-/data}"
+SOURCE=/app/Country.mmdb
+TARGET="${MIHOMO_HOME}/Country.mmdb"
+
+fail() {
+  printf 'GeoIP MMDB bootstrap failed: %s\n' "$*" >&2
+  exit 1
+}
+
+[ -d "$MIHOMO_HOME" ] && [ ! -L "$MIHOMO_HOME" ] || fail "Mihomo data directory is missing or unsafe"
+[ -f "$SOURCE" ] && [ ! -L "$SOURCE" ] || fail "image-pinned Country.mmdb is missing or unsafe"
+source_sha="$(sha256sum "$SOURCE" | awk '{print $1}')"
+[ "$source_sha" = "$EXPECTED_SHA256" ] || fail "image Country.mmdb SHA-256 does not match the pinned release asset"
+
+if [ -L "$TARGET" ]; then
+  fail "refusing symlink GeoIP database: $TARGET"
+fi
+if [ -e "$TARGET" ] && [ ! -f "$TARGET" ]; then
+  fail "GeoIP database path is not a regular file: $TARGET"
+fi
+
+target_sha=""
+if [ -f "$TARGET" ]; then
+  target_sha="$(sha256sum "$TARGET" | awk '{print $1}')"
+fi
+if [ "$target_sha" != "$EXPECTED_SHA256" ]; then
+  tmp="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.tmp.XXXXXX")" || fail "cannot create MMDB temporary file"
+  trap 'rm -f "$tmp"' EXIT
+  trap 'exit 1' HUP INT TERM
+  cp "$SOURCE" "$tmp" || fail "cannot stage the pinned MMDB"
+  chmod 0600 "$tmp"
+  staged_sha="$(sha256sum "$tmp" | awk '{print $1}')"
+  [ "$staged_sha" = "$EXPECTED_SHA256" ] || fail "staged MMDB SHA-256 mismatch"
+  # Flush staged bytes before atomic replacement; the previous valid database
+  # remains in place if copy, checksum, or sync fails.
+  sync
+  mv -f "$tmp" "$TARGET" || fail "cannot atomically install the pinned MMDB"
+  sync
+  trap - EXIT HUP INT TERM
+  printf 'GeoIP MMDB installed from the image-pinned, SHA-256-verified asset\n'
+else
+  printf 'GeoIP MMDB already matches the pinned asset\n'
+fi
+
+if [ "${S5M_ROUTEROS:-0}" = "1" ]; then
+  MIHOMO_BIN="${MIHOMO_HOME}/bin/mihomo"
+else
+  MIHOMO_BIN="${MIHOMO_BIN:-/usr/local/bin/mihomo}"
+fi
+[ -x "$MIHOMO_BIN" ] || fail "Mihomo executable is missing"
+# Validate the exact persisted config against the installed MMDB before s6
+# starts Mihomo or SmartDNS. No DNS/proxy bootstrap recursion is involved.
+"$MIHOMO_BIN" -t -d "$MIHOMO_HOME" -f "$MIHOMO_HOME/config.yaml" || fail "Mihomo rejected config or GeoIP MMDB"

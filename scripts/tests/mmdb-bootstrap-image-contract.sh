@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+EXPECTED_SHA256=4d6e48b9e08fc4e7c5caa7dcda5f12d56648e515dcfc9303954b27c28963dfd9
+BOOTSTRAP="$ROOT/s5m-agent/cont-init.d/18-mmdb-bootstrap"
+
+[[ -f "$BOOTSTRAP" ]]
+sh -n "$BOOTSTRAP"
+grep -Fq "EXPECTED_SHA256=$EXPECTED_SHA256" "$BOOTSTRAP"
+grep -Fq 'TARGET="${MIHOMO_HOME}/Country.mmdb"' "$BOOTSTRAP"
+grep -Fq 'sha256sum "$SOURCE"' "$BOOTSTRAP"
+grep -Fq 'mktemp "${MIHOMO_HOME}/.Country.mmdb.tmp.XXXXXX"' "$BOOTSTRAP"
+grep -Fq 'mv -f "$tmp" "$TARGET"' "$BOOTSTRAP"
+grep -Fq 'sync' "$BOOTSTRAP"
+grep -Fq '"$MIHOMO_BIN" -t -d "$MIHOMO_HOME" -f "$MIHOMO_HOME/config.yaml"' "$BOOTSTRAP"
+
+for dockerfile in Dockerfile Dockerfile.smartdns Dockerfile.routeros; do
+  path="$ROOT/s5m-agent/$dockerfile"
+  [[ -f "$path" ]]
+  grep -Fq 'AS mmdb-fetch' "$path"
+  grep -Fq -- "--sha256 \"$EXPECTED_SHA256\"" "$path"
+  grep -Fq -- '--max-bytes 16777216' "$path"\n  grep -Fq 'for attempt in 1 2 3' "$path"
+  grep -Fq -- '--allowed-host github.com' "$path"
+  grep -Fq -- '--allowed-host release-assets.githubusercontent.com' "$path"
+  grep -Fq 'COPY --from=mmdb-fetch /out/Country.mmdb /app/Country.mmdb' "$path"
+  grep -Fq '18-mmdb-bootstrap' "$path"
+done
+
+grep -Fq 'COPY s5m-agent/cont-init.d/18-mmdb-bootstrap /etc/cont-init.d/18-mmdb-bootstrap' "$ROOT/s5m-agent/Dockerfile.routeros"
+grep -Fq '/etc/cont-init.d/18-mmdb-bootstrap' "$ROOT/s5m-agent/Dockerfile"
+grep -Fq '/etc/cont-init.d/18-mmdb-bootstrap' "$ROOT/s5m-agent/Dockerfile.smartdns"
+grep -Fq '/etc/cont-init.d/18-mmdb-bootstrap' "$ROOT/s5m-agent/Dockerfile.routeros"
+
+echo "Pinned GeoIP MMDB bootstrap image contract passed"
