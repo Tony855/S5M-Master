@@ -282,7 +282,7 @@ cat > "$TMP/no-smartdns-pending.conf" <<EOF
 DATA_DIR="$TMP/no-smartdns-pending-data"
 EOF
 if ! run_deploy CONFIG_FILE="$TMP/no-smartdns-pending.conf" VERIFY_HEALTH=unhealthy \
-  VERIFY_REGISTRATION_PENDING_MESSAGE='Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\\n'; then
+  VERIFY_REGISTRATION_PENDING_MESSAGE='Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\n'; then
   echo "No-SmartDNS registration-pending health output must be accepted" >&2
   exit 1
 fi
