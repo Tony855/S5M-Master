@@ -25,6 +25,8 @@ on:
       - "scripts/lib/run-postgres-tests.sh"
       - "scripts/tests/postgres-test-runner-guard.py"
       - "scripts/tests/test_mihomo_release.py"
+      - "scripts/lib/https-allowlist-download.py"
+      - "scripts/lib/test_https_allowlist_download.py"
       - "scripts/tests/test_mihomo_update_lock.py"
       - "scripts/deploy-agent.sh"
       - "scripts/lib/image-identity.sh"
@@ -448,6 +450,11 @@ jobs:
 
       - name: Test Mihomo release resolver and verified downloader
         run: python3 -m unittest discover -s scripts/tests -p 'test_mihomo_release.py'
+
+      - name: Test HTTPS allowlist downloader and immutable GitHub asset requests
+        run: |
+          python3 -m py_compile scripts/lib/https-allowlist-download.py
+          python3 -m unittest discover -s scripts/lib -p 'test_https_allowlist_download.py'
 
       - name: Verify pinned GeoIP MMDB bootstrap contract
         run: bash scripts/tests/mmdb-bootstrap-image-contract.sh
