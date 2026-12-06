@@ -2,7 +2,7 @@ name: RouterOS s6 dependency validation
 # Validate first-boot TUN safety, DNS bootstrap, supervision recovery, and persistent data.
 
 concurrency:
-  group: routeros-s6-validation-${{ github.event.pull_request.number || github.ref }}
+  group: routeros-s6-dependency-validation-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 on:

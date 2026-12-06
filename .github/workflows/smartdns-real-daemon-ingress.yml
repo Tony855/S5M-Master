@@ -280,7 +280,7 @@ jobs:
         run: sudo bash scripts/lab/smartdns-dns-ingress/run-smartdns-tls-verify.sh
 
 concurrency:
-  group: smartdns-real-daemon-${{ github.event.pull_request.number || github.ref }}
+  group: smartdns-real-daemon-validation-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
       - name: Prepare stock shared-mode SmartDNS profile and test trust

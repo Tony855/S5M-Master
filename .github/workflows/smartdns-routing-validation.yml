@@ -27,8 +27,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: smartdns-routing-${{ github.ref }}
-  cancel-in-progress: true
+  group: smartdns-routing-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   server:
