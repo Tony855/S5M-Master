@@ -424,10 +424,6 @@ func TestStoreMutationsReturnNoRowsForMissingRecords(t *testing.T) {
 	if err := store.UpdatePassword(999, "old-hash", "new-hash"); !errors.Is(err, sql.ErrNoRows) {
 		t.Errorf("UpdatePassword(missing) = %v, want sql.ErrNoRows", err)
 	}
-	if err := store.UpdateVersionStatus(999, "published"); !errors.Is(err, sql.ErrNoRows) {
-		t.Errorf("UpdateVersionStatus(missing) = %v, want sql.ErrNoRows", err)
-	}
-
 	if err := store.CreateInstance(&Instance{Name: "existing", MachineCode: "node-a", APIURL: "http://127.0.0.1"}); err != nil {
 		t.Fatalf("CreateInstance: %v", err)
 	}
@@ -435,11 +431,21 @@ func TestStoreMutationsReturnNoRowsForMissingRecords(t *testing.T) {
 		t.Errorf("DeleteInstance(existing) = %v, want nil", err)
 	}
 
-	if err := store.InsertVersion(1, "sha", "yaml", "draft"); err != nil {
-		t.Fatalf("InsertVersion: %v", err)
-	}
-	if err := store.UpdateVersionStatus(1, "published"); err != nil {
-		t.Errorf("UpdateVersionStatus(existing) = %v, want nil", err)
+}
+
+func TestGlobalConfigVersionSchemaRemoved(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "global-config-schema.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+
+	for _, relation := range []string{"config_versions", "config_versions_version_seq"} {
+		var found sql.NullString
+		if err := store.db.QueryRow("SELECT to_regclass($1)::text", "public."+relation).Scan(&found); err != nil {
+			t.Fatalf("inspect removed relation %s: %v", relation, err)
+		}
+		if found.Valid {
+			t.Errorf("obsolete global config relation %s still exists", relation)
+		}
 	}
 }
 
@@ -627,8 +633,8 @@ func TestPostgresMigrationRunnerIsIdempotent(t *testing.T) {
 	if err := store.db.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil {
 		t.Fatalf("count applied migrations: %v", err)
 	}
-	if applied != 2 {
-		t.Fatalf("applied migration count=%d, want 2", applied)
+	if applied != 3 {
+		t.Fatalf("applied migration count=%d, want 3", applied)
 	}
 }
 

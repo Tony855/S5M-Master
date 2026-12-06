@@ -2,14 +2,12 @@ package app
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -1631,27 +1629,8 @@ func buildConfigFromProxiesWithMode(proxies []Proxy, machineCode, secret, routin
 	return out, nil
 }
 
-// BuildConfig builds the managed default and overlays user-owned global settings.
-// The database remains authoritative for proxies and rules, while other YAML keys
-// (ports, DNS, TUN options, sniffer settings, etc.) can be customized by admins.
-func (a *App) BuildConfig() (string, error) {
-	generated, err := a.BuildConfigForMachine("")
-	if err != nil {
-		return "", err
-	}
-	settings, err := a.store.GetSettings()
-	if err != nil {
-		return "", fmt.Errorf("读取全局配置失败: %w", err)
-	}
-	custom := strings.TrimSpace(settings["config_yaml"])
-	if custom == "" {
-		return generated, nil
-	}
-	return mergeManagedProxySections(custom, generated)
-}
-
-// mergeManagedProxySections keeps the admin's global YAML settings but refreshes
-// proxies/rules from the authoritative proxy database before preview or publish.
+// mergeManagedProxySections keeps the Agent's per-node YAML settings but refreshes
+// proxies/rules from the authoritative proxy database before node Apply.
 // mergeManagedRuleValues keeps operator rules ahead of the generated terminal MATCH.
 // System bypasses (v2net.cc/controller) and generated safety rules remain first.
 // Operator-provided MATCH rules are ignored so they cannot shadow the final policy.
@@ -1927,10 +1906,10 @@ func pruneDanglingProxyReferences(proxiesValue, groupsValue, rulesValue any) ([]
 func mergeManagedProxySections(customYAML, generatedYAML string) (string, error) {
 	var customNode, generatedNode yaml.Node
 	if err := yaml.Unmarshal([]byte(customYAML), &customNode); err != nil {
-		return "", fmt.Errorf("全局 YAML 语法错误: %w", err)
+		return "", fmt.Errorf("节点 YAML 语法错误: %w", err)
 	}
 	if err := validateUniqueYAMLMappingKeys(&customNode); err != nil {
-		return "", fmt.Errorf("全局 YAML 存在歧义: %w", err)
+		return "", fmt.Errorf("节点 YAML 存在歧义: %w", err)
 	}
 	if err := yaml.Unmarshal([]byte(generatedYAML), &generatedNode); err != nil {
 		return "", fmt.Errorf("生成的 YAML 无效: %w", err)
@@ -1940,10 +1919,10 @@ func mergeManagedProxySections(customYAML, generatedYAML string) (string, error)
 	}
 	var customDoc map[string]any
 	if err := yaml.Unmarshal([]byte(customYAML), &customDoc); err != nil {
-		return "", fmt.Errorf("全局 YAML 语法错误: %w", err)
+		return "", fmt.Errorf("节点 YAML 语法错误: %w", err)
 	}
 	if len(customDoc) == 0 {
-		return "", fmt.Errorf("全局 YAML 必须是非空映射")
+		return "", fmt.Errorf("节点 YAML 必须是非空映射")
 	}
 
 	var generatedDoc map[string]any
@@ -2011,7 +1990,7 @@ func mergeManagedProxySections(customYAML, generatedYAML string) (string, error)
 	customDoc["rules"] = mergedRules
 	merged, err := yaml.Marshal(customDoc)
 	if err != nil {
-		return "", fmt.Errorf("序列化全局 YAML 失败: %w", err)
+		return "", fmt.Errorf("序列化节点 YAML 失败: %w", err)
 	}
 	return string(merged), nil
 }
@@ -2026,268 +2005,3 @@ func syncConfigDirectory(path string) error {
 	return dir.Sync()
 }
 
-// writeConfigFileAtomic writes and fsyncs a sibling temporary file before
-// atomically replacing the destination and syncing its containing directory.
-func writeConfigFileAtomic(path string, data []byte, mode os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".s5m-config-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath)
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return err
-	}
-	return syncConfigDirectory(path)
-}
-
-func removeConfigFileDurable(path string) error {
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return syncConfigDirectory(path)
-}
-
-func renameConfigFileDurable(source, destination string) error {
-	if err := os.Rename(source, destination); err != nil {
-		return err
-	}
-	return syncConfigDirectory(destination)
-}
-
-func (a *App) Publish() (*ConfigVersion, error) {
-	a.configPublishMu.Lock()
-	defer a.configPublishMu.Unlock()
-	yml, err := a.BuildConfig()
-	if err != nil {
-		return nil, err
-	}
-
-	var chk any
-	if err := yaml.Unmarshal([]byte(yml), &chk); err != nil {
-		return nil, fmt.Errorf("YAML 语法错误: %w", err)
-	}
-
-	configDir := filepath.Dir(a.cfg.ConfigPath)
-	if err := os.MkdirAll(a.cfg.BackupDir, 0o700); err != nil {
-		return nil, fmt.Errorf("创建备份目录失败: %w", err)
-	}
-	if err := os.MkdirAll(configDir, 0o700); err != nil {
-		return nil, fmt.Errorf("创建配置目录失败: %w", err)
-	}
-
-	candidate := a.cfg.ConfigPath + ".candidate"
-	if err := writeConfigFileAtomic(candidate, []byte(yml), 0o600); err != nil {
-		return nil, fmt.Errorf("写入候选配置失败: %w", err)
-	}
-	defer os.Remove(candidate)
-
-	check := exec.Command("/opt/mihomo/mihomo", "-t", "-d", configDir, "-f", candidate)
-	if output, err := check.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("Mihomo 候选配置校验失败: %w; 输出: %s", err, strings.TrimSpace(string(output)))
-	}
-
-	v, err := a.store.NextVersion()
-	if err != nil {
-		return nil, fmt.Errorf("获取配置版本失败: %w", err)
-	}
-
-	oldConfig, readErr := os.ReadFile(a.cfg.ConfigPath)
-	if readErr != nil && !os.IsNotExist(readErr) {
-		return nil, fmt.Errorf("读取当前配置失败: %w", readErr)
-	}
-	hadOld := readErr == nil
-
-	if hadOld {
-		backupPath := filepath.Join(a.cfg.BackupDir, time.Now().Format("20060102-150405.000000")+".yaml")
-		if err := writeConfigFileAtomic(backupPath, oldConfig, 0o600); err != nil {
-			return nil, fmt.Errorf("备份当前配置失败，未发布: %w", err)
-		}
-	}
-
-	sum := sha256.Sum256([]byte(yml))
-	sha := hex.EncodeToString(sum[:])
-
-	restoreOld := func() error {
-		if !hadOld {
-			return removeConfigFileDurable(a.cfg.ConfigPath)
-		}
-		return writeConfigFileAtomic(a.cfg.ConfigPath, oldConfig, 0o600)
-	}
-
-	if err := renameConfigFileDurable(candidate, a.cfg.ConfigPath); err != nil {
-		if restoreErr := restoreOld(); restoreErr != nil {
-			return nil, fmt.Errorf("替换配置文件或同步目录失败: %v；恢复旧配置也失败: %w", err, restoreErr)
-		}
-		return nil, fmt.Errorf("替换配置文件或同步目录失败，已恢复旧配置: %w", err)
-	}
-
-	if err := a.store.InsertVersion(v, sha, yml, "published"); err != nil {
-		if restoreErr := restoreOld(); restoreErr != nil {
-			return nil, fmt.Errorf("记录版本失败: %v；恢复旧配置也失败: %w", err, restoreErr)
-		}
-		return nil, fmt.Errorf("记录配置版本失败，已恢复旧配置: %w", err)
-	}
-
-	cv := &ConfigVersion{Version: v, SHA256: sha, Status: "published"}
-	if err := a.ReloadMihomo(); err != nil {
-		if restoreErr := restoreOld(); restoreErr != nil {
-			cv.Status = "published_reload_failed_restore_failed"
-			_ = a.store.UpdateVersionStatus(v, cv.Status)
-			return cv, fmt.Errorf("新配置重载失败: %v；恢复旧配置失败: %w", err, restoreErr)
-		}
-		if hadOld {
-			if reloadOldErr := a.ReloadMihomo(); reloadOldErr != nil {
-				cv.Status = "published_reload_failed_old_reload_failed"
-				_ = a.store.UpdateVersionStatus(v, cv.Status)
-				return cv, fmt.Errorf("新配置重载失败: %v；旧配置已恢复文件，但重载旧配置也失败: %w", err, reloadOldErr)
-			}
-		}
-		cv.Status = "published_reload_failed_rolled_back"
-		_ = a.store.UpdateVersionStatus(v, cv.Status)
-		return cv, fmt.Errorf("新配置重载失败，已恢复旧配置: %w", err)
-	}
-
-	return cv, nil
-}
-
-func (a *App) Rollback(version int) (*ConfigVersion, error) {
-	a.configPublishMu.Lock()
-	defer a.configPublishMu.Unlock()
-	yml, err := a.store.VersionYAML(version)
-	if err != nil {
-		return nil, fmt.Errorf("版本不存在: %w", err)
-	}
-
-	var chk any
-	if err := yaml.Unmarshal([]byte(yml), &chk); err != nil {
-		return nil, fmt.Errorf("历史 YAML 损坏: %w", err)
-	}
-
-	// Proxy rows and routing rules are managed by the database. Roll back the
-	// historical global settings, but regenerate those managed sections from the
-	// current database so the live config cannot diverge from the proxy inventory.
-	managedYAML, err := a.BuildConfigForMachine("")
-	if err != nil {
-		return nil, fmt.Errorf("生成当前代理和规则失败，未回滚: %w", err)
-	}
-	yml, err = mergeManagedProxySections(yml, managedYAML)
-	if err != nil {
-		return nil, fmt.Errorf("合并当前代理和规则失败，未回滚: %w", err)
-	}
-
-	configDir := filepath.Dir(a.cfg.ConfigPath)
-	if err := os.MkdirAll(configDir, 0o700); err != nil {
-		return nil, fmt.Errorf("创建配置目录失败: %w", err)
-	}
-	if err := os.MkdirAll(a.cfg.BackupDir, 0o700); err != nil {
-		return nil, fmt.Errorf("创建备份目录失败，未回滚: %w", err)
-	}
-
-	candidate := a.cfg.ConfigPath + ".rollback-candidate"
-	defer os.Remove(candidate)
-	if err := writeConfigFileAtomic(candidate, []byte(yml), 0o600); err != nil {
-		return nil, fmt.Errorf("写入候选配置失败，未回滚: %w", err)
-	}
-
-	check := exec.Command("/opt/mihomo/mihomo", "-t", "-d", configDir, "-f", candidate)
-	if output, err := check.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("历史配置未通过 Mihomo 校验，未回滚: %w; 输出: %s",
-			err, strings.TrimSpace(string(output)))
-	}
-
-	oldConfig, readErr := os.ReadFile(a.cfg.ConfigPath)
-	if readErr != nil && !os.IsNotExist(readErr) {
-		return nil, fmt.Errorf("读取当前配置失败，未回滚: %w", readErr)
-	}
-	hadOld := readErr == nil
-
-	if hadOld {
-		backupPath := filepath.Join(a.cfg.BackupDir,
-			"before-rollback-"+time.Now().Format("20060102-150405.000000")+".yaml")
-		if err := writeConfigFileAtomic(backupPath, oldConfig, 0o600); err != nil {
-			return nil, fmt.Errorf("备份当前配置失败，未回滚: %w", err)
-		}
-	}
-
-	sum := sha256.Sum256([]byte(yml))
-	cv := &ConfigVersion{
-		Version: version,
-		SHA256:  hex.EncodeToString(sum[:]),
-		Status:  "rollback_failed",
-	}
-
-	tmp := a.cfg.ConfigPath + ".rollback-tmp"
-	if err := writeConfigFileAtomic(tmp, []byte(yml), 0o600); err != nil {
-		return cv, fmt.Errorf("写入回滚临时文件失败: %w", err)
-	}
-	defer os.Remove(tmp)
-
-	if err := renameConfigFileDurable(tmp, a.cfg.ConfigPath); err != nil {
-		var restoreErr error
-		if hadOld {
-			restoreErr = writeConfigFileAtomic(a.cfg.ConfigPath, oldConfig, 0o600)
-		} else {
-			restoreErr = removeConfigFileDurable(a.cfg.ConfigPath)
-		}
-		if restoreErr != nil {
-			return cv, fmt.Errorf("替换配置或同步目录失败: %v；恢复原配置失败: %w", err, restoreErr)
-		}
-		return cv, fmt.Errorf("替换配置或同步目录失败，已恢复原状态: %w", err)
-	}
-
-	if err := a.ReloadMihomo(); err != nil {
-		if !hadOld {
-			_ = removeConfigFileDurable(a.cfg.ConfigPath)
-			cv.Status = "rollback_failed_no_previous_config"
-			_ = a.store.UpdateVersionStatus(version, cv.Status)
-			return cv, fmt.Errorf("历史配置重载失败，原先不存在配置文件，已移除回滚文件: %w", err)
-		}
-
-		if restoreErr := writeConfigFileAtomic(a.cfg.ConfigPath, oldConfig, 0o600); restoreErr != nil {
-			cv.Status = "rollback_failed_restore_failed"
-			_ = a.store.UpdateVersionStatus(version, cv.Status)
-			return cv, fmt.Errorf("历史配置重载失败: %v；恢复原配置失败: %w", err, restoreErr)
-		}
-
-		if reloadErr := a.ReloadMihomo(); reloadErr != nil {
-			cv.Status = "rollback_failed_old_reload_failed"
-			_ = a.store.UpdateVersionStatus(version, cv.Status)
-			return cv, fmt.Errorf("历史配置重载失败: %v；原配置文件已恢复，但重新加载也失败: %w", err, reloadErr)
-		}
-
-		cv.Status = "rollback_failed_restored"
-		_ = a.store.UpdateVersionStatus(version, cv.Status)
-		return cv, fmt.Errorf("回滚失败，已恢复原配置并重新加载: %w", err)
-	}
-
-	// Keep the editable global-config draft aligned with the configuration that
-	// was actually rolled back. Otherwise preview/publish would rebuild from the
-	// stale config_yaml setting and could silently undo the rollback.
-	if err := a.store.UpdateSettings(map[string]string{"config_yaml": yml}); err != nil {
-		cv.Status = "rolled_back_draft_sync_failed"
-		_ = a.store.UpdateVersionStatus(version, cv.Status)
-		return cv, fmt.Errorf("回滚已完成，但全局配置草稿同步失败；请重新保存当前回滚配置后再发布: %w", err)
-	}
-
-	cv.Status = "rolled_back"
-	if err := a.store.UpdateVersionStatus(version, cv.Status); err != nil {
-		return cv, fmt.Errorf("回滚已完成，但记录版本状态失败: %w", err)
-	}
-	return cv, nil
-}

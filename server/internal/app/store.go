@@ -57,14 +57,6 @@ type Proxy struct {
 	Enabled     bool           `json:"enabled"`
 }
 
-type ConfigVersion struct {
-	ID        int64  `json:"id"`
-	Version   int    `json:"version"`
-	SHA256    string `json:"sha256"`
-	Status    string `json:"status"`
-	CreatedAt string `json:"created_at"`
-}
-
 func OpenStore(databaseURL string) (*Store, error) {
 	if strings.TrimSpace(databaseURL) == "" {
 		return nil, fmt.Errorf("S5M_DATABASE_URL 未配置；PostgreSQL 是唯一支持的数据库")
@@ -863,61 +855,6 @@ func (s *Store) BindProxiesToMachine(ids []int64, machineCode string) error {
 		}
 	}
 	return tx.Commit()
-}
-
-func (s *Store) NextVersion() (int, error) {
-	var v int
-	err := s.db.QueryRow(`SELECT nextval('config_versions_version_seq')::integer`).Scan(&v)
-	return v, err
-}
-
-func (s *Store) InsertVersion(v int, sha, yml, status string) error {
-	_, err := s.db.Exec(`INSERT INTO config_versions(version,sha256,yaml_text,status,created_at) VALUES(?,?,?,?,?)`, v, sha, yml, status, time.Now().Format(time.RFC3339))
-	return err
-}
-
-func (s *Store) UpdateVersionStatus(version int, status string) error {
-	result, err := s.db.Exec(
-		`UPDATE config_versions SET status=? WHERE version=?`,
-		status, version,
-	)
-	if err != nil {
-		return err
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected == 0 {
-		return sql.ErrNoRows
-	}
-	return nil
-}
-
-func (s *Store) ListVersions(limit int) ([]ConfigVersion, error) {
-	rows, err := s.db.Query(`SELECT id,version,sha256,status,created_at FROM config_versions ORDER BY version DESC LIMIT ?`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []ConfigVersion
-	for rows.Next() {
-		var v ConfigVersion
-		if err := rows.Scan(&v.ID, &v.Version, &v.SHA256, &v.Status, &v.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("遍历配置版本记录失败: %w", err)
-	}
-	return out, nil
-}
-
-func (s *Store) VersionYAML(version int) (string, error) {
-	var y string
-	err := s.db.QueryRow(`SELECT yaml_text FROM config_versions WHERE version=?`, version).Scan(&y)
-	return y, err
 }
 
 func (s *Store) DeleteSettings(keys []string) error {

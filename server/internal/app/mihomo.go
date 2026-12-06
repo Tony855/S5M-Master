@@ -46,23 +46,6 @@ func (a *App) mihomoReq(method, path string, body io.Reader) (*http.Response, er
 	return (&http.Client{Timeout: 10 * time.Second}).Do(req)
 }
 
-func (a *App) ReloadMihomo() error {
-	b := fmt.Sprintf(`{"path":%q}`, a.cfg.MihomoConfigPath)
-	resp, err := a.mihomoReq(http.MethodPut, "/configs?force=true", strings.NewReader(b))
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		raw, readErr := readMihomoAPIResponse(resp.Body, maxMihomoAPIErrorResponseBytes)
-		if readErr != nil {
-			return fmt.Errorf("HTTP %d: %w", resp.StatusCode, readErr)
-		}
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-	}
-	return nil
-}
-
 func (a *App) MihomoInfo() map[string]any {
 	out := map[string]any{"online": false}
 	resp, err := a.mihomoReq(http.MethodGet, "/version", nil)
