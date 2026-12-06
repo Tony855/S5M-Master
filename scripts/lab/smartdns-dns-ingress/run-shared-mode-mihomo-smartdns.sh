@@ -72,13 +72,28 @@ assert_absent() {
   local qname="${1,,}"
   if grep -Fq "QUERY $qname $2" "$LOG/$3" 2>/dev/null; then echo "wrong DNS pool: $3" >&2; return 1; fi
 }
+diagnose_query_failure() {
+  echo "DNS acceptance failed for $1/$2 over $3; collecting resolver diagnostics" >&2
+  docker logs "$DNS" >&2 || true
+  docker logs "$MIHOMO" >&2 || true
+  for f in default-v4.log default-v6.log china-v4.log china-v6.log bootstrap.log; do
+    echo "--- $f" >&2
+    tail -n 40 "$LOG/$f" >&2 || true
+  done
+}
 query_udp() {
   docker exec "$DNS" python3 /tmp/dns-wire-query.py --server 127.0.0.1 --port 5353 \
-    --qname "$1" --qtype "$2" --transport udp --expect-rcode NOERROR --expect-answer-family "$2"
+    --qname "$1" --qtype "$2" --transport udp --expect-rcode NOERROR --expect-answer-family "$2" || {
+      diagnose_query_failure "$1" "$2" udp
+      return 1
+    }
 }
 query_tcp() {
   docker exec "$DNS" python3 /tmp/dns-wire-query.py --server 127.0.0.1 --port 5353 \
-    --qname "$1" --qtype "$2" --transport tcp --expect-rcode NOERROR --expect-answer-family "$2"
+    --qname "$1" --qtype "$2" --transport tcp --expect-rcode NOERROR --expect-answer-family "$2" || {
+      diagnose_query_failure "$1" "$2" tcp
+      return 1
+    }
 }
 stamp="$(date +%s%N)"
 for proto in udp tcp; do
