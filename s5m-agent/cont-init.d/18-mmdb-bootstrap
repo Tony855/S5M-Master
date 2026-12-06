@@ -11,6 +11,7 @@ RELEASE_ID=469995017
 ASSET_ID=835123985
 MIHOMO_HOME="${MIHOMO_HOME:-/data}"
 SOURCE="${S5M_MMDB_SOURCE:-/app/Country.mmdb}"
+MMDB_VERIFY_BIN="${MMDB_VERIFY_BIN:-/usr/local/bin/mmdb-verify}"
 TARGET="${MIHOMO_HOME}/Country.mmdb"
 MARKER="${TARGET}.sha256"
 STATUS_FILE="${MIHOMO_HOME}/mmdb-bootstrap.status"
@@ -164,6 +165,8 @@ acquire_lock || fail bootstrap_failed cannot_acquire_bootstrap_lock
 source_digest_output="$(sha256sum "$SOURCE")" || fail bootstrap_failed cannot_hash_image_asset
 source_sha="${source_digest_output%% *}"
 [ "$source_sha" = "$EXPECTED_SHA256" ] || fail corrupt image_asset_sha256_mismatch "$source_sha"
+[ -x "$MMDB_VERIFY_BIN" ] || fail bootstrap_failed mmdb_validator_missing "$source_sha"
+"$MMDB_VERIFY_BIN" "$SOURCE" || fail corrupt image_asset_invalid_mmdb "$source_sha"
 
 if [ -L "$TARGET" ]; then
   fail corrupt target_is_symlink
@@ -198,6 +201,7 @@ elif [ "$target_sha" != "$EXPECTED_SHA256" ]; then
   fi
 else
   previous_state=already_current
+  "$MMDB_VERIFY_BIN" "$TARGET" || fail corrupt target_database_invalid_mmdb "$target_sha"
 fi
 
 if [ "$target_sha" != "$EXPECTED_SHA256" ]; then
@@ -220,6 +224,7 @@ if [ "$target_sha" != "$EXPECTED_SHA256" ]; then
   staged_digest_output="$(sha256sum "$tmp")" || fail bootstrap_failed cannot_hash_staged_database "$target_sha"
   staged_sha="${staged_digest_output%% *}"
   [ "$staged_sha" = "$EXPECTED_SHA256" ] || fail corrupt staged_database_sha256_mismatch "$staged_sha"
+"$MMDB_VERIFY_BIN" "$tmp" || fail corrupt staged_database_invalid_mmdb "$staged_sha"
   # Preserve the previous verified database and marker until the exact
   # persisted configuration passes Mihomo validation.
   sync || fail bootstrap_failed cannot_sync_staged_database "$target_sha"
