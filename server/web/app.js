@@ -154,7 +154,7 @@ createApp({
       return { ...base, label:'运行正常', type:'success', detail:'SmartDNS 已启用，进程运行中，DNS 健康检查通过。' };
     });
     const smartdnsRoutingStrategy = ref('fallback');
-    const smartdnsPerClientLocked = ref(false);
+    const smartdnsPerClientLocked = ref(true);
     const savingSmartDNSRouting = ref(false);
     let smartdnsLoadGeneration = 0;
     let smartdnsRoutingLoadGeneration = 0;
@@ -163,7 +163,7 @@ createApp({
       smartdnsLoadGeneration++;
       smartdnsRoutingLoadGeneration++;
       smartdnsApplyGeneration++;
-      smartdnsPerClientLocked.value = false;
+      smartdnsPerClientLocked.value = true;
       smartdnsRoutingStrategy.value = 'fallback';
       applyingSmartDNS.value = false;
       loadingSmartDNS.value = false;
@@ -1967,7 +1967,7 @@ createApp({
     const loadSmartDNSRoutingStrategy = async () => {
       const code = String(selectedConfigNode.value || '').trim();
       const generation = ++smartdnsRoutingLoadGeneration;
-      if (!code) { smartdnsPerClientLocked.value = false; smartdnsRoutingStrategy.value = 'fallback'; return; }
+      if (!code) { smartdnsPerClientLocked.value = true; smartdnsRoutingStrategy.value = 'fallback'; return; }
       try {
         const res = await api('/api/v1/nodes/' + encodeURIComponent(code) + '/smartdns-routing');
         const data = await res.json().catch(() => ({}));
