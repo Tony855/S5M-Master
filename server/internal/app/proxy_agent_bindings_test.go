@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 )
@@ -99,5 +100,16 @@ func TestFilterProxiesForAgentUsesOnlyExplicitIDs(t *testing.T) {
 	}
 	if proxies[1].MachineCode != "__GLOBAL__" {
 		t.Fatal("filter mutated source proxy rows")
+	}
+}
+
+
+func grantProxyToAgentForTest(t *testing.T, store *Store, machineCode string, proxyID int64) {
+	t.Helper()
+	if _, err := store.EnsureAgentIdentity(context.Background(), machineCode); err != nil {
+		t.Fatalf("EnsureAgentIdentity(%s): %v", machineCode, err)
+	}
+	if err := store.ReplaceProxyAgentBindings(proxyID, []string{machineCode}); err != nil {
+		t.Fatalf("ReplaceProxyAgentBindings(%s, %d): %v", machineCode, proxyID, err)
 	}
 }
