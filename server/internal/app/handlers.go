@@ -518,7 +518,7 @@ func (a *App) handleSetMachineSmartDNSEnabled(w http.ResponseWriter, r *http.Req
 }
 
 func (a *App) handleListProxies(w http.ResponseWriter, r *http.Request) {
-	list, err := a.store.ListProxies()
+	list, err := a.store.ListProxiesWithAgentBindings()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取代理列表失败")
 		return
@@ -2322,71 +2322,40 @@ func filterDuplicateProxyImports(existing []Proxy, incoming []*Proxy) (unique []
 func (a *App) handleImportProxies(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Content string `json:"content"`
-		MachineCode string `json:"machine_code"`
+		MachineCode string `json:"machine_code"` // legacy single-Agent compatibility
+		MachineCodes []string `json:"machine_codes"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := decode(r, &in); err != nil {
 		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			writeErr(w, http.StatusRequestEntityTooLarge, "代理导入请求超过 1 MiB 限制")
-		} else {
-			writeErr(w, http.StatusBadRequest, "参数错误")
-		}
+		if errors.As(err, &maxErr) { writeErr(w, http.StatusRequestEntityTooLarge, "代理导入请求超过 1 MiB 限制") } else { writeErr(w, http.StatusBadRequest, "参数错误") }
 		return
 	}
-	in.MachineCode = strings.TrimSpace(in.MachineCode)
-	if in.MachineCode != "" {
-		if in.MachineCode == "__GLOBAL__" || len(in.MachineCode) > 64 || !regexp.MustCompile("^[A-Za-z0-9_-]+$").MatchString(in.MachineCode) {
-			writeErr(w, http.StatusBadRequest, "导入关联的节点实例无效")
-			return
-		}
-		settings, err := a.store.GetSettings()
-		if err != nil { writeErr(w, http.StatusInternalServerError, "读取实例授权失败"); return }
-		if strings.TrimSpace(settings["agent_machine_"+in.MachineCode]) == "" {
-			writeErr(w, http.StatusBadRequest, "所选实例尚未授权，不能关联导入代理")
-			return
-		}
+	if strings.TrimSpace(in.MachineCode) != "" {
+		if len(in.MachineCodes) > 0 { writeErr(w, http.StatusBadRequest, "请使用 machine_codes；不能同时提交旧版 machine_code"); return }
+		in.MachineCodes = []string{in.MachineCode}
 	}
+	machineCodes, err := normalizeProxyAgentCodes(in.MachineCodes)
+	if err != nil { writeErr(w, http.StatusBadRequest, "导入 Agent 授权无效: "+err.Error()); return }
 	successCount := 0
 	proxies, failReasons := parseProxyImportContent(in.Content)
-	for _, p := range proxies { p.MachineCode = in.MachineCode }
+	for _, p := range proxies { p.MachineCode = "" }
 	existing, err := a.store.ListProxies()
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "读取现有代理列表失败，未执行导入")
-		return
-	}
+	if err != nil { writeErr(w, http.StatusInternalServerError, "读取现有代理列表失败，未执行导入"); return }
 	proxies, skippedCount := filterDuplicateProxyImports(existing, proxies)
 	for _, p := range proxies {
-		if err := a.store.CreateProxy(p); err != nil {
+		if err := a.store.CreateProxyWithAgentBindings(p, machineCodes); err != nil {
 			p.Name = p.Name + "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-			if err := a.store.CreateProxy(p); err != nil {
-				failReasons = append(failReasons, fmt.Sprintf("节点 %q 存入失败", p.Name))
-				continue
-			}
+			if retryErr := a.store.CreateProxyWithAgentBindings(p, machineCodes); retryErr != nil { failReasons = append(failReasons, fmt.Sprintf("节点 %q 存入失败: %v", p.Name, retryErr)); continue }
 		}
 		successCount++
 	}
 	msg := "导入完成"
-	if skippedCount > 0 {
-		msg = fmt.Sprintf("已跳过 %d 条已存在的相同节点", skippedCount)
-	}
-	if len(failReasons) > 0 {
-		msg = strings.Join(failReasons, "; ")
-	}
+	if skippedCount > 0 { msg = fmt.Sprintf("已跳过 %d 条已存在的相同节点", skippedCount) }
+	if len(failReasons) > 0 { msg = strings.Join(failReasons, "; ") }
 	syncFailed := false
-	if successCount > 0 {
-		if err := a.syncAuthorizedNodeConfigs(); err != nil {
-			syncFailed = true
-			msg = strings.TrimSpace(msg + "; 已导入 " + strconv.Itoa(successCount) + " 条，但策略复核标记失败: " + err.Error())
-		}
-	}
-	writeJSON(w, 200, map[string]any{
-		"success":     successCount,
-		"fail":        len(failReasons),
-		"skipped":     skippedCount,
-		"sync_failed": syncFailed,
-		"message":     msg,
-	})
+	if successCount > 0 { if err := a.syncAuthorizedNodeConfigs(); err != nil { syncFailed = true; msg = strings.TrimSpace(msg + "; 已导入 " + strconv.Itoa(successCount) + " 条，但策略复核标记失败: " + err.Error()) } }
+	writeJSON(w, http.StatusOK, map[string]any{"success": successCount, "fail": len(failReasons), "skipped": skippedCount, "sync_failed": syncFailed, "message": msg})
 }
 
 func validateAgentRegistrationInput(machineCode, secret string) (string, string, string) {
