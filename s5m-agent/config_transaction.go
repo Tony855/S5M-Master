@@ -14,6 +14,24 @@ import (
 
 const transactionSnapshotMaxBytes = 4 << 20
 
+// configTransactionRollbackError carries the observed rollback outcome to the
+// WebSocket ACK layer without changing the public transaction function APIs.
+type configTransactionRollbackError struct {
+	cause error
+	state string
+}
+
+func (e *configTransactionRollbackError) Error() string { return e.cause.Error() }
+func (e *configTransactionRollbackError) Unwrap() error { return e.cause }
+
+func configTransactionRollbackState(err error) string {
+	var rollbackErr *configTransactionRollbackError
+	if errors.As(err, &rollbackErr) && (rollbackErr.state == "succeeded" || rollbackErr.state == "failed") {
+		return rollbackErr.state
+	}
+	return "not_reported"
+}
+
 // readTransactionFileNoFollow reads only a bounded regular file and refuses
 // symlinks. Transaction snapshots must never follow a replaced config/sidecar
 // path outside the Agent data directory.
@@ -386,13 +404,13 @@ func applyAgentConfigTransactionWithSmartDNSApply(mihomoYAML, smartDNSConfig []b
 		if err := atomicWriteFile(mihomoPath+".previous", oldMihomo, 0600); err != nil {
 			rollbackErrors = append(rollbackErrors, fmt.Errorf("重建 Mihomo 回滚备份失败: %w", err))
 		}
-		if err := restoreFileSnapshot(mihomoPath, oldMihomo, hadMihomo); err != nil {
+		if err := transactionRestoreFileSnapshot(mihomoPath, oldMihomo, hadMihomo); err != nil {
 			rollbackErrors = append(rollbackErrors, fmt.Errorf("恢复 Mihomo 配置失败: %w", err))
 		}
-		if err := restoreFileSnapshot(managedPath, oldManaged, hadManaged); err != nil {
+		if err := transactionRestoreFileSnapshot(managedPath, oldManaged, hadManaged); err != nil {
 			rollbackErrors = append(rollbackErrors, fmt.Errorf("恢复 managed CIDR 记录失败: %w", err))
 		}
-		if err := restoreFileSnapshot(controllerPath, oldController, hadController); err != nil {
+		if err := transactionRestoreFileSnapshot(controllerPath, oldController, hadController); err != nil {
 			rollbackErrors = append(rollbackErrors, fmt.Errorf("恢复主控配置哈希失败: %w", err))
 		}
 		restored, restoreErr := restoreSmartDNSConfigVerified(smartPath, oldSmartDNS, hadSmartDNS)
@@ -439,12 +457,12 @@ func applyAgentConfigTransactionWithSmartDNSApply(mihomoYAML, smartDNSConfig []b
 			rollbackErrors = append(rollbackErrors, fmt.Errorf("SmartDNS 配置内容已恢复但目录持久化未确认: %w", restoreErr))
 		}
 		if len(rollbackErrors) > 0 {
-			return fmt.Errorf("%w；联合回滚存在错误，恢复记录保留供下次启动重试: %w", cause, errors.Join(rollbackErrors...))
+			return &configTransactionRollbackError{cause: fmt.Errorf("%w；联合回滚存在错误，恢复记录保留供下次启动重试: %w", cause, errors.Join(rollbackErrors...)), state: "failed"}
 		}
 		if err := removeConfigTransactionRecoveryRecord(); err != nil {
-			return fmt.Errorf("%w；联合回滚已恢复，但清理事务恢复记录失败: %w", cause, err)
+			return &configTransactionRollbackError{cause: fmt.Errorf("%w；联合回滚已恢复，但清理事务恢复记录失败: %w", cause, err), state: "failed"}
 		}
-		return cause
+		return &configTransactionRollbackError{cause: cause, state: "succeeded"}
 	}
 
 	if _, err := transactionMergeMihomo(mihomoYAML, centralURL); err != nil {
