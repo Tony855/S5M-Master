@@ -50,6 +50,10 @@ func TestAgentApplySnapshotDurableGenerationAckAndIdempotency(t *testing.T) {
 		"applied", first.SHA256, first.SmartDNSSHA256, "none", "applied"); err != nil {
 		t.Fatalf("exact duplicate ACK should be idempotent: %v", err)
 	}
+	if err := app.store.AckAgentApply(ctx, machineCode, "fresh-config-request", first.Generation,
+		"unchanged", first.SHA256, first.SmartDNSSHA256, "none", "unchanged"); err != nil {
+		t.Fatalf("exact active generation should accept an unchanged receipt with a fresh request ID: %v", err)
+	}
 	if err := app.store.AckAgentApply(ctx, machineCode, first.RequestID, first.Generation,
 		"applied", digestAgentApplyPayload("wrong"), first.SmartDNSSHA256, "none", "applied"); err == nil {
 		t.Fatal("conflicting duplicate ACK must be rejected")
