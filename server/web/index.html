@@ -484,7 +484,7 @@
           <details class="smartdns-section" style="margin-top:16px;">
             <summary><span>高级配置 · 完整 Mihomo YAML</span><small>代理规则、DNS 策略、路由、端口及自定义字段</small></summary>
             <div class="smartdns-section-body">
-              <p class="section-hint">这里是当前节点完整配置的原文编辑区。手动修改不会自动保存；请检查 YAML 格式，再点击下方保存。自动同步代理规则时会尽量保留其他自定义设置。</p>
+              <p class="section-hint">这里是当前节点完整配置的原文编辑区。手动修改不会自动保存；请检查 YAML 格式，再点击下方保存。代理授权或路由规则变化只会标记此节点配置待复核，不会自动覆盖或应用；请检查候选规则并显式保存完整 YAML 后再 Apply。</p>
               <el-input class="node-yaml-editor" aria-label="当前节点完整 Mihomo YAML 配置" v-model="configYaml" @input="syncConfigQuickSettingsFromYaml" type="textarea" :rows="24" :disabled="!selectedConfigNode" placeholder="选择节点后自动加载其专属 Mihomo YAML..." />
             </div>
           </details>
