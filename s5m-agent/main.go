@@ -3211,6 +3211,10 @@ func main() {
 		return
 	}
 	if len(os.Args) == 2 && os.Args[1] == "--ensure-v2net-dns-bootstrap-before-services" {
+		if err := initializeAgentRuntimeLifecycleState(); err != nil {
+			fmt.Fprintf(os.Stderr, "初始化 Agent 运行生命周期失败: %v\\n", err)
+			os.Exit(1)
+		}
 		if err := os.MkdirAll(mihomoHome(), 0700); err != nil {
 			fmt.Fprintf(os.Stderr, "创建 Agent 数据目录失败: %v\n", err)
 			os.Exit(1)
