@@ -60,6 +60,13 @@ fi
 # The API must report the exact empty-config state accepted by healthcheck.
 docker exec "$container" sh -exc '
   set -eu
+  expected_sha256=4d6e48b9e08fc4e7c5caa7dcda5f12d56648e515dcfc9303954b27c28963dfd9
+  test -s /data/Country.mmdb
+  grep -Fxq "state=ready" /data/mmdb-bootstrap.status
+  grep -Fxq "expected_sha256=$expected_sha256" /data/mmdb-bootstrap.status
+  digest_output="$(sha256sum /data/Country.mmdb)"
+  actual_sha256="${digest_output%% *}"
+  test "$actual_sha256" = "$expected_sha256"
   response="$(wget -q -T 3 -O - http://127.0.0.1:80/api/config)"
   printf "%s\\n" "$response"
   printf "%s\\n" "$response" | grep -Eq \"config_exists\"[[:space:]]*:[[:space:]]*false
