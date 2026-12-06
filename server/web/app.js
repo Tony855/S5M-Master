@@ -1013,7 +1013,7 @@ createApp({
         if (message.includes('同步失败') || message.includes('已保存') || message.includes('已更新')) {
           proxyDialog.value = false;
           await loadProxies();
-          showMsg('代理数据已保存，但节点配置同步失败：' + message + '。请检查节点状态后重试同步。', 'warning');
+          showMsg('代理数据已保存，但节点策略复核检查失败：' + message + '。请打开对应节点配置，复核并显式保存后再 Apply。', 'warning');
         } else {
           showMsg(message, 'error');
         }
@@ -1944,7 +1944,7 @@ createApp({
         const result = await sendBrowserWSControl({ type: 'nodes.config-sync.retry' });
         const data = result.data || {};
         if (!result.ok || data.ok === false) throw new Error(result.error || data.error || data.message || '节点配置同步失败');
-        showMsg(data.message || '节点配置已重新生成', 'success');
+        showMsg(data.message || '已重新检查节点候选配置', 'success');
       } catch (e) {
         showMsg(e.message || '节点配置同步失败', 'error');
       } finally {
