@@ -82,6 +82,7 @@ func TestIsInternalSettingKey(t *testing.T) {
 		"agent_command_result_abc",
 		"agent_lastseen_abc",
 		"agent_status_abc",
+		"agent_policy_review_abc",
 		"mihomo_secret_controller",
 		"tun_enable",
 		"smartdns_routing_config",
