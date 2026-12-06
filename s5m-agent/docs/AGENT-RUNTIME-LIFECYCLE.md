@@ -55,9 +55,10 @@ data directory. The record must include at least:
 
 - schema version and lifecycle state
 - immutable `ever_managed` / `policy_activated` latch
-- monotonically increasing policy generation
-- last applied and last acknowledged generation
-- active policy digest and last-known-good policy digest
+- monotonically increasing highest-seen policy generation (never decreases, including after failed apply or rollback)
+- pending request ID and canonical Mihomo / optional SmartDNS digests
+- separate applied, Master-acknowledged, and activated generations
+- active policy digest and last-known-good policy digest plus LKG generation
 - image capability (`smartdns`, `no_smartdns`, or `routeros`)
 - integrity metadata sufficient to reject truncation, unknown fields, symlinks,
   duplicate JSON keys, and unsupported schema versions
@@ -66,6 +67,31 @@ The state must be written atomically with file and directory fsync. A policy
 generation is not active until the policy files, recovery journal, and state
 record are committed as one recoverable transaction. The activation latch must
 not be clearable by an ordinary configuration update.
+
+## Apply transaction and acknowledgement ordering
+
+For each non-legacy generation, the Agent must durably record the pending
+request ID and both payload digests before changing live files. The state
+transitions are strictly ordered:
+
+1. `managed_pending`: reserve a never-before-seen generation and bind it to
+   request ID and payload digests.
+2. `Applied`: commit the joint config transaction and pass required runtime
+   probes. This records `applied_generation`; it does not activate Managed.
+3. `Acknowledged`: receive the Master confirmation for the exact request,
+   generation, and digest. This records `acknowledged_generation`.
+4. `Activated`: after Managed safety/readiness probes pass, persist the active
+   generation and LKG digest. This records `activated_generation`.
+
+The Master must persist Applied and Activated as separate states. A successful
+WebSocket write, database save, or Agent-local file commit is not a substitute
+for the corresponding remote acknowledgement.
+
+A failed or rolled-back generation remains consumed. The highest-seen
+generation must never be lowered or reused. Restoring LKG restores the prior
+active policy, not the generation counter. Returning to Managed after rollback
+requires verifying the restored bytes against the recorded LKG SHA-256 and
+generation; if proof is missing or mismatched, enter Locked.
 
 ## Image-specific behavior
 
