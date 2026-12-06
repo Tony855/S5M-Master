@@ -1382,3 +1382,106 @@ func (s *Store) SetAgentPolicyReview(machineCode, reason string) error {
 	if len(reason) > 512 { return fmt.Errorf("Agent 策略复核原因过长") }
 	return s.UpdateSettings(map[string]string{agentPolicyReviewSettingPrefix + machineCode: strings.TrimSpace(reason)})
 }
+
+
+// normalizeProxyAgentCodes validates a replacement grant set before a proxy
+// mutation begins. Empty is meaningful: it revokes every active grant.
+func normalizeProxyAgentCodes(machineCodes []string) ([]string, error) {
+	codes := make([]string, 0, len(machineCodes))
+	seen := make(map[string]struct{}, len(machineCodes))
+	for _, raw := range machineCodes {
+		code := strings.TrimSpace(raw)
+		if code == "" || code == "__GLOBAL__" || len(code) > 64 {
+			return nil, fmt.Errorf("Agent machine_code 无效")
+		}
+		for _, ch := range code {
+			if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-') {
+				return nil, fmt.Errorf("Agent machine_code 无效: %s", code)
+			}
+		}
+		if _, ok := seen[code]; ok {
+			return nil, fmt.Errorf("Agent machine_code 重复: %s", code)
+		}
+		seen[code] = struct{}{}
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	return codes, nil
+}
+
+func replaceProxyAgentBindingsTx(tx *sqlx.Tx, proxyID int64, machineCodes []string) error {
+	codes, err := normalizeProxyAgentCodes(machineCodes)
+	if err != nil { return err }
+	agentIDs := make([]string, 0, len(codes))
+	for _, code := range codes {
+		var credential string
+		if err := tx.QueryRow(`SELECT value FROM settings WHERE key = ? FOR SHARE`, "agent_machine_"+code).Scan(&credential); err != nil {
+			if err == sql.ErrNoRows { return fmt.Errorf("Agent 未注册或已删除，拒绝授权: %s", code) }
+			return fmt.Errorf("锁定 Agent 专属凭据失败: %w", err)
+		}
+		if strings.TrimSpace(credential) == "" { return fmt.Errorf("Agent 专属凭据为空，拒绝授权: %s", code) }
+		var agentID string
+		if err := tx.QueryRow(`SELECT agent_id::text FROM agent_identities WHERE machine_code = ? FOR SHARE`, code).Scan(&agentID); err != nil {
+			if err == sql.ErrNoRows { return fmt.Errorf("Agent 未注册，拒绝授权: %s", code) }
+			return fmt.Errorf("读取 Agent 身份失败: %w", err)
+		}
+		agentIDs = append(agentIDs, agentID)
+	}
+	if _, err := tx.Exec(`UPDATE proxy_agent_bindings SET state='revoked', revoked_at=CURRENT_TIMESTAMP WHERE proxy_id=? AND state='active'`, proxyID); err != nil {
+		return fmt.Errorf("撤销旧代理授权失败: %w", err)
+	}
+	for _, agentID := range agentIDs {
+		if _, err := tx.Exec(`INSERT INTO proxy_agent_bindings(proxy_id,agent_id,state,revoked_at)
+			VALUES (?,?::uuid,'active',NULL)
+			ON CONFLICT(proxy_id,agent_id) DO UPDATE SET state='active',revoked_at=NULL`, proxyID, agentID); err != nil {
+			return fmt.Errorf("写入代理授权失败: %w", err)
+		}
+	}
+	return nil
+}
+
+// CreateProxyWithAgentBindings persists the proxy and its explicit grants in
+// one transaction. A failed grant can never leave an orphan proxy row.
+func (s *Store) CreateProxyWithAgentBindings(p *Proxy, machineCodes []string) error {
+	codes, err := normalizeProxyAgentCodes(machineCodes)
+	if err != nil { return err }
+	p.Mode = "rule"
+	extra, err := json.Marshal(p.Extra)
+	if err != nil { return fmt.Errorf("序列化代理扩展配置失败: %w", err) }
+	tx, err := s.db.BeginTxx(context.Background(), nil)
+	if err != nil { return err }
+	defer tx.Rollback()
+	if err := tx.QueryRow(`INSERT INTO proxies(name,mode,type,server,port,source_cidr,machine_code,config_json,enabled)
+		VALUES(?,?,?,?,?,?,?,?,?) RETURNING id`, p.Name,p.Mode,p.Type,p.Server,p.Port,p.SourceCIDR,p.MachineCode,string(extra),p.Enabled).Scan(&p.ID); err != nil {
+		return err
+	}
+	if err := replaceProxyAgentBindingsTx(tx, p.ID, codes); err != nil { return err }
+	return tx.Commit()
+}
+
+// UpdateProxyWithOptionalAgentBindings keeps grants unchanged when machineCodes
+// is nil; a non-nil empty slice explicitly revokes all grants.
+func (s *Store) UpdateProxyWithOptionalAgentBindings(p *Proxy, machineCodes *[]string) error {
+	var codes []string
+	var err error
+	if machineCodes != nil {
+		codes, err = normalizeProxyAgentCodes(*machineCodes)
+		if err != nil { return err }
+	}
+	extra, err := json.Marshal(p.Extra)
+	if err != nil { return fmt.Errorf("序列化代理配置失败: %w", err) }
+	tx, err := s.db.BeginTxx(context.Background(), nil)
+	if err != nil { return err }
+	defer tx.Rollback()
+	result, err := tx.Exec(`UPDATE proxies SET name=?,type=?,server=?,port=?,source_cidr=?,machine_code=?,config_json=?,enabled=? WHERE id=?`,
+		p.Name,p.Type,p.Server,p.Port,p.SourceCIDR,p.MachineCode,string(extra),p.Enabled,p.ID)
+	if err != nil { return err }
+	affected, err := result.RowsAffected()
+	if err != nil { return err }
+	if affected == 0 { return sql.ErrNoRows }
+	if machineCodes != nil {
+		if err := replaceProxyAgentBindingsTx(tx, p.ID, codes); err != nil { return err }
+	}
+	return tx.Commit()
+}
+
