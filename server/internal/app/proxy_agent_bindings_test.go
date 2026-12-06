@@ -154,3 +154,20 @@ func TestReplaceProxyAgentBindingsBatchIsAtomicAcrossProxies(t *testing.T) {
  got,err=store.ListActiveProxyIDsForAgent("batch-agent-b")
  if err!=nil || len(got)!=2 { t.Fatalf("Agent B grants = %v, err=%v; want both proxies",got,err) }
 }
+
+func TestNormalizeProxyAgentCodesRejectsGlobalAndDuplicates(t *testing.T) {
+	if _, err := normalizeProxyAgentCodes([]string{"agent-a", "__GLOBAL__"}); err == nil {
+		t.Fatal("expected __GLOBAL__ to be rejected as a new grant")
+	}
+	if _, err := normalizeProxyAgentCodes([]string{"agent-a", "agent-a"}); err == nil {
+		t.Fatal("expected duplicate Agent codes to be rejected")
+	}
+	if _, err := normalizeProxyAgentCodes([]string{"invalid code"}); err == nil {
+		t.Fatal("expected malformed Agent code to be rejected")
+	}
+	got, err := normalizeProxyAgentCodes([]string{"agent-b", "agent-a"})
+	if err != nil { t.Fatalf("normalize valid codes: %v", err) }
+	if len(got) != 2 || got[0] != "agent-a" || got[1] != "agent-b" {
+		t.Fatalf("expected sorted normalized codes, got %#v", got)
+	}
+}
