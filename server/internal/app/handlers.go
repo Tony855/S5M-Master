@@ -340,6 +340,9 @@ func (a *App) handleSetMachineSmartDNSRouting(w http.ResponseWriter, r *http.Req
 	if err := decodeLimited(r, 8<<10, "8 KiB", &in); err != nil { writeErr(w, http.StatusBadRequest, "参数错误"); return }
 	proxies, err := a.store.ListProxies()
 	if err != nil { writeErr(w, http.StatusInternalServerError, "读取代理列表失败"); return }
+	proxyIDs, err := a.store.ListActiveProxyIDsForAgent(code)
+	if err != nil { writeErr(w, http.StatusInternalServerError, "读取节点代理授权失败"); return }
+	proxies = filterProxiesForAgent(proxies, proxyIDs, code)
 	normalized, err := validateSmartDNSRoutingConfig(in.Config, proxies, code)
 	if err != nil { writeErr(w, http.StatusBadRequest, err.Error()); return }
 	key := "smartdns_routing_config_"+code
