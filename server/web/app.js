@@ -163,6 +163,7 @@ createApp({
       smartdnsLoadGeneration++;
       smartdnsRoutingLoadGeneration++;
       smartdnsApplyGeneration++;
+      smartdnsPerClientLocked.value = false;
       smartdnsRoutingStrategy.value = 'fallback';
       applyingSmartDNS.value = false;
       loadingSmartDNS.value = false;
@@ -1966,7 +1967,7 @@ createApp({
     const loadSmartDNSRoutingStrategy = async () => {
       const code = String(selectedConfigNode.value || '').trim();
       const generation = ++smartdnsRoutingLoadGeneration;
-      if (!code) { smartdnsRoutingStrategy.value = 'fallback'; return; }
+      if (!code) { smartdnsPerClientLocked.value = false; smartdnsRoutingStrategy.value = 'fallback'; return; }
       try {
         const res = await api('/api/v1/nodes/' + encodeURIComponent(code) + '/smartdns-routing');
         const data = await res.json().catch(() => ({}));
