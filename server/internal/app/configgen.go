@@ -1192,6 +1192,7 @@ func (a *App) syncAuthorizedNodeConfigs() error {
 	const prefix = "agent_machine_"
 	configs := make(map[string]string)
 	expectedConfigs := make(map[string]string)
+	reviewUpdates := make(map[string]string)
 	for key, token := range settings {
 		if !strings.HasPrefix(key, prefix) || strings.TrimSpace(token) == "" {
 			continue
@@ -1214,7 +1215,6 @@ func (a *App) syncAuthorizedNodeConfigs() error {
 		if existing != nil {
 			expectedYAML = existing.YAML
 		}
-		expectedConfigs[machineCode] = expectedYAML
 		if existing != nil && strings.TrimSpace(existing.YAML) != "" {
 			var currentDoc, generatedDoc map[string]any
 			if err := yaml.Unmarshal([]byte(existing.YAML), &currentDoc); err != nil {
@@ -1264,10 +1264,27 @@ func (a *App) syncAuthorizedNodeConfigs() error {
 		if len(doc) == 0 {
 			return fmt.Errorf("机器 %s 的 YAML 内容为空", machineCode)
 		}
-		configs[machineCode] = generated
+		if existing == nil || strings.TrimSpace(existing.YAML) == "" {
+			// First registration may receive an initial generated baseline. Existing
+			// administrator-owned policy is never silently overwritten.
+			expectedConfigs[machineCode] = expectedYAML
+			configs[machineCode] = generated
+			reviewUpdates[machineCode] = ""
+		} else if strings.TrimSpace(generated) != strings.TrimSpace(existing.YAML) {
+			reviewUpdates[machineCode] = "代理授权或路由输入已变化；请复核并显式保存该 Agent 的完整 YAML 后再 Apply"
+		} else {
+			reviewUpdates[machineCode] = ""
+		}
 	}
-	if err := a.store.SaveNodeConfigsIfUnchanged(expectedConfigs, configs); err != nil {
-		return fmt.Errorf("批量保存节点配置失败: %w", err)
+	if len(configs) > 0 {
+		if err := a.store.SaveNodeConfigsIfUnchanged(expectedConfigs, configs); err != nil {
+			return fmt.Errorf("保存首次注册 Agent 默认配置失败: %w", err)
+		}
+	}
+	for machineCode, reason := range reviewUpdates {
+		if err := a.store.SetAgentPolicyReview(machineCode, reason); err != nil {
+			return fmt.Errorf("更新机器 %s 的策略复核状态失败: %w", machineCode, err)
+		}
 	}
 	return nil
 }
