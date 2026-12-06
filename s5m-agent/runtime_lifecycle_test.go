@@ -82,6 +82,26 @@ func TestAgentRuntimeLifecycleRejectsWrongIdentityDigestAndGeneration(t *testing
 	if err := beginAgentManagedPolicyApply(4, "req-4b", digest, ""); err == nil { t.Fatal("generation replay must be rejected") }
 }
 
+func TestAgentRuntimeLifecycleBootstrapRollbackDoesNotReuseGeneration(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MIHOMO_HOME", dir)
+	if err := initializeAgentRuntimeLifecycleState(); err != nil { t.Fatal(err) }
+	first := testRuntimeDigest('e')
+	if err := beginAgentManagedPolicyApply(7, "req-7", first, ""); err != nil { t.Fatal(err) }
+	if err := abortAgentManagedPolicyApply(true, ""); err != nil { t.Fatal(err) }
+	state, err := readAgentRuntimeLifecycleState()
+	if err != nil { t.Fatal(err) }
+	if state.Mode != agentRuntimeBootstrapDirect || state.Generation != 7 || state.AppliedGeneration != 0 {
+		t.Fatalf("rollback must restore Bootstrap without lowering highest-seen generation: %+v", state)
+	}
+	if err := beginAgentManagedPolicyApply(7, "replay-7", first, ""); err == nil {
+		t.Fatal("rolled-back generation must never be reusable")
+	}
+	if err := beginAgentManagedPolicyApply(8, "req-8", first, ""); err != nil {
+		t.Fatalf("next higher generation should be accepted: %v", err)
+	}
+}
+
 func TestAgentRuntimeLifecycleLKGRestoreRequiresVerifiedDigest(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("MIHOMO_HOME", dir)
