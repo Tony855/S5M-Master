@@ -112,6 +112,19 @@ func decodeAgentRuntimeCapabilitySnapshot(raw string) (map[string]any, error) {
 	return status, nil
 }
 
+// agentRuntimeSupportsSmartDNS preserves compatibility with older Agents that
+// omit capability telemetry, but never sends SmartDNS payloads to an image that
+// explicitly reports the binary or control plane unavailable.
+func agentRuntimeSupportsSmartDNS(status map[string]any) bool {
+	if status == nil { return true }
+	for _, key := range []string{"smartdns_image_included", "smartdns_available", "smartdns_control_supported"} {
+		if supported, reported := status[key].(bool); reported && !supported {
+			return false
+		}
+	}
+	return true
+}
+
 // applyAgentRuntimeCapabilities changes only the per-delivery YAML. The
 // operator's saved node YAML remains untouched, so capability policy does not
 // silently rewrite an independently managed node configuration.
