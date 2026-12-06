@@ -486,7 +486,8 @@ agent_mmdb_readiness() {
     grep -Fxq "expected_sha256=$expected_sha256" "$status_file" || { cat "$status_file" >&2; echo "GeoIP MMDB expected digest does not match this image" >&2; exit 1; }
     grep -Fxq "actual_sha256=$expected_sha256" "$status_file" || { cat "$status_file" >&2; echo "GeoIP MMDB status digest is invalid" >&2; exit 1; }
     [ -f "$database" ] && [ ! -L "$database" ] || { echo "GeoIP MMDB database is missing or unsafe" >&2; exit 1; }
-    actual_sha256="$(sha256sum "$database" | awk "{print \\$1}")"
+    digest_output="$(sha256sum "$database")"
+    actual_sha256="${digest_output%% *}"
     [ "$actual_sha256" = "$expected_sha256" ] || { echo "GeoIP MMDB digest mismatch: $actual_sha256" >&2; exit 1; }
   '
 }
