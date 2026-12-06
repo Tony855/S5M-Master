@@ -1755,11 +1755,16 @@ func (a *App) ackAgentWSApply(machineCode string, msg agentWSMessage) error {
 
 // ackAgentWSActivated records the second, post-readiness receipt against the
 // authenticated WebSocket identity and immutable transaction snapshot.
+// ackAgentWSActivated records the second, post-readiness receipt against the
+// authenticated WebSocket identity and immutable transaction snapshot.
 func (a *App) ackAgentWSActivated(machineCode string, msg agentWSMessage) error {
-	if strings.TrimSpace(msg.ID) == "" || msg.ConfigGeneration == 0 { return fmt.Errorf("Agent activation receipt 缺少 request ID 或 generation") }
+	if strings.TrimSpace(msg.ID) == "" || msg.ConfigGeneration == 0 {
+		return fmt.Errorf("Agent activation receipt 缺少 request ID 或 generation")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := a.store.ActivateAgentApply(ctx, machineCode, msg.ID, msg.ConfigGeneration, msg.AppliedSHA256, msg.SmartDNSAppliedSHA256); err != nil {
+	if err := a.store.ActivateAgentApply(ctx, machineCode, msg.ID, msg.ConfigGeneration,
+		msg.AppliedSHA256, msg.SmartDNSAppliedSHA256); err != nil {
 		return fmt.Errorf("持久化 Agent Activated receipt 失败: %w", err)
 	}
 	return nil
