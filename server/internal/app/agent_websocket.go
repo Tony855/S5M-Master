@@ -1451,6 +1451,11 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 	if reviewReason != "" {
 		return fmt.Errorf("Agent %s 的策略授权或路由输入已变化，必须先由管理员复核并显式保存节点配置：%s", machineCode, reviewReason)
 	}
+	approvedConfig, configErr := a.store.GetNodeConfig(machineCode)
+	if configErr != nil { return configErr }
+	if approvedConfig == nil || strings.TrimSpace(approvedConfig.YAML) == "" {
+		return fmt.Errorf("Agent %s 尚无管理员明确保存的 Managed YAML；保持 Bootstrap Direct，拒绝自动生成并 Apply 默认策略", machineCode)
+	}
 	ingressContract, readinessErr := a.smartDNSIngressContractForMachine(machineCode)
 	usedProvisioningContract := false
 	if readinessErr != nil {
