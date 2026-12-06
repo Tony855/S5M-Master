@@ -1789,7 +1789,11 @@ createApp({
         if (generation !== nodeConfigLoadGeneration || String(selectedConfigNode.value || '').trim() !== code) return;
         configYaml.value = String(data.config_yaml || '');
         syncConfigQuickSettingsFromYaml();
-        showMsg('已加载节点 ' + code + ' 的独立 YAML', 'success');
+        if (data.needs_review === true) {
+          showMsg('该节点策略待复核：' + String(data.review_reason || '代理授权或路由输入已变化') + '。复核并保存完整 YAML 后才允许 Apply。', 'warning');
+        } else {
+          showMsg('已加载节点 ' + code + ' 的独立 YAML', 'success');
+        }
       } catch (e) {
         if (generation !== nodeConfigLoadGeneration || String(selectedConfigNode.value || '').trim() !== code) return;
         configYaml.value = '';
