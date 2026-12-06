@@ -2352,6 +2352,7 @@ func (a *App) handleImportProxies(w http.ResponseWriter, r *http.Request) {
 	}
 	machineCodes, err := normalizeProxyAgentCodes(in.MachineCodes)
 	if err != nil { writeErr(w, http.StatusBadRequest, "导入 Agent 授权无效: "+err.Error()); return }
+	if err := a.store.ValidateProxyAgentCodes(machineCodes); err != nil { writeErr(w, http.StatusBadRequest, "导入 Agent 授权校验失败: "+err.Error()); return }
 	successCount := 0
 	proxies, failReasons := parseProxyImportContent(in.Content)
 	for _, p := range proxies { p.MachineCode = "" }
