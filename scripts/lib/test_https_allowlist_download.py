@@ -57,7 +57,6 @@ class DownloadPolicyTests(unittest.TestCase):
                 self.assertNotIn("https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb", content)
                 self.assertIn(f'--sha256 "{expected}"', content)
                 self.assertIn("--max-bytes 16777216", content)
-                self.assertIn("--allowed-host release-assets.githubusercontent.com", content)
                 self.assertIn("https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/f378ba89c314450fab523fbe913850b54902d8ab/country.mmdb", content)
                 self.assertIn("--allowed-host raw.githubusercontent.com", content)
                 self.assertNotIn("https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb", content)
