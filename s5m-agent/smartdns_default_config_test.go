@@ -13,8 +13,11 @@ func TestSmartDNSImageDefaultConfigFailsClosed(t *testing.T) {
 	}
 	config := string(data)
 	if !strings.Contains(config, "allow-lan: false") { t.Fatal("default config must not expose unauthenticated proxy to LAN") }
-	if !strings.Contains(config, "  - DOMAIN-SUFFIX,v2net.cc,DIRECT") {
+	if !strings.Contains(config, "  - DOMAIN,bind.v2net.cc,DIRECT") {
 		t.Fatal("controller domain direct rule is missing")
+	}
+	if strings.Contains(config, "DOMAIN-SUFFIX,v2net.cc,DIRECT") {
+		t.Fatal("default config must not allow the whole controller parent domain to bypass the proxy")
 	}
 	if !strings.Contains(config, "  - MATCH,REJECT") {
 		t.Fatal("unmatched traffic must be rejected by the default rule")
@@ -39,6 +42,40 @@ func TestCombinedSmartDNSDefaultConfigEnablesAndValidatesIPv6(t *testing.T) {
 	} {
 		if !strings.Contains(string(data), directive) {
 			t.Errorf("combined SmartDNS config missing %q", directive)
+		}
+	}
+}
+
+
+func TestDefaultConfigFlavorsHaveExplicitDNSContracts(t *testing.T) {
+	standalone, err := os.ReadFile("default-config-no-smartdns.yaml")
+	if err != nil { t.Fatalf("read no-SmartDNS default: %v", err) }
+	legacyAlias, err := os.ReadFile("default-config.yaml")
+	if err != nil { t.Fatalf("read default config alias: %v", err) }
+	if string(standalone) != string(legacyAlias) {
+		t.Fatal("default-config.yaml and default-config-no-smartdns.yaml drifted; maintain one canonical no-SmartDNS seed")
+	}
+	for _, required := range []string{
+		"respect-rules: true",
+		"https://dns.cloudflare.com/dns-query",
+		"https://dns.google/dns-query",
+		"tls://223.5.5.5",
+		"tls://223.6.6.6",
+		"MATCH,REJECT",
+	} {
+		if !strings.Contains(string(standalone), required) {
+			t.Errorf("no-SmartDNS default missing required DNS contract %q", required)
+		}
+	}
+	if strings.Contains(string(standalone), "127.0.0.1:6053") || strings.Contains(string(standalone), "MATCH,DIRECT") {
+		t.Fatal("no-SmartDNS default must not reference SmartDNS listeners or use a DIRECT catch-all")
+	}
+
+	smartDNS, err := os.ReadFile("smartdns/default-config-smartdns.yaml")
+	if err != nil { t.Fatalf("read SmartDNS default: %v", err) }
+	for _, required := range []string{"respect-rules: true", "127.0.0.1:6053", "127.0.0.1:6054", "MATCH,REJECT"} {
+		if !strings.Contains(string(smartDNS), required) {
+			t.Errorf("SmartDNS default missing required contract %q", required)
 		}
 	}
 }
