@@ -138,7 +138,7 @@ func TestAgentRuntimeSupportsSmartDNSHonorsExplicitNoSmartDNSCapability(t *testi
 		{name:"legacy capability omitted",status:map[string]any{"runtime_platform":"linux_container"},want:true},
 		{name:"SmartDNS image ready",status:map[string]any{"smartdns_image_included":true,"smartdns_available":true,"smartdns_control_supported":true},want:true},
 		{name:"no SmartDNS image",status:map[string]any{"smartdns_image_included":false,"smartdns_available":false,"smartdns_control_supported":false},want:false},
-		{name:"binary unavailable",status:map[string]any{"smartdns_image_included":true,"smartdns_available":false,"smartdns_control_supported":false},want:false},
+		{name:"daemon unavailable but capability supported",status:map[string]any{"smartdns_image_included":true,"smartdns_available":false,"smartdns_control_supported":true},want:true},
 		{name:"control unsupported",status:map[string]any{"smartdns_image_included":true,"smartdns_available":true,"smartdns_control_supported":false},want:false},
 	}
 	for _,tc:=range cases {
