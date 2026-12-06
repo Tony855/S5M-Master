@@ -1549,12 +1549,14 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 		if err != nil {
 			return fmt.Errorf("读取 per-client 代理列表失败: %w", err)
 		}
+		proxyIDs, err := a.store.ListActiveProxyIDsForAgent(machineCode)
+		if err != nil {
+			return fmt.Errorf("读取 per-client Agent 代理授权失败: %w", err)
+		}
+		proxies = filterProxiesForAgent(proxies, proxyIDs, machineCode)
 		refs := make([]SmartDNSProxyRef, 0, len(proxies))
 		for _, proxy := range proxies {
-			owner := strings.TrimSpace(proxy.MachineCode)
-			if owner == "__GLOBAL__" || owner == machineCode {
-				refs = append(refs, SmartDNSProxyRef{Name: proxy.Name, Enabled: proxy.Enabled})
-			}
+			refs = append(refs, SmartDNSProxyRef{Name: proxy.Name, Enabled: proxy.Enabled})
 		}
 		var mappings []SmartDNSClientRuntimeMapping
 		yml, generatedPerClientSmartDNS, mappings, err = buildSmartDNSPerClientRuntimeConfigsWithIngress(yml, routing, refs, ingressContract.IPv4Address, ingressContract.IPv6Address)
