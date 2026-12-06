@@ -1,5 +1,13 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
+
+run_as_root() {
+  if (( EUID == 0 )); then
+    "$@"
+  else
+    command sudo "$@"
+  fi
+}
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SCRIPT="$ROOT/scripts/deploy-s5m-agent.sh"
@@ -38,24 +46,39 @@ DOCKER
 chmod +x "$TMP/bin/docker"
 
 run_menu() {
-  local config="$1"
+  local config="$1" status=0
   shift
-  printf '20\n0\n' | sudo env PATH="$TMP/bin:$PATH" \
+  run_as_root chown root:root "$config"
+  run_as_root chmod 0600 "$config"
+  if ! printf '20\n0\n' | run_as_root env PATH="$TMP/bin:$PATH" \
     CONFIG_FILE="$config" DOCKER_CALL_LOG="$TMP/docker.log" "$@" \
-    bash "$SCRIPT" menu >"$TMP/output.log" 2>&1 || {
-      cat "$TMP/output.log" >&2
-      cat "$TMP/docker.log" >&2
-      return 1
-    }
+    bash "$SCRIPT" menu >"$TMP/output.log" 2>&1; then
+    cat "$TMP/output.log" >&2
+    cat "$TMP/docker.log" >&2
+    status=1
+  fi
+  run_as_root chown "$(id -u):$(id -g)" "$config" 2>/dev/null || true
+  run_as_root chmod 0600 "$config" 2>/dev/null || true
+  return "$status"
 }
-
 
 run_menu_exit() {
-  local config="$1"
-  printf '0\n' | sudo env PATH="$TMP/bin:$PATH" \
+  local config="$1" status=0
+  run_as_root chown root:root "$config"
+  run_as_root chmod 0600 "$config"
+  if ! printf '0\n' | run_as_root env PATH="$TMP/bin:$PATH" \
     CONFIG_FILE="$config" DOCKER_CALL_LOG="$TMP/docker.log" \
-    bash "$SCRIPT" menu >"$TMP/output.log" 2>&1
+    bash "$SCRIPT" menu >"$TMP/output.log" 2>&1; then
+    cat "$TMP/output.log" >&2
+    cat "$TMP/docker.log" >&2
+    status=1
+  fi
+  run_as_root chown "$(id -u):$(id -g)" "$config" 2>/dev/null || true
+  run_as_root chmod 0600 "$config" 2>/dev/null || true
+  return "$status"
 }
+
+trap 'status=$?; echo "image-selection test failed at line ${LINENO} (exit ${status})" >&2; exit "$status"' ERR
 
 # Retired generic image references are migrated to the canonical no-SmartDNS
 # package while preserving the tag; migration must not touch the running
@@ -97,8 +120,9 @@ PORT_MAP=(
 CONF
 run_menu_exit "$TMP/legacy-ports.conf"
 grep -Fq '0.0.0.0:80:80/tcp' "$TMP/output.log"
-grep -Fq '127.0.0.1:7890:7890/tcp' "$TMP/output.log"
-grep -Fq '127.0.0.1:7890:7890/udp' "$TMP/output.log"
+grep -Fq '0.0.0.0:80:80/tcp' "$TMP/legacy-ports.conf"
+grep -Fq '127.0.0.1:7890:7890/tcp' "$TMP/legacy-ports.conf"
+grep -Fq '127.0.0.1:7890:7890/udp' "$TMP/legacy-ports.conf"
 
 # The interactive image selector offers only the two canonical package names.
 grep -Fq 'SMARTDNS_IMAGE="ghcr.io/tony855/s5m-master-agent-smartdns:latest"' "$SCRIPT"
@@ -213,7 +237,7 @@ grep -Fq 'if [[ "${wipe_data}" == "true" ]] && ! confirm_data_wipe; then' "$SCRI
 # A non-interactive full reset without an explicit path confirmation must stop
 # before touching any container, image, or data directory.
 : > "$TMP/docker.log"
-if sudo env PATH="$TMP/bin:$PATH" CONFIG_FILE="$TMP/empty.conf" \
+if run_as_root env PATH="$TMP/bin:$PATH" CONFIG_FILE="$TMP/empty.conf" \
   DATA_DIR="$TMP/auto-reset-data" DOCKER_CALL_LOG="$TMP/docker.log" FULL_RESET=true \
   bash "$SCRIPT" deploy >"$TMP/auto-reset.log" 2>&1; then
   echo "Automatic full reset unexpectedly proceeded without data-wipe consent" >&2

@@ -119,6 +119,13 @@ run_case() {
     deploy_flags+=(FULL_RESET=true WIPE_DATA=true ALLOW_DATA_WIPE=true "CONFIRM_DATA_WIPE=DELETE:$DATA_DIR")
   fi
   printf '%s\n' "$marker" >"$DATA_DIR/rollback-marker"
+  # A preserve-data upgrade must start from an actually bound Agent fixture.
+  # An empty binding state is intentionally unhealthy and is only valid for
+  # first install or explicit full reset, not a normal in-place upgrade.
+  if [[ "$mode" != "full-reset-run-failure" ]]; then
+    printf '%s\n' '{"central_url":"https://master.invalid","token":"ci-test-binding-token"}' >"$DATA_DIR/agent.json"
+    chmod 0600 "$DATA_DIR/agent.json"
+  fi
   "$REAL_DOCKER" run -d --name "$CONTAINER_NAME" --restart no \
     -v "$DATA_DIR:/data" "$OLD_IMAGE" >/dev/null
   old_id="$("$REAL_DOCKER" inspect --format '{{.Id}}' "$CONTAINER_NAME")"

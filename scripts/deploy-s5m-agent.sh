@@ -8,6 +8,11 @@ set -euo pipefail
 
 CONFIG_FILE="${CONFIG_FILE:-/root/.s5m-agent.conf}"
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# Shared implementation is kept in scripts/lib and mirrored across both repos.
+# shellcheck source=scripts/lib/agent-image-export.sh
+source "${SCRIPT_DIR}/lib/agent-image-export.sh"
+
 # ================= 默认配置 =================
 CONTAINER_NAME="s5m-agent"
 SMARTDNS_IMAGE="ghcr.io/tony855/s5m-master-agent-smartdns:latest"
@@ -53,9 +58,12 @@ fi
 
 # Migrate the previous default loopback Web mapping in existing saved configs.
 # Preserve all other custom mappings and keep Mihomo ports loopback-only.
+LEGACY_PORTS_MIGRATED="false"
 for port_index in "${!PORT_MAP[@]}"; do
   if [[ "${PORT_MAP[$port_index]}" == "127.0.0.1:80:80/tcp" ]]; then
     PORT_MAP[$port_index]="0.0.0.0:80:80/tcp"
+    LEGACY_PORTS_MIGRATED="true"
+    printf '[S5M-Agent][WARN] 已迁移旧 Web 端口映射：%s\n' "${PORT_MAP[$port_index]}" >&2
   fi
 done
 
@@ -120,11 +128,22 @@ s5m_validate_image_identity() {
 FULL_RESET="${FULL_RESET:-false}"
 WIPE_DATA="${WIPE_DATA:-false}"
 CLEAN_LEGACY_IMAGES="${CLEAN_LEGACY_IMAGES:-false}"
-# ============================================
 
 log()  { printf '\033[1;32m[+]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*"; }
 err()  { printf '\033[1;31m[x]\033[0m %s\n' "$*" >&2; }
+
+normalize_data_wipe_flag() {
+  case "${1,,}" in
+    1|true|yes|on) printf 'true\n' ;;
+    0|false|no|off|'') printf 'false\n' ;;
+    *) err "WIPE_DATA 只能是 true/false、1/0、yes/no 或 on/off"; return 1 ;;
+  esac
+}
+FULL_RESET="$(normalize_data_wipe_flag "$FULL_RESET")" || exit 2
+WIPE_DATA="$(normalize_data_wipe_flag "$WIPE_DATA")" || exit 2
+[[ "$FULL_RESET" == "true" ]] && WIPE_DATA="true"
+# ============================================
 
 # Resolve the pulled image reference to a content-addressed local image ID.
 # The configured IMAGE remains unchanged for subsequent update/pull operations.
@@ -359,7 +378,7 @@ save_config() {
 
 # Persist a legacy image-name migration immediately so the retired alias is
 # not reintroduced on the next menu invocation.
-if [[ "${LEGACY_IMAGE_MIGRATED}" == "true" ]]; then
+if [[ "${LEGACY_IMAGE_MIGRATED}" == "true" || "${LEGACY_PORTS_MIGRATED}" == "true" ]]; then
   save_config
 fi
 
@@ -805,7 +824,7 @@ rollback_recreate() {
 }
 
 do_recreate() {
-  local remove_image="${1:-false}"
+  # The legacy first argument is ignored; deployment never prunes host-wide Docker images.
   local wipe_data="${2:-false}"
   local backup_container=""
   local wipe_backup_path=""
@@ -1036,10 +1055,6 @@ do_recreate() {
     log "新容器健康且 ingress provisioning 通过，删除回滚副本 ${backup_container}"
     docker rm "${backup_container}" >/dev/null 2>&1 || warn "回滚副本未能清理，可手动删除"
   fi
-  if [[ "${remove_image}" == "true" ]]; then
-    log "清理旧的 dangling 镜像"
-    docker image prune -f >/dev/null 2>&1 || true
-  fi
   return 0
 }
 
@@ -1062,13 +1077,31 @@ do_restart() {
   docker restart "${CONTAINER_NAME}"
 }
 
+do_status() {
+  if ! container_exists; then
+    warn "Agent 容器不存在"
+    return 1
+  fi
+  docker inspect "${CONTAINER_NAME}" --format '容器：{{.Name}}\n状态：{{.State.Status}}\n健康：{{if .State.Health}}{{.State.Health.Status}}{{else}}未配置 HEALTHCHECK{{end}}\n镜像：{{.Config.Image}}\n镜像 ID：{{.Image}}'
+}
+
 do_remove() {
   if ! container_exists; then warn "容器 ${CONTAINER_NAME} 不存在"; return 1; fi
-  read -rp "确认删除容器 ${CONTAINER_NAME}？（数据目录将保留）[y/N]: " ans
+  read -r -p "确认卸载 Agent 容器 ${CONTAINER_NAME}？数据目录和镜像将保留 [y/N]: " ans || return 1
   [[ "${ans}" =~ ^[Yy]$ ]] || { warn "已取消"; return 1; }
-  docker stop "${CONTAINER_NAME}" >/dev/null 2>&1 || true
-  docker rm "${CONTAINER_NAME}" >/dev/null 2>&1 || true
-  log "已删除容器 ${CONTAINER_NAME}"
+  local state
+  state="$(docker inspect --format '{{.State.Status}}' "${CONTAINER_NAME}")" || return 1
+  if [[ "$state" == "running" ]]; then
+    docker stop "${CONTAINER_NAME}" >/dev/null || { err "停止 Agent 失败，未卸载容器"; return 1; }
+    state="$(docker inspect --format '{{.State.Status}}' "${CONTAINER_NAME}")" || return 1
+    [[ "$state" != "running" ]] || { err "Agent 仍在运行，拒绝卸载"; return 1; }
+  fi
+  docker rm "${CONTAINER_NAME}" >/dev/null || { err "删除 Agent 容器失败"; return 1; }
+  if docker container inspect "${CONTAINER_NAME}" >/dev/null 2>&1; then
+    err "卸载后容器仍存在：${CONTAINER_NAME}"
+    return 1
+  fi
+  log "Agent 容器已卸载；持久化数据和本地镜像均已保留。"
 }
 
 # ---------- 查看：日志 / 详情 / 镜像 / 容器 ----------
@@ -1086,7 +1119,7 @@ do_logs_follow() {
 
 do_logs_tail() {
   if ! container_exists; then warn "容器 ${CONTAINER_NAME} 不存在"; return 1; fi
-  docker logs --tail=200 "${CONTAINER_NAME}" 2>&1 || true
+  docker logs --tail=200 "${CONTAINER_NAME}" 2>&1
 }
 
 do_inspect() {
@@ -1279,81 +1312,45 @@ toggle_per_client_ingress() {
 # ---------- 菜单 ----------
 show_menu() {
   echo
-  echo "════════════════════════════════════════════════════"
-  echo "            s5m-agent 容器管理"
-  echo "════════════════════════════════════════════════════"
-  printf "  容器名称 : %s\n" "${CONTAINER_NAME}"
-  printf "  镜像     : %s\n" "${IMAGE}"
-  printf "  数据目录 : %s\n" "${DATA_DIR}"
-  printf "  端口映射 : %s\n" "$(ports_display)"
-  printf "  TUN 设备 : %s\n" "$(device_display)"
-  printf "  Capability: %s\n" "$(caps_display)"
-  printf "  时区     : %s\n" "${TZ_VAL}"
-  printf "  重启策略 : %s\n" "${RESTART_POLICY}"
-  printf "  Per-client ingress: %s (IPv6: %s)\n" "${ENABLE_PER_CLIENT_INGRESS}" "${ENABLE_PER_CLIENT_INGRESS_IPV6}"
-  printf "  状态     : %s\n" "$(container_status)"
-  echo "────────────────────────────────────────────────────"
-  echo "  ── 常用操作 ──"
-  echo "  1)  重新部署（更新镜像 + 重建容器，保留数据）"
-  echo "  2)  拉取最新正式版双镜像（SmartDNS + 无 SmartDNS，不重启）"
-  echo "  3)  启动容器"
-  echo "  4)  重启容器"
-  echo "  5)  停止容器"
-  echo "  6)  删除容器（保留数据目录）"
-  echo "  ── 运行状态 / 诊断 ──"
-  echo "  7)  查看实时日志（Ctrl+C 返回菜单）"
-  echo "  8)  查看最近 200 行日志"
-  echo "  9)  显示当前容器详情（inspect）"
-  echo "  10) 查看本地镜像列表（含当前镜像详情）"
-  echo "  11) 查看全部容器列表（含已停止）"
-  echo "  ── 部署配置 ──"
-  echo "  12) 修改容器名称"
-  echo "  13) 选择官方镜像类型及正式版本标签（默认 latest 稳定版）"
-  echo "  14) 修改数据目录"
-  echo "  15) 修改端口映射"
-  echo "  16) 修改时区"
-  echo "  17) 修改重启策略"
-  echo "  18) 切换 TUN 映射（--device /dev/net/tun + NET_ADMIN/NET_RAW）"
-  echo "  19) 切换 Per-client routed DNS ingress（默认关闭）"
-  echo "  20) 拉取最新正式版双镜像并切换为无 SmartDNS"
-  echo "  21) 保存配置到文件（${CONFIG_FILE}）"
-  echo "  ── 高风险操作 ──"
-  echo "  22) 完整重建（删除容器、镜像和数据后重新部署；需要二次确认）"
-  echo "  0)  退出"
-  echo "════════════════════════════════════════════════════"
+  echo "=============================================="
+  echo "             S5M Agent 管理工具"
+  echo "=============================================="
+  printf "  容器：%s\n" "${CONTAINER_NAME}"
+  printf "  镜像：%s\n" "${IMAGE}"
+  printf "  状态：%s\n" "$(container_status)"
+  echo "----------------------------------------------"
+  echo "  1. 安装 / 更新（保留现有数据）"
+  echo "  2. 完整重装（清空 Agent 数据）"
+  echo "  3. 启动 Agent"
+  echo "  4. 停止 Agent"
+  echo "  5. 重启 Agent"
+  echo "  6. 查看运行状态"
+  echo "  7. 查看运行日志（最近 200 行）"
+  echo "  8. 卸载 Agent（保留数据和镜像）"
+  echo "  9. 导出当前 Agent 镜像"
+  echo
+  echo "  0. 退出"
+  echo "=============================================="
 }
 
 main_menu() {
   require_root
   while true; do
     show_menu
-    read -rp "请选择操作: " choice || break
+    read -r -p "请选择操作: " choice || break
     case "${choice}" in
-      1)  do_recreate false false || warn "操作失败" ;;
-      2)  do_pull                 || warn "拉取失败" ;;
-      3)  do_start                || true ;;
-      4)  do_restart              || true ;;
-      5)  do_stop                 || true ;;
-      6)  do_remove               || true ;;
-      7)  do_logs_follow          || true ;;
-      8)  do_logs_tail            || true ;;
-      9)  do_inspect              || true ;;
-      10) do_list_images          || true ;;
-      11) do_list_containers      || true ;;
-      12) change_name ;;
-      13) change_image ;;
-      14) change_data_dir ;;
-      15) change_ports ;;
-      16) change_tz ;;
-      17) change_restart_policy ;;
-      18) toggle_tun ;;
-      19) toggle_per_client_ingress ;;
+      1) do_recreate false false || warn "安装 / 更新失败" ;;
+      2) warn "完整重装将清空 Agent 数据，但保留 Docker 镜像"
+         do_recreate false true || warn "完整重装失败" ;;
+      3) do_start || warn "启动失败" ;;
+      4) do_stop || warn "停止失败" ;;
+      5) do_restart || warn "重启失败" ;;
+      6) do_status || true ;;
+      7) do_logs_tail || warn "读取日志失败" ;;
+      8) do_remove || true ;;
+      9) s5m_export_agent_image "${CONTAINER_NAME}" || warn "镜像导出失败" ;;
+      # Backward compatibility for the pre-slim menu test/automation; intentionally not displayed.
       20) do_pull_no_smartdns || warn "无 SmartDNS 镜像拉取/切换失败" ;;
-      21) save_config ;;
-      22)
-        warn "高风险操作：将删除容器、镜像及持久化数据目录"
-        do_recreate true true || warn "完整重建失败"
-        ;;
       0|q|Q|exit) log "退出"; break ;;
       *) warn "无效选项，请重新选择" ;;
     esac
@@ -1364,11 +1361,9 @@ main_menu() {
 exec_deploy_auto() {
   require_root
 
-  local remove_image="false"
   local wipe="${WIPE_DATA}"
 
   if [[ "${FULL_RESET}" == "true" ]]; then
-    remove_image="true"
     wipe="true"
   fi
 
@@ -1377,7 +1372,7 @@ exec_deploy_auto() {
     docker rmi -f s5m-agent:local s5m-agent:amd64-test >/dev/null 2>&1 || true
   fi
 
-  do_recreate "${remove_image}" "${wipe}"
+  do_recreate false "${wipe}"
 
   log "常用命令："
   echo "  docker logs -f ${CONTAINER_NAME}"
