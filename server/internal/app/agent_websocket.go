@@ -1699,7 +1699,7 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 	smartDNSYAML, smartDNSHash = snapshot.SmartDNSYAML, snapshot.SmartDNSSHA256
 	ingressContract = nil
 	if strings.TrimSpace(snapshot.IngressContractJSON) != "" && snapshot.IngressContractJSON != "{}" {
-		var saved smartDNSPerClientIngressContract
+		var saved SmartDNSAgentIngressContract
 		if err := json.Unmarshal([]byte(snapshot.IngressContractJSON), &saved); err != nil {
 			return fmt.Errorf("持久化 Agent ingress contract 已损坏: %w", err)
 		}
