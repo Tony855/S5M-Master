@@ -1237,40 +1237,75 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 
  // ActivateAgentApply durably records the Agent's post-readiness activation receipt.
 // Exact duplicates are idempotent; pending or failed Apply transactions cannot activate.
+// ActivateAgentApply durably records the Agent's post-readiness activation receipt.
+// Exact duplicates are idempotent; pending or failed Apply transactions cannot activate.
 func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID string, generation uint64, appliedHash, smartDNSAppliedHash string) error {
-	machineCode, requestID = strings.TrimSpace(machineCode), strings.TrimSpace(requestID)
-	if machineCode == "" || requestID == "" || generation == 0 { return fmt.Errorf("Agent Activated receipt identity is invalid") }
+	machineCode = strings.TrimSpace(machineCode)
+	requestID = strings.TrimSpace(requestID)
+	if machineCode == "" || requestID == "" || generation == 0 {
+		return fmt.Errorf("Agent Activated receipt identity is invalid")
+	}
 	validHash := func(value string, optional bool) bool {
-		if value == "" { return optional }
+		if value == "" {
+			return optional
+		}
 		decoded, err := hex.DecodeString(value)
 		return err == nil && len(decoded) == 32 && value == strings.ToLower(value)
 	}
-	if !validHash(appliedHash, false) || !validHash(smartDNSAppliedHash, true) { return fmt.Errorf("Agent Activated receipt digest is invalid") }
+	if !validHash(appliedHash, false) || !validHash(smartDNSAppliedHash, true) {
+		return fmt.Errorf("Agent Activated receipt digest is invalid")
+	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
-	if err != nil { return fmt.Errorf("start Agent activation transaction: %w", err) }
+	if err != nil {
+		return fmt.Errorf("start Agent activation transaction: %w", err)
+	}
 	defer tx.Rollback()
-	var agentID, request, policyHash, smartHash, applyState, activationState, priorPolicyHash, priorSmartHash string
+
+	var agentID, request, policyHash, smartHash string
+	var applyState, appliedHash, appliedSmartHash, activationState string
+	var priorPolicyHash, priorSmartHash string
 	if err := tx.QueryRowContext(ctx, `
 		SELECT i.agent_id::text,t.request_id,t.policy_sha256,t.smartdns_sha256,t.apply_state,
-		       t.activation_state,t.activation_sha256,t.activation_smartdns_sha256
-		FROM agent_identities i JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
-		WHERE i.machine_code=$1 AND t.generation=$2 FOR UPDATE
-	`, machineCode, generation).Scan(&agentID,&request,&policyHash,&smartHash,&applyState,&activationState,&priorPolicyHash,&priorSmartHash); err != nil {
+		       t.applied_sha256,t.applied_smartdns_sha256,t.activation_state,
+		       t.activation_sha256,t.activation_smartdns_sha256
+		FROM agent_identities i
+		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
+		WHERE i.machine_code=$1 AND t.generation=$2
+		FOR UPDATE
+	`, machineCode, generation).Scan(
+		&agentID, &request, &policyHash, &smartHash, &applyState,
+		&appliedHash, &appliedSmartHash, &activationState, &priorPolicyHash, &priorSmartHash,
+	); err != nil {
 		return fmt.Errorf("Activated receipt does not match an Agent transaction: %w", err)
 	}
-	if request != requestID || policyHash != appliedHash || smartHash != smartDNSAppliedHash { return fmt.Errorf("Agent Activated receipt request ID or digest does not match immutable snapshot") }
-	if applyState != "acknowledged" { return fmt.Errorf("Agent transaction must be acknowledged before activation") }
+	if request != requestID || policyHash != appliedHash || smartHash != smartDNSAppliedHash {
+		return fmt.Errorf("Agent Activated receipt request ID or digest does not match immutable snapshot")
+	}
+	if applyState != "acknowledged" {
+		return fmt.Errorf("Agent transaction must be acknowledged before activation")
+	}
+	if appliedHash != policyHash || appliedSmartHash != smartDNSAppliedHash {
+		return fmt.Errorf("persisted Applied receipt does not match activation receipt")
+	}
 	if activationState == "activated" {
-		if priorPolicyHash == appliedHash && priorSmartHash == smartDNSAppliedHash { return tx.Commit() }
+		if priorPolicyHash == appliedHash && priorSmartHash == smartDNSAppliedHash {
+			return tx.Commit()
+		}
 		return fmt.Errorf("conflicting duplicate Agent Activated receipt")
 	}
-	if activationState != "pending" { return fmt.Errorf("Agent transaction activation state is invalid") }
+	if activationState != "pending" {
+		return fmt.Errorf("Agent transaction activation state is invalid")
+	}
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE agent_apply_transactions SET activation_state='activated',activation_sha256=$4,
-		 activation_smartdns_sha256=$5,activated_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP
+		UPDATE agent_apply_transactions
+		SET activation_state='activated', activation_sha256=$4,
+		    activation_smartdns_sha256=$5, activated_at=CURRENT_TIMESTAMP,
+		    updated_at=CURRENT_TIMESTAMP
 		WHERE agent_id=$1::uuid AND generation=$2 AND request_id=$3
-		 AND apply_state='acknowledged' AND activation_state='pending'
-	`, agentID,generation,requestID,appliedHash,smartDNSAppliedHash); err != nil { return fmt.Errorf("persist Agent Activated receipt: %w", err) }
+		  AND apply_state='acknowledged' AND activation_state='pending'
+	`, agentID, generation, requestID, appliedHash, smartDNSAppliedHash); err != nil {
+		return fmt.Errorf("persist Agent Activated receipt: %w", err)
+	}
 	return tx.Commit()
 }
 
