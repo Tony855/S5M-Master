@@ -545,9 +545,12 @@ provision_per_client_ingress() {
   log "Routed DNS ingress network attached; firewall/physical proof gates remain enforced."
 }
 
+DEPLOYMENT_REGISTRATION_PENDING=0
+
 verify_container() {
   log "等待容器进入健康状态（最多 120 秒）..."
-  local deadline=$((SECONDS + 120)) state="unknown" health="unknown"
+  local deadline=$((SECONDS + 120)) state="unknown" health="unknown" health_log=""
+  DEPLOYMENT_REGISTRATION_PENDING=0
   while (( SECONDS < deadline )); do
     state="$(docker inspect "${CONTAINER_NAME}" --format '{{.State.Status}}' 2>/dev/null || echo missing)"
     health="$(docker inspect "${CONTAINER_NAME}" \
@@ -558,12 +561,26 @@ verify_container() {
     fi
     case "${health}" in
       healthy|n/a) break ;;
-      unhealthy) err "新容器健康检查失败"; break ;;
+      unhealthy)
+        # A fresh, unbound Agent deliberately reports unhealthy: its Web
+        # registration endpoint is ready, while DNS remains fail-closed.
+        # Accept only the explicit sentinel emitted after MMDB verification
+        # and a successful local Agent API response.
+        health_log="$(docker inspect "${CONTAINER_NAME}" \
+          --format '{{range .State.Health.Log}}{{.Output}}{{end}}' 2>/dev/null || true)"
+        if grep -Eq '^Registration pending: Agent is not bound; (registration page remains available but DNS is NOT ready|DNS is NOT ready)' <<<"${health_log}"; then
+          DEPLOYMENT_REGISTRATION_PENDING=1
+          warn "Agent 已进入注册等待模式：注册页面可用，SmartDNS/DNS 尚未就绪；保留容器，不触发回滚"
+          break
+        fi
+        err "新容器健康检查失败（不是受支持的注册等待状态）"
+        break
+        ;;
       starting) sleep 2 ;;
       *) err "无法读取容器健康状态：${health}"; break ;;
     esac
   done
-  if [[ "${state}" != "running" || ( "${health}" != "healthy" && "${health}" != "n/a" ) ]]; then
+  if [[ "${state}" != "running" || ( "${health}" != "healthy" && "${health}" != "n/a" && "${DEPLOYMENT_REGISTRATION_PENDING}" != "1" ) ]]; then
     err "容器启动/健康验证失败（state=${state}, health=${health}）"
     docker logs --tail=80 "${CONTAINER_NAME}" 2>&1 || true
     return 1
@@ -576,7 +593,11 @@ verify_container() {
 
   log "当前状态："
   docker ps --filter "name=^/${CONTAINER_NAME}$" || true
-  log "Health: ${health}"
+  if [[ "${DEPLOYMENT_REGISTRATION_PENDING}" == "1" ]]; then
+    warn "部署已完成，但仍在等待绑定主控；Docker health=unhealthy 是预期状态，DNS 不可用且 SmartDNS 保持 fail-closed"
+  else
+    log "Health: ${health}"
+  fi
   log "容器设备与权限："
   docker inspect "${CONTAINER_NAME}" --format \
     '  Devices: {{json .HostConfig.Devices}}
