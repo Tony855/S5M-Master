@@ -14,6 +14,7 @@ SOURCE="${S5M_MMDB_SOURCE:-/app/Country.mmdb}"
 TARGET="${MIHOMO_HOME}/Country.mmdb"
 MARKER="${TARGET}.sha256"
 STATUS_FILE="${MIHOMO_HOME}/mmdb-bootstrap.status"
+LOCK_DIR="${MIHOMO_HOME}/.mmdb-bootstrap.lock"
 
 tmp=""
 previous_backup=""
@@ -24,6 +25,7 @@ had_previous=0
 had_marker=0
 preserve_backups=0
 previous_state=not_applicable
+lock_owned=0
 
 write_status() {
   state="$1"
@@ -87,7 +89,7 @@ cleanup() {
   if [ "$rollback_pending" = "1" ]; then
     if ! restore_previous_database; then
       preserve_backups=1
-      printf 'GeoIP MMDB: rollback failed; previous database backup retained at %s\n' "$previous_backup" >&2
+      printf 'GeoIP MMDB: rollback failed; previous database backup retained at %s\\n' "$previous_backup" >&2
     fi
   fi
   [ -z "$tmp" ] || rm -f "$tmp"
@@ -96,10 +98,54 @@ cleanup() {
     [ -z "$previous_backup" ] || rm -f "$previous_backup"
     [ -z "$marker_backup" ] || rm -f "$marker_backup"
   fi
+  if [ "$lock_owned" = "1" ]; then
+    lock_pid="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
+    if [ "$lock_pid" = "$$" ]; then
+      rm -f "$LOCK_DIR/pid"
+      rmdir "$LOCK_DIR" 2>/dev/null || true
+    fi
+  fi
 }
 
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
+
+# Serialize startup/config-validation callers using atomic mkdir, available
+# in the minimal container image. A dead owner's lock is safely reclaimed.
+acquire_lock() {
+  attempt=0
+  while [ "$attempt" -lt 120 ]; do
+    if mkdir "$LOCK_DIR" 2>/dev/null; then
+      lock_owned=1
+      printf '%s\\n' "$$" >"$LOCK_DIR/pid" || {
+        rmdir "$LOCK_DIR" 2>/dev/null || true
+        lock_owned=0
+        return 1
+      }
+      chmod 0700 "$LOCK_DIR" || return 1
+      return 0
+    fi
+    if [ -d "$LOCK_DIR" ] && [ ! -L "$LOCK_DIR" ]; then
+      lock_pid="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
+      case "$lock_pid" in
+        ''|*[!0-9]*) ;;
+        *)
+          if ! kill -0 "$lock_pid" 2>/dev/null; then
+            rm -f "$LOCK_DIR/pid" 2>/dev/null || true
+            rmdir "$LOCK_DIR" 2>/dev/null || true
+          fi
+          ;;
+      esac
+    else
+      return 1
+    fi
+    attempt=$((attempt + 1))
+    sleep 1
+  done
+  printf 'GeoIP MMDB: timed out waiting for bootstrap lock\\n' >&2
+  return 1
+}
+
 
 fail() {
   state="$1"
@@ -111,6 +157,7 @@ fail() {
 }
 
 [ -d "$MIHOMO_HOME" ] && [ ! -L "$MIHOMO_HOME" ] || fail bootstrap_failed mihomo_home_missing_or_unsafe
+acquire_lock || fail bootstrap_failed cannot_acquire_bootstrap_lock
 [ ! -L "$STATUS_FILE" ] || fail corrupt status_file_is_symlink
 [ ! -e "$STATUS_FILE" ] || [ -f "$STATUS_FILE" ] || fail corrupt status_file_is_not_regular
 [ -f "$SOURCE" ] && [ ! -L "$SOURCE" ] || fail bootstrap_failed image_asset_missing
