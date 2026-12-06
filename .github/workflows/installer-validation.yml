@@ -1,5 +1,5 @@
 name: Installer Validation
-# MMDB readiness: rerun the full PR matrix after correcting the invalid-format fixture.
+# Final MMDB readiness matrix: exercise all seven PR validation workflows on this candidate.
 
 concurrency:
   group: installer-validation-ci-${{ github.event.pull_request.number || github.ref }}

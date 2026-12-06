@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# This lab is part of the full SmartDNS image regression matrix.
+# Keep it in the PR path filter when SmartDNS image/bootstrap behavior changes.
 set -Eeuxo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 [[ "$EUID" -eq 0 ]] || { echo "run with sudo/root" >&2; exit 1; }
