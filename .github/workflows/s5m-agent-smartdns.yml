@@ -424,6 +424,12 @@ jobs:
       - name: Test deployment rollback fault injection
         run: bash scripts/tests/deploy-rollback-faults.sh
 
+      - name: Test Agent registration-pending deployment and rollback handling
+        run: |
+          bash -n scripts/deploy-s5m-agent.sh
+          bash -n scripts/tests/deploy-s5m-agent-rollback.sh
+          bash scripts/tests/deploy-s5m-agent-rollback.sh
+
       - name: Test Agent DNS ingress fail-closed preflight
         run: bash scripts/tests/deploy-agent-dns-ingress-guard.sh
 

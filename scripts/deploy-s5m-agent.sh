@@ -312,10 +312,21 @@ container_exists() {
 
 container_status() {
   if container_exists; then
-    local st hl
+    local st hl health_log health_last_line
     st=$(docker inspect "${CONTAINER_NAME}" --format '{{.State.Status}}' 2>/dev/null || echo unknown)
-    hl=$(docker inspect "${CONTAINER_NAME}" \
-         --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}' 2>/dev/null || echo n/a)
+    hl=$(docker inspect "${CONTAINER_NAME}" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}' 2>/dev/null || echo n/a)
+    if [[ "${st}" == "running" && "${hl}" == "unhealthy" ]]; then
+      health_log=$(docker inspect "${CONTAINER_NAME}" --format '{{range .State.Health.Log}}{{.Output}}{{end}}' 2>/dev/null || true)
+      health_last_line="$(printf '%s' "${health_log}" | sed '/^[[:space:]]*$/d' | tail -n 1)"
+      case "${health_last_line}" in
+        'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'|\
+        'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\n'|\
+        'Registration pending: Agent is not bound; DNS is NOT ready')
+          echo "${st} (registration pending; DNS not ready)"
+          return 0
+          ;;
+      esac
+    fi
     echo "${st} (${hl})"
   else
     echo "未创建"
@@ -545,25 +556,46 @@ provision_per_client_ingress() {
   log "Routed DNS ingress network attached; firewall/physical proof gates remain enforced."
 }
 
+DEPLOYMENT_REGISTRATION_PENDING=0
+
 verify_container() {
   log "等待容器进入健康状态（最多 120 秒）..."
-  local deadline=$((SECONDS + 120)) state="unknown" health="unknown"
+  local deadline=$((SECONDS + 120)) state="unknown" health="unknown" health_log="" health_last_line=""
+  DEPLOYMENT_REGISTRATION_PENDING=0
   while (( SECONDS < deadline )); do
     state="$(docker inspect "${CONTAINER_NAME}" --format '{{.State.Status}}' 2>/dev/null || echo missing)"
-    health="$(docker inspect "${CONTAINER_NAME}" \
-      --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}' 2>/dev/null || echo unknown)"
+    health="$(docker inspect "${CONTAINER_NAME}" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}' 2>/dev/null || echo unknown)"
     if [[ "${state}" != "running" ]]; then
       err "新容器未处于 running 状态：${state}"
       break
     fi
     case "${health}" in
       healthy|n/a) break ;;
-      unhealthy) err "新容器健康检查失败"; break ;;
+      unhealthy)
+        # The image healthcheck emits this exact state only after MMDB
+        # verification and a successful local Agent registration API probe.
+        # DNS is intentionally not ready until the Master binds the Agent.
+        health_log="$(docker inspect "${CONTAINER_NAME}" --format '{{range .State.Health.Log}}{{.Output}}{{end}}' 2>/dev/null || true)"
+        health_last_line="$(printf '%s' "${health_log}" | sed '/^[[:space:]]*$/d' | tail -n 1)"
+        case "${health_last_line}" in
+          'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'|\
+          'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\n'|\
+          'Registration pending: Agent is not bound; DNS is NOT ready')
+            DEPLOYMENT_REGISTRATION_PENDING=1
+            warn "Agent 已进入注册等待模式：注册页面可用，DNS 尚未就绪；保留容器，不触发回滚"
+            break
+            ;;
+          *)
+            err "新容器健康检查失败（不是受支持的注册等待状态）"
+            break
+            ;;
+        esac
+        ;;
       starting) sleep 2 ;;
       *) err "无法读取容器健康状态：${health}"; break ;;
     esac
   done
-  if [[ "${state}" != "running" || ( "${health}" != "healthy" && "${health}" != "n/a" ) ]]; then
+  if [[ "${state}" != "running" || ( "${health}" != "healthy" && "${health}" != "n/a" && "${DEPLOYMENT_REGISTRATION_PENDING}" != "1" ) ]]; then
     err "容器启动/健康验证失败（state=${state}, health=${health}）"
     docker logs --tail=80 "${CONTAINER_NAME}" 2>&1 || true
     return 1
@@ -576,21 +608,22 @@ verify_container() {
 
   log "当前状态："
   docker ps --filter "name=^/${CONTAINER_NAME}$" || true
-  log "Health: ${health}"
+  if [[ "${DEPLOYMENT_REGISTRATION_PENDING}" == "1" ]]; then
+    warn "部署已完成，但仍在等待绑定主控；Docker health=unhealthy 是预期状态，DNS 不可用且 SmartDNS 保持 fail-closed"
+  else
+    log "Health: ${health}"
+  fi
   log "容器设备与权限："
-  docker inspect "${CONTAINER_NAME}" --format \
-    '  Devices: {{json .HostConfig.Devices}}
-  CapAdd : {{json .HostConfig.CapAdd}}' 2>/dev/null || true
+  docker inspect "${CONTAINER_NAME}" --format '  Devices: {{json .HostConfig.Devices}} CapAdd: {{json .HostConfig.CapAdd}}' 2>/dev/null || true
   log "镜像 digest（确认是刚拉下来的最新版）："
-  docker image inspect "${IMAGE}" \
-    --format '  {{.Id}}  {{index .RepoDigests 0}}' 2>/dev/null || true
+  docker image inspect "${IMAGE}" --format '  {{.Id}}  {{index .RepoDigests 0}}' 2>/dev/null || true
   log "最近 50 行日志："
   docker logs --tail=50 "${CONTAINER_NAME}" 2>&1 || true
   log "TUN 相关日志（若有）："
   docker logs "${CONTAINER_NAME}" 2>&1 | grep -iE 'tun|error|fatal' | tail -10 || true
   log "监听端口："
-  ss -lntup 2>/dev/null | grep -E ':(80|7890|6053)\b' || echo "  （无匹配，稍后再查看）"
-  log "容器基础健康检查通过；per-client ingress provisioning 由部署事务单独验收。数据目录：${DATA_DIR}"
+  ss -lntup 2>/dev/null | grep -E ':(80|7890|6053)\\b' || echo "  （无匹配，稍后再查看）"
+  log "容器基础启动验证通过；DNS readiness 由 Agent 绑定及路由验证决定，per-client ingress provisioning 由部署事务单独验收。数据目录：${DATA_DIR}"
   return 0
 }
 

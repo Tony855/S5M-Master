@@ -113,6 +113,7 @@ PY
     case "$format" in
       "{{.State.Status}}") printf '%s\n' "$status" ;;
       "{{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}") printf '%s\n' "${VERIFY_HEALTH:-healthy}" ;;
+      "{{range .State.Health.Log}}{{.Output}}{{end}}") printf '%s\n' "${VERIFY_REGISTRATION_PENDING_MESSAGE:-}" ;;
       *) printf '{}\n' ;;
     esac
     exit 0
@@ -245,6 +246,47 @@ restore_health_line="$(grep -nF 'inspect s5m-agent --format {{if .State.Health}}
   cat "$TMP/docker.log" >&2
   exit 1
 }
+
+# A fresh full reset may legitimately remain unbound. The healthcheck keeps
+# Docker unhealthy (DNS is not ready), but the registration endpoint is ready;
+# deployment must retain the new container instead of rolling back to old data.
+mkdir -p "$TMP/registration-pending-data"
+printf 'old-state-archived\n' > "$TMP/registration-pending-data/identity"
+cat > "$TMP/registration-pending.conf" <<EOF
+DATA_DIR="$TMP/registration-pending-data"
+EOF
+printf 's5m-agent|running\n' > "$TMP/state"
+: > "$TMP/docker.log"
+if ! run_deploy CONFIG_FILE="$TMP/registration-pending.conf" VERIFY_HEALTH=unhealthy \
+  VERIFY_REGISTRATION_PENDING_MESSAGE='Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready' \
+  FULL_RESET=true WIPE_DATA=true ALLOW_DATA_WIPE=true \
+  CONFIRM_DATA_WIPE="DELETE:$TMP/registration-pending-data"; then
+  echo "fresh unbound Agent must remain deployed in registration-pending mode" >&2
+  exit 1
+fi
+[[ "$(cat "$TMP/state")" == "s5m-agent|running" ]]
+grep -Eq '^run ' "$TMP/docker.log"
+if grep -Eq '^rename s5m-agent-rollback-[^ ]+ s5m-agent$' "$TMP/docker.log"; then
+  echo "registration-pending deployment must not restore the old container" >&2
+  exit 1
+fi
+compgen -G "$TMP/registration-pending-data.backup.*.tar.gz" >/dev/null || {
+  echo "pre-reset data archive must remain available after registration-pending deployment" >&2
+  exit 1
+}
+
+# No-SmartDNS uses a literal backslash-n suffix in its pending health message.
+# The deployer must normalize that image-specific output and keep registration available.
+mkdir -p "$TMP/no-smartdns-pending-data"
+cat > "$TMP/no-smartdns-pending.conf" <<EOF
+DATA_DIR="$TMP/no-smartdns-pending-data"
+EOF
+if ! run_deploy CONFIG_FILE="$TMP/no-smartdns-pending.conf" VERIFY_HEALTH=unhealthy \
+  VERIFY_REGISTRATION_PENDING_MESSAGE='Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\n'; then
+  echo "No-SmartDNS registration-pending health output must be accepted" >&2
+  exit 1
+fi
+[[ "$(cat "$TMP/state")" == "s5m-agent|running" ]]
 
 # If archive extraction fails, never start the old container against an empty
 # or partial data directory. Keep its stopped rollback copy and archive.
