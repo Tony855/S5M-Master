@@ -1233,10 +1233,6 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 	return tx.Commit()
 }
 
-
-
- // ActivateAgentApply durably records the Agent's post-readiness activation receipt.
-// Exact duplicates are idempotent; pending or failed Apply transactions cannot activate.
 // ActivateAgentApply durably records the Agent's post-readiness activation receipt.
 // Exact duplicates are idempotent; pending or failed Apply transactions cannot activate.
 func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID string, generation uint64, appliedHash, smartDNSAppliedHash string) error {
