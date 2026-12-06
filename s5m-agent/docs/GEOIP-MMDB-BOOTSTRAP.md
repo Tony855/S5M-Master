@@ -60,7 +60,9 @@ replaced key/value status record. Its `state` field is one of:
 - `ready`: the persistent database matches the image pin and Mihomo accepted the exact config
 
 A successful bootstrap records the expected and actual SHA-256, upstream release/asset IDs,
-and a reason code. The adjacent `Country.mmdb.sha256` marker records the last successfully
+a reason code, and `previous_state` (`missing`, `stale`, `corrupt`, or `already_current`)
+so a repaired volume retains its recovery origin in the final `ready` record. The adjacent
+`Country.mmdb.sha256` marker records the last successfully
 installed pin; it allows a later image upgrade to distinguish a known previous version
 (`stale`) from an unrecognized or modified file (`corrupt`). All image healthchecks and
 the host deployment readiness gate independently require `state=ready` and recompute
