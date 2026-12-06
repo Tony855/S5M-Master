@@ -165,7 +165,7 @@
             <button type="button" class="group-tab danger" :class="{ active: activeGroup === 'UNBOUND' }" :aria-pressed="activeGroup === 'UNBOUND'" @click="activeGroup = 'UNBOUND'">未绑定 ({{ getUnboundCount() }})</button>
             <button v-for="code in proxyGroupCodes" :key="code" type="button" class="group-tab success"
                     :class="{ active: activeGroup === code }" :aria-pressed="activeGroup === code" @click="activeGroup = code">
-              {{ code === '__GLOBAL__' ? '全局节点' : '机器: ' + code }} ({{ getMachineProxyCount(code) }})
+              'Agent: ' + code ({{ getMachineProxyCount(code) }})
             </button>
           </div>
 
