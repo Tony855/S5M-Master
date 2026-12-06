@@ -1,8 +1,9 @@
 name: S5M Agent without SmartDNS
+# Final MMDB readiness matrix: exercise all seven PR validation workflows on this candidate.
 
 concurrency:
-  group: no-smartdns-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: no-smartdns-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
 
 on:
   pull_request:

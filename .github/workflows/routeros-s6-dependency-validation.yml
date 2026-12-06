@@ -1,5 +1,10 @@
 name: RouterOS s6 dependency validation
+# Final MMDB readiness matrix: exercise all seven PR validation workflows on this candidate.
 # Validate first-boot TUN safety, DNS bootstrap, supervision recovery, and persistent data.
+
+concurrency:
+  group: routeros-s6-dependency-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
 
 on:
   pull_request:

@@ -22,47 +22,56 @@ WORKDIR /src
 COPY s5m-agent/go.mod s5m-agent/go.sum ./
 RUN go mod download
 COPY s5m-agent/*.go ./
+COPY s5m-agent/mmdbverify/ ./mmdbverify/
 RUN mkdir -p /out && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/s5m-agent .
+
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/mmdb-verify-target ./mmdbverify \
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mmdb-verify-build ./mmdbverify
 
 FROM ${ALPINE_IMAGE} AS mihomo-fetch
 ARG TARGETARCH
 ARG MIHOMO_VERSION
 ARG MIHOMO_AMD64_SHA256
 ARG MIHOMO_ARM64_SHA256
-RUN apk add --no-cache ca-certificates curl gzip
+RUN apk add --no-cache ca-certificates curl gzip python3
+COPY scripts/lib/https-allowlist-download.py /usr/local/bin/https-allowlist-download.py
 RUN set -eux; \
     case "${TARGETARCH}" in \
       amd64) asset="mihomo-linux-amd64-compatible-${MIHOMO_VERSION}.gz"; expected_sha256="${MIHOMO_AMD64_SHA256}" ;; \
       arm64) asset="mihomo-linux-arm64-${MIHOMO_VERSION}.gz"; expected_sha256="${MIHOMO_ARM64_SHA256}" ;; \
       *) echo "Unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
-    curl --fail --show-error --silent --location --retry 3 --retry-all-errors \
-      "https://github.com/MetaCubeX/mihomo/releases/download/${MIHOMO_VERSION}/${asset}" -o /tmp/mihomo.gz; \
-    echo "${expected_sha256}  /tmp/mihomo.gz" | sha256sum -c -; \
+    python3 /usr/local/bin/https-allowlist-download.py \
+      --url "https://github.com/MetaCubeX/mihomo/releases/download/${MIHOMO_VERSION}/${asset}" \
+      --output /tmp/mihomo.gz --sha256 "${expected_sha256}" \
+      --allowed-host github.com \
+      --allowed-host release-assets.githubusercontent.com \
+      --allowed-host objects.githubusercontent.com; \
     gzip -dc /tmp/mihomo.gz > /usr/local/bin/mihomo; \
     chmod 0755 /usr/local/bin/mihomo; \
     /usr/local/bin/mihomo -v
 
-FROM ${ALPINE_IMAGE} AS mmdb-fetch
+# The MMDB source is commit-pinned and SHA-256 verified before image embedding.
+FROM --platform=$BUILDPLATFORM ${ALPINE_IMAGE} AS mmdb-fetch
 RUN apk add --no-cache ca-certificates python3
 COPY scripts/lib/https-allowlist-download.py /usr/local/bin/https-allowlist-download.py
+COPY --from=agent-builder /out/mmdb-verify-build /usr/local/bin/mmdb-verify
 RUN set -eux; \
     mkdir -p /out; \
     for attempt in 1 2 3; do \
       if python3 /usr/local/bin/https-allowlist-download.py \
-        --url "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb" \
+        --url "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/f378ba89c314450fab523fbe913850b54902d8ab/country.mmdb" \
         --output /out/Country.mmdb \
         --sha256 "4d6e48b9e08fc4e7c5caa7dcda5f12d56648e515dcfc9303954b27c28963dfd9" \
         --max-bytes 16777216 \
-        --allowed-host github.com \
-        --allowed-host release-assets.githubusercontent.com \
-        --allowed-host objects.githubusercontent.com; then \
+        --allowed-host raw.githubusercontent.com; then \
         break; \
       fi; \
-      if [ "$attempt" -eq 3 ]; then exit 1; fi; \
+      if [ "$attempt" -eq 3 ]; then echo "S5M_MMDB_STATE=download_failed source_commit=f378ba89c314450fab523fbe913850b54902d8ab" >&2; exit 1; fi; \
       sleep "$attempt"; \
     done; \
-    test -s /out/Country.mmdb
+    test -s /out/Country.mmdb || { echo "S5M_MMDB_STATE=download_failed source_commit=f378ba89c314450fab523fbe913850b54902d8ab" >&2; exit 1; }; \
+    /usr/local/bin/mmdb-verify /out/Country.mmdb
 
 FROM ${ALPINE_IMAGE} AS s6-overlay-fetch
 ARG TARGETARCH
@@ -70,7 +79,8 @@ ARG S6_OVERLAY_VERSION
 ARG S6_OVERLAY_NOARCH_SHA256
 ARG S6_OVERLAY_AMD64_SHA256
 ARG S6_OVERLAY_ARM64_SHA256
-RUN apk add --no-cache ca-certificates curl xz
+RUN apk add --no-cache ca-certificates python3 xz
+COPY scripts/lib/https-allowlist-download.py /usr/local/bin/https-allowlist-download.py
 RUN set -eux; \
     case "${TARGETARCH}" in \
       amd64) s6_arch="x86_64"; expected_s6_sha256="${S6_OVERLAY_AMD64_SHA256}" ;; \
@@ -79,10 +89,18 @@ RUN set -eux; \
     esac; \
     mkdir -p /out; \
     base="https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}"; \
-    curl --fail --show-error --silent --location --retry 3 --retry-all-errors "${base}/s6-overlay-noarch.tar.xz" -o /tmp/s6-overlay-noarch.tar.xz; \
-    curl --fail --show-error --silent --location --retry 3 --retry-all-errors "${base}/s6-overlay-${s6_arch}.tar.xz" -o /tmp/s6-overlay-${s6_arch}.tar.xz; \
-    echo "${S6_OVERLAY_NOARCH_SHA256}  /tmp/s6-overlay-noarch.tar.xz" | sha256sum -c -; \
-    echo "${expected_s6_sha256}  /tmp/s6-overlay-${s6_arch}.tar.xz" | sha256sum -c -; \
+    python3 /usr/local/bin/https-allowlist-download.py \
+      --url "${base}/s6-overlay-noarch.tar.xz" \
+      --output /tmp/s6-overlay-noarch.tar.xz --sha256 "${S6_OVERLAY_NOARCH_SHA256}" \
+      --allowed-host github.com \
+      --allowed-host release-assets.githubusercontent.com \
+      --allowed-host objects.githubusercontent.com; \
+    python3 /usr/local/bin/https-allowlist-download.py \
+      --url "${base}/s6-overlay-${s6_arch}.tar.xz" \
+      --output /tmp/s6-overlay-${s6_arch}.tar.xz --sha256 "${expected_s6_sha256}" \
+      --allowed-host github.com \
+      --allowed-host release-assets.githubusercontent.com \
+      --allowed-host objects.githubusercontent.com; \
     tar -Jxpf /tmp/s6-overlay-noarch.tar.xz -C /out; \
     tar -Jxpf /tmp/s6-overlay-${s6_arch}.tar.xz -C /out
 
@@ -112,6 +130,7 @@ RUN apk add --no-cache ca-certificates tzdata bind-tools libgcc libstdc++ libssl
 COPY --from=s6-overlay-fetch /out/ /
 WORKDIR /app
 COPY --from=agent-builder /out/s5m-agent /app/s5m-agent
+COPY --from=agent-builder /out/mmdb-verify-target /usr/local/bin/mmdb-verify
 COPY --from=mihomo-fetch /usr/local/bin/mihomo /usr/local/bin/mihomo
 COPY --from=mmdb-fetch /out/Country.mmdb /app/Country.mmdb
 COPY --from=smartdns-builder /out/usr/sbin/smartdns /usr/sbin/smartdns

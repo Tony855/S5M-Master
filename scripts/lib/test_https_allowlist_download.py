@@ -37,12 +37,13 @@ class Opener:
         self.response = response
 
     def open(self, _request, timeout):
+        self.request = _request
         self.timeout = timeout
         return self.response
 
 
 class DownloadPolicyTests(unittest.TestCase):
-    hosts = {"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
+    hosts = {"github.com", "api.github.com", "raw.githubusercontent.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
 
     def test_all_agent_dockerfiles_use_pinned_mmdb_bootstrap(self):
         root = Path(__file__).resolve().parents[2]
@@ -53,10 +54,12 @@ class DownloadPolicyTests(unittest.TestCase):
                 self.assertIn("AS mmdb-fetch", content)
                 self.assertIn("COPY scripts/lib/https-allowlist-download.py", content)
                 self.assertIn("python3 /usr/local/bin/https-allowlist-download.py", content)
-                self.assertIn("https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb", content)
+                self.assertNotIn("https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb", content)
                 self.assertIn(f'--sha256 "{expected}"', content)
                 self.assertIn("--max-bytes 16777216", content)
-                self.assertIn("--allowed-host release-assets.githubusercontent.com", content)
+                self.assertIn("https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/f378ba89c314450fab523fbe913850b54902d8ab/country.mmdb", content)
+                self.assertIn("--allowed-host raw.githubusercontent.com", content)
+                self.assertNotIn("https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb", content)
                 self.assertIn("COPY --from=mmdb-fetch /out/Country.mmdb /app/Country.mmdb", content)
                 self.assertIn("18-mmdb-bootstrap", content)
 
@@ -65,11 +68,13 @@ class DownloadPolicyTests(unittest.TestCase):
             "https://github.com/MetaCubeX/mihomo/releases/download/v1.2.3/asset.gz",
             "https://release-assets.githubusercontent.com/asset",
             "https://objects.githubusercontent.com/asset",
+            "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/f378ba89c314450fab523fbe913850b54902d8ab/country.mmdb",
         ):
             downloader._validate_url(url, self.hosts)
         for url in (
             "http://github.com/asset",
             "https://evil.example/asset",
+            "https://raw.githubusercontent.com.evil.example/asset",
             "https://user@github.com/asset",
             "https://github.com:444/asset",
             "https://github.com/asset#fragment",
@@ -91,11 +96,39 @@ class DownloadPolicyTests(unittest.TestCase):
                 request, None, 302, "Found", {}, "https://github.com/three"
             )
 
+    def test_redirect_preserves_binary_accept_header(self):
+        handler = downloader.AllowlistedRedirectHandler(self.hosts)
+        request = downloader.urllib.request.Request(
+            "https://api.github.com/start",
+            headers={"Accept": "application/octet-stream"},
+        )
+        redirected = handler.redirect_request(
+            request, None, 302, "Found", {},
+            "https://release-assets.githubusercontent.com/asset",
+        )
+        self.assertEqual(redirected.get_header("Accept"), "application/octet-stream")
+
     def test_redirect_handler_rejects_untrusted_destination(self):
         handler = downloader.AllowlistedRedirectHandler(self.hosts)
         request = downloader.urllib.request.Request("https://github.com/start")
         with self.assertRaises(downloader.DownloadError):
             handler.redirect_request(request, None, 302, "Found", {}, "https://evil.example/asset")
+
+    def test_github_asset_api_request_uses_binary_accept_header(self):
+        data = b"immutable github release asset"
+        digest = hashlib.sha256(data).hexdigest()
+        response = Response(data, "https://release-assets.githubusercontent.com/asset")
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "country.mmdb"
+            opener = Opener(response)
+            with patch.object(downloader.urllib.request, "build_opener", return_value=opener):
+                downloader.download(
+                    "https://api.github.com/repos/example/meta-rules-dat/releases/assets/123",
+                    output, digest, self.hosts, 16 * 1024 * 1024,
+                    accept="application/octet-stream",
+                )
+            self.assertEqual(opener.request.get_header("Accept"), "application/octet-stream")
+            self.assertEqual(output.read_bytes(), data)
 
     def test_download_verifies_digest_and_atomically_writes_output(self):
         data = b"pinned artifact bytes"

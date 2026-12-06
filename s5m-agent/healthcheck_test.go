@@ -118,6 +118,11 @@ func runHealthcheckFixtureWithAgentConfig(t *testing.T, disabled, smartDNSRunnin
 	smartConfig := "bind 127.0.0.1:6054 -group china-dot\nbind-tcp 127.0.0.1:6054 -group china-dot\n"
 	if err := os.WriteFile(smartConfigPath, []byte(smartConfig), 0600); err != nil { t.Fatal(err) }
 
+	expectedMMDBSHA := "4d6e48b9e08fc4e7c5caa7dcda5f12d56648e515dcfc9303954b27c28963dfd9"
+	if err := os.WriteFile(filepath.Join(dataDir, "Country.mmdb"), []byte("fixture mmdb"), 0600); err != nil { t.Fatal(err) }
+	mmdbStatus := "schema=1\nstate=ready\nexpected_sha256=" + expectedMMDBSHA + "\nactual_sha256=" + expectedMMDBSHA + "\nprevious_state=already_current\nrelease_id=469995017\nasset_id=835123985\nreason=verified_and_mihomo_config_valid\n"
+	if err := os.WriteFile(filepath.Join(dataDir, "mmdb-bootstrap.status"), []byte(mmdbStatus), 0600); err != nil { t.Fatal(err) }
+
 	markerPath := filepath.Join(dataDir, "smartdns.disabled")
 	if disabled {
 		if err := os.WriteFile(markerPath, []byte("disabled\n"), 0600); err != nil { t.Fatal(err) }
@@ -125,6 +130,7 @@ func runHealthcheckFixtureWithAgentConfig(t *testing.T, disabled, smartDNSRunnin
 
 	stubs := map[string]string{
 		"wget": "#!/bin/sh\nprintf '%s\\n' \"$MOCK_AGENT_CONFIG\"\nexit 0\n",
+		"sha256sum": "#!/bin/sh\nprintf '%s  %s\\n' \"$MOCK_MMDB_SHA256\" \"$1\"\n",
 		"s5m-agent": "#!/bin/sh\n[ \"$MOCK_ROUTE_READY\" = 1 ] && exit 0\nexit 2\n",
 		"pidof": "#!/bin/sh\ncase \"$1\" in mihomo) exit 0 ;; smartdns) [ \"$MOCK_SMARTDNS\" = 1 ] ;; *) exit 1 ;; esac\n",
 		"dig": "#!/bin/sh\n[ \"$MOCK_DIG_FAIL\" != 1 ] || exit 1\nif [ \"$MOCK_DNS_NXDOMAIN\" = 1 ]; then case \" $* \" in *\" -p 5353 \"*\" AAAA \"*) echo ';; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN'; exit 0 ;; esac; fi\nif [ \"$MOCK_DNS_NODATA\" = 1 ]; then case \" $* \" in *\" +noall \"*\" AAAA \"*) echo ';; ->>HEADER<<- opcode: QUERY, status: NOERROR'; exit 0 ;; esac; fi\ncase \"$*\" in *+noall*AAAA) echo ';; ->>HEADER<<- opcode: QUERY, status: NOERROR'; exit 0 ;; esac\nfor arg in \"$@\"; do last=\"$arg\"; done\ncase \"$last\" in AAAA) echo 2001:db8::1 ;; *) echo 192.0.2.1 ;; esac\n",
@@ -154,6 +160,7 @@ func runHealthcheckFixtureWithAgentConfig(t *testing.T, disabled, smartDNSRunnin
 			cmd.Env = append(os.Environ(),
 				"PATH="+binDir+":"+os.Getenv("PATH"),
 				"MIHOMO_HOME="+dataDir,
+				"MOCK_MMDB_SHA256="+expectedMMDBSHA,
 				"MOCK_SMARTDNS="+map[bool]string{true:"1", false:"0"}[smartDNSRunning],
 				"MOCK_AGENT_CONFIG="+agentConfig,
 				"MOCK_ROUTE_READY="+map[bool]string{true:"1", false:"0"}[strings.Contains(agentConfig, "\"has_token\":true") && strings.Contains(agentConfig, "\"connected\":true")],

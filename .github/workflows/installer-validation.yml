@@ -1,8 +1,13 @@
 name: Installer Validation
+# Final MMDB readiness matrix: exercise all seven PR validation workflows on this candidate.
+
+concurrency:
+  group: installer-validation-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
 
 on:
   push:
-    branches: [main, "fix/**"]
+    branches: [main]
     paths:
       - "docs/DEPLOYMENT_GUIDE_CN.md"
       - "docs/INSTALL_DEPLOY_RUNBOOK_CN.md"
@@ -25,10 +30,14 @@ on:
       - "scripts/lib/run-postgres-tests.sh"
       - "scripts/tests/postgres-test-runner-guard.py"
       - "scripts/tests/test_mihomo_release.py"
+      - "scripts/lib/https-allowlist-download.py"
+      - "scripts/lib/test_https_allowlist_download.py"
       - "scripts/tests/test_mihomo_update_lock.py"
       - "scripts/deploy-agent.sh"
       - "scripts/lib/image-identity.sh"
       - "scripts/tests/deploy-agent-rollback.sh"
+      - "scripts/tests/mmdb-readiness-healthcheck.sh"
+      - "scripts/tests/mmdb-bootstrap-runtime.sh"
       - "scripts/tests/deploy-agent-image-pin.sh"
       - "scripts/tests/image-identity.sh"
       - "scripts/tests/deploy-agent-dns-ingress-guard.sh"
@@ -92,6 +101,8 @@ on:
       - "scripts/deploy-agent.sh"
       - "scripts/lib/image-identity.sh"
       - "scripts/tests/deploy-agent-rollback.sh"
+      - "scripts/tests/mmdb-readiness-healthcheck.sh"
+      - "scripts/tests/mmdb-bootstrap-runtime.sh"
       - "scripts/tests/deploy-agent-image-pin.sh"
       - "scripts/tests/image-identity.sh"
       - "scripts/tests/deploy-agent-dns-ingress-guard.sh"
@@ -165,7 +176,7 @@ jobs:
           bash -n scripts/host-ingress/install-host-controller.sh scripts/host-ingress/uninstall-host-controller.sh scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh
           bash -n scripts/s5m-deploy.sh
           bash -n scripts/tests/s5m-deploy-access-message.sh scripts/tests/s5m-deploy-image-identity.sh scripts/tests/compose-image-overrides.sh
-          bash -n scripts/tests/deploy-agent-rollback.sh scripts/tests/deploy-s5m-agent-rollback.sh scripts/tests/deploy-s5m-agent-helper-bootstrap.sh scripts/tests/deploy-s5m-agent-latest-menu.sh scripts/tests/verify-workflow-action-pins.sh scripts/tests/agent-upgrade-doc-safety.sh
+          bash -n scripts/tests/deploy-agent-rollback.sh scripts/tests/mmdb-readiness-healthcheck.sh scripts/tests/mmdb-bootstrap-runtime.sh scripts/tests/deploy-s5m-agent-rollback.sh scripts/tests/deploy-s5m-agent-helper-bootstrap.sh scripts/tests/deploy-s5m-agent-latest-menu.sh scripts/tests/verify-workflow-action-pins.sh scripts/tests/agent-upgrade-doc-safety.sh
           bash scripts/tests/deploy-s5m-agent-helper-bootstrap.sh
           bash scripts/tests/deploy-s5m-agent-latest-menu.sh
           bash -n scripts/lib/agent-image-export.sh scripts/tests/agent-image-export.sh scripts/tests/deploy-agent-data-policy.sh scripts/tests/deploy-s5m-agent-data-policy.sh
@@ -445,8 +456,19 @@ jobs:
       - name: Test Mihomo release resolver and verified downloader
         run: python3 -m unittest discover -s scripts/tests -p 'test_mihomo_release.py'
 
+      - name: Test HTTPS allowlist downloader and immutable GitHub asset requests
+        run: |
+          python3 -m py_compile scripts/lib/https-allowlist-download.py
+          python3 -m unittest discover -s scripts/lib -p 'test_https_allowlist_download.py'
+
       - name: Verify pinned GeoIP MMDB bootstrap contract
         run: bash scripts/tests/mmdb-bootstrap-image-contract.sh
+
+      - name: Test MMDB readiness healthcheck fault injection
+        run: bash scripts/tests/mmdb-readiness-healthcheck.sh
+
+      - name: Test MMDB bootstrap state, rollback and concurrency
+        run: bash scripts/tests/mmdb-bootstrap-runtime.sh
 
       - name: Install ShellCheck
         run: |
@@ -463,7 +485,7 @@ jobs:
         run: bash scripts/tests/server-installer-admin-credentials.sh
 
       - name: Run ShellCheck errors
-        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/agent-image-export.sh scripts/tests/agent-image-export.sh scripts/tests/deploy-agent-data-policy.sh scripts/tests/deploy-s5m-agent-data-policy.sh scripts/s5m-deploy.sh scripts/tests/deploy-agent-rollback.sh scripts/tests/deploy-s5m-agent-rollback.sh scripts/tests/s5m-deploy-access-message.sh scripts/tests/s5m-deploy-image-identity.sh scripts/host-ingress/install-host-controller.sh scripts/host-ingress/uninstall-host-controller.sh scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh s5m-agent/cont-init.d/18-mmdb-bootstrap scripts/tests/mmdb-bootstrap-image-contract.sh
+        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/agent-image-export.sh scripts/tests/agent-image-export.sh scripts/tests/deploy-agent-data-policy.sh scripts/tests/deploy-s5m-agent-data-policy.sh scripts/s5m-deploy.sh scripts/tests/deploy-agent-rollback.sh scripts/tests/deploy-s5m-agent-rollback.sh scripts/tests/s5m-deploy-access-message.sh scripts/tests/s5m-deploy-image-identity.sh scripts/host-ingress/install-host-controller.sh scripts/host-ingress/uninstall-host-controller.sh scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh s5m-agent/cont-init.d/18-mmdb-bootstrap scripts/tests/mmdb-bootstrap-image-contract.sh scripts/tests/mmdb-readiness-healthcheck.sh scripts/tests/mmdb-bootstrap-runtime.sh
 
       - name: Verify immutable GitHub Action references
         run: bash scripts/tests/verify-workflow-action-pins.sh

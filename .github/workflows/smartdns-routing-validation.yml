@@ -1,4 +1,5 @@
 name: SmartDNS routing plan validation
+# Final MMDB readiness matrix: exercise all seven PR validation workflows on this candidate.
 
 on:
   push:
@@ -27,8 +28,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: smartdns-routing-${{ github.ref }}
-  cancel-in-progress: true
+  group: smartdns-routing-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
 
 jobs:
   server:

@@ -1,4 +1,8 @@
 name: SmartDNS real-daemon routed client isolation
+# Final MMDB readiness matrix: exercise all seven PR validation workflows on this candidate.
+concurrency:
+  group: smartdns-real-daemon-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
 on:
   push:
     branches: [main]
@@ -278,6 +282,7 @@ jobs:
           sudo bash scripts/lab/smartdns-dns-ingress/run-china-dot-outage.sh
       - name: Run SmartDNS-daemon TLS hostname and CA fail-closed lab
         run: sudo bash scripts/lab/smartdns-dns-ingress/run-smartdns-tls-verify.sh
+
 
       - name: Prepare stock shared-mode SmartDNS profile and test trust
         run: |

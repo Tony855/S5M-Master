@@ -3,49 +3,234 @@
 set -eu
 umask 077
 
-# MetaCubeX/meta-rules-dat release 2026-12-05 (release ID 469995017),
-# country.mmdb asset ID 835123985. The immutable SHA-256 pin prevents the
-# mutable "latest" tag from changing the accepted bytes without a code review.
+# MetaCubeX/meta-rules-dat country.mmdb is pinned to an immutable release-branch
+# commit; no mutable release or asset ID is used at build or runtime.
+# The daily-updated "latest" release deletes/recreates assets, so asset IDs are
+# not durable. The SHA-256 pin independently verifies the bytes.
 EXPECTED_SHA256=4d6e48b9e08fc4e7c5caa7dcda5f12d56648e515dcfc9303954b27c28963dfd9
+SOURCE_COMMIT=f378ba89c314450fab523fbe913850b54902d8ab
 MIHOMO_HOME="${MIHOMO_HOME:-/data}"
-SOURCE=/app/Country.mmdb
+SOURCE="${S5M_MMDB_SOURCE:-/app/Country.mmdb}"
+MMDB_VERIFY_BIN="${MMDB_VERIFY_BIN:-/usr/local/bin/mmdb-verify}"
 TARGET="${MIHOMO_HOME}/Country.mmdb"
+MARKER="${TARGET}.sha256"
+STATUS_FILE="${MIHOMO_HOME}/mmdb-bootstrap.status"
+LOCK_DIR="${MIHOMO_HOME}/.mmdb-bootstrap.lock"
+
+tmp=""
+previous_backup=""
+marker_backup=""
+restore_tmp=""
+rollback_pending=0
+had_previous=0
+had_marker=0
+preserve_backups=0
+previous_state=not_applicable
+lock_owned=0
+
+write_status() {
+  state="$1"
+  actual="$2"
+  reason="$3"
+  [ ! -L "$STATUS_FILE" ] || return 1
+  [ ! -e "$STATUS_FILE" ] || [ -f "$STATUS_FILE" ] || return 1
+  status_tmp="$(mktemp "${MIHOMO_HOME}/.mmdb-bootstrap.status.XXXXXX")" || return 1
+  {
+    printf 'schema=1\n'
+    printf 'state=%s\n' "$state"
+    printf 'expected_sha256=%s\n' "$EXPECTED_SHA256"
+    printf 'actual_sha256=%s\n' "$actual"
+    printf 'previous_state=%s\n' "$previous_state"
+    printf 'source_commit=%s\n' "$SOURCE_COMMIT"
+    printf 'reason=%s\n' "$reason"
+  } >"$status_tmp" || { rm -f "$status_tmp"; return 1; }
+  chmod 0600 "$status_tmp" || { rm -f "$status_tmp"; return 1; }
+  sync || { rm -f "$status_tmp"; return 1; }
+  mv -f "$status_tmp" "$STATUS_FILE" || { rm -f "$status_tmp"; return 1; }
+  sync || return 1
+}
+
+write_marker() {
+  marker_tmp="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.sha256.XXXXXX")" || return 1
+  printf '%s\n' "$EXPECTED_SHA256" >"$marker_tmp" || { rm -f "$marker_tmp"; return 1; }
+  chmod 0600 "$marker_tmp" || { rm -f "$marker_tmp"; return 1; }
+  sync || { rm -f "$marker_tmp"; return 1; }
+  mv -f "$marker_tmp" "$MARKER" || { rm -f "$marker_tmp"; return 1; }
+  sync || return 1
+}
+
+restore_previous_database() {
+  if [ "$had_previous" = "1" ]; then
+    restore_tmp="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.restore.XXXXXX")" || return 1
+    cp "$previous_backup" "$restore_tmp" || return 1
+    chmod 0600 "$restore_tmp" || return 1
+    sync || return 1
+    mv -f "$restore_tmp" "$TARGET" || return 1
+    restore_tmp=""
+  else
+    rm -f "$TARGET" || return 1
+  fi
+
+  if [ "$had_marker" = "1" ]; then
+    restore_tmp="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.marker-restore.XXXXXX")" || return 1
+    cp "$marker_backup" "$restore_tmp" || return 1
+    chmod 0600 "$restore_tmp" || return 1
+    sync || return 1
+    mv -f "$restore_tmp" "$MARKER" || return 1
+    restore_tmp=""
+  else
+    rm -f "$MARKER" || return 1
+  fi
+  sync || return 1
+  rollback_pending=0
+}
+
+cleanup() {
+  if [ "$rollback_pending" = "1" ]; then
+    if ! restore_previous_database; then
+      preserve_backups=1
+      printf 'GeoIP MMDB: rollback failed; previous database backup retained at %s\n' "$previous_backup" >&2
+    fi
+  fi
+  [ -z "$tmp" ] || rm -f "$tmp"
+  [ -z "$restore_tmp" ] || rm -f "$restore_tmp"
+  if [ "$preserve_backups" != "1" ]; then
+    [ -z "$previous_backup" ] || rm -f "$previous_backup"
+    [ -z "$marker_backup" ] || rm -f "$marker_backup"
+  fi
+  if [ "$lock_owned" = "1" ]; then
+    lock_pid="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
+    if [ "$lock_pid" = "$$" ]; then
+      rm -f "$LOCK_DIR/pid"
+      rmdir "$LOCK_DIR" 2>/dev/null || true
+    fi
+  fi
+}
+
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+# Serialize startup/config-validation callers using atomic mkdir, available
+# in the minimal container image. A dead owner's lock is safely reclaimed.
+acquire_lock() {
+  attempt=0
+  while [ "$attempt" -lt 120 ]; do
+    if mkdir "$LOCK_DIR" 2>/dev/null; then
+      lock_owned=1
+      printf '%s\n' "$$" >"$LOCK_DIR/pid" || {
+        rmdir "$LOCK_DIR" 2>/dev/null || true
+        lock_owned=0
+        return 1
+      }
+      chmod 0700 "$LOCK_DIR" || return 1
+      return 0
+    fi
+    if [ -d "$LOCK_DIR" ] && [ ! -L "$LOCK_DIR" ]; then
+      lock_pid="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
+      case "$lock_pid" in
+        ''|*[!0-9]*) ;;
+        *)
+          if ! kill -0 "$lock_pid" 2>/dev/null; then
+            rm -f "$LOCK_DIR/pid" 2>/dev/null || true
+            rmdir "$LOCK_DIR" 2>/dev/null || true
+          fi
+          ;;
+      esac
+    else
+      return 1
+    fi
+    attempt=$((attempt + 1))
+    sleep 1
+  done
+  printf 'GeoIP MMDB: timed out waiting for bootstrap lock\n' >&2
+  return 1
+}
+
 
 fail() {
-  printf 'GeoIP MMDB bootstrap failed: %s\n' "$*" >&2
+  state="$1"
+  reason="$2"
+  actual="${3:-}"
+  write_status "$state" "$actual" "$reason" || printf 'GeoIP MMDB: unable to persist readiness status\n' >&2
+  printf 'GeoIP MMDB bootstrap failed: state=%s reason=%s\n' "$state" "$reason" >&2
   exit 1
 }
 
-[ -d "$MIHOMO_HOME" ] && [ ! -L "$MIHOMO_HOME" ] || fail "Mihomo data directory is missing or unsafe"
-[ -f "$SOURCE" ] && [ ! -L "$SOURCE" ] || fail "image-pinned Country.mmdb is missing or unsafe"
-source_sha="$(sha256sum "$SOURCE" | awk '{print $1}')"
-[ "$source_sha" = "$EXPECTED_SHA256" ] || fail "image Country.mmdb SHA-256 does not match the pinned release asset"
+[ -d "$MIHOMO_HOME" ] && [ ! -L "$MIHOMO_HOME" ] || fail bootstrap_failed mihomo_home_missing_or_unsafe
+acquire_lock || fail bootstrap_failed cannot_acquire_bootstrap_lock
+[ ! -L "$STATUS_FILE" ] || fail corrupt status_file_is_symlink
+[ ! -e "$STATUS_FILE" ] || [ -f "$STATUS_FILE" ] || fail corrupt status_file_is_not_regular
+[ -f "$SOURCE" ] && [ ! -L "$SOURCE" ] || fail bootstrap_failed image_asset_missing
+source_digest_output="$(sha256sum "$SOURCE")" || fail bootstrap_failed cannot_hash_image_asset
+source_sha="${source_digest_output%% *}"
+[ "$source_sha" = "$EXPECTED_SHA256" ] || fail corrupt image_asset_sha256_mismatch "$source_sha"
+[ -x "$MMDB_VERIFY_BIN" ] || fail bootstrap_failed mmdb_validator_missing "$source_sha"
+"$MMDB_VERIFY_BIN" "$SOURCE" || fail corrupt image_asset_invalid_mmdb "$source_sha"
 
 if [ -L "$TARGET" ]; then
-  fail "refusing symlink GeoIP database: $TARGET"
+  fail corrupt target_is_symlink
 fi
 if [ -e "$TARGET" ] && [ ! -f "$TARGET" ]; then
-  fail "GeoIP database path is not a regular file: $TARGET"
+  fail corrupt target_is_not_regular_file
+fi
+if [ -L "$MARKER" ] || { [ -e "$MARKER" ] && [ ! -f "$MARKER" ]; }; then
+  fail corrupt marker_is_not_regular_file
 fi
 
 target_sha=""
 if [ -f "$TARGET" ]; then
-  target_sha="$(sha256sum "$TARGET" | awk '{print $1}')"
+  target_digest_output="$(sha256sum "$TARGET")" || fail bootstrap_failed cannot_hash_target_database
+  target_sha="${target_digest_output%% *}"
 fi
+
+if [ -z "$target_sha" ]; then
+  previous_state=missing
+  write_status missing "" target_missing || fail bootstrap_failed cannot_write_missing_status
+elif [ "$target_sha" != "$EXPECTED_SHA256" ]; then
+  previous_sha=""
+  if [ -f "$MARKER" ]; then
+    previous_sha="$(cat "$MARKER")" || fail bootstrap_failed cannot_read_version_marker "$target_sha"
+  fi
+  if printf '%s\n' "$previous_sha" | grep -Eq '^[0-9a-f]{64}$' && [ "$target_sha" = "$previous_sha" ]; then
+    previous_state=stale
+    write_status stale "$target_sha" previous_pinned_version || fail bootstrap_failed cannot_write_stale_status
+  else
+    previous_state=corrupt
+    write_status corrupt "$target_sha" unrecognized_or_modified_database || fail bootstrap_failed cannot_write_corrupt_status
+  fi
+else
+  previous_state=already_current
+  "$MMDB_VERIFY_BIN" "$TARGET" || fail corrupt target_database_invalid_mmdb "$target_sha"
+fi
+
 if [ "$target_sha" != "$EXPECTED_SHA256" ]; then
-  tmp="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.tmp.XXXXXX")" || fail "cannot create MMDB temporary file"
-  trap 'rm -f "$tmp"' EXIT
-  trap 'exit 1' HUP INT TERM
-  cp "$SOURCE" "$tmp" || fail "cannot stage the pinned MMDB"
-  chmod 0600 "$tmp"
-  staged_sha="$(sha256sum "$tmp" | awk '{print $1}')"
-  [ "$staged_sha" = "$EXPECTED_SHA256" ] || fail "staged MMDB SHA-256 mismatch"
-  # Flush staged bytes before atomic replacement; the previous valid database
-  # remains in place if copy, checksum, or sync fails.
-  sync
-  mv -f "$tmp" "$TARGET" || fail "cannot atomically install the pinned MMDB"
-  sync
-  trap - EXIT HUP INT TERM
+  if [ -f "$TARGET" ]; then
+    previous_backup="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.rollback.XXXXXX")" || fail bootstrap_failed cannot_create_rollback_backup "$target_sha"
+    cp "$TARGET" "$previous_backup" || fail bootstrap_failed cannot_backup_previous_database "$target_sha"
+    chmod 0600 "$previous_backup" || fail bootstrap_failed cannot_set_rollback_permissions "$target_sha"
+    had_previous=1
+  fi
+  if [ -f "$MARKER" ]; then
+    marker_backup="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.marker-rollback.XXXXXX")" || fail bootstrap_failed cannot_create_marker_backup "$target_sha"
+    cp "$MARKER" "$marker_backup" || fail bootstrap_failed cannot_backup_previous_marker "$target_sha"
+    chmod 0600 "$marker_backup" || fail bootstrap_failed cannot_set_marker_backup_permissions "$target_sha"
+    had_marker=1
+  fi
+
+  tmp="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.tmp.XXXXXX")" || fail bootstrap_failed cannot_create_database_tempfile "$target_sha"
+  cp "$SOURCE" "$tmp" || fail bootstrap_failed cannot_stage_database "$target_sha"
+  chmod 0600 "$tmp" || fail bootstrap_failed cannot_set_database_permissions "$target_sha"
+  staged_digest_output="$(sha256sum "$tmp")" || fail bootstrap_failed cannot_hash_staged_database "$target_sha"
+  staged_sha="${staged_digest_output%% *}"
+  [ "$staged_sha" = "$EXPECTED_SHA256" ] || fail corrupt staged_database_sha256_mismatch "$staged_sha"
+"$MMDB_VERIFY_BIN" "$tmp" || fail corrupt staged_database_invalid_mmdb "$staged_sha"
+  # Preserve the previous verified database and marker until the exact
+  # persisted configuration passes Mihomo validation.
+  sync || fail bootstrap_failed cannot_sync_staged_database "$target_sha"
+  rollback_pending=1
+  mv -f "$tmp" "$TARGET" || fail bootstrap_failed cannot_atomically_install_database "$target_sha"
+  tmp=""
+  sync || fail bootstrap_failed cannot_sync_installed_database "$EXPECTED_SHA256"
   printf 'GeoIP MMDB installed from the image-pinned, SHA-256-verified asset\n'
 else
   printf 'GeoIP MMDB already matches the pinned asset\n'
@@ -56,7 +241,14 @@ if [ "${S5M_ROUTEROS:-0}" = "1" ]; then
 else
   MIHOMO_BIN="${MIHOMO_BIN:-/usr/local/bin/mihomo}"
 fi
-[ -x "$MIHOMO_BIN" ] || fail "Mihomo executable is missing"
-# Validate the exact persisted config against the installed MMDB before s6
-# starts Mihomo or SmartDNS. No DNS/proxy bootstrap recursion is involved.
-"$MIHOMO_BIN" -t -d "$MIHOMO_HOME" -f "$MIHOMO_HOME/config.yaml" || fail "Mihomo rejected config or GeoIP MMDB"
+[ -x "$MIHOMO_BIN" ] || fail bootstrap_failed mihomo_executable_missing "$EXPECTED_SHA256"
+# Validate the exact persisted config against the candidate MMDB before s6
+# starts Mihomo or SmartDNS. If validation fails, cleanup restores the previous
+# database and version marker before the container remains not-ready.
+if ! "$MIHOMO_BIN" -t -d "$MIHOMO_HOME" -f "$MIHOMO_HOME/config.yaml"; then
+  fail mihomo_validation_failed mihomo_rejected_config_or_mmdb "$EXPECTED_SHA256"
+fi
+
+write_marker || fail bootstrap_failed cannot_persist_version_marker "$EXPECTED_SHA256"
+write_status ready "$EXPECTED_SHA256" verified_and_mihomo_config_valid || fail bootstrap_failed cannot_persist_ready_status "$EXPECTED_SHA256"
+rollback_pending=0
