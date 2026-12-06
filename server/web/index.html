@@ -150,10 +150,11 @@
           
           <div class="docker-controls proxy-bulk-controls" role="region" aria-label="已选代理批量操作" style="margin:10px 0 14px;flex-wrap:wrap" v-if="selectedProxyIds.length">
             <span class="section-hint">已选择 {{ selectedProxyIds.length }} 个代理</span>
-            <el-select v-model="bulkMachineCode" filterable clearable placeholder="选择要关联的实例" style="min-width:220px">
+            <el-select v-model="bulkMachineCodes" multiple filterable clearable collapse-tags collapse-tags-tooltip placeholder="选择授权 Agent（可多选）" style="min-width:260px">
               <el-option v-for="code in availableMachineCodes" :key="code" :label="machineCodeOptionLabel(code)" :value="code"></el-option>
             </el-select>
-            <el-button size="small" type="primary" :loading="bulkProxyBusy" :disabled="!bulkMachineCode" @click="bulkBindProxies">批量关联实例</el-button>
+            <el-button size="small" type="primary" :loading="bulkProxyBusy" :disabled="!bulkMachineCodes.length" @click="bulkBindProxies()">批量设置授权</el-button>
+            <el-button size="small" type="warning" :loading="bulkProxyBusy" @click="revokeAllProxyBindings">撤销全部授权</el-button>
             <el-button size="small" type="danger" :loading="bulkProxyBusy" @click="bulkDeleteProxies">批量删除</el-button>
             <el-button size="small" @click="selectedProxyIds = []">清空选择</el-button>
           </div>
