@@ -49,14 +49,21 @@ RUN apk add --no-cache ca-certificates python3
 COPY scripts/lib/https-allowlist-download.py /usr/local/bin/https-allowlist-download.py
 RUN set -eux; \
     mkdir -p /out; \
-    python3 /usr/local/bin/https-allowlist-download.py \
-      --url "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb" \
-      --output /out/Country.mmdb \
-      --sha256 "4d6e48b9e08fc4e7c5caa7dcda5f12d56648e515dcfc9303954b27c28963dfd9" \
-      --max-bytes 16777216 \
-      --allowed-host github.com \
-      --allowed-host release-assets.githubusercontent.com \
-      --allowed-host objects.githubusercontent.com
+    for attempt in 1 2 3; do \
+      if python3 /usr/local/bin/https-allowlist-download.py \
+        --url "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb" \
+        --output /out/Country.mmdb \
+        --sha256 "4d6e48b9e08fc4e7c5caa7dcda5f12d56648e515dcfc9303954b27c28963dfd9" \
+        --max-bytes 16777216 \
+        --allowed-host github.com \
+        --allowed-host release-assets.githubusercontent.com \
+        --allowed-host objects.githubusercontent.com; then \
+        break; \
+      fi; \
+      if [ "$attempt" -eq 3 ]; then exit 1; fi; \
+      sleep "$attempt"; \
+    done; \
+    test -s /out/Country.mmdb
 
 FROM ${ALPINE_IMAGE} AS s6-overlay-fetch
 ARG TARGETARCH
