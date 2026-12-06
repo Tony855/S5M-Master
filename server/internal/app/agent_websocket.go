@@ -1296,7 +1296,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 				fmt.Printf("agent_ws: request received machine_code=%q type=%q id=%q\n", machineCode, msg.Type, msg.ID)
 			}
 		}
-		if msg.Type == "config.request" || msg.Type == "command.request" || msg.Type == "command.ack" || msg.Type == "config.ack" {
+		if msg.Type == "config.request" || msg.Type == "command.request" || msg.Type == "command.ack" || msg.Type == "config.ack" || msg.Type == "config.activated" {
 			// Serialize each node's operation with revocation, but never hold the
 			// process-wide session mutex across credential or configuration DB I/O.
 			unlockNode := a.lockAgentWSCommand(machineCode)
@@ -1323,6 +1323,8 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 				err = a.ackAgentWSCommand(machineCode, msg.ID, msg.CommandStatus, msg.Message, msg.Config)
 			case "config.ack":
 				err = a.ackAgentWSApply(machineCode, msg)
+			case "config.activated":
+				err = a.ackAgentWSActivated(machineCode, msg)
 			}
 			unlockNode()
 			if err != nil {
@@ -1342,12 +1344,9 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			} else if msg.Type == "config.ack" {
-				if err := writeAgentWSJSON(conn, machineCode, map[string]any{
-					"type": "config.acknowledged", "id": msg.ID,
-					"config_generation": msg.ConfigGeneration, "ok": true,
-				}); err != nil {
-					return
-				}
+				if err := writeAgentWSJSON(conn, machineCode, map[string]any{"type":"config.acknowledged","id":msg.ID,"config_generation":msg.ConfigGeneration,"ok":true}); err != nil { return }
+			} else if msg.Type == "config.activated" {
+				if err := writeAgentWSJSON(conn, machineCode, map[string]any{"type":"config.activated.acknowledged","id":msg.ID,"config_generation":msg.ConfigGeneration,"ok":true}); err != nil { return }
 			}
 			continue
 		}
@@ -1751,6 +1750,28 @@ func (a *App) ackAgentWSApply(machineCode string, msg agentWSMessage) error {
 	}
 	fmt.Printf("agent_ws: config ack durably persisted machine_code=%q generation=%d request_id=%q state=%q\\n",
 		machineCode, msg.ConfigGeneration, msg.ID, msg.ApplyState)
+	return nil
+}
+
+// ackAgentWSActivated records the second, post-readiness receipt against the
+// authenticated WebSocket identity and immutable transaction snapshot.
+func (a *App) ackAgentWSActivated(machineCode string, msg agentWSMessage) error {
+	if strings.TrimSpace(msg.ID) == "" || msg.ConfigGeneration == 0 {
+		return fmt.Errorf("Agent activation receipt 缺少 request ID 或 generation")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := a.store.ActivateAgentApply(ctx, machineCode, msg.ID, msg.ConfigGeneration,
+		msg.AppliedSHA256, msg.SmartDNSAppliedSHA256); err != nil {
+		return fmt.Errorf("持久化 Agent Activated receipt 失败: %w", err)
+	}
+	a.publishBrowserEvent(map[string]any{
+		"type": "agent.config.updated", "machine_code": machineCode,
+		"generation": msg.ConfigGeneration, "request_id": msg.ID,
+		"state": "activated", "applied_sha256": msg.AppliedSHA256,
+		"smartdns_applied_sha256": msg.SmartDNSAppliedSHA256,
+		"activated_at": time.Now().Unix(),
+	})
 	return nil
 }
 

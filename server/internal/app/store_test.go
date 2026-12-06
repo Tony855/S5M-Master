@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -633,8 +634,52 @@ func TestPostgresMigrationRunnerIsIdempotent(t *testing.T) {
 	if err := store.db.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil {
 		t.Fatalf("count applied migrations: %v", err)
 	}
-	if applied != 3 {
-		t.Fatalf("applied migration count=%d, want 3", applied)
+	if applied != 4 {
+		t.Fatalf("applied migration count=%d, want 4", applied)
+	}
+}
+
+func TestActivateAgentApplyRequiresExactAcknowledgedSnapshotAndIsIdempotent(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "agent-activation-receipt-test"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+
+	ctx := context.Background()
+	machineCode := "activation-test-agent"
+	agentID, err := store.EnsureAgentIdentity(ctx, machineCode)
+	if err != nil { t.Fatalf("EnsureAgentIdentity: %v", err) }
+	policyHash := strings.Repeat("a", 64)
+	smartDNSHash := strings.Repeat("b", 64)
+	_, err = store.db.Exec(`
+		INSERT INTO agent_apply_transactions(
+			agent_id,generation,request_id,policy_yaml,policy_sha256,
+			smartdns_yaml,smartdns_sha256,ingress_contract,apply_state,
+			applied_sha256,applied_smartdns_sha256,activation_state
+		) VALUES($1::uuid,1,$2,$3,$4,$5,$6,'{}'::jsonb,'acknowledged',$4,$6,'pending')
+	`, agentID, "request-1", "proxies: []", policyHash, "bind 127.0.0.1:6053", smartDNSHash)
+	if err != nil { t.Fatalf("insert acknowledged transaction: %v", err) }
+
+	if err := store.ActivateAgentApply(ctx,machineCode,"wrong-request",1,policyHash,smartDNSHash); err == nil {
+		t.Fatal("activation receipt with wrong request ID was accepted")
+	}
+	if err := store.ActivateAgentApply(ctx,machineCode,"request-1",1,policyHash,strings.Repeat("c",64)); err == nil {
+		t.Fatal("activation receipt with wrong SmartDNS digest was accepted")
+	}
+	if err := store.ActivateAgentApply(ctx,machineCode,"request-1",1,policyHash,smartDNSHash); err != nil {
+		t.Fatalf("activate exact acknowledged snapshot: %v",err)
+	}
+	if err := store.ActivateAgentApply(ctx,machineCode,"request-1",1,policyHash,smartDNSHash); err != nil {
+		t.Fatalf("exact duplicate activation receipt should be idempotent: %v",err)
+	}
+	var state, activationHash, activationSmartDNSHash string
+	if err := store.db.QueryRow(`
+		SELECT activation_state,activation_sha256,activation_smartdns_sha256
+		FROM agent_apply_transactions WHERE agent_id=$1::uuid AND generation=1
+	`,agentID).Scan(&state,&activationHash,&activationSmartDNSHash); err != nil {
+		t.Fatal(err)
+	}
+	if state != "activated" || activationHash != policyHash || activationSmartDNSHash != smartDNSHash {
+		t.Fatalf("activation receipt state=%q policy=%q smartdns=%q",state,activationHash,activationSmartDNSHash)
 	}
 }
 
