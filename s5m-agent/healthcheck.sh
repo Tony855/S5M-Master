@@ -85,7 +85,6 @@ if [ -f /data/smartdns.disabled ]; then
   exit 0
 fi
 
-
 # Once registration is committed, every Docker healthcheck revalidates the
 # SmartDNS proxy route before probing DNS. This promotes the same container
 # from registration-pending to production-ready without a redeploy.
