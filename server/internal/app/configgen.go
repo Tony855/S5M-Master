@@ -1182,8 +1182,9 @@ func (a *App) getOrCreateMihomoSecret(key string) (string, error) {
 	return secret, nil
 }
 
-// syncAuthorizedNodeConfigs refreshes cached YAML for machines with dedicated tokens.
-// It does not publish or reload the controller's own Mihomo configuration.
+// syncAuthorizedNodeConfigs recomputes per-Agent candidates. It writes only the
+// first-install baseline; changes to an existing approved YAML are marked for
+// administrator review and never overwrite or auto-publish the running policy.
 func (a *App) syncAuthorizedNodeConfigs() error {
 	settings, err := a.store.GetSettings()
 	if err != nil {
