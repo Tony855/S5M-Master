@@ -18,7 +18,6 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/jmoiron/sqlx"
 	"s5m-server/migrations"
 )
 
@@ -1410,7 +1409,7 @@ func normalizeProxyAgentCodes(machineCodes []string) ([]string, error) {
 	return codes, nil
 }
 
-func replaceProxyAgentBindingsTx(tx *sqlx.Tx, proxyID int64, machineCodes []string) error {
+func replaceProxyAgentBindingsTx(tx *postgresTx, proxyID int64, machineCodes []string) error {
 	codes, err := normalizeProxyAgentCodes(machineCodes)
 	if err != nil { return err }
 	agentIDs := make([]string, 0, len(codes))
