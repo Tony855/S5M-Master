@@ -124,6 +124,59 @@ func (s *Store) ReplaceProxyAgentBindings(proxyID int64, machineCodes []string) 
 	return nil
 }
 
+
+ // ReplaceProxyAgentBindingsBatch atomically replaces the active Agent set for
+ // every selected proxy. Validation and identity resolution happen before any
+ // grant is revoked, so an invalid member cannot leave a partially updated batch.
+ func (s *Store) ReplaceProxyAgentBindingsBatch(proxyIDs []int64, machineCodes []string) error {
+  if len(proxyIDs) == 0 || len(proxyIDs) > 500 { return fmt.Errorf("请选择 1-500 个代理") }
+  ids := append([]int64(nil), proxyIDs...)
+  sort.Slice(ids, func(i,j int) bool { return ids[i] < ids[j] })
+  for i,id := range ids {
+   if id <= 0 { return fmt.Errorf("代理 ID 无效") }
+   if i > 0 && ids[i-1] == id { return fmt.Errorf("代理 ID %d 重复", id) }
+  }
+  codes := make([]string, 0, len(machineCodes))
+  seen := make(map[string]struct{}, len(machineCodes))
+  for _, raw := range machineCodes {
+   code := strings.TrimSpace(raw)
+   if code == "" || code == "__GLOBAL__" || len(code) > 128 { return fmt.Errorf("Agent machine_code 无效") }
+   for _, ch := range code { if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-') { return fmt.Errorf("Agent machine_code 无效: %s", code) } }
+   if _,ok := seen[code]; ok { return fmt.Errorf("Agent machine_code 重复: %s", code) }
+   seen[code]=struct{}{}
+   codes=append(codes,code)
+  }
+  sort.Strings(codes)
+  tx,err:=s.db.BeginTxx(context.Background(),nil)
+  if err!=nil { return fmt.Errorf("开始批量代理授权事务失败: %w",err) }
+  defer tx.Rollback()
+  for _,id:=range ids {
+   var found int64
+   if err:=tx.QueryRow("SELECT id FROM proxies WHERE id=? FOR UPDATE",id).Scan(&found); err!=nil {
+    if err==sql.ErrNoRows { return fmt.Errorf("代理 ID %d 不存在，已取消整批授权",id) }
+    return err
+   }
+  }
+  agentIDs:=make([]string,0,len(codes))
+  for _,code:=range codes {
+   var agentID string
+   if err:=tx.QueryRow("SELECT agent_id::text FROM agent_identities WHERE machine_code=? FOR SHARE",code).Scan(&agentID); err!=nil {
+    if err==sql.ErrNoRows { return fmt.Errorf("Agent 未注册，拒绝授权: %s",code) }
+    return err
+   }
+   agentIDs=append(agentIDs,agentID)
+  }
+  for _,id:=range ids {
+   if _,err:=tx.Exec("UPDATE proxy_agent_bindings SET state='revoked',revoked_at=CURRENT_TIMESTAMP WHERE proxy_id=? AND state='active'",id); err!=nil { return fmt.Errorf("撤销代理 %d 旧授权失败: %w",id,err) }
+   for _,agentID:=range agentIDs {
+    if _,err:=tx.Exec(`INSERT INTO proxy_agent_bindings(proxy_id,agent_id,state,revoked_at)
+     VALUES (?,?::uuid,'active',NULL)
+     ON CONFLICT(proxy_id,agent_id) DO UPDATE SET state='active',revoked_at=NULL`,id,agentID); err!=nil { return fmt.Errorf("写入代理 %d 授权失败: %w",id,err) }
+   }
+  }
+  return tx.Commit()
+ }
+
 // ListActiveProxyIDsForAgent resolves authorization exclusively through the
 // explicit binding table. A newly registered Agent receives no implicit GLOBAL
 // grant; legacy GLOBAL rows are frozen by the migration snapshot.
