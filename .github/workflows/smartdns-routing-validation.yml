@@ -1,5 +1,5 @@
 name: SmartDNS routing plan validation
-# MMDB readiness: rerun the complete PR validation matrix after runtime fixture repair.
+# MMDB readiness: rerun the full PR matrix after correcting the invalid-format fixture.
 
 on:
   push:

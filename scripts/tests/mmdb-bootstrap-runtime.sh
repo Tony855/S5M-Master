@@ -170,9 +170,9 @@ assert_state "$concurrent" ready
 # verifier before it can replace the previous persistent database.
 format_failure="$tmp/format-failure"
 mkdir -p "$format_failure"
-printf 'old-db\\n' >"$format_failure/Country.mmdb"
-printf '%s\\n' "$OLD_SHA" >"$format_failure/Country.mmdb.sha256"
-printf 'invalid-db\\n' >"$source_file"
+printf 'old-db\n' >"$format_failure/Country.mmdb"
+printf '%s\n' "$OLD_SHA" >"$format_failure/Country.mmdb.sha256"
+printf 'invalid-db\n' >"$source_file"
 if run_bootstrap "$format_failure" 0 0 "$EXPECTED"; then
   echo "invalid MaxMind DB format unexpectedly passed" >&2
   exit 1

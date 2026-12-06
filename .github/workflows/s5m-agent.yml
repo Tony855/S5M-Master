@@ -1,5 +1,5 @@
 name: S5M Agent without SmartDNS
-# MMDB readiness: rerun the complete PR validation matrix after runtime fixture repair.
+# MMDB readiness: rerun the full PR matrix after correcting the invalid-format fixture.
 
 concurrency:
   group: no-smartdns-validation-${{ github.event.pull_request.number || github.ref }}
