@@ -574,6 +574,10 @@ func (a *App) handleCreateProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, msg)
 		return
 	}
+	if in.MachineCodes == nil && p.MachineCode != "" {
+		if p.MachineCode == "__GLOBAL__" { writeErr(w, http.StatusBadRequest, "不允许为新代理创建全局授权；请明确选择已注册 Agent"); return }
+		in.MachineCodes = []string{p.MachineCode}
+	}
 	if p.Extra == nil { p.Extra = map[string]any{} }
 	if err := a.store.CreateProxyWithAgentBindings(&p, in.MachineCodes); err != nil {
 		writeErr(w, 400, "创建代理及授权失败: "+err.Error())
@@ -606,6 +610,11 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 	if msg := a.validateProxy(&p); msg != "" {
 		writeErr(w, 400, msg)
 		return
+	}
+	if in.MachineCodes == nil && p.MachineCode != "" {
+		if p.MachineCode == "__GLOBAL__" { writeErr(w, http.StatusBadRequest, "不允许通过旧 machine_code 创建全局授权；请提交明确的 machine_codes"); return }
+		legacyCodes := []string{p.MachineCode}
+		in.MachineCodes = &legacyCodes
 	}
 	if p.Extra == nil { p.Extra = map[string]any{} }
 	if err := a.store.UpdateProxyWithOptionalAgentBindings(&p, in.MachineCodes); err != nil {
