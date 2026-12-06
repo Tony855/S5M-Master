@@ -1852,6 +1852,7 @@ func TestHandleSetMachineSmartDNSRoutingOnlyRegeneratesTargetNode(t *testing.T) 
 	}); err != nil { t.Fatal(err) }
 	proxy := Proxy{Name:"node-a-egress",Type:"socks5",Server:"192.0.2.10",Port:1080,MachineCode:"node-a",Enabled:true}
 	if err := store.CreateProxy(&proxy); err != nil { t.Fatal(err) }
+	grantProxyToAgentForTest(t, store, "node-a", proxy.ID)
 	originalA := "mode: rule\nproxies: []\nrules:\n  - MATCH,REJECT\n"
 	originalB := "mode: rule\nproxies: []\nrules:\n  - MATCH,DIRECT\n"
 	if err := store.SaveNodeConfig("node-a", originalA); err != nil { t.Fatal(err) }
