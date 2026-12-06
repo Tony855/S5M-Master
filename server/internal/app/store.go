@@ -1123,6 +1123,10 @@ type AgentApplySnapshot struct {
 	SmartDNSYAML string
 	SmartDNSSHA256 string
 	IngressContractJSON string
+	AppliedSHA256 string
+	AppliedSmartDNSSHA256 string
+	RollbackState string
+	Message string
 	State string
 }
 
@@ -1296,5 +1300,27 @@ func (s *Store) PendingAgentApplySnapshot(ctx context.Context, machineCode strin
 	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,&out.State)
 	if err == sql.ErrNoRows { return nil,nil }
 	if err != nil { return nil, fmt.Errorf("读取 Agent pending Apply 快照失败: %w",err) }
+	return &out,nil
+}
+
+
+// AgentApplyTransactionByRequestID retrieves a terminal or pending transaction
+// only for the authenticated Agent's stable identity. It enables reconnect
+// recovery when the ACK commit succeeded but the WebSocket response was lost.
+func (s *Store) AgentApplyTransactionByRequestID(ctx context.Context, machineCode, requestID string) (*AgentApplySnapshot, error) {
+	var out AgentApplySnapshot
+	err := s.db.QueryRowContext(ctx, `
+		SELECT i.agent_id::text,t.generation,t.request_id,t.policy_yaml,t.policy_sha256,
+		       t.smartdns_yaml,t.smartdns_sha256,t.ingress_contract::text,
+		       t.applied_sha256,t.applied_smartdns_sha256,t.rollback_state,t.result_message,t.apply_state
+		FROM agent_identities i
+		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
+		WHERE i.machine_code=$1 AND t.request_id=$2
+	`, strings.TrimSpace(machineCode), strings.TrimSpace(requestID)).Scan(
+		&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,
+		&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,
+		&out.AppliedSHA256,&out.AppliedSmartDNSSHA256,&out.RollbackState,&out.Message,&out.State)
+	if err == sql.ErrNoRows { return nil,nil }
+	if err != nil { return nil, fmt.Errorf("读取 Agent Apply 事务恢复状态失败: %w",err) }
 	return &out,nil
 }
