@@ -1,4 +1,5 @@
 name: Installer Validation
+# MMDB readiness: rerun the complete PR validation matrix on this head.
 
 concurrency:
   group: installer-validation-ci-${{ github.event.pull_request.number || github.ref }}

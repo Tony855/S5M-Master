@@ -1,4 +1,5 @@
 name: SmartDNS routing plan validation
+# MMDB readiness: rerun the complete PR validation matrix on this head.
 
 on:
   push:

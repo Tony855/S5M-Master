@@ -1,4 +1,5 @@
 name: S5M Agent without SmartDNS
+# MMDB readiness: rerun the complete PR validation matrix on this head.
 
 concurrency:
   group: no-smartdns-validation-${{ github.event.pull_request.number || github.ref }}

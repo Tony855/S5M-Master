@@ -1,4 +1,5 @@
 name: S5M Agent + SmartDNS image
+# MMDB readiness: rerun the complete PR validation matrix on this head.
 
 concurrency:
   group: smartdns-image-build-validation-${{ github.event.pull_request.number || github.ref }}
