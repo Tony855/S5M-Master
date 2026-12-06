@@ -112,8 +112,11 @@ func TestAgentRuntimeLifecycleLKGRestoreRequiresVerifiedDigest(t *testing.T) {
 	if err := abortAgentManagedPolicyApply(true, first); err != nil { t.Fatal(err) }
 	state, err = readAgentRuntimeLifecycleState()
 	if err != nil { t.Fatal(err) }
-	if state.Mode != agentRuntimeManaged || state.Generation != 1 || state.PolicySHA256 != first || state.ActivatedGeneration != 1 {
-		t.Fatalf("verified LKG rollback should restore prior Managed state: %+v", state)
+	if state.Mode != agentRuntimeManaged || state.Generation != 2 || state.PolicySHA256 != first || state.ActivatedGeneration != 1 {
+		t.Fatalf("verified LKG rollback should restore prior Managed policy without lowering highest-seen generation: %+v", state)
+	}
+	if err := beginAgentManagedPolicyApply(3, "req-3", testRuntimeDigest('c'), ""); err != nil {
+		t.Fatalf("next apply must advance beyond failed generation 2: %v", err)
 	}
 }
 
