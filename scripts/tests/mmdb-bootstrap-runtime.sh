@@ -29,6 +29,10 @@ case "${MOCK_CP_FAIL_STAGING:-0}:$2" in
 esac
 exec /usr/bin/cp "$@"
 SH
+cat >"$tmp/bin/mmdb-verify" <<'SH'
+#!/bin/sh
+[ "$(cat "$1")" = "new-db" ]
+SH
 cat >"$tmp/bin/mihomo" <<'SH'
 #!/bin/sh
 if [ -n "${MOCK_MIHOMO_OBSERVED:-}" ]; then
@@ -44,7 +48,7 @@ if [ -n "${MOCK_MIHOMO_LOCK:-}" ]; then
 fi
 exit "${MOCK_MIHOMO_EXIT:-0}"
 SH
-chmod +x "$tmp/bin/sha256sum" "$tmp/bin/cp" "$tmp/bin/mihomo"
+chmod +x "$tmp/bin/sha256sum" "$tmp/bin/cp" "$tmp/bin/mihomo" "$tmp/bin/mmdb-verify"
 
 run_bootstrap() {
   home="$1"
@@ -56,6 +60,7 @@ run_bootstrap() {
     MIHOMO_HOME="$home" \
     S5M_MMDB_SOURCE="$source_file" \
     MIHOMO_BIN="$tmp/bin/mihomo" \
+    MMDB_VERIFY_BIN="$tmp/bin/mmdb-verify" \
     MOCK_MIHOMO_EXIT="$mihomo_exit" \
     MOCK_CP_FAIL_STAGING="$cp_fail" \
     MOCK_NEW_SHA="$new_sha" \
