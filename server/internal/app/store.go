@@ -1245,11 +1245,17 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 		SELECT policy_sha256,smartdns_sha256,apply_state,applied_sha256,
 		       applied_smartdns_sha256,rollback_state,result_message
 		FROM agent_apply_transactions
-		WHERE agent_id=$1::uuid AND generation=$2 AND request_id=$3
+		WHERE agent_id=$1::uuid AND generation=$2
+		  AND (request_id=$3 OR $4='unchanged')
 		FOR UPDATE
-	`,agentID,generation,requestID).Scan(&policyHash,&smartHash,&state,&priorApplied,&priorSmart,&priorRollback,&priorMessage)
+	`,agentID,generation,requestID,applyState).Scan(&policyHash,&smartHash,&state,&priorApplied,&priorSmart,&priorRollback,&priorMessage)
 	if err!=nil{return fmt.Errorf("ACK 不匹配任何持久化 Apply transaction: %w",err)}
 	if state!="pending" {
+		if state=="acknowledged" && applyState=="unchanged" && appliedHash==policyHash && smartDNSAppliedHash==smartHash {
+			// A fresh config.request ID may confirm an already active immutable
+			// generation without creating or mutating a new Apply transaction.
+			return tx.Commit()
+		}
 		wantState:="acknowledged"; if applyState=="failed"{wantState="failed"}
 		if state==wantState && priorApplied==appliedHash && priorSmart==smartDNSAppliedHash && priorRollback==rollbackState && priorMessage==message {
 			return tx.Commit()
