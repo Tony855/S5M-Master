@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,26 +14,33 @@ type agentRuntimeMode string
 
 const (
 	agentRuntimeBootstrapDirect agentRuntimeMode = "bootstrap_direct"
-	agentRuntimeManagedPending  agentRuntimeMode = "managed_pending"
-	agentRuntimeManaged         agentRuntimeMode = "managed"
+	agentRuntimeManagedPending agentRuntimeMode = "managed_pending"
+	agentRuntimeManaged agentRuntimeMode = "managed"
 	agentRuntimeManagedRecovery agentRuntimeMode = "managed_recovery"
-	agentRuntimeLocked          agentRuntimeMode = "locked"
+	agentRuntimeLocked agentRuntimeMode = "locked"
 )
 
-const agentRuntimeStateSchemaVersion = 1
+const agentRuntimeStateSchemaVersion = 2
 
 type agentRuntimeLifecycleState struct {
-	SchemaVersion       int             `json:"schema_version"`
-	Mode                agentRuntimeMode `json:"mode"`
-	EverManaged         bool            `json:"ever_managed"`
-	PolicyActivated     bool            `json:"policy_activated"`
-	Generation          uint64          `json:"generation"`
-	AppliedGeneration   uint64          `json:"applied_generation"`
-	AcknowledgedGeneration uint64       `json:"acknowledged_generation"`
-	PolicySHA256        string          `json:"policy_sha256"`
-	LastKnownGoodSHA256 string          `json:"last_known_good_sha256"`
-	PendingFrom         agentRuntimeMode `json:"pending_from,omitempty"`
-	Capability          string          `json:"capability"`
+	SchemaVersion int `json:"schema_version"`
+	Mode agentRuntimeMode `json:"mode"`
+	EverManaged bool `json:"ever_managed"`
+	PolicyActivated bool `json:"policy_activated"`
+	Generation uint64 `json:"generation"`
+	AppliedGeneration uint64 `json:"applied_generation"`
+	AcknowledgedGeneration uint64 `json:"acknowledged_generation"`
+	ActivatedGeneration uint64 `json:"activated_generation"`
+	PolicySHA256 string `json:"policy_sha256"`
+	LastKnownGoodSHA256 string `json:"last_known_good_sha256"`
+	LastKnownGoodGeneration uint64 `json:"last_known_good_generation"`
+	AppliedSHA256 string `json:"applied_sha256,omitempty"`
+	AppliedSmartDNSSHA256 string `json:"applied_smartdns_sha256,omitempty"`
+	PendingRequestID string `json:"pending_request_id,omitempty"`
+	PendingPolicySHA256 string `json:"pending_policy_sha256,omitempty"`
+	PendingSmartDNSSHA256 string `json:"pending_smartdns_sha256,omitempty"`
+	PendingFrom agentRuntimeMode `json:"pending_from,omitempty"`
+	Capability string `json:"capability"`
 }
 
 var errAgentRuntimeStateCorrupt = errors.New("Agent runtime lifecycle state is corrupt")
@@ -42,13 +50,23 @@ func agentRuntimeLifecycleStatePath() string {
 }
 
 func currentAgentRuntimeCapability() string {
-	if isRouterOSRuntime() {
-		return "routeros"
-	}
-	if !smartDNSFeatureSupported() {
-		return "no_smartdns"
-	}
+	if isRouterOSRuntime() { return "routeros" }
+	if !smartDNSFeatureSupported() { return "no_smartdns" }
 	return "smartdns"
+}
+
+func validAgentRuntimeSHA256(value string, optional bool) bool {
+	if value == "" { return optional }
+	decoded, err := hex.DecodeString(value)
+	return err == nil && len(decoded) == 32 && value == stringLowerHex(value)
+}
+
+func stringLowerHex(value string) string {
+	out := []byte(value)
+	for i := range out {
+		if out[i] >= 'A' && out[i] <= 'F' { out[i] += 'a' - 'A' }
+	}
+	return string(out)
 }
 
 func validateAgentRuntimeLifecycleState(s agentRuntimeLifecycleState) error {
@@ -69,11 +87,23 @@ func validateAgentRuntimeLifecycleState(s agentRuntimeLifecycleState) error {
 	if s.PolicyActivated && s.Mode == agentRuntimeBootstrapDirect {
 		return fmt.Errorf("%w: activated policy cannot enter Bootstrap Direct", errAgentRuntimeStateCorrupt)
 	}
-	if s.AcknowledgedGeneration > s.AppliedGeneration || s.AppliedGeneration > s.Generation {
+	if s.AcknowledgedGeneration > s.AppliedGeneration || s.AppliedGeneration > s.Generation ||
+		s.ActivatedGeneration > s.AcknowledgedGeneration || s.LastKnownGoodGeneration > s.ActivatedGeneration {
 		return fmt.Errorf("%w: policy generation ordering is invalid", errAgentRuntimeStateCorrupt)
 	}
-	if s.Mode == agentRuntimeManaged && (!s.PolicyActivated || s.Generation == 0 || s.PolicySHA256 == "") {
-		return fmt.Errorf("%w: Managed mode lacks an activated policy generation", errAgentRuntimeStateCorrupt)
+	if !validAgentRuntimeSHA256(s.PolicySHA256, true) ||
+		!validAgentRuntimeSHA256(s.LastKnownGoodSHA256, true) ||
+		!validAgentRuntimeSHA256(s.AppliedSHA256, true) ||
+		!validAgentRuntimeSHA256(s.AppliedSmartDNSSHA256, true) ||
+		!validAgentRuntimeSHA256(s.PendingPolicySHA256, true) ||
+		!validAgentRuntimeSHA256(s.PendingSmartDNSSHA256, true) {
+		return fmt.Errorf("%w: invalid policy digest", errAgentRuntimeStateCorrupt)
+	}
+	if s.Mode == agentRuntimeManaged && (!s.PolicyActivated || s.Generation == 0 ||
+		s.AppliedGeneration != s.Generation || s.AcknowledgedGeneration != s.Generation ||
+		s.ActivatedGeneration != s.Generation || s.PolicySHA256 == "" ||
+		s.LastKnownGoodSHA256 != s.PolicySHA256 || s.LastKnownGoodGeneration != s.Generation) {
+		return fmt.Errorf("%w: Managed mode lacks a fully acknowledged and activated generation", errAgentRuntimeStateCorrupt)
 	}
 	if s.Mode == agentRuntimeManagedPending {
 		if s.PendingFrom != agentRuntimeBootstrapDirect && s.PendingFrom != agentRuntimeManaged && s.PendingFrom != agentRuntimeLocked {
@@ -82,6 +112,9 @@ func validateAgentRuntimeLifecycleState(s agentRuntimeLifecycleState) error {
 		if s.PendingFrom == agentRuntimeBootstrapDirect && s.EverManaged {
 			return fmt.Errorf("%w: Bootstrap cannot be re-entered after activation", errAgentRuntimeStateCorrupt)
 		}
+		if s.Generation == 0 || s.PendingRequestID == "" || s.PendingPolicySHA256 == "" {
+			return fmt.Errorf("%w: pending transaction is missing request identity or digest", errAgentRuntimeStateCorrupt)
+		}
 	}
 	return nil
 }
@@ -89,9 +122,7 @@ func validateAgentRuntimeLifecycleState(s agentRuntimeLifecycleState) error {
 func readAgentRuntimeLifecycleState() (agentRuntimeLifecycleState, error) {
 	path := agentRuntimeLifecycleStatePath()
 	data, err := readTransactionFileNoFollow(path, 64<<10)
-	if err != nil {
-		return agentRuntimeLifecycleState{}, err
-	}
+	if err != nil { return agentRuntimeLifecycleState{}, err }
 	if err := rejectDuplicateJSONKeys(data); err != nil {
 		return agentRuntimeLifecycleState{}, fmt.Errorf("%w: %v", errAgentRuntimeStateCorrupt, err)
 	}
@@ -101,9 +132,7 @@ func readAgentRuntimeLifecycleState() (agentRuntimeLifecycleState, error) {
 	if err := decoder.Decode(&state); err != nil {
 		return agentRuntimeLifecycleState{}, fmt.Errorf("%w: %v", errAgentRuntimeStateCorrupt, err)
 	}
-	if err := validateAgentRuntimeLifecycleState(state); err != nil {
-		return agentRuntimeLifecycleState{}, err
-	}
+	if err := validateAgentRuntimeLifecycleState(state); err != nil { return agentRuntimeLifecycleState{}, err }
 	if state.Capability != currentAgentRuntimeCapability() {
 		return agentRuntimeLifecycleState{}, fmt.Errorf("%w: image capability changed from %s to %s", errAgentRuntimeStateCorrupt, state.Capability, currentAgentRuntimeCapability())
 	}
@@ -111,19 +140,13 @@ func readAgentRuntimeLifecycleState() (agentRuntimeLifecycleState, error) {
 }
 
 func writeAgentRuntimeLifecycleState(state agentRuntimeLifecycleState) error {
-	if err := validateAgentRuntimeLifecycleState(state); err != nil {
-		return err
-	}
+	if err := validateAgentRuntimeLifecycleState(state); err != nil { return err }
 	if state.Capability != currentAgentRuntimeCapability() {
 		return fmt.Errorf("refusing to write lifecycle state for a different image capability")
 	}
 	data, err := json.Marshal(state)
-	if err != nil {
-		return err
-	}
-	if len(data) == 0 || len(data) > 64<<10 {
-		return fmt.Errorf("Agent runtime lifecycle state exceeds size limit")
-	}
+	if err != nil { return err }
+	if len(data) == 0 || len(data) > 64<<10 { return fmt.Errorf("Agent runtime lifecycle state exceeds size limit") }
 	return atomicWriteFile(agentRuntimeLifecycleStatePath(), data, 0600)
 }
 
@@ -131,28 +154,16 @@ func writeAgentRuntimeLifecycleState(state agentRuntimeLifecycleState) error {
 // genuinely unbound first install. Missing state on an already-bound volume is
 // ambiguous and must not grant direct egress.
 func initializeAgentRuntimeLifecycleState() error {
-	if err := os.MkdirAll(mihomoHome(), 0700); err != nil {
-		return err
-	}
+	if err := os.MkdirAll(mihomoHome(), 0700); err != nil { return err }
 	state, err := readAgentRuntimeLifecycleState()
-	if err == nil {
-		return nil
-	}
-	if !os.IsNotExist(err) {
-		return fmt.Errorf("refusing to replace invalid Agent runtime state: %w", err)
-	}
+	if err == nil { return nil }
+	if !os.IsNotExist(err) { return fmt.Errorf("refusing to replace invalid Agent runtime state: %w", err) }
 	_, bindingErr := readSmartDNSFileNoFollow(filepath.Join(mihomoHome(), "agent.json"), 64<<10)
 	if bindingErr != nil && !os.IsNotExist(bindingErr) {
 		return fmt.Errorf("cannot establish clean unbound installation: %w", bindingErr)
 	}
-	state = agentRuntimeLifecycleState{
-		SchemaVersion: agentRuntimeStateSchemaVersion,
-		Capability:    currentAgentRuntimeCapability(),
-	}
+	state = agentRuntimeLifecycleState{SchemaVersion: agentRuntimeStateSchemaVersion, Capability: currentAgentRuntimeCapability()}
 	if bindingErr == nil {
-		// Existing bound volumes predate the lifecycle record. Never infer
-		// Bootstrap permission from missing metadata: quarantine them until a
-		// fresh, higher-generation Master policy is validated and applied.
 		state.Mode = agentRuntimeLocked
 		state.EverManaged = true
 		state.PolicyActivated = true
@@ -164,19 +175,21 @@ func initializeAgentRuntimeLifecycleState() error {
 
 func agentRuntimeBootstrapAllowed() (bool, error) {
 	state, err := readAgentRuntimeLifecycleState()
-	if err != nil {
-		return false, err
-	}
+	if err != nil { return false, err }
 	return state.Mode == agentRuntimeBootstrapDirect && !state.EverManaged && !state.PolicyActivated, nil
 }
 
-func beginAgentManagedPolicyApply(generation uint64) error {
+// beginAgentManagedPolicyApply durably reserves a strictly newer generation
+// and binds it to one request and both canonical payload digests before mutation.
+func beginAgentManagedPolicyApply(generation uint64, requestID, policyDigest, smartDNSDigest string) error {
 	state, err := readAgentRuntimeLifecycleState()
-	if err != nil {
-		return err
-	}
+	if err != nil { return err }
 	if generation == 0 || generation <= state.Generation {
 		return fmt.Errorf("policy generation must be strictly greater than the persisted generation")
+	}
+	if requestID == "" || len(requestID) > 128 || !validAgentRuntimeSHA256(policyDigest, false) ||
+		!validAgentRuntimeSHA256(smartDNSDigest, true) {
+		return fmt.Errorf("policy transaction request identity or digest is invalid")
 	}
 	if state.Mode != agentRuntimeBootstrapDirect && state.Mode != agentRuntimeManaged && state.Mode != agentRuntimeLocked {
 		return fmt.Errorf("Agent lifecycle mode %q does not accept a policy apply", state.Mode)
@@ -187,70 +200,104 @@ func beginAgentManagedPolicyApply(generation uint64) error {
 	state.PendingFrom = state.Mode
 	state.Mode = agentRuntimeManagedPending
 	state.Generation = generation
+	state.PendingRequestID = requestID
+	state.PendingPolicySHA256 = policyDigest
+	state.PendingSmartDNSSHA256 = smartDNSDigest
 	return writeAgentRuntimeLifecycleState(state)
 }
 
-func activateAgentManagedPolicy(generation uint64, digest string) error {
+// markAgentManagedPolicyApplied records a successful local transaction only;
+// it does not imply Master acknowledgement or Managed activation.
+func markAgentManagedPolicyApplied(generation uint64, requestID, policyDigest, smartDNSDigest string) error {
 	state, err := readAgentRuntimeLifecycleState()
-	if err != nil {
-		return err
+	if err != nil { return err }
+	if state.Mode != agentRuntimeManagedPending || state.Generation != generation ||
+		state.PendingRequestID != requestID || state.PendingPolicySHA256 != policyDigest ||
+		state.PendingSmartDNSSHA256 != smartDNSDigest {
+		return fmt.Errorf("Applied transition does not match the pending Agent transaction")
 	}
-	if state.Mode != agentRuntimeManagedPending || state.Generation != generation || digest == "" {
-		return fmt.Errorf("Managed activation does not match the pending policy generation")
+	state.AppliedGeneration = generation
+	state.AppliedSHA256 = policyDigest
+	state.AppliedSmartDNSSHA256 = smartDNSDigest
+	return writeAgentRuntimeLifecycleState(state)
+}
+
+// acknowledgeAgentManagedPolicy records the Master-side durable receipt for
+// the exact locally applied transaction.
+func acknowledgeAgentManagedPolicy(generation uint64, requestID, policyDigest string) error {
+	state, err := readAgentRuntimeLifecycleState()
+	if err != nil { return err }
+	if state.Mode != agentRuntimeManagedPending || state.AppliedGeneration != generation ||
+		state.PendingRequestID != requestID || state.AppliedSHA256 != policyDigest {
+		return fmt.Errorf("Master acknowledgement does not match the applied Agent transaction")
+	}
+	state.AcknowledgedGeneration = generation
+	return writeAgentRuntimeLifecycleState(state)
+}
+
+// activateAgentManagedPolicy is a separate transition after the matching
+// Applied acknowledgement and the caller's Managed readiness probes.
+func activateAgentManagedPolicy(generation uint64, requestID, digest string) error {
+	state, err := readAgentRuntimeLifecycleState()
+	if err != nil { return err }
+	if state.Mode != agentRuntimeManagedPending || state.Generation != generation ||
+		state.AcknowledgedGeneration != generation || state.PendingRequestID != requestID ||
+		state.AppliedSHA256 != digest || state.PendingPolicySHA256 != digest {
+		return fmt.Errorf("Managed activation does not match the acknowledged pending generation")
 	}
 	state.Mode = agentRuntimeManaged
 	state.PendingFrom = ""
 	state.EverManaged = true
 	state.PolicyActivated = true
-	state.AppliedGeneration = generation
-	state.AcknowledgedGeneration = generation
+	state.ActivatedGeneration = generation
 	state.PolicySHA256 = digest
 	state.LastKnownGoodSHA256 = digest
+	state.LastKnownGoodGeneration = generation
+	state.PendingRequestID = ""
+	state.PendingPolicySHA256 = ""
+	state.PendingSmartDNSSHA256 = ""
 	return writeAgentRuntimeLifecycleState(state)
 }
 
-// abortAgentManagedPolicyApply is permitted to restore Bootstrap only before
-// the first successful Managed activation and only after transaction rollback
-// has independently succeeded.
-func abortAgentManagedPolicyApply(rollbackSucceeded bool) error {
+// abortAgentManagedPolicyApply restores Bootstrap only before first activation.
+// A previously Managed policy returns to Managed only if the caller supplies
+// the exact verified LKG digest; otherwise the runtime remains Locked.
+func abortAgentManagedPolicyApply(rollbackSucceeded bool, restoredDigest string) error {
 	state, err := readAgentRuntimeLifecycleState()
-	if err != nil {
-		return err
-	}
-	if state.Mode != agentRuntimeManagedPending {
-		return fmt.Errorf("no Managed policy apply is pending")
-	}
+	if err != nil { return err }
+	if state.Mode != agentRuntimeManagedPending { return fmt.Errorf("no Managed policy apply is pending") }
 	if !rollbackSucceeded {
 		state.Mode = agentRuntimeLocked
-		state.PendingFrom = ""
-		return writeAgentRuntimeLifecycleState(state)
-	}
-	if state.PendingFrom == agentRuntimeLocked {
+	} else if state.PendingFrom == agentRuntimeBootstrapDirect && !state.EverManaged {
+		state.Mode = agentRuntimeBootstrapDirect
+		state.Generation = state.AppliedGeneration
+	} else if state.PendingFrom == agentRuntimeManaged && state.LastKnownGoodSHA256 != "" &&
+		restoredDigest == state.LastKnownGoodSHA256 {
+		state.Mode = agentRuntimeManaged
+		state.Generation = state.LastKnownGoodGeneration
+		state.AppliedGeneration = state.LastKnownGoodGeneration
+		state.AcknowledgedGeneration = state.LastKnownGoodGeneration
+		state.ActivatedGeneration = state.LastKnownGoodGeneration
+		state.PolicySHA256 = state.LastKnownGoodSHA256
+	} else {
 		state.Mode = agentRuntimeLocked
-		state.PendingFrom = ""
-		return writeAgentRuntimeLifecycleState(state)
 	}
-	if state.EverManaged || state.PolicyActivated || state.PendingFrom != agentRuntimeBootstrapDirect {
-		state.Mode = agentRuntimeManagedRecovery
-		state.PendingFrom = ""
-		return writeAgentRuntimeLifecycleState(state)
-	}
-	state.Mode = agentRuntimeBootstrapDirect
 	state.PendingFrom = ""
-	state.Generation = state.AppliedGeneration
+	state.PendingRequestID = ""
+	state.PendingPolicySHA256 = ""
+	state.PendingSmartDNSSHA256 = ""
 	return writeAgentRuntimeLifecycleState(state)
 }
 
 func lockAgentRuntimeLifecycle(reason string) error {
 	state, err := readAgentRuntimeLifecycleState()
-	if err != nil {
-		return err
-	}
+	if err != nil { return err }
 	state.Mode = agentRuntimeLocked
 	state.PendingFrom = ""
-	if reason == "" {
-		reason = "unspecified"
-	}
-	_ = reason // The reason is emitted by the caller; never store arbitrary payloads in the state record.
+	state.PendingRequestID = ""
+	state.PendingPolicySHA256 = ""
+	state.PendingSmartDNSSHA256 = ""
+	if reason == "" { reason = "unspecified" }
+	_ = reason
 	return writeAgentRuntimeLifecycleState(state)
 }
