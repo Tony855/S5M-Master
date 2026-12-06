@@ -1765,6 +1765,13 @@ func (a *App) ackAgentWSActivated(machineCode string, msg agentWSMessage) error 
 		msg.AppliedSHA256, msg.SmartDNSAppliedSHA256); err != nil {
 		return fmt.Errorf("持久化 Agent Activated receipt 失败: %w", err)
 	}
+	a.publishBrowserEvent(map[string]any{
+		"type": "agent.config.updated", "machine_code": machineCode,
+		"generation": msg.ConfigGeneration, "request_id": msg.ID,
+		"state": "activated", "applied_sha256": msg.AppliedSHA256,
+		"smartdns_applied_sha256": msg.SmartDNSAppliedSHA256,
+		"activated_at": time.Now().Unix(),
+	})
 	return nil
 }
 
