@@ -484,199 +484,174 @@ func writeManagedRouteCIDRs(values []string) error {
 
 // ensureV2NetDirectRule keeps the S5M controller domain family out of proxy-node routing.
 // TUN route-exclude-address is IP/CIDR-only; controller host IPs are separately excluded below.
-func ensureV2NetDirectRule(cfg map[string]interface{}) bool {
+func controllerHostFromMihomoRules(cfg map[string]interface{}) string {
+	if cfg == nil { return "" }
+	rules, _ := cfg["rules"].([]interface{})
+	for _, raw := range rules {
+		value, ok := raw.(string); if !ok { continue }
+		parts := strings.Split(strings.TrimSpace(value), ",")
+		if len(parts) != 3 || !strings.EqualFold(strings.TrimSpace(parts[0]), "DOMAIN") ||
+			!strings.EqualFold(strings.TrimSpace(parts[2]), "DIRECT") { continue }
+		host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(parts[1])), ".")
+		if host != "" && !strings.ContainsAny(host, " \t\r\n/*+") { return host }
+	}
+	return "bind.v2net.cc"
+}
+
+func ensureV2NetDirectRule(cfg map[string]interface{}, controllerHosts ...string) bool {
+	if cfg == nil { return false }
+	host := ""
+	if len(controllerHosts) > 0 { host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(controllerHosts[0])), ".") }
+	if host == "" { host = "bind.v2net.cc" }
+	if host == "" || net.ParseIP(host) != nil || strings.ContainsAny(host, ", \t\r\n/*+") { return false }
 	raw, ok := cfg["rules"].([]interface{})
-	if !ok {
-		raw = []interface{}{}
-	}
-	const rule = "DOMAIN-SUFFIX,v2net.cc,DIRECT"
-
-	firstRuleAt := -1
-	ruleCount := 0
-	for i, item := range raw {
-		if value, ok := item.(string); ok && strings.EqualFold(strings.TrimSpace(value), rule) {
-			if firstRuleAt == -1 {
-				firstRuleAt = i
-			}
-			ruleCount++
-		}
-	}
-
-	// Remove existing copies first so a stale rule after MATCH cannot silently
-	// leave controller traffic routed through the proxy.
+	if !ok { raw = []interface{}{} }
+	rule := "DOMAIN," + host + ",DIRECT"
+	changed := false
 	next := make([]interface{}, 0, len(raw)+1)
+	count, firstAt := 0, -1
 	for _, item := range raw {
-		if value, ok := item.(string); ok && strings.EqualFold(strings.TrimSpace(value), rule) {
-			continue
+		value, isString := item.(string)
+		if isString {
+			trimmed := strings.TrimSpace(value)
+			if strings.EqualFold(trimmed, "DOMAIN-SUFFIX,v2net.cc,DIRECT") {
+				changed = true
+				continue
+			}
+			if strings.EqualFold(trimmed, rule) {
+				if firstAt < 0 { firstAt = len(next) }
+				count++
+				continue
+			}
 		}
 		next = append(next, item)
 	}
-
-	insertAt := len(next)
-	for i, item := range next {
-		if value, ok := item.(string); ok {
-			parts := strings.Split(strings.TrimSpace(value), ",")
-			if len(parts) > 0 && strings.EqualFold(strings.TrimSpace(parts[0]), "MATCH") {
-				insertAt = i
-				break
-			}
-		}
-	}
-	if ruleCount == 1 && firstRuleAt >= 0 {
-		matchBeforeRule := false
-		for i := 0; i < firstRuleAt && i < len(raw); i++ {
-			if value, ok := raw[i].(string); ok {
-				parts := strings.Split(strings.TrimSpace(value), ",")
-				if len(parts) > 0 && strings.EqualFold(strings.TrimSpace(parts[0]), "MATCH") {
-					matchBeforeRule = true
-					break
-				}
-			}
-		}
-		if !matchBeforeRule {
-			return false
-		}
+	if count != 1 { changed = true }
+	// Controller bypass must precede every user or generated routing rule,
+	// not merely the terminal MATCH; otherwise a broader rule can shadow it.
+	if count == 1 && firstAt == 0 && !changed {
+		cfg["rules"] = raw
+		return false
 	}
 	next = append(next, nil)
-	copy(next[insertAt+1:], next[insertAt:])
-	next[insertAt] = rule
+	copy(next[1:], next)
+	next[0] = rule
 	cfg["rules"] = next
 	return true
 }
 
-func ensureV2NetDNSBootstrap(cfg map[string]interface{}) (bool, error) {
-	if cfg == nil {
-		return false, fmt.Errorf("Mihomo 配置为空")
-	}
+func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...string) (bool, error) {
+	if cfg == nil { return false, fmt.Errorf("Mihomo 配置为空") }
 	changed := false
+	host := ""
+	if len(controllerHosts) > 0 { host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(controllerHosts[0])), ".") }
+	if host == "" { host = "bind.v2net.cc" }
+	if host == "" || net.ParseIP(host) != nil || strings.ContainsAny(host, ", \t\r\n/*+") { host = "" }
 	dns, ok := cfg["dns"].(map[string]interface{})
 	if !ok {
-		if _, exists := cfg["dns"]; exists {
-			return false, fmt.Errorf("Mihomo dns 配置必须是对象")
-		}
-		dns = map[string]interface{}{}
-		cfg["dns"] = dns
-		changed = true
+		if _, exists := cfg["dns"]; exists { return false, fmt.Errorf("Mihomo dns 配置必须是对象") }
+		dns = map[string]interface{}{}; cfg["dns"] = dns; changed = true
 	}
 	policy, ok := dns["nameserver-policy"].(map[string]interface{})
 	if !ok {
-		if _, exists := dns["nameserver-policy"]; exists {
-			return false, fmt.Errorf("Mihomo dns.nameserver-policy 必须是对象")
+		if _, exists := dns["nameserver-policy"]; exists { return false, fmt.Errorf("Mihomo dns.nameserver-policy 必须是对象") }
+		policy = map[string]interface{}{}; dns["nameserver-policy"] = policy; changed = true
+	}
+	if _, exists := policy["+.v2net.cc"]; exists { delete(policy, "+.v2net.cc"); changed = true }
+	// Mihomo's own DoH/DoT requests must obey the same proxy routing
+	// policy as application traffic. Never allow a controller payload to
+	// disable this and bypass the SmartDNS/proxy egress rules.
+	if value, ok := dns["respect-rules"].(bool); !ok || !value {
+		dns["respect-rules"] = true
+		changed = true
+	}
+	// Mihomo requires proxy-server-nameserver when respect-rules is enabled.
+	// Keep proxy-hostname bootstrap independent from the proxy being built by
+	// using the same literal-IP encrypted DoT endpoints as the controller bootstrap.
+	proxyBootstrap, ok := dns["proxy-server-nameserver"].([]interface{})
+	if !ok {
+		if raw, exists := dns["proxy-server-nameserver"]; exists && raw != nil {
+			return false, fmt.Errorf("Mihomo dns.proxy-server-nameserver 必须是字符串数组")
 		}
-		policy = map[string]interface{}{}
-		dns["nameserver-policy"] = policy
+		proxyBootstrap = []interface{}{}
+	}
+	if len(proxyBootstrap) == 0 {
+		proxyBootstrap = []interface{}{"tls://223.5.5.5", "tls://223.6.6.6"}
+		dns["proxy-server-nameserver"] = proxyBootstrap
 		changed = true
 	}
 	if !strings.EqualFold(strings.TrimSpace(fmt.Sprint(dns["fake-ip-filter-mode"])), "blacklist") {
-		dns["fake-ip-filter-mode"] = "blacklist"
-		changed = true
+		dns["fake-ip-filter-mode"] = "blacklist"; changed = true
 	}
 	fakeIPFilter, ok := dns["fake-ip-filter"].([]interface{})
 	if !ok {
 		switch existing := dns["fake-ip-filter"].(type) {
-		case nil:
-			fakeIPFilter = []interface{}{}
-		case string:
-			fakeIPFilter = []interface{}{existing}
-		default:
-			return false, fmt.Errorf("Mihomo dns.fake-ip-filter 必须是字符串数组")
+		case nil: fakeIPFilter = []interface{}{}
+		case string: fakeIPFilter = []interface{}{existing}
+		default: return false, fmt.Errorf("Mihomo dns.fake-ip-filter 必须是字符串数组")
 		}
 	}
 	for _, pattern := range []string{"v2net.cc", "*.v2net.cc", "+.v2net.cc", "bind.v2net.cc"} {
 		found := false
-		for _, raw := range fakeIPFilter {
-			if value, ok := raw.(string); ok && strings.EqualFold(strings.TrimSpace(value), pattern) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			fakeIPFilter = append(fakeIPFilter, pattern)
-			changed = true
-		}
+		for _, raw := range fakeIPFilter { if value, ok := raw.(string); ok && strings.EqualFold(strings.TrimSpace(value), pattern) { found = true; break } }
+		if !found { fakeIPFilter = append(fakeIPFilter, pattern); changed = true }
 	}
 	dns["fake-ip-filter"] = fakeIPFilter
-	requiredResolvers := []interface{}{"tls://223.5.5.5", "tls://223.6.6.6"}
-	currentResolvers, _ := policy["+.v2net.cc"].([]interface{})
-	if len(currentResolvers) != len(requiredResolvers) ||
-		fmt.Sprint(currentResolvers) != fmt.Sprint(requiredResolvers) {
-		policy["+.v2net.cc"] = requiredResolvers
-		changed = true
+	if host != "" {
+		requiredResolvers := []interface{}{"tls://223.5.5.5", "tls://223.6.6.6"}
+		currentResolvers, _ := policy[host].([]interface{})
+		if len(currentResolvers) != len(requiredResolvers) || fmt.Sprint(currentResolvers) != fmt.Sprint(requiredResolvers) {
+			policy[host] = requiredResolvers; changed = true
+		}
 	}
-
 	rawRules, ok := cfg["rules"].([]interface{})
 	if !ok {
-		if _, exists := cfg["rules"]; exists {
-			return false, fmt.Errorf("Mihomo rules 必须是数组")
-		}
+		if _, exists := cfg["rules"]; exists { return false, fmt.Errorf("Mihomo rules 必须是数组") }
 		rawRules = []interface{}{}
 	}
-	requiredRules := []string{
-		"IP-CIDR,223.5.5.5/32,DIRECT,no-resolve",
-		"IP-CIDR,223.6.6.6/32,DIRECT,no-resolve",
-	}
+	requiredRules := []string{"IP-CIDR,223.5.5.5/32,DIRECT,no-resolve","IP-CIDR,223.6.6.6/32,DIRECT,no-resolve"}
 	next := make([]interface{}, 0, len(rawRules)+len(requiredRules))
 	smartDNSRouteEnd := -1
 	for _, raw := range rawRules {
 		value, isString := raw.(string)
 		if isString {
-			trimmed := strings.TrimSpace(value)
-			parts := strings.Split(trimmed, ",")
+			parts := strings.Split(strings.TrimSpace(value), ",")
 			if len(parts) >= 3 && strings.EqualFold(strings.TrimSpace(parts[0]), "IP-CIDR") {
-				cidr := strings.TrimSpace(parts[1])
-				if cidr == "223.5.5.5/32" || cidr == "223.6.6.6/32" {
-					continue
-				}
+				cidr := strings.TrimSpace(parts[1]); if cidr == "223.5.5.5/32" || cidr == "223.6.6.6/32" { continue }
 			}
 		}
 		next = append(next, raw)
 		if isString {
 			parts := strings.Split(strings.TrimSpace(value), ",")
-			if len(parts) >= 3 &&
-				strings.EqualFold(strings.TrimSpace(parts[0]), "PROCESS-NAME") &&
-				strings.EqualFold(strings.TrimSpace(parts[1]), "smartdns") {
-				smartDNSRouteEnd = len(next)
-			}
+			if len(parts) >= 3 && strings.EqualFold(strings.TrimSpace(parts[0]), "PROCESS-NAME") && strings.EqualFold(strings.TrimSpace(parts[1]), "smartdns") { smartDNSRouteEnd = len(next) }
 		}
 	}
 	insertAt := smartDNSRouteEnd
 	if insertAt < 0 {
 		insertAt = len(next)
-		for i, raw := range next {
-			if value, ok := raw.(string); ok {
-				parts := strings.Split(strings.TrimSpace(value), ",")
-				if len(parts) > 0 && strings.EqualFold(strings.TrimSpace(parts[0]), "MATCH") {
-					insertAt = i
-					break
-				}
-			}
-		}
+		for i, raw := range next { if value, ok := raw.(string); ok { parts := strings.Split(strings.TrimSpace(value), ","); if len(parts)>0 && strings.EqualFold(strings.TrimSpace(parts[0]), "MATCH") { insertAt=i; break } } }
 	} else {
-		for i := 0; i < insertAt; i++ {
-			if value, ok := next[i].(string); ok {
-				parts := strings.Split(strings.TrimSpace(value), ",")
-				if len(parts) > 0 && strings.EqualFold(strings.TrimSpace(parts[0]), "MATCH") {
-					insertAt = i
-					break
-				}
-			}
-		}
+		for i:=0; i<insertAt; i++ { if value,ok:=next[i].(string); ok { parts:=strings.Split(strings.TrimSpace(value),","); if len(parts)>0 && strings.EqualFold(strings.TrimSpace(parts[0]),"MATCH") { insertAt=i; break } } }
 	}
 	next = append(next, make([]interface{}, len(requiredRules))...)
 	copy(next[insertAt+len(requiredRules):], next[insertAt:len(next)-len(requiredRules)])
-	for i, rule := range requiredRules {
-		next[insertAt+i] = rule
-	}
-	if len(next) != len(rawRules) || fmt.Sprint(next) != fmt.Sprint(rawRules) {
-		changed = true
-	}
+	for i, rule := range requiredRules { next[insertAt+i] = rule }
+	if len(next) != len(rawRules) || fmt.Sprint(next) != fmt.Sprint(rawRules) { changed = true }
 	cfg["rules"] = next
 	return changed, nil
 }
 
 func setCentralRouteExclusions(cfg map[string]interface{}, centralURL string) ([]string, bool, error) {
-	domainRuleChanged := ensureV2NetDirectRule(cfg)
-	dnsBootstrapChanged, bootstrapErr := ensureV2NetDNSBootstrap(cfg)
+	controllerHost := ""
+	centralURLForParse := strings.TrimSpace(centralURL)
+	if centralURLForParse != "" && !strings.Contains(centralURLForParse, "://") {
+		centralURLForParse = "https://" + centralURLForParse
+	}
+	if parsed, err := url.Parse(centralURLForParse); err == nil {
+		controllerHost = parsed.Hostname()
+	}
+	domainRuleChanged := ensureV2NetDirectRule(cfg, controllerHost)
+	dnsBootstrapChanged, bootstrapErr := ensureV2NetDNSBootstrap(cfg, controllerHost)
 	if bootstrapErr != nil {
 		return nil, domainRuleChanged, bootstrapErr
 	}
@@ -937,7 +912,7 @@ func mergeConfigWithCentralURLLocked(agentYml []byte, centralURL string) (bool, 
 		var routeErr error
 		managedCentralCIDRs, _, routeErr = setCentralRouteExclusions(nextCfg, centralURL)
 		if routeErr != nil {
-			fmt.Printf("主控直连排除地址暂未更新: %s\n", safeMihomoValidationDiagnostic([]byte(routeErr.Error())))
+			return false, fmt.Errorf("更新主控直连路由排除地址失败，拒绝应用配置: %w", routeErr)
 		}
 	}
 
@@ -978,9 +953,11 @@ func mergeConfigWithCentralURLLocked(agentYml []byte, centralURL string) (bool, 
 	}
 	validationOutput, validationErr := exec.Command(mihomoBinaryPath(), "-t", "-d", mihomoHome(), "-f", tmpPath).CombinedOutput()
 	if validationErr != nil {
-		// Validate the exact policy that will be committed. Never retry with
-		// GeoIP filtering disabled: that would accept a different policy and
-		// hide a broken, not-yet-independent MMDB bootstrap path.
+		// Do not retry with GeoIP filtering disabled: that would validate a
+		// different policy from the one being committed and can hide a broken
+		// MMDB bootstrap path. GeoIP initialization failures remain explicit
+		// validation failures until the independent, integrity-checked MMDB
+		// bootstrap is available.
 		_ = os.Remove(tmpPath)
 		return false, fmt.Errorf("新配置未通过 Mihomo 校验：%s", safeMihomoValidationDiagnostic(validationOutput))
 	}
@@ -1315,7 +1292,8 @@ func collectMihomoStatus() map[string]any {
 		"mihomo_process_running": false, "mihomo_api_healthy": false,
 		"upload_total": int64(0), "download_total": int64(0),
 		"upload_speed": float64(0), "download_speed": float64(0),
-		"connections": 0, "config_sha256": "", "last_error": "",
+		"connections": 0, "config_sha256": "", "runtime_config_sha256": "", "last_error": "",
+		"mihomo_runtime_rules_verified": false,
 	}
 	collectSmartDNSStatus(status)
 	status["mihomo_process_running"] = exec.Command("pidof", "mihomo").Run() == nil
@@ -1336,6 +1314,7 @@ func collectMihomoStatus() map[string]any {
 		hashData = data
 	}
 	status["config_sha256"] = controllerConfigHash(hashData)
+	status["runtime_config_sha256"] = controllerConfigHash(data)
 	var cfg map[string]interface{}
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		status["last_error"] = "解析配置失败: " + err.Error()
@@ -1380,6 +1359,26 @@ func collectMihomoStatus() map[string]any {
 	status["mihomo_version"] = versionText
 	status["mihomo_healthy"] = true // Backward-compatible alias for API health.
 	status["mihomo_api_healthy"] = true
+	// /version proves API reachability only. Independently compare the live
+	// Mihomo rule table with the current runtime YAML before reporting this
+	// narrower runtime-policy verification signal.
+	if err := verifyMihomoRuntimeRules(client, "http://127.0.0.1:8088", secret, data); err != nil {
+		status["last_error"] = "Mihomo 运行规则回读校验失败: " + err.Error()
+		return status
+	}
+	// The rules API read is asynchronous. Re-read the on-disk file afterwards
+	// and refuse to attest a snapshot that changed during the verification window.
+	latestConfig, readErr := os.ReadFile(configPath)
+	if readErr != nil {
+		status["last_error"] = "规则回读后重新读取配置失败: " + readErr.Error()
+		return status
+	}
+	if string(latestConfig) != string(data) {
+		status["last_error"] = "规则回读期间 Mihomo 配置文件发生变化，拒绝确认运行规则"
+		return status
+	}
+	status["runtime_config_sha256"] = controllerConfigHash(latestConfig)
+	status["mihomo_runtime_rules_verified"] = true
 	// The dedicated telemetry poller is the sole owner of /connections;
 	// the heartbeat reuses its cached sample instead of issuing a duplicate request.
 	return status
@@ -1833,6 +1832,22 @@ func mihomoRetryAfter(header string, now time.Time) time.Duration {
 // downloadMihomoAsset retries the complete request+body read. A partial body is
 // discarded and fetched again; callers only receive bytes from a complete read.
 // Integrity verification remains a separate mandatory step before installation.
+func mihomoReleaseRedirectPolicy(request *http.Request, via []*http.Request) error {
+	if request == nil || request.URL == nil || len(via) >= 5 {
+		return fmt.Errorf("Mihomo 下载重定向无效或超过限制")
+	}
+	host := strings.ToLower(request.URL.Hostname())
+	allowedHost := host == "github.com" ||
+		host == "release-assets.githubusercontent.com" ||
+		host == "objects.githubusercontent.com"
+	if request.URL.Scheme != "https" || !allowedHost ||
+		request.URL.User != nil || (request.URL.Port() != "" && request.URL.Port() != "443") ||
+		request.URL.Fragment != "" {
+		return fmt.Errorf("Mihomo 下载重定向超出 HTTPS GitHub 资产主机白名单")
+	}
+	return nil
+}
+
 func downloadMihomoAsset(client *http.Client, request *http.Request, attempts int, wait func(time.Duration)) ([]byte, error) {
 	if client == nil || request == nil || attempts < 1 {
 		return nil, fmt.Errorf("Mihomo 下载参数无效")
@@ -1975,6 +1990,7 @@ func updateMihomoKernel(cmd agentCommand) (result string, retErr error) {
 		return "", err
 	}
 	client := newAgentHTTPClient(3 * time.Minute)
+	client.CheckRedirect = mihomoReleaseRedirectPolicy
 	stage = "download"
 	compressed, err := downloadMihomoAsset(client, request, 4, time.Sleep)
 	if err != nil {
@@ -2706,6 +2722,13 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			localSmartDNSHash = controllerConfigHash(localSmartDNS)
 		}
 		configRequestID := fmt.Sprintf("cfg-%d", time.Now().UnixNano())
+		if lifecycleState, stateErr := readAgentRuntimeLifecycleState(); stateErr == nil {
+			if lifecycleState.Mode == agentRuntimeManagedPending && lifecycleState.PendingRequestID != "" {
+				configRequestID = lifecycleState.PendingRequestID
+			}
+		} else {
+			return recordAgentConfigSyncFailure(fmt.Errorf("读取 Agent 生命周期状态以恢复待处理 Apply 失败: %w", stateErr))
+		}
 		if err := writeAgentWSJSON(conn, map[string]string{
 			"type": "config.request", "id": configRequestID,
 			"config_sha256": localHash, "smartdns_config_sha256": localSmartDNSHash,
@@ -2720,6 +2743,11 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			SmartDNSSHA256 string `json:"smartdns_sha256"`
 			SmartDNSYAML   string `json:"smartdns_yaml"`
 			IngressContract *smartDNSPerClientIngressContract `json:"ingress_contract,omitempty"`
+			ConfigGeneration uint64 `json:"config_generation"`
+			ApplyState string `json:"apply_state"`
+			AppliedSHA256 string `json:"applied_sha256"`
+			SmartDNSAppliedSHA256 string `json:"smartdns_applied_sha256"`
+			RollbackState string `json:"rollback_state"`
 			Message        string `json:"message"`
 		}
 		if err := readAgentWSJSONStrict(conn, &configResponse, 90*time.Second); err != nil {
@@ -2731,9 +2759,118 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 		if configResponse.Type == "error" {
 			return recordAgentConfigSyncFailure(controllerWebSocketResponseError("配置请求", configResponse.Message))
 		}
+		if err := validateAgentConfigGenerationForLifecycle(configResponse.ConfigGeneration); err != nil {
+			return recordAgentConfigSyncFailure(err)
+		}
+
+		sendConfigACK := func(applyState, appliedHash, smartDNSAppliedHash, rollbackState, message string) error {
+			if configResponse.ConfigGeneration == 0 {
+				return nil // Compatibility with legacy controllers that do not issue generations.
+			}
+			if err := writeAgentWSJSON(conn, map[string]any{
+				"type": "config.ack", "id": configRequestID,
+				"config_generation": configResponse.ConfigGeneration,
+				"apply_state": applyState, "applied_sha256": appliedHash,
+				"smartdns_applied_sha256": smartDNSAppliedHash,
+				"rollback_state": rollbackState, "message": message,
+			}); err != nil {
+				return fmt.Errorf("发送配置事务 ACK 失败: %w", err)
+			}
+			var ack struct {
+				Type string `json:"type"`
+				ID string `json:"id"`
+				ConfigGeneration uint64 `json:"config_generation"`
+				OK bool `json:"ok"`
+				Message string `json:"message"`
+			}
+			if err := readAgentWSJSONStrict(conn, &ack, 30*time.Second); err != nil {
+				return fmt.Errorf("读取配置事务 ACK 确认失败: %w", err)
+			}
+			if ack.Type != "config.acknowledged" || ack.ID != configRequestID ||
+				ack.ConfigGeneration != configResponse.ConfigGeneration || !ack.OK {
+				return fmt.Errorf("主控端配置事务 ACK 确认无效: %s", ack.Message)
+			}
+			return nil
+		}
 		switch configResponse.Type {
+		case "config.acknowledged":
+			lifecycleState, stateErr := readAgentRuntimeLifecycleState()
+			if stateErr != nil || lifecycleState.Mode != agentRuntimeManagedPending ||
+				lifecycleState.Generation != configResponse.ConfigGeneration ||
+				lifecycleState.PendingRequestID != configRequestID ||
+				lifecycleState.PendingPolicySHA256 != configResponse.SHA256 ||
+				lifecycleState.PendingSmartDNSSHA256 != configResponse.SmartDNSSHA256 ||
+				configResponse.ApplyState != "acknowledged" ||
+				lifecycleState.AppliedGeneration != configResponse.ConfigGeneration ||
+				lifecycleState.AppliedSHA256 != configResponse.SHA256 ||
+				lifecycleState.AppliedSmartDNSSHA256 != configResponse.SmartDNSSHA256 ||
+				configResponse.AppliedSHA256 != configResponse.SHA256 ||
+				configResponse.SmartDNSAppliedSHA256 != configResponse.SmartDNSSHA256 {
+				_ = lockAgentRuntimeLifecycle("Master reports durable ACK but local pending Applied snapshot does not match")
+				return recordAgentConfigSyncFailure(fmt.Errorf("主控端已持久化 ACK，但本地 Pending/Applied 摘要不匹配，Agent 已锁定"))
+			}
+			currentConfig, readErr := configHashSource()
+			if readErr != nil || controllerConfigHash(currentConfig) != configResponse.SHA256 {
+				_ = lockAgentRuntimeLifecycle("Master ACK recovery found active Mihomo bytes do not match")
+				return recordAgentConfigSyncFailure(fmt.Errorf("恢复主控 ACK 时本地 Mihomo 配置摘要不匹配，Agent 已锁定"))
+			}
+			if configResponse.SmartDNSSHA256 != "" {
+				currentSmartDNS, smartErr := readSmartDNSFileNoFollow(smartDNSConfigPath, 8<<10)
+				if smartErr != nil || controllerConfigHash(currentSmartDNS) != configResponse.SmartDNSSHA256 {
+					_ = lockAgentRuntimeLifecycle("Master ACK recovery found active SmartDNS bytes do not match")
+					return recordAgentConfigSyncFailure(fmt.Errorf("恢复主控 ACK 时本地 SmartDNS 摘要不匹配，Agent 已锁定"))
+				}
+			}
+			if err := acknowledgeAgentManagedPolicy(configResponse.ConfigGeneration, configRequestID, configResponse.SHA256); err != nil {
+				_ = lockAgentRuntimeLifecycle("cannot persist recovered Master acknowledgement")
+				return recordAgentConfigSyncFailure(fmt.Errorf("恢复主控 ACK 持久化失败，Agent 已锁定: %w", err))
+			}
+			if err := activateAgentManagedPolicy(configResponse.ConfigGeneration, configRequestID, configResponse.SHA256); err != nil {
+				_ = lockAgentRuntimeLifecycle("recovered acknowledged policy failed activation gate")
+				return recordAgentConfigSyncFailure(fmt.Errorf("恢复 Managed 激活失败，Agent 已锁定: %w", err))
+			}
+		case "config.failed":
+			lifecycleState, stateErr := readAgentRuntimeLifecycleState()
+			if stateErr != nil || lifecycleState.Mode != agentRuntimeManagedPending ||
+				lifecycleState.Generation != configResponse.ConfigGeneration ||
+				lifecycleState.PendingRequestID != configRequestID ||
+				lifecycleState.PendingPolicySHA256 != configResponse.SHA256 ||
+				lifecycleState.PendingSmartDNSSHA256 != configResponse.SmartDNSSHA256 ||
+				configResponse.ApplyState != "failed" {
+				_ = lockAgentRuntimeLifecycle("Master failed receipt does not match local pending transaction")
+				return recordAgentConfigSyncFailure(fmt.Errorf("主控端失败结果与本地 Pending 事务不匹配，Agent 已锁定"))
+			}
+			rollbackVerified := configResponse.RollbackState == "succeeded"
+			restoredDigest := ""
+			if rollbackVerified && lifecycleState.PendingFrom == agentRuntimeManaged {
+				currentConfig, readErr := configHashSource()
+				currentSmartDNSHash := ""
+				var smartErr error
+				if lifecycleState.LastKnownGoodSmartDNSSHA256 != "" {
+					var currentSmartDNS []byte
+					currentSmartDNS, smartErr = readSmartDNSFileNoFollow(smartDNSConfigPath, 8<<10)
+					if smartErr == nil { currentSmartDNSHash = controllerConfigHash(currentSmartDNS) }
+				}
+				if readErr != nil || smartErr != nil ||
+					controllerConfigHash(currentConfig) != lifecycleState.LastKnownGoodSHA256 ||
+					currentSmartDNSHash != lifecycleState.LastKnownGoodSmartDNSSHA256 {
+					rollbackVerified = false
+				} else {
+					restoredDigest = lifecycleState.LastKnownGoodSHA256
+				}
+			}
+			if err := abortAgentManagedPolicyApply(rollbackVerified, restoredDigest); err != nil {
+				_ = lockAgentRuntimeLifecycle("cannot persist recovered failed Apply rollback state")
+				return recordAgentConfigSyncFailure(fmt.Errorf("恢复失败事务回滚状态失败，Agent 已锁定: %w", err))
+			}
 		case "config.unchanged":
+			if err := validateAgentUnchangedConfigForLifecycle(configResponse.ConfigGeneration, configResponse.SHA256, configResponse.SmartDNSSHA256); err != nil {
+				return recordAgentConfigSyncFailure(err)
+			}
 			clearAgentConfigSyncError()
+			if err := sendConfigACK("unchanged", configResponse.SHA256, configResponse.SmartDNSSHA256, "none", "本地配置摘要与主控期望一致"); err != nil {
+				return recordAgentConfigSyncFailure(err)
+			}
 		case "config.sync":
 			if strings.TrimSpace(configResponse.YAML) == "" {
 				return recordAgentConfigSyncFailure(fmt.Errorf("主控端返回空配置"))
@@ -2743,6 +2880,9 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				// Keep strict verification, and expose hashes/size rather than the YAML
 				// body so operators can diagnose stale Agent builds or payload mutation.
 				return recordAgentConfigSyncFailure(fmt.Errorf("WebSocket 配置 SHA-256 不匹配，拒绝应用（收到=%s，计算=%s，字节数=%d）", strings.TrimSpace(configResponse.SHA256), configHash, len(configResponse.YAML)))
+			}
+			if err := validateAgentSmartDNSSnapshotPair(configResponse.SmartDNSYAML, configResponse.SmartDNSSHA256); err != nil {
+				return recordAgentConfigSyncFailure(err)
 			}
 			smartDNSConfig := localSmartDNS
 			updateSmartDNS := false
@@ -2757,6 +2897,16 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				smartDNSConfig = []byte(configResponse.SmartDNSYAML)
 				updateSmartDNS = true
 			}
+			smartDNSTargetHash := ""
+			if smartDNSFeatureSupported() && len(smartDNSConfig) > 0 {
+				smartDNSTargetHash = controllerConfigHash(smartDNSConfig)
+			}
+			if configResponse.ConfigGeneration > 0 {
+				if err := beginAgentManagedPolicyApply(configResponse.ConfigGeneration, configRequestID, configHash, smartDNSTargetHash); err != nil {
+					return recordAgentConfigSyncFailure(err)
+				}
+			}
+
 			var applyErr error
 			if hasPerClientSmartDNSDirectives(smartDNSConfig) {
 				if configResponse.IngressContract == nil {
@@ -2772,9 +2922,65 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			if applyErr != nil {
 				setAgentConfigSyncError("Mihomo/SmartDNS 联合配置事务失败: " + applyErr.Error())
 				fmt.Printf("WebSocket 联合配置应用失败: %s\n", safeMihomoValidationDiagnostic([]byte(applyErr.Error())))
+				appliedHash := ""
+				if currentConfig, readErr := configHashSource(); readErr == nil && len(currentConfig) > 0 {
+					appliedHash = controllerConfigHash(currentConfig)
+				}
+				smartDNSAppliedHash := ""
+				if currentSmartDNS, readErr := readSmartDNSFileNoFollow(smartDNSConfigPath, 8<<10); readErr == nil && len(currentSmartDNS) > 0 {
+					smartDNSAppliedHash = controllerConfigHash(currentSmartDNS)
+				}
+				rollbackState := configTransactionRollbackState(applyErr)
+				rollbackVerified := rollbackState == "succeeded"
+				restoredDigest := ""
+				if configResponse.ConfigGeneration > 0 && rollbackVerified {
+					lifecycleState, stateErr := readAgentRuntimeLifecycleState()
+					if stateErr != nil {
+						rollbackVerified = false
+					} else if lifecycleState.PendingFrom == agentRuntimeManaged {
+						if appliedHash != lifecycleState.LastKnownGoodSHA256 || smartDNSAppliedHash != lifecycleState.LastKnownGoodSmartDNSSHA256 {
+							rollbackVerified = false
+						} else {
+							restoredDigest = appliedHash
+						}
+					}
+				}
+				// Persist the failed receipt at Master before clearing local Pending.
+				// If the socket drops, the durable request ID remains available and
+				// the exact snapshot is redelivered; the same generation is never lost.
+				if err := sendConfigACK("failed", appliedHash, smartDNSAppliedHash, rollbackState, safeMihomoValidationDiagnostic([]byte(applyErr.Error()))); err != nil {
+					return recordAgentConfigSyncFailure(err)
+				}
+				if configResponse.ConfigGeneration > 0 {
+					if err := abortAgentManagedPolicyApply(rollbackVerified, restoredDigest); err != nil {
+						_ = lockAgentRuntimeLifecycle("failed config apply rollback state could not be persisted after durable Master receipt")
+						return recordAgentConfigSyncFailure(fmt.Errorf("主控端已持久化失败结果，但 Agent 无法持久化生命周期回滚状态，Agent 已锁定: %w", err))
+					}
+				}
 				break
 			}
+			if configResponse.ConfigGeneration > 0 {
+				if err := markAgentManagedPolicyApplied(configResponse.ConfigGeneration, configRequestID, configHash, smartDNSTargetHash); err != nil {
+					_ = lockAgentRuntimeLifecycle("successful runtime apply could not be durably recorded as Applied")
+					return recordAgentConfigSyncFailure(fmt.Errorf("配置已应用但无法持久化 Applied 状态，Agent 已锁定: %w", err))
+				}
+			}
 			clearAgentConfigSyncError()
+			if err := sendConfigACK("applied", configHash, smartDNSTargetHash, "none", "Mihomo/SmartDNS 联合配置事务已完成健康检查并提交"); err != nil {
+				// Keep the durable Pending/Applied state. A reconnect must not silently
+				// issue another generation or claim Managed before Master ACK.
+				return recordAgentConfigSyncFailure(err)
+			}
+			if configResponse.ConfigGeneration > 0 {
+				if err := acknowledgeAgentManagedPolicy(configResponse.ConfigGeneration, configRequestID, configHash); err != nil {
+					_ = lockAgentRuntimeLifecycle("Master acknowledged apply but Agent could not persist acknowledgement")
+					return recordAgentConfigSyncFailure(fmt.Errorf("主控端已确认但 Agent 无法持久化 ACK，Agent 已锁定: %w", err))
+				}
+				if err := activateAgentManagedPolicy(configResponse.ConfigGeneration, configRequestID, configHash); err != nil {
+					_ = lockAgentRuntimeLifecycle("acknowledged policy failed Managed activation gate")
+					return recordAgentConfigSyncFailure(fmt.Errorf("配置已确认但 Managed 激活失败，Agent 已锁定: %w", err))
+				}
+			}
 			fmt.Println("WebSocket 下发的 Mihomo 配置已完成联合健康检查并提交")
 		default:
 			return recordAgentConfigSyncFailure(fmt.Errorf("未知的 WebSocket 配置响应类型: %s", configResponse.Type))
@@ -3082,6 +3288,98 @@ func clearRevokedAgentBinding() error {
 	return nil
 }
 
+// supportLink is a public, non-secret contact/help destination shown on the
+// device registration page. Configuration is supplied as JSON in the Agent env.
+type supportLink struct {
+	ID          string `json:"id"`
+	Type        string `json:"type"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	URL         string `json:"url"`
+	Enabled     bool   `json:"enabled"`
+}
+
+func validateSupportLink(link supportLink) (supportLink, bool) {
+	link.ID = strings.TrimSpace(link.ID)
+	link.Type = strings.ToLower(strings.TrimSpace(link.Type))
+	link.Title = strings.TrimSpace(link.Title)
+	link.Description = strings.TrimSpace(link.Description)
+	if strings.ContainsAny(link.URL, "\r\n") {
+		return supportLink{}, false
+	}
+	link.URL = strings.TrimSpace(link.URL)
+	if link.ID == "" || len(link.ID) > 40 || link.Title == "" || len([]rune(link.Title)) > 32 ||
+		len([]rune(link.Description)) > 80 || len(link.URL) > 2048 {
+		return supportLink{}, false
+	}
+	for _, ch := range link.ID {
+		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+			(ch >= '0' && ch <= '9') || ch == '-' || ch == '_') {
+			return supportLink{}, false
+		}
+	}
+	parsed, err := url.Parse(link.URL)
+	if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.User != nil || parsed.Hostname() == "" {
+		return supportLink{}, false
+	}
+	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	switch link.Type {
+	case "telegram":
+		if (host != "t.me" && host != "telegram.me") || parsed.Port() != "" || strings.Trim(parsed.EscapedPath(), "/") == "" {
+			return supportLink{}, false
+		}
+	case "whatsapp":
+		if (host != "wa.me" && host != "api.whatsapp.com") || parsed.Port() != "" || strings.Trim(parsed.EscapedPath(), "/") == "" {
+			return supportLink{}, false
+		}
+	case "website", "docs":
+	default:
+		return supportLink{}, false
+	}
+	link.URL = parsed.String()
+	return link, true
+}
+
+func configuredSupportLinks() []supportLink {
+	raw := strings.TrimSpace(os.Getenv("S5M_SUPPORT_LINKS"))
+	if raw == "" || len(raw) > 32<<10 {
+		return nil
+	}
+	var configured []supportLink
+	if err := json.Unmarshal([]byte(raw), &configured); err != nil || len(configured) > 12 {
+		return nil
+	}
+	links := make([]supportLink, 0, len(configured))
+	seen := make(map[string]bool, len(configured))
+	for _, item := range configured {
+		if !item.Enabled {
+			continue
+		}
+		validated, ok := validateSupportLink(item)
+		if !ok || seen[validated.ID] {
+			continue
+		}
+		seen[validated.ID] = true
+		links = append(links, validated)
+	}
+	return links
+}
+
+func supportLinksHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "仅允许 GET", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	links := configuredSupportLinks()
+	if links == nil {
+		links = []supportLink{}
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"links": links})
+}
+
 func agentConfigHandler(w http.ResponseWriter, r *http.Request) {
 	configPath := filepath.Join(mihomoHome(), "agent.json")
 	data, readErr := os.ReadFile(configPath)
@@ -3205,7 +3503,7 @@ func main() {
  }
 	if len(os.Args) == 2 && os.Args[1] == "--validate-smartdns-ingress-before-service" {
 		if err := validateSmartDNSIngressBeforeServiceStart(); err != nil {
-			fmt.Fprintf(os.Stderr, "SmartDNS ingress service guard rejected startup: %v\\n", err)
+			fmt.Fprintf(os.Stderr, "SmartDNS ingress service guard rejected startup: %v\n", err)
 			os.Exit(1)
 		}
 		return
@@ -3230,8 +3528,9 @@ func main() {
 			fmt.Fprintf(os.Stderr, "解析 Mihomo 配置失败: %v\n", err)
 			os.Exit(1)
 		}
-		changed := ensureV2NetDirectRule(cfg)
-		dnsChanged, err := ensureV2NetDNSBootstrap(cfg)
+		controllerHost := controllerHostFromMihomoRules(cfg)
+		changed := ensureV2NetDirectRule(cfg, controllerHost)
+		dnsChanged, err := ensureV2NetDNSBootstrap(cfg, controllerHost)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "设置 v2net.cc DNS 引导失败: %v\n", err)
 			os.Exit(1)
@@ -3287,6 +3586,7 @@ func main() {
 		http.HandleFunc("/api/hostname", hostnameHandler)
 
 		http.HandleFunc("/api/config", agentConfigHandler)
+		http.HandleFunc("/api/support-links", supportLinksHandler)
 
 		http.HandleFunc("/api/bind", func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPost {
