@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"path/filepath"
 	"testing"
 )
@@ -106,8 +105,8 @@ func TestFilterProxiesForAgentUsesOnlyExplicitIDs(t *testing.T) {
 
 func grantProxyToAgentForTest(t *testing.T, store *Store, machineCode string, proxyID int64) {
 	t.Helper()
-	if _, err := store.EnsureAgentIdentity(context.Background(), machineCode); err != nil {
-		t.Fatalf("EnsureAgentIdentity(%s): %v", machineCode, err)
+	if _, err := store.db.Exec(`INSERT INTO agent_identities(machine_code) VALUES (?) ON CONFLICT(machine_code) DO NOTHING`, machineCode); err != nil {
+		t.Fatalf("insert Agent identity %s: %v", machineCode, err)
 	}
 	if err := store.ReplaceProxyAgentBindings(proxyID, []string{machineCode}); err != nil {
 		t.Fatalf("ReplaceProxyAgentBindings(%s, %d): %v", machineCode, proxyID, err)
