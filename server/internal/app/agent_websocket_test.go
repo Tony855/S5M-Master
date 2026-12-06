@@ -936,7 +936,7 @@ func TestAgentWebSocketConfigSyncAndUnchangedHash(t *testing.T) {
 	}
 	acknowledgeTestAgentConfig(t, conn, first)
 
-	if err := conn.WriteJSON(map[string]any){
+	if err := conn.WriteJSON(map[string]any{
 		"type": "config.request", "id": "config-request-2", "config_sha256": expectedHash,
 	}); err != nil {
 		t.Fatalf("request unchanged config: %v", err)
