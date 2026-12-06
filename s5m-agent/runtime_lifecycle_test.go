@@ -1,0 +1,246 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func testRuntimeDigest(ch byte) string {
+	value := make([]byte, 64)
+	for i := range value { value[i] = ch }
+	return string(value)
+}
+
+func TestAgentConfigGenerationRejectsLegacyDowngradeAfterManaged(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MIHOMO_HOME", dir)
+	if err := initializeAgentRuntimeLifecycleState(); err != nil { t.Fatal(err) }
+	if err := validateAgentConfigGenerationForLifecycle(0); err != nil {
+		t.Fatalf("first-install Bootstrap Direct should retain legacy compatibility: %v", err)
+	}
+	if err := beginAgentManagedPolicyApply(1, "req-1", testRuntimeDigest('a'), ""); err != nil { t.Fatal(err) }
+	if err := markAgentManagedPolicyApplied(1, "req-1", testRuntimeDigest('a'), ""); err != nil { t.Fatal(err) }
+	if err := acknowledgeAgentManagedPolicy(1, "req-1", testRuntimeDigest('a')); err != nil { t.Fatal(err) }
+	if err := activateAgentManagedPolicy(1, "req-1", testRuntimeDigest('a')); err != nil { t.Fatal(err) }
+	if err := validateAgentConfigGenerationForLifecycle(0); err == nil {
+		t.Fatal("generation-zero legacy config must be rejected after Managed activation")
+	}
+	if err := validateAgentConfigGenerationForLifecycle(2); err != nil {
+		t.Fatalf("a strictly newer generation should be eligible in Managed mode: %v", err)
+	}
+}
+
+func TestAgentRuntimeLifecycleInitializesOnlyCleanUnboundVolume(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MIHOMO_HOME", dir)
+	if err := initializeAgentRuntimeLifecycleState(); err != nil { t.Fatal(err) }
+	allowed, err := agentRuntimeBootstrapAllowed()
+	if err != nil || !allowed { t.Fatalf("clean volume should bootstrap: allowed=%v err=%v", allowed, err) }
+
+	boundDir := t.TempDir()
+	t.Setenv("MIHOMO_HOME", boundDir)
+	if err := os.WriteFile(filepath.Join(boundDir, "agent.json"), []byte(`{"central_url":"https://controller.example","token":"bound"}`), 0600); err != nil { t.Fatal(err) }
+	if err := initializeAgentRuntimeLifecycleState(); err != nil { t.Fatal(err) }
+	if allowed, err := agentRuntimeBootstrapAllowed(); err != nil || allowed { t.Fatalf("legacy bound volume must not bootstrap: allowed=%v err=%v", allowed, err) }
+	state, err := readAgentRuntimeLifecycleState()
+	if err != nil { t.Fatal(err) }
+	if state.Mode != agentRuntimeLocked || !state.EverManaged { t.Fatalf("legacy bound volume should be locked: %+v", state) }
+}
+
+func TestAgentRuntimeLifecycleSeparatesAppliedAcknowledgedAndActivated(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MIHOMO_HOME", dir)
+	if err := initializeAgentRuntimeLifecycleState(); err != nil { t.Fatal(err) }
+	digest := testRuntimeDigest('a')
+	smartDigest := testRuntimeDigest('b')
+	if err := beginAgentManagedPolicyApply(1, "req-1", digest, smartDigest); err != nil { t.Fatal(err) }
+
+	state, err := readAgentRuntimeLifecycleState()
+	if err != nil { t.Fatal(err) }
+	if state.Mode != agentRuntimeManagedPending || state.AppliedGeneration != 0 || state.AcknowledgedGeneration != 0 || state.ActivatedGeneration != 0 {
+		t.Fatalf("begin must only reserve a pending generation: %+v", state)
+	}
+	if err := markAgentManagedPolicyApplied(1, "req-1", digest, smartDigest); err != nil { t.Fatal(err) }
+	state, err = readAgentRuntimeLifecycleState()
+	if err != nil { t.Fatal(err) }
+	if state.AppliedGeneration != 1 || state.AcknowledgedGeneration != 0 || state.ActivatedGeneration != 0 || state.Mode != agentRuntimeManagedPending {
+		t.Fatalf("Applied must not imply ACK or activation: %+v", state)
+	}
+	if err := activateAgentManagedPolicy(1, "req-1", digest); err == nil {
+		t.Fatal("activation must require Master acknowledgement")
+	}
+	if err := acknowledgeAgentManagedPolicy(1, "req-1", digest); err != nil { t.Fatal(err) }
+	state, err = readAgentRuntimeLifecycleState()
+	if err != nil { t.Fatal(err) }
+	if state.AcknowledgedGeneration != 1 || state.ActivatedGeneration != 0 || state.Mode != agentRuntimeManagedPending {
+		t.Fatalf("Master ACK must not imply activation: %+v", state)
+	}
+	if err := activateAgentManagedPolicy(1, "req-1", digest); err != nil { t.Fatal(err) }
+	state, err = readAgentRuntimeLifecycleState()
+	if err != nil { t.Fatal(err) }
+	if state.Mode != agentRuntimeManaged || !state.EverManaged || !state.PolicyActivated ||
+		state.AppliedGeneration != 1 || state.AcknowledgedGeneration != 1 || state.ActivatedGeneration != 1 ||
+		state.LastKnownGoodSHA256 != digest || state.LastKnownGoodGeneration != 1 {
+		t.Fatalf("activation must be a distinct final transition: %+v", state)
+	}
+}
+
+func TestAgentRuntimeLifecycleRejectsWrongIdentityDigestAndGeneration(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MIHOMO_HOME", dir)
+	if err := initializeAgentRuntimeLifecycleState(); err != nil { t.Fatal(err) }
+	digest := testRuntimeDigest('c')
+	if err := beginAgentManagedPolicyApply(4, "req-4", digest, ""); err != nil { t.Fatal(err) }
+	if err := markAgentManagedPolicyApplied(4, "wrong-request", digest, ""); err == nil { t.Fatal("wrong request ID must be rejected") }
+	if err := markAgentManagedPolicyApplied(3, "req-4", digest, ""); err == nil { t.Fatal("stale generation must be rejected") }
+	if err := markAgentManagedPolicyApplied(4, "req-4", testRuntimeDigest('d'), ""); err == nil { t.Fatal("wrong digest must be rejected") }
+	if err := markAgentManagedPolicyApplied(4, "req-4", digest, ""); err != nil { t.Fatal(err) }
+	if err := acknowledgeAgentManagedPolicy(4, "req-4", testRuntimeDigest('d')); err == nil { t.Fatal("wrong ACK digest must be rejected") }
+	if err := acknowledgeAgentManagedPolicy(4, "req-4", digest); err != nil { t.Fatal(err) }
+	if err := beginAgentManagedPolicyApply(4, "req-4b", digest, ""); err == nil { t.Fatal("generation replay must be rejected") }
+}
+
+func TestAgentRuntimeLifecycleBootstrapRollbackDoesNotReuseGeneration(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MIHOMO_HOME", dir)
+	if err := initializeAgentRuntimeLifecycleState(); err != nil { t.Fatal(err) }
+	first := testRuntimeDigest('e')
+	if err := beginAgentManagedPolicyApply(7, "req-7", first, ""); err != nil { t.Fatal(err) }
+	if err := abortAgentManagedPolicyApply(true, ""); err != nil { t.Fatal(err) }
+	state, err := readAgentRuntimeLifecycleState()
+	if err != nil { t.Fatal(err) }
+	if state.Mode != agentRuntimeBootstrapDirect || state.Generation != 7 || state.AppliedGeneration != 0 {
+		t.Fatalf("rollback must restore Bootstrap without lowering highest-seen generation: %+v", state)
+	}
+	if err := beginAgentManagedPolicyApply(7, "replay-7", first, ""); err == nil {
+		t.Fatal("rolled-back generation must never be reusable")
+	}
+	if err := beginAgentManagedPolicyApply(8, "req-8", first, ""); err != nil {
+		t.Fatalf("next higher generation should be accepted: %v", err)
+	}
+}
+
+func TestAgentRuntimeLifecycleLKGRestoreRequiresVerifiedDigest(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MIHOMO_HOME", dir)
+	if err := initializeAgentRuntimeLifecycleState(); err != nil { t.Fatal(err) }
+	first := testRuntimeDigest('a')
+	if err := beginAgentManagedPolicyApply(1, "req-1", first, ""); err != nil { t.Fatal(err) }
+	if err := markAgentManagedPolicyApplied(1, "req-1", first, ""); err != nil { t.Fatal(err) }
+	if err := acknowledgeAgentManagedPolicy(1, "req-1", first); err != nil { t.Fatal(err) }
+	if err := activateAgentManagedPolicy(1, "req-1", first); err != nil { t.Fatal(err) }
+
+	second := testRuntimeDigest('b')
+	if err := beginAgentManagedPolicyApply(2, "req-2", second, ""); err != nil { t.Fatal(err) }
+	if err := markAgentManagedPolicyApplied(2, "req-2", second, ""); err != nil { t.Fatal(err) }
+	if err := abortAgentManagedPolicyApply(true, ""); err != nil { t.Fatal(err) }
+	state, err := readAgentRuntimeLifecycleState()
+	if err != nil { t.Fatal(err) }
+	if state.Mode != agentRuntimeLocked { t.Fatalf("unverified LKG rollback must lock, got %+v", state) }
+
+	// Re-create a known Managed state and prove only the exact restored LKG
+	// digest can return the runtime to Managed after an interrupted update.
+	t.Setenv("MIHOMO_HOME", t.TempDir())
+	if err := initializeAgentRuntimeLifecycleState(); err != nil { t.Fatal(err) }
+	if err := beginAgentManagedPolicyApply(1, "req-1", first, ""); err != nil { t.Fatal(err) }
+	if err := markAgentManagedPolicyApplied(1, "req-1", first, ""); err != nil { t.Fatal(err) }
+	if err := acknowledgeAgentManagedPolicy(1, "req-1", first); err != nil { t.Fatal(err) }
+	if err := activateAgentManagedPolicy(1, "req-1", first); err != nil { t.Fatal(err) }
+	if err := beginAgentManagedPolicyApply(2, "req-2", second, ""); err != nil { t.Fatal(err) }
+	if err := abortAgentManagedPolicyApply(true, first); err != nil { t.Fatal(err) }
+	state, err = readAgentRuntimeLifecycleState()
+	if err != nil { t.Fatal(err) }
+	if state.Mode != agentRuntimeManaged || state.Generation != 2 || state.PolicySHA256 != first || state.ActivatedGeneration != 1 {
+		t.Fatalf("verified LKG rollback should restore prior Managed policy without lowering highest-seen generation: %+v", state)
+	}
+	if err := beginAgentManagedPolicyApply(3, "req-3", testRuntimeDigest('c'), ""); err != nil {
+		t.Fatalf("next apply must advance beyond failed generation 2: %v", err)
+	}
+}
+
+func TestAgentRuntimeLifecycleRejectsCorruptAndSymlinkState(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MIHOMO_HOME", dir)
+	path := agentRuntimeLifecycleStatePath()
+	if err := os.WriteFile(path, []byte(`{"schema_version":2,"mode":"bootstrap_direct","mode":"managed","ever_managed":false,"policy_activated":false,"generation":0,"applied_generation":0,"acknowledged_generation":0,"activated_generation":0,"policy_sha256":"","last_known_good_sha256":"","last_known_good_generation":0,"capability":"smartdns"}`), 0600); err != nil { t.Fatal(err) }
+	if _, err := readAgentRuntimeLifecycleState(); err == nil { t.Fatal("duplicate JSON keys must be rejected") }
+	if err := os.Remove(path); err != nil { t.Fatal(err) }
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, []byte("{}"), 0600); err != nil { t.Fatal(err) }
+	if err := os.Symlink(target, path); err != nil { t.Fatal(err) }
+	if _, err := readAgentRuntimeLifecycleState(); err == nil { t.Fatal("symlink lifecycle state must be rejected") }
+}
+
+func TestAgentUnchangedConfigRequiresExactActivatedGenerationAndDigests(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MIHOMO_HOME", dir)
+	if err := initializeAgentRuntimeLifecycleState(); err != nil { t.Fatal(err) }
+	if err := validateAgentUnchangedConfigForLifecycle(0, "", ""); err != nil {
+		t.Fatalf("first-install Bootstrap Direct may accept legacy unchanged response: %v", err)
+	}
+	policyDigest := testRuntimeDigest('a')
+	smartDNSDigest := testRuntimeDigest('b')
+	if err := beginAgentManagedPolicyApply(3, "req-3", policyDigest, smartDNSDigest); err != nil { t.Fatal(err) }
+	if err := markAgentManagedPolicyApplied(3, "req-3", policyDigest, smartDNSDigest); err != nil { t.Fatal(err) }
+	if err := acknowledgeAgentManagedPolicy(3, "req-3", policyDigest); err != nil { t.Fatal(err) }
+	if err := activateAgentManagedPolicy(3, "req-3", policyDigest); err != nil { t.Fatal(err) }
+	if err := validateAgentUnchangedConfigForLifecycle(3, policyDigest, smartDNSDigest); err != nil {
+		t.Fatalf("exact active generation and digest set should be accepted: %v", err)
+	}
+	cases := []struct { name string; generation uint64; policy, smart string }{
+		{name: "stale generation", generation: 2, policy: policyDigest, smart: smartDNSDigest},
+		{name: "future generation", generation: 4, policy: policyDigest, smart: smartDNSDigest},
+		{name: "wrong policy digest", generation: 3, policy: testRuntimeDigest('c'), smart: smartDNSDigest},
+		{name: "wrong SmartDNS digest", generation: 3, policy: policyDigest, smart: testRuntimeDigest('d')},
+		{name: "missing SmartDNS digest", generation: 3, policy: policyDigest, smart: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := validateAgentUnchangedConfigForLifecycle(tc.generation, tc.policy, tc.smart); err == nil {
+				t.Fatalf("mismatched unchanged snapshot was accepted: %+v", tc)
+			}
+		})
+	}
+}
+
+func TestAgentSmartDNSSnapshotRequiresPayloadDigestPair(t *testing.T) {
+	valid := testRuntimeDigest('f')
+	cases := []struct { name, payload, digest string; wantErr bool }{
+		{name: "both omitted"},
+		{name: "both supplied", payload: "bind :6053", digest: valid},
+		{name: "payload without digest", payload: "bind :6053", wantErr: true},
+		{name: "digest without payload", digest: valid, wantErr: true},
+		{name: "invalid digest", payload: "bind :6053", digest: "not-a-digest", wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateAgentSmartDNSSnapshotPair(tc.payload, tc.digest)
+			if (err != nil) != tc.wantErr { t.Fatalf("validation error=%v, wantErr=%v", err, tc.wantErr) }
+		})
+	}
+}
+
+func TestAgentPendingPolicyTransactionResumesOnlyExactIdentityAfterReconnect(t *testing.T) {
+	t.Setenv("MIHOMO_HOME", t.TempDir())
+	if err := initializeAgentRuntimeLifecycleState(); err != nil { t.Fatal(err) }
+	policy := testRuntimeDigest('a')
+	smart := testRuntimeDigest('b')
+	if err := beginAgentManagedPolicyApply(9, "stable-request-9", policy, smart); err != nil { t.Fatal(err) }
+	if err := markAgentManagedPolicyApplied(9, "stable-request-9", policy, smart); err != nil { t.Fatal(err) }
+	if err := validateAgentConfigGenerationForLifecycle(9); err != nil {
+		t.Fatalf("the exact pending generation must be eligible for recovery: %v", err)
+	}
+	if err := beginAgentManagedPolicyApply(9, "stable-request-9", policy, smart); err != nil {
+		t.Fatalf("exact pending transaction must resume idempotently: %v", err)
+	}
+	if err := beginAgentManagedPolicyApply(9, "new-request-9", policy, smart); err == nil {
+		t.Fatal("pending transaction must reject a different request ID")
+	}
+	if err := beginAgentManagedPolicyApply(9, "stable-request-9", testRuntimeDigest('c'), smart); err == nil {
+		t.Fatal("pending transaction must reject a different policy digest")
+	}
+	if err := validateAgentConfigGenerationForLifecycle(10); err == nil {
+		t.Fatal("pending transaction must reject a newer generation before resolution")
+	}
+}

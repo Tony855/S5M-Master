@@ -82,7 +82,6 @@ if [ -f /data/smartdns.disabled ]; then
   exit 0
 fi
 
-
 # Keep the registration UI healthy during first-time binding or rejected
 # credentials, but never claim DNS readiness before a safe egress route exists.
 if /app/s5m-agent --validate-smartdns-upstream-before-service >/dev/null 2>&1; then

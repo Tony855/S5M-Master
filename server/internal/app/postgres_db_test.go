@@ -98,7 +98,7 @@ func TestPostgresMigrationsSerializeConcurrentStartup(t *testing.T) {
 
 	var applied int
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil { t.Fatal(err) }
-	if applied != 1 { t.Fatalf("applied migration count = %d, want exactly 1", applied) }
+	if applied != 2 { t.Fatalf("applied migration count = %d, want exactly 2", applied) }
 }
 
 func TestPostgresPlaceholderRebindingStandardStringBackslashDoesNotEscapeQuote(t *testing.T) {

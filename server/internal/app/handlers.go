@@ -215,7 +215,7 @@ func (a *App) handlePassword(w http.ResponseWriter, r *http.Request) {
 func isInternalSettingKey(key string) bool {
 	for _, prefix := range []string{
 		"agent_machine_", "agent_mihomo_secret_", "agent_secret_", "agent_command_",
-		"agent_command_result_", "smartdns_config_", "smartdns_enabled_", "agent_lastseen_", "agent_config_requested_at_", "agent_status_", "mihomo_secret_",
+		"agent_command_result_", "smartdns_config_", "smartdns_enabled_", "agent_lastseen_", "agent_config_requested_at_", "agent_status_", "agent_policy_review_", "mihomo_secret_",
 	} {
 		if strings.HasPrefix(key, prefix) {
 			return true
@@ -266,15 +266,13 @@ func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "设置保存失败")
 		return
 	}
-	// Routing and other shared settings affect generated Agent YAML. Refresh
-	// every authorized node's cached configuration before reporting success.
-	// A failure is explicit: the setting is persisted, but one or more node
-	// configurations may still be stale and require a retry.
+	// Shared settings may change each Agent's generated candidate. Mark affected
+	// approved policies for administrator review; never overwrite or auto-Apply them.
 	if err := a.syncAuthorizedNodeConfigs(); err != nil {
-		writeErr(w, http.StatusInternalServerError, "设置已保存，但节点配置同步失败；请重试同步: "+err.Error())
+		writeErr(w, http.StatusInternalServerError, "设置已保存，但 Agent 策略复核标记失败: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"message": "设置已保存，已重新生成并保存已授权节点配置；在线 Agent 将在下次拉取时应用"})
+	writeJSON(w, http.StatusOK, map[string]string{"message": "设置已保存；受影响的 Agent 策略已标记为待复核，不会自动覆盖或 Apply"})
 }
 
 func validateSmartDNSRoutingConfig(raw string, proxies []Proxy, machineCode string) (string, error) {
@@ -467,8 +465,8 @@ func (a *App) handleSetMachineProxyMode(w http.ResponseWriter, r *http.Request) 
 	var in struct { RoutingMode string `json:"routing_mode"` }
 	if err := decode(r, &in); err != nil { writeErr(w, http.StatusBadRequest, "参数错误"); return }
 	if err := a.store.SetMachineProxyMode(code, in.RoutingMode); err != nil { writeErr(w, http.StatusBadRequest, err.Error()); return }
-	if err := a.syncAuthorizedNodeConfigs(); err != nil { writeErr(w, http.StatusInternalServerError, "机器模式已保存，但节点配置同步失败: "+err.Error()); return }
-	writeJSON(w, http.StatusOK, map[string]string{"machine_code": code, "routing_mode": strings.ToLower(strings.TrimSpace(in.RoutingMode)), "message": "机器代理模式已保存并同步"})
+	if err := a.syncAuthorizedNodeConfigs(); err != nil { writeErr(w, http.StatusInternalServerError, "机器模式已保存，但策略复核标记失败: "+err.Error()); return }
+	writeJSON(w, http.StatusOK, map[string]string{"machine_code": code, "routing_mode": strings.ToLower(strings.TrimSpace(in.RoutingMode)), "message": "机器代理模式已保存；受影响策略需要管理员复核"})
 }
 
 func (a *App) handleSetMachineSmartDNSEnabled(w http.ResponseWriter, r *http.Request) {
@@ -554,7 +552,7 @@ func (a *App) handleCreateProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.syncAuthorizedNodeConfigs(); err != nil {
-		writeErr(w, http.StatusInternalServerError, "代理已保存，但节点配置同步失败: "+err.Error())
+		writeErr(w, http.StatusInternalServerError, "代理已保存，但策略复核标记失败: "+err.Error())
 		return
 	}
 	writeJSON(w, 200, p)
@@ -589,7 +587,7 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.syncAuthorizedNodeConfigs(); err != nil {
-		writeErr(w, http.StatusInternalServerError, "代理已更新，但节点配置同步失败: "+err.Error())
+		writeErr(w, http.StatusInternalServerError, "代理已更新，但策略复核标记失败: "+err.Error())
 		return
 	}
 	writeJSON(w, 200, p)
@@ -612,7 +610,7 @@ func (a *App) handleDeleteProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.syncAuthorizedNodeConfigs(); err != nil {
-		writeErr(w, http.StatusInternalServerError, "代理已删除，但节点配置同步失败: "+err.Error())
+		writeErr(w, http.StatusInternalServerError, "代理已删除，但策略复核标记失败: "+err.Error())
 		return
 	}
 
@@ -624,7 +622,7 @@ func (a *App) handleBulkDeleteProxies(w http.ResponseWriter, r *http.Request) {
 	if err := decode(r, &in); err != nil { writeErr(w, http.StatusBadRequest, "参数错误"); return }
 	if len(in.IDs) == 0 || len(in.IDs) > 500 { writeErr(w, http.StatusBadRequest, "请选择 1-500 个代理"); return }
 	if err := a.store.DeleteProxies(in.IDs); err != nil { writeErr(w, http.StatusBadRequest, "批量删除失败: "+err.Error()); return }
-	if err := a.syncAuthorizedNodeConfigs(); err != nil { writeErr(w, http.StatusInternalServerError, "代理已批量删除，但节点配置同步失败: "+err.Error()); return }
+	if err := a.syncAuthorizedNodeConfigs(); err != nil { writeErr(w, http.StatusInternalServerError, "代理已批量删除，但策略复核标记失败: "+err.Error()); return }
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": len(in.IDs), "message": "批量删除成功"})
 }
 
@@ -647,7 +645,7 @@ func (a *App) handleBulkBindProxies(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.store.BindProxiesToMachine(in.IDs, in.MachineCode); err != nil { writeErr(w, http.StatusBadRequest, "批量关联失败: "+err.Error()); return }
-	if err := a.syncAuthorizedNodeConfigs(); err != nil { writeErr(w, http.StatusInternalServerError, "代理已关联，但节点配置同步失败: "+err.Error()); return }
+	if err := a.syncAuthorizedNodeConfigs(); err != nil { writeErr(w, http.StatusInternalServerError, "代理已关联，但策略复核标记失败: "+err.Error()); return }
 	writeJSON(w, http.StatusOK, map[string]any{"updated": len(in.IDs), "machine_code": in.MachineCode, "message": "批量关联成功"})
 }
 
@@ -2361,7 +2359,7 @@ func (a *App) handleImportProxies(w http.ResponseWriter, r *http.Request) {
 	if successCount > 0 {
 		if err := a.syncAuthorizedNodeConfigs(); err != nil {
 			syncFailed = true
-			msg = strings.TrimSpace(msg + "; 已导入 " + strconv.Itoa(successCount) + " 条，但节点配置同步失败: " + err.Error())
+			msg = strings.TrimSpace(msg + "; 已导入 " + strconv.Itoa(successCount) + " 条，但策略复核标记失败: " + err.Error())
 		}
 	}
 	writeJSON(w, 200, map[string]any{
@@ -3185,49 +3183,60 @@ func (a *App) handleGetNodeConfig(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "读取节点配置失败")
 		return
 	}
-	if cfg == nil || strings.TrimSpace(cfg.YAML) == "" {
+	initialPolicyMissing := cfg == nil || strings.TrimSpace(cfg.YAML) == ""
+	if initialPolicyMissing {
 		yml, buildErr := a.BuildConfigForMachine(code)
 		if buildErr != nil {
-			writeErr(w, 500, "生成节点默认配置失败: "+buildErr.Error())
+			writeErr(w, 500, "生成初始节点策略候选失败: "+buildErr.Error())
 			return
 		}
-		if saveErr := a.store.SaveNodeConfig(code, yml); saveErr != nil {
-			writeErr(w, 500, "保存节点默认配置失败")
+		normalized, normalizeErr := normalizeAgentProxyConfig(yml)
+		if normalizeErr != nil {
+			writeErr(w, 500, "校验初始节点策略候选失败: "+normalizeErr.Error())
 			return
 		}
-		cfg, err = a.store.GetNodeConfig(code)
-		if err != nil || cfg == nil {
-			writeErr(w, 500, "读取刚生成的节点配置失败")
-			return
-		}
+		// Return an editable candidate only. GET must not persist or approve the
+		// first managed policy; Bootstrap Direct remains active until explicit save.
+		cfg = &NodeConfig{MachineCode: code, YAML: normalized}
 	}
-	// Repair stale persisted Agent YAML before returning it to the management UI.
-	// Keep the controller/global template untouched and update only this machine's config.
-	normalized, normalizeErr := normalizeAgentProxyConfig(cfg.YAML)
-	if normalizeErr != nil {
-		writeErr(w, http.StatusInternalServerError, "节点配置端口校正失败: "+normalizeErr.Error())
+	reviewReason, reviewErr := a.store.AgentPolicyReview(code)
+	if reviewErr != nil {
+		writeErr(w, http.StatusInternalServerError, "读取节点策略复核状态失败")
 		return
 	}
-	if normalized != cfg.YAML {
-		updated, saveErr := a.store.SaveNodeConfigIfUnchanged(code, cfg.YAML, normalized)
-		if saveErr != nil {
-			writeErr(w, http.StatusInternalServerError, "保存校正后的节点配置失败")
+	if initialPolicyMissing && reviewReason == "" {
+		reviewReason = "尚无管理员批准的 Agent YAML；当前显示的是初始候选配置，保存前不会下发 Apply"
+	}
+	// Do not mutate an approved YAML as a side effect of GET while its generated
+	// proxy/routing candidate is awaiting explicit administrator review.
+	if reviewReason == "" {
+		normalized, normalizeErr := normalizeAgentProxyConfig(cfg.YAML)
+		if normalizeErr != nil {
+			writeErr(w, http.StatusInternalServerError, "节点配置端口校正失败: "+normalizeErr.Error())
 			return
 		}
-		if updated {
-			// Keep any existing template/independent binding metadata intact; only refresh its config hash.
-			cfg.YAML = normalized
-		} else {
-			// A manual save won the race. Return the latest YAML instead of the stale snapshot.
-			cfg, err = a.store.GetNodeConfig(code)
-			if err != nil || cfg == nil {
-				writeErr(w, http.StatusInternalServerError, "重新读取并发更新后的节点配置失败")
+		if normalized != cfg.YAML {
+			updated, saveErr := a.store.SaveNodeConfigIfUnchanged(code, cfg.YAML, normalized)
+			if saveErr != nil {
+				writeErr(w, http.StatusInternalServerError, "保存校正后的节点配置失败")
 				return
+			}
+			if updated {
+				cfg.YAML = normalized
+			} else {
+				cfg, err = a.store.GetNodeConfig(code)
+				if err != nil || cfg == nil {
+					writeErr(w, http.StatusInternalServerError, "重新读取并发更新后的节点配置失败")
+					return
+				}
 			}
 		}
 	}
+	cfg.NeedsReview = reviewReason != ""
+	cfg.ReviewReason = reviewReason
 	writeJSON(w, 200, cfg)
 }
+
 
 func (a *App) handleSaveNodeConfig(w http.ResponseWriter, r *http.Request) {
 	code := strings.TrimSpace(r.PathValue("code"))
@@ -3291,21 +3300,25 @@ func (a *App) handleSaveNodeConfig(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "保存节点配置失败")
 		return
 	}
+	if err := a.store.SetAgentPolicyReview(code, ""); err != nil {
+		writeErr(w, http.StatusInternalServerError, "配置已保存，但清除策略复核标记失败: "+err.Error())
+		return
+	}
 	// Persist the exact normalized bytes that the Agent will receive and hash.
 	_, _ = a.store.db.Exec("INSERT INTO node_template_bindings(machine_code, template_version, config_sha256, source, updated_at) VALUES(?, 0, ?, 'independent', ?) ON CONFLICT(machine_code) DO UPDATE SET template_version=0, config_sha256=excluded.config_sha256, source='independent', updated_at=excluded.updated_at", code, hashConfig(normalizedYAML), time.Now().UTC().Format(time.RFC3339))
 	writeJSON(w, 200, map[string]string{"message": "完整节点配置已保存为独立配置；Agent 将在下一次拉取时应用"})
 }
 
-// handleRetryNodeConfigSync regenerates cached node YAML for all authorized Agents.
-// The Agent applies the refreshed config when it next polls the config endpoint.
+// handleRetryNodeConfigSync recomputes candidates and marks changed approved
+// Agent policies for administrator review without changing the active YAML.
 func (a *App) handleRetryNodeConfigSync(w http.ResponseWriter, _ *http.Request) {
 	if err := a.syncAuthorizedNodeConfigs(); err != nil {
-		writeErr(w, http.StatusInternalServerError, "节点配置同步失败: "+err.Error())
+		writeErr(w, http.StatusInternalServerError, "节点策略复核标记失败: "+err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
-		"message": "已重新生成并保存所有已授权节点的配置；在线 Agent 将在下次拉取时应用",
+		"message": "已重新检查所有已授权 Agent 的候选配置；有变化的策略已标记待复核，未自动覆盖或 Apply",
 	})
 }
 

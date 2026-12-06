@@ -1013,7 +1013,7 @@ createApp({
         if (message.includes('同步失败') || message.includes('已保存') || message.includes('已更新')) {
           proxyDialog.value = false;
           await loadProxies();
-          showMsg('代理数据已保存，但节点配置同步失败：' + message + '。请检查节点状态后重试同步。', 'warning');
+          showMsg('代理数据已保存，但节点策略复核检查失败：' + message + '。请打开对应节点配置，复核并显式保存后再 Apply。', 'warning');
         } else {
           showMsg(message, 'error');
         }
@@ -1789,7 +1789,11 @@ createApp({
         if (generation !== nodeConfigLoadGeneration || String(selectedConfigNode.value || '').trim() !== code) return;
         configYaml.value = String(data.config_yaml || '');
         syncConfigQuickSettingsFromYaml();
-        showMsg('已加载节点 ' + code + ' 的独立 YAML', 'success');
+        if (data.needs_review === true) {
+          showMsg('该节点策略待复核：' + String(data.review_reason || '代理授权或路由输入已变化') + '。复核并保存完整 YAML 后才允许 Apply。', 'warning');
+        } else {
+          showMsg('已加载节点 ' + code + ' 的独立 YAML', 'success');
+        }
       } catch (e) {
         if (generation !== nodeConfigLoadGeneration || String(selectedConfigNode.value || '').trim() !== code) return;
         configYaml.value = '';
@@ -1940,7 +1944,7 @@ createApp({
         const result = await sendBrowserWSControl({ type: 'nodes.config-sync.retry' });
         const data = result.data || {};
         if (!result.ok || data.ok === false) throw new Error(result.error || data.error || data.message || '节点配置同步失败');
-        showMsg(data.message || '节点配置已重新生成', 'success');
+        showMsg(data.message || '已重新检查节点候选配置', 'success');
       } catch (e) {
         showMsg(e.message || '节点配置同步失败', 'error');
       } finally {

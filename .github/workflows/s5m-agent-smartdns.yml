@@ -601,37 +601,36 @@ jobs:
           fi
           docker exec "$container" pidof mihomo >/dev/null
           docker exec "$container" pidof smartdns >/dev/null
-          # Use SOA queries: Mihomo Fake-IP synthesizes A/AAAA answers; TXT
-          # availability is not guaranteed for every public zone.
-          docker exec "$container" sh -ec '
+          # AAAA lookups bypass Fake-IP synthesis and exercise the configured
+          # SmartDNS upstreams through Mihomo's production DNS policy.
+          if ! docker exec "$container" sh -ec '
             set -x
-            domestic="$(dig +short +time=8 +tries=1 @127.0.0.1 -p 5353 qq.com SOA)"
-            printf "Mihomo policy domestic qq.com SOA -> %s\n" "$domestic"
-            printf "%s\n" "$domestic" | grep -q .
-            international="$(dig +short +time=8 +tries=1 @127.0.0.1 -p 5353 cloudflare.com SOA)"
-            printf "Mihomo policy international cloudflare.com SOA -> %s\n" "$international"
-            printf "%s\n" "$international" | grep -q .
-          '
-          docker logs "$container" 2>&1 | grep -E 'result: qq\.com, .*qtype: 6, .*group: china-dot' || {
+            domestic="$(dig +short +time=8 +tries=1 @127.0.0.1 -p 5353 www.qq.com AAAA)"
+            printf "Mihomo policy domestic www.qq.com AAAA -> %s\n" "$domestic"
+            printf "%s\n" "$domestic" | grep -Eq "^[0-9a-fA-F:]+$"
+            international="$(dig +short +time=8 +tries=1 @127.0.0.1 -p 5353 cloudflare.com AAAA)"
+            printf "Mihomo policy international cloudflare.com AAAA -> %s\n" "$international"
+            printf "%s\n" "$international" | grep -Eq "^[0-9a-fA-F:]+$"
+          '; then
+            echo "Mihomo DNS policy query failed; collecting container diagnostics" >&2
+            docker logs "$container" >&2 || true
+            docker exec "$container" sh -c 'dig +time=4 +tries=1 @127.0.0.1 -p 6053 www.qq.com AAAA; dig +time=4 +tries=1 @127.0.0.1 -p 6054 www.qq.com AAAA; dig +time=4 +tries=1 @127.0.0.1 -p 6053 cloudflare.com AAAA; dig +time=4 +tries=1 @127.0.0.1 -p 6054 cloudflare.com AAAA' >&2 || true
+            exit 1
+          fi
+          docker logs "$container" 2>&1 | grep -E 'result: www\.qq\.com, .*qtype: 28, .*group: china-dot' || {
             echo "Mihomo geosite:cn policy did not reach SmartDNS china-dot group on 6054" >&2
             docker logs "$container" >&2 || true
             exit 1
           }
-          docker logs "$container" 2>&1 | grep -E 'result: cloudflare\.com, .*qtype: 6, .*group: default' || {
+          docker logs "$container" 2>&1 | grep -E 'result: cloudflare\.com, .*qtype: 28, .*group: default' || {
             echo "Mihomo international policy did not reach SmartDNS default group on 6053" >&2
             docker logs "$container" >&2 || true
             exit 1
           }
-          # The Agent system resolver must resolve the controller through TUN DNS hijack,
-          # and the Mihomo listener must answer the same v2net.cc-specific DoT policy.
+          # The controller policy is scoped to bind.v2net.cc, not the zone apex.
+          # Verify that exact hostname through both the system resolver and Mihomo.
           docker exec "$container" sh -ec '
             set -x
-            system_soa="$(dig +short +time=6 +tries=1 v2net.cc SOA)"
-            printf "system DNS v2net.cc SOA -> %s\n" "$system_soa"
-            printf "%s\n" "$system_soa" | grep -q .
-            mihomo_soa="$(dig +short +time=6 +tries=1 @127.0.0.1 -p 5353 v2net.cc SOA)"
-            printf "Mihomo DNS v2net.cc SOA -> %s\n" "$mihomo_soa"
-            printf "%s\n" "$mihomo_soa" | grep -q .
             system_bind="$(dig +short +time=6 +tries=1 bind.v2net.cc A)"
             printf "system DNS bind.v2net.cc A -> %s\n" "$system_bind"
             printf "%s\n" "$system_bind" | grep -Eq "^[0-9]{1,3}([.][0-9]{1,3}){3}$"

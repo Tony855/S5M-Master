@@ -400,20 +400,15 @@ func TestSyncAuthorizedNodeConfigsDoesNotWriteBatchWhenAnyExistingYAMLIsInvalid(
 	}
 }
 
-func TestSyncAuthorizedNodeConfigsPreservesNodeSettingsAndCanRetry(t *testing.T) {
+func TestSyncAuthorizedNodeConfigsPreservesApprovedYAMLAndRequiresReview(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-sync.db"))
-	if err != nil {
-		t.Fatalf("OpenStore: %v", err)
-	}
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
-
 	if err := store.UpdateSettings(map[string]string{
-		"agent_machine_node-a":       "agent-token",
-		"agent_mihomo_secret_node-a": "node-secret",
-		"tun_enable":                 "true",
-	}); err != nil {
-		t.Fatalf("UpdateSettings: %v", err)
-	}
+		"agent_machine_node-a":"agent-token",
+		"agent_mihomo_secret_node-a":"node-secret",
+		"tun_enable":"true",
+	}); err != nil { t.Fatalf("UpdateSettings: %v",err) }
 	customYAML := `mode: global
 mixed-port: 7899
 secret: keep-this-secret
@@ -434,52 +429,22 @@ rules:
   - DOMAIN-SUFFIX,custom-node.example,DIRECT
   - MATCH,DIRECT
 `
-	if err := store.SaveNodeConfig("node-a", customYAML); err != nil {
-		t.Fatalf("SaveNodeConfig: %v", err)
+	if err:=store.SaveNodeConfig("node-a",customYAML);err!=nil{t.Fatal(err)}
+	proxy:=&Proxy{Name:"managed-proxy",Mode:"rule",Type:"socks5",Server:"192.0.2.50",Port:1080,MachineCode:"node-a",SourceCIDR:"0.0.0.0/0",Enabled:true}
+	if err:=store.CreateProxy(proxy);err!=nil{t.Fatal(err)}
+	app:=&App{store:store}
+	for attempt:=1;attempt<=2;attempt++{
+		if err:=app.syncAuthorizedNodeConfigs();err!=nil{t.Fatalf("review attempt %d: %v",attempt,err)}
+		got,err:=store.GetNodeConfig("node-a");if err!=nil{t.Fatal(err)}
+		if got==nil||got.YAML!=customYAML{t.Fatalf("approved YAML was overwritten on attempt %d: %+v",attempt,got)}
+		reason,err:=store.AgentPolicyReview("node-a");if err!=nil{t.Fatal(err)}
+		if reason==""{t.Fatalf("attempt %d did not mark changed policy for review",attempt)}
 	}
-	proxy := &Proxy{
-		Name: "managed-proxy", Mode: "rule", Type: "socks5",
-		Server: "192.0.2.50", Port: 1080, MachineCode: "node-a",
-		SourceCIDR: "0.0.0.0/0", Enabled: true,
-	}
-	if err := store.CreateProxy(proxy); err != nil {
-		t.Fatalf("CreateProxy: %v", err)
-	}
-
-	app := &App{store: store}
-	for attempt := 1; attempt <= 2; attempt++ {
-		if err := app.syncAuthorizedNodeConfigs(); err != nil {
-			t.Fatalf("sync attempt %d: %v", attempt, err)
-		}
-		got, err := store.GetNodeConfig("node-a")
-		if err != nil {
-			t.Fatalf("GetNodeConfig attempt %d: %v", attempt, err)
-		}
-		if got == nil {
-			t.Fatalf("node config missing after attempt %d", attempt)
-		}
-		for _, want := range []string{
-			"mode: rule",
-			"allow-lan: false",
-			"secret: keep-this-secret",
-			"enable: false",
-			"listen: 127.0.0.1:5353",
-			"managed-proxy",
-			"CUSTOM-MANUAL",
-			"PROXY",
-			"DOMAIN-SUFFIX,custom-node.example,DIRECT",
-			"MATCH,PROXY",
-		} {
-			if !strings.Contains(got.YAML, want) {
-				t.Errorf("attempt %d: synced YAML lost or omitted %q:\n%s", attempt, want, got.YAML)
-			}
-		}
-		if !strings.Contains(got.YAML, "mixed-port: 7890") || strings.Contains(got.YAML, "port: 7899") || strings.Contains(got.YAML, "stale-proxy") || strings.Contains(got.YAML, "MATCH,OLD-DIRECT") || strings.Contains(got.YAML, "MATCH,DIRECT") {
-			t.Errorf("attempt %d: managed proxy/rule sections were not refreshed:\n%s", attempt, got.YAML)
-		}
-	}
+	candidate,err:=app.BuildConfigForMachine("node-a");if err!=nil{t.Fatal(err)}
+	if !strings.Contains(candidate,"managed-proxy"){t.Fatal("generated candidate should include newly authorized proxy")}
+	if err:=store.SetAgentPolicyReview("node-a","");err!=nil{t.Fatal(err)}
+	reason,err:=store.AgentPolicyReview("node-a");if err!=nil||reason!=""{t.Fatalf("explicit policy save should clear review marker: reason=%q err=%v",reason,err)}
 }
-
 func TestSyncAuthorizedNodeConfigsSkipsUnauthorizedNodeConfigs(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-authorization.db"))
 	if err != nil {
@@ -513,8 +478,12 @@ func TestSyncAuthorizedNodeConfigsSkipsUnauthorizedNodeConfigs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read authorized config: %v", err)
 	}
-	if authorized == nil || !strings.Contains(authorized.YAML, "preserve-authorized-secret") || !strings.Contains(authorized.YAML, "mixed-port: 7890") {
-		t.Fatalf("authorized node's custom settings should be preserved while adding the managed 7890 listener: %+v", authorized)
+	if authorized == nil || authorized.YAML != authorizedExisting {
+		t.Fatalf("authorized node's approved YAML must remain unchanged: %+v", authorized)
+	}
+	reason, err := store.AgentPolicyReview("authorized")
+	if err != nil || reason == "" {
+		t.Fatalf("authorized node with changed candidate must require review: reason=%q err=%v", reason, err)
 	}
 
 	revoked, err := store.GetNodeConfig("revoked")
@@ -1227,91 +1196,27 @@ func TestMarshalProxiesWithSharedAnchorFallsBackForDifferentProtocolOptions(t *t
 	}
 }
 
-func TestSyncAuthorizedNodeConfigsExpandsSharedProxyAnchors(t *testing.T) {
+func TestSyncAuthorizedNodeConfigsDoesNotOverwriteSharedProxyAnchorCandidate(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-anchor-expansion.db"))
-	if err != nil {
-		t.Fatalf("OpenStore: %v", err)
-	}
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
-
-	if err := store.UpdateSettings(map[string]string{
-		"agent_machine_node-a":       "agent-token",
-		"agent_mihomo_secret_node-a": "node-secret",
-		"tun_enable":                 "true",
-	}); err != nil {
-		t.Fatalf("UpdateSettings: %v", err)
-	}
-	const existingYAML = "mixed-port: 7899\nsecret: keep-this-secret\ntun:\n  enable: false\n"
-	if err := store.SaveNodeConfig("node-a", existingYAML); err != nil {
-		t.Fatalf("SaveNodeConfig: %v", err)
-	}
-
-	for _, p := range []Proxy{
-		{Name: "same-vless-443", Mode: "proxy", Type: "vless", Server: "192.0.2.10", Port: 443, MachineCode: "__GLOBAL__", Enabled: true,
-			Extra: map[string]any{"uuid": "123e4567-e89b-12d3-a456-426614174000", "network": "tcp", "tls": true, "servername": "example.com"}},
-		{Name: "same-vless-8443", Mode: "proxy", Type: "vless", Server: "192.0.2.10", Port: 8443, MachineCode: "__GLOBAL__", Enabled: true,
-			Extra: map[string]any{"uuid": "123e4567-e89b-12d3-a456-426614174000", "network": "tcp", "tls": true, "servername": "example.com"}},
-	} {
-		proxy := p
-		if err := store.CreateProxy(&proxy); err != nil {
-			t.Fatalf("CreateProxy(%s): %v", proxy.Name, err)
-		}
-	}
-
-	app := &App{store: store}
-	if err := app.syncAuthorizedNodeConfigs(); err != nil {
-		t.Fatalf("syncAuthorizedNodeConfigs: %v", err)
-	}
-	got, err := store.GetNodeConfig("node-a")
-	if err != nil {
-		t.Fatalf("GetNodeConfig: %v", err)
-	}
-	if got == nil {
-		t.Fatal("node config missing after sync")
-	}
-	if !strings.Contains(got.YAML, "mixed-port: 7890") || strings.Contains(got.YAML, "&s5m_shared_proxy") || strings.Contains(got.YAML, "<<:") {
-		t.Fatalf("saved per-node YAML should contain expanded proxy fields, not merge aliases:\n%s", got.YAML)
-	}
-	for _, want := range []string{
-		"allow-lan: false",
-		"secret: keep-this-secret",
-		"same-vless-443",
-		"same-vless-8443",
-		"port: 443",
-		"port: 8443",
-		"uuid: 123e4567-e89b-12d3-a456-426614174000",
-		"servername: example.com",
-	} {
-		if !strings.Contains(got.YAML, want) {
-			t.Errorf("synced config lost %q:\n%s", want, got.YAML)
-		}
-	}
-	var doc map[string]any
-	if err := yaml.Unmarshal([]byte(got.YAML), &doc); err != nil {
-		t.Fatalf("synced YAML invalid: %v", err)
-	}
-	proxies, ok := doc["proxies"].([]any)
-	if !ok || len(proxies) != 2 {
-		t.Fatalf("synced proxies = %#v, want 2 entries", doc["proxies"])
-	}
-	wantPorts := []int{443, 8443}
-	wantNames := []string{"same-vless-443", "same-vless-8443"}
-	if output := os.Getenv("S5M_MIHOMO_TEST_CONFIG"); output != "" {
-		if err := os.WriteFile(output, []byte(got.YAML), 0o600); err != nil {
-			t.Fatalf("write Mihomo integration config: %v", err)
-		}
-	}
-	for i, raw := range proxies {
-		proxy, ok := raw.(map[string]any)
-		if !ok {
-			t.Fatalf("proxy %d has type %T", i, raw)
-		}
-		if proxy["name"] != wantNames[i] || proxy["port"] != wantPorts[i] || proxy["uuid"] != "123e4567-e89b-12d3-a456-426614174000" {
-			t.Errorf("proxy %d fields = %#v; want name=%q port=%d uuid=123e4567-e89b-12d3-a456-426614174000", i, proxy, wantNames[i], wantPorts[i])
-		}
-	}
+	if err:=store.UpdateSettings(map[string]string{"agent_machine_node-a":"agent-token","agent_mihomo_secret_node-a":"node-secret","tun_enable":"true"});err!=nil{t.Fatal(err)}
+	const existingYAML="mixed-port: 7899\nsecret: keep-this-secret\ntun:\n  enable: false\n"
+	if err:=store.SaveNodeConfig("node-a",existingYAML);err!=nil{t.Fatal(err)}
+	for _,p:=range []Proxy{
+		{Name:"same-vless-443",Mode:"proxy",Type:"vless",Server:"192.0.2.10",Port:443,MachineCode:"__GLOBAL__",Enabled:true,Extra:map[string]any{"uuid":"123e4567-e89b-12d3-a456-426614174000","network":"tcp","tls":true,"servername":"example.com"}},
+		{Name:"same-vless-8443",Mode:"proxy",Type:"vless",Server:"192.0.2.10",Port:8443,MachineCode:"__GLOBAL__",Enabled:true,Extra:map[string]any{"uuid":"123e4567-e89b-12d3-a456-426614174000","network":"tcp","tls":true,"servername":"example.com"}},
+	}{proxy:=p;if err:=store.CreateProxy(&proxy);err!=nil{t.Fatal(err)}}
+	app:=&App{store:store}
+	if err:=app.syncAuthorizedNodeConfigs();err!=nil{t.Fatal(err)}
+	got,err:=store.GetNodeConfig("node-a");if err!=nil{t.Fatal(err)}
+	if got==nil||got.YAML!=existingYAML{t.Fatalf("approved YAML must remain untouched: %+v",got)}
+	reason,err:=store.AgentPolicyReview("node-a");if err!=nil||reason==""{t.Fatalf("changed shared-proxy policy should require review: %q %v",reason,err)}
+	candidate,err:=app.BuildConfigForMachine("node-a");if err!=nil{t.Fatal(err)}
+	candidate,err=normalizeAgentProxyConfig(candidate);if err!=nil{t.Fatal(err)}
+	if !strings.Contains(candidate,"&s5m_shared_proxy")||!strings.Contains(candidate,"<<:"){t.Fatalf("candidate should preserve shared-proxy anchor until administrator review:\n%s",candidate)}
+	for _,want:=range []string{"same-vless-443","same-vless-8443","port: 443","port: 8443","uuid: 123e4567-e89b-12d3-a456-426614174000"}{if !strings.Contains(candidate,want){t.Errorf("candidate missing %q:\n%s",want,candidate)}}
 }
-
 func TestOpenStoreDoesNotCreateGlobalTUNSetting(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "tun-default.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
@@ -2877,39 +2782,34 @@ func TestPruneDanglingProxyReferencesCleansNestedGroupsAndRules(t *testing.T) {
 }
 
 func TestSyncAuthorizedNodeConfigsKeepsTUNDNSSettingsPerNode(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "node-tun-dns-isolation.db"))
-	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	store,err:=OpenStore(filepath.Join(t.TempDir(),"node-tun-dns-isolation.db"));if err!=nil{t.Fatal(err)}
 	defer store.db.Close()
-	if err := store.UpdateSettings(map[string]string{
-		"agent_machine_node-a": "token-a",
-		"agent_machine_node-b": "token-b",
-		"agent_mihomo_secret_node-a": "secret-a",
-		"agent_mihomo_secret_node-b": "secret-b",
-	}); err != nil { t.Fatalf("UpdateSettings: %v", err) }
-	configs := map[string]string{
-		"node-a": "secret: secret-a\ntun:\n  enable: false\ndns:\n  enable: true\n",
-		"node-b": "secret: secret-b\ntun:\n  enable: true\ndns:\n  enable: false\n",
+	if err:=store.UpdateSettings(map[string]string{"agent_machine_node-a":"token-a","agent_machine_node-b":"token-b","agent_mihomo_secret_node-a":"secret-a","agent_mihomo_secret_node-b":"secret-b"});err!=nil{t.Fatal(err)}
+	configs:=map[string]string{
+		"node-a":"secret: secret-a\ntun:\n  enable: false\ndns:\n  enable: true\n",
+		"node-b":"secret: secret-b\ntun:\n  enable: true\ndns:\n  enable: false\n",
 	}
-	for code, yamlText := range configs {
-		if err := store.SaveNodeConfig(code, yamlText); err != nil { t.Fatalf("SaveNodeConfig(%s): %v", code, err) }
+	for code,yamlText:=range configs{if err:=store.SaveNodeConfig(code,yamlText);err!=nil{t.Fatal(err)}}
+	app:=&App{store:store}
+	if err:=app.syncAuthorizedNodeConfigs();err!=nil{t.Fatal(err)}
+	for code,want:=range map[string]struct{tun,dns bool}{"node-a":{false,true},"node-b":{true,false}}{
+		saved,err:=store.GetNodeConfig(code);if err!=nil||saved==nil{t.Fatalf("GetNodeConfig(%s): %+v %v",code,saved,err)}
+		if saved.YAML!=configs[code]{t.Errorf("%s approved YAML was overwritten",code)}
+		var root map[string]any;if err:=yaml.Unmarshal([]byte(saved.YAML),&root);err!=nil{t.Fatal(err)}
+		tun:=root["tun"].(map[string]any);dns:=root["dns"].(map[string]any)
+		if tun["enable"]!=want.tun||dns["enable"]!=want.dns{t.Errorf("%s TUN/DNS settings changed: %#v %#v",code,tun,dns)}
 	}
-	app := &App{store: store}
-	if err := app.syncAuthorizedNodeConfigs(); err != nil { t.Fatalf("syncAuthorizedNodeConfigs: %v", err) }
-	for code, want := range map[string]struct{ tun, dns bool }{
-		"node-a": {tun: false, dns: true},
-		"node-b": {tun: true, dns: false},
-	} {
-		saved, err := store.GetNodeConfig(code)
-		if err != nil || saved == nil { t.Fatalf("GetNodeConfig(%s): saved=%+v err=%v", code, saved, err) }
-		var root map[string]any
-		if err := yaml.Unmarshal([]byte(saved.YAML), &root); err != nil { t.Fatalf("decode %s YAML: %v", code, err) }
-		tun, tunOK := root["tun"].(map[string]any)
-		var gotTUN any
-		if tunOK { gotTUN = tun["enable"] }
-		if !tunOK || gotTUN != want.tun { t.Errorf("%s TUN enable=%#v, want %v", code, gotTUN, want.tun) }
-		dns, dnsOK := root["dns"].(map[string]any)
-		var gotDNS any
-		if dnsOK { gotDNS = dns["enable"] }
-		if !dnsOK || gotDNS != want.dns { t.Errorf("%s DNS enable=%#v, want %v", code, gotDNS, want.dns) }
-	}
+}
+
+
+func TestSyncAuthorizedNodeConfigsDoesNotCreateUnapprovedInitialPolicy(t *testing.T) {
+	store,err:=OpenStore(filepath.Join(t.TempDir(),"node-config-initial-review.db"));if err!=nil{t.Fatal(err)}
+	defer store.db.Close()
+	if err:=store.UpdateSettings(map[string]string{"agent_machine_new-agent":"token","agent_mihomo_secret_new-agent":"secret"});err!=nil{t.Fatal(err)}
+	app:=&App{store:store}
+	if err:=app.syncAuthorizedNodeConfigs();err!=nil{t.Fatal(err)}
+	cfg,err:=store.GetNodeConfig("new-agent");if err!=nil{t.Fatal(err)}
+	if cfg!=nil{t.Fatalf("first managed policy must not be auto-created or approved: %+v",cfg)}
+	reason,err:=store.AgentPolicyReview("new-agent")
+	if err!=nil||reason==""{t.Fatalf("new Agent must require explicit initial policy review: %q %v",reason,err)}
 }

@@ -187,8 +187,11 @@ func TestAgentSmartDNSSharedModeSeparatesDomesticInternationalAndControllerDNS(t
 		}
 	}
 	rules := asStringList(doc["rules"])
-	if !hasString(rules, "DOMAIN-SUFFIX,v2net.cc,DIRECT") {
-		t.Errorf("controller domain must retain its direct control-plane route, got %#v", rules)
+	if !hasString(rules, "DOMAIN,bind.v2net.cc,DIRECT") {
+		t.Errorf("only the exact controller bind host must retain a direct control-plane route, got %#v", rules)
+	}
+	if hasString(rules, "DOMAIN-SUFFIX,v2net.cc,DIRECT") {
+		t.Errorf("the whole parent domain must not bypass proxy routing: %#v", rules)
 	}
 	if !hasString(rules, "MATCH,REJECT") {
 		t.Errorf("shared-mode configuration must remain fail-closed when no explicit route matches, got %#v", rules)

@@ -82,6 +82,7 @@ func TestIsInternalSettingKey(t *testing.T) {
 		"agent_command_result_abc",
 		"agent_lastseen_abc",
 		"agent_status_abc",
+		"agent_policy_review_abc",
 		"mihomo_secret_controller",
 		"tun_enable",
 		"smartdns_routing_config",
@@ -1898,4 +1899,38 @@ func TestHandleSetMachineSmartDNSRoutingRejectsPerClientUntilFieldAcceptance(t *
 	(&App{store:store}).handleSetMachineSmartDNSRouting(rec,req)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "现场验收") { t.Fatalf("per-client policy must remain disabled until field acceptance, status=%d body=%s",rec.Code,rec.Body.String()) }
 	if _, err := store.GetSetting("smartdns_routing_config_node-a"); err == nil { t.Fatal("rejected per-client policy was persisted") }
+}
+
+
+func TestGetNodeConfigReturnsInitialCandidateWithoutPersistingApproval(t *testing.T) {
+	app,machineCode,_:=websocketTestApp(t)
+	req:=httptest.NewRequest(http.MethodGet,"/api/v1/nodes/"+machineCode+"/config",nil)
+	req.SetPathValue("code",machineCode)
+	recorder:=httptest.NewRecorder()
+	app.handleGetNodeConfig(recorder,req)
+	if recorder.Code!=http.StatusOK{t.Fatalf("GET node config status=%d body=%s",recorder.Code,recorder.Body.String())}
+	var cfg NodeConfig
+	if err:=json.Unmarshal(recorder.Body.Bytes(),&cfg);err!=nil{t.Fatal(err)}
+	if !cfg.NeedsReview||cfg.ReviewReason==""||strings.TrimSpace(cfg.YAML)==""{
+		t.Fatalf("initial candidate must be visible but explicitly unapproved: %+v",cfg)
+	}
+	stored,err:=app.store.GetNodeConfig(machineCode);if err!=nil{t.Fatal(err)}
+	if stored!=nil{t.Fatalf("GET must not persist or approve initial managed YAML: %+v",stored)}
+}
+
+
+func TestSaveNodeConfigExplicitApprovalClearsPolicyReviewGate(t *testing.T) {
+	app,machineCode,_:=websocketTestApp(t)
+	if err:=app.store.SetAgentPolicyReview(machineCode,"proxy authorization changed");err!=nil{t.Fatal(err)}
+	yamlText:="mixed-port: 7890\nsecret: approved-secret\nmode: rule\ntun:\n  enable: false\ndns:\n  enable: true\n"
+	body,err:=json.Marshal(map[string]string{"config_yaml":yamlText});if err!=nil{t.Fatal(err)}
+	req:=httptest.NewRequest(http.MethodPut,"/api/v1/nodes/"+machineCode+"/config",strings.NewReader(string(body)))
+	req.SetPathValue("code",machineCode)
+	recorder:=httptest.NewRecorder()
+	app.handleSaveNodeConfig(recorder,req)
+	if recorder.Code!=http.StatusOK{t.Fatalf("save status=%d body=%s",recorder.Code,recorder.Body.String())}
+	reason,err:=app.store.AgentPolicyReview(machineCode)
+	if err!=nil||reason!=""{t.Fatalf("explicit save did not clear review gate: reason=%q err=%v",reason,err)}
+	stored,err:=app.store.GetNodeConfig(machineCode)
+	if err!=nil||stored==nil||!strings.Contains(stored.YAML,"approved-secret"){t.Fatalf("explicitly approved YAML not stored: %+v err=%v",stored,err)}
 }

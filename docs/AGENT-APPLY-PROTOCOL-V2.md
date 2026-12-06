@@ -1,0 +1,94 @@
+# Agent Apply Protocol v2
+
+This document defines the wire contract shared by S5M-Master and S5M-Agent-SmartDNS. It is a protocol contract, not a claim that both implementations are complete.
+
+## Identity and target binding
+
+- The authenticated WebSocket credential resolves to exactly one stable Agent identity (agent_id); machine_code remains a compatibility/display key, not an operator-selectable Apply target.
+- A policy draft belongs to one Agent identity.
+- An Apply transaction is created for one Agent identity and one immutable payload snapshot.
+- The Agent identity in the authenticated session is authoritative. A payload cannot nominate a different target.
+- Batch Apply creates one independent transaction, generation, request ID, and digest set per Agent. No snapshot is reused across Agents.
+
+## Master to Agent: config.sync
+
+Required fields:
+
+| Field | Type | Meaning |
+|---|---|---|
+| type | string | config.sync |
+| id | string | Unique request/transaction ID |
+| config_generation | uint64 | Strictly increasing generation for this Agent |
+| sha256 | lowercase hex SHA-256 | Digest of exact Mihomo YAML bytes |
+| yaml | string | Exact Mihomo YAML bytes represented as UTF-8 |
+
+Optional SmartDNS fields are an atomic pair: smartdns_sha256 and smartdns_yaml. They must both be present or both absent. Per-client ingress contract, when required, is bound to the same transaction and digest set.
+
+Reject empty IDs, zero generations, malformed digests, missing payloads, partial SmartDNS pairs, oversized payloads, unknown schema versions, and any payload whose digest does not match its exact bytes.
+
+## Agent durable transaction
+
+Before mutating runtime files, Agent must persist:
+- schema version and image capability;
+- highest seen generation;
+- pending generation and request ID;
+- pending Mihomo and optional SmartDNS digests;
+- source runtime mode and transaction phase.
+
+Generation must be strictly greater than the persisted highest generation. Failed or interrupted generations are never reused.
+
+The Agent then validates and applies the complete transaction atomically, runs capability-specific readiness probes, and records local Applied state. Applied means the local transaction committed; it does not mean Master acknowledged it or the policy is activated.
+
+## Agent to Master: config.ack
+
+Required fields:
+
+| Field | Type | Meaning |
+|---|---|---|
+| type | string | config.ack |
+| id | string | Exact transaction ID |
+| config_generation | uint64 | Exact generation received |
+| apply_state | enum | applied, failed, or unchanged |
+| applied_sha256 | string | Actual local Mihomo digest, empty on failure when unavailable |
+| smartdns_applied_sha256 | string | Actual local SmartDNS digest or empty |
+| rollback_state | enum | Explicit transaction rollback outcome |
+| message | string | Bounded, sanitized diagnostic |
+
+Master must authenticate the socket identity, match the exact pending transaction, generation, request ID, and digest set, and persist the ACK transactionally. Duplicate ACKs are idempotent only when every immutable result field matches. Conflicting ACKs are rejected and audited. A stale, future, replayed, or cross-Agent ACK is rejected.
+
+## Master response: config.acknowledged
+
+Master responds only after durable persistence:
+
+- type: config.acknowledged
+- id: exact request ID
+- config_generation: exact generation
+- ok: boolean
+- message: bounded diagnostic
+
+Agent must persist the acknowledgement before attempting activation. Missing or invalid response leaves the transaction pending and must be recoverable on reconnect; it must not silently mark the policy Managed.
+
+## Activation and recovery
+
+- Applied: local transaction and readiness probes succeeded.
+- Acknowledged: Master durably recorded the exact Applied result.
+- Activated: Agent persisted the acknowledged generation as the active Managed policy after all capability-specific gates passed.
+- Managed is permitted only when Applied = Acknowledged = Activated for the same generation and the active digest equals the verified last-known-good digest.
+- Failed first activation may return to Bootstrap Direct only if the Agent has never been Managed and rollback is proven.
+- After any prior Managed activation, failed recovery must restore and verify the exact last-known-good snapshot or enter Locked. No implicit unrestricted DIRECT fallback.
+- Rollback is a new, higher generation and a new transaction, never a generation rewind.
+
+## Required integration tests
+
+1. Valid first Bootstrap-to-Managed apply.
+2. Valid Managed-to-new-Managed apply.
+3. Applied ACK followed by Master persistence failure.
+4. Duplicate identical ACK and conflicting duplicate ACK.
+5. Wrong Agent identity, request ID, generation, or digest.
+6. Generation replay and downgrade.
+7. Disconnect before apply, after apply, after ACK send, and after Master persistence.
+8. Restart with a pending journal and restart with corrupt journal.
+9. LKG restored and verified; LKG missing, corrupt, or digest-mismatched.
+10. SmartDNS, No-SmartDNS, RouterOS AMD64 and ARM64 capability-specific gates.
+
+No implementation is considered complete until both repositories implement this contract and these tests run against the final paired commits.

@@ -546,14 +546,19 @@ type agentWSConnection struct {
 }
 
 type agentWSMessage struct {
-	Type          string         `json:"type"`
-	ID            string         `json:"id,omitempty"`
-	Status        map[string]any `json:"status,omitempty"`
-	ConfigHash    string         `json:"config_sha256,omitempty"`
-	SmartDNSHash  string         `json:"smartdns_config_sha256,omitempty"`
-	CommandStatus string         `json:"command_status,omitempty"`
-	Message       string         `json:"message,omitempty"`
-	Config        string         `json:"config,omitempty"`
+	Type                    string         `json:"type"`
+	ID                      string         `json:"id,omitempty"`
+	Status                  map[string]any `json:"status,omitempty"`
+	ConfigHash              string         `json:"config_sha256,omitempty"`
+	SmartDNSHash            string         `json:"smartdns_config_sha256,omitempty"`
+	ConfigGeneration        uint64         `json:"config_generation,omitempty"`
+	ApplyState              string         `json:"apply_state,omitempty"`
+	AppliedSHA256           string         `json:"applied_sha256,omitempty"`
+	SmartDNSAppliedSHA256   string         `json:"smartdns_applied_sha256,omitempty"`
+	RollbackState           string         `json:"rollback_state,omitempty"`
+	CommandStatus           string         `json:"command_status,omitempty"`
+	Message                 string         `json:"message,omitempty"`
+	Config                  string         `json:"config,omitempty"`
 }
 
 // rejectDuplicateAgentJSONMembers rejects ambiguous object members before
@@ -1291,7 +1296,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 				fmt.Printf("agent_ws: request received machine_code=%q type=%q id=%q\n", machineCode, msg.Type, msg.ID)
 			}
 		}
-		if msg.Type == "config.request" || msg.Type == "command.request" || msg.Type == "command.ack" {
+		if msg.Type == "config.request" || msg.Type == "command.request" || msg.Type == "command.ack" || msg.Type == "config.ack" {
 			// Serialize each node's operation with revocation, but never hold the
 			// process-wide session mutex across credential or configuration DB I/O.
 			unlockNode := a.lockAgentWSCommand(machineCode)
@@ -1316,6 +1321,8 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 				err = a.sendAgentWSCommand(conn, machineCode, msg.ID)
 			case "command.ack":
 				err = a.ackAgentWSCommand(machineCode, msg.ID, msg.CommandStatus, msg.Message, msg.Config)
+			case "config.ack":
+				err = a.ackAgentWSApply(machineCode, msg)
 			}
 			unlockNode()
 			if err != nil {
@@ -1332,6 +1339,13 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			if msg.Type == "command.ack" {
 				if err := writeAgentWSJSON(conn, machineCode, map[string]any{"type": "command.acknowledged", "id": msg.ID, "ok": true}); err != nil {
+					return
+				}
+			} else if msg.Type == "config.ack" {
+				if err := writeAgentWSJSON(conn, machineCode, map[string]any{
+					"type": "config.acknowledged", "id": msg.ID,
+					"config_generation": msg.ConfigGeneration, "ok": true,
+				}); err != nil {
 					return
 				}
 			}
@@ -1432,6 +1446,16 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 
 // sendAgentWSConfig returns only the configuration assigned to the authenticated machine.
 func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, clientHash, clientSmartDNSHash string) error {
+	reviewReason, reviewErr := a.store.AgentPolicyReview(machineCode)
+	if reviewErr != nil { return reviewErr }
+	if reviewReason != "" {
+		return fmt.Errorf("Agent %s 的策略授权或路由输入已变化，必须先由管理员复核并显式保存节点配置：%s", machineCode, reviewReason)
+	}
+	approvedConfig, configErr := a.store.GetNodeConfig(machineCode)
+	if configErr != nil { return configErr }
+	if approvedConfig == nil || strings.TrimSpace(approvedConfig.YAML) == "" {
+		return fmt.Errorf("Agent %s 尚无管理员明确保存的 Managed YAML；保持 Bootstrap Direct，拒绝自动生成并 Apply 默认策略", machineCode)
+	}
 	ingressContract, readinessErr := a.smartDNSIngressContractForMachine(machineCode)
 	usedProvisioningContract := false
 	if readinessErr != nil {
@@ -1605,6 +1629,12 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 	if ingressContract != nil {
 		smartDNSYAML = generatedPerClientSmartDNS
 	}
+	if !agentRuntimeSupportsSmartDNS(runtimeStatus) {
+		if ingressContract != nil {
+			return fmt.Errorf("Agent 镜像明确不包含可用 SmartDNS，拒绝发布依赖 SmartDNS 的 per-client ingress 策略")
+		}
+		smartDNSYAML = ""
+	}
 	if len(smartDNSYAML) > 8<<10 {
 		return fmt.Errorf("主控端 SmartDNS 配置超过 8 KiB 限制")
 	}
@@ -1616,24 +1646,86 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 	if err := a.store.UpdateSettings(map[string]string{"agent_config_requested_at_" + machineCode: strconv.FormatInt(time.Now().Unix(), 10)}); err != nil {
 		return err
 	}
-	if ingressContract == nil && clientHash == hash && (smartDNSHash == "" || clientSmartDNSHash == smartDNSHash) {
-		if err := writeAgentWSJSON(conn, machineCode, map[string]any{
-			"type": "config.unchanged", "id": requestID, "sha256": hash,
-			"smartdns_sha256": smartDNSHash,
-		}); err != nil {
-			return fmt.Errorf("发送配置未变更确认失败: %w", err)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	pending, err := a.store.PendingAgentApplySnapshot(ctx, machineCode)
+	if err != nil { return err }
+	if pending == nil {
+		terminal, terminalErr := a.store.AgentApplyTransactionByRequestID(ctx, machineCode, requestID)
+		if terminalErr != nil { return terminalErr }
+		if terminal != nil && (terminal.State == "acknowledged" || terminal.State == "failed") {
+			responseType := "config.acknowledged"
+			response := map[string]any{
+				"type": responseType, "id": requestID, "config_generation": terminal.Generation,
+				"ok": true, "sha256": terminal.SHA256, "smartdns_sha256": terminal.SmartDNSSHA256,
+				"applied_sha256": terminal.AppliedSHA256,
+				"smartdns_applied_sha256": terminal.AppliedSmartDNSSHA256,
+				"apply_state": terminal.State, "rollback_state": terminal.RollbackState,
+				"message": terminal.Message,
+			}
+			if terminal.State == "failed" {
+				response["type"] = "config.failed"
+				response["ok"] = false
+			}
+			if err := writeAgentWSJSON(conn, machineCode, response); err != nil {
+				return fmt.Errorf("发送 Agent Apply 终态恢复响应失败: %w", err)
+			}
+			return nil
 		}
-		fmt.Printf("agent_ws: config unchanged machine_code=%q request_id=%q sha256=%s smartdns_sha256=%s\n", machineCode, requestID, hash, smartDNSHash)
-		return nil
 	}
-	payload := map[string]any{"type": "config.sync", "id": requestID, "sha256": hash, "yaml": yml}
+	var snapshot *AgentApplySnapshot
+	if pending != nil {
+		if pending.RequestID != requestID {
+			return fmt.Errorf("Agent 存在未完成 generation=%d 的 Apply；当前 request ID 不匹配，拒绝覆盖", pending.Generation)
+		}
+		snapshot = pending
+	} else {
+		active, activeErr := a.store.LatestAcknowledgedAgentApplySnapshot(ctx, machineCode)
+		if activeErr != nil { return activeErr }
+		if ingressContract == nil && active != nil && active.IngressContractJSON == "{}" &&
+			clientHash == active.SHA256 && hash == active.SHA256 &&
+			clientSmartDNSHash == active.SmartDNSSHA256 && smartDNSHash == active.SmartDNSSHA256 {
+			if err := writeAgentWSJSON(conn, machineCode, map[string]any{
+				"type": "config.unchanged", "id": requestID, "sha256": active.SHA256,
+				"smartdns_sha256": active.SmartDNSSHA256, "config_generation": active.Generation,
+			}); err != nil {
+				return fmt.Errorf("发送配置未变更确认失败: %w", err)
+			}
+			fmt.Printf("agent_ws: config unchanged machine_code=%q request_id=%q generation=%d sha256=%s smartdns_sha256=%s\\n", machineCode, requestID, active.Generation, active.SHA256, active.SmartDNSSHA256)
+			return nil
+		}
+		ingressJSON := "{}"
+		if ingressContract != nil {
+			encoded, marshalErr := json.Marshal(ingressContract)
+			if marshalErr != nil { return fmt.Errorf("序列化 Agent ingress contract 失败: %w", marshalErr) }
+			ingressJSON = string(encoded)
+		}
+		snapshot, err = a.store.PrepareAgentApplySnapshot(ctx, machineCode, requestID, yml, smartDNSYAML, ingressJSON)
+		if err != nil { return err }
+	}
+	// A pending snapshot is immutable. Redeliver its exact bytes and ingress
+	// contract even if the operator has since edited the desired configuration.
+	yml, hash = snapshot.YAML, snapshot.SHA256
+	smartDNSYAML, smartDNSHash = snapshot.SmartDNSYAML, snapshot.SmartDNSSHA256
+	ingressContract = nil
+	if strings.TrimSpace(snapshot.IngressContractJSON) != "" && snapshot.IngressContractJSON != "{}" {
+		var saved SmartDNSAgentIngressContract
+		if err := json.Unmarshal([]byte(snapshot.IngressContractJSON), &saved); err != nil {
+			return fmt.Errorf("持久化 Agent ingress contract 已损坏: %w", err)
+		}
+		ingressContract = &saved
+	}
+	payload := map[string]any{
+		"type": "config.sync", "id": snapshot.RequestID, "config_generation": snapshot.Generation,
+		"sha256": hash, "yaml": yml,
+	}
 	if smartDNSHash != "" {
 		payload["smartdns_sha256"] = smartDNSHash
 		payload["smartdns_yaml"] = smartDNSYAML
 	}
 	if ingressContract != nil {
 		if strings.TrimSpace(smartDNSYAML) == "" {
-			return fmt.Errorf("per-client ingress 已就绪，但缺少主控托管的 SmartDNS 配置；拒绝只发布 Mihomo 配置")
+			return fmt.Errorf("per-client ingress 已就绪，但持久化快照缺少 SmartDNS 配置；拒绝只发布 Mihomo 配置")
 		}
 		payload["ingress_contract"] = ingressContract
 	}
@@ -1641,6 +1733,24 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 		return fmt.Errorf("发送配置失败: %w", err)
 	}
 	fmt.Printf("agent_ws: config delivered machine_code=%q request_id=%q bytes=%d sha256=%s smartdns_bytes=%d smartdns_sha256=%s\n", machineCode, requestID, len(yml), hash, len(smartDNSYAML), smartDNSHash)
+	return nil
+}
+
+// ackAgentWSApply binds the receipt to the authenticated WebSocket machine identity.
+func (a *App) ackAgentWSApply(machineCode string, msg agentWSMessage) error {
+	if msg.ConfigGeneration == 0 || strings.TrimSpace(msg.ID) == "" {
+		return fmt.Errorf("Agent Apply ACK 缺少 generation 或 request ID")
+	}
+	message := sanitizeAgentWebSocketText(msg.Message)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := a.store.AckAgentApply(ctx, machineCode, msg.ID, msg.ConfigGeneration,
+		msg.ApplyState, msg.AppliedSHA256, msg.SmartDNSAppliedSHA256,
+		msg.RollbackState, message); err != nil {
+		return fmt.Errorf("持久化 Agent Apply ACK 失败: %w", err)
+	}
+	fmt.Printf("agent_ws: config ack durably persisted machine_code=%q generation=%d request_id=%q state=%q\\n",
+		machineCode, msg.ConfigGeneration, msg.ID, msg.ApplyState)
 	return nil
 }
 

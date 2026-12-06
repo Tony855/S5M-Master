@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -219,6 +220,9 @@ func TestConfigTransactionRestoresAllSnapshotsWhenMihomoReloadFails(t *testing.T
 	if err == nil {
 		t.Fatal("expected injected Mihomo reload failure")
 	}
+	if got := configTransactionRollbackState(err); got != "succeeded" {
+		t.Fatalf("actual transaction rollback must report succeeded after restoring files and reloading old Mihomo: got %q, err=%v", got, err)
+	}
 	assertFile := func(name string, want []byte) {
 		t.Helper()
 		got, readErr := os.ReadFile(filepath.Join(dir, name))
@@ -275,6 +279,9 @@ func TestConfigTransactionRestoresSmartDNSAndManagedCIDRsWhenDNSHealthFails(t *t
 	if err == nil {
 		t.Fatal("expected injected SmartDNS health-check failure")
 	}
+	if got := configTransactionRollbackState(err); got != "succeeded" {
+		t.Fatalf("actual joint rollback must report succeeded after restoring SmartDNS and Mihomo: got %q, err=%v", got, err)
+	}
 	for name, want := range map[string][]byte{
 		"config.yaml":                  []byte("old-mihomo"),
 		"controller-route-cidrs.json":  []byte("[\"192.0.2.10/32\"]"),
@@ -322,6 +329,9 @@ func TestConfigTransactionReportsSmartDNSRollbackRestartFailure(t *testing.T) {
 	err := applyAgentConfigTransaction([]byte("controller-candidate"), []byte("smartdns-candidate"), true, "")
 	if err == nil {
 		t.Fatal("expected rollback restart failure to be returned")
+	}
+	if got := configTransactionRollbackState(err); got != "failed" {
+		t.Fatalf("actual rollback must report failed when restoring SmartDNS restart fails: got %q, err=%v", got, err)
 	}
 	if !strings.Contains(err.Error(), "重启回滚后的 SmartDNS 失败") {
 		t.Fatalf("error should identify SmartDNS rollback restart failure, got: %v", err)
@@ -1129,5 +1139,20 @@ func TestRouterOSCapabilityGuardRunsAtSharedTransactionBoundary(t *testing.T) {
 	}
 	if applyCalled {
 		t.Fatal("SmartDNS apply ran before RouterOS capability validation")
+	}
+}
+
+
+func TestConfigTransactionRollbackStateReportsOnlyObservedOutcomes(t *testing.T) {
+	if got := configTransactionRollbackState(errors.New("failure before rollback")); got != "not_reported" {
+		t.Fatalf("unclassified failure state = %q, want not_reported", got)
+	}
+	wrappedSuccess := fmt.Errorf("outer context: %w", &configTransactionRollbackError{cause: errors.New("apply failed"), state: "succeeded"})
+	if got := configTransactionRollbackState(wrappedSuccess); got != "succeeded" {
+		t.Fatalf("wrapped rollback success state = %q, want succeeded", got)
+	}
+	wrappedFailure := fmt.Errorf("outer context: %w", &configTransactionRollbackError{cause: errors.New("apply and rollback failed"), state: "failed"})
+	if got := configTransactionRollbackState(wrappedFailure); got != "failed" {
+		t.Fatalf("wrapped rollback failure state = %q, want failed", got)
 	}
 }

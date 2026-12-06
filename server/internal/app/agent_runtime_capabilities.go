@@ -112,6 +112,26 @@ func decodeAgentRuntimeCapabilitySnapshot(raw string) (map[string]any, error) {
 	return status, nil
 }
 
+// agentRuntimeSupportsSmartDNS preserves compatibility with older Agents that
+// omit capability telemetry, but never sends SmartDNS payloads to an image that
+// explicitly reports the binary or control plane unavailable.
+func agentRuntimeSupportsSmartDNS(status map[string]any) bool {
+	if status == nil { return true }
+	imageIncluded, imageReported := status["smartdns_image_included"].(bool)
+	controlSupported, controlReported := status["smartdns_control_supported"].(bool)
+	if imageReported && !imageIncluded { return false }
+	if controlReported && !controlSupported { return false }
+	// A temporarily unavailable daemon in an image that includes and supports
+	// SmartDNS is a readiness failure, not a capability downgrade. Keep the
+	// SmartDNS payload in the transaction so the Agent can restart/probe it or
+	// reject the joint Apply; never silently convert it into Mihomo-only policy.
+	if imageReported && controlReported && imageIncluded && controlSupported { return true }
+	if available, reported := status["smartdns_available"].(bool); reported && !available {
+		return false
+	}
+	return true
+}
+
 // applyAgentRuntimeCapabilities changes only the per-delivery YAML. The
 // operator's saved node YAML remains untouched, so capability policy does not
 // silently rewrite an independently managed node configuration.

@@ -73,8 +73,9 @@ func TestNormalizeRouterOSRuntimeYAMLForcesAgentControlPlaneDNS(t *testing.T) {
   enable: false
   listen: 0.0.0.0:53
   nameserver-policy:
-    +.v2net.cc:
-      - tls://1.1.1.1
+    bind.v2net.cc:
+      - tls://223.5.5.5
+      - tls://223.6.6.6
   fake-ip-filter-mode: whitelist
   fake-ip-filter: []
 rules:
@@ -108,7 +109,7 @@ tun:
 	if !ok {
 		t.Fatalf("dns.nameserver-policy is not a mapping: %#v", dns["nameserver-policy"])
 	}
-	if got := fmt.Sprint(policy["+.v2net.cc"]); got != "[tls://223.5.5.5 tls://223.6.6.6]" {
+	if got := fmt.Sprint(policy["bind.v2net.cc"]); got != "[tls://223.5.5.5 tls://223.6.6.6]" {
 		t.Fatalf("v2net.cc DNS policy = %s", got)
 	}
 
@@ -123,7 +124,7 @@ tun:
 		}
 	}
 	for _, rule := range []string{
-		"DOMAIN-SUFFIX,v2net.cc,DIRECT",
+		"DOMAIN,bind.v2net.cc,DIRECT",
 		"IP-CIDR,223.5.5.5/32,DIRECT,no-resolve",
 		"IP-CIDR,223.6.6.6/32,DIRECT,no-resolve",
 	} {

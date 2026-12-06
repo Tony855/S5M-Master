@@ -127,3 +127,23 @@ func TestDecodeAgentRuntimeCapabilitySnapshotRejectsAmbiguousAndStaleJSON(t *tes
 		}
 	}
 }
+
+
+func TestAgentRuntimeSupportsSmartDNSHonorsExplicitNoSmartDNSCapability(t *testing.T) {
+	cases := []struct {
+		name string
+		status map[string]any
+		want bool
+	}{
+		{name:"legacy capability omitted",status:map[string]any{"runtime_platform":"linux_container"},want:true},
+		{name:"SmartDNS image ready",status:map[string]any{"smartdns_image_included":true,"smartdns_available":true,"smartdns_control_supported":true},want:true},
+		{name:"no SmartDNS image",status:map[string]any{"smartdns_image_included":false,"smartdns_available":false,"smartdns_control_supported":false},want:false},
+		{name:"daemon unavailable but capability supported",status:map[string]any{"smartdns_image_included":true,"smartdns_available":false,"smartdns_control_supported":true},want:true},
+		{name:"control unsupported",status:map[string]any{"smartdns_image_included":true,"smartdns_available":true,"smartdns_control_supported":false},want:false},
+	}
+	for _,tc:=range cases {
+		t.Run(tc.name,func(t *testing.T){
+			if got:=agentRuntimeSupportsSmartDNS(tc.status);got!=tc.want{t.Fatalf("agentRuntimeSupportsSmartDNS()=%v want %v",got,tc.want)}
+		})
+	}
+}

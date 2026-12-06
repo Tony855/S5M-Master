@@ -2050,53 +2050,6 @@ func TestAgentWebSocketHelpersRefreshExpiredDeadlines(t *testing.T) {
 	}
 }
 
-func TestMergeConfigFailsClosedWhenGeoIPBootstrapValidationFails(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("MIHOMO_HOME", home)
-	t.Setenv("S5M_ROUTEROS", "1")
-	binDir := filepath.Join(home, "bin")
-	if err := os.MkdirAll(binDir, 0700); err != nil { t.Fatal(err) }
-	fakeMihomo := filepath.Join(binDir, "mihomo")
-	script := "#!/bin/sh\necho \"can't initial GeoIP: can't download MMDB: EOF\" >&2\nexit 1\n"
-	if err := os.WriteFile(fakeMihomo, []byte(script), 0700); err != nil { t.Fatal(err) }
-
-	oldConfig := []byte(`secret: old-secret
-tun:
-  enable: true
-dns:
-  enable: true
-rules:
-  - MATCH,REJECT
-`)
-	newConfig := []byte(`secret: incoming-secret
-tun:
-  enable: true
-dns:
-  enable: true
-fallback-filter:
-  geoip: true
-  geoip-code: CN
-rules:
-  - DOMAIN,example.test,REJECT
-  - MATCH,REJECT
-`)
-	mainPath := mihomoConfigPath()
-	if err := os.WriteFile(mainPath, oldConfig, 0600); err != nil { t.Fatal(err) }
-
-	changed, err := mergeConfig(newConfig)
-	if err == nil || changed {
-		t.Fatalf("MMDB validation failure must fail closed: changed=%v err=%v", changed, err)
-	}
-	got, readErr := os.ReadFile(mainPath)
-	if readErr != nil { t.Fatal(readErr) }
-	if string(got) != string(oldConfig) {
-		t.Fatalf("failed validation replaced the active config:\\n%s", got)
-	}
-	if _, statErr := os.Stat(mainPath + ".tmp"); !os.IsNotExist(statErr) {
-		t.Fatalf("failed validation left a candidate file: stat err=%v", statErr)
-	}
-}
-
 func TestSafeMihomoValidationDiagnosticRedactsSecretsAndPaths(t *testing.T) {
 	got := safeMihomoValidationDiagnostic([]byte("error loading /opt/s5m-agent/data/config.yaml secret: abc123\ncan't download MMDB: EOF"))
 	if strings.Contains(got, "/opt/s5m-agent") || strings.Contains(got, "abc123") {
@@ -2115,14 +2068,16 @@ func TestSetCentralRouteExclusionsKeepsCurrentManagedCIDRWithoutChange(t *testin
 	}
 	cfg := map[string]interface{}{
 		"dns": map[string]interface{}{
+			"respect-rules": true,
+			"proxy-server-nameserver": []interface{}{"tls://223.5.5.5", "tls://223.6.6.6"},
 			"fake-ip-filter-mode": "blacklist",
 			"fake-ip-filter": []interface{}{"v2net.cc", "*.v2net.cc", "+.v2net.cc", "bind.v2net.cc"},
 			"nameserver-policy": map[string]interface{}{
-				"+.v2net.cc": []interface{}{"tls://223.5.5.5", "tls://223.6.6.6"},
+				"bind.v2net.cc": []interface{}{"tls://223.5.5.5", "tls://223.6.6.6"},
 			},
 		},
 		"rules": []interface{}{
-			"DOMAIN-SUFFIX,v2net.cc,DIRECT",
+			"DOMAIN,bind.v2net.cc,DIRECT",
 			"IP-CIDR,223.5.5.5/32,DIRECT,no-resolve",
 			"IP-CIDR,223.6.6.6/32,DIRECT,no-resolve",
 			"MATCH,Proxy",
@@ -2188,7 +2143,7 @@ func TestEnsureV2NetDirectRulePrecedesMatchAndIsIdempotent(t *testing.T) {
 		t.Fatal("expected v2net.cc direct rule to be inserted")
 	}
 	rules := cfg["rules"].([]interface{})
-	if len(rules) != 3 || rules[1] != "DOMAIN-SUFFIX,v2net.cc,DIRECT" || rules[2] != "MATCH,Proxy" {
+	if len(rules) != 3 || rules[0] != "DOMAIN,bind.v2net.cc,DIRECT" || rules[2] != "MATCH,Proxy" {
 		t.Fatalf("unexpected rule order: %#v", rules)
 	}
 	if ensureV2NetDirectRule(cfg) {
@@ -2202,7 +2157,7 @@ func TestEnsureV2NetDirectRuleAddsRulesWhenMissing(t *testing.T) {
 		t.Fatal("expected direct rule to be added when rules block is missing")
 	}
 	rules, ok := cfg["rules"].([]interface{})
-	if !ok || len(rules) != 1 || rules[0] != "DOMAIN-SUFFIX,v2net.cc,DIRECT" {
+	if !ok || len(rules) != 1 || rules[0] != "DOMAIN,bind.v2net.cc,DIRECT" {
 		t.Fatalf("unexpected rules: %#v", cfg["rules"])
 	}
 }
@@ -2211,7 +2166,7 @@ func TestEnsureV2NetDirectRuleMovesRuleBeforeMatch(t *testing.T) {
 	cfg := map[string]interface{}{
 		"rules": []interface{}{
 			"MATCH,Proxy",
-			"DOMAIN-SUFFIX,v2net.cc,DIRECT",
+			"DOMAIN,bind.v2net.cc,DIRECT",
 			"DOMAIN,example.com,DIRECT",
 		},
 	}
@@ -2219,7 +2174,7 @@ func TestEnsureV2NetDirectRuleMovesRuleBeforeMatch(t *testing.T) {
 		t.Fatal("expected misplaced direct rule to be moved before MATCH")
 	}
 	rules := cfg["rules"].([]interface{})
-	if len(rules) != 3 || rules[0] != "DOMAIN-SUFFIX,v2net.cc,DIRECT" || rules[1] != "MATCH,Proxy" || rules[2] != "DOMAIN,example.com,DIRECT" {
+	if len(rules) != 3 || rules[0] != "DOMAIN,bind.v2net.cc,DIRECT" || rules[1] != "MATCH,Proxy" || rules[2] != "DOMAIN,example.com,DIRECT" {
 		t.Fatalf("unexpected rule order after repair: %#v", rules)
 	}
 	if ensureV2NetDirectRule(cfg) {
@@ -2230,9 +2185,9 @@ func TestEnsureV2NetDirectRuleMovesRuleBeforeMatch(t *testing.T) {
 func TestEnsureV2NetDirectRuleDeduplicatesExistingRules(t *testing.T) {
 	cfg := map[string]interface{}{
 		"rules": []interface{}{
-			"DOMAIN-SUFFIX,v2net.cc,DIRECT",
+			"DOMAIN,bind.v2net.cc,DIRECT",
 			"DOMAIN,example.com,DIRECT",
-			"DOMAIN-SUFFIX,v2net.cc,DIRECT",
+			"DOMAIN,bind.v2net.cc,DIRECT",
 			"MATCH,Proxy",
 		},
 	}
@@ -2240,7 +2195,7 @@ func TestEnsureV2NetDirectRuleDeduplicatesExistingRules(t *testing.T) {
 		t.Fatal("expected duplicate direct rules to be normalized")
 	}
 	rules := cfg["rules"].([]interface{})
-	if len(rules) != 3 || rules[0] != "DOMAIN,example.com,DIRECT" || rules[1] != "DOMAIN-SUFFIX,v2net.cc,DIRECT" || rules[2] != "MATCH,Proxy" {
+	if len(rules) != 3 || rules[0] != "DOMAIN,bind.v2net.cc,DIRECT" || rules[1] != "DOMAIN,example.com,DIRECT" || rules[2] != "MATCH,Proxy" {
 		t.Fatalf("unexpected deduplicated rule order: %#v", rules)
 	}
 }
@@ -2262,9 +2217,9 @@ func TestSmartDNSDefaultConfigHijacksSystemDNSForControllerBootstrap(t *testing.
 	if !ok {
 		t.Fatalf("SmartDNS default nameserver-policy missing: %#v", dns["nameserver-policy"])
 	}
-	resolvers, ok := policy["+.v2net.cc"].([]interface{})
+	resolvers, ok := policy["bind.v2net.cc"].([]interface{})
 	if !ok || len(resolvers) != 2 || resolvers[0] != "tls://223.5.5.5" || resolvers[1] != "tls://223.6.6.6" {
-		t.Fatalf("controller domain must use independent DoT resolvers: %#v", policy["+.v2net.cc"])
+		t.Fatalf("controller domain must use independent DoT resolvers: %#v", policy["bind.v2net.cc"])
 	}
 	mode, ok := dns["fake-ip-filter-mode"].(string)
 	if !ok || mode != "blacklist" {
@@ -2308,9 +2263,52 @@ func TestSmartDNSDefaultConfigHijacksSystemDNSForControllerBootstrap(t *testing.
 	}
 }
 
+func TestEnsureV2NetDNSBootstrapMigratesLegacyBroadPolicyToExactController(t *testing.T) {
+	cfg := map[string]interface{}{
+		"dns": map[string]interface{}{
+			"nameserver-policy": map[string]interface{}{
+				"+.v2net.cc": []interface{}{"tls://223.5.5.5", "tls://223.6.6.6"},
+				"geosite:cn": "127.0.0.1:6054",
+			},
+		},
+		"rules": []interface{}{
+			"DOMAIN-SUFFIX,v2net.cc,DIRECT",
+			"MATCH,PROXY",
+		},
+	}
+	if !ensureV2NetDirectRule(cfg, "control.example.net") {
+		t.Fatal("expected legacy broad direct rule to be replaced")
+	}
+	changed, err := ensureV2NetDNSBootstrap(cfg, "control.example.net")
+	if err != nil || !changed {
+		t.Fatalf("expected legacy DNS policy migration: changed=%v err=%v", changed, err)
+	}
+	dns := cfg["dns"].(map[string]interface{})
+	policy := dns["nameserver-policy"].(map[string]interface{})
+	if _, exists := policy["+.v2net.cc"]; exists {
+		t.Fatalf("broad v2net.cc bootstrap policy survived migration: %#v", policy)
+	}
+	if got := fmt.Sprint(policy["control.example.net"]); got != fmt.Sprint([]interface{}{"tls://223.5.5.5", "tls://223.6.6.6"}) {
+		t.Fatalf("exact controller bootstrap policy = %s", got)
+	}
+	if policy["geosite:cn"] != "127.0.0.1:6054" {
+		t.Fatalf("existing domestic DNS policy was not preserved: %#v", policy)
+	}
+	rules := cfg["rules"].([]interface{})
+	for _, raw := range rules {
+		if raw == "DOMAIN-SUFFIX,v2net.cc,DIRECT" {
+			t.Fatalf("broad controller direct bypass survived migration: %#v", rules)
+		}
+	}
+	if rules[0] != "DOMAIN,control.example.net,DIRECT" {
+		t.Fatalf("exact controller direct rule must precede all fallback rules: %#v", rules)
+	}
+}
+
 func TestEnsureV2NetDNSBootstrapUsesDedicatedDoTAndIsIdempotent(t *testing.T) {
 	cfg := map[string]interface{}{
 		"dns": map[string]interface{}{
+			"respect-rules": false,
 			"fake-ip-filter-mode": "whitelist",
 			"fake-ip-filter": []interface{}{"*.lan"},
 			"nameserver-policy": map[string]interface{}{
@@ -2318,7 +2316,7 @@ func TestEnsureV2NetDNSBootstrapUsesDedicatedDoTAndIsIdempotent(t *testing.T) {
 			},
 		},
 		"rules": []interface{}{
-			"DOMAIN-SUFFIX,v2net.cc,DIRECT",
+			"DOMAIN,bind.v2net.cc,DIRECT",
 			"PROCESS-NAME,smartdns,PROXY",
 			"MATCH,REJECT",
 		},
@@ -2332,12 +2330,19 @@ func TestEnsureV2NetDNSBootstrapUsesDedicatedDoTAndIsIdempotent(t *testing.T) {
 	}
 	dns := cfg["dns"].(map[string]interface{})
 	policy := dns["nameserver-policy"].(map[string]interface{})
-	resolvers, ok := policy["+.v2net.cc"].([]interface{})
+	resolvers, ok := policy["bind.v2net.cc"].([]interface{})
 	if !ok || len(resolvers) != 2 || resolvers[0] != "tls://223.5.5.5" || resolvers[1] != "tls://223.6.6.6" {
-		t.Fatalf("v2net.cc must use independent DoT resolvers: %#v", policy["+.v2net.cc"])
+		t.Fatalf("v2net.cc must use independent DoT resolvers: %#v", policy["bind.v2net.cc"])
 	}
 	if policy["geosite:cn"] != "127.0.0.1:6054" {
 		t.Fatalf("existing DNS policy was not preserved: %#v", policy)
+	}
+	if dns["respect-rules"] != true {
+		t.Fatalf("Mihomo DNS must respect proxy routing rules: respect-rules=%#v", dns["respect-rules"])
+	}
+	proxyBootstrap, ok := dns["proxy-server-nameserver"].([]interface{})
+	if !ok || fmt.Sprint(proxyBootstrap) != fmt.Sprint([]interface{}{"tls://223.5.5.5", "tls://223.6.6.6"}) {
+		t.Fatalf("respect-rules requires independent proxy hostname bootstrap resolvers: %#v", dns["proxy-server-nameserver"])
 	}
 	if dns["fake-ip-filter-mode"] != "blacklist" {
 		t.Fatalf("controller hostname must not use Fake-IP: mode=%#v", dns["fake-ip-filter-mode"])
@@ -2355,7 +2360,7 @@ func TestEnsureV2NetDNSBootstrapUsesDedicatedDoTAndIsIdempotent(t *testing.T) {
 	}
 	rules := cfg["rules"].([]interface{})
 	want := []interface{}{
-		"DOMAIN-SUFFIX,v2net.cc,DIRECT",
+		"DOMAIN,bind.v2net.cc,DIRECT",
 		"PROCESS-NAME,smartdns,PROXY",
 		"IP-CIDR,223.5.5.5/32,DIRECT,no-resolve",
 		"IP-CIDR,223.6.6.6/32,DIRECT,no-resolve",
@@ -2386,12 +2391,12 @@ func TestSetCentralRouteExclusionsInstallsDNSBootstrapBeforeLookup(t *testing.T)
 		t.Fatalf("DNS bootstrap must be installed before controller DNS lookup: %#v", cfg["dns"])
 	}
 	policy, ok := dns["nameserver-policy"].(map[string]interface{})
-	if !ok || fmt.Sprint(policy["+.v2net.cc"]) != fmt.Sprint([]interface{}{"tls://223.5.5.5", "tls://223.6.6.6"}) {
+	if !ok || fmt.Sprint(policy["bind.v2net.cc"]) != fmt.Sprint([]interface{}{"tls://223.5.5.5", "tls://223.6.6.6"}) {
 		t.Fatalf("v2net.cc bootstrap policy missing after lookup failure: %#v", dns["nameserver-policy"])
 	}
 	rules := cfg["rules"].([]interface{})
 	for _, required := range []string{
-		"DOMAIN-SUFFIX,v2net.cc,DIRECT",
+		"DOMAIN,bind.v2net.cc,DIRECT",
 		"IP-CIDR,223.5.5.5/32,DIRECT,no-resolve",
 		"IP-CIDR,223.6.6.6/32,DIRECT,no-resolve",
 	} {
@@ -3028,6 +3033,48 @@ func TestDecodeAgentWSJSONStrictRejectsUnknownCommandInstructionFields(t *testin
 
 
 
+func TestMihomoReleaseRedirectPolicy(t *testing.T) {
+	allowed := []string{
+		"https://github.com/MetaCubeX/mihomo/releases/download/v1.19.20/asset.gz",
+		"https://release-assets.githubusercontent.com/asset",
+		"https://objects.githubusercontent.com/asset",
+		"https://release-assets.githubusercontent.com:443/asset",
+	}
+	for _, target := range allowed {
+		req, err := http.NewRequest(http.MethodGet, target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := mihomoReleaseRedirectPolicy(req, []*http.Request{{}}); err != nil {
+			t.Errorf("allowed redirect %q rejected: %v", target, err)
+		}
+	}
+	rejected := []string{
+		"http://release-assets.githubusercontent.com/asset",
+		"https://evil.example/asset",
+		"https://user@release-assets.githubusercontent.com/asset",
+		"https://release-assets.githubusercontent.com:444/asset",
+		"https://release-assets.githubusercontent.com/asset#fragment",
+	}
+	for _, target := range rejected {
+		req, err := http.NewRequest(http.MethodGet, target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := mihomoReleaseRedirectPolicy(req, []*http.Request{{}}); err == nil {
+			t.Errorf("unsafe redirect %q accepted", target)
+		}
+	}
+	req, err := http.NewRequest(http.MethodGet, allowed[1], nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	via := make([]*http.Request, 5)
+	if err := mihomoReleaseRedirectPolicy(req, via); err == nil {
+		t.Fatal("redirect chain beyond five requests must be rejected")
+	}
+}
+
 func TestDownloadMihomoAssetRetriesEOF(t *testing.T) {
 	var calls atomic.Int32
 	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -3124,4 +3171,93 @@ func newMihomoDownloadTestRequest(t *testing.T) *http.Request {
 		t.Fatalf("create Mihomo download test request: %v", err)
 	}
 	return req
+}
+
+func TestMergeConfigWithCentralURLFailsClosedWhenRouteExclusionCannotBeResolved(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("MIHOMO_HOME", home)
+	t.Setenv("S5M_ROUTEROS", "1")
+
+	oldConfig := []byte(`secret: old-secret
+tun:
+  enable: true
+dns:
+  enable: true
+rules:
+  - MATCH,REJECT
+`)
+	newConfig := []byte(`secret: incoming-secret
+tun:
+  enable: true
+dns:
+  enable: true
+rules:
+  - MATCH,REJECT
+`)
+	mainPath := mihomoConfigPath()
+	if err := os.WriteFile(mainPath, oldConfig, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	changed, err := mergeConfigWithCentralURL(newConfig, "not a valid controller URL")
+	if err == nil || changed {
+		t.Fatalf("unresolvable controller route exclusion must fail closed: changed=%v err=%v", changed, err)
+	}
+	got, readErr := os.ReadFile(mainPath)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if string(got) != string(oldConfig) {
+		t.Fatalf("route exclusion failure replaced the active config:\\n%s", got)
+	}
+	if _, statErr := os.Stat(mainPath + ".tmp"); !os.IsNotExist(statErr) {
+		t.Fatalf("route exclusion failure left a candidate file: stat err=%v", statErr)
+	}
+}
+
+func TestMergeConfigFailsClosedWhenGeoIPBootstrapValidationFails(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("MIHOMO_HOME", home)
+	t.Setenv("S5M_ROUTEROS", "1")
+	binDir := filepath.Join(home, "bin")
+	if err := os.MkdirAll(binDir, 0700); err != nil { t.Fatal(err) }
+	fakeMihomo := filepath.Join(binDir, "mihomo")
+	script := "#!/bin/sh\necho \"can't initial GeoIP: can't download MMDB: EOF\" >&2\nexit 1\n"
+	if err := os.WriteFile(fakeMihomo, []byte(script), 0700); err != nil { t.Fatal(err) }
+
+	oldConfig := []byte(`secret: old-secret
+tun:
+  enable: true
+dns:
+  enable: true
+rules:
+  - MATCH,REJECT
+`)
+	newConfig := []byte(`secret: incoming-secret
+tun:
+  enable: true
+dns:
+  enable: true
+fallback-filter:
+  geoip: true
+  geoip-code: CN
+rules:
+  - DOMAIN,example.test,REJECT
+  - MATCH,REJECT
+`)
+	mainPath := mihomoConfigPath()
+	if err := os.WriteFile(mainPath, oldConfig, 0600); err != nil { t.Fatal(err) }
+
+	changed, err := mergeConfig(newConfig)
+	if err == nil || changed {
+		t.Fatalf("MMDB validation failure must fail closed: changed=%v err=%v", changed, err)
+	}
+	got, readErr := os.ReadFile(mainPath)
+	if readErr != nil { t.Fatal(readErr) }
+	if string(got) != string(oldConfig) {
+		t.Fatalf("failed validation replaced the active config:\n%s", got)
+	}
+	if _, statErr := os.Stat(mainPath + ".tmp"); !os.IsNotExist(statErr) {
+		t.Fatalf("failed validation left a candidate file: stat err=%v", statErr)
+	}
 }

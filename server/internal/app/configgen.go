@@ -1182,16 +1182,15 @@ func (a *App) getOrCreateMihomoSecret(key string) (string, error) {
 	return secret, nil
 }
 
-// syncAuthorizedNodeConfigs refreshes cached YAML for machines with dedicated tokens.
-// It does not publish or reload the controller's own Mihomo configuration.
+// syncAuthorizedNodeConfigs recomputes per-Agent candidates and marks missing or
+// changed policies for administrator review. It never writes node YAML or auto-Applys.
 func (a *App) syncAuthorizedNodeConfigs() error {
 	settings, err := a.store.GetSettings()
 	if err != nil {
 		return fmt.Errorf("读取机器授权失败: %w", err)
 	}
 	const prefix = "agent_machine_"
-	configs := make(map[string]string)
-	expectedConfigs := make(map[string]string)
+	reviewUpdates := make(map[string]string)
 	for key, token := range settings {
 		if !strings.HasPrefix(key, prefix) || strings.TrimSpace(token) == "" {
 			continue
@@ -1210,11 +1209,6 @@ func (a *App) syncAuthorizedNodeConfigs() error {
 		if err != nil {
 			return fmt.Errorf("读取机器 %s 的独立配置失败: %w", machineCode, err)
 		}
-		expectedYAML := ""
-		if existing != nil {
-			expectedYAML = existing.YAML
-		}
-		expectedConfigs[machineCode] = expectedYAML
 		if existing != nil && strings.TrimSpace(existing.YAML) != "" {
 			var currentDoc, generatedDoc map[string]any
 			if err := yaml.Unmarshal([]byte(existing.YAML), &currentDoc); err != nil {
@@ -1264,10 +1258,20 @@ func (a *App) syncAuthorizedNodeConfigs() error {
 		if len(doc) == 0 {
 			return fmt.Errorf("机器 %s 的 YAML 内容为空", machineCode)
 		}
-		configs[machineCode] = generated
+		if existing == nil || strings.TrimSpace(existing.YAML) == "" {
+			// Bootstrap Direct remains active until an administrator explicitly
+			// saves the first managed policy. Never auto-create an approved YAML.
+			reviewUpdates[machineCode] = "尚无管理员批准的 Agent YAML；请复核初始策略并显式保存后再 Apply"
+		} else if strings.TrimSpace(generated) != strings.TrimSpace(existing.YAML) {
+			reviewUpdates[machineCode] = "代理授权或路由输入已变化；请复核并显式保存该 Agent 的完整 YAML 后再 Apply"
+		} else {
+			reviewUpdates[machineCode] = ""
+		}
 	}
-	if err := a.store.SaveNodeConfigsIfUnchanged(expectedConfigs, configs); err != nil {
-		return fmt.Errorf("批量保存节点配置失败: %w", err)
+	for machineCode, reason := range reviewUpdates {
+		if err := a.store.SetAgentPolicyReview(machineCode, reason); err != nil {
+			return fmt.Errorf("更新机器 %s 的策略复核状态失败: %w", machineCode, err)
+		}
 	}
 	return nil
 }
