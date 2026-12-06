@@ -33,6 +33,7 @@ type agentRuntimeLifecycleState struct {
 	ActivatedGeneration uint64 `json:"activated_generation"`
 	PolicySHA256 string `json:"policy_sha256"`
 	LastKnownGoodSHA256 string `json:"last_known_good_sha256"`
+	LastKnownGoodSmartDNSSHA256 string `json:"last_known_good_smartdns_sha256"`
 	LastKnownGoodGeneration uint64 `json:"last_known_good_generation"`
 	AppliedSHA256 string `json:"applied_sha256,omitempty"`
 	AppliedSmartDNSSHA256 string `json:"applied_smartdns_sha256,omitempty"`
@@ -93,6 +94,7 @@ func validateAgentRuntimeLifecycleState(s agentRuntimeLifecycleState) error {
 	}
 	if !validAgentRuntimeSHA256(s.PolicySHA256, true) ||
 		!validAgentRuntimeSHA256(s.LastKnownGoodSHA256, true) ||
+		!validAgentRuntimeSHA256(s.LastKnownGoodSmartDNSSHA256, true) ||
 		!validAgentRuntimeSHA256(s.AppliedSHA256, true) ||
 		!validAgentRuntimeSHA256(s.AppliedSmartDNSSHA256, true) ||
 		!validAgentRuntimeSHA256(s.PendingPolicySHA256, true) ||
@@ -100,9 +102,9 @@ func validateAgentRuntimeLifecycleState(s agentRuntimeLifecycleState) error {
 		return fmt.Errorf("%w: invalid policy digest", errAgentRuntimeStateCorrupt)
 	}
 	if s.Mode == agentRuntimeManaged && (!s.PolicyActivated || s.Generation == 0 ||
-		s.AppliedGeneration != s.Generation || s.AcknowledgedGeneration != s.Generation ||
-		s.ActivatedGeneration != s.Generation || s.PolicySHA256 == "" ||
-		s.LastKnownGoodSHA256 != s.PolicySHA256 || s.LastKnownGoodGeneration != s.Generation) {
+		s.AppliedGeneration == 0 || s.AppliedGeneration != s.AcknowledgedGeneration ||
+		s.ActivatedGeneration != s.AppliedGeneration || s.PolicySHA256 == "" ||
+		s.LastKnownGoodSHA256 != s.PolicySHA256 || s.LastKnownGoodGeneration != s.ActivatedGeneration) {
 		return fmt.Errorf("%w: Managed mode lacks a fully acknowledged and activated generation", errAgentRuntimeStateCorrupt)
 	}
 	if s.Mode == agentRuntimeManagedPending {
@@ -252,6 +254,7 @@ func activateAgentManagedPolicy(generation uint64, requestID, digest string) err
 	state.ActivatedGeneration = generation
 	state.PolicySHA256 = digest
 	state.LastKnownGoodSHA256 = digest
+	state.LastKnownGoodSmartDNSSHA256 = state.AppliedSmartDNSSHA256
 	state.LastKnownGoodGeneration = generation
 	state.PendingRequestID = ""
 	state.PendingPolicySHA256 = ""
@@ -274,8 +277,9 @@ func abortAgentManagedPolicyApply(rollbackSucceeded bool, restoredDigest string)
 	} else if state.PendingFrom == agentRuntimeManaged && state.LastKnownGoodSHA256 != "" &&
 		restoredDigest == state.LastKnownGoodSHA256 {
 		state.Mode = agentRuntimeManaged
-		state.Generation = state.LastKnownGoodGeneration
 		state.AppliedGeneration = state.LastKnownGoodGeneration
+		state.AppliedSHA256 = state.LastKnownGoodSHA256
+		state.AppliedSmartDNSSHA256 = state.LastKnownGoodSmartDNSSHA256
 		state.AcknowledgedGeneration = state.LastKnownGoodGeneration
 		state.ActivatedGeneration = state.LastKnownGoodGeneration
 		state.PolicySHA256 = state.LastKnownGoodSHA256
