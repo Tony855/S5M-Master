@@ -1,0 +1,80 @@
+package app
+
+import (
+	"context"
+	"testing"
+)
+
+func TestAgentApplySnapshotDurableGenerationAckAndIdempotency(t *testing.T) {
+	app, machineCode, _ := websocketTestApp(t)
+	ctx := context.Background()
+
+	identity1, err := app.store.EnsureAgentIdentity(ctx, machineCode)
+	if err != nil { t.Fatal(err) }
+	identity2, err := app.store.EnsureAgentIdentity(ctx, machineCode)
+	if err != nil { t.Fatal(err) }
+	if identity1 == "" || identity1 != identity2 { t.Fatalf("stable Agent identity changed: %q != %q", identity1, identity2) }
+
+	const policy = "mixed-port: 7890\n"
+	const smartDNS = "bind :6053\n"
+	const ingress = `{"ipv4_address":"198.18.0.2"}`
+	first, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "request-1", policy, smartDNS, ingress)
+	if err != nil { t.Fatal(err) }
+	if first.Generation != 1 || first.AgentID != identity1 || first.State != "pending" {
+		t.Fatalf("unexpected first snapshot: %+v", first)
+	}
+	if first.SHA256 != digestAgentApplyPayload(policy) || first.SmartDNSSHA256 != digestAgentApplyPayload(smartDNS) {
+		t.Fatalf("snapshot digests do not match immutable payload: %+v", first)
+	}
+	if first.IngressContractJSON != ingress { t.Fatalf("ingress contract not persisted: %s", first.IngressContractJSON) }
+
+	// Reconnect returns the original snapshot bytes even if current desired bytes
+	// have changed; the same request ID cannot mutate an in-flight transaction.
+	resumed, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "request-1", "changed: true\n", "", "{}")
+	if err != nil { t.Fatal(err) }
+	if resumed.Generation != first.Generation || resumed.YAML != first.YAML ||
+		resumed.SHA256 != first.SHA256 || resumed.SmartDNSYAML != first.SmartDNSYAML ||
+		resumed.IngressContractJSON != first.IngressContractJSON {
+		t.Fatalf("pending snapshot changed during reconnect: first=%+v resumed=%+v", first, resumed)
+	}
+	if _, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "request-2", policy, smartDNS, ingress); err == nil {
+		t.Fatal("new request must not replace an unresolved transaction")
+	}
+
+	if err := app.store.AckAgentApply(ctx, machineCode, first.RequestID, first.Generation,
+		"applied", first.SHA256, first.SmartDNSSHA256, "none", "applied"); err != nil {
+		t.Fatal(err)
+	}
+	// An exact duplicate is idempotent; a conflicting digest is rejected.
+	if err := app.store.AckAgentApply(ctx, machineCode, first.RequestID, first.Generation,
+		"applied", first.SHA256, first.SmartDNSSHA256, "none", "applied"); err != nil {
+		t.Fatalf("exact duplicate ACK should be idempotent: %v", err)
+	}
+	if err := app.store.AckAgentApply(ctx, machineCode, first.RequestID, first.Generation,
+		"applied", digestAgentApplyPayload("wrong"), first.SmartDNSSHA256, "none", "applied"); err == nil {
+		t.Fatal("conflicting duplicate ACK must be rejected")
+	}
+	active, err := app.store.LatestAcknowledgedAgentApplySnapshot(ctx, machineCode)
+	if err != nil { t.Fatal(err) }
+	if active == nil || active.Generation != first.Generation || active.SHA256 != first.SHA256 {
+		t.Fatalf("acknowledged snapshot not durable: %+v", active)
+	}
+
+	second, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "request-2", "mixed-port: 7891\n", "", "{}")
+	if err != nil { t.Fatal(err) }
+	if second.Generation != 2 { t.Fatalf("generation must increase monotonically: got %d", second.Generation) }
+}
+
+func TestAgentApplyFailedAckClosesPendingTransaction(t *testing.T) {
+	app, machineCode, _ := websocketTestApp(t)
+	ctx := context.Background()
+	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "failed-request", "mixed-port: 7890\n", "", "{}")
+	if err != nil { t.Fatal(err) }
+	if err := app.store.AckAgentApply(ctx, machineCode, snapshot.RequestID, snapshot.Generation,
+		"failed", "", "", "failed", "rollback not proven"); err != nil {
+		t.Fatal(err)
+	}
+	next, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "next-request", "mixed-port: 7891\n", "", "{}")
+	if err != nil { t.Fatal(err) }
+	if next.Generation != snapshot.Generation+1 { t.Fatalf("failed generation was reused: first=%d next=%d", snapshot.Generation, next.Generation) }
+}
