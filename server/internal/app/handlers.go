@@ -649,45 +649,6 @@ func (a *App) handleBulkBindProxies(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"updated": len(in.IDs), "machine_code": in.MachineCode, "message": "批量关联成功"})
 }
 
-func (a *App) handlePreview(w http.ResponseWriter, r *http.Request) {
-	yml, err := a.BuildConfig()
-	if err != nil {
-		writeErr(w, 500, "生成配置失败: "+err.Error())
-		return
-	}
-	writeJSON(w, 200, map[string]string{"yaml": yml})
-}
-func (a *App) handlePublish(w http.ResponseWriter, r *http.Request) {
-	cv, err := a.Publish()
-	if err != nil {
-		writeJSON(w, 200, map[string]any{"ok": false, "message": err.Error(), "version": cv})
-		return
-	}
-	writeJSON(w, 200, map[string]any{"ok": true, "message": "发布成功", "version": cv})
-}
-func (a *App) handleVersions(w http.ResponseWriter, r *http.Request) {
-	list, err := a.store.ListVersions(30)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "读取配置版本失败")
-		return
-	}
-	writeJSON(w, http.StatusOK, list)
-}
-func (a *App) handleRollback(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Version int `json:"version"`
-	}
-	if err := decode(r, &in); err != nil || in.Version <= 0 {
-		writeErr(w, 400, "无效")
-		return
-	}
-	cv, err := a.Rollback(in.Version)
-	if err != nil {
-		writeJSON(w, 200, map[string]any{"ok": false, "message": err.Error(), "version": cv})
-		return
-	}
-	writeJSON(w, 200, map[string]any{"ok": true, "message": "回滚成功", "version": cv})
-}
 func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
 	list, err := a.store.ListProxies()
 	if err != nil {
@@ -3127,39 +3088,6 @@ func (a *App) handleGenerateAgentToken(w http.ResponseWriter, r *http.Request) {
 		"machine_code": in.MachineCode,
 		"token":        token,
 	})
-}
-
-// 保存全局配置并下发给 Agent
-func (a *App) handleSaveConfig(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		ConfigYaml string `json:"config_yaml"`
-	}
-	if err := decodeLimited(r, 2<<20, "2 MiB", &in); err != nil {
-		if decodeErrorStatus(err) == http.StatusRequestEntityTooLarge {
-			writeErr(w, http.StatusRequestEntityTooLarge, "全局配置请求超过 2 MiB 限制")
-		} else {
-			writeErr(w, http.StatusBadRequest, "请求 JSON 无效")
-		}
-		return
-	}
-	if strings.TrimSpace(in.ConfigYaml) == "" {
-		writeErr(w, http.StatusBadRequest, "全局 YAML 不能为空")
-		return
-	}
-	var config map[string]any
-	if err := yaml.Unmarshal([]byte(in.ConfigYaml), &config); err != nil {
-		writeErr(w, http.StatusBadRequest, "全局 YAML 语法错误: "+err.Error())
-		return
-	}
-	if len(config) == 0 {
-		writeErr(w, http.StatusBadRequest, "全局 YAML 必须是非空对象")
-		return
-	}
-	if err := a.store.UpdateSettings(map[string]string{"config_yaml": in.ConfigYaml}); err != nil {
-		writeErr(w, http.StatusInternalServerError, "保存配置失败")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"message": "全局配置草稿已保存，尚未发布；这不会自动更新节点独立 YAML"})
 }
 
 func (a *App) handleGetNodeConfig(w http.ResponseWriter, r *http.Request) {
