@@ -92,6 +92,18 @@ class DownloadPolicyTests(unittest.TestCase):
                 request, None, 302, "Found", {}, "https://github.com/three"
             )
 
+    def test_redirect_preserves_binary_accept_header(self):
+        handler = downloader.AllowlistedRedirectHandler(self.hosts)
+        request = downloader.urllib.request.Request(
+            "https://api.github.com/start",
+            headers={"Accept": "application/octet-stream"},
+        )
+        redirected = handler.redirect_request(
+            request, None, 302, "Found", {},
+            "https://release-assets.githubusercontent.com/asset",
+        )
+        self.assertEqual(redirected.get_header("Accept"), "application/octet-stream")
+
     def test_redirect_handler_rejects_untrusted_destination(self):
         handler = downloader.AllowlistedRedirectHandler(self.hosts)
         request = downloader.urllib.request.Request("https://github.com/start")
