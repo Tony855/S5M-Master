@@ -28,7 +28,7 @@ for dockerfile in Dockerfile Dockerfile.smartdns Dockerfile.routeros; do
   ! grep -Fq 'releases/download/latest/country.mmdb' "$path"
   grep -Fq -- '--max-bytes 16777216' "$path"
   grep -Fq 'for attempt in 1 2 3' "$path"
-  grep -Fq -- '--allowed-host api.github.com' "$path"
+  ! grep -Fq -- '--allowed-host api.github.com' "$path"
   grep -Fq -- '--allowed-host release-assets.githubusercontent.com' "$path"
   grep -Fq -- '--allowed-host objects.githubusercontent.com' "$path"
   grep -Fq 'COPY --from=mmdb-fetch /out/Country.mmdb /app/Country.mmdb' "$path"
