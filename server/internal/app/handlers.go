@@ -282,8 +282,9 @@ func validateSmartDNSRoutingConfig(raw string, proxies []Proxy, machineCode stri
 	if raw == "" { return "", nil } // legacy mode for this node
 	var cfg SmartDNSRoutingConfig
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil { return "", fmt.Errorf("SmartDNS 路由设置必须是有效 JSON: %w", err) }
-	if cfg.Mode == SmartDNSProxyModePerClient { return "", fmt.Errorf("按客户端独立出口尚未完成隔离 DNS 运行时，暂不允许启用") }
-	if cfg.Mode != SmartDNSProxyModeShared { return "", fmt.Errorf("SmartDNS 模式必须是 shared；留空可恢复旧行为") }
+	if cfg.Mode != SmartDNSProxyModeShared && cfg.Mode != SmartDNSProxyModePerClient {
+		return "", fmt.Errorf("SmartDNS 模式必须是 shared 或 per_client；留空可恢复旧行为")
+	}
 	if cfg.Strategy == "" { cfg.Strategy = SmartDNSDefaultStrategy }
 	if cfg.Strategy != SmartDNSStrategyFallback && cfg.Strategy != SmartDNSStrategyURLTest && cfg.Strategy != SmartDNSStrategySelect {
 		return "", fmt.Errorf("SmartDNS 策略必须是 fallback、url-test 或 select")
@@ -344,6 +345,19 @@ func (a *App) handleSetMachineSmartDNSRouting(w http.ResponseWriter, r *http.Req
 	old, oldErr := a.store.GetSetting(key)
 	if oldErr != nil && oldErr != sql.ErrNoRows { writeErr(w, http.StatusInternalServerError, "读取原节点策略失败"); return }
 	if err := a.store.UpdateSettings(map[string]string{key:normalized}); err != nil { writeErr(w, http.StatusInternalServerError, "节点策略保存失败"); return }
+	var savedRouting SmartDNSRoutingConfig
+	if normalized != "" {
+		if err := json.Unmarshal([]byte(normalized), &savedRouting); err != nil {
+			writeErr(w, http.StatusInternalServerError, "读取规范化节点策略失败"); return
+		}
+	}
+	if savedRouting.Mode == SmartDNSProxyModePerClient {
+		// Per-client runtime is projected only by the authenticated Agent
+		// WebSocket after a fresh ingress contract has passed. Never persist
+		// generated listeners into the base node YAML or bypass that gate here.
+		writeJSON(w, http.StatusOK, map[string]string{"machine_code":code,"config":normalized,"message":"节点按客户端策略已保存；Agent 仅在 DNS ingress 验收通过后通过 WebSocket 发布联合配置"})
+		return
+	}
 	generated, err := a.BuildConfigForMachine(code)
 	if err != nil {
 		rollback := a.store.UpdateSettings(map[string]string{key:old})
