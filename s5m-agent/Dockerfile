@@ -23,7 +23,10 @@ RUN go mod download
 # This compiles the strict per-client ingress contract reader and transaction checks;
 # host-side network/firewall provisioning remains a separate, opt-in host service.
 COPY s5m-agent/*.go ./
+COPY s5m-agent/mmdbverify/ ./mmdbverify/
 RUN mkdir -p /out && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w -X main.agentSupportsSmartDNS=false" -o /out/s5m-agent .
+
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mmdb-verify ./mmdbverify
 
 FROM ${ALPINE_IMAGE} AS mihomo-fetch
 ARG TARGETARCH
@@ -44,9 +47,10 @@ RUN set -eux; \
     chmod 0755 /usr/local/bin/mihomo; \
     /usr/local/bin/mihomo -v
 
-FROM ${ALPINE_IMAGE} AS mmdb-fetch
+FROM --platform=$BUILDPLATFORM ${ALPINE_IMAGE} AS mmdb-fetch
 RUN apk add --no-cache ca-certificates python3
 COPY scripts/lib/https-allowlist-download.py /usr/local/bin/https-allowlist-download.py
+COPY --from=agent-builder /out/mmdb-verify /usr/local/bin/mmdb-verify
 RUN set -eux; \
     mkdir -p /out; \
     for attempt in 1 2 3; do \
@@ -64,7 +68,8 @@ RUN set -eux; \
       if [ "$attempt" -eq 3 ]; then echo "S5M_MMDB_STATE=download_failed asset_id=835123985" >&2; exit 1; fi; \
       sleep "$attempt"; \
     done; \
-    test -s /out/Country.mmdb || { echo "S5M_MMDB_STATE=download_failed asset_id=835123985" >&2; exit 1; }
+    test -s /out/Country.mmdb || { echo "S5M_MMDB_STATE=download_failed asset_id=835123985" >&2; exit 1; }; \
+    /usr/local/bin/mmdb-verify /out/Country.mmdb
 
 FROM ${ALPINE_IMAGE} AS s6-overlay-fetch
 ARG TARGETARCH
