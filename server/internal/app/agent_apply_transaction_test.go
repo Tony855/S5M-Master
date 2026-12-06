@@ -27,6 +27,12 @@ func TestAgentApplySnapshotDurableGenerationAckAndIdempotency(t *testing.T) {
 		t.Fatalf("snapshot digests do not match immutable payload: %+v", first)
 	}
 	if first.IngressContractJSON != ingress { t.Fatalf("ingress contract not persisted: %s", first.IngressContractJSON) }
+	otherMachine := machineCode + "-other"
+	if _, err := app.store.EnsureAgentIdentity(ctx, otherMachine); err != nil { t.Fatal(err) }
+	if err := app.store.AckAgentApply(ctx, otherMachine, first.RequestID, first.Generation,
+		"applied", first.SHA256, first.SmartDNSSHA256, "none", "cross-agent"); err == nil {
+		t.Fatal("one Agent must not acknowledge another Agent's transaction")
+	}
 
 	// Reconnect returns the original snapshot bytes even if current desired bytes
 	// have changed; the same request ID cannot mutate an in-flight transaction.
