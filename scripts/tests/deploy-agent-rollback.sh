@@ -169,9 +169,41 @@ grep -Fq 'DNS_PORT 暂不可用：当前 SmartDNS 仅监听容器回环地址' "
 
 
 # Business readiness must not confuse Docker healthy with proxy/DNS readiness.
+test_mmdb_readiness_failure_blocks_api_and_dns_probes() (
+  CONTAINER_NAME=s5m-agent
+  api_calls=0
+  docker() {
+    case "$3" in
+      sh) return 1 ;;
+      wget) api_calls=$((api_calls + 1)); return 91 ;;
+      *) return 92 ;;
+    esac
+  }
+  if agent_business_readiness; then
+    echo "Agent unexpectedly passed readiness with failed MMDB attestation" >&2
+    exit 1
+  else
+    assert_eq "$?" 1 "failed MMDB attestation blocks production readiness"
+  fi
+  assert_eq "$api_calls" 0 "Agent API is not queried after MMDB readiness fails"
+)
+
+test_mmdb_readiness_invokes_container_integrity_contract() (
+  CONTAINER_NAME=s5m-agent
+  command_seen=0
+  docker() {
+    [[ "$1" == exec && "$2" == "$CONTAINER_NAME" && "$3" == sh && "$4" == -ec ]] || return 90
+    [[ "$5" == *"state=ready"* && "$5" == *"sha256sum"* && "$5" == *"mmdb-bootstrap.status"* ]] || return 91
+    command_seen=1
+  }
+  agent_mmdb_readiness
+  assert_eq "$command_seen" 1 "deployment independently verifies MMDB status and file digest"
+)
+
 test_unbound_first_install_enters_registration_mode_automatically() (
   IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
   CONTAINER_NAME=s5m-agent
+  agent_mmdb_readiness() { return 0; }
   HAD_OLD=0
   DATA_RESET=0
   REGISTRATION_PENDING=0
@@ -183,6 +215,7 @@ test_unbound_first_install_enters_registration_mode_automatically() (
 
 test_unbound_healthcheck_keeps_container_without_ready_status() (
   CONTAINER_NAME=s5m-agent
+  agent_mmdb_readiness() { return 0; }
   HAD_OLD=0
   DATA_RESET=0
   docker() {
@@ -201,6 +234,7 @@ test_unbound_healthcheck_keeps_container_without_ready_status() (
 
 test_unbound_upgrade_healthcheck_rolls_back_without_data_reset() (
   CONTAINER_NAME=s5m-agent
+  agent_mmdb_readiness() { return 0; }
   HAD_OLD=1
   DATA_RESET=0
   failure_message=""
@@ -223,6 +257,7 @@ test_unbound_upgrade_healthcheck_rolls_back_without_data_reset() (
 test_unbound_upgrade_restores_previous_container() (
   IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
   CONTAINER_NAME=s5m-agent
+  agent_mmdb_readiness() { return 0; }
   HAD_OLD=1
   DATA_RESET=0
   REGISTRATION_PENDING=0
@@ -243,6 +278,7 @@ test_unbound_upgrade_restores_previous_container() (
 test_clean_reinstall_unbound_keeps_registration_mode() (
   IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
   CONTAINER_NAME=s5m-agent
+  agent_mmdb_readiness() { return 0; }
   HAD_OLD=1
   DATA_RESET=1
   REGISTRATION_PENDING=0
@@ -255,6 +291,7 @@ test_clean_reinstall_unbound_keeps_registration_mode() (
 test_bound_route_failure_is_hard_failure() (
   IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
   CONTAINER_NAME=s5m-agent
+  agent_mmdb_readiness() { return 0; }
   docker() {
     case "$3" in
       wget) printf '%s\n' '{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true}' ;;
@@ -274,6 +311,7 @@ test_bound_route_failure_is_hard_failure() (
 test_bound_agent_requires_full_dns_healthcheck() (
   IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
   CONTAINER_NAME=s5m-agent
+  agent_mmdb_readiness() { return 0; }
   healthcheck_calls=0
   docker() {
     case "$3" in
@@ -295,6 +333,7 @@ test_bound_agent_requires_full_dns_healthcheck() (
 test_bound_agent_passes_only_after_dns_healthcheck() (
   IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
   CONTAINER_NAME=s5m-agent
+  agent_mmdb_readiness() { return 0; }
   healthcheck_calls=0
   docker() {
     case "$3" in
@@ -311,6 +350,7 @@ test_bound_agent_passes_only_after_dns_healthcheck() (
 test_explicit_smartdns_disable_uses_mihomo_healthcheck() (
   IMAGE=ghcr.io/tony855/s5m-master-agent-smartdns:latest
   CONTAINER_NAME=s5m-agent
+  agent_mmdb_readiness() { return 0; }
   route_calls=0
   docker() {
     case "$3" in
@@ -328,6 +368,7 @@ test_explicit_smartdns_disable_uses_mihomo_healthcheck() (
 test_no_smartdns_first_install_enters_registration_mode() (
   IMAGE=ghcr.io/tony855/s5m-master-agent-no-smartdns:latest
   CONTAINER_NAME=s5m-agent
+  agent_mmdb_readiness() { return 0; }
   docker() {
     case "$3" in
       wget) printf '%s\n' '{"config_exists":false,"config_readable":true,"config_valid":true,"has_token":false}' ;;
@@ -346,6 +387,7 @@ test_no_smartdns_first_install_enters_registration_mode() (
 test_no_smartdns_variant_uses_its_image_healthcheck() (
   IMAGE=ghcr.io/tony855/s5m-master-agent-no-smartdns:latest
   CONTAINER_NAME=s5m-agent
+  agent_mmdb_readiness() { return 0; }
   docker() {
     case "$3" in
       wget) printf '%s\n' '{"config_exists":true,"config_readable":true,"config_valid":true,"has_token":true,"connected":true}' ;;
@@ -356,6 +398,8 @@ test_no_smartdns_variant_uses_its_image_healthcheck() (
   agent_business_readiness
 )
 
+test_mmdb_readiness_failure_blocks_api_and_dns_probes
+test_mmdb_readiness_invokes_container_integrity_contract
 test_unbound_first_install_enters_registration_mode_automatically
 test_unbound_healthcheck_keeps_container_without_ready_status
 test_clean_reinstall_unbound_keeps_registration_mode
@@ -436,6 +480,17 @@ grep -Fq '等待绑定主控' "$REGISTRATION_PAGE"
 grep -Fq "btn.innerText = data.has_token ? '重新绑定主控' : '绑定主控';" "$REGISTRATION_PAGE"
 grep -Fq "btn.innerText = '绑定主控';" "$REGISTRATION_PAGE"
 grep -Fq "正在绑定主控…" "$REGISTRATION_PAGE"
+
+
+# Every image variant requires the machine-readable MMDB attestation and rechecks the file hash.
+for healthcheck in "$ROOT/s5m-agent/healthcheck.sh" "$ROOT/s5m-agent/healthcheck-no-smartdns.sh" "$ROOT/s5m-agent/healthcheck-routeros.sh"; do
+  grep -Fq 'state=ready' "$healthcheck"
+  grep -Fq 'sha256sum "$database"' "$healthcheck"
+done
+grep -Fq 'write_status stale' "$ROOT/s5m-agent/cont-init.d/18-mmdb-bootstrap"
+grep -Fq 'write_status corrupt' "$ROOT/s5m-agent/cont-init.d/18-mmdb-bootstrap"
+grep -Fq 'write_status ready' "$ROOT/s5m-agent/cont-init.d/18-mmdb-bootstrap"
+grep -Fq 'agent_mmdb_readiness || return 1' "$DEPLOY"
 
 echo "Agent deployment stop/rollback and DNS ingress guard tests passed"
  
