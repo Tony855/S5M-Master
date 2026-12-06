@@ -60,6 +60,8 @@ run_bootstrap() {
     MOCK_CP_FAIL_STAGING="$cp_fail" \
     MOCK_NEW_SHA="$new_sha" \
     MOCK_MIHOMO_OBSERVED="$observed" \
+    MOCK_MIHOMO_LOCK="${MOCK_MIHOMO_LOCK:-}" \
+    MOCK_MIHOMO_OVERLAP="${MOCK_MIHOMO_OVERLAP:-}" \
     sh "$BOOTSTRAP"
 }
 
