@@ -6,6 +6,24 @@ fail() {
   exit 1
 }
 
+verify_mmdb() {
+  expected_sha256=4d6e48b9e08fc4e7c5caa7dcda5f12d56648e515dcfc9303954b27c28963dfd9
+  database=/data/Country.mmdb
+  status_file=/data/mmdb-bootstrap.status
+  [ -f "$status_file" ] && [ ! -L "$status_file" ] || fail "GeoIP MMDB readiness status is missing or unsafe"
+  grep -Fxq 'state=ready' "$status_file" || {
+    cat "$status_file" >&2 || true
+    fail "GeoIP MMDB bootstrap is not ready"
+  }
+  grep -Fxq "expected_sha256=$expected_sha256" "$status_file" || fail "GeoIP MMDB status pin does not match this image"
+  grep -Fxq "actual_sha256=$expected_sha256" "$status_file" || fail "GeoIP MMDB status does not attest the expected digest"
+  [ -f "$database" ] && [ ! -L "$database" ] || fail "GeoIP MMDB database is missing or unsafe"
+  actual_sha256="$(sha256sum "$database" | awk '{print $1}')" || fail "cannot calculate GeoIP MMDB digest"
+  [ "$actual_sha256" = "$expected_sha256" ] || fail "GeoIP MMDB digest mismatch"
+}
+
+verify_mmdb
+
 # RouterOS image intentionally excludes SmartDNS. Keep the registration
 # page available while unbound, but do not report the container as ready.
 agent_state="$(wget -q -T 3 -O - http://127.0.0.1:80/api/config)" \
