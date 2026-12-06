@@ -1,5 +1,5 @@
 name: RouterOS s6 dependency validation
-# MMDB readiness: rerun the complete PR validation matrix on this head.
+# MMDB readiness: rerun the complete PR validation matrix after runtime fixture repair.
 # Validate first-boot TUN safety, DNS bootstrap, supervision recovery, and persistent data.
 
 concurrency:
