@@ -69,6 +69,7 @@ fresh="$tmp/fresh"
 mkdir -p "$fresh"
 run_bootstrap "$fresh" 0 0 "$EXPECTED" "$tmp/fresh-observed"
 assert_state "$fresh" ready
+grep -Fxq 'previous_state=missing' "$fresh/mmdb-bootstrap.status"
 grep -Fxq 'state=missing' "$tmp/fresh-observed"
 [[ "$(cat "$fresh/Country.mmdb")" == new-db ]]
 
@@ -79,6 +80,7 @@ printf 'old-db\n' >"$stale/Country.mmdb"
 printf '%s\n' "$OLD_SHA" >"$stale/Country.mmdb.sha256"
 run_bootstrap "$stale" 0 0 "$EXPECTED" "$tmp/stale-observed"
 assert_state "$stale" ready
+grep -Fxq 'previous_state=stale' "$stale/mmdb-bootstrap.status"
 grep -Fxq 'state=stale' "$tmp/stale-observed"
 [[ "$(cat "$stale/Country.mmdb")" == new-db ]]
 
@@ -89,6 +91,7 @@ printf 'modified-db\n' >"$corrupt/Country.mmdb"
 printf '%s\n' "$OLD_SHA" >"$corrupt/Country.mmdb.sha256"
 run_bootstrap "$corrupt" 0 0 "$EXPECTED" "$tmp/corrupt-observed"
 assert_state "$corrupt" ready
+grep -Fxq 'previous_state=corrupt' "$corrupt/mmdb-bootstrap.status"
 grep -Fxq 'state=corrupt' "$tmp/corrupt-observed"
 [[ "$(cat "$corrupt/Country.mmdb")" == new-db ]]
 
