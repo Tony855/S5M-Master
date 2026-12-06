@@ -660,11 +660,12 @@ func parseProxyBindingID(r *http.Request) (int64, error) {
 func (a *App) handleGetProxyAgentBindings(w http.ResponseWriter,r *http.Request) {
  id,err:=parseProxyBindingID(r)
  if err!=nil { writeErr(w,http.StatusBadRequest,err.Error()); return }
- bindings,err:=a.store.ListProxyAgentBindings(id)
- if err!=nil {
-  if errors.Is(err,sql.ErrNoRows) { writeErr(w,http.StatusNotFound,"代理不存在") } else { writeErr(w,http.StatusInternalServerError,"读取代理授权失败") }
+ if _,err:=a.store.GetProxy(id); err!=nil {
+  if errors.Is(err,sql.ErrNoRows) { writeErr(w,http.StatusNotFound,"代理不存在") } else { writeErr(w,http.StatusInternalServerError,"读取代理失败") }
   return
  }
+ bindings,err:=a.store.ListProxyAgentBindings(id)
+ if err!=nil { writeErr(w,http.StatusInternalServerError,"读取代理授权失败"); return }
  writeJSON(w,http.StatusOK,map[string]any{"proxy_id":id,"bindings":bindings})
 }
 
