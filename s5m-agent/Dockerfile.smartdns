@@ -59,10 +59,10 @@ RUN set -eux; \
         --allowed-host objects.githubusercontent.com; then \
         break; \
       fi; \
-      if [ "$attempt" -eq 3 ]; then exit 1; fi; \
+      if [ "$attempt" -eq 3 ]; then echo "S5M_MMDB_STATE=download_failed asset_id=835123985" >&2; exit 1; fi; \
       sleep "$attempt"; \
     done; \
-    test -s /out/Country.mmdb
+    test -s /out/Country.mmdb || { echo "S5M_MMDB_STATE=download_failed asset_id=835123985" >&2; exit 1; }
 
 FROM ${ALPINE_IMAGE} AS s6-overlay-fetch
 ARG TARGETARCH
