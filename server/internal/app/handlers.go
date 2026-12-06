@@ -3199,40 +3199,41 @@ func (a *App) handleGetNodeConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// Repair stale persisted Agent YAML before returning it to the management UI.
-	// Keep the controller/global template untouched and update only this machine's config.
-	normalized, normalizeErr := normalizeAgentProxyConfig(cfg.YAML)
-	if normalizeErr != nil {
-		writeErr(w, http.StatusInternalServerError, "节点配置端口校正失败: "+normalizeErr.Error())
-		return
-	}
-	if normalized != cfg.YAML {
-		updated, saveErr := a.store.SaveNodeConfigIfUnchanged(code, cfg.YAML, normalized)
-		if saveErr != nil {
-			writeErr(w, http.StatusInternalServerError, "保存校正后的节点配置失败")
-			return
-		}
-		if updated {
-			// Keep any existing template/independent binding metadata intact; only refresh its config hash.
-			cfg.YAML = normalized
-		} else {
-			// A manual save won the race. Return the latest YAML instead of the stale snapshot.
-			cfg, err = a.store.GetNodeConfig(code)
-			if err != nil || cfg == nil {
-				writeErr(w, http.StatusInternalServerError, "重新读取并发更新后的节点配置失败")
-				return
-			}
-		}
-	}
 	reviewReason, reviewErr := a.store.AgentPolicyReview(code)
 	if reviewErr != nil {
 		writeErr(w, http.StatusInternalServerError, "读取节点策略复核状态失败")
 		return
 	}
+	// Do not mutate an approved YAML as a side effect of GET while its generated
+	// proxy/routing candidate is awaiting explicit administrator review.
+	if reviewReason == "" {
+		normalized, normalizeErr := normalizeAgentProxyConfig(cfg.YAML)
+		if normalizeErr != nil {
+			writeErr(w, http.StatusInternalServerError, "节点配置端口校正失败: "+normalizeErr.Error())
+			return
+		}
+		if normalized != cfg.YAML {
+			updated, saveErr := a.store.SaveNodeConfigIfUnchanged(code, cfg.YAML, normalized)
+			if saveErr != nil {
+				writeErr(w, http.StatusInternalServerError, "保存校正后的节点配置失败")
+				return
+			}
+			if updated {
+				cfg.YAML = normalized
+			} else {
+				cfg, err = a.store.GetNodeConfig(code)
+				if err != nil || cfg == nil {
+					writeErr(w, http.StatusInternalServerError, "重新读取并发更新后的节点配置失败")
+					return
+				}
+			}
+		}
+	}
 	cfg.NeedsReview = reviewReason != ""
 	cfg.ReviewReason = reviewReason
 	writeJSON(w, 200, cfg)
 }
+
 
 func (a *App) handleSaveNodeConfig(w http.ResponseWriter, r *http.Request) {
 	code := strings.TrimSpace(r.PathValue("code"))
