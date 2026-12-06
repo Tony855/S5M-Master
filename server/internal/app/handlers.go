@@ -523,7 +523,13 @@ func (a *App) handleListProxies(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "读取代理列表失败")
 		return
 	}
-	writeJSON(w, http.StatusOK, list)
+	type proxyListItem struct {
+		Proxy
+		MachineCodes []string `json:"machine_codes"`
+	}
+	response := make([]proxyListItem, 0, len(list))
+	for _, proxy := range list { response = append(response, proxyListItem{Proxy: proxy, MachineCodes: proxy.MachineCodes}) }
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (a *App) validateProxy(p *Proxy) string {
