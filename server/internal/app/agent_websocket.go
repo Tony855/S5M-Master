@@ -1755,8 +1755,6 @@ func (a *App) ackAgentWSApply(machineCode string, msg agentWSMessage) error {
 
 // ackAgentWSActivated records the second, post-readiness receipt against the
 // authenticated WebSocket identity and immutable transaction snapshot.
-// ackAgentWSActivated records the second, post-readiness receipt against the
-// authenticated WebSocket identity and immutable transaction snapshot.
 func (a *App) ackAgentWSActivated(machineCode string, msg agentWSMessage) error {
 	if strings.TrimSpace(msg.ID) == "" || msg.ConfigGeneration == 0 {
 		return fmt.Errorf("Agent activation receipt 缺少 request ID 或 generation")
