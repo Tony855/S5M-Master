@@ -68,6 +68,31 @@ Master responds only after durable persistence:
 
 Agent must persist the acknowledgement before attempting activation. Missing or invalid response leaves the transaction pending and must be recoverable on reconnect; it must not silently mark the policy Managed.
 
+## Agent to Master: config.activated
+
+After the Agent has durably activated the acknowledged generation as Managed and all runtime readiness gates still pass, it sends a second receipt:
+
+| Field | Type | Meaning |
+|---|---|---|
+| type | string | config.activated |
+| id | string | Exact request ID of the acknowledged Apply |
+| config_generation | uint64 | Exact activated generation |
+| applied_sha256 | lowercase hex SHA-256 | Exact active Mihomo digest |
+| smartdns_applied_sha256 | lowercase hex SHA-256 or empty | Exact active SmartDNS digest, or empty when absent |
+
+The receipt is sent only after local activation is durably recorded. It is not a substitute for config.ack and cannot advance a pending or failed Apply. The controller authenticates the WebSocket identity and checks the request ID, generation, both digests, and prior acknowledged state. Exact duplicate receipts are idempotent; stale, replayed, cross-Agent, wrong-digest, and out-of-order receipts are rejected.
+
+## Master response: config.activated.acknowledged
+
+The controller responds only after persisting the activation receipt:
+
+- type: config.activated.acknowledged
+- id: exact request ID
+- config_generation: exact generation
+- ok: boolean
+
+The Agent clears its durable activation-receipt retry latch only after validating this exact response. If the response is lost, the Agent must retry the same receipt after reconnect before requesting a newer configuration generation. Receipt acknowledgement must never unlock a Locked runtime.
+
 ## Activation and recovery
 
 - Applied: local transaction and readiness probes succeeded.
@@ -90,5 +115,8 @@ Agent must persist the acknowledgement before attempting activation. Missing or 
 8. Restart with a pending journal and restart with corrupt journal.
 9. LKG restored and verified; LKG missing, corrupt, or digest-mismatched.
 10. SmartDNS, No-SmartDNS, RouterOS AMD64 and ARM64 capability-specific gates.
+
+11. Activation receipt lost after local activation; reconnect retries the same request ID, generation and digest pair.
+12. Locked runtime can retry a historical activation receipt without becoming Managed or being unlocked.
 
 No implementation is considered complete until both repositories implement this contract and these tests run against the final paired commits.
