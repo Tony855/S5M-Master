@@ -312,10 +312,19 @@ container_exists() {
 
 container_status() {
   if container_exists; then
-    local st hl
+    local st hl health_log health_last_line
     st=$(docker inspect "${CONTAINER_NAME}" --format '{{.State.Status}}' 2>/dev/null || echo unknown)
     hl=$(docker inspect "${CONTAINER_NAME}" \
          --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}' 2>/dev/null || echo n/a)
+    if [[ "${st}" == "running" && "${hl}" == "unhealthy" ]]; then
+      health_log=$(docker inspect "${CONTAINER_NAME}" \
+        --format '{{range .State.Health.Log}}{{.Output}}{{end}}' 2>/dev/null || true)
+      health_last_line="$(printf '%s\\n' "${health_log}" | sed '/^[[:space:]]*$/d' | tail -n 1)"
+      if [[ "${health_last_line}" =~ ^Registration\\ pending:\\ Agent\\ is\\ not\\ bound\\;\\ (registration\\ page\\ remains\\ available\\ but\\ DNS\\ is\\ NOT\\ ready|DNS\\ is\\ NOT\\ ready)$ ]]; then
+        echo "${st} (registration pending; DNS not ready)"
+        return 0
+      fi
+    fi
     echo "${st} (${hl})"
   else
     echo "未创建"
@@ -549,7 +558,7 @@ DEPLOYMENT_REGISTRATION_PENDING=0
 
 verify_container() {
   log "等待容器进入健康状态（最多 120 秒）..."
-  local deadline=$((SECONDS + 120)) state="unknown" health="unknown" health_log=""
+  local deadline=$((SECONDS + 120)) state="unknown" health="unknown" health_log="" health_last_line=""
   DEPLOYMENT_REGISTRATION_PENDING=0
   while (( SECONDS < deadline )); do
     state="$(docker inspect "${CONTAINER_NAME}" --format '{{.State.Status}}' 2>/dev/null || echo missing)"
@@ -568,7 +577,8 @@ verify_container() {
         # and a successful local Agent API response.
         health_log="$(docker inspect "${CONTAINER_NAME}" \
           --format '{{range .State.Health.Log}}{{.Output}}{{end}}' 2>/dev/null || true)"
-        if grep -Eq '^Registration pending: Agent is not bound; (registration page remains available but DNS is NOT ready|DNS is NOT ready)' <<<"${health_log}"; then
+        health_last_line="$(printf '%s\\n' "${health_log}" | sed '/^[[:space:]]*$/d' | tail -n 1)"
+        if [[ "${health_last_line}" =~ ^Registration\\ pending:\\ Agent\\ is\\ not\\ bound\\;\\ (registration\\ page\\ remains\\ available\\ but\\ DNS\\ is\\ NOT\\ ready|DNS\\ is\\ NOT\\ ready)$ ]]; then
           DEPLOYMENT_REGISTRATION_PENDING=1
           warn "Agent 已进入注册等待模式：注册页面可用，SmartDNS/DNS 尚未就绪；保留容器，不触发回滚"
           break
@@ -611,7 +621,7 @@ verify_container() {
   docker logs "${CONTAINER_NAME}" 2>&1 | grep -iE 'tun|error|fatal' | tail -10 || true
   log "监听端口："
   ss -lntup 2>/dev/null | grep -E ':(80|7890|6053)\b' || echo "  （无匹配，稍后再查看）"
-  log "容器基础健康检查通过；per-client ingress provisioning 由部署事务单独验收。数据目录：${DATA_DIR}"
+  log "容器基础启动验证通过；DNS readiness 由 Agent 绑定及路由验证决定，per-client ingress provisioning 由部署事务单独验收。数据目录：${DATA_DIR}"
   return 0
 }
 
