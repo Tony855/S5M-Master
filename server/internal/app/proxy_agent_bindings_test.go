@@ -171,3 +171,24 @@ func TestNormalizeProxyAgentCodesRejectsGlobalAndDuplicates(t *testing.T) {
 		t.Fatalf("expected sorted normalized codes, got %#v", got)
 	}
 }
+
+func TestListProxiesWithAgentBindingsUsesOnlyActiveExplicitGrants(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-agent-list.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	legacy := &Proxy{Name:"legacy-global",Type:"socks5",Server:"127.0.0.1",Port:1080,SourceCIDR:"0.0.0.0/0",MachineCode:"__GLOBAL__",Extra:map[string]any{},Enabled:true}
+	if err := store.CreateProxy(legacy); err != nil { t.Fatalf("CreateProxy legacy: %v", err) }
+	bound := &Proxy{Name:"explicit-bound",Type:"socks5",Server:"127.0.0.2",Port:1081,SourceCIDR:"0.0.0.0/0",Extra:map[string]any{},Enabled:true}
+	if err := store.CreateProxy(bound); err != nil { t.Fatalf("CreateProxy bound: %v", err) }
+	for _, code := range []string{"list-agent-a", "list-agent-b"} {
+		if err := store.UpdateSettings(map[string]string{"agent_machine_"+code:"token-"+code}); err != nil { t.Fatal(err) }
+		if _, err := store.db.Exec("INSERT INTO agent_identities(machine_code) VALUES (?) ON CONFLICT(machine_code) DO NOTHING", code); err != nil { t.Fatal(err) }
+	}
+	if err := store.ReplaceProxyAgentBindings(bound.ID, []string{"list-agent-b", "list-agent-a"}); err != nil { t.Fatalf("grant: %v", err) }
+	if err := store.ReplaceProxyAgentBindings(bound.ID, []string{"list-agent-b"}); err != nil { t.Fatalf("revoke one: %v", err) }
+	got, err := store.ListProxiesWithAgentBindings()
+	if err != nil { t.Fatalf("ListProxiesWithAgentBindings: %v", err) }
+	if len(got) != 2 { t.Fatalf("proxy count=%d, want 2", len(got)) }
+	if len(got[0].MachineCodes) != 0 { t.Fatalf("legacy GLOBAL metadata inferred grants: %#v", got[0].MachineCodes) }
+	if len(got[1].MachineCodes) != 1 || got[1].MachineCodes[0] != "list-agent-b" { t.Fatalf("active grant read model=%#v, want [list-agent-b]", got[1].MachineCodes) }
+}
