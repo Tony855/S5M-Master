@@ -275,6 +275,19 @@ compgen -G "$TMP/registration-pending-data.backup.*.tar.gz" >/dev/null || {
   exit 1
 }
 
+# No-SmartDNS uses a literal backslash-n suffix in its pending health message.
+# The deployer must normalize that image-specific output and keep registration available.
+mkdir -p "$TMP/no-smartdns-pending-data"
+cat > "$TMP/no-smartdns-pending.conf" <<EOF
+DATA_DIR="$TMP/no-smartdns-pending-data"
+EOF
+if ! run_deploy CONFIG_FILE="$TMP/no-smartdns-pending.conf" VERIFY_HEALTH=unhealthy \
+  VERIFY_REGISTRATION_PENDING_MESSAGE='Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\\n'; then
+  echo "No-SmartDNS registration-pending health output must be accepted" >&2
+  exit 1
+fi
+[[ "$(cat "$TMP/state")" == "s5m-agent|running" ]]
+
 # If archive extraction fails, never start the old container against an empty
 # or partial data directory. Keep its stopped rollback copy and archive.
 mkdir -p "$TMP/restore-failure-data"
