@@ -24,6 +24,7 @@ for dockerfile in Dockerfile Dockerfile.smartdns Dockerfile.routeros; do
   grep -Fq -- '--allowed-host github.com' "$path"
   grep -Fq -- '--allowed-host release-assets.githubusercontent.com' "$path"
   grep -Fq 'COPY --from=mmdb-fetch /out/Country.mmdb /app/Country.mmdb' "$path"
+  grep -Fq 'S5M_MMDB_STATE=download_failed asset_id=835123985' "$path"
   grep -Fq '18-mmdb-bootstrap' "$path"
 done
 
@@ -31,5 +32,14 @@ grep -Fq 'COPY s5m-agent/cont-init.d/18-mmdb-bootstrap /etc/cont-init.d/18-mmdb-
 grep -Fq '/etc/cont-init.d/18-mmdb-bootstrap' "$ROOT/s5m-agent/Dockerfile"
 grep -Fq '/etc/cont-init.d/18-mmdb-bootstrap' "$ROOT/s5m-agent/Dockerfile.smartdns"
 grep -Fq '/etc/cont-init.d/18-mmdb-bootstrap' "$ROOT/s5m-agent/Dockerfile.routeros"
+
+
+grep -Fq 'state=ready' "$ROOT/s5m-agent/cont-init.d/18-mmdb-bootstrap"
+grep -Fq 'state=stale' "$ROOT/s5m-agent/cont-init.d/18-mmdb-bootstrap"
+grep -Fq 'state=corrupt' "$ROOT/s5m-agent/cont-init.d/18-mmdb-bootstrap"
+grep -Fq 'state=bootstrap_failed' "$ROOT/s5m-agent/cont-init.d/18-mmdb-bootstrap"
+grep -Fq 'state=mihomo_validation_failed' "$ROOT/s5m-agent/cont-init.d/18-mmdb-bootstrap"
+grep -Fq 'mmdb-bootstrap.status' "$ROOT/s5m-agent/healthcheck.sh"
+grep -Fq 'S5M_MMDB_STATE=download_failed' "$ROOT/s5m-agent/Dockerfile"
 
 echo "Pinned GeoIP MMDB bootstrap image contract passed"
