@@ -157,3 +157,20 @@ func TestAgentWebSocketBlocksApplyUntilPolicyReviewIsCleared(t *testing.T) {
 	if response["type"]!="error"||!strings.Contains(message,"必须先由管理员复核"){t.Fatalf("stale policy must be blocked before Apply: %#v",response)}
 	if err:=app.store.SetAgentPolicyReview(machineCode,"");err!=nil{t.Fatal(err)}
 }
+
+
+func TestAgentWebSocketKeepsBootstrapUntilInitialPolicyIsSaved(t *testing.T) {
+	app,machineCode,token:=websocketTestApp(t)
+	server:=httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket));defer server.Close()
+	header:=http.Header{};header.Set("Authorization","Bearer "+token)
+	conn,_,err:=websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):],header);if err!=nil{t.Fatal(err)}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3*time.Second))
+	var welcome map[string]any;if err:=conn.ReadJSON(&welcome);err!=nil{t.Fatal(err)}
+	if err:=conn.WriteJSON(map[string]string{"type":"config.request","id":"bootstrap-no-policy","config_sha256":"","smartdns_config_sha256":""});err!=nil{t.Fatal(err)}
+	var response map[string]any;if err:=conn.ReadJSON(&response);err!=nil{t.Fatal(err)}
+	message,_:=response["message"].(string)
+	if response["type"]!="error"||!strings.Contains(message,"保持 Bootstrap Direct"){t.Fatalf("Agent without approved policy must remain Bootstrap Direct: %#v",response)}
+	stored,err:=app.store.GetNodeConfig(machineCode);if err!=nil{t.Fatal(err)}
+	if stored!=nil{t.Fatalf("WebSocket config request must not auto-create managed YAML: %+v",stored)}
+}
