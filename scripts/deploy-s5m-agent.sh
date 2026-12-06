@@ -1382,6 +1382,7 @@ show_menu() {
   echo "  7. 查看运行日志（最近 200 行）"
   echo "  8. 卸载 Agent（保留数据和镜像）"
   echo "  9. 导出当前 Agent 镜像"
+  echo "  10. 拉取最新正式版并更新镜像配置（不重启）"
   echo
   echo "  0. 退出"
   echo "=============================================="
@@ -1403,6 +1404,7 @@ main_menu() {
       7) do_logs_tail || warn "读取日志失败" ;;
       8) do_remove || true ;;
       9) s5m_export_agent_image "${CONTAINER_NAME}" || warn "镜像导出失败" ;;
+      10) do_pull || warn "最新正式版镜像同步失败" ;;
       # Backward compatibility for the pre-slim menu test/automation; intentionally not displayed.
       20) do_pull_no_smartdns || warn "无 SmartDNS 镜像拉取/切换失败" ;;
       0|q|Q|exit) log "退出"; break ;;
