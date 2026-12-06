@@ -1,6 +1,6 @@
--- The Master repository already creates this stable identity table in
--- migration 00002. The Agent repository has an independent migration history,
--- so create the same identity contract here when it is not present.
+-- This repository has no earlier stable Agent identity table. Create it here
+-- and backfill identities from registered per-Agent credentials before copying
+-- legacy proxy authorization into explicit binding rows.
 CREATE TABLE IF NOT EXISTS agent_identities (
     agent_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     machine_code TEXT NOT NULL UNIQUE,
