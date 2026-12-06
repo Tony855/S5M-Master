@@ -12,6 +12,25 @@ func testRuntimeDigest(ch byte) string {
 	return string(value)
 }
 
+func TestAgentConfigGenerationRejectsLegacyDowngradeAfterManaged(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MIHOMO_HOME", dir)
+	if err := initializeAgentRuntimeLifecycleState(); err != nil { t.Fatal(err) }
+	if err := validateAgentConfigGenerationForLifecycle(0); err != nil {
+		t.Fatalf("first-install Bootstrap Direct should retain legacy compatibility: %v", err)
+	}
+	if err := beginAgentManagedPolicyApply(1, "req-1", testRuntimeDigest('a'), ""); err != nil { t.Fatal(err) }
+	if err := markAgentManagedPolicyApplied(1, "req-1", testRuntimeDigest('a'), ""); err != nil { t.Fatal(err) }
+	if err := acknowledgeAgentManagedPolicy(1, "req-1", testRuntimeDigest('a')); err != nil { t.Fatal(err) }
+	if err := activateAgentManagedPolicy(1, "req-1", testRuntimeDigest('a')); err != nil { t.Fatal(err) }
+	if err := validateAgentConfigGenerationForLifecycle(0); err == nil {
+		t.Fatal("generation-zero legacy config must be rejected after Managed activation")
+	}
+	if err := validateAgentConfigGenerationForLifecycle(2); err != nil {
+		t.Fatalf("a strictly newer generation should be eligible in Managed mode: %v", err)
+	}
+}
+
 func TestAgentRuntimeLifecycleInitializesOnlyCleanUnboundVolume(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("MIHOMO_HOME", dir)
@@ -151,4 +170,77 @@ func TestAgentRuntimeLifecycleRejectsCorruptAndSymlinkState(t *testing.T) {
 	if err := os.WriteFile(target, []byte("{}"), 0600); err != nil { t.Fatal(err) }
 	if err := os.Symlink(target, path); err != nil { t.Fatal(err) }
 	if _, err := readAgentRuntimeLifecycleState(); err == nil { t.Fatal("symlink lifecycle state must be rejected") }
+}
+
+func TestAgentUnchangedConfigRequiresExactActivatedGenerationAndDigests(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MIHOMO_HOME", dir)
+	if err := initializeAgentRuntimeLifecycleState(); err != nil { t.Fatal(err) }
+	if err := validateAgentUnchangedConfigForLifecycle(0, "", ""); err != nil {
+		t.Fatalf("first-install Bootstrap Direct may accept legacy unchanged response: %v", err)
+	}
+	policyDigest := testRuntimeDigest('a')
+	smartDNSDigest := testRuntimeDigest('b')
+	if err := beginAgentManagedPolicyApply(3, "req-3", policyDigest, smartDNSDigest); err != nil { t.Fatal(err) }
+	if err := markAgentManagedPolicyApplied(3, "req-3", policyDigest, smartDNSDigest); err != nil { t.Fatal(err) }
+	if err := acknowledgeAgentManagedPolicy(3, "req-3", policyDigest); err != nil { t.Fatal(err) }
+	if err := activateAgentManagedPolicy(3, "req-3", policyDigest); err != nil { t.Fatal(err) }
+	if err := validateAgentUnchangedConfigForLifecycle(3, policyDigest, smartDNSDigest); err != nil {
+		t.Fatalf("exact active generation and digest set should be accepted: %v", err)
+	}
+	cases := []struct { name string; generation uint64; policy, smart string }{
+		{name: "stale generation", generation: 2, policy: policyDigest, smart: smartDNSDigest},
+		{name: "future generation", generation: 4, policy: policyDigest, smart: smartDNSDigest},
+		{name: "wrong policy digest", generation: 3, policy: testRuntimeDigest('c'), smart: smartDNSDigest},
+		{name: "wrong SmartDNS digest", generation: 3, policy: policyDigest, smart: testRuntimeDigest('d')},
+		{name: "missing SmartDNS digest", generation: 3, policy: policyDigest, smart: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := validateAgentUnchangedConfigForLifecycle(tc.generation, tc.policy, tc.smart); err == nil {
+				t.Fatalf("mismatched unchanged snapshot was accepted: %+v", tc)
+			}
+		})
+	}
+}
+
+func TestAgentSmartDNSSnapshotRequiresPayloadDigestPair(t *testing.T) {
+	valid := testRuntimeDigest('f')
+	cases := []struct { name, payload, digest string; wantErr bool }{
+		{name: "both omitted"},
+		{name: "both supplied", payload: "bind :6053", digest: valid},
+		{name: "payload without digest", payload: "bind :6053", wantErr: true},
+		{name: "digest without payload", digest: valid, wantErr: true},
+		{name: "invalid digest", payload: "bind :6053", digest: "not-a-digest", wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateAgentSmartDNSSnapshotPair(tc.payload, tc.digest)
+			if (err != nil) != tc.wantErr { t.Fatalf("validation error=%v, wantErr=%v", err, tc.wantErr) }
+		})
+	}
+}
+
+func TestAgentPendingPolicyTransactionResumesOnlyExactIdentityAfterReconnect(t *testing.T) {
+	t.Setenv("MIHOMO_HOME", t.TempDir())
+	if err := initializeAgentRuntimeLifecycleState(); err != nil { t.Fatal(err) }
+	policy := testRuntimeDigest('a')
+	smart := testRuntimeDigest('b')
+	if err := beginAgentManagedPolicyApply(9, "stable-request-9", policy, smart); err != nil { t.Fatal(err) }
+	if err := markAgentManagedPolicyApplied(9, "stable-request-9", policy, smart); err != nil { t.Fatal(err) }
+	if err := validateAgentConfigGenerationForLifecycle(9); err != nil {
+		t.Fatalf("the exact pending generation must be eligible for recovery: %v", err)
+	}
+	if err := beginAgentManagedPolicyApply(9, "stable-request-9", policy, smart); err != nil {
+		t.Fatalf("exact pending transaction must resume idempotently: %v", err)
+	}
+	if err := beginAgentManagedPolicyApply(9, "new-request-9", policy, smart); err == nil {
+		t.Fatal("pending transaction must reject a different request ID")
+	}
+	if err := beginAgentManagedPolicyApply(9, "stable-request-9", testRuntimeDigest('c'), smart); err == nil {
+		t.Fatal("pending transaction must reject a different policy digest")
+	}
+	if err := validateAgentConfigGenerationForLifecycle(10); err == nil {
+		t.Fatal("pending transaction must reject a newer generation before resolution")
+	}
 }
