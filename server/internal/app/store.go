@@ -1122,6 +1122,7 @@ type AgentApplySnapshot struct {
 	SHA256 string
 	SmartDNSYAML string
 	SmartDNSSHA256 string
+	IngressContractJSON string
 	State string
 }
 
@@ -1151,12 +1152,14 @@ func (s *Store) EnsureAgentIdentity(ctx context.Context, machineCode string) (st
 // PrepareAgentApplySnapshot serializes generation allocation per Agent and
 // returns the exact pending snapshot on reconnect. A new request cannot replace
 // an unresolved transaction; it must present the original request ID.
-func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requestID, policyYAML, smartDNSYAML string) (*AgentApplySnapshot, error) {
+func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requestID, policyYAML, smartDNSYAML, ingressContractJSON string) (*AgentApplySnapshot, error) {
 	machineCode = strings.TrimSpace(machineCode)
 	requestID = strings.TrimSpace(requestID)
-	if machineCode == "" || requestID == "" || len(requestID) > 128 || strings.TrimSpace(policyYAML) == "" || len(smartDNSYAML) > 8<<10 {
+	if machineCode == "" || requestID == "" || len(requestID) > 128 || strings.TrimSpace(policyYAML) == "" || len(smartDNSYAML) > 8<<10 || len(ingressContractJSON) > 16<<10 {
 		return nil, fmt.Errorf("Agent Apply 快照字段无效")
 	}
+	if strings.TrimSpace(ingressContractJSON) == "" { ingressContractJSON = "{}" }
+	if !json.Valid([]byte(ingressContractJSON)) { return nil, fmt.Errorf("Agent ingress contract JSON 无效") }
 	policyHash := digestAgentApplyPayload(policyYAML)
 	smartDNSHash := ""
 	if strings.TrimSpace(smartDNSYAML) != "" { smartDNSHash = digestAgentApplyPayload(smartDNSYAML) }
@@ -1174,12 +1177,12 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 	var existing AgentApplySnapshot
 	err = tx.QueryRowContext(ctx, `
 		SELECT generation, request_id, policy_yaml, policy_sha256,
-		       smartdns_yaml, smartdns_sha256, apply_state
+		       smartdns_yaml, smartdns_sha256, ingress_contract::text, apply_state
 		FROM agent_apply_transactions
 		WHERE agent_id=$1::uuid AND apply_state='pending'
 		FOR UPDATE
 	`, agentID).Scan(&existing.Generation, &existing.RequestID, &existing.YAML,
-		&existing.SHA256, &existing.SmartDNSYAML, &existing.SmartDNSSHA256, &existing.State)
+		&existing.SHA256, &existing.SmartDNSYAML, &existing.SmartDNSSHA256, &existing.IngressContractJSON, &existing.State)
 	if err == nil {
 		if existing.RequestID != requestID {
 			return nil, fmt.Errorf("Agent 存在未完成 Apply generation=%d request_id=%q；拒绝被新请求覆盖", existing.Generation, existing.RequestID)
@@ -1198,13 +1201,13 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO agent_apply_transactions(
 			agent_id,generation,request_id,policy_yaml,policy_sha256,
-			smartdns_yaml,smartdns_sha256,apply_state
-		) VALUES($1::uuid,$2,$3,$4,$5,$6,$7,'pending')
-	`, agentID, generation, requestID, policyYAML, policyHash, smartDNSYAML, smartDNSHash); err != nil {
+			smartdns_yaml,smartdns_sha256,ingress_contract,apply_state
+		) VALUES($1::uuid,$2,$3,$4,$5,$6,$7,$8::jsonb,'pending')
+	`, agentID, generation, requestID, policyYAML, policyHash, smartDNSYAML, smartDNSHash, ingressContractJSON); err != nil {
 		return nil, fmt.Errorf("持久化 Agent 不可变 Apply 快照失败: %w", err)
 	}
 	if err := tx.Commit(); err != nil { return nil, fmt.Errorf("提交 Agent Apply 快照失败: %w", err) }
-	return &AgentApplySnapshot{AgentID:agentID,Generation:generation,RequestID:requestID,YAML:policyYAML,SHA256:policyHash,SmartDNSYAML:smartDNSYAML,SmartDNSSHA256:smartDNSHash,State:"pending"}, nil
+	return &AgentApplySnapshot{AgentID:agentID,Generation:generation,RequestID:requestID,YAML:policyYAML,SHA256:policyHash,SmartDNSYAML:smartDNSYAML,SmartDNSSHA256:smartDNSHash,IngressContractJSON:ingressContractJSON,State:"pending"}, nil
 }
 
 // LatestAcknowledgedAgentApplySnapshot returns the last controller-acknowledged
@@ -1213,12 +1216,12 @@ func (s *Store) LatestAcknowledgedAgentApplySnapshot(ctx context.Context, machin
 	var out AgentApplySnapshot
 	err := s.db.QueryRowContext(ctx, `
 		SELECT i.agent_id::text,t.generation,t.request_id,t.policy_yaml,t.policy_sha256,
-		       t.smartdns_yaml,t.smartdns_sha256,t.apply_state
+		       t.smartdns_yaml,t.smartdns_sha256,t.ingress_contract::text,t.apply_state
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
 		WHERE i.machine_code=$1 AND t.apply_state='acknowledged'
 		ORDER BY t.generation DESC LIMIT 1
-	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.State)
+	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,&out.State)
 	if err == sql.ErrNoRows { return nil,nil }
 	if err != nil { return nil, fmt.Errorf("读取 Agent 最近已确认策略失败: %w",err) }
 	return &out,nil
