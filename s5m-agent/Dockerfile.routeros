@@ -25,7 +25,8 @@ COPY s5m-agent/*.go ./
 COPY s5m-agent/mmdbverify/ ./mmdbverify/
 RUN mkdir -p /out && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/s5m-agent .
 
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mmdb-verify ./mmdbverify
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/mmdb-verify-target ./mmdbverify \
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mmdb-verify-build ./mmdbverify
 
 FROM ${ALPINE_IMAGE} AS mihomo-fetch
 LABEL org.opencontainers.image.source="https://github.com/Tony855/S5M-Master"
@@ -48,7 +49,7 @@ RUN set -eux; \
 FROM --platform=$BUILDPLATFORM ${ALPINE_IMAGE} AS mmdb-fetch
 RUN apk add --no-cache ca-certificates python3
 COPY scripts/lib/https-allowlist-download.py /usr/local/bin/https-allowlist-download.py
-COPY --from=agent-builder /out/mmdb-verify /usr/local/bin/mmdb-verify
+COPY --from=agent-builder /out/mmdb-verify-build /usr/local/bin/mmdb-verify
 RUN set -eux; \
     mkdir -p /out; \
     for attempt in 1 2 3; do \
@@ -97,7 +98,7 @@ RUN apk add --no-cache ca-certificates tzdata bind-tools \
 COPY --from=s6-overlay-fetch /out/ /
 WORKDIR /app
 COPY --from=agent-builder /out/s5m-agent /app/s5m-agent
-COPY --from=agent-builder /out/mmdb-verify /usr/local/bin/mmdb-verify
+COPY --from=agent-builder /out/mmdb-verify-target /usr/local/bin/mmdb-verify
 COPY --from=mihomo-fetch /out/mihomo /usr/local/bin/mihomo.initial
 COPY --from=mmdb-fetch /out/Country.mmdb /app/Country.mmdb
 COPY s5m-agent/index.html /app/index.html
