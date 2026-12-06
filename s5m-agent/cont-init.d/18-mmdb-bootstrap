@@ -3,12 +3,11 @@
 set -eu
 umask 077
 
-# MetaCubeX/meta-rules-dat release 2026-12-05 (release ID 469995017),
-# country.mmdb is pinned to an immutable commit in the upstream release branch.
+# MetaCubeX/meta-rules-dat country.mmdb is pinned to an immutable release-branch
+# commit; no mutable release or asset ID is used at build or runtime.
 # The daily-updated "latest" release deletes/recreates assets, so asset IDs are
 # not durable. The SHA-256 pin independently verifies the bytes.
 EXPECTED_SHA256=4d6e48b9e08fc4e7c5caa7dcda5f12d56648e515dcfc9303954b27c28963dfd9
-RELEASE_ID=469995017
 SOURCE_COMMIT=f378ba89c314450fab523fbe913850b54902d8ab
 MIHOMO_HOME="${MIHOMO_HOME:-/data}"
 SOURCE="${S5M_MMDB_SOURCE:-/app/Country.mmdb}"
