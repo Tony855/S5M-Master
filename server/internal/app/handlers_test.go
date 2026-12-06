@@ -1957,3 +1957,36 @@ func TestSaveNodeConfigExplicitApprovalClearsPolicyReviewGate(t *testing.T) {
 	stored,err:=app.store.GetNodeConfig(machineCode)
 	if err!=nil||stored==nil||!strings.Contains(stored.YAML,"approved-secret"){t.Fatalf("explicitly approved YAML not stored: %+v err=%v",stored,err)}
 }
+
+func TestImportProxiesCreatesAtomicMultiAgentGrants(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-import-multi-agent.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	for _, code := range []string{"import-agent-a", "import-agent-b"} {
+		if err := store.UpdateSettings(map[string]string{"agent_machine_"+code:"token-"+code}); err != nil { t.Fatal(err) }
+		if _, err := store.db.Exec("INSERT INTO agent_identities(machine_code) VALUES (?) ON CONFLICT(machine_code) DO NOTHING", code); err != nil { t.Fatal(err) }
+	}
+	app := &App{store: store}
+	content := `{"protocol":"socks5","servers":[{"name":"multi-agent-import","server":"192.0.2.70","port":1070}]}`
+	body, err := json.Marshal(map[string]any{"content":content,"machine_codes":[]string{"import-agent-b","import-agent-a"}})
+	if err != nil { t.Fatal(err) }
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/proxies/import", strings.NewReader(string(body)))
+	rec := httptest.NewRecorder()
+	app.handleImportProxies(rec, req)
+	if rec.Code != http.StatusOK { t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String()) }
+	var result struct { Success int `json:"success"`; Fail int `json:"fail"` }
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil { t.Fatal(err) }
+	if result.Success != 1 || result.Fail != 0 { t.Fatalf("import result=%+v", result) }
+	proxies, err := store.ListProxiesWithAgentBindings()
+	if err != nil { t.Fatal(err) }
+	if len(proxies) != 1 || len(proxies[0].MachineCodes) != 2 || proxies[0].MachineCodes[0] != "import-agent-a" || proxies[0].MachineCodes[1] != "import-agent-b" { t.Fatalf("imported grants=%+v", proxies) }
+	badContent := `{"protocol":"socks5","servers":[{"name":"unknown-agent-import","server":"192.0.2.71","port":1071}]}`
+	badBody, _ := json.Marshal(map[string]any{"content":badContent,"machine_codes":[]string{"import-agent-a","not-registered"}})
+	badReq := httptest.NewRequest(http.MethodPost, "/api/v1/proxies/import", strings.NewReader(string(badBody)))
+	badRec := httptest.NewRecorder()
+	app.handleImportProxies(badRec, badReq)
+	if badRec.Code != http.StatusOK { t.Fatalf("unknown Agent import status=%d body=%s", badRec.Code, badRec.Body.String()) }
+	remaining, err := store.ListProxies()
+	if err != nil { t.Fatal(err) }
+	if len(remaining) != 1 { t.Fatalf("unknown Agent import partially persisted a proxy: count=%d", len(remaining)) }
+}
