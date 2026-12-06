@@ -2800,3 +2800,16 @@ func TestSyncAuthorizedNodeConfigsKeepsTUNDNSSettingsPerNode(t *testing.T) {
 		if tun["enable"]!=want.tun||dns["enable"]!=want.dns{t.Errorf("%s TUN/DNS settings changed: %#v %#v",code,tun,dns)}
 	}
 }
+
+
+func TestSyncAuthorizedNodeConfigsDoesNotCreateUnapprovedInitialPolicy(t *testing.T) {
+	store,err:=OpenStore(filepath.Join(t.TempDir(),"node-config-initial-review.db"));if err!=nil{t.Fatal(err)}
+	defer store.db.Close()
+	if err:=store.UpdateSettings(map[string]string{"agent_machine_new-agent":"token","agent_mihomo_secret_new-agent":"secret"});err!=nil{t.Fatal(err)}
+	app:=&App{store:store}
+	if err:=app.syncAuthorizedNodeConfigs();err!=nil{t.Fatal(err)}
+	cfg,err:=store.GetNodeConfig("new-agent");if err!=nil{t.Fatal(err)}
+	if cfg!=nil{t.Fatalf("first managed policy must not be auto-created or approved: %+v",cfg)}
+	reason,err:=store.AgentPolicyReview("new-agent")
+	if err!=nil||reason==""{t.Fatalf("new Agent must require explicit initial policy review: %q %v",reason,err)}
+}
