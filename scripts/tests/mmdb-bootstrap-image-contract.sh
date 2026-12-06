@@ -20,6 +20,10 @@ for dockerfile in Dockerfile Dockerfile.smartdns Dockerfile.routeros; do
   [[ -f "$path" ]]
   grep -Fq 'AS mmdb-fetch' "$path"
   grep -Fq -- "--sha256 \"$EXPECTED_SHA256\"" "$path"
+  grep -Fq -- '--url "https://api.github.com/repos/MetaCubeX/meta-rules-dat/releases/assets/835123985"' "$path"
+  grep -Fq -- '--accept "application/octet-stream"' "$path"
+  grep -Fq -- '--allowed-host api.github.com' "$path"
+  ! grep -Fq 'releases/download/latest/country.mmdb' "$path"
   grep -Fq -- '--max-bytes 16777216' "$path"\n  grep -Fq 'for attempt in 1 2 3' "$path"
   grep -Fq -- '--allowed-host github.com' "$path"
   grep -Fq -- '--allowed-host release-assets.githubusercontent.com' "$path"
