@@ -1130,6 +1130,14 @@ type AgentApplySnapshot struct {
 	State string
 }
 
+func compactAgentApplyJSON(value string) string {
+	var decoded any
+	if err := json.Unmarshal([]byte(value), &decoded); err != nil { return value }
+	encoded, err := json.Marshal(decoded)
+	if err != nil { return value }
+	return string(encoded)
+}
+
 func digestAgentApplyPayload(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
@@ -1192,6 +1200,7 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 			return nil, fmt.Errorf("Agent 存在未完成 Apply generation=%d request_id=%q；拒绝被新请求覆盖", existing.Generation, existing.RequestID)
 		}
 		existing.AgentID = agentID
+		existing.IngressContractJSON = compactAgentApplyJSON(existing.IngressContractJSON)
 		if err := tx.Commit(); err != nil { return nil, fmt.Errorf("提交 Agent Apply 恢复事务失败: %w", err) }
 		return &existing, nil
 	}
@@ -1228,6 +1237,7 @@ func (s *Store) LatestAcknowledgedAgentApplySnapshot(ctx context.Context, machin
 	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,&out.State)
 	if err == sql.ErrNoRows { return nil,nil }
 	if err != nil { return nil, fmt.Errorf("读取 Agent 最近已确认策略失败: %w",err) }
+	out.IngressContractJSON = compactAgentApplyJSON(out.IngressContractJSON)
 	return &out,nil
 }
 
@@ -1300,6 +1310,7 @@ func (s *Store) PendingAgentApplySnapshot(ctx context.Context, machineCode strin
 	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,&out.State)
 	if err == sql.ErrNoRows { return nil,nil }
 	if err != nil { return nil, fmt.Errorf("读取 Agent pending Apply 快照失败: %w",err) }
+	out.IngressContractJSON = compactAgentApplyJSON(out.IngressContractJSON)
 	return &out,nil
 }
 
@@ -1322,5 +1333,6 @@ func (s *Store) AgentApplyTransactionByRequestID(ctx context.Context, machineCod
 		&out.AppliedSHA256,&out.AppliedSmartDNSSHA256,&out.RollbackState,&out.Message,&out.State)
 	if err == sql.ErrNoRows { return nil,nil }
 	if err != nil { return nil, fmt.Errorf("读取 Agent Apply 事务恢复状态失败: %w",err) }
+	out.IngressContractJSON = compactAgentApplyJSON(out.IngressContractJSON)
 	return &out,nil
 }
