@@ -569,15 +569,34 @@
               <small>按节点独立设置 · 不允许回落 DIRECT</small>
             </summary>
             <div class="smartdns-section-body">
-              <p class="import-note">控制当前节点 SmartDNS 加密上游的代理出口。自动优选会定期检测延迟；跟随已选代理使用该节点 Mihomo 的 PROXY 分组；顺序故障切换按可用代理顺序选择。</p>
+              <p class="import-note">仅修改当前选中 Agent 的 SmartDNS 出口策略。按客户端模式为每个 CIDR 生成独立 Mihomo loopback SOCKS Listener 和 SmartDNS 上游；只有该节点 DNS ingress 验收通过后才会发布运行配置。</p>
               <div class="smartdns-inline-controls" role="group" aria-label="SmartDNS 上游代理出口设置">
-                <el-select v-model="smartdnsRoutingStrategy" :disabled="!selectedConfigNode || !selectedSmartDNSNode || !selectedSmartDNSNode.smartdnsAvailable || savingSmartDNSRouting" aria-label="SmartDNS 上游代理出口策略">
+                <el-select v-model="smartdnsRoutingMode" :disabled="!selectedConfigNode || savingSmartDNSRouting" aria-label="SmartDNS 出口模式">
+                  <el-option label="统一共享出口" value="shared"></el-option>
+                  <el-option label="按客户端 CIDR 独立出口" value="per_client"></el-option>
+                  <el-option label="旧行为（不接管出口）" value="legacy"></el-option>
+                </el-select>
+                <el-select v-if="smartdnsRoutingMode === 'shared'" v-model="smartdnsRoutingStrategy" :disabled="!selectedConfigNode || !selectedSmartDNSNode || !selectedSmartDNSNode.smartdnsAvailable || savingSmartDNSRouting" aria-label="SmartDNS 上游代理出口策略">
                   <el-option label="顺序故障切换" value="fallback"></el-option>
                   <el-option label="自动优选（最低延迟）" value="url-test"></el-option>
                   <el-option label="跟随 Mihomo PROXY 已选出口" value="select"></el-option>
-                  <el-option label="旧行为（不接管出口）" value="legacy"></el-option>
                 </el-select>
                 <el-button type="primary" :loading="savingSmartDNSRouting" :disabled="!selectedConfigNode || !selectedSmartDNSNode || !selectedSmartDNSNode.smartdnsAvailable" @click="saveSmartDNSRoutingStrategy">保存此节点策略</el-button>
+              </div>
+              <div v-if="smartdnsRoutingMode === 'per_client'" class="smartdns-client-routes" style="margin-top:12px;">
+                <p class="section-hint">CIDR 必须是有效、互不重叠的单播网段；代理只能选择当前 Agent 或全局范围内已启用的节点。DNS ingress 未验收时不会下发此策略。</p>
+                <div v-for="(route, index) in smartdnsClientRoutes" :key="'smartdns-route-' + index" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;">
+                  <el-input v-model="route.client_cidr" placeholder="客户端 CIDR，例如 192.168.50.0/24" style="flex:1;min-width:220px;" :aria-label="'客户端 CIDR ' + (index + 1)"></el-input>
+                  <el-select v-model="route.proxy_name" filterable placeholder="选择当前节点可用代理" style="flex:1;min-width:220px;" :aria-label="'客户端代理 ' + (index + 1)">
+                    <el-option v-for="proxy in smartdnsEligibleProxies" :key="proxy.name || proxy.proxy_name" :label="proxy.name || proxy.proxy_name" :value="proxy.name || proxy.proxy_name"></el-option>
+                  </el-select>
+                  <el-button type="danger" plain @click="smartdnsClientRoutes.splice(index, 1)">删除</el-button>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                  <el-button plain @click="smartdnsClientRoutes.push({ client_cidr: '', proxy_name: '' })">新增 CIDR 映射</el-button>
+                  <span class="section-hint">可用代理：{{ smartdnsEligibleProxies.length }} 个</span>
+                </div>
+                <p v-if="smartdnsEligibleProxies.length === 0" class="section-hint" style="color:var(--el-color-warning);">当前节点没有可用代理，请先在代理管理中绑定或启用代理。</p>
               </div>
             </div>
           </details>
