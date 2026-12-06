@@ -56,6 +56,11 @@ proxy-groups: []
 
 rules:
   - DOMAIN,bind.v2net.cc,DIRECT
+  # SmartDNS is a local upstream; keep Mihomo's DNS-to-SmartDNS sockets on loopback.
+  # Without this explicit exception MATCH,REJECT blocks 127.0.0.1:6053/6054 and
+  # creates a resolver self-dependency (Mihomo DNS queries fail with SERVFAIL).
+  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR6,::1/128,DIRECT,no-resolve
   # DoT bootstrap for controller-domain resolution bypasses the SmartDNS listener.
   - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve
   - IP-CIDR,223.6.6.6/32,DIRECT,no-resolve
