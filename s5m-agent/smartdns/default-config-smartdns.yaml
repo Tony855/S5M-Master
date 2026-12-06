@@ -46,6 +46,9 @@ dns:
     "bind.v2net.cc":
       - tls://223.5.5.5
       - tls://223.6.6.6
+    "+.v2net.cc":
+      - tls://223.5.5.5
+      - tls://223.6.6.6
     "geosite:cn": 127.0.0.1:6054
 
 proxies: []
