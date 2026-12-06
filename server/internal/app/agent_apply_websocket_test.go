@@ -3,7 +3,7 @@ package app
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
+	"net/http/httptest"\n\t"strings"
 	"testing"
 	"time"
 
@@ -138,4 +138,21 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 		failedRecovery["apply_state"]!="failed" || failedRecovery["rollback_state"]!="succeeded" {
 		t.Fatalf("terminal failed receipt was not replayed after reconnect: %#v",failedRecovery)
 	}
+}
+
+
+func TestAgentWebSocketBlocksApplyUntilPolicyReviewIsCleared(t *testing.T) {
+	app,machineCode,token:=websocketTestApp(t)
+	if err:=app.store.SetAgentPolicyReview(machineCode,"proxy authorization changed");err!=nil{t.Fatal(err)}
+	server:=httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket));defer server.Close()
+	header:=http.Header{};header.Set("Authorization","Bearer "+token)
+	conn,_,err:=websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):],header);if err!=nil{t.Fatal(err)}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3*time.Second))
+	var welcome map[string]any;if err:=conn.ReadJSON(&welcome);err!=nil{t.Fatal(err)}
+	if err:=conn.WriteJSON(map[string]string{"type":"config.request","id":"blocked-policy-review","config_sha256":"","smartdns_config_sha256":""});err!=nil{t.Fatal(err)}
+	var response map[string]any;if err:=conn.ReadJSON(&response);err!=nil{t.Fatal(err)}
+	message,_:=response["message"].(string)
+	if response["type"]!="error"||!strings.Contains(message,"必须先由管理员复核"){t.Fatalf("stale policy must be blocked before Apply: %#v",response)}
+	if err:=app.store.SetAgentPolicyReview(machineCode,"");err!=nil{t.Fatal(err)}
 }
