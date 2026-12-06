@@ -60,7 +60,10 @@ def download(url: str, output: Path, digest: str, allowed_hosts: set[str], max_b
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     opener = urllib.request.build_opener(AllowlistedRedirectHandler(allowed_hosts))
-    headers = {"User-Agent": "S5M-pinned-artifact-fetch/1"}\n    if accept:\n        headers["Accept"] = accept\n    request = urllib.request.Request(url, headers=headers)
+    headers = {"User-Agent": "S5M-pinned-artifact-fetch/1"}
+    if accept:
+        headers["Accept"] = accept
+    request = urllib.request.Request(url, headers=headers)
     fd, temp_name = tempfile.mkstemp(prefix="." + output.name + ".", dir=output.parent)
     hasher = hashlib.sha256()
     total = 0
@@ -99,7 +102,8 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--allowed-host", action="append", required=True)
-    parser.add_argument("--max-bytes", type=int, default=128 * 1024 * 1024)\n    parser.add_argument("--accept", help="optional HTTP Accept header for API-hosted release assets")
+    parser.add_argument("--max-bytes", type=int, default=128 * 1024 * 1024)
+    parser.add_argument("--accept", help="optional HTTP Accept header for API-hosted release assets")
     args = parser.parse_args(argv)
     try:
         download(args.url, args.output, args.sha256, {h.lower() for h in args.allowed_host}, args.max_bytes, args.accept)
