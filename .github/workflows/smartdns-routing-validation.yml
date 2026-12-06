@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - "feat/smartdns-*"
+      - "feat/proxy-agent-many-to-many-*"
     paths:
       - "server/**"
       - "s5m-agent/**"

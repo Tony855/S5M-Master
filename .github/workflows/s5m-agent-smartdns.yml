@@ -75,7 +75,7 @@ on:
       - ".github/workflows/installer-validation.yml"
       - ".github/workflows/release.yml"
   push:
-    branches: [main, feat/smartdns-per-client-egress]
+    branches: [main, feat/smartdns-per-client-egress, feat/proxy-agent-many-to-many-*]
     paths:
       - "s5m-agent/Dockerfile.smartdns"
       - "s5m-agent/docker-compose.yml"

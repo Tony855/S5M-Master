@@ -7,7 +7,7 @@ concurrency:
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/proxy-agent-many-to-many-*]
     paths:
       - "docs/DEPLOYMENT_GUIDE_CN.md"
       - "docs/INSTALL_DEPLOY_RUNBOOK_CN.md"
