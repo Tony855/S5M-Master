@@ -319,12 +319,21 @@ container_status() {
     if [[ "${st}" == "running" && "${hl}" == "unhealthy" ]]; then
       health_log=$(docker inspect "${CONTAINER_NAME}" \
         --format '{{range .State.Health.Log}}{{.Output}}{{end}}' 2>/dev/null || true)
-      health_last_line="$(printf '%s\\n' "${health_log}" | sed '/^[[:space:]]*$/d' | tail -n 1)"
+      health_last_line="$(printf '%s' "${health_log}" | sed '/^[[:space:]]*$/d' | tail -n 1)"
         health_last_line="${health_last_line%\\n}"
-      if [[ "${health_last_line}" =~ ^Registration\\ pending:\\ Agent\\ is\\ not\\ bound\\;\\ (registration\\ page\\ remains\\ available\\ but\\ DNS\\ is\\ NOT\\ ready|DNS\\ is\\ NOT\\ ready)$ ]]; then
-        echo "${st} (registration pending; DNS not ready)"
-        return 0
-      fi
+        case "${health_last_line}" in
+          'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'|\
+          'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\n'|\
+          'Registration pending: Agent is not bound; DNS is NOT ready')
+            DEPLOYMENT_REGISTRATION_PENDING=1
+            warn "Agent 已进入注册等待模式：注册页面可用，SmartDNS/DNS 尚未就绪；保留容器，不触发回滚"
+            break
+            ;;
+          *)
+            err "新容器健康检查失败（不是受支持的注册等待状态）"
+            break
+            ;;
+        esac
     fi
     echo "${st} (${hl})"
   else
@@ -578,12 +587,15 @@ verify_container() {
         # and a successful local Agent API response.
         health_log="$(docker inspect "${CONTAINER_NAME}" \
           --format '{{range .State.Health.Log}}{{.Output}}{{end}}' 2>/dev/null || true)"
-        health_last_line="$(printf '%s\\n' "${health_log}" | sed '/^[[:space:]]*$/d' | tail -n 1)"
-        if [[ "${health_last_line}" =~ ^Registration\\ pending:\\ Agent\\ is\\ not\\ bound\\;\\ (registration\\ page\\ remains\\ available\\ but\\ DNS\\ is\\ NOT\\ ready|DNS\\ is\\ NOT\\ ready)$ ]]; then
-          DEPLOYMENT_REGISTRATION_PENDING=1
-          warn "Agent 已进入注册等待模式：注册页面可用，SmartDNS/DNS 尚未就绪；保留容器，不触发回滚"
-          break
-        fi
+      health_last_line="$(printf '%s' "${health_log}" | sed '/^[[:space:]]*$/d' | tail -n 1)"
+      case "${health_last_line}" in
+        'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'|\
+        'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\n'|\
+        'Registration pending: Agent is not bound; DNS is NOT ready')
+          echo "${st} (registration pending; DNS not ready)"
+          return 0
+          ;;
+      esac
         err "新容器健康检查失败（不是受支持的注册等待状态）"
         break
         ;;
