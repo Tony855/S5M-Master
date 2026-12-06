@@ -215,7 +215,7 @@ func (a *App) handlePassword(w http.ResponseWriter, r *http.Request) {
 func isInternalSettingKey(key string) bool {
 	for _, prefix := range []string{
 		"agent_machine_", "agent_mihomo_secret_", "agent_secret_", "agent_command_",
-		"agent_command_result_", "smartdns_config_", "smartdns_enabled_", "agent_lastseen_", "agent_config_requested_at_", "agent_status_", "mihomo_secret_",
+		"agent_command_result_", "smartdns_config_", "smartdns_enabled_", "agent_lastseen_", "agent_config_requested_at_", "agent_status_", "agent_policy_review_", "mihomo_secret_",
 	} {
 		if strings.HasPrefix(key, prefix) {
 			return true
@@ -3226,6 +3226,13 @@ func (a *App) handleGetNodeConfig(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	reviewReason, reviewErr := a.store.AgentPolicyReview(code)
+	if reviewErr != nil {
+		writeErr(w, http.StatusInternalServerError, "读取节点策略复核状态失败")
+		return
+	}
+	cfg.NeedsReview = reviewReason != ""
+	cfg.ReviewReason = reviewReason
 	writeJSON(w, 200, cfg)
 }
 
@@ -3289,6 +3296,10 @@ func (a *App) handleSaveNodeConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := a.store.SaveNodeConfig(code, normalizedYAML); err != nil {
 		writeErr(w, 500, "保存节点配置失败")
+		return
+	}
+	if err := a.store.SetAgentPolicyReview(code, ""); err != nil {
+		writeErr(w, http.StatusInternalServerError, "配置已保存，但清除策略复核标记失败: "+err.Error())
 		return
 	}
 	// Persist the exact normalized bytes that the Agent will receive and hash.
