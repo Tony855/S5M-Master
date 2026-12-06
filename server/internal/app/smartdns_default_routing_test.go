@@ -32,6 +32,7 @@ func TestBuildConfigForMachineEnabledSmartDNSDefaultsToSharedProxyRoute(t *testi
 	}); err != nil {
 		t.Fatalf("CreateProxy: %v", err)
 	}
+	grantProxyToAgentForTest(t, app.store, "node-a", func() int64 { p, _ := app.store.ListProxies(); return p[0].ID }())
 
 	got, err := app.BuildConfigForMachine("node-a")
 	if err != nil {
