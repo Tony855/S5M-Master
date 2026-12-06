@@ -1373,16 +1373,17 @@ show_menu() {
   printf "  镜像：%s\n" "${IMAGE}"
   printf "  状态：%s\n" "$(container_status)"
   echo "----------------------------------------------"
-  echo "  1. 安装 / 更新（保留现有数据）"
-  echo "  2. 完整重装（清空 Agent 数据）"
-  echo "  3. 启动 Agent"
-  echo "  4. 停止 Agent"
-  echo "  5. 重启 Agent"
-  echo "  6. 查看运行状态"
-  echo "  7. 查看运行日志（最近 200 行）"
-  echo "  8. 卸载 Agent（保留数据和镜像）"
-  echo "  9. 导出当前 Agent 镜像"
-  echo "  10. 拉取最新正式版并更新镜像配置（不重启）"
+  echo "  1. 选择 Agent 镜像（SmartDNS / No-SmartDNS）"
+  echo "  2. 安装 / 更新（保留现有数据）"
+  echo "  3. 完整重装（清空 Agent 数据）"
+  echo "  4. 启动 Agent"
+  echo "  5. 停止 Agent"
+  echo "  6. 重启 Agent"
+  echo "  7. 查看运行状态"
+  echo "  8. 查看运行日志（最近 200 行）"
+  echo "  9. 卸载 Agent（保留数据和镜像）"
+  echo "  10. 导出当前 Agent 镜像"
+  echo "  11. 拉取最新正式版并更新镜像配置（不重启）"
   echo
   echo "  0. 退出"
   echo "=============================================="
@@ -1394,17 +1395,18 @@ main_menu() {
     show_menu
     read -r -p "请选择操作: " choice || break
     case "${choice}" in
-      1) do_recreate false false || warn "安装 / 更新失败" ;;
-      2) warn "完整重装将清空 Agent 数据，但保留 Docker 镜像"
+      1) change_image || warn "镜像选择失败" ;;
+      2) do_recreate false false || warn "安装 / 更新失败" ;;
+      3) warn "完整重装将清空 Agent 数据，但保留 Docker 镜像"
          do_recreate false true || warn "完整重装失败" ;;
-      3) do_start || warn "启动失败" ;;
-      4) do_stop || warn "停止失败" ;;
-      5) do_restart || warn "重启失败" ;;
-      6) do_status || true ;;
-      7) do_logs_tail || warn "读取日志失败" ;;
-      8) do_remove || true ;;
-      9) s5m_export_agent_image "${CONTAINER_NAME}" || warn "镜像导出失败" ;;
-      10) do_pull || warn "最新正式版镜像同步失败" ;;
+      4) do_start || warn "启动失败" ;;
+      5) do_stop || warn "停止失败" ;;
+      6) do_restart || warn "重启失败" ;;
+      7) do_status || true ;;
+      8) do_logs_tail || warn "读取运行日志失败" ;;
+      9) do_remove || true ;;
+      10) s5m_export_agent_image "${CONTAINER_NAME}" || warn "镜像导出失败" ;;
+      11) do_pull || warn "最新正式版镜像同步失败" ;;
       # Backward compatibility for the pre-slim menu test/automation; intentionally not displayed.
       20) do_pull_no_smartdns || warn "无 SmartDNS 镜像拉取/切换失败" ;;
       0|q|Q|exit) log "退出"; break ;;
