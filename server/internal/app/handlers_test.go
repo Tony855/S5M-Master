@@ -1900,3 +1900,20 @@ func TestHandleSetMachineSmartDNSRoutingRejectsPerClientUntilFieldAcceptance(t *
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "现场验收") { t.Fatalf("per-client policy must remain disabled until field acceptance, status=%d body=%s",rec.Code,rec.Body.String()) }
 	if _, err := store.GetSetting("smartdns_routing_config_node-a"); err == nil { t.Fatal("rejected per-client policy was persisted") }
 }
+
+
+func TestGetNodeConfigReturnsInitialCandidateWithoutPersistingApproval(t *testing.T) {
+	app,machineCode,_:=websocketTestApp(t)
+	req:=httptest.NewRequest(http.MethodGet,"/api/v1/nodes/"+machineCode+"/config",nil)
+	req.SetPathValue("code",machineCode)
+	recorder:=httptest.NewRecorder()
+	app.handleGetNodeConfig(recorder,req)
+	if recorder.Code!=http.StatusOK{t.Fatalf("GET node config status=%d body=%s",recorder.Code,recorder.Body.String())}
+	var cfg NodeConfig
+	if err:=json.Unmarshal(recorder.Body.Bytes(),&cfg);err!=nil{t.Fatal(err)}
+	if !cfg.NeedsReview||cfg.ReviewReason==""||strings.TrimSpace(cfg.YAML)==""{
+		t.Fatalf("initial candidate must be visible but explicitly unapproved: %+v",cfg)
+	}
+	stored,err:=app.store.GetNodeConfig(machineCode);if err!=nil{t.Fatal(err)}
+	if stored!=nil{t.Fatalf("GET must not persist or approve initial managed YAML: %+v",stored)}
+}
