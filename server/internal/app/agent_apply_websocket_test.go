@@ -118,4 +118,24 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 	if unchangedAck["type"]!="config.acknowledged" || unchangedAck["ok"]!=true {
 		t.Fatalf("active unchanged receipt was not durably acknowledged: %#v",unchangedAck)
 	}
+
+	if err:=app.store.SaveNodeConfig(machineCode,"mixed-port:7891\n");err!=nil{t.Fatal(err)}
+	conn=dial()
+	failed:=request(conn,"failed-apply-request","")
+	if failed["type"]!="config.sync" || failed["config_generation"]!=float64(2) {
+		conn.Close();t.Fatalf("changed policy did not create next generation: %#v",failed)
+	}
+	if err:=conn.WriteJSON(map[string]any{
+		"type":"config.ack","id":"failed-apply-request","config_generation":uint64(2),
+		"apply_state":"failed","applied_sha256":"","smartdns_applied_sha256":"",
+		"rollback_state":"succeeded","message":"candidate rejected and rollback verified",
+	});err!=nil{conn.Close();t.Fatal(err)}
+	conn.Close() // Simulate the failed ACK response being lost after durable commit.
+	conn=dial()
+	failedRecovery:=request(conn,"failed-apply-request","")
+	conn.Close()
+	if failedRecovery["type"]!="config.failed" || failedRecovery["config_generation"]!=float64(2) ||
+		failedRecovery["apply_state"]!="failed" || failedRecovery["rollback_state"]!="succeeded" {
+		t.Fatalf("terminal failed receipt was not replayed after reconnect: %#v",failedRecovery)
+	}
 }
