@@ -53,7 +53,7 @@ type Proxy struct {
 	Port        int            `json:"port"`
 	SourceCIDR  string         `json:"source_cidr"`
 	MachineCode string         `json:"machine_code"`
-	MachineCodes []string       `json:"machine_codes"`
+	MachineCodes []string       `json:"-"`
 	Extra       map[string]any `json:"extra"`
 	Enabled     bool           `json:"enabled"`
 }
