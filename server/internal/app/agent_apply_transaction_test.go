@@ -40,6 +40,10 @@ func TestAgentApplySnapshotDurableGenerationAckAndIdempotency(t *testing.T) {
 	if _, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "request-2", policy, smartDNS, ingress); err == nil {
 		t.Fatal("new request must not replace an unresolved transaction")
 	}
+	if err := app.store.AckAgentApply(ctx, machineCode, "fresh-request", first.Generation,
+		"unchanged", first.SHA256, first.SmartDNSSHA256, "none", "must not bypass pending"); err == nil {
+		t.Fatal("unchanged receipt must not acknowledge an unresolved pending transaction")
+	}
 
 	if err := app.store.AckAgentApply(ctx, machineCode, first.RequestID, first.Generation,
 		"applied", first.SHA256, first.SmartDNSSHA256, "none", "applied"); err != nil {
