@@ -38,11 +38,11 @@ extract_and_run() {
   ' "$healthcheck" >"$func_file"
   [[ -s "$func_file" ]] || { echo "verify_mmdb function missing: $healthcheck" >&2; exit 1; }
 
-  if MIHOMO_HOME="$tmp/data" PATH="$tmp/bin:$PATH" MOCK_SHA256="$mock_sha" bash -c '
+  if FUNC_FILE="$func_file" MIHOMO_HOME="$tmp/data" PATH="$tmp/bin:$PATH" MOCK_SHA256="$mock_sha" bash -c '
     set -eu
     fail() { printf "expected MMDB failure: %s\\n" "$*" >&2; exit 1; }
     . "$FUNC_FILE"
-  ' FUNC_FILE="$func_file"; then
+  '; then
     actual_result=pass
   else
     actual_result=fail
