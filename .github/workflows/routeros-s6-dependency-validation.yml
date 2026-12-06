@@ -4,7 +4,7 @@ name: RouterOS s6 dependency validation
 
 concurrency:
   group: routeros-s6-dependency-validation-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 on:
   pull_request:

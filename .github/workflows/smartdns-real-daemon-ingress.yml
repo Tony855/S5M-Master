@@ -2,7 +2,7 @@ name: SmartDNS real-daemon routed client isolation
 # Final MMDB readiness matrix: exercise all seven PR validation workflows on this candidate.
 concurrency:
   group: smartdns-real-daemon-validation-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 on:
   push:
     branches: [main]

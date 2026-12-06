@@ -3,7 +3,7 @@ name: Installer Validation
 
 concurrency:
   group: installer-validation-ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 on:
   push:
