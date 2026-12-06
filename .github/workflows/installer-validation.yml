@@ -93,6 +93,7 @@ on:
       - "scripts/deploy-agent.sh"
       - "scripts/lib/image-identity.sh"
       - "scripts/tests/deploy-agent-rollback.sh"
+      - "scripts/tests/mmdb-readiness-healthcheck.sh"
       - "scripts/tests/deploy-agent-image-pin.sh"
       - "scripts/tests/image-identity.sh"
       - "scripts/tests/deploy-agent-dns-ingress-guard.sh"
