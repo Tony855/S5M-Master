@@ -89,7 +89,7 @@ cleanup() {
   if [ "$rollback_pending" = "1" ]; then
     if ! restore_previous_database; then
       preserve_backups=1
-      printf 'GeoIP MMDB: rollback failed; previous database backup retained at %s\\n' "$previous_backup" >&2
+      printf 'GeoIP MMDB: rollback failed; previous database backup retained at %s\n' "$previous_backup" >&2
     fi
   fi
   [ -z "$tmp" ] || rm -f "$tmp"
@@ -117,7 +117,7 @@ acquire_lock() {
   while [ "$attempt" -lt 120 ]; do
     if mkdir "$LOCK_DIR" 2>/dev/null; then
       lock_owned=1
-      printf '%s\\n' "$$" >"$LOCK_DIR/pid" || {
+      printf '%s\n' "$$" >"$LOCK_DIR/pid" || {
         rmdir "$LOCK_DIR" 2>/dev/null || true
         lock_owned=0
         return 1
@@ -142,7 +142,7 @@ acquire_lock() {
     attempt=$((attempt + 1))
     sleep 1
   done
-  printf 'GeoIP MMDB: timed out waiting for bootstrap lock\\n' >&2
+  printf 'GeoIP MMDB: timed out waiting for bootstrap lock\n' >&2
   return 1
 }
 
