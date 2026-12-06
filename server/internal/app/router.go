@@ -126,6 +126,8 @@ func (a *App) Router(static fs.FS) http.Handler {
 		"GET /api/v1/instances":                    a.handleListInstances,
 		"POST /api/v1/instances":                   a.handleCreateInstance,
 		"DELETE /api/v1/instances/{id}":            a.handleDeleteInstance,
+		"GET /api/v1/proxies/{id}/agents": a.handleGetProxyAgentBindings,
+		"PUT /api/v1/proxies/{id}/agents": a.handleReplaceProxyAgentBindings,
 		"GET /api/v1/proxies":                      a.handleListProxies,
 		"POST /api/v1/proxies":                     a.handleCreateProxy,
 		"POST /api/v1/proxies/import":              a.handleImportProxies,
