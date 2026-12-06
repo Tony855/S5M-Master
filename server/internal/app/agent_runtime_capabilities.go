@@ -117,10 +117,17 @@ func decodeAgentRuntimeCapabilitySnapshot(raw string) (map[string]any, error) {
 // explicitly reports the binary or control plane unavailable.
 func agentRuntimeSupportsSmartDNS(status map[string]any) bool {
 	if status == nil { return true }
-	for _, key := range []string{"smartdns_image_included", "smartdns_available", "smartdns_control_supported"} {
-		if supported, reported := status[key].(bool); reported && !supported {
-			return false
-		}
+	imageIncluded, imageReported := status["smartdns_image_included"].(bool)
+	controlSupported, controlReported := status["smartdns_control_supported"].(bool)
+	if imageReported && !imageIncluded { return false }
+	if controlReported && !controlSupported { return false }
+	// A temporarily unavailable daemon in an image that includes and supports
+	// SmartDNS is a readiness failure, not a capability downgrade. Keep the
+	// SmartDNS payload in the transaction so the Agent can restart/probe it or
+	// reject the joint Apply; never silently convert it into Mihomo-only policy.
+	if imageReported && controlReported && imageIncluded && controlSupported { return true }
+	if available, reported := status["smartdns_available"].(bool); reported && !available {
+		return false
 	}
 	return true
 }
