@@ -12,6 +12,7 @@ import (
 
 const (
 	maxMihomoAPIResponseBytes      = 64 << 10
+	maxMihomoAPIErrorResponseBytes = 4 << 10
 )
 
 // readMihomoAPIResponse reads at most maxBytes+1 bytes so oversized responses
