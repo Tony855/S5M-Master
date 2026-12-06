@@ -196,6 +196,25 @@ func (s *Store) ReplaceProxyAgentBindings(proxyID int64, machineCodes []string) 
 // ListActiveProxyIDsForAgent resolves authorization exclusively through the
 // explicit binding table. A newly registered Agent receives no implicit GLOBAL
 // grant; legacy GLOBAL rows are frozen by the migration snapshot.
+// ListProxiesWithAgentBindings returns proxies with active N:M grants.
+// One additional query loads every grant, avoiding per-proxy lookups.
+func (s *Store) ListProxiesWithAgentBindings() ([]Proxy, error) {
+	proxies, err := s.ListProxies()
+	if err != nil { return nil, err }
+	byID := make(map[int64]int, len(proxies))
+	for i := range proxies { proxies[i].MachineCodes = make([]string, 0); byID[proxies[i].ID] = i }
+	if len(proxies) == 0 { return proxies, nil }
+	rows, err := s.db.Query("SELECT b.proxy_id, a.machine_code FROM proxy_agent_bindings b JOIN agent_identities a ON a.agent_id=b.agent_id WHERE b.state='active' ORDER BY b.proxy_id, a.machine_code")
+	if err != nil { return nil, err }
+	defer rows.Close()
+	for rows.Next() {
+		var proxyID int64; var machineCode string
+		if err := rows.Scan(&proxyID, &machineCode); err != nil { return nil, err }
+		if index, ok := byID[proxyID]; ok { proxies[index].MachineCodes = append(proxies[index].MachineCodes, machineCode) }
+	}
+	if err := rows.Err(); err != nil { return nil, err }
+	return proxies, nil
+}
 func (s *Store) ListActiveProxyIDsForAgent(machineCode string) ([]int64, error) {
 	machineCode = strings.TrimSpace(machineCode)
 	if machineCode == "" || machineCode == "__GLOBAL__" {
