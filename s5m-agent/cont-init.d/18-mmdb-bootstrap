@@ -142,68 +142,15 @@ elif [ "$target_sha" != "$EXPECTED_SHA256" ]; then
   if [ -f "$MARKER" ]; then
     previous_sha="$(cat "$MARKER")" || fail bootstrap_failed cannot_read_version_marker "$target_sha"
   fi
-  if printf '%s\n' "$previous_sha" | grep -Eq '^[0-9a-f]{64} "$target_sha" previous_pinned_version || fail bootstrap_failed cannot_write_stale_status
+  if printf '%s\n' "$previous_sha" | grep -Eq '^[0-9a-f]{64}$' && [ "$target_sha" = "$previous_sha" ]; then
+    previous_state=stale
+    write_status stale "$target_sha" previous_pinned_version || fail bootstrap_failed cannot_write_stale_status
   else
     previous_state=corrupt
     write_status corrupt "$target_sha" unrecognized_or_modified_database || fail bootstrap_failed cannot_write_corrupt_status
   fi
-fi
-
-if [ "$target_sha" != "$EXPECTED_SHA256" ]; then
-  if [ -f "$TARGET" ]; then
-    previous_backup="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.rollback.XXXXXX")" || fail bootstrap_failed cannot_create_rollback_backup "$target_sha"
-    cp "$TARGET" "$previous_backup" || fail bootstrap_failed cannot_backup_previous_database "$target_sha"
-    chmod 0600 "$previous_backup" || fail bootstrap_failed cannot_set_rollback_permissions "$target_sha"
-    had_previous=1
-  fi
-  if [ -f "$MARKER" ]; then
-    marker_backup="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.marker-rollback.XXXXXX")" || fail bootstrap_failed cannot_create_marker_backup "$target_sha"
-    cp "$MARKER" "$marker_backup" || fail bootstrap_failed cannot_backup_previous_marker "$target_sha"
-    chmod 0600 "$marker_backup" || fail bootstrap_failed cannot_set_marker_backup_permissions "$target_sha"
-    had_marker=1
-  fi
-
-  tmp="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.tmp.XXXXXX")" || fail bootstrap_failed cannot_create_database_tempfile "$target_sha"
-  cp "$SOURCE" "$tmp" || fail bootstrap_failed cannot_stage_database "$target_sha"
-  chmod 0600 "$tmp" || fail bootstrap_failed cannot_set_database_permissions "$target_sha"
-  staged_digest_output="$(sha256sum "$tmp")" || fail bootstrap_failed cannot_hash_staged_database "$target_sha"
-  staged_sha="${staged_digest_output%% *}"
-  [ "$staged_sha" = "$EXPECTED_SHA256" ] || fail corrupt staged_database_sha256_mismatch "$staged_sha"
-  # Preserve the previous verified database and marker until the exact
-  # persisted configuration passes Mihomo validation.
-  sync || fail bootstrap_failed cannot_sync_staged_database "$target_sha"
-  rollback_pending=1
-  mv -f "$tmp" "$TARGET" || fail bootstrap_failed cannot_atomically_install_database "$target_sha"
-  tmp=""
-  sync || fail bootstrap_failed cannot_sync_installed_database "$EXPECTED_SHA256"
-  printf 'GeoIP MMDB installed from the image-pinned, SHA-256-verified asset\n'
 else
   previous_state=already_current
-  printf 'GeoIP MMDB already matches the pinned asset\n'
-fi
-
-if [ "${S5M_ROUTEROS:-0}" = "1" ]; then
-  MIHOMO_BIN="${MIHOMO_HOME}/bin/mihomo"
-else
-  MIHOMO_BIN="${MIHOMO_BIN:-/usr/local/bin/mihomo}"
-fi
-[ -x "$MIHOMO_BIN" ] || fail bootstrap_failed mihomo_executable_missing "$EXPECTED_SHA256"
-# Validate the exact persisted config against the candidate MMDB before s6
-# starts Mihomo or SmartDNS. If validation fails, cleanup restores the previous
-# database and version marker before the container remains not-ready.
-if ! "$MIHOMO_BIN" -t -d "$MIHOMO_HOME" -f "$MIHOMO_HOME/config.yaml"; then
-  fail mihomo_validation_failed mihomo_rejected_config_or_mmdb "$EXPECTED_SHA256"
-fi
-
-write_marker || fail bootstrap_failed cannot_persist_version_marker "$EXPECTED_SHA256"
-write_status ready "$EXPECTED_SHA256" verified_and_mihomo_config_valid || fail bootstrap_failed cannot_persist_ready_status "$EXPECTED_SHA256"
-rollback_pending=0
- && [ "$target_sha" = "$previous_sha" ]; then
-    previous_state=stale
-    write_status stale "$target_sha" previous_pinned_version || fail bootstrap_failed cannot_write_stale_status
-  else
-    write_status corrupt "$target_sha" unrecognized_or_modified_database || fail bootstrap_failed cannot_write_corrupt_status
-  fi
 fi
 
 if [ "$target_sha" != "$EXPECTED_SHA256" ]; then
