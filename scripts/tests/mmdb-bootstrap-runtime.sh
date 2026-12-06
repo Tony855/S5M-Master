@@ -16,7 +16,7 @@ cat >"$tmp/bin/sha256sum" <<'SH'
 #!/bin/sh
 content="$(cat "$1")"
 case "$content" in
-  new-db) digest="${MOCK_NEW_SHA:-4d6e48b9e08fc4e7c5caa7dcda5f12d56648e515dcfc9303954b27c28963dfd9}" ;;
+  new-db|invalid-db) digest="${MOCK_NEW_SHA:-4d6e48b9e08fc4e7c5caa7dcda5f12d56648e515dcfc9303954b27c28963dfd9}" ;;
   old-db) digest=1111111111111111111111111111111111111111111111111111111111111111 ;;
   *) digest=0000000000000000000000000000000000000000000000000000000000000000 ;;
 esac
@@ -166,4 +166,18 @@ assert_state "$concurrent" ready
 [[ "$(cat "$concurrent/Country.mmdb")" == new-db ]]
 [[ "$(cat "$concurrent/Country.mmdb.sha256")" == "$EXPECTED" ]]
 
+# Even a digest-matching byte stream must pass the MaxMind DB format
+# verifier before it can replace the previous persistent database.
+format_failure="$tmp/format-failure"
+mkdir -p "$format_failure"
+printf 'old-db\\n' >"$format_failure/Country.mmdb"
+printf '%s\\n' "$OLD_SHA" >"$format_failure/Country.mmdb.sha256"
+printf 'invalid-db\\n' >"$source_file"
+if run_bootstrap "$format_failure" 0 0 "$EXPECTED"; then
+  echo "invalid MaxMind DB format unexpectedly passed" >&2
+  exit 1
+fi
+assert_state "$format_failure" corrupt
+[[ "$(cat "$format_failure/Country.mmdb")" == old-db ]]
+[[ "$(cat "$format_failure/Country.mmdb.sha256")" == "$OLD_SHA" ]]
 echo "MMDB bootstrap status, rollback and concurrent cold-start tests passed"
