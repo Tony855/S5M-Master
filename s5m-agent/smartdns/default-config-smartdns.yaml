@@ -56,6 +56,7 @@ proxy-groups: []
 
 rules:
   - DOMAIN,bind.v2net.cc,DIRECT
+  - DOMAIN-SUFFIX,v2net.cc,DIRECT
   # DoT bootstrap for controller-domain resolution bypasses the SmartDNS listener.
   - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve
   - IP-CIDR,223.6.6.6/32,DIRECT,no-resolve
