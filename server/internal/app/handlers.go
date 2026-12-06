@@ -2400,6 +2400,11 @@ func (a *App) handleAgentRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if _, err := a.store.EnsureAgentIdentity(r.Context(), in.MachineCode); err != nil {
+		writeErr(w, http.StatusInternalServerError, "创建 Agent 稳定身份失败")
+		return
+	}
+
 	version := fmt.Sprintf("%x", sha256.Sum256([]byte(machineToken)))
 	claims := jwt.MapClaims{"sub": in.MachineCode, "role": "agent", "ver": version}
 	token, _ := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(a.jwtKey)
