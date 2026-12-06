@@ -31,6 +31,11 @@ func TestAgentRegisterTokenAuthenticatesAndIsRevokedAfterRotation(t *testing.T) 
 		t.Fatal("registration succeeded without returning an Agent token")
 	}
 
+	var stableAgentID string
+	if err := app.store.db.QueryRow(`SELECT agent_id::text FROM agent_identities WHERE machine_code=$1`, code).Scan(&stableAgentID); err != nil || strings.TrimSpace(stableAgentID) == "" {
+		t.Fatalf("successful registration did not persist stable Agent identity: id=%q err=%v", stableAgentID, err)
+	}
+
 	authReq := httptest.NewRequest(http.MethodGet, "/api/v1/agent/config", nil)
 	authReq.Header.Set("Authorization", "Bearer "+response.Token)
 	gotCode, err := app.agentMachineFromRequest(authReq)
