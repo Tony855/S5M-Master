@@ -124,6 +124,29 @@ grep -Fq '0.0.0.0:80:80/tcp' "$TMP/legacy-ports.conf"
 grep -Fq '127.0.0.1:7890:7890/tcp' "$TMP/legacy-ports.conf"
 grep -Fq '127.0.0.1:7890:7890/udp' "$TMP/legacy-ports.conf"
 
+# The image selector is reachable from the first menu item and persists the
+# selected canonical image without recreating or stopping the running container.
+: > "$TMP/menu-selection.conf"
+run_as_root chown root:root "$TMP/menu-selection.conf"
+run_as_root chmod 0600 "$TMP/menu-selection.conf"
+: > "$TMP/docker.log"
+if ! printf '1\n2\n1.4.7\n0\n' | run_as_root env PATH="$TMP/bin:$PATH" \
+  CONFIG_FILE="$TMP/menu-selection.conf" DOCKER_CALL_LOG="$TMP/docker.log" \
+  bash "$SCRIPT" menu >"$TMP/menu-selection.log" 2>&1; then
+  cat "$TMP/menu-selection.log" >&2
+  cat "$TMP/docker.log" >&2
+  exit 1
+fi
+grep -Fq '选择 Agent 镜像（SmartDNS / No-SmartDNS）' "$TMP/menu-selection.log"
+grep -Fq '请选择官方 Agent 镜像类型：' "$TMP/menu-selection.log"
+grep -Fq 'IMAGE=ghcr.io/tony855/s5m-master-agent-no-smartdns:1.4.7' "$TMP/menu-selection.conf"
+grep -Fq 'pull ghcr.io/tony855/s5m-master-agent-no-smartdns:1.4.7' "$TMP/docker.log"
+if grep -Eq '^(stop|rm|run|restart) ' "$TMP/docker.log"; then
+  echo "Menu image selection unexpectedly changed container lifecycle" >&2
+  cat "$TMP/docker.log" >&2
+  exit 1
+fi
+
 # The interactive image selector offers only the two canonical package names.
 grep -Fq 'SMARTDNS_IMAGE="ghcr.io/tony855/s5m-master-agent-smartdns:latest"' "$SCRIPT"
 grep -Fq 'NO_SMARTDNS_IMAGE="ghcr.io/tony855/s5m-master-agent-no-smartdns:latest"' "$SCRIPT"
