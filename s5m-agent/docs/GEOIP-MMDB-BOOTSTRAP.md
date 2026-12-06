@@ -43,3 +43,27 @@ release/asset IDs and GitHub-provided SHA-256, update the digest in all three
 Agent Dockerfiles, `s5m-agent/cont-init.d/18-mmdb-bootstrap`, and this document,
 then run the full AMD64, ARM64, RouterOS AMD64/ARM64 and runtime smoke matrix in
 both repositories. Do not update the mutable URL without updating the digest.
+
+## Readiness status and diagnostics
+
+The persistent data directory contains `mmdb-bootstrap.status`, an atomically
+replaced key/value status record. Its `state` field is one of:
+
+- `missing`: the target database was absent when bootstrap began
+- `stale`: the existing database matched its previously recorded digest but not the current pin
+- `corrupt`: the database or embedded source did not match a trusted digest, or a protected path was unsafe
+- `bootstrap_failed`: staging, hashing, permissions, sync, atomic replacement, or status persistence failed
+- `mihomo_validation_failed`: the verified database/config pair was rejected by Mihomo
+- `ready`: the persistent database matches the image pin and Mihomo accepted the exact config
+
+A successful bootstrap records the expected and actual SHA-256, upstream release/asset IDs,
+and a reason code. The adjacent `Country.mmdb.sha256` marker records the last successfully
+installed pin; it allows a later image upgrade to distinguish a known previous version
+(`stale`) from an unrecognized or modified file (`corrupt`). All image healthchecks and
+the host deployment readiness gate independently require `state=ready` and recompute
+the database SHA-256, including while the Agent is still unbound in registration mode.
+
+The network download happens during image build, not container startup. If all bounded
+download attempts fail, the build emits `S5M_MMDB_STATE=download_failed` with the asset ID
+and fails without producing a runnable image. This is intentionally separate from the
+runtime status file: a failed build cannot create or update a running container's volume.
