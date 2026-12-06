@@ -1028,6 +1028,16 @@ func (a *App) buildConfigForMachineWithSmartDNSOverrideAndPerClient(machineCode 
 	if err != nil {
 		return "", err
 	}
+	// Agent configuration must be generated from explicit active grants only.
+	// Keep legacy machine_code out of the authorization decision; normalize the
+	// copied rows for the downstream renderer, which still uses it for routing.
+	if strings.TrimSpace(machineCode) != "" {
+		proxyIDs, listErr := a.store.ListActiveProxyIDsForAgent(machineCode)
+		if listErr != nil {
+			return "", fmt.Errorf("读取 Agent 代理授权失败: %w", listErr)
+		}
+		proxies = filterProxiesForAgent(proxies, proxyIDs, machineCode)
+	}
 	secretKey := "mihomo_secret_controller"
 	if machineCode != "" {
 		secretKey = "agent_mihomo_secret_" + machineCode

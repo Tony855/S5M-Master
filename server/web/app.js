@@ -209,7 +209,7 @@ createApp({
     const selectedProxyIds = ref([]);
     const proxyTableRef = ref(null);
     const allFilteredProxiesSelected = computed(() => filteredProxies.value.length > 0 && filteredProxies.value.every(row => selectedProxyIds.value.includes(Number(row.id))));
-    const bulkMachineCode = ref('');
+    const bulkMachineCodes = ref([]);
     const bulkProxyBusy = ref(false);
 
     // ======== 分组管理逻辑 ========
@@ -220,7 +220,6 @@ createApp({
     const availableMachineCodes = computed(() => {
       const set = new Set();
       agentEntries.value.forEach(a => { if (a.code) set.add(a.code); });
-      proxies.value.forEach(p => { if (p.machine_code && p.machine_code !== '__GLOBAL__') set.add(p.machine_code); });
       return Array.from(set).sort();
     });
     const proxyGroupCodes = computed(() => Array.from(new Set(
@@ -1075,26 +1074,27 @@ createApp({
         else showMsg(message, 'error');
       } finally { bulkProxyBusy.value = false; }
     };
-    const bulkBindProxies = async () => {
+    const bulkBindProxies = async (revokeAll = false) => {
       const ids = selectedProxyIds.value.slice();
-      const machineCode = String(bulkMachineCode.value || '').trim();
+      const machineCodes = Array.from(new Set((bulkMachineCodes.value || []).map(code => String(code || '').trim()).filter(Boolean)));
       if (!ids.length) return showMsg('请先选择代理', 'warning');
-      if (!machineCode) return showMsg('请先选择要关联的实例', 'warning');
+      if (!revokeAll && !machineCodes.length) return showMsg('请至少选择一个 Agent；如需撤销全部授权，请使用“撤销全部”', 'warning');
+      if (revokeAll && !confirm('确定撤销所选 ' + ids.length + ' 个代理的全部 Agent 授权？撤销后不会自动 Apply。')) return;
       if (bulkProxyBusy.value) return;
       bulkProxyBusy.value = true;
       try {
-        const response = await api('/api/v1/proxies/bulk-bind', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, machine_code: machineCode }) });
+        const response = await api('/api/v1/proxies/bulk-bind', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, machine_codes: revokeAll ? [] : machineCodes }) });
         if (!response.ok) throw new Error(await parseErr(response));
         const data = await response.json();
         selectedProxyIds.value = [];
+        bulkMachineCodes.value = [];
         await loadProxies();
-        showMsg(data.message || ('已将 ' + ids.length + ' 个代理关联到 ' + machineCode), 'success');
+        showMsg(data.message || ('已更新 ' + ids.length + ' 个代理的 Agent 授权'), 'success');
       } catch (e) {
-        const message = e.message || '批量关联失败';
-        if (message.includes('已关联')) { selectedProxyIds.value = []; await loadProxies(); showMsg(message + '，请在配置管理重试同步。', 'warning'); }
-        else showMsg(message, 'error');
+        showMsg(e.message || '批量授权失败', 'error');
       } finally { bulkProxyBusy.value = false; }
     };
+    const revokeAllProxyBindings = () => bulkBindProxies(true);
 
     const deleteProxy = async (row) => {
       if (!row.id) return showMsg('该节点无 id，无法删除', 'warning');
@@ -2065,7 +2065,7 @@ createApp({
       proxyDialog, proxyForm, savingProxy,
       machineProxyModes, savingMachineProxyMode, saveMachineProxyMode,
       savingMachineSmartDNS, setMachineSmartDNS,
-      showImport, importTab, importText, importing, importMachineCode, selectedProxyIds, proxyTableRef, allFilteredProxiesSelected, toggleSelectAllFilteredProxies, bulkMachineCode, bulkProxyBusy, onProxySelectionChange, toggleMobileProxySelection, bulkDeleteProxies, bulkBindProxies,
+      showImport, importTab, importText, importing, importMachineCode, selectedProxyIds, proxyTableRef, allFilteredProxiesSelected, toggleSelectAllFilteredProxies, bulkMachineCodes, bulkProxyBusy, onProxySelectionChange, toggleMobileProxySelection, bulkDeleteProxies, bulkBindProxies, revokeAllProxyBindings,
       switchPage, doLogin, logout, loadOverview,
       updateKernel, recoverMihomoUpdateTask, loadProxies, openCreateProxy, openEditProxy, saveProxy, deleteProxy, importProxies, handleFileUpload,
       loadAgentsData, generateAgentToken, deleteAgent, safeCopy,

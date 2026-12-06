@@ -79,6 +79,7 @@ func TestAgentWebSocketRecoversPerClientConfigWhenSmartDNSRuntimeIsUnhealthy(t *
 	if err := app.store.CreateProxy(proxy); err != nil {
 		t.Fatalf("CreateProxy: %v", err)
 	}
+	grantProxyToAgentForTest(t, app.store, code, proxy.ID)
 	now := time.Now()
 	status := map[string]any{
 		"dns_ingress_contract_version": float64(smartDNSIngressReadinessContractVersion),

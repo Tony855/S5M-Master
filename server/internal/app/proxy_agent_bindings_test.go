@@ -1,0 +1,173 @@
+package app
+
+import (
+	"path/filepath"
+	"testing"
+)
+
+func TestProxyAgentBindingsReplaceAtomicallyAndRevokeHistory(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-agent-bindings.db"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.db.Close()
+
+	proxy := &Proxy{
+		Name: "binding-test", Type: "socks5", Server: "127.0.0.1",
+		Port: 1080, SourceCIDR: "0.0.0.0/0", Extra: map[string]any{}, Enabled: true,
+	}
+	if err := store.CreateProxy(proxy); err != nil {
+		t.Fatalf("CreateProxy: %v", err)
+	}
+	for _, code := range []string{"agent-a", "agent-b"} {
+		if err := store.UpdateSettings(map[string]string{"agent_machine_" + code: "dedicated-token-" + code}); err != nil {
+			t.Fatalf("insert Agent credential %s: %v", code, err)
+		}
+		if _, err := store.db.Exec(`
+			INSERT INTO agent_identities(machine_code) VALUES (?)
+			ON CONFLICT(machine_code) DO NOTHING
+		`, code); err != nil {
+			t.Fatalf("insert Agent identity %s: %v", code, err)
+		}
+	}
+
+	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{"agent-a", "agent-b"}); err != nil {
+		t.Fatalf("ReplaceProxyAgentBindings initial: %v", err)
+	}
+	for _, code := range []string{"agent-a", "agent-b"} {
+		ids, err := store.ListActiveProxyIDsForAgent(code)
+		if err != nil || len(ids) != 1 || ids[0] != proxy.ID {
+			t.Fatalf("active proxy IDs for %s = %v, err=%v; want [%d]", code, ids, err, proxy.ID)
+		}
+	}
+
+	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{"agent-b"}); err != nil {
+		t.Fatalf("ReplaceProxyAgentBindings revoke agent-a: %v", err)
+	}
+	bindings, err := store.ListProxyAgentBindings(proxy.ID)
+	if err != nil {
+		t.Fatalf("ListProxyAgentBindings: %v", err)
+	}
+	states := make(map[string]string, len(bindings))
+	for _, binding := range bindings {
+		states[binding.MachineCode] = binding.State
+		if binding.State == "revoked" && binding.RevokedAt == nil {
+			t.Fatalf("revoked binding for %s has no revoked_at", binding.MachineCode)
+		}
+	}
+	if states["agent-a"] != "revoked" || states["agent-b"] != "active" {
+		t.Fatalf("binding states = %#v; want agent-a revoked and agent-b active", states)
+	}
+	ids, err := store.ListActiveProxyIDsForAgent("agent-a")
+	if err != nil || len(ids) != 0 {
+		t.Fatalf("revoked Agent still sees proxy: ids=%v err=%v", ids, err)
+	}
+
+	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{"agent-b", "not-registered"}); err == nil {
+		t.Fatal("unknown Agent identity unexpectedly received authorization")
+	}
+	ids, err = store.ListActiveProxyIDsForAgent("agent-b")
+	if err != nil || len(ids) != 1 || ids[0] != proxy.ID {
+		t.Fatalf("failed replacement was not atomic: ids=%v err=%v", ids, err)
+	}
+	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{"agent-b", "agent-b"}); err == nil {
+		t.Fatal("duplicate Agent identities unexpectedly accepted")
+	}
+	if err := store.ReplaceProxyAgentBindings(proxy.ID, nil); err != nil {
+		t.Fatalf("ReplaceProxyAgentBindings revoke all: %v", err)
+	}
+	ids, err = store.ListActiveProxyIDsForAgent("agent-b")
+	if err != nil || len(ids) != 0 {
+		t.Fatalf("empty replacement did not revoke all: ids=%v err=%v", ids, err)
+	}
+}
+
+func TestFilterProxiesForAgentUsesOnlyExplicitIDs(t *testing.T) {
+	proxies := []Proxy{
+		{ID: 1, Name: "legacy-a", MachineCode: "agent-a"},
+		{ID: 2, Name: "legacy-global", MachineCode: "__GLOBAL__"},
+		{ID: 3, Name: "legacy-b", MachineCode: "agent-b"},
+	}
+	got := filterProxiesForAgent(proxies, []int64{2, 3}, "agent-a")
+	if len(got) != 2 {
+		t.Fatalf("filtered proxy count = %d, want 2", len(got))
+	}
+	if got[0].ID != 2 || got[1].ID != 3 {
+		t.Fatalf("filtered proxy IDs = [%d %d], want [2 3]", got[0].ID, got[1].ID)
+	}
+	for _, proxy := range got {
+		if proxy.MachineCode != "agent-a" {
+			t.Fatalf("renderer machine_code = %q, want normalized agent-a", proxy.MachineCode)
+		}
+	}
+	if proxies[1].MachineCode != "__GLOBAL__" {
+		t.Fatal("filter mutated source proxy rows")
+	}
+}
+
+
+func grantProxyToAgentForTest(t *testing.T, store *Store, machineCode string, proxyID int64) {
+	t.Helper()
+	settings, err := store.GetSettings()
+	if err != nil {
+		t.Fatalf("read Agent credentials: %v", err)
+	}
+	if settings["agent_machine_"+machineCode] == "" {
+		if err := store.UpdateSettings(map[string]string{"agent_machine_" + machineCode: "test-token-" + machineCode}); err != nil {
+			t.Fatalf("insert Agent credential %s: %v", machineCode, err)
+		}
+	}
+	if _, err := store.db.Exec(`INSERT INTO agent_identities(machine_code) VALUES (?) ON CONFLICT(machine_code) DO NOTHING`, machineCode); err != nil {
+		t.Fatalf("insert Agent identity %s: %v", machineCode, err)
+	}
+	if err := store.ReplaceProxyAgentBindings(proxyID, []string{machineCode}); err != nil {
+		t.Fatalf("ReplaceProxyAgentBindings(%s, %d): %v", machineCode, proxyID, err)
+	}
+}
+
+
+func TestReplaceProxyAgentBindingsBatchIsAtomicAcrossProxies(t *testing.T) {
+ store,err:=OpenStore(filepath.Join(t.TempDir(),"proxy-agent-batch.db"))
+ if err!=nil { t.Fatalf("OpenStore: %v",err) }
+ defer store.db.Close()
+ proxies:=[]*Proxy{
+  {Name:"batch-a",Type:"socks5",Server:"127.0.0.1",Port:1080,SourceCIDR:"0.0.0.0/0",Extra:map[string]any{},Enabled:true},
+  {Name:"batch-b",Type:"socks5",Server:"127.0.0.2",Port:1081,SourceCIDR:"0.0.0.0/0",Extra:map[string]any{},Enabled:true},
+ }
+ for _,p:=range proxies { if err:=store.CreateProxy(p); err!=nil { t.Fatalf("CreateProxy: %v",err) } }
+ for _,code:=range []string{"batch-agent-a","batch-agent-b"} {
+  if err:=store.UpdateSettings(map[string]string{"agent_machine_"+code:"dedicated-token-"+code}); err!=nil { t.Fatalf("seed Agent credential %s: %v",code,err) }
+  if _,err:=store.db.Exec("INSERT INTO agent_identities(machine_code) VALUES (?) ON CONFLICT(machine_code) DO NOTHING",code); err!=nil { t.Fatalf("insert identity %s: %v",code,err) }
+ }
+ ids:=[]int64{proxies[0].ID,proxies[1].ID}
+ if err:=store.ReplaceProxyAgentBindingsBatch(ids,[]string{"batch-agent-a","batch-agent-b"}); err!=nil { t.Fatalf("initial batch replace: %v",err) }
+ for _,code:=range []string{"batch-agent-a","batch-agent-b"} {
+  got,err:=store.ListActiveProxyIDsForAgent(code)
+  if err!=nil || len(got)!=2 { t.Fatalf("active IDs for %s = %v, err=%v; want both proxies",code,got,err) }
+ }
+ if err:=store.ReplaceProxyAgentBindingsBatch(ids,[]string{"batch-agent-b","missing-agent"}); err==nil { t.Fatal("unknown Agent accepted in batch") }
+ got,err:=store.ListActiveProxyIDsForAgent("batch-agent-a")
+ if err!=nil || len(got)!=2 { t.Fatalf("failed batch partially revoked prior grants: ids=%v err=%v",got,err) }
+ if err:=store.ReplaceProxyAgentBindingsBatch(ids,[]string{"batch-agent-b"}); err!=nil { t.Fatalf("revoke batch: %v",err) }
+ got,err=store.ListActiveProxyIDsForAgent("batch-agent-a")
+ if err!=nil || len(got)!=0 { t.Fatalf("Agent A still has batch grants: ids=%v err=%v",got,err) }
+ got,err=store.ListActiveProxyIDsForAgent("batch-agent-b")
+ if err!=nil || len(got)!=2 { t.Fatalf("Agent B grants = %v, err=%v; want both proxies",got,err) }
+}
+
+func TestNormalizeProxyAgentCodesRejectsGlobalAndDuplicates(t *testing.T) {
+	if _, err := normalizeProxyAgentCodes([]string{"agent-a", "__GLOBAL__"}); err == nil {
+		t.Fatal("expected __GLOBAL__ to be rejected as a new grant")
+	}
+	if _, err := normalizeProxyAgentCodes([]string{"agent-a", "agent-a"}); err == nil {
+		t.Fatal("expected duplicate Agent codes to be rejected")
+	}
+	if _, err := normalizeProxyAgentCodes([]string{"invalid code"}); err == nil {
+		t.Fatal("expected malformed Agent code to be rejected")
+	}
+	got, err := normalizeProxyAgentCodes([]string{"agent-b", "agent-a"})
+	if err != nil { t.Fatalf("normalize valid codes: %v", err) }
+	if len(got) != 2 || got[0] != "agent-a" || got[1] != "agent-b" {
+		t.Fatalf("expected sorted normalized codes, got %#v", got)
+	}
+}
