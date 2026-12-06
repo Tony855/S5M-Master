@@ -614,9 +614,7 @@ verify_container() {
     log "Health: ${health}"
   fi
   log "容器设备与权限："
-  docker inspect "${CONTAINER_NAME}" --format \\
-    '  Devices: {{json .HostConfig.Devices}}
-  CapAdd : {{json .HostConfig.CapAdd}}' 2>/dev/null || true
+  docker inspect "${CONTAINER_NAME}" --format '  Devices: {{json .HostConfig.Devices}} CapAdd: {{json .HostConfig.CapAdd}}' 2>/dev/null || true
   log "镜像 digest（确认是刚拉下来的最新版）："
   docker image inspect "${IMAGE}" --format '  {{.Id}}  {{index .RepoDigests 0}}' 2>/dev/null || true
   log "最近 50 行日志："
