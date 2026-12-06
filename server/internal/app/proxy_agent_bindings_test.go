@@ -78,3 +78,26 @@ func TestProxyAgentBindingsReplaceAtomicallyAndRevokeHistory(t *testing.T) {
 		t.Fatalf("empty replacement did not revoke all: ids=%v err=%v", ids, err)
 	}
 }
+
+func TestFilterProxiesForAgentUsesOnlyExplicitIDs(t *testing.T) {
+	proxies := []Proxy{
+		{ID: 1, Name: "legacy-a", MachineCode: "agent-a"},
+		{ID: 2, Name: "legacy-global", MachineCode: "__GLOBAL__"},
+		{ID: 3, Name: "legacy-b", MachineCode: "agent-b"},
+	}
+	got := filterProxiesForAgent(proxies, []int64{2, 3}, "agent-a")
+	if len(got) != 2 {
+		t.Fatalf("filtered proxy count = %d, want 2", len(got))
+	}
+	if got[0].ID != 2 || got[1].ID != 3 {
+		t.Fatalf("filtered proxy IDs = [%d %d], want [2 3]", got[0].ID, got[1].ID)
+	}
+	for _, proxy := range got {
+		if proxy.MachineCode != "agent-a" {
+			t.Fatalf("renderer machine_code = %q, want normalized agent-a", proxy.MachineCode)
+		}
+	}
+	if proxies[1].MachineCode != "__GLOBAL__" {
+		t.Fatal("filter mutated source proxy rows")
+	}
+}
