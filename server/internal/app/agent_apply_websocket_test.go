@@ -120,7 +120,7 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 		t.Fatalf("active unchanged receipt was not durably acknowledged: %#v",unchangedAck)
 	}
 
-	if err:=app.store.SaveNodeConfig(machineCode,"mixed-port:7891\n");err!=nil{t.Fatal(err)}
+	if err:=app.store.SaveNodeConfig(machineCode,"mixed-port: 7891\n");err!=nil{t.Fatal(err)}
 	conn=dial()
 	failed:=request(conn,"failed-apply-request","")
 	if failed["type"]!="config.sync" || failed["config_generation"]!=float64(2) {
