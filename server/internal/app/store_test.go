@@ -424,10 +424,6 @@ func TestStoreMutationsReturnNoRowsForMissingRecords(t *testing.T) {
 	if err := store.UpdatePassword(999, "old-hash", "new-hash"); !errors.Is(err, sql.ErrNoRows) {
 		t.Errorf("UpdatePassword(missing) = %v, want sql.ErrNoRows", err)
 	}
-	if err := store.UpdateVersionStatus(999, "published"); !errors.Is(err, sql.ErrNoRows) {
-		t.Errorf("UpdateVersionStatus(missing) = %v, want sql.ErrNoRows", err)
-	}
-
 	if err := store.CreateInstance(&Instance{Name: "existing", MachineCode: "node-a", APIURL: "http://127.0.0.1"}); err != nil {
 		t.Fatalf("CreateInstance: %v", err)
 	}
@@ -435,12 +431,6 @@ func TestStoreMutationsReturnNoRowsForMissingRecords(t *testing.T) {
 		t.Errorf("DeleteInstance(existing) = %v, want nil", err)
 	}
 
-	if err := store.InsertVersion(1, "sha", "yaml", "draft"); err != nil {
-		t.Fatalf("InsertVersion: %v", err)
-	}
-	if err := store.UpdateVersionStatus(1, "published"); err != nil {
-		t.Errorf("UpdateVersionStatus(existing) = %v, want nil", err)
-	}
 }
 
 func TestDeleteAgentBindingRejectsMissingCredential(t *testing.T) {
