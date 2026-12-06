@@ -1990,3 +1990,42 @@ func TestImportProxiesCreatesAtomicMultiAgentGrants(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	if len(remaining) != 1 { t.Fatalf("unknown Agent import partially persisted a proxy: count=%d", len(remaining)) }
 }
+
+func TestProxyCRUDMachineCodesCreateAndUpdateSemantics(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-crud-machine-codes.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	for _, code := range []string{"crud-agent-a", "crud-agent-b"} {
+		if err := store.UpdateSettings(map[string]string{"agent_machine_"+code:"token-"+code}); err != nil { t.Fatal(err) }
+		if _, err := store.db.Exec("INSERT INTO agent_identities(machine_code) VALUES (?) ON CONFLICT(machine_code) DO NOTHING", code); err != nil { t.Fatal(err) }
+	}
+	app := &App{store: store}
+	createBody, _ := json.Marshal(map[string]any{"name":"crud-multi","type":"socks5","server":"192.0.2.80","port":1080,"source_cidr":"0.0.0.0/0","enabled":true,"extra":map[string]any{},"machine_codes":[]string{"crud-agent-a","crud-agent-b"}})
+	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/proxies", strings.NewReader(string(createBody)))
+	createRec := httptest.NewRecorder()
+	app.handleCreateProxy(createRec, createReq)
+	if createRec.Code != http.StatusOK { t.Fatalf("create status=%d body=%s", createRec.Code, createRec.Body.String()) }
+	proxies, err := store.ListProxies()
+	if err != nil || len(proxies) != 1 { t.Fatalf("created proxies=%d err=%v", len(proxies), err) }
+	proxyID := proxies[0].ID
+	ids, err := store.ListActiveProxyIDsForAgent("crud-agent-a")
+	if err != nil || len(ids) != 1 || ids[0] != proxyID { t.Fatalf("create grants=%v err=%v", ids, err) }
+	updateBase := map[string]any{"name":"crud-multi-updated","type":"socks5","server":"192.0.2.81","port":1081,"source_cidr":"0.0.0.0/0","enabled":true,"extra":map[string]any{}}
+	updateBody, _ := json.Marshal(updateBase)
+	updateReq := httptest.NewRequest(http.MethodPut, "/api/v1/proxies/"+strconv.FormatInt(proxyID,10), strings.NewReader(string(updateBody)))
+	updateReq.SetPathValue("id", strconv.FormatInt(proxyID,10))
+	updateRec := httptest.NewRecorder()
+	app.handleUpdateProxy(updateRec, updateReq)
+	if updateRec.Code != http.StatusOK { t.Fatalf("omitted grants update status=%d body=%s", updateRec.Code, updateRec.Body.String()) }
+	ids, err = store.ListActiveProxyIDsForAgent("crud-agent-b")
+	if err != nil || len(ids) != 1 || ids[0] != proxyID { t.Fatalf("omitted machine_codes should preserve grants: %v err=%v", ids, err) }
+	updateBase["machine_codes"] = []string{}
+	clearBody, _ := json.Marshal(updateBase)
+	clearReq := httptest.NewRequest(http.MethodPut, "/api/v1/proxies/"+strconv.FormatInt(proxyID,10), strings.NewReader(string(clearBody)))
+	clearReq.SetPathValue("id", strconv.FormatInt(proxyID,10))
+	clearRec := httptest.NewRecorder()
+	app.handleUpdateProxy(clearRec, clearReq)
+	if clearRec.Code != http.StatusOK { t.Fatalf("empty grants update status=%d body=%s", clearRec.Code, clearRec.Body.String()) }
+	ids, err = store.ListActiveProxyIDsForAgent("crud-agent-a")
+	if err != nil || len(ids) != 0 { t.Fatalf("empty machine_codes did not revoke all: %v err=%v", ids, err) }
+}
