@@ -1,3 +1,20 @@
+-- The Master repository already creates this stable identity table in
+-- migration 00002. The Agent repository has an independent migration history,
+-- so create the same identity contract here when it is not present.
+CREATE TABLE IF NOT EXISTS agent_identities (
+    agent_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    machine_code TEXT NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+INSERT INTO agent_identities(machine_code)
+SELECT substring(key FROM length('agent_machine_') + 1)
+  FROM settings
+ WHERE left(key, length('agent_machine_')) = 'agent_machine_'
+   AND length(substring(key FROM length('agent_machine_') + 1)) > 0
+   AND BTRIM(value) <> ''
+ON CONFLICT(machine_code) DO NOTHING;
+
 -- Explicit many-to-many proxy authorization.
 -- This is an additive migration: legacy machine_code remains untouched until
 -- every reader/writer has moved to proxy_agent_bindings in a later change.
