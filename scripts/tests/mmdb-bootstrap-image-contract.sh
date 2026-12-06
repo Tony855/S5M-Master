@@ -22,9 +22,9 @@ for dockerfile in Dockerfile Dockerfile.smartdns Dockerfile.routeros; do
   [[ -f "$path" ]]
   grep -Fq 'AS mmdb-fetch' "$path"
   grep -Fq -- "--sha256 \"$EXPECTED_SHA256\"" "$path"
-  grep -Fq -- '--url "https://api.github.com/repos/MetaCubeX/meta-rules-dat/releases/assets/835123985"' "$path"
-  grep -Fq -- '--accept "application/octet-stream"' "$path"
-  grep -Fq -- '--allowed-host api.github.com' "$path"
+  grep -Fq -- '--url "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/f378ba89c314450fab523fbe913850b54902d8ab/country.mmdb"' "$path"
+  ! grep -Fq -- '--accept "application/octet-stream"' "$path"
+  ! grep -Fq -- '--allowed-host api.github.com' "$path"
   ! grep -Fq 'releases/download/latest/country.mmdb' "$path"
   grep -Fq -- '--max-bytes 16777216' "$path"
   grep -Fq 'for attempt in 1 2 3' "$path"
@@ -37,7 +37,7 @@ for dockerfile in Dockerfile Dockerfile.smartdns Dockerfile.routeros; do
   grep -Fq -- '-o /out/mmdb-verify-target ./mmdbverify' "$path"
   grep -Fq -- '-o /out/mmdb-verify-build ./mmdbverify' "$path"
   grep -Fq '/usr/local/bin/mmdb-verify /out/Country.mmdb' "$path"
-  grep -Fq 'S5M_MMDB_STATE=download_failed asset_id=835123985' "$path"
+  grep -Fq 'S5M_MMDB_STATE=download_failed source_commit=f378ba89c314450fab523fbe913850b54902d8ab' "$path"
   grep -Fq '18-mmdb-bootstrap' "$path"
 done
 

@@ -22,7 +22,7 @@ expected_sha256=$EXPECTED_SHA256
 actual_sha256=$EXPECTED_SHA256
 previous_state=already_current
 release_id=469995017
-asset_id=835123985
+source_commit=f378ba89c314450fab523fbe913850b54902d8ab
 reason=verified_and_mihomo_config_valid
 EOF
 }
