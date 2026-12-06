@@ -1182,9 +1182,8 @@ func (a *App) getOrCreateMihomoSecret(key string) (string, error) {
 	return secret, nil
 }
 
-// syncAuthorizedNodeConfigs recomputes per-Agent candidates. It writes only the
-// first-install baseline; changes to an existing approved YAML are marked for
-// administrator review and never overwrite or auto-publish the running policy.
+// syncAuthorizedNodeConfigs recomputes per-Agent candidates and marks missing or
+// changed policies for administrator review. It never writes node YAML or auto-Applys.
 func (a *App) syncAuthorizedNodeConfigs() error {
 	settings, err := a.store.GetSettings()
 	if err != nil {
