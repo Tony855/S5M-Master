@@ -1296,7 +1296,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 				fmt.Printf("agent_ws: request received machine_code=%q type=%q id=%q\n", machineCode, msg.Type, msg.ID)
 			}
 		}
-		if msg.Type == "config.request" || msg.Type == "command.request" || msg.Type == "command.ack" {
+		if msg.Type == "config.request" || msg.Type == "command.request" || msg.Type == "command.ack" || msg.Type == "config.ack" {
 			// Serialize each node's operation with revocation, but never hold the
 			// process-wide session mutex across credential or configuration DB I/O.
 			unlockNode := a.lockAgentWSCommand(machineCode)
