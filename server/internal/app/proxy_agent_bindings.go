@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"sort"
@@ -77,7 +78,7 @@ func (s *Store) ReplaceProxyAgentBindings(proxyID int64, machineCodes []string) 
 	}
 	sort.Strings(normalized)
 
-	tx, err := s.db.BeginTxx(nil, nil)
+	tx, err := s.db.BeginTxx(context.Background(), nil)
 	if err != nil {
 		return fmt.Errorf("开始代理授权事务失败: %w", err)
 	}
