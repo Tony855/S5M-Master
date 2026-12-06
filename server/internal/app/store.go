@@ -1270,3 +1270,22 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 	}
 	return tx.Commit()
 }
+
+
+// PendingAgentApplySnapshot returns the sole unresolved immutable transaction,
+// if any. It is used before the unchanged fast path so an older active snapshot
+// can never hide a newer pending apply.
+func (s *Store) PendingAgentApplySnapshot(ctx context.Context, machineCode string) (*AgentApplySnapshot, error) {
+	var out AgentApplySnapshot
+	err := s.db.QueryRowContext(ctx, `
+		SELECT i.agent_id::text,t.generation,t.request_id,t.policy_yaml,t.policy_sha256,
+		       t.smartdns_yaml,t.smartdns_sha256,t.ingress_contract::text,t.apply_state
+		FROM agent_identities i
+		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
+		WHERE i.machine_code=$1 AND t.apply_state='pending'
+		LIMIT 1
+	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,&out.State)
+	if err == sql.ErrNoRows { return nil,nil }
+	if err != nil { return nil, fmt.Errorf("读取 Agent pending Apply 快照失败: %w",err) }
+	return &out,nil
+}
