@@ -1640,6 +1640,29 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 	defer cancel()
 	pending, err := a.store.PendingAgentApplySnapshot(ctx, machineCode)
 	if err != nil { return err }
+	if pending == nil {
+		terminal, terminalErr := a.store.AgentApplyTransactionByRequestID(ctx, machineCode, requestID)
+		if terminalErr != nil { return terminalErr }
+		if terminal != nil && (terminal.State == "acknowledged" || terminal.State == "failed") {
+			responseType := "config.acknowledged"
+			response := map[string]any{
+				"type": responseType, "id": requestID, "config_generation": terminal.Generation,
+				"ok": true, "sha256": terminal.SHA256, "smartdns_sha256": terminal.SmartDNSSHA256,
+				"applied_sha256": terminal.AppliedSHA256,
+				"smartdns_applied_sha256": terminal.AppliedSmartDNSSHA256,
+				"apply_state": terminal.State, "rollback_state": terminal.RollbackState,
+				"message": terminal.Message,
+			}
+			if terminal.State == "failed" {
+				response["type"] = "config.failed"
+				response["ok"] = false
+			}
+			if err := writeAgentWSJSON(conn, machineCode, response); err != nil {
+				return fmt.Errorf("发送 Agent Apply 终态恢复响应失败: %w", err)
+			}
+			return nil
+		}
+	}
 	var snapshot *AgentApplySnapshot
 	if pending != nil {
 		if pending.RequestID != requestID {
