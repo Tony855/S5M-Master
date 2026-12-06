@@ -1619,6 +1619,12 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 	if ingressContract != nil {
 		smartDNSYAML = generatedPerClientSmartDNS
 	}
+	if !agentRuntimeSupportsSmartDNS(runtimeStatus) {
+		if ingressContract != nil {
+			return fmt.Errorf("Agent 镜像明确不包含可用 SmartDNS，拒绝发布依赖 SmartDNS 的 per-client ingress 策略")
+		}
+		smartDNSYAML = ""
+	}
 	if len(smartDNSYAML) > 8<<10 {
 		return fmt.Errorf("主控端 SmartDNS 配置超过 8 KiB 限制")
 	}
