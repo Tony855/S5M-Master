@@ -9,9 +9,63 @@ set -euo pipefail
 CONFIG_FILE="${CONFIG_FILE:-/root/.s5m-agent.conf}"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-# Shared implementation is kept in scripts/lib and mirrored across both repos.
+HELPER_DIR="${SCRIPT_DIR}/lib"
+HELPER_FILE="${HELPER_DIR}/agent-image-export.sh"
+
+# Reject unsafe helper paths instead of sourcing an unexpected file.
+if [[ -L "${HELPER_DIR}" || ( -e "${HELPER_DIR}" && ! -d "${HELPER_DIR}" ) ]]; then
+  printf '[S5M-Agent][ERROR] 辅助库目录不安全：%s\\n' "${HELPER_DIR}" >&2
+  exit 1
+fi
+if [[ -L "${HELPER_FILE}" || ( -e "${HELPER_FILE}" && ! -f "${HELPER_FILE}" ) ]]; then
+  printf '[S5M-Agent][ERROR] 辅助库路径不是安全的普通文件：%s\\n' "${HELPER_FILE}" >&2
+  exit 1
+fi
+
+# A single-file installation (for example, /root/deploy-s5m-agent.sh) does
+# not include scripts/lib. Bootstrap the matching helper atomically so the
+# documented one-file download remains a supported installation method.
+if [[ ! -f "${HELPER_FILE}" ]]; then
+  command -v curl >/dev/null 2>&1 || {
+    printf '[S5M-Agent][ERROR] 缺少辅助库且未安装 curl，无法自动下载：%s\\n' "${HELPER_FILE}" >&2
+    exit 1
+  }
+  SCRIPT_REF="${S5M_SCRIPT_REF:-main}"
+  if [[ ! "${SCRIPT_REF}" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ||
+        "${SCRIPT_REF}" == *..* || "${SCRIPT_REF}" == */ || "${SCRIPT_REF}" == *//* ]]; then
+    printf '[S5M-Agent][ERROR] S5M_SCRIPT_REF 格式不安全：%s\\n' "${SCRIPT_REF}" >&2
+    exit 1
+  fi
+  install -d -m 0755 -- "${HELPER_DIR}" || {
+    printf '[S5M-Agent][ERROR] 无法创建辅助库目录：%s\\n' "${HELPER_DIR}" >&2
+    exit 1
+  }
+  HELPER_TMP="$(mktemp "${HELPER_DIR}/.agent-image-export.XXXXXX")" || {
+    printf '[S5M-Agent][ERROR] 无法创建辅助库临时文件\\n' >&2
+    exit 1
+  }
+  HELPER_URL="https://raw.githubusercontent.com/Tony855/S5M-Master/${SCRIPT_REF}/scripts/lib/agent-image-export.sh"
+  if ! curl --fail --location --silent --show-error "${HELPER_URL}" -o "${HELPER_TMP}" ||
+     ! bash -n "${HELPER_TMP}" ||
+     ! grep -Fq 's5m_export_agent_image()' "${HELPER_TMP}"; then
+    rm -f -- "${HELPER_TMP}"
+    printf '[S5M-Agent][ERROR] 辅助库下载或完整性检查失败；未执行部署：%s\\n' "${HELPER_URL}" >&2
+    exit 1
+  fi
+  chmod 0644 "${HELPER_TMP}" && mv -f -- "${HELPER_TMP}" "${HELPER_FILE}" || {
+    rm -f -- "${HELPER_TMP}"
+    printf '[S5M-Agent][ERROR] 无法安全安装辅助库：%s\\n' "${HELPER_FILE}" >&2
+    exit 1
+  }
+fi
+
 # shellcheck source=scripts/lib/agent-image-export.sh
-source "${SCRIPT_DIR}/lib/agent-image-export.sh"
+source "${HELPER_FILE}"
+
+# Test-only exit used by the isolated helper-bootstrap regression test.
+if [[ "${S5M_DEPLOY_LIB_ONLY:-0}" == "1" ]]; then
+  exit 0
+fi
 
 # ================= 默认配置 =================
 CONTAINER_NAME="s5m-agent"
