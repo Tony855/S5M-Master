@@ -8,8 +8,9 @@ fail() {
 
 verify_mmdb() {
   expected_sha256=4d6e48b9e08fc4e7c5caa7dcda5f12d56648e515dcfc9303954b27c28963dfd9
-  database=/data/Country.mmdb
-  status_file=/data/mmdb-bootstrap.status
+  mihomo_home="${MIHOMO_HOME:-/data}"
+  database="$mihomo_home/Country.mmdb"
+  status_file="$mihomo_home/mmdb-bootstrap.status"
   [ -f "$status_file" ] && [ ! -L "$status_file" ] || fail "GeoIP MMDB readiness status is missing or unsafe"
   grep -Fxq 'state=ready' "$status_file" || {
     cat "$status_file" >&2 || true
