@@ -595,37 +595,31 @@ jobs:
           fi
           docker exec "$container" pidof mihomo >/dev/null
           docker exec "$container" pidof smartdns >/dev/null
-          # Use SOA queries: Mihomo Fake-IP synthesizes A/AAAA answers; TXT
-          # availability is not guaranteed for every public zone.
+          # Query NS records: Mihomo Fake-IP synthesizes A/AAAA answers, while
+          # NS queries are forwarded to SmartDNS and provide a stable policy probe.
           docker exec "$container" sh -ec '
             set -x
-            domestic="$(dig +short +time=8 +tries=1 @127.0.0.1 -p 5353 qq.com SOA)"
-            printf "Mihomo policy domestic qq.com SOA -> %s\n" "$domestic"
+            domestic="$(dig +short +time=8 +tries=1 @127.0.0.1 -p 5353 qq.com NS)"
+            printf "Mihomo policy domestic qq.com NS -> %s\n" "$domestic"
             printf "%s\n" "$domestic" | grep -q .
-            international="$(dig +short +time=8 +tries=1 @127.0.0.1 -p 5353 cloudflare.com SOA)"
-            printf "Mihomo policy international cloudflare.com SOA -> %s\n" "$international"
+            international="$(dig +short +time=8 +tries=1 @127.0.0.1 -p 5353 cloudflare.com NS)"
+            printf "Mihomo policy international cloudflare.com NS -> %s\n" "$international"
             printf "%s\n" "$international" | grep -q .
           '
-          docker logs "$container" 2>&1 | grep -E 'result: qq\.com, .*qtype: 6, .*group: china-dot' || {
+          docker logs "$container" 2>&1 | grep -E 'result: qq\.com, .*qtype: 2, .*group: china-dot' || {
             echo "Mihomo geosite:cn policy did not reach SmartDNS china-dot group on 6054" >&2
             docker logs "$container" >&2 || true
             exit 1
           }
-          docker logs "$container" 2>&1 | grep -E 'result: cloudflare\.com, .*qtype: 6, .*group: default' || {
+          docker logs "$container" 2>&1 | grep -E 'result: cloudflare\.com, .*qtype: 2, .*group: default' || {
             echo "Mihomo international policy did not reach SmartDNS default group on 6053" >&2
             docker logs "$container" >&2 || true
             exit 1
           }
-          # The Agent system resolver must resolve the controller through TUN DNS hijack,
-          # and the Mihomo listener must answer the same v2net.cc-specific DoT policy.
+          # The controller policy is scoped to bind.v2net.cc, not the zone apex.
+          # Verify that exact hostname through both the system resolver and Mihomo.
           docker exec "$container" sh -ec '
             set -x
-            system_soa="$(dig +short +time=6 +tries=1 v2net.cc SOA)"
-            printf "system DNS v2net.cc SOA -> %s\n" "$system_soa"
-            printf "%s\n" "$system_soa" | grep -q .
-            mihomo_soa="$(dig +short +time=6 +tries=1 @127.0.0.1 -p 5353 v2net.cc SOA)"
-            printf "Mihomo DNS v2net.cc SOA -> %s\n" "$mihomo_soa"
-            printf "%s\n" "$mihomo_soa" | grep -q .
             system_bind="$(dig +short +time=6 +tries=1 bind.v2net.cc A)"
             printf "system DNS bind.v2net.cc A -> %s\n" "$system_bind"
             printf "%s\n" "$system_bind" | grep -Eq "^[0-9]{1,3}([.][0-9]{1,3}){3}$"
