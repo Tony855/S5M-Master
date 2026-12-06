@@ -34,6 +34,14 @@ cat >"$tmp/bin/mihomo" <<'SH'
 if [ -n "${MOCK_MIHOMO_OBSERVED:-}" ]; then
   grep '^state=' "$MIHOMO_HOME/mmdb-bootstrap.status" >"$MOCK_MIHOMO_OBSERVED" || true
 fi
+if [ -n "${MOCK_MIHOMO_LOCK:-}" ]; then
+  if ! mkdir "$MOCK_MIHOMO_LOCK" 2>/dev/null; then
+    touch "$MOCK_MIHOMO_OVERLAP"
+    exit 99
+  fi
+  sleep 1
+  rmdir "$MOCK_MIHOMO_LOCK"
+fi
 exit "${MOCK_MIHOMO_EXIT:-0}"
 SH
 chmod +x "$tmp/bin/sha256sum" "$tmp/bin/cp" "$tmp/bin/mihomo"
@@ -137,12 +145,16 @@ assert_state "$bad_source" corrupt
 # partial database or status record becoming visible.
 concurrent="$tmp/concurrent"
 mkdir -p "$concurrent"
-run_bootstrap "$concurrent" 0 0 &
+mock_lock="$tmp/mock-mihomo.lock"
+mock_overlap="$tmp/mock-mihomo.overlap"
+MOCK_MIHOMO_LOCK="$mock_lock" MOCK_MIHOMO_OVERLAP="$mock_overlap" run_bootstrap "$concurrent" 0 0 &
 pid1=$!
-run_bootstrap "$concurrent" 0 0 &
+MOCK_MIHOMO_LOCK="$mock_lock" MOCK_MIHOMO_OVERLAP="$mock_overlap" run_bootstrap "$concurrent" 0 0 &
 pid2=$!
 wait "$pid1"
 wait "$pid2"
+test ! -e "$mock_overlap"
+test ! -d "$concurrent/.mmdb-bootstrap.lock"
 assert_state "$concurrent" ready
 [[ "$(cat "$concurrent/Country.mmdb")" == new-db ]]
 [[ "$(cat "$concurrent/Country.mmdb.sha256")" == "$EXPECTED" ]]
