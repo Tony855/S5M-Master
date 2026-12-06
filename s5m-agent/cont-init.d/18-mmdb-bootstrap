@@ -7,43 +7,100 @@ umask 077
 # country.mmdb asset ID 835123985. The immutable SHA-256 pin prevents the
 # mutable "latest" tag from changing the accepted bytes without a code review.
 EXPECTED_SHA256=4d6e48b9e08fc4e7c5caa7dcda5f12d56648e515dcfc9303954b27c28963dfd9
+RELEASE_ID=469995017
+ASSET_ID=835123985
 MIHOMO_HOME="${MIHOMO_HOME:-/data}"
 SOURCE=/app/Country.mmdb
 TARGET="${MIHOMO_HOME}/Country.mmdb"
+MARKER="${TARGET}.sha256"
+STATUS_FILE="${MIHOMO_HOME}/mmdb-bootstrap.status"
+
+write_status() {
+  state="$1"
+  actual="$2"
+  reason="$3"
+  [ ! -L "$STATUS_FILE" ] || return 1
+  status_tmp="$(mktemp "${MIHOMO_HOME}/.mmdb-bootstrap.status.XXXXXX")" || return 1
+  {
+    printf 'schema=1\n'
+    printf 'state=%s\n' "$state"
+    printf 'expected_sha256=%s\n' "$EXPECTED_SHA256"
+    printf 'actual_sha256=%s\n' "$actual"
+    printf 'release_id=%s\n' "$RELEASE_ID"
+    printf 'asset_id=%s\n' "$ASSET_ID"
+    printf 'reason=%s\n' "$reason"
+  } >"$status_tmp" || { rm -f "$status_tmp"; return 1; }
+  chmod 0600 "$status_tmp" || { rm -f "$status_tmp"; return 1; }
+  sync
+  mv -f "$status_tmp" "$STATUS_FILE" || { rm -f "$status_tmp"; return 1; }
+  sync
+}
 
 fail() {
-  printf 'GeoIP MMDB bootstrap failed: %s\n' "$*" >&2
+  state="$1"
+  reason="$2"
+  actual="${3:-}"
+  write_status "$state" "$actual" "$reason" || printf 'GeoIP MMDB: unable to persist readiness status\n' >&2
+  printf 'GeoIP MMDB bootstrap failed: state=%s reason=%s\n' "$state" "$reason" >&2
   exit 1
 }
 
-[ -d "$MIHOMO_HOME" ] && [ ! -L "$MIHOMO_HOME" ] || fail "Mihomo data directory is missing or unsafe"
-[ -f "$SOURCE" ] && [ ! -L "$SOURCE" ] || fail "image-pinned Country.mmdb is missing or unsafe"
+write_marker() {
+  marker_tmp="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.sha256.XXXXXX")" || return 1
+  printf '%s\n' "$EXPECTED_SHA256" >"$marker_tmp" || { rm -f "$marker_tmp"; return 1; }
+  chmod 0600 "$marker_tmp" || { rm -f "$marker_tmp"; return 1; }
+  sync
+  mv -f "$marker_tmp" "$MARKER" || { rm -f "$marker_tmp"; return 1; }
+  sync
+}
+
+[ -d "$MIHOMO_HOME" ] && [ ! -L "$MIHOMO_HOME" ] || fail bootstrap_failed mihomo_home_missing_or_unsafe
+[ ! -L "$STATUS_FILE" ] || fail corrupt status_file_is_symlink
+[ -f "$SOURCE" ] && [ ! -L "$SOURCE" ] || fail bootstrap_failed image_asset_missing
 source_sha="$(sha256sum "$SOURCE" | awk '{print $1}')"
-[ "$source_sha" = "$EXPECTED_SHA256" ] || fail "image Country.mmdb SHA-256 does not match the pinned release asset"
+[ "$source_sha" = "$EXPECTED_SHA256" ] || fail corrupt image_asset_sha256_mismatch "$source_sha"
 
 if [ -L "$TARGET" ]; then
-  fail "refusing symlink GeoIP database: $TARGET"
+  fail corrupt target_is_symlink
 fi
 if [ -e "$TARGET" ] && [ ! -f "$TARGET" ]; then
-  fail "GeoIP database path is not a regular file: $TARGET"
+  fail corrupt target_is_not_regular_file
+fi
+if [ -L "$MARKER" ] || { [ -e "$MARKER" ] && [ ! -f "$MARKER" ]; }; then
+  fail corrupt marker_is_not_regular_file
 fi
 
 target_sha=""
 if [ -f "$TARGET" ]; then
   target_sha="$(sha256sum "$TARGET" | awk '{print $1}')"
 fi
+
+if [ -z "$target_sha" ]; then
+  write_status missing "" target_missing || fail bootstrap_failed cannot_write_missing_status
+elif [ "$target_sha" != "$EXPECTED_SHA256" ]; then
+  previous_sha=""
+  if [ -f "$MARKER" ]; then
+    previous_sha="$(cat "$MARKER")"
+  fi
+  if printf '%s\n' "$previous_sha" | grep -Eq '^[0-9a-f]{64}$' && [ "$target_sha" = "$previous_sha" ]; then
+    write_status stale "$target_sha" previous_pinned_version || fail bootstrap_failed cannot_write_stale_status
+  else
+    write_status corrupt "$target_sha" unrecognized_or_modified_database || fail bootstrap_failed cannot_write_corrupt_status
+  fi
+fi
+
 if [ "$target_sha" != "$EXPECTED_SHA256" ]; then
-  tmp="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.tmp.XXXXXX")" || fail "cannot create MMDB temporary file"
+  tmp="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.tmp.XXXXXX")" || fail bootstrap_failed cannot_create_database_tempfile "$target_sha"
   trap 'rm -f "$tmp"' EXIT
   trap 'exit 1' HUP INT TERM
-  cp "$SOURCE" "$tmp" || fail "cannot stage the pinned MMDB"
-  chmod 0600 "$tmp"
+  cp "$SOURCE" "$tmp" || fail bootstrap_failed cannot_stage_database "$target_sha"
+  chmod 0600 "$tmp" || fail bootstrap_failed cannot_set_database_permissions "$target_sha"
   staged_sha="$(sha256sum "$tmp" | awk '{print $1}')"
-  [ "$staged_sha" = "$EXPECTED_SHA256" ] || fail "staged MMDB SHA-256 mismatch"
-  # Flush staged bytes before atomic replacement; the previous valid database
-  # remains in place if copy, checksum, or sync fails.
+  [ "$staged_sha" = "$EXPECTED_SHA256" ] || fail corrupt staged_database_sha256_mismatch "$staged_sha"
+  # Flush staged bytes before atomic replacement; the previous database remains
+  # untouched if copy, checksum, sync, or rename fails.
   sync
-  mv -f "$tmp" "$TARGET" || fail "cannot atomically install the pinned MMDB"
+  mv -f "$tmp" "$TARGET" || fail bootstrap_failed cannot_atomically_install_database "$target_sha"
   sync
   trap - EXIT HUP INT TERM
   printf 'GeoIP MMDB installed from the image-pinned, SHA-256-verified asset\n'
@@ -51,12 +108,17 @@ else
   printf 'GeoIP MMDB already matches the pinned asset\n'
 fi
 
+write_marker || fail bootstrap_failed cannot_persist_version_marker "$EXPECTED_SHA256"
+
 if [ "${S5M_ROUTEROS:-0}" = "1" ]; then
   MIHOMO_BIN="${MIHOMO_HOME}/bin/mihomo"
 else
   MIHOMO_BIN="${MIHOMO_BIN:-/usr/local/bin/mihomo}"
 fi
-[ -x "$MIHOMO_BIN" ] || fail "Mihomo executable is missing"
+[ -x "$MIHOMO_BIN" ] || fail bootstrap_failed mihomo_executable_missing "$EXPECTED_SHA256"
 # Validate the exact persisted config against the installed MMDB before s6
 # starts Mihomo or SmartDNS. No DNS/proxy bootstrap recursion is involved.
-"$MIHOMO_BIN" -t -d "$MIHOMO_HOME" -f "$MIHOMO_HOME/config.yaml" || fail "Mihomo rejected config or GeoIP MMDB"
+if ! "$MIHOMO_BIN" -t -d "$MIHOMO_HOME" -f "$MIHOMO_HOME/config.yaml"; then
+  fail mihomo_validation_failed mihomo_rejected_config_or_mmdb "$EXPECTED_SHA256"
+fi
+write_status ready "$EXPECTED_SHA256" verified_and_mihomo_config_valid || fail bootstrap_failed cannot_persist_ready_status "$EXPECTED_SHA256"
