@@ -2,7 +2,7 @@ name: Installer Validation
 
 on:
   push:
-    branches: [main, "fix/**"]
+    branches: [main]
     paths:
       - "docs/DEPLOYMENT_GUIDE_CN.md"
       - "docs/INSTALL_DEPLOY_RUNBOOK_CN.md"
