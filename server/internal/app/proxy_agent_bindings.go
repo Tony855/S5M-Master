@@ -92,6 +92,15 @@ func (s *Store) ReplaceProxyAgentBindings(proxyID int64, machineCodes []string) 
 	}
 	agentIDs := make([]string, 0, len(normalized))
 	for _, code := range normalized {
+		// Lock the dedicated credential before the identity. Agent deletion removes
+		// this same row first, so a concurrent grant either commits before deletion
+		// (and is then revoked) or observes the missing credential and fails.
+		var credential string
+		if err := tx.QueryRow(`SELECT value FROM settings WHERE key = ? FOR SHARE`, "agent_machine_"+code).Scan(&credential); err != nil {
+			if err == sql.ErrNoRows { return fmt.Errorf("Agent 未注册或已删除，拒绝授权: %s", code) }
+			return fmt.Errorf("锁定 Agent 专属凭据失败: %w", err)
+		}
+		if strings.TrimSpace(credential) == "" { return fmt.Errorf("Agent 专属凭据为空，拒绝授权: %s", code) }
 		var id string
 		if err := tx.QueryRow(`SELECT agent_id::text FROM agent_identities WHERE machine_code = ? FOR SHARE`, code).Scan(&id); err != nil {
 			if err == sql.ErrNoRows {
@@ -159,6 +168,13 @@ func (s *Store) ReplaceProxyAgentBindings(proxyID int64, machineCodes []string) 
   }
   agentIDs:=make([]string,0,len(codes))
   for _,code:=range codes {
+   // Serialize grants with DeleteAgentBinding through the dedicated credential row.
+   var credential string
+   if err:=tx.QueryRow("SELECT value FROM settings WHERE key=? FOR SHARE","agent_machine_"+code).Scan(&credential); err!=nil {
+    if err==sql.ErrNoRows { return fmt.Errorf("Agent 未注册或已删除，拒绝授权: %s",code) }
+    return fmt.Errorf("锁定 Agent 专属凭据失败: %w",err)
+   }
+   if strings.TrimSpace(credential)=="" { return fmt.Errorf("Agent 专属凭据为空，拒绝授权: %s",code) }
    var agentID string
    if err:=tx.QueryRow("SELECT agent_id::text FROM agent_identities WHERE machine_code=? FOR SHARE",code).Scan(&agentID); err!=nil {
     if err==sql.ErrNoRows { return fmt.Errorf("Agent 未注册，拒绝授权: %s",code) }

@@ -124,6 +124,7 @@ func TestReplaceProxyAgentBindingsBatchIsAtomicAcrossProxies(t *testing.T) {
  }
  for _,p:=range proxies { if err:=store.CreateProxy(p); err!=nil { t.Fatalf("CreateProxy: %v",err) } }
  for _,code:=range []string{"batch-agent-a","batch-agent-b"} {
+  if err:=store.UpdateSettings(map[string]string{"agent_machine_"+code:"dedicated-token-"+code}); err!=nil { t.Fatalf("seed Agent credential %s: %v",code,err) }
   if _,err:=store.db.Exec("INSERT INTO agent_identities(machine_code) VALUES (?) ON CONFLICT(machine_code) DO NOTHING",code); err!=nil { t.Fatalf("insert identity %s: %v",code,err) }
  }
  ids:=[]int64{proxies[0].ID,proxies[1].ID}

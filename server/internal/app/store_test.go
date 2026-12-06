@@ -183,11 +183,19 @@ func TestDeleteAgentBindingRemovesLiveTemplateBindingAndAgentSettings(t *testing
 	if ids, err := store.ListActiveProxyIDsForAgent("node-a"); err != nil || len(ids) != 0 {
 		t.Fatalf("deleted Agent active proxy grants = %v, err=%v; want none", ids, err)
 	}
+	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{"node-a"}); err == nil {
+		t.Fatal("deleted Agent was granted proxy access without a dedicated credential")
+	}
 	reRegisteredAgentID, err := store.EnsureAgentIdentity(context.Background(), "node-a")
 	if err != nil { t.Fatalf("re-register Agent identity: %v", err) }
 	if reRegisteredAgentID != originalAgentID { t.Fatalf("re-registered Agent identity = %q, want stable identity %q", reRegisteredAgentID, originalAgentID) }
+	if err := store.UpdateSettings(map[string]string{"agent_machine_node-a": "new-dedicated-token"}); err != nil { t.Fatalf("restore Agent credential after re-registration: %v", err) }
 	if ids, err := store.ListActiveProxyIDsForAgent("node-a"); err != nil || len(ids) != 0 {
 		t.Fatalf("re-registered Agent inherited proxy grants = %v, err=%v; want none until explicit reauthorization", ids, err)
+	}
+	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{"node-a"}); err != nil { t.Fatalf("explicit reauthorization after registration: %v", err) }
+	if ids, err := store.ListActiveProxyIDsForAgent("node-a"); err != nil || len(ids) != 1 || ids[0] != proxy.ID {
+		t.Fatalf("explicitly reauthorized Agent proxy grants = %v, err=%v; want [%d]", ids, err, proxy.ID)
 	}
 }
 
