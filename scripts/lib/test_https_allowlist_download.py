@@ -110,21 +110,94 @@ class DownloadPolicyTests(unittest.TestCase):
             self.assertEqual(output.read_bytes(), data)
             self.assertEqual(output.stat().st_mode & 0o777, 0o600)
 
-    def test_digest_mismatch_and_size_overflow_do_not_publish_output(self):
+    def test_digest_mismatch_and_size_overflow_preserve_previous_file(self):
         data = b"untrusted"
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "asset"
+            output.write_bytes(b"previous-valid")
             response = Response(data, "https://release-assets.githubusercontent.com/asset")
             with patch.object(downloader.urllib.request, "build_opener", return_value=Opener(response)):
                 with self.assertRaises(downloader.DownloadError):
                     downloader.download("https://github.com/start", output, "0" * 64, self.hosts, 1024)
-            self.assertFalse(output.exists())
+            self.assertEqual(output.read_bytes(), b"previous-valid")
 
             response = Response(data, "https://release-assets.githubusercontent.com/asset")
             with patch.object(downloader.urllib.request, "build_opener", return_value=Opener(response)):
                 with self.assertRaises(downloader.DownloadError):
                     downloader.download("https://github.com/start", output, hashlib.sha256(data).hexdigest(), self.hosts, 2)
-            self.assertFalse(output.exists())
+            self.assertEqual(output.read_bytes(), b"previous-valid")
+
+    def test_truncated_eof_preserves_previous_file(self):
+        complete = b"complete artifact payload"
+        truncated = complete[:7]
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "Country.mmdb"
+            output.write_bytes(b"previous-valid-mmdb")
+            response = Response(truncated, "https://release-assets.githubusercontent.com/asset")
+            with patch.object(downloader.urllib.request, "build_opener", return_value=Opener(response)):
+                with self.assertRaises(downloader.DownloadError):
+                    downloader.download("https://github.com/start", output, hashlib.sha256(complete).hexdigest(), self.hosts, 1024)
+            self.assertEqual(output.read_bytes(), b"previous-valid-mmdb")
+
+    def test_timeout_preserves_previous_file(self):
+        class TimeoutOpener:
+            def open(self, _request, timeout):
+                self.assert_timeout = timeout
+                raise downloader.urllib.error.URLError("timed out")
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "Country.mmdb"
+            output.write_bytes(b"previous-valid-mmdb")
+            with patch.object(downloader.urllib.request, "build_opener", return_value=TimeoutOpener()):
+                with self.assertRaises(downloader.urllib.error.URLError):
+                    downloader.download("https://github.com/start", output, "0" * 64, self.hosts, 1024)
+            self.assertEqual(output.read_bytes(), b"previous-valid-mmdb")
+
+    def test_disk_fsync_failure_preserves_previous_file(self):
+        data = b"candidate database"
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "Country.mmdb"
+            output.write_bytes(b"previous-valid-mmdb")
+            response = Response(data, "https://release-assets.githubusercontent.com/asset")
+            with patch.object(downloader.urllib.request, "build_opener", return_value=Opener(response)), \\
+                 patch.object(downloader.os, "fsync", side_effect=OSError("simulated disk failure")):
+                with self.assertRaises(OSError):
+                    downloader.download("https://github.com/start", output, hashlib.sha256(data).hexdigest(), self.hosts, 1024)
+            self.assertEqual(output.read_bytes(), b"previous-valid-mmdb")
+
+    def test_atomic_replace_failure_preserves_previous_file(self):
+        data = b"candidate database"
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "Country.mmdb"
+            output.write_bytes(b"previous-valid-mmdb")
+            response = Response(data, "https://release-assets.githubusercontent.com/asset")
+            with patch.object(downloader.urllib.request, "build_opener", return_value=Opener(response)), \\
+                 patch.object(downloader.os, "replace", side_effect=OSError("simulated rename failure")):
+                with self.assertRaises(OSError):
+                    downloader.download("https://github.com/start", output, hashlib.sha256(data).hexdigest(), self.hosts, 1024)
+            self.assertEqual(output.read_bytes(), b"previous-valid-mmdb")
+
+    def test_concurrent_cold_start_downloads_publish_only_complete_file(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        data = b"pinned cold-start database"
+        digest = hashlib.sha256(data).hexdigest()
+
+        def build_opener(*_args, **_kwargs):
+            return Opener(Response(data, "https://release-assets.githubusercontent.com/asset"))
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "Country.mmdb"
+            with patch.object(downloader.urllib.request, "build_opener", side_effect=build_opener):
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    futures = [
+                        pool.submit(downloader.download, "https://github.com/start", output, digest, self.hosts, 1024)
+                        for _ in range(2)
+                    ]
+                    for future in futures:
+                        future.result()
+            self.assertEqual(output.read_bytes(), data)
+            self.assertEqual(list(Path(directory).glob(".Country.mmdb.*")), [])
 
 
 if __name__ == "__main__":
