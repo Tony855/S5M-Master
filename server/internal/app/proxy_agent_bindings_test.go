@@ -108,8 +108,14 @@ func TestFilterProxiesForAgentUsesOnlyExplicitIDs(t *testing.T) {
 
 func grantProxyToAgentForTest(t *testing.T, store *Store, machineCode string, proxyID int64) {
 	t.Helper()
-	if err := store.UpdateSettings(map[string]string{"agent_machine_" + machineCode: "test-token-" + machineCode}); err != nil {
-		t.Fatalf("insert Agent credential %s: %v", machineCode, err)
+	settings, err := store.GetSettings()
+	if err != nil {
+		t.Fatalf("read Agent credentials: %v", err)
+	}
+	if settings["agent_machine_"+machineCode] == "" {
+		if err := store.UpdateSettings(map[string]string{"agent_machine_" + machineCode: "test-token-" + machineCode}); err != nil {
+			t.Fatalf("insert Agent credential %s: %v", machineCode, err)
+		}
 	}
 	if _, err := store.db.Exec(`INSERT INTO agent_identities(machine_code) VALUES (?) ON CONFLICT(machine_code) DO NOTHING`, machineCode); err != nil {
 		t.Fatalf("insert Agent identity %s: %v", machineCode, err)
