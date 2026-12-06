@@ -1838,49 +1838,72 @@ func TestHandleGetMachineSmartDNSRoutingDistinguishesDefaultFromLegacyOverride(t
 
 
 
-func TestHandleSetMachineSmartDNSRoutingOnlyRegeneratesTargetNode(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "put-node-smartdns-routing.db"))
-	if err != nil { t.Fatal(err) }
+func TestHandleSetMachineSmartDNSRoutingSavesDraftWithoutOverwritingApprovedYAML(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "put-node-smartdns-routing-draft.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer store.db.Close()
 	if err := store.UpdateSettings(map[string]string{
-		"agent_token":"global-token",
-		"agent_machine_node-a":"token-a",
-		"agent_machine_node-b":"token-b",
-		"agent_mihomo_secret_node-a":"secret-a",
-		"agent_mihomo_secret_node-b":"secret-b",
-		"smartdns_enabled_node-a":"true",
-	}); err != nil { t.Fatal(err) }
-	proxy := Proxy{Name:"node-a-egress",Type:"socks5",Server:"192.0.2.10",Port:1080,MachineCode:"node-a",Enabled:true}
-	if err := store.CreateProxy(&proxy); err != nil { t.Fatal(err) }
-	originalA := "mode: rule\nproxies: []\nrules:\n  - MATCH,REJECT\n"
-	originalB := "mode: rule\nproxies: []\nrules:\n  - MATCH,DIRECT\n"
-	if err := store.SaveNodeConfig("node-a", originalA); err != nil { t.Fatal(err) }
-	if err := store.SaveNodeConfig("node-b", originalB); err != nil { t.Fatal(err) }
-	app := &App{store:store}
+		"agent_token": "global-token",
+		"agent_machine_node-a": "token-a",
+		"agent_machine_node-b": "token-b",
+		"agent_mihomo_secret_node-a": "secret-a",
+		"agent_mihomo_secret_node-b": "secret-b",
+		"smartdns_enabled_node-a": "true",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	proxy := Proxy{Name: "node-a-egress", Type: "socks5", Server: "192.0.2.10", Port: 1080, MachineCode: "node-a", Enabled: true}
+	if err := store.CreateProxy(&proxy); err != nil {
+		t.Fatal(err)
+	}
+	originalA := "mode: rule\nsecret: approved-a\nproxies: []\nrules:\n  - MATCH,REJECT\n"
+	originalB := "mode: rule\nsecret: approved-b\nproxies: []\nrules:\n  - MATCH,DIRECT\n"
+	if err := store.SaveNodeConfig("node-a", originalA); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveNodeConfig("node-b", originalB); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{store: store}
 	body := `{"config":"{\"mode\":\"shared\",\"strategy\":\"fallback\"}"}`
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/nodes/node-a/smartdns-routing", strings.NewReader(body))
-	req.SetPathValue("code","node-a")
+	req.SetPathValue("code", "node-a")
 	rec := httptest.NewRecorder()
-	app.handleSetMachineSmartDNSRouting(rec,req)
-	if rec.Code != http.StatusOK { t.Fatalf("status=%d body=%s",rec.Code,rec.Body.String()) }
+	app.handleSetMachineSmartDNSRouting(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
 	savedA, err := store.GetNodeConfig("node-a")
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	savedB, err := store.GetNodeConfig("node-b")
-	if err != nil { t.Fatal(err) }
-	if savedA == nil || savedA.YAML == originalA || !strings.Contains(savedA.YAML, SmartDNSGroupName) {
-		t.Fatalf("node A config was not regenerated with its own SmartDNS policy: %#v",savedA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if savedA == nil || savedA.YAML != originalA {
+		t.Fatalf("saving SmartDNS draft must not overwrite Agent A approved YAML: %#v", savedA)
 	}
 	if savedB == nil || savedB.YAML != originalB {
-		t.Fatalf("saving node A policy modified node B config: %#v",savedB)
+		t.Fatalf("saving Agent A draft modified Agent B approved YAML: %#v", savedB)
 	}
 	raw, err := store.GetSetting("smartdns_routing_config_node-a")
-	if err != nil || !strings.Contains(raw, "fallback") { t.Fatalf("node A policy not persisted: %q err=%v",raw,err) }
+	if err != nil || !strings.Contains(raw, "fallback") {
+		t.Fatalf("Agent A SmartDNS draft not persisted: %q err=%v", raw, err)
+	}
 	if _, err := store.GetSetting("smartdns_routing_config_node-b"); err == nil {
-		t.Fatal("node A policy leaked into node B settings")
+		t.Fatal("Agent A policy leaked into Agent B settings")
+	}
+	reason, err := store.AgentPolicyReview("node-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reason == "" {
+		t.Fatal("changed SmartDNS policy must mark Agent A for explicit review")
 	}
 }
-
-
 
 func TestHandleSetMachineSmartDNSRoutingRejectsPerClientUntilFieldAcceptance(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "put-node-per-client-routing.db"))
