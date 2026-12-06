@@ -433,6 +433,22 @@ func TestStoreMutationsReturnNoRowsForMissingRecords(t *testing.T) {
 
 }
 
+func TestGlobalConfigVersionSchemaRemoved(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "global-config-schema.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+
+	for _, relation := range []string{"config_versions", "config_versions_version_seq"} {
+		var found sql.NullString
+		if err := store.db.QueryRow("SELECT to_regclass($1)::text", "public."+relation).Scan(&found); err != nil {
+			t.Fatalf("inspect removed relation %s: %v", relation, err)
+		}
+		if found.Valid {
+			t.Errorf("obsolete global config relation %s still exists", relation)
+		}
+	}
+}
+
 func TestDeleteAgentBindingRejectsMissingCredential(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "missing-agent-binding.db"))
 	if err != nil {
