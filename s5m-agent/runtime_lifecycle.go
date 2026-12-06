@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type agentRuntimeMode string
@@ -181,17 +182,87 @@ func agentRuntimeBootstrapAllowed() (bool, error) {
 	return state.Mode == agentRuntimeBootstrapDirect && !state.EverManaged && !state.PolicyActivated, nil
 }
 
+
+// validateAgentConfigGenerationForLifecycle keeps legacy generation-zero
+// compatibility limited to a never-managed Bootstrap Direct installation.
+// Once an Agent has entered Managed (or is recovering/locked/pending), an old
+// controller must not be able to bypass the generation and ACK protocol.
+func validateAgentConfigGenerationForLifecycle(generation uint64) error {
+	state, err := readAgentRuntimeLifecycleState()
+	if err != nil {
+		return fmt.Errorf("cannot validate controller config generation against Agent lifecycle state: %w", err)
+	}
+	if generation == 0 {
+		if state.Mode != agentRuntimeBootstrapDirect || state.EverManaged || state.PolicyActivated {
+			return fmt.Errorf("legacy generation-zero config is forbidden outside first-install Bootstrap Direct mode")
+		}
+		return nil
+	}
+	if state.Mode == agentRuntimeManagedPending && generation != state.Generation {
+		return fmt.Errorf("Agent has an unresolved policy transaction; only its exact generation may be resumed")
+	}
+	if state.Mode == agentRuntimeLocked {
+		return fmt.Errorf("Agent runtime is Locked; refusing config apply until explicit recovery")
+	}
+	return nil
+}
+
+// validateAgentUnchangedConfigForLifecycle prevents an unchanged response from
+// acknowledging a controller snapshot that is not the Agent's durably activated
+// Managed generation. Bootstrap compatibility is limited to generation zero.
+// validateAgentSmartDNSSnapshotPair rejects partial SmartDNS snapshots. A
+// digest without bytes (or bytes without a digest) cannot be part of an immutable
+// cross-component Apply transaction.
+func validateAgentSmartDNSSnapshotPair(yamlPayload, digest string) error {
+	hasPayload := strings.TrimSpace(yamlPayload) != ""
+	hasDigest := strings.TrimSpace(digest) != ""
+	if hasPayload != hasDigest {
+		return fmt.Errorf("SmartDNS YAML and SHA-256 must be supplied together")
+	}
+	if hasDigest && !validAgentRuntimeSHA256(strings.TrimSpace(digest), false) {
+		return fmt.Errorf("SmartDNS snapshot SHA-256 is invalid")
+	}
+	return nil
+}
+
+func validateAgentUnchangedConfigForLifecycle(generation uint64, policyDigest, smartDNSDigest string) error {
+	state, err := readAgentRuntimeLifecycleState()
+	if err != nil {
+		return fmt.Errorf("cannot validate unchanged config against Agent lifecycle state: %w", err)
+	}
+	if generation == 0 {
+		if state.Mode != agentRuntimeBootstrapDirect || state.EverManaged || state.PolicyActivated {
+			return fmt.Errorf("generation-zero unchanged config is forbidden outside first-install Bootstrap Direct mode")
+		}
+		return nil
+	}
+	if state.Mode != agentRuntimeManaged || state.Generation != generation ||
+		state.AppliedGeneration != generation || state.AcknowledgedGeneration != generation ||
+		state.ActivatedGeneration != generation || state.PolicySHA256 != policyDigest ||
+		state.LastKnownGoodSHA256 != policyDigest || state.LastKnownGoodSmartDNSSHA256 != smartDNSDigest {
+		return fmt.Errorf("controller unchanged response does not match the durably active Agent generation and digest set")
+	}
+	return nil
+}
+
 // beginAgentManagedPolicyApply durably reserves a strictly newer generation
 // and binds it to one request and both canonical payload digests before mutation.
 func beginAgentManagedPolicyApply(generation uint64, requestID, policyDigest, smartDNSDigest string) error {
 	state, err := readAgentRuntimeLifecycleState()
 	if err != nil { return err }
-	if generation == 0 || generation <= state.Generation {
-		return fmt.Errorf("policy generation must be strictly greater than the persisted generation")
-	}
 	if requestID == "" || len(requestID) > 128 || !validAgentRuntimeSHA256(policyDigest, false) ||
 		!validAgentRuntimeSHA256(smartDNSDigest, true) {
 		return fmt.Errorf("policy transaction request identity or digest is invalid")
+	}
+	if state.Mode == agentRuntimeManagedPending {
+		if state.Generation == generation && state.PendingRequestID == requestID &&
+			state.PendingPolicySHA256 == policyDigest && state.PendingSmartDNSSHA256 == smartDNSDigest {
+			return nil // Resume only the exact durable transaction after reconnect/restart.
+		}
+		return fmt.Errorf("a different Agent policy transaction is already pending")
+	}
+	if generation == 0 || generation <= state.Generation {
+		return fmt.Errorf("policy generation must be strictly greater than the persisted generation")
 	}
 	if state.Mode != agentRuntimeBootstrapDirect && state.Mode != agentRuntimeManaged && state.Mode != agentRuntimeLocked {
 		return fmt.Errorf("Agent lifecycle mode %q does not accept a policy apply", state.Mode)
