@@ -11,7 +11,7 @@ CREATE TABLE agent_identities (
 INSERT INTO agent_identities(machine_code)
 SELECT substring(key FROM length('agent_machine_') + 1)
 FROM settings
-WHERE key LIKE 'agent_machine_%'
+WHERE left(key, length('agent_machine_')) = 'agent_machine_'
   AND length(substring(key FROM length('agent_machine_') + 1)) > 0
   AND BTRIM(value) <> ''
 ON CONFLICT(machine_code) DO NOTHING;
@@ -22,11 +22,11 @@ CREATE TABLE agent_apply_transactions (
     generation BIGINT NOT NULL CHECK (generation > 0),
     request_id TEXT NOT NULL CHECK (length(request_id) BETWEEN 1 AND 128),
     policy_yaml TEXT NOT NULL,
-    policy_sha256 CHAR(64) NOT NULL CHECK (policy_sha256 ~ '^[0-9a-f]{64}$'),
+    policy_sha256 TEXT NOT NULL CHECK (policy_sha256 ~ '^[0-9a-f]{64}$'),
     smartdns_yaml TEXT NOT NULL DEFAULT '',
-    smartdns_sha256 CHAR(64) NOT NULL DEFAULT '' CHECK (smartdns_sha256 = '' OR smartdns_sha256 ~ '^[0-9a-f]{64}    apply_state TEXT NOT NULL CHECK (apply_state IN ('pending', 'acknowledged', 'failed')),
-    applied_sha256 CHAR(64) NOT NULL DEFAULT '',
-    applied_smartdns_sha256 CHAR(64) NOT NULL DEFAULT '',
+    smartdns_sha256 TEXT NOT NULL DEFAULT '' CHECK (smartdns_sha256 = '' OR smartdns_sha256 ~ '^[0-9a-f]{64}    apply_state TEXT NOT NULL CHECK (apply_state IN ('pending', 'acknowledged', 'failed')),
+    applied_sha256 TEXT NOT NULL DEFAULT '',
+    applied_smartdns_sha256 TEXT NOT NULL DEFAULT '',
     rollback_state TEXT NOT NULL DEFAULT '',
     result_message TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -45,8 +45,8 @@ CREATE INDEX idx_agent_apply_history
 ),
     ingress_contract JSONB NOT NULL DEFAULT '{}'::jsonb,
     apply_state TEXT NOT NULL CHECK (apply_state IN ('pending', 'acknowledged', 'failed')),
-    applied_sha256 CHAR(64) NOT NULL DEFAULT '',
-    applied_smartdns_sha256 CHAR(64) NOT NULL DEFAULT '',
+    applied_sha256 TEXT NOT NULL DEFAULT '',
+    applied_smartdns_sha256 TEXT NOT NULL DEFAULT '',
     rollback_state TEXT NOT NULL DEFAULT '',
     result_message TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
