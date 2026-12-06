@@ -1901,7 +1901,7 @@ func TestHandleSetMachineSmartDNSRoutingStoresPerClientWithoutPersistingRuntimeL
 	if err != nil { t.Fatal(err) }
 	bodyJSON, err := json.Marshal(map[string]string{"config":string(routingJSON)})
 	if err != nil { t.Fatal(err) }
-	req := httptest.NewRequest(http.MethodPut, "/api/v1/nodes/node-a/smartdns-routing", bytes.NewReader(bodyJSON))
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/nodes/node-a/smartdns-routing", strings.NewReader(string(bodyJSON)))
 	req.SetPathValue("code","node-a")
 	rec := httptest.NewRecorder()
 	(&App{store:store}).handleSetMachineSmartDNSRouting(rec,req)
