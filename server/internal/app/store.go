@@ -1250,6 +1250,9 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 		FOR UPDATE
 	`,agentID,generation,requestID,applyState).Scan(&policyHash,&smartHash,&state,&priorApplied,&priorSmart,&priorRollback,&priorMessage)
 	if err!=nil{return fmt.Errorf("ACK 不匹配任何持久化 Apply transaction: %w",err)}
+	if state=="pending" && applyState=="unchanged" {
+		return fmt.Errorf("pending Apply transaction cannot be acknowledged as unchanged")
+	}
 	if state!="pending" {
 		if state=="acknowledged" && applyState=="unchanged" && appliedHash==policyHash && smartDNSAppliedHash==smartHash {
 			// A fresh config.request ID may confirm an already active immutable
