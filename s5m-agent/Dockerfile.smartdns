@@ -50,11 +50,12 @@ RUN set -eux; \
     mkdir -p /out; \
     for attempt in 1 2 3; do \
       if python3 /usr/local/bin/https-allowlist-download.py \
-        --url "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb" \
+        --url "https://api.github.com/repos/MetaCubeX/meta-rules-dat/releases/assets/835123985" \
         --output /out/Country.mmdb \
         --sha256 "4d6e48b9e08fc4e7c5caa7dcda5f12d56648e515dcfc9303954b27c28963dfd9" \
+        --accept "application/octet-stream" \
         --max-bytes 16777216 \
-        --allowed-host github.com \
+        --allowed-host api.github.com \
         --allowed-host release-assets.githubusercontent.com \
         --allowed-host objects.githubusercontent.com; then \
         break; \
