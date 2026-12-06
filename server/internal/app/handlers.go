@@ -3183,26 +3183,29 @@ func (a *App) handleGetNodeConfig(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "读取节点配置失败")
 		return
 	}
-	if cfg == nil || strings.TrimSpace(cfg.YAML) == "" {
+	initialPolicyMissing := cfg == nil || strings.TrimSpace(cfg.YAML) == ""
+	if initialPolicyMissing {
 		yml, buildErr := a.BuildConfigForMachine(code)
 		if buildErr != nil {
-			writeErr(w, 500, "生成节点默认配置失败: "+buildErr.Error())
+			writeErr(w, 500, "生成初始节点策略候选失败: "+buildErr.Error())
 			return
 		}
-		if saveErr := a.store.SaveNodeConfig(code, yml); saveErr != nil {
-			writeErr(w, 500, "保存节点默认配置失败")
+		normalized, normalizeErr := normalizeAgentProxyConfig(yml)
+		if normalizeErr != nil {
+			writeErr(w, 500, "校验初始节点策略候选失败: "+normalizeErr.Error())
 			return
 		}
-		cfg, err = a.store.GetNodeConfig(code)
-		if err != nil || cfg == nil {
-			writeErr(w, 500, "读取刚生成的节点配置失败")
-			return
-		}
+		// Return an editable candidate only. GET must not persist or approve the
+		// first managed policy; Bootstrap Direct remains active until explicit save.
+		cfg = &NodeConfig{MachineCode: code, YAML: normalized}
 	}
 	reviewReason, reviewErr := a.store.AgentPolicyReview(code)
 	if reviewErr != nil {
 		writeErr(w, http.StatusInternalServerError, "读取节点策略复核状态失败")
 		return
+	}
+	if initialPolicyMissing && reviewReason == "" {
+		reviewReason = "尚无管理员批准的 Agent YAML；当前显示的是初始候选配置，保存前不会下发 Apply"
 	}
 	// Do not mutate an approved YAML as a side effect of GET while its generated
 	// proxy/routing candidate is awaiting explicit administrator review.
