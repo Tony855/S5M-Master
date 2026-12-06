@@ -3,7 +3,8 @@ package app
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"\n\t"strings"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
