@@ -15,11 +15,21 @@ TARGET="${MIHOMO_HOME}/Country.mmdb"
 MARKER="${TARGET}.sha256"
 STATUS_FILE="${MIHOMO_HOME}/mmdb-bootstrap.status"
 
+tmp=""
+previous_backup=""
+marker_backup=""
+restore_tmp=""
+rollback_pending=0
+had_previous=0
+had_marker=0
+preserve_backups=0
+
 write_status() {
   state="$1"
   actual="$2"
   reason="$3"
   [ ! -L "$STATUS_FILE" ] || return 1
+  [ ! -e "$STATUS_FILE" ] || [ -f "$STATUS_FILE" ] || return 1
   status_tmp="$(mktemp "${MIHOMO_HOME}/.mmdb-bootstrap.status.XXXXXX")" || return 1
   {
     printf 'schema=1\n'
@@ -36,15 +46,6 @@ write_status() {
   sync || return 1
 }
 
-fail() {
-  state="$1"
-  reason="$2"
-  actual="${3:-}"
-  write_status "$state" "$actual" "$reason" || printf 'GeoIP MMDB: unable to persist readiness status\n' >&2
-  printf 'GeoIP MMDB bootstrap failed: state=%s reason=%s\n' "$state" "$reason" >&2
-  exit 1
-}
-
 write_marker() {
   marker_tmp="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.sha256.XXXXXX")" || return 1
   printf '%s\n' "$EXPECTED_SHA256" >"$marker_tmp" || { rm -f "$marker_tmp"; return 1; }
@@ -52,6 +53,59 @@ write_marker() {
   sync || { rm -f "$marker_tmp"; return 1; }
   mv -f "$marker_tmp" "$MARKER" || { rm -f "$marker_tmp"; return 1; }
   sync || return 1
+}
+
+restore_previous_database() {
+  if [ "$had_previous" = "1" ]; then
+    restore_tmp="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.restore.XXXXXX")" || return 1
+    cp "$previous_backup" "$restore_tmp" || return 1
+    chmod 0600 "$restore_tmp" || return 1
+    sync || return 1
+    mv -f "$restore_tmp" "$TARGET" || return 1
+    restore_tmp=""
+  else
+    rm -f "$TARGET" || return 1
+  fi
+
+  if [ "$had_marker" = "1" ]; then
+    restore_tmp="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.marker-restore.XXXXXX")" || return 1
+    cp "$marker_backup" "$restore_tmp" || return 1
+    chmod 0600 "$restore_tmp" || return 1
+    sync || return 1
+    mv -f "$restore_tmp" "$MARKER" || return 1
+    restore_tmp=""
+  else
+    rm -f "$MARKER" || return 1
+  fi
+  sync || return 1
+  rollback_pending=0
+}
+
+cleanup() {
+  if [ "$rollback_pending" = "1" ]; then
+    if ! restore_previous_database; then
+      preserve_backups=1
+      printf 'GeoIP MMDB: rollback failed; previous database backup retained at %s\n' "$previous_backup" >&2
+    fi
+  fi
+  [ -z "$tmp" ] || rm -f "$tmp"
+  [ -z "$restore_tmp" ] || rm -f "$restore_tmp"
+  if [ "$preserve_backups" != "1" ]; then
+    [ -z "$previous_backup" ] || rm -f "$previous_backup"
+    [ -z "$marker_backup" ] || rm -f "$marker_backup"
+  fi
+}
+
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+fail() {
+  state="$1"
+  reason="$2"
+  actual="${3:-}"
+  write_status "$state" "$actual" "$reason" || printf 'GeoIP MMDB: unable to persist readiness status\n' >&2
+  printf 'GeoIP MMDB bootstrap failed: state=%s reason=%s\n' "$state" "$reason" >&2
+  exit 1
 }
 
 [ -d "$MIHOMO_HOME" ] && [ ! -L "$MIHOMO_HOME" ] || fail bootstrap_failed mihomo_home_missing_or_unsafe
@@ -93,26 +147,36 @@ elif [ "$target_sha" != "$EXPECTED_SHA256" ]; then
 fi
 
 if [ "$target_sha" != "$EXPECTED_SHA256" ]; then
+  if [ -f "$TARGET" ]; then
+    previous_backup="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.rollback.XXXXXX")" || fail bootstrap_failed cannot_create_rollback_backup "$target_sha"
+    cp "$TARGET" "$previous_backup" || fail bootstrap_failed cannot_backup_previous_database "$target_sha"
+    chmod 0600 "$previous_backup" || fail bootstrap_failed cannot_set_rollback_permissions "$target_sha"
+    had_previous=1
+  fi
+  if [ -f "$MARKER" ]; then
+    marker_backup="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.marker-rollback.XXXXXX")" || fail bootstrap_failed cannot_create_marker_backup "$target_sha"
+    cp "$MARKER" "$marker_backup" || fail bootstrap_failed cannot_backup_previous_marker "$target_sha"
+    chmod 0600 "$marker_backup" || fail bootstrap_failed cannot_set_marker_backup_permissions "$target_sha"
+    had_marker=1
+  fi
+
   tmp="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.tmp.XXXXXX")" || fail bootstrap_failed cannot_create_database_tempfile "$target_sha"
-  trap 'rm -f "$tmp"' EXIT
-  trap 'exit 1' HUP INT TERM
   cp "$SOURCE" "$tmp" || fail bootstrap_failed cannot_stage_database "$target_sha"
   chmod 0600 "$tmp" || fail bootstrap_failed cannot_set_database_permissions "$target_sha"
   staged_digest_output="$(sha256sum "$tmp")" || fail bootstrap_failed cannot_hash_staged_database "$target_sha"
   staged_sha="${staged_digest_output%% *}"
   [ "$staged_sha" = "$EXPECTED_SHA256" ] || fail corrupt staged_database_sha256_mismatch "$staged_sha"
-  # Flush staged bytes before atomic replacement; the previous database remains
-  # untouched if copy, checksum, sync, or rename fails.
-  sync
+  # Preserve the previous verified database and marker until the exact
+  # persisted configuration passes Mihomo validation.
+  sync || fail bootstrap_failed cannot_sync_staged_database "$target_sha"
+  rollback_pending=1
   mv -f "$tmp" "$TARGET" || fail bootstrap_failed cannot_atomically_install_database "$target_sha"
-  sync
-  trap - EXIT HUP INT TERM
+  tmp=""
+  sync || fail bootstrap_failed cannot_sync_installed_database "$EXPECTED_SHA256"
   printf 'GeoIP MMDB installed from the image-pinned, SHA-256-verified asset\n'
 else
   printf 'GeoIP MMDB already matches the pinned asset\n'
 fi
-
-write_marker || fail bootstrap_failed cannot_persist_version_marker "$EXPECTED_SHA256"
 
 if [ "${S5M_ROUTEROS:-0}" = "1" ]; then
   MIHOMO_BIN="${MIHOMO_HOME}/bin/mihomo"
@@ -120,9 +184,13 @@ else
   MIHOMO_BIN="${MIHOMO_BIN:-/usr/local/bin/mihomo}"
 fi
 [ -x "$MIHOMO_BIN" ] || fail bootstrap_failed mihomo_executable_missing "$EXPECTED_SHA256"
-# Validate the exact persisted config against the installed MMDB before s6
-# starts Mihomo or SmartDNS. No DNS/proxy bootstrap recursion is involved.
+# Validate the exact persisted config against the candidate MMDB before s6
+# starts Mihomo or SmartDNS. If validation fails, cleanup restores the previous
+# database and version marker before the container remains not-ready.
 if ! "$MIHOMO_BIN" -t -d "$MIHOMO_HOME" -f "$MIHOMO_HOME/config.yaml"; then
   fail mihomo_validation_failed mihomo_rejected_config_or_mmdb "$EXPECTED_SHA256"
 fi
+
+write_marker || fail bootstrap_failed cannot_persist_version_marker "$EXPECTED_SHA256"
 write_status ready "$EXPECTED_SHA256" verified_and_mihomo_config_valid || fail bootstrap_failed cannot_persist_ready_status "$EXPECTED_SHA256"
+rollback_pending=0
