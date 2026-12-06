@@ -112,3 +112,32 @@ func grantProxyToAgentForTest(t *testing.T, store *Store, machineCode string, pr
 		t.Fatalf("ReplaceProxyAgentBindings(%s, %d): %v", machineCode, proxyID, err)
 	}
 }
+
+
+func TestReplaceProxyAgentBindingsBatchIsAtomicAcrossProxies(t *testing.T) {
+ store,err:=OpenStore(filepath.Join(t.TempDir(),"proxy-agent-batch.db"))
+ if err!=nil { t.Fatalf("OpenStore: %v",err) }
+ defer store.db.Close()
+ proxies:=[]*Proxy{
+  {Name:"batch-a",Type:"socks5",Server:"127.0.0.1",Port:1080,SourceCIDR:"0.0.0.0/0",Extra:map[string]any{},Enabled:true},
+  {Name:"batch-b",Type:"socks5",Server:"127.0.0.2",Port:1081,SourceCIDR:"0.0.0.0/0",Extra:map[string]any{},Enabled:true},
+ }
+ for _,p:=range proxies { if err:=store.CreateProxy(p); err!=nil { t.Fatalf("CreateProxy: %v",err) } }
+ for _,code:=range []string{"batch-agent-a","batch-agent-b"} {
+  if _,err:=store.db.Exec("INSERT INTO agent_identities(machine_code) VALUES (?) ON CONFLICT(machine_code) DO NOTHING",code); err!=nil { t.Fatalf("insert identity %s: %v",code,err) }
+ }
+ ids:=[]int64{proxies[0].ID,proxies[1].ID}
+ if err:=store.ReplaceProxyAgentBindingsBatch(ids,[]string{"batch-agent-a","batch-agent-b"}); err!=nil { t.Fatalf("initial batch replace: %v",err) }
+ for _,code:=range []string{"batch-agent-a","batch-agent-b"} {
+  got,err:=store.ListActiveProxyIDsForAgent(code)
+  if err!=nil || len(got)!=2 { t.Fatalf("active IDs for %s = %v, err=%v; want both proxies",code,got,err) }
+ }
+ if err:=store.ReplaceProxyAgentBindingsBatch(ids,[]string{"batch-agent-b","missing-agent"}); err==nil { t.Fatal("unknown Agent accepted in batch") }
+ got,err:=store.ListActiveProxyIDsForAgent("batch-agent-a")
+ if err!=nil || len(got)!=2 { t.Fatalf("failed batch partially revoked prior grants: ids=%v err=%v",got,err) }
+ if err:=store.ReplaceProxyAgentBindingsBatch(ids,[]string{"batch-agent-b"}); err!=nil { t.Fatalf("revoke batch: %v",err) }
+ got,err=store.ListActiveProxyIDsForAgent("batch-agent-a")
+ if err!=nil || len(got)!=0 { t.Fatalf("Agent A still has batch grants: ids=%v err=%v",got,err) }
+ got,err=store.ListActiveProxyIDsForAgent("batch-agent-b")
+ if err!=nil || len(got)!=2 { t.Fatalf("Agent B grants = %v, err=%v; want both proxies",got,err) }
+}
