@@ -1109,3 +1109,161 @@ func (s *Store) SaveNodeConfigIfEmpty(machineCode, yamlText string) error {
 		machineCode, yamlText, time.Now().Format(time.RFC3339))
 	return err
 }
+
+
+// AgentApplySnapshot is an immutable controller-side configuration snapshot.
+// AgentID is the stable database identity; MachineCode remains a compatibility
+// key used only to resolve the authenticated credential.
+type AgentApplySnapshot struct {
+	AgentID string
+	Generation uint64
+	RequestID string
+	YAML string
+	SHA256 string
+	SmartDNSYAML string
+	SmartDNSSHA256 string
+	State string
+}
+
+func digestAgentApplyPayload(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:])
+}
+
+// EnsureAgentIdentity returns the durable UUID bound to an authenticated
+// machine_code. The UUID is generated once and survives credential rotation.
+func (s *Store) EnsureAgentIdentity(ctx context.Context, machineCode string) (string, error) {
+	machineCode = strings.TrimSpace(machineCode)
+	if machineCode == "" { return "", fmt.Errorf("Agent machine_code 不能为空") }
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO agent_identities(machine_code) VALUES($1)
+		ON CONFLICT(machine_code) DO NOTHING
+	`, machineCode); err != nil {
+		return "", fmt.Errorf("创建 Agent 稳定身份失败: %w", err)
+	}
+	var agentID string
+	if err := s.db.QueryRowContext(ctx, `SELECT agent_id::text FROM agent_identities WHERE machine_code=$1`, machineCode).Scan(&agentID); err != nil {
+		return "", fmt.Errorf("读取 Agent 稳定身份失败: %w", err)
+	}
+	return agentID, nil
+}
+
+// PrepareAgentApplySnapshot serializes generation allocation per Agent and
+// returns the exact pending snapshot on reconnect. A new request cannot replace
+// an unresolved transaction; it must present the original request ID.
+func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requestID, policyYAML, smartDNSYAML string) (*AgentApplySnapshot, error) {
+	machineCode = strings.TrimSpace(machineCode)
+	requestID = strings.TrimSpace(requestID)
+	if machineCode == "" || requestID == "" || len(requestID) > 128 || strings.TrimSpace(policyYAML) == "" || len(smartDNSYAML) > 8<<10 {
+		return nil, fmt.Errorf("Agent Apply 快照字段无效")
+	}
+	policyHash := digestAgentApplyPayload(policyYAML)
+	smartDNSHash := ""
+	if strings.TrimSpace(smartDNSYAML) != "" { smartDNSHash = digestAgentApplyPayload(smartDNSYAML) }
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil { return nil, fmt.Errorf("启动 Agent Apply 快照事务失败: %w", err) }
+	defer tx.Rollback()
+	var agentID string
+	if err := tx.QueryRowContext(ctx, `
+		INSERT INTO agent_identities(machine_code) VALUES($1)
+		ON CONFLICT(machine_code) DO UPDATE SET machine_code=EXCLUDED.machine_code
+		RETURNING agent_id::text
+	`, machineCode).Scan(&agentID); err != nil {
+		return nil, fmt.Errorf("锁定 Agent 稳定身份失败: %w", err)
+	}
+	var existing AgentApplySnapshot
+	err = tx.QueryRowContext(ctx, `
+		SELECT generation, request_id, policy_yaml, policy_sha256,
+		       smartdns_yaml, smartdns_sha256, apply_state
+		FROM agent_apply_transactions
+		WHERE agent_id=$1::uuid AND apply_state='pending'
+		FOR UPDATE
+	`, agentID).Scan(&existing.Generation, &existing.RequestID, &existing.YAML,
+		&existing.SHA256, &existing.SmartDNSYAML, &existing.SmartDNSSHA256, &existing.State)
+	if err == nil {
+		if existing.RequestID != requestID {
+			return nil, fmt.Errorf("Agent 存在未完成 Apply generation=%d request_id=%q；拒绝被新请求覆盖", existing.Generation, existing.RequestID)
+		}
+		existing.AgentID = agentID
+		if err := tx.Commit(); err != nil { return nil, fmt.Errorf("提交 Agent Apply 恢复事务失败: %w", err) }
+		return &existing, nil
+	}
+	if err != sql.ErrNoRows { return nil, fmt.Errorf("读取 Agent pending Apply 失败: %w", err) }
+	var generation uint64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COALESCE(MAX(generation),0)+1 FROM agent_apply_transactions WHERE agent_id=$1::uuid
+	`, agentID).Scan(&generation); err != nil {
+		return nil, fmt.Errorf("分配 Agent Apply generation 失败: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO agent_apply_transactions(
+			agent_id,generation,request_id,policy_yaml,policy_sha256,
+			smartdns_yaml,smartdns_sha256,apply_state
+		) VALUES($1::uuid,$2,$3,$4,$5,$6,$7,'pending')
+	`, agentID, generation, requestID, policyYAML, policyHash, smartDNSYAML, smartDNSHash); err != nil {
+		return nil, fmt.Errorf("持久化 Agent 不可变 Apply 快照失败: %w", err)
+	}
+	if err := tx.Commit(); err != nil { return nil, fmt.Errorf("提交 Agent Apply 快照失败: %w", err) }
+	return &AgentApplySnapshot{AgentID:agentID,Generation:generation,RequestID:requestID,YAML:policyYAML,SHA256:policyHash,SmartDNSYAML:smartDNSYAML,SmartDNSSHA256:smartDNSHash,State:"pending"}, nil
+}
+
+// LatestAcknowledgedAgentApplySnapshot returns the last controller-acknowledged
+// policy, which is the only snapshot eligible for config.unchanged responses.
+func (s *Store) LatestAcknowledgedAgentApplySnapshot(ctx context.Context, machineCode string) (*AgentApplySnapshot, error) {
+	var out AgentApplySnapshot
+	err := s.db.QueryRowContext(ctx, `
+		SELECT i.agent_id::text,t.generation,t.request_id,t.policy_yaml,t.policy_sha256,
+		       t.smartdns_yaml,t.smartdns_sha256,t.apply_state
+		FROM agent_identities i
+		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
+		WHERE i.machine_code=$1 AND t.apply_state='acknowledged'
+		ORDER BY t.generation DESC LIMIT 1
+	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.State)
+	if err == sql.ErrNoRows { return nil,nil }
+	if err != nil { return nil, fmt.Errorf("读取 Agent 最近已确认策略失败: %w",err) }
+	return &out,nil
+}
+
+// AckAgentApply durably records one Agent's exact transaction receipt. Exact
+// duplicate ACKs are idempotent; conflicting or cross-generation ACKs fail.
+func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string, generation uint64, applyState, appliedHash, smartDNSAppliedHash, rollbackState, message string) error {
+	if strings.TrimSpace(machineCode)=="" || strings.TrimSpace(requestID)=="" || generation==0 ||
+		(applyState!="applied" && applyState!="unchanged" && applyState!="failed") ||
+		len(rollbackState)>64 || len(message)>2048 {
+		return fmt.Errorf("Agent Apply ACK 字段无效")
+	}
+	tx,err:=s.db.BeginTx(ctx,&sql.TxOptions{Isolation:sql.LevelSerializable})
+	if err!=nil{return fmt.Errorf("启动 Agent Apply ACK 事务失败: %w",err)}
+	defer tx.Rollback()
+	var agentID string
+	if err:=tx.QueryRowContext(ctx,`SELECT agent_id::text FROM agent_identities WHERE machine_code=$1 FOR UPDATE`,strings.TrimSpace(machineCode)).Scan(&agentID);err!=nil{return fmt.Errorf("解析 ACK 的 Agent 稳定身份失败: %w",err)}
+	var policyHash,smartHash,state,priorApplied,priorSmart,priorRollback,priorMessage string
+	err=tx.QueryRowContext(ctx,`
+		SELECT policy_sha256,smartdns_sha256,apply_state,applied_sha256,
+		       applied_smartdns_sha256,rollback_state,result_message
+		FROM agent_apply_transactions
+		WHERE agent_id=$1::uuid AND generation=$2 AND request_id=$3
+		FOR UPDATE
+	`,agentID,generation,requestID).Scan(&policyHash,&smartHash,&state,&priorApplied,&priorSmart,&priorRollback,&priorMessage)
+	if err!=nil{return fmt.Errorf("ACK 不匹配任何持久化 Apply transaction: %w",err)}
+	if state!="pending" {
+		wantState:="acknowledged"; if applyState=="failed"{wantState="failed"}
+		if state==wantState && priorApplied==appliedHash && priorSmart==smartDNSAppliedHash && priorRollback==rollbackState && priorMessage==message {
+			return tx.Commit()
+		}
+		return fmt.Errorf("重复或冲突的 Agent Apply ACK 被拒绝")
+	}
+	if applyState!="failed" && (appliedHash!=policyHash || smartDNSAppliedHash!=smartHash) {
+		return fmt.Errorf("Agent Applied 摘要与不可变控制器快照不匹配")
+	}
+	nextState:="acknowledged"; if applyState=="failed"{nextState="failed"}
+	if _,err:=tx.ExecContext(ctx,`
+		UPDATE agent_apply_transactions
+		SET apply_state=$4,applied_sha256=$5,applied_smartdns_sha256=$6,
+		    rollback_state=$7,result_message=$8,updated_at=CURRENT_TIMESTAMP
+		WHERE agent_id=$1::uuid AND generation=$2 AND request_id=$3
+	`,agentID,generation,requestID,nextState,appliedHash,smartDNSAppliedHash,rollbackState,message);err!=nil{
+		return fmt.Errorf("持久化 Agent Apply ACK 失败: %w",err)
+	}
+	return tx.Commit()
+}
