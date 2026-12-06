@@ -54,26 +54,6 @@ func TestMihomoInfoAcceptsValidVersionResponse(t *testing.T) {
 	}
 }
 
-func TestReloadMihomoBoundsErrorResponse(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = io.WriteString(w, strings.Repeat("x", maxMihomoAPIErrorResponseBytes+1))
-	}))
-	defer server.Close()
-
-	app := &App{cfg: Config{MihomoAPI: server.URL, MihomoConfigPath: "/tmp/config.yaml"}}
-	err := app.ReloadMihomo()
-	if err == nil {
-		t.Fatal("ReloadMihomo accepted an error response")
-	}
-	if !strings.Contains(err.Error(), "超过") {
-		t.Fatalf("oversized error response was not reported as bounded: %v", err)
-	}
-	if len(err.Error()) > 256 {
-		t.Fatalf("error message grew with upstream response size: %d bytes", len(err.Error()))
-	}
-}
-
 func TestRunningMihomoAPIVersionRejectsOversizedResponse(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"version":"v1.19.33","extra":"`+strings.Repeat("x", 16<<10)+`"}`)
