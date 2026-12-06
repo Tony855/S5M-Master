@@ -153,16 +153,8 @@ createApp({
       if (!node.smartdnsDNSHealthy) return { ...base, label:'DNS 健康检查失败', type:'danger', detail:'SmartDNS 进程运行中，但 DNS 健康检查未通过。' };
       return { ...base, label:'运行正常', type:'success', detail:'SmartDNS 已启用，进程运行中，DNS 健康检查通过。' };
     });
-    const smartdnsRoutingMode = ref('shared');
     const smartdnsRoutingStrategy = ref('fallback');
-    const smartdnsClientRoutes = ref([]);
-    const smartdnsEligibleProxies = computed(() => {
-      const code = String(selectedConfigNode.value || '').trim();
-      return proxies.value.filter(proxy => {
-        const owner = String(proxy.machine_code || '').trim();
-        return (owner === '__GLOBAL__' || owner === code) && (proxy.enabled === true || proxy.enabled === 1);
-      });
-    });
+    const smartdnsPerClientLocked = ref(false);
     const savingSmartDNSRouting = ref(false);
     let smartdnsLoadGeneration = 0;
     let smartdnsRoutingLoadGeneration = 0;
@@ -171,9 +163,7 @@ createApp({
       smartdnsLoadGeneration++;
       smartdnsRoutingLoadGeneration++;
       smartdnsApplyGeneration++;
-      smartdnsRoutingMode.value = 'shared';
       smartdnsRoutingStrategy.value = 'fallback';
-      smartdnsClientRoutes.value = [];
       applyingSmartDNS.value = false;
       loadingSmartDNS.value = false;
       smartdnsYaml.value = '';
@@ -789,7 +779,7 @@ createApp({
       if (v === 'dashboard') loadOverview();
       if (v === 'proxies') { loadProxies(); loadAgentsData(); }
       if (v === 'instances') { loadAgentsData(); loadProxies(); }
-      if (v === 'config') { loadAgentsData(); loadProxies(); loadSettings(); }
+      if (v === 'config') { loadAgentsData(); loadSettings(); }
       if (v === 'system') { loadSystemLogs(); loadMainMihomoStatus(); }
     };
 
@@ -1983,16 +1973,12 @@ createApp({
         if (!res.ok) throw new Error(data.error || '读取节点 SmartDNS 出口策略失败');
         if (generation !== smartdnsRoutingLoadGeneration || String(selectedConfigNode.value || '').trim() !== code) return;
         if (!String(data.config || '').trim()) {
-          smartdnsRoutingMode.value = 'legacy';
+          smartdnsPerClientLocked.value = false;
           smartdnsRoutingStrategy.value = 'legacy';
-          smartdnsClientRoutes.value = [];
         } else {
           const routing = JSON.parse(data.config);
-          smartdnsRoutingMode.value = routing.mode === 'per_client' ? 'per_client' : 'shared';
+          smartdnsPerClientLocked.value = routing.mode === 'per_client';
           smartdnsRoutingStrategy.value = ['url-test', 'select', 'fallback'].includes(routing.strategy) ? routing.strategy : 'fallback';
-          smartdnsClientRoutes.value = Array.isArray(routing.clients)
-            ? routing.clients.map(route => ({ client_cidr: String(route.client_cidr || ''), proxy_name: String(route.proxy_name || '') }))
-            : [];
         }
       } catch (e) {
         if (generation === smartdnsRoutingLoadGeneration) {
@@ -2006,33 +1992,16 @@ createApp({
       const code = String(selectedConfigNode.value || '').trim();
       if (!code) return showMsg('请先选择节点', 'warning');
       if (savingSmartDNSRouting.value) return;
-      const mode = String(smartdnsRoutingMode.value || 'shared');
-      const strategy = String(smartdnsRoutingStrategy.value || 'fallback');
-      if (!['shared', 'per_client', 'legacy'].includes(mode) ||
-          (mode === 'shared' && !['url-test', 'select', 'fallback'].includes(strategy))) {
-        showMsg('SmartDNS 出口模式或策略无效', 'error');
+      if (smartdnsPerClientLocked.value) {
+        showMsg('该节点已有未通过现场验收的按客户端策略，当前已锁定；请先完成现场验收或联系管理员清理旧策略', 'warning');
         return;
       }
-      let routing = '';
-      if (mode === 'shared') {
-        routing = JSON.stringify({ mode: 'shared', strategy });
-      } else if (mode === 'per_client') {
-        const clients = smartdnsClientRoutes.value.map(route => ({
-          client_cidr: String(route.client_cidr || '').trim(),
-          proxy_name: String(route.proxy_name || '').trim()
-        }));
-        if (!clients.length || clients.some(route => !route.client_cidr || !route.proxy_name)) {
-          showMsg('按客户端模式至少需要一条完整的 CIDR → 代理映射', 'error');
-          return;
-        }
-        const eligible = new Set(smartdnsEligibleProxies.value.map(proxy => String(proxy.name || proxy.proxy_name || '')));
-        const unavailable = clients.find(route => !eligible.has(route.proxy_name));
-        if (unavailable) {
-          showMsg('代理 ' + unavailable.proxy_name + ' 未在当前节点或全局范围启用', 'error');
-          return;
-        }
-        routing = JSON.stringify({ mode: 'per_client', strategy: 'fallback', clients });
+      const strategy = String(smartdnsRoutingStrategy.value || 'fallback');
+      if (!['url-test', 'select', 'fallback', 'legacy'].includes(strategy)) {
+        showMsg('SmartDNS 出口策略无效', 'error');
+        return;
       }
+      const routing = strategy === 'legacy' ? '' : JSON.stringify({ mode: 'shared', strategy });
       savingSmartDNSRouting.value = true;
       try {
         const res = await api('/api/v1/nodes/' + encodeURIComponent(code) + '/smartdns-routing', {
@@ -2081,7 +2050,7 @@ createApp({
       configYaml, configTunEnabled, configDnsEnabled, configDnsNameservers, syncConfigQuickSettingsFromYaml, applyConfigQuickSettings,
       selectedConfigNode, savingConfig, publishing, updatingKernel,
       smartdnsYaml, loadingSmartDNS, applyingSmartDNS, smartdnsResult, smartdnsStatus, loadSmartDNSConfig, applySmartDNSConfig,
-      smartdnsRoutingMode, smartdnsRoutingStrategy, smartdnsClientRoutes, smartdnsEligibleProxies, savingSmartDNSRouting, loadSmartDNSRoutingStrategy, saveSmartDNSRoutingStrategy, selectedSmartDNSNode, smartdnsRuntimeView,
+      smartdnsRoutingStrategy, smartdnsPerClientLocked, savingSmartDNSRouting, loadSmartDNSRoutingStrategy, saveSmartDNSRoutingStrategy, selectedSmartDNSNode, smartdnsRuntimeView,
       kernelUpdateDialog, kernelUpdateMachineCode, kernelUpdateVersion, kernelUpdateSHA256, queueingKernelUpdate, kernelUpdateInfo, kernelUpdateInfoLoading,
       openAgentKernelUpdate, loadAgentKernelUpdateInfo, queueAgentKernelUpdate,
       systemLogs, loadingSystemLogs, restoringBackup, loadSystemLogs, downloadBackup, restoreBackup,
