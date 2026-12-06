@@ -24,7 +24,26 @@ CREATE TABLE agent_apply_transactions (
     policy_yaml TEXT NOT NULL,
     policy_sha256 CHAR(64) NOT NULL CHECK (policy_sha256 ~ '^[0-9a-f]{64}$'),
     smartdns_yaml TEXT NOT NULL DEFAULT '',
-    smartdns_sha256 CHAR(64) NOT NULL DEFAULT '' CHECK (smartdns_sha256 = '' OR smartdns_sha256 ~ '^[0-9a-f]{64}$'),
+    smartdns_sha256 CHAR(64) NOT NULL DEFAULT '' CHECK (smartdns_sha256 = '' OR smartdns_sha256 ~ '^[0-9a-f]{64}    apply_state TEXT NOT NULL CHECK (apply_state IN ('pending', 'acknowledged', 'failed')),
+    applied_sha256 CHAR(64) NOT NULL DEFAULT '',
+    applied_smartdns_sha256 CHAR(64) NOT NULL DEFAULT '',
+    rollback_state TEXT NOT NULL DEFAULT '',
+    result_message TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(agent_id, generation),
+    UNIQUE(agent_id, request_id)
+);
+
+-- Only one unresolved transaction may exist per Agent. Failed and acknowledged
+-- transactions are immutable history and permit a strictly newer generation.
+CREATE UNIQUE INDEX idx_agent_apply_one_pending
+    ON agent_apply_transactions(agent_id)
+    WHERE apply_state = 'pending';
+CREATE INDEX idx_agent_apply_history
+    ON agent_apply_transactions(agent_id, generation DESC);
+),
+    ingress_contract JSONB NOT NULL DEFAULT '{}'::jsonb,
     apply_state TEXT NOT NULL CHECK (apply_state IN ('pending', 'acknowledged', 'failed')),
     applied_sha256 CHAR(64) NOT NULL DEFAULT '',
     applied_smartdns_sha256 CHAR(64) NOT NULL DEFAULT '',
