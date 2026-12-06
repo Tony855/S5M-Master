@@ -1262,7 +1262,7 @@ func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID s
 	defer tx.Rollback()
 
 	var agentID, request, policyHash, smartHash string
-	var applyState, appliedHash, appliedSmartHash, activationState string
+	var applyState, storedAppliedHash, storedAppliedSmartHash, activationState string
 	var priorPolicyHash, priorSmartHash string
 	if err := tx.QueryRowContext(ctx, `
 		SELECT i.agent_id::text,t.request_id,t.policy_sha256,t.smartdns_sha256,t.apply_state,
@@ -1274,7 +1274,7 @@ func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID s
 		FOR UPDATE
 	`, machineCode, generation).Scan(
 		&agentID, &request, &policyHash, &smartHash, &applyState,
-		&appliedHash, &appliedSmartHash, &activationState, &priorPolicyHash, &priorSmartHash,
+		&storedAppliedHash, &storedAppliedSmartHash, &activationState, &priorPolicyHash, &priorSmartHash,
 	); err != nil {
 		return fmt.Errorf("Activated receipt does not match an Agent transaction: %w", err)
 	}
@@ -1284,7 +1284,7 @@ func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID s
 	if applyState != "acknowledged" {
 		return fmt.Errorf("Agent transaction must be acknowledged before activation")
 	}
-	if appliedHash != policyHash || appliedSmartHash != smartDNSAppliedHash {
+	if storedAppliedHash != appliedHash || storedAppliedSmartHash != smartDNSAppliedHash {
 		return fmt.Errorf("persisted Applied receipt does not match activation receipt")
 	}
 	if activationState == "activated" {
