@@ -892,6 +892,19 @@ func (s *Store) DeleteAgentBinding(machineCode string) error {
 	if credentialRows == 0 {
 		return sql.ErrNoRows
 	}
+	// Revoke every explicit proxy grant before removing the credential. Keep the
+	// stable identity and revoked rows so a later registration cannot inherit
+	// the deleted Agent's previous permissions.
+	var agentID string
+	identityErr := tx.QueryRow(`SELECT agent_id::text FROM agent_identities WHERE machine_code=? FOR UPDATE`, machineCode).Scan(&agentID)
+	if identityErr != nil && identityErr != sql.ErrNoRows {
+		return fmt.Errorf("锁定 Agent 稳定身份失败: %w", identityErr)
+	}
+	if identityErr == nil {
+		if _, err := tx.Exec(`UPDATE proxy_agent_bindings SET state='revoked', revoked_at=CURRENT_TIMESTAMP WHERE agent_id=?::uuid AND state='active'`, agentID); err != nil {
+			return fmt.Errorf("撤销 Agent 的代理授权失败: %w", err)
+		}
+	}
 	for _, key := range []string{"agent_lastseen_" + machineCode, "agent_config_requested_at_" + machineCode, "agent_status_" + machineCode, "agent_command_" + machineCode, "agent_command_result_" + machineCode, "smartdns_config_" + machineCode, "smartdns_enabled_" + machineCode, "smartdns_routing_config_" + machineCode, "agent_secret_" + machineCode, "agent_mihomo_secret_" + machineCode} {
 		if _, err := tx.Exec(`DELETE FROM settings WHERE key=?`, key); err != nil {
 			return err

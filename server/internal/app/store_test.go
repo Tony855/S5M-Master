@@ -141,6 +141,17 @@ func TestDeleteAgentBindingRemovesLiveTemplateBindingAndAgentSettings(t *testing
 		t.Fatalf("seed template bindings: %v", err)
 	}
 
+	// A deleted Agent must lose all proxy grants, and re-registering the same
+	// machine_code must not reactivate its historical authorization edges.
+	originalAgentID, err := store.EnsureAgentIdentity(context.Background(), "node-a")
+	if err != nil { t.Fatalf("EnsureAgentIdentity: %v", err) }
+	proxy := &Proxy{Name: "delete-agent-grant-test", Type: "socks5", Server: "127.0.0.1", Port: 1080, SourceCIDR: "0.0.0.0/0", Extra: map[string]any{}, Enabled: true}
+	if err := store.CreateProxy(proxy); err != nil { t.Fatalf("CreateProxy: %v", err) }
+	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{"node-a"}); err != nil { t.Fatalf("grant proxy to Agent: %v", err) }
+	if ids, err := store.ListActiveProxyIDsForAgent("node-a"); err != nil || len(ids) != 1 || ids[0] != proxy.ID {
+		t.Fatalf("initial active proxy grants = %v, err=%v; want [%d]", ids, err, proxy.ID)
+	}
+
 	if err := store.DeleteAgentBinding("node-a"); err != nil {
 		t.Fatalf("DeleteAgentBinding: %v", err)
 	}
@@ -168,6 +179,15 @@ func TestDeleteAgentBindingRemovesLiveTemplateBindingAndAgentSettings(t *testing
 	}
 	if count != 1 {
 		t.Fatalf("other Agent binding count = %d, want 1", count)
+	}
+	if ids, err := store.ListActiveProxyIDsForAgent("node-a"); err != nil || len(ids) != 0 {
+		t.Fatalf("deleted Agent active proxy grants = %v, err=%v; want none", ids, err)
+	}
+	reRegisteredAgentID, err := store.EnsureAgentIdentity(context.Background(), "node-a")
+	if err != nil { t.Fatalf("re-register Agent identity: %v", err) }
+	if reRegisteredAgentID != originalAgentID { t.Fatalf("re-registered Agent identity = %q, want stable identity %q", reRegisteredAgentID, originalAgentID) }
+	if ids, err := store.ListActiveProxyIDsForAgent("node-a"); err != nil || len(ids) != 0 {
+		t.Fatalf("re-registered Agent inherited proxy grants = %v, err=%v; want none until explicit reauthorization", ids, err)
 	}
 }
 
