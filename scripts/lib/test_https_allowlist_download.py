@@ -37,12 +37,13 @@ class Opener:
         self.response = response
 
     def open(self, _request, timeout):
+        self.request = _request
         self.timeout = timeout
         return self.response
 
 
 class DownloadPolicyTests(unittest.TestCase):
-    hosts = {"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
+    hosts = {"github.com", "api.github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
 
     def test_all_agent_dockerfiles_use_pinned_mmdb_bootstrap(self):
         root = Path(__file__).resolve().parents[2]
@@ -96,6 +97,22 @@ class DownloadPolicyTests(unittest.TestCase):
         request = downloader.urllib.request.Request("https://github.com/start")
         with self.assertRaises(downloader.DownloadError):
             handler.redirect_request(request, None, 302, "Found", {}, "https://evil.example/asset")
+
+    def test_github_asset_api_request_uses_binary_accept_header(self):
+        data = b"immutable github release asset"
+        digest = hashlib.sha256(data).hexdigest()
+        response = Response(data, "https://release-assets.githubusercontent.com/asset")
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "country.mmdb"
+            opener = Opener(response)
+            with patch.object(downloader.urllib.request, "build_opener", return_value=opener):
+                downloader.download(
+                    "https://api.github.com/repos/MetaCubeX/meta-rules-dat/releases/assets/835123985",
+                    output, digest, self.hosts, 16 * 1024 * 1024,
+                    accept="application/octet-stream",
+                )
+            self.assertEqual(opener.request.get_header("Accept"), "application/octet-stream")
+            self.assertEqual(output.read_bytes(), data)
 
     def test_download_verifies_digest_and_atomically_writes_output(self):
         data = b"pinned artifact bytes"
