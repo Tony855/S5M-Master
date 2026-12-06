@@ -555,20 +555,22 @@ func (a *App) validateProxy(p *Proxy) string {
 }
 
 func (a *App) handleCreateProxy(w http.ResponseWriter, r *http.Request) {
-	var p Proxy
-	if err := decode(r, &p); err != nil {
+	var in struct {
+		Proxy
+		MachineCodes []string `json:"machine_codes"`
+	}
+	if err := decode(r, &in); err != nil {
 		writeErr(w, 400, "参数错误")
 		return
 	}
+	p := in.Proxy
 	if msg := a.validateProxy(&p); msg != "" {
 		writeErr(w, 400, msg)
 		return
 	}
-	if p.Extra == nil {
-		p.Extra = map[string]any{}
-	}
-	if err := a.store.CreateProxy(&p); err != nil {
-		writeErr(w, 409, err.Error())
+	if p.Extra == nil { p.Extra = map[string]any{} }
+	if err := a.store.CreateProxyWithAgentBindings(&p, in.MachineCodes); err != nil {
+		writeErr(w, 400, "创建代理及授权失败: "+err.Error())
 		return
 	}
 	if err := a.syncAuthorizedNodeConfigs(); err != nil {
@@ -585,24 +587,26 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "代理 ID 无效")
 		return
 	}
-	var p Proxy
-	if err := decode(r, &p); err != nil {
+	var in struct {
+		Proxy
+		MachineCodes *[]string `json:"machine_codes"`
+	}
+	if err := decode(r, &in); err != nil {
 		writeErr(w, 400, "参数错误")
 		return
 	}
+	p := in.Proxy
 	p.ID = id
 	if msg := a.validateProxy(&p); msg != "" {
 		writeErr(w, 400, msg)
 		return
 	}
-	if p.Extra == nil {
-		p.Extra = map[string]any{}
-	}
-	if err := a.store.UpdateProxy(&p); err != nil {
+	if p.Extra == nil { p.Extra = map[string]any{} }
+	if err := a.store.UpdateProxyWithOptionalAgentBindings(&p, in.MachineCodes); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, "代理不存在")
 		} else {
-			writeErr(w, http.StatusConflict, "更新代理失败: "+err.Error())
+			writeErr(w, http.StatusConflict, "更新代理及授权失败: "+err.Error())
 		}
 		return
 	}
