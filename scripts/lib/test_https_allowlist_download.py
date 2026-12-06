@@ -43,7 +43,7 @@ class Opener:
 
 
 class DownloadPolicyTests(unittest.TestCase):
-    hosts = {"github.com", "api.github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
+    hosts = {"github.com", "api.github.com", "raw.githubusercontent.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
 
     def test_all_agent_dockerfiles_use_pinned_mmdb_bootstrap(self):
         root = Path(__file__).resolve().parents[2]
@@ -54,10 +54,13 @@ class DownloadPolicyTests(unittest.TestCase):
                 self.assertIn("AS mmdb-fetch", content)
                 self.assertIn("COPY scripts/lib/https-allowlist-download.py", content)
                 self.assertIn("python3 /usr/local/bin/https-allowlist-download.py", content)
-                self.assertIn("https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb", content)
+                self.assertNotIn("https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb", content)
                 self.assertIn(f'--sha256 "{expected}"', content)
                 self.assertIn("--max-bytes 16777216", content)
                 self.assertIn("--allowed-host release-assets.githubusercontent.com", content)
+                self.assertIn("https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/f378ba89c314450fab523fbe913850b54902d8ab/country.mmdb", content)
+                self.assertIn("--allowed-host raw.githubusercontent.com", content)
+                self.assertNotIn("https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb", content)
                 self.assertIn("COPY --from=mmdb-fetch /out/Country.mmdb /app/Country.mmdb", content)
                 self.assertIn("18-mmdb-bootstrap", content)
 
@@ -66,11 +69,13 @@ class DownloadPolicyTests(unittest.TestCase):
             "https://github.com/MetaCubeX/mihomo/releases/download/v1.2.3/asset.gz",
             "https://release-assets.githubusercontent.com/asset",
             "https://objects.githubusercontent.com/asset",
+            "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/f378ba89c314450fab523fbe913850b54902d8ab/country.mmdb",
         ):
             downloader._validate_url(url, self.hosts)
         for url in (
             "http://github.com/asset",
             "https://evil.example/asset",
+            "https://raw.githubusercontent.com.evil.example/asset",
             "https://user@github.com/asset",
             "https://github.com:444/asset",
             "https://github.com/asset#fragment",
@@ -119,7 +124,7 @@ class DownloadPolicyTests(unittest.TestCase):
             opener = Opener(response)
             with patch.object(downloader.urllib.request, "build_opener", return_value=opener):
                 downloader.download(
-                    "https://api.github.com/repos/MetaCubeX/meta-rules-dat/releases/assets/835123985",
+                    "https://api.github.com/repos/example/meta-rules-dat/releases/assets/123",
                     output, digest, self.hosts, 16 * 1024 * 1024,
                     accept="application/octet-stream",
                 )
