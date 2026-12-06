@@ -120,7 +120,7 @@ func runHealthcheckFixtureWithAgentConfig(t *testing.T, disabled, smartDNSRunnin
 
 	expectedMMDBSHA := "4d6e48b9e08fc4e7c5caa7dcda5f12d56648e515dcfc9303954b27c28963dfd9"
 	if err := os.WriteFile(filepath.Join(dataDir, "Country.mmdb"), []byte("fixture mmdb"), 0600); err != nil { t.Fatal(err) }
-	mmdbStatus := "schema=1\nstate=ready\nexpected_sha256=" + expectedMMDBSHA + "\nactual_sha256=" + expectedMMDBSHA + "\nrelease_id=469995017\nasset_id=835123985\nreason=verified_and_mihomo_config_valid\n"
+	mmdbStatus := "schema=1\nstate=ready\nexpected_sha256=" + expectedMMDBSHA + "\nactual_sha256=" + expectedMMDBSHA + "\nprevious_state=already_current\nrelease_id=469995017\nasset_id=835123985\nreason=verified_and_mihomo_config_valid\n"
 	if err := os.WriteFile(filepath.Join(dataDir, "mmdb-bootstrap.status"), []byte(mmdbStatus), 0600); err != nil { t.Fatal(err) }
 
 	markerPath := filepath.Join(dataDir, "smartdns.disabled")
