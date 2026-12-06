@@ -314,26 +314,18 @@ container_status() {
   if container_exists; then
     local st hl health_log health_last_line
     st=$(docker inspect "${CONTAINER_NAME}" --format '{{.State.Status}}' 2>/dev/null || echo unknown)
-    hl=$(docker inspect "${CONTAINER_NAME}" \
-         --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}' 2>/dev/null || echo n/a)
+    hl=$(docker inspect "${CONTAINER_NAME}" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}' 2>/dev/null || echo n/a)
     if [[ "${st}" == "running" && "${hl}" == "unhealthy" ]]; then
-      health_log=$(docker inspect "${CONTAINER_NAME}" \
-        --format '{{range .State.Health.Log}}{{.Output}}{{end}}' 2>/dev/null || true)
+      health_log=$(docker inspect "${CONTAINER_NAME}" --format '{{range .State.Health.Log}}{{.Output}}{{end}}' 2>/dev/null || true)
       health_last_line="$(printf '%s' "${health_log}" | sed '/^[[:space:]]*$/d' | tail -n 1)"
-        health_last_line="${health_last_line%\\n}"
-        case "${health_last_line}" in
-          'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'|\
-          'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\n'|\
-          'Registration pending: Agent is not bound; DNS is NOT ready')
-            DEPLOYMENT_REGISTRATION_PENDING=1
-            warn "Agent 已进入注册等待模式：注册页面可用，SmartDNS/DNS 尚未就绪；保留容器，不触发回滚"
-            break
-            ;;
-          *)
-            err "新容器健康检查失败（不是受支持的注册等待状态）"
-            break
-            ;;
-        esac
+      case "${health_last_line}" in
+        'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'|\
+        'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\n'|\
+        'Registration pending: Agent is not bound; DNS is NOT ready')
+          echo "${st} (registration pending; DNS not ready)"
+          return 0
+          ;;
+      esac
     fi
     echo "${st} (${hl})"
   else
@@ -572,8 +564,7 @@ verify_container() {
   DEPLOYMENT_REGISTRATION_PENDING=0
   while (( SECONDS < deadline )); do
     state="$(docker inspect "${CONTAINER_NAME}" --format '{{.State.Status}}' 2>/dev/null || echo missing)"
-    health="$(docker inspect "${CONTAINER_NAME}" \
-      --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}' 2>/dev/null || echo unknown)"
+    health="$(docker inspect "${CONTAINER_NAME}" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}' 2>/dev/null || echo unknown)"
     if [[ "${state}" != "running" ]]; then
       err "新容器未处于 running 状态：${state}"
       break
@@ -581,23 +572,24 @@ verify_container() {
     case "${health}" in
       healthy|n/a) break ;;
       unhealthy)
-        # A fresh, unbound Agent deliberately reports unhealthy: its Web
-        # registration endpoint is ready, while DNS remains fail-closed.
-        # Accept only the explicit sentinel emitted after MMDB verification
-        # and a successful local Agent API response.
-        health_log="$(docker inspect "${CONTAINER_NAME}" \
-          --format '{{range .State.Health.Log}}{{.Output}}{{end}}' 2>/dev/null || true)"
-      health_last_line="$(printf '%s' "${health_log}" | sed '/^[[:space:]]*$/d' | tail -n 1)"
-      case "${health_last_line}" in
-        'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'|\
-        'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\n'|\
-        'Registration pending: Agent is not bound; DNS is NOT ready')
-          echo "${st} (registration pending; DNS not ready)"
-          return 0
-          ;;
-      esac
-        err "新容器健康检查失败（不是受支持的注册等待状态）"
-        break
+        # The image healthcheck emits this exact state only after MMDB
+        # verification and a successful local Agent registration API probe.
+        # DNS is intentionally not ready until the Master binds the Agent.
+        health_log="$(docker inspect "${CONTAINER_NAME}" --format '{{range .State.Health.Log}}{{.Output}}{{end}}' 2>/dev/null || true)"
+        health_last_line="$(printf '%s' "${health_log}" | sed '/^[[:space:]]*$/d' | tail -n 1)"
+        case "${health_last_line}" in
+          'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'|\
+          'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\n'|\
+          'Registration pending: Agent is not bound; DNS is NOT ready')
+            DEPLOYMENT_REGISTRATION_PENDING=1
+            warn "Agent 已进入注册等待模式：注册页面可用，DNS 尚未就绪；保留容器，不触发回滚"
+            break
+            ;;
+          *)
+            err "新容器健康检查失败（不是受支持的注册等待状态）"
+            break
+            ;;
+        esac
         ;;
       starting) sleep 2 ;;
       *) err "无法读取容器健康状态：${health}"; break ;;
@@ -622,18 +614,17 @@ verify_container() {
     log "Health: ${health}"
   fi
   log "容器设备与权限："
-  docker inspect "${CONTAINER_NAME}" --format \
+  docker inspect "${CONTAINER_NAME}" --format \\
     '  Devices: {{json .HostConfig.Devices}}
   CapAdd : {{json .HostConfig.CapAdd}}' 2>/dev/null || true
   log "镜像 digest（确认是刚拉下来的最新版）："
-  docker image inspect "${IMAGE}" \
-    --format '  {{.Id}}  {{index .RepoDigests 0}}' 2>/dev/null || true
+  docker image inspect "${IMAGE}" --format '  {{.Id}}  {{index .RepoDigests 0}}' 2>/dev/null || true
   log "最近 50 行日志："
   docker logs --tail=50 "${CONTAINER_NAME}" 2>&1 || true
   log "TUN 相关日志（若有）："
   docker logs "${CONTAINER_NAME}" 2>&1 | grep -iE 'tun|error|fatal' | tail -10 || true
   log "监听端口："
-  ss -lntup 2>/dev/null | grep -E ':(80|7890|6053)\b' || echo "  （无匹配，稍后再查看）"
+  ss -lntup 2>/dev/null | grep -E ':(80|7890|6053)\\b' || echo "  （无匹配，稍后再查看）"
   log "容器基础启动验证通过；DNS readiness 由 Agent 绑定及路由验证决定，per-client ingress provisioning 由部署事务单独验收。数据目录：${DATA_DIR}"
   return 0
 }
