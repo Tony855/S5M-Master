@@ -1210,10 +1210,6 @@ func (a *App) syncAuthorizedNodeConfigs() error {
 		if err != nil {
 			return fmt.Errorf("读取机器 %s 的独立配置失败: %w", machineCode, err)
 		}
-		expectedYAML := ""
-		if existing != nil {
-			expectedYAML = existing.YAML
-		}
 		if existing != nil && strings.TrimSpace(existing.YAML) != "" {
 			var currentDoc, generatedDoc map[string]any
 			if err := yaml.Unmarshal([]byte(existing.YAML), &currentDoc); err != nil {
