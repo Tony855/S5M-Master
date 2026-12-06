@@ -1985,7 +1985,7 @@ func TestImportProxiesCreatesAtomicMultiAgentGrants(t *testing.T) {
 	badReq := httptest.NewRequest(http.MethodPost, "/api/v1/proxies/import", strings.NewReader(string(badBody)))
 	badRec := httptest.NewRecorder()
 	app.handleImportProxies(badRec, badReq)
-	if badRec.Code != http.StatusOK { t.Fatalf("unknown Agent import status=%d body=%s", badRec.Code, badRec.Body.String()) }
+	if badRec.Code != http.StatusBadRequest { t.Fatalf("unknown Agent import status=%d body=%s", badRec.Code, badRec.Body.String()) }
 	remaining, err := store.ListProxies()
 	if err != nil { t.Fatal(err) }
 	if len(remaining) != 1 { t.Fatalf("unknown Agent import partially persisted a proxy: count=%d", len(remaining)) }
