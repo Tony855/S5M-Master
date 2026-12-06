@@ -1983,6 +1983,8 @@ createApp({
         }
       } catch (e) {
         if (generation === smartdnsRoutingLoadGeneration) {
+          // Unknown stored policy state must not permit an overwrite.
+          smartdnsPerClientLocked.value = true;
           smartdnsRoutingStrategy.value = 'fallback';
           showMsg(e.message || '读取节点 SmartDNS 出口策略失败', 'error');
         }
