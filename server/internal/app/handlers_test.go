@@ -1881,23 +1881,14 @@ func TestHandleSetMachineSmartDNSRoutingOnlyRegeneratesTargetNode(t *testing.T) 
 
 
 
-func TestHandleSetMachineSmartDNSRoutingStoresPerClientWithoutPersistingRuntimeListeners(t *testing.T) {
+func TestHandleSetMachineSmartDNSRoutingRejectsPerClientUntilFieldAcceptance(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "put-node-per-client-routing.db"))
 	if err != nil { t.Fatal(err) }
 	defer store.db.Close()
-	if err := store.UpdateSettings(map[string]string{
-		"agent_token":"global-token",
-		"agent_machine_node-a":"token-a",
-		"smartdns_enabled_node-a":"true",
-	}); err != nil { t.Fatal(err) }
+	if err := store.UpdateSettings(map[string]string{"agent_token":"global-token","agent_machine_node-a":"token-a","smartdns_enabled_node-a":"true"}); err != nil { t.Fatal(err) }
 	proxy := Proxy{Name:"node-a-egress",Type:"socks5",Server:"192.0.2.10",Port:1080,MachineCode:"node-a",Enabled:true}
 	if err := store.CreateProxy(&proxy); err != nil { t.Fatal(err) }
-	baseYAML := strings.Join([]string{"mode: rule","proxies: []","rules:","  - MATCH,REJECT",""}, "\n")
-	if err := store.SaveNodeConfig("node-a", baseYAML); err != nil { t.Fatal(err) }
-	routingJSON, err := json.Marshal(SmartDNSRoutingConfig{
-		Mode: SmartDNSProxyModePerClient, Strategy: SmartDNSStrategyFallback,
-		Clients: []SmartDNSClientRoute{{ClientCIDR:"192.168.50.0/24",ProxyName:"node-a-egress"}},
-	})
+	routingJSON, err := json.Marshal(SmartDNSRoutingConfig{Mode:SmartDNSProxyModePerClient,Strategy:SmartDNSStrategyFallback,Clients:[]SmartDNSClientRoute{{ClientCIDR:"192.168.50.0/24",ProxyName:"node-a-egress"}}})
 	if err != nil { t.Fatal(err) }
 	bodyJSON, err := json.Marshal(map[string]string{"config":string(routingJSON)})
 	if err != nil { t.Fatal(err) }
@@ -1905,22 +1896,6 @@ func TestHandleSetMachineSmartDNSRoutingStoresPerClientWithoutPersistingRuntimeL
 	req.SetPathValue("code","node-a")
 	rec := httptest.NewRecorder()
 	(&App{store:store}).handleSetMachineSmartDNSRouting(rec,req)
-	if rec.Code != http.StatusOK { t.Fatalf("status=%d body=%s",rec.Code,rec.Body.String()) }
-	raw, err := store.GetSetting("smartdns_routing_config_node-a")
-	if err != nil || !strings.Contains(raw, "192.168.50.0/24") { t.Fatalf("per-client route not persisted: %q err=%v",raw,err) }
-	saved, err := store.GetNodeConfig("node-a")
-	if err != nil || saved == nil || saved.YAML != baseYAML { t.Fatalf("base YAML changed before ingress-gated runtime publication: %#v err=%v",saved,err) }
-}
-
-func TestValidateSmartDNSPerClientRoutingRejectsOverlappingCIDRs(t *testing.T) {
-	proxies := []Proxy{{Name:"egress",MachineCode:"node-a",Enabled:true}}
-	cfg := SmartDNSRoutingConfig{Mode:SmartDNSProxyModePerClient,Strategy:SmartDNSStrategyFallback,Clients:[]SmartDNSClientRoute{
-		{ClientCIDR:"192.168.0.0/16",ProxyName:"egress"},
-		{ClientCIDR:"192.168.1.0/24",ProxyName:"egress"},
-	}}
-	raw, err := json.Marshal(cfg)
-	if err != nil { t.Fatal(err) }
-	if _, err := validateSmartDNSRoutingConfig(string(raw),proxies,"node-a"); err == nil || !strings.Contains(err.Error(),"重叠") {
-		t.Fatalf("overlapping CIDRs must be rejected, got %v",err)
-	}
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "现场验收") { t.Fatalf("per-client policy must remain disabled until field acceptance, status=%d body=%s",rec.Code,rec.Body.String()) }
+	if _, err := store.GetSetting("smartdns_routing_config_node-a"); err == nil { t.Fatal("rejected per-client policy was persisted") }
 }
