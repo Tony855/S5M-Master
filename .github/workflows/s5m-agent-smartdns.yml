@@ -595,28 +595,28 @@ jobs:
           fi
           docker exec "$container" pidof mihomo >/dev/null
           docker exec "$container" pidof smartdns >/dev/null
-          # A/AAAA lookups are the production Mihomo DNS policy path. Verify
-          # the Chinese geosite and international default pool through port 5353.
+          # AAAA lookups bypass Fake-IP synthesis and exercise the configured
+          # SmartDNS upstreams through Mihomo's production DNS policy.
           if ! docker exec "$container" sh -ec '
             set -x
-            domestic="$(dig +short +time=8 +tries=1 @127.0.0.1 -p 5353 www.baidu.com A)"
-            printf "Mihomo policy domestic www.baidu.com A -> %s\n" "$domestic"
-            printf "%s\n" "$domestic" | grep -Eq "^[0-9]{1,3}([.][0-9]{1,3}){3}$"
-            international="$(dig +short +time=8 +tries=1 @127.0.0.1 -p 5353 cloudflare.com A)"
-            printf "Mihomo policy international cloudflare.com A -> %s\n" "$international"
-            printf "%s\n" "$international" | grep -Eq "^[0-9]{1,3}([.][0-9]{1,3}){3}$"
+            domestic="$(dig +short +time=8 +tries=1 @127.0.0.1 -p 5353 www.qq.com AAAA)"
+            printf "Mihomo policy domestic www.qq.com AAAA -> %s\n" "$domestic"
+            printf "%s\n" "$domestic" | grep -Eq "^[0-9a-fA-F:]+$"
+            international="$(dig +short +time=8 +tries=1 @127.0.0.1 -p 5353 cloudflare.com AAAA)"
+            printf "Mihomo policy international cloudflare.com AAAA -> %s\n" "$international"
+            printf "%s\n" "$international" | grep -Eq "^[0-9a-fA-F:]+$"
           '; then
             echo "Mihomo DNS policy query failed; collecting container diagnostics" >&2
             docker logs "$container" >&2 || true
-            docker exec "$container" sh -c 'dig +time=4 +tries=1 @127.0.0.1 -p 6053 www.baidu.com A; dig +time=4 +tries=1 @127.0.0.1 -p 6054 www.baidu.com A; dig +time=4 +tries=1 @127.0.0.1 -p 6053 cloudflare.com A; dig +time=4 +tries=1 @127.0.0.1 -p 6054 cloudflare.com A' >&2 || true
+            docker exec "$container" sh -c 'dig +time=4 +tries=1 @127.0.0.1 -p 6053 www.qq.com AAAA; dig +time=4 +tries=1 @127.0.0.1 -p 6054 www.qq.com AAAA; dig +time=4 +tries=1 @127.0.0.1 -p 6053 cloudflare.com AAAA; dig +time=4 +tries=1 @127.0.0.1 -p 6054 cloudflare.com AAAA' >&2 || true
             exit 1
           fi
-          docker logs "$container" 2>&1 | grep -E 'result: www\.baidu\.com, .*qtype: 1, .*group: china-dot' || {
+          docker logs "$container" 2>&1 | grep -E 'result: www\.qq\.com, .*qtype: 28, .*group: china-dot' || {
             echo "Mihomo geosite:cn policy did not reach SmartDNS china-dot group on 6054" >&2
             docker logs "$container" >&2 || true
             exit 1
           }
-          docker logs "$container" 2>&1 | grep -E 'result: cloudflare\.com, .*qtype: 1, .*group: default' || {
+          docker logs "$container" 2>&1 | grep -E 'result: cloudflare\.com, .*qtype: 28, .*group: default' || {
             echo "Mihomo international policy did not reach SmartDNS default group on 6053" >&2
             docker logs "$container" >&2 || true
             exit 1
