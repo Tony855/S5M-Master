@@ -1,5 +1,9 @@
 name: S5M Agent + SmartDNS image
 
+concurrency:
+  group: smartdns-image-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 on:
   pull_request:
     branches: [main]
