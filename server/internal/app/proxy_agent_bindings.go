@@ -153,7 +153,7 @@ func (s *Store) ReplaceProxyAgentBindings(proxyID int64, machineCodes []string) 
   for _,id:=range ids {
    var found int64
    if err:=tx.QueryRow("SELECT id FROM proxies WHERE id=? FOR UPDATE",id).Scan(&found); err!=nil {
-    if err==sql.ErrNoRows { return fmt.Errorf("代理 ID %d 不存在，已取消整批授权",id) }
+    if err==sql.ErrNoRows { return sql.ErrNoRows }
     return err
    }
   }
