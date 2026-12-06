@@ -156,3 +156,22 @@ func (s *Store) ListActiveProxyIDsForAgent(machineCode string) ([]int64, error) 
 	}
 	return out, nil
 }
+
+// filterProxiesForAgent applies the explicit N:M authorization snapshot to a
+// proxy list. It deliberately ignores legacy MachineCode values; the returned
+// copies normalize that field only for the existing config renderer.
+func filterProxiesForAgent(proxies []Proxy, proxyIDs []int64, machineCode string) []Proxy {
+	allowed := make(map[int64]struct{}, len(proxyIDs))
+	for _, id := range proxyIDs {
+		allowed[id] = struct{}{}
+	}
+	filtered := make([]Proxy, 0, len(allowed))
+	for _, proxy := range proxies {
+		if _, ok := allowed[proxy.ID]; !ok {
+			continue
+		}
+		proxy.MachineCode = machineCode
+		filtered = append(filtered, proxy)
+	}
+	return filtered
+}
