@@ -597,16 +597,21 @@ jobs:
           docker exec "$container" pidof smartdns >/dev/null
           # Query MX records: Mihomo Fake-IP synthesizes A/AAAA answers, while
           # the known mail-exchanger records are forwarded to SmartDNS.
-          docker exec "$container" sh -ec '
+          if ! docker exec "$container" sh -ec '
             set -x
-            domestic="$(dig +short +time=8 +tries=1 @127.0.0.1 -p 5353 qq.com MX)"
-            printf "Mihomo policy domestic qq.com MX -> %s\n" "$domestic"
-            printf "%s\n" "$domestic" | grep -q . || { docker logs "$container" >&2; exit 1; }
+            domestic="$(dig +short +time=8 +tries=1 @127.0.0.1 -p 5353 163.com MX)"
+            printf "Mihomo policy domestic 163.com MX -> %s\n" "$domestic"
+            printf "%s\n" "$domestic" | grep -q .
             international="$(dig +short +time=8 +tries=1 @127.0.0.1 -p 5353 cloudflare.com MX)"
             printf "Mihomo policy international cloudflare.com MX -> %s\n" "$international"
-            printf "%s\n" "$international" | grep -q . || { docker logs "$container" >&2; exit 1; }
-          '
-          docker logs "$container" 2>&1 | grep -E 'result: qq\.com, .*qtype: 15, .*group: china-dot' || {
+            printf "%s\n" "$international" | grep -q .
+          '; then
+            echo "Mihomo DNS policy query failed; collecting container diagnostics" >&2
+            docker logs "$container" >&2 || true
+            docker exec "$container" sh -c 'dig +time=4 +tries=1 @127.0.0.1 -p 6053 163.com MX; dig +time=4 +tries=1 @127.0.0.1 -p 6054 163.com MX; dig +time=4 +tries=1 @127.0.0.1 -p 6053 cloudflare.com MX; dig +time=4 +tries=1 @127.0.0.1 -p 6054 cloudflare.com MX' >&2 || true
+            exit 1
+          fi
+          docker logs "$container" 2>&1 | grep -E 'result: 163\.com, .*qtype: 15, .*group: china-dot' || {
             echo "Mihomo geosite:cn policy did not reach SmartDNS china-dot group on 6054" >&2
             docker logs "$container" >&2 || true
             exit 1
