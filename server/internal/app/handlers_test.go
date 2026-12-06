@@ -2029,3 +2029,20 @@ func TestProxyCRUDMachineCodesCreateAndUpdateSemantics(t *testing.T) {
 	ids, err = store.ListActiveProxyIDsForAgent("crud-agent-a")
 	if err != nil || len(ids) != 0 { t.Fatalf("empty machine_codes did not revoke all: %v err=%v", ids, err) }
 }
+
+func TestHandleListProxiesSerializesExplicitMachineCodes(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-list-json.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	proxy := &Proxy{Name:"list-json",Type:"socks5",Server:"192.0.2.90",Port:1090,SourceCIDR:"0.0.0.0/0",MachineCode:"__GLOBAL__",Extra:map[string]any{},Enabled:true}
+	if err := store.CreateProxy(proxy); err != nil { t.Fatal(err) }
+	if err := store.UpdateSettings(map[string]string{"agent_machine_list-json-agent":"dedicated-token"}); err != nil { t.Fatal(err) }
+	if _, err := store.db.Exec("INSERT INTO agent_identities(machine_code) VALUES (?) ON CONFLICT(machine_code) DO NOTHING", "list-json-agent"); err != nil { t.Fatal(err) }
+	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{"list-json-agent"}); err != nil { t.Fatal(err) }
+	rec := httptest.NewRecorder()
+	(&App{store:store}).handleListProxies(rec, httptest.NewRequest(http.MethodGet, "/api/v1/proxies", nil))
+	if rec.Code != http.StatusOK { t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String()) }
+	var response []struct { ID int64 `json:"id"`; MachineCodes []string `json:"machine_codes"` }
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil { t.Fatal(err) }
+	if len(response) != 1 || len(response[0].MachineCodes) != 1 || response[0].MachineCodes[0] != "list-json-agent" { t.Fatalf("proxy list JSON=%+v", response) }
+}
