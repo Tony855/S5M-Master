@@ -198,6 +198,26 @@ func (s *Store) ReplaceProxyAgentBindings(proxyID int64, machineCodes []string) 
 // grant; legacy GLOBAL rows are frozen by the migration snapshot.
 // ListProxiesWithAgentBindings returns proxies with active N:M grants.
 // One additional query loads every grant, avoiding per-proxy lookups.
+// ValidateProxyAgentCodes verifies every selected Agent before a batch operation starts.
+// Grant transactions repeat these checks under row locks to close deletion races.
+func (s *Store) ValidateProxyAgentCodes(machineCodes []string) error {
+	codes, err := normalizeProxyAgentCodes(machineCodes)
+	if err != nil { return err }
+	for _, code := range codes {
+		var credential string
+		if err := s.db.QueryRow("SELECT value FROM settings WHERE key = ?", "agent_machine_"+code).Scan(&credential); err != nil {
+			if err == sql.ErrNoRows { return fmt.Errorf("Agent 未注册或已删除，拒绝授权: %s", code) }
+			return fmt.Errorf("读取 Agent 专属凭据失败: %w", err)
+		}
+		if strings.TrimSpace(credential) == "" { return fmt.Errorf("Agent 专属凭据为空，拒绝授权: %s", code) }
+		var identity string
+		if err := s.db.QueryRow("SELECT agent_id::text FROM agent_identities WHERE machine_code = ?", code).Scan(&identity); err != nil {
+			if err == sql.ErrNoRows { return fmt.Errorf("Agent 未注册，拒绝授权: %s", code) }
+			return fmt.Errorf("读取 Agent 身份失败: %w", err)
+		}
+	}
+	return nil
+}
 func (s *Store) ListProxiesWithAgentBindings() ([]Proxy, error) {
 	proxies, err := s.ListProxies()
 	if err != nil { return nil, err }
