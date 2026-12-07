@@ -1102,8 +1102,9 @@ func (s *Store) EnsureAgentIdentity(ctx context.Context, machineCode string) (st
 	machineCode = strings.TrimSpace(machineCode)
 	if machineCode == "" { return "", fmt.Errorf("Agent machine_code 不能为空") }
 	if _, err := s.db.ExecContext(ctx, `
-		INSERT INTO agent_identities(machine_code) VALUES($1)
-		ON CONFLICT(machine_code) DO NOTHING
+		INSERT INTO agent_identities(machine_code, registered_at) VALUES($1, CURRENT_TIMESTAMP)
+        ON CONFLICT(machine_code)
+        DO UPDATE SET registered_at = COALESCE(agent_identities.registered_at, CURRENT_TIMESTAMP)
 	`, machineCode); err != nil {
 		return "", fmt.Errorf("创建 Agent 稳定身份失败: %w", err)
 	}
