@@ -298,3 +298,57 @@ func TestAgentPolicyReviewCancelsAcknowledgedApplyAwaitingActivation(t *testing.
 		t.Fatal("cancelled Apply must not be accepted as Activated")
 	}
 }
+
+
+func TestAgentWebSocketDoesNotReplayLegacyPendingSnapshotDuringPolicyReview(t *testing.T) {
+	app, machineCode, token := websocketTestApp(t)
+	ctx := context.Background()
+	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "legacy-pending-review", "mixed-port: 7890\n", "", "{}")
+	if err != nil {
+		t.Fatalf("prepare legacy pending snapshot: %v", err)
+	}
+	// Simulate a review marker written by the previous UpdateSettings-only path:
+	// the old pending transaction still exists and must not be replayed.
+	if err := app.store.UpdateSettings(map[string]string{agentPolicyReviewSettingPrefix + machineCode: "legacy stale policy review"}); err != nil {
+		t.Fatalf("seed legacy review marker: %v", err)
+	}
+	pending, err := app.store.PendingAgentApplySnapshot(ctx, machineCode)
+	if err != nil || pending == nil || pending.RequestID != snapshot.RequestID {
+		t.Fatalf("legacy fixture must retain the pre-existing pending snapshot: pending=%+v err=%v", pending, err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil {
+		t.Fatalf("dial authenticated WebSocket: %v", err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil {
+		t.Fatalf("read welcome: %v", err)
+	}
+	if err := conn.WriteJSON(map[string]string{"type": "config.request", "id": "fresh-transport-request"}); err != nil {
+		t.Fatalf("request config during legacy review: %v", err)
+	}
+	var response map[string]any
+	if err := conn.ReadJSON(&response); err != nil {
+		t.Fatalf("read review-gate response: %v", err)
+	}
+	message, _ := response["message"].(string)
+	if response["type"] != "error" || !strings.Contains(message, "必须先由管理员复核") {
+		t.Fatalf("legacy pending snapshot must be blocked while review is active: %#v", response)
+	}
+
+	// Clearing an old review marker must also invalidate the legacy pending row.
+	if err := app.store.SetAgentPolicyReview(machineCode, ""); err != nil {
+		t.Fatalf("clear legacy review marker: %v", err)
+	}
+	pending, err = app.store.PendingAgentApplySnapshot(ctx, machineCode)
+	if err != nil || pending != nil {
+		t.Fatalf("legacy pending snapshot survived review clearing: pending=%+v err=%v", pending, err)
+	}
+}
