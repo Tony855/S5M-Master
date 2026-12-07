@@ -1283,7 +1283,7 @@ func (a *App) syncAuthorizedNodeConfigs() error {
 		reviewSettings[agentPolicyReviewSettingPrefix+machineCode] = reason
 	}
 	if len(reviewSettings) > 0 {
-		if err := a.store.UpdateSettings(reviewSettings); err != nil {
+		if err := a.store.SetAgentPolicyReviews(reviewUpdates); err != nil {
 			return fmt.Errorf("原子更新 Agent 策略复核状态失败: %w", err)
 		}
 	}
