@@ -1431,6 +1431,10 @@ func (s *Store) AgentPolicyReview(machineCode string) (string, error) {
 // any pending immutable Apply snapshot built from the now-stale authorization.
 // Identity row locks serialize this with PrepareAgentApplySnapshot so a stale
 // transaction cannot be created after the review marker commits.
+// SetAgentPolicyReviews atomically marks affected policies and cancels pending
+// immutable Apply snapshots whenever policy review is or was required. Identity
+// row locks serialize this with PrepareAgentApplySnapshot so a stale transaction
+// cannot be created after a review marker commits or survive its later clearing.
 func (s *Store) SetAgentPolicyReviews(reasons map[string]string) error {
 	keys := make([]string, 0, len(reasons))
 	for machineCode := range reasons {
@@ -1454,17 +1458,25 @@ func (s *Store) SetAgentPolicyReviews(reasons map[string]string) error {
 			return fmt.Errorf("Agent 策略复核原因过长")
 		}
 
+		// Match PrepareAgentApplySnapshot's identity-first lock order.
 		var agentID string
-		if reason != "" {
-			lockErr := tx.QueryRow(
-				`SELECT agent_id::text FROM agent_identities
-				  WHERE machine_code = ? AND registered_at IS NOT NULL
-				  FOR UPDATE`,
-				machineCode,
-			).Scan(&agentID)
-			if lockErr != nil && lockErr != sql.ErrNoRows {
-				return fmt.Errorf("锁定 Agent 身份以撤销过期 Apply 失败: %w", lockErr)
-			}
+		lockErr := tx.QueryRow(
+			`SELECT agent_id::text FROM agent_identities
+			  WHERE machine_code = ? AND registered_at IS NOT NULL
+			  FOR UPDATE`,
+			machineCode,
+		).Scan(&agentID)
+		if lockErr != nil && lockErr != sql.ErrNoRows {
+			return fmt.Errorf("锁定 Agent 身份以撤销过期 Apply 失败: %w", lockErr)
+		}
+
+		var previousReason string
+		previousErr := tx.QueryRow(
+			`SELECT value FROM settings WHERE key = ? FOR UPDATE`,
+			agentPolicyReviewSettingPrefix+machineCode,
+		).Scan(&previousReason)
+		if previousErr != nil && previousErr != sql.ErrNoRows {
+			return fmt.Errorf("读取旧 Agent 策略复核标记失败: %w", previousErr)
 		}
 
 		if _, err := tx.Exec(
@@ -1475,7 +1487,9 @@ func (s *Store) SetAgentPolicyReviews(reasons map[string]string) error {
 			return fmt.Errorf("保存 Agent 策略复核标记失败: %w", err)
 		}
 
-		if agentID != "" {
+		// Cancel on entry to review, and also when clearing a pre-existing review
+		// marker. This cleans up pending snapshots left by older server versions.
+		if agentID != "" && (reason != "" || strings.TrimSpace(previousReason) != "") {
 			if _, err := tx.Exec(
 				`UPDATE agent_apply_transactions
 				    SET apply_state='failed',
@@ -1487,7 +1501,7 @@ func (s *Store) SetAgentPolicyReviews(reasons map[string]string) error {
 			    AND created_at >= (
 			        SELECT registered_at FROM agent_identities WHERE agent_id=?::uuid
 			    )`,
-				"Apply cancelled because policy review is required: "+reason,
+				"Apply cancelled because policy review is required or was just cleared: "+reason,
 				agentID, agentID,
 			); err != nil {
 				return fmt.Errorf("撤销 Agent 过期 pending Apply 失败: %w", err)
@@ -1507,7 +1521,6 @@ func (s *Store) SetAgentPolicyReview(machineCode, reason string) error {
 	}
 	return s.SetAgentPolicyReviews(map[string]string{machineCode: reason})
 }
-
 
 // normalizeProxyAgentCodes validates a replacement grant set before a proxy
 // mutation begins. Empty is meaningful: it revokes every active grant.
