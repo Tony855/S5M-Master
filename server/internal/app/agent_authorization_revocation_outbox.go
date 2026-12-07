@@ -111,30 +111,27 @@ func (s *Store) ClaimAgentAuthorizationRevocations(ctx context.Context, limit in
 		return nil, fmt.Errorf("关闭撤权事件结果失败: %w", err)
 	}
 
-	now := time.Now().UTC()
 	out := make([]AgentAuthorizationRevocation, 0, len(candidates))
 	for _, item := range candidates {
 		token, err := newRevocationLeaseToken()
 		if err != nil {
 			return nil, err
 		}
-		expires := now.Add(leaseDuration)
 		err = tx.QueryRowContext(ctx, `
 			UPDATE agent_authorization_revocation_outbox
 			   SET lease_token = ?::uuid,
-			       lease_expires_at = ?,
+			       lease_expires_at = CURRENT_TIMESTAMP + (? * INTERVAL '1 second'),
 			       delivery_attempts = delivery_attempts + 1,
-			       last_attempt_at = ?,
-			       next_attempt_at = ?
+			       last_attempt_at = CURRENT_TIMESTAMP,
+			       next_attempt_at = CURRENT_TIMESTAMP + (? * INTERVAL '1 second')
 			 WHERE event_id = ?::uuid
 			   AND delivery_state = 'pending'
-			RETURNING delivery_attempts
-		`, token, expires, now, expires, item.event.EventID).Scan(&item.event.DeliveryAttempts)
+			RETURNING delivery_attempts, lease_expires_at
+		`, token, leaseDuration.Seconds(), leaseDuration.Seconds(), item.event.EventID).Scan(&item.event.DeliveryAttempts, &item.event.LeaseExpiresAt)
 		if err != nil {
 			return nil, fmt.Errorf("写入撤权事件租约失败: %w", err)
 		}
 		item.event.LeaseToken = token
-		item.event.LeaseExpiresAt = expires
 		out = append(out, item.event)
 	}
 	if err := tx.Commit(); err != nil {
@@ -227,6 +224,7 @@ func (s *Store) ReleaseAgentAuthorizationRevocationLease(ctx context.Context, ev
 		 WHERE event_id = ?::uuid
 		   AND delivery_state = 'pending'
 		   AND lease_token = ?::uuid
+		   AND lease_expires_at > CURRENT_TIMESTAMP
 	`, eventID, leaseToken)
 	if err != nil {
 		return fmt.Errorf("释放撤权事件租约失败: %w", err)
