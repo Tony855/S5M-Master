@@ -902,6 +902,51 @@ func (s *Store) DeleteAgentBinding(machineCode string) error {
 		return fmt.Errorf("锁定 Agent 稳定身份失败: %w", identityErr)
 	}
 	if identityErr == nil {
+		// Snapshot the active grants before revoking them. The durable outbox
+		// event and monotonically increasing epoch are committed atomically with
+		// credential deletion, so reconnect/replay can never miss this revoke.
+		proxyRows, err := tx.Query(`SELECT proxy_id FROM proxy_agent_bindings WHERE agent_id=?::uuid AND state='active' ORDER BY proxy_id FOR UPDATE`, agentID)
+		if err != nil {
+			return fmt.Errorf("读取待撤销的 Agent 代理授权失败: %w", err)
+		}
+		revokedProxyIDs := make([]int64, 0)
+		for proxyRows.Next() {
+			var proxyID int64
+			if err := proxyRows.Scan(&proxyID); err != nil {
+				_ = proxyRows.Close()
+				return fmt.Errorf("读取待撤销的代理 ID 失败: %w", err)
+			}
+			revokedProxyIDs = append(revokedProxyIDs, proxyID)
+		}
+		if err := proxyRows.Err(); err != nil {
+			_ = proxyRows.Close()
+			return fmt.Errorf("遍历待撤销的代理授权失败: %w", err)
+		}
+		if err := proxyRows.Close(); err != nil {
+			return fmt.Errorf("关闭待撤销代理授权结果失败: %w", err)
+		}
+		revokedProxyIDsJSON, err := json.Marshal(revokedProxyIDs)
+		if err != nil {
+			return fmt.Errorf("序列化撤销代理授权事件失败: %w", err)
+		}
+		var revokeEpoch int64
+		if err := tx.QueryRow(`
+			INSERT INTO agent_authorization_revocation_state(agent_id, revoke_epoch)
+			VALUES(?::uuid, 1)
+			ON CONFLICT(agent_id) DO UPDATE
+			   SET revoke_epoch=agent_authorization_revocation_state.revoke_epoch+1,
+			       updated_at=CURRENT_TIMESTAMP
+			RETURNING revoke_epoch
+		`, agentID).Scan(&revokeEpoch); err != nil {
+			return fmt.Errorf("递增 Agent 撤权 epoch 失败: %w", err)
+		}
+		if _, err := tx.Exec(`
+			INSERT INTO agent_authorization_revocation_outbox
+			    (agent_id, machine_code, event_type, revoke_epoch, revoked_proxy_ids)
+			VALUES(?::uuid, ?, 'authorization_revoked', ?, ?::jsonb)
+		`, agentID, machineCode, revokeEpoch, string(revokedProxyIDsJSON)); err != nil {
+			return fmt.Errorf("持久化 Agent 撤权事件失败: %w", err)
+		}
 		if _, err := tx.Exec(`UPDATE proxy_agent_bindings SET state='revoked', revoked_at=CURRENT_TIMESTAMP WHERE agent_id=?::uuid AND state='active'`, agentID); err != nil {
 			return fmt.Errorf("撤销 Agent 的代理授权失败: %w", err)
 		}
