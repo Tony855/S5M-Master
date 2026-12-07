@@ -1,6 +1,7 @@
 package app
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,9 @@ import (
 func TestAgentRegisterTokenAuthenticatesAndIsRevokedAfterRotation(t *testing.T) {
 	app, code, _ := websocketTestApp(t)
 	const dedicatedSecret = "ws-dedicated-secret"
+	if _, err := app.store.db.Exec("UPDATE agent_identities SET registered_at=NULL WHERE machine_code=$1", code); err != nil {
+		t.Fatalf("reset registration marker before registration request: %v", err)
+	}
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/register",
 		strings.NewReader(`{"machine_code":"ws_node_01","secret":"ws-dedicated-secret"}`))
