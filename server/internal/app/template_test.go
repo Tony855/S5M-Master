@@ -160,7 +160,7 @@ func TestValidateMihomoTemplateAllowsTrustedLoopbackSmartDNS(t *testing.T) {
 func TestValidateMihomoTemplateRejectsUntrustedLocalDNSListeners(t *testing.T) {
 	for _, endpoint := range []string{"0.0.0.0:6053", "192.168.1.2:6053", "127.0.0.1:53", "127.0.0.1:5353"} {
 		t.Run(endpoint, func(t *testing.T) {
-			yml := strings.Replace(defaultMihomoTemplate, "https://dns.cloudflare.com/dns-query", endpoint, 1)
+			yml := strings.Replace(defaultMihomoTemplate, "nameserver:\n    - tls://223.5.5.5", "nameserver:\n    - "+endpoint, 1)
 			if err := validateMihomoTemplate(yml); err == nil {
 				t.Fatalf("untrusted local DNS endpoint %q unexpectedly passed", endpoint)
 			}
