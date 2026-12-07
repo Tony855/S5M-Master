@@ -13,7 +13,7 @@ func TestValidateMihomoTemplate(t *testing.T) {
 		yaml    string
 		wantErr bool
 	}{
-		{name: "valid mapping", yaml: "mixed-port: 7890\nmode: rule\n"},
+		{name: "valid fail-closed starter", yaml: defaultMihomoTemplate},
 		{name: "empty", yaml: "  \n", wantErr: true},
 		{name: "invalid syntax", yaml: "mixed-port: [\n", wantErr: true},
 		{name: "empty document", yaml: "{}\n", wantErr: true},
@@ -37,15 +37,19 @@ func TestDefaultMihomoTemplateIsUsableStarter(t *testing.T) {
 	}
 	for _, want := range []string{
 		"allow-lan: false",
-		"127.0.0.1:6053",
 		"external-controller: 127.0.0.1:8088",
 		"listen: 127.0.0.1:5353",
-		"DOMAIN-SUFFIX,v2net.cc,DIRECT",
 		"enable: true",
+		"respect-rules: true",
+		"MATCH,REJECT",
+		"DOMAIN,bind.v2net.cc,DIRECT",
 	} {
 		if !strings.Contains(defaultMihomoTemplate, want) {
 			t.Errorf("default template missing %q", want)
 		}
+	}
+	if strings.Contains(defaultMihomoTemplate, "127.0.0.1:6053") || strings.Contains(defaultMihomoTemplate, "MATCH,DIRECT") {
+		t.Fatal("starter template must not depend on SmartDNS or use a DIRECT catch-all")
 	}
 	if strings.Contains(defaultMihomoTemplate, "151.242.11.70") ||
 		strings.Contains(defaultMihomoTemplate, "0103da505e81003e") {
@@ -110,5 +114,37 @@ func TestGetNodeTemplateStatusFailsOnConfigReadError(t *testing.T) {
 	a.handleGetNodeTemplateStatus(rec, req)
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500; body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+
+func TestValidateMihomoTemplateRejectsUnsafeDNSAndRoutes(t *testing.T) {
+	cases := []struct {
+		name string
+		yaml string
+	}{
+		{name: "catch all direct", yaml: strings.Replace(defaultMihomoTemplate, "MATCH,REJECT", "MATCH,DIRECT", 1)},
+		{name: "plaintext DNS", yaml: strings.Replace(defaultMihomoTemplate, "https://dns.cloudflare.com/dns-query", "8.8.8.8", 1)},
+		{name: "DNS rules ignored", yaml: strings.Replace(defaultMihomoTemplate, "respect-rules: true", "respect-rules: false", 1)},
+		{name: "unapproved direct", yaml: strings.Replace(defaultMihomoTemplate, "IP-CIDR,223.5.5.5/32,DIRECT,no-resolve", "DOMAIN-SUFFIX,example.com,DIRECT", 1)},
+		{name: "SmartDNS loopback dependency", yaml: strings.Replace(defaultMihomoTemplate, "https://dns.cloudflare.com/dns-query", "127.0.0.1:6053", 1)},
+		{name: "hostname bootstrap", yaml: strings.Replace(defaultMihomoTemplate, "tls://223.5.5.5", "tls://dns.alidns.com", 1)},
+		{name: "duplicate DNS key", yaml: strings.Replace(defaultMihomoTemplate, "  enable: true", "  enable: true\n  enable: false", 1)},
+		{name: "LAN exposure", yaml: strings.Replace(defaultMihomoTemplate, "allow-lan: false", "allow-lan: true", 1)},
+		{name: "public DNS listener", yaml: strings.Replace(defaultMihomoTemplate, "127.0.0.1:5353", "0.0.0.0:5353", 1)},
+		{name: "public controller listener", yaml: strings.Replace(defaultMihomoTemplate, "127.0.0.1:8088", "0.0.0.0:8088", 1)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := validateMihomoTemplate(tc.yaml); err == nil {
+				t.Fatal("unsafe template unexpectedly passed validation")
+			}
+		})
+	}
+}
+
+func TestValidateMihomoTemplateAllowsOnlyEncryptedBootstrapDirect(t *testing.T) {
+	if err := validateMihomoTemplate(defaultMihomoTemplate); err != nil {
+		t.Fatalf("safe bootstrap exceptions should be accepted: %v", err)
 	}
 }
