@@ -1502,30 +1502,22 @@ func (a *App) buildAgentApplyCandidate(machineCode string) (*AgentApplySnapshot,
 			return nil, err
 		}
 	}
-	// Repair stale persisted node configs before hashing/sending; otherwise the Agent
-	// would keep receiving the controller's local listener configuration instead of the Agent's transparent-only configuration.
+	// Normalize in memory only. A config.request is read-only with respect to
+	// approved policy and must never rewrite the operator's saved draft.
 	normalized, normalizeErr := normalizeAgentProxyConfig(yml)
 	if normalizeErr != nil {
 		return nil, normalizeErr
 	}
 	if normalized != yml {
-		updated, saveErr := a.store.SaveNodeConfigIfUnchanged(machineCode, yml, normalized)
-		if saveErr != nil {
-			return nil, saveErr
+		latest, readErr := a.store.GetNodeConfig(machineCode)
+		if readErr != nil {
+			return nil, readErr
 		}
-		if updated {
-			yml = normalized
-		} else {
-			// A concurrent operator save is newer than this normalization snapshot.
-			latest, readErr := a.store.GetNodeConfig(machineCode)
-			if readErr != nil {
-				return nil, readErr
-			}
-			if latest == nil || strings.TrimSpace(latest.YAML) == "" {
-				return nil, fmt.Errorf("并发更新后节点配置不存在")
-			}
-			// A concurrent operator edit may itself reintroduce an unpublished
-			// proxy listener. Never send that snapshot without re-validating it.
+		if latest == nil || strings.TrimSpace(latest.YAML) == "" {
+			return nil, fmt.Errorf("并发更新后节点配置不存在")
+		}
+		if latest.YAML != yml {
+			// A concurrent operator edit is newer; revalidate that exact value.
 			latestNormalized, latestNormalizeErr := normalizeAgentProxyConfig(latest.YAML)
 			if latestNormalizeErr != nil {
 				return nil, fmt.Errorf("并发更新后的节点配置规范化失败: %w", latestNormalizeErr)
@@ -1534,6 +1526,8 @@ func (a *App) buildAgentApplyCandidate(machineCode string) (*AgentApplySnapshot,
 				return nil, fmt.Errorf("节点配置在规范化期间发生并发更新；为避免下发未规范化配置，请重试同步")
 			}
 			yml = latest.YAML
+		} else {
+			yml = normalized
 		}
 	}
 
