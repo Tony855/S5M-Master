@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 )
@@ -23,11 +24,8 @@ func TestProxyAgentBindingsReplaceAtomicallyAndRevokeHistory(t *testing.T) {
 		if err := store.UpdateSettings(map[string]string{"agent_machine_" + code: "dedicated-token-" + code}); err != nil {
 			t.Fatalf("insert Agent credential %s: %v", code, err)
 		}
-		if _, err := store.db.Exec(`
-			INSERT INTO agent_identities(machine_code) VALUES (?)
-			ON CONFLICT(machine_code) DO NOTHING
-		`, code); err != nil {
-			t.Fatalf("insert Agent identity %s: %v", code, err)
+		if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
+			t.Fatalf("register Agent identity %s: %v", code, err)
 		}
 	}
 
@@ -117,8 +115,8 @@ func grantProxyToAgentForTest(t *testing.T, store *Store, machineCode string, pr
 			t.Fatalf("insert Agent credential %s: %v", machineCode, err)
 		}
 	}
-	if _, err := store.db.Exec(`INSERT INTO agent_identities(machine_code) VALUES (?) ON CONFLICT(machine_code) DO NOTHING`, machineCode); err != nil {
-		t.Fatalf("insert Agent identity %s: %v", machineCode, err)
+	if _, err := store.EnsureAgentIdentity(context.Background(), machineCode); err != nil {
+		t.Fatalf("register Agent identity %s: %v", machineCode, err)
 	}
 	if err := store.ReplaceProxyAgentBindings(proxyID, []string{machineCode}); err != nil {
 		t.Fatalf("ReplaceProxyAgentBindings(%s, %d): %v", machineCode, proxyID, err)
@@ -137,7 +135,7 @@ func TestReplaceProxyAgentBindingsBatchIsAtomicAcrossProxies(t *testing.T) {
  for _,p:=range proxies { if err:=store.CreateProxy(p); err!=nil { t.Fatalf("CreateProxy: %v",err) } }
  for _,code:=range []string{"batch-agent-a","batch-agent-b"} {
   if err:=store.UpdateSettings(map[string]string{"agent_machine_"+code:"dedicated-token-"+code}); err!=nil { t.Fatalf("seed Agent credential %s: %v",code,err) }
-  if _,err:=store.db.Exec("INSERT INTO agent_identities(machine_code) VALUES (?) ON CONFLICT(machine_code) DO NOTHING",code); err!=nil { t.Fatalf("insert identity %s: %v",code,err) }
+  if _,err:=store.EnsureAgentIdentity(context.Background(),code); err!=nil { t.Fatalf("register identity %s: %v",code,err) }
  }
  ids:=[]int64{proxies[0].ID,proxies[1].ID}
  if err:=store.ReplaceProxyAgentBindingsBatch(ids,[]string{"batch-agent-a","batch-agent-b"}); err!=nil { t.Fatalf("initial batch replace: %v",err) }
@@ -182,7 +180,7 @@ func TestListProxiesWithAgentBindingsUsesOnlyActiveExplicitGrants(t *testing.T) 
 	if err := store.CreateProxy(bound); err != nil { t.Fatalf("CreateProxy bound: %v", err) }
 	for _, code := range []string{"list-agent-a", "list-agent-b"} {
 		if err := store.UpdateSettings(map[string]string{"agent_machine_"+code:"token-"+code}); err != nil { t.Fatal(err) }
-		if _, err := store.db.Exec("INSERT INTO agent_identities(machine_code) VALUES (?) ON CONFLICT(machine_code) DO NOTHING", code); err != nil { t.Fatal(err) }
+		if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil { t.Fatal(err) }
 	}
 	if err := store.ReplaceProxyAgentBindings(bound.ID, []string{"list-agent-b", "list-agent-a"}); err != nil { t.Fatalf("grant: %v", err) }
 	if err := store.ReplaceProxyAgentBindings(bound.ID, []string{"list-agent-b"}); err != nil { t.Fatalf("revoke one: %v", err) }
