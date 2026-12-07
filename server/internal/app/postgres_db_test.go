@@ -99,6 +99,39 @@ func TestPostgresMigrationsSerializeConcurrentStartup(t *testing.T) {
 	var applied int
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil { t.Fatal(err) }
 	if applied != 7 { t.Fatalf("applied migration count = %d, want exactly 7", applied) }
+
+	// The recovery transport migration must install every durable delivery and
+	// acknowledgement field. A migration-count assertion alone would miss a
+	// partially applied or accidentally edited schema.
+	requiredColumns := map[string][]string{
+		"agent_authorization_recovery_tickets": {"agent_id", "ticket_generation", "ticket_sha256", "ticket_state", "issued_at", "consumed_at", "revoked_at"},
+		"agent_authorization_revocation_outbox": {"authorization_revision", "lease_token", "lease_expires_at", "delivery_attempts", "last_attempt_at", "next_attempt_at", "ack_payload", "ack_sha256", "ack_received_at"},
+	}
+	for table, columns := range requiredColumns {
+		for _, column := range columns {
+			var exists bool
+			if err := db.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM information_schema.columns
+				 WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2
+			)`, table, column).Scan(&exists); err != nil {
+				t.Fatalf("inspect migration column %s.%s: %v", table, column, err)
+			}
+			if !exists {
+				t.Errorf("migration schema is missing required column %s.%s", table, column)
+			}
+		}
+	}
+	var activeTicketIndex bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM pg_indexes
+		 WHERE schemaname = current_schema()
+		   AND indexname = 'idx_agent_recovery_ticket_one_active'
+	)`).Scan(&activeTicketIndex); err != nil {
+		t.Fatalf("inspect active recovery ticket index: %v", err)
+	}
+	if !activeTicketIndex {
+		t.Fatal("migration schema is missing the one-active-recovery-ticket index")
+	}
 }
 
 func TestPostgresPlaceholderRebindingStandardStringBackslashDoesNotEscapeQuote(t *testing.T) {
