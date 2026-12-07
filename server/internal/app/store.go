@@ -913,7 +913,8 @@ func (s *Store) DeleteAgentBinding(machineCode string) error {
 			       result_message='Agent credential revoked; pending Apply invalidated',
 			       rollback_state='credential_revoked',
 			       updated_at=CURRENT_TIMESTAMP
-			 WHERE agent_id=?::uuid AND apply_state='pending'
+			 WHERE agent_id=?::uuid
+			   AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))
 		`, agentID); err != nil {
 			return fmt.Errorf("终止已撤销 Agent 的 pending Apply 失败: %w", err)
 		}
@@ -1180,6 +1181,20 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 		return &existing, nil
 	}
 	if err != sql.ErrNoRows { return nil, fmt.Errorf("读取 Agent pending Apply 失败: %w", err) }
+	var activationPending bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM agent_apply_transactions
+			 WHERE agent_id=$1::uuid
+			   AND apply_state='acknowledged'
+			   AND activation_state='pending'
+		)
+	`, agentID).Scan(&activationPending); err != nil {
+		return nil, fmt.Errorf("检查前一代 Agent Activated receipt 失败: %w", err)
+	}
+	if activationPending {
+		return nil, fmt.Errorf("Agent 上一代 Apply 已 ACK，但尚未完成 Activated receipt；拒绝创建下一代事务")
+	}
 	var generation uint64
 	if err := tx.QueryRowContext(ctx, `
 		SELECT COALESCE(MAX(generation),0)+1 FROM agent_apply_transactions WHERE agent_id=$1::uuid
@@ -1207,7 +1222,7 @@ func (s *Store) LatestAcknowledgedAgentApplySnapshot(ctx context.Context, machin
 		       t.smartdns_yaml,t.smartdns_sha256,t.ingress_contract::text,t.apply_state
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
-		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL AND t.apply_state='acknowledged'
+		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL AND t.apply_state='acknowledged' AND t.activation_state IN ('activated','legacy_unverified')
 		ORDER BY t.generation DESC LIMIT 1
 	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,&out.State)
 	if err == sql.ErrNoRows { return nil,nil }
