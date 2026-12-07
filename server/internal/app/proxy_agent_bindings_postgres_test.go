@@ -418,3 +418,102 @@ func TestPostgresAgentRevocationOutboxIsDurableAndTransactional(t *testing.T) {
 		t.Fatalf("stable Agent authorization revision = %d, latest revoke snapshot = %d", currentRevision, revisions[len(revisions)-1])
 	}
 }
+
+
+// TestPostgresProxyGrantReplacementEmitsRevocationOutbox verifies that removed
+// grants produce one durable event per affected Agent, while pure additions do
+// not produce revocation events. Single and batch replacement share the same
+// transaction-level revocation contract.
+func TestPostgresProxyGrantReplacementEmitsRevocationOutbox(t *testing.T) {
+	adminURL := os.Getenv("S5M_TEST_DATABASE_URL")
+	appURLRaw := os.Getenv("S5M_TEST_APP_DATABASE_URL")
+	if adminURL == "" || appURLRaw == "" {
+		t.Skip("PostgreSQL proxy grant revocation test requires S5M_TEST_DATABASE_URL and S5M_TEST_APP_DATABASE_URL")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	admin, err := sql.Open("pgx", adminURL)
+	if err != nil { t.Fatal(err) }
+	defer admin.Close()
+	if err := admin.PingContext(ctx); err != nil { t.Fatal(err) }
+	appURL, err := url.Parse(appURLRaw)
+	if err != nil || appURL.User == nil { t.Fatalf("invalid S5M_TEST_APP_DATABASE_URL: %v", err) }
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil { t.Fatal(err) }
+	databaseName := "s5m_grant_revoke_" + hex.EncodeToString(suffix[:])
+	quotedDatabase := pgx.Identifier{databaseName}.Sanitize()
+	quotedOwner := pgx.Identifier{appURL.User.Username()}.Sanitize()
+	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+quotedDatabase+" OWNER "+quotedOwner); err != nil { t.Fatal(err) }
+	defer func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cleanupCancel()
+		_, _ = admin.ExecContext(cleanupCtx, "DROP DATABASE IF EXISTS "+quotedDatabase+" WITH (FORCE)")
+	}()
+	appURL.Path = "/" + databaseName
+	store, err := OpenStore(appURL.String())
+	if err != nil { t.Fatalf("OpenStore on isolated PostgreSQL database: %v", err) }
+	defer store.db.Close()
+
+	codes := []string{"pg-grant-revoke-a", "pg-grant-revoke-b"}
+	for _, code := range codes {
+		if err := store.UpdateSettings(map[string]string{"agent_machine_"+code:"grant-revoke-token-"+code}); err != nil { t.Fatal(err) }
+		if _, err := store.EnsureAgentIdentity(ctx, code); err != nil { t.Fatal(err) }
+	}
+	proxyIDs := make([]int64, 0, 4)
+	for i := 0; i < 4; i++ {
+		proxy := &Proxy{Name:fmt.Sprintf("pg-grant-revoke-proxy-%d",i),Type:"socks5",Server:"127.0.0.1",Port:20080+i,SourceCIDR:"0.0.0.0/0",Extra:map[string]any{},Enabled:true}
+		if err := store.CreateProxy(proxy); err != nil { t.Fatal(err) }
+		proxyIDs = append(proxyIDs,proxy.ID)
+	}
+	if err := store.ReplaceProxyAgentBindingsBatch(proxyIDs[:3],codes); err != nil { t.Fatalf("seed initial grants: %v",err) }
+
+	// Adding an Agent while retaining every existing grant is not a revoke.
+	if err := store.ReplaceProxyAgentBindings(proxyIDs[3],[]string{codes[0]}); err != nil { t.Fatal(err) }
+	if err := store.ReplaceProxyAgentBindings(proxyIDs[3],codes); err != nil { t.Fatalf("pure grant addition: %v",err) }
+	var eventCount int
+	if err := store.db.QueryRow("SELECT COUNT(*) FROM agent_authorization_revocation_outbox").Scan(&eventCount); err != nil { t.Fatal(err) }
+	if eventCount != 0 { t.Fatalf("pure grant addition created %d revocation events, want 0",eventCount) }
+
+	// Single-proxy replacement removes Agent A from exactly one proxy.
+	if err := store.ReplaceProxyAgentBindings(proxyIDs[0],[]string{codes[1]}); err != nil { t.Fatalf("single replacement: %v",err) }
+	var aEpoch int64
+	var aRevision int64
+	var aProxyJSON string
+	if err := store.db.QueryRow(`
+		SELECT o.revoke_epoch,o.authorization_revision,o.revoked_proxy_ids::text
+		FROM agent_authorization_revocation_outbox o
+		JOIN agent_identities a ON a.agent_id=o.agent_id
+		WHERE a.machine_code=?`,codes[0]).Scan(&aEpoch,&aRevision,&aProxyJSON); err != nil { t.Fatal(err) }
+	var aProxyIDs []int64
+	if err := json.Unmarshal([]byte(aProxyJSON),&aProxyIDs); err != nil { t.Fatal(err) }
+	if aEpoch != 1 || len(aProxyIDs)!=1 || aProxyIDs[0]!=proxyIDs[0] { t.Fatalf("single revoke event epoch=%d proxyIDs=%v, want epoch=1 proxyIDs=[%d]",aEpoch,aProxyIDs,proxyIDs[0]) }
+	var aCurrentRevision int64
+	if err := store.db.QueryRow("SELECT authorization_revision FROM agent_identities WHERE machine_code=?",codes[0]).Scan(&aCurrentRevision); err != nil { t.Fatal(err) }
+	if aRevision != aCurrentRevision { t.Fatalf("single revoke event revision=%d, current revision=%d",aRevision,aCurrentRevision) }
+
+	// Batch replacement removes Agent B from two proxies and emits one
+	// aggregated event containing both sorted proxy IDs.
+	if err := store.ReplaceProxyAgentBindingsBatch(proxyIDs[1:3],[]string{codes[0]}); err != nil { t.Fatalf("batch replacement: %v",err) }
+	var bEpoch int64
+	var bProxyJSON string
+	if err := store.db.QueryRow(`
+		SELECT o.revoke_epoch,o.revoked_proxy_ids::text
+		FROM agent_authorization_revocation_outbox o
+		JOIN agent_identities a ON a.agent_id=o.agent_id
+		WHERE a.machine_code=?`,codes[1]).Scan(&bEpoch,&bProxyJSON); err != nil { t.Fatal(err) }
+	var bProxyIDs []int64
+	if err := json.Unmarshal([]byte(bProxyJSON),&bProxyIDs); err != nil { t.Fatal(err) }
+	if bEpoch != 1 || len(bProxyIDs)!=2 || bProxyIDs[0]!=proxyIDs[1] || bProxyIDs[1]!=proxyIDs[2] {
+		t.Fatalf("batch revoke event epoch=%d proxyIDs=%v, want epoch=1 proxyIDs=[%d %d]",bEpoch,bProxyIDs,proxyIDs[1],proxyIDs[2])
+	}
+	if err := store.db.QueryRow("SELECT COUNT(*) FROM agent_authorization_revocation_outbox").Scan(&eventCount); err != nil { t.Fatal(err) }
+	if eventCount != 2 { t.Fatalf("outbox contains %d events, want exactly 2 (one per revoked Agent)",eventCount) }
+	for _, code := range codes {
+		active, err := store.ListActiveProxyIDsForAgent(code)
+		if err != nil { t.Fatal(err) }
+		for _, id := range active {
+			if code == codes[0] && id == proxyIDs[0] { t.Fatalf("Agent A retained removed proxy %d",id) }
+			if code == codes[1] && (id == proxyIDs[1] || id == proxyIDs[2]) { t.Fatalf("Agent B retained removed proxy %d",id) }
+		}
+	}
+}
