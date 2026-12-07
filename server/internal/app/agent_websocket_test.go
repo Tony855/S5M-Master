@@ -2205,12 +2205,12 @@ func TestAgentWebSocketManagedSmartDNSRequiresBothHashes(t *testing.T) {
 
 	// Matching Mihomo alone must not produce unchanged while the managed
 	// SmartDNS document is missing or stale on the Agent.
+	prepareWebSocketTestApply(t, app, code, "managed-config-2")
 	second := request("managed-config-2", mihomoHash, "")
 	if second["type"] != "config.sync" || second["smartdns_yaml"] != smartDNSYAML {
 		t.Fatalf("Mihomo-only match incorrectly skipped SmartDNS sync: %#v", second)
 	}
 	acknowledgeTestAgentConfig(t, conn, second)
-	prepareWebSocketTestApply(t, app, code, "managed-config-2")
 
 	third := request("managed-config-3", mihomoHash, smartHash)
 	if third["type"] != "config.unchanged" || third["smartdns_sha256"] != smartHash {
