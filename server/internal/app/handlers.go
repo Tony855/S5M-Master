@@ -30,6 +30,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/yaml.v3"
 )
@@ -599,7 +600,8 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Proxy
-		MachineCodes *[]string `json:"machine_codes"`
+		LegacyMachineCode *string  `json:"machine_code"`
+		MachineCodes      *[]string `json:"machine_codes"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeErr(w, 400, "参数错误")
@@ -611,9 +613,17 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, msg)
 		return
 	}
-	if in.MachineCodes == nil && p.MachineCode != "" {
-		if p.MachineCode == "__GLOBAL__" { writeErr(w, http.StatusBadRequest, "不允许通过旧 machine_code 创建全局授权；请提交明确的 machine_codes"); return }
-		legacyCodes := []string{p.MachineCode}
+	if in.MachineCodes == nil && in.LegacyMachineCode != nil {
+		legacyCode := strings.TrimSpace(*in.LegacyMachineCode)
+		if legacyCode == "__GLOBAL__" {
+			writeErr(w, http.StatusBadRequest, "不允许通过旧 machine_code 创建全局授权；请提交明确的 machine_codes")
+			return
+		}
+		p.MachineCode = legacyCode
+		legacyCodes := []string{}
+		if legacyCode != "" {
+			legacyCodes = append(legacyCodes, legacyCode)
+		}
 		in.MachineCodes = &legacyCodes
 	}
 	if p.Extra == nil { p.Extra = map[string]any{} }
@@ -2361,8 +2371,19 @@ func (a *App) handleImportProxies(w http.ResponseWriter, r *http.Request) {
 	proxies, skippedCount := filterDuplicateProxyImports(existing, proxies)
 	for _, p := range proxies {
 		if err := a.store.CreateProxyWithAgentBindings(p, machineCodes); err != nil {
-			p.Name = p.Name + "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-			if retryErr := a.store.CreateProxyWithAgentBindings(p, machineCodes); retryErr != nil { failReasons = append(failReasons, fmt.Sprintf("节点 %q 存入失败: %v", p.Name, retryErr)); continue }
+			// Retry only a known proxy-name collision. Never retry ambiguous
+			// commits or unrelated database failures, which could duplicate imports.
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "proxies_name_key" {
+				p.Name = p.Name + "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+				if retryErr := a.store.CreateProxyWithAgentBindings(p, machineCodes); retryErr != nil {
+					failReasons = append(failReasons, fmt.Sprintf("节点 %q 存入失败: %v", p.Name, retryErr))
+					continue
+				}
+			} else {
+				failReasons = append(failReasons, fmt.Sprintf("节点 %q 存入失败: %v", p.Name, err))
+				continue
+			}
 		}
 		successCount++
 	}
@@ -2979,9 +3000,33 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 2. 仅返回具有有效专属 Token 的设备。
-	// 不使用全局 Token 回退，也不展示只有心跳记录的未授权设备。
+	// 2. 仅返回已完成注册且仍具有有效专属 Token 的设备。
+	// Preallocated-only credentials are not selectable for proxy grants.
+	registeredRows, registeredErr := a.store.db.Query("SELECT machine_code FROM agent_identities WHERE registered_at IS NOT NULL")
+	if registeredErr != nil {
+		writeErr(w, http.StatusInternalServerError, "读取已注册 Agent 身份失败")
+		return
+	}
+	registeredCodes := make(map[string]struct{})
+	for registeredRows.Next() {
+		var code string
+		if err := registeredRows.Scan(&code); err != nil {
+			_ = registeredRows.Close()
+			writeErr(w, http.StatusInternalServerError, "读取已注册 Agent 身份失败")
+			return
+		}
+		registeredCodes[code] = struct{}{}
+	}
+	if err := registeredRows.Err(); err != nil {
+		_ = registeredRows.Close()
+		writeErr(w, http.StatusInternalServerError, "遍历已注册 Agent 身份失败")
+		return
+	}
+	_ = registeredRows.Close()
 	for code := range codes {
+		if _, registered := registeredCodes[code]; !registered {
+			continue
+		}
 		token := settings["agent_machine_"+code]
 		if strings.TrimSpace(token) == "" || token == settings["agent_token"] {
 			continue
