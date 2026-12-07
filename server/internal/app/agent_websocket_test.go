@@ -573,6 +573,13 @@ func TestValidateAgentWSStatusRejectsInvalidValues(t *testing.T) {
 	}{
 		{name: "valid", mutate: func(map[string]any) {}},
 		{name: "empty hash allowed", mutate: func(s map[string]any) { s["config_sha256"] = "" }},
+		{name: "runtime rules verified true without digest", mutate: func(s map[string]any) { s["mihomo_runtime_rules_verified"] = true }, wantErr: true},
+		{name: "runtime rules verified true with digest", mutate: func(s map[string]any) { s["mihomo_runtime_rules_verified"] = true; s["runtime_config_sha256"] = strings.Repeat("b", 64) }},
+		{name: "runtime rules verified false", mutate: func(s map[string]any) { s["mihomo_runtime_rules_verified"] = false }},
+		{name: "runtime rules verification wrong type", mutate: func(s map[string]any) { s["mihomo_runtime_rules_verified"] = "yes" }, wantErr: true},
+		{name: "runtime config hash valid", mutate: func(s map[string]any) { s["runtime_config_sha256"] = strings.Repeat("b", 64) }},
+		{name: "runtime config hash invalid", mutate: func(s map[string]any) { s["runtime_config_sha256"] = "abc" }, wantErr: true},
+		{name: "runtime config hash wrong type", mutate: func(s map[string]any) { s["runtime_config_sha256"] = true }, wantErr: true},
 		{name: "healthy without version", mutate: func(s map[string]any) { s["mihomo_version"] = "" }, wantErr: true},
 		{name: "wrong healthy type", mutate: func(s map[string]any) { s["mihomo_healthy"] = "true" }, wantErr: true},
 		{name: "negative counter", mutate: func(s map[string]any) { s["upload_total"] = float64(-1) }, wantErr: true},
