@@ -108,6 +108,8 @@ func recoveryTicketFromRequest(r *http.Request) string {
 // handleAgentRecoveryPoll is deliberately a narrow recovery-only endpoint.
 // A valid ticket can only claim this Agent's pending authorization revocation.
 func (a *App) handleAgentRecoveryPoll(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
 	key := "agent-recovery-poll:" + loginClientKey(r)
 	if allowed, retryAfter := agentRecoveryTicketLimiter.allowWithLimit(key, time.Now(), 120); !allowed {
 		seconds := int(retryAfter.Seconds())
@@ -152,6 +154,14 @@ func (a *App) handleAgentRecoveryPoll(w http.ResponseWriter, r *http.Request) {
 // handleAgentRecoveryAck accepts only the isolated receipt for the ticket's own
 // Agent identity. It cannot perform ordinary Agent commands or restore access.
 func (a *App) handleAgentRecoveryAck(w http.ResponseWriter, r *http.Request) {
+	key := "agent-recovery-ack:" + loginClientKey(r)
+	if allowed, retryAfter := agentRecoveryTicketLimiter.allowWithLimit(key, time.Now(), 120); !allowed {
+		seconds := int(retryAfter.Seconds())
+		if seconds < 1 { seconds = 1 }
+		w.Header().Set("Retry-After", fmt.Sprint(seconds))
+		writeErr(w, http.StatusTooManyRequests, "Agent recovery ACK is rate limited")
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	agentID, machineCode, err := a.store.lookupAgentRecoveryTicket(ctx, recoveryTicketFromRequest(r))
