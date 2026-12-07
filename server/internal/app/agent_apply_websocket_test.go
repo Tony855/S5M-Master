@@ -210,3 +210,64 @@ func TestAgentWebSocketConfigRequestCannotCreateApplyTransaction(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	if pending != nil { t.Fatalf("config.request unexpectedly created a pending Apply transaction: %+v", pending) }
 }
+
+
+func TestAgentWebSocketPolicyReviewCancelsPendingApplySnapshot(t *testing.T) {
+	app, machineCode, token := websocketTestApp(t)
+	ctx := context.Background()
+	stale, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "stale-before-review", "mixed-port: 7890\n", "", "{}")
+	if err != nil {
+		t.Fatalf("prepare pending snapshot before policy review: %v", err)
+	}
+
+	if err := app.store.SetAgentPolicyReview(machineCode, "proxy authorization changed"); err != nil {
+		t.Fatalf("mark policy review: %v", err)
+	}
+	pending, err := app.store.PendingAgentApplySnapshot(ctx, machineCode)
+	if err != nil || pending != nil {
+		t.Fatalf("stale pending snapshot remained eligible after policy review: pending=%+v err=%v", pending, err)
+	}
+	terminal, err := app.store.AgentApplyTransactionByRequestID(ctx, machineCode, stale.RequestID)
+	if err != nil || terminal == nil || terminal.State != "failed" || terminal.RollbackState != "cancelled" {
+		t.Fatalf("stale Apply was not durably cancelled: terminal=%+v err=%v", terminal, err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil {
+		t.Fatalf("dial authenticated WebSocket: %v", err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil {
+		t.Fatalf("read welcome: %v", err)
+	}
+	if err := conn.WriteJSON(map[string]string{
+		"type": "config.request", "id": stale.RequestID,
+		"config_sha256": "", "smartdns_config_sha256": "",
+	}); err != nil {
+		t.Fatalf("request cancelled Apply recovery: %v", err)
+	}
+	var response map[string]any
+	if err := conn.ReadJSON(&response); err != nil {
+		t.Fatalf("read cancelled Apply response: %v", err)
+	}
+	if response["type"] != "config.failed" || response["apply_state"] != "failed" || response["rollback_state"] != "cancelled" {
+		t.Fatalf("Master must report the old pending Apply as cancelled, not redeliver its snapshot: %#v", response)
+	}
+
+	if err := app.store.SetAgentPolicyReview(machineCode, ""); err != nil {
+		t.Fatalf("clear policy review after explicit approval: %v", err)
+	}
+	fresh, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "fresh-after-review", "mixed-port: 7891\n", "", "{}")
+	if err != nil {
+		t.Fatalf("prepare fresh Apply after review: %v", err)
+	}
+	if fresh.Generation != stale.Generation+1 || fresh.RequestID == stale.RequestID {
+		t.Fatalf("fresh Apply must advance beyond cancelled generation: stale=%+v fresh=%+v", stale, fresh)
+	}
+}
