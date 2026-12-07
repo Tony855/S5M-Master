@@ -662,8 +662,20 @@ func TestPostgresMigrationRunnerIsIdempotent(t *testing.T) {
 	if err := store.db.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil {
 		t.Fatalf("count applied migrations: %v", err)
 	}
-	if applied != 7 {
-		t.Fatalf("applied migration count=%d, want 7", applied)
+	if applied != 8 {
+		t.Fatalf("applied migration count=%d, want 8", applied)
+	}
+	var revisionColumn bool
+	if err := store.db.QueryRow(`SELECT EXISTS (
+		SELECT 1 FROM information_schema.columns
+		 WHERE table_schema = current_schema()
+		   AND table_name = 'agent_identities'
+		   AND column_name = 'authorization_revision'
+	)`).Scan(&revisionColumn); err != nil {
+		t.Fatalf("check stable Agent authorization revision migration: %v", err)
+	}
+	if !revisionColumn {
+		t.Fatal("00008 migration did not add agent_identities.authorization_revision")
 	}
 }
 
