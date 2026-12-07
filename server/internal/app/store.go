@@ -1715,6 +1715,10 @@ func replaceProxyAgentBindingsTx(tx *postgresTx, proxyID int64, machineCodes []s
 	// A removed grant is a dataplane authorization reduction. Persist its
 	// revision, epoch and immutable outbox event in this same transaction;
 	// additions are intentionally not mislabeled as revocations.
+	oldCodeSet := make(map[string]struct{}, len(lockedOldCodes))
+	for _, code := range lockedOldCodes {
+		oldCodeSet[code] = struct{}{}
+	}
 	for _, code := range lockedOldCodes {
 		if _, retained := newCodes[code]; retained {
 			continue
@@ -1761,6 +1765,33 @@ func replaceProxyAgentBindingsTx(tx *postgresTx, proxyID int64, machineCodes []s
 			   AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))
 		`, agentID); err != nil {
 			return fmt.Errorf("使被撤销 Agent 的 pending Apply 失效失败: %w", err)
+		}
+	}
+	// New grants are not revocations, but they still advance the authorization
+	// revision so an older pending Apply cannot be activated against a stale
+	// grant snapshot. They do not create a revoke epoch or outbox event.
+	for _, code := range codes {
+		if _, existed := oldCodeSet[code]; existed {
+			continue
+		}
+		agentID := agentIDByCode[code]
+		if _, err := tx.Exec(`
+			UPDATE agent_identities
+			   SET authorization_revision=authorization_revision+1
+			 WHERE agent_id=?::uuid
+		`, agentID); err != nil {
+			return fmt.Errorf("递增新增 Agent 授权版本失败: %w", err)
+		}
+		if _, err := tx.Exec(`
+			UPDATE agent_apply_transactions
+			   SET apply_state='failed',
+			       result_message='Agent proxy grant changed; pending Apply invalidated',
+			       rollback_state='authorization_changed',
+			       updated_at=CURRENT_TIMESTAMP
+			 WHERE agent_id=?::uuid
+			   AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))
+		`, agentID); err != nil {
+			return fmt.Errorf("使新增授权 Agent 的 pending Apply 失效失败: %w", err)
 		}
 	}
 	return nil
