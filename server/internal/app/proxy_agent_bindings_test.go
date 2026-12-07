@@ -232,7 +232,16 @@ func TestProxyAgentGrantRequiresCompletedRegistration(t *testing.T) {
 	if err := store.DeleteAgentBinding(code); err != nil {
 		t.Fatalf("revoke Agent binding: %v", err)
 	}
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + code: "reallocated-token"}); err != nil {
+		t.Fatalf("preallocate replacement credential: %v", err)
+	}
 	if err := store.ValidateProxyAgentCodes([]string{code}); err == nil {
-		t.Fatal("revoked Agent with a newly preallocated credential remained grantable before re-registration")
+		t.Fatal("reallocated token was grantable before the Agent completed registration again")
+	}
+	if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
+		t.Fatalf("re-register Agent: %v", err)
+	}
+	if err := store.ValidateProxyAgentCodes([]string{code}); err != nil {
+		t.Fatalf("re-registered Agent remained ineligible for grants: %v", err)
 	}
 }
