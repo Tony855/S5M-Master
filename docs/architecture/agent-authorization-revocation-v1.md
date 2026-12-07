@@ -334,3 +334,66 @@ No implementation or test result is implied by this transport audit. It adds a
 specific integration constraint to the existing contract so the Master and
 Agent changes can be implemented together without introducing concurrent
 WebSocket reader/writer races or silently dropping ordinary responses.
+
+
+## Exact-head checkpoint (2026-12-07, before documentation sync)
+
+This checkpoint was revalidated against Agent PR #431 HEAD
+`b1a890eaeffd56f460a3e0cef7259757b2328017` and Master PR #380 HEAD
+`79380e869308f72169a2d0cbfb8605adaf352c01`. It pins the findings to these
+exact source revisions.
+
+### Transport and Agent findings
+
+- The Agent client still performs sequential typed request/response reads.
+  Its heartbeat ACK, config response, and command response paths do not
+  dispatch an interleaved `authorization_revoked` event.
+- `main.go` still identifies revocation by matching the error text
+  `agent authorization revoked`, then removes `agent.json`. This is neither
+  an authenticated event envelope nor a durable revocation receipt.
+- `authorization_revocation_fence.go` persists event ID, epoch, and proxy
+  IDs with strict file validation, but `checkAuthorizationRevocationFence`
+  treats a missing fence file as clear. The event schema does not bind stable
+  Agent identity or authorization revision.
+- Existing s6 entrypoint checks are useful guards, but there is no event path
+  that activates the fence and no capability-complete isolation ACK path.
+
+### Master findings
+
+- `agent_websocket.go` still dispatches heartbeat, config, and command
+  messages only. It has no `authorization_revoked` delivery frame and no
+  `authorization_revocation.ack` receive/persist handler.
+- Migration `00006_agent_authorization_revocation_outbox.sql` and
+  `DeleteAgentBinding` provide transactional durable outbox insertion and
+  monotonic revoke epochs. They do not yet provide delivery leases/replay,
+  authorization revision, immutable ACK payload, or delivery timestamp.
+- The outbox is durable storage, not yet a functioning delivery channel.
+  A WebSocket write must not be treated as an ACK.
+
+### Current verification boundary
+
+- Agent PR #431: 8/8 pull-request workflows completed successfully on the
+  exact HEAD above.
+- Master PR #380: 7/7 pull-request workflows completed successfully on the
+  exact HEAD above.
+- These checks do not cover cross-repository revoke delivery, authenticated
+  isolation receipt, historical migration fixture/failure recovery,
+  revoke-versus-Apply-versus-Activated stress race, or full runtime E2E.
+  All four formal acceptance gates remain open.
+
+### Next implementation sequence
+
+1. Implement a single serialized WebSocket frame contract first. Do not add
+   an unsolicited Master writer while the Agent still has typed sequential
+   reads.
+2. Add Master outbox claim/lease/replay and authenticated idempotent ACK
+   persistence, fenced by stable Agent identity and revoke epoch.
+3. Add Agent event validation and an independent durable monotonic latch;
+   persist before isolation, and ACK only after capability-specific probes.
+4. Extend exact Apply/Activated recovery binding and test all three image
+   variants, PostgreSQL 17 migration recovery, N:M races, and real cross-repo
+   runtime E2E on coordinated heads.
+
+This is a documentation-only synchronization. It does not claim that protocol
+implementation or any formal acceptance gate has advanced. Both PRs remain
+Draft/Open and must not be merged.
