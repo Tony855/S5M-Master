@@ -2705,10 +2705,14 @@ func TestAgentWebSocketRedeliversPendingSnapshotBeforeNewDraftReview(t *testing.
 	if err := conn.ReadJSON(&response); err != nil {
 		t.Fatalf("read immutable pending snapshot: %v", err)
 	}
-	if response["type"] != "config.sync" || response["id"] != snapshot.RequestID ||
-		response["config_generation"] != float64(snapshot.Generation) || response["sha256"] != snapshot.SHA256 ||
-		response["yaml"] != snapshot.YAML {
-		t.Fatalf("pending snapshot was recomputed from newer draft instead of replayed exactly: response=%#v snapshot=%+v", response, snapshot)
+	if response["type"] != "config.failed" || response["id"] != snapshot.RequestID ||
+		response["config_generation"] != float64(snapshot.Generation) ||
+		response["apply_state"] != "failed" || response["rollback_state"] != "cancelled" {
+		t.Fatalf("policy review must cancel rather than replay an unactivated stale snapshot: response=%#v snapshot=%+v", response, snapshot)
+	}
+	terminal, err := app.store.AgentApplyTransactionByRequestID(context.Background(), code, snapshot.RequestID)
+	if err != nil || terminal == nil || terminal.State != "failed" || terminal.RollbackState != "cancelled" {
+		t.Fatalf("stale Apply cancellation must be durable: terminal=%+v err=%v", terminal, err)
 	}
 }
 
@@ -2817,9 +2821,13 @@ func TestAgentWebSocketKeepsActiveConfigWhileNewDraftAwaitsReview(t *testing.T) 
 	}); err != nil { t.Fatalf("poll active config while draft awaits review: %v", err) }
 	var unchanged map[string]any
 	if err := conn.ReadJSON(&unchanged); err != nil { t.Fatalf("read active config unchanged response: %v", err) }
-	if unchanged["type"] != "config.unchanged" || unchanged["id"] != "active-config-poll-after-draft" ||
-		unchanged["apply_request_id"] != snapshot.RequestID || unchanged["config_generation"] != float64(snapshot.Generation) {
-		t.Fatalf("new unapproved draft interrupted the already active configuration: %#v", unchanged)
+	message, _ := unchanged["message"].(string)
+	if unchanged["type"] != "error" || !strings.Contains(message, "必须先由管理员复核") {
+		t.Fatalf("policy review must block further config synchronization without auto-applying the new draft: %#v", unchanged)
+	}
+	active, err := app.store.LatestAcknowledgedAgentApplySnapshot(context.Background(), code)
+	if err != nil || active == nil || active.Generation != snapshot.Generation || active.State != "acknowledged" {
+		t.Fatalf("reviewing a new draft must preserve the previously activated generation: active=%+v err=%v", active, err)
 	}
 	pending, err := app.store.PendingAgentApplySnapshot(context.Background(), code)
 	if err != nil || pending != nil {
