@@ -134,13 +134,25 @@ func TestPostgresProxyAgentBindingBatchConcurrency(t *testing.T) {
 
 	// A single batch replacement is atomic across the entire proxy set: after
 	// all writers finish, every Agent must have either all four grants or none.
+	grantedAgents := 0
 	for _, code := range agentCodes {
 		active, err := store.ListActiveProxyIDsForAgent(code)
 		if err != nil {
 			t.Fatalf("read final grants for %s: %v", code, err)
 		}
-		if len(active) != 0 && len(active) != proxyCount {
-			t.Fatalf("partial batch visibility for %s: got proxy IDs %v; want 0 or %d", code, active, proxyCount)
+		if len(active) != 0 {
+			grantedAgents++
+			if len(active) != proxyCount {
+				t.Fatalf("partial batch visibility for %s: got proxy IDs %v; want 0 or %d", code, active, proxyCount)
+			}
+			for index, proxyID := range active {
+				if proxyID != proxyIDs[index] {
+					t.Fatalf("unexpected/cross-proxy grant set for %s: got %v, want %v", code, active, proxyIDs)
+				}
+			}
 		}
+	}
+	if grantedAgents < 1 || grantedAgents > 2 {
+		t.Fatalf("final grant set leaked across Agents: %d Agents have grants, want the last atomic batch's 1-2 Agents", grantedAgents)
 	}
 }
