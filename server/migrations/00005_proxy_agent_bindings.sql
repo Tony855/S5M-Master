@@ -1,11 +1,16 @@
--- Migration 00002 already creates agent_identities in Master. Keep this
--- idempotent guard for databases restored from older snapshots, then backfill
--- any dedicated Agent credentials registered since that migration.
+-- Migration 00002 historically seeded identities from allocated credentials,
+-- which can exist before an Agent has actually registered. Keep identity and
+-- registration state separate: only a successful registration may set
+-- registered_at. Existing registrations are conservatively proven by the
+-- authenticated Agent last-seen marker written by the WebSocket heartbeat.
 CREATE TABLE IF NOT EXISTS agent_identities (
     agent_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     machine_code TEXT NOT NULL UNIQUE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    registered_at TIMESTAMPTZ
 );
+ALTER TABLE agent_identities
+    ADD COLUMN IF NOT EXISTS registered_at TIMESTAMPTZ;
 
 INSERT INTO agent_identities(machine_code)
 SELECT substring(key FROM length('agent_machine_') + 1)
@@ -14,6 +19,18 @@ SELECT substring(key FROM length('agent_machine_') + 1)
    AND length(substring(key FROM length('agent_machine_') + 1)) > 0
    AND BTRIM(value) <> ''
 ON CONFLICT(machine_code) DO NOTHING;
+
+-- Recover historical registration proof without treating preallocated tokens
+-- as registered Agents. Token allocation alone never sets agent_lastseen_*.
+UPDATE agent_identities a
+   SET registered_at = COALESCE(a.registered_at, a.created_at)
+ WHERE a.registered_at IS NULL
+   AND EXISTS (
+       SELECT 1
+         FROM settings s
+        WHERE s.key = 'agent_lastseen_' || a.machine_code
+          AND BTRIM(s.value) <> ''
+   );
 
 -- Explicit many-to-many proxy authorization.
 -- This is an additive migration: legacy machine_code remains untouched until
@@ -28,7 +45,9 @@ BEGIN
     SELECT COUNT(*)
       INTO unresolved_count
       FROM proxies p
-      LEFT JOIN agent_identities a ON a.machine_code = p.machine_code
+      LEFT JOIN agent_identities a
+        ON a.machine_code = p.machine_code
+       AND a.registered_at IS NOT NULL
      WHERE BTRIM(COALESCE(p.machine_code, '')) NOT IN ('', '__GLOBAL__')
        AND a.agent_id IS NULL;
 
@@ -59,7 +78,9 @@ CREATE TABLE proxy_agent_bindings (
 INSERT INTO proxy_agent_bindings(proxy_id, agent_id, state)
 SELECT p.id, a.agent_id, 'active'
   FROM proxies p
-  JOIN agent_identities a ON a.machine_code = p.machine_code
+  JOIN agent_identities a
+    ON a.machine_code = p.machine_code
+   AND a.registered_at IS NOT NULL
  WHERE BTRIM(COALESCE(p.machine_code, '')) NOT IN ('', '__GLOBAL__')
 ON CONFLICT (proxy_id, agent_id) DO NOTHING;
 
@@ -70,6 +91,7 @@ SELECT p.id, a.agent_id, 'active'
   FROM proxies p
  CROSS JOIN agent_identities a
  WHERE p.machine_code = '__GLOBAL__'
+   AND a.registered_at IS NOT NULL
 ON CONFLICT (proxy_id, agent_id) DO NOTHING;
 
 CREATE INDEX idx_proxy_agent_bindings_agent_state
