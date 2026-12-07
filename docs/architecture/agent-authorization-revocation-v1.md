@@ -196,11 +196,19 @@ and command messages. It does not yet decode
 error-string revocation path still removes `agent.json`; that is not a durable
 fence and is not isolation proof.
 
-The inspected service entrypoints currently start Mihomo directly in the
-standard and RouterOS images. The SmartDNS service checks ingress proof and
-upstream route, but none of these entrypoints yet checks an independent durable
-authorization-revocation fence. The control-plane Agent service must remain
-available during any future fence implementation.
+The current PR head includes an independent durable Fence primitive and
+service-entrypoint checks in the standard Mihomo, RouterOS Mihomo, and SmartDNS
+s6 run scripts. Standard and RouterOS Mihomo wrappers poll the Fence while the
+process runs and stop Mihomo when it becomes active. SmartDNS checks the Fence
+before start and while running, alongside ingress/upstream proofs. These checks
+are meaningful startup/runtime guards, but the current WebSocket session does
+not yet receive a revocation event or persist the Fence in response to one.
+Consequently, no end-to-end revocation can activate the Fence yet, and no
+isolation ACK is emitted. The current Fence checker treats a missing Fence file
+as clear; the future event handler must ensure that deletion of a previously
+recorded revocation cannot silently restore the clear state, using a separate
+durable monotonic revocation latch/epoch. The control-plane Agent service must
+remain available while the data plane is fenced.
 
 ### Required implementation order
 
