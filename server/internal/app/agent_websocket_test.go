@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -35,6 +36,9 @@ func websocketTestApp(t *testing.T) (*App, string, string) {
 	}); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
+	if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
+		t.Fatalf("register WebSocket test Agent identity: %v", err)
+	}
 	sum := sha256.Sum256([]byte(secret))
 	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"sub": code, "role": "agent", "ver": hex.EncodeToString(sum[:]),
@@ -43,6 +47,52 @@ func websocketTestApp(t *testing.T) (*App, string, string) {
 		t.Fatalf("sign token: %v", err)
 	}
 	return app, code, token
+}
+
+func prepareWebSocketTestApply(t *testing.T, app *App, machineCode, requestID string) *AgentApplySnapshot {
+	t.Helper()
+	nodeConfig, err := app.store.GetNodeConfig(machineCode)
+	if err != nil {
+		t.Fatalf("read test Agent YAML before explicit Apply: %v", err)
+	}
+	if nodeConfig == nil || strings.TrimSpace(nodeConfig.YAML) == "" {
+		t.Fatal("explicit Apply fixture requires a saved Agent YAML")
+	}
+	yml, err := normalizeAgentProxyConfig(nodeConfig.YAML)
+	if err != nil {
+		t.Fatalf("normalize test Agent YAML: %v", err)
+	}
+	domesticListener, domesticReported := app.agentSmartDNSDomesticListenerStatus(machineCode)
+	smartDNSHealthy := app.agentHasHealthySmartDNS(machineCode)
+	if domesticReported {
+		yml, err = applyAgentRuntimeDNS(yml, smartDNSHealthy, domesticListener)
+	} else {
+		yml, err = applyAgentRuntimeDNS(yml, smartDNSHealthy)
+	}
+	if err != nil {
+		t.Fatalf("project test Agent runtime DNS: %v", err)
+	}
+	settings, err := app.store.GetSettings()
+	if err != nil {
+		t.Fatalf("read test Agent runtime capabilities: %v", err)
+	}
+	runtimeStatus, err := decodeAgentRuntimeCapabilitySnapshot(settings["agent_status_"+machineCode])
+	if err != nil {
+		t.Fatalf("decode test Agent runtime capabilities: %v", err)
+	}
+	yml, err = applyAgentRuntimeCapabilities(yml, runtimeStatus)
+	if err != nil {
+		t.Fatalf("project test Agent runtime capabilities: %v", err)
+	}
+	smartDNSYAML := settings["smartdns_config_"+machineCode]
+	if !agentRuntimeSupportsSmartDNS(runtimeStatus) {
+		smartDNSYAML = ""
+	}
+	snapshot, err := app.store.PrepareAgentApplySnapshot(context.Background(), machineCode, requestID, yml, smartDNSYAML, "{}")
+	if err != nil {
+		t.Fatalf("prepare explicit Agent Apply fixture %q: %v", requestID, err)
+	}
+	return snapshot
 }
 
 // floatMap converts JSON-number-like test payloads to float64 values, matching
@@ -890,6 +940,7 @@ func TestAgentWebSocketConfigSyncAndUnchangedHash(t *testing.T) {
 	if err := app.store.SaveNodeConfig(code, configYAML); err != nil {
 		t.Fatalf("save node config: %v", err)
 	}
+	prepareWebSocketTestApply(t, app, code, "config-request-1")
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
 	defer server.Close()
 
@@ -950,6 +1001,7 @@ func TestAgentWebSocketConfigSyncAndUnchangedHash(t *testing.T) {
 		t.Fatalf("unexpected unchanged config response: %#v", second)
 	}
 	acknowledgeTestAgentConfig(t, conn, second)
+	prepareWebSocketTestApply(t, app, code, "managed-config-2")
 
 	settings, err := app.store.GetSettings()
 	if err != nil {
@@ -1153,6 +1205,7 @@ func TestAgentWebSocketSupportsMultipleRuntimeOperationsOnOneSession(t *testing.
 	if err := app.store.SaveNodeConfig(code, configYAML); err != nil {
 		t.Fatalf("save node config: %v", err)
 	}
+	prepareWebSocketTestApply(t, app, code, "cfg-session-1")
 	pending, err := json.Marshal(map[string]string{"id": "cmd-session-1", "type": "update_mihomo"})
 	if err != nil {
 		t.Fatalf("marshal pending command: %v", err)
@@ -1617,6 +1670,7 @@ func TestAgentWebSocketSmartDNSHealthTransitionResyncsWithoutPersistingRuntimeDN
 	}
 
 	setHealth(true, "smartdns-health-initial")
+	prepareWebSocketTestApply(t, app, code, "smartdns-healthy")
 	if err := conn.WriteJSON(map[string]any{"type":"config.request", "id":"smartdns-healthy", "config_sha256":""}); err != nil { t.Fatal(err) }
 	var healthy map[string]any
 	if err := conn.ReadJSON(&healthy); err != nil { t.Fatalf("read healthy config: %v", err) }
@@ -1630,6 +1684,7 @@ func TestAgentWebSocketSmartDNSHealthTransitionResyncsWithoutPersistingRuntimeDN
 	if stored == nil || stored.YAML != persisted { t.Fatalf("runtime DNS leaked into persisted node config: %#v", stored) }
 
 	setHealth(false, "smartdns-health-lost")
+	prepareWebSocketTestApply(t, app, code, "smartdns-unhealthy")
 	if err := conn.WriteJSON(map[string]any{"type":"config.request", "id":"smartdns-unhealthy", "config_sha256":healthyHash}); err != nil { t.Fatal(err) }
 	var fallback map[string]any
 	if err := conn.ReadJSON(&fallback); err != nil { t.Fatalf("read fallback config: %v", err) }
@@ -1648,6 +1703,7 @@ func TestAgentWebSocketSmartDNSHealthTransitionResyncsWithoutPersistingRuntimeDN
 	fallbackHash, ok := fallback["sha256"].(string)
 	if !ok || fallbackHash == "" { t.Fatalf("missing fallback config hash: %#v", fallback) }
 	setHealth(true, "smartdns-health-recovered")
+	prepareWebSocketTestApply(t, app, code, "smartdns-recovered")
 	if err := conn.WriteJSON(map[string]any{"type":"config.request", "id":"smartdns-recovered", "config_sha256":fallbackHash}); err != nil { t.Fatal(err) }
 	var recovered map[string]any
 	if err := conn.ReadJSON(&recovered); err != nil { t.Fatalf("read recovered config: %v", err) }
@@ -2036,6 +2092,7 @@ func TestAgentWebSocketConfigRequestDoesNotHoldGlobalLockDuringDatabaseIO(t *tes
 	if err := app.store.SaveNodeConfig(code, "mixed-port: 7890\\n"); err != nil {
 		t.Fatalf("save node config: %v", err)
 	}
+	prepareWebSocketTestApply(t, app, code, "blocked-config")
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
 	defer server.Close()
 
@@ -2100,6 +2157,7 @@ func TestAgentWebSocketManagedSmartDNSRequiresBothHashes(t *testing.T) {
 	if err := app.store.UpdateSettings(map[string]string{"smartdns_config_" + code: smartDNSYAML}); err != nil {
 		t.Fatalf("save managed SmartDNS config: %v", err)
 	}
+	prepareWebSocketTestApply(t, app, code, "managed-config-1")
 
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
 	defer server.Close()
@@ -2426,6 +2484,7 @@ func TestAgentWebSocketProjectsRouterOSCapabilitiesWithoutMutatingSavedYAML(t *t
 	}); err != nil {
 		t.Fatalf("save RouterOS runtime capabilities: %v", err)
 	}
+	prepareWebSocketTestApply(t, app, code, "routeros-capability-config")
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
 	defer server.Close()
 
