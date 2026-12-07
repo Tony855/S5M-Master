@@ -1654,17 +1654,12 @@ func (a *App) buildAgentApplyCandidate(machineCode string) (*AgentApplySnapshot,
 }
 
 func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, clientHash, clientSmartDNSHash string) error {
-	if err := a.store.UpdateSettings(map[string]string{
-		"agent_config_requested_at_" + machineCode: strconv.FormatInt(time.Now().Unix(), 10),
-	}); err != nil {
-		return err
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	// Pending and terminal receipts are resolved before reading current desired
-	// state. An immutable approved snapshot must remain deliverable even if an
-	// operator edits or marks the newer draft for review after pressing Apply.
+	// config.request is deliberately read-only: it can replay an immutable
+	// pending snapshot, report an already-active generation unchanged, or
+	// report that no administrator-approved snapshot is available.
 	pending, err := a.store.PendingAgentApplySnapshot(ctx, machineCode)
 	if err != nil {
 		return err
@@ -1701,8 +1696,7 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 	if activeErr != nil {
 		return activeErr
 	}
-	if active != nil && active.IngressContractJSON == "{}" && clientHash == active.SHA256 &&
-		clientSmartDNSHash == active.SmartDNSSHA256 {
+	if active != nil && clientHash == active.SHA256 && clientSmartDNSHash == active.SmartDNSSHA256 {
 		if err := writeAgentWSJSON(conn, machineCode, map[string]any{
 			"type": "config.unchanged", "id": requestID, "apply_request_id": active.RequestID,
 			"sha256": active.SHA256, "smartdns_sha256": active.SmartDNSSHA256,
@@ -1713,28 +1707,19 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 		fmt.Printf("agent_ws: config unchanged machine_code=%q request_id=%q generation=%d sha256=%s smartdns_sha256=%s\n", machineCode, requestID, active.Generation, active.SHA256, active.SmartDNSSHA256)
 		return nil
 	}
-	candidate, err := a.buildAgentApplyCandidate(machineCode)
-	if err != nil {
-		return err
+
+	message := "当前没有管理员显式批准的待下发 Apply；请先在主控端执行显式 Apply"
+	if active != nil {
+		message = fmt.Sprintf("Agent 本地配置与已激活 generation=%d 不一致，且没有新的管理员批准 Apply；请执行显式 Apply", active.Generation)
 	}
-	if candidate.IngressContractJSON == "{}" && active != nil && active.IngressContractJSON == "{}" &&
-		clientHash == active.SHA256 && candidate.SHA256 == active.SHA256 &&
-		clientSmartDNSHash == active.SmartDNSSHA256 && candidate.SmartDNSSHA256 == active.SmartDNSSHA256 {
-		if err := writeAgentWSJSON(conn, machineCode, map[string]any{
-			"type": "config.unchanged", "id": requestID, "apply_request_id": active.RequestID,
-			"sha256": active.SHA256, "smartdns_sha256": active.SmartDNSSHA256,
-			"config_generation": active.Generation,
-		}); err != nil {
-			return fmt.Errorf("发送配置未变更确认失败: %w", err)
-		}
-		fmt.Printf("agent_ws: config unchanged machine_code=%q request_id=%q generation=%d sha256=%s smartdns_sha256=%s\n", machineCode, requestID, active.Generation, active.SHA256, active.SmartDNSSHA256)
-		return nil
+	if err := writeAgentWSJSON(conn, machineCode, map[string]any{
+		"type": "config.not_approved", "id": requestID, "message": message,
+	}); err != nil {
+		return fmt.Errorf("发送 config.not_approved 响应失败: %w", err)
 	}
-	return fmt.Errorf("当前没有管理员显式批准的待下发 Apply；请先在主控端执行显式 Apply，config.request 不得创建配置事务")
+	return nil
 }
 
-// sendAgentApplySnapshot transmits only the exact immutable snapshot previously
-// approved by the administrator. It never recomputes policy or SmartDNS bytes.
 func (a *App) sendAgentApplySnapshot(conn *websocket.Conn, machineCode, transportRequestID string, snapshot *AgentApplySnapshot) error {
 	if snapshot == nil || snapshot.Generation == 0 || snapshot.RequestID == "" || snapshot.SHA256 == "" {
 		return fmt.Errorf("Agent pending Apply snapshot identity is invalid")
