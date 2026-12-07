@@ -56,4 +56,11 @@ func TestAgentRegisterTokenAuthenticatesAndIsRevokedAfterRotation(t *testing.T) 
 	if _, err := app.agentMachineFromRequest(authReq); err == nil {
 		t.Fatal("registration token remained valid after dedicated credential rotation")
 	}
+	if err := app.store.DeleteAgentBinding(code); err != nil {
+		t.Fatalf("delete Agent binding: %v", err)
+	}
+	var afterDelete sql.NullTime
+	if err := app.store.db.QueryRow(`SELECT registered_at FROM agent_identities WHERE machine_code=$1`, code).Scan(&afterDelete); err != nil || afterDelete.Valid {
+		t.Fatalf("Agent deletion must clear registration proof while retaining identity: registered_at=%v err=%v", afterDelete, err)
+	}
 }
