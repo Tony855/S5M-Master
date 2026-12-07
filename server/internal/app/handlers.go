@@ -2480,10 +2480,17 @@ func (a *App) handleAgentRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	recoveryTicket, err := a.store.IssueAgentAuthorizationRecoveryTicket(r.Context(), in.MachineCode)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "签发 Agent 独立撤销恢复凭据失败")
+		return
+	}
 	version := fmt.Sprintf("%x", sha256.Sum256([]byte(machineToken)))
 	claims := jwt.MapClaims{"sub": in.MachineCode, "role": "agent", "ver": version}
 	token, _ := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(a.jwtKey)
-	writeJSON(w, 200, map[string]string{"message": "注册成功", "token": token})
+	// The recovery bearer is returned only during registration. The database
+	// stores its SHA-256 digest, never the raw credential.
+	writeJSON(w, 200, map[string]string{"message": "注册成功", "token": token, "recovery_ticket": recoveryTicket})
 }
 
 func (a *App) handleAgentConfig(w http.ResponseWriter, r *http.Request) {
