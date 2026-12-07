@@ -518,3 +518,40 @@ The Master repository adds migration `00007_agent_authorization_recovery_transpo
 - Partial indexes support due-event and expired-lease scans. Lease ownership is represented by a fresh opaque UUID, not by a process name.
 
 This migration is a schema foundation, not a claim that recovery transport is operational. Ticket issuance/rotation, atomic lease claim and retry, recovery-only endpoint authorization, ACK canonicalization/verification, exact Agent identity and authorization-revision matching, and Agent-side isolation receipts remain implementation and test gates. The Agent repository does not receive this Master database migration: it must persist the raw ticket in its own root-owned protected file and maintain its durable local revocation latch independently.
+
+
+## Schema follow-up audit (2026-12-07, coordinated PR heads)
+
+The Master PR now also contains migration
+`00007_agent_authorization_recovery_transport.sql`. This advances the durable
+schema beyond the earlier 00006-only checkpoint:
+
+- The Master outbox now has authorization-revision, lease token/expiry,
+  delivery-attempt/retry timestamps, immutable ACK payload/hash/received-time
+  columns.
+- The Master database now has generation-scoped revocation-only ticket hashes
+  with active/consumed/revoked states and a one-active-ticket constraint.
+
+These are schema primitives only. The current coordinated PR heads still do
+not implement the corresponding operational protocol:
+
+- The revoke transaction does not yet populate a meaningful authorization
+  revision in each outbox event; the migration default of zero is not proof of
+  revision fencing.
+- No Master WebSocket claim/lease/replay sender consumes pending outbox rows;
+  no authenticated ACK handler validates and persists the immutable receipt.
+- No enrollment path provisions a revocation-only ticket to a root-owned Agent
+  file, and no dedicated recovery-only endpoint validates its hash/generation
+  while denying ordinary operations.
+- Agent `main.go` still has no strict `authorization_revoked` event handler
+  or `authorization_revocation.ack` sender. The existing Fence primitive is
+  not connected to a delivery path and still treats a missing fence file as
+  clear; an independent monotonic latch is still required.
+- The existing sequential typed WebSocket request/response reads still need a
+  serialized frame-dispatch/poll design before server delivery is enabled.
+
+Accordingly, migration 00007 closes part of the schema-design gap, not the
+delivery, isolation, receipt, or recovery gates. PostgreSQL 17 schema tests
+must assert the new constraints and failure/retry behavior, and coordinated
+Master/Agent runtime E2E is still required. The four formal acceptance gates
+remain open; neither PR is ready to merge.
