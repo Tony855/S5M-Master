@@ -1696,14 +1696,7 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 			fmt.Printf("agent_ws: config unchanged machine_code=%q request_id=%q generation=%d sha256=%s smartdns_sha256=%s\\n", machineCode, requestID, active.Generation, active.SHA256, active.SmartDNSSHA256)
 			return nil
 		}
-		ingressJSON := "{}"
-		if ingressContract != nil {
-			encoded, marshalErr := json.Marshal(ingressContract)
-			if marshalErr != nil { return fmt.Errorf("序列化 Agent ingress contract 失败: %w", marshalErr) }
-			ingressJSON = string(encoded)
-		}
-		snapshot, err = a.store.PrepareAgentApplySnapshot(ctx, machineCode, requestID, yml, smartDNSYAML, ingressJSON)
-		if err != nil { return err }
+		return fmt.Errorf("当前没有管理员显式批准的待下发 Apply；请先在主控端执行显式 Apply，config.request 不得创建配置事务")
 	}
 	// A pending snapshot is immutable. Redeliver its exact bytes and ingress
 	// contract even if the operator has since edited the desired configuration.
