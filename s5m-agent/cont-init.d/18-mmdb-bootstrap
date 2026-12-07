@@ -130,7 +130,10 @@ acquire_lock() {
       case "$lock_pid" in
         ''|*[!0-9]*) ;;
         *)
-          if ! kill -0 "$lock_pid" 2>/dev/null; then
+          # Some minimal container kill implementations can report a
+          # live PID as unavailable; /proc is the authoritative fallback on
+          # Linux. Never steal a lock while its owner process still exists.
+          if ! kill -0 "$lock_pid" 2>/dev/null && [ ! -d "/proc/$lock_pid" ]; then
             rm -f "$LOCK_DIR/pid" 2>/dev/null || true
             rmdir "$LOCK_DIR" 2>/dev/null || true
           fi
