@@ -1,12 +1,22 @@
 name: Documentation validation
 
 on:
+  push:
+    branches:
+      - main
+      - "feat/proxy-agent-many-to-many-*"
+    paths:
+      - "*.md"
+      - "docs/**"
+      - "scripts/tests/docs-index-links.py"
+      - ".github/workflows/docs-validation.yml"
   pull_request:
     paths:
       - "*.md"
       - "docs/**"
       - "scripts/tests/docs-index-links.py"
       - ".github/workflows/docs-validation.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
