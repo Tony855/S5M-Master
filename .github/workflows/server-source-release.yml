@@ -21,6 +21,27 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Validate release tag and tested Master ancestry
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          tag="${GITHUB_REF_NAME:?missing release tag}"
+          commit="${GITHUB_SHA:?missing tagged commit}"
+          if [[ ! "$tag" =~ ^s5m-server-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid S5M-Server release tag: $tag (expected s5m-server-vX.Y.Z)." >&2
+            exit 1
+          fi
+          tagged_commit="$(git rev-parse "${GITHUB_REF}^{commit}")"
+          if [[ "$tagged_commit" != "$commit" ]]; then
+            echo "GitHub tag ref does not resolve to the event commit." >&2
+            exit 1
+          fi
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$commit" origin/main; then
+            echo "Release commit must be reachable from Master main." >&2
+            exit 1
+          fi
+
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
