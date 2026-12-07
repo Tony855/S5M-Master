@@ -905,6 +905,11 @@ func (s *Store) DeleteAgentBinding(machineCode string) error {
 		if _, err := tx.Exec(`UPDATE proxy_agent_bindings SET state='revoked', revoked_at=CURRENT_TIMESTAMP WHERE agent_id=?::uuid AND state='active'`, agentID); err != nil {
 			return fmt.Errorf("撤销 Agent 的代理授权失败: %w", err)
 		}
+		// Retain the stable identity and revoked history, but clear registration
+		// proof so a newly preallocated token cannot inherit registered status.
+		if _, err := tx.Exec(`UPDATE agent_identities SET registered_at=NULL WHERE agent_id=?::uuid`, agentID); err != nil {
+			return fmt.Errorf("清除 Agent 注册状态失败: %w", err)
+		}
 	}
 	for _, key := range []string{"agent_lastseen_" + machineCode, "agent_config_requested_at_" + machineCode, "agent_status_" + machineCode, "agent_command_" + machineCode, "agent_command_result_" + machineCode, "smartdns_config_" + machineCode, "smartdns_enabled_" + machineCode, "smartdns_routing_config_" + machineCode, "agent_secret_" + machineCode, "agent_mihomo_secret_" + machineCode} {
 		if _, err := tx.Exec(`DELETE FROM settings WHERE key=?`, key); err != nil {
