@@ -164,7 +164,7 @@ sudo /usr/local/sbin/s5m-agent-deploy
 | `ENABLE_TUN` | `1`；启用时需要 NET_ADMIN 与 `/dev/net/tun` |
 | `PULL_IMAGE` | `1`，部署前拉取所选镜像 |
 
-部署脚本会校验镜像 OCI 来源/版本元数据，并在替换容器前解析不可变 Image ID。每次执行都会先暂存旧 `DATA_DIR`，再创建干净运行目录；候选容器完成启动及 ingress 验收后才清理旧数据备份，失败时恢复旧数据和旧容器。该流程会清除原有 Agent 绑定配置，重新安装后需要再次绑定主控。执行前请先备份需要保留的数据。不要绕过镜像身份校验，也不要手工先删除旧容器。
+部署脚本会校验镜像 OCI 来源/版本元数据，并在替换容器前解析不可变 Image ID。**普通安装/升级默认保留现有 `DATA_DIR`、主控绑定配置和运行状态**；新容器通过启动、业务 readiness 与已启用的 ingress 验收后，才清理旧容器回滚副本。只有明确执行完整重置时才会暂存旧 `DATA_DIR` 并创建空目录：设置 `WIPE_DATA=1`（或 `FULL_RESET=true`），同时提供精确确认值 `CONFIRM_DATA_WIPE=DELETE:<DATA_DIR>`；重置成功前保留旧数据备份，候选部署失败时恢复旧数据和旧容器。完整重置会清除原有 Agent 绑定配置，之后需要重新绑定主控。执行完整重置前请先备份需要保留的数据。不要绕过镜像身份校验，也不要手工先删除旧容器。
 
 如需使用无 SmartDNS 版本，请只选择该仓库对应的官方无 SmartDNS 镜像，并保持 SmartDNS 专属功能关闭。以下为部署脚本的可变默认标签，生产环境应替换为已验证的正式版本标签或 digest：
 `ghcr.io/tony855/s5m-master-agent-no-smartdns:latest`。
