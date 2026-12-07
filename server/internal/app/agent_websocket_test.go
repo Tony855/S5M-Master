@@ -1001,7 +1001,6 @@ func TestAgentWebSocketConfigSyncAndUnchangedHash(t *testing.T) {
 		t.Fatalf("unexpected unchanged config response: %#v", second)
 	}
 	acknowledgeTestAgentConfig(t, conn, second)
-	prepareWebSocketTestApply(t, app, code, "managed-config-2")
 
 	settings, err := app.store.GetSettings()
 	if err != nil {
@@ -2211,6 +2210,7 @@ func TestAgentWebSocketManagedSmartDNSRequiresBothHashes(t *testing.T) {
 		t.Fatalf("Mihomo-only match incorrectly skipped SmartDNS sync: %#v", second)
 	}
 	acknowledgeTestAgentConfig(t, conn, second)
+	prepareWebSocketTestApply(t, app, code, "managed-config-2")
 
 	third := request("managed-config-3", mihomoHash, smartHash)
 	if third["type"] != "config.unchanged" || third["smartdns_sha256"] != smartHash {
