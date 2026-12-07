@@ -2766,3 +2766,57 @@ func TestAgentWebSocketSeparatesTransportAndApplyRequestIDs(t *testing.T) {
 		t.Fatalf("Master did not persist ACK against Apply transaction ID: transaction=%+v err=%v", transaction, err)
 	}
 }
+
+
+func TestAgentWebSocketKeepsActiveConfigWhileNewDraftAwaitsReview(t *testing.T) {
+	app, code, token := websocketTestApp(t)
+	approvedYAML := "allow-lan: true\nmixed-port: 7890\nsecret: active-secret\ntun:\n  enable: true\ndns:\n  enable: true\n"
+	if err := app.store.SaveNodeConfig(code, approvedYAML); err != nil {
+		t.Fatalf("save approved Agent YAML: %v", err)
+	}
+	snapshot := prepareWebSocketTestApply(t, app, code, "active-approved-transaction")
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil { t.Fatalf("dial authenticated WebSocket: %v", err) }
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
+		t.Fatalf("read welcome: payload=%#v err=%v", welcome, err)
+	}
+	if err := conn.WriteJSON(map[string]any{"type":"config.request","id":"initial-transport-poll","config_sha256":""}); err != nil {
+		t.Fatalf("request approved snapshot: %v", err)
+	}
+	var delivered map[string]any
+	if err := conn.ReadJSON(&delivered); err != nil { t.Fatalf("read approved snapshot: %v", err) }
+	if delivered["type"] != "config.sync" || delivered["id"] != "initial-transport-poll" ||
+		delivered["apply_request_id"] != snapshot.RequestID {
+		t.Fatalf("unexpected approved snapshot correlation: %#v", delivered)
+	}
+	acknowledgeTestAgentConfig(t, conn, delivered)
+
+	newDraft := "allow-lan: true\nmixed-port: 7891\nsecret: new-draft-secret\ntun:\n  enable: true\ndns:\n  enable: true\n"
+	if err := app.store.SaveNodeConfig(code, newDraft); err != nil {
+		t.Fatalf("save newer unapproved draft: %v", err)
+	}
+	if err := app.store.SetAgentPolicyReview(code, "new draft awaits administrator review"); err != nil {
+		t.Fatalf("mark newer draft for review: %v", err)
+	}
+	if err := conn.WriteJSON(map[string]any{
+		"type":"config.request","id":"active-config-poll-after-draft","config_sha256":snapshot.SHA256,
+		"smartdns_config_sha256":snapshot.SmartDNSSHA256,
+	}); err != nil { t.Fatalf("poll active config while draft awaits review: %v", err) }
+	var unchanged map[string]any
+	if err := conn.ReadJSON(&unchanged); err != nil { t.Fatalf("read active config unchanged response: %v", err) }
+	if unchanged["type"] != "config.unchanged" || unchanged["id"] != "active-config-poll-after-draft" ||
+		unchanged["apply_request_id"] != snapshot.RequestID || unchanged["config_generation"] != float64(snapshot.Generation) {
+		t.Fatalf("new unapproved draft interrupted the already active configuration: %#v", unchanged)
+	}
+	pending, err := app.store.PendingAgentApplySnapshot(context.Background(), code)
+	if err != nil || pending != nil {
+		t.Fatalf("read-only config.request created or retained a pending Apply: pending=%+v err=%v", pending, err)
+	}
+}
