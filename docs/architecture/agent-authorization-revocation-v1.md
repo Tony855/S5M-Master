@@ -169,6 +169,57 @@ A late or replayed receipt for an older epoch/revision cannot unlock the Agent.
   matching fence;
 - control plane remains reachable throughout isolation and recovery.
 
+## Implementation checkpoint (2026-12-07)
+
+This checkpoint records the verified implementation boundary on the coordinated
+PR heads. It is intentionally separate from the target contract above.
+
+### Master persistence currently present
+
+Migration `00006_agent_authorization_revocation_outbox.sql` currently stores
+`event_id`, stable `agent_id`, `machine_code`, `event_type`,
+`revoke_epoch`, `revoked_proxy_ids`, `delivery_state`, `created_at`, and
+`acknowledged_at`. `revoke_epoch` is the wire contract's `epoch`.
+The revoke transaction appends the event and revokes credentials/grants in one
+transaction. A PostgreSQL test covers rollback atomicity and increasing epochs.
+
+The current schema does **not yet** persist `authorization_revision`,
+`delivered_at`, or an immutable `ack_payload`. The outbox has no authenticated
+WebSocket sender/replay loop or ACK persistence handler. Consequently, an
+outbox row is durable but is not yet delivered to an Agent.
+
+### Agent/runtime currently present
+
+The Agent WebSocket session currently understands welcome, heartbeat, config,
+and command messages. It does not yet decode
+`authorization_revoked` or send `authorization_revocation.ack`. The legacy
+error-string revocation path still removes `agent.json`; that is not a durable
+fence and is not isolation proof.
+
+The inspected service entrypoints currently start Mihomo directly in the
+standard and RouterOS images. The SmartDNS service checks ingress proof and
+upstream route, but none of these entrypoints yet checks an independent durable
+authorization-revocation fence. The control-plane Agent service must remain
+available during any future fence implementation.
+
+### Required implementation order
+
+1. Extend the outbox schema and revoke transaction with a monotonic
+   authorization revision and immutable delivery/receipt metadata.
+2. Add authenticated Master replay and idempotent ACK persistence, serialized
+   with session replacement and revocation for the same stable Agent identity.
+3. Add Agent strict event decoding and a durable, monotonic fence. Persist the
+   fence before stopping services; ACK only after capability-specific probes.
+4. Gate every actual Mihomo/SmartDNS/RouterOS s6 run entrypoint on that fence,
+   without gating the Agent control plane.
+5. Extend Apply/Activated with the exact superseded event/epoch/revision tuple;
+   clear only after matching Activated and readiness evidence.
+6. Run PostgreSQL 17 migration/rollback tests, per-image restart tests, and
+   cross-repository WebSocket/runtime E2E on the same pair of PR heads.
+
+No item above is considered complete solely because this checkpoint documents
+it. PRs remain unmergeable until every merge gate below passes.
+
 ## Merge gate
 
 Do not merge either repository until the durable outbox, authenticated replay,
