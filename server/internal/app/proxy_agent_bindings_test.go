@@ -219,6 +219,9 @@ func TestProxyAgentGrantRequiresCompletedRegistration(t *testing.T) {
 	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{code}); err == nil {
 		t.Fatal("preallocated-only identity unexpectedly received proxy authorization")
 	}
+	if err := store.ReplaceProxyAgentBindingsBatch([]int64{proxy.ID}, []string{code}); err == nil {
+		t.Fatal("preallocated-only identity unexpectedly received batch proxy authorization")
+	}
 	if _, err := store.PrepareAgentApplySnapshot(context.Background(), code, "unregistered-apply", "mixed-port: 7890\n", "", "{}"); err == nil {
 		t.Fatal("unregistered Agent unexpectedly received an Apply snapshot")
 	}
