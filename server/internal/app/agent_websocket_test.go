@@ -2643,3 +2643,47 @@ func acknowledgeTestAgentConfig(t *testing.T, conn *websocket.Conn, response map
 		t.Fatalf("invalid config ACK for %s: %#v",requestID,ack)
 	}
 }
+
+
+func TestAgentWebSocketRedeliversPendingSnapshotBeforeNewDraftReview(t *testing.T) {
+	app, code, token := websocketTestApp(t)
+	approvedYAML := "allow-lan: true\nmixed-port: 7890\nsecret: approved-secret\ntun:\n  enable: true\ndns:\n  enable: true\n"
+	if err := app.store.SaveNodeConfig(code, approvedYAML); err != nil {
+		t.Fatalf("save approved Agent YAML: %v", err)
+	}
+	snapshot := prepareWebSocketTestApply(t, app, code, "immutable-pending")
+	newDraft := "allow-lan: true\nmixed-port: 7891\nsecret: newer-draft-secret\ntun:\n  enable: true\ndns:\n  enable: true\n"
+	if err := app.store.SaveNodeConfig(code, newDraft); err != nil {
+		t.Fatalf("save newer draft after Apply: %v", err)
+	}
+	if err := app.store.SetAgentPolicyReview(code, "new draft requires administrator review"); err != nil {
+		t.Fatalf("mark newer draft for review: %v", err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil {
+		t.Fatalf("dial authenticated WebSocket: %v", err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
+		t.Fatalf("read welcome: payload=%#v err=%v", welcome, err)
+	}
+	if err := conn.WriteJSON(map[string]any{"type": "config.request", "id": snapshot.RequestID, "config_sha256": ""}); err != nil {
+		t.Fatalf("request immutable pending snapshot: %v", err)
+	}
+	var response map[string]any
+	if err := conn.ReadJSON(&response); err != nil {
+		t.Fatalf("read immutable pending snapshot: %v", err)
+	}
+	if response["type"] != "config.sync" || response["id"] != snapshot.RequestID ||
+		response["config_generation"] != float64(snapshot.Generation) || response["sha256"] != snapshot.SHA256 ||
+		response["yaml"] != snapshot.YAML {
+		t.Fatalf("pending snapshot was recomputed from newer draft instead of replayed exactly: response=%#v snapshot=%+v", response, snapshot)
+	}
+}
