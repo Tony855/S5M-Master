@@ -27,12 +27,19 @@ func TestAgentRegisterTokenAuthenticatesAndIsRevokedAfterRotation(t *testing.T) 
 
 	var response struct {
 		Token string `json:"token"`
+		RecoveryTicket string `json:"recovery_ticket"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 		t.Fatalf("decode registration response: %v", err)
 	}
 	if strings.TrimSpace(response.Token) == "" {
 		t.Fatal("registration succeeded without returning an Agent token")
+	}
+	if strings.TrimSpace(response.RecoveryTicket) == "" {
+		t.Fatal("registration succeeded without returning an independent recovery ticket")
+	}
+	if _, gotCode, err := app.store.lookupAgentRecoveryTicket(r.Context(), response.RecoveryTicket); err != nil || gotCode != code {
+		t.Fatalf("registration recovery ticket lookup = machine_code %q, err %v; want %q", gotCode, err, code)
 	}
 
 	var stableAgentID string
