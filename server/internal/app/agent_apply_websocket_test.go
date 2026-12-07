@@ -105,6 +105,10 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 		recovered["ok"]!=true || recovered["applied_sha256"]!=firstHash {
 		conn.Close();t.Fatalf("terminal durable ACK was not replayed after reconnect: %#v",recovered)
 	}
+	if err := conn.WriteJSON(map[string]any{
+		"type":"config.activated","id":"stable-pending-request","config_generation":uint64(1),
+		"applied_sha256":firstHash,"smartdns_applied_sha256":"",
+	}); err != nil { conn.Close(); t.Fatalf("send Activated receipt after recovered ACK: %v",err) }
 	unchanged:=request(conn,"fresh-unchanged-request",firstHash)
 	if unchanged["type"]!="config.unchanged" || unchanged["config_generation"]!=float64(1) {
 		conn.Close();t.Fatalf("active identical snapshot should return generation-aware unchanged: %#v",unchanged)
