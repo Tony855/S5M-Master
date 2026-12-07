@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -22,22 +23,17 @@ import (
 // defaultMihomoTemplate is shown when no draft has been saved yet. It is a
 // safe starter template based on the project's generated configuration shape.
 // Replace the example proxy endpoint and secret before applying it to a node.
-const defaultMihomoTemplate = `# 透明代理：不开放 HTTP/SOCKS 显式代理端口
+const defaultMihomoTemplate = `# Fail-closed starter: no public proxy listener
 allow-lan: false
 mode: rule
 log-level: info
+find-process-mode: strict
 ipv6: true
-
-# 控制接口
 external-controller: 127.0.0.1:8088
 secret: "REPLACE_WITH_A_UNIQUE_RANDOM_SECRET"
-
-# 状态持久化
 profile:
   store-selected: true
   store-fake-ip: true
-
-# DNS 设置
 dns:
   enable: true
   ipv6: true
@@ -48,28 +44,51 @@ dns:
   fake-ip-filter-mode: blacklist
   fake-ip-filter:
     - "*.lan"
+    - "*.local"
     - "v2net.cc"
     - "*.v2net.cc"
     - "+.v2net.cc"
     - "bind.v2net.cc"
+    - "geosite:private"
+  default-nameserver:
+    - tls://223.5.5.5
+    - tls://223.6.6.6
+  proxy-server-nameserver:
+    - tls://223.5.5.5
+    - tls://223.6.6.6
+  respect-rules: true
   nameserver:
-    - 127.0.0.1:6053
-
-# 代理节点与代理组
+    - https://dns.cloudflare.com/dns-query
+    - https://dns.google/dns-query
+  nameserver-policy:
+    "+.v2net.cc":
+      - tls://223.5.5.5
+      - tls://223.6.6.6
+    "geosite:cn":
+      - tls://223.5.5.5
+      - tls://223.6.6.6
+  fallback:
+    - https://dns.cloudflare.com/dns-query
+    - https://dns.google/dns-query
+  fallback-filter:
+    geoip: true
+    geoip-code: CN
 proxies: []
 proxy-groups: []
-
-# 分流规则
 rules:
-  - DOMAIN-SUFFIX,v2net.cc,DIRECT
-  - MATCH,DIRECT
-
-# TUN 设置
+  # Keep only the exact controller endpoint and encrypted DoT bootstrap direct.
+  - DOMAIN,bind.v2net.cc,DIRECT
+  - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve
+  - IP-CIDR,223.6.6.6/32,DIRECT,no-resolve
+  - MATCH,REJECT
 tun:
   enable: true
   stack: system
   auto-route: true
   auto-detect-interface: true
+  dns-hijack:
+    - "any:53"
+    - "tcp://any:53"
 `
 
 type mihomoTemplateVersion struct {
@@ -94,9 +113,16 @@ func validateMihomoTemplate(yml string) error {
 	if strings.TrimSpace(yml) == "" {
 		return fmt.Errorf("模板 YAML 不能为空")
 	}
-	var cfg map[string]any
-	if err := yaml.Unmarshal([]byte(yml), &cfg); err != nil {
+	var document yaml.Node
+	if err := yaml.Unmarshal([]byte(yml), &document); err != nil {
 		return fmt.Errorf("YAML 语法错误: %w", err)
+	}
+	if err := validateUniqueYAMLMappingKeys(&document); err != nil {
+		return fmt.Errorf("YAML 配置存在重复或歧义键: %w", err)
+	}
+	var cfg map[string]any
+	if err := document.Decode(&cfg); err != nil {
+		return fmt.Errorf("YAML 配置结构无效: %w", err)
 	}
 	if len(cfg) == 0 {
 		return fmt.Errorf("模板配置不能为空")
@@ -116,7 +142,134 @@ func validateMihomoTemplate(yml string) error {
 			return fmt.Errorf("dns 必须是 YAML 配置块")
 		}
 	}
+	if err := validateMihomoTemplateSecurity(cfg); err != nil {
+		return err
+	}	return nil
+}
+
+// validateMihomoTemplateSecurity enforces the template's DNS and catch-all
+// egress contract. It intentionally rejects implicit DIRECT fallback: a
+// template may allow only the two documented encrypted DoT bootstrap IPs.
+// Runtime packet-level egress enforcement remains a separate requirement.
+func validateMihomoTemplateSecurity(cfg map[string]any) error {
+	if allowLAN, exists := cfg["allow-lan"]; !exists || allowLAN != false {
+		return fmt.Errorf("安全模板必须设置 allow-lan: false")
+	}
+	controller, ok := cfg["external-controller"].(string)
+	if !ok || !(strings.HasPrefix(controller, "127.0.0.1:") || strings.HasPrefix(controller, "[::1]:")) {
+		return fmt.Errorf("external-controller 必须只绑定 loopback")
+	}
+	dns, ok := cfg["dns"].(map[string]any)
+	if !ok {
+		return fmt.Errorf("安全模板必须包含 dns 配置块")
+	}
+	if enabled, ok := dns["enable"].(bool); !ok || !enabled {
+		return fmt.Errorf("安全模板必须启用 Mihomo DNS")
+	}
+	if respect, ok := dns["respect-rules"].(bool); !ok || !respect {
+		return fmt.Errorf("dns.respect-rules 必须为 true，防止 DNS 上游绕过代理规则")
+	}
+	listen, ok := dns["listen"].(string)
+	if !ok {
+		return fmt.Errorf("dns.listen 必须显式设置为 loopback 地址")
+	}
+	listenHost, _, err := net.SplitHostPort(listen)
+	if err != nil || net.ParseIP(strings.Trim(listenHost, "[]")) == nil || !net.ParseIP(strings.Trim(listenHost, "[]")).IsLoopback() {
+		return fmt.Errorf("dns.listen 必须只绑定 127.0.0.1 或 ::1")
+	}
+	for _, key := range []string{"nameserver", "fallback", "default-nameserver", "proxy-server-nameserver"} {
+		if raw, exists := dns[key]; exists {
+			items, ok := raw.([]any)
+			if !ok {
+				return fmt.Errorf("dns.%s 必须是数组", key)
+			}
+			for i, item := range items {
+				endpoint, ok := item.(string)
+				if !ok || !isEncryptedMihomoDNSEndpoint(endpoint) {
+					return fmt.Errorf("dns.%s[%d] 必须使用 tls://、https:// 或 quic:// 加密 DNS", key, i)
+				}
+				if (key == "default-nameserver" || key == "proxy-server-nameserver") && !isLiteralEncryptedBootstrapDNSEndpoint(endpoint) {
+					return fmt.Errorf("dns.%s[%d] 必须是字面 IP 的加密 bootstrap resolver", key, i)
+				}
+			}
+		}
+	}
+	if raw, exists := dns["nameserver-policy"]; exists {
+		policies, ok := raw.(map[string]any)
+		if !ok {
+			return fmt.Errorf("dns.nameserver-policy 必须是对象")
+		}
+		for policy, rawEndpoints := range policies {
+			items, ok := rawEndpoints.([]any)
+			if !ok {
+				if endpoint, scalarOK := rawEndpoints.(string); scalarOK {
+					items = []any{endpoint}
+				} else {
+					return fmt.Errorf("dns.nameserver-policy[%s] 必须是加密 DNS 地址或数组", policy)
+				}
+			}
+			for i, item := range items {
+				endpoint, ok := item.(string)
+				if !ok || !isEncryptedMihomoDNSEndpoint(endpoint) {
+					return fmt.Errorf("dns.nameserver-policy[%s][%d] 必须使用加密 DNS", policy, i)
+				}
+			}
+		}
+	}
+	rules, ok := cfg["rules"].([]any)
+	if !ok || len(rules) == 0 {
+		return fmt.Errorf("安全模板必须包含非空 rules 数组")
+	}
+	last, ok := rules[len(rules)-1].(string)
+	if !ok || strings.TrimSpace(last) != "MATCH,REJECT" {
+		return fmt.Errorf("安全模板最后一条规则必须是 MATCH,REJECT，禁止隐式直连兜底")
+	}
+	for i, raw := range rules {
+		rule, ok := raw.(string)
+		if !ok {
+			return fmt.Errorf("rules[%d] 必须是字符串", i)
+		}
+		if strings.EqualFold(strings.TrimSpace(rule), "MATCH,REJECT") {
+			continue
+		}
+		parts := strings.Split(rule, ",")
+		if len(parts) < 3 {
+			return fmt.Errorf("rules[%d] 格式无效", i)
+		}
+		target := strings.TrimSpace(parts[2])
+		if strings.EqualFold(target, "DIRECT") {
+			allowedBootstrap := len(parts) == 4 && strings.EqualFold(strings.TrimSpace(parts[0]), "IP-CIDR") &&
+				(strings.TrimSpace(parts[1]) == "223.5.5.5/32" || strings.TrimSpace(parts[1]) == "223.6.6.6/32") &&
+				strings.EqualFold(strings.TrimSpace(parts[3]), "no-resolve")
+			allowedController := len(parts) == 3 && strings.EqualFold(strings.TrimSpace(parts[0]), "DOMAIN") &&
+				strings.EqualFold(strings.TrimSpace(parts[1]), "bind.v2net.cc")
+			if !allowedBootstrap && !allowedController {
+				return fmt.Errorf("rules[%d] 存在未授权 DIRECT；仅允许精确控制端域名和指定 DoT bootstrap IP 例外", i)
+			}
+		}
+	}
 	return nil
+}
+
+func isEncryptedMihomoDNSEndpoint(endpoint string) bool {
+	value := strings.TrimSpace(strings.ToLower(endpoint))
+	return strings.HasPrefix(value, "tls://") ||
+		strings.HasPrefix(value, "https://") ||
+		strings.HasPrefix(value, "quic://")
+}
+
+func isLiteralEncryptedBootstrapDNSEndpoint(endpoint string) bool {
+	value := strings.TrimSpace(endpoint)
+	if !strings.HasPrefix(strings.ToLower(value), "tls://") {
+		return false
+	}
+	host := strings.TrimPrefix(value, "tls://")
+	if parsedHost, _, err := net.SplitHostPort(host); err == nil {
+		host = parsedHost
+	}
+	host = strings.Trim(host, "[]")
+	ip := net.ParseIP(host)
+	return ip != nil && !ip.IsUnspecified() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsLinkLocalMulticast()
 }
 
 func hashConfig(yml string) string {
