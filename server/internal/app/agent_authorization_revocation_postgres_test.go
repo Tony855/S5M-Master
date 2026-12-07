@@ -128,3 +128,59 @@ func TestPostgresAgentAuthorizationRevocationOutboxLeaseAndAckReplay(t *testing.
 	if err != nil { t.Fatalf("poll after ACK: %v", err) }
 	if len(remaining) != 0 { t.Fatalf("acknowledged event was redelivered: %+v", remaining) }
 }
+
+
+func TestPostgresRecoveryTicketSurvivesOperationalCredentialDeletion(t *testing.T) {
+	store := openIsolatedRevocationTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	const machineCode = "pg-recovery-ticket-agent"
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + machineCode: "recovery-operational-secret"}); err != nil {
+		t.Fatalf("seed operational credential: %v", err)
+	}
+	agentID, err := store.EnsureAgentIdentity(ctx, machineCode)
+	if err != nil { t.Fatalf("ensure Agent identity: %v", err) }
+	firstTicket, err := store.IssueAgentAuthorizationRecoveryTicket(ctx, machineCode)
+	if err != nil { t.Fatalf("issue recovery ticket: %v", err) }
+	if len(firstTicket) < 40 { t.Fatalf("recovery ticket unexpectedly short: %d", len(firstTicket)) }
+	if gotID, gotCode, err := store.lookupAgentRecoveryTicket(ctx, firstTicket); err != nil || gotID != agentID || gotCode != machineCode {
+		t.Fatalf("lookup issued ticket = (%q,%q,%v), want (%q,%q,nil)", gotID, gotCode, err, agentID, machineCode)
+	}
+
+	// The recovery credential is intentionally independent of the operational
+	// token: deleting the latter must not destroy the only path to deliver revoke.
+	if err := store.DeleteAgentBinding(machineCode); err != nil { t.Fatalf("delete operational Agent binding: %v", err) }
+	if gotID, gotCode, err := store.lookupAgentRecoveryTicket(ctx, firstTicket); err != nil || gotID != agentID || gotCode != machineCode {
+		t.Fatalf("recovery ticket stopped working after operational credential deletion: (%q,%q,%v)", gotID, gotCode, err)
+	}
+	events, err := store.ClaimAgentAuthorizationRevocations(ctx, machineCode, 1, 30*time.Second)
+	if err != nil { t.Fatalf("claim revocation using recovery identity: %v", err) }
+	if len(events) != 1 || events[0].AgentID != agentID || events[0].MachineCode != machineCode {
+		t.Fatalf("recovery identity claimed wrong event: %+v", events)
+	}
+	proof := sha256.Sum256([]byte("fence persisted; mihomo and smartdns isolated"))
+	receipt := AgentAuthorizationRevocationReceipt{
+		EventID: events[0].EventID, AgentID: agentID, MachineCode: machineCode,
+		RevokeEpoch: events[0].RevokeEpoch, AuthorizationRevision: events[0].AuthorizationRevision,
+		Isolated: true, IsolationSHA256: hex.EncodeToString(proof[:]),
+	}
+	if err := store.AcknowledgeAgentAuthorizationRevocation(ctx, events[0].LeaseToken, receipt); err != nil {
+		t.Fatalf("recovery ticket event ACK: %v", err)
+	}
+
+	// A subsequent authorized enrollment rotates the recovery bearer; old
+	// credentials are retained as revoked hashes and cannot be replayed.
+	if _, err := store.EnsureAgentIdentity(ctx, machineCode); err != nil { t.Fatalf("re-register Agent identity: %v", err) }
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + machineCode: "re-enrolled-operational-secret"}); err != nil {
+		t.Fatalf("seed re-enrolled operational credential: %v", err)
+	}
+	secondTicket, err := store.IssueAgentAuthorizationRecoveryTicket(ctx, machineCode)
+	if err != nil { t.Fatalf("rotate recovery ticket: %v", err) }
+	if _, _, err := store.lookupAgentRecoveryTicket(ctx, firstTicket); err == nil {
+		t.Fatal("superseded recovery ticket remained active")
+	}
+	if gotID, gotCode, err := store.lookupAgentRecoveryTicket(ctx, secondTicket); err != nil || gotID != agentID || gotCode != machineCode {
+		t.Fatalf("new recovery ticket lookup = (%q,%q,%v)", gotID, gotCode, err)
+	}
+}
