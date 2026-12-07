@@ -102,7 +102,7 @@ func (s *Store) ReplaceProxyAgentBindings(proxyID int64, machineCodes []string) 
 		}
 		if strings.TrimSpace(credential) == "" { return fmt.Errorf("Agent 专属凭据为空，拒绝授权: %s", code) }
 		var id string
-		if err := tx.QueryRow(`SELECT agent_id::text FROM agent_identities WHERE machine_code = ? AND registered_at IS NOT NULL FOR SHARE`, code).Scan(&id); err != nil {
+		if err := tx.QueryRow(`SELECT agent_id::text FROM agent_identities WHERE machine_code = ? AND registered_at IS NOT NULL`, code).Scan(&id); err != nil {
 			if err == sql.ErrNoRows {
 				return fmt.Errorf("Agent 未注册，拒绝授权: %s", code)
 			}
@@ -199,7 +199,7 @@ func (s *Store) ReplaceProxyAgentBindings(proxyID int64, machineCodes []string) 
    }
    if strings.TrimSpace(credential)=="" { return fmt.Errorf("Agent 专属凭据为空，拒绝授权: %s",code) }
    var agentID string
-   if err:=tx.QueryRow("SELECT agent_id::text FROM agent_identities WHERE machine_code=? AND registered_at IS NOT NULL FOR SHARE",code).Scan(&agentID); err!=nil {
+   if err:=tx.QueryRow("SELECT agent_id::text FROM agent_identities WHERE machine_code=? AND registered_at IS NOT NULL",code).Scan(&agentID); err!=nil {
     if err==sql.ErrNoRows { return fmt.Errorf("Agent 未注册，拒绝授权: %s",code) }
     return err
    }
