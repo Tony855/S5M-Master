@@ -2077,3 +2077,52 @@ func TestHandleListProxiesSerializesExplicitMachineCodes(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil { t.Fatal(err) }
 	if len(response) != 1 || len(response[0].MachineCodes) != 1 || response[0].MachineCodes[0] != "list-json-agent" { t.Fatalf("proxy list JSON=%+v", response) }
 }
+
+
+func TestHandleApplyAgentConfigCreatesExplicitPendingSnapshot(t *testing.T) {
+	app, code, _ := websocketTestApp(t)
+	yml := "allow-lan: true\nmixed-port: 7890\nsecret: test-secret\ntun:\n  enable: true\ndns:\n  enable: true\n"
+	if err := app.store.SaveNodeConfig(code, yml); err != nil {
+		t.Fatalf("save approved Agent YAML: %v", err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/agents/"+code+"/apply", nil)
+	request.SetPathValue("code", code)
+	recorder := httptest.NewRecorder()
+	app.handleApplyAgentConfig(recorder, request)
+	if recorder.Code != http.StatusAccepted {
+		t.Fatalf("Apply status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	var response struct {
+		OK bool `json:"ok"`
+		RequestID string `json:"request_id"`
+		Generation uint64 `json:"config_generation"`
+		SHA256 string `json:"sha256"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode Apply response: %v", err)
+	}
+	if !response.OK || response.RequestID == "" || response.Generation != 1 || len(response.SHA256) != 64 {
+		t.Fatalf("invalid explicit Apply response: %+v", response)
+	}
+	pending, err := app.store.PendingAgentApplySnapshot(context.Background(), code)
+	if err != nil || pending == nil {
+		t.Fatalf("explicit Apply snapshot missing: pending=%+v err=%v", pending, err)
+	}
+	if pending.RequestID != response.RequestID || pending.Generation != response.Generation || pending.SHA256 != response.SHA256 {
+		t.Fatalf("API response differs from immutable pending snapshot: response=%+v pending=%+v", response, pending)
+	}
+
+	// A second click must not replace the unresolved transaction or allocate
+	// another generation under a different request ID.
+	duplicate := httptest.NewRequest(http.MethodPost, "/api/v1/agents/"+code+"/apply", nil)
+	duplicate.SetPathValue("code", code)
+	duplicateRecorder := httptest.NewRecorder()
+	app.handleApplyAgentConfig(duplicateRecorder, duplicate)
+	if duplicateRecorder.Code != http.StatusConflict {
+		t.Fatalf("duplicate Apply status=%d body=%s, want 409", duplicateRecorder.Code, duplicateRecorder.Body.String())
+	}
+	after, err := app.store.PendingAgentApplySnapshot(context.Background(), code)
+	if err != nil || after == nil || after.RequestID != response.RequestID || after.Generation != response.Generation {
+		t.Fatalf("duplicate Apply replaced pending transaction: after=%+v err=%v", after, err)
+	}
+}
