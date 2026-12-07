@@ -532,3 +532,22 @@ func TestRestoredDatabaseInvalidatesOldSessionsAndPendingCommands(t *testing.T) 
 		t.Fatalf("pre-restore JWT returned HTTP %d, want %d", response.Code, http.StatusUnauthorized)
 	}
 }
+
+
+func TestAgentRecoveryRoutesAreRegisteredAndRequireRecoveryBearer(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "recovery-routes.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	a := &App{store: store, jwtKey: []byte("test-signing-key")}
+	handler := a.Router(fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("test")}})
+	for _, path := range []string{"/api/v1/agent/recovery/poll", "/api/v1/agent/recovery/ack"} {
+		t.Run(path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("{}"))
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, req)
+			if response.Code != http.StatusUnauthorized {
+				t.Fatalf("recovery endpoint without recovery bearer returned HTTP %d, want 401 (404 means route missing): %s", response.Code, response.Body.String())
+			}
+		})
+	}
+}
