@@ -66,7 +66,7 @@ jobs:
               "source_path": "server/",
           }
           pathlib.Path("release/s5m-server-source-manifest.json").write_text(
-              json.dumps(manifest, ensure_ascii=False, indent=2) + "\\n",
+              json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
               encoding="utf-8",
           )
           PY
