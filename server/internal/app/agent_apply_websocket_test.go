@@ -220,7 +220,7 @@ func TestAgentWebSocketPolicyReviewCancelsPendingApplySnapshot(t *testing.T) {
 		t.Fatalf("prepare pending snapshot before policy review: %v", err)
 	}
 
-	if err := app.store.SetAgentPolicyReview(machineCode, "proxy authorization changed"); err != nil {
+	if err := app.store.SetAgentPolicyReviews(map[string]string{machineCode: "proxy authorization changed"}); err != nil {
 		t.Fatalf("mark policy review: %v", err)
 	}
 	if _, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "must-not-apply-during-review", "mixed-port: 7892\n", "", "{}"); err == nil {
