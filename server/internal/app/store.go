@@ -905,6 +905,18 @@ func (s *Store) DeleteAgentBinding(machineCode string) error {
 		if _, err := tx.Exec(`UPDATE proxy_agent_bindings SET state='revoked', revoked_at=CURRENT_TIMESTAMP WHERE agent_id=?::uuid AND state='active'`, agentID); err != nil {
 			return fmt.Errorf("撤销 Agent 的代理授权失败: %w", err)
 		}
+		// An old pending snapshot must never survive credential revocation and
+		// become deliverable after the same machine_code registers again.
+		if _, err := tx.Exec(`
+			UPDATE agent_apply_transactions
+			   SET apply_state='failed',
+			       result_message='Agent credential revoked; pending Apply invalidated',
+			       rollback_state='credential_revoked',
+			       updated_at=CURRENT_TIMESTAMP
+			 WHERE agent_id=?::uuid AND apply_state='pending'
+		`, agentID); err != nil {
+			return fmt.Errorf("终止已撤销 Agent 的 pending Apply 失败: %w", err)
+		}
 		// Retain the stable identity and revoked history, but clear registration
 		// proof so a newly preallocated token cannot inherit registered status.
 		if _, err := tx.Exec(`UPDATE agent_identities SET registered_at=NULL WHERE agent_id=?::uuid`, agentID); err != nil {
@@ -1195,7 +1207,7 @@ func (s *Store) LatestAcknowledgedAgentApplySnapshot(ctx context.Context, machin
 		       t.smartdns_yaml,t.smartdns_sha256,t.ingress_contract::text,t.apply_state
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
-		WHERE i.machine_code=$1 AND t.apply_state='acknowledged'
+		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL AND t.apply_state='acknowledged'
 		ORDER BY t.generation DESC LIMIT 1
 	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,&out.State)
 	if err == sql.ErrNoRows { return nil,nil }
@@ -1216,7 +1228,7 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 	if err!=nil{return fmt.Errorf("启动 Agent Apply ACK 事务失败: %w",err)}
 	defer tx.Rollback()
 	var agentID string
-	if err:=tx.QueryRowContext(ctx,`SELECT agent_id::text FROM agent_identities WHERE machine_code=$1 FOR UPDATE`,strings.TrimSpace(machineCode)).Scan(&agentID);err!=nil{return fmt.Errorf("解析 ACK 的 Agent 稳定身份失败: %w",err)}
+	if err:=tx.QueryRowContext(ctx,`SELECT agent_id::text FROM agent_identities WHERE machine_code=$1 AND registered_at IS NOT NULL FOR UPDATE`,strings.TrimSpace(machineCode)).Scan(&agentID);err!=nil{return fmt.Errorf("解析 ACK 的 Agent 稳定身份失败: %w",err)}
 	var policyHash,smartHash,state,priorApplied,priorSmart,priorRollback,priorMessage string
 	err=tx.QueryRowContext(ctx,`
 		SELECT policy_sha256,smartdns_sha256,apply_state,applied_sha256,
@@ -1290,7 +1302,7 @@ func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID s
 		       t.activation_sha256,t.activation_smartdns_sha256
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
-		WHERE i.machine_code=$1 AND t.generation=$2
+		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL AND t.generation=$2
 		FOR UPDATE
 	`, machineCode, generation).Scan(
 		&agentID, &request, &policyHash, &smartHash, &applyState,
@@ -1339,7 +1351,7 @@ func (s *Store) PendingAgentApplySnapshot(ctx context.Context, machineCode strin
 		       t.smartdns_yaml,t.smartdns_sha256,t.ingress_contract::text,t.apply_state
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
-		WHERE i.machine_code=$1 AND t.apply_state='pending'
+		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL AND t.apply_state='pending'
 		LIMIT 1
 	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,&out.State)
 	if err == sql.ErrNoRows { return nil,nil }
@@ -1360,7 +1372,7 @@ func (s *Store) AgentApplyTransactionByRequestID(ctx context.Context, machineCod
 		       t.applied_sha256,t.applied_smartdns_sha256,t.rollback_state,t.result_message,t.apply_state
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
-		WHERE i.machine_code=$1 AND t.request_id=$2
+		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL AND t.request_id=$2
 	`, strings.TrimSpace(machineCode), strings.TrimSpace(requestID)).Scan(
 		&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,
 		&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,
