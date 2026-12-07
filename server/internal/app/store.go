@@ -1164,6 +1164,14 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 		}
 		return nil, fmt.Errorf("锁定已注册 Agent 稳定身份失败: %w", err)
 	}
+	var policyReview string
+	if reviewErr := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=$1`, agentPolicyReviewSettingPrefix+machineCode).Scan(&policyReview); reviewErr != nil && reviewErr != sql.ErrNoRows {
+		return nil, fmt.Errorf("读取 Agent 策略复核状态失败: %w", reviewErr)
+	}
+	if strings.TrimSpace(policyReview) != "" {
+		return nil, fmt.Errorf("Agent 策略必须先由管理员复核: %s", strings.TrimSpace(policyReview))
+	}
+
 	var existing AgentApplySnapshot
 	err = tx.QueryRowContext(ctx, `
 		SELECT generation, request_id, policy_yaml, policy_sha256,
