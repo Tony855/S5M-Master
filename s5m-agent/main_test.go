@@ -2959,7 +2959,7 @@ func TestDecodeAgentWSJSONStrictRejectsAmbiguousAndUnknownContractFields(t *test
 		},
 		{
 			name: "duplicate nested readiness",
-			data: `{"type":"config.sync","id":"cfg-1","ingress_contract":{"version":1,"ready":true,"ready":false,"ipv4_address":"172.31.10.2","ipv6_address":"","client_cidrs":["192.168.50.0/24"],"mappings":[]}}`,
+			data: `{"type":"config.sync","id":"cfg-1","apply_request_id":"admin-apply-1","ingress_contract":{"version":1,"ready":true,"ready":false,"ipv4_address":"172.31.10.2","ipv6_address":"","client_cidrs":["192.168.50.0/24"],"mappings":[]}}`,
 		},
 		{
 			name: "case-insensitive alias for nested readiness",
@@ -3004,6 +3004,7 @@ func TestDecodeAgentWSJSONStrictAcceptsContractBoundConfigResponse(t *testing.T)
 	type configResponse struct {
 		Type            string                           `json:"type"`
 		ID              string                           `json:"id"`
+		ApplyRequestID  string                           `json:"apply_request_id"`
 		IngressContract *smartDNSPerClientIngressContract `json:"ingress_contract,omitempty"`
 	}
 	data := []byte(`{"type":"config.sync","id":"cfg-1","ingress_contract":{"version":1,"ready":true,"ipv4_address":"172.31.10.2","ipv6_address":"","client_cidrs":["192.168.50.0/24"],"mappings":[{"client_cidr":"192.168.50.0/24","proxy_name":"proxy-a","listener_name":"s5m-smartdns-16001","listener_address":"127.0.0.1","listener_port":16001}]}}`)
@@ -3011,7 +3012,7 @@ func TestDecodeAgentWSJSONStrictAcceptsContractBoundConfigResponse(t *testing.T)
 	if err := decodeAgentWSJSONStrict(data, &response); err != nil {
 		t.Fatalf("valid contract-bound config response rejected: %v", err)
 	}
-	if response.Type != "config.sync" || response.ID != "cfg-1" || response.IngressContract == nil ||
+	if response.Type != "config.sync" || response.ID != "cfg-1" || response.ApplyRequestID != "admin-apply-1" || response.IngressContract == nil ||
 		response.IngressContract.Version != smartDNSPerClientIngressContractVersion ||
 		len(response.IngressContract.Mappings) != 1 ||
 		response.IngressContract.Mappings[0].ListenerPort != 16001 {
