@@ -1643,6 +1643,20 @@ createApp({
       }
     };
 
+    const applyAgentConfig = async (code) => {
+      if (!code) return;
+      if (!confirm('确认对 Agent ' + code + ' 执行管理员显式 Apply？该操作会创建不可变配置事务；不会因为绑定变更而自动执行。')) return;
+      try {
+        const res = await api('/api/v1/agents/' + encodeURIComponent(code) + '/apply', { method: 'POST' });
+        if (!res.ok) throw new Error(await parseErr(res));
+        const data = await res.json();
+        showMsg('Apply 已排队：generation ' + data.config_generation + '；Agent 在线时下发，离线时等待重连', 'success');
+        await loadAgentsData();
+      } catch (e) {
+        showMsg(e.message || 'Agent Apply 失败', 'error');
+      }
+    };
+
     const deleteAgent = async (code) => {
       if (!confirm('确定删除机器码 "' + code + '" 的 Token？')) return;
       try {
