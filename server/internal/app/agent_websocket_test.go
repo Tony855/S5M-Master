@@ -2642,6 +2642,17 @@ func acknowledgeTestAgentConfig(t *testing.T, conn *websocket.Conn, response map
 	if ack["type"]!="config.acknowledged" || ack["id"]!=requestID || ack["ok"]!=true {
 		t.Fatalf("invalid config ACK for %s: %#v",requestID,ack)
 	}
+	if response["type"] == "config.sync" {
+		applyRequestID, _ := response["apply_request_id"].(string)
+		if applyRequestID == "" { applyRequestID = requestID }
+		if err := conn.WriteJSON(map[string]any{
+			"type": "config.activated", "id": applyRequestID,
+			"config_generation": uint64(generation),
+			"applied_sha256": policyHash, "smartdns_applied_sha256": smartDNSHash,
+		}); err != nil {
+			t.Fatalf("send Activated receipt for %s: %v", applyRequestID, err)
+		}
+	}
 }
 
 
