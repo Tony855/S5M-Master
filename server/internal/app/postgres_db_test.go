@@ -132,6 +132,51 @@ func TestPostgresMigrationsSerializeConcurrentStartup(t *testing.T) {
 	if !activeTicketIndex {
 		t.Fatal("migration schema is missing the one-active-recovery-ticket index")
 	}
+
+	// These named constraints protect lease ownership and make it impossible
+	// to persist an ACK without its exact canonical payload digest and durable
+	// acknowledgement timestamp.
+	requiredConstraints := []string{
+		"agent_revocation_outbox_lease_pair_check",
+		"agent_revocation_outbox_ack_digest_check",
+		"agent_revocation_outbox_ack_receipt_check",
+		"agent_authorization_recovery_tickets_agent_id_fkey",
+		"agent_authorization_recovery_tickets_pkey",
+		"agent_authorization_recovery_tickets_ticket_generation_check",
+		"agent_authorization_recovery_tickets_ticket_sha256_check",
+		"agent_authorization_recovery_tickets_ticket_state_check",
+		"agent_authorization_recovery_tickets_check",
+	}
+	for _, name := range requiredConstraints {
+		var exists bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM pg_constraint c
+			JOIN pg_namespace n ON n.oid = (SELECT relnamespace FROM pg_class WHERE oid = c.conrelid)
+			WHERE n.nspname = current_schema() AND c.conname = $1
+		)`, name).Scan(&exists); err != nil {
+			t.Fatalf("inspect recovery constraint %s: %v", name, err)
+		}
+		if !exists {
+			t.Errorf("migration schema is missing required constraint %s", name)
+		}
+	}
+
+	requiredIndexes := []string{
+		"idx_agent_revocation_outbox_due",
+		"idx_agent_revocation_outbox_expired_lease",
+	}
+	for _, name := range requiredIndexes {
+		var exists bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM pg_indexes
+			WHERE schemaname = current_schema() AND indexname = $1
+		)`, name).Scan(&exists); err != nil {
+			t.Fatalf("inspect recovery index %s: %v", name, err)
+		}
+		if !exists {
+			t.Errorf("migration schema is missing required index %s", name)
+		}
+	}
 }
 
 func TestPostgresPlaceholderRebindingStandardStringBackslashDoesNotEscapeQuote(t *testing.T) {
