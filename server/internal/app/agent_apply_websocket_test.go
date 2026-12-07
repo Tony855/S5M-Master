@@ -180,7 +180,7 @@ func TestAgentWebSocketKeepsBootstrapUntilInitialPolicyIsSaved(t *testing.T) {
 	if err:=conn.WriteJSON(map[string]string{"type":"config.request","id":"bootstrap-no-policy","config_sha256":"","smartdns_config_sha256":""});err!=nil{t.Fatal(err)}
 	var response map[string]any;if err:=conn.ReadJSON(&response);err!=nil{t.Fatal(err)}
 	message,_:=response["message"].(string)
-	if response["type"]!="error"||!strings.Contains(message,"保持 Bootstrap Direct"){t.Fatalf("Agent without approved policy must remain Bootstrap Direct: %#v",response)}
+	if response["type"]!="config.not_approved"||!strings.Contains(message,"显式 Apply"){t.Fatalf("Agent without approved policy must remain in Bootstrap Direct until explicit Apply: %#v",response)}
 	stored,err:=app.store.GetNodeConfig(machineCode);if err!=nil{t.Fatal(err)}
 	if stored!=nil{t.Fatalf("WebSocket config request must not auto-create managed YAML: %+v",stored)}
 }
@@ -203,8 +203,8 @@ func TestAgentWebSocketConfigRequestCannotCreateApplyTransaction(t *testing.T) {
 	var response map[string]any
 	if err := conn.ReadJSON(&response); err != nil { t.Fatal(err) }
 	message, _ := response["message"].(string)
-	if response["type"] != "error" || !strings.Contains(message, "管理员显式批准") {
-		t.Fatalf("config.request without pending approval must fail closed: %#v", response)
+	if response["type"] != "config.not_approved" || !strings.Contains(message, "管理员显式批准") {
+		t.Fatalf("config.request without pending approval must return typed not-approved state: %#v", response)
 	}
 	pending, err := app.store.PendingAgentApplySnapshot(context.Background(), machineCode)
 	if err != nil { t.Fatal(err) }
