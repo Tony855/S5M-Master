@@ -2081,7 +2081,7 @@ createApp({
       showImport, importTab, importText, importing, importMachineCodes, selectedProxyIds, proxyTableRef, allFilteredProxiesSelected, toggleSelectAllFilteredProxies, bulkMachineCodes, bulkProxyBusy, onProxySelectionChange, toggleMobileProxySelection, bulkDeleteProxies, bulkBindProxies, revokeAllProxyBindings,
       switchPage, doLogin, logout, loadOverview,
       updateKernel, recoverMihomoUpdateTask, loadProxies, openCreateProxy, openEditProxy, saveProxy, deleteProxy, importProxies, handleFileUpload,
-      loadAgentsData, generateAgentToken, deleteAgent, safeCopy,
+      loadAgentsData, generateAgentToken, applyAgentConfig, deleteAgent, safeCopy,
       loadNodeConfig, loadSettings, saveNodeConfig,
       fmtBytes, fmtSpeed
     };
