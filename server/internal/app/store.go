@@ -1419,11 +1419,85 @@ func (s *Store) AgentPolicyReview(machineCode string) (string, error) {
 
 // SetAgentPolicyReview marks an existing policy as requiring explicit review.
 // An empty reason clears the marker after an administrator saves the policy.
+// SetAgentPolicyReviews atomically marks the affected policies and cancels
+// any pending immutable Apply snapshot built from the now-stale authorization.
+// Identity row locks serialize this with PrepareAgentApplySnapshot so a stale
+// transaction cannot be created after the review marker commits.
+func (s *Store) SetAgentPolicyReviews(reasons map[string]string) error {
+	keys := make([]string, 0, len(reasons))
+	for machineCode := range reasons {
+		keys = append(keys, machineCode)
+	}
+	sort.Strings(keys)
+
+	tx, err := s.db.Beginx()
+	if err != nil {
+		return fmt.Errorf("开始 Agent 策略复核事务失败: %w", err)
+	}
+	defer tx.Rollback()
+
+	for _, rawCode := range keys {
+		machineCode := strings.TrimSpace(rawCode)
+		reason := strings.TrimSpace(reasons[rawCode])
+		if machineCode == "" || machineCode == "__GLOBAL__" || len(machineCode) > 64 {
+			return fmt.Errorf("Agent machine_code 无效")
+		}
+		if len(reason) > 512 {
+			return fmt.Errorf("Agent 策略复核原因过长")
+		}
+
+		var agentID string
+		if reason != "" {
+			lockErr := tx.QueryRow(
+				`SELECT agent_id::text FROM agent_identities
+				  WHERE machine_code = ? AND registered_at IS NOT NULL
+				  FOR UPDATE`,
+				machineCode,
+			).Scan(&agentID)
+			if lockErr != nil && lockErr != sql.ErrNoRows {
+				return fmt.Errorf("锁定 Agent 身份以撤销过期 Apply 失败: %w", lockErr)
+			}
+		}
+
+		if _, err := tx.Exec(
+			`INSERT INTO settings (key, value) VALUES (?, ?)
+			 ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+			agentPolicyReviewSettingPrefix+machineCode, reason,
+		); err != nil {
+			return fmt.Errorf("保存 Agent 策略复核标记失败: %w", err)
+		}
+
+		if agentID != "" {
+			if _, err := tx.Exec(
+				`UPDATE agent_apply_transactions
+				    SET apply_state='failed',
+				        rollback_state='cancelled',
+				        result_message=?,
+				        updated_at=CURRENT_TIMESTAMP
+				  WHERE agent_id=?::uuid
+			    AND apply_state='pending'
+			    AND created_at >= (
+			        SELECT registered_at FROM agent_identities WHERE agent_id=?::uuid
+			    )`,
+				"Apply cancelled because policy review is required: "+reason,
+				agentID, agentID,
+			); err != nil {
+				return fmt.Errorf("撤销 Agent 过期 pending Apply 失败: %w", err)
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("提交 Agent 策略复核事务失败: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) SetAgentPolicyReview(machineCode, reason string) error {
 	machineCode = strings.TrimSpace(machineCode)
-	if machineCode == "" || len(machineCode) > 64 { return fmt.Errorf("Agent machine_code 无效") }
-	if len(reason) > 512 { return fmt.Errorf("Agent 策略复核原因过长") }
-	return s.UpdateSettings(map[string]string{agentPolicyReviewSettingPrefix + machineCode: strings.TrimSpace(reason)})
+	if machineCode == "" || len(machineCode) > 64 {
+		return fmt.Errorf("Agent machine_code 无效")
+	}
+	return s.SetAgentPolicyReviews(map[string]string{machineCode: reason})
 }
 
 
