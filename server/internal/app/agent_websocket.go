@@ -1448,12 +1448,12 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 // sendAgentWSConfig returns only the configuration assigned to the authenticated machine.
 func (a *App) buildAgentApplyCandidate(machineCode string) (*AgentApplySnapshot, error) {
 	reviewReason, reviewErr := a.store.AgentPolicyReview(machineCode)
-	if reviewErr != nil { return reviewErr }
+	if reviewErr != nil { return nil, reviewErr }
 	if reviewReason != "" {
 		return nil, fmt.Errorf("Agent %s 的策略授权或路由输入已变化，必须先由管理员复核并显式保存节点配置：%s", machineCode, reviewReason)
 	}
 	approvedConfig, configErr := a.store.GetNodeConfig(machineCode)
-	if configErr != nil { return configErr }
+	if configErr != nil { return nil, configErr }
 	if approvedConfig == nil || strings.TrimSpace(approvedConfig.YAML) == "" {
 		return nil, fmt.Errorf("Agent %s 尚无管理员明确保存的 Managed YAML；保持 Bootstrap Direct，拒绝自动生成并 Apply 默认策略", machineCode)
 	}
@@ -1476,7 +1476,7 @@ func (a *App) buildAgentApplyCandidate(machineCode string) (*AgentApplySnapshot,
 	}
 	if ingressContract != nil {
 		settings, settingsErr := a.store.GetSettings()
-		if settingsErr != nil { return settingsErr }
+		if settingsErr != nil { return nil, settingsErr }
 		if strings.EqualFold(strings.TrimSpace(settings["smartdns_enabled_"+machineCode]), "false") {
 			return nil, fmt.Errorf("该 Agent 已显式禁用 SmartDNS，拒绝发布 per-client 配置")
 		}
