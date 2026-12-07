@@ -110,6 +110,29 @@ func (s *Store) ReplaceProxyAgentBindings(proxyID int64, machineCodes []string) 
 		}
 		agentIDs = append(agentIDs, id)
 	}
+	// Advance the stable Agent authorization revision for every identity whose
+	// effective grant set is touched by this replacement. Lock identities in UUID
+	// order so concurrent multi-proxy operations cannot deadlock on identity rows.
+	affected := make(map[string]struct{}, len(agentIDs))
+	oldRows, err := tx.Query(`SELECT agent_id::text FROM proxy_agent_bindings WHERE proxy_id = ? AND state = 'active' ORDER BY agent_id`, proxyID)
+	if err != nil { return fmt.Errorf("读取旧代理授权身份失败: %w", err) }
+	for oldRows.Next() {
+		var oldID string
+		if err := oldRows.Scan(&oldID); err != nil { _ = oldRows.Close(); return fmt.Errorf("读取旧代理授权身份失败: %w", err) }
+		affected[oldID] = struct{}{}
+	}
+	if err := oldRows.Err(); err != nil { _ = oldRows.Close(); return fmt.Errorf("遍历旧代理授权身份失败: %w", err) }
+	if err := oldRows.Close(); err != nil { return fmt.Errorf("关闭旧代理授权结果失败: %w", err) }
+	for _, id := range agentIDs { affected[id] = struct{}{} }
+	affectedIDs := make([]string, 0, len(affected))
+	for id := range affected { affectedIDs = append(affectedIDs, id) }
+	sort.Strings(affectedIDs)
+	for _, id := range affectedIDs {
+		var revision int64
+		if err := tx.QueryRow(`UPDATE agent_identities SET authorization_revision = authorization_revision + 1 WHERE agent_id = ?::uuid RETURNING authorization_revision`, id).Scan(&revision); err != nil {
+			return fmt.Errorf("递增 Agent 授权版本失败 (%s): %w", id, err)
+		}
+	}
 	if _, err := tx.Exec(`
 		UPDATE proxy_agent_bindings
 		   SET state = 'revoked', revoked_at = CURRENT_TIMESTAMP
@@ -181,6 +204,30 @@ func (s *Store) ReplaceProxyAgentBindings(proxyID int64, machineCodes []string) 
     return err
    }
    agentIDs=append(agentIDs,agentID)
+  }
+  // Include both the old and new members in the revision bump. Stable identity
+  // rows are updated in deterministic order and in the same transaction as edges.
+  affected:=make(map[string]struct{},len(agentIDs))
+  for _,proxyID:=range ids {
+   oldRows,queryErr:=tx.Query("SELECT agent_id::text FROM proxy_agent_bindings WHERE proxy_id=? AND state='active' ORDER BY agent_id",proxyID)
+   if queryErr!=nil { return fmt.Errorf("读取代理 %d 旧授权身份失败: %w",proxyID,queryErr) }
+   for oldRows.Next() {
+    var oldID string
+    if scanErr:=oldRows.Scan(&oldID); scanErr!=nil { _=oldRows.Close(); return fmt.Errorf("读取代理 %d 旧授权身份失败: %w",proxyID,scanErr) }
+    affected[oldID]=struct{}{}
+   }
+   if rowsErr:=oldRows.Err(); rowsErr!=nil { _=oldRows.Close(); return fmt.Errorf("遍历代理 %d 旧授权身份失败: %w",proxyID,rowsErr) }
+   if closeErr:=oldRows.Close(); closeErr!=nil { return fmt.Errorf("关闭代理 %d 旧授权结果失败: %w",proxyID,closeErr) }
+  }
+  for _,agentID:=range agentIDs { affected[agentID]=struct{}{} }
+  affectedIDs:=make([]string,0,len(affected))
+  for agentID:=range affected { affectedIDs=append(affectedIDs,agentID) }
+  sort.Strings(affectedIDs)
+  for _,agentID:=range affectedIDs {
+   var revision int64
+   if err:=tx.QueryRow("UPDATE agent_identities SET authorization_revision=authorization_revision+1 WHERE agent_id=?::uuid RETURNING authorization_revision",agentID).Scan(&revision); err!=nil {
+    return fmt.Errorf("递增 Agent 授权版本失败 (%s): %w",agentID,err)
+   }
   }
   for _,id:=range ids {
    if _,err:=tx.Exec("UPDATE proxy_agent_bindings SET state='revoked',revoked_at=CURRENT_TIMESTAMP WHERE proxy_id=? AND state='active'",id); err!=nil { return fmt.Errorf("撤销代理 %d 旧授权失败: %w",id,err) }
