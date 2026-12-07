@@ -9,7 +9,7 @@ contract = Path("docs/SERVER-SOURCE-RELEASE-CONTRACT.md").read_text(encoding="ut
 required_workflow = (
     '      - "s5m-server-v*"',
     "Validate release tag and tested Master ancestry",
-    r"^s5m-server-v[0-9]+\\.[0-9]+\\.[0-9]+$",
+    r"^s5m-server-v[0-9]+\.[0-9]+\.[0-9]+$",
     'git rev-parse "${GITHUB_REF}^{commit}"',
     'git fetch --no-tags origin main',
     'git merge-base --is-ancestor "$commit" origin/main',
