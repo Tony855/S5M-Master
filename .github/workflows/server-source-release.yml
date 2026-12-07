@@ -1,0 +1,86 @@
+name: Publish immutable S5M-Server source release
+
+on:
+  push:
+    tags:
+      - "s5m-server-v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: s5m-server-source-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact tagged source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.23.x"
+          cache: false
+
+      - name: Test and build the canonical controller source
+        working-directory: server
+        run: |
+          set -Eeuo pipefail
+          test -f main.go
+          test -f go.mod
+          go mod download
+          go test ./...
+          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/S5M-Server .
+
+      - name: Create immutable source archive and provenance manifest
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          tag="${GITHUB_REF_NAME:?missing release tag}"
+          commit="${GITHUB_SHA:?missing tagged commit}"
+          tree_sha="$(git rev-parse "${commit}:server")"
+          mkdir -p release
+          archive="s5m-server-${tag}.tar.gz"
+          git archive --format=tar "${commit}" server | gzip -n > "release/${archive}"
+          archive_sha256="$(sha256sum "release/${archive}" | awk '{print $1}')"
+          python3 - "${tag}" "${commit}" "${tree_sha}" "${archive}" "${archive_sha256}" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          tag, commit, tree_sha, archive, archive_sha256 = sys.argv[1:]
+          manifest = {
+              "schema_version": 1,
+              "repository": "Tony855/S5M-Master",
+              "component": "S5M-Server",
+              "tag": tag,
+              "commit_sha": commit,
+              "server_tree_sha": tree_sha,
+              "archive": archive,
+              "archive_sha256": archive_sha256,
+              "source_path": "server/",
+          }
+          pathlib.Path("release/s5m-server-source-manifest.json").write_text(
+              json.dumps(manifest, ensure_ascii=False, indent=2) + "\\n",
+              encoding="utf-8",
+          )
+          PY
+
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          tag="${GITHUB_REF_NAME:?missing release tag}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" release/s5m-server-"$tag".tar.gz release/s5m-server-source-manifest.json --clobber
+          else
+            gh release create "$tag" release/s5m-server-"$tag".tar.gz release/s5m-server-source-manifest.json \
+              --title "$tag" \
+              --notes "Immutable S5M-Server source release. Verify the manifest commit SHA, server tree SHA, and archive SHA-256 before consuming this artifact."
+          fi
