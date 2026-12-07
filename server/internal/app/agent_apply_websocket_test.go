@@ -52,6 +52,7 @@ func TestAgentWebSocketDurablyAcknowledgesApplyBeforeReply(t *testing.T) {
 func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *testing.T) {
 	app, machineCode, token := websocketTestApp(t)
 	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\n"); err != nil { t.Fatal(err) }
+	if _, err := app.store.PrepareAgentApplySnapshot(context.Background(), machineCode, "stable-pending-request", "mixed-port: 7890\n", "", "{}"); err != nil { t.Fatal(err) }
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
 	defer server.Close()
 	header := http.Header{}
@@ -121,6 +122,7 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 	}
 
 	if err:=app.store.SaveNodeConfig(machineCode,"mixed-port: 7891\n");err!=nil{t.Fatal(err)}
+	if _,err:=app.store.PrepareAgentApplySnapshot(context.Background(),machineCode,"failed-apply-request","mixed-port: 7891\n","","{}");err!=nil{t.Fatal(err)}
 	conn=dial()
 	failed:=request(conn,"failed-apply-request","")
 	if failed["type"]!="config.sync" || failed["config_generation"]!=float64(2) {
@@ -173,4 +175,30 @@ func TestAgentWebSocketKeepsBootstrapUntilInitialPolicyIsSaved(t *testing.T) {
 	if response["type"]!="error"||!strings.Contains(message,"保持 Bootstrap Direct"){t.Fatalf("Agent without approved policy must remain Bootstrap Direct: %#v",response)}
 	stored,err:=app.store.GetNodeConfig(machineCode);if err!=nil{t.Fatal(err)}
 	if stored!=nil{t.Fatalf("WebSocket config request must not auto-create managed YAML: %+v",stored)}
+}
+
+
+func TestAgentWebSocketConfigRequestCannotCreateApplyTransaction(t *testing.T) {
+	app, machineCode, token := websocketTestApp(t)
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\\n"); err != nil { t.Fatal(err) }
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil { t.Fatal(err) }
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3*time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil { t.Fatal(err) }
+	if err := conn.WriteJSON(map[string]string{"type":"config.request","id":"unapproved-request","config_sha256":"","smartdns_config_sha256":""}); err != nil { t.Fatal(err) }
+	var response map[string]any
+	if err := conn.ReadJSON(&response); err != nil { t.Fatal(err) }
+	message, _ := response["message"].(string)
+	if response["type"] != "error" || !strings.Contains(message, "管理员显式批准") {
+		t.Fatalf("config.request without pending approval must fail closed: %#v", response)
+	}
+	pending, err := app.store.PendingAgentApplySnapshot(context.Background(), machineCode)
+	if err != nil { t.Fatal(err) }
+	if pending != nil { t.Fatalf("config.request unexpectedly created a pending Apply transaction: %+v", pending) }
 }
