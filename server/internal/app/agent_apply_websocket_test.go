@@ -274,3 +274,27 @@ func TestAgentWebSocketPolicyReviewCancelsPendingApplySnapshot(t *testing.T) {
 		t.Fatalf("fresh Apply must advance beyond cancelled generation: stale=%+v fresh=%+v", stale, fresh)
 	}
 }
+
+
+func TestAgentPolicyReviewCancelsAcknowledgedApplyAwaitingActivation(t *testing.T) {
+	app, machineCode, _ := websocketTestApp(t)
+	ctx := context.Background()
+	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "acked-before-review", "mixed-port: 7890\n", "", "{}")
+	if err != nil {
+		t.Fatalf("prepare Apply snapshot: %v", err)
+	}
+	if err := app.store.AckAgentApply(ctx, machineCode, snapshot.RequestID, snapshot.Generation,
+		"applied", snapshot.SHA256, snapshot.SmartDNSSHA256, "none", "runtime applied"); err != nil {
+		t.Fatalf("persist Apply ACK before activation: %v", err)
+	}
+	if err := app.store.SetAgentPolicyReview(machineCode, "proxy authorization changed"); err != nil {
+		t.Fatalf("mark policy review: %v", err)
+	}
+	terminal, err := app.store.AgentApplyTransactionByRequestID(ctx, machineCode, snapshot.RequestID)
+	if err != nil || terminal == nil || terminal.State != "failed" || terminal.RollbackState != "cancelled" {
+		t.Fatalf("unactivated ACK must be invalidated by policy review: terminal=%+v err=%v", terminal, err)
+	}
+	if err := app.store.ActivateAgentApply(ctx, machineCode, snapshot.RequestID, snapshot.Generation, snapshot.SHA256, snapshot.SmartDNSSHA256); err == nil {
+		t.Fatal("cancelled Apply must not be accepted as Activated")
+	}
+}
