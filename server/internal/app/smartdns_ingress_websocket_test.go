@@ -48,8 +48,8 @@ func TestAgentWebSocketRejectsPerClientConfigWithoutFreshIngressAttestation(t *t
 	if err := conn.ReadJSON(&response); err != nil {
 		t.Fatalf("read rejected config response: %v", err)
 	}
-	if response["type"] != "error" || !strings.Contains(response["message"].(string), "DNS ingress") {
-		t.Fatalf("per-client config must fail closed without ingress attestation: %#v", response)
+	if response["type"] != "config.not_approved" {
+		t.Fatalf("config.request without an administrator-approved snapshot must not build or deliver per-client policy: %#v", response)
 	}
 }
 
