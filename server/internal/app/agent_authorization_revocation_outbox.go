@@ -139,9 +139,10 @@ func (s *Store) ClaimAgentAuthorizationRevocations(ctx context.Context, machineC
 			       last_attempt_at = CURRENT_TIMESTAMP,
 			       next_attempt_at = CURRENT_TIMESTAMP + (? * INTERVAL '1 second')
 			 WHERE event_id = ?::uuid
+			   AND machine_code = ?
 			   AND delivery_state = 'pending'
 			RETURNING delivery_attempts, lease_expires_at
-		`, token, leaseDuration.Seconds(), leaseDuration.Seconds(), item.event.EventID).Scan(&item.event.DeliveryAttempts, &item.event.LeaseExpiresAt)
+		`, token, leaseDuration.Seconds(), leaseDuration.Seconds(), item.event.EventID, machineCode).Scan(&item.event.DeliveryAttempts, &item.event.LeaseExpiresAt)
 		if err != nil {
 			return nil, fmt.Errorf("写入撤权事件租约失败: %w", err)
 		}
