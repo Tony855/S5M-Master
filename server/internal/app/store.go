@@ -1134,11 +1134,15 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 	defer tx.Rollback()
 	var agentID string
 	if err := tx.QueryRowContext(ctx, `
-		INSERT INTO agent_identities(machine_code) VALUES($1)
-		ON CONFLICT(machine_code) DO UPDATE SET machine_code=EXCLUDED.machine_code
-		RETURNING agent_id::text
+		SELECT agent_id::text
+		  FROM agent_identities
+		 WHERE machine_code=$1 AND registered_at IS NOT NULL
+		 FOR UPDATE
 	`, machineCode).Scan(&agentID); err != nil {
-		return nil, fmt.Errorf("锁定 Agent 稳定身份失败: %w", err)
+		if err == sql.ErrNoRows {
+			return nil, fmt.Errorf("Agent 未完成注册，拒绝创建 Apply 快照")
+		}
+		return nil, fmt.Errorf("锁定已注册 Agent 稳定身份失败: %w", err)
 	}
 	var existing AgentApplySnapshot
 	err = tx.QueryRowContext(ctx, `
