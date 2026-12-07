@@ -40,10 +40,13 @@ if [ -n "${MOCK_MIHOMO_OBSERVED:-}" ]; then
 fi
 if [ -n "${MOCK_MIHOMO_LOCK:-}" ]; then
   if ! mkdir "$MOCK_MIHOMO_LOCK" 2>/dev/null; then
+    printf 'pid=%s event=overlap\n' "$" >>"${MOCK_MIHOMO_TRACE:-/dev/stderr}"
     touch "$MOCK_MIHOMO_OVERLAP"
     exit 99
   fi
+  printf 'pid=%s event=enter\n' "$" >>"${MOCK_MIHOMO_TRACE:-/dev/stderr}"
   sleep 1
+  printf 'pid=%s event=leave\n' "$" >>"${MOCK_MIHOMO_TRACE:-/dev/stderr}"
   rmdir "$MOCK_MIHOMO_LOCK"
 fi
 exit "${MOCK_MIHOMO_EXIT:-0}"
@@ -67,6 +70,7 @@ run_bootstrap() {
     MOCK_MIHOMO_OBSERVED="$observed" \
     MOCK_MIHOMO_LOCK="${MOCK_MIHOMO_LOCK:-}" \
     MOCK_MIHOMO_OVERLAP="${MOCK_MIHOMO_OVERLAP:-}" \
+    MOCK_MIHOMO_TRACE="${MOCK_MIHOMO_TRACE:-}" \
     sh "$BOOTSTRAP"
 }
 
@@ -154,13 +158,25 @@ concurrent="$tmp/concurrent"
 mkdir -p "$concurrent"
 mock_lock="$tmp/mock-mihomo.lock"
 mock_overlap="$tmp/mock-mihomo.overlap"
-MOCK_MIHOMO_LOCK="$mock_lock" MOCK_MIHOMO_OVERLAP="$mock_overlap" run_bootstrap "$concurrent" 0 0 &
+mock_trace="$tmp/mock-mihomo.trace"
+: >"$mock_trace"
+MOCK_MIHOMO_LOCK="$mock_lock" MOCK_MIHOMO_OVERLAP="$mock_overlap" MOCK_MIHOMO_TRACE="$mock_trace" run_bootstrap "$concurrent" 0 0 &
 pid1=$!
-MOCK_MIHOMO_LOCK="$mock_lock" MOCK_MIHOMO_OVERLAP="$mock_overlap" run_bootstrap "$concurrent" 0 0 &
+MOCK_MIHOMO_LOCK="$mock_lock" MOCK_MIHOMO_OVERLAP="$mock_overlap" MOCK_MIHOMO_TRACE="$mock_trace" run_bootstrap "$concurrent" 0 0 &
 pid2=$!
+set +e
 wait "$pid1"
+status1=$?
 wait "$pid2"
-test ! -e "$mock_overlap"
+status2=$?
+set -e
+if [ "$status1" -ne 0 ] || [ "$status2" -ne 0 ] || [ -e "$mock_overlap" ]; then
+  echo "concurrent MMDB bootstrap failed: pid1=$pid1 status1=$status1 pid2=$pid2 status2=$status2" >&2
+  cat "$mock_trace" >&2 || true
+  find "$concurrent" -maxdepth 2 -type f -o -type d >&2 || true
+  cat "$concurrent/mmdb-bootstrap.status" >&2 || true
+  exit 1
+fi
 test ! -d "$concurrent/.mmdb-bootstrap.lock"
 assert_state "$concurrent" ready
 [[ "$(cat "$concurrent/Country.mmdb")" == new-db ]]
