@@ -2489,7 +2489,10 @@ func (a *App) handleAgentRegister(w http.ResponseWriter, r *http.Request) {
 	claims := jwt.MapClaims{"sub": in.MachineCode, "role": "agent", "ver": version}
 	token, _ := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(a.jwtKey)
 	// The recovery bearer is returned only during registration. The database
-	// stores its SHA-256 digest, never the raw credential.
+	// stores its SHA-256 digest, never the raw credential; intermediaries must
+	// not cache the response containing either credential.
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
 	writeJSON(w, 200, map[string]string{"message": "注册成功", "token": token, "recovery_ticket": recoveryTicket})
 }
 
