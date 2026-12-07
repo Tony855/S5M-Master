@@ -290,3 +290,47 @@ historical upgrade/failure tests, revoke/Apply/Activated race and N:M pressure
 tests, and a real cross-repository WebSocket + runtime E2E that proves replay,
 isolation, ACK durability, restart safety, and exact recovery. Neither PR may
 be merged or marked ready until all gates pass on coordinated current heads.
+
+
+## Transport integration audit (2026-12-07, coordinated PR heads e46f83d6 / 332c6674)
+
+The current Agent WebSocket client uses a sequential request/response protocol:
+heartbeat -> heartbeat ACK -> config request -> one config response -> command
+request -> one command response -> optional command ACK -> sleep/repeat. The
+Master handler mirrors this by processing each received frame and writing the
+corresponding response. This matters for revocation delivery: an unsolicited
+server push can arrive while the Agent is decoding a heartbeat ACK, config
+response, or command response. Those typed decoders currently expect the
+corresponding response type and will reject an interleaved revocation event.
+
+Therefore the event implementation must not simply add a server-side
+WriteJSON(authorization_revoked) call. Before enabling delivery, introduce a
+single typed WebSocket frame dispatcher on the Agent that can safely consume
+and process authorization_revoked while waiting for any ordinary response,
+then continue waiting for the original response without losing or reordering
+it. Alternatively, explicitly define a single serialized poll/response slot
+for revocation and prove its latency bound; do not mix unsolicited writes with
+existing response writes. The Master must serialize all writes per connection
+and preserve the per-Agent command/session lock ordering already used by
+heartbeat, config, command ACK, session replacement, and credential revocation.
+
+The dispatcher must validate the full event envelope (protocol version, UUIDs,
+stable Agent identity, positive epoch, authorization revision, sorted unique
+positive proxy IDs, action, timestamp bounds), reject duplicate JSON keys and
+unknown fields, and bind the event to the active connection generation. It must
+persist the fence before any response ACK. A stale connection must never ACK an
+event on behalf of the current session.
+
+The server-side delivery transaction must atomically claim or lease one
+unacknowledged event for the authenticated agent_id, write it through the
+connection's serialized writer, and release/retry the lease on disconnect or
+write failure. Delivery is at-least-once; event ID + epoch make Agent handling
+idempotent. ACK persistence must lock the same stable Agent identity and event
+row, validate exact event ID/epoch/identity and the capability-specific
+isolation receipt, then store the immutable ACK payload and acknowledged time.
+A successful socket write is not delivery acknowledgement.
+
+No implementation or test result is implied by this transport audit. It adds a
+specific integration constraint to the existing contract so the Master and
+Agent changes can be implemented together without introducing concurrent
+WebSocket reader/writer races or silently dropping ordinary responses.
