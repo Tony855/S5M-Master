@@ -507,3 +507,14 @@ capability-specific probes. Gate 1 remains open until these pieces are
 implemented and exercised in cross-repository runtime tests. The ordinary
 WebSocket reader/writer must still be made safe for the active-session
 delivery path; it must not be bypassed with concurrent writes.
+
+## Recovery transport persistence schema (2026-12-07)
+
+The Master repository adds migration `00007_agent_authorization_recovery_transport.sql` as the persistence foundation for the recovery-only transport:
+
+- `agent_authorization_recovery_tickets` stores one active ticket generation per stable Agent identity, only as a 32-byte SHA-256 digest. Consumed and revoked generations remain auditable; the raw ticket must never be stored in PostgreSQL or returned again after enrollment.
+- The revocation outbox gains authorization revision, lease token/expiry, attempt counters and scheduling timestamps so a future worker can claim pending events with bounded leases and replay expired claims.
+- The outbox gains canonical ACK payload, SHA-256 digest and receipt timestamp columns. Existing legacy acknowledged rows are intentionally retained without fabricated receipt payloads; only new ACK handling may populate the immutable receipt tuple.
+- Partial indexes support due-event and expired-lease scans. Lease ownership is represented by a fresh opaque UUID, not by a process name.
+
+This migration is a schema foundation, not a claim that recovery transport is operational. Ticket issuance/rotation, atomic lease claim and retry, recovery-only endpoint authorization, ACK canonicalization/verification, exact Agent identity and authorization-revision matching, and Agent-side isolation receipts remain implementation and test gates. The Agent repository does not receive this Master database migration: it must persist the raw ticket in its own root-owned protected file and maintain its durable local revocation latch independently.
