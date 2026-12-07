@@ -532,6 +532,17 @@ schema beyond the earlier 00006-only checkpoint:
 - The Master database now has generation-scoped revocation-only ticket hashes
   with active/consumed/revoked states and a one-active-ticket constraint.
 
+A further source audit found an additional revoke-path gap: `ReplaceProxyAgentBindings`
+and `ReplaceProxyAgentBindingsBatch` advance `authorization_revision` for old
+and new identities, but do not append a revocation outbox event for an Agent
+whose previously active proxy grant is removed. The revision bump alone does
+not stop an already-Activated runtime. A grant-set reduction must atomically
+snapshot the removed proxy IDs, increment that Agent's revoke epoch, append an
+outbox event, and invalidate pending/not-yet-activated Apply state. Newly added
+grants should remain a policy-review/new-Apply path rather than being mislabeled
+as revocation. For any removed grant, the current safety contract still fences
+the entire Agent dataplane until an exact replacement Apply is Activated.
+
 These are schema primitives only. The current coordinated PR heads still do
 not implement the corresponding operational protocol:
 
