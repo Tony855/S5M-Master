@@ -9,13 +9,18 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+const agentWSAuthorizationRevocationLeaseDuration = 2 * time.Minute
+
 func (a *App) sendAgentWSAuthorizationRevocation(conn *websocket.Conn, machineCode, requestID string) error {
 	if strings.TrimSpace(requestID) == "" {
 		return fmt.Errorf("authorization revocation poll request ID is required")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	events, err := a.store.ClaimAgentAuthorizationRevocations(ctx, machineCode, 1, 45*time.Second)
+	// The Agent may need up to 45 seconds to observe service-wrapper shutdown.
+	// Keep a larger lease so a valid isolation receipt is not rejected at the
+	// timeout boundary; lost connections remain recoverable after lease expiry.
+	events, err := a.store.ClaimAgentAuthorizationRevocations(ctx, machineCode, 1, agentWSAuthorizationRevocationLeaseDuration)
 	if err != nil {
 		return err
 	}
