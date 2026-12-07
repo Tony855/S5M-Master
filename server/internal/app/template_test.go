@@ -124,10 +124,10 @@ func TestValidateMihomoTemplateRejectsUnsafeDNSAndRoutes(t *testing.T) {
 		yaml string
 	}{
 		{name: "catch all direct", yaml: strings.Replace(defaultMihomoTemplate, "MATCH,REJECT", "MATCH,DIRECT", 1)},
-		{name: "plaintext DNS", yaml: strings.Replace(defaultMihomoTemplate, "https://dns.cloudflare.com/dns-query", "8.8.8.8", 1)},
+		{name: "plaintext DNS", yaml: strings.Replace(defaultMihomoTemplate, "tls://223.5.5.5", "8.8.8.8", 1)},
 		{name: "DNS rules ignored", yaml: strings.Replace(defaultMihomoTemplate, "respect-rules: true", "respect-rules: false", 1)},
 		{name: "unapproved direct", yaml: strings.Replace(defaultMihomoTemplate, "IP-CIDR,223.5.5.5/32,DIRECT,no-resolve", "DOMAIN-SUFFIX,example.com,DIRECT", 1)},
-		{name: "SmartDNS loopback dependency", yaml: strings.Replace(defaultMihomoTemplate, "https://dns.cloudflare.com/dns-query", "127.0.0.1:6053", 1)},
+		{name: "SmartDNS loopback dependency", yaml: strings.Replace(defaultMihomoTemplate, "    - tls://223.5.5.5\n    - tls://223.6.6.6\n  nameserver-policy:", "    - 127.0.0.1:6053\n  nameserver-policy:", 1)},
 		{name: "hostname bootstrap", yaml: strings.Replace(defaultMihomoTemplate, "tls://223.5.5.5", "tls://dns.alidns.com", 1)},
 		{name: "duplicate DNS key", yaml: strings.Replace(defaultMihomoTemplate, "  enable: true", "  enable: true\n  enable: false", 1)},
 		{name: "LAN exposure", yaml: strings.Replace(defaultMihomoTemplate, "allow-lan: false", "allow-lan: true", 1)},
@@ -150,7 +150,7 @@ func TestValidateMihomoTemplateAllowsOnlyEncryptedBootstrapDirect(t *testing.T) 
 }
 
 func TestValidateMihomoTemplateAllowsTrustedLoopbackSmartDNS(t *testing.T) {
-	yml := strings.Replace(defaultMihomoTemplate, "    - tls://223.5.5.5\n    - tls://223.6.6.6\n  nameserver-policy:", "    - 127.0.0.1:6053\n  nameserver-policy:", 1)
+	yml := strings.Replace(defaultMihomoTemplate, "  nameserver:\n    - tls://223.5.5.5\n    - tls://223.6.6.6", "  nameserver:\n    - 127.0.0.1:6053", 1)
 	yml = strings.Replace(yml, "\"geosite:cn\":\n      - tls://223.5.5.5\n      - tls://223.6.6.6", "\"geosite:cn\": 127.0.0.1:6054", 1)
 	if err := validateMihomoTemplate(yml); err != nil {
 		t.Fatalf("trusted loopback SmartDNS listeners should be accepted: %v", err)
