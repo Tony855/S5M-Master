@@ -98,7 +98,7 @@ func TestPostgresMigrationsSerializeConcurrentStartup(t *testing.T) {
 
 	var applied int
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil { t.Fatal(err) }
-	if applied != 7 { t.Fatalf("applied migration count = %d, want exactly 7", applied) }
+	if applied != 8 { t.Fatalf("applied migration count = %d, want exactly 8", applied) }
 
 	// The recovery transport migration must install every durable delivery and
 	// acknowledgement field. A migration-count assertion alone would miss a
