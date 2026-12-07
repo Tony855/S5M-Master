@@ -1425,12 +1425,6 @@ func (s *Store) AgentPolicyReview(machineCode string) (string, error) {
 	return strings.TrimSpace(value), nil
 }
 
-// SetAgentPolicyReview marks an existing policy as requiring explicit review.
-// An empty reason clears the marker after an administrator saves the policy.
-// SetAgentPolicyReviews atomically marks the affected policies and cancels
-// any pending immutable Apply snapshot built from the now-stale authorization.
-// Identity row locks serialize this with PrepareAgentApplySnapshot so a stale
-// transaction cannot be created after the review marker commits.
 // SetAgentPolicyReviews atomically marks affected policies and cancels pending
 // immutable Apply snapshots whenever policy review is or was required. Identity
 // row locks serialize this with PrepareAgentApplySnapshot so a stale transaction
@@ -1514,6 +1508,7 @@ func (s *Store) SetAgentPolicyReviews(reasons map[string]string) error {
 	return nil
 }
 
+// SetAgentPolicyReview is the single-Agent convenience wrapper.
 func (s *Store) SetAgentPolicyReview(machineCode, reason string) error {
 	machineCode = strings.TrimSpace(machineCode)
 	if machineCode == "" || len(machineCode) > 64 {
