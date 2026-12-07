@@ -2652,6 +2652,13 @@ func acknowledgeTestAgentConfig(t *testing.T, conn *websocket.Conn, response map
 		}); err != nil {
 			t.Fatalf("send Activated receipt for %s: %v", applyRequestID, err)
 		}
+		var activatedAck map[string]any
+		if err := conn.ReadJSON(&activatedAck); err != nil {
+			t.Fatalf("read Activated receipt confirmation for %s: %v", applyRequestID, err)
+		}
+		if activatedAck["type"] != "config.activated.acknowledged" || activatedAck["id"] != applyRequestID || activatedAck["ok"] != true {
+			t.Fatalf("invalid Activated receipt confirmation for %s: %#v", applyRequestID, activatedAck)
+		}
 	}
 }
 
