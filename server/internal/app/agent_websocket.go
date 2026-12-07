@@ -1750,7 +1750,7 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 		}); err != nil {
 			return fmt.Errorf("发送配置未变更确认失败: %w", err)
 		}
-		fmt.Printf("agent_ws: config unchanged machine_code=%q request_id=%q generation=%d sha256=%s smartdns_sha256=%s\\n", machineCode, requestID, active.Generation, active.SHA256, active.SmartDNSSHA256)
+		fmt.Printf("agent_ws: config unchanged machine_code=%q request_id=%q generation=%d sha256=%s smartdns_sha256=%s\n", machineCode, requestID, active.Generation, active.SHA256, active.SmartDNSSHA256)
 		return nil
 	}
 
