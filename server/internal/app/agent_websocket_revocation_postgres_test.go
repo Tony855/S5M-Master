@@ -1,0 +1,110 @@
+package app
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/gorilla/websocket"
+)
+
+func TestPostgresAgentWebSocketRevocationPollAndAck(t *testing.T) {
+	store := openIsolatedRevocationTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	const machineCode = "ws-revoke-agent"
+	const secret = "ws-revoke-agent-secret"
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + machineCode: secret}); err != nil {
+		t.Fatalf("seed Agent credential: %v", err)
+	}
+	if _, err := store.EnsureAgentIdentity(ctx, machineCode); err != nil {
+		t.Fatalf("ensure Agent identity: %v", err)
+	}
+	proxy := &Proxy{Name: "ws-revoke-proxy", Type: "socks5", Server: "127.0.0.1",
+		Port: 19081, SourceCIDR: "0.0.0.0/0", Extra: map[string]any{}, Enabled: true}
+	if err := store.CreateProxy(proxy); err != nil {
+		t.Fatalf("create proxy: %v", err)
+	}
+	if err := store.ReplaceProxyAgentBindingsBatch([]int64{proxy.ID}, []string{machineCode}); err != nil {
+		t.Fatalf("grant proxy: %v", err)
+	}
+	if err := store.ReplaceProxyAgentBindingsBatch([]int64{proxy.ID}, nil); err != nil {
+		t.Fatalf("revoke proxy grant: %v", err)
+	}
+
+	app := &App{store: store, jwtKey: []byte("test-revocation-ws-key")}
+	sum := sha256.Sum256([]byte(secret))
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub": machineCode, "role": "agent", "ver": hex.EncodeToString(sum[:]),
+	}).SignedString(app.jwtKey)
+	if err != nil {
+		t.Fatalf("sign Agent token: %v", err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{"Authorization": []string{"Bearer " + token}}
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil {
+		t.Fatalf("dial Agent WebSocket: %v", err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
+		t.Fatalf("read welcome: payload=%v err=%v", welcome, err)
+	}
+	if err := conn.WriteJSON(map[string]any{"type": "authorization_revocation.poll", "id": "poll-1"}); err != nil {
+		t.Fatalf("send revocation poll: %v", err)
+	}
+	var event map[string]any
+	if err := conn.ReadJSON(&event); err != nil {
+		t.Fatalf("read revocation event: %v", err)
+	}
+	if event["type"] != "authorization_revoked" || event["id"] != "poll-1" ||
+		event["machine_code"] != machineCode {
+		t.Fatalf("unexpected revocation event: %#v", event)
+	}
+	eventID, _ := event["event_id"].(string)
+	agentID, _ := event["agent_id"].(string)
+	leaseToken, _ := event["revocation_lease_token"].(string)
+	epoch, _ := event["revoke_epoch"].(float64)
+	revision, _ := event["authorization_revision"].(float64)
+	proof := sha256.Sum256([]byte("integration-test-isolation-proof"))
+	if eventID == "" || agentID == "" || leaseToken == "" || epoch < 1 || revision < 1 {
+		t.Fatalf("revocation event omitted required identity/lease fields: %#v", event)
+	}
+	if err := conn.WriteJSON(map[string]any{
+		"type": "authorization_revocation.ack", "id": "ack-1",
+		"revocation_lease_token": leaseToken, "revocation_event_id": eventID,
+		"revocation_agent_id": agentID, "revoke_epoch": int64(epoch),
+		"authorization_revision": int64(revision), "isolated": true,
+		"isolation_sha256": hex.EncodeToString(proof[:]),
+	}); err != nil {
+		t.Fatalf("send revocation ACK: %v", err)
+	}
+	var ack map[string]any
+	if err := conn.ReadJSON(&ack); err != nil {
+		t.Fatalf("read revocation ACK confirmation: %v", err)
+	}
+	if ack["type"] != "authorization_revocation.acknowledged" || ack["id"] != "ack-1" ||
+		ack["event_id"] != eventID || ack["ok"] != true {
+		t.Fatalf("unexpected revocation ACK confirmation: %#v", ack)
+	}
+	var state string
+	var ackPayload string
+	if err := store.db.QueryRowContext(ctx,
+		"SELECT delivery_state, ack_payload::text FROM agent_authorization_revocation_outbox WHERE event_id=?::uuid",
+		eventID).Scan(&state, &ackPayload); err != nil {
+		t.Fatalf("read persisted ACK: %v", err)
+	}
+	if state != "acknowledged" || ackPayload == "" {
+		t.Fatalf("outbox state=%q ack_payload=%q; expected durable acknowledgement", state, ackPayload)
+	}
+}
