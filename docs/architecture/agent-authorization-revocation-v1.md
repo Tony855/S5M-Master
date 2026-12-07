@@ -535,9 +535,14 @@ schema beyond the earlier 00006-only checkpoint:
 These are schema primitives only. The current coordinated PR heads still do
 not implement the corresponding operational protocol:
 
-- The revoke transaction does not yet populate a meaningful authorization
-  revision in each outbox event; the migration default of zero is not proof of
-  revision fencing.
+- `DeleteAgentBinding` now increments `agent_identities.authorization_revision`
+  while the stable identity row is locked and inserts that returned revision
+  into the outbox row in the same transaction as credential deletion, grant
+  revocation, revoke-epoch increment, and pending Apply invalidation. This
+  closes the earlier zero-default-only concern for this credential-deletion
+  path. It does not yet establish revision fencing across every grant-replacement,
+  re-enrollment, recovery-ticket, and Apply/Activated transition; those paths
+  still need one stable-identity serialization contract and race tests.
 - No Master WebSocket claim/lease/replay sender consumes pending outbox rows;
   no authenticated ACK handler validates and persists the immutable receipt.
 - No enrollment path provisions a revocation-only ticket to a root-owned Agent
