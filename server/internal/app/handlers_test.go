@@ -228,6 +228,14 @@ func TestCreateProxyPersistsIndependentRuleMode(t *testing.T) {
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 	app := &App{store: store}
+	// Legacy machine_code is now an explicit Agent grant; seed the registered
+	// identity and dedicated credential before creating this proxy.
+	if err := store.UpdateSettings(map[string]string{"agent_machine_node-rule": "test-token-node-rule"}); err != nil {
+		t.Fatalf("seed Agent credential: %v", err)
+	}
+	if _, err := store.db.Exec(`INSERT INTO agent_identities(machine_code) VALUES (?) ON CONFLICT(machine_code) DO NOTHING`, "node-rule"); err != nil {
+		t.Fatalf("seed Agent identity: %v", err)
+	}
 	body := `{"name":"strict-rule-proxy","mode":"rule","type":"socks5","server":"192.0.2.55","port":1080,"machine_code":"node-rule","enabled":true,"source_cidr":"0.0.0.0/0"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/proxies", strings.NewReader(body))
 	rec := httptest.NewRecorder()
