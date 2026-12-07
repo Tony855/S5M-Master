@@ -41,10 +41,10 @@ func TestAgentWebSocketDurablyAcknowledgesApplyBeforeReply(t *testing.T) {
 		ack["config_generation"]!=float64(snapshot.Generation) {
 		t.Fatalf("unexpected Apply ACK response: %#v",ack)
 	}
-	active, err := app.store.LatestAcknowledgedAgentApplySnapshot(ctx,machineCode)
+	terminal, err := app.store.AgentApplyTransactionByRequestID(ctx, machineCode, snapshot.RequestID)
 	if err != nil { t.Fatal(err) }
-	if active==nil || active.Generation!=snapshot.Generation || active.SHA256!=snapshot.SHA256 {
-		t.Fatalf("Master replied before durable Apply ACK was visible: %+v",active)
+	if terminal==nil || terminal.State!="acknowledged" || terminal.Generation!=snapshot.Generation || terminal.SHA256!=snapshot.SHA256 {
+		t.Fatalf("Master replied before durable Apply ACK was visible: %+v",terminal)
 	}
 }
 
