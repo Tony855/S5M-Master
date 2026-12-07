@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"sync"
+	"strings"
 	"testing"
 	"time"
 
@@ -155,4 +156,142 @@ func TestPostgresProxyAgentBindingBatchConcurrency(t *testing.T) {
 	if grantedAgents < 1 || grantedAgents > 2 {
 		t.Fatalf("final grant set leaked across Agents: %d Agents have grants, want the last atomic batch's 1-2 Agents", grantedAgents)
 	}
+}
+
+
+// TestPostgresProxyAgentBindingConcurrentRevokeReregister races grant writers
+// against credential deletion and authenticated re-registration. The grant
+// transaction must serialize on the credential row: a grant committed before
+// deletion is revoked by that deletion; a grant arriving after deletion must
+// fail closed. Re-registration must never resurrect revoked historical edges.
+func TestPostgresProxyAgentBindingConcurrentRevokeReregister(t *testing.T) {
+	adminURL := os.Getenv("S5M_TEST_DATABASE_URL")
+	appURLRaw := os.Getenv("S5M_TEST_APP_DATABASE_URL")
+	if adminURL == "" || appURLRaw == "" {
+		t.Skip("PostgreSQL revoke/re-register stress test requires S5M_TEST_DATABASE_URL and S5M_TEST_APP_DATABASE_URL")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	admin, err := sql.Open("pgx", adminURL)
+	if err != nil { t.Fatal(err) }
+	defer admin.Close()
+	if err := admin.PingContext(ctx); err != nil { t.Fatal(err) }
+
+	appURL, err := url.Parse(appURLRaw)
+	if err != nil || appURL.User == nil { t.Fatalf("invalid S5M_TEST_APP_DATABASE_URL: %v", err) }
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil { t.Fatal(err) }
+	databaseName := "s5m_revoke_stress_" + hex.EncodeToString(suffix[:])
+	quotedDatabase := pgx.Identifier{databaseName}.Sanitize()
+	quotedOwner := pgx.Identifier{appURL.User.Username()}.Sanitize()
+	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+quotedDatabase+" OWNER "+quotedOwner); err != nil { t.Fatal(err) }
+	defer func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cleanupCancel()
+		_, _ = admin.ExecContext(cleanupCtx, "DROP DATABASE IF EXISTS "+quotedDatabase+" WITH (FORCE)")
+	}()
+
+	appURL.Path = "/" + databaseName
+	store, err := OpenStore(appURL.String())
+	if err != nil { t.Fatalf("OpenStore on isolated PostgreSQL database: %v", err) }
+	defer store.db.Close()
+
+	const machineCode = "pg-revoke-reregister-agent"
+	if err := store.UpdateSettings(map[string]string{"agent_machine_"+machineCode:"initial-stress-token"}); err != nil {
+		t.Fatalf("seed Agent credential: %v", err)
+	}
+	if _, err := store.EnsureAgentIdentity(ctx, machineCode); err != nil { t.Fatalf("register Agent: %v", err) }
+
+	proxyIDs := make([]int64, 0, 3)
+	for i := 0; i < 3; i++ {
+		proxy := &Proxy{Name:fmt.Sprintf("pg-revoke-stress-%d", i), Type:"socks5", Server:"127.0.0.1", Port:12080+i, SourceCIDR:"0.0.0.0/0", Extra:map[string]any{}, Enabled:true}
+		if err := store.CreateProxy(proxy); err != nil { t.Fatalf("CreateProxy %d: %v", i, err) }
+		proxyIDs = append(proxyIDs, proxy.ID)
+	}
+	if err := store.ReplaceProxyAgentBindingsBatch(proxyIDs, []string{machineCode}); err != nil {
+		t.Fatalf("seed initial grants: %v", err)
+	}
+
+	const grantWorkers = 8
+	const grantIterations = 24
+	const revokeIterations = 12
+	start := make(chan struct{})
+	errs := make(chan error, grantWorkers+1)
+	var wg sync.WaitGroup
+	for worker := 0; worker < grantWorkers; worker++ {
+		worker := worker
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for iteration := 0; iteration < grantIterations; iteration++ {
+				if err := store.ReplaceProxyAgentBindingsBatch(proxyIDs, []string{machineCode}); err != nil {
+					// Revocation intentionally removes the credential while grant
+					// workers are running. Only that expected fail-closed outcome
+					// is tolerated; SQL/deadlock/transaction failures are surfaced.
+					if !strings.Contains(err.Error(), "未注册或已删除") && !strings.Contains(err.Error(), "未注册，拒绝授权") {
+						errs <- fmt.Errorf("grant worker %d iteration %d: %w", worker, iteration, err)
+						return
+					}
+				}
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		<-start
+		for iteration := 0; iteration < revokeIterations; iteration++ {
+			if err := store.DeleteAgentBinding(machineCode); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				errs <- fmt.Errorf("revoke iteration %d: %w", iteration, err)
+				return
+			}
+			if err := store.UpdateSettings(map[string]string{"agent_machine_"+machineCode:fmt.Sprintf("stress-token-%d", iteration)}); err != nil {
+				errs <- fmt.Errorf("recreate credential iteration %d: %w", iteration, err)
+				return
+			}
+			if _, err := store.EnsureAgentIdentity(ctx, machineCode); err != nil {
+				errs <- fmt.Errorf("re-register iteration %d: %w", iteration, err)
+				return
+			}
+		}
+	}()
+	close(start)
+
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("concurrent grant/revoke/re-register operations exceeded the PostgreSQL stress deadline")
+	}
+	close(errs)
+	for err := range errs { t.Errorf("concurrent revoke/re-register stress: %v", err) }
+
+	// Establish a deterministic final revoked state after all races have ended.
+	if err := store.UpdateSettings(map[string]string{"agent_machine_"+machineCode:"final-revoke-token"}); err != nil {
+		t.Fatalf("restore final credential before revoke: %v", err)
+	}
+	if _, err := store.EnsureAgentIdentity(ctx, machineCode); err != nil { t.Fatalf("final pre-revoke registration: %v", err) }
+	if err := store.DeleteAgentBinding(machineCode); err != nil { t.Fatalf("final revoke: %v", err) }
+	active, err := store.ListActiveProxyIDsForAgent(machineCode)
+	if err != nil { t.Fatalf("read grants after final revoke: %v", err) }
+	if len(active) != 0 { t.Fatalf("revoked Agent retained active proxy grants: %v", active) }
+
+	// A later authenticated registration reuses the stable identity but must
+	// not inherit any previously revoked proxy grant.
+	if err := store.UpdateSettings(map[string]string{"agent_machine_"+machineCode:"final-reregister-token"}); err != nil {
+		t.Fatalf("seed re-registration credential: %v", err)
+	}
+	if _, err := store.EnsureAgentIdentity(ctx, machineCode); err != nil { t.Fatalf("final re-register: %v", err) }
+	active, err = store.ListActiveProxyIDsForAgent(machineCode)
+	if err != nil { t.Fatalf("read grants after re-registration: %v", err) }
+	if len(active) != 0 { t.Fatalf("re-registered Agent inherited revoked grants: %v", active) }
+	if err := store.ReplaceProxyAgentBindingsBatch(proxyIDs, []string{machineCode}); err != nil {
+		t.Fatalf("explicitly grant after fresh registration: %v", err)
+	}
+	active, err = store.ListActiveProxyIDsForAgent(machineCode)
+	if err != nil { t.Fatalf("read explicit post-registration grants: %v", err) }
+	if len(active) != len(proxyIDs) { t.Fatalf("explicit post-registration grants = %v, want %v", active, proxyIDs) }
 }
