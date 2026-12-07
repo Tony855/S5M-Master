@@ -229,6 +229,14 @@ func TestProxyAgentGrantRequiresCompletedRegistration(t *testing.T) {
 	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{code}); err != nil {
 		t.Fatalf("registered Agent was not eligible for proxy authorization: %v", err)
 	}
+	active, err := store.PrepareAgentApplySnapshot(context.Background(), code, "revoke-active-apply", "mixed-port: 7888\n", "", "{}")
+	if err != nil || active == nil { t.Fatalf("prepare active snapshot before revoke: active=%+v err=%v", active, err) }
+	if err := store.AckAgentApply(context.Background(), code, active.RequestID, active.Generation, "applied", active.SHA256, "", "none", "active before revoke"); err != nil {
+		t.Fatalf("ACK active snapshot before revoke: %v", err)
+	}
+	if err := store.ActivateAgentApply(context.Background(), code, active.RequestID, active.Generation, active.SHA256, ""); err != nil {
+		t.Fatalf("activate snapshot before revoke: %v", err)
+	}
 	pending, err := store.PrepareAgentApplySnapshot(context.Background(), code, "revoke-pending-apply", "mixed-port: 7890\n", "", "{}")
 	if err != nil || pending == nil {
 		t.Fatalf("prepare pending snapshot before revoke: pending=%+v err=%v", pending, err)
@@ -254,6 +262,16 @@ func TestProxyAgentGrantRequiresCompletedRegistration(t *testing.T) {
 	}
 	if err := store.ValidateProxyAgentCodes([]string{code}); err != nil {
 		t.Fatalf("re-registered Agent remained ineligible for grants: %v", err)
+	}
+	if latest, err := store.LatestAcknowledgedAgentApplySnapshot(context.Background(), code); err != nil || latest != nil {
+		t.Fatalf("previous registration's activated snapshot became active after re-registration: latest=%+v err=%v", latest, err)
+	}
+	if stale, err := store.AgentApplyTransactionByRequestID(context.Background(), code, "revoke-active-apply"); err != nil || stale != nil {
+		t.Fatalf("previous registration's transaction remained visible to the new registration: stale=%+v err=%v", stale, err)
+	}
+	next, err := store.PrepareAgentApplySnapshot(context.Background(), code, "post-reregister-apply", "mixed-port: 7892\n", "", "{}")
+	if err != nil || next == nil || next.Generation <= pending.Generation {
+		t.Fatalf("new registration could not create a fresh generation: next=%+v err=%v", next, err)
 	}
 }
 
