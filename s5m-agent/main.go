@@ -2765,8 +2765,10 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			// Compatibility with older controllers where transport and transaction IDs matched.
 			applyRequestID = configRequestID
 		}
-		if err := validateAgentConfigGenerationForLifecycle(configResponse.ConfigGeneration); err != nil {
-			return recordAgentConfigSyncFailure(err)
+		if configResponse.Type != "config.not_approved" {
+			if err := validateAgentConfigGenerationForLifecycle(configResponse.ConfigGeneration); err != nil {
+				return recordAgentConfigSyncFailure(err)
+			}
 		}
 
 		sendConfigACK := func(applyState, appliedHash, smartDNSAppliedHash, rollbackState, message string) error {
@@ -2799,6 +2801,13 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			return nil
 		}
 		switch configResponse.Type {
+		case "config.not_approved":
+			// No approved transaction is an expected state for bootstrap or an
+			// Agent waiting for an administrator's explicit Apply. Keep running
+			// the last known-good configuration and continue heartbeats.
+			if strings.TrimSpace(configResponse.Message) != "" {
+				fmt.Printf("[agent] configuration not approved by Master: %s\\n", strings.TrimSpace(configResponse.Message))
+			}
 		case "config.acknowledged":
 			lifecycleState, stateErr := readAgentRuntimeLifecycleState()
 			if stateErr != nil || lifecycleState.Mode != agentRuntimeManagedPending ||
