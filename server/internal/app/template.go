@@ -219,6 +219,9 @@ func validateMihomoTemplateSecurity(cfg map[string]any) error {
 			}
 		}
 	}
+	if err := validateMihomoProxyGroups(cfg); err != nil {
+		return err
+	}
 	rules, ok := cfg["rules"].([]any)
 	if !ok || len(rules) == 0 {
 		return fmt.Errorf("安全模板必须包含非空 rules 数组")
@@ -248,6 +251,56 @@ func validateMihomoTemplateSecurity(cfg map[string]any) error {
 				strings.EqualFold(strings.TrimSpace(parts[1]), "bind.v2net.cc")
 			if !allowedBootstrap && !allowedController {
 				return fmt.Errorf("rules[%d] 存在未授权 DIRECT；仅允许精确控制端域名和指定 DoT bootstrap IP 例外", i)
+			}
+		}
+	}
+	return nil
+}
+
+
+// validateMihomoProxyGroups rejects DIRECT as a proxy-group member. A rule can
+// target a named group rather than DIRECT while that group (or a nested group)
+// still selects DIRECT, bypassing the explicit rule-target check above. Reject
+// the primitive at every group depth so no rule can indirectly select it.
+func validateMihomoProxyGroups(cfg map[string]any) error {
+	raw, exists := cfg["proxy-groups"]
+	if !exists {
+		return nil
+	}
+	groups, ok := raw.([]any)
+	if !ok {
+		return fmt.Errorf("proxy-groups 必须是数组")
+	}
+	seenNames := make(map[string]struct{}, len(groups))
+	for i, rawGroup := range groups {
+		group, ok := rawGroup.(map[string]any)
+		if !ok {
+			return fmt.Errorf("proxy-groups[%d] 必须是对象", i)
+		}
+		name, ok := group["name"].(string)
+		if !ok || strings.TrimSpace(name) == "" {
+			return fmt.Errorf("proxy-groups[%d].name 必须是非空字符串", i)
+		}
+		name = strings.TrimSpace(name)
+		if _, exists := seenNames[name]; exists {
+			return fmt.Errorf("proxy-groups 存在重复名称 %q", name)
+		}
+		seenNames[name] = struct{}{}
+		membersRaw, exists := group["proxies"]
+		if !exists {
+			continue
+		}
+		members, ok := membersRaw.([]any)
+		if !ok {
+			return fmt.Errorf("proxy-groups[%d].proxies 必须是数组", i)
+		}
+		for j, rawMember := range members {
+			member, ok := rawMember.(string)
+			if !ok || strings.TrimSpace(member) == "" {
+				return fmt.Errorf("proxy-groups[%d].proxies[%d] 必须是非空字符串", i, j)
+			}
+			if strings.EqualFold(strings.TrimSpace(member), "DIRECT") {
+				return fmt.Errorf("proxy-groups[%d] (%s) 包含 DIRECT 成员，可能通过规则间接绕过出口限制", i, name)
 			}
 		}
 	}
