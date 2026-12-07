@@ -224,7 +224,7 @@ func (s *Store) ListProxiesWithAgentBindings() ([]Proxy, error) {
 	byID := make(map[int64]int, len(proxies))
 	for i := range proxies { proxies[i].MachineCodes = make([]string, 0); byID[proxies[i].ID] = i }
 	if len(proxies) == 0 { return proxies, nil }
-	rows, err := s.db.Query("SELECT b.proxy_id, a.machine_code FROM proxy_agent_bindings b JOIN agent_identities a ON a.agent_id=b.agent_id WHERE b.state='active' ORDER BY b.proxy_id, a.machine_code")
+	rows, err := s.db.Query("SELECT b.proxy_id, a.machine_code FROM proxy_agent_bindings b JOIN agent_identities a ON a.agent_id=b.agent_id WHERE b.state='active' AND a.registered_at IS NOT NULL ORDER BY b.proxy_id, a.machine_code")
 	if err != nil { return nil, err }
 	defer rows.Close()
 	for rows.Next() {
@@ -244,7 +244,7 @@ func (s *Store) ListActiveProxyIDsForAgent(machineCode string) ([]int64, error) 
 		SELECT b.proxy_id
 		  FROM proxy_agent_bindings b
 		  JOIN agent_identities a ON a.agent_id = b.agent_id
-		 WHERE a.machine_code = ? AND b.state = 'active'
+		 WHERE a.machine_code = ? AND b.state = 'active' AND a.registered_at IS NOT NULL
 		 ORDER BY b.proxy_id
 	`, machineCode)
 	if err != nil {
