@@ -2039,6 +2039,22 @@ func TestProxyCRUDMachineCodesCreateAndUpdateSemantics(t *testing.T) {
 	if clearRec.Code != http.StatusOK { t.Fatalf("empty grants update status=%d body=%s", clearRec.Code, clearRec.Body.String()) }
 	ids, err = store.ListActiveProxyIDsForAgent("crud-agent-a")
 	if err != nil || len(ids) != 0 { t.Fatalf("empty machine_codes did not revoke all: %v err=%v", ids, err) }
+
+	// Legacy clients explicitly sending an empty machine_code must also revoke
+	// all grants; omission remains distinct and preserves the current set.
+	regrantBody, _ := json.Marshal(map[string]any{"machine_codes": []string{"crud-agent-a"}})
+	regrantReq := httptest.NewRequest(http.MethodPut, "/api/v1/proxies/"+strconv.FormatInt(proxyID, 10), strings.NewReader(string(regrantBody)))
+	regrantReq.SetPathValue("id", strconv.FormatInt(proxyID, 10))
+	regrantRec := httptest.NewRecorder()
+	app.handleUpdateProxy(regrantRec, regrantReq)
+	if regrantRec.Code != http.StatusOK { t.Fatalf("regrant status=%d body=%s", regrantRec.Code, regrantRec.Body.String()) }
+	legacyEmptyReq := httptest.NewRequest(http.MethodPut, "/api/v1/proxies/"+strconv.FormatInt(proxyID, 10), strings.NewReader(`{"machine_code":""}`))
+	legacyEmptyReq.SetPathValue("id", strconv.FormatInt(proxyID, 10))
+	legacyEmptyRec := httptest.NewRecorder()
+	app.handleUpdateProxy(legacyEmptyRec, legacyEmptyReq)
+	if legacyEmptyRec.Code != http.StatusOK { t.Fatalf("legacy empty machine_code status=%d body=%s", legacyEmptyRec.Code, legacyEmptyRec.Body.String()) }
+	ids, err = store.ListActiveProxyIDsForAgent("crud-agent-a")
+	if err != nil || len(ids) != 0 { t.Fatalf("legacy empty machine_code did not revoke all grants: %v err=%v", ids, err) }
 }
 
 func TestHandleListProxiesSerializesExplicitMachineCodes(t *testing.T) {
