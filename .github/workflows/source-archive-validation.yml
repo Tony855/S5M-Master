@@ -6,7 +6,6 @@ on:
       - "source.zip"
       - "scripts/validate-source-archive.py"
       - "scripts/tests/test-source-archive-validation.py"
-      - ".github/workflows/import-server-source.yml"
       - ".github/workflows/source-archive-validation.yml"
   push:
     branches: [main]
@@ -14,7 +13,6 @@ on:
       - "source.zip"
       - "scripts/validate-source-archive.py"
       - "scripts/tests/test-source-archive-validation.py"
-      - ".github/workflows/import-server-source.yml"
       - ".github/workflows/source-archive-validation.yml"
 
 permissions:
