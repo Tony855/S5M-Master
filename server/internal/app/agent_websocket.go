@@ -549,6 +549,7 @@ type agentWSConnection struct {
 type agentWSMessage struct {
 	Type                    string         `json:"type"`
 	ID                      string         `json:"id,omitempty"`
+	ApplyRequestID          string         `json:"apply_request_id,omitempty"`
 	Status                  map[string]any `json:"status,omitempty"`
 	ConfigHash              string         `json:"config_sha256,omitempty"`
 	SmartDNSHash            string         `json:"smartdns_config_sha256,omitempty"`
@@ -1675,10 +1676,7 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 		return err
 	}
 	if pending != nil {
-		if pending.RequestID != requestID {
-			return fmt.Errorf("Agent 存在未完成 generation=%d 的 Apply；当前 request ID 不匹配，拒绝覆盖", pending.Generation)
-		}
-		return a.sendAgentApplySnapshot(conn, machineCode, pending)
+		return a.sendAgentApplySnapshot(conn, machineCode, requestID, pending)
 	}
 
 	terminal, terminalErr := a.store.AgentApplyTransactionByRequestID(ctx, machineCode, requestID)
@@ -1687,7 +1685,8 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 	}
 	if terminal != nil && (terminal.State == "acknowledged" || terminal.State == "failed") {
 		response := map[string]any{
-			"type": "config.acknowledged", "id": requestID, "config_generation": terminal.Generation,
+			"type": "config.acknowledged", "id": requestID, "apply_request_id": terminal.RequestID,
+			"config_generation": terminal.Generation,
 			"ok": true, "sha256": terminal.SHA256, "smartdns_sha256": terminal.SmartDNSSHA256,
 			"applied_sha256": terminal.AppliedSHA256,
 			"smartdns_applied_sha256": terminal.AppliedSmartDNSSHA256,
@@ -1716,8 +1715,9 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 		clientHash == active.SHA256 && candidate.SHA256 == active.SHA256 &&
 		clientSmartDNSHash == active.SmartDNSSHA256 && candidate.SmartDNSSHA256 == active.SmartDNSSHA256 {
 		if err := writeAgentWSJSON(conn, machineCode, map[string]any{
-			"type": "config.unchanged", "id": requestID, "sha256": active.SHA256,
-			"smartdns_sha256": active.SmartDNSSHA256, "config_generation": active.Generation,
+			"type": "config.unchanged", "id": requestID, "apply_request_id": active.RequestID,
+			"sha256": active.SHA256, "smartdns_sha256": active.SmartDNSSHA256,
+			"config_generation": active.Generation,
 		}); err != nil {
 			return fmt.Errorf("发送配置未变更确认失败: %w", err)
 		}
@@ -1729,7 +1729,7 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 
 // sendAgentApplySnapshot transmits only the exact immutable snapshot previously
 // approved by the administrator. It never recomputes policy or SmartDNS bytes.
-func (a *App) sendAgentApplySnapshot(conn *websocket.Conn, machineCode string, snapshot *AgentApplySnapshot) error {
+func (a *App) sendAgentApplySnapshot(conn *websocket.Conn, machineCode, transportRequestID string, snapshot *AgentApplySnapshot) error {
 	if snapshot == nil || snapshot.Generation == 0 || snapshot.RequestID == "" || snapshot.SHA256 == "" {
 		return fmt.Errorf("Agent pending Apply snapshot identity is invalid")
 	}
@@ -1742,8 +1742,8 @@ func (a *App) sendAgentApplySnapshot(conn *websocket.Conn, machineCode string, s
 		ingressContract = &saved
 	}
 	payload := map[string]any{
-		"type": "config.sync", "id": snapshot.RequestID, "config_generation": snapshot.Generation,
-		"sha256": snapshot.SHA256, "yaml": snapshot.YAML,
+		"type": "config.sync", "id": transportRequestID, "apply_request_id": snapshot.RequestID,
+		"config_generation": snapshot.Generation, "sha256": snapshot.SHA256, "yaml": snapshot.YAML,
 	}
 	if snapshot.SmartDNSSHA256 != "" {
 		payload["smartdns_sha256"] = snapshot.SmartDNSSHA256
@@ -1763,19 +1763,21 @@ func (a *App) sendAgentApplySnapshot(conn *websocket.Conn, machineCode string, s
 }
 
 func (a *App) ackAgentWSApply(machineCode string, msg agentWSMessage) error {
-	if msg.ConfigGeneration == 0 || strings.TrimSpace(msg.ID) == "" {
+	applyRequestID := strings.TrimSpace(msg.ApplyRequestID)
+	if applyRequestID == "" { applyRequestID = strings.TrimSpace(msg.ID) }
+	if msg.ConfigGeneration == 0 || strings.TrimSpace(msg.ID) == "" || applyRequestID == "" {
 		return fmt.Errorf("Agent Apply ACK 缺少 generation 或 request ID")
 	}
 	message := sanitizeAgentWebSocketText(msg.Message)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := a.store.AckAgentApply(ctx, machineCode, msg.ID, msg.ConfigGeneration,
+	if err := a.store.AckAgentApply(ctx, machineCode, applyRequestID, msg.ConfigGeneration,
 		msg.ApplyState, msg.AppliedSHA256, msg.SmartDNSAppliedSHA256,
 		msg.RollbackState, message); err != nil {
 		return fmt.Errorf("持久化 Agent Apply ACK 失败: %w", err)
 	}
 	fmt.Printf("agent_ws: config ack durably persisted machine_code=%q generation=%d request_id=%q state=%q\\n",
-		machineCode, msg.ConfigGeneration, msg.ID, msg.ApplyState)
+		machineCode, msg.ConfigGeneration, applyRequestID, msg.ApplyState)
 	return nil
 }
 
