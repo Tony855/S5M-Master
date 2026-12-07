@@ -68,6 +68,9 @@ func TestAgentApplySnapshotDurableGenerationAckAndIdempotency(t *testing.T) {
 		"applied", digestAgentApplyPayload("wrong"), first.SmartDNSSHA256, "none", "applied"); err == nil {
 		t.Fatal("conflicting duplicate ACK must be rejected")
 	}
+	if err := app.store.ActivateAgentApply(ctx, machineCode, first.RequestID, first.Generation, first.SHA256, first.SmartDNSSHA256); err != nil {
+		t.Fatalf("persist Activated receipt before marking generation active: %v", err)
+	}
 	active, err := app.store.LatestAcknowledgedAgentApplySnapshot(ctx, machineCode)
 	if err != nil { t.Fatal(err) }
 	if active == nil || active.Generation != first.Generation || active.SHA256 != first.SHA256 {
