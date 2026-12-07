@@ -52,7 +52,7 @@ func TestAgentWebSocketDurablyAcknowledgesApplyBeforeReply(t *testing.T) {
 func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *testing.T) {
 	app, machineCode, token := websocketTestApp(t)
 	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\n"); err != nil { t.Fatal(err) }
-	if _, err := app.store.PrepareAgentApplySnapshot(context.Background(), machineCode, "stable-pending-request", "mixed-port: 7890\n", "", "{}"); err != nil { t.Fatal(err) }
+	prepareWebSocketTestApply(t, app, machineCode, "stable-pending-request")
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
 	defer server.Close()
 	header := http.Header{}
@@ -122,7 +122,7 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 	}
 
 	if err:=app.store.SaveNodeConfig(machineCode,"mixed-port: 7891\n");err!=nil{t.Fatal(err)}
-	if _,err:=app.store.PrepareAgentApplySnapshot(context.Background(),machineCode,"failed-apply-request","mixed-port: 7891\n","","{}");err!=nil{t.Fatal(err)}
+	prepareWebSocketTestApply(t, app, machineCode, "failed-apply-request")
 	conn=dial()
 	failed:=request(conn,"failed-apply-request","")
 	if failed["type"]!="config.sync" || failed["config_generation"]!=float64(2) {
