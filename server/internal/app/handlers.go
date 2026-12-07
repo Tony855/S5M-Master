@@ -630,6 +630,14 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 		}
 		in.MachineCodes = &legacyCodes
 	}
+	if in.MachineCodes != nil {
+		// Return malformed or unknown Agent selections as a client error, while
+		// the Store repeats the same checks under transaction locks to prevent races.
+		if err := a.store.ValidateProxyAgentCodes(*in.MachineCodes); err != nil {
+			writeErr(w, http.StatusBadRequest, "更新代理授权无效: "+err.Error())
+			return
+		}
+	}
 	if p.Extra == nil { p.Extra = map[string]any{} }
 	if err := a.store.UpdateProxyWithOptionalAgentBindings(&p, in.MachineCodes); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
