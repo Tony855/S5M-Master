@@ -1445,16 +1445,16 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 }
 
 // sendAgentWSConfig returns only the configuration assigned to the authenticated machine.
-func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, clientHash, clientSmartDNSHash string) error {
+func (a *App) buildAgentApplyCandidate(machineCode string) (*AgentApplySnapshot, error) {
 	reviewReason, reviewErr := a.store.AgentPolicyReview(machineCode)
 	if reviewErr != nil { return reviewErr }
 	if reviewReason != "" {
-		return fmt.Errorf("Agent %s 的策略授权或路由输入已变化，必须先由管理员复核并显式保存节点配置：%s", machineCode, reviewReason)
+		return nil, fmt.Errorf("Agent %s 的策略授权或路由输入已变化，必须先由管理员复核并显式保存节点配置：%s", machineCode, reviewReason)
 	}
 	approvedConfig, configErr := a.store.GetNodeConfig(machineCode)
 	if configErr != nil { return configErr }
 	if approvedConfig == nil || strings.TrimSpace(approvedConfig.YAML) == "" {
-		return fmt.Errorf("Agent %s 尚无管理员明确保存的 Managed YAML；保持 Bootstrap Direct，拒绝自动生成并 Apply 默认策略", machineCode)
+		return nil, fmt.Errorf("Agent %s 尚无管理员明确保存的 Managed YAML；保持 Bootstrap Direct，拒绝自动生成并 Apply 默认策略", machineCode)
 	}
 	ingressContract, readinessErr := a.smartDNSIngressContractForMachine(machineCode)
 	usedProvisioningContract := false
@@ -1465,10 +1465,10 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 		// probes before committing. Host source-IP/firewall/CIDR gates stay intact.
 		provisioning, provisionErr := a.smartDNSIngressProvisioningContractForMachine(machineCode)
 		if provisionErr != nil {
-			return fmt.Errorf("per-client runtime readiness failed (%v); host ingress provisioning gate also failed: %w", readinessErr, provisionErr)
+			return nil, fmt.Errorf("per-client runtime readiness failed (%v); host ingress provisioning gate also failed: %w", readinessErr, provisionErr)
 		}
 		if provisioning == nil {
-			return readinessErr
+			return nil, readinessErr
 		}
 		ingressContract = provisioning
 		usedProvisioningContract = true
@@ -1477,12 +1477,12 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 		settings, settingsErr := a.store.GetSettings()
 		if settingsErr != nil { return settingsErr }
 		if strings.EqualFold(strings.TrimSpace(settings["smartdns_enabled_"+machineCode]), "false") {
-			return fmt.Errorf("该 Agent 已显式禁用 SmartDNS，拒绝发布 per-client 配置")
+			return nil, fmt.Errorf("该 Agent 已显式禁用 SmartDNS，拒绝发布 per-client 配置")
 		}
 	}
 	nodeConfig, err := a.store.GetNodeConfig(machineCode)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	yml := ""
 	if nodeConfig != nil {
@@ -1498,19 +1498,19 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 			yml, err = a.BuildConfigForMachine(machineCode)
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 	// Repair stale persisted node configs before hashing/sending; otherwise the Agent
 	// would keep receiving the controller's local listener configuration instead of the Agent's transparent-only configuration.
 	normalized, normalizeErr := normalizeAgentProxyConfig(yml)
 	if normalizeErr != nil {
-		return normalizeErr
+		return nil, normalizeErr
 	}
 	if normalized != yml {
 		updated, saveErr := a.store.SaveNodeConfigIfUnchanged(machineCode, yml, normalized)
 		if saveErr != nil {
-			return saveErr
+			return nil, saveErr
 		}
 		if updated {
 			yml = normalized
@@ -1518,19 +1518,19 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 			// A concurrent operator save is newer than this normalization snapshot.
 			latest, readErr := a.store.GetNodeConfig(machineCode)
 			if readErr != nil {
-				return readErr
+				return nil, readErr
 			}
 			if latest == nil || strings.TrimSpace(latest.YAML) == "" {
-				return fmt.Errorf("并发更新后节点配置不存在")
+				return nil, fmt.Errorf("并发更新后节点配置不存在")
 			}
 			// A concurrent operator edit may itself reintroduce an unpublished
 			// proxy listener. Never send that snapshot without re-validating it.
 			latestNormalized, latestNormalizeErr := normalizeAgentProxyConfig(latest.YAML)
 			if latestNormalizeErr != nil {
-				return fmt.Errorf("并发更新后的节点配置规范化失败: %w", latestNormalizeErr)
+				return nil, fmt.Errorf("并发更新后的节点配置规范化失败: %w", latestNormalizeErr)
 			}
 			if latestNormalized != latest.YAML {
-				return fmt.Errorf("节点配置在规范化期间发生并发更新；为避免下发未规范化配置，请重试同步")
+				return nil, fmt.Errorf("节点配置在规范化期间发生并发更新；为避免下发未规范化配置，请重试同步")
 			}
 			yml = latest.YAML
 		}
@@ -1540,19 +1540,19 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 	if ingressContract != nil {
 		rawRouting, readErr := a.store.GetSetting("smartdns_routing_config_" + machineCode)
 		if readErr != nil {
-			return fmt.Errorf("读取 per-client SmartDNS 路由设置失败: %w", readErr)
+			return nil, fmt.Errorf("读取 per-client SmartDNS 路由设置失败: %w", readErr)
 		}
 		var routing SmartDNSRoutingConfig
 		if err := json.Unmarshal([]byte(rawRouting), &routing); err != nil {
-			return fmt.Errorf("解析 per-client SmartDNS 路由设置失败: %w", err)
+			return nil, fmt.Errorf("解析 per-client SmartDNS 路由设置失败: %w", err)
 		}
 		proxies, err := a.store.ListProxies()
 		if err != nil {
-			return fmt.Errorf("读取 per-client 代理列表失败: %w", err)
+			return nil, fmt.Errorf("读取 per-client 代理列表失败: %w", err)
 		}
 		proxyIDs, err := a.store.ListActiveProxyIDsForAgent(machineCode)
 		if err != nil {
-			return fmt.Errorf("读取 per-client Agent 代理授权失败: %w", err)
+			return nil, fmt.Errorf("读取 per-client Agent 代理授权失败: %w", err)
 		}
 		proxies = filterProxiesForAgent(proxies, proxyIDs, machineCode)
 		refs := make([]SmartDNSProxyRef, 0, len(proxies))
@@ -1562,10 +1562,10 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 		var mappings []SmartDNSClientRuntimeMapping
 		yml, generatedPerClientSmartDNS, mappings, err = buildSmartDNSPerClientRuntimeConfigsWithIngress(yml, routing, refs, ingressContract.IPv4Address, ingressContract.IPv6Address)
 		if err != nil {
-			return fmt.Errorf("生成 per-client Mihomo/SmartDNS 联合运行配置失败: %w", err)
+			return nil, fmt.Errorf("生成 per-client Mihomo/SmartDNS 联合运行配置失败: %w", err)
 		}
 		if len(mappings) != len(ingressContract.ClientCIDRs) {
-			return fmt.Errorf("per-client 路由映射与已验收 ingress CIDR 数量不一致")
+			return nil, fmt.Errorf("per-client 路由映射与已验收 ingress CIDR 数量不一致")
 		}
 		ingressContract.Mappings = smartDNSAgentIngressMappingsFromRuntime(mappings)
 	}
@@ -1583,10 +1583,10 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 		// healthy again; its transaction verifies the candidate before commit.
 		provisioning, provisionErr := a.smartDNSIngressProvisioningContractForMachine(machineCode)
 		if provisionErr != nil {
-			return fmt.Errorf("per-client SmartDNS runtime is unhealthy and host ingress provisioning is not ready: %w", provisionErr)
+			return nil, fmt.Errorf("per-client SmartDNS runtime is unhealthy and host ingress provisioning is not ready: %w", provisionErr)
 		}
 		if provisioning == nil {
-			return fmt.Errorf("per-client SmartDNS mode changed while preparing runtime recovery; retry config sync")
+			return nil, fmt.Errorf("per-client SmartDNS mode changed while preparing runtime recovery; retry config sync")
 		}
 		ingressContract = provisioning
 		usedProvisioningContract = true
@@ -1599,22 +1599,22 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 		yml, err = applyAgentRuntimeDNS(yml, smartDNSHealthy)
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// Capability-aware delivery: only a node that has authenticated and
 	// reported the RouterOS runtime marker receives a TUN-disabled payload.
 	// Keep the saved node YAML unchanged; this is a per-node runtime projection.
 	settings, settingsErr := a.store.GetSettings()
 	if settingsErr != nil {
-		return fmt.Errorf("读取 Agent 运行能力失败: %w", settingsErr)
+		return nil, fmt.Errorf("读取 Agent 运行能力失败: %w", settingsErr)
 	}
 	runtimeStatus, capabilityErr := decodeAgentRuntimeCapabilitySnapshot(settings["agent_status_"+machineCode])
 	if capabilityErr != nil {
-		return fmt.Errorf("Agent 运行能力快照无效，拒绝下发配置: %w", capabilityErr)
+		return nil, fmt.Errorf("Agent 运行能力快照无效，拒绝下发配置: %w", capabilityErr)
 	}
 	yml, err = applyAgentRuntimeCapabilities(yml, runtimeStatus)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	sum := sha256.Sum256([]byte(yml))
 	hash := hex.EncodeToString(sum[:])
@@ -1623,7 +1623,7 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 	// preserve the legacy Agent-local SmartDNS behavior.
 	smartDNSYAML, smartDNSErr := a.store.GetSetting("smartdns_config_" + machineCode)
 	if smartDNSErr != nil && smartDNSErr != sql.ErrNoRows {
-		return fmt.Errorf("读取主控端 SmartDNS 配置失败: %w", smartDNSErr)
+		return nil, fmt.Errorf("读取主控端 SmartDNS 配置失败: %w", smartDNSErr)
 	}
 	if smartDNSErr == sql.ErrNoRows {
 		smartDNSYAML = ""
@@ -1633,17 +1633,43 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 	}
 	if !agentRuntimeSupportsSmartDNS(runtimeStatus) {
 		if ingressContract != nil {
-			return fmt.Errorf("Agent 镜像明确不包含可用 SmartDNS，拒绝发布依赖 SmartDNS 的 per-client ingress 策略")
+			return nil, fmt.Errorf("Agent 镜像明确不包含可用 SmartDNS，拒绝发布依赖 SmartDNS 的 per-client ingress 策略")
 		}
 		smartDNSYAML = ""
 	}
 	if len(smartDNSYAML) > 8<<10 {
-		return fmt.Errorf("主控端 SmartDNS 配置超过 8 KiB 限制")
+		return nil, fmt.Errorf("主控端 SmartDNS 配置超过 8 KiB 限制")
 	}
 	smartDNSHash := ""
 	if strings.TrimSpace(smartDNSYAML) != "" {
 		smartSum := sha256.Sum256([]byte(smartDNSYAML))
 		smartDNSHash = hex.EncodeToString(smartSum[:])
+	}
+
+	contractJSON := "{}"
+	if ingressContract != nil {
+		encoded, encodeErr := json.Marshal(ingressContract)
+		if encodeErr != nil { return nil, fmt.Errorf("序列化 Agent ingress contract 失败: %w", encodeErr) }
+		contractJSON = string(encoded)
+	}
+	return &AgentApplySnapshot{
+		YAML: yml, SHA256: hash, SmartDNSYAML: smartDNSYAML,
+		SmartDNSSHA256: smartDNSHash, IngressContractJSON: contractJSON,
+	}, nil
+}
+
+func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, clientHash, clientSmartDNSHash string) error {
+	candidate, err := a.buildAgentApplyCandidate(machineCode)
+	if err != nil { return err }
+	yml, hash := candidate.YAML, candidate.SHA256
+	smartDNSYAML, smartDNSHash := candidate.SmartDNSYAML, candidate.SmartDNSSHA256
+	var ingressContract *SmartDNSAgentIngressContract
+	if candidate.IngressContractJSON != "" && candidate.IngressContractJSON != "{}" {
+		var saved SmartDNSAgentIngressContract
+		if err := json.Unmarshal([]byte(candidate.IngressContractJSON), &saved); err != nil {
+			return fmt.Errorf("新生成的 Agent ingress contract 无效: %w", err)
+		}
+		ingressContract = &saved
 	}
 	if err := a.store.UpdateSettings(map[string]string{"agent_config_requested_at_" + machineCode: strconv.FormatInt(time.Now().Unix(), 10)}); err != nil {
 		return err
