@@ -609,6 +609,10 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	p := in.Proxy
 	p.ID = id
+	if in.MachineCodes != nil && in.LegacyMachineCode != nil {
+		writeErr(w, http.StatusBadRequest, "请使用 machine_codes；不能同时提交旧版 machine_code")
+		return
+	}
 	if msg := a.validateProxy(&p); msg != "" {
 		writeErr(w, 400, msg)
 		return
