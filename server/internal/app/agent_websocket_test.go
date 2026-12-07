@@ -2864,8 +2864,13 @@ func TestAgentWebSocketRejectsStaleApplyTransactionID(t *testing.T) {
 func TestAgentWebSocketApplySnapshotsAreIsolatedPerAgent(t *testing.T) {
 	app, firstCode, firstToken := websocketTestApp(t)
 	const secondCode = "other-agent-instance"
-	const secondToken = "other-agent-token"
-	if err := app.store.UpdateSettings(map[string]string{"agent_machine_" + secondCode: secondToken}); err != nil {
+	const secondSecret = "other-agent-token"
+	secondSecretHash := sha256.Sum256([]byte(secondSecret))
+	secondToken, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub": secondCode, "role": "agent", "ver": hex.EncodeToString(secondSecretHash[:]),
+	}).SignedString(app.jwtKey)
+	if err != nil { t.Fatalf("sign second Agent token: %v", err) }
+	if err := app.store.UpdateSettings(map[string]string{"agent_machine_" + secondCode: secondSecret}); err != nil {
 		t.Fatalf("seed second Agent credential: %v", err)
 	}
 	if _, err := app.store.EnsureAgentIdentity(context.Background(), secondCode); err != nil {
