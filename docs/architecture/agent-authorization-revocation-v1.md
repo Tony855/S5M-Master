@@ -234,3 +234,59 @@ Do not merge either repository until the durable outbox, authenticated replay,
 Agent fence, actual supervisor-level isolation, all image variants, exact
 Activated unlock, PostgreSQL 17 tests, and cross-repository runtime E2E tests
 are implemented and green on the same coordinated PR heads.
+
+## Latest coordinated audit (2026-12-07, PR heads 2788eca / 5f6acbb)
+
+This audit supersedes earlier checkpoint wording where the current PR head has
+advanced. It is based on the actual changed-file lists and source contents at
+the two heads, not on the intended protocol above.
+
+### Verified additions since the previous checkpoint
+
+- Agent has a durable, strict JSON Fence file with no-follow reads, restrictive
+  permissions, bounded input, monotonic epoch checks, duplicate-event
+  idempotency, stale-epoch rejection, and same-epoch conflict rejection.
+- Agent lifecycle state now distinguishes Bootstrap Direct, Managed Pending,
+  Managed, Managed Recovery, and Locked. Initialization treats a bound volume
+  with missing lifecycle state as Locked instead of granting Bootstrap Direct.
+  Managed lifecycle state is validated against the image capability and
+  generation/digest ordering.
+- Standard Mihomo, SmartDNS, and RouterOS service wrappers contain startup and
+  runtime Fence checks.
+- Master retains per-Agent WebSocket session-generation serialization and a
+  transactional revocation outbox insertion when deleting an Agent credential.
+- Both PRs now include broader Apply/registration/activation tests and a
+  migration fixture matrix; these are useful groundwork but are not substitutes
+  for revocation protocol delivery and runtime E2E.
+
+### Still absent at these exact heads
+
+- Agent `main.go` contains no `authorization_revoked` receive handler and no
+  `authorization_revocation.ack` sender. The legacy handshake/error-string
+  revocation path is not an isolation receipt.
+- Master `agent_websocket.go` contains no revocation outbox claim/replay sender
+  and no `authorization_revocation.ack` receive/persist handler. The
+  `DeleteAgentBinding` transaction writes an outbox row, but no WebSocket
+  delivery path consumes it.
+- Migration 00006 has no immutable ACK payload or delivery timestamp/replay
+  lease fields, and does not persist the authoritative authorization revision.
+- Agent Fence checking currently interprets a missing Fence file as clear.
+  Lifecycle Locked state helps with lost lifecycle state, but the data-plane
+  Fence checker itself does not bind a previously recorded revocation epoch to
+  an independent non-deletable/monotonic latch. This remains a fail-open
+  deletion/recovery concern until a durable latch is implemented and tested.
+- The Fence event schema currently carries event ID, revoke epoch, and proxy
+  IDs only. It does not validate stable Agent identity or authorization
+  revision, and it has no exact recovery Apply supersession tuple.
+- No verified isolation ACK currently proves all capability-relevant DNS,
+  ingress, routing, and proxy listeners are stopped. Existing process polling
+  is a guard, not a completed cross-image isolation proof.
+
+### Acceptance impact
+
+The new lifecycle and Fence primitives are real implementation progress, but
+they do not close revocation gate 1. Gates 2-4 remain open pending PostgreSQL 17
+historical upgrade/failure tests, revoke/Apply/Activated race and N:M pressure
+tests, and a real cross-repository WebSocket + runtime E2E that proves replay,
+isolation, ACK durability, restart safety, and exact recovery. Neither PR may
+be merged or marked ready until all gates pass on coordinated current heads.
