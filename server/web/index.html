@@ -382,6 +382,7 @@
               <div class="instance-actions" role="group" :aria-label="'实例操作 ' + item.code">
                 <el-button size="small" type="primary" plain @click="openProxiesForMachine(item.code)">关联代理（{{ getMachineProxyCount(item.code) }}）</el-button>
                 <el-button size="small" @click="openNodeConfigForMachine(item.code)">独立配置</el-button>
+                <el-button size="small" type="success" plain @click="applyAgentConfig(item.code)">显式 Apply</el-button>
                 <el-button size="small" type="warning" plain @click="openAgentKernelUpdate(item.code)">更新 Mihomo</el-button>
                 <el-button size="small" type="danger" plain @click="deleteAgent(item.code)">撤销绑定</el-button>
               </div>
