@@ -39,12 +39,22 @@ if [ -n "${MOCK_MIHOMO_OBSERVED:-}" ]; then
   grep '^state=' "$MIHOMO_HOME/mmdb-bootstrap.status" >"$MOCK_MIHOMO_OBSERVED" || true
 fi
 if [ -n "${MOCK_MIHOMO_LOCK:-}" ]; then
-  if ! mkdir "$MOCK_MIHOMO_LOCK" 2>/dev/null; then
+  exec 9>"$MOCK_MIHOMO_LOCK"
+  flock -x 9
+  active="$(cat "$MOCK_MIHOMO_ACTIVE" 2>/dev/null || printf '0')"
+  active=$((active + 1))
+  printf '%s\n' "$active" >"$MOCK_MIHOMO_ACTIVE"
+  if [ "$active" -gt 1 ]; then
     touch "$MOCK_MIHOMO_OVERLAP"
-    exit 99
   fi
+  flock -u 9
   sleep 1
-  rmdir "$MOCK_MIHOMO_LOCK"
+  flock -x 9
+  active="$(cat "$MOCK_MIHOMO_ACTIVE")"
+  active=$((active - 1))
+  printf '%s\n' "$active" >"$MOCK_MIHOMO_ACTIVE"
+  flock -u 9
+  exec 9>&-
 fi
 exit "${MOCK_MIHOMO_EXIT:-0}"
 SH
@@ -66,6 +76,7 @@ run_bootstrap() {
     MOCK_NEW_SHA="$new_sha" \
     MOCK_MIHOMO_OBSERVED="$observed" \
     MOCK_MIHOMO_LOCK="${MOCK_MIHOMO_LOCK:-}" \
+    MOCK_MIHOMO_ACTIVE="${MOCK_MIHOMO_ACTIVE:-}" \
     MOCK_MIHOMO_OVERLAP="${MOCK_MIHOMO_OVERLAP:-}" \
     sh "$BOOTSTRAP"
 }
@@ -154,7 +165,7 @@ concurrent="$tmp/concurrent"
 mkdir -p "$concurrent"
 mock_lock="$tmp/mock-mihomo.lock"
 mock_overlap="$tmp/mock-mihomo.overlap"
-MOCK_MIHOMO_LOCK="$mock_lock" MOCK_MIHOMO_OVERLAP="$mock_overlap" run_bootstrap "$concurrent" 0 0 &
+MOCK_MIHOMO_LOCK="$mock_lock" MOCK_MIHOMO_ACTIVE="$tmp/mock-mihomo.active" MOCK_MIHOMO_OVERLAP="$mock_overlap" run_bootstrap "$concurrent" 0 0 &
 pid1=$!
 MOCK_MIHOMO_LOCK="$mock_lock" MOCK_MIHOMO_OVERLAP="$mock_overlap" run_bootstrap "$concurrent" 0 0 &
 pid2=$!
@@ -162,6 +173,7 @@ wait "$pid1"
 wait "$pid2"
 test ! -e "$mock_overlap"
 test ! -d "$concurrent/.mmdb-bootstrap.lock"
+test "$(cat "$tmp/mock-mihomo.active")" = "0"
 assert_state "$concurrent" ready
 [[ "$(cat "$concurrent/Country.mmdb")" == new-db ]]
 [[ "$(cat "$concurrent/Country.mmdb.sha256")" == "$EXPECTED" ]]

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -35,6 +36,9 @@ func websocketTestApp(t *testing.T) (*App, string, string) {
 	}); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
+	if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
+		t.Fatalf("register WebSocket test Agent identity: %v", err)
+	}
 	sum := sha256.Sum256([]byte(secret))
 	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"sub": code, "role": "agent", "ver": hex.EncodeToString(sum[:]),
@@ -43,6 +47,52 @@ func websocketTestApp(t *testing.T) (*App, string, string) {
 		t.Fatalf("sign token: %v", err)
 	}
 	return app, code, token
+}
+
+func prepareWebSocketTestApply(t *testing.T, app *App, machineCode, requestID string) *AgentApplySnapshot {
+	t.Helper()
+	nodeConfig, err := app.store.GetNodeConfig(machineCode)
+	if err != nil {
+		t.Fatalf("read test Agent YAML before explicit Apply: %v", err)
+	}
+	if nodeConfig == nil || strings.TrimSpace(nodeConfig.YAML) == "" {
+		t.Fatal("explicit Apply fixture requires a saved Agent YAML")
+	}
+	yml, err := normalizeAgentProxyConfig(nodeConfig.YAML)
+	if err != nil {
+		t.Fatalf("normalize test Agent YAML: %v", err)
+	}
+	domesticListener, domesticReported := app.agentSmartDNSDomesticListenerStatus(machineCode)
+	smartDNSHealthy := app.agentHasHealthySmartDNS(machineCode)
+	if domesticReported {
+		yml, err = applyAgentRuntimeDNS(yml, smartDNSHealthy, domesticListener)
+	} else {
+		yml, err = applyAgentRuntimeDNS(yml, smartDNSHealthy)
+	}
+	if err != nil {
+		t.Fatalf("project test Agent runtime DNS: %v", err)
+	}
+	settings, err := app.store.GetSettings()
+	if err != nil {
+		t.Fatalf("read test Agent runtime capabilities: %v", err)
+	}
+	runtimeStatus, err := decodeAgentRuntimeCapabilitySnapshot(settings["agent_status_"+machineCode])
+	if err != nil {
+		t.Fatalf("decode test Agent runtime capabilities: %v", err)
+	}
+	yml, err = applyAgentRuntimeCapabilities(yml, runtimeStatus)
+	if err != nil {
+		t.Fatalf("project test Agent runtime capabilities: %v", err)
+	}
+	smartDNSYAML := settings["smartdns_config_"+machineCode]
+	if !agentRuntimeSupportsSmartDNS(runtimeStatus) {
+		smartDNSYAML = ""
+	}
+	snapshot, err := app.store.PrepareAgentApplySnapshot(context.Background(), machineCode, requestID, yml, smartDNSYAML, "{}")
+	if err != nil {
+		t.Fatalf("prepare explicit Agent Apply fixture %q: %v", requestID, err)
+	}
+	return snapshot
 }
 
 // floatMap converts JSON-number-like test payloads to float64 values, matching
@@ -523,6 +573,13 @@ func TestValidateAgentWSStatusRejectsInvalidValues(t *testing.T) {
 	}{
 		{name: "valid", mutate: func(map[string]any) {}},
 		{name: "empty hash allowed", mutate: func(s map[string]any) { s["config_sha256"] = "" }},
+		{name: "runtime rules verified true without digest", mutate: func(s map[string]any) { s["mihomo_runtime_rules_verified"] = true }, wantErr: true},
+		{name: "runtime rules verified true with digest", mutate: func(s map[string]any) { s["mihomo_runtime_rules_verified"] = true; s["runtime_config_sha256"] = strings.Repeat("b", 64) }},
+		{name: "runtime rules verified false", mutate: func(s map[string]any) { s["mihomo_runtime_rules_verified"] = false }},
+		{name: "runtime rules verification wrong type", mutate: func(s map[string]any) { s["mihomo_runtime_rules_verified"] = "yes" }, wantErr: true},
+		{name: "runtime config hash valid", mutate: func(s map[string]any) { s["runtime_config_sha256"] = strings.Repeat("b", 64) }},
+		{name: "runtime config hash invalid", mutate: func(s map[string]any) { s["runtime_config_sha256"] = "abc" }, wantErr: true},
+		{name: "runtime config hash wrong type", mutate: func(s map[string]any) { s["runtime_config_sha256"] = true }, wantErr: true},
 		{name: "healthy without version", mutate: func(s map[string]any) { s["mihomo_version"] = "" }, wantErr: true},
 		{name: "wrong healthy type", mutate: func(s map[string]any) { s["mihomo_healthy"] = "true" }, wantErr: true},
 		{name: "negative counter", mutate: func(s map[string]any) { s["upload_total"] = float64(-1) }, wantErr: true},
@@ -890,6 +947,7 @@ func TestAgentWebSocketConfigSyncAndUnchangedHash(t *testing.T) {
 	if err := app.store.SaveNodeConfig(code, configYAML); err != nil {
 		t.Fatalf("save node config: %v", err)
 	}
+	prepareWebSocketTestApply(t, app, code, "config-request-1")
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
 	defer server.Close()
 
@@ -1153,6 +1211,7 @@ func TestAgentWebSocketSupportsMultipleRuntimeOperationsOnOneSession(t *testing.
 	if err := app.store.SaveNodeConfig(code, configYAML); err != nil {
 		t.Fatalf("save node config: %v", err)
 	}
+	prepareWebSocketTestApply(t, app, code, "cfg-session-1")
 	pending, err := json.Marshal(map[string]string{"id": "cmd-session-1", "type": "update_mihomo"})
 	if err != nil {
 		t.Fatalf("marshal pending command: %v", err)
@@ -1617,6 +1676,7 @@ func TestAgentWebSocketSmartDNSHealthTransitionResyncsWithoutPersistingRuntimeDN
 	}
 
 	setHealth(true, "smartdns-health-initial")
+	prepareWebSocketTestApply(t, app, code, "smartdns-healthy")
 	if err := conn.WriteJSON(map[string]any{"type":"config.request", "id":"smartdns-healthy", "config_sha256":""}); err != nil { t.Fatal(err) }
 	var healthy map[string]any
 	if err := conn.ReadJSON(&healthy); err != nil { t.Fatalf("read healthy config: %v", err) }
@@ -1630,6 +1690,7 @@ func TestAgentWebSocketSmartDNSHealthTransitionResyncsWithoutPersistingRuntimeDN
 	if stored == nil || stored.YAML != persisted { t.Fatalf("runtime DNS leaked into persisted node config: %#v", stored) }
 
 	setHealth(false, "smartdns-health-lost")
+	prepareWebSocketTestApply(t, app, code, "smartdns-unhealthy")
 	if err := conn.WriteJSON(map[string]any{"type":"config.request", "id":"smartdns-unhealthy", "config_sha256":healthyHash}); err != nil { t.Fatal(err) }
 	var fallback map[string]any
 	if err := conn.ReadJSON(&fallback); err != nil { t.Fatalf("read fallback config: %v", err) }
@@ -1648,6 +1709,7 @@ func TestAgentWebSocketSmartDNSHealthTransitionResyncsWithoutPersistingRuntimeDN
 	fallbackHash, ok := fallback["sha256"].(string)
 	if !ok || fallbackHash == "" { t.Fatalf("missing fallback config hash: %#v", fallback) }
 	setHealth(true, "smartdns-health-recovered")
+	prepareWebSocketTestApply(t, app, code, "smartdns-recovered")
 	if err := conn.WriteJSON(map[string]any{"type":"config.request", "id":"smartdns-recovered", "config_sha256":fallbackHash}); err != nil { t.Fatal(err) }
 	var recovered map[string]any
 	if err := conn.ReadJSON(&recovered); err != nil { t.Fatalf("read recovered config: %v", err) }
@@ -2036,6 +2098,7 @@ func TestAgentWebSocketConfigRequestDoesNotHoldGlobalLockDuringDatabaseIO(t *tes
 	if err := app.store.SaveNodeConfig(code, "mixed-port: 7890\\n"); err != nil {
 		t.Fatalf("save node config: %v", err)
 	}
+	prepareWebSocketTestApply(t, app, code, "blocked-config")
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
 	defer server.Close()
 
@@ -2100,6 +2163,7 @@ func TestAgentWebSocketManagedSmartDNSRequiresBothHashes(t *testing.T) {
 	if err := app.store.UpdateSettings(map[string]string{"smartdns_config_" + code: smartDNSYAML}); err != nil {
 		t.Fatalf("save managed SmartDNS config: %v", err)
 	}
+	prepareWebSocketTestApply(t, app, code, "managed-config-1")
 
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
 	defer server.Close()
@@ -2148,6 +2212,7 @@ func TestAgentWebSocketManagedSmartDNSRequiresBothHashes(t *testing.T) {
 
 	// Matching Mihomo alone must not produce unchanged while the managed
 	// SmartDNS document is missing or stale on the Agent.
+	prepareWebSocketTestApply(t, app, code, "managed-config-2")
 	second := request("managed-config-2", mihomoHash, "")
 	if second["type"] != "config.sync" || second["smartdns_yaml"] != smartDNSYAML {
 		t.Fatalf("Mihomo-only match incorrectly skipped SmartDNS sync: %#v", second)
@@ -2426,6 +2491,7 @@ func TestAgentWebSocketProjectsRouterOSCapabilitiesWithoutMutatingSavedYAML(t *t
 	}); err != nil {
 		t.Fatalf("save RouterOS runtime capabilities: %v", err)
 	}
+	prepareWebSocketTestApply(t, app, code, "routeros-capability-config")
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
 	defer server.Close()
 
@@ -2564,23 +2630,295 @@ func TestSmartDNSEnableCommandsAreIsolatedPerAgentInstance(t *testing.T) {
 func acknowledgeTestAgentConfig(t *testing.T, conn *websocket.Conn, response map[string]any) {
 	t.Helper()
 	requestID, _ := response["id"].(string)
+	applyRequestID, _ := response["apply_request_id"].(string)
+	if applyRequestID == "" { applyRequestID = requestID }
 	generation, ok := response["config_generation"].(float64)
 	policyHash, _ := response["sha256"].(string)
 	smartDNSHash, _ := response["smartdns_sha256"].(string)
-	if requestID == "" || !ok || generation <= 0 || len(policyHash) != 64 {
+	if requestID == "" || applyRequestID == "" || !ok || generation <= 0 || len(policyHash) != 64 {
 		t.Fatalf("cannot ACK malformed generation-aware config response: %#v", response)
 	}
 	applyState := "applied"
 	if response["type"] == "config.unchanged" { applyState = "unchanged" }
 	if err := conn.WriteJSON(map[string]any{
-		"type":"config.ack","id":requestID,"config_generation":uint64(generation),
-		"apply_state":applyState,"applied_sha256":policyHash,
-		"smartdns_applied_sha256":smartDNSHash,"rollback_state":"none",
-		"message":"test fixture durably applied config",
+		"type":"config.ack","id":requestID,"apply_request_id":applyRequestID,
+		"config_generation":uint64(generation),"apply_state":applyState,
+		"applied_sha256":policyHash,"smartdns_applied_sha256":smartDNSHash,
+		"rollback_state":"none","message":"test fixture durably applied config",
 	}); err != nil { t.Fatalf("send config ACK for %s: %v",requestID,err) }
 	var ack map[string]any
 	if err := conn.ReadJSON(&ack); err != nil { t.Fatalf("read config ACK for %s: %v",requestID,err) }
 	if ack["type"]!="config.acknowledged" || ack["id"]!=requestID || ack["ok"]!=true {
 		t.Fatalf("invalid config ACK for %s: %#v",requestID,ack)
 	}
+	if response["type"] == "config.sync" {
+		if err := conn.WriteJSON(map[string]any{
+			"type":"config.activated","id":applyRequestID,
+			"config_generation":uint64(generation),
+			"applied_sha256":policyHash,"smartdns_applied_sha256":smartDNSHash,
+		}); err != nil {
+			t.Fatalf("send Activated receipt for %s: %v",applyRequestID,err)
+		}
+		var activatedAck map[string]any
+		if err := conn.ReadJSON(&activatedAck); err != nil {
+			t.Fatalf("read Activated receipt confirmation for %s: %v",applyRequestID,err)
+		}
+		if activatedAck["type"]!="config.activated.acknowledged" || activatedAck["id"]!=applyRequestID || activatedAck["ok"]!=true {
+			t.Fatalf("invalid Activated receipt confirmation for %s: %#v",applyRequestID,activatedAck)
+		}
+	}
+}
+
+func TestAgentWebSocketRedeliversPendingSnapshotBeforeNewDraftReview(t *testing.T) {
+	app, code, token := websocketTestApp(t)
+	approvedYAML := "allow-lan: true\nmixed-port: 7890\nsecret: approved-secret\ntun:\n  enable: true\ndns:\n  enable: true\n"
+	if err := app.store.SaveNodeConfig(code, approvedYAML); err != nil {
+		t.Fatalf("save approved Agent YAML: %v", err)
+	}
+	snapshot := prepareWebSocketTestApply(t, app, code, "immutable-pending")
+	newDraft := "allow-lan: true\nmixed-port: 7891\nsecret: newer-draft-secret\ntun:\n  enable: true\ndns:\n  enable: true\n"
+	if err := app.store.SaveNodeConfig(code, newDraft); err != nil {
+		t.Fatalf("save newer draft after Apply: %v", err)
+	}
+	if err := app.store.SetAgentPolicyReview(code, "new draft requires administrator review"); err != nil {
+		t.Fatalf("mark newer draft for review: %v", err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil {
+		t.Fatalf("dial authenticated WebSocket: %v", err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
+		t.Fatalf("read welcome: payload=%#v err=%v", welcome, err)
+	}
+	if err := conn.WriteJSON(map[string]any{"type": "config.request", "id": snapshot.RequestID, "config_sha256": ""}); err != nil {
+		t.Fatalf("request immutable pending snapshot: %v", err)
+	}
+	var response map[string]any
+	if err := conn.ReadJSON(&response); err != nil {
+		t.Fatalf("read immutable pending snapshot: %v", err)
+	}
+	if response["type"] != "config.failed" || response["id"] != snapshot.RequestID ||
+		response["config_generation"] != float64(snapshot.Generation) ||
+		response["apply_state"] != "failed" || response["rollback_state"] != "cancelled" {
+		t.Fatalf("policy review must cancel rather than replay an unactivated stale snapshot: response=%#v snapshot=%+v", response, snapshot)
+	}
+	terminal, err := app.store.AgentApplyTransactionByRequestID(context.Background(), code, snapshot.RequestID)
+	if err != nil || terminal == nil || terminal.State != "failed" || terminal.RollbackState != "cancelled" {
+		t.Fatalf("stale Apply cancellation must be durable: terminal=%+v err=%v", terminal, err)
+	}
+}
+
+
+func TestAgentWebSocketSeparatesTransportAndApplyRequestIDs(t *testing.T) {
+	app, code, token := websocketTestApp(t)
+	yml := "allow-lan: true\nmixed-port: 7890\nsecret: test-secret\ntun:\n  enable: true\ndns:\n  enable: true\n"
+	if err := app.store.SaveNodeConfig(code, yml); err != nil {
+		t.Fatalf("save approved Agent YAML: %v", err)
+	}
+	const transactionID = "admin-approved-apply-0001"
+	const transportID = "agent-config-poll-0001"
+	snapshot := prepareWebSocketTestApply(t, app, code, transactionID)
+
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil {
+		t.Fatalf("dial authenticated WebSocket: %v", err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
+		t.Fatalf("read welcome: payload=%#v err=%v", welcome, err)
+	}
+	if err := conn.WriteJSON(map[string]any{
+		"type": "config.request", "id": transportID, "config_sha256": "",
+		"smartdns_config_sha256": "",
+	}); err != nil {
+		t.Fatalf("send config request: %v", err)
+	}
+	var response map[string]any
+	if err := conn.ReadJSON(&response); err != nil {
+		t.Fatalf("read config response: %v", err)
+	}
+	if response["type"] != "config.sync" || response["id"] != transportID ||
+		response["apply_request_id"] != transactionID ||
+		response["config_generation"] != float64(snapshot.Generation) {
+		t.Fatalf("transport and Apply transaction IDs were not separated: response=%#v", response)
+	}
+	if err := conn.WriteJSON(map[string]any{
+		"type": "config.ack", "id": transportID, "apply_request_id": transactionID,
+		"config_generation": snapshot.Generation, "apply_state": "applied",
+		"applied_sha256": snapshot.SHA256, "smartdns_applied_sha256": snapshot.SmartDNSSHA256,
+		"rollback_state": "none", "message": "test applied",
+	}); err != nil {
+		t.Fatalf("send config ACK: %v", err)
+	}
+	var ack map[string]any
+	if err := conn.ReadJSON(&ack); err != nil {
+		t.Fatalf("read config ACK confirmation: %v", err)
+	}
+	if ack["type"] != "config.acknowledged" || ack["id"] != transportID || ack["ok"] != true {
+		t.Fatalf("ACK confirmation lost transport correlation ID: %#v", ack)
+	}
+	transaction, err := app.store.AgentApplyTransactionByRequestID(context.Background(), code, transactionID)
+	if err != nil || transaction == nil || transaction.State != "acknowledged" {
+		t.Fatalf("Master did not persist ACK against Apply transaction ID: transaction=%+v err=%v", transaction, err)
+	}
+}
+
+
+func TestAgentWebSocketKeepsActiveConfigWhileNewDraftAwaitsReview(t *testing.T) {
+	app, code, token := websocketTestApp(t)
+	approvedYAML := "allow-lan: true\nmixed-port: 7890\nsecret: active-secret\ntun:\n  enable: true\ndns:\n  enable: true\n"
+	if err := app.store.SaveNodeConfig(code, approvedYAML); err != nil {
+		t.Fatalf("save approved Agent YAML: %v", err)
+	}
+	snapshot := prepareWebSocketTestApply(t, app, code, "active-approved-transaction")
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil { t.Fatalf("dial authenticated WebSocket: %v", err) }
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
+		t.Fatalf("read welcome: payload=%#v err=%v", welcome, err)
+	}
+	if err := conn.WriteJSON(map[string]any{"type":"config.request","id":"initial-transport-poll","config_sha256":""}); err != nil {
+		t.Fatalf("request approved snapshot: %v", err)
+	}
+	var delivered map[string]any
+	if err := conn.ReadJSON(&delivered); err != nil { t.Fatalf("read approved snapshot: %v", err) }
+	if delivered["type"] != "config.sync" || delivered["id"] != "initial-transport-poll" ||
+		delivered["apply_request_id"] != snapshot.RequestID {
+		t.Fatalf("unexpected approved snapshot correlation: %#v", delivered)
+	}
+	acknowledgeTestAgentConfig(t, conn, delivered)
+
+	newDraft := "allow-lan: true\nmixed-port: 7891\nsecret: new-draft-secret\ntun:\n  enable: true\ndns:\n  enable: true\n"
+	if err := app.store.SaveNodeConfig(code, newDraft); err != nil {
+		t.Fatalf("save newer unapproved draft: %v", err)
+	}
+	if err := app.store.SetAgentPolicyReview(code, "new draft awaits administrator review"); err != nil {
+		t.Fatalf("mark newer draft for review: %v", err)
+	}
+	if err := conn.WriteJSON(map[string]any{
+		"type":"config.request","id":"active-config-poll-after-draft","config_sha256":snapshot.SHA256,
+		"smartdns_config_sha256":snapshot.SmartDNSSHA256,
+	}); err != nil { t.Fatalf("poll active config while draft awaits review: %v", err) }
+	var unchanged map[string]any
+	if err := conn.ReadJSON(&unchanged); err != nil { t.Fatalf("read active config unchanged response: %v", err) }
+	message, _ := unchanged["message"].(string)
+	if unchanged["type"] != "error" || !strings.Contains(message, "必须先由管理员复核") {
+		t.Fatalf("policy review must block further config synchronization without auto-applying the new draft: %#v", unchanged)
+	}
+	active, err := app.store.LatestAcknowledgedAgentApplySnapshot(context.Background(), code)
+	if err != nil || active == nil || active.Generation != snapshot.Generation || active.State != "acknowledged" {
+		t.Fatalf("reviewing a new draft must preserve the previously activated generation: active=%+v err=%v", active, err)
+	}
+	pending, err := app.store.PendingAgentApplySnapshot(context.Background(), code)
+	if err != nil || pending != nil {
+		t.Fatalf("read-only config.request created or retained a pending Apply: pending=%+v err=%v", pending, err)
+	}
+	saved, err := app.store.GetNodeConfig(code)
+	if err != nil || saved == nil || saved.YAML != newDraft {
+		t.Fatalf("config.request rewrote the operator's saved draft: saved=%+v err=%v", saved, err)
+	}
+}
+
+
+func TestAgentWebSocketRejectsStaleApplyTransactionID(t *testing.T) {
+	app, code, token := websocketTestApp(t)
+	yml := "allow-lan: true\nmixed-port: 7890\nsecret: stale-test\ntun:\n  enable: true\ndns:\n  enable: true\n"
+	if err := app.store.SaveNodeConfig(code, yml); err != nil { t.Fatalf("save YAML: %v", err) }
+	snapshot := prepareWebSocketTestApply(t, app, code, "current-approved-transaction")
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil { t.Fatalf("dial WebSocket: %v", err) }
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3*time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil { t.Fatalf("read welcome: %v", err) }
+	if err := conn.WriteJSON(map[string]any{"type":"config.request","id":"transport-stale-test","config_sha256":""}); err != nil {
+		t.Fatalf("request current snapshot: %v", err)
+	}
+	var delivered map[string]any
+	if err := conn.ReadJSON(&delivered); err != nil { t.Fatalf("read snapshot: %v", err) }
+	if delivered["apply_request_id"] != snapshot.RequestID { t.Fatalf("wrong transaction ID: %#v", delivered) }
+	if err := conn.WriteJSON(map[string]any{
+		"type":"config.ack","id":"transport-stale-test","apply_request_id":"stale-transaction-id",
+		"config_generation":snapshot.Generation,"apply_state":"applied",
+		"applied_sha256":snapshot.SHA256,"smartdns_applied_sha256":snapshot.SmartDNSSHA256,
+		"rollback_state":"none","message":"stale ACK",
+	}); err != nil { t.Fatalf("send stale ACK: %v", err) }
+	var rejected map[string]any
+	if err := conn.ReadJSON(&rejected); err != nil { t.Fatalf("read stale ACK rejection: %v", err) }
+	if rejected["type"] != "error" { t.Fatalf("stale Apply transaction ID was not rejected: %#v", rejected) }
+	pending, err := app.store.PendingAgentApplySnapshot(context.Background(), code)
+	if err != nil || pending == nil || pending.RequestID != snapshot.RequestID {
+		t.Fatalf("stale ACK mutated current pending transaction: pending=%+v err=%v", pending, err)
+	}
+}
+
+func TestAgentWebSocketApplySnapshotsAreIsolatedPerAgent(t *testing.T) {
+	app, firstCode, firstToken := websocketTestApp(t)
+	const secondCode = "other-agent-instance"
+	const secondSecret = "other-agent-token"
+	secondSecretHash := sha256.Sum256([]byte(secondSecret))
+	secondToken, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub": secondCode, "role": "agent", "ver": hex.EncodeToString(secondSecretHash[:]),
+	}).SignedString(app.jwtKey)
+	if err != nil { t.Fatalf("sign second Agent token: %v", err) }
+	if err := app.store.UpdateSettings(map[string]string{"agent_machine_" + secondCode: secondSecret}); err != nil {
+		t.Fatalf("seed second Agent credential: %v", err)
+	}
+	if _, err := app.store.EnsureAgentIdentity(context.Background(), secondCode); err != nil {
+		t.Fatalf("register second Agent: %v", err)
+	}
+	if err := app.store.SaveNodeConfig(firstCode, "mixed-port: 7890\n"); err != nil { t.Fatalf("save first Agent YAML: %v", err) }
+	firstSnapshot := prepareWebSocketTestApply(t, app, firstCode, "first-agent-apply")
+
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+secondToken)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil { t.Fatalf("dial second Agent WebSocket: %v", err) }
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3*time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil { t.Fatalf("read second Agent welcome: %v", err) }
+	if err := conn.WriteJSON(map[string]any{"type":"config.request","id":"second-agent-poll","config_sha256":""}); err != nil {
+		t.Fatalf("second Agent config request: %v", err)
+	}
+	var response map[string]any
+	if err := conn.ReadJSON(&response); err != nil { t.Fatalf("read second Agent response: %v", err) }
+	if response["type"] != "config.not_approved" {
+		t.Fatalf("second Agent received another Agent's Apply snapshot: %#v", response)
+	}
+	firstPending, err := app.store.PendingAgentApplySnapshot(context.Background(), firstCode)
+	if err != nil || firstPending == nil || firstPending.RequestID != firstSnapshot.RequestID {
+		t.Fatalf("first Agent pending snapshot was affected by second Agent request: pending=%+v err=%v", firstPending, err)
+	}
+	secondPending, err := app.store.PendingAgentApplySnapshot(context.Background(), secondCode)
+	if err != nil || secondPending != nil {
+		t.Fatalf("second Agent unexpectedly acquired first Agent's pending snapshot: pending=%+v err=%v", secondPending, err)
+	}
+	_ = firstToken
 }

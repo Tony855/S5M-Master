@@ -1,6 +1,7 @@
 package app
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,9 @@ import (
 func TestAgentRegisterTokenAuthenticatesAndIsRevokedAfterRotation(t *testing.T) {
 	app, code, _ := websocketTestApp(t)
 	const dedicatedSecret = "ws-dedicated-secret"
+	if _, err := app.store.db.Exec("UPDATE agent_identities SET registered_at=NULL WHERE machine_code=$1", code); err != nil {
+		t.Fatalf("reset registration marker before registration request: %v", err)
+	}
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/register",
 		strings.NewReader(`{"machine_code":"ws_node_01","secret":"ws-dedicated-secret"}`))
@@ -31,6 +35,12 @@ func TestAgentRegisterTokenAuthenticatesAndIsRevokedAfterRotation(t *testing.T) 
 		t.Fatal("registration succeeded without returning an Agent token")
 	}
 
+	var stableAgentID string
+	var registeredAt sql.NullTime
+	if err := app.store.db.QueryRow(`SELECT agent_id::text, registered_at FROM agent_identities WHERE machine_code=$1`, code).Scan(&stableAgentID, &registeredAt); err != nil || strings.TrimSpace(stableAgentID) == "" || !registeredAt.Valid {
+		t.Fatalf("successful registration did not persist a registered stable Agent identity: id=%q registered_at=%v err=%v", stableAgentID, registeredAt, err)
+	}
+
 	authReq := httptest.NewRequest(http.MethodGet, "/api/v1/agent/config", nil)
 	authReq.Header.Set("Authorization", "Bearer "+response.Token)
 	gotCode, err := app.agentMachineFromRequest(authReq)
@@ -45,5 +55,12 @@ func TestAgentRegisterTokenAuthenticatesAndIsRevokedAfterRotation(t *testing.T) 
 	}
 	if _, err := app.agentMachineFromRequest(authReq); err == nil {
 		t.Fatal("registration token remained valid after dedicated credential rotation")
+	}
+	if err := app.store.DeleteAgentBinding(code); err != nil {
+		t.Fatalf("delete Agent binding: %v", err)
+	}
+	var afterDelete sql.NullTime
+	if err := app.store.db.QueryRow(`SELECT registered_at FROM agent_identities WHERE machine_code=$1`, code).Scan(&afterDelete); err != nil || afterDelete.Valid {
+		t.Fatalf("Agent deletion must clear registration proof while retaining identity: registered_at=%v err=%v", afterDelete, err)
 	}
 }

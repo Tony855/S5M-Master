@@ -53,6 +53,7 @@ type Proxy struct {
 	Port        int            `json:"port"`
 	SourceCIDR  string         `json:"source_cidr"`
 	MachineCode string         `json:"machine_code"`
+	MachineCodes []string       `json:"-"`
 	Extra       map[string]any `json:"extra"`
 	Enabled     bool           `json:"enabled"`
 }
@@ -892,6 +893,82 @@ func (s *Store) DeleteAgentBinding(machineCode string) error {
 	if credentialRows == 0 {
 		return sql.ErrNoRows
 	}
+	// Revoke every explicit proxy grant before removing the credential. Keep the
+	// stable identity and revoked rows so a later registration cannot inherit
+	// the deleted Agent's previous permissions.
+	var agentID string
+	identityErr := tx.QueryRow(`SELECT agent_id::text FROM agent_identities WHERE machine_code=? FOR UPDATE`, machineCode).Scan(&agentID)
+	if identityErr != nil && identityErr != sql.ErrNoRows {
+		return fmt.Errorf("锁定 Agent 稳定身份失败: %w", identityErr)
+	}
+	if identityErr == nil {
+		// Snapshot the active grants before revoking them. The durable outbox
+		// event and monotonically increasing epoch are committed atomically with
+		// credential deletion, so reconnect/replay can never miss this revoke.
+		proxyRows, err := tx.Query(`SELECT proxy_id FROM proxy_agent_bindings WHERE agent_id=?::uuid AND state='active' ORDER BY proxy_id FOR UPDATE`, agentID)
+		if err != nil {
+			return fmt.Errorf("读取待撤销的 Agent 代理授权失败: %w", err)
+		}
+		revokedProxyIDs := make([]int64, 0)
+		for proxyRows.Next() {
+			var proxyID int64
+			if err := proxyRows.Scan(&proxyID); err != nil {
+				_ = proxyRows.Close()
+				return fmt.Errorf("读取待撤销的代理 ID 失败: %w", err)
+			}
+			revokedProxyIDs = append(revokedProxyIDs, proxyID)
+		}
+		if err := proxyRows.Err(); err != nil {
+			_ = proxyRows.Close()
+			return fmt.Errorf("遍历待撤销的代理授权失败: %w", err)
+		}
+		if err := proxyRows.Close(); err != nil {
+			return fmt.Errorf("关闭待撤销代理授权结果失败: %w", err)
+		}
+		revokedProxyIDsJSON, err := json.Marshal(revokedProxyIDs)
+		if err != nil {
+			return fmt.Errorf("序列化撤销代理授权事件失败: %w", err)
+		}
+		var revokeEpoch int64
+		if err := tx.QueryRow(`
+			INSERT INTO agent_authorization_revocation_state(agent_id, revoke_epoch)
+			VALUES(?::uuid, 1)
+			ON CONFLICT(agent_id) DO UPDATE
+			   SET revoke_epoch=agent_authorization_revocation_state.revoke_epoch+1,
+			       updated_at=CURRENT_TIMESTAMP
+			RETURNING revoke_epoch
+		`, agentID).Scan(&revokeEpoch); err != nil {
+			return fmt.Errorf("递增 Agent 撤权 epoch 失败: %w", err)
+		}
+		if _, err := tx.Exec(`
+			INSERT INTO agent_authorization_revocation_outbox
+			    (agent_id, machine_code, event_type, revoke_epoch, revoked_proxy_ids)
+			VALUES(?::uuid, ?, 'authorization_revoked', ?, ?::jsonb)
+		`, agentID, machineCode, revokeEpoch, string(revokedProxyIDsJSON)); err != nil {
+			return fmt.Errorf("持久化 Agent 撤权事件失败: %w", err)
+		}
+		if _, err := tx.Exec(`UPDATE proxy_agent_bindings SET state='revoked', revoked_at=CURRENT_TIMESTAMP WHERE agent_id=?::uuid AND state='active'`, agentID); err != nil {
+			return fmt.Errorf("撤销 Agent 的代理授权失败: %w", err)
+		}
+		// An old pending snapshot must never survive credential revocation and
+		// become deliverable after the same machine_code registers again.
+		if _, err := tx.Exec(`
+			UPDATE agent_apply_transactions
+			   SET apply_state='failed',
+			       result_message='Agent credential revoked; pending Apply invalidated',
+			       rollback_state='credential_revoked',
+			       updated_at=CURRENT_TIMESTAMP
+			 WHERE agent_id=?::uuid
+			   AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))
+		`, agentID); err != nil {
+			return fmt.Errorf("终止已撤销 Agent 的 pending Apply 失败: %w", err)
+		}
+		// Retain the stable identity and revoked history, but clear registration
+		// proof so a newly preallocated token cannot inherit registered status.
+		if _, err := tx.Exec(`UPDATE agent_identities SET registered_at=NULL WHERE agent_id=?::uuid`, agentID); err != nil {
+			return fmt.Errorf("清除 Agent 注册状态失败: %w", err)
+		}
+	}
 	for _, key := range []string{"agent_lastseen_" + machineCode, "agent_config_requested_at_" + machineCode, "agent_status_" + machineCode, "agent_command_" + machineCode, "agent_command_result_" + machineCode, "smartdns_config_" + machineCode, "smartdns_enabled_" + machineCode, "smartdns_routing_config_" + machineCode, "agent_secret_" + machineCode, "agent_mihomo_secret_" + machineCode} {
 		if _, err := tx.Exec(`DELETE FROM settings WHERE key=?`, key); err != nil {
 			return err
@@ -1086,10 +1163,13 @@ func digestAgentApplyPayload(value string) string {
 // machine_code. The UUID is generated once and survives credential rotation.
 func (s *Store) EnsureAgentIdentity(ctx context.Context, machineCode string) (string, error) {
 	machineCode = strings.TrimSpace(machineCode)
-	if machineCode == "" { return "", fmt.Errorf("Agent machine_code 不能为空") }
+	if machineCode == "" || machineCode == "__GLOBAL__" {
+		return "", fmt.Errorf("Agent machine_code 无效")
+	}
 	if _, err := s.db.ExecContext(ctx, `
-		INSERT INTO agent_identities(machine_code) VALUES($1)
-		ON CONFLICT(machine_code) DO NOTHING
+		INSERT INTO agent_identities(machine_code, registered_at) VALUES($1, CURRENT_TIMESTAMP)
+        ON CONFLICT(machine_code)
+        DO UPDATE SET registered_at = COALESCE(agent_identities.registered_at, CURRENT_TIMESTAMP)
 	`, machineCode); err != nil {
 		return "", fmt.Errorf("创建 Agent 稳定身份失败: %w", err)
 	}
@@ -1119,18 +1199,31 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 	defer tx.Rollback()
 	var agentID string
 	if err := tx.QueryRowContext(ctx, `
-		INSERT INTO agent_identities(machine_code) VALUES($1)
-		ON CONFLICT(machine_code) DO UPDATE SET machine_code=EXCLUDED.machine_code
-		RETURNING agent_id::text
+		SELECT agent_id::text
+		  FROM agent_identities
+		 WHERE machine_code=$1 AND registered_at IS NOT NULL
+		 FOR UPDATE
 	`, machineCode).Scan(&agentID); err != nil {
-		return nil, fmt.Errorf("锁定 Agent 稳定身份失败: %w", err)
+		if err == sql.ErrNoRows {
+			return nil, fmt.Errorf("Agent 未完成注册，拒绝创建 Apply 快照")
+		}
+		return nil, fmt.Errorf("锁定已注册 Agent 稳定身份失败: %w", err)
 	}
+	var policyReview string
+	if reviewErr := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=$1`, agentPolicyReviewSettingPrefix+machineCode).Scan(&policyReview); reviewErr != nil && reviewErr != sql.ErrNoRows {
+		return nil, fmt.Errorf("读取 Agent 策略复核状态失败: %w", reviewErr)
+	}
+	if strings.TrimSpace(policyReview) != "" {
+		return nil, fmt.Errorf("Agent 策略必须先由管理员复核: %s", strings.TrimSpace(policyReview))
+	}
+
 	var existing AgentApplySnapshot
 	err = tx.QueryRowContext(ctx, `
 		SELECT generation, request_id, policy_yaml, policy_sha256,
 		       smartdns_yaml, smartdns_sha256, ingress_contract::text, apply_state
 		FROM agent_apply_transactions
-		WHERE agent_id=$1::uuid AND apply_state='pending'
+		WHERE agent_id=$1::uuid AND created_at >= (SELECT registered_at FROM agent_identities WHERE agent_id=$1::uuid)
+		  AND apply_state='pending'
 		FOR UPDATE
 	`, agentID).Scan(&existing.Generation, &existing.RequestID, &existing.YAML,
 		&existing.SHA256, &existing.SmartDNSYAML, &existing.SmartDNSSHA256, &existing.IngressContractJSON, &existing.State)
@@ -1144,6 +1237,21 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 		return &existing, nil
 	}
 	if err != sql.ErrNoRows { return nil, fmt.Errorf("读取 Agent pending Apply 失败: %w", err) }
+	var activationPending bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM agent_apply_transactions
+			 WHERE agent_id=$1::uuid
+			   AND created_at >= (SELECT registered_at FROM agent_identities WHERE agent_id=$1::uuid)
+			   AND apply_state='acknowledged'
+			   AND activation_state='pending'
+		)
+	`, agentID).Scan(&activationPending); err != nil {
+		return nil, fmt.Errorf("检查前一代 Agent Activated receipt 失败: %w", err)
+	}
+	if activationPending {
+		return nil, fmt.Errorf("Agent 上一代 Apply 已 ACK，但尚未完成 Activated receipt；拒绝创建下一代事务")
+	}
 	var generation uint64
 	if err := tx.QueryRowContext(ctx, `
 		SELECT COALESCE(MAX(generation),0)+1 FROM agent_apply_transactions WHERE agent_id=$1::uuid
@@ -1171,7 +1279,7 @@ func (s *Store) LatestAcknowledgedAgentApplySnapshot(ctx context.Context, machin
 		       t.smartdns_yaml,t.smartdns_sha256,t.ingress_contract::text,t.apply_state
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
-		WHERE i.machine_code=$1 AND t.apply_state='acknowledged'
+		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL AND t.created_at>=i.registered_at AND t.apply_state='acknowledged' AND t.activation_state IN ('activated','legacy_unverified')
 		ORDER BY t.generation DESC LIMIT 1
 	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,&out.State)
 	if err == sql.ErrNoRows { return nil,nil }
@@ -1192,13 +1300,14 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 	if err!=nil{return fmt.Errorf("启动 Agent Apply ACK 事务失败: %w",err)}
 	defer tx.Rollback()
 	var agentID string
-	if err:=tx.QueryRowContext(ctx,`SELECT agent_id::text FROM agent_identities WHERE machine_code=$1 FOR UPDATE`,strings.TrimSpace(machineCode)).Scan(&agentID);err!=nil{return fmt.Errorf("解析 ACK 的 Agent 稳定身份失败: %w",err)}
+	if err:=tx.QueryRowContext(ctx,`SELECT agent_id::text FROM agent_identities WHERE machine_code=$1 AND registered_at IS NOT NULL FOR UPDATE`,strings.TrimSpace(machineCode)).Scan(&agentID);err!=nil{return fmt.Errorf("解析 ACK 的 Agent 稳定身份失败: %w",err)}
 	var policyHash,smartHash,state,priorApplied,priorSmart,priorRollback,priorMessage string
 	err=tx.QueryRowContext(ctx,`
 		SELECT policy_sha256,smartdns_sha256,apply_state,applied_sha256,
 		       applied_smartdns_sha256,rollback_state,result_message
 		FROM agent_apply_transactions
 		WHERE agent_id=$1::uuid AND generation=$2
+		  AND created_at >= (SELECT registered_at FROM agent_identities WHERE agent_id=$1::uuid)
 		  AND (request_id=$3 OR $4='unchanged')
 		FOR UPDATE
 	`,agentID,generation,requestID,applyState).Scan(&policyHash,&smartHash,&state,&priorApplied,&priorSmart,&priorRollback,&priorMessage)
@@ -1266,7 +1375,7 @@ func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID s
 		       t.activation_sha256,t.activation_smartdns_sha256
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
-		WHERE i.machine_code=$1 AND t.generation=$2
+		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL AND t.created_at>=i.registered_at AND t.generation=$2
 		FOR UPDATE
 	`, machineCode, generation).Scan(
 		&agentID, &request, &policyHash, &smartHash, &applyState,
@@ -1315,7 +1424,7 @@ func (s *Store) PendingAgentApplySnapshot(ctx context.Context, machineCode strin
 		       t.smartdns_yaml,t.smartdns_sha256,t.ingress_contract::text,t.apply_state
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
-		WHERE i.machine_code=$1 AND t.apply_state='pending'
+		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL AND t.created_at>=i.registered_at AND t.apply_state='pending'
 		LIMIT 1
 	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,&out.State)
 	if err == sql.ErrNoRows { return nil,nil }
@@ -1336,7 +1445,7 @@ func (s *Store) AgentApplyTransactionByRequestID(ctx context.Context, machineCod
 		       t.applied_sha256,t.applied_smartdns_sha256,t.rollback_state,t.result_message,t.apply_state
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
-		WHERE i.machine_code=$1 AND t.request_id=$2
+		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL AND t.created_at>=i.registered_at AND t.request_id=$2
 	`, strings.TrimSpace(machineCode), strings.TrimSpace(requestID)).Scan(
 		&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,
 		&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,
@@ -1361,11 +1470,196 @@ func (s *Store) AgentPolicyReview(machineCode string) (string, error) {
 	return strings.TrimSpace(value), nil
 }
 
-// SetAgentPolicyReview marks an existing policy as requiring explicit review.
-// An empty reason clears the marker after an administrator saves the policy.
+// SetAgentPolicyReviews atomically marks affected policies and cancels pending
+// immutable Apply snapshots whenever policy review is or was required. Identity
+// row locks serialize this with PrepareAgentApplySnapshot so a stale transaction
+// cannot be created after a review marker commits or survive its later clearing.
+func (s *Store) SetAgentPolicyReviews(reasons map[string]string) error {
+	keys := make([]string, 0, len(reasons))
+	for machineCode := range reasons {
+		keys = append(keys, machineCode)
+	}
+	sort.Strings(keys)
+
+	tx, err := s.db.Beginx()
+	if err != nil {
+		return fmt.Errorf("开始 Agent 策略复核事务失败: %w", err)
+	}
+	defer tx.Rollback()
+
+	for _, rawCode := range keys {
+		machineCode := strings.TrimSpace(rawCode)
+		reason := strings.TrimSpace(reasons[rawCode])
+		if machineCode == "" || machineCode == "__GLOBAL__" || len(machineCode) > 64 {
+			return fmt.Errorf("Agent machine_code 无效")
+		}
+		if len(reason) > 512 {
+			return fmt.Errorf("Agent 策略复核原因过长")
+		}
+
+		// Match PrepareAgentApplySnapshot's identity-first lock order.
+		var agentID string
+		lockErr := tx.QueryRow(
+			`SELECT agent_id::text FROM agent_identities
+			  WHERE machine_code = ? AND registered_at IS NOT NULL
+			  FOR UPDATE`,
+			machineCode,
+		).Scan(&agentID)
+		if lockErr != nil && lockErr != sql.ErrNoRows {
+			return fmt.Errorf("锁定 Agent 身份以撤销过期 Apply 失败: %w", lockErr)
+		}
+
+		var previousReason string
+		previousErr := tx.QueryRow(
+			`SELECT value FROM settings WHERE key = ? FOR UPDATE`,
+			agentPolicyReviewSettingPrefix+machineCode,
+		).Scan(&previousReason)
+		if previousErr != nil && previousErr != sql.ErrNoRows {
+			return fmt.Errorf("读取旧 Agent 策略复核标记失败: %w", previousErr)
+		}
+
+		if _, err := tx.Exec(
+			`INSERT INTO settings (key, value) VALUES (?, ?)
+			 ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+			agentPolicyReviewSettingPrefix+machineCode, reason,
+		); err != nil {
+			return fmt.Errorf("保存 Agent 策略复核标记失败: %w", err)
+		}
+
+		// Cancel on entry to review, and also when clearing a pre-existing review
+		// marker. This cleans up pending snapshots left by older server versions.
+		if agentID != "" && (reason != "" || strings.TrimSpace(previousReason) != "") {
+			if _, err := tx.Exec(
+				`UPDATE agent_apply_transactions
+				    SET apply_state='failed',
+				        rollback_state='cancelled',
+				        result_message=?,
+				        updated_at=CURRENT_TIMESTAMP
+				  WHERE agent_id=?::uuid
+			    AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))
+			    AND created_at >= (
+			        SELECT registered_at FROM agent_identities WHERE agent_id=?::uuid
+			    )`,
+				"Apply cancelled because policy review is required or was just cleared: "+reason,
+				agentID, agentID,
+			); err != nil {
+				return fmt.Errorf("撤销 Agent 过期 pending Apply 失败: %w", err)
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("提交 Agent 策略复核事务失败: %w", err)
+	}
+	return nil
+}
+
+// SetAgentPolicyReview is the single-Agent convenience wrapper.
 func (s *Store) SetAgentPolicyReview(machineCode, reason string) error {
 	machineCode = strings.TrimSpace(machineCode)
-	if machineCode == "" || len(machineCode) > 64 { return fmt.Errorf("Agent machine_code 无效") }
-	if len(reason) > 512 { return fmt.Errorf("Agent 策略复核原因过长") }
-	return s.UpdateSettings(map[string]string{agentPolicyReviewSettingPrefix + machineCode: strings.TrimSpace(reason)})
+	if machineCode == "" || len(machineCode) > 64 {
+		return fmt.Errorf("Agent machine_code 无效")
+	}
+	return s.SetAgentPolicyReviews(map[string]string{machineCode: reason})
 }
+
+// normalizeProxyAgentCodes validates a replacement grant set before a proxy
+// mutation begins. Empty is meaningful: it revokes every active grant.
+func normalizeProxyAgentCodes(machineCodes []string) ([]string, error) {
+	codes := make([]string, 0, len(machineCodes))
+	seen := make(map[string]struct{}, len(machineCodes))
+	for _, raw := range machineCodes {
+		code := strings.TrimSpace(raw)
+		if code == "" || code == "__GLOBAL__" || len(code) > 64 {
+			return nil, fmt.Errorf("Agent machine_code 无效")
+		}
+		for _, ch := range code {
+			if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-') {
+				return nil, fmt.Errorf("Agent machine_code 无效: %s", code)
+			}
+		}
+		if _, ok := seen[code]; ok {
+			return nil, fmt.Errorf("Agent machine_code 重复: %s", code)
+		}
+		seen[code] = struct{}{}
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	return codes, nil
+}
+
+func replaceProxyAgentBindingsTx(tx *postgresTx, proxyID int64, machineCodes []string) error {
+	codes, err := normalizeProxyAgentCodes(machineCodes)
+	if err != nil { return err }
+	agentIDs := make([]string, 0, len(codes))
+	for _, code := range codes {
+		var credential string
+		if err := tx.QueryRow(`SELECT value FROM settings WHERE key = ? FOR SHARE`, "agent_machine_"+code).Scan(&credential); err != nil {
+			if err == sql.ErrNoRows { return fmt.Errorf("Agent 未注册或已删除，拒绝授权: %s", code) }
+			return fmt.Errorf("锁定 Agent 专属凭据失败: %w", err)
+		}
+		if strings.TrimSpace(credential) == "" { return fmt.Errorf("Agent 专属凭据为空，拒绝授权: %s", code) }
+		var agentID string
+		if err := tx.QueryRow(`SELECT agent_id::text FROM agent_identities WHERE machine_code = ? FOR SHARE`, code).Scan(&agentID); err != nil {
+			if err == sql.ErrNoRows { return fmt.Errorf("Agent 未注册，拒绝授权: %s", code) }
+			return fmt.Errorf("读取 Agent 身份失败: %w", err)
+		}
+		agentIDs = append(agentIDs, agentID)
+	}
+	if _, err := tx.Exec(`UPDATE proxy_agent_bindings SET state='revoked', revoked_at=CURRENT_TIMESTAMP WHERE proxy_id=? AND state='active'`, proxyID); err != nil {
+		return fmt.Errorf("撤销旧代理授权失败: %w", err)
+	}
+	for _, agentID := range agentIDs {
+		if _, err := tx.Exec(`INSERT INTO proxy_agent_bindings(proxy_id,agent_id,state,revoked_at)
+			VALUES (?,?::uuid,'active',NULL)
+			ON CONFLICT(proxy_id,agent_id) DO UPDATE SET state='active',revoked_at=NULL`, proxyID, agentID); err != nil {
+			return fmt.Errorf("写入代理授权失败: %w", err)
+		}
+	}
+	return nil
+}
+
+// CreateProxyWithAgentBindings persists the proxy and its explicit grants in
+// one transaction. A failed grant can never leave an orphan proxy row.
+func (s *Store) CreateProxyWithAgentBindings(p *Proxy, machineCodes []string) error {
+	codes, err := normalizeProxyAgentCodes(machineCodes)
+	if err != nil { return err }
+	p.Mode = "rule"
+	extra, err := json.Marshal(p.Extra)
+	if err != nil { return fmt.Errorf("序列化代理扩展配置失败: %w", err) }
+	tx, err := s.db.BeginTxx(context.Background(), nil)
+	if err != nil { return err }
+	defer tx.Rollback()
+	if err := tx.QueryRow(`INSERT INTO proxies(name,mode,type,server,port,source_cidr,machine_code,config_json,enabled)
+		VALUES(?,?,?,?,?,?,?,?,?) RETURNING id`, p.Name,p.Mode,p.Type,p.Server,p.Port,p.SourceCIDR,p.MachineCode,string(extra),p.Enabled).Scan(&p.ID); err != nil {
+		return err
+	}
+	if err := replaceProxyAgentBindingsTx(tx, p.ID, codes); err != nil { return err }
+	return tx.Commit()
+}
+
+// UpdateProxyWithOptionalAgentBindings keeps grants unchanged when machineCodes
+// is nil; a non-nil empty slice explicitly revokes all grants.
+func (s *Store) UpdateProxyWithOptionalAgentBindings(p *Proxy, machineCodes *[]string) error {
+	var codes []string
+	var err error
+	if machineCodes != nil {
+		codes, err = normalizeProxyAgentCodes(*machineCodes)
+		if err != nil { return err }
+	}
+	extra, err := json.Marshal(p.Extra)
+	if err != nil { return fmt.Errorf("序列化代理配置失败: %w", err) }
+	tx, err := s.db.BeginTxx(context.Background(), nil)
+	if err != nil { return err }
+	defer tx.Rollback()
+	result, err := tx.Exec(`UPDATE proxies SET name=?,type=?,server=?,port=?,source_cidr=?,machine_code=?,config_json=?,enabled=? WHERE id=?`,
+		p.Name,p.Type,p.Server,p.Port,p.SourceCIDR,p.MachineCode,string(extra),p.Enabled,p.ID)
+	if err != nil { return err }
+	affected, err := result.RowsAffected()
+	if err != nil { return err }
+	if affected == 0 { return sql.ErrNoRows }
+	if machineCodes != nil {
+		if err := replaceProxyAgentBindingsTx(tx, p.ID, codes); err != nil { return err }
+	}
+	return tx.Commit()
+}
+

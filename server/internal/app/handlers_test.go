@@ -228,6 +228,14 @@ func TestCreateProxyPersistsIndependentRuleMode(t *testing.T) {
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 	app := &App{store: store}
+	// Legacy machine_code is now an explicit Agent grant; seed the registered
+	// identity and dedicated credential before creating this proxy.
+	if err := store.UpdateSettings(map[string]string{"agent_machine_node-rule": "test-token-node-rule"}); err != nil {
+		t.Fatalf("seed Agent credential: %v", err)
+	}
+	if _, err := store.EnsureAgentIdentity(context.Background(), "node-rule"); err != nil {
+		t.Fatalf("register Agent identity: %v", err)
+	}
 	body := `{"name":"strict-rule-proxy","mode":"rule","type":"socks5","server":"192.0.2.55","port":1080,"machine_code":"node-rule","enabled":true,"source_cidr":"0.0.0.0/0"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/proxies", strings.NewReader(body))
 	rec := httptest.NewRecorder()
@@ -825,6 +833,9 @@ func TestHandleGetAgentsExposesPendingAndCompletedCommandState(t *testing.T) {
 		"agent_config_requested_at_" + machineCode: "1700000123",
 	}); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
+	}
+	if _, err := store.EnsureAgentIdentity(context.Background(), machineCode); err != nil {
+		t.Fatalf("register Agent identity: %v", err)
 	}
 
 	app := &App{store: store}
@@ -1956,4 +1967,162 @@ func TestSaveNodeConfigExplicitApprovalClearsPolicyReviewGate(t *testing.T) {
 	if err!=nil||reason!=""{t.Fatalf("explicit save did not clear review gate: reason=%q err=%v",reason,err)}
 	stored,err:=app.store.GetNodeConfig(machineCode)
 	if err!=nil||stored==nil||!strings.Contains(stored.YAML,"approved-secret"){t.Fatalf("explicitly approved YAML not stored: %+v err=%v",stored,err)}
+}
+
+func TestImportProxiesCreatesAtomicMultiAgentGrants(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-import-multi-agent.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	for _, code := range []string{"import-agent-a", "import-agent-b"} {
+		if err := store.UpdateSettings(map[string]string{"agent_machine_"+code:"token-"+code}); err != nil { t.Fatal(err) }
+		if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil { t.Fatal(err) }
+	}
+	app := &App{store: store}
+	content := `{"protocol":"socks5","servers":[{"name":"multi-agent-import","server":"192.0.2.70","port":1070}]}`
+	body, err := json.Marshal(map[string]any{"content":content,"machine_codes":[]string{"import-agent-b","import-agent-a"}})
+	if err != nil { t.Fatal(err) }
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/proxies/import", strings.NewReader(string(body)))
+	rec := httptest.NewRecorder()
+	app.handleImportProxies(rec, req)
+	if rec.Code != http.StatusOK { t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String()) }
+	var result struct { Success int `json:"success"`; Fail int `json:"fail"` }
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil { t.Fatal(err) }
+	if result.Success != 1 || result.Fail != 0 { t.Fatalf("import result=%+v", result) }
+	proxies, err := store.ListProxiesWithAgentBindings()
+	if err != nil { t.Fatal(err) }
+	if len(proxies) != 1 || len(proxies[0].MachineCodes) != 2 || proxies[0].MachineCodes[0] != "import-agent-a" || proxies[0].MachineCodes[1] != "import-agent-b" { t.Fatalf("imported grants=%+v", proxies) }
+	badContent := `{"protocol":"socks5","servers":[{"name":"unknown-agent-import","server":"192.0.2.71","port":1071}]}`
+	badBody, _ := json.Marshal(map[string]any{"content":badContent,"machine_codes":[]string{"import-agent-a","not-registered"}})
+	badReq := httptest.NewRequest(http.MethodPost, "/api/v1/proxies/import", strings.NewReader(string(badBody)))
+	badRec := httptest.NewRecorder()
+	app.handleImportProxies(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest { t.Fatalf("unknown Agent import status=%d body=%s", badRec.Code, badRec.Body.String()) }
+	remaining, err := store.ListProxies()
+	if err != nil { t.Fatal(err) }
+	if len(remaining) != 1 { t.Fatalf("unknown Agent import partially persisted a proxy: count=%d", len(remaining)) }
+}
+
+func TestProxyCRUDMachineCodesCreateAndUpdateSemantics(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-crud-machine-codes.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	for _, code := range []string{"crud-agent-a", "crud-agent-b"} {
+		if err := store.UpdateSettings(map[string]string{"agent_machine_"+code:"token-"+code}); err != nil { t.Fatal(err) }
+		if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil { t.Fatal(err) }
+	}
+	app := &App{store: store}
+	createBody, _ := json.Marshal(map[string]any{"name":"crud-multi","type":"socks5","server":"192.0.2.80","port":1080,"source_cidr":"0.0.0.0/0","enabled":true,"extra":map[string]any{},"machine_codes":[]string{"crud-agent-a","crud-agent-b"}})
+	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/proxies", strings.NewReader(string(createBody)))
+	createRec := httptest.NewRecorder()
+	app.handleCreateProxy(createRec, createReq)
+	if createRec.Code != http.StatusOK { t.Fatalf("create status=%d body=%s", createRec.Code, createRec.Body.String()) }
+	proxies, err := store.ListProxies()
+	if err != nil || len(proxies) != 1 { t.Fatalf("created proxies=%d err=%v", len(proxies), err) }
+	proxyID := proxies[0].ID
+	ids, err := store.ListActiveProxyIDsForAgent("crud-agent-a")
+	if err != nil || len(ids) != 1 || ids[0] != proxyID { t.Fatalf("create grants=%v err=%v", ids, err) }
+	updateBase := map[string]any{"name":"crud-multi-updated","type":"socks5","server":"192.0.2.81","port":1081,"source_cidr":"0.0.0.0/0","enabled":true,"extra":map[string]any{}}
+	updateBody, _ := json.Marshal(updateBase)
+	updateReq := httptest.NewRequest(http.MethodPut, "/api/v1/proxies/"+strconv.FormatInt(proxyID,10), strings.NewReader(string(updateBody)))
+	updateReq.SetPathValue("id", strconv.FormatInt(proxyID,10))
+	updateRec := httptest.NewRecorder()
+	app.handleUpdateProxy(updateRec, updateReq)
+	if updateRec.Code != http.StatusOK { t.Fatalf("omitted grants update status=%d body=%s", updateRec.Code, updateRec.Body.String()) }
+	ids, err = store.ListActiveProxyIDsForAgent("crud-agent-b")
+	if err != nil || len(ids) != 1 || ids[0] != proxyID { t.Fatalf("omitted machine_codes should preserve grants: %v err=%v", ids, err) }
+	updateBase["machine_codes"] = []string{}
+	clearBody, _ := json.Marshal(updateBase)
+	clearReq := httptest.NewRequest(http.MethodPut, "/api/v1/proxies/"+strconv.FormatInt(proxyID,10), strings.NewReader(string(clearBody)))
+	clearReq.SetPathValue("id", strconv.FormatInt(proxyID,10))
+	clearRec := httptest.NewRecorder()
+	app.handleUpdateProxy(clearRec, clearReq)
+	if clearRec.Code != http.StatusOK { t.Fatalf("empty grants update status=%d body=%s", clearRec.Code, clearRec.Body.String()) }
+	ids, err = store.ListActiveProxyIDsForAgent("crud-agent-a")
+	if err != nil || len(ids) != 0 { t.Fatalf("empty machine_codes did not revoke all: %v err=%v", ids, err) }
+
+	// Legacy clients explicitly sending an empty machine_code must also revoke
+	// all grants; omission remains distinct and preserves the current set.
+	updateBase["machine_codes"] = []string{"crud-agent-a"}
+	regrantBody, _ := json.Marshal(updateBase)
+	regrantReq := httptest.NewRequest(http.MethodPut, "/api/v1/proxies/"+strconv.FormatInt(proxyID, 10), strings.NewReader(string(regrantBody)))
+	regrantReq.SetPathValue("id", strconv.FormatInt(proxyID, 10))
+	regrantRec := httptest.NewRecorder()
+	app.handleUpdateProxy(regrantRec, regrantReq)
+	if regrantRec.Code != http.StatusOK { t.Fatalf("regrant status=%d body=%s", regrantRec.Code, regrantRec.Body.String()) }
+	delete(updateBase, "machine_codes")
+	updateBase["machine_code"] = ""
+	legacyEmptyBody, _ := json.Marshal(updateBase)
+	legacyEmptyReq := httptest.NewRequest(http.MethodPut, "/api/v1/proxies/"+strconv.FormatInt(proxyID, 10), strings.NewReader(string(legacyEmptyBody)))
+	legacyEmptyReq.SetPathValue("id", strconv.FormatInt(proxyID, 10))
+	legacyEmptyRec := httptest.NewRecorder()
+	app.handleUpdateProxy(legacyEmptyRec, legacyEmptyReq)
+	if legacyEmptyRec.Code != http.StatusOK { t.Fatalf("legacy empty machine_code status=%d body=%s", legacyEmptyRec.Code, legacyEmptyRec.Body.String()) }
+	ids, err = store.ListActiveProxyIDsForAgent("crud-agent-a")
+	if err != nil || len(ids) != 0 { t.Fatalf("legacy empty machine_code did not revoke all grants: %v err=%v", ids, err) }
+}
+
+func TestHandleListProxiesSerializesExplicitMachineCodes(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-list-json.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	proxy := &Proxy{Name:"list-json",Type:"socks5",Server:"192.0.2.90",Port:1090,SourceCIDR:"0.0.0.0/0",MachineCode:"__GLOBAL__",Extra:map[string]any{},Enabled:true}
+	if err := store.CreateProxy(proxy); err != nil { t.Fatal(err) }
+	if err := store.UpdateSettings(map[string]string{"agent_machine_list-json-agent":"dedicated-token"}); err != nil { t.Fatal(err) }
+	if _, err := store.EnsureAgentIdentity(context.Background(), "list-json-agent"); err != nil { t.Fatal(err) }
+	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{"list-json-agent"}); err != nil { t.Fatal(err) }
+	rec := httptest.NewRecorder()
+	(&App{store:store}).handleListProxies(rec, httptest.NewRequest(http.MethodGet, "/api/v1/proxies", nil))
+	if rec.Code != http.StatusOK { t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String()) }
+	var response []struct { ID int64 `json:"id"`; MachineCodes []string `json:"machine_codes"` }
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil { t.Fatal(err) }
+	if len(response) != 1 || len(response[0].MachineCodes) != 1 || response[0].MachineCodes[0] != "list-json-agent" { t.Fatalf("proxy list JSON=%+v", response) }
+}
+
+
+func TestHandleApplyAgentConfigCreatesExplicitPendingSnapshot(t *testing.T) {
+	app, code, _ := websocketTestApp(t)
+	yml := "allow-lan: true\nmixed-port: 7890\nsecret: test-secret\ntun:\n  enable: true\ndns:\n  enable: true\n"
+	if err := app.store.SaveNodeConfig(code, yml); err != nil {
+		t.Fatalf("save approved Agent YAML: %v", err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/agents/"+code+"/apply", nil)
+	request.SetPathValue("code", code)
+	recorder := httptest.NewRecorder()
+	app.handleApplyAgentConfig(recorder, request)
+	if recorder.Code != http.StatusAccepted {
+		t.Fatalf("Apply status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	var response struct {
+		OK bool `json:"ok"`
+		RequestID string `json:"request_id"`
+		Generation uint64 `json:"config_generation"`
+		SHA256 string `json:"sha256"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode Apply response: %v", err)
+	}
+	if !response.OK || response.RequestID == "" || response.Generation != 1 || len(response.SHA256) != 64 {
+		t.Fatalf("invalid explicit Apply response: %+v", response)
+	}
+	pending, err := app.store.PendingAgentApplySnapshot(context.Background(), code)
+	if err != nil || pending == nil {
+		t.Fatalf("explicit Apply snapshot missing: pending=%+v err=%v", pending, err)
+	}
+	if pending.RequestID != response.RequestID || pending.Generation != response.Generation || pending.SHA256 != response.SHA256 {
+		t.Fatalf("API response differs from immutable pending snapshot: response=%+v pending=%+v", response, pending)
+	}
+
+	// A second click must not replace the unresolved transaction or allocate
+	// another generation under a different request ID.
+	duplicate := httptest.NewRequest(http.MethodPost, "/api/v1/agents/"+code+"/apply", nil)
+	duplicate.SetPathValue("code", code)
+	duplicateRecorder := httptest.NewRecorder()
+	app.handleApplyAgentConfig(duplicateRecorder, duplicate)
+	if duplicateRecorder.Code != http.StatusConflict {
+		t.Fatalf("duplicate Apply status=%d body=%s, want 409", duplicateRecorder.Code, duplicateRecorder.Body.String())
+	}
+	after, err := app.store.PendingAgentApplySnapshot(context.Background(), code)
+	if err != nil || after == nil || after.RequestID != response.RequestID || after.Generation != response.Generation {
+		t.Fatalf("duplicate Apply replaced pending transaction: after=%+v err=%v", after, err)
+	}
 }

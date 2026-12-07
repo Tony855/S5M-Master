@@ -30,6 +30,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/yaml.v3"
 )
@@ -518,12 +519,18 @@ func (a *App) handleSetMachineSmartDNSEnabled(w http.ResponseWriter, r *http.Req
 }
 
 func (a *App) handleListProxies(w http.ResponseWriter, r *http.Request) {
-	list, err := a.store.ListProxies()
+	list, err := a.store.ListProxiesWithAgentBindings()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取代理列表失败")
 		return
 	}
-	writeJSON(w, http.StatusOK, list)
+	type proxyListItem struct {
+		Proxy
+		MachineCodes []string `json:"machine_codes"`
+	}
+	response := make([]proxyListItem, 0, len(list))
+	for _, proxy := range list { response = append(response, proxyListItem{Proxy: proxy, MachineCodes: proxy.MachineCodes}) }
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (a *App) validateProxy(p *Proxy) string {
@@ -555,20 +562,26 @@ func (a *App) validateProxy(p *Proxy) string {
 }
 
 func (a *App) handleCreateProxy(w http.ResponseWriter, r *http.Request) {
-	var p Proxy
-	if err := decode(r, &p); err != nil {
+	var in struct {
+		Proxy
+		MachineCodes []string `json:"machine_codes"`
+	}
+	if err := decode(r, &in); err != nil {
 		writeErr(w, 400, "参数错误")
 		return
 	}
+	p := in.Proxy
 	if msg := a.validateProxy(&p); msg != "" {
 		writeErr(w, 400, msg)
 		return
 	}
-	if p.Extra == nil {
-		p.Extra = map[string]any{}
+	if in.MachineCodes == nil && p.MachineCode != "" {
+		if p.MachineCode == "__GLOBAL__" { writeErr(w, http.StatusBadRequest, "不允许为新代理创建全局授权；请明确选择已注册 Agent"); return }
+		in.MachineCodes = []string{p.MachineCode}
 	}
-	if err := a.store.CreateProxy(&p); err != nil {
-		writeErr(w, 409, err.Error())
+	if p.Extra == nil { p.Extra = map[string]any{} }
+	if err := a.store.CreateProxyWithAgentBindings(&p, in.MachineCodes); err != nil {
+		writeErr(w, 400, "创建代理及授权失败: "+err.Error())
 		return
 	}
 	if err := a.syncAuthorizedNodeConfigs(); err != nil {
@@ -585,24 +598,52 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "代理 ID 无效")
 		return
 	}
-	var p Proxy
-	if err := decode(r, &p); err != nil {
+	var in struct {
+		Proxy
+		LegacyMachineCode *string  `json:"machine_code"`
+		MachineCodes      *[]string `json:"machine_codes"`
+	}
+	if err := decode(r, &in); err != nil {
 		writeErr(w, 400, "参数错误")
 		return
 	}
+	p := in.Proxy
 	p.ID = id
+	if in.MachineCodes != nil && in.LegacyMachineCode != nil {
+		writeErr(w, http.StatusBadRequest, "请使用 machine_codes；不能同时提交旧版 machine_code")
+		return
+	}
 	if msg := a.validateProxy(&p); msg != "" {
 		writeErr(w, 400, msg)
 		return
 	}
-	if p.Extra == nil {
-		p.Extra = map[string]any{}
+	if in.MachineCodes == nil && in.LegacyMachineCode != nil {
+		legacyCode := strings.TrimSpace(*in.LegacyMachineCode)
+		if legacyCode == "__GLOBAL__" {
+			writeErr(w, http.StatusBadRequest, "不允许通过旧 machine_code 创建全局授权；请提交明确的 machine_codes")
+			return
+		}
+		p.MachineCode = legacyCode
+		legacyCodes := []string{}
+		if legacyCode != "" {
+			legacyCodes = append(legacyCodes, legacyCode)
+		}
+		in.MachineCodes = &legacyCodes
 	}
-	if err := a.store.UpdateProxy(&p); err != nil {
+	if in.MachineCodes != nil {
+		// Return malformed or unknown Agent selections as a client error, while
+		// the Store repeats the same checks under transaction locks to prevent races.
+		if err := a.store.ValidateProxyAgentCodes(*in.MachineCodes); err != nil {
+			writeErr(w, http.StatusBadRequest, "更新代理授权无效: "+err.Error())
+			return
+		}
+	}
+	if p.Extra == nil { p.Extra = map[string]any{} }
+	if err := a.store.UpdateProxyWithOptionalAgentBindings(&p, in.MachineCodes); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, "代理不存在")
 		} else {
-			writeErr(w, http.StatusConflict, "更新代理失败: "+err.Error())
+			writeErr(w, http.StatusConflict, "更新代理及授权失败: "+err.Error())
 		}
 		return
 	}
@@ -646,28 +687,61 @@ func (a *App) handleBulkDeleteProxies(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": len(in.IDs), "message": "批量删除成功"})
 }
 
+
 func (a *App) handleBulkBindProxies(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		IDs []int64 `json:"ids"`
-		MachineCode string `json:"machine_code"`
-	}
-	if err := decode(r, &in); err != nil { writeErr(w, http.StatusBadRequest, "参数错误"); return }
-	in.MachineCode = strings.TrimSpace(in.MachineCode)
-	if len(in.IDs) == 0 || len(in.IDs) > 500 { writeErr(w, http.StatusBadRequest, "请选择 1-500 个代理"); return }
-	if in.MachineCode == "" || in.MachineCode == "__GLOBAL__" || len(in.MachineCode) > 64 || !regexp.MustCompile("^[A-Za-z0-9_-]+$").MatchString(in.MachineCode) {
-		writeErr(w, http.StatusBadRequest, "请选择有效的节点实例")
-		return
-	}
-	settings, err := a.store.GetSettings()
-	if err != nil { writeErr(w, http.StatusInternalServerError, "读取实例授权失败"); return }
-	if strings.TrimSpace(settings["agent_machine_"+in.MachineCode]) == "" {
-		writeErr(w, http.StatusBadRequest, "所选实例尚未授权，不能关联代理")
-		return
-	}
-	if err := a.store.BindProxiesToMachine(in.IDs, in.MachineCode); err != nil { writeErr(w, http.StatusBadRequest, "批量关联失败: "+err.Error()); return }
-	if err := a.syncAuthorizedNodeConfigs(); err != nil { writeErr(w, http.StatusInternalServerError, "代理已关联，但策略复核标记失败: "+err.Error()); return }
-	writeJSON(w, http.StatusOK, map[string]any{"updated": len(in.IDs), "machine_code": in.MachineCode, "message": "批量关联成功"})
+ var in struct {
+  IDs []int64 `json:"ids"`
+  MachineCodes []string `json:"machine_codes"`
+  // Deprecated single-Agent payload retained for old clients; it writes only
+  // the explicit relation table and never changes proxies.machine_code.
+  MachineCode string `json:"machine_code"`
+ }
+ if err:=decode(r,&in); err!=nil { writeErr(w,http.StatusBadRequest,"参数错误"); return }
+ if len(in.IDs)==0 || len(in.IDs)>500 { writeErr(w,http.StatusBadRequest,"请选择 1-500 个代理"); return }
+ if len(in.MachineCodes)>0 && strings.TrimSpace(in.MachineCode)!="" { writeErr(w,http.StatusBadRequest,"machine_codes 与 machine_code 不能同时提交"); return }
+ if len(in.MachineCodes)==0 && strings.TrimSpace(in.MachineCode)!="" { in.MachineCodes=[]string{strings.TrimSpace(in.MachineCode)} }
+ if err:=a.store.ReplaceProxyAgentBindingsBatch(in.IDs,in.MachineCodes); err!=nil {
+  if errors.Is(err,sql.ErrNoRows) { writeErr(w,http.StatusNotFound,err.Error()) } else { writeErr(w,http.StatusBadRequest,"批量授权失败: "+err.Error()) }
+  return
+ }
+ if err:=a.syncAuthorizedNodeConfigs(); err!=nil { writeErr(w,http.StatusInternalServerError,"授权已更新，但策略复核标记失败: "+err.Error()); return }
+ writeJSON(w,http.StatusOK,map[string]any{"updated":len(in.IDs),"machine_codes":in.MachineCodes,"message":"批量授权已更新；受影响策略已标记待复核，不会自动 Apply"})
 }
+
+
+func parseProxyBindingID(r *http.Request) (int64, error) {
+ id,err:=strconv.ParseInt(strings.TrimSpace(r.PathValue("id")),10,64)
+ if err!=nil || id<=0 { return 0,fmt.Errorf("代理 ID 无效") }
+ return id,nil
+}
+
+func (a *App) handleGetProxyAgentBindings(w http.ResponseWriter,r *http.Request) {
+ id,err:=parseProxyBindingID(r)
+ if err!=nil { writeErr(w,http.StatusBadRequest,err.Error()); return }
+ if _,err:=a.store.GetProxy(id); err!=nil {
+  if errors.Is(err,sql.ErrNoRows) { writeErr(w,http.StatusNotFound,"代理不存在") } else { writeErr(w,http.StatusInternalServerError,"读取代理失败") }
+  return
+ }
+ bindings,err:=a.store.ListProxyAgentBindings(id)
+ if err!=nil { writeErr(w,http.StatusInternalServerError,"读取代理授权失败"); return }
+ writeJSON(w,http.StatusOK,map[string]any{"proxy_id":id,"bindings":bindings})
+}
+
+func (a *App) handleReplaceProxyAgentBindings(w http.ResponseWriter,r *http.Request) {
+ id,err:=parseProxyBindingID(r)
+ if err!=nil { writeErr(w,http.StatusBadRequest,err.Error()); return }
+ var in struct { MachineCodes []string `json:"machine_codes"` }
+ if err:=decode(r,&in); err!=nil { writeErr(w,http.StatusBadRequest,"参数错误"); return }
+ if err:=a.store.ReplaceProxyAgentBindingsBatch([]int64{id},in.MachineCodes); err!=nil {
+  if errors.Is(err,sql.ErrNoRows) { writeErr(w,http.StatusNotFound,"代理不存在") } else { writeErr(w,http.StatusBadRequest,"更新代理授权失败: "+err.Error()) }
+  return
+ }
+ if err:=a.syncAuthorizedNodeConfigs(); err!=nil { writeErr(w,http.StatusInternalServerError,"授权已更新，但策略复核标记失败: "+err.Error()); return }
+ bindings,err:=a.store.ListProxyAgentBindings(id)
+ if err!=nil { writeErr(w,http.StatusInternalServerError,"授权已更新，但读取结果失败"); return }
+ writeJSON(w,http.StatusOK,map[string]any{"proxy_id":id,"bindings":bindings,"message":"代理授权已更新；受影响策略已标记待复核，不会自动 Apply"})
+}
+
 
 func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
 	list, err := a.store.ListProxies()
@@ -2285,71 +2359,52 @@ func filterDuplicateProxyImports(existing []Proxy, incoming []*Proxy) (unique []
 func (a *App) handleImportProxies(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Content string `json:"content"`
-		MachineCode string `json:"machine_code"`
+		MachineCode string `json:"machine_code"` // legacy single-Agent compatibility
+		MachineCodes []string `json:"machine_codes"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := decode(r, &in); err != nil {
 		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			writeErr(w, http.StatusRequestEntityTooLarge, "代理导入请求超过 1 MiB 限制")
-		} else {
-			writeErr(w, http.StatusBadRequest, "参数错误")
-		}
+		if errors.As(err, &maxErr) { writeErr(w, http.StatusRequestEntityTooLarge, "代理导入请求超过 1 MiB 限制") } else { writeErr(w, http.StatusBadRequest, "参数错误") }
 		return
 	}
-	in.MachineCode = strings.TrimSpace(in.MachineCode)
-	if in.MachineCode != "" {
-		if in.MachineCode == "__GLOBAL__" || len(in.MachineCode) > 64 || !regexp.MustCompile("^[A-Za-z0-9_-]+$").MatchString(in.MachineCode) {
-			writeErr(w, http.StatusBadRequest, "导入关联的节点实例无效")
-			return
-		}
-		settings, err := a.store.GetSettings()
-		if err != nil { writeErr(w, http.StatusInternalServerError, "读取实例授权失败"); return }
-		if strings.TrimSpace(settings["agent_machine_"+in.MachineCode]) == "" {
-			writeErr(w, http.StatusBadRequest, "所选实例尚未授权，不能关联导入代理")
-			return
-		}
+	if strings.TrimSpace(in.MachineCode) != "" {
+		if len(in.MachineCodes) > 0 { writeErr(w, http.StatusBadRequest, "请使用 machine_codes；不能同时提交旧版 machine_code"); return }
+		in.MachineCodes = []string{in.MachineCode}
 	}
+	machineCodes, err := normalizeProxyAgentCodes(in.MachineCodes)
+	if err != nil { writeErr(w, http.StatusBadRequest, "导入 Agent 授权无效: "+err.Error()); return }
+	if err := a.store.ValidateProxyAgentCodes(machineCodes); err != nil { writeErr(w, http.StatusBadRequest, "导入 Agent 授权校验失败: "+err.Error()); return }
 	successCount := 0
 	proxies, failReasons := parseProxyImportContent(in.Content)
-	for _, p := range proxies { p.MachineCode = in.MachineCode }
+	for _, p := range proxies { p.MachineCode = "" }
 	existing, err := a.store.ListProxies()
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "读取现有代理列表失败，未执行导入")
-		return
-	}
+	if err != nil { writeErr(w, http.StatusInternalServerError, "读取现有代理列表失败，未执行导入"); return }
 	proxies, skippedCount := filterDuplicateProxyImports(existing, proxies)
 	for _, p := range proxies {
-		if err := a.store.CreateProxy(p); err != nil {
-			p.Name = p.Name + "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-			if err := a.store.CreateProxy(p); err != nil {
-				failReasons = append(failReasons, fmt.Sprintf("节点 %q 存入失败", p.Name))
+		if err := a.store.CreateProxyWithAgentBindings(p, machineCodes); err != nil {
+			// Retry only a known proxy-name collision. Never retry ambiguous
+			// commits or unrelated database failures, which could duplicate imports.
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "proxies_name_key" {
+				p.Name = p.Name + "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+				if retryErr := a.store.CreateProxyWithAgentBindings(p, machineCodes); retryErr != nil {
+					failReasons = append(failReasons, fmt.Sprintf("节点 %q 存入失败: %v", p.Name, retryErr))
+					continue
+				}
+			} else {
+				failReasons = append(failReasons, fmt.Sprintf("节点 %q 存入失败: %v", p.Name, err))
 				continue
 			}
 		}
 		successCount++
 	}
 	msg := "导入完成"
-	if skippedCount > 0 {
-		msg = fmt.Sprintf("已跳过 %d 条已存在的相同节点", skippedCount)
-	}
-	if len(failReasons) > 0 {
-		msg = strings.Join(failReasons, "; ")
-	}
+	if skippedCount > 0 { msg = fmt.Sprintf("已跳过 %d 条已存在的相同节点", skippedCount) }
+	if len(failReasons) > 0 { msg = strings.Join(failReasons, "; ") }
 	syncFailed := false
-	if successCount > 0 {
-		if err := a.syncAuthorizedNodeConfigs(); err != nil {
-			syncFailed = true
-			msg = strings.TrimSpace(msg + "; 已导入 " + strconv.Itoa(successCount) + " 条，但策略复核标记失败: " + err.Error())
-		}
-	}
-	writeJSON(w, 200, map[string]any{
-		"success":     successCount,
-		"fail":        len(failReasons),
-		"skipped":     skippedCount,
-		"sync_failed": syncFailed,
-		"message":     msg,
-	})
+	if successCount > 0 { if err := a.syncAuthorizedNodeConfigs(); err != nil { syncFailed = true; msg = strings.TrimSpace(msg + "; 已导入 " + strconv.Itoa(successCount) + " 条，但策略复核标记失败: " + err.Error()) } }
+	writeJSON(w, http.StatusOK, map[string]any{"success": successCount, "fail": len(failReasons), "skipped": skippedCount, "sync_failed": syncFailed, "message": msg})
 }
 
 func validateAgentRegistrationInput(machineCode, secret string) (string, string, string) {
@@ -2417,6 +2472,11 @@ func (a *App) handleAgentRegister(w http.ResponseWriter, r *http.Request) {
 		constantTimeSecretEqual(in.Secret, expectedSecret) ||
 		!constantTimeSecretEqual(in.Secret, machineToken) {
 		writeErr(w, 403, "机器码或专属 Token 不匹配")
+		return
+	}
+
+	if _, err := a.store.EnsureAgentIdentity(r.Context(), in.MachineCode); err != nil {
+		writeErr(w, http.StatusInternalServerError, "创建 Agent 稳定身份失败")
 		return
 	}
 
@@ -2921,6 +2981,44 @@ func (a *App) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 
 // 返回所有已注册的机器码 -> Token 映射
 // 依赖 store 里 settings 表的 agent_machine_<code> 键
+// handleApplyAgentConfig creates an immutable pending snapshot only after an
+// administrator explicitly requests Apply. Agent config.request remains read-only.
+func (a *App) handleApplyAgentConfig(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.PathValue("code"))
+	if code == "" || !regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`).MatchString(code) {
+		writeErr(w, http.StatusBadRequest, "机器码格式无效")
+		return
+	}
+	candidate, err := a.buildAgentApplyCandidate(code)
+	if err != nil {
+		writeErr(w, http.StatusConflict, "Agent 当前配置不能 Apply: "+err.Error())
+		return
+	}
+	requestID, err := newAgentCommandID()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "生成 Apply request ID 失败")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	snapshot, err := a.store.PrepareAgentApplySnapshot(ctx, code, requestID, candidate.YAML, candidate.SmartDNSYAML, candidate.IngressContractJSON)
+	if err != nil {
+		writeErr(w, http.StatusConflict, "创建 Agent 显式 Apply 快照失败: "+err.Error())
+		return
+	}
+	a.publishBrowserEvent(map[string]any{
+		"type": "agent.apply.queued", "machine_code": code,
+		"request_id": snapshot.RequestID, "config_generation": snapshot.Generation,
+		"at": time.Now().Unix(),
+	})
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"ok": true, "message": "管理员已批准 Apply；Agent 将在下次配置请求时收到不可变快照",
+		"machine_code": code, "request_id": snapshot.RequestID,
+		"config_generation": snapshot.Generation, "sha256": snapshot.SHA256,
+		"smartdns_sha256": snapshot.SmartDNSSHA256,
+	})
+}
+
 func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 	settings, err := a.store.GetSettings()
 	if err != nil {
@@ -2952,9 +3050,33 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 2. 仅返回具有有效专属 Token 的设备。
-	// 不使用全局 Token 回退，也不展示只有心跳记录的未授权设备。
+	// 2. 仅返回已完成注册且仍具有有效专属 Token 的设备。
+	// Preallocated-only credentials are not selectable for proxy grants.
+	registeredRows, registeredErr := a.store.db.Query("SELECT machine_code FROM agent_identities WHERE registered_at IS NOT NULL")
+	if registeredErr != nil {
+		writeErr(w, http.StatusInternalServerError, "读取已注册 Agent 身份失败")
+		return
+	}
+	registeredCodes := make(map[string]struct{})
+	for registeredRows.Next() {
+		var code string
+		if err := registeredRows.Scan(&code); err != nil {
+			_ = registeredRows.Close()
+			writeErr(w, http.StatusInternalServerError, "读取已注册 Agent 身份失败")
+			return
+		}
+		registeredCodes[code] = struct{}{}
+	}
+	if err := registeredRows.Err(); err != nil {
+		_ = registeredRows.Close()
+		writeErr(w, http.StatusInternalServerError, "遍历已注册 Agent 身份失败")
+		return
+	}
+	_ = registeredRows.Close()
 	for code := range codes {
+		if _, registered := registeredCodes[code]; !registered {
+			continue
+		}
 		token := settings["agent_machine_"+code]
 		if strings.TrimSpace(token) == "" || token == settings["agent_token"] {
 			continue

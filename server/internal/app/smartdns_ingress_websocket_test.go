@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -47,8 +48,8 @@ func TestAgentWebSocketRejectsPerClientConfigWithoutFreshIngressAttestation(t *t
 	if err := conn.ReadJSON(&response); err != nil {
 		t.Fatalf("read rejected config response: %v", err)
 	}
-	if response["type"] != "error" || !strings.Contains(response["message"].(string), "DNS ingress") {
-		t.Fatalf("per-client config must fail closed without ingress attestation: %#v", response)
+	if response["type"] != "config.not_approved" {
+		t.Fatalf("config.request without an administrator-approved snapshot must not build or deliver per-client policy: %#v", response)
 	}
 }
 
@@ -60,7 +61,7 @@ func TestQueueAgentSmartDNSConfigAlsoRequiresIngressReadinessForPerClientMode(t 
 	}); err != nil {
 		t.Fatalf("set per-client routing mode: %v", err)
 	}
-	if err := app.queueAgentSmartDNSConfig(code, "bind 127.0.0.1:6053\\nbind-tcp 127.0.0.1:6053"); err == nil ||
+	if err := app.queueAgentSmartDNSConfig(code, "bind 127.0.0.1:6053\nbind-tcp 127.0.0.1:6053"); err == nil ||
 		!strings.Contains(err.Error(), "DNS ingress") {
 		t.Fatalf("direct SmartDNS apply must fail closed without fresh ingress attestation, got %v", err)
 	}
@@ -79,6 +80,7 @@ func TestAgentWebSocketRecoversPerClientConfigWhenSmartDNSRuntimeIsUnhealthy(t *
 	if err := app.store.CreateProxy(proxy); err != nil {
 		t.Fatalf("CreateProxy: %v", err)
 	}
+	grantProxyToAgentForTest(t, app.store, code, proxy.ID)
 	now := time.Now()
 	status := map[string]any{
 		"dns_ingress_contract_version": float64(smartDNSIngressReadinessContractVersion),
@@ -111,6 +113,15 @@ func TestAgentWebSocketRecoversPerClientConfigWhenSmartDNSRuntimeIsUnhealthy(t *
 		"agent_status_" + code: string(statusJSON),
 	}); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
+	}
+
+	// Model an administrator-approved immutable Apply before the Agent reconnects.
+	// config.request must only recover this exact pending snapshot; it must never create one.
+	const policyYAML = "mode: rule\nproxies:\n  - name: proxy-a\n    type: socks5\n    server: 192.0.2.10\n    port: 1080\nrules:\n  - MATCH,DIRECT\n"
+	const approvedSmartDNSYAML = "bind 172.31.0.10:6055\ngroup-match -client-ip 192.168.50.0/24 proxy-a\n"
+	const approvedIngressContract = `{"ready":true,"ipv4_address":"172.31.0.10","mappings":[{"client_cidr":"192.168.50.0/24","listen_port":16000,"proxy_name":"proxy-a"}]}`
+	if _, err := app.store.PrepareAgentApplySnapshot(context.Background(), code, "recover-per-client", policyYAML, approvedSmartDNSYAML, approvedIngressContract); err != nil {
+		t.Fatalf("prepare administrator-approved recovery snapshot: %v", err)
 	}
 
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))

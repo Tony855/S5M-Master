@@ -48,6 +48,7 @@ on:
       - "server/internal/app/router.go"
       - "server/internal/app/configgen.go"
       - "server/internal/app/configgen_test.go"
+      - "server/internal/app/proxy_agent_bindings*.go"
       - "server/internal/app/handlers.go"
       - "server/internal/app/handlers_test.go"
       - "server/internal/app/store.go"
@@ -75,7 +76,7 @@ on:
       - ".github/workflows/installer-validation.yml"
       - ".github/workflows/release.yml"
   push:
-    branches: [main, feat/smartdns-per-client-egress]
+    branches: [main, feat/smartdns-per-client-egress, feat/proxy-agent-many-to-many-*]
     paths:
       - "s5m-agent/Dockerfile.smartdns"
       - "s5m-agent/docker-compose.yml"

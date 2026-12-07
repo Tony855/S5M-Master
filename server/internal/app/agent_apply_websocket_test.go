@@ -41,10 +41,10 @@ func TestAgentWebSocketDurablyAcknowledgesApplyBeforeReply(t *testing.T) {
 		ack["config_generation"]!=float64(snapshot.Generation) {
 		t.Fatalf("unexpected Apply ACK response: %#v",ack)
 	}
-	active, err := app.store.LatestAcknowledgedAgentApplySnapshot(ctx,machineCode)
+	terminal, err := app.store.AgentApplyTransactionByRequestID(ctx, machineCode, snapshot.RequestID)
 	if err != nil { t.Fatal(err) }
-	if active==nil || active.Generation!=snapshot.Generation || active.SHA256!=snapshot.SHA256 {
-		t.Fatalf("Master replied before durable Apply ACK was visible: %+v",active)
+	if terminal==nil || terminal.State!="acknowledged" || terminal.Generation!=snapshot.Generation || terminal.SHA256!=snapshot.SHA256 {
+		t.Fatalf("Master replied before durable Apply ACK was visible: %+v",terminal)
 	}
 }
 
@@ -52,6 +52,7 @@ func TestAgentWebSocketDurablyAcknowledgesApplyBeforeReply(t *testing.T) {
 func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *testing.T) {
 	app, machineCode, token := websocketTestApp(t)
 	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\n"); err != nil { t.Fatal(err) }
+	prepareWebSocketTestApply(t, app, machineCode, "stable-pending-request")
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
 	defer server.Close()
 	header := http.Header{}
@@ -104,6 +105,14 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 		recovered["ok"]!=true || recovered["applied_sha256"]!=firstHash {
 		conn.Close();t.Fatalf("terminal durable ACK was not replayed after reconnect: %#v",recovered)
 	}
+	if err := conn.WriteJSON(map[string]any{
+		"type":"config.activated","id":"stable-pending-request","config_generation":uint64(1),
+		"applied_sha256":firstHash,"smartdns_applied_sha256":"",
+	}); err != nil { conn.Close(); t.Fatalf("send Activated receipt after recovered ACK: %v",err) }
+	var activatedAck map[string]any
+	if err := conn.ReadJSON(&activatedAck); err != nil || activatedAck["type"]!="config.activated.acknowledged" || activatedAck["id"]!="stable-pending-request" {
+		conn.Close(); t.Fatalf("invalid Activated receipt confirmation: %#v err=%v",activatedAck,err)
+	}
 	unchanged:=request(conn,"fresh-unchanged-request",firstHash)
 	if unchanged["type"]!="config.unchanged" || unchanged["config_generation"]!=float64(1) {
 		conn.Close();t.Fatalf("active identical snapshot should return generation-aware unchanged: %#v",unchanged)
@@ -121,6 +130,7 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 	}
 
 	if err:=app.store.SaveNodeConfig(machineCode,"mixed-port: 7891\n");err!=nil{t.Fatal(err)}
+	prepareWebSocketTestApply(t, app, machineCode, "failed-apply-request")
 	conn=dial()
 	failed:=request(conn,"failed-apply-request","")
 	if failed["type"]!="config.sync" || failed["config_generation"]!=float64(2) {
@@ -170,7 +180,175 @@ func TestAgentWebSocketKeepsBootstrapUntilInitialPolicyIsSaved(t *testing.T) {
 	if err:=conn.WriteJSON(map[string]string{"type":"config.request","id":"bootstrap-no-policy","config_sha256":"","smartdns_config_sha256":""});err!=nil{t.Fatal(err)}
 	var response map[string]any;if err:=conn.ReadJSON(&response);err!=nil{t.Fatal(err)}
 	message,_:=response["message"].(string)
-	if response["type"]!="error"||!strings.Contains(message,"保持 Bootstrap Direct"){t.Fatalf("Agent without approved policy must remain Bootstrap Direct: %#v",response)}
+	if response["type"]!="config.not_approved"||!strings.Contains(message,"显式 Apply"){t.Fatalf("Agent without approved policy must remain in Bootstrap Direct until explicit Apply: %#v",response)}
 	stored,err:=app.store.GetNodeConfig(machineCode);if err!=nil{t.Fatal(err)}
 	if stored!=nil{t.Fatalf("WebSocket config request must not auto-create managed YAML: %+v",stored)}
+}
+
+
+func TestAgentWebSocketConfigRequestCannotCreateApplyTransaction(t *testing.T) {
+	app, machineCode, token := websocketTestApp(t)
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\n"); err != nil { t.Fatal(err) }
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil { t.Fatal(err) }
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3*time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil { t.Fatal(err) }
+	if err := conn.WriteJSON(map[string]string{"type":"config.request","id":"unapproved-request","config_sha256":"","smartdns_config_sha256":""}); err != nil { t.Fatal(err) }
+	var response map[string]any
+	if err := conn.ReadJSON(&response); err != nil { t.Fatal(err) }
+	message, _ := response["message"].(string)
+	if response["type"] != "config.not_approved" || !strings.Contains(message, "管理员显式批准") {
+		t.Fatalf("config.request without pending approval must return typed not-approved state: %#v", response)
+	}
+	pending, err := app.store.PendingAgentApplySnapshot(context.Background(), machineCode)
+	if err != nil { t.Fatal(err) }
+	if pending != nil { t.Fatalf("config.request unexpectedly created a pending Apply transaction: %+v", pending) }
+}
+
+
+func TestAgentWebSocketPolicyReviewCancelsPendingApplySnapshot(t *testing.T) {
+	app, machineCode, token := websocketTestApp(t)
+	ctx := context.Background()
+	stale, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "stale-before-review", "mixed-port: 7890\n", "", "{}")
+	if err != nil {
+		t.Fatalf("prepare pending snapshot before policy review: %v", err)
+	}
+
+	if err := app.store.SetAgentPolicyReviews(map[string]string{machineCode: "proxy authorization changed"}); err != nil {
+		t.Fatalf("mark policy review: %v", err)
+	}
+	if _, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "must-not-apply-during-review", "mixed-port: 7892\n", "", "{}"); err == nil {
+		t.Fatal("Apply snapshot creation must recheck the policy review gate inside its transaction")
+	}
+	pending, err := app.store.PendingAgentApplySnapshot(ctx, machineCode)
+	if err != nil || pending != nil {
+		t.Fatalf("stale pending snapshot remained eligible after policy review: pending=%+v err=%v", pending, err)
+	}
+	terminal, err := app.store.AgentApplyTransactionByRequestID(ctx, machineCode, stale.RequestID)
+	if err != nil || terminal == nil || terminal.State != "failed" || terminal.RollbackState != "cancelled" {
+		t.Fatalf("stale Apply was not durably cancelled: terminal=%+v err=%v", terminal, err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil {
+		t.Fatalf("dial authenticated WebSocket: %v", err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil {
+		t.Fatalf("read welcome: %v", err)
+	}
+	if err := conn.WriteJSON(map[string]string{
+		"type": "config.request", "id": stale.RequestID,
+		"config_sha256": "", "smartdns_config_sha256": "",
+	}); err != nil {
+		t.Fatalf("request cancelled Apply recovery: %v", err)
+	}
+	var response map[string]any
+	if err := conn.ReadJSON(&response); err != nil {
+		t.Fatalf("read cancelled Apply response: %v", err)
+	}
+	if response["type"] != "config.failed" || response["apply_state"] != "failed" || response["rollback_state"] != "cancelled" {
+		t.Fatalf("Master must report the old pending Apply as cancelled, not redeliver its snapshot: %#v", response)
+	}
+
+	if err := app.store.SetAgentPolicyReview(machineCode, ""); err != nil {
+		t.Fatalf("clear policy review after explicit approval: %v", err)
+	}
+	fresh, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "fresh-after-review", "mixed-port: 7891\n", "", "{}")
+	if err != nil {
+		t.Fatalf("prepare fresh Apply after review: %v", err)
+	}
+	if fresh.Generation != stale.Generation+1 || fresh.RequestID == stale.RequestID {
+		t.Fatalf("fresh Apply must advance beyond cancelled generation: stale=%+v fresh=%+v", stale, fresh)
+	}
+}
+
+
+func TestAgentPolicyReviewCancelsAcknowledgedApplyAwaitingActivation(t *testing.T) {
+	app, machineCode, _ := websocketTestApp(t)
+	ctx := context.Background()
+	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "acked-before-review", "mixed-port: 7890\n", "", "{}")
+	if err != nil {
+		t.Fatalf("prepare Apply snapshot: %v", err)
+	}
+	if err := app.store.AckAgentApply(ctx, machineCode, snapshot.RequestID, snapshot.Generation,
+		"applied", snapshot.SHA256, snapshot.SmartDNSSHA256, "none", "runtime applied"); err != nil {
+		t.Fatalf("persist Apply ACK before activation: %v", err)
+	}
+	if err := app.store.SetAgentPolicyReview(machineCode, "proxy authorization changed"); err != nil {
+		t.Fatalf("mark policy review: %v", err)
+	}
+	terminal, err := app.store.AgentApplyTransactionByRequestID(ctx, machineCode, snapshot.RequestID)
+	if err != nil || terminal == nil || terminal.State != "failed" || terminal.RollbackState != "cancelled" {
+		t.Fatalf("unactivated ACK must be invalidated by policy review: terminal=%+v err=%v", terminal, err)
+	}
+	if err := app.store.ActivateAgentApply(ctx, machineCode, snapshot.RequestID, snapshot.Generation, snapshot.SHA256, snapshot.SmartDNSSHA256); err == nil {
+		t.Fatal("cancelled Apply must not be accepted as Activated")
+	}
+}
+
+
+func TestAgentWebSocketDoesNotReplayLegacyPendingSnapshotDuringPolicyReview(t *testing.T) {
+	app, machineCode, token := websocketTestApp(t)
+	ctx := context.Background()
+	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "legacy-pending-review", "mixed-port: 7890\n", "", "{}")
+	if err != nil {
+		t.Fatalf("prepare legacy pending snapshot: %v", err)
+	}
+	// Simulate a review marker written by the previous UpdateSettings-only path:
+	// the old pending transaction still exists and must not be replayed.
+	if err := app.store.UpdateSettings(map[string]string{agentPolicyReviewSettingPrefix + machineCode: "legacy stale policy review"}); err != nil {
+		t.Fatalf("seed legacy review marker: %v", err)
+	}
+	pending, err := app.store.PendingAgentApplySnapshot(ctx, machineCode)
+	if err != nil || pending == nil || pending.RequestID != snapshot.RequestID {
+		t.Fatalf("legacy fixture must retain the pre-existing pending snapshot: pending=%+v err=%v", pending, err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil {
+		t.Fatalf("dial authenticated WebSocket: %v", err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil {
+		t.Fatalf("read welcome: %v", err)
+	}
+	if err := conn.WriteJSON(map[string]string{"type": "config.request", "id": "fresh-transport-request"}); err != nil {
+		t.Fatalf("request config during legacy review: %v", err)
+	}
+	var response map[string]any
+	if err := conn.ReadJSON(&response); err != nil {
+		t.Fatalf("read review-gate response: %v", err)
+	}
+	message, _ := response["message"].(string)
+	if response["type"] != "error" || !strings.Contains(message, "必须先由管理员复核") {
+		t.Fatalf("legacy pending snapshot must be blocked while review is active: %#v", response)
+	}
+
+	// Clearing an old review marker must also invalidate the legacy pending row.
+	if err := app.store.SetAgentPolicyReview(machineCode, ""); err != nil {
+		t.Fatalf("clear legacy review marker: %v", err)
+	}
+	pending, err = app.store.PendingAgentApplySnapshot(ctx, machineCode)
+	if err != nil || pending != nil {
+		t.Fatalf("legacy pending snapshot survived review clearing: pending=%+v err=%v", pending, err)
+	}
 }
