@@ -81,9 +81,15 @@ func TestAgentRuntimeLifecycleSeparatesAppliedAcknowledgedAndActivated(t *testin
 	if err != nil { t.Fatal(err) }
 	if state.Mode != agentRuntimeManaged || !state.EverManaged || !state.PolicyActivated ||
 		state.AppliedGeneration != 1 || state.AcknowledgedGeneration != 1 || state.ActivatedGeneration != 1 ||
-		state.LastKnownGoodSHA256 != digest || state.LastKnownGoodGeneration != 1 {
-		t.Fatalf("activation must be a distinct final transition: %+v", state)
+		state.LastKnownGoodSHA256 != digest || state.LastKnownGoodGeneration != 1 ||
+		!state.ActivationReceiptPending || state.LastActivatedRequestID != "req-1" {
+		t.Fatalf("activation must persist a pending controller receipt: %+v", state)
 	}
+	if err := acknowledgeAgentManagedActivationReceipt(1,"req-1",digest,smartDigest); err != nil { t.Fatal(err) }
+	state, err = readAgentRuntimeLifecycleState()
+	if err != nil { t.Fatal(err) }
+	if state.ActivationReceiptPending { t.Fatalf("receipt ACK should clear retry latch: %+v",state) }
+	if err := acknowledgeAgentManagedActivationReceipt(1,"req-1",digest,smartDigest); err == nil { t.Fatal("duplicate local receipt ACK after latch cleared must be rejected") }
 }
 
 func TestAgentRuntimeLifecycleRejectsWrongIdentityDigestAndGeneration(t *testing.T) {
@@ -130,6 +136,7 @@ func TestAgentRuntimeLifecycleLKGRestoreRequiresVerifiedDigest(t *testing.T) {
 	if err := markAgentManagedPolicyApplied(1, "req-1", first, ""); err != nil { t.Fatal(err) }
 	if err := acknowledgeAgentManagedPolicy(1, "req-1", first); err != nil { t.Fatal(err) }
 	if err := activateAgentManagedPolicy(1, "req-1", first); err != nil { t.Fatal(err) }
+	if err := acknowledgeAgentManagedActivationReceipt(1, "req-1", first, ""); err != nil { t.Fatal(err) }
 
 	second := testRuntimeDigest('b')
 	if err := beginAgentManagedPolicyApply(2, "req-2", second, ""); err != nil { t.Fatal(err) }
@@ -147,6 +154,7 @@ func TestAgentRuntimeLifecycleLKGRestoreRequiresVerifiedDigest(t *testing.T) {
 	if err := markAgentManagedPolicyApplied(1, "req-1", first, ""); err != nil { t.Fatal(err) }
 	if err := acknowledgeAgentManagedPolicy(1, "req-1", first); err != nil { t.Fatal(err) }
 	if err := activateAgentManagedPolicy(1, "req-1", first); err != nil { t.Fatal(err) }
+	if err := acknowledgeAgentManagedActivationReceipt(1, "req-1", first, ""); err != nil { t.Fatal(err) }
 	if err := beginAgentManagedPolicyApply(2, "req-2", second, ""); err != nil { t.Fatal(err) }
 	if err := abortAgentManagedPolicyApply(true, first); err != nil { t.Fatal(err) }
 	state, err = readAgentRuntimeLifecycleState()
@@ -157,6 +165,24 @@ func TestAgentRuntimeLifecycleLKGRestoreRequiresVerifiedDigest(t *testing.T) {
 	if err := beginAgentManagedPolicyApply(3, "req-3", testRuntimeDigest('c'), ""); err != nil {
 		t.Fatalf("next apply must advance beyond failed generation 2: %v", err)
 	}
+}
+
+func TestActivationReceiptCanBeRetriedWithoutUnlockingLockedRuntime(t *testing.T) {
+	t.Setenv("MIHOMO_HOME", t.TempDir())
+	if err := initializeAgentRuntimeLifecycleState(); err != nil { t.Fatal(err) }
+	digest := testRuntimeDigest('a')
+	if err := beginAgentManagedPolicyApply(1,"req-locked",digest,""); err != nil { t.Fatal(err) }
+	if err := markAgentManagedPolicyApplied(1,"req-locked",digest,""); err != nil { t.Fatal(err) }
+	if err := acknowledgeAgentManagedPolicy(1,"req-locked",digest); err != nil { t.Fatal(err) }
+	if err := activateAgentManagedPolicy(1,"req-locked",digest); err != nil { t.Fatal(err) }
+	if err := lockAgentRuntimeLifecycle("test locked state"); err != nil { t.Fatal(err) }
+	state, err := readAgentRuntimeLifecycleState()
+	if err != nil { t.Fatal(err) }
+	if state.Mode != agentRuntimeLocked || !state.ActivationReceiptPending { t.Fatalf("Locked must preserve the pending historical activation receipt: %+v",state) }
+	if err := acknowledgeAgentManagedActivationReceipt(1,"req-locked",digest,""); err != nil { t.Fatal(err) }
+	state, err = readAgentRuntimeLifecycleState()
+	if err != nil { t.Fatal(err) }
+	if state.Mode != agentRuntimeLocked || state.ActivationReceiptPending { t.Fatalf("receipt ACK must not unlock the runtime: %+v",state) }
 }
 
 func TestAgentRuntimeLifecycleRejectsCorruptAndSymlinkState(t *testing.T) {
