@@ -8,14 +8,16 @@
 
 A source release is created by pushing an immutable tag named `s5m-server-vX.Y.Z` to a tested Master commit. The tag identifies the exact repository commit; consumers must record the full 40-character commit SHA and must not follow a moving branch such as `main`.
 
-The `.github/workflows/server-source-release.yml` workflow:
+The release workflow rejects tags that do not match the exact three-part semantic version form, verifies that the tag resolves to the event commit, and requires that commit to be reachable from Master `main`. It then:
 
 1. Checks out the exact tagged commit.
 2. Runs `go test ./...` and builds `S5M-Server` from `server/`.
 3. Creates a deterministic gzip-compressed Git archive of that commit's `server/` tree.
-4. Publishes the archive and `s5m-server-source-manifest.json` as release assets.
+4. Publishes the archive and `s5m-server-source-manifest.json` as release assets, refusing to overwrite an existing release.
 
 The manifest records the repository, component, tag, full commit SHA, Git tree SHA for `server/`, archive filename, and archive SHA-256. Consumers must verify both the archive digest and the source identity before extraction or use.
+
+GitHub repository administrators must additionally configure a tag ruleset for `s5m-server-v*` that restricts tag creation/update/deletion to the release automation and blocks updates/deletions after publication. The workflow's existing-release check prevents asset replacement; it does not by itself make Git refs immutable. Do not claim tag immutability is enforced until that repository ruleset is configured and verified.
 
 ## Consumer requirements
 
