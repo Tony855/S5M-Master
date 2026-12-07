@@ -1697,13 +1697,25 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 		return nil
 	}
 
-	candidate, err := a.buildAgentApplyCandidate(machineCode)
-	if err != nil {
-		return err
-	}
 	active, activeErr := a.store.LatestAcknowledgedAgentApplySnapshot(ctx, machineCode)
 	if activeErr != nil {
 		return activeErr
+	}
+	if active != nil && active.IngressContractJSON == "{}" && clientHash == active.SHA256 &&
+		clientSmartDNSHash == active.SmartDNSSHA256 {
+		if err := writeAgentWSJSON(conn, machineCode, map[string]any{
+			"type": "config.unchanged", "id": requestID, "apply_request_id": active.RequestID,
+			"sha256": active.SHA256, "smartdns_sha256": active.SmartDNSSHA256,
+			"config_generation": active.Generation,
+		}); err != nil {
+			return fmt.Errorf("发送配置未变更确认失败: %w", err)
+		}
+		fmt.Printf("agent_ws: config unchanged machine_code=%q request_id=%q generation=%d sha256=%s smartdns_sha256=%s\\n", machineCode, requestID, active.Generation, active.SHA256, active.SmartDNSSHA256)
+		return nil
+	}
+	candidate, err := a.buildAgentApplyCandidate(machineCode)
+	if err != nil {
+		return err
 	}
 	if candidate.IngressContractJSON == "{}" && active != nil && active.IngressContractJSON == "{}" &&
 		clientHash == active.SHA256 && candidate.SHA256 == active.SHA256 &&
