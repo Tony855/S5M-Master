@@ -2687,3 +2687,64 @@ func TestAgentWebSocketRedeliversPendingSnapshotBeforeNewDraftReview(t *testing.
 		t.Fatalf("pending snapshot was recomputed from newer draft instead of replayed exactly: response=%#v snapshot=%+v", response, snapshot)
 	}
 }
+
+
+func TestAgentWebSocketSeparatesTransportAndApplyRequestIDs(t *testing.T) {
+	app, code, token := websocketTestApp(t)
+	yml := "allow-lan: true\nmixed-port: 7890\nsecret: test-secret\ntun:\n  enable: true\ndns:\n  enable: true\n"
+	if err := app.store.SaveNodeConfig(code, yml); err != nil {
+		t.Fatalf("save approved Agent YAML: %v", err)
+	}
+	const transactionID = "admin-approved-apply-0001"
+	const transportID = "agent-config-poll-0001"
+	snapshot := prepareWebSocketTestApply(t, app, code, transactionID)
+
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil {
+		t.Fatalf("dial authenticated WebSocket: %v", err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
+		t.Fatalf("read welcome: payload=%#v err=%v", welcome, err)
+	}
+	if err := conn.WriteJSON(map[string]any{
+		"type": "config.request", "id": transportID, "config_sha256": "",
+		"smartdns_config_sha256": "",
+	}); err != nil {
+		t.Fatalf("send config request: %v", err)
+	}
+	var response map[string]any
+	if err := conn.ReadJSON(&response); err != nil {
+		t.Fatalf("read config response: %v", err)
+	}
+	if response["type"] != "config.sync" || response["id"] != transportID ||
+		response["apply_request_id"] != transactionID ||
+		response["config_generation"] != float64(snapshot.Generation) {
+		t.Fatalf("transport and Apply transaction IDs were not separated: response=%#v", response)
+	}
+	if err := conn.WriteJSON(map[string]any{
+		"type": "config.ack", "id": transportID, "apply_request_id": transactionID,
+		"config_generation": snapshot.Generation, "apply_state": "applied",
+		"applied_sha256": snapshot.SHA256, "smartdns_applied_sha256": snapshot.SmartDNSSHA256,
+		"rollback_state": "none", "message": "test applied",
+	}); err != nil {
+		t.Fatalf("send config ACK: %v", err)
+	}
+	var ack map[string]any
+	if err := conn.ReadJSON(&ack); err != nil {
+		t.Fatalf("read config ACK confirmation: %v", err)
+	}
+	if ack["type"] != "config.acknowledged" || ack["id"] != transportID || ack["ok"] != true {
+		t.Fatalf("ACK confirmation lost transport correlation ID: %#v", ack)
+	}
+	transaction, err := app.store.AgentApplyTransactionByRequestID(context.Background(), code, transactionID)
+	if err != nil || transaction == nil || transaction.State != "acknowledged" {
+		t.Fatalf("Master did not persist ACK against Apply transaction ID: transaction=%+v err=%v", transaction, err)
+	}
+}
