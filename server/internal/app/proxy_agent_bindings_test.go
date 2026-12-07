@@ -256,3 +256,33 @@ func TestProxyAgentGrantRequiresCompletedRegistration(t *testing.T) {
 		t.Fatalf("re-registered Agent remained ineligible for grants: %v", err)
 	}
 }
+
+
+func TestAgentApplyWaitsForActivatedReceiptBeforeNextGeneration(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "agent-apply-activation-gate.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	const code = "activation-gate-agent"
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + code: "dedicated-token"}); err != nil {
+		t.Fatalf("seed Agent credential: %v", err)
+	}
+	if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
+		t.Fatalf("register Agent identity: %v", err)
+	}
+	first, err := store.PrepareAgentApplySnapshot(context.Background(), code, "activation-gate-generation-1", "mixed-port: 7890\n", "", "{}")
+	if err != nil { t.Fatalf("prepare first generation: %v", err) }
+	if err := store.AckAgentApply(context.Background(), code, first.RequestID, first.Generation, "applied", first.SHA256, "", "none", "test applied"); err != nil {
+		t.Fatalf("persist first generation ACK: %v", err)
+	}
+	if _, err := store.PrepareAgentApplySnapshot(context.Background(), code, "activation-gate-generation-2", "mixed-port: 7891\n", "", "{}"); err == nil {
+		t.Fatal("next Apply generation was created before the first generation Activated receipt")
+	}
+	if err := store.ActivateAgentApply(context.Background(), code, first.RequestID, first.Generation, first.SHA256, ""); err != nil {
+		t.Fatalf("persist first generation Activated receipt: %v", err)
+	}
+	second, err := store.PrepareAgentApplySnapshot(context.Background(), code, "activation-gate-generation-2", "mixed-port: 7891\n", "", "{}")
+	if err != nil { t.Fatalf("prepare next generation after activation: %v", err) }
+	if second.Generation != first.Generation+1 {
+		t.Fatalf("generation sequence = first %d, second %d; want strict next generation", first.Generation, second.Generation)
+	}
+}
