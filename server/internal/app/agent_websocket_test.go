@@ -2819,4 +2819,8 @@ func TestAgentWebSocketKeepsActiveConfigWhileNewDraftAwaitsReview(t *testing.T) 
 	if err != nil || pending != nil {
 		t.Fatalf("read-only config.request created or retained a pending Apply: pending=%+v err=%v", pending, err)
 	}
+	saved, err := app.store.GetNodeConfig(code)
+	if err != nil || saved == nil || saved.YAML != newDraft {
+		t.Fatalf("config.request rewrote the operator's saved draft: saved=%+v err=%v", saved, err)
+	}
 }
