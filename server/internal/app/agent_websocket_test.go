@@ -2823,3 +2823,82 @@ func TestAgentWebSocketKeepsActiveConfigWhileNewDraftAwaitsReview(t *testing.T) 
 		t.Fatalf("config.request rewrote the operator's saved draft: saved=%+v err=%v", saved, err)
 	}
 }
+
+
+func TestAgentWebSocketRejectsStaleApplyTransactionID(t *testing.T) {
+	app, code, token := websocketTestApp(t)
+	yml := "allow-lan: true\nmixed-port: 7890\nsecret: stale-test\ntun:\n  enable: true\ndns:\n  enable: true\n"
+	if err := app.store.SaveNodeConfig(code, yml); err != nil { t.Fatalf("save YAML: %v", err) }
+	snapshot := prepareWebSocketTestApply(t, app, code, "current-approved-transaction")
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil { t.Fatalf("dial WebSocket: %v", err) }
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3*time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil { t.Fatalf("read welcome: %v", err) }
+	if err := conn.WriteJSON(map[string]any{"type":"config.request","id":"transport-stale-test","config_sha256":""}); err != nil {
+		t.Fatalf("request current snapshot: %v", err)
+	}
+	var delivered map[string]any
+	if err := conn.ReadJSON(&delivered); err != nil { t.Fatalf("read snapshot: %v", err) }
+	if delivered["apply_request_id"] != snapshot.RequestID { t.Fatalf("wrong transaction ID: %#v", delivered) }
+	if err := conn.WriteJSON(map[string]any{
+		"type":"config.ack","id":"transport-stale-test","apply_request_id":"stale-transaction-id",
+		"config_generation":snapshot.Generation,"apply_state":"applied",
+		"applied_sha256":snapshot.SHA256,"smartdns_applied_sha256":snapshot.SmartDNSSHA256,
+		"rollback_state":"none","message":"stale ACK",
+	}); err != nil { t.Fatalf("send stale ACK: %v", err) }
+	var rejected map[string]any
+	if err := conn.ReadJSON(&rejected); err != nil { t.Fatalf("read stale ACK rejection: %v", err) }
+	if rejected["type"] != "error" { t.Fatalf("stale Apply transaction ID was not rejected: %#v", rejected) }
+	pending, err := app.store.PendingAgentApplySnapshot(context.Background(), code)
+	if err != nil || pending == nil || pending.RequestID != snapshot.RequestID {
+		t.Fatalf("stale ACK mutated current pending transaction: pending=%+v err=%v", pending, err)
+	}
+}
+
+func TestAgentWebSocketApplySnapshotsAreIsolatedPerAgent(t *testing.T) {
+	app, firstCode, firstToken := websocketTestApp(t)
+	const secondCode = "other-agent-instance"
+	const secondToken = "other-agent-token"
+	if err := app.store.UpdateSettings(map[string]string{"agent_machine_" + secondCode: secondToken}); err != nil {
+		t.Fatalf("seed second Agent credential: %v", err)
+	}
+	if _, err := app.store.EnsureAgentIdentity(context.Background(), secondCode); err != nil {
+		t.Fatalf("register second Agent: %v", err)
+	}
+	if err := app.store.SaveNodeConfig(firstCode, "mixed-port: 7890\n"); err != nil { t.Fatalf("save first Agent YAML: %v", err) }
+	firstSnapshot := prepareWebSocketTestApply(t, app, firstCode, "first-agent-apply")
+
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+secondToken)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil { t.Fatalf("dial second Agent WebSocket: %v", err) }
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3*time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil { t.Fatalf("read second Agent welcome: %v", err) }
+	if err := conn.WriteJSON(map[string]any{"type":"config.request","id":"second-agent-poll","config_sha256":""}); err != nil {
+		t.Fatalf("second Agent config request: %v", err)
+	}
+	var response map[string]any
+	if err := conn.ReadJSON(&response); err != nil { t.Fatalf("read second Agent response: %v", err) }
+	if response["type"] != "config.not_approved" {
+		t.Fatalf("second Agent received another Agent's Apply snapshot: %#v", response)
+	}
+	firstPending, err := app.store.PendingAgentApplySnapshot(context.Background(), firstCode)
+	if err != nil || firstPending == nil || firstPending.RequestID != firstSnapshot.RequestID {
+		t.Fatalf("first Agent pending snapshot was affected by second Agent request: pending=%+v err=%v", firstPending, err)
+	}
+	secondPending, err := app.store.PendingAgentApplySnapshot(context.Background(), secondCode)
+	if err != nil || secondPending != nil {
+		t.Fatalf("second Agent unexpectedly acquired first Agent's pending snapshot: pending=%+v err=%v", secondPending, err)
+	}
+	_ = firstToken
+}
