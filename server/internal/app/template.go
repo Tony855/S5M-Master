@@ -144,7 +144,8 @@ func validateMihomoTemplate(yml string) error {
 	}
 	if err := validateMihomoTemplateSecurity(cfg); err != nil {
 		return err
-	}	return nil
+	}
+	return nil
 }
 
 // validateMihomoTemplateSecurity enforces the template's DNS and catch-all
