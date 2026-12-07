@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -188,6 +189,34 @@ func (s *Store) AcknowledgeAgentAuthorizationRevocation(ctx context.Context, lea
 		return fmt.Errorf("开启撤权 ACK 事务失败: %w", err)
 	}
 	defer tx.Rollback()
+
+	// A committed ACK may have lost its WebSocket response. Accept an exact
+	// replay idempotently, but never let a different receipt replace it.
+	var currentState string
+	var currentDigest []byte
+	lookupErr := tx.QueryRowContext(ctx, `
+		SELECT delivery_state, ack_sha256
+		  FROM agent_authorization_revocation_outbox
+		 WHERE event_id = ?::uuid
+		   AND agent_id = ?::uuid
+		   AND machine_code = ?
+		   AND revoke_epoch = ?
+		   AND authorization_revision = ?
+		 FOR UPDATE
+	`, receipt.EventID, receipt.AgentID, receipt.MachineCode, receipt.RevokeEpoch, receipt.AuthorizationRevision).Scan(&currentState, &currentDigest)
+	if lookupErr != nil {
+		return fmt.Errorf("读取撤权 ACK 当前事件失败: %w", lookupErr)
+	}
+	if currentState == "acknowledged" {
+		if bytes.Equal(currentDigest, digest[:]) {
+			return nil
+		}
+		return fmt.Errorf("撤权事件已确认，但重放回执摘要不一致")
+	}
+	if currentState != "pending" {
+		return fmt.Errorf("撤权事件状态不允许确认: %s", currentState)
+	}
+
 	result, err := tx.ExecContext(ctx, `
 		UPDATE agent_authorization_revocation_outbox
 		   SET delivery_state = 'acknowledged',
