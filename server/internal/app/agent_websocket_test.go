@@ -2623,19 +2623,21 @@ func TestSmartDNSEnableCommandsAreIsolatedPerAgentInstance(t *testing.T) {
 func acknowledgeTestAgentConfig(t *testing.T, conn *websocket.Conn, response map[string]any) {
 	t.Helper()
 	requestID, _ := response["id"].(string)
+	applyRequestID, _ := response["apply_request_id"].(string)
+	if applyRequestID == "" { applyRequestID = requestID }
 	generation, ok := response["config_generation"].(float64)
 	policyHash, _ := response["sha256"].(string)
 	smartDNSHash, _ := response["smartdns_sha256"].(string)
-	if requestID == "" || !ok || generation <= 0 || len(policyHash) != 64 {
+	if requestID == "" || applyRequestID == "" || !ok || generation <= 0 || len(policyHash) != 64 {
 		t.Fatalf("cannot ACK malformed generation-aware config response: %#v", response)
 	}
 	applyState := "applied"
 	if response["type"] == "config.unchanged" { applyState = "unchanged" }
 	if err := conn.WriteJSON(map[string]any{
-		"type":"config.ack","id":requestID,"config_generation":uint64(generation),
-		"apply_state":applyState,"applied_sha256":policyHash,
-		"smartdns_applied_sha256":smartDNSHash,"rollback_state":"none",
-		"message":"test fixture durably applied config",
+		"type":"config.ack","id":requestID,"apply_request_id":applyRequestID,
+		"config_generation":uint64(generation),"apply_state":applyState,
+		"applied_sha256":policyHash,"smartdns_applied_sha256":smartDNSHash,
+		"rollback_state":"none","message":"test fixture durably applied config",
 	}); err != nil { t.Fatalf("send config ACK for %s: %v",requestID,err) }
 	var ack map[string]any
 	if err := conn.ReadJSON(&ack); err != nil { t.Fatalf("read config ACK for %s: %v",requestID,err) }
@@ -2643,25 +2645,22 @@ func acknowledgeTestAgentConfig(t *testing.T, conn *websocket.Conn, response map
 		t.Fatalf("invalid config ACK for %s: %#v",requestID,ack)
 	}
 	if response["type"] == "config.sync" {
-		applyRequestID, _ := response["apply_request_id"].(string)
-		if applyRequestID == "" { applyRequestID = requestID }
 		if err := conn.WriteJSON(map[string]any{
-			"type": "config.activated", "id": applyRequestID,
-			"config_generation": uint64(generation),
-			"applied_sha256": policyHash, "smartdns_applied_sha256": smartDNSHash,
+			"type":"config.activated","id":applyRequestID,
+			"config_generation":uint64(generation),
+			"applied_sha256":policyHash,"smartdns_applied_sha256":smartDNSHash,
 		}); err != nil {
-			t.Fatalf("send Activated receipt for %s: %v", applyRequestID, err)
+			t.Fatalf("send Activated receipt for %s: %v",applyRequestID,err)
 		}
 		var activatedAck map[string]any
 		if err := conn.ReadJSON(&activatedAck); err != nil {
-			t.Fatalf("read Activated receipt confirmation for %s: %v", applyRequestID, err)
+			t.Fatalf("read Activated receipt confirmation for %s: %v",applyRequestID,err)
 		}
-		if activatedAck["type"] != "config.activated.acknowledged" || activatedAck["id"] != applyRequestID || activatedAck["ok"] != true {
-			t.Fatalf("invalid Activated receipt confirmation for %s: %#v", applyRequestID, activatedAck)
+		if activatedAck["type"]!="config.activated.acknowledged" || activatedAck["id"]!=applyRequestID || activatedAck["ok"]!=true {
+			t.Fatalf("invalid Activated receipt confirmation for %s: %#v",applyRequestID,activatedAck)
 		}
 	}
 }
-
 
 func TestAgentWebSocketRedeliversPendingSnapshotBeforeNewDraftReview(t *testing.T) {
 	app, code, token := websocketTestApp(t)
