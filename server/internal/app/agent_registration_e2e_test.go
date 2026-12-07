@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -38,7 +39,7 @@ func TestAgentRegisterTokenAuthenticatesAndIsRevokedAfterRotation(t *testing.T) 
 	if strings.TrimSpace(response.RecoveryTicket) == "" {
 		t.Fatal("registration succeeded without returning an independent recovery ticket")
 	}
-	if _, gotCode, err := app.store.lookupAgentRecoveryTicket(r.Context(), response.RecoveryTicket); err != nil || gotCode != code {
+	if _, gotCode, err := app.store.lookupAgentRecoveryTicket(context.Background(), response.RecoveryTicket); err != nil || gotCode != code {
 		t.Fatalf("registration recovery ticket lookup = machine_code %q, err %v; want %q", gotCode, err, code)
 	}
 
