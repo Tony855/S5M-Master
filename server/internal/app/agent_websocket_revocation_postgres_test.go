@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -116,5 +117,45 @@ func TestPostgresAgentWebSocketRevocationPollAndAck(t *testing.T) {
 	}
 	if empty["type"] != "authorization_revocation.none" || empty["id"] != "poll-2" {
 		t.Fatalf("acknowledged event was redelivered or empty poll was malformed: %#v", empty)
+	}
+}
+
+func TestPostgresProxyGrantReductionCreatesRevocationOutbox(t *testing.T) {
+	store := openIsolatedRevocationTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	const machineCode = "update-revoke-agent"
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + machineCode: "update-revoke-secret"}); err != nil {
+		t.Fatalf("seed Agent credential: %v", err)
+	}
+	if _, err := store.EnsureAgentIdentity(ctx, machineCode); err != nil {
+		t.Fatalf("ensure Agent identity: %v", err)
+	}
+	proxy := &Proxy{Name: "update-revoke-proxy", Type: "socks5", Server: "127.0.0.1",
+		Port: 19082, SourceCIDR: "0.0.0.0/0", Extra: map[string]any{}, Enabled: true}
+	if err := store.CreateProxyWithAgentBindings(proxy, []string{machineCode}); err != nil {
+		t.Fatalf("create proxy with initial grant: %v", err)
+	}
+	emptyGrants := []string{}
+	if err := store.UpdateProxyWithOptionalAgentBindings(proxy, &emptyGrants); err != nil {
+		t.Fatalf("remove proxy grant: %v", err)
+	}
+
+	var eventID, eventType, revokedIDs string
+	var epoch, revision int64
+	if err := store.db.QueryRowContext(ctx, `
+		SELECT event_id::text,event_type,revoke_epoch,authorization_revision,revoked_proxy_ids::text
+		  FROM agent_authorization_revocation_outbox
+		 WHERE machine_code=? AND event_type='authorization_revoked'
+		 ORDER BY created_at DESC LIMIT 1
+	`, machineCode).Scan(&eventID, &eventType, &epoch, &revision, &revokedIDs); err != nil {
+		t.Fatalf("read grant-reduction outbox event: %v", err)
+	}
+	if eventID == "" || eventType != "authorization_revoked" || epoch < 1 || revision < 1 {
+		t.Fatalf("invalid grant-reduction event: id=%q type=%q epoch=%d revision=%d", eventID, eventType, epoch, revision)
+	}
+	if revokedIDs != fmt.Sprintf("[%d]", proxy.ID) {
+		t.Fatalf("revoked proxy snapshot = %s, want [%d]", revokedIDs, proxy.ID)
 	}
 }
