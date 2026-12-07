@@ -78,9 +78,9 @@ jobs:
           set -Eeuo pipefail
           tag="${GITHUB_REF_NAME:?missing release tag}"
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" release/s5m-server-"$tag".tar.gz release/s5m-server-source-manifest.json --clobber
-          else
-            gh release create "$tag" release/s5m-server-"$tag".tar.gz release/s5m-server-source-manifest.json \
-              --title "$tag" \
-              --notes "Immutable S5M-Server source release. Verify the manifest commit SHA, server tree SHA, and archive SHA-256 before consuming this artifact."
+            echo "Release $tag already exists; refusing to overwrite immutable source assets." >&2
+            exit 1
           fi
+          gh release create "$tag" release/s5m-server-"$tag".tar.gz release/s5m-server-source-manifest.json \
+            --title "$tag" \
+            --notes "Immutable S5M-Server source release. Verify the manifest commit SHA, server tree SHA, and archive SHA-256 before consuming this artifact."
