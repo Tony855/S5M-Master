@@ -2721,14 +2721,32 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 		if len(localSmartDNS) > 0 {
 			localSmartDNSHash = controllerConfigHash(localSmartDNS)
 		}
-		configRequestID := fmt.Sprintf("cfg-%d", time.Now().UnixNano())
-		if lifecycleState, stateErr := readAgentRuntimeLifecycleState(); stateErr == nil {
-			if lifecycleState.Mode == agentRuntimeManagedPending && lifecycleState.PendingRequestID != "" {
-				configRequestID = lifecycleState.PendingRequestID
+		sendActivationReceipt := func(state agentRuntimeLifecycleState) error {
+			if !state.ActivationReceiptPending { return nil }
+			if (state.Mode != agentRuntimeManaged && state.Mode != agentRuntimeLocked) || state.ActivatedGeneration == 0 || state.LastActivatedRequestID == "" || state.PolicySHA256 == "" {
+				return fmt.Errorf("本地 Activated receipt retry state 不完整")
 			}
-		} else {
-			return recordAgentConfigSyncFailure(fmt.Errorf("读取 Agent 生命周期状态以恢复待处理 Apply 失败: %w", stateErr))
+			if err := writeAgentWSJSON(conn, map[string]any{"type":"config.activated","id":state.LastActivatedRequestID,
+				"config_generation":state.ActivatedGeneration,"applied_sha256":state.PolicySHA256,
+				"smartdns_applied_sha256":state.LastKnownGoodSmartDNSSHA256}); err != nil { return fmt.Errorf("发送 Activated receipt 失败: %w",err) }
+			var ack struct { Type string `json:"type"`; ID string `json:"id"`; ConfigGeneration uint64 `json:"config_generation"`; OK bool `json:"ok"`; Message string `json:"message"` }
+			if err := readAgentWSJSONStrict(conn,&ack,30*time.Second); err != nil { return fmt.Errorf("读取 Activated receipt 确认失败: %w",err) }
+			if ack.Type != "config.activated.acknowledged" || ack.ID != state.LastActivatedRequestID || ack.ConfigGeneration != state.ActivatedGeneration || !ack.OK {
+				return fmt.Errorf("主控端 Activated receipt 确认无效: %s",ack.Message)
+			}
+			if err := acknowledgeAgentManagedActivationReceipt(state.ActivatedGeneration,state.LastActivatedRequestID,state.PolicySHA256,state.LastKnownGoodSmartDNSSHA256); err != nil {
+				return fmt.Errorf("持久化 Activated receipt 确认失败: %w",err)
+			}
+			return nil
 		}
+		lifecycleState, stateErr := readAgentRuntimeLifecycleState()
+		if stateErr != nil { return recordAgentConfigSyncFailure(fmt.Errorf("读取 Agent 生命周期状态以恢复待处理 Apply 失败: %w",stateErr)) }
+		// Retry after reconnect before requesting another generation.
+		if err := sendActivationReceipt(lifecycleState); err != nil { return recordAgentConfigSyncFailure(err) }
+		lifecycleState, stateErr = readAgentRuntimeLifecycleState()
+		if stateErr != nil { return recordAgentConfigSyncFailure(stateErr) }
+		configRequestID := fmt.Sprintf("cfg-%d", time.Now().UnixNano())
+		if lifecycleState.Mode == agentRuntimeManagedPending && lifecycleState.PendingRequestID != "" { configRequestID = lifecycleState.PendingRequestID }
 		if err := writeAgentWSJSON(conn, map[string]string{
 			"type": "config.request", "id": configRequestID,
 			"config_sha256": localHash, "smartdns_config_sha256": localSmartDNSHash,
@@ -2844,6 +2862,9 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				_ = lockAgentRuntimeLifecycle("recovered acknowledged policy failed activation gate")
 				return recordAgentConfigSyncFailure(fmt.Errorf("恢复 Managed 激活失败，Agent 已锁定: %w", err))
 			}
+			activatedState, stateErr := readAgentRuntimeLifecycleState()
+			if stateErr != nil { return recordAgentConfigSyncFailure(stateErr) }
+			if err := sendActivationReceipt(activatedState); err != nil { return recordAgentConfigSyncFailure(err) }
 		case "config.failed":
 			lifecycleState, stateErr := readAgentRuntimeLifecycleState()
 			if stateErr != nil || lifecycleState.Mode != agentRuntimeManagedPending ||
@@ -2995,6 +3016,9 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 					_ = lockAgentRuntimeLifecycle("acknowledged policy failed Managed activation gate")
 					return recordAgentConfigSyncFailure(fmt.Errorf("配置已确认但 Managed 激活失败，Agent 已锁定: %w", err))
 				}
+				activatedState, stateErr := readAgentRuntimeLifecycleState()
+				if stateErr != nil { return recordAgentConfigSyncFailure(stateErr) }
+				if err := sendActivationReceipt(activatedState); err != nil { return recordAgentConfigSyncFailure(err) }
 			}
 			fmt.Println("WebSocket 下发的 Mihomo 配置已完成联合健康检查并提交")
 		default:
