@@ -107,4 +107,14 @@ func TestPostgresAgentWebSocketRevocationPollAndAck(t *testing.T) {
 	if state != "acknowledged" || ackPayload == "" {
 		t.Fatalf("outbox state=%q ack_payload=%q; expected durable acknowledgement", state, ackPayload)
 	}
+	if err := conn.WriteJSON(map[string]any{"type": "authorization_revocation.poll", "id": "poll-2"}); err != nil {
+		t.Fatalf("send second revocation poll: %v", err)
+	}
+	var empty map[string]any
+	if err := conn.ReadJSON(&empty); err != nil {
+		t.Fatalf("read empty revocation poll response: %v", err)
+	}
+	if empty["type"] != "authorization_revocation.none" || empty["id"] != "poll-2" {
+		t.Fatalf("acknowledged event was redelivered or empty poll was malformed: %#v", empty)
+	}
 }
