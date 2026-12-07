@@ -1167,7 +1167,8 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 		SELECT generation, request_id, policy_yaml, policy_sha256,
 		       smartdns_yaml, smartdns_sha256, ingress_contract::text, apply_state
 		FROM agent_apply_transactions
-		WHERE agent_id=$1::uuid AND apply_state='pending'
+		WHERE agent_id=$1::uuid AND created_at >= (SELECT registered_at FROM agent_identities WHERE agent_id=$1::uuid)
+		  AND apply_state='pending'
 		FOR UPDATE
 	`, agentID).Scan(&existing.Generation, &existing.RequestID, &existing.YAML,
 		&existing.SHA256, &existing.SmartDNSYAML, &existing.SmartDNSSHA256, &existing.IngressContractJSON, &existing.State)
@@ -1186,6 +1187,7 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 		SELECT EXISTS(
 			SELECT 1 FROM agent_apply_transactions
 			 WHERE agent_id=$1::uuid
+			   AND created_at >= (SELECT registered_at FROM agent_identities WHERE agent_id=$1::uuid)
 			   AND apply_state='acknowledged'
 			   AND activation_state='pending'
 		)
@@ -1222,7 +1224,7 @@ func (s *Store) LatestAcknowledgedAgentApplySnapshot(ctx context.Context, machin
 		       t.smartdns_yaml,t.smartdns_sha256,t.ingress_contract::text,t.apply_state
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
-		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL AND t.apply_state='acknowledged' AND t.activation_state IN ('activated','legacy_unverified')
+		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL AND t.created_at>=i.registered_at AND t.apply_state='acknowledged' AND t.activation_state IN ('activated','legacy_unverified')
 		ORDER BY t.generation DESC LIMIT 1
 	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,&out.State)
 	if err == sql.ErrNoRows { return nil,nil }
@@ -1250,6 +1252,7 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 		       applied_smartdns_sha256,rollback_state,result_message
 		FROM agent_apply_transactions
 		WHERE agent_id=$1::uuid AND generation=$2
+		  AND created_at >= (SELECT registered_at FROM agent_identities WHERE agent_id=$1::uuid)
 		  AND (request_id=$3 OR $4='unchanged')
 		FOR UPDATE
 	`,agentID,generation,requestID,applyState).Scan(&policyHash,&smartHash,&state,&priorApplied,&priorSmart,&priorRollback,&priorMessage)
@@ -1317,7 +1320,7 @@ func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID s
 		       t.activation_sha256,t.activation_smartdns_sha256
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
-		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL AND t.generation=$2
+		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL AND t.created_at>=i.registered_at AND t.generation=$2
 		FOR UPDATE
 	`, machineCode, generation).Scan(
 		&agentID, &request, &policyHash, &smartHash, &applyState,
@@ -1366,7 +1369,7 @@ func (s *Store) PendingAgentApplySnapshot(ctx context.Context, machineCode strin
 		       t.smartdns_yaml,t.smartdns_sha256,t.ingress_contract::text,t.apply_state
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
-		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL AND t.apply_state='pending'
+		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL AND t.created_at>=i.registered_at AND t.apply_state='pending'
 		LIMIT 1
 	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,&out.State)
 	if err == sql.ErrNoRows { return nil,nil }
@@ -1387,7 +1390,7 @@ func (s *Store) AgentApplyTransactionByRequestID(ctx context.Context, machineCod
 		       t.applied_sha256,t.applied_smartdns_sha256,t.rollback_state,t.result_message,t.apply_state
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
-		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL AND t.request_id=$2
+		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL AND t.created_at>=i.registered_at AND t.request_id=$2
 	`, strings.TrimSpace(machineCode), strings.TrimSpace(requestID)).Scan(
 		&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,
 		&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,
