@@ -4,7 +4,38 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"testing"
+	"strings"
+	"time"
 )
+
+
+func TestValidateAgentAuthorizationRevocationClaim(t *testing.T) {
+	validDuration := 30 * time.Second
+	cases := []struct {
+		name string
+		machineCode string
+		limit int
+		lease time.Duration
+		wantErr bool
+	}{
+		{"valid", "agent-1", 10, validDuration, false},
+		{"empty machine code", "", 10, validDuration, true},
+		{"whitespace machine code", "  ", 10, validDuration, true},
+		{"oversized machine code", strings.Repeat("a", 129), 10, validDuration, true},
+		{"zero limit", "agent-1", 0, validDuration, true},
+		{"excessive limit", "agent-1", 101, validDuration, true},
+		{"lease too short", "agent-1", 10, 4 * time.Second, true},
+		{"lease too long", "agent-1", 10, 6 * time.Minute, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateAgentAuthorizationRevocationClaim(tc.machineCode, tc.limit, tc.lease)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("validation error = %v, wantErr %v", err, tc.wantErr)
+			}
+		})
+	}
+}
 
 func TestValidateAgentAuthorizationRevocationReceipt(t *testing.T) {
 	proof := sha256.Sum256([]byte("services stopped and durable fence fsynced"))
