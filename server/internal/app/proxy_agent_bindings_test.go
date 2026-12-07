@@ -239,9 +239,9 @@ func TestProxyAgentGrantRequiresCompletedRegistration(t *testing.T) {
 	if pendingAfterRevoke, err := store.PendingAgentApplySnapshot(context.Background(), code); err != nil || pendingAfterRevoke != nil {
 		t.Fatalf("revoked Agent retained pending Apply: pending=%+v err=%v", pendingAfterRevoke, err)
 	}
-	terminal, err := store.AgentApplyTransactionByRequestID(context.Background(), code, "revoke-pending-apply")
-	if err != nil || terminal == nil || terminal.State != "failed" {
-		t.Fatalf("revocation did not preserve pending Apply as failed audit history: terminal=%+v err=%v", terminal, err)
+	var terminalState string
+	if err := store.db.QueryRow(`SELECT apply_state FROM agent_apply_transactions WHERE request_id=?`, "revoke-pending-apply").Scan(&terminalState); err != nil || terminalState != "failed" {
+		t.Fatalf("revocation did not preserve pending Apply as failed audit history: state=%q err=%v", terminalState, err)
 	}
 	if err := store.UpdateSettings(map[string]string{"agent_machine_" + code: "reallocated-token"}); err != nil {
 		t.Fatalf("preallocate replacement credential: %v", err)
