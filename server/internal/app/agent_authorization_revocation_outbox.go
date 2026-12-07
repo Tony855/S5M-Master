@@ -53,15 +53,28 @@ func newRevocationLeaseToken() (string, error) {
 // ClaimAgentAuthorizationRevocations atomically leases due events. Expired
 // leases are reclaimable, and SKIP LOCKED lets multiple dispatchers share work
 // without delivering the same live lease twice.
-func (s *Store) ClaimAgentAuthorizationRevocations(ctx context.Context, limit int, leaseDuration time.Duration) ([]AgentAuthorizationRevocation, error) {
+func validateAgentAuthorizationRevocationClaim(machineCode string, limit int, leaseDuration time.Duration) error {
+	if strings.TrimSpace(machineCode) == "" || len(machineCode) > 128 {
+		return fmt.Errorf("撤权事件领取 Agent machine_code 无效")
+	}
 	if limit < 1 || limit > 100 {
-		return nil, fmt.Errorf("撤权事件领取数量必须在 1-100 之间")
+		return fmt.Errorf("撤权事件领取数量必须在 1-100 之间")
 	}
 	if leaseDuration < 5*time.Second || leaseDuration > 5*time.Minute {
-		return nil, fmt.Errorf("撤权事件租约时长必须在 5 秒至 5 分钟之间")
+		return fmt.Errorf("撤权事件租约时长必须在 5 秒至 5 分钟之间")
 	}
+	return nil
+}
+
+// ClaimAgentAuthorizationRevocations atomically leases due events for exactly
+// one authenticated Agent. Expired leases are reclaimable, and SKIP LOCKED lets
+// multiple dispatchers share work without delivering another Agent's event.
+func (s *Store) ClaimAgentAuthorizationRevocations(ctx context.Context, machineCode string, limit int, leaseDuration time.Duration) ([]AgentAuthorizationRevocation, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("撤权事件领取上下文不能为空")
+	}
+	if err := validateAgentAuthorizationRevocationClaim(machineCode, limit, leaseDuration); err != nil {
+		return nil, err
 	}
 	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
@@ -74,13 +87,14 @@ func (s *Store) ClaimAgentAuthorizationRevocations(ctx context.Context, limit in
 		       revoke_epoch, authorization_revision, revoked_proxy_ids::text,
 		       delivery_attempts
 		  FROM agent_authorization_revocation_outbox
-		 WHERE delivery_state = 'pending'
+		 WHERE machine_code = ?
+		   AND delivery_state = 'pending'
 		   AND next_attempt_at <= CURRENT_TIMESTAMP
 		   AND (lease_token IS NULL OR lease_expires_at <= CURRENT_TIMESTAMP)
 		 ORDER BY next_attempt_at, created_at, event_id
 		 LIMIT ?
 		 FOR UPDATE SKIP LOCKED
-	`, limit)
+	`, machineCode, limit)
 	if err != nil {
 		return nil, fmt.Errorf("查询待领取撤权事件失败: %w", err)
 	}
