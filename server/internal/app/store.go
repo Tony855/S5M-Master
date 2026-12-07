@@ -1491,7 +1491,7 @@ func (s *Store) SetAgentPolicyReviews(reasons map[string]string) error {
 				        result_message=?,
 				        updated_at=CURRENT_TIMESTAMP
 				  WHERE agent_id=?::uuid
-			    AND apply_state='pending'
+			    AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))
 			    AND created_at >= (
 			        SELECT registered_at FROM agent_identities WHERE agent_id=?::uuid
 			    )`,
