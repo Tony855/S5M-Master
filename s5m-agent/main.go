@@ -2806,7 +2806,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			// Agent waiting for an administrator's explicit Apply. Keep running
 			// the last known-good configuration and continue heartbeats.
 			if strings.TrimSpace(configResponse.Message) != "" {
-				fmt.Printf("[agent] configuration not approved by Master: %s\\n", strings.TrimSpace(configResponse.Message))
+				fmt.Printf("[agent] configuration not approved by Master: %s\n", strings.TrimSpace(configResponse.Message))
 			}
 		case "config.acknowledged":
 			lifecycleState, stateErr := readAgentRuntimeLifecycleState()
