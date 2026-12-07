@@ -1,0 +1,177 @@
+# Agent authorization revocation protocol v1
+
+Status: coordinated implementation contract for Master and S5M-Agent-SmartDNS.
+This document specifies the wire and persistence contract; it does not claim that
+the current implementation already satisfies it.
+
+## Safety invariants
+
+1. `policy_review_required` is not revocation. It blocks new Apply delivery while
+   preserving the last-known-good runtime.
+2. `authorization_revoked` is a separate, authenticated control-plane event.
+   A lost WebSocket, failed heartbeat, or missing credential is not itself proof
+   of a revocation event.
+3. Until per-proxy isolation is independently proven, revocation of any grant
+   fences the entire Agent managed data plane. This is intentionally
+   fail-closed for partial N:M revocations.
+4. The Agent persists the revocation fence before attempting data-plane stop.
+   It sends a successful revocation ACK only after verifying isolation.
+5. The control plane remains available while the managed data plane is fenced.
+6. A fence survives process restart, container restart, image upgrade, and
+   reconnect. Missing, corrupt, or unsupported fence state is fail-closed for an
+   Agent that has ever entered Managed mode.
+7. Only a newly authorized, exact Apply transaction followed by successful
+   runtime readiness probes and an exact `config.activated` receipt may clear
+   the fence. A transport ACK or Apply ACK alone must never clear it.
+
+## Master transaction and durable event
+
+The same database transaction that revokes grants and invalidates pending
+Apply transactions must append one immutable outbox event for the affected
+stable `agent_id`. The event has a strictly increasing per-Agent `epoch`,
+generated while the stable identity row is locked. Credential deletion,
+grant revocation, pending Apply invalidation, epoch increment, and outbox
+insert either all commit or all roll back.
+
+Required durable fields:
+
+- `event_id`: globally unique UUID; immutable idempotency key.
+- `agent_id`: stable Agent identity, not a caller-supplied machine code.
+- `epoch`: positive monotonically increasing integer scoped to the Agent.
+- `event_type`: `authorization_revoked`.
+- `authorization_revision`: revision of the authoritative grant set.
+- `revoked_proxy_ids`: sorted unique IDs for audit; empty means all managed
+  grants are revoked.
+- `created_at`, `delivered_at`, `acknowledged_at`: server timestamps.
+- `ack_payload`: immutable validated Agent isolation receipt, when received.
+
+Never delete an unacknowledged event merely because a socket disconnected.
+Re-registration of the same machine code resolves the same stable identity but
+does not restore any old grant. The outstanding fence is replayed after the
+newly authenticated WebSocket session is established.
+
+## WebSocket wire contract
+
+The WebSocket session is already authenticated by the Agent credential. The
+server binds the event to that authenticated stable identity; the Agent must
+reject a payload whose identity does not match its locally registered identity.
+
+Server-to-Agent event:
+
+```json
+{
+  "type": "authorization_revoked",
+  "protocol": 1,
+  "event_id": "uuid",
+  "agent_id": "uuid",
+  "epoch": 17,
+  "authorization_revision": 42,
+  "revoked_proxy_ids": [101, 205],
+  "action": "isolate_managed_dataplane",
+  "issued_at": "RFC3339 timestamp"
+}
+```
+
+Agent-to-Master acknowledgement (success only after isolation verification):
+
+```json
+{
+  "type": "authorization_revocation.ack",
+  "protocol": 1,
+  "event_id": "uuid",
+  "agent_id": "uuid",
+  "epoch": 17,
+  "result": "isolated",
+  "isolated_components": ["mihomo", "smartdns_ingress"],
+  "runtime_state_sha256": "64 lowercase hex characters",
+  "verified_at": "RFC3339 timestamp"
+}
+```
+
+The `isolated_components` list is capability-aware. No-SmartDNS and RouterOS
+images must report the actual components they run; they must not claim a
+SmartDNS component that is absent. An unsupported or unverified component
+makes the ACK unsuccessful.
+
+## Agent state machine
+
+Persist an independent authorization fence under the durable Agent data
+volume, separate from `agent.json` and the replaceable policy config. Use
+atomic write + fsync + directory fsync, strict JSON parsing, no-follow reads,
+schema versioning, and restrictive file permissions.
+
+- `clear`: no outstanding revocation fence.
+- `fenced`: event and epoch durably recorded; managed data plane must not run.
+- `isolating`: stop requests are in progress; restart remains fenced.
+- `isolated`: every capability-relevant data-plane component is stopped and
+  isolation probes passed; only now may the Agent send a success ACK.
+- `recovery_pending`: an exact replacement Apply is being evaluated while the
+  data plane remains fenced.
+- `clear` again only after the exact replacement generation has been applied,
+  acknowledged, activated, and its readiness probes pass.
+
+Epoch handling is replay-safe:
+
+- lower epoch: reject as stale and do not alter state;
+- same epoch + same event ID: idempotently return the persisted result;
+- same epoch + different event ID: reject as conflicting;
+- higher epoch: persist the new fence before any stop/ACK operation.
+
+Duplicate delivery must not repeat destructive side effects. A crash at any
+point after persisting the fence must resume isolation on restart. A corrupt
+fence must never be interpreted as clear.
+
+## Data-plane isolation and startup gates
+
+The service supervisor's actual run entrypoints must enforce the fence, not
+only the Agent main process. Before starting any managed data-plane component,
+the entrypoint must verify durable lifecycle and authorization state. If fenced,
+corrupt, unreadable, or unsupported, the data-plane service exits non-zero and
+must not load the last-known-good managed config.
+
+The implementation must enumerate and test each image capability:
+
+- SmartDNS image: Mihomo, SmartDNS ingress, DNS listeners and route/hijack rules.
+- No-SmartDNS image: Mihomo and every remaining proxy/DNS data-plane listener.
+- RouterOS image: RouterOS-specific managed forwarding and DNS enforcement.
+
+The Agent control-plane process and registration/recovery HTTP surface remain
+available. Stopping a container or removing `agent.json` is not sufficient
+evidence of isolation.
+
+## Recovery and exact unlock
+
+While fenced, Master may send a recovery Apply only after the database confirms
+a new explicit authorization revision for that Agent. The Apply must carry the
+revocation `event_id`/epoch it supersedes, a strictly newer config generation,
+a unique request ID, and canonical policy/SmartDNS digests.
+
+Agent keeps the fence while staging, applying, and probing the replacement.
+After all relevant probes pass, it persists Applied, accepts the matching
+Master acknowledgement, persists Activated, and sends the existing
+`config.activated` receipt extended with the superseded revocation event ID,
+epoch, authorization revision, and exact digest set. Master validates the exact
+tuple against the current grant set and only then marks the revocation resolved.
+A late or replayed receipt for an older epoch/revision cannot unlock the Agent.
+
+## Required failure and race tests
+
+- revoke commits while socket is disconnected; reconnect replays the outbox;
+- revoke races with config request, config ACK, and Activated receipt;
+- duplicate event, lower epoch, same epoch/different event ID, and skipped epoch;
+- crash after fence persistence, during stop, after isolation, and before ACK;
+- restart every image while fenced; old config never starts;
+- policy review without revoke preserves the LKG runtime;
+- partial N:M revoke fences the whole Agent until a replacement is Activated;
+- stale Apply/ACK/Activated cannot clear a newer fence;
+- re-register same machine code does not restore old grants;
+- a new explicit grant + exact Apply + readiness + Activated clears only the
+  matching fence;
+- control plane remains reachable throughout isolation and recovery.
+
+## Merge gate
+
+Do not merge either repository until the durable outbox, authenticated replay,
+Agent fence, actual supervisor-level isolation, all image variants, exact
+Activated unlock, PostgreSQL 17 tests, and cross-repository runtime E2E tests
+are implemented and green on the same coordinated PR heads.
