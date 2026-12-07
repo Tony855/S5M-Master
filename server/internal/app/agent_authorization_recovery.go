@@ -154,6 +154,8 @@ func (a *App) handleAgentRecoveryPoll(w http.ResponseWriter, r *http.Request) {
 // handleAgentRecoveryAck accepts only the isolated receipt for the ticket's own
 // Agent identity. It cannot perform ordinary Agent commands or restore access.
 func (a *App) handleAgentRecoveryAck(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
 	key := "agent-recovery-ack:" + loginClientKey(r)
 	if allowed, retryAfter := agentRecoveryTicketLimiter.allowWithLimit(key, time.Now(), 120); !allowed {
 		seconds := int(retryAfter.Seconds())
