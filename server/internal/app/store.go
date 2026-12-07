@@ -929,6 +929,15 @@ func (s *Store) DeleteAgentBinding(machineCode string) error {
 		if err != nil {
 			return fmt.Errorf("序列化撤销代理授权事件失败: %w", err)
 		}
+		var authorizationRevision int64
+		if err := tx.QueryRow(`
+			UPDATE agent_identities
+			   SET authorization_revision = authorization_revision + 1
+			 WHERE agent_id = ?::uuid
+			RETURNING authorization_revision
+		`, agentID).Scan(&authorizationRevision); err != nil {
+			return fmt.Errorf("递增 Agent 撤销授权版本失败: %w", err)
+		}
 		var revokeEpoch int64
 		if err := tx.QueryRow(`
 			INSERT INTO agent_authorization_revocation_state(agent_id, revoke_epoch)
@@ -942,9 +951,9 @@ func (s *Store) DeleteAgentBinding(machineCode string) error {
 		}
 		if _, err := tx.Exec(`
 			INSERT INTO agent_authorization_revocation_outbox
-			    (agent_id, machine_code, event_type, revoke_epoch, revoked_proxy_ids)
-			VALUES(?::uuid, ?, 'authorization_revoked', ?, ?::jsonb)
-		`, agentID, machineCode, revokeEpoch, string(revokedProxyIDsJSON)); err != nil {
+			    (agent_id, machine_code, event_type, revoke_epoch, authorization_revision, revoked_proxy_ids)
+			VALUES(?::uuid, ?, 'authorization_revoked', ?, ?, ?::jsonb)
+		`, agentID, machineCode, revokeEpoch, authorizationRevision, string(revokedProxyIDsJSON)); err != nil {
 			return fmt.Errorf("持久化 Agent 撤权事件失败: %w", err)
 		}
 		if _, err := tx.Exec(`UPDATE proxy_agent_bindings SET state='revoked', revoked_at=CURRENT_TIMESTAMP WHERE agent_id=?::uuid AND state='active'`, agentID); err != nil {
