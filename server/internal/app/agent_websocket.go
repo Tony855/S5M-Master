@@ -1691,17 +1691,9 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 	}); err != nil {
 		return fmt.Errorf("记录 Agent 配置请求时间失败: %w", err)
 	}
-	// config.request is deliberately read-only: it can replay an immutable
-	// pending snapshot, report an already-active generation unchanged, or
-	// report that no administrator-approved snapshot is available.
-	pending, err := a.store.PendingAgentApplySnapshot(ctx, machineCode)
-	if err != nil {
-		return err
-	}
-	if pending != nil {
-		return a.sendAgentApplySnapshot(conn, machineCode, requestID, pending)
-	}
 
+	// Recover terminal transactions first. In particular, a policy-review
+	// cancellation must reach an Agent that already has the old Apply pending.
 	terminal, terminalErr := a.store.AgentApplyTransactionByRequestID(ctx, machineCode, requestID)
 	if terminalErr != nil {
 		return terminalErr
@@ -1726,6 +1718,26 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 		return nil
 	}
 
+	// A policy change invalidates both pending snapshots and the unchanged fast
+	// path. Never redeliver a snapshot built from revoked authorization.
+	review, reviewErr := a.store.AgentPolicyReview(machineCode)
+	if reviewErr != nil {
+		return reviewErr
+	}
+	if review != "" {
+		return fmt.Errorf("Agent 策略必须先由管理员复核: %s", review)
+	}
+
+	// config.request is read-only: it may replay only a still-valid immutable
+	// snapshot after the review gate has passed.
+	pending, err := a.store.PendingAgentApplySnapshot(ctx, machineCode)
+	if err != nil {
+		return err
+	}
+	if pending != nil {
+		return a.sendAgentApplySnapshot(conn, machineCode, requestID, pending)
+	}
+
 	active, activeErr := a.store.LatestAcknowledgedAgentApplySnapshot(ctx, machineCode)
 	if activeErr != nil {
 		return activeErr
@@ -1738,16 +1750,9 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 		}); err != nil {
 			return fmt.Errorf("发送配置未变更确认失败: %w", err)
 		}
-		fmt.Printf("agent_ws: config unchanged machine_code=%q request_id=%q generation=%d sha256=%s smartdns_sha256=%s\n", machineCode, requestID, active.Generation, active.SHA256, active.SmartDNSSHA256)
+		fmt.Printf("agent_ws: config unchanged machine_code=%q request_id=%q generation=%d sha256=%s smartdns_sha256=%s\\n", machineCode, requestID, active.Generation, active.SHA256, active.SmartDNSSHA256)
 		return nil
 	}
-
-	// Pending immutable snapshots and already-active matching configurations
-	// remain usable while a newer draft awaits review. Review blocks only a
-	// request that would otherwise need a fresh policy decision.
-	review, reviewErr := a.store.AgentPolicyReview(machineCode)
-	if reviewErr != nil { return reviewErr }
-	if review != "" { return fmt.Errorf("Agent 策略必须先由管理员复核: %s", review) }
 
 	message := "当前没有管理员显式批准的待下发 Apply；请先在主控端执行显式 Apply"
 	if active != nil {
@@ -1760,7 +1765,6 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 	}
 	return nil
 }
-
 func (a *App) sendAgentApplySnapshot(conn *websocket.Conn, machineCode, transportRequestID string, snapshot *AgentApplySnapshot) error {
 	if snapshot == nil || snapshot.Generation == 0 || snapshot.RequestID == "" || snapshot.SHA256 == "" {
 		return fmt.Errorf("Agent pending Apply snapshot identity is invalid")
