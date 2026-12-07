@@ -229,8 +229,19 @@ func TestProxyAgentGrantRequiresCompletedRegistration(t *testing.T) {
 	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{code}); err != nil {
 		t.Fatalf("registered Agent was not eligible for proxy authorization: %v", err)
 	}
+	pending, err := store.PrepareAgentApplySnapshot(context.Background(), code, "revoke-pending-apply", "mixed-port: 7890\n", "", "{}")
+	if err != nil || pending == nil {
+		t.Fatalf("prepare pending snapshot before revoke: pending=%+v err=%v", pending, err)
+	}
 	if err := store.DeleteAgentBinding(code); err != nil {
 		t.Fatalf("revoke Agent binding: %v", err)
+	}
+	if pendingAfterRevoke, err := store.PendingAgentApplySnapshot(context.Background(), code); err != nil || pendingAfterRevoke != nil {
+		t.Fatalf("revoked Agent retained pending Apply: pending=%+v err=%v", pendingAfterRevoke, err)
+	}
+	terminal, err := store.AgentApplyTransactionByRequestID(context.Background(), code, "revoke-pending-apply")
+	if err != nil || terminal == nil || terminal.State != "failed" {
+		t.Fatalf("revocation did not preserve pending Apply as failed audit history: terminal=%+v err=%v", terminal, err)
 	}
 	if err := store.UpdateSettings(map[string]string{"agent_machine_" + code: "reallocated-token"}); err != nil {
 		t.Fatalf("preallocate replacement credential: %v", err)
