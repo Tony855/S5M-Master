@@ -296,3 +296,104 @@ func TestPostgresProxyAgentBindingConcurrentRevokeReregister(t *testing.T) {
 	if err != nil { t.Fatalf("read explicit post-registration grants: %v", err) }
 	if len(active) != len(proxyIDs) { t.Fatalf("explicit post-registration grants = %v, want %v", active, proxyIDs) }
 }
+
+
+// TestPostgresAgentRevocationOutboxIsDurableAndTransactional verifies that
+// credential revocation and its replayable event share one PostgreSQL commit.
+// An injected later-statement failure must roll back the credential deletion,
+// grant revocation, epoch increment and outbox insertion together.
+func TestPostgresAgentRevocationOutboxIsDurableAndTransactional(t *testing.T) {
+	adminURL := os.Getenv("S5M_TEST_DATABASE_URL")
+	appURLRaw := os.Getenv("S5M_TEST_APP_DATABASE_URL")
+	if adminURL == "" || appURLRaw == "" {
+		t.Skip("PostgreSQL revocation outbox test requires S5M_TEST_DATABASE_URL and S5M_TEST_APP_DATABASE_URL")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	admin, err := sql.Open("pgx", adminURL)
+	if err != nil { t.Fatal(err) }
+	defer admin.Close()
+	if err := admin.PingContext(ctx); err != nil { t.Fatal(err) }
+	appURL, err := url.Parse(appURLRaw)
+	if err != nil || appURL.User == nil { t.Fatalf("invalid S5M_TEST_APP_DATABASE_URL: %v", err) }
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil { t.Fatal(err) }
+	databaseName := "s5m_revoke_outbox_" + hex.EncodeToString(suffix[:])
+	quotedDatabase := pgx.Identifier{databaseName}.Sanitize()
+	quotedOwner := pgx.Identifier{appURL.User.Username()}.Sanitize()
+	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+quotedDatabase+" OWNER "+quotedOwner); err != nil { t.Fatal(err) }
+	defer func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cleanupCancel()
+		_, _ = admin.ExecContext(cleanupCtx, "DROP DATABASE IF EXISTS "+quotedDatabase+" WITH (FORCE)")
+	}()
+	appURL.Path = "/" + databaseName
+	store, err := OpenStore(appURL.String())
+	if err != nil { t.Fatalf("OpenStore on isolated PostgreSQL database: %v", err) }
+	defer store.db.Close()
+
+	const machineCode = "pg-revoke-outbox-agent"
+	if err := store.UpdateSettings(map[string]string{"agent_machine_"+machineCode:"outbox-test-token"}); err != nil { t.Fatal(err) }
+	if _, err := store.EnsureAgentIdentity(ctx, machineCode); err != nil { t.Fatal(err) }
+	proxy := &Proxy{Name:"pg-revoke-outbox-proxy",Type:"socks5",Server:"127.0.0.1",Port:19081,SourceCIDR:"0.0.0.0/0",Extra:map[string]any{},Enabled:true}
+	if err := store.CreateProxy(proxy); err != nil { t.Fatal(err) }
+	if err := store.ReplaceProxyAgentBindingsBatch([]int64{proxy.ID}, []string{machineCode}); err != nil { t.Fatal(err) }
+
+	// Force the final statement of DeleteAgentBinding to fail. All earlier
+	// mutations, including the newly inserted outbox event, must roll back.
+	if _, err := store.db.Exec(`INSERT INTO node_template_bindings(machine_code,template_version,config_sha256,source,updated_at)
+		VALUES(?,0,'','independent',CURRENT_TIMESTAMP)`, machineCode); err != nil { t.Fatal(err) }
+	if _, err := store.db.Exec(`CREATE FUNCTION fail_agent_template_binding_delete() RETURNS trigger
+		LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected revoke rollback'; END $$`); err != nil { t.Fatal(err) }
+	if _, err := store.db.Exec(`CREATE TRIGGER fail_agent_template_binding_delete
+		BEFORE DELETE ON node_template_bindings FOR EACH ROW
+		EXECUTE FUNCTION fail_agent_template_binding_delete()`); err != nil { t.Fatal(err) }
+	if err := store.DeleteAgentBinding(machineCode); err == nil { t.Fatal("DeleteAgentBinding succeeded despite injected transaction failure") }
+	var credential string
+	if err := store.db.QueryRow("SELECT value FROM settings WHERE key=?", "agent_machine_"+machineCode).Scan(&credential); err != nil || credential == "" {
+		t.Fatalf("credential deletion escaped rolled-back revoke transaction: credential=%q err=%v", credential, err)
+	}
+	var outboxCount int
+	if err := store.db.QueryRow("SELECT COUNT(*) FROM agent_authorization_revocation_outbox").Scan(&outboxCount); err != nil { t.Fatal(err) }
+	if outboxCount != 0 { t.Fatalf("rolled-back revoke left %d outbox events, want 0", outboxCount) }
+	active, err := store.ListActiveProxyIDsForAgent(machineCode)
+	if err != nil { t.Fatal(err) }
+	if len(active) != 1 || active[0] != proxy.ID { t.Fatalf("grant state changed despite rollback: got %v, want [%d]", active, proxy.ID) }
+	if _, err := store.db.Exec("DROP TRIGGER fail_agent_template_binding_delete ON node_template_bindings"); err != nil { t.Fatal(err) }
+	if _, err := store.db.Exec("DROP FUNCTION fail_agent_template_binding_delete()"); err != nil { t.Fatal(err) }
+
+	if err := store.DeleteAgentBinding(machineCode); err != nil { t.Fatalf("retry revoke after removing injected failure: %v", err) }
+	var epoch int64
+	var eventType, state string
+	var proxyIDsJSON string
+	if err := store.db.QueryRow(`SELECT revoke_epoch,event_type,delivery_state,revoked_proxy_ids::text
+		FROM agent_authorization_revocation_outbox`).Scan(&epoch,&eventType,&state,&proxyIDsJSON); err != nil { t.Fatal(err) }
+	var revokedIDs []int64
+	if err := json.Unmarshal([]byte(proxyIDsJSON), &revokedIDs); err != nil { t.Fatal(err) }
+	if epoch != 1 || eventType != "authorization_revoked" || state != "pending" || len(revokedIDs) != 1 || revokedIDs[0] != proxy.ID {
+		t.Fatalf("unexpected durable revoke event: epoch=%d type=%q state=%q proxyIDs=%v",epoch,eventType,state,revokedIDs)
+	}
+
+	// A later registration and fresh explicit grant must receive a strictly
+	// newer epoch; historical outbox events remain immutable and replayable.
+	if err := store.UpdateSettings(map[string]string{"agent_machine_"+machineCode:"outbox-test-token-2"}); err != nil { t.Fatal(err) }
+	if _, err := store.EnsureAgentIdentity(ctx, machineCode); err != nil { t.Fatal(err) }
+	if err := store.ReplaceProxyAgentBindingsBatch([]int64{proxy.ID}, []string{machineCode}); err != nil { t.Fatal(err) }
+	if err := store.DeleteAgentBinding(machineCode); err != nil { t.Fatal(err) }
+	rows, err := store.db.Query(`SELECT revoke_epoch,delivery_state FROM agent_authorization_revocation_outbox
+		ORDER BY revoke_epoch`)
+	if err != nil { t.Fatal(err) }
+	defer rows.Close()
+	var epochs []int64
+	for rows.Next() {
+		var gotEpoch int64
+		var gotState string
+		if err := rows.Scan(&gotEpoch,&gotState); err != nil { t.Fatal(err) }
+		if gotState != "pending" { t.Fatalf("new revoke event unexpectedly not pending: %q",gotState) }
+		epochs = append(epochs,gotEpoch)
+	}
+	if err := rows.Err(); err != nil { t.Fatal(err) }
+	if len(epochs) != 2 || epochs[0] != 1 || epochs[1] != 2 {
+		t.Fatalf("revoke epochs = %v, want [1 2]",epochs)
+	}
+}
