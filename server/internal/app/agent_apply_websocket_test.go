@@ -180,7 +180,7 @@ func TestAgentWebSocketKeepsBootstrapUntilInitialPolicyIsSaved(t *testing.T) {
 
 func TestAgentWebSocketConfigRequestCannotCreateApplyTransaction(t *testing.T) {
 	app, machineCode, token := websocketTestApp(t)
-	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\\n"); err != nil { t.Fatal(err) }
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\n"); err != nil { t.Fatal(err) }
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
 	defer server.Close()
 	header := http.Header{}
