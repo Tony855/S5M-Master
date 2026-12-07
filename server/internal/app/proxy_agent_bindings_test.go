@@ -190,3 +190,49 @@ func TestListProxiesWithAgentBindingsUsesOnlyActiveExplicitGrants(t *testing.T) 
 	if len(got[0].MachineCodes) != 0 { t.Fatalf("legacy GLOBAL metadata inferred grants: %#v", got[0].MachineCodes) }
 	if len(got[1].MachineCodes) != 1 || got[1].MachineCodes[0] != "list-agent-b" { t.Fatalf("active grant read model=%#v, want [list-agent-b]", got[1].MachineCodes) }
 }
+
+
+func TestProxyAgentGrantRequiresCompletedRegistration(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-agent-registration.db"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.db.Close()
+
+	proxy := &Proxy{
+		Name: "registration-gate-test", Type: "socks5", Server: "127.0.0.1",
+		Port: 1080, SourceCIDR: "0.0.0.0/0", Extra: map[string]any{}, Enabled: true,
+	}
+	if err := store.CreateProxy(proxy); err != nil {
+		t.Fatalf("CreateProxy: %v", err)
+	}
+	const code = "preallocated-agent"
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + code: "preallocated-token"}); err != nil {
+		t.Fatalf("seed preallocated credential: %v", err)
+	}
+	if _, err := store.db.Exec("INSERT INTO agent_identities(machine_code) VALUES (?) ON CONFLICT(machine_code) DO NOTHING", code); err != nil {
+		t.Fatalf("seed preallocated identity without registration proof: %v", err)
+	}
+	if err := store.ValidateProxyAgentCodes([]string{code}); err == nil {
+		t.Fatal("preallocated-only credential unexpectedly passed Agent grant validation")
+	}
+	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{code}); err == nil {
+		t.Fatal("preallocated-only identity unexpectedly received proxy authorization")
+	}
+	if _, err := store.PrepareAgentApplySnapshot(context.Background(), code, "unregistered-apply", "mixed-port: 7890\n", "", "{}"); err == nil {
+		t.Fatal("unregistered Agent unexpectedly received an Apply snapshot")
+	}
+
+	if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
+		t.Fatalf("complete Agent registration: %v", err)
+	}
+	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{code}); err != nil {
+		t.Fatalf("registered Agent was not eligible for proxy authorization: %v", err)
+	}
+	if err := store.DeleteAgentBinding(code); err != nil {
+		t.Fatalf("revoke Agent binding: %v", err)
+	}
+	if err := store.ValidateProxyAgentCodes([]string{code}); err == nil {
+		t.Fatal("revoked Agent with a newly preallocated credential remained grantable before re-registration")
+	}
+}
