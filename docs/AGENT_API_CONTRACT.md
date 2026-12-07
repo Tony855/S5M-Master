@@ -59,3 +59,46 @@ The combined Agent + SmartDNS image healthcheck verifies the Agent HTTP API, Mih
 - An administrator can queue a per-Agent Mihomo update with a version tag and SHA-256 of the matching official GitHub release `.gz` asset. Agent downloads only from the official MetaCubeX/Mihomo release URL, verifies the supplied digest, tests the binary and current config, replaces the binary, requests Mihomo restart, and polls the local `/version` API for up to 30 seconds. Because Mihomo can replace its own process with `exec` and close the HTTP connection before a response reaches Agent, a restart-request transport error is not treated as proof of failure: Agent always checks the live version first. It removes the old kernel backup only after the running API reports the requested version; failed health checks trigger restoration of the old binary and a restart attempt. The command result reports success/failure. If the container restarts while an upgrade is incomplete, `entrypoint.sh` detects the leftover `.previous` backup and restores the old kernel before launching Mihomo.
 - The SHA-256 is for the compressed release asset and must match the Agent architecture: amd64 uses `mihomo-linux-amd64-compatible-<version>.gz`; arm64 uses `mihomo-linux-arm64-<version>.gz`. Never use a checksum for another architecture or asset.
 - Kernel update commands require a dedicated Agent JWT and an authenticated controller administrator. Pending commands are acknowledged and retained as the latest result in the controller's Agent list.
+
+
+## Independent Agent revocation recovery credential
+
+Agent enrollment now returns two distinct credentials:
+
+- `token`: the operational Agent JWT. It authorizes the normal authenticated
+  WebSocket and ordinary Agent runtime operations.
+- `recovery_ticket`: an opaque 256-bit bearer used only by the recovery
+  endpoints below. Master stores only its SHA-256 digest and generation.
+
+The Agent must persist the raw recovery ticket separately from `agent.json`
+in `$MIHOMO_HOME/authorization-recovery.ticket`, with no-follow reads,
+service-user ownership validation, mode 0600, atomic writes, and directory
+synchronization. It must not be exposed by browser APIs, logs, diagnostics, or
+ordinary Agent operations.
+
+Recovery-only endpoints:
+
+- `POST /api/v1/agent/recovery/poll` with
+  `Authorization: Bearer <recovery_ticket>` claims at most one pending
+  revocation event for that ticket's stable Agent identity. The response is
+  non-cacheable and includes the event identity, epoch, authorization
+  revision, revoked proxy snapshot, lease token, and expiry.
+- `POST /api/v1/agent/recovery/ack` with the same bearer accepts only an
+  isolated receipt whose stable Agent ID and machine code match the ticket.
+  The receipt is validated and committed through the same immutable,
+  idempotent Outbox ACK path as the operational WebSocket.
+
+These endpoints do not authorize heartbeat, telemetry, config, command,
+registration, Apply, Activated, or normal WebSocket operations. Poll and ACK
+are rate-limited. A ticket is rotated on a subsequent authorized enrollment;
+old generations remain auditable but cannot authenticate.
+
+Agent must retain the recovery ticket and operational binding file until the
+recovery ACK is durably confirmed. Only after confirmation may it remove the
+local binding and recovery ticket. An empty poll is not proof of isolation or
+ACK. This HTTP request/response channel is deliberately separate from the
+ordinary WebSocket to avoid concurrent frame readers/writers.
+
+This is the recovery transport implementation boundary, not final cross-image
+acceptance. Actual s6 stop integration, mixed-version PostgreSQL 17 E2E,
+Apply/Revoke concurrency, and main-branch reconciliation remain required.
