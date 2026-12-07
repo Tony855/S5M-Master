@@ -1664,12 +1664,6 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 	}); err != nil {
 		return fmt.Errorf("记录 Agent 配置请求时间失败: %w", err)
 	}
-	// A policy invalidated by proxy/routing changes must be reviewed before any
-	// previously approved snapshot can be replayed to the Agent.
-	review, reviewErr := a.store.AgentPolicyReview(machineCode)
-	if reviewErr != nil { return reviewErr }
-	if review != "" { return fmt.Errorf("Agent 策略必须先由管理员复核: %s", review) }
-
 	// config.request is deliberately read-only: it can replay an immutable
 	// pending snapshot, report an already-active generation unchanged, or
 	// report that no administrator-approved snapshot is available.
@@ -1720,6 +1714,13 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 		fmt.Printf("agent_ws: config unchanged machine_code=%q request_id=%q generation=%d sha256=%s smartdns_sha256=%s\n", machineCode, requestID, active.Generation, active.SHA256, active.SmartDNSSHA256)
 		return nil
 	}
+
+	// Pending immutable snapshots and already-active matching configurations
+	// remain usable while a newer draft awaits review. Review blocks only a
+	// request that would otherwise need a fresh policy decision.
+	review, reviewErr := a.store.AgentPolicyReview(machineCode)
+	if reviewErr != nil { return reviewErr }
+	if review != "" { return fmt.Errorf("Agent 策略必须先由管理员复核: %s", review) }
 
 	message := "当前没有管理员显式批准的待下发 Apply；请先在主控端执行显式 Apply"
 	if active != nil {
