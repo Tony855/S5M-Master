@@ -397,3 +397,113 @@ exact source revisions.
 This is a documentation-only synchronization. It does not claim that protocol
 implementation or any formal acceptance gate has advanced. Both PRs remain
 Draft/Open and must not be merged.
+
+
+## Revocation-only recovery transport decision (2026-12-07)
+
+### Problem closed by this design
+
+Deleting the ordinary Agent credential and immediately closing its WebSocket makes
+the current session unusable for delivering the durable revoke event. A pending
+outbox row alone cannot reach an offline Agent, and allowing the deleted
+ordinary credential to reconnect would accidentally restore ordinary
+authorization. The transport therefore needs a separate, narrowly scoped
+recovery identity.
+
+### Required identity split
+
+An Agent has two independent credentials with disjoint authority:
+
+1. **Operational credential** — authenticates normal heartbeat, config, command,
+   Apply, and Activated traffic. Revoking a binding invalidates this credential
+   immediately.
+2. **Revocation-only ticket** — provisioned during an authenticated enrollment
+   and stored in a dedicated root-owned Agent state file, separate from
+   agent.json. The server stores only a cryptographic hash plus a ticket
+   generation and stable agent_id. This ticket may authenticate only the
+   revocation recovery endpoint; it must never authorize telemetry, config
+   delivery, commands, registration, Apply, or ordinary WebSocket operations.
+
+The revocation-only ticket must be created before a binding can be considered
+fully enrolled. If the Agent's durable lifecycle record says a ticket is
+required but the ticket file is missing, malformed, symlinked, or has loose
+permissions, the Agent must remain Locked and must not start managed dataplane
+services. Ticket rotation/replacement is an explicit authenticated enrollment
+operation, not an implicit consequence of reconnecting.
+
+### Revocation transaction and delivery
+
+The Master revoke transaction must atomically:
+
+- lock the stable Agent identity and current authorization revision;
+- snapshot the active proxy grants and advance the monotonic revoke epoch;
+- invalidate pending and acknowledged-but-not-activated Apply transactions;
+- invalidate the operational credential;
+- create the immutable outbox event and retain the revocation-only ticket hash;
+- mark the Agent authorization as revoked.
+
+The normal operational WebSocket session is then detached/closed. It is never
+reused as an ordinary authorized session after revocation.
+
+The Agent reconnects to a dedicated revocation-only WebSocket endpoint using
+the revocation-only ticket. The endpoint accepts only a bounded protocol:
+revoke.poll / authorization_revoked / authorization_revocation.ack.
+It cannot dispatch any existing operational message handlers. Delivery is
+at-least-once with a lease; disconnect, process restart, or failed writes leave
+the event pending for replay. A successful frame write is not an ACK.
+
+The server must compare the presented ticket hash, ticket generation, and
+stable Agent identity before exposing an event. The event binds protocol
+version, event UUID, stable Agent UUID, machine code, revoke epoch,
+authorization revision, sorted unique proxy IDs, action, and creation time.
+Unknown fields, duplicate JSON keys, invalid UUIDs, stale epochs, and identity
+mismatches are rejected.
+
+### Agent isolation and ACK
+
+On receiving a valid event, the Agent must:
+
+1. validate the complete envelope and its stable identity;
+2. atomically persist a monotonic revocation latch before acknowledging anything;
+3. activate the fail-closed lifecycle state;
+4. stop every capability-relevant managed dataplane component for the image
+   (Mihomo, SmartDNS ingress/upstream, RouterOS equivalents, and any enabled
+   routing/DNS listener);
+5. run explicit process, listener, route, and DNS-ingress probes for that
+   image capability set;
+6. create a canonical immutable isolation receipt bound to event UUID,
+   Agent UUID, revoke epoch, authorization revision, image capability set,
+   probe results, and latch digest;
+7. send the receipt as authorization_revocation.ack over the recovery-only
+   channel.
+
+The Master validates and stores the exact ACK payload once, together with
+acknowledged time, under a transaction locking the Agent identity and outbox
+event. A duplicate identical ACK is idempotent; a different payload for the
+same event is rejected and surfaced as an integrity conflict. The recovery-only
+ticket is consumed/rotated only after the event is durably acknowledged.
+
+### Recovery and concurrency fence
+
+An ACK does not restore authorization. The Agent remains Locked until a new
+explicit enrollment/authorization and Apply sequence completes. The only
+unlock tuple is the exact current Agent UUID, authorization revision, new
+Apply request ID, config generation and digest, successful capability-specific
+readiness probes, and matching Activated receipt. Any later revoke epoch or
+authorization revision invalidates the tuple.
+
+Revoke, ticket rotation, Apply preparation, Apply ACK, Activated ACK, and
+re-enrollment must serialize on the same stable Agent identity in PostgreSQL.
+The transaction that records a revoke must invalidate all older pending or
+not-yet-activated Apply tuples. A stale socket, old ticket generation, or
+replayed ACK cannot mutate the current authorization state.
+
+### Implementation boundary
+
+This section is a protocol decision, not an implementation claim. The current
+PR heads do not yet provision or validate a revocation-only ticket, expose a
+recovery-only endpoint, persist the canonical isolation receipt, or complete
+capability-specific probes. Gate 1 remains open until these pieces are
+implemented and exercised in cross-repository runtime tests. The ordinary
+WebSocket reader/writer must still be made safe for the active-session
+delivery path; it must not be bypassed with concurrent writes.
