@@ -725,6 +725,33 @@ func validateAgentWSStatus(status map[string]any) error {
 	if !ok || len(lastError) > agentWSMaxErrorBytes {
 		return fmt.Errorf("last_error 必须是长度不超过 %d 字节的字符串", agentWSMaxErrorBytes)
 	}
+	rulesVerified := false
+	if value, exists := status["mihomo_runtime_rules_verified"]; exists {
+		var ok bool
+		rulesVerified, ok = value.(bool)
+		if !ok {
+			return fmt.Errorf("mihomo_runtime_rules_verified 必须是布尔值")
+		}
+	}
+	runtimeHashValid := false
+	if value, exists := status["runtime_config_sha256"]; exists {
+		hash, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("runtime_config_sha256 必须是字符串")
+		}
+		if hash != "" {
+			decoded, err := hex.DecodeString(hash)
+			if err != nil || len(decoded) != 32 {
+				return fmt.Errorf("runtime_config_sha256 必须为空或 64 位十六进制 SHA-256")
+			}
+			runtimeHashValid = true
+		}
+	}
+	// A positive runtime-rule attestation without its exact config snapshot
+	// cannot be persisted as a valid heartbeat. Legacy Agents may omit both.
+	if rulesVerified && !runtimeHashValid {
+		return fmt.Errorf("mihomo_runtime_rules_verified=true 时必须提供有效 runtime_config_sha256")
+	}
 	return nil
 }
 
