@@ -2981,6 +2981,44 @@ func (a *App) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 
 // 返回所有已注册的机器码 -> Token 映射
 // 依赖 store 里 settings 表的 agent_machine_<code> 键
+// handleApplyAgentConfig creates an immutable pending snapshot only after an
+// administrator explicitly requests Apply. Agent config.request remains read-only.
+func (a *App) handleApplyAgentConfig(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.PathValue("code"))
+	if code == "" || !regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`).MatchString(code) {
+		writeErr(w, http.StatusBadRequest, "机器码格式无效")
+		return
+	}
+	candidate, err := a.buildAgentApplyCandidate(code)
+	if err != nil {
+		writeErr(w, http.StatusConflict, "Agent 当前配置不能 Apply: "+err.Error())
+		return
+	}
+	requestID, err := newAgentCommandID()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "生成 Apply request ID 失败")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	snapshot, err := a.store.PrepareAgentApplySnapshot(ctx, code, requestID, candidate.YAML, candidate.SmartDNSYAML, candidate.IngressContractJSON)
+	if err != nil {
+		writeErr(w, http.StatusConflict, "创建 Agent 显式 Apply 快照失败: "+err.Error())
+		return
+	}
+	a.publishBrowserEvent(map[string]any{
+		"type": "agent.apply.queued", "machine_code": code,
+		"request_id": snapshot.RequestID, "config_generation": snapshot.Generation,
+		"at": time.Now().Unix(),
+	})
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"ok": true, "message": "管理员已批准 Apply；Agent 将在下次配置请求时收到不可变快照",
+		"machine_code": code, "request_id": snapshot.RequestID,
+		"config_generation": snapshot.Generation, "sha256": snapshot.SHA256,
+		"smartdns_sha256": snapshot.SmartDNSSHA256,
+	})
+}
+
 func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 	settings, err := a.store.GetSettings()
 	if err != nil {
