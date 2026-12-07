@@ -158,6 +158,15 @@ func TestPostgresProxyAgentBindingBatchConcurrency(t *testing.T) {
 	if grantedAgents < 1 || grantedAgents > 2 {
 		t.Fatalf("final grant set leaked across Agents: %d Agents have grants, want the last atomic batch's 1-2 Agents", grantedAgents)
 	}
+	for _, code := range agentCodes {
+		var revision int64
+		if err := store.db.QueryRow("SELECT authorization_revision FROM agent_identities WHERE machine_code=?", code).Scan(&revision); err != nil {
+			t.Fatalf("read authorization revision for %s: %v", code, err)
+		}
+		if revision <= 0 {
+			t.Fatalf("Agent %s authorization revision = %d, want a positive revision after batch replacements", code, revision)
+		}
+	}
 }
 
 
@@ -381,20 +390,31 @@ func TestPostgresAgentRevocationOutboxIsDurableAndTransactional(t *testing.T) {
 	if _, err := store.EnsureAgentIdentity(ctx, machineCode); err != nil { t.Fatal(err) }
 	if err := store.ReplaceProxyAgentBindingsBatch([]int64{proxy.ID}, []string{machineCode}); err != nil { t.Fatal(err) }
 	if err := store.DeleteAgentBinding(machineCode); err != nil { t.Fatal(err) }
-	rows, err := store.db.Query(`SELECT revoke_epoch,delivery_state FROM agent_authorization_revocation_outbox
+	rows, err := store.db.Query(`SELECT revoke_epoch,delivery_state,authorization_revision FROM agent_authorization_revocation_outbox
 		ORDER BY revoke_epoch`)
 	if err != nil { t.Fatal(err) }
 	defer rows.Close()
-	var epochs []int64
+	var epochs, revisions []int64
 	for rows.Next() {
-		var gotEpoch int64
+		var gotEpoch, gotRevision int64
 		var gotState string
-		if err := rows.Scan(&gotEpoch,&gotState); err != nil { t.Fatal(err) }
+		if err := rows.Scan(&gotEpoch,&gotState,&gotRevision); err != nil { t.Fatal(err) }
 		if gotState != "pending" { t.Fatalf("new revoke event unexpectedly not pending: %q",gotState) }
 		epochs = append(epochs,gotEpoch)
+		revisions = append(revisions,gotRevision)
 	}
 	if err := rows.Err(); err != nil { t.Fatal(err) }
 	if len(epochs) != 2 || epochs[0] != 1 || epochs[1] != 2 {
 		t.Fatalf("revoke epochs = %v, want [1 2]",epochs)
+	}
+	if len(revisions) != 2 || revisions[0] != 2 || revisions[1] != 4 {
+		t.Fatalf("outbox authorization revisions = %v, want [2 4] (grant then revoke for each registration)", revisions)
+	}
+	var currentRevision int64
+	if err := store.db.QueryRow("SELECT authorization_revision FROM agent_identities WHERE machine_code=?", machineCode).Scan(&currentRevision); err != nil {
+		t.Fatal(err)
+	}
+	if currentRevision != revisions[len(revisions)-1] {
+		t.Fatalf("stable Agent authorization revision = %d, latest revoke snapshot = %d", currentRevision, revisions[len(revisions)-1])
 	}
 }
