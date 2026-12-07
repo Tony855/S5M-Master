@@ -233,8 +233,8 @@ func TestCreateProxyPersistsIndependentRuleMode(t *testing.T) {
 	if err := store.UpdateSettings(map[string]string{"agent_machine_node-rule": "test-token-node-rule"}); err != nil {
 		t.Fatalf("seed Agent credential: %v", err)
 	}
-	if _, err := store.db.Exec(`INSERT INTO agent_identities(machine_code) VALUES (?) ON CONFLICT(machine_code) DO NOTHING`, "node-rule"); err != nil {
-		t.Fatalf("seed Agent identity: %v", err)
+	if _, err := store.EnsureAgentIdentity(context.Background(), "node-rule"); err != nil {
+		t.Fatalf("register Agent identity: %v", err)
 	}
 	body := `{"name":"strict-rule-proxy","mode":"rule","type":"socks5","server":"192.0.2.55","port":1080,"machine_code":"node-rule","enabled":true,"source_cidr":"0.0.0.0/0"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/proxies", strings.NewReader(body))
@@ -833,6 +833,9 @@ func TestHandleGetAgentsExposesPendingAndCompletedCommandState(t *testing.T) {
 		"agent_config_requested_at_" + machineCode: "1700000123",
 	}); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
+	}
+	if _, err := store.EnsureAgentIdentity(context.Background(), machineCode); err != nil {
+		t.Fatalf("register Agent identity: %v", err)
 	}
 
 	app := &App{store: store}
@@ -1972,7 +1975,7 @@ func TestImportProxiesCreatesAtomicMultiAgentGrants(t *testing.T) {
 	defer store.db.Close()
 	for _, code := range []string{"import-agent-a", "import-agent-b"} {
 		if err := store.UpdateSettings(map[string]string{"agent_machine_"+code:"token-"+code}); err != nil { t.Fatal(err) }
-		if _, err := store.db.Exec("INSERT INTO agent_identities(machine_code) VALUES (?) ON CONFLICT(machine_code) DO NOTHING", code); err != nil { t.Fatal(err) }
+		if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil { t.Fatal(err) }
 	}
 	app := &App{store: store}
 	content := `{"protocol":"socks5","servers":[{"name":"multi-agent-import","server":"192.0.2.70","port":1070}]}`
@@ -2045,7 +2048,7 @@ func TestHandleListProxiesSerializesExplicitMachineCodes(t *testing.T) {
 	proxy := &Proxy{Name:"list-json",Type:"socks5",Server:"192.0.2.90",Port:1090,SourceCIDR:"0.0.0.0/0",MachineCode:"__GLOBAL__",Extra:map[string]any{},Enabled:true}
 	if err := store.CreateProxy(proxy); err != nil { t.Fatal(err) }
 	if err := store.UpdateSettings(map[string]string{"agent_machine_list-json-agent":"dedicated-token"}); err != nil { t.Fatal(err) }
-	if _, err := store.db.Exec("INSERT INTO agent_identities(machine_code) VALUES (?) ON CONFLICT(machine_code) DO NOTHING", "list-json-agent"); err != nil { t.Fatal(err) }
+	if _, err := store.EnsureAgentIdentity(context.Background(), "list-json-agent"); err != nil { t.Fatal(err) }
 	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{"list-json-agent"}); err != nil { t.Fatal(err) }
 	rec := httptest.NewRecorder()
 	(&App{store:store}).handleListProxies(rec, httptest.NewRequest(http.MethodGet, "/api/v1/proxies", nil))
