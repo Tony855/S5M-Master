@@ -1118,7 +1118,9 @@ func digestAgentApplyPayload(value string) string {
 // machine_code. The UUID is generated once and survives credential rotation.
 func (s *Store) EnsureAgentIdentity(ctx context.Context, machineCode string) (string, error) {
 	machineCode = strings.TrimSpace(machineCode)
-	if machineCode == "" { return "", fmt.Errorf("Agent machine_code 不能为空") }
+	if machineCode == "" || machineCode == "__GLOBAL__" {
+		return "", fmt.Errorf("Agent machine_code 无效")
+	}
 	if _, err := s.db.ExecContext(ctx, `
 		INSERT INTO agent_identities(machine_code, registered_at) VALUES($1, CURRENT_TIMESTAMP)
         ON CONFLICT(machine_code)
