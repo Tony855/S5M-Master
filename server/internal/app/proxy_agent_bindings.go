@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -114,12 +115,16 @@ func (s *Store) ReplaceProxyAgentBindings(proxyID int64, machineCodes []string) 
 	// effective grant set is touched by this replacement. Lock identities in UUID
 	// order so concurrent multi-proxy operations cannot deadlock on identity rows.
 	affected := make(map[string]struct{}, len(agentIDs))
+	selectedIDs := make(map[string]struct{}, len(agentIDs))
+	for _, id := range agentIDs { selectedIDs[id] = struct{}{} }
+	removedByAgent := make(map[string][]int64)
 	oldRows, err := tx.Query(`SELECT agent_id::text FROM proxy_agent_bindings WHERE proxy_id = ? AND state = 'active' ORDER BY agent_id`, proxyID)
 	if err != nil { return fmt.Errorf("读取旧代理授权身份失败: %w", err) }
 	for oldRows.Next() {
 		var oldID string
 		if err := oldRows.Scan(&oldID); err != nil { _ = oldRows.Close(); return fmt.Errorf("读取旧代理授权身份失败: %w", err) }
 		affected[oldID] = struct{}{}
+		if _, retained := selectedIDs[oldID]; !retained { removedByAgent[oldID] = append(removedByAgent[oldID], proxyID) }
 	}
 	if err := oldRows.Err(); err != nil { _ = oldRows.Close(); return fmt.Errorf("遍历旧代理授权身份失败: %w", err) }
 	if err := oldRows.Close(); err != nil { return fmt.Errorf("关闭旧代理授权结果失败: %w", err) }
@@ -127,10 +132,17 @@ func (s *Store) ReplaceProxyAgentBindings(proxyID int64, machineCodes []string) 
 	affectedIDs := make([]string, 0, len(affected))
 	for id := range affected { affectedIDs = append(affectedIDs, id) }
 	sort.Strings(affectedIDs)
+	revisions := make(map[string]int64, len(affectedIDs))
 	for _, id := range affectedIDs {
 		var revision int64
 		if err := tx.QueryRow(`UPDATE agent_identities SET authorization_revision = authorization_revision + 1 WHERE agent_id = ?::uuid RETURNING authorization_revision`, id).Scan(&revision); err != nil {
 			return fmt.Errorf("递增 Agent 授权版本失败 (%s): %w", id, err)
+		}
+		revisions[id] = revision
+	}
+	for agentID, revokedProxyIDs := range removedByAgent {
+		if err := enqueueProxyGrantRevocation(tx, agentID, revisions[agentID], revokedProxyIDs); err != nil {
+			return fmt.Errorf("持久化 Agent 代理授权撤权事件失败 (%s): %w", agentID, err)
 		}
 	}
 	if _, err := tx.Exec(`
@@ -208,6 +220,9 @@ func (s *Store) ReplaceProxyAgentBindings(proxyID int64, machineCodes []string) 
   // Include both the old and new members in the revision bump. Stable identity
   // rows are updated in deterministic order and in the same transaction as edges.
   affected:=make(map[string]struct{},len(agentIDs))
+  selectedIDs:=make(map[string]struct{},len(agentIDs))
+  for _,agentID:=range agentIDs { selectedIDs[agentID]=struct{}{} }
+  removedByAgent:=make(map[string][]int64)
   for _,proxyID:=range ids {
    oldRows,queryErr:=tx.Query("SELECT agent_id::text FROM proxy_agent_bindings WHERE proxy_id=? AND state='active' ORDER BY agent_id",proxyID)
    if queryErr!=nil { return fmt.Errorf("读取代理 %d 旧授权身份失败: %w",proxyID,queryErr) }
@@ -215,6 +230,7 @@ func (s *Store) ReplaceProxyAgentBindings(proxyID int64, machineCodes []string) 
     var oldID string
     if scanErr:=oldRows.Scan(&oldID); scanErr!=nil { _=oldRows.Close(); return fmt.Errorf("读取代理 %d 旧授权身份失败: %w",proxyID,scanErr) }
     affected[oldID]=struct{}{}
+    if _,retained:=selectedIDs[oldID]; !retained { removedByAgent[oldID]=append(removedByAgent[oldID],proxyID) }
    }
    if rowsErr:=oldRows.Err(); rowsErr!=nil { _=oldRows.Close(); return fmt.Errorf("遍历代理 %d 旧授权身份失败: %w",proxyID,rowsErr) }
    if closeErr:=oldRows.Close(); closeErr!=nil { return fmt.Errorf("关闭代理 %d 旧授权结果失败: %w",proxyID,closeErr) }
@@ -223,10 +239,17 @@ func (s *Store) ReplaceProxyAgentBindings(proxyID int64, machineCodes []string) 
   affectedIDs:=make([]string,0,len(affected))
   for agentID:=range affected { affectedIDs=append(affectedIDs,agentID) }
   sort.Strings(affectedIDs)
+  revisions:=make(map[string]int64,len(affectedIDs))
   for _,agentID:=range affectedIDs {
    var revision int64
    if err:=tx.QueryRow("UPDATE agent_identities SET authorization_revision=authorization_revision+1 WHERE agent_id=?::uuid RETURNING authorization_revision",agentID).Scan(&revision); err!=nil {
     return fmt.Errorf("递增 Agent 授权版本失败 (%s): %w",agentID,err)
+   }
+   revisions[agentID]=revision
+  }
+  for agentID,revokedProxyIDs:=range removedByAgent {
+   if err:=enqueueProxyGrantRevocation(tx,agentID,revisions[agentID],revokedProxyIDs); err!=nil {
+    return fmt.Errorf("持久化 Agent 代理授权撤权事件失败 (%s): %w",agentID,err)
    }
   }
   for _,id:=range ids {
@@ -239,6 +262,61 @@ func (s *Store) ReplaceProxyAgentBindings(proxyID int64, machineCodes []string) 
   }
   return tx.Commit()
  }
+
+
+// enqueueProxyGrantRevocation writes a durable revoke event in the same
+// transaction as the grant replacement. One event per Agent snapshots every
+// removed proxy in deterministic order and fences pending Apply generations.
+func enqueueProxyGrantRevocation(tx *postgresTx, agentID string, authorizationRevision int64, proxyIDs []int64) error {
+	if len(proxyIDs) == 0 { return nil }
+	sort.Slice(proxyIDs, func(i, j int) bool { return proxyIDs[i] < proxyIDs[j] })
+	proxyIDs = compactProxyIDs(proxyIDs)
+	var machineCode string
+	if err := tx.QueryRow("SELECT machine_code FROM agent_identities WHERE agent_id=?::uuid FOR UPDATE", agentID).Scan(&machineCode); err != nil {
+		return fmt.Errorf("读取稳定 Agent 标识失败: %w", err)
+	}
+	payload, err := json.Marshal(proxyIDs)
+	if err != nil { return fmt.Errorf("序列化撤权代理列表失败: %w", err) }
+	var revokeEpoch int64
+	if err := tx.QueryRow(`
+		INSERT INTO agent_authorization_revocation_state(agent_id,revoke_epoch)
+		VALUES(?::uuid,1)
+		ON CONFLICT(agent_id) DO UPDATE
+		   SET revoke_epoch=agent_authorization_revocation_state.revoke_epoch+1,
+		       updated_at=CURRENT_TIMESTAMP
+		RETURNING revoke_epoch
+	`, agentID).Scan(&revokeEpoch); err != nil {
+		return fmt.Errorf("递增撤权 epoch 失败: %w", err)
+	}
+	if _, err := tx.Exec(`
+		INSERT INTO agent_authorization_revocation_outbox
+		    (agent_id,machine_code,event_type,revoke_epoch,authorization_revision,revoked_proxy_ids)
+		VALUES(?::uuid,?,'authorization_revoked',?,?,?::jsonb)
+	`, agentID, machineCode, revokeEpoch, authorizationRevision, string(payload)); err != nil {
+		return fmt.Errorf("写入撤权 outbox 失败: %w", err)
+	}
+	if _, err := tx.Exec(`
+		UPDATE agent_apply_transactions
+		   SET apply_state='failed',
+		       result_message='Proxy authorization revoked; pending Apply invalidated',
+		       rollback_state='authorization_revoked',
+		       updated_at=CURRENT_TIMESTAMP
+		 WHERE agent_id=?::uuid
+		   AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))
+	`, agentID); err != nil {
+		return fmt.Errorf("使旧 Apply 失效失败: %w", err)
+	}
+	return nil
+}
+
+func compactProxyIDs(ids []int64) []int64 {
+	if len(ids) < 2 { return ids }
+	out := ids[:1]
+	for _, id := range ids[1:] {
+		if id != out[len(out)-1] { out = append(out, id) }
+	}
+	return out
+}
 
 // ListActiveProxyIDsForAgent resolves authorization exclusively through the
 // explicit binding table. A newly registered Agent receives no implicit GLOBAL
