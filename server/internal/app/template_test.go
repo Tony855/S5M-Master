@@ -175,16 +175,16 @@ func TestValidateMihomoTemplateRejectsIndirectDirectProxyGroups(t *testing.T) {
 	}{
 		{
 			name: "direct nested in select group",
-			groups: "proxy-groups:\\n  - name: OUTER\\n    type: select\\n    proxies: [INNER]\\n  - name: INNER\\n    type: fallback\\n    proxies: [proxy-a, DIRECT]\\n",
+			groups: "proxy-groups:\n  - name: OUTER\n    type: select\n    proxies: [INNER]\n  - name: INNER\n    type: fallback\n    proxies: [proxy-a, DIRECT]\n",
 		},
 		{
 			name: "direct nested in url-test group",
-			groups: "proxy-groups:\\n  - name: OUTER\\n    type: select\\n    proxies: [INNER]\\n  - name: INNER\\n    type: url-test\\n    proxies: [DIRECT]\\n",
+			groups: "proxy-groups:\n  - name: OUTER\n    type: select\n    proxies: [INNER]\n  - name: INNER\n    type: url-test\n    proxies: [DIRECT]\n",
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			yml := strings.Replace(defaultMihomoTemplate, "proxy-groups: []\\n", tc.groups, 1)
+			yml := strings.Replace(defaultMihomoTemplate, "proxy-groups: []\n", tc.groups, 1)
 			if err := validateMihomoTemplate(yml); err == nil {
 				t.Fatal("proxy group that can select DIRECT unexpectedly passed validation")
 			}
@@ -193,8 +193,8 @@ func TestValidateMihomoTemplateRejectsIndirectDirectProxyGroups(t *testing.T) {
 }
 
 func TestValidateMihomoTemplateAllowsProxyGroupsWithoutDirect(t *testing.T) {
-	yml := strings.Replace(defaultMihomoTemplate, "proxy-groups: []\\n",
-		"proxy-groups:\\n  - name: OUTBOUND\\n    type: select\\n    proxies: [proxy-a, proxy-b]\\n", 1)
+	yml := strings.Replace(defaultMihomoTemplate, "proxy-groups: []\n",
+		"proxy-groups:\n  - name: OUTBOUND\n    type: select\n    proxies: [proxy-a, proxy-b]\n", 1)
 	if err := validateMihomoTemplate(yml); err != nil {
 		t.Fatalf("safe proxy group should pass: %v", err)
 	}
