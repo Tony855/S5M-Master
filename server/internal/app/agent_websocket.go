@@ -1657,6 +1657,19 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
+	// Keep request telemetry separate from heartbeat last-seen and from the
+	// immutable Apply ledger. A poll never creates or mutates a generation.
+	if err := a.store.UpdateSettings(map[string]string{
+		"agent_config_requested_at_"+machineCode: strconv.FormatInt(time.Now().Unix(), 10),
+	}); err != nil {
+		return fmt.Errorf("记录 Agent 配置请求时间失败: %w", err)
+	}
+	// A policy invalidated by proxy/routing changes must be reviewed before any
+	// previously approved snapshot can be replayed to the Agent.
+	review, reviewErr := a.store.AgentPolicyReview(machineCode)
+	if reviewErr != nil { return reviewErr }
+	if review != "" { return fmt.Errorf("Agent 策略必须先由管理员复核: %s", review) }
+
 	// config.request is deliberately read-only: it can replay an immutable
 	// pending snapshot, report an already-active generation unchanged, or
 	// report that no administrator-approved snapshot is available.
