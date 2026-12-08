@@ -111,7 +111,7 @@ func (a *App) handleAgentRecoveryPoll(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
 	key := "agent-recovery-poll:" + loginClientKey(r)
-	if allowed, retryAfter := agentRecoveryTicketLimiter.allowWithLimit(key, time.Now(), 120); !allowed {
+	if allowed, retryAfter := agentRecoveryTicketLimiter.allowWithLimit(key, time.Now(), 600); !allowed {
 		seconds := int(retryAfter.Seconds())
 		if seconds < 1 { seconds = 1 }
 		w.Header().Set("Retry-After", fmt.Sprint(seconds))
@@ -120,9 +120,17 @@ func (a *App) handleAgentRecoveryPoll(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	agentID, machineCode, err := a.store.lookupAgentRecoveryTicket(ctx, recoveryTicketFromRequest(r))
+	ticket := recoveryTicketFromRequest(r)
+	agentID, machineCode, err := a.store.lookupAgentRecoveryTicket(ctx, ticket)
 	if err != nil {
 		writeErr(w, http.StatusUnauthorized, "Agent recovery ticket is invalid")
+		return
+	}
+	if allowed, retryAfter := agentRecoveryTicketLimiter.allowWithLimit("agent-recovery-poll-ticket:"+recoveryTicketDigestForAudit(ticket), time.Now(), 120); !allowed {
+		seconds := int(retryAfter.Seconds())
+		if seconds < 1 { seconds = 1 }
+		w.Header().Set("Retry-After", fmt.Sprint(seconds))
+		writeErr(w, http.StatusTooManyRequests, "Agent recovery ticket polling is rate limited")
 		return
 	}
 	events, err := a.store.ClaimAgentAuthorizationRevocations(ctx, machineCode, 1, agentWSAuthorizationRevocationLeaseDuration)
@@ -166,9 +174,17 @@ func (a *App) handleAgentRecoveryAck(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	agentID, machineCode, err := a.store.lookupAgentRecoveryTicket(ctx, recoveryTicketFromRequest(r))
+	ticket := recoveryTicketFromRequest(r)
+	agentID, machineCode, err := a.store.lookupAgentRecoveryTicket(ctx, ticket)
 	if err != nil {
 		writeErr(w, http.StatusUnauthorized, "Agent recovery ticket is invalid")
+		return
+	}
+	if allowed, retryAfter := agentRecoveryTicketLimiter.allowWithLimit("agent-recovery-ack-ticket:"+recoveryTicketDigestForAudit(ticket), time.Now(), 120); !allowed {
+		seconds := int(retryAfter.Seconds())
+		if seconds < 1 { seconds = 1 }
+		w.Header().Set("Retry-After", fmt.Sprint(seconds))
+		writeErr(w, http.StatusTooManyRequests, "Agent recovery ticket ACK is rate limited")
 		return
 	}
 	var in struct {
