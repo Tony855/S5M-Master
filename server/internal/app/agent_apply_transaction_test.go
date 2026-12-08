@@ -51,6 +51,28 @@ func TestAgentApplySnapshotDurableGenerationAckAndIdempotency(t *testing.T) {
 		t.Fatal("unchanged receipt must not acknowledge an unresolved pending transaction")
 	}
 
+	invalidACKs := []struct {
+		name, state, appliedHash, smartHash, rollback string
+	}{
+		{name: "unknown rollback state", state: "failed", rollback: "maybe"},
+		{name: "failed without rollback outcome", state: "failed", rollback: "none"},
+		{name: "successful apply with rollback outcome", state: "applied", appliedHash: first.SHA256, smartHash: first.SmartDNSSHA256, rollback: "succeeded"},
+		{name: "malformed applied digest", state: "applied", appliedHash: "not-a-sha256", smartHash: first.SmartDNSSHA256, rollback: "none"},
+		{name: "malformed SmartDNS digest", state: "applied", appliedHash: first.SHA256, smartHash: "bad", rollback: "none"},
+	}
+	for _, tc := range invalidACKs {
+		t.Run("reject "+tc.name, func(t *testing.T) {
+			appliedHash, smartHash := tc.appliedHash, tc.smartHash
+			if tc.state == "applied" && appliedHash == "" {
+				appliedHash, smartHash = first.SHA256, first.SmartDNSSHA256
+			}
+			if err := app.store.AckAgentApply(ctx, machineCode, first.RequestID, first.Generation,
+				tc.state, appliedHash, smartHash, tc.rollback, "invalid test receipt"); err == nil {
+				t.Fatalf("invalid ACK was accepted: %+v", tc)
+			}
+		})
+	}
+
 	if err := app.store.AckAgentApply(ctx, machineCode, first.RequestID, first.Generation,
 		"applied", first.SHA256, first.SmartDNSSHA256, "none", "applied"); err != nil {
 		t.Fatal(err)
