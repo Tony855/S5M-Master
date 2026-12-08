@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -92,5 +93,48 @@ func TestPostgresRecoveryHTTPDeliversRevocationAfterOperationalCredentialDeletio
 	app.handleAgentRecoveryAck(wrongResponse, wrongReq)
 	if wrongResponse.Code != http.StatusForbidden {
 		t.Fatalf("cross-Agent recovery ACK returned HTTP %d, want 403: %s", wrongResponse.Code, wrongResponse.Body.String())
+	}
+}
+
+
+func TestPostgresRecoveryTicketRotationWaitsForAuthenticatedRecoveryOperation(t *testing.T) {
+	store := openIsolatedRevocationTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	const machineCode = "pg-recovery-ticket-rotation-race"
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + machineCode: "rotation-race-operational-secret"}); err != nil {
+		t.Fatalf("seed Agent credential: %v", err)
+	}
+	if _, err := store.EnsureAgentIdentity(ctx, machineCode); err != nil { t.Fatalf("ensure Agent identity: %v", err) }
+	first, err := store.IssueAgentAuthorizationRecoveryTicket(ctx, machineCode)
+	if err != nil { t.Fatalf("issue first ticket: %v", err) }
+
+	tx, err := store.db.BeginTxx(ctx, nil)
+	if err != nil { t.Fatalf("begin ticket validation transaction: %v", err) }
+	if _, gotCode, err := lookupAgentRecoveryTicketTx(ctx, tx, first); err != nil || gotCode != machineCode {
+		_ = tx.Rollback()
+		t.Fatalf("lock active recovery ticket = %q, %v", gotCode, err)
+	}
+	rotated := make(chan error, 1)
+	go func() {
+		_, issueErr := store.IssueAgentAuthorizationRecoveryTicket(ctx, machineCode)
+		rotated <- issueErr
+	}()
+	select {
+	case err := <-rotated:
+		_ = tx.Rollback()
+		t.Fatalf("ticket rotation bypassed the active recovery transaction lock: %v", err)
+	case <-time.After(150 * time.Millisecond):
+		// Expected: rotation waits while the recovery operation holds FOR SHARE.
+	}
+	if err := tx.Commit(); err != nil { t.Fatalf("commit ticket validation transaction: %v", err) }
+	select {
+	case err := <-rotated:
+		if err != nil { t.Fatalf("rotate ticket after recovery transaction commits: %v", err) }
+	case <-time.After(5 * time.Second):
+		t.Fatal("ticket rotation did not resume after recovery transaction released its lock")
+	}
+	if _, _, err := store.lookupAgentRecoveryTicket(ctx, first); !errors.Is(err, errAgentRecoveryTicketInvalid) {
+		t.Fatalf("superseded ticket lookup error = %v, want invalid ticket", err)
 	}
 }
