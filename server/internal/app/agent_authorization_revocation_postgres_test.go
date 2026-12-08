@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"net/url"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -127,4 +128,123 @@ func TestPostgresAgentAuthorizationRevocationOutboxLeaseAndAckReplay(t *testing.
 	remaining, err := store.ClaimAgentAuthorizationRevocations(ctx, revokedMachine, 1, 30*time.Second)
 	if err != nil { t.Fatalf("poll after ACK: %v", err) }
 	if len(remaining) != 0 { t.Fatalf("acknowledged event was redelivered: %+v", remaining) }
+}
+
+
+func TestPostgresRecoveryTicketSurvivesOperationalCredentialDeletion(t *testing.T) {
+	store := openIsolatedRevocationTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	const machineCode = "pg-recovery-ticket-agent"
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + machineCode: "recovery-operational-secret"}); err != nil {
+		t.Fatalf("seed operational credential: %v", err)
+	}
+	agentID, err := store.EnsureAgentIdentity(ctx, machineCode)
+	if err != nil { t.Fatalf("ensure Agent identity: %v", err) }
+	firstTicket, err := store.IssueAgentAuthorizationRecoveryTicket(ctx, machineCode)
+	if err != nil { t.Fatalf("issue recovery ticket: %v", err) }
+	if len(firstTicket) < 40 { t.Fatalf("recovery ticket unexpectedly short: %d", len(firstTicket)) }
+	if gotID, gotCode, err := store.lookupAgentRecoveryTicket(ctx, firstTicket); err != nil || gotID != agentID || gotCode != machineCode {
+		t.Fatalf("lookup issued ticket = (%q,%q,%v), want (%q,%q,nil)", gotID, gotCode, err, agentID, machineCode)
+	}
+
+	// The recovery credential is intentionally independent of the operational
+	// token: deleting the latter must not destroy the only path to deliver revoke.
+	if err := store.DeleteAgentBinding(machineCode); err != nil { t.Fatalf("delete operational Agent binding: %v", err) }
+	if gotID, gotCode, err := store.lookupAgentRecoveryTicket(ctx, firstTicket); err != nil || gotID != agentID || gotCode != machineCode {
+		t.Fatalf("recovery ticket stopped working after operational credential deletion: (%q,%q,%v)", gotID, gotCode, err)
+	}
+	events, err := store.ClaimAgentAuthorizationRevocations(ctx, machineCode, 1, 30*time.Second)
+	if err != nil { t.Fatalf("claim revocation using recovery identity: %v", err) }
+	if len(events) != 1 || events[0].AgentID != agentID || events[0].MachineCode != machineCode {
+		t.Fatalf("recovery identity claimed wrong event: %+v", events)
+	}
+	proof := sha256.Sum256([]byte("fence persisted; mihomo and smartdns isolated"))
+	receipt := AgentAuthorizationRevocationReceipt{
+		EventID: events[0].EventID, AgentID: agentID, MachineCode: machineCode,
+		RevokeEpoch: events[0].RevokeEpoch, AuthorizationRevision: events[0].AuthorizationRevision,
+		Isolated: true, IsolationSHA256: hex.EncodeToString(proof[:]),
+	}
+	if err := store.AcknowledgeAgentAuthorizationRevocation(ctx, events[0].LeaseToken, receipt); err != nil {
+		t.Fatalf("recovery ticket event ACK: %v", err)
+	}
+
+	// A subsequent authorized enrollment rotates the recovery bearer; old
+	// credentials are retained as revoked hashes and cannot be replayed.
+	if _, err := store.EnsureAgentIdentity(ctx, machineCode); err != nil { t.Fatalf("re-register Agent identity: %v", err) }
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + machineCode: "re-enrolled-operational-secret"}); err != nil {
+		t.Fatalf("seed re-enrolled operational credential: %v", err)
+	}
+	secondTicket, err := store.IssueAgentAuthorizationRecoveryTicket(ctx, machineCode)
+	if err != nil { t.Fatalf("rotate recovery ticket: %v", err) }
+	if _, _, err := store.lookupAgentRecoveryTicket(ctx, firstTicket); err == nil {
+		t.Fatal("superseded recovery ticket remained active")
+	}
+	if gotID, gotCode, err := store.lookupAgentRecoveryTicket(ctx, secondTicket); err != nil || gotID != agentID || gotCode != machineCode {
+		t.Fatalf("new recovery ticket lookup = (%q,%q,%v)", gotID, gotCode, err)
+	}
+}
+
+
+func TestPostgresConcurrentGrantReductionAndCredentialDeletionSerialize(t *testing.T) {
+	store := openIsolatedRevocationTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	const machineCode = "pg-concurrent-grant-delete-agent"
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + machineCode: "concurrent-grant-delete-secret"}); err != nil {
+		t.Fatalf("seed Agent credential: %v", err)
+	}
+	if _, err := store.EnsureAgentIdentity(ctx, machineCode); err != nil { t.Fatalf("ensure Agent identity: %v", err) }
+	proxy := &Proxy{Name: "pg-concurrent-grant-delete-proxy", Type: "socks5", Server: "127.0.0.1",
+		Port: 19084, SourceCIDR: "0.0.0.0/0", Extra: map[string]any{}, Enabled: true}
+	if err := store.CreateProxyWithAgentBindings(proxy, []string{machineCode}); err != nil {
+		t.Fatalf("create proxy with initial Agent grant: %v", err)
+	}
+
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		<-start
+		empty := []string{}
+		results <- store.UpdateProxyWithOptionalAgentBindings(proxy, &empty)
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		results <- store.DeleteAgentBinding(machineCode)
+	}()
+	close(start)
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("concurrent grant reduction and credential deletion deadlocked")
+	}
+	close(results)
+	for err := range results {
+		if err != nil { t.Fatalf("concurrent authorization mutation failed: %v", err) }
+	}
+
+	var credentialCount, activeBindings, outboxCount int
+	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM settings WHERE key=?", "agent_machine_"+machineCode).Scan(&credentialCount); err != nil {
+		t.Fatalf("read operational credential: %v", err)
+	}
+	if err := store.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM proxy_agent_bindings b
+		JOIN agent_identities i ON i.agent_id=b.agent_id
+		WHERE i.machine_code=? AND b.state='active'
+	`, machineCode).Scan(&activeBindings); err != nil {
+		t.Fatalf("read active Agent grants: %v", err)
+	}
+	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM agent_authorization_revocation_outbox WHERE machine_code=?", machineCode).Scan(&outboxCount); err != nil {
+		t.Fatalf("read durable revoke outbox: %v", err)
+	}
+	if credentialCount != 0 || activeBindings != 0 || outboxCount < 1 {
+		t.Fatalf("post-race state credential=%d active_grants=%d outbox_events=%d; want 0,0,>=1", credentialCount, activeBindings, outboxCount)
+	}
 }

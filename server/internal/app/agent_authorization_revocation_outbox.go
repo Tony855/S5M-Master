@@ -70,19 +70,10 @@ func validateAgentAuthorizationRevocationClaim(machineCode string, limit int, le
 // ClaimAgentAuthorizationRevocations atomically leases due events for exactly
 // one authenticated Agent. Expired leases are reclaimable, and SKIP LOCKED lets
 // multiple dispatchers share work without delivering another Agent's event.
-func (s *Store) ClaimAgentAuthorizationRevocations(ctx context.Context, machineCode string, limit int, leaseDuration time.Duration) ([]AgentAuthorizationRevocation, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("撤权事件领取上下文不能为空")
-	}
+func claimAgentAuthorizationRevocationsTx(ctx context.Context, tx *postgresTx, machineCode string, limit int, leaseDuration time.Duration) ([]AgentAuthorizationRevocation, error) {
 	if err := validateAgentAuthorizationRevocationClaim(machineCode, limit, leaseDuration); err != nil {
 		return nil, err
 	}
-	tx, err := s.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("开启撤权事件领取事务失败: %w", err)
-	}
-	defer tx.Rollback()
-
 	rows, err := tx.QueryContext(ctx, `
 		SELECT event_id::text, agent_id::text, machine_code, event_type,
 		       revoke_epoch, authorization_revision, revoked_proxy_ids::text,
@@ -150,9 +141,36 @@ func (s *Store) ClaimAgentAuthorizationRevocations(ctx context.Context, machineC
 		item.event.LeaseToken = token
 		out = append(out, item.event)
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("提交撤权事件租约失败: %w", err)
+
+	return out, nil
+}
+
+func (s *Store) ClaimAgentAuthorizationRevocations(ctx context.Context, machineCode string, limit int, leaseDuration time.Duration) ([]AgentAuthorizationRevocation, error) {
+	if ctx == nil { return nil, fmt.Errorf("撤权事件领取上下文不能为空") }
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil { return nil, fmt.Errorf("开启撤权事件领取事务失败: %w", err) }
+	defer tx.Rollback()
+	out, err := claimAgentAuthorizationRevocationsTx(ctx, tx, machineCode, limit, leaseDuration)
+	if err != nil { return nil, err }
+	if err := tx.Commit(); err != nil { return nil, fmt.Errorf("提交撤权事件租约失败: %w", err) }
+	return out, nil
+}
+
+func (s *Store) ClaimAgentAuthorizationRevocationsWithTicket(ctx context.Context, ticket string, limit int, leaseDuration time.Duration) ([]AgentAuthorizationRevocation, error) {
+	if ctx == nil { return nil, fmt.Errorf("撤权事件领取上下文不能为空") }
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil { return nil, fmt.Errorf("开启恢复凭据撤权领取事务失败: %w", err) }
+	defer tx.Rollback()
+	agentID, machineCode, err := lookupAgentRecoveryTicketTx(ctx, tx, ticket)
+	if err != nil { return nil, err }
+	out, err := claimAgentAuthorizationRevocationsTx(ctx, tx, machineCode, limit, leaseDuration)
+	if err != nil { return nil, err }
+	for _, event := range out {
+		if event.AgentID != agentID || event.MachineCode != machineCode {
+			return nil, fmt.Errorf("recovery ticket claim returned an event for another Agent identity")
+		}
 	}
+	if err := tx.Commit(); err != nil { return nil, fmt.Errorf("提交恢复凭据撤权领取事务失败: %w", err) }
 	return out, nil
 }
 
@@ -172,7 +190,7 @@ func validateAgentAuthorizationRevocationReceipt(receipt AgentAuthorizationRevoc
 // AcknowledgeAgentAuthorizationRevocation accepts only a receipt matching the
 // current event and lease. The canonical receipt and its SHA-256 are persisted
 // atomically with the acknowledged state.
-func (s *Store) AcknowledgeAgentAuthorizationRevocation(ctx context.Context, leaseToken string, receipt AgentAuthorizationRevocationReceipt) error {
+func acknowledgeAgentAuthorizationRevocationTx(ctx context.Context, tx *postgresTx, leaseToken string, receipt AgentAuthorizationRevocationReceipt) error {
 	if ctx == nil || strings.TrimSpace(leaseToken) == "" {
 		return fmt.Errorf("撤权 ACK 上下文或租约令牌无效")
 	}
@@ -184,11 +202,6 @@ func (s *Store) AcknowledgeAgentAuthorizationRevocation(ctx context.Context, lea
 		return fmt.Errorf("序列化撤权隔离回执失败: %w", err)
 	}
 	digest := sha256.Sum256(payload)
-	tx, err := s.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("开启撤权 ACK 事务失败: %w", err)
-	}
-	defer tx.Rollback()
 
 	// A committed ACK may have lost its WebSocket response. Accept an exact
 	// replay idempotently, but never let a different receipt replace it.
@@ -208,15 +221,12 @@ func (s *Store) AcknowledgeAgentAuthorizationRevocation(ctx context.Context, lea
 		return fmt.Errorf("读取撤权 ACK 当前事件失败: %w", lookupErr)
 	}
 	if currentState == "acknowledged" {
-		if bytes.Equal(currentDigest, digest[:]) {
-			return nil
-		}
+		if bytes.Equal(currentDigest, digest[:]) { return nil }
 		return fmt.Errorf("撤权事件已确认，但重放回执摘要不一致")
 	}
 	if currentState != "pending" {
 		return fmt.Errorf("撤权事件状态不允许确认: %s", currentState)
 	}
-
 	result, err := tx.ExecContext(ctx, `
 		UPDATE agent_authorization_revocation_outbox
 		   SET delivery_state = 'acknowledged',
@@ -236,19 +246,35 @@ func (s *Store) AcknowledgeAgentAuthorizationRevocation(ctx context.Context, lea
 		   AND lease_expires_at > CURRENT_TIMESTAMP
 	`, string(payload), digest[:], receipt.EventID, receipt.AgentID, receipt.MachineCode,
 		receipt.RevokeEpoch, receipt.AuthorizationRevision, leaseToken)
-	if err != nil {
-		return fmt.Errorf("保存撤权隔离回执失败: %w", err)
-	}
+	if err != nil { return fmt.Errorf("保存撤权隔离回执失败: %w", err) }
 	affected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("读取撤权 ACK 更新结果失败: %w", err)
+	if err != nil { return fmt.Errorf("读取撤权 ACK 更新结果失败: %w", err) }
+	if affected != 1 { return fmt.Errorf("撤权 ACK 与当前事件、授权版本或有效租约不匹配") }
+	return nil
+}
+
+func (s *Store) AcknowledgeAgentAuthorizationRevocation(ctx context.Context, leaseToken string, receipt AgentAuthorizationRevocationReceipt) error {
+	if ctx == nil { return fmt.Errorf("撤权 ACK 上下文不能为空") }
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil { return fmt.Errorf("开启撤权 ACK 事务失败: %w", err) }
+	defer tx.Rollback()
+	if err := acknowledgeAgentAuthorizationRevocationTx(ctx, tx, leaseToken, receipt); err != nil { return err }
+	if err := tx.Commit(); err != nil { return fmt.Errorf("提交撤权 ACK 失败: %w", err) }
+	return nil
+}
+
+func (s *Store) AcknowledgeAgentAuthorizationRevocationWithTicket(ctx context.Context, ticket, leaseToken string, receipt AgentAuthorizationRevocationReceipt) error {
+	if ctx == nil { return fmt.Errorf("撤权 ACK 上下文不能为空") }
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil { return fmt.Errorf("开启恢复凭据撤权 ACK 事务失败: %w", err) }
+	defer tx.Rollback()
+	agentID, machineCode, err := lookupAgentRecoveryTicketTx(ctx, tx, ticket)
+	if err != nil { return err }
+	if receipt.AgentID != agentID || receipt.MachineCode != machineCode {
+		return errAgentRecoveryTicketIdentityMismatch
 	}
-	if affected != 1 {
-		return fmt.Errorf("撤权 ACK 与当前事件、授权版本或有效租约不匹配")
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("提交撤权 ACK 失败: %w", err)
-	}
+	if err := acknowledgeAgentAuthorizationRevocationTx(ctx, tx, leaseToken, receipt); err != nil { return err }
+	if err := tx.Commit(); err != nil { return fmt.Errorf("提交恢复凭据撤权 ACK 事务失败: %w", err) }
 	return nil
 }
 

@@ -91,6 +91,10 @@ func (a *App) Router(static fs.FS) http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/login", a.handleLogin)
 	mux.HandleFunc("GET /api/v1/subscribe", a.handleSubscribe)
 	mux.HandleFunc("POST /api/v1/agent/register", a.handleAgentRegister)
+	// These endpoints accept only the independent recovery bearer and expose
+	// no ordinary Agent config, command, or binding-management capabilities.
+	mux.HandleFunc("POST /api/v1/agent/recovery/poll", a.handleAgentRecoveryPoll)
+	mux.HandleFunc("POST /api/v1/agent/recovery/ack", a.handleAgentRecoveryAck)
 	mux.HandleFunc("GET /api/v1/agent/ws", a.handleAgentWebSocket)
 	mux.HandleFunc("GET /api/v1/events/ws", a.handleBrowserEventsWebSocket)
 
