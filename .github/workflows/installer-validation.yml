@@ -15,6 +15,8 @@ on:
       - "docs/ADMIN_UI_REFACTOR_CN.md"
       - "scripts/host-ingress/README.md"
       - ".github/workflows/smartdns-image.yml"
+      - ".github/workflows/server-source-release.yml"
+      - "scripts/tests/server-source-release-contract.py"
       - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
       - "scripts/routeros/**"
       - "scripts/tests/routeros-deploy-script.test.py"
@@ -85,6 +87,8 @@ on:
       - "docs/ADMIN_UI_REFACTOR_CN.md"
       - "scripts/host-ingress/README.md"
       - ".github/workflows/smartdns-image.yml"
+      - ".github/workflows/server-source-release.yml"
+      - "scripts/tests/server-source-release-contract.py"
       - "scripts/tests/agent-upgrade-doc-safety.sh"
       - "scripts/install.sh"
       - "scripts/install-server.sh"
@@ -493,6 +497,8 @@ jobs:
 
       - name: Verify immutable GitHub Action references
         run: bash scripts/tests/verify-workflow-action-pins.sh
+      - name: Verify immutable S5M-Server source release contract
+        run: python3 scripts/tests/server-source-release-contract.py
       - name: Test persistent data directory path safety
         run: bash scripts/tests/data-dir-safety.sh
       - name: Test server installer data directory metadata rollback
