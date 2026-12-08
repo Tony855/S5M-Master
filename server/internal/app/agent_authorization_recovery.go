@@ -147,11 +147,6 @@ func (a *App) handleAgentRecoveryPoll(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	ticket := recoveryTicketFromRequest(r)
-	agentID, machineCode, err := a.store.lookupAgentRecoveryTicket(ctx, ticket)
-	if err != nil {
-		writeErr(w, http.StatusUnauthorized, "Agent recovery ticket is invalid")
-		return
-	}
 	if allowed, retryAfter := agentRecoveryTicketLimiter.allowWithLimit("agent-recovery-poll-ticket:"+recoveryTicketDigestForAudit(ticket), time.Now(), 120); !allowed {
 		seconds := int(retryAfter.Seconds())
 		if seconds < 1 { seconds = 1 }
@@ -159,7 +154,11 @@ func (a *App) handleAgentRecoveryPoll(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusTooManyRequests, "Agent recovery ticket polling is rate limited")
 		return
 	}
-	events, err := a.store.ClaimAgentAuthorizationRevocations(ctx, machineCode, 1, agentWSAuthorizationRevocationLeaseDuration)
+	events, err := a.store.ClaimAgentAuthorizationRevocationsWithTicket(ctx, ticket, 1, agentWSAuthorizationRevocationLeaseDuration)
+	if errors.Is(err, errAgentRecoveryTicketInvalid) {
+		writeErr(w, http.StatusUnauthorized, "Agent recovery ticket is invalid")
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "Unable to claim Agent revocation event")
 		return
@@ -201,11 +200,6 @@ func (a *App) handleAgentRecoveryAck(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	ticket := recoveryTicketFromRequest(r)
-	agentID, machineCode, err := a.store.lookupAgentRecoveryTicket(ctx, ticket)
-	if err != nil {
-		writeErr(w, http.StatusUnauthorized, "Agent recovery ticket is invalid")
-		return
-	}
 	if allowed, retryAfter := agentRecoveryTicketLimiter.allowWithLimit("agent-recovery-ack-ticket:"+recoveryTicketDigestForAudit(ticket), time.Now(), 120); !allowed {
 		seconds := int(retryAfter.Seconds())
 		if seconds < 1 { seconds = 1 }
@@ -221,11 +215,13 @@ func (a *App) handleAgentRecoveryAck(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, decodeErrorStatus(err), "Invalid Agent recovery ACK")
 		return
 	}
-	if in.Receipt.AgentID != agentID || in.Receipt.MachineCode != machineCode {
+	if err := a.store.AcknowledgeAgentAuthorizationRevocationWithTicket(ctx, ticket, in.LeaseToken, in.Receipt); errors.Is(err, errAgentRecoveryTicketInvalid) {
+		writeErr(w, http.StatusUnauthorized, "Agent recovery ticket is invalid")
+		return
+	} else if errors.Is(err, errAgentRecoveryTicketIdentityMismatch) {
 		writeErr(w, http.StatusForbidden, "Recovery ticket cannot ACK another Agent")
 		return
-	}
-	if err := a.store.AcknowledgeAgentAuthorizationRevocation(ctx, in.LeaseToken, in.Receipt); err != nil {
+	} else if err != nil {
 		writeErr(w, http.StatusConflict, "Agent recovery ACK rejected")
 		return
 	}
