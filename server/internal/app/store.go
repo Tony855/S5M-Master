@@ -1300,10 +1300,26 @@ func (s *Store) LatestAcknowledgedAgentApplySnapshot(ctx context.Context, machin
 // AckAgentApply durably records one Agent's exact transaction receipt. Exact
 // duplicate ACKs are idempotent; conflicting or cross-generation ACKs fail.
 func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string, generation uint64, applyState, appliedHash, smartDNSAppliedHash, rollbackState, message string) error {
-	if strings.TrimSpace(machineCode)=="" || strings.TrimSpace(requestID)=="" || generation==0 ||
-		(applyState!="applied" && applyState!="unchanged" && applyState!="failed") ||
-		len(rollbackState)>64 || len(message)>2048 {
+	validHash := func(value string, optional bool) bool {
+		if value == "" {
+			return optional
+		}
+		decoded, err := hex.DecodeString(value)
+		return err == nil && len(decoded) == 32 && value == strings.ToLower(value)
+	}
+	validRollbackState := rollbackState == "none" || rollbackState == "succeeded" ||
+		rollbackState == "failed" || rollbackState == "not_reported"
+	if strings.TrimSpace(machineCode) == "" || strings.TrimSpace(requestID) == "" || generation == 0 ||
+		(applyState != "applied" && applyState != "unchanged" && applyState != "failed") ||
+		!validRollbackState || len(message) > 2048 ||
+		!validHash(appliedHash, applyState == "failed") || !validHash(smartDNSAppliedHash, true) {
 		return fmt.Errorf("Agent Apply ACK 字段无效")
+	}
+	if applyState == "failed" && rollbackState == "none" {
+		return fmt.Errorf("failed Agent Apply ACK must report rollback outcome")
+	}
+	if applyState != "failed" && rollbackState != "none" {
+		return fmt.Errorf("successful Agent Apply ACK cannot report rollback")
 	}
 	tx,err:=s.db.BeginTx(ctx,&sql.TxOptions{Isolation:sql.LevelSerializable})
 	if err!=nil{return fmt.Errorf("启动 Agent Apply ACK 事务失败: %w",err)}
