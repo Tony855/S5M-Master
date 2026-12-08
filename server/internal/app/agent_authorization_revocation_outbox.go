@@ -161,10 +161,15 @@ func (s *Store) ClaimAgentAuthorizationRevocationsWithTicket(ctx context.Context
 	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil { return nil, fmt.Errorf("开启恢复凭据撤权领取事务失败: %w", err) }
 	defer tx.Rollback()
-	_, machineCode, err := lookupAgentRecoveryTicketTx(ctx, tx, ticket)
+	agentID, machineCode, err := lookupAgentRecoveryTicketTx(ctx, tx, ticket)
 	if err != nil { return nil, err }
 	out, err := claimAgentAuthorizationRevocationsTx(ctx, tx, machineCode, limit, leaseDuration)
 	if err != nil { return nil, err }
+	for _, event := range out {
+		if event.AgentID != agentID || event.MachineCode != machineCode {
+			return nil, fmt.Errorf("recovery ticket claim returned an event for another Agent identity")
+		}
+	}
 	if err := tx.Commit(); err != nil { return nil, fmt.Errorf("提交恢复凭据撤权领取事务失败: %w", err) }
 	return out, nil
 }
