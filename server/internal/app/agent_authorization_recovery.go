@@ -165,7 +165,7 @@ func (a *App) handleAgentRecoveryAck(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
 	key := "agent-recovery-ack:" + loginClientKey(r)
-	if allowed, retryAfter := agentRecoveryTicketLimiter.allowWithLimit(key, time.Now(), 120); !allowed {
+	if allowed, retryAfter := agentRecoveryTicketLimiter.allowWithLimit(key, time.Now(), 600); !allowed {
 		seconds := int(retryAfter.Seconds())
 		if seconds < 1 { seconds = 1 }
 		w.Header().Set("Retry-After", fmt.Sprint(seconds))
