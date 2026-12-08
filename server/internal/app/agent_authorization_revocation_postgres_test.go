@@ -184,3 +184,66 @@ func TestPostgresRecoveryTicketSurvivesOperationalCredentialDeletion(t *testing.
 		t.Fatalf("new recovery ticket lookup = (%q,%q,%v)", gotID, gotCode, err)
 	}
 }
+
+
+func TestPostgresConcurrentGrantReductionAndCredentialDeletionSerialize(t *testing.T) {
+	store := openIsolatedRevocationTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	const machineCode = "pg-concurrent-grant-delete-agent"
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + machineCode: "concurrent-grant-delete-secret"}); err != nil {
+		t.Fatalf("seed Agent credential: %v", err)
+	}
+	if _, err := store.EnsureAgentIdentity(ctx, machineCode); err != nil { t.Fatalf("ensure Agent identity: %v", err) }
+	proxy := &Proxy{Name: "pg-concurrent-grant-delete-proxy", Type: "socks5", Server: "127.0.0.1",
+		Port: 19084, SourceCIDR: "0.0.0.0/0", Extra: map[string]any{}, Enabled: true}
+	if err := store.CreateProxyWithAgentBindings(proxy, []string{machineCode}); err != nil {
+		t.Fatalf("create proxy with initial Agent grant: %v", err)
+	}
+
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		<-start
+		empty := []string{}
+		results <- store.UpdateProxyWithOptionalAgentBindings(proxy, &empty)
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		results <- store.DeleteAgentBinding(machineCode)
+	}()
+	close(start)
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("concurrent grant reduction and credential deletion deadlocked")
+	}
+	close(results)
+	for err := range results {
+		if err != nil { t.Fatalf("concurrent authorization mutation failed: %v", err) }
+	}
+
+	var credentialCount, activeBindings, outboxCount int
+	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM settings WHERE key=?", "agent_machine_"+machineCode).Scan(&credentialCount); err != nil {
+		t.Fatalf("read operational credential: %v", err)
+	}
+	if err := store.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM proxy_agent_bindings b
+		JOIN agent_identities i ON i.agent_id=b.agent_id
+		WHERE i.machine_code=? AND b.state='active'
+	`, machineCode).Scan(&activeBindings); err != nil {
+		t.Fatalf("read active Agent grants: %v", err)
+	}
+	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM agent_authorization_revocation_outbox WHERE machine_code=?", machineCode).Scan(&outboxCount); err != nil {
+		t.Fatalf("read durable revoke outbox: %v", err)
+	}
+	if credentialCount != 0 || activeBindings != 0 || outboxCount < 1 {
+		t.Fatalf("post-race state credential=%d active_grants=%d outbox_events=%d; want 0,0,>=1", credentialCount, activeBindings, outboxCount)
+	}
+}
