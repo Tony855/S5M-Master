@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -14,6 +15,31 @@ import (
 )
 
 var agentRecoveryTicketLimiter loginAttemptLimiter
+
+var errAgentRecoveryTicketInvalid = errors.New("Agent recovery ticket is revoked or unknown")
+var errAgentRecoveryTicketIdentityMismatch = errors.New("Agent recovery ticket cannot authorize another Agent identity")
+
+// lookupAgentRecoveryTicketTx locks the active ticket generation until the
+// caller's outbox claim/ACK transaction commits. Ticket rotation cannot race
+// between authentication and the protected recovery operation.
+func lookupAgentRecoveryTicketTx(ctx context.Context, tx *postgresTx, ticket string) (agentID, machineCode string, err error) {
+	if ctx == nil || tx == nil || len(ticket) < 32 || len(ticket) > 128 {
+		return "", "", errAgentRecoveryTicketInvalid
+	}
+	digest := sha256.Sum256([]byte(ticket))
+	err = tx.QueryRowContext(ctx, `
+		SELECT t.agent_id::text,i.machine_code
+		  FROM agent_authorization_recovery_tickets t
+		  JOIN agent_identities i ON i.agent_id=t.agent_id
+		 WHERE t.ticket_sha256=? AND t.ticket_state='active'
+		 FOR SHARE OF t
+	`, digest[:]).Scan(&agentID, &machineCode)
+	if err != nil {
+		if err == sql.ErrNoRows { return "", "", errAgentRecoveryTicketInvalid }
+		return "", "", fmt.Errorf("validate Agent recovery ticket: %w", err)
+	}
+	return agentID, machineCode, nil
+}
 
 // IssueAgentAuthorizationRecoveryTicket rotates the independent recovery
 // credential for a registered Agent. Only its SHA-256 is persisted; the raw
@@ -89,7 +115,7 @@ func (s *Store) lookupAgentRecoveryTicket(ctx context.Context, ticket string) (a
 	`, digest[:]).Scan(&agentID, &machineCode)
 	if err != nil {
 		if err == sql.ErrNoRows {
-			return "", "", fmt.Errorf("Agent recovery ticket is revoked or unknown")
+			return "", "", errAgentRecoveryTicketInvalid
 		}
 		return "", "", fmt.Errorf("validate Agent recovery ticket: %w", err)
 	}
