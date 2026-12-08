@@ -70,19 +70,10 @@ func validateAgentAuthorizationRevocationClaim(machineCode string, limit int, le
 // ClaimAgentAuthorizationRevocations atomically leases due events for exactly
 // one authenticated Agent. Expired leases are reclaimable, and SKIP LOCKED lets
 // multiple dispatchers share work without delivering another Agent's event.
-func (s *Store) ClaimAgentAuthorizationRevocations(ctx context.Context, machineCode string, limit int, leaseDuration time.Duration) ([]AgentAuthorizationRevocation, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("撤权事件领取上下文不能为空")
-	}
+func claimAgentAuthorizationRevocationsTx(ctx context.Context, tx *postgresTx, machineCode string, limit int, leaseDuration time.Duration) ([]AgentAuthorizationRevocation, error) {
 	if err := validateAgentAuthorizationRevocationClaim(machineCode, limit, leaseDuration); err != nil {
 		return nil, err
 	}
-	tx, err := s.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("开启撤权事件领取事务失败: %w", err)
-	}
-	defer tx.Rollback()
-
 	rows, err := tx.QueryContext(ctx, `
 		SELECT event_id::text, agent_id::text, machine_code, event_type,
 		       revoke_epoch, authorization_revision, revoked_proxy_ids::text,
@@ -150,9 +141,31 @@ func (s *Store) ClaimAgentAuthorizationRevocations(ctx context.Context, machineC
 		item.event.LeaseToken = token
 		out = append(out, item.event)
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("提交撤权事件租约失败: %w", err)
-	}
+
+	return out, nil
+}
+
+func (s *Store) ClaimAgentAuthorizationRevocations(ctx context.Context, machineCode string, limit int, leaseDuration time.Duration) ([]AgentAuthorizationRevocation, error) {
+	if ctx == nil { return nil, fmt.Errorf("撤权事件领取上下文不能为空") }
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil { return nil, fmt.Errorf("开启撤权事件领取事务失败: %w", err) }
+	defer tx.Rollback()
+	out, err := claimAgentAuthorizationRevocationsTx(ctx, tx, machineCode, limit, leaseDuration)
+	if err != nil { return nil, err }
+	if err := tx.Commit(); err != nil { return nil, fmt.Errorf("提交撤权事件租约失败: %w", err) }
+	return out, nil
+}
+
+func (s *Store) ClaimAgentAuthorizationRevocationsWithTicket(ctx context.Context, ticket string, limit int, leaseDuration time.Duration) ([]AgentAuthorizationRevocation, error) {
+	if ctx == nil { return nil, fmt.Errorf("撤权事件领取上下文不能为空") }
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil { return nil, fmt.Errorf("开启恢复凭据撤权领取事务失败: %w", err) }
+	defer tx.Rollback()
+	_, machineCode, err := lookupAgentRecoveryTicketTx(ctx, tx, ticket)
+	if err != nil { return nil, err }
+	out, err := claimAgentAuthorizationRevocationsTx(ctx, tx, machineCode, limit, leaseDuration)
+	if err != nil { return nil, err }
+	if err := tx.Commit(); err != nil { return nil, fmt.Errorf("提交恢复凭据撤权领取事务失败: %w", err) }
 	return out, nil
 }
 
