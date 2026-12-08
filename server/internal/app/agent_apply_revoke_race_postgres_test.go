@@ -58,13 +58,13 @@ func TestPostgresApplyActivationRacesWithGrantRevocation(t *testing.T) {
 		var ready sync.WaitGroup
 		ready.Add(2)
 		go func() {
-			defer ready.Done()
+			ready.Done()
 			<-start
 			results <- outcome{name: "activation", err: store.ActivateAgentApply(ctx,
 				machineCode, snapshot.RequestID, snapshot.Generation, snapshot.SHA256, snapshot.SmartDNSSHA256)}
 		}()
 		go func() {
-			defer ready.Done()
+			ready.Done()
 			<-start
 			results <- outcome{name: "revocation", err: store.ReplaceProxyAgentBindingsBatch([]int64{proxy.ID}, nil)}
 		}()
