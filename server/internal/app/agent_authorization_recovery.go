@@ -168,11 +168,6 @@ func (a *App) handleAgentRecoveryPoll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	event := events[0]
-	if event.AgentID != agentID || event.MachineCode != machineCode {
-		_ = a.store.ReleaseAgentAuthorizationRevocationLease(ctx, event.EventID, event.LeaseToken)
-		writeErr(w, http.StatusInternalServerError, "Recovery ticket event identity mismatch")
-		return
-	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"event": map[string]any{
 			"event_id": event.EventID, "agent_id": event.AgentID,
