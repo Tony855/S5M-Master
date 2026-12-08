@@ -158,9 +158,17 @@ EOF
 printf 's5m-agent|running\n' > "$TMP/state"
 
 run_deploy() {
+  local config_file="$TMP/agent.conf" arg
+  for arg in "$@"; do
+    case "$arg" in
+      CONFIG_FILE=*) config_file="${arg#CONFIG_FILE=}" ;;
+    esac
+  done
+  sudo chown root:root "$config_file"
+  sudo chmod 0600 "$config_file"
   sudo env PATH="$TMP/bin:$PATH" \
     DOCKER_CALL_LOG="$TMP/docker.log" DOCKER_RUN_ARGS_LOG="$TMP/docker-run-args.log" \
-    STATE_FILE="$TMP/state" CONFIG_FILE="$TMP/agent.conf" "${@:1}" bash "$DEPLOY_SCRIPT" deploy
+    STATE_FILE="$TMP/state" CONFIG_FILE="$config_file" "${@:1}" bash "$DEPLOY_SCRIPT" deploy
 }
 
 # Registry failure must leave the old container running and untouched.
