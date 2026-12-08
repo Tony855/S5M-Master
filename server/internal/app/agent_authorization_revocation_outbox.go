@@ -185,7 +185,7 @@ func validateAgentAuthorizationRevocationReceipt(receipt AgentAuthorizationRevoc
 // AcknowledgeAgentAuthorizationRevocation accepts only a receipt matching the
 // current event and lease. The canonical receipt and its SHA-256 are persisted
 // atomically with the acknowledged state.
-func (s *Store) AcknowledgeAgentAuthorizationRevocation(ctx context.Context, leaseToken string, receipt AgentAuthorizationRevocationReceipt) error {
+func acknowledgeAgentAuthorizationRevocationTx(ctx context.Context, tx *postgresTx, leaseToken string, receipt AgentAuthorizationRevocationReceipt) error {
 	if ctx == nil || strings.TrimSpace(leaseToken) == "" {
 		return fmt.Errorf("撤权 ACK 上下文或租约令牌无效")
 	}
@@ -197,11 +197,6 @@ func (s *Store) AcknowledgeAgentAuthorizationRevocation(ctx context.Context, lea
 		return fmt.Errorf("序列化撤权隔离回执失败: %w", err)
 	}
 	digest := sha256.Sum256(payload)
-	tx, err := s.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("开启撤权 ACK 事务失败: %w", err)
-	}
-	defer tx.Rollback()
 
 	// A committed ACK may have lost its WebSocket response. Accept an exact
 	// replay idempotently, but never let a different receipt replace it.
@@ -221,15 +216,12 @@ func (s *Store) AcknowledgeAgentAuthorizationRevocation(ctx context.Context, lea
 		return fmt.Errorf("读取撤权 ACK 当前事件失败: %w", lookupErr)
 	}
 	if currentState == "acknowledged" {
-		if bytes.Equal(currentDigest, digest[:]) {
-			return nil
-		}
+		if bytes.Equal(currentDigest, digest[:]) { return nil }
 		return fmt.Errorf("撤权事件已确认，但重放回执摘要不一致")
 	}
 	if currentState != "pending" {
 		return fmt.Errorf("撤权事件状态不允许确认: %s", currentState)
 	}
-
 	result, err := tx.ExecContext(ctx, `
 		UPDATE agent_authorization_revocation_outbox
 		   SET delivery_state = 'acknowledged',
@@ -249,19 +241,35 @@ func (s *Store) AcknowledgeAgentAuthorizationRevocation(ctx context.Context, lea
 		   AND lease_expires_at > CURRENT_TIMESTAMP
 	`, string(payload), digest[:], receipt.EventID, receipt.AgentID, receipt.MachineCode,
 		receipt.RevokeEpoch, receipt.AuthorizationRevision, leaseToken)
-	if err != nil {
-		return fmt.Errorf("保存撤权隔离回执失败: %w", err)
-	}
+	if err != nil { return fmt.Errorf("保存撤权隔离回执失败: %w", err) }
 	affected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("读取撤权 ACK 更新结果失败: %w", err)
+	if err != nil { return fmt.Errorf("读取撤权 ACK 更新结果失败: %w", err) }
+	if affected != 1 { return fmt.Errorf("撤权 ACK 与当前事件、授权版本或有效租约不匹配") }
+	return nil
+}
+
+func (s *Store) AcknowledgeAgentAuthorizationRevocation(ctx context.Context, leaseToken string, receipt AgentAuthorizationRevocationReceipt) error {
+	if ctx == nil { return fmt.Errorf("撤权 ACK 上下文不能为空") }
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil { return fmt.Errorf("开启撤权 ACK 事务失败: %w", err) }
+	defer tx.Rollback()
+	if err := acknowledgeAgentAuthorizationRevocationTx(ctx, tx, leaseToken, receipt); err != nil { return err }
+	if err := tx.Commit(); err != nil { return fmt.Errorf("提交撤权 ACK 失败: %w", err) }
+	return nil
+}
+
+func (s *Store) AcknowledgeAgentAuthorizationRevocationWithTicket(ctx context.Context, ticket, leaseToken string, receipt AgentAuthorizationRevocationReceipt) error {
+	if ctx == nil { return fmt.Errorf("撤权 ACK 上下文不能为空") }
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil { return fmt.Errorf("开启恢复凭据撤权 ACK 事务失败: %w", err) }
+	defer tx.Rollback()
+	agentID, machineCode, err := lookupAgentRecoveryTicketTx(ctx, tx, ticket)
+	if err != nil { return err }
+	if receipt.AgentID != agentID || receipt.MachineCode != machineCode {
+		return errAgentRecoveryTicketIdentityMismatch
 	}
-	if affected != 1 {
-		return fmt.Errorf("撤权 ACK 与当前事件、授权版本或有效租约不匹配")
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("提交撤权 ACK 失败: %w", err)
-	}
+	if err := acknowledgeAgentAuthorizationRevocationTx(ctx, tx, leaseToken, receipt); err != nil { return err }
+	if err := tx.Commit(); err != nil { return fmt.Errorf("提交恢复凭据撤权 ACK 事务失败: %w", err) }
 	return nil
 }
 
