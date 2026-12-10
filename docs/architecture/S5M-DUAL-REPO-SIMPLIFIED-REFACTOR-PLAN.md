@@ -890,3 +890,12 @@ PR：`https://github.com/Tony855/S5M-Agent-SmartDNS/pull/460`
 - 完整三交付形态和双仓库端到端回归。
 
 整体重构估算更新为约 34%。已合并 fail-stop 功能只覆盖 MMDB 与 Mihomo 二进制更新，不得误报为联合配置或部署系统已全部移除回滚。无生产部署、GHCR 发布或正式 Release。
+
+
+## 29. Phase 1/4 — 第十四轮 exact-head 复测状态（2026-12-11）
+
+- Agent #458 已在第 28 节记录的 exact head 上通过 Installer Validation 与 Agent + SmartDNS image，并合并至 main；merge commit `fa657199469f86ad019d73da85579578c3bf3def`。
+- Agent #460 exact head `3e2c7588e3f8ddf009d221c2354218c4a8d1cef7`：Installer Validation run #4307 与 Agent + SmartDNS image run #3690 已触发但仍 queued；PR open/mergeable，未合并。
+- Master #400 exact head `48a6d827a7abbd874150dce9d828317e992b6b6e`：首轮 Go test 失败已定位并修正，原因为测试仍断言旧 `rollback_state=failed`，而数据库实际正确存储 `not_attempted`。修正后重新触发 Installer Validation #1624、SmartDNS routing plan #1007、SmartDNS real-daemon routed isolation #915、Agent image #1302 和 Documentation validation #278；当前尚未全部完成，不合并。
+- Master #399 当前文档分支最新提交：本节之后的变更仍需重新触发 Documentation validation；PR 保持 Draft。
+- 本轮不执行任何生产部署、GHCR 发布或正式 Release；S5M-Server 独立仓库继续排除。
