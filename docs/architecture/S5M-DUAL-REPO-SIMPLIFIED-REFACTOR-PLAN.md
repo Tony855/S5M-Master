@@ -1,0 +1,234 @@
+# S5M 双仓库精简架构重构方案
+
+- 状态：架构基线 / 待评审，尚未代表代码已重构
+- 适用仓库：`Tony855/S5M-Master`、`Tony855/S5M-Agent-SmartDNS`
+- 明确排除：`Tony855/S5M-Server` 仓库；不得对该仓库执行读取、写入、PR、CI、发布或部署操作
+- 基线：Master main `1aa4c97424e4b23f21df7beebb1ec585f6f0116c`；Agent main `fdd5e98b31a3636fa89e2373cf94cf850f4d7b86`
+- 目标：职责单一、最少组件、一个功能只有一个权威实现；先收敛边界，再删除重复代码
+
+## 1. 最终架构决策
+
+采用双仓库、双运行时、单协议：
+
+1. **S5M-Master 是唯一控制面**：管理员和用户、Agent 身份/注册/授权、代理节点及授权关系、策略模板和配置生成、任务/命令调度、状态汇总、PostgreSQL、HTTP API、WebSocket 服务端。
+2. **S5M-Agent-SmartDNS 是唯一执行面**：注册客户端、WebSocket 客户端、策略接收/校验/应用、Mihomo、可选 SmartDNS、DNS 转发、TUN/路由、运行健康检查、撤权隔离及证据上报。
+3. 两边共享稳定的 API/消息/配置协议，不共享另一端的业务实现、数据库 Store、UI、安装器或运行时。
+4. Agent 不自行决定授权和代理资源范围；Master 不直接管理 Agent 主机上的进程、路由和防火墙。
+5. 两个仓库独立构建、测试、发布；通过协议版本和兼容矩阵配对，不要求两个仓库使用同一 Git SHA。
+
+## 2. 当前架构审计发现
+
+当前两个 main 的 Git tree 均为 344 个文件，且都包含 `server/`、`s5m-agent/`、`scripts/`、`.github/workflows/`。两边都存在服务端和 Agent 运行时代码，边界与 README 所描述的职责并不完全一致。
+
+已确认的重复/交叉位置：
+- `server/internal/app/agent_websocket.go`
+- `server/internal/app/handlers.go`
+- `server/internal/app/store.go`
+- `server/internal/app/configgen.go`
+- `s5m-agent/config_transaction.go`（两个仓库 blob SHA 相同）
+- `s5m-agent/config_transaction_recovery.go`（两个仓库 blob SHA 相同）
+- `scripts/deploy-s5m-agent.sh`、`scripts/s5m-deploy.sh`
+- 双仓库均有 Agent 镜像、服务端测试、安装验证和发布相关 workflow。
+
+这不是简单的“文件数量重复”：两个仓库都可能独立修改相同业务，导致实现分叉、测试重复、镜像来源混淆及发布版本不匹配。
+
+## 3. 仓库所有权与目标目录
+
+### Master 仓库只保留
+- `server/`：Master API、认证、授权、Agent 注册、调度、数据库迁移和管理 UI。
+- `scripts/master/` 或现有明确的 Master 安装脚本：只负责 Master 安装、升级前置检查和服务运维；不得部署 Agent 容器。
+- `docs/architecture/`：系统总架构、协议规范、数据库模型和跨仓库兼容政策。
+- Master 专属测试、CI、Release。
+
+Master 不再保留 Agent 的 Go runtime、Agent Dockerfile、Agent Compose、Agent healthcheck、Agent init/service 文件、Agent 镜像发布 workflow 和 Agent 节点部署菜单。
+
+### Agent 仓库只保留
+- `s5m-agent/`：唯一 Agent Go runtime、状态机、配置校验/应用、Mihomo/SmartDNS 集成、健康检查。
+- `s5m-agent/smartdns/`：SmartDNS 专属配置和服务定义。
+- `s5m-agent/routeros/`：RouterOS 专属运行适配；不复制普通 Linux TUN/路由逻辑。
+- `scripts/agent/` 或现有 Agent 部署脚本：唯一 Agent 安装/升级入口、镜像身份校验、数据目录策略。
+- Agent 专属测试、CI、镜像构建和 Release。
+
+Agent 仓库不再保留 Master 的 `server/`、Master 数据库迁移/Store、管理 UI、Master 安装器、Master 专属服务端测试和 Master Release 工作流。
+
+### 共享内容
+共享的是协议定义及兼容测试向量，不复制完整业务代码。优先以版本化、机器可读的协议 schema/fixture 为中心；暂不新增第三个共享代码仓库。若短期需要双仓库各存一份 schema，CI 必须校验字节一致或同一协议版本兼容，不允许各自扩展私有字段后声称兼容。
+
+## 4. 最小运行时组件
+
+### Master
+- 一个 Go 服务进程。
+- 一个 PostgreSQL 17 数据库。
+- 一个 HTTP API + 一个 WebSocket 服务端。
+- 一个管理 Web UI。
+- 一个轻量任务/Outbox worker（仅当现有异步命令可靠性确实需要时，优先同进程运行，不另建微服务）。
+- 不新增 Redis、消息队列、独立微服务或第二套数据库，除非有可测量的容量/可靠性需求。
+
+### Agent
+- 一个 Agent 进程。
+- 一个 Mihomo 进程。
+- 一个可选 SmartDNS 进程（仅 SmartDNS 镜像）。
+- 由现有 s6 管理进程生命周期。
+- 一个数据目录 `/data`，保存身份、配置、单调版本状态和必要运行记录。
+- 不引入额外常驻控制服务；宿主机 ingress/egress 辅助服务默认关闭，仅在特定部署模式被明确启用并通过现场验收时使用。
+
+## 5. 三种 Agent 交付变体
+
+保留三种明确的交付目标，不复制三套业务逻辑：
+
+1. **Linux + SmartDNS**：Agent + Mihomo + SmartDNS；SmartDNS 是可选服务能力。
+2. **Linux No-SmartDNS**：同一 Agent runtime 的无 SmartDNS 构建；不安装、不启动、不探测 SmartDNS。
+3. **RouterOS**：同一协议和核心 Agent 行为，采用 RouterOS 专属服务/网络适配；不得套用 Linux TUN、宿主机路由或 iptables 行为。
+
+变体差异通过 capability manifest 明确声明。Master 根据能力拒绝不支持的命令，不用大量散落的镜像名称判断业务能力。只保留必要的构建参数和少量适配点，不为三个变体复制整套状态机。
+
+## 6. 核心业务流程
+
+### 注册与授权
+1. Agent 使用设备专属注册凭据通过 HTTPS 注册。
+2. Master 验证凭据并绑定稳定 `agent_id`；`machine_code` 仅作为兼容/展示标识。
+3. 授权关系由 Master 管理；采用明确的 Agent-Proxy 多对多授权关系。
+4. 注册成功不等于策略已生效；绑定、授权、Apply、Applied、Activated 状态分别展示。
+
+### 配置下发与应用
+1. Master 为目标 Agent 生成目标专属配置快照，包含协议版本、能力、generation、request_id 和摘要。
+2. Agent 验证身份、版本、摘要、能力和授权范围。
+3. Agent 执行必要的静态校验，再应用配置并进行最小运行探测。
+4. Agent 回报 Applied；Master 校验身份、request_id、generation 和摘要后记录。
+5. 达到策略生效条件后回报 Activated。Master 不得把“已发送”或“已保存”显示为“已应用/已生效”。
+6. 任一步失败立即停止后续步骤，记录失败阶段和可诊断错误；不得报告成功。
+
+### 撤权与隔离
+- Master 是撤权状态和撤权事件的唯一权威来源。
+- Agent 对撤权事件做身份、epoch/revision 和事件 ID 校验，持久化 Fence，并停止被撤销资源的数据面转发。
+- 隔离必须以进程、监听端口、TUN、路由、DNS 劫持及防火墙检查作为证据，不能仅以进程退出作为成功。
+- ACK 只确认精确事件和隔离证据；普通 Apply/心跳/注册不能清除 Fence。
+- Fence 清除必须遵循独立、一次性、绑定当前撤权事件的授权协议；不把普通配置更新当作解锁。
+- 不扩展复杂的恢复票据/恢复服务；先确保基本在线投递、离线重连、幂等事件和明确失败状态可靠。
+
+## 7. 明确删除或收敛的重复功能
+
+- 两仓库中重复的 Master 服务端源码：最终只保留在 Master。
+- 两仓库中重复的 Agent runtime 源码：最终只保留在 Agent。
+- 重复部署入口、重复镜像身份校验、重复 Release workflow：每种职责只保留一个权威入口。
+- 重复的 API handler、Store、配置生成器、WebSocket 业务处理：按控制面/执行面归属拆开，不做机械覆盖。
+- 重复测试：单仓库测试本仓库实现；跨仓库协议测试只校验协议兼容，不复制完整服务端测试套件。
+- 重复文档：Master 维护系统架构和协议规范；Agent 维护执行行为、镜像和部署手册；其他文档链接到权威来源。
+- 删除没有调用方、没有产品价值、没有独立验收标准的死代码和过度抽象。
+
+## 8. 回滚功能移除政策（强制）
+
+按照用户明确要求，两个允许仓库的重构目标中不保留任何自动/手动回滚功能，包括配置版本回滚、失败自动恢复旧配置、部署/镜像/Mihomo/MMDB 更新回滚、事务恢复日志驱动的旧状态恢复、回滚 API/UI/菜单和仅服务于回滚的测试/文档。
+
+统一失败语义：
+1. 失败即停止，不执行后续步骤。
+2. 不切换回旧镜像、旧配置或旧版本。
+3. 不恢复旧文件快照，不自动重放旧状态。
+4. 保留现场和诊断日志，报告失败阶段、错误和受影响组件。
+5. 对可能导致数据面泄漏的策略应用失败，保持 fail-closed；控制面修复通道保持可用。
+6. 必须保留原子写入、文件权限检查、输入验证、数据完整性校验和必要的临时文件清理；它们不是回滚功能。
+7. 不删除用户已有数据库备份或历史文件，不执行破坏性数据清理；只移除程序中的回滚能力和入口。
+
+## 9. DNS 与网络功能的精简原则
+
+- 默认路径只保留清晰、可解释的 DNS 处理链：客户端请求 -> SmartDNS（如有）-> Mihomo DNS/代理策略 -> 上游。
+- No-SmartDNS 不得引用 SmartDNS 监听地址或启动 SmartDNS。
+- RouterOS 使用自身网络栈适配，不共享 Linux TUN/iptables 管理代码。
+- 基础 DNS 分流、代理策略、IPv4/IPv6 和故障 fail-closed 属于核心功能。
+- per-client ingress、宿主机 ingress/egress controller、证据采集和实验室网络仿真属于可选高级能力；默认不安装、不启动，不阻塞普通节点的基本部署。
+- 仅在确有真实用户场景和可重复验收时保留高级能力；不再叠加新的策略层、守护进程或复杂状态机。
+
+## 10. CI、构建和发布边界
+
+### Master CI
+- Go 单元/集成测试。
+- PostgreSQL 17 migration、权限和数据模型测试。
+- API/授权/注册/Apply/ACK/撤权协议测试。
+- 管理 UI 构建与基本交互测试。
+- Master 安装器语法、幂等和健康检查测试。
+- 不构建或发布 Agent 镜像。
+
+### Agent CI
+- Go 单元测试和竞态测试。
+- Linux SmartDNS / No-SmartDNS 镜像构建与运行验收。
+- RouterOS 镜像构建和平台适配测试。
+- Mihomo/SmartDNS DNS、端口、TUN、路由、fail-closed 测试。
+- Agent 部署脚本、数据目录和镜像身份测试。
+- 不构建或发布 Master 服务端。
+
+### 配对验收
+- 每次候选版本明确记录 Master SHA、Agent SHA、协议版本和镜像 digest。
+- 先运行双方各自 CI，再运行最小配对测试：注册、授权、下发、Apply、ACK、撤权、Fence、隔离。
+- CI 通过不等于生产验收通过；真实网络/宿主机行为单独记录。
+- 不自动部署生产环境，不自动发布正式版本或镜像。
+
+## 11. 分阶段重构顺序
+
+### Phase 0 — 冻结基线与盘点
+- 记录两边 main SHA、文件清单、镜像名、工作流、API 路由和数据库迁移。
+- 逐个路径建立唯一所有者清单。
+- 确认所有当前调用方和构建依赖。
+- 不删除代码，不改运行行为。
+
+### Phase 1 — 先拆 CI 和发布责任
+- Master workflow 只验证/发布 Master。
+- Agent workflow 只验证/发布 Agent 镜像。
+- 清理错误的 paths 触发条件、重复发布 job 和交叉源码打包。
+- 在源码移动完成前，先确保两个仓库各自构建目标明确。
+
+### Phase 2 — 收敛源码所有权
+- 以 Master main 为服务端唯一来源；Agent main 为 Agent runtime 唯一来源。
+- 对照文件差异逐个迁移必要修复，不覆盖掉任一边独有的安全检查。
+- Agent 仓库移除 Master 服务端源码和 Master 专属测试/安装器。
+- Master 仓库移除 Agent runtime、镜像构建和节点部署代码。
+- 每一批只做单一职责的窄 PR。
+
+### Phase 3 — 收敛协议和状态机
+- 统一 Agent ID、machine code 兼容规则、protocol version、capability、generation、request ID、digest 和 ACK 语义。
+- 统一授权/撤权的 revision、epoch、event ID、Fence 与证据格式。
+- 删除重复 handler/状态逻辑；不新增微服务。
+
+### Phase 4 — 移除回滚与过度复杂功能
+- 按第 8 节清单移除回滚路径和 UI/API。
+- 精简配置 Apply：验证 -> 应用 -> 探测 -> ACK；失败停止。
+- 审核高级 DNS/宿主机 controller，只保留有实际调用和验收的能力。
+- 清理孤立函数、重复测试、废弃文档和菜单。
+
+### Phase 5 — 双仓库配对验收
+- 双方单仓库 CI 全通过。
+- Linux SmartDNS、Linux No-SmartDNS、RouterOS 变体分别通过其适用测试。
+- 配对验证注册、授权、配置应用、ACK、撤权和数据面隔离。
+- 对未通过项明确阻断，不通过放宽检查或伪造健康状态。
+
+### Phase 6 — 文档与发布收口
+- README、目录索引、部署手册各自只说明本仓库职责。
+- 发布记录写明两端兼容版本、SHA、镜像 digest 和升级要求。
+- 只有用户另行授权后才进行生产部署、正式 Release 或镜像发布。
+
+## 12. 每批 PR 的完成标准
+
+- PR 只涉及一个仓库和一个明确职责；跨仓库变更拆成配对 PR。
+- 先检查完整 diff 和调用关系，不因文件名相同就删除。
+- 所有受影响单测、集成测试、shell/python 检查和镜像构建通过。
+- 检查不存在重复 API 路由、重复 workflow 触发、重复镜像名和失效文档链接。
+- 精确 SHA 上的必需 CI 全通过；跳过项必须说明原因。
+- 合并前检查目标分支最新状态和冲突；合并后再次核对目标 SHA。
+- 不将“已设计”“已提交”“CI 通过”“已合并”“生产验收”混为一谈。
+
+## 13. 明确不做的事情
+
+- 不把两个仓库合并成一个仓库。
+- 不引入微服务、Redis、消息队列或第三套共享代码仓库。
+- 不复制一整套 Master 业务到 Agent。
+- 不让 Agent 管理授权真相或任意选择代理节点。
+- 不让 Master 直接操纵节点的系统进程和路由。
+- 不把实验室脚本当成生产功能。
+- 不为了追求抽象而增加框架、插件层或多层配置系统。
+- 不对 `Tony855/S5M-Server` 仓库执行任何操作。
+- 不进行生产部署、正式发布或镜像发布，除非用户另行明确授权。
+
+## 14. 后续执行默认规则
+
+此方案作为后续 S5M 双仓库重构的默认架构基线。后续用户说“继续/下一阶段”时，按上述阶段顺序推进，不再反复询问已明确的架构选择。遇到代码与方案冲突时，先审计调用方、协议和测试，再用窄 PR 修正；不擅自扩大功能范围。
+
+每次进度报告必须分别列出：已审计、已修改、已验证、已合并、阻塞项，以及剩余阶段和总体进度。未实际执行的工作不得标记为完成。
