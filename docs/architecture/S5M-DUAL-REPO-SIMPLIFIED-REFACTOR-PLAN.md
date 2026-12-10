@@ -660,3 +660,25 @@ PR #455：`https://github.com/Tony855/S5M-Agent-SmartDNS/pull/455`
 - Agent PR #455：MMDB bootstrap fail-stop。
 
 本轮尚未合并 #454/#455；未修改 Master 运行时代码；未执行生产部署、GHCR 镜像发布或正式 Release。独立的 `Tony855/S5M-Server` 仓库仍完全排除在操作范围之外。
+
+## 23. Phase 1/4 — 第八轮 Agent 侧 Server 镜像清理与 CI 修正（2026-12-11）
+
+### 23.1 PR #454 / #455 状态复核
+
+- PR #454 exact head `a0179637a929c56819a2d05ebc9d865a15938f7c` 的 Agent 相关 GitHub Actions checks 全部 success，GHCR publish skipped；但 Trae-AI check suite 仍 queued，combined commit status 仍 pending。未确认其 required-check 属性，因此暂不合并。
+- PR #455 exact head `526eecd4a11013d5e022488da9dd1d09670a72c7` 的 Installer Validation、SmartDNS per-client、SmartDNS routing plan、Agent 基础平台检查成功；AMD64/ARM64 镜像与 RouterOS 构建/运行仍有 in_progress。Trae-AI suite queued。未合并。
+
+### 23.2 Agent PR #456 — 删除过时 Controller Mihomo recovery mirror
+
+PR：`https://github.com/Tony855/S5M-Agent-SmartDNS/pull/456`
+
+- 初始 head `45889faa65514e389ce2eedb02a6c7d8558e3450`。
+- 删除 Agent 仓库中的 Controller-side `scripts/recover-mihomo-update.sh`、`scripts/tests/mihomo-update-recovery.sh`、`scripts/tests/mihomo-update-runtime-contract.py`。
+- 删除 Installer Validation 对上述文件的 path filters、shell syntax、test invocation、ShellCheck 引用。
+- 本次确认这组脚本测试只验证旧 Controller/server updater，不是 Agent runtime Mihomo updater；Agent 仓库的 Controller installer 已弃用，Controller 的权威实现归 Master。
+- 首次 push workflow 因移除测试步骤后留下两个空 step（只有 name、无 run/uses）而失败。已修正 workflow，删除空 step；修正提交为 `0a2eccefd3d8ccf4a012b80b5c314fbcf1da97de`。必须以修正后的新 exact head 重新验证，不得将首次失败算作通过。
+- PR #456 尚未合并；Agent image/RouterOS CI 仍需完成。此次清理不表示 Agent runtime 的 Mihomo 更新恢复逻辑已删除。
+
+### 23.3 下一阶段关键风险
+
+Agent 联合配置事务不是简单删文件即可：当前事务在 Mihomo / SmartDNS / managed CIDR / controller hash 多文件间持久化旧快照，并在 apply、reload、健康探测失败时恢复旧配置；启动时还会读取 prepared journal 恢复旧文件。若按用户要求删除回滚，必须同时移除 runtime restore、启动恢复、旧配置快照、恢复 journal 和所有相应测试，并确保失败时服务进入明确 not-ready / fail-closed 状态。原子写入、目录 fsync、权限和 symlink 校验、输入完整性校验仍需保留。
