@@ -526,3 +526,50 @@ MMDB bootstrap / readiness 的状态恢复、PostgreSQL backup/restore、配置�
 5. 最后才删除两边重复源码目录，避免构建和部署链断裂。
 
 **本轮审计不代表 PR #453 已合并，也不代表镜像构建权属已迁移。**
+
+## 20. Phase 0 — 第六轮回滚调用链与 Agent CI 误归属审计（2026-12-10）
+
+### 20.1 Agent 安装验收 workflow 仍把回滚当作正式合同
+
+重新读取 Agent main 的 `.github/workflows/installer-validation.yml` 与 `.github/workflows/s5m-agent-smartdns.yml`，确认：
+
+- installer-validation 的 paths、bash -n、ShellCheck 和执行步骤仍引用 `recover-mihomo-update.sh`、`mihomo-update-recovery.sh`、`deploy-agent-rollback.sh`、`deploy-s5m-agent-rollback.sh`。
+- workflow 仍执行 Mihomo interrupted-update recovery、MMDB bootstrap state rollback、Agent deployment rollback 和 legacy redeploy rollback。
+- Agent 镜像 workflow 仍含 `scripts/s5m-deploy.sh` 的旧容器保留、`restore_previous()`、`NEW_STARTED` 等回滚断言，并执行 deployment rollback fault injection。
+- Agent 镜像 workflow 还对 `server/internal/app/**`、`server/postgres/**`、`server/migrations/**`、`server/go.mod` 和 `server/web/**` 设定 paths 与静态断言；Agent workflow 仍不是纯 Agent-only。
+
+### 20.2 已确认 Agent 运行时联合配置事务存在启动恢复
+
+Agent 的 `s5m-agent/config_transaction.go` 和 `config_transaction_recovery.go` 并非单纯临时文件安全机制：
+
+- 配置 Apply 前保存 SmartDNS、Mihomo、managed routes 和 controller 状态快照，并写入持久化 recovery journal。
+- Apply 失败时会恢复旧文件、重启旧 SmartDNS，并执行旧状态健康检查。
+- 进程中断后，Agent 在服务启动前读取 journal 并恢复旧配置集合。
+- 这属于用户明确要求移除的旧配置自动恢复功能；应改为失败停止、保留现场、明确报告失败阶段，并保持 fail-closed。不得删除原子写入、路径无符号链接检查、权限校验和完整性验证等安全措施。
+
+### 20.3 Mihomo 与 MMDB 恢复链
+
+- `scripts/recover-mihomo-update.sh` 会读取 pending marker、验证 previous binary 的版本和 SHA-256，并将备份二进制恢复为当前 Mihomo；`scripts/tests/mihomo-update-recovery.sh` 覆盖中断恢复和缺失/篡改备份场景。它是明确的自动版本回滚，不应继续保留为 Agent 正式功能。
+- `scripts/tests/mmdb-bootstrap-runtime.sh` 明确验证 Mihomo 校验失败时恢复 previous MMDB 与 marker。需要追踪对应运行时代码入口，将其改为失败即停止且保留现场；数据库文件原子替换、完整性校验和并发保护仍须保留。
+
+### 20.4 部署脚本与测试仍保留旧容器/数据自动恢复
+
+- `scripts/deploy-s5m-agent.sh` 存在 `restore_previous_container`、`restore_wiped_data`、`rollback_recreate`，并在升级/健康检查失败时恢复旧容器和数据目录。
+- `scripts/s5m-deploy.sh` 仍定义 `restore_previous` 和 EXIT trap `rollback_on_exit`，会保留并重新命名旧容器。
+- `scripts/tests/deploy-agent-rollback.sh`、`scripts/tests/deploy-s5m-agent-rollback.sh` 不只是名字过时，而是断言旧容器/数据恢复行为；必须随实现改写为失败停止和现场保留合同，不能只删除测试来掩盖功能仍存在。
+
+### 20.5 本轮执行状态与门槛
+
+本轮只完成只读审计与本文档追加，没有修改 Agent 运行时代码或 workflow，也没有运行本地 Go/shell 测试、发布镜像或部署生产环境。
+
+PR #453 当前 head 为 `9ac9ca5c105578e86a82fcbd8281f53e0e2a978e`。其 Actions 有 4 个 checks：3 项已成功，AMD64 combined image 的 Agent/Mihomo/SmartDNS startup + UDP/TCP DNS smoke test 仍 in_progress；commit status 为 pending。该 PR 仅删除 Server archive validator/workflow/test，不等于回滚清理；待所有检查结束后再按 exact SHA、required checks 和 mergeability 决定是否合并。
+
+### 20.6 下一批并行改造边界
+
+1. Agent 联合配置事务：先替换旧状态恢复合同，再删除 recovery journal 的旧状态恢复路径；保留安全文件操作原语。
+2. Agent Mihomo 更新与 MMDB bootstrap：将自动恢复改为失败停止/现场保留，保留校验与原子写入。
+3. Agent 在线/离线部署：移除旧容器和数据自动恢复，改写验收测试；不得删除用户已有备份文件。
+4. Agent CI：将 rollback assertions 替换为 fail-stop assertions，并把 Server mirror 检查从 Agent workflow 拆除。
+5. Master 部署脚本与文档：在 Agent 唯一部署权属迁移后，再同步移除 Master 镜像/容器回滚入口。
+
+上述改造必须分批提交并逐项验证；在旧实现尚未拆除前，不得宣称“回滚功能已移除”。
