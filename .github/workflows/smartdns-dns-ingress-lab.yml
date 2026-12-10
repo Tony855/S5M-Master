@@ -7,14 +7,14 @@ on:
       - "scripts/lab/smartdns-dns-ingress/**"
       - "scripts/host-ingress/**"
       - "scripts/deploy-s5m-agent.sh"
-      - "scripts/tests/deploy-s5m-agent-rollback.sh"
+      - "scripts/tests/deploy-s5m-agent-fail-stop.sh"
       - ".github/workflows/smartdns-dns-ingress-lab.yml"
   pull_request:
     paths:
       - "scripts/lab/smartdns-dns-ingress/**"
       - "scripts/host-ingress/**"
       - "scripts/deploy-s5m-agent.sh"
-      - "scripts/tests/deploy-s5m-agent-rollback.sh"
+      - "scripts/tests/deploy-s5m-agent-fail-stop.sh"
       - ".github/workflows/smartdns-dns-ingress-lab.yml"
   workflow_dispatch:
 
