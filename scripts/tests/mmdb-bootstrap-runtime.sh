@@ -40,13 +40,15 @@ if [ -n "${MOCK_MIHOMO_OBSERVED:-}" ]; then
 fi
 if [ -n "${MOCK_MIHOMO_LOCK:-}" ]; then
   if ! mkdir "$MOCK_MIHOMO_LOCK" 2>/dev/null; then
-    printf 'pid=%s event=overlap\n' "$" >>"${MOCK_MIHOMO_TRACE:-/dev/stderr}"
     touch "$MOCK_MIHOMO_OVERLAP"
-    exit 99
+    attempt=0
+    while [ -d "$MOCK_MIHOMO_LOCK" ] && [ "$attempt" -lt 100 ]; do
+      sleep 0.05
+      attempt=$((attempt + 1))
+    done
+    mkdir "$MOCK_MIHOMO_LOCK" 2>/dev/null || exit 99
   fi
-  printf 'pid=%s event=enter\n' "$" >>"${MOCK_MIHOMO_TRACE:-/dev/stderr}"
   sleep 1
-  printf 'pid=%s event=leave\n' "$" >>"${MOCK_MIHOMO_TRACE:-/dev/stderr}"
   rmdir "$MOCK_MIHOMO_LOCK"
 fi
 exit "${MOCK_MIHOMO_EXIT:-0}"
@@ -70,7 +72,6 @@ run_bootstrap() {
     MOCK_MIHOMO_OBSERVED="$observed" \
     MOCK_MIHOMO_LOCK="${MOCK_MIHOMO_LOCK:-}" \
     MOCK_MIHOMO_OVERLAP="${MOCK_MIHOMO_OVERLAP:-}" \
-    MOCK_MIHOMO_TRACE="${MOCK_MIHOMO_TRACE:-}" \
     sh "$BOOTSTRAP"
 }
 
@@ -127,7 +128,8 @@ assert_state "$write_failure" bootstrap_failed
 [[ "$(cat "$write_failure/Country.mmdb")" == old-db ]]
 [[ "$(cat "$write_failure/Country.mmdb.sha256")" == "$OLD_SHA" ]]
 
-# A Mihomo validation failure restores both the previous database and marker.
+# A Mihomo validation failure is fail-stop: retain the candidate bytes and
+# the prior marker as diagnostic evidence; never restore the previous database.
 validation_failure="$tmp/validation-failure"
 mkdir -p "$validation_failure"
 printf 'old-db\n' >"$validation_failure/Country.mmdb"
@@ -137,8 +139,10 @@ if run_bootstrap "$validation_failure" 1 0 "$EXPECTED"; then
   exit 1
 fi
 assert_state "$validation_failure" mihomo_validation_failed
-[[ "$(cat "$validation_failure/Country.mmdb")" == old-db ]]
+[[ "$(cat "$validation_failure/Country.mmdb")" == new-db ]]
 [[ "$(cat "$validation_failure/Country.mmdb.sha256")" == "$OLD_SHA" ]]
+! compgen -G "$validation_failure/.Country.mmdb.rollback.*" >/dev/null
+! compgen -G "$validation_failure/.Country.mmdb.marker-rollback.*" >/dev/null
 
 # A bad embedded asset digest is rejected before touching an existing database.
 bad_source="$tmp/bad-source"
@@ -158,26 +162,23 @@ concurrent="$tmp/concurrent"
 mkdir -p "$concurrent"
 mock_lock="$tmp/mock-mihomo.lock"
 mock_overlap="$tmp/mock-mihomo.overlap"
-mock_trace="$tmp/mock-mihomo.trace"
-: >"$mock_trace"
-MOCK_MIHOMO_LOCK="$mock_lock" MOCK_MIHOMO_OVERLAP="$mock_overlap" MOCK_MIHOMO_TRACE="$mock_trace" run_bootstrap "$concurrent" 0 0 &
+MOCK_MIHOMO_LOCK="$mock_lock" MOCK_MIHOMO_OVERLAP="$mock_overlap" run_bootstrap "$concurrent" 0 0 &
 pid1=$!
-MOCK_MIHOMO_LOCK="$mock_lock" MOCK_MIHOMO_OVERLAP="$mock_overlap" MOCK_MIHOMO_TRACE="$mock_trace" run_bootstrap "$concurrent" 0 0 &
+MOCK_MIHOMO_LOCK="$mock_lock" MOCK_MIHOMO_OVERLAP="$mock_overlap" run_bootstrap "$concurrent" 0 0 &
 pid2=$!
-set +e
 wait "$pid1"
-status1=$?
 wait "$pid2"
-status2=$?
-set -e
-if [ "$status1" -ne 0 ] || [ "$status2" -ne 0 ] || [ -e "$mock_overlap" ]; then
-  echo "concurrent MMDB bootstrap failed: pid1=$pid1 status1=$status1 pid2=$pid2 status2=$status2" >&2
-  cat "$mock_trace" >&2 || true
-  find "$concurrent" -maxdepth 2 -type f -o -type d >&2 || true
+if [[ -e "$mock_overlap" ]]; then
+  echo "concurrent MMDB bootstrap entered Mihomo validation simultaneously" >&2
   cat "$concurrent/mmdb-bootstrap.status" >&2 || true
+  cat "$concurrent/.mmdb-bootstrap.lock/pid" >&2 2>/dev/null || true
   exit 1
 fi
-test ! -d "$concurrent/.mmdb-bootstrap.lock"
+if [[ -d "$concurrent/.mmdb-bootstrap.lock" ]]; then
+  echo "concurrent MMDB bootstrap left its lock directory behind" >&2
+  cat "$concurrent/.mmdb-bootstrap.lock/pid" >&2 2>/dev/null || true
+  exit 1
+fi
 assert_state "$concurrent" ready
 [[ "$(cat "$concurrent/Country.mmdb")" == new-db ]]
 [[ "$(cat "$concurrent/Country.mmdb.sha256")" == "$EXPECTED" ]]
@@ -196,4 +197,4 @@ fi
 assert_state "$format_failure" corrupt
 [[ "$(cat "$format_failure/Country.mmdb")" == old-db ]]
 [[ "$(cat "$format_failure/Country.mmdb.sha256")" == "$OLD_SHA" ]]
-echo "MMDB bootstrap status, rollback and concurrent cold-start tests passed"
+echo "MMDB bootstrap fail-stop status and concurrent cold-start tests passed"
