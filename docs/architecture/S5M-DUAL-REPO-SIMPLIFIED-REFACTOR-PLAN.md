@@ -840,3 +840,53 @@ PR：`https://github.com/Tony855/S5M-Agent-SmartDNS/pull/458`
 - 全量回归尚未开始；不发布镜像、不发正式 Release、不部署生产。
 
 本轮按目标工作包估算整体约 32%（较上一轮约 30%）。该值反映架构/协议准备及已合并代码，不代表 fail-stop 功能已端到端完成。
+
+
+## 28. Phase 1/4 — 第十三轮 offline deploy fail-stop 与协议测试修正（2026-12-11）
+
+### 28.1 Agent PR #458 已合并
+
+- Exact head：`b8cdb432b0e7b926b2280f0d8a90a8a7e2c941dd`。
+- Installer Validation 与 Agent + SmartDNS image 两项 exact-head workflow 均 success。
+- 已 squash merge，merge commit：`fa657199469f86ad019d73da85579578c3bf3def`。
+- 删除 Agent 仓库中已弃用 Controller Mihomo recovery mirror 与 workflow 引用；不影响 Agent runtime Mihomo updater。
+
+### 28.2 Agent PR #460 — offline deployment fail-stop
+
+PR：`https://github.com/Tony855/S5M-Agent-SmartDNS/pull/460`
+
+- 基于 #458 合并后的当前 main 重建，避免旧 #459 的 workflow 基线冲突；#459 已关闭未合并。
+- 删除 `scripts/s5m-deploy.sh` 中旧容器 rename/restore、EXIT rollback trap、旧容器备份清理逻辑。
+- 更新策略：停止并移除原目标容器；保留挂载的数据目录；候选容器启动/网络/健康失败时保留候选容器和日志供诊断，不恢复旧容器。
+- 新增 `scripts/tests/s5m-deploy-fail-stop-contract.sh`，并替换 Agent image workflow 对 offline deploy rollback 的静态断言与 fault-injection 测试。
+- Installer Validation 与 Agent + SmartDNS image exact-head workflows 已触发，当前 queued；PR open、mergeable，尚未合并。
+- 仅覆盖离线 `s5m-deploy.sh`；在线 `deploy-s5m-agent.sh` 的旧容器和 FULL_RESET 数据自动恢复尚未改造。
+
+### 28.3 Master PR #400 — ACK 测试失败修正
+
+- PR：`https://github.com/Tony855/S5M-Master/pull/400`
+- 修正首轮 CI 发现的测试断言：Store 已正确持久化 `not_attempted`，但测试仍要求旧值 `failed`；断言现与新协议一致。
+- 修正提交：`48a6d827a7abbd874150dce9d828317e992b6b6e`。
+- 首轮 Installer Validation 和 SmartDNS routing plan validation 的失败均定位到同一条 ACK 测试断言，不是 Agent runtime build 错误；Agent 构建和 RouterOS相关单测通过。
+- 修正后 Installer Validation、SmartDNS routing plan validation、SmartDNS real-daemon routed isolation 重新排队/等待完成；PR 尚未合并。
+- Master PR #400 仍只是 ACK 字段兼容和协议文档，不代表 Agent fail-stop 端到端实现已完成。
+
+### 28.4 当前完成度与未完成边界
+
+已合并：
+- Agent #453、#454、#455、#457、#458。
+- Agent #453 清理 Controller source archive 检查；#454 CI 职责解耦；#455 MMDB fail-stop；#457 Mihomo 二进制 updater fail-stop；#458 Controller recovery 镜像清理。
+
+待验证：
+- Master #400：显式 `not_attempted` ACK 协议兼容。
+- Agent #460：离线部署 fail-stop。
+
+仍未实现：
+- Agent 联合配置事务的旧快照/journal/restore 删除。
+- Agent terminal-failed receipt 的断线重送与 Locked/not-ready 生命周期闭环。
+- Agent 动态路由刷新、SmartDNS 启停路径中剩余的旧状态恢复。
+- Agent 在线部署 `deploy-s5m-agent.sh` 的容器恢复和 FULL_RESET 数据自动恢复。
+- Master `scripts/deploy-agent.sh` 的旧容器/数据自动恢复。
+- 完整三交付形态和双仓库端到端回归。
+
+整体重构估算更新为约 34%。已合并 fail-stop 功能只覆盖 MMDB 与 Mihomo 二进制更新，不得误报为联合配置或部署系统已全部移除回滚。无生产部署、GHCR 发布或正式 Release。
