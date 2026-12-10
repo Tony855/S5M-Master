@@ -51,7 +51,7 @@ Required fields:
 | apply_state | enum | applied, failed, or unchanged |
 | applied_sha256 | string | Actual local Mihomo digest, empty on failure when unavailable |
 | smartdns_applied_sha256 | string | Actual local SmartDNS digest or empty |
-| rollback_state | enum | Explicit transaction rollback outcome |
+| rollback_state | enum | `none` for successful Apply; `not_attempted` for fail-stop failure with no restore attempt; legacy `succeeded`, `failed`, or `not_reported` accepted only for compatibility during migration |
 | message | string | Bounded, sanitized diagnostic |
 
 Master must authenticate the socket identity, match the exact pending transaction, generation, request ID, and digest set, and persist the ACK transactionally. Duplicate ACKs are idempotent only when every immutable result field matches. Conflicting ACKs are rejected and audited. A stale, future, replayed, or cross-Agent ACK is rejected.
@@ -99,9 +99,9 @@ The Agent clears its durable activation-receipt retry latch only after validatin
 - Acknowledged: Master durably recorded the exact Applied result.
 - Activated: Agent persisted the acknowledged generation as the active Managed policy after all capability-specific gates passed.
 - Managed is permitted only when Applied = Acknowledged = Activated for the same generation and the active digest equals the verified last-known-good digest.
-- Failed first activation may return to Bootstrap Direct only if the Agent has never been Managed and rollback is proven.
-- After any prior Managed activation, failed recovery must restore and verify the exact last-known-good snapshot or enter Locked. No implicit unrestricted DIRECT fallback.
-- Rollback is a new, higher generation and a new transaction, never a generation rewind.
+- A failed Apply is terminal and fail-stop: the Agent must not restore an older config or binary. It preserves the candidate/partial state and diagnostics, enters Locked/not-ready, and reports `rollback_state=not_attempted`.
+- After any failed Apply, including after a prior Managed activation, the Agent enters Locked/not-ready. No last-known-good restoration, generation rewind, or implicit unrestricted DIRECT fallback is permitted.
+- A later operator-approved correction is a new, higher generation and a new transaction; it is not an automatic rollback or generation rewind.
 
 ## Required integration tests
 
