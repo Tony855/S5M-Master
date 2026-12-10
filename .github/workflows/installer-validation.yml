@@ -517,7 +517,7 @@ jobs:
       - name: Test no-SmartDNS image selection and pull failure paths
         run: sudo bash scripts/tests/deploy-s5m-agent-image-selection.sh
 
-      - name: Test legacy Agent redeploy rollback paths
+      - name: Test Agent manager fail-stop deployment paths
         run: bash scripts/tests/deploy-s5m-agent-fail-stop.sh
 
       - name: Test offline deployment access instructions
