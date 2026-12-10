@@ -7,25 +7,18 @@ This document describes the managed lifecycle in `scripts/deploy-s5m-agent.sh`. 
 1. Validate the data path, ingress options, port conflicts and host prerequisites.
 2. Pull and verify the candidate image while the current Agent is still running.
 3. Resolve the candidate to an immutable local image ID.
-4. Stop and rename the current container to a unique rollback name.
+4. Stop and remove the current container. Do not rename or retain it as an executable fallback.
 5. Start the candidate with the existing persistent data directory.
 6. Verify container health and port-publication restrictions.
 7. Provision the routed Docker ingress and let the host controller generate fresh readiness evidence.
-8. Remove the rollback container only after both candidate health and ingress provisioning succeed.
+
+If stop/removal fails, stop the deployment and do not issue an automatic restart. If candidate startup, health validation, or ingress provisioning fails, preserve the candidate container when one exists and retain its logs for diagnosis. The deployment is not ready; no previous container is started or restored.
 
 ## Explicit full reset
 
-An explicit `WIPE_DATA=true` operation first creates a root-owned mode-0600 data archive and validates its ownership, permissions and contents, then stops and renames the old container. Python 3 is required before the old container is stopped when an existing data directory must be archived. Before root extraction, the validator rejects absolute/traversal/duplicate paths, symbolic links, hard links, special files, and setuid/setgid/sticky mode bits; extraction does not restore archive ownership. The old container and archive are retained while the new data directory and candidate container are prepared.
+An explicit `WIPE_DATA=true` operation requires exact path-bound confirmation. Before the old container is removed or the data directory is changed, the deployer creates a root-owned mode-0600 archive of the previous `DATA_DIR` and verifies that it is readable. The archive is retained permanently as a manual diagnostic/data artifact. The deployer never extracts, restores, or automatically deletes it.
 
-If candidate creation, health validation, or routed ingress provisioning fails:
-
-1. Remove the candidate container.
-2. Validate the archive entries remain under the expected data-directory prefix.
-3. Restore the pre-reset data directory.
-4. Only after the restored directory is verified, rename the rollback container back and start it.
-5. Keep the archive as a recovery artifact.
-
-If archive validation or extraction fails, **do not start the old container**. Keep its rollback copy stopped and preserve the archive for manual recovery. A missing rollback container is an error, not a successful rollback.
+After the archive is verified, the old container is stopped and removed, the data directory is recreated, and the candidate starts. Any failure after this transition leaves the deployment stopped or leaves the failed candidate in place with diagnostics. The archive remains available for an explicitly initiated manual recovery procedure; the deployment code never performs that recovery automatically.
 
 ## Readiness is independent
 
