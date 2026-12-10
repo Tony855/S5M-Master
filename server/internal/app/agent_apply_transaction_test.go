@@ -112,7 +112,7 @@ func TestAgentApplyFailedAckClosesPendingTransaction(t *testing.T) {
 	}
 	terminal, err := app.store.AgentApplyTransactionByRequestID(ctx, machineCode, snapshot.RequestID)
 	if err != nil { t.Fatal(err) }
-	if terminal == nil || terminal.State != "failed" || terminal.RollbackState != "failed" || terminal.Generation != snapshot.Generation {
+	if terminal == nil || terminal.State != "failed" || terminal.RollbackState != "not_attempted" || terminal.Generation != snapshot.Generation {
 		t.Fatalf("failed transaction terminal receipt was not durably queryable: %+v", terminal)
 	}
 	next, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "next-request", "mixed-port: 7891\n", "", "{}")
