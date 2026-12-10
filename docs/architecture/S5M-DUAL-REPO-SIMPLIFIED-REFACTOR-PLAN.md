@@ -682,3 +682,37 @@ PR：`https://github.com/Tony855/S5M-Agent-SmartDNS/pull/456`
 ### 23.3 下一阶段关键风险
 
 Agent 联合配置事务不是简单删文件即可：当前事务在 Mihomo / SmartDNS / managed CIDR / controller hash 多文件间持久化旧快照，并在 apply、reload、健康探测失败时恢复旧配置；启动时还会读取 prepared journal 恢复旧文件。若按用户要求删除回滚，必须同时移除 runtime restore、启动恢复、旧配置快照、恢复 journal 和所有相应测试，并确保失败时服务进入明确 not-ready / fail-closed 状态。原子写入、目录 fsync、权限和 symlink 校验、输入完整性校验仍需保留。
+
+## 24. Phase 1/4 — 第九轮 exact-SHA 验收复核（2026-12-11）
+
+### 24.1 Agent PR #455：MMDB fail-stop
+
+- Exact head `526eecd4a11013d5e022488da9dd1d09670a72c7`。
+- Installer Validation、SmartDNS per-client、SmartDNS routing plan、Agent no-SmartDNS、Agent+SmartDNS、AMD64/ARM64 runtime smoke、RouterOS AMD64/ARM64 build 均已 completed/success。
+- GHCR publish 与 manual opt-in publish 均 skipped。
+- Trae-AI check suite 仍 queued，branch protection required-check 配置不可读取（403），故暂缓合并。
+
+### 24.2 Agent PR #454：Server CI mirror 解耦
+
+- Exact head `a0179637a929c56819a2d05ebc9d865a15938f7c`。
+- Installer Validation、Agent+SmartDNS 构建与运行、RouterOS AMD64/ARM64 构建均 success；GHCR publish skipped。
+- Trae-AI check suite 仍 queued，故暂缓合并。
+
+### 24.3 Agent PR #456：Server Mihomo recovery mirror 清理
+
+- 修正后的 exact head：`0a2eccefd3d8ccf4a012b80b5c314fbcf1da97de`。
+- 首次 push commit `45889faa65514e389ce2eedb02a6c7d8558e3450` 的 Installer Validation workflow 因删除测试步骤后遗留两个空 step 而失败；已修正并删除空 step。
+- 修正后 Installer Validation 与 Agent+SmartDNS 构建检查已重新排队，尚未通过。
+- 删除的内容仅是 Agent 仓库中已弃用 Controller updater 的副本及其专用测试/CI 引用，不是 Agent runtime 的 Mihomo 更新实现。
+
+### 24.4 合并政策
+
+本轮 #454/#455 的 GitHub Actions 工作流已成功，但第三方 Trae-AI suite 仍 queued，且无法从当前连接确认该 suite 是否为 required check。为避免越过尚未确认的分支保护要求，两个 PR 暂不合并。#456 必须等待修正后的 exact head CI 完成。没有任何未验证代码被合并。
+
+### 24.5 当前执行状态
+
+- 已合并：Agent #453。
+- 等待外部 suite / 合并条件确认：Agent #454、#455。
+- 等待 exact-head CI：Agent #456。
+- 配置事务启动恢复与 Mihomo/SmartDNS 多文件恢复链仍未修改；后续必须先实现 fail-stop 行为和状态观测，再移除旧快照/journal/restore 路径。
+- 未执行生产部署、GHCR 发布或正式 Release；独立的 `Tony855/S5M-Server` 仍完全排除。
