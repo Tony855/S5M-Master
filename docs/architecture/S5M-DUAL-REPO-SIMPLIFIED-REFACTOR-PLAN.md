@@ -917,9 +917,10 @@ PR：`https://github.com/Tony855/S5M-Agent-SmartDNS/pull/461`
 - 移除动态路由刷新旧 Mihomo 配置快照、managed-CIDR 回写和旧配置 reload。
 - 路由候选已提交但状态写入或 Mihomo reload 失败时，保留候选并锁定 Agent lifecycle。
 - 共享 `mihomoConfigApplyMu` 串行化路由刷新与 Master Apply reservation；`ManagedPending/Locked` 时跳过路由刷新，避免清除待 ACK 的 request identity。
-- Exact-head Installer Validation、SmartDNS routing plan validation、SmartDNS per-client validation、No-SmartDNS 双架构 build/runtime smoke 均已 success。
-- SmartDNS + RouterOS image workflow 的四个构建 job 在记录时仍 queued/in progress；未满足全部 checks 前不合并。
-- 未进行镜像发布；PR workflow 为构建/运行验证，不启用 GHCR publish。
+- Exact-head Installer Validation、SmartDNS routing plan validation、SmartDNS per-client validation、No-SmartDNS 双架构 build/runtime smoke、SmartDNS/RouterOS AMD64/ARM64 image build/runtime checks 全部 success；GHCR publish job skipped（预期）。
+- 已按 exact head `233c1e80c24c12d7830b7160f5cf8dd6feff660b` squash merge。
+- Merge commit：`3da54ffb3d4771135a934051b3ea7c6dad646ab2`。
+- 仅完成动态路由刷新 fail-stop，不代表联合配置事务或 SmartDNS 启停状态机已完成。
 
 ### 30.3 Master PR #401 — 在线 Agent 部署 fail-stop
 
