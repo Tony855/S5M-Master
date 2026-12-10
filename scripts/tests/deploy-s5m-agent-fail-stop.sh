@@ -8,7 +8,7 @@ IMAGE_TEST="$ROOT/scripts/tests/deploy-s5m-agent-image-selection.sh"
 bash -n "$DEPLOY"
 bash -n "$IMAGE_TEST"
 
-awk '/^do_recreate\\(\\)/ { copy=1 } copy { print } copy && /^}$/ { exit }' "$DEPLOY" > "$ROOT/.deploy-s5m-agent-do-recreate.$"
+awk '/^do_recreate\(\)/ { copy=1 } copy { print } copy && /^}$/ { exit }' "$DEPLOY" > "$ROOT/.deploy-s5m-agent-do-recreate.$"
 BLOCK="$ROOT/.deploy-s5m-agent-do-recreate.$"
 trap 'rm -f "$BLOCK"' EXIT
 if grep -Eq 'restore_previous_container|restore_wiped_data|rollback_recreate|validate_wipe_archive|docker rename|docker start|docker restart' "$BLOCK"; then
