@@ -947,3 +947,53 @@ PR：`https://github.com/Tony855/S5M-Master/pull/401`
 - 本轮有一项已确认的 CI 文档断言不匹配已修正；两项 PR 均尚未达到全部 exact-head checks success。
 - Agent 联合配置事务、terminal-failed receipt、SmartDNS enable/disable、Master 在线部署与 Agent 管理脚本的剩余 fail-stop 仍是主要工作。
 - 不执行生产部署、GHCR 发布或正式 Release；独立的 S5M-Server 仓库仍完全排除在本轮操作之外。
+
+
+## 31. 第十六轮 — 在线/菜单部署 fail-stop 与终态失败收据（2026-12-11）
+
+### 31.1 已合并基线
+
+- Master #401 在线 Agent 部署 fail-stop 已合并；merge commit：`2b4ba2f1789f98048a44de8baed17ddd2bb50439`。
+- Agent #461 动态路由刷新 fail-stop 已合并；merge commit：`3da54ffb3d4771135a934051b3ea7c6dad646ab2`。
+- Master #400 ACK disposition、Agent #453/#454/#455/#456/#457/#458/#460 已合并。
+
+### 31.2 Master #402 — Agent 管理部署入口清理
+
+PR：`https://github.com/Tony855/S5M-Master/pull/402`
+
+- 当前 exact head：`904bc586258cf0262902a6d61b560b7910ace8f5`。
+- Master `scripts/deploy-s5m-agent.sh` 移除旧容器恢复、重启、重命名和数据归档自动解压；候选失败保留现场与日志。
+- Master `scripts/s5m-deploy.sh` 与 Agent 已合并的离线 fail-stop 实现对齐。
+- 删除 rollback 专用故障注入测试，增加 fail-stop 合同测试。
+- 将 Agent 已合并的 MMDB bootstrap fail-stop 实现和对应运行测试同步到 Master 的 Agent 镜像构建树，消除镜像构建副本中的旧 MMDB 恢复逻辑。
+- 当前 Installer Validation、镜像构建及 SmartDNS 集成检查已触发；尚未全部完成，不合并。
+
+### 31.3 Agent #462 — 在线及交互式部署入口清理
+
+PR：`https://github.com/Tony855/S5M-Agent-SmartDNS/pull/462`
+
+- 当前 exact head：`95a47084a1c29961570ee7877889228cf0b919c3`。
+- `scripts/deploy-agent.sh` 与 `scripts/deploy-s5m-agent.sh` 均改为 stop/remove old container → start candidate → validate 的 fail-stop 生命周期。
+- FULL_RESET 数据备份永久保留，不自动恢复或删除；候选容器失败时保留日志和诊断现场。
+- 删除两个入口的旧容器/数据恢复代码和 rollback 专用测试，更新 CI、Runbook、host-ingress 与生命周期文档。
+- 当前 Installer Validation、Documentation、routing plan、per-client 和 source-IP lab 检查已通过；SmartDNS 镜像 AMD64 runtime smoke 尚在执行，未合并。
+
+### 31.4 Agent #463 — 持久化 terminal-failed Apply receipt
+
+PR：`https://github.com/Tony855/S5M-Agent-SmartDNS/pull/463`
+
+- 当前 exact head：`6c1c8ce3fdf766b6d9b516922b309da9862e044c`。
+- Apply 失败后先持久化 generation、request ID、payload/applied digest、disposition 和诊断，再发送失败 ACK。
+- WebSocket 重连复用原 request ID；Master 重送同一 config.sync 时只重送失败 ACK，不再次执行候选配置。
+- 收到 Master config.failed 后校验终态收据，只清除重试 latch，Agent 继续保持 Locked。
+- Locked 状态拒绝所有状态变更命令，仅允许只读 SmartDNS 配置诊断。
+- Lifecycle/Installer Validation 已通过；SmartDNS、No-SmartDNS 构建与运行检查尚在执行，未合并。
+
+### 31.5 联合配置事务仍未完成
+
+- `config_transaction.go` 仍保留多文件快照、prepared/committed journal、失败时恢复旧 Mihomo/SmartDNS/managed-CIDR/hash。
+- `config_transaction_recovery.go` 仍会在启动时恢复 prepared journal。
+- SmartDNS enable failure 仍有禁用标记与停止服务的补偿分支。
+- 本轮 #463 先补齐失败 ACK 的持久化和断线重送前置条件；下一轮才移除联合事务自动恢复，并补齐业务面 fail-closed 与 Master ACK 重试回归。不得在 receipt retry/Locked 状态机验收前直接删除 journal 或 snapshot。
+- 不执行生产部署、GHCR 发布或正式 Release；`Tony855/S5M-Server` 仍完全排除在本计划操作范围之外。
+
