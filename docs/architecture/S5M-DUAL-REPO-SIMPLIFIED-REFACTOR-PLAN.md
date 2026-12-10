@@ -232,3 +232,71 @@ Agent 仓库不再保留 Master 的 `server/`、Master 数据库迁移/Store、�
 此方案作为后续 S5M 双仓库重构的默认架构基线。后续用户说“继续/下一阶段”时，按上述阶段顺序推进，不再反复询问已明确的架构选择。遇到代码与方案冲突时，先审计调用方、协议和测试，再用窄 PR 修正；不擅自扩大功能范围。
 
 每次进度报告必须分别列出：已审计、已修改、已验证、已合并、阻塞项，以及剩余阶段和总体进度。未实际执行的工作不得标记为完成。
+
+
+---
+
+## 15. Phase 0 — 实际仓库基线审计（2026-12-10）
+
+### 15.1 冻结的 main 基线
+
+- Master main：`1aa4c97424e4b23f21df7beebb1ec585f6f0116c`
+- Agent main：`fdd5e98b31a3636fa89e2373cf94cf850f4d7b86`
+- 两边递归 Git tree 均为 344 个文件，tree 未截断。
+
+### 15.2 文件重叠统计（按 path 和 Git blob SHA）
+
+| 指标 | 数量 |
+|---|---:|
+| Master 文件 | 344 |
+| Agent 文件 | 344 |
+| 两边共同路径 | 296 |
+| 共同路径中 blob 完全相同 | 206 |
+| 共同路径中 blob 不同 | 90 |
+| 仅 Master 存在 | 48 |
+| 仅 Agent 存在 | 48 |
+
+按目录分布：
+
+| 目录 | 完全相同 | 内容不同 |
+|---|---:|---:|
+| `server/` | 54 | 29 |
+| `s5m-agent/` | 83 | 11 |
+| `scripts/` | 54 | 29 |
+| `docs/` | 6 | 10 |
+| `.github/workflows/` | 5 | 8 |
+
+### 15.3 已确认的权威来源线索
+
+- Agent 仓库 README 明确声明：该仓库拥有 Agent runtime、SmartDNS/Mihomo 集成、Agent 镜像和节点部署工具；Master 控制器只从 Master 仓库维护和安装。
+- Agent 仓库 `scripts/install.sh` 与 `scripts/install-server.sh` 已是弃用提示，要求从 Master 仓库安装控制器。
+- Agent 仓库 Agent 镜像 README/部署脚本以 `ghcr.io/tony855/s5m-agent-smartdns`、`ghcr.io/tony855/s5m-agent-no-smartdns` 为目标，并声明 OCI source 为 Agent 仓库。
+- Master README 仍描述统一源码仓库，并指向 `ghcr.io/tony855/s5m-master-agent-smartdns` / `s5m-master-agent-no-smartdns`，还称 Agent 仓库是 legacy。该描述与 Agent 仓库 README、部署脚本及双仓库分工冲突，属于 P0 文档/镜像身份一致性问题。
+- 因此本方案的权威归属应固定为：Master 仓库拥有控制面；Agent-SmartDNS 仓库拥有 Agent 执行面和 Agent 镜像。Master 内的 Agent 目录是待清理副本，不应反过来把 Agent 仓库降为 legacy。
+- Master 中独有的控制面 migrations、数据库、安装器属于 Master；Agent 中独有的 host-egress 及 Agent 网络执行适配需先做实际功能必要性审查，不得因“目录不对称”直接删除。
+
+### 15.4 重点分叉风险
+
+- `server/internal/app` 在两个仓库都存在；Agent 仓库中的副本不是 Agent runtime 的合理组成部分，最终应删除，但需先检查 Agent CI、Docker build context、source archive 和测试是否还依赖它。
+- `s5m-agent/` 两边都存在；Agent 仓库应为唯一权威来源。Master 中 83 个相同文件可以在确认 Master 镜像/发布 workflow 已停止依赖后删除；11 个差异文件必须逐项比较并迁移必要修复。
+- 两边 `scripts/` 含有重复部署入口和不同版本实现。Agent 仓库的 `deploy-agent.sh` 与 `deploy-s5m-agent.sh` 都属于 Agent 部署范围，先合并入口职责再决定是否保留兼容 wrapper；`s5m-deploy.sh` 还包含旧容器回滚逻辑，按第 8 节政策移除。
+- 两边的 workflow 中有 5 个相同、8 个同名但不同内容。Agent 镜像工作流必须只留在 Agent 仓库；Master workflow 不得继续因 Agent 路径变化触发 Agent 构建。
+- Agent 仓库中 48 个独有路径包括 host-egress 控制器和测试。它们是否属于可选宿主机网络能力，需要依据安装入口、默认启用状态、生产依赖和验收证据决定；不允许在未完成依赖审计前直接移除。
+
+### 15.5 本阶段完成与未完成边界
+
+已完成：
+- 两个 main SHA 冻结。
+- 完整 Git tree 读取且未截断。
+- 344/344 文件数及 296/206/90/48/48 重叠统计。
+- 主要目录归属和 README/镜像命名冲突确认。
+- 发现旧部署脚本回滚实现的具体路径。
+
+仍待完成：
+- 对 90 个分叉路径逐项做差异和调用方审计。
+- 检查 Docker build context、source archive、release workflow 对交叉目录的真实引用。
+- 核对所有脚本入口、下载 URL、GHCR package、OCI source 和镜像 digest 的唯一归属。
+- 核对 API 路由、数据库迁移和 Agent runtime 的跨仓库依赖。
+- 生成最终逐路径所有权清单后，才能开始 Phase 1 的实际代码拆分。
+
+本次 Phase 0 只更新了架构文档，没有修改运行时代码、镜像、CI workflow、部署或生产环境。
