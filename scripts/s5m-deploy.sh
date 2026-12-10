@@ -11,10 +11,6 @@ PORT_WEB=80
 # 管理 Web 默认仅绑定本机；公网访问请显式设置 PORT_WEB_BIND 并配置防火墙/反向代理。
 PORT_WEB_BIND="${PORT_WEB_BIND:-127.0.0.1}"
 ENABLE_TUN="${ENABLE_TUN:-1}"
-BACKUP_NAME="${CONTAINER}.rollback.${BASHPID}"
-HAD_OLD=0
-NEW_STARTED=0
-DEPLOY_OK=0
 
 log()  { echo -e "\033[32m[+]\033[0m $*"; }
 warn() { echo -e "\033[33m[!]\033[0m $*"; }
@@ -50,34 +46,6 @@ validate_data_dir_path() {
   done
 }
 
-
-restore_previous() {
-  if (( NEW_STARTED )); then
-    docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
-  fi
-  if (( HAD_OLD )); then
-    if docker container inspect "$BACKUP_NAME" >/dev/null 2>&1; then
-      docker rename "$BACKUP_NAME" "$CONTAINER" >/dev/null 2>&1 || {
-        warn "无法恢复旧容器名称；备份仍保留：$BACKUP_NAME"
-        return 1
-      }
-    fi
-    docker start "$CONTAINER" >/dev/null 2>&1 || {
-      warn "旧 Agent 容器恢复名称成功，但启动失败：$CONTAINER"
-      return 1
-    }
-    log "已恢复旧 Agent 容器：$CONTAINER"
-  fi
-}
-rollback_on_exit() {
-  local status=$?
-  if (( DEPLOY_OK == 0 )); then
-    warn "部署未完成，开始回滚..."
-    restore_previous || true
-  fi
-  return "$status"
-}
-trap rollback_on_exit EXIT
 
 
 http_get() {
@@ -145,7 +113,7 @@ pin_imported_image() {
     return 1
   }
   [[ "$platform" == "linux/amd64" ]] || {
-    die "镜像架构不匹配：$IMAGE_SRC 为 $platform，当前离线安装包要求 linux/amd64"
+    die "镜像架构不匹配：$IMAGE_SRC 为 ${platform}，当前离线安装包要求 linux/amd64"
     return 1
   }
   source_id="$(docker image inspect --format '{{.Id}}' "$IMAGE_SRC")" || {
@@ -181,7 +149,7 @@ if [ -z "${IMAGE_TAR:-}" ]; then
   IMAGE_TAR="$(find_image_tar)" || IMAGE_TAR=""
 fi
 [ -n "$IMAGE_TAR" ] && [ -f "$IMAGE_TAR" ] || \
-  die "未找到 $IMAGE_NAME。可指定：IMAGE_TAR=/path/to/$IMAGE_NAME $0"
+  die "未找到 ${IMAGE_NAME}。可指定：IMAGE_TAR=/path/to/$IMAGE_NAME $0"
 [ "$(id -u)" -eq 0 ] || die "请用 root 运行"
 log "使用镜像文件：$IMAGE_TAR"
 
@@ -194,7 +162,7 @@ fi
 systemctl enable --now docker >/dev/null 2>&1 || die "Docker 服务启动失败"
 
 # 保留现有数据目录和 Docker/containerd 状态，只导入指定镜像。
-log "加载镜像 $IMAGE_TAR（不会删除旧镜像或重启 Docker）..."
+log "加载镜像 ${IMAGE_TAR}（不会删除旧镜像或重启 Docker）..."
 ok=0
 for i in 1 2 3; do
   if docker load -i "$IMAGE_TAR"; then ok=1; break; fi
@@ -232,17 +200,14 @@ fi
 
 # 只替换目标 Agent 容器；不触碰其他容器、镜像、卷或网络。
 if docker container inspect "$CONTAINER" >/dev/null 2>&1; then
-  docker container inspect "$BACKUP_NAME" >/dev/null 2>&1 && die "回滚容器名称已存在：$BACKUP_NAME"
-  HAD_OLD=1
-  log "暂存旧 Agent 容器：$CONTAINER"
-  docker stop "$CONTAINER" >/dev/null || die "停止旧 Agent 容器失败"
-  docker rename "$CONTAINER" "$BACKUP_NAME" || die "暂存旧 Agent 容器失败"
+  log "停止并移除旧 Agent 容器（不执行自动恢复）：$CONTAINER"
+  docker stop "$CONTAINER" >/dev/null || die "停止旧 Agent 容器失败；部署已停止，未尝试自动恢复"
+  docker rm "$CONTAINER" >/dev/null || die "移除旧 Agent 容器失败；部署已停止，未尝试自动恢复"
 fi
 
 log "启动容器 $CONTAINER ..."
 # Keep Mihomo TUN routes inside the Agent container's network namespace.
 # Do not use --network host: changing the host namespace's routes can lock out SSH.
-NEW_STARTED=1
 docker run -d \
   --name "$CONTAINER" \
   --restart unless-stopped \
@@ -251,7 +216,7 @@ docker run -d \
   -e "S5M_HOSTNAME=$(hostname)" \
   -p "${PORT_WEB_BIND}:${PORT_WEB}:80" \
   -v "$DATA_DIR":/data \
-  "$IMAGE_LOCAL" || die "容器启动失败"
+  "$IMAGE_LOCAL" || die "容器启动失败；保留候选容器/日志用于诊断，不恢复旧容器"
 
 # Runtime guard: fail closed if Docker did not keep the Agent in bridge mode.
 network_mode="$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$CONTAINER")" || die "无法核实 Agent 容器网络模式"
@@ -268,20 +233,12 @@ for _ in $(seq 1 60); do
   fi
   if [ "$state" = "exited" ] || [ "$state" = "dead" ] || [ "$health" = "unhealthy" ]; then
     docker logs --tail 100 "$CONTAINER" 2>&1 || true
-    die "Agent 容器启动或健康检查失败"
+    die "Agent 容器启动或健康检查失败；保留候选容器/日志用于诊断，不恢复旧容器"
   fi
   sleep 2
 done
-[ "$ready" -eq 1 ] || die "等待 Agent 容器启动超时"
+[ "$ready" -eq 1 ] || die "等待 Agent 容器启动超时；保留候选容器/日志用于诊断，不恢复旧容器"
 
-DEPLOY_OK=1
-if (( HAD_OLD )); then
-  if docker rm "$BACKUP_NAME" >/dev/null; then
-    HAD_OLD=0
-  else
-    warn "新容器已运行，但旧容器备份暂未删除：$BACKUP_NAME"
-  fi
-fi
 echo
 log "===== 部署结果 ====="
 docker ps --filter "name=^/${CONTAINER}$" --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
@@ -304,4 +261,4 @@ else
 fi
 warn "不要开放 7890 显式代理端口；管理端口是否对外可达取决于绑定地址和主机防火墙。"
 echo
-log "查看实时日志：docker logs -f $CONTAINER（Ctrl+C 只退出日志查看）"
+log "查看实时日志：docker logs -f ${CONTAINER}（Ctrl+C 只退出日志查看）"
