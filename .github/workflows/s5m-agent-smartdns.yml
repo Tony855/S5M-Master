@@ -417,7 +417,7 @@ jobs:
           check "standalone deploy defaults TUN on" grep -q 'ENABLE_TUN="1"' scripts/deploy-agent.sh
           check "offline deployment stops and removes old container" grep -Fq 'docker rm "$CONTAINER"' scripts/s5m-deploy.sh
           check "offline deployment keeps failed candidate diagnostics" grep -Fq '保留候选容器/日志用于诊断，不恢复旧容器' scripts/s5m-deploy.sh
-          check "offline deployment has no automatic rollback" ! grep -Eiq 'rollback|restore_previous|BACKUP_NAME|HAD_OLD|DEPLOY_OK|docker rename' scripts/s5m-deploy.sh
+          check "offline deployment has no automatic rollback" bash -c '! grep -Eiq "rollback|restore_previous|BACKUP_NAME|HAD_OLD|DEPLOY_OK|docker rename" scripts/s5m-deploy.sh'
           check "container startup wait exists" grep -q '等待 Agent 容器启动检查' scripts/s5m-deploy.sh
       - name: Test offline deployment fail-stop contract
         run: bash scripts/tests/s5m-deploy-fail-stop-contract.sh
