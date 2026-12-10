@@ -488,3 +488,41 @@ MMDB bootstrap / readiness 的状态恢复、PostgreSQL backup/restore、配置�
 ### 18.7 下一阶段执行门槛
 
 下一阶段优先建立唯一镜像/发行物映射表（Agent GHCR 两个 Linux variants + RouterOS Release tar），并将 Master workflow、Master deploy helper、Agent Server tests 和 rollback checks 全部纳入拆分依赖图。只有完成该矩阵，才开始第一批代码 PR。
+## 19. Phase 0 — 第五轮部署入口、Helper 引导与归档验证调用链（2026-12-10）
+
+### 19.1 部署入口的真实来源与版本固定
+
+- Master 的 `docs/AGENT-DEPLOYMENT.md` 和 `docs/INSTALL_DEPLOY_RUNBOOK_CN.md` 指向 `raw.githubusercontent.com/Tony855/S5M-Master/main/scripts/deploy-agent.sh`。该入口下载时默认跟随可变 `main`，没有把脚本版本固定到 release tag 或 commit。
+- Agent 的 `scripts/deploy-s5m-agent.sh` 在缺少 `scripts/lib/agent-image-export.sh` 时，使用 `S5M_SCRIPT_REF` 引导下载 helper，默认值为 `main`。它校验 ref 字符格式、对下载内容执行 `bash -n` 并检查函数名，但没有校验预期 SHA-256 或签名。
+- Agent 的 `docs/AGENT-DEPLOYMENT.md` 直接下载 `scripts/deploy-agent.sh` 的 `main` 版本；同样是可变引用。
+- Agent 的 `scripts/s5m-deploy.sh` 是离线镜像 tar 部署入口，明确要求 AMD64 镜像，校验导入镜像的平台和本地 image ID 后再启动。它不是 GHCR 在线部署脚本的简单重复；需要将离线安装包生成/交付链纳入入口调用图。
+
+结论：不能仅按脚本功能相似就删除其中一条入口。必须先确定在线安装、交互式升级和离线部署三种操作是否都需要保留；如保留，统一入口调度并将 helper/脚本来源固定到不可变 commit 或发布资产，同时保留下载完整性验证。此项是供应链安全修正，不等同于回滚功能。
+
+### 19.2 Master 与 Agent README 当前存在架构冲突
+
+- Master README 仍自称 `Server + Agent + SmartDNS` 统一源码仓库，并称 Agent 仓库是 legacy；其 Compose 默认镜像仍指向 `s5m-master-agent-*`，还建议保留 previous image reference for rollback。
+- Agent README 明确声明 Agent runtime、SmartDNS/Mihomo 集成、Agent images 和 node deployment tooling 属于 Agent 仓库；Controller 只从 Master 仓库维护和安装。
+- 两份 README 对仓库所有权、Agent 镜像来源、协议兼容和回滚政策存在直接冲突。应以已批准的双仓库架构为准，待镜像构建与部署迁移 PR 完成后，同批修订 Master README、Compose defaults、build matrix、release docs 和部署手册，避免文档先于实现。
+
+### 19.3 Agent 的 Server archive 验证调用链已被隔离
+
+已确认 Agent 仓库中的 `source-archive-validation.yml` 只在 Agent 仓库内对可选 `source.zip` 执行安全解包校验，并进一步尝试对归档内 Controller 源码执行 Go tests/build。它不参与 Agent runtime 构建、Agent 镜像身份、节点部署或 Agent/Controller 协议验收。该工作流的唯一专用测试为 `scripts/tests/test-source-archive-validation.py`，调用唯一 validator `scripts/validate-source-archive.py`。
+
+因此建立 Agent-only PR #453 删除该 workflow、validator 和专用测试（3 files / 211 deletions）。分支树已确认不再包含这三个路径。该变更不读取、不修改、不依赖被禁止仓库的任何文件；它只移除 Agent 仓库中错误归属的 Controller archive 检查。PR 的 Actions 仍在运行，必须以 PR exact head SHA 的全部必需 checks 成功作为合并门槛。
+
+### 19.4 CI 触发与验收范围
+
+- Agent `installer-validation.yml` 的 pull_request paths 并未覆盖已删除的 source archive workflow、validator 或测试，因此该 PR 不会自动运行 installer-validation 主工作流；不能把其他工作流成功误报为 Server/Agent 全量验收。
+- PR #453 当前实际触发 Agent 镜像与 RouterOS 构建/运行检查。它们是额外的构建验证，不代表 archive workflow 原有 Controller 构建验收已被替代；该 Controller 验收本身不应继续留在 Agent 仓库。
+- 合并前仍须检查所有 PR check runs、commit statuses、required checks、精确 head SHA 和 mergeability。若没有 required checks 或某个预期 workflow 没触发，必须说明原因，不得将 pending 当作成功。
+
+### 19.5 下一阶段拆分顺序更新
+
+1. 先迁移 Agent 唯一镜像权威来源：Master 的 GHCR 发布工作流、镜像导出 helper、Compose 默认值和所有下载入口必须一起迁移，不能让 Master 与 Agent 继续双发。
+2. 将在线部署、交互式部署和离线 tar 部署的调用关系绘成单一入口矩阵；对 helper bootstrap 固定不可变来源并验证内容摘要。
+3. 从 Agent workflows 中拆出所有 Server mirror/Controller archive 验收；PR #453 仅清理了孤立的 source archive 子系统，尚未处理 installer-validation 中的 Server compatibility mirror。
+4. 清理回滚实现前，先把现有部署、Mihomo、MMDB、配置事务的测试逐项改写为 fail-stop / preserve-state 合同。
+5. 最后才删除两边重复源码目录，避免构建和部署链断裂。
+
+**本轮审计不代表 PR #453 已合并，也不代表镜像构建权属已迁移。**
