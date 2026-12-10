@@ -972,11 +972,12 @@ PR：`https://github.com/Tony855/S5M-Master/pull/402`
 
 PR：`https://github.com/Tony855/S5M-Agent-SmartDNS/pull/462`
 
-- 当前 exact head：`95a47084a1c29961570ee7877889228cf0b919c3`。
+- 验收 exact head：`95a47084a1c29961570ee7877889228cf0b919c3`。
 - `scripts/deploy-agent.sh` 与 `scripts/deploy-s5m-agent.sh` 均改为 stop/remove old container → start candidate → validate 的 fail-stop 生命周期。
 - FULL_RESET 数据备份永久保留，不自动恢复或删除；候选容器失败时保留日志和诊断现场。
 - 删除两个入口的旧容器/数据恢复代码和 rollback 专用测试，更新 CI、Runbook、host-ingress 与生命周期文档。
-- 当前 Installer Validation、Documentation、routing plan、per-client 和 source-IP lab 检查已通过；SmartDNS 镜像 AMD64 runtime smoke 尚在执行，未合并。
+- Exact-head Installer Validation、Documentation、routing plan、per-client、source-IP lab、real-daemon isolation、SmartDNS AMD64/ARM64 和 RouterOS AMD64/ARM64 构建/运行全部 success；GHCR publish skipped（预期）。
+- 已 squash merge；merge commit：`611b9773a93c0519b78347c420169d2a9d940e49`。
 
 ### 31.4 Agent #463 — 持久化 terminal-failed Apply receipt
 
