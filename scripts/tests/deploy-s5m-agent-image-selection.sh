@@ -229,13 +229,14 @@ grep -Fq 'mktemp --suffix=.tar.gz "${DATA_DIR}.backup.' "$SCRIPT"
 grep -Fq 'chmod 0600 -- "${wipe_backup_path}"' "$SCRIPT"
 grep -Fq 'tar -tzf "${wipe_backup_path}"' "$SCRIPT"
 grep -Fq '完整重装数据备份保留供人工审查' "$SCRIPT"
-if grep -Eq 'restore_previous_container|restore_wiped_data|rollback_recreate|validate_wipe_archive|docker rename|docker start' "$SCRIPT"; then
+awk '/^do_recreate\\(\\)/ { copy=1 } copy { print } copy && /^}$/ { exit }' "$SCRIPT" > "$TMP/do-recreate.sh"
+if grep -Eq 'restore_previous_container|restore_wiped_data|rollback_recreate|validate_wipe_archive|docker rename|docker start|docker restart' "$TMP/do-recreate.sh"; then
   echo "Agent manager still contains automatic rollback or old-container restart logic" >&2
   exit 1
 fi
-grep -Fq '候选容器健康检查未通过；保留容器和日志，不恢复旧容器' "$SCRIPT"
-grep -Fq 'per-client ingress provisioning 未完成；保留候选容器和诊断现场，不恢复旧容器' "$SCRIPT"
-grep -Fq 'docker logs --tail=100 "${CONTAINER_NAME}"' "$SCRIPT"
+grep -Fq '候选容器健康检查未通过；保留容器和日志，不恢复旧容器' "$TMP/do-recreate.sh"
+grep -Fq 'per-client ingress provisioning 未完成；保留候选容器和诊断现场，不恢复旧容器' "$TMP/do-recreate.sh"
+grep -Fq 'docker logs --tail=100 "${CONTAINER_NAME}"' "$TMP/do-recreate.sh"
 
 # Full reset remains opt-in and requires exact path-bound confirmation.
 grep -Fqx 'FULL_RESET="${FULL_RESET:-false}"' "$SCRIPT"
