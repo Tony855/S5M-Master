@@ -472,7 +472,7 @@ jobs:
       - name: Test MMDB readiness healthcheck fault injection
         run: bash scripts/tests/mmdb-readiness-healthcheck.sh
 
-      - name: Test MMDB bootstrap state, rollback and concurrency
+      - name: Test MMDB bootstrap fail-stop state and concurrency
         run: bash scripts/tests/mmdb-bootstrap-runtime.sh
 
       - name: Install ShellCheck
