@@ -39,7 +39,7 @@ on:
       - "scripts/tests/test_mihomo_update_lock.py"
       - "scripts/deploy-agent.sh"
       - "scripts/lib/image-identity.sh"
-      - "scripts/tests/deploy-agent-rollback.sh"
+      - "scripts/tests/deploy-agent-fail-stop.sh"
       - "scripts/tests/mmdb-readiness-healthcheck.sh"
       - "scripts/tests/mmdb-bootstrap-runtime.sh"
       - "scripts/tests/deploy-agent-image-pin.sh"
@@ -108,7 +108,7 @@ on:
       - "scripts/tests/test_mihomo_update_lock.py"
       - "scripts/deploy-agent.sh"
       - "scripts/lib/image-identity.sh"
-      - "scripts/tests/deploy-agent-rollback.sh"
+      - "scripts/tests/deploy-agent-fail-stop.sh"
       - "scripts/tests/mmdb-readiness-healthcheck.sh"
       - "scripts/tests/mmdb-bootstrap-runtime.sh"
       - "scripts/tests/deploy-agent-image-pin.sh"
@@ -184,7 +184,7 @@ jobs:
           bash -n scripts/host-ingress/install-host-controller.sh scripts/host-ingress/uninstall-host-controller.sh scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh
           bash -n scripts/s5m-deploy.sh
           bash -n scripts/tests/s5m-deploy-access-message.sh scripts/tests/s5m-deploy-image-identity.sh scripts/tests/compose-image-overrides.sh
-          bash -n scripts/tests/deploy-agent-rollback.sh scripts/tests/mmdb-readiness-healthcheck.sh scripts/tests/mmdb-bootstrap-runtime.sh scripts/tests/deploy-s5m-agent-rollback.sh scripts/tests/deploy-s5m-agent-helper-bootstrap.sh scripts/tests/deploy-s5m-agent-latest-menu.sh scripts/tests/verify-workflow-action-pins.sh scripts/tests/agent-upgrade-doc-safety.sh
+          bash -n scripts/tests/deploy-agent-fail-stop.sh scripts/tests/mmdb-readiness-healthcheck.sh scripts/tests/mmdb-bootstrap-runtime.sh scripts/tests/deploy-s5m-agent-rollback.sh scripts/tests/deploy-s5m-agent-helper-bootstrap.sh scripts/tests/deploy-s5m-agent-latest-menu.sh scripts/tests/verify-workflow-action-pins.sh scripts/tests/agent-upgrade-doc-safety.sh
           bash scripts/tests/deploy-s5m-agent-helper-bootstrap.sh
           bash scripts/tests/deploy-s5m-agent-latest-menu.sh
           bash -n scripts/lib/agent-image-export.sh scripts/tests/agent-image-export.sh scripts/tests/deploy-agent-data-policy.sh scripts/tests/deploy-s5m-agent-data-policy.sh
@@ -416,13 +416,10 @@ jobs:
               '[[ -L "$CONFIG_FILE" ]]',
               '[[ "$CONTAINER_NAME" =~',
               '[[ "$ENABLE_TUN" == "1" && ! -c /dev/net/tun ]]',
-              'BACKUP_NAME=',
-              'restore_previous()',
-              'ROLLBACK_ARMED=1',
-              'ROLLBACK_ARMED=0',
-              'docker container inspect "$BACKUP_NAME"',
-              'docker rename "$BACKUP_NAME" "$CONTAINER_NAME"',
-              'docker start "$CONTAINER_NAME"',
+              'BACKUP_DATA_DIR="${DATA_DIR}.backup.',
+              '部署已停止，不会自动恢复旧容器或旧配置。',
+              'docker logs --tail 100 "$CONTAINER_NAME"',
+              'docker rm "$CONTAINER_NAME"',
               'BIND_ADDR="[$BIND_IP]"',
               'chmod 600 "$EXTRA_ENV_FILE"',
               'install -d -m 0700 "$DATA_DIR"',
@@ -436,7 +433,7 @@ jobs:
               '等待绑定主控',
           ):
               assert required in agent, f"Missing Agent deployment safeguard: {required}"
-          print("Agent deployment security and rollback contract verified.")
+          print("Agent deployment security and fail-stop contract verified.")
 
           PY
 
@@ -493,7 +490,7 @@ jobs:
         run: bash scripts/tests/server-installer-admin-credentials.sh
 
       - name: Run ShellCheck errors
-        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/agent-image-export.sh scripts/tests/agent-image-export.sh scripts/tests/deploy-agent-data-policy.sh scripts/tests/deploy-s5m-agent-data-policy.sh scripts/s5m-deploy.sh scripts/tests/deploy-agent-rollback.sh scripts/tests/deploy-s5m-agent-rollback.sh scripts/tests/s5m-deploy-access-message.sh scripts/tests/s5m-deploy-image-identity.sh scripts/host-ingress/install-host-controller.sh scripts/host-ingress/uninstall-host-controller.sh scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh s5m-agent/cont-init.d/18-mmdb-bootstrap scripts/tests/mmdb-bootstrap-image-contract.sh scripts/tests/mmdb-readiness-healthcheck.sh scripts/tests/mmdb-bootstrap-runtime.sh
+        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/agent-image-export.sh scripts/tests/agent-image-export.sh scripts/tests/deploy-agent-data-policy.sh scripts/tests/deploy-s5m-agent-data-policy.sh scripts/s5m-deploy.sh scripts/tests/deploy-agent-fail-stop.sh scripts/tests/deploy-s5m-agent-rollback.sh scripts/tests/s5m-deploy-access-message.sh scripts/tests/s5m-deploy-image-identity.sh scripts/host-ingress/install-host-controller.sh scripts/host-ingress/uninstall-host-controller.sh scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh s5m-agent/cont-init.d/18-mmdb-bootstrap scripts/tests/mmdb-bootstrap-image-contract.sh scripts/tests/mmdb-readiness-healthcheck.sh scripts/tests/mmdb-bootstrap-runtime.sh
 
       - name: Verify immutable GitHub Action references
         run: bash scripts/tests/verify-workflow-action-pins.sh
@@ -511,7 +508,7 @@ jobs:
         run: python3 scripts/tests/server-installer-rollback-errors.py
       - name: Test Agent deployment rollback and DNS ingress fail-closed paths
         run: |
-          bash scripts/tests/deploy-agent-rollback.sh
+          bash scripts/tests/deploy-agent-fail-stop.sh
           bash scripts/tests/deploy-agent-dns-ingress-guard.sh
           bash scripts/tests/agent-image-export.sh
           bash scripts/tests/deploy-agent-data-policy.sh
