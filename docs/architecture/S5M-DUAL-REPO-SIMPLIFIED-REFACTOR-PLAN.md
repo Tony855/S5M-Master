@@ -716,3 +716,38 @@ Agent 联合配置事务不是简单删文件即可：当前事务在 Mihomo / S
 - 等待 exact-head CI：Agent #456。
 - 配置事务启动恢复与 Mihomo/SmartDNS 多文件恢复链仍未修改；后续必须先实现 fail-stop 行为和状态观测，再移除旧快照/journal/restore 路径。
 - 未执行生产部署、GHCR 发布或正式 Release；独立的 `Tony855/S5M-Server` 仍完全排除。
+
+## 25. Phase 1/4 — 第十轮 Agent Mihomo updater fail-stop（2026-12-11）
+
+### 25.1 Agent PR #457：移除 Mihomo 二进制更新自动恢复
+
+PR：`https://github.com/Tony855/S5M-Agent-SmartDNS/pull/457`
+
+- Exact head：`092568562c0f664bcefe6364f523307e80959c18`。
+- 仅修改 Agent runtime `s5m-agent/main.go` 与 `s5m-agent/main_test.go`。
+- 移除升级前复制 `mihomo.previous`、失败后恢复旧二进制、恢复后重启、清理旧版本备份的路径。
+- 保留候选文件 SHA-256、可执行文件自检、当前配置校验、同文件系统原子 rename、目录 fsync、s6 restart 和运行版本健康检查。
+- 新失败语义：rename 后目录 fsync 或 restart/version health check 失败时返回明确错误，候选二进制保留用于诊断，不恢复旧版本。
+- 对已经安装候选但 Agent 进程重启的重试，仍先检查磁盘版本，再核验/重启运行版本；不再要求旧二进制备份存在。
+- 测试已改为验证不创建 `.previous`、缺失候选不会覆盖当前二进制、健康检查失败不会触发旧版本恢复。
+- PR #457 的 Agent Installer Validation、Agent/SmartDNS/RouterOS 构建和运行检查均已排队，尚无完成结果；不得合并。
+
+### 25.2 本轮其他 PR 状态
+
+- #454：Agent CI 中 Server mirror 解耦；Agent 相关 GitHub Actions 全部 success，GHCR publish skipped；Trae-AI suite / combined status 仍未形成可确认的完成状态。
+- #455：MMDB fail-stop；Agent 安装、SmartDNS、AMD64/ARM64 runtime、RouterOS 检查均 success；GHCR publish skipped；Trae-AI suite / combined status 仍 pending。
+- #456：删除 Agent 仓库内弃用 Controller Mihomo recovery mirror；修正后的 Installer Validation success，Agent 镜像与 RouterOS 构建仍 queued。
+- #453 已合并，merge commit `28c7b2ec6a1c6f18c48cdae0ecade819d03e3d0f`。
+
+### 25.3 风险与未完成边界
+
+- PR #457 只移除 Agent runtime Mihomo **二进制更新**回滚，不包含配置文件事务的恢复 journal。
+- `config_transaction.go` / `config_transaction_recovery.go` 仍保留跨 Mihomo、SmartDNS、managed CIDR、controller hash 的旧快照、prepared/committed journal、失败恢复及启动时恢复。此处必须与 Agent ACK / Master durable receipt 状态机协同修改，不能只删除 restore helper。
+- 其他旧配置回滚辅助函数及 Controller-side server mirror 需要单独按调用图审计；不得把 Agent runtime updater 改造误报为“全仓库回滚已移除”。
+
+### 25.4 当前状态
+
+- 本轮新增 PR #457，未合并。
+- #454/#455 因第三方 check suite / combined status 未收口暂不合并；#456/#457 等待 exact-head CI。
+- 未执行生产部署、GHCR 镜像发布或正式 Release。
+- `Tony855/S5M-Server` 仍完全排除在本轮所有读写、审计和 CI 操作范围之外。
