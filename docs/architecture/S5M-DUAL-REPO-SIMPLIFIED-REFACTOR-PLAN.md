@@ -300,3 +300,76 @@ Agent 仓库不再保留 Master 的 `server/`、Master 数据库迁移/Store、�
 - 生成最终逐路径所有权清单后，才能开始 Phase 1 的实际代码拆分。
 
 本次 Phase 0 只更新了架构文档，没有修改运行时代码、镜像、CI workflow、部署或生产环境。
+
+
+## 16. Phase 0 — 第二轮差异、构建与回滚审计（2026-12-10）
+
+### 16.1 再次核验的基线
+
+本轮重新读取两个仓库 main 的递归 Git tree，SHA 与冻结基线一致，均未变化：
+
+- Master：`1aa4c97424e4b23f21df7beebb1ec585f6f0116c`
+- Agent：`fdd5e98b31a3636fa89e2373cf94cf850f4d7b86`
+
+文件统计仍为 344 / 344；共同路径中 90 个 blob 不同，Master 独有 48 个，Agent 独有 48 个。90 个差异按路径分布为：
+
+| 路径范围 | 差异数 | 初步归属判断 |
+|---|---:|---|
+| `.github/workflows/` | 8 | 必须按构建目标拆分；Agent 镜像工作流归 Agent |
+| `scripts/` | 29 | 混合 Master/Agent/实验室脚本，逐入口核对调用方 |
+| `s5m-agent/` | 11 | Agent runtime 权威来源归 Agent |
+| `server/` | 29 | Master 控制面权威来源归 Master |
+| `docs/` | 10 | 按协议/控制面/执行面拆分权威文档 |
+| 根目录及 `docker/` | 3 | 按镜像构建和运行职责归属 |
+| **合计** | **90** | 不允许按 blob 差异直接覆盖或删除 |
+
+### 16.2 已由实际文件确认的 P0 发布边界冲突
+
+- Master 的 `README.md` 仍把仓库描述为 Server + Agent 统一源码，并公开 `s5m-master-agent-smartdns` / `s5m-master-agent-no-smartdns` 镜像。
+- Agent 的 `README.md` 明确声明 Agent runtime、SmartDNS/Mihomo 集成、Agent 镜像和节点部署工具归 Agent 仓库，并明确 Controller 只从 Master 仓库维护。
+- 两边同名 `.github/workflows/release.yml` 都是 Agent 镜像发布工作流；两边同名 `s5m-agent-smartdns.yml` 都在构建 Agent 镜像。Master 版本仍引用根目录构建上下文 `context: .`，并对 `scripts/s5m-deploy.sh` 的回滚行为做断言。
+- Master 的 `.github/workflows/s5m-agent-smartdns.yml` 和 Agent 的对应 workflow 在同一测试主题上存在内容分叉：Master 仍包含 Agent 部署回滚测试及更多镜像运行验证步骤，Agent 版本的步骤数量/内容不同。
+- 两个仓库的 `s5m-agent/Dockerfile.smartdns` 内容仅有小幅分叉，但镜像唯一来源应是 Agent 仓库；不能继续从 Master 构建第二份 Agent 镜像。
+- 这证明当前问题不仅是 README 文字不一致：Master 的 CI/Release 仍实质构建并验证 Agent。Phase 1 的第一批工作必须先停止 Master 对 Agent 镜像的构建/发布责任，并确保 Agent 自身构建可独立完成；不能先删目录再修 CI。
+
+### 16.3 Agent 部署入口与脚本重复
+
+在 Agent main 中确认：
+- `scripts/s5m-deploy.sh` 包含旧容器暂存、`restore_previous()`、`rollback_on_exit` 和 EXIT trap。
+- `scripts/deploy-agent.sh` 包含旧容器/数据目录备份、恢复函数及失败时自动恢复。
+- `scripts/deploy-s5m-agent.sh` 同样包含容器恢复、数据归档恢复和多条 rollback 分支，功能范围明显重叠。
+- 两个部署入口（`deploy-agent.sh` 与 `deploy-s5m-agent.sh`）不能仅因名字相近就直接删除其一；需要先对菜单入口、下载 URL、配置文件、调用方和镜像选择行为做完整调用图，再收敛为一个主入口，必要时保留薄兼容 wrapper。
+- `scripts/tests/deploy-s5m-agent-rollback.sh`、部署 workflow 中的 rollback fault-injection / rollback assertions，都是待移除回滚功能的测试依赖，必须与实现同步更新，不能留下反向要求回滚的 CI。
+
+### 16.4 Mihomo 与配置事务恢复的关键风险
+
+- 两个仓库都存在 `scripts/recover-mihomo-update.sh`；其职责是读取中断更新标记、验证备份摘要并把旧 Mihomo 二进制恢复到安装路径。这是明确的版本回滚能力，按用户要求应移除。
+- Agent 的 `s5m-agent/config_transaction.go` 与 `config_transaction_recovery.go` 包含多文件联合事务回滚、旧配置快照、恢复 journal、重启旧服务及下次启动恢复逻辑；属于明确需要拆除的配置回滚能力。
+- 删除这些回滚功能时，必须保留配置输入校验、身份/权限检查、原子写入、文件完整性检查、必要的临时文件清理、服务启动前置校验和 fail-closed 隔离。失败后停止，不恢复旧配置；记录失败阶段、错误和现场位置。
+- Agent 的非预期进程退出后由 s6 重新拉起服务属于进程监督，不等于部署/配置回滚；只有确认其不恢复旧版本或旧配置时才保留。
+- Master 中的 PostgreSQL 备份/迁移安全机制也必须逐项区分：用户要求删除的是程序提供的回滚/恢复功能入口，不是删除已有备份文件或破坏数据库一致性保障。
+
+### 16.5 逐路径所有权初步规则
+
+以下规则已由 README、部署脚本和构建 workflow 交叉验证，后续逐文件清单以此为准：
+- Master：`server/` 控制面、数据库 migrations、控制面安装器、管理 UI、Master CI/Release。
+- Agent：`s5m-agent/` runtime、Agent Dockerfile/Compose、Mihomo/SmartDNS/RouterOS 执行适配、Agent 节点部署脚本、Agent 镜像及其 CI/Release。
+- 协议：由 Master 维护权威协议文档；Agent 维护执行侧实现和兼容测试，双方通过协议版本/fixture 校验，不复制控制面业务。
+- `scripts/lab/`：按真实执行对象保留在对应仓库；纯 DNS/Agent 数据面实验归 Agent，Master 安装/数据库/控制面验证归 Master。无调用方且无验收价值的实验脚本再单独清理。
+- Agent 独有的 host-egress/host-ingress 代码暂不删除；需要核对默认启用状态、安装入口、真实数据面依赖和验收记录后再作取舍。
+
+### 16.6 本轮状态
+
+已完成：
+- 重新核验两边 main SHA、文件数和 90 个差异文件的目录分类。
+- 对照两边 README、Release workflow、Agent 镜像 workflow、Dockerfile 和主要部署脚本。
+- 确认 Master 当前仍有 Agent 镜像构建/发布职责，是 Phase 1 的首要拆分阻断项。
+- 确认 Agent 部署脚本、Mihomo 更新恢复和配置事务恢复中的回滚实现路径。
+
+未完成：
+- 90 个差异文件尚未逐个检查完整内容和调用方；本轮是按目录分组并深查高风险代表文件，不等同于 90/90 完成。
+- 尚未检查所有 workflow 的触发条件、source archive 文件清单、所有 GHCR package 和 digest 引用。
+- 尚未完成 API 路由、数据库迁移与 Agent runtime 的跨仓库依赖图。
+- 尚未修改运行时代码或 CI；未运行 Go、Python、Shell、Docker 构建测试；未合并 PR。
+
+**阶段结论：Phase 0 仍未完成。** 下一步先完成剩余差异路径及构建/发布依赖矩阵，再以窄 PR 执行 Phase 1。当前 PR #399 继续保持 Draft，直到文档和实际拆分验证通过。
