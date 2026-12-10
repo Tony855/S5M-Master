@@ -573,3 +573,39 @@ PR #453 当前 head 为 `9ac9ca5c105578e86a82fcbd8281f53e0e2a978e`。其 Actions
 5. Master 部署脚本与文档：在 Agent 唯一部署权属迁移后，再同步移除 Master 镜像/容器回滚入口。
 
 上述改造必须分批提交并逐项验证；在旧实现尚未拆除前，不得宣称“回滚功能已移除”。
+
+
+## 21. Phase 1 — Agent Controller CI mirror 解耦提交（2026-12-10）
+
+### 21.1 第一项归档清理已合并
+
+Agent PR #453 已在 exact head `9ac9ca5c105578e86a82fcbd8281f53e0e2a978e` 的所有非跳过构建/运行 checks 成功后 squash 合并，merge commit：
+
+`28c7b2ec6a1c6f18c48cdae0ecade819d03e3d0f`
+
+删除范围严格限定为 Agent 仓库内的 Controller source-archive workflow、validator 和唯一专用测试（3 files / 211 deletions）。GHCR publish check skipped，未发布镜像。
+
+### 21.2 Agent workflow 的 Controller mirror CI 已拆分为独立 PR
+
+Agent PR #454：
+
+https://github.com/Tony855/S5M-Agent-SmartDNS/pull/454
+
+head：`a0179637a929c56819a2d05ebc9d865a15938f7c`
+
+本 PR 只修改 Agent 仓库两个 workflow：
+- installer-validation：删除 Agent 内构建/测试 Controller server mirror 的 PostgreSQL 17 job、local PostgreSQL 17 test-runner job、Controller-only paths 和 PostgreSQL runner 检查。
+- s5m-agent-smartdns：删除 Server/Controller 源码路径触发、Controller Web/config-generation 静态断言，保留 Agent 默认路由、SmartDNS、Mihomo、RouterOS、镜像与 Release artifact 检查。
+
+分支内容检查确认两个 workflow 不再引用 `server/**`、`server/internal/**`、`server/migrations/**`、`server/web/**`、`server/go.mod`、`server/go.sum` 或 Controller PostgreSQL runner。Agent 仓库内的 Server 副本目录本身没有删除，等待独立的调用方/源码差异审计后再处理。
+
+PR #454 当前 Actions checks 已排队，尚无成功结论；不能合并。该 PR 没有修改运行时代码或发布配置，不触发 GHCR publish。
+
+### 21.3 下一阶段约束
+
+- PR #454 的全部 Agent platform、AMD64/ARM64 image、RouterOS 和 runtime smoke checks 完成前不合并。
+- 需要确认 Server mirror 的验收责任完整转回 Master workflow；本 PR 只从 Agent workflow 中移除错误归属，不代表 Master 的 Server CI 已验收。
+- Agent 的回滚实现与测试仍存在，按第 20 节拆分计划继续处理；PR #453/#454 均不计入回滚删除完成度。
+- 继续保留 deprecated Controller installer shim 的 fail-closed 测试；它们只验证 Agent 不再安装 Controller，不会触碰独立的 S5M-Server 仓库。
+
+**本阶段已合并 1 个 Agent-only 清理 PR；另有 1 个 CI 解耦 PR 等待 Actions。没有运行生产部署、没有发布镜像或 Release。**
