@@ -55,7 +55,7 @@ func TestAgentApplySnapshotDurableGenerationAckAndIdempotency(t *testing.T) {
 		name, state, appliedHash, smartHash, rollback string
 	}{
 		{name: "unknown rollback state", state: "failed", rollback: "maybe"},
-		{name: "failed without rollback outcome", state: "failed", rollback: "none"},
+		{name: "failed without fail-stop disposition", state: "failed", rollback: "none"},
 		{name: "successful apply with rollback outcome", state: "applied", appliedHash: first.SHA256, smartHash: first.SmartDNSSHA256, rollback: "succeeded"},
 		{name: "malformed applied digest", state: "applied", appliedHash: "not-a-sha256", smartHash: first.SmartDNSSHA256, rollback: "none"},
 		{name: "malformed SmartDNS digest", state: "applied", appliedHash: first.SHA256, smartHash: "bad", rollback: "none"},
@@ -107,12 +107,12 @@ func TestAgentApplyFailedAckClosesPendingTransaction(t *testing.T) {
 	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "failed-request", "mixed-port: 7890\n", "", "{}")
 	if err != nil { t.Fatal(err) }
 	if err := app.store.AckAgentApply(ctx, machineCode, snapshot.RequestID, snapshot.Generation,
-		"failed", "", "", "failed", "rollback not proven"); err != nil {
+		"failed", "", "", "not_attempted", "fail-stop: no automatic restore attempted"); err != nil {
 		t.Fatal(err)
 	}
 	terminal, err := app.store.AgentApplyTransactionByRequestID(ctx, machineCode, snapshot.RequestID)
 	if err != nil { t.Fatal(err) }
-	if terminal == nil || terminal.State != "failed" || terminal.RollbackState != "failed" || terminal.Generation != snapshot.Generation {
+	if terminal == nil || terminal.State != "failed" || terminal.RollbackState != "not_attempted" || terminal.Generation != snapshot.Generation {
 		t.Fatalf("failed transaction terminal receipt was not durably queryable: %+v", terminal)
 	}
 	next, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "next-request", "mixed-port: 7891\n", "", "{}")
