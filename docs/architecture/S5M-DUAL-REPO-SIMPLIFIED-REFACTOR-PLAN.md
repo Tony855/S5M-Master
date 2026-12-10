@@ -609,3 +609,54 @@ PR #454 当前 Actions checks 已排队，尚无成功结论；不能合并。�
 - 继续保留 deprecated Controller installer shim 的 fail-closed 测试；它们只验证 Agent 不再安装 Controller，不会触碰独立的 S5M-Server 仓库。
 
 **本阶段已合并 1 个 Agent-only 清理 PR；另有 1 个 CI 解耦 PR 等待 Actions。没有运行生产部署、没有发布镜像或 Release。**
+
+## 22. Phase 1/4 — 第七轮 CI 解耦与 MMDB fail-stop 改造（2026-12-11）
+
+### 22.1 PR #453 合并状态纠正
+
+Agent PR #453 已实际合并，merge commit 为 `28c7b2ec6a1c6f18c48cdae0ecade819d03e3d0f`。其 exact head `9ac9ca5c105578e86a82fcbd8281f53e0e2a978e` 的 Agent AMD64 runtime smoke、ARM64 image build、RouterOS AMD64/ARM64 build 均成功；GHCR publish job 为 skipped，未发布镜像。PR 仅删除 Controller archive workflow/validator/test 三个路径（211 deletions）。
+
+### 22.2 Agent Controller CI mirror 拆分 PR #454
+
+PR #454：`https://github.com/Tony855/S5M-Agent-SmartDNS/pull/454`
+
+- Exact head：`a0179637a929c56819a2d05ebc9d865a15938f7c`。
+- 仅修改 Agent 仓库的两个 workflow，删除 Server mirror 与本地 PostgreSQL 17 runner 两个 job、Server-only path triggers 和 Controller config-generation 静态断言。
+- 保留 Agent runtime、SmartDNS、No-SmartDNS、RouterOS、镜像与 Release artifact 检查。
+- 该 exact SHA 的 GitHub Actions checks 均已完成：Agent installer validation、AMD64/ARM64 image build/runtime、RouterOS AMD64/ARM64 build 成功；GHCR publish skipped。
+- 仍有一个 Trae-AI check suite 报 queued，且当前连接无法读取 main branch protection required-check 配置（GitHub 返回 403）。因此 PR #454 暂不合并，待外部 suite 完成或确认不属于 required checks 后再决定。
+- PR #454 不删除 Agent 仓库内的 `server/` 副本，也不触碰独立的 S5M-Server 仓库。
+
+### 22.3 Agent MMDB bootstrap 回滚移除 PR #455
+
+PR #455：`https://github.com/Tony855/S5M-Agent-SmartDNS/pull/455`
+
+- Exact head：`526eecd4a11013d5e022488da9dd1d09670a72c7`。
+- 变更仅涉及 Agent MMDB bootstrap 脚本、对应 runtime test 和 installer-validation 步骤名称。
+- 删除 Mihomo 校验失败时自动恢复旧 GeoIP MMDB 与旧 SHA marker 的逻辑。
+- 保留 candidate staging、原子 rename、SHA-256 校验、MMDB 格式校验、启动前 Mihomo config 验证、状态文件、并发锁和临时文件清理。
+- 新失败语义：候选数据库已经安装后若 Mihomo 校验失败，保留候选文件与失败状态，不恢复旧数据库/marker；启动失败并保持 not-ready。
+- 测试改为断言候选文件和旧 marker 留存，且不生成旧数据库恢复备份。
+- PR #455 的 CI 已排队，且由于 #454 尚未合并，当前仍触发旧版 Server mirror/本地 PostgreSQL jobs；未通过前不得合并。
+
+### 22.4 当前回滚移除边界
+
+本轮只提交 MMDB bootstrap 一条回滚链的改造，不代表其他回滚功能已移除。待处理仍包括：
+- Agent 联合配置事务的旧配置快照、prepared journal 和启动时恢复；
+- Mihomo binary update 的旧版本恢复脚本与启动钩子；
+- 在线/离线部署的旧容器、旧数据目录恢复；
+- Master 中重复部署入口和镜像回滚逻辑；
+- 两仓库所有对应测试、workflow、UI/API/文档残留。
+
+必须保留原子写入、文件完整性校验、权限检查、并发保护、必要的临时文件清理和 fail-closed。
+
+### 22.5 本轮状态
+
+已合并：
+- Agent PR #453：Controller source archive 检查移除。
+
+已提交、等待验证：
+- Agent PR #454：Controller CI mirror 解耦。
+- Agent PR #455：MMDB bootstrap fail-stop。
+
+本轮尚未合并 #454/#455；未修改 Master 运行时代码；未执行生产部署、GHCR 镜像发布或正式 Release。独立的 `Tony855/S5M-Server` 仓库仍完全排除在操作范围之外。
