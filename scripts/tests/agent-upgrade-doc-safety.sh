@@ -14,7 +14,7 @@ section = runbook.split("## 5. 升级、备份与失败处理", 1)[1].split("## 
 required_docs = [
     "/usr/local/sbin/s5m-agent-deploy",
     "FULL_RESET",
-    "失败即停止",
+    "立即停止部署流程",
     "/opt/s5m-agent/data",
     "候选容器",
     "数据备份",
