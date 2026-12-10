@@ -751,3 +751,48 @@ PR：`https://github.com/Tony855/S5M-Agent-SmartDNS/pull/457`
 - #454/#455 因第三方 check suite / combined status 未收口暂不合并；#456/#457 等待 exact-head CI。
 - 未执行生产部署、GHCR 镜像发布或正式 Release。
 - `Tony855/S5M-Server` 仍完全排除在本轮所有读写、审计和 CI 操作范围之外。
+
+
+## 26. Phase 1/4 — 第十一轮合并状态与 fail-stop 范围复核（2026-12-11）
+
+### 26.1 Agent PR 收口
+
+- #454 已合并：Controller CI mirror 解耦；合并提交 `9e78600e8cfc92c96564cc1002d5e1e17c5b77c3`。
+- #455 已关闭且 GitHub 标记为 merged：MMDB bootstrap fail-stop。PR 搜索返回 merged=true；当前连接未返回 merge commit SHA，因此不编造 SHA。
+- #457 已合并：Mihomo kernel updater fail-stop；合并提交 `624a0a89499603c0d1c402065b7c978a06cbd5b0`。
+- #456 因落后于 main 且与新基线存在合并冲突而关闭（未合并）；以干净基线重建的 #458 替代。
+- #458：`https://github.com/Tony855/S5M-Agent-SmartDNS/pull/458`，head `b8cdb432b0e7b926b2280f0d8a90a8a7e2c941dd`。只删除 Agent 仓库中已弃用 Controller Mihomo recovery 镜像及其 workflow 引用，等待 exact-head CI。
+
+### 26.2 联合配置事务审计结论
+
+当前 Agent `s5m-agent/config_transaction.go` 与 `config_transaction_recovery.go` 仍包含：
+- Mihomo、SmartDNS、managed CIDR、controller hash 四类旧快照和 `.previous` sidecar。
+- `prepared/committed` 持久化 journal。
+- apply/reload/SmartDNS/ingress/哈希提交失败后的多文件恢复、SmartDNS 重启旧配置、Mihomo 旧配置 reload。
+- 进程重启后读取 prepared journal 并恢复旧配置；committed journal 则重试清理 sidecar。
+
+Agent runtime 的 ACK 通过 `rollback_state` 向 Master 报告 `succeeded/failed/not_reported`。Master `Store.AckAgentApply` 当前要求 failed ACK 必须提供 rollback outcome，并拒绝 failed + `none`。因此 fail-stop 改造需要同步协议语义（建议新增明确的 `not_attempted`，成功 ACK 仍使用 `none`），并保证失败事务持久化为 terminal failed、Agent lifecycle 进入 Locked、运行服务不被误报 Ready。不能先删 journal/restore 再补 ACK。
+
+### 26.3 新发现的部署与配置回滚清单
+
+待处理的自动恢复入口（均属于本轮用户明确要求移除的功能）：
+- Master `scripts/deploy-agent.sh`：旧容器 rename/restore、`restore_previous`、EXIT trap 自动恢复、DATA_DIR 回迁。
+- Agent `scripts/deploy-s5m-agent.sh`：旧容器恢复、full-reset 数据归档自动提取恢复、`rollback_recreate`。
+- Agent `scripts/s5m-deploy.sh`：旧容器恢复函数和 EXIT trap。
+- Agent `s5m-agent/main.go`：动态主控路由刷新失败时恢复 Mihomo 配置与 managed CIDR，再重载旧配置。
+- Agent `config_transaction.go`：SmartDNS 启停失败时恢复 disabled marker/停止服务等回退分支，需逐一判断是否属于自动恢复，而非普通安全停机。
+
+用户数据和已有备份必须保留；移除的是自动 restore/rollback 入口。原子写入、fsync、校验、锁、权限和临时文件清理仍保留。失败统一停止流程、保留候选/部分状态及日志、not-ready/Locked，不自动恢复旧容器、旧数据或旧配置。
+
+### 26.4 当前执行状态与门禁
+
+- Agent CI/镜像职责解耦：#454 已合并。
+- Agent MMDB fail-stop：#455 已合并。
+- Agent Mihomo 二进制 updater fail-stop：#457 已合并。
+- Agent 过时 Controller Mihomo recovery 镜像清理：#458 等待 CI。
+- Agent 联合配置事务 fail-stop：尚未实现，需 Master/Agent 协议配套 PR。
+- Master/Agent 部署脚本 fail-stop：尚未实现。
+- 动态路由刷新、SmartDNS 状态转换等剩余恢复入口：尚未实现。
+- 未执行生产部署、GHCR 镜像发布或正式 Release。
+
+本轮进度估算（按目标架构与全量 fail-stop 清理的工作包，而非已合并 PR 数量）：仓库职责/CI 解耦约 70%；Agent updater/MMDB fail-stop 约 60%；联合配置事务与 ACK 状态机约 15%；部署入口 fail-stop 约 0%；全量回归与最终验收尚未开始。整体暂估约 30%，待完成完整调用图与部署入口审计后再校准。
