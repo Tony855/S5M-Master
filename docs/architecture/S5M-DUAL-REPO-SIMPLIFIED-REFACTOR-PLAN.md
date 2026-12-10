@@ -373,3 +373,61 @@ Agent 仓库不再保留 Master 的 `server/`、Master 数据库迁移/Store、�
 - 尚未修改运行时代码或 CI；未运行 Go、Python、Shell、Docker 构建测试；未合并 PR。
 
 **阶段结论：Phase 0 仍未完成。** 下一步先完成剩余差异路径及构建/发布依赖矩阵，再以窄 PR 执行 Phase 1。当前 PR #399 继续保持 Draft，直到文档和实际拆分验证通过。
+
+## 17. Phase 0 — 第三轮构建来源与入口调用审计（2026-12-10）
+
+### 17.1 构建与发布责任进一步确认
+
+读取两仓库 workflow、source archive workflow 和部署脚本后，确认：
+
+| 对象 | Master 当前行为 | Agent 当前行为 | 目标归属 |
+|---|---|---|---|
+| Agent SmartDNS 镜像 | release.yml、s5m-agent-smartdns.yml 构建/发布 | 同名 workflow 构建/发布 | Agent |
+| Agent no-SmartDNS 镜像 | s5m-agent.yml 构建/发布，package 名为 ghcr.io/tony855/s5m-master-agent-no-smartdns | Agent workflow 使用独立 package | Agent |
+| Agent RouterOS 镜像 | Master 有对应 workflow/构建路径 | Agent 有执行侧文件和验证 | Agent |
+| Controller source archive | Master 独有 server-source-release.yml，仅归档 server/ | Agent 有同名 archive validation workflow | Master 生成；Agent 不应发布 Controller |
+| Agent runtime Dockerfile | Master 仍有 s5m-agent/Dockerfile* | Agent 有同路径 Dockerfile | Agent |
+| Controller Dockerfile/Compose | Master 有 server/Dockerfile、Compose | Agent 的 server/ 是重复副本 | Master |
+
+**重要结论：** Master 不只是 README 描述过时；其 release workflow 仍发布 s5m-master-agent 镜像，其 no-SmartDNS workflow 的 OCI source 仍指向 Master。最终迁移必须统一镜像 package 命名与 OCI source，并明确旧 package 的停止发布/兼容期限；不能直接一次改名，否则现有节点部署脚本可能无法拉取。
+
+### 17.2 Source archive 边界
+
+- Master 独有 .github/workflows/server-source-release.yml，从精确 tag 的 server/ 目录生成 s5m-server-<tag>.tar.gz，并生成含 commit/tree/archive SHA-256 的 manifest。这是 Master 控制面正式源码交付，保留。
+- 两仓库都存在 .github/workflows/source-archive-validation.yml，验证 source.zip 中的 Server 源码结构。该 workflow 在 Agent 仓库的存在与其 README 声明的职责冲突；需要查明 Agent installer/helper 是否仍消费 Server source archive，若无调用方则从 Agent 移除该验证和相应脚本/fixture。
+- Master 的 installer validation 仍断言从 Master 根目录复制 s5m-agent/，并断言 Controller 安装入口不 clone Agent repo。这是当前混合源码安装器的强耦合测试，必须在切换 Agent 镜像/部署下载源时同步重写。
+- Agent 的 installer validation 仍包含 Server Go tests、Server migration 和 source archive 检查线索；在确认其测试目标后，应拆成 Agent-only 检查，不再对重复的 server/ 副本运行控制面验收。
+
+### 17.3 部署入口和镜像身份调用链
+
+- Agent 的 deploy-agent.sh 与 deploy-s5m-agent.sh 都是实际部署脚本，不是单纯重命名；前者偏直接拉取/校验镜像和 ingress，后者含交互菜单、镜像选择、helper bootstrap、数据清理与旧部署兼容路径。
+- scripts/s5m-deploy.sh 是另一条容器替换路径。三者存在功能交叠，但菜单、单文件远程 bootstrap、image export helper 和配置入口不同，必须保留其真实用户入口图，再合并为一个主流程；不能仅用文件名猜测。
+- Agent rollback 测试 scripts/tests/deploy-s5m-agent-rollback.sh 会断言旧容器重命名、数据 archive 恢复、失败时旧容器启动等行为；部署 workflow 中也显式运行它。移除回滚时，必须以失败停止、保留现场、不恢复旧容器/配置的新验收合同替代，而非简单删测试。
+- Master 的 installer validation 同时引用 Server installer rollback 测试和 Agent deployment rollback 测试。由于用户要求移除所有回滚，Server 安装器中的 rollback 测试也需要清理，但其控制面安装器归 Master；不得因此删除整个 installer。
+- Agent 的 Mihomo recovery 测试和 runtime contract 测试需要改成失败停止/不恢复旧二进制的验证；不能让旧 recovery journal 在服务启动时继续自动恢复。
+
+### 17.4 额外所有权修订
+
+本轮发现 Agent repo 的 server/ 不只是旧代码副本：其 workflow 仍尝试对它运行 Go 测试；Agent repo 的 source-archive-validation.yml 也仍以 Server source archive 为测试目标。因此删除 Agent 的 server/ 前，必须先拆除这些 CI 引用并检查是否有脚本或发行物仍打包它。
+
+同理，Master 的 s5m-agent/ 删除前必须先将 Agent image build/release workflows、installer copy assertions、Compose 示例和部署工具引用迁移至 Agent repo。两个目录不能同步一刀切删除。
+
+### 17.5 Phase 0 完成度与下一阶段准入
+
+本轮增加的证据：
+- 两边完整 workflow 路径清单；
+- Master 的 Controller source release 与 Agent image release 的责任差异；
+- Master 和 Agent 的 no-SmartDNS package / OCI source 不一致；
+- 两边 source archive validation 对 Server 源码的引用；
+- 两边 installer validation 对部署回滚、Mihomo recovery 和 Agent/Server 目录的引用；
+- Agent 三条部署脚本路径的差异和测试调用关系。
+
+仍未完成的关键项：
+1. 90 个差异文件尚未逐个完成完整 diff 和调用方审查；本轮只对构建、入口和回滚高风险路径做了深查。
+2. 所有下载 URL、helper bootstrap 的 tag/ref 固定策略、GHCR package、OCI source 和部署菜单选择仍需逐项核对。
+3. Master 与 Agent API/WS 路由、Go module、数据库 migrations、协议版本和运行时能力字段的依赖图尚未完成。
+4. 尚未在独立分支修改运行时代码、CI 或执行 shellcheck / Go tests / Docker build；没有可用于合并的代码 PR。
+
+**准入判断：** 当前不应删除 Master/s5m-agent/ 或 Agent/server/，也不应改写镜像 package 名。先完成调用方和镜像迁移矩阵，然后按以下顺序分 PR：(1) Agent repo 自身构建和 package identity 规范；(2) Master 停止构建/发布 Agent 镜像并更新 installer 下载源；(3) 移除两边重复目录；(4) 移除回滚实现并替换 CI 合同；(5) 双仓库协议/配对验收。
+
+**本轮没有修改运行时代码、CI 或镜像配置；没有运行本地测试；没有合并任何 PR。** Phase 0 仍进行中。
