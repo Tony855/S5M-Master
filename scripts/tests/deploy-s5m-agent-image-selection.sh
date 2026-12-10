@@ -229,7 +229,7 @@ grep -Fq 'mktemp --suffix=.tar.gz "${DATA_DIR}.backup.' "$SCRIPT"
 grep -Fq 'chmod 0600 -- "${wipe_backup_path}"' "$SCRIPT"
 grep -Fq 'tar -tzf "${wipe_backup_path}"' "$SCRIPT"
 grep -Fq '完整重装数据备份保留供人工审查' "$SCRIPT"
-awk '/^do_recreate\\(\\)/ { copy=1 } copy { print } copy && /^}$/ { exit }' "$SCRIPT" > "$TMP/do-recreate.sh"
+awk '/^do_recreate\(\)/ { copy=1 } copy { print } copy && /^}$/ { exit }' "$SCRIPT" > "$TMP/do-recreate.sh"
 if grep -Eq 'restore_previous_container|restore_wiped_data|rollback_recreate|validate_wipe_archive|docker rename|docker start|docker restart' "$TMP/do-recreate.sh"; then
   echo "Agent manager still contains automatic rollback or old-container restart logic" >&2
   exit 1
