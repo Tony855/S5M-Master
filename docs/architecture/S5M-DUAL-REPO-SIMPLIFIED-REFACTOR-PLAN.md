@@ -796,3 +796,47 @@ Agent runtime 的 ACK 通过 `rollback_state` 向 Master 报告 `succeeded/faile
 - 未执行生产部署、GHCR 镜像发布或正式 Release。
 
 本轮进度估算（按目标架构与全量 fail-stop 清理的工作包，而非已合并 PR 数量）：仓库职责/CI 解耦约 70%；Agent updater/MMDB fail-stop 约 60%；联合配置事务与 ACK 状态机约 15%；部署入口 fail-stop 约 0%；全量回归与最终验收尚未开始。整体暂估约 30%，待完成完整调用图与部署入口审计后再校准。
+
+
+## 27. Phase 1/4 — 第十二轮协议 fail-stop 契约与双仓库检查（2026-12-11）
+
+### 27.1 Master PR #400 — 显式 fail-stop ACK 状态
+
+PR：`https://github.com/Tony855/S5M-Master/pull/400`
+
+- Branch：`refactor/master-agent-apply-fail-stop-ack-20261211`
+- Exact head：`33d834706998e144bcaeaa184a041b9f58373c25`
+- 修改 `Store.AckAgentApply`，允许失败 ACK 明确报告 `rollback_state=not_attempted`。
+- 保持成功 ACK 必须为 `none`；失败 ACK 不能用 `none` 混淆“未尝试恢复”。
+- 更新 Agent Apply transaction tests 和 `docs/AGENT-APPLY-PROTOCOL-V2.md`，把失败语义定义为 terminal fail-stop、保留诊断、不恢复旧配置/二进制、Locked/not-ready。
+- PR 当前 open、mergeable；Documentation validation、SmartDNS routing、Agent image、Installer Validation、SmartDNS routed isolation 均 queued，未合并。
+- 此 PR 只完成 Master 协议兼容，不代表 Agent 已实现 fail-stop；Agent 配套实现完成前不能宣布协议闭环。
+
+### 27.2 Agent PR #458 — 旧 Controller updater 镜像清理
+
+PR：`https://github.com/Tony855/S5M-Agent-SmartDNS/pull/458`
+
+- Exact head：`b8cdb432b0e7b926b2280f0d8a90a8a7e2c941dd`。
+- Installer Validation 已 success；Agent + SmartDNS image 仍 in_progress。
+- PR open、mergeable，尚未合并。
+- 仅移除 Agent 仓库内过时 Controller-side updater 恢复镜像，不改 Agent runtime updater。
+
+### 27.3 Agent 配置事务与生命周期调用链确认
+
+- `applyAgentConfigTransactionWithSmartDNSApply` 在 live mutation 前持久化 Mihomo/SmartDNS/managed CIDR/controller hash 的旧快照和 prepared journal。
+- 失败路径当前会恢复多个文件、reload 旧 Mihomo、重启/停止 SmartDNS，并清理恢复记录。
+- WebSocket Apply 失败后当前根据 `configTransactionRollbackState` 决定是否允许 Bootstrap Direct 或恢复 Managed LKG；Master ACK 持久化后调用 `abortAgentManagedPolicyApply`。
+- `abortAgentManagedPolicyApply(false, "")` 已可将生命周期置为 Locked；但当前会清空 Pending identity。若 ACK 发送/持久化失败，必须保留足够的失败事务身份以便重连时幂等重送，不能直接把当前失败分支替换为 Locked 并丢弃 request ID。
+- 后续 Agent 实现必须先增加可持久化的 terminal-failed receipt/retry latch，再删除旧快照/journal/restore；服务健康状态与 SmartDNS/Mihomo 停止策略需分别验证，确保 Agent 仍能向 Master 报告失败，同时业务流量 fail-closed。
+- 动态路由刷新中的旧配置恢复、SmartDNS enable/disable 事务的回退分支也仍存在，不能把联合事务改造视为全仓库清理完成。
+
+### 27.4 本轮剩余工作与估算
+
+- Agent CI/镜像职责解耦、MMDB 和 Mihomo 二进制 updater fail-stop 已合并。
+- 旧 Controller recovery mirror 清理 #458 等待最后一个 Agent image check。
+- Master fail-stop ACK #400 等待所有 exact-head checks。
+- Agent 联合配置事务、终态失败收据/重连语义、动态路由及 SmartDNS 状态转换 fail-stop 尚未实现。
+- Master 与 Agent 部署脚本中的旧容器/数据自动恢复仍未改造。
+- 全量回归尚未开始；不发布镜像、不发正式 Release、不部署生产。
+
+本轮按目标工作包估算整体约 32%（较上一轮约 30%）。该值反映架构/协议准备及已合并代码，不代表 fail-stop 功能已端到端完成。
