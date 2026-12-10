@@ -431,3 +431,60 @@ Agent 仓库不再保留 Master 的 `server/`、Master 数据库迁移/Store、�
 **准入判断：** 当前不应删除 Master/s5m-agent/ 或 Agent/server/，也不应改写镜像 package 名。先完成调用方和镜像迁移矩阵，然后按以下顺序分 PR：(1) Agent repo 自身构建和 package identity 规范；(2) Master 停止构建/发布 Agent 镜像并更新 installer 下载源；(3) 移除两边重复目录；(4) 移除回滚实现并替换 CI 合同；(5) 双仓库协议/配对验收。
 
 **本轮没有修改运行时代码、CI 或镜像配置；没有运行本地测试；没有合并任何 PR。** Phase 0 仍进行中。
+## 18. Phase 0 — 第四轮镜像身份、工作流与回滚范围审计（2026-12-10）
+
+### 18.1 镜像权威身份已经可以明确判定
+
+本轮逐行核对了两个仓库的 release.yml、s5m-agent.yml、s5m-agent-smartdns.yml、image identity helper、部署脚本和发布矩阵。结论：
+
+- Agent 仓库的 release.yml 已使用 `ghcr.io/tony855/s5m-agent-smartdns` 和 `ghcr.io/tony855/s5m-agent-no-smartdns`，OCI source 为 `https://github.com/Tony855/S5M-Agent-SmartDNS`。
+- Master 仓库的 release.yml 仍构建并发布 `ghcr.io/tony855/s5m-master-agent-smartdns` 与 `ghcr.io/tony855/s5m-master-agent-no-smartdns`，并把 OCI source 标为 `https://github.com/Tony855/S5M-Master`。
+- Master 的 s5m-agent.yml 仍独立发布 no-SmartDNS Agent 镜像；Master 的 s5m-agent-smartdns.yml 仍覆盖 Agent runtime、SmartDNS、RouterOS 和 Server 路径。
+- Master 的 scripts/deploy-agent.sh 与 scripts/lib/agent-image-export.sh 仍把 Master 当作官方 Agent 镜像来源，并把旧 package 名迁移到 Master package 名。
+- Agent 的 scripts/lib/image-identity.sh、deploy-agent.sh、deploy-s5m-agent.sh 则只接受 Agent package 和 Agent OCI source。
+- 两边 README / Release 文档 / build matrix 已形成两套互斥的权威身份，Agent README 和 Agent release metadata 与目标双仓库职责一致。因此最终镜像权威身份应以 Agent package 为准；Master package 需要制定兼容迁移方案，而不是继续双发。
+
+### 18.2 RouterOS 发布方式更正
+
+RouterOS 的正式交付是 GitHub Release 附件（按架构提供 tar 和 SHA-256），不是 GHCR package。Master 和 Agent 的历史 workflow 都有 RouterOS 构建/验证代码，但目标所有权应归 Agent；拆分时应迁移 tar artifact 构建和 Release 附件上传，不应误把 RouterOS 归类为 GHCR 镜像包。
+
+### 18.3 Agent 发布 workflow 仍混入 Server 测试路径
+
+Agent 仓库的 s5m-agent-smartdns.yml 在 paths 过滤和步骤中仍包含 `server/internal/app/**`、`server/postgres/**`、`server/migrations/**`、`server/go.mod`、`server/go.sum` 和 `server/web/**`。这意味着 Agent workflow 仍对 Server 副本承担触发与测试职责。Agent/server 目录移除前必须先拆分这些引用。
+
+Agent 的 installer-validation.yml 仍包括 `server/**`、Server Go module cache、Server web JS 检查、Server migration/source archive 检查；它同时还运行 Agent 部署 rollback、Mihomo recovery 和 MMDB rollback 相关检查。该 workflow 应收敛为 Agent-only 安装和运行验收。
+
+### 18.4 Master 的 Agent 部署和镜像导出工具仍强依赖 Master 镜像身份
+
+Master 的 scripts/deploy-agent.sh 默认镜像为 `s5m-master-agent-smartdns`，官方 source 固定为 Master 仓库，并含容器/数据目录自动回滚函数。scripts/lib/agent-image-export.sh 也把 Master package 作为官方可导出镜像集合，同时允许旧 Agent package 名作为历史别名。两者不能直接删除：应先把部署入口迁移到 Agent 仓库权威实现，确认用户实际下载 URL 和安装菜单切换后，再删除 Master 副本。
+
+### 18.5 回滚范围比前三轮清单更广
+
+本轮在 Master 的 Agent 部署入口也确认了完整的旧容器、数据目录自动恢复实现。结合之前发现的 Agent 三条部署路径、Mihomo 更新恢复、配置事务恢复和 CI 回滚断言，后续清理必须覆盖两仓库，不得只在 Agent 删除。
+
+同时，Master 的 README/部署文档仍明确建议保留 previous image reference for rollback；这些文档与用户的“移除所有回滚功能”要求冲突，后续应删除回滚操作指导，但保留正常版本固定、镜像摘要校验和升级前的人工风险说明。保留一个旧 digest 供用户手动重新部署也属于版本回滚操作入口，不能继续作为官方推荐功能。
+
+MMDB bootstrap / readiness 的状态恢复、PostgreSQL backup/restore、配置原子写入、事务清理等项目仍须逐项分类：只有自动恢复旧版本/旧配置/旧运行状态的行为属于移除范围；纯备份文件保留、完整性校验、并发保护、临时文件清理和数据库一致性保护不能误删。
+
+### 18.6 本轮状态与纠错
+
+已完成：
+- 精确确认两个仓库 release.yml 的 GHCR package 与 OCI source 不一致；
+- 确认 Master 仍通过多个 workflow 构建/发布 Agent 镜像；
+- 确认 RouterOS 正式交付为 Release tar 附件，不是 GHCR package；
+- 确认 Agent workflow 和 installer validation 仍依赖 Server 副本；
+- 确认 Master 自身 Agent deploy 脚本也含自动回滚；
+- 确认 Master 文档仍保留 previous image rollback 操作指导。
+
+仍未完成：
+1. 全部 90 个差异路径的逐文件 diff 和调用方清点；
+2. 所有部署 URL、bootstrap ref/tag 固定策略、菜单入口及旧 package 兼容窗口清单；
+3. Master/Agent HTTP、WebSocket、Go module、数据库 migration 和协议能力依赖图；
+4. MMDB、数据库、配置事务和其他状态恢复逻辑的全量分类；
+5. 代码分支修改、shellcheck、Go tests、Docker builds 和双仓库联调。
+
+**本轮没有修改运行时代码或 workflow，没有运行代码测试，没有发布镜像，也没有合并 PR。** PR #399 仍是架构审计文档 PR，不应被描述为代码重构已完成。Phase 0 仍未完成。
+
+### 18.7 下一阶段执行门槛
+
+下一阶段优先建立唯一镜像/发行物映射表（Agent GHCR 两个 Linux variants + RouterOS Release tar），并将 Master workflow、Master deploy helper、Agent Server tests 和 rollback checks 全部纳入拆分依赖图。只有完成该矩阵，才开始第一批代码 PR。
