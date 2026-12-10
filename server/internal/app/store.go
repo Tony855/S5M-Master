@@ -1191,7 +1191,7 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 		return err == nil && len(decoded) == 32 && value == strings.ToLower(value)
 	}
 	validRollbackState := rollbackState == "none" || rollbackState == "succeeded" ||
-		rollbackState == "failed" || rollbackState == "not_reported"
+		rollbackState == "failed" || rollbackState == "not_reported" || rollbackState == "not_attempted"
 	if strings.TrimSpace(machineCode) == "" || strings.TrimSpace(requestID) == "" || generation == 0 ||
 		(applyState != "applied" && applyState != "unchanged" && applyState != "failed") ||
 		!validRollbackState || len(message) > 2048 ||
@@ -1199,7 +1199,7 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 		return fmt.Errorf("Agent Apply ACK 字段无效")
 	}
 	if applyState == "failed" && rollbackState == "none" {
-		return fmt.Errorf("failed Agent Apply ACK must report rollback outcome")
+		return fmt.Errorf("failed Agent Apply ACK must report an explicit fail-stop disposition")
 	}
 	if applyState != "failed" && rollbackState != "none" {
 		return fmt.Errorf("successful Agent Apply ACK cannot report rollback")
