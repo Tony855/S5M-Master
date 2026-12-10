@@ -306,29 +306,26 @@ if [[ "$ENABLE_PER_CLIENT_INGRESS" == "1" ]]; then
   fi
 fi
 
-# A failed docker stop can still leave the container stopped (for example,
-# after a daemon/timeout error). Verify the actual state and restore service
-# availability before aborting if the old container is not safely stopped.
+# A failed docker stop can still leave the container stopped. Verify its actual
+# state, but never issue an automatic start/recovery request on the failure path.
 stop_existing_container_checked() {
   local name="$1" state
   if ! docker stop "$name" >/dev/null 2>&1; then
     state="$(docker inspect -f '{{.State.Status}}' "$name" 2>/dev/null)" || state="unknown"
     if [[ "$state" != "exited" && "$state" != "created" && "$state" != "dead" ]]; then
-      docker start "$name" >/dev/null 2>&1 || log "警告：停止失败后无法重新启动旧容器：$name"
-      log "停止旧容器失败（状态：$state），已取消替换。"
+      log "停止旧容器失败（状态：$state），已取消替换；不自动重启。"
       return 1
     fi
   fi
   state="$(docker inspect -f '{{.State.Status}}' "$name" 2>/dev/null)" || state="unknown"
   if [[ "$state" != "exited" && "$state" != "created" && "$state" != "dead" ]]; then
-    docker start "$name" >/dev/null 2>&1 || log "警告：旧容器仍运行且重新启动请求失败：$name"
-    log "无法确认旧容器已停止（状态：$state），已取消替换。"
+    log "无法确认旧容器已停止（状态：$state），已取消替换；不自动重启。"
     return 1
   fi
 }
 
 # Explicit per-client opt-in is a deployment gate, not a best-effort hint.
-# Keep the previous container until the routed endpoint is actually attached.
+# The candidate remains in place on failure; no previous container is reattached.
 provision_per_client_ingress() {
   [[ "${ENABLE_PER_CLIENT_INGRESS}" == "1" ]] || return 0
   local helper="${1:-/usr/local/libexec/s5m-agent-ingress/network-lifecycle.py}"
