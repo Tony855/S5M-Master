@@ -899,3 +899,50 @@ PR：`https://github.com/Tony855/S5M-Agent-SmartDNS/pull/460`
 - Master #400 exact head `48a6d827a7abbd874150dce9d828317e992b6b6e`：首轮 Go test 失败已定位并修正，原因为测试仍断言旧 `rollback_state=failed`，而数据库实际正确存储 `not_attempted`。修正后重新触发 Installer Validation #1624、SmartDNS routing plan #1007、SmartDNS real-daemon routed isolation #915、Agent image #1302 和 Documentation validation #278；当前尚未全部完成，不合并。
 - Master #399 当前文档分支最新提交：本节之后的变更仍需重新触发 Documentation validation；PR 保持 Draft。
 - 本轮不执行任何生产部署、GHCR 发布或正式 Release；S5M-Server 独立仓库继续排除。
+
+
+## 30. Phase 1/4 — 第十五轮 fail-stop 部署与路由验收（2026-12-11）
+
+### 30.1 已合并基线
+
+- Master #400 已合并：失败 Apply ACK 明确使用 `rollback_state=not_attempted`；成功 ACK 仍使用 `none`。Merge commit：`6e13e04694d134c1fd2c608c4264566a8dbe67fc`。
+- Agent #460 已合并：离线部署入口移除旧容器自动恢复和 EXIT rollback；候选失败保留日志与现场，不自动切回旧容器。
+- 既有 Agent #453/#454/#455/#457/#458 均已合并。
+
+### 30.2 Agent PR #461 — 动态路由 fail-stop
+
+PR：`https://github.com/Tony855/S5M-Agent-SmartDNS/pull/461`
+
+- Exact head：`233c1e80c24c12d7830b7160f5cf8dd6feff660b`。
+- 移除动态路由刷新旧 Mihomo 配置快照、managed-CIDR 回写和旧配置 reload。
+- 路由候选已提交但状态写入或 Mihomo reload 失败时，保留候选并锁定 Agent lifecycle。
+- 共享 `mihomoConfigApplyMu` 串行化路由刷新与 Master Apply reservation；`ManagedPending/Locked` 时跳过路由刷新，避免清除待 ACK 的 request identity。
+- Exact-head Installer Validation、SmartDNS routing plan validation、SmartDNS per-client validation、No-SmartDNS 双架构 build/runtime smoke 均已 success。
+- SmartDNS + RouterOS image workflow 的四个构建 job 在记录时仍 queued/in progress；未满足全部 checks 前不合并。
+- 未进行镜像发布；PR workflow 为构建/运行验证，不启用 GHCR publish。
+
+### 30.3 Master PR #401 — 在线 Agent 部署 fail-stop
+
+PR：`https://github.com/Tony855/S5M-Master/pull/401`
+
+- 最新 exact head：`da0aeeae1bfb532f6e8dc61d856d7e6284b1dd43`。
+- `scripts/deploy-agent.sh` 已移除旧容器恢复、EXIT rollback、FULL_RESET 自动恢复；数据快照改为保留的独立备份。
+- Installer Validation 首轮发现文档安全测试仍要求旧的“失败即停止”字样，而 runbook 使用“立即停止部署流程”；已修正测试断言并推送新提交。
+- 新 exact head 的 Documentation validation 已 success；Installer Validation 和 Agent image 构建仍待完成。PR 当前 open、mergeable，未合并。
+- 这次修正只处理已确认的测试文案不一致，不代表整套部署验收通过。
+
+### 30.4 联合配置事务 fail-stop 的实施前置条件
+
+已核对 Agent 当前实现：
+- `s5m-agent/config_transaction.go` 在第一次 live mutation 前保存 Mihomo、SmartDNS、managed CIDR、controller hash 的旧快照，并写入 `prepared/committed` journal。
+- apply/reload/SmartDNS/ingress/hash 提交失败时会执行多文件恢复、旧 Mihomo reload、SmartDNS 重启/健康检查；启动时 `config_transaction_recovery.go` 还会恢复 prepared journal。
+- WebSocket 失败路径先向 Master 发送 ACK，再调用 `abortAgentManagedPolicyApply`。若 ACK 发送失败，pending identity 保留；但直接改成 Locked 并清空 identity 会破坏断线后的幂等重送。
+- 下一步必须先实现持久化 terminal-failed receipt：保留 generation、request ID、目标 digest、失败状态与诊断；ACK 失败时重连只重送同一失败收据，不重新应用候选；Master 已确认后仍保持 Locked/not-ready。
+- 只有 terminal receipt 与断线重送通过测试后，才移除旧 snapshots、prepared/committed journal、startup recovery 和旧服务 reload。原子写入、fsync、权限、symlink、输入校验和临时文件清理继续保留。
+- SmartDNS enable/disable 还有独立的回退分支，需与联合事务分别审计；不得仅删除函数而留下错误的 Ready/服务状态。
+
+### 30.5 本轮完成度与门禁
+
+- 本轮有一项已确认的 CI 文档断言不匹配已修正；两项 PR 均尚未达到全部 exact-head checks success。
+- Agent 联合配置事务、terminal-failed receipt、SmartDNS enable/disable、Master 在线部署与 Agent 管理脚本的剩余 fail-stop 仍是主要工作。
+- 不执行生产部署、GHCR 发布或正式 Release；独立的 S5M-Server 仓库仍完全排除在本轮操作之外。
