@@ -427,8 +427,8 @@ jobs:
       - name: Test Agent registration-pending deployment and rollback handling
         run: |
           bash -n scripts/deploy-s5m-agent.sh
-          bash -n scripts/tests/deploy-s5m-agent-rollback.sh
-          bash scripts/tests/deploy-s5m-agent-rollback.sh
+          bash -n scripts/tests/deploy-s5m-agent-fail-stop.sh
+          bash scripts/tests/deploy-s5m-agent-fail-stop.sh
 
       - name: Test Agent DNS ingress fail-closed preflight
         run: bash scripts/tests/deploy-agent-dns-ingress-guard.sh
@@ -482,8 +482,8 @@ jobs:
             -f s5m-agent/Dockerfile.smartdns \
             -t s5m-agent-smartdns:test .
 
-      - name: Test live Docker deployment rollback and persistent bind mount
-        run: sudo --preserve-env=GITHUB_SHA bash scripts/tests/deploy-s5m-agent-live-docker.sh
+      - name: Test Agent manager fail-stop deployment contract
+        run: bash scripts/tests/deploy-s5m-agent-fail-stop.sh
 
       - name: Test image contents
         run: |
