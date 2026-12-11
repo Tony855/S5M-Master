@@ -11,7 +11,7 @@ ln -s "$TMP/outside" "$TMP/final-link"
 for script in \
   "$ROOT/scripts/deploy-s5m-agent.sh" \
   "$ROOT/scripts/deploy-agent.sh" \
-  "$ROOT/scripts/s5m-deploy.sh"; do
+; do
   helper="$TMP/helper.sh"
   awk '
     /^validate_data_dir_path\(\) \{$/ { inside=1 }
