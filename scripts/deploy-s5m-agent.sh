@@ -33,7 +33,7 @@ if [[ ! -f "${HELPER_FILE}" ]]; then
   SCRIPT_REF="${S5M_AGENT_SCRIPT_REF:-main}"
   if [[ ! "${SCRIPT_REF}" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ||
         "${SCRIPT_REF}" == *..* || "${SCRIPT_REF}" == */ || "${SCRIPT_REF}" == *//* ]]; then
-    printf '[S5M-Agent][ERROR] S5M_SCRIPT_REF 格式不安全：%s\\n' "${SCRIPT_REF}" >&2
+    printf '[S5M-Agent][ERROR] S5M_AGENT_SCRIPT_REF 格式不安全：%s\\n' "${SCRIPT_REF}" >&2
     exit 1
   fi
   install -d -m 0755 -- "${HELPER_DIR}" || {
