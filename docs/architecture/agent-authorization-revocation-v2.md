@@ -7,7 +7,7 @@ This document is the single protocol source of truth. The Agent repository must 
 
 ## 1. Responsibility boundary
 
-- **Master control plane** owns Agent identity records, proxy grants, authorization revisions, revoke epochs, revocation outbox and leases, recovery-ticket records, Apply transactions, and one-time Fence-clear authorization records.
+- **Master control plane** owns Agent identity records, proxy grants, authorization revisions, revoke epochs, revocation outbox and leases, Apply transactions, and one-time Fence-clear authorization records.
 - **Agent execution plane** owns its locally persisted stable identity, event validation, durable Fence state, data-plane shutdown/isolation, isolation evidence, and consumption of a valid Fence-clear authorization.
 - **Shared contract** is limited to wire schemas, version negotiation, compatibility fixtures, and conformance tests. Neither repository may copy the other's production business implementation.
 - Master CI must not become the source or publisher of Agent runtime images. Agent CI may compile a compatibility fixture only; it must not ship a second Master control plane.
@@ -95,7 +95,9 @@ The probe set is explicit for SmartDNS, No-SmartDNS and RouterOS. A capability n
 - An expired lease may be reclaimed with a new lease token; an old token cannot ACK a new lease.
 - Duplicate event delivery is idempotent and must return the same durable Fence state.
 - Older events cannot overwrite newer Fence state.
-- Recovery-ticket poll/ACK is a delivery-continuity mechanism only and cannot reauthorize or clear a Fence.
+- The Agent's operational control-plane credential remains valid while a grant revocation is pending. Revoking a proxy grant must not delete or disable the Agent identity credential needed to receive the event and return its isolation receipt.
+- The control channel remains available in Locked state for heartbeat, receipt replay and a higher-generation repair.
+- Do not add a separate recovery bearer, recovery-ticket database, recovery polling endpoint or second transport. Offline delivery is handled by the existing authenticated control channel and durable Outbox retry.
 - A stale Apply may not activate a revoked grant set or clear any Fence.
 
 ## 8. Required paired acceptance
