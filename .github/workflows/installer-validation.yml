@@ -377,7 +377,7 @@ jobs:
       - name: Verify Compose image reference overrides
         run: bash scripts/tests/compose-image-overrides.sh
 
-      - name: Verify manual Agent upgrade and rollback documentation
+      - name: Verify Agent canonical deployment ownership and compatibility wrappers
         run: bash scripts/tests/agent-upgrade-doc-safety.sh
 
       - name: Test Mihomo release resolver and verified downloader
