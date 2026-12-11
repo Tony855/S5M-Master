@@ -1,9 +1,9 @@
 # S5M 双仓库精简架构重构方案
 
-- 状态：架构基线 / 待评审，尚未代表代码已重构
+- 状态：用户已确认的唯一重构基线；本文件约束后续实施，不代表全部代码已重构
 - 适用仓库：`Tony855/S5M-Master`、`Tony855/S5M-Agent-SmartDNS`
 - 明确排除：`Tony855/S5M-Server` 仓库；不得对该仓库执行读取、写入、PR、CI、发布或部署操作
-- 基线：Master main `1aa4c97424e4b23f21df7beebb1ec585f6f0116c`；Agent main `fdd5e98b31a3636fa89e2373cf94cf850f4d7b86`
+- 冻结基线（2026-12-11）：Master main `99724b541a48e94ded43e04a64333be5e5800aae`（337 files）；Agent main `5b1ffe40de14424a08d4d375dad1fd600bb95981`（340 files）
 - 目标：职责单一、最少组件、一个功能只有一个权威实现；先收敛边界，再删除重复代码
 
 ## 1. 最终架构决策
@@ -18,7 +18,7 @@
 
 ## 2. 当前架构审计发现
 
-当前两个 main 的 Git tree 均为 344 个文件，且都包含 `server/`、`s5m-agent/`、`scripts/`、`.github/workflows/`。两边都存在服务端和 Agent 运行时代码，边界与 README 所描述的职责并不完全一致。
+冻结基线时 Master main 为 337 个文件，Agent main 为 340 个文件；两边仍包含 `server/`、`s5m-agent/`、`scripts/`、`.github/workflows/`。两边都存在服务端和 Agent 运行时代码，边界与目标职责仍不一致。
 
 已确认的重复/交叉位置：
 - `server/internal/app/agent_websocket.go`
@@ -165,10 +165,10 @@ Agent 仓库不再保留 Master 的 `server/`、Master 数据库迁移/Store、�
 ## 11. 分阶段重构顺序
 
 ### Phase 0 — 冻结基线与盘点
-- 记录两边 main SHA、文件清单、镜像名、工作流、API 路由和数据库迁移。
-- 逐个路径建立唯一所有者清单。
-- 确认所有当前调用方和构建依赖。
-- 不删除代码，不改运行行为。
+- 已冻结两边 main SHA 和 Git tree 文件数（见文件头）；旧基线 SHA 已废弃。
+- 已盘点双仓主要重复目录、CI 工作流和镜像/部署职责；完整 API 路由与数据库迁移所有权清单仍需在 Phase 0 收尾。
+- 逐个路径建立唯一所有者清单，并确认当前调用方和构建依赖。
+- 本阶段不删除运行时代码、不改变运行行为；CI 所有权迁移仅在基线记录完成后进入 Phase 1。
 
 ### Phase 1 — 先拆 CI 和发布责任
 - Master workflow 只验证/发布 Master。
