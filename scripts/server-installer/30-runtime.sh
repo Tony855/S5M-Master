@@ -172,16 +172,6 @@ MIHOMO_SERVICE_EOF
 # source/main.go 使用 go:embed 将 web 资源编入二进制，运行时不需要源码或前端文件。
 BUILD_DIR="$(mktemp -d "$INSTALL_TMP_DIR/build.XXXXXX")"
 cp -a "$SRC/." "$BUILD_DIR/"
-# Go regression tests read the Agent's canonical default YAML files using
-# ../../../s5m-agent paths relative to server/internal/app. Recreate that
-# repository-relative layout in the private installer scratch directory.
-if [[ ! -d "$ROOT/s5m-agent" ]]; then
-  echo "❌ 缺少完整测试所需的 s5m-agent 配置目录：$ROOT/s5m-agent" >&2
-  rollback_install "Go 测试资源目录缺失"
-  exit 1
-fi
-cp -a "$ROOT/s5m-agent" "$INSTALL_TMP_DIR/s5m-agent"
-
 # Use function positional parameters for every Go build setting. The installer
 # sources phases into one Bash process and enables strict nounset; positional
 # parameters cannot be invalidated by ambient variables or shell startup hooks.
