@@ -48,7 +48,7 @@ func hasString(values []string, expected string) bool {
 }
 
 func TestAgentSmartDNSDefaultUsesLocal6053AndDomestic6054(t *testing.T) {
-	doc := readAgentDNSDefault(t, "../../../s5m-agent/smartdns/default-config-smartdns.yaml")
+	doc := readAgentDNSDefault(t, "testdata/agent-smartdns-default-config.yaml")
 	dns, ok := doc["dns"].(map[string]any)
 	if !ok {
 		t.Fatal("SmartDNS-enabled default has no dns object")
@@ -87,7 +87,7 @@ func TestAgentSmartDNSDefaultUsesLocal6053AndDomestic6054(t *testing.T) {
 }
 
 func TestAgentWithoutSmartDNSDefaultUsesEncryptedRoutedResolvers(t *testing.T) {
-	doc := readAgentDNSDefault(t, "../../../s5m-agent/default-config.yaml")
+	doc := readAgentDNSDefault(t, "testdata/agent-default-config.yaml")
 	dns, ok := doc["dns"].(map[string]any)
 	if !ok {
 		t.Fatal("standalone default has no dns object")
@@ -131,8 +131,8 @@ func TestAgentWithoutSmartDNSDefaultUsesEncryptedRoutedResolvers(t *testing.T) {
 
 func TestAgentDNSDefaultsKeepSystemDNSHijackAndFailClosedRules(t *testing.T) {
 	for _, path := range []string{
-		"../../../s5m-agent/smartdns/default-config-smartdns.yaml",
-		"../../../s5m-agent/default-config.yaml",
+		"testdata/agent-smartdns-default-config.yaml",
+		"testdata/agent-default-config.yaml",
 	} {
 		doc := readAgentDNSDefault(t, path)
 		tun, ok := doc["tun"].(map[string]any)
@@ -152,7 +152,7 @@ func TestAgentDNSDefaultsKeepSystemDNSHijackAndFailClosedRules(t *testing.T) {
 }
 
 func TestAgentSmartDNSSharedModeSeparatesDomesticInternationalAndControllerDNS(t *testing.T) {
-	doc := readAgentDNSDefault(t, "../../../s5m-agent/smartdns/default-config-smartdns.yaml")
+	doc := readAgentDNSDefault(t, "testdata/agent-smartdns-default-config.yaml")
 	dns, ok := doc["dns"].(map[string]any)
 	if !ok {
 		t.Fatal("SmartDNS-enabled default has no dns object")

@@ -60,7 +60,7 @@ sed -e 's/enhanced-mode: fake-ip/enhanced-mode: redir-host/' \
   -e 's|IP-CIDR,223.6.6.6/32,DIRECT,no-resolve|IP-CIDR,198.51.100.2/32,DIRECT,no-resolve|' \
   -e 's/secret: __S5M_GENERATED_SECRET__/secret: "s5m-shared-lab-secret"/' \
   -e '/^tun:/,/^[^ ]/ s/  enable: true/  enable: false/' \
-  "$ROOT/../../../s5m-agent/smartdns/default-config-smartdns.yaml" > "$MIHOMO_CONFIG"
+  "$ROOT/../../../server/internal/app/testdata/agent-smartdns-default-config.yaml" > "$MIHOMO_CONFIG"
 # Keep the real production geosite:cn key and add a deterministic private
 # suffix alongside it. The latter remains useful for fault-injection cases;
 # it must never replace coverage of the actual Mihomo geosite database.

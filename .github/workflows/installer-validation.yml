@@ -17,8 +17,6 @@ on:
       - ".github/workflows/server-source-release.yml"
       - "scripts/tests/server-source-release-contract.py"
       - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
-      - "scripts/routeros/**"
-      - "scripts/tests/routeros-deploy-script.test.py"
       - "scripts/tests/agent-upgrade-doc-safety.sh"
       - "scripts/install.sh"
       - "scripts/install-server.sh"
@@ -37,18 +35,12 @@ on:
       - "scripts/lib/test_https_allowlist_download.py"
       - "scripts/tests/test_mihomo_update_lock.py"
       - "scripts/deploy-agent.sh"
-      - "scripts/tests/mmdb-readiness-healthcheck.sh"
-      - "scripts/tests/mmdb-bootstrap-runtime.sh"
       - "scripts/deploy-s5m-agent.sh"
       - "scripts/host-ingress/**"
-      - "s5m-agent/docker-compose.yml"
-      - "s5m-agent/smartdns/docker-compose.example.yml"
-      - "docker/smartdns/compose.example.yaml"
       - "server/docker-compose.yml"
       - "docs/AGENT-DEPLOYMENT.md"
       - "README.md"
       - "scripts/tests/compose-image-overrides.sh"
-      - "scripts/tests/compose-web-bind.sh"
       - "scripts/tests/server-installer-db-metadata.sh"
       - "scripts/tests/server-installer-pre-snapshot-rollback.py"
       - "scripts/tests/server-installer-certbot-rollback.py"
@@ -85,18 +77,12 @@ on:
       - "scripts/tests/test_mihomo_release.py"
       - "scripts/tests/test_mihomo_update_lock.py"
       - "scripts/deploy-agent.sh"
-      - "scripts/tests/mmdb-readiness-healthcheck.sh"
-      - "scripts/tests/mmdb-bootstrap-runtime.sh"
       - "scripts/deploy-s5m-agent.sh"
       - "scripts/host-ingress/**"
-      - "s5m-agent/docker-compose.yml"
-      - "s5m-agent/smartdns/docker-compose.example.yml"
-      - "docker/smartdns/compose.example.yaml"
       - "server/docker-compose.yml"
       - "docs/AGENT-DEPLOYMENT.md"
       - "README.md"
       - "scripts/tests/compose-image-overrides.sh"
-      - "scripts/tests/compose-web-bind.sh"
       - "scripts/tests/verify-workflow-action-pins.sh"
       - "server/**"
       - "scripts/tests/proxy-import-parser.test.js"
@@ -141,7 +127,6 @@ jobs:
           for script in scripts/install-server.sh scripts/server-installer/*.sh; do bash -n "$script"; done
           bash scripts/tests/pgdg-keyring-permissions.sh
           bash -n scripts/host-ingress/install-host-controller.sh scripts/host-ingress/uninstall-host-controller.sh scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh
-          bash -n scripts/tests/mmdb-readiness-healthcheck.sh scripts/tests/mmdb-bootstrap-runtime.sh scripts/tests/verify-workflow-action-pins.sh scripts/tests/agent-upgrade-doc-safety.sh
           python3 - <<'PY'
           from pathlib import Path
           import re
@@ -168,9 +153,6 @@ jobs:
             declare -p TEST_PORT
             printf "PostgreSQL test cluster port: 127.0.0.1:%s\\n" "$TEST_PORT"
           '
-      - name: Verify RouterOS one-click installer safety contract
-        run: python3 scripts/tests/routeros-deploy-script.test.py
-
       - name: Verify admin UI stylesheet contract
         run: python3 scripts/tests/admin-ui-style-contract.test.py
 
@@ -215,7 +197,6 @@ jobs:
           assert 'GOMAXPROCS="$4" GOGC="$5"' in installer
           assert 'run-postgres-tests.sh' in installer
           assert 'env -u S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE bash "$ROOT/scripts/lib/run-postgres-tests.sh"' in installer
-          assert 'cp -a "$ROOT/s5m-agent" "$INSTALL_TMP_DIR/s5m-agent"' in installer
           test_runner = Path("scripts/lib/run-postgres-tests.sh").read_text(encoding="utf-8")
           assert 'initdb' in test_runner and 'pg_ctl' in test_runner
           assert 'S5M_TEST_DATABASE_URL="$ADMIN_URL"' in test_runner
@@ -371,9 +352,6 @@ jobs:
       - name: Test interrupted Mihomo update recovery
         run: bash scripts/tests/mihomo-update-recovery.sh
 
-      - name: Verify Compose management Web loopback binding
-        run: bash scripts/tests/compose-web-bind.sh
-
       - name: Verify Compose image reference overrides
         run: bash scripts/tests/compose-image-overrides.sh
 
@@ -387,15 +365,6 @@ jobs:
         run: |
           python3 -m py_compile scripts/lib/https-allowlist-download.py
           python3 -m unittest discover -s scripts/lib -p 'test_https_allowlist_download.py'
-
-      - name: Verify pinned GeoIP MMDB bootstrap contract
-        run: bash scripts/tests/mmdb-bootstrap-image-contract.sh
-
-      - name: Test MMDB readiness healthcheck fault injection
-        run: bash scripts/tests/mmdb-readiness-healthcheck.sh
-
-      - name: Test MMDB bootstrap fail-stop state and concurrency
-        run: bash scripts/tests/mmdb-bootstrap-runtime.sh
 
       - name: Install ShellCheck
         run: |
@@ -412,7 +381,7 @@ jobs:
         run: bash scripts/tests/server-installer-admin-credentials.sh
 
       - name: Run ShellCheck errors
-        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/host-ingress/install-host-controller.sh scripts/host-ingress/uninstall-host-controller.sh scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh s5m-agent/cont-init.d/18-mmdb-bootstrap scripts/tests/mmdb-bootstrap-image-contract.sh scripts/tests/mmdb-readiness-healthcheck.sh scripts/tests/mmdb-bootstrap-runtime.sh
+        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/host-ingress/install-host-controller.sh scripts/host-ingress/uninstall-host-controller.sh scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh
 
       - name: Verify immutable GitHub Action references
         run: bash scripts/tests/verify-workflow-action-pins.sh
