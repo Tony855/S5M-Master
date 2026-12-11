@@ -120,71 +120,27 @@ sudo systemctl status certbot.timer --no-pager
 
 ## 3. Agent 节点部署（Docker）
 
-### 3.1 前置检查
+Agent 是独立执行平面；部署实现、镜像身份校验、数据目录安全、FULL_RESET 和 fail-stop 生命周期均由 **Tony855/S5M-Agent-SmartDNS** 唯一维护。本仓库只保留兼容入口，不再维护 Agent 部署逻辑或 Agent runtime 测试副本。
 
-在每个节点执行：
+在 Agent 节点安装 Docker Engine 后，优先阅读 Agent 仓库的规范手册：
 
-```bash
-uname -m
-docker version
-docker info
-test -c /dev/net/tun && echo "TUN device available"
-```
+- [Agent 安装与部署运行手册](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/docs/INSTALL_DEPLOY_RUNBOOK_CN.md)
+- [Agent 部署参数与安全约束](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/docs/AGENT-DEPLOYMENT.md)
+- [Agent 部署生命周期与 fail-stop 合同](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/s5m-agent/docs/DEPLOYMENT-LIFECYCLE.md)
 
-架构映射：`x86_64 → linux/amd64`，`aarch64 → linux/arm64`。确认设备有足够内存、磁盘空间和可写持久化目录。启用 TUN 时，宿主机必须提供 `/dev/net/tun`。
-
-### 3.2 使用仓库部署脚本（推荐）
-
-在 Agent 节点安装 Docker Engine 后，下载本仓库部署脚本：
+为兼容旧运维命令，本仓库仍提供两个轻量入口；它们只从 Agent canonical repository 下载并执行对应脚本，不包含部署业务逻辑：
 
 ```bash
-sudo curl -fsSL https://raw.githubusercontent.com/Tony855/S5M-Master/main/scripts/deploy-agent.sh -o /usr/local/sbin/s5m-agent-deploy
-sudo chmod 0755 /usr/local/sbin/s5m-agent-deploy
-sudo /usr/local/sbin/s5m-agent-deploy
+# 在线部署入口；生产环境应固定到已验证的 Agent commit SHA 或 tag
+sudo S5M_AGENT_SCRIPT_REF=<verified-agent-ref> bash -c \
+  'curl -fsSL https://raw.githubusercontent.com/Tony855/S5M-Master/main/scripts/deploy-agent.sh -o /usr/local/sbin/s5m-agent-deploy && chmod 0755 /usr/local/sbin/s5m-agent-deploy'
+sudo S5M_AGENT_SCRIPT_REF=<verified-agent-ref> /usr/local/sbin/s5m-agent-deploy
+
+# 交互式管理入口
+sudo S5M_SCRIPT_REF=<verified-agent-ref> bash scripts/deploy-s5m-agent.sh
 ```
 
-首次运行会创建配置文件 `/etc/default/s5m-agent-smartdns`，并使用配置中的官方镜像引用部署容器。请先检查配置，再按发布流程选择已验证的正式版本标签：
-
-```bash
-sudoedit /etc/default/s5m-agent-smartdns
-sudo /usr/local/sbin/s5m-agent-deploy
-```
-
-默认配置的关键项：
-
-| 变量 | 默认/说明 |
-|---|---|
-| `IMAGE` | `ghcr.io/tony855/s5m-master-agent-smartdns:latest`（部署脚本初始默认值）；首次部署前应改为已验证的正式版本标签 |
-| `CONTAINER_NAME` | `s5m-agent` |
-| `WEB_BIND_IP` | `0.0.0.0`，注册页面监听所有宿主机网络接口 |
-| `WEB_PORT` | `80`；首次注册期间必须保持大于 `0` |
-| `PROXY_PORT` | `0`，默认不发布 7890 |
-| `DNS_PORT` | 必须为 `0`；当前 SmartDNS 仅监听容器回环 |
-| `DATA_DIR` | `/opt/s5m-agent/data`，必须持久化；与主控数据库目录分开 |
-| `ENABLE_TUN` | `1`；启用时需要 NET_ADMIN 与 `/dev/net/tun` |
-| `PULL_IMAGE` | `1`，部署前拉取所选镜像 |
-
-部署脚本会校验镜像 OCI 来源/版本元数据，并在替换容器前解析不可变 Image ID。**普通安装/升级默认保留现有 `DATA_DIR`、主控绑定配置和运行状态**；新容器通过启动、业务 readiness 与已启用的 ingress 验收后，才清理旧容器回滚副本。只有明确执行完整重置时才会暂存旧 `DATA_DIR` 并创建空目录：设置 `WIPE_DATA=1`（或 `FULL_RESET=true`），同时提供精确确认值 `CONFIRM_DATA_WIPE=DELETE:<DATA_DIR>`；重置成功前保留旧数据备份，候选部署失败时恢复旧数据和旧容器。完整重置会清除原有 Agent 绑定配置，之后需要重新绑定主控。执行完整重置前请先备份需要保留的数据。不要绕过镜像身份校验，也不要手工先删除旧容器。
-
-如需使用无 SmartDNS 版本，请只选择该仓库对应的官方无 SmartDNS 镜像，并保持 SmartDNS 专属功能关闭。以下为部署脚本的可变默认标签，生产环境应替换为已验证的正式版本标签或 digest：
-`ghcr.io/tony855/s5m-master-agent-no-smartdns:latest`。
-
-### 3.3 管理页面访问
-
-新部署注册页面默认绑定 `0.0.0.0:80`，首次安装后可直接在浏览器打开 `http://AGENT_HOST:80/` 完成主控绑定。该地址监听所有宿主机网络接口；必须通过主机/上游防火墙限制可信管理来源，禁止将注册页面无保护地暴露给不可信公网。
-
-### 3.4 验证
-
-```bash
-sudo docker ps --filter name=s5m-agent
-sudo docker logs --tail 200 s5m-agent
-sudo docker inspect s5m-agent --format '{{json .State.Health}}'
-sudo docker exec s5m-agent /usr/local/bin/mihomo -v
-curl -fsS http://127.0.0.1:80/api/machine-id
-curl -fsS http://127.0.0.1:80/api/hostname
-```
-
-未绑定主控期间容器应保持 running，Docker 健康状态为 `unhealthy` 属于预期，注册页面仍可访问；完成绑定后，只有代理路由、SmartDNS 配置和完整 DNS 探测全部通过，健康状态才应转为 `healthy`。机器 ID/主机名接口应返回有效数据；这不代表 LAN DNS ingress 已启用。
+不设置 ref 时入口默认使用 Agent 仓库 main，仅适用于开发/临时验证。生产环境必须固定完整 commit SHA 或已验证 tag。不要将 Master 的历史镜像标签、部署配置或旧版回滚说明用于当前 Agent。具体参数、数据保留和故障处理以 Agent 仓库上述规范文档为准。
 
 ## 4. Agent 与主控绑定
 
@@ -201,7 +157,7 @@ curl -fsS http://127.0.0.1:80/api/hostname
 ### 升级前备份
 
 - 主控：使用 PostgreSQL 原生 custom-format 备份，另行备份环境配置、主控 Mihomo 配置及证书配置。
-- Agent：备份 `/opt/s5m-agent/data`（即部署配置中的 DATA_DIR），并记录当前镜像引用。
+- Agent：按 Agent 仓库规范手册备份其持久化数据目录，并记录当前镜像 digest 和部署 ref。
 
 示例（先确认环境文件中的数据库 URL 变量名及本机 PostgreSQL 权限）：
 
@@ -213,11 +169,11 @@ sudo tar -czf /var/backups/s5m/agent-data-$(date +%F-%H%M).tar.gz -C "$(dirname 
 
 ### 升级与失败处理原则
 
-- 通过 `/usr/local/sbin/s5m-agent-deploy` 更新；脚本先校验镜像身份、固定 Image ID，再停止并移除现有容器。
-- 普通升级保留现有 `DATA_DIR`；明确执行 FULL_RESET 时，脚本将旧数据目录保留为带时间戳的独立备份，不自动恢复或删除。
+- Agent 升级由 Agent 仓库 canonical deployer 负责；Master 不再实现或维护 Agent 容器升级逻辑。
+- 普通升级、显式 FULL_RESET、永久备份及失败即停止行为，以 Agent 仓库的部署生命周期合同为准。
 - 候选容器启动、业务健康检查或 routed ingress 验收失败时，立即停止部署流程；不自动恢复旧容器、旧配置或旧数据。
-- 失败现场保留候选容器（如已创建）、容器日志及 FULL_RESET 数据备份，供人工诊断和人工决定后续处理。
-- 容器失败后不得将旧容器重新接回新配置或新数据目录；需要人工核对数据与镜像兼容性后再决定下一步。
+- Agent 部署失败后保留候选现场和诊断信息；不自动恢复旧容器、旧配置或旧数据。
+- 失败处理必须遵循 Agent 仓库 fail-stop 合同，由人工诊断并使用更高 generation 的修复配置。
 - 主控升级后检查 systemd 状态、健康接口、数据库迁移日志，再确认 Agent 心跳与配置下发。
 
 ## 6. 发布与镜像来源
@@ -249,7 +205,7 @@ sudo tar -czf /var/backups/s5m/agent-data-$(date +%F-%H%M).tar.gz -C "$(dirname 
 - [ ] 8088 未发布；7890 未意外暴露；DNS_PORT=0。
 - [ ] TUN 配置与容器 NET_ADMIN、/dev/net/tun 权限一致。
 - [ ] 节点绑定后心跳、配置下发和状态上报均正常。
-- [ ] 已记录当前镜像版本、digest、备份位置及回滚步骤。
+- [ ] 已记录当前 Agent 镜像版本、digest、部署 ref 和数据备份位置；不得依赖自动回滚。
 
 ## 9. 相关文档
 
