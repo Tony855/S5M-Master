@@ -603,7 +603,7 @@ def _provision_locked(cfg, previous_container=None):
             try:
                 run(["docker", "network", "disconnect", cfg["network"], cfg["container"]], check=False)
                 if cfg["network"] in container_networks(cfg["container"]):
-                    raise LifecycleError("new endpoint remains attached after rollback disconnect")
+                    raise LifecycleError("new candidate endpoint remains attached after fail-stop cleanup")
             except Exception as cleanup_error:
                 cleanup_errors.append(f"new endpoint detach failed: {cleanup_error}")
         # Fail-stop handoff: detach any candidate endpoint for fail-closed
