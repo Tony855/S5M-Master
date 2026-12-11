@@ -57,18 +57,7 @@ func (a *App) sendAgentWSAuthorizationRevocation(conn *websocket.Conn, machineCo
 
 // ackAgentWSAuthorizationRevocation accepts only the lease-bound proof emitted
 // after the Agent has durably fenced authorization and verified process stop.
-func (a *App) ackAgentWSAuthorizationRevocation(machineCode string, msg agentWSMessage) error {
-	if strings.TrimSpace(msg.ID) == "" || strings.TrimSpace(msg.RevocationEventID) == "" ||
-		strings.TrimSpace(msg.RevocationAgentID) == "" || msg.RevokeEpoch < 1 ||
-		msg.AuthorizationRevision < 1 || !msg.Isolated ||
-		strings.TrimSpace(msg.RevocationLeaseToken) == "" {
-		return fmt.Errorf("Agent 撤权隔离 ACK 字段无效")
-	}
-	if msg.ID != "revoke-ack-"+msg.RevocationEventID {
-		return fmt.Errorf("Agent 撤权隔离 ACK request ID 与 event ID 不匹配")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+func agentAuthorizationRevocationReceiptFromWSMessage(machineCode string, msg agentWSMessage) (string, AgentAuthorizationRevocationReceipt, error) {
 	receipt := AgentAuthorizationRevocationReceipt{
 		EventID: msg.RevocationEventID,
 		AgentID: msg.RevocationAgentID,
@@ -78,7 +67,27 @@ func (a *App) ackAgentWSAuthorizationRevocation(machineCode string, msg agentWSM
 		Isolated: msg.Isolated,
 		IsolationSHA256: msg.IsolationSHA256,
 	}
-	if err := a.store.AcknowledgeAgentAuthorizationRevocation(ctx, msg.RevocationLeaseToken, receipt); err != nil {
+	if strings.TrimSpace(msg.ID) == "" || strings.TrimSpace(receipt.EventID) == "" ||
+		strings.TrimSpace(receipt.AgentID) == "" || receipt.RevokeEpoch < 1 ||
+		receipt.AuthorizationRevision < 1 || !receipt.Isolated ||
+		strings.TrimSpace(msg.RevocationLeaseToken) == "" {
+		return "", AgentAuthorizationRevocationReceipt{}, fmt.Errorf("Agent 撤权隔离 ACK 字段无效")
+	}
+	if msg.ID != "revoke-ack-"+receipt.EventID {
+		return "", AgentAuthorizationRevocationReceipt{}, fmt.Errorf("Agent 撤权隔离 ACK request ID 与 event ID 不匹配")
+	}
+	if err := validateAgentAuthorizationRevocationReceipt(receipt); err != nil {
+		return "", AgentAuthorizationRevocationReceipt{}, err
+	}
+	return msg.RevocationLeaseToken, receipt, nil
+}
+
+func (a *App) ackAgentWSAuthorizationRevocation(machineCode string, msg agentWSMessage) error {
+	leaseToken, receipt, err := agentAuthorizationRevocationReceiptFromWSMessage(machineCode, msg)
+	if err != nil { return err }
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := a.store.AcknowledgeAgentAuthorizationRevocation(ctx, leaseToken, receipt); err != nil {
 		return fmt.Errorf("持久化 Agent 撤权隔离证明失败: %w", err)
 	}
 	return nil
