@@ -1364,8 +1364,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 				if err := writeAgentWSJSON(conn, machineCode, map[string]any{"type":"config.acknowledged","id":msg.ID,"config_generation":msg.ConfigGeneration,"ok":true}); err != nil { return }
 			} else if msg.Type == "config.activated" {
 				if err := writeAgentWSJSON(conn, machineCode, map[string]any{"type":"config.activated.acknowledged","id":msg.ID,"config_generation":msg.ConfigGeneration,"ok":true}); err != nil { return }
-			}
-			else if msg.Type == "authorization_revocation.ack" {
+			} else if msg.Type == "authorization_revocation.ack" {
 				if err := writeAgentWSJSON(conn, machineCode, map[string]any{"type":"authorization_revocation.acknowledged","id":msg.ID,"event_id":msg.RevocationEventID,"revoke_epoch":msg.RevokeEpoch,"ok":true}); err != nil { return }
 			}
 			continue
