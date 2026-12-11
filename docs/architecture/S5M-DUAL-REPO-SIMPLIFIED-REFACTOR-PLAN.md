@@ -1088,3 +1088,25 @@ No production deployment, GHCR publication, or formal release was performed. The
 - Only `Tony855/S5M-Master` and `Tony855/S5M-Agent-SmartDNS` are in scope. The independent `Tony855/S5M-Server` repository remains completely out of scope.
 
 - Agent #472 first exact-head Go run exposed two test-fixture expectation errors: the receipt hash reads the controller payload file (not the Mihomo runtime file). The fixture assertions and committed-candidate inputs were corrected in commit `c2a91bf7adb0504d3c1caed1e666314ed2f62b2c`; rerun status at this log update: Installer Validation, routing-plan validation, and SmartDNS per-client validation success; No-SmartDNS AMD64/ARM64 runtime and SmartDNS/RouterOS image/runtime checks still in progress. No merge until all required checks on the latest head pass.
+
+## Implementation progress log — 2026-12-11 (Phase 3 receipt queue merged)
+
+### Exact-head verification and merge results
+
+- Agent PR #472 passed all exact-head required checks at `c2a91bf7adb0504d3c1caed1e666314ed2f62b2c`: Installer Validation; routing-plan validation; SmartDNS per-client validation; No-SmartDNS AMD64/ARM64 build and runtime smoke; SmartDNS image/runtime; RouterOS AMD64/ARM64 image builds and runtime checks. GHCR publication jobs were skipped as intended.
+- Agent PR #472 squash-merged after exact-head validation. Merge commit: `4b8640d6fe54df37de5e67b5f760435a7843e8bc`.
+- Master PR #416 passed exact-head PostgreSQL 17 test-runner and native Master installer validation at `dab3151d06a71242810744395ac7b46dfcd2c812`.
+- Master PR #416 squash-merged after Agent receipt semantics were confirmed. Merge commit: `bf15d008071f37b739daa6b484834b0a24d0ded6`.
+- The interrupted Apply receipt and immutable terminal ACK test batch is merged in both repositories. These changes do not yet prove full data-plane isolation in all three Agent variants.
+
+### Next Phase 3 batch
+
+- Implement explicit Locked data-plane isolation for Linux SmartDNS, Linux No-SmartDNS and RouterOS while retaining the Agent control-plane reconnect/diagnostic path.
+- Add fault-injection tests for Locked startup, live transition to Locked, service/port/TUN/route isolation evidence, and higher-generation authorized repair.
+- Audit revocation revision/epoch/event identity and fence-clearing semantics alongside Apply lifecycle; do not let an ordinary Apply or heartbeat clear a revocation fence.
+- Keep Phase 4 transaction rollback removal blocked until Phase 3 state-machine, ACK retry, Locked isolation and three-variant compatibility tests pass.
+
+### Scope and safety
+
+- No production deployment, GHCR publication or formal Release was performed. Physical hardware/LAN verification remains intentionally skipped.
+- Only `Tony855/S5M-Master` and `Tony855/S5M-Agent-SmartDNS` are in scope. The independent `Tony855/S5M-Server` repository remains completely excluded.
