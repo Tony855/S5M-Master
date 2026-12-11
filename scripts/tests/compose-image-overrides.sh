@@ -21,7 +21,8 @@ assert_image_override "server/docker-compose.yml" "MIHOMO_IMAGE" "metacubex/miho
 grep -Fq 'S5M_AGENT_IMAGE' docs/AGENT-DEPLOYMENT.md
 grep -Fq 'SMARTDNS_IMAGE' docs/AGENT-DEPLOYMENT.md
 grep -Fq 'MIHOMO_IMAGE' docs/AGENT-DEPLOYMENT.md
-grep -Fq 'IMAGE_NAME: ghcr.io/tony855/s5m-master-smartdns' .github/workflows/smartdns-image.yml
+# Agent image publication and provenance are validated in Tony855/S5M-Agent-SmartDNS.
+# Master keeps only deployment Compose defaults and operator-facing guidance.
 grep -Fq 'ghcr.io/tony855/s5m-master-smartdns:latest' docker/smartdns/compose.example.yaml
 if grep -R -n -E 'ghcr.io/tony855/(s5m-smartdns|smartdns)(:|@)' docker/smartdns; then
   echo 'legacy/colliding standalone SmartDNS image name found in S5M-Master' >&2
