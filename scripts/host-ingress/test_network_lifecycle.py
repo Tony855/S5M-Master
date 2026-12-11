@@ -259,7 +259,7 @@ class NetworkSafetyTests(unittest.TestCase):
 
     def test_handoff_accepts_only_stopped_previous_endpoint(self):
         cfg = self.write_config()
-        previous_name = "s5m-agent.rollback.123"
+        previous_name = "s5m-agent.previous.123"
         net = {"Containers": {"old-id": {"Name": previous_name}}}
         with patch.object(nl, "inspect_container", return_value=self.previous_container(cfg)), \
              patch.object(nl, "validate_dns_port_bindings") as validate_ports:
@@ -404,8 +404,8 @@ class NetworkSafetyTests(unittest.TestCase):
         new_connect_event = next(i for i, event in enumerate(events) if event[0] == "command" and event[1][:3] == ["docker", "network", "connect"] and event[1][-1] == "s5m-agent")
         self.assertLess(invalidate_event, old_detach_event)
         self.assertLess(old_detach_event, new_connect_event)
-        restored = [args for args in calls if args[:3] == ["docker", "network", "connect"] and args[-1] == "s5m-agent.rollback.123"]
-        self.assertEqual(restored, [])
+        reattach_calls = [args for args in calls if args[:3] == ["docker", "network", "connect"] and args[-1] == "s5m-agent.rollback.123"]
+        self.assertEqual(reattach_calls, [])
 
     def write_config(self):
         td=tempfile.TemporaryDirectory()
