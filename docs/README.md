@@ -22,7 +22,7 @@
 | [WebSocket 迁移记录](AGENT_WEBSOCKET_MIGRATION_CN.md) | 历史迁移设计；当前协议以 API 契约和 main 实现为准 |
 | [SmartDNS / Mihomo 集成](SmartDNS-Mihomo-Integration-CN.md) | SmartDNS 可选缓存、Mihomo DNS 路由与故障边界 |
 | [per-client DNS ingress ADR](SMARTDNS-PER-CLIENT-DNS-INGRESS-ADR-CN.md) | 架构决策与实验记录；物理 LAN 验收仍需单独确认 |
-| [宿主机 ingress attestation](SMARTDNS-INGRESS-HOST-ATTESTATION-CN.md) | ingress 证明合同、生命周期和现场验收要求 |
+| [宿主机 ingress attestation](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/docs/SMARTDNS-INGRESS-HOST-ATTESTATION-CN.md) | Agent 执行面 ingress 证明合同、生命周期和现场验收要求 |
 | [PostgreSQL-only 架构](architecture/postgresql-only-refactor.md) | PostgreSQL 17 唯一数据库、产品隔离和迁移门槛 |
 | [服务端 PostgreSQL 说明](../server/POSTGRESQL.md) | 数据库角色、迁移、备份/恢复的实现细节 |
 
