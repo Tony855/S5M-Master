@@ -32,7 +32,6 @@
 |---|---|
 | [Agent 构建矩阵](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/docs/S5M_AGENT_BUILD_MATRIX_CN.md) | Agent Linux / RouterOS 产物和架构 |
 | [SmartDNS 组合镜像](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/s5m-agent/smartdns/README.md) | Agent + Mihomo + SmartDNS canonical image |
-| [Docker SmartDNS 说明](../docker/smartdns/README.md) | SmartDNS 镜像/Compose 说明 |
 | [Admin UI 重构基线](ADMIN_UI_REFACTOR_CN.md) | UI 维护原则和待办基线，不代表视觉验收已完成 |
 
 ## 4. ingress 工具与实验
