@@ -13,6 +13,9 @@ assert "INSTALL_DEPLOY_RUNBOOK_CN.md" in entry
 assert "Tony855/S5M-Agent-SmartDNS" in runbook
 assert "Agent canonical repository" in runbook
 assert "Tony855/S5M-Agent-SmartDNS" in reference
+assert "https://github.com/Tony855/S5M-Agent-SmartDNS/tree/main/scripts/host-ingress" in reference
+assert not Path("scripts/host-ingress").exists()
+assert not Path("scripts/lab/smartdns-dns-ingress").exists()
 for script, ref_var, remote_path in (
     (online, "S5M_AGENT_SCRIPT_REF", "scripts/deploy-agent.sh"),
     (manager, "S5M_SCRIPT_REF", "scripts/deploy-s5m-agent.sh"),
