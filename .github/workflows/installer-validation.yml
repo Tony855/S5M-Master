@@ -352,8 +352,6 @@ jobs:
       - name: Test interrupted Mihomo update recovery
         run: bash scripts/tests/mihomo-update-recovery.sh
 
-      - name: Verify Compose management Web loopback binding
-
       - name: Verify Compose image reference overrides
         run: bash scripts/tests/compose-image-overrides.sh
 
@@ -367,12 +365,6 @@ jobs:
         run: |
           python3 -m py_compile scripts/lib/https-allowlist-download.py
           python3 -m unittest discover -s scripts/lib -p 'test_https_allowlist_download.py'
-
-      - name: Verify pinned GeoIP MMDB bootstrap contract
-
-      - name: Test MMDB readiness healthcheck fault injection
-
-      - name: Test MMDB bootstrap fail-stop state and concurrency
 
       - name: Install ShellCheck
         run: |
@@ -389,6 +381,7 @@ jobs:
         run: bash scripts/tests/server-installer-admin-credentials.sh
 
       - name: Run ShellCheck errors
+        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/host-ingress/install-host-controller.sh scripts/host-ingress/uninstall-host-controller.sh scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh
 
       - name: Verify immutable GitHub Action references
         run: bash scripts/tests/verify-workflow-action-pins.sh
