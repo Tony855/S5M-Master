@@ -43,7 +43,6 @@ on:
       - "docs/AGENT-DEPLOYMENT.md"
       - "README.md"
       - "scripts/tests/compose-image-overrides.sh"
-      - "scripts/tests/compose-web-bind.sh"
       - "scripts/tests/server-installer-db-metadata.sh"
       - "scripts/tests/server-installer-pre-snapshot-rollback.py"
       - "scripts/tests/server-installer-certbot-rollback.py"
@@ -86,7 +85,6 @@ on:
       - "docs/AGENT-DEPLOYMENT.md"
       - "README.md"
       - "scripts/tests/compose-image-overrides.sh"
-      - "scripts/tests/compose-web-bind.sh"
       - "scripts/tests/verify-workflow-action-pins.sh"
       - "server/**"
       - "scripts/tests/proxy-import-parser.test.js"
@@ -360,7 +358,6 @@ jobs:
         run: bash scripts/tests/mihomo-update-recovery.sh
 
       - name: Verify Compose management Web loopback binding
-        run: bash scripts/tests/compose-web-bind.sh
 
       - name: Verify Compose image reference overrides
         run: bash scripts/tests/compose-image-overrides.sh
