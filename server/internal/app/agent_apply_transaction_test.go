@@ -124,7 +124,7 @@ func TestAgentApplyFailedAckClosesPendingTransaction(t *testing.T) {
 func TestAgentApplyFailedReceiptIsImmutableAndIdempotent(t *testing.T) {
 	app, machineCode, _ := websocketTestApp(t)
 	ctx := context.Background()
-	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "terminal-failed-receipt", "mixed-port: 7890\\n", "bind :6053\\n", "{}")
+	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "terminal-failed-receipt", "mixed-port: 7890\n", "bind :6053\n", "{}")
 	if err != nil { t.Fatal(err) }
 	const message = "interrupted apply; runtime locked; no automatic restore attempted"
 	ack := func(state, applied, smartDNS, disposition, detail string) error {
@@ -143,7 +143,7 @@ func TestAgentApplyFailedReceiptIsImmutableAndIdempotent(t *testing.T) {
 		terminal.Generation != snapshot.Generation || terminal.SHA256 != snapshot.SHA256 {
 		t.Fatalf("terminal failure receipt changed after replay/conflict attempts: %+v", terminal)
 	}
-	next, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "terminal-next-generation", "mixed-port: 7891\\n", "", "{}")
+	next, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "terminal-next-generation", "mixed-port: 7891\n", "", "{}")
 	if err != nil { t.Fatal(err) }
 	if next.Generation != snapshot.Generation+1 { t.Fatalf("next generation must advance beyond terminal failure: old=%d next=%d", snapshot.Generation, next.Generation) }
 }
