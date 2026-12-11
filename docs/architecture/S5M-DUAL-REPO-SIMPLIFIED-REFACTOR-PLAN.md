@@ -1077,7 +1077,7 @@ No production deployment, GHCR publication, or formal release was performed. The
 
 ### Phase 3 active queue
 
-- Agent PR #472 is open at exact head `ca0a570feb15bf39d96937e319119efb3c1c7dd6`: durable terminal receipt for interrupted `managed_pending` startup, persisted lifecycle lock reason, pending identity preservation, prepared/committed journal recovery disposition, and reconciliation of a Master-replayed `config.failed` receipt. Exact-head Agent CI is running; not merged.
+- Agent PR #472 is open at latest exact head `c2a91bf7adb0504d3c1caed1e666314ed2f62b2c`: durable terminal receipt for interrupted `managed_pending` startup, persisted lifecycle lock reason, pending identity preservation, prepared/committed journal recovery disposition, and reconciliation of a Master-replayed `config.failed` receipt. Exact-head Agent CI is running; not merged.
 - Master PR #416 is open at exact head `dab3151d06a71242810744395ac7b46dfcd2c812`: regression coverage for immutable/idempotent terminal failed Apply ACKs, rejection of conflicting disposition or late success, pending-queue closure, and monotonic next generation. Exact-head Installer Validation/PostgreSQL Go tests are queued; not merged.
 - These two PRs validate in parallel. Merge queue order is Agent #472 first, then Master #416 after Agent receipt semantics are confirmed; both require all exact-head required checks to pass and `mergeable=true`.
 - Next Phase 3 work after this batch: verify full crash/reconnect/ACK receipt state transitions and Locked command fencing across SmartDNS, No-SmartDNS and RouterOS. Phase 4 must not begin until Phase 3 state-machine and compatibility acceptance are complete.
@@ -1086,3 +1086,5 @@ No production deployment, GHCR publication, or formal release was performed. The
 
 - No production deployment, GHCR publication, or formal release was performed. Physical hardware/LAN verification remains skipped.
 - Only `Tony855/S5M-Master` and `Tony855/S5M-Agent-SmartDNS` are in scope. The independent `Tony855/S5M-Server` repository remains completely out of scope.
+
+- Agent #472 first exact-head Go run exposed two test-fixture expectation errors: the receipt hash reads the controller payload file (not the Mihomo runtime file). The fixture assertions and committed-candidate inputs were corrected in commit `c2a91bf7adb0504d3c1caed1e666314ed2f62b2c`; rerun status at this log update: Installer Validation, routing-plan validation, and SmartDNS per-client validation success; No-SmartDNS AMD64/ARM64 runtime and SmartDNS/RouterOS image/runtime checks still in progress. No merge until all required checks on the latest head pass.
