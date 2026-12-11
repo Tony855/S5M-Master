@@ -105,8 +105,6 @@ on:
       - "scripts/tests/image-identity.sh"
       - "scripts/tests/deploy-agent-dns-ingress-guard.sh"
       - "scripts/deploy-s5m-agent.sh"
-      - "scripts/lib/agent-image-export.sh"
-      - "scripts/tests/agent-image-export.sh"
       - "scripts/tests/deploy-agent-data-policy.sh"
       - "scripts/tests/deploy-s5m-agent-data-policy.sh"
       - "scripts/host-ingress/**"
