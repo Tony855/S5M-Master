@@ -1065,3 +1065,48 @@ No production deployment, GHCR publication, or formal release was performed. The
 - Master PR #415 is open and depends on Agent #471: removes the duplicate Master host-ingress runtime/tests, DNS ingress lab mirror and duplicate attestation document; updates docs to link to Agent canonical sources and removes Agent-only host-ingress CI. Exact-head Installer Validation is queued; not merged.
 - Phase 2 remains in progress until Agent #471 merges, Master #415 passes its exact-head checks and merges, and the resulting main branches are verified.
 - Hardware/physical LAN acceptance is intentionally skipped per instruction; CI is not represented as physical acceptance. No production deployment, GHCR publication, or formal release was performed. The separate `Tony855/S5M-Server` repository remains completely out of scope.
+
+
+## Implementation progress log — 2026-12-11 (Phase 2 closed; Phase 3 started)
+
+### Phase 2 close-out
+
+- Agent PR #471 merged as `4176c8e473c755c062508648378dfb6fa28f2dc5`. The 13 Master-only deterministic DNS ingress lab tools and Agent-owned SmartDNS fixture are now maintained in the Agent repository. Exact-head Agent validation, AMD64/ARM64 image/runtime checks and RouterOS AMD64/ARM64 builds passed; GHCR publication was skipped.
+- Master PR #415 merged as `3b73b891e402579b1161de1c6b4d4b612ee6c3c3`. Master-side Agent Host Ingress runtime/tests, duplicate DNS ingress lab tree and duplicate attestation document were removed. Master docs now link to Agent canonical sources.
+- Phase 2 source ownership and duplicate ingress cleanup is complete. Physical LAN/hardware acceptance remains intentionally skipped and is not claimed by CI.
+
+### Phase 3 active queue
+
+- Agent PR #472 is open at latest exact head `c2a91bf7adb0504d3c1caed1e666314ed2f62b2c`: durable terminal receipt for interrupted `managed_pending` startup, persisted lifecycle lock reason, pending identity preservation, prepared/committed journal recovery disposition, and reconciliation of a Master-replayed `config.failed` receipt. Exact-head Agent CI is running; not merged.
+- Master PR #416 is open at exact head `dab3151d06a71242810744395ac7b46dfcd2c812`: regression coverage for immutable/idempotent terminal failed Apply ACKs, rejection of conflicting disposition or late success, pending-queue closure, and monotonic next generation. Exact-head Installer Validation/PostgreSQL Go tests are queued; not merged.
+- These two PRs validate in parallel. Merge queue order is Agent #472 first, then Master #416 after Agent receipt semantics are confirmed; both require all exact-head required checks to pass and `mergeable=true`.
+- Next Phase 3 work after this batch: verify full crash/reconnect/ACK receipt state transitions and Locked command fencing across SmartDNS, No-SmartDNS and RouterOS. Phase 4 must not begin until Phase 3 state-machine and compatibility acceptance are complete.
+
+### Safety and release boundary
+
+- No production deployment, GHCR publication, or formal release was performed. Physical hardware/LAN verification remains skipped.
+- Only `Tony855/S5M-Master` and `Tony855/S5M-Agent-SmartDNS` are in scope. The independent `Tony855/S5M-Server` repository remains completely out of scope.
+
+- Agent #472 first exact-head Go run exposed two test-fixture expectation errors: the receipt hash reads the controller payload file (not the Mihomo runtime file). The fixture assertions and committed-candidate inputs were corrected in commit `c2a91bf7adb0504d3c1caed1e666314ed2f62b2c`; rerun status at this log update: Installer Validation, routing-plan validation, and SmartDNS per-client validation success; No-SmartDNS AMD64/ARM64 runtime and SmartDNS/RouterOS image/runtime checks still in progress. No merge until all required checks on the latest head pass.
+
+## Implementation progress log — 2026-12-11 (Phase 3 receipt queue merged)
+
+### Exact-head verification and merge results
+
+- Agent PR #472 passed all exact-head required checks at `c2a91bf7adb0504d3c1caed1e666314ed2f62b2c`: Installer Validation; routing-plan validation; SmartDNS per-client validation; No-SmartDNS AMD64/ARM64 build and runtime smoke; SmartDNS image/runtime; RouterOS AMD64/ARM64 image builds and runtime checks. GHCR publication jobs were skipped as intended.
+- Agent PR #472 squash-merged after exact-head validation. Merge commit: `4b8640d6fe54df37de5e67b5f760435a7843e8bc`.
+- Master PR #416 passed exact-head PostgreSQL 17 test-runner and native Master installer validation at `dab3151d06a71242810744395ac7b46dfcd2c812`.
+- Master PR #416 squash-merged after Agent receipt semantics were confirmed. Merge commit: `bf15d008071f37b739daa6b484834b0a24d0ded6`.
+- The interrupted Apply receipt and immutable terminal ACK test batch is merged in both repositories. These changes do not yet prove full data-plane isolation in all three Agent variants.
+
+### Next Phase 3 batch
+
+- Implement explicit Locked data-plane isolation for Linux SmartDNS, Linux No-SmartDNS and RouterOS while retaining the Agent control-plane reconnect/diagnostic path.
+- Add fault-injection tests for Locked startup, live transition to Locked, service/port/TUN/route isolation evidence, and higher-generation authorized repair.
+- Audit revocation revision/epoch/event identity and fence-clearing semantics alongside Apply lifecycle; do not let an ordinary Apply or heartbeat clear a revocation fence.
+- Keep Phase 4 transaction rollback removal blocked until Phase 3 state-machine, ACK retry, Locked isolation and three-variant compatibility tests pass.
+
+### Scope and safety
+
+- No production deployment, GHCR publication or formal Release was performed. Physical hardware/LAN verification remains intentionally skipped.
+- Only `Tony855/S5M-Master` and `Tony855/S5M-Agent-SmartDNS` are in scope. The independent `Tony855/S5M-Server` repository remains completely excluded.
