@@ -1033,3 +1033,26 @@ The current rough overall work-package estimate is 53%. This is not a file-count
 ### Scope restriction
 
 Only `Tony855/S5M-Master` and `Tony855/S5M-Agent-SmartDNS` are in scope for this work. Do not access or operate `Tony855/S5M-Server`.
+
+
+## Implementation progress log — 2026-12-11
+
+This log records implementation status without changing the frozen target architecture or Phase ordering.
+
+### Completed and merged
+
+- Master PR #413 (`0f54a9abcd772016a51dc20a12f668ebe22603e4`): Master deployment entrypoints became thin compatibility wrappers that fetch the canonical Agent deployment scripts from `Tony855/S5M-Agent-SmartDNS`; production can pin a verified Agent ref.
+- Agent PR #469 (`cf31993b86980f6fec5b2413008eb66da7e58d57`): removed Controller-only CI jobs/path triggers and duplicated Controller tests/docs from the Agent repository.
+- Master PR #414 (`febdb6cc660ef630785397f0ac53a61c35487c87`): removed the duplicated Master `s5m-agent/` runtime and `docker/smartdns/` trees, Agent-specific MMDB/RouterOS tests and installer-time Agent source copy. Controller tests now consume versioned DNS compatibility fixtures under `server/internal/app/testdata/`.
+
+### In validation
+
+- Agent PR #470: removes the legacy Controller source mirror `server/` from the Agent repository after eliminating local workflow, test and documentation dependencies. PR CI is still running; do not treat the removal as merged until all required checks pass.
+
+### Remaining Phase 2 work
+
+- Master still contains a duplicate `scripts/host-ingress/` implementation and a larger SmartDNS ingress lab. Agent is canonical for Agent-side host ingress; the Master copy contains older automatic endpoint-restoration behavior that conflicts with the fail-stop target.
+- Next cleanup batch: migrate Master-only ingress lab utilities to the Agent repository where they remain useful, retain Agent's fail-stop lifecycle implementation, then remove the Master host-ingress runtime/test mirror and update Master docs/CI.
+- Do not remove optional host-egress/ingress capabilities merely because they are advanced; preserve only the canonical Agent implementation and require explicit enablement/acceptance.
+
+No production deployment, GHCR publication, or formal release was performed. The independent `Tony855/S5M-Server` repository remains outside the scope of all operations.
