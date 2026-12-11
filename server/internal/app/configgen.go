@@ -1028,6 +1028,15 @@ func (a *App) buildConfigForMachineWithSmartDNSOverrideAndPerClient(machineCode 
 	if err != nil {
 		return "", err
 	}
+	// Agent config authorization is based only on explicit active N:M grants.
+	// Legacy proxies.machine_code remains metadata and is not an authorization source.
+	if strings.TrimSpace(machineCode) != "" {
+		proxyIDs, listErr := a.store.ListActiveProxyIDsForAgent(machineCode)
+		if listErr != nil {
+			return "", fmt.Errorf("读取 Agent 代理授权失败: %w", listErr)
+		}
+		proxies = filterProxiesForAgent(proxies, proxyIDs, machineCode)
+	}
 	secretKey := "mihomo_secret_controller"
 	if machineCode != "" {
 		secretKey = "agent_mihomo_secret_" + machineCode
