@@ -9,8 +9,8 @@
 | [安装与部署运行手册](INSTALL_DEPLOY_RUNBOOK_CN.md) | **规范手册**：原生主控安装与运维；Agent 部署转到 Agent canonical repository |
 | [部署指南入口](DEPLOYMENT_GUIDE_CN.md) | 简短入口，转到规范手册及 RouterOS 专项说明 |
 | [Agent 一键部署参考](AGENT-DEPLOYMENT.md) | Agent 部署文档归属说明，指向 Agent canonical repository |
-| [RouterOS 原生容器部署](ROUTEROS_NATIVE_AGENT_CN.md) | MikroTik RouterOS 专用镜像、导入、网络和验收 |
-| [Agent 部署生命周期](../s5m-agent/docs/DEPLOYMENT-LIFECYCLE.md) | 普通替换、显式全量重置及 fail-stop 生命周期（Agent canonical repository） |
+| [RouterOS 原生容器部署](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/docs/ROUTEROS_NATIVE_AGENT_CN.md) | MikroTik RouterOS 专用镜像、导入、网络和验收 |
+| [Agent 部署生命周期](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/s5m-agent/docs/DEPLOYMENT-LIFECYCLE.md) | Agent canonical fail-stop 生命周期 |
 | [Docker Compose 部署](../server/DOCKER_DEPLOY.md) | 可选容器化管理服务部署；不是原生安装器的替代说明 |
 | [正式版本与资产说明](S5M_AGENT_RELEASES.md) | Release 工作流、附件和镜像发布边界 |
 
@@ -30,8 +30,8 @@
 
 | 文档 | 用途 / 状态 |
 |---|---|
-| [Agent 构建矩阵](S5M_AGENT_BUILD_MATRIX_CN.md) | Linux 与 RouterOS 产物、架构及用途区分 |
-| [SmartDNS 组合镜像](../s5m-agent/smartdns/README.md) | Agent + Mihomo + SmartDNS 可选组合镜像 |
+| [Agent 构建矩阵](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/docs/S5M_AGENT_BUILD_MATRIX_CN.md) | Agent Linux / RouterOS 产物和架构 |
+| [SmartDNS 组合镜像](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/s5m-agent/smartdns/README.md) | Agent + Mihomo + SmartDNS canonical image |
 | [Docker SmartDNS 说明](../docker/smartdns/README.md) | SmartDNS 镜像/Compose 说明 |
 | [Admin UI 重构基线](ADMIN_UI_REFACTOR_CN.md) | UI 维护原则和待办基线，不代表视觉验收已完成 |
 
