@@ -113,7 +113,7 @@ The Agent clears its durable activation-receipt retry latch only after validatin
 6. Generation replay and downgrade.
 7. Disconnect before apply, after apply, after ACK send, and after Master persistence.
 8. Restart with a pending journal and restart with corrupt journal.
-9. LKG restored and verified; LKG missing, corrupt, or digest-mismatched.
+9. Failed Apply at every transaction boundary: candidate/partial state and diagnostics remain, terminal failure receipt is durable, runtime stays Locked, and no LKG snapshot or older generation is restored.
 10. SmartDNS, No-SmartDNS, RouterOS AMD64 and ARM64 capability-specific gates.
 
 11. Activation receipt lost after local activation; reconnect retries the same request ID, generation and digest pair.
