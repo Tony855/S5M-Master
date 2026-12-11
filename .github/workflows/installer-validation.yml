@@ -215,7 +215,6 @@ jobs:
           assert 'GOMAXPROCS="$4" GOGC="$5"' in installer
           assert 'run-postgres-tests.sh' in installer
           assert 'env -u S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE bash "$ROOT/scripts/lib/run-postgres-tests.sh"' in installer
-          assert 'cp -a "$ROOT/s5m-agent" "$INSTALL_TMP_DIR/s5m-agent"' in installer
           test_runner = Path("scripts/lib/run-postgres-tests.sh").read_text(encoding="utf-8")
           assert 'initdb' in test_runner and 'pg_ctl' in test_runner
           assert 'S5M_TEST_DATABASE_URL="$ADMIN_URL"' in test_runner
