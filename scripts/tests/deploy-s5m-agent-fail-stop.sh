@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+trap 'status=$?; echo "Agent manager fail-stop contract failed at line ${LINENO} (exit ${status})" >&2; exit "$status"' ERR
+
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 DEPLOY="$ROOT/scripts/deploy-s5m-agent.sh"
 IMAGE_TEST="$ROOT/scripts/tests/deploy-s5m-agent-image-selection.sh"
