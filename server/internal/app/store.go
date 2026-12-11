@@ -1563,11 +1563,15 @@ func replaceProxyAgentBindingsTx(tx *postgresTx, proxyID int64, machineCodes []s
 			}
 		}
 		var agentID string
-		if err := tx.QueryRow(`SELECT agent_id::text FROM agent_identities WHERE machine_code=? FOR UPDATE`, code).Scan(&agentID); err != nil {
+		var registered bool
+		if err := tx.QueryRow(`SELECT agent_id::text, registered_at IS NOT NULL FROM agent_identities WHERE machine_code=? FOR UPDATE`, code).Scan(&agentID, &registered); err != nil {
 			if err == sql.ErrNoRows {
 				return fmt.Errorf("Agent 稳定身份不存在，拒绝修改授权: %s", code)
 			}
 			return fmt.Errorf("锁定 Agent 稳定身份失败: %w", err)
+		}
+		if _, isSelected := newCodes[code]; isSelected && !registered {
+			return fmt.Errorf("Agent 尚未完成注册，拒绝新增或保留授权: %s", code)
 		}
 		agentIDByCode[code] = agentID
 	}
