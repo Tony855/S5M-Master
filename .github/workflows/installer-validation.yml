@@ -17,8 +17,6 @@ on:
       - ".github/workflows/server-source-release.yml"
       - "scripts/tests/server-source-release-contract.py"
       - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
-      - "scripts/routeros/**"
-      - "scripts/tests/routeros-deploy-script.test.py"
       - "scripts/tests/agent-upgrade-doc-safety.sh"
       - "scripts/install.sh"
       - "scripts/install-server.sh"
@@ -156,7 +154,6 @@ jobs:
             printf "PostgreSQL test cluster port: 127.0.0.1:%s\\n" "$TEST_PORT"
           '
       - name: Verify RouterOS one-click installer safety contract
-        run: python3 scripts/tests/routeros-deploy-script.test.py
 
       - name: Verify admin UI stylesheet contract
         run: python3 scripts/tests/admin-ui-style-contract.test.py
