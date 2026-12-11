@@ -153,8 +153,6 @@ jobs:
             declare -p TEST_PORT
             printf "PostgreSQL test cluster port: 127.0.0.1:%s\\n" "$TEST_PORT"
           '
-      - name: Verify RouterOS one-click installer safety contract
-
       - name: Verify admin UI stylesheet contract
         run: python3 scripts/tests/admin-ui-style-contract.test.py
 
