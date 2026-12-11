@@ -1,7 +1,7 @@
--- Recovery-only authentication and replay-safe revocation delivery.
--- This migration adds durable primitives only; handlers must not claim the
--- recovery protocol is active until ticket provisioning, lease claiming,
--- ACK verification, and Agent isolation receipts are implemented end-to-end.
+-- Durable, replay-safe revocation delivery over the existing authenticated Agent control channel.
+-- No independent recovery bearer, ticket table, endpoint or transport is introduced.
+-- Handlers must not claim the protocol is active until lease claiming, ACK
+-- verification and Agent isolation receipts are implemented end-to-end.
 
 ALTER TABLE agent_authorization_revocation_outbox
     ADD COLUMN authorization_revision BIGINT NOT NULL DEFAULT 0
