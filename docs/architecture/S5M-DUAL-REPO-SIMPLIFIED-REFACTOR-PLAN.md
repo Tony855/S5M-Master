@@ -166,7 +166,7 @@ Agent 仓库不再保留 Master 的 `server/`、Master 数据库迁移/Store、�
 
 ### Phase 0 — 冻结基线与盘点
 - 已冻结两边 main SHA 和 Git tree 文件数（见文件头）；旧基线 SHA 已废弃。
-- 已盘点双仓主要重复目录、CI 工作流和镜像/部署职责；完整 API 路由与数据库迁移所有权清单仍需在 Phase 0 收尾。
+- 已完成核心目录、CI 工作流、API 路由和数据库迁移的基线盘点：Master `server/` 93 个文件、44 个唯一 HTTP API 路由、4 个 SQL migration；Agent 仓库仍含 `server/` 92 个文件、44 个唯一 HTTP API 路由、2 个 SQL migration。冻结时 Master 有 6 个 workflow，Agent 有 13 个 workflow。逐文件差异和调用方迁移归 Phase 2，不在 Phase 0 重复展开。
 - 逐个路径建立唯一所有者清单，并确认当前调用方和构建依赖。
 - 本阶段不删除运行时代码、不改变运行行为；CI 所有权迁移仅在基线记录完成后进入 Phase 1。
 
