@@ -6,11 +6,11 @@
 
 | 文档 | 用途 / 状态 |
 |---|---|
-| [安装与部署运行手册](INSTALL_DEPLOY_RUNBOOK_CN.md) | **规范手册**：原生主控安装、PostgreSQL 17、Agent 部署、绑定、升级、备份和回滚 |
+| [安装与部署运行手册](INSTALL_DEPLOY_RUNBOOK_CN.md) | **规范手册**：原生主控安装与运维；Agent 部署转到 Agent canonical repository |
 | [部署指南入口](DEPLOYMENT_GUIDE_CN.md) | 简短入口，转到规范手册及 RouterOS 专项说明 |
-| [Agent 一键部署参考](AGENT-DEPLOYMENT.md) | deploy-agent.sh 参数、Compose 镜像覆盖、端口与安全约束；不是第二套安装步骤 |
+| [Agent 一键部署参考](AGENT-DEPLOYMENT.md) | Agent 部署文档归属说明，指向 Agent canonical repository |
 | [RouterOS 原生容器部署](ROUTEROS_NATIVE_AGENT_CN.md) | MikroTik RouterOS 专用镜像、导入、网络和验收 |
-| [Agent 部署生命周期](../s5m-agent/docs/DEPLOYMENT-LIFECYCLE.md) | 普通替换、显式全量重置及回滚生命周期 |
+| [Agent 部署生命周期](../s5m-agent/docs/DEPLOYMENT-LIFECYCLE.md) | 普通替换、显式全量重置及 fail-stop 生命周期（Agent canonical repository） |
 | [Docker Compose 部署](../server/DOCKER_DEPLOY.md) | 可选容器化管理服务部署；不是原生安装器的替代说明 |
 | [正式版本与资产说明](S5M_AGENT_RELEASES.md) | Release 工作流、附件和镜像发布边界 |
 
