@@ -1056,3 +1056,12 @@ This log records implementation status without changing the frozen target archit
 - Do not remove optional host-egress/ingress capabilities merely because they are advanced; preserve only the canonical Agent implementation and require explicit enablement/acceptance.
 
 No production deployment, GHCR publication, or formal release was performed. The independent `Tony855/S5M-Server` repository remains outside the scope of all operations.
+
+
+## Implementation progress log — 2026-12-11 (Phase 2 ingress consolidation)
+
+- Agent PR #470 merged as `9b79bc39035c9a00d222e739f0d3d85a6f1cba7e`: the legacy Controller source mirror under the Agent repository's `server/` directory is removed. Post-merge Installer Validation, DNS ingress source-IP lab and real-daemon isolation passed; the image workflow was still running at the time of this update.
+- Agent PR #471 is open: consolidates 13 Master-only deterministic DNS ingress lab utilities, adds the Agent-owned SmartDNS default-config fixture, removes the former Master fixture path dependency, and adds syntax/unit validation. Exact-head CI is queued/in progress; not merged.
+- Master PR #415 is open and depends on Agent #471: removes the duplicate Master host-ingress runtime/tests, DNS ingress lab mirror and duplicate attestation document; updates docs to link to Agent canonical sources and removes Agent-only host-ingress CI. Exact-head Installer Validation is queued; not merged.
+- Phase 2 remains in progress until Agent #471 merges, Master #415 passes its exact-head checks and merges, and the resulting main branches are verified.
+- Hardware/physical LAN acceptance is intentionally skipped per instruction; CI is not represented as physical acceptance. No production deployment, GHCR publication, or formal release was performed. The separate `Tony855/S5M-Server` repository remains completely out of scope.
