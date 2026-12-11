@@ -612,10 +612,10 @@ def _provision_locked(cfg, previous_container=None):
         # otherwise remove the now-empty network as ordinary resource cleanup.
         if created and not cleanup_errors:
             run(["docker", "network", "rm", cfg["network"]], check=False)
-        if previous_detached:
-            cleanup_errors.append("previous Agent endpoint remains detached; automatic restoration is disabled")
         if cleanup_errors:
             raise LifecycleError(f"{error}; routed ingress fail-stop cleanup incomplete: {'; '.join(cleanup_errors)}") from error
+        if previous_detached:
+            raise LifecycleError(f"{error}; previous Agent endpoint remains detached; automatic restoration is disabled") from error
         raise
 
     print(f"ROUTED_INGRESS_NETWORK_ATTACHED network={cfg['network']} container={cfg['container']} default_bridge_egress=preserved")
