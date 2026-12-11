@@ -119,3 +119,31 @@ func TestAgentApplyFailedAckClosesPendingTransaction(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	if next.Generation != snapshot.Generation+1 { t.Fatalf("failed generation was reused: first=%d next=%d", snapshot.Generation, next.Generation) }
 }
+
+
+func TestAgentApplyFailedReceiptIsImmutableAndIdempotent(t *testing.T) {
+	app, machineCode, _ := websocketTestApp(t)
+	ctx := context.Background()
+	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "terminal-failed-receipt", "mixed-port: 7890\\n", "bind :6053\\n", "{}")
+	if err != nil { t.Fatal(err) }
+	const message = "interrupted apply; runtime locked; no automatic restore attempted"
+	ack := func(state, applied, smartDNS, disposition, detail string) error {
+		return app.store.AckAgentApply(ctx, machineCode, snapshot.RequestID, snapshot.Generation, state, applied, smartDNS, disposition, detail)
+	}
+	if err := ack("failed", "", "", "not_attempted", message); err != nil { t.Fatalf("persist terminal fail-stop receipt: %v", err) }
+	if err := ack("failed", "", "", "not_attempted", message); err != nil { t.Fatalf("exact duplicate failed receipt must be idempotent: %v", err) }
+	if err := ack("failed", "", "", "failed", message); err == nil { t.Fatal("conflicting failed disposition must be rejected") }
+	if err := ack("applied", snapshot.SHA256, snapshot.SmartDNSSHA256, "none", "late success"); err == nil { t.Fatal("terminal failed receipt must never be upgraded to success") }
+	pending, err := app.store.PendingAgentApplySnapshot(ctx, machineCode)
+	if err != nil { t.Fatal(err) }
+	if pending != nil { t.Fatalf("terminal failed transaction must not remain pending: %+v", pending) }
+	terminal, err := app.store.AgentApplyTransactionByRequestID(ctx, machineCode, snapshot.RequestID)
+	if err != nil { t.Fatal(err) }
+	if terminal == nil || terminal.State != "failed" || terminal.RollbackState != "not_attempted" || terminal.Message != message ||
+		terminal.Generation != snapshot.Generation || terminal.SHA256 != snapshot.SHA256 {
+		t.Fatalf("terminal failure receipt changed after replay/conflict attempts: %+v", terminal)
+	}
+	next, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "terminal-next-generation", "mixed-port: 7891\\n", "", "{}")
+	if err != nil { t.Fatal(err) }
+	if next.Generation != snapshot.Generation+1 { t.Fatalf("next generation must advance beyond terminal failure: old=%d next=%d", snapshot.Generation, next.Generation) }
+}
