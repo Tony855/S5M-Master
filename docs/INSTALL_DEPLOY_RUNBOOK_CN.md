@@ -134,7 +134,7 @@ Agent 是独立执行平面；部署实现、镜像身份校验、数据目录�
 # 在线部署入口；生产环境应固定到已验证的 Agent commit SHA 或 tag
 sudo S5M_AGENT_SCRIPT_REF=<verified-agent-ref> bash -c \
   'curl -fsSL https://raw.githubusercontent.com/Tony855/S5M-Master/main/scripts/deploy-agent.sh -o /usr/local/sbin/s5m-agent-deploy && chmod 0755 /usr/local/sbin/s5m-agent-deploy'
-sudo S5M_AGENT_SCRIPT_REF=<verified-agent-ref> /usr/local/sbin/s5m-agent-deploy
+sudo env S5M_AGENT_SCRIPT_REF=<verified-agent-ref> /usr/local/sbin/s5m-agent-deploy
 
 # 交互式管理入口
 sudo S5M_SCRIPT_REF=<verified-agent-ref> bash scripts/deploy-s5m-agent.sh
