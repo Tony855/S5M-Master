@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -267,64 +266,8 @@ func (s *Store) ReplaceProxyAgentBindings(proxyID int64, machineCodes []string) 
 // enqueueProxyGrantRevocation writes a durable revoke event in the same
 // transaction as the grant replacement. One event per Agent snapshots every
 // removed proxy in deterministic order and fences pending Apply generations.
-func enqueueProxyGrantRevocation(tx *postgresTx, agentID string, authorizationRevision int64, proxyIDs []int64) error {
-	if len(proxyIDs) == 0 { return nil }
-	sort.Slice(proxyIDs, func(i, j int) bool { return proxyIDs[i] < proxyIDs[j] })
-	proxyIDs = compactProxyIDs(proxyIDs)
-	var machineCode string
-	if err := tx.QueryRow("SELECT machine_code FROM agent_identities WHERE agent_id=?::uuid FOR UPDATE", agentID).Scan(&machineCode); err != nil {
-		return fmt.Errorf("读取稳定 Agent 标识失败: %w", err)
-	}
-	payload, err := json.Marshal(proxyIDs)
-	if err != nil { return fmt.Errorf("序列化撤权代理列表失败: %w", err) }
-	var revokeEpoch int64
-	if err := tx.QueryRow(`
-		INSERT INTO agent_authorization_revocation_state(agent_id,revoke_epoch)
-		VALUES(?::uuid,1)
-		ON CONFLICT(agent_id) DO UPDATE
-		   SET revoke_epoch=agent_authorization_revocation_state.revoke_epoch+1,
-		       updated_at=CURRENT_TIMESTAMP
-		RETURNING revoke_epoch
-	`, agentID).Scan(&revokeEpoch); err != nil {
-		return fmt.Errorf("递增撤权 epoch 失败: %w", err)
-	}
-	if _, err := tx.Exec(`
-		INSERT INTO agent_authorization_revocation_outbox
-		    (agent_id,machine_code,event_type,revoke_epoch,authorization_revision,revoked_proxy_ids)
-		VALUES(?::uuid,?,'authorization_revoked',?,?,?::jsonb)
-	`, agentID, machineCode, revokeEpoch, authorizationRevision, string(payload)); err != nil {
-		return fmt.Errorf("写入撤权 outbox 失败: %w", err)
-	}
-	if _, err := tx.Exec(`
-		UPDATE agent_apply_transactions
-		   SET apply_state='failed',
-		       result_message='Proxy authorization revoked; pending Apply invalidated',
-		       rollback_state='authorization_revoked',
-		       updated_at=CURRENT_TIMESTAMP
-		 WHERE agent_id=?::uuid
-		   AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))
-	`, agentID); err != nil {
-		return fmt.Errorf("使旧 Apply 失效失败: %w", err)
-	}
-	return nil
-}
 
-func compactProxyIDs(ids []int64) []int64 {
-	if len(ids) < 2 { return ids }
-	out := ids[:1]
-	for _, id := range ids[1:] {
-		if id != out[len(out)-1] { out = append(out, id) }
-	}
-	return out
-}
 
-// ListActiveProxyIDsForAgent resolves authorization exclusively through the
-// explicit binding table. A newly registered Agent receives no implicit GLOBAL
-// grant; legacy GLOBAL rows are frozen by the migration snapshot.
-// ListProxiesWithAgentBindings returns proxies with active N:M grants.
-// One additional query loads every grant, avoiding per-proxy lookups.
-// ValidateProxyAgentCodes verifies every selected Agent before a batch operation starts.
-// Grant transactions repeat these checks under row locks to close deletion races.
 func (s *Store) ValidateProxyAgentCodes(machineCodes []string) error {
 	codes, err := normalizeProxyAgentCodes(machineCodes)
 	if err != nil { return err }
