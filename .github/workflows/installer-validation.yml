@@ -13,7 +13,6 @@ on:
       - "docs/INSTALL_DEPLOY_RUNBOOK_CN.md"
       - "docs/AGENT-DEPLOYMENT.md"
       - "docs/ADMIN_UI_REFACTOR_CN.md"
-      - "scripts/host-ingress/README.md"
       - ".github/workflows/server-source-release.yml"
       - "scripts/tests/server-source-release-contract.py"
       - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
@@ -36,7 +35,6 @@ on:
       - "scripts/tests/test_mihomo_update_lock.py"
       - "scripts/deploy-agent.sh"
       - "scripts/deploy-s5m-agent.sh"
-      - "scripts/host-ingress/**"
       - "server/docker-compose.yml"
       - "docs/AGENT-DEPLOYMENT.md"
       - "README.md"
@@ -56,7 +54,6 @@ on:
       - "docs/INSTALL_DEPLOY_RUNBOOK_CN.md"
       - "docs/AGENT-DEPLOYMENT.md"
       - "docs/ADMIN_UI_REFACTOR_CN.md"
-      - "scripts/host-ingress/README.md"
       - ".github/workflows/server-source-release.yml"
       - "scripts/tests/server-source-release-contract.py"
       - "scripts/tests/agent-upgrade-doc-safety.sh"
@@ -78,7 +75,6 @@ on:
       - "scripts/tests/test_mihomo_update_lock.py"
       - "scripts/deploy-agent.sh"
       - "scripts/deploy-s5m-agent.sh"
-      - "scripts/host-ingress/**"
       - "server/docker-compose.yml"
       - "docs/AGENT-DEPLOYMENT.md"
       - "README.md"
@@ -126,7 +122,7 @@ jobs:
           bash -n scripts/install.sh scripts/lib/pgdg-keyring.sh scripts/lib/run-postgres-tests.sh scripts/tests/pgdg-keyring-permissions.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/tests/agent-upgrade-doc-safety.sh
           for script in scripts/install-server.sh scripts/server-installer/*.sh; do bash -n "$script"; done
           bash scripts/tests/pgdg-keyring-permissions.sh
-          bash -n scripts/host-ingress/install-host-controller.sh scripts/host-ingress/uninstall-host-controller.sh scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh
+          bash -n scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh
           python3 - <<'PY'
           from pathlib import Path
           import re
@@ -381,7 +377,7 @@ jobs:
         run: bash scripts/tests/server-installer-admin-credentials.sh
 
       - name: Run ShellCheck errors
-        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/host-ingress/install-host-controller.sh scripts/host-ingress/uninstall-host-controller.sh scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh
+        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh
 
       - name: Verify immutable GitHub Action references
         run: bash scripts/tests/verify-workflow-action-pins.sh
@@ -395,17 +391,6 @@ jobs:
         run: python3 scripts/tests/server-installer-certbot-rollback.py
       - name: Test installer rollback failure aggregation
         run: python3 scripts/tests/server-installer-rollback-errors.py
-      - name: Validate routed DNS ingress host installer and lifecycle
-        run: |
-          python3 -m py_compile scripts/host-ingress/controller.py scripts/host-ingress/network-lifecycle.py
-          python3 -m unittest discover -s scripts/host-ingress -p 'test_*.py'
-          install_dir=/usr/local/libexec/s5m-agent-ingress
-          sudo install -d -o root -g root -m 0755 "$install_dir"
-          trap 'sudo rm -rf "$install_dir"; rm -rf scripts/host-ingress/__pycache__' EXIT
-          sudo install -o root -g root -m 0755 scripts/host-ingress/controller.py "$install_dir/controller.py"
-          sudo install -o root -g root -m 0755 scripts/host-ingress/network-lifecycle.py "$install_dir/network-lifecycle.py"
-          systemd-analyze verify scripts/host-ingress/s5m-agent-ingress.service scripts/host-ingress/s5m-agent-ingress.timer
-
       - name: Check embedded web JavaScript syntax
         run: |
           node --check server/web/app.js

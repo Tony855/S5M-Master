@@ -38,8 +38,8 @@
 
 | 文档 | 用途 / 状态 |
 |---|---|
-| [Host ingress controller](../scripts/host-ingress/README.md) | 宿主机 nftables ingress 管理器及其权限边界 |
-| [DNS ingress 实验](../scripts/lab/smartdns-dns-ingress/README.md) | namespace / 抓包实验；CI 结果不能替代真实 LAN 现场证据 |
+| [Host ingress controller](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/scripts/host-ingress/README.md) | Agent 执行面宿主机 nftables ingress 管理器及其权限边界 |
+| [DNS ingress 实验](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/scripts/lab/smartdns-dns-ingress/README.md) | Agent 执行面 namespace / 抓包实验；CI 结果不能替代真实 LAN 现场证据 |
 
 ## 5. 文档治理规则
 
@@ -48,4 +48,4 @@
 - API/配置/安全行为以当前 main 代码和自动化测试为准；协议文档若与代码不一致，必须修订文档或明确标记为历史记录。
 - ADR、审计报告、设计合同必须标注状态（已实现、部分实现、提案、待现场验收），不得将 CI 通过写成生产验收通过。
 - 与 Agent-SmartDNS 仓库共享的接口/安全合同应同步；仓库专属路径、镜像、数据库名、角色名不得跨仓库照抄。
-- scripts/lab/smartdns-dns-ingress/domestic-domains.txt 是实验数据清单，不是用户手册。
+- DNS ingress 实验工具由 Agent 仓库统一维护；Master 仅保留控制面协议与兼容性 fixture。
