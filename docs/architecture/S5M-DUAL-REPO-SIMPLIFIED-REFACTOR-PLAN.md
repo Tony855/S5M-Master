@@ -1014,7 +1014,7 @@ This section records verified implementation and merge state. A PR being open or
 
 ### Current verification queue
 
-- Agent #465 — remove obsolete direct config-restore helpers and duplicate merge-layer snapshots; correct MMDB fail-stop documentation. Exact head: `f2eabbde1719945ce2cf54e68c0bc2b308ce9111`. Go unit tests, Installer Validation, SmartDNS per-client validation, and routing-plan validation have passed on this head; SmartDNS, No-SmartDNS and RouterOS image/runtime jobs are still running. Do not merge until all required exact-head checks pass.
+- Agent #465 — merged as `3e6264851e9927b8c74c2da804d2038a13377a36` after all exact-head Go unit tests, Installer Validation, SmartDNS per-client, routing-plan, SmartDNS image/runtime, No-SmartDNS and RouterOS checks passed. GHCR publish was skipped. It removes the obsolete direct config-restore helper chain and duplicate merge-layer snapshots, adds candidate-retention coverage for managed-route-record commit failure, and corrects the MMDB fail-stop guide. The enclosing joint Mihomo + SmartDNS transaction restore path remains active and is not claimed complete.
 - No production deployment, GHCR publish, or formal Release has been authorized or performed.
 
 ### Remaining critical implementation
@@ -1028,7 +1028,7 @@ This section records verified implementation and merge state. A PR being open or
 
 ### Progress accounting
 
-The current rough overall work-package estimate is 52%. This is not a file-count metric. The largest remaining blocker is the combined configuration transaction and its data-plane fail-closed semantics; the merged deployment and updater changes do not imply that the full refactor is complete.
+The current rough overall work-package estimate is 53%. This is not a file-count metric. The largest remaining blocker is the combined configuration transaction and its data-plane fail-closed semantics; the merged deployment and updater changes do not imply that the full refactor is complete.
 
 ### Scope restriction
 
