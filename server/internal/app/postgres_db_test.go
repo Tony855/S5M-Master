@@ -98,7 +98,43 @@ func TestPostgresMigrationsSerializeConcurrentStartup(t *testing.T) {
 
 	var applied int
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil { t.Fatal(err) }
-	if applied != 4 { t.Fatalf("applied migration count = %d, want exactly 4", applied) }
+	if applied != 7 { t.Fatalf("applied migration count = %d, want exactly 7", applied) }
+
+	var schemaObjects int
+	if err := db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM information_schema.tables
+		 WHERE table_schema = current_schema()
+		   AND table_name IN ('agent_identities', 'proxy_agent_bindings',
+		                      'agent_authorization_revocation_state',
+		                      'agent_authorization_revocation_outbox')
+	`).Scan(&schemaObjects); err != nil {
+		t.Fatal(err)
+	}
+	if schemaObjects != 4 {
+		t.Fatalf("authorization schema table count = %d, want 4", schemaObjects)
+	}
+	for _, column := range []struct{ table, name string }{
+		{"agent_identities", "authorization_revision"},
+		{"agent_authorization_revocation_outbox", "authorization_revision"},
+		{"agent_authorization_revocation_outbox", "lease_token"},
+		{"agent_authorization_revocation_outbox", "lease_expires_at"},
+		{"agent_authorization_revocation_outbox", "ack_payload"},
+		{"agent_authorization_revocation_outbox", "ack_sha256"},
+	} {
+		var exists bool
+		if err := db.QueryRowContext(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM information_schema.columns
+				 WHERE table_schema = current_schema()
+				   AND table_name = $1 AND column_name = $2
+			)
+		`, column.table, column.name).Scan(&exists); err != nil {
+			t.Fatal(err)
+		}
+		if !exists {
+			t.Errorf("authorization schema is missing %s.%s", column.table, column.name)
+		}
+	}
 }
 
 func TestPostgresPlaceholderRebindingStandardStringBackslashDoesNotEscapeQuote(t *testing.T) {
