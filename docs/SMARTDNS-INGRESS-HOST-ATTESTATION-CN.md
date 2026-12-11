@@ -78,7 +78,7 @@ Master 保留现有 ingress readiness gate：普通 per-client 发布必须有�
 3. 从每个实际启用的 IPv4/IPv6 client CIDR 至少一台真实设备发起 UDP 与 TCP probe，确认 host LAN pcap 和 Agent namespace pcap 的源 IP/端口完全一致；
 4. 在 SmartDNS 启用后，从每个真实客户端验证 A/AAAA、UDP/TCP、预期 CIDR group 和未映射客户端 fail-closed；
 5. 对真实 Mihomo listener 执行代理 CONNECT，验证真实 DoT 上游路径和外部出口 IP 与预期代理逐一对应；
-6. 完成 TUN on/off、SmartDNS enable/disable、Agent 断线重连、Master/Agent 重启、重复命令、配置事务中断和 rollback 矩阵。
+6. 完成 TUN on/off、SmartDNS enable/disable、Agent 断线重连、Master/Agent 重启、重复命令、配置事务中断和 fail-stop 矩阵。
 
 **IPv6 代码路径为 opt-in，不代表生产可用。** 只有显式启用 `ENABLE_PER_CLIENT_INGRESS_IPV6=1` 且 Docker default bridge、可信 host interface、`network.json`、loopback-only `::1` mappings、routed `::` empty-HostPort mappings 和默认 IPv6 egress 全部通过实时检查时，helper 才会尝试 provision。任一检查失败必须 fail-closed 并回滚。生产环境仍须保持 IPv6 关闭，直到真实路由器静态路由、LAN 客户端 IPv6 UDP/TCP 双端抓包、SmartDNS group、代理 CONNECT/DoT 和外部出口均完成现场验收。
 
