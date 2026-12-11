@@ -45,8 +45,6 @@ on:
       - "scripts/tests/image-identity.sh"
       - "scripts/tests/deploy-agent-dns-ingress-guard.sh"
       - "scripts/deploy-s5m-agent.sh"
-      - "scripts/lib/agent-image-export.sh"
-      - "scripts/tests/agent-image-export.sh"
       - "scripts/tests/deploy-agent-data-policy.sh"
       - "scripts/tests/deploy-s5m-agent-data-policy.sh"
       - "scripts/tests/deploy-s5m-agent-helper-bootstrap.sh"
@@ -172,7 +170,7 @@ jobs:
           bash -n scripts/tests/deploy-agent-fail-stop.sh scripts/tests/mmdb-readiness-healthcheck.sh scripts/tests/mmdb-bootstrap-runtime.sh scripts/tests/deploy-s5m-agent-fail-stop.sh scripts/tests/deploy-s5m-agent-helper-bootstrap.sh scripts/tests/deploy-s5m-agent-latest-menu.sh scripts/tests/verify-workflow-action-pins.sh scripts/tests/agent-upgrade-doc-safety.sh
           bash scripts/tests/deploy-s5m-agent-helper-bootstrap.sh
           bash scripts/tests/deploy-s5m-agent-latest-menu.sh
-          bash -n scripts/lib/agent-image-export.sh scripts/tests/agent-image-export.sh scripts/tests/deploy-agent-data-policy.sh scripts/tests/deploy-s5m-agent-data-policy.sh
+          bash -n scripts/tests/deploy-agent-data-policy.sh scripts/tests/deploy-s5m-agent-data-policy.sh
           python3 - <<'PY'
           from pathlib import Path
           import re
@@ -475,7 +473,7 @@ jobs:
         run: bash scripts/tests/server-installer-admin-credentials.sh
 
       - name: Run ShellCheck errors
-        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/agent-image-export.sh scripts/tests/agent-image-export.sh scripts/tests/deploy-agent-data-policy.sh scripts/tests/deploy-s5m-agent-data-policy.sh scripts/tests/deploy-agent-fail-stop.sh scripts/tests/deploy-s5m-agent-fail-stop.sh scripts/host-ingress/install-host-controller.sh scripts/host-ingress/uninstall-host-controller.sh scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh s5m-agent/cont-init.d/18-mmdb-bootstrap scripts/tests/mmdb-bootstrap-image-contract.sh scripts/tests/mmdb-readiness-healthcheck.sh scripts/tests/mmdb-bootstrap-runtime.sh
+        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/tests/deploy-agent-data-policy.sh scripts/tests/deploy-s5m-agent-data-policy.sh scripts/tests/deploy-agent-fail-stop.sh scripts/tests/deploy-s5m-agent-fail-stop.sh scripts/host-ingress/install-host-controller.sh scripts/host-ingress/uninstall-host-controller.sh scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh s5m-agent/cont-init.d/18-mmdb-bootstrap scripts/tests/mmdb-bootstrap-image-contract.sh scripts/tests/mmdb-readiness-healthcheck.sh scripts/tests/mmdb-bootstrap-runtime.sh
 
       - name: Verify immutable GitHub Action references
         run: bash scripts/tests/verify-workflow-action-pins.sh
@@ -495,7 +493,6 @@ jobs:
         run: |
           bash scripts/tests/deploy-agent-fail-stop.sh
           bash scripts/tests/deploy-agent-dns-ingress-guard.sh
-          bash scripts/tests/agent-image-export.sh
           bash scripts/tests/deploy-agent-data-policy.sh
           bash scripts/tests/deploy-s5m-agent-data-policy.sh
 
