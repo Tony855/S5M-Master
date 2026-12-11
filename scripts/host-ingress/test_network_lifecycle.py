@@ -301,54 +301,6 @@ class NetworkSafetyTests(unittest.TestCase):
             with self.assertRaises(nl.LifecycleError):
                 nl.validate_network_endpoint_state({"Containers": {}}, cfg, {"Id": "new-id"}, False, previous_name)
 
-    def test_restore_previous_endpoint_accepts_attach_completed_before_cli_error(self):
-        cfg = self.write_config()
-        previous_name = "s5m-agent.rollback.123"
-        detached = {"State": {"Running": False}, "NetworkSettings": {"Networks": {"bridge": {}}, "Ports": {}}}
-        attached = self.previous_container(cfg)
-        with patch.object(nl, "inspect_container", side_effect=[detached, attached]) as inspect, \
-             patch.object(nl, "run", side_effect=nl.LifecycleError("Docker CLI timed out after daemon attach")) as command, \
-             patch.object(nl, "validate_dns_port_bindings"), \
-             patch.object(nl, "validate_default_bridge_egress") as validate_egress:
-            nl.restore_previous_endpoint(previous_name, cfg)
-            self.assertEqual(inspect.call_count, 2)
-            command.assert_called_once()
-            validate_egress.assert_called_once_with(previous_name, attached["NetworkSettings"]["Networks"]["bridge"], [4, 6])
-
-    def test_restore_previous_endpoint_propagates_error_when_attach_did_not_complete(self):
-        cfg = self.write_config()
-        previous_name = "s5m-agent.rollback.123"
-        detached = {"State": {"Running": False}, "NetworkSettings": {"Networks": {"bridge": {}}, "Ports": {}}}
-        with patch.object(nl, "inspect_container", side_effect=[detached, detached]), \
-             patch.object(nl, "run", side_effect=nl.LifecycleError("Docker connect failed")):
-            with self.assertRaisesRegex(nl.LifecycleError, "Docker connect failed"):
-                nl.restore_previous_endpoint(previous_name, cfg)
-
-    def test_restore_previous_endpoint_uses_low_gateway_priority_and_is_idempotent(self):
-        cfg = self.write_config()
-        previous_name = "s5m-agent.rollback.123"
-        detached = {"State": {"Running": False}, "NetworkSettings": {"Networks": {"bridge": {}}, "Ports": {}}}
-        attached = self.previous_container(cfg)
-        with patch.object(nl, "inspect_container", side_effect=[detached, attached]), \
-             patch.object(nl, "run") as command, \
-             patch.object(nl, "validate_dns_port_bindings"), \
-             patch.object(nl, "validate_default_bridge_egress") as validate_egress:
-            nl.restore_previous_endpoint(previous_name, cfg)
-            validate_egress.assert_called_once_with(previous_name, attached["NetworkSettings"]["Networks"]["bridge"], [4, 6])
-            args = command.call_args.args[0]
-            self.assertIn("--gw-priority", args)
-            self.assertEqual(args[args.index("--gw-priority") + 1], "-1")
-            self.assertIn(str(cfg["_networks"][4][2]), args)
-            self.assertIn(str(cfg["_networks"][6][2]), args)
-            self.assertEqual(args[-2:], [cfg["network"], previous_name])
-        with patch.object(nl, "inspect_container", return_value=attached), \
-             patch.object(nl, "run") as command, \
-             patch.object(nl, "validate_dns_port_bindings"), \
-             patch.object(nl, "validate_default_bridge_egress") as validate_egress:
-            nl.restore_previous_endpoint(previous_name, cfg)
-            validate_egress.assert_called_once_with(previous_name, attached["NetworkSettings"]["Networks"]["bridge"], [4, 6])
-            command.assert_not_called()
-
     def run_handoff(self, *, fail_new_connect=False):
         cfg = self.write_config()
         previous_name = "s5m-agent.rollback.123"
@@ -441,18 +393,19 @@ class NetworkSafetyTests(unittest.TestCase):
         new_attach = next(i for i, args in enumerate(calls) if args[:3] == ["docker", "network", "connect"] and args[-1] == "s5m-agent")
         self.assertLess(old_detach, new_attach)
 
-    def test_failed_new_attach_restores_previous_routed_endpoint(self):
+    def test_failed_new_attach_is_fail_stop_and_never_restores_previous_endpoint(self):
         state, calls, error, events = self.run_handoff(fail_new_connect=True)
         self.assertIsInstance(error, nl.LifecycleError)
-        self.assertTrue(state["previous_attached"])
+        self.assertFalse(state["previous_attached"])
         self.assertFalse(state["target_attached"])
+        self.assertIn("automatic restoration is disabled", str(error))
         invalidate_event = events.index(("invalidate",))
+        old_detach_event = next(i for i, event in enumerate(events) if event[0] == "command" and event[1][:3] == ["docker", "network", "disconnect"] and event[1][-1] == "s5m-agent.rollback.123")
         new_connect_event = next(i for i, event in enumerate(events) if event[0] == "command" and event[1][:3] == ["docker", "network", "connect"] and event[1][-1] == "s5m-agent")
-        self.assertLess(invalidate_event, new_connect_event)
+        self.assertLess(invalidate_event, old_detach_event)
+        self.assertLess(old_detach_event, new_connect_event)
         restored = [args for args in calls if args[:3] == ["docker", "network", "connect"] and args[-1] == "s5m-agent.rollback.123"]
-        self.assertEqual(len(restored), 1)
-        self.assertIn("--gw-priority", restored[0])
-        self.assertEqual(restored[0][restored[0].index("--gw-priority") + 1], "-1")
+        self.assertEqual(restored, [])
 
     def write_config(self):
         td=tempfile.TemporaryDirectory()
