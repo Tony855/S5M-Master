@@ -18,13 +18,6 @@ STATUS_FILE="${MIHOMO_HOME}/mmdb-bootstrap.status"
 LOCK_DIR="${MIHOMO_HOME}/.mmdb-bootstrap.lock"
 
 tmp=""
-previous_backup=""
-marker_backup=""
-restore_tmp=""
-rollback_pending=0
-had_previous=0
-had_marker=0
-preserve_backups=0
 previous_state=not_applicable
 lock_owned=0
 
@@ -59,45 +52,8 @@ write_marker() {
   sync || return 1
 }
 
-restore_previous_database() {
-  if [ "$had_previous" = "1" ]; then
-    restore_tmp="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.restore.XXXXXX")" || return 1
-    cp "$previous_backup" "$restore_tmp" || return 1
-    chmod 0600 "$restore_tmp" || return 1
-    sync || return 1
-    mv -f "$restore_tmp" "$TARGET" || return 1
-    restore_tmp=""
-  else
-    rm -f "$TARGET" || return 1
-  fi
-
-  if [ "$had_marker" = "1" ]; then
-    restore_tmp="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.marker-restore.XXXXXX")" || return 1
-    cp "$marker_backup" "$restore_tmp" || return 1
-    chmod 0600 "$restore_tmp" || return 1
-    sync || return 1
-    mv -f "$restore_tmp" "$MARKER" || return 1
-    restore_tmp=""
-  else
-    rm -f "$MARKER" || return 1
-  fi
-  sync || return 1
-  rollback_pending=0
-}
-
 cleanup() {
-  if [ "$rollback_pending" = "1" ]; then
-    if ! restore_previous_database; then
-      preserve_backups=1
-      printf 'GeoIP MMDB: rollback failed; previous database backup retained at %s\n' "$previous_backup" >&2
-    fi
-  fi
   [ -z "$tmp" ] || rm -f "$tmp"
-  [ -z "$restore_tmp" ] || rm -f "$restore_tmp"
-  if [ "$preserve_backups" != "1" ]; then
-    [ -z "$previous_backup" ] || rm -f "$previous_backup"
-    [ -z "$marker_backup" ] || rm -f "$marker_backup"
-  fi
   if [ "$lock_owned" = "1" ]; then
     lock_pid="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
     if [ "$lock_pid" = "$$" ]; then
@@ -204,18 +160,8 @@ else
 fi
 
 if [ "$target_sha" != "$EXPECTED_SHA256" ]; then
-  if [ -f "$TARGET" ]; then
-    previous_backup="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.rollback.XXXXXX")" || fail bootstrap_failed cannot_create_rollback_backup "$target_sha"
-    cp "$TARGET" "$previous_backup" || fail bootstrap_failed cannot_backup_previous_database "$target_sha"
-    chmod 0600 "$previous_backup" || fail bootstrap_failed cannot_set_rollback_permissions "$target_sha"
-    had_previous=1
-  fi
-  if [ -f "$MARKER" ]; then
-    marker_backup="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.marker-rollback.XXXXXX")" || fail bootstrap_failed cannot_create_marker_backup "$target_sha"
-    cp "$MARKER" "$marker_backup" || fail bootstrap_failed cannot_backup_previous_marker "$target_sha"
-    chmod 0600 "$marker_backup" || fail bootstrap_failed cannot_set_marker_backup_permissions "$target_sha"
-    had_marker=1
-  fi
+  # Do not preserve or restore an older database. A failed candidate remains
+  # on disk for diagnosis and the container stays not-ready (fail-stop).
 
   tmp="$(mktemp "${MIHOMO_HOME}/.Country.mmdb.tmp.XXXXXX")" || fail bootstrap_failed cannot_create_database_tempfile "$target_sha"
   cp "$SOURCE" "$tmp" || fail bootstrap_failed cannot_stage_database "$target_sha"
@@ -224,10 +170,9 @@ if [ "$target_sha" != "$EXPECTED_SHA256" ]; then
   staged_sha="${staged_digest_output%% *}"
   [ "$staged_sha" = "$EXPECTED_SHA256" ] || fail corrupt staged_database_sha256_mismatch "$staged_sha"
 "$MMDB_VERIFY_BIN" "$tmp" || fail corrupt staged_database_invalid_mmdb "$staged_sha"
-  # Preserve the previous verified database and marker until the exact
-  # persisted configuration passes Mihomo validation.
+  # Keep the atomic replacement and digest checks, but never restore an older
+  # database if later validation fails.
   sync || fail bootstrap_failed cannot_sync_staged_database "$target_sha"
-  rollback_pending=1
   mv -f "$tmp" "$TARGET" || fail bootstrap_failed cannot_atomically_install_database "$target_sha"
   tmp=""
   sync || fail bootstrap_failed cannot_sync_installed_database "$EXPECTED_SHA256"
@@ -243,12 +188,11 @@ else
 fi
 [ -x "$MIHOMO_BIN" ] || fail bootstrap_failed mihomo_executable_missing "$EXPECTED_SHA256"
 # Validate the exact persisted config against the candidate MMDB before s6
-# starts Mihomo or SmartDNS. If validation fails, cleanup restores the previous
-# database and version marker before the container remains not-ready.
+# starts Mihomo or SmartDNS. If validation fails, keep the candidate and failure
+# status in place; do not restore a previous database or marker.
 if ! "$MIHOMO_BIN" -t -d "$MIHOMO_HOME" -f "$MIHOMO_HOME/config.yaml"; then
   fail mihomo_validation_failed mihomo_rejected_config_or_mmdb "$EXPECTED_SHA256"
 fi
 
 write_marker || fail bootstrap_failed cannot_persist_version_marker "$EXPECTED_SHA256"
 write_status ready "$EXPECTED_SHA256" verified_and_mihomo_config_valid || fail bootstrap_failed cannot_persist_ready_status "$EXPECTED_SHA256"
-rollback_pending=0

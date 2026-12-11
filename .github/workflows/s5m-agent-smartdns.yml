@@ -415,20 +415,18 @@ jobs:
           check "standalone deploy shell syntax" bash -n scripts/deploy-agent.sh
           check "standalone deploy detects existing TUN config" grep -q 'config_uses_tun' scripts/deploy-agent.sh
           check "standalone deploy defaults TUN on" grep -q 'ENABLE_TUN="1"' scripts/deploy-agent.sh
-          check "rollback keeps previous container" grep -q 'BACKUP_NAME=.*rollback' scripts/s5m-deploy.sh
-          check "rollback renames previous container" grep -Fq 'docker rename "$CONTAINER" "$BACKUP_NAME"' scripts/s5m-deploy.sh
-          check "rollback restore function exists" grep -q 'restore_previous()' scripts/s5m-deploy.sh
-          check "new container tracked for rollback" grep -q 'NEW_STARTED=1' scripts/s5m-deploy.sh
-          check "deployment success gate exists" grep -q 'DEPLOY_OK=1' scripts/s5m-deploy.sh
+          check "offline deployment stops and removes old container" grep -Fq 'docker rm "$CONTAINER"' scripts/s5m-deploy.sh
+          check "offline deployment keeps failed candidate diagnostics" grep -Fq '保留候选容器/日志用于诊断，不恢复旧容器' scripts/s5m-deploy.sh
+          check "offline deployment has no automatic rollback" bash -c '! grep -Eiq "rollback|restore_previous|BACKUP_NAME|HAD_OLD|DEPLOY_OK|docker rename" scripts/s5m-deploy.sh'
           check "container startup wait exists" grep -q '等待 Agent 容器启动检查' scripts/s5m-deploy.sh
-      - name: Test deployment rollback fault injection
-        run: bash scripts/tests/deploy-rollback-faults.sh
+      - name: Test offline deployment fail-stop contract
+        run: bash scripts/tests/s5m-deploy-fail-stop-contract.sh
 
       - name: Test Agent registration-pending deployment and rollback handling
         run: |
           bash -n scripts/deploy-s5m-agent.sh
-          bash -n scripts/tests/deploy-s5m-agent-rollback.sh
-          bash scripts/tests/deploy-s5m-agent-rollback.sh
+          bash -n scripts/tests/deploy-s5m-agent-fail-stop.sh
+          bash scripts/tests/deploy-s5m-agent-fail-stop.sh
 
       - name: Test Agent DNS ingress fail-closed preflight
         run: bash scripts/tests/deploy-agent-dns-ingress-guard.sh
@@ -482,8 +480,8 @@ jobs:
             -f s5m-agent/Dockerfile.smartdns \
             -t s5m-agent-smartdns:test .
 
-      - name: Test live Docker deployment rollback and persistent bind mount
-        run: sudo --preserve-env=GITHUB_SHA bash scripts/tests/deploy-s5m-agent-live-docker.sh
+      - name: Test Agent manager fail-stop deployment contract
+        run: bash scripts/tests/deploy-s5m-agent-fail-stop.sh
 
       - name: Test image contents
         run: |

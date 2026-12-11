@@ -222,43 +222,28 @@ fi
 echo "No-SmartDNS image pull selection and failure-path tests passed."
 
 
-# Explicit data wipe must verify an external archive, retain the previous
-# container under a rollback name, and delete that rollback only after routed
-# ingress provisioning succeeds.
-grep -Fq '破坏性清理前备份持久化数据到' "$SCRIPT"
-grep -Fq '数据备份、权限或完整性校验失败，拒绝删除数据' "$SCRIPT"
+# Explicit full reset retains a private data archive and never restores it automatically.
+grep -Fq '完整重装前备份持久化数据到' "$SCRIPT"
+grep -Fq '数据备份已验证并永久保留' "$SCRIPT"
 grep -Fq 'mktemp --suffix=.tar.gz "${DATA_DIR}.backup.' "$SCRIPT"
 grep -Fq 'chmod 0600 -- "${wipe_backup_path}"' "$SCRIPT"
 grep -Fq 'tar -tzf "${wipe_backup_path}"' "$SCRIPT"
-grep -Fq 'validate_wipe_archive "${backup_path}" "${expected_dir}"' "$SCRIPT"
-grep -Fq 'member.issym() or member.islnk()' "$SCRIPT"
-grep -Fq 'not (member.isdir() or member.isfile())' "$SCRIPT"
-grep -Fq 'member.mode & 0o7000' "$SCRIPT"
-backup_line="$(grep -nF 'tar -C "$(dirname -- "${DATA_DIR}")" -czf "${wipe_backup_path}" "$(basename -- "${DATA_DIR}")"' "$SCRIPT" | cut -d: -f1)"
-container_rename_line="$(grep -nF 'docker rename "${CONTAINER_NAME}" "${backup_container}"' "$SCRIPT" | head -n1 | cut -d: -f1)"
-data_remove_line="$(grep -nF 'if ! rm -rf -- "${DATA_DIR}"; then' "$SCRIPT" | head -n1 | cut -d: -f1)"
-ingress_provision_line="$(grep -nF 'if ! provision_per_client_ingress "" "" "" "$backup_container"; then' "$SCRIPT" | cut -d: -f1)"
-backup_remove_line="$(grep -nF 'docker rm "${backup_container}"' "$SCRIPT" | head -n1 | cut -d: -f1)"
-[[ -n "$backup_line" && -n "$container_rename_line" && -n "$data_remove_line" && -n "$ingress_provision_line" && -n "$backup_remove_line" ]]
-(( backup_line < container_rename_line && container_rename_line < data_remove_line &&
-   data_remove_line < ingress_provision_line && ingress_provision_line < backup_remove_line ))
+grep -Fq '完整重装数据备份保留供人工审查' "$SCRIPT"
+awk '/^do_recreate\(\)/ { copy=1 } copy { print } copy && /^}$/ { exit }' "$SCRIPT" > "$TMP/do-recreate.sh"
+if grep -Eq 'restore_previous_container|restore_wiped_data|rollback_recreate|validate_wipe_archive|docker rename|docker start|docker restart' "$TMP/do-recreate.sh"; then
+  echo "Agent manager still contains automatic rollback or old-container restart logic" >&2
+  exit 1
+fi
+grep -Fq '候选容器健康检查未通过；保留容器和日志，不恢复旧容器' "$TMP/do-recreate.sh"
+grep -Fq 'per-client ingress provisioning 未完成；保留候选容器和诊断现场，不恢复旧容器' "$TMP/do-recreate.sh"
+grep -Fq 'docker logs --tail=100 "${CONTAINER_NAME}"' "$TMP/do-recreate.sh"
 
-# A rollback may restart the previous container only after the archived data
-# has been restored successfully. A missing rollback container is not success.
-rollback_start="$(grep -nF 'if [[ "${wipe_data}" == "true" ]] && ! restore_wiped_data "${backup_path}"; then' "$SCRIPT" | cut -d: -f1)"
-rollback_container="$(grep -nF 'restore_previous_container "${backup_container}"' "$SCRIPT" | head -n1 | cut -d: -f1)"
-grep -Fq '数据回滚备份必须由 root 拥有且权限不得宽于 0600' "$SCRIPT"
-grep -Fq '持久化数据尚未恢复，拒绝启动旧 Agent' "$SCRIPT"
-grep -Fq '旧容器回滚副本不存在' "$SCRIPT"
-[[ -n "$rollback_start" && -n "$rollback_container" && "$rollback_start" -lt "$rollback_container" ]]
-
-# The legacy automatic deploy entry point must preserve data by default.
+# Full reset remains opt-in and requires exact path-bound confirmation.
 grep -Fqx 'FULL_RESET="${FULL_RESET:-false}"' "$SCRIPT"
 grep -Fqx 'WIPE_DATA="${WIPE_DATA:-false}"' "$SCRIPT"
 grep -Fq 'if [[ "${wipe_data}" == "true" ]] && ! confirm_data_wipe; then' "$SCRIPT"
 
-# A non-interactive full reset without an explicit path confirmation must stop
-# before touching any container, image, or data directory.
+# A non-interactive full reset without explicit path confirmation stops before Docker changes.
 : > "$TMP/docker.log"
 if run_as_root env PATH="$TMP/bin:$PATH" CONFIG_FILE="$TMP/empty.conf" \
   DATA_DIR="$TMP/auto-reset-data" DOCKER_CALL_LOG="$TMP/docker.log" FULL_RESET=true \
@@ -273,4 +258,3 @@ if grep -Eq '^(stop|rm|run|pull|rmi|image prune) ' "$TMP/docker.log"; then
   exit 1
 fi
 grep -Fq 'ALLOW_DATA_WIPE=true' "$TMP/auto-reset.log"
-
