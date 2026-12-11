@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+grep -Fq 'https://raw.githubusercontent.com/Tony855/S5M-Agent-SmartDNS/${SCRIPT_REF}/scripts/lib/agent-image-export.sh' "$ROOT/scripts/deploy-s5m-agent.sh"
+if grep -Fq 'raw.githubusercontent.com/Tony855/S5M-Master/' "$ROOT/scripts/deploy-s5m-agent.sh"; then
+  echo "Master must not own or host the Agent image-export helper" >&2
+  exit 1
+fi
 TMP="$(mktemp -d)"
 trap 'rm -rf -- "$TMP"' EXIT
 MOCK_BIN="$TMP/bin"
