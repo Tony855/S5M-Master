@@ -473,53 +473,6 @@ def validate_network_endpoint_state(net, cfg, target, target_attached, previous_
     return previous_attached
 
 
-def restore_previous_endpoint(previous_container, cfg):
-    restored = inspect_container(previous_container)
-    if (restored.get("State") or {}).get("Running") is not False:
-        raise LifecycleError("previous Agent container must remain stopped while its routed endpoint is restored")
-    networks = restored.get("NetworkSettings", {}).get("Networks") or {}
-    if cfg["network"] not in networks:
-        args = [
-            "docker", "network", "connect", "--gw-priority", "-1",
-            "--ip", str(cfg["_networks"][4][2]),
-        ]
-        if 6 in cfg["_networks"]:
-            args += ["--ip6", str(cfg["_networks"][6][2])]
-        args += [cfg["network"], previous_container]
-        try:
-            run(args)
-        except Exception as connect_error:
-            # Docker may complete the endpoint attach before the CLI reports a
-            # timeout or transport failure. Reconcile against daemon state
-            # rather than reporting a false rollback failure or retrying blindly.
-            try:
-                restored = inspect_container(previous_container)
-            except Exception as inspect_error:
-                raise LifecycleError(
-                    f"previous endpoint connect failed and its state could not be verified: "
-                    f"{connect_error}; inspect failed: {inspect_error}"
-                ) from connect_error
-            networks = restored.get("NetworkSettings", {}).get("Networks") or {}
-            if cfg["network"] not in networks:
-                raise connect_error
-        else:
-            restored = inspect_container(previous_container)
-            networks = restored.get("NetworkSettings", {}).get("Networks") or {}
-    if cfg["network"] not in networks or "bridge" not in networks:
-        raise LifecycleError("previous Agent endpoint was not restored to routed and default bridge networks")
-    endpoint = networks[cfg["network"]]
-    for family, (_, _, address) in cfg["_networks"].items():
-        field = "IPAddress" if family == 4 else "GlobalIPv6Address"
-        if endpoint.get(field) != str(address):
-            raise LifecycleError(f"restored previous container IPv{family} ingress address mismatch")
-    validate_dns_port_bindings(restored, cfg)
-    validate_default_bridge_egress(
-        previous_container,
-        networks["bridge"],
-        [4, *([6] if 6 in cfg["_networks"] else [])],
-    )
-
-
 def invalidate_host_attestation():
     controller_path = Path(__file__).with_name("controller.py")
     spec = importlib.util.spec_from_file_location("_s5m_agent_ingress_controller", controller_path)
@@ -653,15 +606,16 @@ def _provision_locked(cfg, previous_container=None):
                     raise LifecycleError("new endpoint remains attached after rollback disconnect")
             except Exception as cleanup_error:
                 cleanup_errors.append(f"new endpoint detach failed: {cleanup_error}")
-        if previous_detached:
-            try:
-                restore_previous_endpoint(previous_container, cfg)
-            except Exception as restore_error:
-                cleanup_errors.append(f"previous endpoint restore failed: {restore_error}")
-        if created and not previous_detached:
+        # Fail-stop handoff: detach any candidate endpoint for fail-closed
+        # behavior, but never reconnect the previous container automatically.
+        # Keep a newly created network only when endpoint cleanup is uncertain;
+        # otherwise remove the now-empty network as ordinary resource cleanup.
+        if created and not cleanup_errors:
             run(["docker", "network", "rm", cfg["network"]], check=False)
+        if previous_detached:
+            cleanup_errors.append("previous Agent endpoint remains detached; automatic restoration is disabled")
         if cleanup_errors:
-            raise LifecycleError(f"{error}; routed ingress rollback incomplete: {'; '.join(cleanup_errors)}") from error
+            raise LifecycleError(f"{error}; routed ingress fail-stop cleanup incomplete: {'; '.join(cleanup_errors)}") from error
         raise
 
     print(f"ROUTED_INGRESS_NETWORK_ATTACHED network={cfg['network']} container={cfg['container']} default_bridge_egress=preserved")
