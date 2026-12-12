@@ -1348,7 +1348,11 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 				}
 				message := safeAgentWebSocketError(operation, err)
 				fmt.Printf("agent_ws: request failed machine_code=%q type=%q id=%q: %s\n", machineCode, msg.Type, msg.ID, message)
-				_ = writeAgentWSJSON(conn, machineCode, map[string]string{"type": "error", "id": msg.ID, "message": message})
+				errorPayload := map[string]any{"type": "error", "id": msg.ID, "message": message}
+				if msg.Type == "authorization_revocation.poll" || msg.Type == "authorization_revocation.ack" {
+					errorPayload["protocol_version"] = 2
+				}
+				_ = writeAgentWSJSON(conn, machineCode, errorPayload)
 				continue
 			}
 			if msg.Type == "command.ack" {
