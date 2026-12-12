@@ -1,7 +1,9 @@
 package app
 
 import (
+	"context"
 	"path/filepath"
+	"time"
 	"testing"
 )
 
@@ -173,5 +175,46 @@ func TestUpdateProxyAndDeleteProxyRejectMissingIDs(t *testing.T) {
 	got, err := store.GetProxy(p.ID)
 	if err != nil || got.Name != "proxy-a" {
 		t.Fatalf("existing proxy unexpectedly changed: got=%#v err=%v", got, err)
+	}
+}
+
+
+func TestProxyGrantReassignmentAtomicallyQueuesOldAgentRevocation(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-grant-revocation.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+
+	id := seedBulkProxy(t, store, "proxy-reassign", "node-old")
+	ctx := context.Background()
+	var oldAgentID, newAgentID string
+	if err := store.db.QueryRow(`SELECT agent_id::text FROM agent_identities WHERE machine_code=?`, "node-old").Scan(&oldAgentID); err != nil {
+		t.Fatalf("read old Agent identity: %v", err)
+	}
+	if err := store.BindProxiesToMachine([]int64{id}, "node-new"); err != nil {
+		t.Fatalf("reassign proxy grant: %v", err)
+	}
+	if err := store.db.QueryRow(`SELECT agent_id::text FROM agent_identities WHERE machine_code=?`, "node-new").Scan(&newAgentID); err != nil {
+		t.Fatalf("read new Agent identity: %v", err)
+	}
+	var oldState string
+	if err := store.db.QueryRow(`SELECT state FROM proxy_agent_bindings WHERE proxy_id=? AND agent_id=?::uuid`, id, oldAgentID).Scan(&oldState); err != nil {
+		t.Fatalf("read old binding state: %v", err)
+	}
+	if oldState != "revoked" { t.Fatalf("old binding state=%q, want revoked", oldState) }
+	var newState string
+	if err := store.db.QueryRow(`SELECT state FROM proxy_agent_bindings WHERE proxy_id=? AND agent_id=?::uuid`, id, newAgentID).Scan(&newState); err != nil {
+		t.Fatalf("read new binding state: %v", err)
+	}
+	if newState != "active" { t.Fatalf("new binding state=%q, want active", newState) }
+	var revision int64
+	if err := store.db.QueryRow(`SELECT authorization_revision FROM agent_identities WHERE agent_id=?::uuid`, oldAgentID).Scan(&revision); err != nil {
+		t.Fatal(err)
+	}
+	if revision != 2 { t.Fatalf("old Agent authorization revision=%d, want 2", revision) }
+	events, err := store.ClaimAgentAuthorizationRevocations(ctx, "node-old", 1, 30*time.Second)
+	if err != nil { t.Fatal(err) }
+	if len(events) != 1 || events[0].AuthorizationRevision != 2 ||
+		len(events[0].RevokedProxyIDs) != 1 || events[0].RevokedProxyIDs[0] != id {
+		t.Fatalf("reassignment did not atomically queue exact old grant revocation: %+v", events)
 	}
 }
