@@ -563,6 +563,7 @@ type agentWSMessage struct {
 	LeaseToken              string         `json:"lease_token,omitempty"`
 	RevocationEventID       string         `json:"revocation_event_id,omitempty"`
 	RevocationAgentID       string         `json:"revocation_agent_id,omitempty"`
+	ClearAgentID            string         `json:"agent_id,omitempty"`
 	RevocationEpoch         int64          `json:"revoke_epoch,omitempty"`
 	AuthorizationRevision   int64          `json:"authorization_revision,omitempty"`
 	IsolationSHA256         string         `json:"isolation_sha256,omitempty"`
