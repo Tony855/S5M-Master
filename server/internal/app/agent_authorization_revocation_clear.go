@@ -72,7 +72,7 @@ func enqueueAgentAuthorizationRevocationClearTx(ctx context.Context, tx *sql.Tx,
 	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT proxy_id FROM proxy_agent_bindings
-		WHERE agent_id=?::uuid AND state='active'
+		WHERE agent_id=$1::uuid AND state='active'
 		ORDER BY proxy_id
 	`, agentID)
 	if err != nil { return fmt.Errorf("read active grant set for clear authorization: %w", err) }
@@ -172,5 +172,3 @@ func (s *Store) AcknowledgeAgentAuthorizationRevocationClear(ctx context.Context
 	return tx.Commit()
 }
 
-// ensure imports remain explicit for the PostgreSQL no-row sentinel and digest validation.
-var _ = time.Second
