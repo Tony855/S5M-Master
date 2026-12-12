@@ -44,7 +44,7 @@ type AgentAuthorizationRevocationClearAck struct {
 	ApplyGeneration uint64 `json:"apply_generation"`
 }
 
-func enqueueAgentAuthorizationRevocationClearTx(ctx context.Context, tx *sql.Tx, machineCode, agentID, applyTransactionID, applyRequestID string, generation uint64) error {
+func enqueueAgentAuthorizationRevocationClearTx(ctx context.Context, tx *sql.Tx, machineCode, agentID, applyTransactionID, applyRequestID string, generation uint64, applyAuthorizationRevision int64) error {
 	var currentRevision int64
 	if err := tx.QueryRowContext(ctx, `
 		SELECT authorization_revision FROM agent_identities
@@ -52,6 +52,9 @@ func enqueueAgentAuthorizationRevocationClearTx(ctx context.Context, tx *sql.Tx,
 		FOR UPDATE
 	`, agentID, machineCode).Scan(&currentRevision); err != nil {
 		return fmt.Errorf("lock registered Agent authorization revision for clear: %w", err)
+	}
+	if applyAuthorizationRevision != currentRevision {
+		return fmt.Errorf("Agent Apply authorization revision is stale: snapshot=%d current=%d", applyAuthorizationRevision, currentRevision)
 	}
 	var eventID string
 	var revokeEpoch, revokeRevision int64
