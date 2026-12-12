@@ -40,6 +40,8 @@ func TestValidateAgentAuthorizationRevocationClaim(t *testing.T) {
 func TestValidateAgentAuthorizationRevocationReceipt(t *testing.T) {
 	proof := sha256.Sum256([]byte("services stopped and durable fence fsynced"))
 	valid := AgentAuthorizationRevocationReceipt{
+		ProtocolVersion: 2,
+		LeaseToken: "123e4567-e89b-42d3-a456-426614174002",
 		EventID: "123e4567-e89b-42d3-a456-426614174000",
 		AgentID: "123e4567-e89b-42d3-a456-426614174001",
 		MachineCode: "agent-1",
@@ -55,6 +57,8 @@ func TestValidateAgentAuthorizationRevocationReceipt(t *testing.T) {
 		name string
 		mutate func(*AgentAuthorizationRevocationReceipt)
 	}{
+		{"wrong protocol version", func(r *AgentAuthorizationRevocationReceipt) { r.ProtocolVersion = 1 }},
+		{"missing lease token", func(r *AgentAuthorizationRevocationReceipt) { r.LeaseToken = "" }},
 		{"missing event", func(r *AgentAuthorizationRevocationReceipt) { r.EventID = "" }},
 		{"missing identity", func(r *AgentAuthorizationRevocationReceipt) { r.AgentID = "" }},
 		{"missing machine code", func(r *AgentAuthorizationRevocationReceipt) { r.MachineCode = "" }},
