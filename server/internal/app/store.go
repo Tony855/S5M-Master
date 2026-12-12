@@ -1086,6 +1086,33 @@ func (s *Store) EnsureAgentIdentity(ctx context.Context, machineCode string) (st
 	return agentID, nil
 }
 
+func (s *Store) MarkAgentIdentityRegistered(ctx context.Context, machineCode string) (string, error) {
+	machineCode = strings.TrimSpace(machineCode)
+	if ctx == nil || machineCode == "" || len(machineCode) > 128 {
+		return "", fmt.Errorf("Agent registration identity is invalid")
+	}
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil { return "", fmt.Errorf("begin Agent registration identity transaction: %w", err) }
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO agent_identities(machine_code) VALUES(?)
+		ON CONFLICT(machine_code) DO NOTHING
+	`, machineCode); err != nil {
+		return "", fmt.Errorf("ensure Agent identity: %w", err)
+	}
+	var agentID string
+	if err := tx.QueryRowContext(ctx, `
+		UPDATE agent_identities
+		   SET registered_at=COALESCE(registered_at,CURRENT_TIMESTAMP)
+		 WHERE machine_code=?
+		RETURNING agent_id::text
+	`, machineCode).Scan(&agentID); err != nil {
+		return "", fmt.Errorf("mark Agent identity registered: %w", err)
+	}
+	if err := tx.Commit(); err != nil { return "", fmt.Errorf("commit Agent registration identity: %w", err) }
+	return agentID, nil
+}
+
 // PrepareAgentApplySnapshot serializes generation allocation per Agent and
 // returns the exact pending snapshot on reconnect. A new request cannot replace
 // an unresolved transaction; it must present the original request ID.
