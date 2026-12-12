@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"path/filepath"
@@ -328,6 +329,20 @@ func TestSyncAuthorizedNodeConfigsRejectsNullExistingYAMLWithoutPanicOrWrites(t 
 	}); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
+
+	// Config generation now requires a completed stable Agent registration;
+	// legacy machine-code credentials alone are not an authorization grant.
+	for _, code := range []string{"node-a", "node-b"} {
+		if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
+			t.Fatalf("EnsureAgentIdentity(%s): %v", code, err)
+		}
+		if _, err := store.db.Exec(
+			"UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?",
+			code,
+		); err != nil {
+			t.Fatalf("complete test registration for %s: %v", code, err)
+		}
+	}
 	const nullYAML = "null\n"
 	const existingNodeB = "mixed-port: 7888\nsecret: node-b-secret\n"
 	if err := store.SaveNodeConfig("node-a", nullYAML); err != nil {
@@ -431,6 +446,7 @@ rules:
 	if err:=store.SaveNodeConfig("node-a",customYAML);err!=nil{t.Fatal(err)}
 	proxy:=&Proxy{Name:"managed-proxy",Mode:"rule",Type:"socks5",Server:"192.0.2.50",Port:1080,MachineCode:"node-a",SourceCIDR:"0.0.0.0/0",Enabled:true}
 	if err:=store.CreateProxy(proxy);err!=nil{t.Fatal(err)}
+	grantProxyToAgentForTest(t, store, "node-a", proxy.ID)
 	app:=&App{store:store}
 	for attempt:=1;attempt<=2;attempt++{
 		if err:=app.syncAuthorizedNodeConfigs();err!=nil{t.Fatalf("review attempt %d: %v",attempt,err)}
@@ -1202,10 +1218,12 @@ func TestSyncAuthorizedNodeConfigsDoesNotOverwriteSharedProxyAnchorCandidate(t *
 	if err:=store.UpdateSettings(map[string]string{"agent_machine_node-a":"agent-token","agent_mihomo_secret_node-a":"node-secret","tun_enable":"true"});err!=nil{t.Fatal(err)}
 	const existingYAML="mixed-port: 7899\nsecret: keep-this-secret\ntun:\n  enable: false\n"
 	if err:=store.SaveNodeConfig("node-a",existingYAML);err!=nil{t.Fatal(err)}
+	var sharedProxyIDs []int64
 	for _,p:=range []Proxy{
 		{Name:"same-vless-443",Mode:"proxy",Type:"vless",Server:"192.0.2.10",Port:443,MachineCode:"__GLOBAL__",Enabled:true,Extra:map[string]any{"uuid":"123e4567-e89b-12d3-a456-426614174000","network":"tcp","tls":true,"servername":"example.com"}},
 		{Name:"same-vless-8443",Mode:"proxy",Type:"vless",Server:"192.0.2.10",Port:8443,MachineCode:"__GLOBAL__",Enabled:true,Extra:map[string]any{"uuid":"123e4567-e89b-12d3-a456-426614174000","network":"tcp","tls":true,"servername":"example.com"}},
-	}{proxy:=p;if err:=store.CreateProxy(&proxy);err!=nil{t.Fatal(err)}}
+	}{proxy:=p;if err:=store.CreateProxy(&proxy);err!=nil{t.Fatal(err)};sharedProxyIDs=append(sharedProxyIDs,proxy.ID)}
+	for _, proxyID := range sharedProxyIDs { grantProxyToAgentForTest(t, store, "node-a", proxyID) }
 	app:=&App{store:store}
 	if err:=app.syncAuthorizedNodeConfigs();err!=nil{t.Fatal(err)}
 	got,err:=store.GetNodeConfig("node-a");if err!=nil{t.Fatal(err)}
@@ -1939,9 +1957,17 @@ func TestBuildConfigForMachineExplicitlyEnablesScopedSmartDNSURLTest(t *testing.
 		{Name: "foreign-node", Type: "vmess", Server: "192.0.2.12", Port: 24589, MachineCode: "node-b", Enabled: true},
 		{Name: "disabled-node", Type: "vmess", Server: "192.0.2.13", Port: 24590, MachineCode: "node-a", Enabled: false},
 	}
+	var eligibleProxyIDs []int64
 	for i := range proxies {
 		p := proxies[i]
 		if err := store.CreateProxy(&p); err != nil { t.Fatalf("CreateProxy(%s): %v", p.Name, err) }
+		if p.Name == "24587" || p.Name == "24588" {
+			eligibleProxyIDs = append(eligibleProxyIDs, p.ID)
+		}
+	}
+	if len(eligibleProxyIDs) != 2 { t.Fatalf("eligible proxy fixture IDs = %v, want global + node-a", eligibleProxyIDs) }
+	for _, proxyID := range eligibleProxyIDs {
+		grantProxyToAgentForTest(t, store, "node-a", proxyID)
 	}
 	got, err := (&App{store: store}).BuildConfigForMachine("node-a")
 	if err != nil { t.Fatalf("BuildConfigForMachine: %v", err) }
@@ -2633,6 +2659,7 @@ func TestBuildConfigForMachineSmartDNSStateOverride(t *testing.T) {
 	if err := store.SetMachineProxyMode("node-a", "rule"); err != nil { t.Fatal(err) }
 	proxy := Proxy{Name: "node-proxy", Type: "socks5", Server: "192.0.2.10", Port: 1080, MachineCode: "node-a", Enabled: true}
 	if err := store.CreateProxy(&proxy); err != nil { t.Fatal(err) }
+	grantProxyToAgentForTest(t, store, "node-a", proxy.ID)
 	if err := store.UpdateSettings(map[string]string{"smartdns_enabled_node-a": "false"}); err != nil { t.Fatal(err) }
 	app := &App{store: store}
 

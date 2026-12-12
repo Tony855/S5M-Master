@@ -1,0 +1,328 @@
+package app
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+)
+
+func TestProxyAgentBindingsReplaceAtomicallyAndRevokeHistory(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-agent-bindings.db"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.db.Close()
+
+	proxy := &Proxy{
+		Name: "binding-test", Type: "socks5", Server: "127.0.0.1",
+		Port: 1080, SourceCIDR: "0.0.0.0/0", Extra: map[string]any{}, Enabled: true,
+	}
+	if err := store.CreateProxy(proxy); err != nil {
+		t.Fatalf("CreateProxy: %v", err)
+	}
+	for _, code := range []string{"agent-a", "agent-b"} {
+		if err := store.UpdateSettings(map[string]string{"agent_machine_" + code: "dedicated-token-" + code}); err != nil {
+			t.Fatalf("insert Agent credential %s: %v", code, err)
+		}
+		if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
+			t.Fatalf("register Agent identity %s: %v", code, err)
+		}
+		if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", code); err != nil {
+			t.Fatalf("mark Agent registration complete: %v", err)
+		}
+	}
+
+	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{"agent-a", "agent-b"}); err != nil {
+		t.Fatalf("ReplaceProxyAgentBindings initial: %v", err)
+	}
+	for _, code := range []string{"agent-a", "agent-b"} {
+		ids, err := store.ListActiveProxyIDsForAgent(code)
+		if err != nil || len(ids) != 1 || ids[0] != proxy.ID {
+			t.Fatalf("active proxy IDs for %s = %v, err=%v; want [%d]", code, ids, err, proxy.ID)
+		}
+	}
+
+	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{"agent-b"}); err != nil {
+		t.Fatalf("ReplaceProxyAgentBindings revoke agent-a: %v", err)
+	}
+	bindings, err := store.ListProxyAgentBindings(proxy.ID)
+	if err != nil {
+		t.Fatalf("ListProxyAgentBindings: %v", err)
+	}
+	states := make(map[string]string, len(bindings))
+	for _, binding := range bindings {
+		states[binding.MachineCode] = binding.State
+		if binding.State == "revoked" && binding.RevokedAt == nil {
+			t.Fatalf("revoked binding for %s has no revoked_at", binding.MachineCode)
+		}
+	}
+	if states["agent-a"] != "revoked" || states["agent-b"] != "active" {
+		t.Fatalf("binding states = %#v; want agent-a revoked and agent-b active", states)
+	}
+	ids, err := store.ListActiveProxyIDsForAgent("agent-a")
+	if err != nil || len(ids) != 0 {
+		t.Fatalf("revoked Agent still sees proxy: ids=%v err=%v", ids, err)
+	}
+
+	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{"agent-b", "not-registered"}); err == nil {
+		t.Fatal("unknown Agent identity unexpectedly received authorization")
+	}
+	ids, err = store.ListActiveProxyIDsForAgent("agent-b")
+	if err != nil || len(ids) != 1 || ids[0] != proxy.ID {
+		t.Fatalf("failed replacement was not atomic: ids=%v err=%v", ids, err)
+	}
+	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{"agent-b", "agent-b"}); err == nil {
+		t.Fatal("duplicate Agent identities unexpectedly accepted")
+	}
+	if err := store.ReplaceProxyAgentBindings(proxy.ID, nil); err != nil {
+		t.Fatalf("ReplaceProxyAgentBindings revoke all: %v", err)
+	}
+	ids, err = store.ListActiveProxyIDsForAgent("agent-b")
+	if err != nil || len(ids) != 0 {
+		t.Fatalf("empty replacement did not revoke all: ids=%v err=%v", ids, err)
+	}
+}
+
+func TestFilterProxiesForAgentUsesOnlyExplicitIDs(t *testing.T) {
+	proxies := []Proxy{
+		{ID: 1, Name: "legacy-a", MachineCode: "agent-a"},
+		{ID: 2, Name: "legacy-global", MachineCode: "__GLOBAL__"},
+		{ID: 3, Name: "legacy-b", MachineCode: "agent-b"},
+	}
+	got := filterProxiesForAgent(proxies, []int64{2, 3}, "agent-a")
+	if len(got) != 2 {
+		t.Fatalf("filtered proxy count = %d, want 2", len(got))
+	}
+	if got[0].ID != 2 || got[1].ID != 3 {
+		t.Fatalf("filtered proxy IDs = [%d %d], want [2 3]", got[0].ID, got[1].ID)
+	}
+	for _, proxy := range got {
+		if proxy.MachineCode != "agent-a" {
+			t.Fatalf("renderer machine_code = %q, want normalized agent-a", proxy.MachineCode)
+		}
+	}
+	if proxies[1].MachineCode != "__GLOBAL__" {
+		t.Fatal("filter mutated source proxy rows")
+	}
+}
+
+
+func grantProxyToAgentForTest(t *testing.T, store *Store, machineCode string, proxyID int64) {
+	t.Helper()
+	settings, err := store.GetSettings()
+	if err != nil {
+		t.Fatalf("read Agent credentials: %v", err)
+	}
+	if settings["agent_machine_"+machineCode] == "" {
+		if err := store.UpdateSettings(map[string]string{"agent_machine_" + machineCode: "test-token-" + machineCode}); err != nil {
+			t.Fatalf("insert Agent credential %s: %v", machineCode, err)
+		}
+	}
+	if _, err := store.EnsureAgentIdentity(context.Background(), machineCode); err != nil {
+		t.Fatalf("register Agent identity %s: %v", machineCode, err)
+	}
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", machineCode); err != nil {
+		t.Fatalf("mark Agent registration complete: %v", err)
+	}
+	if err := store.ReplaceProxyAgentBindings(proxyID, []string{machineCode}); err != nil {
+		t.Fatalf("ReplaceProxyAgentBindings(%s, %d): %v", machineCode, proxyID, err)
+	}
+}
+
+
+func TestReplaceProxyAgentBindingsBatchIsAtomicAcrossProxies(t *testing.T) {
+ store,err:=OpenStore(filepath.Join(t.TempDir(),"proxy-agent-batch.db"))
+ if err!=nil { t.Fatalf("OpenStore: %v",err) }
+ defer store.db.Close()
+ proxies:=[]*Proxy{
+  {Name:"batch-a",Type:"socks5",Server:"127.0.0.1",Port:1080,SourceCIDR:"0.0.0.0/0",Extra:map[string]any{},Enabled:true},
+  {Name:"batch-b",Type:"socks5",Server:"127.0.0.2",Port:1081,SourceCIDR:"0.0.0.0/0",Extra:map[string]any{},Enabled:true},
+ }
+ for _,p:=range proxies { if err:=store.CreateProxy(p); err!=nil { t.Fatalf("CreateProxy: %v",err) } }
+ for _,code:=range []string{"batch-agent-a","batch-agent-b"} {
+  if err:=store.UpdateSettings(map[string]string{"agent_machine_"+code:"dedicated-token-"+code}); err!=nil { t.Fatalf("seed Agent credential %s: %v",code,err) }
+  if _,err:=store.EnsureAgentIdentity(context.Background(),code); err!=nil { t.Fatalf("register identity %s: %v",code,err) }
+  if _,err:=store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?",code); err!=nil { t.Fatalf("mark Agent registration complete: %v",err) }
+ }
+ ids:=[]int64{proxies[0].ID,proxies[1].ID}
+ if err:=store.ReplaceProxyAgentBindingsBatch(ids,[]string{"batch-agent-a","batch-agent-b"}); err!=nil { t.Fatalf("initial batch replace: %v",err) }
+ for _,code:=range []string{"batch-agent-a","batch-agent-b"} {
+  got,err:=store.ListActiveProxyIDsForAgent(code)
+  if err!=nil || len(got)!=2 { t.Fatalf("active IDs for %s = %v, err=%v; want both proxies",code,got,err) }
+ }
+ if err:=store.ReplaceProxyAgentBindingsBatch(ids,[]string{"batch-agent-b","missing-agent"}); err==nil { t.Fatal("unknown Agent accepted in batch") }
+ got,err:=store.ListActiveProxyIDsForAgent("batch-agent-a")
+ if err!=nil || len(got)!=2 { t.Fatalf("failed batch partially revoked prior grants: ids=%v err=%v",got,err) }
+ if err:=store.ReplaceProxyAgentBindingsBatch(ids,[]string{"batch-agent-b"}); err!=nil { t.Fatalf("revoke batch: %v",err) }
+ got,err=store.ListActiveProxyIDsForAgent("batch-agent-a")
+ if err!=nil || len(got)!=0 { t.Fatalf("Agent A still has batch grants: ids=%v err=%v",got,err) }
+ got,err=store.ListActiveProxyIDsForAgent("batch-agent-b")
+ if err!=nil || len(got)!=2 { t.Fatalf("Agent B grants = %v, err=%v; want both proxies",got,err) }
+}
+
+func TestNormalizeProxyAgentCodesRejectsGlobalAndDuplicates(t *testing.T) {
+	if _, err := normalizeProxyAgentCodes([]string{"agent-a", "__GLOBAL__"}); err == nil {
+		t.Fatal("expected __GLOBAL__ to be rejected as a new grant")
+	}
+	if _, err := normalizeProxyAgentCodes([]string{"agent-a", "agent-a"}); err == nil {
+		t.Fatal("expected duplicate Agent codes to be rejected")
+	}
+	if _, err := normalizeProxyAgentCodes([]string{"invalid code"}); err == nil {
+		t.Fatal("expected malformed Agent code to be rejected")
+	}
+	got, err := normalizeProxyAgentCodes([]string{"agent-b", "agent-a"})
+	if err != nil { t.Fatalf("normalize valid codes: %v", err) }
+	if len(got) != 2 || got[0] != "agent-a" || got[1] != "agent-b" {
+		t.Fatalf("expected sorted normalized codes, got %#v", got)
+	}
+}
+
+func TestListProxiesWithAgentBindingsUsesOnlyActiveExplicitGrants(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-agent-list.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	legacy := &Proxy{Name:"legacy-global",Type:"socks5",Server:"127.0.0.1",Port:1080,SourceCIDR:"0.0.0.0/0",MachineCode:"__GLOBAL__",Extra:map[string]any{},Enabled:true}
+	if err := store.CreateProxy(legacy); err != nil { t.Fatalf("CreateProxy legacy: %v", err) }
+	bound := &Proxy{Name:"explicit-bound",Type:"socks5",Server:"127.0.0.2",Port:1081,SourceCIDR:"0.0.0.0/0",Extra:map[string]any{},Enabled:true}
+	if err := store.CreateProxy(bound); err != nil { t.Fatalf("CreateProxy bound: %v", err) }
+	for _, code := range []string{"list-agent-a", "list-agent-b"} {
+		if err := store.UpdateSettings(map[string]string{"agent_machine_"+code:"token-"+code}); err != nil { t.Fatal(err) }
+		if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil { t.Fatal(err) }
+		if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", code); err != nil {
+			t.Fatalf("mark Agent registration complete: %v", err)
+		}
+	}
+	if err := store.ReplaceProxyAgentBindings(bound.ID, []string{"list-agent-b", "list-agent-a"}); err != nil { t.Fatalf("grant: %v", err) }
+	if err := store.ReplaceProxyAgentBindings(bound.ID, []string{"list-agent-b"}); err != nil { t.Fatalf("revoke one: %v", err) }
+	got, err := store.ListProxiesWithAgentBindings()
+	if err != nil { t.Fatalf("ListProxiesWithAgentBindings: %v", err) }
+	if len(got) != 2 { t.Fatalf("proxy count=%d, want 2", len(got)) }
+	if len(got[0].MachineCodes) != 0 { t.Fatalf("legacy GLOBAL metadata inferred grants: %#v", got[0].MachineCodes) }
+	if len(got[1].MachineCodes) != 1 || got[1].MachineCodes[0] != "list-agent-b" { t.Fatalf("active grant read model=%#v, want [list-agent-b]", got[1].MachineCodes) }
+}
+
+
+func TestProxyAgentGrantRequiresCompletedRegistration(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-agent-registration.db"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.db.Close()
+
+	proxy := &Proxy{
+		Name: "registration-gate-test", Type: "socks5", Server: "127.0.0.1",
+		Port: 1080, SourceCIDR: "0.0.0.0/0", Extra: map[string]any{}, Enabled: true,
+	}
+	if err := store.CreateProxy(proxy); err != nil {
+		t.Fatalf("CreateProxy: %v", err)
+	}
+	const code = "preallocated-agent"
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + code: "preallocated-token"}); err != nil {
+		t.Fatalf("seed preallocated credential: %v", err)
+	}
+	if _, err := store.db.Exec("INSERT INTO agent_identities(machine_code) VALUES (?) ON CONFLICT(machine_code) DO NOTHING", code); err != nil {
+		t.Fatalf("seed preallocated identity without registration proof: %v", err)
+	}
+	if err := store.ValidateProxyAgentCodes([]string{code}); err == nil {
+		t.Fatal("preallocated-only credential unexpectedly passed Agent grant validation")
+	}
+	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{code}); err == nil {
+		t.Fatal("preallocated-only identity unexpectedly received proxy authorization")
+	}
+	if err := store.ReplaceProxyAgentBindingsBatch([]int64{proxy.ID}, []string{code}); err == nil {
+		t.Fatal("preallocated-only identity unexpectedly received batch proxy authorization")
+	}
+	if _, err := store.PrepareAgentApplySnapshot(context.Background(), code, "unregistered-apply", "mixed-port: 7890\n", "", "{}"); err == nil {
+		t.Fatal("unregistered Agent unexpectedly received an Apply snapshot")
+	}
+
+	if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
+		t.Fatalf("complete Agent registration: %v", err)
+	}
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", code); err != nil {
+		t.Fatalf("mark Agent registration complete: %v", err)
+	}
+	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{code}); err != nil {
+		t.Fatalf("registered Agent was not eligible for proxy authorization: %v", err)
+	}
+	active, err := store.PrepareAgentApplySnapshot(context.Background(), code, "revoke-active-apply", "mixed-port: 7888\n", "", "{}")
+	if err != nil || active == nil { t.Fatalf("prepare active snapshot before revoke: active=%+v err=%v", active, err) }
+	if err := store.AckAgentApply(context.Background(), code, active.RequestID, active.Generation, "applied", active.SHA256, "", "none", "active before revoke"); err != nil {
+		t.Fatalf("ACK active snapshot before revoke: %v", err)
+	}
+	if err := store.ActivateAgentApply(context.Background(), code, active.RequestID, active.Generation, active.SHA256, ""); err != nil {
+		t.Fatalf("activate snapshot before revoke: %v", err)
+	}
+	pending, err := store.PrepareAgentApplySnapshot(context.Background(), code, "revoke-pending-apply", "mixed-port: 7890\n", "", "{}")
+	if err != nil || pending == nil {
+		t.Fatalf("prepare pending snapshot before revoke: pending=%+v err=%v", pending, err)
+	}
+	if err := store.DeleteAgentBinding(code); err != nil {
+		t.Fatalf("revoke Agent binding: %v", err)
+	}
+	if pendingAfterRevoke, err := store.PendingAgentApplySnapshot(context.Background(), code); err != nil || pendingAfterRevoke != nil {
+		t.Fatalf("revoked Agent retained pending Apply: pending=%+v err=%v", pendingAfterRevoke, err)
+	}
+	var terminalState string
+	if err := store.db.QueryRow(`SELECT apply_state FROM agent_apply_transactions WHERE request_id=?`, "revoke-pending-apply").Scan(&terminalState); err != nil || terminalState != "failed" {
+		t.Fatalf("revocation did not preserve pending Apply as failed audit history: state=%q err=%v", terminalState, err)
+	}
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + code: "reallocated-token"}); err != nil {
+		t.Fatalf("preallocate replacement credential: %v", err)
+	}
+	if err := store.ValidateProxyAgentCodes([]string{code}); err == nil {
+		t.Fatal("reallocated token was grantable before the Agent completed registration again")
+	}
+	if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
+		t.Fatalf("re-register Agent: %v", err)
+	}
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", code); err != nil {
+		t.Fatalf("mark Agent registration complete: %v", err)
+	}
+	if err := store.ValidateProxyAgentCodes([]string{code}); err != nil {
+		t.Fatalf("re-registered Agent remained ineligible for grants: %v", err)
+	}
+	if latest, err := store.LatestAcknowledgedAgentApplySnapshot(context.Background(), code); err != nil || latest != nil {
+		t.Fatalf("previous registration's activated snapshot became active after re-registration: latest=%+v err=%v", latest, err)
+	}
+	if stale, err := store.AgentApplyTransactionByRequestID(context.Background(), code, "revoke-active-apply"); err != nil || stale != nil {
+		t.Fatalf("previous registration's transaction remained visible to the new registration: stale=%+v err=%v", stale, err)
+	}
+	next, err := store.PrepareAgentApplySnapshot(context.Background(), code, "post-reregister-apply", "mixed-port: 7892\n", "", "{}")
+	if err != nil || next == nil || next.Generation <= pending.Generation {
+		t.Fatalf("new registration could not create a fresh generation: next=%+v err=%v", next, err)
+	}
+}
+
+
+func TestAgentApplyWaitsForActivatedReceiptBeforeNextGeneration(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "agent-apply-activation-gate.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	const code = "activation-gate-agent"
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + code: "dedicated-token"}); err != nil {
+		t.Fatalf("seed Agent credential: %v", err)
+	}
+	if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
+		t.Fatalf("register Agent identity: %v", err)
+	}
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", code); err != nil {
+		t.Fatalf("mark Agent registration complete: %v", err)
+	}
+	first, err := store.PrepareAgentApplySnapshot(context.Background(), code, "activation-gate-generation-1", "mixed-port: 7890\n", "", "{}")
+	if err != nil { t.Fatalf("prepare first generation: %v", err) }
+	if err := store.AckAgentApply(context.Background(), code, first.RequestID, first.Generation, "applied", first.SHA256, "", "none", "test applied"); err != nil {
+		t.Fatalf("persist first generation ACK: %v", err)
+	}
+	if _, err := store.PrepareAgentApplySnapshot(context.Background(), code, "activation-gate-generation-2", "mixed-port: 7891\n", "", "{}"); err == nil {
+		t.Fatal("next Apply generation was created before the first generation Activated receipt")
+	}
+	if err := store.ActivateAgentApply(context.Background(), code, first.RequestID, first.Generation, first.SHA256, ""); err != nil {
+		t.Fatalf("persist first generation Activated receipt: %v", err)
+	}
+	second, err := store.PrepareAgentApplySnapshot(context.Background(), code, "activation-gate-generation-2", "mixed-port: 7891\n", "", "{}")
+	if err != nil { t.Fatalf("prepare next generation after activation: %v", err) }
+	if second.Generation != first.Generation+1 {
+		t.Fatalf("generation sequence = first %d, second %d; want strict next generation", first.Generation, second.Generation)
+	}
+}
