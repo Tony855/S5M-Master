@@ -96,6 +96,9 @@ func TestAgentApplySnapshotDurableGenerationAckAndIdempotency(t *testing.T) {
 		t.Fatalf("acknowledged snapshot not durable: %+v", active)
 	}
 
+	if err := app.store.ActivateAgentApply(ctx, machineCode, first.RequestID, first.Generation, first.SHA256, first.SmartDNSSHA256); err != nil {
+		t.Fatalf("complete exact post-readiness activation before next generation: %v", err)
+	}
 	second, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "request-2", "mixed-port: 7891\n", "", "{}")
 	if err != nil { t.Fatal(err) }
 	if second.Generation != 2 { t.Fatalf("generation must increase monotonically: got %d", second.Generation) }
