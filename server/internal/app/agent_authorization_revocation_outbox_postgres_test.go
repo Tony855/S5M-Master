@@ -73,6 +73,8 @@ func TestPostgresAuthorizationRevocationOutboxLeaseAndAck(t *testing.T) {
  if len(events)!=1 || events[0].EventID!=eventID || len(events[0].RevokedProxyIDs)!=2 || events[0].DeliveryAttempts!=1 { t.Fatalf("unexpected claimed event: %+v",events) }
  proof:=sha256.Sum256([]byte("persisted identity-bound Fence and confirmed data-plane isolation"))
  receipt:=AgentAuthorizationRevocationReceipt{ProtocolVersion:2,LeaseToken:events[0].LeaseToken,EventID:eventID,AgentID:agentID,MachineCode:machine,RevokeEpoch:1,AuthorizationRevision:2,Isolated:true,IsolationSHA256:hex.EncodeToString(proof[:])}
+ wrongLease:=receipt;wrongLease.LeaseToken="123e4567-e89b-42d3-a456-426614174099"
+ if err:=store.AcknowledgeAgentAuthorizationRevocation(ctx,events[0].LeaseToken,wrongLease);err==nil{t.Fatal("receipt with a different lease token was accepted")}
  if err:=store.AcknowledgeAgentAuthorizationRevocation(ctx,events[0].LeaseToken,receipt);err!=nil{t.Fatal(err)}
  if err:=store.AcknowledgeAgentAuthorizationRevocation(ctx,events[0].LeaseToken,receipt);err!=nil{t.Fatalf("exact ACK replay must be idempotent: %v",err)}
  changed:=receipt; different:=sha256.Sum256([]byte("different proof"));changed.IsolationSHA256=hex.EncodeToString(different[:])
