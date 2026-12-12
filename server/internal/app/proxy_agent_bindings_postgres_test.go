@@ -295,6 +295,7 @@ func TestPostgresProxyAgentBindingConcurrentRevokeReregister(t *testing.T) {
 		t.Fatalf("restore final credential before revoke: %v", err)
 	}
 	if _, err := store.EnsureAgentIdentity(ctx, machineCode); err != nil { t.Fatalf("final pre-revoke registration: %v", err) }
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", machineCode); err != nil { t.Fatalf("mark final pre-revoke registration: %v", err) }
 	if err := store.DeleteAgentBinding(machineCode); err != nil { t.Fatalf("final revoke: %v", err) }
 	active, err := store.ListActiveProxyIDsForAgent(machineCode)
 	if err != nil { t.Fatalf("read grants after final revoke: %v", err) }
@@ -305,10 +306,10 @@ func TestPostgresProxyAgentBindingConcurrentRevokeReregister(t *testing.T) {
 	if err := store.UpdateSettings(map[string]string{"agent_machine_"+machineCode:"final-reregister-token"}); err != nil {
 		t.Fatalf("seed re-registration credential: %v", err)
 	}
-	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", machineCode); err != nil {
-		t.Fatalf("mark Agent registration complete: %v", err)
-	}
 	if _, err := store.EnsureAgentIdentity(ctx, machineCode); err != nil { t.Fatalf("final re-register: %v", err) }
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", machineCode); err != nil {
+		t.Fatalf("mark final re-registration complete: %v", err)
+	}
 	active, err = store.ListActiveProxyIDsForAgent(machineCode)
 	if err != nil { t.Fatalf("read grants after re-registration: %v", err) }
 	if len(active) != 0 { t.Fatalf("re-registered Agent inherited revoked grants: %v", active) }
@@ -361,6 +362,7 @@ func TestPostgresAgentRevocationOutboxIsDurableAndTransactional(t *testing.T) {
 	const machineCode = "pg-revoke-outbox-agent"
 	if err := store.UpdateSettings(map[string]string{"agent_machine_"+machineCode:"outbox-test-token"}); err != nil { t.Fatal(err) }
 	if _, err := store.EnsureAgentIdentity(ctx, machineCode); err != nil { t.Fatal(err) }
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", machineCode); err != nil { t.Fatal(err) }
 	proxy := &Proxy{Name:"pg-revoke-outbox-proxy",Type:"socks5",Server:"127.0.0.1",Port:19081,SourceCIDR:"0.0.0.0/0",Extra:map[string]any{},Enabled:true}
 	if err := store.CreateProxy(proxy); err != nil { t.Fatal(err) }
 	if err := store.ReplaceProxyAgentBindingsBatch([]int64{proxy.ID}, []string{machineCode}); err != nil { t.Fatal(err) }
@@ -407,6 +409,7 @@ func TestPostgresAgentRevocationOutboxIsDurableAndTransactional(t *testing.T) {
 	// newer epoch; historical outbox events remain immutable and replayable.
 	if err := store.UpdateSettings(map[string]string{"agent_machine_"+machineCode:"outbox-test-token-2"}); err != nil { t.Fatal(err) }
 	if _, err := store.EnsureAgentIdentity(ctx, machineCode); err != nil { t.Fatal(err) }
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", machineCode); err != nil { t.Fatal(err) }
 	if err := store.ReplaceProxyAgentBindingsBatch([]int64{proxy.ID}, []string{machineCode}); err != nil { t.Fatal(err) }
 	if err := store.DeleteAgentBinding(machineCode); err != nil { t.Fatal(err) }
 	rows, err := store.db.Query(`SELECT revoke_epoch,delivery_state,authorization_revision FROM agent_authorization_revocation_outbox
@@ -480,6 +483,7 @@ func TestPostgresProxyGrantReplacementEmitsRevocationOutbox(t *testing.T) {
 	for _, code := range codes {
 		if err := store.UpdateSettings(map[string]string{"agent_machine_"+code:"grant-revoke-token-"+code}); err != nil { t.Fatal(err) }
 		if _, err := store.EnsureAgentIdentity(ctx, code); err != nil { t.Fatal(err) }
+		if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", code); err != nil { t.Fatal(err) }
 	}
 	proxyIDs := make([]int64, 0, 4)
 	for i := 0; i < 4; i++ {
