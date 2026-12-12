@@ -27,6 +27,9 @@ func TestProxyAgentBindingsReplaceAtomicallyAndRevokeHistory(t *testing.T) {
 		if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
 			t.Fatalf("register Agent identity %s: %v", code, err)
 		}
+		if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", code); err != nil {
+			t.Fatalf("mark Agent registration complete: %v", err)
+		}
 	}
 
 	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{"agent-a", "agent-b"}); err != nil {
@@ -118,6 +121,9 @@ func grantProxyToAgentForTest(t *testing.T, store *Store, machineCode string, pr
 	if _, err := store.EnsureAgentIdentity(context.Background(), machineCode); err != nil {
 		t.Fatalf("register Agent identity %s: %v", machineCode, err)
 	}
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", machineCode); err != nil {
+		t.Fatalf("mark Agent registration complete: %v", err)
+	}
 	if err := store.ReplaceProxyAgentBindings(proxyID, []string{machineCode}); err != nil {
 		t.Fatalf("ReplaceProxyAgentBindings(%s, %d): %v", machineCode, proxyID, err)
 	}
@@ -136,6 +142,7 @@ func TestReplaceProxyAgentBindingsBatchIsAtomicAcrossProxies(t *testing.T) {
  for _,code:=range []string{"batch-agent-a","batch-agent-b"} {
   if err:=store.UpdateSettings(map[string]string{"agent_machine_"+code:"dedicated-token-"+code}); err!=nil { t.Fatalf("seed Agent credential %s: %v",code,err) }
   if _,err:=store.EnsureAgentIdentity(context.Background(),code); err!=nil { t.Fatalf("register identity %s: %v",code,err) }
+  if _,err:=store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?",code); err!=nil { t.Fatalf("mark Agent registration complete: %v",err) }
  }
  ids:=[]int64{proxies[0].ID,proxies[1].ID}
  if err:=store.ReplaceProxyAgentBindingsBatch(ids,[]string{"batch-agent-a","batch-agent-b"}); err!=nil { t.Fatalf("initial batch replace: %v",err) }
@@ -181,6 +188,9 @@ func TestListProxiesWithAgentBindingsUsesOnlyActiveExplicitGrants(t *testing.T) 
 	for _, code := range []string{"list-agent-a", "list-agent-b"} {
 		if err := store.UpdateSettings(map[string]string{"agent_machine_"+code:"token-"+code}); err != nil { t.Fatal(err) }
 		if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil { t.Fatal(err) }
+	}
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", code); err != nil {
+		t.Fatalf("mark Agent registration complete: %v", err)
 	}
 	if err := store.ReplaceProxyAgentBindings(bound.ID, []string{"list-agent-b", "list-agent-a"}); err != nil { t.Fatalf("grant: %v", err) }
 	if err := store.ReplaceProxyAgentBindings(bound.ID, []string{"list-agent-b"}); err != nil { t.Fatalf("revoke one: %v", err) }
@@ -229,6 +239,9 @@ func TestProxyAgentGrantRequiresCompletedRegistration(t *testing.T) {
 	if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
 		t.Fatalf("complete Agent registration: %v", err)
 	}
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", code); err != nil {
+		t.Fatalf("mark Agent registration complete: %v", err)
+	}
 	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{code}); err != nil {
 		t.Fatalf("registered Agent was not eligible for proxy authorization: %v", err)
 	}
@@ -263,6 +276,9 @@ func TestProxyAgentGrantRequiresCompletedRegistration(t *testing.T) {
 	if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
 		t.Fatalf("re-register Agent: %v", err)
 	}
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", code); err != nil {
+		t.Fatalf("mark Agent registration complete: %v", err)
+	}
 	if err := store.ValidateProxyAgentCodes([]string{code}); err != nil {
 		t.Fatalf("re-registered Agent remained ineligible for grants: %v", err)
 	}
@@ -289,6 +305,9 @@ func TestAgentApplyWaitsForActivatedReceiptBeforeNextGeneration(t *testing.T) {
 	}
 	if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
 		t.Fatalf("register Agent identity: %v", err)
+	}
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", code); err != nil {
+		t.Fatalf("mark Agent registration complete: %v", err)
 	}
 	first, err := store.PrepareAgentApplySnapshot(context.Background(), code, "activation-gate-generation-1", "mixed-port: 7890\n", "", "{}")
 	if err != nil { t.Fatalf("prepare first generation: %v", err) }
