@@ -559,7 +559,8 @@ type agentWSMessage struct {
 	CommandStatus           string         `json:"command_status,omitempty"`
 	Message                 string         `json:"message,omitempty"`
 	Config                  string         `json:"config,omitempty"`
-	RevocationLeaseToken    string         `json:"revocation_lease_token,omitempty"`
+	ProtocolVersion         int            `json:"protocol_version,omitempty"`
+	LeaseToken              string         `json:"lease_token,omitempty"`
 	RevocationEventID       string         `json:"revocation_event_id,omitempty"`
 	RevocationAgentID       string         `json:"revocation_agent_id,omitempty"`
 	RevocationEpoch         int64          `json:"revoke_epoch,omitempty"`
@@ -1333,7 +1334,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			case "config.activated":
 				err = a.ackAgentWSActivated(machineCode, msg)
 			case "authorization_revocation.poll":
-				err = a.sendAgentWSAuthorizationRevocation(conn, machineCode, msg.ID)
+				if msg.ProtocolVersion != 2 { err = fmt.Errorf("unsupported authorization revocation protocol version %d", msg.ProtocolVersion) } else { err = a.sendAgentWSAuthorizationRevocation(conn, machineCode, msg.ID) }
 			case "authorization_revocation.ack":
 				err = a.ackAgentWSAuthorizationRevocation(machineCode, msg)
 			}
@@ -1361,6 +1362,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			} else if msg.Type == "authorization_revocation.ack" {
 				if err := writeAgentWSJSON(conn, machineCode, map[string]any{
 					"type": "authorization_revocation.acknowledged",
+					"protocol_version": 2,
 					"id": msg.ID,
 					"event_id": msg.RevocationEventID,
 					"revoke_epoch": msg.RevocationEpoch,
