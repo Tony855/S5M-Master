@@ -77,3 +77,57 @@ func TestPostgresAuthorizationRevocationOutboxLeaseAndAck(t *testing.T) {
  if err!=nil{t.Fatal(err)}
  if len(remaining)!=0{t.Fatalf("acknowledged event was redelivered: %+v",remaining)}
 }
+
+
+func TestPostgresAuthorizationRevocationLeaseExpiryAndAgentIsolation(t *testing.T) {
+ store := openIsolatedRevocationTestStore(t)
+ ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+ defer cancel()
+ const machineA = "lease-expiry-agent-a"
+ const machineB = "lease-expiry-agent-b"
+ for _, machine := range []string{machineA,machineB} {
+  if err := store.UpdateSettings(map[string]string{"agent_machine_"+machine:"runtime-test-token"}); err != nil { t.Fatal(err) }
+ }
+ agentA,err:=store.EnsureAgentIdentity(ctx,machineA);if err!=nil{t.Fatal(err)}
+ agentB,err:=store.EnsureAgentIdentity(ctx,machineB);if err!=nil{t.Fatal(err)}
+ insert:=func(agentID,machine string) string {
+  t.Helper()
+  var eventID string
+  if err:=store.db.QueryRowContext(ctx,`
+   INSERT INTO agent_authorization_revocation_outbox
+    (agent_id,machine_code,event_type,revoke_epoch,authorization_revision,revoked_proxy_ids)
+   VALUES(?::uuid,?,'authorization_revoked',1,2,'[11]'::jsonb)
+   RETURNING event_id::text
+  `,agentID,machine).Scan(&eventID);err!=nil{t.Fatal(err)}
+  return eventID
+ }
+ eventA:=insert(agentA,machineA)
+ _=insert(agentB,machineB)
+
+ first,err:=store.ClaimAgentAuthorizationRevocations(ctx,machineA,1,30*time.Second)
+ if err!=nil{t.Fatal(err)}
+ if len(first)!=1||first[0].EventID!=eventA{t.Fatalf("Agent A received another Agent's event: %+v",first)}
+ if other,err:=store.ClaimAgentAuthorizationRevocations(ctx,machineB,1,30*time.Second);err!=nil||len(other)!=1||other[0].MachineCode!=machineB{
+  t.Fatalf("Agent B could not claim only its own event: events=%+v err=%v",other,err)
+ }
+
+ if _,err:=store.db.ExecContext(ctx,`
+  UPDATE agent_authorization_revocation_outbox
+     SET lease_expires_at=CURRENT_TIMESTAMP-INTERVAL '1 second',
+         next_attempt_at=CURRENT_TIMESTAMP-INTERVAL '1 second'
+   WHERE event_id=?::uuid AND lease_token=?::uuid
+ `,eventA,first[0].LeaseToken);err!=nil{t.Fatal(err)}
+ second,err:=store.ClaimAgentAuthorizationRevocations(ctx,machineA,1,30*time.Second)
+ if err!=nil{t.Fatal(err)}
+ if len(second)!=1||second[0].EventID!=eventA||second[0].LeaseToken==first[0].LeaseToken||second[0].DeliveryAttempts!=2{
+  t.Fatalf("expired lease was not safely reclaimed: first=%+v second=%+v",first,second)
+ }
+ proof:=sha256.Sum256([]byte("lease-bound durable isolation receipt"))
+ receipt:=AgentAuthorizationRevocationReceipt{EventID:eventA,AgentID:agentA,MachineCode:machineA,RevokeEpoch:1,AuthorizationRevision:2,Isolated:true,IsolationSHA256:hex.EncodeToString(proof[:])}
+ if err:=store.AcknowledgeAgentAuthorizationRevocation(ctx,first[0].LeaseToken,receipt);err==nil{
+  t.Fatal("expired and replaced lease token was accepted for ACK")
+ }
+ if err:=store.AcknowledgeAgentAuthorizationRevocation(ctx,second[0].LeaseToken,receipt);err!=nil{
+  t.Fatalf("current lease token should accept exact receipt: %v",err)
+ }
+}
