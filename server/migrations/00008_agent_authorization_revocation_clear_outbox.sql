@@ -2,6 +2,19 @@
 ALTER TABLE agent_apply_transactions
     ADD COLUMN authorization_revision BIGINT NOT NULL DEFAULT 0 CHECK (authorization_revision >= 0);
 
+-- Legacy Apply snapshots have no provable grant-set revision. Do not activate
+-- them under a newer authorization set; close unresolved rows so a fresh
+-- generation is rendered and bound to the current explicit grants.
+UPDATE agent_apply_transactions t
+   SET apply_state='failed',
+       result_message='Apply snapshot predates authorization revision binding; a fresh Apply is required',
+       updated_at=CURRENT_TIMESTAMP
+  FROM agent_identities i
+ WHERE t.agent_id=i.agent_id
+   AND t.authorization_revision=0
+   AND i.authorization_revision>0
+   AND (t.apply_state='pending' OR (t.apply_state='acknowledged' AND t.activation_state='pending'));
+
 -- One-time, Apply-bound authorization to clear an Agent's durable revocation Fence.
 -- The authorization and its exact ACK are durable; delivery uses the existing authenticated WebSocket.
 CREATE TABLE agent_authorization_revocation_clear_outbox (
