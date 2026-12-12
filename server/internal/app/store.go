@@ -1230,28 +1230,30 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 		return nil, fmt.Errorf("Agent 尚未完成独立注册，拒绝创建 Apply 快照")
 	}
 	var agentID string
-	var registered bool
+	var registeredAt time.Time
 	if err := tx.QueryRowContext(ctx, `
-		SELECT agent_id::text, registered_at IS NOT NULL
+		SELECT agent_id::text, registered_at
 		FROM agent_identities WHERE machine_code=$1 FOR UPDATE
-	`, machineCode).Scan(&agentID, &registered); err != nil {
+	`, machineCode).Scan(&agentID, &registeredAt); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, fmt.Errorf("Agent 稳定身份不存在，拒绝创建 Apply 快照")
 		}
 		return nil, fmt.Errorf("锁定 Agent 稳定身份失败: %w", err)
 	}
-	if !registered {
+	if registeredAt.IsZero() {
 		return nil, fmt.Errorf("Agent 尚未完成注册，拒绝创建 Apply 快照")
 	}
 	var existing AgentApplySnapshot
+	var activationState string
 	err = tx.QueryRowContext(ctx, `
 		SELECT generation, request_id, policy_yaml, policy_sha256,
-		       smartdns_yaml, smartdns_sha256, ingress_contract::text, apply_state
+		       smartdns_yaml, smartdns_sha256, ingress_contract::text, apply_state, activation_state
 		FROM agent_apply_transactions
-		WHERE agent_id=$1::uuid AND apply_state='pending'
+		WHERE agent_id=$1::uuid AND updated_at >= $2
+		  AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))
 		FOR UPDATE
-	`, agentID).Scan(&existing.Generation, &existing.RequestID, &existing.YAML,
-		&existing.SHA256, &existing.SmartDNSYAML, &existing.SmartDNSSHA256, &existing.IngressContractJSON, &existing.State)
+	`, agentID, registeredAt).Scan(&existing.Generation, &existing.RequestID, &existing.YAML,
+		&existing.SHA256, &existing.SmartDNSYAML, &existing.SmartDNSSHA256, &existing.IngressContractJSON, &existing.State, &activationState)
 	if err == nil {
 		if existing.RequestID != requestID {
 			return nil, fmt.Errorf("Agent 存在未完成 Apply generation=%d request_id=%q；拒绝被新请求覆盖", existing.Generation, existing.RequestID)
@@ -1289,7 +1291,8 @@ func (s *Store) LatestAcknowledgedAgentApplySnapshot(ctx context.Context, machin
 		       t.smartdns_yaml,t.smartdns_sha256,t.ingress_contract::text,t.apply_state
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
-		WHERE i.machine_code=$1 AND t.apply_state='acknowledged'
+		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL
+		  AND t.updated_at >= i.registered_at AND t.apply_state='acknowledged'
 		ORDER BY t.generation DESC LIMIT 1
 	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,&out.State)
 	if err == sql.ErrNoRows { return nil,nil }
@@ -1326,16 +1329,18 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 	if err!=nil{return fmt.Errorf("启动 Agent Apply ACK 事务失败: %w",err)}
 	defer tx.Rollback()
 	var agentID string
-	if err:=tx.QueryRowContext(ctx,`SELECT agent_id::text FROM agent_identities WHERE machine_code=$1 FOR UPDATE`,strings.TrimSpace(machineCode)).Scan(&agentID);err!=nil{return fmt.Errorf("解析 ACK 的 Agent 稳定身份失败: %w",err)}
+	var registeredAt time.Time
+	if err:=tx.QueryRowContext(ctx,`SELECT agent_id::text, registered_at FROM agent_identities WHERE machine_code=$1 FOR UPDATE`,strings.TrimSpace(machineCode)).Scan(&agentID,&registeredAt);err!=nil{return fmt.Errorf("解析 ACK 的 Agent 稳定身份失败: %w",err)}
+	if registeredAt.IsZero() { return fmt.Errorf("Agent 尚未完成注册，拒绝接受 Apply ACK") }
 	var policyHash,smartHash,state,priorApplied,priorSmart,priorRollback,priorMessage string
 	err=tx.QueryRowContext(ctx,`
 		SELECT policy_sha256,smartdns_sha256,apply_state,applied_sha256,
 		       applied_smartdns_sha256,rollback_state,result_message
 		FROM agent_apply_transactions
-		WHERE agent_id=$1::uuid AND generation=$2
+		WHERE agent_id=$1::uuid AND generation=$2 AND updated_at >= $5
 		  AND (request_id=$3 OR $4='unchanged')
 		FOR UPDATE
-	`,agentID,generation,requestID,applyState).Scan(&policyHash,&smartHash,&state,&priorApplied,&priorSmart,&priorRollback,&priorMessage)
+	`,agentID,generation,requestID,applyState,registeredAt).Scan(&policyHash,&smartHash,&state,&priorApplied,&priorSmart,&priorRollback,&priorMessage)
 	if err!=nil{return fmt.Errorf("ACK 不匹配任何持久化 Apply transaction: %w",err)}
 	if state=="pending" && applyState=="unchanged" {
 		return fmt.Errorf("pending Apply transaction cannot be acknowledged as unchanged")
@@ -1400,7 +1405,8 @@ func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID s
 		       t.activation_sha256,t.activation_smartdns_sha256
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
-		WHERE i.machine_code=$1 AND t.generation=$2
+		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL
+		  AND t.updated_at >= i.registered_at AND t.generation=$2
 		FOR UPDATE
 	`, machineCode, generation).Scan(
 		&agentID, &request, &policyHash, &smartHash, &applyState,
@@ -1449,7 +1455,8 @@ func (s *Store) PendingAgentApplySnapshot(ctx context.Context, machineCode strin
 		       t.smartdns_yaml,t.smartdns_sha256,t.ingress_contract::text,t.apply_state
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
-		WHERE i.machine_code=$1 AND t.apply_state='pending'
+		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL
+		  AND t.updated_at >= i.registered_at AND t.apply_state='pending'
 		LIMIT 1
 	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,&out.State)
 	if err == sql.ErrNoRows { return nil,nil }
@@ -1470,7 +1477,8 @@ func (s *Store) AgentApplyTransactionByRequestID(ctx context.Context, machineCod
 		       t.applied_sha256,t.applied_smartdns_sha256,t.rollback_state,t.result_message,t.apply_state
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
-		WHERE i.machine_code=$1 AND t.request_id=$2
+		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL
+		  AND t.updated_at >= i.registered_at AND t.request_id=$2
 	`, strings.TrimSpace(machineCode), strings.TrimSpace(requestID)).Scan(
 		&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,
 		&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,
