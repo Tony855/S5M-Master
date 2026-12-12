@@ -38,6 +38,7 @@ func (a *App) sendAgentWSAuthorizationRevocation(conn *websocket.Conn, machineCo
 	if len(events) == 0 {
 		return writeAgentWSJSON(conn, machineCode, map[string]any{
 			"type": "authorization_revocation.none",
+			"protocol_version": 2,
 			"id": requestID,
 			"agent_id": agentID,
 			"machine_code": machineCode,
@@ -46,6 +47,7 @@ func (a *App) sendAgentWSAuthorizationRevocation(conn *websocket.Conn, machineCo
 	event := events[0]
 	if err := writeAgentWSJSON(conn, machineCode, map[string]any{
 		"type": "authorization_revoked",
+		"protocol_version": 2,
 		"id": requestID,
 		"event_id": event.EventID,
 		"agent_id": event.AgentID,
@@ -54,7 +56,7 @@ func (a *App) sendAgentWSAuthorizationRevocation(conn *websocket.Conn, machineCo
 		"revoke_epoch": event.RevokeEpoch,
 		"authorization_revision": event.AuthorizationRevision,
 		"revoked_proxy_ids": event.RevokedProxyIDs,
-		"revocation_lease_token": event.LeaseToken,
+		"lease_token": event.LeaseToken,
 		"lease_expires_at": event.LeaseExpiresAt,
 	}); err != nil {
 		releaseCtx, releaseCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -68,12 +70,14 @@ func (a *App) sendAgentWSAuthorizationRevocation(conn *websocket.Conn, machineCo
 }
 
 func (a *App) ackAgentWSAuthorizationRevocation(machineCode string, msg agentWSMessage) error {
-	if strings.TrimSpace(msg.ID) == "" {
-		return fmt.Errorf("authorization revocation ACK request ID is required")
+	if msg.ProtocolVersion != 2 || strings.TrimSpace(msg.ID) == "" {
+		return fmt.Errorf("authorization revocation ACK protocol version or request ID is invalid")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	receipt := AgentAuthorizationRevocationReceipt{
+		ProtocolVersion: msg.ProtocolVersion,
+		LeaseToken: strings.TrimSpace(msg.LeaseToken),
 		EventID: strings.TrimSpace(msg.RevocationEventID),
 		AgentID: strings.TrimSpace(msg.RevocationAgentID),
 		MachineCode: machineCode,
@@ -82,8 +86,8 @@ func (a *App) ackAgentWSAuthorizationRevocation(machineCode string, msg agentWSM
 		Isolated: msg.Isolated,
 		IsolationSHA256: strings.TrimSpace(msg.IsolationSHA256),
 	}
-	if strings.TrimSpace(msg.RevocationLeaseToken) == "" {
+	if strings.TrimSpace(msg.LeaseToken) == "" {
 		return fmt.Errorf("authorization revocation ACK lease token is required")
 	}
-	return a.store.AcknowledgeAgentAuthorizationRevocation(ctx, msg.RevocationLeaseToken, receipt)
+	return a.store.AcknowledgeAgentAuthorizationRevocation(ctx, msg.LeaseToken, receipt)
 }
