@@ -725,135 +725,121 @@ func (s *Store) GetProxy(id int64) (*Proxy, error) {
 }
 
 func (s *Store) CreateProxy(p *Proxy) error {
-	// Proxy rows retain a neutral mode; routing policy is stored per machine.
+	// Proxy rows retain the legacy machine_code projection while explicit
+	// N:M grants are updated atomically and become the authorization source.
 	p.Mode = "rule"
+	p.MachineCode = strings.TrimSpace(p.MachineCode)
 	extra, err := json.Marshal(p.Extra)
-	if err != nil {
-		return fmt.Errorf("序列化代理扩展配置失败: %w", err)
-	}
-	err = s.db.QueryRow(`INSERT INTO proxies(name,mode,type,server,port,source_cidr,machine_code,config_json,enabled) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id`, p.Name, p.Mode, p.Type, p.Server, p.Port, p.SourceCIDR, p.MachineCode, string(extra), p.Enabled).Scan(&p.ID)
-	if err != nil {
+	if err != nil { return fmt.Errorf("序列化代理扩展配置失败: %w", err) }
+	tx, err := s.db.Beginx()
+	if err != nil { return err }
+	defer tx.Rollback()
+	if err := tx.QueryRow(`INSERT INTO proxies(name,mode,type,server,port,source_cidr,machine_code,config_json,enabled)
+		VALUES(?,?,?,?,?,?,?,?,?) RETURNING id`,
+		p.Name,p.Mode,p.Type,p.Server,p.Port,p.SourceCIDR,p.MachineCode,string(extra),p.Enabled).Scan(&p.ID); err != nil {
 		return err
 	}
-	return nil
+	agentIDs, err := resolveProxyGrantTargetsTx(tx,p.MachineCode)
+	if err != nil { return err }
+	if err := syncProxyAgentGrantTargetsTx(tx,map[int64][]string{p.ID:agentIDs}); err != nil { return err }
+	return tx.Commit()
 }
 
 func (s *Store) UpdateProxy(p *Proxy) error {
 	extra, err := json.Marshal(p.Extra)
-	if err != nil {
-		return fmt.Errorf("序列化代理配置失败: %w", err)
-	}
-	result, err := s.db.Exec(`UPDATE proxies SET name=?,type=?,server=?,port=?,source_cidr=?,machine_code=?,config_json=?,enabled=? WHERE id=?`, p.Name, p.Type, p.Server, p.Port, p.SourceCIDR, p.MachineCode, string(extra), p.Enabled, p.ID)
-	if err != nil {
+	if err != nil { return fmt.Errorf("序列化代理配置失败: %w", err) }
+	p.MachineCode = strings.TrimSpace(p.MachineCode)
+	tx, err := s.db.Beginx()
+	if err != nil { return err }
+	defer tx.Rollback()
+	var currentID int64
+	if err := tx.QueryRow(`SELECT id FROM proxies WHERE id=? FOR UPDATE`,p.ID).Scan(&currentID); err != nil {
+		if errors.Is(err,sql.ErrNoRows) { return sql.ErrNoRows }
 		return err
 	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected == 0 {
-		return sql.ErrNoRows
-	}
-	return nil
+	if _, err := tx.Exec(`UPDATE proxies SET name=?,type=?,server=?,port=?,source_cidr=?,machine_code=?,config_json=?,enabled=? WHERE id=?`,
+		p.Name,p.Type,p.Server,p.Port,p.SourceCIDR,p.MachineCode,string(extra),p.Enabled,p.ID); err != nil { return err }
+	agentIDs, err := resolveProxyGrantTargetsTx(tx,p.MachineCode)
+	if err != nil { return err }
+	if err := syncProxyAgentGrantTargetsTx(tx,map[int64][]string{p.ID:agentIDs}); err != nil { return err }
+	return tx.Commit()
 }
 
 func (s *Store) DeleteProxy(id int64) error {
-	result, err := s.db.Exec(`DELETE FROM proxies WHERE id=?`, id)
-	if err != nil {
+	if id <= 0 { return fmt.Errorf("代理 ID 无效") }
+	tx, err := s.db.Beginx()
+	if err != nil { return err }
+	defer tx.Rollback()
+	var found int64
+	if err := tx.QueryRow(`SELECT id FROM proxies WHERE id=? FOR UPDATE`,id).Scan(&found); err != nil {
+		if errors.Is(err,sql.ErrNoRows) { return sql.ErrNoRows }
 		return err
 	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected == 0 {
-		return sql.ErrNoRows
-	}
-	return nil
+	if err := syncProxyAgentGrantTargetsTx(tx,map[int64][]string{id:{}}); err != nil { return err }
+	if _, err := tx.Exec(`DELETE FROM proxies WHERE id=?`,id); err != nil { return err }
+	return tx.Commit()
 }
 
 func (s *Store) DeleteProxies(ids []int64) error {
-	if len(ids) == 0 {
-		return fmt.Errorf("未选择代理")
+	if len(ids)==0 { return fmt.Errorf("未选择代理") }
+	seen:=make(map[int64]struct{},len(ids))
+	for _,id:=range ids {
+		if id<=0 { return fmt.Errorf("代理 ID 无效") }
+		if _,ok:=seen[id];ok { return fmt.Errorf("代理 ID %d 重复",id) }
+		seen[id]=struct{}{}
 	}
-	// Reject invalid and duplicate IDs before opening the transaction. A
-	// duplicate could otherwise make the response count differ from rows deleted.
-	seen := make(map[int64]struct{}, len(ids))
-	for _, id := range ids {
-		if id <= 0 {
-			return fmt.Errorf("代理 ID 无效")
-		}
-		if _, exists := seen[id]; exists {
-			return fmt.Errorf("代理 ID %d 重复", id)
-		}
-		seen[id] = struct{}{}
-	}
-
-	tx, err := s.db.Beginx()
-	if err != nil {
-		return err
-	}
+	ordered:=append([]int64(nil),ids...)
+	sort.Slice(ordered,func(i,j int)bool{return ordered[i]<ordered[j]})
+	tx,err:=s.db.Beginx()
+	if err!=nil{return err}
 	defer tx.Rollback()
-	for _, id := range ids {
-		result, err := tx.Exec(`DELETE FROM proxies WHERE id=?`, id)
-		if err != nil {
+	targets:=make(map[int64][]string,len(ordered))
+	for _,id:=range ordered {
+		var found int64
+		if err:=tx.QueryRow(`SELECT id FROM proxies WHERE id=? FOR UPDATE`,id).Scan(&found);err!=nil {
+			if errors.Is(err,sql.ErrNoRows){return fmt.Errorf("代理 ID %d 不存在，已取消整批删除",id)}
 			return err
 		}
-		affected, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if affected != 1 {
-			return fmt.Errorf("代理 ID %d 不存在，已取消整批删除", id)
-		}
+		targets[id]=[]string{}
+	}
+	if err:=syncProxyAgentGrantTargetsTx(tx,targets);err!=nil{return err}
+	for _,id:=range ordered {
+		if _,err:=tx.Exec(`DELETE FROM proxies WHERE id=?`,id);err!=nil{return err}
 	}
 	return tx.Commit()
 }
 
 func (s *Store) BindProxiesToMachine(ids []int64, machineCode string) error {
-	if len(ids) == 0 {
-		return fmt.Errorf("未选择代理")
+	if len(ids)==0{return fmt.Errorf("未选择代理")}
+	machineCode=strings.TrimSpace(machineCode)
+	if machineCode==""||machineCode=="__GLOBAL__"||len(machineCode)>64{return fmt.Errorf("节点实例机器码无效")}
+	for _,ch:=range machineCode {
+		if !((ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||(ch>='0'&&ch<='9')||ch=='_'||ch=='-'){return fmt.Errorf("节点实例机器码无效")}
 	}
-	machineCode = strings.TrimSpace(machineCode)
-	if machineCode == "" || machineCode == "__GLOBAL__" || len(machineCode) > 64 {
-		return fmt.Errorf("节点实例机器码无效")
+	seen:=make(map[int64]struct{},len(ids))
+	for _,id:=range ids {
+		if id<=0{return fmt.Errorf("代理 ID 无效")}
+		if _,ok:=seen[id];ok{return fmt.Errorf("代理 ID %d 重复",id)}
+		seen[id]=struct{}{}
 	}
-	for _, ch := range machineCode {
-		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-') {
-			return fmt.Errorf("节点实例机器码无效")
-		}
-	}
-	// Validate the complete request before mutation. Duplicate IDs must not
-	// inflate the API's updated count or silently repeat the same association.
-	seen := make(map[int64]struct{}, len(ids))
-	for _, id := range ids {
-		if id <= 0 {
-			return fmt.Errorf("代理 ID 无效")
-		}
-		if _, exists := seen[id]; exists {
-			return fmt.Errorf("代理 ID %d 重复", id)
-		}
-		seen[id] = struct{}{}
-	}
-
-	tx, err := s.db.Beginx()
-	if err != nil {
-		return err
-	}
+	ordered:=append([]int64(nil),ids...)
+	sort.Slice(ordered,func(i,j int)bool{return ordered[i]<ordered[j]})
+	tx,err:=s.db.Beginx()
+	if err!=nil{return err}
 	defer tx.Rollback()
-	for _, id := range ids {
-		result, err := tx.Exec(`UPDATE proxies SET machine_code=? WHERE id=?`, machineCode, id)
-		if err != nil {
+	agentID,err:=ensureAgentIdentityTx(tx,machineCode)
+	if err!=nil{return err}
+	targets:=make(map[int64][]string,len(ordered))
+	for _,id:=range ordered {
+		var found int64
+		if err:=tx.QueryRow(`SELECT id FROM proxies WHERE id=? FOR UPDATE`,id).Scan(&found);err!=nil {
+			if errors.Is(err,sql.ErrNoRows){return fmt.Errorf("代理 ID %d 不存在，已取消整批关联",id)}
 			return err
 		}
-		affected, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if affected != 1 {
-			return fmt.Errorf("代理 ID %d 不存在，已取消整批关联", id)
-		}
+		if _,err:=tx.Exec(`UPDATE proxies SET machine_code=? WHERE id=?`,machineCode,id);err!=nil{return err}
+		targets[id]=[]string{agentID}
 	}
+	if err:=syncProxyAgentGrantTargetsTx(tx,targets);err!=nil{return err}
 	return tx.Commit()
 }
 
