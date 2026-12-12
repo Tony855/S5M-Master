@@ -72,7 +72,7 @@ func TestPostgresAuthorizationRevocationOutboxLeaseAndAck(t *testing.T) {
  if err != nil { t.Fatal(err) }
  if len(events)!=1 || events[0].EventID!=eventID || len(events[0].RevokedProxyIDs)!=2 || events[0].DeliveryAttempts!=1 { t.Fatalf("unexpected claimed event: %+v",events) }
  proof:=sha256.Sum256([]byte("persisted identity-bound Fence and confirmed data-plane isolation"))
- receipt:=AgentAuthorizationRevocationReceipt{EventID:eventID,AgentID:agentID,MachineCode:machine,RevokeEpoch:1,AuthorizationRevision:2,Isolated:true,IsolationSHA256:hex.EncodeToString(proof[:])}
+ receipt:=AgentAuthorizationRevocationReceipt{ProtocolVersion:2,LeaseToken:events[0].LeaseToken,EventID:eventID,AgentID:agentID,MachineCode:machine,RevokeEpoch:1,AuthorizationRevision:2,Isolated:true,IsolationSHA256:hex.EncodeToString(proof[:])}
  if err:=store.AcknowledgeAgentAuthorizationRevocation(ctx,events[0].LeaseToken,receipt);err!=nil{t.Fatal(err)}
  if err:=store.AcknowledgeAgentAuthorizationRevocation(ctx,events[0].LeaseToken,receipt);err!=nil{t.Fatalf("exact ACK replay must be idempotent: %v",err)}
  changed:=receipt; different:=sha256.Sum256([]byte("different proof"));changed.IsolationSHA256=hex.EncodeToString(different[:])
@@ -127,7 +127,7 @@ func TestPostgresAuthorizationRevocationLeaseExpiryAndAgentIsolation(t *testing.
   t.Fatalf("expired lease was not safely reclaimed: first=%+v second=%+v",first,second)
  }
  proof:=sha256.Sum256([]byte("lease-bound durable isolation receipt"))
- receipt:=AgentAuthorizationRevocationReceipt{EventID:eventA,AgentID:agentA,MachineCode:machineA,RevokeEpoch:1,AuthorizationRevision:2,Isolated:true,IsolationSHA256:hex.EncodeToString(proof[:])}
+ receipt:=AgentAuthorizationRevocationReceipt{ProtocolVersion:2,LeaseToken:second[0].LeaseToken,EventID:eventA,AgentID:agentA,MachineCode:machineA,RevokeEpoch:1,AuthorizationRevision:2,Isolated:true,IsolationSHA256:hex.EncodeToString(proof[:])}
  if err:=store.AcknowledgeAgentAuthorizationRevocation(ctx,first[0].LeaseToken,receipt);err==nil{
   t.Fatal("expired and replaced lease token was accepted for ACK")
  }
