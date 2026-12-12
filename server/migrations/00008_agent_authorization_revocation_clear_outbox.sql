@@ -1,3 +1,7 @@
+-- Bind immutable Apply snapshots to the exact N:M authorization revision used to render them.
+ALTER TABLE agent_apply_transactions
+    ADD COLUMN authorization_revision BIGINT NOT NULL DEFAULT 0 CHECK (authorization_revision >= 0);
+
 -- One-time, Apply-bound authorization to clear an Agent's durable revocation Fence.
 -- The authorization and its exact ACK are durable; delivery uses the existing authenticated WebSocket.
 CREATE TABLE agent_authorization_revocation_clear_outbox (
