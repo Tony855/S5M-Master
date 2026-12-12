@@ -6,11 +6,15 @@ import (
  "crypto/sha256"
  "database/sql"
  "encoding/hex"
+ "net/http"
+ "net/http/httptest"
+ "strings"
  "net/url"
  "os"
  "testing"
  "time"
 
+ "github.com/gorilla/websocket"
  "github.com/jackc/pgx/v5"
 )
 
@@ -130,4 +134,55 @@ func TestPostgresAuthorizationRevocationLeaseExpiryAndAgentIsolation(t *testing.
  if err:=store.AcknowledgeAgentAuthorizationRevocation(ctx,second[0].LeaseToken,receipt);err!=nil{
   t.Fatalf("current lease token should accept exact receipt: %v",err)
  }
+}
+
+
+func TestPostgresAgentWebSocketRevocationPollDeliversOneLeasedEvent(t *testing.T) {
+ store:=openIsolatedRevocationTestStore(t)
+ ctx,cancel:=context.WithTimeout(context.Background(),90*time.Second)
+ defer cancel()
+ const machine="websocket-revocation-agent"
+ if err:=store.UpdateSettings(map[string]string{"agent_machine_"+machine:"runtime-test-token"});err!=nil{t.Fatal(err)}
+ agentID,err:=store.EnsureAgentIdentity(ctx,machine);if err!=nil{t.Fatal(err)}
+ var eventID string
+ if err:=store.db.QueryRowContext(ctx,`
+  INSERT INTO agent_authorization_revocation_outbox
+   (agent_id,machine_code,event_type,revoke_epoch,authorization_revision,revoked_proxy_ids)
+  VALUES(?::uuid,?,'authorization_revoked',4,9,'[17,23]'::jsonb)
+  RETURNING event_id::text
+ `,agentID,machine).Scan(&eventID);err!=nil{t.Fatal(err)}
+
+ app:=&App{store:store}
+ upgrader:=websocket.Upgrader{CheckOrigin:func(*http.Request)bool{return true}}
+ server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  conn,err:=upgrader.Upgrade(w,r,nil);if err!=nil{t.Errorf("upgrade WebSocket: %v",err);return}
+  defer conn.Close()
+  if err:=app.sendAgentWSAuthorizationRevocation(conn,machine,"poll-123");err!=nil{t.Errorf("send revocation event: %v",err)}
+ }))
+ defer server.Close()
+ wsURL:="ws"+strings.TrimPrefix(server.URL,"http")
+ conn,_,err:=websocket.DefaultDialer.Dial(wsURL,nil);if err!=nil{t.Fatal(err)}
+ var response struct{
+  Type string `json:"type"`
+  ID string `json:"id"`
+  EventID string `json:"event_id"`
+  AgentID string `json:"agent_id"`
+  MachineCode string `json:"machine_code"`
+  EventType string `json:"event_type"`
+  RevokeEpoch int64 `json:"revoke_epoch"`
+  AuthorizationRevision int64 `json:"authorization_revision"`
+  ProxyIDs []int64 `json:"revoked_proxy_ids"`
+  LeaseToken string `json:"revocation_lease_token"`
+ }
+ if err:=conn.ReadJSON(&response);err!=nil{t.Fatal(err)}
+ _=conn.Close()
+ if response.Type!="authorization_revoked"||response.ID!="poll-123"||response.EventID!=eventID||
+  response.AgentID!=agentID||response.MachineCode!=machine||response.EventType!="authorization_revoked"||
+  response.RevokeEpoch!=4||response.AuthorizationRevision!=9||len(response.ProxyIDs)!=2||response.LeaseToken==""{
+  t.Fatalf("unexpected authenticated revocation payload: %+v",response)
+ }
+ // A second poll cannot lease the same still-live event to another session.
+ events,err:=store.ClaimAgentAuthorizationRevocations(ctx,machine,1,30*time.Second)
+ if err!=nil{t.Fatal(err)}
+ if len(events)!=0{t.Fatalf("live leased event was issued twice: %+v",events)}
 }
