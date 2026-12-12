@@ -1110,3 +1110,34 @@ No production deployment, GHCR publication, or formal release was performed. The
 
 - No production deployment, GHCR publication or formal Release was performed. Physical hardware/LAN verification remains intentionally skipped.
 - Only `Tony855/S5M-Master` and `Tony855/S5M-Agent-SmartDNS` are in scope. The independent `Tony855/S5M-Server` repository remains completely excluded.
+
+
+## Implementation progress log — 2026-12-12 (Phase 3 live isolation and revocation transport)
+
+This is an append-only implementation status update. The frozen target architecture and phase ordering above are unchanged.
+
+### Completed and merged
+
+- Agent PR #473 merged as `87c5efe57217cbfae9439debd9799c07983cf347`: Linux SmartDNS, Linux No-SmartDNS and RouterOS data-plane startup now checks durable lifecycle state before starting.
+- Agent PR #476 merged as `8ebe76adc1bca12d2c3c2d5706c876f6e4c07912`: Mihomo supervisors for Linux and RouterOS continuously recheck lifecycle/Fence state and stop the running data-plane process on a live transition; SmartDNS supervisor now also stops on live lifecycle/Fence, ingress, upstream or disable-marker failure. Exact-head AMD64/ARM64, SmartDNS, No-SmartDNS, RouterOS image/runtime and compiled s6 checks passed. GHCR publication was skipped.
+- The older Agent PR #452 was closed as superseded because both changed Fence v2 source/test blobs are identical to current Agent main.
+- The older Master PR #380 was closed as superseded because it is 19 commits behind, mixes Agent runtime source into Master and includes the rejected separate Recovery Ticket transport. Master-side Outbox/storage work already present on main is retained; only Master-owned authenticated WebSocket dispatch is being ported forward.
+
+### Parallel Phase 3 validation queue
+
+- Agent PR #477 is open at latest head `5a4f93b4d24c3d11022e8df356365367380325ad`: polls revocation on the existing authenticated persistent WebSocket; pins stable Agent identity locally; persists the Fence before data-plane isolation; returns a lease-bound isolation receipt and requires Master ACK confirmation; data-plane startup checks the persisted identity/Fence. Exact-head Agent CI is running: Go unit tests, static analysis, AMD64/ARM64 standard runtime checks and No-SmartDNS checks passed. RouterOS AMD64/ARM64 exposed a malformed JSON binding fixture in the CI script (over-escaped shell quoting); the fixture was corrected to copy a real JSON file and run the startup guard. Exact-head rerun is in progress. Not merged.
+- Master PR #422 is open at exact head `4a889c2ebb067d39829ebffa12cac11aff221240`: routes revocation poll/ACK through the existing authenticated Agent WebSocket, leases one Outbox event to the authenticated machine_code, returns stable Agent identity even when no event is pending, releases the lease if WebSocket delivery fails, and persists only exact lease-bound isolation ACKs. Native installer and PostgreSQL 17 checks passed. Not merged pending the Agent side of the protocol.
+- Merge order: Agent #477 first after all exact-head required checks pass; Master #422 second after the Agent protocol and receipt semantics are confirmed. Both require current head, all required checks green and mergeability before squash merge.
+- Phase 3 is not closed: still required are explicit one-time Fence-clear authorization, stale/replayed event and lease-expiry fault injection, end-to-end offline/reconnect/duplicate-ACK tests, and proof that process/listener/TUN/route/DNS isolation remains effective across all three variants.
+- Phase 4 remains blocked until Phase 3 state-machine, clear authorization and compatibility acceptance are complete.
+
+### Progress estimate
+
+- Phase 0: 100%; Phase 1: 100%; Phase 2: 100%.
+- Phase 3: approximately 72%; Phase 4: approximately 45%; Phase 5: approximately 20%; Phase 6: approximately 18%.
+- Overall work-package completion is approximately 60%. These are rough engineering estimates, not PR/file counts; remaining cross-repository fault-injection and final compatibility work is substantial.
+
+### Scope and safety
+
+- No production deployment, GHCR publication or formal Release was performed. Physical hardware/LAN verification remains intentionally skipped.
+- Only `Tony855/S5M-Master` and `Tony855/S5M-Agent-SmartDNS` are in scope. The independent `Tony855/S5M-Server` repository remains completely excluded.
