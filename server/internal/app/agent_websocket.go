@@ -576,7 +576,7 @@ type agentWSMessage struct {
 	GrantSetSHA256          string         `json:"grant_set_sha256,omitempty"`
 	ApplyTransactionID      string         `json:"apply_transaction_id,omitempty"`
 	ApplyRequestID          string         `json:"apply_request_id,omitempty"`
-	ApplyGeneration         uint64         `json:"apply_generation,omitempty"
+	ApplyGeneration         uint64         `json:"apply_generation,omitempty"`
 }
 
 // rejectDuplicateAgentJSONMembers rejects ambiguous object members before
