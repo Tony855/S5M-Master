@@ -559,6 +559,14 @@ type agentWSMessage struct {
 	CommandStatus           string         `json:"command_status,omitempty"`
 	Message                 string         `json:"message,omitempty"`
 	Config                  string         `json:"config,omitempty"`
+	ProtocolVersion         int            `json:"protocol_version,omitempty"`
+	LeaseToken              string         `json:"lease_token,omitempty"`
+	RevocationEventID       string         `json:"revocation_event_id,omitempty"`
+	RevocationAgentID       string         `json:"revocation_agent_id,omitempty"`
+	RevocationEpoch         int64          `json:"revoke_epoch,omitempty"`
+	AuthorizationRevision   int64          `json:"authorization_revision,omitempty"`
+	IsolationSHA256         string         `json:"isolation_sha256,omitempty"`
+	Isolated                bool           `json:"isolated,omitempty"`
 }
 
 // rejectDuplicateAgentJSONMembers rejects ambiguous object members before
@@ -1296,7 +1304,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 				fmt.Printf("agent_ws: request received machine_code=%q type=%q id=%q\n", machineCode, msg.Type, msg.ID)
 			}
 		}
-		if msg.Type == "config.request" || msg.Type == "command.request" || msg.Type == "command.ack" || msg.Type == "config.ack" || msg.Type == "config.activated" {
+		if isAgentWSRequestMessageType(msg.Type) {
 			// Serialize each node's operation with revocation, but never hold the
 			// process-wide session mutex across credential or configuration DB I/O.
 			unlockNode := a.lockAgentWSCommand(machineCode)
@@ -1325,6 +1333,10 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 				err = a.ackAgentWSApply(machineCode, msg)
 			case "config.activated":
 				err = a.ackAgentWSActivated(machineCode, msg)
+			case "authorization_revocation.poll":
+				if msg.ProtocolVersion != 2 { err = fmt.Errorf("unsupported authorization revocation protocol version %d", msg.ProtocolVersion) } else { err = a.sendAgentWSAuthorizationRevocation(conn, machineCode, msg.ID) }
+			case "authorization_revocation.ack":
+				err = a.ackAgentWSAuthorizationRevocation(machineCode, msg)
 			}
 			unlockNode()
 			if err != nil {
@@ -1336,7 +1348,11 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 				}
 				message := safeAgentWebSocketError(operation, err)
 				fmt.Printf("agent_ws: request failed machine_code=%q type=%q id=%q: %s\n", machineCode, msg.Type, msg.ID, message)
-				_ = writeAgentWSJSON(conn, machineCode, map[string]string{"type": "error", "id": msg.ID, "message": message})
+				errorPayload := map[string]any{"type": "error", "id": msg.ID, "message": message}
+				if msg.Type == "authorization_revocation.poll" || msg.Type == "authorization_revocation.ack" {
+					errorPayload["protocol_version"] = 2
+				}
+				_ = writeAgentWSJSON(conn, machineCode, errorPayload)
 				continue
 			}
 			if msg.Type == "command.ack" {
@@ -1347,6 +1363,15 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 				if err := writeAgentWSJSON(conn, machineCode, map[string]any{"type":"config.acknowledged","id":msg.ID,"config_generation":msg.ConfigGeneration,"ok":true}); err != nil { return }
 			} else if msg.Type == "config.activated" {
 				if err := writeAgentWSJSON(conn, machineCode, map[string]any{"type":"config.activated.acknowledged","id":msg.ID,"config_generation":msg.ConfigGeneration,"ok":true}); err != nil { return }
+			} else if msg.Type == "authorization_revocation.ack" {
+				if err := writeAgentWSJSON(conn, machineCode, map[string]any{
+					"type": "authorization_revocation.acknowledged",
+					"protocol_version": 2,
+					"id": msg.ID,
+					"event_id": msg.RevocationEventID,
+					"revoke_epoch": msg.RevocationEpoch,
+					"ok": true,
+				}); err != nil { return }
 			}
 			continue
 		}
