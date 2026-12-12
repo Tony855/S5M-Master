@@ -563,10 +563,20 @@ type agentWSMessage struct {
 	LeaseToken              string         `json:"lease_token,omitempty"`
 	RevocationEventID       string         `json:"revocation_event_id,omitempty"`
 	RevocationAgentID       string         `json:"revocation_agent_id,omitempty"`
+	ClearAgentID            string         `json:"agent_id,omitempty"`
 	RevocationEpoch         int64          `json:"revoke_epoch,omitempty"`
 	AuthorizationRevision   int64          `json:"authorization_revision,omitempty"`
 	IsolationSHA256         string         `json:"isolation_sha256,omitempty"`
 	Isolated                bool           `json:"isolated,omitempty"`
+	ClearAuthorizationID    string         `json:"clear_authorization_id,omitempty"`
+	SupersedesEventID       string         `json:"supersedes_event_id,omitempty"`
+	SupersedesRevokeEpoch   int64          `json:"supersedes_revoke_epoch,omitempty"`
+	SupersedesAuthorizationRevision int64  `json:"supersedes_authorization_revision,omitempty"`
+	CurrentAuthorizationRevision int64     `json:"current_authorization_revision,omitempty"`
+	GrantSetSHA256          string         `json:"grant_set_sha256,omitempty"`
+	ApplyTransactionID      string         `json:"apply_transaction_id,omitempty"`
+	ApplyRequestID          string         `json:"apply_request_id,omitempty"`
+	ApplyGeneration         uint64         `json:"apply_generation,omitempty"`
 }
 
 // rejectDuplicateAgentJSONMembers rejects ambiguous object members before
@@ -1337,6 +1347,8 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 				if msg.ProtocolVersion != 2 { err = fmt.Errorf("unsupported authorization revocation protocol version %d", msg.ProtocolVersion) } else { err = a.sendAgentWSAuthorizationRevocation(conn, machineCode, msg.ID) }
 			case "authorization_revocation.ack":
 				err = a.ackAgentWSAuthorizationRevocation(machineCode, msg)
+			case "authorization_revocation.clear.ack":
+				err = a.ackAgentWSAuthorizationRevocationClear(machineCode, msg)
 			}
 			unlockNode()
 			if err != nil {
@@ -1349,7 +1361,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 				message := safeAgentWebSocketError(operation, err)
 				fmt.Printf("agent_ws: request failed machine_code=%q type=%q id=%q: %s\n", machineCode, msg.Type, msg.ID, message)
 				errorPayload := map[string]any{"type": "error", "id": msg.ID, "message": message}
-				if msg.Type == "authorization_revocation.poll" || msg.Type == "authorization_revocation.ack" {
+				if msg.Type == "authorization_revocation.poll" || msg.Type == "authorization_revocation.ack" || msg.Type == "authorization_revocation.clear.ack" {
 					errorPayload["protocol_version"] = 2
 				}
 				_ = writeAgentWSJSON(conn, machineCode, errorPayload)
@@ -1370,6 +1382,14 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 					"id": msg.ID,
 					"event_id": msg.RevocationEventID,
 					"revoke_epoch": msg.RevocationEpoch,
+					"ok": true,
+				}); err != nil { return }
+			} else if msg.Type == "authorization_revocation.clear.ack" {
+				if err := writeAgentWSJSON(conn, machineCode, map[string]any{
+					"type": "authorization_revocation.clear.acknowledged",
+					"protocol_version": 2,
+					"id": msg.ID,
+					"clear_authorization_id": msg.ClearAuthorizationID,
 					"ok": true,
 				}); err != nil { return }
 			}

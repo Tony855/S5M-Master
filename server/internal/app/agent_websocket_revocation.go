@@ -14,7 +14,7 @@ const agentWSAuthorizationRevocationLeaseDuration = 2 * time.Minute
 func isAgentWSRequestMessageType(messageType string) bool {
 	switch messageType {
 	case "config.request", "command.request", "command.ack", "config.ack", "config.activated",
-		"authorization_revocation.poll", "authorization_revocation.ack":
+		"authorization_revocation.poll", "authorization_revocation.ack", "authorization_revocation.clear.ack":
 		return true
 	default:
 		return false
@@ -36,6 +36,25 @@ func (a *App) sendAgentWSAuthorizationRevocation(conn *websocket.Conn, machineCo
 		return err
 	}
 	if len(events) == 0 {
+		clearAuth, clearErr := a.store.PendingAgentAuthorizationRevocationClear(ctx, machineCode)
+		if clearErr != nil { return fmt.Errorf("load pending revocation clear authorization: %w", clearErr) }
+		if clearAuth != nil {
+			return writeAgentWSJSON(conn, machineCode, map[string]any{
+				"type": "authorization_revocation.clear", "protocol_version": 2, "id": requestID,
+				"agent_id": clearAuth.AgentID, "machine_code": clearAuth.MachineCode,
+				"clear_authorization_id": clearAuth.ClearAuthorizationID,
+				"supersedes_event_id": clearAuth.SupersedesEventID,
+				"supersedes_revoke_epoch": clearAuth.SupersedesRevokeEpoch,
+				"supersedes_authorization_revision": clearAuth.SupersedesAuthorizationRevision,
+				"current_authorization_revision": clearAuth.CurrentAuthorizationRevision,
+				"grant_set_sha256": clearAuth.GrantSetSHA256,
+				"apply_transaction_id": clearAuth.ApplyTransactionID,
+				"apply_request_id": clearAuth.ApplyRequestID,
+				"apply_generation": clearAuth.ApplyGeneration,
+				"issued_at": clearAuth.IssuedAt.UTC().Format(time.RFC3339Nano),
+				"expires_at": clearAuth.ExpiresAt.UTC().Format(time.RFC3339Nano),
+			})
+		}
 		return writeAgentWSJSON(conn, machineCode, map[string]any{
 			"type": "authorization_revocation.none",
 			"protocol_version": 2,
@@ -67,6 +86,27 @@ func (a *App) sendAgentWSAuthorizationRevocation(conn *websocket.Conn, machineCo
 		return fmt.Errorf("send revocation event failed; lease released for retry: %w", err)
 	}
 	return nil
+}
+
+func (a *App) ackAgentWSAuthorizationRevocationClear(machineCode string, msg agentWSMessage) error {
+	if msg.ProtocolVersion != 2 || strings.TrimSpace(msg.ID) == "" {
+		return fmt.Errorf("authorization revocation clear ACK protocol version or request ID is invalid")
+	}
+	ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second)
+	defer cancel()
+	return a.store.AcknowledgeAgentAuthorizationRevocationClear(ctx,AgentAuthorizationRevocationClearAck{
+		ProtocolVersion:msg.ProtocolVersion,
+		ClearAuthorizationID:strings.TrimSpace(msg.ClearAuthorizationID),
+		AgentID:strings.TrimSpace(msg.ClearAgentID),
+		MachineCode:machineCode,
+		SupersedesEventID:strings.TrimSpace(msg.SupersedesEventID),
+		SupersedesRevokeEpoch:msg.SupersedesRevokeEpoch,
+		SupersedesAuthorizationRevision:msg.SupersedesAuthorizationRevision,
+		CurrentAuthorizationRevision:msg.CurrentAuthorizationRevision,
+		ApplyTransactionID:strings.TrimSpace(msg.ApplyTransactionID),
+		ApplyRequestID:strings.TrimSpace(msg.ApplyRequestID),
+		ApplyGeneration:msg.ApplyGeneration,
+	})
 }
 
 func (a *App) ackAgentWSAuthorizationRevocation(machineCode string, msg agentWSMessage) error {
