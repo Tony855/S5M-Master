@@ -218,3 +218,23 @@ func TestProxyGrantReassignmentAtomicallyQueuesOldAgentRevocation(t *testing.T) 
 		t.Fatalf("reassignment did not atomically queue exact old grant revocation: %+v", events)
 	}
 }
+
+
+func TestGlobalProxyGrantSnapshotIncludesOnlyAlreadyRegisteredAgents(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-global-grant-snapshot.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	ctx := context.Background()
+	if _, err := store.EnsureAgentIdentity(ctx, "registered-a"); err != nil { t.Fatal(err) }
+	if _, err := store.MarkAgentIdentityRegistered(ctx, "registered-a"); err != nil { t.Fatal(err) }
+	first := seedBulkProxy(t, store, "global-before-b", "__GLOBAL__")
+	if _, err := store.EnsureAgentIdentity(ctx, "registered-b"); err != nil { t.Fatal(err) }
+	if _, err := store.MarkAgentIdentityRegistered(ctx, "registered-b"); err != nil { t.Fatal(err) }
+	var countA, countB int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM proxy_agent_bindings b JOIN agent_identities a USING(agent_id) WHERE b.proxy_id=? AND b.state='active' AND a.machine_code=?`, first, "registered-a").Scan(&countA); err != nil { t.Fatal(err) }
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM proxy_agent_bindings b JOIN agent_identities a USING(agent_id) WHERE b.proxy_id=? AND b.state='active' AND a.machine_code=?`, first, "registered-b").Scan(&countB); err != nil { t.Fatal(err) }
+	if countA != 1 || countB != 0 { t.Fatalf("legacy GLOBAL snapshot changed after later registration: Agent A=%d Agent B=%d", countA, countB) }
+	second := seedBulkProxy(t, store, "global-after-b", "__GLOBAL__")
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM proxy_agent_bindings b JOIN agent_identities a USING(agent_id) WHERE b.proxy_id=? AND b.state='active'`, second).Scan(&countA); err != nil { t.Fatal(err) }
+	if countA != 2 { t.Fatalf("new GLOBAL proxy should snapshot both registered Agents, got %d", countA) }
+}
