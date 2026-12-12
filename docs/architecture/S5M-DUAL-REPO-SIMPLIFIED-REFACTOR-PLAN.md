@@ -1141,3 +1141,48 @@ This is an append-only implementation status update. The frozen target architect
 
 - No production deployment, GHCR publication or formal Release was performed. Physical hardware/LAN verification remains intentionally skipped.
 - Only `Tony855/S5M-Master` and `Tony855/S5M-Agent-SmartDNS` are in scope. The independent `Tony855/S5M-Server` repository remains completely excluded.
+
+
+## Implementation progress log — 2026-12-12 (Phase 3 protocol v2 and post-merge verification)
+
+This append-only update records the next verified batch. The frozen architecture, ownership boundaries, and phase ordering above remain unchanged.
+
+### Completed and merged
+
+- Master #422 squash-merged as `e4c303d14460d67004e3b98979264ea5fa28e2fb`: authenticated Agent WebSocket revocation poll/ACK is now wired to the durable Outbox. The merged implementation enforces protocol_version=2, canonical `lease_token`, lease-bound durable receipt validation, exact ACK replay semantics, and no second transport.
+- Agent #477 is present on Agent main at `b2b3175afcbaf26c98cfadcaae5b36790a396673`: stable identity pinning, durable Fence-before-isolation, receipt and authenticated WebSocket ACK flow.
+- Agent #478 squash-merged as `a027c973dd5f38486f175c5d24184351c1433eda`: Locked supervisor termination fixture and RouterOS valid identity/binding fixture corrected.
+- Agent #479 squash-merged as `c12b18dd6b947a3a55e6502ff0e9a6f467ffc04d`: strict protocol v2 enforcement on poll/response/ACK, canonical `lease_token`, versioned isolation receipt and one-time Fence-clear authorization input validation.
+- Master #423 is merged as `7bcc3811b90c86f13a6bcc84ddabbec85327993e`; Master #425 is merged as `66c9a274a3534166bd669b7be4dc2146f78e5a76`, adding lease-expiry and Agent-isolation regression coverage.
+- Master #424 was closed as superseded by #422; no duplicate WebSocket implementation was merged.
+
+### Exact-head and post-merge CI
+
+- Agent #479 exact PR head `4f86f1bf8c17ca3c486db510c6a96e22fca15f23`: five reported required workflows passed (Installer Validation, SmartDNS routing plan, SmartDNS per-client, No-SmartDNS, SmartDNS image).
+- Master #422 exact PR head `4e234f1306656c5a49d2a9a7994447d9bd6b0825`: Installer Validation passed.
+- Master #422 post-merge Installer Validation passed on merge commit `e4c303d...`.
+- Agent post-merge run on `c12b18d...`: SmartDNS per-client validation passed. Installer Validation failed twice at the existing `scripts/tests/mmdb-bootstrap-runtime.sh` concurrent cold-start assertion (`concurrent MMDB bootstrap entered Mihomo validation simultaneously`). No-SmartDNS and SmartDNS image/runtime workflows were still running at the time of this log. This is an unresolved mainline CI blocker and must be fixed/retested; it is not counted as a successful post-merge verification.
+- Master #421 remains open and is not merge-ready. Its exact head `5cbe85692150332ca6c927f31c32c850387353ea` failed both native installer Go tests and the PostgreSQL 17 test path. Failure groups include unregistered identity test fixtures, missing explicit grant fixtures in config-generation tests, and an Apply snapshot that was created for an unregistered Agent. A review comment records the required corrections. Do not weaken fail-closed authorization to make these tests pass.
+- Master #421 was created against an older main base; rebase onto current main and rerun all required checks after correcting the failures.
+
+### Remaining Phase 3 acceptance
+
+1. Fix Master #421 registration gates, explicit-grant fixtures, and Apply snapshot authorization; rebase and obtain green exact-head PostgreSQL 17/native installer CI.
+2. Rebase and pair Agent #431 against the final Master N:M implementation; keep the root PR Draft until cross-repository acceptance passes.
+3. Complete one-time, tuple-bound Fence-clear authorization and durable monotonic clear watermark. Generic Activated and recovery ACK must never clear Fence.
+4. Bind every Apply generation to the current authorization revision and reject stale Apply/ACK after grant reduction or credential deletion.
+5. Complete paired PostgreSQL 17 fault-injection for expired leases, duplicate events, disconnect/reconnect, lost ACK response, exact ACK replay and Apply/Revoke races.
+6. Verify data-plane isolation evidence (processes, listeners, TUN, DNS interception, routes and firewall/residual forwarding) across SmartDNS, No-SmartDNS and RouterOS.
+7. Re-run both repositories' post-merge CI on the final paired candidate heads before closing Phase 3.
+
+### Phase order and estimate
+
+- Phase 0–2: complete.
+- Phase 3: approximately 78%; transport and strict v2 wire contract are merged, but N:M authorization, Fence-clear, Apply/Revoke race and paired three-variant acceptance remain open.
+- Phase 4: not started in this batch; remains blocked until Phase 3 acceptance is complete.
+- Overall work-package completion: approximately 63%. These are engineering estimates, not PR/file counts, and exclude production deployment, GHCR publication, formal Release and physical hardware/LAN verification.
+
+### Scope and safety
+
+- No production deployment, GHCR publication or formal Release was performed.
+- Only `Tony855/S5M-Master` and `Tony855/S5M-Agent-SmartDNS` are in scope. The independent `Tony855/S5M-Server` repository remains excluded.
