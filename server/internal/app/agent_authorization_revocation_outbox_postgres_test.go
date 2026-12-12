@@ -163,6 +163,7 @@ func TestPostgresAgentWebSocketRevocationPollDeliversOneLeasedEvent(t *testing.T
  wsURL:="ws"+strings.TrimPrefix(server.URL,"http")
  conn,_,err:=websocket.DefaultDialer.Dial(wsURL,nil);if err!=nil{t.Fatal(err)}
  var response struct{
+  ProtocolVersion int `json:"protocol_version"`
   Type string `json:"type"`
   ID string `json:"id"`
   EventID string `json:"event_id"`
@@ -172,11 +173,11 @@ func TestPostgresAgentWebSocketRevocationPollDeliversOneLeasedEvent(t *testing.T
   RevokeEpoch int64 `json:"revoke_epoch"`
   AuthorizationRevision int64 `json:"authorization_revision"`
   ProxyIDs []int64 `json:"revoked_proxy_ids"`
-  LeaseToken string `json:"revocation_lease_token"`
+  LeaseToken string `json:"lease_token"`
  }
  if err:=conn.ReadJSON(&response);err!=nil{t.Fatal(err)}
  _=conn.Close()
- if response.Type!="authorization_revoked"||response.ID!="poll-123"||response.EventID!=eventID||
+ if response.ProtocolVersion!=2||response.Type!="authorization_revoked"||response.ID!="poll-123"||response.EventID!=eventID||
   response.AgentID!=agentID||response.MachineCode!=machine||response.EventType!="authorization_revoked"||
   response.RevokeEpoch!=4||response.AuthorizationRevision!=9||len(response.ProxyIDs)!=2||response.LeaseToken==""{
   t.Fatalf("unexpected authenticated revocation payload: %+v",response)
