@@ -1230,7 +1230,7 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 		return nil, fmt.Errorf("Agent 尚未完成独立注册，拒绝创建 Apply 快照")
 	}
 	var agentID string
-	var registeredAt time.Time
+	var registeredAt sql.NullTime
 	if err := tx.QueryRowContext(ctx, `
 		SELECT agent_id::text, registered_at
 		FROM agent_identities WHERE machine_code=$1 FOR UPDATE
@@ -1240,7 +1240,7 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 		}
 		return nil, fmt.Errorf("锁定 Agent 稳定身份失败: %w", err)
 	}
-	if registeredAt.IsZero() {
+	if !registeredAt.Valid {
 		return nil, fmt.Errorf("Agent 尚未完成注册，拒绝创建 Apply 快照")
 	}
 	var existing AgentApplySnapshot
@@ -1252,7 +1252,7 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 		WHERE agent_id=$1::uuid AND updated_at >= $2
 		  AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))
 		FOR UPDATE
-	`, agentID, registeredAt).Scan(&existing.Generation, &existing.RequestID, &existing.YAML,
+	`, agentID, registeredAt.Time).Scan(&existing.Generation, &existing.RequestID, &existing.YAML,
 		&existing.SHA256, &existing.SmartDNSYAML, &existing.SmartDNSSHA256, &existing.IngressContractJSON, &existing.State, &activationState)
 	if err == nil {
 		if existing.RequestID != requestID {
@@ -1329,9 +1329,9 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 	if err!=nil{return fmt.Errorf("启动 Agent Apply ACK 事务失败: %w",err)}
 	defer tx.Rollback()
 	var agentID string
-	var registeredAt time.Time
+	var registeredAt sql.NullTime
 	if err:=tx.QueryRowContext(ctx,`SELECT agent_id::text, registered_at FROM agent_identities WHERE machine_code=$1 FOR UPDATE`,strings.TrimSpace(machineCode)).Scan(&agentID,&registeredAt);err!=nil{return fmt.Errorf("解析 ACK 的 Agent 稳定身份失败: %w",err)}
-	if registeredAt.IsZero() { return fmt.Errorf("Agent 尚未完成注册，拒绝接受 Apply ACK") }
+	if !registeredAt.Valid { return fmt.Errorf("Agent 尚未完成注册，拒绝接受 Apply ACK") }
 	var policyHash,smartHash,state,priorApplied,priorSmart,priorRollback,priorMessage string
 	err=tx.QueryRowContext(ctx,`
 		SELECT policy_sha256,smartdns_sha256,apply_state,applied_sha256,
@@ -1340,7 +1340,7 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 		WHERE agent_id=$1::uuid AND generation=$2 AND updated_at >= $5
 		  AND (request_id=$3 OR $4='unchanged')
 		FOR UPDATE
-	`,agentID,generation,requestID,applyState,registeredAt).Scan(&policyHash,&smartHash,&state,&priorApplied,&priorSmart,&priorRollback,&priorMessage)
+	`,agentID,generation,requestID,applyState,registeredAt.Time).Scan(&policyHash,&smartHash,&state,&priorApplied,&priorSmart,&priorRollback,&priorMessage)
 	if err!=nil{return fmt.Errorf("ACK 不匹配任何持久化 Apply transaction: %w",err)}
 	if state=="pending" && applyState=="unchanged" {
 		return fmt.Errorf("pending Apply transaction cannot be acknowledged as unchanged")
