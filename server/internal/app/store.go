@@ -1117,13 +1117,44 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
 	if err != nil { return nil, fmt.Errorf("启动 Agent Apply 快照事务失败: %w", err) }
 	defer tx.Rollback()
-	var agentID string
+	// Apply is a privileged operation, not an identity-allocation path.
+	// Lock the dedicated credential first (the same order used by grant and
+	// credential-revocation transactions), then require completed registration
+	// on the durable identity. A preallocated token or identity row alone must
+	// never make an Agent eligible for an Apply snapshot.
+	var credential, globalToken string
 	if err := tx.QueryRowContext(ctx, `
-		INSERT INTO agent_identities(machine_code) VALUES($1)
-		ON CONFLICT(machine_code) DO UPDATE SET machine_code=EXCLUDED.machine_code
-		RETURNING agent_id::text
-	`, machineCode).Scan(&agentID); err != nil {
+		SELECT value FROM settings WHERE key=$1 FOR SHARE
+	`, "agent_machine_"+machineCode).Scan(&credential); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, fmt.Errorf("Agent 未绑定专属凭据，拒绝创建 Apply 快照")
+		}
+		return nil, fmt.Errorf("锁定 Agent 专属凭据失败: %w", err)
+	}
+	if strings.TrimSpace(credential) == "" {
+		return nil, fmt.Errorf("Agent 专属凭据为空，拒绝创建 Apply 快照")
+	}
+	if err := tx.QueryRowContext(ctx, `
+		SELECT value FROM settings WHERE key='agent_token' FOR SHARE
+	`).Scan(&globalToken); err != nil && err != sql.ErrNoRows {
+		return nil, fmt.Errorf("锁定全局 Agent 注册凭据失败: %w", err)
+	}
+	if credential == globalToken {
+		return nil, fmt.Errorf("Agent 尚未完成独立注册，拒绝创建 Apply 快照")
+	}
+	var agentID string
+	var registered bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT agent_id::text, registered_at IS NOT NULL
+		FROM agent_identities WHERE machine_code=$1 FOR UPDATE
+	`, machineCode).Scan(&agentID, &registered); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, fmt.Errorf("Agent 稳定身份不存在，拒绝创建 Apply 快照")
+		}
 		return nil, fmt.Errorf("锁定 Agent 稳定身份失败: %w", err)
+	}
+	if !registered {
+		return nil, fmt.Errorf("Agent 尚未完成注册，拒绝创建 Apply 快照")
 	}
 	var existing AgentApplySnapshot
 	err = tx.QueryRowContext(ctx, `

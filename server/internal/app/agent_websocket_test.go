@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -34,6 +35,17 @@ func websocketTestApp(t *testing.T) (*App, string, string) {
 		"agent_machine_" + code: secret,
 	}); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
+	}
+	// websocketTestApp models a fully enrolled Agent. Tests that exercise
+	// pre-registration behavior must explicitly clear registered_at.
+	if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
+		t.Fatalf("EnsureAgentIdentity: %v", err)
+	}
+	if _, err := store.db.Exec(
+		"UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?",
+		code,
+	); err != nil {
+		t.Fatalf("mark test Agent registered: %v", err)
 	}
 	sum := sha256.Sum256([]byte(secret))
 	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
