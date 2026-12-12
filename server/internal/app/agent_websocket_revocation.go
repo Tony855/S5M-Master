@@ -14,7 +14,7 @@ const agentWSAuthorizationRevocationLeaseDuration = 2 * time.Minute
 func isAgentWSRequestMessageType(messageType string) bool {
 	switch messageType {
 	case "config.request", "command.request", "command.ack", "config.ack", "config.activated",
-		"authorization_revocation.poll", "authorization_revocation.ack":
+		"authorization_revocation.poll", "authorization_revocation.ack", "authorization_revocation.clear.ack":
 		return true
 	default:
 		return false
@@ -97,7 +97,7 @@ func (a *App) ackAgentWSAuthorizationRevocationClear(machineCode string, msg age
 	return a.store.AcknowledgeAgentAuthorizationRevocationClear(ctx,AgentAuthorizationRevocationClearAck{
 		ProtocolVersion:msg.ProtocolVersion,
 		ClearAuthorizationID:strings.TrimSpace(msg.ClearAuthorizationID),
-		AgentID:strings.TrimSpace(msg.RevocationAgentID),
+		AgentID:strings.TrimSpace(msg.ClearAgentID),
 		MachineCode:machineCode,
 		SupersedesEventID:strings.TrimSpace(msg.SupersedesEventID),
 		SupersedesRevokeEpoch:msg.SupersedesRevokeEpoch,
