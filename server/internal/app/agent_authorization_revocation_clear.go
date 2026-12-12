@@ -44,11 +44,11 @@ type AgentAuthorizationRevocationClearAck struct {
 	ApplyGeneration uint64 `json:"apply_generation"`
 }
 
-func enqueueAgentAuthorizationRevocationClearTx(ctx context.Context, tx *postgresTx, machineCode, agentID, applyTransactionID, applyRequestID string, generation uint64) error {
+func enqueueAgentAuthorizationRevocationClearTx(ctx context.Context, tx *sql.Tx, machineCode, agentID, applyTransactionID, applyRequestID string, generation uint64) error {
 	var currentRevision int64
 	if err := tx.QueryRowContext(ctx, `
 		SELECT authorization_revision FROM agent_identities
-		WHERE agent_id=?::uuid AND machine_code=? AND registered_at IS NOT NULL
+		WHERE agent_id=$1::uuid AND machine_code=$2 AND registered_at IS NOT NULL
 		FOR UPDATE
 	`, agentID, machineCode).Scan(&currentRevision); err != nil {
 		return fmt.Errorf("lock registered Agent authorization revision for clear: %w", err)
@@ -59,7 +59,7 @@ func enqueueAgentAuthorizationRevocationClearTx(ctx context.Context, tx *postgre
 	err := tx.QueryRowContext(ctx, `
 		SELECT event_id::text,revoke_epoch,authorization_revision,delivery_state
 		FROM agent_authorization_revocation_outbox
-		WHERE agent_id=?::uuid
+		WHERE agent_id=$1::uuid
 		ORDER BY revoke_epoch DESC LIMIT 1
 		FOR UPDATE
 	`, agentID).Scan(&eventID, &revokeEpoch, &revokeRevision, &deliveryState)
@@ -93,7 +93,7 @@ func enqueueAgentAuthorizationRevocationClearTx(ctx context.Context, tx *postgre
 			agent_id,machine_code,supersedes_event_id,supersedes_revoke_epoch,
 			supersedes_authorization_revision,current_authorization_revision,grant_set_sha256,
 			apply_transaction_id,apply_request_id,apply_generation
-		) VALUES (?::uuid,?,?::uuid,?,?,?,?,?::uuid,?,?)
+		) VALUES ($1::uuid,$2,$3::uuid,$4,$5,$6,$7,$8::uuid,$9,$10)
 		ON CONFLICT(supersedes_event_id) DO NOTHING
 	`, agentID,machineCode,eventID,revokeEpoch,revokeRevision,currentRevision,hex.EncodeToString(grantDigest[:]),applyTransactionID,applyRequestID,generation)
 	if err != nil { return fmt.Errorf("persist one-time Agent revocation clear authorization: %w",err) }
