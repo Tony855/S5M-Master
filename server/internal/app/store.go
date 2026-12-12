@@ -1396,11 +1396,11 @@ func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID s
 	}
 	defer tx.Rollback()
 
-	var agentID, request, policyHash, smartHash string
+	var agentID, transactionID, request, policyHash, smartHash string
 	var applyState, storedAppliedHash, storedAppliedSmartHash, activationState string
 	var priorPolicyHash, priorSmartHash string
 	if err := tx.QueryRowContext(ctx, `
-		SELECT i.agent_id::text,t.request_id,t.policy_sha256,t.smartdns_sha256,t.apply_state,
+		SELECT i.agent_id::text,t.transaction_id::text,t.request_id,t.policy_sha256,t.smartdns_sha256,t.apply_state,
 		       t.applied_sha256,t.applied_smartdns_sha256,t.activation_state,
 		       t.activation_sha256,t.activation_smartdns_sha256
 		FROM agent_identities i
@@ -1409,7 +1409,7 @@ func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID s
 		  AND t.updated_at >= i.registered_at AND t.generation=$2
 		FOR UPDATE
 	`, machineCode, generation).Scan(
-		&agentID, &request, &policyHash, &smartHash, &applyState,
+		&agentID, &transactionID, &request, &policyHash, &smartHash, &applyState,
 		&storedAppliedHash, &storedAppliedSmartHash, &activationState, &priorPolicyHash, &priorSmartHash,
 	); err != nil {
 		return fmt.Errorf("Activated receipt does not match an Agent transaction: %w", err)
@@ -1441,6 +1441,9 @@ func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID s
 		  AND apply_state='acknowledged' AND activation_state='pending'
 	`, agentID, generation, requestID, appliedHash, smartDNSAppliedHash); err != nil {
 		return fmt.Errorf("persist Agent Activated receipt: %w", err)
+	}
+	if err := enqueueAgentAuthorizationRevocationClearTx(ctx, tx, machineCode, agentID, transactionID, requestID, generation); err != nil {
+		return fmt.Errorf("enqueue Apply-bound revocation clear authorization: %w", err)
 	}
 	return tx.Commit()
 }
