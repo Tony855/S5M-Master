@@ -328,6 +328,11 @@ func TestSyncAuthorizedNodeConfigsRejectsNullExistingYAMLWithoutPanicOrWrites(t 
 	}); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
+	for _, code := range []string{"node-a", "node-b"} {
+		if _, err := ensureRegisteredAgentForTest(context.Background(), store, code); err != nil {
+			t.Fatalf("complete test registration for %s: %v", code, err)
+		}
+	}
 	const nullYAML = "null\n"
 	const existingNodeB = "mixed-port: 7888\nsecret: node-b-secret\n"
 	if err := store.SaveNodeConfig("node-a", nullYAML); err != nil {
@@ -371,6 +376,11 @@ func TestSyncAuthorizedNodeConfigsDoesNotWriteBatchWhenAnyExistingYAMLIsInvalid(
 		"tun_enable":                 "true",
 	}); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
+	}
+	for _, code := range []string{"node-a", "node-b"} {
+		if _, err := ensureRegisteredAgentForTest(context.Background(), store, code); err != nil {
+			t.Fatalf("complete test registration for %s: %v", code, err)
+		}
 	}
 	const invalidYAML = "proxies: [\n"
 	const existingNodeB = "mixed-port: 7888\nsecret: node-b-secret\n"
@@ -431,6 +441,7 @@ rules:
 	if err:=store.SaveNodeConfig("node-a",customYAML);err!=nil{t.Fatal(err)}
 	proxy:=&Proxy{Name:"managed-proxy",Mode:"rule",Type:"socks5",Server:"192.0.2.50",Port:1080,MachineCode:"node-a",SourceCIDR:"0.0.0.0/0",Enabled:true}
 	if err:=store.CreateProxy(proxy);err!=nil{t.Fatal(err)}
+	grantProxyToAgentForTest(t, store, "node-a", proxy.ID)
 	app:=&App{store:store}
 	for attempt:=1;attempt<=2;attempt++{
 		if err:=app.syncAuthorizedNodeConfigs();err!=nil{t.Fatalf("review attempt %d: %v",attempt,err)}
@@ -458,6 +469,9 @@ func TestSyncAuthorizedNodeConfigsSkipsUnauthorizedNodeConfigs(t *testing.T) {
 		"tun_enable":                     "true",
 	}); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
+	}
+	if _, err := ensureRegisteredAgentForTest(context.Background(), store, "authorized"); err != nil {
+		t.Fatalf("complete authorized Agent registration: %v", err)
 	}
 	const authorizedExisting = "mixed-port: 7899\nsecret: preserve-authorized-secret\n"
 	const unauthorizedExisting = "mixed-port: 7888\nsecret: preserve-revoked-secret\nproxies: []\nrules: []\n"
@@ -1205,7 +1219,7 @@ func TestSyncAuthorizedNodeConfigsDoesNotOverwriteSharedProxyAnchorCandidate(t *
 	for _,p:=range []Proxy{
 		{Name:"same-vless-443",Mode:"proxy",Type:"vless",Server:"192.0.2.10",Port:443,MachineCode:"__GLOBAL__",Enabled:true,Extra:map[string]any{"uuid":"123e4567-e89b-12d3-a456-426614174000","network":"tcp","tls":true,"servername":"example.com"}},
 		{Name:"same-vless-8443",Mode:"proxy",Type:"vless",Server:"192.0.2.10",Port:8443,MachineCode:"__GLOBAL__",Enabled:true,Extra:map[string]any{"uuid":"123e4567-e89b-12d3-a456-426614174000","network":"tcp","tls":true,"servername":"example.com"}},
-	}{proxy:=p;if err:=store.CreateProxy(&proxy);err!=nil{t.Fatal(err)}}
+	}{proxy:=p;if err:=store.CreateProxy(&proxy);err!=nil{t.Fatal(err)};grantProxyToAgentForTest(t,store,"node-a",proxy.ID)}
 	app:=&App{store:store}
 	if err:=app.syncAuthorizedNodeConfigs();err!=nil{t.Fatal(err)}
 	got,err:=store.GetNodeConfig("node-a");if err!=nil{t.Fatal(err)}
@@ -1942,6 +1956,9 @@ func TestBuildConfigForMachineExplicitlyEnablesScopedSmartDNSURLTest(t *testing.
 	for i := range proxies {
 		p := proxies[i]
 		if err := store.CreateProxy(&p); err != nil { t.Fatalf("CreateProxy(%s): %v", p.Name, err) }
+		if p.MachineCode == "__GLOBAL__" || p.MachineCode == "node-a" {
+			grantProxyToAgentForTest(t, store, "node-a", p.ID)
+		}
 	}
 	got, err := (&App{store: store}).BuildConfigForMachine("node-a")
 	if err != nil { t.Fatalf("BuildConfigForMachine: %v", err) }
@@ -2633,6 +2650,7 @@ func TestBuildConfigForMachineSmartDNSStateOverride(t *testing.T) {
 	if err := store.SetMachineProxyMode("node-a", "rule"); err != nil { t.Fatal(err) }
 	proxy := Proxy{Name: "node-proxy", Type: "socks5", Server: "192.0.2.10", Port: 1080, MachineCode: "node-a", Enabled: true}
 	if err := store.CreateProxy(&proxy); err != nil { t.Fatal(err) }
+	grantProxyToAgentForTest(t, store, "node-a", proxy.ID)
 	if err := store.UpdateSettings(map[string]string{"smartdns_enabled_node-a": "false"}); err != nil { t.Fatal(err) }
 	app := &App{store: store}
 
