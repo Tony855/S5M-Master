@@ -648,6 +648,9 @@ func TestActivateAgentApplyRequiresExactAcknowledgedSnapshotAndIsIdempotent(t *t
 	machineCode := "activation-test-agent"
 	agentID, err := store.EnsureAgentIdentity(ctx, machineCode)
 	if err != nil { t.Fatalf("EnsureAgentIdentity: %v", err) }
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", machineCode); err != nil {
+		t.Fatalf("complete Agent registration for activation fixture: %v", err)
+	}
 	policyHash := strings.Repeat("a", 64)
 	smartDNSHash := strings.Repeat("b", 64)
 	_, err = store.db.Exec(`
