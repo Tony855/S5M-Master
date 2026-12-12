@@ -6,6 +6,15 @@ import (
 	"testing"
 )
 
+func ensureRegisteredAgentForTest(ctx context.Context, store *Store, machineCode string) (string, error) {
+	id, err := store.EnsureAgentIdentity(ctx, machineCode)
+	if err != nil { return "", err }
+	if _, err := store.db.ExecContext(ctx, "UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", machineCode); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
 func TestProxyAgentBindingsReplaceAtomicallyAndRevokeHistory(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-agent-bindings.db"))
 	if err != nil {
@@ -24,7 +33,7 @@ func TestProxyAgentBindingsReplaceAtomicallyAndRevokeHistory(t *testing.T) {
 		if err := store.UpdateSettings(map[string]string{"agent_machine_" + code: "dedicated-token-" + code}); err != nil {
 			t.Fatalf("insert Agent credential %s: %v", code, err)
 		}
-		if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
+		if _, err := ensureRegisteredAgentForTest(context.Background(), store, code); err != nil {
 			t.Fatalf("register Agent identity %s: %v", code, err)
 		}
 	}
@@ -115,7 +124,7 @@ func grantProxyToAgentForTest(t *testing.T, store *Store, machineCode string, pr
 			t.Fatalf("insert Agent credential %s: %v", machineCode, err)
 		}
 	}
-	if _, err := store.EnsureAgentIdentity(context.Background(), machineCode); err != nil {
+	if _, err := ensureRegisteredAgentForTest(context.Background(), store, machineCode); err != nil {
 		t.Fatalf("register Agent identity %s: %v", machineCode, err)
 	}
 	if err := store.ReplaceProxyAgentBindings(proxyID, []string{machineCode}); err != nil {
@@ -135,7 +144,7 @@ func TestReplaceProxyAgentBindingsBatchIsAtomicAcrossProxies(t *testing.T) {
  for _,p:=range proxies { if err:=store.CreateProxy(p); err!=nil { t.Fatalf("CreateProxy: %v",err) } }
  for _,code:=range []string{"batch-agent-a","batch-agent-b"} {
   if err:=store.UpdateSettings(map[string]string{"agent_machine_"+code:"dedicated-token-"+code}); err!=nil { t.Fatalf("seed Agent credential %s: %v",code,err) }
-  if _,err:=store.EnsureAgentIdentity(context.Background(),code); err!=nil { t.Fatalf("register identity %s: %v",code,err) }
+  if _,err:=ensureRegisteredAgentForTest(context.Background(), store,code); err!=nil { t.Fatalf("register identity %s: %v",code,err) }
  }
  ids:=[]int64{proxies[0].ID,proxies[1].ID}
  if err:=store.ReplaceProxyAgentBindingsBatch(ids,[]string{"batch-agent-a","batch-agent-b"}); err!=nil { t.Fatalf("initial batch replace: %v",err) }
@@ -180,7 +189,7 @@ func TestListProxiesWithAgentBindingsUsesOnlyActiveExplicitGrants(t *testing.T) 
 	if err := store.CreateProxy(bound); err != nil { t.Fatalf("CreateProxy bound: %v", err) }
 	for _, code := range []string{"list-agent-a", "list-agent-b"} {
 		if err := store.UpdateSettings(map[string]string{"agent_machine_"+code:"token-"+code}); err != nil { t.Fatal(err) }
-		if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil { t.Fatal(err) }
+		if _, err := ensureRegisteredAgentForTest(context.Background(), store, code); err != nil { t.Fatal(err) }
 	}
 	if err := store.ReplaceProxyAgentBindings(bound.ID, []string{"list-agent-b", "list-agent-a"}); err != nil { t.Fatalf("grant: %v", err) }
 	if err := store.ReplaceProxyAgentBindings(bound.ID, []string{"list-agent-b"}); err != nil { t.Fatalf("revoke one: %v", err) }
@@ -226,7 +235,7 @@ func TestProxyAgentGrantRequiresCompletedRegistration(t *testing.T) {
 		t.Fatal("unregistered Agent unexpectedly received an Apply snapshot")
 	}
 
-	if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
+	if _, err := ensureRegisteredAgentForTest(context.Background(), store, code); err != nil {
 		t.Fatalf("complete Agent registration: %v", err)
 	}
 	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{code}); err != nil {
@@ -260,7 +269,7 @@ func TestProxyAgentGrantRequiresCompletedRegistration(t *testing.T) {
 	if err := store.ValidateProxyAgentCodes([]string{code}); err == nil {
 		t.Fatal("reallocated token was grantable before the Agent completed registration again")
 	}
-	if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
+	if _, err := ensureRegisteredAgentForTest(context.Background(), store, code); err != nil {
 		t.Fatalf("re-register Agent: %v", err)
 	}
 	if err := store.ValidateProxyAgentCodes([]string{code}); err != nil {
@@ -287,7 +296,7 @@ func TestAgentApplyWaitsForActivatedReceiptBeforeNextGeneration(t *testing.T) {
 	if err := store.UpdateSettings(map[string]string{"agent_machine_" + code: "dedicated-token"}); err != nil {
 		t.Fatalf("seed Agent credential: %v", err)
 	}
-	if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
+	if _, err := ensureRegisteredAgentForTest(context.Background(), store, code); err != nil {
 		t.Fatalf("register Agent identity: %v", err)
 	}
 	first, err := store.PrepareAgentApplySnapshot(context.Background(), code, "activation-gate-generation-1", "mixed-port: 7890\n", "", "{}")
