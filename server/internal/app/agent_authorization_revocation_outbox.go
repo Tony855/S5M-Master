@@ -334,3 +334,144 @@ func compactProxyIDs(ids []int64) []int64 {
 // One additional query loads every grant, avoiding per-proxy lookups.
 // ValidateProxyAgentCodes verifies every selected Agent before a batch operation starts.
 // Grant transactions repeat these checks under row locks to close deletion races.
+
+
+func ensureAgentIdentityTx(tx *postgresTx, machineCode string) (string, error) {
+	machineCode = strings.TrimSpace(machineCode)
+	if machineCode == "" || len(machineCode) > 128 {
+		return "", fmt.Errorf("Agent machine_code 无效")
+	}
+	if _, err := tx.Exec(`
+		INSERT INTO agent_identities(machine_code) VALUES(?)
+		ON CONFLICT(machine_code) DO NOTHING
+	`, machineCode); err != nil {
+		return "", fmt.Errorf("创建 Agent 稳定身份失败: %w", err)
+	}
+	var agentID string
+	if err := tx.QueryRow(`SELECT agent_id::text FROM agent_identities WHERE machine_code=? FOR UPDATE`, machineCode).Scan(&agentID); err != nil {
+		return "", fmt.Errorf("读取 Agent 稳定身份失败: %w", err)
+	}
+	return agentID, nil
+}
+
+func registeredAgentIDsTx(tx *postgresTx) ([]string, error) {
+	rows, err := tx.Query(`SELECT agent_id::text FROM agent_identities WHERE registered_at IS NOT NULL ORDER BY agent_id`)
+	if err != nil { return nil, fmt.Errorf("读取已注册 Agent 授权目标失败: %w", err) }
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil { return nil, err }
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil { return nil, err }
+	return ids, nil
+}
+
+func resolveProxyGrantTargetsTx(tx *postgresTx, machineCode string) ([]string, error) {
+	machineCode = strings.TrimSpace(machineCode)
+	if machineCode == "" { return []string{}, nil }
+	if machineCode == "__GLOBAL__" { return registeredAgentIDsTx(tx) }
+	id, err := ensureAgentIdentityTx(tx, machineCode)
+	if err != nil { return nil, err }
+	return []string{id}, nil
+}
+
+func bumpAgentAuthorizationRevisionTx(tx *postgresTx, agentID string) (int64, error) {
+	var revision int64
+	if err := tx.QueryRow(`
+		UPDATE agent_identities
+		   SET authorization_revision=authorization_revision+1
+		 WHERE agent_id=?::uuid
+		RETURNING authorization_revision
+	`, agentID).Scan(&revision); err != nil {
+		return 0, fmt.Errorf("递增 Agent 授权版本失败: %w", err)
+	}
+	return revision, nil
+}
+
+// syncProxyAgentGrantTargetsTx is the only write path for explicit proxy grants.
+// It computes a deterministic diff, bumps each affected Agent revision once,
+// and writes revocation Outbox events in the same transaction as the grant change.
+func syncProxyAgentGrantTargetsTx(tx *postgresTx, targets map[int64][]string) error {
+	proxyIDs := make([]int64, 0, len(targets))
+	for id := range targets {
+		if id <= 0 { return fmt.Errorf("代理 ID 无效") }
+		proxyIDs = append(proxyIDs, id)
+	}
+	sort.Slice(proxyIDs, func(i, j int) bool { return proxyIDs[i] < proxyIDs[j] })
+
+	removed := make(map[string][]int64)
+	added := make(map[string][]int64)
+	for _, proxyID := range proxyIDs {
+		desired := make(map[string]struct{}, len(targets[proxyID]))
+		for _, agentID := range targets[proxyID] {
+			if strings.TrimSpace(agentID) == "" { return fmt.Errorf("目标 Agent ID 不能为空") }
+			desired[agentID] = struct{}{}
+		}
+		rows, err := tx.Query(`
+			SELECT agent_id::text, state
+			  FROM proxy_agent_bindings
+			 WHERE proxy_id=?
+			 ORDER BY agent_id
+			 FOR UPDATE
+		`, proxyID)
+		if err != nil { return fmt.Errorf("锁定代理授权关系失败: %w", err) }
+		current := make(map[string]string)
+		for rows.Next() {
+			var agentID, state string
+			if err := rows.Scan(&agentID, &state); err != nil { _ = rows.Close(); return err }
+			current[agentID] = state
+		}
+		if err := rows.Err(); err != nil { _ = rows.Close(); return err }
+		if err := rows.Close(); err != nil { return err }
+
+		for agentID, state := range current {
+			if state == "active" {
+				if _, keep := desired[agentID]; !keep { removed[agentID] = append(removed[agentID], proxyID) }
+			}
+		}
+		for agentID := range desired {
+			if current[agentID] != "active" { added[agentID] = append(added[agentID], proxyID) }
+		}
+	}
+
+	agentIDs := make([]string, 0, len(removed)+len(added))
+	seen := make(map[string]struct{})
+	for id := range removed { seen[id] = struct{}{} }
+	for id := range added { seen[id] = struct{}{} }
+	for id := range seen { agentIDs = append(agentIDs, id) }
+	sort.Strings(agentIDs)
+	for _, agentID := range agentIDs {
+		removedIDs := removed[agentID]
+		sort.Slice(removedIDs, func(i, j int) bool { return removedIDs[i] < removedIDs[j] })
+		for _, proxyID := range removedIDs {
+			if _, err := tx.Exec(`
+				UPDATE proxy_agent_bindings
+				   SET state='revoked', revoked_at=CURRENT_TIMESTAMP
+				 WHERE proxy_id=? AND agent_id=?::uuid AND state='active'
+			`, proxyID, agentID); err != nil {
+				return fmt.Errorf("撤销代理授权关系失败: %w", err)
+			}
+		}
+		addedIDs := added[agentID]
+		sort.Slice(addedIDs, func(i, j int) bool { return addedIDs[i] < addedIDs[j] })
+		for _, proxyID := range addedIDs {
+			if _, err := tx.Exec(`
+				INSERT INTO proxy_agent_bindings(proxy_id,agent_id,state,created_at,revoked_at)
+				VALUES(?,?::uuid,'active',CURRENT_TIMESTAMP,NULL)
+				ON CONFLICT(proxy_id,agent_id) DO UPDATE
+				   SET state='active', revoked_at=NULL
+				 WHERE proxy_agent_bindings.state <> 'active'
+			`, proxyID, agentID); err != nil {
+				return fmt.Errorf("写入代理授权关系失败: %w", err)
+			}
+		}
+		revision, err := bumpAgentAuthorizationRevisionTx(tx, agentID)
+		if err != nil { return err }
+		if len(removedIDs) > 0 {
+			if err := enqueueProxyGrantRevocation(tx, agentID, revision, removedIDs); err != nil { return err }
+		}
+	}
+	return nil
+}
