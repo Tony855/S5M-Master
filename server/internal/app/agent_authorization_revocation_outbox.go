@@ -32,6 +32,8 @@ type AgentAuthorizationRevocation struct {
 // IsolationSHA256 is the digest of the Agent's canonical, persisted isolation
 // evidence, not a digest supplied by the controller.
 type AgentAuthorizationRevocationReceipt struct {
+	ProtocolVersion       int    `json:"protocol_version"`
+	LeaseToken            string `json:"lease_token"`
 	EventID               string `json:"event_id"`
 	AgentID               string `json:"agent_id"`
 	MachineCode           string `json:"machine_code"`
@@ -159,7 +161,7 @@ func (s *Store) ClaimAgentAuthorizationRevocations(ctx context.Context, machineC
 
 
 func validateAgentAuthorizationRevocationReceipt(receipt AgentAuthorizationRevocationReceipt) error {
-	if strings.TrimSpace(receipt.EventID) == "" || strings.TrimSpace(receipt.AgentID) == "" ||
+	if receipt.ProtocolVersion != 2 || strings.TrimSpace(receipt.LeaseToken) == "" || strings.TrimSpace(receipt.EventID) == "" || strings.TrimSpace(receipt.AgentID) == "" ||
 		strings.TrimSpace(receipt.MachineCode) == "" || receipt.RevokeEpoch < 1 ||
 		receipt.AuthorizationRevision < 1 || !receipt.Isolated {
 		return fmt.Errorf("撤权隔离回执字段无效或未确认隔离")
@@ -181,6 +183,7 @@ func acknowledgeAgentAuthorizationRevocationTx(ctx context.Context, tx *postgres
 	if err := validateAgentAuthorizationRevocationReceipt(receipt); err != nil {
 		return err
 	}
+	if receipt.LeaseToken != leaseToken { return fmt.Errorf("撤权 ACK receipt lease token 与当前租约不匹配") }
 	payload, err := json.Marshal(receipt)
 	if err != nil {
 		return fmt.Errorf("序列化撤权隔离回执失败: %w", err)
