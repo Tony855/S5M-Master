@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"path/filepath"
@@ -327,6 +328,20 @@ func TestSyncAuthorizedNodeConfigsRejectsNullExistingYAMLWithoutPanicOrWrites(t 
 		"tun_enable":                 "true",
 	}); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
+	}
+
+	// Config generation now requires a completed stable Agent registration;
+	// legacy machine-code credentials alone are not an authorization grant.
+	for _, code := range []string{"node-a", "node-b"} {
+		if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
+			t.Fatalf("EnsureAgentIdentity(%s): %v", code, err)
+		}
+		if _, err := store.db.Exec(
+			"UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?",
+			code,
+		); err != nil {
+			t.Fatalf("complete test registration for %s: %v", code, err)
+		}
 	}
 	const nullYAML = "null\n"
 	const existingNodeB = "mixed-port: 7888\nsecret: node-b-secret\n"
