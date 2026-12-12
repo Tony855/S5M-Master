@@ -2595,8 +2595,15 @@ func acknowledgeTestAgentConfig(t *testing.T, conn *websocket.Conn, response map
 	if ack["type"]!="config.acknowledged" || ack["id"]!=requestID || ack["ok"]!=true {
 		t.Fatalf("invalid config ACK for %s: %#v",requestID,ack)
 	}
-	// ACK only proves the controller durably recorded the apply. Complete the
-	// separate post-readiness receipt before a later generation is requested.
+	// An unchanged response confirms the already-active immutable generation.
+	// It is not a new Apply transaction and must not emit an Activated receipt
+	// using its fresh request ID. Only a newly applied snapshot can be activated.
+	if response["type"] == "config.unchanged" {
+		return
+	}
+	if response["type"] != "config.sync" {
+		t.Fatalf("unexpected config response type for activation: %#v", response["type"])
+	}
 	if err := conn.WriteJSON(map[string]any{
 		"type":"config.activated","id":requestID,"config_generation":uint64(generation),
 		"applied_sha256":policyHash,"smartdns_applied_sha256":smartDNSHash,
