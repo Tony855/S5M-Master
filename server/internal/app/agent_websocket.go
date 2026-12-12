@@ -1126,6 +1126,14 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 		closeAgentWebSocket(conn, "Agent binding is no longer authorized")
 		return
 	}
+	registerCtx, registerCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	_, registerErr := a.store.MarkAgentIdentityRegistered(registerCtx, machineCode)
+	registerCancel()
+	if registerErr != nil {
+		unlockCommand()
+		closeAgentWebSocket(conn, "Agent identity registration could not be persisted")
+		return
+	}
 	a.agentWSMu.Lock()
 
 	// A newly authenticated connection supersedes any older connection for the
