@@ -189,3 +189,54 @@ func TestPostgresAgentWebSocketRevocationPollDeliversOneLeasedEvent(t *testing.T
  if err!=nil{t.Fatal(err)}
  if len(events)!=0{t.Fatalf("live leased event was issued twice: %+v",events)}
 }
+
+
+func TestPostgresApplyActivationCreatesTupleBoundRevocationClearOutbox(t *testing.T) {
+ store:=openIsolatedRevocationTestStore(t)
+ ctx,cancel:=context.WithTimeout(context.Background(),90*time.Second)
+ defer cancel()
+ const machine="clear-outbox-agent"
+ if err:=store.UpdateSettings(map[string]string{"agent_machine_"+machine:"clear-outbox-token"});err!=nil{t.Fatal(err)}
+ agentID,err:=store.EnsureAgentIdentity(ctx,machine);if err!=nil{t.Fatal(err)}
+ if _,err:=store.db.ExecContext(ctx,"UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP,authorization_revision=3 WHERE agent_id=?::uuid",agentID);err!=nil{t.Fatal(err)}
+ var proxyID int64
+ if err:=store.db.QueryRowContext(ctx,"INSERT INTO proxies(name,type,server,port) VALUES('clear-outbox-proxy','socks5','127.0.0.1',1080) RETURNING id").Scan(&proxyID);err!=nil{t.Fatal(err)}
+ if _,err:=store.db.ExecContext(ctx,"INSERT INTO proxy_agent_bindings(proxy_id,agent_id,state) VALUES(?,?::uuid,'active')",proxyID,agentID);err!=nil{t.Fatal(err)}
+ var revokeEventID string
+ if err:=store.db.QueryRowContext(ctx,`
+  INSERT INTO agent_authorization_revocation_outbox(
+   agent_id,machine_code,event_type,revoke_epoch,authorization_revision,revoked_proxy_ids,delivery_state,acknowledged_at
+  ) VALUES(?::uuid,?,'authorization_revoked',1,2,'[]'::jsonb,'acknowledged',CURRENT_TIMESTAMP)
+  RETURNING event_id::text
+ `,agentID,machine).Scan(&revokeEventID);err!=nil{t.Fatal(err)}
+
+ snapshot,err:=store.PrepareAgentApplySnapshot(ctx,machine,"clear-apply-request","mixed-port: 7890\n","", "{}")
+ if err!=nil{t.Fatal(err)}
+ if err:=store.AckAgentApply(ctx,machine,snapshot.RequestID,snapshot.Generation,"applied",snapshot.SHA256,"","none","applied");err!=nil{t.Fatal(err)}
+ if err:=store.ActivateAgentApply(ctx,machine,snapshot.RequestID,snapshot.Generation,snapshot.SHA256,"");err!=nil{t.Fatal(err)}
+
+ clearAuth,err:=store.PendingAgentAuthorizationRevocationClear(ctx,machine)
+ if err!=nil{t.Fatal(err)}
+ if clearAuth==nil{t.Fatal("successful newer Apply did not create a durable clear authorization")}
+ if clearAuth.AgentID!=agentID||clearAuth.MachineCode!=machine||clearAuth.SupersedesEventID!=revokeEventID||
+  clearAuth.SupersedesRevokeEpoch!=1||clearAuth.SupersedesAuthorizationRevision!=2||
+  clearAuth.CurrentAuthorizationRevision!=3||clearAuth.ApplyRequestID!=snapshot.RequestID||
+  clearAuth.ApplyGeneration!=snapshot.Generation||clearAuth.ApplyTransactionID==""||len(clearAuth.GrantSetSHA256)!=64||
+  !clearAuth.ExpiresAt.After(clearAuth.IssuedAt) {
+  t.Fatalf("unexpected Apply-bound clear authorization: %+v",clearAuth)
+ }
+ ack:=AgentAuthorizationRevocationClearAck{
+  ProtocolVersion:2,ClearAuthorizationID:clearAuth.ClearAuthorizationID,AgentID:agentID,MachineCode:machine,
+  SupersedesEventID:revokeEventID,SupersedesRevokeEpoch:clearAuth.SupersedesRevokeEpoch,
+  SupersedesAuthorizationRevision:clearAuth.SupersedesAuthorizationRevision,
+  CurrentAuthorizationRevision:clearAuth.CurrentAuthorizationRevision,
+  ApplyTransactionID:clearAuth.ApplyTransactionID,ApplyRequestID:snapshot.RequestID,ApplyGeneration:snapshot.Generation,
+ }
+ if err:=store.AcknowledgeAgentAuthorizationRevocationClear(ctx,ack);err!=nil{t.Fatal(err)}
+ if err:=store.AcknowledgeAgentAuthorizationRevocationClear(ctx,ack);err!=nil{t.Fatalf("exact clear ACK replay must be idempotent: %v",err)}
+ changed:=ack;changed.ApplyGeneration++
+ if err:=store.AcknowledgeAgentAuthorizationRevocationClear(ctx,changed);err==nil{t.Fatal("conflicting clear ACK replaced committed receipt")}
+ pending,err:=store.PendingAgentAuthorizationRevocationClear(ctx,machine)
+ if err!=nil{t.Fatal(err)}
+ if pending!=nil{t.Fatalf("acknowledged clear authorization was redelivered: %+v",pending)}
+}
