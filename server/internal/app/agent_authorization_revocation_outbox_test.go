@@ -104,6 +104,33 @@ func TestValidateAgentAuthorizationRevocationReceipt(t *testing.T) {
 	}
 }
 
+func TestDecodeAgentAuthorizationRevocationIsolationEvidenceStrictJSON(t *testing.T) {
+	valid := testAgentAuthorizationRevocationReceipt(
+		"123e4567-e89b-42d3-a456-426614174002",
+		"123e4567-e89b-42d3-a456-426614174000",
+		"123e4567-e89b-42d3-a456-426614174001",
+		"agent-1", 3, 7,
+	)
+	raw, err := json.Marshal(valid.IsolationEvidence)
+	if err != nil { t.Fatal(err) }
+	if _, err := decodeAgentAuthorizationRevocationIsolationEvidence(raw); err != nil {
+		t.Fatalf("valid evidence rejected: %v", err)
+	}
+	cases := []struct{name string; payload []byte}{
+		{"missing", nil},
+		{"duplicate member", []byte(`{"protocol_version":2,"protocol_version":2}`)},
+		{"unknown member", []byte(`{"unknown":true}`)},
+		{"trailing JSON", append(append([]byte(nil), raw...), []byte(` {}`)... )},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := decodeAgentAuthorizationRevocationIsolationEvidence(tc.payload); err == nil {
+				t.Fatal("invalid evidence JSON accepted")
+			}
+		})
+	}
+}
+
 func TestNewRevocationLeaseTokenIsUUID(t *testing.T) {
 	token, err := newRevocationLeaseToken()
 	if err != nil {
