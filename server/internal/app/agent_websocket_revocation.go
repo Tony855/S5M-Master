@@ -125,6 +125,7 @@ func (a *App) ackAgentWSAuthorizationRevocation(machineCode string, msg agentWSM
 		AuthorizationRevision: msg.AuthorizationRevision,
 		Isolated: msg.Isolated,
 		IsolationSHA256: strings.TrimSpace(msg.IsolationSHA256),
+		IsolationEvidence: msg.IsolationEvidence,
 	}
 	if strings.TrimSpace(msg.LeaseToken) == "" {
 		return fmt.Errorf("authorization revocation ACK lease token is required")
