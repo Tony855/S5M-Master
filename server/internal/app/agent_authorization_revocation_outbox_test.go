@@ -26,6 +26,8 @@ func testAgentAuthorizationRevocationReceipt(leaseToken, eventID, agentID, machi
 			TunInterfaceAbsent: true,
 			TunIPv4RoutesAbsent: true,
 			TunIPv6RoutesAbsent: true,
+			ListenerPorts: []uint16{},
+			ListenersAbsent: true,
 		},
 	}
 	canonical, _ := json.Marshal(evidence)
@@ -90,6 +92,10 @@ func TestValidateAgentAuthorizationRevocationReceipt(t *testing.T) {
 		{"malformed proof digest", func(r *AgentAuthorizationRevocationReceipt) { r.IsolationSHA256 = "not-a-digest" }},
 		{"short proof digest", func(r *AgentAuthorizationRevocationReceipt) { r.IsolationSHA256 = "abcd" }},
 		{"missing network proof", func(r *AgentAuthorizationRevocationReceipt) { r.IsolationEvidence.Network.TunInterfaceAbsent = false }},
+		{"missing listener proof", func(r *AgentAuthorizationRevocationReceipt) { r.IsolationEvidence.Network.ListenersAbsent = false }},
+		{"unsorted listener ports", func(r *AgentAuthorizationRevocationReceipt) { r.IsolationEvidence.Network.ListenerPorts = []uint16{8088, 5353} }},
+		{"duplicate listener ports", func(r *AgentAuthorizationRevocationReceipt) { r.IsolationEvidence.Network.ListenerPorts = []uint16{5353, 5353} }},
+		{"zero listener port", func(r *AgentAuthorizationRevocationReceipt) { r.IsolationEvidence.Network.ListenerPorts = []uint16{0} }},
 		{"evidence identity mismatch", func(r *AgentAuthorizationRevocationReceipt) { r.IsolationEvidence.AgentID = "123e4567-e89b-42d3-a456-426614174099" }},
 		{"unsupported network scope", func(r *AgentAuthorizationRevocationReceipt) { r.IsolationEvidence.Network.Scope = "host-network" }},
 	}
