@@ -249,7 +249,7 @@ func validateAgentAuthorizationRevocationReceipt(receipt AgentAuthorizationRevoc
 		evidence.AuthorizationRevision != uint64(receipt.AuthorizationRevision) ||
 		evidence.Network.Scope != "agent-container-network-namespace" ||
 		!evidence.Network.TunInterfaceAbsent || !evidence.Network.TunIPv4RoutesAbsent || !evidence.Network.TunIPv6RoutesAbsent ||
-		!evidence.Network.ListenersAbsent ||
+		!evidence.Network.ListenersAbsent || evidence.Network.ListenerPorts == nil ||
 		(evidence.Network.TunEnabled && (evidence.Network.TunDevice == "" || len(evidence.Network.TunDevice) > 15 || strings.ContainsAny(evidence.Network.TunDevice, "/\\\x00\n\r\t "))) ||
 		(!evidence.Network.TunEnabled && evidence.Network.TunDevice != "") {
 		return fmt.Errorf("撤权隔离证据身份或网络范围无效")
