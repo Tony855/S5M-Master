@@ -73,9 +73,16 @@ func TestPostgresAuthorizationRevocationOutboxLeaseAndAck(t *testing.T) {
  if len(events)!=1 || events[0].EventID!=eventID || len(events[0].RevokedProxyIDs)!=2 || events[0].DeliveryAttempts!=1 { t.Fatalf("unexpected claimed event: %+v",events) }
  receipt:=testAgentAuthorizationRevocationReceipt(events[0].LeaseToken,eventID,agentID,machine,1,2)
  wrongLease:=receipt;wrongLease.LeaseToken="123e4567-e89b-42d3-a456-426614174099"
- if err:=store.AcknowledgeAgentAuthorizationRevocation(ctx,events[0].LeaseToken,wrongLease);err==nil{t.Fatal("receipt with a different lease token was accepted")}
- if err:=store.AcknowledgeAgentAuthorizationRevocation(ctx,events[0].LeaseToken,receipt);err!=nil{t.Fatal(err)}
- if err:=store.AcknowledgeAgentAuthorizationRevocation(ctx,events[0].LeaseToken,receipt);err!=nil{t.Fatalf("exact ACK replay must be idempotent: %v",err)}
+ app:=&App{store:store}
+ ackMessage:=func(r AgentAuthorizationRevocationReceipt) agentWSMessage {
+  return agentWSMessage{ProtocolVersion:r.ProtocolVersion,ID:"revoke-ack-"+r.EventID,LeaseToken:r.LeaseToken,
+   RevocationEventID:r.EventID,RevocationAgentID:r.AgentID,RevocationEpoch:r.RevokeEpoch,
+   AuthorizationRevision:r.AuthorizationRevision,Isolated:r.Isolated,IsolationSHA256:r.IsolationSHA256,
+   IsolationEvidence:r.IsolationEvidence}
+ }
+ if err:=app.ackAgentWSAuthorizationRevocation(machine,ackMessage(wrongLease));err==nil{t.Fatal("receipt with a different lease token was accepted")}
+ if err:=app.ackAgentWSAuthorizationRevocation(machine,ackMessage(receipt));err!=nil{t.Fatal(err)}
+ if err:=app.ackAgentWSAuthorizationRevocation(machine,ackMessage(receipt));err!=nil{t.Fatalf("exact ACK replay must be idempotent: %v",err)}
  changed:=receipt; different:=sha256.Sum256([]byte("different proof"));changed.IsolationSHA256=hex.EncodeToString(different[:])
  if err:=store.AcknowledgeAgentAuthorizationRevocation(ctx,events[0].LeaseToken,changed);err==nil{t.Fatal("conflicting ACK proof replaced committed receipt")}
  remaining,err:=store.ClaimAgentAuthorizationRevocations(ctx,machine,1,30*time.Second)
@@ -128,10 +135,18 @@ func TestPostgresAuthorizationRevocationLeaseExpiryAndAgentIsolation(t *testing.
   t.Fatalf("expired lease was not safely reclaimed: first=%+v second=%+v",first,second)
  }
  receipt:=testAgentAuthorizationRevocationReceipt(second[0].LeaseToken,eventA,agentA,machineA,1,2)
- if err:=store.AcknowledgeAgentAuthorizationRevocation(ctx,first[0].LeaseToken,receipt);err==nil{
+ app:=&App{store:store}
+ ackMessage:=func(r AgentAuthorizationRevocationReceipt) agentWSMessage {
+  return agentWSMessage{ProtocolVersion:r.ProtocolVersion,ID:"revoke-ack-"+r.EventID,LeaseToken:r.LeaseToken,
+   RevocationEventID:r.EventID,RevocationAgentID:r.AgentID,RevocationEpoch:r.RevokeEpoch,
+   AuthorizationRevision:r.AuthorizationRevision,Isolated:r.Isolated,IsolationSHA256:r.IsolationSHA256,
+   IsolationEvidence:r.IsolationEvidence}
+ }
+ stale:=receipt;stale.LeaseToken=first[0].LeaseToken
+ if err:=app.ackAgentWSAuthorizationRevocation(machineA,ackMessage(stale));err==nil{
   t.Fatal("expired and replaced lease token was accepted for ACK")
  }
- if err:=store.AcknowledgeAgentAuthorizationRevocation(ctx,second[0].LeaseToken,receipt);err!=nil{
+ if err:=app.ackAgentWSAuthorizationRevocation(machineA,ackMessage(receipt));err!=nil{
   t.Fatalf("current lease token should accept exact receipt: %v",err)
  }
 }
