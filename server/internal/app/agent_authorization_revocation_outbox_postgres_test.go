@@ -6,6 +6,7 @@ import (
  "crypto/sha256"
  "database/sql"
  "encoding/hex"
+ "encoding/json"
  "net/http"
  "net/http/httptest"
  "strings"
@@ -75,10 +76,11 @@ func TestPostgresAuthorizationRevocationOutboxLeaseAndAck(t *testing.T) {
  wrongLease:=receipt;wrongLease.LeaseToken="123e4567-e89b-42d3-a456-426614174099"
  app:=&App{store:store}
  ackMessage:=func(r AgentAuthorizationRevocationReceipt) agentWSMessage {
+  evidenceJSON,err:=json.Marshal(r.IsolationEvidence);if err!=nil{t.Fatal(err)}
   return agentWSMessage{ProtocolVersion:r.ProtocolVersion,ID:"revoke-ack-"+r.EventID,LeaseToken:r.LeaseToken,
    RevocationEventID:r.EventID,RevocationAgentID:r.AgentID,RevocationEpoch:r.RevokeEpoch,
    AuthorizationRevision:r.AuthorizationRevision,Isolated:r.Isolated,IsolationSHA256:r.IsolationSHA256,
-   IsolationEvidence:r.IsolationEvidence}
+   IsolationEvidence:evidenceJSON}
  }
  if err:=app.ackAgentWSAuthorizationRevocation(machine,ackMessage(wrongLease));err==nil{t.Fatal("receipt with a different lease token was accepted")}
  if err:=app.ackAgentWSAuthorizationRevocation(machine,ackMessage(receipt));err!=nil{t.Fatal(err)}
@@ -137,10 +139,11 @@ func TestPostgresAuthorizationRevocationLeaseExpiryAndAgentIsolation(t *testing.
  receipt:=testAgentAuthorizationRevocationReceipt(second[0].LeaseToken,eventA,agentA,machineA,1,2)
  app:=&App{store:store}
  ackMessage:=func(r AgentAuthorizationRevocationReceipt) agentWSMessage {
+  evidenceJSON,err:=json.Marshal(r.IsolationEvidence);if err!=nil{t.Fatal(err)}
   return agentWSMessage{ProtocolVersion:r.ProtocolVersion,ID:"revoke-ack-"+r.EventID,LeaseToken:r.LeaseToken,
    RevocationEventID:r.EventID,RevocationAgentID:r.AgentID,RevocationEpoch:r.RevokeEpoch,
    AuthorizationRevision:r.AuthorizationRevision,Isolated:r.Isolated,IsolationSHA256:r.IsolationSHA256,
-   IsolationEvidence:r.IsolationEvidence}
+   IsolationEvidence:evidenceJSON}
  }
  stale:=receipt;stale.LeaseToken=first[0].LeaseToken
  if err:=app.ackAgentWSAuthorizationRevocation(machineA,ackMessage(stale));err==nil{
