@@ -37,7 +37,9 @@ type AgentAuthorizationRevocationNetworkEvidence struct {
 	TunDevice           string `json:"tun_device,omitempty"`
 	TunInterfaceAbsent  bool   `json:"tun_interface_absent"`
 	TunIPv4RoutesAbsent bool   `json:"tun_ipv4_routes_absent"`
-	TunIPv6RoutesAbsent bool   `json:"tun_ipv6_routes_absent"`
+	TunIPv6RoutesAbsent bool     `json:"tun_ipv6_routes_absent"`
+	ListenerPorts       []uint16 `json:"listener_ports"`
+	ListenersAbsent     bool     `json:"listeners_absent"`
 }
 
 // AgentAuthorizationRevocationIsolationEvidence is the versioned canonical
@@ -247,9 +249,15 @@ func validateAgentAuthorizationRevocationReceipt(receipt AgentAuthorizationRevoc
 		evidence.AuthorizationRevision != uint64(receipt.AuthorizationRevision) ||
 		evidence.Network.Scope != "agent-container-network-namespace" ||
 		!evidence.Network.TunInterfaceAbsent || !evidence.Network.TunIPv4RoutesAbsent || !evidence.Network.TunIPv6RoutesAbsent ||
+		!evidence.Network.ListenersAbsent ||
 		(evidence.Network.TunEnabled && (evidence.Network.TunDevice == "" || len(evidence.Network.TunDevice) > 15 || strings.ContainsAny(evidence.Network.TunDevice, "/\\\x00\n\r\t "))) ||
 		(!evidence.Network.TunEnabled && evidence.Network.TunDevice != "") {
 		return fmt.Errorf("撤权隔离证据身份或网络范围无效")
+	}
+	for i, port := range evidence.Network.ListenerPorts {
+		if port == 0 || (i > 0 && evidence.Network.ListenerPorts[i-1] >= port) {
+			return fmt.Errorf("撤权隔离证据监听端口列表无效")
+		}
 	}
 	fenceDigest, err := hex.DecodeString(evidence.FenceSHA256)
 	if err != nil || len(fenceDigest) != sha256.Size || hex.EncodeToString(fenceDigest) != evidence.FenceSHA256 {
