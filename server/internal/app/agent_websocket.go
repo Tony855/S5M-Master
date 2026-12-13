@@ -567,6 +567,7 @@ type agentWSMessage struct {
 	RevocationEpoch         int64          `json:"revoke_epoch,omitempty"`
 	AuthorizationRevision   int64          `json:"authorization_revision,omitempty"`
 	IsolationSHA256         string         `json:"isolation_sha256,omitempty"`
+	IsolationEvidence       AgentAuthorizationRevocationIsolationEvidence `json:"isolation_evidence,omitempty"`
 	Isolated                bool           `json:"isolated,omitempty"`
 	ClearAuthorizationID    string         `json:"clear_authorization_id,omitempty"`
 	SupersedesEventID       string         `json:"supersedes_event_id,omitempty"`
