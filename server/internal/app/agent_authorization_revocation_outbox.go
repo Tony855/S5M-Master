@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"sort"
 	"time"
@@ -185,6 +186,50 @@ func (s *Store) ClaimAgentAuthorizationRevocations(ctx context.Context, machineC
 	return out, nil
 }
 
+
+func rejectDuplicateAgentRevocationJSONValue(decoder *json.Decoder) error {
+	token, err := decoder.Token()
+	if err != nil { return err }
+	delim, ok := token.(json.Delim)
+	if !ok { return nil }
+	switch delim {
+	case '{':
+		seen := make(map[string]struct{})
+		for decoder.More() {
+			keyToken, err := decoder.Token()
+			if err != nil { return err }
+			key, ok := keyToken.(string)
+			if !ok { return fmt.Errorf("JSON object member name is not a string") }
+			if _, exists := seen[key]; exists { return fmt.Errorf("duplicate JSON object member %q", key) }
+			seen[key] = struct{}{}
+			if err := rejectDuplicateAgentRevocationJSONValue(decoder); err != nil { return err }
+		}
+		end, err := decoder.Token()
+		if err != nil || end != json.Delim('}') { return fmt.Errorf("unterminated JSON object") }
+	case '[':
+		for decoder.More() {
+			if err := rejectDuplicateAgentRevocationJSONValue(decoder); err != nil { return err }
+		}
+		end, err := decoder.Token()
+		if err != nil || end != json.Delim(']') { return fmt.Errorf("unterminated JSON array") }
+	default:
+		return fmt.Errorf("unexpected JSON delimiter %q", delim)
+	}
+	return nil
+}
+
+func decodeAgentAuthorizationRevocationIsolationEvidence(raw json.RawMessage) (AgentAuthorizationRevocationIsolationEvidence, error) {
+	var evidence AgentAuthorizationRevocationIsolationEvidence
+	if len(raw) == 0 || len(raw) > 8<<10 { return evidence, fmt.Errorf("撤权隔离证据缺失或超出大小限制") }
+	duplicateDecoder := json.NewDecoder(bytes.NewReader(raw))
+	if err := rejectDuplicateAgentRevocationJSONValue(duplicateDecoder); err != nil { return evidence, fmt.Errorf("撤权隔离证据 JSON 无效: %w", err) }
+	if _, err := duplicateDecoder.Token(); err != io.EOF { return evidence, fmt.Errorf("撤权隔离证据包含尾随 JSON") }
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&evidence); err != nil { return evidence, fmt.Errorf("撤权隔离证据字段无效: %w", err) }
+	if err := decoder.Decode(new(any)); err != io.EOF { return evidence, fmt.Errorf("撤权隔离证据包含尾随 JSON") }
+	return evidence, nil
+}
 
 func validateAgentAuthorizationRevocationReceipt(receipt AgentAuthorizationRevocationReceipt) error {
 	if receipt.ProtocolVersion != 2 || strings.TrimSpace(receipt.LeaseToken) == "" || strings.TrimSpace(receipt.EventID) == "" || strings.TrimSpace(receipt.AgentID) == "" ||
