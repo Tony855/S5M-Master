@@ -113,6 +113,8 @@ func (a *App) ackAgentWSAuthorizationRevocation(machineCode string, msg agentWSM
 	if msg.ProtocolVersion != 2 || strings.TrimSpace(msg.ID) == "" {
 		return fmt.Errorf("authorization revocation ACK protocol version or request ID is invalid")
 	}
+	evidence, err := decodeAgentAuthorizationRevocationIsolationEvidence(msg.IsolationEvidence)
+	if err != nil { return err }
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	receipt := AgentAuthorizationRevocationReceipt{
@@ -125,7 +127,7 @@ func (a *App) ackAgentWSAuthorizationRevocation(machineCode string, msg agentWSM
 		AuthorizationRevision: msg.AuthorizationRevision,
 		Isolated: msg.Isolated,
 		IsolationSHA256: strings.TrimSpace(msg.IsolationSHA256),
-		IsolationEvidence: msg.IsolationEvidence,
+		IsolationEvidence: evidence,
 	}
 	if strings.TrimSpace(msg.LeaseToken) == "" {
 		return fmt.Errorf("authorization revocation ACK lease token is required")
