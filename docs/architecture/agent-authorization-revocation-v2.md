@@ -42,7 +42,7 @@ An isolation receipt carries:
 - `isolated=true` only after all required probes pass;
 - a SHA-256 digest of canonical, versioned evidence.
 
-Master validates receipt identity, current lease, event state, digest encoding and evidence schema before recording the ACK. A digest proves payload integrity, not that the underlying machine state is safe; the Agent evidence probes and acceptance tests remain mandatory.
+Master validates receipt identity, current lease, event state, the structured evidence schema and the SHA-256 recomputed from the canonical evidence payload before recording the ACK. A digest proves payload integrity, not that the underlying machine state is safe; the Agent evidence probes and acceptance tests remain mandatory.
 
 ## 4. Durable Agent Fence state
 
@@ -87,7 +87,9 @@ Process absence alone is insufficient. Evidence must be runtime-capability aware
 - nftables and iptables rules/chains affecting forwarding or redirection;
 - residual forwarding paths and service supervisor restart state.
 
-The probe set is explicit for SmartDNS, No-SmartDNS and RouterOS. A capability not present in an image is reported as `not_applicable` with the detected capability manifest; a failed or uninspectable required probe is not isolated. Evidence includes probe name, result, capability, timestamp and bounded diagnostic code, but no secrets.
+The probe set must be explicit for SmartDNS, No-SmartDNS and RouterOS. A capability not present in an image is reported as `not_applicable` with the detected capability manifest; a failed or uninspectable required probe is not isolated. Evidence includes probe name, result, capability, timestamp and bounded diagnostic code, but no secrets.
+
+The currently implemented protocol-v2 evidence is deliberately narrower: it proves that the Mihomo/SmartDNS services and processes have stopped, and reports the Agent-container network namespace scope plus absence of the configured Mihomo TUN interface and IPv4/IPv6 routes bound to that interface. It does **not** yet prove listener/socket absence, DNS redirect/interception rules, policy-routing rules, nftables/iptables state, residual forwarding paths, or host-owned ingress resources. Mihomo `auto-redirect` is rejected fail-closed because its firewall state is not yet inspected. Therefore this evidence subset does not satisfy the full Phase 3 isolation acceptance gate; additional capability-aware probes and tests remain required.
 
 ## 7. Lease, retry and replay rules
 

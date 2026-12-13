@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"sort"
 	"time"
@@ -28,6 +29,31 @@ type AgentAuthorizationRevocation struct {
 	DeliveryAttempts     int       `json:"-"`
 }
 
+// AgentAuthorizationRevocationNetworkEvidence describes only resources in the
+// Agent container network namespace. It makes no claim about host-owned ingress.
+type AgentAuthorizationRevocationNetworkEvidence struct {
+	Scope               string `json:"scope"`
+	TunEnabled          bool   `json:"tun_enabled"`
+	TunDevice           string `json:"tun_device,omitempty"`
+	TunInterfaceAbsent  bool   `json:"tun_interface_absent"`
+	TunIPv4RoutesAbsent bool   `json:"tun_ipv4_routes_absent"`
+	TunIPv6RoutesAbsent bool   `json:"tun_ipv6_routes_absent"`
+}
+
+// AgentAuthorizationRevocationIsolationEvidence is the versioned canonical
+// payload whose SHA-256 is bound to the revocation ACK.
+type AgentAuthorizationRevocationIsolationEvidence struct {
+	Version               int                                         `json:"protocol_version"`
+	EventID               string                                      `json:"event_id"`
+	AgentID               string                                      `json:"agent_id"`
+	MachineCode           string                                      `json:"machine_code"`
+	RevokeEpoch           uint64                                      `json:"revoke_epoch"`
+	AuthorizationRevision uint64                                      `json:"authorization_revision"`
+	FenceSHA256           string                                      `json:"fence_sha256"`
+	StoppedServices       []string                                    `json:"stopped_services"`
+	Network               AgentAuthorizationRevocationNetworkEvidence `json:"network"`
+}
+
 // AgentAuthorizationRevocationReceipt is the Agent's durable isolation proof.
 // IsolationSHA256 is the digest of the Agent's canonical, persisted isolation
 // evidence, not a digest supplied by the controller.
@@ -41,6 +67,7 @@ type AgentAuthorizationRevocationReceipt struct {
 	AuthorizationRevision int64  `json:"authorization_revision"`
 	Isolated              bool   `json:"isolated"`
 	IsolationSHA256       string `json:"isolation_sha256"`
+	IsolationEvidence     AgentAuthorizationRevocationIsolationEvidence `json:"isolation_evidence"`
 }
 
 func newRevocationLeaseToken() (string, error) {
@@ -160,6 +187,50 @@ func (s *Store) ClaimAgentAuthorizationRevocations(ctx context.Context, machineC
 }
 
 
+func rejectDuplicateAgentRevocationJSONValue(decoder *json.Decoder) error {
+	token, err := decoder.Token()
+	if err != nil { return err }
+	delim, ok := token.(json.Delim)
+	if !ok { return nil }
+	switch delim {
+	case '{':
+		seen := make(map[string]struct{})
+		for decoder.More() {
+			keyToken, err := decoder.Token()
+			if err != nil { return err }
+			key, ok := keyToken.(string)
+			if !ok { return fmt.Errorf("JSON object member name is not a string") }
+			if _, exists := seen[key]; exists { return fmt.Errorf("duplicate JSON object member %q", key) }
+			seen[key] = struct{}{}
+			if err := rejectDuplicateAgentRevocationJSONValue(decoder); err != nil { return err }
+		}
+		end, err := decoder.Token()
+		if err != nil || end != json.Delim('}') { return fmt.Errorf("unterminated JSON object") }
+	case '[':
+		for decoder.More() {
+			if err := rejectDuplicateAgentRevocationJSONValue(decoder); err != nil { return err }
+		}
+		end, err := decoder.Token()
+		if err != nil || end != json.Delim(']') { return fmt.Errorf("unterminated JSON array") }
+	default:
+		return fmt.Errorf("unexpected JSON delimiter %q", delim)
+	}
+	return nil
+}
+
+func decodeAgentAuthorizationRevocationIsolationEvidence(raw json.RawMessage) (AgentAuthorizationRevocationIsolationEvidence, error) {
+	var evidence AgentAuthorizationRevocationIsolationEvidence
+	if len(raw) == 0 || len(raw) > 8<<10 { return evidence, fmt.Errorf("撤权隔离证据缺失或超出大小限制") }
+	duplicateDecoder := json.NewDecoder(bytes.NewReader(raw))
+	if err := rejectDuplicateAgentRevocationJSONValue(duplicateDecoder); err != nil { return evidence, fmt.Errorf("撤权隔离证据 JSON 无效: %w", err) }
+	if _, err := duplicateDecoder.Token(); err != io.EOF { return evidence, fmt.Errorf("撤权隔离证据包含尾随 JSON") }
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&evidence); err != nil { return evidence, fmt.Errorf("撤权隔离证据字段无效: %w", err) }
+	if err := decoder.Decode(new(any)); err != io.EOF { return evidence, fmt.Errorf("撤权隔离证据包含尾随 JSON") }
+	return evidence, nil
+}
+
 func validateAgentAuthorizationRevocationReceipt(receipt AgentAuthorizationRevocationReceipt) error {
 	if receipt.ProtocolVersion != 2 || strings.TrimSpace(receipt.LeaseToken) == "" || strings.TrimSpace(receipt.EventID) == "" || strings.TrimSpace(receipt.AgentID) == "" ||
 		strings.TrimSpace(receipt.MachineCode) == "" || receipt.RevokeEpoch < 1 ||
@@ -167,8 +238,32 @@ func validateAgentAuthorizationRevocationReceipt(receipt AgentAuthorizationRevoc
 		return fmt.Errorf("撤权隔离回执字段无效或未确认隔离")
 	}
 	digest, err := hex.DecodeString(receipt.IsolationSHA256)
-	if err != nil || len(digest) != sha256.Size {
+	if err != nil || len(digest) != sha256.Size || hex.EncodeToString(digest) != receipt.IsolationSHA256 {
 		return fmt.Errorf("撤权隔离证明 SHA-256 无效")
+	}
+	evidence := receipt.IsolationEvidence
+	if evidence.Version != 2 || evidence.EventID != receipt.EventID || evidence.AgentID != receipt.AgentID ||
+		evidence.MachineCode != receipt.MachineCode || evidence.RevokeEpoch != uint64(receipt.RevokeEpoch) ||
+		evidence.AuthorizationRevision != uint64(receipt.AuthorizationRevision) ||
+		evidence.Network.Scope != "agent-container-network-namespace" ||
+		!evidence.Network.TunInterfaceAbsent || !evidence.Network.TunIPv4RoutesAbsent || !evidence.Network.TunIPv6RoutesAbsent ||
+		(evidence.Network.TunEnabled && (evidence.Network.TunDevice == "" || len(evidence.Network.TunDevice) > 15 || strings.ContainsAny(evidence.Network.TunDevice, "/\\\x00\n\r\t "))) ||
+		(!evidence.Network.TunEnabled && evidence.Network.TunDevice != "") {
+		return fmt.Errorf("撤权隔离证据身份或网络范围无效")
+	}
+	fenceDigest, err := hex.DecodeString(evidence.FenceSHA256)
+	if err != nil || len(fenceDigest) != sha256.Size || hex.EncodeToString(fenceDigest) != evidence.FenceSHA256 {
+		return fmt.Errorf("撤权隔离证据 Fence 摘要无效")
+	}
+	if len(evidence.StoppedServices) == 0 || evidence.StoppedServices[0] != "mihomo" || len(evidence.StoppedServices) > 2 ||
+		(len(evidence.StoppedServices) == 2 && evidence.StoppedServices[1] != "smartdns") {
+		return fmt.Errorf("撤权隔离证据服务列表无效")
+	}
+	canonical, err := json.Marshal(evidence)
+	if err != nil { return fmt.Errorf("序列化撤权隔离证据失败: %w", err) }
+	computed := sha256.Sum256(canonical)
+	if hex.EncodeToString(computed[:]) != receipt.IsolationSHA256 {
+		return fmt.Errorf("撤权隔离证据摘要与实际证据不匹配")
 	}
 	return nil
 }

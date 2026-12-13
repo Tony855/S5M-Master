@@ -3,11 +3,39 @@ package app
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"testing"
 	"strings"
 	"time"
 )
 
+
+func testAgentAuthorizationRevocationReceipt(leaseToken, eventID, agentID, machineCode string, epoch, revision int64) AgentAuthorizationRevocationReceipt {
+	fence := sha256.Sum256([]byte("durable Fence state"))
+	evidence := AgentAuthorizationRevocationIsolationEvidence{
+		Version: 2,
+		EventID: eventID,
+		AgentID: agentID,
+		MachineCode: machineCode,
+		RevokeEpoch: uint64(epoch),
+		AuthorizationRevision: uint64(revision),
+		FenceSHA256: hex.EncodeToString(fence[:]),
+		StoppedServices: []string{"mihomo"},
+		Network: AgentAuthorizationRevocationNetworkEvidence{
+			Scope: "agent-container-network-namespace",
+			TunInterfaceAbsent: true,
+			TunIPv4RoutesAbsent: true,
+			TunIPv6RoutesAbsent: true,
+		},
+	}
+	canonical, _ := json.Marshal(evidence)
+	digest := sha256.Sum256(canonical)
+	return AgentAuthorizationRevocationReceipt{
+		ProtocolVersion: 2, LeaseToken: leaseToken, EventID: eventID, AgentID: agentID,
+		MachineCode: machineCode, RevokeEpoch: epoch, AuthorizationRevision: revision,
+		Isolated: true, IsolationSHA256: hex.EncodeToString(digest[:]), IsolationEvidence: evidence,
+	}
+}
 
 func TestValidateAgentAuthorizationRevocationClaim(t *testing.T) {
 	validDuration := 30 * time.Second
@@ -38,18 +66,12 @@ func TestValidateAgentAuthorizationRevocationClaim(t *testing.T) {
 }
 
 func TestValidateAgentAuthorizationRevocationReceipt(t *testing.T) {
-	proof := sha256.Sum256([]byte("services stopped and durable fence fsynced"))
-	valid := AgentAuthorizationRevocationReceipt{
-		ProtocolVersion: 2,
-		LeaseToken: "123e4567-e89b-42d3-a456-426614174002",
-		EventID: "123e4567-e89b-42d3-a456-426614174000",
-		AgentID: "123e4567-e89b-42d3-a456-426614174001",
-		MachineCode: "agent-1",
-		RevokeEpoch: 3,
-		AuthorizationRevision: 7,
-		Isolated: true,
-		IsolationSHA256: hex.EncodeToString(proof[:]),
-	}
+	valid := testAgentAuthorizationRevocationReceipt(
+		"123e4567-e89b-42d3-a456-426614174002",
+		"123e4567-e89b-42d3-a456-426614174000",
+		"123e4567-e89b-42d3-a456-426614174001",
+		"agent-1", 3, 7,
+	)
 	if err := validateAgentAuthorizationRevocationReceipt(valid); err != nil {
 		t.Fatalf("valid receipt rejected: %v", err)
 	}
@@ -67,6 +89,9 @@ func TestValidateAgentAuthorizationRevocationReceipt(t *testing.T) {
 		{"not isolated", func(r *AgentAuthorizationRevocationReceipt) { r.Isolated = false }},
 		{"malformed proof digest", func(r *AgentAuthorizationRevocationReceipt) { r.IsolationSHA256 = "not-a-digest" }},
 		{"short proof digest", func(r *AgentAuthorizationRevocationReceipt) { r.IsolationSHA256 = "abcd" }},
+		{"missing network proof", func(r *AgentAuthorizationRevocationReceipt) { r.IsolationEvidence.Network.TunInterfaceAbsent = false }},
+		{"evidence identity mismatch", func(r *AgentAuthorizationRevocationReceipt) { r.IsolationEvidence.AgentID = "123e4567-e89b-42d3-a456-426614174099" }},
+		{"unsupported network scope", func(r *AgentAuthorizationRevocationReceipt) { r.IsolationEvidence.Network.Scope = "host-network" }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -74,6 +99,33 @@ func TestValidateAgentAuthorizationRevocationReceipt(t *testing.T) {
 			tc.mutate(&receipt)
 			if err := validateAgentAuthorizationRevocationReceipt(receipt); err == nil {
 				t.Fatal("invalid receipt accepted")
+			}
+		})
+	}
+}
+
+func TestDecodeAgentAuthorizationRevocationIsolationEvidenceStrictJSON(t *testing.T) {
+	valid := testAgentAuthorizationRevocationReceipt(
+		"123e4567-e89b-42d3-a456-426614174002",
+		"123e4567-e89b-42d3-a456-426614174000",
+		"123e4567-e89b-42d3-a456-426614174001",
+		"agent-1", 3, 7,
+	)
+	raw, err := json.Marshal(valid.IsolationEvidence)
+	if err != nil { t.Fatal(err) }
+	if _, err := decodeAgentAuthorizationRevocationIsolationEvidence(raw); err != nil {
+		t.Fatalf("valid evidence rejected: %v", err)
+	}
+	cases := []struct{name string; payload []byte}{
+		{"missing", nil},
+		{"duplicate member", []byte(`{"protocol_version":2,"protocol_version":2}`)},
+		{"unknown member", []byte(`{"unknown":true}`)},
+		{"trailing JSON", append(append([]byte(nil), raw...), []byte(` {}`)... )},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := decodeAgentAuthorizationRevocationIsolationEvidence(tc.payload); err == nil {
+				t.Fatal("invalid evidence JSON accepted")
 			}
 		})
 	}
