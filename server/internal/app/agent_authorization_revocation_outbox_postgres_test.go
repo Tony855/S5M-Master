@@ -71,8 +71,7 @@ func TestPostgresAuthorizationRevocationOutboxLeaseAndAck(t *testing.T) {
  events, err := store.ClaimAgentAuthorizationRevocations(ctx,machine,1,30*time.Second)
  if err != nil { t.Fatal(err) }
  if len(events)!=1 || events[0].EventID!=eventID || len(events[0].RevokedProxyIDs)!=2 || events[0].DeliveryAttempts!=1 { t.Fatalf("unexpected claimed event: %+v",events) }
- proof:=sha256.Sum256([]byte("persisted identity-bound Fence and confirmed data-plane isolation"))
- receipt:=AgentAuthorizationRevocationReceipt{ProtocolVersion:2,LeaseToken:events[0].LeaseToken,EventID:eventID,AgentID:agentID,MachineCode:machine,RevokeEpoch:1,AuthorizationRevision:2,Isolated:true,IsolationSHA256:hex.EncodeToString(proof[:])}
+ receipt:=testAgentAuthorizationRevocationReceipt(events[0].LeaseToken,eventID,agentID,machine,1,2)
  wrongLease:=receipt;wrongLease.LeaseToken="123e4567-e89b-42d3-a456-426614174099"
  if err:=store.AcknowledgeAgentAuthorizationRevocation(ctx,events[0].LeaseToken,wrongLease);err==nil{t.Fatal("receipt with a different lease token was accepted")}
  if err:=store.AcknowledgeAgentAuthorizationRevocation(ctx,events[0].LeaseToken,receipt);err!=nil{t.Fatal(err)}
@@ -128,8 +127,7 @@ func TestPostgresAuthorizationRevocationLeaseExpiryAndAgentIsolation(t *testing.
  if len(second)!=1||second[0].EventID!=eventA||second[0].LeaseToken==first[0].LeaseToken||second[0].DeliveryAttempts!=2{
   t.Fatalf("expired lease was not safely reclaimed: first=%+v second=%+v",first,second)
  }
- proof:=sha256.Sum256([]byte("lease-bound durable isolation receipt"))
- receipt:=AgentAuthorizationRevocationReceipt{ProtocolVersion:2,LeaseToken:second[0].LeaseToken,EventID:eventA,AgentID:agentA,MachineCode:machineA,RevokeEpoch:1,AuthorizationRevision:2,Isolated:true,IsolationSHA256:hex.EncodeToString(proof[:])}
+ receipt:=testAgentAuthorizationRevocationReceipt(second[0].LeaseToken,eventA,agentA,machineA,1,2)
  if err:=store.AcknowledgeAgentAuthorizationRevocation(ctx,first[0].LeaseToken,receipt);err==nil{
   t.Fatal("expired and replaced lease token was accepted for ACK")
  }
