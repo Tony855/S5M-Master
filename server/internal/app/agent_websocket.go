@@ -1729,14 +1729,18 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 		if activeErr != nil { return activeErr }
 		if ingressContract == nil && active != nil && active.IngressContractJSON == "{}" &&
 			clientHash == active.SHA256 && hash == active.SHA256 &&
-			clientSmartDNSHash == active.SmartDNSSHA256 && smartDNSHash == active.SmartDNSSHA256 {
-			if err := writeAgentWSJSON(conn, machineCode, map[string]any{
+			(active.ProtocolVersion >= 2 || (clientSmartDNSHash == active.SmartDNSSHA256 && smartDNSHash == active.SmartDNSSHA256)) {
+			response := map[string]any{
 				"type": "config.unchanged", "id": requestID, "sha256": active.SHA256,
-				"smartdns_sha256": active.SmartDNSSHA256, "config_generation": active.Generation,
-			}); err != nil {
+				"config_generation": active.Generation,
+			}
+			if active.ProtocolVersion < 2 {
+				response["smartdns_sha256"] = active.SmartDNSSHA256
+			}
+			if err := writeAgentWSJSON(conn, machineCode, response); err != nil {
 				return fmt.Errorf("发送配置未变更确认失败: %w", err)
 			}
-			fmt.Printf("agent_ws: config unchanged machine_code=%q request_id=%q generation=%d sha256=%s smartdns_sha256=%s\\n", machineCode, requestID, active.Generation, active.SHA256, active.SmartDNSSHA256)
+			fmt.Printf("agent_ws: config unchanged machine_code=%q request_id=%q generation=%d protocol_version=%d sha256=%s\\n", machineCode, requestID, active.Generation, active.ProtocolVersion, active.SHA256)
 			return nil
 		}
 		ingressJSON := "{}"
