@@ -355,20 +355,8 @@ func (s *Store) queueAuthorizedAgentCommand(machineCode, commandJSON string) err
 }
 
 // QueueAuthorizedAgentCommand atomically verifies the Agent binding and inserts
-// any supported Agent command. It shares the same revocation-safe transaction as
-// SmartDNS commands so all command types enforce the same authorization boundary.
+// an Agent command using the same revocation-safe authorization boundary.
 func (s *Store) QueueAuthorizedAgentCommand(machineCode, commandJSON string) error {
-	return s.queueAuthorizedAgentCommand(machineCode, commandJSON)
-}
-
-// QueueAgentSmartDNSCommand queues a config candidate without changing the
-// last-known-good controller copy; ACK success performs that update.
-func (s *Store) QueueAgentSmartDNSCommand(machineCode, commandJSON string) error {
-	return s.queueAuthorizedAgentCommand(machineCode, commandJSON)
-}
-
-// QueueAgentSmartDNSReadCommand atomically verifies the binding and queues a read.
-func (s *Store) QueueAgentSmartDNSReadCommand(machineCode, commandJSON string) error {
 	return s.queueAuthorizedAgentCommand(machineCode, commandJSON)
 }
 
@@ -481,42 +469,14 @@ func (s *Store) AckAgentCommandWithConfig(machineCode, commandID, status, messag
 	var pending map[string]any
 	if raw != "" && json.Unmarshal([]byte(raw), &pending) == nil && pendingString(pending, "id") == commandID {
 		pendingType := pendingString(pending, "type")
-		if pendingType == "read_smartdns_config" && status == "success" {
-			if validationErr := validateAgentSmartDNSConfigSnapshot(config); validationErr != nil {
-				// Complete the command as failed, but never overwrite the last-known-good snapshot.
-				status = "failed"
-				message = "Agent returned an invalid SmartDNS configuration snapshot: " + validationErr.Error()
-				config = ""
-			}
-		}
 		resultFields := map[string]any{
 			"id": commandID, "type": pendingType, "status": status,
 			"message": message, "updated_at": updatedAt,
 		}
-		if pendingType == "set_smartdns_enabled" && status == "success" {
-			enabled, ok := pending["enabled"].(bool)
-			if !ok { return false, false, fmt.Errorf("invalid SmartDNS enabled command state") }
-			resultFields["enabled"] = enabled
-			value := "false"
-			if enabled { value = "true" }
-			if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, "smartdns_enabled_"+machineCode, value); err != nil {
-				return false, false, err
-			}
-		}
 		result, marshalErr := json.Marshal(resultFields)
 		if marshalErr != nil { return false, false, marshalErr }
 
-		if (pendingType == "read_smartdns_config" || pendingType == "configure_smartdns") && status == "success" {
-			// Read commands return the on-disk config; configure commands carry
-			// the exact candidate in the pending record. Persist only after success.
-			savedConfig := config
-			if pendingType == "configure_smartdns" {
-				savedConfig = pendingString(pending, "config")
-			}
-			if len(savedConfig) == 0 || len(savedConfig) > 8<<10 {
-				return false, false, fmt.Errorf("invalid SmartDNS config payload")
-			}
-			if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, "smartdns_config_"+machineCode, savedConfig); err != nil {
+		if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, "smartdns_config_"+machineCode, savedConfig); err != nil {
 				return false, false, err
 			}
 		}
@@ -978,7 +938,7 @@ func (s *Store) DeleteAgentBinding(machineCode string) error {
 			return fmt.Errorf("清除 Agent 注册状态失败: %w", err)
 		}
 	}
-	for _, key := range []string{"agent_lastseen_" + machineCode, "agent_config_requested_at_" + machineCode, "agent_status_" + machineCode, "agent_command_" + machineCode, "agent_command_result_" + machineCode, "smartdns_config_" + machineCode, "smartdns_enabled_" + machineCode, "smartdns_routing_config_" + machineCode, "agent_secret_" + machineCode, "agent_mihomo_secret_" + machineCode} {
+	for _, key := range []string{"agent_lastseen_" + machineCode, "agent_config_requested_at_" + machineCode, "agent_status_" + machineCode, "agent_command_" + machineCode, "agent_command_result_" + machineCode, "agent_secret_" + machineCode, "agent_mihomo_secret_" + machineCode} {
 		if _, err := tx.Exec(`DELETE FROM settings WHERE key=?`, key); err != nil {
 			return err
 		}

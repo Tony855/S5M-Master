@@ -468,9 +468,9 @@
             <el-button type="warning" :loading="retryingNodeConfigSync" @click="retryNodeConfigSync">检查所有节点候选策略</el-button>
           </div>
           <p class="section-hint" style="margin-top:10px;">保存会回读校验主控端存储内容；只有管理员显式保存并清除复核标记后，Agent 才能继续接收新的 Apply 快照。每个机器码独立保存，未保存配置的节点不会回退到全局 YAML。</p>
-          <details class="smartdns-section" style="margin-top:10px;">
+          <details class="node-config-section" style="margin-top:10px;">
             <summary><span>同步说明与故障恢复</span><small>用于重新检查授权和路由变化</small></summary>
-            <div class="smartdns-section-body">
+            <div class="node-config-section-body">
               <p class="import-note">检查操作会重新生成候选规则并标记有变化的节点待复核；不会覆盖已保存 YAML，也不会自动 Apply。请逐个打开待复核节点，检查并显式保存完整配置。</p>
             </div>
           </details>

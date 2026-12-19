@@ -1116,7 +1116,7 @@ html, body, #app {
   .instance-row .instance-copy-button.el-button { padding: 0 9px; }
 }
 
-/* SmartDNS console: separate health at a glance from editable advanced settings. */
+/* Node configuration panels. */
 @media(max-width:900px){}
 @media(max-width:560px){}
 
@@ -1301,6 +1301,6 @@ html, body, #app {
 .proxy-table-region{max-width:100%;min-width:0;overflow-x:auto;overscroll-behavior-x:contain}
 .proxy-table-region:focus-visible{outline:3px solid rgba(53,109,243,.6);outline-offset:2px}
 
-/* SmartDNS instance control: compact, consistent switch with explicit state. */
+
 @media(max-width:600px){
   }
