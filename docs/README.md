@@ -12,13 +12,14 @@
 | [RouterOS 原生容器部署](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/docs/ROUTEROS_NATIVE_AGENT_CN.md) | MikroTik RouterOS 专用镜像、导入、网络和验收 |
 | [Agent 部署生命周期](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/s5m-agent/docs/DEPLOYMENT-LIFECYCLE.md) | Agent canonical fail-stop 生命周期 |
 | [Docker Compose 部署](../server/DOCKER_DEPLOY.md) | 可选容器化管理服务部署；不是原生安装器的替代说明 |
-| [正式版本与资产说明](S5M_AGENT_RELEASES.md) | Release 工作流、附件和镜像发布边界 |
+| [正式版本与资产说明](S5M_AGENT_RELEASES.md) | Agent Release 资产与发布边界 |
 
 ## 2. 架构与接口契约
 
 | 文档 | 用途 / 状态 |
 |---|---|
 | [Agent API 契约](AGENT_API_CONTRACT.md) | **当前控制器/Agent API 与能力行为的权威接口说明** |
+| [Agent Apply V2 契约](AGENT-APPLY-PROTOCOL-V2.md) | Master 当前唯一支持的 Mihomo-only Apply 协议 |
 | [WebSocket 迁移记录](AGENT_WEBSOCKET_MIGRATION_CN.md) | 历史迁移设计；当前协议以 API 契约和 main 实现为准 |
 | [PostgreSQL-only 架构](architecture/postgresql-only-refactor.md) | PostgreSQL 17 唯一数据库、产品隔离和迁移门槛 |
 | [服务端 PostgreSQL 说明](../server/POSTGRESQL.md) | 数据库角色、迁移、备份/恢复的实现细节 |
@@ -34,7 +35,7 @@
 
 | 文档 | 用途 / 状态 |
 |---|---|
-| [Host ingress controller](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/scripts/host-ingress/README.md) | Agent 执行面宿主机 nftables ingress 管理器及其权限边界 |
+| [Host ingress controller](https://github.com/Tony855/S5M-Agent-SmartDNS/tree/main/scripts/host-ingress) | Agent 执行面宿主机 nftables ingress 管理器及其权限边界 |
 
 ## 5. 文档治理规则
 
@@ -42,5 +43,5 @@
 - 安装、升级、备份、恢复步骤只在规范运行手册维护；脚本参数说明留在 Agent 部署参考。
 - API/配置/安全行为以当前 main 代码和自动化测试为准；协议文档若与代码不一致，必须修订文档或明确标记为历史记录。
 - ADR、审计报告、设计合同必须标注状态（已实现、部分实现、提案、待现场验收），不得将 CI 通过写成生产验收通过。
-- 与 Agent-SmartDNS 仓库共享的接口/安全合同应同步；仓库专属路径、镜像、数据库名、角色名不得跨仓库照抄。
-- Agent 执行面 ingress 与运行时工具由 Agent 仓库统一维护；Master 仅保留控制面协议及历史 V1 Apply 兼容性。
+- 与 Agent 仓库共享的接口/安全合同应同步；仓库专属路径、镜像、数据库名、角色名不得跨仓库照抄。
+- Agent 执行面 ingress 与运行时工具由 Agent 仓库统一维护；Master 当前只实现 Mihomo-only Apply V2 控制面协议，不保留 Apply V1 兼容路径。
