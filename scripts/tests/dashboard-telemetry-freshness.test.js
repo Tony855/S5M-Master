@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const source = fs.readFileSync('server/web/app.js', 'utf8');
+assert.doesNotMatch(source, /smartdns/i, 'Master UI must not expose retired SmartDNS functionality');
 const helper = source.match(/const isTelemetryFresh = \(node, now = Date\.now\(\)\) => \{[\s\S]*?\n    \};/);
 assert.ok(helper, 'dashboard telemetry freshness helper must exist');
 const context = { TELEMETRY_FRESHNESS_MS: 15000 };
@@ -32,34 +33,11 @@ assert.match(source, /if \(eventAtMs < previousAtMs[\s\S]*previous\.lastCommandS
 assert.match(source, /lastCommandAtMs: eventAtMs/,
   'dashboard retains millisecond server event ordering metadata');
 const websocketSource = fs.readFileSync('server/internal/app/agent_websocket.go', 'utf8');
-assert.match(websocketSource, /"command_id": commandID, "command_type": "read_smartdns_config"/,
-  'SmartDNS read queue events must carry the command ID');
-assert.equal((websocketSource.match(/"at_ms": now\.UnixMilli\(\)/g) || []).length >= 3, true,
-  'queued and completed command events must include millisecond server timestamps');
+assert.match(websocketSource, /"type": "agent\.command\.queued"[^\r\n]*"at_ms": now\.UnixMilli\(\)/,
+  'queued command events must include millisecond server timestamps');
+assert.match(websocketSource, /"type": "agent\.command\.updated"[^\r\n]*"at_ms": now\.UnixMilli\(\)/,
+  'completed command events must include millisecond server timestamps');
 
-
-const staleAgentStart = source.indexOf('if (item.online && (age < 0 || age >= 90)) {');
-assert.notEqual(staleAgentStart, -1, 'Agent heartbeat timeout branch must exist');
-const staleAgentEnd = source.indexOf('\n          }', staleAgentStart);
-assert.notEqual(staleAgentEnd, -1, 'Agent heartbeat timeout branch must close');
-const staleAgentBranch = source.slice(staleAgentStart, staleAgentEnd);
-for (const field of ['smartdnsRunning: false', 'smartdnsDNSHealthy: false', 'smartdnsDomesticReported: false']) {
-  assert.equal(staleAgentBranch.includes(field), true, `offline Agent must mark ${field.split(':')[0]} as unknown/not healthy`);
-}
-assert.equal(staleAgentBranch.includes('smartdnsEnabled:'), false,
-  'heartbeat timeout must preserve the server desired SmartDNS setting');
-
-const initialAgentMapping = source.match(/list\.push\(\{[\s\S]*?\n          \}\);/);
-assert.ok(initialAgentMapping, 'initial Agent snapshot mapping must exist');
-for (const field of [
-  'smartdnsRunning: online && status.smartdns_running === true',
-  'smartdnsDomesticListener: online && status.smartdns_domestic_listener === true',
-  "smartdnsDomesticReported: online && typeof status.smartdns_domestic_listener === 'boolean'",
-  'smartdnsDNSHealthy: online && status.smartdns_dns_healthy === true'
-]) {
-  assert.equal(initialAgentMapping[0].includes(field), true,
-    `offline initial snapshots must not expose stale runtime field: ${field}`);
-}
 
 const telemetryHelper = source.match(/const normalizeTelemetryFields = \(status, receivedAt\) => \{[\s\S]*?\n    \};/);
 assert.ok(telemetryHelper, 'shared telemetry normalizer must exist');
@@ -118,15 +96,6 @@ assert.equal(formatTimestamp('invalid'), '', 'invalid timestamps remain empty');
 
 const heartbeatBranch = source.match(/if \(message\.type === 'agent\.status\.updated'[\s\S]*?(?=else if \(message\.type === 'agent\.telemetry\.updated')/);
 assert.ok(heartbeatBranch, 'live Agent heartbeat event handler must exist');
-for (const field of [
-  'smartdnsBinaryAvailable:', 'smartdnsAvailable:', 'smartdnsRunning:',
-  'smartdnsDomesticListener:', 'smartdnsDomesticReported:',
-  'smartdnsDNSHealthy:', 'smartdnsLastError:', 'smartdnsVersion:', 'smartdnsConfigHash:'
-]) {
-  assert.equal(heartbeatBranch[0].includes(field), true, `live heartbeat must refresh ${field.replace(':', '')}`);
-}
-assert.equal(heartbeatBranch[0].includes('smartdnsEnabled: status.smartdns_enabled'), false,
-  'runtime heartbeat must not overwrite the server desired SmartDNS state');
 for (const field of ['connections:', 'uploadSpeed:', 'downloadSpeed:']) {
   assert.equal(heartbeatBranch[0].includes(field), false,
     `heartbeat cached telemetry must not overwrite live ${field.replace(':', '')} values`);
@@ -151,8 +120,6 @@ assert.equal(commandBranch[0].includes("const matchesPending = Boolean(pending &
   'a terminal command event must match the exact pending command before clearing it');
 assert.equal(commandBranch[0].includes('pendingCommand,') && commandBranch[0].includes('commandResult,'), true,
   'command events must update both pending and terminal result state in the live instance');
-assert.equal(commandBranch[0].includes('smartDNSCommandSucceeded ? desiredSmartDNSEnabled') && commandBranch[0].includes('smartdnsEnabledReported:'), true,
-  'successful SmartDNS toggle ACK must update the desired switch state without fabricating process health');
 assert.equal(telemetryBranch[0].includes('online: true'), false, 'telemetry must never mark an Agent online');
 assert.equal(telemetryBranch[0].includes('last_seen:'), false, 'telemetry must never advance heartbeat last_seen');
 assert.equal(telemetryBranch[0].includes('updated_at: formatAgentTimestamp(Math.floor(receivedAt / 1000))'), true,
