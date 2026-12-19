@@ -1141,17 +1141,25 @@ func (a *App) buildConfigForMachineWithSmartDNSOverrideAndPerClient(machineCode 
 			return "", err
 		}
 		if noSmartDNSAgent || nodeSmartDNSDisabled {
-			// An unavailable daemon or an explicit node-level disable must never
-			// receive loopback DNS endpoints; switch to normal Mihomo upstreams.
+			// Retain the legacy cleanup during the transition; the final native DNS
+			// projection below always removes loopback resolver dependencies.
 			yml, err = routeAgentDNSFallbackIfSmartDNS(yml)
-			if err != nil { return "", fmt.Errorf("清理不可用 SmartDNS Agent 的 DNS 配置失败: %w", err) }
+			if err != nil { return "", fmt.Errorf("清理历史 SmartDNS DNS 配置失败: %w", err) }
 			yml, err = setAgentDNSRespectRules(yml)
-			if err != nil { return "", fmt.Errorf("设置普通 Agent DNS 规则路由失败: %w", err) }
+			if err != nil { return "", fmt.Errorf("设置 Agent DNS 规则路由失败: %w", err) }
 		}
 	}
-	// SmartDNS is applied only to the runtime WebSocket payload. Never persist
-	// the Agent-local 127.0.0.1:6053 resolver into the operator's source YAML.
-	// TUN and DNS remain owned by each node's saved YAML configuration.
+	hasAuthorizedProxy := false
+	for _, proxy := range proxies {
+		if proxy.Enabled {
+			hasAuthorizedProxy = true
+			break
+		}
+	}
+	yml, err = applyNativeMihomoDNS(yml, hasAuthorizedProxy)
+	if err != nil {
+		return "", fmt.Errorf("应用 Mihomo 原生 DNS 策略失败: %w", err)
+	}
 	return yml, nil
 }
 
