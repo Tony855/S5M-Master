@@ -16,7 +16,9 @@ const (
 // Any legacy DNS payload or ingress contract remains V1; empty legacy fields use
 // the Mihomo-only V2 contract.
 func Version(legacyDNSYAML, legacyIngressContractJSON string) int {
-	if strings.TrimSpace(legacyDNSYAML) != "" || CompactJSON(legacyIngressContractJSON) != "{}" {
+	ingress := strings.TrimSpace(legacyIngressContractJSON)
+	if ingress == "" { ingress = "{}" }
+	if strings.TrimSpace(legacyDNSYAML) != "" || CompactJSON(ingress) != "{}" {
 		return LegacyV1
 	}
 	return MihomoV2

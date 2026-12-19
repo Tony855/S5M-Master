@@ -5,6 +5,7 @@ import "testing"
 func TestVersionKeepsLegacyTransactionsV1(t *testing.T) {
 	cases := []struct{name,dns,ingress string; want int}{
 		{name:"mihomo only",ingress:"{}",want:MihomoV2},
+		{name:"empty legacy fields",want:MihomoV2},
 		{name:"whitespace empty ingress",ingress:" { } ",want:MihomoV2},
 		{name:"legacy dns payload",dns:"server 1.1.1.1",ingress:"{}",want:LegacyV1},
 		{name:"legacy ingress contract",ingress:`{"ipv4_address":"192.0.2.1"}`,want:LegacyV1},
