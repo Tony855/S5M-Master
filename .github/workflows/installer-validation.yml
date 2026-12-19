@@ -47,6 +47,7 @@ on:
       - "scripts/tests/server-installer-rollback-errors.py"
       - "scripts/tests/verify-workflow-action-pins.sh"
       - "server/**"
+      - "agent/**"
       - "scripts/tests/proxy-import-parser.test.js"
       - "scripts/tests/dashboard-telemetry-freshness.test.js"
       - ".github/workflows/installer-validation.yml"
@@ -468,3 +469,31 @@ jobs:
         run: |
           env -u S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE \
             bash scripts/lib/run-postgres-tests.sh "$GITHUB_WORKSPACE/server" 1 1 50
+
+  validate-agent-runtime:
+    name: Validate S5M-Agent runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: agent/go.mod
+          cache: true
+          cache-dependency-path: agent/go.sum
+      - name: Validate Agent shell entrypoints
+        run: |
+          sh -n agent/healthcheck-no-smartdns.sh
+          sh -n agent/healthcheck-routeros.sh
+          sh -n agent/healthcheck.sh
+          sh -n agent/tests/mihomo-init-safety.sh
+          sh -n agent/routeros/tests/persistent-volume-init.sh
+      - name: Validate Mihomo initialization safety
+        run: sh agent/tests/mihomo-init-safety.sh
+      - name: Run Agent unit tests
+        working-directory: agent
+        env:
+          GOTOOLCHAIN: local
+        run: go test ./...
