@@ -1,4 +1,4 @@
-package app
+package mihomodns
 
 import (
 	"fmt"
@@ -10,7 +10,7 @@ import (
 // applyNativeMihomoDNS projects the native encrypted resolver policy into a
 // Mihomo config. Overseas DoH uses the managed PROXY group; domestic DoT and
 // bootstrap resolution use literal IPs. Agent DNS fails closed without a proxy.
-func applyNativeMihomoDNS(yml string, proxyAvailable, failClosedWithoutProxy bool) (string, error) {
+func Apply(yml string, proxyAvailable, failClosedWithoutProxy bool) (string, error) {
 	var doc map[string]any
 	if err := yaml.Unmarshal([]byte(yml), &doc); err != nil {
 		return "", fmt.Errorf("解析 Mihomo DNS 配置失败: %w", err)

@@ -22,6 +22,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/gorilla/websocket"
+
+	"s5m-server/internal/mihomodns"
 )
 
 const (
@@ -1245,7 +1247,7 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 	proxyIDs,err:=a.store.ListActiveProxyIDsForAgent(machineCode);if err!=nil{return err}
 	authorizedProxies:=filterProxiesForAgent(allProxies,proxyIDs,machineCode)
 	hasProxy:=false;for _,p:=range authorizedProxies{if p.Enabled{hasProxy=true;break}}
-	yml,err=applyNativeMihomoDNS(yml,hasProxy,true);if err!=nil{return fmt.Errorf("应用 Mihomo 原生 DNS 策略失败: %w",err)}
+	yml,err=mihomodns.Apply(yml,hasProxy,true);if err!=nil{return fmt.Errorf("应用 Mihomo 原生 DNS 策略失败: %w",err)}
 	yml,err=applyAgentRuntimeCapabilities(yml,runtimeStatus);if err!=nil{return err}
 	sum:=sha256.Sum256([]byte(yml));hash:=hex.EncodeToString(sum[:])
 	if err:=a.store.UpdateSettings(map[string]string{"agent_config_requested_at_"+machineCode:strconv.FormatInt(time.Now().Unix(),10)});err!=nil{return err}

@@ -1,4 +1,4 @@
-package app
+package mihomodns
 
 import (
 	"strings"
@@ -25,7 +25,7 @@ func TestApplyNativeMihomoDNSUsesProxyDoHAndDomesticDoT(t *testing.T) {
 tun:
   enable: true
 `
-	got, err := applyNativeMihomoDNS(input, true, true)
+	got, err := Apply(input, true, true)
 	if err != nil {
 		t.Fatalf("applyNativeMihomoDNS: %v", err)
 	}
