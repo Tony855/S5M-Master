@@ -23,10 +23,10 @@ func TestAgentApplySnapshotDurableGenerationAckAndIdempotency(t *testing.T) {
 	if first.Generation != 1 || first.AgentID != identity1 || first.State != "pending" {
 		t.Fatalf("unexpected first snapshot: %+v", first)
 	}
-	if first.SHA256 != digestAgentApplyPayload(policy) || first.SmartDNSSHA256 != digestAgentApplyPayload(smartDNS) {
+	if first.SHA256 != digestAgentApplyPayload(policy) || first.SmartDNSSHA256 != "" {
 		t.Fatalf("snapshot digests do not match immutable payload: %+v", first)
 	}
-	if first.IngressContractJSON != ingress { t.Fatalf("ingress contract not persisted: %s", first.IngressContractJSON) }
+	if first.ProtocolVersion != 2 { t.Fatalf("new transaction protocol version=%d, want V2", first.ProtocolVersion) }
 	otherMachine := machineCode + "-other"
 	if _, err := app.store.EnsureAgentIdentity(ctx, otherMachine); err != nil { t.Fatal(err) }
 	if err := app.store.AckAgentApply(ctx, otherMachine, first.RequestID, first.Generation,
@@ -58,8 +58,7 @@ func TestAgentApplySnapshotDurableGenerationAckAndIdempotency(t *testing.T) {
 		{name: "failed without fail-stop disposition", state: "failed", rollback: "none"},
 		{name: "successful apply with rollback outcome", state: "applied", appliedHash: first.SHA256, smartHash: first.SmartDNSSHA256, rollback: "succeeded"},
 		{name: "malformed applied digest", state: "applied", appliedHash: "not-a-sha256", smartHash: first.SmartDNSSHA256, rollback: "none"},
-		{name: "malformed SmartDNS digest", state: "applied", appliedHash: first.SHA256, smartHash: "bad", rollback: "none"},
-	}
+			}
 	for _, tc := range invalidACKs {
 		t.Run("reject "+tc.name, func(t *testing.T) {
 			appliedHash, smartHash := tc.appliedHash, tc.smartHash
@@ -127,7 +126,7 @@ func TestAgentApplyFailedAckClosesPendingTransaction(t *testing.T) {
 func TestAgentApplyFailedReceiptIsImmutableAndIdempotent(t *testing.T) {
 	app, machineCode, _ := websocketTestApp(t)
 	ctx := context.Background()
-	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "terminal-failed-receipt", "mixed-port: 7890\n", "bind :6053\n", "{}")
+	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "terminal-failed-receipt", "mixed-port: 7890\n", "", "{}")
 	if err != nil { t.Fatal(err) }
 	const message = "interrupted apply; runtime locked; no automatic restore attempted"
 	ack := func(state, applied, smartDNS, disposition, detail string) error {
