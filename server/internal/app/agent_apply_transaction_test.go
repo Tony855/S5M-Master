@@ -155,6 +155,7 @@ func TestAgentApplyFailedReceiptIsImmutableAndIdempotent(t *testing.T) {
 func TestMihomoOnlyApplyIgnoresMalformedLegacySmartDNSReceipts(t *testing.T) {
 	app, machineCode, _ := websocketTestApp(t)
 	ctx := context.Background()
+	if _, err := app.store.EnsureAgentIdentity(ctx, machineCode); err != nil { t.Fatalf("register test Agent identity: %v", err) }
 	const requestID = "mihomo-only-legacy-fields"
 	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, requestID, "mixed-port: 7890\n", "", "{}")
 	if err != nil { t.Fatalf("prepare V2 snapshot: %v", err) }
