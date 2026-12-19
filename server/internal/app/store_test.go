@@ -632,8 +632,8 @@ func TestPostgresMigrationRunnerIsIdempotent(t *testing.T) {
 	if err := store.db.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil {
 		t.Fatalf("count applied migrations: %v", err)
 	}
-	if applied != 10 {
-		t.Fatalf("applied migration count=%d, want 10", applied)
+	if applied != 11 {
+		t.Fatalf("applied migration count=%d, want 11", applied)
 	}
 }
 
@@ -653,10 +653,10 @@ func TestActivateAgentApplyRequiresExactAcknowledgedSnapshotAndIsIdempotent(t *t
 	smartDNSHash := strings.Repeat("b", 64)
 	_, err = store.db.Exec(`
 		INSERT INTO agent_apply_transactions(
-			agent_id,generation,request_id,policy_yaml,policy_sha256,
+			agent_id,generation,request_id,policy_yaml,policy_sha256,protocol_version,
 			smartdns_yaml,smartdns_sha256,ingress_contract,apply_state,
 			applied_sha256,applied_smartdns_sha256,activation_state
-		) VALUES($1::uuid,1,$2,$3,$4,$5,$6,'{}'::jsonb,'acknowledged',$4,$6,'pending')
+		) VALUES($1::uuid,1,$2,$3,$4,2,$5,$6,'{}'::jsonb,'acknowledged',$4,$6,'pending')
 	`, agentID, "request-1", "proxies: []", policyHash, "bind 127.0.0.1:6053", smartDNSHash)
 	if err != nil { t.Fatalf("insert acknowledged transaction: %v", err) }
 
@@ -753,8 +753,8 @@ func TestAgentApplyProtocolVersion(t *testing.T) {
 	}{
 		{name: "Mihomo only", smartDNSYAML: "", ingressContractJSON: "{}", want: 2},
 		{name: "empty ingress is Mihomo only", smartDNSYAML: "  ", ingressContractJSON: " { } ", want: 2},
-		{name: "legacy SmartDNS payload", smartDNSYAML: "server 1.1.1.1", ingressContractJSON: "{}", want: 1},
-		{name: "legacy ingress contract", smartDNSYAML: "", ingressContractJSON: `{"ipv4_address":"192.0.2.1"}`, want: 1},
+		{name: "legacy SmartDNS payload is not a protocol selector", smartDNSYAML: "server 1.1.1.1", ingressContractJSON: "{}", want: 2},
+		{name: "legacy ingress contract is not a protocol selector", smartDNSYAML: "", ingressContractJSON: `{"ipv4_address":"192.0.2.1"}`, want: 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
