@@ -1113,26 +1113,10 @@ type AgentApplySnapshot struct {
 	State string
 }
 
-func compactAgentApplyJSON(value string) string {
-	var decoded any
-	if err := json.Unmarshal([]byte(value), &decoded); err != nil { return value }
-	encoded, err := json.Marshal(decoded)
-	if err != nil { return value }
-	return string(encoded)
-}
-
-func digestAgentApplyPayload(value string) string {
-	sum := sha256.Sum256([]byte(value))
-	return hex.EncodeToString(sum[:])
-}
-
-// agentApplyProtocolVersion keeps historical SmartDNS transactions on v1.
-// A v2 snapshot is Mihomo-only and has no per-client ingress contract.
-func agentApplyProtocolVersion(smartDNSYAML, ingressContractJSON string) int {
-	if strings.TrimSpace(smartDNSYAML) != "" || compactAgentApplyJSON(ingressContractJSON) != "{}" {
-		return 1
-	}
-	return 2
+func compactAgentApplyJSON(value string) string { return applyprotocol.CompactJSON(value) }
+func digestAgentApplyPayload(value string) string { return applyprotocol.Digest(value) }
+func agentApplyProtocolVersion(legacyDNSYAML, legacyIngressContractJSON string) int {
+	return applyprotocol.Version(legacyDNSYAML, legacyIngressContractJSON)
 }
 
 // EnsureAgentIdentity returns the durable UUID bound to an authenticated
