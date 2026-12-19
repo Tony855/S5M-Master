@@ -148,11 +148,14 @@ func TestValidateMihomoTemplateAllowsOnlyEncryptedBootstrapDirect(t *testing.T) 
 	}
 }
 
-func TestValidateMihomoTemplateAllowsTrustedLoopbackSmartDNS(t *testing.T) {
-	yml := strings.Replace(defaultMihomoTemplate, "  nameserver:\n    - tls://223.5.5.5\n    - tls://223.6.6.6", "  nameserver:\n    - 127.0.0.1:6053", 1)
-	yml = strings.Replace(yml, "\"geosite:cn\":\n      - tls://223.5.5.5\n      - tls://223.6.6.6", "\"geosite:cn\": 127.0.0.1:6054", 1)
-	if err := validateMihomoTemplate(yml); err != nil {
-		t.Fatalf("trusted loopback SmartDNS listeners should be accepted: %v", err)
+func TestValidateMihomoTemplateRejectsLegacyLoopbackDNSResolvers(t *testing.T) {
+	for _, endpoint := range []string{"127.0.0.1:6053", "127.0.0.1:6054", "[::1]:6053", "[::1]:6054"} {
+		t.Run(endpoint, func(t *testing.T) {
+			yml := strings.Replace(defaultMihomoTemplate, "nameserver:\n    - tls://223.5.5.5", "nameserver:\n    - "+endpoint, 1)
+			if err := validateMihomoTemplate(yml); err == nil {
+				t.Fatalf("legacy local DNS resolver %q unexpectedly passed", endpoint)
+			}
+		})
 	}
 }
 

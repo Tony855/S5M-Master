@@ -17,7 +17,7 @@ trap cleanup EXIT
 docker image inspect "$image_ref" >/dev/null
 
 # A genuinely empty persistent volume: do not seed agent.json, config.yaml,
-# Mihomo/SmartDNS runtime configuration, or host-ingress attestation.
+# Mihomo runtime configuration, or host-ingress attestation.
 if [[ -n "$(find "$data_dir" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
   echo "Test data directory is not empty" >&2
   exit 1
@@ -69,18 +69,14 @@ docker exec "$container" sh -exc '
   test "$actual_sha256" = "$expected_sha256"
   response="$(wget -q -T 3 -O - http://127.0.0.1:80/api/config)"
   printf "%s\\n" "$response"
-  printf "%s\\n" "$response" | grep -Eq \"config_exists\"[[:space:]]*:[[:space:]]*false
-  printf "%s\\n" "$response" | grep -Eq \"config_readable\"[[:space:]]*:[[:space:]]*true
-  printf "%s\\n" "$response" | grep -Eq \"config_valid\"[[:space:]]*:[[:space:]]*true
-  printf "%s\\n" "$response" | grep -Eq \"has_token\"[[:space:]]*:[[:space:]]*false
+  printf "%s\\n" "$response" | grep -Eq "config_exists"[[:space:]]*:[[:space:]]*false
+  printf "%s\\n" "$response" | grep -Eq "config_readable"[[:space:]]*:[[:space:]]*true
+  printf "%s\\n" "$response" | grep -Eq "config_valid"[[:space:]]*:[[:space:]]*true
+  printf "%s\\n" "$response" | grep -Eq "has_token"[[:space:]]*:[[:space:]]*false
   test ! -e /data/agent.json
   test -x /healthcheck.sh
   if /healthcheck.sh; then
     echo "Unbound Agent healthcheck must not report DNS-ready" >&2
-    exit 1
-  fi
-  if pidof smartdns >/dev/null 2>&1; then
-    echo "SmartDNS must remain stopped until a valid registration and route exist" >&2
     exit 1
   fi
 '

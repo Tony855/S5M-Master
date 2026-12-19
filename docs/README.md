@@ -20,9 +20,6 @@
 |---|---|
 | [Agent API 契约](AGENT_API_CONTRACT.md) | **当前控制器/Agent API 与能力行为的权威接口说明** |
 | [WebSocket 迁移记录](AGENT_WEBSOCKET_MIGRATION_CN.md) | 历史迁移设计；当前协议以 API 契约和 main 实现为准 |
-| [SmartDNS / Mihomo 集成](SmartDNS-Mihomo-Integration-CN.md) | SmartDNS 可选缓存、Mihomo DNS 路由与故障边界 |
-| [per-client DNS ingress ADR](SMARTDNS-PER-CLIENT-DNS-INGRESS-ADR-CN.md) | 架构决策与实验记录；物理 LAN 验收仍需单独确认 |
-| [宿主机 ingress attestation](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/docs/SMARTDNS-INGRESS-HOST-ATTESTATION-CN.md) | Agent 执行面 ingress 证明合同、生命周期和现场验收要求 |
 | [PostgreSQL-only 架构](architecture/postgresql-only-refactor.md) | PostgreSQL 17 唯一数据库、产品隔离和迁移门槛 |
 | [服务端 PostgreSQL 说明](../server/POSTGRESQL.md) | 数据库角色、迁移、备份/恢复的实现细节 |
 
@@ -31,7 +28,6 @@
 | 文档 | 用途 / 状态 |
 |---|---|
 | [Agent 构建矩阵](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/docs/S5M_AGENT_BUILD_MATRIX_CN.md) | Agent Linux / RouterOS 产物和架构 |
-| [SmartDNS 组合镜像](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/s5m-agent/smartdns/README.md) | Agent + Mihomo + SmartDNS canonical image |
 | [Admin UI 重构基线](ADMIN_UI_REFACTOR_CN.md) | UI 维护原则和待办基线，不代表视觉验收已完成 |
 
 ## 4. ingress 工具与实验
@@ -39,7 +35,6 @@
 | 文档 | 用途 / 状态 |
 |---|---|
 | [Host ingress controller](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/scripts/host-ingress/README.md) | Agent 执行面宿主机 nftables ingress 管理器及其权限边界 |
-| [DNS ingress 实验](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/scripts/lab/smartdns-dns-ingress/README.md) | Agent 执行面 namespace / 抓包实验；CI 结果不能替代真实 LAN 现场证据 |
 
 ## 5. 文档治理规则
 
@@ -48,4 +43,4 @@
 - API/配置/安全行为以当前 main 代码和自动化测试为准；协议文档若与代码不一致，必须修订文档或明确标记为历史记录。
 - ADR、审计报告、设计合同必须标注状态（已实现、部分实现、提案、待现场验收），不得将 CI 通过写成生产验收通过。
 - 与 Agent-SmartDNS 仓库共享的接口/安全合同应同步；仓库专属路径、镜像、数据库名、角色名不得跨仓库照抄。
-- DNS ingress 实验工具由 Agent 仓库统一维护；Master 仅保留控制面协议与兼容性 fixture。
+- Agent 执行面 ingress 与运行时工具由 Agent 仓库统一维护；Master 仅保留控制面协议及历史 V1 Apply 兼容性。

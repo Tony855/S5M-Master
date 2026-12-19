@@ -33,7 +33,7 @@ func TestAgentCommandSurvivesMasterRestartAndWebSocketDisconnect(t *testing.T) {
 	if err := store.UpdateSettings(map[string]string{
 		"agent_token": "global-test-token",
 		"agent_machine_" + machineCode: machineSecret,
-		"agent_command_" + machineCode: `{"id":"cmd-restart-ws-001","type":"set_smartdns_enabled","enabled":true}`,
+		"agent_command_" + machineCode: `{"id":"cmd-restart-ws-001","type":"update_mihomo","version":"v1.2.3","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`,
 	}); err != nil {
 		_ = store.db.Close()
 		t.Fatalf("persist pending command: %v", err)
@@ -123,7 +123,7 @@ func TestAgentCommandSurvivesMasterRestartAndWebSocketDisconnect(t *testing.T) {
 	if redelivery["type"] != "command.deliver" || !ok {
 		t.Fatalf("unexpected redelivery envelope: %#v", redelivery)
 	}
-	if replayedCommand["id"] != commandID || replayedCommand["type"] != "set_smartdns_enabled" || replayedCommand["enabled"] != true {
+	if replayedCommand["id"] != commandID || replayedCommand["type"] != "update_mihomo" || replayedCommand["version"] != "v1.2.3" {
 		t.Fatalf("redelivered command changed across restart: %#v", replayedCommand)
 	}
 
@@ -131,7 +131,7 @@ func TestAgentCommandSurvivesMasterRestartAndWebSocketDisconnect(t *testing.T) {
 		"type": "command.ack",
 		"id": commandID,
 		"command_status": "success",
-		"message": "SmartDNS enabled after Master restart",
+		"message": "Mihomo update accepted after Master restart",
 	}); err != nil {
 		t.Fatalf("send command ACK after restart: %v", err)
 	}
@@ -156,8 +156,5 @@ func TestAgentCommandSurvivesMasterRestartAndWebSocketDisconnect(t *testing.T) {
 	}
 	if result["id"] != commandID || result["status"] != "success" {
 		t.Fatalf("final durable ACK result = %#v", result)
-	}
-	if got := settings["smartdns_enabled_"+machineCode]; got != "true" {
-		t.Fatalf("persisted SmartDNS desired state = %q, want true", got)
 	}
 }

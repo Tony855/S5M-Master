@@ -4,10 +4,10 @@
 
 ## 1. 部署边界与拓扑
 
-本仓库同时包含主控源码和 Agent 镜像构建定义，但二者是**独立部署单元**：
+本仓库只包含主控控制平面；Agent 是独立部署单元：
 
 - **S5M-Server 主控**：Debian/Ubuntu 原生 systemd 服务，提供 Web/API、节点注册、授权、配置下发；由 `scripts/install.sh` 安装。
-- **Agent 节点**：独立 Docker 容器，包含 Agent 与 Mihomo；SmartDNS 版本还包含 SmartDNS。每个节点单独持有持久化目录 `/data`。
+- **Agent 节点**：独立 Docker 容器，包含 Agent 与 Mihomo。每个节点单独持有持久化目录 `/data`。
 - **数据库**：主控使用 PostgreSQL 17，SQLite 已废弃，不提供 SQLite 兼容或旧 SQLite 数据迁移。数据库、应用账号、维护账号和密钥必须独立于其他 S5M 项目。 本仓库安装器创建的数据库为 `s5m_master`，应用角色为 `s5m_master_app`，维护角色为 `s5m_master_maintenance`。
 - **连接方向**：Agent 主动连接主控 HTTPS 地址。Agent 容器不连接 PostgreSQL；主控不需要直接访问 Agent 的 Mihomo API。
 
@@ -17,7 +17,6 @@
 | Agent Web 注册页面 | 新部署默认绑定 `0.0.0.0:80`，可直接访问；必须用防火墙限制可信管理来源 |
 | Mihomo API `8088` | 容器内部回环，不得映射到宿主机或公网 |
 | Mihomo 代理端口 `7890` | 默认不发布；如确需发布，只绑定可信接口并限制来源 |
-| SmartDNS `6053` | 当前容器回环监听，不得将 Docker 端口映射误认为 LAN DNS 已开放 |
 
 ## 2. 主控安装（Debian / Ubuntu）
 
@@ -192,7 +191,6 @@ sudo tar -czf /var/backups/s5m/agent-data-$(date +%F-%H%M).tar.gz -C "$(dirname 
 | Agent 容器无法启动 | `docker logs s5m-agent`；核对架构、镜像身份、目录权限、TUN 设备和配置 |
 | Agent 注册页面无法访问 | 检查 Agent 容器端口映射、`WEB_PORT` 和防火墙来源规则 |
 | 节点绑定但离线 | 检查主控 HTTPS 可达性、系统时间、Token、Agent 日志和心跳 |
-| SmartDNS 端口映射无响应 | 当前 6053 只监听容器回环；`DNS_PORT` 必须保持 0，不能当作 LAN DNS 服务 |
 
 ## 8. 上线检查清单
 
@@ -202,7 +200,7 @@ sudo tar -czf /var/backups/s5m/agent-data-$(date +%F-%H%M).tar.gz -C "$(dirname 
 - [ ] 主控环境文件权限为 0600，备份不可被普通用户读取。
 - [ ] Agent 镜像来源与架构正确，/data 已持久化。
 - [ ] Agent 注册页面仅对受信任管理来源开放。
-- [ ] 8088 未发布；7890 未意外暴露；DNS_PORT=0。
+- [ ] 8088 未发布；7890 未意外暴露。
 - [ ] TUN 配置与容器 NET_ADMIN、/dev/net/tun 权限一致。
 - [ ] 节点绑定后心跳、配置下发和状态上报均正常。
 - [ ] 已记录当前 Agent 镜像版本、digest、部署 ref 和数据备份位置；不得依赖自动回滚。

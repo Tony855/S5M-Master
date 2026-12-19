@@ -131,8 +131,6 @@ func TestDeleteAgentBindingRemovesLiveTemplateBindingAndAgentSettings(t *testing
 		"agent_mihomo_secret_node-a":  "mihomo-secret",
 		"agent_command_node-a":        `{"id":"cmd"}`,
 		"agent_command_result_node-a": `{"id":"cmd","status":"ok"}`,
-		"smartdns_config_node-a": "bind 127.0.0.1:6053",
-		"smartdns_enabled_node-a": "false",
 		"agent_machine_node-b":        "keep-token",
 	}); err != nil {
 		t.Fatalf("seed Agent settings: %v", err)
@@ -145,7 +143,7 @@ func TestDeleteAgentBindingRemovesLiveTemplateBindingAndAgentSettings(t *testing
 		t.Fatalf("DeleteAgentBinding: %v", err)
 	}
 
-	for _, key := range []string{"agent_machine_node-a", "agent_lastseen_node-a", "agent_config_requested_at_node-a", "agent_status_node-a", "agent_secret_node-a", "agent_mihomo_secret_node-a", "agent_command_node-a", "agent_command_result_node-a", "smartdns_config_node-a", "smartdns_enabled_node-a"} {
+	for _, key := range []string{"agent_machine_node-a", "agent_lastseen_node-a", "agent_config_requested_at_node-a", "agent_status_node-a", "agent_secret_node-a", "agent_mihomo_secret_node-a", "agent_command_node-a", "agent_command_result_node-a"} {
 		value, err := store.GetSetting(key)
 		if err == nil && value != "" {
 			t.Errorf("setting %q = %q, want deleted or empty after deletion", key, value)
@@ -634,8 +632,8 @@ func TestPostgresMigrationRunnerIsIdempotent(t *testing.T) {
 	if err := store.db.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil {
 		t.Fatalf("count applied migrations: %v", err)
 	}
-	if applied != 8 {
-		t.Fatalf("applied migration count=%d, want 8", applied)
+	if applied != 12 {
+		t.Fatalf("applied migration count=%d, want 12", applied)
 	}
 }
 
@@ -652,37 +650,32 @@ func TestActivateAgentApplyRequiresExactAcknowledgedSnapshotAndIsIdempotent(t *t
 		t.Fatalf("complete Agent registration for activation fixture: %v", err)
 	}
 	policyHash := strings.Repeat("a", 64)
-	smartDNSHash := strings.Repeat("b", 64)
 	_, err = store.db.Exec(`
 		INSERT INTO agent_apply_transactions(
-			agent_id,generation,request_id,policy_yaml,policy_sha256,
-			smartdns_yaml,smartdns_sha256,ingress_contract,apply_state,
-			applied_sha256,applied_smartdns_sha256,activation_state
-		) VALUES($1::uuid,1,$2,$3,$4,$5,$6,'{}'::jsonb,'acknowledged',$4,$6,'pending')
-	`, agentID, "request-1", "proxies: []", policyHash, "bind 127.0.0.1:6053", smartDNSHash)
+			agent_id,generation,request_id,policy_yaml,policy_sha256,apply_state,
+			applied_sha256,activation_state
+		) VALUES($1::uuid,1,$2,$3,$4,'acknowledged',$4,'pending')
+	`, agentID, "request-1", "proxies: []", policyHash)
 	if err != nil { t.Fatalf("insert acknowledged transaction: %v", err) }
 
-	if err := store.ActivateAgentApply(ctx,machineCode,"wrong-request",1,policyHash,smartDNSHash); err == nil {
+	if err := store.ActivateAgentApply(ctx,machineCode,"wrong-request",1,policyHash); err == nil {
 		t.Fatal("activation receipt with wrong request ID was accepted")
 	}
-	if err := store.ActivateAgentApply(ctx,machineCode,"request-1",1,policyHash,strings.Repeat("c",64)); err == nil {
-		t.Fatal("activation receipt with wrong SmartDNS digest was accepted")
-	}
-	if err := store.ActivateAgentApply(ctx,machineCode,"request-1",1,policyHash,smartDNSHash); err != nil {
+	if err := store.ActivateAgentApply(ctx,machineCode,"request-1",1,policyHash); err != nil {
 		t.Fatalf("activate exact acknowledged snapshot: %v",err)
 	}
-	if err := store.ActivateAgentApply(ctx,machineCode,"request-1",1,policyHash,smartDNSHash); err != nil {
+	if err := store.ActivateAgentApply(ctx,machineCode,"request-1",1,policyHash); err != nil {
 		t.Fatalf("exact duplicate activation receipt should be idempotent: %v",err)
 	}
-	var state, activationHash, activationSmartDNSHash string
+	var state, activationHash string
 	if err := store.db.QueryRow(`
-		SELECT activation_state,activation_sha256,activation_smartdns_sha256
+		SELECT activation_state,activation_sha256
 		FROM agent_apply_transactions WHERE agent_id=$1::uuid AND generation=1
-	`,agentID).Scan(&state,&activationHash,&activationSmartDNSHash); err != nil {
+	`,agentID).Scan(&state,&activationHash); err != nil {
 		t.Fatal(err)
 	}
-	if state != "activated" || activationHash != policyHash || activationSmartDNSHash != smartDNSHash {
-		t.Fatalf("activation receipt state=%q policy=%q smartdns=%q",state,activationHash,activationSmartDNSHash)
+	if state != "activated" || activationHash != policyHash {
+		t.Fatalf("activation receipt state=%q policy=%q",state,activationHash)
 	}
 }
 
@@ -744,3 +737,5 @@ func TestMigrateRejectsChangedAppliedMigrationChecksum(t *testing.T) {
 		t.Fatalf("migrate() error = %v, want migration checksum mismatch", err)
 	}
 }
+
+

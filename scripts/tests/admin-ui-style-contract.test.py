@@ -80,21 +80,22 @@ assert 'role="list" aria-label="已注册节点实例"' in html, "instance list 
 assert 'role="listitem" :aria-label="\'节点实例 \' + item.code' in html, "each instance card needs an accessible name"
 assert 'role="group" aria-label="实例授权与连接状态"' in html, "instance authorization and connectivity statuses need a group label"
 assert 'role="group" :aria-label="\'实例操作 \' + item.code' in html, "instance actions need a per-instance group label"
-assert 'role="group" aria-label="代理模式管理"' in html and 'role="group" aria-label="SmartDNS 管理"' in html, "per-instance service controls need semantic groups"
+assert 'role="group" aria-label="代理模式管理"' in html, "per-instance proxy mode controls need a semantic group"
+assert 'role="group" aria-label="SmartDNS 管理"' not in html, "obsolete SmartDNS controls must be removed"
 assert "@media(max-width:600px)" in css and ".machine-proxy-mode{display:grid!important" in css, "instance proxy mode controls must stack on mobile"
 assert re.search(r"\.instance-actions \.el-button\s*\{[^}]*white-space:\s*normal", css), "instance action labels must wrap rather than overflow"
 
 
-# Per-node YAML and SmartDNS configuration controls retain accessible labels and mobile layouts.
+# Per-node YAML configuration controls retain accessible labels and mobile layouts.
 assert 'class="config-node-selector" role="group" aria-label="选择配置目标节点"' in html, "configuration target selector needs an accessible group"
 assert 'aria-label="当前配置节点"' in html, "selected configuration node needs an accessible label"
 assert 'class="node-config-toolbar" role="group"' in html, "node config refresh controls need a semantic group"
 assert 'class="config-network-grid" role="group" aria-label="基础网络设置"' in html, "basic network settings need a semantic group"
 assert 'class="node-yaml-editor" aria-label="当前节点完整 Mihomo YAML 配置"' in html, "node YAML editor needs an accessible label"
-assert 'class="smartdns-yaml-editor" aria-label="当前节点 SmartDNS YAML 配置"' in html, "SmartDNS YAML editor needs an accessible label"
-assert 'role="group" aria-label="SmartDNS 运行状态详情"' in html, "SmartDNS status summary needs a semantic group"
+assert 'class="smartdns-yaml-editor"' not in html, "obsolete SmartDNS YAML editor must be removed"
+assert 'role="group" aria-label="SmartDNS 运行状态详情"' not in html, "obsolete SmartDNS status summary must be removed"
 assert 'role="group" aria-label="节点配置保存与策略复核操作"' in html, "node config save and sync actions need a semantic group"
-assert 'role="group" aria-label="SmartDNS 配置操作"' in html, "SmartDNS actions need a semantic group"
+assert 'role="group" aria-label="SmartDNS 配置操作"' not in html, "obsolete SmartDNS actions must be removed"
 assert '@media(max-width:600px)' in css and '.config-node-selector{display:grid!important' in css, "node selector must stack on mobile"
 assert '@media(max-width:600px)' in css and '.node-config-actions{display:grid!important' in css, "node config actions must stack on mobile"
 assert '.node-yaml-editor textarea{min-height:360px}' in css, "node YAML editor needs a readable minimum height"
@@ -127,8 +128,6 @@ assert '.instance-row .instance-actions { display: grid; grid-template-columns: 
 # Responsive breakpoint contracts: keep tablet, compact-phone, and narrow-phone layouts distinct.
 assert '@media(max-width:1100px){.dashboard-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}' in css, "dashboard metrics must use two columns at tablet widths"
 assert '@media(max-width:380px){.dashboard-metric-grid{grid-template-columns:minmax(0,1fr)}}' in css, "dashboard metrics must collapse to one column on narrow phones"
-assert '@media(max-width:900px){.smartdns-status-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}' in css, "SmartDNS status cards must reduce columns on compact screens"
-assert '@media(max-width:560px){.smartdns-status-grid{grid-template-columns:1fr 1fr}' in css, "SmartDNS status cards must retain the intended two-column phone layout"
 assert '.proxy-editor-dialog .el-dialog__body,' in css and 'max-height:calc(100dvh - 190px)' in css, "proxy dialogs must fit within mobile viewport height"
 
 

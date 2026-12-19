@@ -226,10 +226,10 @@ func TestPostgresApplyActivationCreatesTupleBoundRevocationClearOutbox(t *testin
   RETURNING event_id::text
  `,agentID,machine).Scan(&revokeEventID);err!=nil{t.Fatal(err)}
 
- snapshot,err:=store.PrepareAgentApplySnapshot(ctx,machine,"clear-apply-request","mixed-port: 7890\n","", "{}")
+ snapshot,err:=store.PrepareAgentApplySnapshot(ctx,machine,"clear-apply-request","mixed-port: 7890\n")
  if err!=nil{t.Fatal(err)}
- if err:=store.AckAgentApply(ctx,machine,snapshot.RequestID,snapshot.Generation,"applied",snapshot.SHA256,"","none","applied");err!=nil{t.Fatal(err)}
- if err:=store.ActivateAgentApply(ctx,machine,snapshot.RequestID,snapshot.Generation,snapshot.SHA256,"");err!=nil{t.Fatal(err)}
+ if err:=store.AckAgentApply(ctx,machine,snapshot.RequestID,snapshot.Generation,"applied",snapshot.SHA256,"none","applied");err!=nil{t.Fatal(err)}
+ if err:=store.ActivateAgentApply(ctx,machine,snapshot.RequestID,snapshot.Generation,snapshot.SHA256);err!=nil{t.Fatal(err)}
 
  clearAuth,err:=store.PendingAgentAuthorizationRevocationClear(ctx,machine)
  if err!=nil{t.Fatal(err)}

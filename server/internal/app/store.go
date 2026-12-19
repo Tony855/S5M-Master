@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"s5m-server/internal/applyprotocol"
+
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"s5m-server/migrations"
 )
@@ -355,20 +357,8 @@ func (s *Store) queueAuthorizedAgentCommand(machineCode, commandJSON string) err
 }
 
 // QueueAuthorizedAgentCommand atomically verifies the Agent binding and inserts
-// any supported Agent command. It shares the same revocation-safe transaction as
-// SmartDNS commands so all command types enforce the same authorization boundary.
+// an Agent command using the same revocation-safe authorization boundary.
 func (s *Store) QueueAuthorizedAgentCommand(machineCode, commandJSON string) error {
-	return s.queueAuthorizedAgentCommand(machineCode, commandJSON)
-}
-
-// QueueAgentSmartDNSCommand queues a config candidate without changing the
-// last-known-good controller copy; ACK success performs that update.
-func (s *Store) QueueAgentSmartDNSCommand(machineCode, commandJSON string) error {
-	return s.queueAuthorizedAgentCommand(machineCode, commandJSON)
-}
-
-// QueueAgentSmartDNSReadCommand atomically verifies the binding and queues a read.
-func (s *Store) QueueAgentSmartDNSReadCommand(machineCode, commandJSON string) error {
 	return s.queueAuthorizedAgentCommand(machineCode, commandJSON)
 }
 
@@ -481,45 +471,13 @@ func (s *Store) AckAgentCommandWithConfig(machineCode, commandID, status, messag
 	var pending map[string]any
 	if raw != "" && json.Unmarshal([]byte(raw), &pending) == nil && pendingString(pending, "id") == commandID {
 		pendingType := pendingString(pending, "type")
-		if pendingType == "read_smartdns_config" && status == "success" {
-			if validationErr := validateAgentSmartDNSConfigSnapshot(config); validationErr != nil {
-				// Complete the command as failed, but never overwrite the last-known-good snapshot.
-				status = "failed"
-				message = "Agent returned an invalid SmartDNS configuration snapshot: " + validationErr.Error()
-				config = ""
-			}
-		}
 		resultFields := map[string]any{
 			"id": commandID, "type": pendingType, "status": status,
 			"message": message, "updated_at": updatedAt,
 		}
-		if pendingType == "set_smartdns_enabled" && status == "success" {
-			enabled, ok := pending["enabled"].(bool)
-			if !ok { return false, false, fmt.Errorf("invalid SmartDNS enabled command state") }
-			resultFields["enabled"] = enabled
-			value := "false"
-			if enabled { value = "true" }
-			if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, "smartdns_enabled_"+machineCode, value); err != nil {
-				return false, false, err
-			}
-		}
 		result, marshalErr := json.Marshal(resultFields)
 		if marshalErr != nil { return false, false, marshalErr }
 
-		if (pendingType == "read_smartdns_config" || pendingType == "configure_smartdns") && status == "success" {
-			// Read commands return the on-disk config; configure commands carry
-			// the exact candidate in the pending record. Persist only after success.
-			savedConfig := config
-			if pendingType == "configure_smartdns" {
-				savedConfig = pendingString(pending, "config")
-			}
-			if len(savedConfig) == 0 || len(savedConfig) > 8<<10 {
-				return false, false, fmt.Errorf("invalid SmartDNS config payload")
-			}
-			if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, "smartdns_config_"+machineCode, savedConfig); err != nil {
-				return false, false, err
-			}
-		}
 		if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?)
 			ON CONFLICT(key) DO UPDATE SET value=excluded.value`, resultKey, string(result)); err != nil {
 			return false, false, err
@@ -978,7 +936,7 @@ func (s *Store) DeleteAgentBinding(machineCode string) error {
 			return fmt.Errorf("清除 Agent 注册状态失败: %w", err)
 		}
 	}
-	for _, key := range []string{"agent_lastseen_" + machineCode, "agent_config_requested_at_" + machineCode, "agent_status_" + machineCode, "agent_command_" + machineCode, "agent_command_result_" + machineCode, "smartdns_config_" + machineCode, "smartdns_enabled_" + machineCode, "smartdns_routing_config_" + machineCode, "agent_secret_" + machineCode, "agent_mihomo_secret_" + machineCode} {
+	for _, key := range []string{"agent_lastseen_" + machineCode, "agent_config_requested_at_" + machineCode, "agent_status_" + machineCode, "agent_command_" + machineCode, "agent_command_result_" + machineCode, "agent_secret_" + machineCode, "agent_mihomo_secret_" + machineCode} {
 		if _, err := tx.Exec(`DELETE FROM settings WHERE key=?`, key); err != nil {
 			return err
 		}
@@ -1146,28 +1104,13 @@ type AgentApplySnapshot struct {
 	RequestID string
 	YAML string
 	SHA256 string
-	SmartDNSYAML string
-	SmartDNSSHA256 string
-	IngressContractJSON string
 	AppliedSHA256 string
-	AppliedSmartDNSSHA256 string
 	RollbackState string
 	Message string
 	State string
 }
 
-func compactAgentApplyJSON(value string) string {
-	var decoded any
-	if err := json.Unmarshal([]byte(value), &decoded); err != nil { return value }
-	encoded, err := json.Marshal(decoded)
-	if err != nil { return value }
-	return string(encoded)
-}
-
-func digestAgentApplyPayload(value string) string {
-	sum := sha256.Sum256([]byte(value))
-	return hex.EncodeToString(sum[:])
-}
+func digestAgentApplyPayload(value string) string { return applyprotocol.Digest(value) }
 
 // EnsureAgentIdentity returns the durable UUID bound to an authenticated
 // machine_code. The UUID is generated once and survives credential rotation.
@@ -1190,17 +1133,13 @@ func (s *Store) EnsureAgentIdentity(ctx context.Context, machineCode string) (st
 // PrepareAgentApplySnapshot serializes generation allocation per Agent and
 // returns the exact pending snapshot on reconnect. A new request cannot replace
 // an unresolved transaction; it must present the original request ID.
-func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requestID, policyYAML, smartDNSYAML, ingressContractJSON string) (*AgentApplySnapshot, error) {
+func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requestID, policyYAML string) (*AgentApplySnapshot, error) {
 	machineCode = strings.TrimSpace(machineCode)
 	requestID = strings.TrimSpace(requestID)
-	if machineCode == "" || requestID == "" || len(requestID) > 128 || strings.TrimSpace(policyYAML) == "" || len(smartDNSYAML) > 8<<10 || len(ingressContractJSON) > 16<<10 {
+	if machineCode == "" || requestID == "" || len(requestID) > 128 || strings.TrimSpace(policyYAML) == "" {
 		return nil, fmt.Errorf("Agent Apply 快照字段无效")
 	}
-	if strings.TrimSpace(ingressContractJSON) == "" { ingressContractJSON = "{}" }
-	if !json.Valid([]byte(ingressContractJSON)) { return nil, fmt.Errorf("Agent ingress contract JSON 无效") }
 	policyHash := digestAgentApplyPayload(policyYAML)
-	smartDNSHash := ""
-	if strings.TrimSpace(smartDNSYAML) != "" { smartDNSHash = digestAgentApplyPayload(smartDNSYAML) }
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
 	if err != nil { return nil, fmt.Errorf("启动 Agent Apply 快照事务失败: %w", err) }
 	defer tx.Rollback()
@@ -1247,20 +1186,18 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 	var existing AgentApplySnapshot
 	var activationState string
 	err = tx.QueryRowContext(ctx, `
-		SELECT generation, request_id, policy_yaml, policy_sha256,
-		       smartdns_yaml, smartdns_sha256, ingress_contract::text, apply_state, activation_state
+		SELECT generation, request_id, policy_yaml, policy_sha256, apply_state, activation_state
 		FROM agent_apply_transactions
 		WHERE agent_id=$1::uuid AND updated_at >= $2
 		  AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))
 		FOR UPDATE
 	`, agentID, registeredAt.Time).Scan(&existing.Generation, &existing.RequestID, &existing.YAML,
-		&existing.SHA256, &existing.SmartDNSYAML, &existing.SmartDNSSHA256, &existing.IngressContractJSON, &existing.State, &activationState)
+		&existing.SHA256, &existing.State, &activationState)
 	if err == nil {
 		if existing.RequestID != requestID {
 			return nil, fmt.Errorf("Agent 存在未完成 Apply generation=%d request_id=%q；拒绝被新请求覆盖", existing.Generation, existing.RequestID)
 		}
 		existing.AgentID = agentID
-		existing.IngressContractJSON = compactAgentApplyJSON(existing.IngressContractJSON)
 		if err := tx.Commit(); err != nil { return nil, fmt.Errorf("提交 Agent Apply 恢复事务失败: %w", err) }
 		return &existing, nil
 	}
@@ -1273,14 +1210,13 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO agent_apply_transactions(
-			agent_id,generation,request_id,policy_yaml,policy_sha256,
-			smartdns_yaml,smartdns_sha256,ingress_contract,apply_state,authorization_revision
-		) VALUES($1::uuid,$2,$3,$4,$5,$6,$7,$8::jsonb,'pending',$9)
-	`, agentID, generation, requestID, policyYAML, policyHash, smartDNSYAML, smartDNSHash, ingressContractJSON, authorizationRevision); err != nil {
+			agent_id,generation,request_id,policy_yaml,policy_sha256,apply_state,authorization_revision
+		) VALUES($1::uuid,$2,$3,$4,$5,'pending',$6)
+	`, agentID, generation, requestID, policyYAML, policyHash, authorizationRevision); err != nil {
 		return nil, fmt.Errorf("持久化 Agent 不可变 Apply 快照失败: %w", err)
 	}
 	if err := tx.Commit(); err != nil { return nil, fmt.Errorf("提交 Agent Apply 快照失败: %w", err) }
-	return &AgentApplySnapshot{AgentID:agentID,Generation:generation,RequestID:requestID,YAML:policyYAML,SHA256:policyHash,SmartDNSYAML:smartDNSYAML,SmartDNSSHA256:smartDNSHash,IngressContractJSON:ingressContractJSON,State:"pending"}, nil
+	return &AgentApplySnapshot{AgentID:agentID,Generation:generation,RequestID:requestID,YAML:policyYAML,SHA256:policyHash,State:"pending"}, nil
 }
 
 // LatestAcknowledgedAgentApplySnapshot returns the last controller-acknowledged
@@ -1288,23 +1224,21 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 func (s *Store) LatestAcknowledgedAgentApplySnapshot(ctx context.Context, machineCode string) (*AgentApplySnapshot, error) {
 	var out AgentApplySnapshot
 	err := s.db.QueryRowContext(ctx, `
-		SELECT i.agent_id::text,t.generation,t.request_id,t.policy_yaml,t.policy_sha256,
-		       t.smartdns_yaml,t.smartdns_sha256,t.ingress_contract::text,t.apply_state
+		SELECT i.agent_id::text,t.generation,t.request_id,t.policy_yaml,t.policy_sha256,t.apply_state
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
 		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL
 		  AND t.updated_at >= i.registered_at AND t.apply_state='acknowledged'
 		ORDER BY t.generation DESC LIMIT 1
-	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,&out.State)
+	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.State)
 	if err == sql.ErrNoRows { return nil,nil }
 	if err != nil { return nil, fmt.Errorf("读取 Agent 最近已确认策略失败: %w",err) }
-	out.IngressContractJSON = compactAgentApplyJSON(out.IngressContractJSON)
 	return &out,nil
 }
 
 // AckAgentApply durably records one Agent's exact transaction receipt. Exact
 // duplicate ACKs are idempotent; conflicting or cross-generation ACKs fail.
-func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string, generation uint64, applyState, appliedHash, smartDNSAppliedHash, rollbackState, message string) error {
+func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string, generation uint64, applyState, appliedHash, rollbackState, message string) error {
 	validHash := func(value string, optional bool) bool {
 		if value == "" {
 			return optional
@@ -1317,7 +1251,7 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 	if strings.TrimSpace(machineCode) == "" || strings.TrimSpace(requestID) == "" || generation == 0 ||
 		(applyState != "applied" && applyState != "unchanged" && applyState != "failed") ||
 		!validRollbackState || len(message) > 2048 ||
-		!validHash(appliedHash, applyState == "failed") || !validHash(smartDNSAppliedHash, true) {
+		!validHash(appliedHash, applyState == "failed") {
 		return fmt.Errorf("Agent Apply ACK 字段无效")
 	}
 	if applyState == "failed" && rollbackState == "none" {
@@ -1333,41 +1267,40 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 	var registeredAt sql.NullTime
 	if err:=tx.QueryRowContext(ctx,`SELECT agent_id::text, registered_at FROM agent_identities WHERE machine_code=$1 FOR UPDATE`,strings.TrimSpace(machineCode)).Scan(&agentID,&registeredAt);err!=nil{return fmt.Errorf("解析 ACK 的 Agent 稳定身份失败: %w",err)}
 	if !registeredAt.Valid { return fmt.Errorf("Agent 尚未完成注册，拒绝接受 Apply ACK") }
-	var policyHash,smartHash,state,priorApplied,priorSmart,priorRollback,priorMessage string
+	var policyHash,state,priorApplied,priorRollback,priorMessage string
 	err=tx.QueryRowContext(ctx,`
-		SELECT policy_sha256,smartdns_sha256,apply_state,applied_sha256,
-		       applied_smartdns_sha256,rollback_state,result_message
+		SELECT policy_sha256,apply_state,applied_sha256,rollback_state,result_message
 		FROM agent_apply_transactions
 		WHERE agent_id=$1::uuid AND generation=$2 AND updated_at >= $5
 		  AND (request_id=$3 OR $4='unchanged')
 		FOR UPDATE
-	`,agentID,generation,requestID,applyState,registeredAt.Time).Scan(&policyHash,&smartHash,&state,&priorApplied,&priorSmart,&priorRollback,&priorMessage)
+	`,agentID,generation,requestID,applyState,registeredAt.Time).Scan(&policyHash,&state,&priorApplied,&priorRollback,&priorMessage)
 	if err!=nil{return fmt.Errorf("ACK 不匹配任何持久化 Apply transaction: %w",err)}
 	if state=="pending" && applyState=="unchanged" {
 		return fmt.Errorf("pending Apply transaction cannot be acknowledged as unchanged")
 	}
 	if state!="pending" {
-		if state=="acknowledged" && applyState=="unchanged" && appliedHash==policyHash && smartDNSAppliedHash==smartHash {
+		if state=="acknowledged" && applyState=="unchanged" && appliedHash==policyHash {
 			// A fresh config.request ID may confirm an already active immutable
 			// generation without creating or mutating a new Apply transaction.
 			return tx.Commit()
 		}
 		wantState:="acknowledged"; if applyState=="failed"{wantState="failed"}
-		if state==wantState && priorApplied==appliedHash && priorSmart==smartDNSAppliedHash && priorRollback==rollbackState && priorMessage==message {
+		if state==wantState && priorApplied==appliedHash && priorRollback==rollbackState && priorMessage==message {
 			return tx.Commit()
 		}
 		return fmt.Errorf("重复或冲突的 Agent Apply ACK 被拒绝")
 	}
-	if applyState!="failed" && (appliedHash!=policyHash || smartDNSAppliedHash!=smartHash) {
+	if applyState!="failed" && appliedHash!=policyHash {
 		return fmt.Errorf("Agent Applied 摘要与不可变控制器快照不匹配")
 	}
 	nextState:="acknowledged"; if applyState=="failed"{nextState="failed"}
 	if _,err:=tx.ExecContext(ctx,`
 		UPDATE agent_apply_transactions
-		SET apply_state=$4,applied_sha256=$5,applied_smartdns_sha256=$6,
-		    rollback_state=$7,result_message=$8,updated_at=CURRENT_TIMESTAMP
+		SET apply_state=$4,applied_sha256=$5,
+		    rollback_state=$6,result_message=$7,updated_at=CURRENT_TIMESTAMP
 		WHERE agent_id=$1::uuid AND generation=$2 AND request_id=$3
-	`,agentID,generation,requestID,nextState,appliedHash,smartDNSAppliedHash,rollbackState,message);err!=nil{
+	`,agentID,generation,requestID,nextState,appliedHash,rollbackState,message);err!=nil{
 		return fmt.Errorf("持久化 Agent Apply ACK 失败: %w",err)
 	}
 	return tx.Commit()
@@ -1375,20 +1308,14 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 
 // ActivateAgentApply durably records the Agent's post-readiness activation receipt.
 // Exact duplicates are idempotent; pending or failed Apply transactions cannot activate.
-func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID string, generation uint64, appliedHash, smartDNSAppliedHash string) error {
+func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID string, generation uint64, appliedHash string) error {
 	machineCode = strings.TrimSpace(machineCode)
 	requestID = strings.TrimSpace(requestID)
 	if machineCode == "" || requestID == "" || generation == 0 {
 		return fmt.Errorf("Agent Activated receipt identity is invalid")
 	}
-	validHash := func(value string, optional bool) bool {
-		if value == "" {
-			return optional
-		}
-		decoded, err := hex.DecodeString(value)
-		return err == nil && len(decoded) == 32 && value == strings.ToLower(value)
-	}
-	if !validHash(appliedHash, false) || !validHash(smartDNSAppliedHash, true) {
+	decodedHash, hashErr := hex.DecodeString(appliedHash)
+	if hashErr != nil || len(decodedHash) != 32 || appliedHash != strings.ToLower(appliedHash) {
 		return fmt.Errorf("Agent Activated receipt digest is invalid")
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
@@ -1397,36 +1324,35 @@ func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID s
 	}
 	defer tx.Rollback()
 
-	var agentID, transactionID, request, policyHash, smartHash string
-	var applyState, storedAppliedHash, storedAppliedSmartHash, activationState string
-	var priorPolicyHash, priorSmartHash string
+	var agentID, transactionID, request, policyHash string
+	var applyState, storedAppliedHash, activationState string
+	var priorPolicyHash string
 	var applyAuthorizationRevision int64
 	if err := tx.QueryRowContext(ctx, `
-		SELECT i.agent_id::text,t.transaction_id::text,t.request_id,t.policy_sha256,t.smartdns_sha256,t.apply_state,
-		       t.applied_sha256,t.applied_smartdns_sha256,t.activation_state,t.authorization_revision,
-		       t.activation_sha256,t.activation_smartdns_sha256
+		SELECT i.agent_id::text,t.transaction_id::text,t.request_id,t.policy_sha256,t.apply_state,
+		       t.applied_sha256,t.activation_state,t.authorization_revision,t.activation_sha256
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
 		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL
 		  AND t.updated_at >= i.registered_at AND t.generation=$2
 		FOR UPDATE
 	`, machineCode, generation).Scan(
-		&agentID, &transactionID, &request, &policyHash, &smartHash, &applyState,
-		&storedAppliedHash, &storedAppliedSmartHash, &activationState, &applyAuthorizationRevision, &priorPolicyHash, &priorSmartHash,
+		&agentID, &transactionID, &request, &policyHash, &applyState,
+		&storedAppliedHash, &activationState, &applyAuthorizationRevision, &priorPolicyHash,
 	); err != nil {
 		return fmt.Errorf("Activated receipt does not match an Agent transaction: %w", err)
 	}
-	if request != requestID || policyHash != appliedHash || smartHash != smartDNSAppliedHash {
+	if request != requestID || policyHash != appliedHash {
 		return fmt.Errorf("Agent Activated receipt request ID or digest does not match immutable snapshot")
 	}
 	if applyState != "acknowledged" {
 		return fmt.Errorf("Agent transaction must be acknowledged before activation")
 	}
-	if storedAppliedHash != appliedHash || storedAppliedSmartHash != smartDNSAppliedHash {
+	if storedAppliedHash != appliedHash {
 		return fmt.Errorf("persisted Applied receipt does not match activation receipt")
 	}
 	if activationState == "activated" {
-		if priorPolicyHash == appliedHash && priorSmartHash == smartDNSAppliedHash {
+		if priorPolicyHash == appliedHash {
 			return tx.Commit()
 		}
 		return fmt.Errorf("conflicting duplicate Agent Activated receipt")
@@ -1437,11 +1363,11 @@ func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID s
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE agent_apply_transactions
 		SET activation_state='activated', activation_sha256=$4,
-		    activation_smartdns_sha256=$5, activated_at=CURRENT_TIMESTAMP,
+		    activated_at=CURRENT_TIMESTAMP,
 		    updated_at=CURRENT_TIMESTAMP
 		WHERE agent_id=$1::uuid AND generation=$2 AND request_id=$3
 		  AND apply_state='acknowledged' AND activation_state='pending'
-	`, agentID, generation, requestID, appliedHash, smartDNSAppliedHash); err != nil {
+	`, agentID, generation, requestID, appliedHash); err != nil {
 		return fmt.Errorf("persist Agent Activated receipt: %w", err)
 	}
 	if err := enqueueAgentAuthorizationRevocationClearTx(ctx, tx, machineCode, agentID, transactionID, requestID, generation, applyAuthorizationRevision); err != nil {
@@ -1456,17 +1382,15 @@ func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID s
 func (s *Store) PendingAgentApplySnapshot(ctx context.Context, machineCode string) (*AgentApplySnapshot, error) {
 	var out AgentApplySnapshot
 	err := s.db.QueryRowContext(ctx, `
-		SELECT i.agent_id::text,t.generation,t.request_id,t.policy_yaml,t.policy_sha256,
-		       t.smartdns_yaml,t.smartdns_sha256,t.ingress_contract::text,t.apply_state
+		SELECT i.agent_id::text,t.generation,t.request_id,t.policy_yaml,t.policy_sha256,t.apply_state
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
 		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL
 		  AND t.updated_at >= i.registered_at AND t.apply_state='pending'
 		LIMIT 1
-	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,&out.State)
+	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.State)
 	if err == sql.ErrNoRows { return nil,nil }
 	if err != nil { return nil, fmt.Errorf("读取 Agent pending Apply 快照失败: %w",err) }
-	out.IngressContractJSON = compactAgentApplyJSON(out.IngressContractJSON)
 	return &out,nil
 }
 
@@ -1478,19 +1402,16 @@ func (s *Store) AgentApplyTransactionByRequestID(ctx context.Context, machineCod
 	var out AgentApplySnapshot
 	err := s.db.QueryRowContext(ctx, `
 		SELECT i.agent_id::text,t.generation,t.request_id,t.policy_yaml,t.policy_sha256,
-		       t.smartdns_yaml,t.smartdns_sha256,t.ingress_contract::text,
-		       t.applied_sha256,t.applied_smartdns_sha256,t.rollback_state,t.result_message,t.apply_state
+		       t.applied_sha256,t.rollback_state,t.result_message,t.apply_state
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
 		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL
 		  AND t.updated_at >= i.registered_at AND t.request_id=$2
 	`, strings.TrimSpace(machineCode), strings.TrimSpace(requestID)).Scan(
 		&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,
-		&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,
-		&out.AppliedSHA256,&out.AppliedSmartDNSSHA256,&out.RollbackState,&out.Message,&out.State)
+		&out.AppliedSHA256,&out.RollbackState,&out.Message,&out.State)
 	if err == sql.ErrNoRows { return nil,nil }
 	if err != nil { return nil, fmt.Errorf("读取 Agent Apply 事务恢复状态失败: %w",err) }
-	out.IngressContractJSON = compactAgentApplyJSON(out.IngressContractJSON)
 	return &out,nil
 }
 

@@ -109,75 +109,10 @@ createApp({
     const configDnsNameservers = ref('');
     const selectedConfigNode = ref('');
     const savingConfig = ref(false);
-    const smartdnsYaml = ref('');
-    const loadingSmartDNS = ref(false);
-    const applyingSmartDNS = ref(false);
-    const smartdnsResult = ref('');
-    const smartdnsStatus = ref({ available:false, running:false, dnsHealthy:false, version:'', configHash:'', lastError:'' });
-    const selectedSmartDNSNode = computed(() => agentEntries.value.find(item => item.code === String(selectedConfigNode.value || '').trim()) || null);
-    const smartdnsRuntimeView = computed(() => {
-      const node = selectedSmartDNSNode.value;
-      const empty = { label:'未选择节点', type:'info', detail:'先选择一个 Agent 节点。', imageLabel:'—', programLabel:'—', controlLabel:'—', enabledLabel:'—', processLabel:'—', listenerLabel:'—', healthLabel:'—', version:'', configHash:'', lastError:'' };
-      if (!selectedConfigNode.value) return empty;
-      if (!node) return { ...empty, label:'等待节点数据', detail:'正在读取节点绑定信息与运行状态。' };
-      const version = String(node.smartdnsVersion || smartdnsStatus.value.version || '');
-      const configHash = String(node.smartdnsConfigHash || smartdnsStatus.value.configHash || '');
-      const lastError = String(node.smartdnsLastError || smartdnsStatus.value.lastError || '');
-      const live = node.online && node.runtimeReported;
-      const knownImage = live && node.smartdnsImageIncludedReported;
-      const hasImage = knownImage && node.smartdnsImageIncluded;
-      const capable = live && node.smartdnsCapabilityReported && node.smartdnsBinaryAvailable;
-      const value = (reported, current, yes, no) => !live || !reported ? (node.online ? '未上报' : '离线') : (current ? yes : no);
-      const base = {
-        version, configHash, lastError,
-        imageLabel: knownImage ? (hasImage ? 'SmartDNS 镜像' : '无 SmartDNS 镜像') : (node.online ? '未上报' : '离线'),
-        programLabel: !knownImage ? (node.online ? '等待能力上报' : '离线') : (!hasImage ? '不适用' : (!node.smartdnsCapabilityReported ? '能力未上报' : (node.smartdnsBinaryAvailable ? (version || '已安装 · 版本未上报') : '程序不可用'))),
-        controlLabel: !hasImage ? (knownImage ? '不支持' : '未确认') : (!node.smartdnsControlSupportedReported ? '未上报' : (node.smartdnsControlSupported ? '支持远程管理' : 'Agent 版本不支持')),
-        enabledLabel: !hasImage ? '不适用' : value(node.smartdnsEnabledReported, node.smartdnsEnabled, '已启用', '已禁用'),
-        processLabel: !capable ? (!hasImage && knownImage ? '不适用' : (node.online ? '未确认' : '离线')) : value(node.smartdnsRunningReported, node.smartdnsRunning, '运行中', '未运行'),
-        listenerLabel: !capable ? (!hasImage && knownImage ? '不适用' : '未确认') : value(node.smartdnsDomesticReported, node.smartdnsDomesticListener, '正常', '缺失'),
-        healthLabel: !capable ? (!hasImage && knownImage ? '不适用' : '未确认') : value(node.smartdnsDNSHealthReported, node.smartdnsDNSHealthy, '检查通过', '检查失败')
-      };
-      if (!node.online) return { ...base, label:'Agent 离线', type:'danger', detail:'当前状态不可确认；历史上报仅供参考，恢复连接后会自动刷新。' };
-      if (!node.runtimeReported) return { ...base, label:'等待状态上报', type:'warning', detail:'Agent 已连接，等待第一份有效运行状态。' };
-      if (!node.smartdnsImageIncludedReported) return { ...base, label:'镜像能力未上报', type:'warning', detail:'当前 Agent 尚未报告镜像能力，暂不判断 SmartDNS 是否存在。' };
-      if (!node.smartdnsImageIncluded) return { ...base, label:'此镜像不包含 SmartDNS', type:'info', detail:'这是无 SmartDNS 镜像；SmartDNS 专属配置和运行状态不适用。' };
-      if (!node.smartdnsCapabilityReported) return { ...base, label:'SmartDNS 能力未上报', type:'warning', detail:'镜像包含 SmartDNS，但 Agent 尚未报告程序检测结果。' };
-      if (!node.smartdnsBinaryAvailable) return { ...base, label:'SmartDNS 程序不可用', type:'danger', detail:'镜像声明包含 SmartDNS，但当前未检测到可用程序。' };
-      if (node.smartdnsEnabledReported && !node.smartdnsEnabled) return { ...base, label:node.smartdnsRunning ? '已禁用但进程仍运行' : '已禁用', type:node.smartdnsRunning ? 'warning' : 'info', detail:node.smartdnsRunning ? '配置要求停止服务，但检测到残留进程。' : '该节点已关闭 SmartDNS。' };
-      if (!node.smartdnsEnabledReported) return { ...base, label:'启用配置未上报', type:'warning', detail:'程序存在，但 Agent 尚未报告该节点的启用配置。' };
-      if (!node.smartdnsRunningReported) return { ...base, label:'进程状态未上报', type:'warning', detail:'已启用 SmartDNS，等待进程状态上报。' };
-      if (!node.smartdnsRunning) return { ...base, label:'已启用但服务未运行', type:'danger', detail:'节点配置要求启用 SmartDNS，但未检测到运行进程。' };
-      if (node.smartdnsDomesticReported && !node.smartdnsDomesticListener) return { ...base, label:'国内 DNS 监听异常', type:'danger', detail:'SmartDNS 进程运行中，但国内 DNS 监听未建立。' };
-      if (!node.smartdnsDNSHealthReported) return { ...base, label:'DNS 健康状态未上报', type:'warning', detail:'进程运行中，等待 DNS 健康检查结果。' };
-      if (!node.smartdnsDNSHealthy) return { ...base, label:'DNS 健康检查失败', type:'danger', detail:'SmartDNS 进程运行中，但 DNS 健康检查未通过。' };
-      return { ...base, label:'运行正常', type:'success', detail:'SmartDNS 已启用，进程运行中，DNS 健康检查通过。' };
-    });
-    const smartdnsRoutingStrategy = ref('fallback');
-    const smartdnsPerClientLocked = ref(true);
-    const savingSmartDNSRouting = ref(false);
-    let smartdnsLoadGeneration = 0;
-    let smartdnsRoutingLoadGeneration = 0;
-    let smartdnsApplyGeneration = 0;
     watch(selectedConfigNode, (code) => {
-      smartdnsLoadGeneration++;
-      smartdnsRoutingLoadGeneration++;
-      smartdnsApplyGeneration++;
-      smartdnsPerClientLocked.value = true;
-      smartdnsRoutingStrategy.value = 'fallback';
-      applyingSmartDNS.value = false;
-      loadingSmartDNS.value = false;
-      smartdnsYaml.value = '';
-      smartdnsResult.value = '';
-      smartdnsStatus.value = { available:false, running:false, dnsHealthy:false, version:'', configHash:'', lastError:'' };
       configYaml.value = '';
       syncConfigQuickSettingsFromYaml();
-      if (code && String(code).trim()) {
-        // Both editors follow the same node selection; load immediately on every change.
-        loadNodeConfig();
-        loadSmartDNSConfig();
-        loadSmartDNSRoutingStrategy();
-      }
+      if (code && String(code).trim()) loadNodeConfig();
     });
     let nodeConfigLoadGeneration = 0;
     const publishing = ref(false);
@@ -199,7 +134,6 @@ createApp({
     const savingProxy = ref(false);
     const machineProxyModes = reactive({});
     const savingMachineProxyMode = reactive({});
-    const savingMachineSmartDNS = reactive({});
 
     const showImport = ref(false);
     const importTab = ref('text');
@@ -395,7 +329,7 @@ createApp({
           const age = now - (Number(item.last_seen) || 0);
           if (item.online && (age < 0 || age >= 90)) {
             statusChanged = true;
-            return { ...item, online: false, mihomoRunning: false, mihomoApiHealthy: false, smartdnsRunning: false, smartdnsDNSHealthy: false, smartdnsDomesticListener: false, smartdnsDomesticReported: false, runtimeMessage: '运行状态已记录，但心跳已超时；当前 Mihomo 和 SmartDNS 状态未知' };
+            return { ...item, online: false, mihomoRunning: false, mihomoApiHealthy: false, runtimeMessage: '运行状态已记录，但心跳已超时；当前 Mihomo 状态未知' };
           }
           return item;
         });
@@ -533,24 +467,6 @@ createApp({
                 mihomoRunning: status.mihomo_process_running === true || (status.mihomo_process_running === undefined && status.mihomo_healthy === true),
                 mihomoApiHealthy: status.mihomo_api_healthy === true || status.mihomo_healthy === true,
                 mihomoVersion: normalizeMihomoVersion(status.mihomo_version || previous.mihomoVersion),
-                smartdnsImageIncludedReported: typeof status.smartdns_image_included === 'boolean',
-                smartdnsImageIncluded: status.smartdns_image_included === true,
-                smartdnsCapabilityReported: typeof status.smartdns_available === 'boolean',
-                smartdnsControlSupportedReported: typeof status.smartdns_control_supported === 'boolean',
-                smartdnsControlSupported: status.smartdns_control_supported === true,
-                smartdnsRunningReported: typeof status.smartdns_running === 'boolean',
-                smartdnsBinaryAvailable: status.smartdns_available === true,
-                smartdnsAvailable: status.smartdns_available === true && status.smartdns_control_supported === true,
-                smartdnsEnabledReported: typeof status.smartdns_enabled === 'boolean' || previous.smartdnsEnabledReported === true,
-                smartdnsEnabled: typeof status.smartdns_enabled === 'boolean' ? status.smartdns_enabled : previous.smartdnsEnabled,
-                smartdnsRunning: status.smartdns_running === true,
-                smartdnsDomesticListener: status.smartdns_domestic_listener === true,
-                smartdnsDomesticReported: typeof status.smartdns_domestic_listener === 'boolean',
-                smartdnsDNSHealthy: status.smartdns_dns_healthy === true,
-                smartdnsDNSHealthReported: typeof status.smartdns_dns_healthy === 'boolean',
-                smartdnsLastError: String(status.smartdns_last_error || ''),
-                smartdnsVersion: String(status.smartdns_version || ''),
-                smartdnsConfigHash: String(status.smartdns_config_sha256 || ''),
                 // Heartbeats carry the Agent's cached telemetry snapshot, but do not
                 // have the server receive timestamp required to establish freshness.
                 // Only agent.telemetry.updated may advance these displayed metrics.
@@ -657,31 +573,16 @@ createApp({
                 commandId: commandID,
                 updated_at: Math.floor(eventAtMs / 1000)
               } : previous.commandResult);
-              const desiredSmartDNSEnabled = pending && typeof pending.enabled === 'boolean' ? pending.enabled : null;
-              const smartDNSCommandSucceeded = !queued && matchesPending
-                && commandStatus === 'success' && commandType === 'set_smartdns_enabled'
-                && typeof desiredSmartDNSEnabled === 'boolean';
               agentEntries.value.splice(index, 1, {
                 ...previous,
                 pendingCommand,
                 commandResult,
-                smartdnsEnabled: smartDNSCommandSucceeded ? desiredSmartDNSEnabled : previous.smartdnsEnabled,
-                smartdnsEnabledReported: smartDNSCommandSucceeded ? true : previous.smartdnsEnabledReported,
                 lastCommandId: commandID || previous.lastCommandId || '',
                 lastCommandStatus: commandStatus,
                 lastCommandMessage: queued ? ('命令已排队' + (message.version ? '：' + message.version : '')) : String(message.message || ''),
                 lastCommandAt: Math.floor(eventAtMs / 1000),
                 lastCommandAtMs: eventAtMs
               });
-            }
-            // A successful SmartDNS read persists the Agent's disk YAML before
-            // this event is published. Refresh the saved snapshot without queuing
-            // another read command (which would create a read/refresh loop).
-            if (message.type === 'agent.command.updated'
-                && message.status === 'success'
-                && page.value === 'config'
-                && String(selectedConfigNode.value || '').trim() === code) {
-              loadSmartDNSSavedConfigAfterCommand(code);
             }
           }
         };
@@ -1461,26 +1362,26 @@ createApp({
             mihomoRunning: online && (status.mihomo_process_running === true || (status.mihomo_process_running === undefined && status.mihomo_healthy === true)),
             mihomoApiHealthy: online && (status.mihomo_api_healthy === true || status.mihomo_healthy === true),
             mihomoVersion,
-            smartdnsImageIncludedReported: typeof status.smartdns_image_included === 'boolean',
-            smartdnsImageIncluded: status.smartdns_image_included === true,
-            smartdnsCapabilityReported: typeof status.smartdns_available === 'boolean',
-            smartdnsControlSupportedReported: typeof status.smartdns_control_supported === 'boolean',
-            smartdnsControlSupported: status.smartdns_control_supported === true,
-            smartdnsRunningReported: online && typeof status.smartdns_running === 'boolean',
-            smartdnsBinaryAvailable: status.smartdns_available === true,
-            smartdnsAvailable: status.smartdns_available === true && status.smartdns_control_supported === true,
-            smartdnsEnabledReported: typeof item.smartdns_enabled === 'boolean' || typeof status.smartdns_enabled === 'boolean',
-            smartdnsEnabled: typeof item.smartdns_enabled === 'boolean'
-              ? item.smartdns_enabled
-              : (typeof status.smartdns_enabled === 'boolean' ? status.smartdns_enabled : false),
-            smartdnsRunning: online && status.smartdns_running === true,
-            smartdnsDNSHealthReported: typeof status.smartdns_dns_healthy === 'boolean',
-            smartdnsDomesticListener: online && status.smartdns_domestic_listener === true,
-            smartdnsDomesticReported: online && typeof status.smartdns_domestic_listener === 'boolean',
-            smartdnsDNSHealthy: online && status.smartdns_dns_healthy === true,
-            smartdnsLastError: String(status.smartdns_last_error || ''),
-            smartdnsVersion: String(status.smartdns_version || ''),
-            smartdnsConfigHash: String(status.smartdns_config_sha256 || ''),
+            ImageIncludedReported: typeof status._image_included === 'boolean',
+            ImageIncluded: status._image_included === true,
+            CapabilityReported: typeof status._available === 'boolean',
+            ControlSupportedReported: typeof status._control_supported === 'boolean',
+            ControlSupported: status._control_supported === true,
+            RunningReported: online && typeof status._running === 'boolean',
+            BinaryAvailable: status._available === true,
+            Available: status._available === true && status._control_supported === true,
+            EnabledReported: typeof item._enabled === 'boolean' || typeof status._enabled === 'boolean',
+            Enabled: typeof item._enabled === 'boolean'
+              ? item._enabled
+              : (typeof status._enabled === 'boolean' ? status._enabled : false),
+            Running: online && status._running === true,
+            DNSHealthReported: typeof status._dns_healthy === 'boolean',
+            DomesticListener: online && status._domestic_listener === true,
+            DomesticReported: online && typeof status._domestic_listener === 'boolean',
+            DNSHealthy: online && status._dns_healthy === true,
+            LastError: String(status._last_error || ''),
+            Version: String(status._version || ''),
+            ConfigHash: String(status._config_sha256 || ''),
             runtimeReported,
             runtimeMessage,
             lastError,
@@ -1546,27 +1447,6 @@ createApp({
       finally { savingMachineProxyMode[machineCode] = false; }
     };
 
-    const setMachineSmartDNS = async (code, enabled) => {
-      const machineCode = String(code || '').trim();
-      if (!machineCode || savingMachineSmartDNS[machineCode]) return;
-      savingMachineSmartDNS[machineCode] = true;
-      try {
-        const res = await api('/api/v1/nodes/' + encodeURIComponent(machineCode) + '/smartdns', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ enabled: enabled === true })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || data.message || 'SmartDNS 启停命令提交失败');
-        showMsg(data.message || 'SmartDNS 命令已排队，等待 Agent 执行', 'success');
-        await loadAgentsData();
-      } catch (e) {
-        showMsg(e.message || 'SmartDNS 启停失败', 'error');
-        await loadAgentsData();
-      } finally {
-        savingMachineSmartDNS[machineCode] = false;
-      }
-    };
 
     const generateAgentToken = async () => {
       if (!newMachineCode.value) return showMsg('请输入机器码', 'warning');
@@ -1830,92 +1710,6 @@ createApp({
       } finally { savingConfig.value = false; }
     };
 
-    const loadSmartDNSSavedSnapshot = async (code, generation) => {
-      const [agents, saved] = await Promise.all([
-        sendBrowserWSControl({ type: 'agents.list.get' }),
-        sendBrowserWSControl({ type: 'smartdns.config.get', machine_code: code })
-      ]);
-      if (generation !== smartdnsLoadGeneration || String(selectedConfigNode.value || '').trim() !== code) return;
-      const item = (agents.data || {})[code] || {};
-      const status = item.status || {};
-      smartdnsStatus.value = {
-        available: status.smartdns_available === true,
-        running: status.smartdns_running === true,
-        dnsHealthy: status.smartdns_dns_healthy === true,
-        version: String(status.smartdns_version || ''),
-        configHash: String(status.smartdns_config_sha256 || ''),
-        lastError: String(status.smartdns_last_error || '')
-      };
-      const config = String((saved.data || {}).config || '');
-      smartdnsYaml.value = config;
-      smartdnsResult.value = config
-        ? '已显示该节点最近一次从 Agent 确认保存的 SmartDNS 配置'
-        : '当前节点尚无已回传的 SmartDNS 配置；正在请求 Agent 读取磁盘配置';
-    };
-
-    const loadSmartDNSSavedConfigAfterCommand = async (code) => {
-      const generation = smartdnsLoadGeneration;
-      try {
-        await loadSmartDNSSavedSnapshot(code, generation);
-      } catch (e) {
-        if (String(selectedConfigNode.value || '').trim() === code) {
-          smartdnsResult.value = 'Agent 已返回命令结果，但刷新配置副本失败：' + (e.message || String(e));
-        }
-      }
-    };
-
-    const loadSmartDNSConfig = async () => {
-      const code = String(selectedConfigNode.value || '').trim();
-      if (!code || loadingSmartDNS.value) return;
-      const node = selectedSmartDNSNode.value;
-      if (node && node.online && node.runtimeReported && node.smartdnsImageIncludedReported && !node.smartdnsImageIncluded) {
-        smartdnsYaml.value = '';
-        smartdnsResult.value = '当前 Agent 使用无 SmartDNS 镜像，不支持读取或应用 SmartDNS 配置。';
-        return;
-      }
-      loadingSmartDNS.value = true;
-      const generation = ++smartdnsLoadGeneration;
-      try {
-        await loadSmartDNSSavedSnapshot(code, generation);
-        if (generation !== smartdnsLoadGeneration || String(selectedConfigNode.value || '').trim() !== code) return;
-        try {
-          const requested = await sendBrowserWSControl({ type: 'smartdns.config.read', machine_code: code });
-          if (generation !== smartdnsLoadGeneration || String(selectedConfigNode.value || '').trim() !== code) return;
-          smartdnsResult.value += '；已请求 Agent 读取当前磁盘配置，收到回执后会自动更新此处内容';
-          if (requested.message) smartdnsResult.value += '（' + requested.message + '）';
-        } catch (readError) {
-          if (generation !== smartdnsLoadGeneration || String(selectedConfigNode.value || '').trim() !== code) return;
-          smartdnsResult.value += '；Agent 实时读取请求未排队：' + (readError.message || String(readError));
-        }
-      } catch (e) {
-        if (generation !== smartdnsLoadGeneration || String(selectedConfigNode.value || '').trim() !== code) return;
-        smartdnsResult.value = '读取失败：' + (e.message || String(e));
-        showMsg(smartdnsResult.value, 'error');
-      } finally { if (generation === smartdnsLoadGeneration) loadingSmartDNS.value = false; }
-    };
-
-    const applySmartDNSConfig = async () => {
-      const code = String(selectedConfigNode.value || '').trim();
-      const config = String(smartdnsYaml.value || '');
-      if (!code) return showMsg('请先选择 Agent 节点', 'warning');
-      if (!config.trim()) return showMsg('SmartDNS 配置不能为空', 'warning');
-      if (applyingSmartDNS.value) return;
-      if (!confirm('确认将 SmartDNS 配置发送到节点 ' + code + ' 并应用？此操作只影响 SmartDNS。')) return;
-      applyingSmartDNS.value = true;
-      const generation = ++smartdnsApplyGeneration;
-      try {
-        const result = await sendBrowserWSControl({ type: 'smartdns.config.apply', machine_code: code, config });
-        if (generation !== smartdnsApplyGeneration || String(selectedConfigNode.value || '').trim() !== code) return;
-        if (result.ok === false) throw new Error(result.error || '主控拒绝 SmartDNS 配置命令');
-        smartdnsResult.value = result.message || '已排队，尚未确认 Agent 应用结果';
-        showMsg(smartdnsResult.value, 'info');
-      } catch (e) {
-        if (generation !== smartdnsApplyGeneration || String(selectedConfigNode.value || '').trim() !== code) return;
-        smartdnsResult.value = '提交失败：' + (e.message || String(e));
-        showMsg(smartdnsResult.value, 'error');
-      } finally { if (generation === smartdnsApplyGeneration) applyingSmartDNS.value = false; }
-    };
-
     const safeCopy = async (text) => {
       try {
         if (navigator.clipboard && window.isSecureContext) {
@@ -1968,65 +1762,6 @@ createApp({
       // Node-specific routing is loaded by the selected-node watcher.
     }; 
 
-    const loadSmartDNSRoutingStrategy = async () => {
-      const code = String(selectedConfigNode.value || '').trim();
-      const generation = ++smartdnsRoutingLoadGeneration;
-      if (!code) { smartdnsPerClientLocked.value = true; smartdnsRoutingStrategy.value = 'fallback'; return; }
-      try {
-        const res = await api('/api/v1/nodes/' + encodeURIComponent(code) + '/smartdns-routing');
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || '读取节点 SmartDNS 出口策略失败');
-        if (generation !== smartdnsRoutingLoadGeneration || String(selectedConfigNode.value || '').trim() !== code) return;
-        if (!String(data.config || '').trim()) {
-          smartdnsPerClientLocked.value = false;
-          smartdnsRoutingStrategy.value = 'legacy';
-        } else {
-          const routing = JSON.parse(data.config);
-          smartdnsPerClientLocked.value = routing.mode === 'per_client';
-          smartdnsRoutingStrategy.value = ['url-test', 'select', 'fallback'].includes(routing.strategy) ? routing.strategy : 'fallback';
-        }
-      } catch (e) {
-        if (generation === smartdnsRoutingLoadGeneration) {
-          // Unknown stored policy state must not permit an overwrite.
-          smartdnsPerClientLocked.value = true;
-          smartdnsRoutingStrategy.value = 'fallback';
-          showMsg(e.message || '读取节点 SmartDNS 出口策略失败', 'error');
-        }
-      }
-    };
-
-    const saveSmartDNSRoutingStrategy = async () => {
-      const code = String(selectedConfigNode.value || '').trim();
-      if (!code) return showMsg('请先选择节点', 'warning');
-      if (savingSmartDNSRouting.value) return;
-      if (smartdnsPerClientLocked.value) {
-        showMsg('该节点已有未通过现场验收的按客户端策略，当前已锁定；请先完成现场验收或联系管理员清理旧策略', 'warning');
-        return;
-      }
-      const strategy = String(smartdnsRoutingStrategy.value || 'fallback');
-      if (!['url-test', 'select', 'fallback', 'legacy'].includes(strategy)) {
-        showMsg('SmartDNS 出口策略无效', 'error');
-        return;
-      }
-      const routing = strategy === 'legacy' ? '' : JSON.stringify({ mode: 'shared', strategy });
-      savingSmartDNSRouting.value = true;
-      try {
-        const res = await api('/api/v1/nodes/' + encodeURIComponent(code) + '/smartdns-routing', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ config: routing })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || data.message || '保存节点 SmartDNS 出口策略失败');
-        showMsg(data.message || '当前节点 SmartDNS 出口策略已保存', 'success');
-        await loadSmartDNSRoutingStrategy();
-      } catch (e) {
-        showMsg(e.message || '保存节点 SmartDNS 出口策略失败', 'error');
-        await loadSmartDNSRoutingStrategy();
-      } finally {
-        savingSmartDNSRouting.value = false;
-      }
-    };
 
     onMounted(() => {
       if (token.value) {
@@ -2056,15 +1791,12 @@ createApp({
       retryingNodeConfigSync, retryNodeConfigSync,
       configYaml, configTunEnabled, configDnsEnabled, configDnsNameservers, syncConfigQuickSettingsFromYaml, applyConfigQuickSettings,
       selectedConfigNode, savingConfig, publishing, updatingKernel,
-      smartdnsYaml, loadingSmartDNS, applyingSmartDNS, smartdnsResult, smartdnsStatus, loadSmartDNSConfig, applySmartDNSConfig,
-      smartdnsRoutingStrategy, smartdnsPerClientLocked, savingSmartDNSRouting, loadSmartDNSRoutingStrategy, saveSmartDNSRoutingStrategy, selectedSmartDNSNode, smartdnsRuntimeView,
       kernelUpdateDialog, kernelUpdateMachineCode, kernelUpdateVersion, kernelUpdateSHA256, queueingKernelUpdate, kernelUpdateInfo, kernelUpdateInfoLoading,
       openAgentKernelUpdate, loadAgentKernelUpdateInfo, queueAgentKernelUpdate,
       systemLogs, loadingSystemLogs, restoringBackup, loadSystemLogs, downloadBackup, restoreBackup,
       mainMihomoStatus, loadMainMihomoStatus,
       proxyDialog, proxyForm, savingProxy,
       machineProxyModes, savingMachineProxyMode, saveMachineProxyMode,
-      savingMachineSmartDNS, setMachineSmartDNS,
       showImport, importTab, importText, importing, importMachineCode, selectedProxyIds, proxyTableRef, allFilteredProxiesSelected, toggleSelectAllFilteredProxies, bulkMachineCode, bulkProxyBusy, onProxySelectionChange, toggleMobileProxySelection, bulkDeleteProxies, bulkBindProxies,
       switchPage, doLogin, logout, loadOverview,
       updateKernel, recoverMihomoUpdateTask, loadProxies, openCreateProxy, openEditProxy, saveProxy, deleteProxy, importProxies, handleFileUpload,

@@ -215,13 +215,13 @@ func (a *App) handlePassword(w http.ResponseWriter, r *http.Request) {
 func isInternalSettingKey(key string) bool {
 	for _, prefix := range []string{
 		"agent_machine_", "agent_mihomo_secret_", "agent_secret_", "agent_command_",
-		"agent_command_result_", "smartdns_config_", "smartdns_enabled_", "agent_lastseen_", "agent_config_requested_at_", "agent_status_", "agent_policy_review_", "mihomo_secret_",
+		"agent_command_result_", "agent_lastseen_", "agent_config_requested_at_", "agent_status_", "agent_policy_review_", "mihomo_secret_",
 	} {
 		if strings.HasPrefix(key, prefix) {
 			return true
 		}
 	}
-	return key == "agent_token" || key == "tun_enable" || key == "smartdns_routing_config" || strings.HasPrefix(key, "smartdns_routing_config_") || key == "smartdns_routing_migrated_v1"
+	return key == "agent_token" || key == "tun_enable"
 }
 
 func (a *App) handleGetSettings(w http.ResponseWriter, r *http.Request) {
@@ -273,126 +273,6 @@ func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"message": "设置已保存；受影响的 Agent 策略已标记为待复核，不会自动覆盖或 Apply"})
-}
-
-func validateSmartDNSRoutingConfig(raw string, proxies []Proxy, machineCode string) (string, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" { return "", nil } // legacy mode for this node
-	var cfg SmartDNSRoutingConfig
-	if err := json.Unmarshal([]byte(raw), &cfg); err != nil { return "", fmt.Errorf("SmartDNS 路由设置必须是有效 JSON: %w", err) }
-	if cfg.Mode == SmartDNSProxyModePerClient {
-		return "", fmt.Errorf("按客户端独立出口尚未完成真实 LAN 源地址、SmartDNS 客户端识别及代理公网出口现场验收，当前保持关闭")
-	}
-	if cfg.Mode != SmartDNSProxyModeShared {
-		return "", fmt.Errorf("SmartDNS 模式必须是 shared；留空可恢复旧行为")
-	}
-	if cfg.Strategy == "" { cfg.Strategy = SmartDNSDefaultStrategy }
-	if cfg.Strategy != SmartDNSStrategyFallback && cfg.Strategy != SmartDNSStrategyURLTest && cfg.Strategy != SmartDNSStrategySelect {
-		return "", fmt.Errorf("SmartDNS 策略必须是 fallback、url-test 或 select")
-	}
-	refs := make([]SmartDNSProxyRef, 0, len(proxies))
-	for _, p := range proxies {
-		machine := strings.TrimSpace(p.MachineCode)
-		if machine == "__GLOBAL__" || machine == machineCode { refs = append(refs, SmartDNSProxyRef{Name:p.Name, Enabled:p.Enabled}) }
-	}
-	if _, err := BuildSmartDNSRoutingPlan(cfg, refs); err != nil { return "", fmt.Errorf("SmartDNS 路由计划无效: %w", err) }
-	normalized, err := json.Marshal(cfg)
-	if err != nil { return "", err }
-	return string(normalized), nil
-}
-
-func (a *App) handleGetMachineSmartDNSRouting(w http.ResponseWriter, r *http.Request) {
-	code := strings.TrimSpace(r.PathValue("code"))
-	if code == "" || code == "__GLOBAL__" || len(code) > 64 || !regexp.MustCompile("^[A-Za-z0-9_-]+$").MatchString(code) {
-		writeErr(w, http.StatusBadRequest, "机器码格式无效"); return
-	}
-	settings, err := a.store.GetSettings()
-	if err != nil { writeErr(w, http.StatusInternalServerError, "读取节点授权失败"); return }
-	token := strings.TrimSpace(settings["agent_machine_"+code])
-	if token == "" || token == strings.TrimSpace(settings["agent_token"]) {
-		writeErr(w, http.StatusNotFound, "节点不存在或未授权"); return
-	}
-	key := "smartdns_routing_config_"+code
-	raw, exists := settings[key]
-	strategy := SmartDNSDefaultStrategy
-	if exists && strings.TrimSpace(raw) == "" {
-		strategy = "legacy"
-	} else if strings.TrimSpace(raw) != "" {
-		var cfg SmartDNSRoutingConfig
-		if err := json.Unmarshal([]byte(raw), &cfg); err != nil { writeErr(w, http.StatusInternalServerError, "节点 SmartDNS 策略数据无效"); return }
-		strategy = cfg.Strategy
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"machine_code":code,"config":raw,"strategy":strategy})
-}
-
-func (a *App) handleSetMachineSmartDNSRouting(w http.ResponseWriter, r *http.Request) {
-	code := strings.TrimSpace(r.PathValue("code"))
-	if code == "" || code == "__GLOBAL__" || len(code) > 64 || !regexp.MustCompile("^[A-Za-z0-9_-]+$").MatchString(code) {
-		writeErr(w, http.StatusBadRequest, "机器码格式无效")
-		return
-	}
-	settings, err := a.store.GetSettings()
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "读取节点授权失败")
-		return
-	}
-	token := strings.TrimSpace(settings["agent_machine_"+code])
-	if token == "" || token == strings.TrimSpace(settings["agent_token"]) {
-		writeErr(w, http.StatusNotFound, "节点不存在或未授权")
-		return
-	}
-	var in struct {
-		Config string `json:"config"`
-	}
-	if err := decodeLimited(r, 8<<10, "8 KiB", &in); err != nil {
-		writeErr(w, http.StatusBadRequest, "参数错误")
-		return
-	}
-	proxies, err := a.store.ListProxies()
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "读取代理列表失败")
-		return
-	}
-	normalized, err := validateSmartDNSRoutingConfig(in.Config, proxies, code)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	// This endpoint stores only the SmartDNS policy draft. It must never
-	// regenerate or overwrite the administrator-approved node YAML. The
-	// shared review pass validates the resulting candidate and marks the
-	// affected Agent for explicit review before a full YAML save and Apply.
-	key := "smartdns_routing_config_" + code
-	old, oldErr := a.store.GetSetting(key)
-	if oldErr != nil && oldErr != sql.ErrNoRows {
-		writeErr(w, http.StatusInternalServerError, "读取原节点策略失败")
-		return
-	}
-	if err := a.store.UpdateSettings(map[string]string{key: normalized}); err != nil {
-		writeErr(w, http.StatusInternalServerError, "节点策略草稿保存失败")
-		return
-	}
-	if err := a.syncAuthorizedNodeConfigs(); err != nil {
-		var rollbackErr error
-		if oldErr == sql.ErrNoRows {
-			rollbackErr = a.store.DeleteSettings([]string{key})
-		} else {
-			rollbackErr = a.store.UpdateSettings(map[string]string{key: old})
-		}
-		resyncErr := a.syncAuthorizedNodeConfigs()
-		if rollbackErr != nil || resyncErr != nil {
-			writeErr(w, http.StatusInternalServerError, fmt.Sprintf("策略候选校验失败；回滚错误=%v；恢复复核状态错误=%v；原始错误=%v", rollbackErr, resyncErr, err))
-			return
-		}
-		writeErr(w, http.StatusBadRequest, "策略候选校验失败，已回滚草稿且未修改批准配置: "+err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{
-		"machine_code": code,
-		"config": normalized,
-		"message": "SmartDNS 策略草稿已保存；原批准 YAML 未修改；请复核候选配置并显式保存完整 YAML 后再 Apply",
-	})
 }
 
 func (a *App) handleListInstances(w http.ResponseWriter, r *http.Request) {
@@ -487,34 +367,6 @@ func (a *App) handleSetMachineProxyMode(w http.ResponseWriter, r *http.Request) 
 	if err := a.store.SetMachineProxyMode(code, in.RoutingMode); err != nil { writeErr(w, http.StatusBadRequest, err.Error()); return }
 	if err := a.syncAuthorizedNodeConfigs(); err != nil { writeErr(w, http.StatusInternalServerError, "机器模式已保存，但策略复核标记失败: "+err.Error()); return }
 	writeJSON(w, http.StatusOK, map[string]string{"machine_code": code, "routing_mode": strings.ToLower(strings.TrimSpace(in.RoutingMode)), "message": "机器代理模式已保存；受影响策略需要管理员复核"})
-}
-
-func (a *App) handleSetMachineSmartDNSEnabled(w http.ResponseWriter, r *http.Request) {
-	user := currentUser(r)
-	if user == nil || user.Role != "admin" {
-		writeErr(w, http.StatusForbidden, "仅管理员可以启停节点 SmartDNS")
-		return
-	}
-	code := strings.TrimSpace(r.PathValue("code"))
-	if code == "" || code == "__GLOBAL__" || len(code) > 64 || !regexp.MustCompile("^[A-Za-z0-9_-]+$").MatchString(code) {
-		writeErr(w, http.StatusBadRequest, "机器码格式无效")
-		return
-	}
-	var in struct { Enabled *bool `json:"enabled"` }
-	if err := decodeLimited(r, 8<<10, "8 KiB", &in); err != nil || in.Enabled == nil {
-		writeErr(w, http.StatusBadRequest, "必须明确提供 enabled 布尔值")
-		return
-	}
-	if err := a.queueAgentSmartDNSEnabled(code, *in.Enabled); err != nil {
-		writeErr(w, http.StatusConflict, err.Error())
-		return
-	}
-	state := "禁用"
-	if *in.Enabled { state = "启用" }
-	writeJSON(w, http.StatusAccepted, map[string]any{
-		"machine_code": code, "enabled": *in.Enabled,
-		"message": "SmartDNS " + state + "命令已排队，等待 Agent 执行并完成 DNS 健康验证",
-	})
 }
 
 func (a *App) handleListProxies(w http.ResponseWriter, r *http.Request) {
@@ -2937,7 +2789,6 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 		CommandResult         map[string]any    `json:"command_result,omitempty"`
 		PendingCommand        map[string]any    `json:"pending_command,omitempty"`
 		DesiredConfigSHA256   string            `json:"desired_config_sha256,omitempty"`
-		SmartDNSEnabled       *bool             `json:"smartdns_enabled,omitempty"`
 	}
 	result := make(map[string]AgentInfo)
 
@@ -2984,10 +2835,6 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 		info := AgentInfo{
 			Authorized: true, TokenConfigured: true, LastSeen: lastSeen, LastConfigRequestedAt: lastConfigRequestedAt, ServerTime: time.Now().Unix(), Status: status,
 			CommandResult: commandResult, PendingCommand: pendingCommand,
-		}
-		if desired, ok := settings["smartdns_enabled_"+code]; ok {
-			enabled := desired == "true"
-			info.SmartDNSEnabled = &enabled
 		}
 		// This hashes the exact persisted node YAML. It is distinct from status.config_sha256,
 		// which reports the final per-Agent payload after runtime generation and normalization.

@@ -104,15 +104,14 @@ func TestAckAgentCommandDoesNotAcceptDuplicateWhenPendingRecordIsMalformed(t *te
 }
 
 
-func TestPendingAgentCommandSurvivesStoreRestartAndACKCommitsDesiredState(t *testing.T) {
+func TestPendingAgentCommandSurvivesStoreRestartAndACKPersistsResult(t *testing.T) {
 	tests := []struct {
 		name       string
 		status     string
-		wantState  string
 		wantResult string
 	}{
-		{name: "successful desired state", status: "success", wantState: "true", wantResult: "success"},
-		{name: "failed desired state", status: "failed", wantState: "false", wantResult: "failed"},
+		{name: "successful command", status: "success", wantResult: "success"},
+		{name: "failed command", status: "failed", wantResult: "failed"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -122,13 +121,12 @@ func TestPendingAgentCommandSurvivesStoreRestartAndACKCommitsDesiredState(t *tes
 				t.Fatalf("OpenStore before restart: %v", err)
 			}
 			const machineCode = "restart_node"
-			const commandID = "cmd-restart-smartdns"
-			pending := `{"id":"cmd-restart-smartdns","type":"set_smartdns_enabled","enabled":true}`
+			const commandID = "cmd-restart-mihomo"
+			pending := `{"id":"cmd-restart-mihomo","type":"update_mihomo","version":"v1.2.3","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`
 			if err := store.UpdateSettings(map[string]string{
 				"agent_token": "global-token",
 				"agent_machine_" + machineCode: "dedicated-token",
 				"agent_command_" + machineCode: pending,
-				"smartdns_enabled_" + machineCode: "false",
 			}); err != nil {
 				t.Fatalf("persist pending command: %v", err)
 			}
@@ -156,9 +154,6 @@ func TestPendingAgentCommandSurvivesStoreRestartAndACKCommitsDesiredState(t *tes
 			}
 			if _, exists := settings["agent_command_"+machineCode]; exists {
 				t.Fatal("pending command remained after successful ACK transaction")
-			}
-			if got := settings["smartdns_enabled_"+machineCode]; got != tt.wantState {
-				t.Fatalf("SmartDNS desired state = %q, want %q", got, tt.wantState)
 			}
 			var result map[string]any
 			if err := json.Unmarshal([]byte(settings["agent_command_result_"+machineCode]), &result); err != nil {

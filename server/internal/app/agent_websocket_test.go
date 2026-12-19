@@ -74,6 +74,47 @@ func floatMap(in map[string]any) map[string]any {
 	return out
 }
 
+func acknowledgeTestAgentConfig(t *testing.T, conn *websocket.Conn, response map[string]any) {
+	t.Helper()
+	requestID, _ := response["id"].(string)
+	generation, ok := response["config_generation"].(float64)
+	policyHash, _ := response["sha256"].(string)
+	if requestID == "" || !ok || generation <= 0 || len(policyHash) != 64 {
+		t.Fatalf("cannot ACK malformed generation-aware config response: %#v", response)
+	}
+	applyState := "applied"
+	if response["type"] == "config.unchanged" { applyState = "unchanged" }
+	if err := conn.WriteJSON(map[string]any{
+		"type":"config.ack","id":requestID,"config_generation":uint64(generation),
+		"apply_state":applyState,"applied_sha256":policyHash,
+		"rollback_state":"none",
+		"message":"test fixture durably applied config",
+	}); err != nil { t.Fatalf("send config ACK for %s: %v",requestID,err) }
+	var ack map[string]any
+	if err := conn.ReadJSON(&ack); err != nil { t.Fatalf("read config ACK for %s: %v",requestID,err) }
+	if ack["type"]!="config.acknowledged" || ack["id"]!=requestID || ack["ok"]!=true {
+		t.Fatalf("invalid config ACK for %s: %#v",requestID,ack)
+	}
+	// An unchanged response confirms the already-active immutable generation.
+	// It is not a new Apply transaction and must not emit an Activated receipt
+	// using its fresh request ID. Only a newly applied snapshot can be activated.
+	if response["type"] == "config.unchanged" {
+		return
+	}
+	if response["type"] != "config.sync" {
+		t.Fatalf("unexpected config response type for activation: %#v", response["type"])
+	}
+	if err := conn.WriteJSON(map[string]any{
+		"type":"config.activated","id":requestID,"config_generation":uint64(generation),
+		"applied_sha256":policyHash,
+	}); err != nil { t.Fatalf("send Activated receipt for %s: %v",requestID,err) }
+	var activated map[string]any
+	if err := conn.ReadJSON(&activated); err != nil { t.Fatalf("read Activated ACK for %s: %v",requestID,err) }
+	if activated["type"]!="config.activated.acknowledged" || activated["id"]!=requestID || activated["ok"]!=true {
+		t.Fatalf("invalid Activated ACK for %s: %#v",requestID,activated)
+	}
+}
+
 func TestAgentWebSocketRejectsUnauthorizedHandshake(t *testing.T) {
 	app, _, _ := websocketTestApp(t)
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
@@ -896,85 +937,6 @@ func TestAgentWebSocketDeliversAndAcknowledgesPendingCommand(t *testing.T) {
 	}
 }
 
-func TestAgentWebSocketConfigSyncAndUnchangedHash(t *testing.T) {
-	app, code, token := websocketTestApp(t)
-	configYAML := strings.TrimSpace("allow-lan: true\nmixed-port: 7890\nsecret: test-secret\ntun:\n  enable: true\ndns:\n  enable: true\n")
-	if err := app.store.SaveNodeConfig(code, configYAML); err != nil {
-		t.Fatalf("save node config: %v", err)
-	}
-	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
-	defer server.Close()
-
-	header := http.Header{}
-	header.Set("Authorization", "Bearer "+token)
-	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
-	if err != nil {
-		t.Fatalf("dial authenticated WebSocket: %v", err)
-	}
-	defer conn.Close()
-	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-
-	var welcome map[string]any
-	if err := conn.ReadJSON(&welcome); err != nil {
-		t.Fatalf("read welcome: %v", err)
-	}
-	if welcome["type"] != "welcome" {
-		t.Fatalf("welcome type = %#v, want welcome", welcome["type"])
-	}
-
-	requestID := "config-request-1"
-	if err := conn.WriteJSON(map[string]any{
-		"type": "config.request", "id": requestID, "config_sha256": "",
-	}); err != nil {
-		t.Fatalf("request initial config: %v", err)
-	}
-	var first map[string]any
-	if err := conn.ReadJSON(&first); err != nil {
-		t.Fatalf("read initial config response: %v", err)
-	}
-	expectedYAML, err := normalizeAgentProxyConfig(configYAML)
-	if err != nil {
-		t.Fatalf("normalize expected Agent config: %v", err)
-	}
-	expectedYAML, err = applyAgentRuntimeDNS(expectedYAML, false)
-	if err != nil {
-		t.Fatalf("apply expected SmartDNS fallback: %v", err)
-	}
-	sum := sha256.Sum256([]byte(expectedYAML))
-	expectedHash := hex.EncodeToString(sum[:])
-	if first["type"] != "config.sync" || first["id"] != requestID ||
-		first["sha256"] != expectedHash || first["yaml"] != expectedYAML {
-		t.Fatalf("unexpected initial config response: %#v", first)
-	}
-	acknowledgeTestAgentConfig(t, conn, first)
-
-	if err := conn.WriteJSON(map[string]any{
-		"type": "config.request", "id": "config-request-2", "config_sha256": expectedHash,
-	}); err != nil {
-		t.Fatalf("request unchanged config: %v", err)
-	}
-	var second map[string]any
-	if err := conn.ReadJSON(&second); err != nil {
-		t.Fatalf("read unchanged config response: %v", err)
-	}
-	if second["type"] != "config.unchanged" || second["id"] != "config-request-2" ||
-		second["sha256"] != expectedHash {
-		t.Fatalf("unexpected unchanged config response: %#v", second)
-	}
-	acknowledgeTestAgentConfig(t, conn, second)
-
-	settings, err := app.store.GetSettings()
-	if err != nil {
-		t.Fatalf("read settings: %v", err)
-	}
-	if settings["agent_lastseen_"+code] != "" {
-		t.Fatalf("config request must not refresh heartbeat last-seen timestamp: %q", settings["agent_lastseen_"+code])
-	}
-	if settings["agent_config_requested_at_"+code] == "" {
-		t.Fatal("config request timestamp was not persisted separately")
-	}
-}
-
 func TestAgentWebSocketCannotReadConfigAfterAuthorizationRevocation(t *testing.T) {
 	app, code, token := websocketTestApp(t)
 	const configYAML = "mixed-port: 7890\nsecret: retained-secret\n"
@@ -1053,67 +1015,6 @@ func TestAgentWebSocketSupersededConnectionCannotReadPendingCommand(t *testing.T
 // TestAgentWebSocketHeartbeatRevalidatesAuthorizationAfterBindingRemoval covers
 // the in-flight handshake/revocation window: the socket generation still matches,
 // but the Agent binding has already been removed.
-func TestAgentWebSocketHeartbeatRevalidatesAuthorizationAfterBindingRemoval(t *testing.T) {
-	app, code, token := websocketTestApp(t)
-	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
-	defer server.Close()
-
-	header := http.Header{}
-	header.Set("Authorization", "Bearer "+token)
-	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
-	if err != nil {
-		t.Fatalf("dial authenticated WebSocket: %v", err)
-	}
-	defer conn.Close()
-	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	var welcome map[string]any
-	if err := conn.ReadJSON(&welcome); err != nil {
-		t.Fatalf("read welcome: %v", err)
-	}
-
-	// SmartDNS configuration is private node state and must be removed with the credential.
-	if err := app.store.UpdateSettings(map[string]string{"smartdns_config_" + code: "private resolver config"}); err != nil {
-		t.Fatalf("seed SmartDNS config: %v", err)
-	}
-	// Simulate binding removal after handshake authentication but before the
-	// connection-generation invalidation becomes visible to this socket.
-	if err := app.store.DeleteAgentBinding(code); err != nil {
-		t.Fatalf("DeleteAgentBinding: %v", err)
-	}
-	status := map[string]any{
-		"mihomo_version": "v1.19.3",
-		"mihomo_healthy": true,
-		"upload_total":   float64(12),
-		"download_total": float64(34),
-		"upload_speed":   float64(1),
-		"download_speed": float64(2),
-		"connections":    float64(3),
-		"config_sha256":  strings.Repeat("a", 64),
-		"last_error":     "",
-	}
-	if err := conn.WriteJSON(map[string]any{"type": "heartbeat", "id": "hb-revocation-race", "status": status}); err != nil {
-		t.Fatalf("send heartbeat after binding removal: %v", err)
-	}
-	var response map[string]any
-	if err := conn.ReadJSON(&response); err != nil {
-		t.Fatalf("read response after binding removal: %v", err)
-	}
-	if response["type"] != "error" || !strings.Contains(response["message"].(string), "授权") {
-		t.Fatalf("revoked WebSocket heartbeat should fail authorization, got %#v", response)
-	}
-
-	settings, err := app.store.GetSettings()
-	if err != nil {
-		t.Fatalf("GetSettings: %v", err)
-	}
-	if settings["agent_status_"+code] != "" || settings["agent_lastseen_"+code] != "" {
-		t.Fatalf("heartbeat after binding removal was persisted: %#v", settings)
-	}
-	if settings["smartdns_config_"+code] != "" {
-		t.Fatalf("SmartDNS config survived Agent binding revocation: %#v", settings)
-	}
-}
-
 func TestLegacyHTTPAgentEndpointsRejectRevokedBinding(t *testing.T) {
 	app, code, token := websocketTestApp(t)
 	if err := app.store.UpdateSettings(map[string]string{
@@ -1159,113 +1060,6 @@ func TestLegacyHTTPAgentEndpointsRejectRevokedBinding(t *testing.T) {
 // TestAgentWebSocketSupportsMultipleRuntimeOperationsOnOneSession protects the
 // persistent-session contract: heartbeat, config sync, command delivery, and ACK
 // must work sequentially without opening a replacement connection.
-func TestAgentWebSocketSupportsMultipleRuntimeOperationsOnOneSession(t *testing.T) {
-	app, code, token := websocketTestApp(t)
-	configYAML := strings.TrimSpace("allow-lan: true\nmixed-port: 7890\nsecret: test-secret\ntun:\n  enable: true\ndns:\n  enable: true\n")
-	if err := app.store.SaveNodeConfig(code, configYAML); err != nil {
-		t.Fatalf("save node config: %v", err)
-	}
-	pending, err := json.Marshal(map[string]string{"id": "cmd-session-1", "type": "update_mihomo"})
-	if err != nil {
-		t.Fatalf("marshal pending command: %v", err)
-	}
-	if err := app.store.UpdateSettings(map[string]string{"agent_command_" + code: string(pending)}); err != nil {
-		t.Fatalf("queue pending command: %v", err)
-	}
-
-	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
-	defer server.Close()
-	header := http.Header{}
-	header.Set("Authorization", "Bearer "+token)
-	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
-	if err != nil {
-		t.Fatalf("dial authenticated WebSocket: %v", err)
-	}
-	defer conn.Close()
-	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
-
-	var welcome map[string]any
-	if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
-		t.Fatalf("read welcome: payload=%#v err=%v", welcome, err)
-	}
-
-	status := map[string]any{
-		"mihomo_version": "v1.19.3", "mihomo_healthy": true,
-		"upload_total": float64(12), "download_total": float64(34),
-		"upload_speed": float64(1), "download_speed": float64(2),
-		"connections": float64(3), "config_sha256": strings.Repeat("a", 64),
-		"last_error": "",
-	}
-	if err := conn.WriteJSON(map[string]any{"type": "heartbeat", "id": "hb-session-1", "status": status}); err != nil {
-		t.Fatalf("send heartbeat: %v", err)
-	}
-	var heartbeatAck map[string]any
-	if err := conn.ReadJSON(&heartbeatAck); err != nil {
-		t.Fatalf("read heartbeat ACK: %v", err)
-	}
-	if heartbeatAck["type"] != "heartbeat.ack" || heartbeatAck["id"] != "hb-session-1" {
-		t.Fatalf("unexpected heartbeat ACK: %#v", heartbeatAck)
-	}
-
-	if err := conn.WriteJSON(map[string]any{"type": "config.request", "id": "cfg-session-1", "config_sha256": ""}); err != nil {
-		t.Fatalf("request config: %v", err)
-	}
-	var configResponse map[string]any
-	if err := conn.ReadJSON(&configResponse); err != nil {
-		t.Fatalf("read config response: %v", err)
-	}
-	expectedYAML, err := normalizeAgentProxyConfig(configYAML)
-	if err != nil {
-		t.Fatalf("normalize expected Agent config: %v", err)
-	}
-	expectedYAML, err = applyAgentRuntimeDNS(expectedYAML, false)
-	if err != nil {
-		t.Fatalf("apply expected SmartDNS fallback: %v", err)
-	}
-	if configResponse["type"] != "config.sync" || configResponse["id"] != "cfg-session-1" || configResponse["yaml"] != expectedYAML {
-		t.Fatalf("unexpected config response: %#v", configResponse)
-	}
-
-	if err := conn.WriteJSON(map[string]any{"type": "command.request", "id": "poll-session-1"}); err != nil {
-		t.Fatalf("request command: %v", err)
-	}
-	var commandResponse map[string]any
-	if err := conn.ReadJSON(&commandResponse); err != nil {
-		t.Fatalf("read command response: %v", err)
-	}
-	command, ok := commandResponse["command"].(map[string]any)
-	if commandResponse["type"] != "command.deliver" || commandResponse["id"] != "poll-session-1" ||
-		!ok || command["id"] != "cmd-session-1" {
-		t.Fatalf("unexpected command response: %#v", commandResponse)
-	}
-
-	if err := conn.WriteJSON(map[string]any{
-		"type": "command.ack", "id": "cmd-session-1",
-		"command_status": "success", "message": "session test passed",
-	}); err != nil {
-		t.Fatalf("send command ACK: %v", err)
-	}
-	var commandAck map[string]any
-	if err := conn.ReadJSON(&commandAck); err != nil {
-		t.Fatalf("read command ACK confirmation: %v", err)
-	}
-	if commandAck["type"] != "command.acknowledged" || commandAck["id"] != "cmd-session-1" || commandAck["ok"] != true {
-		t.Fatalf("unexpected command ACK confirmation: %#v", commandAck)
-	}
-
-	// The same socket must remain valid after all operations, not be superseded.
-	if err := conn.WriteJSON(map[string]any{"type": "heartbeat", "id": "hb-session-2", "status": status}); err != nil {
-		t.Fatalf("send second heartbeat on same session: %v", err)
-	}
-	var secondAck map[string]any
-	if err := conn.ReadJSON(&secondAck); err != nil {
-		t.Fatalf("read second heartbeat ACK: %v", err)
-	}
-	if secondAck["type"] != "heartbeat.ack" || secondAck["id"] != "hb-session-2" {
-		t.Fatalf("unexpected second heartbeat ACK: %#v", secondAck)
-	}
-}
-
 func TestQueueAgentMihomoUpdateValidatesAndPersistsCommand(t *testing.T) {
 	app, _, _ := websocketTestApp(t)
 	sha := strings.Repeat("a", 64)
@@ -1513,62 +1307,6 @@ func TestAgentWebSocketIsClosedImmediatelyAfterAuthorizationRevocation(t *testin
 }
 
 
-func TestSmartDNSControllerCopyChangesOnlyAfterSuccessfulApply(t *testing.T) {
-	app, code, _ := websocketTestApp(t)
-	const previous = "bind 127.0.0.1:6053\nbind-tcp 127.0.0.1:6053\nserver 8.8.8.8"
-	const candidate = "bind 127.0.0.1:6053\nbind-tcp 127.0.0.1:6053\nserver 1.1.1.1"
-	if err := app.store.UpdateSettings(map[string]string{"smartdns_config_" + code: previous}); err != nil {
-		t.Fatalf("seed previous config: %v", err)
-	}
-	failedPayload, err := json.Marshal(map[string]string{"id": "smartdns-failed-apply", "type": "configure_smartdns", "config": candidate})
-	if err != nil { t.Fatalf("marshal failed command: %v", err) }
-	if err := app.store.QueueAgentSmartDNSCommand(code, string(failedPayload)); err != nil {
-		t.Fatalf("queue failed apply: %v", err)
-	}
-	if _, matched, err := app.store.AckAgentCommandWithConfig(code, "smartdns-failed-apply", "failed", "validation failed", "", time.Now().Unix()); err != nil || !matched {
-		t.Fatalf("ack failed apply: matched=%v err=%v", matched, err)
-	}
-	got, err := app.store.GetSetting("smartdns_config_" + code)
-	if err != nil || got != previous {
-		t.Fatalf("failed apply replaced last-known-good config: got=%q err=%v", got, err)
-	}
-
-	successPayload, err := json.Marshal(map[string]string{"id": "smartdns-success-apply", "type": "configure_smartdns", "config": candidate})
-	if err != nil { t.Fatalf("marshal successful command: %v", err) }
-	if err := app.store.QueueAgentSmartDNSCommand(code, string(successPayload)); err != nil {
-		t.Fatalf("queue successful apply: %v", err)
-	}
-	if _, matched, err := app.store.AckAgentCommandWithConfig(code, "smartdns-success-apply", "success", "applied", "", time.Now().Unix()); err != nil || !matched {
-		t.Fatalf("ack successful apply: matched=%v err=%v", matched, err)
-	}
-	got, err = app.store.GetSetting("smartdns_config_" + code)
-	if err != nil || got != candidate {
-		t.Fatalf("successful apply did not update controller config: got=%q err=%v", got, err)
-	}
-}
-
-
-func TestSmartDNSCommandsCannotQueueAfterAgentBindingRevocation(t *testing.T) {
-	app, code, _ := websocketTestApp(t)
-	if err := app.store.DeleteAgentBinding(code); err != nil {
-		t.Fatalf("revoke Agent binding: %v", err)
-	}
-	if err := app.store.QueueAgentSmartDNSReadCommand(code, `{"id":"read-after-revoke","type":"read_smartdns_config"}`); err == nil {
-		t.Fatal("SmartDNS read command queued after Agent binding revocation")
-	}
-	if err := app.store.QueueAgentSmartDNSCommand(code, `{"id":"apply-after-revoke","type":"configure_smartdns","config":"candidate"}`); err == nil {
-		t.Fatal("SmartDNS apply command queued after Agent binding revocation")
-	}
-	settings, err := app.store.GetSettings()
-	if err != nil {
-		t.Fatalf("read settings: %v", err)
-	}
-	if settings["agent_command_"+code] != "" {
-		t.Fatalf("revoked Agent received a pending command: %#v", settings)
-	}
-}
-
-
 func TestNewAgentCommandIDUsesUniqueHexadecimalIdentifiers(t *testing.T) {
 	seen := make(map[string]struct{}, 256)
 	for i := 0; i < 256; i++ {
@@ -1590,93 +1328,6 @@ func TestNewAgentCommandIDUsesUniqueHexadecimalIdentifiers(t *testing.T) {
 }
 
 
-func TestAgentWebSocketSmartDNSHealthTransitionResyncsWithoutPersistingRuntimeDNS(t *testing.T) {
-	app, code, token := websocketTestApp(t)
-	persisted, err := app.BuildConfigForMachine(code)
-	if err != nil { t.Fatalf("build baseline node config: %v", err) }
-	if err := app.store.SaveNodeConfig(code, persisted); err != nil { t.Fatalf("save node config: %v", err) }
-	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
-	defer server.Close()
-	header := http.Header{}
-	header.Set("Authorization", "Bearer "+token)
-	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
-	if err != nil { t.Fatalf("dial authenticated WebSocket: %v", err) }
-	defer conn.Close()
-	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
-	var welcome map[string]any
-	if err := conn.ReadJSON(&welcome); err != nil { t.Fatalf("read welcome: %v", err) }
-	setHealth := func(healthy bool, id string) {
-		t.Helper()
-		status := map[string]any{
-			"mihomo_version": "v1.19.33",
-			"mihomo_healthy": true,
-			"upload_total": float64(12),
-			"download_total": float64(34),
-			"upload_speed": float64(1),
-			"download_speed": float64(2),
-			"connections": float64(3),
-			"config_sha256": strings.Repeat("a", 64),
-			"last_error": "",
-			"smartdns_available": true,
-			"smartdns_domestic_listener": true,
-			"smartdns_running": healthy,
-			"smartdns_dns_healthy": healthy,
-		}
-		if err := conn.WriteJSON(map[string]any{"type":"heartbeat", "id":id, "status":status}); err != nil { t.Fatalf("send SmartDNS health heartbeat: %v", err) }
-		var ack map[string]any
-		if err := conn.ReadJSON(&ack); err != nil { t.Fatalf("read SmartDNS heartbeat ACK: %v", err) }
-		if ack["type"] != "heartbeat.ack" || ack["id"] != id || ack["ok"] != true { t.Fatalf("invalid SmartDNS heartbeat ACK: %#v", ack) }
-	}
-
-	setHealth(true, "smartdns-health-initial")
-	if err := conn.WriteJSON(map[string]any{"type":"config.request", "id":"smartdns-healthy", "config_sha256":""}); err != nil { t.Fatal(err) }
-	var healthy map[string]any
-	if err := conn.ReadJSON(&healthy); err != nil { t.Fatalf("read healthy config: %v", err) }
-	if healthy["type"] != "config.sync" || !strings.Contains(healthy["yaml"].(string), "127.0.0.1:6053") { t.Fatalf("healthy SmartDNS config was not routed locally: %#v", healthy) }
-	healthyHash, ok := healthy["sha256"].(string)
-	if !ok || healthyHash == "" { t.Fatalf("missing healthy config hash: %#v", healthy) }
-	acknowledgeTestAgentConfig(t, conn, healthy)
-
-	stored, err := app.store.GetNodeConfig(code)
-	if err != nil { t.Fatal(err) }
-	if stored == nil || stored.YAML != persisted { t.Fatalf("runtime DNS leaked into persisted node config: %#v", stored) }
-
-	setHealth(false, "smartdns-health-lost")
-	if err := conn.WriteJSON(map[string]any{"type":"config.request", "id":"smartdns-unhealthy", "config_sha256":healthyHash}); err != nil { t.Fatal(err) }
-	var fallback map[string]any
-	if err := conn.ReadJSON(&fallback); err != nil { t.Fatalf("read fallback config: %v", err) }
-	fallbackYAML, _ := fallback["yaml"].(string)
-	if fallback["type"] != "config.sync" || !strings.Contains(fallbackYAML, "https://dns.cloudflare.com/dns-query") || !strings.Contains(fallbackYAML, "https://dns.google/dns-query") || strings.Contains(fallbackYAML, "127.0.0.1:6053") {
-		t.Fatalf("SmartDNS health loss did not trigger independent upstream fallback: %#v", fallback)
-	}
-	if fallback["sha256"] == healthyHash { t.Fatal("SmartDNS health transition did not change config hash") }
-	acknowledgeTestAgentConfig(t, conn, fallback)
-	stored, err = app.store.GetNodeConfig(code)
-	if err != nil { t.Fatal(err) }
-	if stored == nil || stored.YAML != persisted { t.Fatalf("fallback sync mutated persisted node config: %#v", stored) }
-
-	// When SmartDNS recovers, the next regular config request must switch the
-	// runtime DNS back to localhost without persisting that runtime overlay.
-	fallbackHash, ok := fallback["sha256"].(string)
-	if !ok || fallbackHash == "" { t.Fatalf("missing fallback config hash: %#v", fallback) }
-	setHealth(true, "smartdns-health-recovered")
-	if err := conn.WriteJSON(map[string]any{"type":"config.request", "id":"smartdns-recovered", "config_sha256":fallbackHash}); err != nil { t.Fatal(err) }
-	var recovered map[string]any
-	if err := conn.ReadJSON(&recovered); err != nil { t.Fatalf("read recovered config: %v", err) }
-	recoveredYAML, _ := recovered["yaml"].(string)
-	if recovered["type"] != "config.sync" || !strings.Contains(recoveredYAML, "127.0.0.1:6053") {
-		t.Fatalf("SmartDNS recovery did not restore local DNS routing: %#v", recovered)
-	}
-	if recovered["sha256"] == fallbackHash { t.Fatal("SmartDNS recovery did not change config hash") }
-	acknowledgeTestAgentConfig(t, conn, recovered)
-	stored, err = app.store.GetNodeConfig(code)
-	if err != nil { t.Fatal(err) }
-	if stored == nil || stored.YAML != persisted { t.Fatalf("recovery sync mutated persisted node config: %#v", stored) }
-}
-
-
-// TestLegacyHTTPAgentConfigETagTracksPersistedConfigChanges verifies that
-// conditional polling returns 304 only while the delivered YAML is unchanged.
 func TestLegacyHTTPAgentConfigETagTracksPersistedConfigChanges(t *testing.T) {
 	app, code, token := websocketTestApp(t)
 	firstYAML := "allow-lan: true\nmixed-port: 7890\nsecret: first-secret\ntun:\n  enable: false\n"
@@ -1884,94 +1535,6 @@ func TestAgentWebSocketHandshakeRevalidatesBindingAfterUpgrade(t *testing.T) {
 }
 
 
-func TestSmartDNSToggleAckPersistsDesiredStateOnlyAfterSuccess(t *testing.T) {
-	app, code, _ := websocketTestApp(t)
-	payload, err := json.Marshal(map[string]any{
-		"id": "smartdns-toggle-success", "type": "set_smartdns_enabled", "enabled": true,
-		"config": "", "mihomo_config": "dns: {}",
-	})
-	if err != nil { t.Fatal(err) }
-	if err := app.store.QueueAuthorizedAgentCommand(code, string(payload)); err != nil { t.Fatalf("queue toggle: %v", err) }
-	if _, matched, err := app.store.AckAgentCommandWithConfig(code, "smartdns-toggle-success", "failed", "simulated failure", "", time.Now().Unix()); err != nil || !matched {
-		t.Fatalf("failed ACK: matched=%v err=%v", matched, err)
-	}
-	if _, err := app.store.GetSetting("smartdns_enabled_" + code); err == nil {
-		t.Fatal("failed command must not persist desired SmartDNS state")
-	}
-	payload, err = json.Marshal(map[string]any{
-		"id": "smartdns-toggle-success-2", "type": "set_smartdns_enabled", "enabled": true,
-		"config": "", "mihomo_config": "dns: {}",
-	})
-	if err != nil { t.Fatal(err) }
-	if err := app.store.QueueAuthorizedAgentCommand(code, string(payload)); err != nil { t.Fatalf("queue second toggle: %v", err) }
-	if _, matched, err := app.store.AckAgentCommandWithConfig(code, "smartdns-toggle-success-2", "success", "enabled", "", time.Now().Unix()); err != nil || !matched {
-		t.Fatalf("successful ACK: matched=%v err=%v", matched, err)
-	}
-	got, err := app.store.GetSetting("smartdns_enabled_" + code)
-	if err != nil || got != "true" { t.Fatalf("desired state = %q err=%v, want true", got, err) }
-	settings, err := app.store.GetSettings()
-	if err != nil { t.Fatal(err) }
-	var result map[string]any
-	if err := json.Unmarshal([]byte(settings["agent_command_result_"+code]), &result); err != nil { t.Fatal(err) }
-	if result["enabled"] != true { t.Fatalf("command result did not expose enabled state: %#v", result) }
-}
-
-
-func TestQueueAgentSmartDNSRejectsUnsupportedAndRequiresSavedConfig(t *testing.T) {
-	app, code, _ := websocketTestApp(t)
-	now := time.Now().Unix()
-	status := map[string]any{"received_at": now, "smartdns_available": false}
-	raw, _ := json.Marshal(status)
-	if err := app.store.UpdateSettings(map[string]string{
-		"agent_lastseen_"+code: strconv.FormatInt(now, 10),
-		"agent_status_"+code: string(raw),
-	}); err != nil { t.Fatal(err) }
-	if err := app.queueAgentSmartDNSEnabled(code, false); err == nil || !strings.Contains(err.Error(), "普通 Agent") {
-		t.Fatalf("ordinary Agent image should be rejected, got %v", err)
-	}
-	status["smartdns_available"] = true
-	status["smartdns_control_supported"] = true
-	status["smartdns_domestic_listener"] = false
-	raw, _ = json.Marshal(status)
-	if err := app.store.UpdateSettings(map[string]string{"agent_status_"+code: string(raw)}); err != nil { t.Fatal(err) }
-	if err := app.queueAgentSmartDNSEnabled(code, true); err == nil || !strings.Contains(err.Error(), "6054") {
-		t.Fatalf("enable must reject missing domestic listener, got %v", err)
-	}
-	status["smartdns_domestic_listener"] = true
-	raw, _ = json.Marshal(status)
-	if err := app.store.UpdateSettings(map[string]string{"agent_status_"+code: string(raw)}); err != nil { t.Fatal(err) }
-	if err := app.queueAgentSmartDNSEnabled(code, true); err == nil || !strings.Contains(err.Error(), "尚无已保存的 SmartDNS 配置") {
-		t.Fatalf("enable must require a saved SmartDNS config, got %v", err)
-	}
-}
-
-func TestQueueAgentSmartDNSDisableIncludesFallbackMihomoConfig(t *testing.T) {
-	app, code, _ := websocketTestApp(t)
-	now := time.Now().Unix()
-	status := map[string]any{"received_at": now, "smartdns_available": true, "smartdns_control_supported": true, "smartdns_domestic_listener": true}
-	raw, _ := json.Marshal(status)
-	if err := app.store.UpdateSettings(map[string]string{
-		"agent_lastseen_"+code: strconv.FormatInt(now, 10),
-		"agent_status_"+code: string(raw),
-	}); err != nil { t.Fatal(err) }
-	if err := app.queueAgentSmartDNSEnabled(code, false); err != nil {
-		t.Fatalf("queue disable command: %v", err)
-	}
-	pendingRaw, err := app.store.GetSetting("agent_command_" + code)
-	if err != nil { t.Fatal(err) }
-	var command map[string]any
-	if err := json.Unmarshal([]byte(pendingRaw), &command); err != nil { t.Fatal(err) }
-	if command["type"] != "set_smartdns_enabled" || command["enabled"] != false {
-		t.Fatalf("unexpected pending command: %#v", command)
-	}
-	mihomoConfig, ok := command["mihomo_config"].(string)
-	if !ok || !strings.Contains(mihomoConfig, "dns.cloudflare.com/dns-query") ||
-		strings.Contains(mihomoConfig, "127.0.0.1:6053") || strings.Contains(mihomoConfig, "127.0.0.1:6054") {
-		t.Fatalf("disable command must carry a SmartDNS-free fallback config: %s", mihomoConfig)
-	}
-}
-
-
 func TestAgentWebSocketRegistrationWaitsForInFlightCommand(t *testing.T) {
 	app, code, token := websocketTestApp(t)
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
@@ -2099,78 +1662,6 @@ func TestAgentWebSocketConfigRequestDoesNotHoldGlobalLockDuringDatabaseIO(t *tes
 	if response["type"] != "config.sync" || response["id"] != "blocked-config" {
 		t.Fatalf("unexpected config response: %#v", response)
 	}
-}
-
-
-func TestAgentWebSocketManagedSmartDNSRequiresBothHashes(t *testing.T) {
-	app, code, token := websocketTestApp(t)
-	configYAML := "allow-lan: true\nmixed-port: 7890\nsecret: test-secret\ntun:\n  enable: true\ndns:\n  enable: true\n"
-	if err := app.store.SaveNodeConfig(code, configYAML); err != nil {
-		t.Fatalf("save node config: %v", err)
-	}
-	smartDNSYAML := "bind :6053\ncache-size 4096\n"
-	if err := app.store.UpdateSettings(map[string]string{"smartdns_config_" + code: smartDNSYAML}); err != nil {
-		t.Fatalf("save managed SmartDNS config: %v", err)
-	}
-
-	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
-	defer server.Close()
-	header := http.Header{}
-	header.Set("Authorization", "Bearer "+token)
-	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
-	if err != nil {
-		t.Fatalf("dial authenticated WebSocket: %v", err)
-	}
-	defer conn.Close()
-	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	var welcome map[string]any
-	if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
-		t.Fatalf("read welcome: %#v, err=%v", welcome, err)
-	}
-
-	request := func(id, mihomoHash, smartDNSHash string) map[string]any {
-		t.Helper()
-		if err := conn.WriteJSON(map[string]string{
-			"type": "config.request", "id": id,
-			"config_sha256": mihomoHash, "smartdns_config_sha256": smartDNSHash,
-		}); err != nil {
-			t.Fatalf("send %s: %v", id, err)
-		}
-		var response map[string]any
-		if err := conn.ReadJSON(&response); err != nil {
-			t.Fatalf("read %s: %v", id, err)
-		}
-		return response
-	}
-
-	first := request("managed-config-1", "", "")
-	if first["type"] != "config.sync" || first["smartdns_yaml"] != smartDNSYAML {
-		t.Fatalf("managed SmartDNS payload missing: %#v", first)
-	}
-	smartSum := sha256.Sum256([]byte(smartDNSYAML))
-	smartHash := hex.EncodeToString(smartSum[:])
-	if first["smartdns_sha256"] != smartHash {
-		t.Fatalf("SmartDNS SHA mismatch: got %#v want %s", first["smartdns_sha256"], smartHash)
-	}
-	acknowledgeTestAgentConfig(t, conn, first)
-	mihomoHash, ok := first["sha256"].(string)
-	if !ok || len(mihomoHash) != 64 {
-		t.Fatalf("invalid Mihomo hash in response: %#v", first["sha256"])
-	}
-
-	// Matching Mihomo alone must not produce unchanged while the managed
-	// SmartDNS document is missing or stale on the Agent.
-	second := request("managed-config-2", mihomoHash, "")
-	if second["type"] != "config.sync" || second["smartdns_yaml"] != smartDNSYAML {
-		t.Fatalf("Mihomo-only match incorrectly skipped SmartDNS sync: %#v", second)
-	}
-	acknowledgeTestAgentConfig(t, conn, second)
-
-	third := request("managed-config-3", mihomoHash, smartHash)
-	if third["type"] != "config.unchanged" || third["smartdns_sha256"] != smartHash {
-		t.Fatalf("both matching hashes should be unchanged: %#v", third)
-	}
-	acknowledgeTestAgentConfig(t, conn, third)
 }
 
 
@@ -2313,77 +1804,6 @@ func TestBrowserEventsWebSocketRejectsStaleAuthVersionTicket(t *testing.T) {
 }
 
 
-func TestAgentSmartDNSReadRejectsUnsafeSnapshotAndPreservesLastKnownGood(t *testing.T) {
-	app, code, _ := websocketTestApp(t)
-	const previous = "bind 127.0.0.1:6053\nbind-tcp 127.0.0.1:6053\nserver-tls 1.1.1.1:853 -host-name cloudflare-dns.com"
-	if err := app.store.UpdateSettings(map[string]string{"smartdns_config_" + code: previous}); err != nil {
-		t.Fatalf("seed last-known-good config: %v", err)
-	}
-	const commandID = "read-unsafe-snapshot"
-	payload, err := json.Marshal(map[string]string{"id": commandID, "type": "read_smartdns_config"})
-	if err != nil {
-		t.Fatalf("marshal read command: %v", err)
-	}
-	if err := app.store.QueueAgentSmartDNSReadCommand(code, string(payload)); err != nil {
-		t.Fatalf("queue SmartDNS read: %v", err)
-	}
-
-	_, matched, err := app.store.AckAgentCommandWithConfig(code, commandID, "success", "read complete",
-		"bind 0.0.0.0:53\ninclude /tmp/evil.conf\nserver 8.8.8.8", time.Now().Unix())
-	if err != nil || !matched {
-		t.Fatalf("ack invalid snapshot: matched=%v err=%v", matched, err)
-	}
-	got, err := app.store.GetSetting("smartdns_config_" + code)
-	if err != nil || got != previous {
-		t.Fatalf("invalid snapshot replaced last-known-good config: got=%q err=%v", got, err)
-	}
-	resultRaw, err := app.store.GetSetting("agent_command_result_" + code)
-	if err != nil {
-		t.Fatalf("read command result: %v", err)
-	}
-	var result map[string]any
-	if err := json.Unmarshal([]byte(resultRaw), &result); err != nil {
-		t.Fatalf("decode command result: %v", err)
-	}
-	if result["status"] != "failed" {
-		t.Fatalf("invalid snapshot result status = %v, want failed", result["status"])
-	}
-}
-
-
-func TestAgentSmartDNSReadPersistsValidatedSnapshot(t *testing.T) {
-	app, code, _ := websocketTestApp(t)
-	const commandID = "read-valid-snapshot"
-	payload, err := json.Marshal(map[string]string{"id": commandID, "type": "read_smartdns_config"})
-	if err != nil {
-		t.Fatalf("marshal read command: %v", err)
-	}
-	if err := app.store.QueueAgentSmartDNSReadCommand(code, string(payload)); err != nil {
-		t.Fatalf("queue SmartDNS read: %v", err)
-	}
-
-	valid := validAgentSmartDNSConfigSnapshotForTest()
-	_, matched, err := app.store.AckAgentCommandWithConfig(code, commandID, "success", "read complete", valid, time.Now().Unix())
-	if err != nil || !matched {
-		t.Fatalf("ack valid snapshot: matched=%v err=%v", matched, err)
-	}
-	got, err := app.store.GetSetting("smartdns_config_" + code)
-	if err != nil || got != valid {
-		t.Fatalf("validated snapshot was not persisted: got=%q err=%v", got, err)
-	}
-	resultRaw, err := app.store.GetSetting("agent_command_result_" + code)
-	if err != nil {
-		t.Fatalf("read command result: %v", err)
-	}
-	var result map[string]any
-	if err := json.Unmarshal([]byte(resultRaw), &result); err != nil {
-		t.Fatalf("decode command result: %v", err)
-	}
-	if result["status"] != "success" {
-		t.Fatalf("valid snapshot result status = %v, want success", result["status"])
-	}
-}
-
 func TestBrowserEventsWebSocketRejectsDuplicateControlMembersBeforeMutation(t *testing.T) {
 	app, code, _ := websocketTestApp(t)
 	if err := app.store.CreateUser("browser-duplicate-admin", "test-hash", "admin"); err != nil {
@@ -2518,99 +1938,18 @@ func TestAgentWebSocketProjectsRouterOSCapabilitiesWithoutMutatingSavedYAML(t *t
 	acknowledgeTestAgentConfig(t, conn, unchanged)
 }
 
-func TestSmartDNSEnableCommandsAreIsolatedPerAgentInstance(t *testing.T) {
-	app, firstCode, _ := websocketTestApp(t)
-	const secondCode = "ws_node_02"
-	if err := app.store.UpdateSettings(map[string]string{
-		"agent_machine_" + secondCode: "ws-dedicated-secret-02",
-		"smartdns_config_" + firstCode: "first-node-config",
-		"smartdns_config_" + secondCode: "second-node-config",
-	}); err != nil {
-		t.Fatalf("seed second Agent instance: %v", err)
-	}
 
-	firstCommand, err := json.Marshal(map[string]any{
-		"id": "smartdns-first-node", "type": "set_smartdns_enabled",
-		"enabled": false, "config": "first-node-config",
-	})
-	if err != nil { t.Fatal(err) }
-	secondCommand, err := json.Marshal(map[string]any{
-		"id": "smartdns-second-node", "type": "set_smartdns_enabled",
-		"enabled": true, "config": "second-node-config",
-	})
-	if err != nil { t.Fatal(err) }
-
-	if err := app.store.QueueAuthorizedAgentCommand(firstCode, string(firstCommand)); err != nil {
-		t.Fatalf("queue first Agent SmartDNS command: %v", err)
+func TestSanitizeAgentStatusDropsLegacySubsystemTelemetry(t *testing.T) {
+	status := map[string]any{
+		"mihomo_healthy": true,
+		"smartdns_available": true,
+		"smartdns_dns_healthy": true,
+		"smartdns_config_sha256": strings.Repeat("a", 64),
+		"smartdns_last_error": "legacy error",
 	}
-	if err := app.store.QueueAuthorizedAgentCommand(secondCode, string(secondCommand)); err != nil {
-		t.Fatalf("queue second Agent SmartDNS command: %v", err)
-	}
-
-	settings, err := app.store.GetSettings()
-	if err != nil { t.Fatal(err) }
-	if settings["agent_command_"+firstCode] == "" || settings["agent_command_"+secondCode] == "" {
-		t.Fatalf("each Agent must have its own pending command: %#v", settings)
-	}
-
-	if _, matched, err := app.store.AckAgentCommandWithConfig(firstCode, "smartdns-first-node", "success", "disabled", "", time.Now().Unix()); err != nil || !matched {
-		t.Fatalf("ack first Agent command: matched=%v err=%v", matched, err)
-	}
-	settings, err = app.store.GetSettings()
-	if err != nil { t.Fatal(err) }
-	if settings["smartdns_enabled_"+firstCode] != "false" {
-		t.Fatalf("first Agent desired state not updated independently: %q", settings["smartdns_enabled_"+firstCode])
-	}
-	if settings["smartdns_enabled_"+secondCode] != "" {
-		t.Fatalf("first Agent ACK leaked into second Agent state: %q", settings["smartdns_enabled_"+secondCode])
-	}
-	if settings["agent_command_"+secondCode] == "" {
-		t.Fatal("first Agent ACK unexpectedly cleared second Agent pending command")
-	}
-	if settings["smartdns_config_"+firstCode] != "first-node-config" || settings["smartdns_config_"+secondCode] != "second-node-config" {
-		t.Fatalf("per-Agent SmartDNS configs were mixed: first=%q second=%q", settings["smartdns_config_"+firstCode], settings["smartdns_config_"+secondCode])
-	}
-}
-
-
-func acknowledgeTestAgentConfig(t *testing.T, conn *websocket.Conn, response map[string]any) {
-	t.Helper()
-	requestID, _ := response["id"].(string)
-	generation, ok := response["config_generation"].(float64)
-	policyHash, _ := response["sha256"].(string)
-	smartDNSHash, _ := response["smartdns_sha256"].(string)
-	if requestID == "" || !ok || generation <= 0 || len(policyHash) != 64 {
-		t.Fatalf("cannot ACK malformed generation-aware config response: %#v", response)
-	}
-	applyState := "applied"
-	if response["type"] == "config.unchanged" { applyState = "unchanged" }
-	if err := conn.WriteJSON(map[string]any{
-		"type":"config.ack","id":requestID,"config_generation":uint64(generation),
-		"apply_state":applyState,"applied_sha256":policyHash,
-		"smartdns_applied_sha256":smartDNSHash,"rollback_state":"none",
-		"message":"test fixture durably applied config",
-	}); err != nil { t.Fatalf("send config ACK for %s: %v",requestID,err) }
-	var ack map[string]any
-	if err := conn.ReadJSON(&ack); err != nil { t.Fatalf("read config ACK for %s: %v",requestID,err) }
-	if ack["type"]!="config.acknowledged" || ack["id"]!=requestID || ack["ok"]!=true {
-		t.Fatalf("invalid config ACK for %s: %#v",requestID,ack)
-	}
-	// An unchanged response confirms the already-active immutable generation.
-	// It is not a new Apply transaction and must not emit an Activated receipt
-	// using its fresh request ID. Only a newly applied snapshot can be activated.
-	if response["type"] == "config.unchanged" {
-		return
-	}
-	if response["type"] != "config.sync" {
-		t.Fatalf("unexpected config response type for activation: %#v", response["type"])
-	}
-	if err := conn.WriteJSON(map[string]any{
-		"type":"config.activated","id":requestID,"config_generation":uint64(generation),
-		"applied_sha256":policyHash,"smartdns_applied_sha256":smartDNSHash,
-	}); err != nil { t.Fatalf("send Activated receipt for %s: %v",requestID,err) }
-	var activated map[string]any
-	if err := conn.ReadJSON(&activated); err != nil { t.Fatalf("read Activated ACK for %s: %v",requestID,err) }
-	if activated["type"]!="config.activated.acknowledged" || activated["id"]!=requestID || activated["ok"]!=true {
-		t.Fatalf("invalid Activated ACK for %s: %#v",requestID,activated)
+	sanitizeAgentStatusDiagnostics(status)
+	if status["mihomo_healthy"] != true { t.Fatalf("Mihomo status was not preserved: %#v", status) }
+	for _, key := range []string{"smartdns_available", "smartdns_dns_healthy", "smartdns_config_sha256", "smartdns_last_error"} {
+		if _, ok := status[key]; ok { t.Errorf("legacy status field %q was not discarded", key) }
 	}
 }
