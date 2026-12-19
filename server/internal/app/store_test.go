@@ -632,8 +632,8 @@ func TestPostgresMigrationRunnerIsIdempotent(t *testing.T) {
 	if err := store.db.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil {
 		t.Fatalf("count applied migrations: %v", err)
 	}
-	if applied != 11 {
-		t.Fatalf("applied migration count=%d, want 11", applied)
+	if applied != 12 {
+		t.Fatalf("applied migration count=%d, want 12"
 	}
 }
 
@@ -650,23 +650,21 @@ func TestActivateAgentApplyRequiresExactAcknowledgedSnapshotAndIsIdempotent(t *t
 		t.Fatalf("complete Agent registration for activation fixture: %v", err)
 	}
 	policyHash := strings.Repeat("a", 64)
-	smartDNSHash := strings.Repeat("b", 64)
 	_, err = store.db.Exec(`
 		INSERT INTO agent_apply_transactions(
-			agent_id,generation,request_id,policy_yaml,policy_sha256,protocol_version,
-			smartdns_yaml,smartdns_sha256,ingress_contract,apply_state,
-			applied_sha256,applied_smartdns_sha256,activation_state
-		) VALUES($1::uuid,1,$2,$3,$4,2,$5,$6,'{}'::jsonb,'acknowledged',$4,$6,'pending')
-	`, agentID, "request-1", "proxies: []", policyHash, "bind 127.0.0.1:6053", smartDNSHash)
+			agent_id,generation,request_id,policy_yaml,policy_sha256,apply_state,
+			applied_sha256,activation_state
+		) VALUES($1::uuid,1,$2,$3,$4,'acknowledged',$4,'pending')
+	`, agentID, "request-1", "proxies: []", policyHash)
 	if err != nil { t.Fatalf("insert acknowledged transaction: %v", err) }
 
-	if err := store.ActivateAgentApply(ctx,machineCode,"wrong-request",1,policyHash,smartDNSHash); err == nil {
+	if err := store.ActivateAgentApply(ctx,machineCode,"wrong-request",1,policyHash); err == nil {
 		t.Fatal("activation receipt with wrong request ID was accepted")
 	}
-	if err := store.ActivateAgentApply(ctx,machineCode,"request-1",1,policyHash,smartDNSHash); err != nil {
+	if err := store.ActivateAgentApply(ctx,machineCode,"request-1",1,policyHash); err != nil {
 		t.Fatalf("activate exact acknowledged snapshot: %v",err)
 	}
-	if err := store.ActivateAgentApply(ctx,machineCode,"request-1",1,policyHash,smartDNSHash); err != nil {
+	if err := store.ActivateAgentApply(ctx,machineCode,"request-1",1,policyHash); err != nil {
 		t.Fatalf("exact duplicate activation receipt should be idempotent: %v",err)
 	}
 	var state, activationHash string
@@ -741,23 +739,3 @@ func TestMigrateRejectsChangedAppliedMigrationChecksum(t *testing.T) {
 }
 
 
-func TestAgentApplyProtocolVersion(t *testing.T) {
-	tests := []struct {
-		name               string
-		smartDNSYAML       string
-		ingressContractJSON string
-		want               int
-	}{
-		{name: "Mihomo only", smartDNSYAML: "", ingressContractJSON: "{}", want: 2},
-		{name: "empty ingress is Mihomo only", smartDNSYAML: "  ", ingressContractJSON: " { } ", want: 2},
-		{name: "legacy SmartDNS payload is not a protocol selector", smartDNSYAML: "server 1.1.1.1", ingressContractJSON: "{}", want: 2},
-		{name: "legacy ingress contract is not a protocol selector", smartDNSYAML: "", ingressContractJSON: `{"ipv4_address":"192.0.2.1"}`, want: 2},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := agentApplyProtocolVersion(tt.smartDNSYAML, tt.ingressContractJSON); got != tt.want {
-				t.Fatalf("agentApplyProtocolVersion() = %d, want %d", got, tt.want)
-			}
-		})
-	}
-}

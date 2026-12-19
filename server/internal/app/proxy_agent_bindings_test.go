@@ -232,7 +232,7 @@ func TestProxyAgentGrantRequiresCompletedRegistration(t *testing.T) {
 	if err := store.ReplaceProxyAgentBindingsBatch([]int64{proxy.ID}, []string{code}); err == nil {
 		t.Fatal("preallocated-only identity unexpectedly received batch proxy authorization")
 	}
-	if _, err := store.PrepareAgentApplySnapshot(context.Background(), code, "unregistered-apply", "mixed-port: 7890\n", "", "{}"); err == nil {
+	if _, err := store.PrepareAgentApplySnapshot(context.Background(), code, "unregistered-apply", "mixed-port: 7890\n"); err == nil {
 		t.Fatal("unregistered Agent unexpectedly received an Apply snapshot")
 	}
 
@@ -245,15 +245,15 @@ func TestProxyAgentGrantRequiresCompletedRegistration(t *testing.T) {
 	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{code}); err != nil {
 		t.Fatalf("registered Agent was not eligible for proxy authorization: %v", err)
 	}
-	active, err := store.PrepareAgentApplySnapshot(context.Background(), code, "revoke-active-apply", "mixed-port: 7888\n", "", "{}")
+	active, err := store.PrepareAgentApplySnapshot(context.Background(), code, "revoke-active-apply", "mixed-port: 7888\n")
 	if err != nil || active == nil { t.Fatalf("prepare active snapshot before revoke: active=%+v err=%v", active, err) }
-	if err := store.AckAgentApply(context.Background(), code, active.RequestID, active.Generation, "applied", active.SHA256, "", "none", "active before revoke"); err != nil {
+	if err := store.AckAgentApply(context.Background(), code, active.RequestID, active.Generation, "applied", active.SHA256, "none", "active before revoke"); err != nil {
 		t.Fatalf("ACK active snapshot before revoke: %v", err)
 	}
-	if err := store.ActivateAgentApply(context.Background(), code, active.RequestID, active.Generation, active.SHA256, ""); err != nil {
+	if err := store.ActivateAgentApply(context.Background(), code, active.RequestID, active.Generation, active.SHA256); err != nil {
 		t.Fatalf("activate snapshot before revoke: %v", err)
 	}
-	pending, err := store.PrepareAgentApplySnapshot(context.Background(), code, "revoke-pending-apply", "mixed-port: 7890\n", "", "{}")
+	pending, err := store.PrepareAgentApplySnapshot(context.Background(), code, "revoke-pending-apply", "mixed-port: 7890\n")
 	if err != nil || pending == nil {
 		t.Fatalf("prepare pending snapshot before revoke: pending=%+v err=%v", pending, err)
 	}
@@ -288,7 +288,7 @@ func TestProxyAgentGrantRequiresCompletedRegistration(t *testing.T) {
 	if stale, err := store.AgentApplyTransactionByRequestID(context.Background(), code, "revoke-active-apply"); err != nil || stale != nil {
 		t.Fatalf("previous registration's transaction remained visible to the new registration: stale=%+v err=%v", stale, err)
 	}
-	next, err := store.PrepareAgentApplySnapshot(context.Background(), code, "post-reregister-apply", "mixed-port: 7892\n", "", "{}")
+	next, err := store.PrepareAgentApplySnapshot(context.Background(), code, "post-reregister-apply", "mixed-port: 7892\n")
 	if err != nil || next == nil || next.Generation <= pending.Generation {
 		t.Fatalf("new registration could not create a fresh generation: next=%+v err=%v", next, err)
 	}
@@ -309,18 +309,18 @@ func TestAgentApplyWaitsForActivatedReceiptBeforeNextGeneration(t *testing.T) {
 	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", code); err != nil {
 		t.Fatalf("mark Agent registration complete: %v", err)
 	}
-	first, err := store.PrepareAgentApplySnapshot(context.Background(), code, "activation-gate-generation-1", "mixed-port: 7890\n", "", "{}")
+	first, err := store.PrepareAgentApplySnapshot(context.Background(), code, "activation-gate-generation-1", "mixed-port: 7890\n")
 	if err != nil { t.Fatalf("prepare first generation: %v", err) }
-	if err := store.AckAgentApply(context.Background(), code, first.RequestID, first.Generation, "applied", first.SHA256, "", "none", "test applied"); err != nil {
+	if err := store.AckAgentApply(context.Background(), code, first.RequestID, first.Generation, "applied", first.SHA256, "none", "test applied"); err != nil {
 		t.Fatalf("persist first generation ACK: %v", err)
 	}
-	if _, err := store.PrepareAgentApplySnapshot(context.Background(), code, "activation-gate-generation-2", "mixed-port: 7891\n", "", "{}"); err == nil {
+	if _, err := store.PrepareAgentApplySnapshot(context.Background(), code, "activation-gate-generation-2", "mixed-port: 7891\n"); err == nil {
 		t.Fatal("next Apply generation was created before the first generation Activated receipt")
 	}
-	if err := store.ActivateAgentApply(context.Background(), code, first.RequestID, first.Generation, first.SHA256, ""); err != nil {
+	if err := store.ActivateAgentApply(context.Background(), code, first.RequestID, first.Generation, first.SHA256); err != nil {
 		t.Fatalf("persist first generation Activated receipt: %v", err)
 	}
-	second, err := store.PrepareAgentApplySnapshot(context.Background(), code, "activation-gate-generation-2", "mixed-port: 7891\n", "", "{}")
+	second, err := store.PrepareAgentApplySnapshot(context.Background(), code, "activation-gate-generation-2", "mixed-port: 7891\n")
 	if err != nil { t.Fatalf("prepare next generation after activation: %v", err) }
 	if second.Generation != first.Generation+1 {
 		t.Fatalf("generation sequence = first %d, second %d; want strict next generation", first.Generation, second.Generation)

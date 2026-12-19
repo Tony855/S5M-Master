@@ -30,7 +30,7 @@ func TestPrepareAgentApplySnapshotRequiresCompletedRegistration(t *testing.T) {
 
 	// A preallocated credential and stable identity are not proof of completed
 	// registration. The rejected request must not persist an Apply transaction.
-	if _, err := store.PrepareAgentApplySnapshot(ctx, machineCode, "request-before-registration", "proxies: []\n", "", "{}"); err == nil ||
+	if _, err := store.PrepareAgentApplySnapshot(ctx, machineCode, "request-before-registration", "proxies: []\n"); err == nil ||
 		!strings.Contains(err.Error(), "尚未完成注册") {
 		t.Fatalf("unregistered Agent was not rejected: %v", err)
 	}
@@ -51,7 +51,7 @@ func TestPrepareAgentApplySnapshotRequiresCompletedRegistration(t *testing.T) {
 	); err != nil {
 		t.Fatalf("mark completed registration: %v", err)
 	}
-	if _, err := store.PrepareAgentApplySnapshot(ctx, machineCode, "request-after-registration", "proxies: []\n", "", "{}"); err != nil {
+	if _, err := store.PrepareAgentApplySnapshot(ctx, machineCode, "request-after-registration", "proxies: []\n"); err != nil {
 		t.Fatalf("registered Agent could not prepare Apply snapshot: %v", err)
 	}
 }

@@ -14,7 +14,7 @@ import (
 func TestAgentWebSocketDurablyAcknowledgesApplyBeforeReply(t *testing.T) {
 	app, machineCode, token := websocketTestApp(t)
 	ctx := context.Background()
-	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "ws-apply-request", "mixed-port: 7890\n", "", "{}")
+	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "ws-apply-request", "mixed-port: 7890\n")
 	if err != nil { t.Fatal(err) }
 
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
@@ -31,7 +31,7 @@ func TestAgentWebSocketDurablyAcknowledgesApplyBeforeReply(t *testing.T) {
 	message := map[string]any{
 		"type":"config.ack", "id":snapshot.RequestID,
 		"config_generation":snapshot.Generation, "apply_state":"applied",
-		"applied_sha256":snapshot.SHA256, "smartdns_applied_sha256":"",
+		"applied_sha256":snapshot.SHA256, 
 		"rollback_state":"none", "message":"runtime transaction applied",
 	}
 	if err := conn.WriteJSON(message); err != nil { t.Fatalf("send Apply ACK: %v", err) }
@@ -69,7 +69,7 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 	}
 	request := func(conn *websocket.Conn, id, hash string) map[string]any {
 		t.Helper()
-		if err:=conn.WriteJSON(map[string]string{"type":"config.request","id":id,"config_sha256":hash,"smartdns_config_sha256":""});err!=nil{t.Fatalf("request config: %v",err)}
+		if err:=conn.WriteJSON(map[string]string{"type":"config.request","id":id,"config_sha256":hash});err!=nil{t.Fatalf("request config: %v",err)}
 		var response map[string]any
 		if err:=conn.ReadJSON(&response);err!=nil{t.Fatalf("read config response: %v",err)}
 		return response
@@ -93,7 +93,7 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 	}
 	if err:=conn.WriteJSON(map[string]any{
 		"type":"config.ack","id":"stable-pending-request","config_generation":uint64(1),
-		"apply_state":"applied","applied_sha256":firstHash,"smartdns_applied_sha256":"",
+		"apply_state":"applied","applied_sha256":firstHash,
 		"rollback_state":"none","message":"applied",
 	});err!=nil{conn.Close();t.Fatal(err)}
 	conn.Close() // Simulate loss of the ACK response after Master committed it.
@@ -106,7 +106,7 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 	}
 	// The lost-ACK recovery path is not complete until the separate
 	// post-readiness Activated receipt is durably acknowledged.
-	if err:=conn.WriteJSON(map[string]any{"type":"config.activated","id":"stable-pending-request","config_generation":uint64(1),"applied_sha256":firstHash,"smartdns_applied_sha256":""});err!=nil{conn.Close();t.Fatal(err)}
+	if err:=conn.WriteJSON(map[string]any{"type":"config.activated","id":"stable-pending-request","config_generation":uint64(1),"applied_sha256":firstHash});err!=nil{conn.Close();t.Fatal(err)}
 	var activated map[string]any
 	if err:=conn.ReadJSON(&activated);err!=nil{conn.Close();t.Fatal(err)}
 	if activated["type"]!="config.activated.acknowledged"||activated["id"]!="stable-pending-request"||activated["ok"]!=true{conn.Close();t.Fatalf("exact Activated receipt was not acknowledged: %#v",activated)}
@@ -116,7 +116,7 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 	}
 	if err:=conn.WriteJSON(map[string]any{
 		"type":"config.ack","id":"fresh-unchanged-request","config_generation":uint64(1),
-		"apply_state":"unchanged","applied_sha256":firstHash,"smartdns_applied_sha256":"",
+		"apply_state":"unchanged","applied_sha256":firstHash,
 		"rollback_state":"none","message":"unchanged",
 	});err!=nil{conn.Close();t.Fatal(err)}
 	var unchangedAck map[string]any
@@ -134,7 +134,7 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 	}
 	if err:=conn.WriteJSON(map[string]any{
 		"type":"config.ack","id":"failed-apply-request","config_generation":uint64(2),
-		"apply_state":"failed","applied_sha256":"","smartdns_applied_sha256":"",
+		"apply_state":"failed","applied_sha256":"",
 		"rollback_state":"succeeded","message":"candidate rejected and rollback verified",
 	});err!=nil{conn.Close();t.Fatal(err)}
 	conn.Close() // Simulate the failed ACK response being lost after durable commit.
@@ -157,7 +157,7 @@ func TestAgentWebSocketBlocksApplyUntilPolicyReviewIsCleared(t *testing.T) {
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(3*time.Second))
 	var welcome map[string]any;if err:=conn.ReadJSON(&welcome);err!=nil{t.Fatal(err)}
-	if err:=conn.WriteJSON(map[string]string{"type":"config.request","id":"blocked-policy-review","config_sha256":"","smartdns_config_sha256":""});err!=nil{t.Fatal(err)}
+	if err:=conn.WriteJSON(map[string]string{"type":"config.request","id":"blocked-policy-review","config_sha256":""});err!=nil{t.Fatal(err)}
 	var response map[string]any;if err:=conn.ReadJSON(&response);err!=nil{t.Fatal(err)}
 	message,_:=response["message"].(string)
 	if response["type"]!="error"||!strings.Contains(message,"必须先由管理员复核"){t.Fatalf("stale policy must be blocked before Apply: %#v",response)}
@@ -173,7 +173,7 @@ func TestAgentWebSocketKeepsBootstrapUntilInitialPolicyIsSaved(t *testing.T) {
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(3*time.Second))
 	var welcome map[string]any;if err:=conn.ReadJSON(&welcome);err!=nil{t.Fatal(err)}
-	if err:=conn.WriteJSON(map[string]string{"type":"config.request","id":"bootstrap-no-policy","config_sha256":"","smartdns_config_sha256":""});err!=nil{t.Fatal(err)}
+	if err:=conn.WriteJSON(map[string]string{"type":"config.request","id":"bootstrap-no-policy","config_sha256":""});err!=nil{t.Fatal(err)}
 	var response map[string]any;if err:=conn.ReadJSON(&response);err!=nil{t.Fatal(err)}
 	message,_:=response["message"].(string)
 	if response["type"]!="error"||!strings.Contains(message,"保持 Bootstrap Direct"){t.Fatalf("Agent without approved policy must remain Bootstrap Direct: %#v",response)}

@@ -1253,11 +1253,11 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 	pending,err:=a.store.PendingAgentApplySnapshot(ctx,machineCode);if err!=nil{return err}
 	if pending==nil{terminal,e:=a.store.AgentApplyTransactionByRequestID(ctx,machineCode,requestID);if e!=nil{return e};if terminal!=nil&&(terminal.State=="acknowledged"||terminal.State=="failed"){resp:=map[string]any{"type":"config.acknowledged","id":requestID,"config_generation":terminal.Generation,"ok":true,"sha256":terminal.SHA256,"applied_sha256":terminal.AppliedSHA256,"apply_state":terminal.State,"rollback_state":terminal.RollbackState,"message":terminal.Message};if terminal.State=="failed"{resp["type"]="config.failed";resp["ok"]=false};return writeAgentWSJSON(conn,machineCode,resp)}}
 	var snapshot *AgentApplySnapshot
-	if pending!=nil{if pending.RequestID!=requestID{return fmt.Errorf("Agent 存在未完成 generation=%d 的 Apply；当前 request ID 不匹配，拒绝覆盖",pending.Generation)};snapshot=pending}else{active,e:=a.store.LatestAcknowledgedAgentApplySnapshot(ctx,machineCode);if e!=nil{return e};if active!=nil&&active.ProtocolVersion>=2&&clientHash==active.SHA256&&hash==active.SHA256{return writeAgentWSJSON(conn,machineCode,map[string]any{"type":"config.unchanged","id":requestID,"sha256":active.SHA256,"config_generation":active.Generation})};snapshot,err=a.store.PrepareAgentApplySnapshot(ctx,machineCode,requestID,yml,"","{}");if err!=nil{return err}}
+	if pending!=nil{if pending.RequestID!=requestID{return fmt.Errorf("Agent 存在未完成 generation=%d 的 Apply；当前 request ID 不匹配，拒绝覆盖",pending.Generation)};snapshot=pending}else{active,e:=a.store.LatestAcknowledgedAgentApplySnapshot(ctx,machineCode);if e!=nil{return e};if active!=nil&&clientHash==active.SHA256&&hash==active.SHA256{return writeAgentWSJSON(conn,machineCode,map[string]any{"type":"config.unchanged","id":requestID,"sha256":active.SHA256,"config_generation":active.Generation})};snapshot,err=a.store.PrepareAgentApplySnapshot(ctx,machineCode,requestID,yml);if err!=nil{return err}}
 	payload:=map[string]any{"type":"config.sync","id":snapshot.RequestID,"config_generation":snapshot.Generation,"sha256":snapshot.SHA256,"yaml":snapshot.YAML}
 	
 	if err:=writeAgentWSJSON(conn,machineCode,payload);err!=nil{return fmt.Errorf("发送配置失败: %w",err)}
-	fmt.Printf("agent_ws: config delivered machine_code=%q request_id=%q generation=%d protocol_version=%d bytes=%d sha256=%s\n",machineCode,requestID,snapshot.Generation,snapshot.ProtocolVersion,len(snapshot.YAML),snapshot.SHA256);return nil
+	fmt.Printf("agent_ws: config delivered machine_code=%q request_id=%q generation=%d bytes=%d sha256=%s\n",machineCode,requestID,snapshot.Generation,len(snapshot.YAML),snapshot.SHA256);return nil
 }
 
 // ackAgentWSApply binds the receipt to the authenticated WebSocket machine identity.
@@ -1269,7 +1269,7 @@ func (a *App) ackAgentWSApply(machineCode string, msg agentWSMessage) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := a.store.AckAgentApply(ctx, machineCode, msg.ID, msg.ConfigGeneration,
-		msg.ApplyState, msg.AppliedSHA256, "",
+		msg.ApplyState, msg.AppliedSHA256,
 		msg.RollbackState, message); err != nil {
 		return fmt.Errorf("持久化 Agent Apply ACK 失败: %w", err)
 	}
@@ -1287,7 +1287,7 @@ func (a *App) ackAgentWSActivated(machineCode string, msg agentWSMessage) error 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := a.store.ActivateAgentApply(ctx, machineCode, msg.ID, msg.ConfigGeneration,
-		msg.AppliedSHA256, ""); err != nil {
+		msg.AppliedSHA256); err != nil {
 		return fmt.Errorf("持久化 Agent Activated receipt 失败: %w", err)
 	}
 	a.publishBrowserEvent(map[string]any{
