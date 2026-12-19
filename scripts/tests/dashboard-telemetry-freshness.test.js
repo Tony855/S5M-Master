@@ -33,8 +33,12 @@ assert.match(source, /if \(eventAtMs < previousAtMs[\s\S]*previous\.lastCommandS
 assert.match(source, /lastCommandAtMs: eventAtMs/,
   'dashboard retains millisecond server event ordering metadata');
 const websocketSource = fs.readFileSync('server/internal/app/agent_websocket.go', 'utf8');
-assert.equal((websocketSource.match(/"at_ms": now\.UnixMilli\(\)/g) || []).length >= 3, true,
-  'queued and completed command events must include millisecond server timestamps');
+assert.match(websocketSource, /"type": "agent\.command\.queued"[^
+]*"at_ms": now\.UnixMilli\(\)/,
+  'queued command events must include millisecond server timestamps');
+assert.match(websocketSource, /"type": "agent\.command\.updated"[^
+]*"at_ms": now\.UnixMilli\(\)/,
+  'completed command events must include millisecond server timestamps');
 
 
 const telemetryHelper = source.match(/const normalizeTelemetryFields = \(status, receivedAt\) => \{[\s\S]*?\n    \};/);
