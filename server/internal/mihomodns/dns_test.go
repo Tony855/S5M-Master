@@ -77,7 +77,7 @@ func TestApplyNativeMihomoDNSFailsClosedWithoutAuthorizedProxy(t *testing.T) {
   fallback:
     - https://dns.cloudflare.com/dns-query
 `
-	got, err := applyNativeMihomoDNS(input, false, true)
+	got, err := Apply(input, false, true)
 	if err != nil {
 		t.Fatalf("Apply without proxy: %v", err)
 	}
@@ -98,7 +98,7 @@ func TestApplyNativeMihomoDNSFailsClosedWithoutAuthorizedProxy(t *testing.T) {
 }
 
 func TestApplyNativeMihomoDNSCreatesMissingDNSSection(t *testing.T) {
-	got, err := applyNativeMihomoDNS("mixed-port: 7890\n", false, true)
+	got, err := Apply("mixed-port: 7890\n", false, true)
 	if err != nil { t.Fatalf("apply native DNS to config without dns section: %v", err) }
 	if !strings.Contains(got, "rcode://refused") { t.Fatalf("missing DNS section was not initialized fail-closed:\n%s", got) }
 }
