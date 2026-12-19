@@ -4,10 +4,10 @@
 
 ## 1. 部署边界与拓扑
 
-本仓库同时包含主控源码和 Agent 镜像构建定义，但二者是**独立部署单元**：
+本仓库只包含主控控制平面；Agent 是独立部署单元：
 
 - **S5M-Server 主控**：Debian/Ubuntu 原生 systemd 服务，提供 Web/API、节点注册、授权、配置下发；由 `scripts/install.sh` 安装。
-- **Agent 节点**：独立 Docker 容器，包含 Agent 与 Mihomo；SmartDNS 版本还包含 SmartDNS。每个节点单独持有持久化目录 `/data`。
+- **Agent 节点**：独立 Docker 容器，包含 Agent 与 Mihomo。每个节点单独持有持久化目录 `/data`。
 - **数据库**：主控使用 PostgreSQL 17，SQLite 已废弃，不提供 SQLite 兼容或旧 SQLite 数据迁移。数据库、应用账号、维护账号和密钥必须独立于其他 S5M 项目。 本仓库安装器创建的数据库为 `s5m_master`，应用角色为 `s5m_master_app`，维护角色为 `s5m_master_maintenance`。
 - **连接方向**：Agent 主动连接主控 HTTPS 地址。Agent 容器不连接 PostgreSQL；主控不需要直接访问 Agent 的 Mihomo API。
 
@@ -202,7 +202,7 @@ sudo tar -czf /var/backups/s5m/agent-data-$(date +%F-%H%M).tar.gz -C "$(dirname 
 - [ ] 主控环境文件权限为 0600，备份不可被普通用户读取。
 - [ ] Agent 镜像来源与架构正确，/data 已持久化。
 - [ ] Agent 注册页面仅对受信任管理来源开放。
-- [ ] 8088 未发布；7890 未意外暴露；DNS_PORT=0。
+- [ ] 8088 未发布；7890 未意外暴露。
 - [ ] TUN 配置与容器 NET_ADMIN、/dev/net/tun 权限一致。
 - [ ] 节点绑定后心跳、配置下发和状态上报均正常。
 - [ ] 已记录当前 Agent 镜像版本、digest、部署 ref 和数据备份位置；不得依赖自动回滚。
