@@ -517,11 +517,9 @@ type agentWSMessage struct {
 	ID                      string         `json:"id,omitempty"`
 	Status                  map[string]any `json:"status,omitempty"`
 	ConfigHash              string         `json:"config_sha256,omitempty"`
-	SmartDNSHash            string         `json:"smartdns_config_sha256,omitempty"`
 	ConfigGeneration        uint64         `json:"config_generation,omitempty"`
 	ApplyState              string         `json:"apply_state,omitempty"`
 	AppliedSHA256           string         `json:"applied_sha256,omitempty"`
-	SmartDNSAppliedSHA256   string         `json:"smartdns_applied_sha256,omitempty"`
 	RollbackState           string         `json:"rollback_state,omitempty"`
 	CommandStatus           string         `json:"command_status,omitempty"`
 	Message                 string         `json:"message,omitempty"`
@@ -1081,7 +1079,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			switch msg.Type {
 			case "config.request":
-				err = a.sendAgentWSConfig(conn, machineCode, msg.ID, msg.ConfigHash, msg.SmartDNSHash)
+				err = a.sendAgentWSConfig(conn, machineCode, msg.ID, msg.ConfigHash)
 			case "command.request":
 				err = a.sendAgentWSCommand(conn, machineCode, msg.ID)
 			case "command.ack":
@@ -1236,7 +1234,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 }
 
 // sendAgentWSConfig returns only the configuration assigned to the authenticated machine.
-func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, clientHash, _ string) error {
+func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, clientHash string) error {
 	reviewReason,err:=a.store.AgentPolicyReview(machineCode);if err!=nil{return err};if reviewReason!=""{return fmt.Errorf("Agent %s 的策略授权或路由输入已变化，必须先由管理员复核并显式保存节点配置：%s",machineCode,reviewReason)}
 	approved,err:=a.store.GetNodeConfig(machineCode);if err!=nil{return err};if approved==nil||strings.TrimSpace(approved.YAML)==""{return fmt.Errorf("Agent %s 尚无管理员明确保存的 Managed YAML；保持 Bootstrap Direct，拒绝自动生成并 Apply 默认策略",machineCode)}
 	yml,err:=normalizeAgentProxyConfig(approved.YAML);if err!=nil{return err}
@@ -1253,11 +1251,11 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 	if err:=a.store.UpdateSettings(map[string]string{"agent_config_requested_at_"+machineCode:strconv.FormatInt(time.Now().Unix(),10)});err!=nil{return err}
 	ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel()
 	pending,err:=a.store.PendingAgentApplySnapshot(ctx,machineCode);if err!=nil{return err}
-	if pending==nil{terminal,e:=a.store.AgentApplyTransactionByRequestID(ctx,machineCode,requestID);if e!=nil{return e};if terminal!=nil&&(terminal.State=="acknowledged"||terminal.State=="failed"){resp:=map[string]any{"type":"config.acknowledged","id":requestID,"config_generation":terminal.Generation,"ok":true,"sha256":terminal.SHA256,"applied_sha256":terminal.AppliedSHA256,"apply_state":terminal.State,"rollback_state":terminal.RollbackState,"message":terminal.Message};if terminal.ProtocolVersion<2{resp["smartdns_sha256"]=terminal.SmartDNSSHA256;resp["smartdns_applied_sha256"]=terminal.AppliedSmartDNSSHA256};if terminal.State=="failed"{resp["type"]="config.failed";resp["ok"]=false};return writeAgentWSJSON(conn,machineCode,resp)}}
+	if pending==nil{terminal,e:=a.store.AgentApplyTransactionByRequestID(ctx,machineCode,requestID);if e!=nil{return e};if terminal!=nil&&(terminal.State=="acknowledged"||terminal.State=="failed"){resp:=map[string]any{"type":"config.acknowledged","id":requestID,"config_generation":terminal.Generation,"ok":true,"sha256":terminal.SHA256,"applied_sha256":terminal.AppliedSHA256,"apply_state":terminal.State,"rollback_state":terminal.RollbackState,"message":terminal.Message};if terminal.State=="failed"{resp["type"]="config.failed";resp["ok"]=false};return writeAgentWSJSON(conn,machineCode,resp)}}
 	var snapshot *AgentApplySnapshot
 	if pending!=nil{if pending.RequestID!=requestID{return fmt.Errorf("Agent 存在未完成 generation=%d 的 Apply；当前 request ID 不匹配，拒绝覆盖",pending.Generation)};snapshot=pending}else{active,e:=a.store.LatestAcknowledgedAgentApplySnapshot(ctx,machineCode);if e!=nil{return e};if active!=nil&&active.ProtocolVersion>=2&&clientHash==active.SHA256&&hash==active.SHA256{return writeAgentWSJSON(conn,machineCode,map[string]any{"type":"config.unchanged","id":requestID,"sha256":active.SHA256,"config_generation":active.Generation})};snapshot,err=a.store.PrepareAgentApplySnapshot(ctx,machineCode,requestID,yml,"","{}");if err!=nil{return err}}
 	payload:=map[string]any{"type":"config.sync","id":snapshot.RequestID,"config_generation":snapshot.Generation,"sha256":snapshot.SHA256,"yaml":snapshot.YAML}
-	if snapshot.ProtocolVersion<2{payload["smartdns_sha256"]=snapshot.SmartDNSSHA256;if snapshot.SmartDNSSHA256!=""{payload["smartdns_yaml"]=snapshot.SmartDNSYAML};if snapshot.IngressContractJSON!=""&&snapshot.IngressContractJSON!="{}"{legacy:=json.RawMessage(snapshot.IngressContractJSON);if !json.Valid(legacy){return fmt.Errorf("历史 Agent ingress contract JSON 已损坏")};payload["ingress_contract"]=legacy}}
+	
 	if err:=writeAgentWSJSON(conn,machineCode,payload);err!=nil{return fmt.Errorf("发送配置失败: %w",err)}
 	fmt.Printf("agent_ws: config delivered machine_code=%q request_id=%q generation=%d protocol_version=%d bytes=%d sha256=%s\n",machineCode,requestID,snapshot.Generation,snapshot.ProtocolVersion,len(snapshot.YAML),snapshot.SHA256);return nil
 }
@@ -1271,7 +1269,7 @@ func (a *App) ackAgentWSApply(machineCode string, msg agentWSMessage) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := a.store.AckAgentApply(ctx, machineCode, msg.ID, msg.ConfigGeneration,
-		msg.ApplyState, msg.AppliedSHA256, msg.SmartDNSAppliedSHA256,
+		msg.ApplyState, msg.AppliedSHA256, "",
 		msg.RollbackState, message); err != nil {
 		return fmt.Errorf("持久化 Agent Apply ACK 失败: %w", err)
 	}
@@ -1289,7 +1287,7 @@ func (a *App) ackAgentWSActivated(machineCode string, msg agentWSMessage) error 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := a.store.ActivateAgentApply(ctx, machineCode, msg.ID, msg.ConfigGeneration,
-		msg.AppliedSHA256, msg.SmartDNSAppliedSHA256); err != nil {
+		msg.AppliedSHA256, ""); err != nil {
 		return fmt.Errorf("持久化 Agent Activated receipt 失败: %w", err)
 	}
 	a.publishBrowserEvent(map[string]any{
