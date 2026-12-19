@@ -1156,7 +1156,7 @@ func (a *App) buildConfigForMachineWithSmartDNSOverrideAndPerClient(machineCode 
 			break
 		}
 	}
-	yml, err = applyNativeMihomoDNS(yml, hasAuthorizedProxy)
+	yml, err = applyNativeMihomoDNS(yml, hasAuthorizedProxy, strings.TrimSpace(machineCode) != "")
 	if err != nil {
 		return "", fmt.Errorf("应用 Mihomo 原生 DNS 策略失败: %w", err)
 	}
