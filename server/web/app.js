@@ -1762,65 +1762,6 @@ createApp({
       // Node-specific routing is loaded by the selected-node watcher.
     }; 
 
-    const loadRoutingStrategy = async () => {
-      const code = String(selectedConfigNode.value || '').trim();
-      const generation = ++RoutingLoadGeneration;
-      if (!code) { PerClientLocked.value = true; RoutingStrategy.value = 'fallback'; return; }
-      try {
-        const res = await api('/api/v1/nodes/' + encodeURIComponent(code) + '/-routing');
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || '读取节点  出口策略失败');
-        if (generation !== RoutingLoadGeneration || String(selectedConfigNode.value || '').trim() !== code) return;
-        if (!String(data.config || '').trim()) {
-          PerClientLocked.value = false;
-          RoutingStrategy.value = 'legacy';
-        } else {
-          const routing = JSON.parse(data.config);
-          PerClientLocked.value = routing.mode === 'per_client';
-          RoutingStrategy.value = ['url-test', 'select', 'fallback'].includes(routing.strategy) ? routing.strategy : 'fallback';
-        }
-      } catch (e) {
-        if (generation === RoutingLoadGeneration) {
-          // Unknown stored policy state must not permit an overwrite.
-          PerClientLocked.value = true;
-          RoutingStrategy.value = 'fallback';
-          showMsg(e.message || '读取节点  出口策略失败', 'error');
-        }
-      }
-    };
-
-    const saveRoutingStrategy = async () => {
-      const code = String(selectedConfigNode.value || '').trim();
-      if (!code) return showMsg('请先选择节点', 'warning');
-      if (savingRouting.value) return;
-      if (PerClientLocked.value) {
-        showMsg('该节点已有未通过现场验收的按客户端策略，当前已锁定；请先完成现场验收或联系管理员清理旧策略', 'warning');
-        return;
-      }
-      const strategy = String(RoutingStrategy.value || 'fallback');
-      if (!['url-test', 'select', 'fallback', 'legacy'].includes(strategy)) {
-        showMsg(' 出口策略无效', 'error');
-        return;
-      }
-      const routing = strategy === 'legacy' ? '' : JSON.stringify({ mode: 'shared', strategy });
-      savingRouting.value = true;
-      try {
-        const res = await api('/api/v1/nodes/' + encodeURIComponent(code) + '/-routing', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ config: routing })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || data.message || '保存节点  出口策略失败');
-        showMsg(data.message || '当前节点  出口策略已保存', 'success');
-        await loadRoutingStrategy();
-      } catch (e) {
-        showMsg(e.message || '保存节点  出口策略失败', 'error');
-        await loadRoutingStrategy();
-      } finally {
-        savingRouting.value = false;
-      }
-    };
 
     onMounted(() => {
       if (token.value) {
@@ -1850,15 +1791,12 @@ createApp({
       retryingNodeConfigSync, retryNodeConfigSync,
       configYaml, configTunEnabled, configDnsEnabled, configDnsNameservers, syncConfigQuickSettingsFromYaml, applyConfigQuickSettings,
       selectedConfigNode, savingConfig, publishing, updatingKernel,
-      Yaml, loading, applying, Result, Status, loadConfig, applyConfig,
-      RoutingStrategy, PerClientLocked, savingRouting, loadRoutingStrategy, saveRoutingStrategy, selectedNode, RuntimeView,
       kernelUpdateDialog, kernelUpdateMachineCode, kernelUpdateVersion, kernelUpdateSHA256, queueingKernelUpdate, kernelUpdateInfo, kernelUpdateInfoLoading,
       openAgentKernelUpdate, loadAgentKernelUpdateInfo, queueAgentKernelUpdate,
       systemLogs, loadingSystemLogs, restoringBackup, loadSystemLogs, downloadBackup, restoreBackup,
       mainMihomoStatus, loadMainMihomoStatus,
       proxyDialog, proxyForm, savingProxy,
       machineProxyModes, savingMachineProxyMode, saveMachineProxyMode,
-      savingMachine, setMachine,
       showImport, importTab, importText, importing, importMachineCode, selectedProxyIds, proxyTableRef, allFilteredProxiesSelected, toggleSelectAllFilteredProxies, bulkMachineCode, bulkProxyBusy, onProxySelectionChange, toggleMobileProxySelection, bulkDeleteProxies, bulkBindProxies,
       switchPage, doLogin, logout, loadOverview,
       updateKernel, recoverMihomoUpdateTask, loadProxies, openCreateProxy, openEditProxy, saveProxy, deleteProxy, importProxies, handleFileUpload,
