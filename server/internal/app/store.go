@@ -1170,6 +1170,15 @@ func digestAgentApplyPayload(value string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// agentApplyProtocolVersion keeps historical SmartDNS transactions on v1.
+// A v2 snapshot is Mihomo-only and has no per-client ingress contract.
+func agentApplyProtocolVersion(smartDNSYAML, ingressContractJSON string) int {
+	if strings.TrimSpace(smartDNSYAML) != "" || compactAgentApplyJSON(ingressContractJSON) != "{}" {
+		return 1
+	}
+	return 2
+}
+
 // EnsureAgentIdentity returns the durable UUID bound to an authenticated
 // machine_code. The UUID is generated once and survives credential rotation.
 func (s *Store) EnsureAgentIdentity(ctx context.Context, machineCode string) (string, error) {
@@ -1200,8 +1209,7 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 	if strings.TrimSpace(ingressContractJSON) == "" { ingressContractJSON = "{}" }
 	if !json.Valid([]byte(ingressContractJSON)) { return nil, fmt.Errorf("Agent ingress contract JSON 无效") }
 	policyHash := digestAgentApplyPayload(policyYAML)
-	protocolVersion := 2
-	if strings.TrimSpace(smartDNSYAML) != "" || compactAgentApplyJSON(ingressContractJSON) != "{}" { protocolVersion = 1 }
+	protocolVersion := agentApplyProtocolVersion(smartDNSYAML, ingressContractJSON)
 	smartDNSHash := ""
 	if strings.TrimSpace(smartDNSYAML) != "" { smartDNSHash = digestAgentApplyPayload(smartDNSYAML) }
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
