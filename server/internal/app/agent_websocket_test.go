@@ -1939,3 +1939,18 @@ func TestAgentWebSocketProjectsRouterOSCapabilitiesWithoutMutatingSavedYAML(t *t
 	acknowledgeTestAgentConfig(t, conn, unchanged)
 }
 
+
+func TestSanitizeAgentStatusDropsLegacySubsystemTelemetry(t *testing.T) {
+	status := map[string]any{
+		"mihomo_healthy": true,
+		"smartdns_available": true,
+		"smartdns_dns_healthy": true,
+		"smartdns_config_sha256": strings.Repeat("a", 64),
+		"smartdns_last_error": "legacy error",
+	}
+	sanitizeAgentStatusDiagnostics(status)
+	if status["mihomo_healthy"] != true { t.Fatalf("Mihomo status was not preserved: %#v", status) }
+	for _, key := range []string{"smartdns_available", "smartdns_dns_healthy", "smartdns_config_sha256", "smartdns_last_error"} {
+		if _, ok := status[key]; ok { t.Errorf("legacy status field %q was not discarded", key) }
+	}
+}

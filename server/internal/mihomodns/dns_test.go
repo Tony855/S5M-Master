@@ -102,3 +102,15 @@ func TestApplyNativeMihomoDNSCreatesMissingDNSSection(t *testing.T) {
 	if err != nil { t.Fatalf("apply native DNS to config without dns section: %v", err) }
 	if !strings.Contains(got, "rcode://refused") { t.Fatalf("missing DNS section was not initialized fail-closed:\n%s", got) }
 }
+
+func TestApplyRequiresManagedProxyGroupForProxyDNS(t *testing.T) {
+	input := "dns:\n  enable: true\nproxy-groups: []\n"
+	got, err := Apply(input, true, true)
+	if err != nil { t.Fatalf("Apply without PROXY group: %v", err) }
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(got), &doc); err != nil { t.Fatal(err) }
+	resolvers := doc["dns"].(map[string]any)["nameserver"].([]any)
+	if len(resolvers) != 1 || resolvers[0] != "rcode://refused" {
+		t.Fatalf("DNS without a managed PROXY group must fail closed, got %#v", resolvers)
+	}
+}
