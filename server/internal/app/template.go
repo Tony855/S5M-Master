@@ -186,9 +186,8 @@ func validateMihomoTemplateSecurity(cfg map[string]any) error {
 			}
 			for i, item := range items {
 				endpoint, ok := item.(string)
-				trustedLocal := (key == "nameserver" && isTrustedLocalSmartDNSResolver(endpoint))
-				if !ok || (!isEncryptedMihomoDNSEndpoint(endpoint) && !trustedLocal) {
-					return fmt.Errorf("dns.%s[%d] 必须使用加密 DNS，或仅使用受信任的 loopback SmartDNS 6053/6054 监听", key, i)
+				if !ok || !isEncryptedMihomoDNSEndpoint(endpoint) {
+					return fmt.Errorf("dns.%s[%d] 必须使用加密 DNS", key, i)
 				}
 				if (key == "default-nameserver" || key == "proxy-server-nameserver") && !isLiteralEncryptedBootstrapDNSEndpoint(endpoint) {
 					return fmt.Errorf("dns.%s[%d] 必须是字面 IP 的加密 bootstrap resolver", key, i)
@@ -212,9 +211,8 @@ func validateMihomoTemplateSecurity(cfg map[string]any) error {
 			}
 			for i, item := range items {
 				endpoint, ok := item.(string)
-				trustedLocal := isTrustedLocalSmartDNSResolver(endpoint)
-				if !ok || (!isEncryptedMihomoDNSEndpoint(endpoint) && !trustedLocal) {
-					return fmt.Errorf("dns.nameserver-policy[%s][%d] 必须使用加密 DNS，或仅使用受信任的 loopback SmartDNS 6053/6054 监听", policy, i)
+				if !ok || !isEncryptedMihomoDNSEndpoint(endpoint) {
+					return fmt.Errorf("dns.nameserver-policy[%s][%d] 必须使用加密 DNS", policy, i)
 				}
 			}
 		}
@@ -305,18 +303,6 @@ func validateMihomoProxyGroups(cfg map[string]any) error {
 		}
 	}
 	return nil
-}
-
-// isTrustedLocalSmartDNSResolver permits only the two existing loopback-only
-// Agent SmartDNS sockets. SmartDNS itself enforces encrypted upstreams; this
-// exception never applies to bootstrap or proxy-server DNS.
-func isTrustedLocalSmartDNSResolver(endpoint string) bool {
-	host, port, err := net.SplitHostPort(strings.TrimSpace(endpoint))
-	if err != nil || (port != "6053" && port != "6054") {
-		return false
-	}
-	ip := net.ParseIP(strings.Trim(host, "[]"))
-	return ip != nil && ip.IsLoopback()
 }
 
 func isEncryptedMihomoDNSEndpoint(endpoint string) bool {
