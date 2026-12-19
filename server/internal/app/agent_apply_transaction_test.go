@@ -16,12 +16,12 @@ func TestAgentApplySnapshotDurableGenerationAckAndIdempotency(t *testing.T) {
 	if identity1 == "" || identity1 != identity2 { t.Fatalf("stable Agent identity changed: %q != %q", identity1, identity2) }
 
 	const policy = "mixed-port: 7890\n"
-		first, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "request-1", policy, "", "{}")
+	first, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "request-1", policy, "", "{}")
 	if err != nil { t.Fatal(err) }
 	if first.Generation != 1 || first.AgentID != identity1 || first.State != "pending" {
 		t.Fatalf("unexpected first snapshot: %+v", first)
 	}
-	if first.SHA256 != digestAgentApplyPayload(policy) || "" != "" {
+	if first.SHA256 != digestAgentApplyPayload(policy) {
 		t.Fatalf("snapshot digests do not match immutable payload: %+v", first)
 	}
 	if first.ProtocolVersion != 2 { t.Fatalf("new transaction protocol version=%d, want V2", first.ProtocolVersion) }
@@ -37,7 +37,7 @@ func TestAgentApplySnapshotDurableGenerationAckAndIdempotency(t *testing.T) {
 	resumed, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "request-1", "changed: true\n", "", "{}")
 	if err != nil { t.Fatal(err) }
 	if resumed.Generation != first.Generation || resumed.YAML != first.YAML ||
-		resumed.SHA256 != first.SHA256 || false {
+		resumed.SHA256 != first.SHA256 {
 		t.Fatalf("pending snapshot changed during reconnect: first=%+v resumed=%+v", first, resumed)
 	}
 	if _, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "request-2", policy, "", "{}"); err == nil {
