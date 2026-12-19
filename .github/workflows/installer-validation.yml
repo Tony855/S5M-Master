@@ -46,6 +46,7 @@ on:
       - "scripts/tests/verify-workflow-action-pins.sh"
       - "server/**"
       - "scripts/tests/proxy-import-parser.test.js"
+      - "scripts/tests/dashboard-telemetry-freshness.test.js"
       - ".github/workflows/installer-validation.yml"
   pull_request:
     paths:
@@ -82,6 +83,7 @@ on:
       - "scripts/tests/verify-workflow-action-pins.sh"
       - "server/**"
       - "scripts/tests/proxy-import-parser.test.js"
+      - "scripts/tests/dashboard-telemetry-freshness.test.js"
       - ".github/workflows/installer-validation.yml"
   workflow_dispatch:
 
@@ -395,6 +397,7 @@ jobs:
         run: |
           node --check server/web/app.js
           node scripts/tests/proxy-import-parser.test.js
+          node scripts/tests/dashboard-telemetry-freshness.test.js
 
       - name: Test and build bundled S5M-Server source
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
