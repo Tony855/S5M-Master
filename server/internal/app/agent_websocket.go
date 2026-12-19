@@ -825,6 +825,17 @@ func sanitizeAgentWebSocketText(value string) string {
 // sanitizeAgentStatusDiagnostics prevents Agent-provided error details from
 // leaking credentials or local paths into persisted status, logs, and browser events.
 func sanitizeAgentStatusDiagnostics(status map[string]any) {
+	// The Master no longer consumes or exposes Agent-side SmartDNS telemetry.
+	// Legacy Apply receipt fields are handled separately for immutable V1 recovery.
+	for _, key := range []string{
+		"smartdns_image_included", "smartdns_available", "smartdns_control_supported",
+		"smartdns_enabled", "smartdns_running", "smartdns_domestic_listener",
+		"smartdns_dns_healthy", "smartdns_version", "smartdns_config_sha256",
+		"smartdns_last_error",
+	} {
+		delete(status, key)
+	}
+
 	for _, key := range []string{"last_error", "traffic_error", "connections_error"} {
 		if value, ok := status[key].(string); ok {
 			status[key] = sanitizeAgentWebSocketText(value)
@@ -1283,7 +1294,6 @@ func (a *App) ackAgentWSActivated(machineCode string, msg agentWSMessage) error 
 		"type": "agent.config.updated", "machine_code": machineCode,
 		"generation": msg.ConfigGeneration, "request_id": msg.ID,
 		"state": "activated", "applied_sha256": msg.AppliedSHA256,
-		"smartdns_applied_sha256": msg.SmartDNSAppliedSHA256,
 		"activated_at": time.Now().Unix(),
 	})
 	return nil
