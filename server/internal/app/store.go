@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"s5m-server/internal/applyprotocol"
+
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"s5m-server/migrations"
 )
