@@ -20,7 +20,6 @@
 |---|---|
 | [Agent API 契约](AGENT_API_CONTRACT.md) | **当前控制器/Agent API 与能力行为的权威接口说明** |
 | [WebSocket 迁移记录](AGENT_WEBSOCKET_MIGRATION_CN.md) | 历史迁移设计；当前协议以 API 契约和 main 实现为准 |
-| [宿主机 ingress attestation](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/docs/SMARTDNS-INGRESS-HOST-ATTESTATION-CN.md) | Agent 执行面 ingress 证明合同、生命周期和现场验收要求 |
 | [PostgreSQL-only 架构](architecture/postgresql-only-refactor.md) | PostgreSQL 17 唯一数据库、产品隔离和迁移门槛 |
 | [服务端 PostgreSQL 说明](../server/POSTGRESQL.md) | 数据库角色、迁移、备份/恢复的实现细节 |
 
