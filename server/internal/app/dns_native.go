@@ -7,10 +7,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// applyNativeMihomoDNS replaces the legacy SmartDNS loopback resolver contract
-// with Mihomo-native encrypted resolvers. Overseas DoH is pinned to the
-// managed PROXY group; domestic DoT and bootstrap resolution use literal IPs
-// to avoid hostname-resolution loops. With no usable proxy, DNS fails closed.
+// applyNativeMihomoDNS projects the native encrypted resolver policy into a
+// Mihomo config. Overseas DoH uses the managed PROXY group; domestic DoT and
+// bootstrap resolution use literal IPs. Agent DNS fails closed without a proxy.
 func applyNativeMihomoDNS(yml string, proxyAvailable, failClosedWithoutProxy bool) (string, error) {
 	var doc map[string]any
 	if err := yaml.Unmarshal([]byte(yml), &doc); err != nil {
@@ -18,12 +17,13 @@ func applyNativeMihomoDNS(yml string, proxyAvailable, failClosedWithoutProxy boo
 	}
 	dns, ok := doc["dns"].(map[string]any)
 	if !ok {
-		return "", fmt.Errorf("Mihomo 配置缺少有效 dns 对象")
+		dns = map[string]any{"enable": true, "ipv6": true}
+		doc["dns"] = dns
 	}
 
 	// Keep bootstrap resolvers independent from ordinary DNS. They resolve
 	// literal-IP DoT/DoH endpoints and proxy endpoints before the proxy tunnel
-	// is available, so never point them at a hostname or a local SmartDNS port.
+	// is available, so never point them at a hostname or a local resolver port.
 	dns["default-nameserver"] = []any{"tls://223.5.5.5", "tls://223.6.6.6"}
 	dns["proxy-server-nameserver"] = []any{"tls://223.5.5.5", "tls://223.6.6.6"}
 

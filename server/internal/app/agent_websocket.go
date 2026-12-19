@@ -1231,7 +1231,10 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 	if yml!=approved.YAML{updated,e:=a.store.SaveNodeConfigIfUnchanged(machineCode,approved.YAML,yml);if e!=nil{return e};if !updated{latest,e:=a.store.GetNodeConfig(machineCode);if e!=nil{return e};if latest==nil||strings.TrimSpace(latest.YAML)==""{return fmt.Errorf("并发更新后节点配置不存在")};normalized,e:=normalizeAgentProxyConfig(latest.YAML);if e!=nil||normalized!=latest.YAML{return fmt.Errorf("节点配置在规范化期间发生并发更新；请重试同步")};yml=latest.YAML}}
 	settings,err:=a.store.GetSettings();if err!=nil{return fmt.Errorf("读取 Agent 运行能力失败: %w",err)}
 	runtimeStatus,err:=decodeAgentRuntimeCapabilitySnapshot(settings["agent_status_"+machineCode]);if err!=nil{return fmt.Errorf("Agent 运行能力快照无效，拒绝下发配置: %w",err)}
-	proxies,err:=a.store.ListProxies();if err!=nil{return err};hasProxy:=false;for _,p:=range proxies{if p.Enabled{hasProxy=true;break}}
+	allProxies,err:=a.store.ListProxies();if err!=nil{return err}
+	proxyIDs,err:=a.store.ListActiveProxyIDsForAgent(machineCode);if err!=nil{return err}
+	authorizedProxies:=filterProxiesForAgent(allProxies,proxyIDs,machineCode)
+	hasProxy:=false;for _,p:=range authorizedProxies{if p.Enabled{hasProxy=true;break}}
 	yml,err=applyNativeMihomoDNS(yml,hasProxy,true);if err!=nil{return fmt.Errorf("应用 Mihomo 原生 DNS 策略失败: %w",err)}
 	yml,err=applyAgentRuntimeCapabilities(yml,runtimeStatus);if err!=nil{return err}
 	sum:=sha256.Sum256([]byte(yml));hash:=hex.EncodeToString(sum[:])
