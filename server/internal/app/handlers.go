@@ -2836,10 +2836,6 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 			Authorized: true, TokenConfigured: true, LastSeen: lastSeen, LastConfigRequestedAt: lastConfigRequestedAt, ServerTime: time.Now().Unix(), Status: status,
 			CommandResult: commandResult, PendingCommand: pendingCommand,
 		}
-		if desired, ok := settings["smartdns_enabled_"+code]; ok {
-			enabled := desired == "true"
-			info.SmartDNSEnabled = &enabled
-		}
 		// This hashes the exact persisted node YAML. It is distinct from status.config_sha256,
 		// which reports the final per-Agent payload after runtime generation and normalization.
 		if nodeConfig, configErr := a.store.GetNodeConfig(code); configErr == nil && nodeConfig != nil && strings.TrimSpace(nodeConfig.YAML) != "" {

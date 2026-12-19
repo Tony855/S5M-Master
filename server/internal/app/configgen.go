@@ -50,12 +50,6 @@ dns:
         - tls://223.5.5.5
         - tls://223.6.6.6
     nameserver:
-        - 127.0.0.1:6053
-    nameserver-policy:
-        "+.v2net.cc":
-            - tls://223.5.5.5
-            - tls://223.6.6.6
-        "geosite:cn": 127.0.0.1:6054
     fallback:
         - https://dns.cloudflare.com/dns-query
         - https://dns.google/dns-query
@@ -194,7 +188,6 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 	setScalar(root, "allow-lan", "false", "!!bool")
 	setScalar(root, "bind-address", "127.0.0.1", "!!str")
 	setScalar(root, "external-controller", "127.0.0.1:8088", "!!str")
-	// PROCESS-NAME rules route SmartDNS DoT sockets through the selected proxy.
 	setScalar(root, "find-process-mode", "strict", "!!str")
 	// Preserve AAAA answers end-to-end; TUN auto-route handles IPv6 traffic.
 	setScalar(root, "ipv6", "true", "!!bool")
@@ -268,7 +261,7 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 				continue
 			}
 			if net.ParseIP(strings.Trim(value, "[]")) == nil ||
-				value == "127.0.0.1" || value == "127.0.0.1:6053" {
+				value == "127.0.0.1" {
 				continue
 			}
 			item.Value = "tls://" + value
@@ -360,26 +353,6 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "CN"})
 	}
 
-	// Route mainland China domains to the dedicated SmartDNS DoT listener.
-	// This listener is pinned to the china-dot group (AliDNS/Tencent DoT only);
-	// it is deliberately separate from the shared/default SmartDNS upstream.
-	nameserverPolicy := mappingValue(dns, "nameserver-policy")
-	if nameserverPolicy == nil || nameserverPolicy.Kind != yaml.MappingNode {
-		nameserverPolicy = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-		found := false
-		for i := 0; i+1 < len(dns.Content); i += 2 {
-			if dns.Content[i].Value == "nameserver-policy" {
-				dns.Content[i+1] = nameserverPolicy
-				found = true
-				break
-			}
-		}
-		if !found {
-			dns.Content = append(dns.Content,
-				&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "nameserver-policy"}, nameserverPolicy)
-		}
-	}
-	setScalar(nameserverPolicy, "geosite:cn", "127.0.0.1:6054", "!!str")
 
 	// Exclude private/local ranges from TUN route capture and also exclude literal
 	// proxy endpoint IPs so TUN cannot recursively route its own upstream transport.
@@ -907,15 +880,7 @@ func buildConfigFromProxiesWithMode(proxies []Proxy, machineCode, secret, routin
 			rules = append(rules, fmt.Sprintf("DOMAIN,%s,DIRECT", controllerHost))
 		}
 	}
-	// SmartDNS uses literal-IP DoT upstreams, so it does not need DNS bootstrap
-	// through Mihomo. For non-return modes, pin its encrypted upstream sockets
-	// to the selected proxy; return mode instead applies the same CN/overseas
-	// destination policy to DNS upstreams as it does to ordinary traffic.
-	if len(outs) > 0 && routingMode != "return" {
-		// Return mode routes DNS egress by destination geography too:
-		// mainland DNS upstreams use the mainland proxy, overseas upstreams go direct.
-		rules = append(rules, fmt.Sprintf("PROCESS-NAME,smartdns,%s", outs[0].Name))
-	}
+
 	// Mihomo's own DoH bootstrap stays independent from SmartDNS and uses literal-IP DNS.
 	if len(outs) > 0 && routingMode != "global" && routingMode != "return" {
 		for _, domain := range []string{"dns.alidns.com", "doh.pub", "dns.cloudflare.com", "dns.google"} {
@@ -1080,12 +1045,7 @@ func mergeManagedRuleValues(customValue, generatedValue any) ([]any, error) {
 		rule = strings.TrimSpace(rule)
 		upper := strings.ToUpper(rule)
 		parts := strings.Split(rule, ",")
-		isSmartDNSProcessRule := len(parts) >= 2 &&
-			strings.EqualFold(strings.TrimSpace(parts[0]), "PROCESS-NAME") &&
-			strings.EqualFold(strings.TrimSpace(parts[1]), "smartdns")
-		if strings.HasPrefix(upper, "MATCH,") || isSmartDNSProcessRule || seen[rule] {
-			// The generated SmartDNS process route is authoritative. Do not
-			// append stale custom rules such as PROCESS-NAME,smartdns,REJECT.
+		if strings.HasPrefix(upper, "MATCH,") || seen[rule] {
 			continue
 		}
 		merged = append(merged, rule)
@@ -1213,22 +1173,7 @@ func mergeManagedProxyGroupValues(customValue, generatedValue any) ([]any, error
 				}
 				continue
 			}
-			if name == SmartDNSGroupName {
-				// The fallback group is generated on every sync. Replace a prior
-				// managed instance so membership tracks current enabled machine nodes,
-				// but never overwrite an operator-owned group with a different shape.
-				managed := false
-				for i, existing := range merged {
-					current, ok := existing.(map[string]any)
-					if !ok || current["name"] != SmartDNSGroupName { continue }
-					managed = (current["type"] == "fallback" || current["type"] == "url-test") &&
-						(current["url"] == "https://ipv6.google.com/generate_204" || current["url"] == "https://www.gstatic.com/generate_204")
-					if !managed { break }
-					merged[i] = raw
-					break
-				}
-				if managed { continue }
-			}
+
 			return nil, fmt.Errorf("proxy-group 名称冲突: %q", name)
 		}
 		seen[name] = true
