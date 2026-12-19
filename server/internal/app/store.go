@@ -1289,16 +1289,14 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 	var registeredAt sql.NullTime
 	if err:=tx.QueryRowContext(ctx,`SELECT agent_id::text, registered_at FROM agent_identities WHERE machine_code=$1 FOR UPDATE`,strings.TrimSpace(machineCode)).Scan(&agentID,&registeredAt);err!=nil{return fmt.Errorf("解析 ACK 的 Agent 稳定身份失败: %w",err)}
 	if !registeredAt.Valid { return fmt.Errorf("Agent 尚未完成注册，拒绝接受 Apply ACK") }
-	var policyHash,smartHash,state,priorApplied,priorSmart,priorRollback,priorMessage string
-	var protocolVersion int
+	var policyHash,state,priorApplied,priorRollback,priorMessage string
 	err=tx.QueryRowContext(ctx,`
-		SELECT policy_sha256,smartdns_sha256,protocol_version,apply_state,applied_sha256,
-		       applied_smartdns_sha256,rollback_state,result_message
+		SELECT policy_sha256,apply_state,applied_sha256,rollback_state,result_message
 		FROM agent_apply_transactions
 		WHERE agent_id=$1::uuid AND generation=$2 AND updated_at >= $5
 		  AND (request_id=$3 OR $4='unchanged')
 		FOR UPDATE
-	`,agentID,generation,requestID,applyState,registeredAt.Time).Scan(&policyHash,&smartHash,&protocolVersion,&state,&priorApplied,&priorSmart,&priorRollback,&priorMessage)
+	`,agentID,generation,requestID,applyState,registeredAt.Time).Scan(&policyHash,&state,&priorApplied,&priorRollback,&priorMessage)
 	if err!=nil{return fmt.Errorf("ACK 不匹配任何持久化 Apply transaction: %w",err)}
 	if protocolVersion < 2 && !validHash(smartDNSAppliedHash, true) { return fmt.Errorf("legacy V1 SmartDNS ACK digest is invalid") }
 	if state=="pending" && applyState=="unchanged" {
@@ -1355,23 +1353,21 @@ func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID s
 	}
 	defer tx.Rollback()
 
-	var agentID, transactionID, request, policyHash, smartHash string
-	var protocolVersion int
-	var applyState, storedAppliedHash, storedAppliedSmartHash, activationState string
-	var priorPolicyHash, priorSmartHash string
+	var agentID, transactionID, request, policyHash string
+	var applyState, storedAppliedHash, activationState string
+	var priorPolicyHash string
 	var applyAuthorizationRevision int64
 	if err := tx.QueryRowContext(ctx, `
-		SELECT i.agent_id::text,t.transaction_id::text,t.request_id,t.policy_sha256,t.smartdns_sha256,t.protocol_version,t.apply_state,
-		       t.applied_sha256,t.applied_smartdns_sha256,t.activation_state,t.authorization_revision,
-		       t.activation_sha256,t.activation_smartdns_sha256
+		SELECT i.agent_id::text,t.transaction_id::text,t.request_id,t.policy_sha256,t.apply_state,
+		       t.applied_sha256,t.activation_state,t.authorization_revision,t.activation_sha256
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
 		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL
 		  AND t.updated_at >= i.registered_at AND t.generation=$2
 		FOR UPDATE
 	`, machineCode, generation).Scan(
-		&agentID, &transactionID, &request, &policyHash, &smartHash, &protocolVersion, &applyState,
-		&storedAppliedHash, &storedAppliedSmartHash, &activationState, &applyAuthorizationRevision, &priorPolicyHash, &priorSmartHash,
+		&agentID, &transactionID, &request, &policyHash, &applyState,
+		&storedAppliedHash, &activationState, &applyAuthorizationRevision, &priorPolicyHash,
 	); err != nil {
 		return fmt.Errorf("Activated receipt does not match an Agent transaction: %w", err)
 	}
