@@ -476,10 +476,6 @@ func (s *Store) AckAgentCommandWithConfig(machineCode, commandID, status, messag
 		result, marshalErr := json.Marshal(resultFields)
 		if marshalErr != nil { return false, false, marshalErr }
 
-		if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, "smartdns_config_"+machineCode, savedConfig); err != nil {
-				return false, false, err
-			}
-		}
 		if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?)
 			ON CONFLICT(key) DO UPDATE SET value=excluded.value`, resultKey, string(result)); err != nil {
 			return false, false, err
