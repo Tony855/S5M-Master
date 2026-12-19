@@ -79,7 +79,6 @@ func acknowledgeTestAgentConfig(t *testing.T, conn *websocket.Conn, response map
 	requestID, _ := response["id"].(string)
 	generation, ok := response["config_generation"].(float64)
 	policyHash, _ := response["sha256"].(string)
-	smartDNSHash, _ := response["smartdns_sha256"].(string)
 	if requestID == "" || !ok || generation <= 0 || len(policyHash) != 64 {
 		t.Fatalf("cannot ACK malformed generation-aware config response: %#v", response)
 	}
@@ -88,7 +87,7 @@ func acknowledgeTestAgentConfig(t *testing.T, conn *websocket.Conn, response map
 	if err := conn.WriteJSON(map[string]any{
 		"type":"config.ack","id":requestID,"config_generation":uint64(generation),
 		"apply_state":applyState,"applied_sha256":policyHash,
-		"smartdns_applied_sha256":smartDNSHash,"rollback_state":"none",
+		"rollback_state":"none",
 		"message":"test fixture durably applied config",
 	}); err != nil { t.Fatalf("send config ACK for %s: %v",requestID,err) }
 	var ack map[string]any
@@ -107,7 +106,7 @@ func acknowledgeTestAgentConfig(t *testing.T, conn *websocket.Conn, response map
 	}
 	if err := conn.WriteJSON(map[string]any{
 		"type":"config.activated","id":requestID,"config_generation":uint64(generation),
-		"applied_sha256":policyHash,"smartdns_applied_sha256":smartDNSHash,
+		"applied_sha256":policyHash,
 	}); err != nil { t.Fatalf("send Activated receipt for %s: %v",requestID,err) }
 	var activated map[string]any
 	if err := conn.ReadJSON(&activated); err != nil { t.Fatalf("read Activated ACK for %s: %v",requestID,err) }
