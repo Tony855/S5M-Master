@@ -2,7 +2,7 @@
 set -eu
 
 ROOT="$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)"
-INIT="$ROOT/s5m-agent/cont-init.d/10-mihomo-config"
+INIT="$ROOT/agent/cont-init.d/10-mihomo-config"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 
