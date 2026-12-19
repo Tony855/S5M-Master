@@ -86,7 +86,7 @@ assert "@media(max-width:600px)" in css and ".machine-proxy-mode{display:grid!im
 assert re.search(r"\.instance-actions \.el-button\s*\{[^}]*white-space:\s*normal", css), "instance action labels must wrap rather than overflow"
 
 
-# Per-node YAML and SmartDNS configuration controls retain accessible labels and mobile layouts.
+# Per-node YAML configuration controls retain accessible labels and mobile layouts.
 assert 'class="config-node-selector" role="group" aria-label="选择配置目标节点"' in html, "configuration target selector needs an accessible group"
 assert 'aria-label="当前配置节点"' in html, "selected configuration node needs an accessible label"
 assert 'class="node-config-toolbar" role="group"' in html, "node config refresh controls need a semantic group"
@@ -128,8 +128,6 @@ assert '.instance-row .instance-actions { display: grid; grid-template-columns: 
 # Responsive breakpoint contracts: keep tablet, compact-phone, and narrow-phone layouts distinct.
 assert '@media(max-width:1100px){.dashboard-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}' in css, "dashboard metrics must use two columns at tablet widths"
 assert '@media(max-width:380px){.dashboard-metric-grid{grid-template-columns:minmax(0,1fr)}}' in css, "dashboard metrics must collapse to one column on narrow phones"
-assert '@media(max-width:900px){.smartdns-status-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}' in css, "SmartDNS status cards must reduce columns on compact screens"
-assert '@media(max-width:560px){.smartdns-status-grid{grid-template-columns:1fr 1fr}' in css, "SmartDNS status cards must retain the intended two-column phone layout"
 assert '.proxy-editor-dialog .el-dialog__body,' in css and 'max-height:calc(100dvh - 190px)' in css, "proxy dialogs must fit within mobile viewport height"
 
 

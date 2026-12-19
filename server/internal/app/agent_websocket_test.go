@@ -74,6 +74,48 @@ func floatMap(in map[string]any) map[string]any {
 	return out
 }
 
+func acknowledgeTestAgentConfig(t *testing.T, conn *websocket.Conn, response map[string]any) {
+	t.Helper()
+	requestID, _ := response["id"].(string)
+	generation, ok := response["config_generation"].(float64)
+	policyHash, _ := response["sha256"].(string)
+	smartDNSHash, _ := response["smartdns_sha256"].(string)
+	if requestID == "" || !ok || generation <= 0 || len(policyHash) != 64 {
+		t.Fatalf("cannot ACK malformed generation-aware config response: %#v", response)
+	}
+	applyState := "applied"
+	if response["type"] == "config.unchanged" { applyState = "unchanged" }
+	if err := conn.WriteJSON(map[string]any{
+		"type":"config.ack","id":requestID,"config_generation":uint64(generation),
+		"apply_state":applyState,"applied_sha256":policyHash,
+		"smartdns_applied_sha256":smartDNSHash,"rollback_state":"none",
+		"message":"test fixture durably applied config",
+	}); err != nil { t.Fatalf("send config ACK for %s: %v",requestID,err) }
+	var ack map[string]any
+	if err := conn.ReadJSON(&ack); err != nil { t.Fatalf("read config ACK for %s: %v",requestID,err) }
+	if ack["type"]!="config.acknowledged" || ack["id"]!=requestID || ack["ok"]!=true {
+		t.Fatalf("invalid config ACK for %s: %#v",requestID,ack)
+	}
+	// An unchanged response confirms the already-active immutable generation.
+	// It is not a new Apply transaction and must not emit an Activated receipt
+	// using its fresh request ID. Only a newly applied snapshot can be activated.
+	if response["type"] == "config.unchanged" {
+		return
+	}
+	if response["type"] != "config.sync" {
+		t.Fatalf("unexpected config response type for activation: %#v", response["type"])
+	}
+	if err := conn.WriteJSON(map[string]any{
+		"type":"config.activated","id":requestID,"config_generation":uint64(generation),
+		"applied_sha256":policyHash,"smartdns_applied_sha256":smartDNSHash,
+	}); err != nil { t.Fatalf("send Activated receipt for %s: %v",requestID,err) }
+	var activated map[string]any
+	if err := conn.ReadJSON(&activated); err != nil { t.Fatalf("read Activated ACK for %s: %v",requestID,err) }
+	if activated["type"]!="config.activated.acknowledged" || activated["id"]!=requestID || activated["ok"]!=true {
+		t.Fatalf("invalid Activated ACK for %s: %#v",requestID,activated)
+	}
+}
+
 func TestAgentWebSocketRejectsUnauthorizedHandshake(t *testing.T) {
 	app, _, _ := websocketTestApp(t)
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
