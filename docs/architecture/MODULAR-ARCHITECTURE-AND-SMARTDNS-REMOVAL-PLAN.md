@@ -90,7 +90,7 @@ Completed on this branch:
 - [x] Added Mihomo-native encrypted DNS policy in `internal/mihomodns`, including fail-closed behavior when no authorized proxy group exists.
 - [x] Removed Apply protocol-version negotiation and all V1 SmartDNS/ingress payload and receipt compatibility paths.
 - [x] Added migration 00011 to terminalize unresolved V1 work and migration 00012 to drop V1-only Apply columns.
-- [x] Latest Installer Validation (including Go tests and PostgreSQL 17 test path) and Documentation validation passed at branch HEAD `1332043366c645b4e46e12b03ee6d62c1f748e58`.
+- [ ] Latest Installer Validation (including Go tests and PostgreSQL 17 test path) and Documentation validation must be confirmed against the current PR head; earlier validation at `1332043366c645b4e46e12b03ee6d62c1f748e58` is historical and does not certify later commits.
 
 Remaining modularization beyond this SmartDNS-removal batch is intentionally separate work: extracting the wider Agent, proxy, monitoring, persistence, HTTP API, and platform boundaries must not be conflated with this removal PR.
 
