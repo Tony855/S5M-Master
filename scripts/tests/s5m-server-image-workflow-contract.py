@@ -18,9 +18,7 @@ required = (
     "context: ./server",
     "file: ./server/Dockerfile",
     "ghcr.io/tony855/s5m-server:",
-    "platforms: ${{ matrix.platform }}",
-    "linux/amd64",
-    "linux/arm64",
+    "platforms: linux/amd64,linux/arm64",
     "push: ${{ inputs.publish }}",
     "if: ${{ inputs.publish }}",
     "packages: write",
@@ -29,7 +27,7 @@ required = (
 for item in required:
     assert item in workflow, f"image workflow missing contract: {item}"
 
-assert "push:\\n" not in workflow, "image publishing must not run on push"
+assert "\\n  push:" not in workflow, "image publishing must not run on push"
 assert "pull_request:" not in workflow, "image publishing must not run on pull requests"
 assert "S5M-Agent" not in workflow, "Server image workflow must not build Agent images"
 assert "s5m-agent" not in workflow.lower(), "Server image workflow must not publish Agent image names"
