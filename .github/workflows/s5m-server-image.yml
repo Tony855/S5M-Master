@@ -22,14 +22,8 @@ concurrency:
 
 jobs:
   build:
-    name: Build S5M-Server (${{ matrix.platform }})
+    name: Build multi-architecture S5M-Server image
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: linux/amd64
-          - platform: linux/arm64
     permissions:
       contents: read
       packages: write
@@ -71,7 +65,7 @@ jobs:
         with:
           context: ./server
           file: ./server/Dockerfile
-          platforms: ${{ matrix.platform }}
+          platforms: linux/amd64,linux/arm64
           push: ${{ inputs.publish }}
           tags: |
             ghcr.io/tony855/s5m-server:${{ inputs.version }}
