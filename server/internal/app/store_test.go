@@ -744,3 +744,25 @@ func TestMigrateRejectsChangedAppliedMigrationChecksum(t *testing.T) {
 		t.Fatalf("migrate() error = %v, want migration checksum mismatch", err)
 	}
 }
+
+
+func TestAgentApplyProtocolVersion(t *testing.T) {
+	tests := []struct {
+		name               string
+		smartDNSYAML       string
+		ingressContractJSON string
+		want               int
+	}{
+		{name: "Mihomo only", smartDNSYAML: "", ingressContractJSON: "{}", want: 2},
+		{name: "empty ingress is Mihomo only", smartDNSYAML: "  ", ingressContractJSON: " { } ", want: 2},
+		{name: "legacy SmartDNS payload", smartDNSYAML: "server 1.1.1.1", ingressContractJSON: "{}", want: 1},
+		{name: "legacy ingress contract", smartDNSYAML: "", ingressContractJSON: `{"ipv4_address":"192.0.2.1"}`, want: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := agentApplyProtocolVersion(tt.smartDNSYAML, tt.ingressContractJSON); got != tt.want {
+				t.Fatalf("agentApplyProtocolVersion() = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
