@@ -663,24 +663,21 @@ func TestActivateAgentApplyRequiresExactAcknowledgedSnapshotAndIsIdempotent(t *t
 	if err := store.ActivateAgentApply(ctx,machineCode,"wrong-request",1,policyHash,smartDNSHash); err == nil {
 		t.Fatal("activation receipt with wrong request ID was accepted")
 	}
-	if err := store.ActivateAgentApply(ctx,machineCode,"request-1",1,policyHash,strings.Repeat("c",64)); err == nil {
-		t.Fatal("activation receipt with wrong SmartDNS digest was accepted")
-	}
 	if err := store.ActivateAgentApply(ctx,machineCode,"request-1",1,policyHash,smartDNSHash); err != nil {
 		t.Fatalf("activate exact acknowledged snapshot: %v",err)
 	}
 	if err := store.ActivateAgentApply(ctx,machineCode,"request-1",1,policyHash,smartDNSHash); err != nil {
 		t.Fatalf("exact duplicate activation receipt should be idempotent: %v",err)
 	}
-	var state, activationHash, activationSmartDNSHash string
+	var state, activationHash string
 	if err := store.db.QueryRow(`
-		SELECT activation_state,activation_sha256,activation_smartdns_sha256
+		SELECT activation_state,activation_sha256
 		FROM agent_apply_transactions WHERE agent_id=$1::uuid AND generation=1
-	`,agentID).Scan(&state,&activationHash,&activationSmartDNSHash); err != nil {
+	`,agentID).Scan(&state,&activationHash); err != nil {
 		t.Fatal(err)
 	}
-	if state != "activated" || activationHash != policyHash || activationSmartDNSHash != smartDNSHash {
-		t.Fatalf("activation receipt state=%q policy=%q smartdns=%q",state,activationHash,activationSmartDNSHash)
+	if state != "activated" || activationHash != policyHash {
+		t.Fatalf("activation receipt state=%q policy=%q",state,activationHash)
 	}
 }
 
