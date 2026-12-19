@@ -1145,8 +1145,11 @@ func (s *Store) EnsureAgentIdentity(ctx context.Context, machineCode string) (st
 func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requestID, policyYAML, smartDNSYAML, ingressContractJSON string) (*AgentApplySnapshot, error) {
 	machineCode = strings.TrimSpace(machineCode)
 	requestID = strings.TrimSpace(requestID)
-	if machineCode == "" || requestID == "" || len(requestID) > 128 || strings.TrimSpace(policyYAML) == "" || len(smartDNSYAML) > 8<<10 || len(ingressContractJSON) > 16<<10 {
+	if machineCode == "" || requestID == "" || len(requestID) > 128 || strings.TrimSpace(policyYAML) == "" {
 		return nil, fmt.Errorf("Agent Apply 快照字段无效")
+	}
+	if strings.TrimSpace(smartDNSYAML) != "" || (strings.TrimSpace(ingressContractJSON) != "" && compactAgentApplyJSON(ingressContractJSON) != "{}") {
+		return nil, fmt.Errorf("Master 仅接受 Mihomo-only V2 Apply 快照")
 	}
 	if strings.TrimSpace(ingressContractJSON) == "" { ingressContractJSON = "{}" }
 	if !json.Valid([]byte(ingressContractJSON)) { return nil, fmt.Errorf("Agent ingress contract JSON 无效") }
