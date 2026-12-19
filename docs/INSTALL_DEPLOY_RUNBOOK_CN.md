@@ -17,7 +17,6 @@
 | Agent Web 注册页面 | 新部署默认绑定 `0.0.0.0:80`，可直接访问；必须用防火墙限制可信管理来源 |
 | Mihomo API `8088` | 容器内部回环，不得映射到宿主机或公网 |
 | Mihomo 代理端口 `7890` | 默认不发布；如确需发布，只绑定可信接口并限制来源 |
-| SmartDNS `6053` | 当前容器回环监听，不得将 Docker 端口映射误认为 LAN DNS 已开放 |
 
 ## 2. 主控安装（Debian / Ubuntu）
 
@@ -192,7 +191,6 @@ sudo tar -czf /var/backups/s5m/agent-data-$(date +%F-%H%M).tar.gz -C "$(dirname 
 | Agent 容器无法启动 | `docker logs s5m-agent`；核对架构、镜像身份、目录权限、TUN 设备和配置 |
 | Agent 注册页面无法访问 | 检查 Agent 容器端口映射、`WEB_PORT` 和防火墙来源规则 |
 | 节点绑定但离线 | 检查主控 HTTPS 可达性、系统时间、Token、Agent 日志和心跳 |
-| SmartDNS 端口映射无响应 | 当前 6053 只监听容器回环；`DNS_PORT` 必须保持 0，不能当作 LAN DNS 服务 |
 
 ## 8. 上线检查清单
 
