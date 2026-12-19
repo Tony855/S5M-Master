@@ -1468,7 +1468,7 @@ func (s *Store) PendingAgentApplySnapshot(ctx context.Context, machineCode strin
 		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL
 		  AND t.updated_at >= i.registered_at AND t.apply_state='pending'
 		LIMIT 1
-	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,&out.State)
+	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.ProtocolVersion,&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,&out.State)
 	if err == sql.ErrNoRows { return nil,nil }
 	if err != nil { return nil, fmt.Errorf("读取 Agent pending Apply 快照失败: %w",err) }
 	out.IngressContractJSON = compactAgentApplyJSON(out.IngressContractJSON)
@@ -1490,7 +1490,7 @@ func (s *Store) AgentApplyTransactionByRequestID(ctx context.Context, machineCod
 		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL
 		  AND t.updated_at >= i.registered_at AND t.request_id=$2
 	`, strings.TrimSpace(machineCode), strings.TrimSpace(requestID)).Scan(
-		&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,
+		&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.ProtocolVersion,
 		&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,
 		&out.AppliedSHA256,&out.AppliedSmartDNSSHA256,&out.RollbackState,&out.Message,&out.State)
 	if err == sql.ErrNoRows { return nil,nil }
