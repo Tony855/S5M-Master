@@ -150,3 +150,20 @@ func TestAgentApplyFailedReceiptIsImmutableAndIdempotent(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	if next.Generation != snapshot.Generation+1 { t.Fatalf("next generation must advance beyond terminal failure: old=%d next=%d", snapshot.Generation, next.Generation) }
 }
+
+
+func TestMihomoOnlyApplyIgnoresMalformedLegacySmartDNSReceipts(t *testing.T) {
+	app, machineCode, _ := websocketTestApp(t)
+	ctx := context.Background()
+	const requestID = "mihomo-only-legacy-fields"
+	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, requestID, "mixed-port: 7890\n", "", "{}")
+	if err != nil { t.Fatalf("prepare V2 snapshot: %v", err) }
+	if snapshot.ProtocolVersion != 2 { t.Fatalf("protocol version=%d, want V2", snapshot.ProtocolVersion) }
+	const staleLegacyDigest = "not-a-sha256"
+	if err := app.store.AckAgentApply(ctx, machineCode, requestID, snapshot.Generation, "applied", snapshot.SHA256, staleLegacyDigest, "none", "applied"); err != nil {
+		t.Fatalf("V2 ACK must ignore legacy SmartDNS digest: %v", err)
+	}
+	if err := app.store.ActivateAgentApply(ctx, machineCode, requestID, snapshot.Generation, snapshot.SHA256, staleLegacyDigest); err != nil {
+		t.Fatalf("V2 activation must ignore legacy SmartDNS digest: %v", err)
+	}
+}

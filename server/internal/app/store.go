@@ -1284,7 +1284,7 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 	if strings.TrimSpace(machineCode) == "" || strings.TrimSpace(requestID) == "" || generation == 0 ||
 		(applyState != "applied" && applyState != "unchanged" && applyState != "failed") ||
 		!validRollbackState || len(message) > 2048 ||
-		!validHash(appliedHash, applyState == "failed") || !validHash(smartDNSAppliedHash, true) {
+		!validHash(appliedHash, applyState == "failed") {
 		return fmt.Errorf("Agent Apply ACK 字段无效")
 	}
 	if applyState == "failed" && rollbackState == "none" {
@@ -1311,6 +1311,7 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 		FOR UPDATE
 	`,agentID,generation,requestID,applyState,registeredAt.Time).Scan(&policyHash,&smartHash,&protocolVersion,&state,&priorApplied,&priorSmart,&priorRollback,&priorMessage)
 	if err!=nil{return fmt.Errorf("ACK 不匹配任何持久化 Apply transaction: %w",err)}
+	if protocolVersion < 2 && !validHash(smartDNSAppliedHash, true) { return fmt.Errorf("legacy V1 SmartDNS ACK digest is invalid") }
 	if state=="pending" && applyState=="unchanged" {
 		return fmt.Errorf("pending Apply transaction cannot be acknowledged as unchanged")
 	}
@@ -1356,7 +1357,7 @@ func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID s
 		decoded, err := hex.DecodeString(value)
 		return err == nil && len(decoded) == 32 && value == strings.ToLower(value)
 	}
-	if !validHash(appliedHash, false) || !validHash(smartDNSAppliedHash, true) {
+	if !validHash(appliedHash, false) {
 		return fmt.Errorf("Agent Activated receipt digest is invalid")
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
@@ -1385,6 +1386,7 @@ func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID s
 	); err != nil {
 		return fmt.Errorf("Activated receipt does not match an Agent transaction: %w", err)
 	}
+	if protocolVersion < 2 && !validHash(smartDNSAppliedHash, true) { return fmt.Errorf("legacy V1 SmartDNS activation digest is invalid") }
 	if request != requestID || policyHash != appliedHash || (protocolVersion < 2 && smartHash != smartDNSAppliedHash) {
 		return fmt.Errorf("Agent Activated receipt request ID or digest does not match immutable snapshot")
 	}
