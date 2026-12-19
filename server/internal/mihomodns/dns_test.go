@@ -22,6 +22,10 @@ func TestApplyNativeMihomoDNSUsesProxyDoHAndDomesticDoT(t *testing.T) {
     - https://dns.google/dns-query
   fallback-filter:
     geoip: true
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: []
 tun:
   enable: true
 `
