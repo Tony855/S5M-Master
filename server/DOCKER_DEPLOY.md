@@ -1,4 +1,8 @@
-# S5M Next Docker deployment
+# S5M-Server Docker deployment
+
+The `s5m-server` service image is built only from `Tony855/S5M-Master/server/Dockerfile` and published as `ghcr.io/tony855/s5m-server`. It is the control-plane Server image, not an Agent image. The manual workflow is **Actions → Build and publish S5M-Server image**; provide an `X.Y.Z` version. Leave `publish` unchecked for a build-only run, or explicitly enable it to publish the version and `latest` tags to GHCR.
+
+To deploy a specific published version, set `S5M_SERVER_IMAGE=ghcr.io/tony855/s5m-server:X.Y.Z` in `.env` before running Compose. The default is `ghcr.io/tony855/s5m-server:latest`.
 
 ## Files and persistence
 
@@ -15,7 +19,8 @@ Set `S5M_DATABASE_PASSWORD`, `S5M_DATABASE_ADMIN_PASSWORD`, and `S5M_DATABASE_BO
 cp .env.example .env
 # Edit .env and replace all placeholder secrets. Do not commit .env.
 docker compose config
-docker compose -p s5m-master up -d --build
+docker compose -p s5m-master pull s5m-server mihomo
+docker compose -p s5m-master up -d
 docker compose ps
 curl -fsS http://127.0.0.1:18081/api/v1/health
 ```
@@ -24,8 +29,8 @@ curl -fsS http://127.0.0.1:18081/api/v1/health
 
 ```sh
 docker compose logs --tail=200 -f s5m-server
-docker compose pull mihomo
-docker compose -p s5m-master up -d --build
+docker compose pull s5m-server mihomo
+docker compose -p s5m-master up -d
 docker compose -p s5m-master down
 ```
 

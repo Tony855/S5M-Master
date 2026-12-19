@@ -1,0 +1,78 @@
+name: Build and publish S5M-Server image
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "S5M-Server image version (semantic version, without v)"
+        required: true
+        type: string
+      publish:
+        description: "Publish the built image to GHCR (otherwise build only)"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s5m-server-image-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build multi-architecture S5M-Server image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout S5M-Master source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Validate release version and repository identity
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_REPOSITORY" == "Tony855/S5M-Master" ]]
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "Version must be X.Y.Z without a leading v." >&2
+            exit 1
+          }
+          test -f server/Dockerfile
+          test -f server/go.mod
+          grep -Fq 'go build -trimpath' server/Dockerfile
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@68827325e0b33c7199eb31dd4e31fbe9023e06e3 # v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3
+
+      - name: Log in to GitHub Container Registry
+        if: ${{ inputs.publish }}
+        uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build S5M-Server image
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6
+        with:
+          context: ./server
+          file: ./server/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ inputs.publish }}
+          tags: |
+            ghcr.io/tony855/s5m-server:${{ inputs.version }}
+            ${{ inputs.publish && 'ghcr.io/tony855/s5m-server:latest' || '' }}
+          labels: |
+            org.opencontainers.image.title=S5M-Server
+            org.opencontainers.image.description=S5M-Master control-plane server
+            org.opencontainers.image.source=https://github.com/Tony855/S5M-Master
+            org.opencontainers.image.version=${{ inputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
