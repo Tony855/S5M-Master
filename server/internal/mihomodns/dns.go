@@ -28,16 +28,16 @@ func Apply(yml string, proxyAvailable, failClosedWithoutProxy bool) (string, err
 		return "", fmt.Errorf("Mihomo 配置 dns 必须是对象")
 	}
 
-	setMappingValue(dns, "default-nameserver", stringSequence("tls://223.5.5.5", "tls://223.6.6.6"))
-	setMappingValue(dns, "proxy-server-nameserver", stringSequence("tls://223.5.5.5", "tls://223.6.6.6"))
+	setMappingValue(dns, "default-nameserver", stringSequence("223.5.5.5", "223.6.6.6"))
+	setMappingValue(dns, "proxy-server-nameserver", stringSequence("223.5.5.5", "223.6.6.6"))
 	if proxyAvailable {
 		setMappingValue(dns, "nameserver", stringSequence(
 			"https://dns.cloudflare.com/dns-query#PROXY",
 			"https://dns.google/dns-query#PROXY",
 		))
 		policy := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-		setMappingValue(policy, "+.v2net.cc", stringSequence("tls://223.5.5.5", "tls://223.6.6.6"))
-		setMappingValue(policy, "geosite:cn", stringSequence("tls://223.5.5.5", "tls://223.6.6.6"))
+		setMappingValue(policy, "+.v2net.cc", stringSequence("223.5.5.5", "223.6.6.6"))
+		setMappingValue(policy, "geosite:cn", stringSequence("223.5.5.5", "223.6.6.6"))
 		setMappingValue(dns, "nameserver-policy", policy)
 	} else if failClosedWithoutProxy {
 		setMappingValue(dns, "nameserver", stringSequence("rcode://refused"))
@@ -48,8 +48,8 @@ func Apply(yml string, proxyAvailable, failClosedWithoutProxy bool) (string, err
 			"https://dns.google/dns-query",
 		))
 		policy := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-		setMappingValue(policy, "+.v2net.cc", stringSequence("tls://223.5.5.5", "tls://223.6.6.6"))
-		setMappingValue(policy, "geosite:cn", stringSequence("tls://223.5.5.5", "tls://223.6.6.6"))
+		setMappingValue(policy, "+.v2net.cc", stringSequence("223.5.5.5", "223.6.6.6"))
+		setMappingValue(policy, "geosite:cn", stringSequence("223.5.5.5", "223.6.6.6"))
 		setMappingValue(dns, "nameserver-policy", policy)
 	}
 	deleteMappingValue(dns, "fallback")

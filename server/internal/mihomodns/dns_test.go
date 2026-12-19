@@ -43,13 +43,13 @@ tun:
 	}
 	policy := dns["nameserver-policy"].(map[string]any)
 	domestic := policy["geosite:cn"].([]any)
-	if len(domestic) != 2 || domestic[0] != "tls://223.5.5.5" || domestic[1] != "tls://223.6.6.6" {
+	if len(domestic) != 2 || domestic[0] != "tls://dns.alidns.com" || domestic[1] != "tls://dot.pub" {
 		t.Fatalf("domestic DoT policy = %#v", domestic)
 	}
-	if dns["default-nameserver"].([]any)[0] != "tls://223.5.5.5" {
+	if dns["default-nameserver"].([]any)[0] != "223.5.5.5" {
 		t.Fatalf("bootstrap DNS was not normalized to literal-IP DoT: %#v", dns["default-nameserver"])
 	}
-	if dns["proxy-server-nameserver"].([]any)[0] != "tls://223.5.5.5" {
+	if dns["proxy-server-nameserver"].([]any)[0] != "223.5.5.5" {
 		t.Fatalf("proxy bootstrap DNS was not normalized: %#v", dns["proxy-server-nameserver"])
 	}
 	if _, ok := dns["fallback"]; ok {
