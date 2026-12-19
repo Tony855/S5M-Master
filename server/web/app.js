@@ -466,7 +466,7 @@ createApp({
                 tunSupported: typeof status.tun_supported === 'boolean' ? status.tun_supported : previous.tunSupported,
                 mihomoRunning: status.mihomo_process_running === true || (status.mihomo_process_running === undefined && status.mihomo_healthy === true),
                 mihomoApiHealthy: status.mihomo_api_healthy === true || status.mihomo_healthy === true,
-                mihomoVersion: normalizeMihomoVersion(status.mihomo_version || previous.mihomoVersion)
+                mihomoVersion: normalizeMihomoVersion(status.mihomo_version || previous.mihomoVersion),
                 // Heartbeats carry the Agent's cached telemetry snapshot, but do not
                 // have the server receive timestamp required to establish freshness.
                 // Only agent.telemetry.updated may advance these displayed metrics.
