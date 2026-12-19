@@ -393,6 +393,7 @@ jobs:
         run: python3 scripts/tests/server-installer-certbot-rollback.py
       - name: Test installer rollback failure aggregation
         run: python3 scripts/tests/server-installer-rollback-errors.py
+      # Keep dashboard telemetry regression coverage in the installer validation gate.
       - name: Check embedded web JavaScript syntax
         run: |
           node --check server/web/app.js
