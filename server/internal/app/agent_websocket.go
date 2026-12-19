@@ -826,7 +826,7 @@ func sanitizeAgentWebSocketText(value string) string {
 // leaking credentials or local paths into persisted status, logs, and browser events.
 func sanitizeAgentStatusDiagnostics(status map[string]any) {
 	// The Master no longer consumes or exposes Agent-side SmartDNS telemetry.
-	// Legacy Apply receipt fields are handled separately for immutable V1 recovery.
+	// Legacy Apply receipt fields are discarded; no V1 recovery path exists.
 	for _, key := range []string{
 		"smartdns_image_included", "smartdns_available", "smartdns_control_supported",
 		"smartdns_enabled", "smartdns_running", "smartdns_domestic_listener",
