@@ -306,10 +306,19 @@ func TestBuildConfigForMachineExposesOnlyAgentMixedProxyListener(t *testing.T) {
 			t.Errorf("Agent config must not expose additional proxy listener %q:\\n%s", forbidden, agentYAML)
 		}
 	}
-	for _, want := range []string{"allow-lan: false", "external-controller: 127.0.0.1:8088", "listen: 127.0.0.1:5353", "DOMAIN-SUFFIX,v2net.cc,DIRECT", "enable: true", "127.0.0.1:6053"} {
+	for _, want := range []string{"allow-lan: false", "external-controller: 127.0.0.1:8088", "listen: 127.0.0.1:5353", "DOMAIN-SUFFIX,v2net.cc,DIRECT", "enable: true", "rcode://refused"} {
 		if !strings.Contains(agentYAML, want) {
 			t.Errorf("Agent initial config missing %q:\\n%s", want, agentYAML)
 		}
+	}
+	for _, forbidden := range []string{"127.0.0.1:6053", "127.0.0.1:6054"} {
+		if strings.Contains(agentYAML, forbidden) {
+			t.Errorf("Agent initial config must not depend on SmartDNS resolver %q:\\n%s", forbidden, agentYAML)
+		}
+	}
+	if !strings.Contains(controllerYAML, "https://dns.cloudflare.com/dns-query") ||
+		!strings.Contains(controllerYAML, "tls://223.5.5.5") {
+		t.Errorf("controller config must retain native encrypted DNS when no proxy is configured:\\n%s", controllerYAML)
 	}
 }
 
