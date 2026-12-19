@@ -13,12 +13,12 @@ func testRuntimeDigest(ch byte) string {
 	return string(value)
 }
 
-func TestAgentConfigGenerationRejectsLegacyDowngradeAfterManaged(t *testing.T) {
+func TestAgentConfigGenerationRejectsLegacyZeroAndDowngrade(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("MIHOMO_HOME", dir)
 	if err := initializeAgentRuntimeLifecycleState(); err != nil { t.Fatal(err) }
-	if err := validateAgentConfigGenerationForLifecycle(0); err != nil {
-		t.Fatalf("first-install Bootstrap Direct should retain legacy compatibility: %v", err)
+	if err := validateAgentConfigGenerationForLifecycle(0); err == nil {
+		t.Fatal("generation-zero legacy Apply must be rejected even on first-install Bootstrap Direct")
 	}
 	if err := beginAgentManagedPolicyApply(1, "req-1", testRuntimeDigest('a'), ""); err != nil { t.Fatal(err) }
 	if err := markAgentManagedPolicyApplied(1, "req-1", testRuntimeDigest('a'), ""); err != nil { t.Fatal(err) }
