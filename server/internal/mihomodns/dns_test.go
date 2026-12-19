@@ -31,7 +31,7 @@ tun:
 `
 	got, err := Apply(input, true, true)
 	if err != nil {
-		t.Fatalf("applyNativeMihomoDNS: %v", err)
+		t.Fatalf("Apply: %v", err)
 	}
 	if strings.Contains(got, "6053") || strings.Contains(got, "6054") {
 		t.Fatalf("native DNS retained SmartDNS loopback ports:\n%s", got)
@@ -79,7 +79,7 @@ func TestApplyNativeMihomoDNSFailsClosedWithoutAuthorizedProxy(t *testing.T) {
 `
 	got, err := applyNativeMihomoDNS(input, false, true)
 	if err != nil {
-		t.Fatalf("applyNativeMihomoDNS without proxy: %v", err)
+		t.Fatalf("Apply without proxy: %v", err)
 	}
 	if strings.Contains(got, "6053") || strings.Contains(got, "6054") || strings.Contains(got, "dns.cloudflare.com") {
 		t.Fatalf("no-proxy DNS must not retain loopback or direct public resolvers:\n%s", got)
