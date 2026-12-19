@@ -87,6 +87,7 @@ on:
       - "scripts/tests/compose-image-overrides.sh"
       - "scripts/tests/verify-workflow-action-pins.sh"
       - "server/**"
+      - "agent/**"
       - "scripts/tests/proxy-import-parser.test.js"
       - "scripts/tests/dashboard-telemetry-freshness.test.js"
       - ".github/workflows/installer-validation.yml"
