@@ -502,8 +502,6 @@ func indent(s, prefix string) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
-// agentHasHealthySmartDNS reports whether the authenticated Agent heartbeat
-// confirms that the combined image has a working local SmartDNS resolver.
 func (a *App) BuildConfigForMachine(machineCode string)(string,error){
 	proxies,err:=a.store.ListProxies();if err!=nil{return "",err}
 	if strings.TrimSpace(machineCode)!=""{ids,e:=a.store.ListActiveProxyIDsForAgent(machineCode);if e!=nil{return "",fmt.Errorf("读取 Agent 代理授权失败: %w",e)};proxies=filterProxiesForAgent(proxies,ids,machineCode)}
@@ -516,8 +514,6 @@ func (a *App) BuildConfigForMachine(machineCode string)(string,error){
 	yml,err=applyNativeMihomoDNS(yml,hasProxy,strings.TrimSpace(machineCode)!="");if err!=nil{return "",fmt.Errorf("应用 Mihomo 原生 DNS 策略失败: %w",err)}
 	return yml,nil
 }
-func (a *App) buildConfigForMachineWithSmartDNSOverride(_ string,_ *bool)(string,error){return a.BuildConfigForMachine("")}
-func (a *App) buildConfigForMachineWithSmartDNSOverrideAndPerClient(machineCode string,_ *bool,_ bool)(string,error){return a.BuildConfigForMachine(machineCode)}
 
 // getOrCreateMihomoSecret creates a cryptographically random API secret once per controller/Agent.
 func (a *App) getOrCreateMihomoSecret(key string) (string, error) {
