@@ -67,6 +67,14 @@
   .instance-link-summary{display:flex;gap:16px;flex-wrap:wrap;margin:9px 0;padding:9px 11px;background:var(--surface-soft,var(--surface));border:1px solid var(--border);border-radius:8px;font-size:12px;color:var(--sub)}
   .instance-link-summary strong{color:var(--text)}
   .config-quick-toggle{display:flex;align-items:center;gap:8px;min-height:36px;padding:2px 4px;color:var(--sub);font-size:14px;white-space:nowrap}
+  .node-config-section{border:1px solid var(--border);border-radius:12px;background:var(--surface);overflow:hidden}
+  .node-config-section>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;cursor:pointer;list-style:none;font-weight:650}
+  .node-config-section>summary::-webkit-details-marker{display:none}
+  .node-config-section>summary:after{content:'＋';color:var(--sub);font-size:17px}
+  .node-config-section[open]>summary:after{content:'－'}
+  .node-config-section>summary small{margin-left:auto;color:var(--sub);font-size:12px;font-weight:450;text-align:right}
+  .node-config-section-body{padding:0 16px 16px;border-top:1px solid var(--border)}
+  .node-config-section-body .import-note{margin:12px 0}
   @media(max-width:1100px){.grid-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.aside{width:218px!important;flex-basis:218px}}
   @media(max-width:760px){
     .layout{min-height:100dvh;min-height:100svh;flex-direction:column;overflow:visible}.aside{width:100%!important;flex:0 0 auto;position:relative;top:auto;z-index:2;flex-direction:column;border-right:0;border-bottom:1px solid #273449}
