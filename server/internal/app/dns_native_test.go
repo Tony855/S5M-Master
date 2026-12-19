@@ -25,7 +25,7 @@ func TestApplyNativeMihomoDNSUsesProxyDoHAndDomesticDoT(t *testing.T) {
 tun:
   enable: true
 `
-	got, err := applyNativeMihomoDNS(input, true)
+	got, err := applyNativeMihomoDNS(input, true, true)
 	if err != nil {
 		t.Fatalf("applyNativeMihomoDNS: %v", err)
 	}
@@ -73,7 +73,7 @@ func TestApplyNativeMihomoDNSFailsClosedWithoutAuthorizedProxy(t *testing.T) {
   fallback:
     - https://dns.cloudflare.com/dns-query
 `
-	got, err := applyNativeMihomoDNS(input, false)
+	got, err := applyNativeMihomoDNS(input, false, true)
 	if err != nil {
 		t.Fatalf("applyNativeMihomoDNS without proxy: %v", err)
 	}
