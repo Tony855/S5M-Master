@@ -3,7 +3,6 @@ package app
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/url"
@@ -11,7 +10,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -1040,7 +1038,6 @@ func mergeManagedRuleValues(customValue, generatedValue any) ([]any, error) {
 		}
 		rule = strings.TrimSpace(rule)
 		upper := strings.ToUpper(rule)
-		parts := strings.Split(rule, ",")
 		if strings.HasPrefix(upper, "MATCH,") || seen[rule] {
 			continue
 		}
