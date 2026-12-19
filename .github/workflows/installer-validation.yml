@@ -58,6 +58,8 @@ on:
       - "docs/AGENT-DEPLOYMENT.md"
       - "docs/ADMIN_UI_REFACTOR_CN.md"
       - ".github/workflows/server-source-release.yml"
+      - ".github/workflows/s5m-server-image.yml"
+      - "scripts/tests/s5m-server-image-workflow-contract.py"
       - "scripts/tests/server-source-release-contract.py"
       - "scripts/tests/agent-upgrade-doc-safety.sh"
       - "scripts/install.sh"
