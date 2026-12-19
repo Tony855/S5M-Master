@@ -23,7 +23,7 @@ This document records the source-level coupling discovered before implementation
 
 - Existing migrations `00002_agent_apply_transactions.sql` and `00004_agent_apply_activation_receipts.sql` add SmartDNS digest columns to immutable Apply history.
 - These migrations are already checksummed and applied migrations must not be edited or deleted.
-- Removal must use a new forward-only migration. Before dropping any columns, inspect all SQL readers/writers, backup/restore paths, and supported Agent versions. If historical transaction rows or backups need the old columns, preserve them as deprecated history until a documented retention/compatibility policy allows removal.
+- Migration 00011 terminalizes unresolved V1 work with fail-closed outcomes. Migration 00012 removes the V1-only protocol, SmartDNS, and ingress-contract columns after all application readers and writers have moved to the V2-only schema. Generic policy snapshots and receipt history remain.
 - SmartDNS settings are stored in the generic settings table under keys such as `smartdns_config_*`, `smartdns_enabled_*`, and `smartdns_routing_config_*`. A migration must remove or quarantine these keys deliberately; generic settings and Agent configuration must remain intact.
 
 ## 3. Contract facts that must remain true

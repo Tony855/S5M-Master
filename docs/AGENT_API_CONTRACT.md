@@ -48,7 +48,7 @@ This document records the currently implemented controller/Agent contract and di
 
 The machine-code page uses the existing `s5m_next_token` browser storage key and sends the Bearer token to the authenticated endpoint. Agent online status must be based on the controller's persisted timestamp of the latest authenticated WebSocket heartbeat, not on configuration requests or the last config pull. Configuration retrieval is a separate operation and must never refresh the Agent heartbeat timestamp.
 
-The Master does not manage, configure, gate on, or expose SmartDNS runtime state. Legacy SmartDNS heartbeat fields received during the protocol transition are discarded. New Apply V2 transactions contain only the Mihomo YAML digest; legacy V1 SmartDNS digest columns and exact receipt validation remain solely for recovery of historical pending transactions. Agent Bootstrap DNS remains independent, while runtime DNS policy is expressed through Mihomo-native DNS configuration.
+The Master does not manage, configure, gate on, or expose SmartDNS runtime state. Legacy SmartDNS heartbeat fields are discarded. The Apply contract is V2-only: each immutable transaction contains the Mihomo YAML snapshot and SHA-256, with durable ACK and post-readiness activation receipts. Migration 00011 terminalizes unresolved V1 transactions; migration 00012 removes the V1 protocol discriminator and SmartDNS/ingress-specific payload and digest columns. Agent Bootstrap DNS remains independent, while runtime DNS policy is expressed through Mihomo-native DNS configuration.
 
 
 ## Complete per-Agent Mihomo configuration and kernel update workflow

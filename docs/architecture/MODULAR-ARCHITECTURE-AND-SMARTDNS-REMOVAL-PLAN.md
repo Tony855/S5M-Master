@@ -59,7 +59,7 @@ Remove SmartDNS-specific runtime concepts from the current Master product contra
 
 - Remove SmartDNS config generation, validation, snapshots, ingress readiness, routing, Mihomo coupling, and dedicated guards.
 - Remove SmartDNS settings, runtime capability projection, status/health UI, API surface, and new Apply payload fields.
-- New Apply V2 transactions are Mihomo-only and do not persist or validate SmartDNS receipts. Keep legacy V1 SmartDNS digest columns and exact ACK/activation receipt validation only to replay immutable historical V1 snapshots safely; do not treat those compatibility fields as active Master SmartDNS functionality.
+- Apply is V2-only: immutable transactions contain only the Mihomo YAML snapshot and digest, with durable ACK and activation receipts. Migration 00011 terminalizes unresolved V1 work; migration 00012 removes all V1-specific Apply protocol, SmartDNS, and ingress-contract columns. No V1 Apply replay or receipt-validation path remains.
 - Remove obsolete Master SmartDNS settings, stale pending SmartDNS commands, and persisted SmartDNS-only telemetry through forward-only migrations.
 - Remove SmartDNS UI controls, health summaries, status labels, frontend state, fixtures, tests, examples, installer/source-pin checks, and obsolete integration documents.
 
@@ -70,9 +70,9 @@ Retain generic Mihomo-native DNS configuration and validation, Agent Bootstrap D
 Work in dependency-ordered batches on the dedicated refactor branch. Batch related removals and tests into coherent commits; run CI after a meaningful batch rather than after every file:
 
 1. Establish architecture and contract tests; inventory all SmartDNS references and classify each as removable, generic DNS, Agent bootstrap, Mihomo DNS, or historical migration data.
-2. Remove SmartDNS from the Master-Agent wire contract and Apply transaction model. Coordinate the exact paired Agent protocol version before removing fields from production compatibility paths.
+2. Remove SmartDNS from the Master-Agent wire contract and Apply transaction model. The supported Apply contract is V2-only; the Agent must send only Mihomo policy digests in ACK and activation receipts.
 3. Remove SmartDNS business logic and capability/status projection; preserve generic Mihomo DNS and Bootstrap DNS.
-4. Add forward-only PostgreSQL migration(s) for obsolete SmartDNS columns and indexes. Do not rewrite or discard historical records without a defined retention policy.
+4. Use forward-only PostgreSQL migrations: first terminalize unresolved V1 Apply transactions with fail-closed outcomes, then drop V1-only protocol, SmartDNS, and ingress-contract columns while retaining generic transaction audit history.
 5. Remove SmartDNS UI, frontend state, fixtures, docs, installer and CI references.
 6. Extract pure Mihomo config logic and domain primitives into packages with focused unit tests.
 7. Extract Agent protocol/use cases and repository interfaces; keep WebSocket/HTTP handlers thin.
@@ -88,15 +88,15 @@ Completed on this branch:
 - [x] Removed obsolete Master SmartDNS fixtures, examples, tests, source-pin checks, and integration documentation.
 - [x] Added forward-only PostgreSQL cleanup for obsolete SmartDNS settings, pending commands, and persisted telemetry.
 - [x] Added Mihomo-native encrypted DNS policy in `internal/mihomodns`, including fail-closed behavior when no authorized proxy group exists.
-- [x] Added `internal/applyprotocol` and versioned new Mihomo-only Apply transactions as V2.
-- [x] Preserved V1 immutable transaction replay and exact legacy SmartDNS receipt validation for upgrade safety.
+- [x] Removed Apply protocol-version negotiation and all V1 SmartDNS/ingress payload and receipt compatibility paths.
+- [x] Added migration 00011 to terminalize unresolved V1 work and migration 00012 to drop V1-only Apply columns.
 - [x] Latest Installer Validation (including Go tests and PostgreSQL 17 test path) and Documentation validation passed at branch HEAD `1332043366c645b4e46e12b03ee6d62c1f748e58`.
 
 Remaining modularization beyond this SmartDNS-removal batch is intentionally separate work: extracting the wider Agent, proxy, monitoring, persistence, HTTP API, and platform boundaries must not be conflated with this removal PR.
 
 Acceptance criteria:
 
-- No active SmartDNS runtime, API, new protocol payload, database setting, UI, deployment, or CI dependency remains in Master. Historical V1 receipt fields are the sole deliberate compatibility exception.
+- No active SmartDNS runtime, API, protocol payload, Apply V1 compatibility path, database setting, UI, deployment, or CI dependency remains in Master. Generic immutable Apply receipts and authorization fencing remain.
 - No accidental removal of Agent Bootstrap DNS or Mihomo-native DNS/TUN/routing functionality.
 - Agent registration, authorization, revocation, WebSocket reconnect, command delivery, immutable Apply, ACK/activation receipts, and fail-closed behavior pass regression tests.
 - Existing PostgreSQL installations upgrade safely; migrations are forward-only and tested from the current schema.

@@ -1,38 +1,38 @@
-# Master SmartDNS-Free Protocol Transition
+# Master SmartDNS-free and V2-only Apply contract
 
-## Scope
+Status: Implemented in the Master feature branch  
+Scope: Master controller, Agent WebSocket contract, PostgreSQL Apply history
 
-This transition removes SmartDNS from the Master product contract and desired-state model. It does not require deleting the Agent's optional SmartDNS runtime in the same release. The Agent repository currently contains both SmartDNS and no-SmartDNS image variants, and its WebSocket client still emits SmartDNS digest fields in Apply ACK and activation receipts.
+## Final contract
 
-## Verified compatibility facts
+The Master does not manage, configure, gate on, or expose SmartDNS runtime state. DNS policy is expressed through Mihomo-native DNS configuration. Agent Bootstrap DNS remains independent of the managed Mihomo policy so initial controller reachability does not depend on an Apply transaction.
 
-- The Agent's current `config.sync` decoder has optional `smartdns_sha256` and `smartdns_yaml` fields.
-- The no-SmartDNS image path normalizes SmartDNS loopback references out of the received Mihomo YAML.
-- The Agent's current transaction implementation still creates a joint Mihomo/SmartDNS recovery journal, even when a config sync does not request a SmartDNS config update.
-- The Agent stores its last-known-good SmartDNS digest and currently includes it in `config.ack` and `config.activated`.
-- Master currently binds the SmartDNS digest into immutable Apply history and validates it during ACK and activation. Simply omitting SmartDNS fields from new Master payloads would therefore cause an ACK/activation compatibility failure for existing SmartDNS-enabled Agents.
-- Agent Bootstrap DNS is configured separately in the no-SmartDNS default YAML and is not part of the optional SmartDNS payload pair.
+The Apply protocol is V2-only:
 
-## Transition contract
+- The controller stores an immutable per-Agent Mihomo YAML snapshot, SHA-256, request ID, and monotonic generation.
+- The Agent reports a durable Apply ACK containing the applied Mihomo SHA-256 and fail-stop/rollback disposition.
+- After runtime readiness, the Agent reports a separate activation receipt bound to the same request ID, generation, and digest.
+- The controller preserves exact-receipt idempotency, generation fencing, registration checks, authorization revision binding, revocation fencing, and fail-closed behavior.
+- SmartDNS YAML, SmartDNS digests, ingress-contract payloads, and Apply protocol-version negotiation are not part of the current contract.
+- The WebSocket authorization-revocation protocol version is a separate contract and remains in place.
 
-1. New Master desired state contains only the exact Mihomo YAML bytes and their SHA-256 digest.
-2. New Master payloads omit `smartdns_yaml`, `smartdns_sha256`, and `ingress_contract`.
-3. Master does not read SmartDNS heartbeat fields, SmartDNS settings, SmartDNS health, or SmartDNS ingress attestations to decide whether a Mihomo configuration can be delivered.
-4. The authenticated Agent may continue to send legacy SmartDNS digest fields during the transition. Master must treat these as legacy telemetry only, not as part of the new desired-state identity or a readiness gate.
-5. The immutable Apply identity for new transactions is Agent identity + generation + request ID + Mihomo digest. ACK and activation continue to validate that exact tuple.
-6. For legacy transactions created before the transition, Master must continue validating their stored SmartDNS digest pair exactly. Do not weaken validation of historical pending transactions.
-7. Agent Bootstrap DNS remains independent and must be sufficient to resolve the Master endpoint before a managed Mihomo policy is active.
-8. The Mihomo payload must contain no SmartDNS loopback resolver (6053/6054), SmartDNS process routing rule, or SmartDNS-specific policy. Use the approved Mihomo-native DNS and explicit bootstrap resolvers.
+## Forward-only database transition
 
-## Required implementation order
+Migration 00011 terminalizes unresolved V1 Apply transactions before the application stops reading their legacy fields. Pending V1 work is failed closed; an acknowledged transaction that still awaited activation is marked legacy_unverified. Existing terminal receipt state is not upgraded or replayed as a live Apply.
 
-- First: introduce a version-aware Apply model that distinguishes legacy transactions (with a SmartDNS digest pair) from new Mihomo-only transactions.
-- Second: make ACK and activation validation conditional on the immutable transaction's recorded schema/version. Legacy rows retain exact pair validation; new rows ignore legacy Agent SmartDNS telemetry and persist only the Mihomo digest as the Apply identity.
-- Third: remove SmartDNS readiness and ingress gates from new config delivery. Do not change how a legacy pending transaction is replayed.
-- Fourth: generate and validate native Mihomo DNS configuration and add tests proving no 6053/6054 or SmartDNS process rule is emitted.
-- Fifth: remove SmartDNS command/API/settings/UI behavior and add a forward-only migration for obsolete settings. Keep old database columns while legacy history needs them.
-- Sixth: remove SmartDNS implementation from Master modules and split remaining code into the documented package boundaries.
+Migration 00012 then drops the V1-only protocol discriminator, SmartDNS payload and digest columns, ingress-contract column, and SmartDNS-specific applied/activation digest columns. Generic transaction history remains available through the Mihomo policy snapshot, policy digest, request/generation identity, terminal state, rollback/result fields, activation receipt, and authorization revision.
 
-## Release gate
+The historical migrations are immutable. New installations apply the complete sequence; existing installations advance through the two forward-only retirement/removal migrations.
 
-Do not deploy a Master build that emits Mihomo-only payloads until the version-aware ACK/activation path and tests are merged. Do not alter Agent runtime behavior or assume that SmartDNS-enabled Agent images have become SmartDNS-free merely because Master stopped configuring the service.
+## Upgrade requirement
+
+Master and Agent must use the V2-only Apply message contract. Agents must not depend on Master echoing, storing, validating, or acknowledging SmartDNS digest fields. The Master ignores unknown legacy JSON members at the WebSocket decoding boundary, but no V1 transaction compatibility path remains.
+
+## Security invariants
+
+- A pending immutable snapshot cannot be replaced by a different request ID.
+- ACK and activation are authenticated against the stable Agent identity and exact generation.
+- An ACK digest must match the persisted Mihomo policy digest.
+- Activation requires a prior successful ACK and the same policy digest.
+- A failed Apply is terminal and cannot be upgraded to success by a later duplicate.
+- Revocation invalidates pending Apply work and cannot be cleared without the current authorization revision and a valid activated Apply.
