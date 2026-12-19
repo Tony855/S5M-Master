@@ -16,20 +16,20 @@ ARG TARGETOS
 ARG TARGETARCH
 RUN apk add --no-cache go git
 WORKDIR /src
-COPY s5m-agent/go.mod s5m-agent/go.sum ./
+COPY agent/go.mod agent/go.sum ./
 RUN go mod download
 # Keep the complete Agent package in sync with new runtime files (journal,
 # config transactions, telemetry, and future helpers) so this image cannot
 # silently compile an incomplete subset of main.go's dependencies.
-COPY s5m-agent/*.go ./
-COPY s5m-agent/mmdbverify/ ./mmdbverify/
+COPY agent/*.go ./
+COPY agent/mmdbverify/ ./mmdbverify/
 RUN mkdir -p /out && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w -X main.agentSupportsSmartDNS=false" -o /out/s5m-agent .
 
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/mmdb-verify-target ./mmdbverify \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mmdb-verify-build ./mmdbverify
 
 FROM ${ALPINE_IMAGE} AS mihomo-fetch
-LABEL org.opencontainers.image.source="https://github.com/Tony855/S5M-Agent-SmartDNS"
+LABEL org.opencontainers.image.source="https://github.com/Tony855/S5M-Master"
 ARG TARGETARCH
 ARG MIHOMO_VERSION
 ARG MIHOMO_AMD64_SHA256
@@ -111,12 +111,12 @@ COPY --from=agent-builder /out/s5m-agent /app/s5m-agent
 COPY --from=agent-builder /out/mmdb-verify-target /usr/local/bin/mmdb-verify
 COPY --from=mihomo-fetch /out/mihomo /usr/local/bin/mihomo.initial
 COPY --from=mmdb-fetch /out/Country.mmdb /app/Country.mmdb
-COPY s5m-agent/index.html /app/index.html
-COPY s5m-agent/healthcheck-routeros.sh /healthcheck.sh
-COPY s5m-agent/default-config-routeros.yaml /app/default-config.yaml
-COPY s5m-agent/routeros/cont-init.d/ /etc/cont-init.d/
-COPY s5m-agent/cont-init.d/18-mmdb-bootstrap /etc/cont-init.d/18-mmdb-bootstrap
-COPY s5m-agent/routeros/services/ /etc/s6-overlay/s6-rc.d/
+COPY agent/index.html /app/index.html
+COPY agent/healthcheck-routeros.sh /healthcheck.sh
+COPY agent/default-config-routeros.yaml /app/default-config.yaml
+COPY agent/routeros/cont-init.d/ /etc/cont-init.d/
+COPY agent/cont-init.d/18-mmdb-bootstrap /etc/cont-init.d/18-mmdb-bootstrap
+COPY agent/routeros/services/ /etc/s6-overlay/s6-rc.d/
 RUN chmod 0755 /etc/cont-init.d/10-mihomo-config /etc/cont-init.d/18-mmdb-bootstrap \
     /etc/s6-overlay/s6-rc.d/mihomo/run \
     /etc/s6-overlay/s6-rc.d/agent/run /healthcheck.sh \
