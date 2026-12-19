@@ -1298,32 +1298,31 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 		FOR UPDATE
 	`,agentID,generation,requestID,applyState,registeredAt.Time).Scan(&policyHash,&state,&priorApplied,&priorRollback,&priorMessage)
 	if err!=nil{return fmt.Errorf("ACK 不匹配任何持久化 Apply transaction: %w",err)}
-	if protocolVersion < 2 && !validHash(smartDNSAppliedHash, true) { return fmt.Errorf("legacy V1 SmartDNS ACK digest is invalid") }
 	if state=="pending" && applyState=="unchanged" {
 		return fmt.Errorf("pending Apply transaction cannot be acknowledged as unchanged")
 	}
 	if state!="pending" {
-		if state=="acknowledged" && applyState=="unchanged" && appliedHash==policyHash && (protocolVersion >= 2 || smartDNSAppliedHash==smartHash) {
+		if state=="acknowledged" && applyState=="unchanged" && appliedHash==policyHash {
 			// A fresh config.request ID may confirm an already active immutable
 			// generation without creating or mutating a new Apply transaction.
 			return tx.Commit()
 		}
 		wantState:="acknowledged"; if applyState=="failed"{wantState="failed"}
-		if state==wantState && priorApplied==appliedHash && (protocolVersion >= 2 || priorSmart==smartDNSAppliedHash) && priorRollback==rollbackState && priorMessage==message {
+		if state==wantState && priorApplied==appliedHash && priorRollback==rollbackState && priorMessage==message {
 			return tx.Commit()
 		}
 		return fmt.Errorf("重复或冲突的 Agent Apply ACK 被拒绝")
 	}
-	if applyState!="failed" && (appliedHash!=policyHash || (protocolVersion < 2 && smartDNSAppliedHash!=smartHash)) {
+	if applyState!="failed" && appliedHash!=policyHash {
 		return fmt.Errorf("Agent Applied 摘要与不可变控制器快照不匹配")
 	}
 	nextState:="acknowledged"; if applyState=="failed"{nextState="failed"}
 	if _,err:=tx.ExecContext(ctx,`
 		UPDATE agent_apply_transactions
-		SET apply_state=$4,applied_sha256=$5,applied_smartdns_sha256=$6,
-		    rollback_state=$7,result_message=$8,updated_at=CURRENT_TIMESTAMP
+		SET apply_state=$4,applied_sha256=$5,applied_smartdns_sha256='',
+		    rollback_state=$6,result_message=$7,updated_at=CURRENT_TIMESTAMP
 		WHERE agent_id=$1::uuid AND generation=$2 AND request_id=$3
-	`,agentID,generation,requestID,nextState,appliedHash,func() string { if protocolVersion >= 2 { return "" }; return smartDNSAppliedHash }(),rollbackState,message);err!=nil{
+	`,agentID,generation,requestID,nextState,appliedHash,rollbackState,message);err!=nil{
 		return fmt.Errorf("持久化 Agent Apply ACK 失败: %w",err)
 	}
 	return tx.Commit()
@@ -1371,18 +1370,17 @@ func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID s
 	); err != nil {
 		return fmt.Errorf("Activated receipt does not match an Agent transaction: %w", err)
 	}
-	if protocolVersion < 2 && !validHash(smartDNSAppliedHash, true) { return fmt.Errorf("legacy V1 SmartDNS activation digest is invalid") }
-	if request != requestID || policyHash != appliedHash || (protocolVersion < 2 && smartHash != smartDNSAppliedHash) {
+	if request != requestID || policyHash != appliedHash {
 		return fmt.Errorf("Agent Activated receipt request ID or digest does not match immutable snapshot")
 	}
 	if applyState != "acknowledged" {
 		return fmt.Errorf("Agent transaction must be acknowledged before activation")
 	}
-	if storedAppliedHash != appliedHash || (protocolVersion < 2 && storedAppliedSmartHash != smartDNSAppliedHash) {
+	if storedAppliedHash != appliedHash {
 		return fmt.Errorf("persisted Applied receipt does not match activation receipt")
 	}
 	if activationState == "activated" {
-		if priorPolicyHash == appliedHash && (protocolVersion >= 2 || priorSmartHash == smartDNSAppliedHash) {
+		if priorPolicyHash == appliedHash {
 			return tx.Commit()
 		}
 		return fmt.Errorf("conflicting duplicate Agent Activated receipt")
@@ -1393,11 +1391,11 @@ func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID s
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE agent_apply_transactions
 		SET activation_state='activated', activation_sha256=$4,
-		    activation_smartdns_sha256=$5, activated_at=CURRENT_TIMESTAMP,
+		    activation_smartdns_sha256='', activated_at=CURRENT_TIMESTAMP,
 		    updated_at=CURRENT_TIMESTAMP
 		WHERE agent_id=$1::uuid AND generation=$2 AND request_id=$3
 		  AND apply_state='acknowledged' AND activation_state='pending'
-	`, agentID, generation, requestID, appliedHash, func() string { if protocolVersion >= 2 { return "" }; return smartDNSAppliedHash }()); err != nil {
+	`, agentID, generation, requestID, appliedHash); err != nil {
 		return fmt.Errorf("persist Agent Activated receipt: %w", err)
 	}
 	if err := enqueueAgentAuthorizationRevocationClearTx(ctx, tx, machineCode, agentID, transactionID, requestID, generation, applyAuthorizationRevision); err != nil {
