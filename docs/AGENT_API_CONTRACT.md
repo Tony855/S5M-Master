@@ -48,7 +48,7 @@ This document records the currently implemented controller/Agent contract and di
 
 The machine-code page uses the existing `s5m_next_token` browser storage key and sends the Bearer token to the authenticated endpoint. Agent online status must be based on the controller's persisted timestamp of the latest authenticated WebSocket heartbeat, not on configuration requests or the last config pull. Configuration retrieval is a separate operation and must never refresh the Agent heartbeat timestamp.
 
-The combined Agent + SmartDNS image healthcheck verifies the Agent HTTP API, Mihomo process, and SmartDNS process. The Agent heartbeat reports SmartDNS binary availability, process state, version, config SHA-256, and a real local DNS probe. A missing/non-executable SmartDNS binary and config/version/process/probe failures must produce an actionable `smartdns_last_error`; a running process alone does not imply DNS health.
+The Master does not manage, configure, gate on, or expose SmartDNS runtime state. Legacy SmartDNS heartbeat fields received during the protocol transition are discarded. New Apply V2 transactions contain only the Mihomo YAML digest; legacy V1 SmartDNS digest columns and exact receipt validation remain solely for recovery of historical pending transactions. Agent Bootstrap DNS remains independent, while runtime DNS policy is expressed through Mihomo-native DNS configuration.
 
 
 ## Complete per-Agent Mihomo configuration and kernel update workflow
