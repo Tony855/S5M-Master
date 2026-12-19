@@ -1212,6 +1212,9 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 	`, agentID, registeredAt.Time).Scan(&existing.Generation, &existing.RequestID, &existing.YAML,
 		&existing.SHA256, &existing.ProtocolVersion, &existing.SmartDNSYAML, &existing.SmartDNSSHA256, &existing.IngressContractJSON, &existing.State, &activationState)
 	if err == nil {
+		if existing.ProtocolVersion != applyprotocol.MihomoV2 {
+			return nil, fmt.Errorf("V1 Apply transaction generation=%d is retired; request a fresh V2 snapshot", existing.Generation)
+		}
 		if existing.RequestID != requestID {
 			return nil, fmt.Errorf("Agent 存在未完成 Apply generation=%d request_id=%q；拒绝被新请求覆盖", existing.Generation, existing.RequestID)
 		}
@@ -1294,6 +1297,7 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 		SELECT policy_sha256,apply_state,applied_sha256,rollback_state,result_message
 		FROM agent_apply_transactions
 		WHERE agent_id=$1::uuid AND generation=$2 AND updated_at >= $5
+		  AND protocol_version=2
 		  AND (request_id=$3 OR $4='unchanged')
 		FOR UPDATE
 	`,agentID,generation,requestID,applyState,registeredAt.Time).Scan(&policyHash,&state,&priorApplied,&priorRollback,&priorMessage)
@@ -1363,6 +1367,7 @@ func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID s
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
 		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL
 		  AND t.updated_at >= i.registered_at AND t.generation=$2
+		  AND t.protocol_version=2
 		FOR UPDATE
 	`, machineCode, generation).Scan(
 		&agentID, &transactionID, &request, &policyHash, &applyState,
@@ -1420,6 +1425,7 @@ func (s *Store) PendingAgentApplySnapshot(ctx context.Context, machineCode strin
 	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.ProtocolVersion,&out.SmartDNSYAML,&out.SmartDNSSHA256,&out.IngressContractJSON,&out.State)
 	if err == sql.ErrNoRows { return nil,nil }
 	if err != nil { return nil, fmt.Errorf("读取 Agent pending Apply 快照失败: %w",err) }
+	if out.ProtocolVersion != applyprotocol.MihomoV2 { return nil, fmt.Errorf("V1 Apply transaction is retired; request a fresh V2 snapshot") }
 	out.IngressContractJSON = compactAgentApplyJSON(out.IngressContractJSON)
 	return &out,nil
 }
