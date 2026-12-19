@@ -29,7 +29,6 @@
 | 文档 | 用途 / 状态 |
 |---|---|
 | [Agent 构建矩阵](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/docs/S5M_AGENT_BUILD_MATRIX_CN.md) | Agent Linux / RouterOS 产物和架构 |
-| [SmartDNS 组合镜像](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/s5m-agent/smartdns/README.md) | Agent + Mihomo + SmartDNS canonical image |
 | [Admin UI 重构基线](ADMIN_UI_REFACTOR_CN.md) | UI 维护原则和待办基线，不代表视觉验收已完成 |
 
 ## 4. ingress 工具与实验
@@ -37,7 +36,6 @@
 | 文档 | 用途 / 状态 |
 |---|---|
 | [Host ingress controller](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/scripts/host-ingress/README.md) | Agent 执行面宿主机 nftables ingress 管理器及其权限边界 |
-| [DNS ingress 实验](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/scripts/lab/smartdns-dns-ingress/README.md) | Agent 执行面 namespace / 抓包实验；CI 结果不能替代真实 LAN 现场证据 |
 
 ## 5. 文档治理规则
 
