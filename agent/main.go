@@ -2601,7 +2601,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 
 		sendConfigACK := func(applyState, appliedHash, smartDNSAppliedHash, rollbackState, message string) error {
 			if configResponse.ConfigGeneration == 0 {
-				return nil // Compatibility with legacy controllers that do not issue generations.
+				return fmt.Errorf("拒绝向未提供 config_generation 的旧版主控发送兼容 ACK")
 			}
 			if err := writeAgentWSJSON(conn, map[string]any{
 				"type": "config.ack", "id": configRequestID,
