@@ -13,6 +13,7 @@ assert_image_override() {
   [[ "$count" == 1 ]] || { echo "$file has unexpected image override count: $count" >&2; exit 1; }
 }
 
+assert_image_override "server/docker-compose.yml" "S5M_SERVER_IMAGE" "ghcr.io/tony855/s5m-server:latest"
 assert_image_override "server/docker-compose.yml" "MIHOMO_IMAGE" "metacubex/mihomo:v1.19.12"
 
 if grep -Fq 'S5M-Agent-SmartDNS' scripts/install.sh; then
