@@ -27,7 +27,7 @@ required = (
 for item in required:
     assert item in workflow, f"image workflow missing contract: {item}"
 
-assert "\\n  push:" not in workflow, "image publishing must not run on push"
+assert "\n  push:" not in workflow, "image publishing must not run on push"
 assert "pull_request:" not in workflow, "image publishing must not run on pull requests"
 assert "S5M-Agent" not in workflow, "Server image workflow must not build Agent images"
 assert "s5m-agent" not in workflow.lower(), "Server image workflow must not publish Agent image names"
