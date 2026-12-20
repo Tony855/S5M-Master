@@ -2550,9 +2550,13 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 		if err := readAgentWSJSONStrict(conn, &configResponse, 90*time.Second); err != nil {
 			return recordAgentConfigSyncFailure(fmt.Errorf("读取配置响应失败：%w", err))
 		}
-		if configResponse.ID != configRequestID {
-			return recordAgentConfigSyncFailure(fmt.Errorf("WebSocket 配置响应 ID 不匹配"))
+		resolvedRequestID, idErr := resolveAgentConfigResponseRequestID(
+			configRequestID, configResponse.ID, configResponse.Type, lifecycleState,
+		)
+		if idErr != nil {
+			return recordAgentConfigSyncFailure(idErr)
 		}
+		configRequestID = resolvedRequestID
 		if configResponse.Type == "error" {
 			return recordAgentConfigSyncFailure(controllerWebSocketResponseError("配置请求", configResponse.Message))
 		}
