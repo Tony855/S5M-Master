@@ -235,6 +235,9 @@ func validateAgentConfigGenerationForLifecycle(generation uint64) error {
 	if state.Mode == agentRuntimeManagedPending && generation != state.Generation {
 		return fmt.Errorf("Agent has an unresolved policy transaction; only its exact generation may be resumed")
 	}
+	if state.Mode == agentRuntimeManaged && generation <= state.Generation {
+		return fmt.Errorf("policy generation must be strictly greater than the activated generation")
+	}
 	if state.Mode == agentRuntimeLocked {
 		if state.FailedApplyGeneration == generation && state.FailedApplyRequestID != "" {
 			return nil // Only the exact terminal failed Apply may be acknowledged/replayed.
