@@ -28,4 +28,6 @@ else
   printf "   HTTPS: 未配置（设置 S5M_DOMAIN 与 S5M_EMAIL 可启用 Let's Encrypt）\n"
 fi
 
+# Keep the newly installed PGDG source/keyring only after every health check succeeds.
+S5M_INSTALL_COMMITTED=1
 unset _service_unit _service_port _health_file _domain
