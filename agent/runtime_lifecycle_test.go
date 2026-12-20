@@ -110,7 +110,7 @@ func TestRejectedActivationReceiptLocksAndClearsOnlyExactRetryLatch(t *testing.T
 	if err := initializeAgentRuntimeLifecycleState(); err != nil {
 		t.Fatal(err)
 	}
-	digest := testRuntimeDigest('g')
+	digest := testRuntimeDigest('9')
 	if err := beginAgentManagedPolicyApply(12, "activation-rejected-12", digest); err != nil {
 		t.Fatal(err)
 	}
