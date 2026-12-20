@@ -131,8 +131,8 @@ flowchart LR
 
 | 级别 | 当前代码事实 | 风险 / 必须处理 |
 |---|---|---|
-| P0 | Native 安装阶段包含 `10-mihomo.sh`，会自动下载主控机 Mihomo | 违反主控 Native 不安装代理内核的边界；删除该阶段及其全部调用链 |
-| P0 | `30-runtime.sh` 创建并启用 `mihomo.service`，生成 Mihomo 配置与密钥 | 主控和节点执行面耦合；Native 只保留 `s5m-server.service` |
+| P0 | Native 安装阶段包含 `10-mihomo.sh`，会自动下载主控机 Mihomo | 已处理：安装阶段与文件已删除，入口不再调用该阶段 |
+| P0 | `30-runtime.sh` 创建并启用 `mihomo.service`，生成 Mihomo 配置与密钥 | 已处理：不再创建主控 Mihomo 配置/服务；旧服务与配置原样保留 |
 | P0 | 主控 `handlers.go`、`mihomo_update_task.go`、`mihomo.go` 仍有控制器本机 Mihomo 状态/更新路径 | 仅删安装步骤会留下不可用 UI/API；需将本机内核操作从 Native 主控路径解耦，远端节点更新走 Agent 命令通道 |
 | P1 | `20-transaction.sh`、锁包装器、tmpfiles、恢复脚本仍围绕 Mihomo 更新锁和恢复标记 | 事务复杂度与职责不匹配；改为通用 Native 安装互斥锁，快照只覆盖主控资源 |
 | P1 | 当前路径仍为 `/etc/s5m-master-server.env`、`/var/lib/s5m-master-server`，二进制直接放在 `/opt/S5M-Server/S5M-Server` | 与目标目录布局不一致；需要旧路径无损迁移和兼容读取 |
@@ -145,6 +145,12 @@ flowchart LR
 | P2 | `go mod tidy` 在生产安装时修改临时源码副本的模块清单 | 安装结果依赖在线解析和当前 Go 工具链；安装应使用已审查的 go.mod/go.sum，执行 download/test/build，不自动 tidy |
 | P2 | `server/internal/app/config.go` 默认指向本机 `127.0.0.1:8088`，并有本机 Mihomo 管理配置 | Native 不运行本机 Mihomo 时需定义可选/禁用行为，不能假装本机 API 一定存在 |
 | P2 | 迁移 PR 的 Agent 代码仍含 SmartDNS runtime 与兼容残留（PR 描述已列为阻断项） | Agent 迁移尚非最终架构；需在同一迁移分支完成协议收敛后再合并 |
+
+## 6.1 Native 本机 Mihomo 生命周期清理状态
+
+本轮已从 Native 安装器移除本机 Mihomo 的安装、配置、服务启停及事务备份/恢复。安装器只管理 S5M-Server 控制面；升级时不接管、不停止、不覆盖既有 Mihomo 服务或历史配置。为兼容仍运行旧版更新接口的升级主机，跨进程更新锁与未完成更新标记检查暂时保留。
+
+仍未完成的是 Server Go API/UI 中的控制器本机 Mihomo 状态、流量监控和更新入口，以及 `MIHOMO_API` / `MIHOMO_SECRET` 配置字段。下一轮应同步删除这些本机入口，保留 Agent 远程内核更新和节点遥测。
 
 ## 7. 重构验收门槛
 
