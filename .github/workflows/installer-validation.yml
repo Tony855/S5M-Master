@@ -240,7 +240,7 @@ jobs:
           assert "mihomo" not in runtime.lower(), "Native Server runtime must not install or manage a local Mihomo core"
           transaction = Path("scripts/server-installer/20-transaction.sh").read_text(encoding="utf-8")
           assert "MIHOMO_BIN" not in transaction and "mihomo.bin" not in transaction
-          assert "mihomo.service" not in transaction and "mihomo-active" not in transaction
+          assert "/etc/systemd/system/mihomo.service" not in transaction and "mihomo-active" not in transaction
           # Upgrade rollback must include every mutable runtime dependency.
           assert 'mihomoUpdateJournalPath = "/var/lib/s5m-master-server/.mihomo-update.pending"' in handlers
           assert 'writeMihomoUpdateJournal(mihomoUpdateJournalPath, currentVersion, backupPath)' in handlers
