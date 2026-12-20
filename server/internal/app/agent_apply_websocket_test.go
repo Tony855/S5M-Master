@@ -146,6 +146,17 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 	}
 
 	if err:=app.store.SaveNodeConfig(machineCode,"mixed-port: 7891\n");err!=nil{t.Fatal(err)}
+	unappliedDraft:=request(conn,"draft-change-without-apply","")
+	if unappliedDraft["type"]!="config.not_approved" || unappliedDraft["code"]!="apply_required" {
+		conn.Close();t.Fatalf("changed saved draft was implicitly applied: %#v",unappliedDraft)
+	}
+	var generationCount int
+	if err:=app.store.db.QueryRow("SELECT COUNT(*) FROM agent_apply_transactions WHERE agent_id=(SELECT agent_id FROM agent_identities WHERE machine_code=$1)",machineCode).Scan(&generationCount);err!=nil {
+		conn.Close();t.Fatal(err)
+	}
+	if generationCount!=1 {
+		conn.Close();t.Fatalf("ordinary request after draft save created %d generations, want one",generationCount)
+	}
 	if _,err:=app.createAgentApplySnapshot(context.Background(),machineCode,"failed-apply-request");err!=nil{t.Fatalf("create second explicit Apply snapshot: %v",err)}
 	conn=dial()
 	failed:=request(conn,"failed-apply-request","")
