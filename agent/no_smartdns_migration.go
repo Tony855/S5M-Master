@@ -12,23 +12,15 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-var agentSupportsSmartDNS = "true"
-
-func smartDNSFeatureSupported() bool { return agentSupportsSmartDNS != "false" }
-
-// migrateNoSmartDNSConfigForImage is the image-aware startup entry point.
-// The migration is destructive to SmartDNS resolver references and must only
-// run in the image variant compiled without SmartDNS support.
-func migrateNoSmartDNSConfigForImage(path string) error {
-	if smartDNSFeatureSupported() {
-		return nil
-	}
-	return migrateNoSmartDNSConfig(path)
+// migrateLegacyMihomoConfigForImage safely upgrades persisted Mihomo YAML from
+// older Agent volumes by removing retired local DNS listeners and routing rules.
+func migrateLegacyMihomoConfigForImage(path string) error {
+	return migrateLegacyMihomoConfig(path)
 }
 
-func normalizeNoSmartDNSYAML(data []byte) ([]byte, error) {
+func normalizeLegacyMihomoYAML(data []byte) ([]byte, error) {
 	if smartDNSFeatureSupported() { return data, nil }
-	tmp, err := os.CreateTemp("", "s5m-no-smartdns-config-*.yaml")
+	tmp, err := os.CreateTemp("", "s5m-no-legacy-dns-config-*.yaml")
 	if err != nil { return nil, err }
 	path := tmp.Name()
 	if err := tmp.Chmod(0600); err != nil { tmp.Close(); os.Remove(path); return nil, err }
@@ -36,11 +28,11 @@ func normalizeNoSmartDNSYAML(data []byte) ([]byte, error) {
 	if err := tmp.Close(); err != nil { os.Remove(path); return nil, err }
 	defer os.Remove(path)
 	defer os.Remove(path + ".pre-no-smartdns")
-	if err := migrateNoSmartDNSConfig(path); err != nil { return nil, err }
+	if err := migrateNolegacy DNSConfig(path); err != nil { return nil, err }
 	return os.ReadFile(path)
 }
 
-var noSmartDNSResolverKeys = map[string]bool{
+var legacyMihomoResolverKeys = map[string]bool{
 	"nameserver": true, "nameserver-policy": true, "fallback": true,
 	"default-nameserver": true, "proxy-server-nameserver": true,
 }
