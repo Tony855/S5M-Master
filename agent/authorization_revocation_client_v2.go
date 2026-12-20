@@ -253,8 +253,8 @@ func processAgentAuthorizationRevocationV2(conn *websocket.Conn, cfg *Config, bi
 		lifecycle, err := readAgentRuntimeLifecycleState()
 		if err != nil { return fmt.Errorf("read Agent lifecycle before revocation clear: %w", err) }
 		if err := validateAuthorizationRevocationV2ClearApplyBinding(auth, lifecycle); err != nil { return err }
-		appliedDigest, smartDNSSHA256 := currentAgentAppliedDigests()
-		if appliedDigest != lifecycle.PolicySHA256 || smartDNSSHA256 != lifecycle.LastKnownGoodSmartDNSSHA256 {
+		appliedDigest := currentAgentAppliedDigest()
+		if appliedDigest != lifecycle.PolicySHA256 {
 			return errors.New("authorization revocation v2 clear rejected: live config digest differs from the activated Apply")
 		}
 		if err := applyAuthorizationRevocationFenceV2Clear(auth, time.Now()); err != nil { return err }
