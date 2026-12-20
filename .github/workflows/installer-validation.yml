@@ -251,7 +251,7 @@ jobs:
           assert "handleAgentMihomoUpdateInfo" in router
           assert "handleQueueMihomoUpdate" in router
           assert "MIHOMO_API" not in compose and "MIHOMO_SECRET" not in compose
-          assert "\\n  mihomo:\\n" not in compose
+          assert "\n  mihomo:\n" not in compose
           assert 'pg_dump --host=127.0.0.1' in installer
           assert '"$BACKUP/s5m.dump"' in installer
           assert 'pg_restore --list "$BACKUP/s5m.dump"' in installer
