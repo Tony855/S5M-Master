@@ -433,7 +433,7 @@ jobs:
           cache-dependency-path: agent/go.sum
       - name: Validate Agent shell entrypoints
         run: |
-          sh -n agent/healthcheck-no-smartdns.sh
+          sh -n agent/healthcheck.sh
           sh -n agent/healthcheck-routeros.sh
           sh -n agent/healthcheck.sh
           sh -n agent/tests/mihomo-init-safety.sh
@@ -457,6 +457,20 @@ jobs:
           assert "smartdns_applied_sha256" not in source
           assert "IngressContract" not in source
           assert "TestDecodeAgentWSJSONStrictRejectsRemovedSmartDNSCommandPayload" in tests
+          lifecycle = Path("agent/runtime_lifecycle.go").read_text(encoding="utf-8")
+          transaction = Path("agent/config_transaction.go").read_text(encoding="utf-8")
+          recovery = Path("agent/config_transaction_recovery.go").read_text(encoding="utf-8")
+          isolation = Path("agent/authorization_revocation_isolation_v2.go").read_text(encoding="utf-8")
+          network = Path("agent/authorization_revocation_network_v2.go").read_text(encoding="utf-8")
+          for retired in ("agentSupportsSmartDNS", "smartDNSFeatureSupported", "smartDNSConfigPath", "smartDNSServiceStart"):
+              assert retired not in lifecycle + transaction + isolation + network
+          for path in ("agent/smartdns_runtime.go", "agent/smartdns_ingress_attestation.go",
+                       "agent/smartdns_ingress_observation.go", "agent/smartdns_per_client_ingress_validation.go",
+                       "agent/default-config-no-smartdns.yaml", "agent/healthcheck-no-smartdns.sh"):
+              assert not Path(path).exists(), f"retired Agent runtime file remains: {path}"
+          assert "smartdns" in recovery  # legacy journal reader only; old volume state is ignored safely
+          for path in ("agent/Dockerfile", "agent/Dockerfile.routeros", "agent/healthcheck.sh"):
+              assert "smartdns" not in Path(path).read_text(encoding="utf-8").lower()
           PY
 
       - name: Run Agent unit tests
