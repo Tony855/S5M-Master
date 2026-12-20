@@ -21,7 +21,7 @@ const (
 	agentRuntimeLocked agentRuntimeMode = "locked"
 )
 
-const agentRuntimeStateSchemaVersion = 2
+const agentRuntimeStateSchemaVersion = 3
 
 type agentRuntimeLifecycleState struct {
 	SchemaVersion int `json:"schema_version"`
@@ -34,13 +34,10 @@ type agentRuntimeLifecycleState struct {
 	ActivatedGeneration uint64 `json:"activated_generation"`
 	PolicySHA256 string `json:"policy_sha256"`
 	LastKnownGoodSHA256 string `json:"last_known_good_sha256"`
-	LastKnownGoodSmartDNSSHA256 string `json:"last_known_good_smartdns_sha256"`
 	LastKnownGoodGeneration uint64 `json:"last_known_good_generation"`
 	AppliedSHA256 string `json:"applied_sha256,omitempty"`
-	AppliedSmartDNSSHA256 string `json:"applied_smartdns_sha256,omitempty"`
 	PendingRequestID string `json:"pending_request_id,omitempty"`
 	PendingPolicySHA256 string `json:"pending_policy_sha256,omitempty"`
-	PendingSmartDNSSHA256 string `json:"pending_smartdns_sha256,omitempty"`
 	PendingFrom agentRuntimeMode `json:"pending_from,omitempty"`
 	LastActivatedRequestID string `json:"last_activated_request_id,omitempty"`
 	ActivationReceiptPending bool `json:"activation_receipt_pending,omitempty"`
@@ -48,9 +45,7 @@ type agentRuntimeLifecycleState struct {
 	FailedApplyGeneration uint64 `json:"failed_apply_generation,omitempty"`
 	FailedApplyRequestID string `json:"failed_apply_request_id,omitempty"`
 	FailedApplyPolicySHA256 string `json:"failed_apply_policy_sha256,omitempty"`
-	FailedApplySmartDNSSHA256 string `json:"failed_apply_smartdns_sha256,omitempty"`
 	FailedApplyAppliedSHA256 string `json:"failed_apply_applied_sha256,omitempty"`
-	FailedApplyAppliedSmartDNSSHA256 string `json:"failed_apply_applied_smartdns_sha256,omitempty"`
 	FailedApplyRollbackState string `json:"failed_apply_rollback_state,omitempty"`
 	FailedApplyMessage string `json:"failed_apply_message,omitempty"`
 	LockReason string `json:"lock_reason,omitempty"`
@@ -65,8 +60,7 @@ func agentRuntimeLifecycleStatePath() string {
 
 func currentAgentRuntimeCapability() string {
 	if isRouterOSRuntime() { return "routeros" }
-	if !smartDNSFeatureSupported() { return "no_smartdns" }
-	return "smartdns"
+	return "mihomo"
 }
 
 func validAgentRuntimeSHA256(value string, optional bool) bool {
@@ -92,7 +86,7 @@ func validateAgentRuntimeLifecycleState(s agentRuntimeLifecycleState) error {
 	default:
 		return fmt.Errorf("%w: unknown mode %q", errAgentRuntimeStateCorrupt, s.Mode)
 	}
-	if s.Capability != "smartdns" && s.Capability != "no_smartdns" && s.Capability != "routeros" {
+	if s.Capability != "mihomo" && s.Capability != "routeros" {
 		return fmt.Errorf("%w: invalid image capability", errAgentRuntimeStateCorrupt)
 	}
 	if s.PolicyActivated != s.EverManaged {
@@ -111,9 +105,7 @@ func validateAgentRuntimeLifecycleState(s agentRuntimeLifecycleState) error {
 		if s.Mode != agentRuntimeLocked || s.FailedApplyGeneration == 0 ||
 			s.FailedApplyGeneration != s.Generation || s.FailedApplyRequestID == "" || len(s.FailedApplyRequestID) > 128 ||
 			!validAgentRuntimeSHA256(s.FailedApplyPolicySHA256, false) ||
-			!validAgentRuntimeSHA256(s.FailedApplySmartDNSSHA256, true) ||
 			!validAgentRuntimeSHA256(s.FailedApplyAppliedSHA256, true) ||
-			!validAgentRuntimeSHA256(s.FailedApplyAppliedSmartDNSSHA256, true) ||
 			(s.FailedApplyRollbackState != "succeeded" && s.FailedApplyRollbackState != "failed" && s.FailedApplyRollbackState != "not_attempted") ||
 			len(s.FailedApplyMessage) > 2048 {
 			return fmt.Errorf("%w: failed Apply receipt identity or disposition is invalid", errAgentRuntimeStateCorrupt)
@@ -125,11 +117,9 @@ func validateAgentRuntimeLifecycleState(s agentRuntimeLifecycleState) error {
 	}
 	if !validAgentRuntimeSHA256(s.PolicySHA256, true) ||
 		!validAgentRuntimeSHA256(s.LastKnownGoodSHA256, true) ||
-		!validAgentRuntimeSHA256(s.LastKnownGoodSmartDNSSHA256, true) ||
 		!validAgentRuntimeSHA256(s.AppliedSHA256, true) ||
-		!validAgentRuntimeSHA256(s.AppliedSmartDNSSHA256, true) ||
 		!validAgentRuntimeSHA256(s.PendingPolicySHA256, true) ||
-		!validAgentRuntimeSHA256(s.PendingSmartDNSSHA256, true) {
+		{
 		return fmt.Errorf("%w: invalid policy digest", errAgentRuntimeStateCorrupt)
 	}
 	if s.Mode == agentRuntimeManaged && (!s.PolicyActivated || s.Generation == 0 ||
@@ -153,23 +143,31 @@ func validateAgentRuntimeLifecycleState(s agentRuntimeLifecycleState) error {
 }
 
 func readAgentRuntimeLifecycleState() (agentRuntimeLifecycleState, error) {
-	path := agentRuntimeLifecycleStatePath()
-	data, err := readTransactionFileNoFollow(path, 64<<10)
-	if err != nil { return agentRuntimeLifecycleState{}, err }
-	if err := rejectDuplicateJSONKeys(data); err != nil {
-		return agentRuntimeLifecycleState{}, fmt.Errorf("%w: %v", errAgentRuntimeStateCorrupt, err)
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	var state agentRuntimeLifecycleState
-	if err := decoder.Decode(&state); err != nil {
-		return agentRuntimeLifecycleState{}, fmt.Errorf("%w: %v", errAgentRuntimeStateCorrupt, err)
-	}
-	if err := validateAgentRuntimeLifecycleState(state); err != nil { return agentRuntimeLifecycleState{}, err }
-	if state.Capability != currentAgentRuntimeCapability() {
-		return agentRuntimeLifecycleState{}, fmt.Errorf("%w: image capability changed from %s to %s", errAgentRuntimeStateCorrupt, state.Capability, currentAgentRuntimeCapability())
-	}
-	return state, nil
+ path := agentRuntimeLifecycleStatePath()
+ data, err := readTransactionFileNoFollow(path, 64<<10)
+ if err != nil { return agentRuntimeLifecycleState{}, err }
+ if err := rejectDuplicateJSONKeys(data); err != nil { return agentRuntimeLifecycleState{}, fmt.Errorf("%w: %v", errAgentRuntimeStateCorrupt, err) }
+ var raw map[string]json.RawMessage
+ if err := json.Unmarshal(data, &raw); err != nil { return agentRuntimeLifecycleState{}, fmt.Errorf("%w: %v", errAgentRuntimeStateCorrupt, err) }
+ var version int
+ if err := json.Unmarshal(raw["schema_version"], &version); err != nil { return agentRuntimeLifecycleState{}, fmt.Errorf("%w: missing schema version", errAgentRuntimeStateCorrupt) }
+ migrated := version == 2
+ if version != 2 && version != agentRuntimeStateSchemaVersion { return agentRuntimeLifecycleState{}, fmt.Errorf("%w: unsupported schema version %d", errAgentRuntimeStateCorrupt, version) }
+ if migrated {
+  for _, key := range []string{"last_known_good_smartdns_sha256","applied_smartdns_sha256","pending_smartdns_sha256","failed_apply_smartdns_sha256","failed_apply_applied_smartdns_sha256"} { delete(raw,key) }
+  raw["schema_version"], _ = json.Marshal(agentRuntimeStateSchemaVersion)
+  raw["capability"], _ = json.Marshal(currentAgentRuntimeCapability())
+ }
+ normalized, err := json.Marshal(raw)
+ if err != nil { return agentRuntimeLifecycleState{}, err }
+ decoder := json.NewDecoder(bytes.NewReader(normalized))
+ decoder.DisallowUnknownFields()
+ var state agentRuntimeLifecycleState
+ if err := decoder.Decode(&state); err != nil { return agentRuntimeLifecycleState{}, fmt.Errorf("%w: %v", errAgentRuntimeStateCorrupt, err) }
+ if err := validateAgentRuntimeLifecycleState(state); err != nil { return agentRuntimeLifecycleState{}, err }
+ if state.Capability != currentAgentRuntimeCapability() { return agentRuntimeLifecycleState{}, fmt.Errorf("%w: image capability changed from %s to %s", errAgentRuntimeStateCorrupt, state.Capability, currentAgentRuntimeCapability()) }
+ if migrated { if err := writeAgentRuntimeLifecycleState(state); err != nil { return agentRuntimeLifecycleState{}, fmt.Errorf("persist migrated Agent lifecycle state: %w", err) } }
+ return state, nil
 }
 
 func writeAgentRuntimeLifecycleState(state agentRuntimeLifecycleState) error {
@@ -196,7 +194,7 @@ func initializeAgentRuntimeLifecycleState() error {
 		return nil
 	}
 	if !os.IsNotExist(err) { return fmt.Errorf("refusing to replace invalid Agent runtime state: %w", err) }
-	_, bindingErr := readSmartDNSFileNoFollow(filepath.Join(mihomoHome(), "agent.json"), 64<<10)
+	_, bindingErr := readTransactionFileNoFollow(filepath.Join(mihomoHome(), "agent.json"), 64<<10)
 	if bindingErr != nil && !os.IsNotExist(bindingErr) {
 		return fmt.Errorf("cannot establish clean unbound installation: %w", bindingErr)
 	}
@@ -248,33 +246,16 @@ func validateAgentConfigGenerationForLifecycle(generation uint64) error {
 // validateAgentSmartDNSSnapshotPair rejects partial SmartDNS snapshots. A
 // digest without bytes (or bytes without a digest) cannot be part of an immutable
 // cross-component Apply transaction.
-func validateAgentSmartDNSSnapshotPair(yamlPayload, digest string) error {
-	hasPayload := strings.TrimSpace(yamlPayload) != ""
-	hasDigest := strings.TrimSpace(digest) != ""
-	if hasPayload != hasDigest {
-		return fmt.Errorf("SmartDNS YAML and SHA-256 must be supplied together")
-	}
-	if hasDigest && !validAgentRuntimeSHA256(strings.TrimSpace(digest), false) {
-		return fmt.Errorf("SmartDNS snapshot SHA-256 is invalid")
-	}
-	return nil
-}
-
 func validateAgentUnchangedConfigForLifecycle(generation uint64, policyDigest, smartDNSDigest string) error {
 	state, err := readAgentRuntimeLifecycleState()
 	if err != nil {
 		return fmt.Errorf("cannot validate unchanged config against Agent lifecycle state: %w", err)
 	}
-	if generation == 0 {
-		if state.Mode != agentRuntimeBootstrapDirect || state.EverManaged || state.PolicyActivated {
-			return fmt.Errorf("generation-zero unchanged config is forbidden outside first-install Bootstrap Direct mode")
-		}
-		return nil
-	}
+	if generation == 0 { return fmt.Errorf("controller config generation is required; V1 Apply is retired") }
 	if state.Mode != agentRuntimeManaged || state.Generation != generation ||
 		state.AppliedGeneration != generation || state.AcknowledgedGeneration != generation ||
 		state.ActivatedGeneration != generation || state.PolicySHA256 != policyDigest ||
-		state.LastKnownGoodSHA256 != policyDigest || state.LastKnownGoodSmartDNSSHA256 != smartDNSDigest {
+		state.LastKnownGoodSHA256 != policyDigest {
 		return fmt.Errorf("controller unchanged response does not match the durably active Agent generation and digest set")
 	}
 	return nil
@@ -335,7 +316,6 @@ func beginAgentManagedPolicyApply(generation uint64, requestID, policyDigest, sm
 	state.Generation = generation
 	state.PendingRequestID = requestID
 	state.PendingPolicySHA256 = policyDigest
-	state.PendingSmartDNSSHA256 = smartDNSDigest
 	return writeAgentRuntimeLifecycleState(state)
 }
 
@@ -345,13 +325,11 @@ func markAgentManagedPolicyApplied(generation uint64, requestID, policyDigest, s
 	state, err := readAgentRuntimeLifecycleState()
 	if err != nil { return err }
 	if state.Mode != agentRuntimeManagedPending || state.Generation != generation ||
-		state.PendingRequestID != requestID || state.PendingPolicySHA256 != policyDigest ||
-		state.PendingSmartDNSSHA256 != smartDNSDigest {
+		state.PendingRequestID != requestID || state.PendingPolicySHA256 != policyDigest {
 		return fmt.Errorf("Applied transition does not match the pending Agent transaction")
 	}
 	state.AppliedGeneration = generation
 	state.AppliedSHA256 = policyDigest
-	state.AppliedSmartDNSSHA256 = smartDNSDigest
 	return writeAgentRuntimeLifecycleState(state)
 }
 
@@ -386,13 +364,11 @@ func activateAgentManagedPolicy(generation uint64, requestID, digest string) err
 	state.ActivatedGeneration = generation
 	state.PolicySHA256 = digest
 	state.LastKnownGoodSHA256 = digest
-	state.LastKnownGoodSmartDNSSHA256 = state.AppliedSmartDNSSHA256
 	state.LastKnownGoodGeneration = generation
 	state.LastActivatedRequestID = requestID
 	state.ActivationReceiptPending = true
 	state.PendingRequestID = ""
 	state.PendingPolicySHA256 = ""
-	state.PendingSmartDNSSHA256 = ""
 	return writeAgentRuntimeLifecycleState(state)
 }
 
@@ -452,7 +428,7 @@ func recordAgentManagedPolicyFailure(generation uint64, requestID, policyDigest,
 		return fmt.Errorf("failed Apply receipt does not match the pending Agent transaction")
 	}
 	if (disposition != "succeeded" && disposition != "failed" && disposition != "not_attempted") ||
-		!validAgentRuntimeSHA256(appliedDigest, true) || !validAgentRuntimeSHA256(appliedSmartDNSSHA256, true) {
+		!validAgentRuntimeSHA256(appliedDigest, true) {
 		return fmt.Errorf("failed Apply receipt digest or disposition is invalid")
 	}
 	message = strings.TrimSpace(message)
@@ -462,9 +438,7 @@ func recordAgentManagedPolicyFailure(generation uint64, requestID, policyDigest,
 	state.FailedApplyGeneration = generation
 	state.FailedApplyRequestID = requestID
 	state.FailedApplyPolicySHA256 = policyDigest
-	state.FailedApplySmartDNSSHA256 = smartDNSDigest
 	state.FailedApplyAppliedSHA256 = appliedDigest
-	state.FailedApplyAppliedSmartDNSSHA256 = appliedSmartDNSSHA256
 	state.FailedApplyRollbackState = disposition
 	state.FailedApplyMessage = message
 	state.LockReason = message
@@ -506,7 +480,6 @@ func abortAgentManagedPolicyApply(rollbackSucceeded bool, restoredDigest string)
 		state.Mode = agentRuntimeManaged
 		state.AppliedGeneration = state.LastKnownGoodGeneration
 		state.AppliedSHA256 = state.LastKnownGoodSHA256
-		state.AppliedSmartDNSSHA256 = state.LastKnownGoodSmartDNSSHA256
 		state.AcknowledgedGeneration = state.LastKnownGoodGeneration
 		state.ActivatedGeneration = state.LastKnownGoodGeneration
 		state.PolicySHA256 = state.LastKnownGoodSHA256
@@ -520,17 +493,9 @@ func abortAgentManagedPolicyApply(rollbackSucceeded bool, restoredDigest string)
 	return writeAgentRuntimeLifecycleState(state)
 }
 
-func currentAgentAppliedDigests() (string, string) {
-	appliedDigest, smartDNSSHA256 := "", ""
-	if currentConfig, err := configHashSource(); err == nil {
-		appliedDigest = controllerConfigHash(currentConfig)
-	}
-	if smartDNSFeatureSupported() {
-		if currentSmartDNS, err := readSmartDNSFileNoFollow(smartDNSConfigPath, 8<<10); err == nil && len(currentSmartDNS) > 0 {
-			smartDNSSHA256 = controllerConfigHash(currentSmartDNS)
-		}
-	}
-	return appliedDigest, smartDNSSHA256
+func currentAgentAppliedDigest() string {
+	if currentConfig, err := configHashSource(); err == nil { return controllerConfigHash(currentConfig) }
+	return ""
 }
 
 // finalizeInterruptedAgentManagedPolicyApply closes an abandoned Pending
@@ -551,13 +516,13 @@ func finalizeInterruptedAgentManagedPolicyApply(disposition, reason string) erro
 	if state.Mode != agentRuntimeManagedPending {
 		return nil
 	}
-	appliedDigest, smartDNSSHA256 := currentAgentAppliedDigests()
+	appliedDigest := currentAgentAppliedDigest()
 	if strings.TrimSpace(reason) == "" {
 		reason = "Agent restarted while a Managed Apply was pending; runtime Locked"
 	}
 	return recordAgentManagedPolicyFailure(
 		state.Generation, state.PendingRequestID, state.PendingPolicySHA256,
-		state.PendingSmartDNSSHA256, appliedDigest, smartDNSSHA256, disposition, reason,
+		appliedDigest, disposition, reason,
 	)
 }
 
@@ -618,7 +583,7 @@ func lockAgentRuntimeLifecycle(reason string) error {
 		appliedDigest, smartDNSSHA256 := currentAgentAppliedDigests()
 		return recordAgentManagedPolicyFailure(
 			state.Generation, state.PendingRequestID, state.PendingPolicySHA256,
-			state.PendingSmartDNSSHA256, appliedDigest, smartDNSSHA256, "not_attempted", reason,
+			appliedDigest, "not_attempted", reason,
 		)
 	}
 	state.Mode = agentRuntimeLocked
