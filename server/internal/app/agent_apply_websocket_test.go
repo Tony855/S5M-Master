@@ -236,6 +236,80 @@ func TestPolicyReviewInvalidatesPendingApplyAndAwaitingActivation(t *testing.T) 
 	}
 }
 
+func TestInvalidatedPendingApplyIsReportedBeforeNewGeneration(t *testing.T) {
+	app, machineCode, token := websocketTestApp(t)
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\\n"); err != nil {
+		t.Fatal(err)
+	}
+	oldSnapshot, err := app.createAgentApplySnapshot(context.Background(), machineCode, "admin-apply-old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	dial := func() *websocket.Conn {
+		t.Helper()
+		conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		var welcome map[string]any
+		if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
+			conn.Close()
+			t.Fatalf("read welcome: %#v err=%v", welcome, err)
+		}
+		return conn
+	}
+	request := func(conn *websocket.Conn, requestID string) map[string]any {
+		t.Helper()
+		if err := conn.WriteJSON(map[string]string{
+			"type": "config.request", "id": requestID, "config_sha256": "",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var response map[string]any
+		if err := conn.ReadJSON(&response); err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+	first := dial()
+	initial := request(first, "bootstrap-request-before-review")
+	first.Close()
+	if initial["type"] != "config.sync" || initial["id"] != oldSnapshot.RequestID {
+		t.Fatalf("first explicit snapshot was not delivered: %#v", initial)
+	}
+
+	if err := app.store.SetAgentPolicyReview(machineCode, "routing input changed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7891\\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.SetAgentPolicyReview(machineCode, ""); err != nil {
+		t.Fatal(err)
+	}
+	newSnapshot, err := app.createAgentApplySnapshot(context.Background(), machineCode, "admin-apply-new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := dial()
+	defer second.Close()
+	oldResult := request(second, oldSnapshot.RequestID)
+	if oldResult["type"] != "config.failed" || oldResult["id"] != oldSnapshot.RequestID ||
+		oldResult["config_generation"] != float64(oldSnapshot.Generation) {
+		t.Fatalf("invalidated prior generation was not reported before the new Apply: %#v", oldResult)
+	}
+	newResult := request(second, "fresh-bootstrap-request")
+	if newResult["type"] != "config.sync" || newResult["id"] != newSnapshot.RequestID ||
+		newResult["config_generation"] != float64(newSnapshot.Generation) {
+		t.Fatalf("new Apply was not delivered after prior generation was terminalized: %#v", newResult)
+	}
+}
+
 func TestPrepareAgentApplySnapshotRejectsStaleAuthorizationRevision(t *testing.T) {
 	app, machineCode, _ := websocketTestApp(t)
 	ctx := context.Background()
