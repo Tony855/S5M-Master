@@ -83,7 +83,7 @@ func TestInspectAuthorizationRevocationV2ConfiguredListenersAbsent(t *testing.T)
 		return []byte(""),nil
 	})
 	if err != nil { t.Fatal(err) }
-	want := []uint16{5353,6053,6054,8088}
+	want := []uint16{5353,8088}
 	if ssCalls != 1 || !evidence.ListenersAbsent || len(evidence.ListenerPorts)!=len(want) {
 		t.Fatalf("unexpected listener evidence: %+v calls=%d",evidence,ssCalls)
 	}
@@ -99,7 +99,7 @@ func TestInspectAuthorizationRevocationV2RejectsResidualConfiguredListener(t *te
 
 func TestInspectAuthorizationRevocationV2ListenerProbeFailsClosed(t *testing.T) {
 	config := []byte("port: 7890\ntun:\n  enable: false\n")
-	_,err := inspectAuthorizationRevocationV2NetworkConfigWithSockets(config,nil,func(...string)([]byte,error){return nil,nil},
+	_,err := inspectAuthorizationRevocationV2NetworkConfigWithSockets(config,func(...string)([]byte,error){return nil,nil},
 		func(...string)([]byte,error){return nil,errors.New("ss unavailable")})
 	if err == nil { t.Fatal("missing socket inspection must fail closed") }
 }
