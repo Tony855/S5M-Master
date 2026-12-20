@@ -266,7 +266,7 @@ func persistAuthorizationRevocationFenceV2(identity authorizationRevocationV2Ide
 	current, err := readAuthorizationRevocationFenceV2State()
 	if errors.Is(err, os.ErrNotExist) {
 		if _, legacyErr := os.Lstat(filepath.Join(mihomoHome(), "authorization-revocation.fence")); legacyErr == nil {
-			return errors.New("legacy v1 authorization Fence exists; explicit migration is required before v2 writes")
+			return errors.New("legacy authorization Fence exists; explicit migration is required before v2 writes")
 		} else if !errors.Is(legacyErr, os.ErrNotExist) {
 			return fmt.Errorf("inspect legacy authorization Fence: %w", legacyErr)
 		}
@@ -307,7 +307,7 @@ func checkAuthorizationRevocationFenceV2(identity authorizationRevocationV2Ident
 	state, err := readAuthorizationRevocationFenceV2State()
 	if errors.Is(err, os.ErrNotExist) {
 		if _, legacyErr := os.Lstat(filepath.Join(mihomoHome(), "authorization-revocation.fence")); legacyErr == nil {
-			return errors.New("legacy v1 authorization Fence exists without v2 state; refusing data-plane startup")
+			return errors.New("legacy authorization Fence exists without v2 state; refusing data-plane startup")
 		} else if !errors.Is(legacyErr, os.ErrNotExist) {
 			return fmt.Errorf("inspect legacy authorization Fence: %w", legacyErr)
 		}
