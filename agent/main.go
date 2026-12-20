@@ -2512,10 +2512,11 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			}
 			if err := writeAgentWSJSON(conn, map[string]any{"type":"config.activated","id":state.LastActivatedRequestID,
 				"config_generation":state.ActivatedGeneration,"applied_sha256":state.PolicySHA256,}); err != nil { return fmt.Errorf("发送 Activated receipt 失败: %w",err) }
-			var ack struct { Type string `json:"type"`; ID string `json:"id"`; ConfigGeneration uint64 `json:"config_generation"`; OK bool `json:"ok"`; Code string `json:"code"`; Message string `json:"message"` }
+			var ack struct { Type string `json:"type"`; ID string `json:"id"`; ConfigGeneration uint64 `json:"config_generation"`; OK bool `json:"ok"`; Code string `json:"code"`; SHA256 string `json:"sha256"`; Message string `json:"message"` }
 			if err := readAgentWSJSONStrict(conn,&ack,30*time.Second); err != nil { return fmt.Errorf("读取 Activated receipt 确认失败: %w",err) }
 			if ack.Type == "config.activated.rejected" && ack.ID == state.LastActivatedRequestID &&
-				ack.ConfigGeneration == state.ActivatedGeneration && !ack.OK && ack.Code == "apply_invalidated" {
+				ack.ConfigGeneration == state.ActivatedGeneration && ack.SHA256 == state.PolicySHA256 &&
+				!ack.OK && ack.Code == "apply_invalidated" {
 				if err := rejectAgentManagedActivationReceipt(state.ActivatedGeneration, state.LastActivatedRequestID,
 					state.PolicySHA256, ack.Message); err != nil {
 					return fmt.Errorf("持久化主控端 Apply 失效终态失败，Agent 保持 Locked: %w", err)
