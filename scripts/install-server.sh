@@ -2,6 +2,11 @@
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Direct invocations are locked too; an inherited FD 9 reuses install.sh's lock.
+# shellcheck source=lib/installer-lock.sh
+source "$ROOT/scripts/lib/installer-lock.sh"
+s5m_acquire_installer_lock
+
 PHASE_DIR="$ROOT/scripts/server-installer"
 
 # The installer is an ordered set of sourceable phases. All phases execute in
