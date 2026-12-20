@@ -242,10 +242,7 @@ func validateAgentConfigGenerationForLifecycle(generation uint64) error {
 
 // validateAgentUnchangedConfigForLifecycle prevents an unchanged response from
 // acknowledging a controller snapshot that is not the Agent's durably activated
-// Managed generation. Bootstrap compatibility is limited to generation zero.
-// validateAgentSmartDNSSnapshotPair rejects partial SmartDNS snapshots. A
-// digest without bytes (or bytes without a digest) cannot be part of an immutable
-// cross-component Apply transaction.
+// Managed generation. Generation zero is not accepted by the V2 lifecycle.
 func validateAgentUnchangedConfigForLifecycle(generation uint64, policyDigest, smartDNSDigest string) error {
 	state, err := readAgentRuntimeLifecycleState()
 	if err != nil {
@@ -270,17 +267,16 @@ func beginAgentManagedPolicyApplySerialized(generation uint64, requestID, policy
 }
 
 // beginAgentManagedPolicyApply durably reserves a strictly newer generation
-// and binds it to one request and both canonical payload digests before mutation.
+// and binds it to one request and the canonical Mihomo policy digest before mutation.
 func beginAgentManagedPolicyApply(generation uint64, requestID, policyDigest, smartDNSDigest string) error {
 	state, err := readAgentRuntimeLifecycleState()
 	if err != nil { return err }
-	if requestID == "" || len(requestID) > 128 || !validAgentRuntimeSHA256(policyDigest, false) ||
-		!validAgentRuntimeSHA256(smartDNSDigest, true) {
+	if requestID == "" || len(requestID) > 128 || !validAgentRuntimeSHA256(policyDigest, false) {
 		return fmt.Errorf("policy transaction request identity or digest is invalid")
 	}
 	if state.Mode == agentRuntimeManagedPending {
 		if state.Generation == generation && state.PendingRequestID == requestID &&
-			state.PendingPolicySHA256 == policyDigest && state.PendingSmartDNSSHA256 == smartDNSDigest {
+			state.PendingPolicySHA256 == policyDigest {
 			return nil // Resume only the exact durable transaction after reconnect/restart.
 		}
 		return fmt.Errorf("a different Agent policy transaction is already pending")
@@ -304,9 +300,7 @@ func beginAgentManagedPolicyApply(generation uint64, requestID, policyDigest, sm
 		state.FailedApplyGeneration = 0
 		state.FailedApplyRequestID = ""
 		state.FailedApplyPolicySHA256 = ""
-		state.FailedApplySmartDNSSHA256 = ""
 		state.FailedApplyAppliedSHA256 = ""
-		state.FailedApplyAppliedSmartDNSSHA256 = ""
 		state.FailedApplyRollbackState = ""
 		state.FailedApplyMessage = ""
 	}
@@ -379,7 +373,7 @@ func acknowledgeAgentManagedActivationReceipt(generation uint64, requestID, poli
 	if err != nil { return err }
 	if (state.Mode != agentRuntimeManaged && state.Mode != agentRuntimeLocked) || !state.ActivationReceiptPending ||
 		state.ActivatedGeneration != generation || state.LastActivatedRequestID != requestID ||
-		state.PolicySHA256 != policyDigest || state.LastKnownGoodSmartDNSSHA256 != smartDNSDigest {
+		state.PolicySHA256 != policyDigest {
 		return fmt.Errorf("controller activation receipt acknowledgement does not match the locally activated generation")
 	}
 	state.ActivationReceiptPending = false
@@ -412,7 +406,7 @@ func agentRuntimeConfigRequestID(state agentRuntimeLifecycleState, freshID strin
 func agentManagedPolicyFailureReceiptMatches(state agentRuntimeLifecycleState, generation uint64, requestID, policyDigest, smartDNSDigest string) bool {
 	return state.Mode == agentRuntimeLocked && state.FailedApplyGeneration == generation &&
 		state.FailedApplyRequestID == requestID && state.FailedApplyPolicySHA256 == policyDigest &&
-		state.FailedApplySmartDNSSHA256 == smartDNSDigest
+
 }
 
 // recordAgentManagedPolicyFailure persists the terminal failure identity before
@@ -424,7 +418,7 @@ func recordAgentManagedPolicyFailure(generation uint64, requestID, policyDigest,
 	if err != nil { return err }
 	if state.Mode != agentRuntimeManagedPending || state.Generation != generation ||
 		state.PendingRequestID != requestID || state.PendingPolicySHA256 != policyDigest ||
-		state.PendingSmartDNSSHA256 != smartDNSDigest {
+
 		return fmt.Errorf("failed Apply receipt does not match the pending Agent transaction")
 	}
 	if (disposition != "succeeded" && disposition != "failed" && disposition != "not_attempted") ||
@@ -445,7 +439,6 @@ func recordAgentManagedPolicyFailure(generation uint64, requestID, policyDigest,
 	state.PendingFrom = ""
 	state.PendingRequestID = ""
 	state.PendingPolicySHA256 = ""
-	state.PendingSmartDNSSHA256 = ""
 	return writeAgentRuntimeLifecycleState(state)
 }
 
@@ -580,7 +573,7 @@ func lockAgentRuntimeLifecycle(reason string) error {
 	if strings.TrimSpace(reason) == "" { reason = "unspecified" }
 	if len(reason) > 2048 { reason = reason[:2048] }
 	if state.Mode == agentRuntimeManagedPending {
-		appliedDigest, smartDNSSHA256 := currentAgentAppliedDigests()
+		appliedDigest := currentAgentAppliedDigests()
 		return recordAgentManagedPolicyFailure(
 			state.Generation, state.PendingRequestID, state.PendingPolicySHA256,
 			appliedDigest, "not_attempted", reason,
