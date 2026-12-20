@@ -562,7 +562,7 @@ func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...stri
 	if _, exists := policy["+.v2net.cc"]; exists { delete(policy, "+.v2net.cc"); changed = true }
 	// Mihomo's own DoH/DoT requests must obey the same proxy routing
 	// policy as application traffic. Never allow a controller payload to
-	// disable this and bypass the SmartDNS/proxy egress rules.
+	// disable this and bypass the DNS/proxy egress rules.
 	if value, ok := dns["respect-rules"].(bool); !ok || !value {
 		dns["respect-rules"] = true
 		changed = true
@@ -613,27 +613,28 @@ func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...stri
 	}
 	requiredRules := []string{"IP-CIDR,223.5.5.5/32,DIRECT,no-resolve","IP-CIDR,223.6.6.6/32,DIRECT,no-resolve"}
 	next := make([]interface{}, 0, len(rawRules)+len(requiredRules))
-	smartDNSRouteEnd := -1
 	for _, raw := range rawRules {
 		value, isString := raw.(string)
 		if isString {
 			parts := strings.Split(strings.TrimSpace(value), ",")
 			if len(parts) >= 3 && strings.EqualFold(strings.TrimSpace(parts[0]), "IP-CIDR") {
-				cidr := strings.TrimSpace(parts[1]); if cidr == "223.5.5.5/32" || cidr == "223.6.6.6/32" { continue }
+				cidr := strings.TrimSpace(parts[1])
+				if cidr == "223.5.5.5/32" || cidr == "223.6.6.6/32" {
+					continue
+				}
 			}
 		}
 		next = append(next, raw)
-		if isString {
-			parts := strings.Split(strings.TrimSpace(value), ",")
-			if len(parts) >= 3 && strings.EqualFold(strings.TrimSpace(parts[0]), "PROCESS-NAME") && strings.EqualFold(strings.TrimSpace(parts[1]), "smartdns") { smartDNSRouteEnd = len(next) }
-		}
 	}
-	insertAt := smartDNSRouteEnd
-	if insertAt < 0 {
-		insertAt = len(next)
-		for i, raw := range next { if value, ok := raw.(string); ok { parts := strings.Split(strings.TrimSpace(value), ","); if len(parts)>0 && strings.EqualFold(strings.TrimSpace(parts[0]), "MATCH") { insertAt=i; break } } }
-	} else {
-		for i:=0; i<insertAt; i++ { if value,ok:=next[i].(string); ok { parts:=strings.Split(strings.TrimSpace(value),","); if len(parts)>0 && strings.EqualFold(strings.TrimSpace(parts[0]),"MATCH") { insertAt=i; break } } }
+	insertAt := len(next)
+	for i, raw := range next {
+		if value, ok := raw.(string); ok {
+			parts := strings.Split(strings.TrimSpace(value), ",")
+			if len(parts) > 0 && strings.EqualFold(strings.TrimSpace(parts[0]), "MATCH") {
+				insertAt = i
+				break
+			}
+		}
 	}
 	next = append(next, make([]interface{}, len(requiredRules))...)
 	copy(next[insertAt+len(requiredRules):], next[insertAt:len(next)-len(requiredRules)])
@@ -1219,7 +1220,6 @@ func collectMihomoStatus() map[string]any {
 		"connections": 0, "config_sha256": "", "runtime_config_sha256": "", "last_error": "",
 		"mihomo_runtime_rules_verified": false,
 	}
-	collectSmartDNSStatus(status)
 	status["mihomo_process_running"] = exec.Command("pidof", "mihomo").Run() == nil
 	// Preserve the last known telemetry even when the config file or Mihomo
 	// version endpoint is temporarily unavailable.
@@ -1487,7 +1487,6 @@ type agentCommand struct {
 	Config       string `json:"config"`
 	Enabled      *bool  `json:"enabled"`
 	MihomoConfig string `json:"mihomo_config"`
-	IngressContract *smartDNSPerClientIngressContract `json:"ingress_contract,omitempty"`
 }
 
 // processAgentCommandWebSocket polls and acknowledges commands through the authenticated WebSocket protocol.
@@ -1555,53 +1554,10 @@ func processAgentCommandWebSocket(cfg Config) error {
 	}
 	cmd := *envelope.Command
 	var runErr error
-	var data []byte
 	message := ""
 	switch cmd.Type {
 	case "update_mihomo":
 		message, runErr = updateMihomoKernel(cmd)
-	case "read_smartdns_config":
-		if !smartDNSFeatureSupported() {
-			runErr = fmt.Errorf("当前 Agent 镜像不包含 SmartDNS")
-		} else {
-			data, runErr = readSmartDNSConfig()
-			if runErr == nil { message = "已读取 Agent 当前 SmartDNS 配置" }
-		}
-	case "configure_smartdns":
-		if !smartDNSFeatureSupported() {
-			runErr = fmt.Errorf("当前 Agent 镜像不包含 SmartDNS")
-		} else if hasPerClientSmartDNSDirectives([]byte(cmd.Config)) {
-			runErr = fmt.Errorf("per-client SmartDNS 必须通过带 ingress contract 的联合事务应用")
-		} else if cmd.IngressContract != nil {
-			runErr = fmt.Errorf("shared SmartDNS 命令不应携带 per-client ingress contract")
-		} else {
-			mihomoConfig, configErr := configHashSource()
-			if configErr != nil { runErr = configErr } else {
-				runErr = applyAgentConfigTransaction(mihomoConfig, []byte(cmd.Config), true, cfg.CentralURL)
-			}
-			if runErr == nil { message = "SmartDNS/Mihomo 联合配置已应用并通过健康检查" }
-		}
-	case "set_smartdns_enabled":
-		if !smartDNSFeatureSupported() {
-			runErr = fmt.Errorf("当前 Agent 镜像不包含 SmartDNS")
-		} else if cmd.Enabled == nil {
-			runErr = fmt.Errorf("SmartDNS 启停命令缺少明确的 enabled 布尔值")
-		} else if hasPerClientSmartDNSDirectives([]byte(cmd.Config)) {
-			if !*cmd.Enabled {
-				runErr = applyAgentSmartDNSEnabled(false, []byte(cmd.MihomoConfig), []byte(cmd.Config), cfg.CentralURL)
-			} else if cmd.IngressContract == nil {
-				runErr = fmt.Errorf("per-client SmartDNS 启用命令缺少 ingress contract，拒绝操作")
-			} else {
-				runErr = applyAgentSmartDNSEnabledWithIngress(true, []byte(cmd.MihomoConfig), []byte(cmd.Config), cfg.CentralURL, *cmd.IngressContract)
-			}
-		} else if cmd.IngressContract != nil {
-			runErr = fmt.Errorf("shared SmartDNS 启停命令不应携带 per-client ingress contract")
-		} else {
-			runErr = applyAgentSmartDNSEnabled(*cmd.Enabled, []byte(cmd.MihomoConfig), []byte(cmd.Config), cfg.CentralURL)
-		}
-		if runErr == nil {
-			if *cmd.Enabled { message = "SmartDNS 已启动，DNS 健康检查通过，Mihomo 已切换到 SmartDNS" } else { message = "Mihomo 已切换并验证备用 DNS，SmartDNS 进程已停止" }
-		}
 	default:
 		runErr = fmt.Errorf("不支持的 Agent 命令类型: %s", cmd.Type)
 	}
@@ -1616,7 +1572,7 @@ func processAgentCommandWebSocket(cfg Config) error {
 	// The command may take longer than the initial connection deadlines (for
 	// example, downloading and restarting Mihomo). Refresh the deadline for the
 	// ACK write instead of reusing the deadline set before command execution.
-	if err := writeAgentWSJSON(conn, map[string]any{"type": "command.ack", "id": cmd.ID, "command_status": status, "message": message, "config": string(data)}); err != nil {
+	if err := writeAgentWSJSON(conn, map[string]any{"type": "command.ack", "id": cmd.ID, "command_status": status, "message": message}); err != nil {
 		return fmt.Errorf("命令已执行但 WebSocket ACK 发送失败，主控端可能重新投递: %w", err)
 	}
 	var ack struct {
