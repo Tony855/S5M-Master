@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"math"
 	"compress/gzip"
 	"crypto/rand"
@@ -20,12 +19,10 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
