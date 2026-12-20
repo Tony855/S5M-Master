@@ -2491,8 +2491,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				return fmt.Errorf("本地 Activated receipt retry state 不完整")
 			}
 			if err := writeAgentWSJSON(conn, map[string]any{"type":"config.activated","id":state.LastActivatedRequestID,
-				"config_generation":state.ActivatedGeneration,"applied_sha256":state.PolicySHA256,
-				"smartdns_applied_sha256":state.LastKnownGoodSmartDNSSHA256}); err != nil { return fmt.Errorf("发送 Activated receipt 失败: %w",err) }
+				"config_generation":state.ActivatedGeneration,"applied_sha256":state.PolicySHA256,}); err != nil { return fmt.Errorf("发送 Activated receipt 失败: %w",err) }
 			var ack struct { Type string `json:"type"`; ID string `json:"id"`; ConfigGeneration uint64 `json:"config_generation"`; OK bool `json:"ok"`; Message string `json:"message"` }
 			if err := readAgentWSJSONStrict(conn,&ack,30*time.Second); err != nil { return fmt.Errorf("读取 Activated receipt 确认失败: %w",err) }
 			if ack.Type != "config.activated.acknowledged" || ack.ID != state.LastActivatedRequestID || ack.ConfigGeneration != state.ActivatedGeneration || !ack.OK {
@@ -2578,7 +2577,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				configResponse.ApplyState != "acknowledged" ||
 				lifecycleState.AppliedGeneration != configResponse.ConfigGeneration ||
 				lifecycleState.AppliedSHA256 != configResponse.SHA256 ||
-				configResponse.AppliedSHA256 != configResponse.SHA256 || {
+				configResponse.AppliedSHA256 != configResponse.SHA256 {
 				_ = lockAgentRuntimeLifecycle("Master reports durable ACK but local pending Applied snapshot does not match")
 				return recordAgentConfigSyncFailure(fmt.Errorf("主控端已持久化 ACK，但本地 Pending/Applied 摘要不匹配，Agent 已锁定"))
 			}
@@ -2607,7 +2606,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				if !agentManagedPolicyFailureReceiptMatches(lifecycleState, configResponse.ConfigGeneration, configRequestID, configResponse.SHA256, "") ||
 					configResponse.ApplyState != "failed" ||
 					configResponse.RollbackState != lifecycleState.FailedApplyRollbackState ||
-					configResponse.AppliedSHA256 != lifecycleState.FailedApplyAppliedSHA256 || {
+					configResponse.AppliedSHA256 != lifecycleState.FailedApplyAppliedSHA256 {
 					return recordAgentConfigSyncFailure(fmt.Errorf("主控端失败终态与本地持久化失败收据不一致，Agent 保持 Locked"))
 				}
 				if err := acknowledgeAgentManagedPolicyFailure(configResponse.ConfigGeneration, configRequestID, configResponse.SHA256, ""); err != nil {
@@ -2653,7 +2652,6 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				// body so operators can diagnose stale Agent builds or payload mutation.
 				return recordAgentConfigSyncFailure(fmt.Errorf("WebSocket 配置 SHA-256 不匹配，拒绝应用（收到=%s，计算=%s，字节数=%d）", strings.TrimSpace(configResponse.SHA256), configHash, len(configResponse.YAML)))
 			}
-			smartDNSTargetHash := ""
 			if configResponse.ConfigGeneration > 0 {
 				lifecycleState, stateErr := readAgentRuntimeLifecycleState()
 				if stateErr != nil { return recordAgentConfigSyncFailure(stateErr) }
