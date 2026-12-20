@@ -631,36 +631,11 @@ func countRemoteMihomoHealthy(nodes []map[string]any) int {
 	return count
 }
 
-p.StatusCode, detail))
-		return
-	}
-	var data struct {
-		DownloadTotal uint64 `json:"downloadTotal"`
-		UploadTotal   uint64 `json:"uploadTotal"`
-		Connections   []any  `json:"connections"`
-	}
-	raw, readErr := readMihomoAPIResponse(resp.Body, 2<<20)
-	if readErr != nil || json.Unmarshal(raw, &data) != nil {
-		writeErr(w, http.StatusBadGateway, "Mihomo 流量数据格式无效或超过 2 MiB 限制")
-		return
-	}
-	now := time.Now()
-	upSpeed, downSpeed := uint64(0), uint64(0)
-	trafficMu.Lock()
-	if !lastTime.IsZero() {
-		diff := now.Sub(lastTime).Seconds()
-		if diff > 0 {
-			if data.UploadTotal >= lastUp {
-				upSpeed = uint64(float64(data.UploadTotal-lastUp) / diff)
-			}
-			if data.DownloadTotal >= lastDown {
-				downSpeed = uint64(float64(data.DownloadTotal-lastDown) / diff)
-			}
-		}
-	}
-	lastUp, lastDown, lastTime = data.UploadTotal, data.DownloadTotal, now
-	trafficMu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"up": upSpeed, "down": downSpeed, "conns": len(data.Connections)})
+type mihomoReleaseAsset struct {
+	Name               string `json:"name"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+	Size               int64  `json:"size"`
+	Digest             string `json:"digest"`
 }
 
 const maxMihomoBinaryBytes = 256 << 20
