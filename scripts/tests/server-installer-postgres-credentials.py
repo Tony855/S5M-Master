@@ -20,9 +20,9 @@ assert "凭据与现有 PostgreSQL 角色不匹配" in preflight
 assert "未修改角色密码" in preflight
 
 armed = transaction.index("ROLLBACK_READY=1")
-app_create = transaction.index("CREATE ROLE")
-admin_create = transaction.index("CREATE ROLE", app_create + 1)
-db_create = transaction.index("CREATE DATABASE")
+app_create = transaction.index("CREATE ROLE %I LOGIN")
+admin_create = transaction.index("CREATE ROLE %I LOGIN", app_create + 1)
+db_create = transaction.index("CREATE DATABASE %I OWNER %I")
 assert armed < app_create < admin_create < db_create, "PostgreSQL writes must follow rollback arming"
 assert transaction.index(': > "$BACKUP/app-role-created"') > app_create
 assert transaction.index(': > "$BACKUP/maintenance-role-created"') > admin_create
