@@ -14,6 +14,10 @@ assert_image_override() {
 }
 
 assert_image_override "server/docker-compose.yml" "S5M_SERVER_IMAGE" "ghcr.io/tony855/s5m-server:latest"
+if ! grep -Fq '"${S5M_SERVER_BIND_IP:-127.0.0.1}:${S5M_SERVER_PORT:-18081}:8080"' server/docker-compose.yml; then
+  echo 'Controller Compose HTTP port must bind to loopback by default' >&2
+  exit 1
+fi
 if grep -Eq '^[[:space:]]+mihomo:' server/docker-compose.yml; then
   echo 'Native Compose must not run a controller-local Mihomo service' >&2
   exit 1
