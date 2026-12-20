@@ -17,8 +17,8 @@ both S5M components.
 - Agent runtime tests and image workflows are maintained in this repository.
 - Agent images retain their own GHCR package identity; they do not use
   `ghcr.io/tony855/s5m-server`.
-- The Agent image workflow will publish only the supported no-SmartDNS Agent
-  variant. A SmartDNS image workflow is not part of the target architecture.
+- The Agent image workflow publishes the Mihomo-only execution image; RouterOS
+  remains a separate target image. There is no SmartDNS runtime image variant.
 - No image build or publication is performed as part of the source migration.
 - `Tony855/S5M-Agent-SmartDNS` is not deleted or archived by this change.
   After cutover it is retained as a historical repository and must no longer
@@ -27,9 +27,18 @@ both S5M components.
 ## Required cleanup before cutover
 
 The imported runtime is a migration baseline, not permission to restore retired
-features. Before this branch is eligible to merge, remove the retired SmartDNS
-runtime, configuration, service definitions, tests, image variants, and
-workflow references; remove the V1 Apply compatibility/migration code and
-fields; and keep the current V2 Agent protocol and fail-closed authorization
-behavior. Validate the resulting Agent runtime and deployment contracts before
-enabling the manual Agent image build/release workflow.
+features. The Agent runtime, transaction/recovery model, lifecycle state,
+authorization isolation, healthchecks, image definitions and dedicated tests
+have been converted to Mihomo-only. V1 generation-zero Apply is rejected; V2
+generation, Applied/ACK/Activation receipts, failure receipts, Locked state and
+authorization revocation fencing remain mandatory.
+
+Only one-time upgrade compatibility is retained: old schema-v2 lifecycle
+records are migrated to schema v3, legacy transaction journals are read while
+their SmartDNS snapshot is ignored, and persisted Mihomo YAML is normalized to
+remove retired local DNS listeners/rules. These paths do not start or manage a
+SmartDNS service and must not delete legacy data-volume files.
+
+Before cutover, exact-head Agent Go tests, shell checks, image build validation,
+legacy-volume upgrade tests and CI contracts must all pass. Keep the PR Draft
+until that verification is complete; do not publish images as part of migration.
