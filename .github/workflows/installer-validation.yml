@@ -73,6 +73,8 @@ on:
       - "scripts/server-installer/**"
       - "scripts/lib/pgdg-keyring.sh"
       - "scripts/tests/pgdg-keyring-permissions.sh"
+      - "scripts/lib/pgdg-state.sh"
+      - "scripts/tests/pgdg-state-rollback.sh"
       - "scripts/lib/admin-credentials.sh"
       - "scripts/tests/server-installer-admin-credentials.sh"
       - "scripts/tests/server-installer-certbot-rollback.py"
