@@ -19,7 +19,6 @@ func migrateLegacyMihomoConfigForImage(path string) error {
 }
 
 func normalizeLegacyMihomoYAML(data []byte) ([]byte, error) {
-	if smartDNSFeatureSupported() { return data, nil }
 	tmp, err := os.CreateTemp("", "s5m-no-legacy-dns-config-*.yaml")
 	if err != nil { return nil, err }
 	path := tmp.Name()
@@ -37,7 +36,7 @@ var legacyMihomoResolverKeys = map[string]bool{
 	"default-nameserver": true, "proxy-server-nameserver": true,
 }
 
-func noSmartDNSStaleResolver(n *yaml.Node) bool {
+func legacyMihomoStaleResolver(n *yaml.Node) bool {
 	if n == nil { return false }
 	if n.Kind == yaml.ScalarNode {
 		v := strings.TrimSpace(strings.Trim(n.Value, "\"'"))
@@ -57,17 +56,17 @@ func noSmartDNSStaleResolver(n *yaml.Node) bool {
 		}
 		return false
 	}
-	for _, child := range n.Content { if noSmartDNSStaleResolver(child) { return true } }
+	for _, child := range n.Content { if legacyMihomoStaleResolver(child) { return true } }
 	return false
 }
 
-func filterNoSmartDNSResolvers(n *yaml.Node) bool {
+func filterLegacyMihomoResolvers(n *yaml.Node) bool {
 	if n == nil { return false }
 	changed := false
 	if n.Kind == yaml.SequenceNode {
 		out := n.Content[:0]
 		for _, child := range n.Content {
-			if noSmartDNSStaleResolver(child) { changed = true; continue }
+			if legacyMihomoStaleResolver(child) { changed = true; continue }
 			out = append(out, child)
 		}
 		n.Content = out
@@ -77,7 +76,7 @@ func filterNoSmartDNSResolvers(n *yaml.Node) bool {
 		for i := 1; i < len(n.Content); i += 2 {
 			value := n.Content[i]
 			if value.Kind == yaml.SequenceNode {
-				if filterNoSmartDNSResolvers(value) {
+				if filterLegacyMihomoResolvers(value) {
 					if len(value.Content) == 0 {
 						value.Content = []*yaml.Node{
 							{Kind: yaml.ScalarNode, Tag: "!!str", Value: "tls://223.5.5.5"},
@@ -86,7 +85,7 @@ func filterNoSmartDNSResolvers(n *yaml.Node) bool {
 					}
 					changed = true
 				}
-			} else if noSmartDNSStaleResolver(value) {
+			} else if legacyMihomoStaleResolver(value) {
 				// Replace only the stale policy value; unrelated policy entries survive.
 				n.Content[i] = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: []*yaml.Node{
 					{Kind: yaml.ScalarNode, Tag: "!!str", Value: "tls://223.5.5.5"},
@@ -99,18 +98,18 @@ func filterNoSmartDNSResolvers(n *yaml.Node) bool {
 	return changed
 }
 
-func noSmartDNSMapValue(n *yaml.Node, key string) *yaml.Node {
+func legacyMihomoMapValue(n *yaml.Node, key string) *yaml.Node {
 	if n == nil || n.Kind != yaml.MappingNode { return nil }
 	for i := 0; i+1 < len(n.Content); i += 2 { if n.Content[i].Value == key { return n.Content[i+1] } }
 	return nil
 }
 
-// validateNoSmartDNSYAML rejects ambiguous mappings before migration. The
+// validateLegacyMihomoYAML rejects ambiguous mappings before migration. The
 // migration edits yaml.Node mappings using first-match lookup, while YAML
 // consumers may resolve duplicate keys differently. Merge keys are rejected
-// because they can inject hidden policy entries; aliases are rejected inside DNS and SmartDNS-routing policy sections because
-// they can hide stale resolver endpoints or SmartDNS-only rules/groups.
-func validateNoSmartDNSYAML(root *yaml.Node) error {
+// because they can inject hidden policy entries; aliases are rejected inside DNS and Legacy DNS-routing policy sections because
+// they can hide stale resolver endpoints or Legacy DNS-only rules/groups.
+func validateLegacyMihomoYAML(root *yaml.Node) error {
 	visited := make(map[*yaml.Node]bool)
 	var walk func(*yaml.Node, bool) error
 	walk = func(node *yaml.Node, inPolicy bool) error {
@@ -156,10 +155,10 @@ func validateNoSmartDNSYAML(root *yaml.Node) error {
 	return walk(root, false)
 }
 
-// normalizeNoSmartDNSBootstrapResolver accepts only encrypted DoT endpoints
+// normalizeLegacyMihomoBootstrapResolver accepts only encrypted DoT endpoints
 // whose destination is a literal IP. Hostnames would require a second bootstrap
 // lookup, while udp/tcp/http schemes would bypass the encrypted-bootstrap policy.
-func normalizeNoSmartDNSBootstrapResolver(raw string) (string, bool) {
+func normalizeLegacyMihomoBootstrapResolver(raw string) (string, bool) {
 	value := strings.TrimSpace(strings.Trim(raw, "\"'"))
 	if value == "" {
 		return "", false
@@ -208,7 +207,7 @@ func normalizeNoSmartDNSBootstrapResolver(raw string) (string, bool) {
 	return "tls://" + endpoint, true
 }
 
-func secureNoSmartDNSBootstrapResolvers(n *yaml.Node) bool {
+func secureLegacyMihomoBootstrapResolvers(n *yaml.Node) bool {
 	if n == nil {
 		return false
 	}
@@ -219,7 +218,7 @@ func secureNoSmartDNSBootstrapResolvers(n *yaml.Node) bool {
 		}
 	}
 	if n.Kind == yaml.ScalarNode {
-		normalized, ok := normalizeNoSmartDNSBootstrapResolver(n.Value)
+		normalized, ok := normalizeLegacyMihomoBootstrapResolver(n.Value)
 		if ok {
 			if n.Value != normalized {
 				n.Value = normalized
@@ -244,7 +243,7 @@ func secureNoSmartDNSBootstrapResolvers(n *yaml.Node) bool {
 			changed = true
 			continue
 		}
-		normalized, ok := normalizeNoSmartDNSBootstrapResolver(child.Value)
+		normalized, ok := normalizeLegacyMihomoBootstrapResolver(child.Value)
 		if !ok || seen[normalized] {
 			changed = true
 			continue
@@ -264,15 +263,15 @@ func secureNoSmartDNSBootstrapResolvers(n *yaml.Node) bool {
 	return changed
 }
 
-func ensureNoSmartDNSProxyAwareDNS(dns *yaml.Node) bool {
+func ensureLegacyMihomoProxyAwareDNS(dns *yaml.Node) bool {
 	changed := false
-	defaultNS := noSmartDNSMapValue(dns, "default-nameserver")
+	defaultNS := legacyMihomoMapValue(dns, "default-nameserver")
 	if defaultNS == nil || (defaultNS.Kind == yaml.SequenceNode && len(defaultNS.Content) == 0) || (defaultNS.Kind == yaml.ScalarNode && strings.TrimSpace(defaultNS.Value) == "") || (defaultNS.Kind != yaml.SequenceNode && defaultNS.Kind != yaml.ScalarNode) {
 		defaultNS = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: []*yaml.Node{
 			{Kind: yaml.ScalarNode, Tag: "!!str", Value: "tls://223.5.5.5"},
 			{Kind: yaml.ScalarNode, Tag: "!!str", Value: "tls://223.6.6.6"},
 		}}
-		if noSmartDNSMapValue(dns, "default-nameserver") == nil {
+		if legacyMihomoMapValue(dns, "default-nameserver") == nil {
 			dns.Content = append(dns.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "default-nameserver"}, defaultNS)
 		} else {
 			for i := 0; i+1 < len(dns.Content); i += 2 { if dns.Content[i].Value == "default-nameserver" { dns.Content[i+1] = defaultNS; break } }
@@ -283,9 +282,9 @@ func ensureNoSmartDNSProxyAwareDNS(dns *yaml.Node) bool {
 		for i := 0; i+1 < len(dns.Content); i += 2 { if dns.Content[i].Value == "default-nameserver" { dns.Content[i+1] = defaultNS; break } }
 		changed = true
 	}
-	if secureNoSmartDNSBootstrapResolvers(defaultNS) { changed = true }
+	if secureLegacyMihomoBootstrapResolvers(defaultNS) { changed = true }
 
-	proxyNS := noSmartDNSMapValue(dns, "proxy-server-nameserver")
+	proxyNS := legacyMihomoMapValue(dns, "proxy-server-nameserver")
 	if proxyNS == nil || (proxyNS.Kind == yaml.SequenceNode && len(proxyNS.Content) == 0) || (proxyNS.Kind == yaml.ScalarNode && strings.TrimSpace(proxyNS.Value) == "") || (proxyNS.Kind != yaml.SequenceNode && proxyNS.Kind != yaml.ScalarNode) {
 		proxyNS = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 		if defaultNS != nil && defaultNS.Kind == yaml.SequenceNode {
@@ -301,7 +300,7 @@ func ensureNoSmartDNSProxyAwareDNS(dns *yaml.Node) bool {
 				{Kind: yaml.ScalarNode, Tag: "!!str", Value: "tls://223.6.6.6"},
 			}
 		}
-		if noSmartDNSMapValue(dns, "proxy-server-nameserver") == nil {
+		if legacyMihomoMapValue(dns, "proxy-server-nameserver") == nil {
 			dns.Content = append(dns.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "proxy-server-nameserver"}, proxyNS)
 		} else {
 			for i := 0; i+1 < len(dns.Content); i += 2 { if dns.Content[i].Value == "proxy-server-nameserver" { dns.Content[i+1] = proxyNS; break } }
@@ -312,9 +311,9 @@ func ensureNoSmartDNSProxyAwareDNS(dns *yaml.Node) bool {
 		for i := 0; i+1 < len(dns.Content); i += 2 { if dns.Content[i].Value == "proxy-server-nameserver" { dns.Content[i+1] = proxyNS; break } }
 		changed = true
 	}
-	if secureNoSmartDNSBootstrapResolvers(proxyNS) { changed = true }
+	if secureLegacyMihomoBootstrapResolvers(proxyNS) { changed = true }
 
-	respectRules := noSmartDNSMapValue(dns, "respect-rules")
+	respectRules := legacyMihomoMapValue(dns, "respect-rules")
 	if respectRules == nil {
 		dns.Content = append(dns.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "respect-rules"}, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
 		changed = true
@@ -329,10 +328,10 @@ func ensureNoSmartDNSProxyAwareDNS(dns *yaml.Node) bool {
 }
 
 
-func removeNoSmartDNSRouting(root *yaml.Node) bool {
+func removeLegacyMihomoRouting(root *yaml.Node) bool {
 	if root == nil || root.Kind != yaml.MappingNode { return false }
 	changed := false
-	rules := noSmartDNSMapValue(root, "rules")
+	rules := legacyMihomoMapValue(root, "rules")
 	if rules != nil && rules.Kind == yaml.SequenceNode {
 		filtered := rules.Content[:0]
 		for _, rule := range rules.Content {
@@ -348,13 +347,13 @@ func removeNoSmartDNSRouting(root *yaml.Node) bool {
 		}
 		rules.Content = filtered
 	}
-	groups := noSmartDNSMapValue(root, "proxy-groups")
+	groups := legacyMihomoMapValue(root, "proxy-groups")
 	if groups == nil || groups.Kind != yaml.SequenceNode { return changed }
 	// Remove the reserved group only when no remaining rule or proxy group
 	// references it. A user may have deliberately reused this group name.
 	for i := 0; i < len(groups.Content); {
 		group := groups.Content[i]
-		name := noSmartDNSMapValue(group, "name")
+		name := legacyMihomoMapValue(group, "name")
 		if name == nil || name.Kind != yaml.ScalarNode || name.Value != "SMARTDNS-PROXY" {
 			i++
 			continue
@@ -385,11 +384,11 @@ func removeNoSmartDNSRouting(root *yaml.Node) bool {
 	return changed
 }
 
-// validateNoSmartDNSBackup rejects symlinks, special files, and backups that
+// validateLegacyMihomoBackup rejects symlinks, special files, and backups that
 // are readable by group/other users. A backup is the recovery point for the
 // user's original Mihomo configuration, so an unsafe pre-existing path must
 // never be treated as a successful backup.
-func validateNoSmartDNSBackup(path string) error {
+func validateLegacyMihomoBackup(path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err
@@ -406,12 +405,12 @@ func validateNoSmartDNSBackup(path string) error {
 	return nil
 }
 
-// createNoSmartDNSBackup publishes the original config atomically without
+// createLegacyMihomoBackup publishes the original config atomically without
 // replacing an existing one-time backup. The temporary file is created in the
 // same directory so the hard-link publication is atomic and cannot expose a
 // partially written backup after a crash.
-func createNoSmartDNSBackup(path string, data []byte) error {
-	if err := validateNoSmartDNSBackup(path); err == nil {
+func createLegacyMihomoBackup(path string, data []byte) error {
+	if err := validateLegacyMihomoBackup(path); err == nil {
 		return nil
 	} else if !os.IsNotExist(err) {
 		return err
@@ -443,7 +442,7 @@ func createNoSmartDNSBackup(path string, data []byte) error {
 	if err := os.Link(tmpPath, path); err != nil {
 		if os.IsExist(err) {
 			// Another process may have completed the backup concurrently.
-			return validateNoSmartDNSBackup(path)
+			return validateLegacyMihomoBackup(path)
 		}
 		return err
 	}
@@ -455,7 +454,7 @@ func createNoSmartDNSBackup(path string, data []byte) error {
 	return d.Sync()
 }
 
-func migrateNoSmartDNSConfig(path string) error {
+func migrateLegacyMihomoConfig(path string) error {
 	info, err := os.Lstat(path)
 	if err != nil { if os.IsNotExist(err) { return nil }; return err }
 	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 { return fmt.Errorf("Mihomo config must be a regular non-symlink file") }
@@ -464,11 +463,11 @@ func migrateNoSmartDNSConfig(path string) error {
 	if err := yaml.Unmarshal(data, &doc); err != nil { return fmt.Errorf("parse existing Mihomo config: %w", err) }
 	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode { return fmt.Errorf("existing Mihomo config is not a YAML mapping") }
 	root := doc.Content[0]
-	if err := validateNoSmartDNSYAML(root); err != nil {
+	if err := validateLegacyMihomoYAML(root); err != nil {
 		return fmt.Errorf("existing Mihomo config is ambiguous: %w", err)
 	}
-	changed := removeNoSmartDNSRouting(root)
-	dns := noSmartDNSMapValue(root, "dns")
+	changed := removeLegacyMihomoRouting(root)
+	dns := legacyMihomoMapValue(root, "dns")
 	if dns == nil {
 		if !changed { return nil }
 	} else if dns.Kind != yaml.MappingNode {
@@ -477,9 +476,9 @@ func migrateNoSmartDNSConfig(path string) error {
 	if dns != nil {
 		for i := 0; i+1 < len(dns.Content); i += 2 {
 			key := dns.Content[i].Value
-			if !noSmartDNSResolverKeys[key] { continue }
+			if !legacyMihomoResolverKeys[key] { continue }
 			value := dns.Content[i+1]
-			if key == "nameserver" && value.Kind != yaml.SequenceNode && noSmartDNSStaleResolver(value) {
+			if key == "nameserver" && value.Kind != yaml.SequenceNode && legacyMihomoStaleResolver(value) {
 				dns.Content[i+1] = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: []*yaml.Node{
 					{Kind: yaml.ScalarNode, Tag: "!!str", Value: "tls://223.5.5.5"},
 					{Kind: yaml.ScalarNode, Tag: "!!str", Value: "tls://223.6.6.6"},
@@ -487,15 +486,15 @@ func migrateNoSmartDNSConfig(path string) error {
 				changed = true
 				continue
 			}
-			if filterNoSmartDNSResolvers(value) { changed = true }
+			if filterLegacyMihomoResolvers(value) { changed = true }
 		}
 	}
 	// Route regular DNS upstreams through Mihomo rules. Bootstrap resolvers remain
 	// independent of the proxy handshake and use DoT to avoid plaintext DNS leaks.
-	if dns != nil && ensureNoSmartDNSProxyAwareDNS(dns) { changed = true }
+	if dns != nil && ensureLegacyMihomoProxyAwareDNS(dns) { changed = true }
 	// Guarantee a usable default resolver if a legacy policy left nameserver empty.
 	if dns != nil {
-		ns := noSmartDNSMapValue(dns, "nameserver")
+		ns := legacyMihomoMapValue(dns, "nameserver")
 		if ns == nil || (ns.Kind == yaml.SequenceNode && len(ns.Content) == 0) {
 		if ns == nil { dns.Content = append(dns.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "nameserver"}, &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: "tls://223.5.5.5"}, {Kind: yaml.ScalarNode, Tag: "!!str", Value: "tls://223.6.6.6"}}}) } else {
 			ns.Content = []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: "tls://223.5.5.5"}, {Kind: yaml.ScalarNode, Tag: "!!str", Value: "tls://223.6.6.6"}}
@@ -505,7 +504,7 @@ func migrateNoSmartDNSConfig(path string) error {
 	}
 	if !changed { return nil }
 	backup := path + ".pre-no-smartdns"
-	if err := createNoSmartDNSBackup(backup, data); err != nil {
+	if err := createLegacyMihomoBackup(backup, data); err != nil {
 		return fmt.Errorf("create or validate one-time config backup: %w", err)
 	}
 	var out bytes.Buffer
