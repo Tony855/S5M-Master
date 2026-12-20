@@ -1,15 +1,5 @@
 #!/usr/bin/env bash
 # 快照前只读取状态；此阶段不创建用户、目录或改写系统配置。
-MIHOMO_UPDATE_LOCK="/run/lock/s5m-master-server/mihomo-update.lock"
-if [[ -L "$MIHOMO_UPDATE_LOCK" || ! -f "$MIHOMO_UPDATE_LOCK" ]]; then
-  echo "❌ Mihomo 更新锁文件缺失、不是普通文件或为符号链接，拒绝继续。" >&2
-  exit 1
-fi
-if [[ -e "$DB_DIR/.mihomo-update.pending" ]]; then
-  echo "❌ 检测到未完成的 Mihomo 更新恢复标记；请先启动 mihomo.service 触发自动恢复，再运行安装器。" >&2
-  exit 1
-fi
-
 # ===== 备份快照 =====
 STAMP="$(date +%Y%m%d-%H%M%S)"
 install -d -m 0755 /var/backups
@@ -27,14 +17,6 @@ if getent passwd s5m-server >/dev/null; then : > "$BACKUP/server-user-present"; 
 if getent group s5m-server >/dev/null; then : > "$BACKUP/server-group-present"; else : > "$BACKUP/server-group-absent"; fi
 if [[ -d "$DB_DIR" ]]; then : > "$BACKUP/db-dir-present"; else : > "$BACKUP/db-dir-absent"; fi
 if [[ -d "$DB_DIR/backups" ]]; then : > "$BACKUP/db-backups-dir-present"; else : > "$BACKUP/db-backups-dir-absent"; fi
-TMPFILES_CONF="/etc/tmpfiles.d/s5m-master-server.conf"
-if [[ -e "$TMPFILES_CONF" || -L "$TMPFILES_CONF" ]]; then cp -a "$TMPFILES_CONF" "$BACKUP/s5m-server.tmpfiles.conf"; else : > "$BACKUP/tmpfiles-conf-absent"; fi
-# 运行时锁由父进程持有；只备份 inode 元数据，绝不在回滚时 unlink/替换锁文件。
-if [[ -d /run/lock/s5m-master-server ]]; then
-  getfacl --recursive --physical --absolute-names --numeric /run/lock/s5m-master-server > "$BACKUP/runtime-lock.acl"
-else
-  : > "$BACKUP/runtime-lock-acl-absent"
-fi
 # 标记文件区分“原本不存在”和“存在但为空”
 if [[ -e "$ENV_FILE" ]]; then cp -a "$ENV_FILE" "$BACKUP/s5m-server.env"; else : > "$BACKUP/env-file-absent"; fi
 if [[ -e "$OLD_ENV_FILE" ]]; then cp -a "$OLD_ENV_FILE" "$BACKUP/legacy-server.env"; else : > "$BACKUP/legacy-env-absent"; fi
@@ -212,16 +194,6 @@ rollback_install() {
     setfacl --restore="$BACKUP/db-dir.acl" || _record_rollback_error "恢复数据目录元数据/ACL：$DB_DIR"
   fi
   # 恢复运行时锁目录/文件的原始 owner、mode 和 ACL；保留同一 inode，不删除锁文件。
-  if [[ -s "$BACKUP/runtime-lock.acl" ]]; then
-    setfacl --restore="$BACKUP/runtime-lock.acl" || _record_rollback_error "恢复运行时锁目录元数据/ACL：/run/lock/s5m-master-server"
-  fi
-  # 恢复 tmpfiles 配置文件本身；不再次执行 tmpfiles，避免覆盖刚恢复的运行时锁元数据。
-  if [[ -f "$BACKUP/s5m-server.tmpfiles.conf" ]]; then
-    _rollback_fs "移除待替换的 systemd-tmpfiles 配置" rm -f "$TMPFILES_CONF"
-    cp -a "$BACKUP/s5m-server.tmpfiles.conf" "$TMPFILES_CONF" || _record_rollback_error "恢复 systemd-tmpfiles 配置"
-  elif [[ -f "$BACKUP/tmpfiles-conf-absent" ]]; then
-    _rollback_fs "清理本次新建的 systemd-tmpfiles 配置" rm -f "$TMPFILES_CONF"
-  fi
   # If this was a first install, remove only the PostgreSQL database created by this attempt.
   if (( SERVER_STOPPED )) && [[ -f "$BACKUP/database-absent" ]]; then
     if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="DROP DATABASE IF EXISTS \"$DATABASE_NAME\" WITH (FORCE)"; then
@@ -425,12 +397,4 @@ fi
 # 所有会改变系统状态的准备动作均在快照和回滚陷阱就绪后执行。
 if ! getent passwd s5m-server >/dev/null; then useradd --system --home-dir "$DB_DIR" --shell /usr/sbin/nologin s5m-server; fi
 install -d -o s5m-server -g s5m-server -m 0750 "$DB_DIR/backups"
-install -o root -g root -m 0644 "$ROOT/scripts/server-installer/s5m-server-tmpfiles.conf" "$TMPFILES_CONF"
-systemd-tmpfiles --create "$TMPFILES_CONF"
-chown root:s5m-server "$MIHOMO_UPDATE_LOCK"
-chmod 0660 "$MIHOMO_UPDATE_LOCK"
-if [[ "$(stat -c '%U:%G:%a' "$MIHOMO_UPDATE_LOCK")" != "root:s5m-server:660" ]]; then
-  echo "❌ Mihomo 更新锁所有者或权限不符合 root:s5m-server 0660。" >&2
-  exit 1
-fi
 
