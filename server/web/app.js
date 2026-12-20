@@ -104,6 +104,8 @@ createApp({
     const subUrl = ref('');
     const retryingNodeConfigSync = ref(false);
     const configYaml = ref('');
+    const savedConfigYaml = ref('');
+    const applyingConfig = ref(false);
     const configTunEnabled = ref(false);
     const configDnsEnabled = ref(false);
     const configDnsNameservers = ref('');
@@ -111,6 +113,7 @@ createApp({
     const savingConfig = ref(false);
     watch(selectedConfigNode, (code) => {
       configYaml.value = '';
+      savedConfigYaml.value = '';
       syncConfigQuickSettingsFromYaml();
       if (code && String(code).trim()) loadNodeConfig();
     });
@@ -1604,6 +1607,7 @@ createApp({
         const data = result.data || result;
         if (generation !== nodeConfigLoadGeneration || String(selectedConfigNode.value || '').trim() !== code) return;
         configYaml.value = String(data.config_yaml || '');
+        savedConfigYaml.value = data.needs_review === true ? '' : configYaml.value;
         syncConfigQuickSettingsFromYaml();
         if (data.needs_review === true) {
           showMsg('该节点策略待复核：' + String(data.review_reason || '代理授权或路由输入已变化') + '。复核并保存完整 YAML 后才允许 Apply。', 'warning');
@@ -1613,6 +1617,7 @@ createApp({
       } catch (e) {
         if (generation !== nodeConfigLoadGeneration || String(selectedConfigNode.value || '').trim() !== code) return;
         configYaml.value = '';
+        savedConfigYaml.value = '';
         syncConfigQuickSettingsFromYaml();
         showMsg(e.message || '该节点尚无独立 YAML，请编辑后保存', 'warning');
       }
@@ -1639,11 +1644,42 @@ createApp({
           showMsg('已保存并验证提交时的 YAML；编辑器内容在保存期间发生变化，请再次保存最新修改', 'warning');
           return;
         }
-        showMsg(data.message || '节点 YAML 保存并回读验证成功', 'success');
+        savedConfigYaml.value = yaml;
+        showMsg(data.message || '节点 YAML 已保存为草稿；需要单独点击“应用配置”才会创建 Apply 快照', 'success');
       } catch (e) {
         if (String(selectedConfigNode.value || '').trim() === code) showMsg('保存失败：' + (e.message || String(e)), 'error');
         console.error('[S5M node config] WebSocket save failed', { code, error: e });
       } finally { savingConfig.value = false; }
+    };
+
+    const applyNodeConfig = async () => {
+      const code = String(selectedConfigNode.value || '').trim();
+      const yaml = String(configYaml.value || '');
+      if (!code) return showMsg('Apply 失败：请先选择节点机器码', 'warning');
+      if (!yaml.trim() || yaml !== savedConfigYaml.value) {
+        return showMsg('当前 YAML 尚未保存或已被修改；请先保存并回读验证，再单独点击应用配置', 'warning');
+      }
+      if (savingConfig.value || applyingConfig.value) return;
+      applyingConfig.value = true;
+      try {
+        const result = await sendBrowserWSControl({ type: 'node.config.apply', machine_code: code });
+        const data = result.data || {};
+        if (!result.ok || data.ok === false || result.error || data.error) {
+          throw new Error(result.error || data.error || data.message || '主控端拒绝创建 Apply 快照');
+        }
+        if (String(selectedConfigNode.value || '').trim() !== code) return;
+        showMsg(
+          '已创建 Apply 快照：generation ' + data.generation + '，SHA-256 ' + String(data.sha256 || '').slice(0, 16) +
+          '…；等待 Agent 拉取、应用并返回 Activated 回执。',
+          'success'
+        );
+      } catch (e) {
+        if (String(selectedConfigNode.value || '').trim() === code) {
+          showMsg('Apply 失败：' + (e.message || String(e)), 'error');
+        }
+      } finally {
+        applyingConfig.value = false;
+      }
     };
 
     const safeCopy = async (text) => {
@@ -1726,7 +1762,7 @@ createApp({
       newMachineCode, generatedToken, generating, agentEntries, agentLoading, agentRefreshing, agentSearch, agentStatusFilter, filteredAgentEntries,
       retryingNodeConfigSync, retryNodeConfigSync,
       configYaml, configTunEnabled, configDnsEnabled, configDnsNameservers, syncConfigQuickSettingsFromYaml, applyConfigQuickSettings,
-      selectedConfigNode, savingConfig, publishing,
+      selectedConfigNode, savingConfig, savedConfigYaml, applyingConfig, applyNodeConfig, publishing,
       kernelUpdateDialog, kernelUpdateMachineCode, kernelUpdateVersion, kernelUpdateSHA256, queueingKernelUpdate, kernelUpdateInfo, kernelUpdateInfoLoading,
       openAgentKernelUpdate, loadAgentKernelUpdateInfo, queueAgentKernelUpdate,
       systemLogs, loadingSystemLogs, restoringBackup, loadSystemLogs, downloadBackup, restoreBackup,
