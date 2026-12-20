@@ -339,6 +339,8 @@ jobs:
         run: python3 scripts/tests/s5m-server-image-workflow-contract.py
       - name: Verify manual S5M-Agent image build and publish contract
         run: python3 scripts/tests/s5m-agent-image-workflow-contract.py
+      - name: Verify canonical Agent deployment scripts
+        run: bash scripts/tests/agent-deploy-canonical-ownership.sh
       - name: Verify immutable S5M-Server source release contract
         run: python3 scripts/tests/server-source-release-contract.py
       - name: Test server installer data directory metadata rollback
