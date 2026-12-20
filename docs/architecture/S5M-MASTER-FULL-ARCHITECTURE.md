@@ -144,7 +144,13 @@ flowchart LR
 | P1 | `30-runtime.sh` 同时迁移 env、生成密钥、Go tidy/download/test/build、写两个 systemd unit、启动服务 | 构建、配置和服务编排耦合，升级失败回滚面过大 |
 | P2 | `go mod tidy` 在生产安装时修改临时源码副本的模块清单 | 安装结果依赖在线解析和当前 Go 工具链；安装应使用已审查的 go.mod/go.sum，执行 download/test/build，不自动 tidy |
 | P2 | `server/internal/app/config.go` 默认指向本机 `127.0.0.1:8088`，并有本机 Mihomo 管理配置 | 已处理：删除 `MIHOMO_API` / `MIHOMO_SECRET` 配置项；Compose 不再部署主控 Mihomo |
-| P2 | 迁移 PR 的 Agent 代码仍含 SmartDNS runtime 与兼容残留（PR 描述已列为阻断项） | Agent 迁移尚非最终架构；需在同一迁移分支完成协议收敛后再合并 |
+| P2 | Agent 代码仍含 SmartDNS runtime、配置事务及生命周期摘要字段 | 进行中：已移除 Agent 命令入口和心跳遥测入口；V2 Apply 协议、事务/状态机及运行时残留仍待清理 |
+
+## 6.2 Agent SmartDNS 清理进度
+
+Agent 命令分发已移除 `read_smartdns_config`、`configure_smartdns` 和 `set_smartdns_enabled`；命令负载不再接受 SmartDNS 专属配置字段。Agent 心跳不再生成 SmartDNS 状态/健康遥测，Mihomo DNS Bootstrap 规则也不再插入 SmartDNS 进程路由规则。
+
+**尚未完成：** WebSocket V2 配置请求/响应与 ACK 中的 SmartDNS 摘要字段、per-client ingress contract、联合配置事务与回滚日志、生命周期持久化状态中的 SmartDNS digest/capability，以及 SmartDNS 专属运行时、服务文件、配置和测试。上述部分仍需分阶段解耦；在完成并通过 CI 前，PR #440 不合并。
 
 ## 6.1 Native 本机 Mihomo 生命周期清理状态
 
