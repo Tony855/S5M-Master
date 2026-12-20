@@ -1,0 +1,94 @@
+package app
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// Migration 00012 drops retired Apply V1 columns. Force the migration-history
+// insert to fail after its DDL has run, then verify PostgreSQL rolled the DDL
+// back with the version row. Removing the injected failure must allow a clean retry.
+func TestPostgresMigrationFailureRollsBackDDLAndCanRetry(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "migration-interrupted-retry"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.db.Close()
+
+	const triggerName = "test_reject_migration_12"
+	const functionName = "test_reject_migration_12_insert"
+	columnCount := func() int {
+		t.Helper()
+		var count int
+		query := "SELECT COUNT(*) FROM information_schema.columns " +
+			"WHERE table_schema=current_schema() AND table_name='agent_apply_transactions' " +
+			"AND column_name IN ('protocol_version','smartdns_yaml','smartdns_sha256'," +
+			"'ingress_contract','applied_smartdns_sha256','activation_smartdns_sha256')"
+		if err := store.db.QueryRow(query).Scan(&count); err != nil {
+			t.Fatalf("count legacy Apply columns: %v", err)
+		}
+		return count
+	}
+
+	if _, err := store.db.Exec("ALTER TABLE agent_apply_transactions " +
+		"ADD COLUMN protocol_version INTEGER NOT NULL DEFAULT 2, " +
+		"ADD COLUMN smartdns_yaml TEXT NOT NULL DEFAULT '', " +
+		"ADD COLUMN smartdns_sha256 TEXT NOT NULL DEFAULT '', " +
+		"ADD COLUMN ingress_contract TEXT NOT NULL DEFAULT '', " +
+		"ADD COLUMN applied_smartdns_sha256 TEXT NOT NULL DEFAULT '', " +
+		"ADD COLUMN activation_smartdns_sha256 TEXT NOT NULL DEFAULT ''"); err != nil {
+		t.Fatalf("recreate retired columns for migration fixture: %v", err)
+	}
+	if got := columnCount(); got != 6 {
+		t.Fatalf("fixture legacy column count=%d, want 6", got)
+	}
+	if _, err := store.db.Exec("DELETE FROM schema_migrations WHERE version=12"); err != nil {
+		t.Fatalf("remove migration 12 history row: %v", err)
+	}
+	createFunction := "CREATE FUNCTION " + functionName + "() RETURNS trigger " +
+		"LANGUAGE plpgsql AS $$ BEGIN " +
+		"IF NEW.version = 12 THEN RAISE EXCEPTION 'injected migration history failure'; " +
+		"END IF; RETURN NEW; END; $$"
+	if _, err := store.db.Exec(createFunction); err != nil {
+		t.Fatalf("create migration failure injector: %v", err)
+	}
+	if _, err := store.db.Exec("CREATE TRIGGER " + triggerName +
+		" BEFORE INSERT ON schema_migrations FOR EACH ROW EXECUTE FUNCTION " + functionName + "()"); err != nil {
+		_, _ = store.db.Exec("DROP FUNCTION IF EXISTS " + functionName + "()")
+		t.Fatalf("create migration failure trigger: %v", err)
+	}
+	cleanup := func() {
+		_, _ = store.db.Exec("DROP TRIGGER IF EXISTS " + triggerName + " ON schema_migrations")
+		_, _ = store.db.Exec("DROP FUNCTION IF EXISTS " + functionName + "()")
+	}
+	defer cleanup()
+
+	if err := store.migrate(); err == nil || !strings.Contains(err.Error(), "injected migration history failure") {
+		t.Fatalf("migrate() error=%v, want injected history failure", err)
+	}
+	if got := columnCount(); got != 6 {
+		t.Fatalf("failed migration left %d legacy columns, want all 6 restored by transaction rollback", got)
+	}
+	var applied int
+	if err := store.db.QueryRow("SELECT COUNT(*) FROM schema_migrations WHERE version=12").Scan(&applied); err != nil {
+		t.Fatalf("check failed migration history row: %v", err)
+	}
+	if applied != 0 {
+		t.Fatalf("failed migration recorded version 12 %d times", applied)
+	}
+
+	cleanup()
+	if err := store.migrate(); err != nil {
+		t.Fatalf("retry migration after removing injected failure: %v", err)
+	}
+	if got := columnCount(); got != 0 {
+		t.Fatalf("successful retry left %d retired Apply columns", got)
+	}
+	if err := store.db.QueryRow("SELECT COUNT(*) FROM schema_migrations WHERE version=12").Scan(&applied); err != nil {
+		t.Fatalf("check retried migration history row: %v", err)
+	}
+	if applied != 1 {
+		t.Fatalf("successful retry recorded migration 12 %d times, want 1", applied)
+	}
+}
