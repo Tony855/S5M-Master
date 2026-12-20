@@ -12,10 +12,10 @@ func testRuntimeDigest(ch byte) string {
  value:=make([]byte,64);for i:=range value{value[i]=ch};return string(value)
 }
 
-func TestAgentConfigGenerationRejectsV1ZeroAndDowngrade(t *testing.T){
+func TestAgentConfigGenerationRejectsZeroAndDowngrade(t *testing.T){
  t.Setenv("MIHOMO_HOME",t.TempDir())
  if err:=initializeAgentRuntimeLifecycleState();err!=nil{t.Fatal(err)}
- if err:=validateAgentConfigGenerationForLifecycle(0);err==nil{t.Fatal("generation zero V1 Apply must be rejected")}
+ if err:=validateAgentConfigGenerationForLifecycle(0);err==nil{t.Fatal("generation zero Apply must be rejected")}
  digest:=testRuntimeDigest('a')
  if err:=beginAgentManagedPolicyApply(2,"req-2",digest);err!=nil{t.Fatal(err)}
  if err:=markAgentManagedPolicyApplied(2,"req-2",digest);err!=nil{t.Fatal(err)}
