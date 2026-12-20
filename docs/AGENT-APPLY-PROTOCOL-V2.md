@@ -9,6 +9,14 @@ This document defines the S5M-Master controller's current Mihomo-only Apply wire
 - The authenticated session identity is authoritative. A payload cannot nominate another target.
 - Batch Apply creates an independent transaction, generation, request ID, and immutable payload snapshot for each Agent.
 
+## Explicit administrator Apply boundary
+
+- Saving or editing a node configuration persists only its per-Agent draft. It does not allocate a generation or create an Apply transaction.
+- The administrator's separate **应用配置** action is the only path that calls the snapshot-creation operation. It validates the current authorization revision and stores the exact Mihomo YAML, request ID, generation, digest, and authorization revision.
+- Candidate construction captures the Agent authorization revision before reading active proxy bindings. PostgreSQL checks that revision again while locking the stable Agent identity; a concurrent authorization change rejects the candidate instead of binding stale YAML to a newer revision.
+- Agent `config.request` never creates a transaction. It can redeliver the exact pending snapshot only for the same request ID, return `config.unchanged` for the exact active digest, or return `config.not_approved` when no approved snapshot is available.
+- `config.not_approved` includes the request `id`, a machine-readable `code`, and a bounded `message`. The Agent keeps Bootstrap Direct or its existing active generation and waits for an administrator-approved Apply.
+
 ## Master to Agent: `config.sync`
 
 Required fields:
