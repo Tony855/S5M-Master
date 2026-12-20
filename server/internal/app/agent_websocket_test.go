@@ -1625,6 +1625,9 @@ func TestAgentWebSocketConfigRequestDoesNotHoldGlobalLockDuringDatabaseIO(t *tes
 		t.Fatalf("read welcome: payload=%#v err=%v", welcome, err)
 	}
 
+	if _, err := app.createAgentApplySnapshot(context.Background(), code, "blocked-config"); err != nil {
+		t.Fatalf("prepare explicit Apply snapshot: %v", err)
+	}
 	// Limit this test's pool to one PostgreSQL connection so the config request blocks in its
 	// credential/config read after entering the per-Agent critical section.
 	app.store.db.SetMaxOpenConns(1)
@@ -1857,6 +1860,9 @@ func TestAgentWebSocketProjectsRouterOSCapabilitiesWithoutMutatingSavedYAML(t *t
 		"agent_status_" + code: fmt.Sprintf(`{"runtime_platform":"routeros_container","tun_supported":false,"received_at":%d}`, time.Now().Unix()),
 	}); err != nil {
 		t.Fatalf("save RouterOS runtime capabilities: %v", err)
+	}
+	if _, err := app.createAgentApplySnapshot(context.Background(), code, "routeros-capability-config"); err != nil {
+		t.Fatalf("create explicit RouterOS Apply snapshot: %v", err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
 	defer server.Close()
