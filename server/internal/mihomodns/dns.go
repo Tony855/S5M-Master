@@ -7,9 +7,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Apply projects Mihomo's native encrypted resolver policy into a YAML document.
-// It edits only dns mapping nodes so custom YAML anchors, aliases, and merge keys
-// elsewhere in the operator document remain intact.
+// Apply enforces S5M's native Mihomo DNS policy while preserving the
+// administrator-configured encrypted resolvers. Ordinary DNS upstreams are
+// explicitly routed through the managed PROXY group; bootstrap resolvers stay
+// separate and are used only to resolve proxy/controller endpoint hostnames.
 func Apply(yml string, proxyAvailable, failClosedWithoutProxy bool) (string, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(yml), &doc); err != nil {
@@ -29,30 +30,49 @@ func Apply(yml string, proxyAvailable, failClosedWithoutProxy bool) (string, err
 		return "", fmt.Errorf("Mihomo 配置 dns 必须是对象")
 	}
 
-	setMappingValue(dns, "default-nameserver", stringSequence("223.5.5.5", "223.6.6.6"))
-	setMappingValue(dns, "proxy-server-nameserver", stringSequence("223.5.5.5", "223.6.6.6"))
+	// Bootstrap is deliberately independent of ordinary client DNS. These
+	// literal-IP DoT endpoints prevent hostname and proxy-resolution loops.
+	setMappingValue(dns, "default-nameserver", stringSequence(
+		"tls://223.5.5.5", "tls://223.6.6.6",
+	))
+	setMappingValue(dns, "proxy-server-nameserver", stringSequence(
+		"tls://223.5.5.5", "tls://223.6.6.6",
+	))
+
+	configuredNameservers := mappingValue(dns, "nameserver")
+	configuredPolicy := mappingValue(dns, "nameserver-policy")
 	if proxyAvailable {
-		setMappingValue(dns, "nameserver", stringSequence(
-			"https://dns.cloudflare.com/dns-query#PROXY",
-			"https://dns.google/dns-query#PROXY",
-		))
-		policy := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-		setMappingValue(policy, "+.v2net.cc", stringSequence("tls://dns.alidns.com", "tls://dot.pub"))
-		setMappingValue(policy, "geosite:cn", stringSequence("tls://dns.alidns.com", "tls://dot.pub"))
-		setMappingValue(dns, "nameserver-policy", policy)
+		servers, err := proxyRoutedSequence(configuredNameservers, "dns.nameserver")
+		if err != nil {
+			return "", err
+		}
+		if len(servers.Content) == 0 {
+			// No configured upstream means no public/direct fallback. The
+			// administrator must explicitly configure DoH/DoT in the control plane.
+			setMappingValue(dns, "nameserver", stringSequence("rcode://refused"))
+		} else {
+			setMappingValue(dns, "nameserver", servers)
+		}
+		policy, err := proxyRoutedPolicy(configuredPolicy)
+		if err != nil {
+			return "", err
+		}
+		if policy == nil || len(policy.Content) == 0 {
+			deleteMappingValue(dns, "nameserver-policy")
+		} else {
+			setMappingValue(dns, "nameserver-policy", policy)
+		}
 	} else if failClosedWithoutProxy {
 		setMappingValue(dns, "nameserver", stringSequence("rcode://refused"))
 		deleteMappingValue(dns, "nameserver-policy")
 	} else {
-		setMappingValue(dns, "nameserver", stringSequence(
-			"https://dns.cloudflare.com/dns-query",
-			"https://dns.google/dns-query",
-		))
-		policy := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-		setMappingValue(policy, "+.v2net.cc", stringSequence("tls://dns.alidns.com", "tls://dot.pub"))
-		setMappingValue(policy, "geosite:cn", stringSequence("tls://dns.alidns.com", "tls://dot.pub"))
-		setMappingValue(dns, "nameserver-policy", policy)
+		// Even when the caller opts out of the no-proxy fail-closed flag,
+		// never permit an ordinary resolver to escape through DIRECT.
+		setMappingValue(dns, "nameserver", stringSequence("rcode://refused"))
+		deleteMappingValue(dns, "nameserver-policy")
 	}
+	// Mihomo fallback is a second resolver pool and can bypass the managed
+	// upstream policy. S5M uses one configured nameserver pool only.
 	deleteMappingValue(dns, "fallback")
 	deleteMappingValue(dns, "fallback-filter")
 
@@ -63,40 +83,133 @@ func Apply(yml string, proxyAvailable, failClosedWithoutProxy bool) (string, err
 	return strings.TrimSpace(string(out)) + "\n", nil
 }
 
+// proxyRoutedSequence validates configured encrypted upstreams and adds
+// Mihomo's explicit #PROXY selector. Obsolete SmartDNS loopback listeners are
+// discarded rather than treated as usable upstreams.
+func proxyRoutedSequence(node *yaml.Node, field string) (*yaml.Node, error) {
+	out := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+	if node == nil {
+		return out, nil
+	}
+	if node.Kind != yaml.SequenceNode {
+		return nil, fmt.Errorf("%s 必须是数组", field)
+	}
+	for i, item := range node.Content {
+		if item == nil || item.Kind != yaml.ScalarNode {
+			return nil, fmt.Errorf("%s[%d] 必须是字符串", field, i)
+		}
+		value := strings.TrimSpace(item.Value)
+		if value == "" {
+			return nil, fmt.Errorf("%s[%d] 不能为空", field, i)
+		}
+		// Remove the retired SmartDNS local listener. It is not a fallback.
+		if strings.HasPrefix(value, "127.0.0.1:6053") ||
+			strings.HasPrefix(value, "127.0.0.1:6054") ||
+			strings.HasPrefix(value, "localhost:6053") ||
+			strings.HasPrefix(value, "localhost:6054") {
+			continue
+		}
+		if !isEncryptedMihomoDNSEndpoint(value) {
+			return nil, fmt.Errorf("%s[%d] 必须使用 DoH/DoT/DoQ 加密上游", field, i)
+		}
+		if !strings.Contains(value, "#") {
+			value += "#PROXY"
+		} else if !strings.HasSuffix(strings.ToUpper(value), "#PROXY") {
+			return nil, fmt.Errorf("%s[%d] 只允许使用 #PROXY 出口策略", field, i)
+		}
+		out.Content = append(out.Content, &yaml.Node{
+			Kind: yaml.ScalarNode, Tag: "!!str", Value: value,
+		})
+	}
+	return out, nil
+}
+
+func proxyRoutedPolicy(node *yaml.Node) (*yaml.Node, error) {
+	if node == nil {
+		return nil, nil
+	}
+	if node.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("dns.nameserver-policy 必须是对象")
+	}
+	out := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key, value := node.Content[i], node.Content[i+1]
+		if key == nil || key.Kind != yaml.ScalarNode {
+			return nil, fmt.Errorf("dns.nameserver-policy 的键必须是字符串")
+		}
+		seq, err := policyValueSequence(value, "dns.nameserver-policy."+key.Value)
+		if err != nil {
+			return nil, err
+		}
+		if len(seq.Content) == 0 {
+			continue
+		}
+		out.Content = append(out.Content, key, seq)
+	}
+	return out, nil
+}
+
+func policyValueSequence(node *yaml.Node, field string) (*yaml.Node, error) {
+	if node == nil {
+		return nil, fmt.Errorf("%s 不能为空", field)
+	}
+	if node.Kind == yaml.ScalarNode {
+		node = stringSequence(node.Value)
+	}
+	return proxyRoutedSequence(node, field)
+}
+
 func hasProxyGroup(root *yaml.Node) bool {
 	groups := mappingValue(root, "proxy-groups")
-	if groups == nil || groups.Kind != yaml.SequenceNode { return false }
+	if groups == nil || groups.Kind != yaml.SequenceNode {
+		return false
+	}
 	for _, group := range groups.Content {
 		if group != nil && group.Kind == yaml.MappingNode {
 			name := mappingValue(group, "name")
-			if name != nil && name.Value == "PROXY" { return true }
+			if name != nil && name.Value == "PROXY" {
+				return true
+			}
 		}
 	}
 	return false
 }
 
 func mappingValue(node *yaml.Node, key string) *yaml.Node {
-	if node == nil || node.Kind != yaml.MappingNode { return nil }
+	if node == nil || node.Kind != yaml.MappingNode {
+		return nil
+	}
 	for i := 0; i+1 < len(node.Content); i += 2 {
-		if node.Content[i].Value == key { return node.Content[i+1] }
+		if node.Content[i].Value == key {
+			return node.Content[i+1]
+		}
 	}
 	return nil
 }
 
 func setMappingValue(node *yaml.Node, key string, value *yaml.Node) {
-	if node == nil || node.Kind != yaml.MappingNode { return }
+	if node == nil || node.Kind != yaml.MappingNode {
+		return
+	}
 	for i := 0; i+1 < len(node.Content); i += 2 {
-		if node.Content[i].Value == key { node.Content[i+1] = value; return }
+		if node.Content[i].Value == key {
+			node.Content[i+1] = value
+			return
+		}
 	}
 	node.Content = append(node.Content,
 		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, value)
 }
 
 func deleteMappingValue(node *yaml.Node, key string) {
-	if node == nil || node.Kind != yaml.MappingNode { return }
+	if node == nil || node.Kind != yaml.MappingNode {
+		return
+	}
 	kept := make([]*yaml.Node, 0, len(node.Content))
 	for i := 0; i+1 < len(node.Content); i += 2 {
-		if node.Content[i].Value == key { continue }
+		if node.Content[i].Value == key {
+			continue
+		}
 		kept = append(kept, node.Content[i], node.Content[i+1])
 	}
 	node.Content = kept
@@ -105,7 +218,16 @@ func deleteMappingValue(node *yaml.Node, key string) {
 func stringSequence(values ...string) *yaml.Node {
 	seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 	for _, value := range values {
-		seq.Content = append(seq.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value})
+		seq.Content = append(seq.Content, &yaml.Node{
+			Kind: yaml.ScalarNode, Tag: "!!str", Value: value,
+		})
 	}
 	return seq
+}
+
+func isEncryptedMihomoDNSEndpoint(endpoint string) bool {
+	value := strings.TrimSpace(strings.ToLower(endpoint))
+	return strings.HasPrefix(value, "tls://") ||
+		strings.HasPrefix(value, "https://") ||
+		strings.HasPrefix(value, "quic://")
 }
