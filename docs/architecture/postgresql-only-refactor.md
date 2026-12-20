@@ -1,3 +1,5 @@
+> **历史设计记录（已被当前单仓库源码所有权架构取代）**：本文中 S5M-Master 与独立 S5M-Agent-SmartDNS 两套数据库/角色/数据目录的对照仅描述当时的双仓库方案，不适用于当前实现。当前 Agent 源码归属和数据库边界以 [Agent source of truth](../AGENT-SOURCE-OF-TRUTH.md) 与 [PostgreSQL 实现说明](../../server/POSTGRESQL.md) 为准。
+
 # PostgreSQL-only database architecture
 
 ## Decision

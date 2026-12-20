@@ -5,8 +5,8 @@ Canonical source repository for the S5M control plane.
 - **Controller:** Go service, Web/API, authorization, Agent identity and lifecycle orchestration.
 - **Database:** PostgreSQL 17 only.
 - **Runtime:** native Linux/systemd service; install with `sudo bash scripts/install.sh`.
-- **Agent execution plane:** maintained independently in [Tony855/S5M-Agent-SmartDNS](https://github.com/Tony855/S5M-Agent-SmartDNS). This repository does not build or own Agent runtime images.
+- **Agent execution plane:** maintained in this repository under `agent/`, with independent runtime, deployment scripts, CI, and image workflow.
 
-The Controller and Agent coordinate through the versioned HTTP/WebSocket protocol and compatibility fixtures under `server/internal/app/testdata/`. Do not copy Agent runtime source, Dockerfiles, health checks, SmartDNS services or deployment implementation into this repository.
+The Controller and Agent coordinate through the authenticated WebSocket protocol. Agent Apply uses the Mihomo-only V2 contract; V1 Apply and SmartDNS runtime capabilities are retired. Bootstrap DNS and Mihomo-native DNS remain supported.
 
-See the [documentation index](docs/README.md), [installation and operations runbook](docs/INSTALL_DEPLOY_RUNBOOK_CN.md), and [Agent canonical deployment documentation](https://github.com/Tony855/S5M-Agent-SmartDNS/tree/main/docs).
+See the [documentation index](docs/README.md), [installation and operations runbook](docs/INSTALL_DEPLOY_RUNBOOK_CN.md), and [Agent deployment documentation](docs/AGENT-DEPLOYMENT.md) and [Agent image/release policy](docs/S5M_AGENT_RELEASES.md).

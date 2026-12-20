@@ -1,7 +1,5 @@
-# Agent DNS compatibility fixtures
+# Agent DNS contract fixtures
 
-These YAML files are versioned interoperability test vectors consumed by the Master Controller's DNS contract tests and the isolated SmartDNS ingress lab. They are not Agent runtime source files and must not be used to build or deploy an Agent.
+These YAML files are retained as test fixtures for the Master Controller's generic DNS contract tests. They are test data only: they are not Agent runtime source, SmartDNS service definitions, an ingress lab, or a deployment input.
 
-Source snapshot: `Tony855/S5M-Agent-SmartDNS` main at `5b1ffe40de14424a08d4d375dad1fd600bb95981`.
-
-When the Agent's public DNS behavior changes, update these fixtures deliberately and review the corresponding Controller compatibility tests. Do not copy the Agent runtime tree into this repository.
+The fixture set is historical and should only be changed when a current controller DNS contract test requires it. The active Agent runtime and deployment implementation live under the repository's `agent/` directory.

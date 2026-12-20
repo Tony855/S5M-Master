@@ -13,7 +13,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-IMAGE = sys.argv[1] if len(sys.argv) > 1 else "s5m-agent-smartdns:test"
+IMAGE = sys.argv[1] if len(sys.argv) > 1 else "s5m-agent:test"
 NAME = "mihomo-fallback-runtime-" + str(os.getpid())
 states = {"a": 204, "b": 204}
 delays = {"a": 0.005, "b": 0.005}
@@ -123,7 +123,7 @@ def free_port():
 
 def api(controller):
     with urllib.request.urlopen(
-        f"http://127.0.0.1:{controller}/proxies/SMARTDNS-PROXY", timeout=2
+        f"http://127.0.0.1:{controller}/proxies/FALLBACK-PROXY", timeout=2
     ) as response:
         return json.loads(response.read())
 
@@ -307,7 +307,7 @@ rules:
             state = api(controller)
             if "DIRECT" in state.get("all", []) or state.get("now") == "DIRECT":
                 raise RuntimeError(f"url-test unexpectedly exposed DIRECT: {state!r}")
-            print("PASS: dynamic SmartDNS upstream selection remains proxy-only")
+            print("PASS: dynamic Mihomo fallback upstream selection remains proxy-only")
         finally:
             subprocess.run(
                 ["docker", "rm", "-f", name],

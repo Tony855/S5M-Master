@@ -24,7 +24,7 @@ both S5M components.
   After cutover it is retained as a historical repository and must no longer
   receive independent development or canonical releases.
 
-## Required cleanup before cutover
+## Retired protocol and legacy-volume compatibility
 
 The imported runtime is a migration baseline, not permission to restore retired
 features. The Agent runtime, transaction/recovery model, lifecycle state,
@@ -39,6 +39,4 @@ their SmartDNS snapshot is ignored, and persisted Mihomo YAML is normalized to
 remove retired local DNS listeners/rules. These paths do not start or manage a
 SmartDNS service and must not delete legacy data-volume files.
 
-Before cutover, exact-head Agent Go tests, shell checks, image build validation,
-legacy-volume upgrade tests and CI contracts must all pass. Keep the PR Draft
-until that verification is complete; do not publish images as part of migration.
+The source migration was merged into `main` in PR #440. The merge commit passed Agent Runtime, Native Server Installer, PostgreSQL 17, and documentation validation. No production deployment, image build, GHCR push, or GitHub Release was performed as part of the migration.

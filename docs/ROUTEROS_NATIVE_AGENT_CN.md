@@ -1,7 +1,10 @@
-# RouterOS Agent deployment documentation moved
+# RouterOS Agent 部署说明
 
-The RouterOS Agent image, RouterOS import script, supported architectures, network setup and acceptance tests are owned by **Tony855/S5M-Agent-SmartDNS**.
+RouterOS Agent 镜像、导入脚本、支持架构和容器网络适配均由本仓库维护。
 
-Use the canonical [RouterOS native container deployment manual](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/docs/ROUTEROS_NATIVE_AGENT_CN.md) and its [installer script](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/scripts/routeros/s5m-agent-routeros-install.rsc).
+- 构建定义：[`agent/Dockerfile.routeros`](../agent/Dockerfile.routeros)
+- 镜像构建工作流：[`s5m-agent-image.yml`](../.github/workflows/s5m-agent-image.yml)
+- 通用部署与镜像边界：[`Agent 部署说明`](AGENT-DEPLOYMENT.md)
+- 构建矩阵：[`Agent 构建矩阵`](S5M_AGENT_BUILD_MATRIX_CN.md)
 
-This file remains only as a compatibility documentation pointer. S5M-Master does not package, build or deploy Agent containers.
+当前 RouterOS 目标为 Mihomo-only Agent，不包含 SmartDNS 服务、镜像变体或 SmartDNS ingress 管理。实际安装步骤以仓库内当前 RouterOS 脚本和对应版本说明为准；本页不再跳转到历史独立仓库。
