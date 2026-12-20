@@ -137,7 +137,10 @@ flowchart LR
 | P1 | `20-transaction.sh`、锁包装器、tmpfiles、恢复脚本仍围绕 Mihomo 更新锁和恢复标记 | 事务复杂度与职责不匹配；改为通用 Native 安装互斥锁，快照只覆盖主控资源 |
 | P1 | 当前路径仍为 `/etc/s5m-master-server.env`、`/var/lib/s5m-master-server`，二进制直接放在 `/opt/S5M-Server/S5M-Server` | 与目标目录布局不一致；需要旧路径无损迁移和兼容读取 |
 | P1 | 安装入口、分阶段脚本、部署 runbook 和 CI 契约硬编码旧 Mihomo 路径 | 必须一起更新，否则 CI 会锁死旧架构或文档误导运维 |
+| P0 | `00-preflight.sh` 只从新环境文件读取 PostgreSQL 凭据；旧环境文件迁移却在 `30-runtime.sh` 才执行 | 当旧环境文件存在而新文件缺失时，预检可能先生成新 DB 密码并 ALTER 既有角色；失败回滚不会恢复 PostgreSQL 全局角色密码，旧配置恢复后可能无法连接数据库。必须先统一读取/迁移旧配置，再触碰数据库角色，并为角色凭据变更设计事务/恢复策略 |
 | P1 | `00-preflight.sh` 同时承担系统依赖、PGDG 配置、数据库角色/密码、端口与 HTTPS 探测 | 阶段职责过重；应拆成可独立测试的 preflight / PostgreSQL / network-TLS 阶段 |
+| P1 | 现有管理员凭据 helper 只生成/保留密码并写入 root-only 文件；代码检索未发现首次登录强制改密状态 | 既定首次改密要求尚无可验证实现；需要补充持久化标志、登录响应与前端强制改密流程，并覆盖升级兼容测试 |
+| P1 | PostgreSQL 角色密码与数据库 dump 的备份边界不一致；`pg_dump` 不备份集群级角色 | 回滚不能只恢复数据库 dump；必须在变更角色前读取旧凭据或采用不会破坏现有角色凭据的数据库初始化流程 |
 | P1 | `30-runtime.sh` 同时迁移 env、生成密钥、Go tidy/download/test/build、写两个 systemd unit、启动服务 | 构建、配置和服务编排耦合，升级失败回滚面过大 |
 | P2 | `go mod tidy` 在生产安装时修改临时源码副本的模块清单 | 安装结果依赖在线解析和当前 Go 工具链；安装应使用已审查的 go.mod/go.sum，执行 download/test/build，不自动 tidy |
 | P2 | `server/internal/app/config.go` 默认指向本机 `127.0.0.1:8088`，并有本机 Mihomo 管理配置 | Native 不运行本机 Mihomo 时需定义可选/禁用行为，不能假装本机 API 一定存在 |
