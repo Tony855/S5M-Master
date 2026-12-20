@@ -1,7 +1,6 @@
 # S5M-Master 全仓架构与 Native 安装审计基线
 
-> 状态：以 `main` 的 Server 源码和 `migration/restore-agent-runtime-and-image` 的 Agent 迁移基线进行审计。
-> 本文区分当前代码事实与目标架构；当前迁移 PR 尚未合并，本文不表示 SmartDNS/V1 清理已完成。
+> 状态：以当前 `main` 分支代码为准。本文记录已落地架构和明确的兼容边界；历史迁移分支及旧 PR 状态不再作为当前实现依据。
 
 ## 1. 系统边界
 
@@ -76,37 +75,38 @@ sequenceDiagram
 
 授权撤销为独立安全通道：主控先持久化撤销事件和 epoch，Agent 必须在本地建立 fail-closed fence 后 ACK；清除 fence 必须通过独立、可验证的授权恢复流程，不能用普通心跳或旧配置 ACK 代替。
 
-## 4. Native 安装流程（目标）
+## 4. Native 安装流程（当前实现）
 
 ```mermaid
 flowchart TD
-  A["scripts/install.sh：root / ref 校验"] --> B["获取 S5M-Master 源码并解析固定 commit"]
-  B --> C["00-preflight：OS、架构、依赖、端口、现有部署检查"]
-  C --> D["PostgreSQL 17：PGDG、cluster、角色与 s5m_master"]
-  D --> E["安装事务快照：数据库、配置、二进制、systemd、TLS"]
-  E --> F["配置迁移：旧路径读取、密钥保留、缺失密钥生成"]
-  F --> G["Go 模块下载、隔离 PostgreSQL 测试、编译"]
-  G --> H["原子安装主控二进制与 systemd unit"]
+  A["scripts/install.sh：root / ref 校验 / 全局 flock"] --> B["获取源码并解析固定 commit"]
+  B --> C["00-preflight：环境、端口、旧配置、PGDG 状态快照"]
+  C --> D["PGDG keyring / sources 配置、APT 依赖与 PostgreSQL 17 检查"]
+  D --> E["20-transaction：数据库/文件/systemd/TLS 快照并启用回滚"]
+  E --> F["创建缺失数据库角色与 s5m_master"]
+  F --> G["30-runtime：环境配置、go mod download、隔离 PG17 测试、编译"]
+  G --> H["安装主控二进制与 systemd unit"]
   H --> I{"是否配置 HTTPS？"}
-  I -->|是| J["复用现有证书或 Nginx + Certbot"]
+  I -->|是| J["40-https：复用现有证书或 Nginx + Certbot"]
   I -->|否| K["HTTP 入口"]
   J --> L["主控健康检查"]
   K --> L
-  L -->|成功| M["提交安装事务 / 输出凭据与路径"]
-  L -->|失败| N["停止服务并回滚文件、配置、数据库"]
+  L -->|成功| M["50-finalize：提交安装并保留 PGDG 配置"]
+  L -->|失败| N["事务回滚；退出处理器恢复原 PGDG 文件/权限"]
 ```
 
-Native 目标目录：
+Native 当前实际路径：
 
 | 内容 | 目标路径 |
 |---|---|
-| 源码 | `/root/S5M-Master/server` |
-| 主控程序 | `/opt/S5M-Server/bin/s5m-server` |
-| 配置 | `/etc/s5m-server/config.env` |
-| 运行数据 | `/var/lib/s5m-server` |
-| 数据库备份 | `/var/backups/s5m-server/database` |
-| 版本/安装备份 | `/var/backups/s5m-server/releases` |
+| 源码仓库 | `/root/S5M-Master`（主控源码位于 `server/`） |
+| 主控程序 | `/opt/S5M-Server/S5M-Server` |
+| 配置 | `/etc/s5m-master-server.env` |
+| 运行数据 | `/var/lib/s5m-master-server` |
+| 安装回滚备份 | `/var/backups/s5m-server-install-<时间戳>.<随机后缀>` |
 | systemd | `s5m-server.service` |
+
+预检查会安装系统依赖并启动/检查 PostgreSQL；失败恢复目前针对 PGDG keyring、PGDG source 文件及 keyring 目录元数据，不承诺回滚 apt 已安装的软件包或 PostgreSQL 服务状态。成功完成最终健康检查后才保留新的 PGDG 配置。
 
 ## 5. 构建与发布边界
 
@@ -141,8 +141,8 @@ flowchart LR
 | P1 | `00-preflight.sh` 同时承担系统依赖、PGDG 配置、数据库角色/密码、端口与 HTTPS 探测 | 阶段职责过重；应拆成可独立测试的 preflight / PostgreSQL / network-TLS 阶段 |
 | P1 | 现有管理员凭据 helper 只生成/保留密码并写入 root-only 文件；代码检索未发现首次登录强制改密状态 | 既定首次改密要求尚无可验证实现；需要补充持久化标志、登录响应与前端强制改密流程，并覆盖升级兼容测试 |
 | P1 | PostgreSQL 角色密码与数据库 dump 的备份边界不一致；`pg_dump` 不备份集群级角色 | 回滚不能只恢复数据库 dump；必须在变更角色前读取旧凭据或采用不会破坏现有角色凭据的数据库初始化流程 |
-| P1 | `30-runtime.sh` 同时迁移 env、生成密钥、Go tidy/download/test/build、写两个 systemd unit、启动服务 | 构建、配置和服务编排耦合，升级失败回滚面过大 |
-| P2 | `go mod tidy` 在生产安装时修改临时源码副本的模块清单 | 安装结果依赖在线解析和当前 Go 工具链；安装应使用已审查的 go.mod/go.sum，执行 download/test/build，不自动 tidy |
+| P1 | `30-runtime.sh` 同时处理环境配置、密钥、Go download/test/build、systemd 和启动 | 构建、配置和服务编排仍有耦合；当前先保持阶段边界，不扩大拆分范围 |
+| P2 | 生产安装曾执行 `go mod tidy` | 已在安装流程收尾中移除；生产构建使用仓库已提交的 `go.mod` / `go.sum`，只执行 download/test/build，CI 仍验证 tidy 不产生清单差异 |
 | P2 | `server/internal/app/config.go` 默认指向本机 `127.0.0.1:8088`，并有本机 Mihomo 管理配置 | 已处理：删除 `MIHOMO_API` / `MIHOMO_SECRET` 配置项；Compose 不再部署主控 Mihomo |
 | P2 | Agent SmartDNS runtime、配置事务和生命周期摘要残留 | 本批已完成代码清理；等待当前 PR 的完整 CI 验证及旧卷升级回归结果 |
 
@@ -157,7 +157,7 @@ Agent 执行面已切换为 Mihomo-only：
 - 已删除 SmartDNS runtime、per-client ingress 代码、独立服务/配置变体和专属测试；镜像不再含 SmartDNS 编译开关。Agent 健康检查与默认配置统一为 Mihomo-only。
 - 旧数据卷只保留一次性 Mihomo YAML 迁移，用于清除历史本地 DNS 监听和规则；它不是运行时服务，也不再提供 SmartDNS 功能。
 
-**验证状态：** 旧事务日志和 schema v2 生命周期状态已有升级兼容测试；当前 PR 的 Go 测试、Shell/镜像契约和 CI 仍需全部通过后，才可将本阶段标记为验收完成。PR #440 保持 Draft，不合并、不发布镜像。
+**验证状态：** 旧事务日志和 schema v2 生命周期状态已有升级兼容测试；SmartDNS active runtime 与 Apply V1 已从当前主分支退役。此处保留的是历史数据兼容读取，不代表恢复旧运行时。
 
 ## 6.1 Native 本机 Mihomo 生命周期清理状态
 
