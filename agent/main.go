@@ -320,6 +320,18 @@ func controllerConfigHash(data []byte) string {
 // atomicWriteFile writes a complete file beside its destination, fsyncs it,
 // atomically renames it into place, then fsyncs the containing directory.
 func atomicWriteFile(path string, data []byte, mode os.FileMode) error {
+	return atomicWriteFileWithCrashHook(path, data, mode, nil)
+}
+
+// atomicWriteFileWithCrashHook keeps the production write sequence identical
+// while allowing subprocess tests to terminate at each durability boundary.
+// A nil hook has no observable effect on production callers.
+func atomicWriteFileWithCrashHook(path string, data []byte, mode os.FileMode, afterStep func(string)) error {
+	step := func(name string) {
+		if afterStep != nil {
+			afterStep(name)
+		}
+	}
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".s5m-atomic-*")
 	if err != nil {
@@ -335,22 +347,30 @@ func atomicWriteFile(path string, data []byte, mode os.FileMode) error {
 		_ = tmp.Close()
 		return err
 	}
+	step("temp-write")
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
 		return err
 	}
+	step("file-fsync")
 	if err := tmp.Close(); err != nil {
 		return err
 	}
+	step("file-close")
 	if err := os.Rename(tmpPath, path); err != nil {
 		return err
 	}
+	step("rename")
 	d, err := os.Open(dir)
 	if err != nil {
 		return err
 	}
 	defer d.Close()
-	return d.Sync()
+	if err := d.Sync(); err != nil {
+		return err
+	}
+	step("directory-fsync")
+	return nil
 }
 
 func writeControllerConfig(data []byte) error {
