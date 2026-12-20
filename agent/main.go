@@ -2538,6 +2538,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 		var configResponse struct {
 			Type    string `json:"type"`
 			ID      string `json:"id"`
+			Code    string `json:"code"`
 			SHA256         string `json:"sha256"`
 			YAML           string `json:"yaml"`
 			ConfigGeneration uint64 `json:"config_generation"`
@@ -2554,6 +2555,13 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 		}
 		if configResponse.Type == "error" {
 			return recordAgentConfigSyncFailure(controllerWebSocketResponseError("配置请求", configResponse.Message))
+		}
+		if configResponse.Type == "config.not_approved" {
+			// No approved pending snapshot exists. Keep the current runtime mode
+			// (Bootstrap Direct or the last activated generation) unchanged; an
+			// administrator must explicitly Apply a saved draft.
+			fmt.Printf("agent: config not approved code=%q: %s\\n", configResponse.Code, sanitizeAgentWebSocketText(configResponse.Message))
+			return nil
 		}
 		if err := validateAgentConfigGenerationForLifecycle(configResponse.ConfigGeneration); err != nil {
 			return recordAgentConfigSyncFailure(err)
