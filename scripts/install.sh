@@ -13,6 +13,15 @@ REPO_DIR="/root/S5M-Master"
 INSTALLER="$REPO_DIR/scripts/install-server.sh"
 
 [[ $EUID -eq 0 ]] || die "需要 root 权限。请执行：sudo env S5M_INSTALL_REF=main bash scripts/install.sh"
+# Acquire the shared lock before apt, Git fetch, or checkout can mutate the host/worktree.
+command -v flock >/dev/null 2>&1 || die "缺少 flock；请先安装 util-linux。"
+[[ -d /run/lock && ! -L /run/lock ]] || die "/run/lock 不存在或不是安全目录。"
+INSTALL_LOCK_FILE="/run/lock/s5m-master-installer.lock"
+[[ ! -L "$INSTALL_LOCK_FILE" ]] || die "安装锁文件不能是符号链接：$INSTALL_LOCK_FILE"
+(umask 077; : >>"$INSTALL_LOCK_FILE") || die "无法创建安装锁文件。"
+exec 9>>"$INSTALL_LOCK_FILE"
+chmod 0600 "$INSTALL_LOCK_FILE" || die "无法设置安装锁文件权限。"
+flock -n 9 || die "检测到另一个 S5M-Server 安装正在运行；拒绝并发执行。"
 [[ -n "$INSTALL_REF" && "$INSTALL_REF" != -* && "$INSTALL_REF" != *[[:space:]]* ]] ||
   die "S5M_INSTALL_REF 无效；请使用分支名、正式 tag 或完整 commit SHA。"
 if ! command -v git >/dev/null 2>&1; then

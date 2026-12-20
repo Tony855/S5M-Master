@@ -24,6 +24,8 @@ on:
       - "scripts/install-server.sh"
       - "scripts/server-installer/**"
       - "scripts/lib/pgdg-keyring.sh"
+      - "scripts/lib/installer-lock.sh"
+      - "scripts/tests/server-installer-lock.sh"
       - "scripts/tests/pgdg-keyring-permissions.sh"
       - "scripts/lib/admin-credentials.sh"
       - "scripts/tests/server-installer-admin-credentials.sh"
@@ -124,9 +126,10 @@ jobs:
 
       - name: Check Bash syntax
         run: |
-          bash -n scripts/install.sh scripts/lib/pgdg-keyring.sh scripts/lib/run-postgres-tests.sh scripts/tests/pgdg-keyring-permissions.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/tests/agent-upgrade-doc-safety.sh
+          bash -n scripts/install.sh scripts/lib/installer-lock.sh scripts/tests/server-installer-lock.sh scripts/lib/pgdg-keyring.sh scripts/lib/run-postgres-tests.sh scripts/tests/pgdg-keyring-permissions.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/tests/agent-upgrade-doc-safety.sh
           for script in scripts/install-server.sh scripts/server-installer/*.sh; do bash -n "$script"; done
           bash scripts/tests/pgdg-keyring-permissions.sh
+          bash scripts/tests/server-installer-lock.sh
           bash -n
           python3 - <<'PY'
           from pathlib import Path
@@ -333,7 +336,7 @@ jobs:
         run: bash scripts/tests/server-installer-admin-credentials.sh
 
       - name: Run ShellCheck errors
-        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh
+        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/lib/installer-lock.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh
 
       - name: Verify immutable GitHub Action references
         run: bash scripts/tests/verify-workflow-action-pins.sh
