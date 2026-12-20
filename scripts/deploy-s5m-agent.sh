@@ -142,7 +142,8 @@ done
 # Migrate historical Agent image package names to the single canonical package.
 LEGACY_IMAGE_MIGRATED="false"
 if [[ "$IMAGE" =~ ^ghcr\.io/tony855/s5m-agent-(smartdns|no-smartdns):([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})$ ]]; then
-  IMAGE="ghcr.io/tony855/s5m-agent:${BASH_REMATCH[2]}"
+  legacy_tag="${BASH_REMATCH[2]#v}"
+  IMAGE="ghcr.io/tony855/s5m-agent:${legacy_tag}"
   LEGACY_IMAGE_MIGRATED="true"
   printf "[S5M-Agent][WARN] 已迁移旧 Agent 镜像名称：%s\n" "$IMAGE" >&2
 fi
@@ -810,7 +811,7 @@ change_image() {
   esac
   read -rp "输入镜像标签 [latest]: " tag_input
   tag_input="${tag_input:-latest}"
-  [[ "$tag_input" =~ ^(latest|[0-9]+\.[0-9]+\.[0-9]+)$ ]] || { err "镜像标签格式无效"; return 1; }
+  [[ "$tag_input" =~ ^(latest|[0-9]+\.[0-9]+\.[0-9]+(-((alpha|beta|rc)\.[0-9]+))?|[0-9]+\.[0-9]+)$ ]] || { err "镜像标签格式无效"; return 1; }
   candidate="$repository:$tag_input"
   docker pull "$candidate" || { err "镜像拉取失败，当前配置保持不变"; return 1; }
   s5m_validate_image_identity "$candidate" || { err "镜像身份校验失败，当前配置保持不变"; return 1; }
@@ -923,7 +924,6 @@ main_menu() {
       9) do_remove || true ;;
       10) s5m_export_agent_image "${CONTAINER_NAME}" || warn "镜像导出失败" ;;
       11) do_pull || warn "最新正式版镜像同步失败" ;;
-      # Backward compatibility for the pre-slim menu test/automation; intentionally not displayed.
       0|q|Q|exit) log "退出"; break ;;
       *) warn "无效选项，请重新选择" ;;
     esac
