@@ -1484,9 +1484,6 @@ type agentCommand struct {
 	Type    string `json:"type"`
 	Version string `json:"version"`
 	SHA256  string `json:"sha256"`
-	Config       string `json:"config"`
-	Enabled      *bool  `json:"enabled"`
-	MihomoConfig string `json:"mihomo_config"`
 }
 
 // processAgentCommandWebSocket polls and acknowledges commands through the authenticated WebSocket protocol.
