@@ -855,7 +855,7 @@ func (s *Store) DeleteAgentBinding(machineCode string) error {
 	// stable identity and revoked rows so a later registration cannot inherit
 	// the deleted Agent's previous permissions.
 	var agentID string
-	identityErr := tx.QueryRow(`SELECT agent_id::text FROM agent_identities WHERE machine_code=? FOR UPDATE`, machineCode).Scan(&agentID)
+	identityErr := tx.QueryRow(`SELECT agent_id::text FROM agent_identities WHERE machine_code=$1 FOR UPDATE`, machineCode).Scan(&agentID)
 	if identityErr != nil && identityErr != sql.ErrNoRows {
 		return fmt.Errorf("锁定 Agent 稳定身份失败: %w", identityErr)
 	}
@@ -863,7 +863,7 @@ func (s *Store) DeleteAgentBinding(machineCode string) error {
 		// Snapshot the active grants before revoking them. The durable outbox
 		// event and monotonically increasing epoch are committed atomically with
 		// credential deletion, so reconnect/replay can never miss this revoke.
-		proxyRows, err := tx.Query(`SELECT proxy_id FROM proxy_agent_bindings WHERE agent_id=?::uuid AND state='active' ORDER BY proxy_id FOR UPDATE`, agentID)
+		proxyRows, err := tx.Query(`SELECT proxy_id FROM proxy_agent_bindings WHERE agent_id=$1::uuid AND state='active' ORDER BY proxy_id FOR UPDATE`, agentID)
 		if err != nil {
 			return fmt.Errorf("读取待撤销的 Agent 代理授权失败: %w", err)
 		}
@@ -1518,7 +1518,7 @@ func (s *Store) SetAgentPolicyReview(machineCode, reason string) error {
 	// snapshots so clearing the marker later cannot resurrect a stale Apply.
 	var credential string
 	credentialErr := tx.QueryRow(`
-		SELECT value FROM settings WHERE key=? FOR SHARE
+		SELECT value FROM settings WHERE key=$1 FOR SHARE
 	`, "agent_machine_"+machineCode).Scan(&credential)
 	if credentialErr != nil && credentialErr != sql.ErrNoRows {
 		return fmt.Errorf("锁定 Agent 专属凭据失败: %w", credentialErr)
@@ -1544,7 +1544,7 @@ func (s *Store) SetAgentPolicyReview(machineCode, reason string) error {
 		}
 	}
 	if _, err := tx.Exec(`
-		INSERT INTO settings(key,value) VALUES(?,?)
+		INSERT INTO settings(key,value) VALUES($1,$2)
 		ON CONFLICT(key) DO UPDATE SET value=excluded.value
 	`, agentPolicyReviewSettingPrefix+machineCode, reason); err != nil {
 		return fmt.Errorf("保存 Agent 策略复核状态失败: %w", err)
