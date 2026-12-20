@@ -435,7 +435,6 @@ jobs:
         run: |
           sh -n agent/healthcheck.sh
           sh -n agent/healthcheck-routeros.sh
-          sh -n agent/healthcheck.sh
           sh -n agent/tests/mihomo-init-safety.sh
           sh -n agent/routeros/tests/persistent-volume-init.sh
       - name: Validate Mihomo initialization safety
@@ -469,6 +468,8 @@ jobs:
                        "agent/default-config-no-smartdns.yaml", "agent/healthcheck-no-smartdns.sh"):
               assert not Path(path).exists(), f"retired Agent runtime file remains: {path}"
           assert "smartdns" in recovery  # legacy journal reader only; old volume state is ignored safely
+          assert not list(Path("agent").glob("smartdns_*.go"))
+          assert "15-legacy-mihomo-migrate" in Path("agent/Dockerfile.routeros").read_text(encoding="utf-8")
           for path in ("agent/Dockerfile", "agent/Dockerfile.routeros", "agent/healthcheck.sh"):
               assert "smartdns" not in Path(path).read_text(encoding="utf-8").lower()
           PY
