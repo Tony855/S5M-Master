@@ -1130,9 +1130,6 @@ func (s *Store) EnsureAgentIdentity(ctx context.Context, machineCode string) (st
 	return agentID, nil
 }
 
-// PrepareAgentApplySnapshot serializes generation allocation per Agent and
-// returns the exact pending snapshot on reconnect. A new request cannot replace
-// an unresolved transaction; it must present the original request ID.
 // AgentAuthorizationRevision returns the registered Agent's current authorization revision.
 // Apply generation compares this value again under the identity row lock so a
 // candidate built across a concurrent binding change cannot be approved.
