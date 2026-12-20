@@ -2512,8 +2512,17 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			}
 			if err := writeAgentWSJSON(conn, map[string]any{"type":"config.activated","id":state.LastActivatedRequestID,
 				"config_generation":state.ActivatedGeneration,"applied_sha256":state.PolicySHA256,}); err != nil { return fmt.Errorf("发送 Activated receipt 失败: %w",err) }
-			var ack struct { Type string `json:"type"`; ID string `json:"id"`; ConfigGeneration uint64 `json:"config_generation"`; OK bool `json:"ok"`; Message string `json:"message"` }
+			var ack struct { Type string `json:"type"`; ID string `json:"id"`; ConfigGeneration uint64 `json:"config_generation"`; OK bool `json:"ok"`; Code string `json:"code"`; SHA256 string `json:"sha256"`; Message string `json:"message"` }
 			if err := readAgentWSJSONStrict(conn,&ack,30*time.Second); err != nil { return fmt.Errorf("读取 Activated receipt 确认失败: %w",err) }
+			if ack.Type == "config.activated.rejected" && ack.ID == state.LastActivatedRequestID &&
+				ack.ConfigGeneration == state.ActivatedGeneration && ack.SHA256 == state.PolicySHA256 &&
+				!ack.OK && ack.Code == "apply_invalidated" {
+				if err := rejectAgentManagedActivationReceipt(state.ActivatedGeneration, state.LastActivatedRequestID,
+					state.PolicySHA256, ack.Message); err != nil {
+					return fmt.Errorf("持久化主控端 Apply 失效终态失败，Agent 保持 Locked: %w", err)
+				}
+				return nil
+			}
 			if ack.Type != "config.activated.acknowledged" || ack.ID != state.LastActivatedRequestID || ack.ConfigGeneration != state.ActivatedGeneration || !ack.OK {
 				return fmt.Errorf("主控端 Activated receipt 确认无效: %s",ack.Message)
 			}
@@ -2538,6 +2547,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 		var configResponse struct {
 			Type    string `json:"type"`
 			ID      string `json:"id"`
+			Code    string `json:"code"`
 			SHA256         string `json:"sha256"`
 			YAML           string `json:"yaml"`
 			ConfigGeneration uint64 `json:"config_generation"`
@@ -2549,11 +2559,22 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 		if err := readAgentWSJSONStrict(conn, &configResponse, 90*time.Second); err != nil {
 			return recordAgentConfigSyncFailure(fmt.Errorf("读取配置响应失败：%w", err))
 		}
-		if configResponse.ID != configRequestID {
-			return recordAgentConfigSyncFailure(fmt.Errorf("WebSocket 配置响应 ID 不匹配"))
+		resolvedRequestID, idErr := resolveAgentConfigResponseRequestID(
+			configRequestID, configResponse.ID, configResponse.Type, lifecycleState,
+		)
+		if idErr != nil {
+			return recordAgentConfigSyncFailure(idErr)
 		}
+		configRequestID = resolvedRequestID
 		if configResponse.Type == "error" {
 			return recordAgentConfigSyncFailure(controllerWebSocketResponseError("配置请求", configResponse.Message))
+		}
+		if configResponse.Type == "config.not_approved" {
+			// No approved pending snapshot exists. Keep the current runtime mode
+			// (Bootstrap Direct or the last activated generation) unchanged; an
+			// administrator must explicitly Apply a saved draft.
+			fmt.Printf("agent: config not approved code=%q: %s\n", configResponse.Code, configResponse.Message)
+			return nil
 		}
 		if err := validateAgentConfigGenerationForLifecycle(configResponse.ConfigGeneration); err != nil {
 			return recordAgentConfigSyncFailure(err)
@@ -3195,7 +3216,7 @@ func serveAgentRegistrationPage(w http.ResponseWriter, r *http.Request) {
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "--validate-data-plane-before-service" {
 		if err := validateAgentDataPlaneStart(); err != nil {
-			fmt.Fprintf(os.Stderr, "Agent data-plane startup guard rejected service: %v\\n", err)
+			fmt.Fprintf(os.Stderr, "Agent data-plane startup guard rejected service: %v\n", err)
 			os.Exit(1)
 		}
 		return

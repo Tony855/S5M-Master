@@ -8,6 +8,24 @@ import (
  "testing"
 )
 
+func TestResolveAgentConfigResponseRequestIDAcceptsControllerAssignedFirstSnapshot(t *testing.T) {
+	state := agentRuntimeLifecycleState{Mode: agentRuntimeBootstrapDirect}
+	got, err := resolveAgentConfigResponseRequestID("cfg-bootstrap", "admin-apply-123", "config.sync", state)
+	if err != nil || got != "admin-apply-123" {
+		t.Fatalf("first explicit snapshot ID was not adopted: got=%q err=%v", got, err)
+	}
+}
+
+func TestResolveAgentConfigResponseRequestIDRejectsPendingTransactionMismatch(t *testing.T) {
+	state := agentRuntimeLifecycleState{Mode: agentRuntimeManagedPending, PendingRequestID: "pending-original"}
+	if _, err := resolveAgentConfigResponseRequestID("pending-original", "pending-replaced", "config.sync", state); err == nil {
+		t.Fatal("different server transaction ID replaced the local pending Apply")
+	}
+	if _, err := resolveAgentConfigResponseRequestID("cfg-request", "different-id", "config.unchanged", agentRuntimeLifecycleState{Mode: agentRuntimeManaged}); err == nil {
+		t.Fatal("non-snapshot response accepted a different request ID")
+	}
+}
+
 func testRuntimeDigest(ch byte) string {
  value:=make([]byte,64);for i:=range value{value[i]=ch};return string(value)
 }
@@ -40,6 +58,85 @@ func TestAgentRuntimeLifecycleSeparatesAppliedAckActivationAndReceipt(t *testing
  if err:=acknowledgeAgentManagedActivationReceipt(1,"req-1",digest);err!=nil{t.Fatal(err)}
  state,err=readAgentRuntimeLifecycleState();if err!=nil{t.Fatal(err)}
  if state.ActivationReceiptPending{t.Fatal("activation receipt retry latch not cleared")}
+}
+
+func TestAgentActivationReceiptRetrySurvivesRestartWithoutUnlockingLockedRuntime(t *testing.T) {
+	t.Setenv("MIHOMO_HOME", t.TempDir())
+	if err := initializeAgentRuntimeLifecycleState(); err != nil {
+		t.Fatal(err)
+	}
+	digest := testRuntimeDigest('f')
+	if err := beginAgentManagedPolicyApply(11, "activation-restart-11", digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := markAgentManagedPolicyApplied(11, "activation-restart-11", digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := acknowledgeAgentManagedPolicy(11, "activation-restart-11", digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := activateAgentManagedPolicy(11, "activation-restart-11", digest); err != nil {
+		t.Fatal(err)
+	}
+	// Reinitialization reads the durable lifecycle file as a fresh process would.
+	if err := initializeAgentRuntimeLifecycleState(); err != nil {
+		t.Fatal(err)
+	}
+	state, err := readAgentRuntimeLifecycleState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !state.ActivationReceiptPending || state.LastActivatedRequestID != "activation-restart-11" ||
+		state.ActivatedGeneration != 11 || state.PolicySHA256 != digest {
+		t.Fatalf("activation retry receipt did not survive restart: %+v", state)
+	}
+	if err := lockAgentRuntimeLifecycle("test lock while activation receipt is pending"); err != nil {
+		t.Fatal(err)
+	}
+	if err := acknowledgeAgentManagedActivationReceipt(11, "activation-restart-11", digest); err != nil {
+		t.Fatal(err)
+	}
+	state, err = readAgentRuntimeLifecycleState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Mode != agentRuntimeLocked || state.ActivationReceiptPending {
+		t.Fatalf("activation receipt ACK must clear retry latch without unlocking runtime: %+v", state)
+	}
+}
+
+func TestRejectedActivationReceiptLocksAndClearsOnlyExactRetryLatch(t *testing.T) {
+	t.Setenv("MIHOMO_HOME", t.TempDir())
+	if err := initializeAgentRuntimeLifecycleState(); err != nil {
+		t.Fatal(err)
+	}
+	digest := testRuntimeDigest('9')
+	if err := beginAgentManagedPolicyApply(12, "activation-rejected-12", digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := markAgentManagedPolicyApplied(12, "activation-rejected-12", digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := acknowledgeAgentManagedPolicy(12, "activation-rejected-12", digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := activateAgentManagedPolicy(12, "activation-rejected-12", digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := rejectAgentManagedActivationReceipt(12, "wrong-request", digest, "invalidated"); err == nil {
+		t.Fatal("mismatched terminal rejection cleared the activation retry latch")
+	}
+	if err := rejectAgentManagedActivationReceipt(12, "activation-rejected-12", digest, "policy review invalidated Apply"); err != nil {
+		t.Fatal(err)
+	}
+	state, err := readAgentRuntimeLifecycleState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Mode != agentRuntimeLocked || state.ActivationReceiptPending ||
+		!strings.Contains(state.LockReason, "policy review invalidated Apply") {
+		t.Fatalf("invalidated activation did not become Locked with exact retry latch cleared: %+v", state)
+	}
 }
 
 func TestAgentRuntimePendingResumesOnlyExactRequest(t *testing.T){

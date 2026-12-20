@@ -464,10 +464,11 @@
             </div>
           </details>
           <div class="node-config-actions" role="group" aria-label="节点配置保存与策略复核操作" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:16px;">
-            <el-button type="primary" style="flex:1;min-width:180px;" @click="saveNodeConfig" :loading="savingConfig" :disabled="!selectedConfigNode || !configYaml.trim()">保存当前节点配置</el-button>
+            <el-button type="primary" style="flex:1;min-width:180px;" @click="saveNodeConfig" :loading="savingConfig" :disabled="!selectedConfigNode || !configYaml.trim()">保存配置草稿</el-button>
+            <el-button type="success" style="flex:1;min-width:150px;" @click="applyNodeConfig" :loading="applyingConfig" :disabled="!selectedConfigNode || !configYaml.trim() || configYaml !== savedConfigYaml || savingConfig">应用配置</el-button>
             <el-button type="warning" :loading="retryingNodeConfigSync" @click="retryNodeConfigSync">检查所有节点候选策略</el-button>
           </div>
-          <p class="section-hint" style="margin-top:10px;">保存会回读校验主控端存储内容；只有管理员显式保存并清除复核标记后，Agent 才能继续接收新的 Apply 快照。每个机器码独立保存，未保存配置的节点不会回退到全局 YAML。</p>
+          <p class="section-hint" style="margin-top:10px;">保存只更新当前节点的配置草稿，不会创建 Apply generation。只有保存并回读验证成功后，才能单独点击“应用配置”创建不可变快照；Agent 普通 config.request 只会恢复 pending 快照或报告当前 generation 不变，不会自动应用草稿。每个机器码独立保存，未保存配置的节点不会回退到全局 YAML。</p>
           <details class="node-config-section" style="margin-top:10px;">
             <summary><span>同步说明与故障恢复</span><small>用于重新检查授权和路由变化</small></summary>
             <div class="node-config-section-body">

@@ -57,12 +57,18 @@ sequenceDiagram
   participant A as Agent
   participant M as 节点 Mihomo
 
-  UI->>S: 保存指定节点配置
-  S->>DB: 校验授权与策略，创建不可变配置快照
+  UI->>S: 保存指定节点配置草稿
+  S->>DB: 校验并持久化草稿（不创建 Apply generation）
+  UI->>S: 管理员显式点击“应用配置”
+  S->>DB: 捕获授权 revision，校验并创建不可变快照
   S->>DB: 分配单调递增 config_generation
   A->>S: config.request（认证 WebSocket）
-  S->>DB: 读取该节点已批准快照
-  S-->>A: config.sync（generation + SHA-256 + YAML）
+  S->>DB: 读取 pending 快照或当前 active generation
+  alt 存在 pending 快照
+    S-->>A: config.sync（快照 request ID + generation + SHA-256 + YAML）
+  else 没有已批准快照
+    S-->>A: config.not_approved（不创建 generation）
+  end
   A->>A: 校验代际、摘要、授权与本地事务状态
   A->>M: 应用节点配置
   M-->>A: 运行状态

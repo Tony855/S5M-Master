@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -75,9 +77,26 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 		return response
 	}
 	conn:=dial()
-	first:=request(conn,"stable-pending-request","")
-	if first["type"]!="config.sync" || first["config_generation"]!=float64(1) {
-		conn.Close();t.Fatalf("first request did not create generation 1 immutable snapshot: %#v",first)
+	unapproved:=request(conn,"bootstrap-config-request","")
+	if unapproved["type"]!="config.not_approved" || unapproved["code"]!="apply_required" {
+		conn.Close();t.Fatalf("ordinary config.request must not create an Apply generation: %#v",unapproved)
+	}
+	pending,err:=app.store.PendingAgentApplySnapshot(context.Background(),machineCode)
+	if err!=nil||pending!=nil {
+		conn.Close();t.Fatalf("unapproved config.request created a pending transaction: pending=%+v err=%v",pending,err)
+	}
+	var generationCount int
+	if err:=app.store.db.QueryRow("SELECT COUNT(*) FROM agent_apply_transactions WHERE agent_id=(SELECT agent_id FROM agent_identities WHERE machine_code=$1)",machineCode).Scan(&generationCount);err!=nil {
+		conn.Close();t.Fatal(err)
+	}
+	if generationCount!=0 {
+		conn.Close();t.Fatalf("ordinary config.request created %d Apply generations",generationCount)
+	}
+	snapshot,err:=app.createAgentApplySnapshot(context.Background(),machineCode,"stable-pending-request")
+	if err!=nil { conn.Close();t.Fatalf("explicit Apply did not create a snapshot: %v",err) }
+	first:=request(conn,"bootstrap-config-request","")
+	if first["type"]!="config.sync" || first["id"]!=snapshot.RequestID || first["config_generation"]!=float64(snapshot.Generation) {
+		conn.Close();t.Fatalf("explicitly approved generation was not delivered: %#v",first)
 	}
 	firstYAML,_:=first["yaml"].(string)
 	firstHash,_:=first["sha256"].(string)
@@ -128,6 +147,20 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 
 	if err:=app.store.SaveNodeConfig(machineCode,"mixed-port: 7891\n");err!=nil{t.Fatal(err)}
 	conn=dial()
+	unappliedDraft:=request(conn,"draft-change-without-apply","")
+	if unappliedDraft["type"]!="config.not_approved" || unappliedDraft["code"]!="apply_required" {
+		conn.Close();t.Fatalf("changed saved draft was implicitly applied: %#v",unappliedDraft)
+	}
+	var generationCountAfterDraft int
+	if err:=app.store.db.QueryRow("SELECT COUNT(*) FROM agent_apply_transactions WHERE agent_id=(SELECT agent_id FROM agent_identities WHERE machine_code=$1)",machineCode).Scan(&generationCountAfterDraft);err!=nil {
+		conn.Close();t.Fatal(err)
+	}
+	if generationCountAfterDraft!=1 {
+		conn.Close();t.Fatalf("ordinary request after draft save created %d generations, want one",generationCountAfterDraft)
+	}
+	conn.Close()
+	if _,err:=app.createAgentApplySnapshot(context.Background(),machineCode,"failed-apply-request");err!=nil{t.Fatalf("create second explicit Apply snapshot: %v",err)}
+	conn=dial()
 	failed:=request(conn,"failed-apply-request","")
 	if failed["type"]!="config.sync" || failed["config_generation"]!=float64(2) {
 		conn.Close();t.Fatalf("changed policy did not create next generation: %#v",failed)
@@ -148,6 +181,345 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 }
 
 
+func TestPrepareAgentApplySnapshotRejectsChangedSavedDraft(t *testing.T) {
+	app, machineCode, _ := websocketTestApp(t)
+	ctx := context.Background()
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\n"); err != nil {
+		t.Fatal(err)
+	}
+	revision, err := app.store.AgentAuthorizationRevision(ctx, machineCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldDraftSHA := digestAgentApplyPayload("mixed-port: 7890\n")
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7891\n"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = app.store.PrepareAgentApplySnapshotWithFence(
+		ctx, machineCode, "stale-draft-apply", "mixed-port: 7890\n", revision, oldDraftSHA,
+	)
+	if err == nil || !strings.Contains(err.Error(), "草稿") {
+		t.Fatalf("changed saved draft was accepted: %v", err)
+	}
+	pending, err := app.store.PendingAgentApplySnapshot(ctx, machineCode)
+	if err != nil || pending != nil {
+		t.Fatalf("changed draft created a transaction: pending=%+v err=%v", pending, err)
+	}
+}
+
+func TestPolicyReviewInvalidatesPendingApplyAndAwaitingActivation(t *testing.T) {
+	app, machineCode, _ := websocketTestApp(t)
+	ctx := context.Background()
+	pending, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "review-pending-apply", "mixed-port: 7890\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.SetAgentPolicyReview(machineCode, "routing input changed"); err != nil {
+		t.Fatal(err)
+	}
+	var state, rollback string
+	if err := app.store.db.QueryRow(`
+		SELECT apply_state, rollback_state FROM agent_apply_transactions
+		WHERE agent_id=$1::uuid AND generation=$2
+	`, pending.AgentID, pending.Generation).Scan(&state, &rollback); err != nil {
+		t.Fatal(err)
+	}
+	if state != "failed" || rollback != "not_attempted" {
+		t.Fatalf("pending Apply not invalidated by policy review: state=%q rollback=%q", state, rollback)
+	}
+	if err := app.store.SetAgentPolicyReview(machineCode, ""); err != nil {
+		t.Fatal(err)
+	}
+	acknowledged, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "review-activation-apply", "mixed-port: 7891\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.AckAgentApply(ctx, machineCode, acknowledged.RequestID, acknowledged.Generation,
+		"applied", acknowledged.SHA256, "none", "applied"); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.SetAgentPolicyReview(machineCode, "routing input changed again"); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.db.QueryRow(`
+		SELECT apply_state FROM agent_apply_transactions
+		WHERE agent_id=$1::uuid AND generation=$2
+	`, acknowledged.AgentID, acknowledged.Generation).Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	if state != "failed" {
+		t.Fatalf("acknowledged but not activated Apply survived policy review: state=%q", state)
+	}
+	if err := app.store.ActivateAgentApply(ctx, machineCode, acknowledged.RequestID,
+		acknowledged.Generation, acknowledged.SHA256); err == nil {
+		t.Fatal("invalidated Apply accepted an Activated receipt")
+	}
+}
+
+func TestInvalidatedPendingApplyIsReportedBeforeNewGeneration(t *testing.T) {
+	app, machineCode, token := websocketTestApp(t)
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\n"); err != nil {
+		t.Fatal(err)
+	}
+	oldSnapshot, err := app.createAgentApplySnapshot(context.Background(), machineCode, "admin-apply-old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	dial := func() *websocket.Conn {
+		t.Helper()
+		conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		var welcome map[string]any
+		if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
+			conn.Close()
+			t.Fatalf("read welcome: %#v err=%v", welcome, err)
+		}
+		return conn
+	}
+	request := func(conn *websocket.Conn, requestID string) map[string]any {
+		t.Helper()
+		if err := conn.WriteJSON(map[string]string{
+			"type": "config.request", "id": requestID, "config_sha256": "",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var response map[string]any
+		if err := conn.ReadJSON(&response); err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+	first := dial()
+	initial := request(first, "bootstrap-request-before-review")
+	first.Close()
+	if initial["type"] != "config.sync" || initial["id"] != oldSnapshot.RequestID {
+		t.Fatalf("first explicit snapshot was not delivered: %#v", initial)
+	}
+
+	if err := app.store.SetAgentPolicyReview(machineCode, "routing input changed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7891\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.SetAgentPolicyReview(machineCode, ""); err != nil {
+		t.Fatal(err)
+	}
+	newSnapshot, err := app.createAgentApplySnapshot(context.Background(), machineCode, "admin-apply-new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := dial()
+	oldResult := request(second, oldSnapshot.RequestID)
+	second.Close()
+	if oldResult["type"] != "config.failed" || oldResult["id"] != oldSnapshot.RequestID ||
+		oldResult["config_generation"] != float64(oldSnapshot.Generation) {
+		t.Fatalf("invalidated prior generation was not reported before the new Apply: %#v", oldResult)
+	}
+	third := dial()
+	defer third.Close()
+	newResult := request(third, "fresh-locked-request")
+	if newResult["type"] != "config.sync" || newResult["id"] != newSnapshot.RequestID ||
+		newResult["config_generation"] != float64(newSnapshot.Generation) {
+		t.Fatalf("new Apply was not delivered after prior generation was terminalized: %#v", newResult)
+	}
+}
+
+func TestInvalidatedActivationReceiptReturnsTypedTerminalRejection(t *testing.T) {
+	app, machineCode, token := websocketTestApp(t)
+	ctx := context.Background()
+	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "invalidated-activation-receipt", "mixed-port: 7890\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.AckAgentApply(ctx, machineCode, snapshot.RequestID, snapshot.Generation,
+		"applied", snapshot.SHA256, "none", "applied"); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.SetAgentPolicyReview(machineCode, "routing policy changed before activation"); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
+		t.Fatalf("read welcome: %#v err=%v", welcome, err)
+	}
+	if err := conn.WriteJSON(map[string]any{
+		"type": "config.activated", "id": snapshot.RequestID,
+		"config_generation": snapshot.Generation, "applied_sha256": snapshot.SHA256,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var response map[string]any
+	if err := conn.ReadJSON(&response); err != nil {
+		t.Fatal(err)
+	}
+	if response["type"] != "config.activated.rejected" || response["id"] != snapshot.RequestID ||
+		response["config_generation"] != float64(snapshot.Generation) ||
+		response["code"] != "apply_invalidated" || response["ok"] != false {
+		t.Fatalf("invalidated activation receipt did not receive a typed terminal response: %#v", response)
+	}
+}
+
+func TestPrepareAgentApplySnapshotRejectsStaleAuthorizationRevision(t *testing.T) {
+	app, machineCode, _ := websocketTestApp(t)
+	ctx := context.Background()
+	revision, err := app.store.AgentAuthorizationRevision(ctx, machineCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.store.db.Exec("UPDATE agent_identities SET authorization_revision=authorization_revision+1 WHERE machine_code=$1", machineCode); err != nil {
+		t.Fatal(err)
+	}
+	_, err = app.store.PrepareAgentApplySnapshotAtRevision(ctx, machineCode, "stale-revision-apply", "mixed-port: 7890\n", revision)
+	if err == nil || !strings.Contains(err.Error(), "授权版本") {
+		t.Fatalf("stale authorization revision was accepted: %v", err)
+	}
+	pending, err := app.store.PendingAgentApplySnapshot(ctx, machineCode)
+	if err != nil || pending != nil {
+		t.Fatalf("stale candidate created a transaction: pending=%+v err=%v", pending, err)
+	}
+}
+
+func TestConcurrentExplicitApplyCreatesOnlyOneGeneration(t *testing.T) {
+	app, machineCode, _ := websocketTestApp(t)
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\n"); err != nil {
+		t.Fatal(err)
+	}
+	const attempts = 8
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	results := make([]error, attempts)
+	for i := 0; i < attempts; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			requestID := fmt.Sprintf("parallel-apply-%d", i)
+			_, results[i] = app.createAgentApplySnapshot(context.Background(), machineCode, requestID)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	successes := 0
+	for _, err := range results {
+		if err == nil {
+			successes++
+		}
+	}
+	if successes != 1 {
+		t.Fatalf("concurrent Apply created %d successful snapshots, want exactly one; errors=%v", successes, results)
+	}
+	pending, err := app.store.PendingAgentApplySnapshot(context.Background(), machineCode)
+	if err != nil || pending == nil || pending.Generation != 1 {
+		t.Fatalf("concurrent Apply must leave exactly one pending generation: pending=%+v err=%v", pending, err)
+	}
+	var count int
+	if err := app.store.db.QueryRow("SELECT COUNT(*) FROM agent_apply_transactions WHERE agent_id=$1::uuid", pending.AgentID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("concurrent Apply created %d transactions, want exactly one", count)
+	}
+}
+
+func TestActivatedReceiptCanBeRetriedAfterLostResponse(t *testing.T) {
+	app, machineCode, token := websocketTestApp(t)
+	ctx := context.Background()
+	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "activation-retry-request", "mixed-port: 7890\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.AckAgentApply(ctx, machineCode, snapshot.RequestID, snapshot.Generation,
+		"applied", snapshot.SHA256, "none", "applied"); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	dial := func() *websocket.Conn {
+		t.Helper()
+		conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		var welcome map[string]any
+		if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
+			conn.Close()
+			t.Fatalf("read welcome: %#v err=%v", welcome, err)
+		}
+		return conn
+	}
+	receipt := map[string]any{
+		"type": "config.activated", "id": snapshot.RequestID,
+		"config_generation": snapshot.Generation, "applied_sha256": snapshot.SHA256,
+	}
+	first := dial()
+	if err := first.WriteJSON(receipt); err != nil {
+		first.Close()
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	committed := false
+	for time.Now().Before(deadline) {
+		var state string
+		if err := app.store.db.QueryRow(`
+			SELECT activation_state FROM agent_apply_transactions
+			WHERE agent_id=$1::uuid AND generation=$2
+		`, snapshot.AgentID, snapshot.Generation).Scan(&state); err == nil && state == "activated" {
+			committed = true
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !committed {
+		first.Close()
+		t.Fatal("Master did not durably commit the first Activated receipt")
+	}
+	first.Close() // Drop the already-committed response to simulate a disconnect.
+	second := dial()
+	defer second.Close()
+	if err := second.WriteJSON(receipt); err != nil {
+		t.Fatal(err)
+	}
+	var ack map[string]any
+	if err := second.ReadJSON(&ack); err != nil {
+		t.Fatal(err)
+	}
+	if ack["type"] != "config.activated.acknowledged" || ack["id"] != snapshot.RequestID ||
+		ack["config_generation"] != float64(snapshot.Generation) || ack["ok"] != true {
+		t.Fatalf("exact activation retry was not idempotently acknowledged: %#v", ack)
+	}
+	var state, digest string
+	if err := app.store.db.QueryRow(`
+		SELECT activation_state, activation_sha256
+		FROM agent_apply_transactions WHERE agent_id=$1::uuid AND generation=$2
+	`, snapshot.AgentID, snapshot.Generation).Scan(&state, &digest); err != nil {
+		t.Fatal(err)
+	}
+	if state != "activated" || digest != snapshot.SHA256 {
+		t.Fatalf("activation receipt was not durably committed: state=%q digest=%q", state, digest)
+	}
+}
+
 func TestAgentWebSocketBlocksApplyUntilPolicyReviewIsCleared(t *testing.T) {
 	app,machineCode,token:=websocketTestApp(t)
 	if err:=app.store.SetAgentPolicyReview(machineCode,"proxy authorization changed");err!=nil{t.Fatal(err)}
@@ -160,7 +532,7 @@ func TestAgentWebSocketBlocksApplyUntilPolicyReviewIsCleared(t *testing.T) {
 	if err:=conn.WriteJSON(map[string]string{"type":"config.request","id":"blocked-policy-review","config_sha256":""});err!=nil{t.Fatal(err)}
 	var response map[string]any;if err:=conn.ReadJSON(&response);err!=nil{t.Fatal(err)}
 	message,_:=response["message"].(string)
-	if response["type"]!="error"||!strings.Contains(message,"必须先由管理员复核"){t.Fatalf("stale policy must be blocked before Apply: %#v",response)}
+	if response["type"]!="config.not_approved"||response["code"]!="policy_review_required"||!strings.Contains(message,"待管理员复核"){t.Fatalf("stale policy must be blocked before Apply: %#v",response)}
 	if err:=app.store.SetAgentPolicyReview(machineCode,"");err!=nil{t.Fatal(err)}
 }
 
@@ -176,7 +548,7 @@ func TestAgentWebSocketKeepsBootstrapUntilInitialPolicyIsSaved(t *testing.T) {
 	if err:=conn.WriteJSON(map[string]string{"type":"config.request","id":"bootstrap-no-policy","config_sha256":""});err!=nil{t.Fatal(err)}
 	var response map[string]any;if err:=conn.ReadJSON(&response);err!=nil{t.Fatal(err)}
 	message,_:=response["message"].(string)
-	if response["type"]!="error"||!strings.Contains(message,"保持 Bootstrap Direct"){t.Fatalf("Agent without approved policy must remain Bootstrap Direct: %#v",response)}
+	if response["type"]!="config.not_approved"||response["code"]!="apply_required"||!strings.Contains(message,"Bootstrap Direct"){t.Fatalf("Agent without approved policy must remain Bootstrap Direct: %#v",response)}
 	stored,err:=app.store.GetNodeConfig(machineCode);if err!=nil{t.Fatal(err)}
 	if stored!=nil{t.Fatalf("WebSocket config request must not auto-create managed YAML: %+v",stored)}
 }
