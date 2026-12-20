@@ -2497,7 +2497,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			if ack.Type != "config.activated.acknowledged" || ack.ID != state.LastActivatedRequestID || ack.ConfigGeneration != state.ActivatedGeneration || !ack.OK {
 				return fmt.Errorf("主控端 Activated receipt 确认无效: %s",ack.Message)
 			}
-			if err := acknowledgeAgentManagedActivationReceipt(state.ActivatedGeneration,state.LastActivatedRequestID,state.PolicySHA256,""); err != nil {
+			if err := acknowledgeAgentManagedActivationReceipt(state.ActivatedGeneration,state.LastActivatedRequestID,state.PolicySHA256); err != nil {
 				return fmt.Errorf("持久化 Activated receipt 确认失败: %w",err)
 			}
 			return nil
@@ -2603,13 +2603,13 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				return recordAgentConfigSyncFailure(stateErr)
 			}
 			if lifecycleState.Mode == agentRuntimeLocked && lifecycleState.FailedApplyGeneration > 0 {
-				if !agentManagedPolicyFailureReceiptMatches(lifecycleState, configResponse.ConfigGeneration, configRequestID, configResponse.SHA256, "") ||
+				if !agentManagedPolicyFailureReceiptMatches(lifecycleState, configResponse.ConfigGeneration, configRequestID, configResponse.SHA256) ||
 					configResponse.ApplyState != "failed" ||
 					configResponse.RollbackState != lifecycleState.FailedApplyRollbackState ||
 					configResponse.AppliedSHA256 != lifecycleState.FailedApplyAppliedSHA256 {
 					return recordAgentConfigSyncFailure(fmt.Errorf("主控端失败终态与本地持久化失败收据不一致，Agent 保持 Locked"))
 				}
-				if err := acknowledgeAgentManagedPolicyFailure(configResponse.ConfigGeneration, configRequestID, configResponse.SHA256, ""); err != nil {
+				if err := acknowledgeAgentManagedPolicyFailure(configResponse.ConfigGeneration, configRequestID, configResponse.SHA256); err != nil {
 					return recordAgentConfigSyncFailure(fmt.Errorf("确认主控端失败收据失败，Agent 保持 Locked: %w", err))
 				}
 				break
@@ -2635,7 +2635,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				return recordAgentConfigSyncFailure(fmt.Errorf("确认主控终态失败 Apply 收据失败，Agent 保持 Locked: %w", err))
 			}
 		case "config.unchanged":
-			if err := validateAgentUnchangedConfigForLifecycle(configResponse.ConfigGeneration, configResponse.SHA256, ""); err != nil {
+			if err := validateAgentUnchangedConfigForLifecycle(configResponse.ConfigGeneration, configResponse.SHA256); err != nil {
 				return recordAgentConfigSyncFailure(err)
 			}
 			clearAgentConfigSyncError()
@@ -2656,7 +2656,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				lifecycleState, stateErr := readAgentRuntimeLifecycleState()
 				if stateErr != nil { return recordAgentConfigSyncFailure(stateErr) }
 				if lifecycleState.Mode == agentRuntimeLocked && lifecycleState.FailedApplyGeneration > 0 {
-					if !agentManagedPolicyFailureReceiptMatches(lifecycleState, configResponse.ConfigGeneration, configRequestID, configHash, "") {
+					if !agentManagedPolicyFailureReceiptMatches(lifecycleState, configResponse.ConfigGeneration, configRequestID, configHash) {
 						return recordAgentConfigSyncFailure(fmt.Errorf("Agent 已 Locked；收到的配置不是原失败事务，拒绝重新应用"))
 					}
 					if err := sendConfigACK("failed", lifecycleState.FailedApplyAppliedSHA256,
@@ -2664,17 +2664,17 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 						lifecycleState.FailedApplyMessage); err != nil {
 						return recordAgentConfigSyncFailure(err)
 					}
-					if err := acknowledgeAgentManagedPolicyFailure(configResponse.ConfigGeneration, configRequestID, configHash, ""); err != nil {
+					if err := acknowledgeAgentManagedPolicyFailure(configResponse.ConfigGeneration, configRequestID, configHash); err != nil {
 						return recordAgentConfigSyncFailure(fmt.Errorf("重送失败 Apply 收据后无法清除重试锁存: %w", err))
 					}
 					break
 				}
-				if err := beginAgentManagedPolicyApplySerialized(configResponse.ConfigGeneration, configRequestID, configHash, ""); err != nil {
+				if err := beginAgentManagedPolicyApplySerialized(configResponse.ConfigGeneration, configRequestID, configHash); err != nil {
 					return recordAgentConfigSyncFailure(err)
 				}
 			}
 
-			applyErr := applyAgentConfigTransaction([]byte(configResponse.YAML), nil, false, cfg.CentralURL)
+			applyErr := applyAgentConfigTransaction([]byte(configResponse.YAML), cfg.CentralURL)
 			if applyErr != nil {
 				setAgentConfigSyncError("Mihomo 配置事务失败: " + applyErr.Error())
 				fmt.Printf("WebSocket Mihomo 配置应用失败: %s\n", safeMihomoValidationDiagnostic([]byte(applyErr.Error())))
@@ -2712,7 +2712,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				break
 			}
 			if configResponse.ConfigGeneration > 0 {
-				if err := markAgentManagedPolicyApplied(configResponse.ConfigGeneration, configRequestID, configHash, ""); err != nil {
+				if err := markAgentManagedPolicyApplied(configResponse.ConfigGeneration, configRequestID, configHash); err != nil {
 					_ = lockAgentRuntimeLifecycle("successful runtime apply could not be durably recorded as Applied")
 					return recordAgentConfigSyncFailure(fmt.Errorf("配置已应用但无法持久化 Applied 状态，Agent 已锁定: %w", err))
 				}
