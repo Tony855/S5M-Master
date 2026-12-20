@@ -1253,40 +1253,40 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 // buildAgentApplyYAML creates the exact per-Agent runtime candidate from the
 // administrator-saved draft and current authorization/runtime inputs. It never
 // persists a draft or creates an Apply generation.
-func (a *App) buildAgentApplyYAML(machineCode string) (string, error) {
+func (a *App) buildAgentApplyYAML(machineCode string) (string, string, error) {
 	reviewReason, err := a.store.AgentPolicyReview(machineCode)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if reviewReason != "" {
-		return "", fmt.Errorf("Agent %s 的策略授权或路由输入已变化，必须先由管理员复核并显式保存节点配置：%s", machineCode, reviewReason)
+		return "", "", fmt.Errorf("Agent %s 的策略授权或路由输入已变化，必须先由管理员复核并显式保存节点配置：%s", machineCode, reviewReason)
 	}
 	approved, err := a.store.GetNodeConfig(machineCode)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if approved == nil || strings.TrimSpace(approved.YAML) == "" {
-		return "", fmt.Errorf("Agent %s 尚无管理员明确保存的 Managed YAML；保持 Bootstrap Direct，拒绝创建 Apply 快照", machineCode)
+		return "", "", fmt.Errorf("Agent %s 尚无管理员明确保存的 Managed YAML；保持 Bootstrap Direct，拒绝创建 Apply 快照", machineCode)
 	}
 	yml, err := normalizeAgentProxyConfig(approved.YAML)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	settings, err := a.store.GetSettings()
 	if err != nil {
-		return "", fmt.Errorf("读取 Agent 运行能力失败: %w", err)
+		return "", "", fmt.Errorf("读取 Agent 运行能力失败: %w", err)
 	}
 	runtimeStatus, err := decodeAgentRuntimeCapabilitySnapshot(settings["agent_status_"+machineCode])
 	if err != nil {
-		return "", fmt.Errorf("Agent 运行能力快照无效，拒绝创建 Apply 快照: %w", err)
+		return "", "", fmt.Errorf("Agent 运行能力快照无效，拒绝创建 Apply 快照: %w", err)
 	}
 	allProxies, err := a.store.ListProxies()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	proxyIDs, err := a.store.ListActiveProxyIDsForAgent(machineCode)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	authorizedProxies := filterProxiesForAgent(allProxies, proxyIDs, machineCode)
 	hasProxy := false
@@ -1298,13 +1298,13 @@ func (a *App) buildAgentApplyYAML(machineCode string) (string, error) {
 	}
 	yml, err = mihomodns.Apply(yml, hasProxy, true)
 	if err != nil {
-		return "", fmt.Errorf("应用 Mihomo 原生 DNS 策略失败: %w", err)
+		return "", "", fmt.Errorf("应用 Mihomo 原生 DNS 策略失败: %w", err)
 	}
 	yml, err = applyAgentRuntimeCapabilities(yml, runtimeStatus)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return yml, nil
+	return yml, digestAgentApplyPayload(approved.YAML), nil
 }
 
 // createAgentApplySnapshot is the sole administrator-approved snapshot creation
@@ -1315,11 +1315,11 @@ func (a *App) createAgentApplySnapshot(ctx context.Context, machineCode, request
 	if err != nil {
 		return nil, err
 	}
-	yml, err := a.buildAgentApplyYAML(machineCode)
+	yml, draftSHA256, err := a.buildAgentApplyYAML(machineCode)
 	if err != nil {
 		return nil, err
 	}
-	return a.store.PrepareAgentApplySnapshotAtRevision(ctx, machineCode, requestID, yml, revision)
+	return a.store.PrepareAgentApplySnapshotWithFence(ctx, machineCode, requestID, yml, revision, draftSHA256)
 }
 
 // sendAgentWSConfig is read-only with respect to Apply transactions. It can
