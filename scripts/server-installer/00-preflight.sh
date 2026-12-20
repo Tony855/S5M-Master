@@ -47,16 +47,44 @@ if [[ -e "$ENV_FILE" && ( ! -f "$ENV_FILE" || ! -r "$ENV_FILE" ) ]]; then
   exit 1
 fi
 
-# 修复旧安装遗留的 PGDG keyring 权限，必须早于任何 apt-get update。
-# curl 在 umask 077 下创建的文件默认为 0600，APT 的 _apt 用户无法读取。
-# shellcheck source=../lib/pgdg-keyring.sh
-source "$ROOT/scripts/lib/pgdg-keyring.sh"
-if ! s5m_prepare_pgdg_keyring_read_access; then
+# Keep preflight scratch and a precise snapshot before changing PGDG-owned files.
+INSTALL_TMP_DIR="$(mktemp -d /tmp/s5m-server-install.XXXXXX)"
+PGDG_KEYRING_DIR="/usr/share/postgresql-common/pgdg"
+PGDG_KEYRING="$PGDG_KEYRING_DIR/apt.postgresql.org.asc"
+PGDG_SOURCE_FILE="/etc/apt/sources.list.d/pgdg.sources"
+PGDG_STATE_DIR="$INSTALL_TMP_DIR/pgdg-state"
+PGDG_STATE_READY=0
+S5M_INSTALL_COMMITTED=0
+
+# shellcheck source=../lib/pgdg-state.sh
+source "$ROOT/scripts/lib/pgdg-state.sh"
+_s5m_preflight_exit() {
+  local exit_status=$?
+  trap - EXIT
+  if [[ "${S5M_INSTALL_COMMITTED:-0}" != "1" && "${PGDG_STATE_READY:-0}" == "1" ]]; then
+    if ! s5m_restore_pgdg_state "$PGDG_STATE_DIR" "$PGDG_KEYRING_DIR" "$PGDG_KEYRING" "$PGDG_SOURCE_FILE"; then
+      echo "❌ PGDG 源/keyring 回滚未能完整恢复；请检查安装输出并人工核对：$PGDG_KEYRING_DIR 与 $PGDG_SOURCE_FILE" >&2
+      [[ "$exit_status" -ne 0 ]] || exit_status=1
+    fi
+  fi
+  rm -rf -- "$INSTALL_TMP_DIR" || true
+  exit "$exit_status"
+}
+trap _s5m_preflight_exit EXIT
+
+if ! s5m_snapshot_pgdg_state "$PGDG_STATE_DIR" "$PGDG_KEYRING_DIR" "$PGDG_KEYRING" "$PGDG_SOURCE_FILE"; then
+  echo "❌ 无法安全快照 PGDG 源/keyring，停止安装。" >&2
   exit 1
 fi
+PGDG_STATE_READY=1
 
-INSTALL_TMP_DIR="$(mktemp -d /tmp/s5m-server-install.XXXXXX)"
-trap 'rm -rf "$INSTALL_TMP_DIR"' EXIT
+# curl 在 umask 077 下创建的文件默认为 0600，APT 的 _apt 用户无法读取。
+# Repair legacy permissions only after the original state is saved.
+# shellcheck source=../lib/pgdg-keyring.sh
+source "$ROOT/scripts/lib/pgdg-keyring.sh"
+if ! s5m_prepare_pgdg_keyring_read_access "$PGDG_KEYRING"; then
+  exit 1
+fi
 
 # [修复 P1-7] 先补齐基础依赖，再检测现有 HTTPS
 # 原因：原脚本在 apt 安装前就用 python3/openssl，最小化系统会漏检现有证书
@@ -163,8 +191,6 @@ if [[ "${ID:-}" != "debian" && "${ID:-}" != "ubuntu" ]] || [[ -z "${VERSION_CODE
   echo "❌ PostgreSQL 17 安装仅支持具有 VERSION_CODENAME 的 Debian/Ubuntu 系统。" >&2
   exit 1
 fi
-PGDG_KEYRING_DIR="/usr/share/postgresql-common/pgdg"
-PGDG_KEYRING="$PGDG_KEYRING_DIR/apt.postgresql.org.asc"
 install -d -m 0755 "$PGDG_KEYRING_DIR"
 if ! s5m_prepare_pgdg_keyring_read_access "$PGDG_KEYRING"; then
   exit 1
@@ -185,7 +211,7 @@ mv -f -- "$PGDG_KEYRING_TMP" "$PGDG_KEYRING"
 if ! s5m_prepare_pgdg_keyring_read_access "$PGDG_KEYRING"; then
   exit 1
 fi
-cat > /etc/apt/sources.list.d/pgdg.sources <<PGDGEOF
+cat > "$PGDG_SOURCE_FILE" <<PGDGEOF
 Types: deb
 URIs: https://apt.postgresql.org/pub/repos/apt
 Suites: ${VERSION_CODENAME}-pgdg
