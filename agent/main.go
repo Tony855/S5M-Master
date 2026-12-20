@@ -3171,11 +3171,6 @@ func serveAgentRegistrationPage(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, "/app/index.html")
 }
 
-func validateSmartDNSUpstreamRouteForDeploymentBeforeServiceStart() error {
- data, err := os.ReadFile(mihomoConfigPath())
- if err != nil { return fmt.Errorf("读取 Mihomo 配置失败: %w", err) }
- return validateSmartDNSUpstreamRouteForDeployment(data)
-}
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "--validate-data-plane-before-service" {
@@ -3194,8 +3189,8 @@ func main() {
 		return
 	}
 	if len(os.Args) == 3 && os.Args[1] == "--migrate-legacy-mihomo-config" {
-		if err := migrateNoSmartDNSConfigForImage(os.Args[2]); err != nil {
-			fmt.Fprintf(os.Stderr, "No-SmartDNS DNS migration failed: %v\n", err)
+		if err := migrateLegacyMihomoConfigForImage(os.Args[2]); err != nil {
+			fmt.Fprintf(os.Stderr, "legacy Mihomo config migration failed: %v\n", err)
 			os.Exit(1)
 		}
 		return
