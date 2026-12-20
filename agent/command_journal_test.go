@@ -243,7 +243,7 @@ func TestExecuteAgentCommandWithJournalDoesNotRunWhenJournalIsUnavailable(t *tes
 	}
 	executions := 0
 	status, _, _, err := executeAgentCommandWithJournal(agentCommand{
-		ID: "cmd-journal-unavailable", Type: "set_smartdns_enabled",
+		ID: "cmd-journal-unavailable", Type: "update_mihomo",
 	}, func() (string, string, error) {
 		executions++
 		return "unexpected", "", nil
@@ -257,7 +257,7 @@ func TestExecuteAgentCommandWithJournalDoesNotRunWhenJournalIsUnavailable(t *tes
 func TestExecuteAgentCommandWithJournalConcurrentDuplicateDeliveryExecutesOnce(t *testing.T) {
 	t.Setenv("MIHOMO_HOME", t.TempDir())
 	enabled := true
-	cmd := agentCommand{ID: "cmd-concurrent-replay", Type: "set_smartdns_enabled", Enabled: &enabled}
+	cmd := agentCommand{ID: "cmd-concurrent-replay", Type: "update_mihomo"}
 
 	const deliveries = 64
 	start := make(chan struct{})
@@ -304,8 +304,8 @@ func TestExecuteAgentCommandWithJournalConcurrentDuplicateDeliveryExecutesOnce(t
 
 func TestExecuteAgentCommandWithJournalBlocksStaleDuplicateAfterNewerCommand(t *testing.T) {
 	t.Setenv("MIHOMO_HOME", t.TempDir())
-	first := agentCommand{ID: "cmd-old", Type: "set_smartdns_enabled"}
-	second := agentCommand{ID: "cmd-new", Type: "set_smartdns_enabled"}
+	first := agentCommand{ID: "cmd-old", Type: "update_mihomo"}
+	second := agentCommand{ID: "cmd-new", Type: "update_mihomo"}
 	var firstRuns, secondRuns int
 	runFirst := func() (string, string, error) { firstRuns++; return "old-result", "", nil }
 	runSecond := func() (string, string, error) { secondRuns++; return "new-result", "", nil }
@@ -322,7 +322,7 @@ func TestExecuteAgentCommandWithJournalBlocksStaleDuplicateAfterNewerCommand(t *
 
 func TestExecuteAgentCommandWithJournalDoesNotOverwriteInterruptedCommand(t *testing.T) {
 	t.Setenv("MIHOMO_HOME", t.TempDir())
-	first := agentCommand{ID: "cmd-running", Type: "configure_smartdns"}
+	first := agentCommand{ID: "cmd-running", Type: "update_mihomo"}
 	payload, err := json.Marshal(first)
 	if err != nil { t.Fatal(err) }
 	sum := sha256.Sum256(payload)
@@ -391,7 +391,7 @@ func TestCommandJournalCrashHelper(t *testing.T) {
 	marker := os.Getenv("S5M_COMMAND_JOURNAL_CRASH_MARKER")
 	stage := os.Getenv("S5M_COMMAND_JOURNAL_CRASH_STAGE")
 	enabled := true
-	cmd := agentCommand{ID: "cmd-crash-" + stage, Type: "set_smartdns_enabled", Enabled: &enabled}
+	cmd := agentCommand{ID: "cmd-crash-" + stage, Type: "update_mihomo"}
 	_, _, _, err := executeAgentCommandWithJournal(cmd, func() (string, string, error) {
 		if writeErr := os.WriteFile(marker, []byte("enabled"), 0600); writeErr != nil {
 			os.Exit(24)
@@ -440,7 +440,7 @@ func TestCommandJournalRecoversAfterProcessDiesBetweenSideEffectAndCompletion(t 
 	}
 
 	enabled := true
-	cmd := agentCommand{ID: "cmd-crash-after-side-effect", Type: "set_smartdns_enabled", Enabled: &enabled}
+	cmd := agentCommand{ID: "cmd-crash-after-side-effect", Type: "update_mihomo"}
 	executions := 0
 	applyDesiredState := func() (string, string, error) {
 		executions++
@@ -489,7 +489,7 @@ func TestCommandJournalReplaysCompletedResultAfterProcessDiesBeforeACK(t *testin
 		t.Fatalf("journal after lost ACK = %+v, err=%v", entry, err)
 	}
 	enabled := true
-	cmd := agentCommand{ID: "cmd-crash-after-completed", Type: "set_smartdns_enabled", Enabled: &enabled}
+	cmd := agentCommand{ID: "cmd-crash-after-completed", Type: "update_mihomo"}
 	executions := 0
 	status, message, _, err := executeAgentCommandWithJournal(cmd, func() (string, string, error) {
 		executions++
