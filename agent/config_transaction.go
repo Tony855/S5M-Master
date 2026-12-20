@@ -156,7 +156,6 @@ var (
  transactionWriteControllerConfig = writeControllerConfig
  transactionRemoveBackup = removeTransactionBackup
  transactionSnapshotFile = snapshotFileForTransaction
- transactionRestoreFileSnapshot = restoreFileSnapshot
 )
 
 func applyAgentConfigTransaction(mihomoYAML []byte, centralURL string) error {
