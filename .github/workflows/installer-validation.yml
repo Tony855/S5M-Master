@@ -451,6 +451,11 @@ jobs:
           assert 'case "set_smartdns_enabled":' not in source
           assert "collectSmartDNSStatus(status)" not in source
           assert "PROCESS-NAME,smartdns" not in source
+          assert "smartdns_config_sha256" not in source
+          assert "smartdns_sha256" not in source
+          assert "smartdns_yaml" not in source
+          assert "smartdns_applied_sha256" not in source
+          assert "IngressContract" not in source
           assert "TestDecodeAgentWSJSONStrictRejectsRemovedSmartDNSCommandPayload" in tests
           PY
 
