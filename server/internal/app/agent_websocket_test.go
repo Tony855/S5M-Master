@@ -1608,7 +1608,7 @@ func TestAgentWebSocketRegistrationWaitsForInFlightCommand(t *testing.T) {
 
 func TestAgentWebSocketConfigRequestDoesNotHoldGlobalLockDuringDatabaseIO(t *testing.T) {
 	app, code, token := websocketTestApp(t)
-	if err := app.store.SaveNodeConfig(code, "mixed-port: 7890\\n"); err != nil {
+	if err := app.store.SaveNodeConfig(code, "mixed-port: 7890\n"); err != nil {
 		t.Fatalf("save node config: %v", err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
