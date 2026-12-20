@@ -164,7 +164,7 @@ func applyAgentConfigTransaction(mihomoYAML []byte, centralURL string) error {
 }
 
 func applyAgentConfigTransactionWithControllerPayload(mihomoYAML []byte, centralURL string, controllerPayload []byte) error {
- return applyAgentConfigTransactionWithOptions(mihomoYAML, centralURL, controllerPayload, false)
+ return applyAgentConfigTransactionWithOptions(mihomoYAML, centralURL, controllerPayload)
 }
 
 // A transaction covers only Mihomo's atomic config, managed-route state and
