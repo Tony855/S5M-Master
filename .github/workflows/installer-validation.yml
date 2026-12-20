@@ -43,6 +43,7 @@ on:
       - "scripts/tests/compose-image-overrides.sh"
       - "scripts/tests/server-installer-db-metadata.sh"
       - "scripts/tests/server-installer-pre-snapshot-rollback.py"
+      - "scripts/tests/server-installer-postgres-credentials.py"
       - "scripts/tests/server-installer-certbot-rollback.py"
       - "scripts/tests/server-installer-rollback-errors.py"
       - "scripts/tests/verify-workflow-action-pins.sh"
@@ -397,6 +398,8 @@ jobs:
         run: sudo bash scripts/tests/server-installer-db-metadata.sh
       - name: Test pre-snapshot installer resource rollback
         run: python3 scripts/tests/server-installer-pre-snapshot-rollback.py
+      - name: Test legacy environment ordering and PostgreSQL credential preservation
+        run: python3 scripts/tests/server-installer-postgres-credentials.py
       - name: Test Certbot lineage and TLS asset rollback
         run: python3 scripts/tests/server-installer-certbot-rollback.py
       - name: Test installer rollback failure aggregation
