@@ -1,14 +1,12 @@
 package main
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"sort"
 	"strconv"
-	"os"
 	"os/exec"
 	"strings"
 
@@ -45,27 +43,20 @@ type authorizationRevocationV2MihomoNetworkConfig struct {
 }
 
 func collectAuthorizationRevocationV2NetworkEvidence() (authorizationRevocationV2NetworkEvidence, error) {
-	config, err := readSmartDNSFileNoFollow(mihomoConfigPath(), 2<<20)
+	config, err := readTransactionFileNoFollow(mihomoConfigPath(), 2<<20)
 	if err != nil {
 		return authorizationRevocationV2NetworkEvidence{}, fmt.Errorf("read Mihomo config for scoped network isolation evidence: %w", err)
 	}
-	var smartConfig []byte
-	if smartDNSFeatureSupported() {
-		smartConfig, err = readSmartDNSFileNoFollow(smartDNSConfigPath, 8<<10)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return authorizationRevocationV2NetworkEvidence{}, fmt.Errorf("read SmartDNS config for scoped listener evidence: %w", err)
-		}
-	}
-	return inspectAuthorizationRevocationV2NetworkConfigWithSockets(config, smartConfig,
+	return inspectAuthorizationRevocationV2NetworkConfigWithSockets(config,
 		func(args ...string) ([]byte, error) { return exec.Command("ip", args...).Output() },
 		func(args ...string) ([]byte, error) { return exec.Command("ss", args...).Output() })
 }
 
 func inspectAuthorizationRevocationV2NetworkConfig(config []byte, runIP func(...string) ([]byte, error)) (authorizationRevocationV2NetworkEvidence, error) {
-	return inspectAuthorizationRevocationV2NetworkConfigWithSockets(config, nil, runIP, nil)
+	return inspectAuthorizationRevocationV2NetworkConfigWithSockets(config, runIP, nil)
 }
 
-func inspectAuthorizationRevocationV2NetworkConfigWithSockets(config, smartConfig []byte, runIP, runSS func(...string) ([]byte, error)) (authorizationRevocationV2NetworkEvidence, error) {
+func inspectAuthorizationRevocationV2NetworkConfigWithSockets(config []byte, runIP, runSS func(...string) ([]byte, error)) (authorizationRevocationV2NetworkEvidence, error) {
 	var evidence authorizationRevocationV2NetworkEvidence
 	if runIP == nil { return evidence, errors.New("network isolation command runner is unavailable") }
 	var parsed authorizationRevocationV2MihomoNetworkConfig
@@ -87,18 +78,7 @@ func inspectAuthorizationRevocationV2NetworkConfigWithSockets(config, smartConfi
 	if parsed.DNS.Enable && parsed.DNS.Listen != "" {
 		if err := appendAuthorizationRevocationV2AddressPort(&evidence.ListenerPorts, parsed.DNS.Listen); err != nil { return authorizationRevocationV2NetworkEvidence{}, fmt.Errorf("invalid Mihomo DNS listener: %w", err) }
 	}
-	if len(smartConfig) > 0 {
-		scanner := bufio.NewScanner(strings.NewReader(string(smartConfig)))
-		scanner.Buffer(make([]byte, 1024), 8<<10)
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if line == "" || strings.HasPrefix(line, "#") { continue }
-			fields := strings.Fields(line)
-			if len(fields) < 2 || (fields[0] != "bind" && fields[0] != "bind-tcp") { continue }
-			if err := appendAuthorizationRevocationV2AddressPort(&evidence.ListenerPorts, fields[1]); err != nil { return authorizationRevocationV2NetworkEvidence{}, fmt.Errorf("invalid SmartDNS listener: %w", err) }
-		}
-		if err := scanner.Err(); err != nil { return authorizationRevocationV2NetworkEvidence{}, fmt.Errorf("read SmartDNS listener directives: %w", err) }
-	}
+
 	sort.Slice(evidence.ListenerPorts, func(i,j int) bool { return evidence.ListenerPorts[i] < evidence.ListenerPorts[j] })
 	evidence.ListenerPorts = compactAuthorizationRevocationV2Ports(evidence.ListenerPorts)
 	if runSS == nil && len(evidence.ListenerPorts) > 0 { return authorizationRevocationV2NetworkEvidence{}, errors.New("socket inspection is required when configured data-plane listeners exist") }
