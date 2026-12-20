@@ -1,11 +1,16 @@
 # S5M 部署指南
 
-本页已收敛为入口页。完整且与当前安装器/部署脚本同步的步骤请查看：
+本页是部署入口。完整步骤请查看[《S5M 安装与部署运行手册》](INSTALL_DEPLOY_RUNBOOK_CN.md)。
 
-**[《S5M 安装与部署运行手册》](INSTALL_DEPLOY_RUNBOOK_CN.md)**
+Agent 执行平面的部署脚本、镜像身份校验及镜像构建工作流均由 `Tony855/S5M-Master` 维护：
 
-涉及 RouterOS 的设备架构、镜像导入和网络配置，请继续查看 [RouterOS 原生容器部署说明](ROUTEROS_NATIVE_AGENT_CN.md)。Agent 部署参数与生命周期以 Agent canonical repository 的[规范手册](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/docs/AGENT-DEPLOYMENT.md)为准。
+- 一键部署：`scripts/deploy-agent.sh`
+- 交互式管理：`scripts/deploy-s5m-agent.sh`
+- 镜像导出辅助库：`scripts/lib/agent-image-export.sh`
+- 手动构建工作流：`.github/workflows/s5m-agent-image.yml`
 
-> Agent 部署脚本的唯一实现位于 `Tony855/S5M-Agent-SmartDNS`。本仓库的 `scripts/deploy-agent.sh` 和 `scripts/deploy-s5m-agent.sh` 仅为兼容下载入口，不包含 Agent 部署逻辑；生产使用时请固定到已验证的 Agent commit SHA 或 tag。
+Agent 标准版与 RouterOS 版镜像独立于 S5M-Server 镜像构建。部署时保留现有 Agent 数据目录；只有明确执行完整重装并完成确认才会清空数据。
+
+涉及 RouterOS 设备架构、镜像导入和网络配置，请查看[RouterOS 原生容器部署说明](ROUTEROS_NATIVE_AGENT_CN.md)。
 
 本页所属仓库：`Tony855/S5M-Master`。

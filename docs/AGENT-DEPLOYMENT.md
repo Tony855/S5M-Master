@@ -1,14 +1,26 @@
-# Agent 部署文档归属
+# Agent 部署与运行边界
 
-Agent 部署逻辑、镜像选择、OCI 身份校验、数据目录安全、宿主机 ingress 部署协同和 fail-stop 生命周期均由 **Tony855/S5M-Agent-SmartDNS** 唯一维护。
+`Tony855/S5M-Master` 是 Agent 的唯一开发、CI 和镜像发布源。`agent/` 是执行平面；`server/` 是主控平面。两者保持独立构建、独立镜像身份。
 
-本文件保留为 Master 仓库的迁移入口，不复制 Agent 脚本参数或运行步骤：
+## 部署入口
 
-- [Agent 安装与部署运行手册](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/docs/INSTALL_DEPLOY_RUNBOOK_CN.md)
-- [Agent 部署参数与安全约束](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/docs/AGENT-DEPLOYMENT.md)
-- [Agent 部署生命周期](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/s5m-agent/docs/DEPLOYMENT-LIFECYCLE.md)
-- [Agent Host ingress controller 与 DNS ingress 实验](https://github.com/Tony855/S5M-Agent-SmartDNS/tree/main/scripts/host-ingress)；Master 不再保留其运行时代码、测试或实验工具副本。
+- `scripts/deploy-agent.sh`：非交互式一键部署/更新。
+- `scripts/deploy-s5m-agent.sh`：交互式管理和生命周期操作。
+- `scripts/lib/agent-image-export.sh`：导出当前容器实际使用的镜像。
 
-兼容入口 `scripts/deploy-agent.sh` 与 `scripts/deploy-s5m-agent.sh` 仅下载并执行 Agent 仓库中的 canonical 实现。生产使用时必须通过 `S5M_AGENT_SCRIPT_REF` 或 `S5M_SCRIPT_REF` 固定到已验证的 Agent commit SHA 或 tag；默认 main 仅供开发和临时验证。
+## 镜像
 
-Master 不再拥有 Agent 部署业务逻辑、Agent 镜像身份校验副本或 Agent 部署回归测试副本。Master 仅维护控制平面安装、服务和数据库运维。
+- 标准版：`ghcr.io/tony855/s5m-agent`。
+- RouterOS 版：`ghcr.io/tony855/s5m-agent-routeros`。
+- 手动工作流：`.github/workflows/s5m-agent-image.yml`。
+- 支持 AMD64/ARM64；Agent 镜像使用 S5M-Master OCI source/revision 身份，不复用 Server 镜像。
+
+## 数据与生命周期
+
+- 默认数据目录：`/opt/s5m-agent/data`。
+- 普通升级保留现有数据、主控绑定状态和目录权限。
+- 完整重装必须显式确认；旧数据备份保留供人工检查。
+- 部署前验证镜像 OCI source/revision，并在替换现有容器前解析不可变镜像 ID。
+- Agent 保留 Mihomo、TUN、GeoIP MMDB 和现有健康检查；不包含 SmartDNS runtime 或 SmartDNS 镜像分支。
+
+生产部署应将脚本和辅助库固定到已验证的 S5M-Master commit SHA 或 tag。

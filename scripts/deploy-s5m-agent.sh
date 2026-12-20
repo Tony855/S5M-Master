@@ -141,7 +141,7 @@ done
 
 # Migrate historical Agent image package names to the single canonical package.
 LEGACY_IMAGE_MIGRATED="false"
-if [[ "$IMAGE" =~ ^ghcr\.io/tony855/s5m-agent-(|):([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})$ ]]; then
+if [[ "$IMAGE" =~ ^ghcr\.io/tony855/s5m-agent-(smartdns|no-smartdns):([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})$ ]]; then
   IMAGE="ghcr.io/tony855/s5m-agent:${BASH_REMATCH[2]}"
   LEGACY_IMAGE_MIGRATED="true"
   printf "[S5M-Agent][WARN] 已迁移旧 Agent 镜像名称：%s\n" "$IMAGE" >&2
@@ -510,16 +510,17 @@ s5m_image_version() {
 
 LATEST_RELEASE_VERSION=""
 pull_latest_release_image() {
-  local latest="ghcr.io/tony855/s5m-agent:latest" version
+  local repository="${IMAGE%:*}" latest version
+  latest="${repository}:latest"
   docker pull "$latest" || { err "GHCR latest 镜像拉取失败"; return 1; }
   s5m_validate_image_identity "$latest" || { err "Agent 镜像身份校验失败"; return 1; }
   version="$(s5m_image_version "$latest")" || return 1
-  docker tag "$latest" "ghcr.io/tony855/s5m-agent:$version" || return 1
+  docker tag "$latest" "${repository}:$version" || return 1
   LATEST_RELEASE_VERSION="$version"
 }
 do_pull() {
   pull_latest_release_image || { err "最新 Agent 镜像拉取/验证失败；当前配置保持不变"; return 1; }
-  IMAGE="ghcr.io/tony855/s5m-agent:$LATEST_RELEASE_VERSION"
+  IMAGE="${IMAGE%:*}:$LATEST_RELEASE_VERSION"
   save_config
   log "Agent 镜像已更新到 v$LATEST_RELEASE_VERSION：$IMAGE"
   warn "仅拉取镜像不会重启容器；如需应用更新，请执行安装 / 更新"
@@ -795,7 +796,6 @@ change_name() {
 }
 
 change_image() {
-  echo "请选择官方 Agent 镜像类型："
   echo "请选择官方 Agent 镜像："
   echo "  1) 标准版 ghcr.io/tony855/s5m-agent"
   echo "  2) RouterOS 版 ghcr.io/tony855/s5m-agent-routeros"
