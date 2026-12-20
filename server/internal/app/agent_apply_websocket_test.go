@@ -312,6 +312,51 @@ func TestInvalidatedPendingApplyIsReportedBeforeNewGeneration(t *testing.T) {
 	}
 }
 
+func TestInvalidatedActivationReceiptReturnsTypedTerminalRejection(t *testing.T) {
+	app, machineCode, token := websocketTestApp(t)
+	ctx := context.Background()
+	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "invalidated-activation-receipt", "mixed-port: 7890\\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.AckAgentApply(ctx, machineCode, snapshot.RequestID, snapshot.Generation,
+		"applied", snapshot.SHA256, "none", "applied"); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.SetAgentPolicyReview(machineCode, "routing policy changed before activation"); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
+		t.Fatalf("read welcome: %#v err=%v", welcome, err)
+	}
+	if err := conn.WriteJSON(map[string]any{
+		"type": "config.activated", "id": snapshot.RequestID,
+		"config_generation": snapshot.Generation, "applied_sha256": snapshot.SHA256,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var response map[string]any
+	if err := conn.ReadJSON(&response); err != nil {
+		t.Fatal(err)
+	}
+	if response["type"] != "config.activated.rejected" || response["id"] != snapshot.RequestID ||
+		response["config_generation"] != float64(snapshot.Generation) ||
+		response["code"] != "apply_invalidated" || response["ok"] != false {
+		t.Fatalf("invalidated activation receipt did not receive a typed terminal response: %#v", response)
+	}
+}
+
 func TestPrepareAgentApplySnapshotRejectsStaleAuthorizationRevision(t *testing.T) {
 	app, machineCode, _ := websocketTestApp(t)
 	ctx := context.Background()
