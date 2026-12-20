@@ -21,8 +21,6 @@ on:
       - "scripts/tests/agent-upgrade-doc-safety.sh"
       - "scripts/install.sh"
       - "scripts/install-server.sh"
-      - "scripts/recover-mihomo-update.sh"
-      - "scripts/tests/mihomo-update-recovery.sh"
       - "scripts/server-installer/**"
       - "scripts/lib/pgdg-keyring.sh"
       - "scripts/tests/pgdg-keyring-permissions.sh"
@@ -34,7 +32,6 @@ on:
       - "scripts/tests/test_mihomo_release.py"
       - "scripts/lib/https-allowlist-download.py"
       - "scripts/lib/test_https_allowlist_download.py"
-      - "scripts/tests/test_mihomo_update_lock.py"
       - "scripts/deploy-agent.sh"
       - "scripts/deploy-s5m-agent.sh"
       - "server/docker-compose.yml"
@@ -126,12 +123,10 @@ jobs:
 
       - name: Check Bash syntax
         run: |
-          bash -n scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh
-          python3 -m py_compile scripts/server-installer/with-mihomo-update-lock.py
           bash -n scripts/install.sh scripts/lib/pgdg-keyring.sh scripts/lib/run-postgres-tests.sh scripts/tests/pgdg-keyring-permissions.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/tests/agent-upgrade-doc-safety.sh
           for script in scripts/install-server.sh scripts/server-installer/*.sh; do bash -n "$script"; done
           bash scripts/tests/pgdg-keyring-permissions.sh
-          bash -n scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh
+          bash -n
           python3 - <<'PY'
           from pathlib import Path
           import re
@@ -241,45 +236,24 @@ jobs:
           transaction = Path("scripts/server-installer/20-transaction.sh").read_text(encoding="utf-8")
           assert "MIHOMO_BIN" not in transaction and "mihomo.bin" not in transaction
           assert "/etc/systemd/system/mihomo.service" not in transaction and "mihomo-active" not in transaction
-          # Upgrade rollback must include every mutable runtime dependency.
-          assert 'mihomoUpdateJournalPath = "/var/lib/s5m-master-server/.mihomo-update.pending"' in handlers
-          assert 'writeMihomoUpdateJournal(mihomoUpdateJournalPath, currentVersion, backupPath)' in handlers
-          stop_failure = handlers[handlers.index('systemctl", "stop", "mihomo").CombinedOutput()'):]
-          assert 'clearMihomoUpdateJournal(mihomoUpdateJournalPath)' in stop_failure.split('if err := os.Rename(candidatePath, binaryPath)', 1)[0]
-          assert 'mihomoBackupSHA256(backupPath)' in handlers
-          assert 'verifyMihomoBackupMatchesJournal(backupPath, journalPath)' in handlers
-          recovery = Path("scripts/recover-mihomo-update.sh").read_text(encoding="utf-8")
-          assert 'if [[ -L "$PENDING_FILE" ]]' in recovery
-          assert 'symlinks are not allowed' in recovery
-          assert 'sha256sum "$BACKUP_FILE"' in recovery
-          assert 'sha256sum "$TMP_FILE"' in recovery
-          assert 'Mihomo recovery backup SHA-256 mismatch' in recovery
-          assert ".mihomo-candidate-*" in recovery
-          assert ".mihomo-copy-*" in recovery
-          assert ".mihomo-recovery.*" in recovery
-          assert ".mihomo-update-journal-*" in recovery
-          assert 'skipping crash recovery and temporary-file cleanup' in recovery
-          assert '检测到未完成的 Mihomo 更新恢复标记' in handlers
-          # Installer and the running API updater must share one cross-process lock.
-          transaction = Path("scripts/server-installer/20-transaction.sh").read_text(encoding="utf-8")
-          handlers = Path("server/internal/app/handlers.go").read_text(encoding="utf-8")
-          assert 'systemd-tmpfiles --create "$TMPFILES_CONF"' in transaction
-          assert 'TMPFILES_CONF="/etc/tmpfiles.d/s5m-master-server.conf"' in transaction
-          assert 'server-user-absent' in transaction
-          assert 'runtime-lock.acl' in transaction
-          assert 'root:s5m-server:660' in transaction
-          assert 'mihomo-update.pending' in transaction
-          assert 'mihomoServerUpdateLockPath = "/run/lock/s5m-master-server/mihomo-update.lock"' in handlers
-          lock_helper = Path("scripts/server-installer/with-mihomo-update-lock.py").read_text(encoding="utf-8")
-          assert 'O_NOFOLLOW' in lock_helper
-          assert 'LEGACY_LOCK' in lock_helper
-          tmpfiles = Path("scripts/server-installer/s5m-server-tmpfiles.conf").read_text(encoding="utf-8")
-          assert 's5m-master-server/mihomo-update.lock' in tmpfiles
-          assert 'z /run/lock/s5m-master-server 0755 root root -' in tmpfiles
-          assert 'z /run/lock/s5m-master-server/mihomo-update.lock 0660 root s5m-server -' in tmpfiles
-          assert 'with-mihomo-update-lock.py' in installer_entry
-          assert 'with-mihomo-update-lock.py" -- bash "$0" "$@"' in installer_entry
-          assert 'syscall.Flock' in handlers
+          # Controller-local Mihomo management is removed; Agent-side management remains.
+          router = Path("server/internal/app/router.go").read_text(encoding="utf-8")
+          websocket = Path("server/internal/app/agent_websocket.go").read_text(encoding="utf-8")
+          config = Path("server/internal/app/config.go").read_text(encoding="utf-8")
+          compose = Path("server/docker-compose.yml").read_text(encoding="utf-8")
+          assert "handleMihomoStatus" not in handlers
+          assert "handleMonitorTraffic" not in handlers
+          assert "handleUpdateMihomo" not in handlers
+          assert "MihomoAPI" not in config and "MihomoSecret" not in config
+          assert "mihomoUpdateTask" not in router
+          assert "mihomo.status.get" not in websocket
+          assert "mihomo.update.start" not in websocket
+          assert "agent.mihomo.update-info" in websocket
+          assert "agent.mihomo.update" in websocket
+          assert "handleAgentMihomoUpdateInfo" in router
+          assert "handleQueueMihomoUpdate" in router
+          assert "MIHOMO_API" not in compose and "MIHOMO_SECRET" not in compose
+          assert "\\n  mihomo:\\n" not in compose
           assert 'pg_dump --host=127.0.0.1' in installer
           assert '"$BACKUP/s5m.dump"' in installer
           assert 'pg_restore --list "$BACKUP/s5m.dump"' in installer
@@ -329,12 +303,6 @@ jobs:
           assert '"status"[[:space:]]*:[[:space:]]*"ok"' in installer
           print("Native S5M-Server installer and rollback contract verified.")
           PY
-      - name: Test protected Mihomo installer lock
-        run: python3 scripts/tests/test_mihomo_update_lock.py
-
-      - name: Test interrupted Mihomo update recovery
-        run: bash scripts/tests/mihomo-update-recovery.sh
-
       - name: Verify Compose image reference overrides
         run: bash scripts/tests/compose-image-overrides.sh
 
