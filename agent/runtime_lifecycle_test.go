@@ -128,6 +128,7 @@ func TestAgentRuntimeLifecycleRejectsSymlinkAndKeepsBoundVolumeLocked(t *testing
  if state.Mode!=agentRuntimeLocked{t.Fatalf("bound legacy volume must remain locked: %+v",state)}
  other:=t.TempDir();outside:=filepath.Join(other,"state")
  if err:=os.WriteFile(outside,[]byte("{}"),0600);err!=nil{t.Fatal(err)}
+ if err:=os.Remove(agentRuntimeLifecycleStatePath());err!=nil{t.Fatal(err)}
  if err:=os.Symlink(outside,agentRuntimeLifecycleStatePath());err!=nil{t.Fatal(err)}
  if _,err:=readAgentRuntimeLifecycleState();err==nil{t.Fatal("symlink lifecycle state must be rejected")}
 }
