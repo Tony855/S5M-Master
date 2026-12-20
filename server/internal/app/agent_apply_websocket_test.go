@@ -364,7 +364,7 @@ func TestPrepareAgentApplySnapshotRejectsStaleAuthorizationRevision(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := app.store.db.Exec("UPDATE agent_identities SET authorization_revision=authorization_revision+1 WHERE machine_code=?", machineCode); err != nil {
+	if _, err := app.store.db.Exec("UPDATE agent_identities SET authorization_revision=authorization_revision+1 WHERE machine_code=$1", machineCode); err != nil {
 		t.Fatal(err)
 	}
 	_, err = app.store.PrepareAgentApplySnapshotAtRevision(ctx, machineCode, "stale-revision-apply", "mixed-port: 7890\n", revision)
