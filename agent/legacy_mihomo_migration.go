@@ -27,7 +27,7 @@ func normalizeLegacyMihomoYAML(data []byte) ([]byte, error) {
 	if err := tmp.Close(); err != nil { os.Remove(path); return nil, err }
 	defer os.Remove(path)
 	defer os.Remove(path + ".pre-no-smartdns")
-	if err := migrateNolegacy DNSConfig(path); err != nil { return nil, err }
+	if err := migrateLegacyMihomoConfig(path); err != nil { return nil, err }
 	return os.ReadFile(path)
 }
 
