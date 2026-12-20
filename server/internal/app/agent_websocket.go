@@ -1346,6 +1346,29 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 		return err
 	}
 	if pending != nil {
+		if pending.RequestID != requestID {
+			// A policy-review event may have invalidated the Agent's previous
+			// pending generation. Report that terminal result before delivering
+			// a newer Apply, so the Agent can clear/lock the old local transaction.
+			previous, lookupErr := a.store.AgentApplyTransactionByRequestID(ctx, machineCode, requestID)
+			if lookupErr != nil {
+				return lookupErr
+			}
+			if previous != nil && (previous.State == "acknowledged" || previous.State == "failed") {
+				response := map[string]any{
+					"type": "config.acknowledged", "id": requestID,
+					"config_generation": previous.Generation, "ok": true,
+					"sha256": previous.SHA256, "applied_sha256": previous.AppliedSHA256,
+					"apply_state": previous.State, "rollback_state": previous.RollbackState,
+					"message": previous.Message,
+				}
+				if previous.State == "failed" {
+					response["type"] = "config.failed"
+					response["ok"] = false
+				}
+				return writeAgentWSJSON(conn, machineCode, response)
+			}
+		}
 		// The snapshot's request ID is assigned by the controller at explicit
 		// Apply time. On first delivery the Agent may still have a bootstrap
 		// request ID; the Agent adopts this immutable transaction ID locally.
