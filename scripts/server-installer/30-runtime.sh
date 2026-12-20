@@ -65,7 +65,7 @@ chmod 0600 "$ENV_FILE"
 source "$ROOT/scripts/lib/admin-credentials.sh"
 ensure_admin_credentials "$ENV_FILE" "/root/S5M-Server-credentials.txt"
 
-# 主控不创建或管理本机 Mihomo；现存历史配置保留，不在升级时改写。
+# 主控只部署控制平面；现存历史配置保留，不在升级时改写。
 
 # 只在临时构建目录准备源码；/opt/S5M-Server 仅保留运行所需的主控二进制。
 # source/main.go 使用 go:embed 将 web 资源编入二进制，运行时不需要源码或前端文件。
