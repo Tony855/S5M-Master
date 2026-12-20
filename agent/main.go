@@ -2867,9 +2867,6 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				"type": "command.ack", "id": cmd.ID,
 				"command_status": commandStatus, "message": message,
 			}
-			if cmd.Type == "read_smartdns_config" && commandStatus == "success" {
-				ackPayload["config"] = commandConfig
-			}
 			if err := writeAgentWSJSON(conn, ackPayload); err != nil {
 				return fmt.Errorf("命令已执行但 ACK 发送失败（服务端将按命令 ID 幂等重投）: %w", err)
 			}
