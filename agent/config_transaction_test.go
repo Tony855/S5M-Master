@@ -99,12 +99,10 @@ func setupConfigTransactionFixture(t *testing.T) string {
  oldMerge,oldReload := transactionMergeMihomo,transactionReloadMihomo
  oldWrite,oldRemove,oldSnapshot := transactionWriteControllerConfig,transactionRemoveBackup,transactionSnapshotFile
  oldRestore,oldJournal := transactionRestoreFileSnapshot,transactionWriteRecoveryRecord
- oldProbe := transactionProbeMihomoDNS
  t.Cleanup(func(){
   transactionMergeMihomo,transactionReloadMihomo=oldMerge,oldReload
   transactionWriteControllerConfig,transactionRemoveBackup,transactionSnapshotFile=oldWrite,oldRemove,oldSnapshot
   transactionRestoreFileSnapshot,transactionWriteRecoveryRecord=oldRestore,oldJournal
-  transactionProbeMihomoDNS=oldProbe
  })
  for name,data := range map[string][]byte{
   "config.yaml":[]byte("old-mihomo"),
