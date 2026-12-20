@@ -18,6 +18,8 @@ assert 'scripts/host-ingress' not in runbook + reference
 assert 'S5M-Agent-SmartDNS' not in one_shot + manager
 assert 'https://github.com/Tony855/S5M-Master' in one_shot and 'https://github.com/Tony855/S5M-Master' in manager
 assert 's5m-agent-ingress' not in one_shot + manager
+assert '_INGRESS' not in manager
+assert 'DNS ingress' not in manager and 'ingress provisioning' not in manager
 assert '6055' not in one_shot + manager and '6053' not in one_shot + manager
 assert 'LEGACY_CONFIG_FILE' in one_shot
 assert 's5m-agent-(smartdns|no-smartdns)' in one_shot and 's5m-agent-(smartdns|no-smartdns)' in manager

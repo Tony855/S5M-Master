@@ -304,10 +304,6 @@ ports_display() {
     [[ "${p}" == "-p" ]] && continue
     out+=("${p}")
   done
-  if [[ "$_INGRESS" == "1" ]]; then
-    out+=("127.0.0.1::/udp" "127.0.0.1::/tcp")
-    :
-  fi
   if [[ ${#out[@]} -eq 0 ]]; then
     echo "（无）"
   else
@@ -488,7 +484,7 @@ verify_container() {
   docker logs "${CONTAINER_NAME}" 2>&1 | grep -iE 'tun|error|fatal' | tail -10 || true
   log "监听端口："
   ss -lntup 2>/dev/null | grep -E ':(80|7890|)\\b' || echo "  （无匹配，稍后再查看）"
-  log "容器基础启动验证通过；DNS readiness 由 Agent 绑定及路由验证决定， ingress provisioning 由部署事务单独验收。数据目录：${DATA_DIR}"
+  log "容器基础启动验证通过；Agent readiness 由主控绑定、Mihomo 进程及健康检查决定。数据目录：${DATA_DIR}"
   return 0
 }
 
@@ -680,7 +676,7 @@ do_recreate() {
   if [[ -n "${wipe_backup_path}" ]]; then
     log "完整重装数据备份永久保留供人工检查：${wipe_backup_path}"
   fi
-  log "Agent 部署及 ingress provisioning 验证通过"
+  log "Agent 部署及容器健康验证通过"
   return 0
 }
 
@@ -950,11 +946,6 @@ exec_deploy_auto() {
   echo "  docker logs -f ${CONTAINER_NAME}"
   echo "  docker restart ${CONTAINER_NAME}"
   echo "  docker inspect ${CONTAINER_NAME} --format '{{.State.Health.Status}}'"
-  if [[ "$_INGRESS" == "1" ]]; then
-    echo
-    echo " DNS ingress 的 routed network provision 已自动尝试；请确认上方结果。"
-    echo "仍需配置上游路由器静态路由并完成真实 LAN UDP/TCP 源地址验收。"
-  fi
   echo
   echo "提示：不带参数运行本脚本可进入交互式管理菜单"
 }
