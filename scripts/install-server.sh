@@ -14,7 +14,6 @@ fi
 # this process so shared state, ERR/EXIT traps, and rollback flags remain valid.
 phases=(
   00-preflight.sh
-  10-mihomo.sh
   20-transaction.sh
   30-runtime.sh
   40-https.sh
