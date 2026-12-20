@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 现在已有可用快照和 ERR 回滚；可安全修改现有数据目录及安装 Mihomo。
+# 现在已有可用快照和 ERR 回滚；可安全配置 S5M-Server 运行环境。
 install -d -o s5m-server -g s5m-server -m 0750 "$DB_DIR" "$DB_DIR/backups"
 chown -R s5m-server:s5m-server "$DB_DIR"
 chmod -R go-rwx "$DB_DIR"
