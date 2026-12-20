@@ -2,7 +2,6 @@ package app
 
 import (
 	"math"
-	"compress/gzip"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -632,41 +631,6 @@ type mihomoReleaseAsset struct {
 	BrowserDownloadURL string `json:"browser_download_url"`
 	Size               int64  `json:"size"`
 	Digest             string `json:"digest"`
-}
-
-const maxMihomoBinaryBytes = 256 << 20
-
-func decompressMihomoAsset(source io.Reader, destination io.Writer) error {
-	return decompressMihomoAssetWithLimit(source, destination, maxMihomoBinaryBytes)
-}
-
-func decompressMihomoAssetWithLimit(source io.Reader, destination io.Writer, maxBytes int64) error {
-	if maxBytes <= 0 {
-		return fmt.Errorf("Mihomo 解压大小限制无效")
-	}
-	reader, err := gzip.NewReader(source)
-	if err != nil {
-		return fmt.Errorf("更新包不是有效的 gzip 文件: %w", err)
-	}
-	written, copyErr := io.Copy(destination, io.LimitReader(reader, maxBytes+1))
-	closeErr := reader.Close()
-	if copyErr != nil {
-		return copyErr
-	}
-	if written > maxBytes {
-		return fmt.Errorf("Mihomo 解压后二进制超过允许大小")
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if written == 0 {
-		return fmt.Errorf("Mihomo 解压后二进制为空")
-	}
-	return nil
-}
-
-func isGzipHeader(header []byte) bool {
-	return len(header) >= 2 && header[0] == 0x1f && header[1] == 0x8b
 }
 
 func (a *App) handleGetLogs(w http.ResponseWriter, r *http.Request) {
