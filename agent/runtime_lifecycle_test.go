@@ -105,6 +105,40 @@ func TestAgentActivationReceiptRetrySurvivesRestartWithoutUnlockingLockedRuntime
 	}
 }
 
+func TestRejectedActivationReceiptLocksAndClearsOnlyExactRetryLatch(t *testing.T) {
+	t.Setenv("MIHOMO_HOME", t.TempDir())
+	if err := initializeAgentRuntimeLifecycleState(); err != nil {
+		t.Fatal(err)
+	}
+	digest := testRuntimeDigest('g')
+	if err := beginAgentManagedPolicyApply(12, "activation-rejected-12", digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := markAgentManagedPolicyApplied(12, "activation-rejected-12", digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := acknowledgeAgentManagedPolicy(12, "activation-rejected-12", digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := activateAgentManagedPolicy(12, "activation-rejected-12", digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := rejectAgentManagedActivationReceipt(12, "wrong-request", digest, "invalidated"); err == nil {
+		t.Fatal("mismatched terminal rejection cleared the activation retry latch")
+	}
+	if err := rejectAgentManagedActivationReceipt(12, "activation-rejected-12", digest, "policy review invalidated Apply"); err != nil {
+		t.Fatal(err)
+	}
+	state, err := readAgentRuntimeLifecycleState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Mode != agentRuntimeLocked || state.ActivationReceiptPending ||
+		!strings.Contains(state.LockReason, "policy review invalidated Apply") {
+		t.Fatalf("invalidated activation did not become Locked with exact retry latch cleared: %+v", state)
+	}
+}
+
 func TestAgentRuntimePendingResumesOnlyExactRequest(t *testing.T){
  t.Setenv("MIHOMO_HOME",t.TempDir())
  if err:=initializeAgentRuntimeLifecycleState();err!=nil{t.Fatal(err)}
