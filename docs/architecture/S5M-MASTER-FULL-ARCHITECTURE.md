@@ -135,16 +135,16 @@ flowchart LR
 | P0 | `30-runtime.sh` 创建并启用 `mihomo.service`，生成 Mihomo 配置与密钥 | 已处理：不再创建主控 Mihomo 配置/服务；旧服务与配置原样保留 |
 | P0 | 主控 `handlers.go`、`mihomo_update_task.go`、`mihomo.go` 保留控制器本机 Mihomo 状态/更新路径 | 已处理：删除本机状态、流量、更新 API/UI/WebSocket 任务；Agent 远程更新保留 |
 | P1 | `20-transaction.sh`、锁包装器、tmpfiles、恢复脚本仍围绕 Mihomo 更新锁和恢复标记 | 已处理：删除本机更新锁、恢复标记、锁包装器及对应脚本 |
-| P1 | 当前路径仍为 `/etc/s5m-master-server.env`、`/var/lib/s5m-master-server`，二进制直接放在 `/opt/S5M-Server/S5M-Server` | 与目标目录布局不一致；需要旧路径无损迁移和兼容读取 |
-| P1 | 安装入口、分阶段脚本、部署 runbook 和 CI 契约硬编码旧 Mihomo 路径 | 必须一起更新，否则 CI 会锁死旧架构或文档误导运维 |
-| P0 | `00-preflight.sh` 只从新环境文件读取 PostgreSQL 凭据；旧环境文件迁移却在 `30-runtime.sh` 才执行 | 当旧环境文件存在而新文件缺失时，预检可能先生成新 DB 密码并 ALTER 既有角色；失败回滚不会恢复 PostgreSQL 全局角色密码，旧配置恢复后可能无法连接数据库。必须先统一读取/迁移旧配置，再触碰数据库角色，并为角色凭据变更设计事务/恢复策略 |
+| P1 | Native 实际路径与旧版目标目录文档不同 | 已修正：本文和部署手册统一记录当前真实路径；不擅自迁移现有数据目录或二进制布局 |
+| P1 | 旧安装文档曾要求检查主控本机 Mihomo 服务 | 已修正：Native 安装后核验只检查 S5M-Server；Agent Mihomo 仍由节点独立管理 |
+| P0 | 旧环境文件迁移与 PostgreSQL 凭据检查顺序曾不一致 | 已修正：`00-preflight.sh` 在 PostgreSQL 检查前读取并复制旧环境文件；原文件保留，已有角色凭据只验证、不改写 |
 | P1 | `00-preflight.sh` 同时承担系统依赖、PGDG 配置、数据库角色/密码、端口与 HTTPS 探测 | 阶段职责过重；应拆成可独立测试的 preflight / PostgreSQL / network-TLS 阶段 |
 | P1 | 现有管理员凭据 helper 只生成/保留密码并写入 root-only 文件；代码检索未发现首次登录强制改密状态 | 既定首次改密要求尚无可验证实现；需要补充持久化标志、登录响应与前端强制改密流程，并覆盖升级兼容测试 |
-| P1 | PostgreSQL 角色密码与数据库 dump 的备份边界不一致；`pg_dump` 不备份集群级角色 | 回滚不能只恢复数据库 dump；必须在变更角色前读取旧凭据或采用不会破坏现有角色凭据的数据库初始化流程 |
+| P1 | PostgreSQL dump 不包含集群级角色 | 当前安装器不修改既有角色密码；已有数据库缺少任一预期角色时 fail-fast，首次创建角色则延后到数据库快照与回滚陷阱就绪之后 |
 | P1 | `30-runtime.sh` 同时处理环境配置、密钥、Go download/test/build、systemd 和启动 | 构建、配置和服务编排仍有耦合；当前先保持阶段边界，不扩大拆分范围 |
 | P2 | 生产安装曾执行 `go mod tidy` | 已在安装流程收尾中移除；生产构建使用仓库已提交的 `go.mod` / `go.sum`，只执行 download/test/build，CI 仍验证 tidy 不产生清单差异 |
 | P2 | `server/internal/app/config.go` 默认指向本机 `127.0.0.1:8088`，并有本机 Mihomo 管理配置 | 已处理：删除 `MIHOMO_API` / `MIHOMO_SECRET` 配置项；Compose 不再部署主控 Mihomo |
-| P2 | Agent SmartDNS runtime、配置事务和生命周期摘要残留 | 本批已完成代码清理；等待当前 PR 的完整 CI 验证及旧卷升级回归结果 |
+| P2 | Agent SmartDNS 历史字段与旧卷文件仍可见 | 运行时已退役；仅保留旧事务日志读取兼容和旧卷不破坏策略，不再提供 SmartDNS 功能 |
 
 ## 6.2 Agent SmartDNS / V1 清理进度
 
