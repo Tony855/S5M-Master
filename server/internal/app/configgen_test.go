@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/hex"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -655,29 +656,30 @@ func TestMergeManagedProxySectionsRejectsInvalidOrEmptyYAML(t *testing.T) {
 	}
 }
 
-func TestGetOrCreateMihomoSecretReusesConfiguredSecret(t *testing.T) {
+func TestGetOrCreateMihomoSecretGeneratesAndReusesSecret(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "mihomo-secret-test.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
 	defer store.db.Close()
 
-	app := &App{cfg: Config{MihomoSecret: "configured-secret"}, store: store}
-	got, err := app.getOrCreateMihomoSecret("mihomo_secret_controller")
+	app := &App{store: store}
+	got, err := app.getOrCreateMihomoSecret("agent_mihomo_secret_node-a")
 	if err != nil {
 		t.Fatalf("getOrCreateMihomoSecret(): %v", err)
 	}
-	if got != "configured-secret" {
-		t.Fatalf("secret = %q, want configured secret", got)
+	if len(got) != 64 {
+		t.Fatalf("generated secret length = %d, want 64 hex characters", len(got))
 	}
-	settings, err := store.GetSettings()
-	if err != nil {
-		t.Fatalf("GetSettings(): %v", err)
+	if _, err := hex.DecodeString(got); err != nil {
+		t.Fatalf("generated secret is not hexadecimal: %v", err)
 	}
-	if settings["mihomo_secret_controller"] != "configured-secret" {
-		t.Fatalf("persisted secret = %q, want configured secret", settings["mihomo_secret_controller"])
+	again, err := app.getOrCreateMihomoSecret("agent_mihomo_secret_node-a")
+	if err != nil || again != got {
+		t.Fatalf("secret was not stable across reads: first=%q second=%q err=%v", got, again, err)
 	}
 }
+
 
 func TestBuildConfigForMachineExcludesUnboundProxy(t *testing.T) {
 	proxies := []Proxy{
