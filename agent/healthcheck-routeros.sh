@@ -25,8 +25,7 @@ verify_mmdb() {
 
 verify_mmdb
 
-# RouterOS image intentionally excludes SmartDNS. Keep the registration
-# page available while unbound, but do not report the container as ready.
+# Keep the registration page available while unbound, but do not report the container as ready.
 agent_state="$(wget -q -T 3 -O - http://127.0.0.1:80/api/config)" \
   || fail "Agent API is not ready"
 if printf '%s' "$agent_state" | grep -Eq '"config_exists"[[:space:]]*:[[:space:]]*false' &&
