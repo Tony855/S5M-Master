@@ -2586,6 +2586,18 @@ func TestDecodeAgentWSJSONStrictRejectsLegacySmartDNSContractFields(t *testing.T
 			data: `{"type":"config.sync","id":"cfg-1","skip_ingress_attestation":true}`,
 		},
 		{
+			name: "retired SmartDNS config digest",
+			data: `{"type":"config.sync","id":"cfg-1","smartdns_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`,
+		},
+		{
+			name: "retired SmartDNS config payload",
+			data: `{"type":"config.sync","id":"cfg-1","smartdns_yaml":"bind 127.0.0.1:6053"}`,
+		},
+		{
+			name: "retired SmartDNS applied digest",
+			data: `{"type":"config.sync","id":"cfg-1","smartdns_applied_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`,
+		},
+		{
 			name: "trailing second JSON value",
 			data: `{"type":"config.sync","id":"cfg-1"} {}`,
 		},
