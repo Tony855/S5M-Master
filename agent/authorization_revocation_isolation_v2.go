@@ -90,7 +90,7 @@ var stopAuthorizationRevocationV2Service = func(service string) error {
 var listAuthorizationRevocationV2Processes = func() ([]string, error) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil { return nil, fmt.Errorf("read /proc for authorization isolation: %w", err) }
-	running := make([]string, 0, 2)
+	running := make([]string, 0, 1)
 	for _, entry := range entries {
 		if !entry.IsDir() { continue }
 		if _, err := strconv.Atoi(entry.Name()); err != nil { continue }
@@ -99,14 +99,14 @@ var listAuthorizationRevocationV2Processes = func() ([]string, error) {
 		if errors.Is(err, os.ErrNotExist) { continue }
 		if err != nil { return nil, fmt.Errorf("read process identity %s: %w", entry.Name(), err) }
 		name := strings.TrimSpace(string(comm))
-		if name != "mihomo" && name != "smartdns" {
+		if name != "mihomo" {
 			cmdline, cmdErr := os.ReadFile(filepath.Join(dir, "cmdline"))
 			if errors.Is(cmdErr, os.ErrNotExist) { continue }
 			if cmdErr != nil { return nil, fmt.Errorf("read process command line %s: %w", entry.Name(), cmdErr) }
 			argv0 := strings.TrimSpace(strings.SplitN(string(cmdline), "\x00", 2)[0])
 			name = filepath.Base(argv0)
 		}
-		if name == "mihomo" || name == "smartdns" { running = append(running, name) }
+		if name == "mihomo" { running = append(running, name) }
 	}
 	sort.Strings(running)
 	return running, nil
@@ -119,9 +119,7 @@ func waitAuthorizationRevocationV2ProcessesStopped(timeout time.Duration, list f
 		running, err := list()
 		if err != nil { return nil, err }
 		if len(running) == 0 {
-			services := []string{"mihomo"}
-			if smartDNSFeatureSupported() { services = append(services,"smartdns") }
-			return services,nil
+			return []string{"mihomo"},nil
 		}
 		if !time.Now().Before(deadline) { return nil, fmt.Errorf("data-plane processes remain after revocation: %v",running) }
 		time.Sleep(250*time.Millisecond)
@@ -161,8 +159,7 @@ func validateAuthorizationRevocationV2ReceiptEvidence(receipt authorizationRevoc
 			return errors.New("authorization revocation v2 listener port evidence is invalid")
 		}
 	}
-	if len(receipt.StoppedServices) == 0 || receipt.StoppedServices[0] != "mihomo" || len(receipt.StoppedServices) > 2 ||
-		(len(receipt.StoppedServices) == 2 && receipt.StoppedServices[1] != "smartdns") {
+	if len(receipt.StoppedServices) != 1 || receipt.StoppedServices[0] != "mihomo" {
 		return errors.New("authorization revocation v2 stopped-service evidence is invalid")
 	}
 	canonical, err := json.Marshal(evidence)
@@ -230,7 +227,6 @@ func applyAuthorizationRevocationV2(event authorizationRevocationV2Event, identi
 	if err := persistAuthorizationRevocationFenceV2(identity,fence); err != nil { return receipt,fmt.Errorf("persist durable revocation Fence before service stop: %w",err) }
 	lifecycleErr := lockAgentRuntimeLifecycle("Proxy authorization revoked; data plane remains Locked until a higher-generation repair is activated")
 	services := []string{"mihomo"}
-	if smartDNSFeatureSupported() { services = append(services,"smartdns") }
 	for _, service := range services {
 		if err := stop(service); err != nil { return receipt,fmt.Errorf("durable Fence is active but %s stop failed: %w",service,err) }
 	}
