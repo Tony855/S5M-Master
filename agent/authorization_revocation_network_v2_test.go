@@ -74,7 +74,7 @@ func TestInspectAuthorizationRevocationV2NetworkConfigFailsClosed(t *testing.T) 
 func TestInspectAuthorizationRevocationV2ConfiguredListenersAbsent(t *testing.T) {
 	config := []byte("external-controller: 127.0.0.1:8088\ndns:\n  enable: true\n  listen: 127.0.0.1:5353\ntun:\n  enable: false\n")
 	ssCalls := 0
-	evidence, err := inspectAuthorizationRevocationV2NetworkConfigWithSockets(config, []byte("# local SmartDNS\nbind 127.0.0.1:6053\nbind-tcp 127.0.0.1:6054\n"), func(...string) ([]byte,error) {
+	evidence, err := inspectAuthorizationRevocationV2NetworkConfigWithSockets(config, func(...string) ([]byte,error) {
 		t.Fatal("disabled TUN must not invoke ip")
 		return nil,nil
 	}, func(args ...string) ([]byte,error) {
@@ -92,7 +92,7 @@ func TestInspectAuthorizationRevocationV2ConfiguredListenersAbsent(t *testing.T)
 
 func TestInspectAuthorizationRevocationV2RejectsResidualConfiguredListener(t *testing.T) {
 	config := []byte("external-controller: 127.0.0.1:8088\ntun:\n  enable: false\n")
-	_,err := inspectAuthorizationRevocationV2NetworkConfigWithSockets(config,nil,func(...string)([]byte,error){return nil,nil},
+	_,err := inspectAuthorizationRevocationV2NetworkConfigWithSockets(config,func(...string)([]byte,error){return nil,nil},
 		func(...string)([]byte,error){return []byte("tcp LISTEN 0 128 127.0.0.1:8088 0.0.0.0:*\n"),nil})
 	if err == nil || !strings.Contains(err.Error(),"8088") { t.Fatalf("residual configured listener was not rejected: %v",err) }
 }
