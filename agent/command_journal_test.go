@@ -18,8 +18,7 @@ import (
 
 func TestExecuteAgentCommandWithJournalReplaysCompletedResult(t *testing.T) {
 	t.Setenv("MIHOMO_HOME", t.TempDir())
-	enabled := false
-	cmd := agentCommand{ID: "cmd-1", Type: "set_smartdns_enabled", Enabled: &enabled}
+	cmd := agentCommand{ID: "cmd-1", Type: "update_mihomo", Version: "v1.0.0"}
 	executions := 0
 	run := func() (string, string, error) {
 		executions++
@@ -47,15 +46,14 @@ func TestExecuteAgentCommandWithJournalReplaysCompletedResult(t *testing.T) {
 
 func TestExecuteAgentCommandWithJournalRejectsIDPayloadReuse(t *testing.T) {
 	t.Setenv("MIHOMO_HOME", t.TempDir())
-	first := agentCommand{ID: "cmd-2", Type: "set_smartdns_enabled"}
+	first := agentCommand{ID: "cmd-2", Type: "update_mihomo", Version: "v1.0.0"}
 	_, _, _, err := executeAgentCommandWithJournal(first, func() (string, string, error) {
 		return "done", "", nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	enabled := true
-	reused := agentCommand{ID: "cmd-2", Type: "set_smartdns_enabled", Enabled: &enabled}
+	reused := agentCommand{ID: "cmd-2", Type: "update_mihomo", Version: "v1.0.1"}
 	executions := 0
 	status, _, _, err := executeAgentCommandWithJournal(reused, func() (string, string, error) {
 		executions++
@@ -69,7 +67,7 @@ func TestExecuteAgentCommandWithJournalRejectsIDPayloadReuse(t *testing.T) {
 func TestExecuteAgentCommandWithJournalReconcilesInterruptedCommand(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("MIHOMO_HOME", home)
-	cmd := agentCommand{ID: "cmd-3", Type: "configure_smartdns", Config: "server: 127.0.0.1"}
+	cmd := agentCommand{ID: "cmd-3", Type: "update_mihomo", Version: "v1.0.0"}
 	payload, err := json.Marshal(cmd)
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +158,7 @@ func TestReadAgentCommandJournalRejectsPermissiveMode(t *testing.T) {
 func TestExecuteAgentCommandWithJournalRejectsInvalidCommand(t *testing.T) {
 	t.Setenv("MIHOMO_HOME", t.TempDir())
 	executions := 0
-	status, _, _, err := executeAgentCommandWithJournal(agentCommand{Type: "configure_smartdns"}, func() (string, string, error) {
+	status, _, _, err := executeAgentCommandWithJournal(agentCommand{Type: "update_mihomo"}, func() (string, string, error) {
 		executions++
 		return "unexpected", "", nil
 	})
