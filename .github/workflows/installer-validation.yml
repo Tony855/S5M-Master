@@ -440,6 +440,20 @@ jobs:
           sh -n agent/routeros/tests/persistent-volume-init.sh
       - name: Validate Mihomo initialization safety
         run: sh agent/tests/mihomo-init-safety.sh
+      - name: Assert Agent has no SmartDNS command or telemetry entrypoint
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path("agent/main.go").read_text(encoding="utf-8")
+          tests = Path("agent/main_test.go").read_text(encoding="utf-8")
+          assert 'case "read_smartdns_config":' not in source
+          assert 'case "configure_smartdns":' not in source
+          assert 'case "set_smartdns_enabled":' not in source
+          assert "collectSmartDNSStatus(status)" not in source
+          assert "PROCESS-NAME,smartdns" not in source
+          assert "TestDecodeAgentWSJSONStrictRejectsRemovedSmartDNSCommandPayload" in tests
+          PY
+
       - name: Run Agent unit tests
         working-directory: agent
         env:
