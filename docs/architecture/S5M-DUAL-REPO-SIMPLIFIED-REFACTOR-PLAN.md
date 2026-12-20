@@ -1,3 +1,5 @@
+> **历史方案（已被后续决策取代）**：本文记录 2026-12-11 的双仓库拆分基线，包含独立 Agent 仓库、SmartDNS 变体和双仓库发布约束。后续用户决策已将 Agent 源码、CI、部署和镜像构建迁回 `Tony855/S5M-Master`，并移除 SmartDNS 活动运行能力。本文仅用于理解历史决策，不再作为当前实施指令。当前事实以 [Agent source of truth](../AGENT-SOURCE-OF-TRUTH.md)、[Agent 部署说明](../AGENT-DEPLOYMENT.md) 和当前 `main` 源码/CI 为准。
+
 # S5M 双仓库精简架构重构方案
 
 - 状态：用户已确认的唯一重构基线；本文件约束后续实施，不代表全部代码已重构
