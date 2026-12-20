@@ -256,7 +256,6 @@ func TestExecuteAgentCommandWithJournalDoesNotRunWhenJournalIsUnavailable(t *tes
 
 func TestExecuteAgentCommandWithJournalConcurrentDuplicateDeliveryExecutesOnce(t *testing.T) {
 	t.Setenv("MIHOMO_HOME", t.TempDir())
-	enabled := true
 	cmd := agentCommand{ID: "cmd-concurrent-replay", Type: "update_mihomo"}
 
 	const deliveries = 64
@@ -390,7 +389,6 @@ func TestCommandJournalCrashHelper(t *testing.T) {
 	}
 	marker := os.Getenv("S5M_COMMAND_JOURNAL_CRASH_MARKER")
 	stage := os.Getenv("S5M_COMMAND_JOURNAL_CRASH_STAGE")
-	enabled := true
 	cmd := agentCommand{ID: "cmd-crash-" + stage, Type: "update_mihomo"}
 	_, _, _, err := executeAgentCommandWithJournal(cmd, func() (string, string, error) {
 		if writeErr := os.WriteFile(marker, []byte("enabled"), 0600); writeErr != nil {
@@ -439,7 +437,6 @@ func TestCommandJournalRecoversAfterProcessDiesBetweenSideEffectAndCompletion(t 
 		t.Fatalf("side effect marker = %q, err=%v", got, err)
 	}
 
-	enabled := true
 	cmd := agentCommand{ID: "cmd-crash-after-side-effect", Type: "update_mihomo"}
 	executions := 0
 	applyDesiredState := func() (string, string, error) {
@@ -488,7 +485,6 @@ func TestCommandJournalReplaysCompletedResultAfterProcessDiesBeforeACK(t *testin
 	if err != nil || entry.State != "completed" || entry.Status != "success" {
 		t.Fatalf("journal after lost ACK = %+v, err=%v", entry, err)
 	}
-	enabled := true
 	cmd := agentCommand{ID: "cmd-crash-after-completed", Type: "update_mihomo"}
 	executions := 0
 	status, message, _, err := executeAgentCommandWithJournal(cmd, func() (string, string, error) {
