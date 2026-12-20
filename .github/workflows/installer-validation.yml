@@ -24,6 +24,8 @@ on:
       - "scripts/install-server.sh"
       - "scripts/server-installer/**"
       - "scripts/lib/pgdg-keyring.sh"
+      - "scripts/lib/pgdg-state.sh"
+      - "scripts/tests/pgdg-state-rollback.sh"
       - "scripts/lib/installer-lock.sh"
       - "scripts/tests/server-installer-lock.sh"
       - "scripts/tests/pgdg-keyring-permissions.sh"
@@ -71,6 +73,8 @@ on:
       - "scripts/server-installer/**"
       - "scripts/lib/pgdg-keyring.sh"
       - "scripts/tests/pgdg-keyring-permissions.sh"
+      - "scripts/lib/pgdg-state.sh"
+      - "scripts/tests/pgdg-state-rollback.sh"
       - "scripts/lib/admin-credentials.sh"
       - "scripts/tests/server-installer-admin-credentials.sh"
       - "scripts/tests/server-installer-certbot-rollback.py"
@@ -126,9 +130,10 @@ jobs:
 
       - name: Check Bash syntax
         run: |
-          bash -n scripts/install.sh scripts/lib/installer-lock.sh scripts/tests/server-installer-lock.sh scripts/lib/pgdg-keyring.sh scripts/lib/run-postgres-tests.sh scripts/tests/pgdg-keyring-permissions.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/tests/agent-upgrade-doc-safety.sh
+          bash -n scripts/install.sh scripts/lib/installer-lock.sh scripts/tests/server-installer-lock.sh scripts/lib/pgdg-keyring.sh scripts/lib/pgdg-state.sh scripts/tests/pgdg-state-rollback.sh scripts/lib/run-postgres-tests.sh scripts/tests/pgdg-keyring-permissions.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/tests/agent-upgrade-doc-safety.sh
           for script in scripts/install-server.sh scripts/server-installer/*.sh; do bash -n "$script"; done
           bash scripts/tests/pgdg-keyring-permissions.sh
+          bash scripts/tests/pgdg-state-rollback.sh
           bash scripts/tests/server-installer-lock.sh
           bash -n
           python3 - <<'PY'
@@ -221,7 +226,7 @@ jobs:
           assert '$go_jobs' not in installer and '$go_procs' not in installer and '$go_gc' not in installer
           assert 'BIN="/opt/S5M-Server/S5M-Server"' in installer
           assert 'BUILD_DIR="$(mktemp -d "$INSTALL_TMP_DIR/build.' in installer
-          assert 'trap \'rm -rf "$INSTALL_TMP_DIR"\' EXIT' in installer
+          assert 'trap _s5m_preflight_exit EXIT' in installer and 's5m_snapshot_pgdg_state' in installer and 's5m_restore_pgdg_state' in installer
           assert "S5M-Master" not in installer
           assert "docker run" not in entry.lower()
           assert "docker compose" not in entry.lower()
@@ -336,7 +341,7 @@ jobs:
         run: bash scripts/tests/server-installer-admin-credentials.sh
 
       - name: Run ShellCheck errors
-        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/lib/installer-lock.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh
+        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/lib/installer-lock.sh scripts/lib/pgdg-state.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh
 
       - name: Verify immutable GitHub Action references
         run: bash scripts/tests/verify-workflow-action-pins.sh
