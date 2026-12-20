@@ -77,7 +77,7 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 		return response
 	}
 	conn:=dial()
-	unapproved:=request(conn,"stable-pending-request","")
+	unapproved:=request(conn,"bootstrap-config-request","")
 	if unapproved["type"]!="config.not_approved" || unapproved["code"]!="apply_required" {
 		conn.Close();t.Fatalf("ordinary config.request must not create an Apply generation: %#v",unapproved)
 	}
@@ -87,8 +87,8 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 	}
 	snapshot,err:=app.createAgentApplySnapshot(context.Background(),machineCode,"stable-pending-request")
 	if err!=nil { conn.Close();t.Fatalf("explicit Apply did not create a snapshot: %v",err) }
-	first:=request(conn,"stable-pending-request","")
-	if first["type"]!="config.sync" || first["config_generation"]!=float64(snapshot.Generation) {
+	first:=request(conn,"bootstrap-config-request","")
+	if first["type"]!="config.sync" || first["id"]!=snapshot.RequestID || first["config_generation"]!=float64(snapshot.Generation) {
 		conn.Close();t.Fatalf("explicitly approved generation was not delivered: %#v",first)
 	}
 	firstYAML,_:=first["yaml"].(string)
