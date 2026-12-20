@@ -2624,14 +2624,12 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			}
 			if err := recordAgentManagedPolicyFailure(
 				configResponse.ConfigGeneration, configRequestID, configResponse.SHA256,
-				"", configResponse.AppliedSHA256,
-				"", configResponse.RollbackState,
-				configResponse.Message,
+				configResponse.AppliedSHA256, configResponse.RollbackState, configResponse.Message,
 			); err != nil {
 				return recordAgentConfigSyncFailure(fmt.Errorf("持久化主控终态失败 Apply 收据失败，Agent 保持 Pending/Locked: %w", err))
 			}
 			if err := acknowledgeAgentManagedPolicyFailure(configResponse.ConfigGeneration, configRequestID,
-				configResponse.SHA256, ""); err != nil {
+				configResponse.SHA256); err != nil {
 				return recordAgentConfigSyncFailure(fmt.Errorf("确认主控终态失败 Apply 收据失败，Agent 保持 Locked: %w", err))
 			}
 		case "config.unchanged":
@@ -2697,7 +2695,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 						rollbackState = "failed"
 					}
 					if err := recordAgentManagedPolicyFailure(configResponse.ConfigGeneration, configRequestID,
-						configHash, "", appliedHash, "", rollbackState, failureMessage); err != nil {
+						configHash, appliedHash, rollbackState, failureMessage); err != nil {
 						return recordAgentConfigSyncFailure(fmt.Errorf("持久化终态失败 Apply 收据失败，保留 Pending 现场: %w", err))
 					}
 				}
