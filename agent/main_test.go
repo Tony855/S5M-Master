@@ -1278,6 +1278,11 @@ func TestReportHeartbeatWebSocketSuccess(t *testing.T) {
 				t.Errorf("unexpected heartbeat payload: %#v", msg)
 				return
 			}
+			for key := range msg.Status {
+				if strings.HasPrefix(key, "smartdns_") {
+					t.Errorf("removed SmartDNS telemetry field %q remains in heartbeat", key)
+				}
+			}
 
 			if err := conn.WriteJSON(map[string]any{"type": "heartbeat.ack", "id": msg.ID, "ok": true}); err != nil {
 				t.Errorf("write ack: %v", err)
@@ -2595,7 +2600,7 @@ func TestDecodeAgentWSJSONStrictRejectsLegacySmartDNSContractFields(t *testing.T
 	}
 }
 
-func TestDecodeAgentWSJSONStrictRejectsUnknownCommandInstructionFields(t *testing.T) {
+func TestDecodeAgentWSJSONStrictRejectsRemovedSmartDNSCommandPayload(t *testing.T) {
 	var envelope struct {
 		Type    string        `json:"type"`
 		ID      string        `json:"id"`
