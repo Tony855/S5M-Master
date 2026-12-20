@@ -651,7 +651,6 @@ do_recreate() {
   fi
 
   local -a effective_port_map=("${PORT_MAP[@]}")
-  fi
 
   log "启动候选容器 ${CONTAINER_NAME}"
   if ! docker run -d \
