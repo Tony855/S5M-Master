@@ -24,10 +24,12 @@ s5m_acquire_installer_lock() {
   if [[ "$inherited_fd" != "$lock_file" ]]; then
     # Do not accidentally reuse an unrelated descriptor supplied by the caller.
     exec 9>&-
-    if ! (umask 077; exec 9>>"$lock_file"); then
+    if ! (umask 077; : >>"$lock_file"); then
       echo "❌ Cannot open Native installer lock: $lock_file" >&2
       return 1
     fi
+    exec 9>>"$lock_file"
+    chmod 0600 "$lock_file"
   fi
 
   if ! flock -n 9; then
