@@ -5,10 +5,6 @@ s5m_acquire_installer_lock() {
   local lock_file="${1:-/run/lock/s5m-master-installer.lock}"
   local inherited_fd=""
 
-  if [[ "$EUID" -ne 0 ]]; then
-    echo "❌ Native S5M-Server installation requires root." >&2
-    return 1
-  fi
   if ! command -v flock >/dev/null 2>&1; then
     echo "❌ Missing flock (install util-linux before running the installer)." >&2
     return 1
