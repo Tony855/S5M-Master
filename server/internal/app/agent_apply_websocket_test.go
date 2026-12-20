@@ -297,13 +297,15 @@ func TestInvalidatedPendingApplyIsReportedBeforeNewGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	second := dial()
-	defer second.Close()
 	oldResult := request(second, oldSnapshot.RequestID)
+	second.Close()
 	if oldResult["type"] != "config.failed" || oldResult["id"] != oldSnapshot.RequestID ||
 		oldResult["config_generation"] != float64(oldSnapshot.Generation) {
 		t.Fatalf("invalidated prior generation was not reported before the new Apply: %#v", oldResult)
 	}
-	newResult := request(second, "fresh-bootstrap-request")
+	third := dial()
+	defer third.Close()
+	newResult := request(third, "fresh-locked-request")
 	if newResult["type"] != "config.sync" || newResult["id"] != newSnapshot.RequestID ||
 		newResult["config_generation"] != float64(newSnapshot.Generation) {
 		t.Fatalf("new Apply was not delivered after prior generation was terminalized: %#v", newResult)
