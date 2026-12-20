@@ -7,25 +7,31 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestApplyNativeMihomoDNSUsesProxyDoHAndDomesticDoT(t *testing.T) {
+func decodeDNS(t *testing.T, input string) map[string]any {
+	t.Helper()
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(input), &doc); err != nil {
+		t.Fatalf("decode DNS output: %v", err)
+	}
+	return doc["dns"].(map[string]any)
+}
+
+func TestApplyPreservesCustomEncryptedUpstreamsAndRoutesThroughProxy(t *testing.T) {
 	input := `dns:
   enable: true
   nameserver:
-    - 127.0.0.1:6053
+    - https://resolver.example/dns-query
+    - tls://dot.example:853
   nameserver-policy:
-    geosite:cn: 127.0.0.1:6054
-  default-nameserver:
-    - 1.1.1.1
-  proxy-server-nameserver:
-    - 8.8.8.8
+    geosite:cn:
+      - https://cn-resolver.example/dns-query
+    "+.internal.example": tls://internal-dot.example
   fallback:
-    - https://dns.google/dns-query
-  fallback-filter:
-    geoip: true
+    - https://fallback.example/dns-query
 proxy-groups:
   - name: PROXY
     type: select
-    proxies: []
+    proxies: [node-a]
 tun:
   enable: true
 `
@@ -33,84 +39,115 @@ tun:
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if strings.Contains(got, "6053") || strings.Contains(got, "6054") {
-		t.Fatalf("native DNS retained SmartDNS loopback ports:\n%s", got)
-	}
-	var doc map[string]any
-	if err := yaml.Unmarshal([]byte(got), &doc); err != nil {
-		t.Fatalf("decode native DNS output: %v", err)
-	}
-	dns := doc["dns"].(map[string]any)
-	nameservers := dns["nameserver"].([]any)
-	if len(nameservers) != 2 || nameservers[0] != "https://dns.cloudflare.com/dns-query#PROXY" || nameservers[1] != "https://dns.google/dns-query#PROXY" {
-		t.Fatalf("nameserver = %#v", nameservers)
+	dns := decodeDNS(t, got)
+	servers := dns["nameserver"].([]any)
+	if len(servers) != 2 || servers[0] != "https://resolver.example/dns-query#PROXY" || servers[1] != "tls://dot.example:853#PROXY" {
+		t.Fatalf("custom upstreams not preserved/routed: %#v", servers)
 	}
 	policy := dns["nameserver-policy"].(map[string]any)
-	domestic := policy["geosite:cn"].([]any)
-	if len(domestic) != 2 || domestic[0] != "tls://dns.alidns.com" || domestic[1] != "tls://dot.pub" {
-		t.Fatalf("domestic DoT policy = %#v", domestic)
+	if got := policy["geosite:cn"].([]any); len(got) != 1 || got[0] != "https://cn-resolver.example/dns-query#PROXY" {
+		t.Fatalf("custom policy not preserved/routed: %#v", got)
 	}
-	if dns["default-nameserver"].([]any)[0] != "223.5.5.5" {
-		t.Fatalf("bootstrap DNS was not normalized to literal-IP DoT: %#v", dns["default-nameserver"])
+	if got := policy["+.internal.example"].([]any); len(got) != 1 || got[0] != "tls://internal-dot.example#PROXY" {
+		t.Fatalf("scalar policy not normalized: %#v", got)
 	}
-	if dns["proxy-server-nameserver"].([]any)[0] != "223.5.5.5" {
-		t.Fatalf("proxy bootstrap DNS was not normalized: %#v", dns["proxy-server-nameserver"])
+	for _, key := range []string{"default-nameserver", "proxy-server-nameserver"} {
+		values := dns[key].([]any)
+		if len(values) != 2 || values[0] != "tls://223.5.5.5" || values[1] != "tls://223.6.6.6" {
+			t.Fatalf("%s bootstrap = %#v", key, values)
+		}
 	}
 	if _, ok := dns["fallback"]; ok {
-		t.Fatal("native DNS must not retain a parallel fallback pool")
+		t.Fatal("parallel fallback pool must be removed")
 	}
-	if _, ok := dns["fallback-filter"]; ok {
-		t.Fatal("native DNS must not retain fallback-filter")
-	}
-	if _, ok := doc["tun"]; !ok {
-		t.Fatal("DNS projection unexpectedly removed TUN config")
+	if strings.Contains(got, "fallback.example") {
+		t.Fatalf("fallback resolver leaked into output:\n%s", got)
 	}
 }
 
-func TestApplyNativeMihomoDNSFailsClosedWithoutAuthorizedProxy(t *testing.T) {
+func TestApplyFailsClosedWithoutAuthorizedProxy(t *testing.T) {
 	input := `dns:
   enable: true
   nameserver:
-    - 127.0.0.1:6053
+    - https://resolver.example/dns-query
   nameserver-policy:
-    geosite:cn: 127.0.0.1:6054
-  fallback:
-    - https://dns.cloudflare.com/dns-query
+    geosite:cn: tls://cn.example
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [node-a]
 `
 	got, err := Apply(input, false, true)
 	if err != nil {
 		t.Fatalf("Apply without proxy: %v", err)
 	}
-	if strings.Contains(got, "6053") || strings.Contains(got, "6054") || strings.Contains(got, "dns.cloudflare.com") {
-		t.Fatalf("no-proxy DNS must not retain loopback or direct public resolvers:\n%s", got)
-	}
-	var doc map[string]any
-	if err := yaml.Unmarshal([]byte(got), &doc); err != nil {
-		t.Fatalf("decode fail-closed DNS output: %v", err)
-	}
-	dns := doc["dns"].(map[string]any)
+	dns := decodeDNS(t, got)
 	if got := dns["nameserver"].([]any); len(got) != 1 || got[0] != "rcode://refused" {
-		t.Fatalf("no-proxy nameserver = %#v, want rcode://refused", got)
+		t.Fatalf("no-proxy nameserver = %#v", got)
 	}
 	if _, ok := dns["nameserver-policy"]; ok {
-		t.Fatal("no-proxy DNS must not retain direct domestic resolver exceptions")
+		t.Fatal("no-proxy DNS must remove policy resolvers")
+	}
+	if strings.Contains(got, "resolver.example") || strings.Contains(got, "cn.example") {
+		t.Fatalf("no-proxy config retained public resolvers:\n%s", got)
 	}
 }
 
-func TestApplyNativeMihomoDNSCreatesMissingDNSSection(t *testing.T) {
-	got, err := Apply("mixed-port: 7890\n", false, true)
-	if err != nil { t.Fatalf("apply native DNS to config without dns section: %v", err) }
-	if !strings.Contains(got, "rcode://refused") { t.Fatalf("missing DNS section was not initialized fail-closed:\n%s", got) }
+func TestApplyRemovesRetiredSmartDNSAndRefusesWhenNoUpstreamConfigured(t *testing.T) {
+	input := `dns:
+  enable: true
+  nameserver:
+    - 127.0.0.1:6053
+    - 127.0.0.1:6054
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [node-a]
+`
+	got, err := Apply(input, true, true)
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	dns := decodeDNS(t, got)
+	if got := dns["nameserver"].([]any); len(got) != 1 || got[0] != "rcode://refused" {
+		t.Fatalf("empty managed upstream pool must refuse, got %#v", got)
+	}
+	if strings.Contains(got, "6053") || strings.Contains(got, "6054") {
+		t.Fatalf("retired SmartDNS listener retained:\n%s", got)
+	}
 }
 
-func TestApplyRequiresManagedProxyGroupForProxyDNS(t *testing.T) {
-	input := "dns:\n  enable: true\nproxy-groups: []\n"
+func TestApplyRejectsPlaintextUpstream(t *testing.T) {
+	input := `dns:
+  nameserver: [8.8.8.8]
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [node-a]
+`
+	if _, err := Apply(input, true, true); err == nil {
+		t.Fatal("plaintext upstream must be rejected")
+	}
+}
+
+func TestApplyRequiresManagedProxyGroup(t *testing.T) {
+	input := "dns:\n  enable: true\n  nameserver: [https://resolver.example/dns-query]\nproxy-groups: []\n"
 	got, err := Apply(input, true, true)
-	if err != nil { t.Fatalf("Apply without PROXY group: %v", err) }
-	var doc map[string]any
-	if err := yaml.Unmarshal([]byte(got), &doc); err != nil { t.Fatal(err) }
-	resolvers := doc["dns"].(map[string]any)["nameserver"].([]any)
-	if len(resolvers) != 1 || resolvers[0] != "rcode://refused" {
-		t.Fatalf("DNS without a managed PROXY group must fail closed, got %#v", resolvers)
+	if err != nil {
+		t.Fatalf("Apply without PROXY group: %v", err)
+	}
+	dns := decodeDNS(t, got)
+	if got := dns["nameserver"].([]any); len(got) != 1 || got[0] != "rcode://refused" {
+		t.Fatalf("DNS without managed PROXY group must fail closed, got %#v", got)
+	}
+}
+
+func TestApplyCreatesMissingDNSSectionFailClosed(t *testing.T) {
+	got, err := Apply("mixed-port: 7890\n", false, true)
+	if err != nil {
+		t.Fatalf("Apply without dns section: %v", err)
+	}
+	if !strings.Contains(got, "rcode://refused") {
+		t.Fatalf("missing DNS section was not initialized fail-closed:\n%s", got)
 	}
 }
