@@ -1,3 +1,5 @@
+> **实施状态说明**：本文最初按 Agent 独立维护的边界编写；该边界已被后续迁回决策取代。当前 Agent 源码、部署、CI 和镜像均归 `S5M-Master/agent`。本文中“Agent independently maintained”及旧双仓库实施步骤均为历史方案，不得覆盖当前架构。SmartDNS 活动运行能力和 Apply V1 已退役；仅保留有明确升级用途的旧数据兼容读取/清理逻辑。
+
 # S5M-Master Modular Architecture and SmartDNS Removal Plan
 
 ## Goal
