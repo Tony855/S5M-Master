@@ -141,8 +141,8 @@ flowchart LR
 | P1 | `00-preflight.sh` 同时承担系统依赖、PGDG 配置、数据库角色/密码、端口与 HTTPS 探测 | 阶段职责过重；应拆成可独立测试的 preflight / PostgreSQL / network-TLS 阶段 |
 | P1 | 现有管理员凭据 helper 只生成/保留密码并写入 root-only 文件；代码检索未发现首次登录强制改密状态 | 既定首次改密要求尚无可验证实现；需要补充持久化标志、登录响应与前端强制改密流程，并覆盖升级兼容测试 |
 | P1 | PostgreSQL 角色密码与数据库 dump 的备份边界不一致；`pg_dump` 不备份集群级角色 | 回滚不能只恢复数据库 dump；必须在变更角色前读取旧凭据或采用不会破坏现有角色凭据的数据库初始化流程 |
-| P1 | `30-runtime.sh` 同时迁移 env、生成密钥、Go tidy/download/test/build、写两个 systemd unit、启动服务 | 构建、配置和服务编排耦合，升级失败回滚面过大 |
-| P2 | `go mod tidy` 在生产安装时修改临时源码副本的模块清单 | 安装结果依赖在线解析和当前 Go 工具链；安装应使用已审查的 go.mod/go.sum，执行 download/test/build，不自动 tidy |
+| P1 | `30-runtime.sh` 同时处理环境配置、密钥、Go download/test/build、systemd 和启动 | 构建、配置和服务编排仍有耦合；当前先保持阶段边界，不扩大拆分范围 |
+| P2 | 生产安装曾执行 `go mod tidy` | 已在安装流程收尾中移除；生产构建使用仓库已提交的 `go.mod` / `go.sum`，只执行 download/test/build，CI 仍验证 tidy 不产生清单差异 |
 | P2 | `server/internal/app/config.go` 默认指向本机 `127.0.0.1:8088`，并有本机 Mihomo 管理配置 | 已处理：删除 `MIHOMO_API` / `MIHOMO_SECRET` 配置项；Compose 不再部署主控 Mihomo |
 | P2 | Agent SmartDNS runtime、配置事务和生命周期摘要残留 | 本批已完成代码清理；等待当前 PR 的完整 CI 验证及旧卷升级回归结果 |
 
