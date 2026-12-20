@@ -1279,20 +1279,7 @@ func TestReportHeartbeatWebSocketSuccess(t *testing.T) {
 				t.Errorf("unexpected heartbeat payload: %#v", msg)
 				return
 			}
-			wantSmartDNS := map[string]any{
-				"smartdns_image_included": true,
-				"smartdns_available": true,
-				"smartdns_running": true,
-				"smartdns_dns_healthy": true,
-				"smartdns_version": "SmartDNS 1.2026.01",
-				"smartdns_config_sha256": "abc123",
-				"smartdns_last_error": "",
-			}
-			for key, want := range wantSmartDNS {
-				if got := msg.Status[key]; got != want {
-					t.Errorf("heartbeat SmartDNS field %q = %#v, want %#v", key, got, want)
-				}
-			}
+
 			if err := conn.WriteJSON(map[string]any{"type": "heartbeat.ack", "id": msg.ID, "ok": true}); err != nil {
 				t.Errorf("write ack: %v", err)
 			}
@@ -1307,13 +1294,6 @@ func TestReportHeartbeatWebSocketSuccess(t *testing.T) {
 
 	err := reportHeartbeat(Config{CentralURL: server.URL, Token: "test-token"}, map[string]any{
 		"mihomo_version": "test-version",
-		"smartdns_image_included": true,
-		"smartdns_available": true,
-		"smartdns_running": true,
-		"smartdns_dns_healthy": true,
-		"smartdns_version": "SmartDNS 1.2026.01",
-		"smartdns_config_sha256": "abc123",
-		"smartdns_last_error": "",
 	})
 	if err != nil {
 		t.Fatalf("reportHeartbeat() error = %v", err)
@@ -1881,69 +1861,6 @@ func TestEnsureV2NetDirectRuleDeduplicatesExistingRules(t *testing.T) {
 	}
 }
 
-func TestSmartDNSDefaultConfigHijacksSystemDNSForControllerBootstrap(t *testing.T) {
-	data, err := os.ReadFile("smartdns/default-config-smartdns.yaml")
-	if err != nil {
-		t.Fatalf("read SmartDNS default config: %v", err)
-	}
-	var config map[string]interface{}
-	if err := yaml.Unmarshal(data, &config); err != nil {
-		t.Fatalf("parse SmartDNS default config: %v", err)
-	}
-	dns, ok := config["dns"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("SmartDNS default DNS section missing: %#v", config["dns"])
-	}
-	policy, ok := dns["nameserver-policy"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("SmartDNS default nameserver-policy missing: %#v", dns["nameserver-policy"])
-	}
-	resolvers, ok := policy["bind.v2net.cc"].([]interface{})
-	if !ok || len(resolvers) != 2 || resolvers[0] != "tls://223.5.5.5" || resolvers[1] != "tls://223.6.6.6" {
-		t.Fatalf("controller domain must use independent DoT resolvers: %#v", policy["bind.v2net.cc"])
-	}
-	mode, ok := dns["fake-ip-filter-mode"].(string)
-	if !ok || mode != "blacklist" {
-		t.Fatalf("SmartDNS default must explicitly use Fake-IP blacklist mode: %#v", dns["fake-ip-filter-mode"])
-	}
-	filters, ok := dns["fake-ip-filter"].([]interface{})
-	if !ok {
-		t.Fatalf("SmartDNS default fake-ip-filter missing: %#v", dns["fake-ip-filter"])
-	}
-	for _, required := range []string{"v2net.cc", "*.v2net.cc", "+.v2net.cc", "bind.v2net.cc"} {
-		found := false
-		for _, raw := range filters {
-			if raw == required {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("SmartDNS default must exclude controller domain from Fake-IP: %q missing in %#v", required, filters)
-		}
-	}
-	tun, ok := config["tun"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("SmartDNS default TUN section missing: %#v", config["tun"])
-	}
-	hijack, ok := tun["dns-hijack"].([]interface{})
-	if !ok {
-		t.Fatalf("SmartDNS default must hijack system DNS: %#v", tun["dns-hijack"])
-	}
-	for _, required := range []string{"any:53", "tcp://any:53"} {
-		found := false
-		for _, raw := range hijack {
-			if raw == required {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("SmartDNS default DNS hijack missing %q: %#v", required, hijack)
-		}
-	}
-}
-
 func TestEnsureV2NetDNSBootstrapMigratesLegacyBroadPolicyToExactController(t *testing.T) {
 	cfg := map[string]interface{}{
 		"dns": map[string]interface{}{
@@ -1998,7 +1915,6 @@ func TestEnsureV2NetDNSBootstrapUsesDedicatedDoTAndIsIdempotent(t *testing.T) {
 		},
 		"rules": []interface{}{
 			"DOMAIN,bind.v2net.cc,DIRECT",
-			"PROCESS-NAME,smartdns,PROXY",
 			"MATCH,REJECT",
 		},
 	}
@@ -2042,13 +1958,12 @@ func TestEnsureV2NetDNSBootstrapUsesDedicatedDoTAndIsIdempotent(t *testing.T) {
 	rules := cfg["rules"].([]interface{})
 	want := []interface{}{
 		"DOMAIN,bind.v2net.cc,DIRECT",
-		"PROCESS-NAME,smartdns,PROXY",
 		"IP-CIDR,223.5.5.5/32,DIRECT,no-resolve",
 		"IP-CIDR,223.6.6.6/32,DIRECT,no-resolve",
 		"MATCH,REJECT",
 	}
 	if fmt.Sprint(rules) != fmt.Sprint(want) {
-		t.Fatalf("bootstrap rules must preserve SmartDNS routing priority: got %#v want %#v", rules, want)
+		t.Fatalf("bootstrap rules must preserve DNS bootstrap priority: got %#v want %#v", rules, want)
 	}
 	if changed, err := ensureV2NetDNSBootstrap(cfg); err != nil || changed {
 		t.Fatalf("bootstrap normalization must be idempotent: changed=%v err=%v", changed, err)
@@ -2679,25 +2594,6 @@ func TestDecodeAgentWSJSONStrictRejectsAmbiguousAndUnknownContractFields(t *test
 				t.Fatal("strict WebSocket decoder accepted ambiguous or unknown instruction data")
 			}
 		})
-	}
-}
-
-func TestDecodeAgentWSJSONStrictAcceptsContractBoundConfigResponse(t *testing.T) {
-	type configResponse struct {
-		Type            string                           `json:"type"`
-		ID              string                           `json:"id"`
-		IngressContract *smartDNSPerClientIngressContract `json:"ingress_contract,omitempty"`
-	}
-	data := []byte(`{"type":"config.sync","id":"cfg-1","ingress_contract":{"version":1,"ready":true,"ipv4_address":"172.31.10.2","ipv6_address":"","client_cidrs":["192.168.50.0/24"],"mappings":[{"client_cidr":"192.168.50.0/24","proxy_name":"proxy-a","listener_name":"s5m-smartdns-16001","listener_address":"127.0.0.1","listener_port":16001}]}}`)
-	var response configResponse
-	if err := decodeAgentWSJSONStrict(data, &response); err != nil {
-		t.Fatalf("valid contract-bound config response rejected: %v", err)
-	}
-	if response.Type != "config.sync" || response.ID != "cfg-1" || response.IngressContract == nil ||
-		response.IngressContract.Version != smartDNSPerClientIngressContractVersion ||
-		len(response.IngressContract.Mappings) != 1 ||
-		response.IngressContract.Mappings[0].ListenerPort != 16001 {
-		t.Fatalf("strict decoder did not preserve the contract: %+v", response)
 	}
 }
 
