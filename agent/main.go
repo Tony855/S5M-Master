@@ -2564,7 +2564,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			// No approved pending snapshot exists. Keep the current runtime mode
 			// (Bootstrap Direct or the last activated generation) unchanged; an
 			// administrator must explicitly Apply a saved draft.
-			fmt.Printf("agent: config not approved code=%q: %s\n", configResponse.Code, sanitizeAgentWebSocketText(configResponse.Message))
+			fmt.Printf("agent: config not approved code=%q: %s\n", configResponse.Code, configResponse.Message)
 			return nil
 		}
 		if err := validateAgentConfigGenerationForLifecycle(configResponse.ConfigGeneration); err != nil {
