@@ -133,8 +133,8 @@ flowchart LR
 |---|---|---|
 | P0 | Native 安装阶段包含 `10-mihomo.sh`，会自动下载主控机 Mihomo | 已处理：安装阶段与文件已删除，入口不再调用该阶段 |
 | P0 | `30-runtime.sh` 创建并启用 `mihomo.service`，生成 Mihomo 配置与密钥 | 已处理：不再创建主控 Mihomo 配置/服务；旧服务与配置原样保留 |
-| P0 | 主控 `handlers.go`、`mihomo_update_task.go`、`mihomo.go` 仍有控制器本机 Mihomo 状态/更新路径 | 仅删安装步骤会留下不可用 UI/API；需将本机内核操作从 Native 主控路径解耦，远端节点更新走 Agent 命令通道 |
-| P1 | `20-transaction.sh`、锁包装器、tmpfiles、恢复脚本仍围绕 Mihomo 更新锁和恢复标记 | 事务复杂度与职责不匹配；改为通用 Native 安装互斥锁，快照只覆盖主控资源 |
+| P0 | 主控 `handlers.go`、`mihomo_update_task.go`、`mihomo.go` 保留控制器本机 Mihomo 状态/更新路径 | 已处理：删除本机状态、流量、更新 API/UI/WebSocket 任务；Agent 远程更新保留 |
+| P1 | `20-transaction.sh`、锁包装器、tmpfiles、恢复脚本仍围绕 Mihomo 更新锁和恢复标记 | 已处理：删除本机更新锁、恢复标记、锁包装器及对应脚本 |
 | P1 | 当前路径仍为 `/etc/s5m-master-server.env`、`/var/lib/s5m-master-server`，二进制直接放在 `/opt/S5M-Server/S5M-Server` | 与目标目录布局不一致；需要旧路径无损迁移和兼容读取 |
 | P1 | 安装入口、分阶段脚本、部署 runbook 和 CI 契约硬编码旧 Mihomo 路径 | 必须一起更新，否则 CI 会锁死旧架构或文档误导运维 |
 | P0 | `00-preflight.sh` 只从新环境文件读取 PostgreSQL 凭据；旧环境文件迁移却在 `30-runtime.sh` 才执行 | 当旧环境文件存在而新文件缺失时，预检可能先生成新 DB 密码并 ALTER 既有角色；失败回滚不会恢复 PostgreSQL 全局角色密码，旧配置恢复后可能无法连接数据库。必须先统一读取/迁移旧配置，再触碰数据库角色，并为角色凭据变更设计事务/恢复策略 |
@@ -143,14 +143,16 @@ flowchart LR
 | P1 | PostgreSQL 角色密码与数据库 dump 的备份边界不一致；`pg_dump` 不备份集群级角色 | 回滚不能只恢复数据库 dump；必须在变更角色前读取旧凭据或采用不会破坏现有角色凭据的数据库初始化流程 |
 | P1 | `30-runtime.sh` 同时迁移 env、生成密钥、Go tidy/download/test/build、写两个 systemd unit、启动服务 | 构建、配置和服务编排耦合，升级失败回滚面过大 |
 | P2 | `go mod tidy` 在生产安装时修改临时源码副本的模块清单 | 安装结果依赖在线解析和当前 Go 工具链；安装应使用已审查的 go.mod/go.sum，执行 download/test/build，不自动 tidy |
-| P2 | `server/internal/app/config.go` 默认指向本机 `127.0.0.1:8088`，并有本机 Mihomo 管理配置 | Native 不运行本机 Mihomo 时需定义可选/禁用行为，不能假装本机 API 一定存在 |
+| P2 | `server/internal/app/config.go` 默认指向本机 `127.0.0.1:8088`，并有本机 Mihomo 管理配置 | 已处理：删除 `MIHOMO_API` / `MIHOMO_SECRET` 配置项；Compose 不再部署主控 Mihomo |
 | P2 | 迁移 PR 的 Agent 代码仍含 SmartDNS runtime 与兼容残留（PR 描述已列为阻断项） | Agent 迁移尚非最终架构；需在同一迁移分支完成协议收敛后再合并 |
 
 ## 6.1 Native 本机 Mihomo 生命周期清理状态
 
-本轮已从 Native 安装器移除本机 Mihomo 的安装、配置、服务启停及事务备份/恢复。安装器只管理 S5M-Server 控制面；升级时不接管、不停止、不覆盖既有 Mihomo 服务或历史配置。为兼容仍运行旧版更新接口的升级主机，跨进程更新锁与未完成更新标记检查暂时保留。
+Native 与 Docker Compose 均只部署 S5M-Server 控制平面和 PostgreSQL；不安装、启动或管理主控本机 Mihomo。已删除主控本机 Mihomo 状态、流量监控和更新 API、浏览器 WebSocket RPC、系统页面入口、更新任务状态机、API 客户端及相关配置字段。
 
-仍未完成的是 Server Go API/UI 中的控制器本机 Mihomo 状态、流量监控和更新入口，以及 `MIHOMO_API` / `MIHOMO_SECRET` 配置字段。下一轮应同步删除这些本机入口，保留 Agent 远程内核更新和节点遥测。
+旧主机上既有的 Mihomo 二进制、systemd 服务和配置不会由安装器主动删除或改写；它们仅作为历史遗留资源保留，不再受 S5M-Server 管理。旧本机更新锁、恢复标记检查、锁包装器和恢复脚本已从安装链路移除。
+
+**保留边界：** Agent 节点的 Mihomo 进程健康状态、版本/流量遥测、远程版本查询、更新命令、节点配置模板与 V2 Apply 事务仍然保留；它们属于 Agent 执行面，不属于主控本机内核管理。
 
 ## 7. 重构验收门槛
 
