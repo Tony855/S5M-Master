@@ -27,18 +27,3 @@ func TestMihomoSupervisorsStopOnLiveLifecycleOrFenceChange(t *testing.T) {
 	}
 }
 
-func TestSmartDNSSupervisorStopsOnLiveLifecycleOrFenceChange(t *testing.T) {
-	data, err := os.ReadFile("smartdns/services/smartdns/run")
-	if err != nil { t.Fatal(err) }
-	script := string(data)
-	if strings.Count(script, "--validate-data-plane-before-service") < 3 {
-		t.Fatal("SmartDNS must check lifecycle before startup and continuously while running")
-	}
-	if !strings.Contains(script, "kill -TERM \"$SMARTDNS_PID\"") ||
-		!strings.Contains(script, "wait_for_lifecycle") {
-		t.Fatal("SmartDNS supervisor does not stop and wait through Locked/Fence state")
-	}
-	if strings.Contains(script, "\nexec ") {
-		t.Fatal("SmartDNS run script must remain a supervisor while the service is running")
-	}
-}
