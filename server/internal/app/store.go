@@ -1133,7 +1133,35 @@ func (s *Store) EnsureAgentIdentity(ctx context.Context, machineCode string) (st
 // PrepareAgentApplySnapshot serializes generation allocation per Agent and
 // returns the exact pending snapshot on reconnect. A new request cannot replace
 // an unresolved transaction; it must present the original request ID.
+// AgentAuthorizationRevision returns the registered Agent's current authorization revision.
+// Apply generation compares this value again under the identity row lock so a
+// candidate built across a concurrent binding change cannot be approved.
+func (s *Store) AgentAuthorizationRevision(ctx context.Context, machineCode string) (int64, error) {
+	var revision int64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT authorization_revision
+		FROM agent_identities
+		WHERE machine_code=$1 AND registered_at IS NOT NULL
+	`, strings.TrimSpace(machineCode)).Scan(&revision)
+	if err != nil {
+		return 0, fmt.Errorf("读取 Agent 授权版本失败: %w", err)
+	}
+	return revision, nil
+}
+
+// PrepareAgentApplySnapshot allocates one immutable generation for an Agent.
+// Existing callers retain the compatibility form without a prebuilt revision.
 func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requestID, policyYAML string) (*AgentApplySnapshot, error) {
+	return s.prepareAgentApplySnapshot(ctx, machineCode, requestID, policyYAML, nil)
+}
+
+// PrepareAgentApplySnapshotAtRevision rejects a candidate if its authorization
+// inputs changed between candidate generation and the durable snapshot commit.
+func (s *Store) PrepareAgentApplySnapshotAtRevision(ctx context.Context, machineCode, requestID, policyYAML string, expectedRevision int64) (*AgentApplySnapshot, error) {
+	return s.prepareAgentApplySnapshot(ctx, machineCode, requestID, policyYAML, &expectedRevision)
+}
+
+func (s *Store) prepareAgentApplySnapshot(ctx context.Context, machineCode, requestID, policyYAML string, expectedRevision *int64) (*AgentApplySnapshot, error) {
 	machineCode = strings.TrimSpace(machineCode)
 	requestID = strings.TrimSpace(requestID)
 	if machineCode == "" || requestID == "" || len(requestID) > 128 || strings.TrimSpace(policyYAML) == "" {
@@ -1141,7 +1169,9 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 	}
 	policyHash := digestAgentApplyPayload(policyYAML)
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
-	if err != nil { return nil, fmt.Errorf("启动 Agent Apply 快照事务失败: %w", err) }
+	if err != nil {
+		return nil, fmt.Errorf("启动 Agent Apply 快照事务失败: %w", err)
+	}
 	defer tx.Rollback()
 	// Apply is a privileged operation, not an identity-allocation path.
 	// Lock the dedicated credential first (the same order used by grant and
@@ -1183,6 +1213,9 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 	if !registeredAt.Valid {
 		return nil, fmt.Errorf("Agent 尚未完成注册，拒绝创建 Apply 快照")
 	}
+	if expectedRevision != nil && authorizationRevision != *expectedRevision {
+		return nil, fmt.Errorf("Agent 授权版本在候选配置生成期间发生变化；拒绝创建快照，请重新复核")
+	}
 	var existing AgentApplySnapshot
 	var activationState string
 	err = tx.QueryRowContext(ctx, `
@@ -1198,10 +1231,14 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 			return nil, fmt.Errorf("Agent 存在未完成 Apply generation=%d request_id=%q；拒绝被新请求覆盖", existing.Generation, existing.RequestID)
 		}
 		existing.AgentID = agentID
-		if err := tx.Commit(); err != nil { return nil, fmt.Errorf("提交 Agent Apply 恢复事务失败: %w", err) }
+		if err := tx.Commit(); err != nil {
+			return nil, fmt.Errorf("提交 Agent Apply 恢复事务失败: %w", err)
+		}
 		return &existing, nil
 	}
-	if err != sql.ErrNoRows { return nil, fmt.Errorf("读取 Agent pending Apply 失败: %w", err) }
+	if err != sql.ErrNoRows {
+		return nil, fmt.Errorf("读取 Agent pending Apply 失败: %w", err)
+	}
 	var generation uint64
 	if err := tx.QueryRowContext(ctx, `
 		SELECT COALESCE(MAX(generation),0)+1 FROM agent_apply_transactions WHERE agent_id=$1::uuid
@@ -1215,8 +1252,10 @@ func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 	`, agentID, generation, requestID, policyYAML, policyHash, authorizationRevision); err != nil {
 		return nil, fmt.Errorf("持久化 Agent 不可变 Apply 快照失败: %w", err)
 	}
-	if err := tx.Commit(); err != nil { return nil, fmt.Errorf("提交 Agent Apply 快照失败: %w", err) }
-	return &AgentApplySnapshot{AgentID:agentID,Generation:generation,RequestID:requestID,YAML:policyYAML,SHA256:policyHash,State:"pending"}, nil
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("提交 Agent Apply 快照失败: %w", err)
+	}
+	return &AgentApplySnapshot{AgentID: agentID, Generation: generation, RequestID: requestID, YAML: policyYAML, SHA256: policyHash, State: "pending"}, nil
 }
 
 // LatestAcknowledgedAgentApplySnapshot returns the last controller-acknowledged
