@@ -261,7 +261,24 @@ func TestActivatedReceiptCanBeRetriedAfterLostResponse(t *testing.T) {
 		first.Close()
 		t.Fatal(err)
 	}
-	first.Close() // Master may commit activation while its response is lost.
+	deadline := time.Now().Add(2 * time.Second)
+	committed := false
+	for time.Now().Before(deadline) {
+		var state string
+		if err := app.store.db.QueryRow(`
+			SELECT activation_state FROM agent_apply_transactions
+			WHERE agent_id=$1::uuid AND generation=$2
+		`, snapshot.AgentID, snapshot.Generation).Scan(&state); err == nil && state == "activated" {
+			committed = true
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !committed {
+		first.Close()
+		t.Fatal("Master did not durably commit the first Activated receipt")
+	}
+	first.Close() // Drop the already-committed response to simulate a disconnect.
 	second := dial()
 	defer second.Close()
 	if err := second.WriteJSON(receipt); err != nil {
