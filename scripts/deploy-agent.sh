@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 
 CONFIG_FILE="${CONFIG_FILE:-/etc/default/s5m-agent}"
+LEGACY_CONFIG_FILE="${LEGACY_CONFIG_FILE:-/etc/default/s5m-agent-smartdns}"
 
 log() { printf '[S5M-Agent] %s\n' "$*"; }
 die() { printf '[S5M-Agent][ERROR] %s\n' "$*" >&2; exit 1; }
@@ -56,6 +57,13 @@ validate_data_dir_path() {
 [[ "${EUID}" -eq 0 ]] || die "请使用 root 运行。"
 command -v docker >/dev/null 2>&1 || die "未检测到 Docker，请先安装并启动 Docker。"
 
+if [[ ! -e "$CONFIG_FILE" && ( -e "$LEGACY_CONFIG_FILE" || -L "$LEGACY_CONFIG_FILE" ) ]]; then
+  [[ -f "$LEGACY_CONFIG_FILE" && ! -L "$LEGACY_CONFIG_FILE" ]] || die "旧配置路径不是安全的普通文件：$LEGACY_CONFIG_FILE"
+  install -d -m 0755 "$(dirname "$CONFIG_FILE")"
+  install -m 0600 -- "$LEGACY_CONFIG_FILE" "$CONFIG_FILE" || die "无法迁移旧 Agent 配置文件。"
+  log "已迁移旧配置文件：$LEGACY_CONFIG_FILE -> $CONFIG_FILE"
+fi
+
 if [[ -L "$CONFIG_FILE" ]]; then
   die "配置文件不能是符号链接：$CONFIG_FILE"
 fi
@@ -87,6 +95,13 @@ chmod 600 "$CONFIG_FILE"
 
 # shellcheck disable=SC1090
 source "$CONFIG_FILE"
+LEGACY_IMAGE_MIGRATED=0
+if [[ "$IMAGE" =~ ^ghcr\.io/tony855/s5m-agent-(smartdns|no-smartdns):([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})$ ]]; then
+  legacy_tag="${BASH_REMATCH[2]#v}"
+  IMAGE="ghcr.io/tony855/s5m-agent:${legacy_tag}"
+  LEGACY_IMAGE_MIGRATED=1
+  log "已将旧 Agent 镜像引用迁移到统一镜像：$IMAGE"
+fi
 # shellcheck disable=SC1091
 # Shared OCI identity checks for both supported Agent deployment entry points.
 # This intentionally accepts only the two canonical GHCR packages from this repo.
@@ -96,13 +111,13 @@ s5m_validate_image_identity() {
   local image_ref="${1:-}" metadata source revision
   case "$image_ref" in
     ghcr.io/tony855/s5m-agent:*|ghcr.io/tony855/s5m-agent-routeros:*) ;;
-    *) printf '[S5M-Agent][ERROR] 拒绝非官方 Agent 镜像：%s\\n' "$image_ref" >&2; return 1 ;;
+    *) printf '[S5M-Agent][ERROR] 拒绝非官方 Agent 镜像：%s\n' "$image_ref" >&2; return 1 ;;
   esac
-  [[ "$image_ref" =~ ^ghcr\\.io/tony855/s5m-agent(-routeros)?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || return 1
+  [[ "$image_ref" =~ ^ghcr\.io/tony855/s5m-agent(-routeros)?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || return 1
   metadata="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.source" }}|{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image_ref" 2>/dev/null)" || return 1
   source="${metadata%%|*}"; revision="${metadata#*|}"
   [[ "$source" == "$S5M_OFFICIAL_IMAGE_SOURCE" && "$revision" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || return 1
-  printf '[S5M-Agent] 镜像身份验证通过：%s（%s）\\n' "$image_ref" "$revision"
+  printf '[S5M-Agent] 镜像身份验证通过：%s（%s）\n' "$image_ref" "$revision"
 }
 
 IMAGE="${IMAGE:-ghcr.io/tony855/s5m-agent:latest}"
@@ -177,7 +192,7 @@ if [[ "$ENABLE_TUN" == "0" && -f "$DATA_DIR/config.yaml" ]] && config_uses_tun "
 fi
 
 if [[ ! -d "$DATA_DIR" ]]; then install -d -m 0700 "$DATA_DIR" || die "无法创建 Agent 数据目录。"; fi
-# An empty attestation directory is fail-closed; it does not provision or open DNS ingress.
+
 if [[ "$PULL_IMAGE" == "1" ]]; then
   log "拉取镜像：$IMAGE"
   docker pull "$IMAGE"
