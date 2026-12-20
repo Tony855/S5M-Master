@@ -327,7 +327,7 @@ func TestExecuteAgentCommandWithJournalDoesNotOverwriteInterruptedCommand(t *tes
 	sum := sha256.Sum256(payload)
 	if err := writeAgentCommandJournal(agentCommandJournalEntry{ID:first.ID, PayloadHash:hex.EncodeToString(sum[:]), State:"running"}); err != nil { t.Fatal(err) }
 	executions := 0
-	status, _, _, err := executeAgentCommandWithJournal(agentCommand{ID:"cmd-next", Type:"set_smartdns_enabled"}, func() (string,string,error) { executions++; return "bad","",nil })
+	status, _, _, err := executeAgentCommandWithJournal(agentCommand{ID:"cmd-next", Type:"update_mihomo"}, func() (string,string,error) { executions++; return "bad","",nil })
 	if err == nil || status != "failed" || executions != 0 { t.Fatalf("new command overwrote running journal: status=%q executions=%d err=%v",status,executions,err) }
 	entry, readErr := readAgentCommandJournal()
 	if readErr != nil || entry.ID != first.ID || entry.State != "running" { t.Fatalf("running journal changed: entry=%+v err=%v",entry,readErr) }
@@ -335,8 +335,8 @@ func TestExecuteAgentCommandWithJournalDoesNotOverwriteInterruptedCommand(t *tes
 
 func TestExecuteAgentCommandWithJournalRejectsHistoricalIDPayloadReuse(t *testing.T) {
 	t.Setenv("MIHOMO_HOME", t.TempDir())
-	first := agentCommand{ID:"cmd-history", Type:"set_smartdns_enabled"}
-	second := agentCommand{ID:"cmd-later", Type:"set_smartdns_enabled"}
+	first := agentCommand{ID:"cmd-history", Type:"update_mihomo"}
+	second := agentCommand{ID:"cmd-later", Type:"update_mihomo"}
 	if _,_,_,err:=executeAgentCommandWithJournal(first,func()(string,string,error){return "done","",nil}); err!=nil { t.Fatal(err) }
 	if _,_,_,err:=executeAgentCommandWithJournal(second,func()(string,string,error){return "done","",nil}); err!=nil { t.Fatal(err) }
 	reused := agentCommand{ID:first.ID,Type:"restart"}
