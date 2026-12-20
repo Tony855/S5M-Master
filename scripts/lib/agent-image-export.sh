@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared, non-disruptive export of the image used by the current Agent container.
-# This file is sourced by deploy-s5m-agent.sh in both S5M repositories.
+# This file is owned and maintained by Tony855/S5M-Master.
 
 s5m_export_agent_image() {
   local container_name="${1:-s5m-agent}"
