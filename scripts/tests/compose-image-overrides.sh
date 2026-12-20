@@ -14,7 +14,14 @@ assert_image_override() {
 }
 
 assert_image_override "server/docker-compose.yml" "S5M_SERVER_IMAGE" "ghcr.io/tony855/s5m-server:latest"
-assert_image_override "server/docker-compose.yml" "MIHOMO_IMAGE" "metacubex/mihomo:v1.19.12"
+if grep -Eq '^[[:space:]]+mihomo:' server/docker-compose.yml; then
+  echo 'Native Compose must not run a controller-local Mihomo service' >&2
+  exit 1
+fi
+if grep -Fq 'MIHOMO_IMAGE' server/docker-compose.yml; then
+  echo 'Native Compose must not expose a controller-local Mihomo image override' >&2
+  exit 1
+fi
 
 if grep -Fq 'S5M-Agent-SmartDNS' scripts/install.sh; then
   echo 'installer still points to the legacy Agent repository' >&2
