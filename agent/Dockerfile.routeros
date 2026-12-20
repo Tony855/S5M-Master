@@ -103,6 +103,7 @@ RUN set -eux; \
     tar -Jxpf /tmp/s6-overlay-${s6_arch}.tar.xz -C /out
 
 FROM ${ALPINE_IMAGE}
+LABEL org.opencontainers.image.source="https://github.com/Tony855/S5M-Master"
 RUN apk add --no-cache ca-certificates tzdata bind-tools iproute2 \
     && mkdir -p /app /data/bin /data/etc
 COPY --from=s6-overlay-fetch /out/ /

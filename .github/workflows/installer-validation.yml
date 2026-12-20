@@ -15,6 +15,7 @@ on:
       - "docs/ADMIN_UI_REFACTOR_CN.md"
       - ".github/workflows/server-source-release.yml"
       - ".github/workflows/s5m-server-image.yml"
+      - ".github/workflows/s5m-agent-image.yml"
       - "scripts/tests/s5m-server-image-workflow-contract.py"
       - "scripts/tests/server-source-release-contract.py"
       - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
@@ -336,6 +337,8 @@ jobs:
         run: bash scripts/tests/verify-workflow-action-pins.sh
       - name: Verify manual S5M-Server image build and publish contract
         run: python3 scripts/tests/s5m-server-image-workflow-contract.py
+      - name: Verify manual S5M-Agent image build and publish contract
+        run: python3 scripts/tests/s5m-agent-image-workflow-contract.py
       - name: Verify immutable S5M-Server source release contract
         run: python3 scripts/tests/server-source-release-contract.py
       - name: Test server installer data directory metadata rollback
