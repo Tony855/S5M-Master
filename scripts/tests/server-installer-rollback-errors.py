@@ -18,8 +18,6 @@ for operation in (
     '恢复旧版环境配置',
     '清理迁移产生的旧版环境配置副本',
     '清理本次新建的主控凭据文件',
-    '移除待替换的 systemd-tmpfiles 配置',
-    '清理本次新建的 systemd-tmpfiles 配置',
     '清理本次新建的 PostgreSQL 数据库',
     '创建 PostgreSQL 回滚隔离数据库',
     '移除待恢复的 Certbot 资源：$target',
