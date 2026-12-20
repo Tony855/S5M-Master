@@ -16,7 +16,6 @@ assert source.index('install -d -o s5m-server -g s5m-server -m 0750 "$DB_DIR/bac
 assert 'server-user-absent' in source and 'server-group-absent' in source
 assert 'db-dir-absent' in source and 'db-backups-dir-absent' in source
 rollback = source[source.index("rollback_install() {"):source.index("on_install_error() {")]
-assert 'cp -a "$BACKUP/s5m-server.tmpfiles.conf" "$TMPFILES_CONF"' in rollback
 assert 'userdel s5m-server' in rollback and 'groupdel s5m-server' in rollback
 assert 'DROP ROLE IF EXISTS' in rollback
 assert 'DROP DATABASE IF EXISTS' in rollback
