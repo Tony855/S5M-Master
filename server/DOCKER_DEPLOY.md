@@ -13,7 +13,7 @@ To deploy a specific published version, set `S5M_SERVER_IMAGE=ghcr.io/tony855/s5
 
 ## Start
 
-Set `S5M_DATABASE_PASSWORD`, `S5M_DATABASE_ADMIN_PASSWORD`, and `S5M_DATABASE_BOOTSTRAP_PASSWORD` in `.env` to three independent 64-character hexadecimal secrets (generate each with `openssl rand -hex 32`). Compose uses the bootstrap credential only for PostgreSQL first-time initialization; the management server receives only the non-superuser maintenance credential and its application credential. The Master and Agent-SmartDNS repositories use separate database names and role names. Do not reuse a database volume between repositories.
+Set `S5M_DATABASE_PASSWORD`, `S5M_DATABASE_ADMIN_PASSWORD`, and `S5M_DATABASE_BOOTSTRAP_PASSWORD` in `.env` to three independent 64-character hexadecimal secrets (generate each with `openssl rand -hex 32`). Compose uses the bootstrap credential only for PostgreSQL first-time initialization; the management server receives only the non-superuser maintenance credential and its application credential. Only the S5M-Master control plane connects to this PostgreSQL database. Agent containers communicate with the control plane over authenticated WebSocket and do not own a database or database role.
 
 ```sh
 cp .env.example .env
