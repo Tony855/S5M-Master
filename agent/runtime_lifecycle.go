@@ -226,7 +226,7 @@ func agentRuntimeBootstrapAllowed() (bool, error) {
 // a retired legacy Apply compatibility path and must fail closed.
 func validateAgentConfigGenerationForLifecycle(generation uint64) error {
 	if generation == 0 {
-		return errors.New("controller config generation is required; legacy generation-zero Apply is retired")
+		return errors.New("controller config generation must be non-zero")
 	}
 	state, err := readAgentRuntimeLifecycleState()
 	if err != nil {
@@ -253,7 +253,7 @@ func validateAgentConfigGenerationForLifecycle(generation uint64) error {
 func validateAgentUnchangedConfigForLifecycle(generation uint64, policyDigest string) error {
  state, err := readAgentRuntimeLifecycleState()
  if err != nil { return fmt.Errorf("cannot validate unchanged config against Agent lifecycle state: %w", err) }
- if generation == 0 { return fmt.Errorf("controller config generation is required; V1 Apply is retired") }
+ if generation == 0 { return fmt.Errorf("controller config generation must be non-zero") }
  if state.Mode != agentRuntimeManaged || state.Generation != generation ||
   state.AppliedGeneration != generation || state.AcknowledgedGeneration != generation ||
   state.ActivatedGeneration != generation || state.PolicySHA256 != policyDigest ||
