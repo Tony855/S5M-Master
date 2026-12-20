@@ -241,38 +241,44 @@ fi
 DB_PASSWORD="${DB_PASSWORD:-$(openssl rand -hex 32)}"
 DB_ADMIN_PASSWORD="${DB_ADMIN_PASSWORD:-$(openssl rand -hex 32)}"
 
-runuser -u postgres -- psql -p "$PG_PORT" --set=ON_ERROR_STOP=1 \
-  --set=app_user="$DATABASE_USER" \
-  --set=app_password="$DB_PASSWORD" \
-  --set=app_database="$DATABASE_NAME" \
-  --set=maintenance_user="$DATABASE_ADMIN_USER" \
-  --set=maintenance_password="$DB_ADMIN_PASSWORD" <<'PGSQL'
-SELECT format('CREATE ROLE %I LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'app_user', :'app_password')
-WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'app_user') \gexec
-SELECT format('CREATE ROLE %I LOGIN INHERIT NOSUPERUSER CREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'maintenance_user', :'maintenance_password')
-WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'maintenance_user') \gexec
-SELECT format('GRANT %I TO %I', :'app_user', :'maintenance_user') \gexec
-SELECT format('CREATE DATABASE %I OWNER %I', :'app_database', :'app_user')
-WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'app_database') \gexec
-SELECT format('ALTER DATABASE %I OWNER TO %I', :'app_database', :'app_user') \gexec
-PGSQL
-
-# Existing PostgreSQL role passwords are immutable during installer runs.
-# Verify both configured credentials before proceeding; never silently ALTER ROLE.
-if ! PGPASSWORD="$DB_PASSWORD" psql -X -h 127.0.0.1 -p "$PG_PORT" -U "$DATABASE_USER" -d "$DATABASE_NAME" -v ON_ERROR_STOP=1 -tAc 'SELECT 1' >/dev/null; then
-  echo "❌ s5m_master_app 凭据与现有 PostgreSQL 角色不匹配；未修改角色密码。请恢复正确的环境文件后重试。" >&2
+# Preflight is read-only with respect to application roles and database.
+# Record exactly which resources already exist; creation is deferred until the
+# transaction snapshot and rollback traps are active in 20-transaction.sh.
+APP_ROLE_EXISTED_BEFORE_INSTALL=0
+ADMIN_ROLE_EXISTED_BEFORE_INSTALL=0
+if runuser -u postgres -- psql -p "$PG_PORT" -tAc "SELECT 1 FROM pg_roles WHERE rolname='$DATABASE_USER'" | grep -qx 1; then
+  APP_ROLE_EXISTED_BEFORE_INSTALL=1
+fi
+if runuser -u postgres -- psql -p "$PG_PORT" -tAc "SELECT 1 FROM pg_roles WHERE rolname='$DATABASE_ADMIN_USER'" | grep -qx 1; then
+  ADMIN_ROLE_EXISTED_BEFORE_INSTALL=1
+fi
+if [[ "$DATABASE_EXISTED_BEFORE_INSTALL" == "1" && ( "$APP_ROLE_EXISTED_BEFORE_INSTALL" != "1" || "$ADMIN_ROLE_EXISTED_BEFORE_INSTALL" != "1" ) ]]; then
+  echo "❌ 已存在 s5m_master 数据库，但应用角色或维护角色缺失；为避免接管/修改现有数据库，安装器停止。" >&2
   exit 1
 fi
-if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql -X -h 127.0.0.1 -p "$PG_PORT" -U "$DATABASE_ADMIN_USER" -d postgres -v ON_ERROR_STOP=1 -tAc 'SELECT 1' >/dev/null; then
-  echo "❌ s5m_master_maintenance 凭据与现有 PostgreSQL 角色不匹配；未修改角色密码。请恢复正确的环境文件后重试。" >&2
-  exit 1
+
+# Existing role passwords are immutable. Validate any pre-existing role using
+# the configured credentials; a fresh role will be created only after snapshot.
+if [[ "$APP_ROLE_EXISTED_BEFORE_INSTALL" == "1" ]]; then
+  APP_CHECK_DATABASE="postgres"
+  if [[ "$DATABASE_EXISTED_BEFORE_INSTALL" == "1" ]]; then APP_CHECK_DATABASE="$DATABASE_NAME"; fi
+  if ! PGPASSWORD="$DB_PASSWORD" psql -X -h 127.0.0.1 -p "$PG_PORT" -U "$DATABASE_USER" -d "$APP_CHECK_DATABASE" -v ON_ERROR_STOP=1 -tAc 'SELECT 1' >/dev/null; then
+    echo "❌ s5m_master_app 凭据与现有 PostgreSQL 角色不匹配；未修改角色密码。请恢复正确的环境文件后重试。" >&2
+    exit 1
+  fi
+fi
+if [[ "$ADMIN_ROLE_EXISTED_BEFORE_INSTALL" == "1" ]]; then
+  if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql -X -h 127.0.0.1 -p "$PG_PORT" -U "$DATABASE_ADMIN_USER" -d postgres -v ON_ERROR_STOP=1 -tAc 'SELECT 1' >/dev/null; then
+    echo "❌ s5m_master_maintenance 凭据与现有 PostgreSQL 角色不匹配；未修改角色密码。请恢复正确的环境文件后重试。" >&2
+    exit 1
+  fi
 fi
 
 S5M_DATABASE_PASSWORD="$DB_PASSWORD"
 S5M_DATABASE_ADMIN_PASSWORD="$DB_ADMIN_PASSWORD"
 S5M_DATABASE_URL="postgresql://$DATABASE_USER:$DB_PASSWORD@127.0.0.1:$PG_PORT/$DATABASE_NAME?sslmode=disable"
 S5M_DATABASE_ADMIN_URL="postgresql://$DATABASE_ADMIN_USER:$DB_ADMIN_PASSWORD@127.0.0.1:$PG_PORT/postgres?sslmode=disable"
-export DATABASE_NAME DATABASE_USER DATABASE_ADMIN_USER DATABASE_EXISTED_BEFORE_INSTALL
+export DATABASE_NAME DATABASE_USER DATABASE_ADMIN_USER DATABASE_EXISTED_BEFORE_INSTALL APP_ROLE_EXISTED_BEFORE_INSTALL ADMIN_ROLE_EXISTED_BEFORE_INSTALL
 export S5M_DATABASE_PASSWORD S5M_DATABASE_ADMIN_PASSWORD S5M_DATABASE_URL S5M_DATABASE_ADMIN_URL
 
 # 判断 S5M 后端监听端口
