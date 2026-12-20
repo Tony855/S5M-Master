@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"gopkg.in/yaml.v3"
 )
 
 func TestAgentControlPlaneResolverUsesMihomoDNSOnRouterOS(t *testing.T) {
