@@ -9,6 +9,18 @@ legacy_copy = preflight.index('install -D -o root -g root -m 0600 "$OLD_ENV_FILE
 first_pg_inspection = preflight.index('runuser -u postgres -- psql -p "$PG_PORT" -tAc')
 assert legacy_copy < first_pg_inspection, "legacy environment must be copied before PostgreSQL inspection"
 
+# A preflight-created copy is migration input, not original installation state.
+migration_flag = preflight.index("LEGACY_ENV_MIGRATION_CREATED=0")
+flag_set = preflight.index("LEGACY_ENV_MIGRATION_CREATED=1")
+assert migration_flag < legacy_copy < flag_set < first_pg_inspection
+assert 'export LEGACY_ENV_MIGRATION_CREATED' in preflight
+exit_trap = preflight[preflight.index("_s5m_preflight_exit() {"):preflight.index("trap _s5m_preflight_exit EXIT")]
+assert 'if [[ "${S5M_INSTALL_COMMITTED:-0}" != "1" && "${LEGACY_ENV_MIGRATION_CREATED:-0}" == "1" ]]' in exit_trap
+assert 'rm -f -- "$ENV_FILE"' in exit_trap
+assert transaction.index('if [[ "${LEGACY_ENV_MIGRATION_CREATED:-0}" == "1" ]]') < transaction.index('cp -a "$ENV_FILE" "$BACKUP/s5m-server.env"')
+assert ': > "$BACKUP/env-file-absent"' in transaction
+assert 'elif [[ -f "$BACKUP/env-file-absent" ]]; then _rollback_fs "清理本次新建的主控环境配置" rm -f "$ENV_FILE"' in transaction
+
 # Preflight may inspect but must not create roles/databases or change ownership/membership.
 assert "CREATE ROLE" not in preflight
 assert "CREATE DATABASE" not in preflight
