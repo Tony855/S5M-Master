@@ -18,7 +18,14 @@ if getent group s5m-server >/dev/null; then : > "$BACKUP/server-group-present"; 
 if [[ -d "$DB_DIR" ]]; then : > "$BACKUP/db-dir-present"; else : > "$BACKUP/db-dir-absent"; fi
 if [[ -d "$DB_DIR/backups" ]]; then : > "$BACKUP/db-backups-dir-present"; else : > "$BACKUP/db-backups-dir-absent"; fi
 # 标记文件区分“原本不存在”和“存在但为空”
-if [[ -e "$ENV_FILE" ]]; then cp -a "$ENV_FILE" "$BACKUP/s5m-server.env"; else : > "$BACKUP/env-file-absent"; fi
+if [[ "${LEGACY_ENV_MIGRATION_CREATED:-0}" == "1" ]]; then
+  # The preflight copy is a temporary migration input, not pre-install state.
+  : > "$BACKUP/env-file-absent"
+elif [[ -e "$ENV_FILE" ]]; then
+  cp -a "$ENV_FILE" "$BACKUP/s5m-server.env"
+else
+  : > "$BACKUP/env-file-absent"
+fi
 if [[ -e "$OLD_ENV_FILE" ]]; then cp -a "$OLD_ENV_FILE" "$BACKUP/legacy-server.env"; else : > "$BACKUP/legacy-env-absent"; fi
 if [[ -e /root/S5M-Server-credentials.txt ]]; then cp -a /root/S5M-Server-credentials.txt "$BACKUP/S5M-Server-credentials.txt"; else : > "$BACKUP/credentials-file-absent"; fi
 # Preserve pre-upgrade ownership, mode bits, and POSIX ACLs before recursive permission changes.
