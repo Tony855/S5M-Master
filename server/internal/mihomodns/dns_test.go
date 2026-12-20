@@ -151,3 +151,31 @@ func TestApplyCreatesMissingDNSSectionFailClosed(t *testing.T) {
 		t.Fatalf("missing DNS section was not initialized fail-closed:\n%s", got)
 	}
 }
+
+func TestApplyAcceptsScalarNameserverAndEmptyLegacyValue(t *testing.T) {
+	scalar := `dns:
+  nameserver: https://resolver.example/dns-query
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [node-a]
+`
+	got, err := Apply(scalar, true, true)
+	if err != nil {
+		t.Fatalf("Apply scalar nameserver: %v", err)
+	}
+	servers := decodeDNS(t, got)["nameserver"].([]any)
+	if len(servers) != 1 || servers[0] != "https://resolver.example/dns-query#PROXY" {
+		t.Fatalf("scalar nameserver not normalized: %#v", servers)
+	}
+
+	empty := "dns:\n  nameserver:\nproxy-groups:\n  - name: PROXY\n    type: select\n    proxies: [node-a]\n"
+	got, err = Apply(empty, true, true)
+	if err != nil {
+		t.Fatalf("Apply empty legacy nameserver: %v", err)
+	}
+	servers = decodeDNS(t, got)["nameserver"].([]any)
+	if len(servers) != 1 || servers[0] != "rcode://refused" {
+		t.Fatalf("empty legacy nameserver must fail closed: %#v", servers)
+	}
+}
