@@ -2540,11 +2540,10 @@ func TestEnsureMihomoRuntimeVersionDoesNotRestoreAfterHealthFailure(t *testing.T
 	}
 }
 
-func TestDecodeAgentWSJSONStrictRejectsAmbiguousAndUnknownContractFields(t *testing.T) {
+func TestDecodeAgentWSJSONStrictRejectsLegacySmartDNSContractFields(t *testing.T) {
 	type configResponse struct {
 		Type            string                              `json:"type"`
 		ID              string                              `json:"id"`
-		IngressContract *smartDNSPerClientIngressContract    `json:"ingress_contract,omitempty"`
 	}
 	tests := []struct {
 		name string
