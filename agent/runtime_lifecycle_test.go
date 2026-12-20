@@ -1,0 +1,141 @@
+package main
+
+import (
+ "encoding/json"
+ "os"
+ "path/filepath"
+ "strings"
+ "testing"
+)
+
+func testRuntimeDigest(ch byte) string {
+ value:=make([]byte,64);for i:=range value{value[i]=ch};return string(value)
+}
+
+func TestAgentConfigGenerationRejectsZeroAndDowngrade(t *testing.T){
+ t.Setenv("MIHOMO_HOME",t.TempDir())
+ if err:=initializeAgentRuntimeLifecycleState();err!=nil{t.Fatal(err)}
+ if err:=validateAgentConfigGenerationForLifecycle(0);err==nil{t.Fatal("generation zero Apply must be rejected")}
+ digest:=testRuntimeDigest('a')
+ if err:=beginAgentManagedPolicyApply(2,"req-2",digest);err!=nil{t.Fatal(err)}
+ if err:=markAgentManagedPolicyApplied(2,"req-2",digest);err!=nil{t.Fatal(err)}
+ if err:=acknowledgeAgentManagedPolicy(2,"req-2",digest);err!=nil{t.Fatal(err)}
+ if err:=activateAgentManagedPolicy(2,"req-2",digest);err!=nil{t.Fatal(err)}
+ if err:=validateAgentConfigGenerationForLifecycle(1);err==nil{t.Fatal("lower generation must be rejected")}
+}
+
+func TestAgentRuntimeLifecycleSeparatesAppliedAckActivationAndReceipt(t *testing.T){
+ t.Setenv("MIHOMO_HOME",t.TempDir())
+ if err:=initializeAgentRuntimeLifecycleState();err!=nil{t.Fatal(err)}
+ digest:=testRuntimeDigest('b')
+ if err:=beginAgentManagedPolicyApply(1,"req-1",digest);err!=nil{t.Fatal(err)}
+ state,err:=readAgentRuntimeLifecycleState();if err!=nil{t.Fatal(err)}
+ if state.Mode!=agentRuntimeManagedPending||state.AppliedGeneration!=0{t.Fatalf("begin state: %+v",state)}
+ if err:=markAgentManagedPolicyApplied(1,"req-1",digest);err!=nil{t.Fatal(err)}
+ if err:=activateAgentManagedPolicy(1,"req-1",digest);err==nil{t.Fatal("activation before Master ACK must fail")}
+ if err:=acknowledgeAgentManagedPolicy(1,"req-1",digest);err!=nil{t.Fatal(err)}
+ if err:=activateAgentManagedPolicy(1,"req-1",digest);err!=nil{t.Fatal(err)}
+ state,err=readAgentRuntimeLifecycleState();if err!=nil{t.Fatal(err)}
+ if state.Mode!=agentRuntimeManaged||!state.ActivationReceiptPending||state.ActivatedGeneration!=1||state.LastKnownGoodSHA256!=digest{t.Fatalf("activated state: %+v",state)}
+ if err:=acknowledgeAgentManagedActivationReceipt(1,"req-1",digest);err!=nil{t.Fatal(err)}
+ state,err=readAgentRuntimeLifecycleState();if err!=nil{t.Fatal(err)}
+ if state.ActivationReceiptPending{t.Fatal("activation receipt retry latch not cleared")}
+}
+
+func TestAgentRuntimePendingResumesOnlyExactRequest(t *testing.T){
+ t.Setenv("MIHOMO_HOME",t.TempDir())
+ if err:=initializeAgentRuntimeLifecycleState();err!=nil{t.Fatal(err)}
+ digest:=testRuntimeDigest('c')
+ if err:=beginAgentManagedPolicyApply(4,"req-4",digest);err!=nil{t.Fatal(err)}
+ if err:=beginAgentManagedPolicyApply(4,"req-4",digest);err!=nil{t.Fatalf("exact pending retry rejected: %v",err)}
+ if err:=beginAgentManagedPolicyApply(4,"other",digest);err==nil{t.Fatal("different request must not replace pending identity")}
+ if err:=beginAgentManagedPolicyApply(5,"req-5",digest);err==nil{t.Fatal("higher generation must not overlap pending transaction")}
+}
+
+func TestAgentFailedApplyReceiptKeepsRuntimeLocked(t *testing.T){
+ t.Setenv("MIHOMO_HOME",t.TempDir())
+ if err:=initializeAgentRuntimeLifecycleState();err!=nil{t.Fatal(err)}
+ digest,applied:=testRuntimeDigest('d'),testRuntimeDigest('e')
+ if err:=beginAgentManagedPolicyApply(8,"req-8",digest);err!=nil{t.Fatal(err)}
+ if err:=recordAgentManagedPolicyFailure(8,"req-8",digest,applied,"succeeded","rollback complete");err!=nil{t.Fatal(err)}
+ state,err:=readAgentRuntimeLifecycleState();if err!=nil{t.Fatal(err)}
+ if state.Mode!=agentRuntimeLocked||!state.FailedApplyReceiptPending||state.FailedApplyPolicySHA256!=digest||state.FailedApplyAppliedSHA256!=applied{t.Fatalf("failure receipt state: %+v",state)}
+ if err:=acknowledgeAgentManagedPolicyFailure(8,"req-8",digest);err!=nil{t.Fatal(err)}
+ state,err=readAgentRuntimeLifecycleState();if err!=nil{t.Fatal(err)}
+ if state.Mode!=agentRuntimeLocked||state.FailedApplyReceiptPending{t.Fatalf("ACK must clear retry only, not unlock: %+v",state)}
+ if err:=beginAgentManagedPolicyApply(9,"req-9",digest);err!=nil{t.Fatalf("higher-generation repair should be allowed after receipt ACK: %v",err)}
+}
+
+func TestAgentRuntimeMigratesV2LifecycleStateWithoutLosingV2Receipts(t *testing.T){
+ dir:=t.TempDir();t.Setenv("MIHOMO_HOME",dir)
+ if err:=initializeAgentRuntimeLifecycleState();err!=nil{t.Fatal(err)}
+ digest,failed:=testRuntimeDigest('a'),testRuntimeDigest('b')
+ state,err:=readAgentRuntimeLifecycleState();if err!=nil{t.Fatal(err)}
+ state.SchemaVersion=2
+ state.Capability="smartdns"
+ state.Mode=agentRuntimeLocked
+ state.EverManaged=true
+ state.PolicyActivated=true
+ state.Generation=4
+ state.AppliedGeneration=3
+ state.AcknowledgedGeneration=3
+ state.ActivatedGeneration=3
+ state.PolicySHA256=digest
+ state.LastKnownGoodSHA256=digest
+ state.LastKnownGoodGeneration=3
+ state.AppliedSHA256=digest
+ state.ActivationReceiptPending=true
+ state.LastActivatedRequestID="req-3"
+ state.FailedApplyReceiptPending=true
+ state.FailedApplyGeneration=4
+ state.FailedApplyRequestID="req-4"
+ state.FailedApplyPolicySHA256=failed
+ state.FailedApplyAppliedSHA256=digest
+ state.FailedApplyRollbackState="succeeded"
+ state.FailedApplyMessage="rollback verified"
+ state.LockReason="failed apply"
+ data,err:=json.Marshal(state);if err!=nil{t.Fatal(err)}
+ var raw map[string]any
+ if err:=json.Unmarshal(data,&raw);err!=nil{t.Fatal(err)}
+ raw["last_known_good_smartdns_sha256"]=testRuntimeDigest('f')
+ raw["applied_smartdns_sha256"]=testRuntimeDigest('f')
+ raw["pending_smartdns_sha256"]=""
+ raw["failed_apply_smartdns_sha256"]=""
+ raw["failed_apply_applied_smartdns_sha256"]=""
+ legacy,err:=json.Marshal(raw);if err!=nil{t.Fatal(err)}
+ if err:=os.WriteFile(agentRuntimeLifecycleStatePath(),legacy,0600);err!=nil{t.Fatal(err)}
+ migrated,err:=readAgentRuntimeLifecycleState();if err!=nil{t.Fatal(err)}
+ if migrated.SchemaVersion!=3||migrated.Capability!="mihomo"{t.Fatalf("state not migrated: %+v",migrated)}
+ if migrated.Mode!=agentRuntimeLocked||migrated.Generation!=4||migrated.AppliedGeneration!=3||
+  migrated.AcknowledgedGeneration!=3||migrated.ActivatedGeneration!=3||
+  migrated.LastKnownGoodGeneration!=3||migrated.LastKnownGoodSHA256!=digest||
+  !migrated.ActivationReceiptPending||migrated.LastActivatedRequestID!="req-3"||
+  !migrated.FailedApplyReceiptPending||migrated.FailedApplyGeneration!=4||
+  migrated.FailedApplyRequestID!="req-4"||migrated.FailedApplyPolicySHA256!=failed||
+  migrated.FailedApplyAppliedSHA256!=digest||migrated.FailedApplyRollbackState!="succeeded"||
+  migrated.FailedApplyMessage!="rollback verified"||migrated.LockReason!="failed apply" {
+  t.Fatalf("V2 generation/ACK/Activation/failure receipt/Locked state was not preserved: %+v",migrated)
+ }
+ persisted,err:=os.ReadFile(agentRuntimeLifecycleStatePath());if err!=nil{t.Fatal(err)}
+ for _,key:=range []string{"smartdns","no_smartdns"}{if strings.Contains(string(persisted),key){t.Fatalf("retired lifecycle field/capability persisted: %s",key)}}
+}
+
+func TestAgentRuntimeLifecycleRejectsSymlinkAndKeepsBoundVolumeLocked(t *testing.T){
+ dir:=t.TempDir();t.Setenv("MIHOMO_HOME",dir)
+ if err:=os.WriteFile(filepath.Join(dir,"agent.json"),[]byte(`{"central_url":"https://master.example","token":"bound"}`),0600);err!=nil{t.Fatal(err)}
+ if err:=initializeAgentRuntimeLifecycleState();err!=nil{t.Fatal(err)}
+ state,err:=readAgentRuntimeLifecycleState();if err!=nil{t.Fatal(err)}
+ if state.Mode!=agentRuntimeLocked{t.Fatalf("bound legacy volume must remain locked: %+v",state)}
+ other:=t.TempDir();outside:=filepath.Join(other,"state")
+ if err:=os.WriteFile(outside,[]byte("{}"),0600);err!=nil{t.Fatal(err)}
+ if err:=os.Remove(agentRuntimeLifecycleStatePath());err!=nil{t.Fatal(err)}
+ if err:=os.Symlink(outside,agentRuntimeLifecycleStatePath());err!=nil{t.Fatal(err)}
+ if _,err:=readAgentRuntimeLifecycleState();err==nil{t.Fatal("symlink lifecycle state must be rejected")}
+}
+
+func TestAgentLockedLifecycleRejectsStateChangingCommands(t *testing.T){
+ state:=agentRuntimeLifecycleState{Mode:agentRuntimeLocked}
+ for _,command:=range []string{"update_mihomo","restart_agent","apply_config"}{
+  if err:=validateAgentCommandAllowedInLifecycle(state,command);err==nil{t.Fatalf("Locked runtime accepted %s",command)}
+ }
+}

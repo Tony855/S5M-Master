@@ -15,14 +15,13 @@ on:
       - "docs/ADMIN_UI_REFACTOR_CN.md"
       - ".github/workflows/server-source-release.yml"
       - ".github/workflows/s5m-server-image.yml"
+      - ".github/workflows/s5m-agent-image.yml"
       - "scripts/tests/s5m-server-image-workflow-contract.py"
       - "scripts/tests/server-source-release-contract.py"
       - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
       - "scripts/tests/agent-upgrade-doc-safety.sh"
       - "scripts/install.sh"
       - "scripts/install-server.sh"
-      - "scripts/recover-mihomo-update.sh"
-      - "scripts/tests/mihomo-update-recovery.sh"
       - "scripts/server-installer/**"
       - "scripts/lib/pgdg-keyring.sh"
       - "scripts/tests/pgdg-keyring-permissions.sh"
@@ -34,7 +33,6 @@ on:
       - "scripts/tests/test_mihomo_release.py"
       - "scripts/lib/https-allowlist-download.py"
       - "scripts/lib/test_https_allowlist_download.py"
-      - "scripts/tests/test_mihomo_update_lock.py"
       - "scripts/deploy-agent.sh"
       - "scripts/deploy-s5m-agent.sh"
       - "server/docker-compose.yml"
@@ -43,10 +41,12 @@ on:
       - "scripts/tests/compose-image-overrides.sh"
       - "scripts/tests/server-installer-db-metadata.sh"
       - "scripts/tests/server-installer-pre-snapshot-rollback.py"
+      - "scripts/tests/server-installer-postgres-credentials.py"
       - "scripts/tests/server-installer-certbot-rollback.py"
       - "scripts/tests/server-installer-rollback-errors.py"
       - "scripts/tests/verify-workflow-action-pins.sh"
       - "server/**"
+      - "agent/**"
       - "scripts/tests/proxy-import-parser.test.js"
       - "scripts/tests/dashboard-telemetry-freshness.test.js"
       - ".github/workflows/installer-validation.yml"
@@ -59,13 +59,13 @@ on:
       - "docs/ADMIN_UI_REFACTOR_CN.md"
       - ".github/workflows/server-source-release.yml"
       - ".github/workflows/s5m-server-image.yml"
+      - ".github/workflows/s5m-agent-image.yml"
       - "scripts/tests/s5m-server-image-workflow-contract.py"
+      - "scripts/tests/s5m-agent-image-workflow-contract.py"
       - "scripts/tests/server-source-release-contract.py"
       - "scripts/tests/agent-upgrade-doc-safety.sh"
       - "scripts/install.sh"
       - "scripts/install-server.sh"
-      - "scripts/recover-mihomo-update.sh"
-      - "scripts/tests/mihomo-update-recovery.sh"
       - "scripts/server-installer/**"
       - "scripts/lib/pgdg-keyring.sh"
       - "scripts/tests/pgdg-keyring-permissions.sh"
@@ -86,6 +86,7 @@ on:
       - "scripts/tests/compose-image-overrides.sh"
       - "scripts/tests/verify-workflow-action-pins.sh"
       - "server/**"
+      - "agent/**"
       - "scripts/tests/proxy-import-parser.test.js"
       - "scripts/tests/dashboard-telemetry-freshness.test.js"
       - ".github/workflows/installer-validation.yml"
@@ -123,12 +124,10 @@ jobs:
 
       - name: Check Bash syntax
         run: |
-          bash -n scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh
-          python3 -m py_compile scripts/server-installer/with-mihomo-update-lock.py
           bash -n scripts/install.sh scripts/lib/pgdg-keyring.sh scripts/lib/run-postgres-tests.sh scripts/tests/pgdg-keyring-permissions.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/tests/agent-upgrade-doc-safety.sh
           for script in scripts/install-server.sh scripts/server-installer/*.sh; do bash -n "$script"; done
           bash scripts/tests/pgdg-keyring-permissions.sh
-          bash -n scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh
+          bash -n
           python3 - <<'PY'
           from pathlib import Path
           import re
@@ -167,7 +166,7 @@ jobs:
           installer_entry = Path("scripts/install-server.sh").read_text(encoding="utf-8")
           phase_paths = sorted(Path("scripts/server-installer").glob("*.sh"))
           expected_phases = [
-              "00-preflight.sh", "10-mihomo.sh", "20-transaction.sh",
+              "00-preflight.sh", "20-transaction.sh",
               "30-runtime.sh", "40-https.sh", "50-finalize.sh",
           ]
           assert [path.name for path in phase_paths] == expected_phases
@@ -229,59 +228,36 @@ jobs:
           assert "docker-compose" not in installer.lower()
 
           handlers = Path("server/internal/app/handlers.go").read_text(encoding="utf-8")
-          # Upgrade rollback must include every mutable runtime dependency.
-          assert 'MIHOMO_EXISTED_BEFORE_INSTALL=0' in installer
+          # Native Server is a control plane; Mihomo remains on remote Agent nodes.
           runtime = Path("scripts/server-installer/30-runtime.sh").read_text(encoding="utf-8")
-          assert 'scripts/recover-mihomo-update.sh' in runtime
-          assert 'ExecStartPre=/opt/S5M-Server/recover-mihomo-update.sh' in runtime
-          assert 'mihomoUpdateJournalPath = "/var/lib/s5m-master-server/.mihomo-update.pending"' in handlers
-          assert 'writeMihomoUpdateJournal(mihomoUpdateJournalPath, currentVersion, backupPath)' in handlers
-          stop_failure = handlers[handlers.index('systemctl", "stop", "mihomo").CombinedOutput()'):]
-          assert 'clearMihomoUpdateJournal(mihomoUpdateJournalPath)' in stop_failure.split('if err := os.Rename(candidatePath, binaryPath)', 1)[0]
-          assert 'mihomoBackupSHA256(backupPath)' in handlers
-          assert 'verifyMihomoBackupMatchesJournal(backupPath, journalPath)' in handlers
-          assert 'ExecStartPre=/opt/S5M-Server/recover-mihomo-update.sh' in runtime
-          assert 'ConditionPathExists=$MIHOMO_BIN' not in runtime
-          assert runtime.index('ExecStartPre=/opt/S5M-Server/recover-mihomo-update.sh') < runtime.index('ExecStart=$MIHOMO_BIN')
-          recovery = Path("scripts/recover-mihomo-update.sh").read_text(encoding="utf-8")
-          assert 'if [[ -L "$PENDING_FILE" ]]' in recovery
-          assert 'symlinks are not allowed' in recovery
-          assert 'sha256sum "$BACKUP_FILE"' in recovery
-          assert 'sha256sum "$TMP_FILE"' in recovery
-          assert 'Mihomo recovery backup SHA-256 mismatch' in recovery
-          assert ".mihomo-candidate-*" in recovery
-          assert ".mihomo-copy-*" in recovery
-          assert ".mihomo-recovery.*" in recovery
-          assert ".mihomo-update-journal-*" in recovery
-          assert 'skipping crash recovery and temporary-file cleanup' in recovery
-          assert '检测到未完成的 Mihomo 更新恢复标记' in handlers
-          # Installer and the running API updater must share one cross-process lock.
+          assert "ensure_mihomo" not in installer
+          assert "MIHOMO_API=" not in runtime and "MIHOMO_SECRET=" not in runtime
+          assert "mihomo.service" not in runtime and "systemctl enable mihomo" not in runtime
+          assert "mihomo" not in runtime.lower(), "Native Server runtime must not install or manage a local Mihomo core"
           transaction = Path("scripts/server-installer/20-transaction.sh").read_text(encoding="utf-8")
-          handlers = Path("server/internal/app/handlers.go").read_text(encoding="utf-8")
-          assert 'MIHOMO_UPDATE_LOCK="/run/lock/s5m-master-server/mihomo-update.lock"' in transaction
-          assert 'systemd-tmpfiles --create "$TMPFILES_CONF"' in transaction
-          assert 'TMPFILES_CONF="/etc/tmpfiles.d/s5m-master-server.conf"' in transaction
-          assert 'server-user-absent' in transaction
-          assert 'runtime-lock.acl' in transaction
-          assert 'root:s5m-server:660' in transaction
-          assert 'mihomo-update.pending' in transaction
-          assert 'mihomoServerUpdateLockPath = "/run/lock/s5m-master-server/mihomo-update.lock"' in handlers
-          lock_helper = Path("scripts/server-installer/with-mihomo-update-lock.py").read_text(encoding="utf-8")
-          assert 'O_NOFOLLOW' in lock_helper
-          assert 'LEGACY_LOCK' in lock_helper
-          tmpfiles = Path("scripts/server-installer/s5m-server-tmpfiles.conf").read_text(encoding="utf-8")
-          assert 's5m-master-server/mihomo-update.lock' in tmpfiles
-          assert 'z /run/lock/s5m-master-server 0755 root root -' in tmpfiles
-          assert 'z /run/lock/s5m-master-server/mihomo-update.lock 0660 root s5m-server -' in tmpfiles
-          assert 'with-mihomo-update-lock.py' in installer_entry
-          assert 'with-mihomo-update-lock.py" -- bash "$0" "$@"' in installer_entry
-          assert 'syscall.Flock' in handlers
-          assert '"$BACKUP/mihomo.bin"' in installer
-          assert '"$BACKUP/mihomo-bin-absent"' in installer
+          assert "MIHOMO_BIN" not in transaction and "mihomo.bin" not in transaction
+          assert "/etc/systemd/system/mihomo.service" not in transaction and "mihomo-active" not in transaction
+          # Controller-local Mihomo management is removed; Agent-side management remains.
+          router = Path("server/internal/app/router.go").read_text(encoding="utf-8")
+          websocket = Path("server/internal/app/agent_websocket.go").read_text(encoding="utf-8")
+          config = Path("server/internal/app/config.go").read_text(encoding="utf-8")
+          compose = Path("server/docker-compose.yml").read_text(encoding="utf-8")
+          assert "handleMihomoStatus" not in handlers
+          assert "handleMonitorTraffic" not in handlers
+          assert "handleUpdateMihomo" not in handlers
+          assert "MihomoAPI" not in config and "MihomoSecret" not in config
+          assert "mihomoUpdateTask" not in router
+          assert "mihomo.status.get" not in websocket
+          assert "mihomo.update.start" not in websocket
+          assert "agent.mihomo.update-info" in websocket
+          assert "agent.mihomo.update" in websocket
+          assert "handleAgentMihomoUpdateInfo" in router
+          assert "handleQueueMihomoUpdate" in router
+          assert "MIHOMO_API" not in compose and "MIHOMO_SECRET" not in compose
+          assert "\n  mihomo:\n" not in compose
           assert 'pg_dump --host=127.0.0.1' in installer
           assert '"$BACKUP/s5m.dump"' in installer
           assert 'pg_restore --list "$BACKUP/s5m.dump"' in installer
-          assert '"$BACKUP/mihomo-config.md5"' in installer
           assert 'rollback_install "Go 依赖下载失败"' in installer
           assert 'rollback_install "Go 单元测试失败"' in installer
           assert 'rollback_install "S5M-Server 编译失败"' in installer
@@ -303,15 +279,10 @@ jobs:
           assert "S5M_DATABASE_URL=" in preflight
           assert "S5M_DATABASE_ADMIN_URL=" in preflight
           assert "acl)" in preflight
-          assert 'allow-lan: false' in installer
-          assert 'systemctl enable mihomo' in installer
           assert 'systemctl enable "$UNIT"' in installer
-          assert '"$BACKUP/mihomo-active"' in installer
           assert '"$BACKUP/server-active"' in installer
-          assert '_rollback_systemctl "恢复 Mihomo 运行状态" restart mihomo' in transaction
           assert '_rollback_systemctl "恢复旧版 S5M-Server 运行状态" start "$UNIT"' in transaction
           assert 'if [[ -f "$BACKUP/server-service-absent" ]]; then' in transaction
-          assert 'if [[ -f "$BACKUP/mihomo-service-absent" ]]; then' in transaction
           assert 'trap on_install_error ERR' in installer
           assert "trap 'on_install_signal INT 130' INT" in installer
           assert "trap 'on_install_signal TERM 143' TERM" in installer
@@ -322,38 +293,17 @@ jobs:
           assert 'ROLLBACK_READY=0' in installer
           assert 'trap - ERR' in installer
 
-          # Mihomo release parsing/download is isolated from Bash nounset state.
-          assert 'local arch="" candidate=""' in installer
-          assert 'scripts/lib/mihomo-release.py' in installer
-          assert '--metadata "$release_json_file"' in installer
-          assert '--output "$candidate"' in installer
-          assert 'release_tag' not in installer
-          assert 'asset_sha256' not in installer
-          assert 'read -r release_tag' not in installer
           # Installer scratch files and backup directories must not use predictable paths.
           assert 'INSTALL_TMP_DIR="$(mktemp -d /tmp/s5m-server-install.XXXXXX)"' in installer
           assert 'BACKUP="$(mktemp -d "/var/backups/s5m-server-install-${STAMP}.XXXXXX")"' in installer
           assert 'if [[ -e /root/S5M-Server-credentials.txt ]]; then cp -a /root/S5M-Server-credentials.txt' in installer
           assert 'cp -a "$BACKUP/S5M-Server-credentials.txt" /root/S5M-Server-credentials.txt' in installer
-          # The Mihomo function is defined in 10-mihomo.sh, but invoked only
-          # from 30-runtime.sh after 20-transaction.sh has armed rollback.
-          # Verify phase order plus the invocation site, not the definition's
-          # textual position in the concatenated source.
-          assert expected_phases.index("20-transaction.sh") < expected_phases.index("30-runtime.sh")
-          assert "ensure_mihomo" in Path("scripts/server-installer/10-mihomo.sh").read_text(encoding="utf-8")
-          assert "ensure_mihomo" in runtime
           assert installer.index('ROLLBACK_READY=1') < installer.index('chown -R s5m-server:s5m-server "$DB_DIR"')
           assert 'iproute2 util-linux acl)' in installer
           assert 'server-health.json' in installer
           assert '"status"[[:space:]]*:[[:space:]]*"ok"' in installer
           print("Native S5M-Server installer and rollback contract verified.")
           PY
-      - name: Test protected Mihomo installer lock
-        run: python3 scripts/tests/test_mihomo_update_lock.py
-
-      - name: Test interrupted Mihomo update recovery
-        run: bash scripts/tests/mihomo-update-recovery.sh
-
       - name: Verify Compose image reference overrides
         run: bash scripts/tests/compose-image-overrides.sh
 
@@ -383,18 +333,24 @@ jobs:
         run: bash scripts/tests/server-installer-admin-credentials.sh
 
       - name: Run ShellCheck errors
-        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/recover-mihomo-update.sh scripts/tests/mihomo-update-recovery.sh
+        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh
 
       - name: Verify immutable GitHub Action references
         run: bash scripts/tests/verify-workflow-action-pins.sh
       - name: Verify manual S5M-Server image build and publish contract
         run: python3 scripts/tests/s5m-server-image-workflow-contract.py
+      - name: Verify manual S5M-Agent image build and publish contract
+        run: python3 scripts/tests/s5m-agent-image-workflow-contract.py
+      - name: Verify canonical Agent deployment scripts
+        run: bash scripts/tests/agent-deploy-canonical-ownership.sh
       - name: Verify immutable S5M-Server source release contract
         run: python3 scripts/tests/server-source-release-contract.py
       - name: Test server installer data directory metadata rollback
         run: sudo bash scripts/tests/server-installer-db-metadata.sh
       - name: Test pre-snapshot installer resource rollback
         run: python3 scripts/tests/server-installer-pre-snapshot-rollback.py
+      - name: Test legacy environment ordering and PostgreSQL credential preservation
+        run: python3 scripts/tests/server-installer-postgres-credentials.py
       - name: Test Certbot lineage and TLS asset rollback
         run: python3 scripts/tests/server-installer-certbot-rollback.py
       - name: Test installer rollback failure aggregation
@@ -468,3 +424,70 @@ jobs:
         run: |
           env -u S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE \
             bash scripts/lib/run-postgres-tests.sh "$GITHUB_WORKSPACE/server" 1 1 50
+
+  validate-agent-runtime:
+    name: Validate S5M-Agent runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: agent/go.mod
+          cache: true
+          cache-dependency-path: agent/go.sum
+      - name: Validate Agent shell entrypoints
+        run: |
+          sh -n agent/healthcheck.sh
+          sh -n agent/healthcheck-routeros.sh
+          sh -n agent/tests/mihomo-init-safety.sh
+          sh -n agent/routeros/tests/persistent-volume-init.sh
+      - name: Validate Mihomo initialization safety
+        run: sh agent/tests/mihomo-init-safety.sh
+      - name: Assert Agent has no SmartDNS command or telemetry entrypoint
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path("agent/main.go").read_text(encoding="utf-8")
+          tests = Path("agent/main_test.go").read_text(encoding="utf-8")
+          assert 'case "read_smartdns_config":' not in source
+          assert 'case "configure_smartdns":' not in source
+          assert 'case "set_smartdns_enabled":' not in source
+          assert "collectSmartDNSStatus(status)" not in source
+          assert "PROCESS-NAME,smartdns" not in source
+          assert "smartdns_config_sha256" not in source
+          assert "smartdns_sha256" not in source
+          assert "smartdns_yaml" not in source
+          assert "smartdns_applied_sha256" not in source
+          assert "IngressContract" not in source
+          assert "TestDecodeAgentWSJSONStrictRejectsRemovedSmartDNSCommandPayload" in tests
+          lifecycle = Path("agent/runtime_lifecycle.go").read_text(encoding="utf-8")
+          transaction = Path("agent/config_transaction.go").read_text(encoding="utf-8")
+          recovery = Path("agent/config_transaction_recovery.go").read_text(encoding="utf-8")
+          isolation = Path("agent/authorization_revocation_isolation_v2.go").read_text(encoding="utf-8")
+          network = Path("agent/authorization_revocation_network_v2.go").read_text(encoding="utf-8")
+          for retired in ("agentSupportsSmartDNS", "smartDNSFeatureSupported", "smartDNSConfigPath", "smartDNSServiceStart"):
+              assert retired not in lifecycle + transaction + isolation + network
+          for path in ("agent/smartdns_runtime.go", "agent/smartdns_ingress_attestation.go",
+                       "agent/smartdns_ingress_observation.go", "agent/smartdns_per_client_ingress_validation.go",
+                       "agent/default-config-no-smartdns.yaml", "agent/healthcheck-no-smartdns.sh"):
+              assert not Path(path).exists(), f"retired Agent runtime file remains: {path}"
+          assert "smartdns" in recovery  # legacy journal reader only; old volume state is ignored safely
+          compatibility_files = {"legacy_mihomo_migration.go", "config_transaction_recovery.go", "runtime_lifecycle.go"}
+          for path in Path("agent").glob("*.go"):
+              if path.name.endswith("_test.go") or path.name in compatibility_files:
+                  continue
+              assert "smartdns" not in path.read_text(encoding="utf-8").lower(), f"SmartDNS runtime reference remains in {path}"
+          assert not list(Path("agent").glob("smartdns_*.go"))
+          assert "15-legacy-mihomo-migrate" in Path("agent/Dockerfile.routeros").read_text(encoding="utf-8")
+          for path in ("agent/Dockerfile", "agent/Dockerfile.routeros", "agent/healthcheck.sh"):
+              assert "smartdns" not in Path(path).read_text(encoding="utf-8").lower()
+          PY
+
+      - name: Run Agent unit tests
+        working-directory: agent
+        env:
+          GOTOOLCHAIN: local
+        run: go test ./...

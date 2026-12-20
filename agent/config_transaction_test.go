@@ -1,0 +1,188 @@
+package main
+
+import (
+ "bytes"
+ "errors"
+ "os"
+ "path/filepath"
+ "testing"
+)
+
+func TestSnapshotFileForTransactionPreservesExactPreviousBytes(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	old := []byte("{\n  \"cidrs\": [\"198.51.100.8/32\"]\n}\n")
+	if err := os.WriteFile(path, old, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	got, existed, err := snapshotFileForTransaction(path)
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if !existed || !bytes.Equal(got, old) {
+		t.Fatalf("snapshot mismatch: existed=%v got=%q", existed, got)
+	}
+	backup, err := os.ReadFile(path + ".previous")
+	if err != nil {
+		t.Fatalf("read durable snapshot: %v", err)
+	}
+	if !bytes.Equal(backup, old) {
+		t.Fatalf("backup mismatch: got %q want %q", backup, old)
+	}
+}
+
+func TestSnapshotFileForTransactionRecordsMissingFileAndRemovesStaleBackup(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	if err := os.WriteFile(path+".previous", []byte("stale"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	got, existed, err := snapshotFileForTransaction(path)
+	if err != nil {
+		t.Fatalf("snapshot missing file: %v", err)
+	}
+	if existed || got != nil {
+		t.Fatalf("expected absent snapshot, existed=%v data=%q", existed, got)
+	}
+	if _, err := os.Lstat(path + ".previous"); !os.IsNotExist(err) {
+		t.Fatalf("stale backup must be removed, Lstat error=%v", err)
+	}
+}
+
+func TestRestoreFileSnapshotRestoresExactBytesAndRemovesFirstInstall(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	old := []byte("old state\n")
+	if err := os.WriteFile(path, []byte("candidate state"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreFileSnapshot(path, old, true); err != nil {
+		t.Fatalf("restore old state: %v", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, old) {
+		t.Fatalf("restored bytes differ: got %q want %q", got, old)
+	}
+	if err := restoreFileSnapshot(path, nil, false); err != nil {
+		t.Fatalf("restore first-install absence: %v", err)
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatalf("first-install rollback must remove the file, Lstat error=%v", err)
+	}
+}
+
+func TestRemoveTransactionBackupDeletesSidecar(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	if err := os.WriteFile(path+".previous", []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeTransactionBackup(path); err != nil {
+		t.Fatalf("remove transaction backup: %v", err)
+	}
+	if _, err := os.Lstat(path + ".previous"); !os.IsNotExist(err) {
+		t.Fatalf("transaction backup should be removed, Lstat error=%v", err)
+	}
+}
+
+
+
+func setupConfigTransactionFixture(t *testing.T) string {
+ t.Helper()
+ dir := t.TempDir()
+ t.Setenv("MIHOMO_HOME",dir)
+ oldMerge,oldReload := transactionMergeMihomo,transactionReloadMihomo
+ oldWrite,oldRemove,oldSnapshot := transactionWriteControllerConfig,transactionRemoveBackup,transactionSnapshotFile
+ oldRestore,oldJournal := transactionRestoreFileSnapshot,transactionWriteRecoveryRecord
+ t.Cleanup(func(){
+  transactionMergeMihomo,transactionReloadMihomo=oldMerge,oldReload
+  transactionWriteControllerConfig,transactionRemoveBackup,transactionSnapshotFile=oldWrite,oldRemove,oldSnapshot
+  transactionRestoreFileSnapshot,transactionWriteRecoveryRecord=oldRestore,oldJournal
+ })
+ for name,data := range map[string][]byte{
+  "config.yaml":[]byte("old-mihomo"),
+  "controller-route-cidrs.json":[]byte("[\"192.0.2.10/32\"]"),
+  "controller-config.yaml":[]byte("old-controller-hash"),
+ } {
+  if err:=os.WriteFile(filepath.Join(dir,name),data,0600);err!=nil {t.Fatal(err)}
+ }
+ return dir
+}
+
+func setSuccessfulMihomoTransactionSeams(t *testing.T) {
+ t.Helper()
+ transactionMergeMihomo=func(data []byte,_ string)(bool,error){
+  if err:=atomicWriteFile(mihomoConfigPath(),data,0600);err!=nil{return false,err}
+  if err:=atomicWriteFile(managedRouteCIDRsPath(),[]byte("[\"198.51.100.44/32\"]"),0600);err!=nil{return false,err}
+  return true,nil
+ }
+ transactionReloadMihomo=func()error{return nil}
+ transactionWriteControllerConfig=func(data []byte)error{return atomicWriteFile(controllerConfigPath(),data,0600)}
+}
+
+func TestConfigTransactionCommitsMihomoRoutesAndControllerHash(t *testing.T) {
+ dir:=setupConfigTransactionFixture(t)
+ setSuccessfulMihomoTransactionSeams(t)
+ payload:=[]byte("controller-payload")
+ if err:=applyAgentConfigTransactionWithControllerPayload([]byte("candidate-mihomo"),"https://master.example",payload);err!=nil{t.Fatal(err)}
+ for name,want:=range map[string]string{
+  "config.yaml":"candidate-mihomo",
+  "controller-route-cidrs.json":"[\"198.51.100.44/32\"]",
+  "controller-config.yaml":string(payload),
+ }{
+  got,err:=os.ReadFile(filepath.Join(dir,name));if err!=nil||string(got)!=want{t.Fatalf("%s=%q err=%v want=%q",name,got,err,want)}
+  if _,err:=os.Lstat(filepath.Join(dir,name)+".previous");!os.IsNotExist(err){t.Fatalf("%s backup remains: %v",name,err)}
+ }
+ if _,err:=os.Lstat(configTransactionRecoveryPath());!os.IsNotExist(err){t.Fatalf("committed journal remains: %v",err)}
+}
+
+func TestConfigTransactionRollsBackMihomoRoutesAndHashOnReloadFailure(t *testing.T) {
+ dir:=setupConfigTransactionFixture(t)
+ setSuccessfulMihomoTransactionSeams(t)
+ reloads:=0
+ transactionReloadMihomo=func()error{reloads++;if reloads==1{return errors.New("candidate reload failed")};return nil}
+ err:=applyAgentConfigTransaction([]byte("candidate-mihomo"),"")
+ if err==nil||configTransactionRollbackState(err)!="succeeded"{t.Fatalf("expected successful rollback receipt, got %v",err)}
+ for name,want:=range map[string]string{
+  "config.yaml":"old-mihomo",
+  "controller-route-cidrs.json":"[\"192.0.2.10/32\"]",
+  "controller-config.yaml":"old-controller-hash",
+ }{
+  got,readErr:=os.ReadFile(filepath.Join(dir,name));if readErr!=nil||string(got)!=want{t.Fatalf("%s not restored: %q err=%v",name,got,readErr)}
+ }
+ if _,statErr:=os.Lstat(configTransactionRecoveryPath());!os.IsNotExist(statErr){t.Fatalf("successful rollback journal remains: %v",statErr)}
+}
+
+func TestConfigTransactionRetainsJournalWhenRollbackReloadFails(t *testing.T) {
+ setupConfigTransactionFixture(t)
+ setSuccessfulMihomoTransactionSeams(t)
+ transactionReloadMihomo=func()error{return errors.New("reload unavailable")}
+ err:=applyAgentConfigTransaction([]byte("candidate-mihomo"),"")
+ if err==nil||configTransactionRollbackState(err)!="failed"{t.Fatalf("expected failed rollback receipt, got %v",err)}
+ if _,statErr:=os.Stat(configTransactionRecoveryPath());statErr!=nil{t.Fatalf("failed rollback must retain journal: %v",statErr)}
+}
+
+func TestConfigTransactionDoesNotMutateBeforeJournalIsDurable(t *testing.T) {
+ dir:=setupConfigTransactionFixture(t)
+ setSuccessfulMihomoTransactionSeams(t)
+ journalErr:=errors.New("journal fsync failed")
+ transactionWriteRecoveryRecord=func(configTransactionRecoveryRecord)error{return journalErr}
+ mergeCalls:=0
+ transactionMergeMihomo=func([]byte,string)(bool,error){mergeCalls++;return true,nil}
+ err:=applyAgentConfigTransaction([]byte("candidate"),"")
+ if !errors.Is(err,journalErr){t.Fatalf("expected journal failure, got %v",err)}
+ if mergeCalls!=0{t.Fatalf("Mihomo mutated before journal durability: %d",mergeCalls)}
+ got,readErr:=os.ReadFile(filepath.Join(dir,"config.yaml"))
+ if readErr!=nil||string(got)!="old-mihomo"{t.Fatalf("config changed before journal: %q %v",got,readErr)}
+}
+
+func TestConfigTransactionRollbackStateReportsOnlyObservedOutcomes(t *testing.T) {
+ if got:=configTransactionRollbackState(errors.New("unclassified"));got!="not_reported"{t.Fatalf("got %q",got)}
+ if got:=configTransactionRollbackState(&configTransactionRollbackError{cause:errors.New("failed"),state:"succeeded"});got!="succeeded"{t.Fatalf("got %q",got)}
+ if got:=configTransactionRollbackState(&configTransactionRollbackError{cause:errors.New("failed"),state:"failed"});got!="failed"{t.Fatalf("got %q",got)}
+}

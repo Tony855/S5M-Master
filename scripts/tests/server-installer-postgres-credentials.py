@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Regression contract for read-only PostgreSQL preflight and credential safety."""
+from pathlib import Path
+
+preflight = Path("scripts/server-installer/00-preflight.sh").read_text(encoding="utf-8")
+transaction = Path("scripts/server-installer/20-transaction.sh").read_text(encoding="utf-8")
+
+legacy_copy = preflight.index('install -D -o root -g root -m 0600 "$OLD_ENV_FILE" "$ENV_FILE"')
+first_pg_inspection = preflight.index('runuser -u postgres -- psql -p "$PG_PORT" -tAc')
+assert legacy_copy < first_pg_inspection, "legacy environment must be copied before PostgreSQL inspection"
+
+# Preflight may inspect but must not create roles/databases or change ownership/membership.
+assert "CREATE ROLE" not in preflight
+assert "CREATE DATABASE" not in preflight
+assert "ALTER DATABASE" not in preflight
+assert "GRANT " not in preflight
+assert "ALTER ROLE" not in preflight
+assert "ADMIN_HAS_APP_MEMBERSHIP" in preflight
+assert "凭据与现有 PostgreSQL 角色不匹配" in preflight
+assert "未修改角色密码" in preflight
+
+armed = transaction.index("ROLLBACK_READY=1")
+app_create = transaction.index("CREATE ROLE %I LOGIN")
+admin_create = transaction.index("CREATE ROLE %I LOGIN", app_create + 1)
+db_create = transaction.index("CREATE DATABASE %I OWNER %I")
+assert armed < app_create < admin_create < db_create, "PostgreSQL writes must follow rollback arming"
+assert transaction.index(': > "$BACKUP/app-role-created"') > app_create
+assert transaction.index(': > "$BACKUP/maintenance-role-created"') > admin_create
+assert transaction.index(': > "$BACKUP/database-created"') > db_create
+assert ': > "$BACKUP/app-role-membership-granted"' in transaction
+
+rollback = transaction[transaction.index("rollback_install() {"):transaction.index("on_install_error() {")]
+db_drop = rollback.index('DROP DATABASE IF EXISTS')
+revoke = rollback.index('REVOKE \\"$DATABASE_USER\\" FROM \\"$DATABASE_ADMIN_USER\\"')
+maintenance_drop = rollback.index('DROP ROLE IF EXISTS \\"$DATABASE_ADMIN_USER\\"')
+app_drop = rollback.index('DROP ROLE IF EXISTS \\"$DATABASE_USER\\"')
+assert db_drop < revoke < maintenance_drop < app_drop, "rollback order must be database, membership, then roles"
+assert '[[ -f "$BACKUP/maintenance-role-created" ]]' in rollback
+assert '[[ -f "$BACKUP/app-role-created" ]]' in rollback
+assert '[[ -f "$BACKUP/app-role-membership-granted" && ! -f "$BACKUP/maintenance-role-created" ]]' in rollback
+
+print("PostgreSQL preflight immutability and transactional resource rollback verified.")

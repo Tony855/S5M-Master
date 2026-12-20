@@ -2,7 +2,7 @@
 
 Status: normative contract proposal for the coordinated Master/Agent implementation.
 Owner: `Tony855/S5M-Master` control plane.
-Agent implementation owner: `Tony855/S5M-Agent-SmartDNS`.
+Agent implementation owner: `Tony855/S5M-Master/agent`.
 This document is the single protocol source of truth. The Agent repository must link to it rather than maintain a second normative copy.
 
 ## 1. Responsibility boundary
@@ -79,7 +79,7 @@ Master marks the one-time authorization consumed only after an authenticated Age
 
 Process absence alone is insufficient. Evidence must be runtime-capability aware and include successful checks for:
 
-- Mihomo and SmartDNS process identity (including command line);
+- Mihomo process identity (including command line);
 - owned listening sockets/ports and listeners bound to wildcard addresses;
 - TUN interfaces and associated routes;
 - DNS interception / redirect rules;
@@ -87,9 +87,9 @@ Process absence alone is insufficient. Evidence must be runtime-capability aware
 - nftables and iptables rules/chains affecting forwarding or redirection;
 - residual forwarding paths and service supervisor restart state.
 
-The probe set must be explicit for SmartDNS, No-SmartDNS and RouterOS. A capability not present in an image is reported as `not_applicable` with the detected capability manifest; a failed or uninspectable required probe is not isolated. Evidence includes probe name, result, capability, timestamp and bounded diagnostic code, but no secrets.
+The supported Agent runtime is Mihomo-only, with a separate RouterOS target. A failed or uninspectable required Mihomo probe is not isolated. Evidence includes probe name, result, target platform, timestamp and bounded diagnostic code, but no secrets.
 
-The currently implemented protocol-v2 evidence proves that the Mihomo/SmartDNS services and processes have stopped, records the Agent-container network namespace scope, verifies absence of the configured Mihomo TUN interface and its IPv4/IPv6 routes, and checks that every listener port declared by the active Mihomo and SmartDNS configurations is absent from the Agent namespace's TCP/UDP listening sockets. The configured port list is canonical (sorted, unique, bounded) and included in the evidence digest; an unavailable socket probe fails closed. This still does **not** prove DNS redirect/interception rules, policy-routing rules, nftables/iptables state, residual forwarding paths, or host-owned ingress resources. Mihomo `auto-redirect` remains rejected fail-closed because its firewall state is not yet inspected. Therefore this evidence subset does not satisfy the full Phase 3 isolation acceptance gate; additional capability-aware probes and tests remain required.
+The currently implemented protocol-v2 evidence proves that the Mihomo service and process have stopped, records the Agent-container network namespace scope, verifies absence of the configured Mihomo TUN interface and its IPv4/IPv6 routes, and checks that every listener port declared by the active Mihomo configuration is absent from the Agent namespace's TCP/UDP listening sockets. The configured port list is canonical (sorted, unique, bounded) and included in the evidence digest; an unavailable socket probe fails closed. This still does **not** prove DNS redirect/interception rules, policy-routing rules, nftables/iptables state, residual forwarding paths, or host-owned ingress resources. Mihomo `auto-redirect` remains rejected fail-closed because its firewall state is not yet inspected. This evidence subset does not satisfy the full Phase 3 isolation acceptance gate; additional Mihomo and host-owned network probes remain separate acceptance work.
 
 ## 7. Lease, retry and replay rules
 
@@ -113,7 +113,7 @@ Run against exact paired Master and Agent commit SHAs and PostgreSQL 17:
 5. Apply/Revoke races in both commit orders under concurrency pressure;
 6. stale Apply rejection and exact one-time Fence-clear authorization;
 7. clear authorization replay, expiry, tuple mismatch and crash injection at every durable-write boundary;
-8. process, listener, TUN, DNS, policy-route and firewall isolation on SmartDNS, No-SmartDNS and RouterOS;
+8. process, listener, TUN, DNS, policy-route and firewall isolation on Mihomo and RouterOS;
 9. PostgreSQL 17 interrupted migration retry and documented forward-recovery/backup-restore path;
 10. mixed-version compatibility fixtures and explicit fail-closed behavior for unsupported protocol versions.
 

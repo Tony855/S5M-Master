@@ -1,0 +1,40 @@
+#!/command/with-contenv sh
+set -eu
+
+MIHOMO_HOME="${MIHOMO_HOME:-/data}"
+MIHOMO_PID=
+
+stop_mihomo() {
+  if [ -n "$MIHOMO_PID" ]; then
+    kill -TERM "$MIHOMO_PID" 2>/dev/null || true
+    wait "$MIHOMO_PID" 2>/dev/null || true
+    MIHOMO_PID=
+  fi
+}
+
+terminate() { stop_mihomo; exit 0; }
+trap terminate TERM INT
+
+start_mihomo() {
+  "${MIHOMO_HOME}/bin/mihomo" -d "$MIHOMO_HOME" -f "$MIHOMO_HOME/config.yaml" &
+  MIHOMO_PID=$!
+}
+
+# The RouterOS data plane is supervised independently of the Agent control
+# channel so a durable Fence or Locked lifecycle state can stop Mihomo live.
+while :; do
+  if ! /app/s5m-agent --validate-data-plane-before-service; then
+    stop_mihomo
+    sleep 2
+    continue
+  fi
+
+  if [ -z "$MIHOMO_PID" ]; then
+    start_mihomo
+  fi
+
+  if ! kill -0 "$MIHOMO_PID" 2>/dev/null; then
+    if wait "$MIHOMO_PID"; then exit 0; else status=$?; exit "$status"; fi
+  fi
+  sleep 2
+done

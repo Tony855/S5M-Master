@@ -1271,19 +1271,12 @@ html, body, #app {
 /* System operations: accessible diagnostics, backup actions, and compact status cards. */
 .system-log-viewer{max-width:100%;min-width:0;overscroll-behavior:contain;tab-size:2}
 .system-log-viewer:focus-visible{outline:3px solid rgba(53,109,243,.6);outline-offset:2px}
-.backup-actions,.main-mihomo-actions{min-width:0;align-items:stretch}
+.backup-actions{min-width:0;align-items:stretch}
 .backup-actions>.el-button,.backup-actions>label.el-button,
-.main-mihomo-actions>.el-button{min-width:0}
-.main-mihomo-status-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}
-.main-mihomo-status-grid .setting-item{min-width:0;overflow-wrap:anywhere}
-.main-mihomo-status-grid .setting-item strong{overflow-wrap:anywhere;word-break:break-word}
 @media(max-width:600px){
   .system-log-viewer{max-height:45dvh!important;min-height:160px!important;padding:11px!important;font-size:11px!important}
   .backup-actions{display:grid!important;grid-template-columns:minmax(0,1fr);gap:9px!important}
   .backup-actions>.el-button,.backup-actions>label.el-button{width:100%;min-height:42px;display:flex;align-items:center;justify-content:center}
-  .main-mihomo-status-grid{grid-template-columns:minmax(0,1fr)}
-  .main-mihomo-actions{display:grid!important;grid-template-columns:minmax(0,1fr);gap:9px!important}
-  .main-mihomo-actions>.el-button{width:100%;min-height:42px}
 }
 
 

@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# 现在已有可用快照和 ERR 回滚；可安全修改现有数据目录及安装 Mihomo。
+# 现在已有可用快照和 ERR 回滚；可安全配置 S5M-Server 运行环境。
 install -d -o s5m-server -g s5m-server -m 0750 "$DB_DIR" "$DB_DIR/backups"
 chown -R s5m-server:s5m-server "$DB_DIR"
 chmod -R go-rwx "$DB_DIR"
 install -d -m 0755 /opt/S5M-Server
-ensure_mihomo
 
 # 迁移旧路径 env 文件
 if [[ -f "$OLD_ENV_FILE" && ! -f "$ENV_FILE" ]]; then mv "$OLD_ENV_FILE" "$ENV_FILE"
@@ -26,8 +25,6 @@ S5M_DATABASE_ADMIN_URL=$S5M_DATABASE_ADMIN_URL
 S5M_BACKUP=$DB_DIR/backups
 S5M_ADMIN_USER=admin
 S5M_JWT_SECRET=$(openssl rand -hex 32)
-MIHOMO_API=http://127.0.0.1:8088
-MIHOMO_SECRET=$(openssl rand -hex 24)
 ENVEOF
   chmod 0600 "$ENV_FILE"
 fi
@@ -68,105 +65,7 @@ chmod 0600 "$ENV_FILE"
 source "$ROOT/scripts/lib/admin-credentials.sh"
 ensure_admin_credentials "$ENV_FILE" "/root/S5M-Server-credentials.txt"
 
-# 保留旧 config 里的 secret / external-controller，避免升级破坏 API
-EXISTING_MIHOMO_SECRET=""
-EXISTING_MIHOMO_CONTROLLER=""
-if [[ -s "$DB_DIR/config.yaml" ]]; then
-  EXISTING_MIHOMO_SECRET="$(sed -nE 's/^secret:[[:space:]]*["'\''"]?([^"'\''"[:space:]]+)["'\''"]?[[:space:]]*$/\1/p' "$DB_DIR/config.yaml" | head -n1)"
-  EXISTING_MIHOMO_CONTROLLER="$(sed -nE 's/^external-controller:[[:space:]]*["'\''"]?([^"'\''"[:space:]]+)["'\''"]?[[:space:]]*$/\1/p' "$DB_DIR/config.yaml" | head -n1)"
-fi
-if ! grep -qE '^MIHOMO_API=' "$ENV_FILE"; then
-  if [[ -n "$EXISTING_MIHOMO_CONTROLLER" ]]; then
-    case "$EXISTING_MIHOMO_CONTROLLER" in
-      http://*|https://*) API_DEFAULT="$EXISTING_MIHOMO_CONTROLLER" ;;
-      *) API_DEFAULT="http://$EXISTING_MIHOMO_CONTROLLER" ;;
-    esac
-  else
-    API_DEFAULT="http://127.0.0.1:8088"
-  fi
-  printf '\nMIHOMO_API=%s\n' "$API_DEFAULT" >> "$ENV_FILE"
-fi
-if ! grep -qE '^MIHOMO_SECRET=' "$ENV_FILE"; then
-  if [[ -n "$EXISTING_MIHOMO_SECRET" ]]; then
-    SECRET_DEFAULT="$EXISTING_MIHOMO_SECRET"
-  else
-    SECRET_DEFAULT="$(openssl rand -hex 24)"
-  fi
-  printf '\nMIHOMO_SECRET=%s\n' "$SECRET_DEFAULT" >> "$ENV_FILE"
-fi
-chmod 0600 "$ENV_FILE"
-MIHOMO_API_URL="$(awk -F= '/^MIHOMO_API=/ { sub(/^[^=]*=/, ""); value=$0 } END { print value }' "$ENV_FILE")"
-MIHOMO_PORT="$(printf '%s' "$MIHOMO_API_URL" | sed -nE 's#^https?://[^/:]+:([0-9]+)(/.*)?$#\1#p')"
-MIHOMO_PORT="${MIHOMO_PORT:-8088}"
-MIHOMO_SECRET_VALUE="$(awk -F= '/^MIHOMO_SECRET=/ { sub(/^[^=]*=/, ""); value=$0 } END { print value }' "$ENV_FILE")"
-
-# [修复 P0-1] 默认 mixed-port 改为 7890，避免与 S5M 的 127.0.0.1:8080 冲突
-if [[ ! -s "$DB_DIR/config.yaml" ]]; then
-  cat > "$DB_DIR/config.yaml" <<MIHOMO_CONFIG_EOF
-mode: rule
-mixed-port: 7890
-log-level: info
-allow-lan: true
-find-process-mode: "off"
-proxies: []
-rules:
-  - MATCH,DIRECT
-MIHOMO_CONFIG_EOF
-fi
-
-# Mihomo 的 mixed-port 仅供主控本机使用；禁止作为 LAN/公网代理入口。
-if grep -qE '^allow-lan[[:space:]]*:' "$DB_DIR/config.yaml"; then
-  sed -i -E 's/^allow-lan[[:space:]]*:.*/allow-lan: false/' "$DB_DIR/config.yaml"
-else
-  printf '\nallow-lan: false\n' >> "$DB_DIR/config.yaml"
-fi
-
-# 给旧 config 补 external-controller / secret，绑定到回环地址
-if ! grep -qE '^external-controller[[:space:]]*:' "$DB_DIR/config.yaml"; then
-  printf '\nexternal-controller: "127.0.0.1:%s"\n' "$MIHOMO_PORT" >> "$DB_DIR/config.yaml"
-fi
-if ! grep -qE '^secret[[:space:]]*:' "$DB_DIR/config.yaml"; then
-  printf 'secret: "%s"\n' "$MIHOMO_SECRET_VALUE" >> "$DB_DIR/config.yaml"
-fi
-
-# config.yaml 权限收紧
-chown s5m-server:s5m-server "$DB_DIR/config.yaml"
-chmod 0600 "$DB_DIR/config.yaml"
-
-# 安装崩溃恢复钩子：更新进程异常退出后，在 Mihomo 启动前恢复并验证上一个已知版本。
-install -o root -g root -m 0755 "$ROOT/scripts/recover-mihomo-update.sh" /opt/S5M-Server/recover-mihomo-update.sh
-
-# 写入 mihomo.service
-cat > /etc/systemd/system/mihomo.service <<MIHOMO_SERVICE_EOF
-[Unit]
-Description=Mihomo Proxy Core (S5M main controller)
-After=network-online.target
-Wants=network-online.target
-# Do not gate ExecStartPre recovery on the binary existing: recovery must be able to restore a missing binary.
-ConditionPathExists=$DB_DIR/config.yaml
-
-[Service]
-Type=simple
-User=root
-Group=root
-ExecStartPre=/opt/S5M-Server/recover-mihomo-update.sh
-ExecStart=$MIHOMO_BIN -d $DB_DIR -f $DB_DIR/config.yaml
-Restart=on-failure
-RestartSec=3
-LimitNOFILE=1048576
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectSystem=full
-ProtectHome=true
-ReadWritePaths=$DB_DIR
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_DAC_OVERRIDE
-AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_DAC_OVERRIDE
-LockPersonality=true
-RestrictSUIDSGID=true
-
-[Install]
-WantedBy=multi-user.target
-MIHOMO_SERVICE_EOF
+# 主控只部署控制平面；现存历史配置保留，不在升级时改写。
 
 # 只在临时构建目录准备源码；/opt/S5M-Server 仅保留运行所需的主控二进制。
 # source/main.go 使用 go:embed 将 web 资源编入二进制，运行时不需要源码或前端文件。
@@ -252,28 +151,6 @@ WantedBy=multi-user.target
 SERVICEEOF
 
 systemctl daemon-reload
-systemctl enable mihomo
-# [修复 P1-4] 只有 unit 或 config 变化（或服务未运行）才重启 mihomo，避免断线
-MIHOMO_CONFIG_HASH="$(md5sum "$DB_DIR/config.yaml" 2>/dev/null | awk '{print $1}')"
-MIHOMO_HASH_FILE="/opt/S5M-Server/.mihomo-config.md5"
-MIHOMO_UNIT_CHANGED=0
-if [[ ! -f "$BACKUP/mihomo.service" ]] || ! cmp -s /etc/systemd/system/mihomo.service "$BACKUP/mihomo.service"; then
-  MIHOMO_UNIT_CHANGED=1
-fi
-if ! systemctl is-active --quiet mihomo \
-   || [[ "$MIHOMO_UNIT_CHANGED" == "1" ]] \
-   || [[ "$MIHOMO_CONFIG_HASH" != "$(cat "$MIHOMO_HASH_FILE" 2>/dev/null || true)" ]]; then
-  if ! systemctl restart mihomo; then
-    echo "❌ 主控 Mihomo 服务启动失败。请检查：journalctl -u mihomo -n 100 --no-pager" >&2
-    systemctl status mihomo --no-pager -l >&2 || true
-    rollback_install "主控 Mihomo 启动失败"
-    exit 1
-  fi
-  printf '%s\n' "$MIHOMO_CONFIG_HASH" > "$MIHOMO_HASH_FILE"
-  echo "ℹ️ 已重启主控 Mihomo（配置或服务单元有变化）。"
-else
-  echo "✅ 主控 Mihomo 配置未变化，跳过重启，保持现有代理连接。"
-fi
 systemctl enable "$UNIT"
 if ! systemctl restart "$UNIT"; then
   echo "❌ S5M-Server 服务启动失败。请检查：journalctl -u $UNIT -n 100 --no-pager" >&2

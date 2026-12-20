@@ -92,7 +92,7 @@ ADDR="$(sudo sed -n 's/^S5M_ADDR=//p' /etc/s5m-master-server.env | tail -n1)"
 PORT="${ADDR##*:}"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/health"
 sudo nginx -t
-sudo systemctl is-enabled s5m-server mihomo
+sudo systemctl is-enabled s5m-server
 ```
 
 健康接口应返回 `"status":"ok"`。启用域名 HTTPS 后再验证：
@@ -112,34 +112,42 @@ sudo systemctl status certbot.timer --no-pager
 | 安装源码 | `/root/S5M-Master` |
 | 主控二进制 | `/opt/S5M-Server/S5M-Server` |
 | 环境配置 | `/etc/s5m-master-server.env`（应为 root-only，权限 0600） |
-| 主控数据与 Mihomo 配置 | `/var/lib/s5m-master-server` |
-| systemd 服务 | `s5m-server`、`mihomo` |
+| 主控数据与数据库备份 | `/var/lib/s5m-master-server` |
+| systemd 服务 | `s5m-server` |
 
-不要在日志、截图或 issue 中暴露数据库 URL 密码、应用/维护账号凭据、JWT、管理员密码、Agent 授权 Token 或 Mihomo secret。
+不要在日志、截图或 issue 中暴露数据库 URL 密码、应用/维护账号凭据、JWT、管理员密码或 Agent 授权 Token。
 
 ## 3. Agent 节点部署（Docker）
 
-Agent 是独立执行平面；部署实现、镜像身份校验、数据目录安全、FULL_RESET 和 fail-stop 生命周期均由 **Tony855/S5M-Agent-SmartDNS** 唯一维护。本仓库只保留兼容入口，不再维护 Agent 部署逻辑或 Agent runtime 测试副本。
+Agent 是独立执行平面。Agent runtime、部署脚本、镜像身份校验和手动镜像构建工作流统一由 `Tony855/S5M-Master` 维护；`agent/` 与 `server/` 分别构建独立镜像。Server 原机安装不安装 Docker、Agent 或 Mihomo；Agent 节点容器部署需要预先安装并启动 Docker Engine。
 
-在 Agent 节点安装 Docker Engine 后，优先阅读 Agent 仓库的规范手册：
+部署脚本位于本仓库：
 
-- [Agent 安装与部署运行手册](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/docs/INSTALL_DEPLOY_RUNBOOK_CN.md)
-- [Agent 部署参数与安全约束](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/docs/AGENT-DEPLOYMENT.md)
-- [Agent 部署生命周期与 fail-stop 合同](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/s5m-agent/docs/DEPLOYMENT-LIFECYCLE.md)
+- `scripts/deploy-agent.sh`：一键部署/更新。
+- `scripts/deploy-s5m-agent.sh`：交互式管理。
+- `scripts/lib/agent-image-export.sh`：导出当前运行 Agent 镜像。
 
-为兼容旧运维命令，本仓库仍提供两个轻量入口；它们只从 Agent canonical repository 下载并执行对应脚本，不包含部署业务逻辑：
+镜像由 `.github/workflows/s5m-agent-image.yml` 手动触发，标准版与 RouterOS 版分别构建，支持 AMD64/ARM64。工作流默认只构建；只有显式选择发布才会推送 GHCR。Agent 镜像不得使用 Server 镜像标签或身份。
+
+一键部署（生产环境将 `verified-ref` 替换为已验证的完整 commit SHA 或 tag）：
 
 ```bash
-# 在线部署入口；生产环境应固定到已验证的 Agent commit SHA 或 tag
-sudo S5M_AGENT_SCRIPT_REF=<verified-agent-ref> bash -c \
-  'curl -fsSL https://raw.githubusercontent.com/Tony855/S5M-Master/main/scripts/deploy-agent.sh -o /usr/local/sbin/s5m-agent-deploy && chmod 0755 /usr/local/sbin/s5m-agent-deploy'
-sudo env S5M_AGENT_SCRIPT_REF=<verified-agent-ref> /usr/local/sbin/s5m-agent-deploy
-
-# 交互式管理入口
-sudo S5M_SCRIPT_REF=<verified-agent-ref> bash scripts/deploy-s5m-agent.sh
+sudo curl -fsSL https://raw.githubusercontent.com/Tony855/S5M-Master/verified-ref/scripts/deploy-agent.sh -o /usr/local/sbin/s5m-agent-deploy
+sudo chmod 0755 /usr/local/sbin/s5m-agent-deploy
+sudo /usr/local/sbin/s5m-agent-deploy
 ```
 
-不设置 ref 时入口默认使用 Agent 仓库 main，仅适用于开发/临时验证。生产环境必须固定完整 commit SHA 或已验证 tag。不要将 Master 的历史镜像标签、部署配置或旧版回滚说明用于当前 Agent。具体参数、数据保留和故障处理以 Agent 仓库上述规范文档为准。
+交互式管理：
+
+```bash
+sudo curl -fsSL https://raw.githubusercontent.com/Tony855/S5M-Master/verified-ref/scripts/deploy-s5m-agent.sh -o /usr/local/sbin/s5m-agent-manager
+sudo chmod 0755 /usr/local/sbin/s5m-agent-manager
+sudo S5M_SCRIPT_REF=verified-ref /usr/local/sbin/s5m-agent-manager
+```
+
+交互式管理器会从同一 `S5M-Master` ref 下载并校验镜像导出辅助库。默认配置文件为 `/root/.s5m-agent.conf`，一键部署配置为 `/etc/default/s5m-agent`，持久化数据目录为 `/opt/s5m-agent/data`。普通安装/更新保留现有数据和主控绑定；完整重装前会保留数据备份并要求显式确认。
+
+不要使用旧 SmartDNS 镜像变体或旧仓库作为 Agent 发布来源。旧版镜像名称仅用于识别并迁移已有配置，新的部署统一使用 S5M-Master Agent 镜像。
 
 ## 4. Agent 与主控绑定
 
@@ -155,7 +163,7 @@ sudo S5M_SCRIPT_REF=<verified-agent-ref> bash scripts/deploy-s5m-agent.sh
 
 ### 升级前备份
 
-- 主控：使用 PostgreSQL 原生 custom-format 备份，另行备份环境配置、主控 Mihomo 配置及证书配置。
+- 主控：使用 PostgreSQL 原生 custom-format 备份，另行备份环境配置及 HTTPS 证书配置；Mihomo 配置由各 Agent 节点独立管理。
 - Agent：按 Agent 仓库规范手册备份其持久化数据目录，并记录当前镜像 digest 和部署 ref。
 
 示例（先确认环境文件中的数据库 URL 变量名及本机 PostgreSQL 权限）：

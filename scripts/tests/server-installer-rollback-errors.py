@@ -13,18 +13,11 @@ assert '_record_rollback_error "$description"' in rollback
 for operation in (
     '清理本次新建的 S5M-Server 二进制文件',
     '清理本次新建的 S5M-Server systemd 单元',
-    '清理本次新建的 Mihomo systemd 单元',
-    '清理本次新建的 Mihomo 二进制文件',
-    '恢复 Mihomo 配置校验文件',
-    '清理本次新建的 Mihomo 配置校验文件',
     '清理本次新建的主控环境配置',
     '准备旧版环境配置目录',
     '恢复旧版环境配置',
     '清理迁移产生的旧版环境配置副本',
     '清理本次新建的主控凭据文件',
-    '清理本次新建的 config.yaml',
-    '移除待替换的 systemd-tmpfiles 配置',
-    '清理本次新建的 systemd-tmpfiles 配置',
     '清理本次新建的 PostgreSQL 数据库',
     '创建 PostgreSQL 回滚隔离数据库',
     '移除待恢复的 Certbot 资源：$target',
@@ -46,9 +39,7 @@ for operation in (
     '恢复 Certbot timer 开机启用状态',
     '恢复 Certbot timer 运行状态',
     '重新加载 systemd 单元',
-    '恢复 Mihomo 开机启用状态',
     '恢复 S5M-Server 开机启用状态',
-    '恢复 Mihomo 运行状态',
     '恢复旧版 S5M-Server 运行状态',
     '删除本次创建的 s5m-server 用户',
     '删除本次创建的 s5m-server 用户组',
@@ -58,7 +49,6 @@ assert 'ROLLBACK_ERRORS+=("$1")' in rollback
 assert '_record_rollback_error "恢复 S5M-Server 二进制文件"' in rollback
 assert '_record_rollback_error "将 PostgreSQL 备份恢复到隔离数据库"' in rollback
 assert '_record_rollback_error "恢复数据目录元数据/ACL：$DB_DIR"' in rollback
-assert '_record_rollback_error "恢复运行时锁目录元数据/ACL：/run/lock/s5m-master-server"' in rollback
 assert '_rollback_fs "恢复 Certbot 资源：$target" cp -a "$BACKUP/$name" "$target"' in rollback
 assert 'cp -a "$BACKUP/nginx-s5m-server.conf" "$NGINX_SITE" || _record_rollback_error "恢复 S5M Nginx 站点配置"' in rollback
 assert 'printf \'%s\\\\n\' "${ROLLBACK_ERRORS[@]}" > "$error_tmp"' in rollback

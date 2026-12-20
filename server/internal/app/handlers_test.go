@@ -739,40 +739,6 @@ func TestParseProxyImportContentRejectsMalformedJSON(t *testing.T) {
 	}
 }
 
-func TestWaitForMihomoAPIVersionConfirmsRunningVersion(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/version" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"version":"v1.2.3"}`))
-	}))
-	defer server.Close()
-
-	app := &App{cfg: Config{MihomoAPI: server.URL}}
-	if err := app.waitForMihomoAPIVersion("v1.2.3", time.Second); err != nil {
-		t.Fatalf("waitForMihomoAPIVersion() unexpected error: %v", err)
-	}
-}
-
-func TestWaitForMihomoAPIVersionRejectsWrongRunningVersion(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"version":"v1.2.2"}`))
-	}))
-	defer server.Close()
-
-	app := &App{cfg: Config{MihomoAPI: server.URL}}
-	err := app.waitForMihomoAPIVersion("v1.2.3", 25*time.Millisecond)
-	if err == nil {
-		t.Fatal("waitForMihomoAPIVersion() accepted a mismatched running version")
-	}
-	if !strings.Contains(err.Error(), "运行版本不匹配") {
-		t.Fatalf("error = %q, want version mismatch diagnostic", err)
-	}
-}
-
 func TestHandleGetAgentsExposesPendingAndCompletedCommandState(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "agent-command-state.db"))
 	if err != nil {
@@ -837,39 +803,6 @@ func TestHandleGetAgentsExposesPendingAndCompletedCommandState(t *testing.T) {
 	}
 }
 
-func TestRunningMihomoAPIVersionReportsControllerVersion(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/version" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"version":"v1.19.33"}`))
-	}))
-	defer server.Close()
-
-	app := &App{cfg: Config{MihomoAPI: server.URL}}
-	version, err := app.runningMihomoAPIVersion()
-	if err != nil {
-		t.Fatalf("runningMihomoAPIVersion() error = %v", err)
-	}
-	if version != "v1.19.33" {
-		t.Fatalf("running version = %q, want v1.19.33", version)
-	}
-}
-
-func TestRunningMihomoAPIVersionRejectsUnavailableController(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "controller unavailable", http.StatusServiceUnavailable)
-	}))
-	defer server.Close()
-
-	app := &App{cfg: Config{MihomoAPI: server.URL}}
-	if version, err := app.runningMihomoAPIVersion(); err == nil {
-		t.Fatalf("runningMihomoAPIVersion() = %q, nil error; want API error", version)
-	}
-}
-
 func TestDecodeLimitedRejectsTrailingJSONAndOversizedBodies(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -916,17 +849,7 @@ func TestHandleOverviewUsesDashboardRemoteAgentFieldNames(t *testing.T) {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
 
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/connections" {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"downloadTotal":0,"uploadTotal":0,"connections":[]}`))
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer upstream.Close()
-
-	app := &App{store: store, cfg: Config{MihomoAPI: upstream.URL}}
+	app := &App{store: store}
 	rec := httptest.NewRecorder()
 	app.handleOverview(rec, httptest.NewRequest(http.MethodGet, "/api/v1/monitor/overview", nil))
 	if rec.Code != http.StatusOK {
