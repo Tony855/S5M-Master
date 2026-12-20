@@ -2703,7 +2703,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 					return recordAgentConfigSyncFailure(err)
 				}
 				if configResponse.ConfigGeneration > 0 {
-					if err := acknowledgeAgentManagedPolicyFailure(configResponse.ConfigGeneration, configRequestID, configHash, ""); err != nil {
+					if err := acknowledgeAgentManagedPolicyFailure(configResponse.ConfigGeneration, configRequestID, configHash); err != nil {
 						return recordAgentConfigSyncFailure(fmt.Errorf("主控端已确认失败 Apply，但本地无法清除收据重试锁存: %w", err))
 					}
 				}
