@@ -17,7 +17,6 @@ Agent 源码与构建上下文统一位于本仓库 `agent/`；不再以
 
 ## Build/release status
 
-PR #440 的本阶段只清理运行时和验证契约，不执行镜像构建、GHCR 推送或 GitHub Release。
-Agent image publishing workflow 尚未作为本阶段验收内容启用；启用前必须先通过 Agent Go、镜像、RouterOS 和旧数据卷升级验证，并获得单独发布批准。
+Agent 镜像构建工作流已恢复为手动工作流（`.github/workflows/s5m-agent-image.yml`），支持标准版和 RouterOS 版 AMD64/ARM64 构建。`publish` 默认关闭；本次迁移及清理没有执行镜像构建、GHCR 推送或 GitHub Release。任何实际发布仍须由操作者显式启用 publish。
 
 `Tony855/S5M-Agent-SmartDNS` 保留为历史仓库，不删除、不再作为 canonical 开发或发布来源。
