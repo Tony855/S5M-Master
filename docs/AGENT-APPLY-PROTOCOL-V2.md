@@ -95,6 +95,9 @@ Master responds only after persisting the activation receipt:
 
 The Agent clears its durable activation-receipt retry latch only after validating this exact response. A lost response requires retrying the same receipt after reconnect. Receipt acknowledgement must never unlock a Locked runtime.
 
+If the exact acknowledged transaction was durably invalidated before activation (for example, because its policy inputs changed and a review gate invalidated the unresolved snapshot), Master returns `config.activated.rejected` with the exact request ID, generation, digest, `ok=false`, and `code=apply_invalidated`. The Agent accepts this only when it matches its persisted activation-receipt latch, enters Locked, and then clears that obsolete retry latch. A mismatched rejection is not accepted, and a rejection never transitions the Agent to Managed.
+
+
 ## State, failure, and recovery
 
 - **Applied**: local transaction and readiness probes succeeded.
