@@ -8,7 +8,7 @@ armed = source.index("ROLLBACK_READY=1")
 mutation = source.index('useradd --system --home-dir "$DB_DIR"')
 pg_mutation = source.index("CREATE ROLE")
 assert snapshot < armed < pg_mutation < mutation, "PostgreSQL and system resource creation must follow snapshot and rollback traps"
-assert source.index('CREATE DATABASE') > armed
+assert source.index('CREATE DATABASE %I OWNER %I') > armed
 assert source.index(': > "$BACKUP/app-role-created"') > armed
 assert source.index(': > "$BACKUP/maintenance-role-created"') > armed
 assert source.index(': > "$BACKUP/database-created"') > armed
