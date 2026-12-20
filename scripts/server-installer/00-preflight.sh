@@ -28,6 +28,25 @@ fi
 # 所有临时文件放入仅 root 可访问的私有目录，避免使用可预测的 /tmp 文件名。
 umask 077
 
+# Resolve the legacy environment file before PostgreSQL is inspected or changed.
+# Keep the source file intact until the installation transaction has snapshotted it.
+if [[ -L "$ENV_FILE" ]]; then
+  echo "❌ 主控环境文件不能是符号链接：$ENV_FILE" >&2
+  exit 1
+fi
+if [[ -L "$OLD_ENV_FILE" ]]; then
+  echo "❌ 旧版主控环境文件不能是符号链接：$OLD_ENV_FILE" >&2
+  exit 1
+fi
+if [[ ! -e "$ENV_FILE" && -f "$OLD_ENV_FILE" ]]; then
+  install -D -o root -g root -m 0600 "$OLD_ENV_FILE" "$ENV_FILE"
+  echo "ℹ️ 已在数据库预检前读取并复制旧版主控配置；原文件保留到安装事务完成。"
+fi
+if [[ -e "$ENV_FILE" && ( ! -f "$ENV_FILE" || ! -r "$ENV_FILE" ) ]]; then
+  echo "❌ 主控环境文件存在但不是可读取的普通文件：$ENV_FILE" >&2
+  exit 1
+fi
+
 # 修复旧安装遗留的 PGDG keyring 权限，必须早于任何 apt-get update。
 # curl 在 umask 077 下创建的文件默认为 0600，APT 的 _apt 用户无法读取。
 # shellcheck source=../lib/pgdg-keyring.sh
@@ -230,15 +249,24 @@ runuser -u postgres -- psql -p "$PG_PORT" --set=ON_ERROR_STOP=1 \
   --set=maintenance_password="$DB_ADMIN_PASSWORD" <<'PGSQL'
 SELECT format('CREATE ROLE %I LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'app_user', :'app_password')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'app_user') \gexec
-SELECT format('ALTER ROLE %I WITH LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'app_user', :'app_password') \gexec
 SELECT format('CREATE ROLE %I LOGIN INHERIT NOSUPERUSER CREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'maintenance_user', :'maintenance_password')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'maintenance_user') \gexec
-SELECT format('ALTER ROLE %I WITH LOGIN INHERIT NOSUPERUSER CREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'maintenance_user', :'maintenance_password') \gexec
 SELECT format('GRANT %I TO %I', :'app_user', :'maintenance_user') \gexec
 SELECT format('CREATE DATABASE %I OWNER %I', :'app_database', :'app_user')
 WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'app_database') \gexec
 SELECT format('ALTER DATABASE %I OWNER TO %I', :'app_database', :'app_user') \gexec
 PGSQL
+
+# Existing PostgreSQL role passwords are immutable during installer runs.
+# Verify both configured credentials before proceeding; never silently ALTER ROLE.
+if ! PGPASSWORD="$DB_PASSWORD" psql -X -h 127.0.0.1 -p "$PG_PORT" -U "$DATABASE_USER" -d "$DATABASE_NAME" -v ON_ERROR_STOP=1 -tAc 'SELECT 1' >/dev/null; then
+  echo "❌ s5m_master_app 凭据与现有 PostgreSQL 角色不匹配；未修改角色密码。请恢复正确的环境文件后重试。" >&2
+  exit 1
+fi
+if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql -X -h 127.0.0.1 -p "$PG_PORT" -U "$DATABASE_ADMIN_USER" -d postgres -v ON_ERROR_STOP=1 -tAc 'SELECT 1' >/dev/null; then
+  echo "❌ s5m_master_maintenance 凭据与现有 PostgreSQL 角色不匹配；未修改角色密码。请恢复正确的环境文件后重试。" >&2
+  exit 1
+fi
 
 S5M_DATABASE_PASSWORD="$DB_PASSWORD"
 S5M_DATABASE_ADMIN_PASSWORD="$DB_ADMIN_PASSWORD"
