@@ -60,6 +60,51 @@ func TestAgentRuntimeLifecycleSeparatesAppliedAckActivationAndReceipt(t *testing
  if state.ActivationReceiptPending{t.Fatal("activation receipt retry latch not cleared")}
 }
 
+func TestAgentActivationReceiptRetrySurvivesRestartWithoutUnlockingLockedRuntime(t *testing.T) {
+	t.Setenv("MIHOMO_HOME", t.TempDir())
+	if err := initializeAgentRuntimeLifecycleState(); err != nil {
+		t.Fatal(err)
+	}
+	digest := testRuntimeDigest('f')
+	if err := beginAgentManagedPolicyApply(11, "activation-restart-11", digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := markAgentManagedPolicyApplied(11, "activation-restart-11", digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := acknowledgeAgentManagedPolicy(11, "activation-restart-11", digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := activateAgentManagedPolicy(11, "activation-restart-11", digest); err != nil {
+		t.Fatal(err)
+	}
+	// Reinitialization reads the durable lifecycle file as a fresh process would.
+	if err := initializeAgentRuntimeLifecycleState(); err != nil {
+		t.Fatal(err)
+	}
+	state, err := readAgentRuntimeLifecycleState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !state.ActivationReceiptPending || state.LastActivatedRequestID != "activation-restart-11" ||
+		state.ActivatedGeneration != 11 || state.PolicySHA256 != digest {
+		t.Fatalf("activation retry receipt did not survive restart: %+v", state)
+	}
+	if err := lockAgentRuntimeLifecycle("test lock while activation receipt is pending"); err != nil {
+		t.Fatal(err)
+	}
+	if err := acknowledgeAgentManagedActivationReceipt(11, "activation-restart-11", digest); err != nil {
+		t.Fatal(err)
+	}
+	state, err = readAgentRuntimeLifecycleState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Mode != agentRuntimeLocked || state.ActivationReceiptPending {
+		t.Fatalf("activation receipt ACK must clear retry latch without unlocking runtime: %+v", state)
+	}
+}
+
 func TestAgentRuntimePendingResumesOnlyExactRequest(t *testing.T){
  t.Setenv("MIHOMO_HOME",t.TempDir())
  if err:=initializeAgentRuntimeLifecycleState();err!=nil{t.Fatal(err)}
