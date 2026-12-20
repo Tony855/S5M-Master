@@ -164,19 +164,19 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 func TestPrepareAgentApplySnapshotRejectsChangedSavedDraft(t *testing.T) {
 	app, machineCode, _ := websocketTestApp(t)
 	ctx := context.Background()
-	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\\n"); err != nil {
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\n"); err != nil {
 		t.Fatal(err)
 	}
 	revision, err := app.store.AgentAuthorizationRevision(ctx, machineCode)
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldDraftSHA := digestAgentApplyPayload("mixed-port: 7890\\n")
-	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7891\\n"); err != nil {
+	oldDraftSHA := digestAgentApplyPayload("mixed-port: 7890\n")
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7891\n"); err != nil {
 		t.Fatal(err)
 	}
 	_, err = app.store.PrepareAgentApplySnapshotWithFence(
-		ctx, machineCode, "stale-draft-apply", "mixed-port: 7890\\n", revision, oldDraftSHA,
+		ctx, machineCode, "stale-draft-apply", "mixed-port: 7890\n", revision, oldDraftSHA,
 	)
 	if err == nil || !strings.Contains(err.Error(), "草稿") {
 		t.Fatalf("changed saved draft was accepted: %v", err)
@@ -190,7 +190,7 @@ func TestPrepareAgentApplySnapshotRejectsChangedSavedDraft(t *testing.T) {
 func TestPolicyReviewInvalidatesPendingApplyAndAwaitingActivation(t *testing.T) {
 	app, machineCode, _ := websocketTestApp(t)
 	ctx := context.Background()
-	pending, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "review-pending-apply", "mixed-port: 7890\\n")
+	pending, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "review-pending-apply", "mixed-port: 7890\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestPolicyReviewInvalidatesPendingApplyAndAwaitingActivation(t *testing.T) 
 	if err := app.store.SetAgentPolicyReview(machineCode, ""); err != nil {
 		t.Fatal(err)
 	}
-	acknowledged, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "review-activation-apply", "mixed-port: 7891\\n")
+	acknowledged, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "review-activation-apply", "mixed-port: 7891\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestPolicyReviewInvalidatesPendingApplyAndAwaitingActivation(t *testing.T) 
 
 func TestInvalidatedPendingApplyIsReportedBeforeNewGeneration(t *testing.T) {
 	app, machineCode, token := websocketTestApp(t)
-	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\\n"); err != nil {
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\n"); err != nil {
 		t.Fatal(err)
 	}
 	oldSnapshot, err := app.createAgentApplySnapshot(context.Background(), machineCode, "admin-apply-old")
@@ -286,7 +286,7 @@ func TestInvalidatedPendingApplyIsReportedBeforeNewGeneration(t *testing.T) {
 	if err := app.store.SetAgentPolicyReview(machineCode, "routing input changed"); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7891\\n"); err != nil {
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7891\n"); err != nil {
 		t.Fatal(err)
 	}
 	if err := app.store.SetAgentPolicyReview(machineCode, ""); err != nil {
@@ -322,7 +322,7 @@ func TestPrepareAgentApplySnapshotRejectsStaleAuthorizationRevision(t *testing.T
 	if _, err := app.store.db.Exec("UPDATE agent_identities SET authorization_revision=authorization_revision+1 WHERE machine_code=?", machineCode); err != nil {
 		t.Fatal(err)
 	}
-	_, err = app.store.PrepareAgentApplySnapshotAtRevision(ctx, machineCode, "stale-revision-apply", "mixed-port: 7890\\n", revision)
+	_, err = app.store.PrepareAgentApplySnapshotAtRevision(ctx, machineCode, "stale-revision-apply", "mixed-port: 7890\n", revision)
 	if err == nil || !strings.Contains(err.Error(), "授权版本") {
 		t.Fatalf("stale authorization revision was accepted: %v", err)
 	}
@@ -334,7 +334,7 @@ func TestPrepareAgentApplySnapshotRejectsStaleAuthorizationRevision(t *testing.T
 
 func TestConcurrentExplicitApplyCreatesOnlyOneGeneration(t *testing.T) {
 	app, machineCode, _ := websocketTestApp(t)
-	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\\n"); err != nil {
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\n"); err != nil {
 		t.Fatal(err)
 	}
 	const attempts = 8
@@ -377,7 +377,7 @@ func TestConcurrentExplicitApplyCreatesOnlyOneGeneration(t *testing.T) {
 func TestActivatedReceiptCanBeRetriedAfterLostResponse(t *testing.T) {
 	app, machineCode, token := websocketTestApp(t)
 	ctx := context.Background()
-	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "activation-retry-request", "mixed-port: 7890\\n")
+	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "activation-retry-request", "mixed-port: 7890\n")
 	if err != nil {
 		t.Fatal(err)
 	}
