@@ -319,14 +319,3 @@ if ss -lntp 2>/dev/null | grep -Eq "[:.]${PORT_TO_USE}[[:space:]]"; then
         exit 1
     fi
 fi
-
-# 确保主控 Mihomo 存在；已存在的正常版本直接复用
-MIHOMO_DIR="/opt/mihomo"
-MIHOMO_BIN="$MIHOMO_DIR/mihomo"
-MIHOMO_EXISTED_BEFORE_INSTALL=0
-if [[ -e "$MIHOMO_BIN" ]]; then
-  MIHOMO_EXISTED_BEFORE_INSTALL=1
-fi
-
-# A sourced phase must finish successfully when Mihomo is absent; with set -e,
-# a bare false && assignment would terminate the entire installer here.
