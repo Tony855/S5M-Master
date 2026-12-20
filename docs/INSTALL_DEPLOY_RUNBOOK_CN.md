@@ -11,6 +11,8 @@
 - **数据库**：主控使用 PostgreSQL 17，SQLite 已废弃，不提供 SQLite 兼容或旧 SQLite 数据迁移。数据库、应用账号、维护账号和密钥必须独立于其他 S5M 项目。 本仓库安装器创建的数据库为 `s5m_master`，应用角色为 `s5m_master_app`，维护角色为 `s5m_master_maintenance`。
 - **连接方向**：Agent 主动连接主控 HTTPS 地址。Agent 容器不连接 PostgreSQL；主控不需要直接访问 Agent 的 Mihomo API。
 
+Docker Compose 是可选主控部署方式。其 HTTP 端口默认只发布到宿主机回环地址 `127.0.0.1:18081`，供同机 Nginx/反向代理访问；可通过 `S5M_SERVER_PORT` 修改端口，通过 `S5M_SERVER_BIND_IP` 显式指定绑定地址。除非确有需要并已配置防火墙，不要将绑定地址改成 `0.0.0.0`。
+
 | 端口 | 绑定原则 |
 |---|---|
 | 主控 Web/API | 默认本机服务端口；公网访问应由 HTTPS 反向代理提供 |
@@ -29,7 +31,7 @@
 
 ### PostgreSQL PGDG 软件源权限故障
 
-安装器通过 PostgreSQL 官方 PGDG 仓库安装 PostgreSQL 17，并使用独立的 `Signed-By` 公钥文件。APT 会以低权限的 `_apt` 用户读取该文件，因此 keyring 文件必须可读、父目录必须可遍历。安装器会在首次 APT 更新前修复其自己管理的 root-owned keyring 权限，并以 `0644` 安装公钥、以 `0755` 设置 keyring 目录；不会关闭签名验证，也不会使用 `trusted=yes`。
+安装器通过 PostgreSQL 官方 PGDG 仓库安装 PostgreSQL 17，并使用独立的 `Signed-By` 公钥文件。APT 会以低权限的 `_apt` 用户读取该文件，因此 keyring 文件必须可读、父目录必须可遍历。安装器会先快照 PGDG keyring、PGDG source 文件和 keyring 目录元数据，再修复其管理的 root-owned keyring 权限，并以 `0644` 安装公钥、以 `0755` 设置 keyring 目录；失败或中断时恢复原文件与目录元数据，最终健康检查成功后才保留新配置。不会关闭签名验证，也不会使用 `trusted=yes`。APT 已安装的软件包和 PostgreSQL 服务状态不属于该文件级回滚范围。
 
 如果看到 `sqv ... apt.postgresql.org.asc ... Permission denied`，先检查路径权限：
 
@@ -85,9 +87,7 @@ sudo env S5M_INSTALL_REF=vX.Y.Z S5M_DOMAIN=panel.example.com S5M_EMAIL=admin@exa
 
 ```bash
 sudo systemctl status s5m-server --no-pager -l
-sudo systemctl status mihomo --no-pager -l
 sudo journalctl -u s5m-server -n 100 --no-pager
-sudo journalctl -u mihomo -n 100 --no-pager
 ADDR="$(sudo sed -n 's/^S5M_ADDR=//p' /etc/s5m-master-server.env | tail -n1)"
 PORT="${ADDR##*:}"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/health"
@@ -112,7 +112,8 @@ sudo systemctl status certbot.timer --no-pager
 | 安装源码 | `/root/S5M-Master` |
 | 主控二进制 | `/opt/S5M-Server/S5M-Server` |
 | 环境配置 | `/etc/s5m-master-server.env`（应为 root-only，权限 0600） |
-| 主控数据与数据库备份 | `/var/lib/s5m-master-server` |
+| 主控数据 | `/var/lib/s5m-master-server` |
+| 安装失败回滚备份 | `/var/backups/s5m-server-install-*` |
 | systemd 服务 | `s5m-server` |
 
 不要在日志、截图或 issue 中暴露数据库 URL 密码、应用/维护账号凭据、JWT、管理员密码或 Agent 授权 Token。
