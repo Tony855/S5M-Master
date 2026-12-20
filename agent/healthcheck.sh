@@ -62,12 +62,6 @@ fi
 CONFIG_FILE="${MIHOMO_HOME:-/data}/config.yaml"
 [ -s "$CONFIG_FILE" ] || fail "Mihomo config is missing or empty: $CONFIG_FILE"
 pidof mihomo >/dev/null 2>&1 || fail "Mihomo process is not running"
-if command -v smartdns >/dev/null 2>&1 || pidof smartdns >/dev/null 2>&1; then
-  fail "SmartDNS must not be installed or running in this image"
-fi
-if grep -Eq '127\.0\.0\.1:(6053|6054)|\[::1\]:(6053|6054)|localhost:(6053|6054)' "$CONFIG_FILE"; then
-  fail "runtime Mihomo config still references retired SmartDNS listeners"
-fi
 
 dns_listener="$(awk '
   /^dns:[[:space:]]*$/ { in_dns=1; next }
