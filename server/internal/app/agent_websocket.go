@@ -381,6 +381,32 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 				}
 			}
 			_ = client.writeJSON(reply)
+		case "node.config.apply":
+			code := strings.TrimSpace(message.MachineCode)
+			requestID := "admin-apply-" + strings.TrimSpace(message.RequestID)
+			if !regexp.MustCompile("^[A-Za-z0-9_-]{1,64}$").MatchString(code) ||
+				strings.TrimSpace(message.RequestID) == "" || len(requestID) > 128 {
+				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "Apply 目标或请求 ID 无效"})
+				continue
+			}
+			unlockNode := a.lockAgentWSCommand(code)
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			snapshot, applyErr := a.createAgentApplySnapshot(ctx, code, requestID)
+			cancel()
+			unlockNode()
+			if applyErr != nil {
+				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": applyErr.Error()})
+				continue
+			}
+			_ = client.writeJSON(map[string]any{
+				"type": "request.result", "request_id": message.RequestID, "ok": true,
+				"data": map[string]any{
+					"machine_code": code, "request_id": snapshot.RequestID,
+					"generation": snapshot.Generation, "sha256": snapshot.SHA256,
+					"state": snapshot.State,
+					"message": "已创建不可变 Apply 快照；Agent 在线时将按此 generation 拉取并回执。",
+				},
+			})
 		case "node.config.get":
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/nodes/"+message.MachineCode+"/config", nil)
 			req.SetPathValue("code", message.MachineCode)
@@ -1224,30 +1250,153 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 }
 
 // sendAgentWSConfig returns only the configuration assigned to the authenticated machine.
+// buildAgentApplyYAML creates the exact per-Agent runtime candidate from the
+// administrator-saved draft and current authorization/runtime inputs. It never
+// persists a draft or creates an Apply generation.
+func (a *App) buildAgentApplyYAML(machineCode string) (string, error) {
+	reviewReason, err := a.store.AgentPolicyReview(machineCode)
+	if err != nil {
+		return "", err
+	}
+	if reviewReason != "" {
+		return "", fmt.Errorf("Agent %s 的策略授权或路由输入已变化，必须先由管理员复核并显式保存节点配置：%s", machineCode, reviewReason)
+	}
+	approved, err := a.store.GetNodeConfig(machineCode)
+	if err != nil {
+		return "", err
+	}
+	if approved == nil || strings.TrimSpace(approved.YAML) == "" {
+		return "", fmt.Errorf("Agent %s 尚无管理员明确保存的 Managed YAML；保持 Bootstrap Direct，拒绝创建 Apply 快照", machineCode)
+	}
+	yml, err := normalizeAgentProxyConfig(approved.YAML)
+	if err != nil {
+		return "", err
+	}
+	settings, err := a.store.GetSettings()
+	if err != nil {
+		return "", fmt.Errorf("读取 Agent 运行能力失败: %w", err)
+	}
+	runtimeStatus, err := decodeAgentRuntimeCapabilitySnapshot(settings["agent_status_"+machineCode])
+	if err != nil {
+		return "", fmt.Errorf("Agent 运行能力快照无效，拒绝创建 Apply 快照: %w", err)
+	}
+	allProxies, err := a.store.ListProxies()
+	if err != nil {
+		return "", err
+	}
+	proxyIDs, err := a.store.ListActiveProxyIDsForAgent(machineCode)
+	if err != nil {
+		return "", err
+	}
+	authorizedProxies := filterProxiesForAgent(allProxies, proxyIDs, machineCode)
+	hasProxy := false
+	for _, proxy := range authorizedProxies {
+		if proxy.Enabled {
+			hasProxy = true
+			break
+		}
+	}
+	yml, err = mihomodns.Apply(yml, hasProxy, true)
+	if err != nil {
+		return "", fmt.Errorf("应用 Mihomo 原生 DNS 策略失败: %w", err)
+	}
+	yml, err = applyAgentRuntimeCapabilities(yml, runtimeStatus)
+	if err != nil {
+		return "", err
+	}
+	return yml, nil
+}
+
+// createAgentApplySnapshot is the sole administrator-approved snapshot creation
+// path. The authorization revision is checked again under the identity lock in
+// PostgreSQL to close the candidate-generation/revocation race.
+func (a *App) createAgentApplySnapshot(ctx context.Context, machineCode, requestID string) (*AgentApplySnapshot, error) {
+	revision, err := a.store.AgentAuthorizationRevision(ctx, machineCode)
+	if err != nil {
+		return nil, err
+	}
+	yml, err := a.buildAgentApplyYAML(machineCode)
+	if err != nil {
+		return nil, err
+	}
+	return a.store.PrepareAgentApplySnapshotAtRevision(ctx, machineCode, requestID, yml, revision)
+}
+
+// sendAgentWSConfig is read-only with respect to Apply transactions. It can
+// redeliver one exact pending snapshot or report the already-active generation;
+// only the administrator Apply action may allocate a new generation.
 func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, clientHash string) error {
-	reviewReason,err:=a.store.AgentPolicyReview(machineCode);if err!=nil{return err};if reviewReason!=""{return fmt.Errorf("Agent %s 的策略授权或路由输入已变化，必须先由管理员复核并显式保存节点配置：%s",machineCode,reviewReason)}
-	approved,err:=a.store.GetNodeConfig(machineCode);if err!=nil{return err};if approved==nil||strings.TrimSpace(approved.YAML)==""{return fmt.Errorf("Agent %s 尚无管理员明确保存的 Managed YAML；保持 Bootstrap Direct，拒绝自动生成并 Apply 默认策略",machineCode)}
-	yml,err:=normalizeAgentProxyConfig(approved.YAML);if err!=nil{return err}
-	if yml!=approved.YAML{updated,e:=a.store.SaveNodeConfigIfUnchanged(machineCode,approved.YAML,yml);if e!=nil{return e};if !updated{latest,e:=a.store.GetNodeConfig(machineCode);if e!=nil{return e};if latest==nil||strings.TrimSpace(latest.YAML)==""{return fmt.Errorf("并发更新后节点配置不存在")};normalized,e:=normalizeAgentProxyConfig(latest.YAML);if e!=nil||normalized!=latest.YAML{return fmt.Errorf("节点配置在规范化期间发生并发更新；请重试同步")};yml=latest.YAML}}
-	settings,err:=a.store.GetSettings();if err!=nil{return fmt.Errorf("读取 Agent 运行能力失败: %w",err)}
-	runtimeStatus,err:=decodeAgentRuntimeCapabilitySnapshot(settings["agent_status_"+machineCode]);if err!=nil{return fmt.Errorf("Agent 运行能力快照无效，拒绝下发配置: %w",err)}
-	allProxies,err:=a.store.ListProxies();if err!=nil{return err}
-	proxyIDs,err:=a.store.ListActiveProxyIDsForAgent(machineCode);if err!=nil{return err}
-	authorizedProxies:=filterProxiesForAgent(allProxies,proxyIDs,machineCode)
-	hasProxy:=false;for _,p:=range authorizedProxies{if p.Enabled{hasProxy=true;break}}
-	yml,err=mihomodns.Apply(yml,hasProxy,true);if err!=nil{return fmt.Errorf("应用 Mihomo 原生 DNS 策略失败: %w",err)}
-	yml,err=applyAgentRuntimeCapabilities(yml,runtimeStatus);if err!=nil{return err}
-	sum:=sha256.Sum256([]byte(yml));hash:=hex.EncodeToString(sum[:])
-	if err:=a.store.UpdateSettings(map[string]string{"agent_config_requested_at_"+machineCode:strconv.FormatInt(time.Now().Unix(),10)});err!=nil{return err}
-	ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel()
-	pending,err:=a.store.PendingAgentApplySnapshot(ctx,machineCode);if err!=nil{return err}
-	if pending==nil{terminal,e:=a.store.AgentApplyTransactionByRequestID(ctx,machineCode,requestID);if e!=nil{return e};if terminal!=nil&&(terminal.State=="acknowledged"||terminal.State=="failed"){resp:=map[string]any{"type":"config.acknowledged","id":requestID,"config_generation":terminal.Generation,"ok":true,"sha256":terminal.SHA256,"applied_sha256":terminal.AppliedSHA256,"apply_state":terminal.State,"rollback_state":terminal.RollbackState,"message":terminal.Message};if terminal.State=="failed"{resp["type"]="config.failed";resp["ok"]=false};return writeAgentWSJSON(conn,machineCode,resp)}}
-	var snapshot *AgentApplySnapshot
-	if pending!=nil{if pending.RequestID!=requestID{return fmt.Errorf("Agent 存在未完成 generation=%d 的 Apply；当前 request ID 不匹配，拒绝覆盖",pending.Generation)};snapshot=pending}else{active,e:=a.store.LatestAcknowledgedAgentApplySnapshot(ctx,machineCode);if e!=nil{return e};if active!=nil&&clientHash==active.SHA256&&hash==active.SHA256{return writeAgentWSJSON(conn,machineCode,map[string]any{"type":"config.unchanged","id":requestID,"sha256":active.SHA256,"config_generation":active.Generation})};snapshot,err=a.store.PrepareAgentApplySnapshot(ctx,machineCode,requestID,yml);if err!=nil{return err}}
-	payload:=map[string]any{"type":"config.sync","id":snapshot.RequestID,"config_generation":snapshot.Generation,"sha256":snapshot.SHA256,"yaml":snapshot.YAML}
-	
-	if err:=writeAgentWSJSON(conn,machineCode,payload);err!=nil{return fmt.Errorf("发送配置失败: %w",err)}
-	fmt.Printf("agent_ws: config delivered machine_code=%q request_id=%q generation=%d bytes=%d sha256=%s\n",machineCode,requestID,snapshot.Generation,len(snapshot.YAML),snapshot.SHA256);return nil
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	reviewReason, err := a.store.AgentPolicyReview(machineCode)
+	if err != nil {
+		return err
+	}
+	if reviewReason != "" {
+		return writeAgentWSJSON(conn, machineCode, map[string]any{
+			"type": "config.not_approved", "id": requestID,
+			"code": "policy_review_required",
+			"message": "节点策略待管理员复核并保存；当前保持现有运行配置。",
+		})
+	}
+
+	pending, err := a.store.PendingAgentApplySnapshot(ctx, machineCode)
+	if err != nil {
+		return err
+	}
+	if pending != nil {
+		if pending.RequestID != requestID {
+			return writeAgentWSJSON(conn, machineCode, map[string]any{
+				"type": "config.not_approved", "id": requestID,
+				"code": "pending_apply_request_mismatch",
+				"message": "Agent 存在另一个未完成的 Apply；必须使用原 request ID 恢复，拒绝覆盖。",
+			})
+		}
+		return writeAgentWSJSON(conn, machineCode, map[string]any{
+			"type": "config.sync", "id": pending.RequestID,
+			"config_generation": pending.Generation, "sha256": pending.SHA256,
+			"yaml": pending.YAML,
+		})
+	}
+
+	terminal, err := a.store.AgentApplyTransactionByRequestID(ctx, machineCode, requestID)
+	if err != nil {
+		return err
+	}
+	if terminal != nil && (terminal.State == "acknowledged" || terminal.State == "failed") {
+		response := map[string]any{
+			"type": "config.acknowledged", "id": requestID,
+			"config_generation": terminal.Generation, "ok": true,
+			"sha256": terminal.SHA256, "applied_sha256": terminal.AppliedSHA256,
+			"apply_state": terminal.State, "rollback_state": terminal.RollbackState,
+			"message": terminal.Message,
+		}
+		if terminal.State == "failed" {
+			response["type"] = "config.failed"
+			response["ok"] = false
+		}
+		return writeAgentWSJSON(conn, machineCode, response)
+	}
+
+	active, err := a.store.LatestAcknowledgedAgentApplySnapshot(ctx, machineCode)
+	if err != nil {
+		return err
+	}
+	if active != nil && clientHash == active.SHA256 {
+		return writeAgentWSJSON(conn, machineCode, map[string]any{
+			"type": "config.unchanged", "id": requestID,
+			"sha256": active.SHA256, "config_generation": active.Generation,
+		})
+	}
+	message := "没有管理员批准的 pending Apply 快照；普通 config.request 不会创建新 generation。请在主控端节点配置页点击“应用配置”。"
+	if active == nil {
+		message = "该 Agent 尚无管理员批准的 Apply 快照；保持 Bootstrap Direct，等待管理员在主控端节点配置页点击“应用配置”。"
+	}
+	return writeAgentWSJSON(conn, machineCode, map[string]any{
+		"type": "config.not_approved", "id": requestID,
+		"code": "apply_required", "message": message,
+	})
 }
 
 // ackAgentWSApply binds the receipt to the authenticated WebSocket machine identity.
