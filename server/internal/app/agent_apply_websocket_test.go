@@ -85,6 +85,13 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 	if err!=nil||pending!=nil {
 		conn.Close();t.Fatalf("unapproved config.request created a pending transaction: pending=%+v err=%v",pending,err)
 	}
+	var generationCount int
+	if err:=app.store.db.QueryRow("SELECT COUNT(*) FROM agent_apply_transactions WHERE agent_id=(SELECT agent_id FROM agent_identities WHERE machine_code=$1)",machineCode).Scan(&generationCount);err!=nil {
+		conn.Close();t.Fatal(err)
+	}
+	if generationCount!=0 {
+		conn.Close();t.Fatalf("ordinary config.request created %d Apply generations",generationCount)
+	}
 	snapshot,err:=app.createAgentApplySnapshot(context.Background(),machineCode,"stable-pending-request")
 	if err!=nil { conn.Close();t.Fatalf("explicit Apply did not create a snapshot: %v",err) }
 	first:=request(conn,"bootstrap-config-request","")
