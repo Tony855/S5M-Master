@@ -1111,6 +1111,21 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 				err = a.ackAgentWSAuthorizationRevocationClear(machineCode, msg)
 			}
 			unlockNode()
+			if err != nil && msg.Type == "config.activated" {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				terminal, lookupErr := a.store.AgentApplyTransactionByRequestID(ctx, machineCode, msg.ID)
+				cancel()
+				if lookupErr == nil && terminal != nil && terminal.State == "failed" &&
+					terminal.Generation == msg.ConfigGeneration && terminal.SHA256 == msg.AppliedSHA256 {
+					_ = writeAgentWSJSON(conn, machineCode, map[string]any{
+						"type": "config.activated.rejected", "id": msg.ID,
+						"config_generation": msg.ConfigGeneration, "sha256": terminal.SHA256,
+						"ok": false, "code": "apply_invalidated",
+						"message": terminal.Message,
+					})
+					continue
+				}
+			}
 			if err != nil {
 				operation := "处理 Agent WebSocket 请求"
 				if msg.Type == "config.request" {
