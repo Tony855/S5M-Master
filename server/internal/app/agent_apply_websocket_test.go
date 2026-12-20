@@ -139,6 +139,7 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 	}
 
 	if err:=app.store.SaveNodeConfig(machineCode,"mixed-port: 7891\n");err!=nil{t.Fatal(err)}
+	if _,err:=app.createAgentApplySnapshot(context.Background(),machineCode,"failed-apply-request");err!=nil{t.Fatalf("create second explicit Apply snapshot: %v",err)}
 	conn=dial()
 	failed:=request(conn,"failed-apply-request","")
 	if failed["type"]!="config.sync" || failed["config_generation"]!=float64(2) {
@@ -159,6 +160,26 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 	}
 }
 
+
+func TestPrepareAgentApplySnapshotRejectsStaleAuthorizationRevision(t *testing.T) {
+	app, machineCode, _ := websocketTestApp(t)
+	ctx := context.Background()
+	revision, err := app.store.AgentAuthorizationRevision(ctx, machineCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.store.db.Exec("UPDATE agent_identities SET authorization_revision=authorization_revision+1 WHERE machine_code=?", machineCode); err != nil {
+		t.Fatal(err)
+	}
+	_, err = app.store.PrepareAgentApplySnapshotAtRevision(ctx, machineCode, "stale-revision-apply", "mixed-port: 7890\\n", revision)
+	if err == nil || !strings.Contains(err.Error(), "授权版本") {
+		t.Fatalf("stale authorization revision was accepted: %v", err)
+	}
+	pending, err := app.store.PendingAgentApplySnapshot(ctx, machineCode)
+	if err != nil || pending != nil {
+		t.Fatalf("stale candidate created a transaction: pending=%+v err=%v", pending, err)
+	}
+}
 
 func TestConcurrentExplicitApplyCreatesOnlyOneGeneration(t *testing.T) {
 	app, machineCode, _ := websocketTestApp(t)
