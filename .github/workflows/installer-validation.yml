@@ -238,6 +238,8 @@ jobs:
           handlers = Path("server/internal/app/handlers.go").read_text(encoding="utf-8")
           # Native Server is a control plane; Mihomo remains on remote Agent nodes.
           runtime = Path("scripts/server-installer/30-runtime.sh").read_text(encoding="utf-8")
+          assert "go mod tidy" not in runtime, "production installer must use committed go.mod/go.sum"
+          assert "go mod download" in runtime
           assert "ensure_mihomo" not in installer
           assert "MIHOMO_API=" not in runtime and "MIHOMO_SECRET=" not in runtime
           assert "mihomo.service" not in runtime and "systemctl enable mihomo" not in runtime
@@ -263,6 +265,10 @@ jobs:
           assert "handleQueueMihomoUpdate" in router
           assert "MIHOMO_API" not in compose and "MIHOMO_SECRET" not in compose
           assert "\n  mihomo:\n" not in compose
+          assert 'S5M_SERVER_BIND_IP:-127.0.0.1' in compose, "Compose HTTP must bind to loopback by default"
+          runbook = Path("docs/INSTALL_DEPLOY_RUNBOOK_CN.md").read_text(encoding="utf-8")
+          assert "systemctl status mihomo" not in runbook and "journalctl -u mihomo" not in runbook
+          assert "/etc/s5m-master-server.env" in runbook and "/opt/S5M-Server/S5M-Server" in runbook
           assert 'pg_dump --host=127.0.0.1' in installer
           assert '"$BACKUP/s5m.dump"' in installer
           assert 'pg_restore --list "$BACKUP/s5m.dump"' in installer
