@@ -39,7 +39,6 @@ fi
 if [[ -e "$ENV_FILE" ]]; then cp -a "$ENV_FILE" "$BACKUP/s5m-server.env"; else : > "$BACKUP/env-file-absent"; fi
 if [[ -e "$OLD_ENV_FILE" ]]; then cp -a "$OLD_ENV_FILE" "$BACKUP/legacy-server.env"; else : > "$BACKUP/legacy-env-absent"; fi
 if [[ -e /root/S5M-Server-credentials.txt ]]; then cp -a /root/S5M-Server-credentials.txt "$BACKUP/S5M-Server-credentials.txt"; else : > "$BACKUP/credentials-file-absent"; fi
-if [[ -e "$DB_DIR/config.yaml" ]]; then cp -a "$DB_DIR/config.yaml" "$BACKUP/config.yaml"; else : > "$BACKUP/config-file-absent"; fi
 # Preserve pre-upgrade ownership, mode bits, and POSIX ACLs before recursive permission changes.
 if [[ -d "$DB_DIR" ]]; then
   getfacl --recursive --physical --absolute-names --numeric "$DB_DIR" > "$BACKUP/db-dir.acl"
@@ -208,7 +207,6 @@ rollback_install() {
   # Remove the duplicate legacy file created by this migration attempt.
   _rollback_fs "清理迁移产生的旧版环境配置副本" rm -f "$OLD_ENV_FILE.unused.$STAMP"
   if [[ -f "$BACKUP/S5M-Server-credentials.txt" ]]; then cp -a "$BACKUP/S5M-Server-credentials.txt" /root/S5M-Server-credentials.txt || _record_rollback_error "恢复主控凭据文件"; elif [[ -f "$BACKUP/credentials-file-absent" ]]; then _rollback_fs "清理本次新建的主控凭据文件" rm -f /root/S5M-Server-credentials.txt; fi
-  if [[ -f "$BACKUP/config.yaml" ]]; then cp -a "$BACKUP/config.yaml" "$DB_DIR/config.yaml" || _record_rollback_error "恢复 config.yaml"; elif [[ -f "$BACKUP/config-file-absent" ]]; then _rollback_fs "清理本次新建的 config.yaml" rm -f "$DB_DIR/config.yaml"; fi
   # Restore directory/file owner, group, mode, and POSIX ACL metadata after file recovery.
   if [[ -s "$BACKUP/db-dir.acl" ]]; then
     setfacl --restore="$BACKUP/db-dir.acl" || _record_rollback_error "恢复数据目录元数据/ACL：$DB_DIR"
