@@ -153,6 +153,11 @@ func readAgentRuntimeLifecycleState() (agentRuntimeLifecycleState, error) {
  migrated := version == 2
  if version != 2 && version != agentRuntimeStateSchemaVersion { return agentRuntimeLifecycleState{}, fmt.Errorf("%w: unsupported schema version %d", errAgentRuntimeStateCorrupt, version) }
  if migrated {
+  var oldCapability string
+  if err := json.Unmarshal(raw["capability"], &oldCapability); err != nil ||
+   (oldCapability != "smartdns" && oldCapability != "no_smartdns" && oldCapability != "routeros") {
+   return agentRuntimeLifecycleState{}, fmt.Errorf("%w: invalid legacy image capability", errAgentRuntimeStateCorrupt)
+  }
   for _, key := range []string{"last_known_good_smartdns_sha256","applied_smartdns_sha256","pending_smartdns_sha256","failed_apply_smartdns_sha256","failed_apply_applied_smartdns_sha256"} { delete(raw,key) }
   raw["schema_version"], _ = json.Marshal(agentRuntimeStateSchemaVersion)
   raw["capability"], _ = json.Marshal(currentAgentRuntimeCapability())
