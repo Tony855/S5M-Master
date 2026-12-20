@@ -23,6 +23,27 @@ const (
 
 const agentRuntimeStateSchemaVersion = 3
 
+// resolveAgentConfigResponseRequestID accepts a controller-assigned immutable
+// transaction ID on first delivery. Once the Agent has a local pending Apply,
+// a different ID is a protocol conflict and must fail closed.
+func resolveAgentConfigResponseRequestID(requestID, responseID, responseType string, state agentRuntimeLifecycleState) (string, error) {
+	requestID = strings.TrimSpace(requestID)
+	responseID = strings.TrimSpace(responseID)
+	if responseID == "" {
+		return "", fmt.Errorf("主控端配置响应缺少 request ID")
+	}
+	if responseID == requestID {
+		return requestID, nil
+	}
+	if responseType != "config.sync" {
+		return "", fmt.Errorf("WebSocket 配置响应 ID 不匹配")
+	}
+	if state.Mode == agentRuntimeManagedPending || strings.TrimSpace(state.PendingRequestID) != "" {
+		return "", fmt.Errorf("主控端 pending Apply request ID 与本地事务不匹配；Agent 必须锁定并拒绝替换")
+	}
+	return responseID, nil
+}
+
 type agentRuntimeLifecycleState struct {
 	SchemaVersion int `json:"schema_version"`
 	Mode agentRuntimeMode `json:"mode"`
