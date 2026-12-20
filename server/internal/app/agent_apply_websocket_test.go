@@ -161,6 +161,81 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 }
 
 
+func TestPrepareAgentApplySnapshotRejectsChangedSavedDraft(t *testing.T) {
+	app, machineCode, _ := websocketTestApp(t)
+	ctx := context.Background()
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\\n"); err != nil {
+		t.Fatal(err)
+	}
+	revision, err := app.store.AgentAuthorizationRevision(ctx, machineCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldDraftSHA := digestAgentApplyPayload("mixed-port: 7890\\n")
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7891\\n"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = app.store.PrepareAgentApplySnapshotWithFence(
+		ctx, machineCode, "stale-draft-apply", "mixed-port: 7890\\n", revision, oldDraftSHA,
+	)
+	if err == nil || !strings.Contains(err.Error(), "草稿") {
+		t.Fatalf("changed saved draft was accepted: %v", err)
+	}
+	pending, err := app.store.PendingAgentApplySnapshot(ctx, machineCode)
+	if err != nil || pending != nil {
+		t.Fatalf("changed draft created a transaction: pending=%+v err=%v", pending, err)
+	}
+}
+
+func TestPolicyReviewInvalidatesPendingApplyAndAwaitingActivation(t *testing.T) {
+	app, machineCode, _ := websocketTestApp(t)
+	ctx := context.Background()
+	pending, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "review-pending-apply", "mixed-port: 7890\\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.SetAgentPolicyReview(machineCode, "routing input changed"); err != nil {
+		t.Fatal(err)
+	}
+	var state, rollback string
+	if err := app.store.db.QueryRow(`
+		SELECT apply_state, rollback_state FROM agent_apply_transactions
+		WHERE agent_id=$1::uuid AND generation=$2
+	`, pending.AgentID, pending.Generation).Scan(&state, &rollback); err != nil {
+		t.Fatal(err)
+	}
+	if state != "failed" || rollback != "not_attempted" {
+		t.Fatalf("pending Apply not invalidated by policy review: state=%q rollback=%q", state, rollback)
+	}
+	if err := app.store.SetAgentPolicyReview(machineCode, ""); err != nil {
+		t.Fatal(err)
+	}
+	acknowledged, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "review-activation-apply", "mixed-port: 7891\\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.AckAgentApply(ctx, machineCode, acknowledged.RequestID, acknowledged.Generation,
+		"applied", acknowledged.SHA256, "none", "applied"); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.SetAgentPolicyReview(machineCode, "routing input changed again"); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.db.QueryRow(`
+		SELECT apply_state FROM agent_apply_transactions
+		WHERE agent_id=$1::uuid AND generation=$2
+	`, acknowledged.AgentID, acknowledged.Generation).Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	if state != "failed" {
+		t.Fatalf("acknowledged but not activated Apply survived policy review: state=%q", state)
+	}
+	if err := app.store.ActivateAgentApply(ctx, machineCode, acknowledged.RequestID,
+		acknowledged.Generation, acknowledged.SHA256); err == nil {
+		t.Fatal("invalidated Apply accepted an Activated receipt")
+	}
+}
+
 func TestPrepareAgentApplySnapshotRejectsStaleAuthorizationRevision(t *testing.T) {
 	app, machineCode, _ := websocketTestApp(t)
 	ctx := context.Background()
