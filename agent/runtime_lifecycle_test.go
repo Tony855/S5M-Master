@@ -8,6 +8,24 @@ import (
  "testing"
 )
 
+func TestResolveAgentConfigResponseRequestIDAcceptsControllerAssignedFirstSnapshot(t *testing.T) {
+	state := agentRuntimeLifecycleState{Mode: agentRuntimeBootstrapDirect}
+	got, err := resolveAgentConfigResponseRequestID("cfg-bootstrap", "admin-apply-123", "config.sync", state)
+	if err != nil || got != "admin-apply-123" {
+		t.Fatalf("first explicit snapshot ID was not adopted: got=%q err=%v", got, err)
+	}
+}
+
+func TestResolveAgentConfigResponseRequestIDRejectsPendingTransactionMismatch(t *testing.T) {
+	state := agentRuntimeLifecycleState{Mode: agentRuntimeManagedPending, PendingRequestID: "pending-original"}
+	if _, err := resolveAgentConfigResponseRequestID("pending-original", "pending-replaced", "config.sync", state); err == nil {
+		t.Fatal("different server transaction ID replaced the local pending Apply")
+	}
+	if _, err := resolveAgentConfigResponseRequestID("cfg-request", "different-id", "config.unchanged", agentRuntimeLifecycleState{Mode: agentRuntimeManaged}); err == nil {
+		t.Fatal("non-snapshot response accepted a different request ID")
+	}
+}
+
 func testRuntimeDigest(ch byte) string {
  value:=make([]byte,64);for i:=range value{value[i]=ch};return string(value)
 }
