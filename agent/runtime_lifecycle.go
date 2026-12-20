@@ -118,8 +118,7 @@ func validateAgentRuntimeLifecycleState(s agentRuntimeLifecycleState) error {
 	if !validAgentRuntimeSHA256(s.PolicySHA256, true) ||
 		!validAgentRuntimeSHA256(s.LastKnownGoodSHA256, true) ||
 		!validAgentRuntimeSHA256(s.AppliedSHA256, true) ||
-		!validAgentRuntimeSHA256(s.PendingPolicySHA256, true) ||
-		{
+		!validAgentRuntimeSHA256(s.PendingPolicySHA256, true) {
 		return fmt.Errorf("%w: invalid policy digest", errAgentRuntimeStateCorrupt)
 	}
 	if s.Mode == agentRuntimeManaged && (!s.PolicyActivated || s.Generation == 0 ||
@@ -511,6 +510,6 @@ func lockAgentRuntimeLifecycle(reason string) error {
 	state.PendingFrom = ""
 	state.PendingRequestID = ""
 	state.PendingPolicySHA256 = ""
-		state.LockReason = reason
+	state.LockReason = reason
 	return writeAgentRuntimeLifecycleState(state)
 }
