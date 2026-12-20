@@ -148,9 +148,9 @@ flowchart LR
 
 ## 6.2 Agent SmartDNS 清理进度
 
-Agent 命令分发已移除 `read_smartdns_config`、`configure_smartdns` 和 `set_smartdns_enabled`；命令负载不再接受 SmartDNS 专属配置字段。Agent 心跳不再生成 SmartDNS 状态/健康遥测，Mihomo DNS Bootstrap 规则也不再插入 SmartDNS 进程路由规则。
+Agent 命令分发已移除 `read_smartdns_config`、`configure_smartdns` 和 `set_smartdns_enabled`；命令负载不再接受 SmartDNS 专属配置字段。Agent 心跳不再生成 SmartDNS 状态/健康遥测，Mihomo DNS Bootstrap 规则也不再插入 SmartDNS 进程路由规则。WebSocket V2 配置请求/响应与 ACK 已移除 SmartDNS 摘要字段和 per-client ingress contract；CI 增加了对旧字段回流的检查。
 
-**尚未完成：** WebSocket V2 配置请求/响应与 ACK 中的 SmartDNS 摘要字段、per-client ingress contract、联合配置事务与回滚日志、生命周期持久化状态中的 SmartDNS digest/capability，以及 SmartDNS 专属运行时、服务文件、配置和测试。上述部分仍需分阶段解耦；在完成并通过 CI 前，PR #440 不合并。
+**尚未完成：** 配置事务与回滚日志、生命周期持久化状态中的 SmartDNS digest/capability，以及 SmartDNS 专属运行时、服务文件、配置和测试。上述部分仍需分阶段解耦；在完成并通过 CI 前，PR #440 不合并。
 
 ## 6.1 Native 本机 Mihomo 生命周期清理状态
 
