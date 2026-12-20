@@ -88,11 +88,20 @@ func Apply(yml string, proxyAvailable, failClosedWithoutProxy bool) (string, err
 // discarded rather than treated as usable upstreams.
 func proxyRoutedSequence(node *yaml.Node, field string) (*yaml.Node, error) {
 	out := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
-	if node == nil {
+	if node == nil || node.Tag == "!!null" {
 		return out, nil
 	}
+	// Existing node configurations may encode one resolver as a scalar, while
+	// newer UI-generated configurations use a sequence. Normalize both forms.
+	if node.Kind == yaml.ScalarNode {
+		value := strings.TrimSpace(node.Value)
+		if value == "" {
+			return out, nil
+		}
+		node = stringSequence(value)
+	}
 	if node.Kind != yaml.SequenceNode {
-		return nil, fmt.Errorf("%s 必须是数组", field)
+		return nil, fmt.Errorf("%s 必须是字符串或数组", field)
 	}
 	for i, item := range node.Content {
 		if item == nil || item.Kind != yaml.ScalarNode {
