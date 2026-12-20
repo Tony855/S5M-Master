@@ -260,6 +260,18 @@ rollback_install() {
       _record_rollback_error "清理本次新建的 PostgreSQL 数据库"
     fi
   fi
+  # Drop only roles created by this installation attempt, and only after its
+  # newly-created database has been removed. Pre-existing roles are never dropped.
+  if (( SERVER_STOPPED )) && [[ -f "$BACKUP/maintenance-role-created" ]]; then
+    if ! runuser -u postgres -- psql -p "$PG_PORT" -v ON_ERROR_STOP=1 --command="DROP ROLE IF EXISTS \"$DATABASE_ADMIN_USER\""; then
+      _record_rollback_error "清理本次新建的 PostgreSQL maintenance 角色"
+    fi
+  fi
+  if (( SERVER_STOPPED )) && [[ -f "$BACKUP/app-role-created" ]]; then
+    if ! runuser -u postgres -- psql -p "$PG_PORT" -v ON_ERROR_STOP=1 --command="DROP ROLE IF EXISTS \"$DATABASE_USER\""; then
+      _record_rollback_error "清理本次新建的 PostgreSQL app 角色"
+    fi
+  fi
   if [[ -n "$S5M_DOMAIN" && -f "$BACKUP/https-service-state-snapshot" ]]; then
     # Restore only the snapshotted Certbot lineage/assets. Never remove shared
     # account registration data or certificates belonging to another domain.
@@ -409,6 +421,44 @@ trap on_install_error ERR
 trap 'on_install_signal INT 130' INT
 trap 'on_install_signal TERM 143' TERM
 trap 'on_install_signal HUP 129' HUP
+
+# Create PostgreSQL resources only after the database snapshot and rollback
+# handlers are armed. Existing roles/passwords/database ownership are untouched.
+if [[ "$APP_ROLE_EXISTED_BEFORE_INSTALL" != "1" ]]; then
+  runuser -u postgres -- psql -p "$PG_PORT" --set=ON_ERROR_STOP=1 \
+    --set=app_user="$DATABASE_USER" --set=app_password="$DB_PASSWORD" <<'PGSQL'
+SELECT format('CREATE ROLE %I LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'app_user', :'app_password') \gexec
+PGSQL
+  : > "$BACKUP/app-role-created"
+fi
+if [[ "$ADMIN_ROLE_EXISTED_BEFORE_INSTALL" != "1" ]]; then
+  runuser -u postgres -- psql -p "$PG_PORT" --set=ON_ERROR_STOP=1 \
+    --set=maintenance_user="$DATABASE_ADMIN_USER" --set=maintenance_password="$DB_ADMIN_PASSWORD" <<'PGSQL'
+SELECT format('CREATE ROLE %I LOGIN INHERIT NOSUPERUSER CREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'maintenance_user', :'maintenance_password') \gexec
+PGSQL
+  : > "$BACKUP/maintenance-role-created"
+fi
+runuser -u postgres -- psql -p "$PG_PORT" --set=ON_ERROR_STOP=1 \
+  --set=app_user="$DATABASE_USER" --set=maintenance_user="$DATABASE_ADMIN_USER" <<'PGSQL'
+SELECT format('GRANT %I TO %I', :'app_user', :'maintenance_user') \gexec
+PGSQL
+if [[ "$DATABASE_EXISTED_BEFORE_INSTALL" != "1" ]]; then
+  runuser -u postgres -- psql -p "$PG_PORT" --set=ON_ERROR_STOP=1 \
+    --set=app_user="$DATABASE_USER" --set=app_database="$DATABASE_NAME" <<'PGSQL'
+SELECT format('CREATE DATABASE %I OWNER %I', :'app_database', :'app_user') \gexec
+PGSQL
+  : > "$BACKUP/database-created"
+fi
+
+# Verify both credentials against the newly initialized database/cluster.
+if ! PGPASSWORD="$DB_PASSWORD" psql -X -h 127.0.0.1 -p "$PG_PORT" -U "$DATABASE_USER" -d "$DATABASE_NAME" -v ON_ERROR_STOP=1 -tAc 'SELECT 1' >/dev/null; then
+  echo "❌ s5m_master_app 凭据验证失败；未修改已有角色密码。" >&2
+  exit 1
+fi
+if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql -X -h 127.0.0.1 -p "$PG_PORT" -U "$DATABASE_ADMIN_USER" -d postgres -v ON_ERROR_STOP=1 -tAc 'SELECT 1' >/dev/null; then
+  echo "❌ s5m_master_maintenance 凭据验证失败；未修改已有角色密码。" >&2
+  exit 1
+fi
 
 # 所有会改变系统状态的准备动作均在快照和回滚陷阱就绪后执行。
 if ! getent passwd s5m-server >/dev/null; then useradd --system --home-dir "$DB_DIR" --shell /usr/sbin/nologin s5m-server; fi
