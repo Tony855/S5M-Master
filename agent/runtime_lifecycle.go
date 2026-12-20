@@ -372,6 +372,27 @@ func activateAgentManagedPolicy(generation uint64, requestID, digest string) err
  return writeAgentRuntimeLifecycleState(state)
 }
 
+// rejectAgentManagedActivationReceipt consumes a durable controller rejection
+// for an activation transaction that was invalidated before Master activation.
+// It locks the runtime before clearing the retry latch; it never unlocks Managed.
+func rejectAgentManagedActivationReceipt(generation uint64, requestID, policyDigest, reason string) error {
+	state, err := readAgentRuntimeLifecycleState()
+	if err != nil {
+		return err
+	}
+	if !state.ActivationReceiptPending || state.ActivatedGeneration != generation ||
+		state.LastActivatedRequestID != requestID || state.PolicySHA256 != policyDigest {
+		return fmt.Errorf("controller activation rejection does not match the locally pending receipt")
+	}
+	if strings.TrimSpace(reason) == "" {
+		reason = "Master invalidated the Apply transaction before activation"
+	}
+	if err := lockAgentRuntimeLifecycle(reason); err != nil {
+		return err
+	}
+	return acknowledgeAgentManagedActivationReceipt(generation, requestID, policyDigest)
+}
+
 func acknowledgeAgentManagedActivationReceipt(generation uint64, requestID, policyDigest string) error {
  state, err := readAgentRuntimeLifecycleState()
  if err != nil { return err }
