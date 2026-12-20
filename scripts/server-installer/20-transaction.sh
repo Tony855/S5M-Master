@@ -193,8 +193,7 @@ rollback_install() {
   if [[ -s "$BACKUP/db-dir.acl" ]]; then
     setfacl --restore="$BACKUP/db-dir.acl" || _record_rollback_error "恢复数据目录元数据/ACL：$DB_DIR"
   fi
-  # 恢复运行时锁目录/文件的原始 owner、mode 和 ACL；保留同一 inode，不删除锁文件。
-  # If this was a first install, remove only the PostgreSQL database created by this attempt.
+    # If this was a first install, remove only the PostgreSQL database created by this attempt.
   if (( SERVER_STOPPED )) && [[ -f "$BACKUP/database-absent" ]]; then
     if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="DROP DATABASE IF EXISTS \"$DATABASE_NAME\" WITH (FORCE)"; then
       _record_rollback_error "清理本次新建的 PostgreSQL 数据库"
