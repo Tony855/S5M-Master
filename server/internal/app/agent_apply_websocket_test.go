@@ -315,7 +315,7 @@ func TestInvalidatedPendingApplyIsReportedBeforeNewGeneration(t *testing.T) {
 func TestInvalidatedActivationReceiptReturnsTypedTerminalRejection(t *testing.T) {
 	app, machineCode, token := websocketTestApp(t)
 	ctx := context.Background()
-	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "invalidated-activation-receipt", "mixed-port: 7890\\n")
+	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "invalidated-activation-receipt", "mixed-port: 7890\n")
 	if err != nil {
 		t.Fatal(err)
 	}
