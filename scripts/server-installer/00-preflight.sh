@@ -15,6 +15,7 @@ DB_DIR="/var/lib/s5m-master-server"
 : "${S5M_EMAIL:=}"
 export S5M_DOMAIN S5M_EMAIL
 REQUESTED_DOMAIN="$S5M_DOMAIN"
+LEGACY_ENV_MIGRATION_CREATED=0
 HTTPS_ALREADY_CONFIGURED=0
 NGINX_SITE="/etc/nginx/sites-available/s5m-server"
 NGINX_ENABLED="/etc/nginx/sites-enabled/s5m-server"
@@ -40,6 +41,8 @@ if [[ -L "$OLD_ENV_FILE" ]]; then
 fi
 if [[ ! -e "$ENV_FILE" && -f "$OLD_ENV_FILE" ]]; then
   install -D -o root -g root -m 0600 "$OLD_ENV_FILE" "$ENV_FILE"
+  LEGACY_ENV_MIGRATION_CREATED=1
+  export LEGACY_ENV_MIGRATION_CREATED
   echo "ℹ️ 已在数据库预检前读取并复制旧版主控配置；原文件保留到安装事务完成。"
 fi
 if [[ -e "$ENV_FILE" && ( ! -f "$ENV_FILE" || ! -r "$ENV_FILE" ) ]]; then
@@ -61,6 +64,12 @@ source "$ROOT/scripts/lib/pgdg-state.sh"
 _s5m_preflight_exit() {
   local exit_status=$?
   trap - EXIT
+  if [[ "${S5M_INSTALL_COMMITTED:-0}" != "1" && "${LEGACY_ENV_MIGRATION_CREATED:-0}" == "1" ]]; then
+    if ! rm -f -- "$ENV_FILE"; then
+      echo "❌ 无法清理本次迁移创建的主控环境文件：$ENV_FILE" >&2
+      [[ "$exit_status" -ne 0 ]] || exit_status=1
+    fi
+  fi
   if [[ "${S5M_INSTALL_COMMITTED:-0}" != "1" && "${PGDG_STATE_READY:-0}" == "1" ]]; then
     if ! s5m_restore_pgdg_state "$PGDG_STATE_DIR" "$PGDG_KEYRING_DIR" "$PGDG_KEYRING" "$PGDG_SOURCE_FILE"; then
       echo "❌ PGDG 源/keyring 回滚未能完整恢复；请检查安装输出并人工核对：$PGDG_KEYRING_DIR 与 $PGDG_SOURCE_FILE" >&2
