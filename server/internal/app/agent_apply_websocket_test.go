@@ -146,6 +146,7 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 	}
 
 	if err:=app.store.SaveNodeConfig(machineCode,"mixed-port: 7891\n");err!=nil{t.Fatal(err)}
+	conn=dial()
 	unappliedDraft:=request(conn,"draft-change-without-apply","")
 	if unappliedDraft["type"]!="config.not_approved" || unappliedDraft["code"]!="apply_required" {
 		conn.Close();t.Fatalf("changed saved draft was implicitly applied: %#v",unappliedDraft)
@@ -157,6 +158,7 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 	if generationCountAfterDraft!=1 {
 		conn.Close();t.Fatalf("ordinary request after draft save created %d generations, want one",generationCountAfterDraft)
 	}
+	conn.Close()
 	if _,err:=app.createAgentApplySnapshot(context.Background(),machineCode,"failed-apply-request");err!=nil{t.Fatalf("create second explicit Apply snapshot: %v",err)}
 	conn=dial()
 	failed:=request(conn,"failed-apply-request","")
