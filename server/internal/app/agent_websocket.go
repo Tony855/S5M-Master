@@ -1346,13 +1346,9 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 		return err
 	}
 	if pending != nil {
-		if pending.RequestID != requestID {
-			return writeAgentWSJSON(conn, machineCode, map[string]any{
-				"type": "config.not_approved", "id": requestID,
-				"code": "pending_apply_request_mismatch",
-				"message": "Agent 存在另一个未完成的 Apply；必须使用原 request ID 恢复，拒绝覆盖。",
-			})
-		}
+		// The snapshot's request ID is assigned by the controller at explicit
+		// Apply time. On first delivery the Agent may still have a bootstrap
+		// request ID; the Agent adopts this immutable transaction ID locally.
 		return writeAgentWSJSON(conn, machineCode, map[string]any{
 			"type": "config.sync", "id": pending.RequestID,
 			"config_generation": pending.Generation, "sha256": pending.SHA256,
