@@ -92,7 +92,7 @@ ADDR="$(sudo sed -n 's/^S5M_ADDR=//p' /etc/s5m-master-server.env | tail -n1)"
 PORT="${ADDR##*:}"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/health"
 sudo nginx -t
-sudo systemctl is-enabled s5m-server mihomo
+sudo systemctl is-enabled s5m-server
 ```
 
 健康接口应返回 `"status":"ok"`。启用域名 HTTPS 后再验证：
@@ -112,10 +112,10 @@ sudo systemctl status certbot.timer --no-pager
 | 安装源码 | `/root/S5M-Master` |
 | 主控二进制 | `/opt/S5M-Server/S5M-Server` |
 | 环境配置 | `/etc/s5m-master-server.env`（应为 root-only，权限 0600） |
-| 主控数据与 Mihomo 配置 | `/var/lib/s5m-master-server` |
-| systemd 服务 | `s5m-server`、`mihomo` |
+| 主控数据与数据库备份 | `/var/lib/s5m-master-server` |
+| systemd 服务 | `s5m-server` |
 
-不要在日志、截图或 issue 中暴露数据库 URL 密码、应用/维护账号凭据、JWT、管理员密码、Agent 授权 Token 或 Mihomo secret。
+不要在日志、截图或 issue 中暴露数据库 URL 密码、应用/维护账号凭据、JWT、管理员密码或 Agent 授权 Token。
 
 ## 3. Agent 节点部署（Docker）
 
@@ -155,7 +155,7 @@ sudo S5M_SCRIPT_REF=<verified-agent-ref> bash scripts/deploy-s5m-agent.sh
 
 ### 升级前备份
 
-- 主控：使用 PostgreSQL 原生 custom-format 备份，另行备份环境配置、主控 Mihomo 配置及证书配置。
+- 主控：使用 PostgreSQL 原生 custom-format 备份，另行备份环境配置及 HTTPS 证书配置；Mihomo 配置由各 Agent 节点独立管理。
 - Agent：按 Agent 仓库规范手册备份其持久化数据目录，并记录当前镜像 digest 和部署 ref。
 
 示例（先确认环境文件中的数据库 URL 变量名及本机 PostgreSQL 权限）：
