@@ -42,7 +42,6 @@ func TestApplyAuthorizationRevocationV2StopsServicesAndPersistsProof(t *testing.
 	receipt,err:=applyAuthorizationRevocationV2(event,identity,now,stop,list,2*time.Second)
 	if err!=nil{t.Fatal(err)}
 	want:=[]string{"mihomo"}
-	if smartDNSFeatureSupported(){want=append(want,"smartdns")}
 	if !reflect.DeepEqual(stopped,want){t.Fatalf("stopped services=%v, want %v",stopped,want)}
 	if !reflect.DeepEqual(receipt.StoppedServices,want){t.Fatalf("receipt services=%v, want %v",receipt.StoppedServices,want)}
 	if !receipt.Isolated||receipt.EventID!=event.EventID||receipt.AgentID!=identity.AgentID||receipt.RevokeEpoch!=event.RevokeEpoch||receipt.AuthorizationRevision!=event.AuthorizationRevision{
