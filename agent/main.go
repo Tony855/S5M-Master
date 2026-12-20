@@ -2560,7 +2560,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			// No approved pending snapshot exists. Keep the current runtime mode
 			// (Bootstrap Direct or the last activated generation) unchanged; an
 			// administrator must explicitly Apply a saved draft.
-			fmt.Printf("agent: config not approved code=%q: %s\\n", configResponse.Code, sanitizeAgentWebSocketText(configResponse.Message))
+			fmt.Printf("agent: config not approved code=%q: %s\n", configResponse.Code, sanitizeAgentWebSocketText(configResponse.Message))
 			return nil
 		}
 		if err := validateAgentConfigGenerationForLifecycle(configResponse.ConfigGeneration); err != nil {
@@ -3203,7 +3203,7 @@ func serveAgentRegistrationPage(w http.ResponseWriter, r *http.Request) {
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "--validate-data-plane-before-service" {
 		if err := validateAgentDataPlaneStart(); err != nil {
-			fmt.Fprintf(os.Stderr, "Agent data-plane startup guard rejected service: %v\\n", err)
+			fmt.Fprintf(os.Stderr, "Agent data-plane startup guard rejected service: %v\n", err)
 			os.Exit(1)
 		}
 		return
