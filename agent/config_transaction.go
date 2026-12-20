@@ -157,15 +157,10 @@ var (
  transactionRemoveBackup = removeTransactionBackup
  transactionSnapshotFile = snapshotFileForTransaction
  transactionRestoreFileSnapshot = restoreFileSnapshot
- transactionProbeMihomoDNS = probeMihomoDNSFallback
 )
 
 func applyAgentConfigTransaction(mihomoYAML []byte, centralURL string) error {
  return applyAgentConfigTransactionWithControllerPayload(mihomoYAML, centralURL, mihomoYAML)
-}
-
-func applyAgentConfigTransactionWithFallbackProbe(mihomoYAML []byte, centralURL string, verifyFallbackDNS bool) error {
- return applyAgentConfigTransactionWithOptions(mihomoYAML, centralURL, mihomoYAML, verifyFallbackDNS)
 }
 
 func applyAgentConfigTransactionWithControllerPayload(mihomoYAML []byte, centralURL string, controllerPayload []byte) error {
@@ -175,7 +170,7 @@ func applyAgentConfigTransactionWithControllerPayload(mihomoYAML []byte, central
 // A transaction covers only Mihomo's atomic config, managed-route state and
 // the canonical controller payload hash. The durable journal is written before
 // the first mutation, and remains until rollback or committed cleanup completes.
-func applyAgentConfigTransactionWithOptions(mihomoYAML []byte, centralURL string, controllerPayload []byte, verifyFallbackDNS bool) error {
+func applyAgentConfigTransactionWithOptions(mihomoYAML []byte, centralURL string, controllerPayload []byte) error {
  if isRouterOSRuntime() {
   normalized, err := normalizeRouterOSRuntimeYAML(mihomoYAML)
   if err != nil { return fmt.Errorf("RouterOS Agent 拒绝不兼容的 Mihomo 配置: %w", err) }
@@ -236,9 +231,6 @@ func applyAgentConfigTransactionWithOptions(mihomoYAML []byte, centralURL string
  }
  if _, err := transactionMergeMihomo(mihomoYAML, centralURL); err != nil { return rollback(fmt.Errorf("应用 Mihomo 配置失败: %w", err)) }
  if err := transactionReloadMihomo(); err != nil { return rollback(fmt.Errorf("Mihomo 事务健康检查失败: %w", err)) }
- if verifyFallbackDNS && (transactionProbeMihomoDNS == nil || !transactionProbeMihomoDNS(mihomoYAML)) {
-  return rollback(fmt.Errorf("Mihomo DNS A/AAAA 实际查询探测失败"))
- }
  if err := transactionWriteControllerConfig(controllerPayload); err != nil { return rollback(fmt.Errorf("提交主控配置哈希失败: %w", err)) }
  journal.Phase = "committed"
  if err := transactionWriteRecoveryRecord(journal); err != nil { return rollback(fmt.Errorf("提交配置事务恢复记录失败: %w", err)) }
