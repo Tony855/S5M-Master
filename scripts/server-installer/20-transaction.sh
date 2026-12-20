@@ -260,6 +260,11 @@ rollback_install() {
       _record_rollback_error "清理本次新建的 PostgreSQL 数据库"
     fi
   fi
+  if (( SERVER_STOPPED )) && [[ -f "$BACKUP/app-role-membership-granted" && ! -f "$BACKUP/maintenance-role-created" ]]; then
+    if ! runuser -u postgres -- psql -p "$PG_PORT" -v ON_ERROR_STOP=1 --command="REVOKE \"$DATABASE_USER\" FROM \"$DATABASE_ADMIN_USER\""; then
+      _record_rollback_error "撤销本次安装新增的 PostgreSQL 角色成员授权"
+    fi
+  fi
   # Drop only roles created by this installation attempt, and only after its
   # newly-created database has been removed. Pre-existing roles are never dropped.
   if (( SERVER_STOPPED )) && [[ -f "$BACKUP/maintenance-role-created" ]]; then
@@ -438,10 +443,13 @@ SELECT format('CREATE ROLE %I LOGIN INHERIT NOSUPERUSER CREATEDB NOCREATEROLE NO
 PGSQL
   : > "$BACKUP/maintenance-role-created"
 fi
-runuser -u postgres -- psql -p "$PG_PORT" --set=ON_ERROR_STOP=1 \
-  --set=app_user="$DATABASE_USER" --set=maintenance_user="$DATABASE_ADMIN_USER" <<'PGSQL'
+if [[ "$ADMIN_HAS_APP_MEMBERSHIP" != "1" ]]; then
+  runuser -u postgres -- psql -p "$PG_PORT" --set=ON_ERROR_STOP=1 \
+    --set=app_user="$DATABASE_USER" --set=maintenance_user="$DATABASE_ADMIN_USER" <<'PGSQL'
 SELECT format('GRANT %I TO %I', :'app_user', :'maintenance_user') \gexec
 PGSQL
+  : > "$BACKUP/app-role-membership-granted"
+fi
 if [[ "$DATABASE_EXISTED_BEFORE_INSTALL" != "1" ]]; then
   runuser -u postgres -- psql -p "$PG_PORT" --set=ON_ERROR_STOP=1 \
     --set=app_user="$DATABASE_USER" --set=app_database="$DATABASE_NAME" <<'PGSQL'
