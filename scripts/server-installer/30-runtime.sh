@@ -83,14 +83,9 @@ _s5m_build_server() {
 
   # 拉依赖、完整测试并编译；任何一步失败都不触碰现有主控二进制。
   cd "$1"
-  echo "ℹ️ [Go 1/4] 整理 PostgreSQL 模块依赖（GOMAXPROCS=$4，GOGC=$5）..."
-  if ! GOTOOLCHAIN=local GOMAXPROCS="$4" GOGC="$5" go mod tidy; then
-    rollback_install "Go 模块整理失败"
-    echo "❌ go mod tidy 失败，已尝试恢复安装前状态；备份在 $BACKUP" >&2
-    exit 1
-  fi
-
-  echo "ℹ️ [Go 2/4] 下载依赖..."
+  # Use the reviewed go.mod/go.sum as committed. Production installation must
+  # not rewrite module manifests or perform an implicit dependency tidy.
+  echo "ℹ️ [Go 1/3] 下载已锁定的依赖..."
   if ! GOTOOLCHAIN=local GOMAXPROCS="$4" GOGC="$5" go mod download; then
     rollback_install "Go 依赖下载失败"
     echo "❌ go mod download 失败，已尝试恢复安装前状态；备份在 $BACKUP" >&2
@@ -105,10 +100,10 @@ _s5m_build_server() {
       exit 1
     fi
   else
-    echo "⚠️ [Go 3/4] 按显式设置跳过测试（SKIP_TEST=1）。"
+    echo "⚠️ [Go 2/3] 按显式设置跳过测试（SKIP_TEST=1）。"
   fi
 
-  echo "ℹ️ [Go 4/4] 编译 S5M-Server（包并行度=$3，GOMAXPROCS=$4，GOGC=$5）..."
+  echo "ℹ️ [Go 3/3] 编译 S5M-Server（包并行度=$3，GOMAXPROCS=$4，GOGC=$5）..."
   if ! GOTOOLCHAIN=local GOMAXPROCS="$4" GOGC="$5" go build -p "$3" -trimpath -ldflags='-s -w' -o "$1/S5M-Server.new" .; then
     rollback_install "S5M-Server 编译失败"
     echo "❌ go build 失败，已尝试恢复安装前状态；备份在 $BACKUP" >&2
