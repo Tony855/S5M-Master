@@ -6,11 +6,11 @@
 
 | 文档 | 用途 / 状态 |
 |---|---|
-| [安装与部署运行手册](INSTALL_DEPLOY_RUNBOOK_CN.md) | **规范手册**：原生主控安装与运维；Agent 部署转到 Agent canonical repository |
+| [安装与部署运行手册](INSTALL_DEPLOY_RUNBOOK_CN.md) | **规范手册**：主控原生安装与运维 |
 | [部署指南入口](DEPLOYMENT_GUIDE_CN.md) | 简短入口，转到规范手册及 RouterOS 专项说明 |
-| [Agent 一键部署参考](AGENT-DEPLOYMENT.md) | Agent 部署文档归属说明，指向 Agent canonical repository |
-| [RouterOS 原生容器部署](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/docs/ROUTEROS_NATIVE_AGENT_CN.md) | MikroTik RouterOS 专用镜像、导入、网络和验收 |
-| [Agent 部署生命周期](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/s5m-agent/docs/DEPLOYMENT-LIFECYCLE.md) | Agent canonical fail-stop 生命周期 |
+| [Agent 一键部署参考](AGENT-DEPLOYMENT.md) | Agent Linux / RouterOS 部署与运行边界 |
+| [RouterOS Agent 部署说明](ROUTEROS_NATIVE_AGENT_CN.md) | RouterOS 专用镜像、导入、网络和验收 |
+| [Agent 部署与运行边界](AGENT-DEPLOYMENT.md) | 当前 Agent 部署入口、镜像与运行边界 |
 | [Docker Compose 部署](../server/DOCKER_DEPLOY.md) | 可选容器化管理服务部署；不是原生安装器的替代说明 |
 | [正式版本与资产说明](S5M_AGENT_RELEASES.md) | Agent Release 资产与发布边界 |
 
@@ -28,14 +28,14 @@
 
 | 文档 | 用途 / 状态 |
 |---|---|
-| [Agent 构建矩阵](https://github.com/Tony855/S5M-Agent-SmartDNS/blob/main/docs/S5M_AGENT_BUILD_MATRIX_CN.md) | Agent Linux / RouterOS 产物和架构 |
+| [Agent 构建矩阵](S5M_AGENT_BUILD_MATRIX_CN.md) | Agent Linux / RouterOS 产物和架构 |
 | [Admin UI 重构基线](ADMIN_UI_REFACTOR_CN.md) | UI 维护原则和待办基线，不代表视觉验收已完成 |
 
 ## 4. ingress 工具与实验
 
 | 文档 | 用途 / 状态 |
 |---|---|
-| [Host ingress controller](https://github.com/Tony855/S5M-Agent-SmartDNS/tree/main/scripts/host-ingress) | Agent 执行面宿主机 nftables ingress 管理器及其权限边界 |
+| 当前不包含独立 Host ingress controller；旧实验设计见历史架构记录 |
 
 ## 5. 文档治理规则
 
@@ -44,4 +44,4 @@
 - API/配置/安全行为以当前 main 代码和自动化测试为准；协议文档若与代码不一致，必须修订文档或明确标记为历史记录。
 - ADR、审计报告、设计合同必须标注状态（已实现、部分实现、提案、待现场验收），不得将 CI 通过写成生产验收通过。
 - 与 Agent 仓库共享的接口/安全合同应同步；仓库专属路径、镜像、数据库名、角色名不得跨仓库照抄。
-- Agent 执行面 ingress 与运行时工具由 Agent 仓库统一维护；Master 当前只实现 Mihomo-only Apply V2 控制面协议，不保留 Apply V1 兼容路径。
+- Agent 执行面源码、部署、CI 和镜像由本仓库 `agent/` 统一维护；Master 与 Agent 使用 Mihomo-only Apply V2，不保留 Apply V1 兼容路径。
