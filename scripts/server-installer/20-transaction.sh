@@ -52,20 +52,7 @@ if [[ -f /etc/systemd/system/s5m-server.service ]]; then
 else
   : > "$BACKUP/server-service-absent"
 fi
-if [[ -f /etc/systemd/system/mihomo.service ]]; then cp -a /etc/systemd/system/mihomo.service "$BACKUP/mihomo.service"
-else
-  : > "$BACKUP/mihomo-service-absent"
-fi
-if [[ "$MIHOMO_EXISTED_BEFORE_INSTALL" -eq 1 ]]; then
-  cp -a "$MIHOMO_BIN" "$BACKUP/mihomo.bin"
-else
-  : > "$BACKUP/mihomo-bin-absent"
-fi
-MIHOMO_HASH_FILE="/opt/S5M-Server/.mihomo-config.md5"
-if [[ -f "$MIHOMO_HASH_FILE" ]]; then cp -a "$MIHOMO_HASH_FILE" "$BACKUP/mihomo-config.md5"; else : > "$BACKUP/mihomo-hash-absent"; fi
-if systemctl is-enabled --quiet mihomo 2>/dev/null; then : > "$BACKUP/mihomo-enabled"; else : > "$BACKUP/mihomo-disabled"; fi
 if systemctl is-enabled --quiet "$UNIT" 2>/dev/null; then : > "$BACKUP/server-enabled"; else : > "$BACKUP/server-disabled"; fi
-if systemctl is-active --quiet mihomo 2>/dev/null; then : > "$BACKUP/mihomo-active"; else : > "$BACKUP/mihomo-inactive"; fi
 if systemctl is-active --quiet "$UNIT" 2>/dev/null; then : > "$BACKUP/server-active"; else : > "$BACKUP/server-inactive"; fi
 
 # 首次配置 HTTPS 前也备份 nginx 站点文件
@@ -182,9 +169,8 @@ rollback_install() {
     return 0
   }
   echo "❌ 安装失败：${reason}，正在恢复安装前的文件和服务配置..." >&2
-  local SERVER_STOPPED=1 MIHOMO_STOPPED=1
+  local SERVER_STOPPED=1
   _rollback_stop_service "停止 S5M-Server 以安全恢复程序和数据库" "$UNIT" || SERVER_STOPPED=0
-  _rollback_stop_service "停止 Mihomo 以安全恢复程序文件" mihomo || MIHOMO_STOPPED=0
   if (( SERVER_STOPPED )); then
     if [[ -f "$BACKUP/S5M-Server.bin" ]]; then
       install -o root -g root -m 0755 "$BACKUP/S5M-Server.bin" "$BIN" || _record_rollback_error "恢复 S5M-Server 二进制文件"
@@ -200,22 +186,6 @@ rollback_install() {
   elif [[ -f "$BACKUP/server-service-absent" ]]; then
     _rollback_fs "清理本次新建的 S5M-Server systemd 单元" rm -f /etc/systemd/system/s5m-server.service
   fi
-  if [[ -f "$BACKUP/mihomo.service" ]]; then
-    cp -a "$BACKUP/mihomo.service" /etc/systemd/system/mihomo.service || _record_rollback_error "恢复 Mihomo systemd 单元"
-  elif [[ -f "$BACKUP/mihomo-service-absent" ]]; then
-    _rollback_fs "清理本次新建的 Mihomo systemd 单元" rm -f /etc/systemd/system/mihomo.service
-  fi
-  if (( MIHOMO_STOPPED )); then
-    if [[ -f "$BACKUP/mihomo.bin" ]]; then
-      install -o root -g root -m 0755 "$BACKUP/mihomo.bin" "$MIHOMO_BIN" || _record_rollback_error "恢复 Mihomo 二进制文件"
-    elif [[ -f "$BACKUP/mihomo-bin-absent" ]]; then
-      _rollback_fs "清理本次新建的 Mihomo 二进制文件" rm -f "$MIHOMO_BIN"
-      rmdir "$MIHOMO_DIR" 2>/dev/null || true
-    fi
-  else
-    echo "⚠️ Mihomo 未能确认停止；跳过 Mihomo 二进制恢复。" >&2
-  fi
-  if [[ -f "$BACKUP/mihomo-config.md5" ]]; then _rollback_fs "恢复 Mihomo 配置校验文件" cp -a "$BACKUP/mihomo-config.md5" "$MIHOMO_HASH_FILE"; elif [[ -f "$BACKUP/mihomo-hash-absent" ]]; then _rollback_fs "清理本次新建的 Mihomo 配置校验文件" rm -f "$MIHOMO_HASH_FILE"; fi
   if (( SERVER_STOPPED )); then
     if [[ -f "$BACKUP/s5m.dump" ]]; then
       ROLLBACK_DATABASE_NAME="${DATABASE_NAME}_rollback_${STAMP//-/}"
@@ -343,26 +313,12 @@ rollback_install() {
     fi
   fi
   _rollback_systemctl "重新加载 systemd 单元" daemon-reload
-  if [[ -f "$BACKUP/mihomo-service-absent" ]]; then
-    : # 原系统没有该 unit；回滚已移除本次新建文件，无需调用 systemctl disable。
-  elif [[ -f "$BACKUP/mihomo-enabled" ]]; then
-    _rollback_systemctl "恢复 Mihomo 开机启用状态" enable mihomo
-  else
-    _rollback_systemctl "恢复 Mihomo 开机禁用状态" disable mihomo
-  fi
   if [[ -f "$BACKUP/server-service-absent" ]]; then
     : # 首次安装前 unit 不存在；跳过对不存在 unit 的 disable 操作。
   elif [[ -f "$BACKUP/server-enabled" ]]; then
     _rollback_systemctl "恢复 S5M-Server 开机启用状态" enable "$UNIT"
   else
     _rollback_systemctl "恢复 S5M-Server 开机禁用状态" disable "$UNIT"
-  fi
-  if (( MIHOMO_STOPPED )); then
-    if [[ -f "$BACKUP/mihomo-active" && -f "$BACKUP/mihomo.service" ]]; then
-      _rollback_systemctl "恢复 Mihomo 运行状态" restart mihomo
-    fi
-  else
-    echo "⚠️ Mihomo 未能确认停止；跳过 Mihomo 重启。" >&2
   fi
   if (( SERVER_STOPPED )); then
     if [[ -f "$BACKUP/server-active" && -f "$BACKUP/S5M-Server.bin" && -f "$BACKUP/s5m-server.service" ]]; then
