@@ -89,7 +89,7 @@ func (s *Store) ListAgentSubscriptionProxies(ctx context.Context, machineCode, t
 		return nil, fmt.Errorf("读取 Agent 全局凭据失败: %w", err)
 	}
 	if credential == globalToken {
-		return nil, fmt.Errorf("订阅凭据无效")
+		return nil, errInvalidAgentSubscriptionToken
 	}
 	var agentID string
 	if err := tx.QueryRow(`
@@ -97,14 +97,14 @@ func (s *Store) ListAgentSubscriptionProxies(ctx context.Context, machineCode, t
 		 WHERE machine_code = ? AND registered_at IS NOT NULL
 		 FOR SHARE
 	`, machineCode).Scan(&agentID); err != nil {
-		return nil, fmt.Errorf("订阅凭据无效")
+		return nil, errInvalidAgentSubscriptionToken
 	}
 	var savedHash string
 	if err := tx.QueryRow(`SELECT value FROM settings WHERE key = ? FOR SHARE`, "agent_subscription_token_hash_"+machineCode).Scan(&savedHash); err != nil {
-		return nil, fmt.Errorf("订阅凭据无效")
+		return nil, errInvalidAgentSubscriptionToken
 	}
 	if len(savedHash) != len(tokenHash) || subtle.ConstantTimeCompare([]byte(savedHash), []byte(tokenHash)) != 1 {
-		return nil, fmt.Errorf("订阅凭据无效")
+		return nil, errInvalidAgentSubscriptionToken
 	}
 
 	// Keep the binding/identity locks until the authorized proxy rows have been
