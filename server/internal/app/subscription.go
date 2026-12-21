@@ -6,9 +6,9 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
-	"errors"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -20,29 +20,7 @@ import (
 
 const agentSubscriptionTokenPrefix = "s5m-sub"
 
-var agentSubscriptionMachineCodePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}package app
-
-import (
-	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
-	"database/sql"
-	"errors"
-	"encoding/hex"
-	"encoding/json"
-	"fmt"
-	"net/http"
-	"regexp"
-	"strings"
-	"time"
-
-	"gopkg.in/yaml.v3"
-)
-
-const agentSubscriptionTokenPrefix = "s5m-sub"
-
-)
+var agentSubscriptionMachineCodePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 var errInvalidAgentSubscriptionToken = errors.New("订阅凭据无效")
 
 // RotateAgentSubscriptionToken stores only a digest. The credential row is
