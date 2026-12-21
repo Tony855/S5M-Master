@@ -48,7 +48,7 @@ for operation in (
 assert 'ROLLBACK_ERRORS+=("$1")' in rollback
 assert '_record_rollback_error "恢复 S5M-Server 二进制文件"' in rollback
 assert '_record_rollback_error "将 PostgreSQL 备份恢复到隔离数据库"' in rollback
-assert 'ROLLBACK_OLD_DATABASE_NAME="${DATABASE_NAME}_failed_${STAMP//-/}_$"' in rollback
+assert 'ROLLBACK_OLD_DATABASE_NAME="${DATABASE_NAME}_failed_${STAMP//-/}_' in rollback
 assert 'ALTER DATABASE \\"$DATABASE_NAME\\" WITH ALLOW_CONNECTIONS false' in rollback
 assert 'SELECT pg_terminate_backend(pid)' in rollback
 assert 'ALTER DATABASE \\"$DATABASE_NAME\\" RENAME TO \\"$ROLLBACK_OLD_DATABASE_NAME\\"' in rollback
