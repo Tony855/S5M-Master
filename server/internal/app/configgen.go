@@ -548,6 +548,35 @@ func (a *App) getOrCreateMihomoSecret(key string) (string, error) {
 	return secret, nil
 }
 
+
+// markAuthorizedNodeConfigsPending persists the Apply gate before a shared
+// policy input is changed. If the subsequent mutation fails, the gate remains
+// closed until an administrator retries policy review.
+func (a *App) markAuthorizedNodeConfigsPending() error {
+	settings, err := a.store.GetSettings()
+	if err != nil {
+		return fmt.Errorf("读取机器授权失败: %w", err)
+	}
+	pending := make(map[string]string)
+	for key, token := range settings {
+		if !strings.HasPrefix(key, "agent_machine_") || strings.TrimSpace(token) == "" {
+			continue
+		}
+		code := strings.TrimSpace(strings.TrimPrefix(key, "agent_machine_"))
+		if code == "" {
+			continue
+		}
+		pending[agentPolicyReviewSettingPrefix+code] = "代理授权或路由输入已变化；候选配置正在复核，复核完成前禁止 Apply"
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	if err := a.store.UpdateSettings(pending); err != nil {
+		return fmt.Errorf("预先设置 Agent 策略 fail-closed 复核标记失败: %w", err)
+	}
+	return nil
+}
+
 // syncAuthorizedNodeConfigs recomputes per-Agent candidates and marks missing or
 // changed policies for administrator review. It never writes node YAML or auto-Applys.
 func (a *App) syncAuthorizedNodeConfigs() error {
