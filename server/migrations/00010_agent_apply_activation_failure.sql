@@ -1,0 +1,12 @@
+-- Record a durable terminal receipt when an Agent restarts after Apply ACK
+-- but before its post-readiness Activated receipt. This is distinct from a
+-- successful activation and must never be treated as an active policy.
+ALTER TABLE agent_apply_transactions
+    DROP CONSTRAINT IF EXISTS agent_apply_transactions_activation_state_check;
+
+ALTER TABLE agent_apply_transactions
+    ADD CONSTRAINT agent_apply_transactions_activation_state_check
+    CHECK (activation_state IN ('legacy_unverified', 'pending', 'activated', 'failed'));
+
+ALTER TABLE agent_apply_transactions
+    ADD COLUMN activation_failure_message TEXT NOT NULL DEFAULT '';
