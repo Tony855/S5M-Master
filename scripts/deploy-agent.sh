@@ -124,8 +124,9 @@ IMAGE="${IMAGE:-ghcr.io/tony855/s5m-agent:latest}"
 CONTAINER_NAME="${CONTAINER_NAME:-s5m-agent}"
 S5M_HOSTNAME="${S5M_HOSTNAME:-$(hostname)}"
 BIND_IP="${BIND_IP:-0.0.0.0}"
-# Registration must be reachable immediately after first install; bind the UI/API on all host interfaces.
-WEB_BIND_IP="0.0.0.0"
+# Preserve WEB_BIND_IP from the root-owned deployment config. The default remains
+# 0.0.0.0 for first-install reachability, while operators can explicitly bind
+# the registration UI/API to a trusted interface or loopback address.
 WEB_PORT="${WEB_PORT:-80}"
 PROXY_PORT="${PROXY_PORT:-0}"
 # Legacy config files without PROXY_BIND_IP retain their previous BIND_IP behavior.
