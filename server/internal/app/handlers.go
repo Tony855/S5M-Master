@@ -2080,6 +2080,10 @@ func (a *App) handleGenerateAgentToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleGetNodeConfig(w http.ResponseWriter, r *http.Request) {
+	// GET may persist a normalized draft. Serialize that write with policy
+	// changes, Apply creation and Agent config delivery.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	code := strings.TrimSpace(r.PathValue("code"))
 	if code == "" {
 		writeErr(w, 400, "机器码不能为空")
@@ -2216,16 +2220,12 @@ func (a *App) handleSaveNodeConfig(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "透明代理配置校验失败: "+normalizeErr.Error())
 		return
 	}
-	if err := a.store.SaveNodeConfig(code, normalizedYAML); err != nil {
-		writeErr(w, 500, "保存节点配置失败")
+	// Save the approved YAML, clear its review gate, invalidate stale Apply,
+	// and update template provenance atomically. Never hide metadata write errors.
+	if err := a.store.SaveApprovedNodeConfig(code, normalizedYAML, hashConfig(normalizedYAML)); err != nil {
+		writeErr(w, http.StatusInternalServerError, "保存已批准节点配置失败: "+err.Error())
 		return
 	}
-	if err := a.store.SetAgentPolicyReview(code, ""); err != nil {
-		writeErr(w, http.StatusInternalServerError, "配置已保存，但清除策略复核标记失败: "+err.Error())
-		return
-	}
-	// Persist the exact normalized bytes that the Agent will receive and hash.
-	_, _ = a.store.db.Exec("INSERT INTO node_template_bindings(machine_code, template_version, config_sha256, source, updated_at) VALUES(?, 0, ?, 'independent', ?) ON CONFLICT(machine_code) DO UPDATE SET template_version=0, config_sha256=excluded.config_sha256, source='independent', updated_at=excluded.updated_at", code, hashConfig(normalizedYAML), time.Now().UTC().Format(time.RFC3339))
 	writeJSON(w, 200, map[string]string{"message": "完整节点配置已保存为独立草稿；请在节点配置页单独点击“应用配置”创建 Apply 快照"})
 }
 

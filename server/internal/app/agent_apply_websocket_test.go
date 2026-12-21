@@ -715,3 +715,76 @@ func TestPolicyMutationFenceSerializesSharedWritesAndApplySnapshots(t *testing.T
 		t.Fatal("Apply snapshot did not resume after the policy fence was released")
 	}
 }
+
+
+// TestAgentConfigDeliveryWaitsForPolicyFence prevents a pending snapshot that
+// was read before a node-config mutation from being sent after that mutation
+// invalidated the snapshot.
+func TestAgentConfigDeliveryWaitsForPolicyFence(t *testing.T) {
+	app, machineCode, token := websocketTestApp(t)
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\\n"); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := app.createAgentApplySnapshot(context.Background(), machineCode, "fenced-pending-apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil {
+		t.Fatalf("dial authenticated WebSocket: %v", err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3*time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
+		t.Fatalf("read welcome: %#v err=%v", welcome, err)
+	}
+
+	app.policyMutationMu.Lock()
+	if err := conn.WriteJSON(map[string]string{"type":"config.request","id":"fenced-config-pull","config_sha256":""}); err != nil {
+		app.policyMutationMu.Unlock()
+		t.Fatal(err)
+	}
+	responseCh := make(chan map[string]any, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		var response map[string]any
+		if err := conn.ReadJSON(&response); err != nil { errCh <- err; return }
+		responseCh <- response
+	}()
+	select {
+	case response := <-responseCh:
+		app.policyMutationMu.Unlock()
+		t.Fatalf("Agent config delivery crossed the policy mutation fence: %#v", response)
+	case err := <-errCh:
+		app.policyMutationMu.Unlock()
+		t.Fatalf("read config response while policy fence held: %v", err)
+	case <-time.After(100*time.Millisecond):
+	}
+
+	// Model the node-config replacement while the fence is held. It must
+	// terminalize the old snapshot before the blocked delivery can proceed.
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7891\\n"); err != nil {
+		app.policyMutationMu.Unlock()
+		t.Fatal(err)
+	}
+	app.policyMutationMu.Unlock()
+	select {
+	case response := <-responseCh:
+		if response["type"] != "config.not_approved" || response["code"] != "apply_required" {
+			t.Fatalf("invalidated snapshot was delivered after the mutation: %#v", response)
+		}
+	case err := <-errCh:
+		t.Fatalf("read post-mutation config response: %v", err)
+	case <-time.After(3*time.Second):
+		t.Fatal("Agent config request did not resume after the policy fence was released")
+	}
+	terminal, err := app.store.AgentApplyTransactionByRequestID(context.Background(), machineCode, snapshot.RequestID)
+	if err != nil || terminal == nil || terminal.State != "failed" {
+		t.Fatalf("old Apply snapshot was not terminalized: snapshot=%+v err=%v", terminal, err)
+	}
+}

@@ -1684,4 +1684,12 @@ func TestSaveNodeConfigExplicitApprovalClearsPolicyReviewGate(t *testing.T) {
 	pending,err:=app.store.PendingAgentApplySnapshot(ctx,machineCode)
 	if err!=nil{t.Fatal(err)}
 	if pending!=nil{t.Fatalf("stale Apply remains deliverable after explicit node save: %+v",pending)}
+	var templateVersion int
+	var source, configSHA string
+	if err := app.store.db.QueryRow("SELECT template_version,source,config_sha256 FROM node_template_bindings WHERE machine_code=?", machineCode).Scan(&templateVersion,&source,&configSHA); err != nil {
+		t.Fatalf("read independent config provenance: %v", err)
+	}
+	if templateVersion != 0 || source != "independent" || configSHA != hashConfig(normalizeForTest(t, yamlText)) {
+		t.Fatalf("approved config provenance mismatch: version=%d source=%q sha=%q", templateVersion, source, configSHA)
+	}
 }
