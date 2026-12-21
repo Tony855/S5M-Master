@@ -1403,6 +1403,11 @@ func (a *App) createAgentApplySnapshot(ctx context.Context, machineCode, request
 // redeliver one exact pending snapshot or report the already-active generation;
 // only the administrator Apply action may allocate a new generation.
 func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode string, msg agentWSMessage) error {
+	// Keep the review gate and pending snapshot stable until the exact response
+	// is written. Otherwise a concurrent policy/config mutation can invalidate a
+	// snapshot after it was read but before the stale YAML reaches the Agent.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	requestID, clientHash := msg.ID, msg.ConfigHash
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

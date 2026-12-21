@@ -1000,6 +1000,49 @@ func (s *Store) SaveNodeConfig(machineCode, yamlText string) error {
 	return tx.Commit()
 }
 
+// SaveApprovedNodeConfig commits the administrator-approved YAML, clears its
+// review gate, and records independent-template provenance as one operation.
+// A failure in any part leaves the previous draft, gate, binding and Apply state
+// intact.
+func (s *Store) SaveApprovedNodeConfig(machineCode, yamlText, configSHA256 string) error {
+	code := strings.TrimSpace(machineCode)
+	if code == "" || len(code) > 64 {
+		return fmt.Errorf("Agent machine_code 无效")
+	}
+	if len(configSHA256) != 64 {
+		return fmt.Errorf("节点配置 SHA-256 无效")
+	}
+	tx, err := s.db.Beginx()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := invalidatePendingAgentApplyTx(tx, code); err != nil {
+		return err
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := tx.Exec(`INSERT INTO node_configs(machine_code,yaml_text,updated_at)
+		VALUES(?,?,?) ON CONFLICT(machine_code) DO UPDATE
+		SET yaml_text=excluded.yaml_text,updated_at=excluded.updated_at`,
+		code, yamlText, now); err != nil {
+		return fmt.Errorf("保存节点配置失败: %w", err)
+	}
+	if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?, '')
+		ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`,
+		agentPolicyReviewSettingPrefix+code); err != nil {
+		return fmt.Errorf("清除 Agent 策略复核标记失败: %w", err)
+	}
+	if _, err := tx.Exec(`INSERT INTO node_template_bindings
+		(machine_code,template_version,config_sha256,source,updated_at)
+		VALUES(?,0,?,'independent',?)
+		ON CONFLICT(machine_code) DO UPDATE SET template_version=0,
+		config_sha256=EXCLUDED.config_sha256,source='independent',updated_at=EXCLUDED.updated_at`,
+		code, configSHA256, now); err != nil {
+		return fmt.Errorf("更新节点独立配置来源记录失败: %w", err)
+	}
+	return tx.Commit()
+}
+
 // SaveNodeConfigIfUnchanged performs an optimistic write. It updates an existing
 // row only when the YAML still matches the caller's snapshot; an absent row may
 // be initialized only when expectedYAML is empty. This prevents background
