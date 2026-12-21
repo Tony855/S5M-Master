@@ -557,6 +557,12 @@ func (a *App) syncAuthorizedNodeConfigs() error {
 	}
 	const prefix = "agent_machine_"
 	reviewUpdates := make(map[string]string)
+	// Fail closed before generating any candidate. A single malformed node YAML,
+	// missing secret, or proxy-generation error must not leave every Agent's
+	// previously approved policy eligible for a new Apply after shared inputs
+	// have already changed.
+	pendingReview := make(map[string]string)
+	machineCodes := make([]string, 0)
 	for key, token := range settings {
 		if !strings.HasPrefix(key, prefix) || strings.TrimSpace(token) == "" {
 			continue
@@ -565,6 +571,16 @@ func (a *App) syncAuthorizedNodeConfigs() error {
 		if machineCode == "" {
 			continue
 		}
+		machineCodes = append(machineCodes, machineCode)
+		pendingReview[agentPolicyReviewSettingPrefix+machineCode] = "代理授权或路由输入已变化；候选配置正在复核，复核完成前禁止 Apply"
+	}
+	if len(pendingReview) > 0 {
+		if err := a.store.UpdateSettings(pendingReview); err != nil {
+			return fmt.Errorf("预先设置 Agent 策略 fail-closed 复核标记失败: %w", err)
+		}
+	}
+	sort.Strings(machineCodes)
+	for _, machineCode := range machineCodes {
 		generated, err := a.BuildConfigForMachine(machineCode)
 		if err != nil {
 			return fmt.Errorf("为机器 %s 生成配置失败: %w", machineCode, err)
