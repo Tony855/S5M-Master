@@ -388,8 +388,10 @@
                 <el-button size="small" type="primary" plain @click="openProxiesForMachine(item.code)">关联代理（{{ getMachineProxyCount(item.code) }}）</el-button>
                 <el-button size="small" @click="openNodeConfigForMachine(item.code)">独立配置</el-button>
                 <el-button size="small" type="warning" plain @click="openAgentKernelUpdate(item.code)">更新 Mihomo</el-button>
+                <el-button size="small" type="info" plain :loading="subscriptionTokenBusy[item.code]" :disabled="subscriptionTokenBusy[item.code]" @click="rotateAgentSubscriptionToken(item.code)">生成/轮换订阅链接</el-button>
                 <el-button size="small" type="danger" plain @click="deleteAgent(item.code)">撤销绑定</el-button>
               </div>
+              <p class="section-hint" style="padding:0 14px 10px;margin:0;">订阅链接只包含此设备当前获准的代理；重新生成会立即使旧链接失效。</p>
               <div class="machine-proxy-mode" role="group" aria-label="代理模式管理" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 14px;border-top:1px solid var(--border,#e5e7eb);">
                 <strong>代理模式管理</strong>
                 <el-select v-model="machineProxyModes[item.code]" style="width:240px" aria-label="机器代理模式">
@@ -477,11 +479,7 @@
           </details>
         </div>
         
-        <div class="card-panel">
-          <div class="card-title">客户端订阅链接</div>
-          <el-input v-model="subUrl" readonly style="margin-bottom: 0;"><template #prepend>订阅地址</template></el-input>
-        </div>
-        
+
 
       </div>
 
