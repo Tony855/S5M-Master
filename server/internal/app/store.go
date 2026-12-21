@@ -851,6 +851,11 @@ func (s *Store) DeleteAgentBinding(machineCode string) error {
 	if credentialRows == 0 {
 		return sql.ErrNoRows
 	}
+	// Subscription credentials are bound to the same Agent binding and must
+	// be revoked atomically with the Agent credential.
+	if _, err := tx.Exec(`DELETE FROM settings WHERE key=?`, "agent_subscription_token_hash_"+machineCode); err != nil {
+		return fmt.Errorf("撤销 Agent 订阅凭据失败: %w", err)
+	}
 	// Revoke every explicit proxy grant before removing the credential. Keep the
 	// stable identity and revoked rows so a later registration cannot inherit
 	// the deleted Agent's previous permissions.

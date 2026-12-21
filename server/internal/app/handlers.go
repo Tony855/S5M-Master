@@ -210,13 +210,13 @@ func (a *App) handlePassword(w http.ResponseWriter, r *http.Request) {
 func isInternalSettingKey(key string) bool {
 	for _, prefix := range []string{
 		"agent_machine_", "agent_mihomo_secret_", "agent_secret_", "agent_command_",
-		"agent_command_result_", "agent_lastseen_", "agent_config_requested_at_", "agent_status_", "agent_policy_review_", "mihomo_secret_",
+		"agent_command_result_", "agent_lastseen_", "agent_config_requested_at_", "agent_status_", "agent_policy_review_", "agent_subscription_token_hash_", "mihomo_secret_",
 	} {
 		if strings.HasPrefix(key, prefix) {
 			return true
 		}
 	}
-	return key == "agent_token" || key == "tun_enable"
+	return key == "agent_token" || key == "sub_token" || key == "tun_enable"
 }
 
 func (a *App) handleGetSettings(w http.ResponseWriter, r *http.Request) {
@@ -662,40 +662,6 @@ func (a *App) handleGetLogs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]string{"logs": strings.Join(result, "\n")})
 }
 
-func (a *App) handleSubscribe(w http.ResponseWriter, r *http.Request) {
-	s, err := a.store.GetSettings()
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "读取订阅设置失败")
-		return
-	}
-	if s["sub_token"] == "" || r.URL.Query().Get("token") != s["sub_token"] {
-		writeErr(w, 403, "无效 token")
-		return
-	}
-	proxies, err := a.store.ListProxies()
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "读取订阅代理失败")
-		return
-	}
-	var outs []proxyOut
-	for _, p := range proxies {
-		if !p.Enabled || p.Mode == "direct" || p.Mode == "reject" {
-			continue
-		}
-		ex := map[string]any{}
-		for k, v := range p.Extra {
-			switch k {
-			case "name", "type", "server", "port":
-				continue
-			}
-			ex[k] = v
-		}
-		outs = append(outs, proxyOut{Name: p.Name, Type: p.Type, Server: p.Server, Port: p.Port, Extra: ex})
-	}
-	b, _ := yaml.Marshal(map[string]any{"proxies": outs, "rules": []string{"MATCH,DIRECT"}})
-	w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
-	w.Write(b)
-}
 
 func decodeProxyBase64(value string) ([]byte, error) {
 	value = strings.TrimSpace(value)

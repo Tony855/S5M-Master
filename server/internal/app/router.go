@@ -95,6 +95,7 @@ func (a *App) Router(static fs.FS) http.Handler {
 		"GET /api/v1/auth/me":                      a.handleMe,
 		"POST /api/v1/events/ticket":               a.handleCreateBrowserEventsTicket,
 		"GET /api/v1/agents":                       a.handleGetAgents,
+		"POST /api/v1/agents/{code}/subscription-token": a.handleRotateAgentSubscriptionToken,
 		"POST /api/v1/agents/generate":             a.handleGenerateAgentToken,
 		"GET /api/v1/agents/kernel-update-info":    a.handleAgentMihomoUpdateInfo,
 		"POST /api/v1/agents/kernel-update":        a.handleQueueMihomoUpdate,

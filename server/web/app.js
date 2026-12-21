@@ -91,6 +91,7 @@ createApp({
     const agentLoading = ref(false);
     const agentSearch = ref('');
     const agentStatusFilter = ref('all');
+    const subscriptionTokenBusy = reactive({});
     const filteredAgentEntries = computed(() => {
       const query = String(agentSearch.value || '').trim().toLowerCase();
       return agentEntries.value.filter(item => {
@@ -101,7 +102,6 @@ createApp({
         return matchesQuery && matchesStatus;
       });
     });
-    const subUrl = ref('');
     const retryingNodeConfigSync = ref(false);
     const configYaml = ref('');
     const savedConfigYaml = ref('');
@@ -682,7 +682,7 @@ createApp({
       if (v === 'dashboard') loadOverview();
       if (v === 'proxies') { loadProxies(); loadAgentsData(); }
       if (v === 'instances') { loadAgentsData(); loadProxies(); }
-      if (v === 'config') { loadAgentsData(); loadSettings(); }
+      if (v === 'config') loadAgentsData();
       if (v === 'system') loadSystemLogs();
     };
 
@@ -1473,6 +1473,34 @@ createApp({
       } catch (e) { showMsg(e.message || '删除失败', 'error'); }
     };
 
+    const rotateAgentSubscriptionToken = async (code) => {
+      if (subscriptionTokenBusy[code]) return;
+      try {
+        await ElementPlus.ElMessageBox.confirm(
+          '重新生成后，机器 ' + code + ' 的旧订阅链接将立即失效。确认继续？',
+          '生成/轮换设备订阅链接',
+          { type: 'warning', confirmButtonText: '生成并复制', cancelButtonText: '取消' }
+        );
+      } catch (_) { return; }
+      subscriptionTokenBusy[code] = true;
+      try {
+        const response = await fetch('/api/v1/agents/' + encodeURIComponent(code) + '/subscription-token', {
+          method: 'POST',
+          headers: authHeaders()
+        });
+        const data = await response.json().catch(() => ({}));
+        if (response.status === 401) { logout(); throw new Error('登录已失效，请重新登录'); }
+        if (!response.ok || !data.token) throw new Error(data.error || '生成设备订阅链接失败');
+        const url = new URL('/api/v1/subscribe', window.location.href);
+        url.searchParams.set('token', data.token);
+        await safeCopy(url.toString());
+      } catch (e) {
+        showMsg(e.message || '生成设备订阅链接失败', 'error');
+      } finally {
+        subscriptionTokenBusy[code] = false;
+      }
+    };
+
     const yamlIndent = line => {
       const match = String(line || '').match(/^ */);
       return match ? match[0].length : 0;
@@ -1718,22 +1746,6 @@ createApp({
       }
     };
 
-    const loadSettings = async () => {
-      // Always show a usable absolute subscription URL. Older servers may omit
-      // subscribe_url, and settings may contain an empty/whitespace value.
-      const fallback = new URL('/api/v1/subscribe', window.location.href).toString();
-      subUrl.value = fallback;
-      try {
-        const result = await sendBrowserWSControl({ type: 'settings.get' });
-        const s = result.data || {};
-        const configured = String(s.subscribe_url || s.sub_url || '').trim();
-        subUrl.value = configured || fallback;
-      } catch (e) {
-        subUrl.value = fallback;
-      }
-      // Node-specific routing is loaded by the selected-node watcher.
-    }; 
-
 
     onMounted(() => {
       if (token.value) {
@@ -1771,8 +1783,8 @@ createApp({
       showImport, importTab, importText, importing, importMachineCode, selectedProxyIds, proxyTableRef, allFilteredProxiesSelected, toggleSelectAllFilteredProxies, bulkMachineCode, bulkProxyBusy, onProxySelectionChange, toggleMobileProxySelection, bulkDeleteProxies, bulkBindProxies,
       switchPage, doLogin, logout, loadOverview,
       loadProxies, openCreateProxy, openEditProxy, saveProxy, deleteProxy, importProxies, handleFileUpload,
-      loadAgentsData, generateAgentToken, deleteAgent, safeCopy,
-      loadNodeConfig, loadSettings, saveNodeConfig,
+      loadAgentsData, generateAgentToken, deleteAgent, safeCopy, rotateAgentSubscriptionToken, subscriptionTokenBusy,
+      loadNodeConfig, saveNodeConfig,
       fmtBytes, fmtSpeed
     };
   }
