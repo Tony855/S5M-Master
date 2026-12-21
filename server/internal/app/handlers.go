@@ -216,7 +216,7 @@ func isInternalSettingKey(key string) bool {
 			return true
 		}
 	}
-	return key == "agent_token" || key == "tun_enable"
+	return key == "agent_token" || key == "sub_token" || key == "tun_enable"
 }
 
 func (a *App) handleGetSettings(w http.ResponseWriter, r *http.Request) {
