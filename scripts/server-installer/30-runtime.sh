@@ -67,12 +67,12 @@ written = False
 for line in lines:
     if line.startswith(key + "="):
         if not written:
-            updated.append(key + "=" + value)
+            updated.append(key + "=" + serialized_value)
             written = True
     else:
         updated.append(line)
 if not written:
-    updated.append(key + "=" + value)
+    updated.append(key + "=" + serialized_value)
 fd, temp_name = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(path.parent))
 try:
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
