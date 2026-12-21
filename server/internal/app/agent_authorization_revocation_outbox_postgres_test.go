@@ -281,34 +281,34 @@ func TestPostgresAgentWebSocketRevocationClearReconnectAndAckReplay(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.ExecContext(ctx, \`
+	if _, err := store.db.ExecContext(ctx, `
 		UPDATE agent_identities
 		   SET registered_at=CURRENT_TIMESTAMP, authorization_revision=3
 		 WHERE agent_id=?::uuid
-	\`, agentID); err != nil {
+	`, agentID); err != nil {
 		t.Fatal(err)
 	}
 	var proxyID int64
-	if err := store.db.QueryRowContext(ctx, \`
+	if err := store.db.QueryRowContext(ctx, `
 		INSERT INTO proxies(name,type,server,port)
 		VALUES('clear-reconnect-proxy','socks5','127.0.0.1',1080) RETURNING id
-	\`).Scan(&proxyID); err != nil {
+	`).Scan(&proxyID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.ExecContext(ctx, \`
+	if _, err := store.db.ExecContext(ctx, `
 		INSERT INTO proxy_agent_bindings(proxy_id,agent_id,state)
 		VALUES(?,?::uuid,'active')
-	\`, proxyID, agentID); err != nil {
+	`, proxyID, agentID); err != nil {
 		t.Fatal(err)
 	}
 	var revokeEventID string
-	if err := store.db.QueryRowContext(ctx, \`
+	if err := store.db.QueryRowContext(ctx, `
 		INSERT INTO agent_authorization_revocation_outbox(
 			agent_id,machine_code,event_type,revoke_epoch,authorization_revision,
 			revoked_proxy_ids,delivery_state,acknowledged_at
 		) VALUES(?::uuid,?,'authorization_revoked',1,2,'[]'::jsonb,'acknowledged',CURRENT_TIMESTAMP)
 		RETURNING event_id::text
-	\`, agentID, machine).Scan(&revokeEventID); err != nil {
+	`, agentID, machine).Scan(&revokeEventID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -324,21 +324,21 @@ func TestPostgresAgentWebSocketRevocationClearReconnectAndAckReplay(t *testing.T
 	}
 
 	type clearPayload struct {
-		ProtocolVersion int    \`json:"protocol_version"\`
-		Type            string \`json:"type"\`
-		ID              string \`json:"id"\`
-		AgentID         string \`json:"agent_id"\`
-		MachineCode     string \`json:"machine_code"\`
-		ClearID         string \`json:"clear_authorization_id"\`
-		SupersedesID    string \`json:"supersedes_event_id"\`
-		RevokeEpoch     int64  \`json:"supersedes_revoke_epoch"\`
-		OldRevision     int64  \`json:"supersedes_authorization_revision"\`
-		NewRevision     int64  \`json:"current_authorization_revision"\`
-		GrantDigest     string \`json:"grant_set_sha256"\`
-		ApplyTxID       string \`json:"apply_transaction_id"\`
-		ApplyRequestID  string \`json:"apply_request_id"\`
-		ApplyGeneration uint64 \`json:"apply_generation"\`
-		ExpiresAt       string \`json:"expires_at"\`
+		ProtocolVersion int    `json:"protocol_version"`
+		Type            string `json:"type"`
+		ID              string `json:"id"`
+		AgentID         string `json:"agent_id"`
+		MachineCode     string `json:"machine_code"`
+		ClearID         string `json:"clear_authorization_id"`
+		SupersedesID    string `json:"supersedes_event_id"`
+		RevokeEpoch     int64  `json:"supersedes_revoke_epoch"`
+		OldRevision     int64  `json:"supersedes_authorization_revision"`
+		NewRevision     int64  `json:"current_authorization_revision"`
+		GrantDigest     string `json:"grant_set_sha256"`
+		ApplyTxID       string `json:"apply_transaction_id"`
+		ApplyRequestID  string `json:"apply_request_id"`
+		ApplyGeneration uint64 `json:"apply_generation"`
+		ExpiresAt       string `json:"expires_at"`
 	}
 	app := &App{store: store}
 	poll := func(requestID string) clearPayload {
