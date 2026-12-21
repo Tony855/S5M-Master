@@ -512,11 +512,11 @@ func TestRestoredDatabaseInvalidatesOldSessionsAndPendingCommands(t *testing.T) 
 			t.Fatalf("register restored Agent identity %s: %v", code, err)
 		}
 	}
-	pendingSnapshot, err := store.PrepareAgentApplySnapshot(ctx, "restore-pending", "restore-pending-apply", "mixed-port: 7890\\n")
+	pendingSnapshot, err := store.PrepareAgentApplySnapshot(ctx, "restore-pending", "restore-pending-apply", "mixed-port: 7890\n")
 	if err != nil {
 		t.Fatalf("prepare pending Apply before restore: %v", err)
 	}
-	ackedSnapshot, err := store.PrepareAgentApplySnapshot(ctx, "restore-acked", "restore-acked-apply", "mixed-port: 7891\\n")
+	ackedSnapshot, err := store.PrepareAgentApplySnapshot(ctx, "restore-acked", "restore-acked-apply", "mixed-port: 7891\n")
 	if err != nil {
 		t.Fatalf("prepare acknowledged Apply before restore: %v", err)
 	}
