@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -65,7 +66,7 @@ func (s *Store) RotateAgentSubscriptionToken(ctx context.Context, machineCode, t
 
 // AgentSubscriptionProxyIDs validates the bearer token and snapshots active
 // grants while holding the stable identity against concurrent grant changes.
-func (s *Store) AgentSubscriptionProxyIDs(ctx context.Context, machineCode, tokenHash string) ([]int64, error) {
+func (s *Store) ListAgentSubscriptionProxies(ctx context.Context, machineCode, tokenHash string) ([]Proxy, error) {
 	machineCode = strings.TrimSpace(machineCode)
 	if !agentSubscriptionMachineCodePattern.MatchString(machineCode) || len(tokenHash) != 64 {
 		return nil, fmt.Errorf("订阅凭据无效")
@@ -104,22 +105,40 @@ func (s *Store) AgentSubscriptionProxyIDs(ctx context.Context, machineCode, toke
 	if len(savedHash) != len(tokenHash) || subtle.ConstantTimeCompare([]byte(savedHash), []byte(tokenHash)) != 1 {
 		return nil, fmt.Errorf("订阅凭据无效")
 	}
+
+	// Keep the binding/identity locks until the authorized proxy rows have been
+	// read. A concurrent Agent revoke or grant replacement must serialize after
+	// this response snapshot rather than slipping between token validation and
+	// proxy enumeration.
 	rows, err := tx.Query(`
-		SELECT proxy_id FROM proxy_agent_bindings
-		 WHERE agent_id = ?::uuid AND state = 'active'
-		 ORDER BY proxy_id
+		SELECT p.id,p.name,p.mode,p.type,p.server,p.port,p.source_cidr,p.machine_code,p.config_json,p.enabled
+		  FROM proxy_agent_bindings b
+		  JOIN proxies p ON p.id = b.proxy_id
+		 WHERE b.agent_id = ?::uuid AND b.state = 'active' AND p.enabled = TRUE
+		 ORDER BY p.id
 	`, agentID)
 	if err != nil {
 		return nil, fmt.Errorf("读取设备代理授权失败: %w", err)
 	}
-	ids := make([]int64, 0)
+	proxies := make([]Proxy, 0)
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var p Proxy
+		var extra string
+		var enabled bool
+		if err := rows.Scan(&p.ID, &p.Name, &p.Mode, &p.Type, &p.Server, &p.Port, &p.SourceCIDR, &p.MachineCode, &extra, &enabled); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
-		ids = append(ids, id)
+		p.Enabled = enabled
+		p.Extra = make(map[string]any)
+		if err := json.Unmarshal([]byte(extra), &p.Extra); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("解析代理 %d 的扩展配置失败: %w", p.ID, err)
+		}
+		if p.Extra == nil {
+			p.Extra = make(map[string]any)
+		}
+		proxies = append(proxies, p)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
@@ -131,7 +150,7 @@ func (s *Store) AgentSubscriptionProxyIDs(ctx context.Context, machineCode, toke
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	return ids, nil
+	return proxies, nil
 }
 
 func (a *App) handleRotateAgentSubscriptionToken(w http.ResponseWriter, r *http.Request) {
@@ -175,17 +194,11 @@ func (a *App) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 	sum := sha256.Sum256([]byte(token))
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	proxyIDs, err := a.store.AgentSubscriptionProxyIDs(ctx, parts[1], hex.EncodeToString(sum[:]))
+	proxies, err := a.store.ListAgentSubscriptionProxies(ctx, parts[1], hex.EncodeToString(sum[:]))
 	if err != nil {
 		http.Error(w, "无效订阅凭据", http.StatusForbidden)
 		return
 	}
-	proxies, err := a.store.ListProxies()
-	if err != nil {
-		http.Error(w, "读取订阅代理失败", http.StatusInternalServerError)
-		return
-	}
-	proxies = filterProxiesForAgent(proxies, proxyIDs, parts[1])
 	outs := make([]proxyOut, 0, len(proxies))
 	for _, p := range proxies {
 		if !p.Enabled || p.Mode == "direct" || p.Mode == "reject" {
