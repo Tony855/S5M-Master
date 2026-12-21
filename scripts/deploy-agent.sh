@@ -124,6 +124,7 @@ IMAGE="${IMAGE:-ghcr.io/tony855/s5m-agent:latest}"
 CONTAINER_NAME="${CONTAINER_NAME:-s5m-agent}"
 S5M_HOSTNAME="${S5M_HOSTNAME:-$(hostname)}"
 BIND_IP="${BIND_IP:-0.0.0.0}"
+WEB_BIND_IP="${WEB_BIND_IP:-127.0.0.1}"
 # Preserve WEB_BIND_IP from the root-owned deployment config. New installations
 # default to loopback; remote access requires explicit operator configuration
 # and an independently enforced trusted-source firewall policy.
