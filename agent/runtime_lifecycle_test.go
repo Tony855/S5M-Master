@@ -8,6 +8,22 @@ import (
  "testing"
 )
 
+func TestAgentRuntimeConfigRequestIDStopsReplayingFailureAfterMasterReceiptACK(t *testing.T) {
+	state := agentRuntimeLifecycleState{
+		Mode: agentRuntimeLocked,
+		FailedApplyGeneration: 7,
+		FailedApplyRequestID: "interrupted-apply-7",
+		FailedApplyReceiptPending: true,
+	}
+	if got := agentRuntimeConfigRequestID(state, "fresh-request"); got != "interrupted-apply-7" {
+		t.Fatalf("pending failure receipt must retain its exact request ID, got %q", got)
+	}
+	state.FailedApplyReceiptPending = false
+	if got := agentRuntimeConfigRequestID(state, "fresh-request"); got != "fresh-request" {
+		t.Fatalf("acknowledged failure receipt must permit a fresh request ID, got %q", got)
+	}
+}
+
 func TestResolveAgentConfigResponseRequestIDAcceptsControllerAssignedFirstSnapshot(t *testing.T) {
 	state := agentRuntimeLifecycleState{Mode: agentRuntimeBootstrapDirect}
 	got, err := resolveAgentConfigResponseRequestID("cfg-bootstrap", "admin-apply-123", "config.sync", state)
