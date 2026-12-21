@@ -179,3 +179,39 @@ proxy-groups:
 		t.Fatalf("empty legacy nameserver must fail closed: %#v", servers)
 	}
 }
+
+
+func TestParseBootstrapResolversDefaultsAndCanonicalizes(t *testing.T) {
+	got, err := ParseBootstrapResolvers("")
+	if err != nil { t.Fatal(err) }
+	if strings.Join(got, ",") != "tls://223.5.5.5,tls://223.6.6.6" { t.Fatalf("defaults = %#v", got) }
+	got, err = ParseBootstrapResolvers("tls://1.1.1.1\n tls://[2606:4700:4700::1111]:853\ntls://1.1.1.1")
+	if err != nil { t.Fatal(err) }
+	if len(got) != 2 || got[0] != "tls://1.1.1.1" || got[1] != "tls://[2606:4700:4700::1111]:853" { t.Fatalf("canonical pool = %#v", got) }
+}
+
+func TestParseBootstrapResolversRejectsUnsafeOrInvalidEndpoints(t *testing.T) {
+	for _, raw := range []string{"https://dns.example/dns-query","tls://dns.example","8.8.8.8","tls://127.0.0.1","tls://0.0.0.0","tls://169.254.1.1","tls://1.1.1.1:99999","tls://1.1.1.1\ntls://8.8.8.8\ntls://9.9.9.9\ntls://4.2.2.2\ntls://208.67.222.222"} {
+		if _, err := ParseBootstrapResolvers(raw); err == nil { t.Errorf("unsafe bootstrap pool accepted: %q", raw) }
+	}
+}
+
+func TestApplyWithBootstrapUsesOneMasterManagedPool(t *testing.T) {
+	input := `dns:
+  enable: true
+  nameserver: [https://resolver.example/dns-query]
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [node-a]
+`
+	pool, err := ParseBootstrapResolvers("tls://1.1.1.1\ntls://[2606:4700:4700::1111]")
+	if err != nil { t.Fatal(err) }
+	got, err := ApplyWithBootstrap(input, true, true, pool)
+	if err != nil { t.Fatal(err) }
+	dns := decodeDNS(t, got)
+	for _, key := range []string{"default-nameserver", "proxy-server-nameserver"} {
+		values := dns[key].([]any)
+		if len(values) != 2 || values[0] != "tls://1.1.1.1" || values[1] != "tls://[2606:4700:4700::1111]" { t.Fatalf("%s did not use Master-managed pool: %#v", key, values) }
+	}
+}
