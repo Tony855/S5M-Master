@@ -2,6 +2,9 @@ package mihomodns
 
 import (
 	"fmt"
+	"net"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -11,7 +14,49 @@ import (
 // administrator-configured encrypted resolvers. Ordinary DNS upstreams are
 // explicitly routed through the managed PROXY group; bootstrap resolvers stay
 // separate and are used only to resolve proxy/controller endpoint hostnames.
+var defaultBootstrapResolvers = []string{"tls://223.5.5.5", "tls://223.6.6.6"}
+
+// ParseBootstrapResolvers validates the Master-managed DoT bootstrap pool.
+// Values are newline/comma/semicolon separated literal IP endpoints.
+func ParseBootstrapResolvers(raw string) ([]string, error) {
+	parts := strings.FieldsFunc(raw, func(r rune) bool { return r == '\n' || r == '\r' || r == ',' || r == ';' })
+	if len(parts) == 0 && strings.TrimSpace(raw) == "" {
+		return append([]string(nil), defaultBootstrapResolvers...), nil
+	}
+	if len(parts) == 0 || len(parts) > 4 { return nil, fmt.Errorf("bootstrap DNS 必须配置 1 到 4 个 DoT IP 上游") }
+	out := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	for i, part := range parts {
+		endpoint := strings.TrimSpace(part)
+		u, err := url.Parse(endpoint)
+		if err != nil || u == nil || u.Scheme != "tls" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+			return nil, fmt.Errorf("bootstrap DNS[%d] 必须是 tls:// 字面 IP 地址", i)
+		}
+		ip := net.ParseIP(u.Hostname())
+		if ip == nil || ip.IsUnspecified() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
+			return nil, fmt.Errorf("bootstrap DNS[%d] 必须是可路由的字面 IP，不能使用域名或本地地址", i)
+		}
+		if port := u.Port(); port != "" {
+			n, err := strconv.Atoi(port)
+			if err != nil || n < 1 || n > 65535 { return nil, fmt.Errorf("bootstrap DNS[%d] 端口无效", i) }
+		}
+		canonical := "tls://" + u.Host
+		if _, ok := seen[canonical]; ok { continue }
+		seen[canonical] = struct{}{}
+		out = append(out, canonical)
+	}
+	if len(out) == 0 { return nil, fmt.Errorf("bootstrap DNS 至少需要一个唯一上游") }
+	return out, nil
+}
+
+// Apply retains the default pool for callers without a Master settings snapshot.
 func Apply(yml string, proxyAvailable, failClosedWithoutProxy bool) (string, error) {
+	return ApplyWithBootstrap(yml, proxyAvailable, failClosedWithoutProxy, defaultBootstrapResolvers)
+}
+
+func ApplyWithBootstrap(yml string, proxyAvailable, failClosedWithoutProxy bool, bootstrapResolvers []string) (string, error) {
+	validated, err := ParseBootstrapResolvers(strings.Join(bootstrapResolvers, "\n"))
+	if err != nil { return "", err }
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(yml), &doc); err != nil {
 		return "", fmt.Errorf("解析 Mihomo DNS 配置失败: %w", err)
@@ -32,12 +77,8 @@ func Apply(yml string, proxyAvailable, failClosedWithoutProxy bool) (string, err
 
 	// Bootstrap is deliberately independent of ordinary client DNS. These
 	// literal-IP DoT endpoints prevent hostname and proxy-resolution loops.
-	setMappingValue(dns, "default-nameserver", stringSequence(
-		"tls://223.5.5.5", "tls://223.6.6.6",
-	))
-	setMappingValue(dns, "proxy-server-nameserver", stringSequence(
-		"tls://223.5.5.5", "tls://223.6.6.6",
-	))
+	setMappingValue(dns, "default-nameserver", stringSequence(validated...))
+	setMappingValue(dns, "proxy-server-nameserver", stringSequence(validated...))
 
 	configuredNameservers := mappingValue(dns, "nameserver")
 	configuredPolicy := mappingValue(dns, "nameserver-policy")

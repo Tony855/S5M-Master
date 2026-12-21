@@ -511,7 +511,9 @@ func (a *App) BuildConfigForMachine(machineCode string)(string,error){
 	yml,err:=buildConfigFromProxiesWithMode(proxies,machineCode,secret,mode,controllerHostFromSettings(settings));if err!=nil{return "",err}
 	if strings.TrimSpace(machineCode)!=""{yml,err=normalizeAgentProxyConfig(yml);if err!=nil{return "",err}}
 	hasProxy:=false;for _,p:=range proxies{if p.Enabled{hasProxy=true;break}}
-	yml,err=mihomodns.Apply(yml,hasProxy,strings.TrimSpace(machineCode)!="");if err!=nil{return "",fmt.Errorf("应用 Mihomo 原生 DNS 策略失败: %w",err)}
+	bootstrapResolvers, bootstrapErr := mihomodns.ParseBootstrapResolvers(settings["bootstrap_dns"])
+	if bootstrapErr != nil { return "", fmt.Errorf("主控端 Bootstrap DNS 配置无效: %w", bootstrapErr) }
+	yml,err=mihomodns.ApplyWithBootstrap(yml,hasProxy,strings.TrimSpace(machineCode)!="",bootstrapResolvers);if err!=nil{return "",fmt.Errorf("应用 Mihomo 原生 DNS 策略失败: %w",err)}
 	return yml,nil
 }
 

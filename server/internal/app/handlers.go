@@ -27,6 +27,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/yaml.v3"
+
+	"s5m-server/internal/mihomodns"
 )
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -247,6 +249,11 @@ func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "禁止通过通用设置接口修改内部授权、密钥或 Agent 命令字段")
 			return
 		}
+	}
+	if raw, ok := in["bootstrap_dns"]; ok {
+		resolvers, err := mihomodns.ParseBootstrapResolvers(raw)
+		if err != nil { writeErr(w, http.StatusBadRequest, err.Error()); return }
+		in["bootstrap_dns"] = strings.Join(resolvers, "\n")
 	}
 	if mode, ok := in["proxy_routing_mode"]; ok {
 		switch strings.TrimSpace(mode) {
