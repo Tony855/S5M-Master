@@ -1368,13 +1368,17 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode string, msg ag
 			return fmt.Errorf("persist interrupted Agent Apply receipt: %w", receiptErr)
 		}
 		if state == "apply_failed" {
+			terminal, lookupErr := a.store.AgentApplyTransactionByRequestID(ctx, machineCode, requestID)
+			if lookupErr != nil || terminal == nil || terminal.State != "failed" {
+				return fmt.Errorf("interrupted Apply terminal state could not be reloaded: %v", lookupErr)
+			}
 			return writeAgentWSJSON(conn, machineCode, map[string]any{
 				"type": "config.failed", "id": requestID,
-				"config_generation": msg.FailedApplyGeneration,
-				"sha256": msg.FailedApplyPolicySHA256,
-				"applied_sha256": msg.FailedApplyAppliedSHA256,
-				"apply_state": "failed", "rollback_state": msg.FailedApplyRollbackState,
-				"message": message, "ok": false,
+				"config_generation": terminal.Generation,
+				"sha256": terminal.SHA256,
+				"applied_sha256": terminal.AppliedSHA256,
+				"apply_state": "failed", "rollback_state": terminal.RollbackState,
+				"message": terminal.Message, "ok": false,
 			})
 		}
 		if state == "activation_failed" {
