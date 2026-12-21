@@ -23,6 +23,54 @@ func validAgentTelemetry() map[string]any {
 	}
 }
 
+func TestValidateAgentWSStatusLifecycleAndFenceFields(t *testing.T) {
+	status := map[string]any{
+		"mihomo_version": "v1.19.3",
+		"mihomo_healthy": true,
+		"upload_total": float64(10),
+		"download_total": float64(20),
+		"upload_speed": float64(1),
+		"download_speed": float64(2),
+		"connections": float64(3),
+		"config_sha256": "",
+		"last_error": "",
+		"agent_lifecycle_state_known": true,
+		"agent_lifecycle_mode": "locked",
+		"agent_lifecycle_generation": float64(9),
+		"agent_lifecycle_applied_generation": float64(8),
+		"agent_lifecycle_acknowledged_generation": float64(8),
+		"agent_lifecycle_activated_generation": float64(8),
+		"agent_failed_apply_receipt_pending": true,
+		"agent_revocation_fence_known": true,
+		"agent_revocation_fence_active": true,
+		"agent_revocation_active_epoch": float64(4),
+		"agent_revocation_clear_watermark_epoch": float64(3),
+	}
+	if err := validateAgentWSStatus(status); err != nil {
+		t.Fatalf("valid lifecycle/Fence telemetry rejected: %v", err)
+	}
+	cases := []struct {
+		name string
+		key string
+		value any
+	}{
+		{"unknown lifecycle mode", "agent_lifecycle_mode", "running"},
+		{"fractional generation", "agent_lifecycle_generation", float64(1.5)},
+		{"negative revoke epoch", "agent_revocation_active_epoch", float64(-1)},
+		{"string fence flag", "agent_revocation_fence_active", "true"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := make(map[string]any, len(status))
+			for key, value := range status { candidate[key] = value }
+			candidate[tc.key] = tc.value
+			if err := validateAgentWSStatus(candidate); err == nil {
+				t.Fatalf("malformed %s was accepted", tc.key)
+			}
+		})
+	}
+}
+
 func TestSanitizeAgentWSStatusDiagnosticsRedactsSecretsAndPaths(t *testing.T) {
 	status := map[string]any{
 		"last_error": "token=agent-secret failed at /opt/s5m-agent/data/config.yaml",
