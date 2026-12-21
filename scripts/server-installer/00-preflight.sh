@@ -138,6 +138,10 @@ s5m_restore_postgresql_cluster_state() {
   fi
   return "$failed"
 }
+# Capture before apt can install/start PostgreSQL packages or create a new cluster.
+PG_CLUSTER_ENABLED_BEFORE="$(systemctl is-enabled "$PG_CLUSTER_UNIT" 2>/dev/null || true)"
+PG_CLUSTER_ACTIVE_BEFORE="$(systemctl is-active "$PG_CLUSTER_UNIT" 2>/dev/null || true)"
+PG_CLUSTER_STATE_CAPTURED=1
 _s5m_preflight_exit() {
   local exit_status=$?
   trap - EXIT
@@ -322,11 +326,7 @@ if ! apt-get install -y -qq "${apt_packages[@]}" > /dev/null; then
   exit 1
 fi
 
-# Snapshot the exact supported cluster unit before changing its boot/runtime state.
 # Do not start the PostgreSQL meta-unit: it can start unrelated installed clusters.
-PG_CLUSTER_ENABLED_BEFORE="$(systemctl is-enabled "$PG_CLUSTER_UNIT" 2>/dev/null || true)"
-PG_CLUSTER_ACTIVE_BEFORE="$(systemctl is-active "$PG_CLUSTER_UNIT" 2>/dev/null || true)"
-PG_CLUSTER_STATE_CAPTURED=1
 # Start/enable only the supported PostgreSQL 17 main cluster.
 systemctl enable --now "$PG_CLUSTER_UNIT"
 PG_PORT="$(pg_lsclusters 2>/dev/null | awk '$1 == "17" && $2 == "main" && $4 == "online" { print $3; exit }')"
