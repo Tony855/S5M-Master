@@ -642,16 +642,18 @@ createApp({
     };
     const changeAdminPassword = async () => {
       if (!pwdForm.old) return showMsg('请输入当前密码', 'warning');
-      if (pwdForm.new.length < 6) return showMsg('新密码至少 6 位', 'warning');
+      if (Array.from(pwdForm.new).length < 12) return showMsg('新密码至少需要 12 个字符', 'warning');
+      if (new TextEncoder().encode(pwdForm.new).length > 72) return showMsg('新密码不能超过 72 个 UTF-8 字节', 'warning');
       if (pwdForm.new !== pwdForm.confirm) return showMsg('两次输入的新密码不一致', 'warning');
       if (pwdForm.old === pwdForm.new) return showMsg('新密码不能与当前密码相同', 'warning');
       pwdSaving.value = true;
       try {
         const result = await sendBrowserWSControl({ type: 'auth.password.change', old: pwdForm.old, new: pwdForm.new });
         const data = result.data || result;
-        showMsg(data.message || '管理员密码已更新', 'success');
         pwdDialog.value = false;
         resetPwdForm();
+        logout();
+        showMsg('密码已更新，请使用新密码重新登录', 'success');
       } catch (e) { showMsg(e.message || '修改密码失败', 'error'); }
       finally { pwdSaving.value = false; }
     };

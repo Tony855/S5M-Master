@@ -205,8 +205,9 @@ func (a *App) handlePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.revokeBrowserEventSessions(u.Username)
-	writeJSON(w, http.StatusOK, map[string]string{"message": "密码已更新，所有旧登录凭证和实时管理连接已撤销，请使用新密码重新登录"})
+	wsClient, _ := r.Context().Value(browserEventClientContextKey{}).(*browserEventClient)
+	a.revokeBrowserEventSessionsExcept(u.Username, wsClient)
+	writeJSON(w, http.StatusOK, map[string]string{"message": "密码已更新，所有旧登录凭证和其他实时管理连接已撤销，请使用新密码重新登录"})
 }
 
 func isInternalSettingKey(key string) bool {

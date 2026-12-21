@@ -49,9 +49,9 @@
       <el-dialog v-model="pwdDialog" title="修改管理员密码" width="min(460px, 94vw)" :close-on-click-modal="false" @closed="resetPwdForm">
         <el-form label-position="top" @submit.prevent="changeAdminPassword">
           <el-form-item label="当前密码" required><el-input v-model="pwdForm.old" type="password" autocomplete="current-password" show-password placeholder="请输入当前密码" /></el-form-item>
-          <el-form-item label="新密码" required><el-input v-model="pwdForm.new" type="password" autocomplete="new-password" show-password placeholder="至少 6 位" /></el-form-item>
+          <el-form-item label="新密码" required><el-input v-model="pwdForm.new" type="password" autocomplete="new-password" show-password placeholder="至少 12 个字符，最多 72 个 UTF-8 字节" /></el-form-item>
           <el-form-item label="确认新密码" required><el-input v-model="pwdForm.confirm" type="password" autocomplete="new-password" show-password placeholder="再次输入新密码" /></el-form-item>
-          <p class="password-hint">密码更新成功后，当前登录会话保持有效。请妥善保存新密码。</p>
+          <p class="password-hint">密码更新成功后，所有旧登录凭证将失效，需要使用新密码重新登录。</p>
         </el-form>
         <template #footer><el-button @click="pwdDialog=false">取消</el-button><el-button type="primary" :loading="pwdSaving" @click="changeAdminPassword">保存新密码</el-button></template>
       </el-dialog>

@@ -16,6 +16,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/websocket"
+	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/yaml.v3"
 )
 
@@ -1779,6 +1780,68 @@ func TestBrowserEventsWebSocketIsClosedWhenAuthVersionIsRevoked(t *testing.T) {
 	app.revokeBrowserEventSessions(user.Username)
 	if _, _, err := conn.ReadMessage(); err == nil {
 		t.Fatal("browser WebSocket remained open after session revocation")
+	}
+}
+
+func TestPasswordChangeOverBrowserWebSocketDeliversResultBeforeRevocation(t *testing.T) {
+	app, _, _ := websocketTestApp(t)
+	oldHash, err := bcrypt.GenerateFromPassword([]byte("old-password-123"), bcrypt.MinCost)
+	if err != nil { t.Fatalf("hash old password: %v", err) }
+	if err := app.store.CreateUser("browser-password-admin", string(oldHash), "admin"); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	user, err := app.store.UserByUsername("browser-password-admin")
+	if err != nil { t.Fatalf("UserByUsername: %v", err) }
+	tickets := []string{
+		"1111111111111111111111111111111111111111111111111111111111111111",
+		"2222222222222222222222222222222222222222222222222222222222222222",
+	}
+	app.browserTickets = map[string]browserWSTicket{
+		tickets[0]: {Username: user.Username, AuthVersion: user.AuthVersion, ExpiresAt: time.Now().Add(time.Minute)},
+		tickets[1]: {Username: user.Username, AuthVersion: user.AuthVersion, ExpiresAt: time.Now().Add(time.Minute)},
+	}
+	server := httptest.NewServer(http.HandlerFunc(app.handleBrowserEventsWebSocket))
+	defer server.Close()
+	origin := "http" + server.URL[len("http"):]
+	header := http.Header{"Origin": []string{origin}}
+	dial := func(ticket string) *websocket.Conn {
+		conn, response, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):]+"/?ticket="+ticket, header)
+		if err != nil { t.Fatalf("dial browser WebSocket: err=%v response=%v", err, response) }
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		var welcome map[string]any
+		if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "connected" {
+			t.Fatalf("read connected event: payload=%#v err=%v", welcome, err)
+		}
+		return conn
+	}
+	initiating := dial(tickets[0])
+	defer initiating.Close()
+	other := dial(tickets[1])
+	defer other.Close()
+	if err := initiating.WriteJSON(browserControlMessage{
+		Type: "auth.password.change", RequestID: "password-change",
+		PasswordOld: "old-password-123", PasswordNew: "new-password-456",
+	}); err != nil { t.Fatalf("send password change: %v", err) }
+	var result map[string]any
+	if err := initiating.ReadJSON(&result); err != nil {
+		t.Fatalf("read password change result before close: %v", err)
+	}
+	if result["type"] != "request.result" || result["request_id"] != "password-change" || result["ok"] != true {
+		t.Fatalf("unexpected password change result: %#v", result)
+	}
+	if _, _, err := initiating.ReadMessage(); err == nil {
+		t.Fatal("initiating WebSocket remained open after password change")
+	}
+	if _, _, err := other.ReadMessage(); err == nil {
+		t.Fatal("other browser session remained open after password change")
+	}
+	updated, err := app.store.UserByUsername(user.Username)
+	if err != nil { t.Fatalf("read updated user: %v", err) }
+	if updated.AuthVersion != user.AuthVersion+1 {
+		t.Fatalf("auth version = %d, want %d", updated.AuthVersion, user.AuthVersion+1)
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(updated.PasswordHash), []byte("new-password-456")); err != nil {
+		t.Fatalf("new password was not persisted: %v", err)
 	}
 }
 
