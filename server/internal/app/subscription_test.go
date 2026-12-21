@@ -46,8 +46,8 @@ func TestDeviceSubscriptionIsScopedRotatableAndRevoked(t *testing.T) {
 	app, machineA, _ := websocketTestApp(t)
 	const machineB = "ws_node_02"
 
-	proxyA := Proxy{Name: "subscription-a", Type: "socks5", Server: "192.0.2.10", Port: 1080, Enabled: true, Extra: map[string]any{}}
-	proxyB := Proxy{Name: "subscription-b", Type: "socks5", Server: "192.0.2.20", Port: 1080, Enabled: true, Extra: map[string]any{}}
+	proxyA := Proxy{Name: "subscription-a", Type: "socks5", Server: "192.0.2.10", Port: 1080, SourceCIDR: "0.0.0.0/0", Enabled: true, Extra: map[string]any{}}
+	proxyB := Proxy{Name: "subscription-b", Type: "socks5", Server: "192.0.2.20", Port: 1080, SourceCIDR: "0.0.0.0/0", Enabled: true, Extra: map[string]any{}}
 	for _, proxy := range []*Proxy{&proxyA, &proxyB} {
 		if err := app.store.CreateProxy(proxy); err != nil {
 			t.Fatalf("create proxy: %v", err)
