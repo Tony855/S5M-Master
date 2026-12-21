@@ -1648,6 +1648,7 @@ func (s *Store) SetAgentPolicyReviews(reasons map[string]string) error {
 	if len(reasons) == 0 {
 		return nil
 	}
+	normalizedReasons := make(map[string]string, len(reasons))
 	codes := make([]string, 0, len(reasons))
 	for rawCode, rawReason := range reasons {
 		code := strings.TrimSpace(rawCode)
@@ -1658,9 +1659,10 @@ func (s *Store) SetAgentPolicyReviews(reasons map[string]string) error {
 		if len(reason) > 512 {
 			return fmt.Errorf("Agent 策略复核原因过长")
 		}
-		if _, exists := reasons[code]; exists && rawCode != code {
+		if _, exists := normalizedReasons[code]; exists {
 			return fmt.Errorf("Agent machine_code 重复: %s", code)
 		}
+		normalizedReasons[code] = reason
 		codes = append(codes, code)
 	}
 	sort.Strings(codes)
@@ -1689,7 +1691,7 @@ func (s *Store) SetAgentPolicyReviews(reasons map[string]string) error {
 		if identityErr != nil && identityErr != sql.ErrNoRows {
 			return fmt.Errorf("锁定 Agent 稳定身份失败 (%s): %w", code, identityErr)
 		}
-		reason := strings.TrimSpace(reasons[code])
+		reason := normalizedReasons[code]
 		if reason != "" && identityErr == nil {
 			if _, err := tx.Exec(`
 				UPDATE agent_apply_transactions
