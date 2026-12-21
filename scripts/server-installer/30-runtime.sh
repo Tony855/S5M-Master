@@ -61,7 +61,10 @@ if not key or any(ch in key for ch in "=\r\n") or any(ch in value for ch in "\r\
     raise SystemExit("invalid environment key/value")
 lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
 escaped_value = value.replace("\\", "\\\\").replace('"', '\\"')
-serialized_value = '"' + escaped_value + '"'
+if key in {"S5M_DATABASE_PASSWORD", "S5M_DATABASE_ADMIN_PASSWORD", "S5M_DATABASE_URL", "S5M_DATABASE_ADMIN_URL"}:
+    serialized_value = '"' + escaped_value + '"'
+else:
+    serialized_value = value
 updated = []
 written = False
 for line in lines:
