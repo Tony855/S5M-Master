@@ -48,11 +48,42 @@ for entry in \
 done
 set_env_value() {
   local key="$1" value="$2"
-  if grep -qE "^$key=" "$ENV_FILE"; then
-    sed -i "s#^$key=.*#$key=$value#" "$ENV_FILE"
-  else
-    printf '%s=%s\n' "$key" "$value" >> "$ENV_FILE"
-  fi
+  S5M_ENV_KEY="$key" S5M_ENV_VALUE="$value" python3 - "$ENV_FILE" <<'PY'
+import os
+import pathlib
+import sys
+import tempfile
+
+path = pathlib.Path(sys.argv[1])
+key = os.environ["S5M_ENV_KEY"]
+value = os.environ["S5M_ENV_VALUE"]
+if not key or any(ch in key for ch in "=\r\n") or any(ch in value for ch in "\r\n"):
+    raise SystemExit("invalid environment key/value")
+lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+updated = []
+written = False
+for line in lines:
+    if line.startswith(key + "="):
+        if not written:
+            updated.append(key + "=" + value)
+            written = True
+    else:
+        updated.append(line)
+if not written:
+    updated.append(key + "=" + value)
+fd, temp_name = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(path.parent))
+try:
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+        stream.write("\n".join(updated) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.chmod(temp_name, 0o600)
+    os.replace(temp_name, path)
+    os.chmod(path, 0o600)
+finally:
+    if os.path.exists(temp_name):
+        os.unlink(temp_name)
+PY
 }
 set_env_value S5M_DATABASE_PASSWORD "$S5M_DATABASE_PASSWORD"
 set_env_value S5M_DATABASE_ADMIN_PASSWORD "$S5M_DATABASE_ADMIN_PASSWORD"
