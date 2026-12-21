@@ -40,6 +40,7 @@ assert "def read_env_value()" in preflight
 assert "unterminated double-quoted EnvironmentFile value" in preflight
 runtime = Path("scripts/server-installer/30-runtime.sh").read_text(encoding="utf-8")
 assert 'value.replace("\\\\", "\\\\\\\\").replace(\'"\', \'\\\\"\')' in runtime
+assert 'if key in {"S5M_DATABASE_PASSWORD", "S5M_DATABASE_ADMIN_PASSWORD", "S5M_DATABASE_URL", "S5M_DATABASE_ADMIN_URL"}:' in runtime
 assert "sed -n 's/^S5M_DATABASE_PASSWORD=" not in preflight
 assert "sed -i \"s#$key=.*#$key=$value#\"" not in Path("scripts/server-installer/30-runtime.sh").read_text(encoding="utf-8")
 
