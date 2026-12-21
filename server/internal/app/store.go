@@ -1225,6 +1225,22 @@ func (s *Store) prepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 	if !registeredAt.Valid {
 		return nil, fmt.Errorf("Agent 尚未完成注册，拒绝创建 Apply 快照")
 	}
+	// A newer Apply changes the Agent lifecycle binding used by the durable
+	// revocation-clear ticket. Do not advance that lifecycle until the exact
+	// ticket has been consumed and acknowledged. This check is serialized with
+	// ticket creation by the Agent identity row lock held above.
+	var pendingClear bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM agent_authorization_revocation_clear_outbox
+			WHERE agent_id=$1::uuid AND delivery_state='pending'
+		)
+	`, agentID).Scan(&pendingClear); err != nil {
+		return nil, fmt.Errorf("检查 Agent 撤权清除授权状态失败: %w", err)
+	}
+	if pendingClear {
+		return nil, fmt.Errorf("Agent 存在尚未确认的撤权清除授权；必须先完成精确 ACK，再创建下一代 Apply")
+	}
 	if expectedRevision != nil && authorizationRevision != *expectedRevision {
 		return nil, fmt.Errorf("Agent 授权版本在候选配置生成期间发生变化；拒绝创建快照，请重新复核")
 	}
