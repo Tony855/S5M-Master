@@ -1239,6 +1239,34 @@ func collectMihomoStatus() map[string]any {
 		"upload_speed": float64(0), "download_speed": float64(0),
 		"connections": 0, "config_sha256": "", "runtime_config_sha256": "", "last_error": "",
 		"mihomo_runtime_rules_verified": false,
+		"agent_lifecycle_state_known": false,
+		"agent_lifecycle_mode": "unknown",
+		"agent_lifecycle_generation": uint64(0),
+		"agent_lifecycle_applied_generation": uint64(0),
+		"agent_lifecycle_acknowledged_generation": uint64(0),
+		"agent_lifecycle_activated_generation": uint64(0),
+		"agent_failed_apply_receipt_pending": false,
+		"agent_revocation_fence_known": false,
+		"agent_revocation_fence_active": false,
+		"agent_revocation_active_epoch": uint64(0),
+		"agent_revocation_clear_watermark_epoch": uint64(0),
+	}
+	if lifecycle, lifecycleErr := readAgentRuntimeLifecycleState(); lifecycleErr == nil {
+		status["agent_lifecycle_state_known"] = true
+		status["agent_lifecycle_mode"] = string(lifecycle.Mode)
+		status["agent_lifecycle_generation"] = lifecycle.Generation
+		status["agent_lifecycle_applied_generation"] = lifecycle.AppliedGeneration
+		status["agent_lifecycle_acknowledged_generation"] = lifecycle.AcknowledgedGeneration
+		status["agent_lifecycle_activated_generation"] = lifecycle.ActivatedGeneration
+		status["agent_failed_apply_receipt_pending"] = lifecycle.FailedApplyReceiptPending
+	}
+	if fence, fenceErr := readAuthorizationRevocationFenceV2State(); fenceErr == nil {
+		status["agent_revocation_fence_known"] = true
+		status["agent_revocation_fence_active"] = fence.ActiveFence != nil
+		status["agent_revocation_clear_watermark_epoch"] = fence.ClearWatermark.RevokeEpoch
+		if fence.ActiveFence != nil {
+			status["agent_revocation_active_epoch"] = fence.ActiveFence.RevokeEpoch
+		}
 	}
 	status["mihomo_process_running"] = exec.Command("pidof", "mihomo").Run() == nil
 	// Preserve the last known telemetry even when the config file or Mihomo
