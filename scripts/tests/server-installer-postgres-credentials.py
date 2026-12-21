@@ -30,6 +30,13 @@ assert "ALTER ROLE" not in preflight
 assert "ADMIN_HAS_APP_MEMBERSHIP" in preflight
 assert "凭据与现有 PostgreSQL 角色不匹配" in preflight
 assert "未修改角色密码" in preflight
+assert 'PG_CLUSTER_UNIT="postgresql@17-main"' in preflight
+assert 'systemctl enable --now "$PG_CLUSTER_UNIT"' in preflight
+assert 'systemctl enable --now postgresql' not in preflight, "preflight must not start unrelated PostgreSQL clusters"
+assert "s5m_restore_postgresql_cluster_state" in preflight
+assert "urlencode_pg_uri_component" in preflight
+assert "urllib.parse import quote" in preflight
+assert "sed -i \"s#$key=.*#$key=$value#\"" not in Path("scripts/server-installer/30-runtime.sh").read_text(encoding="utf-8")
 
 armed = transaction.index("ROLLBACK_READY=1")
 app_create = transaction.index("CREATE ROLE %I LOGIN")
