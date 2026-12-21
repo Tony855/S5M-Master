@@ -241,6 +241,11 @@ func TestPostgresApplyActivationCreatesTupleBoundRevocationClearOutbox(t *testin
   !clearAuth.ExpiresAt.After(clearAuth.IssuedAt) {
   t.Fatalf("unexpected Apply-bound clear authorization: %+v",clearAuth)
  }
+ // A subsequent generation must not invalidate the lifecycle tuple of this
+ // pending clear ticket. It becomes eligible only after the exact ACK commits.
+ if _,err:=store.PrepareAgentApplySnapshot(ctx,machine,"clear-apply-request-2","mixed-port: 7891\n");err==nil{
+  t.Fatal("next Apply generation was created while the prior revocation clear ticket was pending")
+ }
  ack:=AgentAuthorizationRevocationClearAck{
   ProtocolVersion:2,ClearAuthorizationID:clearAuth.ClearAuthorizationID,AgentID:agentID,MachineCode:machine,
   SupersedesEventID:revokeEventID,SupersedesRevokeEpoch:clearAuth.SupersedesRevokeEpoch,
@@ -249,6 +254,9 @@ func TestPostgresApplyActivationCreatesTupleBoundRevocationClearOutbox(t *testin
   ApplyTransactionID:clearAuth.ApplyTransactionID,ApplyRequestID:snapshot.RequestID,ApplyGeneration:snapshot.Generation,
  }
  if err:=store.AcknowledgeAgentAuthorizationRevocationClear(ctx,ack);err!=nil{t.Fatal(err)}
+ next,err:=store.PrepareAgentApplySnapshot(ctx,machine,"clear-apply-request-2","mixed-port: 7891\n")
+ if err!=nil{t.Fatalf("next Apply should be allowed after exact clear ACK: %v",err)}
+ if next.Generation!=snapshot.Generation+1{t.Fatalf("next generation did not advance monotonically: previous=%d next=%d",snapshot.Generation,next.Generation)}
  if err:=store.AcknowledgeAgentAuthorizationRevocationClear(ctx,ack);err!=nil{t.Fatalf("exact clear ACK replay must be idempotent: %v",err)}
  changed:=ack;changed.ApplyGeneration++
  if err:=store.AcknowledgeAgentAuthorizationRevocationClear(ctx,changed);err==nil{t.Fatal("conflicting clear ACK replaced committed receipt")}
