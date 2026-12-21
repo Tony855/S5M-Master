@@ -9,6 +9,7 @@ import (
 )
 
 func TestLockedAgentRequiresFailureReceiptACKBeforeHigherGenerationRecovery(t *testing.T) {
+	t.Setenv("MIHOMO_HOME", t.TempDir())
 	digest := testRuntimeDigest('f')
 	state := agentRuntimeLifecycleState{
 		SchemaVersion: agentRuntimeStateSchemaVersion,
