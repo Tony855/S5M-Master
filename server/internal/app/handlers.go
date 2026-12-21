@@ -240,6 +240,9 @@ func (a *App) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	// Serialize policy-input changes with Apply snapshot creation.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	var in map[string]string
 	if err := decode(r, &in); err != nil || in == nil {
 		writeErr(w, http.StatusBadRequest, "参数错误")
@@ -363,6 +366,9 @@ func (a *App) handleGetMachineProxyMode(w http.ResponseWriter, r *http.Request) 
 }
 
 func (a *App) handleSetMachineProxyMode(w http.ResponseWriter, r *http.Request) {
+	// Serialize policy-input changes with Apply snapshot creation.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	code := strings.TrimSpace(r.PathValue("code"))
 	if code == "" || code == "__GLOBAL__" { writeErr(w, http.StatusBadRequest, "机器码无效"); return }
 	var in struct { RoutingMode string `json:"routing_mode"` }
@@ -410,6 +416,9 @@ func (a *App) validateProxy(p *Proxy) string {
 }
 
 func (a *App) handleCreateProxy(w http.ResponseWriter, r *http.Request) {
+	// Serialize policy-input changes with Apply snapshot creation.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	var p Proxy
 	if err := decode(r, &p); err != nil {
 		writeErr(w, 400, "参数错误")
@@ -434,6 +443,9 @@ func (a *App) handleCreateProxy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
+	// Serialize policy-input changes with Apply snapshot creation.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	rawID := strings.TrimSpace(r.PathValue("id"))
 	id, err := strconv.ParseInt(rawID, 10, 64)
 	if err != nil || id <= 0 {
@@ -469,6 +481,9 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleDeleteProxy(w http.ResponseWriter, r *http.Request) {
+	// Serialize policy-input changes with Apply snapshot creation.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	rawID := strings.TrimSpace(r.PathValue("id"))
 	id, err := strconv.ParseInt(rawID, 10, 64)
 	if err != nil || id <= 0 {
@@ -493,6 +508,9 @@ func (a *App) handleDeleteProxy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleBulkDeleteProxies(w http.ResponseWriter, r *http.Request) {
+	// Serialize policy-input changes with Apply snapshot creation.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	var in struct { IDs []int64 `json:"ids"` }
 	if err := decode(r, &in); err != nil { writeErr(w, http.StatusBadRequest, "参数错误"); return }
 	if len(in.IDs) == 0 || len(in.IDs) > 500 { writeErr(w, http.StatusBadRequest, "请选择 1-500 个代理"); return }
@@ -502,6 +520,9 @@ func (a *App) handleBulkDeleteProxies(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleBulkBindProxies(w http.ResponseWriter, r *http.Request) {
+	// Serialize policy-input changes with Apply snapshot creation.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	var in struct {
 		IDs []int64 `json:"ids"`
 		MachineCode string `json:"machine_code"`
@@ -1217,6 +1238,9 @@ func filterDuplicateProxyImports(existing []Proxy, incoming []*Proxy) (unique []
 }
 
 func (a *App) handleImportProxies(w http.ResponseWriter, r *http.Request) {
+	// Serialize policy-input changes with Apply snapshot creation.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	var in struct {
 		Content string `json:"content"`
 		MachineCode string `json:"machine_code"`
@@ -2116,6 +2140,9 @@ func (a *App) handleGetNodeConfig(w http.ResponseWriter, r *http.Request) {
 
 
 func (a *App) handleSaveNodeConfig(w http.ResponseWriter, r *http.Request) {
+	// Serialize policy-input changes with Apply snapshot creation.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	code := strings.TrimSpace(r.PathValue("code"))
 	if code == "" {
 		writeErr(w, 400, "机器码不能为空")
@@ -2189,6 +2216,9 @@ func (a *App) handleSaveNodeConfig(w http.ResponseWriter, r *http.Request) {
 // handleRetryNodeConfigSync recomputes candidates and marks changed approved
 // Agent policies for administrator review without changing the active YAML.
 func (a *App) handleRetryNodeConfigSync(w http.ResponseWriter, _ *http.Request) {
+	// Serialize policy-input changes with Apply snapshot creation.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	if err := a.syncAuthorizedNodeConfigs(); err != nil {
 		writeErr(w, http.StatusInternalServerError, "节点策略复核标记失败: "+err.Error())
 		return
