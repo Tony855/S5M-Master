@@ -5,11 +5,16 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
+	"errors"
 	"encoding/hex"
 	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 const agentSubscriptionTokenPrefix = "s5m-sub"
@@ -39,7 +44,7 @@ func (s *Store) RotateAgentSubscriptionToken(ctx context.Context, machineCode, t
 	if strings.TrimSpace(credential) == "" {
 		return fmt.Errorf("Agent 未授权或已撤销")
 	}
-	if err := tx.QueryRow(`SELECT value FROM settings WHERE key = 'agent_token' FOR SHARE`).Scan(&globalToken); err != nil && err.Error() != "sql: no rows in result set" {
+	if err := tx.QueryRow(`SELECT value FROM settings WHERE key = 'agent_token' FOR SHARE`).Scan(&globalToken); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("读取 Agent 全局凭据失败: %w", err)
 	}
 	if credential == globalToken {
@@ -142,7 +147,7 @@ func (a *App) handleRotateAgentSubscriptionToken(w http.ResponseWriter, r *http.
 	}
 	token := agentSubscriptionTokenPrefix + "." + machineCode + "." + hex.EncodeToString(random)
 	sum := sha256.Sum256([]byte(token))
-	ctx, cancel := context.WithTimeout(r.Context(), 10_000_000_000)
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	if err := a.store.RotateAgentSubscriptionToken(ctx, machineCode, hex.EncodeToString(sum[:])); err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
