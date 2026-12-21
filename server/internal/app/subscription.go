@@ -20,7 +20,30 @@ import (
 
 const agentSubscriptionTokenPrefix = "s5m-sub"
 
-var agentSubscriptionMachineCodePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+var agentSubscriptionMachineCodePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}package app
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"errors"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+const agentSubscriptionTokenPrefix = "s5m-sub"
+
+)
+var errInvalidAgentSubscriptionToken = errors.New("订阅凭据无效")
 
 // RotateAgentSubscriptionToken stores only a digest. The credential row is
 // locked before the stable identity, matching Agent revocation/grant lock order.
@@ -64,12 +87,12 @@ func (s *Store) RotateAgentSubscriptionToken(ctx context.Context, machineCode, t
 	return tx.Commit()
 }
 
-// AgentSubscriptionProxyIDs validates the bearer token and snapshots active
+// ListAgentSubscriptionProxies validates the bearer token and snapshots active
 // grants while holding the stable identity against concurrent grant changes.
 func (s *Store) ListAgentSubscriptionProxies(ctx context.Context, machineCode, tokenHash string) ([]Proxy, error) {
 	machineCode = strings.TrimSpace(machineCode)
 	if !agentSubscriptionMachineCodePattern.MatchString(machineCode) || len(tokenHash) != 64 {
-		return nil, fmt.Errorf("订阅凭据无效")
+		return nil, errInvalidAgentSubscriptionToken
 	}
 	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
@@ -79,7 +102,7 @@ func (s *Store) ListAgentSubscriptionProxies(ctx context.Context, machineCode, t
 
 	var credential, globalToken string
 	if err := tx.QueryRow(`SELECT value FROM settings WHERE key = ? FOR SHARE`, "agent_machine_"+machineCode).Scan(&credential); err != nil {
-		return nil, fmt.Errorf("订阅凭据无效")
+		return nil, errInvalidAgentSubscriptionToken
 	}
 	if strings.TrimSpace(credential) == "" {
 		return nil, fmt.Errorf("订阅凭据无效")
@@ -196,7 +219,11 @@ func (a *App) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	proxies, err := a.store.ListAgentSubscriptionProxies(ctx, parts[1], hex.EncodeToString(sum[:]))
 	if err != nil {
-		http.Error(w, "无效订阅凭据", http.StatusForbidden)
+		if errors.Is(err, errInvalidAgentSubscriptionToken) {
+			http.Error(w, "无效订阅凭据", http.StatusForbidden)
+		} else {
+			http.Error(w, "读取订阅信息失败", http.StatusInternalServerError)
+		}
 		return
 	}
 	outs := make([]proxyOut, 0, len(proxies))
