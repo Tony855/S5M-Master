@@ -260,10 +260,16 @@ func validateAgentConfigGenerationForLifecycle(generation uint64) error {
 		return fmt.Errorf("policy generation must be strictly greater than the activated generation")
 	}
 	if state.Mode == agentRuntimeLocked {
-		if state.FailedApplyGeneration == generation && state.FailedApplyRequestID != "" {
-			return nil // Only the exact terminal failed Apply may be acknowledged/replayed.
+		if state.FailedApplyReceiptPending {
+			if state.FailedApplyGeneration == generation && state.FailedApplyRequestID != "" {
+				return nil // Only the exact terminal failed Apply receipt may be acknowledged/replayed.
+			}
+			return fmt.Errorf("Agent runtime is Locked; interrupted Apply receipt must be acknowledged before recovery")
 		}
-		return fmt.Errorf("Agent runtime is Locked; refusing config apply until explicit recovery")
+		if state.FailedApplyGeneration > 0 && generation > state.FailedApplyGeneration {
+			return nil // An administrator-created higher generation is the explicit recovery action.
+		}
+		return fmt.Errorf("Agent runtime is Locked; refusing config apply until explicit higher-generation recovery")
 	}
 	return nil
 }
@@ -412,7 +418,7 @@ func validateAgentCommandAllowedInLifecycle(state agentRuntimeLifecycleState, co
 
 func agentRuntimeConfigRequestID(state agentRuntimeLifecycleState, freshID string) string {
  if state.Mode == agentRuntimeManagedPending && state.PendingRequestID != "" { return state.PendingRequestID }
- if state.Mode == agentRuntimeLocked && state.FailedApplyGeneration > 0 && state.FailedApplyRequestID != "" { return state.FailedApplyRequestID }
+ if state.Mode == agentRuntimeLocked && state.FailedApplyReceiptPending && state.FailedApplyGeneration > 0 && state.FailedApplyRequestID != "" { return state.FailedApplyRequestID }
  return freshID
 }
 

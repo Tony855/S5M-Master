@@ -1239,6 +1239,34 @@ func collectMihomoStatus() map[string]any {
 		"upload_speed": float64(0), "download_speed": float64(0),
 		"connections": 0, "config_sha256": "", "runtime_config_sha256": "", "last_error": "",
 		"mihomo_runtime_rules_verified": false,
+		"agent_lifecycle_state_known": false,
+		"agent_lifecycle_mode": "unknown",
+		"agent_lifecycle_generation": uint64(0),
+		"agent_lifecycle_applied_generation": uint64(0),
+		"agent_lifecycle_acknowledged_generation": uint64(0),
+		"agent_lifecycle_activated_generation": uint64(0),
+		"agent_failed_apply_receipt_pending": false,
+		"agent_revocation_fence_known": false,
+		"agent_revocation_fence_active": false,
+		"agent_revocation_active_epoch": uint64(0),
+		"agent_revocation_clear_watermark_epoch": uint64(0),
+	}
+	if lifecycle, lifecycleErr := readAgentRuntimeLifecycleState(); lifecycleErr == nil {
+		status["agent_lifecycle_state_known"] = true
+		status["agent_lifecycle_mode"] = string(lifecycle.Mode)
+		status["agent_lifecycle_generation"] = lifecycle.Generation
+		status["agent_lifecycle_applied_generation"] = lifecycle.AppliedGeneration
+		status["agent_lifecycle_acknowledged_generation"] = lifecycle.AcknowledgedGeneration
+		status["agent_lifecycle_activated_generation"] = lifecycle.ActivatedGeneration
+		status["agent_failed_apply_receipt_pending"] = lifecycle.FailedApplyReceiptPending
+	}
+	if fence, fenceErr := readAuthorizationRevocationFenceV2State(); fenceErr == nil {
+		status["agent_revocation_fence_known"] = true
+		status["agent_revocation_fence_active"] = fence.ActiveFence != nil
+		status["agent_revocation_clear_watermark_epoch"] = fence.ClearWatermark.RevokeEpoch
+		if fence.ActiveFence != nil {
+			status["agent_revocation_active_epoch"] = fence.ActiveFence.RevokeEpoch
+		}
 	}
 	status["mihomo_process_running"] = exec.Command("pidof", "mihomo").Run() == nil
 	// Preserve the last known telemetry even when the config file or Mihomo
@@ -2538,10 +2566,20 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 		lifecycleState, stateErr = readAgentRuntimeLifecycleState()
 		if stateErr != nil { return recordAgentConfigSyncFailure(stateErr) }
 		configRequestID := agentRuntimeConfigRequestID(lifecycleState, fmt.Sprintf("cfg-%d", time.Now().UnixNano()))
-		if err := writeAgentWSJSON(conn, map[string]string{
+		configRequest := map[string]any{
 			"type": "config.request", "id": configRequestID,
 			"config_sha256": localHash,
-		}); err != nil {
+		}
+		if lifecycleState.Mode == agentRuntimeLocked && lifecycleState.FailedApplyReceiptPending {
+			configRequest["failed_apply_receipt_pending"] = true
+			configRequest["failed_apply_generation"] = lifecycleState.FailedApplyGeneration
+			configRequest["failed_apply_request_id"] = lifecycleState.FailedApplyRequestID
+			configRequest["failed_apply_policy_sha256"] = lifecycleState.FailedApplyPolicySHA256
+			configRequest["failed_apply_applied_sha256"] = lifecycleState.FailedApplyAppliedSHA256
+			configRequest["failed_apply_rollback_state"] = lifecycleState.FailedApplyRollbackState
+			configRequest["failed_apply_message"] = lifecycleState.FailedApplyMessage
+		}
+		if err := writeAgentWSJSON(conn, configRequest); err != nil {
 			return recordAgentConfigSyncFailure(fmt.Errorf("请求配置失败：%w", err))
 		}
 		var configResponse struct {
@@ -2555,6 +2593,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			AppliedSHA256 string `json:"applied_sha256"`
 			RollbackState string `json:"rollback_state"`
 			Message        string `json:"message"`
+			OK bool `json:"ok"`
 		}
 		if err := readAgentWSJSONStrict(conn, &configResponse, 90*time.Second); err != nil {
 			return recordAgentConfigSyncFailure(fmt.Errorf("读取配置响应失败：%w", err))
@@ -2638,6 +2677,19 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			activatedState, stateErr := readAgentRuntimeLifecycleState()
 			if stateErr != nil { return recordAgentConfigSyncFailure(stateErr) }
 			if err := sendActivationReceipt(activatedState); err != nil { return recordAgentConfigSyncFailure(err) }
+		case "config.activation_failed.acknowledged":
+			lifecycleState, stateErr := readAgentRuntimeLifecycleState()
+			if stateErr != nil {
+				return recordAgentConfigSyncFailure(stateErr)
+			}
+			if lifecycleState.Mode != agentRuntimeLocked || !lifecycleState.FailedApplyReceiptPending ||
+				!agentManagedPolicyFailureReceiptMatches(lifecycleState, configResponse.ConfigGeneration, configRequestID, configResponse.SHA256) ||
+				!configResponse.OK {
+				return recordAgentConfigSyncFailure(fmt.Errorf("主控端激活中断终态与本地持久化失败收据不一致，Agent 保持 Locked"))
+			}
+			if err := acknowledgeAgentManagedPolicyFailure(configResponse.ConfigGeneration, configRequestID, configResponse.SHA256); err != nil {
+				return recordAgentConfigSyncFailure(fmt.Errorf("确认主控端激活中断终态失败，Agent 保持 Locked: %w", err))
+			}
 		case "config.failed":
 			lifecycleState, stateErr := readAgentRuntimeLifecycleState()
 			if stateErr != nil {
@@ -2645,11 +2697,12 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			}
 			if lifecycleState.Mode == agentRuntimeLocked && lifecycleState.FailedApplyGeneration > 0 {
 				if !agentManagedPolicyFailureReceiptMatches(lifecycleState, configResponse.ConfigGeneration, configRequestID, configResponse.SHA256) ||
-					configResponse.ApplyState != "failed" ||
-					configResponse.RollbackState != lifecycleState.FailedApplyRollbackState ||
-					configResponse.AppliedSHA256 != lifecycleState.FailedApplyAppliedSHA256 {
-					return recordAgentConfigSyncFailure(fmt.Errorf("主控端失败终态与本地持久化失败收据不一致，Agent 保持 Locked"))
+					configResponse.ApplyState != "failed" {
+					return recordAgentConfigSyncFailure(fmt.Errorf("主控端失败终态身份与本地持久化失败收据不一致，Agent 保持 Locked"))
 				}
+				// Policy review or revocation may have terminalized the same
+				// generation first. Consuming its matching identity never unlocks
+				// the runtime; the Agent remains Locked.
 				if err := acknowledgeAgentManagedPolicyFailure(configResponse.ConfigGeneration, configRequestID, configResponse.SHA256); err != nil {
 					return recordAgentConfigSyncFailure(fmt.Errorf("确认主控端失败收据失败，Agent 保持 Locked: %w", err))
 				}

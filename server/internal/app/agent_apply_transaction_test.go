@@ -78,8 +78,8 @@ func TestAgentApplySnapshotDurableGenerationAckAndIdempotency(t *testing.T) {
 		t.Fatalf("exact duplicate ACK should be idempotent: %v", err)
 	}
 	if err := app.store.AckAgentApply(ctx, machineCode, "fresh-config-request", first.Generation,
-		"unchanged", first.SHA256, "none", "unchanged"); err != nil {
-		t.Fatalf("exact active generation should accept an unchanged receipt with a fresh request ID: %v", err)
+		"unchanged", first.SHA256, "none", "unchanged"); err == nil {
+		t.Fatal("unchanged ACK must not treat a merely acknowledged but not Activated generation as active")
 	}
 	if err := app.store.AckAgentApply(ctx, machineCode, first.RequestID, first.Generation,
 		"applied", digestAgentApplyPayload("wrong"), "none", "applied"); err == nil {
@@ -87,12 +87,20 @@ func TestAgentApplySnapshotDurableGenerationAckAndIdempotency(t *testing.T) {
 	}
 	active, err := app.store.LatestAcknowledgedAgentApplySnapshot(ctx, machineCode)
 	if err != nil { t.Fatal(err) }
-	if active == nil || active.Generation != first.Generation || active.SHA256 != first.SHA256 {
-		t.Fatalf("acknowledged snapshot not durable: %+v", active)
+	if active != nil {
+		t.Fatalf("ACKed but not Activated snapshot must not be advertised as active: %+v", active)
 	}
-
 	if err := app.store.ActivateAgentApply(ctx, machineCode, first.RequestID, first.Generation, first.SHA256); err != nil {
 		t.Fatalf("complete exact post-readiness activation before next generation: %v", err)
+	}
+	if err := app.store.AckAgentApply(ctx, machineCode, "fresh-config-request", first.Generation,
+		"unchanged", first.SHA256, "none", "unchanged"); err != nil {
+		t.Fatalf("activated generation should accept an unchanged receipt with a fresh request ID: %v", err)
+	}
+	active, err = app.store.LatestAcknowledgedAgentApplySnapshot(ctx, machineCode)
+	if err != nil { t.Fatal(err) }
+	if active == nil || active.Generation != first.Generation || active.SHA256 != first.SHA256 {
+		t.Fatalf("activated snapshot not durable: %+v", active)
 	}
 	second, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "request-2", "mixed-port: 7891\n")
 	if err != nil { t.Fatal(err) }

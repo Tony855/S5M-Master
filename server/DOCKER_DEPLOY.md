@@ -6,9 +6,9 @@ To deploy a specific published version, set `S5M_SERVER_IMAGE=ghcr.io/tony855/s5
 
 ## Files and persistence
 
-- `postgres-data` stores the PostgreSQL 17 database. `s5m-data` stores generated Mihomo config and application backup files under `/data/s5m-master-server`.
-- `mihomo-config` is reserved for Mihomo's runtime config.
-- The management service runs as an unprivileged user, drops Linux capabilities, uses a read-only root filesystem and does not publish the Mihomo controller port.
+- `postgres-data` stores the PostgreSQL 17 database. `s5m-data` stores application backup files under `/data/s5m-master-server`.
+- Compose runs only the Master control plane and PostgreSQL. Mihomo runs with each Agent on its managed node; this Compose project does not define a local Mihomo service or runtime volume.
+- The management service runs as an unprivileged user, drops Linux capabilities and uses a read-only root filesystem.
 - The management UI is exposed on host port `18081` by default. This is separate from the legacy S5M service.
 
 ## Start
@@ -19,7 +19,7 @@ Set `S5M_DATABASE_PASSWORD`, `S5M_DATABASE_ADMIN_PASSWORD`, and `S5M_DATABASE_BO
 cp .env.example .env
 # Edit .env and replace all placeholder secrets. Do not commit .env.
 docker compose config
-docker compose -p s5m-master pull s5m-server mihomo
+docker compose -p s5m-master pull s5m-server
 docker compose -p s5m-master up -d
 docker compose ps
 curl -fsS http://127.0.0.1:18081/api/v1/health
@@ -29,7 +29,7 @@ curl -fsS http://127.0.0.1:18081/api/v1/health
 
 ```sh
 docker compose logs --tail=200 -f s5m-server
-docker compose pull s5m-server mihomo
+docker compose pull s5m-server
 docker compose -p s5m-master up -d
 docker compose -p s5m-master down
 ```
@@ -38,4 +38,4 @@ docker compose -p s5m-master down
 
 ## Important limitations
 
-This Compose file provides an isolated management container and Mihomo container, but does not automatically enable TUN or transparent proxying. Configure host routing and add only the required `NET_ADMIN` capability and `/dev/net/tun` device after validating the intended traffic path. The current Go app's Mihomo config path and runtime volume conventions should be verified against the selected deployment mode before enabling config publishing. On a low-memory production host, build the image elsewhere and deploy the resulting image to avoid exhausting disk/RAM.
+This Compose file provides the Master control plane and PostgreSQL only. Agent/Mihomo data-plane services are deployed separately on managed nodes. Configure any host routing or transparent-proxying capabilities on those Agent deployments, not on the Master Compose project. On a low-memory production host, build the image elsewhere and deploy the resulting image to avoid exhausting disk/RAM.

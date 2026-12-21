@@ -48,6 +48,15 @@ for operation in (
 assert 'ROLLBACK_ERRORS+=("$1")' in rollback
 assert '_record_rollback_error "恢复 S5M-Server 二进制文件"' in rollback
 assert '_record_rollback_error "将 PostgreSQL 备份恢复到隔离数据库"' in rollback
+assert 'ROLLBACK_OLD_DATABASE_NAME="${DATABASE_NAME}_failed_${STAMP//-/}_' in rollback
+assert 'ALTER DATABASE \\"$DATABASE_NAME\\" WITH ALLOW_CONNECTIONS false' in rollback
+assert 'SELECT pg_terminate_backend(pid)' in rollback
+assert 'ALTER DATABASE \\"$DATABASE_NAME\\" RENAME TO \\"$ROLLBACK_OLD_DATABASE_NAME\\"' in rollback
+rename_sql = 'ALTER DATABASE \\"$ROLLBACK_DATABASE_NAME\\" RENAME TO \\"$DATABASE_NAME\\"'
+assert rollback.count(rename_sql) == 2, "restored snapshot rename must get one bounded retry"
+assert 'ALTER DATABASE \\"$ROLLBACK_OLD_DATABASE_NAME\\" RENAME TO \\"$DATABASE_NAME\\"' in rollback
+assert 'DROP DATABASE \\"$ROLLBACK_OLD_DATABASE_NAME\\" WITH (FORCE)' in rollback
+assert '预安装快照切换失败且原数据库名称补偿恢复失败' in rollback
 assert '_record_rollback_error "恢复数据目录元数据/ACL：$DB_DIR"' in rollback
 assert '_rollback_fs "恢复 Certbot 资源：$target" cp -a "$BACKUP/$name" "$target"' in rollback
 assert 'cp -a "$BACKUP/nginx-s5m-server.conf" "$NGINX_SITE" || _record_rollback_error "恢复 S5M Nginx 站点配置"' in rollback

@@ -929,6 +929,8 @@ func (s *Store) DeleteAgentBinding(machineCode string) error {
 			   SET apply_state='failed',
 			       result_message='Agent credential revoked; pending Apply invalidated',
 			       rollback_state='credential_revoked',
+			       activation_state='failed',
+			       activation_failure_message='Agent credential revoked; pending Apply invalidated',
 			       updated_at=CURRENT_TIMESTAMP
 			 WHERE agent_id=?::uuid
 			   AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))
@@ -1113,6 +1115,8 @@ type AgentApplySnapshot struct {
 	RollbackState string
 	Message string
 	State string
+	ActivationState string
+	ActivationFailureMessage string
 }
 
 func digestAgentApplyPayload(value string) string { return applyprotocol.Digest(value) }
@@ -1291,8 +1295,9 @@ func (s *Store) prepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 	return &AgentApplySnapshot{AgentID: agentID, Generation: generation, RequestID: requestID, YAML: policyYAML, SHA256: policyHash, State: "pending"}, nil
 }
 
-// LatestAcknowledgedAgentApplySnapshot returns the last controller-acknowledged
-// policy, which is the only snapshot eligible for config.unchanged responses.
+// LatestAcknowledgedAgentApplySnapshot returns the last durably Activated policy
+// (or a legacy-unverified policy from before activation receipts existed). An ACK
+// with activation_state=pending or failed is never eligible for config.unchanged.
 func (s *Store) LatestAcknowledgedAgentApplySnapshot(ctx context.Context, machineCode string) (*AgentApplySnapshot, error) {
 	var out AgentApplySnapshot
 	err := s.db.QueryRowContext(ctx, `
@@ -1301,6 +1306,7 @@ func (s *Store) LatestAcknowledgedAgentApplySnapshot(ctx context.Context, machin
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
 		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL
 		  AND t.updated_at >= i.registered_at AND t.apply_state='acknowledged'
+		  AND t.activation_state IN ('activated', 'legacy_unverified')
 		ORDER BY t.generation DESC LIMIT 1
 	`, strings.TrimSpace(machineCode)).Scan(&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,&out.State)
 	if err == sql.ErrNoRows { return nil,nil }
@@ -1339,26 +1345,28 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 	var registeredAt sql.NullTime
 	if err:=tx.QueryRowContext(ctx,`SELECT agent_id::text, registered_at FROM agent_identities WHERE machine_code=$1 FOR UPDATE`,strings.TrimSpace(machineCode)).Scan(&agentID,&registeredAt);err!=nil{return fmt.Errorf("解析 ACK 的 Agent 稳定身份失败: %w",err)}
 	if !registeredAt.Valid { return fmt.Errorf("Agent 尚未完成注册，拒绝接受 Apply ACK") }
-	var policyHash,state,priorApplied,priorRollback,priorMessage string
+	var policyHash,state,priorApplied,priorRollback,priorMessage,activationState string
 	err=tx.QueryRowContext(ctx,`
-		SELECT policy_sha256,apply_state,applied_sha256,rollback_state,result_message
+		SELECT policy_sha256,apply_state,applied_sha256,rollback_state,result_message,activation_state
 		FROM agent_apply_transactions
 		WHERE agent_id=$1::uuid AND generation=$2 AND updated_at >= $5
 		  AND (request_id=$3 OR $4='unchanged')
 		FOR UPDATE
-	`,agentID,generation,requestID,applyState,registeredAt.Time).Scan(&policyHash,&state,&priorApplied,&priorRollback,&priorMessage)
+	`,agentID,generation,requestID,applyState,registeredAt.Time).Scan(&policyHash,&state,&priorApplied,&priorRollback,&priorMessage,&activationState)
 	if err!=nil{return fmt.Errorf("ACK 不匹配任何持久化 Apply transaction: %w",err)}
 	if state=="pending" && applyState=="unchanged" {
 		return fmt.Errorf("pending Apply transaction cannot be acknowledged as unchanged")
 	}
 	if state!="pending" {
-		if state=="acknowledged" && applyState=="unchanged" && appliedHash==policyHash {
+		if state=="acknowledged" && applyState=="unchanged" && appliedHash==policyHash &&
+			(activationState=="activated" || activationState=="legacy_unverified") {
 			// A fresh config.request ID may confirm an already active immutable
 			// generation without creating or mutating a new Apply transaction.
 			return tx.Commit()
 		}
 		wantState:="acknowledged"; if applyState=="failed"{wantState="failed"}
-		if state==wantState && priorApplied==appliedHash && priorRollback==rollbackState && priorMessage==message {
+		if state==wantState && priorApplied==appliedHash && priorRollback==rollbackState && priorMessage==message &&
+			!(state=="acknowledged" && activationState=="failed") {
 			return tx.Commit()
 		}
 		return fmt.Errorf("重复或冲突的 Agent Apply ACK 被拒绝")
@@ -1370,7 +1378,11 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 	if _,err:=tx.ExecContext(ctx,`
 		UPDATE agent_apply_transactions
 		SET apply_state=$4,applied_sha256=$5,
-		    rollback_state=$6,result_message=$7,updated_at=CURRENT_TIMESTAMP
+		    rollback_state=$6,result_message=$7,
+		    activation_state=CASE WHEN $4='failed' THEN 'failed' ELSE activation_state END,
+		    activation_failure_message=CASE WHEN $4='failed' THEN $7 ELSE activation_failure_message END,
+		    activation_failure_applied_sha256=CASE WHEN $4='failed' THEN $5 ELSE activation_failure_applied_sha256 END,
+		    updated_at=CURRENT_TIMESTAMP
 		WHERE agent_id=$1::uuid AND generation=$2 AND request_id=$3
 	`,agentID,generation,requestID,nextState,appliedHash,rollbackState,message);err!=nil{
 		return fmt.Errorf("持久化 Agent Apply ACK 失败: %w",err)
@@ -1448,6 +1460,108 @@ func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID s
 	return tx.Commit()
 }
 
+// RecordInterruptedAgentApplyFailure durably terminalizes an Agent-local failure
+// receipt after restart. A pre-ACK Apply becomes failed; an ACKed but not
+// Activated Apply becomes activation_state=failed. Duplicate terminal receipts are
+// idempotent; an earlier controller terminal decision is preserved.
+func (s *Store) RecordInterruptedAgentApplyFailure(ctx context.Context, machineCode, requestID string, generation uint64, policyHash, appliedHash, rollbackState, message string) (string, error) {
+	validHash := func(value string, optional bool) bool {
+		if value == "" {
+			return optional
+		}
+		decoded, err := hex.DecodeString(value)
+		return err == nil && len(decoded) == 32 && value == strings.ToLower(value)
+	}
+	if strings.TrimSpace(machineCode) == "" || strings.TrimSpace(requestID) == "" || generation == 0 ||
+		!validHash(policyHash, false) || !validHash(appliedHash, true) ||
+		(rollbackState != "not_attempted" && rollbackState != "succeeded" && rollbackState != "failed") ||
+		len(message) == 0 || len(message) > 2048 {
+		return "", fmt.Errorf("interrupted Agent Apply failure receipt is invalid")
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		return "", fmt.Errorf("start interrupted Agent Apply receipt transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	var agentID string
+	var registeredAt sql.NullTime
+	if err := tx.QueryRowContext(ctx, `
+		SELECT agent_id::text, registered_at FROM agent_identities
+		WHERE machine_code=$1 FOR UPDATE
+	`, strings.TrimSpace(machineCode)).Scan(&agentID, &registeredAt); err != nil {
+		return "", fmt.Errorf("resolve interrupted Agent identity: %w", err)
+	}
+	if !registeredAt.Valid {
+		return "", fmt.Errorf("Agent is not registered")
+	}
+
+	var storedRequest, storedPolicy, storedApplied, storedRollback, storedMessage string
+	var applyState, activationState, activationFailureMessage, activationFailureApplied string
+	if err := tx.QueryRowContext(ctx, `
+		SELECT request_id, policy_sha256, applied_sha256, rollback_state, result_message,
+		       apply_state, activation_state, activation_failure_message, activation_failure_applied_sha256
+		FROM agent_apply_transactions
+		WHERE agent_id=$1::uuid AND generation=$2 AND updated_at >= $3 AND request_id=$4
+		FOR UPDATE
+	`, agentID, generation, registeredAt.Time, requestID).Scan(
+		&storedRequest, &storedPolicy, &storedApplied, &storedRollback, &storedMessage,
+		&applyState, &activationState, &activationFailureMessage, &activationFailureApplied,
+	); err != nil {
+		return "", fmt.Errorf("interrupted receipt does not match a durable Apply transaction: %w", err)
+	}
+	if storedRequest != requestID || storedPolicy != policyHash {
+		return "", fmt.Errorf("interrupted receipt request ID or policy digest does not match immutable Apply")
+	}
+
+	switch {
+	case applyState == "pending":
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE agent_apply_transactions
+			SET apply_state='failed', applied_sha256=$4, rollback_state=$5,
+			    result_message=$6, activation_state='failed',
+			    activation_failure_message=$6, activation_failure_applied_sha256=$4,
+			    updated_at=CURRENT_TIMESTAMP
+			WHERE agent_id=$1::uuid AND generation=$2 AND request_id=$3
+			  AND apply_state='pending'
+		`, agentID, generation, requestID, appliedHash, rollbackState, message); err != nil {
+			return "", fmt.Errorf("persist interrupted pre-ACK Apply failure: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return "", err
+		}
+		return "apply_failed", nil
+	case applyState == "acknowledged" && activationState == "pending":
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE agent_apply_transactions
+			SET activation_state='failed', activation_failure_message=$4,
+			    activation_failure_applied_sha256=$5, updated_at=CURRENT_TIMESTAMP
+			WHERE agent_id=$1::uuid AND generation=$2 AND request_id=$3
+			  AND apply_state='acknowledged' AND activation_state='pending'
+		`, agentID, generation, requestID, message, appliedHash); err != nil {
+			return "", fmt.Errorf("persist interrupted post-ACK activation failure: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return "", err
+		}
+		return "activation_failed", nil
+	case applyState == "failed":
+		// Policy review or revocation may have terminalized this generation
+		// before the Agent's restart receipt arrived. Never reopen or overwrite it.
+		if err := tx.Commit(); err != nil {
+			return "", err
+		}
+		return "apply_failed", nil
+	case applyState == "acknowledged" && activationState == "failed":
+		if activationFailureMessage == message && activationFailureApplied == appliedHash {
+			if err := tx.Commit(); err != nil {
+				return "", err
+			}
+			return "activation_failed", nil
+		}
+	}
+	return "", fmt.Errorf("interrupted receipt conflicts with the durable Apply terminal state")
+}
 // PendingAgentApplySnapshot returns the sole unresolved immutable transaction,
 // if any. It is used before the unchanged fast path so an older active snapshot
 // can never hide a newer pending apply.
@@ -1474,14 +1588,16 @@ func (s *Store) AgentApplyTransactionByRequestID(ctx context.Context, machineCod
 	var out AgentApplySnapshot
 	err := s.db.QueryRowContext(ctx, `
 		SELECT i.agent_id::text,t.generation,t.request_id,t.policy_yaml,t.policy_sha256,
-		       t.applied_sha256,t.rollback_state,t.result_message,t.apply_state
+		       t.applied_sha256,t.rollback_state,t.result_message,t.apply_state,
+		       t.activation_state,t.activation_failure_message
 		FROM agent_identities i
 		JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
 		WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL
 		  AND t.updated_at >= i.registered_at AND t.request_id=$2
 	`, strings.TrimSpace(machineCode), strings.TrimSpace(requestID)).Scan(
 		&out.AgentID,&out.Generation,&out.RequestID,&out.YAML,&out.SHA256,
-		&out.AppliedSHA256,&out.RollbackState,&out.Message,&out.State)
+		&out.AppliedSHA256,&out.RollbackState,&out.Message,&out.State,
+		&out.ActivationState,&out.ActivationFailureMessage)
 	if err == sql.ErrNoRows { return nil,nil }
 	if err != nil { return nil, fmt.Errorf("读取 Agent Apply 事务恢复状态失败: %w",err) }
 	return &out,nil
@@ -1541,6 +1657,8 @@ func (s *Store) SetAgentPolicyReview(machineCode, reason string) error {
 			   SET apply_state='failed',
 			       rollback_state='not_attempted',
 			       result_message='Agent policy inputs changed; pending Apply invalidated',
+			       activation_state='failed',
+			       activation_failure_message='Agent policy inputs changed; pending Apply invalidated',
 			       updated_at=CURRENT_TIMESTAMP
 			 WHERE agent_id=?::uuid
 			   AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))

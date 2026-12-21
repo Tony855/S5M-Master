@@ -26,6 +26,14 @@ if grep -Fq 'MIHOMO_IMAGE' server/docker-compose.yml; then
   echo 'Native Compose must not expose a controller-local Mihomo image override' >&2
   exit 1
 fi
+if grep -Eq 'pull .*mihomo|pull .*s5m-server mihomo|mihomo-config' server/DOCKER_DEPLOY.md; then
+  echo 'Compose deployment guide references a Mihomo service or volume that is not defined' >&2
+  exit 1
+fi
+grep -Fq 'docker compose -p s5m-master pull s5m-server' server/DOCKER_DEPLOY.md || {
+  echo 'Compose deployment guide must pull only the declared Master service' >&2
+  exit 1
+}
 
 if grep -Fq 'S5M-Agent-SmartDNS' scripts/install.sh; then
   echo 'installer still points to the legacy Agent repository' >&2
