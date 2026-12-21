@@ -248,3 +248,36 @@ func TestExplicitNodeConfigReplacementInvalidatesPendingApplySnapshots(t *testin
 		})
 	}
 }
+
+
+func TestAgentConfigNormalizationInvalidatesPendingApplyAtomically(t *testing.T) {
+	app, machineCode, _ := websocketTestApp(t)
+	ctx := context.Background()
+	const original = "mode: rule\\n"
+	const normalized = "mode: rule\\nallow-lan: false\\n"
+	if err := app.store.SaveNodeConfigIfEmpty(machineCode, original); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "normalization-replace-request", "mixed-port: 7890\\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := app.store.SaveNodeConfigIfUnchanged(machineCode, original, normalized)
+	if err != nil || !updated {
+		t.Fatalf("conditional normalization update = (%v, %v), want (true, nil)", updated, err)
+	}
+	terminal, err := app.store.AgentApplyTransactionByRequestID(ctx, machineCode, snapshot.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if terminal == nil || terminal.State != "failed" || terminal.ActivationState != "failed" {
+		t.Fatalf("normalization did not invalidate pending Apply: %+v", terminal)
+	}
+	pending, err := app.store.PendingAgentApplySnapshot(ctx, machineCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending != nil {
+		t.Fatalf("stale Apply remained deliverable after normalization: %+v", pending)
+	}
+}
