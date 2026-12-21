@@ -10,3 +10,6 @@ ALTER TABLE agent_apply_transactions
 
 ALTER TABLE agent_apply_transactions
     ADD COLUMN activation_failure_message TEXT NOT NULL DEFAULT '';
+ALTER TABLE agent_apply_transactions
+    ADD COLUMN activation_failure_applied_sha256 TEXT NOT NULL DEFAULT ''
+        CHECK (activation_failure_applied_sha256 = '' OR activation_failure_applied_sha256 ~ '^[0-9a-f]{64}$');
