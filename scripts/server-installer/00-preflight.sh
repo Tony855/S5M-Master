@@ -70,7 +70,7 @@ def parse_value(raw):
         escaped = False
         for char in raw[1:]:
             if escaped:
-                out.append({"n": "\\n", "r": "\\r", "t": "\\t"}.get(char, char))
+                out.append({"n": "\n", "r": "\r", "t": "\t"}.get(char, char))
                 escaped = False
             elif char == "\\":
                 escaped = True
