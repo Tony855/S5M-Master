@@ -83,7 +83,7 @@ func (s *Store) ListAgentSubscriptionProxies(ctx context.Context, machineCode, t
 		return nil, errInvalidAgentSubscriptionToken
 	}
 	if strings.TrimSpace(credential) == "" {
-		return nil, fmt.Errorf("订阅凭据无效")
+		return nil, errInvalidAgentSubscriptionToken
 	}
 	if err := tx.QueryRow(`SELECT value FROM settings WHERE key = 'agent_token' FOR SHARE`).Scan(&globalToken); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("读取 Agent 全局凭据失败: %w", err)
