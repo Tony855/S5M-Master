@@ -412,7 +412,7 @@ func validateAgentCommandAllowedInLifecycle(state agentRuntimeLifecycleState, co
 
 func agentRuntimeConfigRequestID(state agentRuntimeLifecycleState, freshID string) string {
  if state.Mode == agentRuntimeManagedPending && state.PendingRequestID != "" { return state.PendingRequestID }
- if state.Mode == agentRuntimeLocked && state.FailedApplyGeneration > 0 && state.FailedApplyRequestID != "" { return state.FailedApplyRequestID }
+ if state.Mode == agentRuntimeLocked && state.FailedApplyReceiptPending && state.FailedApplyGeneration > 0 && state.FailedApplyRequestID != "" { return state.FailedApplyRequestID }
  return freshID
 }
 
