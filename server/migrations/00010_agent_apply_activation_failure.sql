@@ -13,3 +13,10 @@ ALTER TABLE agent_apply_transactions
 ALTER TABLE agent_apply_transactions
     ADD COLUMN activation_failure_applied_sha256 TEXT NOT NULL DEFAULT ''
         CHECK (activation_failure_applied_sha256 = '' OR activation_failure_applied_sha256 ~ '^[0-9a-f]{64}$');
+
+-- Normalize failed Apply rows created before activation failure became explicit.
+UPDATE agent_apply_transactions
+SET activation_state = 'failed',
+    activation_failure_message = COALESCE(result_message, ''),
+    activation_failure_applied_sha256 = COALESCE(applied_sha256, '')
+WHERE apply_state = 'failed' AND activation_state = 'pending';
