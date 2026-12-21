@@ -1365,7 +1365,8 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 			return tx.Commit()
 		}
 		wantState:="acknowledged"; if applyState=="failed"{wantState="failed"}
-		if state==wantState && priorApplied==appliedHash && priorRollback==rollbackState && priorMessage==message {
+		if state==wantState && priorApplied==appliedHash && priorRollback==rollbackState && priorMessage==message &&
+			!(state=="acknowledged" && activationState=="failed") {
 			return tx.Commit()
 		}
 		return fmt.Errorf("重复或冲突的 Agent Apply ACK 被拒绝")
