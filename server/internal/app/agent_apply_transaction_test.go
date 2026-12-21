@@ -196,3 +196,88 @@ func TestPolicyReviewBatchInvalidatesPendingApplySnapshots(t *testing.T) {
 		})
 	}
 }
+
+
+// TestExplicitNodeConfigReplacementInvalidatesPendingApplySnapshots verifies
+// that template apply/rollback can terminalize both pending and post-ACK
+// pre-activation snapshots without leaving them deliverable.
+func TestExplicitNodeConfigReplacementInvalidatesPendingApplySnapshots(t *testing.T) {
+	for _, acknowledged := range []bool{false, true} {
+		name := "pending"
+		if acknowledged {
+			name = "acknowledged-but-not-activated"
+		}
+		t.Run(name, func(t *testing.T) {
+			app, machineCode, _ := websocketTestApp(t)
+			ctx := context.Background()
+			snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "node-replace-"+name, "mixed-port: 7890\n")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if acknowledged {
+				if err := app.store.AckAgentApply(ctx, machineCode, snapshot.RequestID, snapshot.Generation,
+					"applied", snapshot.SHA256, "none", "applied before node config replacement"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			storeTx, err := app.store.db.Beginx()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := invalidatePendingAgentApplyTx(storeTx, machineCode); err != nil {
+				storeTx.Rollback()
+				t.Fatal(err)
+			}
+			if err := storeTx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			terminal, err := app.store.AgentApplyTransactionByRequestID(ctx, machineCode, snapshot.RequestID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if terminal == nil || terminal.State != "failed" || terminal.ActivationState != "failed" {
+				t.Fatalf("node config replacement did not terminalize unresolved Apply: %+v", terminal)
+			}
+			pending, err := app.store.PendingAgentApplySnapshot(ctx, machineCode)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if pending != nil {
+				t.Fatalf("replaced node config left stale snapshot deliverable: %+v", pending)
+			}
+		})
+	}
+}
+
+
+func TestAgentConfigNormalizationInvalidatesPendingApplyAtomically(t *testing.T) {
+	app, machineCode, _ := websocketTestApp(t)
+	ctx := context.Background()
+	const original = "mode: rule\\n"
+	const normalized = "mode: rule\\nallow-lan: false\\n"
+	if err := app.store.SaveNodeConfigIfEmpty(machineCode, original); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "normalization-replace-request", "mixed-port: 7890\\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := app.store.SaveNodeConfigIfUnchanged(machineCode, original, normalized)
+	if err != nil || !updated {
+		t.Fatalf("conditional normalization update = (%v, %v), want (true, nil)", updated, err)
+	}
+	terminal, err := app.store.AgentApplyTransactionByRequestID(ctx, machineCode, snapshot.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if terminal == nil || terminal.State != "failed" || terminal.ActivationState != "failed" {
+		t.Fatalf("normalization did not invalidate pending Apply: %+v", terminal)
+	}
+	pending, err := app.store.PendingAgentApplySnapshot(ctx, machineCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending != nil {
+		t.Fatalf("stale Apply remained deliverable after normalization: %+v", pending)
+	}
+}

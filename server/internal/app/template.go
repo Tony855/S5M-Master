@@ -743,6 +743,12 @@ func (a *App) handleApplyMihomoTemplate(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, "应用到节点的完整配置必须包含 dns 配置块")
 		return
 	}
+	// The explicit template replacement supersedes any unresolved snapshot.
+	// Invalidate it in this transaction before committing the new node config.
+	if err := invalidatePendingAgentApplyTx(tx, code); err != nil {
+		writeErr(w, http.StatusInternalServerError, "失效旧 Agent Apply 快照失败")
+		return
+	}
 	var oldYAML string
 	if err := tx.QueryRow("SELECT yaml_text FROM node_configs WHERE machine_code=?", code).Scan(&oldYAML); err != nil && err != sql.ErrNoRows {
 		writeErr(w, http.StatusInternalServerError, "读取原节点配置失败")
@@ -853,6 +859,12 @@ func (a *App) handleRollbackNodeTemplate(w http.ResponseWriter, r *http.Request)
 	}
 	if strings.TrimSpace(currentSource) == "" {
 		currentSource = "independent"
+	}
+	// Restoring an older node config must also terminalize any unresolved
+	// Apply snapshot so it cannot overwrite the restored config on reconnect.
+	if err := invalidatePendingAgentApplyTx(tx, code); err != nil {
+		writeErr(w, http.StatusInternalServerError, "失效旧 Agent Apply 快照失败")
+		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	if strings.TrimSpace(currentYAML) != "" {

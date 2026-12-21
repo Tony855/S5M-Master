@@ -993,7 +993,18 @@ func (s *Store) SaveNodeConfig(machineCode, yamlText string) error {
 // be initialized only when expectedYAML is empty. This prevents background
 // normalization from overwriting a newer manual edit.
 func (s *Store) SaveNodeConfigIfUnchanged(machineCode, expectedYAML, yamlText string) (bool, error) {
-	result, err := s.db.Exec(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?)
+	tx, err := s.db.Beginx()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	// Agent config normalization is also a live node-config replacement.
+	// Invalidate any unresolved Apply in the same transaction, but roll the
+	// invalidation back if the optimistic YAML compare finds a newer edit.
+	if err := invalidatePendingAgentApplyTx(tx, machineCode); err != nil {
+		return false, err
+	}
+	result, err := tx.Exec(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?)
 		ON CONFLICT(machine_code) DO UPDATE SET yaml_text=excluded.yaml_text, updated_at=excluded.updated_at
 		WHERE node_configs.yaml_text=?`,
 		machineCode, yamlText, time.Now().Format(time.RFC3339), expectedYAML)
@@ -1004,7 +1015,13 @@ func (s *Store) SaveNodeConfigIfUnchanged(machineCode, expectedYAML, yamlText st
 	if err != nil {
 		return false, err
 	}
-	return affected == 1, nil
+	if affected != 1 {
+		return false, nil
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // SaveNodeConfigIfEmpty 只初始化不存在或内容为空的节点配置。
@@ -1716,6 +1733,43 @@ func (s *Store) SetAgentPolicyReviews(reasons map[string]string) error {
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("提交 Agent 策略复核事务失败: %w", err)
+	}
+	return nil
+}
+
+// invalidatePendingAgentApplyTx terminalizes unresolved snapshots while the
+// caller holds the same transaction used to replace or restore node config.
+// Lock order matches Apply creation and authorization revocation.
+func invalidatePendingAgentApplyTx(tx *postgresTx, machineCode string) error {
+	code := strings.TrimSpace(machineCode)
+	if code == "" || len(code) > 64 {
+		return fmt.Errorf("Agent machine_code 无效")
+	}
+	var credential string
+	credentialErr := tx.QueryRow(`SELECT value FROM settings WHERE key=? FOR SHARE`, "agent_machine_"+code).Scan(&credential)
+	if credentialErr != nil && credentialErr != sql.ErrNoRows {
+		return fmt.Errorf("锁定 Agent 专属凭据失败: %w", credentialErr)
+	}
+	var agentID string
+	identityErr := tx.QueryRow(`SELECT agent_id::text FROM agent_identities WHERE machine_code=? FOR UPDATE`, code).Scan(&agentID)
+	if identityErr == sql.ErrNoRows {
+		return nil
+	}
+	if identityErr != nil {
+		return fmt.Errorf("锁定 Agent 稳定身份失败: %w", identityErr)
+	}
+	if _, err := tx.Exec(`
+		UPDATE agent_apply_transactions
+		   SET apply_state='failed',
+		       rollback_state='not_attempted',
+		       result_message='Agent node configuration replaced; pending Apply invalidated',
+		       activation_state='failed',
+		       activation_failure_message='Agent node configuration replaced; pending Apply invalidated',
+		       updated_at=CURRENT_TIMESTAMP
+		 WHERE agent_id=?::uuid
+		   AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))
+	`, agentID); err != nil {
+		return fmt.Errorf("失效待处理 Agent Apply 快照失败: %w", err)
 	}
 	return nil
 }
