@@ -155,3 +155,44 @@ func TestAgentApplyFailedReceiptIsImmutableAndIdempotent(t *testing.T) {
 }
 
 
+
+
+// TestPolicyReviewBatchInvalidatesPendingApplySnapshots verifies that marking
+// a policy for review also terminalizes unresolved snapshots atomically.
+func TestPolicyReviewBatchInvalidatesPendingApplySnapshots(t *testing.T) {
+	for _, acknowledged := range []bool{false, true} {
+		name := "pending"
+		if acknowledged { name = "acknowledged-but-not-activated" }
+		t.Run(name, func(t *testing.T) {
+			app, machineCode, _ := websocketTestApp(t)
+			ctx := context.Background()
+			snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "review-invalidate-"+name, "mixed-port: 7890\n")
+			if err != nil { t.Fatal(err) }
+			if acknowledged {
+				if err := app.store.AckAgentApply(ctx, machineCode, snapshot.RequestID, snapshot.Generation,
+					"applied", snapshot.SHA256, "none", "applied before review"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := app.store.SetAgentPolicyReviews(map[string]string{
+				machineCode: "shared policy inputs changed",
+			}); err != nil { t.Fatal(err) }
+
+			terminal, err := app.store.AgentApplyTransactionByRequestID(ctx, machineCode, snapshot.RequestID)
+			if err != nil { t.Fatal(err) }
+			if terminal == nil || terminal.State != "failed" || terminal.ActivationState != "failed" {
+				t.Fatalf("review did not invalidate unresolved Apply transaction: %+v", terminal)
+			}
+			pending, err := app.store.PendingAgentApplySnapshot(ctx, machineCode)
+			if err != nil { t.Fatal(err) }
+			if pending != nil { t.Fatalf("invalidated snapshot is still deliverable: %+v", pending) }
+
+			if err := app.store.SetAgentPolicyReviews(map[string]string{machineCode: ""}); err != nil {
+				t.Fatal(err)
+			}
+			pending, err = app.store.PendingAgentApplySnapshot(ctx, machineCode)
+			if err != nil { t.Fatal(err) }
+			if pending != nil { t.Fatalf("clearing review marker resurrected stale snapshot: %+v", pending) }
+		})
+	}
+}

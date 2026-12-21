@@ -1635,58 +1635,84 @@ func (s *Store) AgentPolicyReview(machineCode string) (string, error) {
 
 // SetAgentPolicyReview marks an existing policy as requiring explicit review.
 // An empty reason clears the marker after an administrator saves the policy.
+// SetAgentPolicyReview marks or clears one Agent policy review state.
 func (s *Store) SetAgentPolicyReview(machineCode, reason string) error {
-	machineCode = strings.TrimSpace(machineCode)
-	reason = strings.TrimSpace(reason)
-	if machineCode == "" || len(machineCode) > 64 {
-		return fmt.Errorf("Agent machine_code 无效")
+	return s.SetAgentPolicyReviews(map[string]string{machineCode: reason})
+}
+
+// SetAgentPolicyReviews applies a batch of policy review states atomically.
+// Setting a non-empty reason also terminalizes unresolved Apply snapshots in
+// the same transaction, so a previously delivered or redelivered stale
+// snapshot cannot become Managed after the review gate is set.
+func (s *Store) SetAgentPolicyReviews(reasons map[string]string) error {
+	if len(reasons) == 0 {
+		return nil
 	}
-	if len(reason) > 512 {
-		return fmt.Errorf("Agent 策略复核原因过长")
+	normalizedReasons := make(map[string]string, len(reasons))
+	codes := make([]string, 0, len(reasons))
+	for rawCode, rawReason := range reasons {
+		code := strings.TrimSpace(rawCode)
+		reason := strings.TrimSpace(rawReason)
+		if code == "" || len(code) > 64 {
+			return fmt.Errorf("Agent machine_code 无效")
+		}
+		if len(reason) > 512 {
+			return fmt.Errorf("Agent 策略复核原因过长")
+		}
+		if _, exists := normalizedReasons[code]; exists {
+			return fmt.Errorf("Agent machine_code 重复: %s", code)
+		}
+		normalizedReasons[code] = reason
+		codes = append(codes, code)
 	}
+	sort.Strings(codes)
+
 	tx, err := s.db.Beginx()
 	if err != nil {
 		return fmt.Errorf("启动 Agent 策略复核事务失败: %w", err)
 	}
 	defer tx.Rollback()
 
-	// Keep the same credential -> stable identity lock order as Apply creation
-	// and authorization revocation. A review marker invalidates unresolved
-	// snapshots so clearing the marker later cannot resurrect a stale Apply.
-	var credential string
-	credentialErr := tx.QueryRow(`
-		SELECT value FROM settings WHERE key=$1 FOR SHARE
-	`, "agent_machine_"+machineCode).Scan(&credential)
-	if credentialErr != nil && credentialErr != sql.ErrNoRows {
-		return fmt.Errorf("锁定 Agent 专属凭据失败: %w", credentialErr)
-	}
-	var agentID string
-	identityErr := tx.QueryRow(`
-		SELECT agent_id::text FROM agent_identities WHERE machine_code=? FOR UPDATE
-	`, machineCode).Scan(&agentID)
-	if identityErr != nil && identityErr != sql.ErrNoRows {
-		return fmt.Errorf("锁定 Agent 稳定身份失败: %w", identityErr)
-	}
-	if reason != "" && identityErr == nil {
-		if _, err := tx.Exec(`
-			UPDATE agent_apply_transactions
-			   SET apply_state='failed',
-			       rollback_state='not_attempted',
-			       result_message='Agent policy inputs changed; pending Apply invalidated',
-			       activation_state='failed',
-			       activation_failure_message='Agent policy inputs changed; pending Apply invalidated',
-			       updated_at=CURRENT_TIMESTAMP
-			 WHERE agent_id=?::uuid
-			   AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))
-		`, agentID); err != nil {
-			return fmt.Errorf("失效待复核 Agent Apply 快照失败: %w", err)
+	// Acquire credentials and stable identities in deterministic machine-code
+	// order. This preserves the credential -> identity lock order shared with
+	// Apply creation and authorization revocation.
+	for _, code := range codes {
+		var credential string
+		credentialErr := tx.QueryRow(`
+			SELECT value FROM settings WHERE key=$1 FOR SHARE
+		`, "agent_machine_"+code).Scan(&credential)
+		if credentialErr != nil && credentialErr != sql.ErrNoRows {
+			return fmt.Errorf("锁定 Agent 专属凭据失败 (%s): %w", code, credentialErr)
 		}
-	}
-	if _, err := tx.Exec(`
-		INSERT INTO settings(key,value) VALUES($1,$2)
-		ON CONFLICT(key) DO UPDATE SET value=excluded.value
-	`, agentPolicyReviewSettingPrefix+machineCode, reason); err != nil {
-		return fmt.Errorf("保存 Agent 策略复核状态失败: %w", err)
+		var agentID string
+		identityErr := tx.QueryRow(`
+			SELECT agent_id::text FROM agent_identities WHERE machine_code=$1 FOR UPDATE
+		`, code).Scan(&agentID)
+		if identityErr != nil && identityErr != sql.ErrNoRows {
+			return fmt.Errorf("锁定 Agent 稳定身份失败 (%s): %w", code, identityErr)
+		}
+		reason := normalizedReasons[code]
+		if reason != "" && identityErr == nil {
+			if _, err := tx.Exec(`
+				UPDATE agent_apply_transactions
+				   SET apply_state='failed',
+				       rollback_state='not_attempted',
+				       result_message='Agent policy inputs changed; pending Apply invalidated',
+				       activation_state='failed',
+				       activation_failure_message='Agent policy inputs changed; pending Apply invalidated',
+				       updated_at=CURRENT_TIMESTAMP
+				 WHERE agent_id=$1::uuid
+				   AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))
+			`, agentID); err != nil {
+				return fmt.Errorf("失效待复核 Agent Apply 快照失败 (%s): %w", code, err)
+			}
+		}
+		if _, err := tx.Exec(`
+			INSERT INTO settings(key,value) VALUES($1,$2)
+			ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
+		`, agentPolicyReviewSettingPrefix+code, reason); err != nil {
+			return fmt.Errorf("保存 Agent 策略复核状态失败 (%s): %w", code, err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("提交 Agent 策略复核事务失败: %w", err)
