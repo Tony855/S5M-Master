@@ -190,6 +190,14 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 		failedRecovery["apply_state"]!="failed" || failedRecovery["rollback_state"]!="succeeded" {
 		t.Fatalf("terminal failed receipt was not replayed after reconnect: %#v",failedRecovery)
 	}
+	var failedActivationState string
+	if err := app.store.db.QueryRowContext(context.Background(),
+		"SELECT activation_state FROM agent_apply_transactions WHERE request_id=$1", "failed-apply-request").Scan(&failedActivationState); err != nil {
+		t.Fatal(err)
+	}
+	if failedActivationState != "failed" {
+		t.Fatalf("failed Apply retained a pending activation state: %q", failedActivationState)
+	}
 }
 
 
