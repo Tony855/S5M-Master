@@ -1295,8 +1295,9 @@ func (s *Store) prepareAgentApplySnapshot(ctx context.Context, machineCode, requ
 	return &AgentApplySnapshot{AgentID: agentID, Generation: generation, RequestID: requestID, YAML: policyYAML, SHA256: policyHash, State: "pending"}, nil
 }
 
-// LatestAcknowledgedAgentApplySnapshot returns the last controller-acknowledged
-// policy, which is the only snapshot eligible for config.unchanged responses.
+// LatestAcknowledgedAgentApplySnapshot returns the last durably Activated policy
+// (or a legacy-unverified policy from before activation receipts existed). An ACK
+// with activation_state=pending or failed is never eligible for config.unchanged.
 func (s *Store) LatestAcknowledgedAgentApplySnapshot(ctx context.Context, machineCode string) (*AgentApplySnapshot, error) {
 	var out AgentApplySnapshot
 	err := s.db.QueryRowContext(ctx, `
@@ -1456,7 +1457,8 @@ func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID s
 
 // RecordInterruptedAgentApplyFailure durably terminalizes an Agent-local failure
 // receipt after restart. A pre-ACK Apply becomes failed; an ACKed but not
-// Activated Apply becomes activation_state=failed. Exact replays are idempotent.
+// Activated Apply becomes activation_state=failed. Duplicate terminal receipts are
+// idempotent; an earlier controller terminal decision is preserved.
 func (s *Store) RecordInterruptedAgentApplyFailure(ctx context.Context, machineCode, requestID string, generation uint64, policyHash, appliedHash, rollbackState, message string) (string, error) {
 	validHash := func(value string, optional bool) bool {
 		if value == "" {
