@@ -43,10 +43,22 @@ func TestAgentWebSocketDurablyAcknowledgesApplyBeforeReply(t *testing.T) {
 		ack["config_generation"]!=float64(snapshot.Generation) {
 		t.Fatalf("unexpected Apply ACK response: %#v",ack)
 	}
+	terminal, err := app.store.AgentApplyTransactionByRequestID(ctx, machineCode, snapshot.RequestID)
+	if err != nil { t.Fatal(err) }
+	if terminal == nil || terminal.State != "acknowledged" || terminal.ActivationState != "pending" {
+		t.Fatalf("Master did not durably separate ACK from pending activation: %+v", terminal)
+	}
 	active, err := app.store.LatestAcknowledgedAgentApplySnapshot(ctx,machineCode)
 	if err != nil { t.Fatal(err) }
-	if active==nil || active.Generation!=snapshot.Generation || active.SHA256!=snapshot.SHA256 {
-		t.Fatalf("Master replied before durable Apply ACK was visible: %+v",active)
+	if active != nil {
+		t.Fatalf("ACK alone must not advertise the policy as active before Activated: %+v",active)
+	}
+	if err := app.store.ActivateAgentApply(ctx, machineCode, snapshot.RequestID, snapshot.Generation, snapshot.SHA256); err != nil {
+		t.Fatalf("persist post-readiness activation: %v", err)
+	}
+	active, err = app.store.LatestAcknowledgedAgentApplySnapshot(ctx,machineCode)
+	if err != nil || active == nil || active.Generation != snapshot.Generation {
+		t.Fatalf("Activated policy not visible as active: active=%+v err=%v", active, err)
 	}
 }
 
