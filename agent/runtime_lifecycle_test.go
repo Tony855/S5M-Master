@@ -8,6 +8,44 @@ import (
  "testing"
 )
 
+func TestLockedAgentRequiresFailureReceiptACKBeforeHigherGenerationRecovery(t *testing.T) {
+	state := agentRuntimeLifecycleState{
+		Mode: agentRuntimeLocked,
+		Generation: 7,
+		FailedApplyGeneration: 7,
+		FailedApplyRequestID: "failed-apply-7",
+		FailedApplyReceiptPending: true,
+	}
+	if err := writeAgentRuntimeLifecycleState(state); err != nil { t.Fatal(err) }
+	if err := validateAgentConfigGenerationForLifecycle(8); err == nil {
+		t.Fatal("higher generation must not bypass an unacknowledged failure receipt")
+	}
+	if err := acknowledgeAgentManagedPolicyFailure(7, "failed-apply-7", state.FailedApplyPolicySHA256); err == nil {
+		// Empty policy digest is intentionally invalid; clear the pending flag
+		// through the durable fixture below with a valid matching digest.
+		t.Fatal("invalid fixture digest unexpectedly acknowledged")
+	}
+	digest := testRuntimeDigest('f')
+	state.FailedApplyPolicySHA256 = digest
+	if err := writeAgentRuntimeLifecycleState(state); err != nil { t.Fatal(err) }
+	if err := acknowledgeAgentManagedPolicyFailure(7, "failed-apply-7", digest); err != nil { t.Fatal(err) }
+	if err := validateAgentConfigGenerationForLifecycle(7); err == nil {
+		t.Fatal("old failed generation must not be replayed after its failure receipt is acknowledged")
+	}
+	if err := validateAgentConfigGenerationForLifecycle(8); err != nil {
+		t.Fatalf("higher generation should be accepted as explicit recovery after receipt ACK: %v", err)
+	}
+	if err := beginAgentManagedPolicyApply(8, "recovery-apply-8", digest); err != nil {
+		t.Fatalf("explicit higher-generation recovery could not begin: %v", err)
+	}
+	recovered, err := readAgentRuntimeLifecycleState()
+	if err != nil { t.Fatal(err) }
+	if recovered.Mode != agentRuntimeManagedPending || recovered.PendingFrom != agentRuntimeLocked ||
+		recovered.FailedApplyGeneration != 0 || recovered.FailedApplyReceiptPending {
+		t.Fatalf("recovery did not consume the terminal failure state safely: %+v", recovered)
+	}
+}
+
 func TestAgentRuntimeConfigRequestIDStopsReplayingFailureAfterMasterReceiptACK(t *testing.T) {
 	state := agentRuntimeLifecycleState{
 		Mode: agentRuntimeLocked,
