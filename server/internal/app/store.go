@@ -1344,20 +1344,21 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 	var registeredAt sql.NullTime
 	if err:=tx.QueryRowContext(ctx,`SELECT agent_id::text, registered_at FROM agent_identities WHERE machine_code=$1 FOR UPDATE`,strings.TrimSpace(machineCode)).Scan(&agentID,&registeredAt);err!=nil{return fmt.Errorf("解析 ACK 的 Agent 稳定身份失败: %w",err)}
 	if !registeredAt.Valid { return fmt.Errorf("Agent 尚未完成注册，拒绝接受 Apply ACK") }
-	var policyHash,state,priorApplied,priorRollback,priorMessage string
+	var policyHash,state,priorApplied,priorRollback,priorMessage,activationState string
 	err=tx.QueryRowContext(ctx,`
-		SELECT policy_sha256,apply_state,applied_sha256,rollback_state,result_message
+		SELECT policy_sha256,apply_state,applied_sha256,rollback_state,result_message,activation_state
 		FROM agent_apply_transactions
 		WHERE agent_id=$1::uuid AND generation=$2 AND updated_at >= $5
 		  AND (request_id=$3 OR $4='unchanged')
 		FOR UPDATE
-	`,agentID,generation,requestID,applyState,registeredAt.Time).Scan(&policyHash,&state,&priorApplied,&priorRollback,&priorMessage)
+	`,agentID,generation,requestID,applyState,registeredAt.Time).Scan(&policyHash,&state,&priorApplied,&priorRollback,&priorMessage,&activationState)
 	if err!=nil{return fmt.Errorf("ACK 不匹配任何持久化 Apply transaction: %w",err)}
 	if state=="pending" && applyState=="unchanged" {
 		return fmt.Errorf("pending Apply transaction cannot be acknowledged as unchanged")
 	}
 	if state!="pending" {
-		if state=="acknowledged" && applyState=="unchanged" && appliedHash==policyHash {
+		if state=="acknowledged" && applyState=="unchanged" && appliedHash==policyHash &&
+			(activationState=="activated" || activationState=="legacy_unverified") {
 			// A fresh config.request ID may confirm an already active immutable
 			// generation without creating or mutating a new Apply transaction.
 			return tx.Commit()
