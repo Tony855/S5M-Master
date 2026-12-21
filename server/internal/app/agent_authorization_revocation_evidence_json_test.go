@@ -22,7 +22,7 @@ func TestDecodeAgentAuthorizationRevocationIsolationEvidenceRejectsNestedDuplica
 		},
 		{
 			name:    "escaped duplicate key",
-			payload: `{"network":{"scope":"agent-container-network-namespace","\\u0073cope":"host"}}`,
+			payload: `{"network":{"scope":"agent-container-network-namespace","\u0073cope":"host"}}`,
 		},
 	}
 	for _, tc := range cases {
