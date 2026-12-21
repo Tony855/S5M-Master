@@ -264,3 +264,159 @@ func TestPostgresApplyActivationCreatesTupleBoundRevocationClearOutbox(t *testin
  if err!=nil{t.Fatal(err)}
  if pending!=nil{t.Fatalf("acknowledged clear authorization was redelivered: %+v",pending)}
 }
+
+
+// A lost clear-ACK response must not cause Master to mint a different ticket.
+// Reconnects replay the same immutable Apply binding until the exact ACK is
+// durably committed; duplicate ACK delivery remains idempotent.
+func TestPostgresAgentWebSocketRevocationClearReconnectAndAckReplay(t *testing.T) {
+	store := openIsolatedRevocationTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	const machine = "clear-reconnect-agent"
+	if err := store.UpdateSettings(map[string]string{"agent_machine_"+machine: "clear-reconnect-token"}); err != nil {
+		t.Fatal(err)
+	}
+	agentID, err := store.EnsureAgentIdentity(ctx, machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, \`
+		UPDATE agent_identities
+		   SET registered_at=CURRENT_TIMESTAMP, authorization_revision=3
+		 WHERE agent_id=?::uuid
+	\`, agentID); err != nil {
+		t.Fatal(err)
+	}
+	var proxyID int64
+	if err := store.db.QueryRowContext(ctx, \`
+		INSERT INTO proxies(name,type,server,port)
+		VALUES('clear-reconnect-proxy','socks5','127.0.0.1',1080) RETURNING id
+	\`).Scan(&proxyID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, \`
+		INSERT INTO proxy_agent_bindings(proxy_id,agent_id,state)
+		VALUES(?,?::uuid,'active')
+	\`, proxyID, agentID); err != nil {
+		t.Fatal(err)
+	}
+	var revokeEventID string
+	if err := store.db.QueryRowContext(ctx, \`
+		INSERT INTO agent_authorization_revocation_outbox(
+			agent_id,machine_code,event_type,revoke_epoch,authorization_revision,
+			revoked_proxy_ids,delivery_state,acknowledged_at
+		) VALUES(?::uuid,?,'authorization_revoked',1,2,'[]'::jsonb,'acknowledged',CURRENT_TIMESTAMP)
+		RETURNING event_id::text
+	\`, agentID, machine).Scan(&revokeEventID); err != nil {
+		t.Fatal(err)
+	}
+
+	snapshot, err := store.PrepareAgentApplySnapshot(ctx, machine, "clear-reconnect-apply", "mixed-port: 7890\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AckAgentApply(ctx, machine, snapshot.RequestID, snapshot.Generation, "applied", snapshot.SHA256, "none", "applied"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ActivateAgentApply(ctx, machine, snapshot.RequestID, snapshot.Generation, snapshot.SHA256); err != nil {
+		t.Fatal(err)
+	}
+
+	type clearPayload struct {
+		ProtocolVersion int    \`json:"protocol_version"\`
+		Type            string \`json:"type"\`
+		ID              string \`json:"id"\`
+		AgentID         string \`json:"agent_id"\`
+		MachineCode     string \`json:"machine_code"\`
+		ClearID         string \`json:"clear_authorization_id"\`
+		SupersedesID    string \`json:"supersedes_event_id"\`
+		RevokeEpoch     int64  \`json:"supersedes_revoke_epoch"\`
+		OldRevision     int64  \`json:"supersedes_authorization_revision"\`
+		NewRevision     int64  \`json:"current_authorization_revision"\`
+		GrantDigest     string \`json:"grant_set_sha256"\`
+		ApplyTxID       string \`json:"apply_transaction_id"\`
+		ApplyRequestID  string \`json:"apply_request_id"\`
+		ApplyGeneration uint64 \`json:"apply_generation"\`
+		ExpiresAt       string \`json:"expires_at"\`
+	}
+	app := &App{store: store}
+	poll := func(requestID string) clearPayload {
+		t.Helper()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+			conn, err := upgrader.Upgrade(w, r, nil)
+			if err != nil {
+				t.Errorf("upgrade WebSocket: %v", err)
+				return
+			}
+			defer conn.Close()
+			if err := app.sendAgentWSAuthorizationRevocation(conn, machine, requestID); err != nil {
+				t.Errorf("send revocation clear poll: %v", err)
+			}
+		}))
+		defer server.Close()
+		wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
+		conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		var payload clearPayload
+		if err := conn.ReadJSON(&payload); err != nil {
+			t.Fatal(err)
+		}
+		return payload
+	}
+
+	first := poll("clear-poll-1")
+	if first.ProtocolVersion != 2 || first.Type != "authorization_revocation.clear" ||
+		first.ID != "clear-poll-1" || first.AgentID != agentID || first.MachineCode != machine ||
+		first.ClearID == "" || first.SupersedesID != revokeEventID || first.RevokeEpoch != 1 ||
+		first.OldRevision != 2 || first.NewRevision != 3 || first.GrantDigest == "" ||
+		first.ApplyTxID == "" || first.ApplyRequestID != snapshot.RequestID ||
+		first.ApplyGeneration != snapshot.Generation || first.ExpiresAt == "" {
+		t.Fatalf("unexpected first clear ticket: %+v", first)
+	}
+
+	// Simulate disconnect after receiving the ticket but before the ACK is
+	// committed. The next connection must receive the same authorization tuple.
+	second := poll("clear-poll-2")
+	if second.Type != first.Type || second.ClearID != first.ClearID ||
+		second.AgentID != first.AgentID || second.MachineCode != first.MachineCode ||
+		second.SupersedesID != first.SupersedesID || second.RevokeEpoch != first.RevokeEpoch ||
+		second.OldRevision != first.OldRevision || second.NewRevision != first.NewRevision ||
+		second.GrantDigest != first.GrantDigest || second.ApplyTxID != first.ApplyTxID ||
+		second.ApplyRequestID != first.ApplyRequestID || second.ApplyGeneration != first.ApplyGeneration {
+		t.Fatalf("reconnect changed the pending clear authorization: first=%+v second=%+v", first, second)
+	}
+
+	ack := agentWSMessage{
+		ProtocolVersion: 2,
+		ID: "clear-ack-" + first.ClearID,
+		ClearAuthorizationID: first.ClearID,
+		ClearAgentID: first.AgentID,
+		SupersedesEventID: first.SupersedesID,
+		SupersedesRevokeEpoch: first.RevokeEpoch,
+		SupersedesAuthorizationRevision: first.OldRevision,
+		CurrentAuthorizationRevision: first.NewRevision,
+		ApplyTransactionID: first.ApplyTxID,
+		ApplyRequestID: first.ApplyRequestID,
+		ApplyGeneration: first.ApplyGeneration,
+	}
+	if err := app.ackAgentWSAuthorizationRevocationClear(machine, ack); err != nil {
+		t.Fatalf("commit exact clear ACK: %v", err)
+	}
+	// The ACK may have committed while its response was lost. Agent retry must
+	// be accepted without changing the durable receipt.
+	if err := app.ackAgentWSAuthorizationRevocationClear(machine, ack); err != nil {
+		t.Fatalf("replayed exact clear ACK was not idempotent: %v", err)
+	}
+	third := poll("clear-poll-3")
+	if third.Type != "authorization_revocation.none" || third.ID != "clear-poll-3" {
+		t.Fatalf("acknowledged clear ticket was redelivered: %+v", third)
+	}
+	if _, err := store.PrepareAgentApplySnapshot(ctx, machine, "clear-reconnect-next-apply", "mixed-port: 7891\n"); err != nil {
+		t.Fatalf("next Apply remained blocked after exact clear ACK: %v", err)
+	}
+}
