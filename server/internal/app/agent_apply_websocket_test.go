@@ -708,6 +708,7 @@ func TestPolicyMutationFenceSerializesSharedWritesAndApplySnapshots(t *testing.T
 	case <-time.After(50 * time.Millisecond):
 	}
 	app.policyMutationMu.Unlock()
+	unlocked = true
 	select {
 	case <-snapshotDone:
 	case <-time.After(5 * time.Second):
