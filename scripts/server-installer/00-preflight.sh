@@ -125,8 +125,21 @@ s5m_restore_postgresql_cluster_state() {
   [[ "${PG_CLUSTER_STATE_CAPTURED:-0}" == "1" ]] || return 0
   local failed=0
   case "${PG_CLUSTER_ENABLED_BEFORE:-}" in
-    enabled) systemctl enable "$PG_CLUSTER_UNIT" >/dev/null 2>&1 || failed=1 ;;
-    disabled) systemctl disable "$PG_CLUSTER_UNIT" >/dev/null 2>&1 || failed=1 ;;
+    enabled)
+      systemctl enable "$PG_CLUSTER_UNIT" >/dev/null 2>&1 || failed=1
+      ;;
+    enabled-runtime)
+      systemctl disable "$PG_CLUSTER_UNIT" >/dev/null 2>&1 || failed=1
+      systemctl enable --runtime "$PG_CLUSTER_UNIT" >/dev/null 2>&1 || failed=1
+      ;;
+    masked|masked-runtime)
+      : # Preserve the pre-existing mask; enable --now would not have succeeded.
+      ;;
+    *)
+      systemctl disable "$PG_CLUSTER_UNIT" >/dev/null 2>&1 || {
+        [[ "$(systemctl is-enabled "$PG_CLUSTER_UNIT" 2>/dev/null || true)" == "enabled" ]] && failed=1
+      }
+      ;;
   esac
   if [[ "${PG_CLUSTER_ACTIVE_BEFORE:-}" == "active" ]]; then
     systemctl start "$PG_CLUSTER_UNIT" >/dev/null 2>&1 || failed=1
