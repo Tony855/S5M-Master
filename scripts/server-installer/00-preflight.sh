@@ -61,12 +61,39 @@ S5M_INSTALL_COMMITTED=0
 
 # shellcheck source=../lib/pgdg-state.sh
 source "$ROOT/scripts/lib/pgdg-state.sh"
+PG_CLUSTER_UNIT="postgresql@17-main"
+PG_CLUSTER_STATE_CAPTURED=0
+PG_CLUSTER_ACTIVE_BEFORE=""
+PG_CLUSTER_ENABLED_BEFORE=""
+s5m_restore_postgresql_cluster_state() {
+  [[ "${PG_CLUSTER_STATE_CAPTURED:-0}" == "1" ]] || return 0
+  local failed=0
+  case "${PG_CLUSTER_ENABLED_BEFORE:-}" in
+    enabled) systemctl enable "$PG_CLUSTER_UNIT" >/dev/null 2>&1 || failed=1 ;;
+    disabled) systemctl disable "$PG_CLUSTER_UNIT" >/dev/null 2>&1 || failed=1 ;;
+  esac
+  if [[ "${PG_CLUSTER_ACTIVE_BEFORE:-}" == "active" ]]; then
+    systemctl start "$PG_CLUSTER_UNIT" >/dev/null 2>&1 || failed=1
+  else
+    systemctl stop "$PG_CLUSTER_UNIT" >/dev/null 2>&1 || {
+      # A cluster unit may not exist on a first-install failure.
+      systemctl is-active --quiet "$PG_CLUSTER_UNIT" 2>/dev/null && failed=1
+    }
+  fi
+  return "$failed"
+}
 _s5m_preflight_exit() {
   local exit_status=$?
   trap - EXIT
   if [[ "${S5M_INSTALL_COMMITTED:-0}" != "1" && "${LEGACY_ENV_MIGRATION_CREATED:-0}" == "1" ]]; then
     if ! rm -f -- "$ENV_FILE"; then
       echo "❌ 无法清理本次迁移创建的主控环境文件：$ENV_FILE" >&2
+      [[ "$exit_status" -ne 0 ]] || exit_status=1
+    fi
+  fi
+  if [[ "${S5M_INSTALL_COMMITTED:-0}" != "1" && "${PG_CLUSTER_STATE_CAPTURED:-0}" == "1" ]]; then
+    if ! s5m_restore_postgresql_cluster_state; then
+      echo "❌ PostgreSQL 17 main cluster 服务状态未能恢复到安装前状态：$PG_CLUSTER_UNIT" >&2
       [[ "$exit_status" -ne 0 ]] || exit_status=1
     fi
   fi
@@ -239,8 +266,13 @@ if ! apt-get install -y -qq "${apt_packages[@]}" > /dev/null; then
   exit 1
 fi
 
-# 启动 PostgreSQL 17，并为本仓库创建独立数据库与最小权限账号。
-systemctl enable --now postgresql
+# Snapshot the exact supported cluster unit before changing its boot/runtime state.
+# Do not start the PostgreSQL meta-unit: it can start unrelated installed clusters.
+PG_CLUSTER_ENABLED_BEFORE="$(systemctl is-enabled "$PG_CLUSTER_UNIT" 2>/dev/null || true)"
+PG_CLUSTER_ACTIVE_BEFORE="$(systemctl is-active "$PG_CLUSTER_UNIT" 2>/dev/null || true)"
+PG_CLUSTER_STATE_CAPTURED=1
+# Start/enable only the supported PostgreSQL 17 main cluster.
+systemctl enable --now "$PG_CLUSTER_UNIT"
 PG_PORT="$(pg_lsclusters 2>/dev/null | awk '$1 == "17" && $2 == "main" && $4 == "online" { print $3; exit }')"
 if [[ -z "$PG_PORT" ]]; then
   echo "❌ PostgreSQL 17 main cluster 未运行；请检查 pg_lsclusters 与 journalctl -u postgresql。" >&2
@@ -311,8 +343,15 @@ fi
 
 S5M_DATABASE_PASSWORD="$DB_PASSWORD"
 S5M_DATABASE_ADMIN_PASSWORD="$DB_ADMIN_PASSWORD"
-S5M_DATABASE_URL="postgresql://$DATABASE_USER:$DB_PASSWORD@127.0.0.1:$PG_PORT/$DATABASE_NAME?sslmode=disable"
-S5M_DATABASE_ADMIN_URL="postgresql://$DATABASE_ADMIN_USER:$DB_ADMIN_PASSWORD@127.0.0.1:$PG_PORT/postgres?sslmode=disable"
+urlencode_pg_uri_component() {
+  python3 -c 'import sys; from urllib.parse import quote; print(quote(sys.argv[1], safe=""))' "$1"
+}
+DATABASE_USER_URI="$(urlencode_pg_uri_component "$DATABASE_USER")"
+DATABASE_ADMIN_USER_URI="$(urlencode_pg_uri_component "$DATABASE_ADMIN_USER")"
+DB_PASSWORD_URI="$(urlencode_pg_uri_component "$DB_PASSWORD")"
+DB_ADMIN_PASSWORD_URI="$(urlencode_pg_uri_component "$DB_ADMIN_PASSWORD")"
+S5M_DATABASE_URL="postgresql://$DATABASE_USER_URI:$DB_PASSWORD_URI@127.0.0.1:$PG_PORT/$DATABASE_NAME?sslmode=disable"
+S5M_DATABASE_ADMIN_URL="postgresql://$DATABASE_ADMIN_USER_URI:$DB_ADMIN_PASSWORD_URI@127.0.0.1:$PG_PORT/postgres?sslmode=disable"
 export DATABASE_NAME DATABASE_USER DATABASE_ADMIN_USER DATABASE_EXISTED_BEFORE_INSTALL APP_ROLE_EXISTED_BEFORE_INSTALL ADMIN_ROLE_EXISTED_BEFORE_INSTALL ADMIN_HAS_APP_MEMBERSHIP
 export S5M_DATABASE_PASSWORD S5M_DATABASE_ADMIN_PASSWORD S5M_DATABASE_URL S5M_DATABASE_ADMIN_URL
 
