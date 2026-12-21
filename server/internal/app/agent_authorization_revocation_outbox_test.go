@@ -160,3 +160,44 @@ func TestNewRevocationLeaseTokenIsUUID(t *testing.T) {
 		t.Fatalf("lease token must be RFC 4122 version 4: %q", token)
 	}
 }
+
+
+func TestValidateAgentAuthorizationRevocationReceiptRejectsIncompleteTunAndSocketEvidence(t *testing.T) {
+	valid := testAgentAuthorizationRevocationReceipt(
+		"123e4567-e89b-42d3-a456-426614174002",
+		"123e4567-e89b-42d3-a456-426614174000",
+		"123e4567-e89b-42d3-a456-426614174001",
+		"agent-1", 3, 7,
+	)
+	cases := []struct {
+		name string
+		mutate func(*AgentAuthorizationRevocationReceipt)
+	}{
+		{"missing IPv4 route probe", func(r *AgentAuthorizationRevocationReceipt) { r.IsolationEvidence.Network.TunIPv4RoutesAbsent = false }},
+		{"missing IPv6 route probe", func(r *AgentAuthorizationRevocationReceipt) { r.IsolationEvidence.Network.TunIPv6RoutesAbsent = false }},
+		{"TUN enabled without device", func(r *AgentAuthorizationRevocationReceipt) { r.IsolationEvidence.Network.TunEnabled = true }},
+		{"TUN disabled with device", func(r *AgentAuthorizationRevocationReceipt) {
+			r.IsolationEvidence.Network.TunDevice = "Meta"
+		}},
+		{"invalid TUN device name", func(r *AgentAuthorizationRevocationReceipt) {
+			r.IsolationEvidence.Network.TunEnabled = true
+			r.IsolationEvidence.Network.TunDevice = "bad/device"
+		}},
+		{"nil listener port evidence", func(r *AgentAuthorizationRevocationReceipt) {
+			r.IsolationEvidence.Network.ListenerPorts = nil
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			receipt := valid
+			tc.mutate(&receipt)
+			canonical, err := json.Marshal(receipt.IsolationEvidence)
+			if err != nil { t.Fatal(err) }
+			digest := sha256.Sum256(canonical)
+			receipt.IsolationSHA256 = hex.EncodeToString(digest[:])
+			if err := validateAgentAuthorizationRevocationReceipt(receipt); err == nil {
+				t.Fatal("incomplete or inconsistent network evidence accepted")
+			}
+		})
+	}
+}
