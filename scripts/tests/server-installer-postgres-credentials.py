@@ -34,6 +34,7 @@ assert 'PG_CLUSTER_UNIT="postgresql@17-main"' in preflight
 assert 'systemctl enable --now "$PG_CLUSTER_UNIT"' in preflight
 assert 'systemctl enable --now postgresql' not in preflight, "preflight must not start unrelated PostgreSQL clusters"
 assert "s5m_restore_postgresql_cluster_state" in preflight
+assert preflight.index('PG_CLUSTER_ACTIVE_BEFORE=') < preflight.index('apt-get install -y -qq'), "PostgreSQL service state must be captured before apt can start/create clusters"
 assert "urlencode_pg_uri_component" in preflight
 assert "urllib.parse import quote" in preflight
 assert "def read_env_value()" in preflight
