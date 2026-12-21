@@ -110,8 +110,8 @@ func TestDeviceSubscriptionIsScopedRotatableAndRevoked(t *testing.T) {
 }
 
 func TestDeviceSubscriptionTokenDigestIsInternalSetting(t *testing.T) {
-	if !isInternalSettingKey("agent_subscription_token_hash_ws_node_01") {
-		t.Fatal("subscription token digest is exposed as a public setting")
+	if !isInternalSettingKey("agent_subscription_token_hash_ws_node_01") || !isInternalSettingKey("sub_token") {
+		t.Fatal("subscription credential digest or retired global token is exposed as a public setting")
 	}
 }
 
