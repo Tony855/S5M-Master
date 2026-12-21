@@ -532,6 +532,13 @@ type agentWSMessage struct {
 	ID                      string         `json:"id,omitempty"`
 	Status                  map[string]any `json:"status,omitempty"`
 	ConfigHash              string         `json:"config_sha256,omitempty"`
+	FailedApplyReceiptPending bool          `json:"failed_apply_receipt_pending,omitempty"`
+	FailedApplyGeneration   uint64          `json:"failed_apply_generation,omitempty"`
+	FailedApplyRequestID    string          `json:"failed_apply_request_id,omitempty"`
+	FailedApplyPolicySHA256 string          `json:"failed_apply_policy_sha256,omitempty"`
+	FailedApplyAppliedSHA256 string         `json:"failed_apply_applied_sha256,omitempty"`
+	FailedApplyRollbackState string         `json:"failed_apply_rollback_state,omitempty"`
+	FailedApplyMessage      string          `json:"failed_apply_message,omitempty"`
 	ConfigGeneration        uint64         `json:"config_generation,omitempty"`
 	ApplyState              string         `json:"apply_state,omitempty"`
 	AppliedSHA256           string         `json:"applied_sha256,omitempty"`
@@ -1094,7 +1101,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			switch msg.Type {
 			case "config.request":
-				err = a.sendAgentWSConfig(conn, machineCode, msg.ID, msg.ConfigHash)
+				err = a.sendAgentWSConfig(conn, machineCode, msg)
 			case "command.request":
 				err = a.sendAgentWSCommand(conn, machineCode, msg.ID)
 			case "command.ack":
@@ -1339,9 +1346,47 @@ func (a *App) createAgentApplySnapshot(ctx context.Context, machineCode, request
 // sendAgentWSConfig is read-only with respect to Apply transactions. It can
 // redeliver one exact pending snapshot or report the already-active generation;
 // only the administrator Apply action may allocate a new generation.
-func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, clientHash string) error {
+func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode string, msg agentWSMessage) error {
+	requestID, clientHash := msg.ID, msg.ConfigHash
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+
+	// An Agent that restarted before its Apply became Managed persists a
+	// fail-closed receipt locally. Reconcile that receipt before policy-review
+	// gates or ordinary config delivery can hide the unresolved generation.
+	if msg.FailedApplyReceiptPending {
+		if msg.FailedApplyRequestID != requestID || msg.FailedApplyGeneration == 0 {
+			return fmt.Errorf("Agent interrupted Apply receipt identity does not match config request")
+		}
+		message := sanitizeAgentWebSocketText(msg.FailedApplyMessage)
+		state, receiptErr := a.store.RecordInterruptedAgentApplyFailure(
+			ctx, machineCode, requestID, msg.FailedApplyGeneration,
+			msg.FailedApplyPolicySHA256, msg.FailedApplyAppliedSHA256,
+			msg.FailedApplyRollbackState, message,
+		)
+		if receiptErr != nil {
+			return fmt.Errorf("persist interrupted Agent Apply receipt: %w", receiptErr)
+		}
+		if state == "apply_failed" {
+			return writeAgentWSJSON(conn, machineCode, map[string]any{
+				"type": "config.failed", "id": requestID,
+				"config_generation": msg.FailedApplyGeneration,
+				"sha256": msg.FailedApplyPolicySHA256,
+				"applied_sha256": msg.FailedApplyAppliedSHA256,
+				"apply_state": "failed", "rollback_state": msg.FailedApplyRollbackState,
+				"message": message, "ok": false,
+			})
+		}
+		if state == "activation_failed" {
+			return writeAgentWSJSON(conn, machineCode, map[string]any{
+				"type": "config.activation_failed.acknowledged", "id": requestID,
+				"config_generation": msg.FailedApplyGeneration,
+				"sha256": msg.FailedApplyPolicySHA256, "ok": true,
+				"message": message,
+			})
+		}
+		return fmt.Errorf("unknown interrupted Agent Apply receipt state %q", state)
+	}
 
 	reviewReason, err := a.store.AgentPolicyReview(machineCode)
 	if err != nil {
@@ -1368,7 +1413,8 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 			if lookupErr != nil {
 				return lookupErr
 			}
-			if previous != nil && (previous.State == "acknowledged" || previous.State == "failed") {
+			if previous != nil && (previous.State == "failed" ||
+				(previous.State == "acknowledged" && previous.ActivationState != "failed")) {
 				response := map[string]any{
 					"type": "config.acknowledged", "id": requestID,
 					"config_generation": previous.Generation, "ok": true,
@@ -1397,7 +1443,8 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode, requestID, cl
 	if err != nil {
 		return err
 	}
-	if terminal != nil && (terminal.State == "acknowledged" || terminal.State == "failed") {
+	if terminal != nil && (terminal.State == "failed" ||
+		(terminal.State == "acknowledged" && terminal.ActivationState != "failed")) {
 		response := map[string]any{
 			"type": "config.acknowledged", "id": requestID,
 			"config_generation": terminal.Generation, "ok": true,
