@@ -1538,12 +1538,12 @@ func (s *Store) RecordInterruptedAgentApplyFailure(ctx context.Context, machineC
 		}
 		return "activation_failed", nil
 	case applyState == "failed":
-		if storedApplied == appliedHash && storedRollback == rollbackState && storedMessage == message {
-			if err := tx.Commit(); err != nil {
-				return "", err
-			}
-			return "apply_failed", nil
+		// Policy review or revocation may have terminalized this generation
+		// before the Agent's restart receipt arrived. Never reopen or overwrite it.
+		if err := tx.Commit(); err != nil {
+			return "", err
 		}
+		return "apply_failed", nil
 	case applyState == "acknowledged" && activationState == "failed":
 		if activationFailureMessage == message && activationFailureApplied == appliedHash {
 			if err := tx.Commit(); err != nil {
