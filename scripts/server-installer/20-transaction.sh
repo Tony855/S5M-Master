@@ -177,19 +177,33 @@ rollback_install() {
   if (( SERVER_STOPPED )); then
     if [[ -f "$BACKUP/s5m.dump" ]]; then
       ROLLBACK_DATABASE_NAME="${DATABASE_NAME}_rollback_${STAMP//-/}"
-    if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="CREATE DATABASE \"$ROLLBACK_DATABASE_NAME\" OWNER \"$DATABASE_USER\""; then
-      _record_rollback_error "创建 PostgreSQL 回滚隔离数据库"
-    elif ! PGPASSWORD="$DB_PASSWORD" pg_restore --exit-on-error --single-transaction --no-owner --no-privileges --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_USER" --dbname="$ROLLBACK_DATABASE_NAME" "$BACKUP/s5m.dump"; then
-      _record_rollback_error "将 PostgreSQL 备份恢复到隔离数据库"
-      PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="DROP DATABASE IF EXISTS \"$ROLLBACK_DATABASE_NAME\" WITH (FORCE)" || _record_rollback_error "清理失败的 PostgreSQL 回滚隔离数据库"
-    elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="DROP DATABASE IF EXISTS \"$DATABASE_NAME\" WITH (FORCE)"; then
-      _record_rollback_error "替换安装失败期间的 PostgreSQL 数据库"
-    elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$ROLLBACK_DATABASE_NAME\" RENAME TO \"$DATABASE_NAME\""; then
-      echo "⚠️ 恢复库切换失败，正在尝试将隔离恢复库补偿性恢复为原数据库名称。" >&2
-      if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$ROLLBACK_DATABASE_NAME\" RENAME TO \"$DATABASE_NAME\""; then
-        _record_rollback_error "切换回安装前 PostgreSQL 数据库及补偿恢复数据库名称"
+      ROLLBACK_OLD_DATABASE_NAME="${DATABASE_NAME}_failed_${STAMP//-/}_$$"
+      if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="CREATE DATABASE \"$ROLLBACK_DATABASE_NAME\" OWNER \"$DATABASE_USER\""; then
+        _record_rollback_error "创建 PostgreSQL 回滚隔离数据库"
+      elif ! PGPASSWORD="$DB_PASSWORD" pg_restore --exit-on-error --single-transaction --no-owner --no-privileges --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_USER" --dbname="$ROLLBACK_DATABASE_NAME" "$BACKUP/s5m.dump"; then
+        _record_rollback_error "将 PostgreSQL 备份恢复到隔离数据库"
+        PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="DROP DATABASE IF EXISTS \"$ROLLBACK_DATABASE_NAME\" WITH (FORCE)" || _record_rollback_error "清理失败的 PostgreSQL 回滚隔离数据库"
+      elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$DATABASE_NAME\" WITH ALLOW_CONNECTIONS false"; then
+        _record_rollback_error "禁止新连接以准备 PostgreSQL 数据库恢复切换"
+      elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DATABASE_NAME' AND pid <> pg_backend_pid()"; then
+        PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$DATABASE_NAME\" WITH ALLOW_CONNECTIONS true" || _record_rollback_error "恢复 PostgreSQL 原数据库连接状态"
+        _record_rollback_error "终止 PostgreSQL 原数据库活动连接"
+      elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$DATABASE_NAME\" RENAME TO \"$ROLLBACK_OLD_DATABASE_NAME\""; then
+        PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$DATABASE_NAME\" WITH ALLOW_CONNECTIONS true" || _record_rollback_error "恢复 PostgreSQL 原数据库连接状态"
+        _record_rollback_error "将安装失败后的 PostgreSQL 数据库移入隔离名称"
+      elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$ROLLBACK_DATABASE_NAME\" RENAME TO \"$DATABASE_NAME\""; then
+        echo "⚠️ 预安装快照切换失败，重试后仍失败时将恢复原数据库名称并保留隔离快照。" >&2
+        if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$ROLLBACK_DATABASE_NAME\" RENAME TO \"$DATABASE_NAME\""; then
+          if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$ROLLBACK_OLD_DATABASE_NAME\" RENAME TO \"$DATABASE_NAME\""; then
+            _record_rollback_error "预安装快照切换失败且原数据库名称补偿恢复失败；保留隔离数据库与 dump 供人工恢复"
+          else
+            PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$DATABASE_NAME\" WITH ALLOW_CONNECTIONS true" || _record_rollback_error "恢复 PostgreSQL 原数据库连接状态"
+            _record_rollback_error "预安装快照改名失败；已恢复原数据库名称，隔离快照与 dump 保留"
+          fi
+        fi
+      elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="DROP DATABASE \"$ROLLBACK_OLD_DATABASE_NAME\" WITH (FORCE)"; then
+        _record_rollback_error "清理替换后隔离保存的安装失败数据库"
       fi
-    fi
     fi
   elif [[ -f "$BACKUP/s5m.dump" ]]; then
     echo "⚠️ S5M-Server 未停止；跳过 PostgreSQL 数据库恢复，备份保留在：$BACKUP/s5m.dump" >&2
