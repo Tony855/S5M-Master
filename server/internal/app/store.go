@@ -1377,7 +1377,11 @@ func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string
 	if _,err:=tx.ExecContext(ctx,`
 		UPDATE agent_apply_transactions
 		SET apply_state=$4,applied_sha256=$5,
-		    rollback_state=$6,result_message=$7,updated_at=CURRENT_TIMESTAMP
+		    rollback_state=$6,result_message=$7,
+		    activation_state=CASE WHEN $4='failed' THEN 'failed' ELSE activation_state END,
+		    activation_failure_message=CASE WHEN $4='failed' THEN $7 ELSE activation_failure_message END,
+		    activation_failure_applied_sha256=CASE WHEN $4='failed' THEN $5 ELSE activation_failure_applied_sha256 END,
+		    updated_at=CURRENT_TIMESTAMP
 		WHERE agent_id=$1::uuid AND generation=$2 AND request_id=$3
 	`,agentID,generation,requestID,nextState,appliedHash,rollbackState,message);err!=nil{
 		return fmt.Errorf("持久化 Agent Apply ACK 失败: %w",err)
