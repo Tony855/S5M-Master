@@ -11,11 +11,15 @@ import (
 func TestLockedAgentRequiresFailureReceiptACKBeforeHigherGenerationRecovery(t *testing.T) {
 	digest := testRuntimeDigest('f')
 	state := agentRuntimeLifecycleState{
+		SchemaVersion: agentRuntimeStateSchemaVersion,
+		Capability: currentAgentRuntimeCapability(),
 		Mode: agentRuntimeLocked,
 		Generation: 7,
 		FailedApplyGeneration: 7,
 		FailedApplyRequestID: "failed-apply-7",
 		FailedApplyPolicySHA256: digest,
+		FailedApplyRollbackState: "not_attempted",
+		FailedApplyMessage: "Agent restarted before activation",
 		FailedApplyReceiptPending: true,
 	}
 	if err := writeAgentRuntimeLifecycleState(state); err != nil { t.Fatal(err) }
