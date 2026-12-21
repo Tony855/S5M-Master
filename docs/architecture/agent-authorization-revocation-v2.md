@@ -75,21 +75,26 @@ Agent verifies the authenticated sender, local identity, exact active Fence tupl
 
 Master marks the one-time authorization consumed only after an authenticated Agent acknowledgement for that exact authorization ID. Lost ACKs are replay-safe; they never cause a different Fence to be cleared.
 
-## 6. Data-plane isolation evidence
+## 6. Data-plane isolation evidence and platform scope
 
-Process absence alone is insufficient. Evidence must be runtime-capability aware and include successful checks for:
+Process absence alone is insufficient. Evidence is capability-aware: only probes supported by the selected runtime are required, and a required probe that cannot be executed or interpreted must fail closed.
 
-- Mihomo process identity (including command line);
-- owned listening sockets/ports and listeners bound to wildcard addresses;
-- TUN interfaces and associated routes;
-- DNS interception / redirect rules;
-- policy routing rules and routes;
-- nftables and iptables rules/chains affecting forwarding or redirection;
-- residual forwarding paths and service supervisor restart state.
+### Linux Docker Agent
 
-The supported Agent runtime is Mihomo-only, with a separate RouterOS target. A failed or uninspectable required Mihomo probe is not isolated. Evidence includes probe name, result, target platform, timestamp and bounded diagnostic code, but no secrets.
+The Linux Docker acceptance boundary has two distinct layers:
 
-The currently implemented protocol-v2 evidence proves that the Mihomo service and process have stopped, records the Agent-container network namespace scope, verifies absence of the configured Mihomo TUN interface and its IPv4/IPv6 routes, and checks that every listener port declared by the active Mihomo configuration is absent from the Agent namespace's TCP/UDP listening sockets. The configured port list is canonical (sorted, unique, bounded) and included in the evidence digest; an unavailable socket probe fails closed. This still does **not** prove DNS redirect/interception rules, policy-routing rules, nftables/iptables state, residual forwarding paths, or host-owned ingress resources. Mihomo `auto-redirect` remains rejected fail-closed because its firewall state is not yet inspected. This evidence subset does not satisfy the full Phase 3 isolation acceptance gate; additional Mihomo and host-owned network probes remain separate acceptance work.
+1. **Agent container namespace:** Mihomo process/service shutdown, configured listener sockets, and enabled TUN interface/routes.
+2. **Linux Docker host:** published-port exposure, host ingress, forwarding, DNS interception/redirect, policy routing, nftables/iptables state, residual forwarding paths, and persistence across service restart/reboot.
+
+The currently implemented protocol-v2 evidence proves only the first layer. It records the Agent-container network namespace scope, verifies absence of the configured Mihomo TUN interface and its IPv4/IPv6 routes, and checks that every listener port declared by the active Mihomo configuration is absent from the Agent namespace's TCP/UDP listening sockets. The configured port list is canonical (sorted, unique, bounded) and included in the evidence digest; an unavailable socket probe fails closed.
+
+The second, Linux-host layer is **not currently implemented by the deployment scripts or an in-repository Host ingress controller**. The existing receipt therefore does not prove Linux host firewall state, Docker host port publication restrictions, DNS interception, policy routing, nftables/iptables rules, residual host forwarding, or persistent host firewall service state. Linux Docker Agent does not yet satisfy complete host-network isolation or the full Phase 3 isolation acceptance gate. Mihomo `auto-redirect` remains rejected fail-closed when its firewall ownership cannot be inspected.
+
+### RouterOS Agent
+
+RouterOS is a separate runtime target and is **excluded from the Linux Docker host-isolation layer**. Do not require Linux Docker host ingress, Linux nftables/iptables, Linux host firewall timers, or Linux physical-capture/HMAC evidence for RouterOS.
+
+RouterOS revocation acceptance remains responsible for the RouterOS-supported Agent/Mihomo process lifecycle and configured listener shutdown, plus only the network capabilities actually enabled and supported by the RouterOS target. The RouterOS target currently disables Mihomo TUN through its runtime configuration normalization; Linux TUN interface/route and host-firewall probes must not be imposed on RouterOS when that capability is disabled. This exclusion does not bypass the shared authorization Fence, event identity, durable state, receipt integrity, or fail-closed behavior for required RouterOS probes.
 
 ## 7. Lease, retry and replay rules
 
@@ -113,7 +118,7 @@ Run against exact paired Master and Agent commit SHAs and PostgreSQL 17:
 5. Apply/Revoke races in both commit orders under concurrency pressure;
 6. stale Apply rejection and exact one-time Fence-clear authorization;
 7. clear authorization replay, expiry, tuple mismatch and crash injection at every durable-write boundary;
-8. process, listener, TUN, DNS, policy-route and firewall isolation on Mihomo and RouterOS;
+8. **Linux Docker:** Agent namespace probes plus host published-port, firewall, forwarding, DNS/policy-route and persistence isolation; **RouterOS:** RouterOS-supported process/listener lifecycle and enabled-capability probes only, with no Linux Host ingress acceptance requirement;
 9. PostgreSQL 17 interrupted migration retry and documented forward-recovery/backup-restore path;
 10. mixed-version compatibility fixtures and explicit fail-closed behavior for unsupported protocol versions.
 
