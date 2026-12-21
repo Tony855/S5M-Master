@@ -1391,6 +1391,9 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode string, msg ag
 			return fmt.Errorf("Agent interrupted Apply receipt identity does not match config request")
 		}
 		message := sanitizeAgentWebSocketText(msg.FailedApplyMessage)
+		if message == "" {
+			message = "Agent restarted before Managed activation; runtime remains Locked"
+		}
 		state, receiptErr := a.store.RecordInterruptedAgentApplyFailure(
 			ctx, machineCode, requestID, msg.FailedApplyGeneration,
 			msg.FailedApplyPolicySHA256, msg.FailedApplyAppliedSHA256,
