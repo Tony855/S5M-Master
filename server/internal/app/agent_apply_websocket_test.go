@@ -652,3 +652,67 @@ func TestAgentWebSocketKeepsBootstrapUntilInitialPolicyIsSaved(t *testing.T) {
 	stored,err:=app.store.GetNodeConfig(machineCode);if err!=nil{t.Fatal(err)}
 	if stored!=nil{t.Fatalf("WebSocket config request must not auto-create managed YAML: %+v",stored)}
 }
+
+
+// TestPolicyMutationFenceSerializesSharedWritesAndApplySnapshots verifies that
+// shared policy writes and explicit Apply cannot cross the review-gate boundary.
+func TestPolicyMutationFenceSerializesSharedWritesAndApplySnapshots(t *testing.T) {
+	app, machineCode, _ := websocketTestApp(t)
+	app.policyMutationMu.Lock()
+	unlocked := false
+	defer func() {
+		if !unlocked {
+			app.policyMutationMu.Unlock()
+		}
+	}()
+
+	writeDone := make(chan struct{})
+	go func() {
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/settings", strings.NewReader(`{"policy_fence_test_value":"written"}`))
+		rec := httptest.NewRecorder()
+		app.handleUpdateSettings(rec, req)
+		close(writeDone)
+	}()
+	select {
+	case <-writeDone:
+		t.Fatal("shared settings mutation passed while the policy fence was held")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	settings, err := app.store.GetSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := settings["policy_fence_test_value"]; exists {
+		t.Fatal("shared settings were persisted before the policy fence was released")
+	}
+
+	app.policyMutationMu.Unlock()
+	unlocked = true
+	select {
+	case <-writeDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("shared settings mutation did not resume after the policy fence was released")
+	}
+
+	snapshotDone := make(chan error, 1)
+	app.policyMutationMu.Lock()
+	go func() {
+		_, err := app.createAgentApplySnapshot(context.Background(), machineCode, "policy-fence-apply")
+		snapshotDone <- err
+	}()
+	select {
+	case err := <-snapshotDone:
+		t.Fatalf("Apply snapshot crossed the policy fence while it was held: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	app.policyMutationMu.Unlock()
+	select {
+	case err := <-snapshotDone:
+		if err != nil {
+			t.Fatalf("Apply snapshot failed after policy fence release: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Apply snapshot did not resume after the policy fence was released")
+	}
+}
