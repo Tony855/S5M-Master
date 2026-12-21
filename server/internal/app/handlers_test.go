@@ -1663,6 +1663,9 @@ func TestGetNodeConfigReturnsInitialCandidateWithoutPersistingApproval(t *testin
 
 func TestSaveNodeConfigExplicitApprovalClearsPolicyReviewGate(t *testing.T) {
 	app,machineCode,_:=websocketTestApp(t)
+	ctx:=context.Background()
+	stale,err:=app.store.PrepareAgentApplySnapshot(ctx,machineCode,"explicit-node-save-stale-apply","mixed-port: 7890\\n")
+	if err!=nil{t.Fatal(err)}
 	if err:=app.store.SetAgentPolicyReview(machineCode,"proxy authorization changed");err!=nil{t.Fatal(err)}
 	yamlText:="mixed-port: 7890\nsecret: approved-secret\nmode: rule\ntun:\n  enable: false\ndns:\n  enable: true\n"
 	body,err:=json.Marshal(map[string]string{"config_yaml":yamlText});if err!=nil{t.Fatal(err)}
@@ -1675,4 +1678,10 @@ func TestSaveNodeConfigExplicitApprovalClearsPolicyReviewGate(t *testing.T) {
 	if err!=nil||reason!=""{t.Fatalf("explicit save did not clear review gate: reason=%q err=%v",reason,err)}
 	stored,err:=app.store.GetNodeConfig(machineCode)
 	if err!=nil||stored==nil||!strings.Contains(stored.YAML,"approved-secret"){t.Fatalf("explicitly approved YAML not stored: %+v err=%v",stored,err)}
+	terminal,err:=app.store.AgentApplyTransactionByRequestID(ctx,machineCode,stale.RequestID)
+	if err!=nil{t.Fatal(err)}
+	if terminal==nil||terminal.State!="failed"||terminal.ActivationState!="failed"{t.Fatalf("explicit node save did not invalidate stale Apply: %+v",terminal)}
+	pending,err:=app.store.PendingAgentApplySnapshot(ctx,machineCode)
+	if err!=nil{t.Fatal(err)}
+	if pending!=nil{t.Fatalf("stale Apply remains deliverable after explicit node save: %+v",pending)}
 }
