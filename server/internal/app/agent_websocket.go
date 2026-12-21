@@ -91,11 +91,20 @@ var browserEventsUpgrader = websocket.Upgrader{
 }
 
 
+type browserEventClientContextKey struct{}
+
 func (a *App) revokeBrowserEventSessions(username string) {
+	a.revokeBrowserEventSessionsExcept(username, nil)
+}
+
+// Password changes initiated over the browser WebSocket keep only the initiating
+// connection alive long enough to deliver its correlated success response. The
+// caller closes that connection immediately after the response is written.
+func (a *App) revokeBrowserEventSessionsExcept(username string, except *browserEventClient) {
 	a.browserWSMu.Lock()
 	clients := make([]*browserEventClient, 0, len(a.browserWSClients))
 	for client := range a.browserWSClients {
-		if client.username == username {
+		if client.username == username && client != except {
 			clients = append(clients, client)
 		}
 	}
@@ -240,8 +249,19 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			body, _ := json.Marshal(map[string]string{"old": message.PasswordOld, "new": message.PasswordNew})
 			req := httptest.NewRequest(http.MethodPut, "/api/v1/auth/password", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
-			req = req.WithContext(context.WithValue(req.Context(), userKey, u))
+			ctx := context.WithValue(req.Context(), userKey, u)
+			ctx = context.WithValue(ctx, browserEventClientContextKey{}, client)
+			req = req.WithContext(ctx)
 			a.runBrowserHTTPHandler(client, message.RequestID, a.handlePassword, req)
+			// Deliver the password-change result before closing the initiating
+			// WebSocket. Its old JWT is already invalid and the browser logs out.
+			client.mu.Lock()
+			_ = client.conn.WriteControl(websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "session revoked"),
+				time.Now().Add(time.Second))
+			_ = client.conn.Close()
+			client.mu.Unlock()
+			return
 		case "settings.get":
 			a.runBrowserHTTPHandler(client, message.RequestID, a.handleGetSettings, httptest.NewRequest(http.MethodGet, "/api/v1/settings", nil))
 		case "mihomo.template.get":
