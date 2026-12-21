@@ -50,6 +50,62 @@ if [[ -e "$ENV_FILE" && ( ! -f "$ENV_FILE" || ! -r "$ENV_FILE" ) ]]; then
   exit 1
 fi
 
+# Read values using the same quote/backslash rules used by systemd EnvironmentFile.
+# This preserves legacy passwords containing spaces, quotes, ampersands or backslashes.
+read_env_value() {
+  local key="$1"
+  python3 - "$ENV_FILE" "$key" <<'PY'
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+key = sys.argv[2]
+if not path.exists():
+    raise SystemExit(0)
+
+def parse_value(raw):
+    raw = raw.lstrip()
+    if raw.startswith('"'):
+        out = []
+        escaped = False
+        for char in raw[1:]:
+            if escaped:
+                out.append({"n": "\\n", "r": "\\r", "t": "\\t"}.get(char, char))
+                escaped = False
+            elif char == "\\\\":
+                escaped = True
+            elif char == '"':
+                return "".join(out)
+            else:
+                out.append(char)
+        raise SystemExit("unterminated double-quoted EnvironmentFile value")
+    if raw.startswith("'"):
+        end = raw.find("'", 1)
+        if end < 0:
+            raise SystemExit("unterminated single-quoted EnvironmentFile value")
+        return raw[1:end]
+    out = []
+    escaped = False
+    for char in raw:
+        if escaped:
+            out.append(char)
+            escaped = False
+        elif char == "\\\\":
+            escaped = True
+        else:
+            out.append(char)
+    if escaped:
+        raise SystemExit("trailing backslash in EnvironmentFile value")
+    return "".join(out).rstrip()
+
+result = ""
+for line in path.read_text(encoding="utf-8").splitlines():
+    if line.startswith(key + "="):
+        result = parse_value(line.split("=", 1)[1])
+sys.stdout.write(result)
+PY
+}
+
 # Keep preflight scratch and a precise snapshot before changing PGDG-owned files.
 INSTALL_TMP_DIR="$(mktemp -d /tmp/s5m-server-install.XXXXXX)"
 PGDG_KEYRING_DIR="/usr/share/postgresql-common/pgdg"
@@ -302,8 +358,8 @@ if [[ -e "$ENV_FILE" || -L "$ENV_FILE" ]]; then
     echo "❌ 数据库环境文件存在但不是可读取的普通文件：$ENV_FILE" >&2
     exit 1
   fi
-  DB_PASSWORD="$(sed -n 's/^S5M_DATABASE_PASSWORD=//p' "$ENV_FILE" | tail -n1)"
-  DB_ADMIN_PASSWORD="$(sed -n 's/^S5M_DATABASE_ADMIN_PASSWORD=//p' "$ENV_FILE" | tail -n1)"
+  DB_PASSWORD="$(read_env_value S5M_DATABASE_PASSWORD)"
+  DB_ADMIN_PASSWORD="$(read_env_value S5M_DATABASE_ADMIN_PASSWORD)"
 fi
 DB_PASSWORD="${DB_PASSWORD:-$(openssl rand -hex 32)}"
 DB_ADMIN_PASSWORD="${DB_ADMIN_PASSWORD:-$(openssl rand -hex 32)}"
@@ -362,7 +418,7 @@ if [[ -n "$S5M_DOMAIN" ]]; then
   PORT_TO_USE=8080
 elif [[ -r "$ENV_FILE" ]]; then
   # 无域名但已有 env：沿用原 S5M_ADDR 端口
-  EXISTING_ADDR="$(sed -n 's/^S5M_ADDR=//p' "$ENV_FILE" | tail -n1)"
+  EXISTING_ADDR="$(read_env_value S5M_ADDR)"
   if [[ "$EXISTING_ADDR" =~ :([0-9]+)$ ]]; then PORT_TO_USE="${BASH_REMATCH[1]}"; fi
 fi
 if [[ -z "$PORT_TO_USE" ]]; then
