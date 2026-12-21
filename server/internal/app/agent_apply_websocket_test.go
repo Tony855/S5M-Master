@@ -722,7 +722,7 @@ func TestPolicyMutationFenceSerializesSharedWritesAndApplySnapshots(t *testing.T
 // invalidated the snapshot.
 func TestAgentConfigDeliveryWaitsForPolicyFence(t *testing.T) {
 	app, machineCode, token := websocketTestApp(t)
-	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\\n"); err != nil {
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\n"); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, err := app.createAgentApplySnapshot(context.Background(), machineCode, "fenced-pending-apply")
@@ -768,7 +768,7 @@ func TestAgentConfigDeliveryWaitsForPolicyFence(t *testing.T) {
 
 	// Model the node-config replacement while the fence is held. It must
 	// terminalize the old snapshot before the blocked delivery can proceed.
-	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7891\\n"); err != nil {
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7891\n"); err != nil {
 		app.policyMutationMu.Unlock()
 		t.Fatal(err)
 	}
