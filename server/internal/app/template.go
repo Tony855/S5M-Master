@@ -665,6 +665,9 @@ func (a *App) handleGetNodeTemplateStatus(w http.ResponseWriter, r *http.Request
 }
 
 func (a *App) handleApplyMihomoTemplate(w http.ResponseWriter, r *http.Request) {
+	// Serialize node policy replacement with explicit Apply snapshot creation.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	// Serialize template lifecycle mutations to prevent publish/delete/apply/rollback races.
 	a.configPublishMu.Lock()
 	defer a.configPublishMu.Unlock()
@@ -784,6 +787,9 @@ func (a *App) handleApplyMihomoTemplate(w http.ResponseWriter, r *http.Request) 
 var _ = json.Valid
 
 func (a *App) handleRollbackNodeTemplate(w http.ResponseWriter, r *http.Request) {
+	// Serialize node policy replacement with explicit Apply snapshot creation.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	// Serialize template lifecycle mutations to prevent publish/delete/apply/rollback races.
 	a.configPublishMu.Lock()
 	defer a.configPublishMu.Unlock()

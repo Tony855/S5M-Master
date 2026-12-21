@@ -36,6 +36,9 @@ type App struct {
 	browserTicketMu    sync.Mutex
 	browserTickets     map[string]browserWSTicket
 	configPublishMu    sync.Mutex
+	// policyMutationMu fences shared policy-input writes and node policy saves
+	// against administrator Apply snapshot creation.
+	policyMutationMu sync.Mutex
 }
 
 func New(cfg Config) (*App, error) {

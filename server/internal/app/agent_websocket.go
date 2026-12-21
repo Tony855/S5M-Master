@@ -1384,6 +1384,10 @@ func (a *App) buildAgentApplyYAML(machineCode string) (string, string, error) {
 // path. The authorization revision is checked again under the identity lock in
 // PostgreSQL to close the candidate-generation/revocation race.
 func (a *App) createAgentApplySnapshot(ctx context.Context, machineCode, requestID string) (*AgentApplySnapshot, error) {
+	// Shared policy inputs and approved node YAML must remain stable from
+	// review-gate validation through immutable snapshot persistence.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	revision, err := a.store.AgentAuthorizationRevision(ctx, machineCode)
 	if err != nil {
 		return nil, err

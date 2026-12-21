@@ -240,6 +240,9 @@ func (a *App) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	// Serialize policy-input changes with Apply snapshot creation.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	var in map[string]string
 	if err := decode(r, &in); err != nil || in == nil {
 		writeErr(w, http.StatusBadRequest, "参数错误")
@@ -265,6 +268,10 @@ func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	
+	if err := a.markAuthorizedNodeConfigsPending(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "设置变更前无法建立 Agent 策略复核门禁: "+err.Error())
+		return
+	}
 	if err := a.store.UpdateSettings(in); err != nil {
 		writeErr(w, http.StatusInternalServerError, "设置保存失败")
 		return
@@ -363,10 +370,14 @@ func (a *App) handleGetMachineProxyMode(w http.ResponseWriter, r *http.Request) 
 }
 
 func (a *App) handleSetMachineProxyMode(w http.ResponseWriter, r *http.Request) {
+	// Serialize policy-input changes with Apply snapshot creation.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	code := strings.TrimSpace(r.PathValue("code"))
 	if code == "" || code == "__GLOBAL__" { writeErr(w, http.StatusBadRequest, "机器码无效"); return }
 	var in struct { RoutingMode string `json:"routing_mode"` }
 	if err := decode(r, &in); err != nil { writeErr(w, http.StatusBadRequest, "参数错误"); return }
+	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "模式变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
 	if err := a.store.SetMachineProxyMode(code, in.RoutingMode); err != nil { writeErr(w, http.StatusBadRequest, err.Error()); return }
 	if err := a.syncAuthorizedNodeConfigs(); err != nil { writeErr(w, http.StatusInternalServerError, "机器模式已保存，但策略复核标记失败: "+err.Error()); return }
 	writeJSON(w, http.StatusOK, map[string]string{"machine_code": code, "routing_mode": strings.ToLower(strings.TrimSpace(in.RoutingMode)), "message": "机器代理模式已保存；受影响策略需要管理员复核"})
@@ -410,6 +421,9 @@ func (a *App) validateProxy(p *Proxy) string {
 }
 
 func (a *App) handleCreateProxy(w http.ResponseWriter, r *http.Request) {
+	// Serialize policy-input changes with Apply snapshot creation.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	var p Proxy
 	if err := decode(r, &p); err != nil {
 		writeErr(w, 400, "参数错误")
@@ -422,6 +436,7 @@ func (a *App) handleCreateProxy(w http.ResponseWriter, r *http.Request) {
 	if p.Extra == nil {
 		p.Extra = map[string]any{}
 	}
+	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
 	if err := a.store.CreateProxy(&p); err != nil {
 		writeErr(w, 409, err.Error())
 		return
@@ -434,6 +449,9 @@ func (a *App) handleCreateProxy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
+	// Serialize policy-input changes with Apply snapshot creation.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	rawID := strings.TrimSpace(r.PathValue("id"))
 	id, err := strconv.ParseInt(rawID, 10, 64)
 	if err != nil || id <= 0 {
@@ -453,6 +471,7 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 	if p.Extra == nil {
 		p.Extra = map[string]any{}
 	}
+	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
 	if err := a.store.UpdateProxy(&p); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, "代理不存在")
@@ -469,6 +488,9 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleDeleteProxy(w http.ResponseWriter, r *http.Request) {
+	// Serialize policy-input changes with Apply snapshot creation.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	rawID := strings.TrimSpace(r.PathValue("id"))
 	id, err := strconv.ParseInt(rawID, 10, 64)
 	if err != nil || id <= 0 {
@@ -476,6 +498,7 @@ func (a *App) handleDeleteProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
 	if err := a.store.DeleteProxy(id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, "代理不存在")
@@ -493,15 +516,22 @@ func (a *App) handleDeleteProxy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleBulkDeleteProxies(w http.ResponseWriter, r *http.Request) {
+	// Serialize policy-input changes with Apply snapshot creation.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	var in struct { IDs []int64 `json:"ids"` }
 	if err := decode(r, &in); err != nil { writeErr(w, http.StatusBadRequest, "参数错误"); return }
 	if len(in.IDs) == 0 || len(in.IDs) > 500 { writeErr(w, http.StatusBadRequest, "请选择 1-500 个代理"); return }
+	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
 	if err := a.store.DeleteProxies(in.IDs); err != nil { writeErr(w, http.StatusBadRequest, "批量删除失败: "+err.Error()); return }
 	if err := a.syncAuthorizedNodeConfigs(); err != nil { writeErr(w, http.StatusInternalServerError, "代理已批量删除，但策略复核标记失败: "+err.Error()); return }
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": len(in.IDs), "message": "批量删除成功"})
 }
 
 func (a *App) handleBulkBindProxies(w http.ResponseWriter, r *http.Request) {
+	// Serialize policy-input changes with Apply snapshot creation.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	var in struct {
 		IDs []int64 `json:"ids"`
 		MachineCode string `json:"machine_code"`
@@ -519,6 +549,7 @@ func (a *App) handleBulkBindProxies(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "所选实例尚未授权，不能关联代理")
 		return
 	}
+	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
 	if err := a.store.BindProxiesToMachine(in.IDs, in.MachineCode); err != nil { writeErr(w, http.StatusBadRequest, "批量关联失败: "+err.Error()); return }
 	if err := a.syncAuthorizedNodeConfigs(); err != nil { writeErr(w, http.StatusInternalServerError, "代理已关联，但策略复核标记失败: "+err.Error()); return }
 	writeJSON(w, http.StatusOK, map[string]any{"updated": len(in.IDs), "machine_code": in.MachineCode, "message": "批量关联成功"})
@@ -1217,6 +1248,9 @@ func filterDuplicateProxyImports(existing []Proxy, incoming []*Proxy) (unique []
 }
 
 func (a *App) handleImportProxies(w http.ResponseWriter, r *http.Request) {
+	// Serialize policy-input changes with Apply snapshot creation.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	var in struct {
 		Content string `json:"content"`
 		MachineCode string `json:"machine_code"`
@@ -1253,6 +1287,12 @@ func (a *App) handleImportProxies(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	proxies, skippedCount := filterDuplicateProxyImports(existing, proxies)
+	if len(proxies) > 0 {
+		if err := a.markAuthorizedNodeConfigsPending(); err != nil {
+			writeErr(w, http.StatusInternalServerError, "导入前无法建立 Agent 策略复核门禁: "+err.Error())
+			return
+		}
+	}
 	for _, p := range proxies {
 		if err := a.store.CreateProxy(p); err != nil {
 			p.Name = p.Name + "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
@@ -2116,6 +2156,9 @@ func (a *App) handleGetNodeConfig(w http.ResponseWriter, r *http.Request) {
 
 
 func (a *App) handleSaveNodeConfig(w http.ResponseWriter, r *http.Request) {
+	// Serialize policy-input changes with Apply snapshot creation.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	code := strings.TrimSpace(r.PathValue("code"))
 	if code == "" {
 		writeErr(w, 400, "机器码不能为空")
@@ -2189,6 +2232,9 @@ func (a *App) handleSaveNodeConfig(w http.ResponseWriter, r *http.Request) {
 // handleRetryNodeConfigSync recomputes candidates and marks changed approved
 // Agent policies for administrator review without changing the active YAML.
 func (a *App) handleRetryNodeConfigSync(w http.ResponseWriter, _ *http.Request) {
+	// Serialize policy-input changes with Apply snapshot creation.
+	a.policyMutationMu.Lock()
+	defer a.policyMutationMu.Unlock()
 	if err := a.syncAuthorizedNodeConfigs(); err != nil {
 		writeErr(w, http.StatusInternalServerError, "节点策略复核标记失败: "+err.Error())
 		return
