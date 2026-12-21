@@ -567,3 +567,76 @@ func TestPostgresApplySnapshotDoesNotRacePastRevocationClearAck(t *testing.T) {
 		t.Fatalf("unexpected Apply generation after ACK: previous=%d next=%d", snapshot.Generation, next.Generation)
 	}
 }
+
+
+func TestPostgresAuthorizationRevocationLeaseReleaseBackoffAndStaleToken(t *testing.T) {
+	store := openIsolatedRevocationTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	const machine = "lease-release-backoff-agent"
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + machine: "runtime-test-token"}); err != nil {
+		t.Fatal(err)
+	}
+	agentID, err := store.EnsureAgentIdentity(ctx, machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var eventID string
+	if err := store.db.QueryRowContext(ctx, `
+		INSERT INTO agent_authorization_revocation_outbox
+			(agent_id, machine_code, event_type, revoke_epoch, authorization_revision, revoked_proxy_ids)
+		VALUES(?::uuid, ?, 'authorization_revoked', 1, 2, '[11]'::jsonb)
+		RETURNING event_id::text
+	`, agentID, machine).Scan(&eventID); err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := store.ClaimAgentAuthorizationRevocations(ctx, machine, 1, 30*time.Second)
+	if err != nil || len(first) != 1 || first[0].EventID != eventID {
+		t.Fatalf("claim first lease: events=%+v err=%v", first, err)
+	}
+	if err := store.ReleaseAgentAuthorizationRevocationLease(ctx, eventID, first[0].LeaseToken); err != nil {
+		t.Fatalf("release current lease: %v", err)
+	}
+
+	var tokenCleared, expiryCleared bool
+	var backoffSeconds float64
+	if err := store.db.QueryRowContext(ctx, `
+		SELECT lease_token IS NULL,
+		       lease_expires_at IS NULL,
+		       EXTRACT(EPOCH FROM (next_attempt_at - CURRENT_TIMESTAMP))
+		  FROM agent_authorization_revocation_outbox
+		 WHERE event_id = ?::uuid
+	`, eventID).Scan(&tokenCleared, &expiryCleared, &backoffSeconds); err != nil {
+		t.Fatal(err)
+	}
+	if !tokenCleared || !expiryCleared || backoffSeconds < 1.5 || backoffSeconds > 2.5 {
+		t.Fatalf("release did not clear lease and schedule first exponential backoff: tokenCleared=%v expiryCleared=%v backoff=%.3fs",
+			tokenCleared, expiryCleared, backoffSeconds)
+	}
+	if err := store.ReleaseAgentAuthorizationRevocationLease(ctx, eventID, first[0].LeaseToken); err == nil {
+		t.Fatal("released lease token was accepted a second time")
+	}
+	if due, err := store.ClaimAgentAuthorizationRevocations(ctx, machine, 1, 30*time.Second); err != nil || len(due) != 0 {
+		t.Fatalf("released event bypassed retry backoff: events=%+v err=%v", due, err)
+	}
+
+	if _, err := store.db.ExecContext(ctx, `
+		UPDATE agent_authorization_revocation_outbox
+		   SET next_attempt_at = CURRENT_TIMESTAMP - INTERVAL '1 second'
+		 WHERE event_id = ?::uuid
+	`, eventID); err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.ClaimAgentAuthorizationRevocations(ctx, machine, 1, 30*time.Second)
+	if err != nil || len(second) != 1 || second[0].LeaseToken == first[0].LeaseToken || second[0].DeliveryAttempts != 2 {
+		t.Fatalf("reclaim after backoff: events=%+v err=%v", second, err)
+	}
+	if err := store.ReleaseAgentAuthorizationRevocationLease(ctx, eventID, first[0].LeaseToken); err == nil {
+		t.Fatal("stale lease token released a newer lease")
+	}
+	if err := store.ReleaseAgentAuthorizationRevocationLease(ctx, eventID, second[0].LeaseToken); err != nil {
+		t.Fatalf("current replacement lease could not be released: %v", err)
+	}
+}
