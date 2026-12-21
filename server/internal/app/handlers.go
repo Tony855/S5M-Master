@@ -662,40 +662,6 @@ func (a *App) handleGetLogs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]string{"logs": strings.Join(result, "\n")})
 }
 
-func (a *App) handleSubscribe(w http.ResponseWriter, r *http.Request) {
-	s, err := a.store.GetSettings()
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "读取订阅设置失败")
-		return
-	}
-	if s["sub_token"] == "" || r.URL.Query().Get("token") != s["sub_token"] {
-		writeErr(w, 403, "无效 token")
-		return
-	}
-	proxies, err := a.store.ListProxies()
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "读取订阅代理失败")
-		return
-	}
-	var outs []proxyOut
-	for _, p := range proxies {
-		if !p.Enabled || p.Mode == "direct" || p.Mode == "reject" {
-			continue
-		}
-		ex := map[string]any{}
-		for k, v := range p.Extra {
-			switch k {
-			case "name", "type", "server", "port":
-				continue
-			}
-			ex[k] = v
-		}
-		outs = append(outs, proxyOut{Name: p.Name, Type: p.Type, Server: p.Server, Port: p.Port, Extra: ex})
-	}
-	b, _ := yaml.Marshal(map[string]any{"proxies": outs, "rules": []string{"MATCH,DIRECT"}})
-	w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
-	w.Write(b)
-}
 
 func decodeProxyBase64(value string) ([]byte, error) {
 	value = strings.TrimSpace(value)
