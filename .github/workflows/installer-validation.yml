@@ -20,6 +20,7 @@ on:
       - "scripts/tests/server-source-release-contract.py"
       - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
       - "scripts/tests/agent-upgrade-doc-safety.sh"
+      - "scripts/tests/agent-web-bind-contract.py"
       - "scripts/install.sh"
       - "scripts/install-server.sh"
       - "scripts/server-installer/**"
@@ -68,6 +69,7 @@ on:
       - "scripts/tests/s5m-agent-image-workflow-contract.py"
       - "scripts/tests/server-source-release-contract.py"
       - "scripts/tests/agent-upgrade-doc-safety.sh"
+      - "scripts/tests/agent-web-bind-contract.py"
       - "scripts/install.sh"
       - "scripts/install-server.sh"
       - "scripts/server-installer/**"
@@ -323,6 +325,9 @@ jobs:
 
       - name: Verify Agent canonical deployment ownership and compatibility wrappers
         run: bash scripts/tests/agent-upgrade-doc-safety.sh
+
+      - name: Verify Agent Web bind and saved port mapping contract
+        run: python3 scripts/tests/agent-web-bind-contract.py
 
       - name: Test Mihomo release resolver and verified downloader
         run: python3 -m unittest discover -s scripts/tests -p 'test_mihomo_release.py'
