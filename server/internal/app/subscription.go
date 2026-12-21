@@ -83,7 +83,7 @@ func (s *Store) AgentSubscriptionProxyIDs(ctx context.Context, machineCode, toke
 	if strings.TrimSpace(credential) == "" {
 		return nil, fmt.Errorf("订阅凭据无效")
 	}
-	if err := tx.QueryRow(`SELECT value FROM settings WHERE key = 'agent_token' FOR SHARE`).Scan(&globalToken); err != nil && err.Error() != "sql: no rows in result set" {
+	if err := tx.QueryRow(`SELECT value FROM settings WHERE key = 'agent_token' FOR SHARE`).Scan(&globalToken); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("读取 Agent 全局凭据失败: %w", err)
 	}
 	if credential == globalToken {
@@ -173,7 +173,7 @@ func (a *App) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sum := sha256.Sum256([]byte(token))
-	ctx, cancel := context.WithTimeout(r.Context(), 10_000_000_000)
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	proxyIDs, err := a.store.AgentSubscriptionProxyIDs(ctx, parts[1], hex.EncodeToString(sum[:]))
 	if err != nil {
