@@ -984,8 +984,20 @@ func (s *Store) GetNodeConfig(machineCode string) (*NodeConfig, error) {
 }
 
 func (s *Store) SaveNodeConfig(machineCode, yamlText string) error {
-	_, err := s.db.Exec(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?) ON CONFLICT(machine_code) DO UPDATE SET yaml_text=excluded.yaml_text, updated_at=excluded.updated_at`, machineCode, yamlText, time.Now().Format(time.RFC3339))
-	return err
+	tx, err := s.db.Beginx()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// An explicit node-config save supersedes every unresolved immutable
+	// Apply snapshot. Keep invalidation and YAML replacement atomic.
+	if err := invalidatePendingAgentApplyTx(tx, machineCode); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?) ON CONFLICT(machine_code) DO UPDATE SET yaml_text=excluded.yaml_text, updated_at=excluded.updated_at`, machineCode, yamlText, time.Now().Format(time.RFC3339)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // SaveNodeConfigIfUnchanged performs an optimistic write. It updates an existing
