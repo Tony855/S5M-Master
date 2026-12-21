@@ -181,6 +181,86 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 }
 
 
+func TestAgentWebSocketReconcilesRestartAfterDurableApplyACKBeforeActivation(t *testing.T) {
+	app, machineCode, token := websocketTestApp(t)
+	ctx := context.Background()
+	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "restart-after-ack-request", "mixed-port: 7890\n")
+	if err != nil { t.Fatal(err) }
+	if err := app.store.AckAgentApply(ctx, machineCode, snapshot.RequestID, snapshot.Generation,
+		"applied", snapshot.SHA256, "none", "applied before restart"); err != nil {
+		t.Fatal(err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil { t.Fatal(err) }
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
+		t.Fatalf("read welcome: %#v err=%v", welcome, err)
+	}
+	failureMessage := "Agent restarted before Managed activation; runtime remains Locked"
+	if err := conn.WriteJSON(map[string]any{
+		"type": "config.request", "id": snapshot.RequestID, "config_sha256": "",
+		"failed_apply_receipt_pending": true,
+		"failed_apply_generation": snapshot.Generation,
+		"failed_apply_request_id": snapshot.RequestID,
+		"failed_apply_policy_sha256": snapshot.SHA256,
+		"failed_apply_applied_sha256": snapshot.SHA256,
+		"failed_apply_rollback_state": "not_attempted",
+		"failed_apply_message": failureMessage,
+	}); err != nil { t.Fatal(err) }
+	var ack map[string]any
+	if err := conn.ReadJSON(&ack); err != nil { t.Fatal(err) }
+	if ack["type"] != "config.activation_failed.acknowledged" ||
+		ack["id"] != snapshot.RequestID || ack["config_generation"] != float64(snapshot.Generation) ||
+		ack["sha256"] != snapshot.SHA256 || ack["ok"] != true {
+		t.Fatalf("interrupted activation receipt was not durably acknowledged: %#v", ack)
+	}
+
+	var activationState, storedMessage string
+	if err := app.store.db.QueryRowContext(ctx, `
+		SELECT activation_state, activation_failure_message
+		FROM agent_apply_transactions WHERE request_id=$1
+	`, snapshot.RequestID).Scan(&activationState, &storedMessage); err != nil {
+		t.Fatal(err)
+	}
+	if activationState != "failed" || storedMessage != failureMessage {
+		t.Fatalf("Master did not persist the exact activation failure: state=%q message=%q", activationState, storedMessage)
+	}
+	active, err := app.store.LatestAcknowledgedAgentApplySnapshot(ctx, machineCode)
+	if err != nil { t.Fatal(err) }
+	if active != nil {
+		t.Fatalf("unactivated failed generation must not be advertised as active: %+v", active)
+	}
+	// Exact receipt replay after a lost response is idempotent, and the terminal
+	// generation no longer blocks an explicitly created higher-generation Apply.
+	if err := conn.WriteJSON(map[string]any{
+		"type": "config.request", "id": snapshot.RequestID, "config_sha256": "",
+		"failed_apply_receipt_pending": true,
+		"failed_apply_generation": snapshot.Generation,
+		"failed_apply_request_id": snapshot.RequestID,
+		"failed_apply_policy_sha256": snapshot.SHA256,
+		"failed_apply_applied_sha256": snapshot.SHA256,
+		"failed_apply_rollback_state": "not_attempted",
+		"failed_apply_message": failureMessage,
+	}); err != nil { t.Fatal(err) }
+	var replay map[string]any
+	if err := conn.ReadJSON(&replay); err != nil { t.Fatal(err) }
+	if replay["type"] != "config.activation_failed.acknowledged" || replay["ok"] != true {
+		t.Fatalf("interrupted activation receipt replay was not idempotent: %#v", replay)
+	}
+	next, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "higher-generation-after-locked-receipt", "mixed-port: 7891\n")
+	if err != nil { t.Fatalf("terminal activation failure blocked a higher generation: %v", err) }
+	if next.Generation <= snapshot.Generation {
+		t.Fatalf("new Apply generation %d did not advance beyond failed generation %d", next.Generation, snapshot.Generation)
+	}
+}
+
 func TestPrepareAgentApplySnapshotRejectsChangedSavedDraft(t *testing.T) {
 	app, machineCode, _ := websocketTestApp(t)
 	ctx := context.Background()
