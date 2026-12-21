@@ -98,6 +98,13 @@ func TestValidateAgentAuthorizationRevocationReceipt(t *testing.T) {
 		{"zero listener port", func(r *AgentAuthorizationRevocationReceipt) { r.IsolationEvidence.Network.ListenerPorts = []uint16{0} }},
 		{"evidence identity mismatch", func(r *AgentAuthorizationRevocationReceipt) { r.IsolationEvidence.AgentID = "123e4567-e89b-42d3-a456-426614174099" }},
 		{"unsupported network scope", func(r *AgentAuthorizationRevocationReceipt) { r.IsolationEvidence.Network.Scope = "host-network" }},
+		{"retired SmartDNS service evidence", func(r *AgentAuthorizationRevocationReceipt) {
+			r.IsolationEvidence.StoppedServices = []string{"mihomo", "smartdns"}
+			canonical, err := json.Marshal(r.IsolationEvidence)
+			if err != nil { panic(err) }
+			digest := sha256.Sum256(canonical)
+			r.IsolationSHA256 = hex.EncodeToString(digest[:])
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
