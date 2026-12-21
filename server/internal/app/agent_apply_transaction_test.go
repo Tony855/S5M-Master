@@ -210,7 +210,7 @@ func TestExplicitNodeConfigReplacementInvalidatesPendingApplySnapshots(t *testin
 		t.Run(name, func(t *testing.T) {
 			app, machineCode, _ := websocketTestApp(t)
 			ctx := context.Background()
-			snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "node-replace-"+name, "mixed-port: 7890\\n")
+			snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "node-replace-"+name, "mixed-port: 7890\n")
 			if err != nil {
 				t.Fatal(err)
 			}
