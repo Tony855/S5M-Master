@@ -1,0 +1,113 @@
+# Linux Docker Agent Host isolation contract
+
+Status: implementation contract for the Linux Docker runtime only.
+Owner: `Tony855/S5M-Master`.
+Base: `main` at `7b645bc3a1cb9b32660ab65e0365be34abe5eb97`.
+
+This contract does not apply to RouterOS and does not claim that host isolation is implemented. The current Agent revocation receipt remains scoped to `agent-container-network-namespace`.
+
+## 1. Security goals
+
+- A new installation exposes the registration UI/API only on loopback.
+- A non-loopback published Agent port is permitted only when an explicit, validated trusted-source CIDR policy exists.
+- With no trusted CIDRs, remote access to every S5M Agent published port is denied.
+- IPv4 and IPv6 have equivalent policy. An unavailable family probe or unsupported Docker network mode is a hard failure, not an implicit allow.
+- Only S5M-owned firewall resources may be changed. Never flush global nftables tables, Docker chains, iptables rules, or another administrator's rules.
+- A firewall apply, reload, or verification failure must not be reported as ready/safe.
+- Container namespace evidence and Linux Host evidence remain separate receipt fields/scopes.
+- RouterOS must not install, start, or be gated by this Linux Host controller.
+
+## 2. Docker ingress paths that must be covered
+
+A correct controller must not assume all published traffic traverses one chain:
+
+1. Kernel DNAT path: traffic is translated to the container address and traverses the host `FORWARD` hook. The policy must run after destination translation and before any later accept verdict can bypass it.
+2. Userland proxy path: when `docker-proxy` is enabled or selected, a host socket may accept traffic through `INPUT`; filtering only `FORWARD` or `DOCKER-USER` is insufficient.
+3. IPv4 and IPv6 must be inspected independently. IPv6 must not inherit an assumed IPv4-only protection.
+4. Loopback-bound publications are not remote ingress and must remain loopback-bound; do not widen them during upgrade.
+5. The controller must derive current published host addresses, host ports, protocols, container addresses and container ports from Docker's inspected runtime state. Do not rely on stale container IPs or hard-coded port assumptions.
+
+Any runtime topology the controller cannot classify must fail closed for the affected non-loopback publication and report the unsupported condition.
+
+## 3. Policy model
+
+Use a dedicated, clearly named S5M-owned nftables resource in the `inet` family. The implementation must:
+
+- Validate each configured CIDR with a real IP parser; reject hostnames, malformed prefixes, zone identifiers, empty list entries and family mismatches.
+- Keep IPv4 and IPv6 trusted sets distinct.
+- Match only S5M Agent published sockets/forwarded destinations; never apply a broad host-wide default-drop policy.
+- Enforce trusted-source restrictions on both the DNAT/FORWARD and userland-proxy/INPUT paths.
+- Preserve existing SSH and unrelated host services. The controller must not guess an SSH port or rewrite unrelated chains.
+- Use an atomic nftables batch update. Validate the candidate ruleset before applying it; verify the resulting owned table and effective rules after apply.
+- Use a lock so concurrent deploy, restart, monitor and stop operations cannot interleave.
+- Treat an empty trusted-source set as deny-all for non-loopback S5M publications, not as allow-all.
+
+Do not use `flush ruleset`, `iptables -F`, or broad deletion of Docker-managed chains. Do not claim that a host firewall protects a port still bound to loopback-only or vice versa; record the actual bind address and policy separately.
+
+## 4. Lifecycle and reconciliation
+
+A one-shot install command is insufficient because Docker can recreate a container and change its IP or published-port state. The implementation must provide:
+
+- A systemd-managed Linux-only controller/monitor that waits for Docker, discovers the current container, applies policy, and monitors Docker lifecycle events.
+- Reconciliation after container create/start/restart/die/destroy, network connect/disconnect, and Docker daemon restart.
+- A bounded retry strategy with visible unhealthy status; no endless silent retry that leaves the deployment marked ready.
+- A periodic health check that compares live Docker publication state with the installed S5M-owned nftables policy.
+- Atomic config writes, root ownership and restrictive permissions. Do not source arbitrary shell code as the new trusted-CIDR configuration format.
+- Install/upgrade must preserve existing user configuration. Existing non-loopback bindings without an explicit trusted CIDR policy must be reported as unprotected and must not be marked safe.
+- Uninstall removes only the S5M-owned service, config and nftables table after checking ownership. It must not remove unrelated rules.
+- Failure handling must preserve diagnostics and must not claim success if policy apply or verification fails.
+
+## 5. Deployment integration
+
+Both Linux Docker deployment entry points must use the same host-controller interface:
+
+- `scripts/deploy-agent.sh`
+- `scripts/deploy-s5m-agent.sh`
+
+The integration must be idempotent and must not alter RouterOS-specific deployment paths. It must distinguish a Docker container runtime from RouterOS before attempting Linux host operations. Compose deployments need an equally explicit integration or a documented systemd unit install path; a compose file default alone is not host isolation.
+
+Remote registration requires both an explicit non-loopback bind and a non-empty trusted CIDR policy. If only one is configured, refuse the unsafe remote publication or keep it loopback-only; never silently open it.
+
+## 6. Evidence boundary
+
+Add a separate Linux Host evidence object. It must identify:
+
+- scope `linux-docker-host`;
+- observed container identity and immutable container ID;
+- published host bindings and protocols;
+- container addresses and mapped ports;
+- Docker ingress path classification (DNAT/FORWARD and/or userland-proxy/INPUT);
+- trusted IPv4/IPv6 CIDRs (or explicit empty sets);
+- owned nftables table identity and canonical rules digest;
+- successful live ruleset verification time;
+- controller service active state and persistence configuration;
+- health-check result and any unsupported/unknown conditions.
+
+A successful container-namespace probe must never imply Host evidence. A missing field, stale container ID, unknown publication path, nft failure, or inactive persistence service means Host isolation is unverified and the aggregate Linux Host acceptance must fail closed.
+
+## 7. Required tests before merge
+
+Unit/contract tests must cover at least:
+
+- IPv4 and IPv6 CIDR parsing, normalization, duplicate removal and invalid input rejection.
+- Empty trusted set denies remote publications.
+- Multiple networks, multiple container addresses, TCP and UDP mappings, host-port remapping and specific-address bindings.
+- DNAT/FORWARD and userland-proxy/INPUT classification.
+- Loopback-only publications remain local and are not widened.
+- Container recreation/IP change, Docker restart and event reconnect reconcile the live policy.
+- Missing Docker, missing nft, unsupported network mode, malformed inspect JSON, nft check/apply failure and post-apply drift all fail closed.
+- Atomic update does not destroy unrelated nftables tables/chains.
+- Concurrent apply/monitor serialization.
+- Install, upgrade, uninstall and config-preservation behavior.
+- RouterOS path never invokes the Linux Host controller.
+- Host evidence is separate from Agent container namespace evidence and cannot be synthesized from it.
+
+Integration acceptance must run on a Linux Docker host with IPv4 and IPv6 enabled, both Docker ingress modes where supported, and verify remote trusted/untrusted source behavior. CI mocks alone are not sufficient for the final host-isolation acceptance claim.
+
+## 8. Merge and rollout gates
+
+1. Land the controller, config schema, lifecycle integration and mocked regression suite together.
+2. Run exact-HEAD CI and review the generated nftables rules and systemd unit.
+3. Run the Linux Docker integration acceptance separately before declaring Host isolation complete.
+4. Until those gates pass, docs and receipts must state that Linux Docker Host isolation is not implemented.
+5. Do not deploy, publish images, or perform production firewall changes without separate explicit approval.
