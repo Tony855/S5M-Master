@@ -574,6 +574,8 @@ func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
 				"online":            online,
 				"healthy":           online && healthy,
 				"mihomo_api_online": online && apiOnline,
+				"mihomo_runtime_rules_verified": status["mihomo_runtime_rules_verified"],
+				"mihomo_runtime_rules_known": func() bool { _, ok := status["mihomo_runtime_rules_verified"].(bool); return ok }(),
 				"mihomo_version":    status["mihomo_version"],
 				"connections":       status["connections"],
 				"downloadSpeed":     status["download_speed"],
