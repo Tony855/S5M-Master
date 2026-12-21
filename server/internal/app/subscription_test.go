@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -56,6 +58,11 @@ func TestDeviceSubscriptionIsScopedRotatableAndRevoked(t *testing.T) {
 
 	tokenA := issueDeviceSubscriptionTokenForTest(t, app, machineA)
 	tokenB := issueDeviceSubscriptionTokenForTest(t, app, machineB)
+	sumA := sha256.Sum256([]byte(tokenA))
+	storedHash, err := app.store.GetSetting("agent_subscription_token_hash_" + machineA)
+	if err != nil || storedHash != hex.EncodeToString(sumA[:]) || storedHash == tokenA {
+		t.Fatalf("subscription credential was not stored as a SHA-256 digest: stored=%q err=%v", storedHash, err)
+	}
 
 	for _, tc := range []struct {
 		machineCode string
