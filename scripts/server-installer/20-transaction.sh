@@ -185,7 +185,10 @@ rollback_install() {
     elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="DROP DATABASE IF EXISTS \"$DATABASE_NAME\" WITH (FORCE)"; then
       _record_rollback_error "替换安装失败期间的 PostgreSQL 数据库"
     elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$ROLLBACK_DATABASE_NAME\" RENAME TO \"$DATABASE_NAME\""; then
-      _record_rollback_error "切换回安装前 PostgreSQL 数据库"
+      echo "⚠️ 恢复库切换失败，正在尝试将隔离恢复库补偿性恢复为原数据库名称。" >&2
+      if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$ROLLBACK_DATABASE_NAME\" RENAME TO \"$DATABASE_NAME\""; then
+        _record_rollback_error "切换回安装前 PostgreSQL 数据库及补偿恢复数据库名称"
+      fi
     fi
     fi
   elif [[ -f "$BACKUP/s5m.dump" ]]; then
