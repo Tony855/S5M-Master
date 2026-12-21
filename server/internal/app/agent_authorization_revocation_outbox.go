@@ -263,9 +263,8 @@ func validateAgentAuthorizationRevocationReceipt(receipt AgentAuthorizationRevoc
 	if err != nil || len(fenceDigest) != sha256.Size || hex.EncodeToString(fenceDigest) != evidence.FenceSHA256 {
 		return fmt.Errorf("撤权隔离证据 Fence 摘要无效")
 	}
-	if len(evidence.StoppedServices) == 0 || evidence.StoppedServices[0] != "mihomo" || len(evidence.StoppedServices) > 2 ||
-		(len(evidence.StoppedServices) == 2 && evidence.StoppedServices[1] != "smartdns") {
-		return fmt.Errorf("撤权隔离证据服务列表无效")
+	if len(evidence.StoppedServices) != 1 || evidence.StoppedServices[0] != "mihomo" {
+		return fmt.Errorf("撤权隔离证据服务列表无效：当前仅支持 Mihomo 数据平面")
 	}
 	canonical, err := json.Marshal(evidence)
 	if err != nil { return fmt.Errorf("序列化撤权隔离证据失败: %w", err) }
