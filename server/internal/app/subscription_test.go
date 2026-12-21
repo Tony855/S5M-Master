@@ -102,8 +102,14 @@ func TestDeviceSubscriptionIsScopedRotatableAndRevoked(t *testing.T) {
 	}
 }
 
+func TestDeviceSubscriptionTokenDigestIsInternalSetting(t *testing.T) {
+	if !isInternalSettingKey("agent_subscription_token_hash_ws_node_01") {
+		t.Fatal("subscription token digest is exposed as a public setting")
+	}
+}
+
 func TestDeviceSubscriptionRejectsLegacyGlobalTokenAndUnregisteredAgent(t *testing.T) {
-	app, machineCode, _ := websocketTestApp(t)
+	app, _, _ := websocketTestApp(t)
 	if err := app.store.UpdateSettings(map[string]string{"sub_token": "legacy-global-token"}); err != nil {
 		t.Fatal(err)
 	}
@@ -127,5 +133,4 @@ func TestDeviceSubscriptionRejectsLegacyGlobalTokenAndUnregisteredAgent(t *testi
 		t.Fatalf("unregistered Agent %s received a subscription token", pendingCode)
 	}
 
-	_ = machineCode
 }
