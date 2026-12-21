@@ -729,6 +729,38 @@ func validateAgentWSStatus(status map[string]any) error {
 	if !ok || len(lastError) > agentWSMaxErrorBytes {
 		return fmt.Errorf("last_error 必须是长度不超过 %d 字节的字符串", agentWSMaxErrorBytes)
 	}
+	if value, exists := status["agent_lifecycle_state_known"]; exists {
+		if _, ok := value.(bool); !ok { return fmt.Errorf("agent_lifecycle_state_known 必须是布尔值") }
+	}
+	if value, exists := status["agent_lifecycle_mode"]; exists {
+		mode, ok := value.(string)
+		switch mode {
+		case "bootstrap_direct", "managed_pending", "managed", "managed_recovery", "locked", "unknown":
+			if !ok { return fmt.Errorf("agent_lifecycle_mode 必须是字符串") }
+		default:
+			return fmt.Errorf("agent_lifecycle_mode 无效")
+		}
+	}
+	for _, key := range []string{
+		"agent_lifecycle_generation", "agent_lifecycle_applied_generation",
+		"agent_lifecycle_acknowledged_generation", "agent_lifecycle_activated_generation",
+		"agent_revocation_active_epoch", "agent_revocation_clear_watermark_epoch",
+	} {
+		if value, exists := status[key]; exists {
+			number, ok := value.(float64)
+			if !ok || math.IsNaN(number) || math.IsInf(number, 0) ||
+				number < 0 || number > 9.0e15 || math.Trunc(number) != number {
+				return fmt.Errorf("%s 必须是有限的非负整数", key)
+			}
+		}
+	}
+	for _, key := range []string{
+		"agent_failed_apply_receipt_pending", "agent_revocation_fence_known", "agent_revocation_fence_active",
+	} {
+		if value, exists := status[key]; exists {
+			if _, ok := value.(bool); !ok { return fmt.Errorf("%s 必须是布尔值", key) }
+		}
+	}
 	return nil
 }
 
