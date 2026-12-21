@@ -258,6 +258,15 @@ func TestSyncAuthorizedNodeConfigsDoesNotWriteBatchWhenAnyExistingYAMLIsInvalid(
 	if err := app.syncAuthorizedNodeConfigs(); err == nil {
 		t.Fatal("sync should fail when an authorized node has invalid existing YAML")
 	}
+	// The whole authorized fleet is marked before candidate generation starts.
+	// A failure on one node must not leave any previously approved node eligible
+	// for Apply against newly changed shared inputs.
+	for _, code := range []string{"node-a", "node-b"} {
+		reason, err := store.AgentPolicyReview(code)
+		if err != nil || reason == "" {
+			t.Fatalf("failed candidate generation left %s without a review gate: reason=%q err=%v", code, reason, err)
+		}
+	}
 
 	for code, want := range map[string]string{
 		"node-a": invalidYAML,
