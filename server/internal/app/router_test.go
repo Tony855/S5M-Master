@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
@@ -493,11 +494,34 @@ func TestRestoredDatabaseInvalidatesOldSessionsAndPendingCommands(t *testing.T) 
 		t.Fatalf("signToken: %v", err)
 	}
 	if err := store.UpdateSettings(map[string]string{
+		"agent_token":                 "global-secret",
 		"agent_command_node-1":        `{"id":"pending-old-command","type":"update_mihomo"}`,
 		"agent_command_result_node-1": `{"id":"completed-old-command","status":"success"}`,
 		"agent_machine_node-1":        "machine-secret-must-remain",
+		"agent_machine_restore-pending": "restore-pending-secret",
+		"agent_machine_restore-acked":   "restore-acked-secret",
 	}); err != nil {
 		t.Fatalf("seed restored state: %v", err)
+	}
+	ctx := context.Background()
+	for _, code := range []string{"restore-pending", "restore-acked"} {
+		if _, err := store.EnsureAgentIdentity(ctx, code); err != nil {
+			t.Fatalf("ensure restored Agent identity %s: %v", code, err)
+		}
+		if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", code); err != nil {
+			t.Fatalf("register restored Agent identity %s: %v", code, err)
+		}
+	}
+	pendingSnapshot, err := store.PrepareAgentApplySnapshot(ctx, "restore-pending", "restore-pending-apply", "mixed-port: 7890\n")
+	if err != nil {
+		t.Fatalf("prepare pending Apply before restore: %v", err)
+	}
+	ackedSnapshot, err := store.PrepareAgentApplySnapshot(ctx, "restore-acked", "restore-acked-apply", "mixed-port: 7891\n")
+	if err != nil {
+		t.Fatalf("prepare acknowledged Apply before restore: %v", err)
+	}
+	if err := store.AckAgentApply(ctx, "restore-acked", ackedSnapshot.RequestID, ackedSnapshot.Generation, "applied", ackedSnapshot.SHA256, "none", "applied before restore"); err != nil {
+		t.Fatalf("persist pre-restore Apply ACK: %v", err)
 	}
 	if err := store.InvalidateRestoredSecurityState(); err != nil {
 		t.Fatalf("InvalidateRestoredSecurityState: %v", err)
@@ -517,6 +541,23 @@ func TestRestoredDatabaseInvalidatesOldSessionsAndPendingCommands(t *testing.T) 
 	}
 	if value, err := store.GetSetting("agent_machine_node-1"); err != nil || value != "machine-secret-must-remain" {
 		t.Fatalf("Agent binding credential changed: value=%q err=%v", value, err)
+	}
+	for _, item := range []struct{ code, requestID string }{
+		{code: "restore-pending", requestID: pendingSnapshot.RequestID},
+		{code: "restore-acked", requestID: ackedSnapshot.RequestID},
+	} {
+		terminal, err := store.AgentApplyTransactionByRequestID(ctx, item.code, item.requestID)
+		if err != nil || terminal == nil || terminal.State != "failed" || terminal.ActivationState != "failed" {
+			t.Fatalf("restore did not terminalize unresolved Apply %s: terminal=%+v err=%v", item.requestID, terminal, err)
+		}
+		pending, err := store.PendingAgentApplySnapshot(ctx, item.code)
+		if err != nil || pending != nil {
+			t.Fatalf("restored Apply %s remains deliverable: pending=%+v err=%v", item.requestID, pending, err)
+		}
+	}
+	active, err := store.LatestAcknowledgedAgentApplySnapshot(ctx, "restore-acked")
+	if err != nil || active != nil {
+		t.Fatalf("pre-restore acknowledged-but-unactivated Apply became active: active=%+v err=%v", active, err)
 	}
 
 	handler := a.auth(func(w http.ResponseWriter, r *http.Request) {

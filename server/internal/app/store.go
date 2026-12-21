@@ -363,9 +363,10 @@ func (s *Store) QueueAuthorizedAgentCommand(machineCode, commandJSON string) err
 }
 
 // InvalidateRestoredSecurityState prevents an older database backup from
-// reviving pre-restore browser sessions or replaying commands that were pending
-// when that backup was taken. It is safe to call only on the isolated candidate
-// database before that database replaces the live store.
+// reviving pre-restore browser sessions, replaying commands, or redelivering
+// unresolved Apply transactions that were pending when that backup was taken.
+// It is safe to call only on the isolated candidate database before it replaces
+// the live store.
 func (s *Store) InvalidateRestoredSecurityState() error {
 	tx, err := s.db.Beginx()
 	if err != nil {
@@ -378,6 +379,19 @@ func (s *Store) InvalidateRestoredSecurityState() error {
 	}
 	if _, err := tx.Exec(`DELETE FROM settings WHERE substr(key,1,14)='agent_command_'`); err != nil {
 		return fmt.Errorf("清理恢复数据库中的待执行 Agent 命令失败: %w", err)
+	}
+	if _, err := tx.Exec(`
+		UPDATE agent_apply_transactions
+		   SET apply_state='failed',
+		       rollback_state='not_attempted',
+		       result_message='Database restore invalidated unresolved Agent Apply',
+		       activation_state='failed',
+		       activation_failure_message='Database restore invalidated unresolved Agent Apply',
+		       updated_at=CURRENT_TIMESTAMP
+		 WHERE apply_state='pending'
+		    OR (apply_state='acknowledged' AND activation_state='pending')
+	`); err != nil {
+		return fmt.Errorf("失效恢复数据库中的未完成 Agent Apply 事务失败: %w", err)
 	}
 	return tx.Commit()
 }

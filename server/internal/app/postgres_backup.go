@@ -327,7 +327,7 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := candidate.InvalidateRestoredSecurityState(); err != nil {
 		_ = candidate.db.Close()
-		writeErr(w, http.StatusInternalServerError, "清理恢复数据库中的旧会话和待执行命令失败")
+		writeErr(w, http.StatusInternalServerError, "清理恢复数据库中的旧会话、待执行命令和未完成 Apply 事务失败")
 		return
 	}
 	admins, err := candidate.CountEnabledAdmins()
