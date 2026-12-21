@@ -2669,11 +2669,12 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			}
 			if lifecycleState.Mode == agentRuntimeLocked && lifecycleState.FailedApplyGeneration > 0 {
 				if !agentManagedPolicyFailureReceiptMatches(lifecycleState, configResponse.ConfigGeneration, configRequestID, configResponse.SHA256) ||
-					configResponse.ApplyState != "failed" ||
-					configResponse.RollbackState != lifecycleState.FailedApplyRollbackState ||
-					configResponse.AppliedSHA256 != lifecycleState.FailedApplyAppliedSHA256 {
-					return recordAgentConfigSyncFailure(fmt.Errorf("主控端失败终态与本地持久化失败收据不一致，Agent 保持 Locked"))
+					configResponse.ApplyState != "failed" {
+					return recordAgentConfigSyncFailure(fmt.Errorf("主控端失败终态身份与本地持久化失败收据不一致，Agent 保持 Locked"))
 				}
+				// Policy review or revocation may have terminalized the same
+				// generation first. Consuming its matching identity never unlocks
+				// the runtime; the Agent remains Locked.
 				if err := acknowledgeAgentManagedPolicyFailure(configResponse.ConfigGeneration, configRequestID, configResponse.SHA256); err != nil {
 					return recordAgentConfigSyncFailure(fmt.Errorf("确认主控端失败收据失败，Agent 保持 Locked: %w", err))
 				}
