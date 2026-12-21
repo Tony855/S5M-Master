@@ -60,6 +60,8 @@ value = os.environ["S5M_ENV_VALUE"]
 if not key or any(ch in key for ch in "=\r\n") or any(ch in value for ch in "\r\n"):
     raise SystemExit("invalid environment key/value")
 lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+escaped_value = value.replace("\\", "\\\\").replace('"', '\\"')
+serialized_value = '"' + escaped_value + '"'
 updated = []
 written = False
 for line in lines:
