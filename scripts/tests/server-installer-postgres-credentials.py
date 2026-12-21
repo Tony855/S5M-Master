@@ -36,6 +36,11 @@ assert 'systemctl enable --now postgresql' not in preflight, "preflight must not
 assert "s5m_restore_postgresql_cluster_state" in preflight
 assert "urlencode_pg_uri_component" in preflight
 assert "urllib.parse import quote" in preflight
+assert "def read_env_value()" in preflight
+assert "unterminated double-quoted EnvironmentFile value" in preflight
+runtime = Path("scripts/server-installer/30-runtime.sh").read_text(encoding="utf-8")
+assert 'value.replace("\\\\", "\\\\\\\\").replace(\'"\', \'\\\\"\')' in runtime
+assert "sed -n 's/^S5M_DATABASE_PASSWORD=" not in preflight
 assert "sed -i \"s#$key=.*#$key=$value#\"" not in Path("scripts/server-installer/30-runtime.sh").read_text(encoding="utf-8")
 
 armed = transaction.index("ROLLBACK_READY=1")
