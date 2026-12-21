@@ -75,10 +75,11 @@ TZ_VAL="Asia/Shanghai"
 RESTART_POLICY="unless-stopped"
 
 # 端口映射（数组内成对出现：参数 值 参数 值 ...）
-# Publish the Agent web UI on every host IPv4 interface.
+# Secure default: keep the Agent web UI local-only until an operator explicitly
+# configures a trusted interface and enforces a trusted-source firewall policy.
 # Mihomo remains loopback-only and is never exposed by this mapping.
 PORT_MAP=(
-  "-p" "0.0.0.0:80:80/tcp"
+  "-p" "127.0.0.1:80:80/tcp"
   "-p" "127.0.0.1:7890:7890/tcp"
   "-p" "127.0.0.1:7890:7890/udp"
 )

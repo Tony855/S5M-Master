@@ -28,9 +28,9 @@ If stop/removal fails, stop the deployment and do not issue an automatic restart
 
 ## Published ports and Linux host firewall responsibility
 
-The current Linux Docker deployment defaults publish the Agent registration UI/API on `0.0.0.0:80/tcp` so that first-time registration is reachable. The interactive Linux deployment script also publishes Mihomo's local proxy port on loopback; the configured online deployment script does not publish a proxy port by default and binds it to loopback when explicitly enabled.
+New Linux Docker installations now bind the Agent registration UI/API to host loopback by default (`127.0.0.1:80/tcp`). The interactive deployment script also publishes Mihomo's local proxy port on loopback; the configured online deployment script does not publish a proxy port by default and binds it to loopback when explicitly enabled.
 
-Because the registration UI/API is published on all host IPv4 interfaces by default, the Linux host operator must independently restrict access to trusted source CIDRs using the host's firewall or an upstream network control. The deployment scripts do not install or verify that policy. Do not expose port 80 to untrusted networks. A successful container health check does not establish that this restriction exists or persists after reboot.
+An operator may explicitly configure a non-loopback Web bind address for remote registration. Doing so is safe only when an independently enforced host or upstream firewall restricts access to trusted source CIDRs. Existing root-owned deployment settings and saved interactive port mappings are preserved during upgrades; this change does not silently rewrite an existing `0.0.0.0` mapping. Operators with existing public bindings must migrate them to loopback or explicitly protect them before upgrading. The deployment scripts still do not install or verify a host firewall policy. A successful container health check does not establish that remote access is restricted or that firewall rules persist after reboot.
 
 These Linux host publication and firewall requirements do not apply to the RouterOS-native network path. RouterOS must be assessed against its own supported container/network controls; do not require a Linux Host ingress controller for it.
 
