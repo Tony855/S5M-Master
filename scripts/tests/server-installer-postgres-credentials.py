@@ -69,3 +69,18 @@ assert '[[ -f "$BACKUP/app-role-created" ]]' in rollback
 assert '[[ -f "$BACKUP/app-role-membership-granted" && ! -f "$BACKUP/maintenance-role-created" ]]' in rollback
 
 print("PostgreSQL preflight immutability and transactional resource rollback verified.")
+
+paths = Path("scripts/lib/postgres-command-paths.sh").read_text(encoding="utf-8")
+assert "type -P" in paths and '! -x "$resolved"' in paths
+assert all(name in paths for name in ("PSQL_BIN", "PG_DUMP_BIN", "PG_RESTORE_BIN", "PG_ISREADY_BIN", "PG_LSCLUSTERS_BIN"))
+assert 'runuser -u postgres -- "$PSQL_BIN" --version' in paths
+assert 'namei -l "$PSQL_BIN"' in paths
+assert 'source "$ROOT/scripts/lib/postgres-command-paths.sh"' in preflight
+assert '"$PG_LSCLUSTERS_BIN" 2>/dev/null' in preflight
+assert '"$PG_ISREADY_BIN" -h 127.0.0.1' in preflight
+assert 'runuser -u postgres -- "$PSQL_BIN"' in preflight and transaction
+assert 'PGPASSWORD="$DB_PASSWORD" "$PG_DUMP_BIN"' in transaction
+assert '"$PG_RESTORE_BIN" --list' in transaction
+fresh_drop = transaction[transaction.index("# If this was a first install"):transaction.index('if (( SERVER_STOPPED )) && [[ -f "$BACKUP/app-role-membership-granted"')]
+assert 'runuser -u postgres -- "$PSQL_BIN"' in fresh_drop
+assert 'PGPASSWORD="$DB_ADMIN_PASSWORD" "$PSQL_BIN"' not in fresh_drop
