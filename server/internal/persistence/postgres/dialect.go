@@ -146,7 +146,3 @@ func SplitStatements(script string) []string {
 	return statements
 }
 
-// postgresDB centralizes PostgreSQL parameter rebinding for the store and
-// management handlers. It uses only database/sql and the pgx stdlib driver.
-type postgresDB struct{ *sql.DB }
-
