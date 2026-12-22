@@ -72,6 +72,8 @@ print("PostgreSQL preflight immutability and transactional resource rollback ver
 
 paths = Path("scripts/lib/postgres-command-paths.sh").read_text(encoding="utf-8")
 assert "type -P" in paths and '! -x "$resolved"' in paths
+assert '/usr/lib/postgresql/17/bin/$command_name' in paths, "runuser must bypass root-only pg_wrapper directory"
+assert "pg_wrapper" in paths and "root-only" in paths
 assert all(name in paths for name in ("PSQL_BIN", "PG_DUMP_BIN", "PG_RESTORE_BIN", "PG_ISREADY_BIN", "PG_LSCLUSTERS_BIN"))
 assert 'runuser -u postgres -- "$PSQL_BIN" --version' in paths
 assert 'namei -l "$PSQL_BIN"' in paths
