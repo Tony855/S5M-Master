@@ -283,18 +283,6 @@ REGISTRATION_PENDING=0
 BACKUP_DATA_DIR=""
 deployment_failed() {
   local message="$1"
-  HOST_BINDINGS_FILE="/run/s5m-agent-host-isolation/deploy-agent.${BASHPID}.json"
-host_publish_args=()
-for ((host_i=0; host_i<${#args[@]}; host_i++)); do
-  if [[ "${args[$host_i]}" == "-p" ]]; then
-    (( host_i + 1 < ${#args[@]} )) || die "Docker -p 参数缺少端口映射。"
-    host_publish_args+=(--publish "${args[$((host_i + 1))]}")
-    ((host_i+=1))
-  fi
-done
-s5m_host_isolation_bootstrap_assets "$SCRIPT_DIR" || die "Linux Docker Host 隔离组件初始化失败；未停止旧容器。"
-s5m_host_isolation_prepare "$IMAGE" "$CONTAINER_NAME" "$HOST_BINDINGS_FILE" "${host_publish_args[@]}" || die "Linux Docker Host pre-start guard 安装或验证失败；未停止旧容器。"
-
 if docker container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
     docker logs --tail 100 "$CONTAINER_NAME" 2>/dev/null || true
   fi
@@ -392,6 +380,18 @@ wait_for_agent_container_startup() {
   deployment_failed "等待新容器启动超时，保留候选现场，不自动恢复旧容器。"
   return 1
 }
+
+  HOST_BINDINGS_FILE="/run/s5m-agent-host-isolation/deploy-agent.${BASHPID}.json"
+host_publish_args=()
+for ((host_i=0; host_i<${#args[@]}; host_i++)); do
+  if [[ "${args[$host_i]}" == "-p" ]]; then
+    (( host_i + 1 < ${#args[@]} )) || die "Docker -p 参数缺少端口映射。"
+    host_publish_args+=(--publish "${args[$((host_i + 1))]}")
+    ((host_i+=1))
+  fi
+done
+s5m_host_isolation_bootstrap_assets "$SCRIPT_DIR" || die "Linux Docker Host 隔离组件初始化失败；未停止旧容器。"
+s5m_host_isolation_prepare "$IMAGE" "$CONTAINER_NAME" "$HOST_BINDINGS_FILE" "${host_publish_args[@]}" || die "Linux Docker Host pre-start guard 安装或验证失败；未停止旧容器。"
 
 if docker container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
   HAD_OLD=1
