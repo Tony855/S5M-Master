@@ -249,6 +249,11 @@ def apply_nftables(script: str, runner=subprocess.run) -> str:
         for required in ("input_guard", "forward_guard", "trusted4", "trusted6"):
             if required not in verified.stdout:
                 raise PolicyError("nftables post-apply verification missing " + required)
+        for marker in ("s5m-host-input-allow", "s5m-host-input-deny",
+                       "s5m-host-forward-allow", "s5m-host-forward-deny"):
+            expected = script.count(marker)
+            if expected and verified.stdout.count(marker) < expected:
+                raise PolicyError("nftables post-apply verification missing rules: " + marker)
         return verified.stdout
 
 
