@@ -454,6 +454,7 @@ func (a *App) handleCreateProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, err.Error())
 		return
 	}
+	p.MachineCodes = append([]string(nil), codes...)
 	if err := a.syncAuthorizedNodeConfigs(); err != nil {
 		writeErr(w, http.StatusInternalServerError, "代理已保存，但策略复核标记失败: "+err.Error())
 		return
