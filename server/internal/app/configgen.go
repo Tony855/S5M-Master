@@ -13,6 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"s5m-server/internal/mihomo"
 	"s5m-server/internal/mihomodns"
 )
 
