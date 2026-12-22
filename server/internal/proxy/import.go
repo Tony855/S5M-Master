@@ -357,7 +357,7 @@ func ParseProxyLine(line string) (*domain.Proxy, error) {
 }
 
 
-func ParseProxyImportContent(content string, validate func(*domain.Proxy) string) ([]*domain.Proxy, []string) {
+func ParseProxyImportContent(content string) ([]*domain.Proxy, []string) {
 	trimmed := strings.TrimSpace(content)
 	if trimmed == "" {
 		return nil, []string{"导入内容为空"}
@@ -493,7 +493,7 @@ func ParseProxyImportContent(content string, validate func(*domain.Proxy) string
 			if protocol != "vmess" || server.UDP {
 				p.Extra["udp"] = server.UDP
 			}
-			if msg := validate(p); msg != "" {
+			if msg := Validate(p); msg != "" {
 				failures = append(failures, fmt.Sprintf("第 %d 个节点失败: %s", i+1, msg))
 				continue
 			}
@@ -514,7 +514,7 @@ func ParseProxyImportContent(content string, validate func(*domain.Proxy) string
 			failures = append(failures, fmt.Sprintf("第 %d 行失败: %v", i+1, err))
 			continue
 		}
-		if msg := validate(p); msg != "" {
+		if msg := Validate(p); msg != "" {
 			failures = append(failures, fmt.Sprintf("第 %d 行失败: %s", i+1, msg))
 			continue
 		}
