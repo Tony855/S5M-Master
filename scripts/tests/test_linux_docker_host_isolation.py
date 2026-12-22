@@ -190,10 +190,10 @@ class PolicyTests(unittest.TestCase):
             if command[:3] == ["nft", "-a", "list"]:
                 return SimpleNamespace(returncode=0, stdout="table inet s5m_agent_host { chain input_guard; chain forward_guard; set trusted4; set trusted6; }", stderr="")
             raise AssertionError(command)
-        script = "add table inet s5m_agent_host\\n"
+        script = "add table inet s5m_agent_host" + chr(10)
         with tempfile.TemporaryDirectory() as root, patch.object(host, "LOCK_FILE", str(Path(root) / "lock")):
             host.apply_nftables(script, runner=fake_runner)
-        self.assertNotIn("\\\\n", calls[1][1]["input"])
+        self.assertNotIn(chr(92) + "n", calls[1][1]["input"])
         self.assertEqual([c[0][:2] for c in calls],
                          [["nft", "list"], ["nft", "-c"], ["nft", "-f"], ["nft", "-a"]])
         self.assertNotIn("flush ruleset", calls[2][1]["input"])
@@ -214,12 +214,12 @@ class PolicyTests(unittest.TestCase):
             raise AssertionError(command)
         with tempfile.TemporaryDirectory() as root, patch.object(host, "LOCK_FILE", str(Path(root) / "lock")):
             with self.assertRaisesRegex(host.PolicyError, "previous S5M guard restored"):
-                host.apply_nftables("add table inet s5m_agent_host\\n", runner=fake_runner)
+                host.apply_nftables("add table inet s5m_agent_host" + chr(10), runner=fake_runner)
         restore_calls = [item for item in calls if item[0][:2] == ["nft", "-f"]]
         self.assertEqual(len(restore_calls), 2)
         self.assertIn("prestart-guard", restore_calls[1][1]["input"])
-        self.assertIn("delete table inet s5m_agent_host\\n", restore_calls[1][1]["input"])
-        self.assertNotIn("\\\\n", restore_calls[1][1]["input"])
+        self.assertIn("delete table inet s5m_agent_host" + chr(10), restore_calls[1][1]["input"])
+        self.assertNotIn(chr(92) + "n", restore_calls[1][1]["input"])
 
     def test_apply_refuses_when_candidate_check_fails_without_applying(self):
         calls = []
