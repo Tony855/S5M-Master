@@ -537,8 +537,26 @@ def binding_rule_coverage(mapping: dict[str, Any], output: str) -> dict[str, Any
         forward_allow_ok = forward_deny_ok = True
     else:
         host_ip = mapping["host_ip"]
-        if host_ip and host_ip not in ("0.0.0.0", "::"):
-            input_allow_ok = any(has_port([line], port) and host_ip in line for line in allow_lines)
+        if not host_ip:
+            input_allow_ok = (any(has_port([line], port) and "ip saddr @trusted4" in line for line in allow_lines)
+                              and any(has_port([line], port) and "ip6 saddr @trusted6" in line for line in allow_lines))
+            input_deny_ok = (any(has_port([line], port) and "ip saddr @trusted4" in line for line in deny_lines)
+                             and any(has_port([line], port) and "ip6 saddr @trusted6" in line for line in deny_lines))
+        elif host_ip == "0.0.0.0":
+            input_allow_ok = any(has_port([line], port) and "ip daddr 0.0.0.0/0" in line
+                                 and "ip saddr @trusted4" in line for line in allow_lines)
+            input_deny_ok = any(has_port([line], port) and "ip daddr 0.0.0.0/0" in line
+                                for line in deny_lines)
+        elif host_ip == "::":
+            input_allow_ok = any(has_port([line], port) and "ip6 daddr ::/0" in line
+                                 and "ip6 saddr @trusted6" in line for line in allow_lines)
+            input_deny_ok = any(has_port([line], port) and "ip6 daddr ::/0" in line
+                                for line in deny_lines)
+        else:
+            family = ipaddress.ip_address(host_ip).version
+            source_match = "ip saddr @trusted4" if family == 4 else "ip6 saddr @trusted6"
+            input_allow_ok = any(has_port([line], port) and host_ip in line and source_match in line
+                                 for line in allow_lines)
             input_deny_ok = any(has_port([line], port) and host_ip in line for line in deny_lines)
         forward_allow = _marker_lines(output, "s5m-host-forward-allow")
         forward_deny = _marker_lines(output, "s5m-host-forward-deny")
