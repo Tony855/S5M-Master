@@ -1456,18 +1456,6 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode string, msg ag
 		return fmt.Errorf("unknown interrupted Agent Apply receipt state %q", state)
 	}
 
-	reviewReason, err := a.store.AgentPolicyReview(machineCode)
-	if err != nil {
-		return err
-	}
-	if reviewReason != "" {
-		return writeAgentWSJSON(conn, machineCode, map[string]any{
-			"type": "config.not_approved", "id": requestID,
-			"code": "policy_review_required",
-			"message": "节点策略待管理员复核并保存；当前保持现有运行配置。",
-		})
-	}
-
 	// Resolve a receipt for this exact request before considering any pending
 	// snapshot. ACK persistence and its WebSocket response are separate failure
 	// boundaries: if the peer disconnects after the database commit, reconnect
@@ -1490,6 +1478,18 @@ func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode string, msg ag
 			response["ok"] = false
 		}
 		return writeAgentWSJSON(conn, machineCode, response)
+	}
+
+	reviewReason, err := a.store.AgentPolicyReview(machineCode)
+	if err != nil {
+		return err
+	}
+	if reviewReason != "" {
+		return writeAgentWSJSON(conn, machineCode, map[string]any{
+			"type": "config.not_approved", "id": requestID,
+			"code": "policy_review_required",
+			"message": "节点策略待管理员复核并保存；当前保持现有运行配置。",
+		})
 	}
 
 	pending, err := a.store.PendingAgentApplySnapshot(ctx, machineCode)
