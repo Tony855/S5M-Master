@@ -51,6 +51,10 @@ s5m_host_isolation_prepare() {
     fi
   done
   python3 "$root/lib/s5m-agent-host-isolation-deploy.py" --container "$container" --output "$bindings_file" "${publish_args[@]}" || return 1
+  [[ "$container" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || {
+    echo "[S5M-Agent][ERROR] 自定义容器名不符合安全格式，拒绝配置 Host reconcile" >&2
+    return 1
+  }
   if python3 - "$bindings_file" <<'PY'
 import json,sys
 with open(sys.argv[1],encoding="utf-8") as stream: value=json.load(stream)
@@ -64,6 +68,15 @@ PY
     if ! install -m 0600 -- "$bindings_file" "$persisted_tmp" || ! mv -f -- "$persisted_tmp" /var/lib/s5m-agent-host-isolation/published-bindings.json; then
       rm -f -- "$persisted_tmp"
       echo "[S5M-Agent][ERROR] 无法持久化 Docker publication bindings；旧容器保持不动" >&2
+      return 1
+    fi
+    local env_tmp
+    env_tmp="$(mktemp /etc/s5m-agent/.host-isolation-env.XXXXXX)" || return 1
+    if ! printf 'S5M_AGENT_CONTAINER=%s\\n' "$container" > "$env_tmp" ||
+       ! chmod 0600 "$env_tmp" ||
+       ! mv -f -- "$env_tmp" /etc/s5m-agent/host-isolation.env; then
+      rm -f -- "$env_tmp"
+      echo "[S5M-Agent][ERROR] 无法持久化自定义容器名；旧容器保持不动" >&2
       return 1
     fi
     systemctl daemon-reload || return 1

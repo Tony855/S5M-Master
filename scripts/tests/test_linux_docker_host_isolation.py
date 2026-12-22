@@ -254,6 +254,32 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(watcher.is_agent_event({"Type": "network", "Action": "create",
             "Actor": {"Attributes": {"name": "bridge"}}}, "s5m-agent"))
 
+    def test_binding_coverage_requires_each_published_port_rule(self):
+        mapping = {"host_ip": "192.0.2.10", "host_port": 8443, "container_port": 443,
+                   "protocol": "tcp", "container_addresses": ["172.18.0.4", "2001:db8::4"]}
+        output = "\\n".join([
+            'tcp dport 8443 ip saddr @trusted4 accept comment "s5m-host-input-allow"',
+            'tcp dport 8443 drop comment "s5m-host-input-deny"',
+            'ct status dnat ip daddr 172.18.0.4 tcp dport 443 accept comment "s5m-host-forward-allow"',
+            'ct status dnat ip daddr 172.18.0.4 tcp dport 443 drop comment "s5m-host-forward-deny"',
+            'ct status dnat ip6 daddr 2001:db8::4 tcp dport 443 accept comment "s5m-host-forward-allow"',
+            'ct status dnat ip6 daddr 2001:db8::4 tcp dport 443 drop comment "s5m-host-forward-deny"',
+        ])
+        self.assertTrue(host.binding_rule_coverage(mapping, output)["verified"])
+        self.assertFalse(host.binding_rule_coverage(mapping, output.replace("172.18.0.4", "172.18.0.5"))["verified"])
+
+    def test_reconcile_state_is_timestamped_and_stale_state_fails(self):
+        from datetime import datetime, timezone, timedelta
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "state" / "last-reconcile.json"
+            now = datetime(2026, 12, 22, tzinfo=timezone.utc)
+            host.record_reconcile("custom-agent", path, now=now)
+            state, fresh = host._read_reconcile_state(path, now + timedelta(seconds=30))
+            self.assertTrue(fresh)
+            self.assertEqual(state["container"], "custom-agent")
+            _, stale = host._read_reconcile_state(path, now + timedelta(seconds=host.RECONCILE_MAX_AGE_SECONDS + 1))
+            self.assertFalse(stale)
+
     def test_boot_guard_is_required_before_docker(self):
         root = Path(__file__).parents[2]
         unit = root / "scripts/systemd/s5m-agent-host-isolation-boot-guard.service"

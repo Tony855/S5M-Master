@@ -4,6 +4,7 @@ Requires=docker.service
 After=docker.service
 
 [Service]
+EnvironmentFile=-/etc/s5m-agent/host-isolation.env
 Type=oneshot
 User=root
 Group=root
@@ -12,7 +13,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
-ReadWritePaths=/run/lock
+ReadWritePaths=/run/lock /var/lib/s5m-agent-host-isolation
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 LockPersonality=true
 MemoryDenyWriteExecute=true

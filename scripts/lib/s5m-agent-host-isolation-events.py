@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reconcile Linux Docker Host isolation on Agent container lifecycle events."""
 from __future__ import annotations
-import argparse, json, logging, subprocess, sys, time
+import argparse, json, logging, os, subprocess, sys, time
 from typing import Any
 EVENT_ACTIONS = {"create", "start", "restart", "die", "destroy"}
 NETWORK_ACTIONS = {"connect", "disconnect"}
@@ -84,7 +84,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--controller", default=DEFAULT_CONTROLLER)
     parser.add_argument("--policy", default="/etc/s5m-agent/host-isolation.json")
-    parser.add_argument("--container", default="s5m-agent")
+    parser.add_argument("--container", default=os.environ.get("S5M_AGENT_CONTAINER", "s5m-agent"))
     parser.add_argument("--reconnect-min", type=float, default=1.0)
     parser.add_argument("--reconnect-max", type=float, default=30.0)
     args = parser.parse_args()

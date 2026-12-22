@@ -26,3 +26,11 @@ assert "--write-evidence" in runtime
 assert "current-bindings" in runtime
 assert runtime.index("install -d -m 0700 /run/s5m-agent-host-isolation") < runtime.index('mktemp /run/s5m-agent-host-isolation/.current-bindings')
 print("Linux Docker Agent Host isolation deployment integration contract passed.")
+
+assert "S5M_AGENT_CONTAINER=%s" in runtime
+assert "host-isolation.env" in runtime
+assert 'EnvironmentFile=-/etc/s5m-agent/host-isolation.env' in (ROOT/"systemd/s5m-agent-host-isolation-reconcile.service").read_text(encoding="utf-8")
+assert 'EnvironmentFile=-/etc/s5m-agent/host-isolation.env' in (ROOT/"systemd/s5m-agent-host-isolation-events.service").read_text(encoding="utf-8")
+assert '"policy_sha256"' in (ROOT/"lib/linux-docker-host-isolation.py").read_text(encoding="utf-8")
+assert '"docker_daemon"' in (ROOT/"lib/linux-docker-host-isolation.py").read_text(encoding="utf-8")
+assert '"last_reconcile"' in (ROOT/"lib/linux-docker-host-isolation.py").read_text(encoding="utf-8")
