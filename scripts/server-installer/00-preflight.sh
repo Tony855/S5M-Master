@@ -108,8 +108,8 @@ PY
 
 # Keep preflight scratch and a precise snapshot before changing PGDG-owned files.
 INSTALL_TMP_DIR="$(mktemp -d /tmp/s5m-server-install.XXXXXX)"
-PGDG_KEYRING_DIR="/usr/share/postgresql-common/pgdg"
-PGDG_KEYRING="$PGDG_KEYRING_DIR/apt.postgresql.org.gpg"
+PGDG_KEYRING_DIR="/usr/share/keyrings"
+PGDG_KEYRING="$PGDG_KEYRING_DIR/s5m-pgdg.gpg"
 PGDG_SOURCE_FILE="/etc/apt/sources.list.d/pgdg.sources"
 PGDG_STATE_DIR="$INSTALL_TMP_DIR/pgdg-state"
 PGDG_STATE_READY=0
@@ -335,7 +335,7 @@ URIs: https://apt.postgresql.org/pub/repos/apt
 Suites: ${VERSION_CODENAME}-pgdg
 Architectures: $(dpkg --print-architecture)
 Components: main
-Signed-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg
+Signed-By: /usr/share/keyrings/s5m-pgdg.gpg
 PGDGEOF
 
 # [修复 P2-8] apt 失败时给出明确提示

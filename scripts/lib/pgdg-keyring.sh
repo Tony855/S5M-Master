@@ -2,9 +2,9 @@
 # Ensure APT can read the official PGDG signing key as its unprivileged _apt user.
 # The installer runs as root; only files/directories owned by the caller are changed.
 s5m_prepare_pgdg_keyring_read_access() {
-  local keyring="${1:-/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc}"
+  local keyring="${1:-/usr/share/keyrings/s5m-pgdg.gpg}"
   local keyring_dir owner dir_owner
-  [[ -n "$keyring" ]] || keyring="/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc"
+  [[ -n "$keyring" ]] || keyring="/usr/share/keyrings/s5m-pgdg.gpg"
   keyring_dir="$(dirname "$keyring")"
 
   if [[ -L "$keyring_dir" ]]; then
