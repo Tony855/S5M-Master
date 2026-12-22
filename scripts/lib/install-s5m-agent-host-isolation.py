@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Install the Linux Docker Agent Host isolation controller and systemd units."""
+from __future__ import annotations
+import argparse, json, os, platform, shutil, stat, subprocess, sys, tempfile
+from pathlib import Path
+
+SOURCE_FILES = {
+    "linux-docker-host-isolation.py": "linux-docker-host-isolation.py",
+    "s5m-agent-host-isolation-events.py": "s5m-agent-host-isolation-events.py",
+}
+UNIT_FILES = {
+    "s5m-agent-host-isolation-events.service": "s5m-agent-host-isolation-events.service",
+    "s5m-agent-host-isolation-reconcile.service": "s5m-agent-host-isolation-reconcile.service",
+    "s5m-agent-host-isolation-reconcile.timer": "s5m-agent-host-isolation-reconcile.timer",
+}
+DEFAULT_POLICY = {"version": 1, "trusted_sources": {"ipv4": [], "ipv6": []}}
+
+class InstallError(RuntimeError):
+    pass
+
+def is_routeros_image(image: str) -> bool:
+    return image.startswith("ghcr.io/tony855/s5m-agent-routeros:")
+
+def _safe_directory(path: Path) -> None:
+    if path.exists() or path.is_symlink():
+        if path.is_symlink() or not path.is_dir():
+            raise InstallError(f"unsafe directory path: {path}")
+    else:
+        path.mkdir(parents=True, mode=0o755)
+    if os.geteuid() == 0:
+        os.chown(path, 0, 0)
+
+def _atomic_install(source: Path, destination: Path, mode: int) -> None:
+    if source.is_symlink() or not source.is_file():
+        raise InstallError(f"source must be a regular non-symlink file: {source}")
+    if destination.is_symlink():
+        raise InstallError(f"refusing symlink destination: {destination}")
+    fd, temporary = tempfile.mkstemp(prefix=".s5m-install.", dir=str(destination.parent))
+    try:
+        with os.fdopen(fd, "wb") as out, source.open("rb") as inp:
+            shutil.copyfileobj(inp, out)
+            out.flush()
+            os.fsync(out.fileno())
+        os.chmod(temporary, mode)
+        if os.geteuid() == 0:
+            os.chown(temporary, 0, 0)
+        os.replace(temporary, destination)
+    except Exception:
+        try: os.unlink(temporary)
+        except OSError: pass
+        raise
+
+def _ensure_policy(path: Path) -> bool:
+    if path.exists() or path.is_symlink():
+        if path.is_symlink() or not path.is_file():
+            raise InstallError("existing Host isolation policy is not a regular file")
+        # Never silently replace or chmod an operator-managed policy.
+        return False
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(DEFAULT_POLICY, stream, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        if os.geteuid() == 0:
+            os.chown(path, 0, 0)
+        os.chmod(path, 0o600)
+    except Exception:
+        try: path.unlink()
+        except OSError: pass
+        raise
+    return True
+
+def install(source_dir: Path, root: Path = Path("/"), runner=subprocess.run,
+            enable_systemd: bool = True, require_root: bool = True) -> dict:
+    if platform.system() != "Linux":
+        raise InstallError("Linux Docker Host isolation is Linux-only")
+    if require_root and os.geteuid() != 0:
+        raise InstallError("run the Host isolation installer as root")
+    source_dir = source_dir.resolve()
+    if not source_dir.is_dir():
+        raise InstallError(f"source directory does not exist: {source_dir}")
+    root = root.resolve()
+    lib_dir = root / "usr/lib/s5m-agent"
+    unit_dir = root / "etc/systemd/system"
+    policy_dir = root / "etc/s5m-agent"
+    for directory in (lib_dir, unit_dir, policy_dir):
+        _safe_directory(directory)
+
+    for source_name, target_name in SOURCE_FILES.items():
+        _atomic_install(source_dir / source_name, lib_dir / target_name, 0o755)
+    for source_name, target_name in UNIT_FILES.items():
+        source = source_dir / target_name
+        if source_name.endswith(".service"):
+            content = source.read_text(encoding="utf-8")
+            content = content.replace("/usr/lib/s5m-agent/", str(lib_dir) + "/")
+            fd, temporary = tempfile.mkstemp(prefix=".s5m-unit.", dir=str(unit_dir))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                    stream.write(content)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.chmod(temporary, 0o644)
+                if os.geteuid() == 0: os.chown(temporary, 0, 0)
+                os.replace(temporary, unit_dir / target_name)
+            except Exception:
+                try: os.unlink(temporary)
+                except OSError: pass
+                raise
+        else:
+            _atomic_install(source, unit_dir / target_name, 0o644)
+
+    policy_path = policy_dir / "host-isolation.json"
+    created_policy = _ensure_policy(policy_path)
+    # Validate both a newly created and an operator-managed policy before
+    # enabling any service. Existing trusted-source entries are never rewritten.
+    validation = runner(["/usr/bin/python3", str(lib_dir / "linux-docker-host-isolation.py"),
+                         "--policy", str(policy_path), "--validate-policy"],
+                        text=True, capture_output=True, check=False)
+    if validation.returncode != 0:
+        raise InstallError("Host isolation policy validation failed: " + (validation.stderr or "").strip())
+
+    if enable_systemd:
+        for command in (["systemctl", "daemon-reload"],
+                        ["systemctl", "enable", "--now", "s5m-agent-host-isolation-events.service"],
+                        ["systemctl", "enable", "--now", "s5m-agent-host-isolation-reconcile.timer"]):
+            result = runner(command, text=True, capture_output=True, check=False)
+            if result.returncode != 0:
+                raise InstallError("systemd setup failed: " + " ".join(command) + ": " + (result.stderr or "").strip())
+    return {"installed": True, "policy_created": created_policy,
+            "policy_path": str(policy_path), "systemd_enabled": enable_systemd,
+            "scope": "linux-docker-host"}
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--image", required=True, help="Agent image reference; RouterOS images are skipped")
+    parser.add_argument("--source-dir", default=str(Path(__file__).resolve().parent))
+    parser.add_argument("--no-systemd", action="store_true", help="install files and validate policy without enabling units")
+    args = parser.parse_args()
+    if is_routeros_image(args.image):
+        print(json.dumps({"installed": False, "skipped": True, "reason": "routeros-image"}))
+        return 0
+    if not args.image.startswith("ghcr.io/tony855/s5m-agent:"):
+        print("host-isolation-install: refusing unsupported Agent image", file=sys.stderr)
+        return 2
+    try:
+        result = install(Path(args.source_dir), enable_systemd=not args.no_systemd)
+        print(json.dumps(result, sort_keys=True))
+        return 0
+    except (InstallError, OSError, ValueError) as exc:
+        print(f"host-isolation-install: {exc}", file=sys.stderr)
+        return 1
+
+if __name__ == "__main__":
+    raise SystemExit(main())
