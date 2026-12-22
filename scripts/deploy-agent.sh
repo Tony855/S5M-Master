@@ -4,6 +4,11 @@ set -Eeuo pipefail
 CONFIG_FILE="${CONFIG_FILE:-/etc/default/s5m-agent}"
 LEGACY_CONFIG_FILE="${LEGACY_CONFIG_FILE:-/etc/default/s5m-agent-smartdns}"
 
+
+
+log() { printf '[S5M-Agent] %s\n' "$*"; }
+die() { printf '[S5M-Agent][ERROR] %s\n' "$*" >&2; exit 1; }
+
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 HOST_ISOLATION_RUNTIME="${SCRIPT_DIR}/lib/s5m-agent-host-isolation-runtime.sh"
 if [[ -L "${SCRIPT_DIR}/lib" || -L "${HOST_ISOLATION_RUNTIME}" ]]; then die "Host 隔离辅助库路径不能是符号链接。"; fi
@@ -20,9 +25,6 @@ if [[ ! -f "${HOST_ISOLATION_RUNTIME}" ]]; then
   chmod 0644 "${runtime_tmp}" && mv -f -- "${runtime_tmp}" "${HOST_ISOLATION_RUNTIME}" || die "无法安装 Host 隔离辅助库。"
 fi
 source "${HOST_ISOLATION_RUNTIME}"
-
-log() { printf '[S5M-Agent] %s\n' "$*"; }
-die() { printf '[S5M-Agent][ERROR] %s\n' "$*" >&2; exit 1; }
 
 # Resolve the pulled tag/digest to its immutable local image ID before touching
 # the existing container. docker run must use this ID, not a mutable tag.
