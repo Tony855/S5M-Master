@@ -92,6 +92,67 @@ class PolicyTests(unittest.TestCase):
         with self.assertRaises(host.PolicyError):
             host.normalize_docker_inspect([{"State": {"Running": True}, "NetworkSettings": {}}])
 
+    def test_nft_renderer_covers_input_and_dnat_forward_for_both_families(self):
+        policy = {"version": 1, "trusted_sources": {
+            "ipv4": ["192.0.2.0/24"], "ipv6": ["2001:db8:1::/48"]}}
+        mappings = [{
+            "host_ip": "0.0.0.0", "host_port": 8080, "container_port": 80,
+            "protocol": "tcp", "container_addresses": ["172.18.0.4", "2001:db8::4"]},
+            {
+            "host_ip": "::", "host_port": 8080, "container_port": 80,
+            "protocol": "tcp", "container_addresses": ["172.18.0.4", "2001:db8::4"]}]
+        script, digest = host.render_nftables(policy, mappings)
+        self.assertEqual(len(digest), 64)
+        self.assertIn("hook input priority -10", script)
+        self.assertIn("hook forward priority -10", script)
+        self.assertIn("ip saddr @trusted4", script)
+        self.assertIn("ip6 saddr @trusted6", script)
+        self.assertIn("ct status dnat ip daddr 172.18.0.4 tcp dport 80", script)
+        self.assertIn("ct status dnat ip6 daddr 2001:db8::4 tcp dport 80", script)
+        self.assertIn("tcp dport 8080 drop", script)
+        self.assertNotIn("flush ruleset", script)
+        self.assertNotIn("DOCKER-USER", script)
+
+    def test_empty_trusted_sources_render_deny_rules_not_allow_all(self):
+        policy = {"version": 1, "trusted_sources": {"ipv4": [], "ipv6": []}}
+        mappings = [{
+            "host_ip": "0.0.0.0", "host_port": 8080, "container_port": 80,
+            "protocol": "tcp", "container_addresses": ["172.18.0.4"]}]
+        script, _ = host.render_nftables(policy, mappings)
+        self.assertNotIn("add element", script)
+        self.assertIn("tcp dport 8080 drop", script)
+        self.assertIn("ct status dnat ip daddr 172.18.0.4 tcp dport 80 drop", script)
+
+    def test_apply_uses_check_then_single_batch_and_verifies_owned_table(self):
+        calls = []
+        def fake_runner(command, **kwargs):
+            calls.append((command, kwargs))
+            if command[:3] == ["nft", "list", "table"]:
+                return SimpleNamespace(returncode=1, stdout="", stderr="missing")
+            if command[:3] == ["nft", "-c", "-f"]:
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            if command[:2] == ["nft", "-f"]:
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            if command[:3] == ["nft", "-a", "list"]:
+                return SimpleNamespace(returncode=0, stdout="table inet s5m_agent_host { chain input_guard; chain forward_guard; set trusted4; set trusted6; }", stderr="")
+            raise AssertionError(command)
+        script = "add table inet s5m_agent_host\\n"
+        host.apply_nftables(script, runner=fake_runner)
+        self.assertEqual([c[0][:2] for c in calls],
+                         [["nft", "list"], ["nft", "-c"], ["nft", "-f"], ["nft", "-a"]])
+        self.assertNotIn("flush ruleset", calls[2][1]["input"])
+
+    def test_apply_refuses_when_candidate_check_fails_without_applying(self):
+        calls = []
+        def fake_runner(command, **kwargs):
+            calls.append(command)
+            if command[:3] == ["nft", "list", "table"]:
+                return SimpleNamespace(returncode=1, stdout="", stderr="missing")
+            return SimpleNamespace(returncode=1, stdout="", stderr="syntax error")
+        with self.assertRaises(host.PolicyError):
+            host.apply_nftables("add table inet s5m_agent_host\\n", runner=fake_runner)
+        self.assertFalse(any(c[:2] == ["nft", "-f"] for c in calls))
+
 
 if __name__ == "__main__":
     unittest.main()
