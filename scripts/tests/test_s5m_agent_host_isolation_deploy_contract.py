@@ -24,4 +24,5 @@ assert runtime.index("--apply --container") < runtime.index("systemctl enable --
 assert "/var/lib/s5m-agent-host-isolation/published-bindings.json" in runtime
 assert "--write-evidence" in runtime
 assert "current-bindings" in runtime
+assert runtime.index("install -d -m 0700 /run/s5m-agent-host-isolation") < runtime.index('mktemp /run/s5m-agent-host-isolation/.current-bindings')
 print("Linux Docker Agent Host isolation deployment integration contract passed.")

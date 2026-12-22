@@ -80,6 +80,10 @@ s5m_host_isolation_reconcile() {
   [[ "${S5M_HOST_ISOLATION_ACTIVE:-0}" == "1" ]] || return 0
   python3 "$root/lib/linux-docker-host-isolation.py" --apply --container "$container" || { echo "[S5M-Agent][ERROR] Host 动态规则接管失败；保留 pre-start guard，不允许将部署标记为成功" >&2; return 1; }
   local current_bindings persisted_current
+  install -d -m 0700 /run/s5m-agent-host-isolation || {
+    echo "[S5M-Agent][ERROR] 无法创建 Host isolation runtime 临时目录；保留 pre-start guard" >&2
+    return 1
+  }
   current_bindings="$(mktemp /run/s5m-agent-host-isolation/.current-bindings.XXXXXX)" || return 1
   persisted_current="$(mktemp /var/lib/s5m-agent-host-isolation/.published-bindings.XXXXXX)" || { rm -f -- "$current_bindings"; return 1; }
   if ! python3 "$root/lib/s5m-agent-host-isolation-deploy.py" --container "$container" --output "$current_bindings" ||
