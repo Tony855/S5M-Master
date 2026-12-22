@@ -42,8 +42,12 @@ on:
       - "scripts/deploy-s5m-agent.sh"
       - "docs/architecture/linux-docker-agent-host-isolation.md"
       - "scripts/lib/linux-docker-host-isolation.py"
+      - "scripts/lib/s5m-agent-host-isolation-deploy.py"
+      - "scripts/tests/test_s5m_agent_host_isolation_deploy.py"
       - "scripts/tests/test_linux_docker_host_isolation.py"
       - "scripts/lib/linux-docker-host-isolation.py"
+      - "scripts/lib/s5m-agent-host-isolation-deploy.py"
+      - "scripts/tests/test_s5m_agent_host_isolation_deploy.py"
       - "scripts/tests/test_linux_docker_host_isolation.py"
       - "server/docker-compose.yml"
       - "docs/AGENT-DEPLOYMENT.md"
@@ -98,6 +102,8 @@ on:
       - "scripts/systemd/s5m-agent-host-isolation-*.service"
       - "scripts/systemd/s5m-agent-host-isolation-*.timer"
       - "scripts/lib/linux-docker-host-isolation.py"
+      - "scripts/lib/s5m-agent-host-isolation-deploy.py"
+      - "scripts/tests/test_s5m_agent_host_isolation_deploy.py"
       - "scripts/tests/test_linux_docker_host_isolation.py"
       - "server/docker-compose.yml"
       - "docs/AGENT-DEPLOYMENT.md"
@@ -339,6 +345,9 @@ jobs:
 
       - name: Test Linux Docker Host isolation policy primitives
         run: python3 -m unittest discover -s scripts/tests -p 'test_linux_docker_host_isolation.py'
+
+      - name: Test Linux Docker Host deployment binding guard
+        run: python3 -m unittest discover -s scripts/tests -p 'test_s5m_agent_host_isolation_deploy.py'
 
       - name: Verify Agent Web bind and saved port mapping contract
         run: python3 scripts/tests/agent-web-bind-contract.py
