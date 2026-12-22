@@ -384,9 +384,9 @@ func (a *App) handleSetMachineProxyMode(w http.ResponseWriter, r *http.Request) 
 }
 
 func (a *App) handleListProxies(w http.ResponseWriter, r *http.Request) {
-	list, err := a.store.ListProxies()
+	list, err := a.store.ListProxiesWithAgentBindings()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "读取代理列表失败")
+		writeErr(w, http.StatusInternalServerError, "读取代理列表及 Agent 授权失败")
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
@@ -424,11 +424,24 @@ func (a *App) handleCreateProxy(w http.ResponseWriter, r *http.Request) {
 	// Serialize policy-input changes with Apply snapshot creation.
 	a.policyMutationMu.Lock()
 	defer a.policyMutationMu.Unlock()
-	var p Proxy
-	if err := decode(r, &p); err != nil {
+	var in struct {
+		Proxy
+		AgentMachineCodes []string `json:"agent_machine_codes"`
+	}
+	if err := decode(r, &in); err != nil {
 		writeErr(w, 400, "参数错误")
 		return
 	}
+	p := in.Proxy
+	codes := in.AgentMachineCodes
+	if codes == nil && strings.TrimSpace(p.MachineCode) != "" && p.MachineCode != "__GLOBAL__" {
+		codes = []string{strings.TrimSpace(p.MachineCode)}
+	}
+	if p.MachineCode == "__GLOBAL__" {
+		writeErr(w, http.StatusBadRequest, "已取消全局代理授权，请明确选择一个或多个 Agent")
+		return
+	}
+	p.MachineCode = ""
 	if msg := a.validateProxy(&p); msg != "" {
 		writeErr(w, 400, msg)
 		return
@@ -437,7 +450,7 @@ func (a *App) handleCreateProxy(w http.ResponseWriter, r *http.Request) {
 		p.Extra = map[string]any{}
 	}
 	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
-	if err := a.store.CreateProxy(&p); err != nil {
+	if err := a.store.CreateProxyWithAgentBindings(&p, codes); err != nil {
 		writeErr(w, 409, err.Error())
 		return
 	}
@@ -458,11 +471,25 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "代理 ID 无效")
 		return
 	}
-	var p Proxy
-	if err := decode(r, &p); err != nil {
+	var in struct {
+		Proxy
+		AgentMachineCodes *[]string `json:"agent_machine_codes"`
+	}
+	if err := decode(r, &in); err != nil {
 		writeErr(w, 400, "参数错误")
 		return
 	}
+	p := in.Proxy
+	codes := in.AgentMachineCodes
+	if codes == nil && strings.TrimSpace(p.MachineCode) != "" && p.MachineCode != "__GLOBAL__" {
+		legacy := []string{strings.TrimSpace(p.MachineCode)}
+		codes = &legacy
+	}
+	if p.MachineCode == "__GLOBAL__" {
+		writeErr(w, http.StatusBadRequest, "已取消全局代理授权，请明确选择一个或多个 Agent")
+		return
+	}
+	p.MachineCode = ""
 	p.ID = id
 	if msg := a.validateProxy(&p); msg != "" {
 		writeErr(w, 400, msg)
@@ -472,7 +499,7 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 		p.Extra = map[string]any{}
 	}
 	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
-	if err := a.store.UpdateProxy(&p); err != nil {
+	if err := a.store.UpdateProxyWithOptionalAgentBindings(&p, codes); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, "代理不存在")
 		} else {
@@ -535,24 +562,28 @@ func (a *App) handleBulkBindProxies(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		IDs []int64 `json:"ids"`
 		MachineCode string `json:"machine_code"`
+		AgentMachineCodes *[]string `json:"agent_machine_codes"`
 	}
 	if err := decode(r, &in); err != nil { writeErr(w, http.StatusBadRequest, "参数错误"); return }
-	in.MachineCode = strings.TrimSpace(in.MachineCode)
 	if len(in.IDs) == 0 || len(in.IDs) > 500 { writeErr(w, http.StatusBadRequest, "请选择 1-500 个代理"); return }
-	if in.MachineCode == "" || in.MachineCode == "__GLOBAL__" || len(in.MachineCode) > 64 || !regexp.MustCompile("^[A-Za-z0-9_-]+$").MatchString(in.MachineCode) {
-		writeErr(w, http.StatusBadRequest, "请选择有效的节点实例")
-		return
+	codes := in.AgentMachineCodes
+	if codes == nil {
+		legacy := strings.TrimSpace(in.MachineCode)
+		if legacy == "" || legacy == "__GLOBAL__" {
+			writeErr(w, http.StatusBadRequest, "必须提供 agent_machine_codes 授权列表")
+			return
+		}
+		values := []string{legacy}
+		codes = &values
 	}
-	settings, err := a.store.GetSettings()
-	if err != nil { writeErr(w, http.StatusInternalServerError, "读取实例授权失败"); return }
-	if strings.TrimSpace(settings["agent_machine_"+in.MachineCode]) == "" {
-		writeErr(w, http.StatusBadRequest, "所选实例尚未授权，不能关联代理")
+	if err := a.store.ValidateProxyAgentCodes(*codes); err != nil {
+		writeErr(w, http.StatusBadRequest, "Agent 授权列表无效: "+err.Error())
 		return
 	}
 	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
-	if err := a.store.BindProxiesToMachine(in.IDs, in.MachineCode); err != nil { writeErr(w, http.StatusBadRequest, "批量关联失败: "+err.Error()); return }
-	if err := a.syncAuthorizedNodeConfigs(); err != nil { writeErr(w, http.StatusInternalServerError, "代理已关联，但策略复核标记失败: "+err.Error()); return }
-	writeJSON(w, http.StatusOK, map[string]any{"updated": len(in.IDs), "machine_code": in.MachineCode, "message": "批量关联成功"})
+	if err := a.store.ReplaceProxyAgentBindingsBatch(in.IDs, *codes); err != nil { writeErr(w, http.StatusBadRequest, "批量更新代理授权失败: "+err.Error()); return }
+	if err := a.syncAuthorizedNodeConfigs(); err != nil { writeErr(w, http.StatusInternalServerError, "代理授权已更新，但策略复核标记失败: "+err.Error()); return }
+	writeJSON(w, http.StatusOK, map[string]any{"updated": len(in.IDs), "agent_machine_codes": *codes, "message": "批量更新代理授权成功"})
 }
 
 func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
