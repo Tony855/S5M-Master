@@ -1,10 +1,10 @@
 package app
 
 import (
-		"fmt"
+	"fmt"
 	"io/fs"
 	"log/slog"
-		"net/http"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -171,7 +171,6 @@ func (a *App) Router(static fs.FS) http.Handler {
 }
 
 type statusResponseWriter = httpapi.StatusResponseWriter
-
 
 const httpRequestBodyReadTimeout = 2 * time.Minute
 
