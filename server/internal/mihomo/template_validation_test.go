@@ -1,0 +1,57 @@
+package mihomo
+
+import (
+	"strings"
+	"testing"
+)
+
+const validTemplateForTest = `allow-lan: false
+external-controller: 127.0.0.1:8088
+dns:
+  enable: true
+  respect-rules: true
+  listen: 127.0.0.1:5353
+  default-nameserver:
+    - tls://223.5.5.5
+  proxy-server-nameserver:
+    - tls://223.5.5.5
+  nameserver:
+    - https://dns.example/dns-query
+  fallback:
+    - quic://dns.example
+rules:
+  - DOMAIN,bind.v2net.cc,DIRECT
+  - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve
+  - MATCH,REJECT
+proxies: []
+proxy-groups: []
+`
+
+func TestValidateTemplateYAMLAcceptsEncryptedFailClosedTemplate(t *testing.T) {
+	if err := ValidateTemplateYAML(validTemplateForTest); err != nil {
+		t.Fatalf("valid template rejected: %v", err)
+	}
+}
+
+func TestValidateTemplateYAMLRejectsImplicitDirectFallback(t *testing.T) {
+	input := strings.Replace(validTemplateForTest, "  - MATCH,REJECT", "  - MATCH,DIRECT", 1)
+	if err := ValidateTemplateYAML(input); err == nil || !strings.Contains(err.Error(), "MATCH,REJECT") {
+		t.Fatalf("expected fail-closed catch-all rejection, got %v", err)
+	}
+}
+
+func TestValidateTemplateYAMLRejectsUnencryptedDNS(t *testing.T) {
+	input := strings.Replace(validTemplateForTest, "https://dns.example/dns-query", "udp://1.1.1.1", 1)
+	if err := ValidateTemplateYAML(input); err == nil || !strings.Contains(err.Error(), "加密 DNS") {
+		t.Fatalf("expected encrypted DNS rejection, got %v", err)
+	}
+}
+
+func TestValidateProxyGroupsRejectsNestedDirectMember(t *testing.T) {
+	cfg := map[string]any{"proxy-groups": []any{
+		map[string]any{"name": "select", "proxies": []any{"proxy-a", "DIRECT"}},
+	}}
+	if err := ValidateProxyGroups(cfg); err == nil || !strings.Contains(err.Error(), "DIRECT") {
+		t.Fatalf("expected DIRECT group member rejection, got %v", err)
+	}
+}
