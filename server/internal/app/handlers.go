@@ -29,6 +29,7 @@ import (
 
 	"s5m-server/internal/httpapi"
 	"s5m-server/internal/mihomodns"
+	"s5m-server/internal/monitoring"
 )
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -588,72 +589,18 @@ func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
 	remoteNodes := make([]map[string]any, 0)
 	settings, settingsErr := a.store.GetSettings()
 	if settingsErr == nil {
-		now := time.Now().Unix()
+		now := time.Now()
 		for key := range settings {
 			if !strings.HasPrefix(key, "agent_machine_") {
 				continue
 			}
 			code := strings.TrimPrefix(key, "agent_machine_")
-			if code == "" {
-				continue
+			if node, ok := monitoring.BuildRemoteNode(code, settings[key], settings["agent_token"], settings, now); ok {
+				remoteNodes = append(remoteNodes, node)
 			}
-			token := settings[key]
-			if strings.TrimSpace(token) == "" || token == settings["agent_token"] {
-				continue
-			}
-			lastSeen, _ := strconv.ParseInt(settings["agent_lastseen_"+code], 10, 64)
-			status := map[string]any{}
-			if raw := settings["agent_status_"+code]; raw != "" {
-				_ = json.Unmarshal([]byte(raw), &status)
-			}
-			if lastSeen <= 0 {
-				if receivedAt, ok := status["received_at"].(float64); ok && receivedAt > 0 && receivedAt <= 9.0e15 {
-					lastSeen = int64(receivedAt)
-				}
-			}
-			online := lastSeen > 0 && now-lastSeen >= 0 && now-lastSeen < 90
-			healthy, _ := status["mihomo_api_healthy"].(bool)
-			if _, exists := status["mihomo_api_healthy"]; !exists {
-				// Backward compatibility for Agents that only report the legacy alias.
-				healthy, _ = status["mihomo_healthy"].(bool)
-			}
-			apiOnline := healthy
-			updatedAt := ""
-			if lastSeen > 0 {
-				updatedAt = time.Unix(lastSeen, 0).Format(time.RFC3339)
-			}
-			remoteNodes = append(remoteNodes, map[string]any{
-				"machine_code":      code,
-				"hostname":          status["hostname"],
-				"online":            online,
-				"healthy":           online && healthy,
-				"mihomo_api_online": online && apiOnline,
-				"mihomo_runtime_rules_verified": status["mihomo_runtime_rules_verified"],
-				"mihomo_runtime_rules_known": func() bool { _, ok := status["mihomo_runtime_rules_verified"].(bool); return ok }(),
-				"agent_lifecycle_state_known": status["agent_lifecycle_state_known"],
-				"agent_lifecycle_mode": status["agent_lifecycle_mode"],
-				"agent_lifecycle_generation": status["agent_lifecycle_generation"],
-				"agent_lifecycle_activated_generation": status["agent_lifecycle_activated_generation"],
-				"agent_failed_apply_receipt_pending": status["agent_failed_apply_receipt_pending"],
-				"agent_revocation_fence_known": status["agent_revocation_fence_known"],
-				"agent_revocation_fence_active": status["agent_revocation_fence_active"],
-				"agent_revocation_active_epoch": status["agent_revocation_active_epoch"],
-				"agent_revocation_clear_watermark_epoch": status["agent_revocation_clear_watermark_epoch"],
-				"mihomo_version":    status["mihomo_version"],
-				"connections":       status["connections"],
-				"downloadSpeed":     status["download_speed"],
-				"uploadSpeed":       status["upload_speed"],
-				"downloadTotal":     status["download_total"],
-				"uploadTotal":       status["upload_total"],
-				"telemetryStale":    status["telemetry_stale"],
-				"telemetrySampledAt": status["telemetry_sampled_at_ms"],
-				"telemetryUpdatedAt": status["telemetry_received_at_ms"],
-				"last_seen":         lastSeen,
-				"updated_at":        updatedAt,
-				"last_error":        status["last_error"],
-			})
 		}
 	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"server_time":    time.Now().Unix(),
 		"total":          len(list),
@@ -672,23 +619,11 @@ func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
 }
 
 func countRemoteAgentOnline(nodes []map[string]any) int {
-	count := 0
-	for _, node := range nodes {
-		if online, _ := node["online"].(bool); online {
-			count++
-		}
-	}
-	return count
+	return monitoring.CountRemoteAgentOnline(nodes)
 }
 
 func countRemoteMihomoHealthy(nodes []map[string]any) int {
-	count := 0
-	for _, node := range nodes {
-		if healthy, _ := node["healthy"].(bool); healthy {
-			count++
-		}
-	}
-	return count
+	return monitoring.CountRemoteMihomoHealthy(nodes)
 }
 
 type mihomoReleaseAsset struct {
