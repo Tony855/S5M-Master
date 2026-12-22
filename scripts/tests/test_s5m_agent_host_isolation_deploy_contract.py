@@ -18,4 +18,6 @@ assert 'ghcr.io/tony855/s5m-agent-routeros:*)' in runtime
 assert "跳过 Linux Host firewall controller" in runtime
 assert 'ghcr.io/tony855/s5m-agent:*)' in runtime
 assert "--apply-prestart" in runtime and "--apply --container" in runtime
+assert runtime.index('systemctl stop "$unit"') < runtime.index("--apply-prestart")
+assert runtime.index("--apply --container") < runtime.index("systemctl enable --now s5m-agent-host-isolation-events.service")
 print("Linux Docker Agent Host isolation deployment integration contract passed.")
