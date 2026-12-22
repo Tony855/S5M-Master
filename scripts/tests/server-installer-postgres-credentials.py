@@ -84,3 +84,8 @@ assert '"$PG_RESTORE_BIN" --list' in transaction
 fresh_drop = transaction[transaction.index("# If this was a first install"):transaction.index('if (( SERVER_STOPPED )) && [[ -f "$BACKUP/app-role-membership-granted"')]
 assert 'runuser -u postgres -- "$PSQL_BIN"' in fresh_drop
 assert 'PGPASSWORD="$DB_ADMIN_PASSWORD" "$PSQL_BIN"' not in fresh_drop
+
+assert 'PGPASSWORD="$DB_PASSWORD" psql' not in transaction
+assert 'PGPASSWORD="$DB_ADMIN_PASSWORD" psql' not in transaction
+assert "runuser -u postgres -- psql" not in preflight + transaction
+assert " pg_dump " not in transaction and " pg_restore " not in transaction
