@@ -1,0 +1,28 @@
+[Unit]
+Description=S5M Agent Linux Docker Host isolation event reconciler
+Requires=docker.service
+After=docker.service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+EnvironmentFile=-/etc/s5m-agent/host-isolation.env
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/bin/python3 /usr/lib/s5m-agent/s5m-agent-host-isolation-events.py
+Restart=always
+RestartSec=5s
+TimeoutStopSec=10s
+KillMode=control-group
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/run/lock /var/lib/s5m-agent-host-isolation
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

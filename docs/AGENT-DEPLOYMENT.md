@@ -24,3 +24,10 @@
 - Agent 保留 Mihomo、TUN、GeoIP MMDB 和现有健康检查；不包含 SmartDNS runtime 或 SmartDNS 镜像分支。
 
 生产部署应将脚本和辅助库固定到已验证的 S5M-Master commit SHA 或 tag。
+
+
+## Docker Compose 安全边界
+
+`agent/docker-compose.yml` 是独立的容器启动方式，不会自动安装或启用 Linux Docker Host isolation controller，也不会生成 `linux-docker-host` evidence。其默认注册端口仅绑定 `127.0.0.1`。除非管理员已独立配置并验证 Host 防火墙的 IPv4/IPv6 INPUT、Docker DNAT/FORWARD 和 userland-proxy 路径，否则不得将 `WEB_BIND_IP` 改为公网或 LAN 地址。
+
+需要由 S5M 自动管理 Host publication guard、Docker events reconcile、启动前保护和独立 Host evidence 时，应使用 `scripts/deploy-agent.sh` 或 `scripts/deploy-s5m-agent.sh`。Compose 部署不得被报告为已通过 Linux Host isolation 验收。RouterOS 镜像继续使用独立路径，不适用 Linux Host controller。

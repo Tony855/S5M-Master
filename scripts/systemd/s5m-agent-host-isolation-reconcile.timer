@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodic S5M Agent Linux Docker Host isolation reconciliation
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=30s
+AccuracySec=5s
+Unit=s5m-agent-host-isolation-reconcile.service
+
+[Install]
+WantedBy=timers.target

@@ -40,6 +40,15 @@ on:
       - "scripts/lib/test_https_allowlist_download.py"
       - "scripts/deploy-agent.sh"
       - "scripts/deploy-s5m-agent.sh"
+      - "docs/architecture/linux-docker-agent-host-isolation.md"
+      - "scripts/lib/linux-docker-host-isolation.py"
+      - "scripts/lib/s5m-agent-host-isolation-deploy.py"
+      - "scripts/lib/install-s5m-agent-host-isolation.py"
+      - "scripts/lib/s5m-agent-host-isolation-runtime.sh"
+      - "scripts/tests/test_s5m_agent_host_isolation_deploy.py"
+      - "scripts/tests/test_s5m_agent_host_isolation_installer.py"
+      - "scripts/tests/test_s5m_agent_host_isolation_deploy_contract.py"
+      - "scripts/tests/test_linux_docker_host_isolation.py"
       - "server/docker-compose.yml"
       - "docs/AGENT-DEPLOYMENT.md"
       - "README.md"
@@ -88,6 +97,18 @@ on:
       - "scripts/tests/test_mihomo_update_lock.py"
       - "scripts/deploy-agent.sh"
       - "scripts/deploy-s5m-agent.sh"
+      - "docs/architecture/linux-docker-agent-host-isolation.md"
+      - "scripts/lib/s5m-agent-host-isolation-events.py"
+      - "scripts/systemd/s5m-agent-host-isolation-*.service"
+      - "scripts/systemd/s5m-agent-host-isolation-*.timer"
+      - "scripts/lib/linux-docker-host-isolation.py"
+      - "scripts/lib/s5m-agent-host-isolation-deploy.py"
+      - "scripts/lib/install-s5m-agent-host-isolation.py"
+      - "scripts/lib/s5m-agent-host-isolation-runtime.sh"
+      - "scripts/tests/test_s5m_agent_host_isolation_deploy.py"
+      - "scripts/tests/test_s5m_agent_host_isolation_installer.py"
+      - "scripts/tests/test_s5m_agent_host_isolation_deploy_contract.py"
+      - "scripts/tests/test_linux_docker_host_isolation.py"
       - "server/docker-compose.yml"
       - "docs/AGENT-DEPLOYMENT.md"
       - "README.md"
@@ -132,7 +153,7 @@ jobs:
 
       - name: Check Bash syntax
         run: |
-          bash -n scripts/install.sh scripts/lib/installer-lock.sh scripts/tests/server-installer-lock.sh scripts/lib/pgdg-keyring.sh scripts/lib/pgdg-state.sh scripts/tests/pgdg-state-rollback.sh scripts/lib/run-postgres-tests.sh scripts/tests/pgdg-keyring-permissions.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/tests/agent-upgrade-doc-safety.sh
+          bash -n scripts/install.sh scripts/lib/installer-lock.sh scripts/tests/server-installer-lock.sh scripts/lib/pgdg-keyring.sh scripts/lib/pgdg-state.sh scripts/tests/pgdg-state-rollback.sh scripts/lib/run-postgres-tests.sh scripts/tests/pgdg-keyring-permissions.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh scripts/tests/agent-upgrade-doc-safety.sh
           for script in scripts/install-server.sh scripts/server-installer/*.sh; do bash -n "$script"; done
           bash scripts/tests/pgdg-keyring-permissions.sh
           bash scripts/tests/pgdg-state-rollback.sh
@@ -326,6 +347,18 @@ jobs:
       - name: Verify Agent canonical deployment ownership and compatibility wrappers
         run: bash scripts/tests/agent-upgrade-doc-safety.sh
 
+      - name: Test Linux Docker Host isolation policy primitives
+        run: python3 -m unittest discover -s scripts/tests -p 'test_linux_docker_host_isolation.py'
+
+      - name: Test Linux Docker Host deployment binding guard
+        run: python3 -m unittest discover -s scripts/tests -p 'test_s5m_agent_host_isolation_deploy.py'
+
+      - name: Test Linux Docker Host installer
+        run: python3 -m unittest discover -s scripts/tests -p 'test_s5m_agent_host_isolation_installer.py'
+
+      - name: Verify Linux Docker Agent Host isolation deployment integration
+        run: python3 scripts/tests/test_s5m_agent_host_isolation_deploy_contract.py
+
       - name: Verify Agent Web bind and saved port mapping contract
         run: python3 scripts/tests/agent-web-bind-contract.py
 
@@ -352,7 +385,7 @@ jobs:
         run: bash scripts/tests/server-installer-admin-credentials.sh
 
       - name: Run ShellCheck errors
-        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/lib/installer-lock.sh scripts/lib/pgdg-state.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh
+        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/lib/installer-lock.sh scripts/lib/pgdg-state.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh
 
       - name: Verify immutable GitHub Action references
         run: bash scripts/tests/verify-workflow-action-pins.sh
