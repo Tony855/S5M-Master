@@ -210,7 +210,7 @@ def install(source_dir: Path, root: Path = Path("/"), runner=subprocess.run,
             active_state = fields["ActiveState"]
             if load_state not in ("not-found", "loaded"):
                 raise InstallError(f"unsupported systemd LoadState for {unit}: {load_state}")
-            if load_state == "loaded" and active_state not in ("active", "inactive", "failed"):
+            if load_state == "loaded" and active_state not in ("active", "inactive"):
                 raise InstallError(f"unsupported systemd ActiveState for {unit}: {active_state}")
             if load_state == "loaded" and unit_file_state not in (
                     "enabled", "enabled-runtime", "disabled", "masked", "masked-runtime",
@@ -267,10 +267,16 @@ def install(source_dir: Path, root: Path = Path("/"), runner=subprocess.run,
                 if load_state == "not-found":
                     continue
                 if unit_file_state in ("enabled", "enabled-runtime"):
-                    rollback_command(["systemctl", "enable", unit], f"restore enabled state for {unit}")
+                    command = ["systemctl", "enable"]
+                    if unit_file_state == "enabled-runtime":
+                        command.append("--runtime")
+                    rollback_command(command + [unit], f"restore enabled state for {unit}")
                 elif unit_file_state in ("disabled", "masked", "masked-runtime"):
                     if unit_file_state.startswith("masked"):
-                        rollback_command(["systemctl", "mask", unit], f"restore masked state for {unit}")
+                        command = ["systemctl", "mask"]
+                        if unit_file_state == "masked-runtime":
+                            command.append("--runtime")
+                        rollback_command(command + [unit], f"restore masked state for {unit}")
                     else:
                         rollback_command(["systemctl", "disable", unit], f"restore disabled state for {unit}")
                 # static/indirect/generated/transient/linked/alias states are
@@ -295,7 +301,7 @@ def install(source_dir: Path, root: Path = Path("/"), runner=subprocess.run,
                     if verified.returncode != 0 or fields.get("LoadState") != load_state:
                         rollback_errors.append(f"verify restored LoadState for {unit} failed")
                         continue
-                    if active_state in ("active", "inactive", "failed") and fields.get("ActiveState") != active_state:
+                    if active_state in ("active", "inactive") and fields.get("ActiveState") != active_state:
                         rollback_errors.append(f"verify restored ActiveState for {unit}: expected {active_state}, got {fields.get('ActiveState')}")
                     if unit_file_state in ("enabled", "enabled-runtime", "disabled", "masked", "masked-runtime") and fields.get("UnitFileState") != unit_file_state:
                         rollback_errors.append(f"verify restored UnitFileState for {unit}: expected {unit_file_state}, got {fields.get('UnitFileState')}")
