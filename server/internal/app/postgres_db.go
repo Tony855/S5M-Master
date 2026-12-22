@@ -7,6 +7,9 @@ import (
 	pgdialect "s5m-server/internal/persistence/postgres"
 		)
 
+// postgresDB adapts database/sql to the Store query interface.
+type postgresDB struct{ *sql.DB }
+
 func (db *postgresDB) Exec(query string, args ...any) (sql.Result, error) {
 	return db.DB.Exec(bindPostgres(query), args...)
 }
