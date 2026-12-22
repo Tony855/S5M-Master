@@ -196,18 +196,21 @@ def install(source_dir: Path, root: Path = Path("/"), runner=subprocess.run,
         return _install_impl(source_dir, root, runner, enable_systemd, require_root)
     except Exception as original:
         rollback_errors = []
-        if enable_systemd:
-            for unit, (was_enabled, was_active) in states.items():
-                for command in (["systemctl", "start" if was_active else "stop", unit],
-                                ["systemctl", "enable" if was_enabled else "disable", unit]):
-                    try:
-                        runner(command, text=True, capture_output=True, check=False)
-                    except Exception as exc:
-                        rollback_errors.append(f"{unit}: {exc}")
+
+        def rollback_command(command: list[str], label: str) -> None:
             try:
-                runner(["systemctl", "daemon-reload"], text=True, capture_output=True, check=False)
+                result = runner(command, text=True, capture_output=True, check=False)
+                if result.returncode != 0:
+                    detail = (result.stderr or result.stdout or "").strip()
+                    rollback_errors.append(f"{label} (exit {result.returncode}): {detail}")
             except Exception as exc:
-                rollback_errors.append(f"daemon-reload: {exc}")
+                rollback_errors.append(f"{label}: {exc}")
+
+        # Stop the newly installed units before restoring their unit files.
+        if enable_systemd:
+            for unit in reversed(list(UNIT_FILES.values())):
+                rollback_command(["systemctl", "stop", unit], f"stop {unit}")
+
         for path, value in reversed(list(prior.items())):
             try:
                 if value is None:
@@ -229,6 +232,22 @@ def install(source_dir: Path, root: Path = Path("/"), runner=subprocess.run,
                         except OSError: pass
             except OSError as exc:
                 rollback_errors.append(f"{path}: {exc}")
+        if enable_systemd:
+            rollback_command(["systemctl", "daemon-reload"], "daemon-reload after restoring unit files")
+            for unit, (was_enabled, was_active) in states.items():
+                rollback_command(["systemctl", "enable" if was_enabled else "disable", unit],
+                                 f"restore enabled state for {unit}")
+                rollback_command(["systemctl", "start" if was_active else "stop", unit],
+                                 f"restore active state for {unit}")
+            for unit, (was_enabled, was_active) in states.items():
+                for verb, expected in (("is-enabled", was_enabled), ("is-active", was_active)):
+                    try:
+                        verified = runner(["systemctl", verb, unit], text=True, capture_output=True, check=False)
+                        actual = verified.returncode == 0
+                        if actual != expected:
+                            rollback_errors.append(f"verify restored state {verb} {unit}: expected {expected}, got {actual}")
+                    except Exception as exc:
+                        rollback_errors.append(f"verify restored state {verb} {unit}: {exc}")
         for directory, existed in reversed(list(prior_dirs.items())):
             if not existed:
                 try: directory.rmdir()

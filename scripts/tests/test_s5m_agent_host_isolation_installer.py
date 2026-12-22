@@ -65,6 +65,20 @@ class HostInstallerTests(unittest.TestCase):
   self.assertFalse((self.root/"etc/s5m-agent/host-isolation.json").exists())
   self.assertFalse((self.root/"etc/systemd/system/s5m-agent-host-isolation-events.service").exists())
 
+ def test_rollback_command_nonzero_is_reported_as_incomplete(self):
+  destination=self.root/"usr/lib/s5m-agent/linux-docker-host-isolation.py"
+  destination.parent.mkdir(parents=True)
+  destination.write_text("previous controller")
+  def fail_install_and_rollback(command,**kwargs):
+   if command[:3]==["systemctl","enable","--now"] and command[-1].endswith("reconcile.timer"):
+    return SimpleNamespace(returncode=1,stdout="",stderr="timer failed")
+   if command[:2]==["systemctl","stop"] and command[-1].endswith("events.service"):
+    return SimpleNamespace(returncode=1,stdout="",stderr="stop failed")
+   return SimpleNamespace(returncode=0,stdout="",stderr="")
+  with self.assertRaisesRegex(installer.InstallError,"rollback incomplete"):
+   installer.install(self.src,self.root,runner=fail_install_and_rollback,enable_systemd=True,require_root=False)
+  self.assertEqual(destination.read_text(),"previous controller")
+
  def test_rejects_group_world_writable_install_directory(self):
   directory=self.root/"usr/lib/s5m-agent"
   directory.mkdir(parents=True)
