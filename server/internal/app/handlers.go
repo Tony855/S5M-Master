@@ -27,39 +27,25 @@ import (
 	proxyimport "s5m-server/internal/proxy"
 	"gopkg.in/yaml.v3"
 
+	"s5m-server/internal/httpapi"
 	"s5m-server/internal/mihomodns"
 )
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
+	httpapi.WriteJSON(w, code, v)
 }
 
 func writeErr(w http.ResponseWriter, code int, msg string) {
 	slog.Error("API 报错", "code", code, "msg", msg)
-	writeJSON(w, code, map[string]string{"error": msg})
+	httpapi.WriteJSON(w, code, map[string]string{"error": msg})
 }
 
-const maxJSONRequestBody = 2 << 20
+const maxJSONRequestBody = httpapi.DefaultMaxJSONRequestBody
 
-var errRequestBodyTooLarge = errors.New("请求体超过大小限制")
+var errRequestBodyTooLarge = httpapi.ErrRequestBodyTooLarge
 
 func decodeLimited(r *http.Request, maxBytes int64, sizeLabel string, v any) error {
-	if maxBytes <= 0 {
-		return errors.New("请求体大小限制无效")
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
-	if err != nil {
-		return err
-	}
-	if int64(len(body)) > maxBytes {
-		return fmt.Errorf("%w: %s", errRequestBodyTooLarge, sizeLabel)
-	}
-	if err := json.Unmarshal(body, v); err != nil {
-		return err
-	}
-	return nil
+	return httpapi.DecodeLimited(r, maxBytes, sizeLabel, v)
 }
 
 func decode(r *http.Request, v any) error {
@@ -67,10 +53,7 @@ func decode(r *http.Request, v any) error {
 }
 
 func decodeErrorStatus(err error) int {
-	if errors.Is(err, errRequestBodyTooLarge) {
-		return http.StatusRequestEntityTooLarge
-	}
-	return http.StatusBadRequest
+	return httpapi.DecodeErrorStatus(err)
 }
 
 func (a *App) handleCreateBrowserEventsTicket(w http.ResponseWriter, r *http.Request) {
