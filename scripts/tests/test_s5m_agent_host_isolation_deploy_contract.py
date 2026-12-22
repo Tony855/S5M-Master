@@ -31,6 +31,7 @@ assert 'pending+=("$unit")' in runtime
 assert 'S5M_HOST_ISOLATION_PAUSED_UNITS=("${pending[@]}")' in runtime
 assert "s5m_host_isolation_restore_monitors || true' EXIT" in agent
 assert "s5m_host_isolation_restore_monitors || true' RETURN" in interactive
+assert "s5m_host_isolation_restore_monitors || true; trap - EXIT' EXIT" in interactive
 assert runtime.index("S5M_AGENT_CONTAINER=%s") < runtime.index("if python3 - \"$bindings_file\"")
 assert "systemctl disable --now s5m-agent-host-isolation-boot-guard.service" in runtime
 assert runtime.index("install -d -m 0700 /run/s5m-agent-host-isolation") < runtime.index('mktemp /run/s5m-agent-host-isolation/.current-bindings')
