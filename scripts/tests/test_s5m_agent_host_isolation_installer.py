@@ -50,6 +50,28 @@ class HostInstallerTests(unittest.TestCase):
    if command[:2]==["systemctl","enable"]: return SimpleNamespace(returncode=1,stdout="",stderr="unit failed")
    return SimpleNamespace(returncode=0,stdout="{}",stderr="")
   with self.assertRaises(installer.InstallError): installer.install(self.src,self.root,runner=fail_enable,enable_systemd=True,require_root=False)
+ def test_systemd_failure_rolls_back_installed_files_and_new_policy(self):
+  original=Path(self.tmp.name)/"original-controller"
+  destination=self.root/"usr/lib/s5m-agent/linux-docker-host-isolation.py"
+  destination.parent.mkdir(parents=True)
+  destination.write_text("previous controller")
+  def fail_timer(command,**kwargs):
+   if command[:3]==["systemctl","enable","--now"] and command[-1].endswith("reconcile.timer"):
+    return SimpleNamespace(returncode=1,stdout="",stderr="timer failed")
+   return SimpleNamespace(returncode=0,stdout="",stderr="")
+  with self.assertRaisesRegex(installer.InstallError,"systemd setup failed"):
+   installer.install(self.src,self.root,runner=fail_timer,enable_systemd=True,require_root=False)
+  self.assertEqual(destination.read_text(),"previous controller")
+  self.assertFalse((self.root/"etc/s5m-agent/host-isolation.json").exists())
+  self.assertFalse((self.root/"etc/systemd/system/s5m-agent-host-isolation-events.service").exists())
+
+ def test_rejects_group_world_writable_install_directory(self):
+  directory=self.root/"usr/lib/s5m-agent"
+  directory.mkdir(parents=True)
+  directory.chmod(0o777)
+  with self.assertRaisesRegex(installer.InstallError,"group/world-writable"):
+   installer.install(self.src,self.root,runner=self.runner_ok,enable_systemd=False,require_root=False)
+
  def test_routeros_detection_is_explicit(self):
   self.assertTrue(installer.is_routeros_image("ghcr.io/tony855/s5m-agent-routeros:v1"))
   self.assertFalse(installer.is_routeros_image("ghcr.io/tony855/s5m-agent:v1"))

@@ -28,7 +28,12 @@ def _safe_directory(path: Path) -> None:
             raise InstallError(f"unsafe directory path: {path}")
     else:
         path.mkdir(parents=True, mode=0o755)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o022:
+        raise InstallError(f"unsafe or group/world-writable directory: {path}")
     if os.geteuid() == 0:
+        if info.st_uid != 0:
+            raise InstallError(f"directory is not root-owned: {path}")
         os.chown(path, 0, 0)
 
 def _atomic_install(source: Path, destination: Path, mode: int) -> None:
@@ -73,7 +78,7 @@ def _ensure_policy(path: Path) -> bool:
         raise
     return True
 
-def install(source_dir: Path, root: Path = Path("/"), runner=subprocess.run,
+def _install_impl(source_dir: Path, root: Path = Path("/"), runner=subprocess.run,
             enable_systemd: bool = True, require_root: bool = True) -> dict:
     if platform.system() != "Linux":
         raise InstallError("Linux Docker Host isolation is Linux-only")
@@ -144,9 +149,96 @@ def install(source_dir: Path, root: Path = Path("/"), runner=subprocess.run,
             result = runner(command, text=True, capture_output=True, check=False)
             if result.returncode != 0:
                 raise InstallError("systemd setup failed: " + " ".join(command) + ": " + (result.stderr or "").strip())
+        required_states = (
+            ("is-enabled", "s5m-agent-host-isolation-boot-guard.service"),
+            ("is-active", "s5m-agent-host-isolation-events.service"),
+            ("is-enabled", "s5m-agent-host-isolation-events.service"),
+            ("is-active", "s5m-agent-host-isolation-reconcile.timer"),
+            ("is-enabled", "s5m-agent-host-isolation-reconcile.timer"),
+        )
+        for verb, unit in required_states:
+            verified = runner(["systemctl", verb, unit], text=True, capture_output=True, check=False)
+            if verified.returncode != 0:
+                raise InstallError(f"systemd post-install verification failed: {verb} {unit}")
     return {"installed": True, "policy_created": created_policy,
             "policy_path": str(policy_path), "systemd_enabled": enable_systemd,
             "scope": "linux-docker-host"}
+
+
+def install(source_dir: Path, root: Path = Path("/"), runner=subprocess.run,
+            enable_systemd: bool = True, require_root: bool = True) -> dict:
+    """Run installation as a rollback-capable transaction."""
+    root = root.resolve()
+    lib_dir, unit_dir = root / "usr/lib/s5m-agent", root / "etc/systemd/system"
+    policy_dir, state_dir = root / "etc/s5m-agent", root / "var/lib/s5m-agent-host-isolation"
+    destinations = ([lib_dir / name for name in SOURCE_FILES.values()] +
+                    [unit_dir / name for name in UNIT_FILES.values()])
+    policy = policy_dir / "host-isolation.json"
+    prior = {}
+    for path in destinations + [policy]:
+        if path.is_symlink():
+            raise InstallError(f"refusing symlink destination: {path}")
+        if path.exists():
+            if not path.is_file():
+                raise InstallError(f"destination is not a regular file: {path}")
+            info = path.stat()
+            prior[path] = (path.read_bytes(), stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid)
+        else:
+            prior[path] = None
+    prior_dirs = {p: p.exists() for p in (lib_dir, unit_dir, policy_dir, state_dir)}
+    states = {}
+    if enable_systemd:
+        for unit in UNIT_FILES.values():
+            states[unit] = (
+                runner(["systemctl", "is-enabled", unit], text=True, capture_output=True, check=False).returncode == 0,
+                runner(["systemctl", "is-active", unit], text=True, capture_output=True, check=False).returncode == 0)
+    try:
+        return _install_impl(source_dir, root, runner, enable_systemd, require_root)
+    except Exception as original:
+        rollback_errors = []
+        if enable_systemd:
+            for unit, (was_enabled, was_active) in states.items():
+                for command in (["systemctl", "start" if was_active else "stop", unit],
+                                ["systemctl", "enable" if was_enabled else "disable", unit]):
+                    try:
+                        runner(command, text=True, capture_output=True, check=False)
+                    except Exception as exc:
+                        rollback_errors.append(f"{unit}: {exc}")
+            try:
+                runner(["systemctl", "daemon-reload"], text=True, capture_output=True, check=False)
+            except Exception as exc:
+                rollback_errors.append(f"daemon-reload: {exc}")
+        for path, value in reversed(list(prior.items())):
+            try:
+                if value is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    content, mode, uid, gid = value
+                    fd, temporary = tempfile.mkstemp(prefix=".s5m-rollback.", dir=str(path.parent))
+                    try:
+                        with os.fdopen(fd, "wb") as stream:
+                            stream.write(content)
+                            stream.flush()
+                            os.fsync(stream.fileno())
+                        os.chmod(temporary, mode)
+                        if os.geteuid() == 0:
+                            os.chown(temporary, uid, gid)
+                        os.replace(temporary, path)
+                    finally:
+                        try: os.unlink(temporary)
+                        except OSError: pass
+            except OSError as exc:
+                rollback_errors.append(f"{path}: {exc}")
+        for directory, existed in reversed(list(prior_dirs.items())):
+            if not existed:
+                try: directory.rmdir()
+                except OSError: pass
+        if rollback_errors:
+            raise InstallError(f"{original}; rollback incomplete: {'; '.join(rollback_errors)}") from original
+        if isinstance(original, InstallError):
+            raise
+        raise InstallError(f"installation failed and was rolled back: {original}") from original
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
