@@ -99,7 +99,7 @@ def install(source_dir: Path, root: Path = Path("/"), runner=subprocess.run,
     for source_name, target_name in SOURCE_FILES.items():
         _atomic_install(source_dir / source_name, lib_dir / target_name, 0o755)
     for source_name, target_name in UNIT_FILES.items():
-        source = source_dir / target_name
+        source = source_dir / source_name
         if source_name.endswith(".service"):
             content = source.read_text(encoding="utf-8")
             content = content.replace("/usr/lib/s5m-agent/", str(lib_dir) + "/")
