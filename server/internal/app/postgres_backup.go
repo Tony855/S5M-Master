@@ -341,6 +341,15 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Stop new API work, close long-lived WebSockets, and wait for every
+	// in-flight Store user before closing or replacing the connection pool.
+	releaseStoreAccess, gateErr := a.beginStoreRestore()
+	if gateErr != nil {
+		writeErr(w, http.StatusConflict, "主控端数据库恢复任务已在运行")
+		return
+	}
+	defer releaseStoreAccess()
+
 	// Stop accepting connections before checking for other server processes.
 	if err := a.store.db.Close(); err != nil {
 		if reopenErr := reopenStore(); reopenErr != nil {
