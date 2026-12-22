@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Strict, side-effect-free primitives for Linux Docker Host isolation.
-
-This module deliberately does not mutate firewall state. Enforcement is added
-only after topology discovery and policy validation can be tested independently.
-"""
+"""Linux Docker Host isolation policy, topology discovery and nftables controller."""
 from __future__ import annotations
 
 import argparse
@@ -292,7 +288,7 @@ def main() -> int:
                               "published_mappings": len(mappings), "rules_sha256": digest,
                               "verified": True}, sort_keys=True))
             return 0
-    except PolicyError as exc:
+    except (PolicyError, OSError) as exc:
         print(f"host-isolation: unsafe or unavailable policy: {exc}", file=sys.stderr)
         return 1
     print("host-isolation: use --apply to reconcile the inspected Linux Docker container", file=sys.stderr)

@@ -170,6 +170,18 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(watcher.is_agent_event({"Type": "container", "Action": "connect", "Actor": {"Attributes": {"name": "s5m-agent"}}}, "s5m-agent"))
         self.assertTrue(watcher.is_agent_event({"Type": "container", "Action": "die", "Actor": {"Attributes": {"name": "/s5m-agent"}}}, "s5m-agent"))
 
+    def test_systemd_units_allow_netlink_for_nftables_controller(self):
+        root = Path(__file__).parents[2]
+        for unit in (
+            "scripts/systemd/s5m-agent-host-isolation-events.service",
+            "scripts/systemd/s5m-agent-host-isolation-reconcile.service",
+        ):
+            with self.subTest(unit=unit):
+                content = (root / unit).read_text(encoding="utf-8")
+                self.assertIn("RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK", content)
+                self.assertIn("User=root", content)
+                self.assertIn("ProtectSystem=strict", content)
+
 
 if __name__ == "__main__":
     unittest.main()
