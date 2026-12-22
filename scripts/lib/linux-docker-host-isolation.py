@@ -11,6 +11,8 @@ import json
 import os
 import stat
 import sys
+import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -427,11 +429,144 @@ def discover_container(container: str, runner=subprocess.run) -> list[dict[str, 
     return normalize_docker_inspect(document)
 
 
+
+DEFAULT_EVIDENCE_PATH = "/var/lib/s5m-agent/host-isolation-evidence.json"
+HOST_EVIDENCE_SCOPE = "linux-docker-host"
+
+
+def inspect_container_snapshot(container: str, runner=subprocess.run) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    result = runner(["docker", "inspect", container], text=True,
+                    capture_output=True, check=False)
+    if result.returncode != 0:
+        raise PolicyError("Docker inspect failed for Host evidence: " + (result.stderr or "").strip())
+    try:
+        document = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise PolicyError("Docker inspect returned malformed Host evidence JSON") from exc
+    mappings = normalize_docker_inspect(document)
+    item = document[0]
+    container_id = item.get("Id")
+    name = item.get("Name")
+    image_id = item.get("Image")
+    if not isinstance(container_id, str) or len(container_id) != 64 or any(ch not in "0123456789abcdef" for ch in container_id.lower()):
+        raise PolicyError("Docker immutable container ID is unavailable or malformed")
+    if not isinstance(name, str) or not name:
+        raise PolicyError("Docker container name is unavailable")
+    if not isinstance(image_id, str) or not image_id.startswith("sha256:") or len(image_id) != 71:
+        raise PolicyError("Docker immutable image ID is unavailable or malformed")
+    return {"id": container_id.lower(), "name": name.lstrip("/"),
+            "image_id": image_id, "state": "running"}, mappings
+
+
+def _rules_are_verified(script: str, output: str) -> bool:
+    for required in ("input_guard", "forward_guard", "trusted4", "trusted6"):
+        if required not in output:
+            return False
+    for marker in ("s5m-host-input-allow", "s5m-host-input-deny",
+                   "s5m-host-forward-allow", "s5m-host-forward-deny",
+                   "s5m-host-loopback-allow", "s5m-host-loopback-deny",
+                   "s5m-host-prestart-input-allow", "s5m-host-prestart-input-deny",
+                   "s5m-host-prestart-forward-allow", "s5m-host-prestart-forward-deny",
+                   "s5m-host-prestart-loopback-allow", "s5m-host-prestart-loopback-deny"):
+        expected = script.count(marker)
+        if expected and output.count(marker) < expected:
+            return False
+    return True
+
+
+def _systemd_unit_state(unit: str, runner=subprocess.run) -> dict[str, bool]:
+    active = runner(["systemctl", "is-active", "--quiet", unit],
+                    text=True, capture_output=True, check=False).returncode == 0
+    enabled = runner(["systemctl", "is-enabled", "--quiet", unit],
+                     text=True, capture_output=True, check=False).returncode == 0
+    return {"active": active, "enabled": enabled}
+
+
+def build_host_evidence(container: str, policy: dict[str, Any], runner=subprocess.run,
+                        now: datetime | None = None) -> dict[str, Any]:
+    observed, mappings = inspect_container_snapshot(container, runner=runner)
+    script, digest = render_nftables(policy, mappings)
+    nft = runner(["nft", "-a", "list", "table", "inet", TABLE_NAME],
+                 text=True, capture_output=True, check=False)
+    nft_verified = nft.returncode == 0 and _rules_are_verified(script, nft.stdout)
+    units = {
+        "events_service": _systemd_unit_state("s5m-agent-host-isolation-events.service", runner),
+        "reconcile_timer": _systemd_unit_state("s5m-agent-host-isolation-reconcile.timer", runner),
+    }
+    failures = []
+    if not nft_verified:
+        failures.append("owned_nftables_table_or_rule_coverage_unverified")
+    for name, state in units.items():
+        if not state["active"] or not state["enabled"]:
+            failures.append(name + "_not_active_and_enabled")
+    bindings = []
+    for item in mappings:
+        loopback = item["host_ip"] in ("127.0.0.1", "::1")
+        bindings.append({
+            **item,
+            "ingress_coverage": ["input"] if loopback else ["input", "forward"],
+        })
+    timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return {
+        "version": 1,
+        "scope": HOST_EVIDENCE_SCOPE,
+        "generated_at": timestamp,
+        "container": observed,
+        "published_bindings": bindings,
+        "trusted_sources": policy["trusted_sources"],
+        "nftables": {
+            "family": "inet", "table": TABLE_NAME,
+            "chains": ["input_guard", "forward_guard"],
+            "rules_sha256": digest, "verified": nft_verified,
+        },
+        "systemd": units,
+        "health": {"verified": not failures, "failure_reasons": failures},
+    }
+
+
+def persist_host_evidence(evidence: dict[str, Any], path: str | os.PathLike[str] = DEFAULT_EVIDENCE_PATH,
+                          require_root: bool = True) -> str:
+    if evidence.get("scope") != HOST_EVIDENCE_SCOPE or evidence.get("version") != 1:
+        raise PolicyError("refusing to persist evidence outside the linux-docker-host scope")
+    if require_root and os.geteuid() != 0:
+        raise PolicyError("Host evidence must be persisted by root")
+    target = Path(path)
+    parent = target.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    parent_info = parent.lstat()
+    if stat.S_ISLNK(parent_info.st_mode) or not stat.S_ISDIR(parent_info.st_mode):
+        raise PolicyError("Host evidence directory must be a real directory")
+    if require_root and (parent_info.st_uid != 0 or stat.S_IMODE(parent_info.st_mode) & 0o022):
+        raise PolicyError("Host evidence directory must be root-owned and not group/world writable")
+    if target.exists() or target.is_symlink():
+        if target.is_symlink() or not target.is_file():
+            raise PolicyError("Host evidence destination must be a regular non-symlink file")
+    fd, temporary = tempfile.mkstemp(prefix=".host-evidence.", dir=str(parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(evidence, stream, sort_keys=True, separators=(",", ":"))
+            stream.write("\\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, 0o600)
+        if require_root:
+            os.chown(temporary, 0, 0)
+        os.replace(temporary, target)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+    return str(target)
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--policy", default="/etc/s5m-agent/host-isolation.json")
     parser.add_argument("--validate-policy", action="store_true")
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--write-evidence", action="store_true", help="persist independent Linux Docker Host evidence")
+    parser.add_argument("--evidence-file", default=DEFAULT_EVIDENCE_PATH)
     parser.add_argument("--apply-prestart", action="store_true", help="install a port guard before Docker creates the container")
     parser.add_argument("--bindings-file", help="root-owned JSON host publication bindings for --apply-prestart")
     parser.add_argument("--container", default="s5m-agent")
@@ -457,10 +592,26 @@ def main() -> int:
         if args.apply:
             mappings = discover_container(args.container)
             script, digest = render_nftables(policy, mappings)
-            output = apply_nftables(script)
-            print(json.dumps({"scope": "linux-docker-host", "container": args.container,
-                              "published_mappings": len(mappings), "rules_sha256": digest,
-                              "verified": True}, sort_keys=True))
+            apply_nftables(script)
+            result = {"scope": HOST_EVIDENCE_SCOPE, "container": args.container,
+                      "published_mappings": len(mappings), "rules_sha256": digest,
+                      "verified": True}
+            if args.write_evidence:
+                evidence = build_host_evidence(args.container, policy)
+                path = persist_host_evidence(evidence, args.evidence_file)
+                result["host_evidence_path"] = path
+                result["host_evidence_verified"] = evidence["health"]["verified"]
+                if not evidence["health"]["verified"]:
+                    raise PolicyError("Host evidence is incomplete: " + ", ".join(evidence["health"]["failure_reasons"]))
+            print(json.dumps(result, sort_keys=True))
+            return 0
+        if args.write_evidence:
+            evidence = build_host_evidence(args.container, policy)
+            path = persist_host_evidence(evidence, args.evidence_file)
+            print(json.dumps({"scope": HOST_EVIDENCE_SCOPE, "host_evidence_path": path,
+                              "verified": evidence["health"]["verified"]}, sort_keys=True))
+            if not evidence["health"]["verified"]:
+                raise PolicyError("Host evidence is incomplete: " + ", ".join(evidence["health"]["failure_reasons"]))
             return 0
     except (PolicyError, OSError) as exc:
         print(f"host-isolation: unsafe or unavailable policy: {exc}", file=sys.stderr)
