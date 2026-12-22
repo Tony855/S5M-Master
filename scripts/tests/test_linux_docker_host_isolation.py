@@ -197,6 +197,28 @@ class PolicyTests(unittest.TestCase):
                          [["nft", "list"], ["nft", "-c"], ["nft", "-f"], ["nft", "-a"]])
         self.assertNotIn("flush ruleset", calls[2][1]["input"])
 
+    def test_post_apply_verification_failure_restores_previous_prestart_guard(self):
+        calls = []
+        previous = 'table inet s5m_agent_host { chain input_guard { type filter hook input priority -10; } comment "prestart-guard" }'
+        def fake_runner(command, **kwargs):
+            calls.append((command, kwargs))
+            if command[:3] == ["nft", "list", "table"]:
+                return SimpleNamespace(returncode=0, stdout=previous, stderr="")
+            if command[:3] == ["nft", "-c", "-f"]:
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            if command[:3] == ["nft", "-a", "list"]:
+                return SimpleNamespace(returncode=0, stdout="table inet s5m_agent_host { }", stderr="")
+            if command[:2] == ["nft", "-f"]:
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            raise AssertionError(command)
+        with tempfile.TemporaryDirectory() as root, patch.object(host, "LOCK_FILE", str(Path(root) / "lock")):
+            with self.assertRaisesRegex(host.PolicyError, "previous S5M guard restored"):
+                host.apply_nftables("add table inet s5m_agent_host\\n", runner=fake_runner)
+        restore_calls = [item for item in calls if item[0][:2] == ["nft", "-f"]]
+        self.assertEqual(len(restore_calls), 2)
+        self.assertIn("prestart-guard", restore_calls[1][1]["input"])
+        self.assertIn("delete table inet s5m_agent_host", restore_calls[1][1]["input"])
+
     def test_apply_refuses_when_candidate_check_fails_without_applying(self):
         calls = []
         def fake_runner(command, **kwargs):

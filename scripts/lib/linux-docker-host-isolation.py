@@ -351,7 +351,7 @@ def render_prestart_nftables(policy: dict[str, Any],
     return body, hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 def apply_nftables(script: str, runner=subprocess.run) -> str:
-    """Check and atomically apply only the S5M-owned table, then verify it exists."""
+    """Atomically replace the S5M-owned table and restore its prior guard on verify failure."""
     if not sys.platform.startswith("linux"):
         raise PolicyError("Linux nftables controller cannot run on this platform")
     lock_path = Path(LOCK_FILE)
@@ -360,9 +360,10 @@ def apply_nftables(script: str, runner=subprocess.run) -> str:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         exists = runner(["nft", "list", "table", "inet", TABLE_NAME],
                         text=True, capture_output=True, check=False)
+        previous_table = exists.stdout if exists.returncode == 0 else ""
         batch = script
         if exists.returncode == 0:
-            batch = f"delete table inet {TABLE_NAME}\n" + batch
+            batch = f"delete table inet {TABLE_NAME}\\n" + batch
         elif exists.returncode != 1:
             raise PolicyError("cannot determine ownership table state: " + (exists.stderr or "").strip())
         checked = runner(["nft", "-c", "-f", "-"], input=batch,
@@ -375,22 +376,44 @@ def apply_nftables(script: str, runner=subprocess.run) -> str:
             raise PolicyError("nftables atomic apply failed: " + (applied.stderr or "").strip())
         verified = runner(["nft", "-a", "list", "table", "inet", TABLE_NAME],
                           text=True, capture_output=True, check=False)
-        if verified.returncode != 0:
-            raise PolicyError("nftables post-apply verification failed: " + (verified.stderr or "").strip())
-        for required in ("input_guard", "forward_guard", "trusted4", "trusted6"):
-            if required not in verified.stdout:
-                raise PolicyError("nftables post-apply verification missing " + required)
-        for marker in ("s5m-host-input-allow", "s5m-host-input-deny",
-                       "s5m-host-forward-allow", "s5m-host-forward-deny",
-                       "s5m-host-loopback-allow", "s5m-host-loopback-deny",
-                       "s5m-host-prestart-input-allow", "s5m-host-prestart-input-deny",
-                       "s5m-host-prestart-forward-allow", "s5m-host-prestart-forward-deny",
-                       "s5m-host-prestart-loopback-allow", "s5m-host-prestart-loopback-deny"):
-            expected = script.count(marker)
-            if expected and verified.stdout.count(marker) < expected:
-                raise PolicyError("nftables post-apply verification missing rules: " + marker)
-        return verified.stdout
 
+        def restore_previous_guard() -> bool:
+            if not previous_table.strip():
+                return False
+            restore_batch = f"delete table inet {TABLE_NAME}\\n" + previous_table
+            restore_check = runner(["nft", "-c", "-f", "-"], input=restore_batch,
+                                   text=True, capture_output=True, check=False)
+            if restore_check.returncode != 0:
+                return False
+            restore_apply = runner(["nft", "-f", "-"], input=restore_batch,
+                                   text=True, capture_output=True, check=False)
+            return restore_apply.returncode == 0
+
+        verification_error = ""
+        if verified.returncode != 0:
+            verification_error = "nftables post-apply verification failed: " + (verified.stderr or "").strip()
+        else:
+            for required in ("input_guard", "forward_guard", "trusted4", "trusted6"):
+                if required not in verified.stdout:
+                    verification_error = "nftables post-apply verification missing " + required
+                    break
+            if not verification_error:
+                for marker in ("s5m-host-input-allow", "s5m-host-input-deny",
+                               "s5m-host-forward-allow", "s5m-host-forward-deny",
+                               "s5m-host-loopback-allow", "s5m-host-loopback-deny",
+                               "s5m-host-prestart-input-allow", "s5m-host-prestart-input-deny",
+                               "s5m-host-prestart-forward-allow", "s5m-host-prestart-forward-deny",
+                               "s5m-host-prestart-loopback-allow", "s5m-host-prestart-loopback-deny"):
+                    expected = script.count(marker)
+                    if expected and verified.stdout.count(marker) < expected:
+                        verification_error = "nftables post-apply verification missing rules: " + marker
+                        break
+        if verification_error:
+            if previous_table.strip() and not restore_previous_guard():
+                raise PolicyError(verification_error + "; previous S5M guard restoration also failed")
+            raise PolicyError(verification_error + ("; previous S5M guard restored" if previous_table.strip()
+                                                    else "; no previous S5M guard existed"))
+        return verified.stdout
 
 def discover_container(container: str, runner=subprocess.run) -> list[dict[str, Any]]:
     result = runner(["docker", "inspect", container], text=True,
