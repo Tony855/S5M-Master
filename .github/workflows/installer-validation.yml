@@ -25,6 +25,8 @@ on:
       - "scripts/install-server.sh"
       - "scripts/server-installer/**"
       - "scripts/lib/pgdg-keyring.sh"
+      - "scripts/lib/apt-bootstrap.sh"
+      - "scripts/tests/apt-bootstrap-sources.sh"
       - "scripts/lib/pgdg-state.sh"
       - "scripts/tests/pgdg-state-rollback.sh"
       - "scripts/lib/installer-lock.sh"
