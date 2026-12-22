@@ -5,13 +5,13 @@ import argparse, json, os, platform, shutil, stat, subprocess, sys, tempfile
 from pathlib import Path
 
 SOURCE_FILES = {
-    "linux-docker-host-isolation.py": "linux-docker-host-isolation.py",
-    "s5m-agent-host-isolation-events.py": "s5m-agent-host-isolation-events.py",
+    "lib/linux-docker-host-isolation.py": "linux-docker-host-isolation.py",
+    "lib/s5m-agent-host-isolation-events.py": "s5m-agent-host-isolation-events.py",
 }
 UNIT_FILES = {
-    "s5m-agent-host-isolation-events.service": "s5m-agent-host-isolation-events.service",
-    "s5m-agent-host-isolation-reconcile.service": "s5m-agent-host-isolation-reconcile.service",
-    "s5m-agent-host-isolation-reconcile.timer": "s5m-agent-host-isolation-reconcile.timer",
+    "systemd/s5m-agent-host-isolation-events.service": "s5m-agent-host-isolation-events.service",
+    "systemd/s5m-agent-host-isolation-reconcile.service": "s5m-agent-host-isolation-reconcile.service",
+    "systemd/s5m-agent-host-isolation-reconcile.timer": "s5m-agent-host-isolation-reconcile.timer",
 }
 DEFAULT_POLICY = {"version": 1, "trusted_sources": {"ipv4": [], "ipv6": []}}
 
@@ -141,7 +141,7 @@ def install(source_dir: Path, root: Path = Path("/"), runner=subprocess.run,
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", required=True, help="Agent image reference; RouterOS images are skipped")
-    parser.add_argument("--source-dir", default=str(Path(__file__).resolve().parent))
+    parser.add_argument("--source-dir", default=str(Path(__file__).resolve().parent.parent))
     parser.add_argument("--no-systemd", action="store_true", help="install files and validate policy without enabling units")
     args = parser.parse_args()
     if is_routeros_image(args.image):
