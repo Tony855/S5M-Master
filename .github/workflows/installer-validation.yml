@@ -25,6 +25,7 @@ on:
       - "scripts/install-server.sh"
       - "scripts/server-installer/**"
       - "scripts/lib/pgdg-keyring.sh"
+      - "scripts/lib/postgres-command-paths.sh"
       - "scripts/lib/apt-bootstrap.sh"
       - "scripts/tests/apt-bootstrap-sources.sh"
       - "scripts/lib/pgdg-state.sh"
@@ -85,6 +86,7 @@ on:
       - "scripts/install-server.sh"
       - "scripts/server-installer/**"
       - "scripts/lib/pgdg-keyring.sh"
+      - "scripts/lib/postgres-command-paths.sh"
       - "scripts/lib/apt-bootstrap.sh"
       - "scripts/tests/apt-bootstrap-sources.sh"
       - "scripts/tests/pgdg-keyring-permissions.sh"
@@ -157,7 +159,7 @@ jobs:
 
       - name: Check Bash syntax
         run: |
-          bash -n scripts/install.sh scripts/lib/installer-lock.sh scripts/tests/server-installer-lock.sh scripts/lib/pgdg-keyring.sh scripts/lib/apt-bootstrap.sh scripts/tests/apt-bootstrap-sources.sh scripts/lib/pgdg-state.sh scripts/tests/pgdg-state-rollback.sh scripts/lib/run-postgres-tests.sh scripts/tests/pgdg-keyring-permissions.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh scripts/tests/agent-upgrade-doc-safety.sh
+          bash -n scripts/install.sh scripts/lib/postgres-command-paths.sh scripts/lib/installer-lock.sh scripts/tests/server-installer-lock.sh scripts/lib/pgdg-keyring.sh scripts/lib/apt-bootstrap.sh scripts/tests/apt-bootstrap-sources.sh scripts/lib/pgdg-state.sh scripts/tests/pgdg-state-rollback.sh scripts/lib/run-postgres-tests.sh scripts/tests/pgdg-keyring-permissions.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh scripts/tests/agent-upgrade-doc-safety.sh
           for script in scripts/install-server.sh scripts/server-installer/*.sh; do bash -n "$script"; done
           bash scripts/tests/pgdg-keyring-permissions.sh
           bash scripts/tests/apt-bootstrap-sources.sh
@@ -297,9 +299,9 @@ jobs:
           runbook = Path("docs/INSTALL_DEPLOY_RUNBOOK_CN.md").read_text(encoding="utf-8")
           assert "systemctl status mihomo" not in runbook and "journalctl -u mihomo" not in runbook
           assert "/etc/s5m-master-server.env" in runbook and "/opt/S5M-Server/S5M-Server" in runbook
-          assert 'pg_dump --host=127.0.0.1' in installer
+          assert '"$PG_DUMP_BIN" --host=127.0.0.1' in installer
           assert '"$BACKUP/s5m.dump"' in installer
-          assert 'pg_restore --list "$BACKUP/s5m.dump"' in installer
+          assert '"$PG_RESTORE_BIN" --list "$BACKUP/s5m.dump"' in installer
           assert 'rollback_install "Go 依赖下载失败"' in installer
           assert 'rollback_install "Go 单元测试失败"' in installer
           assert 'rollback_install "S5M-Server 编译失败"' in installer
@@ -390,7 +392,7 @@ jobs:
         run: bash scripts/tests/server-installer-admin-credentials.sh
 
       - name: Run ShellCheck errors
-        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/lib/installer-lock.sh scripts/lib/pgdg-state.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh
+        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/lib/installer-lock.sh scripts/lib/postgres-command-paths.sh scripts/lib/pgdg-state.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh
 
       - name: Verify immutable GitHub Action references
         run: bash scripts/tests/verify-workflow-action-pins.sh

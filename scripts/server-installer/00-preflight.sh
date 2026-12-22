@@ -348,19 +348,23 @@ if ! apt-get install -y -qq "${apt_packages[@]}" > /dev/null; then
   exit 1
 fi
 
+# shellcheck source=../lib/postgres-command-paths.sh
+source "$ROOT/scripts/lib/postgres-command-paths.sh"
+s5m_resolve_postgres_commands || exit 1
+
 # Do not start the PostgreSQL meta-unit: it can start unrelated installed clusters.
 # Start/enable only the supported PostgreSQL 17 main cluster.
 systemctl enable --now "$PG_CLUSTER_UNIT"
-PG_PORT="$(pg_lsclusters 2>/dev/null | awk '$1 == "17" && $2 == "main" && $4 == "online" { print $3; exit }')"
+PG_PORT="$("$PG_LSCLUSTERS_BIN" 2>/dev/null | awk '$1 == "17" && $2 == "main" && $4 == "online" { print $3; exit }')"
 if [[ -z "$PG_PORT" ]]; then
   echo "❌ PostgreSQL 17 main cluster 未运行；请检查 pg_lsclusters 与 journalctl -u postgresql。" >&2
   exit 1
 fi
 for _ in $(seq 1 30); do
-  pg_isready -h 127.0.0.1 -p "$PG_PORT" -U postgres -d postgres >/dev/null 2>&1 && break
+  "$PG_ISREADY_BIN" -h 127.0.0.1 -p "$PG_PORT" -U postgres -d postgres >/dev/null 2>&1 && break
   sleep 1
 done
-pg_isready -h 127.0.0.1 -p "$PG_PORT" -U postgres -d postgres >/dev/null 2>&1 || {
+"$PG_ISREADY_BIN" -h 127.0.0.1 -p "$PG_PORT" -U postgres -d postgres >/dev/null 2>&1 || {
   echo "❌ PostgreSQL 17 未能在 127.0.0.1:$PG_PORT 就绪。" >&2
   exit 1
 }
@@ -369,7 +373,7 @@ DATABASE_NAME="s5m_master"
 DATABASE_USER="s5m_master_app"
 DATABASE_ADMIN_USER="s5m_master_maintenance"
 DATABASE_EXISTED_BEFORE_INSTALL=0
-if runuser -u postgres -- psql -p "$PG_PORT" -tAc "SELECT 1 FROM pg_database WHERE datname='$DATABASE_NAME'" | grep -qx 1; then
+if runuser -u postgres -- "$PSQL_BIN" -p "$PG_PORT" -tAc "SELECT 1 FROM pg_database WHERE datname='$DATABASE_NAME'" | grep -qx 1; then
   DATABASE_EXISTED_BEFORE_INSTALL=1
 fi
 # 首次安装时环境文件尚不存在；不要在 set -euo pipefail 下对缺失文件执行 sed。
@@ -391,10 +395,10 @@ DB_ADMIN_PASSWORD="${DB_ADMIN_PASSWORD:-$(openssl rand -hex 32)}"
 # transaction snapshot and rollback traps are active in 20-transaction.sh.
 APP_ROLE_EXISTED_BEFORE_INSTALL=0
 ADMIN_ROLE_EXISTED_BEFORE_INSTALL=0
-if runuser -u postgres -- psql -p "$PG_PORT" -tAc "SELECT 1 FROM pg_roles WHERE rolname='$DATABASE_USER'" | grep -qx 1; then
+if runuser -u postgres -- "$PSQL_BIN" -p "$PG_PORT" -tAc "SELECT 1 FROM pg_roles WHERE rolname='$DATABASE_USER'" | grep -qx 1; then
   APP_ROLE_EXISTED_BEFORE_INSTALL=1
 fi
-if runuser -u postgres -- psql -p "$PG_PORT" -tAc "SELECT 1 FROM pg_roles WHERE rolname='$DATABASE_ADMIN_USER'" | grep -qx 1; then
+if runuser -u postgres -- "$PSQL_BIN" -p "$PG_PORT" -tAc "SELECT 1 FROM pg_roles WHERE rolname='$DATABASE_ADMIN_USER'" | grep -qx 1; then
   ADMIN_ROLE_EXISTED_BEFORE_INSTALL=1
 fi
 if [[ "$DATABASE_EXISTED_BEFORE_INSTALL" == "1" && ( "$APP_ROLE_EXISTED_BEFORE_INSTALL" != "1" || "$ADMIN_ROLE_EXISTED_BEFORE_INSTALL" != "1" ) ]]; then
@@ -408,7 +412,7 @@ fi
 # its rollback snapshot and traps are armed.
 ADMIN_HAS_APP_MEMBERSHIP=0
 if [[ "$APP_ROLE_EXISTED_BEFORE_INSTALL" == "1" && "$ADMIN_ROLE_EXISTED_BEFORE_INSTALL" == "1" ]]; then
-  if runuser -u postgres -- psql -p "$PG_PORT" -tAc \
+  if runuser -u postgres -- "$PSQL_BIN" -p "$PG_PORT" -tAc \
     "SELECT 1 FROM pg_auth_members
      WHERE roleid = (SELECT oid FROM pg_roles WHERE rolname='$DATABASE_USER')
        AND member = (SELECT oid FROM pg_roles WHERE rolname='$DATABASE_ADMIN_USER')" | grep -qx 1; then
@@ -418,13 +422,13 @@ fi
 if [[ "$APP_ROLE_EXISTED_BEFORE_INSTALL" == "1" ]]; then
   APP_CHECK_DATABASE="postgres"
   if [[ "$DATABASE_EXISTED_BEFORE_INSTALL" == "1" ]]; then APP_CHECK_DATABASE="$DATABASE_NAME"; fi
-  if ! PGPASSWORD="$DB_PASSWORD" psql -X -h 127.0.0.1 -p "$PG_PORT" -U "$DATABASE_USER" -d "$APP_CHECK_DATABASE" -v ON_ERROR_STOP=1 -tAc 'SELECT 1' >/dev/null; then
+  if ! PGPASSWORD="$DB_PASSWORD" "$PSQL_BIN" -X -h 127.0.0.1 -p "$PG_PORT" -U "$DATABASE_USER" -d "$APP_CHECK_DATABASE" -v ON_ERROR_STOP=1 -tAc 'SELECT 1' >/dev/null; then
     echo "❌ s5m_master_app 凭据与现有 PostgreSQL 角色不匹配；未修改角色密码。请恢复正确的环境文件后重试。" >&2
     exit 1
   fi
 fi
 if [[ "$ADMIN_ROLE_EXISTED_BEFORE_INSTALL" == "1" ]]; then
-  if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql -X -h 127.0.0.1 -p "$PG_PORT" -U "$DATABASE_ADMIN_USER" -d postgres -v ON_ERROR_STOP=1 -tAc 'SELECT 1' >/dev/null; then
+  if ! PGPASSWORD="$DB_ADMIN_PASSWORD" "$PSQL_BIN" -X -h 127.0.0.1 -p "$PG_PORT" -U "$DATABASE_ADMIN_USER" -d postgres -v ON_ERROR_STOP=1 -tAc 'SELECT 1' >/dev/null; then
     echo "❌ s5m_master_maintenance 凭据与现有 PostgreSQL 角色不匹配；未修改角色密码。请恢复正确的环境文件后重试。" >&2
     exit 1
   fi
