@@ -7,11 +7,6 @@ import (
 	pgdialect "s5m-server/internal/persistence/postgres"
 		)
 
-// bindPostgres converts database/sql-style '?' parameters to PostgreSQL
-// numbered parameters. It ignores question marks inside quoted strings,
-// quoted identifiers, dollar-quoted bodies, and SQL comments.
-
-
 func (db *postgresDB) Exec(query string, args ...any) (sql.Result, error) {
 	return db.DB.Exec(bindPostgres(query), args...)
 }
