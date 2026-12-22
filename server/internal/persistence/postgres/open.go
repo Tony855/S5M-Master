@@ -19,7 +19,9 @@ import (
 	"s5m-server/migrations"
 )
 
-const databaseProductIdentity = "s5m_master"
+const DatabaseProductIdentity = "s5m_master"
+
+const databaseProductIdentity = DatabaseProductIdentity
 
 func Open(databaseURL string) (*sql.DB, error) {
 	if strings.TrimSpace(databaseURL) == "" {
@@ -118,6 +120,10 @@ func validateProductIdentity(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("数据库产品身份不匹配：期望 %s，实际 %s", databaseProductIdentity, identity)
 	}
 	return nil
+}
+
+func ValidateProductIdentity(ctx context.Context, db *sql.DB) error {
+	return validateProductIdentity(ctx, db)
 }
 
 func migrate(parent context.Context, db *sql.DB) error {
