@@ -18,7 +18,7 @@ s5m_create_bootstrap_apt_sources() {
   : > "$output_list" || return 1
   chmod 0644 "$output_list" || return 1
   if [[ -f "$system_list" ]]; then
-    awk 'tolower($0) !~ /apt\\.postgresql\\.org/' "$system_list" > "$output_list" || return 1
+    awk 'tolower($0) !~ /apt\.postgresql\.org/' "$system_list" > "$output_list" || return 1
   fi
 
   if [[ -d "$system_parts" ]]; then
@@ -31,11 +31,11 @@ s5m_create_bootstrap_apt_sources() {
       }
       base="${file##*/}"
       if [[ "$file" == *.list ]]; then
-        awk 'tolower($0) !~ /apt\\.postgresql\\.org/' "$file" > "$output_parts/$base" || return 1
+        awk 'tolower($0) !~ /apt\.postgresql\.org/' "$file" > "$output_parts/$base" || return 1
       else
         # Deb822 source files are paragraph-oriented. Drop only paragraphs
         # referencing PGDG, preserving every unrelated source stanza verbatim.
-        awk 'BEGIN { RS=""; ORS="\\n\\n" } tolower($0) !~ /apt\\.postgresql\\.org/ { print }' \
+        awk 'BEGIN { RS=""; ORS="\n\n" } tolower($0) !~ /apt\.postgresql\.org/ { print }' \
           "$file" > "$output_parts/$base" || return 1
       fi
       chmod 0644 "$output_parts/$base" || return 1
