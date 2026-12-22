@@ -39,6 +39,17 @@ s5m_host_isolation_prepare() {
   done
   python3 "$root/lib/install-s5m-agent-host-isolation.py" --image "$image" --source-dir "$root" --no-systemd || return 1
   install -d -m 0700 /run/s5m-agent-host-isolation || return 1
+  command -v systemctl >/dev/null 2>&1 || { echo "[S5M-Agent][ERROR] 缺少 systemctl，无法安全暂停 Host reconcile" >&2; return 1; }
+  local unit
+  for unit in s5m-agent-host-isolation-reconcile.timer s5m-agent-host-isolation-events.service s5m-agent-host-isolation-reconcile.service; do
+    if systemctl is-active --quiet "$unit"; then
+      systemctl stop "$unit" || { echo "[S5M-Agent][ERROR] 无法暂停 Host reconcile 单元：$unit" >&2; return 1; }
+      if systemctl is-active --quiet "$unit"; then
+        echo "[S5M-Agent][ERROR] Host reconcile 单元仍在运行：$unit" >&2
+        return 1
+      fi
+    fi
+  done
   python3 "$root/lib/s5m-agent-host-isolation-deploy.py" --container "$container" --output "$bindings_file" "${publish_args[@]}" || return 1
   if python3 - "$bindings_file" <<'PY'
 import json,sys
