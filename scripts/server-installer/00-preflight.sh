@@ -395,6 +395,17 @@ fi
 
 # Existing role passwords are immutable. Validate any pre-existing role using
 # the configured credentials; a fresh role will be created only after snapshot.
+# Membership is also inspected read-only here; the transaction grants it only
+# after its rollback snapshot and traps are armed.
+ADMIN_HAS_APP_MEMBERSHIP=0
+if [[ "$APP_ROLE_EXISTED_BEFORE_INSTALL" == "1" && "$ADMIN_ROLE_EXISTED_BEFORE_INSTALL" == "1" ]]; then
+  if runuser -u postgres -- psql -p "$PG_PORT" -tAc \
+    "SELECT 1 FROM pg_auth_members
+     WHERE roleid = (SELECT oid FROM pg_roles WHERE rolname='$DATABASE_USER')
+       AND member = (SELECT oid FROM pg_roles WHERE rolname='$DATABASE_ADMIN_USER')" | grep -qx 1; then
+    ADMIN_HAS_APP_MEMBERSHIP=1
+  fi
+fi
 if [[ "$APP_ROLE_EXISTED_BEFORE_INSTALL" == "1" ]]; then
   APP_CHECK_DATABASE="postgres"
   if [[ "$DATABASE_EXISTED_BEFORE_INSTALL" == "1" ]]; then APP_CHECK_DATABASE="$DATABASE_NAME"; fi
