@@ -4,12 +4,18 @@ from __future__ import annotations
 import argparse, json, logging, subprocess, sys, time
 from typing import Any
 EVENT_ACTIONS = {"create", "start", "restart", "die", "destroy"}
+NETWORK_ACTIONS = {"connect", "disconnect"}
 DEFAULT_CONTROLLER = "/usr/lib/s5m-agent/linux-docker-host-isolation.py"
 
 def is_agent_event(event: Any, container: str) -> bool:
-    if not isinstance(event, dict) or event.get("Type") != "container": return False
+    if not isinstance(event, dict): return False
+    event_type = event.get("Type")
     action = event.get("Action") or event.get("status")
-    if action not in EVENT_ACTIONS: return False
+    # The Docker CLI stream is filtered by the exact Agent container. Network
+    # connect/disconnect events are therefore relevant even though their event
+    # actor is the network rather than the container.
+    if event_type == "network": return action in NETWORK_ACTIONS
+    if event_type != "container" or action not in EVENT_ACTIONS: return False
     actor = event.get("Actor")
     attrs = actor.get("Attributes") if isinstance(actor, dict) else None
     name = attrs.get("name") if isinstance(attrs, dict) else None
@@ -29,11 +35,11 @@ def watch(args: argparse.Namespace) -> int:
         logging.exception("initial host isolation reconciliation failed; waiting for lifecycle events")
     delay = args.reconnect_min
     while True:
-        command = ["docker", "events", "--filter", "type=container", "--filter",
+        command = ["docker", "events", "--filter",
                    "container=" + args.container, "--format", "{{json .}}"]
         logging.info("connecting to Docker event stream for %s", args.container)
         try:
-            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+            process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, bufsize=1)
         except OSError as exc:
             logging.error("cannot start Docker events: %s", exc); time.sleep(delay)
             delay = min(delay * 2, args.reconnect_max); continue
@@ -50,8 +56,7 @@ def watch(args: argparse.Namespace) -> int:
                 try: reconcile(args.controller, args.policy, args.container)
                 except RuntimeError: logging.exception("host isolation reconciliation failed; retaining last-known rules")
             return_code = process.wait()
-            stderr = process.stderr.read().strip() if process.stderr else ""
-            logging.error("Docker event stream ended (status=%s): %s", return_code, stderr or "no diagnostic")
+            logging.error("Docker event stream ended (status=%s)", return_code)
         except KeyboardInterrupt:
             process.terminate(); process.wait(timeout=5); return 0
         finally:

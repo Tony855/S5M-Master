@@ -186,6 +186,12 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(watcher.is_agent_event({"Type": "network", "Action": "connect", "Actor": {"Attributes": {"name": "s5m-agent"}}}, "s5m-agent"))
         self.assertFalse(watcher.is_agent_event({"Type": "container", "Action": "connect", "Actor": {"Attributes": {"name": "s5m-agent"}}}, "s5m-agent"))
         self.assertTrue(watcher.is_agent_event({"Type": "container", "Action": "die", "Actor": {"Attributes": {"name": "/s5m-agent"}}}, "s5m-agent"))
+        self.assertTrue(watcher.is_agent_event({"Type": "network", "Action": "connect",
+            "Actor": {"Attributes": {"name": "bridge", "container": "s5m-agent"}}}, "s5m-agent"))
+        self.assertTrue(watcher.is_agent_event({"Type": "network", "Action": "disconnect",
+            "Actor": {"Attributes": {"name": "bridge", "container": "s5m-agent"}}}, "s5m-agent"))
+        self.assertFalse(watcher.is_agent_event({"Type": "network", "Action": "create",
+            "Actor": {"Attributes": {"name": "bridge"}}}, "s5m-agent"))
 
     def test_systemd_units_allow_netlink_for_nftables_controller(self):
         root = Path(__file__).parents[2]
