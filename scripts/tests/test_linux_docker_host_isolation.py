@@ -56,7 +56,7 @@ class PolicyTests(unittest.TestCase):
     def test_rejects_writable_policy(self):
         with tempfile.TemporaryDirectory() as root:
             path = self.write_policy(root, self.valid(), 0o666)
-            with patch.object(Path, "lstat", return_value=self.trusted_root_file()):
+            with patch.object(Path, "lstat", return_value=self.trusted_root_file(mode=0o666)):
                 with self.assertRaises(host.PolicyError):
                     host.load_policy(path)
 
