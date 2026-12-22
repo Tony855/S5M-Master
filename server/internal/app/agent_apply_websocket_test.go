@@ -220,6 +220,45 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 }
 
 
+func TestAgentWebSocketReplaysDurableReceiptBeforePolicyReviewGate(t *testing.T) {
+	app, machineCode, token := websocketTestApp(t)
+	ctx := context.Background()
+	snapshot, err := app.createAgentApplySnapshot(ctx, machineCode, "policy-gated-durable-receipt", "mixed-port: 7890\n")
+	if err != nil { t.Fatalf("create Apply snapshot: %v", err) }
+	if err := app.store.AckAgentApply(ctx, machineCode, snapshot.RequestID, snapshot.Generation,
+		"applied", snapshot.SHA256, "none", "applied before policy review"); err != nil {
+		t.Fatalf("persist Apply ACK: %v", err)
+	}
+	if err := app.store.SetAgentPolicyReviews(map[string]string{machineCode: "test policy review gate"}); err != nil {
+		t.Fatalf("set policy review gate: %v", err)
+	}
+	terminal, err := app.store.AgentApplyTransactionByRequestID(ctx, machineCode, snapshot.RequestID)
+	if err != nil || terminal == nil || terminal.State != "failed" {
+		t.Fatalf("policy review did not durably invalidate pending activation: terminal=%+v err=%v", terminal, err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil { t.Fatalf("dial WebSocket: %v", err) }
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
+		t.Fatalf("read welcome: %#v err=%v", welcome, err)
+	}
+	if err := conn.WriteJSON(map[string]any{"type":"config.request","id":snapshot.RequestID,"config_sha256":""}); err != nil {
+		t.Fatalf("send reconnect config request: %v", err)
+	}
+	var response map[string]any
+	if err := conn.ReadJSON(&response); err != nil { t.Fatalf("read durable receipt replay: %v", err) }
+	if response["type"] != "config.failed" || response["id"] != snapshot.RequestID ||
+		response["apply_state"] != "failed" || response["rollback_state"] != "authorization_changed" {
+		t.Fatalf("durable terminal receipt was hidden by policy review gate: %#v", response)
+	}
+}
+
 func TestAgentWebSocketReconcilesRestartAfterDurableApplyACKBeforeActivation(t *testing.T) {
 	app, machineCode, token := websocketTestApp(t)
 	ctx := context.Background()
