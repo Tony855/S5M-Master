@@ -255,7 +255,7 @@ class PolicyTests(unittest.TestCase):
             "Actor": {"Attributes": {"name": "bridge"}}}, "s5m-agent"))
 
     def test_live_trusted_sets_must_match_policy_exactly(self):
-        script = ("add table inet s5m_agent_host\\n"
+        script = ("add table inet s5m_agent_host\n"
                   "add set inet s5m_agent_host trusted4 { type ipv4_addr; }\n"
                   "add set inet s5m_agent_host trusted6 { type ipv6_addr; }\n"
                   "add element inet s5m_agent_host trusted4 { 192.0.2.0/24 }\n")
