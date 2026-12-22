@@ -109,7 +109,7 @@ PY
 # Keep preflight scratch and a precise snapshot before changing PGDG-owned files.
 INSTALL_TMP_DIR="$(mktemp -d /tmp/s5m-server-install.XXXXXX)"
 PGDG_KEYRING_DIR="/usr/share/postgresql-common/pgdg"
-PGDG_KEYRING="$PGDG_KEYRING_DIR/apt.postgresql.org.asc"
+PGDG_KEYRING="$PGDG_KEYRING_DIR/apt.postgresql.org.gpg"
 PGDG_SOURCE_FILE="/etc/apt/sources.list.d/pgdg.sources"
 PGDG_STATE_DIR="$INSTALL_TMP_DIR/pgdg-state"
 PGDG_STATE_READY=0
@@ -199,7 +199,7 @@ fi
 # 原因：原脚本在 apt 安装前就用 python3/openssl，最小化系统会漏检现有证书
 export DEBIAN_FRONTEND=noninteractive
 _bootstrap_deps=()
-for c in curl python3 openssl; do
+for c in curl python3 openssl gpg; do
   command -v "$c" >/dev/null 2>&1 || _bootstrap_deps+=("$c")
 done
 [[ -d /etc/ssl/certs ]] || _bootstrap_deps+=(ca-certificates)
@@ -304,19 +304,15 @@ install -d -m 0755 "$PGDG_KEYRING_DIR"
 if ! s5m_prepare_pgdg_keyring_read_access "$PGDG_KEYRING"; then
   exit 1
 fi
-PGDG_KEYRING_TMP="$(mktemp "$PGDG_KEYRING_DIR/.apt.postgresql.org.asc.XXXXXX")"
-if ! curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o "$PGDG_KEYRING_TMP"; then
-  rm -f -- "$PGDG_KEYRING_TMP"
+PGDG_KEY_ASC="$(mktemp "$INSTALL_TMP_DIR/pgdg-key.XXXXXX.asc")"
+if ! curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o "$PGDG_KEY_ASC"; then
   echo "❌ 下载 PostgreSQL 官方 PGDG 签名密钥失败。" >&2
   exit 1
 fi
-if ! grep -q '^-----BEGIN PGP PUBLIC KEY BLOCK-----' "$PGDG_KEYRING_TMP"; then
-  rm -f -- "$PGDG_KEYRING_TMP"
-  echo "❌ 下载的 PGDG keyring 不是有效的 ASCII-armored OpenPGP 公钥文件。" >&2
+if ! s5m_install_pgdg_keyring "$PGDG_KEY_ASC" "$PGDG_KEYRING" "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"; then
+  echo "❌ PGDG 公钥格式或完整指纹校验失败，拒绝配置 APT 源。" >&2
   exit 1
 fi
-chmod 0644 "$PGDG_KEYRING_TMP"
-mv -f -- "$PGDG_KEYRING_TMP" "$PGDG_KEYRING"
 if ! s5m_prepare_pgdg_keyring_read_access "$PGDG_KEYRING"; then
   exit 1
 fi
@@ -326,7 +322,7 @@ URIs: https://apt.postgresql.org/pub/repos/apt
 Suites: ${VERSION_CODENAME}-pgdg
 Architectures: $(dpkg --print-architecture)
 Components: main
-Signed-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+Signed-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg
 PGDGEOF
 
 # [修复 P2-8] apt 失败时给出明确提示
