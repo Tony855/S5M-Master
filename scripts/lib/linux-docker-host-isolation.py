@@ -7,6 +7,9 @@ only after topology discovery and policy validation can be tested independently.
 from __future__ import annotations
 
 import argparse
+import fcntl
+import hashlib
+import subprocess
 import ipaddress
 import json
 import os
@@ -141,10 +144,132 @@ def normalize_docker_inspect(document: Any) -> list[dict[str, Any]]:
     return sorted(mappings, key=lambda x: (x["protocol"], x["host_ip"], x["host_port"], x["container_port"]))
 
 
+
+TABLE_NAME = "s5m_agent_host"
+LOCK_FILE = "/run/lock/s5m-agent-host-isolation.lock"
+
+
+def _nft_quote(value: str) -> str:
+    return json.dumps(value)
+
+
+def render_nftables(policy: dict[str, Any], mappings: list[dict[str, Any]]) -> tuple[str, str]:
+    """Render an isolated inet table protecting only inspected Agent publications."""
+    sources = policy["trusted_sources"]
+    lines = [
+        f"add table inet {TABLE_NAME}",
+        f"add set inet {TABLE_NAME} trusted4 {{ type ipv4_addr; }}",
+        f"add set inet {TABLE_NAME} trusted6 {{ type ipv6_addr; }}",
+        f"add chain inet {TABLE_NAME} input_guard {{ type filter hook input priority -10; policy accept; }}",
+        f"add chain inet {TABLE_NAME} forward_guard {{ type filter hook forward priority -10; policy accept; }}",
+    ]
+    for family, values in (("trusted4", sources["ipv4"]), ("trusted6", sources["ipv6"])):
+        if values:
+            lines.append(f"add element inet {TABLE_NAME} {family} {{ " + ", ".join(values) + " }")
+
+    for item in mappings:
+        protocol = item["protocol"]
+        host_port = item["host_port"]
+        host_ip = item["host_ip"]
+        # A blank Docker HostIp means wildcard. An explicit wildcard is also
+        # family-specific; a concrete address is constrained to that address.
+        families: list[int]
+        if host_ip in ("", "0.0.0.0"):
+            families = [4] if host_ip == "0.0.0.0" else [4, 6]
+        elif host_ip == "::":
+            families = [6]
+        else:
+            families = [ipaddress.ip_address(host_ip).version]
+        for family in families:
+            addr_match = ""
+            if host_ip and host_ip not in ("0.0.0.0", "::"):
+                addr_match = ("ip daddr " if family == 4 else "ip6 daddr ") + host_ip + " "
+            elif host_ip == "0.0.0.0" and family == 4:
+                addr_match = "ip daddr 0.0.0.0/0 "
+            elif host_ip == "::" and family == 6:
+                addr_match = "ip6 daddr ::/0 "
+            source_expr = "ip saddr @trusted4" if family == 4 else "ip6 saddr @trusted6"
+            # INPUT covers docker-proxy/userland-proxy host sockets.
+            lines.append(
+                f"add rule inet {TABLE_NAME} input_guard {addr_match}{protocol} dport {host_port} "
+                f"{source_expr} accept comment {_nft_quote('s5m-host-input-allow')}"
+            )
+            lines.append(
+                f"add rule inet {TABLE_NAME} input_guard {addr_match}{protocol} dport {host_port} "
+                f"drop comment {_nft_quote('s5m-host-input-deny')}"
+            )
+
+        # FORWARD sees the translated container destination, not the host port.
+        for address in item["container_addresses"]:
+            parsed = ipaddress.ip_address(address)
+            source_expr = "ip saddr @trusted4" if parsed.version == 4 else "ip6 saddr @trusted6"
+            family_expr = "ip daddr " if parsed.version == 4 else "ip6 daddr "
+            match = f"ct status dnat {family_expr}{address} {protocol} dport {item['container_port']}"
+            lines.append(
+                f"add rule inet {TABLE_NAME} forward_guard {match} {source_expr} accept "
+                f"comment {_nft_quote('s5m-host-forward-allow')}"
+            )
+            lines.append(
+                f"add rule inet {TABLE_NAME} forward_guard {match} drop "
+                f"comment {_nft_quote('s5m-host-forward-deny')}"
+            )
+
+    body = "\\n".join(lines) + "\\n"
+    digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    return body, digest
+
+
+def apply_nftables(script: str, runner=subprocess.run) -> str:
+    """Check and atomically apply only the S5M-owned table, then verify it exists."""
+    if not sys.platform.startswith("linux"):
+        raise PolicyError("Linux nftables controller cannot run on this platform")
+    lock_path = Path(LOCK_FILE)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("w", encoding="ascii") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        exists = runner(["nft", "list", "table", "inet", TABLE_NAME],
+                        text=True, capture_output=True, check=False)
+        batch = script
+        if exists.returncode == 0:
+            batch = f"delete table inet {TABLE_NAME}\\n" + batch
+        elif exists.returncode != 1:
+            raise PolicyError("cannot determine ownership table state: " + (exists.stderr or "").strip())
+        checked = runner(["nft", "-c", "-f", "-"], input=batch,
+                         text=True, capture_output=True, check=False)
+        if checked.returncode != 0:
+            raise PolicyError("nftables candidate check failed: " + (checked.stderr or "").strip())
+        applied = runner(["nft", "-f", "-"], input=batch,
+                         text=True, capture_output=True, check=False)
+        if applied.returncode != 0:
+            raise PolicyError("nftables atomic apply failed: " + (applied.stderr or "").strip())
+        verified = runner(["nft", "-a", "list", "table", "inet", TABLE_NAME],
+                          text=True, capture_output=True, check=False)
+        if verified.returncode != 0:
+            raise PolicyError("nftables post-apply verification failed: " + (verified.stderr or "").strip())
+        for required in ("input_guard", "forward_guard", "trusted4", "trusted6"):
+            if required not in verified.stdout:
+                raise PolicyError("nftables post-apply verification missing " + required)
+        return verified.stdout
+
+
+def discover_container(container: str, runner=subprocess.run) -> list[dict[str, Any]]:
+    result = runner(["docker", "inspect", container], text=True,
+                    capture_output=True, check=False)
+    if result.returncode != 0:
+        raise PolicyError("Docker inspect failed: " + (result.stderr or "").strip())
+    try:
+        document = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise PolicyError("Docker inspect returned malformed JSON") from exc
+    return normalize_docker_inspect(document)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--policy", default="/etc/s5m-agent/host-isolation.json")
     parser.add_argument("--validate-policy", action="store_true")
+    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--container", default="s5m-agent")
     args = parser.parse_args()
     if not sys.platform.startswith("linux"):
         print("SKIP: Linux Docker Host controller is not supported on this platform")
@@ -154,10 +279,18 @@ def main() -> int:
         if args.validate_policy:
             print(json.dumps(policy, sort_keys=True))
             return 0
+        if args.apply:
+            mappings = discover_container(args.container)
+            script, digest = render_nftables(policy, mappings)
+            output = apply_nftables(script)
+            print(json.dumps({"scope": "linux-docker-host", "container": args.container,
+                              "published_mappings": len(mappings), "rules_sha256": digest,
+                              "verified": True}, sort_keys=True))
+            return 0
     except PolicyError as exc:
         print(f"host-isolation: unsafe or unavailable policy: {exc}", file=sys.stderr)
         return 1
-    print("host-isolation: policy validated; enforcement is not enabled", file=sys.stderr)
+    print("host-isolation: use --apply to reconcile the inspected Linux Docker container", file=sys.stderr)
     return 2
 
 
