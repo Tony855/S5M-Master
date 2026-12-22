@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"s5m-server/internal/applyprotocol"
+	"s5m-server/internal/domain"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"s5m-server/migrations"
@@ -29,36 +30,18 @@ var ErrAgentCommandPending = errors.New("pending command already exists")
 
 type Store struct{ db *postgresDB }
 
+type User = domain.User
+type Instance = domain.Instance
+type Proxy = domain.Proxy
+type AgentApplySnapshot = domain.AgentApplySnapshot
 
-type User struct {
-	ID           int64  `json:"id"`
-	Username     string `json:"username"`
-	PasswordHash string `json:"-"`
-	Role         string `json:"role"`
-	Enabled      bool   `json:"enabled"`
-	AuthVersion  int64  `json:"-"`
-}
 
-type Instance struct {
-	ID          int64  `json:"id"`
-	Name        string `json:"name"`
-	MachineCode string `json:"machine_code"`
-	APIURL      string `json:"api_url"`
-}
 
-type Proxy struct {
-	ID          int64          `json:"id"`
-	Name        string         `json:"name"`
-	Mode        string         `json:"-"`
-	Type        string         `json:"type"`
-	Server      string         `json:"server"`
-	Port        int            `json:"port"`
-	SourceCIDR  string         `json:"source_cidr"`
-	MachineCode string         `json:"machine_code"`
-	MachineCodes []string       `json:"machine_codes"`
-	Extra       map[string]any `json:"extra"`
-	Enabled     bool           `json:"enabled"`
-}
+
+
+
+
+
 
 func OpenStore(databaseURL string) (*Store, error) {
 	if strings.TrimSpace(databaseURL) == "" {
@@ -1210,19 +1193,7 @@ func (s *Store) SaveNodeConfigIfEmpty(machineCode, yamlText string) error {
 // AgentApplySnapshot is an immutable controller-side configuration snapshot.
 // AgentID is the stable database identity; MachineCode remains a compatibility
 // key used only to resolve the authenticated credential.
-type AgentApplySnapshot struct {
-	AgentID string
-	Generation uint64
-	RequestID string
-	YAML string
-	SHA256 string
-	AppliedSHA256 string
-	RollbackState string
-	Message string
-	State string
-	ActivationState string
-	ActivationFailureMessage string
-}
+
 
 func digestAgentApplyPayload(value string) string { return applyprotocol.Digest(value) }
 
