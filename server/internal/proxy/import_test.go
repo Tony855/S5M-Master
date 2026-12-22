@@ -21,3 +21,11 @@ func TestFilterDuplicateImports(t *testing.T) {
  unique,skipped:=FilterDuplicateImports(existing,incoming)
  if skipped!=1 || len(unique)!=1 { t.Fatalf("unique=%d skipped=%d",len(unique),skipped) }
 }
+
+func TestValidateProxyPolicy(t *testing.T) {
+ p:=&domain.Proxy{Name:"edge-node",Type:"socks5",Server:"proxy.example",Port:1080}
+ if message:=Validate(p);message!="" { t.Fatalf("valid proxy rejected: %s",message) }
+ if p.Mode!="rule" || p.SourceCIDR!="0.0.0.0/0" { t.Fatalf("proxy defaults not normalized: %#v",p) }
+ invalid:=&domain.Proxy{Name:"DIRECT",Type:"socks5",Server:"proxy.example",Port:1080}
+ if message:=Validate(invalid);message=="" { t.Fatal("reserved Mihomo policy name accepted") }
+}
