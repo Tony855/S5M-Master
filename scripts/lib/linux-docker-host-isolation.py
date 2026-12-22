@@ -176,6 +176,7 @@ def render_nftables(policy: dict[str, Any], mappings: list[dict[str, Any]]) -> t
             families = [6]
         else:
             families = [ipaddress.ip_address(host_ip).version]
+        loopback_binding = host_ip in ("127.0.0.1", "::1")
         for family in families:
             addr_match = ""
             if host_ip and host_ip not in ("0.0.0.0", "::"):
@@ -185,6 +186,19 @@ def render_nftables(policy: dict[str, Any], mappings: list[dict[str, Any]]) -> t
             elif host_ip == "::" and family == 6:
                 addr_match = "ip6 daddr ::/0 "
             source_expr = "ip saddr @trusted4" if family == 4 else "ip6 saddr @trusted6"
+            # Loopback publications are local-only: permit packets entering via
+            # lo, and explicitly reject packets arriving on any other interface.
+            # They must not depend on the remote trusted-source CIDR policy.
+            if loopback_binding:
+                lines.append(
+                    f"add rule inet {TABLE_NAME} input_guard iifname \"lo\" {addr_match}{protocol} dport {host_port} "
+                    f"accept comment {_nft_quote('s5m-host-loopback-allow')}"
+                )
+                lines.append(
+                    f"add rule inet {TABLE_NAME} input_guard {addr_match}{protocol} dport {host_port} "
+                    f"drop comment {_nft_quote('s5m-host-loopback-deny')}"
+                )
+                continue
             # INPUT covers docker-proxy/userland-proxy host sockets.
             lines.append(
                 f"add rule inet {TABLE_NAME} input_guard {addr_match}{protocol} dport {host_port} "
@@ -194,6 +208,9 @@ def render_nftables(policy: dict[str, Any], mappings: list[dict[str, Any]]) -> t
                 f"add rule inet {TABLE_NAME} input_guard {addr_match}{protocol} dport {host_port} "
                 f"drop comment {_nft_quote('s5m-host-input-deny')}"
             )
+
+        if loopback_binding:
+            continue
 
         # FORWARD sees the translated container destination, not the host port.
         for address in item["container_addresses"]:

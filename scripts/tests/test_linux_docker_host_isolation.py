@@ -116,6 +116,23 @@ class PolicyTests(unittest.TestCase):
         self.assertNotIn("flush ruleset", script)
         self.assertNotIn("DOCKER-USER", script)
 
+    def test_loopback_publications_remain_local_without_trusted_cidrs(self):
+        policy = {"version": 1, "trusted_sources": {"ipv4": [], "ipv6": []}}
+        mappings = [
+            {"host_ip": "127.0.0.1", "host_port": 8080, "container_port": 80,
+             "protocol": "tcp", "container_addresses": ["172.18.0.4"]},
+            {"host_ip": "::1", "host_port": 8081, "container_port": 80,
+             "protocol": "tcp", "container_addresses": ["2001:db8::4"]},
+        ]
+        script, _ = host.render_nftables(policy, mappings)
+        self.assertIn('iifname "lo" ip daddr 127.0.0.1 tcp dport 8080 accept', script)
+        self.assertIn('ip daddr 127.0.0.1 tcp dport 8080 drop', script)
+        self.assertIn('iifname "lo" ip6 daddr ::1 tcp dport 8081 accept', script)
+        self.assertIn('ip6 daddr ::1 tcp dport 8081 drop', script)
+        self.assertNotIn("s5m-host-input-allow", script)
+        self.assertNotIn("s5m-host-forward-allow", script)
+        self.assertNotIn("ct status dnat", script)
+
     def test_empty_trusted_sources_render_deny_rules_not_allow_all(self):
         policy = {"version": 1, "trusted_sources": {"ipv4": [], "ipv6": []}}
         mappings = [{
