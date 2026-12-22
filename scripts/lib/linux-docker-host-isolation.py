@@ -214,7 +214,7 @@ def render_nftables(policy: dict[str, Any], mappings: list[dict[str, Any]]) -> t
                 f"comment {_nft_quote('s5m-host-forward-deny')}"
             )
 
-    body = "\\n".join(lines) + "\\n"
+    body = "\n".join(lines) + "\n"
     digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
     return body, digest
 
@@ -231,7 +231,7 @@ def apply_nftables(script: str, runner=subprocess.run) -> str:
                         text=True, capture_output=True, check=False)
         batch = script
         if exists.returncode == 0:
-            batch = f"delete table inet {TABLE_NAME}\\n" + batch
+            batch = f"delete table inet {TABLE_NAME}\n" + batch
         elif exists.returncode != 1:
             raise PolicyError("cannot determine ownership table state: " + (exists.stderr or "").strip())
         checked = runner(["nft", "-c", "-f", "-"], input=batch,

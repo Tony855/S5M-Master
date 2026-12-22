@@ -103,6 +103,9 @@ class PolicyTests(unittest.TestCase):
             "protocol": "tcp", "container_addresses": ["172.18.0.4", "2001:db8::4"]}]
         script, digest = host.render_nftables(policy, mappings)
         self.assertEqual(len(digest), 64)
+        self.assertTrue(script.endswith("\n"))
+        self.assertIn("\nadd set inet", script)
+        self.assertNotIn("\\n", script)
         self.assertIn("hook input priority -10", script)
         self.assertIn("hook forward priority -10", script)
         self.assertIn("ip saddr @trusted4", script)
