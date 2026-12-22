@@ -73,7 +73,9 @@ def write_bindings(path,bindings):
     try:
         with os.fdopen(fd,"w",encoding="utf-8") as stream:
             json.dump({"version":1,"bindings":bindings},stream,sort_keys=True); stream.write("\n"); stream.flush(); os.fsync(stream.fileno())
-        os.chmod(tmp,0o600); os.chown(tmp,0,0); os.replace(tmp,target)
+        os.chmod(tmp,0o600)
+        if os.geteuid() == 0: os.chown(tmp,0,0)
+        os.replace(tmp,target)
     except Exception:
         try: os.unlink(tmp)
         except OSError: pass
