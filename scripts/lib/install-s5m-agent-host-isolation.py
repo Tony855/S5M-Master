@@ -189,9 +189,35 @@ def install(source_dir: Path, root: Path = Path("/"), runner=subprocess.run,
     states = {}
     if enable_systemd:
         for unit in UNIT_FILES.values():
-            states[unit] = (
-                runner(["systemctl", "is-enabled", unit], text=True, capture_output=True, check=False).returncode == 0,
-                runner(["systemctl", "is-active", unit], text=True, capture_output=True, check=False).returncode == 0)
+            # Capture manager state before touching files. "not-found" is a
+            # valid first-install state; other query failures abort preflight.
+            snapshot = runner(["systemctl", "show", "--no-pager",
+                               "--property=LoadState", "--property=UnitFileState",
+                               "--property=ActiveState", unit],
+                              text=True, capture_output=True, check=False)
+            if snapshot.returncode != 0:
+                raise InstallError(f"cannot snapshot systemd state for {unit}: " +
+                                   (snapshot.stderr or snapshot.stdout or "").strip())
+            fields = {}
+            for line in (snapshot.stdout or "").splitlines():
+                if "=" in line:
+                    key, value = line.split("=", 1)
+                    fields[key] = value
+            if not {"LoadState", "UnitFileState", "ActiveState"} <= fields.keys():
+                raise InstallError(f"incomplete systemd state snapshot for {unit}")
+            load_state = fields["LoadState"]
+            unit_file_state = fields["UnitFileState"]
+            active_state = fields["ActiveState"]
+            if load_state not in ("not-found", "loaded"):
+                raise InstallError(f"unsupported systemd LoadState for {unit}: {load_state}")
+            if load_state == "loaded" and active_state not in ("active", "inactive", "failed"):
+                raise InstallError(f"unsupported systemd ActiveState for {unit}: {active_state}")
+            if load_state == "loaded" and unit_file_state not in (
+                    "enabled", "enabled-runtime", "disabled", "masked", "masked-runtime",
+                    "static", "indirect", "generated", "transient", "linked", "linked-runtime",
+                    "alias", "")]
+                raise InstallError(f"unsupported systemd UnitFileState for {unit}: {unit_file_state}")
+            states[unit] = (load_state, unit_file_state, active_state)
     try:
         return _install_impl(source_dir, root, runner, enable_systemd, require_root)
     except Exception as original:
@@ -234,20 +260,47 @@ def install(source_dir: Path, root: Path = Path("/"), runner=subprocess.run,
                 rollback_errors.append(f"{path}: {exc}")
         if enable_systemd:
             rollback_command(["systemctl", "daemon-reload"], "daemon-reload after restoring unit files")
-            for unit, (was_enabled, was_active) in states.items():
-                rollback_command(["systemctl", "enable" if was_enabled else "disable", unit],
-                                 f"restore enabled state for {unit}")
-                rollback_command(["systemctl", "start" if was_active else "stop", unit],
-                                 f"restore active state for {unit}")
-            for unit, (was_enabled, was_active) in states.items():
-                for verb, expected in (("is-enabled", was_enabled), ("is-active", was_active)):
-                    try:
-                        verified = runner(["systemctl", verb, unit], text=True, capture_output=True, check=False)
-                        actual = verified.returncode == 0
-                        if actual != expected:
-                            rollback_errors.append(f"verify restored state {verb} {unit}: expected {expected}, got {actual}")
-                    except Exception as exc:
-                        rollback_errors.append(f"verify restored state {verb} {unit}: {exc}")
+            for unit, (load_state, unit_file_state, active_state) in states.items():
+                # A unit absent before installation must remain absent. Once
+                # its restored unit file is gone, do not issue disable/stop
+                # commands against a unit systemd never knew.
+                if load_state == "not-found":
+                    continue
+                if unit_file_state in ("enabled", "enabled-runtime"):
+                    rollback_command(["systemctl", "enable", unit], f"restore enabled state for {unit}")
+                elif unit_file_state in ("disabled", "masked", "masked-runtime"):
+                    if unit_file_state.startswith("masked"):
+                        rollback_command(["systemctl", "mask", unit], f"restore masked state for {unit}")
+                    else:
+                        rollback_command(["systemctl", "disable", unit], f"restore disabled state for {unit}")
+                # static/indirect/generated/transient/linked/alias states are
+                # determined by the restored unit files and are not toggled.
+                if active_state == "active":
+                    rollback_command(["systemctl", "start", unit], f"restore active state for {unit}")
+                elif active_state in ("inactive", "failed"):
+                    rollback_command(["systemctl", "stop", unit], f"restore inactive state for {unit}")
+            for unit, (load_state, unit_file_state, active_state) in states.items():
+                if load_state == "not-found":
+                    continue
+                try:
+                    verified = runner(["systemctl", "show", "--no-pager",
+                                       "--property=LoadState", "--property=UnitFileState",
+                                       "--property=ActiveState", unit],
+                                      text=True, capture_output=True, check=False)
+                    fields = {}
+                    for line in (verified.stdout or "").splitlines():
+                        if "=" in line:
+                            key, value = line.split("=", 1)
+                            fields[key] = value
+                    if verified.returncode != 0 or fields.get("LoadState") != load_state:
+                        rollback_errors.append(f"verify restored LoadState for {unit} failed")
+                        continue
+                    if active_state in ("active", "inactive", "failed") and fields.get("ActiveState") != active_state:
+                        rollback_errors.append(f"verify restored ActiveState for {unit}: expected {active_state}, got {fields.get('ActiveState')}")
+                    if unit_file_state in ("enabled", "enabled-runtime", "disabled", "masked", "masked-runtime") and fields.get("UnitFileState") != unit_file_state:
+                        rollback_errors.append(f"verify restored UnitFileState for {unit}: expected {unit_file_state}, got {fields.get('UnitFileState')}")
+                except Exception as exc:
+                    rollback_errors.append(f"verify restored systemd state for {unit}: {exc}")
         for directory, existed in reversed(list(prior_dirs.items())):
             if not existed:
                 try: directory.rmdir()
