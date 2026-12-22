@@ -302,7 +302,7 @@ def render_prestart_nftables(policy: dict[str, Any],
             family = 4 if ":" not in host_ip else 6
             addr_match = ("ip daddr " if family == 4 else "ip6 daddr ") + host_ip + " "
             lines.append(
-                f"add rule inet {TABLE_NAME} input_guard iifname \\"lo\\" {addr_match}{protocol} dport {host_port} "
+                f"add rule inet {TABLE_NAME} input_guard iifname \"lo\" {addr_match}{protocol} dport {host_port} "
                 f"accept comment {_nft_quote('s5m-host-prestart-loopback-allow')}"
             )
             lines.append(
