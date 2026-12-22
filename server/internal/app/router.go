@@ -1,18 +1,18 @@
 package app
 
 import (
-	"bufio"
-	"fmt"
+		"fmt"
 	"io/fs"
 	"log/slog"
-	"net"
-	"net/http"
+		"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"s5m-server/internal/httpapi"
 )
 
 type App struct {
@@ -170,27 +170,8 @@ func (a *App) Router(static fs.FS) http.Handler {
 	return withRecover(a.withStoreAccessGate(mux))
 }
 
-type statusResponseWriter struct {
-	http.ResponseWriter
-	status int
-}
+type statusResponseWriter = httpapi.StatusResponseWriter
 
-func (w *statusResponseWriter) WriteHeader(status int) {
-	w.status = status
-	w.ResponseWriter.WriteHeader(status)
-}
-
-// Hijack preserves WebSocket upgrade support through the HTTP status logger.
-// Gorilla WebSocket requires http.Hijacker to take ownership of the connection.
-func (w *statusResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	hijacker, ok := w.ResponseWriter.(http.Hijacker)
-	if !ok {
-		return nil, nil, fmt.Errorf("底层 ResponseWriter 不支持 HTTP Hijacker")
-	}
-	return hijacker.Hijack()
-}
-
-var _ http.Hijacker = (*statusResponseWriter)(nil)
 
 const httpRequestBodyReadTimeout = 2 * time.Minute
 
@@ -214,10 +195,10 @@ func withRecover(next http.Handler) http.Handler {
 				writeErr(w, 500, "服务器内部错误")
 			}
 		}()
-		sw := &statusResponseWriter{ResponseWriter: w, status: http.StatusOK}
+		sw := &statusResponseWriter{ResponseWriter: w, Status: http.StatusOK}
 		next.ServeHTTP(sw, r)
-		if sw.status >= 400 {
-			slog.Warn("HTTP 请求异常", "method", r.Method, "path", r.URL.Path, "status", sw.status, "ip", r.RemoteAddr)
+		if sw.Status >= 400 {
+			slog.Warn("HTTP 请求异常", "method", r.Method, "path", r.URL.Path, "status", sw.Status, "ip", r.RemoteAddr)
 		}
 	})
 }
