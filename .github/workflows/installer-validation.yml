@@ -40,6 +40,8 @@ on:
       - "scripts/lib/test_https_allowlist_download.py"
       - "scripts/deploy-agent.sh"
       - "scripts/deploy-s5m-agent.sh"
+      - "scripts/lib/linux-docker-host-isolation.py"
+      - "scripts/tests/test_linux_docker_host_isolation.py"
       - "server/docker-compose.yml"
       - "docs/AGENT-DEPLOYMENT.md"
       - "README.md"
@@ -325,6 +327,9 @@ jobs:
 
       - name: Verify Agent canonical deployment ownership and compatibility wrappers
         run: bash scripts/tests/agent-upgrade-doc-safety.sh
+
+      - name: Test Linux Docker Host isolation policy primitives
+        run: python3 -m unittest discover -s scripts/tests -p 'test_linux_docker_host_isolation.py'
 
       - name: Verify Agent Web bind and saved port mapping contract
         run: python3 scripts/tests/agent-web-bind-contract.py
