@@ -7,7 +7,7 @@ LEGACY_CONFIG_FILE="${LEGACY_CONFIG_FILE:-/etc/default/s5m-agent-smartdns}"
 
 
 log() { printf '[S5M-Agent] %s\n' "$*"; }
-die() { printf '[S5M-Agent][ERROR] %s\n' "$*" >&2; exit 1; }
+die() { if declare -F s5m_host_isolation_restore_monitors >/dev/null; then s5m_host_isolation_restore_monitors || printf '[S5M-Agent][ERROR] Host 监控单元恢复失败，需人工检查 systemd 状态。\n' >&2; fi; printf '[S5M-Agent][ERROR] %s\n' "$*" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 HOST_ISOLATION_RUNTIME="${SCRIPT_DIR}/lib/s5m-agent-host-isolation-runtime.sh"
@@ -25,6 +25,8 @@ if [[ ! -f "${HOST_ISOLATION_RUNTIME}" ]]; then
   chmod 0644 "${runtime_tmp}" && mv -f -- "${runtime_tmp}" "${HOST_ISOLATION_RUNTIME}" || die "无法安装 Host 隔离辅助库。"
 fi
 source "${HOST_ISOLATION_RUNTIME}"
+# Any fatal exit after pausing Host monitors must restore the pre-deploy active set.
+trap 's5m_host_isolation_restore_monitors || true' EXIT
 
 # Resolve the pulled tag/digest to its immutable local image ID before touching
 # the existing container. docker run must use this ID, not a mutable tag.

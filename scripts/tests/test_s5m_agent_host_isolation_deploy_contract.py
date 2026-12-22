@@ -10,7 +10,7 @@ def before(source,first,second,label):
  assert source.index(first)<source.index(second),f"{label}: wrong order"
 for source,label,stop_call in ((agent,"deploy-agent", "stop_existing_container_checked \"$CONTAINER_NAME\""),(interactive,"deploy-s5m-agent", "stop_container_checked \"${CONTAINER_NAME}\"")):
  before(source,"s5m_host_isolation_prepare ",stop_call,label)
- before(source,"s5m_host_isolation_reconcile ","if ! verify_container; then" if label=="deploy-s5m-agent" else "wait_for_agent_container_startup\\nhandle_agent_business_readiness",label)
+ before(source,"s5m_host_isolation_reconcile ","if ! verify_container; then" if label=="deploy-s5m-agent" else "wait_for_agent_container_startup\nhandle_agent_business_readiness",label)
  assert "pre-start guard 安装或验证失败" in source
  assert "Host 动态规则接管失败" in source
  assert "host_publish_args+=(--publish" in source
@@ -24,6 +24,10 @@ assert runtime.index("--apply --container") < runtime.index("systemctl enable --
 assert "/var/lib/s5m-agent-host-isolation/published-bindings.json" in runtime
 assert "--write-evidence" in runtime
 assert "current-bindings" in runtime
+assert "S5M_HOST_ISOLATION_PAUSED_UNITS" in runtime
+assert "s5m_host_isolation_restore_monitors" in runtime
+assert "s5m_host_isolation_restore_monitors || true' EXIT" in agent
+assert "s5m_host_isolation_restore_monitors || true' RETURN" in interactive
 assert runtime.index("S5M_AGENT_CONTAINER=%s") < runtime.index("if python3 - \"$bindings_file\"")
 assert "systemctl disable --now s5m-agent-host-isolation-boot-guard.service" in runtime
 assert runtime.index("install -d -m 0700 /run/s5m-agent-host-isolation") < runtime.index('mktemp /run/s5m-agent-host-isolation/.current-bindings')

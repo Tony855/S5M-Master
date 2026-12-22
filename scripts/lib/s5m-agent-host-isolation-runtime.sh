@@ -1,6 +1,24 @@
 #!/usr/bin/env bash
 # Shared runtime integration for Linux Docker Agent Host isolation.
 # shellcheck shell=bash
+
+# Units paused for the container publication transition. Restore only units
+# that were active before deployment; successful reconcile clears this list.
+S5M_HOST_ISOLATION_PAUSED_UNITS=()
+
+s5m_host_isolation_restore_monitors() {
+  local unit failed=0 idx
+  command -v systemctl >/dev/null 2>&1 || return 1
+  for ((idx=${#S5M_HOST_ISOLATION_PAUSED_UNITS[@]}-1; idx>=0; idx--)); do
+    unit="${S5M_HOST_ISOLATION_PAUSED_UNITS[$idx]}"
+    if ! systemctl start "$unit" || ! systemctl is-active --quiet "$unit"; then
+      echo "[S5M-Agent][ERROR] 无法恢复部署前处于 active 的 Host 监控单元：$unit" >&2
+      failed=1
+    fi
+  done
+  S5M_HOST_ISOLATION_PAUSED_UNITS=()
+  return "$failed"
+}
 s5m_host_isolation_bootstrap_assets() {
   local root="$1" ref="${S5M_SCRIPT_REF:-main}" relative target tmp url
   [[ "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && "$ref" != *..* && "$ref" != */ && "$ref" != *//* ]] || { echo "[S5M-Agent][ERROR] 不安全的 S5M_SCRIPT_REF：$ref" >&2; return 1; }
@@ -44,8 +62,10 @@ s5m_host_isolation_prepare() {
   for unit in s5m-agent-host-isolation-reconcile.timer s5m-agent-host-isolation-events.service s5m-agent-host-isolation-reconcile.service; do
     if systemctl is-active --quiet "$unit"; then
       systemctl stop "$unit" || { echo "[S5M-Agent][ERROR] 无法暂停 Host reconcile 单元：$unit" >&2; return 1; }
+      S5M_HOST_ISOLATION_PAUSED_UNITS+=("$unit")
       if systemctl is-active --quiet "$unit"; then
         echo "[S5M-Agent][ERROR] Host reconcile 单元仍在运行：$unit" >&2
+        s5m_host_isolation_restore_monitors || true
         return 1
       fi
     fi
@@ -137,5 +157,6 @@ PY
     echo "[S5M-Agent][ERROR] 独立 linux-docker-host evidence 不完整；部署不得标记为安全或成功" >&2
     return 1
   }
+  S5M_HOST_ISOLATION_PAUSED_UNITS=()
   echo "[S5M-Agent] Linux Docker Host 动态规则、独立 evidence 及监控服务验证通过"
 }
