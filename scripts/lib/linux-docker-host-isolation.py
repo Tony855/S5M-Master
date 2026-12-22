@@ -410,6 +410,8 @@ def apply_nftables(script: str, runner=subprocess.run) -> str:
                     if expected and verified.stdout.count(marker) < expected:
                         verification_error = "nftables post-apply verification missing rules: " + marker
                         break
+        if not verification_error and not _rules_are_verified(script, verified.stdout):
+            verification_error = "nftables post-apply verification failed: trusted sets or live rule coverage differ from candidate"
         if verification_error:
             if previous_table.strip() and not restore_previous_guard():
                 raise PolicyError(verification_error + "; previous S5M guard restoration also failed")
