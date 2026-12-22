@@ -25,6 +25,7 @@ import (
 	proxyimport "s5m-server/internal/proxy"
 	"gopkg.in/yaml.v3"
 
+	"s5m-server/internal/agent"
 	"s5m-server/internal/httpapi"
 	"s5m-server/internal/mihomodns"
 	"s5m-server/internal/monitoring"
