@@ -137,7 +137,8 @@ class PolicyTests(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stdout="table inet s5m_agent_host { chain input_guard; chain forward_guard; set trusted4; set trusted6; }", stderr="")
             raise AssertionError(command)
         script = "add table inet s5m_agent_host\\n"
-        host.apply_nftables(script, runner=fake_runner)
+        with tempfile.TemporaryDirectory() as root, patch.object(host, "LOCK_FILE", str(Path(root) / "lock")):
+            host.apply_nftables(script, runner=fake_runner)
         self.assertEqual([c[0][:2] for c in calls],
                          [["nft", "list"], ["nft", "-c"], ["nft", "-f"], ["nft", "-a"]])
         self.assertNotIn("flush ruleset", calls[2][1]["input"])
