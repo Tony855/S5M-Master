@@ -88,6 +88,23 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 		if err:=conn.ReadJSON(&response);err!=nil{t.Fatalf("read config response: %v",err)}
 		return response
 	}
+	waitForDurableApply := func(requestID, wantState string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		var last *AgentApplySnapshot
+		for time.Now().Before(deadline) {
+			terminal, err := app.store.AgentApplyTransactionByRequestID(context.Background(), machineCode, requestID)
+			if err != nil {
+				t.Fatalf("read Apply receipt before simulating lost ACK response: %v", err)
+			}
+			last = terminal
+			if terminal != nil && terminal.State == wantState {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("Master did not durably commit Apply ACK before simulated disconnect: request_id=%q want_state=%q last=%+v", requestID, wantState, last)
+	}
 	conn:=dial()
 	unapproved:=request(conn,"bootstrap-config-request","")
 	if unapproved["type"]!="config.not_approved" || unapproved["code"]!="apply_required" {
@@ -127,7 +144,8 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 		"apply_state":"applied","applied_sha256":firstHash,
 		"rollback_state":"none","message":"applied",
 	});err!=nil{conn.Close();t.Fatal(err)}
-	conn.Close() // Simulate loss of the ACK response after Master committed it.
+	waitForDurableApply("stable-pending-request", "acknowledged")
+	conn.Close() // Simulate loss of the ACK response only after the durable commit.
 
 	conn=dial()
 	recovered:=request(conn,"stable-pending-request",firstHash)
@@ -182,7 +200,8 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 		"apply_state":"failed","applied_sha256":"",
 		"rollback_state":"succeeded","message":"candidate rejected and rollback verified",
 	});err!=nil{conn.Close();t.Fatal(err)}
-	conn.Close() // Simulate the failed ACK response being lost after durable commit.
+	waitForDurableApply("failed-apply-request", "failed")
+	conn.Close() // Simulate the failed ACK response being lost only after durable commit.
 	conn=dial()
 	failedRecovery:=request(conn,"failed-apply-request","")
 	conn.Close()
