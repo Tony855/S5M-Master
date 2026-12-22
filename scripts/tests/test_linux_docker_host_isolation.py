@@ -192,7 +192,7 @@ class PolicyTests(unittest.TestCase):
             if command[:2] == ["nft", "-f"]:
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
             if command[:3] == ["nft", "-a", "list"]:
-                return SimpleNamespace(returncode=0, stdout="table inet s5m_agent_host { chain input_guard; chain forward_guard; set trusted4; set trusted6; }", stderr="")
+                return SimpleNamespace(returncode=0, stdout="table inet s5m_agent_host { set trusted4 { type ipv4_addr; } set trusted6 { type ipv6_addr; } chain input_guard { } chain forward_guard { } }", stderr="")
             raise AssertionError(command)
         script = "add table inet s5m_agent_host" + chr(10)
         with tempfile.TemporaryDirectory() as root, patch.object(host, "LOCK_FILE", str(Path(root) / "lock")):
