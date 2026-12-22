@@ -11,6 +11,8 @@ import (
     "s5m-server/internal/domain"
 )
 
+const agentPolicyReviewSettingPrefix = "agent_policy_review_"
+
 // AgentApplyRepository owns PostgreSQL transactions for immutable Agent Apply snapshots.
 type AgentApplyRepository struct { db *sql.DB }
 
@@ -37,19 +39,19 @@ func (r *AgentApplyRepository) AgentAuthorizationRevision(ctx context.Context, m
 // PrepareAgentApplySnapshot allocates one immutable generation for an Agent.
 // Existing callers retain the compatibility form without a prebuilt revision.
 func (r *AgentApplyRepository) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requestID, policyYAML string) (*domain.AgentApplySnapshot, error) {
-	return s.prepareAgentApplySnapshot(ctx, machineCode, requestID, policyYAML, nil, "")
+	return r.prepareAgentApplySnapshot(ctx, machineCode, requestID, policyYAML, nil, "")
 }
 
 // PrepareAgentApplySnapshotAtRevision rejects a candidate if its authorization
 // inputs changed between candidate generation and the durable snapshot commit.
 func (r *AgentApplyRepository) PrepareAgentApplySnapshotAtRevision(ctx context.Context, machineCode, requestID, policyYAML string, expectedRevision int64) (*domain.AgentApplySnapshot, error) {
-	return s.prepareAgentApplySnapshot(ctx, machineCode, requestID, policyYAML, &expectedRevision, "")
+	return r.prepareAgentApplySnapshot(ctx, machineCode, requestID, policyYAML, &expectedRevision, "")
 }
 
 // PrepareAgentApplySnapshotWithFence binds the candidate to both the exact saved
 // draft and the authorization revision observed before candidate construction.
 func (r *AgentApplyRepository) PrepareAgentApplySnapshotWithFence(ctx context.Context, machineCode, requestID, policyYAML string, expectedRevision int64, expectedDraftSHA256 string) (*domain.AgentApplySnapshot, error) {
-	return s.prepareAgentApplySnapshot(ctx, machineCode, requestID, policyYAML, &expectedRevision, expectedDraftSHA256)
+	return r.prepareAgentApplySnapshot(ctx, machineCode, requestID, policyYAML, &expectedRevision, expectedDraftSHA256)
 }
 
 func (r *AgentApplyRepository) prepareAgentApplySnapshot(ctx context.Context, machineCode, requestID, policyYAML string, expectedRevision *int64, expectedDraftSHA256 string) (*domain.AgentApplySnapshot, error) {
@@ -187,6 +189,6 @@ func (r *AgentApplyRepository) prepareAgentApplySnapshot(ctx context.Context, ma
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("提交 Agent Apply 快照失败: %w", err)
 	}
-	return &AgentApplySnapshot{AgentID: agentID, Generation: generation, RequestID: requestID, YAML: policyYAML, SHA256: policyHash, State: "pending"}, nil
+	return &domain.AgentApplySnapshot{AgentID: agentID, Generation: generation, RequestID: requestID, YAML: policyYAML, SHA256: policyHash, State: "pending"}, nil
 }
 
