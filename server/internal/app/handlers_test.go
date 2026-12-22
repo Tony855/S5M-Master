@@ -193,12 +193,54 @@ func TestProxyHandlersRejectInvalidMachineAssociation(t *testing.T) {
 	}
 }
 
+func TestProxyHandlersPersistExplicitNMAgentBindings(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-nm-handler.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	ctx := context.Background()
+	for _, code := range []string{"handler-agent-a", "handler-agent-b"} {
+		if err := store.UpdateSettings(map[string]string{"agent_machine_"+code: "token-"+code}); err != nil { t.Fatalf("seed %s: %v", code, err) }
+		if _, err := store.EnsureAgentIdentity(ctx, code); err != nil { t.Fatalf("EnsureAgentIdentity %s: %v", code, err) }
+		if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", code); err != nil { t.Fatalf("register %s: %v", code, err) }
+	}
+	app := &App{store: store}
+	body := `{"name":"multi-agent-proxy","type":"socks5","server":"192.0.2.88","port":1080,"enabled":true,"agent_machine_codes":["handler-agent-a","handler-agent-b"]}`
+	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/proxies", strings.NewReader(body))
+	createRec := httptest.NewRecorder()
+	app.handleCreateProxy(createRec, createReq)
+	if createRec.Code != http.StatusOK { t.Fatalf("create status=%d body=%s", createRec.Code, createRec.Body.String()) }
+	var created Proxy
+	if err := json.Unmarshal(createRec.Body.Bytes(), &created); err != nil { t.Fatalf("decode create response: %v", err) }
+	if len(created.MachineCodes) != 2 || created.MachineCodes[0] != "handler-agent-a" || created.MachineCodes[1] != "handler-agent-b" {
+		t.Fatalf("create response grants = %v, want both Agents", created.MachineCodes)
+	}
+	listReq := httptest.NewRequest(http.MethodGet, "/api/v1/proxies", nil)
+	listRec := httptest.NewRecorder()
+	app.handleListProxies(listRec, listReq)
+	var listed []Proxy
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listed); err != nil { t.Fatalf("decode list response: %v", err) }
+	if len(listed) != 1 || len(listed[0].MachineCodes) != 2 { t.Fatalf("list response did not expose N:M grants: %+v", listed) }
+	updateBody := `{"name":"multi-agent-proxy","type":"socks5","server":"192.0.2.88","port":1080,"enabled":true,"agent_machine_codes":["handler-agent-b"]}`
+	updateReq := httptest.NewRequest(http.MethodPut, "/api/v1/proxies/"+strconv.FormatInt(created.ID, 10), strings.NewReader(updateBody))
+	updateReq.SetPathValue("id", strconv.FormatInt(created.ID, 10))
+	updateRec := httptest.NewRecorder()
+	app.handleUpdateProxy(updateRec, updateReq)
+	if updateRec.Code != http.StatusOK { t.Fatalf("update status=%d body=%s", updateRec.Code, updateRec.Body.String()) }
+	activeA, err := store.ListActiveProxyIDsForAgent("handler-agent-a")
+	if err != nil { t.Fatalf("list Agent A grants: %v", err) }
+	activeB, err := store.ListActiveProxyIDsForAgent("handler-agent-b")
+	if err != nil { t.Fatalf("list Agent B grants: %v", err) }
+	if len(activeA) != 0 || len(activeB) != 1 || activeB[0] != created.ID {
+		t.Fatalf("unexpected grant replacement: Agent A=%v Agent B=%v", activeA, activeB)
+	}
+}
+
 func TestCreateProxyPersistsIndependentRuleMode(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-rule-mode.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 	app := &App{store: store}
-	body := `{"name":"strict-rule-proxy","mode":"rule","type":"socks5","server":"192.0.2.55","port":1080,"machine_code":"node-rule","enabled":true,"source_cidr":"0.0.0.0/0"}`
+	body := `{"name":"strict-rule-proxy","mode":"rule","type":"socks5","server":"192.0.2.55","port":1080,"enabled":true,"source_cidr":"0.0.0.0/0"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/proxies", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	app.handleCreateProxy(rec, req)

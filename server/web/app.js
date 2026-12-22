@@ -131,7 +131,7 @@ createApp({
     const restoringBackup = ref(false);
 
     const proxyDialog = ref(false);
-    const proxyForm = reactive({ id: 0, name: '', type: 'socks5', server: '', port: 1080, machine_code: '', source_cidr: '0.0.0.0/0', enabled: true, username: '', password: '', extra_json: '{}' });
+    const proxyForm = reactive({ id: 0, name: '', type: 'socks5', server: '', port: 1080, machine_codes: [], source_cidr: '0.0.0.0/0', enabled: true, username: '', password: '', extra_json: '{}' });
     const savingProxy = ref(false);
     const machineProxyModes = reactive({});
     const savingMachineProxyMode = reactive({});
@@ -140,11 +140,11 @@ createApp({
     const importTab = ref('text');
     const importText = ref('');
     const importing = ref(false);
-    const importMachineCode = ref('');
+    const importMachineCodes = ref([]);
     const selectedProxyIds = ref([]);
     const proxyTableRef = ref(null);
     const allFilteredProxiesSelected = computed(() => filteredProxies.value.length > 0 && filteredProxies.value.every(row => selectedProxyIds.value.includes(Number(row.id))));
-    const bulkMachineCode = ref('');
+    const bulkMachineCodes = ref([]);
     const bulkProxyBusy = ref(false);
 
     // ======== 分组管理逻辑 ========
@@ -155,11 +155,11 @@ createApp({
     const availableMachineCodes = computed(() => {
       const set = new Set();
       agentEntries.value.forEach(a => { if (a.code) set.add(a.code); });
-      proxies.value.forEach(p => { if (p.machine_code && p.machine_code !== '__GLOBAL__') set.add(p.machine_code); });
+      proxies.value.forEach(p => (Array.isArray(p.machine_codes) ? p.machine_codes : (p.machine_code ? [p.machine_code] : [])).forEach(code => { if (code && code !== '__GLOBAL__') set.add(code); }));
       return Array.from(set).sort();
     });
     const proxyGroupCodes = computed(() => Array.from(new Set(
-      proxies.value.map(p => p.machine_code).filter(Boolean)
+      proxies.value.flatMap(p => Array.isArray(p.machine_codes) ? p.machine_codes : (p.machine_code ? [p.machine_code] : [])).filter(Boolean)
     )).sort());
     const agentEntryByCode = computed(() => {
       const map = {};
@@ -178,7 +178,7 @@ createApp({
     };
     const getMachineProxyCount = (code) => {
       const machineCode = String(code || '').trim();
-      return proxies.value.filter(p => String(p.machine_code || '').trim() === machineCode).length;
+      return proxies.value.filter(p => (Array.isArray(p.machine_codes) ? p.machine_codes : (p.machine_code ? [p.machine_code] : [])).some(code => String(code || '').trim() === machineCode)).length;
     };
     // Do not infer whether a dedicated YAML exists from the proxy count.
     // The node-config GET endpoint may initialize a default YAML on first access.
@@ -194,11 +194,11 @@ createApp({
 
     const filteredProxies = computed(() => {
       if (activeGroup.value === 'ALL') return proxies.value;
-      if (activeGroup.value === 'UNBOUND') return proxies.value.filter(p => !p.machine_code);
-      return proxies.value.filter(p => String(p.machine_code || '').trim() === String(activeGroup.value || '').trim());
+      if (activeGroup.value === 'UNBOUND') return proxies.value.filter(p => !(Array.isArray(p.machine_codes) ? p.machine_codes.length : p.machine_code));
+      return proxies.value.filter(p => (Array.isArray(p.machine_codes) ? p.machine_codes : (p.machine_code ? [p.machine_code] : [])).some(code => String(code || '').trim() === String(activeGroup.value || '').trim()));
     });
 
-    const getUnboundCount = () => proxies.value.filter(p => !p.machine_code).length;
+    const getUnboundCount = () => proxies.value.filter(p => !(Array.isArray(p.machine_codes) ? p.machine_codes.length : p.machine_code)).length;
     // =============================
 
     // Normalize upstream Mihomo version strings before the UI adds its display prefix.
@@ -786,15 +786,15 @@ createApp({
         loadingProxies.value = false;
         // 删除分组最后一个代理后回到“全部”；Agent 注册记录不会被删除。
         if (activeGroup.value !== 'ALL' && activeGroup.value !== 'UNBOUND' &&
-            !proxies.value.some(p => p.machine_code === activeGroup.value)) activeGroup.value = 'ALL';
+            !proxies.value.some(p => (Array.isArray(p.machine_codes) ? p.machine_codes : (p.machine_code ? [p.machine_code] : [])).includes(activeGroup.value))) activeGroup.value = 'ALL';
       }
     };
 
     const openCreateProxy = () => {
-      Object.assign(proxyForm, { id: 0, name: '', type: 'socks5', server: '', port: 1080, machine_code: '', source_cidr: '0.0.0.0/0', enabled: true, username: '', password: '', extra_json: '{}' });
+      Object.assign(proxyForm, { id: 0, name: '', type: 'socks5', server: '', port: 1080, machine_codes: [], source_cidr: '0.0.0.0/0', enabled: true, username: '', password: '', extra_json: '{}' });
       // 如果当前正在看某个机器的分组，默认绑定该机器
       if (activeGroup.value !== 'ALL' && activeGroup.value !== 'UNBOUND') {
-        proxyForm.machine_code = activeGroup.value;
+        proxyForm.machine_codes = [activeGroup.value];
       }
       proxyDialog.value = true;
     };
@@ -804,7 +804,7 @@ createApp({
       Object.assign(proxyForm, {
         id: row.id || 0, name: row.name || row.proxy_name || '',
         type: row.type || row.proxy_type || 'socks5',
-        server: row.server || '', port: row.port || 1080, machine_code: row.machine_code || '',
+        server: row.server || '', port: row.port || 1080, machine_codes: Array.isArray(row.machine_codes) ? row.machine_codes.slice() : (row.machine_code ? [row.machine_code] : []),
         source_cidr: row.source_cidr || '0.0.0.0/0',
         enabled: row.enabled === true || row.enabled === 1,
         username: extra.username || '', password: extra.password || '',
@@ -842,7 +842,7 @@ createApp({
           proxy_id: isEdit ? String(proxyForm.id) : '',
           proxy: {
             name: proxyForm.name, type: proxyForm.type, server: proxyForm.server, port: proxyForm.port,
-            machine_code: proxyForm.machine_code, source_cidr: proxyForm.source_cidr || '0.0.0.0/0',
+            agent_machine_codes: Array.isArray(proxyForm.machine_codes) ? proxyForm.machine_codes : [], source_cidr: proxyForm.source_cidr || '0.0.0.0/0',
             enabled: Boolean(proxyForm.enabled), extra: extra
           }
         });
@@ -919,18 +919,18 @@ createApp({
     };
     const bulkBindProxies = async () => {
       const ids = selectedProxyIds.value.slice();
-      const machineCode = String(bulkMachineCode.value || '').trim();
+      const machineCodes = Array.isArray(bulkMachineCodes.value) ? bulkMachineCodes.value.slice() : [];
       if (!ids.length) return showMsg('请先选择代理', 'warning');
-      if (!machineCode) return showMsg('请先选择要关联的实例', 'warning');
+      if (!machineCodes.length) return showMsg('请至少选择一个授权 Agent；如需撤销全部授权，请使用单个代理编辑功能', 'warning');
       if (bulkProxyBusy.value) return;
       bulkProxyBusy.value = true;
       try {
-        const response = await api('/api/v1/proxies/bulk-bind', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, machine_code: machineCode }) });
+        const response = await api('/api/v1/proxies/bulk-bind', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, agent_machine_codes: machineCodes }) });
         if (!response.ok) throw new Error(await parseErr(response));
         const data = await response.json();
         selectedProxyIds.value = [];
         await loadProxies();
-        showMsg(data.message || ('已将 ' + ids.length + ' 个代理关联到 ' + machineCode), 'success');
+        showMsg(data.message || ('已将 ' + ids.length + ' 个代理授权给 ' + machineCodes.join(', ')), 'success');
       } catch (e) {
         const message = e.message || '批量关联失败';
         if (message.includes('已关联')) { selectedProxyIds.value = []; await loadProxies(); showMsg(message + '，请在配置管理重试同步。', 'warning'); }
@@ -1203,7 +1203,7 @@ createApp({
         const response = await api('/api/v1/proxies/import', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ content, machine_code: importMachineCode.value || '' })
+          body: JSON.stringify({ content, agent_machine_codes: importMachineCodes.value || [] })
         });
         if (!response.ok) throw new Error(await parseErr(response));
         const data = await response.json();
@@ -1782,7 +1782,7 @@ createApp({
       systemLogs, loadingSystemLogs, restoringBackup, loadSystemLogs, downloadBackup, restoreBackup,
       proxyDialog, proxyForm, savingProxy,
       machineProxyModes, savingMachineProxyMode, saveMachineProxyMode,
-      showImport, importTab, importText, importing, importMachineCode, selectedProxyIds, proxyTableRef, allFilteredProxiesSelected, toggleSelectAllFilteredProxies, bulkMachineCode, bulkProxyBusy, onProxySelectionChange, toggleMobileProxySelection, bulkDeleteProxies, bulkBindProxies,
+      showImport, importTab, importText, importing, importMachineCodes, selectedProxyIds, proxyTableRef, allFilteredProxiesSelected, toggleSelectAllFilteredProxies, bulkMachineCodes, bulkProxyBusy, onProxySelectionChange, toggleMobileProxySelection, bulkDeleteProxies, bulkBindProxies,
       switchPage, doLogin, logout, loadOverview,
       loadProxies, openCreateProxy, openEditProxy, saveProxy, deleteProxy, importProxies, handleFileUpload,
       loadAgentsData, generateAgentToken, deleteAgent, safeCopy, rotateAgentSubscriptionToken, subscriptionTokenBusy,
