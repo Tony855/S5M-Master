@@ -225,6 +225,26 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("delete table inet s5m_agent_host" + chr(10), restore_calls[1][1]["input"])
         self.assertNotIn(chr(92) + "n", restore_calls[1][1]["input"])
 
+    def test_apply_failure_does_not_attempt_destructive_followup_or_claim_success(self):
+        calls = []
+        previous = 'table inet s5m_agent_host { chain input_guard { type filter hook input priority -10; } comment "previous-guard" }'
+        def fake_runner(command, **kwargs):
+            calls.append((command, kwargs))
+            if command[:3] == ["nft", "list", "table"]:
+                return SimpleNamespace(returncode=0, stdout=previous, stderr="")
+            if command[:3] == ["nft", "-c", "-f"]:
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            if command[:2] == ["nft", "-f"]:
+                return SimpleNamespace(returncode=1, stdout="", stderr="batch rejected")
+            raise AssertionError(command)
+        with tempfile.TemporaryDirectory() as root, patch.object(host, "LOCK_FILE", str(Path(root) / "lock")):
+            with self.assertRaisesRegex(host.PolicyError, "atomic apply failed"):
+                host.apply_nftables("add table inet s5m_agent_host\n", runner=fake_runner)
+        self.assertEqual([item[0][:2] for item in calls],
+                         [["nft", "list"], ["nft", "-c"], ["nft", "-f"]])
+        self.assertIn("previous-guard", calls[0][1].get("input", previous))
+        self.assertFalse(any(item[0][:3] == ["nft", "-a", "list"] for item in calls))
+
     def test_apply_refuses_when_candidate_check_fails_without_applying(self):
         calls = []
         def fake_runner(command, **kwargs):
