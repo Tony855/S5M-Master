@@ -150,8 +150,9 @@ class PolicyTests(unittest.TestCase):
             if command[:3] == ["nft", "list", "table"]:
                 return SimpleNamespace(returncode=1, stdout="", stderr="missing")
             return SimpleNamespace(returncode=1, stdout="", stderr="syntax error")
-        with self.assertRaises(host.PolicyError):
-            host.apply_nftables("add table inet s5m_agent_host\\n", runner=fake_runner)
+        with tempfile.TemporaryDirectory() as root, patch.object(host, "LOCK_FILE", str(Path(root) / "lock")):
+            with self.assertRaises(host.PolicyError):
+                host.apply_nftables("add table inet s5m_agent_host\\n", runner=fake_runner)
         self.assertFalse(any(c[:2] == ["nft", "-f"] for c in calls))
 
 
