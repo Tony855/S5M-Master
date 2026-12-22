@@ -37,7 +37,7 @@ s5m_host_isolation_prepare() {
     [[ "$1" == "--publish" && $# -ge 2 ]] || { echo "[S5M-Agent][ERROR] 无效的 Host 端口映射参数" >&2; return 1; }
     publish_args+=(--publish "$2"); shift 2
   done
-  python3 "$root/lib/install-s5m-agent-host-isolation.py" --image "$image" --source-dir "$root" || return 1
+  python3 "$root/lib/install-s5m-agent-host-isolation.py" --image "$image" --source-dir "$root" --no-systemd || return 1
   install -d -m 0700 /run/s5m-agent-host-isolation || return 1
   python3 "$root/lib/s5m-agent-host-isolation-deploy.py" --container "$container" --output "$bindings_file" "${publish_args[@]}" || return 1
   if python3 - "$bindings_file" <<'PY'
@@ -55,5 +55,8 @@ s5m_host_isolation_reconcile() {
   local container="$1" root="${S5M_HOST_ISOLATION_ROOT:-}"
   [[ "${S5M_HOST_ISOLATION_ACTIVE:-0}" == "1" ]] || return 0
   python3 "$root/lib/linux-docker-host-isolation.py" --apply --container "$container" || { echo "[S5M-Agent][ERROR] Host 动态规则接管失败；保留 pre-start guard，不允许将部署标记为成功" >&2; return 1; }
-  echo "[S5M-Agent] Linux Docker Host 动态规则接管验证通过"
+  systemctl daemon-reload || { echo "[S5M-Agent][ERROR] systemd daemon-reload 失败；Host 动态规则仍已应用" >&2; return 1; }
+  systemctl enable --now s5m-agent-host-isolation-events.service || { echo "[S5M-Agent][ERROR] Host Docker events watcher 启动失败；Host 动态规则仍已应用" >&2; return 1; }
+  systemctl enable --now s5m-agent-host-isolation-reconcile.timer || { echo "[S5M-Agent][ERROR] Host reconcile timer 启动失败；Host 动态规则仍已应用" >&2; return 1; }
+  echo "[S5M-Agent] Linux Docker Host 动态规则接管及监控服务启动验证通过"
 }
