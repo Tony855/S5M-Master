@@ -183,12 +183,16 @@ class PolicyTests(unittest.TestCase):
         event = {"Type": "container", "Action": "start", "Actor": {"Attributes": {"name": "s5m-agent"}}}
         self.assertTrue(watcher.is_agent_event(event, "s5m-agent"))
         self.assertFalse(watcher.is_agent_event(event, "other-agent"))
+        self.assertTrue(watcher.is_agent_event({"Type": "container", "Action": "start", "Actor": {"ID": "a" * 64, "Attributes": {"name": "renamed"}}}, "s5m-agent", "a" * 64))
         self.assertFalse(watcher.is_agent_event({"Type": "container", "Action": "connect", "Actor": {"Attributes": {"name": "s5m-agent"}}}, "s5m-agent"))
         self.assertTrue(watcher.is_agent_event({"Type": "container", "Action": "die", "Actor": {"Attributes": {"name": "/s5m-agent"}}}, "s5m-agent"))
+        container_id = "a" * 64
         self.assertTrue(watcher.is_agent_event({"Type": "network", "Action": "connect",
-            "Actor": {"Attributes": {"name": "bridge", "container": "s5m-agent"}}}, "s5m-agent"))
+            "Actor": {"Attributes": {"name": "bridge", "container": container_id}}}, "s5m-agent", container_id))
         self.assertTrue(watcher.is_agent_event({"Type": "network", "Action": "disconnect",
-            "Actor": {"Attributes": {"name": "bridge", "container": "s5m-agent"}}}, "s5m-agent"))
+            "Actor": {"Attributes": {"name": "bridge", "container": container_id}}}, "s5m-agent", container_id))
+        self.assertFalse(watcher.is_agent_event({"Type": "network", "Action": "connect",
+            "Actor": {"Attributes": {"name": "bridge", "container": "b" * 64}}}, "s5m-agent", container_id))
         self.assertFalse(watcher.is_agent_event({"Type": "network", "Action": "create",
             "Actor": {"Attributes": {"name": "bridge"}}}, "s5m-agent"))
 
