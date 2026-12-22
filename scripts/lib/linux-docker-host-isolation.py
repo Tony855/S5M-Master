@@ -583,7 +583,7 @@ def build_host_evidence(container: str, policy: dict[str, Any], runner=subproces
                  text=True, capture_output=True, check=False)
     nft_verified = nft.returncode == 0 and _rules_are_verified(script, nft.stdout)
     coverage = [binding_rule_coverage(item, nft.stdout if nft.returncode == 0 else "") for item in mappings]
-    bindings_verified = bool(coverage) and all(item["verified"] for item in coverage)
+    bindings_verified = all(item["verified"] for item in coverage)
     docker = runner(["docker", "info"], text=True, capture_output=True, check=False)
     docker_connected = docker.returncode == 0
     units = {
@@ -609,6 +609,8 @@ def build_host_evidence(container: str, policy: dict[str, Any], runner=subproces
     if not reconcile_fresh or not reconcile_state or reconcile_state.get("container") != observed["name"]:
         failures.append("last_reconcile_missing_stale_or_wrong_container")
     for name, state in units.items():
+        if name == "boot_guard" and not mappings:
+            continue
         if not state["active"] or not state["enabled"]:
             failures.append(name + "_not_active_and_enabled")
     bindings = []
@@ -627,6 +629,7 @@ def build_host_evidence(container: str, policy: dict[str, Any], runner=subproces
             "container": reconcile_state.get("container") if reconcile_state else None,
             "reconciled_at": reconcile_state.get("reconciled_at") if reconcile_state else None,
             "fresh": reconcile_fresh, "max_age_seconds": RECONCILE_MAX_AGE_SECONDS},
+        "boot_guard_required": bool(mappings),
         "nftables": {"family": "inet", "table": TABLE_NAME,
             "chains": ["input_guard", "forward_guard"], "rules_sha256": digest,
             "verified": nft_verified, "published_bindings_covered": bindings_verified},

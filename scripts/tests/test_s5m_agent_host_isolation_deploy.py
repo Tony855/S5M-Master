@@ -7,6 +7,7 @@ class PublishParsingTests(unittest.TestCase):
  def test_ipv4_and_shorthand(self):
   self.assertEqual(deploy.parse_publish("0.0.0.0:8080:80/tcp"),{"host_ip":"0.0.0.0","host_port":8080,"protocol":"tcp"})
   self.assertEqual(deploy.parse_publish("7890:7890/udp"),{"host_ip":"","host_port":7890,"protocol":"udp"})
+  with self.assertRaises(deploy.BindingError): deploy.parse_publish(":80:80/tcp")
  def test_bracketed_ipv6(self):
   self.assertEqual(deploy.parse_publish("[::1]:8080:80/tcp"),{"host_ip":"::1","host_port":8080,"protocol":"tcp"})
  def test_rejects_ambiguous_dynamic_or_unsupported(self):

@@ -25,7 +25,9 @@ def parse_publish(spec: str) -> dict[str, Any]:
         if len(pieces)!=2: raise BindingError(f"expected [host-ip]:host-port:container-port: {spec!r}")
     else:
         pieces=address.split(":")
-        if len(pieces)==3: host_ip,pieces=pieces[0],pieces[1:]
+        if len(pieces)==3:
+            if not pieces[0]: raise BindingError(f"empty host address in publish syntax: {spec!r}")
+            host_ip,pieces=pieces[0],pieces[1:]
         elif len(pieces)!=2: raise BindingError(f"ambiguous publish syntax (IPv6 must be bracketed): {spec!r}")
     if host_ip:
         try: host_ip=str(ipaddress.ip_address(host_ip))
