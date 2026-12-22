@@ -140,7 +140,7 @@ createApp({
     const importTab = ref('text');
     const importText = ref('');
     const importing = ref(false);
-    const importMachineCode = ref('');
+    const importMachineCodes = ref([]);
     const selectedProxyIds = ref([]);
     const proxyTableRef = ref(null);
     const allFilteredProxiesSelected = computed(() => filteredProxies.value.length > 0 && filteredProxies.value.every(row => selectedProxyIds.value.includes(Number(row.id))));
@@ -1203,7 +1203,7 @@ createApp({
         const response = await api('/api/v1/proxies/import', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ content, machine_code: importMachineCode.value || '' })
+          body: JSON.stringify({ content, agent_machine_codes: importMachineCodes.value || [] })
         });
         if (!response.ok) throw new Error(await parseErr(response));
         const data = await response.json();
@@ -1782,7 +1782,7 @@ createApp({
       systemLogs, loadingSystemLogs, restoringBackup, loadSystemLogs, downloadBackup, restoreBackup,
       proxyDialog, proxyForm, savingProxy,
       machineProxyModes, savingMachineProxyMode, saveMachineProxyMode,
-      showImport, importTab, importText, importing, importMachineCode, selectedProxyIds, proxyTableRef, allFilteredProxiesSelected, toggleSelectAllFilteredProxies, bulkMachineCode, bulkProxyBusy, onProxySelectionChange, toggleMobileProxySelection, bulkDeleteProxies, bulkBindProxies,
+      showImport, importTab, importText, importing, importMachineCodes, selectedProxyIds, proxyTableRef, allFilteredProxiesSelected, toggleSelectAllFilteredProxies, bulkMachineCode, bulkProxyBusy, onProxySelectionChange, toggleMobileProxySelection, bulkDeleteProxies, bulkBindProxies,
       switchPage, doLogin, logout, loadOverview,
       loadProxies, openCreateProxy, openEditProxy, saveProxy, deleteProxy, importProxies, handleFileUpload,
       loadAgentsData, generateAgentToken, deleteAgent, safeCopy, rotateAgentSubscriptionToken, subscriptionTokenBusy,
