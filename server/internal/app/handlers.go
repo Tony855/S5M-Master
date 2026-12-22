@@ -4,7 +4,6 @@ import (
 	"math"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -725,19 +724,11 @@ func (a *App) handleImportProxies(w http.ResponseWriter, r *http.Request) {
 }
 
 func validateAgentRegistrationInput(machineCode, secret string) (string, string, string) {
-	machineCode = strings.TrimSpace(machineCode)
-	secret = strings.TrimSpace(secret)
-	if len(machineCode) < 1 || len(machineCode) > 64 || !regexp.MustCompile("^[A-Za-z0-9_-]+$").MatchString(machineCode) {
-		return machineCode, secret, "机器码格式错误"
-	}
-	if len(secret) < 1 || len(secret) > 256 {
-		return machineCode, secret, "专属 Token 长度无效"
-	}
-	return machineCode, secret, ""
+	return agent.ValidateRegistrationInput(machineCode, secret)
 }
 
 func constantTimeSecretEqual(left, right string) bool {
-	return subtle.ConstantTimeCompare([]byte(left), []byte(right)) == 1
+	return agent.ConstantTimeSecretEqual(left, right)
 }
 
 func (a *App) handleAgentRegister(w http.ResponseWriter, r *http.Request) {
@@ -884,46 +875,20 @@ func (a *App) handleAgentConfig(w http.ResponseWriter, r *http.Request) {
 
 // agentMachineFromRequest validates the per-machine JWT and confirms its dedicated token is still active.
 func (a *App) agentMachineFromRequest(r *http.Request) (string, error) {
-	header := r.Header.Get("Authorization")
-	if !strings.HasPrefix(header, "Bearer ") {
-		return "", fmt.Errorf("缺少 Agent Token")
+	identity, err := agent.ParseBearerToken(r.Header.Get("Authorization"), a.jwtKey)
+	if err != nil {
+		return "", err
 	}
-	token, err := jwt.Parse(strings.TrimPrefix(header, "Bearer "), func(t *jwt.Token) (interface{}, error) {
-		if t.Method.Alg() != jwt.SigningMethodHS256.Alg() {
-			return nil, fmt.Errorf("不支持的 JWT 签名算法")
-		}
-		return a.jwtKey, nil
-	}, jwt.WithValidMethods([]string{"HS256"}))
-	if err != nil || token == nil || !token.Valid {
-		return "", fmt.Errorf("无效或已过期的 Agent Token")
-	}
-	claims, ok := token.Claims.(jwt.MapClaims)
-	if !ok {
-		return "", fmt.Errorf("Agent Token claims 无效")
-	}
-	code, codeOK := claims["sub"].(string)
-	role, roleOK := claims["role"].(string)
-	version, versionOK := claims["ver"].(string)
-	if !codeOK || code == "" || !roleOK || role != "agent" || !versionOK || version == "" {
-		return "", fmt.Errorf("Agent 身份无效")
-	}
-	machineToken, legacyToken, err := a.store.AgentMachineCredential(code)
+	machineToken, legacyToken, err := a.store.AgentMachineCredential(identity.MachineCode)
 	if err != nil {
 		return "", fmt.Errorf("读取 Agent 授权失败: %w", err)
 	}
-	// A whitespace-only per-Agent token is not an active credential. Keep the
-	// exact token bytes for version verification; only use TrimSpace to reject
-	// blank values so valid credentials are never silently rewritten.
-	if strings.TrimSpace(machineToken) == "" || machineToken == legacyToken ||
-		version != fmt.Sprintf("%x", sha256.Sum256([]byte(machineToken))) {
+	if !agent.ValidateCredential(machineToken, legacyToken, identity.CredentialVersion) {
 		return "", fmt.Errorf("Agent 未授权或授权已失效")
 	}
-	return code, nil
+	return identity.MachineCode, nil
 }
 
-// handleAgentMihomoUpdateInfo resolves the official latest stable release for a
-// registered Agent's architecture and calculates the checksum from the downloaded
-// official release asset. The checksum is never accepted from browser input.
 func (a *App) handleAgentMihomoUpdateInfo(w http.ResponseWriter, r *http.Request) {
 	code := strings.TrimSpace(r.URL.Query().Get("machine_code"))
 	if code == "" {
