@@ -441,6 +441,11 @@ func (a *App) handleCreateProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "已取消全局代理授权，请明确选择一个或多个 Agent")
 		return
 	}
+	codes, err := normalizeProxyAgentCodes(codes)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "Agent 授权列表无效: "+err.Error())
+		return
+	}
 	p.MachineCode = ""
 	if msg := a.validateProxy(&p); msg != "" {
 		writeErr(w, 400, msg)
@@ -489,6 +494,14 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 	if p.MachineCode == "__GLOBAL__" {
 		writeErr(w, http.StatusBadRequest, "已取消全局代理授权，请明确选择一个或多个 Agent")
 		return
+	}
+	if codes != nil {
+		normalized, normalizeErr := normalizeProxyAgentCodes(*codes)
+		if normalizeErr != nil {
+			writeErr(w, http.StatusBadRequest, "Agent 授权列表无效: "+normalizeErr.Error())
+			return
+		}
+		codes = &normalized
 	}
 	p.MachineCode = ""
 	p.ID = id
