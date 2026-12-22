@@ -208,11 +208,11 @@ def install(source_dir: Path, root: Path = Path("/"), runner=subprocess.run,
             load_state = fields["LoadState"]
             unit_file_state = fields["UnitFileState"]
             active_state = fields["ActiveState"]
-            if load_state not in ("not-found", "loaded"):
+            if load_state not in ("not-found", "loaded", "masked"):
                 raise InstallError(f"unsupported systemd LoadState for {unit}: {load_state}")
-            if load_state == "loaded" and active_state not in ("active", "inactive"):
+            if load_state in ("loaded", "masked") and active_state not in ("active", "inactive"):
                 raise InstallError(f"unsupported systemd ActiveState for {unit}: {active_state}")
-            if load_state == "loaded" and unit_file_state not in (
+            if load_state in ("loaded", "masked") and unit_file_state not in (
                     "enabled", "enabled-runtime", "disabled", "masked", "masked-runtime",
                     "static", "indirect", "generated", "transient", "linked", "linked-runtime",
                     "alias", ""):
