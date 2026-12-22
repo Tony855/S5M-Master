@@ -29,7 +29,6 @@ func TestValidateHeartbeatStatusRejectsInvalidNumbersAndHash(t *testing.T) {
 		{"nan connections", func(m map[string]any){m["connections"]=math.NaN()}},
 		{"bad hash", func(m map[string]any){m["config_sha256"]="not-a-hash"}},
 		{"healthy without version", func(m map[string]any){m["mihomo_version"]=" "}},
-		{"smartdns is not required", func(m map[string]any){delete(m,"mihomo_version")}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name,func(t *testing.T){
@@ -59,4 +58,11 @@ func TestValidateTelemetry(t *testing.T) {
 	if err:=ValidateTelemetry(valid);err!=nil{t.Fatal(err)}
 	valid["connections"]=float64(1.2)
 	if err:=ValidateTelemetry(valid);err==nil{t.Fatal("fractional connections accepted")}
+}
+
+func TestValidateHeartbeatStatusDoesNotRequireSmartDNSFields(t *testing.T) {
+	payload:=validHeartbeat()
+	payload["smartdns_dns_healthy"]=false
+	payload["smartdns_available"]=true
+	if err:=ValidateHeartbeatStatus(payload);err!=nil{t.Fatal(err)}
 }
