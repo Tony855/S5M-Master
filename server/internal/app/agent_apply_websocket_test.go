@@ -223,7 +223,10 @@ func TestAgentWebSocketRedeliversPendingSnapshotAndSupportsUnchangedReceipt(t *t
 func TestAgentWebSocketReplaysDurableReceiptBeforePolicyReviewGate(t *testing.T) {
 	app, machineCode, token := websocketTestApp(t)
 	ctx := context.Background()
-	snapshot, err := app.createAgentApplySnapshot(ctx, machineCode, "policy-gated-durable-receipt", "mixed-port: 7890\n")
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\n"); err != nil {
+		t.Fatalf("save node config: %v", err)
+	}
+	snapshot, err := app.createAgentApplySnapshot(ctx, machineCode, "policy-gated-durable-receipt")
 	if err != nil { t.Fatalf("create Apply snapshot: %v", err) }
 	if err := app.store.AckAgentApply(ctx, machineCode, snapshot.RequestID, snapshot.Generation,
 		"applied", snapshot.SHA256, "none", "applied before policy review"); err != nil {
