@@ -8,9 +8,9 @@ installer=importlib.util.module_from_spec(SPEC); SPEC.loader.exec_module(install
 class HostInstallerTests(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory(); self.root=Path(self.tmp.name)/"root"; self.src=Path(self.tmp.name)/"src"
-  self.src.mkdir()
+  (self.src/"lib").mkdir(parents=True); (self.src/"systemd").mkdir()
   for name in list(installer.SOURCE_FILES)+list(installer.UNIT_FILES):
-   (self.src/name).write_text("# test fixture\n")
+   target=self.src/name; target.parent.mkdir(parents=True,exist_ok=True); target.write_text("# test fixture\\n")
  def tearDown(self): self.tmp.cleanup()
  def runner_ok(self,command,**kwargs): return SimpleNamespace(returncode=0,stdout="{}",stderr="")
  def test_installs_helpers_units_and_default_deny_policy(self):
