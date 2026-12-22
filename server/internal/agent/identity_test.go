@@ -64,7 +64,7 @@ func TestParseBearerTokenRejectsMissingOrWrongIdentity(t *testing.T) {
 
 func TestValidateCredentialBindsDedicatedTokenVersion(t *testing.T) {
 	token := "node-private-token"
-	version := credentialVersionForTest(token)
+	version := CredentialVersion(token)
 	if !ValidateCredential(token, "legacy-global-token", version) {
 		t.Fatal("valid dedicated token version was rejected")
 	}
@@ -79,6 +79,18 @@ func TestValidateCredentialBindsDedicatedTokenVersion(t *testing.T) {
 	}
 }
 
-func credentialVersionForTest(token string) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
+
+func TestSignBearerTokenRoundTripsThroughIdentityParser(t *testing.T) {
+	key := []byte("test-signing-key")
+	raw, err := SignBearerToken("node-2", "private-token", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := ParseBearerToken("Bearer "+raw, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if identity.MachineCode != "node-2" || identity.CredentialVersion != CredentialVersion("private-token") {
+		t.Fatalf("identity=%+v", identity)
+	}
 }
