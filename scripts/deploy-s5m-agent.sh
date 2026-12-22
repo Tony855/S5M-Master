@@ -562,6 +562,8 @@ do_recreate() {
   # Restore previously active Host monitors on every failed or early return.
   # Successful reconcile clears the paused-unit set before this trap runs.
   trap 's5m_host_isolation_restore_monitors || true; trap - RETURN' RETURN
+  # Also cover abrupt shell exit/signals; RETURN alone is not guaranteed on exit.
+  trap 's5m_host_isolation_restore_monitors || true; trap - EXIT' EXIT
   local wipe_data="${2:-false}"
   local wipe_backup_path=""
 
