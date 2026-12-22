@@ -16,8 +16,10 @@ class PublishParsingTests(unittest.TestCase):
   old=[{"host_ip":"0.0.0.0","host_port":80,"protocol":"tcp"}]
   new=[deploy.parse_publish("127.0.0.1:8080:80/tcp"),deploy.parse_publish("0.0.0.0:80:80/tcp")]
   self.assertEqual(deploy.union_bindings(old,new),[{"host_ip":"0.0.0.0","host_port":80,"protocol":"tcp"},{"host_ip":"127.0.0.1","host_port":8080,"protocol":"tcp"}])
- def test_inspects_existing_bindings(self):
-  def runner(command,**kwargs): return SimpleNamespace(returncode=0,stdout=json.dumps({"80/tcp":[{"HostIp":"127.0.0.1","HostPort":"8080"}],"7890/udp":None}),stderr="")
+ def test_inspects_configured_bindings_even_when_container_is_stopped(self):
+  def runner(command,**kwargs):
+   self.assertIn("HostConfig.PortBindings",command[3])
+   return SimpleNamespace(returncode=0,stdout=json.dumps({"80/tcp":[{"HostIp":"127.0.0.1","HostPort":"8080"}],"7890/udp":None}),stderr="")
   self.assertEqual(deploy.old_container_bindings("s5m-agent",runner),[{"host_ip":"127.0.0.1","host_port":8080,"protocol":"tcp"}])
  def test_inspect_permission_error_fails_closed(self):
   def runner(command,**kwargs): return SimpleNamespace(returncode=1,stdout="",stderr="permission denied")

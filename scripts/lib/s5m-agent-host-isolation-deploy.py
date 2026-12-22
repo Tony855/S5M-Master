@@ -33,7 +33,7 @@ def parse_publish(spec: str) -> dict[str, Any]:
     return {"host_ip":host_ip,"host_port":_port(pieces[0],"host port"),"protocol":protocol}
 
 def old_container_bindings(container: str, runner=subprocess.run) -> list[dict[str, Any]]:
-    result=runner(["docker","inspect","--format","{{json .NetworkSettings.Ports}}",container],text=True,capture_output=True,check=False)
+    result=runner(["docker","inspect","--format","{{json .HostConfig.PortBindings}}",container],text=True,capture_output=True,check=False)
     if result.returncode:
         err=(result.stderr or "").lower()
         if "no such object" in err or "no such container" in err: return []
