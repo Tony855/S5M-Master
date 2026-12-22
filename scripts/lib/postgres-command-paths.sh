@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Resolve PostgreSQL clients once after PGDG packages are installed.
+# Resolve PostgreSQL clients once after PGDG packages are installed; never rely on runuser PATH.
 s5m_resolve_postgres_command() {
   local command_name="$1" variable_name="$2" resolved=""
   resolved="$(type -P "$command_name" 2>/dev/null || true)"
