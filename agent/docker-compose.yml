@@ -9,8 +9,9 @@ services:
       # Optional JSON array of public support/help links for the registration page.
       S5M_SUPPORT_LINKS: ${S5M_SUPPORT_LINKS:-}
     ports:
-      # Secure default: registration UI is local-only. Explicit remote binding requires
-      # Compose does not install/manage the Linux Host isolation controller.\n      # Keep loopback unless an independent Host firewall policy is already enforced.
+      # Secure default: registration UI is local-only.
+      # Compose does not manage the Linux Host isolation controller; keep loopback
+      # unless an independent Host firewall policy is already enforced.
       - "${WEB_BIND_IP:-127.0.0.1}:${WEB_PORT:-80}:80"
     volumes:
       - ./data:/data

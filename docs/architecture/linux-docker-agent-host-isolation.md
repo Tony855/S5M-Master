@@ -4,7 +4,7 @@ Status: implementation contract for the Linux Docker runtime only.
 Owner: `Tony855/S5M-Master`.
 Base: `main` at `7b645bc3a1cb9b32660ab65e0365be34abe5eb97`.
 
-This contract does not apply to RouterOS and does not claim that host isolation is implemented. The current Agent revocation receipt remains scoped to `agent-container-network-namespace`.
+This contract does not apply to RouterOS. The Linux Host isolation controller implementation is included in this PR, but this document does not claim real-host acceptance or production verification. The current Agent revocation receipt remains scoped to `agent-container-network-namespace`.
 
 ## 1. Security goals
 
@@ -104,7 +104,7 @@ Unit/contract tests must cover at least:
 - Missing Docker, missing nft, unsupported network mode, malformed inspect JSON, nft check/apply failure and post-apply drift all fail closed.
 - Atomic update does not destroy unrelated nftables tables/chains.
 - Concurrent apply/monitor serialization.
-- Install, upgrade, uninstall and config-preservation behavior.
+- Install, upgrade, safe Agent-container removal, and config-preservation behavior; Host-controller uninstall remains a separate reviewed operation.
 - RouterOS path never invokes the Linux Host controller.
 - Host evidence is separate from Agent container namespace evidence and cannot be synthesized from it.
 
