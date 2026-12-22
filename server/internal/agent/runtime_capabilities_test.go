@@ -1,0 +1,14 @@
+package agent
+import ("fmt"; "strings"; "testing"; "time"; "gopkg.in/yaml.v3")
+func TestRuntimeCapabilityPolicyAndSnapshot(t *testing.T) {
+ input := "tun:\n  enable: true\n  auto-route: true\nrules:\n  - MATCH,DIRECT\n"
+ got, err := ApplyRuntimeCapabilities(input, map[string]any{"runtime_platform":"routeros_container","tun_supported":false}); if err != nil { t.Fatal(err) }
+ var cfg map[string]any; if err := yaml.Unmarshal([]byte(got), &cfg); err != nil { t.Fatal(err) }
+ tun := cfg["tun"].(map[string]any); if tun["enable"] != false { t.Fatalf("TUN should be disabled: %#v",tun) }; if _,ok:=tun["auto-route"];ok { t.Fatal("auto-route must be removed") }
+ if !strings.Contains(got,"MATCH,DIRECT") { t.Fatal("unrelated rules were lost") }
+ raw := fmt.Sprintf("{\"runtime_platform\":\"routeros_container\",\"tun_supported\":false,\"received_at\":%d}",time.Now().Unix()); if _,err:=DecodeRuntimeCapabilitySnapshot(raw);err!=nil {t.Fatal(err)}
+}
+func TestRejectDuplicateJSONMembers(t *testing.T) {
+ for _,raw:=range []string{`{"type":"heartbeat","type":"config.sync"}`,`{"outer":{"x":1,"x":2}}`,`{"bad-key":1}`,`{} {}`} { if err:=RejectDuplicateJSONMembers([]byte(raw));err==nil {t.Errorf("expected rejection: %s",raw)} }
+ if err:=RejectDuplicateJSONMembers([]byte(`{"type":"heartbeat","status":{"healthy":true}}`));err!=nil {t.Fatal(err)}
+}
