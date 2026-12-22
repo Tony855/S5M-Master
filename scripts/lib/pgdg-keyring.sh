@@ -47,3 +47,44 @@ s5m_prepare_pgdg_keyring_read_access() {
     return 1
   }
 }
+
+
+# Install a binary APT keyring only after parsing and pinning the official
+# PostgreSQL repository primary-key fingerprint.
+s5m_install_pgdg_keyring() {
+  local armored="${1:?armored key path required}"
+  local destination="${2:?destination keyring path required}"
+  local expected_fingerprint="${3:?expected fingerprint required}"
+  local destination_dir staged actual_fingerprint
+
+  destination_dir="$(dirname "$destination")"
+  [[ -f "$armored" && ! -L "$armored" ]] || {
+    echo "PGDG armored key must be a regular file: $armored" >&2
+    return 1
+  }
+  [[ "$expected_fingerprint" =~ ^[A-Fa-f0-9]{40}$ ]] || {
+    echo "Invalid expected PGDG fingerprint." >&2
+    return 1
+  }
+  install -d -m 0755 "$destination_dir" || return 1
+  [[ ! -L "$destination_dir" && -d "$destination_dir" ]] || return 1
+  [[ ! -e "$destination" && ! -L "$destination" || -f "$destination" && ! -L "$destination" ]] || {
+    echo "PGDG keyring destination is not a regular file: $destination" >&2
+    return 1
+  }
+
+  staged="$(mktemp "$destination_dir/.pgdg-keyring.XXXXXX")" || return 1
+  if ! gpg --batch --yes --dearmor --output "$staged" "$armored"; then
+    rm -f -- "$staged"
+    echo "Unable to decode PGDG armored public key." >&2
+    return 1
+  fi
+  actual_fingerprint="$(gpg --batch --show-keys --with-colons "$staged" 2>/dev/null | awk -F: '$1 == "fpr" { print toupper($10); exit }')"
+  if [[ "$actual_fingerprint" != "${expected_fingerprint^^}" ]]; then
+    rm -f -- "$staged"
+    echo "PGDG key fingerprint mismatch: expected ${expected_fingerprint^^}, got ${actual_fingerprint:-none}." >&2
+    return 1
+  fi
+  chmod 0644 "$staged" || { rm -f -- "$staged"; return 1; }
+  mv -f -- "$staged" "$destination" || { rm -f -- "$staged"; return 1; }
+}
