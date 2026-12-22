@@ -1139,21 +1139,15 @@ func (a *App) buildAgentApplyYAML(machineCode string) (string, string, error) {
 // path. The authorization revision is checked again under the identity lock in
 // PostgreSQL to close the candidate-generation/revocation race.
 func (a *App) createAgentApplySnapshot(ctx context.Context, machineCode, requestID string) (*AgentApplySnapshot, error) {
-	// Shared policy inputs and approved node YAML must remain stable from
-	// review-gate validation through immutable snapshot persistence.
+	// Shared policy inputs and approved node YAML remain stable from review-gate
+	// validation through immutable snapshot persistence.
 	a.policyMutationMu.Lock()
 	defer a.policyMutationMu.Unlock()
-	revision, err := a.store.AgentAuthorizationRevision(ctx, machineCode)
-	if err != nil {
-		return nil, err
-	}
-	yml, draftSHA256, err := a.buildAgentApplyYAML(machineCode)
-	if err != nil {
-		return nil, err
-	}
-	return a.store.PrepareAgentApplySnapshotWithFence(ctx, machineCode, requestID, yml, revision, draftSHA256)
-}
 
+	return agent.NewApplyService(a.store).CreateApprovedSnapshot(
+		ctx, machineCode, requestID, a.buildAgentApplyYAML,
+	)
+}
 // sendAgentWSConfig is read-only with respect to Apply transactions. It can
 // redeliver one exact pending snapshot or report the already-active generation;
 // only the administrator Apply action may allocate a new generation.

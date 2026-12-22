@@ -1,0 +1,73 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+
+	"s5m-server/internal/domain"
+)
+
+// ApplySnapshotRepository is the durable boundary for administrator-approved
+// Agent Apply snapshots. Implementations must fence the snapshot against both
+// the authorization revision and the exact reviewed draft digest.
+type ApplySnapshotRepository interface {
+	AgentAuthorizationRevision(ctx context.Context, machineCode string) (int64, error)
+	PrepareAgentApplySnapshotWithFence(
+		ctx context.Context,
+		machineCode, requestID, policyYAML string,
+		expectedRevision int64,
+		expectedDraftSHA256 string,
+	) (*domain.AgentApplySnapshot, error)
+}
+
+// ApplyCandidateBuilder builds the exact per-Agent runtime candidate and
+// returns the digest of the administrator-saved draft from which it was built.
+// It must not persist a snapshot or mutate the saved draft.
+type ApplyCandidateBuilder func(machineCode string) (policyYAML, draftSHA256 string, err error)
+
+// ApplyService coordinates the explicit Apply use case. It deliberately does
+// not expose snapshot creation through ordinary config.request handling.
+type ApplyService struct {
+	repository ApplySnapshotRepository
+}
+
+func NewApplyService(repository ApplySnapshotRepository) *ApplyService {
+	return &ApplyService{repository: repository}
+}
+
+// CreateApprovedSnapshot is the sole use-case entry point for allocating an
+// immutable Apply generation. The repository rechecks both fences inside its
+// serializable transaction to close candidate-build/revocation races.
+func (s *ApplyService) CreateApprovedSnapshot(
+	ctx context.Context,
+	machineCode, requestID string,
+	build ApplyCandidateBuilder,
+) (*domain.AgentApplySnapshot, error) {
+	if s == nil || s.repository == nil {
+		return nil, fmt.Errorf("Agent Apply repository is not configured")
+	}
+	if build == nil {
+		return nil, fmt.Errorf("Agent Apply candidate builder is not configured")
+	}
+	revision, err := s.repository.AgentAuthorizationRevision(ctx, machineCode)
+	if err != nil {
+		return nil, fmt.Errorf("read Agent authorization revision: %w", err)
+	}
+	policyYAML, draftSHA256, err := build(machineCode)
+	if err != nil {
+		return nil, err
+	}
+	if policyYAML == "" || draftSHA256 == "" {
+		return nil, fmt.Errorf("Agent Apply candidate and reviewed draft digest must not be empty")
+	}
+	snapshot, err := s.repository.PrepareAgentApplySnapshotWithFence(
+		ctx, machineCode, requestID, policyYAML, revision, draftSHA256,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if snapshot == nil {
+		return nil, fmt.Errorf("Agent Apply repository returned an empty snapshot")
+	}
+	return snapshot, nil
+}
