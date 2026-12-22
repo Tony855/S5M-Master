@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -39,6 +40,11 @@ type App struct {
 	// policyMutationMu fences shared policy-input writes and node policy saves
 	// against administrator Apply snapshot creation.
 	policyMutationMu sync.Mutex
+	// storeAccessMu excludes every in-flight API/WebSocket handler while
+	// PostgreSQL restore swaps the Store connection pool.
+	storeAccessMu sync.RWMutex
+	storeRestoreInProgress atomic.Bool
+	restoreRequestMu sync.Mutex
 }
 
 func New(cfg Config) (*App, error) {
@@ -132,8 +138,15 @@ func (a *App) Router(static fs.FS) http.Handler {
 		"POST /api/v1/proxies/bulk-bind":          a.handleBulkBindProxies,
 		"GET /api/v1/monitor/overview":             a.handleOverview,
 		"GET /api/v1/logs":                         a.handleGetLogs,
-		"POST /api/v1/restore":                     a.handleRestoreBackup,
 	}
+	// Serialize restore admission before authentication. A second restore
+	// request must not perform DB-backed auth while the first is swapping pools.
+	mux.HandleFunc("POST /api/v1/restore", func(w http.ResponseWriter, r *http.Request) {
+		a.restoreRequestMu.Lock()
+		defer a.restoreRequestMu.Unlock()
+		a.auth(a.requireAdmin(a.handleRestoreBackup))(w, r)
+	})
+
 	// Only explicitly read-only/user-scoped endpoints are available to any
 	// authenticated account. Mutating and infrastructure-wide endpoints require admin.
 	userScoped := map[string]bool{
@@ -154,7 +167,7 @@ func (a *App) Router(static fs.FS) http.Handler {
 	})
 
 	mux.Handle("/", http.FileServer(http.FS(static)))
-	return withRecover(mux)
+	return withRecover(a.withStoreAccessGate(mux))
 }
 
 type statusResponseWriter struct {
