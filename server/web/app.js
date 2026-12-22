@@ -786,7 +786,7 @@ createApp({
         loadingProxies.value = false;
         // 删除分组最后一个代理后回到“全部”；Agent 注册记录不会被删除。
         if (activeGroup.value !== 'ALL' && activeGroup.value !== 'UNBOUND' &&
-            !proxies.value.some(p => p.machine_code === activeGroup.value)) activeGroup.value = 'ALL';
+            !proxies.value.some(p => (Array.isArray(p.machine_codes) ? p.machine_codes : (p.machine_code ? [p.machine_code] : [])).includes(activeGroup.value))) activeGroup.value = 'ALL';
       }
     };
 
@@ -1782,7 +1782,7 @@ createApp({
       systemLogs, loadingSystemLogs, restoringBackup, loadSystemLogs, downloadBackup, restoreBackup,
       proxyDialog, proxyForm, savingProxy,
       machineProxyModes, savingMachineProxyMode, saveMachineProxyMode,
-      showImport, importTab, importText, importing, importMachineCodes, selectedProxyIds, proxyTableRef, allFilteredProxiesSelected, toggleSelectAllFilteredProxies, bulkMachineCode, bulkProxyBusy, onProxySelectionChange, toggleMobileProxySelection, bulkDeleteProxies, bulkBindProxies,
+      showImport, importTab, importText, importing, importMachineCodes, selectedProxyIds, proxyTableRef, allFilteredProxiesSelected, toggleSelectAllFilteredProxies, bulkMachineCodes, bulkProxyBusy, onProxySelectionChange, toggleMobileProxySelection, bulkDeleteProxies, bulkBindProxies,
       switchPage, doLogin, logout, loadOverview,
       loadProxies, openCreateProxy, openEditProxy, saveProxy, deleteProxy, importProxies, handleFileUpload,
       loadAgentsData, generateAgentToken, deleteAgent, safeCopy, rotateAgentSubscriptionToken, subscriptionTokenBusy,
