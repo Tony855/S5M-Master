@@ -3,6 +3,7 @@ package app
 import (
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 )
@@ -11,8 +12,9 @@ func TestStoreRestoreGateWaitsForInflightAPIAndRejectsNewRequests(t *testing.T) 
 	app := &App{}
 	entered := make(chan struct{})
 	finish := make(chan struct{})
+	var enteredOnce sync.Once
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(entered)
+		enteredOnce.Do(func() { close(entered) })
 		<-finish
 		w.WriteHeader(http.StatusOK)
 	})
