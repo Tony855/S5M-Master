@@ -408,7 +408,7 @@ PGSQL
 fi
 
 # Verify both credentials against the newly initialized database/cluster.
-if ! PGPASSWORD="$DB_PASSWORD" psql -X -h 127.0.0.1 -p "$PG_PORT" -U "$DATABASE_USER" -d "$DATABASE_NAME" -v ON_ERROR_STOP=1 -tAc 'SELECT 1' >/dev/null; then
+if ! PGPASSWORD="$DB_PASSWORD" "$PSQL_BIN" -X -h 127.0.0.1 -p "$PG_PORT" -U "$DATABASE_USER" -d "$DATABASE_NAME" -v ON_ERROR_STOP=1 -tAc 'SELECT 1' >/dev/null; then
   echo "❌ s5m_master_app 凭据验证失败；未修改已有角色密码。" >&2
   exit 1
 fi
