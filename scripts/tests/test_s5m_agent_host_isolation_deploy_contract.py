@@ -23,4 +23,5 @@ assert runtime.index("--apply-prestart") < runtime.index("systemctl enable --now
 assert runtime.index("--apply --container") < runtime.index("systemctl enable --now s5m-agent-host-isolation-events.service")
 assert "/var/lib/s5m-agent-host-isolation/published-bindings.json" in runtime
 assert "--write-evidence" in runtime
+assert "current-bindings" in runtime
 print("Linux Docker Agent Host isolation deployment integration contract passed.")

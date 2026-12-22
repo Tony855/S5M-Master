@@ -79,6 +79,15 @@ s5m_host_isolation_reconcile() {
   local container="$1" root="${S5M_HOST_ISOLATION_ROOT:-}"
   [[ "${S5M_HOST_ISOLATION_ACTIVE:-0}" == "1" ]] || return 0
   python3 "$root/lib/linux-docker-host-isolation.py" --apply --container "$container" || { echo "[S5M-Agent][ERROR] Host 动态规则接管失败；保留 pre-start guard，不允许将部署标记为成功" >&2; return 1; }
+  local current_bindings
+  current_bindings="$(mktemp /var/lib/s5m-agent-host-isolation/.current-bindings.XXXXXX)" || return 1
+  if ! python3 "$root/lib/s5m-agent-host-isolation-deploy.py" --container "$container" --output "$current_bindings" ||
+     ! install -m 0600 -- "$current_bindings" /var/lib/s5m-agent-host-isolation/published-bindings.json; then
+    rm -f -- "$current_bindings"
+    echo "[S5M-Agent][ERROR] 无法将启动保护绑定收敛到当前容器；保留之前更严格的持久化保护" >&2
+    return 1
+  fi
+  rm -f -- "$current_bindings"
   systemctl daemon-reload || { echo "[S5M-Agent][ERROR] systemd daemon-reload 失败；Host 动态规则仍已应用" >&2; return 1; }
   systemctl enable --now s5m-agent-host-isolation-events.service || { echo "[S5M-Agent][ERROR] Host Docker events watcher 启动失败；Host 动态规则仍已应用" >&2; return 1; }
   systemctl enable --now s5m-agent-host-isolation-reconcile.timer || { echo "[S5M-Agent][ERROR] Host reconcile timer 启动失败；Host 动态规则仍已应用" >&2; return 1; }

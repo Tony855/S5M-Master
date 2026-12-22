@@ -5,8 +5,6 @@ ConditionPathExists=/var/lib/s5m-agent-host-isolation/published-bindings.json
 RequiresMountsFor=/var/lib/s5m-agent-host-isolation /etc/s5m-agent
 After=local-fs.target
 Before=docker.service
-Requires=nftables.service
-After=nftables.service
 
 [Service]
 Type=oneshot
