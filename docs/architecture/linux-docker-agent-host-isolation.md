@@ -54,7 +54,7 @@ A one-shot install command is insufficient because Docker can recreate a contain
 - A periodic health check that compares live Docker publication state with the installed S5M-owned nftables policy.
 - Atomic config writes, root ownership and restrictive permissions. Do not source arbitrary shell code as the new trusted-CIDR configuration format.
 - Install/upgrade must preserve existing user configuration. Existing non-loopback bindings without an explicit trusted CIDR policy must be reported as unprotected and must not be marked safe.
-- Uninstall removes only the S5M-owned service, config and nftables table after checking ownership. It must not remove unrelated rules.
+- The current interactive `do_remove` operation removes only the Agent container and deliberately retains the S5M Host controller, policy, boot guard, and last-known nftables protection. There is no automated Host-controller uninstall operation in this change. Do not manually delete the owned table or boot-guard state while any Agent publication may remain; a separately reviewed cleanup must first prove no S5M publication is exposed and must remove only S5M-owned resources.
 - Failure handling must preserve diagnostics and must not claim success if policy apply or verification fails.
 
 ## 5. Deployment integration
@@ -64,7 +64,7 @@ Both Linux Docker deployment entry points must use the same host-controller inte
 - `scripts/deploy-agent.sh`
 - `scripts/deploy-s5m-agent.sh`
 
-The integration must be idempotent and must not alter RouterOS-specific deployment paths. It must distinguish a Docker container runtime from RouterOS before attempting Linux host operations. Compose deployments need an equally explicit integration or a documented systemd unit install path; a compose file default alone is not host isolation.
+The integration is shared through `scripts/lib/s5m-agent-host-isolation-runtime.sh`, is called by both Linux deployment entry points, and must not alter RouterOS-specific deployment paths. It distinguishes the RouterOS image before invoking Linux Host operations. Compose does not install this controller; its loopback default is the safe default, and non-loopback Compose publications require a separately installed and verified Host policy/controller.
 
 Remote registration requires both an explicit non-loopback bind and a non-empty trusted CIDR policy. If only one is configured, refuse the unsafe remote publication or keep it loopback-only; never silently open it.
 
@@ -112,10 +112,10 @@ Integration acceptance must run on a Linux Docker host with IPv4 and IPv6 enable
 
 ## 8. Merge and rollout gates
 
-1. Land the controller, config schema, lifecycle integration and mocked regression suite together.
-2. Run exact-HEAD CI and review the generated nftables rules and systemd unit.
-3. Run the Linux Docker integration acceptance separately before declaring Host isolation complete.
-4. Until those gates pass, docs and receipts must state that Linux Docker Host isolation is not implemented.
+1. Controller, config schema, lifecycle integration, and mocked regression tests are implemented in this Draft PR.
+2. Run exact-Head CI and review the generated nftables rules and systemd units.
+3. Run Linux Docker integration acceptance separately before declaring Host isolation production-verified.
+4. Until those gates pass, state that implementation exists but real Host isolation acceptance is outstanding; do not claim production readiness.
 5. Do not deploy, publish images, or perform production firewall changes without separate explicit approval.
 
 
@@ -123,11 +123,11 @@ Integration acceptance must run on a Linux Docker host with IPv4 and IPv6 enable
 
 The Linux deployment package will install a Docker event watcher and periodic systemd reconciliation. The watcher reconciles at startup and after Agent container create/start/restart/die/destroy and filtered network connect/disconnect events, then reconnects with bounded backoff when the Docker event stream ends. The Docker event stream subscribes only to container and network object types (the repeated Docker `type` filters are ORed). Container events are correlated by exact configured name or cached immutable container ID; network connect/disconnect events are correlated by `Actor.Attributes.container` against that immutable ID. The watcher never treats an unrelated network event as an Agent lifecycle event. A 30-second systemd timer recovers missed events.
 
-Failed inspect, policy validation, nftables candidate check, apply, or post-apply verification means Host-isolation health is failed. The controller intentionally leaves the last-known S5M-owned rules in place when a container stops or disappears; it must not remove protection during teardown. A later successful reconcile atomically replaces the table. These units are not installed or enabled by this change; deployment integration and Linux host acceptance remain separate gates.
+Failed inspect, policy validation, nftables candidate check, apply, or post-apply verification means Host-isolation health is failed. The controller intentionally leaves the last-known S5M-owned rules in place when a container stops or disappears; it must not remove protection during teardown. A later successful reconcile atomically replaces the table. The shared installer installs the controller, event watcher, reconcile service/timer, and boot guard. Both Linux deployment entry points call the shared prepare/reconcile integration; exact-Head CI and real Linux Host acceptance remain separate gates.
 
 
 ## Pre-start publication guard
 
 A deployment must install a temporary S5M-owned port guard before stopping/replacing an existing container or starting a new one. The guard is generated from a root-owned, strict JSON list of the intended host bind address, host port and transport protocol. Its FORWARD rules match the conntrack original tuple (DNAT status, original L4 protocol, original destination port, and original destination address when the binding is address-specific); they do not require a container IP. INPUT rules independently cover userland-proxy host sockets. Loopback bindings remain local-only. Empty or malformed bindings fail closed.
 
-The pre-start guard replaces the owned table atomically and remains installed if container creation, startup, or readiness fails. After Docker reports the container running, the normal topology-based controller replaces the temporary guard with exact container-address/port rules. Deployment integration must submit the union of old and candidate publications before stopping the old container, so neither old nor new Agent ports are left unguarded during a port-map change. This mechanism is not yet wired into either deployment entry point and is not a production acceptance claim.
+The pre-start guard replaces the owned table atomically and remains installed if container creation, startup, or readiness fails. After Docker reports the container running, the normal topology-based controller replaces the temporary guard with exact container-address/port rules. Both Linux deployment entry points invoke the shared runtime integration, which submits the union of old and candidate publications before stopping the old container, so neither old nor new Agent ports are left unguarded during a port-map change. This is implementation evidence, not a production acceptance claim.

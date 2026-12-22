@@ -757,7 +757,8 @@ do_remove() {
     err "卸载后容器仍存在：${CONTAINER_NAME}"
     return 1
   fi
-  log "Agent 容器已卸载；持久化数据和本地镜像均已保留。"
+  log "Agent 容器已卸载；持久化数据、本地镜像及 Host isolation policy/boot guard/last-known firewall protection 均保留。"
+  log "Host firewall protection 不会随容器卸载自动删除；确认没有残留 Agent publication 后，才可单独执行经过审查的 Host controller 清理。"
 }
 
 # ---------- 查看：日志 / 详情 / 镜像 / 容器 ----------

@@ -44,3 +44,7 @@ assert 'EnvironmentFile=-/etc/s5m-agent/host-isolation.env' in (ROOT/"systemd/s5
 assert '"policy_sha256"' in (ROOT/"lib/linux-docker-host-isolation.py").read_text(encoding="utf-8")
 assert '"docker_daemon"' in (ROOT/"lib/linux-docker-host-isolation.py").read_text(encoding="utf-8")
 assert '"last_reconcile"' in (ROOT/"lib/linux-docker-host-isolation.py").read_text(encoding="utf-8")
+# Removing the Agent container must not silently remove its last-known Host guard.
+assert 'Host isolation policy/boot guard/last-known firewall protection 均保留' in interactive
+assert 'Host firewall protection 不会随容器卸载自动删除' in interactive
+assert 'There is no automated Host-controller uninstall operation' in (ROOT.parent/"docs/architecture/linux-docker-agent-host-isolation.md").read_text(encoding="utf-8")
