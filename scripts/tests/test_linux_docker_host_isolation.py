@@ -268,6 +268,22 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(host.binding_rule_coverage(mapping, output)["verified"])
         self.assertFalse(host.binding_rule_coverage(mapping, output.replace("172.18.0.4", "172.18.0.5"))["verified"])
 
+    def test_wildcard_binding_coverage_requires_both_ip_families(self):
+        mapping = {"host_ip": "", "host_port": 8080, "container_port": 80,
+                   "protocol": "tcp", "container_addresses": ["172.18.0.4", "2001:db8::4"]}
+        lines = [
+            'tcp dport 8080 ip saddr @trusted4 accept comment "s5m-host-input-allow"',
+            'tcp dport 8080 ip6 saddr @trusted6 accept comment "s5m-host-input-allow"',
+            'tcp dport 8080 ip saddr @trusted4 drop comment "s5m-host-input-deny"',
+            'tcp dport 8080 ip6 saddr @trusted6 drop comment "s5m-host-input-deny"',
+            'ip daddr 172.18.0.4 tcp dport 80 accept comment "s5m-host-forward-allow"',
+            'ip6 daddr 2001:db8::4 tcp dport 80 accept comment "s5m-host-forward-allow"',
+            'ip daddr 172.18.0.4 tcp dport 80 drop comment "s5m-host-forward-deny"',
+            'ip6 daddr 2001:db8::4 tcp dport 80 drop comment "s5m-host-forward-deny"',
+        ]
+        self.assertTrue(host.binding_rule_coverage(mapping, "\\n".join(lines))["verified"])
+        self.assertFalse(host.binding_rule_coverage(mapping, "\\n".join(lines[:1] + lines[2:]))["verified"])
+
     def test_reconcile_state_is_timestamped_and_stale_state_fails(self):
         from datetime import datetime, timezone, timedelta
         with tempfile.TemporaryDirectory() as root:

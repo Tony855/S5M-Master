@@ -81,9 +81,14 @@ Add a separate Linux Host evidence object. It must identify:
 - owned nftables table identity and canonical rules digest;
 - successful live ruleset verification time;
 - controller service active state and persistence configuration;
-- health-check result and any unsupported/unknown conditions.
+- health-check result and any unsupported/unknown conditions;
+- SHA-256 of the exact root-owned Host policy file;
+- Docker daemon connectivity observed independently from container inspection;
+- last successful reconcile timestamp, target container identity and freshness window;
+- per-publication INPUT/FORWARD rule coverage, including address family, protocol and host/container ports;
+- whether a boot-time publication guard is required and whether its systemd unit is active and enabled.
 
-A successful container-namespace probe must never imply Host evidence. A missing field, stale container ID, unknown publication path, nft failure, or inactive persistence service means Host isolation is unverified and the aggregate Linux Host acceptance must fail closed.
+A successful container-namespace probe must never imply Host evidence. A missing policy hash, unavailable Docker daemon, missing/stale reconcile timestamp, uncovered published binding, stale container ID, unknown publication path, nft failure, or inactive required persistence service means Host isolation is unverified and the aggregate Linux Host acceptance must fail closed.
 
 ## 7. Required tests before merge
 
