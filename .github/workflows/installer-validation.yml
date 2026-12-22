@@ -299,9 +299,9 @@ jobs:
           runbook = Path("docs/INSTALL_DEPLOY_RUNBOOK_CN.md").read_text(encoding="utf-8")
           assert "systemctl status mihomo" not in runbook and "journalctl -u mihomo" not in runbook
           assert "/etc/s5m-master-server.env" in runbook and "/opt/S5M-Server/S5M-Server" in runbook
-          assert 'pg_dump --host=127.0.0.1' in installer
+          assert '"$PG_DUMP_BIN" --host=127.0.0.1' in installer
           assert '"$BACKUP/s5m.dump"' in installer
-          assert 'pg_restore --list "$BACKUP/s5m.dump"' in installer
+          assert '"$PG_RESTORE_BIN" --list "$BACKUP/s5m.dump"' in installer
           assert 'rollback_install "Go 依赖下载失败"' in installer
           assert 'rollback_install "Go 单元测试失败"' in installer
           assert 'rollback_install "S5M-Server 编译失败"' in installer
