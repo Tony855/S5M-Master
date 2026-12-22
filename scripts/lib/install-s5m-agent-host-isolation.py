@@ -215,7 +215,7 @@ def install(source_dir: Path, root: Path = Path("/"), runner=subprocess.run,
             if load_state == "loaded" and unit_file_state not in (
                     "enabled", "enabled-runtime", "disabled", "masked", "masked-runtime",
                     "static", "indirect", "generated", "transient", "linked", "linked-runtime",
-                    "alias", "")]
+                    "alias", ""):
                 raise InstallError(f"unsupported systemd UnitFileState for {unit}: {unit_file_state}")
             states[unit] = (load_state, unit_file_state, active_state)
     try:
