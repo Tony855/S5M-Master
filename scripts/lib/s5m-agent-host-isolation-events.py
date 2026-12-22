@@ -3,7 +3,7 @@
 from __future__ import annotations
 import argparse, json, logging, subprocess, sys, time
 from typing import Any
-EVENT_ACTIONS = {"create", "start", "restart", "die", "destroy", "connect", "disconnect"}
+EVENT_ACTIONS = {"create", "start", "restart", "die", "destroy"}
 DEFAULT_CONTROLLER = "/usr/lib/s5m-agent/linux-docker-host-isolation.py"
 
 def is_agent_event(event: Any, container: str) -> bool:
@@ -22,7 +22,11 @@ def reconcile(controller: str, policy: str, container: str) -> None:
     logging.info("host isolation reconciled: %s", result.stdout.strip())
 
 def watch(args: argparse.Namespace) -> int:
-    reconcile(args.controller, args.policy, args.container)
+    try:
+        reconcile(args.controller, args.policy, args.container)
+    except RuntimeError:
+        # Subscribe even when Agent is stopped; otherwise its next start is missed.
+        logging.exception("initial host isolation reconciliation failed; waiting for lifecycle events")
     delay = args.reconnect_min
     while True:
         command = ["docker", "events", "--filter", "type=container", "--filter",

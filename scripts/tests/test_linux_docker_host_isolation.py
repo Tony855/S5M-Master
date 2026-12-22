@@ -167,7 +167,7 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(watcher.is_agent_event(event, "s5m-agent"))
         self.assertFalse(watcher.is_agent_event(event, "other-agent"))
         self.assertFalse(watcher.is_agent_event({"Type": "network", "Action": "connect", "Actor": {"Attributes": {"name": "s5m-agent"}}}, "s5m-agent"))
-        self.assertFalse(watcher.is_agent_event({"Type": "container", "Action": "oom", "Actor": {"Attributes": {"name": "s5m-agent"}}}, "s5m-agent"))
+        self.assertFalse(watcher.is_agent_event({"Type": "container", "Action": "connect", "Actor": {"Attributes": {"name": "s5m-agent"}}}, "s5m-agent"))
         self.assertTrue(watcher.is_agent_event({"Type": "container", "Action": "die", "Actor": {"Attributes": {"name": "/s5m-agent"}}}, "s5m-agent"))
 
 
