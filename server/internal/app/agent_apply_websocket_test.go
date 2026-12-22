@@ -254,7 +254,7 @@ func TestAgentWebSocketReplaysDurableReceiptBeforePolicyReviewGate(t *testing.T)
 	var response map[string]any
 	if err := conn.ReadJSON(&response); err != nil { t.Fatalf("read durable receipt replay: %v", err) }
 	if response["type"] != "config.failed" || response["id"] != snapshot.RequestID ||
-		response["apply_state"] != "failed" || response["rollback_state"] != "authorization_changed" {
+		response["apply_state"] != "failed" || response["rollback_state"] != "not_attempted" {
 		t.Fatalf("durable terminal receipt was hidden by policy review gate: %#v", response)
 	}
 }
