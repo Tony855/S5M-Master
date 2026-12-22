@@ -219,10 +219,7 @@ if [[ ${#_bootstrap_deps[@]} -gt 0 ]]; then
     echo "❌ 基础 APT 源更新失败；PGDG 条目已在临时引导视图中隔离，系统源文件未修改。" >&2
     exit 1
   fi
-  if ! apt-get \\
-    -o "Dir::Etc::sourcelist=$BOOTSTRAP_APT_SOURCE_DIR/sources.list" \\
-    -o "Dir::Etc::sourceparts=$BOOTSTRAP_APT_SOURCE_DIR/sources.list.d" \\
-    install -y -qq "${_bootstrap_deps[@]}" >/dev/null; then
+  if ! apt-get -o "Dir::Etc::sourcelist=$BOOTSTRAP_APT_SOURCE_DIR/sources.list" -o "Dir::Etc::sourceparts=$BOOTSTRAP_APT_SOURCE_DIR/sources.list.d" install -y -qq "${_bootstrap_deps[@]}" >/dev/null; then
     echo "❌ 基础依赖安装失败：${_bootstrap_deps[*]}" >&2
     exit 1
   fi
