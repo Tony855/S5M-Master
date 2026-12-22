@@ -1,8 +1,6 @@
 package agent
 
 import (
-	"crypto/sha256"
-	"fmt"
 	"testing"
 	"time"
 
