@@ -99,6 +99,12 @@ func Open(databaseURL string) (*sql.DB, error) {
 	return db, nil
 }
 
+func Migrate(db *sql.DB) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	return migrate(ctx, db)
+}
+
 func validateProductIdentity(ctx context.Context, db *sql.DB) error {
 	var identity string
 	if err := db.QueryRowContext(ctx, "SELECT product_id FROM s5m_product_identity WHERE singleton=TRUE").Scan(&identity); err != nil {
