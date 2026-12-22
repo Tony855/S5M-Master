@@ -82,17 +82,21 @@ func Open(databaseURL string) (*sql.DB, error) {
 	db.SetConnMaxLifetime(30 * time.Minute)
 	db.SetConnMaxIdleTime(5 * time.Minute)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := db.PingContext(ctx); err != nil {
+	pingCtx, pingCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	err = db.PingContext(pingCtx)
+	pingCancel()
+	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("连接 PostgreSQL 数据库失败: %w", err)
 	}
-	if err := migrate(ctx, db); err != nil {
+	if err := migrate(context.Background(), db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("执行 PostgreSQL 数据库迁移失败: %w", err)
 	}
-	if err := validateProductIdentity(ctx, db); err != nil {
+	identityCtx, identityCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	err = validateProductIdentity(identityCtx, db)
+	identityCancel()
+	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("PostgreSQL 数据库产品身份验证失败: %w", err)
 	}
