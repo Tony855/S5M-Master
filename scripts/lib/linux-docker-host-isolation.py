@@ -460,9 +460,49 @@ def inspect_container_snapshot(container: str, runner=subprocess.run) -> tuple[d
             "image_id": image_id, "state": "running"}, mappings
 
 
+def _nft_set_members(output: str, name: str) -> set[str] | None:
+    token = f"set {name} {{"
+    start = output.find(token)
+    if start < 0:
+        return None
+    opening = output.find("{", start)
+    depth = 0
+    closing = -1
+    for index in range(opening, len(output)):
+        if output[index] == "{":
+            depth += 1
+        elif output[index] == "}":
+            depth -= 1
+            if depth == 0:
+                closing = index
+                break
+    if closing < 0:
+        return None
+    block = output[opening + 1:closing]
+    marker = "elements ="
+    element_start = block.find(marker)
+    if element_start < 0:
+        return set()
+    brace_start = block.find("{", element_start + len(marker))
+    brace_end = block.find("}", brace_start + 1)
+    if brace_start < 0 or brace_end < 0:
+        return None
+    return {item.strip() for item in block[brace_start + 1:brace_end].split(",") if item.strip()}
+
+
 def _rules_are_verified(script: str, output: str) -> bool:
     for required in ("input_guard", "forward_guard", "trusted4", "trusted6"):
         if required not in output:
+            return False
+    for family in ("trusted4", "trusted6"):
+        expected: set[str] = set()
+        prefix = f"add element inet {TABLE_NAME} {family} {{"
+        for line in script.splitlines():
+            if line.startswith(prefix) and "}" in line:
+                body = line.split("{", 1)[1].rsplit("}", 1)[0]
+                expected.update(item.strip() for item in body.split(",") if item.strip())
+        actual = _nft_set_members(output, family)
+        if actual is None or actual != expected:
             return False
     for marker in ("s5m-host-input-allow", "s5m-host-input-deny",
                    "s5m-host-forward-allow", "s5m-host-forward-deny",
@@ -650,7 +690,8 @@ def build_host_evidence(container: str, policy: dict[str, Any], runner=subproces
         "boot_guard_required": bool(mappings),
         "nftables": {"family": "inet", "table": TABLE_NAME,
             "chains": ["input_guard", "forward_guard"], "rules_sha256": digest,
-            "verified": nft_verified, "published_bindings_covered": bindings_verified},
+            "verified": nft_verified, "published_bindings_covered": bindings_verified,
+            "observed_rules_sha256": hashlib.sha256(nft.stdout.encode("utf-8")).hexdigest() if nft.returncode == 0 else None},
         "systemd": units,
         "health": {"verified": not failures, "failure_reasons": failures},
     }

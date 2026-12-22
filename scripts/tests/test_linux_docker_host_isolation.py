@@ -254,6 +254,27 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(watcher.is_agent_event({"Type": "network", "Action": "create",
             "Actor": {"Attributes": {"name": "bridge"}}}, "s5m-agent"))
 
+    def test_live_trusted_sets_must_match_policy_exactly(self):
+        script = ("add table inet s5m_agent_host\\n"
+                  "add set inet s5m_agent_host trusted4 { type ipv4_addr; }\\n"
+                  "add set inet s5m_agent_host trusted6 { type ipv6_addr; }\\n"
+                  "add element inet s5m_agent_host trusted4 { 192.0.2.0/24 }\\n")
+        output = """table inet s5m_agent_host {
+ set trusted4 {
+  type ipv4_addr
+  flags interval
+  elements = { 192.0.2.0/24 }
+ }
+ set trusted6 {
+  type ipv6_addr
+ }
+ chain input_guard { }
+ chain forward_guard { }
+}"""
+        self.assertTrue(host._rules_are_verified(script, output))
+        drifted = output.replace("192.0.2.0/24", "192.0.2.0/24, 198.51.100.0/24")
+        self.assertFalse(host._rules_are_verified(script, drifted))
+
     def test_binding_coverage_requires_each_published_port_rule(self):
         mapping = {"host_ip": "192.0.2.10", "host_port": 8443, "container_port": 443,
                    "protocol": "tcp", "container_addresses": ["172.18.0.4", "2001:db8::4"]}

@@ -78,7 +78,8 @@ Add a separate Linux Host evidence object. It must identify:
 - container addresses and mapped ports;
 - Docker ingress path classification (DNAT/FORWARD and/or userland-proxy/INPUT);
 - trusted IPv4/IPv6 CIDRs (or explicit empty sets);
-- owned nftables table identity and canonical rules digest;
+- owned nftables table identity, canonical desired-rules digest and observed live-rules snapshot digest;
+- exact IPv4/IPv6 trusted-set membership comparison against the configured policy;
 - successful live ruleset verification time;
 - controller service active state and persistence configuration;
 - health-check result and any unsupported/unknown conditions;
