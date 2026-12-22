@@ -198,7 +198,7 @@ func TestCreateProxyPersistsIndependentRuleMode(t *testing.T) {
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 	app := &App{store: store}
-	body := `{"name":"strict-rule-proxy","mode":"rule","type":"socks5","server":"192.0.2.55","port":1080,"machine_code":"node-rule","enabled":true,"source_cidr":"0.0.0.0/0"}`
+	body := `{"name":"strict-rule-proxy","mode":"rule","type":"socks5","server":"192.0.2.55","port":1080,"enabled":true,"source_cidr":"0.0.0.0/0"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/proxies", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	app.handleCreateProxy(rec, req)
