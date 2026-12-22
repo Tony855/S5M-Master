@@ -331,6 +331,63 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("--apply-prestart", content)
         self.assertIn("/var/lib/s5m-agent-host-isolation/published-bindings.json", content)
 
+
+    def test_host_evidence_does_not_require_boot_guard_without_publications(self):
+        observed = {"id": "a" * 64, "name": "s5m-agent",
+                    "image_id": "sha256:" + "b" * 64, "state": "running"}
+        policy = self.valid()
+        with tempfile.TemporaryDirectory() as root:
+            policy_path = Path(root) / "host-policy.json"
+            policy_path.write_text(json.dumps(policy), encoding="utf-8")
+            unit_states = {
+                "s5m-agent-host-isolation-events.service": {"active": True, "enabled": True},
+                "s5m-agent-host-isolation-reconcile.timer": {"active": True, "enabled": True},
+                "s5m-agent-host-isolation-boot-guard.service": {"active": False, "enabled": False},
+            }
+            with patch.object(host, "inspect_container_snapshot", return_value=(observed, [])), \
+                 patch.object(host, "render_nftables", return_value=("empty-table-script", "a" * 64)), \
+                 patch.object(host, "_rules_are_verified", return_value=True), \
+                 patch.object(host, "_read_reconcile_state", return_value=(
+                     {"container": "s5m-agent", "reconciled_at": "2026-12-22T00:00:00Z"}, True)), \
+                 patch.object(host, "_systemd_unit_state", side_effect=lambda unit, runner: unit_states[unit]):
+                def runner(command, **kwargs):
+                    return SimpleNamespace(returncode=0, stdout="table inet s5m_agent_host {}", stderr="")
+                evidence = host.build_host_evidence(
+                    "s5m-agent", policy, runner=runner, policy_path=str(policy_path))
+            self.assertFalse(evidence["boot_guard_required"])
+            self.assertFalse(evidence["systemd"]["boot_guard"]["active"])
+            self.assertTrue(evidence["health"]["verified"])
+            self.assertNotIn("boot_guard_not_active_and_enabled", evidence["health"]["failure_reasons"])
+
+    def test_host_evidence_requires_boot_guard_when_publications_exist(self):
+        observed = {"id": "a" * 64, "name": "s5m-agent",
+                    "image_id": "sha256:" + "b" * 64, "state": "running"}
+        policy = self.valid()
+        mapping = {"host_ip": "192.0.2.10", "host_port": 8443, "container_port": 443,
+                   "protocol": "tcp", "container_addresses": ["172.18.0.4"]}
+        with tempfile.TemporaryDirectory() as root:
+            policy_path = Path(root) / "host-policy.json"
+            policy_path.write_text(json.dumps(policy), encoding="utf-8")
+            unit_states = {
+                "s5m-agent-host-isolation-events.service": {"active": True, "enabled": True},
+                "s5m-agent-host-isolation-reconcile.timer": {"active": True, "enabled": True},
+                "s5m-agent-host-isolation-boot-guard.service": {"active": False, "enabled": False},
+            }
+            with patch.object(host, "inspect_container_snapshot", return_value=(observed, [mapping])), \
+                 patch.object(host, "render_nftables", return_value=("published-table-script", "a" * 64)), \
+                 patch.object(host, "_rules_are_verified", return_value=True), \
+                 patch.object(host, "binding_rule_coverage", return_value={"verified": True}), \
+                 patch.object(host, "_read_reconcile_state", return_value=(
+                     {"container": "s5m-agent", "reconciled_at": "2026-12-22T00:00:00Z"}, True)), \
+                 patch.object(host, "_systemd_unit_state", side_effect=lambda unit, runner: unit_states[unit]):
+                def runner(command, **kwargs):
+                    return SimpleNamespace(returncode=0, stdout="table inet s5m_agent_host {}", stderr="")
+                evidence = host.build_host_evidence(
+                    "s5m-agent", policy, runner=runner, policy_path=str(policy_path))
+            self.assertTrue(evidence["boot_guard_required"])
+            self.assertFalse(evidence["health"]["verified"])
+            self.assertIn("boot_guard_not_active_and_enabled", evidence["health"]["failure_reasons"])
+
     def test_systemd_units_allow_netlink_for_nftables_controller(self):
         root = Path(__file__).parents[2]
         for unit in (
