@@ -210,7 +210,7 @@ def install(source_dir: Path, root: Path = Path("/"), runner=subprocess.run,
             active_state = fields["ActiveState"]
             if load_state not in ("not-found", "loaded", "masked"):
                 raise InstallError(f"unsupported systemd LoadState for {unit}: {load_state}")
-            if load_state in ("loaded", "masked") and active_state not in ("active", "inactive"):
+            if load_state in ("loaded", "masked") and active_state not in ("active", "inactive", "failed"):
                 raise InstallError(f"unsupported systemd ActiveState for {unit}: {active_state}")
             if load_state in ("loaded", "masked") and unit_file_state not in (
                     "enabled", "enabled-runtime", "disabled", "masked", "masked-runtime",
@@ -303,6 +303,8 @@ def install(source_dir: Path, root: Path = Path("/"), runner=subprocess.run,
                         continue
                     if active_state in ("active", "inactive") and fields.get("ActiveState") != active_state:
                         rollback_errors.append(f"verify restored ActiveState for {unit}: expected {active_state}, got {fields.get('ActiveState')}")
+                    if active_state == "failed" and fields.get("ActiveState") not in ("failed", "inactive"):
+                        rollback_errors.append(f"verify restored failed/inactive ActiveState for {unit}: got {fields.get('ActiveState')}")
                     if unit_file_state in ("enabled", "enabled-runtime", "disabled", "masked", "masked-runtime") and fields.get("UnitFileState") != unit_file_state:
                         rollback_errors.append(f"verify restored UnitFileState for {unit}: expected {unit_file_state}, got {fields.get('UnitFileState')}")
                 except Exception as exc:

@@ -100,4 +100,18 @@ class HostInstallerTests(unittest.TestCase):
   (policy_parent/"s5m-agent").symlink_to(real,target_is_directory=True)
   with self.assertRaises(installer.InstallError): installer.install(self.src,self.root,runner=self.runner_ok,enable_systemd=False,require_root=False)
 
+ def test_accepts_preexisting_failed_systemd_unit_and_rolls_back(self):
+  calls=[]
+  def failed_unit_runner(command,**kwargs):
+   calls.append(command)
+   if command[:2]==["systemctl","show"]:
+    return SimpleNamespace(returncode=0,stdout="LoadState=loaded\\nUnitFileState=disabled\\nActiveState=failed\\n",stderr="")
+   if command[:2]==["systemctl","enable"]:
+    return SimpleNamespace(returncode=1,stdout="",stderr="simulated enable failure")
+   return SimpleNamespace(returncode=0,stdout="",stderr="")
+  with self.assertRaisesRegex(installer.InstallError,"systemd setup failed"):
+   installer.install(self.src,self.root,runner=failed_unit_runner,enable_systemd=True,require_root=False)
+  self.assertTrue(any(c[:2]==["systemctl","stop"] for c in calls))
+  self.assertTrue(any(c[:2]==["systemctl","daemon-reload"] for c in calls))
+
 if __name__=="__main__": unittest.main()
