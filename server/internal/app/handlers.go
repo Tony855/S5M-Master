@@ -14,7 +14,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -30,6 +29,7 @@ import (
 	"s5m-server/internal/httpapi"
 	"s5m-server/internal/mihomodns"
 	"s5m-server/internal/monitoring"
+	"s5m-server/internal/platform"
 )
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -634,9 +634,7 @@ type mihomoReleaseAsset struct {
 }
 
 func (a *App) handleGetLogs(w http.ResponseWriter, r *http.Request) {
-	// Support both the legacy s5m-next unit and the current s5m-server unit.
-	cmd := exec.Command("journalctl", "-u", "s5m-server", "-u", "s5m-next", "-n", "100", "--no-pager", "-o", "short-iso", "--quiet")
-	output, err := cmd.CombinedOutput()
+	output, err := platform.ReadServiceLogs(r.Context(), platform.ExecCommandRunner{})
 	if err != nil {
 		slog.Warn("读取 S5M systemd 日志失败", "error", err, "output", strings.TrimSpace(string(output)))
 		writeJSON(w, http.StatusOK, map[string]string{
@@ -644,32 +642,8 @@ func (a *App) handleGetLogs(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	lines := strings.Split(string(output), "\n")
-	var result []string
-	for _, line := range lines {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		line = regexp.MustCompile(`\s+[a-zA-Z0-9.-]+\.bytevirt\.com\s+`).ReplaceAllString(line, " ")
-		line = strings.ReplaceAll(line, " systemd[1]: ", " ")
-		line = strings.ReplaceAll(line, "s5m-next.service:", "S5M:")
-		line = regexp.MustCompile(`time=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z?\s*`).ReplaceAllString(line, "")
-		if len(line) >= 25 && line[10] == 'T' {
-			line = strings.Replace(line[:19], "T", " ", 1) + " " + strings.TrimSpace(line[25:])
-		}
-		result = append(result, line)
-	}
-	writeJSON(w, 200, map[string]string{"logs": strings.Join(result, "\n")})
+	writeJSON(w, http.StatusOK, map[string]string{"logs": platform.NormalizeServiceLogOutput(output)})
 }
-
-
-
-
-
-
-
-
-
 
 func (a *App) handleImportProxies(w http.ResponseWriter, r *http.Request) {
 	// Serialize policy-input changes with Apply snapshot creation.
