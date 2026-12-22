@@ -28,6 +28,9 @@ assert "ALTER DATABASE" not in preflight
 assert "GRANT " not in preflight
 assert "ALTER ROLE" not in preflight
 assert "ADMIN_HAS_APP_MEMBERSHIP" in preflight
+assert "ADMIN_HAS_APP_MEMBERSHIP=0" in preflight
+assert "FROM pg_auth_members" in preflight
+assert "ADMIN_HAS_APP_MEMBERSHIP=1" in preflight
 assert "凭据与现有 PostgreSQL 角色不匹配" in preflight
 assert "未修改角色密码" in preflight
 assert 'PG_CLUSTER_UNIT="postgresql@17-main"' in preflight
