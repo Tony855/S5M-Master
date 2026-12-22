@@ -22,7 +22,6 @@ s5m_create_bootstrap_apt_sources() {
   fi
 
   if [[ -d "$system_parts" ]]; then
-    shopt -s nullglob
     for file in "$system_parts"/*.list "$system_parts"/*.sources; do
       [[ -e "$file" || -L "$file" ]] || continue
       [[ ! -L "$file" && -f "$file" ]] || {
@@ -40,7 +39,6 @@ s5m_create_bootstrap_apt_sources() {
       fi
       chmod 0644 "$output_parts/$base" || return 1
     done
-    shopt -u nullglob
   fi
 
   if ! grep -Eiq '^[[:space:]]*(deb[[:space:]]|Types:[[:space:]]*deb)' "$output_list" "$output_parts"/* 2>/dev/null; then
