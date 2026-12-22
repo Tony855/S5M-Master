@@ -20,7 +20,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 	proxyimport "s5m-server/internal/proxy"
 	"gopkg.in/yaml.v3"
