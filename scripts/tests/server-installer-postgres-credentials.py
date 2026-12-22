@@ -6,7 +6,7 @@ preflight = Path("scripts/server-installer/00-preflight.sh").read_text(encoding=
 transaction = Path("scripts/server-installer/20-transaction.sh").read_text(encoding="utf-8")
 
 legacy_copy = preflight.index('install -D -o root -g root -m 0600 "$OLD_ENV_FILE" "$ENV_FILE"')
-first_pg_inspection = preflight.index('runuser -u postgres -- psql -p "$PG_PORT" -tAc')
+first_pg_inspection = preflight.index('runuser -u postgres -- "$PSQL_BIN" -p "$PG_PORT" -tAc')
 assert legacy_copy < first_pg_inspection, "legacy environment must be copied before PostgreSQL inspection"
 
 # A preflight-created copy is migration input, not original installation state.
