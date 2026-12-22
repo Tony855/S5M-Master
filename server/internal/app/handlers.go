@@ -616,23 +616,11 @@ func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
 }
 
 func countRemoteAgentOnline(nodes []map[string]any) int {
-	count := 0
-	for _, node := range nodes {
-		if online, _ := node["online"].(bool); online {
-			count++
-		}
-	}
-	return count
+	return monitoring.CountRemoteAgentOnline(nodes)
 }
 
 func countRemoteMihomoHealthy(nodes []map[string]any) int {
-	count := 0
-	for _, node := range nodes {
-		if healthy, _ := node["healthy"].(bool); healthy {
-			count++
-		}
-	}
-	return count
+	return monitoring.CountRemoteMihomoHealthy(nodes)
 }
 
 type mihomoReleaseAsset struct {
@@ -695,16 +683,7 @@ func (a *App) handleImportProxies(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &maxErr) {
 			writeErr(w, http.StatusRequestEntityTooLarge, "代理导入请求超过 1 MiB 限制")
 		} else {
-			writeErr(w, http.StatusBafunc countRemoteAgentOnline(nodes []map[string]any) int {
-    return monitoring.CountRemoteAgentOnline(nodes)
-}
-
-func countRemoteMihomoHealthy(nodes []map[string]any) int {
-    return monitoring.CountRemoteMihomoHealthy(nodes)
-}
-
-oxyAgentCodes(in.AgentMachineCodes); err != nil {
-		writeErr(w, http.StatusBadRequest, "导入 Agent 授权列表无效: "+err.Error())
+			writeErr(w, http.StatusBadRequest, "导入 Agent 授权列表无效: "+err.Error())
 		return
 	}
 	successCount := 0
