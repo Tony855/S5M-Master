@@ -191,6 +191,11 @@ PGDG_STATE_READY=1
 # Repair legacy permissions only after the original state is saved.
 # shellcheck source=../lib/pgdg-keyring.sh
 source "$ROOT/scripts/lib/pgdg-keyring.sh"
+# Bootstrap dependency updates use an isolated source view so a stale PGDG
+# entry cannot block installation before the pinned keyring is prepared.
+# The host's APT source files are never edited by this bootstrap step.
+# shellcheck source=../lib/apt-bootstrap.sh
+source "$ROOT/scripts/lib/apt-bootstrap.sh"
 if ! s5m_prepare_pgdg_keyring_read_access "$PGDG_KEYRING"; then
   exit 1
 fi
@@ -205,11 +210,19 @@ done
 [[ -d /etc/ssl/certs ]] || _bootstrap_deps+=(ca-certificates)
 if [[ ${#_bootstrap_deps[@]} -gt 0 ]]; then
   echo "ℹ️ 缺少基础依赖：${_bootstrap_deps[*]}，正在安装..."
-  if ! apt-get update -qq; then
-    echo "❌ apt-get update 失败，请检查网络或 apt 源配置" >&2
+  BOOTSTRAP_APT_SOURCE_DIR="$INSTALL_TMP_DIR/apt-bootstrap-sources"
+  if ! s5m_create_bootstrap_apt_sources /etc/apt/sources.list /etc/apt/sources.list.d "$BOOTSTRAP_APT_SOURCE_DIR"; then
+    echo "❌ 无法安全生成临时 APT 引导源；未修改系统 APT 源。" >&2
     exit 1
   fi
-  if ! apt-get install -y -qq "${_bootstrap_deps[@]}" >/dev/null; then
+  if ! s5m_apt_get_update_without_pgdg "$BOOTSTRAP_APT_SOURCE_DIR"; then
+    echo "❌ 基础 APT 源更新失败；PGDG 条目已在临时引导视图中隔离，系统源文件未修改。" >&2
+    exit 1
+  fi
+  if ! apt-get \\
+    -o "Dir::Etc::sourcelist=$BOOTSTRAP_APT_SOURCE_DIR/sources.list" \\
+    -o "Dir::Etc::sourceparts=$BOOTSTRAP_APT_SOURCE_DIR/sources.list.d" \\
+    install -y -qq "${_bootstrap_deps[@]}" >/dev/null; then
     echo "❌ 基础依赖安装失败：${_bootstrap_deps[*]}" >&2
     exit 1
   fi
