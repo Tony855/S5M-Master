@@ -431,6 +431,8 @@ def discover_container(container: str, runner=subprocess.run) -> list[dict[str, 
 
 
 DEFAULT_EVIDENCE_PATH = "/var/lib/s5m-agent/host-isolation-evidence.json"
+DEFAULT_RECONCILE_STATE = "/var/lib/s5m-agent-host-isolation/last-reconcile.json"
+RECONCILE_MAX_AGE_SECONDS = 120
 HOST_EVIDENCE_SCOPE = "linux-docker-host"
 
 
@@ -482,44 +484,152 @@ def _systemd_unit_state(unit: str, runner=subprocess.run) -> dict[str, bool]:
     return {"active": active, "enabled": enabled}
 
 
+
+
+def record_reconcile(container: str, path: str | os.PathLike[str] = DEFAULT_RECONCILE_STATE,
+                     now: datetime | None = None) -> str:
+    timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    parent_info = target.parent.lstat()
+    if stat.S_ISLNK(parent_info.st_mode) or not stat.S_ISDIR(parent_info.st_mode):
+        raise PolicyError("Host reconcile state directory must be a real directory")
+    if os.geteuid() == 0 and (parent_info.st_uid != 0 or stat.S_IMODE(parent_info.st_mode) & 0o022):
+        raise PolicyError("Host reconcile state directory must be root-owned and not group/world writable")
+    fd, temporary = tempfile.mkstemp(prefix=".last-reconcile.", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump({"version": 1, "container": container, "reconciled_at": timestamp,
+                       "verified": True}, stream, sort_keys=True, separators=(",", ":"))
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, 0o600)
+        if os.geteuid() == 0:
+            os.chown(temporary, 0, 0)
+        os.replace(temporary, target)
+    except Exception:
+        try: os.unlink(temporary)
+        except OSError: pass
+        raise
+    return timestamp
+
+
+def _marker_lines(output: str, marker: str) -> list[str]:
+    needle = 'comment "' + marker + '"'
+    return [line for line in output.splitlines() if needle in line]
+
+
+def binding_rule_coverage(mapping: dict[str, Any], output: str) -> dict[str, Any]:
+    protocol, port = mapping["protocol"], mapping["host_port"]
+    loopback = mapping["host_ip"] in ("127.0.0.1", "::1")
+    allow_marker = "s5m-host-loopback-allow" if loopback else "s5m-host-input-allow"
+    deny_marker = "s5m-host-loopback-deny" if loopback else "s5m-host-input-deny"
+    allow_lines, deny_lines = _marker_lines(output, allow_marker), _marker_lines(output, deny_marker)
+    def has_port(lines: list[str], number: int) -> bool:
+        return any(f"{protocol} dport {number}" in line for line in lines)
+    input_allow_ok = has_port(allow_lines, port)
+    input_deny_ok = has_port(deny_lines, port)
+    if loopback:
+        input_allow_ok = any(has_port([line], port) and 'iifname "lo"' in line
+                             and mapping["host_ip"] in line for line in allow_lines)
+        input_deny_ok = any(has_port([line], port) and mapping["host_ip"] in line for line in deny_lines)
+        forward_allow_ok = forward_deny_ok = True
+    else:
+        host_ip = mapping["host_ip"]
+        if host_ip and host_ip not in ("0.0.0.0", "::"):
+            input_allow_ok = any(has_port([line], port) and host_ip in line for line in allow_lines)
+            input_deny_ok = any(has_port([line], port) and host_ip in line for line in deny_lines)
+        forward_allow = _marker_lines(output, "s5m-host-forward-allow")
+        forward_deny = _marker_lines(output, "s5m-host-forward-deny")
+        addresses = mapping["container_addresses"]
+        forward_allow_ok = bool(addresses) and all(
+            any(has_port([line], mapping["container_port"]) and address in line for line in forward_allow)
+            for address in addresses)
+        forward_deny_ok = bool(addresses) and all(
+            any(has_port([line], mapping["container_port"]) and address in line for line in forward_deny)
+            for address in addresses)
+    return {"input_allow": input_allow_ok, "input_deny": input_deny_ok,
+            "forward_allow": forward_allow_ok, "forward_deny": forward_deny_ok,
+            "verified": all((input_allow_ok, input_deny_ok, forward_allow_ok, forward_deny_ok))}
+
+
+def _read_reconcile_state(path: str | os.PathLike[str], now: datetime) -> tuple[dict[str, Any] | None, bool]:
+    target = Path(path)
+    try:
+        info = target.lstat()
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            return None, False
+        if os.geteuid() == 0 and (info.st_uid != 0 or stat.S_IMODE(info.st_mode) & 0o022):
+            return None, False
+        state = json.loads(target.read_text(encoding="utf-8"))
+        if not isinstance(state, dict) or set(state) != {"version", "container", "reconciled_at", "verified"}:
+            return None, False
+        if state["version"] != 1 or state["verified"] is not True or not isinstance(state["container"], str):
+            return None, False
+        parsed = datetime.fromisoformat(state["reconciled_at"].replace("Z", "+00:00"))
+        age = (now - parsed.astimezone(timezone.utc)).total_seconds()
+        return state, 0 <= age <= RECONCILE_MAX_AGE_SECONDS
+    except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
+        return None, False
+
+
 def build_host_evidence(container: str, policy: dict[str, Any], runner=subprocess.run,
-                        now: datetime | None = None) -> dict[str, Any]:
+                        now: datetime | None = None, policy_path: str = "/etc/s5m-agent/host-isolation.json",
+                        reconcile_state_path: str = DEFAULT_RECONCILE_STATE) -> dict[str, Any]:
     observed, mappings = inspect_container_snapshot(container, runner=runner)
     script, digest = render_nftables(policy, mappings)
     nft = runner(["nft", "-a", "list", "table", "inet", TABLE_NAME],
                  text=True, capture_output=True, check=False)
     nft_verified = nft.returncode == 0 and _rules_are_verified(script, nft.stdout)
+    coverage = [binding_rule_coverage(item, nft.stdout if nft.returncode == 0 else "") for item in mappings]
+    bindings_verified = bool(coverage) and all(item["verified"] for item in coverage)
+    docker = runner(["docker", "info"], text=True, capture_output=True, check=False)
+    docker_connected = docker.returncode == 0
     units = {
         "events_service": _systemd_unit_state("s5m-agent-host-isolation-events.service", runner),
         "reconcile_timer": _systemd_unit_state("s5m-agent-host-isolation-reconcile.timer", runner),
         "boot_guard": _systemd_unit_state("s5m-agent-host-isolation-boot-guard.service", runner),
     }
+    current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    reconcile_state, reconcile_fresh = _read_reconcile_state(reconcile_state_path, current)
+    try:
+        policy_sha256 = hashlib.sha256(Path(policy_path).read_bytes()).hexdigest()
+    except OSError:
+        policy_sha256 = ""
     failures = []
+    if not docker_connected:
+        failures.append("docker_daemon_unavailable")
     if not nft_verified:
         failures.append("owned_nftables_table_or_rule_coverage_unverified")
+    if not bindings_verified:
+        failures.append("published_binding_rule_coverage_unverified")
+    if not policy_sha256:
+        failures.append("host_policy_hash_unavailable")
+    if not reconcile_fresh or not reconcile_state or reconcile_state.get("container") != observed["name"]:
+        failures.append("last_reconcile_missing_stale_or_wrong_container")
     for name, state in units.items():
         if not state["active"] or not state["enabled"]:
             failures.append(name + "_not_active_and_enabled")
     bindings = []
-    for item in mappings:
-        loopback = item["host_ip"] in ("127.0.0.1", "::1")
-        bindings.append({
-            **item,
+    for mapping, result in zip(mappings, coverage):
+        loopback = mapping["host_ip"] in ("127.0.0.1", "::1")
+        bindings.append({**mapping,
             "ingress_coverage": ["input"] if loopback else ["input", "forward"],
-        })
-    timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+            "rule_coverage": result})
+    timestamp = current.isoformat().replace("+00:00", "Z")
     return {
-        "version": 1,
-        "scope": HOST_EVIDENCE_SCOPE,
-        "generated_at": timestamp,
-        "container": observed,
-        "published_bindings": bindings,
-        "trusted_sources": policy["trusted_sources"],
-        "nftables": {
-            "family": "inet", "table": TABLE_NAME,
-            "chains": ["input_guard", "forward_guard"],
-            "rules_sha256": digest, "verified": nft_verified,
-        },
+        "version": 1, "scope": HOST_EVIDENCE_SCOPE, "generated_at": timestamp,
+        "container": observed, "published_bindings": bindings,
+        "trusted_sources": policy["trusted_sources"], "policy_sha256": policy_sha256,
+        "docker_daemon": {"connected": docker_connected},
+        "last_reconcile": {
+            "container": reconcile_state.get("container") if reconcile_state else None,
+            "reconciled_at": reconcile_state.get("reconciled_at") if reconcile_state else None,
+            "fresh": reconcile_fresh, "max_age_seconds": RECONCILE_MAX_AGE_SECONDS},
+        "nftables": {"family": "inet", "table": TABLE_NAME,
+            "chains": ["input_guard", "forward_guard"], "rules_sha256": digest,
+            "verified": nft_verified, "published_bindings_covered": bindings_verified},
         "systemd": units,
         "health": {"verified": not failures, "failure_reasons": failures},
     }
@@ -570,7 +680,7 @@ def main() -> int:
     parser.add_argument("--evidence-file", default=DEFAULT_EVIDENCE_PATH)
     parser.add_argument("--apply-prestart", action="store_true", help="install a port guard before Docker creates the container")
     parser.add_argument("--bindings-file", help="root-owned JSON host publication bindings for --apply-prestart")
-    parser.add_argument("--container", default="s5m-agent")
+    parser.add_argument("--container", default=os.environ.get("S5M_AGENT_CONTAINER", "s5m-agent"))
     args = parser.parse_args()
     if not sys.platform.startswith("linux"):
         print("SKIP: Linux Docker Host controller is not supported on this platform")
@@ -594,11 +704,12 @@ def main() -> int:
             mappings = discover_container(args.container)
             script, digest = render_nftables(policy, mappings)
             apply_nftables(script)
+            record_reconcile(args.container)
             result = {"scope": HOST_EVIDENCE_SCOPE, "container": args.container,
                       "published_mappings": len(mappings), "rules_sha256": digest,
                       "verified": True}
             if args.write_evidence:
-                evidence = build_host_evidence(args.container, policy)
+                evidence = build_host_evidence(args.container, policy, policy_path=args.policy)
                 path = persist_host_evidence(evidence, args.evidence_file)
                 result["host_evidence_path"] = path
                 result["host_evidence_verified"] = evidence["health"]["verified"]
