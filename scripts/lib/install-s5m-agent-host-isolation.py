@@ -96,6 +96,23 @@ def install(source_dir: Path, root: Path = Path("/"), runner=subprocess.run,
     for directory in (lib_dir, unit_dir, policy_dir, state_dir):
         _safe_directory(directory)
 
+    policy_path = policy_dir / "host-isolation.json"
+    created_policy = _ensure_policy(policy_path)
+    # Validate policy with the source controller before replacing any installed
+    # controller or systemd unit. An invalid operator policy must not leave a
+    # mixed-version installation behind.
+    validation = runner(["/usr/bin/python3", str(source_dir / "lib/linux-docker-host-isolation.py"),
+                         "--policy", str(policy_path), "--validate-policy"],
+                        text=True, capture_output=True, check=False)
+    if validation.returncode != 0:
+        if created_policy:
+            try:
+                policy_path.unlink()
+            except OSError:
+                pass
+        raise InstallError("Host isolation policy validation failed: " + (validation.stderr or "").strip())
+
+    # Only publish the new controller and units after policy validation passes.
     for source_name, target_name in SOURCE_FILES.items():
         _atomic_install(source_dir / source_name, lib_dir / target_name, 0o755)
     for source_name, target_name in UNIT_FILES.items():
@@ -118,16 +135,6 @@ def install(source_dir: Path, root: Path = Path("/"), runner=subprocess.run,
                 raise
         else:
             _atomic_install(source, unit_dir / target_name, 0o644)
-
-    policy_path = policy_dir / "host-isolation.json"
-    created_policy = _ensure_policy(policy_path)
-    # Validate both a newly created and an operator-managed policy before
-    # enabling any service. Existing trusted-source entries are never rewritten.
-    validation = runner(["/usr/bin/python3", str(lib_dir / "linux-docker-host-isolation.py"),
-                         "--policy", str(policy_path), "--validate-policy"],
-                        text=True, capture_output=True, check=False)
-    if validation.returncode != 0:
-        raise InstallError("Host isolation policy validation failed: " + (validation.stderr or "").strip())
 
     if enable_systemd:
         for command in (["systemctl", "daemon-reload"],

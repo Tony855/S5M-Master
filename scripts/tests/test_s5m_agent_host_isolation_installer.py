@@ -42,6 +42,9 @@ class HostInstallerTests(unittest.TestCase):
   with self.assertRaisesRegex(installer.InstallError,"Host isolation policy validation failed"):
    installer.install(self.src,self.root,runner=reject_invalid_policy,enable_systemd=False,require_root=False)
   self.assertEqual(policy.read_text(),'{"broken":true}\n')
+  # Policy validation must happen before any controller/unit replacement.
+  self.assertFalse((self.root/"usr/lib/s5m-agent/linux-docker-host-isolation.py").exists())
+  self.assertFalse((self.root/"etc/systemd/system/s5m-agent-host-isolation-events.service").exists())
  def test_systemd_failure_is_reported(self):
   def fail_enable(command,**kwargs):
    if command[:2]==["systemctl","enable"]: return SimpleNamespace(returncode=1,stdout="",stderr="unit failed")
