@@ -50,7 +50,7 @@ func TestReadServiceLogsReturnsCommandErrorAndOutput(t *testing.T) {
 func TestNormalizeServiceLogOutput(t *testing.T) {
 	input := []byte("2026-12-22T12:00:00Z host.bytevirt.com systemd[1]: s5m-next.service: time=2026-12-22T12:00:01Z ready\n\n")
 	got := NormalizeServiceLogOutput(input)
-	if got != "2026-12-22 12:00:00 S5M: ready" {
+	if got != "2026-12-22 12:00:00 ready" {
 		t.Fatalf("normalized output=%q", got)
 	}
 }
