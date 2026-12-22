@@ -784,9 +784,11 @@ func (a *App) handleAgentRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	version := fmt.Sprintf("%x", sha256.Sum256([]byte(machineToken)))
-	claims := jwt.MapClaims{"sub": in.MachineCode, "role": "agent", "ver": version}
-	token, _ := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(a.jwtKey)
+	token, err := agent.SignBearerToken(in.MachineCode, machineToken, a.jwtKey)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "生成 Agent 注册凭证失败")
+		return
+	}
 	writeJSON(w, 200, map[string]string{"message": "注册成功", "token": token})
 }
 
