@@ -63,6 +63,18 @@ func ValidateCredential(machineToken, legacyToken, version string) bool {
 	if strings.TrimSpace(machineToken) == "" || machineToken == legacyToken {
 		return false
 	}
-	expected := fmt.Sprintf("%x", sha256.Sum256([]byte(machineToken)))
-	return version == expected
+	return version == CredentialVersion(machineToken)
+}
+
+func CredentialVersion(machineToken string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(machineToken)))
+}
+
+func SignBearerToken(machineCode, machineToken string, signingKey []byte) (string, error) {
+	claims := jwt.MapClaims{
+		"sub": machineCode,
+		"role": "agent",
+		"ver": CredentialVersion(machineToken),
+	}
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(signingKey)
 }
