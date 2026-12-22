@@ -195,10 +195,10 @@ func (r *AgentApplyRepository) prepareAgentApplySnapshot(ctx context.Context, ma
 }
 
 
-// LatestAcknowledgeddomain.AgentApplySnapshot returns the last durably Activated policy
+// LatestAcknowledgedAgentApplySnapshot returns the last durably Activated policy
 // (or a legacy-unverified policy from before activation receipts existed). An ACK
 // with activation_state=pending or failed is never eligible for config.unchanged.
-func (r *AgentApplyRepository) LatestAcknowledgeddomain.AgentApplySnapshot(ctx context.Context, machineCode string) (*domain.AgentApplySnapshot, error) {
+func (r *AgentApplyRepository) LatestAcknowledgedAgentApplySnapshot(ctx context.Context, machineCode string) (*domain.AgentApplySnapshot, error) {
 	var out domain.AgentApplySnapshot
 	err := r.db.QueryRowContext(ctx, `
 		SELECT i.agent_id::text,t.generation,t.request_id,t.policy_yaml,t.policy_sha256,t.apply_state
@@ -462,10 +462,10 @@ func (r *AgentApplyRepository) RecordInterruptedAgentApplyFailure(ctx context.Co
 	}
 	return "", fmt.Errorf("interrupted receipt conflicts with the durable Apply terminal state")
 }
-// Pendingdomain.AgentApplySnapshot returns the sole unresolved immutable transaction,
+// PendingAgentApplySnapshot returns the sole unresolved immutable transaction,
 // if any. It is used before the unchanged fast path so an older active snapshot
 // can never hide a newer pending apply.
-func (r *AgentApplyRepository) Pendingdomain.AgentApplySnapshot(ctx context.Context, machineCode string) (*domain.AgentApplySnapshot, error) {
+func (r *AgentApplyRepository) PendingAgentApplySnapshot(ctx context.Context, machineCode string) (*domain.AgentApplySnapshot, error) {
 	var out domain.AgentApplySnapshot
 	err := r.db.QueryRowContext(ctx, `
 		SELECT i.agent_id::text,t.generation,t.request_id,t.policy_yaml,t.policy_sha256,t.apply_state
