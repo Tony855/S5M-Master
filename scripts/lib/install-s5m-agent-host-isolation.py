@@ -12,6 +12,7 @@ UNIT_FILES = {
     "systemd/s5m-agent-host-isolation-events.service": "s5m-agent-host-isolation-events.service",
     "systemd/s5m-agent-host-isolation-reconcile.service": "s5m-agent-host-isolation-reconcile.service",
     "systemd/s5m-agent-host-isolation-reconcile.timer": "s5m-agent-host-isolation-reconcile.timer",
+    "systemd/s5m-agent-host-isolation-boot-guard.service": "s5m-agent-host-isolation-boot-guard.service",
 }
 DEFAULT_POLICY = {"version": 1, "trusted_sources": {"ipv4": [], "ipv6": []}}
 
@@ -91,7 +92,8 @@ def install(source_dir: Path, root: Path = Path("/"), runner=subprocess.run,
     lib_dir = root / "usr/lib/s5m-agent"
     unit_dir = root / "etc/systemd/system"
     policy_dir = root / "etc/s5m-agent"
-    for directory in (lib_dir, unit_dir, policy_dir):
+    state_dir = root / "var/lib/s5m-agent-host-isolation"
+    for directory in (lib_dir, unit_dir, policy_dir, state_dir):
         _safe_directory(directory)
 
     for source_name, target_name in SOURCE_FILES.items():
@@ -129,6 +131,7 @@ def install(source_dir: Path, root: Path = Path("/"), runner=subprocess.run,
 
     if enable_systemd:
         for command in (["systemctl", "daemon-reload"],
+                        ["systemctl", "enable", "s5m-agent-host-isolation-boot-guard.service"],
                         ["systemctl", "enable", "--now", "s5m-agent-host-isolation-events.service"],
                         ["systemctl", "enable", "--now", "s5m-agent-host-isolation-reconcile.timer"]):
             result = runner(command, text=True, capture_output=True, check=False)

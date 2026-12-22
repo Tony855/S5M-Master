@@ -365,7 +365,7 @@ def apply_nftables(script: str, runner=subprocess.run) -> str:
         previous_table = exists.stdout if exists.returncode == 0 else ""
         batch = script
         if exists.returncode == 0:
-            batch = f"delete table inet {TABLE_NAME}\\n" + batch
+            batch = f"delete table inet {TABLE_NAME}\n" + batch
         elif exists.returncode != 1:
             raise PolicyError("cannot determine ownership table state: " + (exists.stderr or "").strip())
         checked = runner(["nft", "-c", "-f", "-"], input=batch,
@@ -382,7 +382,7 @@ def apply_nftables(script: str, runner=subprocess.run) -> str:
         def restore_previous_guard() -> bool:
             if not previous_table.strip():
                 return False
-            restore_batch = f"delete table inet {TABLE_NAME}\\n" + previous_table
+            restore_batch = f"delete table inet {TABLE_NAME}\n" + previous_table
             restore_check = runner(["nft", "-c", "-f", "-"], input=restore_batch,
                                    text=True, capture_output=True, check=False)
             if restore_check.returncode != 0:
@@ -492,6 +492,7 @@ def build_host_evidence(container: str, policy: dict[str, Any], runner=subproces
     units = {
         "events_service": _systemd_unit_state("s5m-agent-host-isolation-events.service", runner),
         "reconcile_timer": _systemd_unit_state("s5m-agent-host-isolation-reconcile.timer", runner),
+        "boot_guard": _systemd_unit_state("s5m-agent-host-isolation-boot-guard.service", runner),
     }
     failures = []
     if not nft_verified:
@@ -545,7 +546,7 @@ def persist_host_evidence(evidence: dict[str, Any], path: str | os.PathLike[str]
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump(evidence, stream, sort_keys=True, separators=(",", ":"))
-            stream.write("\\n")
+            stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
         os.chmod(temporary, 0o600)

@@ -252,11 +252,22 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(watcher.is_agent_event({"Type": "network", "Action": "create",
             "Actor": {"Attributes": {"name": "bridge"}}}, "s5m-agent"))
 
+    def test_boot_guard_is_required_before_docker(self):
+        root = Path(__file__).parents[2]
+        unit = root / "scripts/systemd/s5m-agent-host-isolation-boot-guard.service"
+        content = unit.read_text(encoding="utf-8")
+        self.assertIn("DefaultDependencies=no", content)
+        self.assertIn("Before=docker.service", content)
+        self.assertIn("RequiredBy=docker.service", content)
+        self.assertIn("--apply-prestart", content)
+        self.assertIn("/var/lib/s5m-agent-host-isolation/published-bindings.json", content)
+
     def test_systemd_units_allow_netlink_for_nftables_controller(self):
         root = Path(__file__).parents[2]
         for unit in (
             "scripts/systemd/s5m-agent-host-isolation-events.service",
             "scripts/systemd/s5m-agent-host-isolation-reconcile.service",
+            "scripts/systemd/s5m-agent-host-isolation-boot-guard.service",
         ):
             with self.subTest(unit=unit):
                 content = (root / unit).read_text(encoding="utf-8")

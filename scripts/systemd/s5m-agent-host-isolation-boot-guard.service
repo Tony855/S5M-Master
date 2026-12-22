@@ -1,0 +1,27 @@
+[Unit]
+Description=Install S5M Agent Host publication guard before Docker starts
+DefaultDependencies=no
+ConditionPathExists=/var/lib/s5m-agent-host-isolation/published-bindings.json
+RequiresMountsFor=/var/lib/s5m-agent-host-isolation /etc/s5m-agent
+After=local-fs.target
+Before=docker.service
+Requires=nftables.service
+After=nftables.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/bin/python3 /usr/lib/s5m-agent/linux-docker-host-isolation.py --apply-prestart --bindings-file /var/lib/s5m-agent-host-isolation/published-bindings.json
+RemainAfterExit=yes
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/run/lock
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+RequiredBy=docker.service

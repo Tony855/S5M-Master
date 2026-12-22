@@ -6,7 +6,7 @@ s5m_host_isolation_bootstrap_assets() {
   [[ "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && "$ref" != *..* && "$ref" != */ && "$ref" != *//* ]] || { echo "[S5M-Agent][ERROR] 不安全的 S5M_SCRIPT_REF：$ref" >&2; return 1; }
   command -v curl >/dev/null 2>&1 || { echo "[S5M-Agent][ERROR] 缺少 curl，无法安装 Host 隔离组件" >&2; return 1; }
   command -v python3 >/dev/null 2>&1 || { echo "[S5M-Agent][ERROR] 缺少 python3，无法安装 Host 隔离组件" >&2; return 1; }
-  local -a assets=("scripts/lib/linux-docker-host-isolation.py" "scripts/lib/s5m-agent-host-isolation-events.py" "scripts/lib/s5m-agent-host-isolation-deploy.py" "scripts/lib/install-s5m-agent-host-isolation.py" "scripts/systemd/s5m-agent-host-isolation-events.service" "scripts/systemd/s5m-agent-host-isolation-reconcile.service" "scripts/systemd/s5m-agent-host-isolation-reconcile.timer")
+  local -a assets=("scripts/lib/linux-docker-host-isolation.py" "scripts/lib/s5m-agent-host-isolation-events.py" "scripts/lib/s5m-agent-host-isolation-deploy.py" "scripts/lib/install-s5m-agent-host-isolation.py" "scripts/systemd/s5m-agent-host-isolation-events.service" "scripts/systemd/s5m-agent-host-isolation-reconcile.service" "scripts/systemd/s5m-agent-host-isolation-reconcile.timer" "scripts/systemd/s5m-agent-host-isolation-boot-guard.service")
   for relative in "${assets[@]}"; do
     target="$root/${relative#scripts/}"
     install -d -m 0755 -- "$(dirname -- "$target")" || return 1
@@ -58,6 +58,19 @@ raise SystemExit(0 if value.get("bindings") else 1)
 PY
   then
     python3 "$root/lib/linux-docker-host-isolation.py" --apply-prestart --bindings-file "$bindings_file" || return 1
+    install -d -m 0700 /var/lib/s5m-agent-host-isolation || return 1
+    local persisted_tmp
+    persisted_tmp="$(mktemp /var/lib/s5m-agent-host-isolation/.published-bindings.XXXXXX)" || return 1
+    if ! install -m 0600 -- "$bindings_file" "$persisted_tmp" || ! mv -f -- "$persisted_tmp" /var/lib/s5m-agent-host-isolation/published-bindings.json; then
+      rm -f -- "$persisted_tmp"
+      echo "[S5M-Agent][ERROR] 无法持久化 Docker publication bindings；旧容器保持不动" >&2
+      return 1
+    fi
+    systemctl daemon-reload || return 1
+    systemctl enable --now s5m-agent-host-isolation-boot-guard.service || {
+      echo "[S5M-Agent][ERROR] 无法启用 Docker 启动前 Host guard；旧容器保持不动" >&2
+      return 1
+    }
   else echo "[S5M-Agent] 当前无旧/新发布端口，跳过 pre-start publication guard"; fi
   S5M_HOST_ISOLATION_ACTIVE=1
   echo "[S5M-Agent] Linux Docker Host pre-start publication guard 已验证"
@@ -69,5 +82,9 @@ s5m_host_isolation_reconcile() {
   systemctl daemon-reload || { echo "[S5M-Agent][ERROR] systemd daemon-reload 失败；Host 动态规则仍已应用" >&2; return 1; }
   systemctl enable --now s5m-agent-host-isolation-events.service || { echo "[S5M-Agent][ERROR] Host Docker events watcher 启动失败；Host 动态规则仍已应用" >&2; return 1; }
   systemctl enable --now s5m-agent-host-isolation-reconcile.timer || { echo "[S5M-Agent][ERROR] Host reconcile timer 启动失败；Host 动态规则仍已应用" >&2; return 1; }
-  echo "[S5M-Agent] Linux Docker Host 动态规则接管及监控服务启动验证通过"
+  python3 "$root/lib/linux-docker-host-isolation.py" --write-evidence --container "$container" || {
+    echo "[S5M-Agent][ERROR] 独立 linux-docker-host evidence 不完整；部署不得标记为安全或成功" >&2
+    return 1
+  }
+  echo "[S5M-Agent] Linux Docker Host 动态规则、独立 evidence 及监控服务验证通过"
 }
