@@ -230,7 +230,7 @@ class PolicyTests(unittest.TestCase):
             return SimpleNamespace(returncode=1, stdout="", stderr="syntax error")
         with tempfile.TemporaryDirectory() as root, patch.object(host, "LOCK_FILE", str(Path(root) / "lock")):
             with self.assertRaises(host.PolicyError):
-                host.apply_nftables("add table inet s5m_agent_host\\n", runner=fake_runner)
+                host.apply_nftables("add table inet s5m_agent_host\n", runner=fake_runner)
         self.assertFalse(any(c[:2] == ["nft", "-f"] for c in calls))
 
     def test_event_watcher_filters_exact_agent_container_lifecycle_events(self):
@@ -256,9 +256,9 @@ class PolicyTests(unittest.TestCase):
 
     def test_live_trusted_sets_must_match_policy_exactly(self):
         script = ("add table inet s5m_agent_host\\n"
-                  "add set inet s5m_agent_host trusted4 { type ipv4_addr; }\\n"
-                  "add set inet s5m_agent_host trusted6 { type ipv6_addr; }\\n"
-                  "add element inet s5m_agent_host trusted4 { 192.0.2.0/24 }\\n")
+                  "add set inet s5m_agent_host trusted4 { type ipv4_addr; }\n"
+                  "add set inet s5m_agent_host trusted6 { type ipv6_addr; }\n"
+                  "add element inet s5m_agent_host trusted4 { 192.0.2.0/24 }\n")
         output = """table inet s5m_agent_host {
  set trusted4 {
   type ipv4_addr
