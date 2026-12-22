@@ -46,6 +46,20 @@ func (a *App) beginStoreRestore() (func(), error) {
 		return nil, errStoreRestoreInProgress
 	}
 
+	a.closeActiveWebSockets("Master PostgreSQL restore in progress")
+
+	a.storeAccessMu.Lock()
+	var once sync.Once
+	release := func() {
+		once.Do(func() {
+			a.storeAccessMu.Unlock()
+			a.storeRestoreInProgress.Store(false)
+		})
+	}
+	return release, nil
+}
+
+func (a *App) closeActiveWebSockets(reason string) {
 	agentConnections := make([]*websocket.Conn, 0)
 	a.agentWSMu.Lock()
 	for _, session := range a.agentWSConnections {
@@ -55,7 +69,7 @@ func (a *App) beginStoreRestore() (func(), error) {
 	}
 	a.agentWSMu.Unlock()
 	for _, conn := range agentConnections {
-		closeAgentWebSocket(conn, "Master PostgreSQL restore in progress")
+		closeAgentWebSocket(conn, reason)
 	}
 
 	browserClients := make([]*browserEventClient, 0)
@@ -72,14 +86,13 @@ func (a *App) beginStoreRestore() (func(), error) {
 		_ = client.conn.Close()
 		client.mu.Unlock()
 	}
+}
 
+// Close stops long-lived WebSockets, waits for active Store users, and closes
+// the PostgreSQL pool. It is intended for process shutdown after HTTP Shutdown.
+func (a *App) Close() error {
+	a.closeActiveWebSockets("Master is shutting down")
 	a.storeAccessMu.Lock()
-	var once sync.Once
-	release := func() {
-		once.Do(func() {
-			a.storeAccessMu.Unlock()
-			a.storeRestoreInProgress.Store(false)
-		})
-	}
-	return release, nil
+	defer a.storeAccessMu.Unlock()
+	return a.store.db.Close()
 }
