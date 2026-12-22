@@ -12,7 +12,9 @@ class HostInstallerTests(unittest.TestCase):
   for name in list(installer.SOURCE_FILES)+list(installer.UNIT_FILES):
    target=self.src/name; target.parent.mkdir(parents=True,exist_ok=True); target.write_text("# test fixture\\n")
  def tearDown(self): self.tmp.cleanup()
- def runner_ok(self,command,**kwargs): return SimpleNamespace(returncode=0,stdout="{}",stderr="")
+ def runner_ok(self,command,**kwargs):
+  if command[:2]==["systemctl","show"]: return SimpleNamespace(returncode=0,stdout="LoadState=not-found\\nUnitFileState=\\nActiveState=inactive\\n",stderr="")
+  return SimpleNamespace(returncode=0,stdout="{}",stderr="")
  def test_installs_helpers_units_and_default_deny_policy(self):
   result=installer.install(self.src,self.root,runner=self.runner_ok,enable_systemd=False,require_root=False)
   policy=self.root/"etc/s5m-agent/host-isolation.json"
@@ -47,6 +49,7 @@ class HostInstallerTests(unittest.TestCase):
   self.assertFalse((self.root/"etc/systemd/system/s5m-agent-host-isolation-events.service").exists())
  def test_systemd_failure_is_reported(self):
   def fail_enable(command,**kwargs):
+   if command[:2]==["systemctl","show"]: return SimpleNamespace(returncode=0,stdout="LoadState=not-found\\nUnitFileState=\\nActiveState=inactive\\n",stderr="")
    if command[:2]==["systemctl","enable"]: return SimpleNamespace(returncode=1,stdout="",stderr="unit failed")
    return SimpleNamespace(returncode=0,stdout="{}",stderr="")
   with self.assertRaises(installer.InstallError): installer.install(self.src,self.root,runner=fail_enable,enable_systemd=True,require_root=False)
@@ -56,6 +59,7 @@ class HostInstallerTests(unittest.TestCase):
   destination.parent.mkdir(parents=True)
   destination.write_text("previous controller")
   def fail_timer(command,**kwargs):
+   if command[:2]==["systemctl","show"]: return SimpleNamespace(returncode=0,stdout="LoadState=not-found\\nUnitFileState=\\nActiveState=inactive\\n",stderr="")
    if command[:3]==["systemctl","enable","--now"] and command[-1].endswith("reconcile.timer"):
     return SimpleNamespace(returncode=1,stdout="",stderr="timer failed")
    return SimpleNamespace(returncode=0,stdout="",stderr="")
@@ -70,6 +74,7 @@ class HostInstallerTests(unittest.TestCase):
   destination.parent.mkdir(parents=True)
   destination.write_text("previous controller")
   def fail_install_and_rollback(command,**kwargs):
+   if command[:2]==["systemctl","show"]: return SimpleNamespace(returncode=0,stdout="LoadState=not-found\\nUnitFileState=\\nActiveState=inactive\\n",stderr="")
    if command[:3]==["systemctl","enable","--now"] and command[-1].endswith("reconcile.timer"):
     return SimpleNamespace(returncode=1,stdout="",stderr="timer failed")
    if command[:2]==["systemctl","stop"] and command[-1].endswith("events.service"):
