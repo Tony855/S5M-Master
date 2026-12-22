@@ -113,6 +113,7 @@ PGDG_KEYRING="$PGDG_KEYRING_DIR/apt.postgresql.org.gpg"
 PGDG_SOURCE_FILE="/etc/apt/sources.list.d/pgdg.sources"
 PGDG_STATE_DIR="$INSTALL_TMP_DIR/pgdg-state"
 PGDG_STATE_READY=0
+BOOTSTRAP_APT_SOURCE_DIR=""
 S5M_INSTALL_COMMITTED=0
 
 # shellcheck source=../lib/pgdg-state.sh
@@ -177,6 +178,7 @@ _s5m_preflight_exit() {
     fi
   fi
   rm -rf -- "$INSTALL_TMP_DIR" || true
+  if [[ -n "${BOOTSTRAP_APT_SOURCE_DIR:-}" ]]; then rm -rf -- "$BOOTSTRAP_APT_SOURCE_DIR" || true; fi
   exit "$exit_status"
 }
 trap _s5m_preflight_exit EXIT
@@ -210,7 +212,8 @@ done
 [[ -d /etc/ssl/certs ]] || _bootstrap_deps+=(ca-certificates)
 if [[ ${#_bootstrap_deps[@]} -gt 0 ]]; then
   echo "ℹ️ 缺少基础依赖：${_bootstrap_deps[*]}，正在安装..."
-  BOOTSTRAP_APT_SOURCE_DIR="$INSTALL_TMP_DIR/apt-bootstrap-sources"
+  BOOTSTRAP_APT_SOURCE_DIR="$(mktemp -d /run/s5m-apt-bootstrap.XXXXXX)" || { echo "❌ 无法创建临时 APT 引导目录。" >&2; exit 1; }
+  chmod 0755 "$BOOTSTRAP_APT_SOURCE_DIR" || { echo "❌ 无法设置临时 APT 引导目录权限。" >&2; exit 1; }
   if ! s5m_create_bootstrap_apt_sources /etc/apt/sources.list /etc/apt/sources.list.d "$BOOTSTRAP_APT_SOURCE_DIR"; then
     echo "❌ 无法安全生成临时 APT 引导源；未修改系统 APT 源。" >&2
     exit 1
