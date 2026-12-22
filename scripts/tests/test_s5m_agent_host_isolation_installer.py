@@ -102,10 +102,15 @@ class HostInstallerTests(unittest.TestCase):
 
  def test_accepts_preexisting_failed_systemd_unit_and_rolls_back(self):
   calls=[]
+  existing_unit=next(iter(installer.UNIT_FILES.values()))
   def failed_unit_runner(command,**kwargs):
    calls.append(command)
    if command[:2]==["systemctl","show"]:
-    return SimpleNamespace(returncode=0,stdout="LoadState=loaded\nUnitFileState=disabled\nActiveState=failed\n",stderr="")
+    if command[-1]==existing_unit:
+     lines=["LoadState=loaded","UnitFileState=disabled","ActiveState=failed"]
+    else:
+     lines=["LoadState=not-found","UnitFileState=","ActiveState=inactive"]
+    return SimpleNamespace(returncode=0,stdout=chr(10).join(lines)+chr(10),stderr="")
    if command[:2]==["systemctl","enable"]:
     return SimpleNamespace(returncode=1,stdout="",stderr="simulated enable failure")
    return SimpleNamespace(returncode=0,stdout="",stderr="")
