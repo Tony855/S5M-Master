@@ -16,7 +16,7 @@ func ValidateTemplateYAML(yml string) error {
 	if err := yaml.Unmarshal([]byte(yml), &document); err != nil {
 		return fmt.Errorf("YAML 语法错误: %w", err)
 	}
-	if err := validateUniqueYAMLMappingKeys(&document); err != nil {
+	if err := ValidateUniqueYAMLMappingKeys(&document); err != nil {
 		return fmt.Errorf("YAML 配置存在重复或歧义键: %w", err)
 	}
 	var cfg map[string]any
@@ -41,18 +41,18 @@ func ValidateTemplateYAML(yml string) error {
 			return fmt.Errorf("dns 必须是 YAML 配置块")
 		}
 	}
-	if err := ValidateTemplateYAMLSecurity(cfg); err != nil {
+	if err := ValidateTemplateSecurity(cfg); err != nil {
 		return err
 	}
 	return nil
 }
 
-// ValidateTemplateYAMLSecurity enforces the template's DNS and catch-all
+// ValidateTemplateSecurity enforces the template's DNS and catch-all
 // egress contract. It intentionally rejects implicit DIRECT fallback: a
 // template may allow only the two documented encrypted DoT bootstrap IPs.
 // Runtime packet-level egress enforcement remains a separate requirement.
 
-func ValidateTemplateYAMLSecurity(cfg map[string]any) error {
+func ValidateTemplateSecurity(cfg map[string]any) error {
 	if allowLAN, exists := cfg["allow-lan"]; !exists || allowLAN != false {
 		return fmt.Errorf("安全模板必须设置 allow-lan: false")
 	}
