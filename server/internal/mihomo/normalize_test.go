@@ -1,0 +1,23 @@
+package mihomo
+
+import (
+    "strings"
+    "testing"
+)
+
+func TestNormalizeAgentProxyConfigIsIdempotent(t *testing.T) {
+    input := "mode: rule\ndns:\n  enable: true\nproxies: []\nrules: []\n"
+    once, err := NormalizeAgentProxyConfig(input)
+    if err != nil { t.Fatalf("first normalize: %v", err) }
+    twice, err := NormalizeAgentProxyConfig(once)
+    if err != nil { t.Fatalf("second normalize: %v", err) }
+    if once != twice { t.Fatalf("normalization is not stable across calls") }
+}
+
+func TestValidateUniqueYAMLMappingKeysRejectsNestedDuplicates(t *testing.T) {
+    input := "dns:\n  enable: true\n  enable: false\n"
+    normalized, err := NormalizeAgentProxyConfig(input)
+    if err == nil || !strings.Contains(err.Error(), "重复键") {
+        t.Fatalf("expected duplicate-key rejection, got normalized=%q err=%v", normalized, err)
+    }
+}
