@@ -115,7 +115,7 @@ func ParseProxyLine(line string) (*domain.Proxy, error) {
 	if line == "" {
 		return nil, fmt.Errorf("内容为空")
 	}
-	p := &Proxy{Mode: "rule", SourceCIDR: "0.0.0.0/0", Enabled: true, Extra: map[string]any{}}
+	p := &domain.Proxy{Mode: "rule", SourceCIDR: "0.0.0.0/0", Enabled: true, Extra: map[string]any{}}
 	if idx := strings.LastIndex(line, "#"); idx != -1 {
 		name, err := url.PathUnescape(line[idx+1:])
 		if err != nil {
@@ -420,7 +420,7 @@ func ParseProxyImportContent(content string, validate func(*domain.Proxy) string
 		for i, server := range input.Servers {
 			serverAddress := strings.TrimSpace(server.Server)
 			if serverAddress == "" { serverAddress = strings.TrimSpace(server.Address) }
-			p := &Proxy{Mode: "rule", Type: protocol, Server: serverAddress, Port: server.Port, SourceCIDR: "0.0.0.0/0", Enabled: true, Extra: map[string]any{}}
+			p := &domain.Proxy{Mode: "rule", Type: protocol, Server: serverAddress, Port: server.Port, SourceCIDR: "0.0.0.0/0", Enabled: true, Extra: map[string]any{}}
 			p.Name = strings.TrimSpace(server.Name)
 			if p.Name == "" { p.Name = strings.TrimSpace(server.Remarks) }
 			// Some provider JSON formats include a complete vmess:// URI per server.
