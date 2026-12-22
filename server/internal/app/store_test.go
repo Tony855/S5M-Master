@@ -12,6 +12,30 @@ import (
 	"testing"
 )
 
+func TestAgentMachineCredentialReadsDedicatedAndLegacyToken(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "agent-credential-lookup.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	if err := store.UpdateSettings(map[string]string{
+		"agent_machine_lookup-node": "dedicated-secret",
+		"agent_token": "legacy-secret",
+		"unrelated_setting": "must-not-affect-authentication",
+	}); err != nil { t.Fatalf("UpdateSettings: %v", err) }
+	machineToken, legacyToken, err := store.AgentMachineCredential("lookup-node")
+	if err != nil { t.Fatalf("AgentMachineCredential: %v", err) }
+	if machineToken != "dedicated-secret" || legacyToken != "legacy-secret" {
+		t.Fatalf("credential lookup = (%q,%q), want dedicated and legacy values", machineToken, legacyToken)
+	}
+	missing, legacyToken, err := store.AgentMachineCredential("missing-node")
+	if err != nil { t.Fatalf("AgentMachineCredential missing node: %v", err) }
+	if missing != "" || legacyToken != "legacy-secret" {
+		t.Fatalf("missing credential lookup = (%q,%q), want empty dedicated token and legacy token", missing, legacyToken)
+	}
+	if _, _, err := store.AgentMachineCredential(strings.Repeat("x", 65)); err == nil {
+		t.Fatal("overlong machine code must be rejected")
+	}
+}
+
 func TestSaveNodeConfigIfEmptyPreservesExistingYAML(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "node-config-test.db")
 	store, err := OpenStore(dbPath)
