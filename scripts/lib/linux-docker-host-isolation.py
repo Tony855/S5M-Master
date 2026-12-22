@@ -232,6 +232,124 @@ def render_nftables(policy: dict[str, Any], mappings: list[dict[str, Any]]) -> t
     return body, digest
 
 
+
+def load_prestart_bindings(path: str | os.PathLike[str]) -> list[dict[str, Any]]:
+    """Load root-owned exact host publication bindings before Docker starts."""
+    bindings_path = Path(path)
+    try:
+        info = bindings_path.lstat()
+    except OSError as exc:
+        raise PolicyError(f"cannot stat prestart bindings file: {exc}") from exc
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        raise PolicyError("prestart bindings must be a regular non-symlink file")
+    if info.st_uid != 0 or stat.S_IMODE(info.st_mode) & 0o022:
+        raise PolicyError("prestart bindings must be root-owned and not group/world writable")
+    try:
+        raw = json.loads(bindings_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise PolicyError(f"cannot read valid prestart bindings JSON: {exc}") from exc
+    if not isinstance(raw, dict) or set(raw) != {"version", "bindings"} or raw["version"] != 1:
+        raise PolicyError("prestart bindings schema must contain only version=1 and bindings")
+    if not isinstance(raw["bindings"], list):
+        raise PolicyError("prestart bindings must be an array")
+    normalized: list[dict[str, Any]] = []
+    seen: set[tuple[str, int, str]] = set()
+    for item in raw["bindings"]:
+        if not isinstance(item, dict) or set(item) != {"host_ip", "host_port", "protocol"}:
+            raise PolicyError("each prestart binding must contain host_ip, host_port and protocol")
+        host_ip, port, protocol = item["host_ip"], item["host_port"], item["protocol"]
+        if not isinstance(host_ip, str) or protocol not in {"tcp", "udp"}:
+            raise PolicyError("invalid prestart host binding")
+        if host_ip:
+            try:
+                host_ip = str(ipaddress.ip_address(host_ip))
+            except ValueError as exc:
+                raise PolicyError(f"invalid prestart host address: {host_ip!r}") from exc
+        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+            raise PolicyError("prestart host port must be an integer from 1 to 65535")
+        key = (host_ip, port, protocol)
+        if key in seen:
+            continue
+        seen.add(key)
+        normalized.append({"host_ip": host_ip, "host_port": port, "protocol": protocol})
+    if not normalized:
+        raise PolicyError("prestart bindings must not be empty")
+    return sorted(normalized, key=lambda x: (x["protocol"], x["host_ip"], x["host_port"]))
+
+
+def render_prestart_nftables(policy: dict[str, Any],
+                             bindings: list[dict[str, Any]]) -> tuple[str, str]:
+    """Protect planned Docker host ports before the container has an IP address."""
+    if not bindings:
+        raise PolicyError("refusing to render an empty prestart publication guard")
+    lines = [
+        f"add table inet {TABLE_NAME}",
+        f"add set inet {TABLE_NAME} trusted4 {{ type ipv4_addr; }}",
+        f"add set inet {TABLE_NAME} trusted6 {{ type ipv6_addr; }}",
+        f"add chain inet {TABLE_NAME} input_guard {{ type filter hook input priority -10; policy accept; }}",
+        f"add chain inet {TABLE_NAME} forward_guard {{ type filter hook forward priority -10; policy accept; }}",
+    ]
+    for family, values in (("trusted4", policy["trusted_sources"]["ipv4"]),
+                           ("trusted6", policy["trusted_sources"]["ipv6"])):
+        if values:
+            lines.append(f"add element inet {TABLE_NAME} {family} {{ " + ", ".join(values) + " }")
+
+    for item in bindings:
+        host_ip, host_port, protocol = item["host_ip"], item["host_port"], item["protocol"]
+        if host_ip in ("127.0.0.1", "::1"):
+            family = 4 if ":" not in host_ip else 6
+            addr_match = ("ip daddr " if family == 4 else "ip6 daddr ") + host_ip + " "
+            lines.append(
+                f"add rule inet {TABLE_NAME} input_guard iifname \\"lo\\" {addr_match}{protocol} dport {host_port} "
+                f"accept comment {_nft_quote('s5m-host-prestart-loopback-allow')}"
+            )
+            lines.append(
+                f"add rule inet {TABLE_NAME} input_guard {addr_match}{protocol} dport {host_port} "
+                f"drop comment {_nft_quote('s5m-host-prestart-loopback-deny')}"
+            )
+            continue
+
+        if host_ip in ("", "0.0.0.0", "::"):
+            families = [4, 6] if host_ip == "" else ([4] if host_ip == "0.0.0.0" else [6])
+        else:
+            families = [ipaddress.ip_address(host_ip).version]
+        for family in families:
+            if host_ip and host_ip not in ("0.0.0.0", "::"):
+                addr_match = ("ip daddr " if family == 4 else "ip6 daddr ") + host_ip + " "
+            elif host_ip == "0.0.0.0" and family == 4:
+                addr_match = "ip daddr 0.0.0.0/0 "
+            elif host_ip == "::" and family == 6:
+                addr_match = "ip6 daddr ::/0 "
+            else:
+                addr_match = ""
+            source_expr = "ip saddr @trusted4" if family == 4 else "ip6 saddr @trusted6"
+            family_expr = "meta nfproto ipv4 " if family == 4 else "meta nfproto ipv6 "
+            lines.append(
+                f"add rule inet {TABLE_NAME} input_guard {addr_match}{protocol} dport {host_port} "
+                f"{source_expr} accept comment {_nft_quote('s5m-host-prestart-input-allow')}"
+            )
+            lines.append(
+                f"add rule inet {TABLE_NAME} input_guard {addr_match}{protocol} dport {host_port} "
+                f"drop comment {_nft_quote('s5m-host-prestart-input-deny')}"
+            )
+            original_address = ""
+            if host_ip and host_ip not in ("0.0.0.0", "::"):
+                original_address = ("ct original ip daddr " if family == 4
+                                    else "ct original ip6 daddr ") + host_ip + " "
+            lines.append(
+                f"add rule inet {TABLE_NAME} forward_guard {family_expr}ct status dnat "
+                f"ct original protocol {protocol} ct original proto-dst {host_port} "
+                f"{original_address}{source_expr} accept "
+                f"comment {_nft_quote('s5m-host-prestart-forward-allow')}"
+            )
+            lines.append(
+                f"add rule inet {TABLE_NAME} forward_guard {family_expr}ct status dnat "
+                f"ct original protocol {protocol} ct original proto-dst {host_port} "
+                f"{original_address}drop comment {_nft_quote('s5m-host-prestart-forward-deny')}"
+            )
+    body = "\n".join(lines) + "\n"
+    return body, hashlib.sha256(body.encode("utf-8")).hexdigest()
+
 def apply_nftables(script: str, runner=subprocess.run) -> str:
     """Check and atomically apply only the S5M-owned table, then verify it exists."""
     if not sys.platform.startswith("linux"):
@@ -287,6 +405,8 @@ def main() -> int:
     parser.add_argument("--policy", default="/etc/s5m-agent/host-isolation.json")
     parser.add_argument("--validate-policy", action="store_true")
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--apply-prestart", action="store_true", help="install a port guard before Docker creates the container")
+    parser.add_argument("--bindings-file", help="root-owned JSON host publication bindings for --apply-prestart")
     parser.add_argument("--container", default="s5m-agent")
     args = parser.parse_args()
     if not sys.platform.startswith("linux"):
@@ -296,6 +416,16 @@ def main() -> int:
         policy = load_policy(args.policy)
         if args.validate_policy:
             print(json.dumps(policy, sort_keys=True))
+            return 0
+        if args.apply_prestart:
+            if not args.bindings_file:
+                raise PolicyError("--apply-prestart requires --bindings-file")
+            bindings = load_prestart_bindings(args.bindings_file)
+            script, digest = render_prestart_nftables(policy, bindings)
+            apply_nftables(script)
+            print(json.dumps({"scope": "linux-docker-host", "stage": "prestart",
+                              "protected_bindings": len(bindings), "rules_sha256": digest,
+                              "verified": True}, sort_keys=True))
             return 0
         if args.apply:
             mappings = discover_container(args.container)

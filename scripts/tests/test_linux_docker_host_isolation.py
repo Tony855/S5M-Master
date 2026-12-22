@@ -143,6 +143,40 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("tcp dport 8080 drop", script)
         self.assertIn("ct status dnat ip daddr 172.18.0.4 tcp dport 80 drop", script)
 
+
+    def test_prestart_guard_matches_original_dnat_tuple_without_container_ip(self):
+        policy = {"version": 1, "trusted_sources": {
+            "ipv4": ["192.0.2.0/24"], "ipv6": ["2001:db8:1::/48"]}}
+        bindings = [
+            {"host_ip": "198.51.100.10", "host_port": 8443, "protocol": "tcp"},
+            {"host_ip": "::", "host_port": 9443, "protocol": "tcp"},
+            {"host_ip": "127.0.0.1", "host_port": 8080, "protocol": "tcp"},
+        ]
+        script, digest = host.render_prestart_nftables(policy, bindings)
+        self.assertEqual(len(digest), 64)
+        self.assertIn("ct status dnat ct original protocol tcp ct original proto-dst 8443", script)
+        self.assertIn("ct original ip daddr 198.51.100.10", script)
+        self.assertIn("meta nfproto ipv6 ct status dnat ct original protocol tcp ct original proto-dst 9443", script)
+        self.assertIn("ip6 saddr @trusted6 accept", script)
+        self.assertIn("s5m-host-prestart-forward-deny", script)
+        self.assertIn('iifname "lo" ip daddr 127.0.0.1 tcp dport 8080 accept', script)
+        self.assertNotIn("container_addresses", script)
+        self.assertNotIn("flush ruleset", script)
+
+    def test_prestart_binding_schema_rejects_invalid_or_empty_bindings(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "bindings.json"
+            path.write_text(json.dumps({"version": 1, "bindings": []}), encoding="utf-8")
+            path.chmod(0o600)
+            with patch.object(Path, "lstat", return_value=self.trusted_root_file()):
+                with self.assertRaises(host.PolicyError):
+                    host.load_prestart_bindings(path)
+            path.write_text(json.dumps({"version": 1, "bindings": [
+                {"host_ip": "192.0.2.1", "host_port": 65536, "protocol": "tcp"}]}), encoding="utf-8")
+            with patch.object(Path, "lstat", return_value=self.trusted_root_file()):
+                with self.assertRaises(host.PolicyError):
+                    host.load_prestart_bindings(path)
+
     def test_apply_uses_check_then_single_batch_and_verifies_owned_table(self):
         calls = []
         def fake_runner(command, **kwargs):
