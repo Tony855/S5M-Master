@@ -10,7 +10,7 @@ class HostInstallerTests(unittest.TestCase):
   self.tmp=tempfile.TemporaryDirectory(); self.root=Path(self.tmp.name)/"root"; self.src=Path(self.tmp.name)/"src"
   (self.src/"lib").mkdir(parents=True); (self.src/"systemd").mkdir()
   for name in list(installer.SOURCE_FILES)+list(installer.UNIT_FILES):
-   target=self.src/name; target.parent.mkdir(parents=True,exist_ok=True); target.write_text("# test fixture\\n")
+   target=self.src/name; target.parent.mkdir(parents=True,exist_ok=True); target.write_text("# test fixture\n")
  def tearDown(self): self.tmp.cleanup()
  def runner_ok(self,command,**kwargs):
   if command[:2]==["systemctl","show"]: return SimpleNamespace(returncode=0,stdout="LoadState=not-found\nUnitFileState=\nActiveState=inactive\n",stderr="")
@@ -24,7 +24,7 @@ class HostInstallerTests(unittest.TestCase):
   self.assertTrue((self.root/"usr/lib/s5m-agent/linux-docker-host-isolation.py").is_file())
   self.assertTrue((self.root/"etc/systemd/system/s5m-agent-host-isolation-reconcile.timer").is_file())
   self.assertTrue((self.root/"etc/systemd/system/s5m-agent-host-isolation-boot-guard.service").is_file())
-  self.assertEqual((self.root/"etc/systemd/system/s5m-agent-host-isolation-events.service").read_text(),"# test fixture\\n")
+  self.assertEqual((self.root/"etc/systemd/system/s5m-agent-host-isolation-events.service").read_text(),"# test fixture\n")
   self.assertTrue((self.root/"var/lib/s5m-agent-host-isolation").is_dir())
  def test_preserves_operator_policy_exactly(self):
   policy_dir=self.root/"etc/s5m-agent"; policy_dir.mkdir(parents=True)
@@ -105,7 +105,7 @@ class HostInstallerTests(unittest.TestCase):
   def failed_unit_runner(command,**kwargs):
    calls.append(command)
    if command[:2]==["systemctl","show"]:
-    return SimpleNamespace(returncode=0,stdout="LoadState=loaded\\nUnitFileState=disabled\\nActiveState=failed\\n",stderr="")
+    return SimpleNamespace(returncode=0,stdout="LoadState=loaded\nUnitFileState=disabled\nActiveState=failed\n",stderr="")
    if command[:2]==["systemctl","enable"]:
     return SimpleNamespace(returncode=1,stdout="",stderr="simulated enable failure")
    return SimpleNamespace(returncode=0,stdout="",stderr="")
