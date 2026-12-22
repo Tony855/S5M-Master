@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+agent=(ROOT/"deploy-agent.sh").read_text(encoding="utf-8")
+interactive=(ROOT/"deploy-s5m-agent.sh").read_text(encoding="utf-8")
+runtime=(ROOT/"lib/s5m-agent-host-isolation-runtime.sh").read_text(encoding="utf-8")
+def before(source,first,second,label):
+ assert first in source,f"{label}: missing {first}"
+ assert second in source,f"{label}: missing {second}"
+ assert source.index(first)<source.index(second),f"{label}: wrong order"
+for source,label in ((agent,"deploy-agent"),(interactive,"deploy-s5m-agent")):
+ before(source,"s5m_host_isolation_prepare ","docker stop",label)
+ before(source,"s5m_host_isolation_reconcile ","verify_container" if label=="deploy-s5m-agent" else "wait_for_agent_container_startup",label)
+ assert "pre-start guard 安装或验证失败" in source
+ assert "Host 动态规则接管失败" in source
+ assert "host_publish_args+=(--publish" in source
+assert 'ghcr.io/tony855/s5m-agent-routeros:*)' in runtime
+assert "跳过 Linux Host firewall controller" in runtime
+assert 'ghcr.io/tony855/s5m-agent:*)' in runtime
+assert "--apply-prestart" in runtime and "--apply --container" in runtime
+print("Linux Docker Agent Host isolation deployment integration contract passed.")

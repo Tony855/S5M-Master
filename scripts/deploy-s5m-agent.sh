@@ -62,6 +62,22 @@ fi
 # shellcheck source=scripts/lib/agent-image-export.sh
 source "${HELPER_FILE}"
 
+HOST_ISOLATION_RUNTIME="${HELPER_DIR}/s5m-agent-host-isolation-runtime.sh"
+if [[ -L "${HOST_ISOLATION_RUNTIME}" || ( -e "${HOST_ISOLATION_RUNTIME}" && ! -f "${HOST_ISOLATION_RUNTIME}" ) ]]; then
+  printf '[S5M-Agent][ERROR] Host 隔离辅助库路径不安全：%s\\n' "${HOST_ISOLATION_RUNTIME}" >&2; exit 1
+fi
+if [[ ! -f "${HOST_ISOLATION_RUNTIME}" ]]; then
+  runtime_tmp="$(mktemp "${HELPER_DIR}/.host-runtime.XXXXXX")" || exit 1
+  runtime_ref="${S5M_SCRIPT_REF:-main}"
+  [[ "${runtime_ref}" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && "${runtime_ref}" != *..* && "${runtime_ref}" != */ && "${runtime_ref}" != *//* ]] || { printf '[S5M-Agent][ERROR] S5M_SCRIPT_REF 不安全\\n' >&2; exit 1; }
+  runtime_url="https://raw.githubusercontent.com/Tony855/S5M-Master/${runtime_ref}/scripts/lib/s5m-agent-host-isolation-runtime.sh"
+  if ! curl --fail --location --silent --show-error "${runtime_url}" -o "${runtime_tmp}" || ! bash -n "${runtime_tmp}" || ! grep -Fq 's5m_host_isolation_prepare()' "${runtime_tmp}"; then
+    rm -f -- "${runtime_tmp}"; printf '[S5M-Agent][ERROR] Host 隔离辅助库下载或校验失败\\n' >&2; exit 1
+  fi
+  chmod 0644 "${runtime_tmp}" && mv -f -- "${runtime_tmp}" "${HOST_ISOLATION_RUNTIME}" || exit 1
+fi
+source "${HOST_ISOLATION_RUNTIME}"
+
 # Test-only exit used by the isolated helper-bootstrap regression test.
 if [[ "${S5M_DEPLOY_LIB_ONLY:-0}" == "1" ]]; then
   exit 0
@@ -585,6 +601,8 @@ do_recreate() {
   fi
   log "已固定本次部署镜像：${image_id}"
 
+  local -a effective_port_map=("${PORT_MAP[@]}")
+
   # Full reset keeps a verified root-only archive permanently. It is never
   # extracted or deleted by the deployment process.
   if [[ "${wipe_data}" == "true" && -d "${DATA_DIR}" ]]; then
@@ -602,6 +620,19 @@ do_recreate() {
     fi
     log "数据备份已验证并永久保留：${wipe_backup_path}"
   fi
+
+  local -a host_publish_args=()
+  local host_i
+  for ((host_i=0; host_i<${#effective_port_map[@]}; host_i++)); do
+    if [[ "${effective_port_map[$host_i]}" == "-p" ]]; then
+      (( host_i + 1 < ${#effective_port_map[@]} )) || { err "Docker -p 参数缺少端口映射"; return 1; }
+      host_publish_args+=(--publish "${effective_port_map[$((host_i + 1))]}")
+      ((host_i+=1))
+    fi
+  done
+  local host_bindings_file="/run/s5m-agent-host-isolation/deploy-s5m-agent.${BASHPID}.json"
+  if ! s5m_host_isolation_bootstrap_assets "$SCRIPT_DIR"; then err "Linux Docker Host 隔离组件初始化失败；未停止旧容器"; return 1; fi
+  if ! s5m_host_isolation_prepare "$IMAGE" "$CONTAINER_NAME" "$host_bindings_file" "${host_publish_args[@]}"; then err "Linux Docker Host pre-start guard 安装或验证失败；未停止旧容器"; return 1; fi
 
   # Fail-stop transition: remove the old container without renaming or restarting it.
   if container_exists; then
@@ -639,7 +670,6 @@ do_recreate() {
     }
   fi
 
-  local -a effective_port_map=("${PORT_MAP[@]}")
 
   log "启动候选容器 ${CONTAINER_NAME}"
   if ! docker run -d \
@@ -656,6 +686,12 @@ do_recreate() {
     if docker container inspect "${CONTAINER_NAME}" >/dev/null 2>&1; then
       docker logs --tail=100 "${CONTAINER_NAME}" 2>&1 || true
     fi
+    return 1
+  fi
+
+  if ! s5m_host_isolation_reconcile "$CONTAINER_NAME"; then
+    err "Host 动态规则接管失败；pre-start guard 保留，部署不标记成功"
+    docker logs --tail=100 "$CONTAINER_NAME" 2>&1 || true
     return 1
   fi
 

@@ -44,14 +44,18 @@ on:
       - "scripts/lib/linux-docker-host-isolation.py"
       - "scripts/lib/s5m-agent-host-isolation-deploy.py"
       - "scripts/lib/install-s5m-agent-host-isolation.py"
+      - "scripts/lib/s5m-agent-host-isolation-runtime.sh"
       - "scripts/tests/test_s5m_agent_host_isolation_deploy.py"
       - "scripts/tests/test_s5m_agent_host_isolation_installer.py"
+      - "scripts/tests/test_s5m_agent_host_isolation_deploy_contract.py"
       - "scripts/tests/test_linux_docker_host_isolation.py"
       - "scripts/lib/linux-docker-host-isolation.py"
       - "scripts/lib/s5m-agent-host-isolation-deploy.py"
       - "scripts/lib/install-s5m-agent-host-isolation.py"
+      - "scripts/lib/s5m-agent-host-isolation-runtime.sh"
       - "scripts/tests/test_s5m_agent_host_isolation_deploy.py"
       - "scripts/tests/test_s5m_agent_host_isolation_installer.py"
+      - "scripts/tests/test_s5m_agent_host_isolation_deploy_contract.py"
       - "scripts/tests/test_linux_docker_host_isolation.py"
       - "server/docker-compose.yml"
       - "docs/AGENT-DEPLOYMENT.md"
@@ -108,8 +112,10 @@ on:
       - "scripts/lib/linux-docker-host-isolation.py"
       - "scripts/lib/s5m-agent-host-isolation-deploy.py"
       - "scripts/lib/install-s5m-agent-host-isolation.py"
+      - "scripts/lib/s5m-agent-host-isolation-runtime.sh"
       - "scripts/tests/test_s5m_agent_host_isolation_deploy.py"
       - "scripts/tests/test_s5m_agent_host_isolation_installer.py"
+      - "scripts/tests/test_s5m_agent_host_isolation_deploy_contract.py"
       - "scripts/tests/test_linux_docker_host_isolation.py"
       - "server/docker-compose.yml"
       - "docs/AGENT-DEPLOYMENT.md"
@@ -357,6 +363,9 @@ jobs:
 
       - name: Test Linux Docker Host installer
         run: python3 -m unittest discover -s scripts/tests -p 'test_s5m_agent_host_isolation_installer.py'
+
+      - name: Verify Linux Docker Agent Host isolation deployment integration
+        run: python3 scripts/tests/test_s5m_agent_host_isolation_deploy_contract.py
 
       - name: Verify Agent Web bind and saved port mapping contract
         run: python3 scripts/tests/agent-web-bind-contract.py

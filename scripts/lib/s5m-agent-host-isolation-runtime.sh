@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Shared runtime integration for Linux Docker Agent Host isolation.
+# shellcheck shell=bash
+s5m_host_isolation_bootstrap_assets() {
+  local root="$1" ref="${S5M_SCRIPT_REF:-main}" relative target tmp url
+  [[ "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && "$ref" != *..* && "$ref" != */ && "$ref" != *//* ]] || { echo "[S5M-Agent][ERROR] 不安全的 S5M_SCRIPT_REF：$ref" >&2; return 1; }
+  command -v curl >/dev/null 2>&1 || { echo "[S5M-Agent][ERROR] 缺少 curl，无法安装 Host 隔离组件" >&2; return 1; }
+  command -v python3 >/dev/null 2>&1 || { echo "[S5M-Agent][ERROR] 缺少 python3，无法安装 Host 隔离组件" >&2; return 1; }
+  local -a assets=("scripts/lib/linux-docker-host-isolation.py" "scripts/lib/s5m-agent-host-isolation-events.py" "scripts/lib/s5m-agent-host-isolation-deploy.py" "scripts/lib/install-s5m-agent-host-isolation.py" "scripts/systemd/s5m-agent-host-isolation-events.service" "scripts/systemd/s5m-agent-host-isolation-reconcile.service" "scripts/systemd/s5m-agent-host-isolation-reconcile.timer")
+  for relative in "${assets[@]}"; do
+    target="$root/${relative#scripts/}"
+    install -d -m 0755 -- "$(dirname -- "$target")" || return 1
+    [[ ! -L "$target" && ( ! -e "$target" || -f "$target" ) ]] || { echo "[S5M-Agent][ERROR] Host 隔离组件路径不安全：$target" >&2; return 1; }
+    tmp="$(mktemp "$(dirname -- "$target")/.s5m-host-asset.XXXXXX")" || return 1
+    url="https://raw.githubusercontent.com/Tony855/S5M-Master/$ref/$relative"
+    if ! curl --fail --location --silent --show-error "$url" -o "$tmp"; then rm -f -- "$tmp"; echo "[S5M-Agent][ERROR] 下载 Host 隔离组件失败：$url" >&2; return 1; fi
+    if [[ "$target" == *.py ]]; then
+      if ! python3 -c 'import pathlib,sys; compile(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"),sys.argv[1],"exec")' "$tmp"; then rm -f -- "$tmp"; echo "[S5M-Agent][ERROR] Host 隔离 Python 组件语法校验失败：$relative" >&2; return 1; fi
+      chmod 0755 "$tmp"
+    else chmod 0644 "$tmp"; fi
+    mv -f -- "$tmp" "$target" || { rm -f -- "$tmp"; return 1; }
+  done
+  S5M_HOST_ISOLATION_ROOT="$root"
+}
+s5m_host_isolation_prepare() {
+  local image="$1" container="$2" bindings_file="$3"; shift 3
+  local root="${S5M_HOST_ISOLATION_ROOT:-}"
+  local -a publish_args=()
+  S5M_HOST_ISOLATION_ACTIVE=0
+  case "$image" in
+    ghcr.io/tony855/s5m-agent-routeros:*) echo "[S5M-Agent] RouterOS 镜像：跳过 Linux Host firewall controller"; return 0 ;;
+    ghcr.io/tony855/s5m-agent:*) ;;
+    *) echo "[S5M-Agent][ERROR] Host 隔离拒绝不支持的镜像：$image" >&2; return 1 ;;
+  esac
+  [[ -n "$root" && -d "$root/lib" ]] || { echo "[S5M-Agent][ERROR] Host 隔离组件尚未初始化" >&2; return 1; }
+  while (($#)); do
+    [[ "$1" == "--publish" && $# -ge 2 ]] || { echo "[S5M-Agent][ERROR] 无效的 Host 端口映射参数" >&2; return 1; }
+    publish_args+=(--publish "$2"); shift 2
+  done
+  python3 "$root/lib/install-s5m-agent-host-isolation.py" --image "$image" --source-dir "$root" || return 1
+  install -d -m 0700 /run/s5m-agent-host-isolation || return 1
+  python3 "$root/lib/s5m-agent-host-isolation-deploy.py" --container "$container" --output "$bindings_file" "${publish_args[@]}" || return 1
+  if python3 - "$bindings_file" <<'PY'
+import json,sys
+with open(sys.argv[1],encoding="utf-8") as stream: value=json.load(stream)
+raise SystemExit(0 if value.get("bindings") else 1)
+PY
+  then
+    python3 "$root/lib/linux-docker-host-isolation.py" --apply-prestart --bindings-file "$bindings_file" || return 1
+  else echo "[S5M-Agent] 当前无旧/新发布端口，跳过 pre-start publication guard"; fi
+  S5M_HOST_ISOLATION_ACTIVE=1
+  echo "[S5M-Agent] Linux Docker Host pre-start publication guard 已验证"
+}
+s5m_host_isolation_reconcile() {
+  local container="$1" root="${S5M_HOST_ISOLATION_ROOT:-}"
+  [[ "${S5M_HOST_ISOLATION_ACTIVE:-0}" == "1" ]] || return 0
+  python3 "$root/lib/linux-docker-host-isolation.py" --apply --container "$container" || { echo "[S5M-Agent][ERROR] Host 动态规则接管失败；保留 pre-start guard，不允许将部署标记为成功" >&2; return 1; }
+  echo "[S5M-Agent] Linux Docker Host 动态规则接管验证通过"
+}

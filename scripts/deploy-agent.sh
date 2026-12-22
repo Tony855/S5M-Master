@@ -4,6 +4,23 @@ set -Eeuo pipefail
 CONFIG_FILE="${CONFIG_FILE:-/etc/default/s5m-agent}"
 LEGACY_CONFIG_FILE="${LEGACY_CONFIG_FILE:-/etc/default/s5m-agent-smartdns}"
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+HOST_ISOLATION_RUNTIME="${SCRIPT_DIR}/lib/s5m-agent-host-isolation-runtime.sh"
+if [[ -L "${SCRIPT_DIR}/lib" || -L "${HOST_ISOLATION_RUNTIME}" ]]; then die "Host 隔离辅助库路径不能是符号链接。"; fi
+if [[ ! -f "${HOST_ISOLATION_RUNTIME}" ]]; then
+  command -v curl >/dev/null 2>&1 || die "缺少 curl，无法下载 Host 隔离辅助库。"
+  install -d -m 0755 "${SCRIPT_DIR}/lib"
+  runtime_ref="${S5M_SCRIPT_REF:-main}"
+  [[ "${runtime_ref}" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && "${runtime_ref}" != *..* && "${runtime_ref}" != */ && "${runtime_ref}" != *//* ]] || die "S5M_SCRIPT_REF 不安全。"
+  runtime_tmp="$(mktemp "${SCRIPT_DIR}/lib/.host-runtime.XXXXXX")" || die "无法创建 Host 隔离辅助库临时文件。"
+  runtime_url="https://raw.githubusercontent.com/Tony855/S5M-Master/${runtime_ref}/scripts/lib/s5m-agent-host-isolation-runtime.sh"
+  if ! curl --fail --location --silent --show-error "${runtime_url}" -o "${runtime_tmp}" || ! bash -n "${runtime_tmp}" || ! grep -Fq 's5m_host_isolation_prepare()' "${runtime_tmp}"; then
+    rm -f -- "${runtime_tmp}"; die "Host 隔离辅助库下载或校验失败；未触碰现有容器。"
+  fi
+  chmod 0644 "${runtime_tmp}" && mv -f -- "${runtime_tmp}" "${HOST_ISOLATION_RUNTIME}" || die "无法安装 Host 隔离辅助库。"
+fi
+source "${HOST_ISOLATION_RUNTIME}"
+
 log() { printf '[S5M-Agent] %s\n' "$*"; }
 die() { printf '[S5M-Agent][ERROR] %s\n' "$*" >&2; exit 1; }
 
@@ -266,7 +283,19 @@ REGISTRATION_PENDING=0
 BACKUP_DATA_DIR=""
 deployment_failed() {
   local message="$1"
-  if docker container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
+  HOST_BINDINGS_FILE="/run/s5m-agent-host-isolation/deploy-agent.${BASHPID}.json"
+host_publish_args=()
+for ((host_i=0; host_i<${#args[@]}; host_i++)); do
+  if [[ "${args[$host_i]}" == "-p" ]]; then
+    (( host_i + 1 < ${#args[@]} )) || die "Docker -p 参数缺少端口映射。"
+    host_publish_args+=(--publish "${args[$((host_i + 1))]}")
+    ((host_i+=1))
+  fi
+done
+s5m_host_isolation_bootstrap_assets "$SCRIPT_DIR" || die "Linux Docker Host 隔离组件初始化失败；未停止旧容器。"
+s5m_host_isolation_prepare "$IMAGE" "$CONTAINER_NAME" "$HOST_BINDINGS_FILE" "${host_publish_args[@]}" || die "Linux Docker Host pre-start guard 安装或验证失败；未停止旧容器。"
+
+if docker container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
     docker logs --tail 100 "$CONTAINER_NAME" 2>/dev/null || true
   fi
   log "部署失败即停止：${message}"
@@ -389,6 +418,7 @@ if ! docker "${args[@]}"; then
   deployment_failed "候选容器创建失败；保留候选现场，不恢复旧容器。"
 fi
 
+s5m_host_isolation_reconcile "$CONTAINER_NAME" || deployment_failed "Host 动态规则接管失败；pre-start guard 保留。"
 wait_for_agent_container_startup
 handle_agent_business_readiness
 
