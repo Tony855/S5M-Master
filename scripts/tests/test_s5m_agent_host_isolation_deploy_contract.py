@@ -26,6 +26,9 @@ assert "--write-evidence" in runtime
 assert "current-bindings" in runtime
 assert "S5M_HOST_ISOLATION_PAUSED_UNITS" in runtime
 assert "s5m_host_isolation_restore_monitors" in runtime
+assert runtime.index('S5M_HOST_ISOLATION_PAUSED_UNITS+=("$unit")') < runtime.index('systemctl stop "$unit"')
+assert 'pending+=("$unit")' in runtime
+assert 'S5M_HOST_ISOLATION_PAUSED_UNITS=("${pending[@]}")' in runtime
 assert "s5m_host_isolation_restore_monitors || true' EXIT" in agent
 assert "s5m_host_isolation_restore_monitors || true' RETURN" in interactive
 assert runtime.index("S5M_AGENT_CONTAINER=%s") < runtime.index("if python3 - \"$bindings_file\"")

@@ -8,15 +8,17 @@ S5M_HOST_ISOLATION_PAUSED_UNITS=()
 
 s5m_host_isolation_restore_monitors() {
   local unit failed=0 idx
+  local -a pending=()
   command -v systemctl >/dev/null 2>&1 || return 1
   for ((idx=${#S5M_HOST_ISOLATION_PAUSED_UNITS[@]}-1; idx>=0; idx--)); do
     unit="${S5M_HOST_ISOLATION_PAUSED_UNITS[$idx]}"
     if ! systemctl start "$unit" || ! systemctl is-active --quiet "$unit"; then
       echo "[S5M-Agent][ERROR] 无法恢复部署前处于 active 的 Host 监控单元：$unit" >&2
+      pending+=("$unit")
       failed=1
     fi
   done
-  S5M_HOST_ISOLATION_PAUSED_UNITS=()
+  S5M_HOST_ISOLATION_PAUSED_UNITS=("${pending[@]}")
   return "$failed"
 }
 s5m_host_isolation_bootstrap_assets() {
@@ -61,8 +63,8 @@ s5m_host_isolation_prepare() {
   local unit
   for unit in s5m-agent-host-isolation-reconcile.timer s5m-agent-host-isolation-events.service s5m-agent-host-isolation-reconcile.service; do
     if systemctl is-active --quiet "$unit"; then
-      systemctl stop "$unit" || { echo "[S5M-Agent][ERROR] 无法暂停 Host reconcile 单元：$unit" >&2; return 1; }
       S5M_HOST_ISOLATION_PAUSED_UNITS+=("$unit")
+      systemctl stop "$unit" || { echo "[S5M-Agent][ERROR] 无法暂停 Host reconcile 单元：$unit" >&2; s5m_host_isolation_restore_monitors || true; return 1; }
       if systemctl is-active --quiet "$unit"; then
         echo "[S5M-Agent][ERROR] Host reconcile 单元仍在运行：$unit" >&2
         s5m_host_isolation_restore_monitors || true
