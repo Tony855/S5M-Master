@@ -35,7 +35,12 @@ class HostInstallerTests(unittest.TestCase):
  def test_invalid_existing_policy_fails_without_overwrite(self):
   policy_dir=self.root/"etc/s5m-agent"; policy_dir.mkdir(parents=True)
   policy=policy_dir/"host-isolation.json"; policy.write_text('{"broken":true}\n')
-  with self.assertRaises(installer.InstallError): installer.install(self.src,self.root,runner=self.runner_ok,enable_systemd=False,require_root=False)
+  def reject_invalid_policy(command,**kwargs):
+   if "--validate-policy" in command:
+    return SimpleNamespace(returncode=1,stdout="",stderr="policy keys must be exactly: version, trusted_sources")
+   return self.runner_ok(command,**kwargs)
+  with self.assertRaisesRegex(installer.InstallError,"Host isolation policy validation failed"):
+   installer.install(self.src,self.root,runner=reject_invalid_policy,enable_systemd=False,require_root=False)
   self.assertEqual(policy.read_text(),'{"broken":true}\n')
  def test_systemd_failure_is_reported(self):
   def fail_enable(command,**kwargs):
