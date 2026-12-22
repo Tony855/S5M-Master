@@ -49,6 +49,10 @@ func OpenStore(databaseURL string) (*Store, error) {
 	return s, nil
 }
 
+func (s *Store) migrate() error {
+	return postgresstore.Migrate(s.db.DB)
+}
+
 func (s *Store) initializeSettings() error {
 	buf := make([]byte, 16)
 	if _, err := rand.Read(buf); err != nil {
