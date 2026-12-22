@@ -6,9 +6,9 @@ install -d -m 0755 /var/backups
 BACKUP="$(mktemp -d "/var/backups/s5m-server-install-${STAMP}.XXXXXX")"
 chmod 0700 "$BACKUP"
 if [[ "${DATABASE_EXISTED_BEFORE_INSTALL:-0}" == "1" ]]; then
-  PGPASSWORD="$DB_PASSWORD" pg_dump --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_USER" --dbname="$DATABASE_NAME" --format=custom --no-owner --no-privileges --file="$BACKUP/s5m.dump"
+  PGPASSWORD="$DB_PASSWORD" "$PG_DUMP_BIN" --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_USER" --dbname="$DATABASE_NAME" --format=custom --no-owner --no-privileges --file="$BACKUP/s5m.dump"
   [[ -s "$BACKUP/s5m.dump" ]] || { echo "❌ PostgreSQL 备份未生成，停止安装。" >&2; exit 1; }
-  pg_restore --list "$BACKUP/s5m.dump" >/dev/null || { echo "❌ PostgreSQL 备份归档校验失败，停止安装。" >&2; exit 1; }
+  "$PG_RESTORE_BIN" --list "$BACKUP/s5m.dump" >/dev/null || { echo "❌ PostgreSQL 备份归档校验失败，停止安装。" >&2; exit 1; }
 else
   : > "$BACKUP/database-absent"
 fi
@@ -178,30 +178,30 @@ rollback_install() {
     if [[ -f "$BACKUP/s5m.dump" ]]; then
       ROLLBACK_DATABASE_NAME="${DATABASE_NAME}_rollback_${STAMP//-/}"
       ROLLBACK_OLD_DATABASE_NAME="${DATABASE_NAME}_failed_${STAMP//-/}_$$"
-      if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="CREATE DATABASE \"$ROLLBACK_DATABASE_NAME\" OWNER \"$DATABASE_USER\""; then
+      if ! PGPASSWORD="$DB_ADMIN_PASSWORD" "$PSQL_BIN" --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="CREATE DATABASE \"$ROLLBACK_DATABASE_NAME\" OWNER \"$DATABASE_USER\""; then
         _record_rollback_error "创建 PostgreSQL 回滚隔离数据库"
-      elif ! PGPASSWORD="$DB_PASSWORD" pg_restore --exit-on-error --single-transaction --no-owner --no-privileges --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_USER" --dbname="$ROLLBACK_DATABASE_NAME" "$BACKUP/s5m.dump"; then
+      elif ! PGPASSWORD="$DB_PASSWORD" "$PG_RESTORE_BIN" --exit-on-error --single-transaction --no-owner --no-privileges --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_USER" --dbname="$ROLLBACK_DATABASE_NAME" "$BACKUP/s5m.dump"; then
         _record_rollback_error "将 PostgreSQL 备份恢复到隔离数据库"
-        PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="DROP DATABASE IF EXISTS \"$ROLLBACK_DATABASE_NAME\" WITH (FORCE)" || _record_rollback_error "清理失败的 PostgreSQL 回滚隔离数据库"
-      elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$DATABASE_NAME\" WITH ALLOW_CONNECTIONS false"; then
+        PGPASSWORD="$DB_ADMIN_PASSWORD" "$PSQL_BIN" --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="DROP DATABASE IF EXISTS \"$ROLLBACK_DATABASE_NAME\" WITH (FORCE)" || _record_rollback_error "清理失败的 PostgreSQL 回滚隔离数据库"
+      elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" "$PSQL_BIN" --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$DATABASE_NAME\" WITH ALLOW_CONNECTIONS false"; then
         _record_rollback_error "禁止新连接以准备 PostgreSQL 数据库恢复切换"
-      elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DATABASE_NAME' AND pid <> pg_backend_pid()"; then
-        PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$DATABASE_NAME\" WITH ALLOW_CONNECTIONS true" || _record_rollback_error "恢复 PostgreSQL 原数据库连接状态"
+      elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" "$PSQL_BIN" --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DATABASE_NAME' AND pid <> pg_backend_pid()"; then
+        PGPASSWORD="$DB_ADMIN_PASSWORD" "$PSQL_BIN" --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$DATABASE_NAME\" WITH ALLOW_CONNECTIONS true" || _record_rollback_error "恢复 PostgreSQL 原数据库连接状态"
         _record_rollback_error "终止 PostgreSQL 原数据库活动连接"
-      elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$DATABASE_NAME\" RENAME TO \"$ROLLBACK_OLD_DATABASE_NAME\""; then
-        PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$DATABASE_NAME\" WITH ALLOW_CONNECTIONS true" || _record_rollback_error "恢复 PostgreSQL 原数据库连接状态"
+      elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" "$PSQL_BIN" --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$DATABASE_NAME\" RENAME TO \"$ROLLBACK_OLD_DATABASE_NAME\""; then
+        PGPASSWORD="$DB_ADMIN_PASSWORD" "$PSQL_BIN" --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$DATABASE_NAME\" WITH ALLOW_CONNECTIONS true" || _record_rollback_error "恢复 PostgreSQL 原数据库连接状态"
         _record_rollback_error "将安装失败后的 PostgreSQL 数据库移入隔离名称"
-      elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$ROLLBACK_DATABASE_NAME\" RENAME TO \"$DATABASE_NAME\""; then
+      elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" "$PSQL_BIN" --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$ROLLBACK_DATABASE_NAME\" RENAME TO \"$DATABASE_NAME\""; then
         echo "⚠️ 预安装快照切换失败，重试后仍失败时将恢复原数据库名称并保留隔离快照。" >&2
-        if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$ROLLBACK_DATABASE_NAME\" RENAME TO \"$DATABASE_NAME\""; then
-          if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$ROLLBACK_OLD_DATABASE_NAME\" RENAME TO \"$DATABASE_NAME\""; then
+        if ! PGPASSWORD="$DB_ADMIN_PASSWORD" "$PSQL_BIN" --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$ROLLBACK_DATABASE_NAME\" RENAME TO \"$DATABASE_NAME\""; then
+          if ! PGPASSWORD="$DB_ADMIN_PASSWORD" "$PSQL_BIN" --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$ROLLBACK_OLD_DATABASE_NAME\" RENAME TO \"$DATABASE_NAME\""; then
             _record_rollback_error "预安装快照切换失败且原数据库名称补偿恢复失败；保留隔离数据库与 dump 供人工恢复"
           else
-            PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$DATABASE_NAME\" WITH ALLOW_CONNECTIONS true" || _record_rollback_error "恢复 PostgreSQL 原数据库连接状态"
+            PGPASSWORD="$DB_ADMIN_PASSWORD" "$PSQL_BIN" --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$DATABASE_NAME\" WITH ALLOW_CONNECTIONS true" || _record_rollback_error "恢复 PostgreSQL 原数据库连接状态"
             _record_rollback_error "预安装快照改名失败；已恢复原数据库名称，隔离快照与 dump 保留"
           fi
         fi
-      elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="DROP DATABASE \"$ROLLBACK_OLD_DATABASE_NAME\" WITH (FORCE)"; then
+      elif ! PGPASSWORD="$DB_ADMIN_PASSWORD" "$PSQL_BIN" --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="DROP DATABASE \"$ROLLBACK_OLD_DATABASE_NAME\" WITH (FORCE)"; then
         _record_rollback_error "清理替换后隔离保存的安装失败数据库"
       fi
     fi
@@ -219,24 +219,24 @@ rollback_install() {
   fi
     # If this was a first install, remove only the PostgreSQL database created by this attempt.
   if (( SERVER_STOPPED )) && [[ -f "$BACKUP/database-absent" ]]; then
-    if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql --host=127.0.0.1 --port="$PG_PORT" --username="$DATABASE_ADMIN_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --command="DROP DATABASE IF EXISTS \"$DATABASE_NAME\" WITH (FORCE)"; then
+    if ! runuser -u postgres -- "$PSQL_BIN" --port="$PG_PORT" --dbname=postgres --set=ON_ERROR_STOP=1 --command="DROP DATABASE IF EXISTS \"$DATABASE_NAME\" WITH (FORCE)"; then
       _record_rollback_error "清理本次新建的 PostgreSQL 数据库"
     fi
   fi
   if (( SERVER_STOPPED )) && [[ -f "$BACKUP/app-role-membership-granted" && ! -f "$BACKUP/maintenance-role-created" ]]; then
-    if ! runuser -u postgres -- psql -p "$PG_PORT" -v ON_ERROR_STOP=1 --command="REVOKE \"$DATABASE_USER\" FROM \"$DATABASE_ADMIN_USER\""; then
+    if ! runuser -u postgres -- "$PSQL_BIN" -p "$PG_PORT" -v ON_ERROR_STOP=1 --command="REVOKE \"$DATABASE_USER\" FROM \"$DATABASE_ADMIN_USER\""; then
       _record_rollback_error "撤销本次安装新增的 PostgreSQL 角色成员授权"
     fi
   fi
   # Drop only roles created by this installation attempt, and only after its
   # newly-created database has been removed. Pre-existing roles are never dropped.
   if (( SERVER_STOPPED )) && [[ -f "$BACKUP/maintenance-role-created" ]]; then
-    if ! runuser -u postgres -- psql -p "$PG_PORT" -v ON_ERROR_STOP=1 --command="DROP ROLE IF EXISTS \"$DATABASE_ADMIN_USER\""; then
+    if ! runuser -u postgres -- "$PSQL_BIN" -p "$PG_PORT" -v ON_ERROR_STOP=1 --command="DROP ROLE IF EXISTS \"$DATABASE_ADMIN_USER\""; then
       _record_rollback_error "清理本次新建的 PostgreSQL maintenance 角色"
     fi
   fi
   if (( SERVER_STOPPED )) && [[ -f "$BACKUP/app-role-created" ]]; then
-    if ! runuser -u postgres -- psql -p "$PG_PORT" -v ON_ERROR_STOP=1 --command="DROP ROLE IF EXISTS \"$DATABASE_USER\""; then
+    if ! runuser -u postgres -- "$PSQL_BIN" -p "$PG_PORT" -v ON_ERROR_STOP=1 --command="DROP ROLE IF EXISTS \"$DATABASE_USER\""; then
       _record_rollback_error "清理本次新建的 PostgreSQL app 角色"
     fi
   fi
@@ -379,28 +379,28 @@ trap 'on_install_signal HUP 129' HUP
 # Create PostgreSQL resources only after the database snapshot and rollback
 # handlers are armed. Existing roles/passwords/database ownership are untouched.
 if [[ "$APP_ROLE_EXISTED_BEFORE_INSTALL" != "1" ]]; then
-  runuser -u postgres -- psql -p "$PG_PORT" --set=ON_ERROR_STOP=1 \
+  runuser -u postgres -- "$PSQL_BIN" -p "$PG_PORT" --set=ON_ERROR_STOP=1 \
     --set=app_user="$DATABASE_USER" --set=app_password="$DB_PASSWORD" <<'PGSQL'
 SELECT format('CREATE ROLE %I LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'app_user', :'app_password') \gexec
 PGSQL
   : > "$BACKUP/app-role-created"
 fi
 if [[ "$ADMIN_ROLE_EXISTED_BEFORE_INSTALL" != "1" ]]; then
-  runuser -u postgres -- psql -p "$PG_PORT" --set=ON_ERROR_STOP=1 \
+  runuser -u postgres -- "$PSQL_BIN" -p "$PG_PORT" --set=ON_ERROR_STOP=1 \
     --set=maintenance_user="$DATABASE_ADMIN_USER" --set=maintenance_password="$DB_ADMIN_PASSWORD" <<'PGSQL'
 SELECT format('CREATE ROLE %I LOGIN INHERIT NOSUPERUSER CREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'maintenance_user', :'maintenance_password') \gexec
 PGSQL
   : > "$BACKUP/maintenance-role-created"
 fi
 if [[ "$ADMIN_HAS_APP_MEMBERSHIP" != "1" ]]; then
-  runuser -u postgres -- psql -p "$PG_PORT" --set=ON_ERROR_STOP=1 \
+  runuser -u postgres -- "$PSQL_BIN" -p "$PG_PORT" --set=ON_ERROR_STOP=1 \
     --set=app_user="$DATABASE_USER" --set=maintenance_user="$DATABASE_ADMIN_USER" <<'PGSQL'
 SELECT format('GRANT %I TO %I', :'app_user', :'maintenance_user') \gexec
 PGSQL
   : > "$BACKUP/app-role-membership-granted"
 fi
 if [[ "$DATABASE_EXISTED_BEFORE_INSTALL" != "1" ]]; then
-  runuser -u postgres -- psql -p "$PG_PORT" --set=ON_ERROR_STOP=1 \
+  runuser -u postgres -- "$PSQL_BIN" -p "$PG_PORT" --set=ON_ERROR_STOP=1 \
     --set=app_user="$DATABASE_USER" --set=app_database="$DATABASE_NAME" <<'PGSQL'
 SELECT format('CREATE DATABASE %I OWNER %I', :'app_database', :'app_user') \gexec
 PGSQL
@@ -412,7 +412,7 @@ if ! PGPASSWORD="$DB_PASSWORD" psql -X -h 127.0.0.1 -p "$PG_PORT" -U "$DATABASE_
   echo "❌ s5m_master_app 凭据验证失败；未修改已有角色密码。" >&2
   exit 1
 fi
-if ! PGPASSWORD="$DB_ADMIN_PASSWORD" psql -X -h 127.0.0.1 -p "$PG_PORT" -U "$DATABASE_ADMIN_USER" -d postgres -v ON_ERROR_STOP=1 -tAc 'SELECT 1' >/dev/null; then
+if ! PGPASSWORD="$DB_ADMIN_PASSWORD" "$PSQL_BIN" -X -h 127.0.0.1 -p "$PG_PORT" -U "$DATABASE_ADMIN_USER" -d postgres -v ON_ERROR_STOP=1 -tAc 'SELECT 1' >/dev/null; then
   echo "❌ s5m_master_maintenance 凭据验证失败；未修改已有角色密码。" >&2
   exit 1
 fi
