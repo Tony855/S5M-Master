@@ -48,6 +48,14 @@ func OpenStore(databaseURL string) (*Store, error) {
 	return s, nil
 }
 
+const databaseProductIdentity = postgresstore.DatabaseProductIdentity
+
+func (s *Store) validateProductIdentity() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return postgresstore.ValidateProductIdentity(ctx, s.db.DB)
+}
+
 func (s *Store) migrate() error {
 	return postgresstore.Migrate(s.db.DB)
 }
