@@ -1509,15 +1509,14 @@ func (a *App) agentMachineFromRequest(r *http.Request) (string, error) {
 	if !codeOK || code == "" || !roleOK || role != "agent" || !versionOK || version == "" {
 		return "", fmt.Errorf("Agent 身份无效")
 	}
-	settings, err := a.store.GetSettings()
+	machineToken, legacyToken, err := a.store.AgentMachineCredential(code)
 	if err != nil {
 		return "", fmt.Errorf("读取 Agent 授权失败: %w", err)
 	}
-	machineToken := settings["agent_machine_"+code]
 	// A whitespace-only per-Agent token is not an active credential. Keep the
 	// exact token bytes for version verification; only use TrimSpace to reject
 	// blank values so valid credentials are never silently rewritten.
-	if strings.TrimSpace(machineToken) == "" || machineToken == settings["agent_token"] ||
+	if strings.TrimSpace(machineToken) == "" || machineToken == legacyToken ||
 		version != fmt.Sprintf("%x", sha256.Sum256([]byte(machineToken))) {
 		return "", fmt.Errorf("Agent 未授权或授权已失效")
 	}

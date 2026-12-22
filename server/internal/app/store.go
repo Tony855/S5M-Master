@@ -290,6 +290,25 @@ func (s *Store) GetSetting(key string) (string, error) {
 	return value, err
 }
 
+// AgentMachineCredential reads only the two settings needed to validate one
+// Agent JWT. It deliberately avoids loading the complete settings table on
+// every heartbeat and WebSocket reconnect.
+func (s *Store) AgentMachineCredential(machineCode string) (machineToken, legacyToken string, err error) {
+	code := strings.TrimSpace(machineCode)
+	if code == "" || len(code) > 64 {
+		return "", "", fmt.Errorf("Agent machine_code 无效")
+	}
+	err = s.db.QueryRow(`
+		SELECT
+			COALESCE((SELECT value FROM settings WHERE key = ?), ''),
+			COALESCE((SELECT value FROM settings WHERE key = 'agent_token'), '')
+	`, "agent_machine_"+code).Scan(&machineToken, &legacyToken)
+	if err != nil {
+		return "", "", fmt.Errorf("读取 Agent 专属凭据失败: %w", err)
+	}
+	return machineToken, legacyToken, nil
+}
+
 func (s *Store) GetSettings() (map[string]string, error) {
 	rows, err := s.db.Query(`SELECT key, value FROM settings`)
 	if err != nil {
