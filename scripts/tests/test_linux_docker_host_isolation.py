@@ -257,9 +257,9 @@ class PolicyTests(unittest.TestCase):
     def test_binding_coverage_requires_each_published_port_rule(self):
         mapping = {"host_ip": "192.0.2.10", "host_port": 8443, "container_port": 443,
                    "protocol": "tcp", "container_addresses": ["172.18.0.4", "2001:db8::4"]}
-        output = "\\n".join([
-            'tcp dport 8443 ip saddr @trusted4 accept comment "s5m-host-input-allow"',
-            'tcp dport 8443 drop comment "s5m-host-input-deny"',
+        output = "\n".join([
+            'ip daddr 192.0.2.10 tcp dport 8443 ip saddr @trusted4 accept comment "s5m-host-input-allow"',
+            'ip daddr 192.0.2.10 tcp dport 8443 drop comment "s5m-host-input-deny"',
             'ct status dnat ip daddr 172.18.0.4 tcp dport 443 accept comment "s5m-host-forward-allow"',
             'ct status dnat ip daddr 172.18.0.4 tcp dport 443 drop comment "s5m-host-forward-deny"',
             'ct status dnat ip6 daddr 2001:db8::4 tcp dport 443 accept comment "s5m-host-forward-allow"',
@@ -281,8 +281,8 @@ class PolicyTests(unittest.TestCase):
             'ip daddr 172.18.0.4 tcp dport 80 drop comment "s5m-host-forward-deny"',
             'ip6 daddr 2001:db8::4 tcp dport 80 drop comment "s5m-host-forward-deny"',
         ]
-        self.assertTrue(host.binding_rule_coverage(mapping, "\\n".join(lines))["verified"])
-        self.assertFalse(host.binding_rule_coverage(mapping, "\\n".join(lines[:1] + lines[2:]))["verified"])
+        self.assertTrue(host.binding_rule_coverage(mapping, "\n".join(lines))["verified"])
+        self.assertFalse(host.binding_rule_coverage(mapping, "\n".join(lines[:1] + lines[2:]))["verified"])
 
     def test_reconcile_state_is_timestamped_and_stale_state_fails(self):
         from datetime import datetime, timezone, timedelta

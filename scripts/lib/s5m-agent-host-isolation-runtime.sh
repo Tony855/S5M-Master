@@ -57,7 +57,7 @@ s5m_host_isolation_prepare() {
   }
   local env_tmp
   env_tmp="$(mktemp /etc/s5m-agent/.host-isolation-env.XXXXXX)" || return 1
-  if ! printf 'S5M_AGENT_CONTAINER=%s\\n' "$container" > "$env_tmp" ||
+  if ! printf 'S5M_AGENT_CONTAINER=%s\n' "$container" > "$env_tmp" ||
      ! chmod 0600 "$env_tmp" ||
      ! mv -f -- "$env_tmp" /etc/s5m-agent/host-isolation.env; then
     rm -f -- "$env_tmp"
