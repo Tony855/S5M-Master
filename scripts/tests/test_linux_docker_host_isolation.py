@@ -158,6 +158,18 @@ class PolicyTests(unittest.TestCase):
                 host.apply_nftables("add table inet s5m_agent_host\\n", runner=fake_runner)
         self.assertFalse(any(c[:2] == ["nft", "-f"] for c in calls))
 
+    def test_event_watcher_filters_exact_agent_container_lifecycle_events(self):
+        watcher_path = Path(__file__).parents[1] / "lib" / "s5m-agent-host-isolation-events.py"
+        watcher_spec = importlib.util.spec_from_file_location("host_events", watcher_path)
+        watcher = importlib.util.module_from_spec(watcher_spec)
+        watcher_spec.loader.exec_module(watcher)
+        event = {"Type": "container", "Action": "start", "Actor": {"Attributes": {"name": "s5m-agent"}}}
+        self.assertTrue(watcher.is_agent_event(event, "s5m-agent"))
+        self.assertFalse(watcher.is_agent_event(event, "other-agent"))
+        self.assertFalse(watcher.is_agent_event({"Type": "network", "Action": "connect", "Actor": {"Attributes": {"name": "s5m-agent"}}}, "s5m-agent"))
+        self.assertFalse(watcher.is_agent_event({"Type": "container", "Action": "oom", "Actor": {"Attributes": {"name": "s5m-agent"}}}, "s5m-agent"))
+        self.assertTrue(watcher.is_agent_event({"Type": "container", "Action": "die", "Actor": {"Attributes": {"name": "/s5m-agent"}}}, "s5m-agent"))
+
 
 if __name__ == "__main__":
     unittest.main()

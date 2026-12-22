@@ -111,3 +111,10 @@ Integration acceptance must run on a Linux Docker host with IPv4 and IPv6 enable
 3. Run the Linux Docker integration acceptance separately before declaring Host isolation complete.
 4. Until those gates pass, docs and receipts must state that Linux Docker Host isolation is not implemented.
 5. Do not deploy, publish images, or perform production firewall changes without separate explicit approval.
+
+
+## Lifecycle reconciliation
+
+The Linux deployment package will install a Docker event watcher and periodic systemd reconciliation. The watcher reconciles at startup and after Agent container create/start/restart/die/destroy/connect/disconnect events, then reconnects with bounded backoff when the Docker event stream ends. A 30-second systemd timer recovers missed events.
+
+Failed inspect, policy validation, nftables candidate check, apply, or post-apply verification means Host-isolation health is failed. The controller intentionally leaves the last-known S5M-owned rules in place when a container stops or disappears; it must not remove protection during teardown. A later successful reconcile atomically replaces the table. These units are not installed or enabled by this change; deployment integration and Linux host acceptance remain separate gates.
