@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+		"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -545,45 +546,7 @@ type agentWSConnection struct {
 	conn *websocket.Conn
 }
 
-type agentWSMessage struct {
-	Type                    string         `json:"type"`
-	ID                      string         `json:"id,omitempty"`
-	Status                  map[string]any `json:"status,omitempty"`
-	ConfigHash              string         `json:"config_sha256,omitempty"`
-	FailedApplyReceiptPending bool          `json:"failed_apply_receipt_pending,omitempty"`
-	FailedApplyGeneration   uint64          `json:"failed_apply_generation,omitempty"`
-	FailedApplyRequestID    string          `json:"failed_apply_request_id,omitempty"`
-	FailedApplyPolicySHA256 string          `json:"failed_apply_policy_sha256,omitempty"`
-	FailedApplyAppliedSHA256 string         `json:"failed_apply_applied_sha256,omitempty"`
-	FailedApplyRollbackState string         `json:"failed_apply_rollback_state,omitempty"`
-	FailedApplyMessage      string          `json:"failed_apply_message,omitempty"`
-	ConfigGeneration        uint64         `json:"config_generation,omitempty"`
-	ApplyState              string         `json:"apply_state,omitempty"`
-	AppliedSHA256           string         `json:"applied_sha256,omitempty"`
-	RollbackState           string         `json:"rollback_state,omitempty"`
-	CommandStatus           string         `json:"command_status,omitempty"`
-	Message                 string         `json:"message,omitempty"`
-	Config                  string         `json:"config,omitempty"`
-	ProtocolVersion         int            `json:"protocol_version,omitempty"`
-	LeaseToken              string         `json:"lease_token,omitempty"`
-	RevocationEventID       string         `json:"revocation_event_id,omitempty"`
-	RevocationAgentID       string         `json:"revocation_agent_id,omitempty"`
-	ClearAgentID            string         `json:"agent_id,omitempty"`
-	RevocationEpoch         int64          `json:"revoke_epoch,omitempty"`
-	AuthorizationRevision   int64          `json:"authorization_revision,omitempty"`
-	IsolationSHA256         string         `json:"isolation_sha256,omitempty"`
-	IsolationEvidence       json.RawMessage `json:"isolation_evidence,omitempty"`
-	Isolated                bool           `json:"isolated,omitempty"`
-	ClearAuthorizationID    string         `json:"clear_authorization_id,omitempty"`
-	SupersedesEventID       string         `json:"supersedes_event_id,omitempty"`
-	SupersedesRevokeEpoch   int64          `json:"supersedes_revoke_epoch,omitempty"`
-	SupersedesAuthorizationRevision int64  `json:"supersedes_authorization_revision,omitempty"`
-	CurrentAuthorizationRevision int64     `json:"current_authorization_revision,omitempty"`
-	GrantSetSHA256          string         `json:"grant_set_sha256,omitempty"`
-	ApplyTransactionID      string         `json:"apply_transaction_id,omitempty"`
-	ApplyRequestID          string         `json:"apply_request_id,omitempty"`
-	ApplyGeneration         uint64         `json:"apply_generation,omitempty"`
-}
+type agentWSMessage = agent.WebSocketMessage
 
 // rejectDuplicateAgentJSONMembers rejects ambiguous object members before
  // encoding/json can collapse duplicates or case-fold struct field names.
@@ -605,11 +568,124 @@ func decodeAgentWSMessage(data []byte) (agentWSMessage, error) {
 // node status. JSON numbers decode as float64, so integer counters are bounded
 // to the exact-integer range supported by float64.
 func validateAgentWSStatus(status map[string]any) error {
-	return agent.ValidateHeartbeatStatus(status)
+	required := []string{
+		"mihomo_version", "mihomo_healthy", "upload_total",
+		"download_total", "upload_speed", "download_speed",
+		"connections", "config_sha256", "last_error",
+	}
+	for _, key := range required {
+		if _, ok := status[key]; !ok {
+			return fmt.Errorf("心跳缺少必需字段: %s", key)
+		}
+	}
+
+	version, ok := status["mihomo_version"].(string)
+	if !ok || len(version) > agentWSMaxVersionBytes {
+		return fmt.Errorf("mihomo_version 必须是长度不超过 %d 字节的字符串", agentWSMaxVersionBytes)
+	}
+	if healthy, ok := status["mihomo_healthy"].(bool); !ok {
+		return fmt.Errorf("mihomo_healthy 必须是布尔值")
+	} else if healthy && strings.TrimSpace(version) == "" {
+		return fmt.Errorf("mihomo_healthy 为 true 时 mihomo_version 不能为空")
+	}
+
+	for _, key := range []string{"upload_total", "download_total", "upload_speed", "download_speed"} {
+		value, ok := status[key].(float64)
+		if !ok || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > 9.0e15 {
+			return fmt.Errorf("%s 必须是有限的非负数且不超过 9e15", key)
+		}
+		if strings.HasSuffix(key, "_total") && math.Trunc(value) != value {
+			return fmt.Errorf("%s 必须是整数", key)
+		}
+	}
+	connections, ok := status["connections"].(float64)
+	if !ok || math.IsNaN(connections) || math.IsInf(connections, 0) ||
+		connections < 0 || connections > 9.0e15 || math.Trunc(connections) != connections {
+		return fmt.Errorf("connections 必须是有限的非负整数且不超过 9e15")
+	}
+
+	configHash, ok := status["config_sha256"].(string)
+	if !ok {
+		return fmt.Errorf("config_sha256 必须是字符串")
+	}
+	if configHash != "" {
+		decoded, err := hex.DecodeString(configHash)
+		if err != nil || len(decoded) != 32 {
+			return fmt.Errorf("config_sha256 必须为空或 64 位十六进制 SHA-256")
+		}
+	}
+	lastError, ok := status["last_error"].(string)
+	if !ok || len(lastError) > agentWSMaxErrorBytes {
+		return fmt.Errorf("last_error 必须是长度不超过 %d 字节的字符串", agentWSMaxErrorBytes)
+	}
+	if value, exists := status["agent_lifecycle_state_known"]; exists {
+		if _, ok := value.(bool); !ok { return fmt.Errorf("agent_lifecycle_state_known 必须是布尔值") }
+	}
+	if value, exists := status["agent_lifecycle_mode"]; exists {
+		mode, ok := value.(string)
+		switch mode {
+		case "bootstrap_direct", "managed_pending", "managed", "managed_recovery", "locked", "unknown":
+			if !ok { return fmt.Errorf("agent_lifecycle_mode 必须是字符串") }
+		default:
+			return fmt.Errorf("agent_lifecycle_mode 无效")
+		}
+	}
+	for _, key := range []string{
+		"agent_lifecycle_generation", "agent_lifecycle_applied_generation",
+		"agent_lifecycle_acknowledged_generation", "agent_lifecycle_activated_generation",
+		"agent_revocation_active_epoch", "agent_revocation_clear_watermark_epoch",
+	} {
+		if value, exists := status[key]; exists {
+			number, ok := value.(float64)
+			if !ok || math.IsNaN(number) || math.IsInf(number, 0) ||
+				number < 0 || number > 9.0e15 || math.Trunc(number) != number {
+				return fmt.Errorf("%s 必须是有限的非负整数", key)
+			}
+		}
+	}
+	for _, key := range []string{
+		"agent_failed_apply_receipt_pending", "agent_revocation_fence_known", "agent_revocation_fence_active",
+	} {
+		if value, exists := status[key]; exists {
+			if _, ok := value.(bool); !ok { return fmt.Errorf("%s 必须是布尔值", key) }
+		}
+	}
+	return nil
 }
 
+
+// validateAgentWSTelemetry validates high-frequency runtime metrics separately
+// from the slower, richer Agent heartbeat payload.
 func validateAgentWSTelemetry(status map[string]any) error {
-	return agent.ValidateTelemetry(status)
+	if status == nil { return fmt.Errorf("telemetry 缺少 status") }
+	for _, key := range []string{"upload_speed", "download_speed", "upload_total", "download_total", "connections"} {
+		value, ok := status[key].(float64)
+		if !ok || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > 9.0e15 {
+			return fmt.Errorf("telemetry %s 必须是有限的非负数", key)
+		}
+		if (key == "upload_total" || key == "download_total" || key == "connections") && math.Trunc(value) != value {
+			return fmt.Errorf("telemetry %s 必须是整数", key)
+		}
+	}
+	for _, key := range []string{"traffic_error", "connections_error"} {
+		value, ok := status[key].(string)
+		if !ok || len(value) > 512 {
+			return fmt.Errorf("telemetry %s 必须是长度不超过 512 字节的字符串", key)
+		}
+	}
+	if value, exists := status["telemetry_stale"]; exists {
+		if _, ok := value.(bool); !ok {
+			return fmt.Errorf("telemetry telemetry_stale 必须是布尔值")
+		}
+	}
+	if value, exists := status["telemetry_sampled_at_ms"]; exists {
+		timestamp, ok := value.(float64)
+		if !ok || math.IsNaN(timestamp) || math.IsInf(timestamp, 0) ||
+			timestamp < 0 || timestamp > 9.0e15 || math.Trunc(timestamp) != timestamp {
+			return fmt.Errorf("telemetry telemetry_sampled_at_ms 必须是有限的非负整数")
+		}
+	}
+	return nil
 }
 
 func newAgentCommandID() (string, error) {
