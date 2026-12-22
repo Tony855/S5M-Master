@@ -8,8 +8,8 @@ def before(source,first,second,label):
  assert first in source,f"{label}: missing {first}"
  assert second in source,f"{label}: missing {second}"
  assert source.index(first)<source.index(second),f"{label}: wrong order"
-for source,label in ((agent,"deploy-agent"),(interactive,"deploy-s5m-agent")):
- before(source,"s5m_host_isolation_prepare ","docker stop",label)
+for source,label,stop_call in ((agent,"deploy-agent",\'stop_existing_container_checked "$CONTAINER_NAME"\'),(interactive,"deploy-s5m-agent",\'stop_container_checked "${CONTAINER_NAME}"\')):
+ before(source,"s5m_host_isolation_prepare ",stop_call,label)
  before(source,"s5m_host_isolation_reconcile ","verify_container" if label=="deploy-s5m-agent" else "wait_for_agent_container_startup",label)
  assert "pre-start guard 安装或验证失败" in source
  assert "Host 动态规则接管失败" in source
