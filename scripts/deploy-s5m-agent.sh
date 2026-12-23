@@ -127,11 +127,10 @@ TZ_VAL="Asia/Shanghai"
 RESTART_POLICY="unless-stopped"
 
 # 端口映射（数组内成对出现：参数 值 参数 值 ...）
-# Secure default: keep the Agent web UI local-only until an operator explicitly
-# configures a trusted interface and enforces a trusted-source firewall policy.
+# Agent Web registration/API is published on all IPv4 host interfaces.
 # Mihomo remains loopback-only and is never exposed by this mapping.
 PORT_MAP=(
-  "-p" "127.0.0.1:80:80/tcp"
+  "-p" "0.0.0.0:80:80/tcp"
   "-p" "127.0.0.1:7890:7890/tcp"
   "-p" "127.0.0.1:7890:7890/udp"
 )
@@ -181,8 +180,18 @@ if [[ -e "${CONFIG_FILE}" || -L "${CONFIG_FILE}" ]]; then
   source "${CONFIG_FILE}"
 fi
 
-# Preserve existing saved port bindings exactly. In particular, never widen a
-# loopback-only Web mapping to all host interfaces during an upgrade.
+# Migrate the former default Web publication to all IPv4 host interfaces.
+# Preserve every other saved port mapping, especially Mihomo's loopback-only API.
+WEB_BIND_MIGRATED="false"
+for ((port_i=0; port_i<${#PORT_MAP[@]}; port_i++)); do
+  if [[ "${PORT_MAP[$port_i]}" == "-p" ]]; then
+    if [[ "${PORT_MAP[$((port_i + 1))]:-}" == "127.0.0.1:80:80/tcp" ]]; then
+      PORT_MAP[$((port_i + 1))]="0.0.0.0:80:80/tcp"
+      WEB_BIND_MIGRATED="true"
+    fi
+    port_i=$((port_i + 1))
+  fi
+done
 
 # Migrate historical Agent image package names to the single canonical package.
 LEGACY_IMAGE_MIGRATED="false"
@@ -463,9 +472,9 @@ save_config() {
   log "配置已安全保存到 ${CONFIG_FILE}"
 }
 
-# Persist a legacy image-name migration immediately so the retired alias is
-# not reintroduced on the next menu invocation.
-if [[ "${LEGACY_IMAGE_MIGRATED}" == "true" ]]; then
+# Persist image-name and Web-bind migrations atomically so the next menu run
+# retains the same public Web binding without changing other port settings.
+if [[ "${LEGACY_IMAGE_MIGRATED}" == "true" || "${WEB_BIND_MIGRATED}" == "true" ]]; then
   save_config
 fi
 
