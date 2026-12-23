@@ -20,7 +20,7 @@ if [[ "${SCRIPT_REF}" == "main" ]]; then
   main_metadata="$(curl --fail --location --silent --show-error https://api.github.com/repos/Tony855/S5M-Master/commits/main)" || {
     printf '[S5M-Agent][ERROR] 无法获取 S5M-Master/main 当前提交。\\n' >&2; exit 1;
   }
-  SCRIPT_REF="$(printf '%s' "${main_metadata}" | python3 -c 'import json,re,sys; d=json.load(sys.stdin); s=d.get("sha",""); sys.exit(0) if re.fullmatch(r"[0-9a-f]{40}",s) else sys.exit(1); print(s)' 2>/dev/null)" || {
+  SCRIPT_REF="$(printf '%s' "${main_metadata}" | python3 -c 'import json,re,sys; d=json.load(sys.stdin); s=d.get("sha",""); print(s); sys.exit(0 if re.fullmatch(r"[0-9a-f]{40}",s) else 1)' 2>/dev/null)" || {
     printf '[S5M-Agent][ERROR] GitHub main 提交元数据无效。\\n' >&2; exit 1;
   }
   printf '[S5M-Agent] 已解析 main 最新源码提交：%s\\n' "${SCRIPT_REF}" >&2
