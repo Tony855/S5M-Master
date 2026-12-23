@@ -158,3 +158,160 @@ html,body{background:var(--bg);color:var(--text)}.layout{background:var(--bg)}
  .backup-actions .el-button{flex:1}
 }
 @media(prefers-reduced-motion:reduce){.group-tab,.instance-row{transition:none!important}}
+
+
+/* Final theme coverage pass: make legacy page components consume semantic theme tokens. */
+[data-s5m-theme] {
+  --el-bg-color:var(--theme-surface);
+  --el-bg-color-page:var(--theme-bg);
+  --el-bg-color-overlay:var(--theme-surface);
+  --el-text-color-primary:var(--theme-text);
+  --el-text-color-regular:var(--theme-text);
+  --el-text-color-secondary:var(--theme-sub);
+  --el-border-color:var(--theme-border);
+  --el-border-color-light:var(--theme-border);
+  --el-fill-color-blank:var(--theme-surface);
+  --el-fill-color-light:var(--theme-muted);
+  --el-color-primary:var(--theme-brand);
+}
+[data-s5m-theme] .aside .el-menu,
+[data-s5m-theme] .el-menu,
+[data-s5m-theme] .el-dropdown-menu,
+[data-s5m-theme] .el-popper,
+[data-s5m-theme] .el-select-dropdown,
+[data-s5m-theme] .el-picker-panel,
+[data-s5m-theme] .el-date-picker,
+[data-s5m-theme] .el-popover {
+  background:var(--theme-surface);
+  color:var(--theme-text);
+  border-color:var(--theme-border);
+}
+[data-s5m-theme] .el-menu-item,
+[data-s5m-theme] .el-dropdown-menu__item,
+[data-s5m-theme] .el-select-dropdown__item,
+[data-s5m-theme] .el-form-item__label,
+[data-s5m-theme] .el-radio,
+[data-s5m-theme] .el-checkbox,
+[data-s5m-theme] .el-switch__label {
+  color:var(--theme-text);
+}
+[data-s5m-theme] .el-menu-item:hover,
+[data-s5m-theme] .el-dropdown-menu__item:not(.is-disabled):hover,
+[data-s5m-theme] .el-select-dropdown__item.hover {
+  background:var(--theme-muted);
+  color:var(--theme-brand);
+}
+[data-s5m-theme] .el-dialog__header,
+[data-s5m-theme] .el-dialog__body,
+[data-s5m-theme] .el-dialog__footer,
+[data-s5m-theme] .el-drawer,
+[data-s5m-theme] .el-drawer__header,
+[data-s5m-theme] .el-drawer__body {
+  background:var(--theme-surface);
+  color:var(--theme-text);
+  border-color:var(--theme-border);
+}
+[data-s5m-theme] .el-table,
+[data-s5m-theme] .el-table tr,
+[data-s5m-theme] .el-table td.el-table__cell {
+  background:var(--theme-surface);
+  color:var(--theme-text);
+}
+[data-s5m-theme] .el-table--border .el-table__cell,
+[data-s5m-theme] .el-table__border-left-patch {
+  border-color:var(--theme-border);
+}
+[data-s5m-theme] .el-input__count,
+[data-s5m-theme] .el-input__count-inner,
+[data-s5m-theme] .el-form-item__error,
+[data-s5m-theme] .el-empty__description,
+[data-s5m-theme] .el-pagination,
+[data-s5m-theme] .el-breadcrumb__inner,
+[data-s5m-theme] .el-tabs__item {
+  color:var(--theme-sub);
+}
+[data-s5m-theme] .el-tabs__item.is-active,
+[data-s5m-theme] .el-tabs__item:hover,
+[data-s5m-theme] .el-breadcrumb__inner a:hover {
+  color:var(--theme-brand);
+}
+[data-s5m-theme] .stat-card,
+[data-s5m-theme] .card-panel,
+[data-s5m-theme] .agent-item,
+[data-s5m-theme] .instance-row,
+[data-s5m-theme] .proxy-mobile-card,
+[data-s5m-theme] .proxy-table-region,
+[data-s5m-theme] .config-node-selector,
+[data-s5m-theme] .node-config-section,
+[data-s5m-theme] .backup-actions,
+[data-s5m-theme] .proxy-bulk-controls,
+[data-s5m-theme] .instance-mihomo-status {
+  background:var(--theme-surface);
+  color:var(--theme-text);
+  border-color:var(--theme-border);
+}
+[data-s5m-theme] .proxy-bulk-controls,
+[data-s5m-theme] .config-node-selector,
+[data-s5m-theme] .backup-actions,
+[data-s5m-theme] .instance-mihomo-status {
+  background:var(--theme-muted);
+}
+[data-s5m-theme] .status-badge.status-online {background:#e4f5ed;color:#16734f}
+[data-s5m-theme] .status-badge.status-offline {background:#fdebed;color:#ad3f49}
+[data-s5m-theme] .status-badge.status-unknown {background:var(--theme-muted);color:var(--theme-sub)}
+[data-s5m-theme] .status-badge.status-warning {background:#fff2d9;color:#986116}
+[data-s5m-theme="dark"] .status-badge.status-online {background:#173c32;color:#8de0bd}
+[data-s5m-theme="dark"] .status-badge.status-offline {background:#48272d;color:#ffabb1}
+[data-s5m-theme="dark"] .status-badge.status-warning {background:#49391f;color:#f3ca80}
+[data-s5m-theme="dark"] .import-note,
+[data-s5m-theme="dark"] .empty-state,
+[data-s5m-theme="dark"] .machine-tag,
+[data-s5m-theme="dark"] .group-tab,
+[data-s5m-theme="dark"] .theme-menu-trigger,
+[data-s5m-theme="dark"] .admin-menu-trigger {
+  background:var(--theme-muted);
+  border-color:var(--theme-border);
+  color:var(--theme-text);
+}
+[data-s5m-theme="dark"] .stat-total,
+[data-s5m-theme="dark"] .aside .el-menu-item,
+[data-s5m-theme="dark"] .aside .el-menu-item .el-icon,
+[data-s5m-theme="dark"] .aside-footer,
+[data-s5m-theme="dark"] .aside-footer small,
+[data-s5m-theme="dark"] .instance-host-label,
+[data-s5m-theme="dark"] .instance-summary-secondary>span,
+[data-s5m-theme="dark"] .instance-mihomo-label,
+[data-s5m-theme="dark"] .instance-update-label {
+  color:var(--theme-sub);
+}
+[data-s5m-theme="dark"] .el-button--default {
+  background:#263449;
+  color:var(--theme-text);
+  border-color:var(--theme-border);
+}
+[data-s5m-theme="dark"] .el-button--default:hover {
+  background:#31435c;
+  color:#fff;
+  border-color:var(--theme-brand);
+}
+[data-s5m-theme="dark"] .el-overlay,
+[data-s5m-theme="dark"] .el-overlay-dialog {--el-overlay-color-lighter:rgba(0,0,0,.68)}
+[data-s5m-theme="dark"] .login-card {background:var(--theme-surface);border-color:var(--theme-border)}
+[data-s5m-theme="dark"] .login-title,
+[data-s5m-theme="dark"] .login-subtitle,
+[data-s5m-theme="dark"] .login-brand {color:var(--theme-text)}
+[data-s5m-theme="dark"] .login-wrap {color:var(--theme-text)}
+[data-s5m-theme] .system-log-viewer {
+  background:#111827;
+  color:#dbe5f2;
+  border-color:var(--theme-border);
+}
+[data-s5m-theme] .el-input__wrapper.is-focus,
+[data-s5m-theme] .el-select__wrapper.is-focused,
+[data-s5m-theme] .el-textarea__inner:focus {
+  box-shadow:0 0 0 1px var(--theme-brand) inset!important;
+}
+@media(max-width:760px) {
+  [data-s5m-theme] .proxy-mobile-card {background:var(--theme-surface);border-color:var(--theme-border)}
+  [data-s5m-theme] .proxy-mobile-row {border-color:var(--theme-border)}
+}
