@@ -1629,7 +1629,7 @@ createApp({
           continue;
         }
         if (ch === '"' || ch === "'") quote = ch;
-        else if (ch === '#' && (i === 0 || /\\s/.test(source[i - 1]))) return i;
+        else if (ch === '#' && (i === 0 || /\s/.test(source[i - 1]))) return i;
       }
       return -1;
     };
