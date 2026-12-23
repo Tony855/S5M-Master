@@ -332,7 +332,7 @@ require_root() {
 # comparing the registration-pending state. Older published images emit the
 # two-character sequence rather than a real line feed.
 s5m_registration_health_last_line() {
-  printf '%s' "$1" | sed '/^[[:space:]]*$/d; s/\\\\n$//' | tail -n 1
+  printf '%s' "$1" | sed '/^[[:space:]]*$/d; s/\\n$//' | tail -n 1
 }
 
 # ---------- 工具函数 ----------
