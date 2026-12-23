@@ -1139,7 +1139,7 @@ func TestReadSystemMachineID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != "fedcba98765" {
+	if got != "fedcba9876543210" {
 		t.Fatalf("readSystemMachineID() = %q", got)
 	}
 }
@@ -1152,7 +1152,7 @@ func TestLoadOrCreateMachineIDFallbackIsStableAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(first) != 11 {
+	if len(first) != 16 {
 		t.Fatalf("machine ID length = %d, want 11", len(first))
 	}
 	info, err := os.Stat(storagePath)
@@ -1193,7 +1193,7 @@ func TestLoadOrCreateMachineIDReplacesEmptyPersistedFallback(t *testing.T) {
 	if validStoredFallbackMachineID(data) == "" {
 		t.Fatal("empty persisted fallback was not replaced by a valid ID")
 	}
-	if id != string(data[:11]) {
+	if id != string(data[:16]) {
 		t.Fatalf("returned machine ID %q does not match persisted ID", id)
 	}
 }
@@ -1222,7 +1222,7 @@ func TestMachineIDHandler(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if len(result["machine_id"]) != 11 {
+	if len(result["machine_id"]) != 16 {
 		t.Fatalf("unexpected response: %#v", result)
 	}
 	req = httptest.NewRequest(http.MethodPost, "/api/machine-id", nil)
@@ -1230,6 +1230,20 @@ func TestMachineIDHandler(t *testing.T) {
 	machineIDHandler(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST status = %d, want 405", rec.Code)
+	}
+}
+
+func TestGetMachineIDPreservesExistingBoundIdentity(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MIHOMO_HOME", dir)
+	cfg := Config{CentralURL: "https://controller.example", Token: "existing-agent-token", MachineCode: "82841ad5d5f"}
+	data, err := json.Marshal(cfg)
+	if err != nil { t.Fatal(err) }
+	if err := os.WriteFile(filepath.Join(dir, "agent.json"), data, 0600); err != nil { t.Fatal(err) }
+	got, err := getMachineID()
+	if err != nil { t.Fatal(err) }
+	if got != cfg.MachineCode {
+		t.Fatalf("getMachineID() = %q, want preserved legacy identity %q", got, cfg.MachineCode)
 	}
 }
 
@@ -2459,7 +2473,7 @@ func TestLoadOrCreateMachineIDFallbackConcurrentCallersShareIdentity(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ids[0] != string(data[:11]) {
+	if ids[0] != string(data[:16]) {
 		t.Fatalf("returned ID %q does not match persisted identity %q", ids[0], data)
 	}
 }
