@@ -19,18 +19,20 @@ verify_git_blob() {
   local file="$1" expected="$2"
   python3 -c 'import hashlib,pathlib,sys; b=pathlib.Path(sys.argv[1]).read_bytes(); h=hashlib.sha1(b"blob "+str(len(b)).encode()+b"\0"+b).hexdigest(); sys.exit(0 if h==sys.argv[2] else 1)' "$file" "$expected"
 }
-if [[ ! -f "${HOST_ISOLATION_RUNTIME}" ]]; then
-  command -v curl >/dev/null 2>&1 || die "缺少 curl，无法下载 Host 隔离辅助库。"
-  command -v python3 >/dev/null 2>&1 || die "缺少 python3，无法校验 Host 隔离辅助库。"
+command -v python3 >/dev/null 2>&1 || die "缺少 python3，无法校验 Host 隔离辅助库。"
+if ! verify_git_blob "${HOST_ISOLATION_RUNTIME}" "d2b9c0a592bdbc2d7633f056f18e815351e623b7"; then
+  command -v curl >/dev/null 2>&1 || die "缺少 curl，无法更新 Host 隔离辅助库。"
   install -d -m 0755 "${SCRIPT_DIR}/lib"
   runtime_tmp="$(mktemp "${SCRIPT_DIR}/lib/.host-runtime.XXXXXX")" || die "无法创建 Host 隔离辅助库临时文件。"
   runtime_url="https://raw.githubusercontent.com/Tony855/S5M-Master/${SCRIPT_REF}/scripts/lib/s5m-agent-host-isolation-runtime.sh"
-  if ! curl --fail --location --silent --show-error "${runtime_url}" -o "${runtime_tmp}" || ! verify_git_blob "${runtime_tmp}" "d2b9c0a592bdbc2d7633f056f18e815351e623b7" || ! bash -n "${runtime_tmp}" || ! grep -Fq 's5m_host_isolation_prepare()' "${runtime_tmp}"; then
+  if ! curl --fail --location --silent --show-error "${runtime_url}" -o "${runtime_tmp}" ||
+     ! verify_git_blob "${runtime_tmp}" "d2b9c0a592bdbc2d7633f056f18e815351e623b7" ||
+     ! bash -n "${runtime_tmp}" || ! grep -Fq 's5m_host_isolation_prepare()' "${runtime_tmp}"; then
     rm -f -- "${runtime_tmp}"; die "Host 隔离辅助库来源或完整性校验失败；未触碰现有容器。"
   fi
-  chmod 0644 "${runtime_tmp}" && mv -f -- "${runtime_tmp}" "${HOST_ISOLATION_RUNTIME}" || die "无法安装 Host 隔离辅助库。"
+  chmod 0644 "${runtime_tmp}" && mv -f -- "${runtime_tmp}" "${HOST_ISOLATION_RUNTIME}" || { rm -f -- "${runtime_tmp}"; die "无法安装 Host 隔离辅助库。"; }
 fi
-verify_git_blob "${HOST_ISOLATION_RUNTIME}" "d2b9c0a592bdbc2d7633f056f18e815351e623b7" || die "本地 Host 隔离辅助库与指定 ref 不匹配。"
+verify_git_blob "${HOST_ISOLATION_RUNTIME}" "d2b9c0a592bdbc2d7633f056f18e815351e623b7" || die "Host 隔离辅助库与指定 ref 不匹配。"
 source "${HOST_ISOLATION_RUNTIME}"
 # Any fatal exit after pausing Host monitors must restore the pre-deploy active set.
 trap 's5m_host_isolation_restore_monitors || true' EXIT
