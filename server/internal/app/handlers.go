@@ -256,7 +256,12 @@ func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.store.UpdateSettings(in); err != nil {
-		writeErr(w, http.StatusInternalServerError, "设置保存失败")
+		recoveryErr := a.recoverPolicyReviewGate()
+		message := "设置保存失败: " + err.Error()
+		if recoveryErr != nil {
+			message += "; 恢复 Agent 策略复核状态失败，已保留 fail-closed 门禁: " + recoveryErr.Error()
+		}
+		writeErr(w, http.StatusInternalServerError, message)
 		return
 	}
 	// Shared settings may change each Agent's generated candidate. Mark affected
@@ -361,7 +366,15 @@ func (a *App) handleSetMachineProxyMode(w http.ResponseWriter, r *http.Request) 
 	var in struct { RoutingMode string `json:"routing_mode"` }
 	if err := decode(r, &in); err != nil { writeErr(w, http.StatusBadRequest, "参数错误"); return }
 	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "模式变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
-	if err := a.store.SetMachineProxyMode(code, in.RoutingMode); err != nil { writeErr(w, http.StatusBadRequest, err.Error()); return }
+	if err := a.store.SetMachineProxyMode(code, in.RoutingMode); err != nil {
+		recoveryErr := a.recoverPolicyReviewGate()
+		message := err.Error()
+		if recoveryErr != nil {
+			message += "; 恢复 Agent 策略复核状态失败，已保留 fail-closed 门禁: " + recoveryErr.Error()
+		}
+		writeErr(w, http.StatusBadRequest, message)
+		return
+	}
 	if err := a.syncAuthorizedNodeConfigs(); err != nil { writeErr(w, http.StatusInternalServerError, "机器模式已保存，但策略复核标记失败: "+err.Error()); return }
 	writeJSON(w, http.StatusOK, map[string]string{"machine_code": code, "routing_mode": strings.ToLower(strings.TrimSpace(in.RoutingMode)), "message": "机器代理模式已保存；受影响策略需要管理员复核"})
 }
@@ -422,12 +435,25 @@ func (a *App) handleCreateProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, msg)
 		return
 	}
+	if _, err := a.store.GetProxy(id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeErr(w, http.StatusNotFound, "代理不存在")
+		} else {
+			writeErr(w, http.StatusInternalServerError, "读取待更新代理失败: "+err.Error())
+		}
+		return
+	}
 	if p.Extra == nil {
 		p.Extra = map[string]any{}
 	}
 	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
 	if err := a.store.CreateProxyWithAgentBindings(&p, codes); err != nil {
-		writeErr(w, 409, err.Error())
+		recoveryErr := a.recoverPolicyReviewGate()
+		message := err.Error()
+		if recoveryErr != nil {
+			message += "; 恢复 Agent 策略复核状态失败，已保留 fail-closed 门禁: " + recoveryErr.Error()
+		}
+		writeErr(w, 409, message)
 		return
 	}
 	p.MachineCodes = append([]string(nil), codes...)
@@ -485,10 +511,15 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
 	if err := a.store.UpdateProxyWithOptionalAgentBindings(&p, codes); err != nil {
+		recoveryErr := a.recoverPolicyReviewGate()
+		message := "更新代理失败: " + err.Error()
+		if recoveryErr != nil {
+			message += "; 恢复 Agent 策略复核状态失败，已保留 fail-closed 门禁: " + recoveryErr.Error()
+		}
 		if errors.Is(err, sql.ErrNoRows) {
-			writeErr(w, http.StatusNotFound, "代理不存在")
+			writeErr(w, http.StatusNotFound, message)
 		} else {
-			writeErr(w, http.StatusConflict, "更新代理失败: "+err.Error())
+			writeErr(w, http.StatusConflict, message)
 		}
 		return
 	}
@@ -522,7 +553,7 @@ func (a *App) validateProxyDeleteTargets(ids []int64) error {
 	return nil
 }
 
-func (a *App) recoverProxyDeleteReviewGate() error {
+func (a *App) recoverPolicyReviewGate() error {
 	// A failed delete transaction did not change shared policy inputs. Recompute
 	// review markers so a rejected/no-op request does not strand every Agent
 	// behind a fail-closed gate. If recomputation fails, the existing gate stays.
@@ -553,7 +584,7 @@ func (a *App) handleDeleteProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.store.DeleteProxy(id); err != nil {
-		recoveryErr := a.recoverProxyDeleteReviewGate()
+		recoveryErr := a.recoverPolicyReviewGate()
 		message := "删除代理失败: " + err.Error()
 		if recoveryErr != nil {
 			message += "; 恢复 Agent 策略复核状态失败，已保留 fail-closed 门禁: " + recoveryErr.Error()
@@ -595,7 +626,7 @@ func (a *App) handleBulkDeleteProxies(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.store.DeleteProxies(in.IDs); err != nil {
-		recoveryErr := a.recoverProxyDeleteReviewGate()
+		recoveryErr := a.recoverPolicyReviewGate()
 		message := "批量删除失败: " + err.Error()
 		if recoveryErr != nil {
 			message += "; 恢复 Agent 策略复核状态失败，已保留 fail-closed 门禁: " + recoveryErr.Error()
@@ -635,8 +666,24 @@ func (a *App) handleBulkBindProxies(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "Agent 授权列表无效: "+err.Error())
 		return
 	}
+	if err := a.validateProxyDeleteTargets(in.IDs); err != nil {
+		if strings.Contains(err.Error(), "不存在") {
+			writeErr(w, http.StatusNotFound, err.Error())
+		} else {
+			writeErr(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
 	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
-	if err := a.store.ReplaceProxyAgentBindingsBatch(in.IDs, *codes); err != nil { writeErr(w, http.StatusBadRequest, "批量更新代理授权失败: "+err.Error()); return }
+	if err := a.store.ReplaceProxyAgentBindingsBatch(in.IDs, *codes); err != nil {
+		recoveryErr := a.recoverPolicyReviewGate()
+		message := "批量更新代理授权失败: " + err.Error()
+		if recoveryErr != nil {
+			message += "; 恢复 Agent 策略复核状态失败，已保留 fail-closed 门禁: " + recoveryErr.Error()
+		}
+		writeErr(w, http.StatusBadRequest, message)
+		return
+	}
 	if err := a.syncAuthorizedNodeConfigs(); err != nil { writeErr(w, http.StatusInternalServerError, "代理授权已更新，但策略复核标记失败: "+err.Error()); return }
 	writeJSON(w, http.StatusOK, map[string]any{"updated": len(in.IDs), "agent_machine_codes": *codes, "message": "批量更新代理授权成功"})
 }
@@ -793,6 +840,11 @@ func (a *App) handleImportProxies(w http.ResponseWriter, r *http.Request) {
 		if err := a.syncAuthorizedNodeConfigs(); err != nil {
 			syncFailed = true
 			msg = strings.TrimSpace(msg + "; 已导入 " + strconv.Itoa(successCount) + " 条，但策略复核标记失败: " + err.Error())
+		}
+	} else if len(proxies) > 0 {
+		if err := a.recoverPolicyReviewGate(); err != nil {
+			syncFailed = true
+			msg = strings.TrimSpace(msg + "; 导入未写入任何代理，且恢复策略复核状态失败，已保留 fail-closed 门禁: " + err.Error())
 		}
 	}
 	writeJSON(w, 200, map[string]any{
