@@ -168,7 +168,7 @@ func (a *App) Router(static fs.FS) http.Handler {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
-	mux.Handle("/", http.FileServer(http.FS(static)))
+	mux.Handle("/", serveAdminSPA(static))
 	return withRecover(a.withStoreAccessGate(mux))
 }
 
