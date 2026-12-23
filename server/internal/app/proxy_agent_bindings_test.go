@@ -326,3 +326,48 @@ func TestAgentApplyWaitsForActivatedReceiptBeforeNextGeneration(t *testing.T) {
 		t.Fatalf("generation sequence = first %d, second %d; want strict next generation", first.Generation, second.Generation)
 	}
 }
+
+
+func TestMigrationRetiresLegacyProxyMachineCodeWithoutDroppingExplicitGrants(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-machine-code-retirement.db"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.db.Close()
+
+	const machineCode = "legacy-global-migration-agent"
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + machineCode: "dedicated-token"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.EnsureAgentIdentity(context.Background(), machineCode); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", machineCode); err != nil {
+		t.Fatal(err)
+	}
+	proxy := &Proxy{Name: "legacy-global-migration-proxy", Type: "socks5", Server: "127.0.0.1", Port: 1080, SourceCIDR: "0.0.0.0/0", MachineCode: "__GLOBAL__", Extra: map[string]any{}, Enabled: true}
+	if err := store.CreateProxy(proxy); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{machineCode}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := store.db.Exec("DELETE FROM schema_migrations WHERE version=14"); err != nil {
+		t.Fatalf("reset migration history: %v", err)
+	}
+	if err := store.migrate(); err != nil {
+		t.Fatalf("apply migration 14: %v", err)
+	}
+	var legacyMachineCode string
+	if err := store.db.QueryRow("SELECT machine_code FROM proxies WHERE id=?", proxy.ID).Scan(&legacyMachineCode); err != nil {
+		t.Fatal(err)
+	}
+	if legacyMachineCode != "" {
+		t.Fatalf("legacy machine_code = %q, want empty after retirement", legacyMachineCode)
+	}
+	ids, err := store.ListActiveProxyIDsForAgent(machineCode)
+	if err != nil || len(ids) != 1 || ids[0] != proxy.ID {
+		t.Fatalf("explicit grant was not preserved: ids=%v err=%v", ids, err)
+	}
+}
