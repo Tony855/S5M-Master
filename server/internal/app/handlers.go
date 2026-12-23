@@ -435,14 +435,6 @@ func (a *App) handleCreateProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, msg)
 		return
 	}
-	if _, err := a.store.GetProxy(id); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			writeErr(w, http.StatusNotFound, "代理不存在")
-		} else {
-			writeErr(w, http.StatusInternalServerError, "读取待更新代理失败: "+err.Error())
-		}
-		return
-	}
 	if p.Extra == nil {
 		p.Extra = map[string]any{}
 	}
@@ -504,6 +496,14 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 	p.ID = id
 	if msg := a.validateProxy(&p); msg != "" {
 		writeErr(w, 400, msg)
+		return
+	}
+	if _, err := a.store.GetProxy(id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeErr(w, http.StatusNotFound, "代理不存在")
+		} else {
+			writeErr(w, http.StatusInternalServerError, "读取待更新代理失败: "+err.Error())
+		}
 		return
 	}
 	if p.Extra == nil {
