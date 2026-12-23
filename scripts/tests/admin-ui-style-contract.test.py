@@ -76,7 +76,7 @@ assert re.search(r"\.proxy-json-input textarea[^}]*font-family:\s*ui-monospace",
 
 
 # Instance management cards expose meaningful semantic groups without changing actions.
-assert 'role="list" aria-label="已注册节点实例"' in html, "instance list needs an accessible list label"
+assert 'role="list" aria-label="Agent 节点状态"' in html, "Agent list needs an accessible list label"
 assert 'role="listitem" :aria-label="\'节点实例 \' + item.code' in html, "each instance card needs an accessible name"
 assert 'role="group" aria-label="实例授权与连接状态"' in html, "instance authorization and connectivity statuses need a group label"
 assert 'role="group" :aria-label="\'实例操作 \' + item.code' in html, "instance actions need a per-instance group label"
