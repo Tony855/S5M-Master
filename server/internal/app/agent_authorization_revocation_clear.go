@@ -56,6 +56,22 @@ func enqueueAgentAuthorizationRevocationClearTx(ctx context.Context, tx *sql.Tx,
 	if applyAuthorizationRevision != currentRevision {
 		return fmt.Errorf("Agent Apply authorization revision is stale: snapshot=%d current=%d", applyAuthorizationRevision, currentRevision)
 	}
+	// Multiple authenticated WebSocket sessions may lease different events for
+	// the same Agent concurrently. A later revoke can be ACKed before an older
+	// one; never clear the durable Fence until every event for this identity is
+	// acknowledged. The identity row lock above serializes new revoke creation.
+	var hasUnacknowledgedRevocations bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM agent_authorization_revocation_outbox
+			WHERE agent_id=$1::uuid AND delivery_state<>'acknowledged'
+		)
+	`, agentID).Scan(&hasUnacknowledgedRevocations); err != nil {
+		return fmt.Errorf("check all durable Agent revocations before clear: %w", err)
+	}
+	if hasUnacknowledgedRevocations {
+		return nil
+	}
 	var eventID string
 	var revokeEpoch, revokeRevision int64
 	var deliveryState string
