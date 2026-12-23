@@ -25,7 +25,7 @@ assert.equal(parse('nameserver: 1.1.1.1'), null);
 assert.throws(() => parse('[1.1.1.1, {bad: value}]'), /不支持嵌套结构/);
 assert.throws(() => parse('["unterminated]'), /未闭合引号/);
 const commentLine = '  nameserver: ["https://dns.example/#path"] # keep this';
-assert.equal(commentAt(commentLine), commentLine.lastIndexOf(' #'));
+assert.equal(commentAt(commentLine), commentLine.lastIndexOf('#'));
 assert.equal(commentAt('nameserver: [dns#fragment]'), -1);
 
 console.log('PASS config YAML quick settings regression tests');
