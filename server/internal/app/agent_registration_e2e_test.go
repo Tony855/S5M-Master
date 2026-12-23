@@ -11,6 +11,9 @@ import (
 func TestAgentRegisterTokenAuthenticatesAndIsRevokedAfterRotation(t *testing.T) {
 	app, code, _ := websocketTestApp(t)
 	const dedicatedSecret = "ws-dedicated-secret"
+	if _, err := app.store.db.Exec("UPDATE agent_identities SET registered_at=NULL WHERE machine_code=?", code); err != nil {
+		t.Fatalf("reset registration state: %v", err)
+	}
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/register",
 		strings.NewReader(`{"machine_code":"ws_node_01","secret":"ws-dedicated-secret"}`))
@@ -29,6 +32,13 @@ func TestAgentRegisterTokenAuthenticatesAndIsRevokedAfterRotation(t *testing.T) 
 	}
 	if strings.TrimSpace(response.Token) == "" {
 		t.Fatal("registration succeeded without returning an Agent token")
+	}
+	var registered bool
+	if err := app.store.db.QueryRow("SELECT registered_at IS NOT NULL FROM agent_identities WHERE machine_code=?", code).Scan(&registered); err != nil {
+		t.Fatalf("read persisted registration state: %v", err)
+	}
+	if !registered {
+		t.Fatal("successful Agent registration did not persist registered_at")
 	}
 
 	authReq := httptest.NewRequest(http.MethodGet, "/api/v1/agent/config", nil)
