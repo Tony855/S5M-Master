@@ -371,9 +371,9 @@ container_status() {
       health_log=$(docker inspect "${CONTAINER_NAME}" --format '{{range .State.Health.Log}}{{.Output}}{{end}}' 2>/dev/null || true)
       health_last_line="$(s5m_registration_health_last_line "${health_log}")"
       case "${health_last_line}" in
-        'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'|\
-        'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\n'|\
-        'Registration pending: Agent is not bound; DNS is NOT ready')
+        *'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'*|\
+        *'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'*|\
+        *'Registration pending: Agent is not bound; DNS is NOT ready'*)
           echo "${st} (registration pending; DNS not ready)"
           return 0
           ;;
@@ -530,9 +530,9 @@ verify_container() {
         health_log="$(docker inspect "${CONTAINER_NAME}" --format '{{range .State.Health.Log}}{{.Output}}{{end}}' 2>/dev/null || true)"
         health_last_line="$(s5m_registration_health_last_line "${health_log}")"
         case "${health_last_line}" in
-          'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'|\
-          'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\n'|\
-          'Registration pending: Agent is not bound; DNS is NOT ready')
+          *'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'*|\
+          *'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'*|\
+          *'Registration pending: Agent is not bound; DNS is NOT ready'*)
             DEPLOYMENT_REGISTRATION_PENDING=1
             warn "Agent 已进入注册等待模式：注册页面可用，DNS 尚未就绪；保留容器，不触发回滚"
             break
