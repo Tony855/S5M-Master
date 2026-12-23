@@ -3,7 +3,16 @@
 # 不调用 Certbot Nginx 插件，避免插件解析/改写其他虚拟主机。
 if [[ -n "$S5M_DOMAIN" && "$HTTPS_ALREADY_CONFIGURED" -eq 0 ]]; then
   ACME_WEBROOT="/var/www/s5m-server-acme"
-  install -d -o root -g root -m 0755 "$ACME_WEBROOT/.well-known/acme-challenge"
+  ACME_WELL_KNOWN="$ACME_WEBROOT/.well-known"
+  ACME_CHALLENGE_DIR="$ACME_WELL_KNOWN/acme-challenge"
+
+  # Set every path component explicitly. A single install -d invocation can
+  # leave pre-existing parent directories with unsafe ownership or mode bits.
+  install -d -o root -g root -m 0755 "$ACME_WEBROOT"
+  install -d -o root -g root -m 0755 "$ACME_WELL_KNOWN"
+  install -d -o root -g root -m 0755 "$ACME_CHALLENGE_DIR"
+  chown root:root "$ACME_WEBROOT" "$ACME_WELL_KNOWN" "$ACME_CHALLENGE_DIR"
+  chmod 0755 "$ACME_WEBROOT" "$ACME_WELL_KNOWN" "$ACME_CHALLENGE_DIR"
 
   cat > "$NGINX_SITE" <<NGINXEOF
 server {
@@ -35,6 +44,27 @@ NGINXEOF
     rollback_install "Nginx ACME webroot 配置失败"
     exit 1
   fi
+
+  # Do not contact the ACME provider until the actual Nginx worker can serve
+  # a root-owned challenge file over the configured virtual host.
+  ACME_PROBE_TOKEN="s5m-acme-probe-$(date +%s)-$BASHPID"
+  ACME_PROBE_BODY="s5m-acme-webroot-readable-$ACME_PROBE_TOKEN"
+  ACME_PROBE_FILE="$ACME_CHALLENGE_DIR/$ACME_PROBE_TOKEN"
+  ACME_PROBE_RESPONSE="$INSTALL_TMP_DIR/acme-webroot-probe"
+  printf '%s' "$ACME_PROBE_BODY" > "$ACME_PROBE_FILE"
+  chown root:root "$ACME_PROBE_FILE"
+  chmod 0644 "$ACME_PROBE_FILE"
+  if ! curl --noproxy '*' --fail --silent --show-error --max-time 10 \
+      --resolve "$S5M_DOMAIN:80:127.0.0.1" \
+      "http://$S5M_DOMAIN/.well-known/acme-challenge/$ACME_PROBE_TOKEN" \
+      --output "$ACME_PROBE_RESPONSE" ||
+     ! cmp -s "$ACME_PROBE_FILE" "$ACME_PROBE_RESPONSE"; then
+    rm -f -- "$ACME_PROBE_FILE" "$ACME_PROBE_RESPONSE"
+    echo "❌ Nginx 无法通过 HTTP 正确读取 ACME 验证目录；已阻止 Certbot 申请。" >&2
+    rollback_install "ACME webroot 实际 HTTP 读取验证失败"
+    exit 1
+  fi
+  rm -f -- "$ACME_PROBE_FILE" "$ACME_PROBE_RESPONSE"
 
   # Certbot deploy hooks must be executable files, not inline shell snippets.
   # The standard deploy-hook directory is invoked after successful issuance/renewal.
