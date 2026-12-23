@@ -549,6 +549,31 @@ do_pull() {
   warn "仅拉取镜像不会重启容器；如需应用更新，请执行安装 / 更新"
 }
 
+do_pull_custom_version() {
+  local version repository candidate
+  repository="${IMAGE%:*}"
+  read -r -p "输入要拉取的正式版本号（例如 2.0.2；留空取消）: " version || return 1
+  [[ -n "$version" ]] || { warn "已取消"; return 0; }
+  version="${version#v}"
+  [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
+    err "版本号格式无效，请输入稳定正式版本，例如 2.0.2"
+    return 1
+  }
+  candidate="$repository:$version"
+  docker pull "$candidate" || { err "自定义版本镜像拉取失败；当前配置保持不变"; return 1; }
+  s5m_validate_image_identity "$candidate" || { err "自定义版本镜像身份校验失败；当前配置保持不变"; return 1; }
+  local image_version
+  image_version="$(s5m_image_version "$candidate")" || return 1
+  [[ "$image_version" == "$version" ]] || {
+    err "请求版本 $version 与镜像 OCI 版本 $image_version 不一致；当前配置保持不变"
+    return 1
+  }
+  IMAGE="$candidate"
+  save_config || return 1
+  log "已拉取并保存自定义版本：$IMAGE"
+  warn "仅拉取镜像不会重启容器；如需应用更新，请执行安装 / 更新"
+}
+
 # A failed docker stop must never be treated as success.
 # A failed docker stop must never be treated as success. Verify the
 # daemon's observed state before removing a container or deleting its data.
@@ -947,7 +972,8 @@ show_menu() {
   echo "  8. 查看运行日志（最近 200 行）"
   echo "  9. 卸载 Agent（保留数据和镜像）"
   echo "  10. 导出当前 Agent 镜像"
-  echo "  11. 拉取最新正式版并更新镜像配置（不重启）"
+  echo "  11. 自动拉取最新正式版并更新镜像配置（不重启）"
+  echo "  12. 自定义版本号并拉取（不重启）"
   echo
   echo "  0. 退出"
   echo "=============================================="
@@ -971,6 +997,7 @@ main_menu() {
       9) do_remove || true ;;
       10) s5m_export_agent_image "${CONTAINER_NAME}" || warn "镜像导出失败" ;;
       11) do_pull || warn "最新正式版镜像同步失败" ;;
+      12) do_pull_custom_version || warn "自定义版本镜像同步失败" ;;
       0|q|Q|exit) log "退出"; break ;;
       *) warn "无效选项，请重新选择" ;;
     esac
