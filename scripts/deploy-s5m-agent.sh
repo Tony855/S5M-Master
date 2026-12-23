@@ -1004,7 +1004,7 @@ version_actions() {
     1) do_pull || warn "最新正式版镜像同步失败" ;;
     2) do_pull_custom_version || warn "自定义版本镜像同步失败" ;;
     3) do_list_images || warn "读取本地镜像列表失败" ;;
-    4) s5m_export_agent_image "\${CONTAINER_NAME}" || warn "镜像导出失败" ;;
+    4) s5m_export_agent_image "${CONTAINER_NAME}" || warn "镜像导出失败" ;;
     *) warn "无效选项，请重新选择" ;;
   esac
 }
@@ -1017,7 +1017,7 @@ config_actions() {
     4) change_tz ;;
     5) change_restart_policy ;;
     6) toggle_tun ;;
-    7) save_config && log "配置已保存到 \${CONFIG_FILE}" ;;
+    7) save_config && log "配置已保存到 ${CONFIG_FILE}" ;;
     *) warn "无效选项，请重新选择" ;;
   esac
 }
@@ -1051,8 +1051,8 @@ show_menu() {
   echo "=============================================="
   echo "             S5M Agent 管理工具"
   echo "=============================================="
-  printf "  容器：%s\n" "\${CONTAINER_NAME}"
-  printf "  镜像：%s\n" "\${IMAGE}"
+  printf "  容器：%s\n" "${CONTAINER_NAME}"
+  printf "  镜像：%s\n" "${IMAGE}"
   printf "  状态：%s\n" "$(container_status)"
   echo "----------------------------------------------"
   echo "  1. 安装与更新"
