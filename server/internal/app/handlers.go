@@ -642,12 +642,6 @@ func (a *App) handleBulkDeleteProxies(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	same, err := a.store.ProxyAgentBindingsMatch(in.IDs, *codes)
-	if err != nil { writeErr(w, http.StatusInternalServerError, "检查代理授权变更失败: "+err.Error()); return }
-	if same {
-		writeJSON(w, http.StatusOK, map[string]any{"updated": 0, "agent_machine_codes": *codes, "message": "代理授权关系未变化，无需复核 Agent 策略"})
-		return
-	}
 	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
 	if err := a.store.DeleteProxies(in.IDs); err != nil { writeErr(w, http.StatusBadRequest, "批量删除失败: "+err.Error()); return }
 	if err := a.syncAuthorizedNodeConfigs(); err != nil { writeErr(w, http.StatusInternalServerError, "代理已批量删除，但策略复核标记失败: "+err.Error()); return }
@@ -685,6 +679,12 @@ func (a *App) handleBulkBindProxies(w http.ResponseWriter, r *http.Request) {
 		} else {
 			writeErr(w, http.StatusBadRequest, err.Error())
 		}
+		return
+	}
+	same, err := a.store.ProxyAgentBindingsMatch(in.IDs, *codes)
+	if err != nil { writeErr(w, http.StatusInternalServerError, "检查代理授权变更失败: "+err.Error()); return }
+	if same {
+		writeJSON(w, http.StatusOK, map[string]any{"updated": 0, "agent_machine_codes": *codes, "message": "代理授权关系未变化，无需复核 Agent 策略"})
 		return
 	}
 	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
