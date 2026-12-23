@@ -1078,7 +1078,7 @@ func TestImportProxiesPersistsAndFeedsGeneratedConfig(t *testing.T) {
 		}
 	}
 	for i := range proxies {
-		proxies[i].MachineCode = "__GLOBAL__"
+		proxies[i].MachineCode = ""
 	}
 	generated, err := buildConfigFromProxies(proxies, "", "test-secret")
 	if err != nil {
