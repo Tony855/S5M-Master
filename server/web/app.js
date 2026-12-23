@@ -155,11 +155,11 @@ createApp({
     const availableMachineCodes = computed(() => {
       const set = new Set();
       agentEntries.value.forEach(a => { if (a.code) set.add(a.code); });
-      proxies.value.forEach(p => (Array.isArray(p.machine_codes) ? p.machine_codes : (p.machine_code ? [p.machine_code] : [])).forEach(code => { if (code && code !== '__GLOBAL__') set.add(code); }));
+      proxies.value.forEach(p => (Array.isArray(p.machine_codes) ? p.machine_codes : (p.machine_code && p.machine_code !== '__GLOBAL__' ? [p.machine_code] : [])).forEach(code => { if (code && code !== '__GLOBAL__') set.add(code); }));
       return Array.from(set).sort();
     });
     const proxyGroupCodes = computed(() => Array.from(new Set(
-      proxies.value.flatMap(p => Array.isArray(p.machine_codes) ? p.machine_codes : (p.machine_code ? [p.machine_code] : [])).filter(Boolean)
+      proxies.value.flatMap(p => Array.isArray(p.machine_codes) ? p.machine_codes : (p.machine_code && p.machine_code !== '__GLOBAL__' ? [p.machine_code] : [])).filter(code => Boolean(code) && code !== '__GLOBAL__')
     )).sort());
     const agentEntryByCode = computed(() => {
       const map = {};
