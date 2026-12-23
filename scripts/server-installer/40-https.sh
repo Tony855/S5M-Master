@@ -8,7 +8,6 @@ if [[ -n "$S5M_DOMAIN" && "$HTTPS_ALREADY_CONFIGURED" -eq 0 ]]; then
 
   # Set every path component explicitly. A single install -d invocation can
   # leave pre-existing parent directories with unsafe ownership or mode bits.
-  install -d -o root -g root -m 0755 /var/www
   install -d -o root -g root -m 0755 "$ACME_WEBROOT"
   install -d -o root -g root -m 0755 "$ACME_WELL_KNOWN"
   install -d -o root -g root -m 0755 "$ACME_CHALLENGE_DIR"
