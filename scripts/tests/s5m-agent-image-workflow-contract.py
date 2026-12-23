@@ -19,6 +19,18 @@ assert 'PUBLISH: ${{ inputs.publish }}' in workflow
 assert '$GITHUB_REF" != "refs/heads/main"' in workflow
 assert "allowed only from refs/heads/main" in workflow
 assert 'VERSION="${VERSION#v}"' in workflow
+assert '"$VERSION" =~ ^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)assert 'echo "version=$VERSION" >> "$GITHUB_OUTPUT"' in workflow
+assert "steps.validate.outputs.version" in workflow
+assert "ghcr.io/tony855/${{ matrix.image }}:${{ steps.validate.outputs.version }}" in workflow
+assert "actions/checkout@" in workflow and "docker/build-push-action@" in workflow
+assert "S5M-Agent-SmartDNS" not in workflow
+assert "smartdns" not in workflow.lower()
+assert 'org.opencontainers.image.source="https://github.com/Tony855/S5M-Master"' in standard
+assert 'org.opencontainers.image.source="https://github.com/Tony855/S5M-Master"' in routeros
+assert "server/Dockerfile" not in workflow
+assert "ghcr.io/tony855/s5m-server" not in workflow
+print("Independent S5M-Agent image workflow contract verified.")
+ in workflow
 assert 'echo "version=$VERSION" >> "$GITHUB_OUTPUT"' in workflow
 assert "steps.validate.outputs.version" in workflow
 assert "ghcr.io/tony855/${{ matrix.image }}:${{ steps.validate.outputs.version }}" in workflow
