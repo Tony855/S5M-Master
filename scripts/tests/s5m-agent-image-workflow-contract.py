@@ -14,6 +14,9 @@ assert "agent/Dockerfile" in workflow
 assert "agent/Dockerfile.routeros" in workflow
 assert "linux/amd64,linux/arm64" in workflow
 assert "push: ${{ inputs.publish }}" in workflow
+assert 'PUBLISH: ${{ inputs.publish }}' in workflow
+assert '$GITHUB_REF" != "refs/heads/main"' in workflow
+assert "allowed only from refs/heads/main" in workflow
 assert "ghcr.io/tony855/${{ matrix.image }}:${{ inputs.version }}" in workflow
 assert "actions/checkout@" in workflow and "docker/build-push-action@" in workflow
 assert "S5M-Agent-SmartDNS" not in workflow
