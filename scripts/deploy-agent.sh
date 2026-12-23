@@ -11,7 +11,7 @@ die() { if declare -F s5m_host_isolation_restore_monitors >/dev/null; then s5m_h
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 HOST_ISOLATION_RUNTIME="${SCRIPT_DIR}/lib/s5m-agent-host-isolation-runtime.sh"
-if [[ -L "${SCRIPT_DIR}/lib" || -L "${HOST_ISOLATION_RUNTIME}" ]]; then die "Host 隔离辅助库路径不能是符号链接。"; fi
+if [[ -L "${SCRIPT_DIR}/lib" || -L "${HOST_ISOLATION_RUNTIME}" || ( -e "${HOST_ISOLATION_RUNTIME}" && ! -f "${HOST_ISOLATION_RUNTIME}" ) ]]; then die "Host 隔离辅助库路径不安全（必须是普通文件且不能经过符号链接）。"; fi
 SCRIPT_REF="${S5M_SCRIPT_REF:-$(git -C "${SCRIPT_DIR}" rev-parse HEAD 2>/dev/null || true)}"
 [[ "${SCRIPT_REF}" =~ ^([0-9a-fA-F]{40}|v[0-9]+\.[0-9]+\.[0-9]+)$ ]] || die "必须设置不可变 S5M_SCRIPT_REF（完整 commit SHA 或正式 vX.Y.Z tag）；拒绝默认跟随 main。"
 export S5M_SCRIPT_REF="${SCRIPT_REF}"
