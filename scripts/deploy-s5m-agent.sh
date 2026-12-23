@@ -986,6 +986,12 @@ deployment_actions() {
   case "$1" in
     1) change_image || warn "镜像选择失败" ;;
     2) do_recreate false false || warn "安装 / 更新失败" ;;
+    3)
+      warn "完整重装将删除 Agent 数据目录；脚本会先创建并验证备份。"
+      read -r -p "确认进入完整重装？请输入 YES: " confirmation || return 1
+      [[ "$confirmation" == "YES" ]] || { warn "已取消"; return 0; }
+      do_recreate false true || warn "完整重装失败"
+      ;;
     *) warn "无效选项，请重新选择" ;;
   esac
 }
@@ -1035,17 +1041,10 @@ diagnostic_actions() {
 
 danger_actions() {
   case "$1" in
-    1)
-      warn "完整重装将删除 Agent 数据目录；脚本会先创建并验证备份。"
-      read -r -p "确认进入完整重装？请输入 YES: " confirmation || return 1
-      [[ "$confirmation" == "YES" ]] || { warn "已取消"; return 0; }
-      do_recreate false true || warn "完整重装失败"
-      ;;
-    2) do_remove || true ;;
+    1) do_remove || true ;;
     *) warn "无效选项，请重新选择" ;;
   esac
 }
-
 show_menu() {
   echo
   echo "=============================================="
@@ -1075,7 +1074,8 @@ main_menu() {
     case "$choice" in
       1) run_submenu "安装与更新" deployment_actions \
            "1. 选择镜像（标准版 / RouterOS 版）" \
-           "2. 安装 / 更新（保留现有数据）" ;;
+           "2. 安装 / 更新（保留现有数据）" \\
+           "3. 完整重装（先备份，再清空 Agent 数据）" ;;
       2) run_submenu "容器运行管理" runtime_actions \
            "1. 启动 Agent" "2. 停止 Agent" "3. 重启 Agent" ;;
       3) run_submenu "镜像与版本管理" version_actions \
