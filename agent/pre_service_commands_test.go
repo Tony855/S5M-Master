@@ -17,6 +17,13 @@ func TestPreServiceCommandsAreHandledWithoutEnteringAgentLoop(t *testing.T) {
 	if !handled || err != nil {
 		t.Fatalf("recovery command = handled %v, err %v", handled, err)
 	}
+	lifecycle, err := readAgentRuntimeLifecycleState()
+	if err != nil {
+		t.Fatalf("pre-service recovery did not initialize lifecycle state: %v", err)
+	}
+	if lifecycle.Mode != agentRuntimeBootstrapDirect {
+		t.Fatalf("fresh unbound volume lifecycle mode = %q, want bootstrap_direct", lifecycle.Mode)
+	}
 
 	config := []byte("secret: test-secret\ntun:\n  enable: true\ndns:\n  enable: true\n  listen: 127.0.0.1:5353\nrules:\n  - MATCH,REJECT\n")
 	if err := os.WriteFile(filepath.Join(home, "config.yaml"), config, 0600); err != nil {
@@ -79,5 +86,30 @@ func TestPreServiceDNSBootstrapRejectsSymlinkedConfig(t *testing.T) {
 	}
 	if err := ensureV2NetDNSBootstrapOnDisk(); err == nil {
 		t.Fatal("symlinked Mihomo config unexpectedly accepted")
+	}
+}
+
+
+func TestPreServiceRecoveryLocksBoundVolumeWhenLifecycleStateIsMissing(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("MIHOMO_HOME", home)
+	agentConfig := []byte(`{"central_url":"https://control.example.net","token":"test-token"}`)
+	if err := os.WriteFile(filepath.Join(home, "agent.json"), agentConfig, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	handled, err := runPreServiceStartupCommand([]string{"--recover-config-transaction-before-services"})
+	if !handled || err != nil {
+		t.Fatalf("recovery command = handled %v, err %v", handled, err)
+	}
+	lifecycle, err := readAgentRuntimeLifecycleState()
+	if err != nil {
+		t.Fatalf("bound volume lifecycle state was not initialized: %v", err)
+	}
+	if lifecycle.Mode != agentRuntimeLocked || !lifecycle.EverManaged || !lifecycle.PolicyActivated {
+		t.Fatalf("missing lifecycle on a bound volume must fail closed as Locked: %+v", lifecycle)
+	}
+	if err := validateAgentDataPlaneStart(); err == nil {
+		t.Fatal("data plane unexpectedly accepted a bound volume with missing lifecycle history")
 	}
 }
