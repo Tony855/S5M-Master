@@ -33,7 +33,7 @@ fi
 export S5M_SCRIPT_REF="${SCRIPT_REF}"
 verify_git_blob() {
   local file="$1" expected="$2"
-  python3 -c 'import hashlib,pathlib,sys; b=pathlib.Path(sys.argv[1]).read_bytes(); h=hashlib.sha1(b"blob "+str(len(b)).encode()+b"\\0"+b).hexdigest(); sys.exit(0 if h==sys.argv[2] else 1)' "$file" "$expected"
+  python3 -c 'import hashlib,pathlib,sys; b=pathlib.Path(sys.argv[1]).read_bytes(); h=hashlib.sha1(b"blob "+str(len(b)).encode()+b"\0"+b).hexdigest(); sys.exit(0 if h==sys.argv[2] else 1)' "$file" "$expected"
 }
 
 # A single-file installation bootstraps helpers from the exact same immutable
@@ -54,6 +54,7 @@ if [[ ! -f "${HELPER_FILE}" ]]; then
   fi
   chmod 0644 "${HELPER_TMP}" && mv -f -- "${HELPER_TMP}" "${HELPER_FILE}"
 fi
+verify_git_blob "${HELPER_FILE}" "4feb589b3feac07164dbdf1f562c88de03d6af8b" || { echo "[S5M-Agent][ERROR] 镜像导出辅助库与指定 ref 不匹配。" >&2; exit 1; }
 
 # shellcheck source=scripts/lib/agent-image-export.sh
 source "${HELPER_FILE}"
@@ -72,6 +73,7 @@ if [[ ! -f "${HOST_ISOLATION_RUNTIME}" ]]; then
   fi
   chmod 0644 "${runtime_tmp}" && mv -f -- "${runtime_tmp}" "${HOST_ISOLATION_RUNTIME}" || exit 1
 fi
+verify_git_blob "${HOST_ISOLATION_RUNTIME}" "c895619e0fb8e5b12e3d2d25575ac3935812d1c1" || { echo "[S5M-Agent][ERROR] Host 隔离辅助库与指定 ref 不匹配。" >&2; exit 1; }
 source "${HOST_ISOLATION_RUNTIME}"
 
 # Test-only exit used by the isolated helper-bootstrap regression test.
