@@ -1139,7 +1139,7 @@ func TestReadSystemMachineID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != "fedcba98765" {
+	if got != "fedcba9876543210" {
 		t.Fatalf("readSystemMachineID() = %q", got)
 	}
 }
@@ -1152,7 +1152,7 @@ func TestLoadOrCreateMachineIDFallbackIsStableAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(first) != 11 {
+	if len(first) != 16 {
 		t.Fatalf("machine ID length = %d, want 11", len(first))
 	}
 	info, err := os.Stat(storagePath)
@@ -1193,7 +1193,7 @@ func TestLoadOrCreateMachineIDReplacesEmptyPersistedFallback(t *testing.T) {
 	if validStoredFallbackMachineID(data) == "" {
 		t.Fatal("empty persisted fallback was not replaced by a valid ID")
 	}
-	if id != string(data[:11]) {
+	if id != string(data[:16]) {
 		t.Fatalf("returned machine ID %q does not match persisted ID", id)
 	}
 }
@@ -1222,7 +1222,7 @@ func TestMachineIDHandler(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if len(result["machine_id"]) != 11 {
+	if len(result["machine_id"]) != 16 {
 		t.Fatalf("unexpected response: %#v", result)
 	}
 	req = httptest.NewRequest(http.MethodPost, "/api/machine-id", nil)
@@ -1230,6 +1230,20 @@ func TestMachineIDHandler(t *testing.T) {
 	machineIDHandler(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST status = %d, want 405", rec.Code)
+	}
+}
+
+func TestGetMachineIDPreservesExistingBoundIdentity(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MIHOMO_HOME", dir)
+	cfg := Config{CentralURL: "https://controller.example", Token: "existing-agent-token", MachineCode: "82841ad5d5f"}
+	data, err := json.Marshal(cfg)
+	if err != nil { t.Fatal(err) }
+	if err := os.WriteFile(filepath.Join(dir, "agent.json"), data, 0600); err != nil { t.Fatal(err) }
+	got, err := getMachineID()
+	if err != nil { t.Fatal(err) }
+	if got != cfg.MachineCode {
+		t.Fatalf("getMachineID() = %q, want preserved legacy identity %q", got, cfg.MachineCode)
 	}
 }
 
@@ -1561,18 +1575,24 @@ func TestAgentConfigHandlerDistinguishesBindingFromConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	previous := agentConnected.Load()
+	previousError := agentConnectionFailed.Load()
 	defer agentConnected.Store(previous)
+	defer agentConnectionFailed.Store(previousError)
 
 	cases := []struct {
 		name      string
 		connected bool
+		failed    bool
+		wantState string
 	}{
-		{name: "bound but disconnected", connected: false},
-		{name: "active websocket", connected: true},
+		{name: "bound but connecting", connected: false, failed: false, wantState: "connecting"},
+		{name: "connection retrying", connected: false, failed: true, wantState: "reconnecting"},
+		{name: "authenticated heartbeat acknowledged", connected: true, failed: false, wantState: "online"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			agentConnected.Store(tc.connected)
+			agentConnectionFailed.Store(tc.failed)
 			req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
 			rec := httptest.NewRecorder()
 			agentConfigHandler(rec, req)
@@ -1588,6 +1608,9 @@ func TestAgentConfigHandlerDistinguishesBindingFromConnection(t *testing.T) {
 			}
 			if got["connected"] != tc.connected {
 				t.Fatalf("connected = %#v, want %v", got["connected"], tc.connected)
+			}
+			if got["connection_state"] != tc.wantState {
+				t.Fatalf("connection_state = %#v, want %q", got["connection_state"], tc.wantState)
 			}
 			if got["central_url"] != "https://controller.example" {
 				t.Fatalf("central_url = %#v", got["central_url"])
@@ -2459,7 +2482,7 @@ func TestLoadOrCreateMachineIDFallbackConcurrentCallersShareIdentity(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ids[0] != string(data[:11]) {
+	if ids[0] != string(data[:16]) {
 		t.Fatalf("returned ID %q does not match persisted identity %q", ids[0], data)
 	}
 }
