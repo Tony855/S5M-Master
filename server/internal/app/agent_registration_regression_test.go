@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -82,5 +83,26 @@ func TestAgentRegisterRateLimitsRepeatedRequestsPerClient(t *testing.T) {
 	}
 	if rec.Header().Get("Retry-After") == "" {
 		t.Fatal("rate-limited response omitted Retry-After")
+	}
+}
+
+
+func TestGenerateAgentTokenRejectsReservedGlobalMachineCode(t *testing.T) {
+	app, _, _ := websocketTestApp(t)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/generate",
+		strings.NewReader(`{"machine_code":"__GLOBAL__"}`))
+	req = req.WithContext(context.WithValue(req.Context(), userKey, &User{Role: "admin"}))
+	rec := httptest.NewRecorder()
+	app.handleGenerateAgentToken(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusBadRequest, rec.Body.String())
+	}
+	settings, err := app.store.GetSettings()
+	if err != nil {
+		t.Fatalf("read settings after rejected generation: %v", err)
+	}
+	if settings["agent_machine___GLOBAL__"] != "" {
+		t.Fatal("reserved global machine code received a dedicated credential")
 	}
 }
