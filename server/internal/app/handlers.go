@@ -545,7 +545,7 @@ func (a *App) validateProxyDeleteTargets(ids []int64) error {
 		seen[id] = struct{}{}
 		if _, err := a.store.GetProxy(id); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("代理 ID %d 不存在", id)
+				return fmt.Errorf("代理 ID %d 不存在: %w", id, sql.ErrNoRows)
 			}
 			return fmt.Errorf("读取代理 ID %d 失败: %w", id, err)
 		}
@@ -571,7 +571,7 @@ func (a *App) handleDeleteProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.validateProxyDeleteTargets([]int64{id}); err != nil {
-		if strings.Contains(err.Error(), "不存在") {
+		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, err.Error())
 		} else {
 			writeErr(w, http.StatusBadRequest, err.Error())
@@ -614,7 +614,7 @@ func (a *App) handleBulkDeleteProxies(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.validateProxyDeleteTargets(in.IDs); err != nil {
-		if strings.Contains(err.Error(), "不存在") {
+		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, err.Error())
 		} else {
 			writeErr(w, http.StatusBadRequest, err.Error())
@@ -667,7 +667,7 @@ func (a *App) handleBulkBindProxies(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.validateProxyDeleteTargets(in.IDs); err != nil {
-		if strings.Contains(err.Error(), "不存在") {
+		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, err.Error())
 		} else {
 			writeErr(w, http.StatusBadRequest, err.Error())
