@@ -1811,3 +1811,68 @@ func TestSaveNodeConfigExplicitApprovalClearsPolicyReviewGate(t *testing.T) {
 		t.Fatalf("approved config provenance mismatch: version=%d source=%q sha=%q", templateVersion, source, configSHA)
 	}
 }
+
+func TestProxyDeletePreflightDoesNotStrandAgentReviewGate(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-delete-review-preflight.db"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.db.Close()
+
+	const machineCode = "delete-preflight-agent"
+	if err := store.UpdateSettings(map[string]string{
+		"agent_machine_" + machineCode: "delete-preflight-token",
+	}); err != nil {
+		t.Fatalf("seed Agent credential: %v", err)
+	}
+	if _, err := store.EnsureAgentIdentity(context.Background(), machineCode); err != nil {
+		t.Fatalf("EnsureAgentIdentity: %v", err)
+	}
+
+	proxy := &Proxy{
+		Name: "delete-preflight-existing", Type: "socks5",
+		Server: "192.0.2.90", Port: 1080, SourceCIDR: "0.0.0.0/0",
+		Extra: map[string]any{}, Enabled: true,
+	}
+	if err := store.CreateProxy(proxy); err != nil {
+		t.Fatalf("CreateProxy: %v", err)
+	}
+	app := &App{store: store}
+
+	assertReviewGateClear := func(stage string) {
+		t.Helper()
+		reason, err := store.AgentPolicyReview(machineCode)
+		if err != nil {
+			t.Fatalf("%s: AgentPolicyReview: %v", stage, err)
+		}
+		if reason != "" {
+			t.Fatalf("%s: rejected delete left Agent behind review gate: %q", stage, reason)
+		}
+	}
+
+	missingID := proxy.ID + 999
+	singleReq := httptest.NewRequest(http.MethodDelete, "/api/v1/proxies/"+strconv.FormatInt(missingID, 10), nil)
+	singleReq.SetPathValue("id", strconv.FormatInt(missingID, 10))
+	singleRec := httptest.NewRecorder()
+	app.handleDeleteProxy(singleRec, singleReq)
+	if singleRec.Code != http.StatusNotFound {
+		t.Fatalf("missing single delete status=%d body=%s, want 404", singleRec.Code, singleRec.Body.String())
+	}
+	assertReviewGateClear("missing single delete")
+
+	bulkBody, err := json.Marshal(map[string][]int64{"ids": {proxy.ID, missingID}})
+	if err != nil {
+		t.Fatalf("marshal bulk delete request: %v", err)
+	}
+	bulkReq := httptest.NewRequest(http.MethodPost, "/api/v1/proxies/bulk-delete", strings.NewReader(string(bulkBody)))
+	bulkRec := httptest.NewRecorder()
+	app.handleBulkDeleteProxies(bulkRec, bulkReq)
+	if bulkRec.Code != http.StatusNotFound {
+		t.Fatalf("bulk delete with missing member status=%d body=%s, want 404", bulkRec.Code, bulkRec.Body.String())
+	}
+	assertReviewGateClear("bulk delete containing missing ID")
+
+	if _, err := store.GetProxy(proxy.ID); err != nil {
+		t.Fatalf("bulk preflight partially deleted valid proxy %d: %v", proxy.ID, err)
+	}
+}
