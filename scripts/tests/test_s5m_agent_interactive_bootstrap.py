@@ -46,7 +46,7 @@ for entry in ("deploy-agent.sh", "deploy-s5m-agent.sh"):
     assert "/contents/${relative}?ref=${S5M_SCRIPT_REF}" in entry_source
     assert 'http_code="$(curl --location --silent --show-error -o "$metadata_tmp" -w \'%{http_code}\'' in entry_source
     assert 'if [[ "$http_code" == "403" ]]' in entry_source
-    assert 'fixed commit' in entry_source
+    assert 'immutable commit SHA' in entry_source
     assert "commits/${SCRIPT_REF}" in entry_source
     assert "raw.githubusercontent.com/Tony855/S5M-Master/${S5M_SCRIPT_REF}/${relative}" in entry_source
 
