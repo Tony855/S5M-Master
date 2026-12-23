@@ -549,3 +549,145 @@ func TestPostgresProxyGrantReplacementEmitsRevocationOutbox(t *testing.T) {
 		}
 	}
 }
+
+func TestPostgresProxyDeletionPersistsAgentRevocationOutbox(t *testing.T) {
+	adminURL := os.Getenv("S5M_TEST_DATABASE_URL")
+	appURLRaw := os.Getenv("S5M_TEST_APP_DATABASE_URL")
+	if adminURL == "" || appURLRaw == "" {
+		t.Skip("PostgreSQL proxy deletion revocation test requires S5M_TEST_DATABASE_URL and S5M_TEST_APP_DATABASE_URL")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	admin, err := sql.Open("pgx", adminURL)
+	if err != nil {
+		t.Fatalf("open PostgreSQL maintenance connection: %v", err)
+	}
+	defer admin.Close()
+	if err := admin.PingContext(ctx); err != nil {
+		t.Fatalf("ping PostgreSQL maintenance connection: %v", err)
+	}
+	appURL, err := url.Parse(appURLRaw)
+	if err != nil || appURL.User == nil {
+		t.Fatalf("invalid S5M_TEST_APP_DATABASE_URL: %v", err)
+	}
+	databaseName := "s5m_proxy_delete_" + hex.EncodeToString([]byte(randomHex(4)))
+	quotedDatabase := pgx.Identifier{databaseName}.Sanitize()
+	quotedOwner := pgx.Identifier{appURL.User.Username()}.Sanitize()
+	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+quotedDatabase+" OWNER "+quotedOwner); err != nil {
+		t.Fatalf("create isolated PostgreSQL database: %v", err)
+	}
+	defer func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cleanupCancel()
+		_, _ = admin.ExecContext(cleanupCtx, "DROP DATABASE IF EXISTS "+quotedDatabase+" WITH (FORCE)")
+	}()
+	appURL.Path = "/" + databaseName
+	store, err := OpenStore(appURL.String())
+	if err != nil {
+		t.Fatalf("OpenStore on isolated PostgreSQL database: %v", err)
+	}
+	defer store.db.Close()
+
+	proxies := make([]*Proxy, 3)
+	for i := range proxies {
+		proxy := &Proxy{
+			Name: fmt.Sprintf("delete-revoke-proxy-%d", i), Type: "socks5",
+			Server: "127.0.0.1", Port: 13080 + i, SourceCIDR: "0.0.0.0/0",
+			Extra: map[string]any{}, Enabled: true,
+		}
+		if err := store.CreateProxy(proxy); err != nil {
+			t.Fatalf("CreateProxy %d: %v", i, err)
+		}
+		proxies[i] = proxy
+	}
+	if err := store.UpdateSettings(map[string]string{
+		"agent_token": "delete-revoke-global-token",
+		"agent_machine_delete-single-agent": "delete-single-dedicated-token",
+		"agent_machine_delete-bulk-agent": "delete-bulk-dedicated-token",
+	}); err != nil {
+		t.Fatalf("seed Agent credentials: %v", err)
+	}
+	for _, code := range []string{"delete-single-agent", "delete-bulk-agent"} {
+		if _, err := store.EnsureAgentIdentity(ctx, code); err != nil {
+			t.Fatalf("EnsureAgentIdentity %s: %v", code, err)
+		}
+		if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", code); err != nil {
+			t.Fatalf("mark Agent %s registered: %v", code, err)
+		}
+	}
+	if err := store.ReplaceProxyAgentBindings(proxies[0].ID, []string{"delete-single-agent"}); err != nil {
+		t.Fatalf("grant single-delete proxy: %v", err)
+	}
+	if err := store.ReplaceProxyAgentBindingsBatch([]int64{proxies[1].ID, proxies[2].ID}, []string{"delete-bulk-agent"}); err != nil {
+		t.Fatalf("grant bulk-delete proxies: %v", err)
+	}
+	for _, code := range []string{"delete-single-agent", "delete-bulk-agent"} {
+		if _, err := store.PrepareAgentApplySnapshot(ctx, code, "delete-revoke-"+code, "mixed-port: 7890\n"); err != nil {
+			t.Fatalf("prepare pending Apply for %s: %v", code, err)
+		}
+	}
+	beforeRevision := make(map[string]int64)
+	for _, code := range []string{"delete-single-agent", "delete-bulk-agent"} {
+		if err := store.db.QueryRow("SELECT authorization_revision FROM agent_identities WHERE machine_code=?", code).Scan(&beforeRevision[code]); err != nil {
+			t.Fatalf("read initial authorization revision for %s: %v", code, err)
+		}
+	}
+
+	if err := store.DeleteProxy(proxies[0].ID); err != nil {
+		t.Fatalf("DeleteProxy: %v", err)
+	}
+	if err := store.DeleteProxies([]int64{proxies[1].ID, proxies[2].ID}); err != nil {
+		t.Fatalf("DeleteProxies: %v", err)
+	}
+
+	expected := map[string][]int64{
+		"delete-single-agent": {proxies[0].ID},
+		"delete-bulk-agent": {proxies[1].ID, proxies[2].ID},
+	}
+	for code, wantProxyIDs := range expected {
+		active, err := store.ListActiveProxyIDsForAgent(code)
+		if err != nil {
+			t.Fatalf("ListActiveProxyIDsForAgent %s: %v", code, err)
+		}
+		if len(active) != 0 {
+			t.Fatalf("Agent %s retained active grants after proxy deletion: %v", code, active)
+		}
+		var revision int64
+		if err := store.db.QueryRow("SELECT authorization_revision FROM agent_identities WHERE machine_code=?", code).Scan(&revision); err != nil {
+			t.Fatalf("read final authorization revision for %s: %v", code, err)
+		}
+		if revision != beforeRevision[code]+1 {
+			t.Fatalf("Agent %s authorization revision=%d, want exactly one increment from %d", code, revision, beforeRevision[code])
+		}
+		var state, rollbackState string
+		if err := store.db.QueryRow("SELECT apply_state,rollback_state FROM agent_apply_transactions WHERE request_id=?", "delete-revoke-"+code).Scan(&state, &rollbackState); err != nil {
+			t.Fatalf("read pending Apply invalidation for %s: %v", code, err)
+		}
+		if state != "failed" || rollbackState != "authorization_revoked" {
+			t.Fatalf("Agent %s pending Apply state=(%q,%q), want failed/authorization_revoked", code, state, rollbackState)
+		}
+		var payload string
+		var eventCount int
+		if err := store.db.QueryRow("SELECT COUNT(*) FROM agent_authorization_revocation_outbox WHERE machine_code=? AND delivery_state='pending'", code).Scan(&eventCount); err != nil {
+			t.Fatalf("count pending revoke events for %s: %v", code, err)
+		}
+		if eventCount != 1 {
+			t.Fatalf("Agent %s has %d pending revoke events, want one aggregated event", code, eventCount)
+		}
+		if err := store.db.QueryRow("SELECT revoked_proxy_ids::text FROM agent_authorization_revocation_outbox WHERE machine_code=? AND delivery_state='pending'", code).Scan(&payload); err != nil {
+			t.Fatalf("read revoke event payload for %s: %v", code, err)
+		}
+		var gotProxyIDs []int64
+		if err := json.Unmarshal([]byte(payload), &gotProxyIDs); err != nil {
+			t.Fatalf("decode revoke event payload for %s: %v", code, err)
+		}
+		if len(gotProxyIDs) != len(wantProxyIDs) {
+			t.Fatalf("Agent %s revoke payload=%v, want proxy IDs %v", code, gotProxyIDs, wantProxyIDs)
+		}
+		for i := range wantProxyIDs {
+			if gotProxyIDs[i] != wantProxyIDs[i] {
+				t.Fatalf("Agent %s revoke payload=%v, want proxy IDs %v", code, gotProxyIDs, wantProxyIDs)
+			}
+		}
+	}
+}
