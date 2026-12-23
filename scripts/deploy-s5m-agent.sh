@@ -38,23 +38,24 @@ verify_git_blob() {
 
 # A single-file installation bootstraps helpers from the exact same immutable
 # ref and verifies their Git object identity before installing or sourcing.
-if [[ ! -f "${HELPER_FILE}" ]]; then
-  command -v curl >/dev/null 2>&1 || { printf '[S5M-Agent][ERROR] 缺少 curl，无法下载辅助库。\n' >&2; exit 1; }
-  command -v python3 >/dev/null 2>&1 || { printf '[S5M-Agent][ERROR] 缺少 python3，无法校验辅助库。\n' >&2; exit 1; }
+if [[ -L "${HELPER_FILE}" || ( -e "${HELPER_FILE}" && ! -f "${HELPER_FILE}" ) ]]; then
+  printf '[S5M-Agent][ERROR] 镜像导出辅助库路径不安全：%s\\n' "${HELPER_FILE}" >&2; exit 1
+fi
+if ! verify_git_blob "${HELPER_FILE}" "4feb589b3feac07164dbdf1f562c88de03d6af8b"; then
+  command -v curl >/dev/null 2>&1 || { printf '[S5M-Agent][ERROR] 缺少 curl，无法更新辅助库。\\n' >&2; exit 1; }
+  command -v python3 >/dev/null 2>&1 || { printf '[S5M-Agent][ERROR] 缺少 python3，无法校验辅助库。\\n' >&2; exit 1; }
   install -d -m 0755 -- "${HELPER_DIR}"
   HELPER_TMP="$(mktemp "${HELPER_DIR}/.agent-image-export.XXXXXX")"
   HELPER_URL="https://raw.githubusercontent.com/Tony855/S5M-Master/${SCRIPT_REF}/scripts/lib/agent-image-export.sh"
   if ! curl --fail --location --silent --show-error "${HELPER_URL}" -o "${HELPER_TMP}" ||
      ! verify_git_blob "${HELPER_TMP}" "4feb589b3feac07164dbdf1f562c88de03d6af8b" ||
-     ! bash -n "${HELPER_TMP}" ||
-     ! grep -Fq 's5m_export_agent_image()' "${HELPER_TMP}"; then
+     ! bash -n "${HELPER_TMP}" || ! grep -Fq 's5m_export_agent_image()' "${HELPER_TMP}"; then
     rm -f -- "${HELPER_TMP}"
-    printf '[S5M-Agent][ERROR] 辅助库来源或完整性验证失败；未执行部署。\n' >&2
+    printf '[S5M-Agent][ERROR] 辅助库来源或完整性验证失败；未执行部署。\\n' >&2
     exit 1
   fi
-  chmod 0644 "${HELPER_TMP}" && mv -f -- "${HELPER_TMP}" "${HELPER_FILE}"
+  chmod 0644 "${HELPER_TMP}" && mv -f -- "${HELPER_TMP}" "${HELPER_FILE}" || { rm -f -- "${HELPER_TMP}"; exit 1; }
 fi
-verify_git_blob "${HELPER_FILE}" "4feb589b3feac07164dbdf1f562c88de03d6af8b" || { echo "[S5M-Agent][ERROR] 镜像导出辅助库与指定 ref 不匹配。" >&2; exit 1; }
 
 # shellcheck source=scripts/lib/agent-image-export.sh
 source "${HELPER_FILE}"
@@ -63,7 +64,9 @@ HOST_ISOLATION_RUNTIME="${HELPER_DIR}/s5m-agent-host-isolation-runtime.sh"
 if [[ -L "${HOST_ISOLATION_RUNTIME}" || ( -e "${HOST_ISOLATION_RUNTIME}" && ! -f "${HOST_ISOLATION_RUNTIME}" ) ]]; then
   printf '[S5M-Agent][ERROR] Host 隔离辅助库路径不安全：%s\\n' "${HOST_ISOLATION_RUNTIME}" >&2; exit 1
 fi
-if [[ ! -f "${HOST_ISOLATION_RUNTIME}" ]]; then
+if ! verify_git_blob "${HOST_ISOLATION_RUNTIME}" "d2b9c0a592bdbc2d7633f056f18e815351e623b7"; then
+  command -v curl >/dev/null 2>&1 || { printf '[S5M-Agent][ERROR] 缺少 curl，无法更新 Host 隔离辅助库。\\n' >&2; exit 1; }
+  command -v python3 >/dev/null 2>&1 || { printf '[S5M-Agent][ERROR] 缺少 python3，无法校验 Host 隔离辅助库。\\n' >&2; exit 1; }
   runtime_tmp="$(mktemp "${HELPER_DIR}/.host-runtime.XXXXXX")" || exit 1
   runtime_url="https://raw.githubusercontent.com/Tony855/S5M-Master/${SCRIPT_REF}/scripts/lib/s5m-agent-host-isolation-runtime.sh"
   if ! curl --fail --location --silent --show-error "${runtime_url}" -o "${runtime_tmp}" ||
@@ -71,9 +74,9 @@ if [[ ! -f "${HOST_ISOLATION_RUNTIME}" ]]; then
      ! bash -n "${runtime_tmp}" || ! grep -Fq 's5m_host_isolation_prepare()' "${runtime_tmp}"; then
     rm -f -- "${runtime_tmp}"; printf '[S5M-Agent][ERROR] Host 隔离辅助库来源或完整性验证失败\\n' >&2; exit 1
   fi
-  chmod 0644 "${runtime_tmp}" && mv -f -- "${runtime_tmp}" "${HOST_ISOLATION_RUNTIME}" || exit 1
+  chmod 0644 "${runtime_tmp}" && mv -f -- "${runtime_tmp}" "${HOST_ISOLATION_RUNTIME}" || { rm -f -- "${runtime_tmp}"; exit 1; }
 fi
-verify_git_blob "${HOST_ISOLATION_RUNTIME}" "d2b9c0a592bdbc2d7633f056f18e815351e623b7" || { echo "[S5M-Agent][ERROR] Host 隔离辅助库与指定 ref 不匹配。" >&2; exit 1; }
+verify_git_blob "${HOST_ISOLATION_RUNTIME}" "d2b9c0a592bdbc2d7633f056f18e815351e623b7" || exit 1
 source "${HOST_ISOLATION_RUNTIME}"
 
 # Test-only exit used by the isolated helper-bootstrap regression test.
