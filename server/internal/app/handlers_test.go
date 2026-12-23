@@ -958,6 +958,13 @@ func TestHandleOverviewUsesDashboardRemoteAgentFieldNames(t *testing.T) {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
 
+	if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
+		t.Fatalf("EnsureAgentIdentity: %v", err)
+	}
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", code); err != nil {
+		t.Fatalf("mark fixture Agent as registered: %v", err)
+	}
+
 	app := &App{store: store}
 	rec := httptest.NewRecorder()
 	app.handleOverview(rec, httptest.NewRequest(http.MethodGet, "/api/v1/monitor/overview", nil))
