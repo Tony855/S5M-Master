@@ -107,7 +107,12 @@
         </section>
         <div class="card-panel">
           <div class="card-title dashboard-section-title"><span><strong>远程节点运行状态</strong><small>Agent 连通性、Mihomo 健康、连接与流量</small></span><el-button size="small" @click="loadOverview">刷新数据</el-button></div>
-          <div v-if="!overview.remote_nodes || !overview.remote_nodes.length" class="empty-state">暂无远程节点数据。请先部署并绑定 S5M Agent，且确保 Agent 能访问对应的 Mihomo Controller。</div>
+          <div v-if="overviewLoadError" class="empty-state error-state" role="alert">
+            仪表盘数据加载失败：{{ overviewLoadError }}
+            <div style="margin-top:10px"><el-button size="small" type="primary" @click="loadOverview" :loading="loadingOverview">重试加载</el-button></div>
+          </div>
+          <div v-else-if="loadingOverview && (!overview.remote_nodes || !overview.remote_nodes.length)" class="empty-state" role="status">正在加载节点运行状态…</div>
+          <div v-else-if="!overview.remote_nodes || !overview.remote_nodes.length" class="empty-state">暂无远程节点数据。请先部署并绑定 S5M Agent，且确保 Agent 能访问对应的 Mihomo Controller。</div>
           <div v-else class="remote-mihomo-table-wrap desktop-remote-table" role="region" aria-label="远程服务器 Mihomo 状态表" tabindex="0">
             <table class="remote-mihomo-table">
               <thead><tr><th>远程服务器</th><th>Agent / Mihomo 状态</th><th>版本</th><th>连接数</th><th>实时下载</th><th>实时上传</th><th>累计下载</th><th>累计上传</th><th>最后上报</th></tr></thead>
@@ -156,6 +161,10 @@
             </div>
           </div>
           
+          <div v-if="proxyLoadError" class="empty-state error-state" role="alert" style="margin:12px 0">
+            代理列表加载失败：{{ proxyLoadError }}
+            <div style="margin-top:10px"><el-button size="small" type="primary" @click="loadProxies" :loading="loadingProxies">重试加载</el-button></div>
+          </div>
           <div class="docker-controls proxy-bulk-controls" role="region" aria-label="已选代理批量操作" style="margin:10px 0 14px;flex-wrap:wrap" v-if="selectedProxyIds.length">
             <span class="section-hint">已选择 {{ selectedProxyIds.length }} 个代理</span>
             <el-select v-model="bulkMachineCodes" multiple collapse-tags filterable clearable placeholder="选择一个或多个授权 Agent" style="min-width:260px">
@@ -226,7 +235,7 @@
                 <el-button size="small" class="btn-action-del" @click="deleteProxy(item)">删除</el-button>
               </div>
             </div>
-            <div v-if="!filteredProxies.length && !loadingProxies" style="text-align:center;padding:20px;color:var(--sub);">该分组下暂无代理节点</div>
+            <div v-if="!filteredProxies.length && !loadingProxies && !proxyLoadError" style="text-align:center;padding:20px;color:var(--sub);">该分组下暂无代理节点</div>
           </div>
         </div>
 

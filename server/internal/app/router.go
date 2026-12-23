@@ -168,7 +168,14 @@ func (a *App) Router(static fs.FS) http.Handler {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
-	mux.Handle("/", http.FileServer(http.FS(static)))
+	// Embedded assets are shipped as one versioned application bundle without
+	// content-hashed filenames. Revalidate every asset so a deployment cannot
+	// mix a cached app.js with a newer index.html or stylesheet.
+	staticFiles := http.FileServer(http.FS(static))
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		staticFiles.ServeHTTP(w, r)
+	}))
 	return withRecover(a.withStoreAccessGate(mux))
 }
 
