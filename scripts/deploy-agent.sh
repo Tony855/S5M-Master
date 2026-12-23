@@ -44,9 +44,9 @@ s5m_fetch_verified_asset() {
   [[ "$relative" =~ ^[A-Za-z0-9._/-]+$ && "$relative" != *".."* ]] || return 1
   metadata="$(curl --fail --location --silent --show-error \
     -H 'Accept: application/vnd.github+json' \
-    "https://api.github.com/repos/Tony855/S5M-Master/contents/\${relative}?ref=\${S5M_SCRIPT_REF}")" || return 1
+    "https://api.github.com/repos/Tony855/S5M-Master/contents/${relative}?ref=${S5M_SCRIPT_REF}")" || return 1
   expected="$(printf '%s' "$metadata" | python3 -c 'import json,re,sys; d=json.load(sys.stdin); s=d.get("sha",""); print(s); sys.exit(0 if d.get("type")=="file" and re.fullmatch(r"[0-9a-f]{40}",s) else 1)' 2>/dev/null)" || return 1
-  url="https://raw.githubusercontent.com/Tony855/S5M-Master/\${S5M_SCRIPT_REF}/\${relative}"
+  url="https://raw.githubusercontent.com/Tony855/S5M-Master/${S5M_SCRIPT_REF}/${relative}"
   if ! curl --fail --location --silent --show-error "$url" -o "$destination" ||
      ! verify_git_blob "$destination" "$expected"; then
     rm -f -- "$destination"
