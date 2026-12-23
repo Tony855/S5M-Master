@@ -47,7 +47,12 @@ if systemctl is-active --quiet "$UNIT" 2>/dev/null; then : > "$BACKUP/server-act
 ACME_WEBROOT="/var/www/s5m-server-acme"
 if [[ -n "$S5M_DOMAIN" && "$HTTPS_ALREADY_CONFIGURED" -eq 0 ]]; then
   : > "$BACKUP/https-service-state-snapshot"
-  if [[ -d "$ACME_WEBROOT" ]]; then : > "$BACKUP/acme-webroot-present"; else : > "$BACKUP/acme-webroot-absent"; fi
+  if [[ -d "$ACME_WEBROOT" ]]; then
+    : > "$BACKUP/acme-webroot-present"
+    getfacl --recursive --physical --absolute-names --numeric "$ACME_WEBROOT" > "$BACKUP/acme-webroot.acl"
+  else
+    : > "$BACKUP/acme-webroot-absent"
+  fi
   if [[ -d "$ACME_WEBROOT/.well-known" ]]; then : > "$BACKUP/acme-well-known-present"; else : > "$BACKUP/acme-well-known-absent"; fi
   if [[ -d "$ACME_WEBROOT/.well-known/acme-challenge" ]]; then : > "$BACKUP/acme-challenge-present"; else : > "$BACKUP/acme-challenge-absent"; fi
   if systemctl is-enabled --quiet nginx 2>/dev/null; then : > "$BACKUP/nginx-enabled"; else : > "$BACKUP/nginx-disabled"; fi
@@ -278,6 +283,9 @@ rollback_install() {
     fi
     if [[ -f "$BACKUP/acme-webroot-absent" ]]; then
       rmdir "$ACME_WEBROOT" 2>/dev/null || true
+    fi
+    if [[ -s "$BACKUP/acme-webroot.acl" ]]; then
+      setfacl --restore="$BACKUP/acme-webroot.acl" || _record_rollback_error "恢复 ACME webroot 目录元数据/ACL"
     fi
     if [[ -e "$BACKUP/nginx-s5m-server.enabled" || -L "$BACKUP/nginx-s5m-server.enabled" ]]; then
       _rollback_fs "移除待恢复的 Nginx 站点启用链接" rm -f "$NGINX_ENABLED"
