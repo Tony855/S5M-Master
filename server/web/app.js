@@ -3,6 +3,30 @@ const { createApp, ref, reactive, onMounted, onUnmounted, computed, watch, nextT
 createApp({
   setup() {
     const page = ref('dashboard');
+    const navItems = [
+      { key: 'dashboard', label: '系统概览', icon: ElementPlusIconsVue.DataBoard },
+      { key: 'proxies', label: '代理管理', icon: ElementPlusIconsVue.Connection },
+      { key: 'instances', label: '节点设备管理', icon: ElementPlusIconsVue.Monitor },
+      { key: 'config', label: '配置管理', icon: ElementPlusIconsVue.Setting },
+      { key: 'system', label: '系统运维', icon: ElementPlusIconsVue.Cpu }
+    ];
+    const pageTitle = computed(() => (navItems.find(item => item.key === page.value) || navItems[0]).label);
+    const themeOptions = [
+      { key: 'light', label: '经典浅色' },
+      { key: 'dark', label: '深色专业' },
+      { key: 'soft', label: '柔和灰白' },
+      { key: 'ocean', label: '蓝色科技' }
+    ];
+    const theme = ref(['light', 'dark', 'soft', 'ocean'].includes(localStorage.getItem('s5m_admin_theme')) ? localStorage.getItem('s5m_admin_theme') : 'light');
+    const currentThemeLabel = computed(() => (themeOptions.find(item => item.key === theme.value) || themeOptions[0]).label);
+    const setTheme = (value) => {
+      if (!themeOptions.some(item => item.key === value)) return;
+      theme.value = value;
+    };
+    watch(theme, value => {
+      document.documentElement.setAttribute('data-s5m-theme', value);
+      try { localStorage.setItem('s5m_admin_theme', value); } catch (_) {}
+    }, { immediate: true });
     const token = ref(localStorage.getItem('s5m_next_token') || '');
     const loginUser = ref('admin');
     const loginPass = ref('');
@@ -1766,7 +1790,7 @@ createApp({
     });
 
     return {
-      page, token, loginUser, loginPass, loggingIn, currentUser,
+      page, pageTitle, navItems, theme, themeOptions, currentThemeLabel, setTheme, token, loginUser, loginPass, loggingIn, currentUser,
       pwdDialog, pwdSaving, pwdForm, handleLoginEnter, handleUserMenu, resetPwdForm, changeAdminPassword,
       overview, traffic, realtimeStatus, connectBrowserEvents, proxies, loadingProxies, filteredProxies, availableMachineCodes, proxyGroupCodes, activeGroup,
       getUnboundCount, getMachineProxyCount, machineCodeOptionLabel, machineCodeStatus, nodeConfigState, openProxiesForMachine, openNodeConfigForMachine,
