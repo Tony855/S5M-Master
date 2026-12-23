@@ -47,7 +47,7 @@ NGINXEOF
 
   # Do not contact the ACME provider until the actual Nginx worker can serve
   # a root-owned challenge file over the configured virtual host.
-  ACME_PROBE_TOKEN="s5m-acme-probe-$(date +%s)-$"
+  ACME_PROBE_TOKEN="s5m-acme-probe-$(date +%s)-$BASHPID"
   ACME_PROBE_BODY="s5m-acme-webroot-readable-$ACME_PROBE_TOKEN"
   ACME_PROBE_FILE="$ACME_CHALLENGE_DIR/$ACME_PROBE_TOKEN"
   ACME_PROBE_RESPONSE="$INSTALL_TMP_DIR/acme-webroot-probe"
