@@ -2151,7 +2151,7 @@ func readSystemMachineID(path string) (string, error) {
 	if id == "" {
 		return "", fmt.Errorf("系统机器标识文件为空或格式无效")
 	}
-	return id[:11], nil
+	return id[:16], nil
 }
 
 var machineIDPersistenceMu sync.Mutex
@@ -2179,7 +2179,7 @@ func loadOrCreateMachineID(systemPath, storagePath string) (string, error) {
 			if err := syncDirectoryForFile(storagePath); err != nil {
 				return "", fmt.Errorf("同步备用机器标识目录失败: %w", err)
 			}
-			return id[:11], nil
+			return id[:16], nil
 		}
 	} else if !os.IsNotExist(err) {
 		return "", fmt.Errorf("读取备用机器标识失败: %w", err)
@@ -2214,7 +2214,7 @@ func loadOrCreateMachineID(systemPath, storagePath string) (string, error) {
 		if data, readErr := readTransactionFileNoFollow(storagePath, 128); readErr == nil {
 			if id := validStoredFallbackMachineID(data); id != "" {
 				if syncErr := syncDirectoryForFile(storagePath); syncErr == nil {
-					return id[:11], nil
+					return id[:16], nil
 				}
 			}
 		}
@@ -2223,10 +2223,47 @@ func loadOrCreateMachineID(systemPath, storagePath string) (string, error) {
 	if err := syncDirectoryForFile(storagePath); err != nil {
 		return "", fmt.Errorf("同步备用机器标识目录失败: %w", err)
 	}
-	return fullID[:11], nil
+	return fullID[:16], nil
 }
 
 func getMachineID() (string, error) {
+	// A bound Agent must retain the exact identity that its dedicated Master
+	// credential was issued for. New/unbound Agents use the 16-character ID.
+	configPath := filepath.Join(mihomoHome(), "agent.json")
+	if data, err := os.ReadFile(configPath); err == nil {
+		var cfg Config
+		if err := json.Unmarshal(data, &cfg); err != nil {
+			return "", fmt.Errorf("读取现有 Agent 绑定配置失败: %w", err)
+		}
+		if strings.TrimSpace(cfg.Token) != "" {
+			if stored := normalizeMachineID([]byte(cfg.MachineCode)); stored != "" {
+				if len(stored) != 11 && len(stored) != 16 {
+					return "", fmt.Errorf("现有绑定机器码长度无效，拒绝更改已绑定设备身份")
+				}
+				return stored, nil
+			}
+			// Older releases did not persist MachineCode in agent.json. Preserve
+			// their historical 11-character identity before upgrading the format.
+			legacyID, idErr := readSystemMachineID("/etc/machine-id")
+			if idErr != nil {
+				legacyID, idErr = loadOrCreateMachineID("/etc/machine-id", machineIDPath())
+			}
+			if idErr != nil || len(legacyID) < 11 {
+				return "", fmt.Errorf("无法恢复旧版 Agent 绑定机器码")
+			}
+			cfg.MachineCode = legacyID[:11]
+			updated, marshalErr := json.Marshal(cfg)
+			if marshalErr != nil {
+				return "", fmt.Errorf("序列化旧版 Agent 绑定身份失败")
+			}
+			if writeErr := atomicWriteFile(configPath, updated, 0600); writeErr != nil {
+				return "", fmt.Errorf("持久化旧版 Agent 绑定身份失败: %w", writeErr)
+			}
+			return cfg.MachineCode, nil
+		}
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("读取 Agent 绑定配置失败: %w", err)
+	}
 	return loadOrCreateMachineID("/etc/machine-id", machineIDPath())
 }
 
@@ -2470,13 +2507,6 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 	if welcome.Type != "welcome" || welcome.Protocol != 1 {
 		return fmt.Errorf("WebSocket 协议版本或欢迎消息无效")
 	}
-	// A rebind can close the socket while the welcome frame is being processed.
-	// Publish connected only if this exact socket still owns the current binding.
-	if !markAgentWebSocketConnected(conn, bindingGeneration) {
-		return fmt.Errorf("绑定凭证已更新，拒绝激活旧 WebSocket 会话")
-	}
-	agentConnectionFailed.Store(false)
-
 	heartbeatInterval := time.Duration(welcome.HeartbeatIntervalSec) * time.Second
 	if heartbeatInterval < 5*time.Second || heartbeatInterval > 60*time.Second {
 		heartbeatInterval = 30 * time.Second
@@ -2527,6 +2557,13 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 		if heartbeatAck.Type != "heartbeat.ack" || heartbeatAck.ID != heartbeatID || !heartbeatAck.OK {
 			return fmt.Errorf("主控端状态心跳确认无效: %s", heartbeatAck.Message)
 		}
+		// A successful socket upgrade/welcome is not an online confirmation.
+		// Wait until the Master has authenticated, persisted, and acknowledged
+		// the first heartbeat before publishing the connected state.
+		if !markAgentWebSocketConnected(conn, bindingGeneration) {
+			return fmt.Errorf("绑定凭证已更新，拒绝确认旧 WebSocket 会话")
+		}
+		agentConnectionFailed.Store(false)
 
 		// 2. Fetch config on the same socket. A hash prevents needless YAML transfers.
 		localHash := ""
@@ -2974,6 +3011,9 @@ func setAgentActiveWebSocket(conn *websocket.Conn, expectedGeneration uint64) bo
 		return false
 	}
 	agentActiveWSConn = conn
+	// A newly dialed socket is not connected until its first heartbeat is
+	// acknowledged by the Master. Never carry a previous session's state over.
+	agentConnected.Store(false)
 	return true
 }
 
@@ -3188,15 +3228,30 @@ func agentConfigHandler(w http.ResponseWriter, r *http.Request) {
 			configValid = false
 		}
 	}
+	hasToken := strings.TrimSpace(cfg.Token) != ""
+	connected := agentConnected.Load()
+	connectionError := agentConnectionFailed.Load()
+	connectionState := "unbound"
+	if hasToken {
+		connectionState = "connecting"
+		if connectionError {
+			connectionState = "reconnecting"
+		}
+		if connected {
+			connectionState = "online"
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"has_token":       strings.TrimSpace(cfg.Token) != "",
-		"central_url":     cfg.CentralURL,
-		"connected":       agentConnected.Load(),
-		"connection_error": agentConnectionFailed.Load(),
-		"config_exists":   configExists,
-		"config_readable": configReadable,
-		"config_valid":    configValid,
+		"has_token":        hasToken,
+		"central_url":      cfg.CentralURL,
+		"connected":        connected,
+		"connection_error": connectionError,
+		"connection_state": connectionState,
+		"config_exists":    configExists,
+		"config_readable":  configReadable,
+		"config_valid":     configValid,
 	})
 }
 
