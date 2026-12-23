@@ -113,8 +113,9 @@ func TestValidateProxyRejectsUnknownModeAndInvalidPorts(t *testing.T) {
 			proxy: Proxy{Name: "proxy-a", Type: "socks5", Server: "example.com", Port: 1080, MachineCode: ""},
 		},
 		{
-			name:  "explicit global association is valid",
+			name:  "reserved global association is rejected",
 			proxy: Proxy{Name: "proxy-a", Type: "socks5", Server: "example.com", Port: 1080, MachineCode: "__GLOBAL__"},
+			want:  "关联机器码格式错误",
 		},
 		{
 			name:  "valid machine association is trimmed",
