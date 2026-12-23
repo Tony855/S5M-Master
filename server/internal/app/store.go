@@ -602,53 +602,6 @@ func (s *Store) DeleteProxies(ids []int64) error {
 	return tx.Commit()
 }
 
-func (s *Store) BindProxiesToMachine(ids []int64, machineCode string) error {
-	if len(ids) == 0 {
-		return fmt.Errorf("未选择代理")
-	}
-	machineCode = strings.TrimSpace(machineCode)
-	if machineCode == "" || machineCode == "__GLOBAL__" || len(machineCode) > 64 {
-		return fmt.Errorf("节点实例机器码无效")
-	}
-	for _, ch := range machineCode {
-		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-') {
-			return fmt.Errorf("节点实例机器码无效")
-		}
-	}
-	// Validate the complete request before mutation. Duplicate IDs must not
-	// inflate the API's updated count or silently repeat the same association.
-	seen := make(map[int64]struct{}, len(ids))
-	for _, id := range ids {
-		if id <= 0 {
-			return fmt.Errorf("代理 ID 无效")
-		}
-		if _, exists := seen[id]; exists {
-			return fmt.Errorf("代理 ID %d 重复", id)
-		}
-		seen[id] = struct{}{}
-	}
-
-	tx, err := s.db.Beginx()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for _, id := range ids {
-		result, err := tx.Exec(`UPDATE proxies SET machine_code=? WHERE id=?`, machineCode, id)
-		if err != nil {
-			return err
-		}
-		affected, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if affected != 1 {
-			return fmt.Errorf("代理 ID %d 不存在，已取消整批关联", id)
-		}
-	}
-	return tx.Commit()
-}
-
 func (s *Store) DeleteSettings(keys []string) error {
 	tx, err := s.db.Beginx()
 	if err != nil {
