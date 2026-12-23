@@ -40,7 +40,7 @@ func (s *Store) CompleteAgentRegistration(ctx context.Context, machineCode, pres
 
 	var globalCredential string
 	if err := tx.QueryRowContext(ctx,
-		"SELECT COALESCE(value, '') FROM settings WHERE key = 'agent_token'",
+		"SELECT COALESCE(value, '') FROM settings WHERE key = 'agent_token' FOR SHARE",
 	).Scan(&globalCredential); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("读取主控端全局凭据失败: %w", err)
 	}
