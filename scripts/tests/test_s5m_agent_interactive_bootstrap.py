@@ -80,4 +80,15 @@ assert normalized.stdout.strip() == (
     "Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready"
 ), repr(normalized.stdout)
 
-print("Interactive Agent helper bootstrap, registration-pending normalization, and latest-release version scope tests passed.")
+# Matching must tolerate Docker's escaped newline plus surrounding health-log entries.
+for health_log in (
+    "Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\\\\n",
+    "older probe\\nRegistration pending: Agent is not bound; registration page remains available but DNS is NOT ready\\\\n",
+):
+    result = subprocess.run(
+        ["bash", "-c", "case \\"$1\\" in *'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'*) exit 0;; *) exit 1;; esac", "test", health_log],
+        check=False,
+    )
+    assert result.returncode == 0, repr(health_log)
+
+print("Interactive Agent helper bootstrap, registration-pending matching, and latest-release version scope tests passed.")
