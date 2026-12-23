@@ -1153,7 +1153,7 @@ func TestLoadOrCreateMachineIDFallbackIsStableAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(first) != 16 {
-		t.Fatalf("machine ID length = %d, want 11", len(first))
+		t.Fatalf("machine ID length = %d, want 16", len(first))
 	}
 	info, err := os.Stat(storagePath)
 	if err != nil {
@@ -1575,18 +1575,24 @@ func TestAgentConfigHandlerDistinguishesBindingFromConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	previous := agentConnected.Load()
+	previousError := agentConnectionFailed.Load()
 	defer agentConnected.Store(previous)
+	defer agentConnectionFailed.Store(previousError)
 
 	cases := []struct {
 		name      string
 		connected bool
+		failed    bool
+		wantState string
 	}{
-		{name: "bound but disconnected", connected: false},
-		{name: "active websocket", connected: true},
+		{name: "bound but connecting", connected: false, failed: false, wantState: "connecting"},
+		{name: "connection retrying", connected: false, failed: true, wantState: "reconnecting"},
+		{name: "authenticated heartbeat acknowledged", connected: true, failed: false, wantState: "online"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			agentConnected.Store(tc.connected)
+			agentConnectionFailed.Store(tc.failed)
 			req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
 			rec := httptest.NewRecorder()
 			agentConfigHandler(rec, req)
@@ -1602,6 +1608,9 @@ func TestAgentConfigHandlerDistinguishesBindingFromConnection(t *testing.T) {
 			}
 			if got["connected"] != tc.connected {
 				t.Fatalf("connected = %#v, want %v", got["connected"], tc.connected)
+			}
+			if got["connection_state"] != tc.wantState {
+				t.Fatalf("connection_state = %#v, want %q", got["connection_state"], tc.wantState)
 			}
 			if got["central_url"] != "https://controller.example" {
 				t.Fatalf("central_url = %#v", got["central_url"])
