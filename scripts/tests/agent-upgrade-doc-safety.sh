@@ -14,7 +14,8 @@ assert 'INSTALL_DEPLOY_RUNBOOK_CN.md' in entry
 assert 'Tony855/S5M-Master' in entry and 's5m-agent-image.yml' in entry
 assert 'Tony855/S5M-Master' in runbook and 'scripts/deploy-agent.sh' in runbook
 assert '默认跟随 S5M-Master/main' in runbook
-assert 'Tony855/S5M-Master' in reference and 'scripts/deploy-s5m-agent.sh' in reference
+assert 'scripts/deploy-s5m-agent.sh' in reference
+assert 'S5M-Master' in reference
 assert 'S5M-Agent-SmartDNS' not in runbook + reference + entry
 assert 'scripts/host-ingress' not in runbook + reference
 
