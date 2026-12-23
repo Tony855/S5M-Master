@@ -1,6 +1,6 @@
 # S5M 安装与部署运行手册（Tony855/S5M-Master）
 
-> 本手册以本仓库安装器、部署脚本和 CI 工作流为准。请勿混用另一个 S5M 仓库的镜像标签、环境文件或数据目录。生产环境必须通过 `S5M_INSTALL_REF` 固定到已验证的正式版本 tag 或完整 commit SHA；`main` 仅用于开发/临时验证，Agent 镜像的 `:dev` / `:latest` 仅用于测试。安装器会输出最终解析的 commit SHA。
+> 本手册以本仓库安装器、部署脚本和 CI 工作流为准。请勿混用另一个 S5M 仓库的镜像标签、环境文件或数据目录。主控端默认采用 `S5M_INSTALL_REF=main`，每次安装/升级自动获取 `Tony855/S5M-Master` 的 `main` 分支最新提交，并解析、检出该提交的完整 SHA 后执行安装。需要复现或锁定某次部署时，可显式指定已验证的正式版本 tag 或完整 commit SHA。Agent 镜像的 `:dev` / `:latest` 仅用于测试。安装器会输出最终解析的 commit SHA。
 
 ## 1. 部署边界与拓扑
 
@@ -58,19 +58,33 @@ sudo apt-get update
 
 安装入口固定使用 `/root/S5M-Master`。先将仓库克隆到该目录，再执行安装器；不要在普通用户 home 下 clone 后直接运行相对路径，也不要把 clone 和安装命令混为同一个工作目录。
 
-生产首次安装必须选择已验证的正式版本 tag（示例名称仅作占位，替换为仓库实际存在的 tag）：
+首次安装（默认跟随 main 最新代码）：
 
 ```bash
 sudo git clone https://github.com/Tony855/S5M-Master.git /root/S5M-Master
-sudo env S5M_INSTALL_REF=vX.Y.Z bash /root/S5M-Master/scripts/install.sh
+sudo env S5M_INSTALL_REF=main bash /root/S5M-Master/scripts/install.sh
 ```
 
-如需按不可变 commit 安装，将 `S5M_INSTALL_REF` 设置为完整 commit SHA。仅开发/临时验证可显式使用 `S5M_INSTALL_REF=main`。安装器会先检查现有目录的 Git 来源和工作区是否干净，再获取指定 ref 并以 detached HEAD 安装；不会自动跟进 main。已有目录存在未提交修改、origin 不匹配或 ref 无法解析时会停止，不覆盖本地修改。
+以后每次升级，直接重新执行：
+
+```bash
+sudo env S5M_INSTALL_REF=main bash /root/S5M-Master/scripts/install.sh
+```
+
+`S5M_INSTALL_REF=main` 会让安装器在每次运行时执行 Git fetch，解析 `origin/main` 当前指向的完整 commit SHA，再以 detached HEAD 检出该提交并执行安装；不是只更新本地安装脚本，也不是固定在首次 clone 的版本。若希望下载最新入口脚本后再运行，也可使用：
+
+```bash
+sudo curl -fL https://raw.githubusercontent.com/Tony855/S5M-Master/main/scripts/install.sh -o /tmp/s5m-master-install.sh
+sudo chmod 700 /tmp/s5m-master-install.sh
+sudo env S5M_INSTALL_REF=main bash /tmp/s5m-master-install.sh
+```
+
+需要复现或锁定某次部署时，可将 `S5M_INSTALL_REF` 改为已验证的正式版本 tag 或完整 commit SHA。安装器会先检查现有目录的 Git 来源和工作区是否干净，再获取指定 ref 并以 detached HEAD 安装；已有目录存在未提交修改、origin 不匹配或 ref 无法解析时会停止，不覆盖本地修改。自动跟随 main 也意味着 main 上新合并的代码会进入下一次升级；生产升级前应确认相关 CI 已通过，并在升级后核对安装器输出的 commit SHA。
 
 首次安装不启用 HTTPS（二选一）：
 
 ```bash
-sudo env S5M_INSTALL_REF=vX.Y.Z bash /root/S5M-Master/scripts/install.sh
+sudo env S5M_INSTALL_REF=main bash /root/S5M-Master/scripts/install.sh
 ```
 
 ### 安装时配置 HTTPS（推荐）
@@ -81,7 +95,7 @@ sudo env S5M_INSTALL_REF=vX.Y.Z bash /root/S5M-Master/scripts/install.sh
 sudo env S5M_INSTALL_REF=vX.Y.Z S5M_DOMAIN=panel.example.com S5M_EMAIL=admin@example.com bash /root/S5M-Master/scripts/install.sh
 ```
 
-替换为实际正式 tag、域名和邮箱。安装器会配置 Nginx、申请 Let's Encrypt 证书、设置 HTTPS 反向代理和续期检查。签发或 HTTPS 健康检查失败时安装器会执行回滚。若已有 HTTPS 配置，先检查现有 Nginx/证书，避免其他站点配置冲突。
+替换为实际域名和邮箱。此处同样使用 `S5M_INSTALL_REF=main` 跟随最新主控代码；如需固定版本，将其替换为已验证的正式 tag 或完整 commit SHA。安装器会配置 Nginx、申请 Let's Encrypt 证书、设置 HTTPS 反向代理和续期检查。签发或 HTTPS 健康检查失败时安装器会执行回滚。若已有 HTTPS 配置，先检查现有 Nginx/证书，避免其他站点配置冲突。
 
 ### 安装后核验
 
@@ -177,6 +191,9 @@ sudo tar -czf /var/backups/s5m/agent-data-$(date +%F-%H%M).tar.gz -C "$(dirname 
 
 ### 升级与失败处理原则
 
+- **主控默认升级命令**：`sudo env S5M_INSTALL_REF=main bash /root/S5M-Master/scripts/install.sh`。每次执行都会获取 `main` 最新提交、解析完整 SHA 并安装该版本；若使用 `/tmp/s5m-master-install.sh` 最新入口脚本，仍需显式设置 `S5M_INSTALL_REF=main`。
+- **主控升级保护**：安装器检查 Git origin 与工作区状态；存在未提交修改、仓库来源不符或 ref 无法解析时停止，不覆盖本地修改。升级前会备份数据库（custom format）、环境配置、二进制及 systemd 状态；失败时按安装器事务流程回滚。不要手动绕过这些检查。
+- 自动跟随 `main` 不等于自动定时升级：只有管理员执行安装/升级命令时才会拉取当时最新的 main。每次升级前确认 CI 通过，并记录安装器输出的 commit SHA。
 - Agent 升级由 Agent 仓库 canonical deployer 负责；Master 不再实现或维护 Agent 容器升级逻辑。
 - 普通升级、显式 FULL_RESET、永久备份及失败即停止行为，以 Agent 仓库的部署生命周期合同为准。
 - 候选容器启动、业务健康检查或 routed ingress 验收失败时，立即停止部署流程；不自动恢复旧容器、旧配置或旧数据。
