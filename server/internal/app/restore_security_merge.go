@@ -90,7 +90,7 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 	// proxy is an exact semantic match; never attach a live grant to a different
 	// proxy that merely reused the same numeric ID or display name.
 	bindingRows, err := sourceTx.QueryContext(ctx, `
-		SELECT b.agent_id::text, a.machine_code, b.state, b.created_at, b.revoked_at,
+		SELECT b.agent_id::text, a.machine_code, b.proxy_id, b.state, b.created_at, b.revoked_at,
 		       p.name, p.type, p.server, p.port, p.source_cidr, p.config_json::text
 		  FROM proxy_agent_bindings b
 		  JOIN agent_identities a ON a.agent_id=b.agent_id
@@ -100,13 +100,14 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 	if err != nil {
 		return fmt.Errorf("读取线上 Agent 代理授权关系失败: %w", err)
 	}
-	missingGrantReview := make(map[string]struct{})
+	missingGrantReview := make(map[string][]int64)
 	for bindingRows.Next() {
 		var agentID, machineCode, state, name, proxyType, server, sourceCIDR, configJSON string
+		var sourceProxyID int64
 		var createdAt time.Time
 		var revokedAt sql.NullTime
 		var port int
-		if err := bindingRows.Scan(&agentID, &machineCode, &state, &createdAt, &revokedAt, &name, &proxyType, &server, &port, &sourceCIDR, &configJSON); err != nil {
+		if err := bindingRows.Scan(&agentID, &machineCode, &sourceProxyID, &state, &createdAt, &revokedAt, &name, &proxyType, &server, &port, &sourceCIDR, &configJSON); err != nil {
 			bindingRows.Close()
 			return fmt.Errorf("读取线上 Agent 代理授权记录失败: %w", err)
 		}
@@ -118,7 +119,7 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 		`, name, proxyType, server, port, sourceCIDR, configJSON).Scan(&candidateProxyID)
 		if matchErr == sql.ErrNoRows {
 			if state == "active" {
-				missingGrantReview[machineCode] = struct{}{}
+				missingGrantReview[machineCode] = append(missingGrantReview[machineCode], sourceProxyID)
 			}
 			continue
 		}
@@ -142,13 +143,49 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 		return fmt.Errorf("关闭线上 Agent 代理授权查询失败: %w", err)
 	}
 
-	for machineCode := range missingGrantReview {
-		reason := "恢复备份中的代理配置与线上授权对象不一致；请管理员复核并重新授权"
+	for machineCode, proxyIDs := range missingGrantReview {
+		reason := "恢复备份中的代理配置与线上授权对象不一致；已隔离不匹配授权，请管理员复核并重新授权"
 		if _, err := targetTx.ExecContext(ctx, `
 			INSERT INTO settings(key,value) VALUES($1,$2)
 			ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
 		`, "agent_policy_review_"+machineCode, reason); err != nil {
 			return fmt.Errorf("标记代理对象不匹配的 Agent 策略复核状态失败 (%s): %w", machineCode, err)
+		}
+		// A grant that cannot be mapped to the restored proxy graph must also
+		// fence the Agent immediately; a policy-review flag alone would leave
+		// the Agent's already-running dataplane with its pre-restore policy.
+		var agentID string
+		if err := targetTx.QueryRowContext(ctx, "SELECT agent_id::text FROM agent_identities WHERE machine_code=$1", machineCode).Scan(&agentID); err != nil {
+			return fmt.Errorf("读取代理授权不匹配的 Agent 身份失败 (%s): %w", machineCode, err)
+		}
+		var authorizationRevision int64
+		if err := targetTx.QueryRowContext(ctx, `
+			UPDATE agent_identities SET authorization_revision=authorization_revision+1
+			 WHERE agent_id=$1::uuid RETURNING authorization_revision
+		`, agentID).Scan(&authorizationRevision); err != nil {
+			return fmt.Errorf("推进代理授权不匹配的 Agent 授权版本失败 (%s): %w", machineCode, err)
+		}
+		var revokeEpoch int64
+		if err := targetTx.QueryRowContext(ctx, `
+			INSERT INTO agent_authorization_revocation_state(agent_id,revoke_epoch)
+			VALUES($1::uuid,1)
+			ON CONFLICT(agent_id) DO UPDATE
+			   SET revoke_epoch=agent_authorization_revocation_state.revoke_epoch+1,
+			       updated_at=CURRENT_TIMESTAMP
+			RETURNING revoke_epoch
+		`, agentID).Scan(&revokeEpoch); err != nil {
+			return fmt.Errorf("推进代理授权不匹配的 Agent 撤权 epoch 失败 (%s): %w", machineCode, err)
+		}
+		revokedProxyIDs, err := json.Marshal(proxyIDs)
+		if err != nil {
+			return fmt.Errorf("序列化代理授权不匹配的代理 ID 失败 (%s): %w", machineCode, err)
+		}
+		if _, err := targetTx.ExecContext(ctx, `
+			INSERT INTO agent_authorization_revocation_outbox(
+				agent_id,machine_code,event_type,revoke_epoch,authorization_revision,revoked_proxy_ids
+			) VALUES($1::uuid,$2,'authorization_revoked',$3,$4,$5::jsonb)
+		`, agentID, machineCode, revokeEpoch, authorizationRevision, string(revokedProxyIDs)); err != nil {
+			return fmt.Errorf("写入代理授权不匹配的 Agent 撤权事件失败 (%s): %w", machineCode, err)
 		}
 	}
 
