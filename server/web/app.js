@@ -1705,8 +1705,9 @@ createApp({
       const child = findYamlChild(lines, bounds, 'nameserver');
       if (child.index < 0) { configDnsNameservers.value = ''; return; }
       const rawLine = lines[child.index];
-      const commentAt = yamlInlineCommentIndex(rawLine);
-      const rawValue = rawLine.trim().slice('nameserver:'.length, commentAt < 0 ? undefined : commentAt).trim();
+      const trimmedLine = rawLine.trim();
+      const commentAt = yamlInlineCommentIndex(trimmedLine);
+      const rawValue = trimmedLine.slice('nameserver:'.length, commentAt < 0 ? undefined : commentAt).trim();
       if (rawValue.startsWith('[')) {
         try { configDnsNameservers.value = (parseYamlFlowSequence(rawValue) || []).join('\\n'); }
         catch (_) { configDnsNameservers.value = ''; }
@@ -1740,8 +1741,9 @@ createApp({
             index = bounds.end;
           }
           const keyIndent = yamlIndent(lines[index]);
-          const commentAt = yamlInlineCommentIndex(lines[index]);
-          const rawValue = lines[index].trim().slice('nameserver:'.length, commentAt < 0 ? undefined : commentAt).trim();
+          const trimmedLine = lines[index].trim();
+          const commentAt = yamlInlineCommentIndex(trimmedLine);
+          const rawValue = trimmedLine.slice('nameserver:'.length, commentAt < 0 ? undefined : commentAt).trim();
           if (rawValue) {
             if (!rawValue.startsWith('[')) {
               throw new Error('当前 nameserver 使用非列表格式；为避免破坏原 YAML，请先在高级配置中改为列表格式');
