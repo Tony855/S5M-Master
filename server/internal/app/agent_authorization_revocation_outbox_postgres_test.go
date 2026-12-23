@@ -207,6 +207,70 @@ func TestPostgresAgentWebSocketRevocationPollDeliversOneLeasedEvent(t *testing.T
 }
 
 
+
+// A newer revoke may be ACKed before an older event when concurrent sessions
+// lease separate rows. Apply must not clear the durable Fence until all events
+// for the Agent have exact ACKs.
+func TestPostgresApplyDoesNotClearFenceWhileOlderRevocationRemainsPending(t *testing.T) {
+	store := openIsolatedRevocationTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	const machine = "out-of-order-revocation-ack-agent"
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + machine: "out-of-order-token"}); err != nil { t.Fatal(err) }
+	agentID, err := store.EnsureAgentIdentity(ctx, machine)
+	if err != nil { t.Fatal(err) }
+	if _, err := store.db.ExecContext(ctx, "UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP,authorization_revision=4 WHERE agent_id=?::uuid", agentID); err != nil { t.Fatal(err) }
+	var proxyID int64
+	if err := store.db.QueryRowContext(ctx, "INSERT INTO proxies(name,type,server,port) VALUES('out-of-order-clear-proxy','socks5','127.0.0.1',1080) RETURNING id").Scan(&proxyID); err != nil { t.Fatal(err) }
+	if _, err := store.db.ExecContext(ctx, "INSERT INTO proxy_agent_bindings(proxy_id,agent_id,state) VALUES(?,?::uuid,'active')", proxyID, agentID); err != nil { t.Fatal(err) }
+
+	insertEvent := func(epoch, revision int64) string {
+		t.Helper()
+		var eventID string
+		proxyJSON, err := json.Marshal([]int64{proxyID})
+		if err != nil { t.Fatal(err) }
+		if err := store.db.QueryRowContext(ctx, `
+			INSERT INTO agent_authorization_revocation_outbox(agent_id,machine_code,event_type,revoke_epoch,authorization_revision,revoked_proxy_ids)
+			VALUES(?::uuid,?,'authorization_revoked',?,?,?::jsonb)
+			RETURNING event_id::text
+		`, agentID, machine, epoch, revision, string(proxyJSON)).Scan(&eventID); err != nil { t.Fatal(err) }
+		return eventID
+	}
+	olderEventID := insertEvent(1, 2)
+	time.Sleep(10 * time.Millisecond)
+	newerEventID := insertEvent(2, 3)
+	events, err := store.ClaimAgentAuthorizationRevocations(ctx, machine, 2, 30*time.Second)
+	if err != nil { t.Fatal(err) }
+	if len(events) != 2 || events[0].EventID != olderEventID || events[1].EventID != newerEventID {
+		t.Fatalf("unexpected concurrent revoke leases: %+v", events)
+	}
+	newerReceipt := testAgentAuthorizationRevocationReceipt(events[1].LeaseToken, newerEventID, agentID, machine, 2, 3)
+	if err := store.AcknowledgeAgentAuthorizationRevocation(ctx, events[1].LeaseToken, newerReceipt); err != nil { t.Fatalf("ACK newer revoke first: %v", err) }
+
+	applyAndActivate := func(requestID, config string) *AgentApplySnapshot {
+		t.Helper()
+		snapshot, err := store.PrepareAgentApplySnapshot(ctx, machine, requestID, config)
+		if err != nil { t.Fatalf("prepare Apply %s: %v", requestID, err) }
+		if err := store.AckAgentApply(ctx, machine, snapshot.RequestID, snapshot.Generation, "applied", snapshot.SHA256, "none", "applied"); err != nil { t.Fatalf("ACK Apply %s: %v", requestID, err) }
+		if err := store.ActivateAgentApply(ctx, machine, snapshot.RequestID, snapshot.Generation, snapshot.SHA256); err != nil { t.Fatalf("activate Apply %s: %v", requestID, err) }
+		return snapshot
+	}
+	applyAndActivate("out-of-order-first-apply", "mixed-port: 7890\n")
+	clearAuth, err := store.PendingAgentAuthorizationRevocationClear(ctx, machine)
+	if err != nil { t.Fatal(err) }
+	if clearAuth != nil { t.Fatalf("issued clear authorization while older revoke was pending: %+v", clearAuth) }
+
+	olderReceipt := testAgentAuthorizationRevocationReceipt(events[0].LeaseToken, olderEventID, agentID, machine, 1, 2)
+	if err := store.AcknowledgeAgentAuthorizationRevocation(ctx, events[0].LeaseToken, olderReceipt); err != nil { t.Fatalf("ACK older revoke: %v", err) }
+	applyAndActivate("out-of-order-second-apply", "mixed-port: 7891\n")
+	clearAuth, err = store.PendingAgentAuthorizationRevocationClear(ctx, machine)
+	if err != nil { t.Fatal(err) }
+	if clearAuth == nil || clearAuth.SupersedesEventID != newerEventID {
+		t.Fatalf("expected clear authorization only after all revoke ACKs, got %+v", clearAuth)
+	}
+}
+
+
 func TestPostgresApplyActivationCreatesTupleBoundRevocationClearOutbox(t *testing.T) {
  store:=openIsolatedRevocationTestStore(t)
  ctx,cancel:=context.WithTimeout(context.Background(),90*time.Second)
