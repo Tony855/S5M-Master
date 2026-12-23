@@ -53,7 +53,7 @@ func ParseBearerToken(header string, signingKey []byte) (Identity, error) {
 	code, codeOK := claims["sub"].(string)
 	role, roleOK := claims["role"].(string)
 	version, versionOK := claims["ver"].(string)
-	if !codeOK || code == "" || !roleOK || role != "agent" || !versionOK || version == "" {
+	if !codeOK || code == "" || code == "__GLOBAL__" || !roleOK || role != "agent" || !versionOK || version == "" {
 		return Identity{}, fmt.Errorf("Agent 身份无效")
 	}
 	return Identity{MachineCode: code, CredentialVersion: version}, nil
