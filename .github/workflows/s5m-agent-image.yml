@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "S5M-Agent image version (semantic version, without v)"
+        description: "S5M-Agent image version (X.Y.Z or vX.Y.Z)"
         required: true
         type: string
       publish:
@@ -41,10 +41,11 @@ jobs:
       - name: Checkout S5M-Master source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Validate release version and Agent image sources
+      - name: Validate and normalize release version and Agent image sources
+        id: validate
         shell: bash
         env:
-          VERSION: ${{ inputs.version }}
+          INPUT_VERSION: ${{ inputs.version }}
           DOCKERFILE: ${{ matrix.dockerfile }}
           PUBLISH: ${{ inputs.publish }}
         run: |
@@ -54,10 +55,16 @@ jobs:
             echo "Publishing official Agent images is allowed only from refs/heads/main." >&2
             exit 1
           fi
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
-            echo "Version must be X.Y.Z without a leading v." >&2
+
+          VERSION="$INPUT_VERSION"
+          VERSION="${VERSION#v}"
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
+            echo "Version must be X.Y.Z or vX.Y.Z (numeric semantic version)." >&2
             exit 1
           }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Normalized image version: $VERSION"
+
           test -f "$DOCKERFILE"
           test -f agent/go.mod
           grep -Fq 'org.opencontainers.image.source="https://github.com/Tony855/S5M-Master"' "$DOCKERFILE"
@@ -84,11 +91,11 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: ${{ inputs.publish }}
           tags: |
-            ghcr.io/tony855/${{ matrix.image }}:${{ inputs.version }}
+            ghcr.io/tony855/${{ matrix.image }}:${{ steps.validate.outputs.version }}
             ${{ inputs.publish && format('ghcr.io/tony855/{0}:latest', matrix.image) || '' }}
           labels: |
             org.opencontainers.image.title=S5M-Agent ${{ matrix.variant }}
             org.opencontainers.image.description=S5M-Master Agent execution plane
             org.opencontainers.image.source=https://github.com/Tony855/S5M-Master
-            org.opencontainers.image.version=${{ inputs.version }}
+            org.opencontainers.image.version=${{ steps.validate.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
