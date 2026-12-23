@@ -1572,11 +1572,17 @@ func TestMachineProxyModeAPIStoresModeIndependently(t *testing.T) {
 	app.handleGetMachineProxyMode(getRec, get)
 	if getRec.Code != http.StatusOK || !strings.Contains(getRec.Body.String(), `"routing_mode":"return"`) { t.Fatalf("GET status=%d body=%s", getRec.Code, getRec.Body.String()) }
 
+	if err := store.UpdateSettings(map[string]string{"agent_machine_gate-test": "dedicated-token"}); err != nil {
+		t.Fatalf("seed Agent credential for gate assertion: %v", err)
+	}
 	bad := httptest.NewRequest(http.MethodPut, "/api/v1/nodes/node-a/proxy-mode", strings.NewReader(`{"routing_mode":"unknown"}`))
 	bad.SetPathValue("code", "node-a")
 	badRec := httptest.NewRecorder()
 	app.handleSetMachineProxyMode(badRec, bad)
 	if badRec.Code != http.StatusBadRequest { t.Fatalf("invalid mode status=%d body=%s", badRec.Code, badRec.Body.String()) }
+	if reason, err := store.AgentPolicyReview("gate-test"); err != nil || reason != "" {
+		t.Fatalf("rejected invalid mode stranded an unrelated Agent behind review gate: reason=%q err=%v", reason, err)
+	}
 }
 
 func TestParseProxyLineAcceptsSocks5HAliasAndCredentials(t *testing.T) {
