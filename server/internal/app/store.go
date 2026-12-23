@@ -606,13 +606,13 @@ func (s *Store) deleteProxiesWithRevocation(proxyIDs []int64, single bool) error
 	// against concurrent Agent deletion and grant replacement.
 	oldCodes := make(map[string]struct{})
 	for _, proxyID := range ids {
-		rows, err := tx.Query(\`
+		rows, err := tx.Query(`
 			SELECT a.machine_code
 			  FROM proxy_agent_bindings b
 			  JOIN agent_identities a ON a.agent_id=b.agent_id
 			 WHERE b.proxy_id=? AND b.state='active'
 			 ORDER BY a.machine_code
-		\`, proxyID)
+		`, proxyID)
 		if err != nil {
 			return fmt.Errorf("读取代理 %d 的 Agent 授权失败: %w", proxyID, err)
 		}
@@ -659,14 +659,14 @@ func (s *Store) deleteProxiesWithRevocation(proxyIDs []int64, single bool) error
 
 	revokedByAgent := make(map[string][]int64)
 	for _, proxyID := range ids {
-		rows, err := tx.Query(\`
+		rows, err := tx.Query(`
 			SELECT a.machine_code
 			  FROM proxy_agent_bindings b
 			  JOIN agent_identities a ON a.agent_id=b.agent_id
 			 WHERE b.proxy_id=? AND b.state='active'
 			 ORDER BY a.machine_code
 			 FOR UPDATE OF b
-		\`, proxyID)
+		`, proxyID)
 		if err != nil {
 			return fmt.Errorf("锁定代理 %d 的有效授权失败: %w", proxyID, err)
 		}
@@ -699,12 +699,12 @@ func (s *Store) deleteProxiesWithRevocation(proxyIDs []int64, single bool) error
 	sort.Strings(agentIDs)
 	for _, agentID := range agentIDs {
 		var revision int64
-		if err := tx.QueryRow(\`
+		if err := tx.QueryRow(`
 			UPDATE agent_identities
 			   SET authorization_revision=authorization_revision+1
 			 WHERE agent_id=?::uuid
 			RETURNING authorization_revision
-		\`, agentID).Scan(&revision); err != nil {
+		`, agentID).Scan(&revision); err != nil {
 			return fmt.Errorf("递增代理删除涉及的 Agent 授权版本失败 (%s): %w", agentID, err)
 		}
 		if err := enqueueProxyGrantRevocation(tx, agentID, revision, revokedByAgent[agentID]); err != nil {
