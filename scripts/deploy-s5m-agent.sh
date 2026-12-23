@@ -66,19 +66,41 @@ PY
 }
 
 s5m_fetch_verified_asset() {
-  local relative="$1" destination="$2" metadata expected url
+  local relative="$1" destination="$2" metadata expected url metadata_tmp http_code
   [[ "$relative" =~ ^[A-Za-z0-9._/-]+$ && "$relative" != *".."* ]] || return 1
-  metadata="$(curl --fail --location --silent --show-error \
-    -H 'Accept: application/vnd.github+json' \
-    "https://api.github.com/repos/Tony855/S5M-Master/contents/${relative}?ref=${S5M_SCRIPT_REF}")" || return 1
-  expected="$(printf '%s' "$metadata" | python3 -c 'import json,re,sys; d=json.load(sys.stdin); s=d.get("sha",""); print(s); sys.exit(0 if d.get("type")=="file" and re.fullmatch(r"[0-9a-f]{40}",s) else 1)' 2>/dev/null)" || return 1
   url="https://raw.githubusercontent.com/Tony855/S5M-Master/${S5M_SCRIPT_REF}/${relative}"
-  if ! curl --fail --location --silent --show-error "$url" -o "$destination" ||
-     ! verify_git_blob "$destination" "$expected"; then
-    rm -f -- "$destination"
-    printf '[S5M-Agent][ERROR] Git Blob 完整性验证失败：%s\n' "$relative" >&2
-    return 1
+  metadata_tmp="$(mktemp)" || return 1
+  http_code="$(curl --location --silent --show-error -o "$metadata_tmp" -w '%{http_code}' \
+    -H 'Accept: application/vnd.github+json' \
+    "https://api.github.com/repos/Tony855/S5M-Master/contents/${relative}?ref=${S5M_SCRIPT_REF}")" || {
+      rm -f -- "$metadata_tmp"; return 1;
+    }
+  if [[ "$http_code" == "200" ]]; then
+    metadata="$(cat "$metadata_tmp")"
+    expected="$(printf '%s' "$metadata" | python3 -c 'import json,re,sys; d=json.load(sys.stdin); s=d.get("sha",""); print(s); sys.exit(0 if d.get("type")=="file" and re.fullmatch(r"[0-9a-f]{40}",s) else 1)' 2>/dev/null)" || {
+      rm -f -- "$metadata_tmp"; return 1;
+    }
+    rm -f -- "$metadata_tmp"
+    if ! curl --fail --location --silent --show-error "$url" -o "$destination" ||
+       ! verify_git_blob "$destination" "$expected"; then
+      rm -f -- "$destination"
+      printf '[S5M-Agent][ERROR] Git Blob 完整性验证失败：%s\\n' "$relative" >&2
+      return 1
+    fi
+    return 0
   fi
+  rm -f -- "$metadata_tmp"
+  if [[ "$http_code" == "403" ]]; then
+    # The URL is pinned to the resolved immutable commit SHA. Keep caller-side
+    # bash syntax and required-symbol checks mandatory in this fallback path.
+    if curl --fail --location --silent --show-error "$url" -o "$destination" && [[ -s "$destination" ]]; then
+      printf '[S5M-Agent][WARN] GitHub Contents API 返回 403；改用固定提交的 raw 文件并执行结构校验。\\n' >&2
+      return 0
+    fi
+    rm -f -- "$destination"
+  fi
+  printf '[S5M-Agent][ERROR] GitHub Contents API 请求失败（HTTP %s）：%s\\n' "$http_code" "$relative" >&2
+  return 1
 }
 
 
