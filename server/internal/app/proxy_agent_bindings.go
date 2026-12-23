@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"database/sql"
 	"fmt"
 	"sort"
@@ -176,7 +175,6 @@ func (s *Store) ReplaceProxyAgentBindings(proxyID int64, machineCodes []string) 
 
 	type proxyGrantChange struct {
 		proxyID int64
-		oldCodes []string
 	}
 	changes := make([]proxyGrantChange, 0, len(ids))
 	changedAgents := make(map[string]struct{})
@@ -220,7 +218,7 @@ func (s *Store) ReplaceProxyAgentBindings(proxyID int64, machineCodes []string) 
 		if equal {
 			continue
 		}
-		changes = append(changes, proxyGrantChange{proxyID: proxyID, oldCodes: current})
+		changes = append(changes, proxyGrantChange{proxyID: proxyID})
 		for _, code := range current {
 			if _, retained := selectedCodes[code]; !retained {
 				agentID := agentIDByCode[code]
