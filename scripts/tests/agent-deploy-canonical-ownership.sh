@@ -27,6 +27,8 @@ assert 'if ! verify_git_blob "${HOST_ISOLATION_RUNTIME}"' in one_shot + manager
 assert 'mv -f -- "${runtime_tmp}" "${HOST_ISOLATION_RUNTIME}"' in one_shot + manager
 assert 'mv -f -- "${HELPER_TMP}" "${HELPER_FILE}"' in manager
 assert 'command -v python3' in one_shot + manager
+assert 'if ! verify_git_blob "${HOST_ISOLATION_RUNTIME}"' in one_shot + manager
+assert '必须是普通文件且不能经过符号链接' in one_shot
 assert 'refs/heads/main' not in one_shot + manager
 assert 's5m-agent-ingress' not in one_shot + manager
 assert '_INGRESS' not in manager
