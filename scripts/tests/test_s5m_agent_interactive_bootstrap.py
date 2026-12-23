@@ -39,10 +39,10 @@ with tempfile.TemporaryDirectory(prefix="s5m-agent-helper-bootstrap-") as tmp:
 # The latest-release path must not depend on a mutable global written by a helper.
 # Derive the version in do_pull's own scope and persist only after tag creation.
 assert 'LATEST_RELEASE_VERSION' not in source, "stale global latest-version state remains"
-assert re.search(
-    r"(?ms)^do_pull\(\) \{\n.*?version=\\"\\$\\(s5m_image_version \\"\\$latest\\"\\)\\".*?^\}",
-    source,
-), "do_pull must resolve the OCI version in its own function scope"
+do_pull_block = source[source.index("do_pull() {"):source.index("do_pull_custom_version()")]
+assert 'version="$(s5m_image_version "$latest")"' in do_pull_block, (
+    "do_pull must resolve the OCI version in its own function scope"
+)
 assert 'docker tag "$latest" "${repository}:$version"' in source
 assert 'save_config || return 1' in source[source.index("do_pull() {"):source.index("do_pull_custom_version()")]
 
