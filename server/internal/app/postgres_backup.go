@@ -411,6 +411,14 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	if mergeOpenErr == nil {
 		mergeOpenErr = mergeLiveAgentSecurityState(ctx, liveSecurityDB, candidateForMerge.db.DB)
 	}
+	if mergeOpenErr == nil && candidateForMerge != nil {
+		enabledAdmins, adminErr := candidateForMerge.CountEnabledAdmins()
+		if adminErr != nil {
+			mergeOpenErr = fmt.Errorf("验证合并后的管理员账户失败: %w", adminErr)
+		} else if enabledAdmins < 1 {
+			mergeOpenErr = fmt.Errorf("线上安全状态中没有启用的管理员账户")
+		}
+	}
 	if candidateForMerge != nil {
 		if closeErr := candidateForMerge.db.Close(); mergeOpenErr == nil && closeErr != nil {
 			mergeOpenErr = fmt.Errorf("关闭合并后的恢复候选库失败: %w", closeErr)
