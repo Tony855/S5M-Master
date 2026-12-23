@@ -330,12 +330,8 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "清理恢复数据库中的旧会话、待执行命令和未完成 Apply 事务失败")
 		return
 	}
-	admins, err := candidate.CountEnabledAdmins()
-	if err != nil || admins < 1 {
-		_ = candidate.db.Close()
-		writeErr(w, http.StatusBadRequest, "备份缺少有效管理员账户，拒绝恢复")
-		return
-	}
+	// User accounts are merged from the live database below; validating the
+	// backup's older user rows here could reject a valid restore unnecessarily.
 	if err := candidate.db.Close(); err != nil {
 		writeErr(w, http.StatusInternalServerError, "关闭隔离恢复数据库失败")
 		return
