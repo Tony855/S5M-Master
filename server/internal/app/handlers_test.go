@@ -1591,6 +1591,37 @@ func TestSaveNodeConfigRemovesUnpublishedProxyPort(t *testing.T) {
 	}
 }
 
+func TestUpdateSettingsDoesNotSetReviewGateForEmptyOrUnchangedValues(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "settings-noop-review-gate.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	if err := store.UpdateSettings(map[string]string{
+		"agent_machine_gate-test": "dedicated-token",
+		"stable_setting": "same-value",
+	}); err != nil { t.Fatalf("seed settings: %v", err) }
+	if _, err := store.EnsureAgentIdentity(context.Background(), "gate-test"); err != nil { t.Fatalf("seed Agent identity: %v", err) }
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", "gate-test"); err != nil { t.Fatalf("register test Agent: %v", err) }
+	app := &App{store: store}
+	assertGateClear := func(stage string) {
+		t.Helper()
+		if reason, err := store.AgentPolicyReview("gate-test"); err != nil || reason != "" {
+			t.Fatalf("%s: no-op settings request stranded Agent behind review gate: reason=%q err=%v", stage, reason, err)
+		}
+	}
+
+	emptyReq := httptest.NewRequest(http.MethodPut, "/api/v1/settings", strings.NewReader(`{}`))
+	emptyRec := httptest.NewRecorder()
+	app.handleUpdateSettings(emptyRec, emptyReq)
+	if emptyRec.Code != http.StatusBadRequest { t.Fatalf("empty update status=%d body=%s", emptyRec.Code, emptyRec.Body.String()) }
+	assertGateClear("empty update")
+
+	unchangedReq := httptest.NewRequest(http.MethodPut, "/api/v1/settings", strings.NewReader(`{"stable_setting":"same-value"}`))
+	unchangedRec := httptest.NewRecorder()
+	app.handleUpdateSettings(unchangedRec, unchangedReq)
+	if unchangedRec.Code != http.StatusOK { t.Fatalf("unchanged update status=%d body=%s", unchangedRec.Code, unchangedRec.Body.String()) }
+	assertGateClear("unchanged update")
+}
+
 func TestMachineProxyModeAPIStoresModeIndependently(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "machine-proxy-mode-api.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
