@@ -1,6 +1,7 @@
 package app
 
 import (
+	"log/slog"
 	"errors"
 	"net/http"
 	"strings"
