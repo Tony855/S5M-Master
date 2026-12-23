@@ -51,6 +51,8 @@ assert 'rmdir "$ACME_WEBROOT/.well-known/acme-challenge"' in rollback
 assert 'rmdir "$ACME_WEBROOT/.well-known"' in rollback
 assert 'rmdir "$ACME_WEBROOT"' in rollback
 assert 'acme-well-known-present' in snapshot
+assert 'getfacl --recursive --physical --absolute-names --numeric "$ACME_WEBROOT" > "$BACKUP/acme-webroot.acl"' in snapshot
+assert 'setfacl --restore="$BACKUP/acme-webroot.acl"' in rollback
 assert 'acme-challenge-present' in snapshot
 
 # Keep domain-scoped Certbot lineage protection; preserve account data and
