@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"sort"
@@ -65,9 +66,9 @@ func (s *Store) ReplaceProxyAgentBindings(proxyID int64, machineCodes []string) 
 }
 
 // ReplaceProxyAgentBindingsBatch atomically replaces the active Agent set for
- // every selected proxy. Validation and identity resolution happen before any
- // grant is revoked, so an invalid member cannot leave a partially updated batch.
- func (s *Store) ReplaceProxyAgentBindingsBatch(proxyIDs []int64, machineCodes []string) error {
+// every selected proxy. Validation and identity resolution happen before any
+// grant is revoked, so an invalid member cannot leave a partially updated batch.
+func (s *Store) ReplaceProxyAgentBindingsBatch(proxyIDs []int64, machineCodes []string) error {
 	if len(proxyIDs) == 0 || len(proxyIDs) > 500 {
 		return fmt.Errorf("请选择 1-500 个代理")
 	}
