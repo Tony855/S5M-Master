@@ -1435,6 +1435,7 @@ func replaceProxyAgentBindingsTx(tx *postgresTx, proxyID int64, machineCodes []s
 func (s *Store) CreateProxyWithAgentBindings(p *Proxy, machineCodes []string) error {
 	codes, err := normalizeProxyAgentCodes(machineCodes)
 	if err != nil { return err }
+	p.MachineCode = ""
 	p.Mode = "rule"
 	extra, err := json.Marshal(p.Extra)
 	if err != nil { return fmt.Errorf("序列化代理扩展配置失败: %w", err) }
@@ -1454,6 +1455,7 @@ func (s *Store) CreateProxyWithAgentBindings(p *Proxy, machineCodes []string) er
 
 
 func (s *Store) UpdateProxyWithOptionalAgentBindings(p *Proxy, machineCodes *[]string) error {
+	p.MachineCode = ""
 	var codes []string
 	var err error
 	if machineCodes != nil {
