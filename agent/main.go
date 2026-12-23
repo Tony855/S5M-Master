@@ -3267,6 +3267,13 @@ func serveAgentRegistrationPage(w http.ResponseWriter, r *http.Request) {
 
 
 func main() {
+	if handled, err := runPreServiceStartupCommand(os.Args[1:]); handled {
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Agent pre-service startup command failed: %v\\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--validate-data-plane-before-service" {
 		if err := validateAgentDataPlaneStart(); err != nil {
 			fmt.Fprintf(os.Stderr, "Agent data-plane startup guard rejected service: %v\n", err)
