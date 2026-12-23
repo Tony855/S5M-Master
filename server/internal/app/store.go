@@ -204,6 +204,9 @@ func (s *Store) InvalidateRestoredSecurityState() error {
 			return fmt.Errorf("清理恢复数据库中的旧 Agent 凭据失败 (%s): %w", prefix, err)
 		}
 	}
+	if _, err := tx.Exec(`DELETE FROM settings WHERE key='agent_token'`); err != nil {
+		return fmt.Errorf("清理恢复数据库中的旧全局 Agent 凭据失败: %w", err)
+	}
 	if _, err := tx.Exec(`
 		WITH revoked AS (
 			UPDATE proxy_agent_bindings
