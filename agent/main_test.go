@@ -2275,6 +2275,9 @@ func TestWriteManagedRouteCIDRsRejectsUnboundedOrBroadRoutes(t *testing.T) {
 
 func TestAgentHTTPServerHasBoundedTimeoutsAndHeaders(t *testing.T) {
 	server := newAgentHTTPServer(http.NewServeMux())
+	if server.Addr != "0.0.0.0:80" {
+		t.Fatalf("Agent HTTP server bind address = %q, want 0.0.0.0:80", server.Addr)
+	}
 	if server.ReadHeaderTimeout <= 0 || server.ReadTimeout <= 0 ||
 		server.WriteTimeout <= 0 || server.IdleTimeout <= 0 || server.MaxHeaderBytes <= 0 {
 		t.Fatalf("Agent HTTP server limits are not configured: %#v", server)
