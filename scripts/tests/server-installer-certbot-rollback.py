@@ -44,7 +44,10 @@ assert "certbot-deploy-hook-dir-absent" in transaction
 assert "certbot-deploy-hook-absent" in transaction
 assert 'cp -a "$CERTBOT_DEPLOY_HOOK" "$BACKUP/certbot-deploy-hook"' in transaction
 assert "恢复 Certbot Nginx deploy hook" in transaction
-assert 'if [[ -d "$ACME_WEBROOT" ]]; then : > "$BACKUP/acme-webroot-present"; else : > "$BACKUP/acme-webroot-absent"; fi' in snapshot
+assert 'if [[ -d "$ACME_WEBROOT" ]]; then' in snapshot
+assert ': > "$BACKUP/acme-webroot-present"' in snapshot
+assert 'getfacl --recursive --physical --absolute-names --numeric "$ACME_WEBROOT" > "$BACKUP/acme-webroot.acl"' in snapshot
+assert ': > "$BACKUP/acme-webroot-absent"' in snapshot
 for marker in ("acme-webroot-absent", "acme-well-known-absent", "acme-challenge-absent"):
     assert f'if [[ -f "$BACKUP/{marker}" ]]; then' in rollback
 assert 'rmdir "$ACME_WEBROOT/.well-known/acme-challenge"' in rollback
