@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
