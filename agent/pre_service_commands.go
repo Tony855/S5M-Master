@@ -21,7 +21,7 @@ func runPreServiceStartupCommand(args []string) (bool, error) {
 		if err := os.MkdirAll(mihomoHome(), 0700); err != nil {
 			return true, fmt.Errorf("create Agent data directory: %w", err)
 		}
-		if err := recoverInterruptedConfigTransaction(); err != nil {
+		if err := recoverInterruptedConfigTransactionBeforeServices(); err != nil {
 			return true, fmt.Errorf("recover interrupted config transaction: %w", err)
 		}
 		return true, nil
