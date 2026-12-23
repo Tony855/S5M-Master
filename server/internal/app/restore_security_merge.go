@@ -18,6 +18,14 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 	}
 	defer sourceTx.Rollback()
 
+	var productID string
+	if err := sourceTx.QueryRowContext(ctx, "SELECT product_id FROM s5m_product_identity WHERE singleton=TRUE").Scan(&productID); err != nil {
+		return fmt.Errorf("验证恢复前线上数据库产品身份失败: %w", err)
+	}
+	if productID != databaseProductIdentity {
+		return fmt.Errorf("恢复前线上数据库产品身份不匹配: got %q want %q", productID, databaseProductIdentity)
+	}
+
 	targetTx, err := candidateDB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
 	if err != nil {
 		return fmt.Errorf("启动恢复候选库安全状态合并事务失败: %w", err)
@@ -190,8 +198,9 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 	}
 
 	// The latest live Apply history is retained, but unresolved snapshots cannot
-	// be replayed against restored business configuration. Pending clear-Fence
-	// authorizations are Apply-bound and must not outlive those snapshots.
+	// be replayed against restored business configuration. Remove only pending
+	// clear-Fence authorizations whose Apply is now failed or whose bound
+	// authorization revision no longer matches the merged identity.
 	if _, err := targetTx.ExecContext(ctx, `
 		UPDATE agent_apply_transactions
 		   SET apply_state='failed',
@@ -206,8 +215,14 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 		return fmt.Errorf("终止线上安全状态中的未完成 Agent Apply 事务失败: %w", err)
 	}
 	if _, err := targetTx.ExecContext(ctx, `
-		DELETE FROM agent_authorization_revocation_clear_outbox
-		 WHERE delivery_state='pending'
+		DELETE FROM agent_authorization_revocation_clear_outbox c
+		 USING agent_apply_transactions t, agent_identities i
+		 WHERE c.delivery_state='pending'
+		   AND c.apply_transaction_id=t.transaction_id
+		   AND c.agent_id=i.agent_id
+		   AND (t.apply_state <> 'acknowledged'
+		        OR t.activation_state <> 'activated'
+		        OR c.current_authorization_revision <> i.authorization_revision)
 	`); err != nil {
 		return fmt.Errorf("清理绑定未完成 Apply 的待确认 Fence 清除授权失败: %w", err)
 	}
