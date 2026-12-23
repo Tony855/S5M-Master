@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
-	"time"
 )
 
 func TestAdminSPAFallbackSupportsDirectRouteAndRefresh(t *testing.T) {
@@ -72,5 +71,4 @@ func TestAdminSPAFallbackDoesNotRewriteNonDocumentRequests(t *testing.T) {
 	if headResponse.Code != http.StatusOK {
 		t.Fatalf("HEAD route returned %d, want 200", headResponse.Code)
 	}
-	_ = time.Time{}
 }
