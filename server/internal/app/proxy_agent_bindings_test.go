@@ -349,6 +349,9 @@ func TestMigrationRetiresLegacyProxyMachineCodeWithoutDroppingExplicitGrants(t *
 	if err := store.CreateProxy(proxy); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := store.db.Exec("UPDATE proxies SET machine_code='__GLOBAL__' WHERE id=?", proxy.ID); err != nil {
+		t.Fatalf("seed legacy global marker: %v", err)
+	}
 	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{machineCode}); err != nil {
 		t.Fatal(err)
 	}
