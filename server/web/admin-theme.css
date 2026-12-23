@@ -69,3 +69,38 @@ html,body{background:var(--bg);color:var(--text)}.layout{background:var(--bg)}
 @media(max-width:760px){.theme-menu-trigger{min-height:32px;padding:4px 7px;font-size:11px}.top-bar{gap:8px}}
 
 .theme-check{margin-left:auto;color:var(--theme-brand,#315fce);font-weight:800}
+
+
+/* Proxy management — clearer grouping, action hierarchy, and responsive table surface. */
+.proxy-bulk-controls{display:flex;align-items:center;gap:10px;padding:12px 14px;border:1px solid var(--theme-border,var(--border));border-radius:12px;background:var(--theme-muted,#f8f9fc)}
+.proxy-bulk-controls .section-hint{margin-right:auto;font-weight:600;color:var(--theme-text,var(--text))}
+.group-tabs{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:16px 0 12px;padding:4px 0}
+.group-tab{min-height:34px;padding:7px 12px;border:1px solid var(--theme-border,var(--border));border-radius:9px;background:var(--theme-muted,#f8f9fc);color:var(--theme-sub,var(--sub));font-size:12px;font-weight:600;transition:background .16s ease,border-color .16s ease,color .16s ease}
+.group-tab:hover{border-color:var(--theme-brand,#315fce);color:var(--theme-brand,#315fce)}
+.group-tab.active{border-color:transparent;background:var(--theme-brand-soft,#edf3ff);color:var(--theme-brand,#315fce)}
+.group-tab.danger{color:#c45b62}.group-tab.danger.active{background:#fff0f0;color:#b54750}
+.group-tab.success{color:var(--theme-sub,var(--sub))}
+.proxy-table-region{overflow:auto;border:1px solid var(--theme-border,var(--border));border-radius:12px;background:var(--theme-surface,#fff)}
+.proxy-table-region .el-table{border-radius:12px}
+.proxy-table-region .el-table th.el-table__cell{height:46px;font-size:12px;font-weight:700}
+.proxy-table-region .el-table td.el-table__cell{height:52px}
+.proxy-table-region .el-table .cell{line-height:1.5}
+.proxy-table-region .el-table__inner-wrapper:before{display:none}
+.proxy-mobile-card{margin:10px 0;padding:14px;border:1px solid var(--theme-border,var(--border));border-radius:12px;background:var(--theme-surface,#fff);box-shadow:var(--theme-shadow,none)}
+.proxy-mobile-row{display:grid;grid-template-columns:minmax(88px, .38fr) minmax(0,1fr);gap:12px;padding:7px 0;border-bottom:1px solid var(--theme-border,var(--border))}
+.proxy-mobile-row:last-of-type{border-bottom:0}
+.proxy-mobile-label{color:var(--theme-sub,var(--sub));font-size:12px}
+.proxy-mobile-value{min-width:0;color:var(--theme-text,var(--text));font-size:13px;overflow-wrap:anywhere}
+.proxy-mobile-actions{display:flex;gap:8px;margin-top:12px}
+.proxy-mobile-actions .el-button{flex:1;margin:0}
+.proxy-editor-dialog .el-dialog__body,.proxy-import-dialog .el-dialog__body{padding-top:12px}
+.proxy-editor-form .el-form-item{margin-bottom:18px}
+.proxy-field-help{line-height:1.65}
+@media(max-width:760px){
+  .proxy-bulk-controls{align-items:stretch;gap:8px;padding:10px}
+  .proxy-bulk-controls .section-hint{width:100%;margin:0}
+  .proxy-bulk-controls .el-select{width:100%;min-width:0!important}
+  .group-tabs{gap:6px;margin:12px 0}
+  .group-tab{min-height:32px;padding:6px 9px;font-size:11px}
+  .proxy-table-region{border:0;background:transparent}
+}
