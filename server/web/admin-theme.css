@@ -35,3 +35,35 @@ html,body{background:var(--bg);color:var(--text)}.layout{background:var(--bg)}
 @media(max-width:760px){.aside{background:#fff;border-bottom:1px solid var(--border);box-shadow:none}.logo{padding:12px 15px 9px}.logo-mark{width:31px;height:31px;flex-basis:31px;border-radius:9px;font-size:16px}.logo-copy strong{font-size:16px}.aside .el-menu{padding:0 8px 8px;gap:3px}.aside .el-menu-item{height:40px;line-height:40px;padding:0 11px!important;font-size:12px}.aside .el-menu-item .el-icon{font-size:15px}.aside-footer{display:none}.main{padding:14px 13px 28px}.top-bar{margin-bottom:20px;padding:7px 9px 7px 12px;border-radius:10px}.page-heading{margin-bottom:20px}.page-heading h1{font-size:21px}.page-heading-mark{width:38px;height:38px;border-radius:11px;font-size:18px}.dashboard-metric-section{margin-bottom:17px}.stat-card{padding:14px}.stat-value{font-size:22px}.card-panel{padding:15px}}
 @media(max-width:380px){.page-heading p{max-width:250px;line-height:1.5}}
 @media(prefers-reduced-motion:reduce){.aside .el-menu-item,.stat-card,.card-panel,.el-button{transition:none!important}}
+
+
+/* Theme variants — shared semantic tokens and component surfaces. */
+:root,[data-s5m-theme="light"]{color-scheme:light;--theme-bg:#f5f7fb;--theme-surface:#fff;--theme-muted:#f8f9fc;--theme-text:#172033;--theme-sub:#738096;--theme-border:#e7ebf2;--theme-brand:#315fce;--theme-brand-soft:#edf3ff;--theme-shadow:0 2px 10px rgba(24,39,75,.035)}
+[data-s5m-theme="dark"]{color-scheme:dark;--theme-bg:#111827;--theme-surface:#1b2535;--theme-muted:#222f42;--theme-text:#e7edf7;--theme-sub:#9aa9bd;--theme-border:#344257;--theme-brand:#82aaff;--theme-brand-soft:#263b5d;--theme-shadow:0 3px 14px rgba(0,0,0,.18)}
+[data-s5m-theme="soft"]{color-scheme:light;--theme-bg:#f1f2ef;--theme-surface:#fbfcf9;--theme-muted:#f4f5f1;--theme-text:#29332f;--theme-sub:#7d8982;--theme-border:#e2e7e0;--theme-brand:#527d68;--theme-brand-soft:#e8f1eb;--theme-shadow:0 2px 10px rgba(42,62,49,.035)}
+[data-s5m-theme="ocean"]{color-scheme:light;--theme-bg:#edf4fa;--theme-surface:#fff;--theme-muted:#f3f8fc;--theme-text:#142c43;--theme-sub:#69849a;--theme-border:#dce8f1;--theme-brand:#087eaa;--theme-brand-soft:#e1f3fa;--theme-shadow:0 3px 12px rgba(14,72,102,.06)}
+[data-s5m-theme] body,[data-s5m-theme] .layout{background:var(--theme-bg);color:var(--theme-text)}
+[data-s5m-theme] .aside,[data-s5m-theme] .top-bar,[data-s5m-theme] .stat-card,[data-s5m-theme] .card-panel,[data-s5m-theme] .agent-item,[data-s5m-theme] .instance-row,[data-s5m-theme] .page-heading-mark,[data-s5m-theme] .login-card{background:var(--theme-surface);color:var(--theme-text);border-color:var(--theme-border)}
+[data-s5m-theme] .main{background:var(--theme-bg)}
+[data-s5m-theme] .logo-copy strong,[data-s5m-theme] .page-heading h1,[data-s5m-theme] .stat-value,[data-s5m-theme] .card-title,[data-s5m-theme] .el-dialog__title{color:var(--theme-text)}
+[data-s5m-theme] .logo-copy small,[data-s5m-theme] .page-heading p,[data-s5m-theme] .page-eyebrow,[data-s5m-theme] .stat-title,[data-s5m-theme] .topbar-status{color:var(--theme-sub)}
+[data-s5m-theme] .aside .el-menu-item.is-active,[data-s5m-theme] .group-tab.active{background:var(--theme-brand-soft);color:var(--theme-brand)}
+[data-s5m-theme] .aside .el-menu-item.is-active .el-icon,[data-s5m-theme] .page-heading-mark{color:var(--theme-brand)}
+[data-s5m-theme] .logo-mark,[data-s5m-theme] .login-mark{background:var(--theme-brand)}
+[data-s5m-theme] .el-button--primary{--el-button-bg-color:var(--theme-brand);--el-button-border-color:var(--theme-brand);--el-button-hover-bg-color:var(--theme-brand);--el-button-hover-border-color:var(--theme-brand)}
+[data-s5m-theme] .el-input__wrapper,[data-s5m-theme] .el-select__wrapper,[data-s5m-theme] .el-textarea__inner{background:var(--theme-surface);box-shadow:0 0 0 1px var(--theme-border) inset!important;color:var(--theme-text)}
+[data-s5m-theme] .el-input__inner,[data-s5m-theme] .el-textarea__inner{color:var(--theme-text)}
+[data-s5m-theme] .el-dialog,[data-s5m-theme] .el-dropdown-menu{background:var(--theme-surface);border-color:var(--theme-border);color:var(--theme-text)}
+[data-s5m-theme] .el-table{--el-table-bg-color:var(--theme-surface);--el-table-tr-bg-color:var(--theme-surface);--el-table-header-bg-color:var(--theme-muted);--el-table-row-hover-bg-color:var(--theme-muted);--el-table-text-color:var(--theme-text);--el-table-header-text-color:var(--theme-sub);--el-table-border-color:var(--theme-border)}
+[data-s5m-theme] .el-table th.el-table__cell,[data-s5m-theme] .empty-state,[data-s5m-theme] .import-note{background:var(--theme-muted);border-color:var(--theme-border);color:var(--theme-sub)}
+[data-s5m-theme="dark"] .login-wrap{background:radial-gradient(ellipse at 15% 10%,rgba(130,170,255,.12),transparent 38%),linear-gradient(145deg,#111827,#172235)}
+[data-s5m-theme="dark"] .el-button--default{--el-button-bg-color:#263449;--el-button-text-color:#dce6f4;--el-button-border-color:#40516a;--el-button-hover-bg-color:#31435c;--el-button-hover-text-color:#fff}
+[data-s5m-theme="dark"] .el-dropdown-menu__item:not(.is-disabled):focus,[data-s5m-theme="dark"] .el-dropdown-menu__item:not(.is-disabled):hover{background:#26364c;color:#e7edf7}
+.theme-menu-trigger{display:inline-flex;align-items:center;gap:8px;min-height:34px;padding:5px 10px;border:1px solid var(--theme-border,#e7ebf2);border-radius:9px;background:var(--theme-muted,#f8f9fc);color:var(--theme-text,#172033);font:600 12px inherit;cursor:pointer}
+.theme-menu-trigger .el-icon{font-size:15px;color:var(--theme-brand,#315fce)}
+.theme-option{display:flex;align-items:center;gap:9px;min-width:132px}.theme-option .el-icon{margin-left:auto;color:var(--theme-brand,#315fce)}
+.theme-swatch{width:17px;height:17px;border:1px solid rgba(0,0,0,.12);border-radius:5px;background:#f5f7fb;box-shadow:inset 5px 0 #315fce}
+.theme-swatch--dark{background:#1b2535;box-shadow:inset 5px 0 #82aaff}
+.theme-swatch--soft{background:#fbfcf9;box-shadow:inset 5px 0 #527d68}
+.theme-swatch--ocean{background:#fff;box-shadow:inset 5px 0 #087eaa}
+@media(max-width:760px){.theme-menu-trigger{min-height:32px;padding:4px 7px;font-size:11px}.top-bar{gap:8px}}
