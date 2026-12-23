@@ -15,6 +15,9 @@ func TestValidateRegistrationInput(t *testing.T) {
 	if _, _, got := ValidateRegistrationInput("../bad", "token"); got != "机器码格式错误" {
 		t.Fatalf("invalid machine code error=%q", got)
 	}
+	if _, _, got := ValidateRegistrationInput("__GLOBAL__", "token"); got != "机器码格式错误" {
+		t.Fatalf("reserved global machine code error=%q", got)
+	}
 }
 
 func TestConstantTimeSecretEqual(t *testing.T) {
