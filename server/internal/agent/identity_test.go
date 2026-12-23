@@ -63,6 +63,20 @@ func TestParseBearerTokenRejectsMissingOrWrongIdentity(t *testing.T) {
 	}
 }
 
+func TestParseBearerTokenRejectsReservedGlobalMachineCode(t *testing.T) {
+	key := []byte("test-signing-key")
+	raw, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub": "__GLOBAL__", "role": "agent", "ver": "credential-version",
+		"exp": time.Now().Add(time.Minute).Unix(),
+	}).SignedString(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseBearerToken("Bearer "+raw, key); err == nil {
+		t.Fatal("reserved global machine code was accepted as an Agent identity")
+	}
+}
+
 func TestValidateCredentialBindsDedicatedTokenVersion(t *testing.T) {
 	token := "node-private-token"
 	version := CredentialVersion(token)
