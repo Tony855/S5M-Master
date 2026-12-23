@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"math"
 	"crypto/rand"
 	"crypto/sha256"
@@ -780,6 +781,17 @@ func (a *App) handleAgentRegister(w http.ResponseWriter, r *http.Request) {
 		constantTimeSecretEqual(in.Secret, expectedSecret) ||
 		!constantTimeSecretEqual(in.Secret, machineToken) {
 		writeErr(w, 403, "机器码或专属 Token 不匹配")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	if err := a.store.CompleteAgentRegistration(ctx, in.MachineCode, in.Secret); err != nil {
+		if errors.Is(err, ErrAgentRegistrationCredentialInvalid) {
+			writeErr(w, http.StatusForbidden, "机器码或专属 Token 不匹配")
+		} else {
+			writeErr(w, http.StatusInternalServerError, "持久化 Agent 注册状态失败")
+		}
 		return
 	}
 
