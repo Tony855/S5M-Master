@@ -1074,7 +1074,7 @@ main_menu() {
     case "$choice" in
       1) run_submenu "安装与更新" deployment_actions \
            "1. 选择镜像（标准版 / RouterOS 版）" \
-           "2. 安装 / 更新（保留现有数据）" \\
+           "2. 安装 / 更新（保留现有数据）" \
            "3. 完整重装（先备份，再清空 Agent 数据）" ;;
       2) run_submenu "容器运行管理" runtime_actions \
            "1. 启动 Agent" "2. 停止 Agent" "3. 重启 Agent" ;;
@@ -1090,9 +1090,8 @@ main_menu() {
            "1. 查看运行状态" "2. 查看最近 200 行日志" \
            "3. 实时跟踪日志（Ctrl+C 返回）" \
            "4. 查看容器详细信息" "5. 查看全部容器" ;;
-      6) run_submenu "卸载与危险操作" danger_actions \
-           "1. 完整重装（先备份，再清空 Agent 数据）" \
-           "2. 卸载容器（保留数据和镜像）" ;;
+      6) run_submenu "卸载管理" danger_actions \
+           "1. 卸载容器（保留数据和镜像）" ;;
       0|q|Q|exit) log "退出"; break ;;
       *) warn "无效选项，请重新选择" ;;
     esac
