@@ -26,10 +26,7 @@ if [[ "${SCRIPT_REF}" == "main" ]]; then
   printf '[S5M-Agent] 已解析 main 最新源码提交：%s\\n' "${SCRIPT_REF}" >&2
 fi
 export S5M_SCRIPT_REF="${SCRIPT_REF}"
-verify_git_blob() {
-  local file="$1" expected="$2"
-  python3 -c 'import hashlib,pathlib,sys; b=pathlib.Path(sys.argv[1]).read_bytes(); h=hashlib.sha1(b"blob "+str(len(b)).encode()+b"\0"+b).hexdigest(); sys.exit(0 if h==sys.argv[2] else 1)' "$file" "$expected"
-}
+
 command -v python3 >/dev/null 2>&1 || die "缺少 python3，无法校验 Host 隔离辅助库。"
 command -v curl >/dev/null 2>&1 || die "缺少 curl，无法更新 Host 隔离辅助库。"
 install -d -m 0755 "${SCRIPT_DIR}/lib"
