@@ -14,6 +14,17 @@ HOST_ISOLATION_RUNTIME="${SCRIPT_DIR}/lib/s5m-agent-host-isolation-runtime.sh"
 if [[ -L "${SCRIPT_DIR}/lib" || -L "${HOST_ISOLATION_RUNTIME}" || ( -e "${HOST_ISOLATION_RUNTIME}" && ! -f "${HOST_ISOLATION_RUNTIME}" ) ]]; then die "Host 隔离辅助库路径不安全（必须是普通文件且不能经过符号链接）。"; fi
 SCRIPT_REF="${S5M_SCRIPT_REF:-main}"
 [[ "${SCRIPT_REF}" == "main" || "${SCRIPT_REF}" =~ ^([0-9a-fA-F]{40}|v[0-9]+\.[0-9]+\.[0-9]+)$ ]] || die "S5M_SCRIPT_REF 仅允许 main、完整 commit SHA 或正式 vX.Y.Z tag。"
+if [[ "${SCRIPT_REF}" == "main" ]]; then
+  command -v curl >/dev/null 2>&1 || { printf '[S5M-Agent][ERROR] 缺少 curl，无法解析 main 最新版本。\\n' >&2; exit 1; }
+  command -v python3 >/dev/null 2>&1 || { printf '[S5M-Agent][ERROR] 缺少 python3，无法解析 main 最新版本。\\n' >&2; exit 1; }
+  main_metadata="$(curl --fail --location --silent --show-error https://api.github.com/repos/Tony855/S5M-Master/commits/main)" || {
+    printf '[S5M-Agent][ERROR] 无法获取 S5M-Master/main 当前提交。\\n' >&2; exit 1;
+  }
+  SCRIPT_REF="$(printf '%s' "${main_metadata}" | python3 -c 'import json,re,sys; d=json.load(sys.stdin); s=d.get("sha",""); sys.exit(0) if re.fullmatch(r"[0-9a-f]{40}",s) else sys.exit(1); print(s)' 2>/dev/null)" || {
+    printf '[S5M-Agent][ERROR] GitHub main 提交元数据无效。\\n' >&2; exit 1;
+  }
+  printf '[S5M-Agent] 已解析 main 最新源码提交：%s\\n' "${SCRIPT_REF}" >&2
+fi
 export S5M_SCRIPT_REF="${SCRIPT_REF}"
 verify_git_blob() {
   local file="$1" expected="$2"
