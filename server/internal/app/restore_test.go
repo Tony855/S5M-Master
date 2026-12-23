@@ -192,6 +192,16 @@ func TestPostgresRestoreSwapsValidatedDatabaseAndInvalidatesRestoredSecurityStat
 	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", agentCode); err != nil {
 		t.Fatalf("mark Agent registered: %v", err)
 	}
+	var proxyID int64
+	if err := store.db.QueryRow(`INSERT INTO proxies(name,type,server,port) VALUES('restore-agent-proxy','socks5','127.0.0.1',1080) RETURNING id`).Scan(&proxyID); err != nil {
+		t.Fatalf("seed proxy for restored Agent grant: %v", err)
+	}
+	if _, err := store.db.Exec(`
+		INSERT INTO proxy_agent_bindings(proxy_id,agent_id,state)
+		SELECT ?,agent_id,'active' FROM agent_identities WHERE machine_code=?
+	`, proxyID, agentCode); err != nil {
+		t.Fatalf("seed active Agent proxy grant: %v", err)
+	}
 	pending, err := store.PrepareAgentApplySnapshot(ctx, agentCode, "restore-pending-apply", "mixed-port: 7890\n")
 	if err != nil || pending == nil {
 		t.Fatalf("seed unresolved Apply transaction: snapshot=%+v err=%v", pending, err)
@@ -258,6 +268,16 @@ func TestPostgresRestoreSwapsValidatedDatabaseAndInvalidatesRestoredSecurityStat
 	}
 	if _, err := app.store.GetSetting("agent_command_" + agentCode); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("restored pending Agent command lookup error=%v, want sql.ErrNoRows", err)
+	}
+	if _, err := app.store.GetSetting("agent_machine_" + agentCode); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("restored Agent credential lookup error=%v, want sql.ErrNoRows", err)
+	}
+	var activeGrants int
+	if err := app.store.db.QueryRow("SELECT COUNT(*) FROM proxy_agent_bindings WHERE proxy_id=? AND state='active'", proxyID).Scan(&activeGrants); err != nil {
+		t.Fatalf("read restored active Agent grants: %v", err)
+	}
+	if activeGrants != 0 {
+		t.Fatalf("restored active Agent grants=%d, want all old grants revoked", activeGrants)
 	}
 	var applyState string
 	if err := app.store.db.QueryRow("SELECT apply_state FROM agent_apply_transactions WHERE request_id=?", pending.RequestID).Scan(&applyState); err != nil {
