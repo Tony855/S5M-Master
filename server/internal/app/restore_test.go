@@ -2,16 +2,20 @@ package app
 
 import (
 	"bytes"
+	"encoding/json"
 	"context"
 	"database/sql"
 	"errors"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func restoreRequest(t *testing.T, data []byte) *http.Request {
@@ -120,4 +124,160 @@ func TestPostgresRestoreLockSerializesSameTarget(t *testing.T) {
 		t.Fatalf("acquire restore lock after release: %v", err)
 	}
 	t.Cleanup(releaseSecond)
+}
+
+func TestPostgresRestoreSwapsValidatedDatabaseAndInvalidatesRestoredSecurityState(t *testing.T) {
+	adminURL := strings.TrimSpace(os.Getenv("S5M_TEST_DATABASE_URL"))
+	appURLRaw := strings.TrimSpace(os.Getenv("S5M_TEST_APP_DATABASE_URL"))
+	if adminURL == "" || appURLRaw == "" {
+		t.Skip("PostgreSQL restore integration test requires S5M_TEST_DATABASE_URL and S5M_TEST_APP_DATABASE_URL")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	admin, err := sql.Open("pgx", adminURL)
+	if err != nil {
+		t.Fatalf("open PostgreSQL maintenance connection: %v", err)
+	}
+	defer admin.Close()
+	if err := admin.PingContext(ctx); err != nil {
+		t.Fatalf("ping PostgreSQL maintenance connection: %v", err)
+	}
+
+	appURL, err := url.Parse(appURLRaw)
+	if err != nil || appURL.User == nil {
+		t.Fatalf("invalid S5M_TEST_APP_DATABASE_URL: %v", err)
+	}
+	databaseName := "s5m_" + randomHex(6)
+	quotedDatabase := pgx.Identifier{databaseName}.Sanitize()
+	quotedOwner := pgx.Identifier{appURL.User.Username()}.Sanitize()
+	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+quotedDatabase+" OWNER "+quotedOwner); err != nil {
+		t.Fatalf("create isolated restore target: %v", err)
+	}
+
+	var app *App
+	var retainedDatabase string
+	defer func() {
+		if app != nil && app.store != nil {
+			_ = app.store.db.Close()
+		}
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cleanupCancel()
+		if retainedDatabase != "" {
+			_, _ = admin.ExecContext(cleanupCtx, "DROP DATABASE IF EXISTS "+pgx.Identifier{retainedDatabase}.Sanitize()+" WITH (FORCE)")
+		}
+		_, _ = admin.ExecContext(cleanupCtx, "DROP DATABASE IF EXISTS "+quotedDatabase+" WITH (FORCE)")
+	}()
+
+	appURL.Path = "/" + databaseName
+	store, err := OpenStore(appURL.String())
+	if err != nil {
+		t.Fatalf("open isolated restore target: %v", err)
+	}
+	const agentCode = "restore-e2e-agent"
+	if err := store.CreateUser("restore-admin", "non-empty-test-hash", "admin"); err != nil {
+		t.Fatalf("seed enabled administrator: %v", err)
+	}
+	if err := store.UpdateSettings(map[string]string{
+		"restore_marker": "backup-state",
+		"agent_token": "restore-global-token",
+		"agent_machine_" + agentCode: "restore-dedicated-token",
+		"agent_command_" + agentCode: `{"id":"restore-pending-command","type":"update_mihomo"}`,
+	}); err != nil {
+		t.Fatalf("seed restore state: %v", err)
+	}
+	if _, err := store.EnsureAgentIdentity(ctx, agentCode); err != nil {
+		t.Fatalf("create Agent identity: %v", err)
+	}
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", agentCode); err != nil {
+		t.Fatalf("mark Agent registered: %v", err)
+	}
+	pending, err := store.PrepareAgentApplySnapshot(ctx, agentCode, "restore-pending-apply", "mixed-port: 7890\n")
+	if err != nil || pending == nil {
+		t.Fatalf("seed unresolved Apply transaction: snapshot=%+v err=%v", pending, err)
+	}
+	beforeUser, err := store.UserByUsername("restore-admin")
+	if err != nil {
+		t.Fatalf("read seeded administrator: %v", err)
+	}
+
+	archive, err := os.CreateTemp(t.TempDir(), "s5m-restore-e2e-*.dump")
+	if err != nil {
+		t.Fatalf("create backup archive: %v", err)
+	}
+	archivePath := archive.Name()
+	if err := archive.Close(); err != nil {
+		t.Fatalf("close backup archive placeholder: %v", err)
+	}
+	defer os.Remove(archivePath)
+	if err := runPostgresCLI(ctx, "pg_dump", []string{
+		"--format=custom", "--no-owner", "--no-privileges", "--file", archivePath,
+	}, appURL.String()); err != nil {
+		t.Fatalf("create PostgreSQL custom-format backup: %v", err)
+	}
+	if err := store.UpdateSettings(map[string]string{"restore_marker": "live-state"}); err != nil {
+		t.Fatalf("mutate live database after backup: %v", err)
+	}
+	archiveBytes, err := os.ReadFile(archivePath)
+	if err != nil {
+		t.Fatalf("read backup archive: %v", err)
+	}
+
+	app = &App{
+		cfg: Config{
+			DatabaseURL: appURL.String(), DatabaseAdminURL: adminURL, BackupDir: t.TempDir(),
+		},
+		store: store,
+	}
+	rec := httptest.NewRecorder()
+	app.handleRestoreBackup(rec, restoreRequest(t, archiveBytes))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("restore status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var response struct {
+		BackupDatabase string `json:"backup_database"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode restore response: %v", err)
+	}
+	if strings.TrimSpace(response.BackupDatabase) == "" {
+		t.Fatalf("restore response omitted retained database name: %s", rec.Body.String())
+	}
+	retainedDatabase = response.BackupDatabase
+
+	marker, err := app.store.GetSetting("restore_marker")
+	if err != nil || marker != "backup-state" {
+		t.Fatalf("restored marker=%q err=%v, want backup-state", marker, err)
+	}
+	afterUser, err := app.store.UserByUsername("restore-admin")
+	if err != nil {
+		t.Fatalf("read restored administrator: %v", err)
+	}
+	if afterUser.AuthVersion != beforeUser.AuthVersion+1 {
+		t.Fatalf("restored administrator auth_version=%d, want %d after JWT invalidation", afterUser.AuthVersion, beforeUser.AuthVersion+1)
+	}
+	if _, err := app.store.GetSetting("agent_command_" + agentCode); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("restored pending Agent command lookup error=%v, want sql.ErrNoRows", err)
+	}
+	var applyState string
+	if err := app.store.db.QueryRow("SELECT apply_state FROM agent_apply_transactions WHERE request_id=?", pending.RequestID).Scan(&applyState); err != nil {
+		t.Fatalf("read restored Apply terminal state: %v", err)
+	}
+	if applyState != "failed" {
+		t.Fatalf("restored unresolved Apply state=%q, want failed", applyState)
+	}
+	adminCount, err := app.store.CountEnabledAdmins()
+	if err != nil || adminCount < 1 {
+		t.Fatalf("restored enabled administrator count=%d err=%v", adminCount, err)
+	}
+	var retainedExists bool
+	if err := admin.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname=$1)", retainedDatabase).Scan(&retainedExists); err != nil {
+		t.Fatalf("check retained pre-restore database: %v", err)
+	}
+	if !retainedExists {
+		t.Fatalf("pre-restore database %q was not retained", retainedDatabase)
+	}
+	if err := app.store.db.Ping(); err != nil {
+		t.Fatalf("new active database pool is not usable after restore: %v", err)
+	}
 }
