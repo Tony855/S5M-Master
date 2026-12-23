@@ -5,44 +5,11 @@ import (
 	"testing"
 )
 
-func seedBulkProxy(t *testing.T, store *Store, name, machineCode string) int64 {
+func seedBulkProxy(t *testing.T, store *Store, name string) int64 {
 	t.Helper()
-	p := &Proxy{Name: name, Type: "socks5", Server: "127.0.0.1", Port: 1080, SourceCIDR: "0.0.0.0/0", MachineCode: machineCode, Extra: map[string]any{}, Enabled: true}
+	p := &Proxy{Name: name, Type: "socks5", Server: "127.0.0.1", Port: 1080, SourceCIDR: "0.0.0.0/0", Extra: map[string]any{}, Enabled: true}
 	if err := store.CreateProxy(p); err != nil { t.Fatalf("CreateProxy(%q): %v", name, err) }
 	return p.ID
-}
-
-func TestBindProxiesToMachineUpdatesOnlySelectedRows(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-bulk-bind.db"))
-	if err != nil { t.Fatalf("OpenStore: %v", err) }
-	defer store.db.Close()
-
-	first := seedBulkProxy(t, store, "proxy-a", "")
-	second := seedBulkProxy(t, store, "proxy-b", "")
-	other := seedBulkProxy(t, store, "proxy-c", "node-other")
-
-	if err := store.BindProxiesToMachine([]int64{first, second}, "node-target"); err != nil {
-		t.Fatalf("BindProxiesToMachine: %v", err)
-	}
-	for id, want := range map[int64]string{first:"node-target", second:"node-target", other:"node-other"} {
-		got, err := store.GetProxy(id)
-		if err != nil { t.Fatalf("GetProxy(%d): %v", id, err) }
-		if got.MachineCode != want { t.Errorf("proxy %d machine_code=%q, want %q", id, got.MachineCode, want) }
-	}
-}
-
-func TestBindProxiesToMachineRollsBackOnMissingProxy(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-bulk-bind-rollback.db"))
-	if err != nil { t.Fatalf("OpenStore: %v", err) }
-	defer store.db.Close()
-
-	id := seedBulkProxy(t, store, "proxy-a", "")
-	if err := store.BindProxiesToMachine([]int64{id, 999999}, "node-target"); err == nil {
-		t.Fatal("expected missing proxy to abort the batch")
-	}
-	got, err := store.GetProxy(id)
-	if err != nil { t.Fatalf("GetProxy: %v", err) }
-	if got.MachineCode != "" { t.Fatalf("partial association committed: machine_code=%q", got.MachineCode) }
 }
 
 func TestDeleteProxiesDeletesSelectedRowsOnly(t *testing.T) {
@@ -50,9 +17,9 @@ func TestDeleteProxiesDeletesSelectedRowsOnly(t *testing.T) {
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 
-	first := seedBulkProxy(t, store, "proxy-a", "")
-	second := seedBulkProxy(t, store, "proxy-b", "node-b")
-	keep := seedBulkProxy(t, store, "proxy-keep", "node-keep")
+	first := seedBulkProxy(t, store, "proxy-a")
+	second := seedBulkProxy(t, store, "proxy-b")
+	keep := seedBulkProxy(t, store, "proxy-keep")
 
 	if err := store.DeleteProxies([]int64{first, second}); err != nil {
 		t.Fatalf("DeleteProxies: %v", err)
@@ -70,7 +37,7 @@ func TestDeleteProxiesRollsBackWhenAnyProxyIsMissing(t *testing.T) {
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 
-	first := seedBulkProxy(t, store, "proxy-a", "")
+	first := seedBulkProxy(t, store, "proxy-a")
 	if err := store.DeleteProxies([]int64{first, 999999}); err == nil {
 		t.Fatal("expected missing proxy to abort the batch")
 	}
@@ -84,7 +51,7 @@ func TestDeleteProxiesRejectsDuplicateIDsWithoutDeleting(t *testing.T) {
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 
-	id := seedBulkProxy(t, store, "proxy-a", "")
+	id := seedBulkProxy(t, store, "proxy-a")
 	if err := store.DeleteProxies([]int64{id, id}); err == nil {
 		t.Fatal("expected duplicate IDs to be rejected")
 	}
@@ -98,58 +65,13 @@ func TestDeleteProxiesRejectsInvalidIDsBeforeMutation(t *testing.T) {
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 
-	id := seedBulkProxy(t, store, "proxy-a", "")
+	id := seedBulkProxy(t, store, "proxy-a")
 	if err := store.DeleteProxies([]int64{id, 0}); err == nil {
 		t.Fatal("expected invalid ID to be rejected")
 	}
 	if got, err := store.GetProxy(id); err != nil || got.Name != "proxy-a" {
 		t.Fatalf("invalid ID request deleted proxy: got=%#v err=%v", got, err)
 	}
-}
-
-
-func TestBindProxiesToMachineRejectsDuplicateIDsWithoutMutation(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-bulk-bind-duplicate.db"))
-	if err != nil { t.Fatalf("OpenStore: %v", err) }
-	defer store.db.Close()
-
-	id := seedBulkProxy(t, store, "proxy-a", "")
-	if err := store.BindProxiesToMachine([]int64{id, id}, "node-target"); err == nil {
-		t.Fatal("expected duplicate IDs to be rejected")
-	}
-	got, err := store.GetProxy(id)
-	if err != nil { t.Fatalf("GetProxy: %v", err) }
-	if got.MachineCode != "" { t.Fatalf("duplicate request mutated proxy: machine_code=%q", got.MachineCode) }
-}
-
-func TestBindProxiesToMachineRejectsInvalidIDsBeforeMutation(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-bulk-bind-invalid.db"))
-	if err != nil { t.Fatalf("OpenStore: %v", err) }
-	defer store.db.Close()
-
-	id := seedBulkProxy(t, store, "proxy-a", "")
-	if err := store.BindProxiesToMachine([]int64{id, 0}, "node-target"); err == nil {
-		t.Fatal("expected invalid ID to be rejected")
-	}
-	got, err := store.GetProxy(id)
-	if err != nil { t.Fatalf("GetProxy: %v", err) }
-	if got.MachineCode != "" { t.Fatalf("invalid ID request mutated proxy: machine_code=%q", got.MachineCode) }
-}
-
-func TestBindProxiesToMachineRejectsInvalidMachineCode(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-bulk-bind-machine-code.db"))
-	if err != nil { t.Fatalf("OpenStore: %v", err) }
-	defer store.db.Close()
-
-	id := seedBulkProxy(t, store, "proxy-a", "")
-	for _, code := range []string{"", "__GLOBAL__", "bad code", "x/y"} {
-		if err := store.BindProxiesToMachine([]int64{id}, code); err == nil {
-			t.Errorf("expected machine code %q to be rejected", code)
-		}
-	}
-	got, err := store.GetProxy(id)
-	if err != nil { t.Fatalf("GetProxy: %v", err) }
-	if got.MachineCode != "" { t.Fatalf("invalid machine code mutated proxy: machine_code=%q", got.MachineCode) }
 }
 
 
