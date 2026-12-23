@@ -9,10 +9,9 @@ services:
       # Optional JSON array of public support/help links for the registration page.
       S5M_SUPPORT_LINKS: ${S5M_SUPPORT_LINKS:-}
     ports:
-      # Secure default: registration UI is local-only.
-      # Compose does not manage the Linux Host isolation controller; keep loopback
-      # unless an independent Host firewall policy is already enforced.
-      - "${WEB_BIND_IP:-127.0.0.1}:${WEB_PORT:-80}:80"
+      # Agent registration UI/API is published on all IPv4 host interfaces.
+      # Compose does not install a Host firewall controller; enforce firewall policy separately.
+      - "${WEB_BIND_IP:-0.0.0.0}:${WEB_PORT:-80}:80"
     volumes:
       - ./data:/data
     # TUN is enabled by default in generated node configs; grant the required

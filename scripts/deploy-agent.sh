@@ -137,9 +137,9 @@ IMAGE="ghcr.io/tony855/s5m-agent:latest"
 CONTAINER_NAME="s5m-agent"
 S5M_HOSTNAME=""
 BIND_IP="0.0.0.0"
-# Secure default: publish the Agent registration UI/API on host loopback only.
-# Remote access requires explicit configuration and an independent trusted-source firewall.
-WEB_BIND_IP="127.0.0.1"
+# Publish the Agent registration UI/API on every IPv4 host interface.
+# The Linux Host isolation controller still applies its trusted-source policy.
+WEB_BIND_IP="0.0.0.0"
 WEB_PORT="80"
 # 代理端口默认不映射；启用时默认只绑定本机回环地址。
 PROXY_PORT="0"
@@ -187,10 +187,12 @@ IMAGE="${IMAGE:-ghcr.io/tony855/s5m-agent:latest}"
 CONTAINER_NAME="${CONTAINER_NAME:-s5m-agent}"
 S5M_HOSTNAME="${S5M_HOSTNAME:-$(hostname)}"
 BIND_IP="${BIND_IP:-0.0.0.0}"
-WEB_BIND_IP="${WEB_BIND_IP:-127.0.0.1}"
-# Preserve WEB_BIND_IP from the root-owned deployment config. New installations
-# default to loopback; remote access requires explicit operator configuration
-# and an independently enforced trusted-source firewall policy.
+WEB_BIND_IP="${WEB_BIND_IP:-0.0.0.0}"
+# Migrate the former loopback-only default to the requested all-interface bind.
+if [[ "$WEB_BIND_IP" == "127.0.0.1" ]]; then
+  log "迁移旧 Agent Web 监听地址：127.0.0.1 -> 0.0.0.0"
+  WEB_BIND_IP="0.0.0.0"
+fi
 WEB_PORT="${WEB_PORT:-80}"
 PROXY_PORT="${PROXY_PORT:-0}"
 # Legacy config files without PROXY_BIND_IP retain their previous BIND_IP behavior.
