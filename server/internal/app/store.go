@@ -179,10 +179,9 @@ func (s *Store) QueueAuthorizedAgentCommand(machineCode, commandJSON string) err
 }
 
 // InvalidateRestoredSecurityState prevents an older database backup from
-// reviving pre-restore browser sessions, replaying commands, or redelivering
-// unresolved Apply transactions that were pending when that backup was taken.
-// It is safe to call only on the isolated candidate database before it replaces
-// the live store.
+// reviving pre-restore browser sessions, Agent credentials and grants, replaying
+// commands, or redelivering unresolved Apply transactions. It is safe to call
+// only on the isolated candidate database before it replaces the live store.
 func (s *Store) InvalidateRestoredSecurityState() error {
 	tx, err := s.db.Beginx()
 	if err != nil {
@@ -195,6 +194,32 @@ func (s *Store) InvalidateRestoredSecurityState() error {
 	}
 	if _, err := tx.Exec(`DELETE FROM settings WHERE substr(key,1,14)='agent_command_'`); err != nil {
 		return fmt.Errorf("清理恢复数据库中的待执行 Agent 命令失败: %w", err)
+	}
+	// A backup can predate an Agent revocation. Removing the restored
+	// per-Agent credentials prevents old JWTs from authenticating; revoking
+	// every active grant prevents those permissions from silently returning
+	// if an administrator later re-registers the same machine_code.
+	for _, prefix := range []string{"agent_machine_", "agent_secret_", "agent_mihomo_secret_", "mihomo_secret_"} {
+		if _, err := tx.Exec(`DELETE FROM settings WHERE LEFT(key, LENGTH(?))=?`, prefix, prefix); err != nil {
+			return fmt.Errorf("清理恢复数据库中的旧 Agent 凭据失败 (%s): %w", prefix, err)
+		}
+	}
+	if _, err := tx.Exec(`
+		UPDATE proxy_agent_bindings
+		   SET state='revoked', revoked_at=COALESCE(revoked_at,CURRENT_TIMESTAMP)
+		 WHERE state='active'
+	`); err != nil {
+		return fmt.Errorf("撤销恢复数据库中的旧 Agent 代理授权失败: %w", err)
+	}
+	if _, err := tx.Exec(`
+		UPDATE agent_identities
+		   SET authorization_revision=authorization_revision+1
+		 WHERE EXISTS (
+			SELECT 1 FROM proxy_agent_bindings b
+			 WHERE b.agent_id=agent_identities.agent_id
+		)
+	`); err != nil {
+		return fmt.Errorf("推进恢复数据库中的 Agent 授权版本失败: %w", err)
 	}
 	if _, err := tx.Exec(`
 		UPDATE agent_apply_transactions
