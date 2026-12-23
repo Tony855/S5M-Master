@@ -64,12 +64,12 @@ assert 'save_config || return 1' in source[source.index("do_pull() {"):source.in
 # The published image currently emits a literal backslash-n suffix for the
 # registration-pending health message. Normalize it before the exact state match.
 manager = source
-normalizer = re.search(r"(?ms)^s5m_registration_health_last_line\\(\\) \\{\\n.*?^\\}", manager)
+normalizer = re.search(r"(?ms)^s5m_registration_health_last_line\(\) \{\n.*?^\}", manager)
 assert normalizer, "registration health output normalizer is missing"
 assert manager.count('health_last_line="$(s5m_registration_health_last_line "${health_log}")"') == 2
 normalized = subprocess.run(
-    ["bash", "-c", normalizer.group(0) + '\\ns5m_registration_health_last_line "$1"', "test",
-     "Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\\\\n"],
+    ["bash", "-c", normalizer.group(0) + '\ns5m_registration_health_last_line "$1"', "test",
+     "Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\\n"],
     text=True, capture_output=True, check=False,
 )
 assert normalized.returncode == 0, normalized.stderr
