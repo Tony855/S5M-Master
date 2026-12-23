@@ -323,7 +323,7 @@
           <div v-else-if="agentLoadError" class="empty-state error-state">{{ agentLoadError }}<div style="margin-top:10px"><el-button size="small" @click="loadAgentsData">重试</el-button></div></div>
           <div v-else-if="!agentEntries.length" class="empty-state">暂无已注册实例。请先在上方生成实例 Token，并在目标机器部署 Agent。</div>
           <div v-else-if="!filteredAgentEntries.length" class="empty-state">没有符合搜索条件的实例，请调整关键词或状态筛选。</div>
-          <div v-else class="instance-list" role="list" aria-label="已注册节点实例">
+          <div v-else class="instance-list" role="list" aria-label="Agent 节点状态">
             <article v-for="item in filteredAgentEntries" :key="item.code" class="agent-item instance-row" role="listitem" :aria-label="'节点实例 ' + item.code">
               <div class="instance-main">
                 <div class="instance-identity">
@@ -333,7 +333,7 @@
                   </div>
                 </div>
                 <div class="instance-statuses" role="group" aria-label="实例授权与连接状态">
-                  <span :class="item.authorized ? 'status-badge status-online' : 'status-badge status-offline'">{{ item.authorized ? '已授权' : '未授权' }}</span>
+                  <span :class="item.registered ? 'status-badge status-online' : 'status-badge status-offline'">{{ item.registered ? '已注册' : (item.tokenConfigured ? '待注册' : '未授权') }}</span>
                   <span :class="item.online ? 'status-badge status-online' : 'status-badge status-offline'">{{ item.online ? 'Agent 在线' : 'Agent 离线' }}</span>
                 </div>
                 <div class="instance-host-system">

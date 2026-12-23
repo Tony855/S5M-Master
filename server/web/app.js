@@ -1281,6 +1281,7 @@ createApp({
           list.push({
             code,
             authorized: item.authorized === true,
+            registered: item.registered === true,
             tokenConfigured: item.token_configured === true,
             connections: Number.isFinite(Number(status.connections)) ? Math.max(0, Number(status.connections)) : null,
             uploadSpeed: Math.max(0, Number(status.upload_speed) || 0),

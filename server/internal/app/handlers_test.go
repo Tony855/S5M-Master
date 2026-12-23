@@ -20,6 +20,72 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestAgentListingDistinguishesPreallocatedTokenFromRegisteredAgent(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "agent-registration-listing.db"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.db.Close()
+
+	const code = "pending-registration-agent"
+	const token = "dedicated-registration-token"
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + code: token}); err != nil {
+		t.Fatalf("seed dedicated token: %v", err)
+	}
+	if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
+		t.Fatalf("create pending stable identity: %v", err)
+	}
+
+	app := &App{store: store}
+	listAgents := func() map[string]map[string]any {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/agents", nil)
+		rec := httptest.NewRecorder()
+		app.handleGetAgents(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("agents status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var got map[string]map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("decode agents response: %v", err)
+		}
+		return got
+	}
+	listOverview := func() map[string]any {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/overview", nil)
+		rec := httptest.NewRecorder()
+		app.handleOverview(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("overview status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var got map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("decode overview response: %v", err)
+		}
+		return got
+	}
+
+	pending := listAgents()[code]
+	if pending["token_configured"] != true || pending["registered"] != false || pending["authorized"] != false {
+		t.Fatalf("preallocated token was reported as registered/authorized: %#v", pending)
+	}
+	if total := listOverview()["agent_total"]; total != float64(0) {
+		t.Fatalf("overview agent_total for preallocated-only Agent = %v, want 0", total)
+	}
+
+	if err := store.CompleteAgentRegistration(context.Background(), code, token); err != nil {
+		t.Fatalf("complete dedicated-token registration: %v", err)
+	}
+	registered := listAgents()[code]
+	if registered["token_configured"] != true || registered["registered"] != true || registered["authorized"] != true {
+		t.Fatalf("completed Agent registration was not reported: %#v", registered)
+	}
+	if total := listOverview()["agent_total"]; total != float64(1) {
+		t.Fatalf("overview agent_total after registration = %v, want 1", total)
+	}
+}
+
 func TestDecodeErrorStatus(t *testing.T) {
 	tests := []struct {
 		name string
@@ -890,6 +956,13 @@ func TestHandleOverviewUsesDashboardRemoteAgentFieldNames(t *testing.T) {
 		"agent_status_global_token":   `{"received_at":` + strconv.FormatInt(time.Now().Unix(), 10) + `,"mihomo_healthy":true}`,
 	}); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
+	}
+
+	if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
+		t.Fatalf("EnsureAgentIdentity: %v", err)
+	}
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", code); err != nil {
+		t.Fatalf("mark fixture Agent as registered: %v", err)
 	}
 
 	app := &App{store: store}

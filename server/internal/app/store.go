@@ -986,6 +986,35 @@ func (s *Store) EnsureAgentIdentity(ctx context.Context, machineCode string) (st
 }
 
 // AgentAuthorizationRevision returns the registered Agent's current authorization revision.
+
+// ListRegisteredAgentMachineCodes returns only identities that completed the
+// dedicated-token registration handshake. Token allocation alone is pending,
+// not an authorized/registered Agent.
+func (s *Store) ListRegisteredAgentMachineCodes() (map[string]bool, error) {
+	rows, err := s.db.Query(`
+		SELECT machine_code
+		  FROM agent_identities
+		 WHERE registered_at IS NOT NULL
+		 ORDER BY machine_code
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("读取已注册 Agent 身份失败: %w", err)
+	}
+	defer rows.Close()
+	registered := make(map[string]bool)
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err != nil {
+			return nil, fmt.Errorf("读取已注册 Agent 机器码失败: %w", err)
+		}
+		registered[code] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("遍历已注册 Agent 身份失败: %w", err)
+	}
+	return registered, nil
+}
+
 func (s *Store) AgentAuthorizationRevision(ctx context.Context, machineCode string) (int64, error) {
     return postgresstore.NewAgentApplyRepository(s.db.DB).AgentAuthorizationRevision(ctx, machineCode)
 }

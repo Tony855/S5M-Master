@@ -587,17 +587,27 @@ func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
 
 	// Dashboard telemetry comes exclusively from remote Agent nodes.
 	remoteNodes := make([]map[string]any, 0)
+	registeredCodes, registeredErr := a.store.ListRegisteredAgentMachineCodes()
+	if registeredErr != nil {
+		writeErr(w, http.StatusInternalServerError, "读取 Agent 注册状态失败")
+		return
+	}
 	settings, settingsErr := a.store.GetSettings()
-	if settingsErr == nil {
-		now := time.Now()
-		for key := range settings {
-			if !strings.HasPrefix(key, "agent_machine_") {
-				continue
-			}
-			code := strings.TrimPrefix(key, "agent_machine_")
-			if node, ok := monitoring.BuildRemoteNode(code, settings[key], settings["agent_token"], settings, now); ok {
-				remoteNodes = append(remoteNodes, node)
-			}
+	if settingsErr != nil {
+		writeErr(w, http.StatusInternalServerError, "读取 Agent 概览设置失败")
+		return
+	}
+	now := time.Now()
+	for key := range settings {
+		if !strings.HasPrefix(key, "agent_machine_") {
+			continue
+		}
+		code := strings.TrimPrefix(key, "agent_machine_")
+		if !registeredCodes[code] {
+			continue
+		}
+		if node, ok := monitoring.BuildRemoteNode(code, settings[key], settings["agent_token"], settings, now); ok {
+			remoteNodes = append(remoteNodes, node)
 		}
 	}
 
@@ -1277,8 +1287,14 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "读取设置失败: "+err.Error())
 		return
 	}
+	registeredCodes, err := a.store.ListRegisteredAgentMachineCodes()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "读取 Agent 注册状态失败")
+		return
+	}
 	type AgentInfo struct {
 		Authorized            bool              `json:"authorized"`
+		Registered            bool              `json:"registered"`
 		TokenConfigured       bool              `json:"token_configured"`
 		LastSeen              int64             `json:"last_seen"`
 		LastConfigRequestedAt int64             `json:"last_config_requested_at"`
@@ -1301,7 +1317,8 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 2. 仅返回具有有效专属 Token 的设备。
+	// 2. 仅返回具有有效专属 Token 的设备；registered/authorized 必须由
+	// agent_identities.registered_at 证明，刚分配 Token 的设备只显示为待注册。
 	// 不使用全局 Token 回退，也不展示只有心跳记录的未授权设备。
 	for code := range codes {
 		token := settings["agent_machine_"+code]
@@ -1330,8 +1347,10 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 		if tsStr := settings["agent_config_requested_at_"+code]; tsStr != "" {
 			lastConfigRequestedAt, _ = strconv.ParseInt(tsStr, 10, 64)
 		}
+		registered := registeredCodes[code]
 		info := AgentInfo{
-			Authorized: true, TokenConfigured: true, LastSeen: lastSeen, LastConfigRequestedAt: lastConfigRequestedAt, ServerTime: time.Now().Unix(), Status: status,
+			Authorized: registered, Registered: registered, TokenConfigured: true,
+			LastSeen: lastSeen, LastConfigRequestedAt: lastConfigRequestedAt, ServerTime: time.Now().Unix(), Status: status,
 			CommandResult: commandResult, PendingCommand: pendingCommand,
 		}
 		// This hashes the exact persisted node YAML. It is distinct from status.config_sha256,
@@ -1446,7 +1465,7 @@ func (a *App) handleGenerateAgentToken(w http.ResponseWriter, r *http.Request) {
 
 	a.publishBrowserEvent(map[string]any{
 		"type": "agent.binding.updated", "machine_code": in.MachineCode,
-		"authorized": true, "at": time.Now().Unix(),
+		"authorized": false, "registered": false, "token_configured": true, "at": time.Now().Unix(),
 	})
 	writeJSON(w, http.StatusOK, map[string]string{
 		"message":      "生成成功",
