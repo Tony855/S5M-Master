@@ -225,8 +225,86 @@ func TestPostgresRestoreSwapsValidatedDatabaseAndInvalidatesRestoredSecurityStat
 	}, appURL.String()); err != nil {
 		t.Fatalf("create PostgreSQL custom-format backup: %v", err)
 	}
-	if err := store.UpdateSettings(map[string]string{"restore_marker": "live-state"}); err != nil {
+	if err := store.UpdateSettings(map[string]string{
+		"restore_marker": "live-state",
+		"agent_token": "live-global-token",
+		"agent_machine_" + agentCode: "live-dedicated-token",
+		"agent_mihomo_secret_" + agentCode: "live-mihomo-secret",
+	}); err != nil {
 		t.Fatalf("mutate live database after backup: %v", err)
+	}
+	if _, err := store.db.Exec("UPDATE agent_identities SET authorization_revision=5 WHERE machine_code=?", agentCode); err != nil {
+		t.Fatalf("advance live Agent authorization revision: %v", err)
+	}
+	if _, err := store.db.Exec(`
+		INSERT INTO agent_authorization_revocation_state(agent_id,revoke_epoch)
+		SELECT agent_id,2 FROM agent_identities WHERE machine_code=?
+	`, agentCode); err != nil {
+		t.Fatalf("seed live revocation epoch: %v", err)
+	}
+	var pendingEventID, acknowledgedEventID string
+	if err := store.db.QueryRow(`
+		INSERT INTO agent_authorization_revocation_outbox(
+			agent_id,machine_code,event_type,revoke_epoch,authorization_revision,revoked_proxy_ids
+		)
+		SELECT agent_id,machine_code,'authorization_revoked',1,4,'[]'::jsonb
+		  FROM agent_identities WHERE machine_code=?
+		RETURNING event_id::text
+	`, agentCode).Scan(&pendingEventID); err != nil {
+		t.Fatalf("seed live pending revocation event: %v", err)
+	}
+	if err := store.db.QueryRow(`
+		INSERT INTO agent_authorization_revocation_outbox(
+			agent_id,machine_code,event_type,revoke_epoch,authorization_revision,revoked_proxy_ids,
+			delivery_state,acknowledged_at
+		)
+		SELECT agent_id,machine_code,'authorization_revoked',2,5,'[]'::jsonb,
+		       'acknowledged',CURRENT_TIMESTAMP
+		  FROM agent_identities WHERE machine_code=?
+		RETURNING event_id::text
+	`, agentCode).Scan(&acknowledgedEventID); err != nil {
+		t.Fatalf("seed live acknowledged revocation event: %v", err)
+	}
+	livePolicyHash := strings.Repeat("b", 64)
+	var activatedTransactionID string
+	if err := store.db.QueryRow(`
+		INSERT INTO agent_apply_transactions(
+			agent_id,generation,request_id,policy_yaml,policy_sha256,apply_state,
+			applied_sha256,activation_state,activation_sha256,activated_at,authorization_revision
+		)
+		SELECT agent_id,2,'restore-live-activated-apply','mixed-port: 7891',?,'acknowledged',
+		       ?,'activated',?,CURRENT_TIMESTAMP,5
+		  FROM agent_identities WHERE machine_code=?
+		RETURNING transaction_id::text
+	`, livePolicyHash, livePolicyHash, livePolicyHash, agentCode).Scan(&activatedTransactionID); err != nil {
+		t.Fatalf("seed live activated Apply receipt: %v", err)
+	}
+	if _, err := store.db.Exec(`
+		INSERT INTO agent_authorization_revocation_clear_outbox(
+			agent_id,machine_code,supersedes_event_id,supersedes_revoke_epoch,
+			supersedes_authorization_revision,current_authorization_revision,grant_set_sha256,
+			apply_transaction_id,apply_request_id,apply_generation,delivery_state
+		)
+		SELECT agent_id,machine_code,?::uuid,1,4,5,?,transaction_id,
+		       'restore-pending-apply',1,'pending'
+		  FROM agent_identities, agent_apply_transactions
+		 WHERE machine_code=? AND request_id='restore-pending-apply'
+	`, pendingEventID, livePolicyHash, agentCode); err != nil {
+		t.Fatalf("seed live pending Fence clear authorization: %v", err)
+	}
+	if _, err := store.db.Exec(`
+		INSERT INTO agent_authorization_revocation_clear_outbox(
+			agent_id,machine_code,supersedes_event_id,supersedes_revoke_epoch,
+			supersedes_authorization_revision,current_authorization_revision,grant_set_sha256,
+			apply_transaction_id,apply_request_id,apply_generation,delivery_state,
+			ack_payload,ack_sha256,acknowledged_at
+		)
+		SELECT agent_id,machine_code,?::uuid,2,4,5,?,?::uuid,
+		       'restore-live-activated-apply',2,'acknowledged','{}'::jsonb,
+		       decode(repeat('ab',32),'hex'),CURRENT_TIMESTAMP
+		  FROM agent_identities WHERE machine_code=?
+	`, acknowledgedEventID, livePolicyHash, activatedTransactionID, agentCode); err != nil {
+		t.Fatalf("seed live acknowledged Fence clear authorization: %v", err)
 	}
 	archiveBytes, err := os.ReadFile(archivePath)
 	if err != nil {
@@ -269,15 +347,43 @@ func TestPostgresRestoreSwapsValidatedDatabaseAndInvalidatesRestoredSecurityStat
 	if _, err := app.store.GetSetting("agent_command_" + agentCode); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("restored pending Agent command lookup error=%v, want sql.ErrNoRows", err)
 	}
-	if _, err := app.store.GetSetting("agent_machine_" + agentCode); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("restored Agent credential lookup error=%v, want sql.ErrNoRows", err)
+	if token, err := app.store.GetSetting("agent_machine_" + agentCode); err != nil || token != "live-dedicated-token" {
+		t.Fatalf("merged Agent credential=%q err=%v, want live credential", token, err)
+	}
+	if token, err := app.store.GetSetting("agent_token"); err != nil || token != "live-global-token" {
+		t.Fatalf("merged global Agent token=%q err=%v, want live token", token, err)
+	}
+	if secret, err := app.store.GetSetting("agent_mihomo_secret_" + agentCode); err != nil || secret != "live-mihomo-secret" {
+		t.Fatalf("merged Agent Mihomo secret=%q err=%v, want live secret", secret, err)
+	}
+	var registeredAt sql.NullTime
+	var authorizationRevision int64
+	if err := app.store.db.QueryRow("SELECT registered_at,authorization_revision FROM agent_identities WHERE machine_code=?", agentCode).Scan(&registeredAt, &authorizationRevision); err != nil {
+		t.Fatalf("read merged live Agent identity: %v", err)
+	}
+	if !registeredAt.Valid || authorizationRevision != 5 {
+		t.Fatalf("merged identity registered_at=%v authorization_revision=%d, want registered and revision 5", registeredAt, authorizationRevision)
 	}
 	var activeGrants int
 	if err := app.store.db.QueryRow("SELECT COUNT(*) FROM proxy_agent_bindings WHERE proxy_id=? AND state='active'", proxyID).Scan(&activeGrants); err != nil {
-		t.Fatalf("read restored active Agent grants: %v", err)
+		t.Fatalf("read merged active Agent grants: %v", err)
 	}
-	if activeGrants != 0 {
-		t.Fatalf("restored active Agent grants=%d, want all old grants revoked", activeGrants)
+	if activeGrants != 1 {
+		t.Fatalf("merged active Agent grants=%d, want live grant preserved", activeGrants)
+	}
+	var revocationEvents, pendingRevocations int
+	if err := app.store.db.QueryRow("SELECT COUNT(*),COUNT(*) FILTER (WHERE delivery_state='pending') FROM agent_authorization_revocation_outbox").Scan(&revocationEvents,&pendingRevocations); err != nil {
+		t.Fatalf("read merged revocation outbox: %v", err)
+	}
+	if revocationEvents != 2 || pendingRevocations != 1 {
+		t.Fatalf("merged revocation events=%d pending=%d, want 2 total and 1 pending", revocationEvents,pendingRevocations)
+	}
+	var clearEvents, acknowledgedClearEvents int
+	if err := app.store.db.QueryRow("SELECT COUNT(*),COUNT(*) FILTER (WHERE delivery_state='acknowledged') FROM agent_authorization_revocation_clear_outbox").Scan(&clearEvents,&acknowledgedClearEvents); err != nil {
+		t.Fatalf("read merged clear-Fence outbox: %v", err)
+	}
+	if clearEvents != 1 || acknowledgedClearEvents != 1 {
+		t.Fatalf("merged clear-Fence events=%d acknowledged=%d, want only the acknowledged receipt", clearEvents,acknowledgedClearEvents)
 	}
 	var applyState string
 	if err := app.store.db.QueryRow("SELECT apply_state FROM agent_apply_transactions WHERE request_id=?", pending.RequestID).Scan(&applyState); err != nil {
