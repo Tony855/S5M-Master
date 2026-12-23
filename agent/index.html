@@ -184,7 +184,9 @@
       }
       updateBindButton();
     } catch (_) {
-      setStatus('error', 'Agent 状态接口暂时不可用，正在自动刷新…');
+      if (requestRevision === bindingStatusRevision) {
+        setStatus('error', 'Agent 状态接口暂时不可用，正在自动刷新…');
+      }
     } finally {
       bindingStatusRequest = false;
       if (bindingStatusRefreshQueued) {
