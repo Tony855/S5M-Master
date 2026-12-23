@@ -205,21 +205,20 @@ func (s *Store) InvalidateRestoredSecurityState() error {
 		}
 	}
 	if _, err := tx.Exec(`
-		UPDATE proxy_agent_bindings
-		   SET state='revoked', revoked_at=COALESCE(revoked_at,CURRENT_TIMESTAMP)
-		 WHERE state='active'
-	`); err != nil {
-		return fmt.Errorf("撤销恢复数据库中的旧 Agent 代理授权失败: %w", err)
-	}
-	if _, err := tx.Exec(`
+		WITH revoked AS (
+			UPDATE proxy_agent_bindings
+			   SET state='revoked', revoked_at=COALESCE(revoked_at,CURRENT_TIMESTAMP)
+			 WHERE state='active'
+			 RETURNING agent_id
+		), affected AS (
+			SELECT DISTINCT agent_id FROM revoked
+		)
 		UPDATE agent_identities
 		   SET authorization_revision=authorization_revision+1
-		 WHERE EXISTS (
-			SELECT 1 FROM proxy_agent_bindings b
-			 WHERE b.agent_id=agent_identities.agent_id
-		)
+		  FROM affected
+		 WHERE agent_identities.agent_id=affected.agent_id
 	`); err != nil {
-		return fmt.Errorf("推进恢复数据库中的 Agent 授权版本失败: %w", err)
+		return fmt.Errorf("撤销恢复数据库中的旧 Agent 代理授权并推进授权版本失败: %w", err)
 	}
 	if _, err := tx.Exec(`
 		UPDATE agent_apply_transactions
