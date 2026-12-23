@@ -374,3 +374,59 @@ func TestMigrationRetiresLegacyProxyMachineCodeWithoutDroppingExplicitGrants(t *
 		t.Fatalf("explicit grant was not preserved: ids=%v err=%v", ids, err)
 	}
 }
+
+func TestNoopProxyAgentBindingReplacementPreservesPendingApply(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-agent-noop-apply.db"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.db.Close()
+
+	proxy := &Proxy{
+		Name: "noop-binding-test", Type: "socks5", Server: "127.0.0.1",
+		Port: 1080, SourceCIDR: "0.0.0.0/0", Extra: map[string]any{}, Enabled: true,
+	}
+	if err := store.CreateProxy(proxy); err != nil {
+		t.Fatalf("CreateProxy: %v", err)
+	}
+	const machineCode = "noop-binding-agent"
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + machineCode: "dedicated-noop-token"}); err != nil {
+		t.Fatalf("seed Agent credential: %v", err)
+	}
+	if _, err := store.EnsureAgentIdentity(context.Background(), machineCode); err != nil {
+		t.Fatalf("EnsureAgentIdentity: %v", err)
+	}
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", machineCode); err != nil {
+		t.Fatalf("mark Agent registered: %v", err)
+	}
+	if err := store.ReplaceProxyAgentBindingsBatch([]int64{proxy.ID}, []string{machineCode}); err != nil {
+		t.Fatalf("initial grant: %v", err)
+	}
+
+	beforeRevision, err := store.AgentAuthorizationRevision(context.Background(), machineCode)
+	if err != nil {
+		t.Fatalf("read authorization revision: %v", err)
+	}
+	pending, err := store.PrepareAgentApplySnapshot(context.Background(), machineCode, "noop-binding-pending-apply", "mixed-port: 7890\n")
+	if err != nil || pending == nil {
+		t.Fatalf("prepare pending Apply: snapshot=%+v err=%v", pending, err)
+	}
+
+	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{machineCode}); err != nil {
+		t.Fatalf("repeat identical grant set: %v", err)
+	}
+	afterRevision, err := store.AgentAuthorizationRevision(context.Background(), machineCode)
+	if err != nil {
+		t.Fatalf("read authorization revision after no-op: %v", err)
+	}
+	if afterRevision != beforeRevision {
+		t.Fatalf("no-op replacement advanced authorization revision: before=%d after=%d", beforeRevision, afterRevision)
+	}
+	stillPending, err := store.PendingAgentApplySnapshot(context.Background(), machineCode)
+	if err != nil || stillPending == nil {
+		t.Fatalf("no-op replacement invalidated pending Apply: snapshot=%+v err=%v", stillPending, err)
+	}
+	if stillPending.RequestID != pending.RequestID || stillPending.Generation != pending.Generation {
+		t.Fatalf("pending Apply changed after no-op replacement: before=%+v after=%+v", pending, stillPending)
+	}
+}
