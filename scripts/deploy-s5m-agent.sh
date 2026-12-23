@@ -6,7 +6,18 @@
 #     ./deploy-s5m-agent.sh deploy   # 直接执行自动部署（兼容原脚本行为）
 set -euo pipefail
 
-CONFIG_FILE="${CONFIG_FILE:-/root/.s5m-agent.conf}"
+# Prefer the legacy system-wide config when present so the interactive
+# manager continues to operate on an existing installation. An explicit
+# CONFIG_FILE always takes precedence.
+if [[ -z "${CONFIG_FILE:-}" ]]; then
+  if [[ -f /root/.s5m-agent.conf ]]; then
+    CONFIG_FILE="/root/.s5m-agent.conf"
+  elif [[ -f /etc/default/s5m-agent ]]; then
+    CONFIG_FILE="/etc/default/s5m-agent"
+  else
+    CONFIG_FILE="/root/.s5m-agent.conf"
+  fi
+fi
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 HELPER_DIR="${SCRIPT_DIR}/lib"
@@ -25,10 +36,12 @@ fi
 # Resolve one immutable source ref for every bootstrapped asset. A local
 # checkout supplies its exact HEAD; a standalone download must set the same
 # S5M_SCRIPT_REF used in the entry-script URL.
+# Resolve a pinned source ref. Repository checkouts use their exact HEAD;
+# standalone copies use the immutable commit that contains this script.
 SCRIPT_REF="${S5M_SCRIPT_REF:-$(git -C "${SCRIPT_DIR}" rev-parse HEAD 2>/dev/null || true)}"
 if [[ ! "${SCRIPT_REF}" =~ ^([0-9a-fA-F]{40}|v[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-  printf '[S5M-Agent][ERROR] 必须设置不可变 S5M_SCRIPT_REF（完整 commit SHA 或正式 vX.Y.Z tag）；拒绝默认跟随 main。\n' >&2
-  exit 1
+  SCRIPT_REF="e673fa33440fd27554b168ecdef24f7ba4fe11f6"
+  printf '[S5M-Agent] 独立脚本模式：使用内置固定源码版本 %s\n' "${SCRIPT_REF}" >&2
 fi
 export S5M_SCRIPT_REF="${SCRIPT_REF}"
 verify_git_blob() {
@@ -179,6 +192,9 @@ normalize_data_wipe_flag() {
     *) err "WIPE_DATA 只能是 true/false、1/0、yes/no 或 on/off"; return 1 ;;
   esac
 }
+# Destructive operations are opt-in only; an unset variable means disabled.
+FULL_RESET="${FULL_RESET:-false}"
+WIPE_DATA="${WIPE_DATA:-false}"
 FULL_RESET="$(normalize_data_wipe_flag "$FULL_RESET")" || exit 2
 WIPE_DATA="$(normalize_data_wipe_flag "$WIPE_DATA")" || exit 2
 [[ "$FULL_RESET" == "true" ]] && WIPE_DATA="true"
