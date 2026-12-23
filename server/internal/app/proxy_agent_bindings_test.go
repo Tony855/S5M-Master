@@ -415,6 +415,11 @@ func TestNoopProxyAgentBindingReplacementPreservesPendingApply(t *testing.T) {
 	if err := store.ReplaceProxyAgentBindings(proxy.ID, []string{machineCode}); err != nil {
 		t.Fatalf("repeat identical grant set: %v", err)
 	}
+	proxy.Name = "noop-binding-test-updated"
+	sameCodes := []string{machineCode}
+	if err := store.UpdateProxyWithOptionalAgentBindings(proxy, &sameCodes); err != nil {
+		t.Fatalf("update proxy with unchanged grant set: %v", err)
+	}
 	afterRevision, err := store.AgentAuthorizationRevision(context.Background(), machineCode)
 	if err != nil {
 		t.Fatalf("read authorization revision after no-op: %v", err)
