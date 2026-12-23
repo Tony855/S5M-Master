@@ -146,6 +146,8 @@ createApp({
     const retryingNodeConfigSync = ref(false);
     const configYaml = ref('');
     const savedConfigYaml = ref('');
+    const configLoading = ref(false);
+    const configLoadError = ref('');
     const applyingConfig = ref(false);
     const configTunEnabled = ref(false);
     const configDnsEnabled = ref(false);
@@ -1555,6 +1557,82 @@ createApp({
       const match = String(line || '').match(/^ */);
       return match ? match[0].length : 0;
     };
+    // Parse only the simple scalar flow-sequence form used by Mihomo nameserver.
+    // Nested collections/tags are intentionally rejected instead of being rewritten
+    // by this lightweight editor.
+    const parseYamlFlowSequence = value => {
+      const source = String(value || '').trim();
+      if (!source.startsWith('[') || !source.endsWith(']')) return null;
+      const body = source.slice(1, -1);
+      const items = [];
+      let token = '', quote = '', escaped = false;
+      const push = () => {
+        const raw = token.trim();
+        if (!raw) {
+          if (items.length || body.trim()) throw new Error('DNS nameserver 行内列表包含空项目');
+          return;
+        }
+        if (raw.startsWith('[') || raw.startsWith('{') || raw.endsWith(']') || raw.endsWith('}')) {
+          throw new Error('DNS nameserver 行内列表只支持简单字符串项目；请改用逐行列表');
+        }
+        if (raw.startsWith('"')) {
+          try { items.push(JSON.parse(raw)); } catch (_) { throw new Error('DNS nameserver 行内列表的双引号字符串格式无效'); }
+        } else if (raw.startsWith("'")) {
+          if (raw.length < 2 || !raw.endsWith("'")) throw new Error('DNS nameserver 行内列表的单引号字符串未闭合');
+          items.push(raw.slice(1, -1).replace(/''/g, "'"));
+        } else {
+          if (raw.includes('"') || raw.includes("'")) throw new Error('DNS nameserver 行内列表的引号格式无效');
+          items.push(raw);
+        }
+        token = '';
+      };
+      for (let i = 0; i < body.length; i++) {
+        const ch = body[i];
+        if (quote === '"') {
+          token += ch;
+          if (escaped) escaped = false;
+          else if (ch === '\\') escaped = true;
+          else if (ch === '"') quote = '';
+          continue;
+        }
+        if (quote === "'") {
+          token += ch;
+          if (ch === "'" && body[i + 1] === "'") token += body[++i];
+          else if (ch === "'") quote = '';
+          continue;
+        }
+        if (ch === '"' || ch === "'") { quote = ch; token += ch; continue; }
+        if (ch === '[' || ch === ']' || ch === '{' || ch === '}') {
+          throw new Error('DNS nameserver 行内列表不支持嵌套结构；请改用逐行列表');
+        }
+        if (ch === ',') { push(); continue; }
+        token += ch;
+      }
+      if (quote) throw new Error('DNS nameserver 行内列表存在未闭合引号');
+      if (token.trim() || body.trim()) push();
+      return items;
+    };
+    const yamlInlineCommentIndex = line => {
+      const source = String(line || '');
+      let quote = '', escaped = false;
+      for (let i = 0; i < source.length; i++) {
+        const ch = source[i];
+        if (quote === '"') {
+          if (escaped) escaped = false;
+          else if (ch === '\\') escaped = true;
+          else if (ch === '"') quote = '';
+          continue;
+        }
+        if (quote === "'") {
+          if (ch === "'" && source[i + 1] === "'") i++;
+          else if (ch === "'") quote = '';
+          continue;
+        }
+        if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === '#' && (i === 0 || /\s/.test(source[i - 1]))) return i;
+      }
+      return -1;
+    };
     const yamlSectionBounds = (lines, section) => {
       const start = lines.findIndex(line => new RegExp('^' + section + ':\\s*(?:#.*)?$').test(line));
       if (start < 0) return null;
@@ -1626,6 +1704,15 @@ createApp({
       if (!bounds) { configDnsNameservers.value = ''; return; }
       const child = findYamlChild(lines, bounds, 'nameserver');
       if (child.index < 0) { configDnsNameservers.value = ''; return; }
+      const rawLine = lines[child.index];
+      const trimmedLine = rawLine.trim();
+      const commentAt = yamlInlineCommentIndex(trimmedLine);
+      const rawValue = trimmedLine.slice('nameserver:'.length, commentAt < 0 ? undefined : commentAt).trim();
+      if (rawValue.startsWith('[')) {
+        try { configDnsNameservers.value = (parseYamlFlowSequence(rawValue) || []).join('\\n'); }
+        catch (_) { configDnsNameservers.value = ''; }
+        return;
+      }
       const values = [];
       for (let i = child.index + 1; i < bounds.end; i++) {
         const line = lines[i];
@@ -1654,6 +1741,17 @@ createApp({
             index = bounds.end;
           }
           const keyIndent = yamlIndent(lines[index]);
+          const trimmedLine = lines[index].trim();
+          const commentAt = yamlInlineCommentIndex(trimmedLine);
+          const rawValue = trimmedLine.slice('nameserver:'.length, commentAt < 0 ? undefined : commentAt).trim();
+          if (rawValue) {
+            if (!rawValue.startsWith('[')) {
+              throw new Error('当前 nameserver 使用非列表格式；为避免破坏原 YAML，请先在高级配置中改为列表格式');
+            }
+            parseYamlFlowSequence(rawValue);
+            const inlineComment = commentAt < 0 ? '' : ' ' + lines[index].slice(commentAt).trim();
+            lines[index] = ' '.repeat(keyIndent) + 'nameserver:' + inlineComment;
+          }
           let end = index + 1;
           while (end < lines.length) {
             const line = lines[end];
@@ -1678,8 +1776,12 @@ createApp({
       const code = String(selectedConfigNode.value || '').trim();
       const generation = ++nodeConfigLoadGeneration;
       configYaml.value = '';
+      savedConfigYaml.value = '';
+      configLoadError.value = '';
+      configLoading.value = false;
       syncConfigQuickSettingsFromYaml();
       if (!code) return;
+      configLoading.value = true;
       try {
         const result = await sendBrowserWSControl({ type: 'node.config.get', machine_code: code });
         const data = result.data || result;
@@ -1696,8 +1798,11 @@ createApp({
         if (generation !== nodeConfigLoadGeneration || String(selectedConfigNode.value || '').trim() !== code) return;
         configYaml.value = '';
         savedConfigYaml.value = '';
+        configLoadError.value = e.message || '节点配置读取失败，请检查实时连接后重试';
         syncConfigQuickSettingsFromYaml();
-        showMsg(e.message || '该节点尚无独立 YAML，请编辑后保存', 'warning');
+        showMsg('读取节点配置失败：' + configLoadError.value, 'error');
+      } finally {
+        if (generation === nodeConfigLoadGeneration) configLoading.value = false;
       }
     };
 
@@ -1823,7 +1928,7 @@ createApp({
       getUnboundCount, getMachineProxyCount, machineCodeOptionLabel, machineCodeStatus, nodeConfigState, openProxiesForMachine, openNodeConfigForMachine,
       newMachineCode, generatedToken, generating, agentEntries, agentLoading, agentRefreshing, agentSearch, agentStatusFilter, filteredAgentEntries,
       retryingNodeConfigSync, retryNodeConfigSync,
-      configYaml, configTunEnabled, configDnsEnabled, configDnsNameservers, syncConfigQuickSettingsFromYaml, applyConfigQuickSettings,
+      configYaml, configLoading, configLoadError, configTunEnabled, configDnsEnabled, configDnsNameservers, syncConfigQuickSettingsFromYaml, applyConfigQuickSettings,
       selectedConfigNode, savingConfig, savedConfigYaml, applyingConfig, applyNodeConfig, publishing,
       kernelUpdateDialog, kernelUpdateMachineCode, kernelUpdateVersion, kernelUpdateSHA256, queueingKernelUpdate, kernelUpdateInfo, kernelUpdateInfoLoading,
       openAgentKernelUpdate, loadAgentKernelUpdateInfo, queueAgentKernelUpdate,
