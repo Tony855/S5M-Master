@@ -3,6 +3,7 @@ package app
 import (
 	"io/fs"
 	"net/http"
+	"path"
 	"strings"
 	"time"
 )
@@ -39,7 +40,7 @@ func serveAdminSPA(static fs.FS) http.Handler {
 			}
 		}
 
-		if !strings.Contains(r.Header.Get("Accept"), "text/html") {
+		if path.Ext(name) != "" || !strings.Contains(r.Header.Get("Accept"), "text/html") {
 			files.ServeHTTP(w, r)
 			return
 		}
