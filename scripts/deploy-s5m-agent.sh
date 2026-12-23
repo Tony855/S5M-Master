@@ -335,7 +335,7 @@ container_exists() {
 
 container_status() {
   if container_exists; then
-    local st hl health_log health_last_line
+    local st hl health_log
     st=$(docker inspect "${CONTAINER_NAME}" --format '{{.State.Status}}' 2>/dev/null || echo unknown)
     hl=$(docker inspect "${CONTAINER_NAME}" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}' 2>/dev/null || echo n/a)
     if [[ "${st}" == "running" && "${hl}" == "unhealthy" ]]; then
@@ -478,7 +478,7 @@ DEPLOYMENT_REGISTRATION_PENDING=0
 
 verify_container() {
   log "等待容器进入健康状态（最多 120 秒）..."
-  local deadline=$((SECONDS + 120)) state="unknown" health="unknown" health_log="" health_last_line=""
+  local deadline=$((SECONDS + 120)) state="unknown" health="unknown" health_log=""
   DEPLOYMENT_REGISTRATION_PENDING=0
   while (( SECONDS < deadline )); do
     state="$(docker inspect "${CONTAINER_NAME}" --format '{{.State.Status}}' 2>/dev/null || echo missing)"
