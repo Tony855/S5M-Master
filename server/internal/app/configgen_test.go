@@ -1029,8 +1029,8 @@ func TestSyncAuthorizedNodeConfigsDoesNotOverwriteSharedProxyAnchorCandidate(t *
 	if err:=store.SaveNodeConfig("node-a",existingYAML);err!=nil{t.Fatal(err)}
 	var sharedProxyIDs []int64
 	for _,p:=range []Proxy{
-		{Name:"same-vless-443",Mode:"proxy",Type:"vless",Server:"192.0.2.10",Port:443,MachineCode:"__GLOBAL__",Enabled:true,Extra:map[string]any{"uuid":"123e4567-e89b-12d3-a456-426614174000","network":"tcp","tls":true,"servername":"example.com"}},
-		{Name:"same-vless-8443",Mode:"proxy",Type:"vless",Server:"192.0.2.10",Port:8443,MachineCode:"__GLOBAL__",Enabled:true,Extra:map[string]any{"uuid":"123e4567-e89b-12d3-a456-426614174000","network":"tcp","tls":true,"servername":"example.com"}},
+		{Name:"same-vless-443",Mode:"proxy",Type:"vless",Server:"192.0.2.10",Port:443,MachineCode:"",Enabled:true,Extra:map[string]any{"uuid":"123e4567-e89b-12d3-a456-426614174000","network":"tcp","tls":true,"servername":"example.com"}},
+		{Name:"same-vless-8443",Mode:"proxy",Type:"vless",Server:"192.0.2.10",Port:8443,MachineCode:"",Enabled:true,Extra:map[string]any{"uuid":"123e4567-e89b-12d3-a456-426614174000","network":"tcp","tls":true,"servername":"example.com"}},
 	}{proxy:=p;if err:=store.CreateProxy(&proxy);err!=nil{t.Fatal(err)};sharedProxyIDs=append(sharedProxyIDs,proxy.ID)}
 	for _, proxyID := range sharedProxyIDs { grantProxyToAgentForTest(t, store, "node-a", proxyID) }
 	app:=&App{store:store}
