@@ -628,9 +628,11 @@ func TestPostgresProxyDeletionPersistsAgentRevocationOutbox(t *testing.T) {
 	}
 	beforeRevision := make(map[string]int64)
 	for _, code := range []string{"delete-single-agent", "delete-bulk-agent"} {
-		if err := store.db.QueryRow("SELECT authorization_revision FROM agent_identities WHERE machine_code=?", code).Scan(&beforeRevision[code]); err != nil {
+		var revision int64
+		if err := store.db.QueryRow("SELECT authorization_revision FROM agent_identities WHERE machine_code=?", code).Scan(&revision); err != nil {
 			t.Fatalf("read initial authorization revision for %s: %v", code, err)
 		}
+		beforeRevision[code] = revision
 	}
 
 	if err := store.DeleteProxy(proxies[0].ID); err != nil {
