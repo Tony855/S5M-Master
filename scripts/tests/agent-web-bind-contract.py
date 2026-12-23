@@ -27,6 +27,10 @@ assert 'LEGACY_IMAGE_MIGRATED' in manager and 'WEB_BIND_MIGRATED' in manager
 assert 's5m_host_isolation_prepare ' in manager
 assert 's5m_host_isolation_reconcile ' in manager
 
+# Accumulated Docker health logs concatenate retries; use a stable substring marker.
+assert manager.count('Registration pending: Agent is not bound') >= 2
+assert 'health_last_line' not in manager
+
 # Compose explicitly defaults to all IPv4 interfaces; it has no managed Host guard.
 assert '${WEB_BIND_IP:-0.0.0.0}' in compose
 assert '127.0.0.1' not in compose
