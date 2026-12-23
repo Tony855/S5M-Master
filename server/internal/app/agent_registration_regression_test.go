@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -82,5 +83,48 @@ func TestAgentRegisterRateLimitsRepeatedRequestsPerClient(t *testing.T) {
 	}
 	if rec.Header().Get("Retry-After") == "" {
 		t.Fatal("rate-limited response omitted Retry-After")
+	}
+}
+
+
+func TestGenerateAgentTokenRejectsReservedGlobalMachineCode(t *testing.T) {
+	app, _, _ := websocketTestApp(t)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/generate",
+		strings.NewReader(`{"machine_code":"__GLOBAL__"}`))
+	req = req.WithContext(context.WithValue(req.Context(), userKey, &User{Role: "admin"}))
+	rec := httptest.NewRecorder()
+	app.handleGenerateAgentToken(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusBadRequest, rec.Body.String())
+	}
+	settings, err := app.store.GetSettings()
+	if err != nil {
+		t.Fatalf("read settings after rejected generation: %v", err)
+	}
+	if settings["agent_machine___GLOBAL__"] != "" {
+		t.Fatal("reserved global machine code received a dedicated credential")
+	}
+}
+
+
+func TestAgentRegisterDoesNotMarkIdentityForInvalidCredential(t *testing.T) {
+	app, code, _ := websocketTestApp(t)
+	if _, err := app.store.db.Exec("UPDATE agent_identities SET registered_at=NULL WHERE machine_code=?", code); err != nil {
+		t.Fatalf("reset registration state: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/register",
+		strings.NewReader(`{"machine_code":"ws_node_01","secret":"wrong-secret"}`))
+	rec := httptest.NewRecorder()
+	app.handleAgentRegister(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusForbidden, rec.Body.String())
+	}
+	var registered bool
+	if err := app.store.db.QueryRow("SELECT registered_at IS NOT NULL FROM agent_identities WHERE machine_code=?", code).Scan(&registered); err != nil {
+		t.Fatalf("read registration state: %v", err)
+	}
+	if registered {
+		t.Fatal("invalid registration credential marked the Agent as registered")
 	}
 }

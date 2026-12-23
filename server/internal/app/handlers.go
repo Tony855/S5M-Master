@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"math"
 	"crypto/rand"
 	"crypto/sha256"
@@ -783,6 +784,17 @@ func (a *App) handleAgentRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	if err := a.store.CompleteAgentRegistration(ctx, in.MachineCode, in.Secret); err != nil {
+		if errors.Is(err, ErrAgentRegistrationCredentialInvalid) {
+			writeErr(w, http.StatusForbidden, "机器码或专属 Token 不匹配")
+		} else {
+			writeErr(w, http.StatusInternalServerError, "持久化 Agent 注册状态失败")
+		}
+		return
+	}
+
 	token, err := agent.SignBearerToken(in.MachineCode, machineToken, a.jwtKey)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "生成 Agent 注册凭证失败")
@@ -1361,7 +1373,7 @@ func (a *App) handleGenerateAgentToken(w http.ResponseWriter, r *http.Request) {
 
 	// 保留旧机器码兼容性，同时禁止将任意内容拼接进 settings 键名。
 	// 新节点仍应使用 11 位十六进制机器码。
-	if len(in.MachineCode) < 1 || len(in.MachineCode) > 64 ||
+	if in.MachineCode == "__GLOBAL__" || len(in.MachineCode) < 1 || len(in.MachineCode) > 64 ||
 		!regexp.MustCompile(`^[A-Za-z0-9_-]+$`).MatchString(in.MachineCode) {
 		writeErr(w, http.StatusBadRequest, "机器码格式错误")
 		return

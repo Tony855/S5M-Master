@@ -20,7 +20,7 @@ type Identity struct {
 func ValidateRegistrationInput(machineCode, secret string) (string, string, string) {
 	machineCode = strings.TrimSpace(machineCode)
 	secret = strings.TrimSpace(secret)
-	if len(machineCode) < 1 || len(machineCode) > 64 || !machineCodePattern.MatchString(machineCode) {
+	if machineCode == "__GLOBAL__" || len(machineCode) < 1 || len(machineCode) > 64 || !machineCodePattern.MatchString(machineCode) {
 		return machineCode, secret, "机器码格式错误"
 	}
 	if len(secret) < 1 || len(secret) > 256 {
@@ -53,7 +53,7 @@ func ParseBearerToken(header string, signingKey []byte) (Identity, error) {
 	code, codeOK := claims["sub"].(string)
 	role, roleOK := claims["role"].(string)
 	version, versionOK := claims["ver"].(string)
-	if !codeOK || code == "" || !roleOK || role != "agent" || !versionOK || version == "" {
+	if !codeOK || code == "" || code == "__GLOBAL__" || !roleOK || role != "agent" || !versionOK || version == "" {
 		return Identity{}, fmt.Errorf("Agent 身份无效")
 	}
 	return Identity{MachineCode: code, CredentialVersion: version}, nil

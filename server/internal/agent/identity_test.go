@@ -15,6 +15,9 @@ func TestValidateRegistrationInput(t *testing.T) {
 	if _, _, got := ValidateRegistrationInput("../bad", "token"); got != "机器码格式错误" {
 		t.Fatalf("invalid machine code error=%q", got)
 	}
+	if _, _, got := ValidateRegistrationInput("__GLOBAL__", "token"); got != "机器码格式错误" {
+		t.Fatalf("reserved global machine code error=%q", got)
+	}
 }
 
 func TestConstantTimeSecretEqual(t *testing.T) {
@@ -57,6 +60,20 @@ func TestParseBearerTokenRejectsMissingOrWrongIdentity(t *testing.T) {
 	}
 	if _, err := ParseBearerToken("Bearer "+raw, key); err == nil {
 		t.Fatal("non-Agent role was accepted")
+	}
+}
+
+func TestParseBearerTokenRejectsReservedGlobalMachineCode(t *testing.T) {
+	key := []byte("test-signing-key")
+	raw, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub": "__GLOBAL__", "role": "agent", "ver": "credential-version",
+		"exp": time.Now().Add(time.Minute).Unix(),
+	}).SignedString(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseBearerToken("Bearer "+raw, key); err == nil {
+		t.Fatal("reserved global machine code was accepted as an Agent identity")
 	}
 }
 
