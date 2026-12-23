@@ -267,6 +267,26 @@ func TestDeleteMihomoTemplateVersionRequiresAdminRole(t *testing.T) {
 	}
 }
 
+func TestEmbeddedAdminAssetsAreNotCachedAcrossDeployments(t *testing.T) {
+	handler := (&App{}).Router(fstest.MapFS{
+		"index.html": &fstest.MapFile{Data: []byte("<html>admin</html>")},
+		"app.js":     &fstest.MapFile{Data: []byte("console.log('admin')")},
+	})
+
+	for _, path := range []string{"/", "/app.js"} {
+		t.Run(path, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+			if response.Code != http.StatusOK {
+				t.Fatalf("GET %s returned HTTP %d, want %d", path, response.Code, http.StatusOK)
+			}
+			if got := response.Header().Get("Cache-Control"); got != "no-cache" {
+				t.Fatalf("GET %s Cache-Control = %q, want no-cache", path, got)
+			}
+		})
+	}
+}
+
 func TestFaviconReturnsNoContentInsteadOfNotFound(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "favicon.db"))
 	if err != nil {
