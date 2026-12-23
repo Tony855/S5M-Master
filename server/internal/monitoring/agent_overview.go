@@ -7,6 +7,17 @@ import (
 	"time"
 )
 
+// agentHeartbeatIsOnline is the canonical liveness rule for authenticated
+// Agent heartbeats. A 30-second future tolerance absorbs small clock skew;
+// the 90-second freshness boundary is inclusive across API and UI views.
+func agentHeartbeatIsOnline(lastSeen int64, now time.Time) bool {
+	if lastSeen <= 0 {
+		return false
+	}
+	seenAt := time.Unix(lastSeen, 0)
+	return !seenAt.After(now.Add(30*time.Second)) && !seenAt.Before(now.Add(-90*time.Second))
+}
+
 func BuildRemoteNode(code, token, defaultToken string, settings map[string]string, now time.Time) (map[string]any, bool) {
 	if code == "" || strings.TrimSpace(token) == "" || token == defaultToken {
 		return nil, false
@@ -23,8 +34,7 @@ func BuildRemoteNode(code, token, defaultToken string, settings map[string]strin
 		}
 	}
 
-	nowUnix := now.Unix()
-	online := lastSeen > 0 && nowUnix-lastSeen >= 0 && nowUnix-lastSeen < 90
+	online := agentHeartbeatIsOnline(lastSeen, now)
 	healthy, _ := status["mihomo_api_healthy"].(bool)
 	if _, exists := status["mihomo_api_healthy"]; !exists {
 		healthy, _ = status["mihomo_healthy"].(bool)

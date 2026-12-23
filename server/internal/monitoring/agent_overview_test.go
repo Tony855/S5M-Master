@@ -46,6 +46,31 @@ func TestBuildRemoteNodeUsesReceivedAtFallbackAndMarksStale(t *testing.T) {
 	}
 }
 
+
+func TestAgentHeartbeatIsOnlineBoundaries(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	tests := []struct {
+		name     string
+		lastSeen int64
+		want     bool
+	}{
+		{name: "fresh heartbeat", lastSeen: now.Unix() - 30, want: true},
+		{name: "at freshness limit", lastSeen: now.Unix() - 90, want: true},
+		{name: "stale heartbeat", lastSeen: now.Unix() - 91, want: false},
+		{name: "future timestamp within tolerance", lastSeen: now.Unix() + 30, want: true},
+		{name: "future timestamp beyond tolerance", lastSeen: now.Unix() + 31, want: false},
+		{name: "missing timestamp", lastSeen: 0, want: false},
+		{name: "negative timestamp", lastSeen: -1, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := agentHeartbeatIsOnline(tt.lastSeen, now); got != tt.want {
+				t.Fatalf("agentHeartbeatIsOnline(%d) = %v, want %v", tt.lastSeen, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestOverviewCounters(t *testing.T) {
 	nodes := []map[string]any{
 		{"online": true, "healthy": true},
