@@ -151,6 +151,7 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 		OR starts_with(key, 'agent_lastseen_')
 		OR starts_with(key, 'agent_config_requested_at_')
 		OR starts_with(key, 'agent_status_')
+		OR starts_with(key, 'agent_command_result_')
 		OR starts_with(key, 'agent_policy_review_')
 		OR starts_with(key, 'agent_subscription_token_hash_')`
 	if _, err := targetTx.ExecContext(ctx, "DELETE FROM settings WHERE "+securitySettingPredicate); err != nil {
