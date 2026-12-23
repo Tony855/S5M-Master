@@ -242,6 +242,9 @@ func TestPostgresRestoreSwapsValidatedDatabaseAndInvalidatesRestoredSecurityStat
 	}); err != nil {
 		t.Fatalf("mutate live database after backup: %v", err)
 	}
+	if _, err := store.db.Exec("UPDATE users SET password_hash='live-updated-password-hash',auth_version=auth_version+4 WHERE username='restore-admin'"); err != nil {
+		t.Fatalf("rotate live administrator credentials after backup: %v", err)
+	}
 	if _, err := store.db.Exec("UPDATE proxies SET server='192.0.2.20' WHERE id=?", mismatchedProxyID); err != nil {
 		t.Fatalf("change live proxy identity after backup: %v", err)
 	}
@@ -354,8 +357,15 @@ func TestPostgresRestoreSwapsValidatedDatabaseAndInvalidatesRestoredSecurityStat
 	if err != nil {
 		t.Fatalf("read restored administrator: %v", err)
 	}
-	if afterUser.AuthVersion != beforeUser.AuthVersion+1 {
-		t.Fatalf("restored administrator auth_version=%d, want %d after JWT invalidation", afterUser.AuthVersion, beforeUser.AuthVersion+1)
+	if afterUser.AuthVersion != beforeUser.AuthVersion+5 {
+		t.Fatalf("restored administrator auth_version=%d, want live auth_version plus one (%d) after JWT invalidation", afterUser.AuthVersion, beforeUser.AuthVersion+5)
+	}
+	var mergedPasswordHash string
+	if err := app.store.db.QueryRow("SELECT password_hash FROM users WHERE username='restore-admin'").Scan(&mergedPasswordHash); err != nil {
+		t.Fatalf("read merged live administrator password hash: %v", err)
+	}
+	if mergedPasswordHash != "live-updated-password-hash" {
+		t.Fatalf("restored administrator password hash=%q, want latest live credential", mergedPasswordHash)
 	}
 	if _, err := app.store.GetSetting("agent_command_" + agentCode); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("restored pending Agent command lookup error=%v, want sql.ErrNoRows", err)
