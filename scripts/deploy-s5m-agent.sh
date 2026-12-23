@@ -534,21 +534,22 @@ s5m_image_version() {
   printf '%s\n' "$version"
 }
 
-LATEST_RELEASE_VERSION=""
 pull_latest_release_image() {
-  local repository="${IMAGE%:*}" latest version
+  local repository="${IMAGE%:*}" latest
   latest="${repository}:latest"
   docker pull "$latest" || { err "GHCR latest 镜像拉取失败"; return 1; }
   s5m_validate_image_identity "$latest" || { err "Agent 镜像身份校验失败"; return 1; }
-  version="$(s5m_image_version "$latest")" || return 1
-  docker tag "$latest" "${repository}:$version" || return 1
-  LATEST_RELEASE_VERSION="$version"
 }
 do_pull() {
+  local repository latest version
+  repository="${IMAGE%:*}"
+  latest="${repository}:latest"
   pull_latest_release_image || { err "最新 Agent 镜像拉取/验证失败；当前配置保持不变"; return 1; }
-  IMAGE="${IMAGE%:*}:$LATEST_RELEASE_VERSION"
-  save_config
-  log "Agent 镜像已更新到 v$LATEST_RELEASE_VERSION：$IMAGE"
+  version="$(s5m_image_version "$latest")" || return 1
+  docker tag "$latest" "${repository}:$version" || { err "无法将 latest 固定为正式版本标签；当前配置保持不变"; return 1; }
+  IMAGE="${repository}:$version"
+  save_config || return 1
+  log "Agent 镜像已更新到 v$version：$IMAGE"
   warn "仅拉取镜像不会重启容器；如需应用更新，请执行安装 / 更新"
 }
 
