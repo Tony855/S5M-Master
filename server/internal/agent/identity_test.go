@@ -18,6 +18,9 @@ func TestValidateRegistrationInput(t *testing.T) {
 	if _, _, got := ValidateRegistrationInput("__GLOBAL__", "token"); got != "机器码格式错误" {
 		t.Fatalf("reserved global machine code error=%q", got)
 	}
+	if code, _, got := ValidateRegistrationInput("82841ad5d5f12345", "dedicated-token"); got != "" || code != "82841ad5d5f12345" {
+		t.Fatalf("16-character machine code rejected: code=%q error=%q", code, got)
+	}
 }
 
 func TestConstantTimeSecretEqual(t *testing.T) {
