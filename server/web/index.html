@@ -6,6 +6,7 @@
 <title>S5M Proxy Service</title>
 <link rel="stylesheet" href="/vendor/element-plus.css">
 <link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/admin-theme.css">
 </head>
 <body>
 <div id="app" v-cloak>
@@ -20,14 +21,13 @@
 
   <el-container v-else class="layout">
     <el-aside class="aside" aria-label="后台侧边栏">
-      <div class="logo">S5M Proxy</div>
+      <div class="logo"><span class="logo-mark">S</span><span class="logo-copy"><strong>S5M</strong><small>CONTROL CENTER</small></span></div>
       <el-menu :default-active="page" aria-label="后台主导航" @select="switchPage">
-        <el-menu-item index="dashboard">系统概览</el-menu-item>
-        <el-menu-item index="proxies">代理管理</el-menu-item>
-        <el-menu-item index="instances">节点实例管理</el-menu-item>
-        <el-menu-item index="config">配置管理</el-menu-item>
-        <el-menu-item index="system">系统运维</el-menu-item>
+        <el-menu-item v-for="item in navItems" :key="item.key" :index="item.key">
+          <el-icon><component :is="item.icon" /></el-icon><span>{{ item.label }}</span>
+        </el-menu-item>
       </el-menu>
+      <div class="aside-footer"><span class="aside-footer-dot"></span><span>控制面板</span><small>ADMIN</small></div>
     </el-aside>
 
     <el-main class="main" aria-label="后台内容区域">
@@ -46,6 +46,10 @@
           </template>
         </el-dropdown>
       </div>
+      <header class="page-heading">
+        <div><div class="page-eyebrow">S5M / ADMINISTRATION</div><h1>{{ pageTitle }}</h1><p>集中管理代理资源、节点设备与系统运行状态</p></div>
+        <div class="page-heading-mark"><el-icon><component :is="navItems.find(item => item.key === page)?.icon" /></el-icon></div>
+      </header>
       <el-dialog v-model="pwdDialog" title="修改管理员密码" width="min(460px, 94vw)" :close-on-click-modal="false" @closed="resetPwdForm">
         <el-form label-position="top" @submit.prevent="changeAdminPassword">
           <el-form-item label="当前密码" required><el-input v-model="pwdForm.old" type="password" autocomplete="current-password" show-password placeholder="请输入当前密码" /></el-form-item>
@@ -505,6 +509,7 @@
 
 <script src="/vendor/vue.global.prod.js"></script>
 <script src="/vendor/element-plus.full.js"></script>
+<script src="/vendor/icons.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>
