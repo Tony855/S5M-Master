@@ -952,28 +952,115 @@ toggle_tun() {
   warn "提示：要长期生效请选 19) 保存配置"
 }
 
-# ---------- 菜单 ----------
+# ---------- 分层交互菜单 ----------
+show_submenu() {
+  local title="$1"
+  shift
+  echo
+  echo "=============================================="
+  printf "             %s\n" "$title"
+  echo "=============================================="
+  while (($#)); do
+    printf "  %s\n" "$1"
+    shift
+  done
+  echo "  0. 返回上一级"
+  echo "=============================================="
+}
+
+run_submenu() {
+  local title="$1" handler="$2"
+  shift 2
+  local choice
+  while true; do
+    show_submenu "$title" "$@"
+    read -r -p "请选择操作: " choice || return 0
+    case "$choice" in
+      0|q|Q|back) return 0 ;;
+      *) "$handler" "$choice" || true ;;
+    esac
+  done
+}
+
+deployment_actions() {
+  case "$1" in
+    1) change_image || warn "镜像选择失败" ;;
+    2) do_recreate false false || warn "安装 / 更新失败" ;;
+    *) warn "无效选项，请重新选择" ;;
+  esac
+}
+
+runtime_actions() {
+  case "$1" in
+    1) do_start || warn "启动失败" ;;
+    2) do_stop || warn "停止失败" ;;
+    3) do_restart || warn "重启失败" ;;
+    *) warn "无效选项，请重新选择" ;;
+  esac
+}
+
+version_actions() {
+  case "$1" in
+    1) do_pull || warn "最新正式版镜像同步失败" ;;
+    2) do_pull_custom_version || warn "自定义版本镜像同步失败" ;;
+    3) do_list_images || warn "读取本地镜像列表失败" ;;
+    4) s5m_export_agent_image "\${CONTAINER_NAME}" || warn "镜像导出失败" ;;
+    *) warn "无效选项，请重新选择" ;;
+  esac
+}
+
+config_actions() {
+  case "$1" in
+    1) change_name ;;
+    2) change_data_dir ;;
+    3) change_ports ;;
+    4) change_tz ;;
+    5) change_restart_policy ;;
+    6) toggle_tun ;;
+    7) save_config && log "配置已保存到 \${CONFIG_FILE}" ;;
+    *) warn "无效选项，请重新选择" ;;
+  esac
+}
+
+diagnostic_actions() {
+  case "$1" in
+    1) do_status || true ;;
+    2) do_logs_tail || warn "读取运行日志失败" ;;
+    3) do_logs_follow || warn "跟踪运行日志失败" ;;
+    4) do_inspect || warn "读取容器详情失败" ;;
+    5) do_list_containers || warn "读取容器列表失败" ;;
+    *) warn "无效选项，请重新选择" ;;
+  esac
+}
+
+danger_actions() {
+  case "$1" in
+    1)
+      warn "完整重装将删除 Agent 数据目录；脚本会先创建并验证备份。"
+      read -r -p "确认进入完整重装？请输入 YES: " confirmation || return 1
+      [[ "$confirmation" == "YES" ]] || { warn "已取消"; return 0; }
+      do_recreate false true || warn "完整重装失败"
+      ;;
+    2) do_remove || true ;;
+    *) warn "无效选项，请重新选择" ;;
+  esac
+}
+
 show_menu() {
   echo
   echo "=============================================="
   echo "             S5M Agent 管理工具"
   echo "=============================================="
-  printf "  容器：%s\n" "${CONTAINER_NAME}"
-  printf "  镜像：%s\n" "${IMAGE}"
+  printf "  容器：%s\n" "\${CONTAINER_NAME}"
+  printf "  镜像：%s\n" "\${IMAGE}"
   printf "  状态：%s\n" "$(container_status)"
   echo "----------------------------------------------"
-  echo "  1. 选择 Agent 镜像（标准版 / RouterOS 版）"
-  echo "  2. 安装 / 更新（保留现有数据）"
-  echo "  3. 完整重装（清空 Agent 数据）"
-  echo "  4. 启动 Agent"
-  echo "  5. 停止 Agent"
-  echo "  6. 重启 Agent"
-  echo "  7. 查看运行状态"
-  echo "  8. 查看运行日志（最近 200 行）"
-  echo "  9. 卸载 Agent（保留数据和镜像）"
-  echo "  10. 导出当前 Agent 镜像"
-  echo "  11. 自动拉取最新正式版并更新镜像配置（不重启）"
-  echo "  12. 自定义版本号并拉取（不重启）"
+  echo "  1. 安装与更新"
+  echo "  2. 容器运行管理"
+  echo "  3. 镜像与版本管理"
+  echo "  4. Agent 配置"
+  echo "  5. 状态、日志与诊断"
+  echo "  6. 卸载与危险操作"
   echo
   echo "  0. 退出"
   echo "=============================================="
@@ -981,23 +1068,31 @@ show_menu() {
 
 main_menu() {
   require_root
+  local choice
   while true; do
     show_menu
-    read -r -p "请选择操作: " choice || break
-    case "${choice}" in
-      1) change_image || warn "镜像选择失败" ;;
-      2) do_recreate false false || warn "安装 / 更新失败" ;;
-      3) warn "完整重装将清空 Agent 数据，但保留 Docker 镜像"
-         do_recreate false true || warn "完整重装失败" ;;
-      4) do_start || warn "启动失败" ;;
-      5) do_stop || warn "停止失败" ;;
-      6) do_restart || warn "重启失败" ;;
-      7) do_status || true ;;
-      8) do_logs_tail || warn "读取运行日志失败" ;;
-      9) do_remove || true ;;
-      10) s5m_export_agent_image "${CONTAINER_NAME}" || warn "镜像导出失败" ;;
-      11) do_pull || warn "最新正式版镜像同步失败" ;;
-      12) do_pull_custom_version || warn "自定义版本镜像同步失败" ;;
+    read -r -p "请选择功能分类: " choice || break
+    case "$choice" in
+      1) run_submenu "安装与更新" deployment_actions \
+           "1. 选择镜像（标准版 / RouterOS 版）" \
+           "2. 安装 / 更新（保留现有数据）" ;;
+      2) run_submenu "容器运行管理" runtime_actions \
+           "1. 启动 Agent" "2. 停止 Agent" "3. 重启 Agent" ;;
+      3) run_submenu "镜像与版本管理" version_actions \
+           "1. 自动拉取最新稳定正式版（不重启）" \
+           "2. 自定义正式版本并拉取（不重启）" \
+           "3. 查看本地镜像" "4. 导出当前 Agent 镜像" ;;
+      4) run_submenu "Agent 配置" config_actions \
+           "1. 修改容器名称" "2. 修改数据目录" "3. 修改端口映射" \
+           "4. 修改时区" "5. 修改容器重启策略" \
+           "6. 启用 / 关闭 TUN 映射与权限" "7. 保存配置" ;;
+      5) run_submenu "状态、日志与诊断" diagnostic_actions \
+           "1. 查看运行状态" "2. 查看最近 200 行日志" \
+           "3. 实时跟踪日志（Ctrl+C 返回）" \
+           "4. 查看容器详细信息" "5. 查看全部容器" ;;
+      6) run_submenu "卸载与危险操作" danger_actions \
+           "1. 完整重装（先备份，再清空 Agent 数据）" \
+           "2. 卸载容器（保留数据和镜像）" ;;
       0|q|Q|exit) log "退出"; break ;;
       *) warn "无效选项，请重新选择" ;;
     esac
