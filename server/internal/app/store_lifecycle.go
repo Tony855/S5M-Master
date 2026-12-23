@@ -1,8 +1,8 @@
 package app
 
 import (
-	"log/slog"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
