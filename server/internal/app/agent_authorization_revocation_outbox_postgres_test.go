@@ -7,7 +7,6 @@ import (
  "database/sql"
  "encoding/hex"
  "encoding/json"
- "fmt"
  "net/http"
  "net/http/httptest"
  "strings"
@@ -228,11 +227,13 @@ func TestPostgresApplyDoesNotClearFenceWhileOlderRevocationRemainsPending(t *tes
 	insertEvent := func(epoch, revision int64) string {
 		t.Helper()
 		var eventID string
+		proxyJSON, err := json.Marshal([]int64{proxyID})
+		if err != nil { t.Fatal(err) }
 		if err := store.db.QueryRowContext(ctx, `
 			INSERT INTO agent_authorization_revocation_outbox(agent_id,machine_code,event_type,revoke_epoch,authorization_revision,revoked_proxy_ids)
-			VALUES(?::uuid,?,'authorization_revoked',?,?, '[`+fmt.Sprint(proxyID)+`]'::jsonb)
+			VALUES(?::uuid,?,'authorization_revoked',?,?,?::jsonb)
 			RETURNING event_id::text
-		`, agentID, machine, epoch, revision).Scan(&eventID); err != nil { t.Fatal(err) }
+		`, agentID, machine, epoch, revision, string(proxyJSON)).Scan(&eventID); err != nil { t.Fatal(err) }
 		return eventID
 	}
 	olderEventID := insertEvent(1, 2)
