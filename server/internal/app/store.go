@@ -514,7 +514,8 @@ func (s *Store) GetProxy(id int64) (*Proxy, error) {
 }
 
 func (s *Store) CreateProxy(p *Proxy) error {
-	// Proxy rows retain a neutral mode; routing policy is stored per machine.
+	// Authorization is stored exclusively in proxy_agent_bindings.
+	p.MachineCode = ""
 	p.Mode = "rule"
 	extra, err := json.Marshal(p.Extra)
 	if err != nil {
@@ -528,6 +529,8 @@ func (s *Store) CreateProxy(p *Proxy) error {
 }
 
 func (s *Store) UpdateProxy(p *Proxy) error {
+	// Never reintroduce the retired single-machine/global selector.
+	p.MachineCode = ""
 	extra, err := json.Marshal(p.Extra)
 	if err != nil {
 		return fmt.Errorf("序列化代理配置失败: %w", err)
