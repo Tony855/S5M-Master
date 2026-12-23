@@ -237,6 +237,10 @@ func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len(in) == 0 {
+		writeErr(w, http.StatusBadRequest, "没有可更新的设置")
+		return
+	}
 	if raw, ok := in["bootstrap_dns"]; ok {
 		resolvers, err := mihomodns.ParseBootstrapResolvers(raw)
 		if err != nil { writeErr(w, http.StatusBadRequest, err.Error()); return }
@@ -250,7 +254,22 @@ func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	
+	current, err := a.store.GetSettings()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "读取当前设置失败")
+		return
+	}
+	changed := make(map[string]string, len(in))
+	for key, value := range in {
+		if current[key] != value {
+			changed[key] = value
+		}
+	}
+	if len(changed) == 0 {
+		writeJSON(w, http.StatusOK, map[string]string{"message": "设置未变化，无需复核 Agent 策略"})
+		return
+	}
+	in = changed
 	if err := a.markAuthorizedNodeConfigsPending(); err != nil {
 		writeErr(w, http.StatusInternalServerError, "设置变更前无法建立 Agent 策略复核门禁: "+err.Error())
 		return
