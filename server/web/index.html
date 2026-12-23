@@ -34,8 +34,8 @@
       <div class="top-bar">
         <div class="topbar-status" role="status" aria-live="polite" aria-atomic="true"><span class="topbar-dot" :class="{ 'realtime-online': realtimeStatus === 'connected', 'realtime-pending': realtimeStatus === 'connecting' || realtimeStatus === 'reconnecting' }"></span><span>{{ realtimeStatus === 'connected' ? '实时通道已连接' : (realtimeStatus === 'connecting' ? '实时通道连接中' : (realtimeStatus === 'reconnecting' ? '实时通道重连中' : '实时通道未连接')) }}</span></div>
         <el-dropdown trigger="click" @command="setTheme">
-          <button type="button" class="theme-menu-trigger" aria-label="切换界面主题"><el-icon><component :is="ElementPlusIconsVue.Brush" /></el-icon><span>{{ currentThemeLabel }}</span><span class="admin-chevron">▾</span></button>
-          <template #dropdown><el-dropdown-menu><el-dropdown-item v-for="item in themeOptions" :key="item.key" :command="item.key"><span class="theme-option"><i class="theme-swatch" :class="'theme-swatch--' + item.key"></i>{{ item.label }}<el-icon v-if="theme === item.key"><component :is="ElementPlusIconsVue.Check" /></el-icon></span></el-dropdown-item></el-dropdown-menu></template>
+          <button type="button" class="theme-menu-trigger" aria-label="切换界面主题"><span aria-hidden="true">◐</span><span>{{ currentThemeLabel }}</span><span class="admin-chevron">▾</span></button>
+          <template #dropdown><el-dropdown-menu><el-dropdown-item v-for="item in themeOptions" :key="item.key" :command="item.key"><span class="theme-option"><i class="theme-swatch" :class="'theme-swatch--' + item.key"></i>{{ item.label }}<span v-if="theme === item.key" class="theme-check" aria-label="当前主题">✓</span></span></el-dropdown-item></el-dropdown-menu></template>
         </el-dropdown>
         <el-dropdown trigger="click" @command="handleUserMenu">
           <button type="button" class="admin-menu-trigger" aria-label="管理员菜单">
