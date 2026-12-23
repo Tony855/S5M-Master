@@ -8,6 +8,7 @@ routeros = Path("agent/Dockerfile.routeros").read_text(encoding="utf-8")
 
 assert "workflow_dispatch:" in workflow
 assert "version:" in workflow and "type: string" in workflow
+assert "X.Y.Z or vX.Y.Z" in workflow
 assert "publish:" in workflow and "default: false" in workflow
 assert "matrix:" in workflow
 assert "agent/Dockerfile" in workflow
@@ -17,7 +18,10 @@ assert "push: ${{ inputs.publish }}" in workflow
 assert 'PUBLISH: ${{ inputs.publish }}' in workflow
 assert '$GITHUB_REF" != "refs/heads/main"' in workflow
 assert "allowed only from refs/heads/main" in workflow
-assert "ghcr.io/tony855/${{ matrix.image }}:${{ inputs.version }}" in workflow
+assert 'VERSION="${VERSION#v}"' in workflow
+assert 'echo "version=$VERSION" >> "$GITHUB_OUTPUT"' in workflow
+assert "steps.validate.outputs.version" in workflow
+assert "ghcr.io/tony855/${{ matrix.image }}:${{ steps.validate.outputs.version }}" in workflow
 assert "actions/checkout@" in workflow and "docker/build-push-action@" in workflow
 assert "S5M-Agent-SmartDNS" not in workflow
 assert "smartdns" not in workflow.lower()
