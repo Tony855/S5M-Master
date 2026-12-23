@@ -1,12 +1,34 @@
 package app
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
 )
+
+func TestStoreRestoreGateRemainsClosedWhenRecoveryFails(t *testing.T) {
+	app := &App{}
+	release, err := app.beginStoreRestore()
+	if err != nil {
+		t.Fatalf("beginStoreRestore: %v", err)
+	}
+	app.markStoreRestoreFailed("test rollback", errors.New("injected rollback failure"))
+	release()
+
+	if !app.storeRestoreInProgress.Load() {
+		t.Fatal("restore gate was cleared after recovery failure")
+	}
+	rec := httptest.NewRecorder()
+	app.withStoreAccessGate(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("API handler ran while Store recovery had failed")
+	})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/proxies", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status=%d, want %d", rec.Code, http.StatusServiceUnavailable)
+	}
+}
 
 func TestStoreRestoreGateWaitsForInflightAPIAndRejectsNewRequests(t *testing.T) {
 	app := &App{}
