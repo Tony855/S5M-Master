@@ -1828,6 +1828,9 @@ func TestProxyDeletePreflightDoesNotStrandAgentReviewGate(t *testing.T) {
 	if _, err := store.EnsureAgentIdentity(context.Background(), machineCode); err != nil {
 		t.Fatalf("EnsureAgentIdentity: %v", err)
 	}
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", machineCode); err != nil {
+		t.Fatalf("mark Agent registered: %v", err)
+	}
 
 	proxy := &Proxy{
 		Name: "delete-preflight-existing", Type: "socks5",
@@ -1859,6 +1862,28 @@ func TestProxyDeletePreflightDoesNotStrandAgentReviewGate(t *testing.T) {
 		t.Fatalf("missing single delete status=%d body=%s, want 404", singleRec.Code, singleRec.Body.String())
 	}
 	assertReviewGateClear("missing single delete")
+
+	updateBody := `{"name":"missing-proxy","type":"socks5","server":"192.0.2.91","port":1080,"enabled":true,"agent_machine_codes":[]}`
+	updateReq := httptest.NewRequest(http.MethodPut, "/api/v1/proxies/"+strconv.FormatInt(missingID, 10), strings.NewReader(updateBody))
+	updateReq.SetPathValue("id", strconv.FormatInt(missingID, 10))
+	updateRec := httptest.NewRecorder()
+	app.handleUpdateProxy(updateRec, updateReq)
+	if updateRec.Code != http.StatusNotFound {
+		t.Fatalf("missing update target status=%d body=%s, want 404", updateRec.Code, updateRec.Body.String())
+	}
+	assertReviewGateClear("missing update target")
+
+	bindBody, err := json.Marshal(map[string]any{"ids": []int64{missingID}, "agent_machine_codes": []string{machineCode}})
+	if err != nil {
+		t.Fatalf("marshal bulk bind request: %v", err)
+	}
+	bindReq := httptest.NewRequest(http.MethodPost, "/api/v1/proxies/bulk-bind", strings.NewReader(string(bindBody)))
+	bindRec := httptest.NewRecorder()
+	app.handleBulkBindProxies(bindRec, bindReq)
+	if bindRec.Code != http.StatusNotFound {
+		t.Fatalf("bulk bind missing target status=%d body=%s, want 404", bindRec.Code, bindRec.Body.String())
+	}
+	assertReviewGateClear("bulk bind with missing target")
 
 	bulkBody, err := json.Marshal(map[string][]int64{"ids": {proxy.ID, missingID}})
 	if err != nil {
