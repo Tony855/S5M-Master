@@ -32,6 +32,50 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 	}
 	defer targetTx.Rollback()
 
+	// User credentials and account authorization are also live security state.
+	// Restoring an older password, role, enabled flag or auth_version could
+	// revive an account/session that was changed after the backup was created.
+	if _, err := targetTx.ExecContext(ctx, "DELETE FROM users"); err != nil {
+		return fmt.Errorf("清理候选库旧用户安全状态失败: %w", err)
+	}
+	userRows, err := sourceTx.QueryContext(ctx, `
+		SELECT id,username,password_hash,role,enabled,auth_version
+		  FROM users ORDER BY id
+	`)
+	if err != nil {
+		return fmt.Errorf("读取线上用户安全状态失败: %w", err)
+	}
+	for userRows.Next() {
+		var id, authVersion int64
+		var username, passwordHash, role string
+		var enabled bool
+		if err := userRows.Scan(&id, &username, &passwordHash, &role, &enabled, &authVersion); err != nil {
+			userRows.Close()
+			return fmt.Errorf("读取线上用户安全状态记录失败: %w", err)
+		}
+		if _, err := targetTx.ExecContext(ctx, `
+			INSERT INTO users(id,username,password_hash,role,enabled,auth_version)
+			VALUES($1,$2,$3,$4,$5,$6)
+		`, id, username, passwordHash, role, enabled, authVersion+1); err != nil {
+			userRows.Close()
+			return fmt.Errorf("合并线上用户安全状态失败 (%s): %w", username, err)
+		}
+	}
+	if err := userRows.Err(); err != nil {
+		userRows.Close()
+		return fmt.Errorf("遍历线上用户安全状态失败: %w", err)
+	}
+	if err := userRows.Close(); err != nil {
+		return fmt.Errorf("关闭线上用户安全状态查询失败: %w", err)
+	}
+	if _, err := targetTx.ExecContext(ctx, `
+		SELECT setval(pg_get_serial_sequence('users','id'),
+		              COALESCE((SELECT MAX(id) FROM users),1),
+		              EXISTS(SELECT 1 FROM users))
+	`); err != nil {
+		return fmt.Errorf("同步恢复候选库用户 ID 序列失败: %w", err)
+	}
+
 	// Remove the candidate's backup-era authorization graph in FK order.
 	for _, table := range []string{
 		"agent_authorization_revocation_clear_outbox",
