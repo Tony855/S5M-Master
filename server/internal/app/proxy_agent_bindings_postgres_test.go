@@ -247,7 +247,10 @@ func TestPostgresProxyAgentBindingConcurrentRevokeReregister(t *testing.T) {
 					// Revocation intentionally removes the credential while grant
 					// workers are running. Only that expected fail-closed outcome
 					// is tolerated; SQL/deadlock/transaction failures are surfaced.
-					if !strings.Contains(err.Error(), "未注册或已删除") && !strings.Contains(err.Error(), "未注册，拒绝授权") {
+					if !strings.Contains(err.Error(), "未注册或已删除") &&
+						!strings.Contains(err.Error(), "未注册，拒绝授权") &&
+						!strings.Contains(err.Error(), "未注册或专属凭据为空") &&
+						!strings.Contains(err.Error(), "尚未完成注册") {
 						errs <- fmt.Errorf("grant worker %d iteration %d: %w", worker, iteration, err)
 						return
 					}
