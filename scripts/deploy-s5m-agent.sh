@@ -53,6 +53,34 @@ if [[ "${SCRIPT_REF}" == "main" ]]; then
 fi
 export S5M_SCRIPT_REF="${SCRIPT_REF}"
 
+verify_git_blob() {
+  local file="$1" expected="$2" actual
+  [[ -f "$file" && ! -L "$file" && "$expected" =~ ^[0-9a-f]{40}$ ]] || return 1
+  actual="$(python3 - "$file" <<'PY'
+import hashlib, pathlib, sys
+data = pathlib.Path(sys.argv[1]).read_bytes()
+print(hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest())
+PY
+)" || return 1
+  [[ "$actual" == "$expected" ]]
+}
+
+s5m_fetch_verified_asset() {
+  local relative="$1" destination="$2" metadata expected url
+  [[ "$relative" =~ ^[A-Za-z0-9._/-]+$ && "$relative" != *".."* ]] || return 1
+  metadata="$(curl --fail --location --silent --show-error \
+    -H 'Accept: application/vnd.github+json' \
+    "https://api.github.com/repos/Tony855/S5M-Master/contents/\${relative}?ref=\${S5M_SCRIPT_REF}")" || return 1
+  expected="$(printf '%s' "$metadata" | python3 -c 'import json,re,sys; d=json.load(sys.stdin); s=d.get("sha",""); print(s); sys.exit(0 if d.get("type")=="file" and re.fullmatch(r"[0-9a-f]{40}",s) else 1)' 2>/dev/null)" || return 1
+  url="https://raw.githubusercontent.com/Tony855/S5M-Master/\${S5M_SCRIPT_REF}/\${relative}"
+  if ! curl --fail --location --silent --show-error "$url" -o "$destination" ||
+     ! verify_git_blob "$destination" "$expected"; then
+    rm -f -- "$destination"
+    printf '[S5M-Agent][ERROR] Git Blob 完整性验证失败：%s\n' "$relative" >&2
+    return 1
+  fi
+}
+
 
 # Refresh helpers from the resolved main commit before loading or sourcing.
 if [[ -L "${HELPER_FILE}" || ( -e "${HELPER_FILE}" && ! -f "${HELPER_FILE}" ) ]]; then
@@ -62,7 +90,7 @@ command -v curl >/dev/null 2>&1 || { printf '[S5M-Agent][ERROR] 缺少 curl，�
 install -d -m 0755 -- "${HELPER_DIR}"
 HELPER_TMP="$(mktemp "${HELPER_DIR}/.agent-image-export.XXXXXX")"
 HELPER_URL="https://raw.githubusercontent.com/Tony855/S5M-Master/${SCRIPT_REF}/scripts/lib/agent-image-export.sh"
-if ! curl --fail --location --silent --show-error "${HELPER_URL}" -o "${HELPER_TMP}" ||
+if ! s5m_fetch_verified_asset "scripts/lib/agent-image-export.sh" "${HELPER_TMP}" ||
    ! bash -n "${HELPER_TMP}" || ! grep -Fq 's5m_export_agent_image()' "${HELPER_TMP}"; then
   rm -f -- "${HELPER_TMP}"
   printf '[S5M-Agent][ERROR] 辅助库下载或结构校验失败；未执行部署。\\n' >&2
@@ -79,7 +107,7 @@ if [[ -L "${HOST_ISOLATION_RUNTIME}" || ( -e "${HOST_ISOLATION_RUNTIME}" && ! -f
 fi
 runtime_tmp="$(mktemp "${HELPER_DIR}/.host-runtime.XXXXXX")" || exit 1
 runtime_url="https://raw.githubusercontent.com/Tony855/S5M-Master/${SCRIPT_REF}/scripts/lib/s5m-agent-host-isolation-runtime.sh"
-if ! curl --fail --location --silent --show-error "${runtime_url}" -o "${runtime_tmp}" ||
+if ! s5m_fetch_verified_asset "scripts/lib/s5m-agent-host-isolation-runtime.sh" "${runtime_tmp}" ||
    ! bash -n "${runtime_tmp}" || ! grep -Fq 's5m_host_isolation_prepare()' "${runtime_tmp}"; then
   rm -f -- "${runtime_tmp}"; printf '[S5M-Agent][ERROR] Host 隔离辅助库下载或结构校验失败\\n' >&2; exit 1
 fi
