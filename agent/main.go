@@ -3011,6 +3011,9 @@ func setAgentActiveWebSocket(conn *websocket.Conn, expectedGeneration uint64) bo
 		return false
 	}
 	agentActiveWSConn = conn
+	// A newly dialed socket is not connected until its first heartbeat is
+	// acknowledged by the Master. Never carry a previous session's state over.
+	agentConnected.Store(false)
 	return true
 }
 
