@@ -550,56 +550,188 @@ func (s *Store) UpdateProxy(p *Proxy) error {
 }
 
 func (s *Store) DeleteProxy(id int64) error {
-	result, err := s.db.Exec(`DELETE FROM proxies WHERE id=?`, id)
-	if err != nil {
-		return err
+	if id <= 0 {
+		return fmt.Errorf("代理 ID 无效")
 	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected == 0 {
-		return sql.ErrNoRows
-	}
-	return nil
+	return s.deleteProxiesWithRevocation([]int64{id}, true)
 }
 
 func (s *Store) DeleteProxies(ids []int64) error {
-	if len(ids) == 0 {
+	return s.deleteProxiesWithRevocation(ids, false)
+}
+
+// deleteProxiesWithRevocation commits proxy deletion and every affected Agent's
+// authorization revision/outbox event in one transaction. The lock order is
+// proxy rows -> dedicated credentials -> stable Agent identities -> binding rows,
+// matching grant replacement and Agent credential revocation.
+func (s *Store) deleteProxiesWithRevocation(proxyIDs []int64, single bool) error {
+	if len(proxyIDs) == 0 {
 		return fmt.Errorf("未选择代理")
 	}
-	// Reject invalid and duplicate IDs before opening the transaction. A
-	// duplicate could otherwise make the response count differ from rows deleted.
-	seen := make(map[int64]struct{}, len(ids))
-	for _, id := range ids {
+	if len(proxyIDs) > 500 {
+		return fmt.Errorf("一次最多删除 500 个代理")
+	}
+	ids := append([]int64(nil), proxyIDs...)
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	for i, id := range ids {
 		if id <= 0 {
 			return fmt.Errorf("代理 ID 无效")
 		}
-		if _, exists := seen[id]; exists {
+		if i > 0 && ids[i-1] == id {
 			return fmt.Errorf("代理 ID %d 重复", id)
 		}
-		seen[id] = struct{}{}
 	}
 
 	tx, err := s.db.Beginx()
 	if err != nil {
-		return err
+		return fmt.Errorf("开始代理删除事务失败: %w", err)
 	}
 	defer tx.Rollback()
+
 	for _, id := range ids {
-		result, err := tx.Exec(`DELETE FROM proxies WHERE id=?`, id)
+		var found int64
+		if err := tx.QueryRow("SELECT id FROM proxies WHERE id=? FOR UPDATE", id).Scan(&found); err != nil {
+			if err == sql.ErrNoRows {
+				if single {
+					return sql.ErrNoRows
+				}
+				return fmt.Errorf("代理 ID %d 不存在，已取消整批删除", id)
+			}
+			return fmt.Errorf("锁定待删除代理 %d 失败: %w", id, err)
+		}
+	}
+
+	// Discover all potentially affected identities while the proxy rows are
+	// locked. Re-read active edges after credential/identity locks to serialize
+	// against concurrent Agent deletion and grant replacement.
+	oldCodes := make(map[string]struct{})
+	for _, proxyID := range ids {
+		rows, err := tx.Query(`
+			SELECT a.machine_code
+			  FROM proxy_agent_bindings b
+			  JOIN agent_identities a ON a.agent_id=b.agent_id
+			 WHERE b.proxy_id=? AND b.state='active'
+			 ORDER BY a.machine_code
+		`, proxyID)
 		if err != nil {
-			return err
+			return fmt.Errorf("读取代理 %d 的 Agent 授权失败: %w", proxyID, err)
+		}
+		for rows.Next() {
+			var code string
+			if err := rows.Scan(&code); err != nil {
+				_ = rows.Close()
+				return fmt.Errorf("读取代理 %d 的 Agent 机器码失败: %w", proxyID, err)
+			}
+			oldCodes[code] = struct{}{}
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("遍历代理 %d 的 Agent 授权失败: %w", proxyID, err)
+		}
+		if err := rows.Close(); err != nil {
+			return fmt.Errorf("关闭代理 %d 的 Agent 授权结果失败: %w", proxyID, err)
+		}
+	}
+
+	orderedCodes := make([]string, 0, len(oldCodes))
+	for code := range oldCodes {
+		orderedCodes = append(orderedCodes, code)
+	}
+	sort.Strings(orderedCodes)
+	agentIDByCode := make(map[string]string, len(orderedCodes))
+	for _, code := range orderedCodes {
+		// Serialize with DeleteAgentBinding, which removes this credential
+		// before locking the stable identity. A missing credential is allowed
+		// here because a concurrent revoke may already have committed.
+		var credential string
+		if err := tx.QueryRow("SELECT value FROM settings WHERE key=? FOR SHARE", "agent_machine_"+code).Scan(&credential); err != nil && err != sql.ErrNoRows {
+			return fmt.Errorf("锁定 Agent 专属凭据失败 (%s): %w", code, err)
+		}
+		var agentID string
+		if err := tx.QueryRow("SELECT agent_id::text FROM agent_identities WHERE machine_code=? FOR UPDATE", code).Scan(&agentID); err != nil {
+			if err == sql.ErrNoRows {
+				return fmt.Errorf("代理授权引用的 Agent 稳定身份不存在: %s", code)
+			}
+			return fmt.Errorf("锁定 Agent 稳定身份失败 (%s): %w", code, err)
+		}
+		agentIDByCode[code] = agentID
+	}
+
+	revokedByAgent := make(map[string][]int64)
+	for _, proxyID := range ids {
+		rows, err := tx.Query(`
+			SELECT a.machine_code
+			  FROM proxy_agent_bindings b
+			  JOIN agent_identities a ON a.agent_id=b.agent_id
+			 WHERE b.proxy_id=? AND b.state='active'
+			 ORDER BY a.machine_code
+			 FOR UPDATE OF b
+		`, proxyID)
+		if err != nil {
+			return fmt.Errorf("锁定代理 %d 的有效授权失败: %w", proxyID, err)
+		}
+		for rows.Next() {
+			var code string
+			if err := rows.Scan(&code); err != nil {
+				_ = rows.Close()
+				return fmt.Errorf("读取代理 %d 的锁定授权失败: %w", proxyID, err)
+			}
+			agentID := agentIDByCode[code]
+			if agentID == "" {
+				_ = rows.Close()
+				return fmt.Errorf("代理 %d 的 Agent 身份未完成锁定: %s", proxyID, code)
+			}
+			revokedByAgent[agentID] = append(revokedByAgent[agentID], proxyID)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("遍历代理 %d 的锁定授权失败: %w", proxyID, err)
+		}
+		if err := rows.Close(); err != nil {
+			return fmt.Errorf("关闭代理 %d 的锁定授权结果失败: %w", proxyID, err)
+		}
+	}
+
+	agentIDs := make([]string, 0, len(revokedByAgent))
+	for agentID := range revokedByAgent {
+		agentIDs = append(agentIDs, agentID)
+	}
+	sort.Strings(agentIDs)
+	for _, agentID := range agentIDs {
+		var revision int64
+		if err := tx.QueryRow(`
+			UPDATE agent_identities
+			   SET authorization_revision=authorization_revision+1
+			 WHERE agent_id=?::uuid
+			RETURNING authorization_revision
+		`, agentID).Scan(&revision); err != nil {
+			return fmt.Errorf("递增代理删除涉及的 Agent 授权版本失败 (%s): %w", agentID, err)
+		}
+		if err := enqueueProxyGrantRevocation(tx, agentID, revision, revokedByAgent[agentID]); err != nil {
+			return fmt.Errorf("持久化代理删除撤权事件失败 (%s): %w", agentID, err)
+		}
+	}
+
+	for _, id := range ids {
+		result, err := tx.Exec("DELETE FROM proxies WHERE id=?", id)
+		if err != nil {
+			return fmt.Errorf("删除代理 %d 失败: %w", id, err)
 		}
 		affected, err := result.RowsAffected()
 		if err != nil {
-			return err
+			return fmt.Errorf("读取代理 %d 删除结果失败: %w", id, err)
 		}
 		if affected != 1 {
+			if single {
+				return sql.ErrNoRows
+			}
 			return fmt.Errorf("代理 ID %d 不存在，已取消整批删除", id)
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("提交代理删除和 Agent 撤权事务失败: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) DeleteSettings(keys []string) error {
