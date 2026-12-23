@@ -46,6 +46,8 @@ fi
 export S5M_SCRIPT_REF="${SCRIPT_REF}"
 verify_git_blob() {
   local file="$1" expected="$2"
+  # A missing helper is an expected bootstrap state, not a Python traceback.
+  [[ -f "$file" ]] || return 1
   python3 -c 'import hashlib,pathlib,sys; b=pathlib.Path(sys.argv[1]).read_bytes(); h=hashlib.sha1(b"blob "+str(len(b)).encode()+b"\0"+b).hexdigest(); sys.exit(0 if h==sys.argv[2] else 1)' "$file" "$expected"
 }
 
