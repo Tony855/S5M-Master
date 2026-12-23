@@ -24,6 +24,13 @@ func runPreServiceStartupCommand(args []string) (bool, error) {
 		if err := recoverInterruptedConfigTransactionBeforeServices(); err != nil {
 			return true, fmt.Errorf("recover interrupted config transaction: %w", err)
 		}
+		// The data-plane supervisor validates this durable state before starting
+		// Mihomo. Initialize it in cont-init (before s6 services start), not in
+		// the long-running Agent process. Existing bound volumes without a state
+		// are deliberately initialized Locked by this function.
+		if err := initializeAgentRuntimeLifecycleState(); err != nil {
+			return true, fmt.Errorf("initialize Agent runtime lifecycle before services: %w", err)
+		}
 		return true, nil
 	case "--ensure-v2net-dns-bootstrap-before-services":
 		if err := ensureV2NetDNSBootstrapOnDisk(); err != nil {
