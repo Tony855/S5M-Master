@@ -184,6 +184,7 @@ s5m_validate_image_identity() {
   [[ "$source" == "https://github.com/Tony855/S5M-Master" && "$revision" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || return 1
   log "镜像身份验证通过：$image_ref"
 }
+log()  { printf '[S5M-Agent] %s\n' "$*"; }
 warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*"; }
 err()  { printf '\033[1;31m[x]\033[0m %s\n' "$*" >&2; }
 
