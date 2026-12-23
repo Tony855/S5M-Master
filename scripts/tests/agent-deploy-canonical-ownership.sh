@@ -17,6 +17,19 @@ assert 'S5M-Agent-SmartDNS' not in runbook + reference + entry
 assert 'scripts/host-ingress' not in runbook + reference
 assert 'S5M-Agent-SmartDNS' not in one_shot + manager
 assert 'https://github.com/Tony855/S5M-Master' in one_shot and 'https://github.com/Tony855/S5M-Master' in manager
+assert 'S5M_SCRIPT_REF:-main' not in one_shot + manager
+assert 'S5M_SCRIPT_REF:-$(git -C' in one_shot and 'S5M_SCRIPT_REF:-$(git -C' in manager
+assert 'verify_git_blob' in one_shot + manager
+assert '4feb589b3feac07164dbdf1f562c88de03d6af8b' in manager
+assert 'd2b9c0a592bdbc2d7633f056f18e815351e623b7' in one_shot + manager
+assert 'if ! verify_git_blob "${HELPER_FILE}"' in manager
+assert 'if ! verify_git_blob "${HOST_ISOLATION_RUNTIME}"' in one_shot + manager
+assert 'mv -f -- "${runtime_tmp}" "${HOST_ISOLATION_RUNTIME}"' in one_shot + manager
+assert 'mv -f -- "${HELPER_TMP}" "${HELPER_FILE}"' in manager
+assert 'command -v python3' in one_shot + manager
+assert 'if ! verify_git_blob "${HOST_ISOLATION_RUNTIME}"' in one_shot + manager
+assert '必须是普通文件且不能经过符号链接' in one_shot
+assert 'refs/heads/main' not in one_shot + manager
 assert 's5m-agent-ingress' not in one_shot + manager
 assert '_INGRESS' not in manager
 assert 'DNS ingress' not in manager and 'ingress provisioning' not in manager
