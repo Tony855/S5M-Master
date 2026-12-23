@@ -2148,8 +2148,8 @@ func readSystemMachineID(path string) (string, error) {
 		return "", err
 	}
 	id := normalizeMachineID(data)
-	if id == "" {
-		return "", fmt.Errorf("系统机器标识文件为空或格式无效")
+	if len(id) < 16 {
+		return "", fmt.Errorf("系统机器标识文件长度不足 16 位或格式无效")
 	}
 	return id[:16], nil
 }
