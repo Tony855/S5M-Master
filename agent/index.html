@@ -170,21 +170,21 @@
       } else if (!data.has_token) {
         btn.innerText = '绑定主控';
         setStatus('', data.config_exists ? '未检测到有效绑定<密钥>，请重新绑定主控' : '等待绑定主控');
-      } else if (data.connected) {
+      } else if (data.connection_state === 'online' || data.connected === true) {
         btn.innerText = '重新绑定主控';
-        setStatus('active', '✅节点设备已绑定成功，连接正常');
+        setStatus('active', '✅主控端已确认认证心跳，连接正常');
         const msg = document.getElementById('msg');
         if (msg) msg.style.display = 'none';
-      } else if (data.connection_error) {
+      } else if (data.connection_state === 'reconnecting' || data.connection_error === true) {
         btn.innerText = '重新绑定主控';
-        setStatus('error', '主控端暂时无法连接，Agent 将自动重试；请检查网络和主控服务');
+        setStatus('error', '主控连接暂未建立，Agent 正在自动重试；请检查网络和主控服务');
       } else {
         btn.innerText = '重新绑定主控';
-        setStatus('', '已保存绑定信息，正在建立主控连接…');
+        setStatus('', '绑定信息已保存，等待主控端确认认证心跳…');
       }
       updateBindButton();
     } catch (_) {
-      // Retain the last state when the local API briefly fails.
+      setStatus('error', 'Agent 状态接口暂时不可用，正在自动刷新…');
     } finally {
       bindingStatusRequest = false;
       if (bindingStatusRefreshQueued) {
