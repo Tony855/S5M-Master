@@ -40,6 +40,9 @@ func TestAgentRegisterTokenAuthenticatesAndIsRevokedAfterRotation(t *testing.T) 
 	if !registered {
 		t.Fatal("successful Agent registration did not persist registered_at")
 	}
+	if err := app.store.ValidateProxyAgentCodes([]string{code}); err != nil {
+		t.Fatalf("successfully registered Agent cannot pass proxy authorization validation: %v", err)
+	}
 
 	authReq := httptest.NewRequest(http.MethodGet, "/api/v1/agent/config", nil)
 	authReq.Header.Set("Authorization", "Bearer "+response.Token)
