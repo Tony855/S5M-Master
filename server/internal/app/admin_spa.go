@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // serveAdminSPA serves existing assets normally and falls back to index.html
@@ -44,6 +45,6 @@ func serveAdminSPA(static fs.FS) http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
-		http.ServeContent(w, r, "index.html", zeroTime, strings.NewReader(string(index)))
+		http.ServeContent(w, r, "index.html", time.Time{}, strings.NewReader(string(index)))
 	})
 }
