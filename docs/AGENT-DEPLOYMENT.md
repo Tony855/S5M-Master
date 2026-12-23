@@ -23,7 +23,7 @@
 - 部署前验证镜像 OCI source/revision，并在替换现有容器前解析不可变镜像 ID。
 - Agent 保留 Mihomo、TUN、GeoIP MMDB 和现有健康检查；不包含 SmartDNS runtime 或 SmartDNS 镜像分支。
 
-生产部署应将脚本和辅助库固定到已验证的 S5M-Master commit SHA 或 tag。
+生产部署应将脚本和辅助库固定到同一个已验证的 S5M-Master 完整 commit SHA 或正式 `vX.Y.Z` tag。单文件下载后运行必须显式设置相同的 `S5M_SCRIPT_REF`；从本地 Git checkout 运行会解析当前 HEAD。部署入口会在加载前验证本地/下载的辅助库 Git blob SHA-1，Host isolation 的 Python/systemd 资产也必须匹配内置清单；校验失败立即停止，不继续部署。
 
 
 ## Docker Compose 安全边界
