@@ -1313,6 +1313,21 @@ func replaceProxyAgentBindingsTx(tx *postgresTx, proxyID int64, machineCodes []s
 		return fmt.Errorf("关闭锁定的代理授权查询失败: %w", err)
 	}
 
+	// Re-saving an unchanged grant set is not an authorization change. Keep
+	// pending Apply snapshots valid and avoid generating unnecessary revisions.
+	unchanged := len(lockedOldCodes) == len(codes)
+	if unchanged {
+		for i := range codes {
+			if lockedOldCodes[i] != codes[i] {
+				unchanged = false
+				break
+			}
+		}
+	}
+	if unchanged {
+		return nil
+	}
+
 	if _, err := tx.Exec(`UPDATE proxy_agent_bindings SET state='revoked', revoked_at=CURRENT_TIMESTAMP WHERE proxy_id=? AND state='active'`, proxyID); err != nil {
 		return fmt.Errorf("撤销旧代理授权失败: %w", err)
 	}
