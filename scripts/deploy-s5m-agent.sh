@@ -340,15 +340,10 @@ container_status() {
     hl=$(docker inspect "${CONTAINER_NAME}" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}' 2>/dev/null || echo n/a)
     if [[ "${st}" == "running" && "${hl}" == "unhealthy" ]]; then
       health_log=$(docker inspect "${CONTAINER_NAME}" --format '{{range .State.Health.Log}}{{.Output}}{{end}}' 2>/dev/null || true)
-      health_last_line="$(printf '%s' "${health_log}" | sed '/^[[:space:]]*$/d' | tail -n 1)"
-      case "${health_last_line}" in
-        'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'|\
-        'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\n'|\
-        'Registration pending: Agent is not bound; DNS is NOT ready')
-          echo "${st} (registration pending; DNS not ready)"
-          return 0
-          ;;
-      esac
+      if [[ "${health_log}" == *'Registration pending: Agent is not bound'* ]]; then
+        echo "${st} (registration pending; DNS not ready)"
+        return 0
+      fi
     fi
     echo "${st} (${hl})"
   else
@@ -499,20 +494,14 @@ verify_container() {
         # verification and a successful local Agent registration API probe.
         # DNS is intentionally not ready until the Master binds the Agent.
         health_log="$(docker inspect "${CONTAINER_NAME}" --format '{{range .State.Health.Log}}{{.Output}}{{end}}' 2>/dev/null || true)"
-        health_last_line="$(printf '%s' "${health_log}" | sed '/^[[:space:]]*$/d' | tail -n 1)"
-        case "${health_last_line}" in
-          'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'|\
-          'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\n'|\
-          'Registration pending: Agent is not bound; DNS is NOT ready')
-            DEPLOYMENT_REGISTRATION_PENDING=1
-            warn "Agent 已进入注册等待模式：注册页面可用，DNS 尚未就绪；保留容器，不触发回滚"
-            break
-            ;;
-          *)
-            err "新容器健康检查失败（不是受支持的注册等待状态）"
-            break
-            ;;
-        esac
+        if [[ "${health_log}" == *'Registration pending: Agent is not bound'* ]]; then
+          DEPLOYMENT_REGISTRATION_PENDING=1
+          warn "Agent 已进入注册等待模式：注册页面可用，DNS 尚未就绪；保留容器，不触发回滚"
+          break
+        else
+          err "新容器健康检查失败（不是受支持的注册等待状态）"
+          break
+        fi
         ;;
       starting) sleep 2 ;;
       *) err "无法读取容器健康状态：${health}"; break ;;
