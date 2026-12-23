@@ -44,6 +44,8 @@ type App struct {
 	// PostgreSQL restore swaps the Store connection pool.
 	storeAccessMu sync.RWMutex
 	storeRestoreInProgress atomic.Bool
+	// storeRestoreFailed keeps the API gate closed when rollback cannot restore a usable live Store.
+	storeRestoreFailed atomic.Bool
 	restoreRequestMu sync.Mutex
 }
 

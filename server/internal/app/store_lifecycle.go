@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -45,6 +46,7 @@ func (a *App) beginStoreRestore() (func(), error) {
 	if !a.storeRestoreInProgress.CompareAndSwap(false, true) {
 		return nil, errStoreRestoreInProgress
 	}
+	a.storeRestoreFailed.Store(false)
 
 	a.closeActiveWebSockets("Master PostgreSQL restore in progress")
 
@@ -53,10 +55,19 @@ func (a *App) beginStoreRestore() (func(), error) {
 	release := func() {
 		once.Do(func() {
 			a.storeAccessMu.Unlock()
-			a.storeRestoreInProgress.Store(false)
+			// A failed rollback/reopen is fail-stop: release the mutex so shutdown
+			// can proceed, but keep the API gate raised until the process restarts.
+			if !a.storeRestoreFailed.Load() {
+				a.storeRestoreInProgress.Store(false)
+			}
 		})
 	}
 	return release, nil
+}
+
+func (a *App) markStoreRestoreFailed(stage string, err error) {
+	a.storeRestoreFailed.Store(true)
+	slog.Error("PostgreSQL restore left Store unavailable; API gate remains closed", "stage", stage, "error", err)
 }
 
 func (a *App) closeActiveWebSockets(reason string) {
