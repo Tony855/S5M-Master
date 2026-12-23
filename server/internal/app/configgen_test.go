@@ -456,17 +456,17 @@ func TestBuildConfigMapsDisabledCIDRToEnabledEndpoint(t *testing.T) {
 		{
 			ID: 5, Name: "S5M-23049", Mode: "proxy",
 			Type: "socks5", Server: "151.242.11.70", Port: 23049,
-			MachineCode: "__GLOBAL__", SourceCIDR: "192.168.1.250/32", Enabled: false,
+			MachineCode: "", SourceCIDR: "192.168.1.250/32", Enabled: false,
 		},
 		{
 			ID: 7, Name: "socks5-151.242.11.70:23049", Mode: "proxy",
 			Type: "socks5", Server: "151.242.11.70", Port: 23049,
-			MachineCode: "__GLOBAL__", SourceCIDR: "0.0.0.0/0", Enabled: true,
+			MachineCode: "", SourceCIDR: "0.0.0.0/0", Enabled: true,
 		},
 		{
 			ID: 8, Name: "socks5-2401:b60:e00e:7244:::23050", Mode: "proxy",
 			Type: "socks5", Server: "2401:b60:e00e:7244::", Port: 23050,
-			MachineCode: "__GLOBAL__", SourceCIDR: "0.0.0.0/0", Enabled: true,
+			MachineCode: "", SourceCIDR: "0.0.0.0/0", Enabled: true,
 		},
 	}
 
@@ -503,12 +503,12 @@ func TestBuildConfigRejectsDuplicateCIDR(t *testing.T) {
 		{
 			Name: "proxy-a", Mode: "proxy", Type: "socks5",
 			Server: "192.0.2.10", Port: 1080,
-			MachineCode: "__GLOBAL__", SourceCIDR: "192.168.1.250/32", Enabled: true,
+			MachineCode: "", SourceCIDR: "192.168.1.250/32", Enabled: true,
 		},
 		{
 			Name: "proxy-b", Mode: "proxy", Type: "socks5",
 			Server: "192.0.2.11", Port: 1080,
-			MachineCode: "__GLOBAL__", SourceCIDR: "192.168.1.250/32", Enabled: true,
+			MachineCode: "", SourceCIDR: "192.168.1.250/32", Enabled: true,
 		},
 	}
 
@@ -522,7 +522,7 @@ func TestBuildConfigRejectsInvalidCIDR(t *testing.T) {
 		{
 			Name: "proxy-a", Mode: "proxy", Type: "socks5",
 			Server: "192.0.2.10", Port: 1080,
-			MachineCode: "__GLOBAL__", SourceCIDR: "not-a-cidr", Enabled: true,
+			MachineCode: "", SourceCIDR: "not-a-cidr", Enabled: true,
 		},
 	}
 
@@ -536,11 +536,11 @@ func TestBuildConfigRejectsInvalidPersistedProxy(t *testing.T) {
 		name  string
 		proxy Proxy
 	}{
-		{name: "empty name", proxy: Proxy{Mode: "proxy", Type: "socks5", Server: "proxy.example", Port: 1080, MachineCode: "__GLOBAL__", Enabled: true}},
-		{name: "unsupported type", proxy: Proxy{Name: "proxy-a", Mode: "proxy", Type: "vmess+ws", Server: "proxy.example", Port: 1080, MachineCode: "__GLOBAL__", Enabled: true}},
-		{name: "empty server", proxy: Proxy{Name: "proxy-a", Mode: "proxy", Type: "socks5", Port: 1080, MachineCode: "__GLOBAL__", Enabled: true}},
-		{name: "server contains whitespace", proxy: Proxy{Name: "proxy-a", Mode: "proxy", Type: "socks5", Server: "proxy example", Port: 1080, MachineCode: "__GLOBAL__", Enabled: true}},
-		{name: "invalid port", proxy: Proxy{Name: "proxy-a", Mode: "proxy", Type: "socks5", Server: "proxy.example", Port: 65536, MachineCode: "__GLOBAL__", Enabled: true}},
+		{name: "empty name", proxy: Proxy{Mode: "proxy", Type: "socks5", Server: "proxy.example", Port: 1080, MachineCode: "", Enabled: true}},
+		{name: "unsupported type", proxy: Proxy{Name: "proxy-a", Mode: "proxy", Type: "vmess+ws", Server: "proxy.example", Port: 1080, MachineCode: "", Enabled: true}},
+		{name: "empty server", proxy: Proxy{Name: "proxy-a", Mode: "proxy", Type: "socks5", Port: 1080, MachineCode: "", Enabled: true}},
+		{name: "server contains whitespace", proxy: Proxy{Name: "proxy-a", Mode: "proxy", Type: "socks5", Server: "proxy example", Port: 1080, MachineCode: "", Enabled: true}},
+		{name: "invalid port", proxy: Proxy{Name: "proxy-a", Mode: "proxy", Type: "socks5", Server: "proxy.example", Port: 65536, MachineCode: "", Enabled: true}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -554,7 +554,7 @@ func TestBuildConfigRejectsInvalidPersistedProxy(t *testing.T) {
 func TestBuildConfigNormalizesPersistedProxyFields(t *testing.T) {
 	proxy := Proxy{
 		Name: " proxy-a ", Mode: " proxy ", Type: " SOCKS5 ",
-		Server: " proxy.example ", Port: 1080, MachineCode: "__GLOBAL__", Enabled: true,
+		Server: " proxy.example ", Port: 1080, MachineCode: "", Enabled: true,
 	}
 	got, err := buildConfigFromProxies([]Proxy{proxy}, "", "test-secret")
 	if err != nil {
@@ -707,9 +707,9 @@ func TestBuildConfigForMachineExcludesUnboundProxy(t *testing.T) {
 	}
 }
 
-func TestBuildConfigSupportsExplicitGlobalAndUnboundProxies(t *testing.T) {
+func TestControllerCatalogIncludesAllProxiesAndAgentConfigUsesExplicitProjection(t *testing.T) {
 	proxies := []Proxy{
-		{Name: "global-proxy", Mode: "proxy", Type: "socks5", Server: "192.0.2.10", Port: 1080, MachineCode: "__GLOBAL__", Enabled: true},
+		{Name: "global-proxy", Mode: "proxy", Type: "socks5", Server: "192.0.2.10", Port: 1080, MachineCode: "", Enabled: true},
 		{Name: "bound-proxy", Mode: "proxy", Type: "socks5", Server: "192.0.2.11", Port: 1081, MachineCode: "node-a", Enabled: true},
 		{Name: "unbound-proxy", Mode: "proxy", Type: "socks5", Server: "192.0.2.12", Port: 1082, Enabled: true},
 	}
@@ -717,23 +717,20 @@ func TestBuildConfigSupportsExplicitGlobalAndUnboundProxies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("node config error = %v", err)
 	}
-	for _, want := range []string{"global-proxy", "bound-proxy"} {
-		if !strings.Contains(nodeConfig, want) {
-			t.Errorf("node config missing %q", want)
-		}
+	if !strings.Contains(nodeConfig, "bound-proxy") {
+		t.Fatal("Agent config must include its explicitly authorized proxy")
 	}
-	if strings.Contains(nodeConfig, "unbound-proxy") {
-		t.Fatal("node config must exclude unbound proxy")
+	if strings.Contains(nodeConfig, "global-proxy") || strings.Contains(nodeConfig, "unbound-proxy") {
+		t.Fatal("Agent config must not infer grants from empty or legacy machine_code fields")
 	}
-	globalConfig, err := buildConfigFromProxies(proxies, "", "test-secret")
+	controllerConfig, err := buildConfigFromProxies(proxies, "", "test-secret")
 	if err != nil {
-		t.Fatalf("global config error = %v", err)
+		t.Fatalf("controller catalog config error = %v", err)
 	}
-	if !strings.Contains(globalConfig, "global-proxy") {
-		t.Fatal("global config must include explicitly global proxy")
-	}
-	if strings.Contains(globalConfig, "bound-proxy") || strings.Contains(globalConfig, "unbound-proxy") {
-		t.Fatal("global/default config must exclude machine-bound and unbound proxies")
+	for _, want := range []string{"global-proxy", "bound-proxy", "unbound-proxy"} {
+		if !strings.Contains(controllerConfig, want) {
+			t.Errorf("controller catalog missing %q", want)
+		}
 	}
 }
 
@@ -852,7 +849,7 @@ func TestNormalizeProxyRoutingModePreservesHistoricalAliases(t *testing.T) {
 func TestBuildConfigRoutesConfiguredDoHThroughProxy(t *testing.T) {
 	proxies := []Proxy{{
 		Name: "proxy-a", Mode: "proxy", Type: "socks5",
-		Server: "192.0.2.10", Port: 1080, MachineCode: "__GLOBAL__", Enabled: true,
+		Server: "192.0.2.10", Port: 1080, MachineCode: "", Enabled: true,
 	}}
 	got, err := buildConfigFromProxies(proxies, "", "test-secret")
 	if err != nil {
@@ -925,11 +922,11 @@ func TestBuildConfigIncludesTUNDNSDefaults(t *testing.T) {
 
 func TestBuildConfigUsesSharedYAMLAnchorForSameProtocolAndServer(t *testing.T) {
 	proxies := []Proxy{
-		{Name: "node-443", Mode: "proxy", Type: "vless", Server: "1.2.3.4", Port: 443, MachineCode: "__GLOBAL__", Enabled: true,
+		{Name: "node-443", Mode: "proxy", Type: "vless", Server: "1.2.3.4", Port: 443, MachineCode: "", Enabled: true,
 			Extra: map[string]any{"uuid": "test-uuid", "network": "tcp", "tls": true, "servername": "example.com"}},
-		{Name: "node-8443", Mode: "proxy", Type: "vless", Server: "1.2.3.4", Port: 8443, MachineCode: "__GLOBAL__", Enabled: true,
+		{Name: "node-8443", Mode: "proxy", Type: "vless", Server: "1.2.3.4", Port: 8443, MachineCode: "", Enabled: true,
 			Extra: map[string]any{"uuid": "test-uuid", "network": "tcp", "tls": true, "servername": "example.com"}},
-		{Name: "node-2053", Mode: "proxy", Type: "vless", Server: "1.2.3.4", Port: 2053, MachineCode: "__GLOBAL__", Enabled: true,
+		{Name: "node-2053", Mode: "proxy", Type: "vless", Server: "1.2.3.4", Port: 2053, MachineCode: "", Enabled: true,
 			Extra: map[string]any{"uuid": "test-uuid", "network": "tcp", "tls": true, "servername": "example.com"}},
 	}
 	got, err := buildConfigFromProxies(proxies, "", "test-secret")
@@ -971,7 +968,7 @@ func TestBuildConfigUsesSharedYAMLAnchorForSameProtocolAndServer(t *testing.T) {
 func TestBuildConfigPreservesVMessTransportOptions(t *testing.T) {
 	proxies := []Proxy{{
 		Name: "vmess-http", Type: "vmess", Server: "vmess.example.test", Port: 443,
-		Enabled: true, MachineCode: "__GLOBAL__",
+		Enabled: true, MachineCode: "",
 		Extra: map[string]any{
 			"uuid": "vmess-uuid", "network": "tcp", "tls": true,
 			"servername": "sni.example.test", "client-fingerprint": "chrome",
@@ -1029,8 +1026,8 @@ func TestSyncAuthorizedNodeConfigsDoesNotOverwriteSharedProxyAnchorCandidate(t *
 	if err:=store.SaveNodeConfig("node-a",existingYAML);err!=nil{t.Fatal(err)}
 	var sharedProxyIDs []int64
 	for _,p:=range []Proxy{
-		{Name:"same-vless-443",Mode:"proxy",Type:"vless",Server:"192.0.2.10",Port:443,MachineCode:"__GLOBAL__",Enabled:true,Extra:map[string]any{"uuid":"123e4567-e89b-12d3-a456-426614174000","network":"tcp","tls":true,"servername":"example.com"}},
-		{Name:"same-vless-8443",Mode:"proxy",Type:"vless",Server:"192.0.2.10",Port:8443,MachineCode:"__GLOBAL__",Enabled:true,Extra:map[string]any{"uuid":"123e4567-e89b-12d3-a456-426614174000","network":"tcp","tls":true,"servername":"example.com"}},
+		{Name:"same-vless-443",Mode:"proxy",Type:"vless",Server:"192.0.2.10",Port:443,MachineCode:"",Enabled:true,Extra:map[string]any{"uuid":"123e4567-e89b-12d3-a456-426614174000","network":"tcp","tls":true,"servername":"example.com"}},
+		{Name:"same-vless-8443",Mode:"proxy",Type:"vless",Server:"192.0.2.10",Port:8443,MachineCode:"",Enabled:true,Extra:map[string]any{"uuid":"123e4567-e89b-12d3-a456-426614174000","network":"tcp","tls":true,"servername":"example.com"}},
 	}{proxy:=p;if err:=store.CreateProxy(&proxy);err!=nil{t.Fatal(err)};sharedProxyIDs=append(sharedProxyIDs,proxy.ID)}
 	for _, proxyID := range sharedProxyIDs { grantProxyToAgentForTest(t, store, "node-a", proxyID) }
 	app:=&App{store:store}
@@ -1071,9 +1068,9 @@ func TestBuildConfigForMachineIgnoresLegacyGlobalTUNSetting(t *testing.T) {
 
 func TestBuildConfigGeneratesSelectableProxyGroup(t *testing.T) {
 	proxies := []Proxy{
-		{Name: "Mihomo-IPv6-24587", Type: "vmess", Server: "192.0.2.10", Port: 24587, MachineCode: "__GLOBAL__", Enabled: true},
-		{Name: "Mihomo-IPv6-24588", Type: "vmess", Server: "192.0.2.10", Port: 24588, MachineCode: "__GLOBAL__", Enabled: true},
-		{Name: "disabled-node", Type: "vmess", Server: "192.0.2.10", Port: 24589, MachineCode: "__GLOBAL__", Enabled: false},
+		{Name: "Mihomo-IPv6-24587", Type: "vmess", Server: "192.0.2.10", Port: 24587, MachineCode: "", Enabled: true},
+		{Name: "Mihomo-IPv6-24588", Type: "vmess", Server: "192.0.2.10", Port: 24588, MachineCode: "", Enabled: true},
+		{Name: "disabled-node", Type: "vmess", Server: "192.0.2.10", Port: 24589, MachineCode: "", Enabled: false},
 	}
 	got, err := buildConfigFromProxies(proxies, "", "test-secret")
 	if err != nil {
@@ -1118,7 +1115,7 @@ func TestBuildConfigRejectsMihomoReservedProxyNames(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, err := buildConfigFromProxies([]Proxy{{
 				Name: name, Type: "socks5", Server: "192.0.2.10", Port: 1080,
-				MachineCode: "__GLOBAL__", Enabled: true,
+				MachineCode: "", Enabled: true,
 			}}, "", "test-secret")
 			if err == nil || !strings.Contains(err.Error(), "内置策略或托管分组名称冲突") {
 				t.Fatalf("reserved proxy name %q should be rejected, got %v", name, err)
@@ -1218,7 +1215,7 @@ rules:
 func TestGeneratedNodeConfigDefaultsTUNEnabled(t *testing.T) {
 	got, err := buildConfigFromProxies([]Proxy{{
 		Name: "node-a", Type: "socks5", Server: "192.0.2.10", Port: 1080,
-		MachineCode: "__GLOBAL__", Enabled: true,
+		MachineCode: "", Enabled: true,
 	}}, "", "test-secret")
 	if err != nil { t.Fatalf("build node config: %v", err) }
 	var doc map[string]any
@@ -1237,7 +1234,7 @@ func TestBuildConfigWithoutEligibleProxiesOmitsEmptyPROXYGroup(t *testing.T) {
 		{name: "no proxy records"},
 		{name: "only disabled proxies", proxies: []Proxy{{
 			Name: "disabled-node", Type: "socks5", Server: "192.0.2.10",
-			Port: 1080, MachineCode: "__GLOBAL__", Enabled: false,
+			Port: 1080, MachineCode: "", Enabled: false,
 		}}},
 		{name: "proxy belongs to another machine", machineCode: "node-a", proxies: []Proxy{{
 			Name: "foreign-node", Type: "socks5", Server: "192.0.2.11",

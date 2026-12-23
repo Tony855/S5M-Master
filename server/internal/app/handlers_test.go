@@ -113,8 +113,9 @@ func TestValidateProxyRejectsUnknownModeAndInvalidPorts(t *testing.T) {
 			proxy: Proxy{Name: "proxy-a", Type: "socks5", Server: "example.com", Port: 1080, MachineCode: ""},
 		},
 		{
-			name:  "explicit global association is valid",
+			name:  "reserved global association is rejected",
 			proxy: Proxy{Name: "proxy-a", Type: "socks5", Server: "example.com", Port: 1080, MachineCode: "__GLOBAL__"},
+			want:  "关联机器码格式错误",
 		},
 		{
 			name:  "valid machine association is trimmed",
@@ -188,8 +189,8 @@ func TestProxyHandlersRejectInvalidMachineAssociation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListProxies after rejected update: %v", err)
 	}
-	if len(proxies) != 1 || proxies[0].MachineCode != "node-a" {
-		t.Fatalf("rejected update changed persisted association: proxies=%+v", proxies)
+	if len(proxies) != 1 || proxies[0].Name != "valid-proxy" || proxies[0].Server != "192.0.2.31" || proxies[0].MachineCode != "" {
+		t.Fatalf("rejected update changed persisted proxy or reintroduced retired machine_code: proxies=%+v", proxies)
 	}
 }
 
@@ -1077,7 +1078,7 @@ func TestImportProxiesPersistsAndFeedsGeneratedConfig(t *testing.T) {
 		}
 	}
 	for i := range proxies {
-		proxies[i].MachineCode = "__GLOBAL__"
+		proxies[i].MachineCode = ""
 	}
 	generated, err := buildConfigFromProxies(proxies, "", "test-secret")
 	if err != nil {

@@ -514,7 +514,8 @@ func (s *Store) GetProxy(id int64) (*Proxy, error) {
 }
 
 func (s *Store) CreateProxy(p *Proxy) error {
-	// Proxy rows retain a neutral mode; routing policy is stored per machine.
+	// Authorization is stored exclusively in proxy_agent_bindings.
+	p.MachineCode = ""
 	p.Mode = "rule"
 	extra, err := json.Marshal(p.Extra)
 	if err != nil {
@@ -528,6 +529,8 @@ func (s *Store) CreateProxy(p *Proxy) error {
 }
 
 func (s *Store) UpdateProxy(p *Proxy) error {
+	// Never reintroduce the retired single-machine/global selector.
+	p.MachineCode = ""
 	extra, err := json.Marshal(p.Extra)
 	if err != nil {
 		return fmt.Errorf("序列化代理配置失败: %w", err)
@@ -594,53 +597,6 @@ func (s *Store) DeleteProxies(ids []int64) error {
 		}
 		if affected != 1 {
 			return fmt.Errorf("代理 ID %d 不存在，已取消整批删除", id)
-		}
-	}
-	return tx.Commit()
-}
-
-func (s *Store) BindProxiesToMachine(ids []int64, machineCode string) error {
-	if len(ids) == 0 {
-		return fmt.Errorf("未选择代理")
-	}
-	machineCode = strings.TrimSpace(machineCode)
-	if machineCode == "" || machineCode == "__GLOBAL__" || len(machineCode) > 64 {
-		return fmt.Errorf("节点实例机器码无效")
-	}
-	for _, ch := range machineCode {
-		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-') {
-			return fmt.Errorf("节点实例机器码无效")
-		}
-	}
-	// Validate the complete request before mutation. Duplicate IDs must not
-	// inflate the API's updated count or silently repeat the same association.
-	seen := make(map[int64]struct{}, len(ids))
-	for _, id := range ids {
-		if id <= 0 {
-			return fmt.Errorf("代理 ID 无效")
-		}
-		if _, exists := seen[id]; exists {
-			return fmt.Errorf("代理 ID %d 重复", id)
-		}
-		seen[id] = struct{}{}
-	}
-
-	tx, err := s.db.Beginx()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for _, id := range ids {
-		result, err := tx.Exec(`UPDATE proxies SET machine_code=? WHERE id=?`, machineCode, id)
-		if err != nil {
-			return err
-		}
-		affected, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if affected != 1 {
-			return fmt.Errorf("代理 ID %d 不存在，已取消整批关联", id)
 		}
 	}
 	return tx.Commit()
@@ -1432,6 +1388,7 @@ func replaceProxyAgentBindingsTx(tx *postgresTx, proxyID int64, machineCodes []s
 func (s *Store) CreateProxyWithAgentBindings(p *Proxy, machineCodes []string) error {
 	codes, err := normalizeProxyAgentCodes(machineCodes)
 	if err != nil { return err }
+	p.MachineCode = ""
 	p.Mode = "rule"
 	extra, err := json.Marshal(p.Extra)
 	if err != nil { return fmt.Errorf("序列化代理扩展配置失败: %w", err) }
@@ -1451,6 +1408,7 @@ func (s *Store) CreateProxyWithAgentBindings(p *Proxy, machineCodes []string) er
 
 
 func (s *Store) UpdateProxyWithOptionalAgentBindings(p *Proxy, machineCodes *[]string) error {
+	p.MachineCode = ""
 	var codes []string
 	var err error
 	if machineCodes != nil {

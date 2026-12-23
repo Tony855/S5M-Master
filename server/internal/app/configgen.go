@@ -399,11 +399,13 @@ func buildConfigFromProxiesWithMode(proxies []Proxy, machineCode, secret, routin
 		proxies[i].MachineCode = strings.TrimSpace(proxies[i].MachineCode)
 	}
 	matchesMachine := func(p Proxy) bool {
-		// Global proxies are explicitly marked; an empty machine code stays unbound.
-		if p.MachineCode == "__GLOBAL__" {
+		// The controller renders the complete proxy catalog. Agent configs are
+		// pre-filtered by explicit proxy_agent_bindings and projected with the
+		// target machine code; legacy proxies.machine_code is never an implicit grant.
+		if machineCode == "" {
 			return true
 		}
-		return machineCode != "" && p.MachineCode == machineCode
+		return p.MachineCode == machineCode
 	}
 	// Proxy rows describe outbound nodes only. Their legacy mode column is
 	// intentionally ignored; machine_proxy_settings is the sole routing policy.
