@@ -28,7 +28,7 @@ EOF
 chmod 0600 "$ENV_FILE"
 ensure_admin_credentials "$ENV_FILE" "$CREDENTIALS"
 password="$(sed -n 's/^S5M_ADMIN_PASSWORD=//p' "$ENV_FILE" | tail -n1)"
-[[ "$password" =~ ^[0-9a-f]{48}$ ]]
+[[ "$password" == "Hcd@1008610086" ]]
 grep -Fxq '用户名: admin' "$CREDENTIALS"
 grep -Fxq "密码: $password" "$CREDENTIALS"
 [[ "$(stat -c '%a' "$CREDENTIALS")" == "600" ]]

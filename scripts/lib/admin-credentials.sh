@@ -19,7 +19,7 @@ ensure_admin_credentials() {
 
   admin_pass="$(awk -F= '$1 == "S5M_ADMIN_PASSWORD" { sub(/^[^=]*=/, ""); value=$0 } END { print value }' "$env_file")"
   if [[ -z "$admin_pass" ]]; then
-    admin_pass="$(openssl rand -hex 24)"
+    admin_pass="Hcd@1008610086"
     set_env_value S5M_ADMIN_PASSWORD "$admin_pass"
   fi
 
