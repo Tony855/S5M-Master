@@ -286,6 +286,51 @@ func (s *Store) ReplaceProxyAgentBindingsBatch(proxyIDs []int64, machineCodes []
 // removed proxy in deterministic order and fences pending Apply generations.
 
 
+// ProxyAgentBindingsMatch reports whether every selected proxy already has
+// exactly the requested active Agent set. It is a read-only preflight used to
+// avoid invalidating policy review state for a no-op bulk authorization request.
+func (s *Store) ProxyAgentBindingsMatch(proxyIDs []int64, machineCodes []string) (bool, error) {
+	if len(proxyIDs) == 0 || len(proxyIDs) > 500 {
+		return false, fmt.Errorf("请选择 1-500 个代理")
+	}
+	ids := append([]int64(nil), proxyIDs...)
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	for i, id := range ids {
+		if id <= 0 { return false, fmt.Errorf("代理 ID 无效") }
+		if i > 0 && ids[i-1] == id { return false, fmt.Errorf("代理 ID %d 重复", id) }
+	}
+	codes, err := normalizeProxyAgentCodes(machineCodes)
+	if err != nil { return false, err }
+	expected := make(map[string]struct{}, len(codes))
+	for _, code := range codes { expected[code] = struct{}{} }
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := make([]any, len(ids))
+	for i, id := range ids { args[i] = id }
+	rows, err := s.db.Query(
+		"SELECT b.proxy_id,a.machine_code FROM proxy_agent_bindings b JOIN agent_identities a ON a.agent_id=b.agent_id WHERE b.state='active' AND b.proxy_id IN ("+placeholders+") ORDER BY b.proxy_id,a.machine_code",
+		args...,
+	)
+	if err != nil { return false, fmt.Errorf("读取代理现有授权关系失败: %w", err) }
+	defer rows.Close()
+	actual := make(map[int64]map[string]struct{}, len(ids))
+	for rows.Next() {
+		var proxyID int64
+		var code string
+		if err := rows.Scan(&proxyID, &code); err != nil { return false, err }
+		if actual[proxyID] == nil { actual[proxyID] = make(map[string]struct{}) }
+		actual[proxyID][code] = struct{}{}
+	}
+	if err := rows.Err(); err != nil { return false, err }
+	for _, id := range ids {
+		current := actual[id]
+		if len(current) != len(expected) { return false, nil }
+		for code := range expected {
+			if _, ok := current[code]; !ok { return false, nil }
+		}
+	}
+	return true, nil
+}
+
 func (s *Store) ValidateProxyAgentCodes(machineCodes []string) error {
 	codes, err := normalizeProxyAgentCodes(machineCodes)
 	if err != nil { return err }

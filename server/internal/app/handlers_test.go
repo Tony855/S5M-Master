@@ -297,6 +297,27 @@ func TestProxyHandlersDoNotSetReviewGateForUnregisteredGrantTargets(t *testing.T
 	assertGateClear("invalid update grant")
 }
 
+func TestBulkBindNoopDoesNotSetAgentPolicyReviewGate(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "bulk-bind-noop-review-gate.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	const machine = "bulk-bind-noop-agent"
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + machine: "bulk-bind-token"}); err != nil { t.Fatal(err) }
+	if _, err := store.EnsureAgentIdentity(context.Background(), machine); err != nil { t.Fatal(err) }
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", machine); err != nil { t.Fatal(err) }
+	proxy := &Proxy{Name:"bulk-bind-noop-proxy",Type:"socks5",Server:"192.0.2.89",Port:1080,Enabled:true}
+	if err := store.CreateProxyWithAgentBindings(proxy, []string{machine}); err != nil { t.Fatalf("seed proxy and grant: %v", err) }
+	app := &App{store: store}
+	body := fmt.Sprintf(`{"ids":[%d],"agent_machine_codes":["%s"]}`, proxy.ID, machine)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/proxies/bulk-bind", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	app.handleBulkBindProxies(rec, req)
+	if rec.Code != http.StatusOK { t.Fatalf("no-op bulk bind status=%d body=%s", rec.Code, rec.Body.String()) }
+	if reason, err := store.AgentPolicyReview(machine); err != nil || reason != "" {
+		t.Fatalf("no-op bulk bind stranded Agent behind review gate: reason=%q err=%v", reason, err)
+	}
+}
+
 func TestProxyHandlersPersistExplicitNMAgentBindings(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-nm-handler.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
@@ -1650,6 +1671,16 @@ func TestMachineProxyModeAPIStoresModeIndependently(t *testing.T) {
 	if badRec.Code != http.StatusBadRequest { t.Fatalf("invalid mode status=%d body=%s", badRec.Code, badRec.Body.String()) }
 	if reason, err := store.AgentPolicyReview("gate-test"); err != nil || reason != "" {
 		t.Fatalf("rejected invalid mode stranded an unrelated Agent behind review gate: reason=%q err=%v", reason, err)
+	}
+	if _, err := store.EnsureAgentIdentity(context.Background(), "gate-test"); err != nil { t.Fatalf("seed registered Agent identity: %v", err) }
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", "gate-test"); err != nil { t.Fatalf("register gate-test Agent: %v", err) }
+	same := httptest.NewRequest(http.MethodPut, "/api/v1/nodes/node-a/proxy-mode", strings.NewReader(`{"routing_mode":"return"}`))
+	same.SetPathValue("code", "node-a")
+	sameRec := httptest.NewRecorder()
+	app.handleSetMachineProxyMode(sameRec, same)
+	if sameRec.Code != http.StatusOK { t.Fatalf("same-mode PUT status=%d body=%s", sameRec.Code, sameRec.Body.String()) }
+	if reason, err := store.AgentPolicyReview("gate-test"); err != nil || reason != "" {
+		t.Fatalf("no-op machine mode update stranded Agent behind review gate: reason=%q err=%v", reason, err)
 	}
 }
 

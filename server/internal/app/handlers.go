@@ -385,8 +385,15 @@ func (a *App) handleSetMachineProxyMode(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, "代理模式必须是 global、split、rule、return 或 game")
 		return
 	}
+	mode := strings.ToLower(strings.TrimSpace(in.RoutingMode))
+	currentMode, err := a.store.GetMachineProxyMode(code)
+	if err != nil { writeErr(w, http.StatusInternalServerError, "读取机器代理模式失败: "+err.Error()); return }
+	if currentMode == mode {
+		writeJSON(w, http.StatusOK, map[string]string{"machine_code": code, "routing_mode": mode, "message": "机器代理模式未变化，无需复核 Agent 策略"})
+		return
+	}
 	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "模式变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
-	if err := a.store.SetMachineProxyMode(code, in.RoutingMode); err != nil { writeErr(w, http.StatusBadRequest, err.Error()); return }
+	if err := a.store.SetMachineProxyMode(code, mode); err != nil { writeErr(w, http.StatusBadRequest, err.Error()); return }
 	if err := a.syncAuthorizedNodeConfigs(); err != nil { writeErr(w, http.StatusInternalServerError, "机器模式已保存，但策略复核标记失败: "+err.Error()); return }
 	writeJSON(w, http.StatusOK, map[string]string{"machine_code": code, "routing_mode": strings.ToLower(strings.TrimSpace(in.RoutingMode)), "message": "机器代理模式已保存；受影响策略需要管理员复核"})
 }
@@ -672,6 +679,12 @@ func (a *App) handleBulkBindProxies(w http.ResponseWriter, r *http.Request) {
 		} else {
 			writeErr(w, http.StatusBadRequest, err.Error())
 		}
+		return
+	}
+	same, err := a.store.ProxyAgentBindingsMatch(in.IDs, *codes)
+	if err != nil { writeErr(w, http.StatusInternalServerError, "检查代理授权变更失败: "+err.Error()); return }
+	if same {
+		writeJSON(w, http.StatusOK, map[string]any{"updated": 0, "agent_machine_codes": *codes, "message": "代理授权关系未变化，无需复核 Agent 策略"})
 		return
 	}
 	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
