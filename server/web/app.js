@@ -150,16 +150,12 @@ createApp({
     // ======== 分组管理逻辑 ========
     const activeGroup = ref('ALL');
     
-    // 获取所有存在的机器码（从已注册的 Agent 和 现有代理节点中提取）
-    // 绑定下拉框保留所有已注册 Agent；代理分组只显示当前确实有代理的机器码。
-    const availableMachineCodes = computed(() => {
-      const set = new Set();
-      agentEntries.value.forEach(a => { if (a.code) set.add(a.code); });
-      proxies.value.forEach(p => (Array.isArray(p.machine_codes) ? p.machine_codes : (p.machine_code && p.machine_code !== '__GLOBAL__' ? [p.machine_code] : [])).forEach(code => { if (code && code !== '__GLOBAL__') set.add(code); }));
-      return Array.from(set).sort();
-    });
+    // Proxy authorization is sourced only from explicit N:M binding data.
+    const availableMachineCodes = computed(() => Array.from(new Set(
+      agentEntries.value.map(agent => String(agent.code || '').trim()).filter(Boolean)
+    )).sort());
     const proxyGroupCodes = computed(() => Array.from(new Set(
-      proxies.value.flatMap(p => Array.isArray(p.machine_codes) ? p.machine_codes : (p.machine_code && p.machine_code !== '__GLOBAL__' ? [p.machine_code] : [])).filter(code => Boolean(code) && code !== '__GLOBAL__')
+      proxies.value.flatMap(proxy => Array.isArray(proxy.machine_codes) ? proxy.machine_codes : []).map(code => String(code || '').trim()).filter(Boolean)
     )).sort());
     const agentEntryByCode = computed(() => {
       const map = {};
@@ -178,7 +174,7 @@ createApp({
     };
     const getMachineProxyCount = (code) => {
       const machineCode = String(code || '').trim();
-      return proxies.value.filter(p => (Array.isArray(p.machine_codes) ? p.machine_codes : (p.machine_code ? [p.machine_code] : [])).some(code => String(code || '').trim() === machineCode)).length;
+      return proxies.value.filter(p => (Array.isArray(p.machine_codes) ? p.machine_codes : []).some(code => String(code || '').trim() === machineCode)).length;
     };
     // Do not infer whether a dedicated YAML exists from the proxy count.
     // The node-config GET endpoint may initialize a default YAML on first access.
@@ -194,11 +190,11 @@ createApp({
 
     const filteredProxies = computed(() => {
       if (activeGroup.value === 'ALL') return proxies.value;
-      if (activeGroup.value === 'UNBOUND') return proxies.value.filter(p => !(Array.isArray(p.machine_codes) ? p.machine_codes.length : p.machine_code));
-      return proxies.value.filter(p => (Array.isArray(p.machine_codes) ? p.machine_codes : (p.machine_code ? [p.machine_code] : [])).some(code => String(code || '').trim() === String(activeGroup.value || '').trim()));
+      if (activeGroup.value === 'UNBOUND') return proxies.value.filter(p => !(Array.isArray(p.machine_codes) && p.machine_codes.length));
+      return proxies.value.filter(p => (Array.isArray(p.machine_codes) ? p.machine_codes : []).some(code => String(code || '').trim() === String(activeGroup.value || '').trim()));
     });
 
-    const getUnboundCount = () => proxies.value.filter(p => !(Array.isArray(p.machine_codes) ? p.machine_codes.length : p.machine_code)).length;
+    const getUnboundCount = () => proxies.value.filter(p => !(Array.isArray(p.machine_codes) && p.machine_codes.length)).length;
     // =============================
 
     // Normalize upstream Mihomo version strings before the UI adds its display prefix.
@@ -786,7 +782,7 @@ createApp({
         loadingProxies.value = false;
         // 删除分组最后一个代理后回到“全部”；Agent 注册记录不会被删除。
         if (activeGroup.value !== 'ALL' && activeGroup.value !== 'UNBOUND' &&
-            !proxies.value.some(p => (Array.isArray(p.machine_codes) ? p.machine_codes : (p.machine_code ? [p.machine_code] : [])).includes(activeGroup.value))) activeGroup.value = 'ALL';
+            !proxies.value.some(p => (Array.isArray(p.machine_codes) ? p.machine_codes : []).includes(activeGroup.value))) activeGroup.value = 'ALL';
       }
     };
 
@@ -804,7 +800,7 @@ createApp({
       Object.assign(proxyForm, {
         id: row.id || 0, name: row.name || row.proxy_name || '',
         type: row.type || row.proxy_type || 'socks5',
-        server: row.server || '', port: row.port || 1080, machine_codes: Array.isArray(row.machine_codes) ? row.machine_codes.slice() : (row.machine_code ? [row.machine_code] : []),
+        server: row.server || '', port: row.port || 1080, machine_codes: Array.isArray(row.machine_codes) ? row.machine_codes.slice() : [],
         source_cidr: row.source_cidr || '0.0.0.0/0',
         enabled: row.enabled === true || row.enabled === 1,
         username: extra.username || '', password: extra.password || '',
