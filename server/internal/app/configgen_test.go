@@ -707,7 +707,7 @@ func TestBuildConfigForMachineExcludesUnboundProxy(t *testing.T) {
 	}
 }
 
-func TestBuildConfigSupportsExplicitGlobalAndUnboundProxies(t *testing.T) {
+func TestControllerCatalogIncludesAllProxiesAndAgentConfigUsesExplicitProjection(t *testing.T) {
 	proxies := []Proxy{
 		{Name: "global-proxy", Mode: "proxy", Type: "socks5", Server: "192.0.2.10", Port: 1080, MachineCode: "", Enabled: true},
 		{Name: "bound-proxy", Mode: "proxy", Type: "socks5", Server: "192.0.2.11", Port: 1081, MachineCode: "node-a", Enabled: true},
@@ -717,23 +717,20 @@ func TestBuildConfigSupportsExplicitGlobalAndUnboundProxies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("node config error = %v", err)
 	}
-	for _, want := range []string{"global-proxy", "bound-proxy"} {
-		if !strings.Contains(nodeConfig, want) {
-			t.Errorf("node config missing %q", want)
-		}
+	if !strings.Contains(nodeConfig, "bound-proxy") {
+		t.Fatal("Agent config must include its explicitly authorized proxy")
 	}
-	if strings.Contains(nodeConfig, "unbound-proxy") {
-		t.Fatal("node config must exclude unbound proxy")
+	if strings.Contains(nodeConfig, "global-proxy") || strings.Contains(nodeConfig, "unbound-proxy") {
+		t.Fatal("Agent config must not infer grants from empty or legacy machine_code fields")
 	}
-	globalConfig, err := buildConfigFromProxies(proxies, "", "test-secret")
+	controllerConfig, err := buildConfigFromProxies(proxies, "", "test-secret")
 	if err != nil {
-		t.Fatalf("global config error = %v", err)
+		t.Fatalf("controller catalog config error = %v", err)
 	}
-	if !strings.Contains(globalConfig, "global-proxy") {
-		t.Fatal("global config must include explicitly global proxy")
-	}
-	if strings.Contains(globalConfig, "bound-proxy") || strings.Contains(globalConfig, "unbound-proxy") {
-		t.Fatal("global/default config must exclude machine-bound and unbound proxies")
+	for _, want := range []string{"global-proxy", "bound-proxy", "unbound-proxy"} {
+		if !strings.Contains(controllerConfig, want) {
+			t.Errorf("controller catalog missing %q", want)
+		}
 	}
 }
 
