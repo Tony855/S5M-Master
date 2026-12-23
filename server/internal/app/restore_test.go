@@ -297,10 +297,11 @@ func TestPostgresRestoreSwapsValidatedDatabaseAndInvalidatesRestoredSecurityStat
 			supersedes_authorization_revision,current_authorization_revision,grant_set_sha256,
 			apply_transaction_id,apply_request_id,apply_generation,delivery_state
 		)
-		SELECT agent_id,machine_code,?::uuid,1,4,5,?,transaction_id,
+		SELECT a.agent_id,a.machine_code,?::uuid,1,4,5,?,t.transaction_id,
 		       'restore-pending-apply',1,'pending'
-		  FROM agent_identities, agent_apply_transactions
-		 WHERE machine_code=? AND request_id='restore-pending-apply'
+		  FROM agent_identities a
+		  JOIN agent_apply_transactions t ON t.agent_id=a.agent_id
+		 WHERE a.machine_code=? AND t.request_id='restore-pending-apply'
 	`, pendingEventID, livePolicyHash, agentCode); err != nil {
 		t.Fatalf("seed live pending Fence clear authorization: %v", err)
 	}
