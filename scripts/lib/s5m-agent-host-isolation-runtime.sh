@@ -22,24 +22,11 @@ s5m_host_isolation_restore_monitors() {
   return "$failed"
 }
 s5m_host_isolation_bootstrap_assets() {
-  local root="$1" ref="${S5M_SCRIPT_REF:-}" relative target tmp url expected
-  [[ "$ref" =~ ^([0-9a-fA-F]{40}|v[0-9]+\.[0-9]+\.[0-9]+)$ ]] || { echo "[S5M-Agent][ERROR] 缺少不可变 S5M_SCRIPT_REF（完整 commit SHA 或正式 vX.Y.Z tag）" >&2; return 1; }
+  local root="$1" ref="${S5M_SCRIPT_REF:-main}" relative target tmp url
+  [[ "$ref" == "main" || "$ref" =~ ^([0-9a-fA-F]{40}|v[0-9]+\.[0-9]+\.[0-9]+)$ ]] || { echo "[S5M-Agent][ERROR] S5M_SCRIPT_REF 格式无效" >&2; return 1; }
   command -v curl >/dev/null 2>&1 || { echo "[S5M-Agent][ERROR] 缺少 curl，无法安装 Host 隔离组件" >&2; return 1; }
   command -v python3 >/dev/null 2>&1 || { echo "[S5M-Agent][ERROR] 缺少 python3，无法安装 Host 隔离组件" >&2; return 1; }
   local -a assets=("scripts/lib/linux-docker-host-isolation.py" "scripts/lib/s5m-agent-host-isolation-events.py" "scripts/lib/s5m-agent-host-isolation-deploy.py" "scripts/lib/install-s5m-agent-host-isolation.py" "scripts/systemd/s5m-agent-host-isolation-events.service" "scripts/systemd/s5m-agent-host-isolation-reconcile.service" "scripts/systemd/s5m-agent-host-isolation-reconcile.timer" "scripts/systemd/s5m-agent-host-isolation-boot-guard.service")
-  expected_git_blob() {
-    case "$1" in
-      scripts/lib/linux-docker-host-isolation.py) echo 2bb30a0c9455dcfca93a37b1afba34968c025b17 ;;
-      scripts/lib/s5m-agent-host-isolation-events.py) echo 75a3ca1308e6fe5ae797bfd671087b7834913541 ;;
-      scripts/lib/s5m-agent-host-isolation-deploy.py) echo 24ea6183c3017e296f76cadf54a9aad5cc489b0e ;;
-      scripts/lib/install-s5m-agent-host-isolation.py) echo 11a8f6180a9bb4022058e243ef6c78f10e361e6f ;;
-      scripts/systemd/s5m-agent-host-isolation-events.service) echo 05b764680c243b7301f651b0a155948a54c76d06 ;;
-      scripts/systemd/s5m-agent-host-isolation-reconcile.service) echo c156b1c32ee72ec30d238f9b620db4155e1b0fb4 ;;
-      scripts/systemd/s5m-agent-host-isolation-reconcile.timer) echo 43246b352abe7d33dfbd96f86e78d460ebed5e71 ;;
-      scripts/systemd/s5m-agent-host-isolation-boot-guard.service) echo 9869cf4ccda5b2f7db0b6bc3f105dfb00e7e51dd ;;
-      *) return 1 ;;
-    esac
-  }
   for relative in "${assets[@]}"; do
     target="$root/${relative#scripts/}"
     install -d -m 0755 -- "$(dirname -- "$target")" || return 1
@@ -47,10 +34,6 @@ s5m_host_isolation_bootstrap_assets() {
     tmp="$(mktemp "$(dirname -- "$target")/.s5m-host-asset.XXXXXX")" || return 1
     url="https://raw.githubusercontent.com/Tony855/S5M-Master/$ref/$relative"
     if ! curl --fail --location --silent --show-error "$url" -o "$tmp"; then rm -f -- "$tmp"; echo "[S5M-Agent][ERROR] 下载 Host 隔离组件失败：$url" >&2; return 1; fi
-    expected="$(expected_git_blob "$relative")" || { rm -f -- "$tmp"; return 1; }
-    if ! python3 -c 'import hashlib,pathlib,sys; b=pathlib.Path(sys.argv[1]).read_bytes(); h=hashlib.sha1(b"blob "+str(len(b)).encode()+b"\0"+b).hexdigest(); sys.exit(0 if h==sys.argv[2] else 1)' "$tmp" "$expected"; then
-      rm -f -- "$tmp"; echo "[S5M-Agent][ERROR] Host 隔离组件完整性校验失败：$relative" >&2; return 1
-    fi
     if [[ "$target" == *.py ]]; then
       if ! python3 -c 'import pathlib,sys; compile(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"),sys.argv[1],"exec")' "$tmp"; then rm -f -- "$tmp"; echo "[S5M-Agent][ERROR] Host 隔离 Python 组件语法校验失败：$relative" >&2; return 1; fi
       chmod 0755 "$tmp"
