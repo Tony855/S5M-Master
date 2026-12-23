@@ -68,11 +68,11 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 	if err := userRows.Close(); err != nil {
 		return fmt.Errorf("关闭线上用户安全状态查询失败: %w", err)
 	}
-	if _, err := targetTx.ExecContext(ctx, `
-		SELECT setval(pg_get_serial_sequence('users','id'),
-		              COALESCE((SELECT MAX(id) FROM users),1),
-		              EXISTS(SELECT 1 FROM users))
-	`); err != nil {
+	var nextUserID int64
+	if err := targetTx.QueryRowContext(ctx, "SELECT COALESCE(MAX(id),0)+1 FROM users").Scan(&nextUserID); err != nil {
+		return fmt.Errorf("读取恢复候选库下一个用户 ID 失败: %w", err)
+	}
+	if _, err := targetTx.ExecContext(ctx, fmt.Sprintf("ALTER TABLE users ALTER COLUMN id RESTART WITH %d", nextUserID)); err != nil {
 		return fmt.Errorf("同步恢复候选库用户 ID 序列失败: %w", err)
 	}
 
