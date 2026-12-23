@@ -499,6 +499,36 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, p)
 }
 
+func (a *App) validateProxyDeleteTargets(ids []int64) error {
+	if len(ids) == 0 || len(ids) > 500 {
+		return fmt.Errorf("请选择 1-500 个代理")
+	}
+	seen := make(map[int64]struct{}, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			return fmt.Errorf("代理 ID 无效")
+		}
+		if _, exists := seen[id]; exists {
+			return fmt.Errorf("代理 ID %d 重复", id)
+		}
+		seen[id] = struct{}{}
+		if _, err := a.store.GetProxy(id); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("代理 ID %d 不存在", id)
+			}
+			return fmt.Errorf("读取代理 ID %d 失败: %w", id, err)
+		}
+	}
+	return nil
+}
+
+func (a *App) recoverProxyDeleteReviewGate() error {
+	// A failed delete transaction did not change shared policy inputs. Recompute
+	// review markers so a rejected/no-op request does not strand every Agent
+	// behind a fail-closed gate. If recomputation fails, the existing gate stays.
+	return a.syncAuthorizedNodeConfigs()
+}
+
 func (a *App) handleDeleteProxy(w http.ResponseWriter, r *http.Request) {
 	// Serialize policy-input changes with Apply snapshot creation.
 	a.policyMutationMu.Lock()
@@ -509,13 +539,29 @@ func (a *App) handleDeleteProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "代理 ID 无效")
 		return
 	}
-
-	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
-	if err := a.store.DeleteProxy(id); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			writeErr(w, http.StatusNotFound, "代理不存在")
+	if err := a.validateProxyDeleteTargets([]int64{id}); err != nil {
+		if strings.Contains(err.Error(), "不存在") {
+			writeErr(w, http.StatusNotFound, err.Error())
 		} else {
-			writeErr(w, http.StatusInternalServerError, "删除代理失败: "+err.Error())
+			writeErr(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+
+	if err := a.markAuthorizedNodeConfigsPending(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error())
+		return
+	}
+	if err := a.store.DeleteProxy(id); err != nil {
+		recoveryErr := a.recoverProxyDeleteReviewGate()
+		message := "删除代理失败: " + err.Error()
+		if recoveryErr != nil {
+			message += "; 恢复 Agent 策略复核状态失败，已保留 fail-closed 门禁: " + recoveryErr.Error()
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			writeErr(w, http.StatusNotFound, message)
+		} else {
+			writeErr(w, http.StatusInternalServerError, message)
 		}
 		return
 	}
@@ -532,11 +578,35 @@ func (a *App) handleBulkDeleteProxies(w http.ResponseWriter, r *http.Request) {
 	a.policyMutationMu.Lock()
 	defer a.policyMutationMu.Unlock()
 	var in struct { IDs []int64 `json:"ids"` }
-	if err := decode(r, &in); err != nil { writeErr(w, http.StatusBadRequest, "参数错误"); return }
-	if len(in.IDs) == 0 || len(in.IDs) > 500 { writeErr(w, http.StatusBadRequest, "请选择 1-500 个代理"); return }
-	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
-	if err := a.store.DeleteProxies(in.IDs); err != nil { writeErr(w, http.StatusBadRequest, "批量删除失败: "+err.Error()); return }
-	if err := a.syncAuthorizedNodeConfigs(); err != nil { writeErr(w, http.StatusInternalServerError, "代理已批量删除，但策略复核标记失败: "+err.Error()); return }
+	if err := decode(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "参数错误")
+		return
+	}
+	if err := a.validateProxyDeleteTargets(in.IDs); err != nil {
+		if strings.Contains(err.Error(), "不存在") {
+			writeErr(w, http.StatusNotFound, err.Error())
+		} else {
+			writeErr(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+	if err := a.markAuthorizedNodeConfigsPending(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error())
+		return
+	}
+	if err := a.store.DeleteProxies(in.IDs); err != nil {
+		recoveryErr := a.recoverProxyDeleteReviewGate()
+		message := "批量删除失败: " + err.Error()
+		if recoveryErr != nil {
+			message += "; 恢复 Agent 策略复核状态失败，已保留 fail-closed 门禁: " + recoveryErr.Error()
+		}
+		writeErr(w, http.StatusBadRequest, message)
+		return
+	}
+	if err := a.syncAuthorizedNodeConfigs(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "代理已批量删除，但策略复核标记失败: "+err.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": len(in.IDs), "message": "批量删除成功"})
 }
 
