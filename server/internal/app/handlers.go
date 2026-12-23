@@ -526,7 +526,7 @@ func (a *App) validateExistingProxyIDs(ids []int64) error {
 		args[i] = id
 	}
 	query := "SELECT id FROM proxies WHERE id IN (" + strings.Join(placeholders, ",") + ")"
-	rows, err := a.store.db.Query(a.store.db.Rebind(query), args...)
+	rows, err := a.store.db.Query(query, args...)
 	if err != nil {
 		return fmt.Errorf("批量校验代理 ID 失败: %w", err)
 	}
