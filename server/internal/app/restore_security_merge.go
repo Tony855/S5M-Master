@@ -38,6 +38,35 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 	if _, err := targetTx.ExecContext(ctx, "DELETE FROM users"); err != nil {
 		return fmt.Errorf("清理候选库旧用户安全状态失败: %w", err)
 	}
+
+	// Per-device routing mode directly controls which proxy policy is applied
+	// to an Agent. It must follow the live database, not an older backup.
+	if _, err := targetTx.ExecContext(ctx, "DELETE FROM machine_proxy_settings"); err != nil {
+		return fmt.Errorf("清理候选库旧设备代理模式失败: %w", err)
+	}
+	modeRows, err := sourceTx.QueryContext(ctx, "SELECT machine_code,routing_mode,updated_at FROM machine_proxy_settings ORDER BY machine_code")
+	if err != nil {
+		return fmt.Errorf("读取线上设备代理模式失败: %w", err)
+	}
+	for modeRows.Next() {
+		var machineCode, routingMode string
+		var updatedAt time.Time
+		if err := modeRows.Scan(&machineCode, &routingMode, &updatedAt); err != nil {
+			modeRows.Close()
+			return fmt.Errorf("读取线上设备代理模式记录失败: %w", err)
+		}
+		if _, err := targetTx.ExecContext(ctx, "INSERT INTO machine_proxy_settings(machine_code,routing_mode,updated_at) VALUES($1,$2,$3)", machineCode, routingMode, updatedAt); err != nil {
+			modeRows.Close()
+			return fmt.Errorf("合并线上设备代理模式失败 (%s): %w", machineCode, err)
+		}
+	}
+	if err := modeRows.Err(); err != nil {
+		modeRows.Close()
+		return fmt.Errorf("遍历线上设备代理模式失败: %w", err)
+	}
+	if err := modeRows.Close(); err != nil {
+		return fmt.Errorf("关闭线上设备代理模式查询失败: %w", err)
+	}
 	userRows, err := sourceTx.QueryContext(ctx, `
 		SELECT id,username,password_hash,role,enabled,auth_version
 		  FROM users ORDER BY id
@@ -155,7 +184,7 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 	// proxy that merely reused the same numeric ID or display name.
 	bindingRows, err := sourceTx.QueryContext(ctx, `
 		SELECT b.agent_id::text, a.machine_code, b.proxy_id, b.state, b.created_at, b.revoked_at,
-		       p.name, p.mode, p.type, p.server, p.port, p.source_cidr, p.config_json::text, p.enabled
+		       p.name, p.mode, p.type, p.server, p.port, p.source_cidr, p.machine_code, p.config_json::text, p.enabled
 		  FROM proxy_agent_bindings b
 		  JOIN agent_identities a ON a.agent_id=b.agent_id
 		  JOIN proxies p ON p.id=b.proxy_id
@@ -166,13 +195,13 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 	}
 	missingGrantReview := make(map[string][]int64)
 	for bindingRows.Next() {
-		var agentID, machineCode, state, name, proxyMode, proxyType, server, sourceCIDR, configJSON string
+		var agentID, machineCode, state, name, proxyMode, proxyType, server, sourceCIDR, proxyMachineCode, configJSON string
 		var sourceProxyID int64
 		var createdAt time.Time
 		var revokedAt sql.NullTime
 		var port int
 		var enabled bool
-		if err := bindingRows.Scan(&agentID, &machineCode, &sourceProxyID, &state, &createdAt, &revokedAt, &name, &proxyMode, &proxyType, &server, &port, &sourceCIDR, &configJSON, &enabled); err != nil {
+		if err := bindingRows.Scan(&agentID, &machineCode, &sourceProxyID, &state, &createdAt, &revokedAt, &name, &proxyMode, &proxyType, &server, &port, &sourceCIDR, &proxyMachineCode, &configJSON, &enabled); err != nil {
 			bindingRows.Close()
 			return fmt.Errorf("读取线上 Agent 代理授权记录失败: %w", err)
 		}
@@ -180,8 +209,8 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 		matchErr := targetTx.QueryRowContext(ctx, `
 			SELECT id FROM proxies
 			 WHERE name=$1 AND mode=$2 AND type=$3 AND server=$4 AND port=$5
-			   AND source_cidr=$6 AND config_json=$7::jsonb AND enabled=$8
-		`, name, proxyMode, proxyType, server, port, sourceCIDR, configJSON, enabled).Scan(&candidateProxyID)
+			   AND source_cidr=$6 AND machine_code=$7 AND config_json=$8::jsonb AND enabled=$9
+		`, name, proxyMode, proxyType, server, port, sourceCIDR, proxyMachineCode, configJSON, enabled).Scan(&candidateProxyID)
 		if matchErr == sql.ErrNoRows {
 			if state == "active" {
 				missingGrantReview[machineCode] = append(missingGrantReview[machineCode], sourceProxyID)
