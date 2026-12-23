@@ -1,0 +1,221 @@
+package app
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+// mergeLiveAgentSecurityState overlays the latest live Agent security state
+// onto an isolated restore candidate. The source transaction is a repeatable
+// read snapshot; all candidate changes are committed atomically.
+func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.DB) error {
+	sourceTx, err := liveDB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return fmt.Errorf("启动线上安全状态快照失败: %w", err)
+	}
+	defer sourceTx.Rollback()
+
+	targetTx, err := candidateDB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		return fmt.Errorf("启动恢复候选库安全状态合并事务失败: %w", err)
+	}
+	defer targetTx.Rollback()
+
+	// Remove the candidate's backup-era authorization graph in FK order.
+	for _, table := range []string{
+		"agent_authorization_revocation_clear_outbox",
+		"agent_authorization_revocation_outbox",
+		"agent_apply_transactions",
+		"proxy_agent_bindings",
+		"agent_authorization_revocation_state",
+		"agent_identities",
+	} {
+		if _, err := targetTx.ExecContext(ctx, "DELETE FROM "+table); err != nil {
+			return fmt.Errorf("清理候选库旧安全状态表 %s 失败: %w", table, err)
+		}
+	}
+
+	// Restore stable identities first so all subsequent security rows retain
+	// their original UUID references, registration proof and revision number.
+	for _, table := range []string{"agent_identities", "agent_authorization_revocation_state", "agent_authorization_revocation_outbox", "agent_apply_transactions", "agent_authorization_revocation_clear_outbox"} {
+		if err := copySecurityRowsJSON(ctx, sourceTx, targetTx, table); err != nil {
+			return err
+		}
+	}
+
+	// Credentials and Agent runtime identity/telemetry are live state. Pending
+	// commands are intentionally excluded: restore must never replay commands
+	// that were queued after the backup snapshot.
+	const securitySettingPredicate = `key = 'agent_token'
+		OR key = 'mihomo_secret_controller'
+		OR starts_with(key, 'agent_machine_')
+		OR starts_with(key, 'agent_secret_')
+		OR starts_with(key, 'agent_mihomo_secret_')
+		OR starts_with(key, 'mihomo_secret_')
+		OR starts_with(key, 'agent_lastseen_')
+		OR starts_with(key, 'agent_config_requested_at_')
+		OR starts_with(key, 'agent_status_')
+		OR starts_with(key, 'agent_policy_review_')
+		OR starts_with(key, 'agent_subscription_token_hash_')`
+	if _, err := targetTx.ExecContext(ctx, "DELETE FROM settings WHERE "+securitySettingPredicate); err != nil {
+		return fmt.Errorf("清理候选库旧 Agent 安全设置失败: %w", err)
+	}
+	rows, err := sourceTx.QueryContext(ctx, "SELECT key, value FROM settings WHERE "+securitySettingPredicate+" ORDER BY key")
+	if err != nil {
+		return fmt.Errorf("读取线上 Agent 安全设置失败: %w", err)
+	}
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
+			rows.Close()
+			return fmt.Errorf("读取线上 Agent 安全设置记录失败: %w", err)
+		}
+		if _, err := targetTx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES($1,$2)", key, value); err != nil {
+			rows.Close()
+			return fmt.Errorf("合并线上 Agent 安全设置失败 (%s): %w", key, err)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("遍历线上 Agent 安全设置失败: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("关闭线上 Agent 安全设置查询失败: %w", err)
+	}
+
+	// Proxy IDs are not stable across a restore. Rebind only when the restored
+	// proxy is an exact semantic match; never attach a live grant to a different
+	// proxy that merely reused the same numeric ID or display name.
+	bindingRows, err := sourceTx.QueryContext(ctx, `
+		SELECT b.agent_id::text, a.machine_code, b.state, b.created_at, b.revoked_at,
+		       p.name, p.type, p.server, p.port, p.source_cidr, p.config_json::text
+		  FROM proxy_agent_bindings b
+		  JOIN agent_identities a ON a.agent_id=b.agent_id
+		  JOIN proxies p ON p.id=b.proxy_id
+		 ORDER BY a.machine_code, p.name, p.type, p.server, p.port
+	`)
+	if err != nil {
+		return fmt.Errorf("读取线上 Agent 代理授权关系失败: %w", err)
+	}
+	missingGrantReview := make(map[string]struct{})
+	for bindingRows.Next() {
+		var agentID, machineCode, state, name, proxyType, server, sourceCIDR, configJSON string
+		var createdAt time.Time
+		var revokedAt sql.NullTime
+		var port int
+		if err := bindingRows.Scan(&agentID, &machineCode, &state, &createdAt, &revokedAt, &name, &proxyType, &server, &port, &sourceCIDR, &configJSON); err != nil {
+			bindingRows.Close()
+			return fmt.Errorf("读取线上 Agent 代理授权记录失败: %w", err)
+		}
+		var candidateProxyID int64
+		matchErr := targetTx.QueryRowContext(ctx, `
+			SELECT id FROM proxies
+			 WHERE name=$1 AND type=$2 AND server=$3 AND port=$4
+			   AND source_cidr=$5 AND config_json=$6::jsonb
+		`, name, proxyType, server, port, sourceCIDR, configJSON).Scan(&candidateProxyID)
+		if matchErr == sql.ErrNoRows {
+			if state == "active" {
+				missingGrantReview[machineCode] = struct{}{}
+			}
+			continue
+		}
+		if matchErr != nil {
+			bindingRows.Close()
+			return fmt.Errorf("匹配恢复候选库代理身份失败 (%s): %w", name, matchErr)
+		}
+		if _, err := targetTx.ExecContext(ctx, `
+			INSERT INTO proxy_agent_bindings(proxy_id,agent_id,state,created_at,revoked_at)
+			VALUES($1,$2::uuid,$3,$4,$5)
+		`, candidateProxyID, agentID, state, createdAt, nullableTimeValue(revokedAt)); err != nil {
+			bindingRows.Close()
+			return fmt.Errorf("合并线上 Agent 代理授权失败 (%s/%s): %w", machineCode, name, err)
+		}
+	}
+	if err := bindingRows.Err(); err != nil {
+		bindingRows.Close()
+		return fmt.Errorf("遍历线上 Agent 代理授权失败: %w", err)
+	}
+	if err := bindingRows.Close(); err != nil {
+		return fmt.Errorf("关闭线上 Agent 代理授权查询失败: %w", err)
+	}
+
+	for machineCode := range missingGrantReview {
+		reason := "恢复备份中的代理配置与线上授权对象不一致；请管理员复核并重新授权"
+		if _, err := targetTx.ExecContext(ctx, `
+			INSERT INTO settings(key,value) VALUES($1,$2)
+			ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
+		`, "agent_policy_review_"+machineCode, reason); err != nil {
+			return fmt.Errorf("标记代理对象不匹配的 Agent 策略复核状态失败 (%s): %w", machineCode, err)
+		}
+	}
+
+	// The latest live Apply history is retained, but unresolved snapshots cannot
+	// be replayed against restored business configuration. Pending clear-Fence
+	// authorizations are Apply-bound and must not outlive those snapshots.
+	if _, err := targetTx.ExecContext(ctx, `
+		UPDATE agent_apply_transactions
+		   SET apply_state='failed',
+		       rollback_state='not_attempted',
+		       result_message='Restore merged live security state; unresolved Apply requires a fresh snapshot',
+		       activation_state='failed',
+		       activation_failure_message='Restore merged live security state; unresolved Apply requires a fresh snapshot',
+		       updated_at=CURRENT_TIMESTAMP
+		 WHERE apply_state='pending'
+		    OR (apply_state='acknowledged' AND activation_state='pending')
+	`); err != nil {
+		return fmt.Errorf("终止线上安全状态中的未完成 Agent Apply 事务失败: %w", err)
+	}
+	if _, err := targetTx.ExecContext(ctx, `
+		DELETE FROM agent_authorization_revocation_clear_outbox
+		 WHERE delivery_state='pending'
+	`); err != nil {
+		return fmt.Errorf("清理绑定未完成 Apply 的待确认 Fence 清除授权失败: %w", err)
+	}
+
+	if err := targetTx.Commit(); err != nil {
+		return fmt.Errorf("提交线上 Agent 安全状态合并失败: %w", err)
+	}
+	if err := sourceTx.Commit(); err != nil {
+		return fmt.Errorf("结束线上 Agent 安全状态快照失败: %w", err)
+	}
+	return nil
+}
+
+func copySecurityRowsJSON(ctx context.Context, sourceTx, targetTx *sql.Tx, table string) error {
+	rows, err := sourceTx.QueryContext(ctx, "SELECT to_jsonb(source_row) FROM "+table+" AS source_row")
+	if err != nil {
+		return fmt.Errorf("读取线上安全状态表 %s 失败: %w", table, err)
+	}
+	insertSQL := "INSERT INTO " + table + " SELECT (jsonb_populate_record(NULL::" + table + ", $1::jsonb)).*"
+	for rows.Next() {
+		var raw json.RawMessage
+		if err := rows.Scan(&raw); err != nil {
+			rows.Close()
+			return fmt.Errorf("读取线上安全状态表 %s 记录失败: %w", table, err)
+		}
+		if _, err := targetTx.ExecContext(ctx, insertSQL, string(raw)); err != nil {
+			rows.Close()
+			return fmt.Errorf("写入候选库安全状态表 %s 失败: %w", table, err)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("遍历线上安全状态表 %s 失败: %w", table, err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("关闭线上安全状态表 %s 查询失败: %w", table, err)
+	}
+	return nil
+}
+
+func nullableTimeValue(value sql.NullTime) any {
+	if !value.Valid {
+		return nil
+	}
+	return value.Time
+}
+
+var _ = strings.TrimSpace
