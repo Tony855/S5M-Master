@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
@@ -539,8 +540,10 @@ func TestRestoredDatabaseInvalidatesOldSessionsAndPendingCommands(t *testing.T) 
 			t.Fatalf("%s remained after restore invalidation; err=%v", key, err)
 		}
 	}
-	if value, err := store.GetSetting("agent_machine_node-1"); err != nil || value != "machine-secret-must-remain" {
-		t.Fatalf("Agent binding credential changed: value=%q err=%v", value, err)
+	for _, key := range []string{"agent_machine_node-1", "agent_machine_restore-pending", "agent_machine_restore-acked", "agent_token"} {
+		if _, err := store.GetSetting(key); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("restored Agent credential %s remains available; err=%v", key, err)
+		}
 	}
 	for _, item := range []struct{ code, requestID string }{
 		{code: "restore-pending", requestID: pendingSnapshot.RequestID},

@@ -330,12 +330,8 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "清理恢复数据库中的旧会话、待执行命令和未完成 Apply 事务失败")
 		return
 	}
-	admins, err := candidate.CountEnabledAdmins()
-	if err != nil || admins < 1 {
-		_ = candidate.db.Close()
-		writeErr(w, http.StatusBadRequest, "备份缺少有效管理员账户，拒绝恢复")
-		return
-	}
+	// User accounts are merged from the live database below; validating the
+	// backup's older user rows here could reject a valid restore unnecessarily.
 	if err := candidate.db.Close(); err != nil {
 		writeErr(w, http.StatusInternalServerError, "关闭隔离恢复数据库失败")
 		return
@@ -376,6 +372,66 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "保留恢复前数据库失败")
 		return
 	}
+
+	// The old live database is now isolated under backupName. Re-enable only
+	// that retained database and merge its latest Agent security snapshot into
+	// the still-isolated candidate before the candidate can become production.
+	if _, err := restoreConn.ExecContext(ctx, "ALTER DATABASE "+qBackup+" WITH ALLOW_CONNECTIONS true"); err != nil {
+		_, _ = execPostgresRestoreRecovery(restoreConn, "ALTER DATABASE "+qBackup+" RENAME TO "+qTarget)
+		_, _ = execPostgresRestoreRecovery(restoreConn, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS true")
+		if reopenErr := reopenStore(); reopenErr != nil { slog.Error("failed to reopen PostgreSQL store after security merge setup failure", "error", reopenErr) }
+		writeErr(w, http.StatusInternalServerError, "无法读取恢复前线上数据库；已取消恢复")
+		return
+	}
+	backupURL, err := postgresDatabaseURL(a.cfg.DatabaseURL, backupName)
+	if err != nil {
+		_, _ = execPostgresRestoreRecovery(restoreConn, "ALTER DATABASE "+qBackup+" RENAME TO "+qTarget)
+		_, _ = execPostgresRestoreRecovery(restoreConn, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS true")
+		if reopenErr := reopenStore(); reopenErr != nil { slog.Error("failed to reopen PostgreSQL store after security merge URL failure", "error", reopenErr) }
+		writeErr(w, http.StatusInternalServerError, "生成线上安全状态连接失败；已取消恢复")
+		return
+	}
+	liveSecurityDB, err := sql.Open("pgx", backupURL)
+	if err == nil {
+		err = liveSecurityDB.PingContext(ctx)
+	}
+	if err != nil {
+		if liveSecurityDB != nil { _ = liveSecurityDB.Close() }
+		_, _ = execPostgresRestoreRecovery(restoreConn, "ALTER DATABASE "+qBackup+" RENAME TO "+qTarget)
+		_, _ = execPostgresRestoreRecovery(restoreConn, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS true")
+		if reopenErr := reopenStore(); reopenErr != nil { slog.Error("failed to reopen PostgreSQL store after live security database connection failure", "error", reopenErr) }
+		writeErr(w, http.StatusInternalServerError, "连接恢复前线上数据库失败；已取消恢复")
+		return
+	}
+	candidateForMerge, mergeOpenErr := OpenStore(tempURL)
+	if mergeOpenErr == nil {
+		mergeOpenErr = mergeLiveAgentSecurityState(ctx, liveSecurityDB, candidateForMerge.db.DB)
+	}
+	if mergeOpenErr == nil && candidateForMerge != nil {
+		enabledAdmins, adminErr := candidateForMerge.CountEnabledAdmins()
+		if adminErr != nil {
+			mergeOpenErr = fmt.Errorf("验证合并后的管理员账户失败: %w", adminErr)
+		} else if enabledAdmins < 1 {
+			mergeOpenErr = fmt.Errorf("线上安全状态中没有启用的管理员账户")
+		}
+	}
+	if candidateForMerge != nil {
+		if closeErr := candidateForMerge.db.Close(); mergeOpenErr == nil && closeErr != nil {
+			mergeOpenErr = fmt.Errorf("关闭合并后的恢复候选库失败: %w", closeErr)
+		}
+	}
+	if closeErr := liveSecurityDB.Close(); mergeOpenErr == nil && closeErr != nil {
+		mergeOpenErr = fmt.Errorf("关闭线上安全状态快照连接失败: %w", closeErr)
+	}
+	if mergeOpenErr != nil {
+		slog.Error("PostgreSQL restore live Agent security merge failed", "error", mergeOpenErr)
+		_, _ = execPostgresRestoreRecovery(restoreConn, "ALTER DATABASE "+qBackup+" RENAME TO "+qTarget)
+		_, _ = execPostgresRestoreRecovery(restoreConn, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS true")
+		if reopenErr := reopenStore(); reopenErr != nil { slog.Error("failed to reopen PostgreSQL store after security merge rollback", "error", reopenErr) }
+		writeErr(w, http.StatusInternalServerError, "合并线上 Agent 安全状态失败；已回滚并保留原数据库")
+		return
+	}
+
 	if _, err := restoreConn.ExecContext(ctx, "ALTER DATABASE "+qTemp+" RENAME TO "+qTarget); err != nil {
 		_, _ = execPostgresRestoreRecovery(restoreConn, "ALTER DATABASE "+qBackup+" RENAME TO "+qTarget)
 		_, _ = execPostgresRestoreRecovery(restoreConn, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS true")
