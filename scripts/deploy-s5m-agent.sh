@@ -52,15 +52,9 @@ if [[ "${SCRIPT_REF}" == "main" ]]; then
   printf '[S5M-Agent] 已解析 main 最新源码提交：%s\\n' "${SCRIPT_REF}" >&2
 fi
 export S5M_SCRIPT_REF="${SCRIPT_REF}"
-verify_git_blob() {
-  local file="$1" expected="$2"
-  # A missing helper is an expected bootstrap state, not a Python traceback.
-  [[ -f "$file" ]] || return 1
-  python3 -c 'import hashlib,pathlib,sys; b=pathlib.Path(sys.argv[1]).read_bytes(); h=hashlib.sha1(b"blob "+str(len(b)).encode()+b"\0"+b).hexdigest(); sys.exit(0 if h==sys.argv[2] else 1)' "$file" "$expected"
-}
 
-# A single-file installation bootstraps helpers from the exact same immutable
-# ref and verifies their Git object identity before installing or sourcing.
+
+# Refresh helpers from the resolved main commit before loading or sourcing.
 if [[ -L "${HELPER_FILE}" || ( -e "${HELPER_FILE}" && ! -f "${HELPER_FILE}" ) ]]; then
   printf '[S5M-Agent][ERROR] 镜像导出辅助库路径不安全：%s\\n' "${HELPER_FILE}" >&2; exit 1
 fi
