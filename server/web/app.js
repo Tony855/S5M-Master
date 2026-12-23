@@ -17,7 +17,21 @@ createApp({
       { key: 'soft', label: '柔和灰白' },
       { key: 'ocean', label: '蓝色科技' }
     ];
-    const theme = ref(['light', 'dark', 'soft', 'ocean'].includes(localStorage.getItem('s5m_admin_theme')) ? localStorage.getItem('s5m_admin_theme') : 'light');
+    // Browser storage can be disabled or blocked (private mode / strict privacy settings).
+    // Keep the console usable for the current tab when persistence is unavailable.
+    const safeStorage = {
+      get(key) {
+        try { return window.localStorage.getItem(key) || ''; } catch (_) { return ''; }
+      },
+      set(key, value) {
+        try { window.localStorage.setItem(key, String(value)); return true; } catch (_) { return false; }
+      },
+      remove(key) {
+        try { window.localStorage.removeItem(key); } catch (_) {}
+      }
+    };
+    const storedTheme = safeStorage.get('s5m_admin_theme');
+    const theme = ref(['light', 'dark', 'soft', 'ocean'].includes(storedTheme) ? storedTheme : 'light');
     const currentThemeLabel = computed(() => (themeOptions.find(item => item.key === theme.value) || themeOptions[0]).label);
     const setTheme = (value) => {
       if (!themeOptions.some(item => item.key === value)) return;
@@ -25,18 +39,20 @@ createApp({
     };
     watch(theme, value => {
       document.documentElement.setAttribute('data-s5m-theme', value);
-      try { localStorage.setItem('s5m_admin_theme', value); } catch (_) {}
+      safeStorage.set('s5m_admin_theme', value);
     }, { immediate: true });
-    const token = ref(localStorage.getItem('s5m_next_token') || '');
+    const token = ref(safeStorage.get('s5m_next_token'));
     const loginUser = ref('admin');
     const loginPass = ref('');
     const loggingIn = ref(false);
-    const currentUser = ref(localStorage.getItem('s5m_next_user') || '');
+    const currentUser = ref(safeStorage.get('s5m_next_user'));
     const pwdDialog = ref(false);
     const pwdSaving = ref(false);
     const pwdForm = reactive({ old: '', new: '', confirm: '' });
 
     const overview = ref({});
+    const loadingOverview = ref(false);
+    const overviewLoadError = ref('');
     const TELEMETRY_FRESHNESS_MS = 15000;
     // Telemetry freshness is based only on the server receive timestamp. Agent
     // heartbeat and Agent wall-clock sample timestamps are not substitutes.
@@ -106,6 +122,7 @@ createApp({
     let overviewResyncRequested = false;
     const proxies = ref([]);
     const loadingProxies = ref(false);
+    const proxyLoadError = ref('');
 
     const newMachineCode = ref('');
     const generatedToken = ref('');
@@ -644,8 +661,8 @@ createApp({
 
     const logout = () => {
       stopBrowserEvents();
-      localStorage.removeItem('s5m_next_token');
-      localStorage.removeItem('s5m_next_user');
+      safeStorage.remove('s5m_next_token');
+      safeStorage.remove('s5m_next_user');
       token.value = ''; currentUser.value = ''; loginPass.value = '';
     };
 
@@ -688,9 +705,11 @@ createApp({
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok && data.token) {
-          localStorage.setItem('s5m_next_token', data.token);
-          localStorage.setItem('s5m_next_user', data.user.username || loginUser.value);
-          token.value = data.token; currentUser.value = data.user.username || loginUser.value;
+          const username = data.user.username || loginUser.value;
+          const tokenStored = safeStorage.set('s5m_next_token', data.token);
+          const userStored = safeStorage.set('s5m_next_user', username);
+          token.value = data.token; currentUser.value = username;
+          if (!tokenStored || !userStored) showMsg('登录成功，但浏览器禁止持久化登录状态；关闭或刷新页面后需要重新登录', 'warning');
           loginPass.value = ''; browserEventsStopped = false; switchPage('dashboard'); startStaleStatusTimer(); connectBrowserEvents();
         } else { showMsg(data.error || data.message || '账号或密码错误', 'error'); }
       } catch (e) { showMsg('网络错误', 'error'); }
@@ -714,6 +733,8 @@ createApp({
       // A heartbeat event may arrive while this snapshot is in flight; never
       // let that older snapshot overwrite the newer live node status.
       const statusRevision = agentStatusRevision;
+      loadingOverview.value = true;
+      overviewLoadError.value = '';
       try {
         const data = await sendBrowserWSControl({ type: 'monitor.overview.get' });
         const snapshot = data.data || {};
@@ -722,7 +743,10 @@ createApp({
           overview.value = snapshot;
         }
       } catch (e) {
+        overviewLoadError.value = e.message || '读取仪表盘概览失败';
         console.warn('通过实时通道读取仪表盘概览失败', e);
+      } finally {
+        loadingOverview.value = false;
       }
     };
 
@@ -798,11 +822,14 @@ createApp({
 
     const loadProxies = async () => {
       loadingProxies.value = true;
+      proxyLoadError.value = '';
       try {
         const result = await sendBrowserWSControl({ type: 'proxies.list.get' });
         proxies.value = Array.isArray(result.data) ? result.data : [];
-      } catch (e) { console.warn(e); }
-      finally {
+      } catch (e) {
+        proxyLoadError.value = e.message || '读取代理列表失败';
+        console.warn('读取代理列表失败', e);
+      } finally {
         loadingProxies.value = false;
         // 删除分组最后一个代理后回到“全部”；Agent 注册记录不会被删除。
         if (activeGroup.value !== 'ALL' && activeGroup.value !== 'UNBOUND' &&
@@ -1792,7 +1819,7 @@ createApp({
     return {
       page, pageTitle, navItems, theme, themeOptions, currentThemeLabel, setTheme, token, loginUser, loginPass, loggingIn, currentUser,
       pwdDialog, pwdSaving, pwdForm, handleLoginEnter, handleUserMenu, resetPwdForm, changeAdminPassword,
-      overview, traffic, realtimeStatus, connectBrowserEvents, proxies, loadingProxies, filteredProxies, availableMachineCodes, proxyGroupCodes, activeGroup,
+      overview, loadingOverview, overviewLoadError, traffic, realtimeStatus, connectBrowserEvents, proxies, loadingProxies, proxyLoadError, filteredProxies, availableMachineCodes, proxyGroupCodes, activeGroup,
       getUnboundCount, getMachineProxyCount, machineCodeOptionLabel, machineCodeStatus, nodeConfigState, openProxiesForMachine, openNodeConfigForMachine,
       newMachineCode, generatedToken, generating, agentEntries, agentLoading, agentRefreshing, agentSearch, agentStatusFilter, filteredAgentEntries,
       retryingNodeConfigSync, retryNodeConfigSync,
