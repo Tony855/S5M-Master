@@ -192,15 +192,24 @@ func TestPostgresRestoreSwapsValidatedDatabaseAndInvalidatesRestoredSecurityStat
 	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", agentCode); err != nil {
 		t.Fatalf("mark Agent registered: %v", err)
 	}
-	var proxyID int64
+	var proxyID, mismatchedProxyID int64
 	if err := store.db.QueryRow(`INSERT INTO proxies(name,type,server,port) VALUES('restore-agent-proxy','socks5','127.0.0.1',1080) RETURNING id`).Scan(&proxyID); err != nil {
 		t.Fatalf("seed proxy for restored Agent grant: %v", err)
+	}
+	if err := store.db.QueryRow(`INSERT INTO proxies(name,type,server,port) VALUES('restore-agent-proxy-changed','socks5','127.0.0.2',1081) RETURNING id`).Scan(&mismatchedProxyID); err != nil {
+		t.Fatalf("seed proxy for mismatch-fencing test: %v", err)
 	}
 	if _, err := store.db.Exec(`
 		INSERT INTO proxy_agent_bindings(proxy_id,agent_id,state)
 		SELECT ?,agent_id,'active' FROM agent_identities WHERE machine_code=?
 	`, proxyID, agentCode); err != nil {
 		t.Fatalf("seed active Agent proxy grant: %v", err)
+	}
+	if _, err := store.db.Exec(`
+		INSERT INTO proxy_agent_bindings(proxy_id,agent_id,state)
+		SELECT ?,agent_id,'active' FROM agent_identities WHERE machine_code=?
+	`, mismatchedProxyID, agentCode); err != nil {
+		t.Fatalf("seed active Agent proxy grant for changed proxy: %v", err)
 	}
 	pending, err := store.PrepareAgentApplySnapshot(ctx, agentCode, "restore-pending-apply", "mixed-port: 7890\n")
 	if err != nil || pending == nil {
@@ -232,6 +241,9 @@ func TestPostgresRestoreSwapsValidatedDatabaseAndInvalidatesRestoredSecurityStat
 		"agent_mihomo_secret_" + agentCode: "live-mihomo-secret",
 	}); err != nil {
 		t.Fatalf("mutate live database after backup: %v", err)
+	}
+	if _, err := store.db.Exec("UPDATE proxies SET server='192.0.2.20' WHERE id=?", mismatchedProxyID); err != nil {
+		t.Fatalf("change live proxy identity after backup: %v", err)
 	}
 	if _, err := store.db.Exec("UPDATE agent_identities SET authorization_revision=5 WHERE machine_code=?", agentCode); err != nil {
 		t.Fatalf("advance live Agent authorization revision: %v", err)
@@ -361,8 +373,8 @@ func TestPostgresRestoreSwapsValidatedDatabaseAndInvalidatesRestoredSecurityStat
 	if err := app.store.db.QueryRow("SELECT registered_at,authorization_revision FROM agent_identities WHERE machine_code=?", agentCode).Scan(&registeredAt, &authorizationRevision); err != nil {
 		t.Fatalf("read merged live Agent identity: %v", err)
 	}
-	if !registeredAt.Valid || authorizationRevision != 5 {
-		t.Fatalf("merged identity registered_at=%v authorization_revision=%d, want registered and revision 5", registeredAt, authorizationRevision)
+	if !registeredAt.Valid || authorizationRevision != 6 {
+		t.Fatalf("merged identity registered_at=%v authorization_revision=%d, want registered and revision 6 after mismatch revocation", registeredAt, authorizationRevision)
 	}
 	var activeGrants int
 	if err := app.store.db.QueryRow("SELECT COUNT(*) FROM proxy_agent_bindings WHERE proxy_id=? AND state='active'", proxyID).Scan(&activeGrants); err != nil {
@@ -371,12 +383,29 @@ func TestPostgresRestoreSwapsValidatedDatabaseAndInvalidatesRestoredSecurityStat
 	if activeGrants != 1 {
 		t.Fatalf("merged active Agent grants=%d, want live grant preserved", activeGrants)
 	}
+	var mismatchedActiveGrants int
+	if err := app.store.db.QueryRow("SELECT COUNT(*) FROM proxy_agent_bindings WHERE proxy_id=? AND state='active'", mismatchedProxyID).Scan(&mismatchedActiveGrants); err != nil {
+		t.Fatalf("read mismatched restored Agent grant: %v", err)
+	}
+	if mismatchedActiveGrants != 0 {
+		t.Fatalf("mismatched restored Agent grants=%d, want fail-closed omission", mismatchedActiveGrants)
+	}
+	if reason, err := app.store.GetSetting("agent_policy_review_" + agentCode); err != nil || reason == "" {
+		t.Fatalf("mismatched proxy did not require Agent policy review: reason=%q err=%v", reason, err)
+	}
+	var revokeEpoch int64
+	if err := app.store.db.QueryRow("SELECT revoke_epoch FROM agent_authorization_revocation_state WHERE agent_id=(SELECT agent_id FROM agent_identities WHERE machine_code=?)", agentCode).Scan(&revokeEpoch); err != nil {
+		t.Fatalf("read merged revoke epoch: %v", err)
+	}
+	if revokeEpoch != 3 {
+		t.Fatalf("merged revoke epoch=%d, want 3 after adding a mismatch fence", revokeEpoch)
+	}
 	var revocationEvents, pendingRevocations int
 	if err := app.store.db.QueryRow("SELECT COUNT(*),COUNT(*) FILTER (WHERE delivery_state='pending') FROM agent_authorization_revocation_outbox").Scan(&revocationEvents,&pendingRevocations); err != nil {
 		t.Fatalf("read merged revocation outbox: %v", err)
 	}
-	if revocationEvents != 2 || pendingRevocations != 1 {
-		t.Fatalf("merged revocation events=%d pending=%d, want 2 total and 1 pending", revocationEvents,pendingRevocations)
+	if revocationEvents != 3 || pendingRevocations != 2 {
+		t.Fatalf("merged revocation events=%d pending=%d, want 3 total and 2 pending including the generated mismatch fence", revocationEvents,pendingRevocations)
 	}
 	var clearEvents, acknowledgedClearEvents int
 	if err := app.store.db.QueryRow("SELECT COUNT(*),COUNT(*) FILTER (WHERE delivery_state='acknowledged') FROM agent_authorization_revocation_clear_outbox").Scan(&clearEvents,&acknowledgedClearEvents); err != nil {
