@@ -1132,6 +1132,12 @@ func TestReadSystemMachineID(t *testing.T) {
 	if _, err := readSystemMachineID(path); err == nil {
 		t.Fatal("empty file should fail")
 	}
+	if err := os.WriteFile(path, []byte("fedcba98765\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readSystemMachineID(path); err == nil {
+		t.Fatal("short system machine ID should fail")
+	}
 	if err := os.WriteFile(path, []byte("fedcba9876543210fedcba9876543210\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
