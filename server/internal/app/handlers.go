@@ -1317,7 +1317,8 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 2. 仅返回具有有效专属 Token 的设备。
+	// 2. 仅返回具有有效专属 Token 的设备；registered/authorized 必须由
+	// agent_identities.registered_at 证明，刚分配 Token 的设备只显示为待注册。
 	// 不使用全局 Token 回退，也不展示只有心跳记录的未授权设备。
 	for code := range codes {
 		token := settings["agent_machine_"+code]
