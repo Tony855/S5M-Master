@@ -17,6 +17,12 @@ assert 'S5M-Agent-SmartDNS' not in runbook + reference + entry
 assert 'scripts/host-ingress' not in runbook + reference
 assert 'S5M-Agent-SmartDNS' not in one_shot + manager
 assert 'https://github.com/Tony855/S5M-Master' in one_shot and 'https://github.com/Tony855/S5M-Master' in manager
+assert 'S5M_SCRIPT_REF:-main' not in one_shot + manager
+assert 'S5M_SCRIPT_REF:-$(git -C' in one_shot and 'S5M_SCRIPT_REF:-$(git -C' in manager
+assert 'verify_git_blob' in one_shot + manager
+assert '4feb589b3feac07164dbdf1f562c88de03d6af8b' in manager
+assert 'c895619e0fb8e5b12e3d2d25575ac3935812d1c1' in one_shot + manager
+assert 'refs/heads/main' not in one_shot + manager
 assert 's5m-agent-ingress' not in one_shot + manager
 assert '_INGRESS' not in manager
 assert 'DNS ingress' not in manager and 'ingress provisioning' not in manager
