@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"time"
 	"fmt"
-	"strings"
 )
 
 // mergeLiveAgentSecurityState overlays the latest live Agent security state
@@ -218,4 +218,3 @@ func nullableTimeValue(value sql.NullTime) any {
 	return value.Time
 }
 
-var _ = strings.TrimSpace
