@@ -360,6 +360,12 @@ func (a *App) handleSetMachineProxyMode(w http.ResponseWriter, r *http.Request) 
 	if code == "" || code == "__GLOBAL__" { writeErr(w, http.StatusBadRequest, "机器码无效"); return }
 	var in struct { RoutingMode string `json:"routing_mode"` }
 	if err := decode(r, &in); err != nil { writeErr(w, http.StatusBadRequest, "参数错误"); return }
+	switch strings.ToLower(strings.TrimSpace(in.RoutingMode)) {
+	case "global", "split", "rule", "return", "game":
+	default:
+		writeErr(w, http.StatusBadRequest, "代理模式必须是 global、split、rule、return 或 game")
+		return
+	}
 	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "模式变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
 	if err := a.store.SetMachineProxyMode(code, in.RoutingMode); err != nil { writeErr(w, http.StatusBadRequest, err.Error()); return }
 	if err := a.syncAuthorizedNodeConfigs(); err != nil { writeErr(w, http.StatusInternalServerError, "机器模式已保存，但策略复核标记失败: "+err.Error()); return }
@@ -424,6 +430,10 @@ func (a *App) handleCreateProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.Extra == nil {
 		p.Extra = map[string]any{}
+	}
+	if err := a.store.ValidateProxyAgentCodes(codes); err != nil {
+		writeErr(w, http.StatusBadRequest, "Agent 授权列表无效: "+err.Error())
+		return
 	}
 	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
 	if err := a.store.CreateProxyWithAgentBindings(&p, codes); err != nil {
@@ -490,6 +500,12 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.Extra == nil {
 		p.Extra = map[string]any{}
+	}
+	if codes != nil {
+		if err := a.store.ValidateProxyAgentCodes(*codes); err != nil {
+			writeErr(w, http.StatusBadRequest, "Agent 授权列表无效: "+err.Error())
+			return
+		}
 	}
 	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
 	if err := a.store.UpdateProxyWithOptionalAgentBindings(&p, codes); err != nil {
