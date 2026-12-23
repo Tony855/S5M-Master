@@ -328,6 +328,13 @@ require_root() {
   docker info >/dev/null 2>&1 || { err "docker 守护进程未运行"; exit 1; }
 }
 
+# Normalize the image healthcheck's legacy escaped "\\n" suffix before
+# comparing the registration-pending state. Older published images emit the
+# two-character sequence rather than a real line feed.
+s5m_registration_health_last_line() {
+  printf '%s' "$1" | sed '/^[[:space:]]*$/d; s/\\\\n$//' | tail -n 1
+}
+
 # ---------- 工具函数 ----------
 container_exists() {
   docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx "${CONTAINER_NAME}"
@@ -340,7 +347,7 @@ container_status() {
     hl=$(docker inspect "${CONTAINER_NAME}" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}' 2>/dev/null || echo n/a)
     if [[ "${st}" == "running" && "${hl}" == "unhealthy" ]]; then
       health_log=$(docker inspect "${CONTAINER_NAME}" --format '{{range .State.Health.Log}}{{.Output}}{{end}}' 2>/dev/null || true)
-      health_last_line="$(printf '%s' "${health_log}" | sed '/^[[:space:]]*$/d' | tail -n 1)"
+      health_last_line="$(s5m_registration_health_last_line "${health_log}")"
       case "${health_last_line}" in
         'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'|\
         'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\n'|\
@@ -499,7 +506,7 @@ verify_container() {
         # verification and a successful local Agent registration API probe.
         # DNS is intentionally not ready until the Master binds the Agent.
         health_log="$(docker inspect "${CONTAINER_NAME}" --format '{{range .State.Health.Log}}{{.Output}}{{end}}' 2>/dev/null || true)"
-        health_last_line="$(printf '%s' "${health_log}" | sed '/^[[:space:]]*$/d' | tail -n 1)"
+        health_last_line="$(s5m_registration_health_last_line "${health_log}")"
         case "${health_last_line}" in
           'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'|\
           'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\n'|\
