@@ -2950,7 +2950,7 @@ func tryLockAgentBind() (func(), bool) {
 
 func newAgentHTTPServer(handler http.Handler) *http.Server {
 	return &http.Server{
-		Addr:              ":80",
+		Addr:              "0.0.0.0:80",
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
