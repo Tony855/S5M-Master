@@ -996,6 +996,7 @@ deployment_actions() {
     5) do_pull_custom_version || warn "自定义版本镜像同步失败" ;;
     6) do_list_images || warn "读取本地镜像列表失败" ;;
     7) s5m_export_agent_image "${CONTAINER_NAME}" || warn "镜像导出失败" ;;
+    8) do_remove || true ;;
     *) warn "无效选项，请重新选择" ;;
   esac
 }
@@ -1033,12 +1034,6 @@ diagnostic_actions() {
   esac
 }
 
-danger_actions() {
-  case "$1" in
-    1) do_remove || true ;;
-    *) warn "无效选项，请重新选择" ;;
-  esac
-}
 show_menu() {
   echo
   echo "=============================================="
@@ -1052,7 +1047,6 @@ show_menu() {
   echo "  2. 容器运行管理"
   echo "  3. Agent 配置"
   echo "  4. 状态、日志与诊断"
-  echo "  5. 卸载管理"
   echo
   echo "  0. 退出"
   echo "=============================================="
@@ -1071,7 +1065,8 @@ main_menu() {
            "3. 完整重装（先备份，再清空 Agent 数据）" \
            "4. 自动拉取最新稳定正式版（不重启）" \
            "5. 自定义正式版本并拉取（不重启）" \
-           "6. 查看本地镜像" "7. 导出当前 Agent 镜像" ;;
+           "6. 查看本地镜像" "7. 导出当前 Agent 镜像" \
+           "8. 卸载容器（保留数据和镜像）" ;;
       2) run_submenu "容器运行管理" runtime_actions \
            "1. 启动 Agent" "2. 停止 Agent" "3. 重启 Agent" ;;
       3) run_submenu "Agent 配置" config_actions \
@@ -1082,8 +1077,6 @@ main_menu() {
            "1. 查看运行状态" "2. 查看最近 200 行日志" \
            "3. 实时跟踪日志（Ctrl+C 返回）" \
            "4. 查看容器详细信息" "5. 查看全部容器" ;;
-      5) run_submenu "卸载管理" danger_actions \
-           "1. 卸载容器（保留数据和镜像）" ;;
       0|q|Q|exit) log "退出"; break ;;
       *) warn "无效选项，请重新选择" ;;
     esac
