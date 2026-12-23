@@ -189,8 +189,8 @@ func TestProxyHandlersRejectInvalidMachineAssociation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListProxies after rejected update: %v", err)
 	}
-	if len(proxies) != 1 || proxies[0].MachineCode != "node-a" {
-		t.Fatalf("rejected update changed persisted association: proxies=%+v", proxies)
+	if len(proxies) != 1 || proxies[0].Name != "valid-proxy" || proxies[0].Server != "192.0.2.31" || proxies[0].MachineCode != "" {
+		t.Fatalf("rejected update changed persisted proxy or reintroduced retired machine_code: proxies=%+v", proxies)
 	}
 }
 
