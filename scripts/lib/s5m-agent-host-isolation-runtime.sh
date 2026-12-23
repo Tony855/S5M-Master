@@ -33,7 +33,7 @@ s5m_host_isolation_bootstrap_assets() {
     [[ ! -L "$target" && ( ! -e "$target" || -f "$target" ) ]] || { echo "[S5M-Agent][ERROR] Host 隔离组件路径不安全：$target" >&2; return 1; }
     tmp="$(mktemp "$(dirname -- "$target")/.s5m-host-asset.XXXXXX")" || return 1
     url="https://raw.githubusercontent.com/Tony855/S5M-Master/$ref/$relative"
-    if ! curl --fail --location --silent --show-error "$url" -o "$tmp"; then rm -f -- "$tmp"; echo "[S5M-Agent][ERROR] 下载 Host 隔离组件失败：$url" >&2; return 1; fi
+    if ! declare -F s5m_fetch_verified_asset >/dev/null || ! s5m_fetch_verified_asset "$relative" "$tmp"; then rm -f -- "$tmp"; echo "[S5M-Agent][ERROR] Host 隔离组件下载或 Git Blob 验证失败：$relative" >&2; return 1; fi
     if [[ "$target" == *.py ]]; then
       if ! python3 -c 'import pathlib,sys; compile(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"),sys.argv[1],"exec")' "$tmp"; then rm -f -- "$tmp"; echo "[S5M-Agent][ERROR] Host 隔离 Python 组件语法校验失败：$relative" >&2; return 1; fi
       chmod 0755 "$tmp"
