@@ -192,6 +192,9 @@ func TestPostgresRestoreSwapsValidatedDatabaseAndInvalidatesRestoredSecurityStat
 	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", agentCode); err != nil {
 		t.Fatalf("mark Agent registered: %v", err)
 	}
+	if err := store.SetMachineProxyMode(agentCode, "rule"); err != nil {
+		t.Fatalf("seed backup-era Agent routing mode: %v", err)
+	}
 	var proxyID, mismatchedProxyID int64
 	if err := store.db.QueryRow(`INSERT INTO proxies(name,type,server,port) VALUES('restore-agent-proxy','socks5','127.0.0.1',1080) RETURNING id`).Scan(&proxyID); err != nil {
 		t.Fatalf("seed proxy for restored Agent grant: %v", err)
@@ -244,6 +247,9 @@ func TestPostgresRestoreSwapsValidatedDatabaseAndInvalidatesRestoredSecurityStat
 	}
 	if _, err := store.db.Exec("UPDATE users SET password_hash='live-updated-password-hash',auth_version=auth_version+4 WHERE username='restore-admin'"); err != nil {
 		t.Fatalf("rotate live administrator credentials after backup: %v", err)
+	}
+	if err := store.SetMachineProxyMode(agentCode, "split"); err != nil {
+		t.Fatalf("change live Agent routing mode after backup: %v", err)
 	}
 	if _, err := store.db.Exec("UPDATE proxies SET server='192.0.2.20' WHERE id=?", mismatchedProxyID); err != nil {
 		t.Fatalf("change live proxy identity after backup: %v", err)
@@ -386,6 +392,9 @@ func TestPostgresRestoreSwapsValidatedDatabaseAndInvalidatesRestoredSecurityStat
 	}
 	if !registeredAt.Valid || authorizationRevision != 6 {
 		t.Fatalf("merged identity registered_at=%v authorization_revision=%d, want registered and revision 6 after mismatch revocation", registeredAt, authorizationRevision)
+	}
+	if mode, err := app.store.GetMachineProxyMode(agentCode); err != nil || mode != "split" {
+		t.Fatalf("restored Agent routing mode=%q err=%v, want latest live mode split", mode, err)
 	}
 	var activeGrants int
 	if err := app.store.db.QueryRow("SELECT COUNT(*) FROM proxy_agent_bindings WHERE proxy_id=? AND state='active'", proxyID).Scan(&activeGrants); err != nil {
