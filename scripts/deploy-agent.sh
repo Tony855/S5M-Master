@@ -12,18 +12,25 @@ die() { if declare -F s5m_host_isolation_restore_monitors >/dev/null; then s5m_h
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 HOST_ISOLATION_RUNTIME="${SCRIPT_DIR}/lib/s5m-agent-host-isolation-runtime.sh"
 if [[ -L "${SCRIPT_DIR}/lib" || -L "${HOST_ISOLATION_RUNTIME}" ]]; then die "Host 隔离辅助库路径不能是符号链接。"; fi
+SCRIPT_REF="${S5M_SCRIPT_REF:-$(git -C "${SCRIPT_DIR}" rev-parse HEAD 2>/dev/null || true)}"
+[[ "${SCRIPT_REF}" =~ ^([0-9a-fA-F]{40}|v[0-9]+\.[0-9]+\.[0-9]+)$ ]] || die "必须设置不可变 S5M_SCRIPT_REF（完整 commit SHA 或正式 vX.Y.Z tag）；拒绝默认跟随 main。"
+export S5M_SCRIPT_REF="${SCRIPT_REF}"
+verify_git_blob() {
+  local file="$1" expected="$2"
+  python3 -c 'import hashlib,pathlib,sys; b=pathlib.Path(sys.argv[1]).read_bytes(); h=hashlib.sha1(b"blob "+str(len(b)).encode()+b"\0"+b).hexdigest(); sys.exit(0 if h==sys.argv[2] else 1)' "$file" "$expected"
+}
 if [[ ! -f "${HOST_ISOLATION_RUNTIME}" ]]; then
   command -v curl >/dev/null 2>&1 || die "缺少 curl，无法下载 Host 隔离辅助库。"
+  command -v python3 >/dev/null 2>&1 || die "缺少 python3，无法校验 Host 隔离辅助库。"
   install -d -m 0755 "${SCRIPT_DIR}/lib"
-  runtime_ref="${S5M_SCRIPT_REF:-main}"
-  [[ "${runtime_ref}" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && "${runtime_ref}" != *..* && "${runtime_ref}" != */ && "${runtime_ref}" != *//* ]] || die "S5M_SCRIPT_REF 不安全。"
   runtime_tmp="$(mktemp "${SCRIPT_DIR}/lib/.host-runtime.XXXXXX")" || die "无法创建 Host 隔离辅助库临时文件。"
-  runtime_url="https://raw.githubusercontent.com/Tony855/S5M-Master/${runtime_ref}/scripts/lib/s5m-agent-host-isolation-runtime.sh"
-  if ! curl --fail --location --silent --show-error "${runtime_url}" -o "${runtime_tmp}" || ! bash -n "${runtime_tmp}" || ! grep -Fq 's5m_host_isolation_prepare()' "${runtime_tmp}"; then
-    rm -f -- "${runtime_tmp}"; die "Host 隔离辅助库下载或校验失败；未触碰现有容器。"
+  runtime_url="https://raw.githubusercontent.com/Tony855/S5M-Master/${SCRIPT_REF}/scripts/lib/s5m-agent-host-isolation-runtime.sh"
+  if ! curl --fail --location --silent --show-error "${runtime_url}" -o "${runtime_tmp}" || ! verify_git_blob "${runtime_tmp}" "c895619e0fb8e5b12e3d2d25575ac3935812d1c1" || ! bash -n "${runtime_tmp}" || ! grep -Fq 's5m_host_isolation_prepare()' "${runtime_tmp}"; then
+    rm -f -- "${runtime_tmp}"; die "Host 隔离辅助库来源或完整性校验失败；未触碰现有容器。"
   fi
   chmod 0644 "${runtime_tmp}" && mv -f -- "${runtime_tmp}" "${HOST_ISOLATION_RUNTIME}" || die "无法安装 Host 隔离辅助库。"
 fi
+verify_git_blob "${HOST_ISOLATION_RUNTIME}" "c895619e0fb8e5b12e3d2d25575ac3935812d1c1" || die "本地 Host 隔离辅助库与指定 ref 不匹配。"
 source "${HOST_ISOLATION_RUNTIME}"
 # Any fatal exit after pausing Host monitors must restore the pre-deploy active set.
 trap 's5m_host_isolation_restore_monitors || true' EXIT
