@@ -1811,3 +1811,93 @@ func TestSaveNodeConfigExplicitApprovalClearsPolicyReviewGate(t *testing.T) {
 		t.Fatalf("approved config provenance mismatch: version=%d source=%q sha=%q", templateVersion, source, configSHA)
 	}
 }
+
+func TestProxyDeletePreflightDoesNotStrandAgentReviewGate(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-delete-review-preflight.db"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.db.Close()
+
+	const machineCode = "delete-preflight-agent"
+	if err := store.UpdateSettings(map[string]string{
+		"agent_machine_" + machineCode: "delete-preflight-token",
+	}); err != nil {
+		t.Fatalf("seed Agent credential: %v", err)
+	}
+	if _, err := store.EnsureAgentIdentity(context.Background(), machineCode); err != nil {
+		t.Fatalf("EnsureAgentIdentity: %v", err)
+	}
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", machineCode); err != nil {
+		t.Fatalf("mark Agent registered: %v", err)
+	}
+
+	proxy := &Proxy{
+		Name: "delete-preflight-existing", Type: "socks5",
+		Server: "192.0.2.90", Port: 1080, SourceCIDR: "0.0.0.0/0",
+		Extra: map[string]any{}, Enabled: true,
+	}
+	if err := store.CreateProxy(proxy); err != nil {
+		t.Fatalf("CreateProxy: %v", err)
+	}
+	app := &App{store: store}
+
+	assertReviewGateClear := func(stage string) {
+		t.Helper()
+		reason, err := store.AgentPolicyReview(machineCode)
+		if err != nil {
+			t.Fatalf("%s: AgentPolicyReview: %v", stage, err)
+		}
+		if reason != "" {
+			t.Fatalf("%s: rejected delete left Agent behind review gate: %q", stage, reason)
+		}
+	}
+
+	missingID := proxy.ID + 999
+	singleReq := httptest.NewRequest(http.MethodDelete, "/api/v1/proxies/"+strconv.FormatInt(missingID, 10), nil)
+	singleReq.SetPathValue("id", strconv.FormatInt(missingID, 10))
+	singleRec := httptest.NewRecorder()
+	app.handleDeleteProxy(singleRec, singleReq)
+	if singleRec.Code != http.StatusNotFound {
+		t.Fatalf("missing single delete status=%d body=%s, want 404", singleRec.Code, singleRec.Body.String())
+	}
+	assertReviewGateClear("missing single delete")
+
+	updateBody := `{"name":"missing-proxy","type":"socks5","server":"192.0.2.91","port":1080,"enabled":true,"agent_machine_codes":[]}`
+	updateReq := httptest.NewRequest(http.MethodPut, "/api/v1/proxies/"+strconv.FormatInt(missingID, 10), strings.NewReader(updateBody))
+	updateReq.SetPathValue("id", strconv.FormatInt(missingID, 10))
+	updateRec := httptest.NewRecorder()
+	app.handleUpdateProxy(updateRec, updateReq)
+	if updateRec.Code != http.StatusNotFound {
+		t.Fatalf("missing update target status=%d body=%s, want 404", updateRec.Code, updateRec.Body.String())
+	}
+	assertReviewGateClear("missing update target")
+
+	bindBody, err := json.Marshal(map[string]any{"ids": []int64{missingID}, "agent_machine_codes": []string{machineCode}})
+	if err != nil {
+		t.Fatalf("marshal bulk bind request: %v", err)
+	}
+	bindReq := httptest.NewRequest(http.MethodPost, "/api/v1/proxies/bulk-bind", strings.NewReader(string(bindBody)))
+	bindRec := httptest.NewRecorder()
+	app.handleBulkBindProxies(bindRec, bindReq)
+	if bindRec.Code != http.StatusNotFound {
+		t.Fatalf("bulk bind missing target status=%d body=%s, want 404", bindRec.Code, bindRec.Body.String())
+	}
+	assertReviewGateClear("bulk bind with missing target")
+
+	bulkBody, err := json.Marshal(map[string][]int64{"ids": {proxy.ID, missingID}})
+	if err != nil {
+		t.Fatalf("marshal bulk delete request: %v", err)
+	}
+	bulkReq := httptest.NewRequest(http.MethodPost, "/api/v1/proxies/bulk-delete", strings.NewReader(string(bulkBody)))
+	bulkRec := httptest.NewRecorder()
+	app.handleBulkDeleteProxies(bulkRec, bulkReq)
+	if bulkRec.Code != http.StatusNotFound {
+		t.Fatalf("bulk delete with missing member status=%d body=%s, want 404", bulkRec.Code, bulkRec.Body.String())
+	}
+	assertReviewGateClear("bulk delete containing missing ID")
+
+	if _, err := store.GetProxy(proxy.ID); err != nil {
+		t.Fatalf("bulk preflight partially deleted valid proxy %d: %v", proxy.ID, err)
+	}
+}
