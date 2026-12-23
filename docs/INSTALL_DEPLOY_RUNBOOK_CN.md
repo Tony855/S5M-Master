@@ -133,20 +133,20 @@ Agent 是独立执行平面。Agent runtime、部署脚本、镜像身份校验�
 一键部署（生产环境将 `verified-ref` 替换为已验证的完整 commit SHA 或 tag）：
 
 ```bash
-sudo curl -fsSL https://raw.githubusercontent.com/Tony855/S5M-Master/verified-ref/scripts/deploy-agent.sh -o /usr/local/sbin/s5m-agent-deploy
+sudo curl -fsSL https://raw.githubusercontent.com/Tony855/S5M-Master/main/scripts/deploy-agent.sh -o /usr/local/sbin/s5m-agent-deploy
 sudo chmod 0755 /usr/local/sbin/s5m-agent-deploy
-sudo env S5M_SCRIPT_REF=verified-ref /usr/local/sbin/s5m-agent-deploy
+sudo /usr/local/sbin/s5m-agent-deploy
 ```
 
 交互式管理：
 
 ```bash
-sudo curl -fsSL https://raw.githubusercontent.com/Tony855/S5M-Master/verified-ref/scripts/deploy-s5m-agent.sh -o /usr/local/sbin/s5m-agent-manager
+sudo curl -fsSL https://raw.githubusercontent.com/Tony855/S5M-Master/main/scripts/deploy-s5m-agent.sh -o /usr/local/sbin/s5m-agent-manager
 sudo chmod 0755 /usr/local/sbin/s5m-agent-manager
-sudo S5M_SCRIPT_REF=verified-ref /usr/local/sbin/s5m-agent-manager
+sudo /usr/local/sbin/s5m-agent-manager
 ```
 
-两个部署入口均要求显式使用同一不可变 `S5M-Master` ref（完整 commit SHA 或正式 `vX.Y.Z` tag）；从本地 Git checkout 运行时会自动解析当前 HEAD。缺少 ref、使用 `main`/`dev` 等可变分支，或任一辅助文件的 Git blob SHA-1 与清单不一致时会 fail-closed。交互式管理器会校验镜像导出辅助库、Host 隔离运行库及其全部 Python/systemd 辅助资产后才加载或安装。默认配置文件为 `/root/.s5m-agent.conf`，一键部署配置为 `/etc/default/s5m-agent`，持久化数据目录为 `/opt/s5m-agent/data`。普通安装/更新保留现有数据和主控绑定；完整重装前会保留数据备份并要求显式确认。
+两个部署入口默认跟随 `S5M-Master/main`，每次启动先解析当前完整 commit SHA，并从同一 SHA 下载辅助文件；也可通过 `S5M_SCRIPT_REF` 显式指定完整 commit SHA 或正式 `vX.Y.Z` tag。Shell/Python 辅助文件下载后执行语法和必要入口检查，失败即停止。交互式管理器会刷新镜像导出辅助库、Host 隔离运行库及其 Python/systemd 辅助资产。默认配置文件为 `/root/.s5m-agent.conf`，一键部署配置为 `/etc/default/s5m-agent`，持久化数据目录为 `/opt/s5m-agent/data`。普通安装/更新保留现有数据和主控绑定；完整重装前会保留数据备份并要求显式确认。
 
 不要使用旧 SmartDNS 镜像变体或旧仓库作为 Agent 发布来源。旧版镜像名称仅用于识别并迁移已有配置，新的部署统一使用 S5M-Master Agent 镜像。
 

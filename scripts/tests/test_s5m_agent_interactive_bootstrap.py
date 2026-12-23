@@ -36,6 +36,21 @@ with tempfile.TemporaryDirectory(prefix="s5m-agent-helper-bootstrap-") as tmp:
     )
     assert valid.returncode == 0, valid.stderr
 
+
+# Both standalone entry points pin branch/tag refs to one immutable commit and
+# verify every downloaded helper against the GitHub Contents API blob identity.
+for entry in ("deploy-agent.sh", "deploy-s5m-agent.sh"):
+    entry_source = (ROOT / "scripts" / entry).read_text(encoding="utf-8")
+    assert "s5m_fetch_verified_asset()" in entry_source
+    assert "verify_git_blob()" in entry_source
+    assert "/contents/${relative}?ref=${S5M_SCRIPT_REF}" in entry_source
+    assert "commits/${SCRIPT_REF}" in entry_source
+    assert "raw.githubusercontent.com/Tony855/S5M-Master/${S5M_SCRIPT_REF}/${relative}" in entry_source
+
+runtime = (ROOT / "scripts/lib/s5m-agent-host-isolation-runtime.sh").read_text(encoding="utf-8")
+assert 's5m_fetch_verified_asset "$relative" "$tmp"' in runtime
+assert "expected_git_blob()" not in runtime
+
 # The latest-release path must not depend on a mutable global written by a helper.
 # Derive the version in do_pull's own scope and persist only after tag creation.
 assert 'LATEST_RELEASE_VERSION' not in source, "stale global latest-version state remains"

@@ -12,27 +12,59 @@ die() { if declare -F s5m_host_isolation_restore_monitors >/dev/null; then s5m_h
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 HOST_ISOLATION_RUNTIME="${SCRIPT_DIR}/lib/s5m-agent-host-isolation-runtime.sh"
 if [[ -L "${SCRIPT_DIR}/lib" || -L "${HOST_ISOLATION_RUNTIME}" || ( -e "${HOST_ISOLATION_RUNTIME}" && ! -f "${HOST_ISOLATION_RUNTIME}" ) ]]; then die "Host 隔离辅助库路径不安全（必须是普通文件且不能经过符号链接）。"; fi
-SCRIPT_REF="${S5M_SCRIPT_REF:-$(git -C "${SCRIPT_DIR}" rev-parse HEAD 2>/dev/null || true)}"
-[[ "${SCRIPT_REF}" =~ ^([0-9a-fA-F]{40}|v[0-9]+\.[0-9]+\.[0-9]+)$ ]] || die "必须设置不可变 S5M_SCRIPT_REF（完整 commit SHA 或正式 vX.Y.Z tag）；拒绝默认跟随 main。"
-export S5M_SCRIPT_REF="${SCRIPT_REF}"
-verify_git_blob() {
-  local file="$1" expected="$2"
-  python3 -c 'import hashlib,pathlib,sys; b=pathlib.Path(sys.argv[1]).read_bytes(); h=hashlib.sha1(b"blob "+str(len(b)).encode()+b"\0"+b).hexdigest(); sys.exit(0 if h==sys.argv[2] else 1)' "$file" "$expected"
-}
-command -v python3 >/dev/null 2>&1 || die "缺少 python3，无法校验 Host 隔离辅助库。"
-if ! verify_git_blob "${HOST_ISOLATION_RUNTIME}" "d2b9c0a592bdbc2d7633f056f18e815351e623b7"; then
-  command -v curl >/dev/null 2>&1 || die "缺少 curl，无法更新 Host 隔离辅助库。"
-  install -d -m 0755 "${SCRIPT_DIR}/lib"
-  runtime_tmp="$(mktemp "${SCRIPT_DIR}/lib/.host-runtime.XXXXXX")" || die "无法创建 Host 隔离辅助库临时文件。"
-  runtime_url="https://raw.githubusercontent.com/Tony855/S5M-Master/${SCRIPT_REF}/scripts/lib/s5m-agent-host-isolation-runtime.sh"
-  if ! curl --fail --location --silent --show-error "${runtime_url}" -o "${runtime_tmp}" ||
-     ! verify_git_blob "${runtime_tmp}" "d2b9c0a592bdbc2d7633f056f18e815351e623b7" ||
-     ! bash -n "${runtime_tmp}" || ! grep -Fq 's5m_host_isolation_prepare()' "${runtime_tmp}"; then
-    rm -f -- "${runtime_tmp}"; die "Host 隔离辅助库来源或完整性校验失败；未触碰现有容器。"
-  fi
-  chmod 0644 "${runtime_tmp}" && mv -f -- "${runtime_tmp}" "${HOST_ISOLATION_RUNTIME}" || { rm -f -- "${runtime_tmp}"; die "无法安装 Host 隔离辅助库。"; }
+SCRIPT_REF="${S5M_SCRIPT_REF:-main}"
+[[ "${SCRIPT_REF}" == "main" || "${SCRIPT_REF}" =~ ^([0-9a-fA-F]{40}|v[0-9]+\.[0-9]+\.[0-9]+)$ ]] || die "S5M_SCRIPT_REF 仅允许 main、完整 commit SHA 或正式 vX.Y.Z tag。"
+if [[ ! "${SCRIPT_REF}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+  command -v curl >/dev/null 2>&1 || { printf '[S5M-Agent][ERROR] 缺少 curl，无法解析 main 最新版本。\\n' >&2; exit 1; }
+  command -v python3 >/dev/null 2>&1 || { printf '[S5M-Agent][ERROR] 缺少 python3，无法解析 main 最新版本。\\n' >&2; exit 1; }
+  main_metadata="$(curl --fail --location --silent --show-error https://api.github.com/repos/Tony855/S5M-Master/commits/${SCRIPT_REF})" || {
+    printf '[S5M-Agent][ERROR] 无法解析指定的 S5M-Master 源码引用。\\n' >&2; exit 1;
+  }
+  SCRIPT_REF="$(printf '%s' "${main_metadata}" | python3 -c 'import json,re,sys; d=json.load(sys.stdin); s=d.get("sha",""); print(s); sys.exit(0 if re.fullmatch(r"[0-9a-f]{40}",s) else 1)' 2>/dev/null)" || {
+    printf '[S5M-Agent][ERROR] GitHub main 提交元数据无效。\\n' >&2; exit 1;
+  }
+  printf '[S5M-Agent] 已解析源码引用为不可变提交：%s\\n' "${SCRIPT_REF}" >&2
 fi
-verify_git_blob "${HOST_ISOLATION_RUNTIME}" "d2b9c0a592bdbc2d7633f056f18e815351e623b7" || die "Host 隔离辅助库与指定 ref 不匹配。"
+export S5M_SCRIPT_REF="${SCRIPT_REF}"
+
+verify_git_blob() {
+  local file="$1" expected="$2" actual
+  [[ -f "$file" && ! -L "$file" && "$expected" =~ ^[0-9a-f]{40}$ ]] || return 1
+  actual="$(python3 - "$file" <<'PY'
+import hashlib, pathlib, sys
+data = pathlib.Path(sys.argv[1]).read_bytes()
+print(hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest())
+PY
+)" || return 1
+  [[ "$actual" == "$expected" ]]
+}
+
+s5m_fetch_verified_asset() {
+  local relative="$1" destination="$2" metadata expected url
+  [[ "$relative" =~ ^[A-Za-z0-9._/-]+$ && "$relative" != *".."* ]] || return 1
+  metadata="$(curl --fail --location --silent --show-error \
+    -H 'Accept: application/vnd.github+json' \
+    "https://api.github.com/repos/Tony855/S5M-Master/contents/${relative}?ref=${S5M_SCRIPT_REF}")" || return 1
+  expected="$(printf '%s' "$metadata" | python3 -c 'import json,re,sys; d=json.load(sys.stdin); s=d.get("sha",""); print(s); sys.exit(0 if d.get("type")=="file" and re.fullmatch(r"[0-9a-f]{40}",s) else 1)' 2>/dev/null)" || return 1
+  url="https://raw.githubusercontent.com/Tony855/S5M-Master/${S5M_SCRIPT_REF}/${relative}"
+  if ! curl --fail --location --silent --show-error "$url" -o "$destination" ||
+     ! verify_git_blob "$destination" "$expected"; then
+    rm -f -- "$destination"
+    printf '[S5M-Agent][ERROR] Git Blob 完整性验证失败：%s\n' "$relative" >&2
+    return 1
+  fi
+}
+
+command -v python3 >/dev/null 2>&1 || die "缺少 python3，无法校验 Host 隔离辅助库。"
+command -v curl >/dev/null 2>&1 || die "缺少 curl，无法更新 Host 隔离辅助库。"
+install -d -m 0755 "${SCRIPT_DIR}/lib"
+runtime_tmp="$(mktemp "${SCRIPT_DIR}/lib/.host-runtime.XXXXXX")" || die "无法创建 Host 隔离辅助库临时文件。"
+runtime_url="https://raw.githubusercontent.com/Tony855/S5M-Master/${SCRIPT_REF}/scripts/lib/s5m-agent-host-isolation-runtime.sh"
+if ! s5m_fetch_verified_asset "scripts/lib/s5m-agent-host-isolation-runtime.sh" "${runtime_tmp}" ||
+   ! bash -n "${runtime_tmp}" || ! grep -Fq 's5m_host_isolation_prepare()' "${runtime_tmp}"; then
+  rm -f -- "${runtime_tmp}"; die "Host 隔离辅助库下载或结构校验失败；未触碰现有容器。"
+fi
+chmod 0644 "${runtime_tmp}" && mv -f -- "${runtime_tmp}" "${HOST_ISOLATION_RUNTIME}" || { rm -f -- "${runtime_tmp}"; die "无法安装 Host 隔离辅助库。"; }
 source "${HOST_ISOLATION_RUNTIME}"
 # Any fatal exit after pausing Host monitors must restore the pre-deploy active set.
 trap 's5m_host_isolation_restore_monitors || true' EXIT
