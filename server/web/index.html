@@ -473,7 +473,12 @@
             <summary><span>高级配置 · 完整 Mihomo YAML</span><small>代理规则、DNS 策略、路由、端口及自定义字段</small></summary>
             <div class="node-config-section-body">
               <p class="section-hint">这里是当前节点完整配置的原文编辑区。手动修改不会自动保存；请检查 YAML 格式，再点击下方保存。代理授权或路由规则变化只会标记此节点配置待复核，不会自动覆盖或应用；请检查候选规则并显式保存完整 YAML 后再 Apply。</p>
-              <el-input class="node-yaml-editor" aria-label="当前节点完整 Mihomo YAML 配置" v-model="configYaml" @input="syncConfigQuickSettingsFromYaml" type="textarea" :rows="24" :disabled="!selectedConfigNode" placeholder="选择节点后自动加载其专属 Mihomo YAML..." />
+              <div v-if="configLoading" class="empty-state" role="status" style="margin:10px 0;">正在读取所选节点的 YAML 配置…</div>
+              <div v-else-if="configLoadError" class="empty-state error-state" role="alert" style="margin:10px 0;">
+                节点配置读取失败：{{ configLoadError }}
+                <div style="margin-top:10px"><el-button size="small" type="primary" @click="loadNodeConfig" :loading="configLoading">重试读取</el-button></div>
+              </div>
+              <el-input class="node-yaml-editor" aria-label="当前节点完整 Mihomo YAML 配置" v-model="configYaml" @input="syncConfigQuickSettingsFromYaml" type="textarea" :rows="24" :disabled="!selectedConfigNode || configLoading" placeholder="选择节点后自动加载其专属 Mihomo YAML..." />
             </div>
           </details>
           <div class="node-config-actions" role="group" aria-label="节点配置保存与策略复核操作" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:16px;">
