@@ -13,7 +13,7 @@ helper = Path('scripts/lib/agent-image-export.sh').read_text(encoding='utf-8')
 assert 'INSTALL_DEPLOY_RUNBOOK_CN.md' in entry
 assert 'Tony855/S5M-Master' in entry and 's5m-agent-image.yml' in entry
 assert 'Tony855/S5M-Master' in runbook and 'scripts/deploy-agent.sh' in runbook
-assert '默认跟随 S5M-Master/main' in runbook
+assert '两个部署入口默认跟随 `S5M-Master/main`' in runbook
 assert 'S5M-Master' in reference
 assert 'S5M_SCRIPT_REF:-main' in one_shot + manager
 assert 'api.github.com/repos/Tony855/S5M-Master/commits/main' in one_shot + manager
