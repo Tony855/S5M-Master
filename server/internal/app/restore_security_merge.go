@@ -99,7 +99,7 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 	// proxy that merely reused the same numeric ID or display name.
 	bindingRows, err := sourceTx.QueryContext(ctx, `
 		SELECT b.agent_id::text, a.machine_code, b.proxy_id, b.state, b.created_at, b.revoked_at,
-		       p.name, p.type, p.server, p.port, p.source_cidr, p.config_json::text
+		       p.name, p.mode, p.type, p.server, p.port, p.source_cidr, p.config_json::text, p.enabled
 		  FROM proxy_agent_bindings b
 		  JOIN agent_identities a ON a.agent_id=b.agent_id
 		  JOIN proxies p ON p.id=b.proxy_id
@@ -110,21 +110,22 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 	}
 	missingGrantReview := make(map[string][]int64)
 	for bindingRows.Next() {
-		var agentID, machineCode, state, name, proxyType, server, sourceCIDR, configJSON string
+		var agentID, machineCode, state, name, proxyMode, proxyType, server, sourceCIDR, configJSON string
 		var sourceProxyID int64
 		var createdAt time.Time
 		var revokedAt sql.NullTime
 		var port int
-		if err := bindingRows.Scan(&agentID, &machineCode, &sourceProxyID, &state, &createdAt, &revokedAt, &name, &proxyType, &server, &port, &sourceCIDR, &configJSON); err != nil {
+		var enabled bool
+		if err := bindingRows.Scan(&agentID, &machineCode, &sourceProxyID, &state, &createdAt, &revokedAt, &name, &proxyMode, &proxyType, &server, &port, &sourceCIDR, &configJSON, &enabled); err != nil {
 			bindingRows.Close()
 			return fmt.Errorf("读取线上 Agent 代理授权记录失败: %w", err)
 		}
 		var candidateProxyID int64
 		matchErr := targetTx.QueryRowContext(ctx, `
 			SELECT id FROM proxies
-			 WHERE name=$1 AND type=$2 AND server=$3 AND port=$4
-			   AND source_cidr=$5 AND config_json=$6::jsonb
-		`, name, proxyType, server, port, sourceCIDR, configJSON).Scan(&candidateProxyID)
+			 WHERE name=$1 AND mode=$2 AND type=$3 AND server=$4 AND port=$5
+			   AND source_cidr=$6 AND config_json=$7::jsonb AND enabled=$8
+		`, name, proxyMode, proxyType, server, port, sourceCIDR, configJSON, enabled).Scan(&candidateProxyID)
 		if matchErr == sql.ErrNoRows {
 			if state == "active" {
 				missingGrantReview[machineCode] = append(missingGrantReview[machineCode], sourceProxyID)
