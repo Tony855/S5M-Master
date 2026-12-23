@@ -3269,7 +3269,7 @@ func serveAgentRegistrationPage(w http.ResponseWriter, r *http.Request) {
 func main() {
 	if handled, err := runPreServiceStartupCommand(os.Args[1:]); handled {
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Agent pre-service startup command failed: %v\\n", err)
+			fmt.Fprintf(os.Stderr, "Agent pre-service startup command failed: %v\n", err)
 			os.Exit(1)
 		}
 		return
