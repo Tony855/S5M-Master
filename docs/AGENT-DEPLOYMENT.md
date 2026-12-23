@@ -25,9 +25,8 @@
 
 独立脚本默认跟随 `S5M-Master/main`：每次启动先通过 GitHub API 解析 `main` 当前完整 commit SHA，再从该 SHA 获取所有辅助文件，确保单次运行内版本一致。可通过 `S5M_SCRIPT_REF` 显式覆盖为完整 commit SHA 或正式 `vX.Y.Z` tag。所有下载的 Shell/Python/systemd 辅助资产均从同一完整 commit SHA 获取。每个文件先通过 GitHub Contents API 读取该提交对应的 Git Blob SHA，再对下载内容计算 Git Blob SHA-1 并比对；随后执行适用的语法和入口检查。API 异常、文件缺失、下载中断或哈希不匹配均 fail-closed，立即停止，不加载辅助文件、不继续部署。
 
+## Agent Web 公网监听
 
-## Docker Compose 安全边界
+Agent Web 注册/API 服务在容器内明确监听 `0.0.0.0:80`。Linux 一键部署、交互式管理器和 Compose 默认将容器 80/tcp 发布到宿主机 `0.0.0.0:80`；交互式管理器会把已有配置中的旧默认映射 `127.0.0.1:80:80/tcp` 迁移为 `0.0.0.0:80:80/tcp`，同时保留 Mihomo `7890` 的 loopback 映射。
 
-`agent/docker-compose.yml` 是独立的容器启动方式，不会自动安装或启用 Linux Docker Host isolation controller，也不会生成 `linux-docker-host` evidence。其默认注册端口仅绑定 `127.0.0.1`。除非管理员已独立配置并验证 Host 防火墙的 IPv4/IPv6 INPUT、Docker DNAT/FORWARD 和 userland-proxy 路径，否则不得将 `WEB_BIND_IP` 改为公网或 LAN 地址。
-
-需要由 S5M 自动管理 Host publication guard、Docker events reconcile、启动前保护和独立 Host evidence 时，应使用 `scripts/deploy-agent.sh` 或 `scripts/deploy-s5m-agent.sh`。Compose 部署不得被报告为已通过 Linux Host isolation 验收。RouterOS 镜像继续使用独立路径，不适用 Linux Host controller。
+这会使注册页面/API 在所有 IPv4 宿主机接口上可达。公网部署必须同时配置访问控制：一键部署/交互式管理器继续执行 Linux Docker Host isolation controller 的 pre-start guard、nftables trusted-source 策略和动态 reconcile；Compose 不管理该 Host controller，必须由管理员自行配置防火墙。不要为了让端口可访问而关闭 Host guard 或将可信来源策略放宽为全网。RouterOS 镜像继续使用独立路径。
