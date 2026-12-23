@@ -260,6 +260,43 @@ func TestProxyHandlersRejectInvalidMachineAssociation(t *testing.T) {
 	}
 }
 
+func TestProxyHandlersDoNotSetReviewGateForUnregisteredGrantTargets(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-invalid-grant-gate.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	if err := store.UpdateSettings(map[string]string{"agent_machine_gate-test": "dedicated-token"}); err != nil {
+		t.Fatalf("seed unrelated Agent credential: %v", err)
+	}
+	app := &App{store: store}
+	assertGateClear := func(stage string) {
+		t.Helper()
+		if reason, err := store.AgentPolicyReview("gate-test"); err != nil || reason != "" {
+			t.Fatalf("%s: rejected grant request stranded Agent behind review gate: reason=%q err=%v", stage, reason, err)
+		}
+	}
+
+	invalidGrantBody := `{"name":"invalid-grant-proxy","type":"socks5","server":"192.0.2.44","port":1080,"enabled":true,"agent_machine_codes":["not-registered-agent"]}`
+	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/proxies", strings.NewReader(invalidGrantBody))
+	createRec := httptest.NewRecorder()
+	app.handleCreateProxy(createRec, createReq)
+	if createRec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid grant create status=%d body=%s", createRec.Code, createRec.Body.String())
+	}
+	assertGateClear("invalid create grant")
+
+	existing := &Proxy{Name:"existing-proxy",Type:"socks5",Server:"192.0.2.45",Port:1080,Enabled:true}
+	if err := store.CreateProxy(existing); err != nil { t.Fatalf("seed existing proxy: %v", err) }
+	updateBody := `{"name":"existing-proxy","type":"socks5","server":"192.0.2.45","port":1080,"enabled":true,"agent_machine_codes":["not-registered-agent"]}`
+	updateReq := httptest.NewRequest(http.MethodPut, "/api/v1/proxies/"+strconv.FormatInt(existing.ID,10), strings.NewReader(updateBody))
+	updateReq.SetPathValue("id", strconv.FormatInt(existing.ID,10))
+	updateRec := httptest.NewRecorder()
+	app.handleUpdateProxy(updateRec, updateReq)
+	if updateRec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid grant update status=%d body=%s", updateRec.Code, updateRec.Body.String())
+	}
+	assertGateClear("invalid update grant")
+}
+
 func TestProxyHandlersPersistExplicitNMAgentBindings(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-nm-handler.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
