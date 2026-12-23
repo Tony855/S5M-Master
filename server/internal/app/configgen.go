@@ -147,9 +147,8 @@ func (a *App) getOrCreateMihomoSecret(key string) (string, error) {
 
 
 // markAuthorizedNodeConfigsPending persists the Apply gate before a shared
-// policy input is changed. Callers may recompute the gate only after a mutation
-// transaction has definitively rolled back; uncertain or partially applied
-// changes must remain fail-closed until policy review succeeds.
+// policy input is changed. If the subsequent mutation fails, the gate remains
+// closed until an administrator retries policy review.
 func (a *App) markAuthorizedNodeConfigsPending() error {
 	settings, err := a.store.GetSettings()
 	if err != nil {
