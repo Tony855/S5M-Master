@@ -20,12 +20,12 @@ assert 'https://github.com/Tony855/S5M-Master' in one_shot and 'https://github.c
 assert 'S5M_SCRIPT_REF:-main' in one_shot + manager
 assert 'api.github.com/repos/Tony855/S5M-Master/commits/main' in one_shot + manager
 assert '已解析 main 最新源码提交' in one_shot + manager
-assert 'verify_git_blob' in one_shot + manager
+assert 'verify_git_blob' not in one_shot + manager
 assert 'mv -f -- "${runtime_tmp}" "${HOST_ISOLATION_RUNTIME}"' in one_shot + manager
 assert 'mv -f -- "${HELPER_TMP}" "${HELPER_FILE}"' in manager
 assert 'command -v python3' in one_shot + manager
 assert '必须是普通文件且不能经过符号链接' in one_shot
-assert 'refs/heads/main' in one_shot + manager
+assert 'commits/main' in one_shot + manager
 assert 's5m-agent-ingress' not in one_shot + manager
 assert '_INGRESS' not in manager
 assert 'DNS ingress' not in manager and 'ingress provisioning' not in manager
