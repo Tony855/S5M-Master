@@ -67,13 +67,13 @@ if [[ ! -f "${HOST_ISOLATION_RUNTIME}" ]]; then
   runtime_tmp="$(mktemp "${HELPER_DIR}/.host-runtime.XXXXXX")" || exit 1
   runtime_url="https://raw.githubusercontent.com/Tony855/S5M-Master/${SCRIPT_REF}/scripts/lib/s5m-agent-host-isolation-runtime.sh"
   if ! curl --fail --location --silent --show-error "${runtime_url}" -o "${runtime_tmp}" ||
-     ! verify_git_blob "${runtime_tmp}" "c895619e0fb8e5b12e3d2d25575ac3935812d1c1" ||
+     ! verify_git_blob "${runtime_tmp}" "d2b9c0a592bdbc2d7633f056f18e815351e623b7" ||
      ! bash -n "${runtime_tmp}" || ! grep -Fq 's5m_host_isolation_prepare()' "${runtime_tmp}"; then
     rm -f -- "${runtime_tmp}"; printf '[S5M-Agent][ERROR] Host 隔离辅助库来源或完整性验证失败\\n' >&2; exit 1
   fi
   chmod 0644 "${runtime_tmp}" && mv -f -- "${runtime_tmp}" "${HOST_ISOLATION_RUNTIME}" || exit 1
 fi
-verify_git_blob "${HOST_ISOLATION_RUNTIME}" "c895619e0fb8e5b12e3d2d25575ac3935812d1c1" || { echo "[S5M-Agent][ERROR] Host 隔离辅助库与指定 ref 不匹配。" >&2; exit 1; }
+verify_git_blob "${HOST_ISOLATION_RUNTIME}" "d2b9c0a592bdbc2d7633f056f18e815351e623b7" || { echo "[S5M-Agent][ERROR] Host 隔离辅助库与指定 ref 不匹配。" >&2; exit 1; }
 source "${HOST_ISOLATION_RUNTIME}"
 
 # Test-only exit used by the isolated helper-bootstrap regression test.
