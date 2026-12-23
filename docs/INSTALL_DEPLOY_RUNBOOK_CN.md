@@ -133,7 +133,7 @@ Agent 是独立执行平面。Agent runtime、部署脚本、镜像身份校验�
 一键部署（生产环境将 `verified-ref` 替换为已验证的完整 commit SHA 或 tag）：
 
 ```bash
-sudo curl -fsSL https://raw.githubusercontent.com/Tony855/S5M-Master/verified-ref/scripts/deploy-agent.sh -o /usr/local/sbin/s5m-agent-deploy
+sudo curl -fsSL https://raw.githubusercontent.com/Tony855/S5M-Master/main/scripts/deploy-agent.sh -o /usr/local/sbin/s5m-agent-deploy
 sudo chmod 0755 /usr/local/sbin/s5m-agent-deploy
 sudo /usr/local/sbin/s5m-agent-deploy
 ```
@@ -141,7 +141,7 @@ sudo /usr/local/sbin/s5m-agent-deploy
 交互式管理：
 
 ```bash
-sudo curl -fsSL https://raw.githubusercontent.com/Tony855/S5M-Master/verified-ref/scripts/deploy-s5m-agent.sh -o /usr/local/sbin/s5m-agent-manager
+sudo curl -fsSL https://raw.githubusercontent.com/Tony855/S5M-Master/main/scripts/deploy-s5m-agent.sh -o /usr/local/sbin/s5m-agent-manager
 sudo chmod 0755 /usr/local/sbin/s5m-agent-manager
 sudo /usr/local/sbin/s5m-agent-manager
 ```
