@@ -23,7 +23,7 @@
 - 部署前验证镜像 OCI source/revision，并在替换现有容器前解析不可变镜像 ID。
 - Agent 保留 Mihomo、TUN、GeoIP MMDB 和现有健康检查；不包含 SmartDNS runtime 或 SmartDNS 镜像分支。
 
-独立脚本默认跟随 `S5M-Master/main`：每次启动先通过 GitHub API 解析 `main` 当前完整 commit SHA，再从该 SHA 获取所有辅助文件，确保单次运行内版本一致。可通过 `S5M_SCRIPT_REF` 显式覆盖为完整 commit SHA 或正式 `vX.Y.Z` tag。下载的 Shell/Python 辅助文件必须通过语法检查及必要入口检查；下载失败或检查失败立即停止，不继续部署。
+独立脚本默认跟随 `S5M-Master/main`：每次启动先通过 GitHub API 解析 `main` 当前完整 commit SHA，再从该 SHA 获取所有辅助文件，确保单次运行内版本一致。可通过 `S5M_SCRIPT_REF` 显式覆盖为完整 commit SHA 或正式 `vX.Y.Z` tag。所有下载的 Shell/Python/systemd 辅助资产均从同一完整 commit SHA 获取。每个文件先通过 GitHub Contents API 读取该提交对应的 Git Blob SHA，再对下载内容计算 Git Blob SHA-1 并比对；随后执行适用的语法和入口检查。API 异常、文件缺失、下载中断或哈希不匹配均 fail-closed，立即停止，不加载辅助文件、不继续部署。
 
 
 ## Docker Compose 安全边界
