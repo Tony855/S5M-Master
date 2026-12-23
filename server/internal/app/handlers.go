@@ -480,11 +480,11 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, msg)
 		return
 	}
-	if _, err := a.store.GetProxy(id); err != nil {
+	if err := a.validateExistingProxyIDs([]int64{id}); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			writeErr(w, http.StatusNotFound, "代理不存在")
+			writeErr(w, http.StatusNotFound, err.Error())
 		} else {
-			writeErr(w, http.StatusInternalServerError, "读取待更新代理失败: "+err.Error())
+			writeErr(w, http.StatusInternalServerError, err.Error())
 		}
 		return
 	}
@@ -507,12 +507,14 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, p)
 }
 
-func (a *App) validateProxyDeleteTargets(ids []int64) error {
+func (a *App) validateExistingProxyIDs(ids []int64) error {
 	if len(ids) == 0 || len(ids) > 500 {
 		return fmt.Errorf("请选择 1-500 个代理")
 	}
 	seen := make(map[int64]struct{}, len(ids))
-	for _, id := range ids {
+	placeholders := make([]string, len(ids))
+	args := make([]any, len(ids))
+	for i, id := range ids {
 		if id <= 0 {
 			return fmt.Errorf("代理 ID 无效")
 		}
@@ -520,11 +522,29 @@ func (a *App) validateProxyDeleteTargets(ids []int64) error {
 			return fmt.Errorf("代理 ID %d 重复", id)
 		}
 		seen[id] = struct{}{}
-		if _, err := a.store.GetProxy(id); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("代理 ID %d 不存在: %w", id, sql.ErrNoRows)
-			}
-			return fmt.Errorf("读取代理 ID %d 失败: %w", id, err)
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	query := "SELECT id FROM proxies WHERE id IN (" + strings.Join(placeholders, ",") + ")"
+	rows, err := a.store.db.Query(a.store.db.Rebind(query), args...)
+	if err != nil {
+		return fmt.Errorf("批量校验代理 ID 失败: %w", err)
+	}
+	defer rows.Close()
+	found := make(map[int64]struct{}, len(ids))
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return fmt.Errorf("读取代理 ID 校验结果失败: %w", err)
+		}
+		found[id] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("遍历代理 ID 校验结果失败: %w", err)
+	}
+	for _, id := range ids {
+		if _, ok := found[id]; !ok {
+			return fmt.Errorf("代理 ID %d 不存在: %w", id, sql.ErrNoRows)
 		}
 	}
 	return nil
@@ -540,7 +560,7 @@ func (a *App) handleDeleteProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "代理 ID 无效")
 		return
 	}
-	if err := a.validateProxyDeleteTargets([]int64{id}); err != nil {
+	if err := a.validateExistingProxyIDs([]int64{id}); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, err.Error())
 		} else {
@@ -572,7 +592,7 @@ func (a *App) handleBulkDeleteProxies(w http.ResponseWriter, r *http.Request) {
 	defer a.policyMutationMu.Unlock()
 	var in struct { IDs []int64 `json:"ids"` }
 	if err := decode(r, &in); err != nil { writeErr(w, http.StatusBadRequest, "参数错误"); return }
-	if err := a.validateProxyDeleteTargets(in.IDs); err != nil {
+	if err := a.validateExistingProxyIDs(in.IDs); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, err.Error())
 		} else {
@@ -611,7 +631,7 @@ func (a *App) handleBulkBindProxies(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "Agent 授权列表无效: "+err.Error())
 		return
 	}
-	if err := a.validateProxyDeleteTargets(in.IDs); err != nil {
+	if err := a.validateExistingProxyIDs(in.IDs); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, err.Error())
 		} else {
