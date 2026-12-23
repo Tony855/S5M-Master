@@ -58,10 +58,11 @@ assert "expected_git_blob()" not in runtime
 # Derive the version in do_pull's own scope and persist only after tag creation.
 assert 'LATEST_RELEASE_VERSION' not in source, "stale global latest-version state remains"
 do_pull_block = source[source.index("do_pull() {"):source.index("do_pull_custom_version()")]
-assert 'version="$(s5m_image_version "$latest")"' in do_pull_block, (
+assert 'resolved_version="$(s5m_image_version "$latest")" || return 1' in do_pull_block, (
     "do_pull must resolve the OCI version in its own function scope"
 )
-assert 'docker tag "$latest" "${repository}:$version"' in source
+assert 'docker tag "$latest" "${repository}:$resolved_version"' in do_pull_block
+assert 'IMAGE="${repository}:$resolved_version"' in do_pull_block
 assert 'save_config || return 1' in source[source.index("do_pull() {"):source.index("do_pull_custom_version()")]
 
 # The published image currently emits a literal backslash-n suffix for the
@@ -80,4 +81,15 @@ assert normalized.stdout.strip() == (
     "Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready"
 ), repr(normalized.stdout)
 
-print("Interactive Agent helper bootstrap, registration-pending normalization, and latest-release version scope tests passed.")
+# Matching must tolerate Docker's escaped newline plus surrounding health-log entries.
+for health_log in (
+    "Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\\\\n",
+    "older probe\\nRegistration pending: Agent is not bound; registration page remains available but DNS is NOT ready\\\\n",
+):
+    result = subprocess.run(
+        ["bash", "-c", '[[ "$1" == *"Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready"* ]]', "test", health_log],
+        check=False,
+    )
+    assert result.returncode == 0, repr(health_log)
+
+print("Interactive Agent helper bootstrap, registration-pending matching, and latest-release version scope tests passed.")

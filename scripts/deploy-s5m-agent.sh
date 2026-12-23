@@ -371,9 +371,9 @@ container_status() {
       health_log=$(docker inspect "${CONTAINER_NAME}" --format '{{range .State.Health.Log}}{{.Output}}{{end}}' 2>/dev/null || true)
       health_last_line="$(s5m_registration_health_last_line "${health_log}")"
       case "${health_last_line}" in
-        'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'|\
-        'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\n'|\
-        'Registration pending: Agent is not bound; DNS is NOT ready')
+        *'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'*|\
+        *'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'*|\
+        *'Registration pending: Agent is not bound; DNS is NOT ready'*)
           echo "${st} (registration pending; DNS not ready)"
           return 0
           ;;
@@ -530,9 +530,9 @@ verify_container() {
         health_log="$(docker inspect "${CONTAINER_NAME}" --format '{{range .State.Health.Log}}{{.Output}}{{end}}' 2>/dev/null || true)"
         health_last_line="$(s5m_registration_health_last_line "${health_log}")"
         case "${health_last_line}" in
-          'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'|\
-          'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready\n'|\
-          'Registration pending: Agent is not bound; DNS is NOT ready')
+          *'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'*|\
+          *'Registration pending: Agent is not bound; registration page remains available but DNS is NOT ready'*|\
+          *'Registration pending: Agent is not bound; DNS is NOT ready'*)
             DEPLOYMENT_REGISTRATION_PENDING=1
             warn "Agent 已进入注册等待模式：注册页面可用，DNS 尚未就绪；保留容器，不触发回滚"
             break
@@ -599,15 +599,15 @@ pull_latest_release_image() {
   s5m_validate_image_identity "$latest" || { err "Agent 镜像身份校验失败"; return 1; }
 }
 do_pull() {
-  local repository latest version
+  local repository latest resolved_version
   repository="${IMAGE%:*}"
   latest="${repository}:latest"
   pull_latest_release_image || { err "最新 Agent 镜像拉取/验证失败；当前配置保持不变"; return 1; }
-  version="$(s5m_image_version "$latest")" || return 1
-  docker tag "$latest" "${repository}:$version" || { err "无法将 latest 固定为正式版本标签；当前配置保持不变"; return 1; }
-  IMAGE="${repository}:$version"
+  resolved_version="$(s5m_image_version "$latest")" || return 1
+  docker tag "$latest" "${repository}:$resolved_version" || { err "无法将 latest 固定为正式版本标签；当前配置保持不变"; return 1; }
+  IMAGE="${repository}:$resolved_version"
   save_config || return 1
-  log "Agent 镜像已更新到 v$version：$IMAGE"
+  log "Agent 镜像已更新到 v${resolved_version}：${IMAGE}"
   warn "仅拉取镜像不会重启容器；如需应用更新，请执行安装 / 更新"
 }
 
