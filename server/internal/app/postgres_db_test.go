@@ -98,7 +98,7 @@ func TestPostgresMigrationsSerializeConcurrentStartup(t *testing.T) {
 
 	var applied int
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil { t.Fatal(err) }
-	if applied != 13 { t.Fatalf("applied migration count = %d, want exactly 13", applied) }
+	if applied != 14 { t.Fatalf("applied migration count = %d, want exactly 14", applied) }
 
 	var schemaObjects int
 	if err := db.QueryRowContext(ctx, `
