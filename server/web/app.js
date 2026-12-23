@@ -178,6 +178,8 @@ createApp({
     const savingProxy = ref(false);
     const machineProxyModes = reactive({});
     const savingMachineProxyMode = reactive({});
+    const machineProxyModeLoadErrors = reactive({});
+    const machineProxyModeLoading = reactive({});
 
     const showImport = ref(false);
     const importTab = ref('text');
@@ -1412,14 +1414,31 @@ createApp({
     };
 
     const loadMachineProxyModes = async (items) => {
+      const codes = Array.from(new Set((Array.isArray(items) ? items : [])
+        .map(item => String(item && item.code || '').trim()).filter(Boolean)));
+      if (!codes.length) return;
+      codes.forEach(code => {
+        machineProxyModeLoading[code] = true;
+        delete machineProxyModeLoadErrors[code];
+      });
       try {
         const res = await api('/api/v1/nodes/proxy-modes');
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || '读取机器代理模式失败');
-        (Array.isArray(items) ? items : []).forEach(item => {
-          if (item && item.code) machineProxyModes[item.code] = data[item.code] || 'rule';
+        if (!res.ok) throw new Error(data.error || data.message || 'HTTP ' + res.status);
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+          throw new Error('服务器返回的代理模式数据格式无效');
+        }
+        codes.forEach(code => {
+          machineProxyModes[code] = data[code] || 'rule';
+          delete machineProxyModeLoadErrors[code];
         });
-      } catch (e) { console.warn('批量读取机器代理模式失败', e); }
+      } catch (e) {
+        const message = e.message || '读取机器代理模式失败';
+        codes.forEach(code => { machineProxyModeLoadErrors[code] = message; });
+        console.warn('批量读取机器代理模式失败', e);
+      } finally {
+        codes.forEach(code => { machineProxyModeLoading[code] = false; });
+      }
     };
 
     const saveMachineProxyMode = async (code) => {
@@ -1928,6 +1947,7 @@ createApp({
       getUnboundCount, getMachineProxyCount, machineCodeOptionLabel, machineCodeStatus, nodeConfigState, openProxiesForMachine, openNodeConfigForMachine,
       newMachineCode, generatedToken, generating, agentEntries, agentLoading, agentRefreshing, agentSearch, agentStatusFilter, filteredAgentEntries,
       retryingNodeConfigSync, retryNodeConfigSync,
+      machineProxyModes, machineProxyModeLoadErrors, machineProxyModeLoading, loadMachineProxyModes,
       configYaml, configLoading, configLoadError, configTunEnabled, configDnsEnabled, configDnsNameservers, syncConfigQuickSettingsFromYaml, applyConfigQuickSettings,
       selectedConfigNode, savingConfig, savedConfigYaml, applyingConfig, applyNodeConfig, publishing,
       kernelUpdateDialog, kernelUpdateMachineCode, kernelUpdateVersion, kernelUpdateSHA256, queueingKernelUpdate, kernelUpdateInfo, kernelUpdateInfoLoading,

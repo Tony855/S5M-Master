@@ -412,8 +412,10 @@
                   <el-option label="回国模式（大陆流量走代理回国，境外流量直连）" value="return"></el-option>
                   <el-option label="游戏模式（游戏域名走代理）" value="game"></el-option>
                 </el-select>
-                <el-button size="small" type="primary" :loading="savingMachineProxyMode[item.code]" @click="saveMachineProxyMode(item.code)">保存模式</el-button>
+                <el-button size="small" type="primary" :loading="savingMachineProxyMode[item.code]" @click="saveMachineProxyMode(item.code)" :disabled="Boolean(machineProxyModeLoadErrors[item.code])">保存模式</el-button>
                 <span class="section-hint">仅影响此机器；代理节点的增删、禁用或重新绑定不会改变此设置</span>
+                <span v-if="machineProxyModeLoadErrors[item.code]" class="instance-summary-error" role="alert">读取代理模式失败：{{ machineProxyModeLoadErrors[item.code] }}</span>
+                <el-button v-if="machineProxyModeLoadErrors[item.code]" size="small" text type="primary" :loading="machineProxyModeLoading[item.code]" @click="loadMachineProxyModes([{ code: item.code }])">重试读取模式</el-button>
               </div>
               
             </article>
