@@ -772,19 +772,25 @@ def persist_published_bindings(mappings: list[dict[str, Any]]) -> None:
     parent = target.parent
     parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     parent_info = parent.lstat()
-    if stat.S_ISLNK(parent_info.st_mode) or not stat.S_ISDIR(parent_info.st_mode) or parent_info.st_uid != 0:
-        raise PolicyError("S5M publication state directory must be root-owned and non-symlink")
+    if (stat.S_ISLNK(parent_info.st_mode) or not stat.S_ISDIR(parent_info.st_mode) or
+            parent_info.st_uid != 0 or stat.S_IMODE(parent_info.st_mode) & 0o022):
+        raise PolicyError("S5M publication state directory must be root-owned, private and non-symlink")
+    try:
+        existing_info = target.lstat()
+    except FileNotFoundError:
+        existing_info = None
+    if existing_info is not None and (
+        stat.S_ISLNK(existing_info.st_mode) or not stat.S_ISREG(existing_info.st_mode) or
+        existing_info.st_uid != 0 or stat.S_IMODE(existing_info.st_mode) & 0o022
+    ):
+        raise PolicyError("refusing to replace unsafe S5M publication state file")
     bindings = sorted({
         (item["host_ip"], item["host_port"], item["protocol"])
         for item in mappings
     })
     if not bindings:
-        try:
-            info = target.lstat()
-        except FileNotFoundError:
+        if existing_info is None:
             return
-        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_uid != 0:
-            raise PolicyError("refusing to remove unsafe S5M publication state file")
         target.unlink()
         return
     payload = {"version": 1, "bindings": [
