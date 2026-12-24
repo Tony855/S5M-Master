@@ -380,6 +380,9 @@ jobs:
       - name: Test Linux Docker Host installer
         run: python3 -m unittest discover -s scripts/tests -p 'test_s5m_agent_host_isolation_installer.py'
 
+      - name: Test Linux Docker Host policy executor
+        run: python3 -m unittest discover -s scripts/tests -p 'test_s5m_agent_host_isolation_executor.py'
+
       - name: Verify Linux Docker Agent Host isolation deployment integration
         run: python3 scripts/tests/test_s5m_agent_host_isolation_deploy_contract.py
       - name: Test interactive Agent helper bootstrap without traceback
