@@ -15,8 +15,9 @@ const MaxEntriesPerFamily = 256
 const MaxEntryBytes = 128
 
 // Policy mirrors the on-host controller's version-1 trusted_sources document.
-// The management envelope (enabled/generation/status) is deliberately separate:
-// an empty trusted_sources list means deny-all, never "disabled".
+// The management envelope (enabled/generation/status) is deliberately separate.
+// Enabled policies must contain at least one trusted CIDR; disabled state is
+// represented by the management envelope, not by an enabled empty allowlist.
 type Policy struct {
 	Version        int            `json:"version"`
 	TrustedSources TrustedSources `json:"trusted_sources"`
@@ -108,6 +109,9 @@ func ValidateManagementState(state ManagementState) (ManagementState, error) {
 	if state.Generation == 0 { return ManagementState{}, fmt.Errorf("generation must be positive") }
 	policy, err := NormalizePolicy(state.Policy)
 	if err != nil { return ManagementState{}, err }
+	if state.Enabled && len(policy.TrustedSources.IPv4) == 0 && len(policy.TrustedSources.IPv6) == 0 {
+		return ManagementState{}, fmt.Errorf("启用 Host Isolation 至少需要一个 IPv4 或 IPv6 白名单条目")
+	}
 	digest, err := Digest(policy)
 	if err != nil { return ManagementState{}, err }
 	if state.SHA256 != "" && !strings.EqualFold(state.SHA256, digest) { return ManagementState{}, fmt.Errorf("policy digest mismatch") }
