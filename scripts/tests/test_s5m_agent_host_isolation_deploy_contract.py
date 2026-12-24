@@ -14,39 +14,33 @@ def before(source,first,second,label):
  assert second in source,f"{label}: missing {second}"
  assert source.index(first)<source.index(second),f"{label}: wrong order"
 
-# Both install paths bootstrap only the fixed executor before replacing a
-# container. Neither path applies a firewall policy or a Docker publication guard.
+# Both install paths prepare the fixed executor before replacing a container.
+# Ordinary fresh installs must not apply firewall rules; only a previously
+# enabled administrator policy may use the guarded replacement path.
 for source,label,stop_call in (
  (agent,"deploy-agent",'stop_existing_container_checked "$CONTAINER_NAME"'),
  (interactive,"deploy-s5m-agent",'stop_container_checked "${CONTAINER_NAME}"'),
 ):
  before(source,"s5m_host_isolation_prepare ",stop_call,label)
- assert "s5m_host_isolation_reconcile " not in source,f"{label}: deploy must not apply firewall rules"
- assert "pre-start guard 安装或验证失败" not in source
- assert "Host 动态规则接管失败" not in source
+ assert "s5m_host_isolation_reconcile " in source
+ assert 'host_publish_args+=(--publish' in source
  assert "-v \"/run/s5m-agent-host-isolation/control:/run/s5m-agent-host-isolation/control:ro\"" in source
 
-# Runtime bootstrap installs and starts only the privileged command executor.
 prepare=runtime.split("s5m_host_isolation_prepare() {",1)[1].split("\ns5m_host_isolation_reconcile() {",1)[0]
 assert 'install-s5m-agent-host-isolation.py" --image "$image" --source-dir "$root" --no-systemd' in prepare
 assert 'systemctl enable --now s5m-agent-host-isolation-executor.service' in prepare
-assert 'systemctl restart s5m-agent-host-isolation-executor.service' in prepare
 assert 's5m_host_isolation_wait_for_executor_socket || return 1' in prepare
-assert 'S5M_AGENT_CONTAINER=%s' not in prepare
-assert 'S5M_AGENT_CONTAINER=$container' in prepare
-assert 'systemctl restart s5m-agent-host-isolation-events.service' in prepare
-assert 'if systemctl is-active --quiet s5m-agent-host-isolation-events.service' in prepare
+assert 'if systemctl is-enabled --quiet s5m-agent-host-isolation-reconcile.timer' in prepare
+assert 'if [[ "$isolation_enabled" != "1" ]]; then' in prepare
+assert prepare.index('if [[ "$isolation_enabled" != "1" ]]; then') < prepare.index('--apply-prestart')
+assert '--apply-prestart --bindings-file "$bindings_file"' in prepare
+assert 'S5M_HOST_ISOLATION_ACTIVE=1' in prepare
 assert "Host Isolation 默认关闭" in prepare
-assert "S5M_HOST_ISOLATION_ACTIVE=1" not in runtime
-assert "--apply-prestart" not in runtime
-assert "--apply --container" not in runtime
-assert "systemctl enable --now s5m-agent-host-isolation-events.service" not in runtime
-assert "systemctl enable --now s5m-agent-host-isolation-reconcile.timer" not in runtime
-assert "systemctl enable --now s5m-agent-host-isolation-boot-guard.service" not in runtime
-assert "return 0" in runtime.split("s5m_host_isolation_reconcile() {",1)[1]
+assert "systemctl enable --now s5m-agent-host-isolation-events.service" not in prepare
+assert "systemctl enable --now s5m-agent-host-isolation-reconcile.timer" not in prepare
 
-# Installing the controller must not activate any enforcement monitors. The
-# executor is available for the later authenticated Master opt-in command.
+# The installer makes the root executor available but never activates firewall
+# monitors. Those are started only by the explicit controller apply operation.
 assert '["systemctl", "enable", "--now", "s5m-agent-host-isolation-executor.service"]' in installer
 for unit in ("s5m-agent-host-isolation-events.service",
              "s5m-agent-host-isolation-reconcile.timer",
@@ -56,9 +50,7 @@ assert "enable_host_isolation_units()" in controller
 assert '["systemctl", "enable", "--now", unit]' in controller
 assert 'if request["enabled"] is False:' in executor
 
-# The Agent receives only the dedicated executor socket, never the Docker socket.
-assert "-v \"/run/s5m-agent-host-isolation/control:/run/s5m-agent-host-isolation/control:ro\"" in agent
-assert "-v \"/run/s5m-agent-host-isolation/control:/run/s5m-agent-host-isolation/control:ro\"" in interactive
+# Agent gets only the fixed executor socket, never the Docker socket.
 executor_unit=(ROOT/"systemd/s5m-agent-host-isolation-executor.service").read_text(encoding="utf-8")
 assert "NoNewPrivileges=true" in executor_unit
 assert "ProtectSystem=strict" in executor_unit
@@ -74,4 +66,4 @@ assert 'if [[ "${wipe_data}" == "true" ]]; then' in recreate
 assert recreate.index('if [[ "${wipe_data}" == "true" ]]; then') < recreate.index("local -a successful_wipe_backups=")
 assert "永久保留" not in recreate
 
-print("Host Isolation remains disabled on install/update; explicit Master opt-in executor path verified.")
+print("Host Isolation default-off and opt-in upgrade protection contract passed.")
