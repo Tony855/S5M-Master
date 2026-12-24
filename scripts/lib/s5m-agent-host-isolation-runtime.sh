@@ -58,17 +58,8 @@ s5m_host_isolation_wait_for_executor_socket() {
   return 1
 }
 s5m_host_isolation_prepare() {
-  local image="$1" container="$2" bindings_file="$3"; shift 3
-  local root="${S5M_HOST_ISOLATION_ROOT:-}" env_tmp unit
-  # Keep parsing the caller's Docker publication arguments for contract safety,
-  # but never install a pre-start firewall guard during ordinary deployment.
-  while (($#)); do
-    [[ "$1" == "--publish" && $# -ge 2 ]] || {
-      echo "[S5M-Agent][ERROR] 无效的 Docker 端口映射参数" >&2
-      return 1
-    }
-    shift 2
-  done
+  local image="$1" container="$2"
+  local root="${S5M_HOST_ISOLATION_ROOT:-}" env_tmp
   case "$image" in
     ghcr.io/tony855/s5m-agent-routeros:*)
       echo "[S5M-Agent] RouterOS 镜像：跳过 Linux Host isolation executor"
