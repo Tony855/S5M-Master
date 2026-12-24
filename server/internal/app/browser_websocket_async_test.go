@@ -74,13 +74,17 @@ func TestBrowserRPCDispatchKeepsWebSocketReadLoopResponsive(t *testing.T) {
 	}
 	app := &App{}
 	go app.runBrowserRPCWorker(serverClient, slots)
-	app.enqueueBrowserRPC(serverClient, "slow-rpc", func(ctx context.Context) {
+	app.enqueueBrowserRPC(serverClient, "slow-rpc", "monitor.overview.get", func(ctx context.Context) {
 		close(started)
 		<-release
 		_ = serverClient.writeJSON(map[string]any{
 			"type": "request.result", "request_id": "slow-rpc", "ok": true,
 			"data": map[string]string{"state": "ready"},
 		})
+	})
+	secondStarted := make(chan struct{})
+	app.enqueueBrowserRPC(serverClient, "next-rpc", "agents.list.get", func(ctx context.Context) {
+		close(secondStarted)
 	})
 	if elapsed := time.Since(dispatchStarted); elapsed > 100*time.Millisecond {
 		t.Fatalf("dispatch blocked for %s; want immediate return", elapsed)
@@ -89,6 +93,13 @@ func TestBrowserRPCDispatchKeepsWebSocketReadLoopResponsive(t *testing.T) {
 	case <-started:
 	case <-time.After(time.Second):
 		t.Fatal("snapshot handler did not start")
+	}
+
+	select {
+	case <-secondStarted:
+		t.Fatal("per-connection RPC worker ran a later request before the active request finished")
+	case <-time.After(50 * time.Millisecond):
+		// Later RPC remains queued while the active handler is blocked.
 	}
 
 	if err := clientConn.WriteControl(websocket.PingMessage, []byte("probe"), time.Now().Add(time.Second)); err != nil {
@@ -113,5 +124,11 @@ func TestBrowserRPCDispatchKeepsWebSocketReadLoopResponsive(t *testing.T) {
 		t.Fatalf("read snapshot result: %v", err)
 	case <-time.After(2 * time.Second):
 		t.Fatal("snapshot result was not delivered")
+	}
+	select {
+	case <-secondStarted:
+		// The next request starts after the first result has been written.
+	case <-time.After(time.Second):
+		t.Fatal("queued request did not start after the previous request completed")
 	}
 }
