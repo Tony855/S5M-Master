@@ -90,6 +90,12 @@ class HostIsolationExecutorTests(unittest.TestCase):
         with self.assertRaisesRegex(executor.ExecutorError, "different policy digest"):
             self.apply(self.request(policy=changed))
 
+    def test_enabled_policy_rejects_empty_allowlist_before_writing(self):
+        empty = {"version": 1, "trusted_sources": {"ipv4": [], "ipv6": []}}
+        with self.assertRaisesRegex(executor.ExecutorError, "requires at least one trusted CIDR"):
+            self.apply(self.request(policy=empty, enabled=True))
+        self.assertFalse(self.policy_path.exists())
+
     def test_digest_mismatch_is_rejected_before_writing(self):
         with self.assertRaisesRegex(executor.ExecutorError, "SHA-256 mismatch"):
             self.apply(self.request(digest="0" * 64))
