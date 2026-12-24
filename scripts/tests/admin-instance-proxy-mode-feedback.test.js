@@ -32,4 +32,11 @@ assert.match(app, /generation !== kernelUpdateLoadGeneration \|\| kernelUpdateMa
 assert.match(app, /if \(generation !== kernelUpdateLoadGeneration \|\| kernelUpdateMachineCode\.value !== machineCode\) return;/,
   'the update confirmation must remain bound to the Agent whose info was loaded');
 
+assert.match(loader[0], /machineProxyModeLoadGeneration\\[code\\] = generations\\[code\\]/,
+  'each reload must advance a per-machine request generation');
+assert.match(loader[0], /if \\(!isCurrent\\(code\\)\\) return/,
+  'stale proxy-mode responses must not overwrite newer results');
+assert.match(loader[0], /if \\(isCurrent\\(code\\)\\) machineProxyModeLoading\\[code\\] = false/,
+  'stale requests must not release a newer request loading lock');
+
 console.log('PASS admin instance proxy-mode feedback regression tests');
