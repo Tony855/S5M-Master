@@ -2006,3 +2006,26 @@ func TestProxyDeletePreflightDoesNotStrandAgentReviewGate(t *testing.T) {
 		t.Fatalf("bulk preflight partially deleted valid proxy %d: %v", proxy.ID, err)
 	}
 }
+
+func TestDedicatedAgentConfigCodesOnlyIncludesVisibleAgents(t *testing.T) {
+	settings := map[string]string{
+		"agent_token": "global-token",
+		"agent_machine_registered": "registered-token",
+		"agent_machine_pending": "pending-token",
+		"agent_machine_empty": "  ",
+		"agent_machine_global": "global-token",
+	}
+	codes := map[string]bool{
+		"registered": true,
+		"pending": true,
+		"empty": true,
+		"global": true,
+		"heartbeat-only": true,
+	}
+	got := dedicatedAgentConfigCodes(settings, codes)
+	sort.Strings(got)
+	want := []string{"pending", "registered"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("dedicatedAgentConfigCodes() = %#v, want %#v", got, want)
+	}
+}
