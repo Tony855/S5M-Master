@@ -766,6 +766,23 @@ def persist_host_evidence(evidence: dict[str, Any], path: str | os.PathLike[str]
         raise
     return str(target)
 
+def enable_host_isolation_units(runner=subprocess.run) -> None:
+    """Restore only S5M monitoring units when an administrator re-enables isolation."""
+    units = [
+        "s5m-agent-host-isolation-events.service",
+        "s5m-agent-host-isolation-reconcile.timer",
+    ]
+    bindings = Path("/var/lib/s5m-agent-host-isolation/published-bindings.json")
+    if bindings.exists() or bindings.is_symlink():
+        units.append("s5m-agent-host-isolation-boot-guard.service")
+    for unit in units:
+        result = runner(["systemctl", "enable", "--now", unit],
+                        text=True, capture_output=True, check=False)
+        if result.returncode != 0:
+            raise PolicyError("cannot enable S5M isolation unit " + unit +
+                              ": " + (result.stderr or "").strip())
+
+
 def disable_host_isolation(runner=subprocess.run) -> dict[str, Any]:
     """Stop only S5M Host-isolation units and remove only its marked nftables table."""
     def table_exists_and_is_owned() -> bool:
@@ -854,6 +871,7 @@ def main() -> int:
             mappings = discover_container(args.container)
             script, digest = render_nftables(policy, mappings)
             apply_nftables(script)
+            enable_host_isolation_units()
             record_reconcile(args.container)
             result = {"scope": HOST_EVIDENCE_SCOPE, "container": args.container,
                       "published_mappings": len(mappings), "rules_sha256": digest,
