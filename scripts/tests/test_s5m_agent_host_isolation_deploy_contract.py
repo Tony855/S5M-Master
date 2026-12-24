@@ -48,3 +48,14 @@ assert '"last_reconcile"' in (ROOT/"lib/linux-docker-host-isolation.py").read_te
 assert 'Host isolation policy/boot guard/last-known firewall protection 均保留' in interactive
 assert 'Host firewall protection 不会随容器卸载自动删除' in interactive
 assert 'There is no automated Host-controller uninstall operation' in (ROOT.parent/"docs/architecture/linux-docker-agent-host-isolation.md").read_text(encoding="utf-8")
+
+# The container receives only the dedicated executor socket directory, never Docker's socket.
+assert '-v "/run/s5m-agent-host-isolation/control:/run/s5m-agent-host-isolation/control:ro"' in interactive
+assert "s5m-agent-host-isolation-executor.service" in runtime
+assert "control/control.sock" in runtime
+assert "s5m-agent-host-isolation-executor.py" in runtime
+executor_unit=(ROOT/"systemd/s5m-agent-host-isolation-executor.service").read_text(encoding="utf-8")
+assert "NoNewPrivileges=true" in executor_unit
+assert "ProtectSystem=strict" in executor_unit
+assert "s5m-agent-host-isolation/control" in executor_unit
+assert "s5m-agent-host-isolation-executor.service" in (ROOT/"lib/install-s5m-agent-host-isolation.py").read_text(encoding="utf-8")
