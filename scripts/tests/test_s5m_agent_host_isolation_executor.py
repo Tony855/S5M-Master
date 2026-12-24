@@ -100,6 +100,11 @@ class HostIsolationExecutorTests(unittest.TestCase):
             self.apply(self.request(enabled=False))
         self.assertFalse(self.policy_path.exists())
 
+    def test_ipv4_mapped_ipv6_is_rejected(self):
+        invalid = {"version": 1, "trusted_sources": {"ipv4": [], "ipv6": ["::ffff:192.0.2.1/128"]}}
+        with self.assertRaisesRegex(executor.ExecutorError, "mapped IPv6"):
+            self.apply(self.request(policy=invalid))
+
     def test_default_route_is_rejected(self):
         invalid = {"version": 1, "trusted_sources": {"ipv4": ["0.0.0.0/0"], "ipv6": []}}
         with self.assertRaisesRegex(executor.ExecutorError, "default route"):
