@@ -26,7 +26,7 @@ s5m_host_isolation_bootstrap_assets() {
   [[ "$ref" == "main" || "$ref" =~ ^([0-9a-fA-F]{40}|v[0-9]+\.[0-9]+\.[0-9]+)$ ]] || { echo "[S5M-Agent][ERROR] S5M_SCRIPT_REF 格式无效" >&2; return 1; }
   command -v curl >/dev/null 2>&1 || { echo "[S5M-Agent][ERROR] 缺少 curl，无法安装 Host 隔离组件" >&2; return 1; }
   command -v python3 >/dev/null 2>&1 || { echo "[S5M-Agent][ERROR] 缺少 python3，无法安装 Host 隔离组件" >&2; return 1; }
-  local -a assets=("scripts/lib/linux-docker-host-isolation.py" "scripts/lib/s5m-agent-host-isolation-events.py" "scripts/lib/s5m-agent-host-isolation-deploy.py" "scripts/lib/install-s5m-agent-host-isolation.py" "scripts/systemd/s5m-agent-host-isolation-events.service" "scripts/systemd/s5m-agent-host-isolation-reconcile.service" "scripts/systemd/s5m-agent-host-isolation-reconcile.timer" "scripts/systemd/s5m-agent-host-isolation-boot-guard.service")
+  local -a assets=("scripts/lib/linux-docker-host-isolation.py" "scripts/lib/s5m-agent-host-isolation-events.py" "scripts/lib/s5m-agent-host-isolation-deploy.py" "scripts/lib/install-s5m-agent-host-isolation.py" "scripts/lib/s5m-agent-host-isolation-executor.py" "scripts/systemd/s5m-agent-host-isolation-executor.service" "scripts/systemd/s5m-agent-host-isolation-events.service" "scripts/systemd/s5m-agent-host-isolation-reconcile.service" "scripts/systemd/s5m-agent-host-isolation-reconcile.timer" "scripts/systemd/s5m-agent-host-isolation-boot-guard.service")
   for relative in "${assets[@]}"; do
     target="$root/${relative#scripts/}"
     install -d -m 0755 -- "$(dirname -- "$target")" || return 1
@@ -58,6 +58,10 @@ s5m_host_isolation_prepare() {
     publish_args+=(--publish "$2"); shift 2
   done
   python3 "$root/lib/install-s5m-agent-host-isolation.py" --image "$image" --source-dir "$root" --no-systemd || return 1
+  systemctl daemon-reload || { echo "[S5M-Agent][ERROR] Host executor systemd daemon-reload 失败" >&2; return 1; }
+  systemctl enable --now s5m-agent-host-isolation-executor.service || { echo "[S5M-Agent][ERROR] Host policy executor 启动失败；拒绝启动 Agent 容器" >&2; return 1; }
+  systemctl is-active --quiet s5m-agent-host-isolation-executor.service || { echo "[S5M-Agent][ERROR] Host policy executor 未处于 active 状态" >&2; return 1; }
+  [[ -S /run/s5m-agent-host-isolation/control/control.sock && ! -L /run/s5m-agent-host-isolation/control/control.sock ]] || { echo "[S5M-Agent][ERROR] Host policy executor Unix socket 不存在或不安全" >&2; return 1; }
   install -d -m 0700 /run/s5m-agent-host-isolation || return 1
   command -v systemctl >/dev/null 2>&1 || { echo "[S5M-Agent][ERROR] 缺少 systemctl，无法安全暂停 Host reconcile" >&2; return 1; }
   local unit
