@@ -997,7 +997,8 @@ func TestInstallMihomoKernelFiles(t *testing.T) {
 		binaryPath := filepath.Join(dir, "mihomo")
 		if err := os.WriteFile(binaryPath, []byte("current-good-binary"), 0755); err != nil {
 			t.Fatal(err)
-		}		err := installMihomoKernelFiles(filepath.Join(dir, "missing.new"), binaryPath)
+		}
+		err := installMihomoKernelFiles(filepath.Join(dir, "missing.new"), binaryPath)
 		if err == nil {
 			t.Fatal("expected missing candidate error")
 		}
