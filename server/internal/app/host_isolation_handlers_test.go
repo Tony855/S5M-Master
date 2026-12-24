@@ -3,6 +3,8 @@ package app
 import (
 	"net/http"
 	"encoding/json"
+	"fmt"
+	"time"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -17,6 +19,10 @@ func hostIsolationRequest(method, code, body string) *http.Request {
 
 func TestAgentHostIsolationDesiredPolicyIsPerNodeAndGenerationFenced(t *testing.T) {
 	app, code, _ := websocketTestApp(t)
+	if err := app.store.UpdateSettings(map[string]string{
+		"agent_status_"+code: `{"runtime_platform":"linux_container","tun_supported":true}`,
+		"agent_lastseen_"+code: fmt.Sprint(time.Now().Unix()),
+	}); err != nil { t.Fatal(err) }
 
 	get := httptest.NewRecorder()
 	app.handleGetAgentHostIsolation(get, hostIsolationRequest(http.MethodGet, code, ""))
@@ -83,4 +89,31 @@ func TestHostIsolationSettingIsHiddenFromGenericSettings(t *testing.T) {
 	if !isInternalSettingKey(hostIsolationSettingPrefix+"ws_node_01") {
 		t.Fatal("Host Isolation desired policy must not be exposed by generic settings")
 	}
+}
+
+func TestAgentHostIsolationRejectsRouterOSAndStaleCapabilities(t *testing.T) {
+	app, code, _ := websocketTestApp(t)
+	for name, status := range map[string]string{
+		"RouterOS": `{"runtime_platform":"routeros_container","tun_supported":false}`,
+		"unknown": `{"runtime_platform":"unknown","tun_supported":true}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := app.store.UpdateSettings(map[string]string{
+				"agent_status_"+code: status,
+				"agent_lastseen_"+code: fmt.Sprint(time.Now().Unix()),
+			}); err != nil { t.Fatal(err) }
+			recorder := httptest.NewRecorder()
+			app.handleSaveAgentHostIsolation(recorder, hostIsolationRequest(http.MethodPut, code,
+				`{"expected_generation":0,"enabled":true,"policy":{"version":1,"trusted_sources":{"ipv4":[],"ipv6":[]}}}`))
+			if recorder.Code != http.StatusConflict { t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String()) }
+		})
+	}
+	if err := app.store.UpdateSettings(map[string]string{
+		"agent_status_"+code: `{"runtime_platform":"linux_container","tun_supported":true}`,
+		"agent_lastseen_"+code: fmt.Sprint(time.Now().Add(-2*time.Minute).Unix()),
+	}); err != nil { t.Fatal(err) }
+	recorder := httptest.NewRecorder()
+	app.handleSaveAgentHostIsolation(recorder, hostIsolationRequest(http.MethodPut, code,
+		`{"expected_generation":0,"enabled":true,"policy":{"version":1,"trusted_sources":{"ipv4":[],"ipv6":[]}}}`))
+	if recorder.Code != http.StatusConflict { t.Fatalf("stale capability status=%d body=%s", recorder.Code, recorder.Body.String()) }
 }
