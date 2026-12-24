@@ -136,15 +136,32 @@ class PolicyTests(unittest.TestCase):
         self.assertNotIn("s5m-host-forward-allow", script)
         self.assertNotIn("ct status dnat", script)
 
-    def test_empty_trusted_sources_render_deny_rules_not_allow_all(self):
+    def test_empty_trusted_sources_disable_remote_inbound_rules_by_default(self):
         policy = {"version": 1, "trusted_sources": {"ipv4": [], "ipv6": []}}
         mappings = [{
             "host_ip": "0.0.0.0", "host_port": 8080, "container_port": 80,
             "protocol": "tcp", "container_addresses": ["172.18.0.4"]}]
         script, _ = host.render_nftables(policy, mappings)
         self.assertNotIn("add element", script)
-        self.assertIn("tcp dport 8080 drop", script)
-        self.assertIn("ct status dnat ip daddr 172.18.0.4 tcp dport 80 drop", script)
+        self.assertNotIn("s5m-host-input-allow", script)
+        self.assertNotIn("s5m-host-input-deny", script)
+        self.assertNotIn("s5m-host-forward-allow", script)
+        self.assertNotIn("s5m-host-forward-deny", script)
+        coverage = host.binding_rule_coverage(mappings[0], "", policy)
+        self.assertFalse(coverage["isolation_enabled"])
+        self.assertTrue(coverage["verified"])
+
+    def test_prestart_guard_does_not_block_remote_registration_when_default_off(self):
+        policy = {"version": 1, "trusted_sources": {"ipv4": [], "ipv6": []}}
+        bindings = [
+            {"host_ip": "0.0.0.0", "host_port": 80, "protocol": "tcp"},
+            {"host_ip": "127.0.0.1", "host_port": 7890, "protocol": "tcp"},
+        ]
+        script, _ = host.render_prestart_nftables(policy, bindings)
+        self.assertNotIn("s5m-host-prestart-input-deny", script)
+        self.assertNotIn("s5m-host-prestart-forward-deny", script)
+        self.assertIn('iifname "lo" ip daddr 127.0.0.1 tcp dport 7890 accept', script)
+        self.assertIn("s5m-host-prestart-loopback-deny", script)
 
 
     def test_prestart_guard_matches_original_dnat_tuple_without_container_ip(self):
