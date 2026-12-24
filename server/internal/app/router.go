@@ -18,6 +18,7 @@ import (
 type App struct {
 	cfg    Config
 	store  *Store
+	hostIsolationMu sync.Mutex
 	jwtKey []byte
 	loginLimiter loginAttemptLimiter
 
@@ -106,6 +107,8 @@ func (a *App) Router(static fs.FS) http.Handler {
 		"GET /api/v1/auth/me":                      a.handleMe,
 		"POST /api/v1/events/ticket":               a.handleCreateBrowserEventsTicket,
 		"GET /api/v1/agents":                       a.handleGetAgents,
+		"GET /api/v1/agents/{code}/host-isolation": a.handleGetAgentHostIsolation,
+		"PUT /api/v1/agents/{code}/host-isolation": a.handleSaveAgentHostIsolation,
 		"POST /api/v1/agents/{code}/subscription-token": a.handleRotateAgentSubscriptionToken,
 		"POST /api/v1/agents/generate":             a.handleGenerateAgentToken,
 		"GET /api/v1/agents/kernel-update-info":    a.handleAgentMihomoUpdateInfo,
