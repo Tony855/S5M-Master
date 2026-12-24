@@ -38,7 +38,7 @@ func TestHostIsolationDesiredStateAndAuditCommitAtomically(t *testing.T) {
 
 	// A second update cannot overwrite an outstanding command; the transaction
 	// must roll back the desired state and must not append a misleading audit row.
-	next := `{"version":1,"enabled":true,"generation":2}`
+	next := `{"version":1,"enabled":true,"generation":2,"sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}`
 	if err := store.SaveAgentHostIsolationDesiredState(machine, hostIsolationSettingKey(machine), next,
 		`{"id":"host-isolation-audit-command-2","type":"host_isolation.apply","generation":2}`,
 		"admin-test", 2, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"); err == nil {
