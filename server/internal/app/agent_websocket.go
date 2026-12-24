@@ -49,6 +49,7 @@ type browserWSTicket struct {
 
 type browserRPCJob struct {
 	requestID string
+	rpcType   string
 	run       func(context.Context)
 }
 
@@ -158,6 +159,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		return
 	}
+	connectedAt := time.Now()
 	clientCtx, cancelClient := context.WithCancel(context.Background())
 	client := &browserEventClient{
 		conn: conn, username: issued.Username, authVersion: issued.AuthVersion,
@@ -176,6 +178,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		delete(a.browserWSClients, client)
 		a.browserWSMu.Unlock()
 		_ = conn.Close()
+		fmt.Printf("browser_ws: closed user=%q duration_ms=%d\n", client.username, time.Since(connectedAt).Milliseconds())
 	}()
 	_ = client.writeJSON(map[string]any{"type": "connected", "at": time.Now().Unix()})
 	// WebSocket is the primary live control channel. HTTP remains the
@@ -210,8 +213,10 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 	for {
 		messageType, payload, err := conn.ReadMessage()
 		if err != nil {
-			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
-				fmt.Printf("browser_ws: read failed user=%q: %v\n", client.username, err)
+			if closeErr, ok := err.(*websocket.CloseError); ok {
+				fmt.Printf("browser_ws: read closed user=%q code=%d reason=%q duration_ms=%d\n", client.username, closeErr.Code, closeErr.Text, time.Since(connectedAt).Milliseconds())
+			} else {
+				fmt.Printf("browser_ws: read failed user=%q duration_ms=%d: %v\n", client.username, time.Since(connectedAt).Milliseconds(), err)
 			}
 			return
 		}
@@ -243,7 +248,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": "", "ok": false, "error": "缺少 request_id，无法关联操作结果"})
 			continue
 		}
-		a.enqueueBrowserRPC(client, message.RequestID, func(rpcCtx context.Context) {
+		a.enqueueBrowserRPC(client, message.RequestID, message.Type, func(rpcCtx context.Context) {
 		// Revalidate the administrator session for every browser RPC, not only
 		// when the one-time WebSocket ticket is exchanged.
 		u, authErr := a.store.UserByUsername(client.username)
@@ -534,12 +539,12 @@ func (a *App) runBrowserHTTPHandler(client *browserEventClient, requestID string
 // enqueueBrowserRPC places work on a bounded per-connection queue. A single
 // worker preserves request order for each browser while the read loop remains
 // free to process Ping/Pong and subsequent messages.
-func (a *App) enqueueBrowserRPC(client *browserEventClient, requestID string, fn func(context.Context)) {
+func (a *App) enqueueBrowserRPC(client *browserEventClient, requestID, rpcType string, fn func(context.Context)) {
 	ctx := client.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	job := browserRPCJob{requestID: requestID, run: fn}
+	job := browserRPCJob{requestID: requestID, rpcType: rpcType, run: fn}
 	select {
 	case <-ctx.Done():
 		return
@@ -567,7 +572,11 @@ func (a *App) runBrowserRPCWorker(client *browserEventClient, slots chan struct{
 				return
 			case slots <- struct{}{}:
 				if ctx.Err() == nil {
+					started := time.Now()
 					job.run(ctx)
+					if elapsed := time.Since(started); elapsed >= 2*time.Second {
+						fmt.Printf("browser_ws: slow rpc user=%q type=%q request_id=%q duration_ms=%d queue_depth=%d\n", client.username, job.rpcType, job.requestID, elapsed.Milliseconds(), len(client.rpcQueue))
+					}
 				}
 				<-slots
 			}
