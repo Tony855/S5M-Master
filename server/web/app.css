@@ -1260,7 +1260,6 @@ html, body, #app {
 .system-log-viewer{max-width:100%;min-width:0;overscroll-behavior:contain;tab-size:2}
 .system-log-viewer:focus-visible{outline:3px solid rgba(53,109,243,.6);outline-offset:2px}
 .backup-actions{min-width:0;align-items:stretch}
-.backup-actions>.el-button,.backup-actions>label.el-button;
 @media(max-width:600px){
   .system-log-viewer{max-height:45dvh!important;min-height:160px!important;padding:11px!important;font-size:11px!important}
   .backup-actions{display:grid!important;grid-template-columns:minmax(0,1fr);gap:9px!important}
