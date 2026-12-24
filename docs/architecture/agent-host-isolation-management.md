@@ -12,7 +12,7 @@ The Linux Host controller and its installer are already present:
 - Policy path: `/etc/s5m-agent/host-isolation.json`
 - Policy shape: `{"version":1,"trusted_sources":{"ipv4":[],"ipv6":[]}}`
 
-The controller strictly validates IPv4/IPv6 CIDRs, rejects duplicates, family mismatches and `/0`, and manages only the S5M-owned nftables table. Empty trusted-source arrays mean deny all remote sources. The UI/API must preserve these semantics.
+The controller strictly validates IPv4/IPv6 CIDRs, rejects duplicates, family mismatches and `/0`, and manages only the S5M-owned nftables table. Host Isolation is **disabled by default**. An empty IPv4+IPv6 allowlist means disabled and must never be applied as a deny-all firewall policy; the Master API rejects `enabled=true` until at least one valid source is present.
 
 ## UI contract
 
@@ -22,6 +22,7 @@ Entry point: Node device management -> selected Linux Docker Agent -> Security -
 - IPv4 and IPv6 are separate lists; each entry is a canonical IP/CIDR.
 - Multiline paste accepts one address/CIDR per line and classifies the address family automatically.
 - Validate syntax, prefix, family and duplicates before submission. Reject hostnames, blank entries and default routes.
+- Keep the switch off by default. Do not allow enabling while both address-family lists are empty.
 - Support add, remove and bulk remove; show the complete current list and unsaved changes.
 - Hide this feature for RouterOS and unknown runtime platforms. Do not infer Linux Docker from OS text alone; require an authenticated, fresh runtime-platform capability.
 - Display desired state separately from observed Agent state: desired generation/digest, pending command, last acknowledgement, applied generation/digest, last reconcile time, health and sanitized error.
@@ -49,7 +50,7 @@ The command protocol therefore terminates at a dedicated host-side executor inst
 - The Agent WebSocket command handler forwards the typed payload to this socket and ACKs only the host executor's verified result. It must never claim success based solely on writing a policy file.
 - The executor is a separate least-privilege boundary, not an HTTP endpoint and not a general-purpose privileged RPC. It must not modify unrelated nftables tables, Docker chains, SSH rules or other host firewall state.
 
-A disable operation is intentionally not part of the first executor protocol. Until a separate teardown design proves Docker publication inspection, pre-start guard coordination and fail-closed rollback, `enabled=false` must be rejected as unsupported rather than removing protection.
+The executor supports both explicit apply and safe disable. Disable first verifies S5M ownership, stops/disables only S5M reconcile/events/boot-guard units, removes only the marked `inet s5m_agent_host` table, verifies removal, and then removes S5M policy state. An unowned table or unverifiable teardown is a failure; unrelated nftables tables and firewall rules are never touched.
 
 ## Agent execution contract
 
@@ -67,13 +68,13 @@ The PR includes the constrained host-side Unix-socket executor, a root-owned app
 
 The Agent now accepts the typed `host_isolation.apply` WebSocket command, submits the policy to the host executor over the fixed Unix socket, and includes the executor's verified generation/digest evidence in its command ACK. The Master queues one command per Agent after saving desired state, persists ACK evidence with the existing durable command-result record, and projects `pending`, `failed`, or `applied` only when the ACK belongs to the current desired generation and digest. Queue failure is explicitly returned as `queue_failed`; an offline Agent remains pending. The Master refuses new policy writes unless a fresh authenticated heartbeat reports `linux_container` (TUN capability is unrelated); RouterOS and unknown platforms are rejected.
 
-The Agent does not trust a successful policy-file write alone: it requires the host executor to report a matching generation and SHA-256 after the existing controller and independent host evidence both verify. The executor accepts only `apply_policy`, requires a root peer on rootful Docker, and rejects disable.
+The Agent does not trust a successful policy-file write alone: it requires the host executor to report a matching generation and SHA-256 after the existing controller and independent host evidence both verify. The executor accepts the fixed `apply_policy` request with an explicit `enabled` flag, requires a root peer on rootful Docker, and verifies both apply and disable results.
 
-The desired-state update, matching Agent command insertion, and administrator audit row are now committed in one PostgreSQL transaction. Audit rows preserve actor username, machine code, action, generation, digest, before/after JSON snapshots, and timestamp. Successful and failed Agent apply ACK outcomes are also written durably with their result message. A bounded per-Agent audit-history API is available. An explicit retry endpoint is available only after a failed Host Isolation ACK, and its transaction rechecks the exact current desired snapshot plus the failed result's generation/digest before queuing and recording the retry. Generation fencing is enforced again inside the database transaction, not only by the handler mutex.\n\nThe device management page now exposes a per-Linux-Docker-Agent Host Isolation editor with mixed IPv4/IPv6 multiline paste, automatic family classification, duplicate preview, generation and desired/applied digest display, failure retry, and administrator/execution audit history. RouterOS and unknown runtime platforms do not show the entry point.\n\nStill outstanding: a safe-disable lifecycle, exact-head CI completion, and Linux Docker host acceptance. Rootless/user-namespace Docker is not supported by this peer-credential implementation. No production host has been modified.
+The desired-state update, matching Agent command insertion, and administrator audit row are now committed in one PostgreSQL transaction. Audit rows preserve actor username, machine code, action, generation, digest, before/after JSON snapshots, and timestamp. Successful and failed Agent apply ACK outcomes are also written durably with their result message. A bounded per-Agent audit-history API is available. An explicit retry endpoint is available only after a failed Host Isolation ACK, and its transaction rechecks the exact current desired snapshot plus the failed result's generation/digest before queuing and recording the retry. Generation fencing is enforced again inside the database transaction, not only by the handler mutex.\n\nThe device management page now exposes a per-Linux-Docker-Agent Host Isolation editor with mixed IPv4/IPv6 multiline paste, automatic family classification, duplicate preview, generation and desired/applied digest display, failure retry, and administrator/execution audit history. RouterOS and unknown runtime platforms do not show the entry point.\n\nThe installer now starts only the fixed root executor. Fresh installs do not apply firewall rules, create a publication guard, or start reconcile monitors. On upgrade, legacy automatically applied rules without an executor generation journal are safely removed after S5M table-ownership verification; policies explicitly applied through the authenticated Master command have a generation journal and retain their guarded upgrade path. The firewall monitors and boot guard start only after an authenticated Master command explicitly enables a non-empty allowlist. Rootless/user-namespace Docker is not supported by this peer-credential implementation. No production host has been modified.
 
 ## Rollout and acceptance gates
 
-1. Add backend persistence, strict DTO validation, generation/digest handling, admin-only endpoints and audit tests.
+1. Keep default-off semantics, backend persistence, strict DTO validation, generation/digest handling, admin-only endpoints and audit tests.
 2. Add Agent command execution, durable journal/replay behavior, restart reconciliation and Linux-only runtime tests.
 3. Add the per-device UI, bulk CIDR editor, status projection and responsive tests.
 4. Run exact-Head CI; do not merge on partial checks.

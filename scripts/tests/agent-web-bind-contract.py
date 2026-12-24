@@ -31,7 +31,7 @@ assert 's5m_host_isolation_reconcile ' in manager
 assert '${WEB_BIND_IP:-0.0.0.0}' in compose
 assert '127.0.0.1' not in compose
 
-# Do not weaken the separate Host publication guard.
+# Host Isolation is opt-in; an enabled policy retains its guarded upgrade path.
 assert 's5m_host_isolation_prepare()' in runtime
 assert 's5m_host_isolation_reconcile()' in runtime
 

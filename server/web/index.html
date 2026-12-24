@@ -108,7 +108,7 @@
             </div>
             <div v-if="hostIsolationParsed.invalid.length" class="instance-summary-error">无法识别的行：{{ hostIsolationParsed.invalid.map(item => item.line + '（' + item.value + '）').join('、') }}</div>
             <div v-if="hostIsolationParsed.duplicates.length" class="section-hint">重复项保存时自动去重：{{ hostIsolationParsed.duplicates.join('、') }}</div>
-            <p class="import-note">安全说明：空白列表代表拒绝所有主机来源访问，不代表关闭隔离。关闭隔离会清理 S5M 自己创建的防护规则；关闭后 Docker 发布端口不再受此白名单保护。</p>
+            <p class="import-note">安全说明：白名单为空时网络隔离保持关闭，不会应用防火墙规则。只有添加至少一个 IP/CIDR 并由管理员主动启用后才会生效；关闭隔离会清理 S5M 自己创建的防护规则。</p>
           </div>
           <div class="subsection-heading host-isolation-audit-heading"><span>管理员操作审计</span><span class="section-hint">最近 {{ hostIsolationAudit.length }} 条</span></div>
           <div v-if="!hostIsolationAudit.length" class="empty-state compact-empty">暂无审计记录</div>
@@ -125,7 +125,7 @@
           <el-button @click="hostIsolationDialog = false">关闭</el-button>
           <el-button v-if="hostIsolationState && hostIsolationState.sync_status === 'failed'" type="warning" plain :loading="hostIsolationRetrying" @click="retryAgentHostIsolation">重试</el-button>
           <el-button v-if="hostIsolationState && hostIsolationState.enabled" type="danger" plain :loading="hostIsolationSaving" :disabled="hostIsolationLoading || hostIsolationState.sync_status === 'pending'" @click="saveAgentHostIsolation(false)">关闭隔离</el-button>
-          <el-button type="primary" :loading="hostIsolationSaving" :disabled="hostIsolationLoading || !hostIsolationState || (hostIsolationState.enabled && hostIsolationParsed.invalid.length > 0) || hostIsolationState.sync_status === 'pending'" @click="saveAgentHostIsolation(true)">{{ hostIsolationState && hostIsolationState.enabled ? '保存并下发' : '启用隔离并下发' }}</el-button>
+          <el-button type="primary" :loading="hostIsolationSaving" :disabled="hostIsolationLoading || !hostIsolationState || hostIsolationParsed.invalid.length > 0 || (hostIsolationParsed.ipv4.length === 0 && hostIsolationParsed.ipv6.length === 0) || hostIsolationState.sync_status === 'pending'" @click="saveAgentHostIsolation(true)">{{ hostIsolationState && hostIsolationState.enabled ? '保存并下发' : '启用隔离并下发' }}</el-button>
         </template>
       </el-dialog>
       <div v-if="page === 'dashboard'">

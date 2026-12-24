@@ -938,8 +938,11 @@ def disable_host_isolation(runner=subprocess.run) -> dict[str, Any]:
         if exists.returncode == 0:
             ownership = runner(["nft", "-j", "list", "table", "inet", TABLE_NAME],
                                text=True, capture_output=True, check=False)
-            if ownership.returncode != 0 or not nft_table_has_s5m_ownership(ownership.stdout):
-                raise PolicyError("refusing to delete nftables table without S5M ownership marker")
+            if ownership.returncode != 0 or not (
+                nft_table_has_s5m_ownership(ownership.stdout) or
+                nft_table_is_legacy_s5m_owned(ownership.stdout)
+            ):
+                raise PolicyError("refusing to delete nftables table without verified S5M ownership")
             return True
         if exists.returncode == 1 and "No such file or directory" in (exists.stderr or ""):
             return False

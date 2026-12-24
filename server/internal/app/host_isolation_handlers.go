@@ -132,6 +132,10 @@ func (a *App) handleSaveAgentHostIsolation(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if enabled && len(policy.TrustedSources.IPv4) == 0 && len(policy.TrustedSources.IPv6) == 0 {
+		writeErr(w, http.StatusBadRequest, "白名单为空时不能启用主机网络隔离；请至少添加一个 IPv4 或 IPv6 地址/CIDR")
+		return
+	}
 	a.hostIsolationMu.Lock()
 	defer a.hostIsolationMu.Unlock()
 

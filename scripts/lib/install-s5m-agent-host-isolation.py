@@ -92,9 +92,6 @@ def _install_impl(source_dir: Path, root: Path = Path("/"), runner=subprocess.ru
     docker = runner(["docker", "info"], text=True, capture_output=True, check=False)
     if docker.returncode != 0:
         raise InstallError("Docker daemon is unavailable: " + (docker.stderr or "").strip())
-    nft = runner(["nft", "--version"], text=True, capture_output=True, check=False)
-    if nft.returncode != 0:
-        raise InstallError("nftables userspace is unavailable: " + (nft.stderr or "").strip())
     root = root.resolve()
     lib_dir = root / "usr/lib/s5m-agent"
     unit_dir = root / "etc/systemd/system"
@@ -144,22 +141,17 @@ def _install_impl(source_dir: Path, root: Path = Path("/"), runner=subprocess.ru
             _atomic_install(source, unit_dir / target_name, 0o644)
 
     if enable_systemd:
+        # The privileged executor is infrastructure for an explicit later
+        # administrator action. Firewall rules and their monitors stay disabled
+        # until Master sends an enabled policy with a non-empty allowlist.
         for command in (["systemctl", "daemon-reload"],
-                        ["systemctl", "enable", "s5m-agent-host-isolation-boot-guard.service"],
-                        ["systemctl", "enable", "--now", "s5m-agent-host-isolation-executor.service"],
-                        ["systemctl", "enable", "--now", "s5m-agent-host-isolation-events.service"],
-                        ["systemctl", "enable", "--now", "s5m-agent-host-isolation-reconcile.timer"]):
+                        ["systemctl", "enable", "--now", "s5m-agent-host-isolation-executor.service"]):
             result = runner(command, text=True, capture_output=True, check=False)
             if result.returncode != 0:
                 raise InstallError("systemd setup failed: " + " ".join(command) + ": " + (result.stderr or "").strip())
         required_states = (
-            ("is-enabled", "s5m-agent-host-isolation-boot-guard.service"),
             ("is-active", "s5m-agent-host-isolation-executor.service"),
             ("is-enabled", "s5m-agent-host-isolation-executor.service"),
-            ("is-active", "s5m-agent-host-isolation-events.service"),
-            ("is-enabled", "s5m-agent-host-isolation-events.service"),
-            ("is-active", "s5m-agent-host-isolation-reconcile.timer"),
-            ("is-enabled", "s5m-agent-host-isolation-reconcile.timer"),
         )
         for verb, unit in required_states:
             verified = runner(["systemctl", verb, unit], text=True, capture_output=True, check=False)

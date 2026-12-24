@@ -740,8 +740,8 @@ do_recreate() {
     fi
   done
   local host_bindings_file="/run/s5m-agent-host-isolation/deploy-s5m-agent.${BASHPID}.json"
-  if ! s5m_host_isolation_bootstrap_assets "$SCRIPT_DIR"; then err "Linux Docker Host 隔离组件初始化失败；未停止旧容器"; return 1; fi
-  if ! s5m_host_isolation_prepare "$IMAGE" "$CONTAINER_NAME" "$host_bindings_file" "${host_publish_args[@]}"; then err "Linux Docker Host pre-start guard 安装或验证失败；未停止旧容器"; return 1; fi
+  if ! s5m_host_isolation_bootstrap_assets "$SCRIPT_DIR"; then err "Linux Docker Host 执行器组件初始化失败；未停止旧容器"; return 1; fi
+  if ! s5m_host_isolation_prepare "$IMAGE" "$CONTAINER_NAME" "$host_bindings_file" "${host_publish_args[@]}"; then err "Host Isolation 执行器或已启用策略准备失败；未停止旧容器"; return 1; fi
 
   # Fail-stop transition: remove the old container without renaming or restarting it.
   if container_exists; then
@@ -807,7 +807,7 @@ do_recreate() {
   fi
 
   if ! s5m_host_isolation_reconcile "$CONTAINER_NAME"; then
-    err "Host 动态规则接管失败；pre-start guard 保留，部署不标记成功"
+    err "已启用 Host Isolation 动态规则接管失败；pre-start guard 保留，部署不标记成功"
     docker logs --tail=100 "$CONTAINER_NAME" 2>&1 || true
     return 1
   fi

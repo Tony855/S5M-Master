@@ -1646,6 +1646,10 @@ createApp({
         hostIsolationError.value = '第 ' + parsed.invalid.map(item => item.line).join('、') + ' 行格式无法识别，请检查后再保存。';
         return;
       }
+      if (enabled && parsed.ipv4.length === 0 && parsed.ipv6.length === 0) {
+        hostIsolationError.value = '白名单为空时保持网络隔离关闭；请至少添加一个 IPv4 或 IPv6 地址/CIDR。';
+        return;
+      }
       hostIsolationSaving.value = true;
       hostIsolationError.value = '';
       try {
