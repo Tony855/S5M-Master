@@ -3082,6 +3082,7 @@ func markAgentWebSocketConnected(conn *websocket.Conn, expectedGeneration uint64
 		return false
 	}
 	agentConnected.Store(true)
+	agentAuthorizationConfirmed.Store(true)
 	return true
 }
 
@@ -3123,6 +3124,7 @@ func markAgentBindingCommitted() {
 	agentActiveWSConn = nil
 	agentConnected.Store(false)
 	agentConnectionFailed.Store(false)
+	agentAuthorizationConfirmed.Store(false)
 	agentActiveWSMu.Unlock()
 	closeAgentWebSocketForRebind(conn)
 }
@@ -3163,6 +3165,9 @@ func runAgentConnectionAttempt(cfg Config, generation uint64, probe func(Config)
 
 var agentConnected atomic.Bool
 var agentConnectionFailed atomic.Bool
+// agentAuthorizationConfirmed records the last successful server-authenticated,
+// persisted heartbeat. Transient socket loss must not downgrade authorization.
+var agentAuthorizationConfirmed atomic.Bool
 
 func isAgentAuthorizationRevoked(err error) bool {
 	return err != nil && strings.Contains(strings.ToLower(err.Error()), "agent authorization revoked")
@@ -3176,6 +3181,7 @@ func clearRevokedAgentBinding() error {
 	err := os.Remove(filepath.Join(mihomoHome(), "agent.json"))
 	if err != nil && !os.IsNotExist(err) { return fmt.Errorf("清除已撤销的本地绑定凭证失败: %w", err) }
 	agentConnectionFailed.Store(false)
+	agentAuthorizationConfirmed.Store(false)
 	return nil
 }
 
@@ -3307,6 +3313,7 @@ func agentConfigHandler(w http.ResponseWriter, r *http.Request) {
 		"connected":        connected,
 		"connection_error": connectionError,
 		"connection_state": connectionState,
+		"authorization_state": func() string { if !hasToken { return "unbound" }; if agentAuthorizationConfirmed.Load() { return "authorized" }; return "pending" }(),
 		"config_exists":    configExists,
 		"config_readable":  configReadable,
 		"config_valid":     configValid,
