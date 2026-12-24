@@ -13,11 +13,23 @@ assert.match(loader[0], /machineProxyModeLoading\[code\] = false/,
   'per-machine loading state must always be cleared');
 assert.match(loader[0], /!data \|\| typeof data !== 'object' \|\| Array\.isArray\(data\)/,
   'invalid response shapes must not silently look like successful defaults');
+assert.match(loader[0], /codes\.some\(code => typeof data\[code\] !== 'string'\)/,
+  'missing per-machine mode values must not be replaced with a guessed default');
 assert.match(html, /读取代理模式失败：\{\{ machineProxyModeLoadErrors\[item\.code\] \}\}/,
   'the instance card must show the mode load error');
 assert.match(html, /@click="loadMachineProxyModes\(\[\{ code: item\.code \}\]\)"/,
   'the instance card must provide a retry action');
-assert.match(html, /:disabled="Boolean\(machineProxyModeLoadErrors\[item\.code\]\)"/,
-  'saving a guessed default mode must be blocked while loading failed');
+assert.match(app, /machineProxyModeLoading\[machineCode\] \|\| machineProxyModeLoadErrors\[machineCode\]/,
+  'saving must be blocked while the mode is loading or failed');
+assert.match(html, /:disabled="machineProxyModeLoading\[item\.code\] \|\| Boolean\(machineProxyModeLoadErrors\[item\.code\]\)"/,
+  'mode selector and save action must stay disabled until a valid value is loaded');
+assert.match(app, /page\.value === 'instances'\) await loadMachineProxyModes\(list\)/,
+  'proxy modes must not be fetched during unrelated Agent list refreshes');
+assert.match(app, /generation !== hostIsolationLoadGeneration \|\| hostIsolationMachineCode\.value !== machineCode/,
+  'late host-isolation responses must not overwrite another Agent dialog');
+assert.match(app, /generation !== kernelUpdateLoadGeneration \|\| kernelUpdateMachineCode\.value !== machineCode/,
+  'late Mihomo update-info responses must not overwrite another Agent dialog');
+assert.match(app, /if \(generation !== kernelUpdateLoadGeneration \|\| kernelUpdateMachineCode\.value !== machineCode\) return;/,
+  'the update confirmation must remain bound to the Agent whose info was loaded');
 
 console.log('PASS admin instance proxy-mode feedback regression tests');

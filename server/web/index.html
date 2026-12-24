@@ -448,14 +448,14 @@
               <p class="section-hint" style="padding:0 14px 10px;margin:0;">订阅链接只包含此设备当前获准的代理；重新生成会立即使旧链接失效。</p>
               <div class="machine-proxy-mode" role="group" aria-label="代理模式管理" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 14px;border-top:1px solid var(--border,#e5e7eb);">
                 <strong>代理模式管理</strong>
-                <el-select v-model="machineProxyModes[item.code]" style="width:240px" aria-label="机器代理模式">
+                <el-select v-model="machineProxyModes[item.code]" :disabled="machineProxyModeLoading[item.code] || Boolean(machineProxyModeLoadErrors[item.code])" style="width:240px" aria-label="机器代理模式">
                   <el-option label="规则模式（未命中规则拒绝）" value="rule"></el-option>
                   <el-option label="分流模式（未匹配流量直连）" value="split"></el-option>
                   <el-option label="全局模式（全部走代理）" value="global"></el-option>
                   <el-option label="回国模式（大陆流量走代理回国，境外流量直连）" value="return"></el-option>
                   <el-option label="游戏模式（游戏域名走代理）" value="game"></el-option>
                 </el-select>
-                <el-button size="small" type="primary" :loading="savingMachineProxyMode[item.code]" @click="saveMachineProxyMode(item.code)" :disabled="Boolean(machineProxyModeLoadErrors[item.code])">保存模式</el-button>
+                <el-button size="small" type="primary" :loading="savingMachineProxyMode[item.code]" @click="saveMachineProxyMode(item.code)" :disabled="machineProxyModeLoading[item.code] || Boolean(machineProxyModeLoadErrors[item.code])">保存模式</el-button>
                 <span class="section-hint">仅影响此机器；代理节点的增删、禁用或重新绑定不会改变此设置</span>
                 <span v-if="machineProxyModeLoadErrors[item.code]" class="instance-summary-error" role="alert">读取代理模式失败：{{ machineProxyModeLoadErrors[item.code] }}</span>
                 <el-button v-if="machineProxyModeLoadErrors[item.code]" size="small" text type="primary" :loading="machineProxyModeLoading[item.code]" @click="loadMachineProxyModes([{ code: item.code }])">重试读取模式</el-button>
