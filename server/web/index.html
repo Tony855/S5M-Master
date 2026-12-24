@@ -108,7 +108,7 @@
             </div>
             <div v-if="hostIsolationParsed.invalid.length" class="instance-summary-error">无法识别的行：{{ hostIsolationParsed.invalid.map(item => item.line + '（' + item.value + '）').join('、') }}</div>
             <div v-if="hostIsolationParsed.duplicates.length" class="section-hint">重复项保存时自动去重：{{ hostIsolationParsed.duplicates.join('、') }}</div>
-            <p class="import-note">安全说明：空白列表代表拒绝所有主机来源访问，不代表关闭隔离。关闭隔离会清理 S5M 自己创建的防护规则；关闭后 Docker 发布端口不再受此白名单保护。</p>
+            <p class="import-note">安全说明：白名单为空时保持网络隔离关闭主机来源访问，不代表关闭隔离。关闭隔离会清理 S5M 自己创建的防护规则；关闭后 Docker 发布端口不再受此白名单保护。</p>
           </div>
           <div class="subsection-heading host-isolation-audit-heading"><span>管理员操作审计</span><span class="section-hint">最近 {{ hostIsolationAudit.length }} 条</span></div>
           <div v-if="!hostIsolationAudit.length" class="empty-state compact-empty">暂无审计记录</div>
