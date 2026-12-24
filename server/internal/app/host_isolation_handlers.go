@@ -61,10 +61,36 @@ func (a *App) handleGetAgentHostIsolation(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusInternalServerError, "已保存的主机访问白名单校验失败")
 		return
 	}
+	syncStatus := "pending"
+	appliedGeneration := uint64(0)
+	appliedSHA256 := ""
+	if resultRaw := settings["agent_command_result_"+code]; resultRaw != "" {
+		var result struct {
+			Type string `json:"type"`
+			Status string `json:"status"`
+			Config string `json:"config"`
+		}
+		if json.Unmarshal([]byte(resultRaw), &result) == nil && result.Type == "host_isolation.apply" {
+			var evidence struct {
+				Generation uint64 `json:"generation"`
+				SHA256 string `json:"sha256"`
+				Verified bool `json:"verified"`
+			}
+			if json.Unmarshal([]byte(result.Config), &evidence) == nil && evidence.Verified {
+				appliedGeneration, appliedSHA256 = evidence.Generation, evidence.SHA256
+			}
+			if result.Status == "failed" && appliedGeneration < state.Generation {
+				syncStatus = "failed"
+			} else if appliedGeneration == state.Generation && appliedSHA256 == state.SHA256 {
+				syncStatus = "applied"
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"machine_code": code, "version": state.Version, "enabled": state.Enabled,
 		"generation": state.Generation, "sha256": state.SHA256, "policy": state.Policy,
-		"sync_status": "pending_agent_protocol", "applied_generation": uint64(0),
+		"sync_status": syncStatus, "applied_generation": appliedGeneration,
+		"applied_sha256": appliedSHA256,
 	})
 }
 
@@ -117,9 +143,9 @@ func (a *App) handleSaveAgentHostIsolation(w http.ResponseWriter, r *http.Reques
 		})
 		return
 	}
-	if !previous.Enabled && in.Enabled {
-		// Enabling is persisted as desired state only. It is not reported as active
-		// until a compatible Agent command executor acknowledges the live firewall.
+	if !in.Enabled {
+		writeErr(w, http.StatusBadRequest, "当前版本不支持关闭主机隔离；请保留防护，等待安全卸载流程实现")
+		return
 	}
 	next := hostisolation.ManagementState{
 		Version: 1, Enabled: in.Enabled, Generation: previous.Generation + 1, Policy: policy,
@@ -138,6 +164,26 @@ func (a *App) handleSaveAgentHostIsolation(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusInternalServerError, "保存白名单失败")
 		return
 	}
+	commandID, err := newAgentCommandID()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "生成 Agent 白名单命令 ID 失败")
+		return
+	}
+	commandPayload, err := json.Marshal(map[string]any{
+		"id": commandID, "type": "host_isolation.apply", "generation": next.Generation,
+		"sha256": next.SHA256, "enabled": true, "policy": next.Policy,
+	})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "生成 Agent 白名单命令失败")
+		return
+	}
+	if err := a.store.QueueAuthorizedAgentCommand(code, string(commandPayload)); err != nil {
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"machine_code": code, "generation": next.Generation, "sha256": next.SHA256,
+			"sync_status": "queue_failed", "message": "期望配置已保存，但 Agent 命令队列不可用；防护尚未确认应用",
+		})
+		return
+	}
 	user := currentUser(r)
 	actor := "unknown"
 	if user != nil { actor = user.Username }
@@ -147,8 +193,8 @@ func (a *App) handleSaveAgentHostIsolation(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"machine_code": code, "version": next.Version, "enabled": next.Enabled,
 		"generation": next.Generation, "sha256": next.SHA256, "policy": next.Policy,
-		"sync_status": "pending_agent_protocol", "applied_generation": uint64(0),
-		"message": "期望配置已保存；Agent 执行通道尚未完成，当前不能视为已应用",
+		"sync_status": "pending", "applied_generation": uint64(0), "command_id": commandID,
+		"message": "命令已排队；等待 Agent 宿主机执行器验证实际防火墙状态",
 	})
 }
 
