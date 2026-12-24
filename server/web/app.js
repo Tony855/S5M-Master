@@ -211,6 +211,7 @@ createApp({
     const savingMachineProxyMode = reactive({});
     const machineProxyModeLoadErrors = reactive({});
     const machineProxyModeLoading = reactive({});
+    const machineProxyModeLoadGeneration = reactive({});
 
     const showImport = ref(false);
     const importTab = ref('text');
@@ -1471,10 +1472,14 @@ createApp({
       const codes = Array.from(new Set((Array.isArray(items) ? items : [])
         .map(item => String(item && item.code || '').trim()).filter(Boolean)));
       if (!codes.length) return;
+      const generations = {};
       codes.forEach(code => {
+        generations[code] = (Number(machineProxyModeLoadGeneration[code]) || 0) + 1;
+        machineProxyModeLoadGeneration[code] = generations[code];
         machineProxyModeLoading[code] = true;
         delete machineProxyModeLoadErrors[code];
       });
+      const isCurrent = code => machineProxyModeLoadGeneration[code] === generations[code];
       try {
         const res = await api('/api/v1/nodes/proxy-modes');
         const data = await res.json().catch(() => ({}));
@@ -1483,15 +1488,16 @@ createApp({
           throw new Error('服务器返回的代理模式数据格式无效或缺少设备模式');
         }
         codes.forEach(code => {
+          if (!isCurrent(code)) return;
           machineProxyModes[code] = data[code];
           delete machineProxyModeLoadErrors[code];
         });
       } catch (e) {
         const message = e.message || '读取机器代理模式失败';
-        codes.forEach(code => { machineProxyModeLoadErrors[code] = message; });
+        codes.forEach(code => { if (isCurrent(code)) machineProxyModeLoadErrors[code] = message; });
         console.warn('批量读取机器代理模式失败', e);
       } finally {
-        codes.forEach(code => { machineProxyModeLoading[code] = false; });
+        codes.forEach(code => { if (isCurrent(code)) machineProxyModeLoading[code] = false; });
       }
     };
 
