@@ -137,6 +137,10 @@ type hostStateTestEnvelope struct {
 
 func TestAgentHostIsolationRejectsDefaultRouteAndUnboundAgent(t *testing.T) {
 	app, code, _ := websocketTestApp(t)
+	if err := app.store.UpdateSettings(map[string]string{
+		"agent_status_"+code: `{"runtime_platform":"linux_container","tun_supported":false}`,
+		"agent_lastseen_"+code: fmt.Sprint(time.Now().Unix()),
+	}); err != nil { t.Fatal(err) }
 	emptyEnabled := httptest.NewRecorder()
 	app.handleSaveAgentHostIsolation(emptyEnabled, hostIsolationRequest(http.MethodPut, code,
 		`{"expected_generation":0,"enabled":true,"policy":{"version":1,"trusted_sources":{"ipv4":[],"ipv6":[]}}}`))
