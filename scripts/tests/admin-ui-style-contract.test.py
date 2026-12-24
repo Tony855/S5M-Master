@@ -6,8 +6,10 @@ import re
 ROOT = Path(__file__).resolve().parents[2]
 CSS_PATH = ROOT / "server/web/app.css"
 HTML_PATH = ROOT / "server/web/index.html"
+THEME_CSS_PATH = ROOT / "server/web/admin-theme.css"
 
 css = CSS_PATH.read_text(encoding="utf-8")
+theme_css = THEME_CSS_PATH.read_text(encoding="utf-8")
 html = HTML_PATH.read_text(encoding="utf-8")
 
 # Theme tokens must have one authoritative declaration, not late overrides.
@@ -46,6 +48,11 @@ assert re.search(r"\.topbar-dot\s*\{[^}]*background:\s*#98a2b3", css), "disconne
 assert re.search(r"\.topbar-dot\.realtime-online\s*\{[^}]*background:\s*#16a34a", css), "connected state must be explicitly green"
 assert re.search(r"\.aside\s*\{[^}]*border-right:\s*0", css), "mobile sidebar must remove the desktop divider"
 assert ".aside .el-menu" in css and "overflow-x:auto" in css, "mobile navigation must remain horizontally scrollable"
+
+# The late-loaded theme stylesheet must not restore a fixed desktop sidebar on phones.
+assert "@media(max-width:760px){.layout{width:100%;min-width:0;flex-direction:column}" in theme_css, "mobile theme must preserve the stacked application shell"
+assert ".aside{width:100%!important;min-width:0;flex:0 0 auto!important" in theme_css, "mobile theme must let the sidebar span the viewport instead of retaining its desktop width"
+assert ".main{width:100%;min-width:0;flex:1 1 auto}" in theme_css, "mobile theme must keep the main content full width"
 
 # Dashboard metric sections keep node health separate from traffic telemetry.
 assert 'aria-labelledby="dashboard-node-metrics-title"' in html, "node metric section is missing"
