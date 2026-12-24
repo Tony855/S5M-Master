@@ -370,6 +370,99 @@ def nft_table_has_s5m_ownership(output: str) -> bool:
             tables.append(table)
     return len(tables) == 1 and tables[0].get("comment") == TABLE_OWNERSHIP_COMMENT
 
+def nft_table_is_legacy_s5m_owned(output: str) -> bool:
+    """Recognize only the complete, unmarked legacy S5M table shape for safe upgrade."""
+    if not isinstance(output, str) or not output.strip():
+        return False
+    try:
+        document = json.loads(output)
+    except (TypeError, json.JSONDecodeError):
+        return False
+    entries = document.get("nftables") if isinstance(document, dict) else None
+    if not isinstance(entries, list):
+        return False
+
+    tables = []
+    objects = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            return False
+        for kind, value in entry.items():
+            if kind == "metainfo":
+                continue
+            if not isinstance(value, dict):
+                return False
+            if value.get("family") == "inet" and value.get("table") == TABLE_NAME:
+                objects.append((kind, value))
+            elif kind == "table" and value.get("family") == "inet" and value.get("name") == TABLE_NAME:
+                tables.append(value)
+    if len(tables) != 1 or tables[0].get("comment") is not None:
+        return False
+
+    chains = {}
+    sets = {}
+    rules = []
+    for kind, value in objects:
+        if kind == "chain":
+            name = value.get("name")
+            if name in chains:
+                return False
+            chains[name] = value
+        elif kind == "set":
+            name = value.get("name")
+            if name in sets:
+                return False
+            sets[name] = value
+        elif kind == "rule":
+            rules.append(value)
+        else:
+            return False
+
+    if set(chains) != {"input_guard", "forward_guard"}:
+        return False
+    for name, hook in (("input_guard", "input"), ("forward_guard", "forward")):
+        chain = chains[name]
+        if (chain.get("type") != "filter" or chain.get("hook") != hook or
+                chain.get("prio") != -10 or chain.get("policy") != "accept"):
+            return False
+    if set(sets) != {"trusted4", "trusted6"}:
+        return False
+    flags4 = sets["trusted4"].get("flags")
+    flags6 = sets["trusted6"].get("flags")
+    if (sets["trusted4"].get("type") != "ipv4_addr" or
+            not isinstance(flags4, list) or "interval" not in flags4):
+        return False
+    if (sets["trusted6"].get("type") != "ipv6_addr" or
+            not isinstance(flags6, list) or "interval" not in flags6):
+        return False
+
+    allowed_comments = {
+        "s5m-host-input-allow", "s5m-host-input-deny",
+        "s5m-host-forward-allow", "s5m-host-forward-deny",
+        "s5m-host-loopback-allow", "s5m-host-loopback-deny",
+        "s5m-host-prestart-input-allow", "s5m-host-prestart-input-deny",
+        "s5m-host-prestart-forward-allow", "s5m-host-prestart-forward-deny",
+        "s5m-host-prestart-loopback-allow", "s5m-host-prestart-loopback-deny",
+    }
+    observed = set()
+    for rule in rules:
+        if rule.get("chain") not in {"input_guard", "forward_guard"}:
+            return False
+        comment = rule.get("comment")
+        if comment not in allowed_comments:
+            return False
+        if comment.startswith("s5m-host-input-") and rule.get("chain") != "input_guard":
+            return False
+        if comment.startswith("s5m-host-forward-") and rule.get("chain") != "forward_guard":
+            return False
+        if comment.startswith("s5m-host-loopback-") and rule.get("chain") != "input_guard":
+            return False
+        observed.add(comment)
+    return bool(rules) and {
+        "s5m-host-input-allow", "s5m-host-input-deny",
+        "s5m-host-forward-allow", "s5m-host-forward-deny",
+    }.issubset(observed)
+
 
 def apply_nftables(script: str, runner=subprocess.run) -> str:
     """Atomically replace the S5M-owned table and restore its prior guard on verify failure."""
@@ -385,10 +478,13 @@ def apply_nftables(script: str, runner=subprocess.run) -> str:
         if exists.returncode == 0:
             ownership = runner(["nft", "-j", "list", "table", "inet", TABLE_NAME],
                                text=True, capture_output=True, check=False)
-            if ownership.returncode != 0 or not nft_table_has_s5m_ownership(ownership.stdout):
+            if ownership.returncode != 0 or not (
+                nft_table_has_s5m_ownership(ownership.stdout) or
+                nft_table_is_legacy_s5m_owned(ownership.stdout)
+            ):
                 raise PolicyError(
                     "refusing to replace unowned or legacy nftables table; "
-                    "S5M table-level ownership marker is missing"
+                    "S5M ownership could not be established safely"
                 )
         elif exists.returncode != 1:
             raise PolicyError("cannot determine ownership table state: " + (exists.stderr or "").strip())

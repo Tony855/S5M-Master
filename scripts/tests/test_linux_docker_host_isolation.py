@@ -191,6 +191,45 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(host.nft_table_has_s5m_ownership(legacy))
         self.assertFalse(host.nft_table_has_s5m_ownership("not-json"))
 
+    def test_legacy_table_ownership_requires_complete_s5m_only_structure(self):
+        entries = [
+            {"table": {"family": "inet", "name": "s5m_agent_host"}},
+            {"chain": {"family": "inet", "table": "s5m_agent_host", "name": "input_guard",
+                       "type": "filter", "hook": "input", "prio": -10, "policy": "accept"}},
+            {"chain": {"family": "inet", "table": "s5m_agent_host", "name": "forward_guard",
+                       "type": "filter", "hook": "forward", "prio": -10, "policy": "accept"}},
+            {"set": {"family": "inet", "table": "s5m_agent_host", "name": "trusted4",
+                     "type": "ipv4_addr", "flags": ["interval"]}},
+            {"set": {"family": "inet", "table": "s5m_agent_host", "name": "trusted6",
+                     "type": "ipv6_addr", "flags": ["interval"]}},
+        ]
+        for chain, comment in (
+            ("input_guard", "s5m-host-input-allow"),
+            ("input_guard", "s5m-host-input-deny"),
+            ("input_guard", "s5m-host-loopback-allow"),
+            ("input_guard", "s5m-host-loopback-deny"),
+            ("forward_guard", "s5m-host-forward-allow"),
+            ("forward_guard", "s5m-host-forward-deny"),
+        ):
+            entries.append({"rule": {"family": "inet", "table": "s5m_agent_host",
+                                     "chain": chain, "comment": comment, "expr": []}})
+        legacy = json.dumps({"nftables": entries})
+        self.assertTrue(host.nft_table_is_legacy_s5m_owned(legacy))
+
+        foreign_rule = json.loads(legacy)
+        foreign_rule["nftables"].append({"rule": {
+            "family": "inet", "table": "s5m_agent_host", "chain": "input_guard",
+            "comment": "administrator-custom-rule", "expr": []}})
+        self.assertFalse(host.nft_table_is_legacy_s5m_owned(json.dumps(foreign_rule)))
+
+        incomplete = json.loads(legacy)
+        incomplete["nftables"] = incomplete["nftables"][:-1]
+        self.assertFalse(host.nft_table_is_legacy_s5m_owned(json.dumps(incomplete)))
+
+        marked_foreign = json.loads(legacy)
+        marked_foreign["nftables"][0]["table"]["comment"] = "another-service"
+        self.assertFalse(host.nft_table_is_legacy_s5m_owned(json.dumps(marked_foreign)))
+
     def test_disable_stops_only_s5m_units_and_deletes_only_owned_table(self):
         calls = []
         present = [True]
@@ -292,7 +331,7 @@ class PolicyTests(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stdout=json.dumps({"nftables":[{"table":{"family":"inet","name":"s5m_agent_host"}}]}), stderr="")
             raise AssertionError(command)
         with tempfile.TemporaryDirectory() as root, patch.object(host, "LOCK_FILE", str(Path(root) / "lock")):
-            with self.assertRaisesRegex(host.PolicyError, "ownership marker is missing"):
+            with self.assertRaisesRegex(host.PolicyError, "ownership could not be established safely"):
                 host.apply_nftables("add table inet s5m_agent_host\\n", runner=fake_runner)
         self.assertEqual(len(calls), 2)
         self.assertFalse(any(item[0][:2] == ["nft", "-f"] for item in calls))
