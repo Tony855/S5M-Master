@@ -314,7 +314,7 @@ def render_prestart_nftables(policy: dict[str, Any],
     if not bindings:
         raise PolicyError("refusing to render an empty prestart publication guard")
     lines = [
-        f"add table inet {TABLE_NAME}",
+        f"add table inet {TABLE_NAME} {{ comment {_nft_quote(TABLE_OWNERSHIP_COMMENT)}; }}",
         f"add set inet {TABLE_NAME} trusted4 {{ type ipv4_addr; flags interval; }}",
         f"add set inet {TABLE_NAME} trusted6 {{ type ipv6_addr; flags interval; }}",
         f"add chain inet {TABLE_NAME} input_guard {{ type filter hook input priority -10; policy accept; }}",
