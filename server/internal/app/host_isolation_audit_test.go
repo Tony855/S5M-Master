@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 )
 
@@ -30,7 +31,10 @@ func TestHostIsolationDesiredStateAndAuditCommitAtomically(t *testing.T) {
 	if len(items) != 1 || items[0].ActorUsername != "admin-test" || items[0].Generation != 1 || items[0].PolicySHA256 != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" {
 		t.Fatalf("unexpected audit history: %#v", items)
 	}
-	if string(items[0].AfterState) != string(afterJSON) { t.Fatalf("audit after snapshot mismatch: %s", items[0].AfterState) }
+	var auditedAfter, expectedAfter any
+	if err := json.Unmarshal(items[0].AfterState, &auditedAfter); err != nil { t.Fatal(err) }
+	if err := json.Unmarshal(afterJSON, &expectedAfter); err != nil { t.Fatal(err) }
+	if !reflect.DeepEqual(auditedAfter, expectedAfter) { t.Fatalf("audit after snapshot mismatch: %#v", auditedAfter) }
 
 	// A second update cannot overwrite an outstanding command; the transaction
 	// must roll back the desired state and must not append a misleading audit row.
