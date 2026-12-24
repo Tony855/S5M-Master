@@ -173,6 +173,11 @@ def apply_request(request: Any, runner=subprocess.run, policy_path: Path = POLIC
             (require_root and policy_info.st_uid != 0) or stat.S_IMODE(policy_info.st_mode) & 0o022
         ):
             raise ExecutorError("refusing to disable with an unsafe policy file")
+        # Advance the existing generation fence before teardown. If teardown
+        # fails, the same generation can be retried, but stale apply commands
+        # can never recreate a previously disabled policy.
+        _atomic_write(state_path, {"version": 1, "generation": generation, "sha256": digest},
+                      require_root=require_root)
         result = runner([sys.executable, str(controller), "--disable", "--container", container],
                         text=True, capture_output=True, check=False, timeout=90)
         if result.returncode != 0:
@@ -183,14 +188,8 @@ def apply_request(request: Any, runner=subprocess.run, policy_path: Path = POLIC
             raise ExecutorError("host controller returned invalid disable evidence") from exc
         if not isinstance(evidence, dict) or evidence.get("verified") is not True or evidence.get("disabled") is not True or evidence.get("scope") != "linux-docker-host":
             raise ExecutorError("Host isolation disable evidence is not verified")
-        for path in (policy_path, state_path):
-            try:
-                info = path.lstat()
-            except FileNotFoundError:
-                continue
-            if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or (require_root and info.st_uid != 0):
-                raise ExecutorError("refusing to remove unsafe Host isolation state file")
-            path.unlink()
+        if policy_info is not None:
+            policy_path.unlink()
         return {"status": "success", "generation": generation, "sha256": digest,
                 "verified": True, "scope": "linux-docker-host", "disabled": True}
     if not CONTAINER_PATTERN.fullmatch(container):
