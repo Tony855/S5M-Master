@@ -117,6 +117,10 @@ assert ".instance-row { transition: none; }" in css and ".instance-row:hover { t
 assert "animation-duration: .01ms !important" in css and "transition-duration: .01ms !important" in css, "global reduced-motion overrides must remain intact"
 
 
+# Shared instance-list sizing is declared once; later duplicate declarations drift easily.
+assert len(re.findall(r"(?m)^\\s*\\.instance-list\\s*\\{\\s*min-width:\\s*0\\s*\\}", css)) == 1, "instance list min-width must have one authoritative declaration"
+
+
 # Instance cards share one 760px breakpoint so component rules stay together.
 assert ".instance-panel .docker-controls" in css and '.instance-row .instance-main' in css, "instance mobile layout rules must remain present"
 assert css.count('@media (max-width: 760px) {') >= 1, "760px responsive breakpoint must remain defined"
