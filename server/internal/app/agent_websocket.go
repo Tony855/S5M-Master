@@ -83,7 +83,21 @@ type browserControlMessage struct {
 	PasswordNew     string          `json:"new"`
 }
 
-var browserEventsRPCSlots = make(chan struct{}, 32)
+const browserEventsMaxConnections = 128
+
+var (
+	browserEventsRPCSlots = make(chan struct{}, 32)
+	browserEventsConnectionSlots = make(chan struct{}, browserEventsMaxConnections)
+)
+
+func tryAcquireBrowserEventsConnectionSlot(slots chan struct{}) bool {
+	select {
+	case slots <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
 
 var browserEventsUpgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
@@ -156,8 +170,13 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusUnauthorized, "管理员账户或实时通道授权已失效，请重新登录")
 		return
 	}
+	if !tryAcquireBrowserEventsConnectionSlot(browserEventsConnectionSlots) {
+		writeErr(w, http.StatusServiceUnavailable, "实时通道连接数已达上限，请稍后重试")
+		return
+	}
 	conn, err := browserEventsUpgrader.Upgrade(w, r, nil)
 	if err != nil {
+		<-browserEventsConnectionSlots
 		return
 	}
 	connectedAt := time.Now()
@@ -175,6 +194,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 	go a.runBrowserRPCWorker(client, browserEventsRPCSlots)
 	defer func() {
 		cancelClient()
+		<-browserEventsConnectionSlots
 		a.browserWSMu.Lock()
 		delete(a.browserWSClients, client)
 		a.browserWSMu.Unlock()
