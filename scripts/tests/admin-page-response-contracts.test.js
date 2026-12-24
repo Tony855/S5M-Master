@@ -50,14 +50,14 @@ assert.match(hostIsolationOpen[0], /host-isolation\/audit\?limit=30/,
 assert.match(hostIsolationOpen[0], /hostIsolationState\.value = stateData/,
   'Host Isolation desired state must be rendered from the API response');
 
-const hostIsolationSave = source.match(/const saveAgentHostIsolation = async \(\) => \{[\s\S]*?\n    \};/);
+const hostIsolationSave = source.match(/const saveAgentHostIsolation = async \(enabled = true\) => \{[\s\S]*?\n    \};/);
 assert.ok(hostIsolationSave, 'Host Isolation save handler must exist');
 assert.match(hostIsolationSave[0], /expected_generation:/,
   'Host Isolation writes must carry optimistic generation fencing');
-assert.match(hostIsolationSave[0], /enabled: true/,
-  'The UI must not expose a disable transition in this release');
-assert.match(hostIsolationSave[0], /不代表已生效/,
-  'The UI must distinguish desired state from verified applied state');
+assert.match(hostIsolationSave[0], /enabled,/,
+  'The UI must submit the explicit enable/disable value');
+assert.match(hostIsolationSave[0], /window\.confirm/,
+  'Disabling Host Isolation must require explicit administrator confirmation');
 
 const hostIsolationRetry = source.match(/const retryAgentHostIsolation = async \(\) => \{[\s\S]*?\n    \};/);
 assert.ok(hostIsolationRetry, 'Host Isolation retry handler must exist');
@@ -68,6 +68,8 @@ assert.match(html, /@click="openAgentHostIsolation\(item\.code\)">主机白名�
   'Each Agent row must expose its own Host Isolation editor');
 assert.match(html, /hostIsolationAudit/,
   'The Host Isolation dialog must render administrator audit history');
+assert.match(html, /@click="saveAgentHostIsolation\(false\)">关闭隔离/,
+  'The Host Isolation dialog must expose an explicit disable action');
 assert.match(html, /空白列表代表拒绝所有/,
   'The UI must explain that an empty allowlist means deny-all, not disable');
 
