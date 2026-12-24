@@ -272,7 +272,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		a.enqueueBrowserRPC(client, message.RequestID, message.Type, func(rpcCtx context.Context) {
 		// Revalidate the administrator session for every browser RPC, not only
 		// when the one-time WebSocket ticket is exchanged.
-		u, authErr := a.store.UserByUsername(client.username)
+		u, authErr := a.store.UserByUsernameContext(rpcCtx, client.username)
 		if authErr != nil || u == nil || !u.Enabled || u.Role != "admin" || u.AuthVersion != client.authVersion {
 			_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "管理员会话已失效，请重新登录"})
 			client.cancel()
