@@ -77,7 +77,7 @@ class HostInstallerTests(unittest.TestCase):
   def fail_executor(command,**kwargs):
    if command[:2]==["systemctl","show"]: return SimpleNamespace(returncode=0,stdout="LoadState=not-found\nUnitFileState=\nActiveState=inactive\n",stderr="")
    if command[:3]==["systemctl","enable","--now"] and command[-1].endswith("executor.service"):
-    return SimpleNamespace(returncode=1,stdout="",stderr="timer failed")
+    return SimpleNamespace(returncode=1,stdout="",stderr="executor failed")
    return SimpleNamespace(returncode=0,stdout="",stderr="")
   with self.assertRaisesRegex(installer.InstallError,"systemd setup failed"):
    installer.install(self.src,self.root,runner=fail_executor,enable_systemd=True,require_root=False)
@@ -91,7 +91,7 @@ class HostInstallerTests(unittest.TestCase):
   destination.write_text("previous controller")
   def fail_install_and_rollback(command,**kwargs):
    if command[:2]==["systemctl","show"]: return SimpleNamespace(returncode=0,stdout="LoadState=not-found\nUnitFileState=\nActiveState=inactive\n",stderr="")
-   if command[:3]==["systemctl","enable","--now"] and command[-1].endswith("reconcile.timer"):
+   if command[:3]==["systemctl","enable","--now"] and command[-1].endswith("executor.service"):
     return SimpleNamespace(returncode=1,stdout="",stderr="timer failed")
    if command[:2]==["systemctl","stop"] and command[-1].endswith("executor.service"):
     return SimpleNamespace(returncode=1,stdout="",stderr="stop failed")
