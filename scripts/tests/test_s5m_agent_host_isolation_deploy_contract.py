@@ -58,5 +58,5 @@ assert "s5m-agent-host-isolation-executor.py" in runtime
 executor_unit=(ROOT/"systemd/s5m-agent-host-isolation-executor.service").read_text(encoding="utf-8")
 assert "NoNewPrivileges=true" in executor_unit
 assert "ProtectSystem=strict" in executor_unit
-assert "s5m-agent-host-isolation/control" in executor_unit
+assert "ReadWritePaths=/run/s5m-agent-host-isolation" in executor_unit
 assert "s5m-agent-host-isolation-executor.service" in (ROOT/"lib/install-s5m-agent-host-isolation.py").read_text(encoding="utf-8")
