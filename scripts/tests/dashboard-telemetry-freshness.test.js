@@ -186,10 +186,24 @@ assert.match(revokedBindingBranch[0], /telemetryLastRenderAt\.delete\(revokedCod
   'revoking an Agent binding must clear its render throttle state');
 assert.match(revokedBindingBranch[0], /telemetryLastReceivedAt\.delete\(revokedCode\)/,
   'revoking an Agent binding must clear its server timestamp watermark');
-const socketOpenBranch = source.match(/socket\.onopen = \(\) => \{[\s\S]*?loadAgentsData\(\);/);
+const socketOpenBranch = source.match(/socket\.onopen = \(\) => \{[\s\S]*?\n          \};/);
 assert.ok(socketOpenBranch, 'WebSocket reconnect handler must exist');
 assert.match(socketOpenBranch[0], /telemetryLastReceivedAt\.clear\(\)/,
   'a new WebSocket event-stream epoch must reset per-Agent server timestamp watermarks');
 assert.match(socketOpenBranch[0], /telemetryLastRenderAt\.clear\(\)/,
   'a new WebSocket event-stream epoch must reset local render throttles');
+assert.match(socketOpenBranch[0], /if \(page\.value === 'dashboard'\) loadOverview\(\)/,
+  'dashboard reconnect must load its own overview snapshot');
+assert.doesNotMatch(socketOpenBranch[0], /loadAgentsData\(\);\s*loadOverview\(\);/,
+  'dashboard reconnect must not unconditionally load the full Agent inventory');
+assert.match(socketOpenBranch[0], /if \(page\.value === 'instances'\) \{ loadAgentsData\(\); loadProxies\(\); \}/,
+  'instance reconnect must reload both Agent and proxy data');
+assert.match(socketOpenBranch[0], /if \(page\.value === 'proxies'\) \{ loadProxies\(\); loadAgentsData\(\); \}/,
+  'proxy reconnect must reload both proxy and Agent data');
+assert.match(socketOpenBranch[0], /if \(page\.value === 'config'\) loadAgentsData\(\)/,
+  'configuration reconnect must reload its Agent selector data');
+assert.match(socketOpenBranch[0], /if \(page\.value === 'system'\) loadSystemLogs\(\)/,
+  'system reconnect must reload logs only when that page is active');
+assert.doesNotMatch(source, /fetch\('\/api\/v1\/auth\/me'/,
+  'startup must not duplicate the authenticated WebSocket ticket session check');
 
