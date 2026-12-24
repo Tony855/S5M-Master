@@ -354,7 +354,7 @@ createApp({
       browserEventsRetryAttempt += 1;
       const exponent = Math.min(browserEventsRetryAttempt - 1, 5);
       const baseDelay = Math.min(30000, 1000 * Math.pow(2, exponent));
-      const delay = Math.min(30000, baseDelay + Math.floor(baseDelay * Math.random() * 0.2));
+      const delay = Math.min(30000, Math.floor(baseDelay * (0.8 + Math.random() * 0.4)));
       browserEventsRetryTimer = setTimeout(() => {
         browserEventsRetryTimer = null;
         connectBrowserEvents();
@@ -363,6 +363,7 @@ createApp({
 
     const stopBrowserEvents = () => {
       browserEventsStopped = true;
+      browserEventsRetryAttempt = 0;
       if (browserEventsStableTimer !== null) clearTimeout(browserEventsStableTimer);
       browserEventsStableTimer = null;
       if (browserEventsTicketController !== null) {
