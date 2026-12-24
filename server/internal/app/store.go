@@ -212,12 +212,12 @@ func (s *Store) SaveAgentHostIsolationDesiredState(machineCode, stateKey, stateJ
 		SHA256 string `json:"sha256"`
 		Enabled bool `json:"enabled"`
 	}
-	if err := json.Unmarshal([]byte(stateJSON), &next); err != nil || next.Generation != uint64(generation) || next.SHA256 != digest || !next.Enabled {
-		return fmt.Errorf("新白名单快照与审计 Generation、摘要或启用状态不一致")
+	if err := json.Unmarshal([]byte(stateJSON), &next); err != nil || next.Generation != uint64(generation) || next.SHA256 != digest {
+		return fmt.Errorf("新白名单快照与审计 Generation 或摘要不一致")
 	}
 	var command map[string]any
 	if err := json.Unmarshal([]byte(commandJSON), &command); err != nil || command["type"] != "host_isolation.apply" ||
-		command["generation"] != float64(generation) || command["sha256"] != digest || command["enabled"] != true {
+		command["generation"] != float64(generation) || command["sha256"] != digest || command["enabled"] != next.Enabled {
 		return fmt.Errorf("Agent 命令与白名单策略版本不一致")
 	}
 
@@ -273,10 +273,14 @@ func (s *Store) QueueAgentHostIsolationRetry(machineCode, commandJSON, actor str
 		previousResult["status"] != "failed" || previousResult["generation"] != float64(generation) || previousResult["sha256"] != digest {
 		return fmt.Errorf("没有与当前策略版本匹配的失败结果")
 	}
+	var desiredState struct { Enabled bool `json:"enabled"` }
+	if err := json.Unmarshal([]byte(stateJSON), &desiredState); err != nil {
+		return fmt.Errorf("重试目标白名单状态无效")
+	}
 	var retryCommand map[string]any
 	if err := json.Unmarshal([]byte(commandJSON), &retryCommand); err != nil ||
 		retryCommand["type"] != "host_isolation.apply" || retryCommand["generation"] != float64(generation) ||
-		retryCommand["sha256"] != digest || retryCommand["enabled"] != true {
+		retryCommand["sha256"] != digest || retryCommand["enabled"] != desiredState.Enabled {
 		return fmt.Errorf("重试命令与当前策略版本不一致")
 	}
 	result, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING`, "agent_command_"+machineCode, commandJSON)
