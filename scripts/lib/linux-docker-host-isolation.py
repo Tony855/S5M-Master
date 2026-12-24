@@ -141,6 +141,34 @@ def normalize_docker_inspect(document: Any) -> list[dict[str, Any]]:
             })
     return sorted(mappings, key=lambda x: (x["protocol"], x["host_ip"], x["host_port"], x["container_port"]))
 
+def classify_published_bindings(mappings: list[dict[str, Any]]) -> dict[str, Any]:
+    """Classify bindings for a future explicit disable confirmation.
+
+    Any non-loopback bind is treated as externally reachable, including private
+    LAN addresses and wildcard binds. This is intentionally stricter than
+    guessing whether an address is globally routable.
+    """
+    loopback = []
+    externally_reachable = []
+    for mapping in mappings:
+        if not isinstance(mapping, dict):
+            raise PolicyError("invalid published binding during disable inspection")
+        host_ip = mapping.get("host_ip")
+        if not isinstance(host_ip, str):
+            raise PolicyError("published binding host address is unavailable")
+        item = dict(mapping)
+        if host_ip in ("127.0.0.1", "::1"):
+            loopback.append(item)
+        else:
+            externally_reachable.append(item)
+    return {
+        "requires_confirmation": bool(externally_reachable),
+        "externally_reachable": externally_reachable,
+        "loopback_only": loopback,
+    }
+
+
+
 
 
 TABLE_NAME = "s5m_agent_host"
