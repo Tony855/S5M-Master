@@ -1,0 +1,49 @@
+# Agent Host Isolation safe-disable lifecycle
+
+Status: staged design; no disable endpoint or host teardown operation is enabled.
+Scope: Linux Docker Agent only. RouterOS remains unsupported.
+
+## Safety invariants
+
+- Clearing IPv4/IPv6 trusted-source entries is still an enabled deny-all policy. It is never a disable request.
+- Disable is a separate audited lifecycle operation. A normal policy update cannot invoke it.
+- Offline, stale-heartbeat, unbound, rootless Docker, malformed Docker inspection, or unknown runtime capability means reject; never infer that teardown is safe.
+- The executor must not accept arbitrary shell, nftables text, paths, unit names, or container names from the Agent.
+- Only the dedicated S5M table and S5M-owned systemd units may be changed. Never flush the ruleset, alter Docker chains, touch SSH rules, or stop unrelated services.
+- If teardown cannot prove ownership of every object it will remove, it must leave the last-known guard in place and fail.
+
+## Two-step confirmation protocol
+
+1. Admin requests a disable preflight. Master requires a fresh authenticated Linux Docker heartbeat and no pending Agent command.
+2. Agent sends a typed `host_isolation.prepare_disable` request to the fixed host executor.
+3. Executor inspects the configured Agent container directly through Docker. Inspection must identify exactly one running container and normalize every published TCP/UDP binding. Unknown or malformed port data rejects the preflight.
+4. Executor classifies only `127.0.0.1` and `::1` as loopback-only. Wildcards, blank HostIp, and every other concrete address (including RFC1918 LAN addresses) are treated as externally reachable. The preflight returns the exact normalized bindings and a digest over the immutable container ID plus normalized bindings.
+5. Executor persists a root-owned, mode-0600, single-use challenge with a cryptographically random token, expiry no longer than 120 seconds, container ID, bindings digest, and whether explicit exposure confirmation is required. The challenge is not a reusable bearer credential and is invalidated after use or expiry.
+6. Master displays the inspected binding list. If any non-loopback binding exists, the administrator must perform a separate second confirmation that explicitly acknowledges the listed ports may become reachable without the S5M Host guard. The confirmation is bound to the challenge ID and digest; a generic `enabled=false` or an unbound boolean is insufficient.
+7. Agent sends `host_isolation.disable` with the challenge token, challenge ID, exact digest, and the explicit exposure acknowledgement when required.
+8. Executor re-inspects Docker immediately before teardown. Container ID and normalized binding digest must still match the challenge. Any changed publication, stopped/recreated container, missing confirmation, or expired/replayed challenge rejects without changing firewall or systemd state.
+
+## Teardown ordering
+
+- Serialize under the same host lock as apply/reconcile.
+- Verify the current nftables table is wholly S5M-owned before deletion. The verifier must validate the table identity, expected chain/set names, and every rule ownership marker; an unknown rule or object means refuse.
+- If a non-loopback publication exists, require the explicit second confirmation above. This acknowledges exposure; it does not weaken the ownership checks.
+- Remove only `inet s5m_agent_host` using an nftables check-then-apply batch. Never use `flush ruleset`, `flush table`, wildcard deletion, or a shell command assembled from request data.
+- Verify that the S5M table is absent. If verification fails, restore the exact previously captured S5M table and report failure. If restoration cannot be verified, report a critical partial failure and do not claim disabled.
+- Disable/stop only the exact S5M-owned boot-guard, event-watcher, reconcile timer/service units. Preserve prior unit state for rollback; do not disable the executor until its final response has been returned and durably acknowledged.
+- Remove only S5M-owned publication bindings, challenge, policy, applied-generation and reconcile/evidence files after successful firewall and unit verification. Use exact fixed paths and reject symlinks/non-regular files. Preserve audit history and unrelated files.
+- Persist a durable disabled tombstone/generation so a delayed old apply command cannot silently reinstall an older policy. A future enable must use a strictly newer generation and explicit enable operation.
+- Return verified teardown evidence; Master records the admin request, second confirmation, challenge digest, observed bindings, result and Agent ACK in the durable audit log.
+
+## Failure behavior
+
+- Any preflight or reinspection failure: no state change.
+- nftables candidate check failure: no state change.
+- nftables apply or absence verification failure: restore exact prior owned table; report failed.
+- systemd teardown failure after table removal: restore prior table and prior S5M unit states where possible; if any rollback step fails, report partial failure and retain all remaining protection.
+- Agent offline or ACK lost: Master remains pending/unknown, never disabled. Host executor challenge expiry prevents delayed replay.
+- No disable action is considered successful until the executor has verified table absence and required unit states and Master has durably recorded the matching ACK.
+
+## Current implementation in this stage
+
+The controller now has a pure classifier for Docker published bindings. It treats wildcard and every non-loopback bind—including private LAN addresses—as externally reachable and has unit tests for IPv4/IPv6 loopback, wildcard, private-address and empty cases. This is preparatory only: no challenge issuance, firewall deletion, service teardown, API, UI, or production host operation is implemented by this change.
