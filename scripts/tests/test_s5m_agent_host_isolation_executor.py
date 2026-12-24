@@ -114,7 +114,9 @@ class HostIsolationExecutorTests(unittest.TestCase):
         self.assertTrue(result["disabled"])
         self.assertEqual(result["generation"], 2)
         self.assertFalse(self.policy_path.exists())
-        self.assertFalse(self.state_path.exists())
+        self.assertEqual(json.loads(self.state_path.read_text()), {
+            "version": 1, "generation": 2, "sha256": self.digest,
+        })
 
     def test_disable_failure_keeps_policy_and_applied_state(self):
         self.apply(self.request(generation=1))
@@ -124,7 +126,7 @@ class HostIsolationExecutorTests(unittest.TestCase):
         with self.assertRaisesRegex(executor.ExecutorError, "failed to disable"):
             self.apply(self.request(generation=2, enabled=False), runner=failed)
         self.assertTrue(self.policy_path.exists())
-        self.assertTrue(self.state_path.exists())
+        self.assertEqual(json.loads(self.state_path.read_text())["generation"], 2)
 
     def test_ipv4_mapped_ipv6_is_rejected(self):
         invalid = {"version": 1, "trusted_sources": {"ipv4": [], "ipv6": ["::ffff:192.0.2.1/128"]}}
