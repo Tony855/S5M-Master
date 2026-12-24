@@ -35,10 +35,21 @@ func TestParseMultilineMixedFamilies(t *testing.T) {
 }
 
 func TestManagementStateRequiresGenerationAndDigest(t *testing.T) {
-	state := ManagementState{Version:1, Enabled:true, Generation:7, Policy:Policy{Version:1}}
+	state := ManagementState{Version:1, Enabled:true, Generation:7, Policy:Policy{Version:1, TrustedSources:TrustedSources{IPv4:[]string{"192.0.2.10"}}}}
 	valid, err := ValidateManagementState(state)
 	if err != nil { t.Fatal(err) }
 	if len(valid.SHA256)!=64 { t.Fatalf("invalid digest %q", valid.SHA256) }
 	state.SHA256 = strings.Repeat("0",64)
 	if _,err := ValidateManagementState(state); err==nil { t.Fatal("expected digest mismatch") }
+}
+
+func TestEnabledManagementStateRejectsEmptyAllowlist(t *testing.T) {
+	state := ManagementState{Version:1, Enabled:true, Generation:1, Policy:Policy{Version:1}}
+	if _, err := ValidateManagementState(state); err == nil {
+		t.Fatal("enabled Host Isolation must require at least one trusted CIDR")
+	}
+	state.Enabled = false
+	if _, err := ValidateManagementState(state); err != nil {
+		t.Fatalf("disabled state with an empty allowlist should be valid: %v", err)
+	}
 }
