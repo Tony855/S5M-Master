@@ -1,7 +1,7 @@
 package app
 
 import (
-		"context"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -15,11 +15,10 @@ import (
 	"strings"
 	"sync"
 	"time"
-	
+
 	"github.com/gorilla/websocket"
 
 	"s5m-server/internal/agent"
-
 	"s5m-server/internal/mihomodns"
 )
 
@@ -47,10 +46,19 @@ type browserWSTicket struct {
 	ExpiresAt   time.Time
 }
 
+type browserRPCJob struct {
+	requestID string
+	rpcType   string
+	run       func(context.Context)
+}
+
 type browserEventClient struct {
 	conn        *websocket.Conn
 	username    string
 	authVersion int64
+	ctx         context.Context
+	cancel      context.CancelFunc
+	rpcQueue    chan browserRPCJob
 	mu          sync.Mutex
 }
 
@@ -72,6 +80,22 @@ type browserControlMessage struct {
 	Confirm         bool            `json:"confirm"`
 	PasswordOld     string          `json:"old"`
 	PasswordNew     string          `json:"new"`
+}
+
+const browserEventsMaxConnections = 128
+
+var (
+	browserEventsRPCSlots = make(chan struct{}, 32)
+	browserEventsConnectionSlots = make(chan struct{}, browserEventsMaxConnections)
+)
+
+func tryAcquireBrowserEventsConnectionSlot(slots chan struct{}) bool {
+	select {
+	case slots <- struct{}{}:
+		return true
+	default:
+		return false
+	}
 }
 
 var browserEventsUpgrader = websocket.Upgrader{
@@ -145,22 +169,36 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusUnauthorized, "管理员账户或实时通道授权已失效，请重新登录")
 		return
 	}
-	conn, err := browserEventsUpgrader.Upgrade(w, r, nil)
-	if err != nil {
+	if !tryAcquireBrowserEventsConnectionSlot(browserEventsConnectionSlots) {
+		writeErr(w, http.StatusServiceUnavailable, "实时通道连接数已达上限，请稍后重试")
 		return
 	}
-	client := &browserEventClient{conn: conn, username: issued.Username, authVersion: issued.AuthVersion}
+	conn, err := browserEventsUpgrader.Upgrade(w, r, nil)
+	if err != nil {
+		<-browserEventsConnectionSlots
+		return
+	}
+	connectedAt := time.Now()
+	clientCtx, cancelClient := context.WithCancel(context.Background())
+	client := &browserEventClient{
+		conn: conn, username: issued.Username, authVersion: issued.AuthVersion,
+		ctx: clientCtx, cancel: cancelClient, rpcQueue: make(chan browserRPCJob, 8),
+	}
 	a.browserWSMu.Lock()
 	if a.browserWSClients == nil {
 		a.browserWSClients = make(map[*browserEventClient]struct{})
 	}
 	a.browserWSClients[client] = struct{}{}
 	a.browserWSMu.Unlock()
+	go a.runBrowserRPCWorker(client, browserEventsRPCSlots)
 	defer func() {
+		cancelClient()
+		<-browserEventsConnectionSlots
 		a.browserWSMu.Lock()
 		delete(a.browserWSClients, client)
 		a.browserWSMu.Unlock()
 		_ = conn.Close()
+		fmt.Printf("browser_ws: closed user=%q duration_ms=%d\n", client.username, time.Since(connectedAt).Milliseconds())
 	}()
 	_ = client.writeJSON(map[string]any{"type": "connected", "at": time.Now().Unix()})
 	// WebSocket is the primary live control channel. HTTP remains the
@@ -181,10 +219,9 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			case <-pingDone:
 				return
 			case <-ticker.C:
-				client.mu.Lock()
-				_ = client.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+				// Gorilla permits WriteControl concurrently with data writes.
+				// Do not queue heartbeat behind a slow JSON response.
 				err := client.conn.WriteControl(websocket.PingMessage, []byte("s5m"), time.Now().Add(5*time.Second))
-				client.mu.Unlock()
 				if err != nil {
 					fmt.Printf("browser_ws: ping failed user=%q: %v\n", client.username, err)
 					_ = client.conn.Close()
@@ -196,8 +233,10 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 	for {
 		messageType, payload, err := conn.ReadMessage()
 		if err != nil {
-			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
-				fmt.Printf("browser_ws: read failed user=%q: %v\n", client.username, err)
+			if closeErr, ok := err.(*websocket.CloseError); ok {
+				fmt.Printf("browser_ws: read closed user=%q code=%d reason=%q duration_ms=%d\n", client.username, closeErr.Code, closeErr.Text, time.Since(connectedAt).Milliseconds())
+			} else {
+				fmt.Printf("browser_ws: read failed user=%q duration_ms=%d: %v\n", client.username, time.Since(connectedAt).Milliseconds(), err)
 			}
 			return
 		}
@@ -229,20 +268,23 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": "", "ok": false, "error": "缺少 request_id，无法关联操作结果"})
 			continue
 		}
+		a.enqueueBrowserRPC(client, message.RequestID, message.Type, func(rpcCtx context.Context) {
 		// Revalidate the administrator session for every browser RPC, not only
 		// when the one-time WebSocket ticket is exchanged.
-		u, authErr := a.store.UserByUsername(client.username)
+		u, authErr := a.store.UserByUsernameContext(rpcCtx, client.username)
 		if authErr != nil || u == nil || !u.Enabled || u.Role != "admin" || u.AuthVersion != client.authVersion {
 			_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "管理员会话已失效，请重新登录"})
+			client.cancel()
+			_ = client.conn.Close()
 			return
 		}
 		switch message.Type {
 		case "monitor.overview.get":
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleOverview, httptest.NewRequest(http.MethodGet, "/api/v1/monitor/overview", nil))
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleOverview, httptest.NewRequest(http.MethodGet, "/api/v1/monitor/overview", nil))
 		case "agents.list.get":
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleGetAgents, httptest.NewRequest(http.MethodGet, "/api/v1/agents", nil))
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleGetAgents, httptest.NewRequest(http.MethodGet, "/api/v1/agents", nil))
 		case "proxies.list.get":
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleListProxies, httptest.NewRequest(http.MethodGet, "/api/v1/proxies", nil))
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleListProxies, httptest.NewRequest(http.MethodGet, "/api/v1/proxies", nil))
 		case "auth.password.change":
 			body, _ := json.Marshal(map[string]string{"old": message.PasswordOld, "new": message.PasswordNew})
 			req := httptest.NewRequest(http.MethodPut, "/api/v1/auth/password", strings.NewReader(string(body)))
@@ -250,7 +292,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			ctx := context.WithValue(req.Context(), userKey, u)
 			ctx = context.WithValue(ctx, browserEventClientContextKey{}, client)
 			req = req.WithContext(ctx)
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handlePassword, req)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handlePassword, req)
 			// Deliver the password-change result before closing the initiating
 			// WebSocket. Its old JWT is already invalid and the browser logs out.
 			client.mu.Lock()
@@ -261,48 +303,48 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			client.mu.Unlock()
 			return
 		case "settings.get":
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleGetSettings, httptest.NewRequest(http.MethodGet, "/api/v1/settings", nil))
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleGetSettings, httptest.NewRequest(http.MethodGet, "/api/v1/settings", nil))
 		case "mihomo.template.get":
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleGetMihomoTemplate, httptest.NewRequest(http.MethodGet, "/api/v1/mihomo/template", nil))
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleGetMihomoTemplate, httptest.NewRequest(http.MethodGet, "/api/v1/mihomo/template", nil))
 		case "mihomo.template.nodes.get":
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleGetNodeTemplateStatus, httptest.NewRequest(http.MethodGet, "/api/v1/mihomo/template/nodes", nil))
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleGetNodeTemplateStatus, httptest.NewRequest(http.MethodGet, "/api/v1/mihomo/template/nodes", nil))
 		case "system.logs.get":
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleGetLogs, httptest.NewRequest(http.MethodGet, "/api/v1/logs", nil))
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleGetLogs, httptest.NewRequest(http.MethodGet, "/api/v1/logs", nil))
 		case "nodes.config-sync.retry":
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleRetryNodeConfigSync, httptest.NewRequest(http.MethodPost, "/api/v1/nodes/config-sync", nil))
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleRetryNodeConfigSync, httptest.NewRequest(http.MethodPost, "/api/v1/nodes/config-sync", nil))
 		case "agent.binding.generate":
 			body, _ := json.Marshal(map[string]string{"machine_code": message.MachineCode})
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/generate", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
 			req = req.WithContext(context.WithValue(req.Context(), userKey, u))
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleGenerateAgentToken, req)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleGenerateAgentToken, req)
 		case "agent.binding.revoke":
 			code := strings.TrimSpace(message.MachineCode)
 			if !regexp.MustCompile("^[A-Za-z0-9_-]{1,64}$").MatchString(code) {
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "机器码格式无效"})
-				continue
+				return
 			}
 			req := httptest.NewRequest(http.MethodDelete, "/api/v1/agents?code="+url.QueryEscape(code), nil)
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleDeleteAgent, req)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleDeleteAgent, req)
 		case "mihomo.template.publish":
 			body, _ := json.Marshal(map[string]string{"note": message.Note})
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/mihomo/template/publish", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handlePublishMihomoTemplate, req)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handlePublishMihomoTemplate, req)
 		case "mihomo.template.apply":
 			if message.TemplateVersion < 1 {
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "必须选择有效模板版本"})
-				continue
+				return
 			}
 			body, _ := json.Marshal(map[string]any{"machine_code": message.MachineCode, "version": message.TemplateVersion, "confirm": message.Confirm})
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/mihomo/template/apply", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleApplyMihomoTemplate, req)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleApplyMihomoTemplate, req)
 		case "mihomo.template.rollback":
 			body, _ := json.Marshal(map[string]any{"machine_code": message.MachineCode, "confirm": message.Confirm})
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/mihomo/template/rollback", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleRollbackNodeTemplate, req)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleRollbackNodeTemplate, req)
 		case "proxy.save":
 			idText := strings.TrimSpace(message.ProxyID)
 			method, path := http.MethodPost, "/api/v1/proxies"
@@ -310,13 +352,13 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 				id, err := strconv.ParseInt(idText, 10, 64)
 				if err != nil || id <= 0 || strconv.FormatInt(id, 10) != idText {
 					_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "代理 ID 无效"})
-					continue
+					return
 				}
 				method, path = http.MethodPut, "/api/v1/proxies/"+idText
 			}
 			if len(message.ProxyPayload) == 0 || len(message.ProxyPayload) > 1<<20 || !json.Valid(message.ProxyPayload) {
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "代理数据无效或超过 1 MiB"})
-				continue
+				return
 			}
 			req := httptest.NewRequest(method, path, strings.NewReader(string(message.ProxyPayload)))
 			req.Header.Set("Content-Type", "application/json")
@@ -327,46 +369,47 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			if method == http.MethodPut {
 				handler = a.handleUpdateProxy
 			}
-			a.runBrowserHTTPHandler(client, message.RequestID, handler, req)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, handler, req)
 		case "proxies.import":
 			if len(message.ImportContent) > 1<<20 {
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "代理导入请求超过 1 MiB 限制"})
-				continue
+				return
 			}
 			body, _ := json.Marshal(map[string]string{"content": message.ImportContent})
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/proxies/import", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleImportProxies, req)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleImportProxies, req)
 		case "mihomo.template.validate":
 			body, _ := json.Marshal(map[string]string{"yaml": message.YAML})
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/mihomo/template/validate", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleValidateMihomoTemplate, req)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleValidateMihomoTemplate, req)
 		case "mihomo.template.save":
 			body, _ := json.Marshal(map[string]string{"yaml": message.YAML})
 			req := httptest.NewRequest(http.MethodPut, "/api/v1/mihomo/template", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleSaveMihomoTemplateDraft, req)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleSaveMihomoTemplateDraft, req)
 		case "proxy.delete":
 			idText := strings.TrimSpace(message.ProxyID)
 			id, err := strconv.ParseInt(idText, 10, 64)
 			if err != nil || id <= 0 || strconv.FormatInt(id, 10) != idText {
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "代理 ID 无效"})
-				continue
+				return
 			}
 			req := httptest.NewRequest(http.MethodDelete, "/api/v1/proxies/"+strconv.FormatInt(id, 10), nil)
 			req.SetPathValue("id", strconv.FormatInt(id, 10))
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleDeleteProxy, req)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleDeleteProxy, req)
 		case "mihomo.template.delete":
 			versionText := strings.TrimSpace(message.Version)
 			version, err := strconv.Atoi(versionText)
 			if err != nil || version < 1 || strconv.Itoa(version) != versionText {
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "模板版本号无效"})
-				continue
+				return
 			}
 			req := httptest.NewRequest(http.MethodDelete, "/api/v1/mihomo/template/"+strconv.Itoa(version), nil)
 			req.SetPathValue("version", strconv.Itoa(version))
 			rec := httptest.NewRecorder()
+			req = req.WithContext(browserRPCContext(rpcCtx, u, client))
 			a.handleDeleteMihomoTemplateVersion(rec, req)
 			var payload map[string]any
 			_ = json.Unmarshal(rec.Body.Bytes(), &payload)
@@ -385,6 +428,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		case "agent.mihomo.update-info":
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/agents/kernel-update-info?machine_code="+url.QueryEscape(message.MachineCode), nil)
 			rec := httptest.NewRecorder()
+			req = req.WithContext(browserRPCContext(rpcCtx, u, client))
 			a.handleAgentMihomoUpdateInfo(rec, req)
 			var payload map[string]any
 			_ = json.Unmarshal(rec.Body.Bytes(), &payload)
@@ -404,16 +448,16 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			if !regexp.MustCompile("^[A-Za-z0-9_-]{1,64}$").MatchString(code) ||
 				strings.TrimSpace(message.RequestID) == "" || len(requestID) > 128 {
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "Apply 目标或请求 ID 无效"})
-				continue
+				return
 			}
 			unlockNode := a.lockAgentWSCommand(code)
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			ctx, cancel := context.WithTimeout(rpcCtx, 15*time.Second)
 			snapshot, applyErr := a.createAgentApplySnapshot(ctx, code, requestID)
 			cancel()
 			unlockNode()
 			if applyErr != nil {
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": applyErr.Error()})
-				continue
+				return
 			}
 			_ = client.writeJSON(map[string]any{
 				"type": "request.result", "request_id": message.RequestID, "ok": true,
@@ -428,6 +472,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/nodes/"+message.MachineCode+"/config", nil)
 			req.SetPathValue("code", message.MachineCode)
 			rec := httptest.NewRecorder()
+			req = req.WithContext(browserRPCContext(rpcCtx, u, client))
 			a.handleGetNodeConfig(rec, req)
 			var payload map[string]any
 			_ = json.Unmarshal(rec.Body.Bytes(), &payload)
@@ -447,6 +492,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			req.Header.Set("Content-Type", "application/json")
 			req.SetPathValue("code", message.MachineCode)
 			rec := httptest.NewRecorder()
+			req = req.WithContext(browserRPCContext(rpcCtx, u, client))
 			a.handleSaveNodeConfig(rec, req)
 			var payload map[string]any
 			_ = json.Unmarshal(rec.Body.Bytes(), &payload)
@@ -463,12 +509,13 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		case "agent.mihomo.update":
 			if err := a.queueAgentMihomoUpdate(message.MachineCode, message.Version, message.SHA256); err != nil {
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": err.Error()})
-				continue
+				return
 			}
 			_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": true, "message": "更新任务已通过 WebSocket 排队"})
 		default:
 			_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "不支持的实时操作类型"})
 		}
+		})
 	}
 }
 
@@ -509,6 +556,63 @@ func (a *App) runBrowserHTTPHandler(client *browserEventClient, requestID string
 	if err := client.writeJSON(reply); err != nil {
 		fmt.Printf("browser_ws: rpc response write failed user=%q request_id=%q path=%q: %v\n", client.username, requestID, req.URL.Path, err)
 	}
+}
+
+// enqueueBrowserRPC places work on a bounded per-connection queue. A single
+// worker preserves request order for each browser while the read loop remains
+// free to process Ping/Pong and subsequent messages.
+func (a *App) enqueueBrowserRPC(client *browserEventClient, requestID, rpcType string, fn func(context.Context)) {
+	ctx := client.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	job := browserRPCJob{requestID: requestID, rpcType: rpcType, run: fn}
+	select {
+	case <-ctx.Done():
+		return
+	case client.rpcQueue <- job:
+	default:
+		_ = client.writeJSON(map[string]any{
+			"type": "request.result", "request_id": requestID, "ok": false,
+			"error": "实时请求队列已满，请稍后重试",
+		})
+	}
+}
+
+func (a *App) runBrowserRPCWorker(client *browserEventClient, slots chan struct{}) {
+	ctx := client.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case job := <-client.rpcQueue:
+			select {
+			case <-ctx.Done():
+				return
+			case slots <- struct{}{}:
+				if ctx.Err() == nil {
+					started := time.Now()
+					job.run(ctx)
+					if elapsed := time.Since(started); elapsed >= 2*time.Second {
+						fmt.Printf("browser_ws: slow rpc user=%q type=%q request_id=%q duration_ms=%d queue_depth=%d\n", client.username, job.rpcType, job.requestID, elapsed.Milliseconds(), len(client.rpcQueue))
+					}
+				}
+				<-slots
+			}
+		}
+	}
+}
+
+func browserRPCContext(ctx context.Context, user any, client *browserEventClient) context.Context {
+	ctx = context.WithValue(ctx, userKey, user)
+	return context.WithValue(ctx, browserEventClientContextKey{}, client)
+}
+
+func (a *App) runBrowserHTTPHandlerWithContext(ctx context.Context, user any, client *browserEventClient, requestID string, handler http.HandlerFunc, req *http.Request) {
+	a.runBrowserHTTPHandler(client, requestID, handler, req.WithContext(browserRPCContext(ctx, user, client)))
 }
 
 func (a *App) publishBrowserEvent(event map[string]any) {

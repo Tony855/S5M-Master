@@ -15,7 +15,6 @@ import (
 	"s5m-server/internal/domain"
 	postgresstore "s5m-server/internal/persistence/postgres"
 	"s5m-server/internal/proxy"
-
 )
 
 var ErrAgentCommandPending = errors.New("pending command already exists")
@@ -633,13 +632,15 @@ func (s *Store) CreateUser(username, hash, role string) error {
 }
 
 func (s *Store) UserByUsername(name string) (*User, error) {
+	return s.UserByUsernameContext(context.Background(), name)
+}
+
+func (s *Store) UserByUsernameContext(ctx context.Context, name string) (*User, error) {
 	u := &User{}
-	var en bool
-	err := s.db.QueryRow(`SELECT id,username,password_hash,role,enabled,auth_version FROM users WHERE username=?`, name).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &en, &u.AuthVersion)
+	err := s.db.QueryRowContext(ctx, `SELECT id,username,password_hash,role,enabled,auth_version FROM users WHERE username=?`, name).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.Enabled, &u.AuthVersion)
 	if err != nil {
 		return nil, err
 	}
-	u.Enabled = en
 	return u, nil
 }
 

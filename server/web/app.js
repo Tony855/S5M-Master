@@ -118,6 +118,10 @@ createApp({
     let browserEventsStopped = false;
     let browserEventsConnecting = false;
     let browserEventsGeneration = 0;
+    let browserEventsRetryAttempt = 0;
+    let browserEventsStableTimer = null;
+    let browserEventsTicketController = null;
+    let browserEventsConnectTimer = null;
     let staleStatusTimer = null;
     const browserWSRequests = new Map();
     const telemetryLastRenderAt = new Map();
@@ -345,8 +349,29 @@ createApp({
       }
     };
 
+    const scheduleBrowserEventsReconnect = () => {
+      if (browserEventsStopped || !token.value || browserEventsRetryTimer !== null) return;
+      browserEventsRetryAttempt += 1;
+      const exponent = Math.min(browserEventsRetryAttempt - 1, 5);
+      const baseDelay = Math.min(30000, 1000 * Math.pow(2, exponent));
+      const delay = Math.min(30000, Math.floor(baseDelay * (0.8 + Math.random() * 0.4)));
+      browserEventsRetryTimer = setTimeout(() => {
+        browserEventsRetryTimer = null;
+        connectBrowserEvents();
+      }, delay);
+    };
+
     const stopBrowserEvents = () => {
       browserEventsStopped = true;
+      browserEventsRetryAttempt = 0;
+      if (browserEventsStableTimer !== null) clearTimeout(browserEventsStableTimer);
+      browserEventsStableTimer = null;
+      if (browserEventsTicketController !== null) {
+        browserEventsTicketController.abort();
+        browserEventsTicketController = null;
+      }
+      if (browserEventsConnectTimer !== null) clearTimeout(browserEventsConnectTimer);
+      browserEventsConnectTimer = null;
       browserEventsConnecting = false;
       browserEventsGeneration++;
       realtimeStatus.value = 'disconnected';
@@ -439,7 +464,16 @@ createApp({
       const generation = ++browserEventsGeneration;
       realtimeStatus.value = 'connecting';
       try {
-        const res = await api('/api/v1/events/ticket', { method: 'POST' });
+        const ticketController = new AbortController();
+        browserEventsTicketController = ticketController;
+        const ticketTimeout = setTimeout(() => ticketController.abort(), 10000);
+        let res;
+        try {
+          res = await api('/api/v1/events/ticket', { method: 'POST', signal: ticketController.signal });
+        } finally {
+          clearTimeout(ticketTimeout);
+          if (browserEventsTicketController === ticketController) browserEventsTicketController = null;
+        }
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.ticket) throw new Error(data.error || '获取实时通道授权失败');
         if (generation !== browserEventsGeneration || browserEventsStopped || !token.value) return;
@@ -447,12 +481,27 @@ createApp({
         const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const socket = new WebSocket(scheme + '//' + window.location.host + '/api/v1/events/ws?ticket=' + encodeURIComponent(data.ticket));
         browserEventsSocket = socket;
+        browserEventsConnectTimer = setTimeout(() => {
+          browserEventsConnectTimer = null;
+          if (generation === browserEventsGeneration && browserEventsSocket === socket && socket.readyState === WebSocket.CONNECTING) {
+            try { socket.close(); } catch (_) {}
+          }
+        }, 10000);
         socket.onopen = () => {
           if (generation !== browserEventsGeneration || browserEventsStopped || !token.value || browserEventsSocket !== socket) {
             try { socket.close(); } catch (_) {}
             return;
           }
+          if (browserEventsConnectTimer !== null) clearTimeout(browserEventsConnectTimer);
+          browserEventsConnectTimer = null;
           realtimeStatus.value = 'connected';
+          if (browserEventsStableTimer !== null) clearTimeout(browserEventsStableTimer);
+          browserEventsStableTimer = setTimeout(() => {
+            browserEventsStableTimer = null;
+            browserEventsRetryAttempt = 0;
+          }, 30000);
+          if (browserEventsRetryTimer !== null) clearTimeout(browserEventsRetryTimer);
+          browserEventsRetryTimer = null;
           // A reconnect establishes a new event-stream epoch. Drop per-Agent
           // server timestamp watermarks so a server clock correction/restart
           // cannot make every new telemetry sample look older than the old socket.
@@ -663,6 +712,8 @@ createApp({
         socket.onerror = () => { try { socket.close(); } catch (_) {} };
         socket.onclose = () => {
           if (generation !== browserEventsGeneration) return;
+          if (browserEventsConnectTimer !== null) clearTimeout(browserEventsConnectTimer);
+          browserEventsConnectTimer = null;
           const wasCurrentSocket = browserEventsSocket === socket;
           if (wasCurrentSocket) {
             browserEventsSocket = null;
@@ -672,11 +723,10 @@ createApp({
             rejectPendingBrowserWSRequests('实时通道已断开，操作结果未确认；请刷新状态后再决定是否重试');
           }
           if (!wasCurrentSocket || browserEventsStopped || !token.value) return;
+          if (browserEventsStableTimer !== null) clearTimeout(browserEventsStableTimer);
+          browserEventsStableTimer = null;
           realtimeStatus.value = 'reconnecting';
-          browserEventsRetryTimer = setTimeout(() => {
-            browserEventsRetryTimer = null;
-            connectBrowserEvents();
-          }, 3000);
+          scheduleBrowserEventsReconnect();
         };
       } catch (e) {
         if (generation !== browserEventsGeneration) return;
@@ -687,10 +737,7 @@ createApp({
         }
         realtimeStatus.value = 'reconnecting';
         if (!browserEventsStopped && token.value) {
-          browserEventsRetryTimer = setTimeout(() => {
-            browserEventsRetryTimer = null;
-            connectBrowserEvents();
-          }, 3000);
+          scheduleBrowserEventsReconnect();
         }
       }
     };
