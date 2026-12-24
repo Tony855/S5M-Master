@@ -2945,6 +2945,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				return fmt.Errorf("WebSocket 命令缺少有效 ID")
 			}
 			cmd := *commandEnvelope.Command
+			var hostIsolationEvidence string
 			commandStatus, message, _, journalErr := executeAgentCommandWithJournal(cmd, func() (string, string, error) {
 				lifecycleState, lifecycleErr := readAgentRuntimeLifecycleState()
 				if lifecycleErr != nil {
@@ -2959,7 +2960,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				case "update_mihomo":
 					message, commandErr = updateMihomoKernel(cmd)
 				case "host_isolation.apply":
-					message, _, commandErr = applyAgentHostIsolationCommand(cmd)
+					message, hostIsolationEvidence, commandErr = applyAgentHostIsolationCommand(cmd)
 				default:
 					commandErr = fmt.Errorf("不支持的 Agent 命令类型: %s", cmd.Type)
 				}
@@ -2982,6 +2983,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				"type": "command.ack", "id": cmd.ID,
 				"command_status": commandStatus, "message": message,
 			}
+			if hostIsolationEvidence != "" { ackPayload["config"] = hostIsolationEvidence }
 			if err := writeAgentWSJSON(conn, ackPayload); err != nil {
 				return fmt.Errorf("命令已执行但 ACK 发送失败（服务端将按命令 ID 幂等重投）: %w", err)
 			}
