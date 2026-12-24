@@ -5,6 +5,13 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const source = fs.readFileSync('server/web/app.js', 'utf8');
+const agentMarkup = fs.readFileSync('agent/index.html', 'utf8');
+assert.match(agentMarkup, /授权状态[\s\S]*id="authorizationStatus"/,
+  'Agent UI must expose one authorization status');
+assert.match(agentMarkup, /连接状态[\s\S]*id="connectionStatus"/,
+  'Agent UI must expose one connection status');
+assert.doesNotMatch(agentMarkup, /statusDot|Agent 在线|Agent 离线|服务器地址/,
+  'Agent UI must not show a duplicate top-level connection badge or server address');
 const instanceMarkup = fs.readFileSync('server/web/index.html', 'utf8');
 const instanceStatusMarkup = instanceMarkup.match(/<div class="instance-statuses"[\s\S]*?<\/div>/);
 assert.ok(instanceStatusMarkup, 'Master instance status group must exist');
