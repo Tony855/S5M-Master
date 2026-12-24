@@ -81,7 +81,7 @@ func TestAgentHostIsolationCannotEnableWithEmptyAllowlist(t *testing.T) {
 	}); err != nil { t.Fatal(err) }
 	recorder := httptest.NewRecorder()
 	app.handleSaveAgentHostIsolation(recorder, hostIsolationRequest(http.MethodPut, code,
-		`{"expected_generation":0,"enabled":true,"policy":{"version":1,"trusted_sources":{"ipv4":[],"ipv6":[]}}}`))
+		`{"expected_generation":0,"enabled":true,"policy":{"version":1,"trusted_sources":{"ipv4":["192.0.2.10"],"ipv6":[]}}}`))
 	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "白名单为空时不能启用") {
 		t.Fatalf("empty allowlist enable status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
@@ -164,7 +164,7 @@ func TestAgentHostIsolationRejectsDefaultRouteAndUnboundAgent(t *testing.T) {
 
 	unbound := httptest.NewRecorder()
 	app.handleSaveAgentHostIsolation(unbound, hostIsolationRequest(http.MethodPut, "unknown_node",
-		`{"expected_generation":0,"enabled":true,"policy":{"version":1,"trusted_sources":{"ipv4":[],"ipv6":[]}}}`))
+		`{"expected_generation":0,"enabled":true,"policy":{"version":1,"trusted_sources":{"ipv4":["192.0.2.10"],"ipv6":[]}}}`))
 	if unbound.Code != http.StatusNotFound { t.Fatalf("unbound Agent status=%d body=%s", unbound.Code, unbound.Body.String()) }
 }
 
@@ -187,7 +187,7 @@ func TestAgentHostIsolationRejectsRouterOSAndStaleCapabilities(t *testing.T) {
 			}); err != nil { t.Fatal(err) }
 			recorder := httptest.NewRecorder()
 			app.handleSaveAgentHostIsolation(recorder, hostIsolationRequest(http.MethodPut, code,
-				`{"expected_generation":0,"enabled":true,"policy":{"version":1,"trusted_sources":{"ipv4":[],"ipv6":[]}}}`))
+				`{"expected_generation":0,"enabled":true,"policy":{"version":1,"trusted_sources":{"ipv4":["192.0.2.10"],"ipv6":[]}}}`))
 			if recorder.Code != http.StatusConflict { t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String()) }
 		})
 	}
@@ -197,6 +197,6 @@ func TestAgentHostIsolationRejectsRouterOSAndStaleCapabilities(t *testing.T) {
 	}); err != nil { t.Fatal(err) }
 	recorder := httptest.NewRecorder()
 	app.handleSaveAgentHostIsolation(recorder, hostIsolationRequest(http.MethodPut, code,
-		`{"expected_generation":0,"enabled":true,"policy":{"version":1,"trusted_sources":{"ipv4":[],"ipv6":[]}}}`))
+		`{"expected_generation":0,"enabled":true,"policy":{"version":1,"trusted_sources":{"ipv4":["192.0.2.10"],"ipv6":[]}}}`))
 	if recorder.Code != http.StatusConflict { t.Fatalf("stale capability status=%d body=%s", recorder.Code, recorder.Body.String()) }
 }
