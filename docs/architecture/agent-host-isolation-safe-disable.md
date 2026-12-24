@@ -38,3 +38,14 @@ The Linux Docker controller supports a read-only publication inspection. The hos
 - Changed container ID or published bindings between inspection and execution rejects the disable request without changing host state.
 - Unknown nftables ownership, unknown systemd state, stale command, or offline Agent never results in a disabled status.
 - Tests prove that only the S5M-owned table and exact S5M units are affected and that rollback restores the prior protection.
+
+## nftables ownership marker (implemented prerequisite)
+
+Newly rendered normal and Docker-prestart tables carry the exact table comment
+`s5m-agent-host-isolation-owned-v1`. The controller refuses to replace an
+existing table unless that exact marker is present, and verifies the marker
+again after applying a candidate. A same-named table without the marker,
+including a table created by an older S5M build, is treated as unowned: the
+controller leaves it untouched and fails closed. This intentionally blocks
+automatic legacy-table replacement until a separately tested, strict legacy
+migration path exists. It does not enable disable/teardown.
