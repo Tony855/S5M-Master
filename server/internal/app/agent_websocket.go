@@ -52,7 +52,6 @@ type browserEventClient struct {
 	username    string
 	authVersion int64
 	ctx         context.Context
-	cancel      context.CancelFunc
 	mu          sync.Mutex
 }
 
@@ -154,7 +153,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	clientCtx, cancelClient := context.WithCancel(context.Background())
-	client := &browserEventClient{conn: conn, username: issued.Username, authVersion: issued.AuthVersion, ctx: clientCtx, cancel: cancelClient}
+	client := &browserEventClient{conn: conn, username: issued.Username, authVersion: issued.AuthVersion, ctx: clientCtx}
 	a.browserWSMu.Lock()
 	if a.browserWSClients == nil {
 		a.browserWSClients = make(map[*browserEventClient]struct{})
@@ -245,11 +244,11 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		}
 		switch message.Type {
 		case "monitor.overview.get":
-			a.runBrowserHTTPHandlerAsync(client, message.RequestID, a.handleOverview, httptest.NewRequest(http.MethodGet, "/api/v1/monitor/overview", nil), browserEventsRPCSlots)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleOverview, httptest.NewRequest(http.MethodGet, "/api/v1/monitor/overview", nil))
 		case "agents.list.get":
-			a.runBrowserHTTPHandlerAsync(client, message.RequestID, a.handleGetAgents, httptest.NewRequest(http.MethodGet, "/api/v1/agents", nil), browserEventsRPCSlots)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleGetAgents, httptest.NewRequest(http.MethodGet, "/api/v1/agents", nil))
 		case "proxies.list.get":
-			a.runBrowserHTTPHandlerAsync(client, message.RequestID, a.handleListProxies, httptest.NewRequest(http.MethodGet, "/api/v1/proxies", nil), browserEventsRPCSlots)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleListProxies, httptest.NewRequest(http.MethodGet, "/api/v1/proxies", nil))
 		case "auth.password.change":
 			body, _ := json.Marshal(map[string]string{"old": message.PasswordOld, "new": message.PasswordNew})
 			req := httptest.NewRequest(http.MethodPut, "/api/v1/auth/password", strings.NewReader(string(body)))
