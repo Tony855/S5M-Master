@@ -189,16 +189,3 @@ jobs:
             docker buildx imagetools inspect "ghcr.io/tony855/$image:latest"
           done
 
-      - name: Remove temporary candidate tags
-        if: ${{ success() }}
-        shell: bash
-        env:
-          CANDIDATE: candidate-${{ github.run_id }}-${{ github.run_attempt }}
-        run: |
-          set -Eeuo pipefail
-          for image in s5m-agent s5m-agent-routeros; do
-            gh api --method DELETE "user/packages/container/$image/versions/$(gh api "user/packages/container/$image/versions" --jq ".[] | select(.metadata.container.tags[]? == \"$CANDIDATE\") | .id" | head -n1)" || true
-          done
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CANDIDATE: candidate-${{ github.run_id }}-${{ github.run_attempt }}
