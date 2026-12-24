@@ -108,6 +108,7 @@ func (a *App) Router(static fs.FS) http.Handler {
 		"POST /api/v1/events/ticket":               a.handleCreateBrowserEventsTicket,
 		"GET /api/v1/agents":                       a.handleGetAgents,
 		"GET /api/v1/agents/{code}/host-isolation": a.handleGetAgentHostIsolation,
+		"GET /api/v1/agents/{code}/host-isolation/audit": a.handleGetAgentHostIsolationAudit,
 		"PUT /api/v1/agents/{code}/host-isolation": a.handleSaveAgentHostIsolation,
 		"POST /api/v1/agents/{code}/subscription-token": a.handleRotateAgentSubscriptionToken,
 		"POST /api/v1/agents/generate":             a.handleGenerateAgentToken,
