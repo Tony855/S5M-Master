@@ -192,7 +192,7 @@ def prepare_disable_request(request: Any, runner=subprocess.run, controller: Pat
     """Create a short-lived, single-use challenge from a read-only Docker inspection."""
     if not isinstance(request, dict) or set(request) != {"version", "operation"}:
         raise ExecutorError("invalid disable preflight request fields")
-    if isinstance(request["version"], bool) or request["version"] != 1 or request["operation"] != "prepare_disable":
+    if isinstance(request["version"], bool) or not isinstance(request["version"], int) or request["version"] != 1 or request["operation"] != "prepare_disable":
         raise ExecutorError("unsupported disable preflight protocol or operation")
     container = os.environ.get("S5M_AGENT_CONTAINER", "s5m-agent")
     if not CONTAINER_PATTERN.fullmatch(container):
