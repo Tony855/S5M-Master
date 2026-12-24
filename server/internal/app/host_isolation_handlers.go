@@ -171,6 +171,10 @@ func (a *App) handleSaveAgentHostIsolation(w http.ResponseWriter, r *http.Reques
 		})
 		return
 	}
+	if !in.Enabled && !previous.Enabled {
+		writeErr(w, http.StatusConflict, "该 Agent 当前没有已启用的主机隔离策略")
+		return
+	}
 	next := hostisolation.ManagementState{
 		Version: 1, Enabled: in.Enabled, Generation: previous.Generation + 1, Policy: policy,
 	}
