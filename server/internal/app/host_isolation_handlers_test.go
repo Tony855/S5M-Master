@@ -81,7 +81,7 @@ func TestAgentHostIsolationCannotEnableWithEmptyAllowlist(t *testing.T) {
 	}); err != nil { t.Fatal(err) }
 	recorder := httptest.NewRecorder()
 	app.handleSaveAgentHostIsolation(recorder, hostIsolationRequest(http.MethodPut, code,
-		`{"expected_generation":0,"enabled":true,"policy":{"version":1,"trusted_sources":{"ipv4":["192.0.2.10"],"ipv6":[]}}}`))
+		`{"expected_generation":0,"enabled":true,"policy":{"version":1,"trusted_sources":{"ipv4":[],"ipv6":[]}}}`))
 	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "白名单为空时不能启用") {
 		t.Fatalf("empty allowlist enable status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
