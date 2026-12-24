@@ -266,6 +266,7 @@ func TestBrowserWebSocketEndToEndPingSurvivesBlockedSessionLookup(t *testing.T) 
 	if connected["type"] != "connected" {
 		t.Fatalf("first event type=%v, want connected", connected["type"])
 	}
+	_ = conn.SetReadDeadline(time.Now().Add(70 * time.Second))
 
 	// Hold the only database connection. The server-side RPC worker must block
 	// while revalidating the administrator session, but the WebSocket read loop
@@ -291,8 +292,16 @@ func TestBrowserWebSocketEndToEndPingSurvivesBlockedSessionLookup(t *testing.T) 
 	}
 
 	pongReceived := make(chan struct{}, 1)
+	serverPingReceived := make(chan string, 2)
 	resultReceived := make(chan map[string]any, 1)
 	readErrors := make(chan error, 1)
+	conn.SetPingHandler(func(data string) error {
+		select {
+		case serverPingReceived <- data:
+		default:
+		}
+		return conn.WriteControl(websocket.PongMessage, []byte(data), time.Now().Add(time.Second))
+	})
 	conn.SetPongHandler(func(string) error {
 		select {
 		case pongReceived <- struct{}{}:
@@ -310,7 +319,6 @@ func TestBrowserWebSocketEndToEndPingSurvivesBlockedSessionLookup(t *testing.T) 
 			var envelope map[string]any
 			if json.Unmarshal(payload, &envelope) == nil && envelope["type"] == "request.result" {
 				resultReceived <- envelope
-				return
 			}
 		}
 	}()
@@ -343,5 +351,37 @@ func TestBrowserWebSocketEndToEndPingSurvivesBlockedSessionLookup(t *testing.T) 
 		t.Fatalf("read RPC response after database recovery: %v", err)
 	case <-time.After(3 * time.Second):
 		t.Fatal("RPC did not complete after releasing the database connection")
+	}
+
+	// Keep the real authenticated browser connection open for two server
+	// heartbeat cycles. The client answers both Ping frames, which must refresh
+	// the server's 90-second read deadline rather than letting the socket expire.
+	for i := 0; i < 2; i++ {
+		select {
+		case payload := <-serverPingReceived:
+			if payload != "s5m" {
+				t.Fatalf("server Ping payload=%q, want s5m", payload)
+			}
+		case readErr := <-readErrors:
+			t.Fatalf("browser WebSocket closed before heartbeat %d: %v", i+1, readErr)
+		case <-time.After(30 * time.Second):
+			t.Fatalf("server heartbeat %d was not received", i+1)
+		}
+	}
+
+	_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "test complete"), time.Now().Add(time.Second))
+	_ = conn.Close()
+	cleanupDeadline := time.Now().Add(2 * time.Second)
+	for {
+		app.browserWSMu.Lock()
+		activeConnections := len(app.browserWSClients)
+		app.browserWSMu.Unlock()
+		if activeConnections == 0 && len(browserEventsConnectionSlots) == 0 {
+			break
+		}
+		if time.Now().After(cleanupDeadline) {
+			t.Fatalf("browser WebSocket cleanup incomplete: clients=%d slots=%d", activeConnections, len(browserEventsConnectionSlots))
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
