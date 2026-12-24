@@ -135,8 +135,8 @@ def apply_request(request: Any, runner=subprocess.run, policy_path: Path = POLIC
         raise ExecutorError("invalid request fields")
     if isinstance(request["version"], bool) or not isinstance(request["version"], int) or request["version"] != 1 or request["operation"] != "apply_policy":
         raise ExecutorError("unsupported executor protocol or operation")
-    if request["enabled"] is not True:
-        raise ExecutorError("disable is not supported by this executor")
+    if not isinstance(request["enabled"], bool):
+        raise ExecutorError("enabled must be a boolean")
     generation = request["generation"]
     if isinstance(generation, bool) or not isinstance(generation, int) or not 1 <= generation <= 2**63 - 1:
         raise ExecutorError("invalid policy generation")
@@ -163,6 +163,27 @@ def apply_request(request: Any, runner=subprocess.run, policy_path: Path = POLIC
         raise ExecutorError("same generation cannot carry a different policy digest")
 
     container = os.environ.get("S5M_AGENT_CONTAINER", "s5m-agent")
+    if request["enabled"] is False:
+        result = runner([sys.executable, str(controller), "--disable", "--container", container],
+                        text=True, capture_output=True, check=False, timeout=90)
+        if result.returncode != 0:
+            raise ExecutorError("host controller failed to disable or verify Host isolation")
+        try:
+            evidence = json.loads(result.stdout)
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise ExecutorError("host controller returned invalid disable evidence") from exc
+        if not isinstance(evidence, dict) or evidence.get("verified") is not True or evidence.get("disabled") is not True or evidence.get("scope") != "linux-docker-host":
+            raise ExecutorError("Host isolation disable evidence is not verified")
+        for path in (policy_path, state_path):
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue
+            if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or (require_root and info.st_uid != 0):
+                raise ExecutorError("refusing to remove unsafe Host isolation state file")
+            path.unlink()
+        return {"status": "success", "generation": generation, "sha256": digest,
+                "verified": True, "scope": "linux-docker-host", "disabled": True}
     if not CONTAINER_PATTERN.fullmatch(container):
         raise ExecutorError("configured Agent container name is invalid")
     _atomic_write(policy_path, policy, require_root=require_root)
