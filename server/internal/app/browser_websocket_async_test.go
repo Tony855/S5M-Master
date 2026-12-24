@@ -274,15 +274,25 @@ func TestBrowserWebSocketEndToEndPingSurvivesBlockedSessionLookup(t *testing.T) 
 	if err != nil {
 		t.Fatalf("begin database connection hold: %v", err)
 	}
+	waitCountBefore := store.db.Stats().WaitCount
 	if err := conn.WriteJSON(map[string]any{
 		"type": "settings.get", "request_id": "db-blocked-rpc",
 	}); err != nil {
 		_ = tx.Rollback()
 		t.Fatalf("send RPC while database connection is held: %v", err)
 	}
-	time.Sleep(50 * time.Millisecond)
+	waitDeadline := time.Now().Add(2 * time.Second)
+	for store.db.Stats().WaitCount == waitCountBefore {
+		if time.Now().After(waitDeadline) {
+			_ = tx.Rollback()
+			t.Fatal("RPC did not reach the blocked administrator session lookup")
+		}
+		time.Sleep(time.Millisecond)
+	}
 
 	pongReceived := make(chan struct{}, 1)
+	resultReceived := make(chan map[string]any, 1)
+	readErrors := make(chan error, 1)
 	conn.SetPongHandler(func(string) error {
 		select {
 		case pongReceived <- struct{}{}:
@@ -290,6 +300,21 @@ func TestBrowserWebSocketEndToEndPingSurvivesBlockedSessionLookup(t *testing.T) 
 		}
 		return nil
 	})
+	go func() {
+		for {
+			_, payload, readErr := conn.ReadMessage()
+			if readErr != nil {
+				readErrors <- readErr
+				return
+			}
+			var envelope map[string]any
+			if json.Unmarshal(payload, &envelope) == nil && envelope["type"] == "request.result" {
+				resultReceived <- envelope
+				return
+			}
+		}
+	}()
+
 	if err := conn.WriteControl(websocket.PingMessage, []byte("db-blocked-probe"), time.Now().Add(time.Second)); err != nil {
 		_ = tx.Rollback()
 		t.Fatalf("send Ping while RPC is blocked: %v", err)
@@ -298,6 +323,9 @@ func TestBrowserWebSocketEndToEndPingSurvivesBlockedSessionLookup(t *testing.T) 
 	case <-pongReceived:
 		// The real server handler read loop processed Ping while its RPC worker
 		// was blocked on the database pool.
+	case err := <-readErrors:
+		_ = tx.Rollback()
+		t.Fatalf("read WebSocket while session lookup was blocked: %v", err)
 	case <-time.After(2 * time.Second):
 		_ = tx.Rollback()
 		t.Fatal("server did not return Pong while session lookup was blocked")
@@ -306,11 +334,14 @@ func TestBrowserWebSocketEndToEndPingSurvivesBlockedSessionLookup(t *testing.T) 
 	if err := tx.Rollback(); err != nil {
 		t.Fatalf("release held database connection: %v", err)
 	}
-	var result map[string]any
-	if err := conn.ReadJSON(&result); err != nil {
-		t.Fatalf("read RPC response after releasing database: %v", err)
-	}
-	if result["type"] != "request.result" || result["request_id"] != "db-blocked-rpc" || result["ok"] != true {
-		t.Fatalf("unexpected RPC response after database recovery: %#v", result)
+	select {
+	case result := <-resultReceived:
+		if result["type"] != "request.result" || result["request_id"] != "db-blocked-rpc" || result["ok"] != true {
+			t.Fatalf("unexpected RPC response after database recovery: %#v", result)
+		}
+	case err := <-readErrors:
+		t.Fatalf("read RPC response after database recovery: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("RPC did not complete after releasing the database connection")
 	}
 }
