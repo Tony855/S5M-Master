@@ -206,3 +206,31 @@ func (a *App) handleSaveAgentHostIsolation(w http.ResponseWriter, r *http.Reques
 	})
 }
 
+
+func (a *App) handleGetAgentHostIsolationAudit(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.PathValue("code"))
+	if !hostIsolationMachineCodePattern.MatchString(code) {
+		writeErr(w, http.StatusBadRequest, "Agent machine_code 无效")
+		return
+	}
+	machineToken, globalToken, err := a.store.AgentMachineCredential(code)
+	if err != nil || machineToken == "" || machineToken == globalToken {
+		writeErr(w, http.StatusNotFound, "Agent 不存在或未授权")
+		return
+	}
+	limit := 50
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		parsed, parseErr := strconv.Atoi(raw)
+		if parseErr != nil || parsed < 1 || parsed > 100 {
+			writeErr(w, http.StatusBadRequest, "limit 必须为 1 到 100")
+			return
+		}
+		limit = parsed
+	}
+	entries, err := a.store.ListAgentHostIsolationAudit(code, limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "读取主机隔离审计记录失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"machine_code": code, "items": entries})
+}
