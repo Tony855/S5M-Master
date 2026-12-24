@@ -3402,6 +3402,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "--validate-data-plane-live" {
+		if err := validateAgentDataPlaneLive(); err != nil {
+			fmt.Fprintf(os.Stderr, "Agent live data-plane guard rejected service: %v\\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--validate-data-plane-before-service" {
 		if err := validateAgentDataPlaneStart(); err != nil {
 			fmt.Fprintf(os.Stderr, "Agent data-plane startup guard rejected service: %v\n", err)
