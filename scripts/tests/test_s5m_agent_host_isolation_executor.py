@@ -95,6 +95,12 @@ class HostIsolationExecutorTests(unittest.TestCase):
             self.apply(self.request(digest="0" * 64))
         self.assertFalse(self.policy_path.exists())
 
+    def test_boolean_protocol_version_is_rejected(self):
+        request = self.request()
+        request["version"] = True
+        with self.assertRaisesRegex(executor.ExecutorError, "unsupported executor protocol"):
+            self.apply(request)
+
     def test_disable_is_rejected(self):
         with self.assertRaisesRegex(executor.ExecutorError, "disable is not supported"):
             self.apply(self.request(enabled=False))
