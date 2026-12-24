@@ -321,7 +321,7 @@ class PolicyTests(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stdout=foreign, stderr="")
             raise AssertionError(command)
         with tempfile.TemporaryDirectory() as root, patch.object(host, "LOCK_FILE", str(Path(root) / "lock")):
-            with self.assertRaisesRegex(host.PolicyError, "ownership marker"):
+            with self.assertRaisesRegex(host.PolicyError, "verified S5M ownership"):
                 host.disable_host_isolation(runner=runner)
         self.assertFalse(any(command[:2] == ["systemctl", "disable"] for command in calls))
         self.assertFalse(any(command[:2] == ["nft", "delete"] for command in calls))
