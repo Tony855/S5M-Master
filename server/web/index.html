@@ -86,6 +86,47 @@
           <el-button type="primary" :loading="queueingKernelUpdate" :disabled="kernelUpdateInfoLoading || !kernelUpdateInfo || !!kernelUpdateInfo.error || !kernelUpdateSHA256" @click="queueAgentKernelUpdate">一键更新</el-button>
         </template>
       </el-dialog>
+      <el-dialog v-model="hostIsolationDialog" title="Agent 主机访问白名单" width="min(760px, 96vw)" :close-on-click-modal="false" destroy-on-close>
+        <div v-if="hostIsolationLoading" class="empty-state">正在读取主机隔离策略与审计记录…</div>
+        <template v-else-if="hostIsolationState">
+          <div class="host-isolation-summary">
+            <div><span class="section-hint">目标设备</span><strong>{{ hostIsolationMachineCode }}</strong></div>
+            <div><span class="section-hint">期望 Generation</span><strong>#{{ hostIsolationState.generation }}</strong></div>
+            <div><span class="section-hint">已验证应用</span><strong>#{{ hostIsolationState.applied_generation || 0 }}</strong></div>
+            <div><span class="section-hint">同步状态</span><el-tag size="small" :type="hostIsolationState.sync_status === 'applied' ? 'success' : (hostIsolationState.sync_status === 'failed' ? 'danger' : 'warning')">{{ hostIsolationState.sync_status === 'applied' ? '已验证生效' : (hostIsolationState.sync_status === 'failed' ? '执行失败' : (hostIsolationState.sync_status === 'not_configured' ? '未配置' : '等待 Agent 应用')) }}</el-tag></div>
+          </div>
+          <p class="section-hint host-isolation-digest">SHA-256：{{ hostIsolationState.sha256 || '尚未生成' }}</p>
+          <el-alert v-if="hostIsolationState.sync_status !== 'applied'" type="warning" :closable="false" show-icon title="当前显示的是主控端期望配置；只有 Agent 返回宿主机验证证据后才会标记为已生效。" />
+          <div class="host-isolation-editor">
+            <div class="subsection-heading"><span>可信来源 IP / CIDR</span><span class="section-hint">每行一条；支持 IPv4、IPv6 混合粘贴</span></div>
+            <el-input v-model="hostIsolationInput" type="textarea" :rows="11" resize="vertical" placeholder="例如：&#10;192.0.2.10&#10;198.51.100.0/24&#10;2001:db8::10/128" />
+            <div class="host-isolation-preview">
+              <span>IPv4：<strong>{{ hostIsolationParsed.ipv4.length }}</strong></span>
+              <span>IPv6：<strong>{{ hostIsolationParsed.ipv6.length }}</strong></span>
+              <span>重复：<strong>{{ hostIsolationParsed.duplicates.length }}</strong></span>
+              <span :class="{ 'instance-summary-error': hostIsolationParsed.invalid.length }">无法识别：<strong>{{ hostIsolationParsed.invalid.length }}</strong></span>
+            </div>
+            <div v-if="hostIsolationParsed.invalid.length" class="instance-summary-error">无法识别的行：{{ hostIsolationParsed.invalid.map(item => item.line + '（' + item.value + '）').join('、') }}</div>
+            <div v-if="hostIsolationParsed.duplicates.length" class="section-hint">重复项保存时自动去重：{{ hostIsolationParsed.duplicates.join('、') }}</div>
+            <p class="import-note">安全说明：空白列表代表拒绝所有主机来源访问，不代表关闭隔离。当前版本不提供关闭隔离或清除防火墙规则的操作。</p>
+          </div>
+          <div class="subsection-heading host-isolation-audit-heading"><span>管理员操作审计</span><span class="section-hint">最近 {{ hostIsolationAudit.length }} 条</span></div>
+          <div v-if="!hostIsolationAudit.length" class="empty-state compact-empty">暂无审计记录</div>
+          <div v-else class="host-isolation-audit-list">
+            <div v-for="entry in hostIsolationAudit" :key="entry.id" class="host-isolation-audit-row">
+              <div><strong>{{ entry.action === 'policy_retry' ? '重试应用' : '修改白名单' }}</strong><span class="section-hint"> · {{ entry.actor_username }}</span></div>
+              <div class="section-hint">Generation #{{ entry.generation }} · {{ new Date(entry.created_at).toLocaleString() }}</div>
+              <code>{{ entry.policy_sha256 }}</code>
+            </div>
+          </div>
+        </template>
+        <div v-if="hostIsolationError" class="instance-summary-error" role="alert">{{ hostIsolationError }}</div>
+        <template #footer>
+          <el-button @click="hostIsolationDialog = false">关闭</el-button>
+          <el-button v-if="hostIsolationState && hostIsolationState.sync_status === 'failed'" type="warning" plain :loading="hostIsolationRetrying" @click="retryAgentHostIsolation">重试应用</el-button>
+          <el-button type="primary" :loading="hostIsolationSaving" :disabled="hostIsolationLoading || !hostIsolationState || hostIsolationParsed.invalid.length > 0" @click="saveAgentHostIsolation">保存并下发</el-button>
+        </template>
+      </el-dialog>
       <div v-if="page === 'dashboard'">
         <section class="dashboard-metric-section" aria-labelledby="dashboard-node-metrics-title">
           <h2 id="dashboard-node-metrics-title" class="dashboard-metric-heading">节点与代理</h2>
@@ -398,6 +439,7 @@
               <div class="instance-actions" role="group" :aria-label="'实例操作 ' + item.code">
                 <el-button size="small" type="primary" plain @click="openProxiesForMachine(item.code)">关联代理（{{ getMachineProxyCount(item.code) }}）</el-button>
                 <el-button size="small" @click="openNodeConfigForMachine(item.code)">独立配置</el-button>
+                <el-button size="small" type="success" plain @click="openAgentHostIsolation(item.code)">主机白名单</el-button>
                 <el-button size="small" type="warning" plain @click="openAgentKernelUpdate(item.code)">更新 Mihomo</el-button>
                 <el-button size="small" type="info" plain :loading="subscriptionTokenBusy[item.code]" :disabled="subscriptionTokenBusy[item.code]" @click="rotateAgentSubscriptionToken(item.code)">生成/轮换订阅链接</el-button>
                 <el-button size="small" type="danger" plain @click="deleteAgent(item.code)">撤销绑定</el-button>
