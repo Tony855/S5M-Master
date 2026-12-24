@@ -68,9 +68,11 @@ func (a *App) handleGetAgentHostIsolation(w http.ResponseWriter, r *http.Request
 		var result struct {
 			Type string `json:"type"`
 			Status string `json:"status"`
+			Generation uint64 `json:"generation"`
+			SHA256 string `json:"sha256"`
 			Config string `json:"config"`
 		}
-		if json.Unmarshal([]byte(resultRaw), &result) == nil && result.Type == "host_isolation.apply" {
+		if json.Unmarshal([]byte(resultRaw), &result) == nil && result.Type == "host_isolation.apply" && result.Generation == state.Generation && result.SHA256 == state.SHA256 {
 			var evidence struct {
 				Generation uint64 `json:"generation"`
 				SHA256 string `json:"sha256"`
@@ -79,7 +81,7 @@ func (a *App) handleGetAgentHostIsolation(w http.ResponseWriter, r *http.Request
 			if json.Unmarshal([]byte(result.Config), &evidence) == nil && evidence.Verified {
 				appliedGeneration, appliedSHA256 = evidence.Generation, evidence.SHA256
 			}
-			if result.Status == "failed" && appliedGeneration < state.Generation {
+			if result.Status == "failed" {
 				syncStatus = "failed"
 			} else if appliedGeneration == state.Generation && appliedSHA256 == state.SHA256 {
 				syncStatus = "applied"
