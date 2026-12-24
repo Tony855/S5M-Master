@@ -74,3 +74,28 @@ assert.match(html, /空白列表代表拒绝所有/,
   'The UI must explain that an empty allowlist means deny-all, not disable');
 
 console.log('PASS admin page response contract regression tests');
+
+const desktopProxyLayout = html.match(/<div v-if="!isCompactViewport" class="proxy-table-region"[^>]*>/);
+assert.ok(desktopProxyLayout, 'desktop proxy table must be conditionally mounted only on desktop widths');
+const mobileProxyLayout = html.match(/<div v-if="isCompactViewport" v-loading="loadingProxies">/);
+assert.ok(mobileProxyLayout, 'mobile proxy cards must be conditionally mounted only on compact widths');
+assert.match(source, /const isCompactViewport = ref\(typeof window !== 'undefined' && window\.innerWidth <= 760\)/,
+  'proxy layout selection must use the same 760px responsive breakpoint as CSS');
+assert.match(source, /window\.addEventListener\('resize', updateCompactViewport, \{ passive: true \}\)/,
+  'proxy layout must follow viewport changes without a blocking resize listener');
+assert.match(source, /watch\(isCompactViewport, compact => \{[\s\S]*if \(!compact\) syncDesktopProxySelection\(\)/,
+  'selected mobile proxy IDs must be restored when the desktop table remounts');
+assert.match(source, /window\.removeEventListener\('resize', updateCompactViewport\)/,
+  'viewport listener must be released when the app unmounts');
+
+assert.match(html, /v-else-if="!isCompactViewport" class="remote-mihomo-table-wrap desktop-remote-table"/,
+  'dashboard desktop node table must be mounted only on desktop widths');
+assert.match(html, /v-if="isCompactViewport && overview\.remote_nodes && overview\.remote_nodes\.length" class="remote-node-cards"/,
+  'dashboard mobile node cards must be mounted only on compact widths');
+
+assert.match(source, /const selectedProxyIdSet = computed\(\(\) => new Set\(selectedProxyIds\.value\.map\(Number\)\)\)/,
+  'proxy selection lookups must use a Set rather than repeated linear includes scans');
+assert.match(source, /filteredProxies\.value\.every\(row => selectedProxyIdSet\.value\.has\(Number\(row\.id\)\)\)/,
+  'select-all state must use constant-time membership checks');
+assert.match(html, /selectedProxyIdSet\.has\(Number\(item\.id\)\)/,
+  'mobile proxy cards must use constant-time selection membership checks');
