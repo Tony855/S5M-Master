@@ -20,4 +20,17 @@ assert.match(html, /@click="loadMachineProxyModes\(\[\{ code: item\.code \}\]\)"
 assert.match(html, /:disabled="Boolean\(machineProxyModeLoadErrors\[item\.code\]\)"/,
   'saving a guessed default mode must be blocked while loading failed');
 
+assert.match(loader[0], /codes.some\\(code => typeof data\\[code\\] !== 'string'\\)/,
+  'missing per-machine mode values must not be replaced with a guessed default');
+assert.match(app, /machineProxyModeLoading\\[machineCode\\] \\|\\| machineProxyModeLoadErrors\\[machineCode\\]/,
+  'saving must be blocked while the mode is loading or failed');
+assert.match(app, /page.value === 'instances'\\) await loadMachineProxyModes\\(list\\)/,
+  'proxy modes must not be fetched during unrelated Agent list refreshes');
+assert.match(html, /:disabled="machineProxyModeLoading\\[item\\.code\\] \\|\\| Boolean\\(machineProxyModeLoadErrors\\[item\\.code\\]\\)"/,
+  'mode selector and save action must stay disabled until a valid value is loaded');
+assert.match(app, /generation !== hostIsolationLoadGeneration \\|\\| hostIsolationMachineCode\\.value !== machineCode/,
+  'late host-isolation responses must not overwrite another Agent dialog');
+assert.match(app, /generation !== kernelUpdateLoadGeneration \\|\\| kernelUpdateMachineCode\\.value !== machineCode/,
+  'late Mihomo update-info responses must not overwrite another Agent dialog');
+
 console.log('PASS admin instance proxy-mode feedback regression tests');
