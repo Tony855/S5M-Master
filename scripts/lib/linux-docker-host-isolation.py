@@ -766,6 +766,49 @@ def persist_host_evidence(evidence: dict[str, Any], path: str | os.PathLike[str]
         raise
     return str(target)
 
+def persist_published_bindings(mappings: list[dict[str, Any]]) -> None:
+    """Keep the boot guard's bindings aligned with the currently inspected container."""
+    target = Path("/var/lib/s5m-agent-host-isolation/published-bindings.json")
+    parent = target.parent
+    parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    parent_info = parent.lstat()
+    if stat.S_ISLNK(parent_info.st_mode) or not stat.S_ISDIR(parent_info.st_mode) or parent_info.st_uid != 0:
+        raise PolicyError("S5M publication state directory must be root-owned and non-symlink")
+    bindings = sorted({
+        (item["host_ip"], item["host_port"], item["protocol"])
+        for item in mappings
+    })
+    if not bindings:
+        try:
+            info = target.lstat()
+        except FileNotFoundError:
+            return
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_uid != 0:
+            raise PolicyError("refusing to remove unsafe S5M publication state file")
+        target.unlink()
+        return
+    payload = {"version": 1, "bindings": [
+        {"host_ip": host_ip, "host_port": host_port, "protocol": protocol}
+        for host_ip, host_port, protocol in bindings
+    ]}
+    fd, temporary = tempfile.mkstemp(prefix=".published-bindings.", dir=str(parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(payload, stream, sort_keys=True, separators=(",", ":"))
+            stream.write("\\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, 0o600)
+        os.chown(temporary, 0, 0)
+        os.replace(temporary, target)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
 def enable_host_isolation_units(runner=subprocess.run) -> None:
     """Restore only S5M monitoring units when an administrator re-enables isolation."""
     units = [
@@ -773,14 +816,16 @@ def enable_host_isolation_units(runner=subprocess.run) -> None:
         "s5m-agent-host-isolation-reconcile.timer",
     ]
     bindings = Path("/var/lib/s5m-agent-host-isolation/published-bindings.json")
-    if bindings.exists() or bindings.is_symlink():
-        units.append("s5m-agent-host-isolation-boot-guard.service")
     for unit in units:
         result = runner(["systemctl", "enable", "--now", unit],
                         text=True, capture_output=True, check=False)
         if result.returncode != 0:
             raise PolicyError("cannot enable S5M isolation unit " + unit +
                               ": " + (result.stderr or "").strip())
+    boot_guard = ["systemctl", "enable", "--now", "s5m-agent-host-isolation-boot-guard.service"] if bindings.exists() else ["systemctl", "disable", "--now", "s5m-agent-host-isolation-boot-guard.service"]
+    result = runner(boot_guard, text=True, capture_output=True, check=False)
+    if result.returncode != 0:
+        raise PolicyError("cannot reconcile S5M boot guard: " + (result.stderr or "").strip())
 
 
 def disable_host_isolation(runner=subprocess.run) -> dict[str, Any]:
@@ -875,6 +920,7 @@ def main() -> int:
             mappings = discover_container(args.container)
             script, digest = render_nftables(policy, mappings)
             apply_nftables(script)
+            persist_published_bindings(mappings)
             enable_host_isolation_units()
             record_reconcile(args.container)
             result = {"scope": HOST_EVIDENCE_SCOPE, "container": args.container,
