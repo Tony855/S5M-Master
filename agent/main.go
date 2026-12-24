@@ -1546,7 +1546,7 @@ type hostIsolationExecutorResponse struct {
 }
 
 func applyAgentHostIsolationCommand(cmd agentCommand) (string, string, error) {
-	if cmd.Generation == 0 || !cmd.Enabled || len(cmd.Policy) == 0 || len(cmd.Policy) > 48<<10 || len(cmd.SHA256) != 64 {
+	if cmd.Generation == 0 || len(cmd.Policy) == 0 || len(cmd.Policy) > 48<<10 || len(cmd.SHA256) != 64 {
 		return "", "", fmt.Errorf("主机访问白名单命令字段无效或请求关闭隔离")
 	}
 	var policy map[string]any
@@ -1555,7 +1555,7 @@ func applyAgentHostIsolationCommand(cmd agentCommand) (string, string, error) {
 	}
 	payload, err := json.Marshal(map[string]any{
 		"version": 1, "operation": "apply_policy", "generation": cmd.Generation,
-		"sha256": cmd.SHA256, "enabled": true, "policy": policy,
+		"sha256": cmd.SHA256, "enabled": cmd.Enabled, "policy": policy,
 	})
 	if err != nil || len(payload) > 64<<10 { return "", "", fmt.Errorf("主机访问白名单请求无效或超过限制") }
 	conn, err := net.DialTimeout("unix", "/run/s5m-agent-host-isolation/control/control.sock", 5*time.Second)
