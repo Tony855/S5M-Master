@@ -1997,7 +1997,8 @@ func TestEnsureV2NetDNSBootstrapUsesDedicatedDoTAndIsIdempotent(t *testing.T) {
 			if raw == required { found = true; break }
 		}
 		if !found { t.Errorf("Fake-IP exclusion %q missing: %#v", required, fakeIPFilter) }
-	}	rules := cfg["rules"].([]interface{})
+	}
+	rules := cfg["rules"].([]interface{})
 	want := []interface{}{
 		"DOMAIN,bind.v2net.cc,DIRECT",
 		"IP-CIDR,223.5.5.5/32,DIRECT,no-resolve",
