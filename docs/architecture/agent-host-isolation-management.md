@@ -46,7 +46,7 @@ Entry point: Node device management -> selected Linux Docker Agent -> Security -
 - A disable request is a distinct lifecycle operation, not an empty allowlist. Before removing S5M-owned protection, inspect current Docker publications and require an explicit, separately confirmed unsafe-exposure acknowledgement if any non-loopback Agent publication remains. Never touch SSH or unrelated firewall resources.
 - If teardown cannot be proven safe, reject disable and keep the last-known protection.
 
-## Rollout and acceptance gates
+## Current implementation boundary\n\nThe first backend slice now provides strict CIDR normalization, per-Agent desired-state persistence, optimistic generation checks, admin-only HTTP route registration, and generic-settings redaction. The API explicitly reports `pending_agent_protocol`; it does not claim that a firewall policy was delivered or applied. Durable audit storage, authenticated Agent command execution/ACK, observed-state persistence, safe-disable execution, and the management UI remain outstanding.\n\n## Rollout and acceptance gates
 
 1. Add backend persistence, strict DTO validation, generation/digest handling, admin-only endpoints and audit tests.
 2. Add Agent command execution, durable journal/replay behavior, restart reconciliation and Linux-only runtime tests.
