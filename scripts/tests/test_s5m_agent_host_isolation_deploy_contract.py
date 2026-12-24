@@ -78,5 +78,6 @@ recreate=interactive.split("do_recreate() {",1)[1].split("# ---------- 生命周
 assert 'local -a successful_wipe_backups=("${DATA_DIR}".backup.*.tar.gz)' in recreate
 assert '[[ -f "${backup_file}" && ! -L "${backup_file}" ]] || continue' in recreate
 assert recreate.rindex("if ! verify_container; then") < recreate.index("local -a successful_wipe_backups=")
-assert 'if [[ "${wipe_data}" == "true" ]]; then' in recreate[recreate.index("local -a successful_wipe_backups=")-80:]
+assert 'if [[ "${wipe_data}" == "true" ]]; then' in recreate
+assert recreate.index('if [[ "${wipe_data}" == "true" ]]; then') < recreate.index("local -a successful_wipe_backups=")
 assert "永久保留" not in recreate
