@@ -2,7 +2,6 @@ package app
 
 import (
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -153,4 +152,3 @@ func (a *App) handleSaveAgentHostIsolation(w http.ResponseWriter, r *http.Reques
 	})
 }
 
-var _ = fmt.Sprintf
