@@ -107,6 +107,12 @@ func (w *adminGzipResponseWriter) WriteHeader(statusCode int) {
 	}
 	w.Header().Del("Content-Length")
 	w.Header().Set("Content-Encoding", "gzip")
+	// Content-Encoding changes the representation bytes. A weak validator
+	// keeps the identity and gzip variants semantically equivalent without
+	// incorrectly claiming byte-for-byte identity.
+	if etag := w.Header().Get("ETag"); etag != "" && !strings.HasPrefix(etag, "W/") {
+		w.Header().Set("ETag", "W/"+etag)
+	}
 	w.compressed = true
 	w.ResponseWriter.WriteHeader(statusCode)
 }
@@ -194,7 +200,7 @@ func matchesIfNoneMatch(values []string, current string) bool {
 	for _, value := range values {
 		for _, candidate := range strings.Split(value, ",") {
 			candidate = strings.TrimSpace(candidate)
-			if candidate == "*" || candidate == current || strings.TrimPrefix(candidate, "W/") == current {
+			if candidate == "*" || strings.TrimPrefix(candidate, "W/") == strings.TrimPrefix(current, "W/") {
 				return true
 			}
 		}
