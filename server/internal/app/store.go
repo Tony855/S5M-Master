@@ -198,6 +198,23 @@ func (s *Store) SaveAgentHostIsolationDesiredState(machineCode, stateKey, stateJ
 	var before string
 	err = tx.QueryRow(`SELECT value FROM settings WHERE key=? FOR UPDATE`, stateKey).Scan(&before)
 	if err != nil && err != sql.ErrNoRows { return fmt.Errorf("读取旧白名单审计快照失败: %w", err) }
+	var currentGeneration uint64
+	if before != "" {
+		var current struct { Generation uint64 `json:"generation"` }
+		if err := json.Unmarshal([]byte(before), &current); err != nil { return fmt.Errorf("旧白名单数据损坏，拒绝覆盖: %w", err) }
+		currentGeneration = current.Generation
+	}
+	if generation <= 0 || uint64(generation) != currentGeneration+1 {
+		return fmt.Errorf("白名单 Generation 已变化，拒绝提交并要求刷新")
+	}
+	var next struct {
+		Generation uint64 `json:"generation"`
+		SHA256 string `json:"sha256"`
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.Unmarshal([]byte(stateJSON), &next); err != nil || next.Generation != uint64(generation) || next.SHA256 != digest || !next.Enabled {
+		return fmt.Errorf("新白名单快照与审计 Generation、摘要或启用状态不一致")
+	}
 
 	if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, stateKey, stateJSON); err != nil {
 		return fmt.Errorf("保存白名单期望配置失败: %w", err)
@@ -240,6 +257,16 @@ func (s *Store) QueueAgentHostIsolationRetry(machineCode, commandJSON, actor str
 	err = tx.QueryRow(`SELECT value FROM settings WHERE key='agent_token' FOR SHARE`).Scan(&globalToken)
 	if err != nil && err != sql.ErrNoRows { return err }
 	if strings.TrimSpace(token) == "" || token == globalToken { return fmt.Errorf("Agent binding is no longer authorized") }
+	var currentState string
+	if err := tx.QueryRow(`SELECT value FROM settings WHERE key=? FOR SHARE`, hostIsolationSettingKey(machineCode)).Scan(&currentState); err != nil || currentState != stateJSON {
+		return fmt.Errorf("重试目标白名单已变化，拒绝排队")
+	}
+	var previousResult map[string]any
+	var resultRaw string
+	if err := tx.QueryRow(`SELECT value FROM settings WHERE key=? FOR SHARE`, "agent_command_result_"+machineCode).Scan(&resultRaw); err != nil ||
+		json.Unmarshal([]byte(resultRaw), &previousResult) != nil || previousResult["type"] != "host_isolation.apply" || previousResult["status"] != "failed" {
+		return fmt.Errorf("没有可重试的失败结果")
+	}
 	result, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING`, "agent_command_"+machineCode, commandJSON)
 	if err != nil { return err }
 	created, err := result.RowsAffected()
