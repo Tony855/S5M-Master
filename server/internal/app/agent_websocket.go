@@ -51,6 +51,8 @@ type browserEventClient struct {
 	conn        *websocket.Conn
 	username    string
 	authVersion int64
+	ctx         context.Context
+	cancel      context.CancelFunc
 	mu          sync.Mutex
 }
 
@@ -151,7 +153,8 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		return
 	}
-	client := &browserEventClient{conn: conn, username: issued.Username, authVersion: issued.AuthVersion}
+	clientCtx, cancelClient := context.WithCancel(context.Background())
+	client := &browserEventClient{conn: conn, username: issued.Username, authVersion: issued.AuthVersion, ctx: clientCtx, cancel: cancelClient}
 	a.browserWSMu.Lock()
 	if a.browserWSClients == nil {
 		a.browserWSClients = make(map[*browserEventClient]struct{})
@@ -159,6 +162,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 	a.browserWSClients[client] = struct{}{}
 	a.browserWSMu.Unlock()
 	defer func() {
+		cancelClient()
 		a.browserWSMu.Lock()
 		delete(a.browserWSClients, client)
 		a.browserWSMu.Unlock()
@@ -231,6 +235,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": "", "ok": false, "error": "缺少 request_id，无法关联操作结果"})
 			continue
 		}
+		a.runBrowserRPCAsync(client, message.RequestID, browserEventsRPCSlots, func(rpcCtx context.Context) {
 		// Revalidate the administrator session for every browser RPC, not only
 		// when the one-time WebSocket ticket is exchanged.
 		u, authErr := a.store.UserByUsername(client.username)
@@ -252,7 +257,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			ctx := context.WithValue(req.Context(), userKey, u)
 			ctx = context.WithValue(ctx, browserEventClientContextKey{}, client)
 			req = req.WithContext(ctx)
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handlePassword, req)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handlePassword, req)
 			// Deliver the password-change result before closing the initiating
 			// WebSocket. Its old JWT is already invalid and the browser logs out.
 			client.mu.Lock()
@@ -263,48 +268,48 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			client.mu.Unlock()
 			return
 		case "settings.get":
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleGetSettings, httptest.NewRequest(http.MethodGet, "/api/v1/settings", nil))
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleGetSettings, httptest.NewRequest(http.MethodGet, "/api/v1/settings", nil))
 		case "mihomo.template.get":
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleGetMihomoTemplate, httptest.NewRequest(http.MethodGet, "/api/v1/mihomo/template", nil))
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleGetMihomoTemplate, httptest.NewRequest(http.MethodGet, "/api/v1/mihomo/template", nil))
 		case "mihomo.template.nodes.get":
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleGetNodeTemplateStatus, httptest.NewRequest(http.MethodGet, "/api/v1/mihomo/template/nodes", nil))
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleGetNodeTemplateStatus, httptest.NewRequest(http.MethodGet, "/api/v1/mihomo/template/nodes", nil))
 		case "system.logs.get":
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleGetLogs, httptest.NewRequest(http.MethodGet, "/api/v1/logs", nil))
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleGetLogs, httptest.NewRequest(http.MethodGet, "/api/v1/logs", nil))
 		case "nodes.config-sync.retry":
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleRetryNodeConfigSync, httptest.NewRequest(http.MethodPost, "/api/v1/nodes/config-sync", nil))
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleRetryNodeConfigSync, httptest.NewRequest(http.MethodPost, "/api/v1/nodes/config-sync", nil))
 		case "agent.binding.generate":
 			body, _ := json.Marshal(map[string]string{"machine_code": message.MachineCode})
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/generate", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
 			req = req.WithContext(context.WithValue(req.Context(), userKey, u))
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleGenerateAgentToken, req)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleGenerateAgentToken, req)
 		case "agent.binding.revoke":
 			code := strings.TrimSpace(message.MachineCode)
 			if !regexp.MustCompile("^[A-Za-z0-9_-]{1,64}$").MatchString(code) {
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "机器码格式无效"})
-				continue
+				return
 			}
 			req := httptest.NewRequest(http.MethodDelete, "/api/v1/agents?code="+url.QueryEscape(code), nil)
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleDeleteAgent, req)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleDeleteAgent, req)
 		case "mihomo.template.publish":
 			body, _ := json.Marshal(map[string]string{"note": message.Note})
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/mihomo/template/publish", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handlePublishMihomoTemplate, req)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handlePublishMihomoTemplate, req)
 		case "mihomo.template.apply":
 			if message.TemplateVersion < 1 {
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "必须选择有效模板版本"})
-				continue
+				return
 			}
 			body, _ := json.Marshal(map[string]any{"machine_code": message.MachineCode, "version": message.TemplateVersion, "confirm": message.Confirm})
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/mihomo/template/apply", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleApplyMihomoTemplate, req)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleApplyMihomoTemplate, req)
 		case "mihomo.template.rollback":
 			body, _ := json.Marshal(map[string]any{"machine_code": message.MachineCode, "confirm": message.Confirm})
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/mihomo/template/rollback", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleRollbackNodeTemplate, req)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleRollbackNodeTemplate, req)
 		case "proxy.save":
 			idText := strings.TrimSpace(message.ProxyID)
 			method, path := http.MethodPost, "/api/v1/proxies"
@@ -312,13 +317,13 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 				id, err := strconv.ParseInt(idText, 10, 64)
 				if err != nil || id <= 0 || strconv.FormatInt(id, 10) != idText {
 					_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "代理 ID 无效"})
-					continue
+					return
 				}
 				method, path = http.MethodPut, "/api/v1/proxies/"+idText
 			}
 			if len(message.ProxyPayload) == 0 || len(message.ProxyPayload) > 1<<20 || !json.Valid(message.ProxyPayload) {
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "代理数据无效或超过 1 MiB"})
-				continue
+				return
 			}
 			req := httptest.NewRequest(method, path, strings.NewReader(string(message.ProxyPayload)))
 			req.Header.Set("Content-Type", "application/json")
@@ -329,46 +334,47 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			if method == http.MethodPut {
 				handler = a.handleUpdateProxy
 			}
-			a.runBrowserHTTPHandler(client, message.RequestID, handler, req)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, handler, req)
 		case "proxies.import":
 			if len(message.ImportContent) > 1<<20 {
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "代理导入请求超过 1 MiB 限制"})
-				continue
+				return
 			}
 			body, _ := json.Marshal(map[string]string{"content": message.ImportContent})
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/proxies/import", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleImportProxies, req)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleImportProxies, req)
 		case "mihomo.template.validate":
 			body, _ := json.Marshal(map[string]string{"yaml": message.YAML})
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/mihomo/template/validate", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleValidateMihomoTemplate, req)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleValidateMihomoTemplate, req)
 		case "mihomo.template.save":
 			body, _ := json.Marshal(map[string]string{"yaml": message.YAML})
 			req := httptest.NewRequest(http.MethodPut, "/api/v1/mihomo/template", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleSaveMihomoTemplateDraft, req)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleSaveMihomoTemplateDraft, req)
 		case "proxy.delete":
 			idText := strings.TrimSpace(message.ProxyID)
 			id, err := strconv.ParseInt(idText, 10, 64)
 			if err != nil || id <= 0 || strconv.FormatInt(id, 10) != idText {
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "代理 ID 无效"})
-				continue
+				return
 			}
 			req := httptest.NewRequest(http.MethodDelete, "/api/v1/proxies/"+strconv.FormatInt(id, 10), nil)
 			req.SetPathValue("id", strconv.FormatInt(id, 10))
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleDeleteProxy, req)
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleDeleteProxy, req)
 		case "mihomo.template.delete":
 			versionText := strings.TrimSpace(message.Version)
 			version, err := strconv.Atoi(versionText)
 			if err != nil || version < 1 || strconv.Itoa(version) != versionText {
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "模板版本号无效"})
-				continue
+				return
 			}
 			req := httptest.NewRequest(http.MethodDelete, "/api/v1/mihomo/template/"+strconv.Itoa(version), nil)
 			req.SetPathValue("version", strconv.Itoa(version))
 			rec := httptest.NewRecorder()
+			req = req.WithContext(browserRPCContext(rpcCtx, u, client))
 			a.handleDeleteMihomoTemplateVersion(rec, req)
 			var payload map[string]any
 			_ = json.Unmarshal(rec.Body.Bytes(), &payload)
@@ -387,6 +393,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		case "agent.mihomo.update-info":
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/agents/kernel-update-info?machine_code="+url.QueryEscape(message.MachineCode), nil)
 			rec := httptest.NewRecorder()
+			req = req.WithContext(browserRPCContext(rpcCtx, u, client))
 			a.handleAgentMihomoUpdateInfo(rec, req)
 			var payload map[string]any
 			_ = json.Unmarshal(rec.Body.Bytes(), &payload)
@@ -406,16 +413,16 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			if !regexp.MustCompile("^[A-Za-z0-9_-]{1,64}$").MatchString(code) ||
 				strings.TrimSpace(message.RequestID) == "" || len(requestID) > 128 {
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "Apply 目标或请求 ID 无效"})
-				continue
+				return
 			}
 			unlockNode := a.lockAgentWSCommand(code)
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			ctx, cancel := context.WithTimeout(rpcCtx, 15*time.Second)
 			snapshot, applyErr := a.createAgentApplySnapshot(ctx, code, requestID)
 			cancel()
 			unlockNode()
 			if applyErr != nil {
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": applyErr.Error()})
-				continue
+				return
 			}
 			_ = client.writeJSON(map[string]any{
 				"type": "request.result", "request_id": message.RequestID, "ok": true,
@@ -430,6 +437,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/nodes/"+message.MachineCode+"/config", nil)
 			req.SetPathValue("code", message.MachineCode)
 			rec := httptest.NewRecorder()
+			req = req.WithContext(browserRPCContext(rpcCtx, u, client))
 			a.handleGetNodeConfig(rec, req)
 			var payload map[string]any
 			_ = json.Unmarshal(rec.Body.Bytes(), &payload)
@@ -449,6 +457,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			req.Header.Set("Content-Type", "application/json")
 			req.SetPathValue("code", message.MachineCode)
 			rec := httptest.NewRecorder()
+			req = req.WithContext(browserRPCContext(rpcCtx, u, client))
 			a.handleSaveNodeConfig(rec, req)
 			var payload map[string]any
 			_ = json.Unmarshal(rec.Body.Bytes(), &payload)
@@ -465,12 +474,13 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		case "agent.mihomo.update":
 			if err := a.queueAgentMihomoUpdate(message.MachineCode, message.Version, message.SHA256); err != nil {
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": err.Error()})
-				continue
+				return
 			}
 			_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": true, "message": "更新任务已通过 WebSocket 排队"})
 		default:
 			_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "不支持的实时操作类型"})
 		}
+		})
 	}
 }
 
@@ -513,27 +523,41 @@ func (a *App) runBrowserHTTPHandler(client *browserEventClient, requestID string
 	}
 }
 
-// runBrowserHTTPHandlerAsync keeps the WebSocket read loop available for
- // control frames while dashboard snapshot handlers perform database work.
- // The shared semaphore bounds aggregate snapshot concurrency across clients.
- func (a *App) runBrowserHTTPHandlerAsync(client *browserEventClient, requestID string, handler http.HandlerFunc, req *http.Request, slots chan struct{}) {
- 	select {
- 	case slots <- struct{}{}:
- 		go func() {
- 			defer func() { <-slots }()
- 			started := time.Now()
- 			a.runBrowserHTTPHandler(client, requestID, handler, req)
- 			if elapsed := time.Since(started); elapsed >= 2*time.Second {
- 				fmt.Printf("browser_ws: slow rpc user=%q request_id=%q duration_ms=%d path=%q\n", client.username, requestID, elapsed.Milliseconds(), req.URL.Path)
- 			}
- 		}()
- 	default:
- 		_ = client.writeJSON(map[string]any{
- 			"type": "request.result", "request_id": requestID, "ok": false,
- 			"error": "实时请求繁忙，请稍后重试",
- 		})
- 	}
- }
+// runBrowserRPCAsync keeps all RPC work, including session revalidation, off
+// the WebSocket read loop. A shared semaphore bounds work across all clients;
+// the connection context cancels queued/running request contexts on disconnect.
+func (a *App) runBrowserRPCAsync(client *browserEventClient, requestID string, slots chan struct{}, fn func(context.Context)) {
+	ctx := client.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	select {
+	case <-ctx.Done():
+		return
+	case slots <- struct{}{}:
+		go func() {
+			defer func() { <-slots }()
+			if ctx.Err() != nil {
+				return
+			}
+			fn(ctx)
+		}()
+	default:
+		_ = client.writeJSON(map[string]any{
+			"type": "request.result", "request_id": requestID, "ok": false,
+			"error": "实时请求繁忙，请稍后重试",
+		})
+	}
+}
+
+func browserRPCContext(ctx context.Context, user any, client *browserEventClient) context.Context {
+	ctx = context.WithValue(ctx, userKey, user)
+	return context.WithValue(ctx, browserEventClientContextKey{}, client)
+}
+
+func (a *App) runBrowserHTTPHandlerWithContext(ctx context.Context, user any, client *browserEventClient, requestID string, handler http.HandlerFunc, req *http.Request) {
+	a.runBrowserHTTPHandler(client, requestID, handler, req.WithContext(browserRPCContext(ctx, user, client)))
+}
 
 func (a *App) publishBrowserEvent(event map[string]any) {
 	a.browserWSMu.Lock()
