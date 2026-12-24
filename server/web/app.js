@@ -118,6 +118,7 @@ createApp({
     let browserEventsStopped = false;
     let browserEventsConnecting = false;
     let browserEventsGeneration = 0;
+    let browserEventsRetryAttempt = 0;
     let staleStatusTimer = null;
     const browserWSRequests = new Map();
     const telemetryLastRenderAt = new Map();
@@ -345,6 +346,18 @@ createApp({
       }
     };
 
+    const scheduleBrowserEventsReconnect = () => {
+      if (browserEventsStopped || !token.value || browserEventsRetryTimer !== null) return;
+      browserEventsRetryAttempt += 1;
+      const exponent = Math.min(browserEventsRetryAttempt - 1, 5);
+      const baseDelay = Math.min(30000, 1000 * Math.pow(2, exponent));
+      const delay = Math.min(30000, baseDelay + Math.floor(baseDelay * Math.random() * 0.2));
+      browserEventsRetryTimer = setTimeout(() => {
+        browserEventsRetryTimer = null;
+        connectBrowserEvents();
+      }, delay);
+    };
+
     const stopBrowserEvents = () => {
       browserEventsStopped = true;
       browserEventsConnecting = false;
@@ -453,6 +466,9 @@ createApp({
             return;
           }
           realtimeStatus.value = 'connected';
+          browserEventsRetryAttempt = 0;
+          if (browserEventsRetryTimer !== null) clearTimeout(browserEventsRetryTimer);
+          browserEventsRetryTimer = null;
           // A reconnect establishes a new event-stream epoch. Drop per-Agent
           // server timestamp watermarks so a server clock correction/restart
           // cannot make every new telemetry sample look older than the old socket.
@@ -673,10 +689,7 @@ createApp({
           }
           if (!wasCurrentSocket || browserEventsStopped || !token.value) return;
           realtimeStatus.value = 'reconnecting';
-          browserEventsRetryTimer = setTimeout(() => {
-            browserEventsRetryTimer = null;
-            connectBrowserEvents();
-          }, 3000);
+          scheduleBrowserEventsReconnect();
         };
       } catch (e) {
         if (generation !== browserEventsGeneration) return;
@@ -687,10 +700,7 @@ createApp({
         }
         realtimeStatus.value = 'reconnecting';
         if (!browserEventsStopped && token.value) {
-          browserEventsRetryTimer = setTimeout(() => {
-            browserEventsRetryTimer = null;
-            connectBrowserEvents();
-          }, 3000);
+          scheduleBrowserEventsReconnect();
         }
       }
     };
