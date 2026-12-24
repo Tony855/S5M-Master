@@ -331,7 +331,7 @@ class PolicyTests(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stdout=json.dumps({"nftables":[{"table":{"family":"inet","name":"s5m_agent_host"}}]}), stderr="")
             raise AssertionError(command)
         with tempfile.TemporaryDirectory() as root, patch.object(host, "LOCK_FILE", str(Path(root) / "lock")):
-            with self.assertRaisesRegex(host.PolicyError, "ownership marker is missing"):
+            with self.assertRaisesRegex(host.PolicyError, "ownership could not be established safely"):
                 host.apply_nftables("add table inet s5m_agent_host\\n", runner=fake_runner)
         self.assertEqual(len(calls), 2)
         self.assertFalse(any(item[0][:2] == ["nft", "-f"] for item in calls))
