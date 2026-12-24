@@ -1,13 +1,4 @@
-  :root {
-    color-scheme: light;
-    --brand:#356df3; --brand-strong:#2457d6; --brand-soft:#edf3ff;
-    --bg:#f2f5fa; --surface:#fff; --surface-muted:#f7f9fd;
-    --text:#101828; --sub:#667085; --border:#e4e9f2;
-    --success:#16a34a; --danger:#dc2626; --warning:#d97706;
-    --shadow:0 10px 30px rgba(16,24,40,.055);
-    --radius:16px;
-  }
-  *{box-sizing:border-box}
+*{box-sizing:border-box}
   [v-cloak]{display:none!important}
   html,body{min-height:100%;margin:0;background:var(--bg);color:var(--text);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;font-size:14px}
   body{line-height:1.55}
@@ -1302,5 +1293,3 @@ html, body, #app {
 .proxy-table-region:focus-visible{outline:3px solid rgba(53,109,243,.6);outline-offset:2px}
 
 
-@media(max-width:600px){
-  }
