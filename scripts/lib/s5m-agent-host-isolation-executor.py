@@ -210,7 +210,7 @@ def prepare_disable_request(request: Any, runner=subprocess.run, controller: Pat
             inspection.get("mutated_host_state") is not False or
             not isinstance(inspection.get("container"), dict) or
             not isinstance(inspection["container"].get("id"), str) or
-            not inspection["container"]["id"] or
+            not re.fullmatch(r"[0-9a-fA-F]{64}", inspection["container"]["id"]) or
             not SHA256_RE.fullmatch(str(inspection.get("snapshot_sha256", ""))) or
             not isinstance(inspection.get("requires_confirmation"), bool) or
             not isinstance(inspection.get("published_bindings"), list)):
