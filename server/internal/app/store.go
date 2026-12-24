@@ -228,6 +228,43 @@ func (s *Store) SaveAgentHostIsolationDesiredState(machineCode, stateKey, stateJ
 	return tx.Commit()
 }
 
+type AgentHostIsolationAuditEntry struct {
+	ID int64 `json:"id"`
+	MachineCode string `json:"machine_code"`
+	ActorUsername string `json:"actor_username"`
+	Action string `json:"action"`
+	Generation int64 `json:"generation"`
+	PolicySHA256 string `json:"policy_sha256"`
+	BeforeState json.RawMessage `json:"before_state,omitempty"`
+	AfterState json.RawMessage `json:"after_state"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (s *Store) ListAgentHostIsolationAudit(machineCode string, limit int) ([]AgentHostIsolationAuditEntry, error) {
+	if limit < 1 || limit > 100 { limit = 50 }
+	rows, err := s.db.Query(`
+		SELECT id,machine_code,actor_username,action,generation,policy_sha256,
+		       COALESCE(before_state::text,''),after_state::text,created_at
+		  FROM agent_host_isolation_audit
+		 WHERE machine_code=?
+		 ORDER BY id DESC
+		 LIMIT ?
+	`, machineCode, limit)
+	if err != nil { return nil, err }
+	defer rows.Close()
+	out := make([]AgentHostIsolationAuditEntry, 0)
+	for rows.Next() {
+		var item AgentHostIsolationAuditEntry
+		var before, after string
+		if err := rows.Scan(&item.ID,&item.MachineCode,&item.ActorUsername,&item.Action,&item.Generation,&item.PolicySHA256,&before,&after,&item.CreatedAt); err != nil { return nil, err }
+		if before != "" { item.BeforeState = json.RawMessage(before) }
+		item.AfterState = json.RawMessage(after)
+		out = append(out,item)
+	}
+	if err := rows.Err(); err != nil { return nil, err }
+	return out,nil
+}
+
 // InvalidateRestoredSecurityState prevents an older database backup from
 // reviving pre-restore browser sessions, Agent credentials and grants, replaying
 // commands, or redelivering unresolved Apply transactions. It is safe to call
