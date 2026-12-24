@@ -84,6 +84,24 @@ assert.equal(counted.remote_mihomo_healthy, 1);
 assert.doesNotMatch(source, /const getMachineCount =/);
 assert.doesNotMatch(source, /const proxyCountForMachine =/);
 assert.match(source, /getMachineProxyCount/);
+const proxyCountHelper = source.match(/const buildMachineProxyCounts = \(items\) => \{[\s\S]*?\n    \};/);
+assert.ok(proxyCountHelper, 'instance proxy counts must use a shared reverse index');
+vm.runInNewContext(proxyCountHelper[0] + '\nthis.buildMachineProxyCounts = buildMachineProxyCounts;', context);
+const buildProxyCounts = context.buildMachineProxyCounts;
+assert.deepEqual(
+  { ...buildProxyCounts([
+    { machine_codes: ['node-a', 'node-b'] },
+    { machine_codes: ['node-a', 'node-a'] },
+    { machine_codes: [] },
+    { machine_codes: [' node-b '] },
+    {}
+  ]) },
+  { 'node-a': 2, 'node-b': 2 },
+  'proxy counts must be built in one pass and count each proxy once per machine'
+);
+assert.deepEqual({ ...buildProxyCounts(null) }, {}, 'missing proxy lists must produce an empty index');
+assert.match(source, /const machineProxyCounts = computed\(\(\) => buildMachineProxyCounts\(proxies\.value\)\)/,
+  'proxy count index must be recomputed only when the proxy list changes');
 
 
 const timestampHelper = source.match(/const formatAgentTimestamp = \(unixSeconds\) => \{[\s\S]*?\n    \};/);
