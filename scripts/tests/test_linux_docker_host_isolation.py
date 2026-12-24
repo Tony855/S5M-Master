@@ -88,6 +88,31 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(result[0]["container_addresses"], ["172.18.0.4", "2001:db8::4"])
         self.assertEqual({x["host_ip"] for x in result}, {"0.0.0.0", "::"})
 
+
+    def test_disable_inspection_treats_every_non_loopback_bind_as_externally_reachable(self):
+        mappings = [
+            {"host_ip": "", "host_port": 8080, "protocol": "tcp"},
+            {"host_ip": "0.0.0.0", "host_port": 8081, "protocol": "tcp"},
+            {"host_ip": "::", "host_port": 8082, "protocol": "tcp"},
+            {"host_ip": "192.168.1.20", "host_port": 8083, "protocol": "tcp"},
+            {"host_ip": "127.0.0.1", "host_port": 8084, "protocol": "tcp"},
+            {"host_ip": "::1", "host_port": 8085, "protocol": "tcp"},
+        ]
+        result = host.classify_published_bindings(mappings)
+        self.assertTrue(result["requires_confirmation"])
+        self.assertEqual([x["host_port"] for x in result["externally_reachable"]],
+                         [8080, 8081, 8082, 8083])
+        self.assertEqual([x["host_port"] for x in result["loopback_only"]], [8084, 8085])
+
+    def test_disable_inspection_requires_no_confirmation_for_loopback_only_or_empty(self):
+        for mappings in ([], [
+            {"host_ip": "127.0.0.1", "host_port": 8080, "protocol": "tcp"},
+            {"host_ip": "::1", "host_port": 8081, "protocol": "tcp"},
+        ]):
+            result = host.classify_published_bindings(mappings)
+            self.assertFalse(result["requires_confirmation"])
+            self.assertEqual(result["externally_reachable"], [])
+
     def test_rejects_unclassifiable_topology(self):
         with self.assertRaises(host.PolicyError):
             host.normalize_docker_inspect([{"State": {"Running": True}, "NetworkSettings": {}}])
