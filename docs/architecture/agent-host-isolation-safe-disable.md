@@ -23,6 +23,21 @@ Scope: Linux Docker Agent only. RouterOS remains unsupported.
 7. Agent sends `host_isolation.disable` with the challenge token, challenge ID, exact digest, and the explicit exposure acknowledgement when required.
 8. Executor re-inspects Docker immediately before teardown. Container ID and normalized binding digest must still match the challenge. Any changed publication, stopped/recreated container, missing confirmation, or expired/replayed challenge rejects without changing firewall or systemd state.
 
+## Agent-to-Master challenge transport constraints
+
+The challenge token is a short-lived bearer secret. It must never be written to the Agent command journal, command-result settings, ordinary logs, audit snapshots, or retry payloads. The current generic command journal persists its returned config/result so that command replay can be acknowledged; therefore the prepare command must not be wired into that generic result path while the raw token is present.
+
+The prepare flow must use a dedicated non-journaled response envelope with all of the following properties:
+
+- The Agent command itself contains only a typed operation and protocol version; no arbitrary container name, path, command, or token destination is accepted.
+- The executor response is strictly size-bounded and schema-validated. The Agent forwards the raw token only over the already-authenticated TLS Agent channel to the matching Master command acknowledgement.
+- The Agent process must not persist the raw response in its command journal, local files, diagnostic output, or error strings. If the Master ACK is lost, the Agent must not replay the same token from durable storage; Master must expire the challenge and issue a fresh prepare request.
+- Master stores only SHA-256(token), challenge ID, Agent identity, actor, policy generation, immutable container ID, publication digest, expiry and confirmation requirement. The raw token is returned to the initiating authenticated administrator once and is never included in audit data.
+- Master acknowledgement handling must bind the result to the exact pending command ID and Agent identity. Duplicate, stale, cross-Agent, expired and mismatched-generation results are rejected.
+- A prepare result is metadata only. It must not change desired/applied policy state or be represented as disabled/applied.
+
+Until this dedicated ephemeral transport and Master-side durable challenge record exist, the prepare operation remains executor-local and the Master UI must not advertise a usable disable workflow.
+
 ## Teardown ordering
 
 - Serialize under the same host lock as apply/reconcile.
