@@ -76,6 +76,7 @@ func TestAdminSPAFallbackDoesNotRewriteNonDocumentRequests(t *testing.T) {
 func TestRouterAdminSPAFallbackRetainsNoCacheHeader(t *testing.T) {
 	static := fstest.MapFS{
 		"index.html": &fstest.MapFile{Data: []byte("<html>admin-shell</html>")},
+		"app.js":     &fstest.MapFile{Data: []byte("console.log('ok')")},
 	}
 	handler := (&App{}).Router(static)
 	req := httptest.NewRequest(http.MethodGet, "/agents/node-1", nil)
