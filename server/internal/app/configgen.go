@@ -417,7 +417,7 @@ func buildConfigFromProxiesWithMode(proxies []Proxy, machineCode, secret, routin
 
 	proxiesYAML := " []"
 	if len(outs) > 0 {
-		b, err := marshalProxiesWithSharedAnchor(outs)
+		b, err := marshalProxiesWithoutAliases(outs)
 		if err != nil {
 			return "", err
 		}
