@@ -637,7 +637,6 @@ func (s *Store) UserByUsername(name string) (*User, error) {
 
 func (s *Store) UserByUsernameContext(ctx context.Context, name string) (*User, error) {
 	u := &User{}
-	var en bool
 	err := s.db.QueryRowContext(ctx, `SELECT id,username,password_hash,role,enabled,auth_version FROM users WHERE username=?`, name).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.Enabled, &u.AuthVersion)
 	if err != nil {
 		return nil, err
