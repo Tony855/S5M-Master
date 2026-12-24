@@ -253,10 +253,20 @@ createApp({
       if (!item) return '未找到已授权的节点实例';
       return (item.online ? '在线' : '离线') + (item.hostname ? ' · ' + item.hostname : '');
     };
-    const getMachineProxyCount = (code) => {
-      const machineCode = String(code || '').trim();
-      return proxies.value.filter(p => (Array.isArray(p.machine_codes) ? p.machine_codes : []).some(code => String(code || '').trim() === machineCode)).length;
+    const buildMachineProxyCounts = (items) => {
+      const counts = Object.create(null);
+      (Array.isArray(items) ? items : []).forEach(proxy => {
+        const codes = new Set((Array.isArray(proxy && proxy.machine_codes) ? proxy.machine_codes : [])
+          .map(code => String(code || '').trim()).filter(Boolean));
+        codes.forEach(code => { counts[code] = (counts[code] || 0) + 1; });
+      });
+      return counts;
     };
+    // Build the reverse binding index once per proxy-list change. Instance cards
+    // call this accessor more than once per row, so scanning every proxy during
+    // each render would otherwise multiply work by instances × proxies.
+    const machineProxyCounts = computed(() => buildMachineProxyCounts(proxies.value));
+    const getMachineProxyCount = (code) => machineProxyCounts.value[String(code || '').trim()] || 0;
     // Do not infer whether a dedicated YAML exists from the proxy count.
     // The node-config GET endpoint may initialize a default YAML on first access.
     const nodeConfigState = () => '可在配置管理中查看/编辑';
