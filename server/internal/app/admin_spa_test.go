@@ -90,3 +90,39 @@ func TestRouterAdminSPAFallbackRetainsNoCacheHeader(t *testing.T) {
 		t.Fatalf("admin route Cache-Control = %q, want no-cache", got)
 	}
 }
+
+func TestAdminSPAAssetsSupportConditionalRevalidation(t *testing.T) {
+	static := fstest.MapFS{
+		"index.html": &fstest.MapFile{Data: []byte("<html>admin-shell</html>")},
+		"app.js":     &fstest.MapFile{Data: []byte("console.log('ok')")},
+	}
+	handler := serveAdminSPA(static)
+
+	first := httptest.NewRecorder()
+	handler.ServeHTTP(first, httptest.NewRequest(http.MethodGet, "/app.js", nil))
+	if first.Code != http.StatusOK {
+		t.Fatalf("initial asset request returned %d, want 200", first.Code)
+	}
+	etag := first.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("asset response did not include an ETag")
+	}
+
+	for _, validator := range []string{etag, "W/" + etag, "*"} {
+		req := httptest.NewRequest(http.MethodGet, "/app.js", nil)
+		req.Header.Set("If-None-Match", validator)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		if response.Code != http.StatusNotModified || response.Body.Len() != 0 {
+			t.Fatalf("conditional request with %q returned %d and %q, want empty 304", validator, response.Code, response.Body.String())
+		}
+	}
+
+	changed := httptest.NewRequest(http.MethodGet, "/app.js", nil)
+	changed.Header.Set("If-None-Match", "\"different-content\"")
+	changedResponse := httptest.NewRecorder()
+	handler.ServeHTTP(changedResponse, changed)
+	if changedResponse.Code != http.StatusOK || !strings.Contains(changedResponse.Body.String(), "console.log") {
+		t.Fatalf("non-matching validator returned %d: %q", changedResponse.Code, changedResponse.Body.String())
+	}
+}
