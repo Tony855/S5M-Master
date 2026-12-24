@@ -1582,23 +1582,28 @@ func TestAgentConfigHandlerDistinguishesBindingFromConnection(t *testing.T) {
 	}
 	previous := agentConnected.Load()
 	previousError := agentConnectionFailed.Load()
+	previousAuthorization := agentAuthorizationConfirmed.Load()
 	defer agentConnected.Store(previous)
 	defer agentConnectionFailed.Store(previousError)
+	defer agentAuthorizationConfirmed.Store(previousAuthorization)
 
 	cases := []struct {
 		name      string
 		connected bool
 		failed    bool
 		wantState string
+		authorized bool
 	}{
-		{name: "bound but connecting", connected: false, failed: false, wantState: "connecting"},
-		{name: "connection retrying", connected: false, failed: true, wantState: "reconnecting"},
-		{name: "authenticated heartbeat acknowledged", connected: true, failed: false, wantState: "online"},
+		{name: "bound but connecting", connected: false, failed: false, wantState: "connecting", authorized: false},
+		{name: "connection retrying before first authentication", connected: false, failed: true, wantState: "reconnecting", authorized: false},
+		{name: "previously authorized while reconnecting", connected: false, failed: true, wantState: "reconnecting", authorized: true},
+		{name: "authenticated heartbeat acknowledged", connected: true, failed: false, wantState: "online", authorized: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			agentConnected.Store(tc.connected)
 			agentConnectionFailed.Store(tc.failed)
+			agentAuthorizationConfirmed.Store(tc.authorized)
 			req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
 			rec := httptest.NewRecorder()
 			agentConfigHandler(rec, req)
@@ -1617,6 +1622,11 @@ func TestAgentConfigHandlerDistinguishesBindingFromConnection(t *testing.T) {
 			}
 			if got["connection_state"] != tc.wantState {
 				t.Fatalf("connection_state = %#v, want %q", got["connection_state"], tc.wantState)
+			}
+			wantAuthorization := "pending"
+			if tc.authorized { wantAuthorization = "authorized" }
+			if got["authorization_state"] != wantAuthorization {
+				t.Fatalf("authorization_state = %#v, want %q", got["authorization_state"], wantAuthorization)
 			}
 			if got["central_url"] != "https://controller.example" {
 				t.Fatalf("central_url = %#v", got["central_url"])
