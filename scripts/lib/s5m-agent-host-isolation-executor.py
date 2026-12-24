@@ -11,6 +11,8 @@ import socket
 import stat
 import struct
 import subprocess
+import secrets
+import time
 import sys
 import tempfile
 from pathlib import Path
@@ -20,6 +22,7 @@ SOCKET_DIR = Path("/run/s5m-agent-host-isolation/control")
 SOCKET_PATH = SOCKET_DIR / "control.sock"
 POLICY_PATH = Path("/etc/s5m-agent/host-isolation.json")
 STATE_PATH = Path("/var/lib/s5m-agent-host-isolation/applied-policy.json")
+DISABLE_CHALLENGE_PATH = Path("/var/lib/s5m-agent-host-isolation/disable-challenge.json")
 CONTROLLER = Path("/usr/lib/s5m-agent/linux-docker-host-isolation.py")
 CONTAINER_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 MAX_REQUEST = 64 * 1024
@@ -182,6 +185,71 @@ def apply_request(request: Any, runner=subprocess.run, policy_path: Path = POLIC
             "verified": True, "scope": "linux-docker-host"}
 
 
+
+def prepare_disable_request(request: Any, runner=subprocess.run, controller: Path = CONTROLLER,
+                            challenge_path: Path = DISABLE_CHALLENGE_PATH,
+                            require_root: bool = True, now: int | None = None) -> dict:
+    """Create a short-lived, single-use challenge from a read-only Docker inspection."""
+    if not isinstance(request, dict) or set(request) != {"version", "operation"}:
+        raise ExecutorError("invalid disable preflight request fields")
+    if isinstance(request["version"], bool) or request["version"] != 1 or request["operation"] != "prepare_disable":
+        raise ExecutorError("unsupported disable preflight protocol or operation")
+    container = os.environ.get("S5M_AGENT_CONTAINER", "s5m-agent")
+    if not CONTAINER_PATTERN.fullmatch(container):
+        raise ExecutorError("configured Agent container name is invalid")
+    result = runner([sys.executable, str(controller), "--inspect-disable", "--container", container],
+                    text=True, capture_output=True, check=False, timeout=30)
+    if result.returncode != 0:
+        raise ExecutorError("read-only Docker disable inspection failed")
+    try:
+        inspection = json.loads(result.stdout)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise ExecutorError("Docker disable inspection returned invalid JSON") from exc
+    if (not isinstance(inspection, dict) or inspection.get("version") != 1 or
+            inspection.get("scope") != "linux-docker-host" or
+            inspection.get("mutated_host_state") is not False or
+            not isinstance(inspection.get("container"), dict) or
+            not isinstance(inspection["container"].get("id"), str) or
+            not inspection["container"]["id"] or
+            not SHA256_RE.fullmatch(str(inspection.get("snapshot_sha256", ""))) or
+            not isinstance(inspection.get("requires_confirmation"), bool) or
+            not isinstance(inspection.get("published_bindings"), list)):
+        raise ExecutorError("Docker disable inspection evidence is incomplete")
+    current = int(time.time()) if now is None else int(now)
+    token = secrets.token_urlsafe(32)
+    challenge_id = secrets.token_hex(16)
+    challenge = {
+        "version": 1, "challenge_id": challenge_id,
+        "token_sha256": hashlib.sha256(token.encode()).hexdigest(),
+        "expires_at": current + 120,
+        "container_id": inspection["container"]["id"],
+        "snapshot_sha256": inspection["snapshot_sha256"],
+        "requires_confirmation": inspection["requires_confirmation"],
+        "published_bindings": inspection["published_bindings"],
+        "used": False,
+    }
+    _atomic_write(challenge_path, challenge, require_root=require_root)
+    return {
+        "status": "prepared", "challenge_id": challenge_id, "challenge_token": token,
+        "expires_at": challenge["expires_at"], "container": inspection["container"],
+        "published_bindings": inspection["published_bindings"],
+        "snapshot_sha256": inspection["snapshot_sha256"],
+        "requires_confirmation": inspection["requires_confirmation"],
+        "scope": "linux-docker-host", "mutated_host_state": False,
+    }
+
+
+def dispatch_request(request: Any, runner=subprocess.run, **kwargs) -> dict:
+    if isinstance(request, dict) and request.get("operation") == "prepare_disable":
+        return prepare_disable_request(request, runner=runner, **{
+            key: value for key, value in kwargs.items()
+            if key in {"controller", "challenge_path", "require_root", "now"}
+        })
+    return apply_request(request, runner=runner, **{
+        key: value for key, value in kwargs.items()
+        if key in {"policy_path", "state_path", "controller", "require_root"}
+    })
+
 def _handle_client(connection: socket.socket, runner=subprocess.run) -> None:
     credentials = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
     _pid, uid, _gid = struct.unpack("3i", credentials)
@@ -201,7 +269,7 @@ def _handle_client(connection: socket.socket, runner=subprocess.run) -> None:
     if not chunks:
         raise ExecutorError("empty request")
     request = json.loads(b"".join(chunks), object_pairs_hook=_pairs_no_duplicates)
-    response = apply_request(request, runner=runner)
+    response = dispatch_request(request, runner=runner)
     connection.sendall(json.dumps(response, separators=(",", ":")).encode() + b"\n")
 
 
