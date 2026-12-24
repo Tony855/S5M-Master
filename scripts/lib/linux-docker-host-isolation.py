@@ -828,11 +828,11 @@ def main() -> int:
         print("SKIP: Linux Docker Host controller is not supported on this platform")
         return 0
     try:
-        policy = load_policy(args.policy)
         if args.disable:
             result = disable_host_isolation()
             print(json.dumps(result, sort_keys=True))
             return 0
+        policy = load_policy(args.policy)
         if args.validate_policy:
             print(json.dumps(policy, sort_keys=True))
             return 0
