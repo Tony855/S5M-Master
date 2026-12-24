@@ -49,3 +49,28 @@ func TestHostIsolationDesiredStateAndAuditCommitAtomically(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	if len(items) != 1 { t.Fatalf("failed transaction added audit row: %d", len(items)) }
 }
+
+func TestHostIsolationRetryIsExplicitAndAudited(t *testing.T) {
+	store := openIsolatedRevocationTestStore(t)
+	const machine = "host-isolation-retry-agent"
+	if err := store.UpdateSettings(map[string]string{
+		"agent_machine_" + machine: "dedicated-machine-token",
+		"agent_token": "global-token",
+	}); err != nil { t.Fatal(err) }
+	state := `{"version":1,"enabled":true,"generation":7,"sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","policy":{"version":1,"trusted_sources":{"ipv4":[],"ipv6":[]}}}`
+	command := `{"id":"host-isolation-retry-first","type":"host_isolation.apply","generation":7,"sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}`
+	if err := store.QueueAuthorizedAgentCommand(machine, command); err != nil { t.Fatal(err) }
+	if _, matched, err := store.AckAgentCommandWithConfig(machine, "host-isolation-retry-first", "failed", "executor unavailable", "", 100); err != nil || !matched {
+		t.Fatalf("persist failed apply result: matched=%v err=%v", matched, err)
+	}
+	retry := `{"id":"host-isolation-retry-second","type":"host_isolation.apply","generation":7,"sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}`
+	if err := store.QueueAgentHostIsolationRetry(machine, retry, "operator", 7,
+		"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", state); err != nil {
+		t.Fatalf("queue audited retry: %v", err)
+	}
+	items, err := store.ListAgentHostIsolationAudit(machine, 50)
+	if err != nil { t.Fatal(err) }
+	if len(items) != 1 || items[0].Action != "policy_retry" || items[0].ActorUsername != "operator" || items[0].Generation != 7 {
+		t.Fatalf("unexpected retry audit: %#v", items)
+	}
+}
