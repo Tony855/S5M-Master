@@ -434,13 +434,18 @@ createApp({
       staleStatusTimer = setInterval(() => {
         const now = Math.floor(serverNowSeconds());
         let statusChanged = false;
-        agentEntries.value = agentEntries.value.map(item => {
-          if (item.online && !isAgentHeartbeatOnline(item.last_seen, now)) {
-            statusChanged = true;
-            return { ...item, online: false, mihomoRunning: false, mihomoApiHealthy: false, runtimeMessage: '运行状态已记录，但心跳已超时；当前 Mihomo 状态未知' };
-          }
-          return item;
-        });
+        // Avoid replacing the Agent array on every five-second tick. A new
+        // array invalidates the full instance-list render even when no status
+        // changed, including while the administrator is viewing another page.
+        if (agentEntries.value.some(item => item.online && !isAgentHeartbeatOnline(item.last_seen, now))) {
+          agentEntries.value = agentEntries.value.map(item => {
+            if (item.online && !isAgentHeartbeatOnline(item.last_seen, now)) {
+              return { ...item, online: false, mihomoRunning: false, mihomoApiHealthy: false, runtimeMessage: '运行状态已记录，但心跳已超时；当前 Mihomo 状态未知' };
+            }
+            return item;
+          });
+          statusChanged = true;
+        }
         const current = overview.value || {};
         if (Array.isArray(current.remote_nodes)) {
           let changed = false;
