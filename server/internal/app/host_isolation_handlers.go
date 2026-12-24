@@ -171,10 +171,6 @@ func (a *App) handleSaveAgentHostIsolation(w http.ResponseWriter, r *http.Reques
 		})
 		return
 	}
-	if !in.Enabled {
-		writeErr(w, http.StatusBadRequest, "当前版本不支持关闭主机隔离；请保留防护，等待安全卸载流程实现")
-		return
-	}
 	next := hostisolation.ManagementState{
 		Version: 1, Enabled: in.Enabled, Generation: previous.Generation + 1, Policy: policy,
 	}
@@ -195,7 +191,7 @@ func (a *App) handleSaveAgentHostIsolation(w http.ResponseWriter, r *http.Reques
 	}
 	commandPayload, err := json.Marshal(map[string]any{
 		"id": commandID, "type": "host_isolation.apply", "generation": next.Generation,
-		"sha256": next.SHA256, "enabled": true, "policy": next.Policy,
+		"sha256": next.SHA256, "enabled": next.Enabled, "policy": next.Policy,
 	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "生成 Agent 白名单命令失败")
