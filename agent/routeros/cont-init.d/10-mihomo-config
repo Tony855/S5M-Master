@@ -100,7 +100,13 @@ if grep -Eq '^secret:[[:space:]]*"?(__S5M_GENERATED_SECRET__|__S5M_MIHOMO_SECRET
 fi
 
 
+# Restore interrupted config transactions and initialize the durable Agent
+# lifecycle state before s6 starts Mihomo or the Agent services. Fresh unbound
+# volumes become Bootstrap Direct; existing bound volumes without lifecycle
+# history remain Locked by the shared recovery command (fail closed).
+S5M_AGENT_BINARY="${S5M_AGENT_BINARY:-/app/s5m-agent}"
+"${S5M_AGENT_BINARY}" --recover-config-transaction-before-services
+
 # Ensure the controller domain has a dedicated DoT bootstrap path before
 # Mihomo and the Agent services start. This also repairs existing volumes.
-S5M_AGENT_BINARY="${S5M_AGENT_BINARY:-/app/s5m-agent}"
 "${S5M_AGENT_BINARY}" --ensure-v2net-dns-bootstrap-before-services
