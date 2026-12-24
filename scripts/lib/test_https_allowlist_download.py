@@ -133,7 +133,7 @@ class DownloadPolicyTests(unittest.TestCase):
             response = Response(data, "https://release-assets.githubusercontent.com/asset")
             with patch.object(downloader.urllib.request, "build_opener", return_value=Opener(response)):
                 with self.assertRaises(downloader.DownloadError):
-                    downloader.download("https://github.com/start", output, "0" * 64, self.hosts, 1024)
+                    downloader.download("https://github.com/start", output, "0" * 64, self.hosts, 1024, max_attempts=1)
             self.assertEqual(output.read_bytes(), b"previous-valid")
 
             response = Response(data, "https://release-assets.githubusercontent.com/asset")
@@ -165,7 +165,7 @@ class DownloadPolicyTests(unittest.TestCase):
             output.write_bytes(b"previous-valid-mmdb")
             with patch.object(downloader.urllib.request, "build_opener", return_value=TimeoutOpener()):
                 with self.assertRaises(downloader.urllib.error.URLError):
-                    downloader.download("https://github.com/start", output, "0" * 64, self.hosts, 1024)
+                    downloader.download("https://github.com/start", output, "0" * 64, self.hosts, 1024, max_attempts=1)
             self.assertEqual(output.read_bytes(), b"previous-valid-mmdb")
 
     def test_disk_fsync_failure_preserves_previous_file(self):
