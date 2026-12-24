@@ -2710,7 +2710,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			// (Bootstrap Direct or the last activated generation) unchanged; an
 			// administrator must explicitly Apply a saved draft. This is a normal
 			// policy state, not a reason to close the authenticated control socket.
-			fmt.Printf("agent: config not approved code=%q: %s\\n", configResponse.Code, configResponse.Message)
+			fmt.Printf("agent: config not approved code=%q: %s\n", configResponse.Code, configResponse.Message)
 		} else {
 		if err := validateAgentConfigGenerationForLifecycle(configResponse.ConfigGeneration); err != nil {
 			return recordAgentConfigSyncFailure(err)
