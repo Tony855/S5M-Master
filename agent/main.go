@@ -13,7 +13,6 @@ import (
 	"io"
 	mathrand "math/rand"
 	"net"
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"os"
