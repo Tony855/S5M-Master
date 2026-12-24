@@ -114,7 +114,7 @@
           <div v-if="!hostIsolationAudit.length" class="empty-state compact-empty">暂无审计记录</div>
           <div v-else class="host-isolation-audit-list">
             <div v-for="entry in hostIsolationAudit" :key="entry.id" class="host-isolation-audit-row">
-              <div><strong>{{ entry.action === 'policy_retry' ? '重试应用' : '修改白名单' }}</strong><span class="section-hint"> · {{ entry.actor_username }}</span></div>
+              <div><strong>{{ entry.action === 'policy_retry' ? '重试应用' : (entry.action === 'apply_succeeded' ? '宿主机验证成功' : (entry.action === 'apply_failed' ? '宿主机应用失败' : '修改白名单')) }}</strong><span class="section-hint"> · {{ entry.actor_username }}</span></div>
               <div class="section-hint">Generation #{{ entry.generation }} · {{ new Date(entry.created_at).toLocaleString() }}</div>
               <code>{{ entry.policy_sha256 }}</code>
             </div>
