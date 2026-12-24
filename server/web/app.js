@@ -17,7 +17,21 @@ createApp({
       { key: 'soft', label: '柔和灰白' },
       { key: 'ocean', label: '蓝色科技' }
     ];
-    const theme = ref(['light', 'dark', 'soft', 'ocean'].includes(localStorage.getItem('s5m_admin_theme')) ? localStorage.getItem('s5m_admin_theme') : 'light');
+    // Browser storage can be disabled or blocked (private mode / strict privacy settings).
+    // Keep the console usable for the current tab when persistence is unavailable.
+    const safeStorage = {
+      get(key) {
+        try { return window.localStorage.getItem(key) || ''; } catch (_) { return ''; }
+      },
+      set(key, value) {
+        try { window.localStorage.setItem(key, String(value)); return true; } catch (_) { return false; }
+      },
+      remove(key) {
+        try { window.localStorage.removeItem(key); } catch (_) {}
+      }
+    };
+    const storedTheme = safeStorage.get('s5m_admin_theme');
+    const theme = ref(['light', 'dark', 'soft', 'ocean'].includes(storedTheme) ? storedTheme : 'light');
     const currentThemeLabel = computed(() => (themeOptions.find(item => item.key === theme.value) || themeOptions[0]).label);
     const setTheme = (value) => {
       if (!themeOptions.some(item => item.key === value)) return;
@@ -25,18 +39,20 @@ createApp({
     };
     watch(theme, value => {
       document.documentElement.setAttribute('data-s5m-theme', value);
-      try { localStorage.setItem('s5m_admin_theme', value); } catch (_) {}
+      safeStorage.set('s5m_admin_theme', value);
     }, { immediate: true });
-    const token = ref(localStorage.getItem('s5m_next_token') || '');
+    const token = ref(safeStorage.get('s5m_next_token'));
     const loginUser = ref('admin');
     const loginPass = ref('');
     const loggingIn = ref(false);
-    const currentUser = ref(localStorage.getItem('s5m_next_user') || '');
+    const currentUser = ref(safeStorage.get('s5m_next_user'));
     const pwdDialog = ref(false);
     const pwdSaving = ref(false);
     const pwdForm = reactive({ old: '', new: '', confirm: '' });
 
     const overview = ref({});
+    const loadingOverview = ref(false);
+    const overviewLoadError = ref('');
     const TELEMETRY_FRESHNESS_MS = 15000;
     // Telemetry freshness is based only on the server receive timestamp. Agent
     // heartbeat and Agent wall-clock sample timestamps are not substitutes.
@@ -45,6 +61,11 @@ createApp({
       return node && node.telemetryStale !== true && node.telemetry_stale !== true
         && receivedAt > 0 && now >= receivedAt && now - receivedAt <= TELEMETRY_FRESHNESS_MS;
     };
+    const isAgentHeartbeatOnline = (lastSeen, now) => {
+      const ageSeconds = Number(now) - Number(lastSeen);
+      return Number(lastSeen) > 0 && Number.isFinite(ageSeconds) && ageSeconds >= -30 && ageSeconds <= 90;
+    };
+
     const formatAgentTimestamp = (unixSeconds) => {
       const seconds = Number(unixSeconds);
       if (!Number.isFinite(seconds) || seconds <= 0) return '';
@@ -97,6 +118,10 @@ createApp({
     let browserEventsStopped = false;
     let browserEventsConnecting = false;
     let browserEventsGeneration = 0;
+    let browserEventsRetryAttempt = 0;
+    let browserEventsStableTimer = null;
+    let browserEventsTicketController = null;
+    let browserEventsConnectTimer = null;
     let staleStatusTimer = null;
     const browserWSRequests = new Map();
     const telemetryLastRenderAt = new Map();
@@ -106,6 +131,7 @@ createApp({
     let overviewResyncRequested = false;
     const proxies = ref([]);
     const loadingProxies = ref(false);
+    const proxyLoadError = ref('');
 
     const newMachineCode = ref('');
     const generatedToken = ref('');
@@ -129,6 +155,8 @@ createApp({
     const retryingNodeConfigSync = ref(false);
     const configYaml = ref('');
     const savedConfigYaml = ref('');
+    const configLoading = ref(false);
+    const configLoadError = ref('');
     const applyingConfig = ref(false);
     const configTunEnabled = ref(false);
     const configDnsEnabled = ref(false);
@@ -143,12 +171,38 @@ createApp({
     });
     let nodeConfigLoadGeneration = 0;
     const publishing = ref(false);
+    const hostIsolationDialog = ref(false);
+    const hostIsolationMachineCode = ref('');
+    const hostIsolationLoading = ref(false);
+    const hostIsolationSaving = ref(false);
+    const hostIsolationRetrying = ref(false);
+    const hostIsolationError = ref('');
+    const hostIsolationState = ref(null);
+    const hostIsolationInput = ref('');
+    const hostIsolationAudit = ref([]);
+    let hostIsolationLoadGeneration = 0;
+    const hostIsolationParsed = computed(() => {
+      const ipv4 = [], ipv6 = [], invalid = [], duplicates = [];
+      const seen = new Set();
+      String(hostIsolationInput.value || '').split(/\r?\n/).forEach((raw, index) => {
+        const value = raw.trim();
+        if (!value || value.startsWith('#') || value.startsWith(';')) return;
+        const key = value.toLowerCase();
+        if (seen.has(key)) { duplicates.push(value); return; }
+        seen.add(key);
+        if (/^[0-9.]+(?:\/[0-9]+)?$/.test(value)) ipv4.push(value);
+        else if (/^[0-9a-f:.]+(?:\/[0-9]+)?$/i.test(value) && value.includes(':')) ipv6.push(value);
+        else invalid.push({ line: index + 1, value });
+      });
+      return { ipv4, ipv6, invalid, duplicates };
+    });
     const kernelUpdateDialog = ref(false);
     const kernelUpdateMachineCode = ref('');
     const kernelUpdateVersion = ref('');
     const kernelUpdateSHA256 = ref('');
     const kernelUpdateInfo = ref(null);
     const kernelUpdateInfoLoading = ref(false);
+    let kernelUpdateLoadGeneration = 0;
     const queueingKernelUpdate = ref(false);
     const systemLogs = ref('');
     const loadingSystemLogs = ref(false);
@@ -159,6 +213,9 @@ createApp({
     const savingProxy = ref(false);
     const machineProxyModes = reactive({});
     const savingMachineProxyMode = reactive({});
+    const machineProxyModeLoadErrors = reactive({});
+    const machineProxyModeLoading = reactive({});
+    const machineProxyModeLoadGeneration = reactive({});
 
     const showImport = ref(false);
     const importTab = ref('text');
@@ -292,8 +349,29 @@ createApp({
       }
     };
 
+    const scheduleBrowserEventsReconnect = () => {
+      if (browserEventsStopped || !token.value || browserEventsRetryTimer !== null) return;
+      browserEventsRetryAttempt += 1;
+      const exponent = Math.min(browserEventsRetryAttempt - 1, 5);
+      const baseDelay = Math.min(30000, 1000 * Math.pow(2, exponent));
+      const delay = Math.min(30000, Math.floor(baseDelay * (0.8 + Math.random() * 0.4)));
+      browserEventsRetryTimer = setTimeout(() => {
+        browserEventsRetryTimer = null;
+        connectBrowserEvents();
+      }, delay);
+    };
+
     const stopBrowserEvents = () => {
       browserEventsStopped = true;
+      browserEventsRetryAttempt = 0;
+      if (browserEventsStableTimer !== null) clearTimeout(browserEventsStableTimer);
+      browserEventsStableTimer = null;
+      if (browserEventsTicketController !== null) {
+        browserEventsTicketController.abort();
+        browserEventsTicketController = null;
+      }
+      if (browserEventsConnectTimer !== null) clearTimeout(browserEventsConnectTimer);
+      browserEventsConnectTimer = null;
       browserEventsConnecting = false;
       browserEventsGeneration++;
       realtimeStatus.value = 'disconnected';
@@ -347,8 +425,7 @@ createApp({
         const now = Math.floor(serverNowSeconds());
         let statusChanged = false;
         agentEntries.value = agentEntries.value.map(item => {
-          const age = now - (Number(item.last_seen) || 0);
-          if (item.online && (age < 0 || age >= 90)) {
+          if (item.online && !isAgentHeartbeatOnline(item.last_seen, now)) {
             statusChanged = true;
             return { ...item, online: false, mihomoRunning: false, mihomoApiHealthy: false, runtimeMessage: '运行状态已记录，但心跳已超时；当前 Mihomo 状态未知' };
           }
@@ -358,8 +435,7 @@ createApp({
         if (Array.isArray(current.remote_nodes)) {
           let changed = false;
           const nodes = current.remote_nodes.map(node => {
-            const age = now - (Number(node.last_seen) || 0);
-            if (node.online === true && (age < 0 || age >= 90)) {
+            if (node.online === true && !isAgentHeartbeatOnline(node.last_seen, now)) {
               changed = true;
               return { ...node, online: false, healthy: false, mihomo_api_online: false, connections: 0, uploadSpeed: 0, downloadSpeed: 0 };
             }
@@ -388,7 +464,16 @@ createApp({
       const generation = ++browserEventsGeneration;
       realtimeStatus.value = 'connecting';
       try {
-        const res = await api('/api/v1/events/ticket', { method: 'POST' });
+        const ticketController = new AbortController();
+        browserEventsTicketController = ticketController;
+        const ticketTimeout = setTimeout(() => ticketController.abort(), 10000);
+        let res;
+        try {
+          res = await api('/api/v1/events/ticket', { method: 'POST', signal: ticketController.signal });
+        } finally {
+          clearTimeout(ticketTimeout);
+          if (browserEventsTicketController === ticketController) browserEventsTicketController = null;
+        }
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.ticket) throw new Error(data.error || '获取实时通道授权失败');
         if (generation !== browserEventsGeneration || browserEventsStopped || !token.value) return;
@@ -396,12 +481,27 @@ createApp({
         const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const socket = new WebSocket(scheme + '//' + window.location.host + '/api/v1/events/ws?ticket=' + encodeURIComponent(data.ticket));
         browserEventsSocket = socket;
+        browserEventsConnectTimer = setTimeout(() => {
+          browserEventsConnectTimer = null;
+          if (generation === browserEventsGeneration && browserEventsSocket === socket && socket.readyState === WebSocket.CONNECTING) {
+            try { socket.close(); } catch (_) {}
+          }
+        }, 10000);
         socket.onopen = () => {
           if (generation !== browserEventsGeneration || browserEventsStopped || !token.value || browserEventsSocket !== socket) {
             try { socket.close(); } catch (_) {}
             return;
           }
+          if (browserEventsConnectTimer !== null) clearTimeout(browserEventsConnectTimer);
+          browserEventsConnectTimer = null;
           realtimeStatus.value = 'connected';
+          if (browserEventsStableTimer !== null) clearTimeout(browserEventsStableTimer);
+          browserEventsStableTimer = setTimeout(() => {
+            browserEventsStableTimer = null;
+            browserEventsRetryAttempt = 0;
+          }, 30000);
+          if (browserEventsRetryTimer !== null) clearTimeout(browserEventsRetryTimer);
+          browserEventsRetryTimer = null;
           // A reconnect establishes a new event-stream epoch. Drop per-Agent
           // server timestamp watermarks so a server clock correction/restart
           // cannot make every new telemetry sample look older than the old socket.
@@ -411,6 +511,8 @@ createApp({
           // Resync the full snapshot after every connect/reconnect; WebSocket events are deltas.
           loadAgentsData();
           loadOverview();
+          if (page.value === 'proxies' || page.value === 'instances') loadProxies();
+          if (page.value === 'system') loadSystemLogs();
         };
         socket.onmessage = (event) => {
           if (generation !== browserEventsGeneration || browserEventsStopped || !token.value || browserEventsSocket !== socket) return;
@@ -610,6 +712,8 @@ createApp({
         socket.onerror = () => { try { socket.close(); } catch (_) {} };
         socket.onclose = () => {
           if (generation !== browserEventsGeneration) return;
+          if (browserEventsConnectTimer !== null) clearTimeout(browserEventsConnectTimer);
+          browserEventsConnectTimer = null;
           const wasCurrentSocket = browserEventsSocket === socket;
           if (wasCurrentSocket) {
             browserEventsSocket = null;
@@ -619,11 +723,10 @@ createApp({
             rejectPendingBrowserWSRequests('实时通道已断开，操作结果未确认；请刷新状态后再决定是否重试');
           }
           if (!wasCurrentSocket || browserEventsStopped || !token.value) return;
+          if (browserEventsStableTimer !== null) clearTimeout(browserEventsStableTimer);
+          browserEventsStableTimer = null;
           realtimeStatus.value = 'reconnecting';
-          browserEventsRetryTimer = setTimeout(() => {
-            browserEventsRetryTimer = null;
-            connectBrowserEvents();
-          }, 3000);
+          scheduleBrowserEventsReconnect();
         };
       } catch (e) {
         if (generation !== browserEventsGeneration) return;
@@ -634,18 +737,15 @@ createApp({
         }
         realtimeStatus.value = 'reconnecting';
         if (!browserEventsStopped && token.value) {
-          browserEventsRetryTimer = setTimeout(() => {
-            browserEventsRetryTimer = null;
-            connectBrowserEvents();
-          }, 3000);
+          scheduleBrowserEventsReconnect();
         }
       }
     };
 
     const logout = () => {
       stopBrowserEvents();
-      localStorage.removeItem('s5m_next_token');
-      localStorage.removeItem('s5m_next_user');
+      safeStorage.remove('s5m_next_token');
+      safeStorage.remove('s5m_next_user');
       token.value = ''; currentUser.value = ''; loginPass.value = '';
     };
 
@@ -669,7 +769,10 @@ createApp({
       pwdSaving.value = true;
       try {
         const result = await sendBrowserWSControl({ type: 'auth.password.change', old: pwdForm.old, new: pwdForm.new });
-        const data = result.data || result;
+        const data = result && result.data && typeof result.data === 'object' ? result.data : result;
+        if (!result || result.ok !== true || (data && data.ok === false) || (data && data.error)) {
+          throw new Error((data && (data.error || data.message)) || '服务器未确认密码修改成功');
+        }
         pwdDialog.value = false;
         resetPwdForm();
         logout();
@@ -688,9 +791,11 @@ createApp({
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok && data.token) {
-          localStorage.setItem('s5m_next_token', data.token);
-          localStorage.setItem('s5m_next_user', data.user.username || loginUser.value);
-          token.value = data.token; currentUser.value = data.user.username || loginUser.value;
+          const username = data.user.username || loginUser.value;
+          const tokenStored = safeStorage.set('s5m_next_token', data.token);
+          const userStored = safeStorage.set('s5m_next_user', username);
+          token.value = data.token; currentUser.value = username;
+          if (!tokenStored || !userStored) showMsg('登录成功，但浏览器禁止持久化登录状态；关闭或刷新页面后需要重新登录', 'warning');
           loginPass.value = ''; browserEventsStopped = false; switchPage('dashboard'); startStaleStatusTimer(); connectBrowserEvents();
         } else { showMsg(data.error || data.message || '账号或密码错误', 'error'); }
       } catch (e) { showMsg('网络错误', 'error'); }
@@ -701,6 +806,9 @@ createApp({
     const switchPage = (v) => {
       if (!PAGES.includes(v)) v = 'dashboard';
       page.value = v;
+      // Navigation can happen before the initial/reconnected socket is ready.
+      // onopen performs the initial snapshot for the active page.
+      if (realtimeStatus.value !== 'connected') return;
       if (v === 'dashboard') loadOverview();
       if (v === 'proxies') { loadProxies(); loadAgentsData(); }
       if (v === 'instances') { loadAgentsData(); loadProxies(); }
@@ -714,15 +822,26 @@ createApp({
       // A heartbeat event may arrive while this snapshot is in flight; never
       // let that older snapshot overwrite the newer live node status.
       const statusRevision = agentStatusRevision;
+      loadingOverview.value = true;
+      overviewLoadError.value = '';
       try {
-        const data = await sendBrowserWSControl({ type: 'monitor.overview.get' });
-        const snapshot = data.data || {};
+        const result = await sendBrowserWSControl({ type: 'monitor.overview.get' });
+        const snapshot = result.data;
+        if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
+          throw new Error('服务器返回的仪表盘数据格式无效');
+        }
+        if (Object.prototype.hasOwnProperty.call(snapshot, 'remote_nodes') && !Array.isArray(snapshot.remote_nodes)) {
+          throw new Error('服务器返回的节点概览格式无效');
+        }
         syncServerClock(snapshot.server_time);
         if (statusRevision === agentStatusRevision) {
           overview.value = snapshot;
         }
       } catch (e) {
+        overviewLoadError.value = e.message || '读取仪表盘概览失败';
         console.warn('通过实时通道读取仪表盘概览失败', e);
+      } finally {
+        loadingOverview.value = false;
       }
     };
 
@@ -730,8 +849,11 @@ createApp({
       loadingSystemLogs.value = true;
       try {
         const result = await sendBrowserWSControl({ type: 'system.logs.get' });
-        const data = result.data || {};
-        systemLogs.value = data.logs || '';
+        const data = result.data;
+        if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.logs !== 'string') {
+          throw new Error('服务器返回的系统日志格式无效');
+        }
+        systemLogs.value = data.logs;
       } catch (e) {
         showMsg(e.message || '读取系统日志失败', 'error');
       } finally {
@@ -798,11 +920,18 @@ createApp({
 
     const loadProxies = async () => {
       loadingProxies.value = true;
+      proxyLoadError.value = '';
       try {
         const result = await sendBrowserWSControl({ type: 'proxies.list.get' });
-        proxies.value = Array.isArray(result.data) ? result.data : [];
-      } catch (e) { console.warn(e); }
-      finally {
+        if (!Array.isArray(result.data)) throw new Error('服务器返回的代理列表格式无效');
+        proxies.value = result.data;
+        const availableProxyIds = new Set(proxies.value.map(item => Number(item && item.id)).filter(id => Number.isInteger(id) && id > 0));
+        selectedProxyIds.value = selectedProxyIds.value.filter(id => availableProxyIds.has(Number(id)));
+        syncDesktopProxySelection();
+      } catch (e) {
+        proxyLoadError.value = e.message || '读取代理列表失败';
+        console.warn('读取代理列表失败', e);
+      } finally {
         loadingProxies.value = false;
         // 删除分组最后一个代理后回到“全部”；Agent 注册记录不会被删除。
         if (activeGroup.value !== 'ALL' && activeGroup.value !== 'UNBOUND' &&
@@ -921,6 +1050,7 @@ createApp({
     const bulkDeleteProxies = async () => {
       const ids = selectedProxyIds.value.slice();
       if (!ids.length || bulkProxyBusy.value) return;
+      if (proxyLoadError.value) return showMsg('代理列表读取失败，请先重新加载并确认当前数据。', 'warning');
       try { await ElementPlus.ElMessageBox.confirm('确定批量删除已选择的 ' + ids.length + ' 个代理？删除后会从关联实例配置中同步移除。', '确认批量删除', { type: 'warning', confirmButtonText: '删除 ' + ids.length + ' 个', cancelButtonText: '取消' }); }
       catch (_) { return; }
       bulkProxyBusy.value = true;
@@ -943,6 +1073,7 @@ createApp({
       if (!ids.length) return showMsg('请先选择代理', 'warning');
       if (!machineCodes.length) return showMsg('请至少选择一个授权 Agent；如需撤销全部授权，请使用单个代理编辑功能', 'warning');
       if (bulkProxyBusy.value) return;
+      if (proxyLoadError.value) return showMsg('代理列表读取失败，请先重新加载并确认当前数据。', 'warning');
       bulkProxyBusy.value = true;
       try {
         const response = await api('/api/v1/proxies/bulk-bind', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, agent_machine_codes: machineCodes }) });
@@ -1039,7 +1170,7 @@ createApp({
         const port = Number(endpoint.port || 0);
         if (!server || !Number.isInteger(port) || port < 1 || port > 65535) continue;
         const host = server.includes(':') && !server.startsWith('[') ? '[' + server + ']' : server;
-        const name = String(outbound.tag || outbound.name || `节点-${index + 1}`).replace(/[\\r\\n#]/g, ' ');
+        const name = String(outbound.tag || outbound.name || `节点-${index + 1}`).replace(/[\r\n#]/g, ' ');
         const stream = outbound.streamSettings || {};
         const network = String(stream.network || 'tcp').toLowerCase();
         const security = String(stream.security || '').toLowerCase();
@@ -1272,7 +1403,10 @@ createApp({
       if (!hasExistingData) agentLoadError.value = '';
       try {
         const result = await sendBrowserWSControl({ type: 'agents.list.get' });
-        const data = result.data || {};
+        const data = result.data;
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+          throw new Error('服务器返回的 Agent 列表格式无效');
+        }
         const firstAgent = Object.values(data).find(item => item && Number(item.server_time) > 0);
         if (firstAgent) syncServerClock(firstAgent.server_time);
         const now = Math.floor(serverNowSeconds());
@@ -1280,8 +1414,7 @@ createApp({
         Object.keys(data || {}).forEach(code => {
           const item = data[code] || {};
           const last = Number(item.last_seen) || 0;
-          const ageSeconds = now - last;
-          const online = last > 0 && ageSeconds >= 0 && ageSeconds < 90;
+          const online = isAgentHeartbeatOnline(last, now);
           const status = item.status && typeof item.status === 'object' ? item.status : {};
           const reportedAt = Number(status.received_at) || 0;
           const hostname = String(status.hostname || '');
@@ -1363,7 +1496,7 @@ createApp({
           retryAfterStatusEvent = true;
         } else {
           agentEntries.value = list;
-          await loadMachineProxyModes(list);
+          if (page.value === 'instances') await loadMachineProxyModes(list);
         }
       } catch (e) {
         if (!hasExistingData) {
@@ -1383,20 +1516,46 @@ createApp({
     };
 
     const loadMachineProxyModes = async (items) => {
+      const codes = Array.from(new Set((Array.isArray(items) ? items : [])
+        .map(item => String(item && item.code || '').trim()).filter(Boolean)));
+      if (!codes.length) return;
+      const generations = {};
+      codes.forEach(code => {
+        generations[code] = (Number(machineProxyModeLoadGeneration[code]) || 0) + 1;
+        machineProxyModeLoadGeneration[code] = generations[code];
+        machineProxyModeLoading[code] = true;
+        delete machineProxyModeLoadErrors[code];
+      });
+      const isCurrent = code => machineProxyModeLoadGeneration[code] === generations[code];
       try {
         const res = await api('/api/v1/nodes/proxy-modes');
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || '读取机器代理模式失败');
-        (Array.isArray(items) ? items : []).forEach(item => {
-          if (item && item.code) machineProxyModes[item.code] = data[item.code] || 'rule';
+        if (!res.ok) throw new Error(data.error || data.message || 'HTTP ' + res.status);
+        if (!data || typeof data !== 'object' || Array.isArray(data) || codes.some(code => typeof data[code] !== 'string')) {
+          throw new Error('服务器返回的代理模式数据格式无效或缺少设备模式');
+        }
+        codes.forEach(code => {
+          if (!isCurrent(code)) return;
+          machineProxyModes[code] = data[code];
+          delete machineProxyModeLoadErrors[code];
         });
-      } catch (e) { console.warn('批量读取机器代理模式失败', e); }
+      } catch (e) {
+        const message = e.message || '读取机器代理模式失败';
+        codes.forEach(code => { if (isCurrent(code)) machineProxyModeLoadErrors[code] = message; });
+        console.warn('批量读取机器代理模式失败', e);
+      } finally {
+        codes.forEach(code => { if (isCurrent(code)) machineProxyModeLoading[code] = false; });
+      }
     };
 
     const saveMachineProxyMode = async (code) => {
       const machineCode = String(code || '').trim();
-      if (!machineCode || savingMachineProxyMode[machineCode]) return;
-      const mode = String(machineProxyModes[machineCode] || 'rule');
+      if (!machineCode || savingMachineProxyMode[machineCode] || machineProxyModeLoading[machineCode] || machineProxyModeLoadErrors[machineCode]) return;
+      const mode = String(machineProxyModes[machineCode] || '').trim();
+      if (!['global', 'split', 'rule', 'return', 'game'].includes(mode)) {
+        showMsg('机器代理模式尚未成功读取，请重新读取后再保存', 'warning');
+        return;
+      }
       savingMachineProxyMode[machineCode] = true;
       try {
         const res = await api('/api/v1/nodes/' + encodeURIComponent(machineCode) + '/proxy-mode', {
@@ -1410,22 +1569,122 @@ createApp({
     };
 
 
+    const openAgentHostIsolation = async (code) => {
+      const machineCode = String(code || '').trim();
+      if (!machineCode) return;
+      const generation = ++hostIsolationLoadGeneration;
+      hostIsolationMachineCode.value = machineCode;
+      hostIsolationDialog.value = true;
+      hostIsolationLoading.value = true;
+      hostIsolationError.value = '';
+      hostIsolationState.value = null;
+      hostIsolationAudit.value = [];
+      hostIsolationInput.value = '';
+      try {
+        const [stateResponse, auditResponse] = await Promise.all([
+          api('/api/v1/agents/' + encodeURIComponent(machineCode) + '/host-isolation'),
+          api('/api/v1/agents/' + encodeURIComponent(machineCode) + '/host-isolation/audit?limit=30')
+        ]);
+        const stateData = await stateResponse.json().catch(() => ({}));
+        if (!stateResponse.ok) throw new Error(stateData.error || stateData.message || '读取主机白名单失败');
+        if (generation !== hostIsolationLoadGeneration || hostIsolationMachineCode.value !== machineCode) return;
+        hostIsolationState.value = stateData;
+        hostIsolationInput.value = [
+          ...(stateData.policy?.trusted_sources?.ipv4 || []),
+          ...(stateData.policy?.trusted_sources?.ipv6 || [])
+        ].join('\n');
+        const auditData = await auditResponse.json().catch(() => ({}));
+        if (generation !== hostIsolationLoadGeneration || hostIsolationMachineCode.value !== machineCode) return;
+        if (auditResponse.ok) hostIsolationAudit.value = Array.isArray(auditData.items) ? auditData.items : [];
+      } catch (e) {
+        if (generation === hostIsolationLoadGeneration && hostIsolationMachineCode.value === machineCode) {
+          hostIsolationError.value = e.message || '读取主机白名单失败';
+        }
+      } finally {
+        if (generation === hostIsolationLoadGeneration) hostIsolationLoading.value = false;
+      }
+    };
+
+    const saveAgentHostIsolation = async (enabled = true) => {
+      const machineCode = String(hostIsolationMachineCode.value || '').trim();
+      const state = hostIsolationState.value;
+      if (!machineCode || !state || hostIsolationSaving.value) return;
+      if (!enabled && (!state.enabled || !window.confirm('关闭后将删除该 Agent 主机上的 S5M 专属防护规则，Docker 已发布端口将不再受此白名单保护。确定关闭吗？'))) return;
+      const parsed = hostIsolationParsed.value;
+      if (enabled && parsed.invalid.length) {
+        hostIsolationError.value = '第 ' + parsed.invalid.map(item => item.line).join('、') + ' 行格式无法识别，请检查后再保存。';
+        return;
+      }
+      hostIsolationSaving.value = true;
+      hostIsolationError.value = '';
+      try {
+        const response = await api('/api/v1/agents/' + encodeURIComponent(machineCode) + '/host-isolation', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            expected_generation: Number(state.generation) || 0,
+            enabled,
+            policy: enabled
+              ? { version: 1, trusted_sources: { ipv4: parsed.ipv4, ipv6: parsed.ipv6 } }
+              : state.policy
+          })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || '保存主机白名单失败');
+        showMsg(enabled ? '白名单已保存并排队，等待 Agent 验证。' : '关闭隔离命令已排队，等待 Agent 确认清理完成。', 'success');
+        if (hostIsolationMachineCode.value === machineCode) await openAgentHostIsolation(machineCode);
+        await loadAgentsData();
+      } catch (e) {
+        if (hostIsolationMachineCode.value === machineCode) {
+          hostIsolationError.value = e.message || '保存主机白名单失败';
+          showMsg(hostIsolationError.value, 'error');
+        }
+      } finally {
+        hostIsolationSaving.value = false;
+      }
+    };
+
+    const retryAgentHostIsolation = async () => {
+      const machineCode = String(hostIsolationMachineCode.value || '').trim();
+      if (hostIsolationRetrying.value || !machineCode) return;
+      hostIsolationRetrying.value = true;
+      hostIsolationError.value = '';
+      try {
+        const response = await api('/api/v1/agents/' + encodeURIComponent(machineCode) + '/host-isolation/retry', { method: 'POST' });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || '重试排队失败');
+        showMsg('重试命令已排队，等待 Agent 在线执行。', 'success');
+        if (hostIsolationMachineCode.value === machineCode) await openAgentHostIsolation(machineCode);
+        await loadAgentsData();
+      } catch (e) {
+        if (hostIsolationMachineCode.value === machineCode) hostIsolationError.value = e.message || '重试排队失败';
+      } finally {
+        hostIsolationRetrying.value = false;
+      }
+    };
+
     const generateAgentToken = async () => {
       if (!newMachineCode.value) return showMsg('请输入机器码', 'warning');
       generating.value = true;
       try {
-        const result = await sendBrowserWSControl({ type: 'agent.binding.generate', machine_code: newMachineCode.value });
-        const data = result.data || result;
-        if (data.token) {
-          generatedToken.value = data.token; newMachineCode.value = ''; loadAgentsData();
-        } else { showMsg(data.error || data.message || '生成失败', 'error'); }
+        const machineCode = String(newMachineCode.value || '').trim();
+        if (!machineCode) throw new Error('请输入机器码');
+        const result = await sendBrowserWSControl({ type: 'agent.binding.generate', machine_code: machineCode });
+        const data = result && result.data && typeof result.data === 'object' ? result.data : result;
+        if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.token !== 'string' || !data.token.trim()) {
+          throw new Error((data && (data.error || data.message)) || '服务器未返回有效 Token');
+        }
+        generatedToken.value = data.token;
+        newMachineCode.value = '';
+        await loadAgentsData();
       } catch (e) { showMsg(e.message || '网络错误', 'error'); }
-      generating.value = false;
+      finally { generating.value = false; }
     };
 
     const loadAgentKernelUpdateInfo = async () => {
       const machineCode = String(kernelUpdateMachineCode.value || '').trim();
       if (!machineCode) return;
+      const generation = ++kernelUpdateLoadGeneration;
       kernelUpdateInfoLoading.value = true;
       kernelUpdateInfo.value = null;
       kernelUpdateVersion.value = '';
@@ -1433,17 +1692,22 @@ createApp({
       try {
         const result = await sendBrowserWSControl({ type: 'agent.mihomo.update-info', machine_code: machineCode });
         const data = result.data || result;
+        if (generation !== kernelUpdateLoadGeneration || kernelUpdateMachineCode.value !== machineCode) return;
         kernelUpdateInfo.value = data;
         kernelUpdateVersion.value = String(data.latest_version || '');
         kernelUpdateSHA256.value = String(data.sha256 || '').toLowerCase();
       } catch (e) {
-        kernelUpdateInfo.value = { error: e.message || '查询官方版本失败' };
+        if (generation === kernelUpdateLoadGeneration && kernelUpdateMachineCode.value === machineCode) {
+          kernelUpdateInfo.value = { error: e.message || '查询官方版本失败' };
+        }
       } finally {
-        kernelUpdateInfoLoading.value = false;
+        if (generation === kernelUpdateLoadGeneration) kernelUpdateInfoLoading.value = false;
       }
     };
 
     const openAgentKernelUpdate = (code) => {
+      ++kernelUpdateLoadGeneration;
+      kernelUpdateInfoLoading.value = false;
       kernelUpdateMachineCode.value = String(code || '').trim();
       kernelUpdateVersion.value = '';
       kernelUpdateSHA256.value = '';
@@ -1454,6 +1718,7 @@ createApp({
 
     const queueAgentKernelUpdate = async () => {
       const machineCode = String(kernelUpdateMachineCode.value || '').trim();
+      const generation = kernelUpdateLoadGeneration;
       const version = String(kernelUpdateVersion.value || '').trim();
       const sha256 = String(kernelUpdateSHA256.value || '').trim().toLowerCase();
       if (!machineCode) return showMsg('请先选择目标 Agent', 'warning');
@@ -1469,6 +1734,7 @@ createApp({
           { type: 'warning', confirmButtonText: '一键更新', cancelButtonText: '取消' }
         );
       } catch (_) { return; }
+      if (generation !== kernelUpdateLoadGeneration || kernelUpdateMachineCode.value !== machineCode) return;
       queueingKernelUpdate.value = true;
       try {
         const data = await sendBrowserWSControl({
@@ -1477,7 +1743,7 @@ createApp({
           version,
           sha256
         });
-        kernelUpdateDialog.value = false;
+        if (kernelUpdateMachineCode.value === machineCode) kernelUpdateDialog.value = false;
         showMsg(data.message || '更新任务已排队；Agent 在线时将执行', 'success');
       } catch (e) {
         showMsg(e.message || '排队更新失败', 'error');
@@ -1527,6 +1793,82 @@ createApp({
     const yamlIndent = line => {
       const match = String(line || '').match(/^ */);
       return match ? match[0].length : 0;
+    };
+    // Parse only the simple scalar flow-sequence form used by Mihomo nameserver.
+    // Nested collections/tags are intentionally rejected instead of being rewritten
+    // by this lightweight editor.
+    const parseYamlFlowSequence = value => {
+      const source = String(value || '').trim();
+      if (!source.startsWith('[') || !source.endsWith(']')) return null;
+      const body = source.slice(1, -1);
+      const items = [];
+      let token = '', quote = '', escaped = false;
+      const push = () => {
+        const raw = token.trim();
+        if (!raw) {
+          if (items.length || body.trim()) throw new Error('DNS nameserver 行内列表包含空项目');
+          return;
+        }
+        if (raw.startsWith('[') || raw.startsWith('{') || raw.endsWith(']') || raw.endsWith('}')) {
+          throw new Error('DNS nameserver 行内列表只支持简单字符串项目；请改用逐行列表');
+        }
+        if (raw.startsWith('"')) {
+          try { items.push(JSON.parse(raw)); } catch (_) { throw new Error('DNS nameserver 行内列表的双引号字符串格式无效'); }
+        } else if (raw.startsWith("'")) {
+          if (raw.length < 2 || !raw.endsWith("'")) throw new Error('DNS nameserver 行内列表的单引号字符串未闭合');
+          items.push(raw.slice(1, -1).replace(/''/g, "'"));
+        } else {
+          if (raw.includes('"') || raw.includes("'")) throw new Error('DNS nameserver 行内列表的引号格式无效');
+          items.push(raw);
+        }
+        token = '';
+      };
+      for (let i = 0; i < body.length; i++) {
+        const ch = body[i];
+        if (quote === '"') {
+          token += ch;
+          if (escaped) escaped = false;
+          else if (ch === '\\') escaped = true;
+          else if (ch === '"') quote = '';
+          continue;
+        }
+        if (quote === "'") {
+          token += ch;
+          if (ch === "'" && body[i + 1] === "'") token += body[++i];
+          else if (ch === "'") quote = '';
+          continue;
+        }
+        if (ch === '"' || ch === "'") { quote = ch; token += ch; continue; }
+        if (ch === '[' || ch === ']' || ch === '{' || ch === '}') {
+          throw new Error('DNS nameserver 行内列表不支持嵌套结构；请改用逐行列表');
+        }
+        if (ch === ',') { push(); continue; }
+        token += ch;
+      }
+      if (quote) throw new Error('DNS nameserver 行内列表存在未闭合引号');
+      if (token.trim() || body.trim()) push();
+      return items;
+    };
+    const yamlInlineCommentIndex = line => {
+      const source = String(line || '');
+      let quote = '', escaped = false;
+      for (let i = 0; i < source.length; i++) {
+        const ch = source[i];
+        if (quote === '"') {
+          if (escaped) escaped = false;
+          else if (ch === '\\') escaped = true;
+          else if (ch === '"') quote = '';
+          continue;
+        }
+        if (quote === "'") {
+          if (ch === "'" && source[i + 1] === "'") i++;
+          else if (ch === "'") quote = '';
+          continue;
+        }
+        if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === '#' && (i === 0 || /\s/.test(source[i - 1]))) return i;
+      }
+      return -1;
     };
     const yamlSectionBounds = (lines, section) => {
       const start = lines.findIndex(line => new RegExp('^' + section + ':\\s*(?:#.*)?$').test(line));
@@ -1599,6 +1941,15 @@ createApp({
       if (!bounds) { configDnsNameservers.value = ''; return; }
       const child = findYamlChild(lines, bounds, 'nameserver');
       if (child.index < 0) { configDnsNameservers.value = ''; return; }
+      const rawLine = lines[child.index];
+      const trimmedLine = rawLine.trim();
+      const commentAt = yamlInlineCommentIndex(trimmedLine);
+      const rawValue = trimmedLine.slice('nameserver:'.length, commentAt < 0 ? undefined : commentAt).trim();
+      if (rawValue.startsWith('[')) {
+        try { configDnsNameservers.value = (parseYamlFlowSequence(rawValue) || []).join('\n'); }
+        catch (_) { configDnsNameservers.value = ''; }
+        return;
+      }
       const values = [];
       for (let i = child.index + 1; i < bounds.end; i++) {
         const line = lines[i];
@@ -1627,6 +1978,17 @@ createApp({
             index = bounds.end;
           }
           const keyIndent = yamlIndent(lines[index]);
+          const trimmedLine = lines[index].trim();
+          const commentAt = yamlInlineCommentIndex(trimmedLine);
+          const rawValue = trimmedLine.slice('nameserver:'.length, commentAt < 0 ? undefined : commentAt).trim();
+          if (rawValue) {
+            if (!rawValue.startsWith('[')) {
+              throw new Error('当前 nameserver 使用非列表格式；为避免破坏原 YAML，请先在高级配置中改为列表格式');
+            }
+            parseYamlFlowSequence(rawValue);
+            const inlineComment = commentAt < 0 ? '' : ' ' + lines[index].slice(commentAt).trim();
+            lines[index] = ' '.repeat(keyIndent) + 'nameserver:' + inlineComment;
+          }
           let end = index + 1;
           while (end < lines.length) {
             const line = lines[end];
@@ -1651,8 +2013,12 @@ createApp({
       const code = String(selectedConfigNode.value || '').trim();
       const generation = ++nodeConfigLoadGeneration;
       configYaml.value = '';
+      savedConfigYaml.value = '';
+      configLoadError.value = '';
+      configLoading.value = false;
       syncConfigQuickSettingsFromYaml();
       if (!code) return;
+      configLoading.value = true;
       try {
         const result = await sendBrowserWSControl({ type: 'node.config.get', machine_code: code });
         const data = result.data || result;
@@ -1669,8 +2035,11 @@ createApp({
         if (generation !== nodeConfigLoadGeneration || String(selectedConfigNode.value || '').trim() !== code) return;
         configYaml.value = '';
         savedConfigYaml.value = '';
+        configLoadError.value = e.message || '节点配置读取失败，请检查实时连接后重试';
         syncConfigQuickSettingsFromYaml();
-        showMsg(e.message || '该节点尚无独立 YAML，请编辑后保存', 'warning');
+        showMsg('读取节点配置失败：' + configLoadError.value, 'error');
+      } finally {
+        if (generation === nodeConfigLoadGeneration) configLoading.value = false;
       }
     };
 
@@ -1773,8 +2142,8 @@ createApp({
     onMounted(() => {
       if (token.value) {
         fetch('/api/v1/auth/me', { headers: authHeaders() }).then(r => { if (r.status === 401) logout(); }).catch(() => {});
-        switchPage('dashboard');
-        loadAgentsData(); // 预加载一次 Agent 列表，以便下拉框有数据
+        // The dashboard and Agent snapshots are loaded together after the
+        // authenticated WebSocket is open; avoid requests against a closed socket.
         browserEventsStopped = false;
         connectBrowserEvents();
         startStaleStatusTimer();
@@ -1792,14 +2161,16 @@ createApp({
     return {
       page, pageTitle, navItems, theme, themeOptions, currentThemeLabel, setTheme, token, loginUser, loginPass, loggingIn, currentUser,
       pwdDialog, pwdSaving, pwdForm, handleLoginEnter, handleUserMenu, resetPwdForm, changeAdminPassword,
-      overview, traffic, realtimeStatus, connectBrowserEvents, proxies, loadingProxies, filteredProxies, availableMachineCodes, proxyGroupCodes, activeGroup,
+      overview, loadingOverview, overviewLoadError, traffic, realtimeStatus, connectBrowserEvents, proxies, loadingProxies, proxyLoadError, filteredProxies, availableMachineCodes, proxyGroupCodes, activeGroup,
       getUnboundCount, getMachineProxyCount, machineCodeOptionLabel, machineCodeStatus, nodeConfigState, openProxiesForMachine, openNodeConfigForMachine,
       newMachineCode, generatedToken, generating, agentEntries, agentLoading, agentRefreshing, agentSearch, agentStatusFilter, filteredAgentEntries,
       retryingNodeConfigSync, retryNodeConfigSync,
-      configYaml, configTunEnabled, configDnsEnabled, configDnsNameservers, syncConfigQuickSettingsFromYaml, applyConfigQuickSettings,
+      machineProxyModes, machineProxyModeLoadErrors, machineProxyModeLoading, loadMachineProxyModes,
+      configYaml, configLoading, configLoadError, configTunEnabled, configDnsEnabled, configDnsNameservers, syncConfigQuickSettingsFromYaml, applyConfigQuickSettings,
       selectedConfigNode, savingConfig, savedConfigYaml, applyingConfig, applyNodeConfig, publishing,
       kernelUpdateDialog, kernelUpdateMachineCode, kernelUpdateVersion, kernelUpdateSHA256, queueingKernelUpdate, kernelUpdateInfo, kernelUpdateInfoLoading,
       openAgentKernelUpdate, loadAgentKernelUpdateInfo, queueAgentKernelUpdate,
+      hostIsolationDialog, hostIsolationMachineCode, hostIsolationLoading, hostIsolationSaving, hostIsolationRetrying, hostIsolationError, hostIsolationState, hostIsolationInput, hostIsolationAudit, hostIsolationParsed, openAgentHostIsolation, saveAgentHostIsolation, retryAgentHostIsolation,
       systemLogs, loadingSystemLogs, restoringBackup, loadSystemLogs, downloadBackup, restoreBackup,
       proxyDialog, proxyForm, savingProxy,
       machineProxyModes, savingMachineProxyMode, saveMachineProxyMode,

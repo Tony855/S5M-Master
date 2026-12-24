@@ -49,8 +49,10 @@ on:
       - "scripts/lib/s5m-agent-host-isolation-deploy.py"
       - "scripts/lib/install-s5m-agent-host-isolation.py"
       - "scripts/lib/s5m-agent-host-isolation-runtime.sh"
+      - "scripts/systemd/s5m-agent-host-isolation-executor.service"
       - "scripts/tests/test_s5m_agent_host_isolation_deploy.py"
       - "scripts/tests/test_s5m_agent_host_isolation_installer.py"
+      - "scripts/tests/test_s5m_agent_host_isolation_executor.py"
       - "scripts/tests/test_s5m_agent_host_isolation_deploy_contract.py"
       - "scripts/tests/test_linux_docker_host_isolation.py"
       - "server/docker-compose.yml"
@@ -66,7 +68,13 @@ on:
       - "server/**"
       - "agent/**"
       - "scripts/tests/proxy-import-parser.test.js"
+      - "scripts/tests/proxy-management-state.test.js"
       - "scripts/tests/dashboard-telemetry-freshness.test.js"
+      - "scripts/tests/admin-page-response-contracts.test.js"
+      - "server/web/app.css"
+      - "server/web/admin-theme.css"
+      - "server/web/index.html"
+      - "scripts/tests/admin-ui-style-contract.test.py"
       - ".github/workflows/installer-validation.yml"
   pull_request:
     paths:
@@ -107,6 +115,7 @@ on:
       - "scripts/tests/test_s5m_agent_interactive_bootstrap.py"
       - "docs/architecture/linux-docker-agent-host-isolation.md"
       - "scripts/lib/s5m-agent-host-isolation-events.py"
+      - "scripts/lib/s5m-agent-host-isolation-executor.py"
       - "scripts/systemd/s5m-agent-host-isolation-*.service"
       - "scripts/systemd/s5m-agent-host-isolation-*.timer"
       - "scripts/lib/linux-docker-host-isolation.py"
@@ -125,7 +134,13 @@ on:
       - "server/**"
       - "agent/**"
       - "scripts/tests/proxy-import-parser.test.js"
+      - "scripts/tests/proxy-management-state.test.js"
       - "scripts/tests/dashboard-telemetry-freshness.test.js"
+      - "scripts/tests/admin-page-response-contracts.test.js"
+      - "server/web/app.css"
+      - "server/web/admin-theme.css"
+      - "server/web/index.html"
+      - "scripts/tests/admin-ui-style-contract.test.py"
       - ".github/workflows/installer-validation.yml"
   workflow_dispatch:
 
@@ -365,6 +380,9 @@ jobs:
       - name: Test Linux Docker Host installer
         run: python3 -m unittest discover -s scripts/tests -p 'test_s5m_agent_host_isolation_installer.py'
 
+      - name: Test Linux Docker Host policy executor
+        run: python3 -m unittest discover -s scripts/tests -p 'test_s5m_agent_host_isolation_executor.py'
+
       - name: Verify Linux Docker Agent Host isolation deployment integration
         run: python3 scripts/tests/test_s5m_agent_host_isolation_deploy_contract.py
       - name: Test interactive Agent helper bootstrap without traceback
@@ -423,7 +441,11 @@ jobs:
         run: |
           node --check server/web/app.js
           node scripts/tests/proxy-import-parser.test.js
+          node scripts/tests/proxy-management-state.test.js
           node scripts/tests/dashboard-telemetry-freshness.test.js
+          node scripts/tests/admin-page-response-contracts.test.js
+          node scripts/tests/config-yaml-quick-settings.test.js
+          node scripts/tests/admin-instance-proxy-mode-feedback.test.js
 
       - name: Test and build bundled S5M-Server source
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5

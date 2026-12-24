@@ -1,13 +1,4 @@
-  :root {
-    color-scheme: light;
-    --brand:#356df3; --brand-strong:#2457d6; --brand-soft:#edf3ff;
-    --bg:#f2f5fa; --surface:#fff; --surface-muted:#f7f9fd;
-    --text:#101828; --sub:#667085; --border:#e4e9f2;
-    --success:#16a34a; --danger:#dc2626; --warning:#d97706;
-    --shadow:0 10px 30px rgba(16,24,40,.055);
-    --radius:16px;
-  }
-  *{box-sizing:border-box}
+*{box-sizing:border-box}
   [v-cloak]{display:none!important}
   html,body{min-height:100%;margin:0;background:var(--bg);color:var(--text);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;font-size:14px}
   body{line-height:1.55}
@@ -1125,8 +1116,6 @@ html, body, #app {
 }
 
 /* Node configuration panels. */
-@media(max-width:900px){}
-@media(max-width:560px){}
 
 
 /* Shared interaction and accessibility baseline. Keep focus visible for keyboard users. */
@@ -1220,7 +1209,6 @@ html, body, #app {
 
 
 /* Instance management: semantic card regions and resilient control rows. */
-.instance-list{min-width:0}
 .instance-row{min-width:0}
 .instance-identity,.instance-identity-top,.instance-statuses,
 .instance-host-system,.instance-summary,.instance-actions,
@@ -1272,7 +1260,6 @@ html, body, #app {
 .system-log-viewer{max-width:100%;min-width:0;overscroll-behavior:contain;tab-size:2}
 .system-log-viewer:focus-visible{outline:3px solid rgba(53,109,243,.6);outline-offset:2px}
 .backup-actions{min-width:0;align-items:stretch}
-.backup-actions>.el-button,.backup-actions>label.el-button,
 @media(max-width:600px){
   .system-log-viewer{max-height:45dvh!important;min-height:160px!important;padding:11px!important;font-size:11px!important}
   .backup-actions{display:grid!important;grid-template-columns:minmax(0,1fr);gap:9px!important}
@@ -1303,5 +1290,19 @@ html, body, #app {
 .proxy-table-region:focus-visible{outline:3px solid rgba(53,109,243,.6);outline-offset:2px}
 
 
-@media(max-width:600px){
-  }
+
+
+.host-isolation-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;padding:14px 15px;background:var(--surface-muted);border:1px solid var(--border);border-radius:11px}
+.host-isolation-summary>div{display:flex;flex-direction:column;gap:5px;min-width:0}
+.host-isolation-summary strong{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.host-isolation-digest{margin:10px 0 14px;overflow-wrap:anywhere;font-family:"SFMono-Regular",Consolas,monospace;font-size:11px}
+.host-isolation-editor{margin-top:18px}
+.host-isolation-editor .el-textarea__inner{font-family:"SFMono-Regular",Consolas,monospace;font-size:13px;line-height:1.65}
+.host-isolation-preview{display:flex;gap:18px;flex-wrap:wrap;padding:10px 2px;color:var(--sub);font-size:12px}
+.host-isolation-preview strong{color:var(--text);font-variant-numeric:tabular-nums}
+.host-isolation-audit-heading{margin-top:22px}
+.host-isolation-audit-list{display:grid;gap:8px;max-height:220px;overflow:auto}
+.host-isolation-audit-row{display:grid;gap:3px;padding:10px 12px;border:1px solid var(--border);border-radius:9px;background:var(--surface-muted);font-size:12px}
+.host-isolation-audit-row code{overflow-wrap:anywhere;color:var(--sub);font-size:10px}
+.compact-empty{padding:12px 0;min-height:auto}
+@media(max-width:680px){.host-isolation-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.host-isolation-preview{gap:8px 14px}.host-isolation-audit-row{padding:9px}}

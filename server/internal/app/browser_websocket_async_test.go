@@ -1,0 +1,387 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"golang.org/x/crypto/bcrypt"
+)
+
+func TestBrowserRPCDispatchKeepsWebSocketReadLoopResponsive(t *testing.T) {
+	serverConnReady := make(chan *websocket.Conn, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := browserEventsUpgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		serverConnReady <- conn
+		defer conn.Close()
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}))
+	defer server.Close()
+
+	origin := "http" + server.URL[len("http"):]
+	clientConn, response, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):]+"/", http.Header{"Origin": []string{origin}})
+	if err != nil {
+		t.Fatalf("dial test WebSocket: response=%v err=%v", response, err)
+	}
+	defer clientConn.Close()
+	serverConn := <-serverConnReady
+	defer serverConn.Close()
+
+	pongReceived := make(chan struct{}, 1)
+	clientConn.SetPongHandler(func(string) error {
+		select {
+		case pongReceived <- struct{}{}:
+		default:
+		}
+		return nil
+	})
+	resultReceived := make(chan map[string]any, 1)
+	readErrors := make(chan error, 1)
+	go func() {
+		for {
+			_, payload, readErr := clientConn.ReadMessage()
+			if readErr != nil {
+				readErrors <- readErr
+				return
+			}
+			var result map[string]any
+			if json.Unmarshal(payload, &result) == nil && result["type"] == "request.result" {
+				resultReceived <- result
+				return
+			}
+		}
+	}()
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	slots := make(chan struct{}, 1)
+	dispatchStarted := time.Now()
+	rpcCtx, cancelRPC := context.WithCancel(context.Background())
+	defer cancelRPC()
+	serverClient := &browserEventClient{
+		conn: serverConn, username: "test-admin", ctx: rpcCtx,
+		rpcQueue: make(chan browserRPCJob, 8),
+	}
+	app := &App{}
+	go app.runBrowserRPCWorker(serverClient, slots)
+	app.enqueueBrowserRPC(serverClient, "slow-rpc", "monitor.overview.get", func(ctx context.Context) {
+		close(started)
+		<-release
+		_ = serverClient.writeJSON(map[string]any{
+			"type": "request.result", "request_id": "slow-rpc", "ok": true,
+			"data": map[string]string{"state": "ready"},
+		})
+	})
+	secondStarted := make(chan struct{})
+	app.enqueueBrowserRPC(serverClient, "next-rpc", "agents.list.get", func(ctx context.Context) {
+		close(secondStarted)
+	})
+	if elapsed := time.Since(dispatchStarted); elapsed > 100*time.Millisecond {
+		t.Fatalf("dispatch blocked for %s; want immediate return", elapsed)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("snapshot handler did not start")
+	}
+
+	select {
+	case <-secondStarted:
+		t.Fatal("per-connection RPC worker ran a later request before the active request finished")
+	case <-time.After(50 * time.Millisecond):
+		// Later RPC remains queued while the active handler is blocked.
+	}
+
+	if err := clientConn.WriteControl(websocket.PingMessage, []byte("probe"), time.Now().Add(time.Second)); err != nil {
+		t.Fatalf("send ping while snapshot is blocked: %v", err)
+	}
+	select {
+	case <-pongReceived:
+		// The socket read side can continue processing control frames.
+	case err := <-readErrors:
+		t.Fatalf("read WebSocket while snapshot is blocked: %v", err)
+	case <-time.After(time.Second):
+		t.Fatal("Pong was not received while the snapshot handler was blocked")
+	}
+
+	close(release)
+	select {
+	case result := <-resultReceived:
+		if result["request_id"] != "slow-rpc" || result["ok"] != true {
+			t.Fatalf("unexpected snapshot response: %#v", result)
+		}
+	case err := <-readErrors:
+		t.Fatalf("read snapshot result: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("snapshot result was not delivered")
+	}
+	select {
+	case <-secondStarted:
+		// The next request starts after the first result has been written.
+	case <-time.After(time.Second):
+		t.Fatal("queued request did not start after the previous request completed")
+	}
+}
+
+func TestBrowserRPCWorkerCancelsActiveAndDropsQueuedWorkOnDisconnect(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	client := &browserEventClient{
+		ctx: ctx,
+		rpcQueue: make(chan browserRPCJob, 8),
+	}
+	app := &App{}
+	slots := make(chan struct{}, 1)
+	started := make(chan struct{})
+	activeCanceled := make(chan struct{})
+	queuedRan := make(chan struct{}, 1)
+
+	app.enqueueBrowserRPC(client, "active", "system.logs.get", func(ctx context.Context) {
+		close(started)
+		<-ctx.Done()
+		close(activeCanceled)
+	})
+	app.enqueueBrowserRPC(client, "queued", "agents.list.get", func(ctx context.Context) {
+		queuedRan <- struct{}{}
+	})
+	go app.runBrowserRPCWorker(client, slots)
+
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("active RPC did not start")
+	}
+	cancel()
+	select {
+	case <-activeCanceled:
+	case <-time.After(time.Second):
+		t.Fatal("active RPC context was not cancelled after disconnect")
+	}
+	select {
+	case <-queuedRan:
+		t.Fatal("queued RPC ran after the connection was cancelled")
+	case <-time.After(100 * time.Millisecond):
+		// Queued work was discarded when the connection closed.
+	}
+}
+
+func TestBrowserWebSocketConnectionSlotsAreBounded(t *testing.T) {
+	slots := make(chan struct{}, 2)
+	if !tryAcquireBrowserEventsConnectionSlot(slots) {
+		t.Fatal("first WebSocket connection slot should be available")
+	}
+	if !tryAcquireBrowserEventsConnectionSlot(slots) {
+		t.Fatal("second WebSocket connection slot should be available")
+	}
+	if tryAcquireBrowserEventsConnectionSlot(slots) {
+		t.Fatal("connection slot acquisition should fail at the configured limit")
+	}
+
+	<-slots
+	if !tryAcquireBrowserEventsConnectionSlot(slots) {
+		t.Fatal("released WebSocket connection slot should be reusable")
+	}
+}
+
+func TestBrowserWebSocketEndToEndPingSurvivesBlockedSessionLookup(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "browser-ws.db"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.db.Close()
+
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte("test-only-admin-password"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatalf("hash admin password: %v", err)
+	}
+	if err := store.CreateUser("ws-admin", string(passwordHash), "admin"); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	app := &App{store: store, jwtKey: []byte("browser-ws-test-signing-key")}
+	admin, err := store.UserByUsername("ws-admin")
+	if err != nil || admin == nil {
+		t.Fatalf("load admin: user=%v err=%v", admin, err)
+	}
+	token, err := app.signToken(admin)
+	if err != nil {
+		t.Fatalf("sign admin token: %v", err)
+	}
+
+	store.db.SetMaxOpenConns(1)
+	server := httptest.NewServer(app.Router(fstest.MapFS{
+		"index.html": &fstest.MapFile{Data: []byte("test admin page")},
+	}))
+	defer server.Close()
+
+	ticketRequest, err := http.NewRequest(http.MethodPost, server.URL+"/api/v1/events/ticket", nil)
+	if err != nil {
+		t.Fatalf("create ticket request: %v", err)
+	}
+	ticketRequest.Header.Set("Authorization", "Bearer "+token)
+	ticketResponse, err := http.DefaultClient.Do(ticketRequest)
+	if err != nil {
+		t.Fatalf("request WebSocket ticket: %v", err)
+	}
+	defer ticketResponse.Body.Close()
+	if ticketResponse.StatusCode != http.StatusOK {
+		t.Fatalf("ticket status=%d, want 200", ticketResponse.StatusCode)
+	}
+	var ticketPayload struct {
+		Ticket string `json:"ticket"`
+	}
+	if err := json.NewDecoder(ticketResponse.Body).Decode(&ticketPayload); err != nil {
+		t.Fatalf("decode WebSocket ticket: %v", err)
+	}
+	if len(ticketPayload.Ticket) != 64 {
+		t.Fatalf("ticket length=%d, want 64", len(ticketPayload.Ticket))
+	}
+
+	origin := server.URL
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/api/v1/events/ws?ticket=" + ticketPayload.Ticket
+	conn, response, err := websocket.DefaultDialer.Dial(wsURL, http.Header{"Origin": []string{origin}})
+	if err != nil {
+		t.Fatalf("dial browser WebSocket: response=%v err=%v", response, err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var connected map[string]any
+	if err := conn.ReadJSON(&connected); err != nil {
+		t.Fatalf("read connected event: %v", err)
+	}
+	if connected["type"] != "connected" {
+		t.Fatalf("first event type=%v, want connected", connected["type"])
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(70 * time.Second))
+
+	// Hold the only database connection. The server-side RPC worker must block
+	// while revalidating the administrator session, but the WebSocket read loop
+	// must remain free to process a client Ping and return its Pong.
+	tx, err := store.db.Begin()
+	if err != nil {
+		t.Fatalf("begin database connection hold: %v", err)
+	}
+	waitCountBefore := store.db.Stats().WaitCount
+	if err := conn.WriteJSON(map[string]any{
+		"type": "settings.get", "request_id": "db-blocked-rpc",
+	}); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("send RPC while database connection is held: %v", err)
+	}
+	waitDeadline := time.Now().Add(2 * time.Second)
+	for store.db.Stats().WaitCount == waitCountBefore {
+		if time.Now().After(waitDeadline) {
+			_ = tx.Rollback()
+			t.Fatal("RPC did not reach the blocked administrator session lookup")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	pongReceived := make(chan struct{}, 1)
+	serverPingReceived := make(chan string, 2)
+	resultReceived := make(chan map[string]any, 1)
+	readErrors := make(chan error, 1)
+	conn.SetPingHandler(func(data string) error {
+		select {
+		case serverPingReceived <- data:
+		default:
+		}
+		return conn.WriteControl(websocket.PongMessage, []byte(data), time.Now().Add(time.Second))
+	})
+	conn.SetPongHandler(func(string) error {
+		select {
+		case pongReceived <- struct{}{}:
+		default:
+		}
+		return nil
+	})
+	go func() {
+		for {
+			_, payload, readErr := conn.ReadMessage()
+			if readErr != nil {
+				readErrors <- readErr
+				return
+			}
+			var envelope map[string]any
+			if json.Unmarshal(payload, &envelope) == nil && envelope["type"] == "request.result" {
+				resultReceived <- envelope
+			}
+		}
+	}()
+
+	if err := conn.WriteControl(websocket.PingMessage, []byte("db-blocked-probe"), time.Now().Add(time.Second)); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("send Ping while RPC is blocked: %v", err)
+	}
+	select {
+	case <-pongReceived:
+		// The real server handler read loop processed Ping while its RPC worker
+		// was blocked on the database pool.
+	case err := <-readErrors:
+		_ = tx.Rollback()
+		t.Fatalf("read WebSocket while session lookup was blocked: %v", err)
+	case <-time.After(2 * time.Second):
+		_ = tx.Rollback()
+		t.Fatal("server did not return Pong while session lookup was blocked")
+	}
+
+	if err := tx.Rollback(); err != nil {
+		t.Fatalf("release held database connection: %v", err)
+	}
+	select {
+	case result := <-resultReceived:
+		if result["type"] != "request.result" || result["request_id"] != "db-blocked-rpc" || result["ok"] != true {
+			t.Fatalf("unexpected RPC response after database recovery: %#v", result)
+		}
+	case err := <-readErrors:
+		t.Fatalf("read RPC response after database recovery: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("RPC did not complete after releasing the database connection")
+	}
+
+	// Keep the real authenticated browser connection open for two server
+	// heartbeat cycles. The client answers both Ping frames, which must refresh
+	// the server's 90-second read deadline rather than letting the socket expire.
+	for i := 0; i < 2; i++ {
+		select {
+		case payload := <-serverPingReceived:
+			if payload != "s5m" {
+				t.Fatalf("server Ping payload=%q, want s5m", payload)
+			}
+		case readErr := <-readErrors:
+			t.Fatalf("browser WebSocket closed before heartbeat %d: %v", i+1, readErr)
+		case <-time.After(30 * time.Second):
+			t.Fatalf("server heartbeat %d was not received", i+1)
+		}
+	}
+
+	_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "test complete"), time.Now().Add(time.Second))
+	_ = conn.Close()
+	cleanupDeadline := time.Now().Add(2 * time.Second)
+	for {
+		app.browserWSMu.Lock()
+		activeConnections := len(app.browserWSClients)
+		app.browserWSMu.Unlock()
+		if activeConnections == 0 && len(browserEventsConnectionSlots) == 0 {
+			break
+		}
+		if time.Now().After(cleanupDeadline) {
+			t.Fatalf("browser WebSocket cleanup incomplete: clients=%d slots=%d", activeConnections, len(browserEventsConnectionSlots))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

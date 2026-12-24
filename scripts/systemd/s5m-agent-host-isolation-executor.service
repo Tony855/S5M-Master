@@ -1,0 +1,25 @@
+[Unit]
+Description=S5M Agent Host Isolation privileged policy executor
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+EnvironmentFile=-/etc/s5m-agent/host-isolation.env
+ExecStart=/usr/bin/python3 /usr/lib/s5m-agent/s5m-agent-host-isolation-executor.py
+Restart=always
+RestartSec=2s
+TimeoutStopSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/run/s5m-agent-host-isolation /etc/s5m-agent /var/lib/s5m-agent-host-isolation /run/lock
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

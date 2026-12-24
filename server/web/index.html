@@ -86,6 +86,48 @@
           <el-button type="primary" :loading="queueingKernelUpdate" :disabled="kernelUpdateInfoLoading || !kernelUpdateInfo || !!kernelUpdateInfo.error || !kernelUpdateSHA256" @click="queueAgentKernelUpdate">一键更新</el-button>
         </template>
       </el-dialog>
+      <el-dialog v-model="hostIsolationDialog" title="Agent 主机访问白名单" width="min(760px, 96vw)" :close-on-click-modal="false" destroy-on-close>
+        <div v-if="hostIsolationLoading" class="empty-state">正在读取主机隔离策略与审计记录…</div>
+        <template v-else-if="hostIsolationState">
+          <div class="host-isolation-summary">
+            <div><span class="section-hint">目标设备</span><strong>{{ hostIsolationMachineCode }}</strong><span class="section-hint">{{ agentEntryByCode[hostIsolationMachineCode]?.online ? 'Agent 在线' : 'Agent 离线 / 状态待确认' }}</span></div>
+            <div><span class="section-hint">期望 Generation</span><strong>#{{ hostIsolationState.generation }}</strong></div>
+            <div><span class="section-hint">已验证应用</span><strong>#{{ hostIsolationState.applied_generation || 0 }}</strong></div>
+            <div><span class="section-hint">同步状态</span><el-tag size="small" :type="hostIsolationState.sync_status === 'applied' ? 'success' : (hostIsolationState.sync_status === 'failed' ? 'danger' : 'warning')">{{ hostIsolationState.sync_status === 'applied' ? '已验证生效' : (hostIsolationState.sync_status === 'failed' ? '执行失败' : (hostIsolationState.sync_status === 'not_configured' ? '未配置' : '等待 Agent 应用')) }}</el-tag></div>
+          </div>
+          <p class="section-hint host-isolation-digest">期望 SHA-256：{{ hostIsolationState.sha256 || '尚未生成' }}</p><p v-if="hostIsolationState.applied_sha256" class="section-hint host-isolation-digest">已应用 SHA-256：{{ hostIsolationState.applied_sha256 }}</p>
+          <el-alert v-if="hostIsolationState.generation > 0 && hostIsolationState.sync_status !== 'applied'" type="warning" :closable="false" show-icon :title="hostIsolationState.enabled ? '白名单尚未收到 Agent 的宿主机验证确认。' : '关闭操作尚未收到 Agent 的清理确认；隔离仍不能视为已关闭。'" />
+          <div class="host-isolation-editor">
+            <div class="subsection-heading"><span>可信来源 IP / CIDR</span><span class="section-hint">每行一条；支持 IPv4、IPv6 混合粘贴</span></div>
+            <el-input v-model="hostIsolationInput" type="textarea" :rows="11" resize="vertical" placeholder="例如：&#10;192.0.2.10&#10;198.51.100.0/24&#10;2001:db8::10/128" />
+            <div class="host-isolation-preview">
+              <span>IPv4：<strong>{{ hostIsolationParsed.ipv4.length }}</strong></span>
+              <span>IPv6：<strong>{{ hostIsolationParsed.ipv6.length }}</strong></span>
+              <span>重复：<strong>{{ hostIsolationParsed.duplicates.length }}</strong></span>
+              <span :class="{ 'instance-summary-error': hostIsolationParsed.invalid.length }">无法识别：<strong>{{ hostIsolationParsed.invalid.length }}</strong></span>
+            </div>
+            <div v-if="hostIsolationParsed.invalid.length" class="instance-summary-error">无法识别的行：{{ hostIsolationParsed.invalid.map(item => item.line + '（' + item.value + '）').join('、') }}</div>
+            <div v-if="hostIsolationParsed.duplicates.length" class="section-hint">重复项保存时自动去重：{{ hostIsolationParsed.duplicates.join('、') }}</div>
+            <p class="import-note">安全说明：空白列表代表拒绝所有主机来源访问，不代表关闭隔离。关闭隔离会清理 S5M 自己创建的防护规则；关闭后 Docker 发布端口不再受此白名单保护。</p>
+          </div>
+          <div class="subsection-heading host-isolation-audit-heading"><span>管理员操作审计</span><span class="section-hint">最近 {{ hostIsolationAudit.length }} 条</span></div>
+          <div v-if="!hostIsolationAudit.length" class="empty-state compact-empty">暂无审计记录</div>
+          <div v-else class="host-isolation-audit-list">
+            <div v-for="entry in hostIsolationAudit" :key="entry.id" class="host-isolation-audit-row">
+              <div><strong>{{ entry.action === 'policy_retry' ? '重试应用' : (entry.action === 'apply_succeeded' ? '宿主机验证成功' : (entry.action === 'apply_failed' ? '宿主机应用失败' : '修改白名单')) }}</strong><span class="section-hint"> · {{ entry.actor_username }}</span></div>
+              <div class="section-hint">Generation #{{ entry.generation }} · {{ new Date(entry.created_at).toLocaleString() }}</div>
+              <code>{{ entry.policy_sha256 }}</code>
+            </div>
+          </div>
+        </template>
+        <div v-if="hostIsolationError" class="instance-summary-error" role="alert">{{ hostIsolationError }}</div>
+        <template #footer>
+          <el-button @click="hostIsolationDialog = false">关闭</el-button>
+          <el-button v-if="hostIsolationState && hostIsolationState.sync_status === 'failed'" type="warning" plain :loading="hostIsolationRetrying" @click="retryAgentHostIsolation">重试</el-button>
+          <el-button v-if="hostIsolationState && hostIsolationState.enabled" type="danger" plain :loading="hostIsolationSaving" :disabled="hostIsolationLoading || hostIsolationState.sync_status === 'pending'" @click="saveAgentHostIsolation(false)">关闭隔离</el-button>
+          <el-button type="primary" :loading="hostIsolationSaving" :disabled="hostIsolationLoading || !hostIsolationState || (hostIsolationState.enabled && hostIsolationParsed.invalid.length > 0) || hostIsolationState.sync_status === 'pending'" @click="saveAgentHostIsolation(true)">{{ hostIsolationState && hostIsolationState.enabled ? '保存并下发' : '启用隔离并下发' }}</el-button>
+        </template>
+      </el-dialog>
       <div v-if="page === 'dashboard'">
         <section class="dashboard-metric-section" aria-labelledby="dashboard-node-metrics-title">
           <h2 id="dashboard-node-metrics-title" class="dashboard-metric-heading">节点与代理</h2>
@@ -107,7 +149,12 @@
         </section>
         <div class="card-panel">
           <div class="card-title dashboard-section-title"><span><strong>远程节点运行状态</strong><small>Agent 连通性、Mihomo 健康、连接与流量</small></span><el-button size="small" @click="loadOverview">刷新数据</el-button></div>
-          <div v-if="!overview.remote_nodes || !overview.remote_nodes.length" class="empty-state">暂无远程节点数据。请先部署并绑定 S5M Agent，且确保 Agent 能访问对应的 Mihomo Controller。</div>
+          <div v-if="overviewLoadError" class="empty-state error-state" role="alert">
+            仪表盘数据加载失败：{{ overviewLoadError }}
+            <div style="margin-top:10px"><el-button size="small" type="primary" @click="loadOverview" :loading="loadingOverview">重试加载</el-button></div>
+          </div>
+          <div v-else-if="loadingOverview && (!overview.remote_nodes || !overview.remote_nodes.length)" class="empty-state" role="status">正在加载节点运行状态…</div>
+          <div v-else-if="!overview.remote_nodes || !overview.remote_nodes.length" class="empty-state">暂无远程节点数据。请先部署并绑定 S5M Agent，且确保 Agent 能访问对应的 Mihomo Controller。</div>
           <div v-else class="remote-mihomo-table-wrap desktop-remote-table" role="region" aria-label="远程服务器 Mihomo 状态表" tabindex="0">
             <table class="remote-mihomo-table">
               <thead><tr><th>远程服务器</th><th>Agent / Mihomo 状态</th><th>版本</th><th>连接数</th><th>实时下载</th><th>实时上传</th><th>累计下载</th><th>累计上传</th><th>最后上报</th></tr></thead>
@@ -156,13 +203,17 @@
             </div>
           </div>
           
+          <div v-if="proxyLoadError" class="empty-state error-state" role="alert" style="margin:12px 0">
+            代理列表加载失败：{{ proxyLoadError }}
+            <div style="margin-top:10px"><el-button size="small" type="primary" @click="loadProxies" :loading="loadingProxies">重试加载</el-button></div>
+          </div>
           <div class="docker-controls proxy-bulk-controls" role="region" aria-label="已选代理批量操作" style="margin:10px 0 14px;flex-wrap:wrap" v-if="selectedProxyIds.length">
             <span class="section-hint">已选择 {{ selectedProxyIds.length }} 个代理</span>
             <el-select v-model="bulkMachineCodes" multiple collapse-tags filterable clearable placeholder="选择一个或多个授权 Agent" style="min-width:260px">
               <el-option v-for="code in availableMachineCodes" :key="code" :label="machineCodeOptionLabel(code)" :value="code"></el-option>
             </el-select>
-            <el-button size="small" type="primary" :loading="bulkProxyBusy" :disabled="!bulkMachineCodes.length" @click="bulkBindProxies">批量更新授权</el-button>
-            <el-button size="small" type="danger" :loading="bulkProxyBusy" @click="bulkDeleteProxies">批量删除</el-button>
+            <el-button size="small" type="primary" :loading="bulkProxyBusy" :disabled="!bulkMachineCodes.length || Boolean(proxyLoadError)" @click="bulkBindProxies">批量更新授权</el-button>
+            <el-button size="small" type="danger" :loading="bulkProxyBusy" @click="bulkDeleteProxies" :disabled="Boolean(proxyLoadError)">批量删除</el-button>
             <el-button size="small" @click="selectedProxyIds = []">清空选择</el-button>
           </div>
 
@@ -202,8 +253,8 @@
             </el-table-column>
             <el-table-column label="操作" width="160">
               <template #default="scope">
-                <el-button size="small" class="btn-action-edit" @click="openEditProxy(scope.row)">编辑</el-button>
-                <el-button size="small" class="btn-action-del" style="margin-left: 6px;" @click="deleteProxy(scope.row)">删除</el-button>
+                <el-button size="small" class="btn-action-edit" @click="openEditProxy(scope.row)" :disabled="Boolean(proxyLoadError)">编辑</el-button>
+                <el-button size="small" class="btn-action-del" style="margin-left: 6px;" @click="deleteProxy(scope.row)" :disabled="Boolean(proxyLoadError)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -222,11 +273,11 @@
                 <div class="proxy-mobile-label">关联实例</div><div class="proxy-mobile-value"><span v-if="item.machine_codes && item.machine_codes.length">{{ item.machine_codes.join(', ') }}</span><span v-else>未授权</span><div class="section-hint">{{ item.machine_codes && item.machine_codes.length ? '明确授权给所列 Agent' : '未关联 Agent，不会同步到节点配置' }}</div></div>
               </div>
               <div class="proxy-mobile-actions">
-                <el-button size="small" class="btn-action-edit" @click="openEditProxy(item)">编辑</el-button>
-                <el-button size="small" class="btn-action-del" @click="deleteProxy(item)">删除</el-button>
+                <el-button size="small" class="btn-action-edit" @click="openEditProxy(item)" :disabled="Boolean(proxyLoadError)">编辑</el-button>
+                <el-button size="small" class="btn-action-del" @click="deleteProxy(item)" :disabled="Boolean(proxyLoadError)">删除</el-button>
               </div>
             </div>
-            <div v-if="!filteredProxies.length && !loadingProxies" style="text-align:center;padding:20px;color:var(--sub);">该分组下暂无代理节点</div>
+            <div v-if="!filteredProxies.length && !loadingProxies && !proxyLoadError" style="text-align:center;padding:20px;color:var(--sub);">该分组下暂无代理节点</div>
           </div>
         </div>
 
@@ -389,6 +440,7 @@
               <div class="instance-actions" role="group" :aria-label="'实例操作 ' + item.code">
                 <el-button size="small" type="primary" plain @click="openProxiesForMachine(item.code)">关联代理（{{ getMachineProxyCount(item.code) }}）</el-button>
                 <el-button size="small" @click="openNodeConfigForMachine(item.code)">独立配置</el-button>
+                <el-button size="small" type="success" plain v-if="item.runtimePlatform === 'linux_container'" @click="openAgentHostIsolation(item.code)">主机白名单</el-button>
                 <el-button size="small" type="warning" plain @click="openAgentKernelUpdate(item.code)">更新 Mihomo</el-button>
                 <el-button size="small" type="info" plain :loading="subscriptionTokenBusy[item.code]" :disabled="subscriptionTokenBusy[item.code]" @click="rotateAgentSubscriptionToken(item.code)">生成/轮换订阅链接</el-button>
                 <el-button size="small" type="danger" plain @click="deleteAgent(item.code)">撤销绑定</el-button>
@@ -396,15 +448,17 @@
               <p class="section-hint" style="padding:0 14px 10px;margin:0;">订阅链接只包含此设备当前获准的代理；重新生成会立即使旧链接失效。</p>
               <div class="machine-proxy-mode" role="group" aria-label="代理模式管理" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 14px;border-top:1px solid var(--border,#e5e7eb);">
                 <strong>代理模式管理</strong>
-                <el-select v-model="machineProxyModes[item.code]" style="width:240px" aria-label="机器代理模式">
+                <el-select v-model="machineProxyModes[item.code]" :disabled="machineProxyModeLoading[item.code] || Boolean(machineProxyModeLoadErrors[item.code])" style="width:240px" aria-label="机器代理模式">
                   <el-option label="规则模式（未命中规则拒绝）" value="rule"></el-option>
                   <el-option label="分流模式（未匹配流量直连）" value="split"></el-option>
                   <el-option label="全局模式（全部走代理）" value="global"></el-option>
                   <el-option label="回国模式（大陆流量走代理回国，境外流量直连）" value="return"></el-option>
                   <el-option label="游戏模式（游戏域名走代理）" value="game"></el-option>
                 </el-select>
-                <el-button size="small" type="primary" :loading="savingMachineProxyMode[item.code]" @click="saveMachineProxyMode(item.code)">保存模式</el-button>
+                <el-button size="small" type="primary" :loading="savingMachineProxyMode[item.code]" @click="saveMachineProxyMode(item.code)" :disabled="machineProxyModeLoading[item.code] || Boolean(machineProxyModeLoadErrors[item.code])">保存模式</el-button>
                 <span class="section-hint">仅影响此机器；代理节点的增删、禁用或重新绑定不会改变此设置</span>
+                <span v-if="machineProxyModeLoadErrors[item.code]" class="instance-summary-error" role="alert">读取代理模式失败：{{ machineProxyModeLoadErrors[item.code] }}</span>
+                <el-button v-if="machineProxyModeLoadErrors[item.code]" size="small" text type="primary" :loading="machineProxyModeLoading[item.code]" @click="loadMachineProxyModes([{ code: item.code }])">重试读取模式</el-button>
               </div>
               
             </article>
@@ -464,7 +518,12 @@
             <summary><span>高级配置 · 完整 Mihomo YAML</span><small>代理规则、DNS 策略、路由、端口及自定义字段</small></summary>
             <div class="node-config-section-body">
               <p class="section-hint">这里是当前节点完整配置的原文编辑区。手动修改不会自动保存；请检查 YAML 格式，再点击下方保存。代理授权或路由规则变化只会标记此节点配置待复核，不会自动覆盖或应用；请检查候选规则并显式保存完整 YAML 后再 Apply。</p>
-              <el-input class="node-yaml-editor" aria-label="当前节点完整 Mihomo YAML 配置" v-model="configYaml" @input="syncConfigQuickSettingsFromYaml" type="textarea" :rows="24" :disabled="!selectedConfigNode" placeholder="选择节点后自动加载其专属 Mihomo YAML..." />
+              <div v-if="configLoading" class="empty-state" role="status" style="margin:10px 0;">正在读取所选节点的 YAML 配置…</div>
+              <div v-else-if="configLoadError" class="empty-state error-state" role="alert" style="margin:10px 0;">
+                节点配置读取失败：{{ configLoadError }}
+                <div style="margin-top:10px"><el-button size="small" type="primary" @click="loadNodeConfig" :loading="configLoading">重试读取</el-button></div>
+              </div>
+              <el-input class="node-yaml-editor" aria-label="当前节点完整 Mihomo YAML 配置" v-model="configYaml" @input="syncConfigQuickSettingsFromYaml" type="textarea" :rows="24" :disabled="!selectedConfigNode || configLoading" placeholder="选择节点后自动加载其专属 Mihomo YAML..." />
             </div>
           </details>
           <div class="node-config-actions" role="group" aria-label="节点配置保存与策略复核操作" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:16px;">
@@ -511,9 +570,9 @@
   </el-container>
 </div>
 
-<script src="/vendor/vue.global.prod.js"></script>
-<script src="/vendor/element-plus.full.js"></script>
-<script src="/vendor/icons.js"></script>
-<script src="/app.js"></script>
+<script defer src="/vendor/vue.global.prod.js"></script>
+<script defer src="/vendor/element-plus.full.js"></script>
+<script defer src="/vendor/icons.js"></script>
+<script defer src="/app.js"></script>
 </body>
 </html>

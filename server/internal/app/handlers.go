@@ -196,7 +196,7 @@ func (a *App) handlePassword(w http.ResponseWriter, r *http.Request) {
 func isInternalSettingKey(key string) bool {
 	for _, prefix := range []string{
 		"agent_machine_", "agent_mihomo_secret_", "agent_secret_", "agent_command_",
-		"agent_command_result_", "agent_lastseen_", "agent_config_requested_at_", "agent_status_", "agent_policy_review_", "agent_subscription_token_hash_", "mihomo_secret_",
+		"agent_command_result_", "agent_host_isolation_", "agent_lastseen_", "agent_config_requested_at_", "agent_status_", "agent_policy_review_", "agent_subscription_token_hash_", "mihomo_secret_",
 	} {
 		if strings.HasPrefix(key, prefix) {
 			return true
@@ -714,7 +714,7 @@ func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "读取 Agent 注册状态失败")
 		return
 	}
-	settings, settingsErr := a.store.GetSettings()
+	settings, settingsErr := a.store.GetAgentSettings()
 	if settingsErr != nil {
 		writeErr(w, http.StatusInternalServerError, "读取 Agent 概览设置失败")
 		return
@@ -1404,9 +1404,9 @@ func (a *App) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 // 返回所有已注册的机器码 -> Token 映射
 // 依赖 store 里 settings 表的 agent_machine_<code> 键
 func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
-	settings, err := a.store.GetSettings()
+	settings, err := a.store.GetAgentSettings()
 	if err != nil {
-		writeErr(w, 500, "读取设置失败: "+err.Error())
+		writeErr(w, 500, "读取 Agent 设置失败: "+err.Error())
 		return
 	}
 	registeredCodes, err := a.store.ListRegisteredAgentMachineCodes()
@@ -1437,6 +1437,14 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(k, "agent_lastseen_") {
 			codes[strings.TrimPrefix(k, "agent_lastseen_")] = true
 		}
+	}
+
+	configCodes := make([]string, 0, len(codes))
+	for code := range codes { configCodes = append(configCodes, code) }
+	nodeConfigs, configErr := a.store.ListNodeConfigYAML(configCodes)
+	if configErr != nil {
+		writeErr(w, http.StatusInternalServerError, "读取 Agent 节点配置失败")
+		return
 	}
 
 	// 2. 仅返回具有有效专属 Token 的设备；registered/authorized 必须由
@@ -1477,8 +1485,8 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 		}
 		// This hashes the exact persisted node YAML. It is distinct from status.config_sha256,
 		// which reports the final per-Agent payload after runtime generation and normalization.
-		if nodeConfig, configErr := a.store.GetNodeConfig(code); configErr == nil && nodeConfig != nil && strings.TrimSpace(nodeConfig.YAML) != "" {
-			sum := sha256.Sum256([]byte(nodeConfig.YAML))
+		if nodeYAML := nodeConfigs[code]; strings.TrimSpace(nodeYAML) != "" {
+			sum := sha256.Sum256([]byte(nodeYAML))
 			info.DesiredConfigSHA256 = fmt.Sprintf("%x", sum[:])
 		}
 		result[code] = info

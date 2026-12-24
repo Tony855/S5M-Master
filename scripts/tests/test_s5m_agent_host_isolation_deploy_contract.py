@@ -33,6 +33,16 @@ assert "s5m_host_isolation_restore_monitors || true' EXIT" in agent
 assert "s5m_host_isolation_restore_monitors || true; trap - RETURN' RETURN" in interactive
 assert "s5m_host_isolation_restore_monitors || true; trap - EXIT' EXIT" in interactive
 assert runtime.index("S5M_AGENT_CONTAINER=%s") < runtime.index("if python3 - \"$bindings_file\"")
+# The executor unit has ReadWritePaths under /run; that directory must exist before systemd starts it.
+assert runtime.index("install -d -m 0700 /run/s5m-agent-host-isolation") < runtime.index("systemctl enable --now s5m-agent-host-isolation-executor.service")
+prepare=runtime.split("s5m_host_isolation_prepare() {",1)[1].split("\ns5m_host_isolation_reconcile() {",1)[0]
+assert prepare.index("install -d -m 0700 /run/s5m-agent-host-isolation") < prepare.index("systemctl enable --now s5m-agent-host-isolation-executor.service")
+assert prepare.index("systemctl enable --now s5m-agent-host-isolation-executor.service") < prepare.index("s5m_host_isolation_wait_for_executor_socket || return 1")
+assert 'local socket="/run/s5m-agent-host-isolation/control/control.sock"' in runtime
+assert "s5m_host_isolation_wait_for_executor_socket()" in runtime
+assert runtime.count("s5m_host_isolation_wait_for_executor_socket ||") == 2
+assert "attempt<50" in runtime and "sleep 0.1" in runtime
+assert "Type=simple becomes active before Python necessarily finishes binding" in runtime
 assert "systemctl disable --now s5m-agent-host-isolation-boot-guard.service" in runtime
 assert runtime.index("install -d -m 0700 /run/s5m-agent-host-isolation") < runtime.index('mktemp /run/s5m-agent-host-isolation/.current-bindings')
 print("Linux Docker Agent Host isolation deployment integration contract passed.")
@@ -48,3 +58,26 @@ assert '"last_reconcile"' in (ROOT/"lib/linux-docker-host-isolation.py").read_te
 assert 'Host isolation policy/boot guard/last-known firewall protection 均保留' in interactive
 assert 'Host firewall protection 不会随容器卸载自动删除' in interactive
 assert 'There is no automated Host-controller uninstall operation' in (ROOT.parent/"docs/architecture/linux-docker-agent-host-isolation.md").read_text(encoding="utf-8")
+
+# The container receives only the dedicated executor socket directory, never Docker's socket.
+assert '-v "/run/s5m-agent-host-isolation/control:/run/s5m-agent-host-isolation/control:ro"' in interactive
+assert '-v "/run/s5m-agent-host-isolation/control:/run/s5m-agent-host-isolation/control:ro"' in agent
+assert "s5m-agent-host-isolation-executor.service" in runtime
+assert "control/control.sock" in runtime
+assert "s5m-agent-host-isolation-executor.py" in runtime
+executor_unit=(ROOT/"systemd/s5m-agent-host-isolation-executor.service").read_text(encoding="utf-8")
+assert "NoNewPrivileges=true" in executor_unit
+assert "ProtectSystem=strict" in executor_unit
+assert "ReadWritePaths=/run/s5m-agent-host-isolation" in executor_unit
+assert "s5m-agent-host-isolation-executor.service" in (ROOT/"lib/install-s5m-agent-host-isolation.py").read_text(encoding="utf-8")
+
+# Full-reinstall archives are retained on every failure path and cleaned only
+# after the candidate container passes verification. The exact data-dir glob
+# also cleans archives from a prior failed attempt, without touching other paths.
+recreate=interactive.split("do_recreate() {",1)[1].split("# ---------- 生命周期控制 ----------",1)[0]
+assert 'local -a successful_wipe_backups=("${DATA_DIR}".backup.*.tar.gz)' in recreate
+assert '[[ -f "${backup_file}" && ! -L "${backup_file}" ]] || continue' in recreate
+assert recreate.rindex("if ! verify_container; then") < recreate.index("local -a successful_wipe_backups=")
+assert 'if [[ "${wipe_data}" == "true" ]]; then' in recreate
+assert recreate.index('if [[ "${wipe_data}" == "true" ]]; then') < recreate.index("local -a successful_wipe_backups=")
+assert "永久保留" not in recreate

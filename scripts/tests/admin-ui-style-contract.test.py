@@ -6,18 +6,21 @@ import re
 ROOT = Path(__file__).resolve().parents[2]
 CSS_PATH = ROOT / "server/web/app.css"
 HTML_PATH = ROOT / "server/web/index.html"
+THEME_CSS_PATH = ROOT / "server/web/admin-theme.css"
 
 css = CSS_PATH.read_text(encoding="utf-8")
+theme_css = THEME_CSS_PATH.read_text(encoding="utf-8")
 html = HTML_PATH.read_text(encoding="utf-8")
 
 # Theme tokens must have one authoritative declaration, not late overrides.
-assert len(re.findall(r"(?m)^\s*:root\s*\{", css)) == 1, "expected exactly one :root theme block"
+assert len(re.findall(r"(?m)^\s*:root\s*\{", css)) == 0, "base design tokens must not be duplicated in app.css"
+assert len(re.findall(r"(?m)^\s*:root\s*\{", theme_css)) == 1, "admin-theme.css must own the single base design-token block"
 for token in (
     "--brand:", "--brand-strong:", "--brand-soft:", "--bg:", "--surface:",
     "--surface-muted:", "--text:", "--sub:", "--border:", "--success:",
     "--danger:", "--warning:", "--shadow:", "--radius:",
 ):
-    assert token in css, f"missing design token: {token}"
+    assert token in theme_css, f"missing design token in authoritative theme file: {token}"
 
 # Keyboard focus and reduced-motion preferences are global contracts.
 assert ":focus-visible" in css, "keyboard focus indicator is missing"
@@ -46,6 +49,11 @@ assert re.search(r"\.topbar-dot\s*\{[^}]*background:\s*#98a2b3", css), "disconne
 assert re.search(r"\.topbar-dot\.realtime-online\s*\{[^}]*background:\s*#16a34a", css), "connected state must be explicitly green"
 assert re.search(r"\.aside\s*\{[^}]*border-right:\s*0", css), "mobile sidebar must remove the desktop divider"
 assert ".aside .el-menu" in css and "overflow-x:auto" in css, "mobile navigation must remain horizontally scrollable"
+
+# The late-loaded theme stylesheet must not restore a fixed desktop sidebar on phones.
+assert "@media(max-width:760px){.layout{width:100%;min-width:0;flex-direction:column}" in theme_css, "mobile theme must preserve the stacked application shell"
+assert ".aside{width:100%!important;min-width:0;flex:0 0 auto!important" in theme_css, "mobile theme must let the sidebar span the viewport instead of retaining its desktop width"
+assert ".main{width:100%;min-width:0;flex:1 1 auto}" in theme_css, "mobile theme must keep the main content full width"
 
 # Dashboard metric sections keep node health separate from traffic telemetry.
 assert 'aria-labelledby="dashboard-node-metrics-title"' in html, "node metric section is missing"
@@ -117,6 +125,10 @@ assert ".instance-row { transition: none; }" in css and ".instance-row:hover { t
 assert "animation-duration: .01ms !important" in css and "transition-duration: .01ms !important" in css, "global reduced-motion overrides must remain intact"
 
 
+# Shared instance-list sizing is declared once; later duplicate declarations drift easily.
+assert len(re.findall(r"(?m)^\s*\.instance-list\s*\{\s*min-width:\s*0\s*\}", css)) == 1, "instance list min-width must have one authoritative declaration"
+
+
 # Instance cards share one 760px breakpoint so component rules stay together.
 assert ".instance-panel .docker-controls" in css and '.instance-row .instance-main' in css, "instance mobile layout rules must remain present"
 assert css.count('@media (max-width: 760px) {') >= 1, "760px responsive breakpoint must remain defined"
@@ -125,6 +137,9 @@ assert '.instance-row .instance-actions { display: grid; grid-template-columns: 
 
 
 # Responsive breakpoint contracts: keep tablet, compact-phone, and narrow-phone layouts distinct.
+assert ".backup-actions>.el-button,.backup-actions>label.el-button;\\n@media" not in css, "orphaned backup selector must not remain before the mobile media query"
+assert not re.search(r"@media\s*\([^)]*\)\s*\{\s*\}", css), "empty media queries should be removed"
+assert "@media(min-width:761px) and (max-width:1100px){.aside{width:218px!important;flex:0 0 218px}}" in theme_css, "tablet sidebar width must override the desktop theme width"
 assert '@media(max-width:1100px){.dashboard-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}' in css, "dashboard metrics must use two columns at tablet widths"
 assert '@media(max-width:380px){.dashboard-metric-grid{grid-template-columns:minmax(0,1fr)}}' in css, "dashboard metrics must collapse to one column on narrow phones"
 assert '.proxy-editor-dialog .el-dialog__body,' in css and 'max-height:calc(100dvh - 190px)' in css, "proxy dialogs must fit within mobile viewport height"
