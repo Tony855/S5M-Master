@@ -172,6 +172,7 @@ def classify_published_bindings(mappings: list[dict[str, Any]]) -> dict[str, Any
 
 
 TABLE_NAME = "s5m_agent_host"
+TABLE_OWNERSHIP_COMMENT = "s5m-agent-host-isolation-owned-v1"
 LOCK_FILE = "/run/lock/s5m-agent-host-isolation.lock"
 
 
@@ -183,7 +184,7 @@ def render_nftables(policy: dict[str, Any], mappings: list[dict[str, Any]]) -> t
     """Render an isolated inet table protecting only inspected Agent publications."""
     sources = policy["trusted_sources"]
     lines = [
-        f"add table inet {TABLE_NAME}",
+        f"add table inet {TABLE_NAME} {{ comment {_nft_quote(TABLE_OWNERSHIP_COMMENT)}; }}",
         f"add set inet {TABLE_NAME} trusted4 {{ type ipv4_addr; flags interval; }}",
         f"add set inet {TABLE_NAME} trusted6 {{ type ipv6_addr; flags interval; }}",
         f"add chain inet {TABLE_NAME} input_guard {{ type filter hook input priority -10; policy accept; }}",
@@ -380,6 +381,15 @@ def render_prestart_nftables(policy: dict[str, Any],
     body = "\n".join(lines) + "\n"
     return body, hashlib.sha256(body.encode("utf-8")).hexdigest()
 
+def nft_table_has_s5m_ownership(output: str) -> bool:
+    """Require the explicit table-level marker before replacing/removing this table."""
+    if not isinstance(output, str) or not output.strip():
+        return False
+    if f'table inet {TABLE_NAME}' not in output:
+        return False
+    return f'comment "{TABLE_OWNERSHIP_COMMENT}"' in output
+
+
 def apply_nftables(script: str, runner=subprocess.run) -> str:
     """Atomically replace the S5M-owned table and restore its prior guard on verify failure."""
     if not sys.platform.startswith("linux"):
@@ -391,11 +401,17 @@ def apply_nftables(script: str, runner=subprocess.run) -> str:
         exists = runner(["nft", "list", "table", "inet", TABLE_NAME],
                         text=True, capture_output=True, check=False)
         previous_table = exists.stdout if exists.returncode == 0 else ""
+        if exists.returncode == 0:
+            if not nft_table_has_s5m_ownership(previous_table):
+                raise PolicyError(
+                    "refusing to replace unowned or legacy nftables table; "
+                    "S5M ownership marker is missing"
+                )
+        elif exists.returncode != 1:
+            raise PolicyError("cannot determine ownership table state: " + (exists.stderr or "").strip())
         batch = script
         if exists.returncode == 0:
             batch = f"delete table inet {TABLE_NAME}\n" + batch
-        elif exists.returncode != 1:
-            raise PolicyError("cannot determine ownership table state: " + (exists.stderr or "").strip())
         checked = runner(["nft", "-c", "-f", "-"], input=batch,
                          text=True, capture_output=True, check=False)
         if checked.returncode != 0:
