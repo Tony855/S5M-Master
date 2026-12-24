@@ -36,6 +36,21 @@ Entry point: Node device management -> selected Linux Docker Agent -> Security -
 - ACK is durable and idempotent by command ID. The desired policy remains distinct from the last successfully applied policy.
 - Audit every create/update/remove/enable/disable action with machine code, actor, before/after digest, generation, result and timestamp. Never log credentials or bearer tokens.
 
+## Privileged host execution boundary
+
+The Go Agent runs inside the Docker container and must not execute the host controller directly. The controller, policy file, nftables namespace and systemd units are host resources. The Agent container does not receive the Docker socket or general host administration access.
+
+The command protocol therefore terminates at a dedicated host-side executor installed by the existing Linux Host Isolation installer:
+
+- Expose one root-owned Unix-domain socket with a fixed, versioned JSON request/response schema. Mount only that socket into the Linux Docker Agent container; never mount the Docker socket or host root.
+- The host executor authenticates the peer with Unix socket credentials (SO_PEERCRED) and enforces a strict message-size limit, command allowlist, generation monotonicity and SHA-256 verification. It accepts no shell command, executable path, policy path, container name or arbitrary nftables text from the Agent.
+- The only initial operation is `apply_policy`: the host executor validates the exact v1 policy DTO, atomically writes the fixed root-owned policy path, invokes the fixed controller path with fixed arguments, then independently verifies the S5M-owned nftables state and persists host evidence before returning success.
+- The executor owns the authoritative applied-generation journal on the host. Replayed identical generation/digest requests are idempotent; lower generations and same-generation/different-digest requests are rejected. A newer request cannot be reported applied until the controller and live-state verification both succeed.
+- The Agent WebSocket command handler forwards the typed payload to this socket and ACKs only the host executor's verified result. It must never claim success based solely on writing a policy file.
+- The executor is a separate least-privilege boundary, not an HTTP endpoint and not a general-purpose privileged RPC. It must not modify unrelated nftables tables, Docker chains, SSH rules or other host firewall state.
+
+A disable operation is intentionally not part of the first executor protocol. Until a separate teardown design proves Docker publication inspection, pre-start guard coordination and fail-closed rollback, `enabled=false` must be rejected as unsupported rather than removing protection.
+
 ## Agent execution contract
 
 - Linux Docker only. Invoke the existing Host controller through a narrowly scoped, typed interface; do not introduce a second firewall manager.
@@ -46,7 +61,7 @@ Entry point: Node device management -> selected Linux Docker Agent -> Security -
 - A disable request is a distinct lifecycle operation, not an empty allowlist. Before removing S5M-owned protection, inspect current Docker publications and require an explicit, separately confirmed unsafe-exposure acknowledgement if any non-loopback Agent publication remains. Never touch SSH or unrelated firewall resources.
 - If teardown cannot be proven safe, reject disable and keep the last-known protection.
 
-## Current implementation boundary\n\nThe first backend slice now provides strict CIDR normalization, per-Agent desired-state persistence, optimistic generation checks, admin-only HTTP route registration, and generic-settings redaction. The API explicitly reports `pending_agent_protocol`; it does not claim that a firewall policy was delivered or applied. Durable audit storage, authenticated Agent command execution/ACK, observed-state persistence, safe-disable execution, and the management UI remain outstanding.\n\n## Rollout and acceptance gates
+## Current implementation boundary\n\nThe first backend slice provides strict CIDR normalization, per-Agent desired-state persistence, optimistic generation checks, admin-only HTTP route registration, and generic-settings redaction. The API explicitly reports `pending_agent_protocol`; it does not claim that a firewall policy was delivered or applied. Code inspection confirmed that the Go Agent runs inside Docker while the existing controller and policy are host resources; command execution must therefore use the dedicated host-side Unix-socket executor specified above, not invoke host commands from the container. Durable audit storage, that host executor and authenticated command/ACK integration, observed-state persistence, safe-disable execution, and the management UI remain outstanding.\n\n## Rollout and acceptance gates
 
 1. Add backend persistence, strict DTO validation, generation/digest handling, admin-only endpoints and audit tests.
 2. Add Agent command execution, durable journal/replay behavior, restart reconciliation and Linux-only runtime tests.
