@@ -493,30 +493,6 @@ def discover_container(container: str, runner=subprocess.run) -> list[dict[str, 
 
 
 
-def build_disable_preflight(container: str, runner=subprocess.run) -> dict[str, Any]:
-    """Return a read-only, digest-bound Docker publication snapshot for disable review."""
-    observed, mappings = inspect_container_snapshot(container, runner=runner)
-    classification = classify_published_bindings(mappings)
-    snapshot = {
-        "version": 1,
-        "scope": HOST_EVIDENCE_SCOPE,
-        "container_id": observed["id"],
-        "published_bindings": mappings,
-    }
-    canonical = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    return {
-        "version": 1,
-        "scope": HOST_EVIDENCE_SCOPE,
-        "container": observed,
-        "published_bindings": mappings,
-        "requires_confirmation": classification["requires_confirmation"],
-        "externally_reachable": classification["externally_reachable"],
-        "loopback_only": classification["loopback_only"],
-        "snapshot_sha256": hashlib.sha256(canonical).hexdigest(),
-        "mutated_host_state": False,
-    }
-
-
 DEFAULT_EVIDENCE_PATH = "/var/lib/s5m-agent/host-isolation-evidence.json"
 DEFAULT_RECONCILE_STATE = "/var/lib/s5m-agent-host-isolation/last-reconcile.json"
 RECONCILE_MAX_AGE_SECONDS = 120
@@ -822,6 +798,23 @@ def persist_host_evidence(evidence: dict[str, Any], path: str | os.PathLike[str]
 
 def disable_host_isolation(runner=subprocess.run) -> dict[str, Any]:
     """Stop only S5M Host-isolation units and remove only its marked nftables table."""
+    def table_exists_and_is_owned() -> bool:
+        exists = runner(["nft", "list", "table", "inet", TABLE_NAME],
+                        text=True, capture_output=True, check=False)
+        if exists.returncode == 0:
+            ownership = runner(["nft", "-j", "list", "table", "inet", TABLE_NAME],
+                               text=True, capture_output=True, check=False)
+            if ownership.returncode != 0 or not nft_table_has_s5m_ownership(ownership.stdout):
+                raise PolicyError("refusing to delete nftables table without S5M ownership marker")
+            return True
+        if exists.returncode == 1 and "No such file or directory" in (exists.stderr or ""):
+            return False
+        raise PolicyError("cannot determine S5M nftables table state: " +
+                          (exists.stderr or "").strip())
+
+    # Check ownership before touching any service, so a foreign/legacy table
+    # cannot cause S5M units to be stopped as a side effect.
+    table_exists_and_is_owned()
     units = (
         "s5m-agent-host-isolation-reconcile.timer",
         "s5m-agent-host-isolation-events.service",
@@ -839,21 +832,12 @@ def disable_host_isolation(runner=subprocess.run) -> dict[str, Any]:
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("w", encoding="ascii") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        exists = runner(["nft", "list", "table", "inet", TABLE_NAME],
-                        text=True, capture_output=True, check=False)
-        if exists.returncode == 0:
-            ownership = runner(["nft", "-j", "list", "table", "inet", TABLE_NAME],
-                               text=True, capture_output=True, check=False)
-            if ownership.returncode != 0 or not nft_table_has_s5m_ownership(ownership.stdout):
-                raise PolicyError("refusing to delete nftables table without S5M ownership marker")
+        if table_exists_and_is_owned():
             removed = runner(["nft", "delete", "table", "inet", TABLE_NAME],
                              text=True, capture_output=True, check=False)
             if removed.returncode != 0:
                 raise PolicyError("cannot remove S5M nftables table: " +
                                   (removed.stderr or "").strip())
-        elif exists.returncode != 1 or "No such file or directory" not in (exists.stderr or ""):
-            raise PolicyError("cannot determine S5M nftables table state: " +
-                              (exists.stderr or "").strip())
     return {"scope": HOST_EVIDENCE_SCOPE, "verified": True,
             "disabled": True, "nftables_table_removed": True}
 
@@ -864,7 +848,6 @@ def main() -> int:
     parser.add_argument("--validate-policy", action="store_true")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--disable", action="store_true", help="disable S5M Host isolation and remove only its owned nftables table")
-    parser.add_argument("--inspect-disable", action="store_true", help="read-only Docker publication preflight; does not disable or change firewall state")
     parser.add_argument("--write-evidence", action="store_true", help="persist independent Linux Docker Host evidence")
     parser.add_argument("--evidence-file", default=DEFAULT_EVIDENCE_PATH)
     parser.add_argument("--apply-prestart", action="store_true", help="install a port guard before Docker creates the container")
@@ -882,10 +865,6 @@ def main() -> int:
             return 0
         if args.validate_policy:
             print(json.dumps(policy, sort_keys=True))
-            return 0
-        if args.inspect_disable:
-            result = build_disable_preflight(args.container)
-            print(json.dumps(result, sort_keys=True))
             return 0
         if args.apply_prestart:
             if not args.bindings_file:
