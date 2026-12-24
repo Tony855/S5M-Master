@@ -130,6 +130,62 @@ class HostIsolationExecutorTests(unittest.TestCase):
             self.apply(self.request(), runner=failed_controller)
         self.assertFalse(self.state_path.exists())
 
+    def test_prepare_disable_persists_single_use_challenge_without_host_mutation(self):
+        challenge_path = self.state_path.parent / "disable-challenge.json"
+        inspection = {
+            "version": 1, "scope": "linux-docker-host", "mutated_host_state": False,
+            "container": {"id": "a" * 64, "name": "s5m-agent"},
+            "published_bindings": [{"host_ip": "192.168.1.2", "host_port": 8080,
+                                    "container_port": 80, "protocol": "tcp"}],
+            "snapshot_sha256": "b" * 64, "requires_confirmation": True,
+        }
+        def inspect(command, **kwargs):
+            self.assertIn("--inspect-disable", command)
+            self.assertIn("--container", command)
+            return SimpleNamespace(returncode=0, stdout=json.dumps(inspection), stderr="")
+        result = executor.prepare_disable_request(
+            {"version": 1, "operation": "prepare_disable"}, runner=inspect,
+            controller=self.controller, challenge_path=challenge_path,
+            require_root=False, now=1000,
+        )
+        stored = json.loads(challenge_path.read_text())
+        self.assertEqual(result["status"], "prepared")
+        self.assertEqual(result["expires_at"], 1120)
+        self.assertEqual(result["snapshot_sha256"], "b" * 64)
+        self.assertTrue(result["requires_confirmation"])
+        self.assertFalse(result["mutated_host_state"])
+        self.assertEqual(stored["challenge_id"], result["challenge_id"])
+        self.assertEqual(stored["token_sha256"],
+                         __import__("hashlib").sha256(result["challenge_token"].encode()).hexdigest())
+        self.assertNotIn("challenge_token", stored)
+        self.assertFalse(stored["used"])
+
+    def test_prepare_disable_rejects_unverified_or_mutating_inspection(self):
+        for inspection in (
+            {"version": 1, "scope": "linux-docker-host", "mutated_host_state": True},
+            {"version": 1, "scope": "linux-docker-host", "mutated_host_state": False,
+             "container": {"id": "x"}, "published_bindings": [],
+             "snapshot_sha256": "b" * 64, "requires_confirmation": False},
+        ):
+            with self.subTest(inspection=inspection):
+                def inspect(command, **kwargs):
+                    return SimpleNamespace(returncode=0, stdout=json.dumps(inspection), stderr="")
+                with self.assertRaises(executor.ExecutorError):
+                    executor.prepare_disable_request(
+                        {"version": 1, "operation": "prepare_disable"}, runner=inspect,
+                        controller=self.controller,
+                        challenge_path=self.state_path.parent / "challenge.json",
+                        require_root=False, now=1000,
+                    )
+
+    def test_prepare_disable_rejects_arbitrary_request_fields(self):
+        with self.assertRaisesRegex(executor.ExecutorError, "invalid disable preflight"):
+            executor.prepare_disable_request(
+                {"version": 1, "operation": "prepare_disable", "container": "other"},
+                controller=self.controller, challenge_path=self.state_path.parent / "challenge.json",
+                require_root=False, now=1000,
+            )
+
     def test_duplicate_json_members_are_rejected(self):
         with self.assertRaisesRegex(executor.ExecutorError, "duplicate"):
             json.loads('{"generation":1,"generation":2}', object_pairs_hook=executor._pairs_no_duplicates)
