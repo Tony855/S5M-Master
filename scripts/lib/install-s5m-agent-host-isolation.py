@@ -92,9 +92,6 @@ def _install_impl(source_dir: Path, root: Path = Path("/"), runner=subprocess.ru
     docker = runner(["docker", "info"], text=True, capture_output=True, check=False)
     if docker.returncode != 0:
         raise InstallError("Docker daemon is unavailable: " + (docker.stderr or "").strip())
-    nft = runner(["nft", "--version"], text=True, capture_output=True, check=False)
-    if nft.returncode != 0:
-        raise InstallError("nftables userspace is unavailable: " + (nft.stderr or "").strip())
     root = root.resolve()
     lib_dir = root / "usr/lib/s5m-agent"
     unit_dir = root / "etc/systemd/system"
