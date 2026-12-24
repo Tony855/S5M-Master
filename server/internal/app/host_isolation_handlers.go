@@ -2,7 +2,7 @@ package app
 
 import (
 	"encoding/json"
-	"log/slog"
+	"errors"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -174,10 +174,6 @@ func (a *App) handleSaveAgentHostIsolation(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusInternalServerError, "序列化白名单失败")
 		return
 	}
-	if err := a.store.UpdateSettings(map[string]string{key: string(raw)}); err != nil {
-		writeErr(w, http.StatusInternalServerError, "保存白名单失败")
-		return
-	}
 	commandID, err := newAgentCommandID()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "生成 Agent 白名单命令 ID 失败")
@@ -191,19 +187,17 @@ func (a *App) handleSaveAgentHostIsolation(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusInternalServerError, "生成 Agent 白名单命令失败")
 		return
 	}
-	if err := a.store.QueueAuthorizedAgentCommand(code, string(commandPayload)); err != nil {
-		writeJSON(w, http.StatusAccepted, map[string]any{
-			"machine_code": code, "generation": next.Generation, "sha256": next.SHA256,
-			"sync_status": "queue_failed", "message": "期望配置已保存，但 Agent 命令队列不可用；防护尚未确认应用",
-		})
-		return
-	}
 	user := currentUser(r)
 	actor := "unknown"
 	if user != nil { actor = user.Username }
-	slog.Info("Agent Host Isolation desired policy updated",
-		"machine_code", code, "actor", actor, "generation", next.Generation,
-		"sha256", next.SHA256, "enabled", next.Enabled, "at", time.Now().UTC().Format(time.RFC3339))
+	if err := a.store.SaveAgentHostIsolationDesiredState(code, key, string(raw), string(commandPayload), actor, int64(next.Generation), next.SHA256); err != nil {
+		if errors.Is(err, ErrAgentCommandPending) {
+			writeErr(w, http.StatusConflict, "该 Agent 已有待执行命令，请等待完成后再修改白名单")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "原子保存白名单、命令和审计记录失败")
+		return
+	}
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"machine_code": code, "version": next.Version, "enabled": next.Enabled,
 		"generation": next.Generation, "sha256": next.SHA256, "policy": next.Policy,
