@@ -320,7 +320,7 @@ class PolicyTests(unittest.TestCase):
                 host.apply_nftables("add table inet s5m_agent_host\n", runner=fake_runner)
         self.assertEqual([item[0][:2] for item in calls],
                          [["nft", "list"], ["nft", "-j"], ["nft", "-c"], ["nft", "-f"]])
-        self.assertEqual(calls[1][1]["input"], calls[2][1]["input"])
+        self.assertEqual(calls[2][1]["input"], calls[3][1]["input"])
         self.assertFalse(any(item[0][:3] == ["nft", "-a", "list"] for item in calls))
 
     def test_apply_refuses_when_candidate_check_fails_without_applying(self):
