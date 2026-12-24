@@ -26,9 +26,6 @@ func ValidateUniqueYAMLMappingKeys(node *yaml.Node) error {
 				if key.Kind != yaml.ScalarNode {
 					return fmt.Errorf("YAML 映射键必须是标量")
 				}
-				if key.Tag == "!!merge" || key.Value == "<<" {
-					return fmt.Errorf("不允许 YAML merge key，避免别名隐藏或覆盖策略配置")
-				}
 				identity := key.Tag + "\x00" + key.Value
 				if _, exists := seen[identity]; exists {
 					return fmt.Errorf("YAML 映射包含重复键 %q", key.Value)
