@@ -438,6 +438,8 @@ def apply_nftables(script: str, runner=subprocess.run) -> str:
         verification_error = ""
         if verified.returncode != 0:
             verification_error = "nftables post-apply verification failed: " + (verified.stderr or "").strip()
+        elif not nft_table_has_s5m_ownership(verified.stdout):
+            verification_error = "nftables post-apply verification failed: S5M ownership marker is missing"
         else:
             for required in ("input_guard", "forward_guard", "trusted4", "trusted6"):
                 if required not in verified.stdout:
