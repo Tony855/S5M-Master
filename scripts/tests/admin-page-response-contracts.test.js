@@ -58,7 +58,7 @@ assert.match(hostIsolationSave[0], /enabled,/,
   'The UI must submit the explicit enable/disable value');
 assert.match(hostIsolationSave[0], /window\.confirm/,
   'Disabling Host Isolation must require explicit administrator confirmation');
-assert.match(hostIsolationSave[0], /parsed\\.ipv4\\.length === 0 && parsed\\.ipv6\\.length === 0/,
+assert.match(hostIsolationSave[0], /parsed\.ipv4\.length === 0 && parsed\.ipv6\.length === 0/,
   'The UI must refuse to enable Host Isolation with an empty allowlist');
 
 const hostIsolationRetry = source.match(/const retryAgentHostIsolation = async \(\) => \{[\s\S]*?\n    \};/);
