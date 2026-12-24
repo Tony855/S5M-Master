@@ -155,7 +155,7 @@
           </div>
           <div v-else-if="loadingOverview && (!overview.remote_nodes || !overview.remote_nodes.length)" class="empty-state" role="status">正在加载节点运行状态…</div>
           <div v-else-if="!overview.remote_nodes || !overview.remote_nodes.length" class="empty-state">暂无远程节点数据。请先部署并绑定 S5M Agent，且确保 Agent 能访问对应的 Mihomo Controller。</div>
-          <div v-else class="remote-mihomo-table-wrap desktop-remote-table" role="region" aria-label="远程服务器 Mihomo 状态表" tabindex="0">
+          <div v-else-if="!isCompactViewport" class="remote-mihomo-table-wrap desktop-remote-table" role="region" aria-label="远程服务器 Mihomo 状态表" tabindex="0">
             <table class="remote-mihomo-table">
               <thead><tr><th>远程服务器</th><th>Agent / Mihomo 状态</th><th>版本</th><th>连接数</th><th>实时下载</th><th>实时上传</th><th>累计下载</th><th>累计上传</th><th>最后上报</th></tr></thead>
               <tbody><tr v-for="node in overview.remote_nodes" :key="node.machine_code">
@@ -167,7 +167,7 @@
               </tr></tbody>
             </table>
           </div>
-          <div v-if="overview.remote_nodes && overview.remote_nodes.length" class="remote-node-cards">
+          <div v-if="isCompactViewport && overview.remote_nodes && overview.remote_nodes.length" class="remote-node-cards">
             <article v-for="node in overview.remote_nodes" :key="'mobile-' + node.machine_code" class="remote-node-card">
               <div class="remote-node-card-head">
                 <span class="remote-dot" :class="node.healthy ? 'good' : (node.online ? 'warn' : 'bad')"></span>
