@@ -215,6 +215,11 @@ func (s *Store) SaveAgentHostIsolationDesiredState(machineCode, stateKey, stateJ
 	if err := json.Unmarshal([]byte(stateJSON), &next); err != nil || next.Generation != uint64(generation) || next.SHA256 != digest || !next.Enabled {
 		return fmt.Errorf("新白名单快照与审计 Generation、摘要或启用状态不一致")
 	}
+	var command map[string]any
+	if err := json.Unmarshal([]byte(commandJSON), &command); err != nil || command["type"] != "host_isolation.apply" ||
+		command["generation"] != float64(generation) || command["sha256"] != digest || command["enabled"] != true {
+		return fmt.Errorf("Agent 命令与白名单策略版本不一致")
+	}
 
 	if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, stateKey, stateJSON); err != nil {
 		return fmt.Errorf("保存白名单期望配置失败: %w", err)
