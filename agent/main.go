@@ -2949,6 +2949,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				return fmt.Errorf("WebSocket 命令缺少有效 ID")
 			}
 			cmd := *commandEnvelope.Command
+			var commandConfig string
 			commandStatus, message, commandConfig, journalErr := executeAgentCommandWithJournal(cmd, func() (string, string, error) {
 				lifecycleState, lifecycleErr := readAgentRuntimeLifecycleState()
 				if lifecycleErr != nil {
