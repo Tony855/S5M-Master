@@ -1401,6 +1401,21 @@ func (a *App) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]string{"message": "已删除"})
 }
 
+// dedicatedAgentConfigCodes returns only machine codes that pass the
+// same dedicated-token visibility rule as handleGetAgents. This avoids loading
+// and hashing stored YAML for stale heartbeat-only or global-token records.
+func dedicatedAgentConfigCodes(settings map[string]string, codes map[string]bool) []string {
+	result := make([]string, 0, len(codes))
+	for code := range codes {
+		token := settings["agent_machine_"+code]
+		if strings.TrimSpace(token) == "" || token == settings["agent_token"] {
+			continue
+		}
+		result = append(result, code)
+	}
+	return result
+}
+
 // 返回所有已注册的机器码 -> Token 映射
 // 依赖 store 里 settings 表的 agent_machine_<code> 键
 func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
@@ -1439,8 +1454,10 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	configCodes := make([]string, 0, len(codes))
-	for code := range codes { configCodes = append(configCodes, code) }
+	// Only load and hash YAML for Agents that will actually appear in the
+	// response. Historical heartbeat-only keys and empty/global-token entries
+	// are excluded by the same dedicated-token rule used below.
+	configCodes := dedicatedAgentConfigCodes(settings, codes)
 	nodeConfigs, configErr := a.store.ListNodeConfigYAML(configCodes)
 	if configErr != nil {
 		writeErr(w, http.StatusInternalServerError, "读取 Agent 节点配置失败")
@@ -1450,11 +1467,8 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 	// 2. 仅返回具有有效专属 Token 的设备；registered/authorized 必须由
 	// agent_identities.registered_at 证明，刚分配 Token 的设备只显示为待注册。
 	// 不使用全局 Token 回退，也不展示只有心跳记录的未授权设备。
-	for code := range codes {
+	for _, code := range configCodes {
 		token := settings["agent_machine_"+code]
-		if strings.TrimSpace(token) == "" || token == settings["agent_token"] {
-			continue
-		}
 
 		var lastSeen int64
 		if tsStr := settings["agent_lastseen_"+code]; tsStr != "" {
