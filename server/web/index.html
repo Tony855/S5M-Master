@@ -96,7 +96,7 @@
             <div><span class="section-hint">同步状态</span><el-tag size="small" :type="hostIsolationState.sync_status === 'applied' ? 'success' : (hostIsolationState.sync_status === 'failed' ? 'danger' : 'warning')">{{ hostIsolationState.sync_status === 'applied' ? '已验证生效' : (hostIsolationState.sync_status === 'failed' ? '执行失败' : (hostIsolationState.sync_status === 'not_configured' ? '未配置' : '等待 Agent 应用')) }}</el-tag></div>
           </div>
           <p class="section-hint host-isolation-digest">期望 SHA-256：{{ hostIsolationState.sha256 || '尚未生成' }}</p><p v-if="hostIsolationState.applied_sha256" class="section-hint host-isolation-digest">已应用 SHA-256：{{ hostIsolationState.applied_sha256 }}</p>
-          <el-alert v-if="hostIsolationState.sync_status !== 'applied'" type="warning" :closable="false" show-icon title="当前显示的是主控端期望配置；只有 Agent 返回宿主机验证证据后才会标记为已生效。" />
+          <el-alert v-if="hostIsolationState.sync_status !== 'applied'" type="warning" :closable="false" show-icon :title="hostIsolationState.enabled ? '白名单尚未收到 Agent 的宿主机验证确认。' : '关闭操作尚未收到 Agent 的清理确认；隔离仍不能视为已关闭。'" />
           <div class="host-isolation-editor">
             <div class="subsection-heading"><span>可信来源 IP / CIDR</span><span class="section-hint">每行一条；支持 IPv4、IPv6 混合粘贴</span></div>
             <el-input v-model="hostIsolationInput" type="textarea" :rows="11" resize="vertical" placeholder="例如：&#10;192.0.2.10&#10;198.51.100.0/24&#10;2001:db8::10/128" />
@@ -108,7 +108,7 @@
             </div>
             <div v-if="hostIsolationParsed.invalid.length" class="instance-summary-error">无法识别的行：{{ hostIsolationParsed.invalid.map(item => item.line + '（' + item.value + '）').join('、') }}</div>
             <div v-if="hostIsolationParsed.duplicates.length" class="section-hint">重复项保存时自动去重：{{ hostIsolationParsed.duplicates.join('、') }}</div>
-            <p class="import-note">安全说明：空白列表代表拒绝所有主机来源访问，不代表关闭隔离。当前版本不提供关闭隔离或清除防火墙规则的操作。</p>
+            <p class="import-note">安全说明：空白列表代表拒绝所有主机来源访问，不代表关闭隔离。关闭隔离会清理 S5M 自己创建的防护规则；关闭后 Docker 发布端口不再受此白名单保护。</p>
           </div>
           <div class="subsection-heading host-isolation-audit-heading"><span>管理员操作审计</span><span class="section-hint">最近 {{ hostIsolationAudit.length }} 条</span></div>
           <div v-if="!hostIsolationAudit.length" class="empty-state compact-empty">暂无审计记录</div>
@@ -123,8 +123,9 @@
         <div v-if="hostIsolationError" class="instance-summary-error" role="alert">{{ hostIsolationError }}</div>
         <template #footer>
           <el-button @click="hostIsolationDialog = false">关闭</el-button>
-          <el-button v-if="hostIsolationState && hostIsolationState.sync_status === 'failed'" type="warning" plain :loading="hostIsolationRetrying" @click="retryAgentHostIsolation">重试应用</el-button>
-          <el-button type="primary" :loading="hostIsolationSaving" :disabled="hostIsolationLoading || !hostIsolationState || hostIsolationParsed.invalid.length > 0" @click="saveAgentHostIsolation">保存并下发</el-button>
+          <el-button v-if="hostIsolationState && hostIsolationState.sync_status === 'failed'" type="warning" plain :loading="hostIsolationRetrying" @click="retryAgentHostIsolation">重试</el-button>
+          <el-button v-if="hostIsolationState && hostIsolationState.enabled" type="danger" plain :loading="hostIsolationSaving" :disabled="hostIsolationLoading || hostIsolationState.sync_status === 'pending'" @click="saveAgentHostIsolation(false)">关闭隔离</el-button>
+          <el-button type="primary" :loading="hostIsolationSaving" :disabled="hostIsolationLoading || !hostIsolationState || (hostIsolationState.enabled && hostIsolationParsed.invalid.length > 0) || hostIsolationState.sync_status === 'pending'" @click="saveAgentHostIsolation(true)">{{ hostIsolationState && hostIsolationState.enabled ? '保存并下发' : '启用隔离并下发' }}</el-button>
         </template>
       </el-dialog>
       <div v-if="page === 'dashboard'">
