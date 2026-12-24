@@ -118,7 +118,7 @@ assert "animation-duration: .01ms !important" in css and "transition-duration: .
 
 
 # Shared instance-list sizing is declared once; later duplicate declarations drift easily.
-assert len(re.findall(r"(?m)^\\s*\\.instance-list\\s*\\{\\s*min-width:\\s*0\\s*\\}", css)) == 1, "instance list min-width must have one authoritative declaration"
+assert len(re.findall(r"(?m)^\s*\.instance-list\s*\{\s*min-width:\s*0\s*\}", css)) == 1, "instance list min-width must have one authoritative declaration"
 
 
 # Instance cards share one 760px breakpoint so component rules stay together.
