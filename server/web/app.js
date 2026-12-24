@@ -3,6 +3,12 @@ const { createApp, ref, reactive, onMounted, onUnmounted, computed, watch, nextT
 createApp({
   setup() {
     const page = ref('dashboard');
+    const isCompactViewport = ref(typeof window !== 'undefined' && window.innerWidth <= 760);
+    const updateCompactViewport = () => {
+      if (typeof window === 'undefined') return;
+      const compact = window.innerWidth <= 760;
+      if (compact !== isCompactViewport.value) isCompactViewport.value = compact;
+    };
     const navItems = [
       { key: 'dashboard', label: '系统概览', icon: ElementPlusIconsVue.DataBoard },
       { key: 'proxies', label: '代理管理', icon: ElementPlusIconsVue.Connection },
@@ -1051,6 +1057,12 @@ createApp({
         });
       });
     };
+    // The desktop table and mobile cards are alternative render trees. Restore
+    // the canonical selected-ID state when the desktop table is mounted again.
+    watch(isCompactViewport, compact => {
+      if (!compact) syncDesktopProxySelection();
+    });
+
     const toggleSelectAllFilteredProxies = () => {
       const visibleIds = visibleProxyIds();
       const next = new Set(selectedProxyIds.value);
@@ -2158,6 +2170,8 @@ createApp({
 
 
     onMounted(() => {
+      window.addEventListener('resize', updateCompactViewport, { passive: true });
+      updateCompactViewport();
       if (token.value) {
         // The authenticated ticket request validates the saved session. The
         // active page snapshot is loaded after the WebSocket opens.
@@ -2168,6 +2182,7 @@ createApp({
     });
 
     onUnmounted(() => {
+      window.removeEventListener('resize', updateCompactViewport);
       if (overviewTimer !== null) clearInterval(overviewTimer);
       overviewTimer = null;
       if (staleStatusTimer !== null) clearInterval(staleStatusTimer);
@@ -2176,7 +2191,7 @@ createApp({
     });
 
     return {
-      page, pageTitle, navItems, theme, themeOptions, currentThemeLabel, setTheme, token, loginUser, loginPass, loggingIn, currentUser,
+      page, pageTitle, navItems, isCompactViewport, theme, themeOptions, currentThemeLabel, setTheme, token, loginUser, loginPass, loggingIn, currentUser,
       pwdDialog, pwdSaving, pwdForm, handleLoginEnter, handleUserMenu, resetPwdForm, changeAdminPassword,
       overview, loadingOverview, overviewLoadError, traffic, realtimeStatus, connectBrowserEvents, proxies, loadingProxies, proxyLoadError, filteredProxies, availableMachineCodes, proxyGroupCodes, activeGroup,
       getUnboundCount, getMachineProxyCount, machineCodeOptionLabel, machineCodeStatus, nodeConfigState, openProxiesForMachine, openNodeConfigForMachine,
