@@ -65,7 +65,20 @@ func (a *App) handleGetAgentHostIsolation(w http.ResponseWriter, r *http.Request
 	syncStatus := "pending"
 	appliedGeneration := uint64(0)
 	appliedSHA256 := ""
-	if resultRaw := settings["agent_command_result_"+code]; resultRaw != "" {
+	pendingCurrent := false
+	if pendingRaw := settings["agent_command_"+code]; pendingRaw != "" {
+		var pending struct {
+			Type string `json:"type"`
+			Generation uint64 `json:"generation"`
+			SHA256 string `json:"sha256"`
+		}
+		if json.Unmarshal([]byte(pendingRaw), &pending) == nil && pending.Type == "host_isolation.apply" &&
+			pending.Generation == state.Generation && pending.SHA256 == state.SHA256 {
+			pendingCurrent = true
+		}
+	}
+	if !pendingCurrent {
+		if resultRaw := settings["agent_command_result_"+code]; resultRaw != "" {
 		var result struct {
 			Type string `json:"type"`
 			Status string `json:"status"`
@@ -87,6 +100,7 @@ func (a *App) handleGetAgentHostIsolation(w http.ResponseWriter, r *http.Request
 			} else if appliedGeneration == state.Generation && appliedSHA256 == state.SHA256 {
 				syncStatus = "applied"
 			}
+		}
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
