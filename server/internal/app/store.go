@@ -332,6 +332,8 @@ func (s *Store) AckAgentCommandWithConfig(machineCode, commandID, status, messag
 			"id": commandID, "type": pendingType, "status": status,
 			"message": message, "updated_at": updatedAt,
 		}
+		if generation, ok := pending["generation"]; ok { resultFields["generation"] = generation }
+		if digest, ok := pending["sha256"]; ok { resultFields["sha256"] = digest }
 		if strings.TrimSpace(config) != "" {
 			resultFields["config"] = config
 		}
