@@ -126,7 +126,9 @@ def download(url: str, output: Path, digest: str, allowed_hosts: set[str], max_b
         response = _open_with_retries(
             opener, request, 60, max_attempts, retry_base_seconds, retry_max_seconds, sleep=sleep
         )
-        with os.fdopen(fd, "wb") as target, response:
+        target_file = os.fdopen(fd, "wb")
+        fd = -1  # Ownership transferred; another thread may reuse the descriptor after close.
+        with target_file as target, response:
             _validate_url(response.geturl(), allowed_hosts)
             while True:
                 chunk = response.read(1024 * 1024)
@@ -148,10 +150,11 @@ def download(url: str, output: Path, digest: str, allowed_hosts: set[str], max_b
         finally:
             os.close(dir_fd)
     finally:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         try:
             os.unlink(temp_name)
         except FileNotFoundError:
