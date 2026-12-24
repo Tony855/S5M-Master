@@ -15,7 +15,6 @@ import (
 	"s5m-server/internal/domain"
 	postgresstore "s5m-server/internal/persistence/postgres"
 	"s5m-server/internal/proxy"
-
 )
 
 var ErrAgentCommandPending = errors.New("pending command already exists")
