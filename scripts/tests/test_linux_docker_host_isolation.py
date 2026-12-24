@@ -264,6 +264,51 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(sum(command[:3] == ["nft", "list", "table"] for command in calls), 3)
         self.assertFalse(any("flush" in command for command in calls))
 
+    def test_disable_removes_verified_legacy_s5m_table(self):
+        calls = []
+        present = [True]
+        entries = [
+            {"table": {"family": "inet", "name": "s5m_agent_host"}},
+            {"chain": {"family": "inet", "table": "s5m_agent_host", "name": "input_guard",
+                       "type": "filter", "hook": "input", "prio": -10, "policy": "accept"}},
+            {"chain": {"family": "inet", "table": "s5m_agent_host", "name": "forward_guard",
+                       "type": "filter", "hook": "forward", "prio": -10, "policy": "accept"}},
+            {"set": {"family": "inet", "table": "s5m_agent_host", "name": "trusted4",
+                     "type": "ipv4_addr", "flags": ["interval"]}},
+            {"set": {"family": "inet", "table": "s5m_agent_host", "name": "trusted6",
+                     "type": "ipv6_addr", "flags": ["interval"]}},
+        ]
+        for chain, comment in (
+            ("input_guard", "s5m-host-input-allow"),
+            ("input_guard", "s5m-host-input-deny"),
+            ("input_guard", "s5m-host-loopback-allow"),
+            ("input_guard", "s5m-host-loopback-deny"),
+            ("forward_guard", "s5m-host-forward-allow"),
+            ("forward_guard", "s5m-host-forward-deny"),
+        ):
+            entries.append({"rule": {"family": "inet", "table": "s5m_agent_host",
+                                     "chain": chain, "comment": comment, "expr": []}})
+        legacy = json.dumps({"nftables": entries})
+        def runner(command, **kwargs):
+            calls.append(command)
+            if command[:3] == ["nft", "list", "table"]:
+                if present[0]:
+                    return SimpleNamespace(returncode=0, stdout="table inet s5m_agent_host {}", stderr="")
+                return SimpleNamespace(returncode=1, stdout="", stderr="Error: No such file or directory")
+            if command[:4] == ["nft", "-j", "list", "table"]:
+                return SimpleNamespace(returncode=0, stdout=legacy, stderr="")
+            if command[:2] == ["systemctl", "disable"] or command[:2] == ["systemctl", "stop"]:
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            if command[:3] == ["nft", "delete", "table"]:
+                present[0] = False
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            raise AssertionError(command)
+        with tempfile.TemporaryDirectory() as root, patch.object(host, "LOCK_FILE", str(Path(root) / "lock")):
+            result = host.disable_host_isolation(runner=runner)
+        self.assertTrue(result["verified"])
+        self.assertTrue(result["disabled"])
+        self.assertEqual(calls.count(["nft", "delete", "table", "inet", "s5m_agent_host"]), 1)
+
     def test_disable_refuses_foreign_table_before_stopping_services(self):
         foreign = json.dumps({"nftables":[{"table":{
             "family":"inet","name":"s5m_agent_host","comment":"another-service"}}]})
