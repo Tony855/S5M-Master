@@ -101,10 +101,30 @@ class HostIsolationExecutorTests(unittest.TestCase):
         with self.assertRaisesRegex(executor.ExecutorError, "unsupported executor protocol"):
             self.apply(request)
 
-    def test_disable_is_rejected(self):
-        with self.assertRaisesRegex(executor.ExecutorError, "disable is not supported"):
-            self.apply(self.request(enabled=False))
+    def test_disable_removes_only_s5m_policy_state_after_verified_teardown(self):
+        self.apply(self.request(generation=1))
+        def disable(command, **kwargs):
+            self.assertIn("--disable", command)
+            self.assertNotIn("--apply", command)
+            return SimpleNamespace(returncode=0, stdout=json.dumps({
+                "scope": "linux-docker-host", "verified": True, "disabled": True,
+            }), stderr="")
+        result = self.apply(self.request(generation=2, enabled=False), runner=disable)
+        self.assertTrue(result["verified"])
+        self.assertTrue(result["disabled"])
+        self.assertEqual(result["generation"], 2)
         self.assertFalse(self.policy_path.exists())
+        self.assertFalse(self.state_path.exists())
+
+    def test_disable_failure_keeps_policy_and_applied_state(self):
+        self.apply(self.request(generation=1))
+        def failed(command, **kwargs):
+            self.assertIn("--disable", command)
+            return SimpleNamespace(returncode=1, stdout="", stderr="foreign nftables table")
+        with self.assertRaisesRegex(executor.ExecutorError, "failed to disable"):
+            self.apply(self.request(generation=2, enabled=False), runner=failed)
+        self.assertTrue(self.policy_path.exists())
+        self.assertTrue(self.state_path.exists())
 
     def test_ipv4_mapped_ipv6_is_rejected(self):
         invalid = {"version": 1, "trusted_sources": {"ipv4": [], "ipv6": ["::ffff:192.0.2.1/128"]}}
@@ -130,50 +150,6 @@ class HostIsolationExecutorTests(unittest.TestCase):
             self.apply(self.request(), runner=failed_controller)
         self.assertFalse(self.state_path.exists())
 
-    def test_inspect_disable_returns_read_only_snapshot_without_persisting_state(self):
-        inspection = {
-            "version": 1, "scope": "linux-docker-host", "mutated_host_state": False,
-            "container": {"id": "a" * 64, "name": "s5m-agent"},
-            "published_bindings": [{"host_ip": "192.168.1.2", "host_port": 8080,
-                                    "container_port": 80, "protocol": "tcp"}],
-            "snapshot_sha256": "b" * 64, "requires_confirmation": True,
-        }
-        def inspect(command, **kwargs):
-            self.assertIn("--inspect-disable", command)
-            self.assertIn("--container", command)
-            return SimpleNamespace(returncode=0, stdout=json.dumps(inspection), stderr="")
-        result = executor.inspect_disable_request(
-            {"version": 1, "operation": "inspect_disable"}, runner=inspect,
-            controller=self.controller,
-        )
-        self.assertEqual(result["status"], "inspected")
-        self.assertEqual(result["snapshot_sha256"], "b" * 64)
-        self.assertTrue(result["requires_confirmation"])
-        self.assertFalse(result["mutated_host_state"])
-        self.assertFalse((self.state_path.parent / "disable-challenge.json").exists())
-
-    def test_inspect_disable_rejects_unverified_or_mutating_inspection(self):
-        for inspection in (
-            {"version": 1, "scope": "linux-docker-host", "mutated_host_state": True},
-            {"version": 1, "scope": "linux-docker-host", "mutated_host_state": False,
-             "container": {"id": "x"}, "published_bindings": [],
-             "snapshot_sha256": "b" * 64, "requires_confirmation": False},
-        ):
-            with self.subTest(inspection=inspection):
-                def inspect(command, **kwargs):
-                    return SimpleNamespace(returncode=0, stdout=json.dumps(inspection), stderr="")
-                with self.assertRaises(executor.ExecutorError):
-                    executor.inspect_disable_request(
-                        {"version": 1, "operation": "inspect_disable"}, runner=inspect,
-                        controller=self.controller,
-                    )
-
-    def test_inspect_disable_rejects_arbitrary_request_fields(self):
-        with self.assertRaisesRegex(executor.ExecutorError, "invalid disable inspection"):
-            executor.inspect_disable_request(
-                {"version": 1, "operation": "inspect_disable", "container": "other"},
-                controller=self.controller,
-            )
     def test_duplicate_json_members_are_rejected(self):
         with self.assertRaisesRegex(executor.ExecutorError, "duplicate"):
             json.loads('{"generation":1,"generation":2}', object_pairs_hook=executor._pairs_no_duplicates)
