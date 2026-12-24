@@ -179,14 +179,14 @@ createApp({
     const hostIsolationParsed = computed(() => {
       const ipv4 = [], ipv6 = [], invalid = [], duplicates = [];
       const seen = new Set();
-      String(hostIsolationInput.value || '').split(/\\r?\\n/).forEach((raw, index) => {
+      String(hostIsolationInput.value || '').split(/\r?\n/).forEach((raw, index) => {
         const value = raw.trim();
         if (!value || value.startsWith('#') || value.startsWith(';')) return;
         const key = value.toLowerCase();
         if (seen.has(key)) { duplicates.push(value); return; }
         seen.add(key);
-        if (/^[0-9.]+(?:\\/[0-9]+)?$/.test(value)) ipv4.push(value);
-        else if (/^[0-9a-f:.]+(?:\\/[0-9]+)?$/i.test(value) && value.includes(':')) ipv6.push(value);
+        if (/^[0-9.]+(?:\/[0-9]+)?$/.test(value)) ipv4.push(value);
+        else if (/^[0-9a-f:.]+(?:\/[0-9]+)?$/i.test(value) && value.includes(':')) ipv6.push(value);
         else invalid.push({ line: index + 1, value });
       });
       return { ipv4, ipv6, invalid, duplicates };
@@ -1115,7 +1115,7 @@ createApp({
         const port = Number(endpoint.port || 0);
         if (!server || !Number.isInteger(port) || port < 1 || port > 65535) continue;
         const host = server.includes(':') && !server.startsWith('[') ? '[' + server + ']' : server;
-        const name = String(outbound.tag || outbound.name || `节点-${index + 1}`).replace(/[\\r\\n#]/g, ' ');
+        const name = String(outbound.tag || outbound.name || `节点-${index + 1}`).replace(/[\r\n#]/g, ' ');
         const stream = outbound.streamSettings || {};
         const network = String(stream.network || 'tcp').toLowerCase();
         const security = String(stream.security || '').toLowerCase();
@@ -1526,7 +1526,7 @@ createApp({
         hostIsolationInput.value = [
           ...(stateData.policy?.trusted_sources?.ipv4 || []),
           ...(stateData.policy?.trusted_sources?.ipv6 || [])
-        ].join('\\n');
+        ].join('\n');
         const auditData = await auditResponse.json().catch(() => ({}));
         if (auditResponse.ok) hostIsolationAudit.value = Array.isArray(auditData.items) ? auditData.items : [];
       } catch (e) {
@@ -1862,7 +1862,7 @@ createApp({
       const commentAt = yamlInlineCommentIndex(trimmedLine);
       const rawValue = trimmedLine.slice('nameserver:'.length, commentAt < 0 ? undefined : commentAt).trim();
       if (rawValue.startsWith('[')) {
-        try { configDnsNameservers.value = (parseYamlFlowSequence(rawValue) || []).join('\\n'); }
+        try { configDnsNameservers.value = (parseYamlFlowSequence(rawValue) || []).join('\n'); }
         catch (_) { configDnsNameservers.value = ''; }
         return;
       }
