@@ -1536,11 +1536,12 @@ createApp({
       }
     };
 
-    const saveAgentHostIsolation = async () => {
+    const saveAgentHostIsolation = async (enabled = true) => {
       const state = hostIsolationState.value;
       if (!state || hostIsolationSaving.value) return;
+      if (!enabled && (!state.enabled || !window.confirm('关闭后将删除该 Agent 主机上的 S5M 专属防护规则，Docker 已发布端口将不再受此白名单保护。确定关闭吗？'))) return;
       const parsed = hostIsolationParsed.value;
-      if (parsed.invalid.length) {
+      if (enabled && parsed.invalid.length) {
         hostIsolationError.value = '第 ' + parsed.invalid.map(item => item.line).join('、') + ' 行格式无法识别，请检查后再保存。';
         return;
       }
@@ -1552,13 +1553,15 @@ createApp({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             expected_generation: Number(state.generation) || 0,
-            enabled: true,
-            policy: { version: 1, trusted_sources: { ipv4: parsed.ipv4, ipv6: parsed.ipv6 } }
+            enabled,
+            policy: enabled
+              ? { version: 1, trusted_sources: { ipv4: parsed.ipv4, ipv6: parsed.ipv6 } }
+              : state.policy
           })
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.error || data.message || '保存主机白名单失败');
-        showMsg('白名单已保存并排队；当前状态为等待 Agent 验证，不代表已生效。', 'success');
+        showMsg(enabled ? '白名单已保存并排队，等待 Agent 验证。' : '关闭隔离命令已排队，等待 Agent 确认清理完成。', 'success');
         await openAgentHostIsolation(hostIsolationMachineCode.value);
         await loadAgentsData();
       } catch (e) {
