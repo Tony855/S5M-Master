@@ -76,3 +76,27 @@ func TestHostIsolationRetryIsExplicitAndAudited(t *testing.T) {
 		t.Fatalf("unexpected retry audit: %#v", items)
 	}
 }
+
+func TestHostIsolationSuccessACKRequiresMatchingHostEvidence(t *testing.T) {
+	store := openIsolatedRevocationTestStore(t)
+	const machine = "host-isolation-ack-evidence-agent"
+	const digest = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+	if err := store.UpdateSettings(map[string]string{
+		"agent_machine_" + machine: "dedicated-machine-token",
+		"agent_token": "global-token",
+	}); err != nil { t.Fatal(err) }
+	command := `{"id":"host-isolation-evidence-command","type":"host_isolation.apply","generation":3,"sha256":"`+digest+`","enabled":true}`
+	if err := store.QueueAuthorizedAgentCommand(machine, command); err != nil { t.Fatal(err) }
+	if _, matched, err := store.AckAgentCommandWithConfig(machine, "host-isolation-evidence-command", "success", "ok",
+		`{"generation":3,"sha256":"`+digest+`","verified":true,"scope":"other"}`, 101); err == nil || matched {
+		t.Fatalf("accepted success ACK without the required host scope: matched=%v err=%v", matched, err)
+	}
+	var pending string
+	if err := store.db.QueryRow("SELECT value FROM settings WHERE key=?", "agent_command_"+machine).Scan(&pending); err != nil {
+		t.Fatalf("invalid ACK removed pending command: %v", err)
+	}
+	valid := `{"generation":3,"sha256":"`+digest+`","verified":true,"scope":"linux-docker-host"}`
+	if _, matched, err := store.AckAgentCommandWithConfig(machine, "host-isolation-evidence-command", "success", "ok", valid, 102); err != nil || !matched {
+		t.Fatalf("matching Host Evidence ACK rejected: matched=%v err=%v", matched, err)
+	}
+}
