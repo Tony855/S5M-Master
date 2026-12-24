@@ -427,9 +427,13 @@ def nft_table_is_legacy_s5m_owned(output: str) -> bool:
             return False
     if set(sets) != {"trusted4", "trusted6"}:
         return False
-    if sets["trusted4"].get("type") != "ipv4_addr" or "interval" not in sets["trusted4"].get("flags", []):
+    flags4 = sets["trusted4"].get("flags")
+    flags6 = sets["trusted6"].get("flags")
+    if (sets["trusted4"].get("type") != "ipv4_addr" or
+            not isinstance(flags4, list) or "interval" not in flags4):
         return False
-    if sets["trusted6"].get("type") != "ipv6_addr" or "interval" not in sets["trusted6"].get("flags", []):
+    if (sets["trusted6"].get("type") != "ipv6_addr" or
+            not isinstance(flags6, list) or "interval" not in flags6):
         return False
 
     allowed_comments = {
@@ -446,6 +450,12 @@ def nft_table_is_legacy_s5m_owned(output: str) -> bool:
             return False
         comment = rule.get("comment")
         if comment not in allowed_comments:
+            return False
+        if comment.startswith("s5m-host-input-") and rule.get("chain") != "input_guard":
+            return False
+        if comment.startswith("s5m-host-forward-") and rule.get("chain") != "forward_guard":
+            return False
+        if comment.startswith("s5m-host-loopback-") and rule.get("chain") != "input_guard":
             return False
         observed.add(comment)
     return bool(rules) and {
