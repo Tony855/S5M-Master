@@ -1,0 +1,51 @@
+package app
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestHostIsolationDesiredStateAndAuditCommitAtomically(t *testing.T) {
+	store := openIsolatedRevocationTestStore(t)
+	const machine = "host-isolation-audit-agent"
+	if err := store.UpdateSettings(map[string]string{
+		"agent_machine_" + machine: "dedicated-machine-token",
+		"agent_token": "global-token",
+	}); err != nil { t.Fatal(err) }
+
+	before := map[string]any{"version": 1, "enabled": false, "generation": 0}
+	after := map[string]any{"version": 1, "enabled": true, "generation": 1, "policy": map[string]any{"version": 1}}
+	beforeJSON, _ := json.Marshal(before)
+	afterJSON, _ := json.Marshal(after)
+	command := `{"id":"host-isolation-audit-command","type":"host_isolation.apply","generation":1}`
+
+	if err := store.SaveAgentHostIsolationDesiredState(machine, hostIsolationSettingKey(machine), string(afterJSON), command, "admin-test", 1, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); err != nil {
+		t.Fatalf("save desired state, command and audit: %v", err)
+	}
+	var state, queued string
+	if err := store.db.QueryRow("SELECT value FROM settings WHERE key=?", hostIsolationSettingKey(machine)).Scan(&state); err != nil { t.Fatal(err) }
+	if err := store.db.QueryRow("SELECT value FROM settings WHERE key=?", "agent_command_"+machine).Scan(&queued); err != nil { t.Fatal(err) }
+	if state != string(afterJSON) || queued != command { t.Fatalf("desired state/command mismatch: %s / %s", state, queued) }
+
+	items, err := store.ListAgentHostIsolationAudit(machine, 50)
+	if err != nil { t.Fatal(err) }
+	if len(items) != 1 || items[0].ActorUsername != "admin-test" || items[0].Generation != 1 || items[0].PolicySHA256 != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" {
+		t.Fatalf("unexpected audit history: %#v", items)
+	}
+	if string(items[0].AfterState) != string(afterJSON) { t.Fatalf("audit after snapshot mismatch: %s", items[0].AfterState) }
+	_ = beforeJSON
+
+	// A second update cannot overwrite an outstanding command; the transaction
+	// must roll back the desired state and must not append a misleading audit row.
+	next := `{"version":1,"enabled":true,"generation":2}`
+	if err := store.SaveAgentHostIsolationDesiredState(machine, hostIsolationSettingKey(machine), next,
+		`{"id":"host-isolation-audit-command-2","type":"host_isolation.apply","generation":2}`,
+		"admin-test", 2, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"); err == nil {
+		t.Fatal("expected outstanding command to prevent a second update")
+	}
+	if err := store.db.QueryRow("SELECT value FROM settings WHERE key=?", hostIsolationSettingKey(machine)).Scan(&state); err != nil { t.Fatal(err) }
+	if state != string(afterJSON) { t.Fatalf("failed transaction changed desired state: %s", state) }
+	items, err = store.ListAgentHostIsolationAudit(machine, 50)
+	if err != nil { t.Fatal(err) }
+	if len(items) != 1 { t.Fatalf("failed transaction added audit row: %d", len(items)) }
+}
