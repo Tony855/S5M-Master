@@ -90,12 +90,12 @@
         <div v-if="hostIsolationLoading" class="empty-state">正在读取主机隔离策略与审计记录…</div>
         <template v-else-if="hostIsolationState">
           <div class="host-isolation-summary">
-            <div><span class="section-hint">目标设备</span><strong>{{ hostIsolationMachineCode }}</strong></div>
+            <div><span class="section-hint">目标设备</span><strong>{{ hostIsolationMachineCode }}</strong><span class="section-hint">{{ agentEntryByCode[hostIsolationMachineCode]?.online ? 'Agent 在线' : 'Agent 离线 / 状态待确认' }}</span></div>
             <div><span class="section-hint">期望 Generation</span><strong>#{{ hostIsolationState.generation }}</strong></div>
             <div><span class="section-hint">已验证应用</span><strong>#{{ hostIsolationState.applied_generation || 0 }}</strong></div>
             <div><span class="section-hint">同步状态</span><el-tag size="small" :type="hostIsolationState.sync_status === 'applied' ? 'success' : (hostIsolationState.sync_status === 'failed' ? 'danger' : 'warning')">{{ hostIsolationState.sync_status === 'applied' ? '已验证生效' : (hostIsolationState.sync_status === 'failed' ? '执行失败' : (hostIsolationState.sync_status === 'not_configured' ? '未配置' : '等待 Agent 应用')) }}</el-tag></div>
           </div>
-          <p class="section-hint host-isolation-digest">SHA-256：{{ hostIsolationState.sha256 || '尚未生成' }}</p>
+          <p class="section-hint host-isolation-digest">期望 SHA-256：{{ hostIsolationState.sha256 || '尚未生成' }}</p><p v-if="hostIsolationState.applied_sha256" class="section-hint host-isolation-digest">已应用 SHA-256：{{ hostIsolationState.applied_sha256 }}</p>
           <el-alert v-if="hostIsolationState.sync_status !== 'applied'" type="warning" :closable="false" show-icon title="当前显示的是主控端期望配置；只有 Agent 返回宿主机验证证据后才会标记为已生效。" />
           <div class="host-isolation-editor">
             <div class="subsection-heading"><span>可信来源 IP / CIDR</span><span class="section-hint">每行一条；支持 IPv4、IPv6 混合粘贴</span></div>
@@ -439,7 +439,7 @@
               <div class="instance-actions" role="group" :aria-label="'实例操作 ' + item.code">
                 <el-button size="small" type="primary" plain @click="openProxiesForMachine(item.code)">关联代理（{{ getMachineProxyCount(item.code) }}）</el-button>
                 <el-button size="small" @click="openNodeConfigForMachine(item.code)">独立配置</el-button>
-                <el-button size="small" type="success" plain @click="openAgentHostIsolation(item.code)">主机白名单</el-button>
+                <el-button size="small" type="success" plain v-if="item.runtimePlatform === 'linux_container'" @click="openAgentHostIsolation(item.code)">主机白名单</el-button>
                 <el-button size="small" type="warning" plain @click="openAgentKernelUpdate(item.code)">更新 Mihomo</el-button>
                 <el-button size="small" type="info" plain :loading="subscriptionTokenBusy[item.code]" :disabled="subscriptionTokenBusy[item.code]" @click="rotateAgentSubscriptionToken(item.code)">生成/轮换订阅链接</el-button>
                 <el-button size="small" type="danger" plain @click="deleteAgent(item.code)">撤销绑定</el-button>
