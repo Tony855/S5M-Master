@@ -40,7 +40,7 @@ func TestHostIsolationDesiredStateAndAuditCommitAtomically(t *testing.T) {
 	// must roll back the desired state and must not append a misleading audit row.
 	next := `{"version":1,"enabled":true,"generation":2,"sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}`
 	if err := store.SaveAgentHostIsolationDesiredState(machine, hostIsolationSettingKey(machine), next,
-		`{"id":"host-isolation-audit-command-2","type":"host_isolation.apply","generation":2}`,
+		`{"id":"host-isolation-audit-command-2","type":"host_isolation.apply","generation":2,"sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","enabled":true}`,
 		"admin-test", 2, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"); err == nil {
 		t.Fatal("expected outstanding command to prevent a second update")
 	}
@@ -65,7 +65,7 @@ func TestHostIsolationRetryIsExplicitAndAudited(t *testing.T) {
 	if _, matched, err := store.AckAgentCommandWithConfig(machine, "host-isolation-retry-first", "failed", "executor unavailable", "", 100); err != nil || !matched {
 		t.Fatalf("persist failed apply result: matched=%v err=%v", matched, err)
 	}
-	retry := `{"id":"host-isolation-retry-second","type":"host_isolation.apply","generation":7,"sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}`
+	retry := `{"id":"host-isolation-retry-second","type":"host_isolation.apply","generation":7,"sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","enabled":true}`
 	if err := store.QueueAgentHostIsolationRetry(machine, retry, "operator", 7,
 		"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", state); err != nil {
 		t.Fatalf("queue audited retry: %v", err)
