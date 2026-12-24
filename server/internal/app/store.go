@@ -178,6 +178,56 @@ func (s *Store) QueueAuthorizedAgentCommand(machineCode, commandJSON string) err
 	return s.queueAuthorizedAgentCommand(machineCode, commandJSON)
 }
 
+// SaveAgentHostIsolationDesiredState atomically persists desired policy, queues
+// the matching Agent command, and records the administrator audit event. The
+// credential row lock shares the same revocation boundary as command delivery.
+func (s *Store) SaveAgentHostIsolationDesiredState(machineCode, stateKey, stateJSON, commandJSON, actor string, generation int64, digest string) error {
+	tx, err := s.db.Beginx()
+	if err != nil { return err }
+	defer tx.Rollback()
+
+	var token, globalToken string
+	if err := tx.QueryRow(`SELECT value FROM settings WHERE key=? FOR UPDATE`, "agent_machine_"+machineCode).Scan(&token); err != nil {
+		if err == sql.ErrNoRows { return fmt.Errorf("Agent binding is no longer authorized") }
+		return fmt.Errorf("读取 Agent 绑定授权失败: %w", err)
+	}
+	err = tx.QueryRow(`SELECT value FROM settings WHERE key='agent_token' FOR SHARE`).Scan(&globalToken)
+	if err != nil && err != sql.ErrNoRows { return fmt.Errorf("读取全局 Agent 授权配置失败: %w", err) }
+	if strings.TrimSpace(token) == "" || token == globalToken { return fmt.Errorf("Agent binding is no longer authorized") }
+
+	var before string
+	err = tx.QueryRow(`SELECT value FROM settings WHERE key=? FOR UPDATE`, stateKey).Scan(&before)
+	if err != nil && err != sql.ErrNoRows { return fmt.Errorf("读取旧白名单审计快照失败: %w", err) }
+
+	if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, stateKey, stateJSON); err != nil {
+		return fmt.Errorf("保存白名单期望配置失败: %w", err)
+	}
+	queued, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING`, "agent_command_"+machineCode, commandJSON)
+	if err != nil { return fmt.Errorf("排队 Agent 白名单命令失败: %w", err) }
+	created, err := queued.RowsAffected()
+	if err != nil { return err }
+	if created != 1 { return ErrAgentCommandPending }
+
+	var beforeValue any
+	if before != "" {
+		if err := json.Unmarshal([]byte(before), &beforeValue); err != nil { return fmt.Errorf("旧白名单审计快照损坏，拒绝提交: %w", err) }
+	}
+	var afterValue any
+	if err := json.Unmarshal([]byte(stateJSON), &afterValue); err != nil { return fmt.Errorf("新白名单审计快照无效: %w", err) }
+	beforeJSON, err := json.Marshal(beforeValue)
+	if err != nil { return err }
+	afterJSON, err := json.Marshal(afterValue)
+	if err != nil { return err }
+	if _, err := tx.Exec(`
+		INSERT INTO agent_host_isolation_audit
+			(machine_code,actor_username,action,generation,policy_sha256,before_state,after_state)
+		VALUES(?,?,'policy_updated',?,?,NULLIF(?,'null')::jsonb,?::jsonb)
+	`, machineCode, actor, generation, digest, string(beforeJSON), string(afterJSON)); err != nil {
+		return fmt.Errorf("写入主机隔离管理员审计记录失败: %w", err)
+	}
+	return tx.Commit()
+}
+
 // InvalidateRestoredSecurityState prevents an older database backup from
 // reviving pre-restore browser sessions, Agent credentials and grants, replaying
 // commands, or redelivering unresolved Apply transactions. It is safe to call
