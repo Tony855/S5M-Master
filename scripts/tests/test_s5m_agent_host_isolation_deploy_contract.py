@@ -36,6 +36,10 @@ assert runtime.index("S5M_AGENT_CONTAINER=%s") < runtime.index("if python3 - \"$
 # The executor unit has ReadWritePaths under /run; that directory must exist before systemd starts it.
 assert runtime.index("install -d -m 0700 /run/s5m-agent-host-isolation") < runtime.index("systemctl enable --now s5m-agent-host-isolation-executor.service")
 assert runtime.index("install -d -m 0700 /run/s5m-agent-host-isolation") < runtime.index("control/control.sock")
+assert "s5m_host_isolation_wait_for_executor_socket()" in runtime
+assert runtime.count("s5m_host_isolation_wait_for_executor_socket ||") == 2
+assert "attempt<50" in runtime and "sleep 0.1" in runtime
+assert "Type=simple becomes active before Python necessarily finishes binding" in runtime
 assert "systemctl disable --now s5m-agent-host-isolation-boot-guard.service" in runtime
 assert runtime.index("install -d -m 0700 /run/s5m-agent-host-isolation") < runtime.index('mktemp /run/s5m-agent-host-isolation/.current-bindings')
 print("Linux Docker Agent Host isolation deployment integration contract passed.")
