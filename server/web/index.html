@@ -125,7 +125,7 @@
           <el-button @click="hostIsolationDialog = false">关闭</el-button>
           <el-button v-if="hostIsolationState && hostIsolationState.sync_status === 'failed'" type="warning" plain :loading="hostIsolationRetrying" @click="retryAgentHostIsolation">重试</el-button>
           <el-button v-if="hostIsolationState && hostIsolationState.enabled" type="danger" plain :loading="hostIsolationSaving" :disabled="hostIsolationLoading || hostIsolationState.sync_status === 'pending'" @click="saveAgentHostIsolation(false)">关闭隔离</el-button>
-          <el-button type="primary" :loading="hostIsolationSaving" :disabled="hostIsolationLoading || !hostIsolationState || (hostIsolationState.enabled && hostIsolationParsed.invalid.length > 0) || hostIsolationState.sync_status === 'pending'" @click="saveAgentHostIsolation(true)">{{ hostIsolationState && hostIsolationState.enabled ? '保存并下发' : '启用隔离并下发' }}</el-button>
+          <el-button type="primary" :loading="hostIsolationSaving" :disabled="hostIsolationLoading || !hostIsolationState || hostIsolationParsed.invalid.length > 0 || (hostIsolationParsed.ipv4.length === 0 && hostIsolationParsed.ipv6.length === 0) || hostIsolationState.sync_status === 'pending'" @click="saveAgentHostIsolation(true)">{{ hostIsolationState && hostIsolationState.enabled ? '保存并下发' : '启用隔离并下发' }}</el-button>
         </template>
       </el-dialog>
       <div v-if="page === 'dashboard'">
