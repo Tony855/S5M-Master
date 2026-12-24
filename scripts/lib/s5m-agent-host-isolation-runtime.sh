@@ -96,6 +96,24 @@ s5m_host_isolation_prepare() {
      systemctl is-enabled --quiet s5m-agent-host-isolation-boot-guard.service; then
     isolation_enabled=1
   fi
+  # Previous releases enabled the empty/default policy during every install.
+  # Those legacy auto-applied rules have no executor generation journal; remove
+  # only the verified S5M-owned table. A journal identifies a policy explicitly
+  # applied through the authenticated Master command and must be preserved.
+  if [[ "$isolation_enabled" == "1" ]]; then
+    local applied_state="/var/lib/s5m-agent-host-isolation/applied-policy.json"
+    if [[ ! -e "$applied_state" && ! -L "$applied_state" ]]; then
+      echo "[S5M-Agent] 检测到旧版本自动启用的 Host Isolation；安全清理 S5M 自有规则并恢复默认关闭"
+      python3 "$root/lib/linux-docker-host-isolation.py" --disable || {
+        echo "[S5M-Agent][ERROR] 无法验证旧版 S5M Host Isolation 清理结果；拒绝继续部署" >&2
+        return 1
+      }
+      isolation_enabled=0
+    elif [[ -L "$applied_state" || ! -f "$applied_state" ]]; then
+      echo "[S5M-Agent][ERROR] Host Isolation generation journal 路径不安全；拒绝猜测当前启用状态" >&2
+      return 1
+    fi
+  fi
 
   python3 "$root/lib/install-s5m-agent-host-isolation.py" --image "$image" --source-dir "$root" --no-systemd || return 1
   install -d -m 0700 /run/s5m-agent-host-isolation || return 1
