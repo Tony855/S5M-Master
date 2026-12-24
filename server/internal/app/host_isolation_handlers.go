@@ -18,7 +18,7 @@ var hostIsolationMachineCodePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9
 
 type hostIsolationUpdateRequest struct {
 	ExpectedGeneration uint64 `json:"expected_generation"`
-	Enabled            bool   `json:"enabled"`
+	Enabled            *bool  `json:"enabled"`
 	Policy             hostisolation.Policy `json:"policy"`
 }
 
@@ -122,6 +122,11 @@ func (a *App) handleSaveAgentHostIsolation(w http.ResponseWriter, r *http.Reques
 		writeErr(w, decodeErrorStatus(err), "参数错误")
 		return
 	}
+	if in.Enabled == nil {
+		writeErr(w, http.StatusBadRequest, "必须明确指定 enabled=true 或 enabled=false")
+		return
+	}
+	enabled := *in.Enabled
 	policy, err := hostisolation.NormalizePolicy(in.Policy)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -171,12 +176,12 @@ func (a *App) handleSaveAgentHostIsolation(w http.ResponseWriter, r *http.Reques
 		})
 		return
 	}
-	if !in.Enabled && !previous.Enabled {
+	if !enabled && !previous.Enabled {
 		writeErr(w, http.StatusConflict, "该 Agent 当前没有已启用的主机隔离策略")
 		return
 	}
 	next := hostisolation.ManagementState{
-		Version: 1, Enabled: in.Enabled, Generation: previous.Generation + 1, Policy: policy,
+		Version: 1, Enabled: enabled, Generation: previous.Generation + 1, Policy: policy,
 	}
 	next, err = hostisolation.ValidateManagementState(next)
 	if err != nil {
