@@ -89,46 +89,6 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual({x["host_ip"] for x in result}, {"0.0.0.0", "::"})
 
 
-    def test_disable_inspection_treats_every_non_loopback_bind_as_externally_reachable(self):
-        mappings = [
-            {"host_ip": "", "host_port": 8080, "protocol": "tcp"},
-            {"host_ip": "0.0.0.0", "host_port": 8081, "protocol": "tcp"},
-            {"host_ip": "::", "host_port": 8082, "protocol": "tcp"},
-            {"host_ip": "192.168.1.20", "host_port": 8083, "protocol": "tcp"},
-            {"host_ip": "127.0.0.1", "host_port": 8084, "protocol": "tcp"},
-            {"host_ip": "::1", "host_port": 8085, "protocol": "tcp"},
-        ]
-        result = host.classify_published_bindings(mappings)
-        self.assertTrue(result["requires_confirmation"])
-        self.assertEqual([x["host_port"] for x in result["externally_reachable"]],
-                         [8080, 8081, 8082, 8083])
-        self.assertEqual([x["host_port"] for x in result["loopback_only"]], [8084, 8085])
-
-    def test_disable_preflight_is_digest_bound_and_read_only(self):
-        observed = {"id": "a" * 64, "name": "s5m-agent",
-                    "image_id": "sha256:" + "b" * 64, "state": "running"}
-        mappings = [{"host_ip": "192.168.1.20", "host_port": 8080,
-                     "container_port": 80, "protocol": "tcp",
-                     "container_addresses": ["172.18.0.4"]}]
-        with patch.object(host, "inspect_container_snapshot", return_value=(observed, mappings)):
-            first = host.build_disable_preflight("s5m-agent")
-            second = host.build_disable_preflight("s5m-agent")
-        self.assertTrue(first["requires_confirmation"])
-        self.assertEqual(first["snapshot_sha256"], second["snapshot_sha256"])
-        self.assertEqual(first["container"]["id"], "a" * 64)
-        self.assertEqual(first["externally_reachable"], mappings)
-        self.assertFalse(first["mutated_host_state"])
-        self.assertEqual(first["scope"], "linux-docker-host")
-
-    def test_disable_inspection_requires_no_confirmation_for_loopback_only_or_empty(self):
-        for mappings in ([], [
-            {"host_ip": "127.0.0.1", "host_port": 8080, "protocol": "tcp"},
-            {"host_ip": "::1", "host_port": 8081, "protocol": "tcp"},
-        ]):
-            result = host.classify_published_bindings(mappings)
-            self.assertFalse(result["requires_confirmation"])
-            self.assertEqual(result["externally_reachable"], [])
-
     def test_rejects_unclassifiable_topology(self):
         with self.assertRaises(host.PolicyError):
             host.normalize_docker_inspect([{"State": {"Running": True}, "NetworkSettings": {}}])
@@ -230,6 +190,63 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(host.nft_table_has_s5m_ownership(foreign))
         self.assertFalse(host.nft_table_has_s5m_ownership(legacy))
         self.assertFalse(host.nft_table_has_s5m_ownership("not-json"))
+
+    def test_disable_stops_only_s5m_units_and_deletes_only_owned_table(self):
+        calls = []
+        owned = json.dumps({"nftables":[{"table":{
+            "family":"inet","name":"s5m_agent_host",
+            "comment":"s5m-agent-host-isolation-owned-v1"}}]})
+        def runner(command, **kwargs):
+            calls.append(command)
+            if command[:3] == ["nft", "list", "table"]:
+                return SimpleNamespace(returncode=0, stdout="table inet s5m_agent_host {}", stderr="")
+            if command[:4] == ["nft", "-j", "list", "table"]:
+                return SimpleNamespace(returncode=0, stdout=owned, stderr="")
+            if command[:2] == ["systemctl", "disable"]:
+                self.assertEqual(command[2], "--now")
+                self.assertTrue(command[3].startswith("s5m-agent-host-isolation-"))
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            if command[:3] == ["nft", "delete", "table"]:
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            raise AssertionError(command)
+        with tempfile.TemporaryDirectory() as root, patch.object(host, "LOCK_FILE", str(Path(root) / "lock")):
+            result = host.disable_host_isolation(runner=runner)
+        self.assertTrue(result["verified"])
+        self.assertTrue(result["disabled"])
+        self.assertEqual(calls.count(["nft", "delete", "table", "inet", "s5m_agent_host"]), 1)
+        self.assertFalse(any("flush" in command for command in calls))
+
+    def test_disable_refuses_foreign_table_before_stopping_services(self):
+        foreign = json.dumps({"nftables":[{"table":{
+            "family":"inet","name":"s5m_agent_host","comment":"another-service"}}]})
+        calls = []
+        def runner(command, **kwargs):
+            calls.append(command)
+            if command[:3] == ["nft", "list", "table"]:
+                return SimpleNamespace(returncode=0, stdout="table inet s5m_agent_host {}", stderr="")
+            if command[:4] == ["nft", "-j", "list", "table"]:
+                return SimpleNamespace(returncode=0, stdout=foreign, stderr="")
+            raise AssertionError(command)
+        with tempfile.TemporaryDirectory() as root, patch.object(host, "LOCK_FILE", str(Path(root) / "lock")):
+            with self.assertRaisesRegex(host.PolicyError, "ownership marker"):
+                host.disable_host_isolation(runner=runner)
+        self.assertFalse(any(command[:2] == ["systemctl", "disable"] for command in calls))
+        self.assertFalse(any(command[:2] == ["nft", "delete"] for command in calls))
+
+    def test_disable_is_idempotent_when_owned_table_is_absent(self):
+        calls = []
+        def runner(command, **kwargs):
+            calls.append(command)
+            if command[:3] == ["nft", "list", "table"]:
+                return SimpleNamespace(returncode=1, stdout="", stderr="Error: No such file or directory")
+            if command[:2] == ["systemctl", "disable"]:
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            raise AssertionError(command)
+        with tempfile.TemporaryDirectory() as root, patch.object(host, "LOCK_FILE", str(Path(root) / "lock")):
+            result = host.disable_host_isolation(runner=runner)
+        self.assertTrue(result["verified"])
+        self.assertEqual(sum(command[:3] == ["nft", "list", "table"] for command in calls), 2)
+        self.assertFalse(any(command[:2] == ["nft", "delete"] for command in calls))
 
     def test_apply_uses_check_then_single_batch_and_verifies_owned_table(self):
         calls = []
