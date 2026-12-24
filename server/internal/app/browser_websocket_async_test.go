@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
+	"testing/fstest"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
+	"golang.org/x/crypto/bcrypt"
 )
 
 func TestBrowserRPCDispatchKeepsWebSocketReadLoopResponsive(t *testing.T) {
@@ -191,5 +194,122 @@ func TestBrowserWebSocketConnectionSlotsAreBounded(t *testing.T) {
 	<-slots
 	if !tryAcquireBrowserEventsConnectionSlot(slots) {
 		t.Fatal("released WebSocket connection slot should be reusable")
+	}
+}
+
+func TestBrowserWebSocketEndToEndPingSurvivesBlockedSessionLookup(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "browser-ws.db"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.db.Close()
+
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte("test-only-admin-password"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatalf("hash admin password: %v", err)
+	}
+	if err := store.CreateUser("ws-admin", string(passwordHash), "admin"); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	app := &App{store: store, jwtKey: []byte("browser-ws-test-signing-key")}
+	admin, err := store.UserByUsername("ws-admin")
+	if err != nil || admin == nil {
+		t.Fatalf("load admin: user=%v err=%v", admin, err)
+	}
+	token, err := app.signToken(admin)
+	if err != nil {
+		t.Fatalf("sign admin token: %v", err)
+	}
+
+	store.db.SetMaxOpenConns(1)
+	server := httptest.NewServer(app.Router(fstest.MapFS{
+		"index.html": &fstest.MapFile{Data: []byte("test admin page")},
+	}))
+	defer server.Close()
+
+	ticketRequest, err := http.NewRequest(http.MethodPost, server.URL+"/api/v1/events/ticket", nil)
+	if err != nil {
+		t.Fatalf("create ticket request: %v", err)
+	}
+	ticketRequest.Header.Set("Authorization", "Bearer "+token)
+	ticketResponse, err := http.DefaultClient.Do(ticketRequest)
+	if err != nil {
+		t.Fatalf("request WebSocket ticket: %v", err)
+	}
+	defer ticketResponse.Body.Close()
+	if ticketResponse.StatusCode != http.StatusOK {
+		t.Fatalf("ticket status=%d, want 200", ticketResponse.StatusCode)
+	}
+	var ticketPayload struct {
+		Ticket string `json:"ticket"`
+	}
+	if err := json.NewDecoder(ticketResponse.Body).Decode(&ticketPayload); err != nil {
+		t.Fatalf("decode WebSocket ticket: %v", err)
+	}
+	if len(ticketPayload.Ticket) != 64 {
+		t.Fatalf("ticket length=%d, want 64", len(ticketPayload.Ticket))
+	}
+
+	origin := server.URL
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/api/v1/events/ws?ticket=" + ticketPayload.Ticket
+	conn, response, err := websocket.DefaultDialer.Dial(wsURL, http.Header{"Origin": []string{origin}})
+	if err != nil {
+		t.Fatalf("dial browser WebSocket: response=%v err=%v", response, err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var connected map[string]any
+	if err := conn.ReadJSON(&connected); err != nil {
+		t.Fatalf("read connected event: %v", err)
+	}
+	if connected["type"] != "connected" {
+		t.Fatalf("first event type=%v, want connected", connected["type"])
+	}
+
+	// Hold the only database connection. The server-side RPC worker must block
+	// while revalidating the administrator session, but the WebSocket read loop
+	// must remain free to process a client Ping and return its Pong.
+	tx, err := store.db.Begin()
+	if err != nil {
+		t.Fatalf("begin database connection hold: %v", err)
+	}
+	if err := conn.WriteJSON(map[string]any{
+		"type": "settings.get", "request_id": "db-blocked-rpc",
+	}); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("send RPC while database connection is held: %v", err)
+	}
+	time.Sleep(50 * time.Millisecond)
+
+	pongReceived := make(chan struct{}, 1)
+	conn.SetPongHandler(func(string) error {
+		select {
+		case pongReceived <- struct{}{}:
+		default:
+		}
+		return nil
+	})
+	if err := conn.WriteControl(websocket.PingMessage, []byte("db-blocked-probe"), time.Now().Add(time.Second)); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("send Ping while RPC is blocked: %v", err)
+	}
+	select {
+	case <-pongReceived:
+		// The real server handler read loop processed Ping while its RPC worker
+		// was blocked on the database pool.
+	case <-time.After(2 * time.Second):
+		_ = tx.Rollback()
+		t.Fatal("server did not return Pong while session lookup was blocked")
+	}
+
+	if err := tx.Rollback(); err != nil {
+		t.Fatalf("release held database connection: %v", err)
+	}
+	var result map[string]any
+	if err := conn.ReadJSON(&result); err != nil {
+		t.Fatalf("read RPC response after releasing database: %v", err)
+	}
+	if result["type"] != "request.result" || result["request_id"] != "db-blocked-rpc" || result["ok"] != true {
+		t.Fatalf("unexpected RPC response after database recovery: %#v", result)
 	}
 }
