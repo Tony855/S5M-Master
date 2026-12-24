@@ -170,6 +170,18 @@ func TestAdminSPAAssetsSupportGzipCompression(t *testing.T) {
 	if got := compressedResponse.Header().Get("Content-Encoding"); got != "gzip" {
 		t.Fatalf("Content-Encoding = %q, want gzip", got)
 	}
+	compressedETag := compressedResponse.Header().Get("ETag")
+	if !strings.HasPrefix(compressedETag, "W/") {
+		t.Fatalf("gzip ETag = %q, want weak validator for encoded representation", compressedETag)
+	}
+	conditional := httptest.NewRequest(http.MethodGet, "/app.js", nil)
+	conditional.Header.Set("Accept-Encoding", "gzip")
+	conditional.Header.Set("If-None-Match", compressedETag)
+	conditionalResponse := httptest.NewRecorder()
+	handler.ServeHTTP(conditionalResponse, conditional)
+	if conditionalResponse.Code != http.StatusNotModified {
+		t.Fatalf("gzip conditional request returned %d, want 304", conditionalResponse.Code)
+	}
 	if got := compressedResponse.Header().Get("Content-Length"); got != "" {
 		t.Fatalf("compressed Content-Length = %q, want unset", got)
 	}
