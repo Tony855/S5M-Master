@@ -179,6 +179,8 @@ assert.match(staleTimer[0], /statusChanged = true;[\s\S]*return \{ \.\.\.item, o
   'Agent-list offline transition must be tracked');
 assert.match(staleTimer[0], /if \(changed\) \{[\s\S]*statusChanged = true;[\s\S]*overview\.value = withRemoteNodeCounts/,
   'overview stale-state changes must also invalidate snapshots');
+assert.match(staleTimer[0], /if \(agentEntries\.value\.some\(item => item\.online && !isAgentHeartbeatOnline\(item\.last_seen, now\)\)\) \{[\s\S]*agentEntries\.value = agentEntries\.value\.map/,
+  'the five-second timer must replace the Agent list only when an Agent actually becomes stale');
 assert.match(staleTimer[0], /if \(statusChanged\) agentStatusRevision\+\+/,
   'timeout mutations must invalidate in-flight Agent-list and overview snapshots');
 
