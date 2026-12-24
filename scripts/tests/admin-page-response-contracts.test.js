@@ -87,3 +87,8 @@ assert.match(source, /watch\(isCompactViewport, compact => \{[\s\S]*if \(!compac
   'selected mobile proxy IDs must be restored when the desktop table remounts');
 assert.match(source, /window\.removeEventListener\('resize', updateCompactViewport\)/,
   'viewport listener must be released when the app unmounts');
+
+assert.match(html, /v-else-if="!isCompactViewport" class="remote-mihomo-table-wrap desktop-remote-table"/,
+  'dashboard desktop node table must be mounted only on desktop widths');
+assert.match(html, /v-if="isCompactViewport && overview\.remote_nodes && overview\.remote_nodes\.length" class="remote-node-cards"/,
+  'dashboard mobile node cards must be mounted only on compact widths');
