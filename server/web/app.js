@@ -253,10 +253,20 @@ createApp({
       if (!item) return '未找到已授权的节点实例';
       return (item.online ? '在线' : '离线') + (item.hostname ? ' · ' + item.hostname : '');
     };
-    const getMachineProxyCount = (code) => {
-      const machineCode = String(code || '').trim();
-      return proxies.value.filter(p => (Array.isArray(p.machine_codes) ? p.machine_codes : []).some(code => String(code || '').trim() === machineCode)).length;
+    const buildMachineProxyCounts = (items) => {
+      const counts = Object.create(null);
+      (Array.isArray(items) ? items : []).forEach(proxy => {
+        const codes = new Set((Array.isArray(proxy && proxy.machine_codes) ? proxy.machine_codes : [])
+          .map(code => String(code || '').trim()).filter(Boolean));
+        codes.forEach(code => { counts[code] = (counts[code] || 0) + 1; });
+      });
+      return counts;
     };
+    // Build the reverse binding index once per proxy-list change. Instance cards
+    // call this accessor more than once per row, so scanning every proxy during
+    // each render would otherwise multiply work by instances × proxies.
+    const machineProxyCounts = computed(() => buildMachineProxyCounts(proxies.value));
+    const getMachineProxyCount = (code) => machineProxyCounts.value[String(code || '').trim()] || 0;
     // Do not infer whether a dedicated YAML exists from the proxy count.
     // The node-config GET endpoint may initialize a default YAML on first access.
     const nodeConfigState = () => '可在配置管理中查看/编辑';
@@ -424,13 +434,18 @@ createApp({
       staleStatusTimer = setInterval(() => {
         const now = Math.floor(serverNowSeconds());
         let statusChanged = false;
-        agentEntries.value = agentEntries.value.map(item => {
-          if (item.online && !isAgentHeartbeatOnline(item.last_seen, now)) {
-            statusChanged = true;
-            return { ...item, online: false, mihomoRunning: false, mihomoApiHealthy: false, runtimeMessage: '运行状态已记录，但心跳已超时；当前 Mihomo 状态未知' };
-          }
-          return item;
-        });
+        // Avoid replacing the Agent array on every five-second tick. A new
+        // array invalidates the full instance-list render even when no status
+        // changed, including while the administrator is viewing another page.
+        if (agentEntries.value.some(item => item.online && !isAgentHeartbeatOnline(item.last_seen, now))) {
+          agentEntries.value = agentEntries.value.map(item => {
+            if (item.online && !isAgentHeartbeatOnline(item.last_seen, now)) {
+              return { ...item, online: false, mihomoRunning: false, mihomoApiHealthy: false, runtimeMessage: '运行状态已记录，但心跳已超时；当前 Mihomo 状态未知' };
+            }
+            return item;
+          });
+          statusChanged = true;
+        }
         const current = overview.value || {};
         if (Array.isArray(current.remote_nodes)) {
           let changed = false;
@@ -508,10 +523,13 @@ createApp({
           telemetryLastReceivedAt.clear();
           telemetryLastSeq.clear();
           telemetryLastRenderAt.clear();
-          // Resync the full snapshot after every connect/reconnect; WebSocket events are deltas.
-          loadAgentsData();
-          loadOverview();
-          if (page.value === 'proxies' || page.value === 'instances') loadProxies();
+          // Resync only the data required by the active page. Loading the full
+          // Agent inventory on the dashboard duplicates a large settings/config
+          // read and delays useful first-screen work on every reconnect.
+          if (page.value === 'dashboard') loadOverview();
+          if (page.value === 'proxies') { loadProxies(); loadAgentsData(); }
+          if (page.value === 'instances') { loadAgentsData(); loadProxies(); }
+          if (page.value === 'config') loadAgentsData();
           if (page.value === 'system') loadSystemLogs();
         };
         socket.onmessage = (event) => {
@@ -2141,9 +2159,8 @@ createApp({
 
     onMounted(() => {
       if (token.value) {
-        fetch('/api/v1/auth/me', { headers: authHeaders() }).then(r => { if (r.status === 401) logout(); }).catch(() => {});
-        // The dashboard and Agent snapshots are loaded together after the
-        // authenticated WebSocket is open; avoid requests against a closed socket.
+        // The authenticated ticket request validates the saved session. The
+        // active page snapshot is loaded after the WebSocket opens.
         browserEventsStopped = false;
         connectBrowserEvents();
         startStaleStatusTimer();

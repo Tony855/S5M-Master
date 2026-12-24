@@ -84,6 +84,24 @@ assert.equal(counted.remote_mihomo_healthy, 1);
 assert.doesNotMatch(source, /const getMachineCount =/);
 assert.doesNotMatch(source, /const proxyCountForMachine =/);
 assert.match(source, /getMachineProxyCount/);
+const proxyCountHelper = source.match(/const buildMachineProxyCounts = \(items\) => \{[\s\S]*?\n    \};/);
+assert.ok(proxyCountHelper, 'instance proxy counts must use a shared reverse index');
+vm.runInNewContext(proxyCountHelper[0] + '\nthis.buildMachineProxyCounts = buildMachineProxyCounts;', context);
+const buildProxyCounts = context.buildMachineProxyCounts;
+assert.deepEqual(
+  { ...buildProxyCounts([
+    { machine_codes: ['node-a', 'node-b'] },
+    { machine_codes: ['node-a', 'node-a'] },
+    { machine_codes: [] },
+    { machine_codes: [' node-b '] },
+    {}
+  ]) },
+  { 'node-a': 2, 'node-b': 2 },
+  'proxy counts must be built in one pass and count each proxy once per machine'
+);
+assert.deepEqual({ ...buildProxyCounts(null) }, {}, 'missing proxy lists must produce an empty index');
+assert.match(source, /const machineProxyCounts = computed\(\(\) => buildMachineProxyCounts\(proxies\.value\)\)/,
+  'proxy count index must be recomputed only when the proxy list changes');
 
 
 const timestampHelper = source.match(/const formatAgentTimestamp = \(unixSeconds\) => \{[\s\S]*?\n    \};/);
@@ -157,10 +175,12 @@ assert.match(source, /const online = isAgentHeartbeatOnline\(last, now\)/,
   'initial Agent list status must use the canonical heartbeat freshness rule');
 assert.match(staleTimer[0], /let statusChanged = false;/,
   'stale timer tracks whether it mutates Agent status');
-assert.match(staleTimer[0], /statusChanged = true;[\s\S]*return \{ \.\.\.item, online: false/,
-  'Agent-list offline transition must be tracked');
+assert.match(staleTimer[0], /if \(agentEntries\.value\.some\(item => item\.online && !isAgentHeartbeatOnline\(item\.last_seen, now\)\)\) \{[\s\S]*return \{ \.\.\.item, online: false/,
+  'Agent-list offline transition must be guarded and applied only when a node becomes stale');
 assert.match(staleTimer[0], /if \(changed\) \{[\s\S]*statusChanged = true;[\s\S]*overview\.value = withRemoteNodeCounts/,
   'overview stale-state changes must also invalidate snapshots');
+assert.match(staleTimer[0], /if \(agentEntries\.value\.some\(item => item\.online && !isAgentHeartbeatOnline\(item\.last_seen, now\)\)\) \{[\s\S]*agentEntries\.value = agentEntries\.value\.map/,
+  'the five-second timer must replace the Agent list only when an Agent actually becomes stale');
 assert.match(staleTimer[0], /if \(statusChanged\) agentStatusRevision\+\+/,
   'timeout mutations must invalidate in-flight Agent-list and overview snapshots');
 
@@ -186,10 +206,24 @@ assert.match(revokedBindingBranch[0], /telemetryLastRenderAt\.delete\(revokedCod
   'revoking an Agent binding must clear its render throttle state');
 assert.match(revokedBindingBranch[0], /telemetryLastReceivedAt\.delete\(revokedCode\)/,
   'revoking an Agent binding must clear its server timestamp watermark');
-const socketOpenBranch = source.match(/socket\.onopen = \(\) => \{[\s\S]*?loadAgentsData\(\);/);
+const socketOpenBranch = source.match(/socket\.onopen = \(\) => \{[\s\S]*?\n          \};/);
 assert.ok(socketOpenBranch, 'WebSocket reconnect handler must exist');
 assert.match(socketOpenBranch[0], /telemetryLastReceivedAt\.clear\(\)/,
   'a new WebSocket event-stream epoch must reset per-Agent server timestamp watermarks');
 assert.match(socketOpenBranch[0], /telemetryLastRenderAt\.clear\(\)/,
   'a new WebSocket event-stream epoch must reset local render throttles');
+assert.match(socketOpenBranch[0], /if \(page\.value === 'dashboard'\) loadOverview\(\)/,
+  'dashboard reconnect must load its own overview snapshot');
+assert.doesNotMatch(socketOpenBranch[0], /loadAgentsData\(\);\s*loadOverview\(\);/,
+  'dashboard reconnect must not unconditionally load the full Agent inventory');
+assert.match(socketOpenBranch[0], /if \(page\.value === 'instances'\) \{ loadAgentsData\(\); loadProxies\(\); \}/,
+  'instance reconnect must reload both Agent and proxy data');
+assert.match(socketOpenBranch[0], /if \(page\.value === 'proxies'\) \{ loadProxies\(\); loadAgentsData\(\); \}/,
+  'proxy reconnect must reload both proxy and Agent data');
+assert.match(socketOpenBranch[0], /if \(page\.value === 'config'\) loadAgentsData\(\)/,
+  'configuration reconnect must reload its Agent selector data');
+assert.match(socketOpenBranch[0], /if \(page\.value === 'system'\) loadSystemLogs\(\)/,
+  'system reconnect must reload logs only when that page is active');
+assert.doesNotMatch(source, /fetch\('\/api\/v1\/auth\/me'/,
+  'startup must not duplicate the authenticated WebSocket ticket session check');
 
