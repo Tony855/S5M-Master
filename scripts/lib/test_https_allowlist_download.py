@@ -272,8 +272,13 @@ class DownloadPolicyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "Country.mmdb"
             opener = SequenceOpener()
-            with patch.object(downloader.urllib.request, "build_opener", return_value=opener), \\
-                 patch.object(downloader.random, "uniform", side_effect=lambda low, high: high):
+            with patch.object(downloader.urllib.request, "build_opener", return_value=opener):
+                with patch.object(downloader.random, "uniform", side_effect=lambda low, high: high):
+                    downloader.download(
+                        "https://raw.githubusercontent.com/file", output, digest, self.hosts, 1024,
+                        max_attempts=3, retry_base_seconds=2, retry_max_seconds=3,
+                        sleep=delays.append,
+                    )
                 downloader.download(
                     "https://raw.githubusercontent.com/file", output, digest, self.hosts, 1024,
                     max_attempts=3, retry_base_seconds=2, retry_max_seconds=3,
