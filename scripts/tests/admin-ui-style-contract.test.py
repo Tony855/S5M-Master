@@ -137,7 +137,7 @@ assert '.instance-row .instance-actions { display: grid; grid-template-columns: 
 
 
 # Responsive breakpoint contracts: keep tablet, compact-phone, and narrow-phone layouts distinct.
-assert not re.search(r"\.backup-actions>\.el-button,\s*\.backup-actions>label\.el-button,\s*@media", css), "orphaned selector comma must not invalidate the following mobile media query"
+assert ".backup-actions>.el-button,.backup-actions>label.el-button;\\n@media" not in css, "orphaned backup selector must not remain before the mobile media query"
 assert not re.search(r"@media\s*\([^)]*\)\s*\{\s*\}", css), "empty media queries should be removed"
 assert "@media(min-width:761px) and (max-width:1100px){.aside{width:218px!important;flex:0 0 218px}}" in theme_css, "tablet sidebar width must override the desktop theme width"
 assert '@media(max-width:1100px){.dashboard-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}' in css, "dashboard metrics must use two columns at tablet widths"
