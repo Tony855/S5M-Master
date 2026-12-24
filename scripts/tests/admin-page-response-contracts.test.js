@@ -92,3 +92,10 @@ assert.match(html, /v-else-if="!isCompactViewport" class="remote-mihomo-table-wr
   'dashboard desktop node table must be mounted only on desktop widths');
 assert.match(html, /v-if="isCompactViewport && overview\.remote_nodes && overview\.remote_nodes\.length" class="remote-node-cards"/,
   'dashboard mobile node cards must be mounted only on compact widths');
+
+assert.match(source, /const selectedProxyIdSet = computed\(\(\) => new Set\(selectedProxyIds\.value\.map\(Number\)\)\)/,
+  'proxy selection lookups must use a Set rather than repeated linear includes scans');
+assert.match(source, /filteredProxies\.value\.every\(row => selectedProxyIdSet\.value\.has\(Number\(row\.id\)\)\)/,
+  'select-all state must use constant-time membership checks');
+assert.match(html, /selectedProxyIdSet\.has\(Number\(item\.id\)\)/,
+  'mobile proxy cards must use constant-time selection membership checks');
