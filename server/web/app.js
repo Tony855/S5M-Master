@@ -508,10 +508,13 @@ createApp({
           telemetryLastReceivedAt.clear();
           telemetryLastSeq.clear();
           telemetryLastRenderAt.clear();
-          // Resync the full snapshot after every connect/reconnect; WebSocket events are deltas.
-          loadAgentsData();
-          loadOverview();
-          if (page.value === 'proxies' || page.value === 'instances') loadProxies();
+          // Resync only the data required by the active page. Loading the full
+          // Agent inventory on the dashboard duplicates a large settings/config
+          // read and delays useful first-screen work on every reconnect.
+          if (page.value === 'dashboard') loadOverview();
+          if (page.value === 'proxies') { loadProxies(); loadAgentsData(); }
+          if (page.value === 'instances') { loadAgentsData(); loadProxies(); }
+          if (page.value === 'config') loadAgentsData();
           if (page.value === 'system') loadSystemLogs();
         };
         socket.onmessage = (event) => {
@@ -2141,9 +2144,8 @@ createApp({
 
     onMounted(() => {
       if (token.value) {
-        fetch('/api/v1/auth/me', { headers: authHeaders() }).then(r => { if (r.status === 401) logout(); }).catch(() => {});
-        // The dashboard and Agent snapshots are loaded together after the
-        // authenticated WebSocket is open; avoid requests against a closed socket.
+        // The authenticated ticket request validates the saved session. The
+        // active page snapshot is loaded after the WebSocket opens.
         browserEventsStopped = false;
         connectBrowserEvents();
         startStaleStatusTimer();
