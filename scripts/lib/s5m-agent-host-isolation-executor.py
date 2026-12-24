@@ -21,7 +21,7 @@ SOCKET_PATH = SOCKET_DIR / "control.sock"
 POLICY_PATH = Path("/etc/s5m-agent/host-isolation.json")
 STATE_PATH = Path("/var/lib/s5m-agent-host-isolation/applied-policy.json")
 CONTROLLER = Path("/usr/lib/s5m-agent/linux-docker-host-isolation.py")
-CONTAINER = "s5m-agent"
+CONTAINER_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 MAX_REQUEST = 64 * 1024
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -61,6 +61,8 @@ def _canonical_policy(raw: Any) -> tuple[dict, str]:
                 raise ExecutorError("invalid trusted source CIDR") from exc
             if network.version != version or network.prefixlen == 0:
                 raise ExecutorError("address family mismatch or forbidden default route")
+            if network.version == 6 and network.network_address.ipv4_mapped is not None:
+                raise ExecutorError("IPv4-mapped IPv6 is not supported")
             canonical = str(network)
             if canonical in seen:
                 raise ExecutorError("duplicate trusted source")
@@ -160,9 +162,12 @@ def apply_request(request: Any, runner=subprocess.run, policy_path: Path = POLIC
     if generation == previous_generation and previous_digest and previous_digest != digest:
         raise ExecutorError("same generation cannot carry a different policy digest")
 
+    container = os.environ.get("S5M_AGENT_CONTAINER", "s5m-agent")
+    if not CONTAINER_PATTERN.fullmatch(container):
+        raise ExecutorError("configured Agent container name is invalid")
     _atomic_write(policy_path, policy, require_root=require_root)
     command = [sys.executable, str(controller), "--apply", "--write-evidence",
-               "--policy", str(policy_path), "--container", CONTAINER]
+               "--policy", str(policy_path), "--container", container]
     result = runner(command, text=True, capture_output=True, check=False, timeout=90)
     if result.returncode != 0:
         raise ExecutorError("host controller failed to apply or verify policy")
@@ -201,7 +206,11 @@ def _handle_client(connection: socket.socket, runner=subprocess.run) -> None:
 
 
 def serve(socket_path: Path = SOCKET_PATH) -> int:
-    socket_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    socket_path.parent.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    parent_root = socket_path.parent.parent.lstat()
+    if stat.S_ISLNK(parent_root.st_mode) or not stat.S_ISDIR(parent_root.st_mode) or parent_root.st_uid != 0:
+        raise ExecutorError("runtime directory must be root-owned and non-symlink")
+    socket_path.parent.mkdir(mode=0o700, exist_ok=True)
     parent = socket_path.parent.lstat()
     if stat.S_ISLNK(parent.st_mode) or not stat.S_ISDIR(parent.st_mode) or parent.st_uid != 0:
         raise ExecutorError("socket directory must be root-owned and non-symlink")
