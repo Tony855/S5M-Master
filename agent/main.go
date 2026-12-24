@@ -2512,6 +2512,12 @@ func runAgentRouteRefreshLoop(ctx context.Context, centralURL string, interval t
 	}
 }
 
+// agentConfigResponseIsNonFatal identifies policy states that do not require
+// a configuration Apply and must not tear down the authenticated control socket.
+func agentConfigResponseIsNonFatal(responseType string) bool {
+	return responseType == "config.not_approved"
+}
+
 func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 	base, err := url.Parse(strings.TrimRight(cfg.CentralURL, "/"))
 	if err != nil || base.Host == "" {
@@ -2699,13 +2705,13 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 		if configResponse.Type == "error" {
 			return recordAgentConfigSyncFailure(controllerWebSocketResponseError("配置请求", configResponse.Message))
 		}
-		if configResponse.Type == "config.not_approved" {
+		if agentConfigResponseIsNonFatal(configResponse.Type) {
 			// No approved pending snapshot exists. Keep the current runtime mode
 			// (Bootstrap Direct or the last activated generation) unchanged; an
-			// administrator must explicitly Apply a saved draft.
+			// administrator must explicitly Apply a saved draft. This is a normal
+			// policy state, not a reason to close the authenticated control socket.
 			fmt.Printf("agent: config not approved code=%q: %s\n", configResponse.Code, configResponse.Message)
-			return nil
-		}
+		} else {
 		if err := validateAgentConfigGenerationForLifecycle(configResponse.ConfigGeneration); err != nil {
 			return recordAgentConfigSyncFailure(err)
 		}
@@ -2922,6 +2928,8 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			fmt.Println("WebSocket 下发的 Mihomo 配置已完成健康检查并提交")
 		default:
 			return recordAgentConfigSyncFailure(fmt.Errorf("未知的 WebSocket 配置响应类型: %s", configResponse.Type))
+		}
+
 		}
 
 		// 3. Fetch and acknowledge commands over this same persistent socket.
