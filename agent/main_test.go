@@ -2950,3 +2950,177 @@ func TestAgentConfigNotApprovedKeepsControlSessionNonFatal(t *testing.T) {
 		})
 	}
 }
+
+
+func TestRunAgentWebSocketSessionKeepsSocketAfterConfigNotApproved(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("MIHOMO_HOME", home)
+
+	machineCode, err := getMachineID()
+	if err != nil {
+		t.Fatalf("get machine ID: %v", err)
+	}
+	cfg := Config{
+		Token:       "websocket-session-test-token",
+		MachineCode: machineCode,
+		AgentID:     "123e4567-e89b-42d3-a456-426614174100",
+	}
+	configBytes, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "agent.json"), configBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := initializeAgentRuntimeLifecycleState(); err != nil {
+		t.Fatalf("initialize lifecycle state: %v", err)
+	}
+
+	previousGeneration := agentBindingGeneration.Load()
+	previousConnected := agentConnected.Load()
+	previousFailed := agentConnectionFailed.Load()
+	previousAuthorized := agentAuthorizationConfirmed.Load()
+	const generation = uint64(57401)
+	agentBindingGeneration.Store(generation)
+	agentConnected.Store(false)
+	agentConnectionFailed.Store(false)
+	agentAuthorizationConfirmed.Store(false)
+	t.Cleanup(func() {
+		agentBindingGeneration.Store(previousGeneration)
+		agentConnected.Store(previousConnected)
+		agentConnectionFailed.Store(previousFailed)
+		agentAuthorizationConfirmed.Store(previousAuthorized)
+	})
+
+	var upgrades atomic.Int32
+	var heartbeats atomic.Int32
+	var commandRequests atomic.Int32
+	var revocationPolls atomic.Int32
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/agent/ws" {
+			http.NotFound(w, r)
+			return
+		}
+		upgrades.Add(1)
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			t.Errorf("upgrade websocket: %v", err)
+			return
+		}
+		defer conn.Close()
+
+		if err := conn.WriteJSON(map[string]any{
+			"type": "welcome", "protocol": 1, "heartbeat_interval_sec": 5,
+		}); err != nil {
+			t.Errorf("write welcome: %v", err)
+			return
+		}
+
+		for cycle := 0; cycle < 2; cycle++ {
+			var heartbeat struct {
+				Type string `json:"type"`
+				ID   string `json:"id"`
+			}
+			if err := conn.ReadJSON(&heartbeat); err != nil {
+				t.Errorf("read heartbeat cycle %d: %v", cycle+1, err)
+				return
+			}
+			if heartbeat.Type != "heartbeat" || heartbeat.ID == "" {
+				t.Errorf("unexpected heartbeat: %+v", heartbeat)
+				return
+			}
+			heartbeats.Add(1)
+			if err := conn.WriteJSON(map[string]any{
+				"type": "heartbeat.ack", "id": heartbeat.ID, "ok": true,
+			}); err != nil {
+				t.Errorf("write heartbeat ack: %v", err)
+				return
+			}
+
+			var configRequest struct {
+				Type string `json:"type"`
+				ID   string `json:"id"`
+			}
+			if err := conn.ReadJSON(&configRequest); err != nil {
+				t.Errorf("read config request cycle %d: %v", cycle+1, err)
+				return
+			}
+			if configRequest.Type != "config.request" || configRequest.ID == "" {
+				t.Errorf("unexpected config request: %+v", configRequest)
+				return
+			}
+			if err := conn.WriteJSON(map[string]any{
+				"type": "config.not_approved", "id": configRequest.ID,
+				"code": "apply_required", "message": "No approved policy is available",
+			}); err != nil {
+				t.Errorf("write config.not_approved: %v", err)
+				return
+			}
+
+			var commandRequest struct {
+				Type string `json:"type"`
+				ID   string `json:"id"`
+			}
+			if err := conn.ReadJSON(&commandRequest); err != nil {
+				t.Errorf("read command request cycle %d: %v", cycle+1, err)
+				return
+			}
+			if commandRequest.Type != "command.request" || commandRequest.ID == "" {
+				t.Errorf("unexpected command request: %+v", commandRequest)
+				return
+			}
+			commandRequests.Add(1)
+			if err := conn.WriteJSON(map[string]any{
+				"type": "command.none", "id": commandRequest.ID,
+			}); err != nil {
+				t.Errorf("write command.none: %v", err)
+				return
+			}
+
+			var poll struct {
+				Type            string `json:"type"`
+				ProtocolVersion int    `json:"protocol_version"`
+				ID              string `json:"id"`
+			}
+			if err := conn.ReadJSON(&poll); err != nil {
+				t.Errorf("read revocation poll cycle %d: %v", cycle+1, err)
+				return
+			}
+			if poll.Type != "authorization_revocation.poll" || poll.ProtocolVersion != 2 || poll.ID == "" {
+				t.Errorf("unexpected revocation poll: %+v", poll)
+				return
+			}
+			revocationPolls.Add(1)
+			if err := conn.WriteJSON(map[string]any{
+				"type": "authorization_revocation.none", "protocol_version": 2,
+				"id": poll.ID, "agent_id": cfg.AgentID, "machine_code": machineCode,
+			}); err != nil {
+				t.Errorf("write revocation poll response: %v", err)
+				return
+			}
+		}
+	}))
+	defer server.Close()
+
+	cfg.CentralURL = server.URL
+	sessionErr := runAgentWebSocketSession(cfg, generation)
+	if sessionErr == nil {
+		t.Fatal("session should stop after the test server closes the socket")
+	}
+	if got := upgrades.Load(); got != 1 {
+		t.Fatalf("WebSocket upgrades = %d, want exactly 1 persistent connection", got)
+	}
+	if got := heartbeats.Load(); got != 2 {
+		t.Fatalf("heartbeats = %d, want 2 on the same socket", got)
+	}
+	if got := commandRequests.Load(); got != 2 {
+		t.Fatalf("command requests = %d, want 2 after config.not_approved", got)
+	}
+	if got := revocationPolls.Load(); got != 2 {
+		t.Fatalf("revocation polls = %d, want 2 after config.not_approved", got)
+	}
+	if !agentAuthorizationConfirmed.Load() {
+		t.Fatal("successful heartbeat acknowledgements must preserve authorization confirmation")
+	}
+}
