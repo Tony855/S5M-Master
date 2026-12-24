@@ -72,3 +72,21 @@ func TestAdminSPAFallbackDoesNotRewriteNonDocumentRequests(t *testing.T) {
 		t.Fatalf("HEAD route returned %d, want 200", headResponse.Code)
 	}
 }
+
+func TestRouterAdminSPAFallbackRetainsNoCacheHeader(t *testing.T) {
+	static := fstest.MapFS{
+		"index.html": &fstest.MapFile{Data: []byte("<html>admin-shell</html>")},
+	}
+	handler := (&App{}).Router(static)
+	req := httptest.NewRequest(http.MethodGet, "/agents/node-1", nil)
+	req.Header.Set("Accept", "text/html")
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, req)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "admin-shell") {
+		t.Fatalf("deep admin route returned %d with body %q", response.Code, response.Body.String())
+	}
+	if got := response.Header().Get("Cache-Control"); got != "no-cache" {
+		t.Fatalf("admin route Cache-Control = %q, want no-cache", got)
+	}
+}
