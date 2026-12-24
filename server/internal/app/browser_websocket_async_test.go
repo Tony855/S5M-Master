@@ -175,3 +175,21 @@ func TestBrowserRPCWorkerCancelsActiveAndDropsQueuedWorkOnDisconnect(t *testing.
 		// Queued work was discarded when the connection closed.
 	}
 }
+
+func TestBrowserWebSocketConnectionSlotsAreBounded(t *testing.T) {
+	slots := make(chan struct{}, 2)
+	if !tryAcquireBrowserEventsConnectionSlot(slots) {
+		t.Fatal("first WebSocket connection slot should be available")
+	}
+	if !tryAcquireBrowserEventsConnectionSlot(slots) {
+		t.Fatal("second WebSocket connection slot should be available")
+	}
+	if tryAcquireBrowserEventsConnectionSlot(slots) {
+		t.Fatal("connection slot acquisition should fail at the configured limit")
+	}
+
+	<-slots
+	if !tryAcquireBrowserEventsConnectionSlot(slots) {
+		t.Fatal("released WebSocket connection slot should be reusable")
+	}
+}
