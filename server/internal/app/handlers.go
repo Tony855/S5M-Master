@@ -1468,8 +1468,6 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 	// agent_identities.registered_at 证明，刚分配 Token 的设备只显示为待注册。
 	// 不使用全局 Token 回退，也不展示只有心跳记录的未授权设备。
 	for _, code := range configCodes {
-		token := settings["agent_machine_"+code]
-
 		var lastSeen int64
 		if tsStr := settings["agent_lastseen_"+code]; tsStr != "" {
 			lastSeen, _ = strconv.ParseInt(tsStr, 10, 64)
