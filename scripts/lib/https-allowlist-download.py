@@ -102,7 +102,7 @@ def _open_with_retries(opener, request, timeout: int, max_attempts: int,
 
 def download(url: str, output: Path, digest: str, allowed_hosts: set[str], max_bytes: int,
              accept: str | None = None, max_attempts: int = 4,
-             retry_base_seconds: float = 2.0, retry_max_seconds: float = 30.0):
+             retry_base_seconds: float = 2.0, retry_max_seconds: float = 30.0, sleep=None):
     if not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise DownloadError("expected SHA-256 must be 64 lowercase hexadecimal characters")
     if not allowed_hosts or any(not re.fullmatch(r"[a-z0-9.-]+", host) for host in allowed_hosts):
@@ -117,12 +117,14 @@ def download(url: str, output: Path, digest: str, allowed_hosts: set[str], max_b
     if accept:
         headers["Accept"] = accept
     request = urllib.request.Request(url, headers=headers)
+    if sleep is None:
+        sleep = time.sleep
     fd, temp_name = tempfile.mkstemp(prefix="." + output.name + ".", dir=output.parent)
     hasher = hashlib.sha256()
     total = 0
     try:
         response = _open_with_retries(
-            opener, request, 60, max_attempts, retry_base_seconds, retry_max_seconds
+            opener, request, 60, max_attempts, retry_base_seconds, retry_max_seconds, sleep=sleep
         )
         with os.fdopen(fd, "wb") as target, response:
             _validate_url(response.geturl(), allowed_hosts)
