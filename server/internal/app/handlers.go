@@ -933,6 +933,12 @@ func (a *App) handleAgentRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]string{"message": "注册成功", "token": token})
+	// Token allocation is not registration. Publish only after registered_at has
+	// committed so the controller reloads the authoritative registration state.
+	a.publishBrowserEvent(map[string]any{
+		"type": "agent.binding.updated", "machine_code": in.MachineCode,
+		"authorized": true, "registered": true, "token_configured": true, "at": time.Now().Unix(),
+	})
 }
 
 func (a *App) handleAgentConfig(w http.ResponseWriter, r *http.Request) {

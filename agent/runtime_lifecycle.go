@@ -30,7 +30,7 @@ func resolveAgentConfigResponseRequestID(requestID, responseID, responseType str
 	requestID = strings.TrimSpace(requestID)
 	responseID = strings.TrimSpace(responseID)
 	if responseID == "" {
-		return "", fmt.Errorf("主控端配置响应缺少 request ID")
+		return "", fmt.Errorf("服务器配置响应缺少 request ID")
 	}
 	if responseID == requestID {
 		return requestID, nil
@@ -39,7 +39,7 @@ func resolveAgentConfigResponseRequestID(requestID, responseID, responseType str
 		return "", fmt.Errorf("WebSocket 配置响应 ID 不匹配")
 	}
 	if state.Mode == agentRuntimeManagedPending || strings.TrimSpace(state.PendingRequestID) != "" {
-		return "", fmt.Errorf("主控端 pending Apply request ID 与本地事务不匹配；Agent 必须锁定并拒绝替换")
+		return "", fmt.Errorf("服务器 pending Apply request ID 与本地事务不匹配；Agent 必须锁定并拒绝替换")
 	}
 	return responseID, nil
 }

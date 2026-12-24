@@ -61,22 +61,22 @@ func safeAgentRegistrationFailure(status int, body []byte) string {
 	switch status {
 	case http.StatusForbidden:
 		if strings.Contains(message, "机器码或专属 Token 不匹配") {
-			return "主控端拒绝绑定：该机器码没有匹配的专属注册密钥。请在主控端核对机器码并重新生成/复制该设备的专属密钥；不要使用全局 Token。"
+			return "服务器拒绝绑定：该机器码没有匹配的专属注册密钥。请在服务器核对机器码并重新生成/复制该设备的专属密钥；不要使用全局 Token。"
 		}
-		return "主控端拒绝注册（HTTP 403）：请核对该机器码对应的专属注册密钥及设备授权状态。"
+		return "服务器拒绝注册（HTTP 403）：请核对该机器码对应的专属注册密钥及设备授权状态。"
 	case http.StatusBadRequest:
-		if strings.Contains(message, "机器码格式错误") { return "主控端认为机器码格式无效，请升级 Agent 并核对机器码。" }
-		if strings.Contains(message, "专属 Token 长度无效") { return "主控端认为专属注册密钥长度无效，请重新复制密钥。" }
-		return "主控端拒绝注册请求（HTTP 400）：请检查机器码和注册密钥格式。"
+		if strings.Contains(message, "机器码格式错误") { return "服务器认为机器码格式无效，请升级 Agent 并核对机器码。" }
+		if strings.Contains(message, "专属 Token 长度无效") { return "服务器认为专属注册密钥长度无效，请重新复制密钥。" }
+		return "服务器拒绝注册请求（HTTP 400）：请检查机器码和注册密钥格式。"
 	case http.StatusInternalServerError:
-		if strings.Contains(message, "未初始化全局 Token") { return "主控端尚未初始化 Agent 全局授权配置，请管理员先完成初始化。" }
-		return "主控端注册服务内部错误（HTTP 500），请管理员检查主控端日志。"
+		if strings.Contains(message, "未初始化全局 Token") { return "服务器尚未初始化 Agent 全局授权配置，请管理员先完成初始化。" }
+		return "服务器注册服务内部错误（HTTP 500），请管理员检查服务器日志。"
 	case http.StatusNotFound:
-		return "主控端没有找到 Agent 注册接口（HTTP 404），请检查服务器地址和部署版本。"
+		return "服务器没有找到 Agent 注册接口（HTTP 404），请检查服务器地址和部署版本。"
 	case http.StatusTooManyRequests:
-		return "主控端注册请求过于频繁，请等待 Retry-After 指定时间后重试。"
+		return "服务器注册请求过于频繁，请等待 Retry-After 指定时间后重试。"
 	default:
-		return fmt.Sprintf("主控端注册失败（HTTP %d），请管理员检查主控端日志。", status)
+		return fmt.Sprintf("服务器注册失败（HTTP %d），请管理员检查服务器日志。", status)
 	}
 }
 
@@ -266,24 +266,24 @@ func safeMihomoValidationDiagnostic(output []byte) string {
 // The previous config is kept until Mihomo successfully reloads.
 func validateMihomoConfigYAML(data []byte) (map[string]interface{}, error) {
 	if len(data) == 0 || len(data) > 2*1024*1024 {
-		return nil, fmt.Errorf("主控端配置为空或超过 2 MiB")
+		return nil, fmt.Errorf("服务器配置为空或超过 2 MiB")
 	}
 	var cfg map[string]interface{}
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("主控端 Mihomo YAML 无效: %w", err)
+		return nil, fmt.Errorf("服务器 Mihomo YAML 无效: %w", err)
 	}
 	if len(cfg) == 0 {
-		return nil, fmt.Errorf("主控端 Mihomo 配置为空")
+		return nil, fmt.Errorf("服务器 Mihomo 配置为空")
 	}
 	secret, ok := cfg["secret"].(string)
 	if !ok || strings.TrimSpace(secret) == "" {
-		return nil, fmt.Errorf("主控端配置缺少有效的 Mihomo secret，拒绝覆盖本地配置")
+		return nil, fmt.Errorf("服务器配置缺少有效的 Mihomo secret，拒绝覆盖本地配置")
 	}
 	if _, ok := cfg["tun"].(map[string]interface{}); !ok {
-		return nil, fmt.Errorf("主控端配置缺少有效的 tun 配置块")
+		return nil, fmt.Errorf("服务器配置缺少有效的 tun 配置块")
 	}
 	if _, ok := cfg["dns"].(map[string]interface{}); !ok {
-		return nil, fmt.Errorf("主控端配置缺少有效的 dns 配置块")
+		return nil, fmt.Errorf("服务器配置缺少有效的 dns 配置块")
 	}
 	return cfg, nil
 }
@@ -1423,15 +1423,15 @@ func fetchAgentConfigWebSocket(cfg Config, localHash string) ([]byte, bool, erro
 		return nil, true, nil
 	case "config.sync":
 		if strings.TrimSpace(result.YAML) == "" {
-			return nil, false, fmt.Errorf("主控端返回空配置")
+			return nil, false, fmt.Errorf("服务器返回空配置")
 		}
 		sum := sha256.Sum256([]byte(result.YAML))
 		if result.SHA256 != hex.EncodeToString(sum[:]) {
-			return nil, false, fmt.Errorf("主控端配置 SHA-256 校验失败")
+			return nil, false, fmt.Errorf("服务器配置 SHA-256 校验失败")
 		}
 		return []byte(result.YAML), false, nil
 	case "error":
-		return nil, false, fmt.Errorf("主控端拒绝配置请求：%s", result.Message)
+		return nil, false, fmt.Errorf("服务器拒绝配置请求：%s", result.Message)
 	default:
 		return nil, false, fmt.Errorf("未知的 WebSocket 配置响应类型: %s", result.Type)
 	}
@@ -1498,7 +1498,7 @@ func reportHeartbeatWebSocket(cfg Config, status map[string]any) error {
 		return fmt.Errorf("读取 WebSocket 心跳确认失败：%w", err)
 	}
 	if ack.Type != "heartbeat.ack" || ack.ID != heartbeatID || !ack.OK {
-		return fmt.Errorf("主控端心跳确认无效")
+		return fmt.Errorf("服务器心跳确认无效")
 	}
 	return nil
 }
@@ -1522,7 +1522,7 @@ func reportHeartbeatHTTP(cfg Config, status map[string]any) error {
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return fmt.Errorf("主控端心跳返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		return fmt.Errorf("服务器心跳返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
 	}
 	return nil
 }
@@ -1644,7 +1644,7 @@ func processAgentCommandWebSocket(cfg Config) error {
 		return fmt.Errorf("主控命令查询失败：%s", envelope.Message)
 	}
 	if envelope.Type != "command.deliver" || envelope.Command == nil {
-		return fmt.Errorf("主控端命令响应格式无效")
+		return fmt.Errorf("服务器命令响应格式无效")
 	}
 	cmd := *envelope.Command
 	var runErr error
@@ -1672,7 +1672,7 @@ func processAgentCommandWebSocket(cfg Config) error {
 	ackPayload := map[string]any{"type": "command.ack", "id": cmd.ID, "command_status": status, "message": message}
 	if hostIsolationEvidence != "" { ackPayload["config"] = hostIsolationEvidence }
 	if err := writeAgentWSJSON(conn, ackPayload); err != nil {
-		return fmt.Errorf("命令已执行但 WebSocket ACK 发送失败，主控端可能重新投递: %w", err)
+		return fmt.Errorf("命令已执行但 WebSocket ACK 发送失败，服务器可能重新投递: %w", err)
 	}
 	var ack struct {
 		Type    string `json:"type"`
@@ -1685,7 +1685,7 @@ func processAgentCommandWebSocket(cfg Config) error {
 		return fmt.Errorf("读取命令 ACK 确认失败：%w", err)
 	}
 	if ack.Type != "command.acknowledged" || ack.ID != cmd.ID || !ack.OK {
-		return fmt.Errorf("主控端命令 ACK 确认无效: %s", ack.Message)
+		return fmt.Errorf("服务器命令 ACK 确认无效: %s", ack.Message)
 	}
 	if runErr != nil {
 		return runErr
@@ -2482,9 +2482,9 @@ func recordAgentConfigSyncFailure(err error) error {
 func controllerWebSocketResponseError(operation, message string) error {
 	message = strings.TrimSpace(message)
 	if message == "" {
-		message = "主控端未提供错误详情"
+		message = "服务器未提供错误详情"
 	}
-	return fmt.Errorf("主控端%s失败: %s", operation, message)
+	return fmt.Errorf("服务器%s失败: %s", operation, message)
 }
 
 func runAgentRouteRefreshLoop(ctx context.Context, centralURL string, interval time.Duration) {
@@ -2609,7 +2609,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			return fmt.Errorf("读取状态心跳确认失败：%w", err)
 		}
 		if heartbeatAck.Type != "heartbeat.ack" || heartbeatAck.ID != heartbeatID || !heartbeatAck.OK {
-			return fmt.Errorf("主控端状态心跳确认无效: %s", heartbeatAck.Message)
+			return fmt.Errorf("服务器状态心跳确认无效: %s", heartbeatAck.Message)
 		}
 		// A successful socket upgrade/welcome is not an online confirmation.
 		// Wait until the Master has authenticated, persisted, and acknowledged
@@ -2638,12 +2638,12 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				!ack.OK && ack.Code == "apply_invalidated" {
 				if err := rejectAgentManagedActivationReceipt(state.ActivatedGeneration, state.LastActivatedRequestID,
 					state.PolicySHA256, ack.Message); err != nil {
-					return fmt.Errorf("持久化主控端 Apply 失效终态失败，Agent 保持 Locked: %w", err)
+					return fmt.Errorf("持久化服务器 Apply 失效终态失败，Agent 保持 Locked: %w", err)
 				}
 				return nil
 			}
 			if ack.Type != "config.activated.acknowledged" || ack.ID != state.LastActivatedRequestID || ack.ConfigGeneration != state.ActivatedGeneration || !ack.OK {
-				return fmt.Errorf("主控端 Activated receipt 确认无效: %s",ack.Message)
+				return fmt.Errorf("服务器 Activated receipt 确认无效: %s",ack.Message)
 			}
 			if err := acknowledgeAgentManagedActivationReceipt(state.ActivatedGeneration,state.LastActivatedRequestID,state.PolicySHA256); err != nil {
 				return fmt.Errorf("持久化 Activated receipt 确认失败: %w",err)
@@ -2734,7 +2734,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			}
 			if ack.Type != "config.acknowledged" || ack.ID != configRequestID ||
 				ack.ConfigGeneration != configResponse.ConfigGeneration || !ack.OK {
-				return fmt.Errorf("主控端配置事务 ACK 确认无效: %s", ack.Message)
+				return fmt.Errorf("服务器配置事务 ACK 确认无效: %s", ack.Message)
 			}
 			return nil
 		}
@@ -2750,7 +2750,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				lifecycleState.AppliedSHA256 != configResponse.SHA256 ||
 				configResponse.AppliedSHA256 != configResponse.SHA256 {
 				_ = lockAgentRuntimeLifecycle("Master reports durable ACK but local pending Applied snapshot does not match")
-				return recordAgentConfigSyncFailure(fmt.Errorf("主控端已持久化 ACK，但本地 Pending/Applied 摘要不匹配，Agent 已锁定"))
+				return recordAgentConfigSyncFailure(fmt.Errorf("服务器已持久化 ACK，但本地 Pending/Applied 摘要不匹配，Agent 已锁定"))
 			}
 			currentConfig, readErr := configHashSource()
 			if readErr != nil || controllerConfigHash(currentConfig) != configResponse.SHA256 {
@@ -2776,10 +2776,10 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			if lifecycleState.Mode != agentRuntimeLocked || !lifecycleState.FailedApplyReceiptPending ||
 				!agentManagedPolicyFailureReceiptMatches(lifecycleState, configResponse.ConfigGeneration, configRequestID, configResponse.SHA256) ||
 				!configResponse.OK {
-				return recordAgentConfigSyncFailure(fmt.Errorf("主控端激活中断终态与本地持久化失败收据不一致，Agent 保持 Locked"))
+				return recordAgentConfigSyncFailure(fmt.Errorf("服务器激活中断终态与本地持久化失败收据不一致，Agent 保持 Locked"))
 			}
 			if err := acknowledgeAgentManagedPolicyFailure(configResponse.ConfigGeneration, configRequestID, configResponse.SHA256); err != nil {
-				return recordAgentConfigSyncFailure(fmt.Errorf("确认主控端激活中断终态失败，Agent 保持 Locked: %w", err))
+				return recordAgentConfigSyncFailure(fmt.Errorf("确认服务器激活中断终态失败，Agent 保持 Locked: %w", err))
 			}
 		case "config.failed":
 			lifecycleState, stateErr := readAgentRuntimeLifecycleState()
@@ -2789,13 +2789,13 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			if lifecycleState.Mode == agentRuntimeLocked && lifecycleState.FailedApplyGeneration > 0 {
 				if !agentManagedPolicyFailureReceiptMatches(lifecycleState, configResponse.ConfigGeneration, configRequestID, configResponse.SHA256) ||
 					configResponse.ApplyState != "failed" {
-					return recordAgentConfigSyncFailure(fmt.Errorf("主控端失败终态身份与本地持久化失败收据不一致，Agent 保持 Locked"))
+					return recordAgentConfigSyncFailure(fmt.Errorf("服务器失败终态身份与本地持久化失败收据不一致，Agent 保持 Locked"))
 				}
 				// Policy review or revocation may have terminalized the same
 				// generation first. Consuming its matching identity never unlocks
 				// the runtime; the Agent remains Locked.
 				if err := acknowledgeAgentManagedPolicyFailure(configResponse.ConfigGeneration, configRequestID, configResponse.SHA256); err != nil {
-					return recordAgentConfigSyncFailure(fmt.Errorf("确认主控端失败收据失败，Agent 保持 Locked: %w", err))
+					return recordAgentConfigSyncFailure(fmt.Errorf("确认服务器失败收据失败，Agent 保持 Locked: %w", err))
 				}
 				break
 			}
@@ -2805,7 +2805,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				lifecycleState.PendingPolicySHA256 != configResponse.SHA256 ||
 				configResponse.ApplyState != "failed" {
 				_ = lockAgentRuntimeLifecycle("Master failed receipt does not match local pending transaction")
-				return recordAgentConfigSyncFailure(fmt.Errorf("主控端失败结果与本地 Pending 事务不匹配，Agent 已锁定"))
+				return recordAgentConfigSyncFailure(fmt.Errorf("服务器失败结果与本地 Pending 事务不匹配，Agent 已锁定"))
 			}
 			if err := recordAgentManagedPolicyFailure(
 				configResponse.ConfigGeneration, configRequestID, configResponse.SHA256,
@@ -2827,7 +2827,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			}
 		case "config.sync":
 			if strings.TrimSpace(configResponse.YAML) == "" {
-				return recordAgentConfigSyncFailure(fmt.Errorf("主控端返回空配置"))
+				return recordAgentConfigSyncFailure(fmt.Errorf("服务器返回空配置"))
 			}
 			configHash := controllerConfigHash([]byte(configResponse.YAML))
 			if !strings.EqualFold(configHash, strings.TrimSpace(configResponse.SHA256)) {
@@ -2889,7 +2889,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				}
 				if configResponse.ConfigGeneration > 0 {
 					if err := acknowledgeAgentManagedPolicyFailure(configResponse.ConfigGeneration, configRequestID, configHash); err != nil {
-						return recordAgentConfigSyncFailure(fmt.Errorf("主控端已确认失败 Apply，但本地无法清除收据重试锁存: %w", err))
+						return recordAgentConfigSyncFailure(fmt.Errorf("服务器已确认失败 Apply，但本地无法清除收据重试锁存: %w", err))
 					}
 				}
 				break
@@ -2909,7 +2909,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			if configResponse.ConfigGeneration > 0 {
 				if err := acknowledgeAgentManagedPolicy(configResponse.ConfigGeneration, configRequestID, configHash); err != nil {
 					_ = lockAgentRuntimeLifecycle("Master acknowledged apply but Agent could not persist acknowledgement")
-					return recordAgentConfigSyncFailure(fmt.Errorf("主控端已确认但 Agent 无法持久化 ACK，Agent 已锁定: %w", err))
+					return recordAgentConfigSyncFailure(fmt.Errorf("服务器已确认但 Agent 无法持久化 ACK，Agent 已锁定: %w", err))
 				}
 				if err := activateAgentManagedPolicy(configResponse.ConfigGeneration, configRequestID, configHash); err != nil {
 					_ = lockAgentRuntimeLifecycle("acknowledged policy failed Managed activation gate")
@@ -3005,7 +3005,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				return fmt.Errorf("读取命令 ACK 确认失败：%w", err)
 			}
 			if ack.Type != "command.acknowledged" || ack.ID != cmd.ID || !ack.OK {
-				return fmt.Errorf("主控端命令 ACK 确认无效: %s", ack.Message)
+				return fmt.Errorf("服务器命令 ACK 确认无效: %s", ack.Message)
 			}
 			if commandStatus != "success" {
 				fmt.Printf("Agent 命令 %s 执行失败: %s\n", cmd.ID, message)
@@ -3479,7 +3479,7 @@ func main() {
 			registerReq.Header.Set("Content-Type", "application/json")
 			resp, err := newAgentRegistrationHTTPClient().Do(registerReq)
 			if err != nil {
-				http.Error(w, "连接主控端失败，请检查地址和网络", http.StatusBadGateway)
+				http.Error(w, "连接服务器失败，请检查地址和网络", http.StatusBadGateway)
 				return
 			}
 			defer resp.Body.Close()
@@ -3501,7 +3501,7 @@ func main() {
 				Token string `json:"token"`
 			}
 			if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<10)).Decode(&result); err != nil || strings.TrimSpace(result.Token) == "" {
-				http.Error(w, "主控端返回的注册凭证无效", http.StatusBadGateway)
+				http.Error(w, "服务器返回的注册凭证无效", http.StatusBadGateway)
 				return
 			}
 			if err := os.MkdirAll(mihomoHome(), 0700); err != nil {
@@ -3564,7 +3564,7 @@ func main() {
 				if clearErr := clearRevokedAgentBinding(); clearErr != nil {
 					fmt.Printf("撤销授权后清除本地凭证失败: %s\n", safeMihomoValidationDiagnostic([]byte(clearErr.Error())))
 				} else {
-					fmt.Println("主控端已撤销 Agent 授权，本地绑定凭证已清除")
+					fmt.Println("服务器已撤销 Agent 授权，本地绑定凭证已清除")
 				}
 				backoff = 2 * time.Second
 				continue

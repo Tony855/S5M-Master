@@ -265,9 +265,9 @@ func TestControllerWebSocketResponseErrorPreservesDetails(t *testing.T) {
 		message   string
 		want      string
 	}{
-		{name: "config error", operation: "配置请求", message: "读取节点配置失败", want: "主控端配置请求失败: 读取节点配置失败"},
-		{name: "command error", operation: "命令请求", message: "读取待执行命令失败", want: "主控端命令请求失败: 读取待执行命令失败"},
-		{name: "empty message", operation: "配置请求", message: "  ", want: "主控端配置请求失败: 主控端未提供错误详情"},
+		{name: "config error", operation: "配置请求", message: "读取节点配置失败", want: "服务器配置请求失败: 读取节点配置失败"},
+		{name: "command error", operation: "命令请求", message: "读取待执行命令失败", want: "服务器命令请求失败: 读取待执行命令失败"},
+		{name: "empty message", operation: "配置请求", message: "  ", want: "服务器配置请求失败: 服务器未提供错误详情"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2183,7 +2183,7 @@ func TestRegistrationPageAllowsAllSafeControllerDiagnostics(t *testing.T) {
 	// Keep all controller-originated diagnostics visible instead of rewriting
 	// machine-code, initialization, or missing-endpoint errors as network timeouts.
 	for _, want := range []string{
-		"专属注册密钥|机器码格式|主控端|HTTP [1-5][0-9]{2}|HTTPS|TLS|连接主控端",
+		"专属注册密钥|机器码格式|服务器|HTTP [1-5][0-9]{2}|HTTPS|TLS|连接服务器",
 	} {
 		if !strings.Contains(string(page), want) {
 			t.Fatalf("registration page diagnostic allowlist is missing %q", want)
@@ -2205,7 +2205,7 @@ func TestRegistrationPageShowsConnectingImmediatelyAfterBind(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read registration page: %v", err)
 	}
-	if !strings.Contains(string(page), "setStatus('', '绑定成功，正在连接主控端…')") {
+	if !strings.Contains(string(page), "setStatus('', '绑定成功，正在连接服务器…')") {
 		t.Fatal("successful registration must immediately show connecting instead of retaining a stale offline state")
 	}
 }

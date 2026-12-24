@@ -50,8 +50,8 @@
     <button class="btn-copy" onclick="copyMachineId()">复制</button>
   </div>
   <label>注册密钥</label>
-  <input type="password" id="secret" placeholder="请输入<密钥>绑定主控" autocomplete="off" required oninput="updateBindButton()">
-  <button id="btn" onclick="save()" disabled>绑定主控</button>
+  <input type="password" id="secret" placeholder="请输入<密钥>绑定服务器" autocomplete="off" required oninput="updateBindButton()">
+  <button id="btn" onclick="save()" disabled>绑定服务器</button>
   <div id="msg"></div>
   <div class="status">
     <div class="dot" id="statusDot"></div>
@@ -60,7 +60,7 @@
   <section id="supportSection" class="support-section" hidden><div class="support-title">需要帮助？联系技术支持</div><div id="supportLinks" class="support-links"></div></section>
 </div>
 <script>
-  // 修改此变量即可更换 Agent 默认连接的主控服务器地址。
+  // 修改此变量即可更换 Agent 默认连接的服务器地址。
   const DEFAULT_SERVER_URL = 'https://bind.v2net.cc';
 
   let currentMachineID = '';
@@ -162,25 +162,25 @@
       if (requestRevision !== bindingStatusRevision) return;
       const btn = document.getElementById('btn');
       if (data.config_readable === false) {
-        btn.innerText = data.has_token ? '重新绑定主控' : '绑定主控';
+        btn.innerText = data.has_token ? '重新绑定服务器' : '绑定服务器';
         setStatus('error', '设备绑定状态暂不可用，请稍后重试或联系管理员');
       } else if (data.config_valid === false) {
         btn.innerText = '重试绑定';
         setStatus('error', '绑定信息异常，请联系管理员处理');
       } else if (!data.has_token) {
-        btn.innerText = '绑定主控';
-        setStatus('', data.config_exists ? '未检测到有效绑定<密钥>，请重新绑定主控' : '等待绑定主控');
+        btn.innerText = '绑定服务器';
+        setStatus('', data.config_exists ? '未检测到有效绑定<密钥>，请重新绑定服务器' : '等待绑定服务器');
       } else if (data.connection_state === 'online' || data.connected === true) {
-        btn.innerText = '重新绑定主控';
-        setStatus('active', '✅主控端已确认认证心跳，连接正常');
+        btn.innerText = '重新绑定服务器';
+        setStatus('active', '✅服务器已确认认证心跳，连接正常');
         const msg = document.getElementById('msg');
         if (msg) msg.style.display = 'none';
       } else if (data.connection_state === 'reconnecting' || data.connection_error === true) {
-        btn.innerText = '重新绑定主控';
-        setStatus('error', '主控连接暂未建立，Agent 正在自动重试；请检查网络和主控服务');
+        btn.innerText = '重新绑定服务器';
+        setStatus('error', '服务器连接暂未建立，Agent 正在自动重试；请检查网络和服务器服务');
       } else {
-        btn.innerText = '重新绑定主控';
-        setStatus('', '绑定信息已保存，等待主控端确认认证心跳…');
+        btn.innerText = '重新绑定服务器';
+        setStatus('', '绑定信息已保存，等待服务器确认认证心跳…');
       }
       updateBindButton();
     } catch (_) {
@@ -208,10 +208,10 @@
     let url = String(DEFAULT_SERVER_URL || '').trim().replace(/\/$/, '');
     const secret = document.getElementById('secret').value.trim();
     if (!secret) { updateBindButton(); return; }
-    if (!url) return showMsg('主控服务器地址未配置，请联系管理员。', false);
+    if (!url) return showMsg('服务器地址未配置，请联系管理员。', false);
     if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
-    if (/^https?:\/\/$/i.test(url)) return showMsg('主控服务器地址配置无效，请联系管理员。', false);
-    const btn = document.getElementById('btn'); bindingStatusRevision++; bindingInProgress = true; btn.innerText = '正在绑定...'; updateBindButton(); setStatus('', '正在绑定主控…');
+    if (/^https?:\/\/$/i.test(url)) return showMsg('服务器地址配置无效，请联系管理员。', false);
+    const btn = document.getElementById('btn'); bindingStatusRevision++; bindingInProgress = true; btn.innerText = '正在绑定...'; updateBindButton(); setStatus('', '正在绑定服务器…');
     try {
       const res = await fetchWithTimeout('/api/bind', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({central_url: url, secret: secret}) }, 20000);
       const text = await res.text(); let data = {};
@@ -222,15 +222,15 @@
       document.getElementById('secret').value = '';
       // Registration only persists credentials; the WebSocket connects asynchronously.
       // Re-enable the button so a failed/expired connection can be retried without reload.
-      btn.innerText = '重新绑定主控';
+      btn.innerText = '重新绑定服务器';
       bindingStatusRevision++;
-      setStatus('', '绑定成功，正在连接主控端…');
+      setStatus('', '绑定成功，正在连接服务器…');
       await refreshBindingStatus();
     } catch (e) {
       // The local Agent returns an allowlisted, non-secret diagnostic from the controller.
       const reason = e && e.message ? e.message : '';
-      const safeReason = /专属注册密钥|机器码格式|主控端|HTTP [1-5][0-9]{2}|HTTPS|TLS|连接主控端/.test(reason)
-        ? reason : '绑定请求超时或网络中断，请检查节点到主控端的 DNS、HTTPS/TLS 和网络连通性。';
+      const safeReason = /专属注册密钥|机器码格式|服务器|HTTP [1-5][0-9]{2}|HTTPS|TLS|连接服务器/.test(reason)
+        ? reason : '绑定请求超时或网络中断，请检查节点到服务器的 DNS、HTTPS/TLS 和网络连通性。';
       showMsg('绑定失败：' + safeReason, false);
       btn.innerText = '重试绑定';
       setStatus('error', safeReason);

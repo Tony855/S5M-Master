@@ -123,6 +123,17 @@ assert.match(heartbeatBranch[0], /if \(receivedAt < latestKnownHeartbeat\) retur
   'older heartbeat events must not overwrite newer per-Agent state');
 assert.match(heartbeatBranch[0], /Math\.max\([\s\S]*currentEntry[\s\S]*currentOverviewNode/,
   'heartbeat ordering compares both the Agent list and dashboard overview timestamps');
+assert.match(heartbeatBranch[0], /authorized: true,[\s\S]*registered: true,[\s\S]*tokenConfigured: true/,
+  'an authenticated live heartbeat must promote the in-memory registration state');
+const heartbeatAckAt = websocketSource.indexOf('"type": "heartbeat.ack"');
+const browserStatusEventAt = websocketSource.indexOf('"type": "agent.status.updated"');
+assert.ok(heartbeatAckAt >= 0 && browserStatusEventAt > heartbeatAckAt,
+  'Agent heartbeat ACK must be written before browser event fan-out');
+const handlersSource = fs.readFileSync('server/internal/app/handlers.go', 'utf8');
+const registerHandler = handlersSource.match(/func \(a \*App\) handleAgentRegister[\s\S]*?\n}\n/);
+assert.ok(registerHandler, 'Agent registration handler must exist');
+assert.match(registerHandler[0], /CompleteAgentRegistration[\s\S]*writeJSON\(w, 200[\s\S]*agent\.binding\.updated/,
+  'successful registration must notify the controller only after durable registration');
 
 const telemetryBranch = source.match(/else if \(message\.type === 'agent\.telemetry\.updated'[\s\S]*?(?=else if \(\(message\.type === 'agent\.command\.updated')/);
 assert.ok(telemetryBranch, 'live telemetry event handler must exist');

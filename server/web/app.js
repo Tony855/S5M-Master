@@ -603,6 +603,11 @@ createApp({
               const previous = agentEntries.value[index];
               const updated = {
                 ...previous,
+                // An authenticated, persisted Agent heartbeat can only arrive
+                // after successful dedicated-token registration.
+                authorized: true,
+                registered: true,
+                tokenConfigured: true,
                 online: true,
                 last_seen: receivedAt,
                 hostname: String(status.hostname || previous.hostname || ''),
