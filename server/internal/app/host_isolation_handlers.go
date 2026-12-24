@@ -128,7 +128,7 @@ func (a *App) handleSaveAgentHostIsolation(w http.ResponseWriter, r *http.Reques
 	}
 	var runtimeStatus map[string]any
 	if err := json.Unmarshal([]byte(settings["agent_status_"+code]), &runtimeStatus); err != nil ||
-		runtimeStatus["runtime_platform"] != "linux_container" || runtimeStatus["tun_supported"] != true {
+		runtimeStatus["runtime_platform"] != "linux_container" {
 		writeErr(w, http.StatusConflict, "该 Agent 尚未报告受支持的 Linux Docker 运行环境；RouterOS 和未知平台不支持主机隔离")
 		return
 	}
