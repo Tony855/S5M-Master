@@ -2,7 +2,7 @@ CREATE TABLE IF NOT EXISTS agent_host_isolation_audit (
     id BIGSERIAL PRIMARY KEY,
     machine_code TEXT NOT NULL,
     actor_username TEXT NOT NULL,
-    action TEXT NOT NULL CHECK (action IN ('policy_updated')),
+    action TEXT NOT NULL CHECK (action IN ('policy_updated','policy_retry')),
     generation BIGINT NOT NULL CHECK (generation > 0),
     policy_sha256 CHAR(64) NOT NULL,
     before_state JSONB,
