@@ -73,12 +73,12 @@ def _canonical_policy(raw: Any) -> tuple[dict, str]:
     return policy, hashlib.sha256(canonical_bytes).hexdigest()
 
 
-def _read_json(path: Path) -> dict | None:
+def _read_json(path: Path, require_root: bool = True) -> dict | None:
     try:
         info = path.lstat()
     except FileNotFoundError:
         return None
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_uid != 0:
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or (require_root and info.st_uid != 0):
         raise ExecutorError("state or policy path is not a root-owned regular file")
     if stat.S_IMODE(info.st_mode) & 0o022:
         raise ExecutorError("state or policy file is group/world writable")
@@ -91,10 +91,10 @@ def _read_json(path: Path) -> dict | None:
     return value
 
 
-def _atomic_write(path: Path, value: dict) -> None:
+def _atomic_write(path: Path, value: dict, require_root: bool = True) -> None:
     parent = path.parent
     info = parent.lstat()
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode) or info.st_uid != 0:
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode) or (require_root and info.st_uid != 0):
         raise ExecutorError("destination directory must be a root-owned real directory")
     if stat.S_IMODE(info.st_mode) & 0o022:
         raise ExecutorError("destination directory must not be group/world writable")
@@ -107,8 +107,9 @@ def _atomic_write(path: Path, value: dict) -> None:
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
-        os.fchmod(os.open(temporary, os.O_RDONLY), 0o600)
-        os.chown(temporary, 0, 0)
+        os.chmod(temporary, 0o600)
+        if require_root:
+            os.chown(temporary, 0, 0)
         os.replace(temporary, path)
         directory_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
         try:
@@ -124,7 +125,8 @@ def _atomic_write(path: Path, value: dict) -> None:
 
 
 def apply_request(request: Any, runner=subprocess.run, policy_path: Path = POLICY_PATH,
-                  state_path: Path = STATE_PATH, controller: Path = CONTROLLER) -> dict:
+                  state_path: Path = STATE_PATH, controller: Path = CONTROLLER,
+                  require_root: bool = True) -> dict:
     if not isinstance(request, dict) or set(request) != {
         "version", "operation", "generation", "sha256", "enabled", "policy"
     }:
@@ -141,7 +143,7 @@ def apply_request(request: Any, runner=subprocess.run, policy_path: Path = POLIC
     if not isinstance(supplied, str) or not SHA256_RE.fullmatch(supplied) or supplied != digest:
         raise ExecutorError("policy SHA-256 mismatch")
 
-    previous = _read_json(state_path)
+    previous = _read_json(state_path, require_root=require_root)
     previous_generation = 0
     previous_digest = ""
     if previous is not None:
@@ -158,7 +160,7 @@ def apply_request(request: Any, runner=subprocess.run, policy_path: Path = POLIC
     if generation == previous_generation and previous_digest and previous_digest != digest:
         raise ExecutorError("same generation cannot carry a different policy digest")
 
-    _atomic_write(policy_path, policy)
+    _atomic_write(policy_path, policy, require_root=require_root)
     command = [sys.executable, str(controller), "--apply", "--write-evidence",
                "--policy", str(policy_path), "--container", CONTAINER]
     result = runner(command, text=True, capture_output=True, check=False, timeout=90)
@@ -170,7 +172,7 @@ def apply_request(request: Any, runner=subprocess.run, policy_path: Path = POLIC
         raise ExecutorError("host controller returned invalid verification evidence") from exc
     if not isinstance(evidence, dict) or evidence.get("verified") is not True or evidence.get("host_evidence_verified") is not True:
         raise ExecutorError("host firewall state or independent evidence is not verified")
-    _atomic_write(state_path, {"version": 1, "generation": generation, "sha256": digest})
+    _atomic_write(state_path, {"version": 1, "generation": generation, "sha256": digest}, require_root=require_root)
     return {"status": "success", "generation": generation, "sha256": digest,
             "verified": True, "scope": "linux-docker-host"}
 
