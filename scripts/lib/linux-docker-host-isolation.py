@@ -164,6 +164,7 @@ def render_nftables(policy: dict[str, Any], mappings: list[dict[str, Any]]) -> t
         if values:
             lines.append(f"add element inet {TABLE_NAME} {family} {{ " + ", ".join(values) + " }")
 
+    isolation_enabled = bool(sources["ipv4"] or sources["ipv6"])
     for item in mappings:
         protocol = item["protocol"]
         host_port = item["host_port"]
@@ -178,6 +179,11 @@ def render_nftables(policy: dict[str, Any], mappings: list[dict[str, Any]]) -> t
         else:
             families = [ipaddress.ip_address(host_ip).version]
         loopback_binding = host_ip in ("127.0.0.1", "::1")
+        # An empty dual-stack allowlist is the default-off state. Keep the
+        # loopback-only protections, but do not install remote INPUT/FORWARD
+        # allow/deny rules that would otherwise lock out every source.
+        if not isolation_enabled and not loopback_binding:
+            continue
         for family in families:
             addr_match = ""
             if host_ip and host_ip not in ("0.0.0.0", "::"):
@@ -295,8 +301,12 @@ def render_prestart_nftables(policy: dict[str, Any],
         if values:
             lines.append(f"add element inet {TABLE_NAME} {family} {{ " + ", ".join(values) + " }")
 
+    sources = policy["trusted_sources"]
+    isolation_enabled = bool(sources["ipv4"] or sources["ipv6"])
     for item in bindings:
         host_ip, host_port, protocol = item["host_ip"], item["host_port"], item["protocol"]
+        if host_ip not in ("127.0.0.1", "::1") and not isolation_enabled:
+            continue
         if host_ip in ("127.0.0.1", "::1"):
             family = 4 if ":" not in host_ip else 6
             addr_match = ("ip daddr " if family == 4 else "ip6 daddr ") + host_ip + " "
@@ -689,9 +699,17 @@ def _marker_lines(output: str, marker: str) -> list[str]:
     return [line for line in output.splitlines() if needle in line]
 
 
-def binding_rule_coverage(mapping: dict[str, Any], output: str) -> dict[str, Any]:
+def binding_rule_coverage(mapping: dict[str, Any], output: str,
+                         policy: dict[str, Any] | None = None) -> dict[str, Any]:
     protocol, port = mapping["protocol"], mapping["host_port"]
     loopback = mapping["host_ip"] in ("127.0.0.1", "::1")
+    if (not loopback and policy is not None and
+            not (policy["trusted_sources"]["ipv4"] or policy["trusted_sources"]["ipv6"])):
+        # Default-off means no remote INPUT/FORWARD rules are expected. This is
+        # verified as an intentional policy state, not as missing rule coverage.
+        return {"input_allow": True, "input_deny": True,
+                "forward_allow": True, "forward_deny": True,
+                "isolation_enabled": False, "verified": True}
     allow_marker = "s5m-host-loopback-allow" if loopback else "s5m-host-input-allow"
     deny_marker = "s5m-host-loopback-deny" if loopback else "s5m-host-input-deny"
     allow_lines, deny_lines = _marker_lines(output, allow_marker), _marker_lines(output, deny_marker)
@@ -738,6 +756,7 @@ def binding_rule_coverage(mapping: dict[str, Any], output: str) -> dict[str, Any
             for address in addresses)
     return {"input_allow": input_allow_ok, "input_deny": input_deny_ok,
             "forward_allow": forward_allow_ok, "forward_deny": forward_deny_ok,
+            "isolation_enabled": True,
             "verified": all((input_allow_ok, input_deny_ok, forward_allow_ok, forward_deny_ok))}
 
 
@@ -769,7 +788,7 @@ def build_host_evidence(container: str, policy: dict[str, Any], runner=subproces
     nft = runner(["nft", "-a", "list", "table", "inet", TABLE_NAME],
                  text=True, capture_output=True, check=False)
     nft_verified = nft.returncode == 0 and _rules_are_verified(script, nft.stdout)
-    coverage = [binding_rule_coverage(item, nft.stdout if nft.returncode == 0 else "") for item in mappings]
+    coverage = [binding_rule_coverage(item, nft.stdout if nft.returncode == 0 else "", policy) for item in mappings]
     bindings_verified = all(item["verified"] for item in coverage)
     docker = runner(["docker", "info"], text=True, capture_output=True, check=False)
     docker_connected = docker.returncode == 0
@@ -810,7 +829,9 @@ def build_host_evidence(container: str, policy: dict[str, Any], runner=subproces
     return {
         "version": 1, "scope": HOST_EVIDENCE_SCOPE, "generated_at": timestamp,
         "container": observed, "published_bindings": bindings,
-        "trusted_sources": policy["trusted_sources"], "policy_sha256": policy_sha256,
+        "trusted_sources": policy["trusted_sources"],
+        "isolation_enabled": bool(policy["trusted_sources"]["ipv4"] or policy["trusted_sources"]["ipv6"]),
+        "policy_sha256": policy_sha256,
         "docker_daemon": {"connected": docker_connected},
         "last_reconcile": {
             "container": reconcile_state.get("container") if reconcile_state else None,
