@@ -66,8 +66,15 @@ func TestBrowserRPCDispatchKeepsWebSocketReadLoopResponsive(t *testing.T) {
 	release := make(chan struct{})
 	slots := make(chan struct{}, 1)
 	dispatchStarted := time.Now()
-	serverClient := &browserEventClient{conn: serverConn, username: "test-admin"}
-	(&App{}).runBrowserRPCAsync(serverClient, "slow-rpc", slots, func(ctx context.Context) {
+	rpcCtx, cancelRPC := context.WithCancel(context.Background())
+	defer cancelRPC()
+	serverClient := &browserEventClient{
+		conn: serverConn, username: "test-admin", ctx: rpcCtx,
+		rpcQueue: make(chan browserRPCJob, 8),
+	}
+	app := &App{}
+	go app.runBrowserRPCWorker(serverClient, slots)
+	app.enqueueBrowserRPC(serverClient, "slow-rpc", func(ctx context.Context) {
 		close(started)
 		<-release
 		_ = serverClient.writeJSON(map[string]any{
