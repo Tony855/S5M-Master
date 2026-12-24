@@ -20,7 +20,7 @@ func hostIsolationRequest(method, code, body string) *http.Request {
 func TestAgentHostIsolationDesiredPolicyIsPerNodeAndGenerationFenced(t *testing.T) {
 	app, code, _ := websocketTestApp(t)
 	if err := app.store.UpdateSettings(map[string]string{
-		"agent_status_"+code: `{"runtime_platform":"linux_container","tun_supported":true}`,
+		"agent_status_"+code: `{"runtime_platform":"linux_container","tun_supported":false}`,
 		"agent_lastseen_"+code: fmt.Sprint(time.Now().Unix()),
 	}); err != nil { t.Fatal(err) }
 
