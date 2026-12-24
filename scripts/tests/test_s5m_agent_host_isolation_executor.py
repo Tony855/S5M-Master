@@ -117,6 +117,8 @@ class HostIsolationExecutorTests(unittest.TestCase):
         self.assertEqual(json.loads(self.state_path.read_text()), {
             "version": 1, "generation": 2, "sha256": self.digest,
         })
+        with self.assertRaisesRegex(executor.ExecutorError, "stale"):
+            self.apply(self.request(generation=1))
 
     def test_disable_failure_keeps_policy_and_applied_state(self):
         self.apply(self.request(generation=1))
