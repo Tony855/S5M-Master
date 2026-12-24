@@ -42,6 +42,21 @@ s5m_host_isolation_bootstrap_assets() {
   done
   S5M_HOST_ISOLATION_ROOT="$root"
 }
+s5m_host_isolation_wait_for_executor_socket() {
+  local socket="/run/s5m-agent-host-isolation/control/control.sock" attempt
+  # Type=simple becomes active before Python necessarily finishes binding.
+  # Wait briefly for the socket instead of treating process activation as readiness.
+  for ((attempt=0; attempt<50; attempt++)); do
+    if [[ -L "$socket" ]]; then
+      echo "[S5M-Agent][ERROR] Host executor socket 路径变成符号链接，拒绝使用" >&2
+      return 1
+    fi
+    [[ -S "$socket" ]] && return 0
+    sleep 0.1
+  done
+  echo "[S5M-Agent][ERROR] Host executor 未能在 5 秒内创建 Unix socket" >&2
+  return 1
+}
 s5m_host_isolation_prepare() {
   local image="$1" container="$2" bindings_file="$3"; shift 3
   local root="${S5M_HOST_ISOLATION_ROOT:-}"
@@ -58,11 +73,14 @@ s5m_host_isolation_prepare() {
     publish_args+=(--publish "$2"); shift 2
   done
   python3 "$root/lib/install-s5m-agent-host-isolation.py" --image "$image" --source-dir "$root" --no-systemd || return 1
+  # systemd applies ReadWritePaths before ExecStart; create its allowed runtime
+  # root first, otherwise the executor cannot start and therefore cannot bind
+  # the control socket that the pre-start guard verifies below.
+  install -d -m 0700 /run/s5m-agent-host-isolation || return 1
   systemctl daemon-reload || { echo "[S5M-Agent][ERROR] Host executor systemd daemon-reload 失败" >&2; return 1; }
   systemctl enable --now s5m-agent-host-isolation-executor.service || { echo "[S5M-Agent][ERROR] Host policy executor 启动失败；拒绝启动 Agent 容器" >&2; return 1; }
   systemctl is-active --quiet s5m-agent-host-isolation-executor.service || { echo "[S5M-Agent][ERROR] Host policy executor 未处于 active 状态" >&2; return 1; }
-  [[ -S /run/s5m-agent-host-isolation/control/control.sock && ! -L /run/s5m-agent-host-isolation/control/control.sock ]] || { echo "[S5M-Agent][ERROR] Host policy executor Unix socket 不存在或不安全" >&2; return 1; }
-  install -d -m 0700 /run/s5m-agent-host-isolation || return 1
+  s5m_host_isolation_wait_for_executor_socket || return 1
   command -v systemctl >/dev/null 2>&1 || { echo "[S5M-Agent][ERROR] 缺少 systemctl，无法安全暂停 Host reconcile" >&2; return 1; }
   local unit
   for unit in s5m-agent-host-isolation-reconcile.timer s5m-agent-host-isolation-events.service s5m-agent-host-isolation-reconcile.service; do
@@ -92,7 +110,7 @@ s5m_host_isolation_prepare() {
   fi
   systemctl restart s5m-agent-host-isolation-executor.service || { echo "[S5M-Agent][ERROR] 无法将 Host executor 切换到当前 Agent 容器身份" >&2; return 1; }
   systemctl is-active --quiet s5m-agent-host-isolation-executor.service || { echo "[S5M-Agent][ERROR] Host executor 重启后未处于 active 状态" >&2; return 1; }
-  [[ -S /run/s5m-agent-host-isolation/control/control.sock && ! -L /run/s5m-agent-host-isolation/control/control.sock ]] || { echo "[S5M-Agent][ERROR] Host executor socket 重建验证失败" >&2; return 1; }
+  s5m_host_isolation_wait_for_executor_socket || { echo "[S5M-Agent][ERROR] Host executor socket 重建验证失败" >&2; return 1; }
   if python3 - "$bindings_file" <<'PY'
 import json,sys
 with open(sys.argv[1],encoding="utf-8") as stream: value=json.load(stream)
