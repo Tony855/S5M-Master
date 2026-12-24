@@ -315,3 +315,4 @@ html,body{background:var(--bg);color:var(--text)}.layout{background:var(--bg)}
   [data-s5m-theme] .proxy-mobile-card {background:var(--theme-surface);border-color:var(--theme-border)}
   [data-s5m-theme] .proxy-mobile-row {border-color:var(--theme-border)}
 }
+@media(min-width:761px) and (max-width:1100px){.aside{width:218px!important;flex:0 0 218px}}
