@@ -167,6 +167,30 @@ createApp({
     });
     let nodeConfigLoadGeneration = 0;
     const publishing = ref(false);
+    const hostIsolationDialog = ref(false);
+    const hostIsolationMachineCode = ref('');
+    const hostIsolationLoading = ref(false);
+    const hostIsolationSaving = ref(false);
+    const hostIsolationRetrying = ref(false);
+    const hostIsolationError = ref('');
+    const hostIsolationState = ref(null);
+    const hostIsolationInput = ref('');
+    const hostIsolationAudit = ref([]);
+    const hostIsolationParsed = computed(() => {
+      const ipv4 = [], ipv6 = [], invalid = [], duplicates = [];
+      const seen = new Set();
+      String(hostIsolationInput.value || '').split(/\r?\n/).forEach((raw, index) => {
+        const value = raw.trim();
+        if (!value || value.startsWith('#') || value.startsWith(';')) return;
+        const key = value.toLowerCase();
+        if (seen.has(key)) { duplicates.push(value); return; }
+        seen.add(key);
+        if (/^[0-9.]+(?:\/[0-9]+)?$/.test(value)) ipv4.push(value);
+        else if (/^[0-9a-f:.]+(?:\/[0-9]+)?$/i.test(value) && value.includes(':')) ipv6.push(value);
+        else invalid.push({ line: index + 1, value });
+      });
+      return { ipv4, ipv6, invalid, duplicates };
+    });
     const kernelUpdateDialog = ref(false);
     const kernelUpdateMachineCode = ref('');
     const kernelUpdateVersion = ref('');
@@ -1091,7 +1115,7 @@ createApp({
         const port = Number(endpoint.port || 0);
         if (!server || !Number.isInteger(port) || port < 1 || port > 65535) continue;
         const host = server.includes(':') && !server.startsWith('[') ? '[' + server + ']' : server;
-        const name = String(outbound.tag || outbound.name || `节点-${index + 1}`).replace(/[\\r\\n#]/g, ' ');
+        const name = String(outbound.tag || outbound.name || `节点-${index + 1}`).replace(/[\r\n#]/g, ' ');
         const stream = outbound.streamSettings || {};
         const network = String(stream.network || 'tcp').toLowerCase();
         const security = String(stream.security || '').toLowerCase();
@@ -1481,6 +1505,91 @@ createApp({
     };
 
 
+    const openAgentHostIsolation = async (code) => {
+      const machineCode = String(code || '').trim();
+      if (!machineCode) return;
+      hostIsolationMachineCode.value = machineCode;
+      hostIsolationDialog.value = true;
+      hostIsolationLoading.value = true;
+      hostIsolationError.value = '';
+      hostIsolationState.value = null;
+      hostIsolationAudit.value = [];
+      hostIsolationInput.value = '';
+      try {
+        const [stateResponse, auditResponse] = await Promise.all([
+          api('/api/v1/agents/' + encodeURIComponent(machineCode) + '/host-isolation'),
+          api('/api/v1/agents/' + encodeURIComponent(machineCode) + '/host-isolation/audit?limit=30')
+        ]);
+        const stateData = await stateResponse.json().catch(() => ({}));
+        if (!stateResponse.ok) throw new Error(stateData.error || stateData.message || '读取主机白名单失败');
+        hostIsolationState.value = stateData;
+        hostIsolationInput.value = [
+          ...(stateData.policy?.trusted_sources?.ipv4 || []),
+          ...(stateData.policy?.trusted_sources?.ipv6 || [])
+        ].join('\n');
+        const auditData = await auditResponse.json().catch(() => ({}));
+        if (auditResponse.ok) hostIsolationAudit.value = Array.isArray(auditData.items) ? auditData.items : [];
+      } catch (e) {
+        hostIsolationError.value = e.message || '读取主机白名单失败';
+      } finally {
+        hostIsolationLoading.value = false;
+      }
+    };
+
+    const saveAgentHostIsolation = async (enabled = true) => {
+      const state = hostIsolationState.value;
+      if (!state || hostIsolationSaving.value) return;
+      if (!enabled && (!state.enabled || !window.confirm('关闭后将删除该 Agent 主机上的 S5M 专属防护规则，Docker 已发布端口将不再受此白名单保护。确定关闭吗？'))) return;
+      const parsed = hostIsolationParsed.value;
+      if (enabled && parsed.invalid.length) {
+        hostIsolationError.value = '第 ' + parsed.invalid.map(item => item.line).join('、') + ' 行格式无法识别，请检查后再保存。';
+        return;
+      }
+      hostIsolationSaving.value = true;
+      hostIsolationError.value = '';
+      try {
+        const response = await api('/api/v1/agents/' + encodeURIComponent(hostIsolationMachineCode.value) + '/host-isolation', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            expected_generation: Number(state.generation) || 0,
+            enabled,
+            policy: enabled
+              ? { version: 1, trusted_sources: { ipv4: parsed.ipv4, ipv6: parsed.ipv6 } }
+              : state.policy
+          })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || '保存主机白名单失败');
+        showMsg(enabled ? '白名单已保存并排队，等待 Agent 验证。' : '关闭隔离命令已排队，等待 Agent 确认清理完成。', 'success');
+        await openAgentHostIsolation(hostIsolationMachineCode.value);
+        await loadAgentsData();
+      } catch (e) {
+        hostIsolationError.value = e.message || '保存主机白名单失败';
+        showMsg(hostIsolationError.value, 'error');
+      } finally {
+        hostIsolationSaving.value = false;
+      }
+    };
+
+    const retryAgentHostIsolation = async () => {
+      if (hostIsolationRetrying.value || !hostIsolationMachineCode.value) return;
+      hostIsolationRetrying.value = true;
+      hostIsolationError.value = '';
+      try {
+        const response = await api('/api/v1/agents/' + encodeURIComponent(hostIsolationMachineCode.value) + '/host-isolation/retry', { method: 'POST' });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || '重试排队失败');
+        showMsg('重试命令已排队，等待 Agent 在线执行。', 'success');
+        await openAgentHostIsolation(hostIsolationMachineCode.value);
+        await loadAgentsData();
+      } catch (e) {
+        hostIsolationError.value = e.message || '重试排队失败';
+      } finally {
+        hostIsolationRetrying.value = false;
+      }
+    };
+
     const generateAgentToken = async () => {
       if (!newMachineCode.value) return showMsg('请输入机器码', 'warning');
       generating.value = true;
@@ -1756,7 +1865,7 @@ createApp({
       const commentAt = yamlInlineCommentIndex(trimmedLine);
       const rawValue = trimmedLine.slice('nameserver:'.length, commentAt < 0 ? undefined : commentAt).trim();
       if (rawValue.startsWith('[')) {
-        try { configDnsNameservers.value = (parseYamlFlowSequence(rawValue) || []).join('\\n'); }
+        try { configDnsNameservers.value = (parseYamlFlowSequence(rawValue) || []).join('\n'); }
         catch (_) { configDnsNameservers.value = ''; }
         return;
       }
@@ -1980,6 +2089,7 @@ createApp({
       selectedConfigNode, savingConfig, savedConfigYaml, applyingConfig, applyNodeConfig, publishing,
       kernelUpdateDialog, kernelUpdateMachineCode, kernelUpdateVersion, kernelUpdateSHA256, queueingKernelUpdate, kernelUpdateInfo, kernelUpdateInfoLoading,
       openAgentKernelUpdate, loadAgentKernelUpdateInfo, queueAgentKernelUpdate,
+      hostIsolationDialog, hostIsolationMachineCode, hostIsolationLoading, hostIsolationSaving, hostIsolationRetrying, hostIsolationError, hostIsolationState, hostIsolationInput, hostIsolationAudit, hostIsolationParsed, openAgentHostIsolation, saveAgentHostIsolation, retryAgentHostIsolation,
       systemLogs, loadingSystemLogs, restoringBackup, loadSystemLogs, downloadBackup, restoreBackup,
       proxyDialog, proxyForm, savingProxy,
       machineProxyModes, savingMachineProxyMode, saveMachineProxyMode,

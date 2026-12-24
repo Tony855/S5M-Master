@@ -780,6 +780,13 @@ do_recreate() {
   fi
 
 
+  local -a host_executor_mount=()
+  case "$IMAGE" in
+    ghcr.io/tony855/s5m-agent-routeros:*) ;;
+    ghcr.io/tony855/s5m-agent:*) host_executor_mount=(-v "/run/s5m-agent-host-isolation/control:/run/s5m-agent-host-isolation/control:ro") ;;
+    *) err "不支持的 Agent 镜像，拒绝创建容器"; return 1 ;;
+  esac
+
   log "启动候选容器 ${CONTAINER_NAME}"
   if ! docker run -d \
       --name "${CONTAINER_NAME}" \
@@ -788,6 +795,7 @@ do_recreate() {
       "${DEVICE_MAP[@]}" \
       "${CAP_ADD[@]}" \
       -v "${DATA_DIR}:/data" \
+      "${host_executor_mount[@]}" \
       -e TZ="${TZ_VAL}" \
       "${EXTRA_ENVS[@]}" \
       "${image_id}" >/dev/null; then

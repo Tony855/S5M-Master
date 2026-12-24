@@ -25,6 +25,8 @@ class HostInstallerTests(unittest.TestCase):
   self.assertTrue((self.root/"etc/systemd/system/s5m-agent-host-isolation-reconcile.timer").is_file())
   self.assertTrue((self.root/"etc/systemd/system/s5m-agent-host-isolation-boot-guard.service").is_file())
   self.assertEqual((self.root/"etc/systemd/system/s5m-agent-host-isolation-events.service").read_text(),"# test fixture\n")
+  self.assertTrue((self.root/"usr/lib/s5m-agent/s5m-agent-host-isolation-executor.py").is_file())
+  self.assertTrue((self.root/"etc/systemd/system/s5m-agent-host-isolation-executor.service").is_file())
   self.assertTrue((self.root/"var/lib/s5m-agent-host-isolation").is_dir())
  def test_preserves_operator_policy_exactly(self):
   policy_dir=self.root/"etc/s5m-agent"; policy_dir.mkdir(parents=True)

@@ -1528,10 +1528,59 @@ func reportHeartbeatHTTP(cfg Config, status map[string]any) error {
 }
 
 type agentCommand struct {
-	ID      string `json:"id"`
-	Type    string `json:"type"`
-	Version string `json:"version"`
-	SHA256  string `json:"sha256"`
+	ID         string          `json:"id"`
+	Type       string          `json:"type"`
+	Version    string          `json:"version"`
+	SHA256     string          `json:"sha256"`
+	Generation uint64          `json:"generation,omitempty"`
+	Enabled    bool            `json:"enabled,omitempty"`
+	Policy     json.RawMessage `json:"policy,omitempty"`
+}
+
+type hostIsolationExecutorResponse struct {
+	Status string `json:"status"`
+	Generation uint64 `json:"generation"`
+	SHA256 string `json:"sha256"`
+	Verified bool `json:"verified"`
+	Scope string `json:"scope"`
+	Disabled bool `json:"disabled,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+func applyAgentHostIsolationCommand(cmd agentCommand) (string, string, error) {
+	if cmd.Generation == 0 || len(cmd.Policy) == 0 || len(cmd.Policy) > 48<<10 || len(cmd.SHA256) != 64 {
+		return "", "", fmt.Errorf("主机访问白名单命令字段无效或请求关闭隔离")
+	}
+	var policy map[string]any
+	if err := json.Unmarshal(cmd.Policy, &policy); err != nil || policy["version"] != float64(1) {
+		return "", "", fmt.Errorf("主机访问白名单策略格式无效")
+	}
+	payload, err := json.Marshal(map[string]any{
+		"version": 1, "operation": "apply_policy", "generation": cmd.Generation,
+		"sha256": cmd.SHA256, "enabled": cmd.Enabled, "policy": policy,
+	})
+	if err != nil || len(payload) > 64<<10 { return "", "", fmt.Errorf("主机访问白名单请求无效或超过限制") }
+	conn, err := net.DialTimeout("unix", "/run/s5m-agent-host-isolation/control/control.sock", 5*time.Second)
+	if err != nil { return "", "", fmt.Errorf("连接宿主机白名单执行器失败: %w", err) }
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(100*time.Second))
+	if _, err := conn.Write(append(payload, '\n')); err != nil { return "", "", fmt.Errorf("提交宿主机白名单失败: %w", err) }
+	if unixConn, ok := conn.(*net.UnixConn); ok {
+		if err := unixConn.CloseWrite(); err != nil { return "", "", fmt.Errorf("结束宿主机白名单请求失败: %w", err) }
+	}
+	responseBytes, err := io.ReadAll(io.LimitReader(conn, 4097))
+	if err != nil || len(responseBytes) > 4096 { return "", "", fmt.Errorf("读取宿主机白名单执行结果失败或超限") }
+	var response hostIsolationExecutorResponse
+	if err := json.Unmarshal(responseBytes, &response); err != nil { return "", "", fmt.Errorf("宿主机白名单执行结果格式无效") }
+	if response.Status != "success" || !response.Verified || response.Scope != "linux-docker-host" ||
+		response.Generation != cmd.Generation || response.SHA256 != cmd.SHA256 ||
+		response.Disabled == cmd.Enabled {
+		message := strings.TrimSpace(response.Message)
+		if message == "" { message = "宿主机未确认指定版本已应用" }
+		return "", "", fmt.Errorf("%s", message)
+	}
+	evidence, _ := json.Marshal(map[string]any{"generation": response.Generation, "sha256": response.SHA256, "verified": true, "scope": "linux-docker-host"})
+	return "宿主机防护策略已验证应用", string(evidence), nil
 }
 
 // processAgentCommandWebSocket polls and acknowledges commands through the authenticated WebSocket protocol.
@@ -1600,9 +1649,12 @@ func processAgentCommandWebSocket(cfg Config) error {
 	cmd := *envelope.Command
 	var runErr error
 	message := ""
+	hostIsolationEvidence := ""
 	switch cmd.Type {
 	case "update_mihomo":
 		message, runErr = updateMihomoKernel(cmd)
+	case "host_isolation.apply":
+		message, hostIsolationEvidence, runErr = applyAgentHostIsolationCommand(cmd)
 	default:
 		runErr = fmt.Errorf("不支持的 Agent 命令类型: %s", cmd.Type)
 	}
@@ -1617,7 +1669,9 @@ func processAgentCommandWebSocket(cfg Config) error {
 	// The command may take longer than the initial connection deadlines (for
 	// example, downloading and restarting Mihomo). Refresh the deadline for the
 	// ACK write instead of reusing the deadline set before command execution.
-	if err := writeAgentWSJSON(conn, map[string]any{"type": "command.ack", "id": cmd.ID, "command_status": status, "message": message}); err != nil {
+	ackPayload := map[string]any{"type": "command.ack", "id": cmd.ID, "command_status": status, "message": message}
+	if hostIsolationEvidence != "" { ackPayload["config"] = hostIsolationEvidence }
+	if err := writeAgentWSJSON(conn, ackPayload); err != nil {
 		return fmt.Errorf("命令已执行但 WebSocket ACK 发送失败，主控端可能重新投递: %w", err)
 	}
 	var ack struct {
@@ -2899,7 +2953,8 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				return fmt.Errorf("WebSocket 命令缺少有效 ID")
 			}
 			cmd := *commandEnvelope.Command
-			commandStatus, message, _, journalErr := executeAgentCommandWithJournal(cmd, func() (string, string, error) {
+			var commandConfig string
+			commandStatus, message, commandConfig, journalErr := executeAgentCommandWithJournal(cmd, func() (string, string, error) {
 				lifecycleState, lifecycleErr := readAgentRuntimeLifecycleState()
 				if lifecycleErr != nil {
 					return "", "", fmt.Errorf("无法验证 Agent 生命周期状态，拒绝执行命令: %w", lifecycleErr)
@@ -2912,10 +2967,12 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				switch cmd.Type {
 				case "update_mihomo":
 					message, commandErr = updateMihomoKernel(cmd)
+				case "host_isolation.apply":
+					message, commandConfig, commandErr = applyAgentHostIsolationCommand(cmd)
 				default:
 					commandErr = fmt.Errorf("不支持的 Agent 命令类型: %s", cmd.Type)
 				}
-				return message, "", commandErr
+				return message, commandConfig, commandErr
 			})
 			if journalErr != nil {
 				// A journal error is not an executed command result. ACKing it as
@@ -2934,6 +2991,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				"type": "command.ack", "id": cmd.ID,
 				"command_status": commandStatus, "message": message,
 			}
+			if commandConfig != "" { ackPayload["config"] = commandConfig }
 			if err := writeAgentWSJSON(conn, ackPayload); err != nil {
 				return fmt.Errorf("命令已执行但 ACK 发送失败（服务端将按命令 ID 幂等重投）: %w", err)
 			}

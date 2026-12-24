@@ -1290,3 +1290,19 @@ html, body, #app {
 .proxy-table-region:focus-visible{outline:3px solid rgba(53,109,243,.6);outline-offset:2px}
 
 
+
+
+.host-isolation-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;padding:14px 15px;background:var(--surface-muted);border:1px solid var(--border);border-radius:11px}
+.host-isolation-summary>div{display:flex;flex-direction:column;gap:5px;min-width:0}
+.host-isolation-summary strong{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.host-isolation-digest{margin:10px 0 14px;overflow-wrap:anywhere;font-family:"SFMono-Regular",Consolas,monospace;font-size:11px}
+.host-isolation-editor{margin-top:18px}
+.host-isolation-editor .el-textarea__inner{font-family:"SFMono-Regular",Consolas,monospace;font-size:13px;line-height:1.65}
+.host-isolation-preview{display:flex;gap:18px;flex-wrap:wrap;padding:10px 2px;color:var(--sub);font-size:12px}
+.host-isolation-preview strong{color:var(--text);font-variant-numeric:tabular-nums}
+.host-isolation-audit-heading{margin-top:22px}
+.host-isolation-audit-list{display:grid;gap:8px;max-height:220px;overflow:auto}
+.host-isolation-audit-row{display:grid;gap:3px;padding:10px 12px;border:1px solid var(--border);border-radius:9px;background:var(--surface-muted);font-size:12px}
+.host-isolation-audit-row code{overflow-wrap:anywhere;color:var(--sub);font-size:10px}
+.compact-empty{padding:12px 0;min-height:auto}
+@media(max-width:680px){.host-isolation-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.host-isolation-preview{gap:8px 14px}.host-isolation-audit-row{padding:9px}}

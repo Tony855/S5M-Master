@@ -7,9 +7,11 @@ from pathlib import Path
 SOURCE_FILES = {
     "lib/linux-docker-host-isolation.py": "linux-docker-host-isolation.py",
     "lib/s5m-agent-host-isolation-events.py": "s5m-agent-host-isolation-events.py",
+    "lib/s5m-agent-host-isolation-executor.py": "s5m-agent-host-isolation-executor.py",
 }
 UNIT_FILES = {
     "systemd/s5m-agent-host-isolation-events.service": "s5m-agent-host-isolation-events.service",
+    "systemd/s5m-agent-host-isolation-executor.service": "s5m-agent-host-isolation-executor.service",
     "systemd/s5m-agent-host-isolation-reconcile.service": "s5m-agent-host-isolation-reconcile.service",
     "systemd/s5m-agent-host-isolation-reconcile.timer": "s5m-agent-host-isolation-reconcile.timer",
     "systemd/s5m-agent-host-isolation-boot-guard.service": "s5m-agent-host-isolation-boot-guard.service",
@@ -144,6 +146,7 @@ def _install_impl(source_dir: Path, root: Path = Path("/"), runner=subprocess.ru
     if enable_systemd:
         for command in (["systemctl", "daemon-reload"],
                         ["systemctl", "enable", "s5m-agent-host-isolation-boot-guard.service"],
+                        ["systemctl", "enable", "--now", "s5m-agent-host-isolation-executor.service"],
                         ["systemctl", "enable", "--now", "s5m-agent-host-isolation-events.service"],
                         ["systemctl", "enable", "--now", "s5m-agent-host-isolation-reconcile.timer"]):
             result = runner(command, text=True, capture_output=True, check=False)
@@ -151,6 +154,8 @@ def _install_impl(source_dir: Path, root: Path = Path("/"), runner=subprocess.ru
                 raise InstallError("systemd setup failed: " + " ".join(command) + ": " + (result.stderr or "").strip())
         required_states = (
             ("is-enabled", "s5m-agent-host-isolation-boot-guard.service"),
+            ("is-active", "s5m-agent-host-isolation-executor.service"),
+            ("is-enabled", "s5m-agent-host-isolation-executor.service"),
             ("is-active", "s5m-agent-host-isolation-events.service"),
             ("is-enabled", "s5m-agent-host-isolation-events.service"),
             ("is-active", "s5m-agent-host-isolation-reconcile.timer"),
