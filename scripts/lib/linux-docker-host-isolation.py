@@ -805,7 +805,6 @@ def disable_host_isolation(runner=subprocess.run) -> dict[str, Any]:
     units = (
         "s5m-agent-host-isolation-reconcile.timer",
         "s5m-agent-host-isolation-events.service",
-        "s5m-agent-host-isolation-reconcile.service",
         "s5m-agent-host-isolation-boot-guard.service",
     )
     for unit in units:
@@ -814,6 +813,11 @@ def disable_host_isolation(runner=subprocess.run) -> dict[str, Any]:
         if stopped.returncode != 0:
             raise PolicyError("cannot stop/disable S5M isolation unit " + unit +
                               ": " + (stopped.stderr or "").strip())
+    stopped = runner(["systemctl", "stop", "s5m-agent-host-isolation-reconcile.service"],
+                     text=True, capture_output=True, check=False)
+    if stopped.returncode != 0:
+        raise PolicyError("cannot stop S5M isolation reconcile service: " +
+                          (stopped.stderr or "").strip())
 
     lock_path = Path(LOCK_FILE)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
