@@ -524,7 +524,7 @@ func (a *App) runBrowserHTTPHandler(client *browserEventClient, requestID string
  			started := time.Now()
  			a.runBrowserHTTPHandler(client, requestID, handler, req)
  			if elapsed := time.Since(started); elapsed >= 2*time.Second {
- 				fmt.Printf("browser_ws: slow rpc user=%q request_id=%q duration_ms=%d path=%q\\n", client.username, requestID, elapsed.Milliseconds(), req.URL.Path)
+ 				fmt.Printf("browser_ws: slow rpc user=%q request_id=%q duration_ms=%d path=%q\n", client.username, requestID, elapsed.Milliseconds(), req.URL.Path)
  			}
  		}()
  	default:
