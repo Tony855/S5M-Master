@@ -22,7 +22,66 @@ concurrency:
 
 jobs:
   build:
-    name: Build S5M-Agent ${{ matrix.variant }} image
+    name: Validate S5M-Agent ${{ matrix.variant }} image
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: standard
+            dockerfile: agent/Dockerfile
+            image: s5m-agent
+          - variant: routeros
+            dockerfile: agent/Dockerfile.routeros
+            image: s5m-agent-routeros
+    steps:
+      - name: Checkout S5M-Master source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Validate and normalize release version and Agent image sources
+        id: validate
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_REPOSITORY" == "Tony855/S5M-Master" ]]
+          VERSION="${INPUT_VERSION#v}"
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
+            echo "Version must be X.Y.Z or vX.Y.Z (numeric semantic version)." >&2
+            exit 1
+          }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          test -f "$DOCKERFILE"
+          test -f agent/go.mod
+          grep -Fq 'org.opencontainers.image.source="https://github.com/Tony855/S5M-Master"' "$DOCKERFILE"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@68827325e0b33c7199eb31dd4e31fbe9023e06e3 # v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3
+
+      - name: Build S5M-Agent ${{ matrix.variant }} for AMD64 and ARM64
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6
+        with:
+          context: .
+          file: ./${{ matrix.dockerfile }}
+          platforms: linux/amd64,linux/arm64
+          push: false
+          tags: ghcr.io/tony855/${{ matrix.image }}:${{ steps.validate.outputs.version }}
+          labels: |
+            org.opencontainers.image.title=S5M-Agent ${{ matrix.variant }}
+            org.opencontainers.image.description=S5M-Master Agent execution plane
+            org.opencontainers.image.source=https://github.com/Tony855/S5M-Master
+            org.opencontainers.image.version=${{ steps.validate.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+  stage:
+    name: Stage S5M-Agent ${{ matrix.variant }} image
+    if: ${{ inputs.publish }}
+    needs: build
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -41,33 +100,21 @@ jobs:
       - name: Checkout S5M-Master source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Validate and normalize release version and Agent image sources
+      - name: Validate and normalize release version
         id: validate
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
-          DOCKERFILE: ${{ matrix.dockerfile }}
-          PUBLISH: ${{ inputs.publish }}
         run: |
           set -Eeuo pipefail
           [[ "$GITHUB_REPOSITORY" == "Tony855/S5M-Master" ]]
-          if [[ "$PUBLISH" == "true" && "$GITHUB_REF" != "refs/heads/main" ]]; then
+          [[ "$GITHUB_REF" == "refs/heads/main" ]] || {
             echo "Publishing official Agent images is allowed only from refs/heads/main." >&2
             exit 1
-          fi
-
-          VERSION="$INPUT_VERSION"
-          VERSION="${VERSION#v}"
-          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
-            echo "Version must be X.Y.Z or vX.Y.Z (numeric semantic version)." >&2
-            exit 1
           }
+          VERSION="${INPUT_VERSION#v}"
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Normalized image version: $VERSION"
-
-          test -f "$DOCKERFILE"
-          test -f agent/go.mod
-          grep -Fq 'org.opencontainers.image.source="https://github.com/Tony855/S5M-Master"' "$DOCKERFILE"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@68827325e0b33c7199eb31dd4e31fbe9023e06e3 # v3
@@ -76,26 +123,82 @@ jobs:
         uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3
 
       - name: Log in to GitHub Container Registry
-        if: ${{ inputs.publish }}
         uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build S5M-Agent ${{ matrix.variant }} image
+      - name: Build and stage S5M-Agent ${{ matrix.variant }} manifest
         uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6
         with:
           context: .
           file: ./${{ matrix.dockerfile }}
           platforms: linux/amd64,linux/arm64
-          push: ${{ inputs.publish }}
-          tags: |
-            ghcr.io/tony855/${{ matrix.image }}:${{ steps.validate.outputs.version }}
-            ${{ inputs.publish && format('ghcr.io/tony855/{0}:latest', matrix.image) || '' }}
+          push: true
+          tags: ghcr.io/tony855/${{ matrix.image }}:candidate-${{ github.run_id }}-${{ github.run_attempt }}
           labels: |
             org.opencontainers.image.title=S5M-Agent ${{ matrix.variant }}
             org.opencontainers.image.description=S5M-Master Agent execution plane
             org.opencontainers.image.source=https://github.com/Tony855/S5M-Master
             org.opencontainers.image.version=${{ steps.validate.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
+
+  promote:
+    name: Promote and verify both Agent image variants
+    if: ${{ inputs.publish }}
+    needs: stage
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Promote both staged manifests to release tags
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          CANDIDATE: candidate-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -Eeuo pipefail
+          VERSION="${INPUT_VERSION#v}"
+          for image in s5m-agent s5m-agent-routeros; do
+            docker buildx imagetools inspect "ghcr.io/tony855/$image:$CANDIDATE" >/dev/null
+          done
+          for image in s5m-agent s5m-agent-routeros; do
+            docker buildx imagetools create \
+              --tag "ghcr.io/tony855/$image:$VERSION" \
+              "ghcr.io/tony855/$image:$CANDIDATE"
+          done
+          for image in s5m-agent s5m-agent-routeros; do
+            docker buildx imagetools create \
+              --tag "ghcr.io/tony855/$image:latest" \
+              "ghcr.io/tony855/$image:$CANDIDATE"
+          done
+          for image in s5m-agent s5m-agent-routeros; do
+            docker buildx imagetools inspect "ghcr.io/tony855/$image:$VERSION"
+            docker buildx imagetools inspect "ghcr.io/tony855/$image:latest"
+          done
+
+      - name: Remove temporary candidate tags
+        if: ${{ success() }}
+        shell: bash
+        env:
+          CANDIDATE: candidate-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -Eeuo pipefail
+          for image in s5m-agent s5m-agent-routeros; do
+            gh api --method DELETE "user/packages/container/$image/versions/$(gh api "user/packages/container/$image/versions" --jq ".[] | select(.metadata.container.tags[]? == \"$CANDIDATE\") | .id" | head -n1)" || true
+          done
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CANDIDATE: candidate-${{ github.run_id }}-${{ github.run_attempt }}
