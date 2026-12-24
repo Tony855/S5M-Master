@@ -132,3 +132,46 @@ func TestBrowserRPCDispatchKeepsWebSocketReadLoopResponsive(t *testing.T) {
 		t.Fatal("queued request did not start after the previous request completed")
 	}
 }
+
+func TestBrowserRPCWorkerCancelsActiveAndDropsQueuedWorkOnDisconnect(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	client := &browserEventClient{
+		ctx: ctx,
+		rpcQueue: make(chan browserRPCJob, 8),
+	}
+	app := &App{}
+	slots := make(chan struct{}, 1)
+	started := make(chan struct{})
+	activeCanceled := make(chan struct{})
+	queuedRan := make(chan struct{}, 1)
+
+	app.enqueueBrowserRPC(client, "active", "system.logs.get", func(ctx context.Context) {
+		close(started)
+		<-ctx.Done()
+		close(activeCanceled)
+	})
+	app.enqueueBrowserRPC(client, "queued", "agents.list.get", func(ctx context.Context) {
+		queuedRan <- struct{}{}
+	})
+	go app.runBrowserRPCWorker(client, slots)
+
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("active RPC did not start")
+	}
+	cancel()
+	select {
+	case <-activeCanceled:
+	case <-time.After(time.Second):
+		t.Fatal("active RPC context was not cancelled after disconnect")
+	}
+	select {
+	case <-queuedRan:
+		t.Fatal("queued RPC ran after the connection was cancelled")
+	case <-time.After(100 * time.Millisecond):
+		// Queued work was discarded when the connection closed.
+	}
+}
