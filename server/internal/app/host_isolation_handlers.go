@@ -234,3 +234,68 @@ func (a *App) handleGetAgentHostIsolationAudit(w http.ResponseWriter, r *http.Re
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"machine_code": code, "items": entries})
 }
+
+func (a *App) handleRetryAgentHostIsolation(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.PathValue("code"))
+	if !hostIsolationMachineCodePattern.MatchString(code) {
+		writeErr(w, http.StatusBadRequest, "Agent machine_code 无效")
+		return
+	}
+	a.hostIsolationMu.Lock()
+	defer a.hostIsolationMu.Unlock()
+	machineToken, globalToken, err := a.store.AgentMachineCredential(code)
+	if err != nil || machineToken == "" || machineToken == globalToken {
+		writeErr(w, http.StatusNotFound, "Agent 不存在或未授权")
+		return
+	}
+	settings, err := a.store.GetSettings()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "读取主机隔离状态失败")
+		return
+	}
+	var state hostisolation.ManagementState
+	if err := json.Unmarshal([]byte(settings[hostIsolationSettingKey(code)]), &state); err != nil {
+		writeErr(w, http.StatusConflict, "Agent 尚未配置有效的主机隔离策略")
+		return
+	}
+	state, err = hostisolation.ValidateManagementState(state)
+	if err != nil || !state.Enabled {
+		writeErr(w, http.StatusConflict, "当前主机隔离策略无效或未启用，不能重试")
+		return
+	}
+	var previousResult struct { Type string `json:"type"`; Status string `json:"status"` }
+	if err := json.Unmarshal([]byte(settings["agent_command_result_"+code]), &previousResult); err != nil ||
+		previousResult.Type != "host_isolation.apply" || previousResult.Status != "failed" {
+		writeErr(w, http.StatusConflict, "只有最近一次主机隔离应用明确失败时才能重试")
+		return
+	}
+	commandID, err := newAgentCommandID()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "生成重试命令 ID 失败")
+		return
+	}
+	commandPayload, err := json.Marshal(map[string]any{
+		"id": commandID, "type": "host_isolation.apply", "generation": state.Generation,
+		"sha256": state.SHA256, "enabled": true, "policy": state.Policy,
+	})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "生成重试命令失败")
+		return
+	}
+	user := currentUser(r)
+	actor := "unknown"
+	if user != nil { actor = user.Username }
+	if err := a.store.QueueAgentHostIsolationRetry(code, string(commandPayload), actor, int64(state.Generation), state.SHA256, settings[hostIsolationSettingKey(code)]); err != nil {
+		if errors.Is(err, ErrAgentCommandPending) {
+			writeErr(w, http.StatusConflict, "该 Agent 已有待执行命令")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "保存重试命令和审计记录失败")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"machine_code": code, "generation": state.Generation, "sha256": state.SHA256,
+		"command_id": commandID, "sync_status": "pending",
+		"message": "重试命令已排队，等待 Agent 返回宿主机验证结果",
+	})
+}
