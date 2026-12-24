@@ -18,10 +18,15 @@
     #msg { text-align: center; margin-top: 16px; font-size: 13px; padding: 10px; border-radius: 6px; display: none; }
     .msg-success { background: rgba(16,185,129,0.1); color: #34d399; }
     .msg-error { background: rgba(239,68,68,0.1); color: #f87171; }
-    .status { margin-top: 25px; padding-top: 20px; border-top: 1px solid rgba(255,255,255,0.08); text-align: center; font-size: 13px; color: #cbd5e1; display: flex; align-items: center; justify-content: center; gap: 8px; }
-    .dot { width: 10px; height: 10px; border-radius: 50%; background: #64748b; }
-    .dot.active { background: #10b981; box-shadow: 0 0 8px #10b981; }
-    .dot.error { background: #ef4444; box-shadow: 0 0 8px #ef4444; }
+    .status { margin-top: 25px; padding-top: 18px; border-top: 1px solid rgba(255,255,255,0.08); display: grid; gap: 12px; }
+    .status-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
+    .status-label { color: #94a3b8; }
+    .status-value { color: #e2e8f0; font-weight: 600; }
+    .status-value.active { color: #34d399; }
+    .status-value.pending { color: #fbbf24; }
+    .status-value.error { color: #f87171; }
+    .status-note { min-height: 0; color: #94a3b8; font-size: 12px; line-height: 1.5; text-align: center; }
+    .status-note:empty { display: none; }
     .machine-box { display: flex; flex-direction: column; align-items: stretch; gap: 10px; background: rgba(0,0,0,0.3); padding: 15px; border-radius: 8px; margin-bottom: 25px; border: 1px solid rgba(255,255,255,0.05); }
     .machine-text { font-size: 13px; color: #94a3b8; font-family: monospace; word-break: break-all; max-height: 120px; overflow-y: auto; line-height: 1.4; text-align: left; }
     .hostname-text { font-size: 14px; color: #e2e8f0; line-height: 1.5; text-align: left; overflow-wrap: anywhere; }
@@ -53,9 +58,10 @@
   <input type="password" id="secret" placeholder="请输入<密钥>绑定服务器" autocomplete="off" required oninput="updateBindButton()">
   <button id="btn" onclick="save()" disabled>绑定服务器</button>
   <div id="msg"></div>
-  <div class="status">
-    <div class="dot" id="statusDot"></div>
-    <span id="statusText">正在检测状态...</span>
+  <div class="status" aria-live="polite" aria-label="设备状态">
+    <div class="status-row"><span class="status-label">授权状态</span><span class="status-value pending" id="authorizationStatus">检测中</span></div>
+    <div class="status-row"><span class="status-label">连接状态</span><span class="status-value pending" id="connectionStatus">检测中</span></div>
+    <div class="status-note" id="statusText">正在检测设备状态…</div>
   </div>
   <section id="supportSection" class="support-section" hidden><div class="support-title">需要帮助？联系技术支持</div><div id="supportLinks" class="support-links"></div></section>
 </div>
@@ -163,23 +169,35 @@
       const btn = document.getElementById('btn');
       if (data.config_readable === false) {
         btn.innerText = data.has_token ? '重新绑定服务器' : '绑定服务器';
+        setStatusValue('authorizationStatus', 'error', '暂不可用');
+        setStatusValue('connectionStatus', 'error', '未知');
         setStatus('error', '设备绑定状态暂不可用，请稍后重试或联系管理员');
       } else if (data.config_valid === false) {
         btn.innerText = '重试绑定';
+        setStatusValue('authorizationStatus', 'error', '授权失败');
+        setStatusValue('connectionStatus', 'error', '离线');
         setStatus('error', '绑定信息异常，请联系管理员处理');
       } else if (!data.has_token) {
         btn.innerText = '绑定服务器';
-        setStatus('', data.config_exists ? '未检测到有效绑定<密钥>，请重新绑定服务器' : '等待绑定服务器');
+        setStatusValue('authorizationStatus', 'pending', '待授权');
+        setStatusValue('connectionStatus', 'pending', '离线');
+        setStatus('', data.config_exists ? '未检测到有效绑定密钥，请重新绑定。' : '等待绑定服务器。');
       } else if (data.connection_state === 'online' || data.connected === true) {
         btn.innerText = '重新绑定服务器';
-        setStatus('active', '✅服务器已确认认证心跳，连接正常');
+        setStatusValue('authorizationStatus', 'active', '已授权');
+        setStatusValue('connectionStatus', 'active', '在线');
+        setStatus('');
         const msg = document.getElementById('msg');
         if (msg) msg.style.display = 'none';
       } else if (data.connection_state === 'reconnecting' || data.connection_error === true) {
         btn.innerText = '重新绑定服务器';
-        setStatus('error', '服务器连接暂未建立，Agent 正在自动重试；请检查网络和服务器服务');
+        setStatusValue('authorizationStatus', 'pending', '待确认');
+        setStatusValue('connectionStatus', 'pending', '重连中');
+        setStatus('error', '服务器连接暂未建立，Agent 正在自动重试。');
       } else {
         btn.innerText = '重新绑定服务器';
+        setStatusValue('authorizationStatus', 'pending', '待确认');
+        setStatusValue('connectionStatus', 'pending', '连接中');
         setStatus('', '绑定信息已保存，等待服务器确认认证心跳…');
       }
       updateBindButton();
@@ -203,7 +221,18 @@
     catch (err) { showMsg('复制失败，请长按选择', false); }
     document.body.removeChild(t);
   }
-  function setStatus(state, text) { document.getElementById('statusDot').className = 'dot ' + state; document.getElementById('statusText').innerText = text; }
+  function setStatus(state, text) {
+    const note = document.getElementById('statusText');
+    if (!note) return;
+    note.className = 'status-note' + (state === 'error' ? ' error' : '');
+    note.innerText = text || '';
+  }
+  function setStatusValue(id, state, text) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.className = 'status-value ' + state;
+    el.innerText = text;
+  }
   async function save() {
     let url = String(DEFAULT_SERVER_URL || '').trim().replace(/\/$/, '');
     const secret = document.getElementById('secret').value.trim();
