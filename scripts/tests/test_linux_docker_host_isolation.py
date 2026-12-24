@@ -233,7 +233,7 @@ class PolicyTests(unittest.TestCase):
             if command[:2] == ["nft", "-f"]:
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
             if command[:3] == ["nft", "-a", "list"]:
-                return SimpleNamespace(returncode=0, stdout="table inet s5m_agent_host { set trusted4 { type ipv4_addr; } set trusted6 { type ipv6_addr; } chain input_guard { } chain forward_guard { } }", stderr="")
+                return SimpleNamespace(returncode=0, stdout='table inet s5m_agent_host { comment "s5m-agent-host-isolation-owned-v1"; set trusted4 { type ipv4_addr; } set trusted6 { type ipv6_addr; } chain input_guard { } chain forward_guard { } }', stderr="")
             raise AssertionError(command)
         script = "add table inet s5m_agent_host" + chr(10)
         with tempfile.TemporaryDirectory() as root, patch.object(host, "LOCK_FILE", str(Path(root) / "lock")):
@@ -241,11 +241,26 @@ class PolicyTests(unittest.TestCase):
         self.assertNotIn(chr(92) + "n", calls[1][1]["input"])
         self.assertEqual([c[0][:2] for c in calls],
                          [["nft", "list"], ["nft", "-c"], ["nft", "-f"], ["nft", "-a"]])
+        self.assertIn("s5m-agent-host-isolation-owned-v1", calls[2][1]["input"])
         self.assertNotIn("flush ruleset", calls[2][1]["input"])
+
+    def test_apply_refuses_existing_table_without_s5m_ownership_marker(self):
+        calls = []
+        legacy = 'table inet s5m_agent_host { chain input_guard { } chain forward_guard { } }'
+        def fake_runner(command, **kwargs):
+            calls.append((command, kwargs))
+            if command[:3] == ["nft", "list", "table"]:
+                return SimpleNamespace(returncode=0, stdout=legacy, stderr="")
+            raise AssertionError(command)
+        with tempfile.TemporaryDirectory() as root, patch.object(host, "LOCK_FILE", str(Path(root) / "lock")):
+            with self.assertRaisesRegex(host.PolicyError, "ownership marker is missing"):
+                host.apply_nftables("add table inet s5m_agent_host\\n", runner=fake_runner)
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(any(item[0][:2] == ["nft", "-f"] for item in calls))
 
     def test_post_apply_verification_failure_restores_previous_prestart_guard(self):
         calls = []
-        previous = 'table inet s5m_agent_host { chain input_guard { type filter hook input priority -10; } comment "prestart-guard" }'
+        previous = 'table inet s5m_agent_host { comment "s5m-agent-host-isolation-owned-v1"; chain input_guard { type filter hook input priority -10; } comment "prestart-guard" }'
         def fake_runner(command, **kwargs):
             calls.append((command, kwargs))
             if command[:3] == ["nft", "list", "table"]:
