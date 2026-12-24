@@ -808,6 +808,10 @@ def disable_host_isolation(runner=subprocess.run) -> dict[str, Any]:
             if removed.returncode != 0:
                 raise PolicyError("cannot remove S5M nftables table: " +
                                   (removed.stderr or "").strip())
+            remaining = runner(["nft", "list", "table", "inet", TABLE_NAME],
+                               text=True, capture_output=True, check=False)
+            if remaining.returncode != 1 or "No such file or directory" not in (remaining.stderr or ""):
+                raise PolicyError("S5M nftables table still exists or its removal cannot be verified")
     return {"scope": HOST_EVIDENCE_SCOPE, "verified": True,
             "disabled": True, "nftables_table_removed": True}
 
