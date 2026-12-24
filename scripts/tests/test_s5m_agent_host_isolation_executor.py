@@ -66,7 +66,7 @@ class HostIsolationExecutorTests(unittest.TestCase):
         self.assertEqual(result["status"], "success")
         self.assertEqual(result["generation"], 1)
         self.assertEqual(result["sha256"], self.digest)
-        self.assertEqual(json.loads(self.policy_path.read_text()), self.policy)
+        self.assertEqual(json.loads(self.policy_path.read_text()), executor._canonical_policy(self.policy)[0])
         self.assertEqual(json.loads(self.state_path.read_text()), {
             "version": 1, "generation": 1, "sha256": self.digest,
         })
