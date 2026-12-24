@@ -8,16 +8,18 @@ CSS_PATH = ROOT / "server/web/app.css"
 HTML_PATH = ROOT / "server/web/index.html"
 
 css = CSS_PATH.read_text(encoding="utf-8")
+theme_css = (ROOT / "server/web/admin-theme.css").read_text(encoding="utf-8")
 html = HTML_PATH.read_text(encoding="utf-8")
 
 # Theme tokens must have one authoritative declaration, not late overrides.
-assert len(re.findall(r"(?m)^\s*:root\s*\{", css)) == 1, "expected exactly one :root theme block"
+assert len(re.findall(r"(?m)^\s*:root\s*\{", css)) == 0, "base design tokens must not be duplicated in app.css"
+assert len(re.findall(r"(?m)^\s*:root\s*\{", theme_css)) == 1, "admin-theme.css must own the single base design-token block"
 for token in (
     "--brand:", "--brand-strong:", "--brand-soft:", "--bg:", "--surface:",
     "--surface-muted:", "--text:", "--sub:", "--border:", "--success:",
     "--danger:", "--warning:", "--shadow:", "--radius:",
 ):
-    assert token in css, f"missing design token: {token}"
+    assert token in theme_css, f"missing design token in authoritative theme file: {token}"
 
 # Keyboard focus and reduced-motion preferences are global contracts.
 assert ":focus-visible" in css, "keyboard focus indicator is missing"
@@ -129,6 +131,7 @@ assert '.instance-row .instance-actions { display: grid; grid-template-columns: 
 
 
 # Responsive breakpoint contracts: keep tablet, compact-phone, and narrow-phone layouts distinct.
+assert "@media(min-width:761px) and (max-width:1100px){.aside{width:218px!important;flex:0 0 218px}}" in theme_css, "tablet sidebar width must override the desktop theme width"
 assert '@media(max-width:1100px){.dashboard-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}' in css, "dashboard metrics must use two columns at tablet widths"
 assert '@media(max-width:380px){.dashboard-metric-grid{grid-template-columns:minmax(0,1fr)}}' in css, "dashboard metrics must collapse to one column on narrow phones"
 assert '.proxy-editor-dialog .el-dialog__body,' in css and 'max-height:calc(100dvh - 190px)' in css, "proxy dialogs must fit within mobile viewport height"
@@ -154,6 +157,8 @@ assert 'class="backup-file-input-visually-hidden" type="file"' in html, "restore
 assert 'aria-label="选择用于恢复的 PostgreSQL 数据库备份文件"' in html, "restore file picker needs an accessible name"
 assert 'style="display:none;"' not in html[html.find('aria-label="选择用于恢复的 PostgreSQL 数据库备份文件"')-120:html.find('aria-label="选择用于恢复的 PostgreSQL 数据库备份文件"')+260], "restore file picker must not be removed from keyboard navigation"
 assert '.backup-actions>label.el-button:focus-within' in css, "restore picker label needs a visible focus indicator"
+assert ",\n@media(max-width:600px)" not in css, "orphaned selector comma must not invalidate the following mobile media query"
+assert not re.search(r"@media\\s*\\([^)]*\\)\\s*\\{\\s*\\}", css), "empty media queries should be removed"
 
 
 # Proxy table and mobile cards must expose useful named regions to assistive technology.
