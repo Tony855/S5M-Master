@@ -222,6 +222,15 @@ class PolicyTests(unittest.TestCase):
                 with self.assertRaises(host.PolicyError):
                     host.load_prestart_bindings(path)
 
+    def test_nft_table_ownership_requires_exact_s5m_marker(self):
+        owned = 'table inet s5m_agent_host { comment "s5m-agent-host-isolation-owned-v1"; }'
+        foreign = 'table inet s5m_agent_host { comment "another-service"; }'
+        legacy = 'table inet s5m_agent_host { chain input_guard { } }'
+        self.assertTrue(host.nft_table_has_s5m_ownership(owned))
+        self.assertFalse(host.nft_table_has_s5m_ownership(foreign))
+        self.assertFalse(host.nft_table_has_s5m_ownership(legacy))
+        self.assertFalse(host.nft_table_has_s5m_ownership(""))
+
     def test_apply_uses_check_then_single_batch_and_verifies_owned_table(self):
         calls = []
         def fake_runner(command, **kwargs):
