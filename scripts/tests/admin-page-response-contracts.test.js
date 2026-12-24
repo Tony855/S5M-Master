@@ -58,6 +58,8 @@ assert.match(hostIsolationSave[0], /enabled,/,
   'The UI must submit the explicit enable/disable value');
 assert.match(hostIsolationSave[0], /window\.confirm/,
   'Disabling Host Isolation must require explicit administrator confirmation');
+assert.match(hostIsolationSave[0], /parsed\\.ipv4\\.length === 0 && parsed\\.ipv6\\.length === 0/,
+  'The UI must refuse to enable Host Isolation with an empty allowlist');
 
 const hostIsolationRetry = source.match(/const retryAgentHostIsolation = async \(\) => \{[\s\S]*?\n    \};/);
 assert.ok(hostIsolationRetry, 'Host Isolation retry handler must exist');
@@ -71,7 +73,7 @@ assert.match(html, /hostIsolationAudit/,
 assert.match(html, /@click="saveAgentHostIsolation\(false\)">关闭隔离/,
   'The Host Isolation dialog must expose an explicit disable action');
 assert.match(html, /白名单为空时保持网络隔离关闭/,
-  'The UI must explain that an empty allowlist means deny-all, not disable');
+  'The UI must explain that an empty allowlist keeps Host Isolation disabled');
 
 console.log('PASS admin page response contract regression tests');
 
