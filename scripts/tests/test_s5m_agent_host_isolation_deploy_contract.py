@@ -51,6 +51,7 @@ assert 'There is no automated Host-controller uninstall operation' in (ROOT.pare
 
 # The container receives only the dedicated executor socket directory, never Docker's socket.
 assert '-v "/run/s5m-agent-host-isolation/control:/run/s5m-agent-host-isolation/control:ro"' in interactive
+assert '-v "/run/s5m-agent-host-isolation/control:/run/s5m-agent-host-isolation/control:ro"' in agent
 assert "s5m-agent-host-isolation-executor.service" in runtime
 assert "control/control.sock" in runtime
 assert "s5m-agent-host-isolation-executor.py" in runtime
