@@ -1,7 +1,7 @@
 package app
 
 import (
-		"context"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -15,11 +15,10 @@ import (
 	"strings"
 	"sync"
 	"time"
-	
+
 	"github.com/gorilla/websocket"
 
 	"s5m-server/internal/agent"
-
 	"s5m-server/internal/mihomodns"
 )
 
