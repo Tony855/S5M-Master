@@ -74,6 +74,8 @@ type browserControlMessage struct {
 	PasswordNew     string          `json:"new"`
 }
 
+var browserEventsRPCSlots = make(chan struct{}, 32)
+
 var browserEventsUpgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 4096,
@@ -238,11 +240,11 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		}
 		switch message.Type {
 		case "monitor.overview.get":
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleOverview, httptest.NewRequest(http.MethodGet, "/api/v1/monitor/overview", nil))
+			a.runBrowserHTTPHandlerAsync(client, message.RequestID, a.handleOverview, httptest.NewRequest(http.MethodGet, "/api/v1/monitor/overview", nil), browserEventsRPCSlots)
 		case "agents.list.get":
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleGetAgents, httptest.NewRequest(http.MethodGet, "/api/v1/agents", nil))
+			a.runBrowserHTTPHandlerAsync(client, message.RequestID, a.handleGetAgents, httptest.NewRequest(http.MethodGet, "/api/v1/agents", nil), browserEventsRPCSlots)
 		case "proxies.list.get":
-			a.runBrowserHTTPHandler(client, message.RequestID, a.handleListProxies, httptest.NewRequest(http.MethodGet, "/api/v1/proxies", nil))
+			a.runBrowserHTTPHandlerAsync(client, message.RequestID, a.handleListProxies, httptest.NewRequest(http.MethodGet, "/api/v1/proxies", nil), browserEventsRPCSlots)
 		case "auth.password.change":
 			body, _ := json.Marshal(map[string]string{"old": message.PasswordOld, "new": message.PasswordNew})
 			req := httptest.NewRequest(http.MethodPut, "/api/v1/auth/password", strings.NewReader(string(body)))
@@ -510,6 +512,28 @@ func (a *App) runBrowserHTTPHandler(client *browserEventClient, requestID string
 		fmt.Printf("browser_ws: rpc response write failed user=%q request_id=%q path=%q: %v\n", client.username, requestID, req.URL.Path, err)
 	}
 }
+
+// runBrowserHTTPHandlerAsync keeps the WebSocket read loop available for
+ // control frames while dashboard snapshot handlers perform database work.
+ // The shared semaphore bounds aggregate snapshot concurrency across clients.
+ func (a *App) runBrowserHTTPHandlerAsync(client *browserEventClient, requestID string, handler http.HandlerFunc, req *http.Request, slots chan struct{}) {
+ 	select {
+ 	case slots <- struct{}{}:
+ 		go func() {
+ 			defer func() { <-slots }()
+ 			started := time.Now()
+ 			a.runBrowserHTTPHandler(client, requestID, handler, req)
+ 			if elapsed := time.Since(started); elapsed >= 2*time.Second {
+ 				fmt.Printf("browser_ws: slow rpc user=%q request_id=%q duration_ms=%d path=%q\\n", client.username, requestID, elapsed.Milliseconds(), req.URL.Path)
+ 			}
+ 		}()
+ 	default:
+ 		_ = client.writeJSON(map[string]any{
+ 			"type": "request.result", "request_id": requestID, "ok": false,
+ 			"error": "实时请求繁忙，请稍后重试",
+ 		})
+ 	}
+ }
 
 func (a *App) publishBrowserEvent(event map[string]any) {
 	a.browserWSMu.Lock()
