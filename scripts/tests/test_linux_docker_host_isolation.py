@@ -251,7 +251,7 @@ class PolicyTests(unittest.TestCase):
             host.apply_nftables(script, runner=fake_runner)
         self.assertNotIn(chr(92) + "n", calls[1][1]["input"])
         self.assertEqual([c[0][:2] for c in calls],
-                         [["nft", "list"], ["nft", "-j"], ["nft", "-c"], ["nft", "-f"], ["nft", "-a"], ["nft", "-j"]])
+                         [["nft", "list"], ["nft", "-c"], ["nft", "-f"], ["nft", "-a"], ["nft", "-j"]])
         self.assertIn("s5m-agent-host-isolation-owned-v1", calls[2][1]["input"])
         self.assertNotIn("flush ruleset", calls[2][1]["input"])
 
