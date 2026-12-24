@@ -453,8 +453,17 @@ wait_for_agent_container_startup() {
   return 1
 }
 
+HOST_BINDINGS_FILE="/run/s5m-agent-host-isolation/deploy-agent.${BASHPID}.json"
+host_publish_args=()
+for ((host_i=0; host_i<${#args[@]}; host_i++)); do
+  if [[ "${args[$host_i]}" == "-p" ]]; then
+    (( host_i + 1 < ${#args[@]} )) || die "Docker -p 参数缺少端口映射。"
+    host_publish_args+=(--publish "${args[$((host_i + 1))]}")
+    ((host_i+=1))
+  fi
+done
 s5m_host_isolation_bootstrap_assets "$SCRIPT_DIR" || die "Linux Docker Host 执行器组件初始化失败；未触碰现有容器。"
-s5m_host_isolation_prepare "$IMAGE" "$CONTAINER_NAME" || die "Linux Docker Host 执行器准备失败；未触碰现有容器。"
+s5m_host_isolation_prepare "$IMAGE" "$CONTAINER_NAME" "$HOST_BINDINGS_FILE" "${host_publish_args[@]}" || die "Host Isolation 执行器或已启用策略准备失败；未触碰现有容器。"
 
 if docker container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
   HAD_OLD=1
@@ -481,7 +490,7 @@ if ! docker "${args[@]}"; then
   deployment_failed "候选容器创建失败；保留候选现场，不恢复旧容器。"
 fi
 
-s5m_host_isolation_reconcile "$CONTAINER_NAME" || deployment_failed "Host 动态规则接管失败；pre-start guard 保留。"
+s5m_host_isolation_reconcile "$CONTAINER_NAME" || deployment_failed "已启用 Host Isolation 动态规则接管失败；保留 pre-start guard。"
 wait_for_agent_container_startup
 handle_agent_business_readiness
 
