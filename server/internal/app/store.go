@@ -332,6 +332,9 @@ func (s *Store) AckAgentCommandWithConfig(machineCode, commandID, status, messag
 			"id": commandID, "type": pendingType, "status": status,
 			"message": message, "updated_at": updatedAt,
 		}
+		if strings.TrimSpace(config) != "" {
+			resultFields["config"] = config
+		}
 		result, marshalErr := json.Marshal(resultFields)
 		if marshalErr != nil { return false, false, marshalErr }
 
