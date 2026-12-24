@@ -391,7 +391,7 @@
                     <el-button size="small" plain class="instance-copy-button" @click="safeCopy(item.code)">复制机器码</el-button>
                   </div>
                 </div>
-                <div class="instance-statuses" role="group" aria-label="授权状态与连接状态">
+                <div class="instance-statuses" role="group" aria-label="实例授权与连接状态">
                   <span class="instance-status-item"><span class="instance-status-label">授权状态</span><span :class="item.authorized ? 'status-badge status-online' : 'status-badge status-offline'">{{ item.authorized ? '已授权' : (item.tokenConfigured ? '待授权' : '未授权') }}</span></span>
                   <span class="instance-status-item"><span class="instance-status-label">连接状态</span><span :class="item.online ? 'status-badge status-online' : 'status-badge status-offline'">{{ item.online ? '在线' : '离线' }}</span></span>
                 </div>
