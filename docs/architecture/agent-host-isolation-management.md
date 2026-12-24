@@ -61,7 +61,13 @@ A disable operation is intentionally not part of the first executor protocol. Un
 - A disable request is a distinct lifecycle operation, not an empty allowlist. Before removing S5M-owned protection, inspect current Docker publications and require an explicit, separately confirmed unsafe-exposure acknowledgement if any non-loopback Agent publication remains. Never touch SSH or unrelated firewall resources.
 - If teardown cannot be proven safe, reject disable and keep the last-known protection.
 
-## Current implementation boundary\n\nThe first backend slice provides strict CIDR normalization, per-Agent desired-state persistence, optimistic generation checks, admin-only HTTP route registration, and generic-settings redaction. The API explicitly reports `pending_agent_protocol`; it does not claim that a firewall policy was delivered or applied. Code inspection confirmed that the Go Agent runs inside Docker while the existing controller and policy are host resources; command execution must therefore use the dedicated host-side Unix-socket executor specified above, not invoke host commands from the container. Durable audit storage, that host executor and authenticated command/ACK integration, observed-state persistence, safe-disable execution, and the management UI remain outstanding.\n\n## Rollout and acceptance gates
+## Current implementation boundary
+
+The PR now includes the constrained host-side Unix-socket executor, a root-owned applied-generation journal, strict request and digest validation, a systemd service, installer integration, and a read-only mount of only the dedicated socket directory into the Linux Docker Agent container. The executor accepts only `apply_policy`, requires a root peer on rootful Docker, rejects disable, and reports success only after the existing controller and independent host evidence both verify.
+
+The Agent WebSocket command delivery/ACK integration is still outstanding, so the Master API continues to report `pending_agent_protocol`. Durable control-plane audit records, observed/applied-state projection, safe-disable execution, and the management UI are also outstanding. The executor's host-side journal is not a substitute for the control-plane ACK/audit store.
+
+## Rollout and acceptance gates
 
 1. Add backend persistence, strict DTO validation, generation/digest handling, admin-only endpoints and audit tests.
 2. Add Agent command execution, durable journal/replay behavior, restart reconciliation and Linux-only runtime tests.
