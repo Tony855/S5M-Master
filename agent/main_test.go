@@ -1452,7 +1452,7 @@ func TestReportHeartbeatDoesNotFallBackWhenWebSocketAckIsInvalid(t *testing.T) {
 						return
 					}
 					var heartbeat map[string]any
-					if err := readControlMessage(&heartbeat); err != nil {
+					if err := conn.ReadJSON(&heartbeat); err != nil {
 						t.Errorf("read heartbeat: %v", err)
 						return
 					}
