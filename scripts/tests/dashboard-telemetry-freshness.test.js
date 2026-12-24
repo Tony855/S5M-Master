@@ -6,11 +6,13 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync('server/web/app.js', 'utf8');
 const instanceMarkup = fs.readFileSync('server/web/index.html', 'utf8');
-assert.match(instanceMarkup, /授权状态[\s\S]*item\.authorized \? '已授权'/,
+const instanceStatusMarkup = instanceMarkup.match(/<div class="instance-statuses"[\s\S]*?<\/div>/);
+assert.ok(instanceStatusMarkup, 'Master instance status group must exist');
+assert.match(instanceStatusMarkup[0], /授权状态[\s\S]*item\.authorized \? '已授权'/,
   'Master instance cards must display authorization state, not registration state');
-assert.match(instanceMarkup, /连接状态[\s\S]*item\.online \? '在线' : '离线'/,
+assert.match(instanceStatusMarkup[0], /连接状态[\s\S]*item\.online \? '在线' : '离线'/,
   'Master instance cards must display connection state once with a concise label');
-assert.doesNotMatch(instanceMarkup, /item\.registered \? '已注册'|Agent 在线|Agent 离线/,
+assert.doesNotMatch(instanceStatusMarkup[0], /item\.registered|已注册|Agent 在线|Agent 离线/,
   'Master instance cards must not expose duplicate registration/online badges');
 assert.doesNotMatch(source, /smartdns/i, 'Master UI must not expose retired SmartDNS functionality');
 const helper = source.match(/const isTelemetryFresh = \(node, now = Date\.now\(\)\) => \{[\s\S]*?\n    \};/);
