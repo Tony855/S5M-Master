@@ -16,7 +16,7 @@ func TestHostIsolationDesiredStateAndAuditCommitAtomically(t *testing.T) {
 
 	after := map[string]any{"version": 1, "enabled": true, "generation": 1, "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "policy": map[string]any{"version": 1}}
 	afterJSON, _ := json.Marshal(after)
-	command := `{"id":"host-isolation-audit-command","type":"host_isolation.apply","generation":1}`
+	command := `{"id":"host-isolation-audit-command","type":"host_isolation.apply","generation":1,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","enabled":true}`
 
 	if err := store.SaveAgentHostIsolationDesiredState(machine, hostIsolationSettingKey(machine), string(afterJSON), command, "admin-test", 1, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); err != nil {
 		t.Fatalf("save desired state, command and audit: %v", err)
