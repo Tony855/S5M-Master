@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,7 +11,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-func TestBrowserSnapshotRPCDispatchKeepsWebSocketReadLoopResponsive(t *testing.T) {
+func TestBrowserRPCDispatchKeepsWebSocketReadLoopResponsive(t *testing.T) {
 	serverConnReady := make(chan *websocket.Conn, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := browserEventsUpgrader.Upgrade(w, r, nil)
@@ -65,17 +66,15 @@ func TestBrowserSnapshotRPCDispatchKeepsWebSocketReadLoopResponsive(t *testing.T
 	release := make(chan struct{})
 	slots := make(chan struct{}, 1)
 	dispatchStarted := time.Now()
-	(&App{}).runBrowserHTTPHandlerAsync(
-		&browserEventClient{conn: serverConn, username: "test-admin"},
-		"slow-snapshot",
-		func(w http.ResponseWriter, r *http.Request) {
-			close(started)
-			<-release
-			writeJSON(w, http.StatusOK, map[string]string{"state": "ready"})
-		},
-		httptest.NewRequest(http.MethodGet, "/api/v1/monitor/overview", nil),
-		slots,
-	)
+	serverClient := &browserEventClient{conn: serverConn, username: "test-admin"}
+	(&App{}).runBrowserRPCAsync(serverClient, "slow-rpc", slots, func(ctx context.Context) {
+		close(started)
+		<-release
+		_ = serverClient.writeJSON(map[string]any{
+			"type": "request.result", "request_id": "slow-rpc", "ok": true,
+			"data": map[string]string{"state": "ready"},
+		})
+	})
 	if elapsed := time.Since(dispatchStarted); elapsed > 100*time.Millisecond {
 		t.Fatalf("dispatch blocked for %s; want immediate return", elapsed)
 	}
@@ -100,7 +99,7 @@ func TestBrowserSnapshotRPCDispatchKeepsWebSocketReadLoopResponsive(t *testing.T
 	close(release)
 	select {
 	case result := <-resultReceived:
-		if result["request_id"] != "slow-snapshot" || result["ok"] != true {
+		if result["request_id"] != "slow-rpc" || result["ok"] != true {
 			t.Fatalf("unexpected snapshot response: %#v", result)
 		}
 	case err := <-readErrors:
