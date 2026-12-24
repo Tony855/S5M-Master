@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 
 const source = fs.readFileSync('server/web/app.js', 'utf8');
+const html = fs.readFileSync('server/web/index.html', 'utf8');
 
 const overview = source.match(/const loadOverview = async \(\) => \{[\s\S]*?\n    \};/);
 assert.ok(overview, 'dashboard overview loader must exist');
@@ -41,5 +42,33 @@ assert.match(token[0], /typeof data\.token !== 'string' \|\| !data\.token\.trim\
   'token generation must reject missing or malformed token values');
 assert.match(token[0], /finally \{ generating\.value = false; \}/,
   'token generation busy state must always be released');
+
+const hostIsolationOpen = source.match(/const openAgentHostIsolation = async \(code\) => \{[\s\S]*?\n    \};/);
+assert.ok(hostIsolationOpen, 'Host Isolation dialog loader must exist');
+assert.match(hostIsolationOpen[0], /host-isolation\/audit\?limit=30/,
+  'Host Isolation dialog must load the durable per-Agent audit history');
+assert.match(hostIsolationOpen[0], /hostIsolationState\.value = stateData/,
+  'Host Isolation desired state must be rendered from the API response');
+
+const hostIsolationSave = source.match(/const saveAgentHostIsolation = async \(\) => \{[\s\S]*?\n    \};/);
+assert.ok(hostIsolationSave, 'Host Isolation save handler must exist');
+assert.match(hostIsolationSave[0], /expected_generation:/,
+  'Host Isolation writes must carry optimistic generation fencing');
+assert.match(hostIsolationSave[0], /enabled: true/,
+  'The UI must not expose a disable transition in this release');
+assert.match(hostIsolationSave[0], /不代表已生效/,
+  'The UI must distinguish desired state from verified applied state');
+
+const hostIsolationRetry = source.match(/const retryAgentHostIsolation = async \(\) => \{[\s\S]*?\n    \};/);
+assert.ok(hostIsolationRetry, 'Host Isolation retry handler must exist');
+assert.match(hostIsolationRetry[0], /host-isolation\/retry/,
+  'The retry button must call the explicit retry endpoint');
+
+assert.match(html, /@click="openAgentHostIsolation\(item\.code\)">主机白名单/,
+  'Each Agent row must expose its own Host Isolation editor');
+assert.match(html, /hostIsolationAudit/,
+  'The Host Isolation dialog must render administrator audit history');
+assert.match(html, /空白列表代表拒绝所有/,
+  'The UI must explain that an empty allowlist means deny-all, not disable');
 
 console.log('PASS admin page response contract regression tests');
