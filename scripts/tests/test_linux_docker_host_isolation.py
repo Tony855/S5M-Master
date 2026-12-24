@@ -208,6 +208,10 @@ class PolicyTests(unittest.TestCase):
             if command[:2] == ["systemctl", "disable"]:
                 self.assertEqual(command[2], "--now")
                 self.assertTrue(command[3].startswith("s5m-agent-host-isolation-"))
+                self.assertNotEqual(command[3], "s5m-agent-host-isolation-reconcile.service")
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            if command[:2] == ["systemctl", "stop"]:
+                self.assertEqual(command[2], "s5m-agent-host-isolation-reconcile.service")
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
             if command[:3] == ["nft", "delete", "table"]:
                 present[0] = False
@@ -244,7 +248,7 @@ class PolicyTests(unittest.TestCase):
             calls.append(command)
             if command[:3] == ["nft", "list", "table"]:
                 return SimpleNamespace(returncode=1, stdout="", stderr="Error: No such file or directory")
-            if command[:2] == ["systemctl", "disable"]:
+            if command[:2] == ["systemctl", "disable"] or command[:2] == ["systemctl", "stop"]:
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
             raise AssertionError(command)
         with tempfile.TemporaryDirectory() as root, patch.object(host, "LOCK_FILE", str(Path(root) / "lock")):
