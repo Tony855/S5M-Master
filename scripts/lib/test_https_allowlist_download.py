@@ -274,11 +274,11 @@ class DownloadPolicyTests(unittest.TestCase):
             opener = SequenceOpener()
             with patch.object(downloader.urllib.request, "build_opener", return_value=opener):
                 with patch.object(downloader.random, "uniform", side_effect=lambda low, high: high):
-                downloader.download(
-                    "https://raw.githubusercontent.com/file", output, digest, self.hosts, 1024,
-                    max_attempts=3, retry_base_seconds=2, retry_max_seconds=3,
-                    sleep=delays.append,
-                )
+                    downloader.download(
+                        "https://raw.githubusercontent.com/file", output, digest, self.hosts, 1024,
+                        max_attempts=3, retry_base_seconds=2, retry_max_seconds=3,
+                        sleep=delays.append,
+                    )
             self.assertEqual(opener.calls, 3)
             self.assertEqual(delays, [2, 3])
             self.assertEqual(output.read_bytes(), data)
