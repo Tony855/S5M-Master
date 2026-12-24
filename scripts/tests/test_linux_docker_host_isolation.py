@@ -193,13 +193,16 @@ class PolicyTests(unittest.TestCase):
 
     def test_disable_stops_only_s5m_units_and_deletes_only_owned_table(self):
         calls = []
+        present = [True]
         owned = json.dumps({"nftables":[{"table":{
             "family":"inet","name":"s5m_agent_host",
             "comment":"s5m-agent-host-isolation-owned-v1"}}]})
         def runner(command, **kwargs):
             calls.append(command)
             if command[:3] == ["nft", "list", "table"]:
-                return SimpleNamespace(returncode=0, stdout="table inet s5m_agent_host {}", stderr="")
+                if present[0]:
+                    return SimpleNamespace(returncode=0, stdout="table inet s5m_agent_host {}", stderr="")
+                return SimpleNamespace(returncode=1, stdout="", stderr="Error: No such file or directory")
             if command[:4] == ["nft", "-j", "list", "table"]:
                 return SimpleNamespace(returncode=0, stdout=owned, stderr="")
             if command[:2] == ["systemctl", "disable"]:
@@ -207,6 +210,7 @@ class PolicyTests(unittest.TestCase):
                 self.assertTrue(command[3].startswith("s5m-agent-host-isolation-"))
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
             if command[:3] == ["nft", "delete", "table"]:
+                present[0] = False
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
             raise AssertionError(command)
         with tempfile.TemporaryDirectory() as root, patch.object(host, "LOCK_FILE", str(Path(root) / "lock")):
@@ -214,6 +218,7 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(result["verified"])
         self.assertTrue(result["disabled"])
         self.assertEqual(calls.count(["nft", "delete", "table", "inet", "s5m_agent_host"]), 1)
+        self.assertEqual(sum(command[:3] == ["nft", "list", "table"] for command in calls), 3)
         self.assertFalse(any("flush" in command for command in calls))
 
     def test_disable_refuses_foreign_table_before_stopping_services(self):
