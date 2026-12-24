@@ -43,6 +43,20 @@ test "$(stat -c '%a' "$PLACEHOLDER_DATA/config.yaml")" = 600
 test "$(sed -n '1p' "$S5M_AGENT_CALLS")" = "--recover-config-transaction-before-services"
 test "$(sed -n '2p' "$S5M_AGENT_CALLS")" = "--ensure-v2net-dns-bootstrap-before-services"
 
+# RouterOS image must run the same lifecycle recovery before DNS bootstrap.
+ROUTEROS_INIT="$ROOT/agent/routeros/cont-init.d/10-mihomo-config"
+ROUTEROS_DATA="$TMP/routeros-data"
+: > "$S5M_AGENT_CALLS"
+MIHOMO_HOME="$ROUTEROS_DATA" \
+MIHOMO_INITIAL_BIN="$TMP/mihomo" \
+DEFAULT_CONFIG_PATH="$TMP/default.yaml" \
+S5M_AGENT_BINARY="$S5M_AGENT_BINARY" \
+S5M_AGENT_CALLS="$S5M_AGENT_CALLS" \
+  sh "$ROUTEROS_INIT"
+test -x "$ROUTEROS_DATA/bin/mihomo"
+test "$(sed -n '1p' "$S5M_AGENT_CALLS")" = "--recover-config-transaction-before-services"
+test "$(sed -n '2p' "$S5M_AGENT_CALLS")" = "--ensure-v2net-dns-bootstrap-before-services"
+
 # Existing config is protected on every boot.
 : > "$S5M_AGENT_CALLS"
 chmod 0644 "$DATA/config.yaml"
