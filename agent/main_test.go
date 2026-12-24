@@ -2931,3 +2931,22 @@ rules:
 		t.Fatalf("failed validation left a candidate file: stat err=%v", statErr)
 	}
 }
+
+func TestAgentConfigNotApprovedKeepsControlSessionNonFatal(t *testing.T) {
+	cases := []struct {
+		responseType string
+		wantNonFatal bool
+	}{
+		{responseType: "config.not_approved", wantNonFatal: true},
+		{responseType: "config.unchanged", wantNonFatal: false},
+		{responseType: "config.sync", wantNonFatal: false},
+		{responseType: "error", wantNonFatal: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.responseType, func(t *testing.T) {
+			if got := agentConfigResponseIsNonFatal(tc.responseType); got != tc.wantNonFatal {
+				t.Fatalf("agentConfigResponseIsNonFatal(%q) = %v, want %v", tc.responseType, got, tc.wantNonFatal)
+			}
+		})
+	}
+}
