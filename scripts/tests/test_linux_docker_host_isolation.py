@@ -241,17 +241,17 @@ class PolicyTests(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
             if command[:2] == ["nft", "-f"]:
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
-            if command[:3] == ["nft", "-a", "list"]:
-                return SimpleNamespace(returncode=0, stdout='table inet s5m_agent_host { set trusted4 { type ipv4_addr; } set trusted6 { type ipv6_addr; } chain input_guard { } chain forward_guard { } }', stderr="")
             if command[:4] == ["nft", "-j", "list", "table"]:
                 return SimpleNamespace(returncode=0, stdout=json.dumps({"nftables":[{"table":{"family":"inet","name":"s5m_agent_host","comment":"s5m-agent-host-isolation-owned-v1"}}]}), stderr="")
+            if command[:3] == ["nft", "-a", "list"]:
+                return SimpleNamespace(returncode=0, stdout='table inet s5m_agent_host { set trusted4 { type ipv4_addr; } set trusted6 { type ipv6_addr; } chain input_guard { } chain forward_guard { } }', stderr="")
             raise AssertionError(command)
-        script = "add table inet s5m_agent_host" + chr(10)
+        script = 'add table inet s5m_agent_host { comment "s5m-agent-host-isolation-owned-v1"; }' + chr(10)
         with tempfile.TemporaryDirectory() as root, patch.object(host, "LOCK_FILE", str(Path(root) / "lock")):
             host.apply_nftables(script, runner=fake_runner)
         self.assertNotIn(chr(92) + "n", calls[1][1]["input"])
         self.assertEqual([c[0][:2] for c in calls],
-                         [["nft", "list"], ["nft", "-c"], ["nft", "-f"], ["nft", "-a"], ["nft", "-j"]])
+                         [["nft", "list"], ["nft", "-j"], ["nft", "-c"], ["nft", "-f"], ["nft", "-a"], ["nft", "-j"]])
         self.assertIn("s5m-agent-host-isolation-owned-v1", calls[2][1]["input"])
         self.assertNotIn("flush ruleset", calls[2][1]["input"])
 
@@ -268,7 +268,7 @@ class PolicyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root, patch.object(host, "LOCK_FILE", str(Path(root) / "lock")):
             with self.assertRaisesRegex(host.PolicyError, "ownership marker is missing"):
                 host.apply_nftables("add table inet s5m_agent_host\\n", runner=fake_runner)
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 2)
         self.assertFalse(any(item[0][:2] == ["nft", "-f"] for item in calls))
 
     def test_post_apply_verification_failure_restores_previous_prestart_guard(self):
@@ -278,6 +278,13 @@ class PolicyTests(unittest.TestCase):
             calls.append((command, kwargs))
             if command[:3] == ["nft", "list", "table"]:
                 return SimpleNamespace(returncode=0, stdout=previous, stderr="")
+            if command[:4] == ["nft", "-j", "list", "table"]:
+                reads = sum(1 for item in calls if item[0][:4] == ["nft", "-j", "list", "table"])
+                comment = "s5m-agent-host-isolation-owned-v1" if reads == 1 else None
+                table = {"family": "inet", "name": "s5m_agent_host"}
+                if comment:
+                    table["comment"] = comment
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"nftables":[{"table":table}]}), stderr="")
             if command[:3] == ["nft", "-c", "-f"]:
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
             if command[:3] == ["nft", "-a", "list"]:
@@ -301,6 +308,8 @@ class PolicyTests(unittest.TestCase):
             calls.append((command, kwargs))
             if command[:3] == ["nft", "list", "table"]:
                 return SimpleNamespace(returncode=0, stdout=previous, stderr="")
+            if command[:4] == ["nft", "-j", "list", "table"]:
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"nftables":[{"table":{"family":"inet","name":"s5m_agent_host","comment":"s5m-agent-host-isolation-owned-v1"}}]}), stderr="")
             if command[:3] == ["nft", "-c", "-f"]:
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
             if command[:2] == ["nft", "-f"]:
@@ -310,7 +319,7 @@ class PolicyTests(unittest.TestCase):
             with self.assertRaisesRegex(host.PolicyError, "atomic apply failed"):
                 host.apply_nftables("add table inet s5m_agent_host\n", runner=fake_runner)
         self.assertEqual([item[0][:2] for item in calls],
-                         [["nft", "list"], ["nft", "-c"], ["nft", "-f"]])
+                         [["nft", "list"], ["nft", "-j"], ["nft", "-c"], ["nft", "-f"]])
         self.assertEqual(calls[1][1]["input"], calls[2][1]["input"])
         self.assertFalse(any(item[0][:3] == ["nft", "-a", "list"] for item in calls))
 
