@@ -1452,7 +1452,7 @@ func TestReportHeartbeatDoesNotFallBackWhenWebSocketAckIsInvalid(t *testing.T) {
 						return
 					}
 					var heartbeat map[string]any
-					if err := conn.ReadJSON(&heartbeat); err != nil {
+					if err := readControlMessage(&heartbeat); err != nil {
 						t.Errorf("read heartbeat: %v", err)
 						return
 					}
@@ -3011,6 +3011,29 @@ func TestRunAgentWebSocketSessionKeepsSocketAfterConfigNotApproved(t *testing.T)
 		}
 		defer conn.Close()
 
+		// The Agent publishes telemetry concurrently on this same socket.
+		// Ignore telemetry frames while asserting the ordered control protocol.
+		readControlMessage := func(target any) error {
+			for {
+				var raw map[string]json.RawMessage
+				if err := conn.ReadJSON(&raw); err != nil {
+					return err
+				}
+				var messageType string
+				if err := json.Unmarshal(raw["type"], &messageType); err != nil {
+					return err
+				}
+				if messageType == "telemetry" {
+					continue
+				}
+				data, err := json.Marshal(raw)
+				if err != nil {
+					return err
+				}
+				return json.Unmarshal(data, target)
+			}
+		}
+
 		if err := conn.WriteJSON(map[string]any{
 			"type": "welcome", "protocol": 1, "heartbeat_interval_sec": 5,
 		}); err != nil {
@@ -3023,7 +3046,7 @@ func TestRunAgentWebSocketSessionKeepsSocketAfterConfigNotApproved(t *testing.T)
 				Type string `json:"type"`
 				ID   string `json:"id"`
 			}
-			if err := conn.ReadJSON(&heartbeat); err != nil {
+			if err := readControlMessage(&heartbeat); err != nil {
 				t.Errorf("read heartbeat cycle %d: %v", cycle+1, err)
 				return
 			}
@@ -3043,7 +3066,7 @@ func TestRunAgentWebSocketSessionKeepsSocketAfterConfigNotApproved(t *testing.T)
 				Type string `json:"type"`
 				ID   string `json:"id"`
 			}
-			if err := conn.ReadJSON(&configRequest); err != nil {
+			if err := readControlMessage(&configRequest); err != nil {
 				t.Errorf("read config request cycle %d: %v", cycle+1, err)
 				return
 			}
@@ -3063,7 +3086,7 @@ func TestRunAgentWebSocketSessionKeepsSocketAfterConfigNotApproved(t *testing.T)
 				Type string `json:"type"`
 				ID   string `json:"id"`
 			}
-			if err := conn.ReadJSON(&commandRequest); err != nil {
+			if err := readControlMessage(&commandRequest); err != nil {
 				t.Errorf("read command request cycle %d: %v", cycle+1, err)
 				return
 			}
@@ -3084,7 +3107,7 @@ func TestRunAgentWebSocketSessionKeepsSocketAfterConfigNotApproved(t *testing.T)
 				ProtocolVersion int    `json:"protocol_version"`
 				ID              string `json:"id"`
 			}
-			if err := conn.ReadJSON(&poll); err != nil {
+			if err := readControlMessage(&poll); err != nil {
 				t.Errorf("read revocation poll cycle %d: %v", cycle+1, err)
 				return
 			}
