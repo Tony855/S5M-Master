@@ -31,6 +31,9 @@ assert 'install-s5m-agent-host-isolation.py" --image "$image" --source-dir "$roo
 assert 'systemctl enable --now s5m-agent-host-isolation-executor.service' in prepare
 assert 's5m_host_isolation_wait_for_executor_socket || return 1' in prepare
 assert 'if systemctl is-enabled --quiet s5m-agent-host-isolation-reconcile.timer' in prepare
+assert 'local applied_state="/var/lib/s5m-agent-host-isolation/applied-policy.json"' in prepare
+assert 'python3 "$root/lib/linux-docker-host-isolation.py" --disable' in prepare
+assert 'A journal identifies a policy explicitly' in prepare
 assert 'if [[ "$isolation_enabled" != "1" ]]; then' in prepare
 assert prepare.index('if [[ "$isolation_enabled" != "1" ]]; then') < prepare.index('--apply-prestart')
 assert '--apply-prestart --bindings-file "$bindings_file"' in prepare
