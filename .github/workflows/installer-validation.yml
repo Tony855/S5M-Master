@@ -68,6 +68,7 @@ on:
       - "scripts/tests/proxy-import-parser.test.js"
       - "scripts/tests/proxy-management-state.test.js"
       - "scripts/tests/dashboard-telemetry-freshness.test.js"
+      - "scripts/tests/admin-page-response-contracts.test.js"
       - ".github/workflows/installer-validation.yml"
   pull_request:
     paths:
@@ -128,6 +129,7 @@ on:
       - "scripts/tests/proxy-import-parser.test.js"
       - "scripts/tests/proxy-management-state.test.js"
       - "scripts/tests/dashboard-telemetry-freshness.test.js"
+      - "scripts/tests/admin-page-response-contracts.test.js"
       - ".github/workflows/installer-validation.yml"
   workflow_dispatch:
 
@@ -427,6 +429,7 @@ jobs:
           node scripts/tests/proxy-import-parser.test.js
           node scripts/tests/proxy-management-state.test.js
           node scripts/tests/dashboard-telemetry-freshness.test.js
+          node scripts/tests/admin-page-response-contracts.test.js
           node scripts/tests/config-yaml-quick-settings.test.js
           node scripts/tests/admin-instance-proxy-mode-feedback.test.js
 

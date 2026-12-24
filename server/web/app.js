@@ -693,7 +693,10 @@ createApp({
       pwdSaving.value = true;
       try {
         const result = await sendBrowserWSControl({ type: 'auth.password.change', old: pwdForm.old, new: pwdForm.new });
-        const data = result.data || result;
+        const data = result && result.data && typeof result.data === 'object' ? result.data : result;
+        if (!result || result.ok !== true || (data && data.ok === false) || (data && data.error)) {
+          throw new Error((data && (data.error || data.message)) || '服务器未确认密码修改成功');
+        }
         pwdDialog.value = false;
         resetPwdForm();
         logout();
@@ -743,8 +746,14 @@ createApp({
       loadingOverview.value = true;
       overviewLoadError.value = '';
       try {
-        const data = await sendBrowserWSControl({ type: 'monitor.overview.get' });
-        const snapshot = data.data || {};
+        const result = await sendBrowserWSControl({ type: 'monitor.overview.get' });
+        const snapshot = result.data;
+        if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
+          throw new Error('服务器返回的仪表盘数据格式无效');
+        }
+        if (Object.prototype.hasOwnProperty.call(snapshot, 'remote_nodes') && !Array.isArray(snapshot.remote_nodes)) {
+          throw new Error('服务器返回的节点概览格式无效');
+        }
         syncServerClock(snapshot.server_time);
         if (statusRevision === agentStatusRevision) {
           overview.value = snapshot;
@@ -761,8 +770,11 @@ createApp({
       loadingSystemLogs.value = true;
       try {
         const result = await sendBrowserWSControl({ type: 'system.logs.get' });
-        const data = result.data || {};
-        systemLogs.value = data.logs || '';
+        const data = result.data;
+        if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.logs !== 'string') {
+          throw new Error('服务器返回的系统日志格式无效');
+        }
+        systemLogs.value = data.logs;
       } catch (e) {
         showMsg(e.message || '读取系统日志失败', 'error');
       } finally {
@@ -1312,7 +1324,10 @@ createApp({
       if (!hasExistingData) agentLoadError.value = '';
       try {
         const result = await sendBrowserWSControl({ type: 'agents.list.get' });
-        const data = result.data || {};
+        const data = result.data;
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+          throw new Error('服务器返回的 Agent 列表格式无效');
+        }
         const firstAgent = Object.values(data).find(item => item && Number(item.server_time) > 0);
         if (firstAgent) syncServerClock(firstAgent.server_time);
         const now = Math.floor(serverNowSeconds());
@@ -1470,13 +1485,18 @@ createApp({
       if (!newMachineCode.value) return showMsg('请输入机器码', 'warning');
       generating.value = true;
       try {
-        const result = await sendBrowserWSControl({ type: 'agent.binding.generate', machine_code: newMachineCode.value });
-        const data = result.data || result;
-        if (data.token) {
-          generatedToken.value = data.token; newMachineCode.value = ''; loadAgentsData();
-        } else { showMsg(data.error || data.message || '生成失败', 'error'); }
+        const machineCode = String(newMachineCode.value || '').trim();
+        if (!machineCode) throw new Error('请输入机器码');
+        const result = await sendBrowserWSControl({ type: 'agent.binding.generate', machine_code: machineCode });
+        const data = result && result.data && typeof result.data === 'object' ? result.data : result;
+        if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.token !== 'string' || !data.token.trim()) {
+          throw new Error((data && (data.error || data.message)) || '服务器未返回有效 Token');
+        }
+        generatedToken.value = data.token;
+        newMachineCode.value = '';
+        await loadAgentsData();
       } catch (e) { showMsg(e.message || '网络错误', 'error'); }
-      generating.value = false;
+      finally { generating.value = false; }
     };
 
     const loadAgentKernelUpdateInfo = async () => {
