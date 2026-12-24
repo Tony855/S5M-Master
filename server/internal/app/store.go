@@ -127,6 +127,48 @@ func (s *Store) GetSettings() (map[string]string, error) {
 	return res, nil
 }
 
+// GetAgentSettings reads only the settings consumed by Agent lists and dashboard telemetry.
+// Avoid scanning unrelated application settings on every admin-page refresh.
+func (s *Store) GetAgentSettings() (map[string]string, error) {
+	rows, err := s.db.Query(`SELECT key, value FROM settings
+		WHERE key = 'agent_token'
+		   OR key LIKE 'agent_machine_%'
+		   OR key LIKE 'agent_lastseen_%'
+		   OR key LIKE 'agent_status_%'
+		   OR key LIKE 'agent_command_result_%'
+		   OR key LIKE 'agent_command_%'
+		   OR key LIKE 'agent_config_requested_at_%'`)
+	if err != nil { return nil, err }
+	defer rows.Close()
+	result := make(map[string]string)
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil { return nil, fmt.Errorf("读取 Agent 设置失败: %w", err) }
+		result[key] = value
+	}
+	if err := rows.Err(); err != nil { return nil, fmt.Errorf("遍历 Agent 设置失败: %w", err) }
+	return result, nil
+}
+
+// ListNodeConfigYAML loads all requested node configs in one query for Agent-list rendering.
+func (s *Store) ListNodeConfigYAML(machineCodes []string) (map[string]string, error) {
+	result := make(map[string]string, len(machineCodes))
+	if len(machineCodes) == 0 { return result, nil }
+	placeholders := make([]string, len(machineCodes))
+	args := make([]any, len(machineCodes))
+	for i, code := range machineCodes { placeholders[i] = "?"; args[i] = code }
+	rows, err := s.db.Query(`SELECT machine_code, yaml_text FROM node_configs WHERE machine_code IN (`+strings.Join(placeholders, ",")+`)`, args...)
+	if err != nil { return nil, err }
+	defer rows.Close()
+	for rows.Next() {
+		var code, yamlText string
+		if err := rows.Scan(&code, &yamlText); err != nil { return nil, err }
+		result[code] = yamlText
+	}
+	if err := rows.Err(); err != nil { return nil, err }
+	return result, nil
+}
+
 // CreateSettingIfAbsent 原子创建配置项；若 key 已存在，不覆盖已有值。
 func (s *Store) CreateSettingIfAbsent(key, value string) (bool, error) {
 	result, err := s.db.Exec(

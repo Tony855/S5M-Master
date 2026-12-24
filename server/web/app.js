@@ -459,6 +459,8 @@ createApp({
           // Resync the full snapshot after every connect/reconnect; WebSocket events are deltas.
           loadAgentsData();
           loadOverview();
+          if (page.value === 'proxies' || page.value === 'instances') loadProxies();
+          if (page.value === 'system') loadSystemLogs();
         };
         socket.onmessage = (event) => {
           if (generation !== browserEventsGeneration || browserEventsStopped || !token.value || browserEventsSocket !== socket) return;
@@ -754,6 +756,9 @@ createApp({
     const switchPage = (v) => {
       if (!PAGES.includes(v)) v = 'dashboard';
       page.value = v;
+      // Navigation can happen before the initial/reconnected socket is ready.
+      // onopen performs the initial snapshot for the active page.
+      if (realtimeStatus.value !== 'connected') return;
       if (v === 'dashboard') loadOverview();
       if (v === 'proxies') { loadProxies(); loadAgentsData(); }
       if (v === 'instances') { loadAgentsData(); loadProxies(); }
@@ -2061,8 +2066,8 @@ createApp({
     onMounted(() => {
       if (token.value) {
         fetch('/api/v1/auth/me', { headers: authHeaders() }).then(r => { if (r.status === 401) logout(); }).catch(() => {});
-        switchPage('dashboard');
-        loadAgentsData(); // 预加载一次 Agent 列表，以便下拉框有数据
+        // The dashboard and Agent snapshots are loaded together after the
+        // authenticated WebSocket is open; avoid requests against a closed socket.
         browserEventsStopped = false;
         connectBrowserEvents();
         startStaleStatusTimer();
