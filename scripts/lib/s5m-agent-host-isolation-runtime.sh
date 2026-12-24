@@ -90,6 +90,9 @@ s5m_host_isolation_prepare() {
     echo "[S5M-Agent][ERROR] 无法持久化自定义容器名；旧容器保持不动" >&2
     return 1
   fi
+  systemctl restart s5m-agent-host-isolation-executor.service || { echo "[S5M-Agent][ERROR] 无法将 Host executor 切换到当前 Agent 容器身份" >&2; return 1; }
+  systemctl is-active --quiet s5m-agent-host-isolation-executor.service || { echo "[S5M-Agent][ERROR] Host executor 重启后未处于 active 状态" >&2; return 1; }
+  [[ -S /run/s5m-agent-host-isolation/control/control.sock && ! -L /run/s5m-agent-host-isolation/control/control.sock ]] || { echo "[S5M-Agent][ERROR] Host executor socket 重建验证失败" >&2; return 1; }
   if python3 - "$bindings_file" <<'PY'
 import json,sys
 with open(sys.argv[1],encoding="utf-8") as stream: value=json.load(stream)
