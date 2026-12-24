@@ -920,7 +920,7 @@ func TestBuildConfigIncludesTUNDNSDefaults(t *testing.T) {
 	}
 }
 
-func TestBuildConfigUsesSharedYAMLAnchorForSameProtocolAndServer(t *testing.T) {
+func TestBuildConfigSerializesEquivalentProxiesWithoutYAMLMergeKeys(t *testing.T) {
 	proxies := []Proxy{
 		{Name: "node-443", Mode: "proxy", Type: "vless", Server: "1.2.3.4", Port: 443, MachineCode: "", Enabled: true,
 			Extra: map[string]any{"uuid": "test-uuid", "network": "tcp", "tls": true, "servername": "example.com"}},
@@ -933,8 +933,8 @@ func TestBuildConfigUsesSharedYAMLAnchorForSameProtocolAndServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build config: %v", err)
 	}
-	if !strings.Contains(got, "&s5m_shared_proxy") || !strings.Contains(got, "<<: *s5m_shared_proxy") {
-		t.Fatalf("expected YAML merge anchor for equivalent proxies:\\n%s", got)
+	if strings.Contains(got, "&s5m_shared_proxy") || strings.Contains(got, "<<:") {
+		t.Fatalf("generated proxy config must not contain YAML merge keys:\\n%s", got)
 	}
 	var decoded map[string]any
 	if err := yaml.Unmarshal([]byte(got), &decoded); err != nil {
@@ -996,12 +996,12 @@ func TestBuildConfigPreservesVMessTransportOptions(t *testing.T) {
 	if !ok || len(alpn) != 2 || alpn[0] != "h2" { t.Fatalf("VMess ALPN missing from generated YAML: %#v", outbound["alpn"]) }
 }
 
-func TestMarshalProxiesWithSharedAnchorFallsBackForDifferentProtocolOptions(t *testing.T) {
+func TestMarshalProxiesWithoutAliasesPreservesDifferentProtocolOptions(t *testing.T) {
 	proxies := []proxyOut{
 		{Name: "vless-a", Type: "vless", Server: "1.2.3.4", Port: 443, Extra: map[string]any{"uuid": "uuid-a"}},
 		{Name: "vless-b", Type: "vless", Server: "1.2.3.4", Port: 8443, Extra: map[string]any{"uuid": "uuid-b"}},
 	}
-	got, err := marshalProxiesWithSharedAnchor(proxies)
+	got, err := marshalProxiesWithoutAliases(proxies)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
@@ -1017,7 +1017,7 @@ func TestMarshalProxiesWithSharedAnchorFallsBackForDifferentProtocolOptions(t *t
 	}
 }
 
-func TestSyncAuthorizedNodeConfigsDoesNotOverwriteSharedProxyAnchorCandidate(t *testing.T) {
+func TestSyncAuthorizedNodeConfigsDoesNotOverwriteSharedProxyCandidate(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-anchor-expansion.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
