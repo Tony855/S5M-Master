@@ -1582,8 +1582,10 @@ createApp({
         if (hostIsolationMachineCode.value === machineCode) await openAgentHostIsolation(machineCode);
         await loadAgentsData();
       } catch (e) {
-        hostIsolationError.value = e.message || '保存主机白名单失败';
-        showMsg(hostIsolationError.value, 'error');
+        if (hostIsolationMachineCode.value === machineCode) {
+          hostIsolationError.value = e.message || '保存主机白名单失败';
+          showMsg(hostIsolationError.value, 'error');
+        }
       } finally {
         hostIsolationSaving.value = false;
       }
@@ -1602,7 +1604,7 @@ createApp({
         if (hostIsolationMachineCode.value === machineCode) await openAgentHostIsolation(machineCode);
         await loadAgentsData();
       } catch (e) {
-        hostIsolationError.value = e.message || '重试排队失败';
+        if (hostIsolationMachineCode.value === machineCode) hostIsolationError.value = e.message || '重试排队失败';
       } finally {
         hostIsolationRetrying.value = false;
       }
@@ -1663,6 +1665,7 @@ createApp({
 
     const queueAgentKernelUpdate = async () => {
       const machineCode = String(kernelUpdateMachineCode.value || '').trim();
+      const generation = kernelUpdateLoadGeneration;
       const version = String(kernelUpdateVersion.value || '').trim();
       const sha256 = String(kernelUpdateSHA256.value || '').trim().toLowerCase();
       if (!machineCode) return showMsg('请先选择目标 Agent', 'warning');
@@ -1678,6 +1681,7 @@ createApp({
           { type: 'warning', confirmButtonText: '一键更新', cancelButtonText: '取消' }
         );
       } catch (_) { return; }
+      if (generation !== kernelUpdateLoadGeneration || kernelUpdateMachineCode.value !== machineCode) return;
       queueingKernelUpdate.value = true;
       try {
         const data = await sendBrowserWSControl({
@@ -1686,7 +1690,7 @@ createApp({
           version,
           sha256
         });
-        kernelUpdateDialog.value = false;
+        if (kernelUpdateMachineCode.value === machineCode) kernelUpdateDialog.value = false;
         showMsg(data.message || '更新任务已排队；Agent 在线时将执行', 'success');
       } catch (e) {
         showMsg(e.message || '排队更新失败', 'error');
