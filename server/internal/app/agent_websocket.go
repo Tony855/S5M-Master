@@ -47,11 +47,17 @@ type browserWSTicket struct {
 	ExpiresAt   time.Time
 }
 
+type browserRPCJob struct {
+	requestID string
+	run       func(context.Context)
+}
+
 type browserEventClient struct {
 	conn        *websocket.Conn
 	username    string
 	authVersion int64
 	ctx         context.Context
+	rpcQueue    chan browserRPCJob
 	mu          sync.Mutex
 }
 
@@ -153,13 +159,17 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	clientCtx, cancelClient := context.WithCancel(context.Background())
-	client := &browserEventClient{conn: conn, username: issued.Username, authVersion: issued.AuthVersion, ctx: clientCtx}
+	client := &browserEventClient{
+		conn: conn, username: issued.Username, authVersion: issued.AuthVersion,
+		ctx: clientCtx, rpcQueue: make(chan browserRPCJob, 8),
+	}
 	a.browserWSMu.Lock()
 	if a.browserWSClients == nil {
 		a.browserWSClients = make(map[*browserEventClient]struct{})
 	}
 	a.browserWSClients[client] = struct{}{}
 	a.browserWSMu.Unlock()
+	go a.runBrowserRPCWorker(client, browserEventsRPCSlots)
 	defer func() {
 		cancelClient()
 		a.browserWSMu.Lock()
@@ -186,10 +196,9 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			case <-pingDone:
 				return
 			case <-ticker.C:
-				client.mu.Lock()
-				_ = client.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+				// Gorilla permits WriteControl concurrently with data writes.
+				// Do not queue heartbeat behind a slow JSON response.
 				err := client.conn.WriteControl(websocket.PingMessage, []byte("s5m"), time.Now().Add(5*time.Second))
-				client.mu.Unlock()
 				if err != nil {
 					fmt.Printf("browser_ws: ping failed user=%q: %v\n", client.username, err)
 					_ = client.conn.Close()
@@ -234,7 +243,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": "", "ok": false, "error": "缺少 request_id，无法关联操作结果"})
 			continue
 		}
-		a.runBrowserRPCAsync(client, message.RequestID, browserEventsRPCSlots, func(rpcCtx context.Context) {
+		a.enqueueBrowserRPC(client, message.RequestID, func(rpcCtx context.Context) {
 		// Revalidate the administrator session for every browser RPC, not only
 		// when the one-time WebSocket ticket is exchanged.
 		u, authErr := a.store.UserByUsername(client.username)
@@ -522,30 +531,47 @@ func (a *App) runBrowserHTTPHandler(client *browserEventClient, requestID string
 	}
 }
 
-// runBrowserRPCAsync keeps all RPC work, including session revalidation, off
-// the WebSocket read loop. A shared semaphore bounds work across all clients;
-// the connection context cancels queued/running request contexts on disconnect.
-func (a *App) runBrowserRPCAsync(client *browserEventClient, requestID string, slots chan struct{}, fn func(context.Context)) {
+// enqueueBrowserRPC places work on a bounded per-connection queue. A single
+// worker preserves request order for each browser while the read loop remains
+// free to process Ping/Pong and subsequent messages.
+func (a *App) enqueueBrowserRPC(client *browserEventClient, requestID string, fn func(context.Context)) {
 	ctx := client.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	job := browserRPCJob{requestID: requestID, run: fn}
 	select {
 	case <-ctx.Done():
 		return
-	case slots <- struct{}{}:
-		go func() {
-			defer func() { <-slots }()
-			if ctx.Err() != nil {
-				return
-			}
-			fn(ctx)
-		}()
+	case client.rpcQueue <- job:
 	default:
 		_ = client.writeJSON(map[string]any{
 			"type": "request.result", "request_id": requestID, "ok": false,
-			"error": "实时请求繁忙，请稍后重试",
+			"error": "实时请求队列已满，请稍后重试",
 		})
+	}
+}
+
+func (a *App) runBrowserRPCWorker(client *browserEventClient, slots chan struct{}) {
+	ctx := client.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case job := <-client.rpcQueue:
+			select {
+			case <-ctx.Done():
+				return
+			case slots <- struct{}{}:
+				if ctx.Err() == nil {
+					job.run(ctx)
+				}
+				<-slots
+			}
+		}
 	}
 }
 
