@@ -1,0 +1,111 @@
+package app
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+func TestBrowserSnapshotRPCDispatchKeepsWebSocketReadLoopResponsive(t *testing.T) {
+	serverConnReady := make(chan *websocket.Conn, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := browserEventsUpgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		serverConnReady <- conn
+		defer conn.Close()
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}))
+	defer server.Close()
+
+	origin := "http" + server.URL[len("http"):]
+	clientConn, response, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):]+"/", http.Header{"Origin": []string{origin}})
+	if err != nil {
+		t.Fatalf("dial test WebSocket: response=%v err=%v", response, err)
+	}
+	defer clientConn.Close()
+	serverConn := <-serverConnReady
+	defer serverConn.Close()
+
+	pongReceived := make(chan struct{}, 1)
+	clientConn.SetPongHandler(func(string) error {
+		select {
+		case pongReceived <- struct{}{}:
+		default:
+		}
+		return nil
+	})
+	resultReceived := make(chan map[string]any, 1)
+	readErrors := make(chan error, 1)
+	go func() {
+		for {
+			_, payload, readErr := clientConn.ReadMessage()
+			if readErr != nil {
+				readErrors <- readErr
+				return
+			}
+			var result map[string]any
+			if json.Unmarshal(payload, &result) == nil && result["type"] == "request.result" {
+				resultReceived <- result
+				return
+			}
+		}
+	}()
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	slots := make(chan struct{}, 1)
+	dispatchStarted := time.Now()
+	(&App{}).runBrowserHTTPHandlerAsync(
+		&browserEventClient{conn: serverConn, username: "test-admin"},
+		"slow-snapshot",
+		func(w http.ResponseWriter, r *http.Request) {
+			close(started)
+			<-release
+			writeJSON(w, http.StatusOK, map[string]string{"state": "ready"})
+		},
+		httptest.NewRequest(http.MethodGet, "/api/v1/monitor/overview", nil),
+		slots,
+	)
+	if elapsed := time.Since(dispatchStarted); elapsed > 100*time.Millisecond {
+		t.Fatalf("dispatch blocked for %s; want immediate return", elapsed)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("snapshot handler did not start")
+	}
+
+	if err := clientConn.WriteControl(websocket.PingMessage, []byte("probe"), time.Now().Add(time.Second)); err != nil {
+		t.Fatalf("send ping while snapshot is blocked: %v", err)
+	}
+	select {
+	case <-pongReceived:
+		// The socket read side can continue processing control frames.
+	case err := <-readErrors:
+		t.Fatalf("read WebSocket while snapshot is blocked: %v", err)
+	case <-time.After(time.Second):
+		t.Fatal("Pong was not received while the snapshot handler was blocked")
+	}
+
+	close(release)
+	select {
+	case result := <-resultReceived:
+		if result["request_id"] != "slow-snapshot" || result["ok"] != true {
+			t.Fatalf("unexpected snapshot response: %#v", result)
+		}
+	case err := <-readErrors:
+		t.Fatalf("read snapshot result: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("snapshot result was not delivered")
+	}
+}
