@@ -137,6 +137,12 @@ type hostStateTestEnvelope struct {
 
 func TestAgentHostIsolationRejectsDefaultRouteAndUnboundAgent(t *testing.T) {
 	app, code, _ := websocketTestApp(t)
+	emptyEnabled := httptest.NewRecorder()
+	app.handleSaveAgentHostIsolation(emptyEnabled, hostIsolationRequest(http.MethodPut, code,
+		`{"expected_generation":0,"enabled":true,"policy":{"version":1,"trusted_sources":{"ipv4":[],"ipv6":[]}}}`))
+	if emptyEnabled.Code != http.StatusBadRequest {
+		t.Fatalf("enabled empty allowlist status=%d body=%s", emptyEnabled.Code, emptyEnabled.Body.String())
+	}
 	invalid := httptest.NewRecorder()
 	app.handleSaveAgentHostIsolation(invalid, hostIsolationRequest(http.MethodPut, code,
 		`{"expected_generation":0,"enabled":true,"policy":{"version":1,"trusted_sources":{"ipv4":["0.0.0.0/0"],"ipv6":[]}}}`))
