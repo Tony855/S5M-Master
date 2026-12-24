@@ -534,6 +534,27 @@ func validateAuthorizationRevocationFenceV2BeforeDataPlaneStart() error {
 	return nil
 }
 
+// validateAgentDataPlaneLive is used only while an already-started Mihomo
+// child is running. A pending Apply must keep that process alive so the
+// transaction can reload and verify the candidate; if the child exits, the
+// supervisor's strict startup gate below prevents it from being restarted.
+// Locked lifecycle and authorization revocation still stop the live process.
+func validateAgentDataPlaneLive() error {
+	if err := validateAuthorizationRevocationFenceV2BeforeDataPlaneStart(); err != nil {
+		return fmt.Errorf("authorization revocation Fence blocks data-plane runtime: %w", err)
+	}
+	state, err := readAgentRuntimeLifecycleState()
+	if err != nil { return fmt.Errorf("cannot verify Agent lifecycle during data-plane runtime: %w", err) }
+	switch state.Mode {
+	case agentRuntimeBootstrapDirect, agentRuntimeManaged, agentRuntimeManagedPending:
+		return nil
+	case agentRuntimeLocked:
+		return fmt.Errorf("Agent runtime is Locked; stopping live data-plane service")
+	default:
+		return fmt.Errorf("Agent runtime mode %q is not permitted to keep the data plane running", state.Mode)
+	}
+}
+
 func validateAgentDataPlaneStart() error {
 	if err := validateAuthorizationRevocationFenceV2BeforeDataPlaneStart(); err != nil {
 		return fmt.Errorf("authorization revocation Fence blocks data-plane startup: %w", err)
