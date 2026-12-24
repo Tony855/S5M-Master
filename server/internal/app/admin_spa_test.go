@@ -89,6 +89,27 @@ func TestRouterAdminSPAFallbackRetainsNoCacheHeader(t *testing.T) {
 	if got := response.Header().Get("Cache-Control"); got != "no-cache" {
 		t.Fatalf("admin route Cache-Control = %q, want no-cache", got)
 	}
+	if got := response.Header().Get("ETag"); got == "" {
+		t.Fatal("admin route did not include an ETag for safe revalidation")
+	}
+
+	assetRequest := httptest.NewRequest(http.MethodGet, "/app.js", nil)
+	assetResponse := httptest.NewRecorder()
+	handler.ServeHTTP(assetResponse, assetRequest)
+	assetETag := assetResponse.Header().Get("ETag")
+	if assetResponse.Code != http.StatusOK || assetETag == "" {
+		t.Fatalf("static asset returned %d without an ETag", assetResponse.Code)
+	}
+	if got := assetResponse.Header().Get("Cache-Control"); got != "no-cache" {
+		t.Fatalf("static asset Cache-Control = %q, want no-cache revalidation", got)
+	}
+	conditionalRequest := httptest.NewRequest(http.MethodGet, "/app.js", nil)
+	conditionalRequest.Header.Set("If-None-Match", assetETag)
+	conditionalResponse := httptest.NewRecorder()
+	handler.ServeHTTP(conditionalResponse, conditionalRequest)
+	if conditionalResponse.Code != http.StatusNotModified || conditionalResponse.Body.Len() != 0 {
+		t.Fatalf("unchanged static asset returned %d with body %q, want empty 304", conditionalResponse.Code, conditionalResponse.Body.String())
+	}
 }
 
 func TestAdminSPAAssetsSupportConditionalRevalidation(t *testing.T) {
