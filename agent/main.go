@@ -1562,8 +1562,10 @@ func applyAgentHostIsolationCommand(cmd agentCommand) (string, string, error) {
 	if err != nil { return "", "", fmt.Errorf("连接宿主机白名单执行器失败: %w", err) }
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(100*time.Second))
-	if _, err := conn.Write(append(payload, '
-')); err != nil { return "", "", fmt.Errorf("提交宿主机白名单失败: %w", err) }
+	if _, err := conn.Write(append(payload, '\n')); err != nil { return "", "", fmt.Errorf("提交宿主机白名单失败: %w", err) }
+	if unixConn, ok := conn.(*net.UnixConn); ok {
+		if err := unixConn.CloseWrite(); err != nil { return "", "", fmt.Errorf("结束宿主机白名单请求失败: %w", err) }
+	}
 	responseBytes, err := io.ReadAll(io.LimitReader(conn, 4097))
 	if err != nil || len(responseBytes) > 4096 { return "", "", fmt.Errorf("读取宿主机白名单执行结果失败或超限") }
 	var response hostIsolationExecutorResponse
