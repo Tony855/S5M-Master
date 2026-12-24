@@ -58,8 +58,16 @@ s5m_host_isolation_wait_for_executor_socket() {
   return 1
 }
 s5m_host_isolation_prepare() {
-  local image="$1" container="$2"
-  local root="${S5M_HOST_ISOLATION_ROOT:-}" env_tmp
+  local image="$1" container="$2" bindings_file="$3"; shift 3
+  local root="${S5M_HOST_ISOLATION_ROOT:-}" env_tmp unit isolation_enabled=0
+  local -a publish_args=()
+  while (($#)); do
+    [[ "$1" == "--publish" && $# -ge 2 ]] || {
+      echo "[S5M-Agent][ERROR] 无效的 Docker 端口映射参数" >&2
+      return 1
+    }
+    publish_args+=(--publish "$2"); shift 2
+  done
   case "$image" in
     ghcr.io/tony855/s5m-agent-routeros:*)
       echo "[S5M-Agent] RouterOS 镜像：跳过 Linux Host isolation executor"
@@ -81,9 +89,14 @@ s5m_host_isolation_prepare() {
     return 1
   }
 
-  # Install the fixed root executor and its controller files, but do not apply
-  # a firewall policy, create a publication guard, or start reconcile monitors.
-  # Host Isolation remains off until an administrator enables it in Master.
+  # Only an already-enabled administrator policy gets the guarded replacement
+  # path. Fresh installs have no enabled monitor units and remain unfiltered.
+  if systemctl is-enabled --quiet s5m-agent-host-isolation-reconcile.timer ||
+     systemctl is-enabled --quiet s5m-agent-host-isolation-events.service ||
+     systemctl is-enabled --quiet s5m-agent-host-isolation-boot-guard.service; then
+    isolation_enabled=1
+  fi
+
   python3 "$root/lib/install-s5m-agent-host-isolation.py" --image "$image" --source-dir "$root" --no-systemd || return 1
   install -d -m 0700 /run/s5m-agent-host-isolation || return 1
   install -d -m 0700 /etc/s5m-agent || return 1
@@ -107,18 +120,85 @@ s5m_host_isolation_prepare() {
   }
   s5m_host_isolation_wait_for_executor_socket || return 1
 
-  # Existing explicitly enabled policies keep their own event/timer/boot-guard
-  # lifecycle. Updating the executor's container identity must not turn them on
-  # for a fresh Agent or silently remove an administrator's existing policy.
-  if systemctl is-active --quiet s5m-agent-host-isolation-events.service; then
-    systemctl restart s5m-agent-host-isolation-events.service || return 1
+  if [[ "$isolation_enabled" != "1" ]]; then
+    S5M_HOST_ISOLATION_ACTIVE=0
+    echo "[S5M-Agent] Host Isolation 默认关闭；未应用防火墙规则或 Docker 端口保护"
+    return 0
   fi
-  S5M_HOST_ISOLATION_ACTIVE=0
-  echo "[S5M-Agent] Host Isolation 默认关闭；仅主控端管理员主动启用且配置非空白名单后才会应用"
-}
 
+  # Preserve an explicitly enabled policy across upgrades. Pause its monitors
+  # while the old container is replaced, then rebuild the pre-start guard from
+  # the union of candidate publications and reconcile after the new container starts.
+  for unit in s5m-agent-host-isolation-reconcile.timer s5m-agent-host-isolation-events.service s5m-agent-host-isolation-reconcile.service; do
+    if systemctl is-active --quiet "$unit"; then
+      S5M_HOST_ISOLATION_PAUSED_UNITS+=("$unit")
+      systemctl stop "$unit" || {
+        echo "[S5M-Agent][ERROR] 无法暂停 Host reconcile 单元：$unit" >&2
+        s5m_host_isolation_restore_monitors || true
+        return 1
+      }
+      if systemctl is-active --quiet "$unit"; then
+        echo "[S5M-Agent][ERROR] Host reconcile 单元仍在运行：$unit" >&2
+        s5m_host_isolation_restore_monitors || true
+        return 1
+      fi
+    fi
+  done
+
+  python3 "$root/lib/s5m-agent-host-isolation-deploy.py" --container "$container" --output "$bindings_file" "${publish_args[@]}" || return 1
+  local persisted_tmp
+  persisted_tmp="$(mktemp /var/lib/s5m-agent-host-isolation/.published-bindings.XXXXXX)" || return 1
+  if ! install -m 0600 -- "$bindings_file" "$persisted_tmp" ||
+     ! mv -f -- "$persisted_tmp" /var/lib/s5m-agent-host-isolation/published-bindings.json; then
+    rm -f -- "$persisted_tmp"
+    echo "[S5M-Agent][ERROR] 无法持久化 Docker publication bindings" >&2
+    return 1
+  fi
+  python3 "$root/lib/linux-docker-host-isolation.py" --apply-prestart --bindings-file "$bindings_file" || return 1
+  systemctl enable --now s5m-agent-host-isolation-boot-guard.service || return 1
+  S5M_HOST_ISOLATION_ACTIVE=1
+  echo "[S5M-Agent] 已检测到管理员此前启用的 Host Isolation；pre-start guard 已更新"
+}
 s5m_host_isolation_reconcile() {
-  # Firewall policy activation is driven only by an authenticated Master
-  # host_isolation.apply command. Ordinary install/update must not apply it.
-  return 0
+  local container="$1" root="${S5M_HOST_ISOLATION_ROOT:-}"
+  [[ "${S5M_HOST_ISOLATION_ACTIVE:-0}" == "1" ]] || return 0
+  python3 "$root/lib/linux-docker-host-isolation.py" --apply --container "$container" || {
+    echo "[S5M-Agent][ERROR] Host 动态规则接管失败；保留 pre-start guard，不允许将部署标记为成功" >&2
+    return 1
+  }
+  local current_bindings persisted_current
+  install -d -m 0700 /run/s5m-agent-host-isolation || return 1
+  current_bindings="$(mktemp /run/s5m-agent-host-isolation/.current-bindings.XXXXXX)" || return 1
+  persisted_current="$(mktemp /var/lib/s5m-agent-host-isolation/.published-bindings.XXXXXX)" || {
+    rm -f -- "$current_bindings"; return 1;
+  }
+  if ! python3 "$root/lib/s5m-agent-host-isolation-deploy.py" --container "$container" --output "$current_bindings"; then
+    rm -f -- "$current_bindings" "$persisted_current"
+    echo "[S5M-Agent][ERROR] 无法读取当前容器发布端口；保留之前更严格的持久化保护" >&2
+    return 1
+  fi
+  if python3 - "$current_bindings" <<'PY'
+import json,sys
+with open(sys.argv[1],encoding="utf-8") as stream: value=json.load(stream)
+raise SystemExit(0 if value.get("bindings") else 1)
+PY
+  then
+    if ! install -m 0600 -- "$current_bindings" "$persisted_current" ||
+       ! mv -f -- "$persisted_current" /var/lib/s5m-agent-host-isolation/published-bindings.json; then
+      rm -f -- "$current_bindings" "$persisted_current"
+      echo "[S5M-Agent][ERROR] 无法更新开机保护绑定；保留之前更严格的保护" >&2
+      return 1
+    fi
+    systemctl enable --now s5m-agent-host-isolation-boot-guard.service || return 1
+  else
+    rm -f -- /var/lib/s5m-agent-host-isolation/published-bindings.json "$persisted_current"
+    systemctl disable --now s5m-agent-host-isolation-boot-guard.service || return 1
+  fi
+  rm -f -- "$current_bindings"
+  systemctl daemon-reload || return 1
+  systemctl enable --now s5m-agent-host-isolation-events.service || return 1
+  systemctl enable --now s5m-agent-host-isolation-reconcile.timer || return 1
+  python3 "$root/lib/linux-docker-host-isolation.py" --write-evidence --container "$container" || return 1
+  S5M_HOST_ISOLATION_PAUSED_UNITS=()
+  echo "[S5M-Agent] Host Isolation 已启用策略重新收敛并验证"
 }
