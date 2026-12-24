@@ -58,6 +58,7 @@ type browserEventClient struct {
 	username    string
 	authVersion int64
 	ctx         context.Context
+	cancel      context.CancelFunc
 	rpcQueue    chan browserRPCJob
 	mu          sync.Mutex
 }
@@ -163,7 +164,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 	clientCtx, cancelClient := context.WithCancel(context.Background())
 	client := &browserEventClient{
 		conn: conn, username: issued.Username, authVersion: issued.AuthVersion,
-		ctx: clientCtx, rpcQueue: make(chan browserRPCJob, 8),
+		ctx: clientCtx, cancel: cancelClient, rpcQueue: make(chan browserRPCJob, 8),
 	}
 	a.browserWSMu.Lock()
 	if a.browserWSClients == nil {
@@ -254,6 +255,8 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		u, authErr := a.store.UserByUsername(client.username)
 		if authErr != nil || u == nil || !u.Enabled || u.Role != "admin" || u.AuthVersion != client.authVersion {
 			_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "管理员会话已失效，请重新登录"})
+			client.cancel()
+			_ = client.conn.Close()
 			return
 		}
 		switch message.Type {
