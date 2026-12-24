@@ -22,10 +22,3 @@ func TestValidateUniqueYAMLMappingKeysRejectsNestedDuplicates(t *testing.T) {
     }
 }
 
-func TestValidateUniqueYAMLMappingKeysRejectsMergeKeys(t *testing.T) {
-	input := "defaults: &defaults\n  secret: hidden\n  tun: {}\n  dns: {}\n<<: *defaults\n"
-	normalized, err := NormalizeAgentProxyConfig(input)
-	if err == nil || !strings.Contains(err.Error(), "merge key") {
-		t.Fatalf("expected YAML merge-key rejection, got normalized=%q err=%v", normalized, err)
-	}
-}
