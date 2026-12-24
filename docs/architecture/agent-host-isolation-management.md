@@ -69,7 +69,7 @@ The Agent now accepts the typed `host_isolation.apply` WebSocket command, submit
 
 The Agent does not trust a successful policy-file write alone: it requires the host executor to report a matching generation and SHA-256 after the existing controller and independent host evidence both verify. The executor accepts only `apply_policy`, requires a root peer on rootful Docker, and rejects disable.
 
-Still outstanding: a dedicated durable actor audit trail (the existing command-result record stores execution ACK but not a complete administrator audit event), a safe-disable lifecycle, the management UI, exact-head CI completion, and Linux Docker host acceptance. Rootless/user-namespace Docker is not supported by this peer-credential implementation. No production host has been modified.
+The desired-state update, matching Agent command insertion, and administrator audit row are now committed in one PostgreSQL transaction. Audit rows preserve actor username, machine code, action, generation, digest, before/after JSON snapshots, and timestamp; a bounded per-Agent audit-history API is available. An explicit retry endpoint is available only after a failed Host Isolation ACK, and its transaction rechecks the exact current desired snapshot plus the failed result's generation/digest before queuing and recording the retry. Generation fencing is enforced again inside the database transaction, not only by the handler mutex.\n\nStill outstanding: a safe-disable lifecycle, the management UI, exact-head CI completion, and Linux Docker host acceptance. Rootless/user-namespace Docker is not supported by this peer-credential implementation. No production host has been modified.
 
 ## Rollout and acceptance gates
 
