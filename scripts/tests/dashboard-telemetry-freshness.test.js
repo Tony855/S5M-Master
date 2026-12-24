@@ -175,8 +175,8 @@ assert.match(source, /const online = isAgentHeartbeatOnline\(last, now\)/,
   'initial Agent list status must use the canonical heartbeat freshness rule');
 assert.match(staleTimer[0], /let statusChanged = false;/,
   'stale timer tracks whether it mutates Agent status');
-assert.match(staleTimer[0], /statusChanged = true;[\s\S]*return \{ \.\.\.item, online: false/,
-  'Agent-list offline transition must be tracked');
+assert.match(staleTimer[0], /if \(agentEntries\.value\.some\(item => item\.online && !isAgentHeartbeatOnline\(item\.last_seen, now\)\)\) \{[\s\S]*return \{ \.\.\.item, online: false/,
+  'Agent-list offline transition must be guarded and applied only when a node becomes stale');
 assert.match(staleTimer[0], /if \(changed\) \{[\s\S]*statusChanged = true;[\s\S]*overview\.value = withRemoteNodeCounts/,
   'overview stale-state changes must also invalidate snapshots');
 assert.match(staleTimer[0], /if \(agentEntries\.value\.some\(item => item\.online && !isAgentHeartbeatOnline\(item\.last_seen, now\)\)\) \{[\s\S]*agentEntries\.value = agentEntries\.value\.map/,
