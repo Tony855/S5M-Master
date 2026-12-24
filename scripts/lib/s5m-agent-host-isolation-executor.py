@@ -204,50 +204,13 @@ def apply_request(request: Any, runner=subprocess.run, policy_path: Path = POLIC
 
 
 
-def inspect_disable_request(request: Any, runner=subprocess.run, controller: Path = CONTROLLER) -> dict:
-    """Return a read-only Docker publication snapshot; never persist challenge state."""
-    if not isinstance(request, dict) or set(request) != {"version", "operation"}:
-        raise ExecutorError("invalid disable inspection request fields")
-    if isinstance(request["version"], bool) or not isinstance(request["version"], int) or request["version"] != 1 or request["operation"] != "inspect_disable":
-        raise ExecutorError("unsupported disable inspection protocol or operation")
-    container = os.environ.get("S5M_AGENT_CONTAINER", "s5m-agent")
-    if not CONTAINER_PATTERN.fullmatch(container):
-        raise ExecutorError("configured Agent container name is invalid")
-    result = runner([sys.executable, str(controller), "--inspect-disable", "--container", container],
-                    text=True, capture_output=True, check=False, timeout=30)
-    if result.returncode != 0:
-        raise ExecutorError("read-only Docker disable inspection failed")
-    try:
-        inspection = json.loads(result.stdout)
-    except (TypeError, json.JSONDecodeError) as exc:
-        raise ExecutorError("Docker disable inspection returned invalid JSON") from exc
-    if (not isinstance(inspection, dict) or inspection.get("version") != 1 or
-            inspection.get("scope") != "linux-docker-host" or
-            inspection.get("mutated_host_state") is not False or
-            not isinstance(inspection.get("container"), dict) or
-            not isinstance(inspection["container"].get("id"), str) or
-            not re.fullmatch(r"[0-9a-fA-F]{64}", inspection["container"]["id"]) or
-            not SHA256_RE.fullmatch(str(inspection.get("snapshot_sha256", ""))) or
-            not isinstance(inspection.get("requires_confirmation"), bool) or
-            not isinstance(inspection.get("published_bindings"), list)):
-        raise ExecutorError("Docker disable inspection evidence is incomplete")
-    return {
-        "status": "inspected", "container": inspection["container"],
-        "published_bindings": inspection["published_bindings"],
-        "snapshot_sha256": inspection["snapshot_sha256"],
-        "requires_confirmation": inspection["requires_confirmation"],
-        "scope": "linux-docker-host", "mutated_host_state": False,
-    }
-
 def dispatch_request(request: Any, runner=subprocess.run, **kwargs) -> dict:
-    if isinstance(request, dict) and request.get("operation") == "inspect_disable":
-        return inspect_disable_request(request, runner=runner, **{
-            key: value for key, value in kwargs.items() if key == "controller"
-        })
     return apply_request(request, runner=runner, **{
         key: value for key, value in kwargs.items()
         if key in {"policy_path", "state_path", "controller", "require_root"}
     })
+
+
 def _handle_client(connection: socket.socket, runner=subprocess.run) -> None:
     credentials = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
     _pid, uid, _gid = struct.unpack("3i", credentials)
