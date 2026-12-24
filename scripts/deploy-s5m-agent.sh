@@ -788,6 +788,7 @@ do_recreate() {
       "${DEVICE_MAP[@]}" \
       "${CAP_ADD[@]}" \
       -v "${DATA_DIR}:/data" \
+      -v "/run/s5m-agent-host-isolation/control:/run/s5m-agent-host-isolation/control:ro" \
       -e TZ="${TZ_VAL}" \
       "${EXTRA_ENVS[@]}" \
       "${image_id}" >/dev/null; then
