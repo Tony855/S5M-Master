@@ -1,0 +1,156 @@
+package app
+
+import (
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"s5m-server/internal/hostisolation"
+)
+
+const hostIsolationSettingPrefix = "agent_host_isolation_"
+
+var hostIsolationMachineCodePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+type hostIsolationUpdateRequest struct {
+	ExpectedGeneration uint64 `json:"expected_generation"`
+	Enabled            bool   `json:"enabled"`
+	Policy             hostisolation.Policy `json:"policy"`
+}
+
+func hostIsolationSettingKey(machineCode string) string {
+	return hostIsolationSettingPrefix + machineCode
+}
+
+func (a *App) handleGetAgentHostIsolation(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.PathValue("code"))
+	if !hostIsolationMachineCodePattern.MatchString(code) {
+		writeErr(w, http.StatusBadRequest, "Agent machine_code 无效")
+		return
+	}
+	machineToken, globalToken, err := a.store.AgentMachineCredential(code)
+	if err != nil || machineToken == "" || machineToken == globalToken {
+		writeErr(w, http.StatusNotFound, "Agent 不存在或未授权")
+		return
+	}
+	settings, err := a.store.GetSettings()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "读取主机访问白名单失败")
+		return
+	}
+	raw := settings[hostIsolationSettingKey(code)]
+	if raw == "" {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"machine_code": code, "version": 1, "enabled": false,
+			"generation": uint64(0), "sha256": "",
+			"policy": hostisolation.Policy{Version: 1, TrustedSources: hostisolation.TrustedSources{IPv4: []string{}, IPv6: []string{}}},
+			"sync_status": "not_configured", "applied_generation": uint64(0),
+		})
+		return
+	}
+	var state hostisolation.ManagementState
+	if err := json.Unmarshal([]byte(raw), &state); err != nil {
+		writeErr(w, http.StatusInternalServerError, "已保存的主机访问白名单数据损坏")
+		return
+	}
+	state, err = hostisolation.ValidateManagementState(state)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "已保存的主机访问白名单校验失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"machine_code": code, "version": state.Version, "enabled": state.Enabled,
+		"generation": state.Generation, "sha256": state.SHA256, "policy": state.Policy,
+		"sync_status": "pending_agent_protocol", "applied_generation": uint64(0),
+	})
+}
+
+func (a *App) handleSaveAgentHostIsolation(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.PathValue("code"))
+	if !hostIsolationMachineCodePattern.MatchString(code) {
+		writeErr(w, http.StatusBadRequest, "Agent machine_code 无效")
+		return
+	}
+	var in hostIsolationUpdateRequest
+	if err := decodeLimited(r, 64<<10, "64 KiB", &in); err != nil {
+		writeErr(w, decodeErrorStatus(err), "参数错误")
+		return
+	}
+	policy, err := hostisolation.NormalizePolicy(in.Policy)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	a.hostIsolationMu.Lock()
+	defer a.hostIsolationMu.Unlock()
+
+	machineToken, globalToken, err := a.store.AgentMachineCredential(code)
+	if err != nil || machineToken == "" || machineToken == globalToken {
+		writeErr(w, http.StatusNotFound, "Agent 不存在或未授权")
+		return
+	}
+	settings, err := a.store.GetSettings()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "读取当前白名单失败")
+		return
+	}
+	key := hostIsolationSettingKey(code)
+	var previous hostisolation.ManagementState
+	if raw := settings[key]; raw != "" {
+		if err := json.Unmarshal([]byte(raw), &previous); err != nil {
+			writeErr(w, http.StatusInternalServerError, "当前白名单数据损坏，拒绝覆盖")
+			return
+		}
+		previous, err = hostisolation.ValidateManagementState(previous)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "当前白名单校验失败，拒绝覆盖")
+			return
+		}
+	}
+	if previous.Generation != in.ExpectedGeneration {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error": "白名单已被其他管理员修改，请刷新后重试",
+			"current_generation": previous.Generation,
+		})
+		return
+	}
+	if !previous.Enabled && in.Enabled {
+		// Enabling is persisted as desired state only. It is not reported as active
+		// until a compatible Agent command executor acknowledges the live firewall.
+	}
+	next := hostisolation.ManagementState{
+		Version: 1, Enabled: in.Enabled, Generation: previous.Generation + 1, Policy: policy,
+	}
+	next, err = hostisolation.ValidateManagementState(next)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	raw, err := json.Marshal(next)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "序列化白名单失败")
+		return
+	}
+	if err := a.store.UpdateSettings(map[string]string{key: string(raw)}); err != nil {
+		writeErr(w, http.StatusInternalServerError, "保存白名单失败")
+		return
+	}
+	user := currentUser(r)
+	actor := "unknown"
+	if user != nil { actor = user.Username }
+	slog.Info("Agent Host Isolation desired policy updated",
+		"machine_code", code, "actor", actor, "generation", next.Generation,
+		"sha256", next.SHA256, "enabled", next.Enabled, "at", time.Now().UTC().Format(time.RFC3339))
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"machine_code": code, "version": next.Version, "enabled": next.Enabled,
+		"generation": next.Generation, "sha256": next.SHA256, "policy": next.Policy,
+		"sync_status": "pending_agent_protocol", "applied_generation": uint64(0),
+		"message": "期望配置已保存；Agent 执行通道尚未完成，当前不能视为已应用",
+	})
+}
+
+var _ = fmt.Sprintf
