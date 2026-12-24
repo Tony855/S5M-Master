@@ -13,9 +13,7 @@ func TestHostIsolationDesiredStateAndAuditCommitAtomically(t *testing.T) {
 		"agent_token": "global-token",
 	}); err != nil { t.Fatal(err) }
 
-	before := map[string]any{"version": 1, "enabled": false, "generation": 0}
-	after := map[string]any{"version": 1, "enabled": true, "generation": 1, "policy": map[string]any{"version": 1}}
-	beforeJSON, _ := json.Marshal(before)
+	after := map[string]any{"version": 1, "enabled": true, "generation": 1, "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "policy": map[string]any{"version": 1}}
 	afterJSON, _ := json.Marshal(after)
 	command := `{"id":"host-isolation-audit-command","type":"host_isolation.apply","generation":1}`
 
@@ -33,7 +31,6 @@ func TestHostIsolationDesiredStateAndAuditCommitAtomically(t *testing.T) {
 		t.Fatalf("unexpected audit history: %#v", items)
 	}
 	if string(items[0].AfterState) != string(afterJSON) { t.Fatalf("audit after snapshot mismatch: %s", items[0].AfterState) }
-	_ = beforeJSON
 
 	// A second update cannot overwrite an outstanding command; the transaction
 	// must roll back the desired state and must not append a misleading audit row.
