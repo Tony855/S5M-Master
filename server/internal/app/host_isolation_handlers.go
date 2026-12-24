@@ -269,8 +269,8 @@ func (a *App) handleRetryAgentHostIsolation(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	state, err = hostisolation.ValidateManagementState(state)
-	if err != nil || !state.Enabled {
-		writeErr(w, http.StatusConflict, "当前主机隔离策略无效或未启用，不能重试")
+	if err != nil {
+		writeErr(w, http.StatusConflict, "当前主机隔离策略无效，不能重试")
 		return
 	}
 	var previousResult struct { Type string `json:"type"`; Status string `json:"status"` }
@@ -286,7 +286,7 @@ func (a *App) handleRetryAgentHostIsolation(w http.ResponseWriter, r *http.Reque
 	}
 	commandPayload, err := json.Marshal(map[string]any{
 		"id": commandID, "type": "host_isolation.apply", "generation": state.Generation,
-		"sha256": state.SHA256, "enabled": true, "policy": state.Policy,
+		"sha256": state.SHA256, "enabled": state.Enabled, "policy": state.Policy,
 	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "生成重试命令失败")
