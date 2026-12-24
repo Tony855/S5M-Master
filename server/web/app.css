@@ -1220,7 +1220,6 @@ html, body, #app {
 
 
 /* Instance management: semantic card regions and resilient control rows. */
-.instance-list{min-width:0}
 .instance-row{min-width:0}
 .instance-identity,.instance-identity-top,.instance-statuses,
 .instance-host-system,.instance-summary,.instance-actions,

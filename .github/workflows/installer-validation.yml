@@ -69,6 +69,10 @@ on:
       - "scripts/tests/proxy-management-state.test.js"
       - "scripts/tests/dashboard-telemetry-freshness.test.js"
       - "scripts/tests/admin-page-response-contracts.test.js"
+      - "server/web/app.css"
+      - "server/web/admin-theme.css"
+      - "server/web/index.html"
+      - "scripts/tests/admin-ui-style-contract.test.py"
       - ".github/workflows/installer-validation.yml"
   pull_request:
     paths:
@@ -130,6 +134,10 @@ on:
       - "scripts/tests/proxy-management-state.test.js"
       - "scripts/tests/dashboard-telemetry-freshness.test.js"
       - "scripts/tests/admin-page-response-contracts.test.js"
+      - "server/web/app.css"
+      - "server/web/admin-theme.css"
+      - "server/web/index.html"
+      - "scripts/tests/admin-ui-style-contract.test.py"
       - ".github/workflows/installer-validation.yml"
   workflow_dispatch:
 
