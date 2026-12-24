@@ -38,7 +38,7 @@ assert runtime.index("install -d -m 0700 /run/s5m-agent-host-isolation") < runti
 prepare=runtime.split("s5m_host_isolation_prepare() {",1)[1].split("\ns5m_host_isolation_reconcile() {",1)[0]
 assert prepare.index("install -d -m 0700 /run/s5m-agent-host-isolation") < prepare.index("systemctl enable --now s5m-agent-host-isolation-executor.service")
 assert prepare.index("systemctl enable --now s5m-agent-host-isolation-executor.service") < prepare.index("s5m_host_isolation_wait_for_executor_socket || return 1")
-assert "local socket=\\\"/run/s5m-agent-host-isolation/control/control.sock\\\"" in runtime
+assert 'local socket="/run/s5m-agent-host-isolation/control/control.sock"' in runtime
 assert "s5m_host_isolation_wait_for_executor_socket()" in runtime
 assert runtime.count("s5m_host_isolation_wait_for_executor_socket ||") == 2
 assert "attempt<50" in runtime and "sleep 0.1" in runtime
