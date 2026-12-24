@@ -130,8 +130,7 @@ class HostIsolationExecutorTests(unittest.TestCase):
             self.apply(self.request(), runner=failed_controller)
         self.assertFalse(self.state_path.exists())
 
-    def test_prepare_disable_persists_single_use_challenge_without_host_mutation(self):
-        challenge_path = self.state_path.parent / "disable-challenge.json"
+    def test_inspect_disable_returns_read_only_snapshot_without_persisting_state(self):
         inspection = {
             "version": 1, "scope": "linux-docker-host", "mutated_host_state": False,
             "container": {"id": "a" * 64, "name": "s5m-agent"},
@@ -143,24 +142,17 @@ class HostIsolationExecutorTests(unittest.TestCase):
             self.assertIn("--inspect-disable", command)
             self.assertIn("--container", command)
             return SimpleNamespace(returncode=0, stdout=json.dumps(inspection), stderr="")
-        result = executor.prepare_disable_request(
-            {"version": 1, "operation": "prepare_disable"}, runner=inspect,
-            controller=self.controller, challenge_path=challenge_path,
-            require_root=False, now=1000,
+        result = executor.inspect_disable_request(
+            {"version": 1, "operation": "inspect_disable"}, runner=inspect,
+            controller=self.controller,
         )
-        stored = json.loads(challenge_path.read_text())
-        self.assertEqual(result["status"], "prepared")
-        self.assertEqual(result["expires_at"], 1120)
+        self.assertEqual(result["status"], "inspected")
         self.assertEqual(result["snapshot_sha256"], "b" * 64)
         self.assertTrue(result["requires_confirmation"])
         self.assertFalse(result["mutated_host_state"])
-        self.assertEqual(stored["challenge_id"], result["challenge_id"])
-        self.assertEqual(stored["token_sha256"],
-                         __import__("hashlib").sha256(result["challenge_token"].encode()).hexdigest())
-        self.assertNotIn("challenge_token", stored)
-        self.assertFalse(stored["used"])
+        self.assertFalse((self.state_path.parent / "disable-challenge.json").exists())
 
-    def test_prepare_disable_rejects_unverified_or_mutating_inspection(self):
+    def test_inspect_disable_rejects_unverified_or_mutating_inspection(self):
         for inspection in (
             {"version": 1, "scope": "linux-docker-host", "mutated_host_state": True},
             {"version": 1, "scope": "linux-docker-host", "mutated_host_state": False,
@@ -171,21 +163,17 @@ class HostIsolationExecutorTests(unittest.TestCase):
                 def inspect(command, **kwargs):
                     return SimpleNamespace(returncode=0, stdout=json.dumps(inspection), stderr="")
                 with self.assertRaises(executor.ExecutorError):
-                    executor.prepare_disable_request(
-                        {"version": 1, "operation": "prepare_disable"}, runner=inspect,
+                    executor.inspect_disable_request(
+                        {"version": 1, "operation": "inspect_disable"}, runner=inspect,
                         controller=self.controller,
-                        challenge_path=self.state_path.parent / "challenge.json",
-                        require_root=False, now=1000,
                     )
 
-    def test_prepare_disable_rejects_arbitrary_request_fields(self):
-        with self.assertRaisesRegex(executor.ExecutorError, "invalid disable preflight"):
-            executor.prepare_disable_request(
-                {"version": 1, "operation": "prepare_disable", "container": "other"},
-                controller=self.controller, challenge_path=self.state_path.parent / "challenge.json",
-                require_root=False, now=1000,
+    def test_inspect_disable_rejects_arbitrary_request_fields(self):
+        with self.assertRaisesRegex(executor.ExecutorError, "invalid disable inspection"):
+            executor.inspect_disable_request(
+                {"version": 1, "operation": "inspect_disable", "container": "other"},
+                controller=self.controller,
             )
-
     def test_duplicate_json_members_are_rejected(self):
         with self.assertRaisesRegex(executor.ExecutorError, "duplicate"):
             json.loads('{"generation":1,"generation":2}', object_pairs_hook=executor._pairs_no_duplicates)
