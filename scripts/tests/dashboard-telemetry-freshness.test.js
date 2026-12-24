@@ -133,11 +133,28 @@ assert.equal(source.includes('updated_at: formatAgentTimestamp(Math.floor(receiv
 assert.equal(source.includes('new Date(receivedAt).toLocaleString()'), false,
   'telemetry timestamps must not use a second display format');
 
+
+const heartbeatHelper = source.match(/const isAgentHeartbeatOnline = \(lastSeen, now\) => \{[\s\S]*?\n    \};/);
+assert.ok(heartbeatHelper, 'Agent list must use a shared heartbeat freshness helper');
+vm.runInNewContext(heartbeatHelper[0] + '\nthis.isAgentHeartbeatOnline = isAgentHeartbeatOnline;', context);
+const isHeartbeatOnline = context.isAgentHeartbeatOnline;
+assert.equal(isHeartbeatOnline(1800000000 - 90, 1800000000), true, '90-second heartbeat boundary is inclusive');
+assert.equal(isHeartbeatOnline(1800000000 - 91, 1800000000), false, 'stale heartbeat is offline');
+assert.equal(isHeartbeatOnline(1800000000 + 30, 1800000000), true, '30-second future clock skew is tolerated');
+assert.equal(isHeartbeatOnline(1800000000 + 31, 1800000000), false, 'excessive future clock skew is rejected');
+assert.equal(isHeartbeatOnline(0, 1800000000), false, 'missing heartbeat is offline');
+
 console.log('PASS dashboard telemetry freshness regression tests');
 
 
 const staleTimer = source.match(/const startStaleStatusTimer = \(\) => \{[\s\S]*?\n    \};/);
 assert.ok(staleTimer, 'Agent stale-status timer must exist');
+assert.match(staleTimer[0], /!isAgentHeartbeatOnline\(item\.last_seen, now\)/,
+  'Agent list timeout must use the canonical heartbeat freshness rule');
+assert.match(staleTimer[0], /!isAgentHeartbeatOnline\(node\.last_seen, now\)/,
+  'dashboard overview timeout must use the same canonical heartbeat freshness rule');
+assert.match(source, /const online = isAgentHeartbeatOnline\(last, now\)/,
+  'initial Agent list status must use the canonical heartbeat freshness rule');
 assert.match(staleTimer[0], /let statusChanged = false;/,
   'stale timer tracks whether it mutates Agent status');
 assert.match(staleTimer[0], /statusChanged = true;[\s\S]*return \{ \.\.\.item, online: false/,

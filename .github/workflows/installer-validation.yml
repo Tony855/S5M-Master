@@ -66,6 +66,7 @@ on:
       - "server/**"
       - "agent/**"
       - "scripts/tests/proxy-import-parser.test.js"
+      - "scripts/tests/proxy-management-state.test.js"
       - "scripts/tests/dashboard-telemetry-freshness.test.js"
       - ".github/workflows/installer-validation.yml"
   pull_request:
@@ -125,6 +126,7 @@ on:
       - "server/**"
       - "agent/**"
       - "scripts/tests/proxy-import-parser.test.js"
+      - "scripts/tests/proxy-management-state.test.js"
       - "scripts/tests/dashboard-telemetry-freshness.test.js"
       - ".github/workflows/installer-validation.yml"
   workflow_dispatch:
@@ -423,6 +425,7 @@ jobs:
         run: |
           node --check server/web/app.js
           node scripts/tests/proxy-import-parser.test.js
+          node scripts/tests/proxy-management-state.test.js
           node scripts/tests/dashboard-telemetry-freshness.test.js
           node scripts/tests/config-yaml-quick-settings.test.js
           node scripts/tests/admin-instance-proxy-mode-feedback.test.js

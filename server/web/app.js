@@ -61,6 +61,11 @@ createApp({
       return node && node.telemetryStale !== true && node.telemetry_stale !== true
         && receivedAt > 0 && now >= receivedAt && now - receivedAt <= TELEMETRY_FRESHNESS_MS;
     };
+    const isAgentHeartbeatOnline = (lastSeen, now) => {
+      const ageSeconds = Number(now) - Number(lastSeen);
+      return Number(lastSeen) > 0 && Number.isFinite(ageSeconds) && ageSeconds >= -30 && ageSeconds <= 90;
+    };
+
     const formatAgentTimestamp = (unixSeconds) => {
       const seconds = Number(unixSeconds);
       if (!Number.isFinite(seconds) || seconds <= 0) return '';
@@ -368,8 +373,7 @@ createApp({
         const now = Math.floor(serverNowSeconds());
         let statusChanged = false;
         agentEntries.value = agentEntries.value.map(item => {
-          const age = now - (Number(item.last_seen) || 0);
-          if (item.online && (age < 0 || age >= 90)) {
+          if (item.online && !isAgentHeartbeatOnline(item.last_seen, now)) {
             statusChanged = true;
             return { ...item, online: false, mihomoRunning: false, mihomoApiHealthy: false, runtimeMessage: '运行状态已记录，但心跳已超时；当前 Mihomo 状态未知' };
           }
@@ -379,8 +383,7 @@ createApp({
         if (Array.isArray(current.remote_nodes)) {
           let changed = false;
           const nodes = current.remote_nodes.map(node => {
-            const age = now - (Number(node.last_seen) || 0);
-            if (node.online === true && (age < 0 || age >= 90)) {
+            if (node.online === true && !isAgentHeartbeatOnline(node.last_seen, now)) {
               changed = true;
               return { ...node, online: false, healthy: false, mihomo_api_online: false, connections: 0, uploadSpeed: 0, downloadSpeed: 0 };
             }
@@ -829,7 +832,11 @@ createApp({
       proxyLoadError.value = '';
       try {
         const result = await sendBrowserWSControl({ type: 'proxies.list.get' });
-        proxies.value = Array.isArray(result.data) ? result.data : [];
+        if (!Array.isArray(result.data)) throw new Error('服务器返回的代理列表格式无效');
+        proxies.value = result.data;
+        const availableProxyIds = new Set(proxies.value.map(item => Number(item && item.id)).filter(id => Number.isInteger(id) && id > 0));
+        selectedProxyIds.value = selectedProxyIds.value.filter(id => availableProxyIds.has(Number(id)));
+        syncDesktopProxySelection();
       } catch (e) {
         proxyLoadError.value = e.message || '读取代理列表失败';
         console.warn('读取代理列表失败', e);
@@ -952,6 +959,7 @@ createApp({
     const bulkDeleteProxies = async () => {
       const ids = selectedProxyIds.value.slice();
       if (!ids.length || bulkProxyBusy.value) return;
+      if (proxyLoadError.value) return showMsg('代理列表读取失败，请先重新加载并确认当前数据。', 'warning');
       try { await ElementPlus.ElMessageBox.confirm('确定批量删除已选择的 ' + ids.length + ' 个代理？删除后会从关联实例配置中同步移除。', '确认批量删除', { type: 'warning', confirmButtonText: '删除 ' + ids.length + ' 个', cancelButtonText: '取消' }); }
       catch (_) { return; }
       bulkProxyBusy.value = true;
@@ -974,6 +982,7 @@ createApp({
       if (!ids.length) return showMsg('请先选择代理', 'warning');
       if (!machineCodes.length) return showMsg('请至少选择一个授权 Agent；如需撤销全部授权，请使用单个代理编辑功能', 'warning');
       if (bulkProxyBusy.value) return;
+      if (proxyLoadError.value) return showMsg('代理列表读取失败，请先重新加载并确认当前数据。', 'warning');
       bulkProxyBusy.value = true;
       try {
         const response = await api('/api/v1/proxies/bulk-bind', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, agent_machine_codes: machineCodes }) });
@@ -1311,8 +1320,7 @@ createApp({
         Object.keys(data || {}).forEach(code => {
           const item = data[code] || {};
           const last = Number(item.last_seen) || 0;
-          const ageSeconds = now - last;
-          const online = last > 0 && ageSeconds >= 0 && ageSeconds < 90;
+          const online = isAgentHeartbeatOnline(last, now);
           const status = item.status && typeof item.status === 'object' ? item.status : {};
           const reportedAt = Number(status.received_at) || 0;
           const hostname = String(status.hostname || '');

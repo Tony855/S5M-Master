@@ -170,8 +170,8 @@
             <el-select v-model="bulkMachineCodes" multiple collapse-tags filterable clearable placeholder="选择一个或多个授权 Agent" style="min-width:260px">
               <el-option v-for="code in availableMachineCodes" :key="code" :label="machineCodeOptionLabel(code)" :value="code"></el-option>
             </el-select>
-            <el-button size="small" type="primary" :loading="bulkProxyBusy" :disabled="!bulkMachineCodes.length" @click="bulkBindProxies">批量更新授权</el-button>
-            <el-button size="small" type="danger" :loading="bulkProxyBusy" @click="bulkDeleteProxies">批量删除</el-button>
+            <el-button size="small" type="primary" :loading="bulkProxyBusy" :disabled="!bulkMachineCodes.length || Boolean(proxyLoadError)" @click="bulkBindProxies">批量更新授权</el-button>
+            <el-button size="small" type="danger" :loading="bulkProxyBusy" @click="bulkDeleteProxies" :disabled="Boolean(proxyLoadError)">批量删除</el-button>
             <el-button size="small" @click="selectedProxyIds = []">清空选择</el-button>
           </div>
 
@@ -211,8 +211,8 @@
             </el-table-column>
             <el-table-column label="操作" width="160">
               <template #default="scope">
-                <el-button size="small" class="btn-action-edit" @click="openEditProxy(scope.row)">编辑</el-button>
-                <el-button size="small" class="btn-action-del" style="margin-left: 6px;" @click="deleteProxy(scope.row)">删除</el-button>
+                <el-button size="small" class="btn-action-edit" @click="openEditProxy(scope.row)" :disabled="Boolean(proxyLoadError)">编辑</el-button>
+                <el-button size="small" class="btn-action-del" style="margin-left: 6px;" @click="deleteProxy(scope.row)" :disabled="Boolean(proxyLoadError)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -231,8 +231,8 @@
                 <div class="proxy-mobile-label">关联实例</div><div class="proxy-mobile-value"><span v-if="item.machine_codes && item.machine_codes.length">{{ item.machine_codes.join(', ') }}</span><span v-else>未授权</span><div class="section-hint">{{ item.machine_codes && item.machine_codes.length ? '明确授权给所列 Agent' : '未关联 Agent，不会同步到节点配置' }}</div></div>
               </div>
               <div class="proxy-mobile-actions">
-                <el-button size="small" class="btn-action-edit" @click="openEditProxy(item)">编辑</el-button>
-                <el-button size="small" class="btn-action-del" @click="deleteProxy(item)">删除</el-button>
+                <el-button size="small" class="btn-action-edit" @click="openEditProxy(item)" :disabled="Boolean(proxyLoadError)">编辑</el-button>
+                <el-button size="small" class="btn-action-del" @click="deleteProxy(item)" :disabled="Boolean(proxyLoadError)">删除</el-button>
               </div>
             </div>
             <div v-if="!filteredProxies.length && !loadingProxies && !proxyLoadError" style="text-align:center;padding:20px;color:var(--sub);">该分组下暂无代理节点</div>
