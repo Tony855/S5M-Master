@@ -176,6 +176,7 @@ createApp({
     const hostIsolationState = ref(null);
     const hostIsolationInput = ref('');
     const hostIsolationAudit = ref([]);
+    let hostIsolationLoadGeneration = 0;
     const hostIsolationParsed = computed(() => {
       const ipv4 = [], ipv6 = [], invalid = [], duplicates = [];
       const seen = new Set();
@@ -197,6 +198,7 @@ createApp({
     const kernelUpdateSHA256 = ref('');
     const kernelUpdateInfo = ref(null);
     const kernelUpdateInfoLoading = ref(false);
+    let kernelUpdateLoadGeneration = 0;
     const queueingKernelUpdate = ref(false);
     const systemLogs = ref('');
     const loadingSystemLogs = ref(false);
@@ -1446,7 +1448,7 @@ createApp({
           retryAfterStatusEvent = true;
         } else {
           agentEntries.value = list;
-          await loadMachineProxyModes(list);
+          if (page.value === 'instances') await loadMachineProxyModes(list);
         }
       } catch (e) {
         if (!hasExistingData) {
@@ -1477,11 +1479,11 @@ createApp({
         const res = await api('/api/v1/nodes/proxy-modes');
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || data.message || 'HTTP ' + res.status);
-        if (!data || typeof data !== 'object' || Array.isArray(data)) {
-          throw new Error('服务器返回的代理模式数据格式无效');
+        if (!data || typeof data !== 'object' || Array.isArray(data) || codes.some(code => typeof data[code] !== 'string')) {
+          throw new Error('服务器返回的代理模式数据格式无效或缺少设备模式');
         }
         codes.forEach(code => {
-          machineProxyModes[code] = data[code] || 'rule';
+          machineProxyModes[code] = data[code];
           delete machineProxyModeLoadErrors[code];
         });
       } catch (e) {
@@ -1495,8 +1497,12 @@ createApp({
 
     const saveMachineProxyMode = async (code) => {
       const machineCode = String(code || '').trim();
-      if (!machineCode || savingMachineProxyMode[machineCode]) return;
-      const mode = String(machineProxyModes[machineCode] || 'rule');
+      if (!machineCode || savingMachineProxyMode[machineCode] || machineProxyModeLoading[machineCode] || machineProxyModeLoadErrors[machineCode]) return;
+      const mode = String(machineProxyModes[machineCode] || '').trim();
+      if (!['global', 'split', 'rule', 'return', 'game'].includes(mode)) {
+        showMsg('机器代理模式尚未成功读取，请重新读取后再保存', 'warning');
+        return;
+      }
       savingMachineProxyMode[machineCode] = true;
       try {
         const res = await api('/api/v1/nodes/' + encodeURIComponent(machineCode) + '/proxy-mode', {
@@ -1513,6 +1519,7 @@ createApp({
     const openAgentHostIsolation = async (code) => {
       const machineCode = String(code || '').trim();
       if (!machineCode) return;
+      const generation = ++hostIsolationLoadGeneration;
       hostIsolationMachineCode.value = machineCode;
       hostIsolationDialog.value = true;
       hostIsolationLoading.value = true;
@@ -1527,23 +1534,28 @@ createApp({
         ]);
         const stateData = await stateResponse.json().catch(() => ({}));
         if (!stateResponse.ok) throw new Error(stateData.error || stateData.message || '读取主机白名单失败');
+        if (generation !== hostIsolationLoadGeneration || hostIsolationMachineCode.value !== machineCode) return;
         hostIsolationState.value = stateData;
         hostIsolationInput.value = [
           ...(stateData.policy?.trusted_sources?.ipv4 || []),
           ...(stateData.policy?.trusted_sources?.ipv6 || [])
         ].join('\n');
         const auditData = await auditResponse.json().catch(() => ({}));
+        if (generation !== hostIsolationLoadGeneration || hostIsolationMachineCode.value !== machineCode) return;
         if (auditResponse.ok) hostIsolationAudit.value = Array.isArray(auditData.items) ? auditData.items : [];
       } catch (e) {
-        hostIsolationError.value = e.message || '读取主机白名单失败';
+        if (generation === hostIsolationLoadGeneration && hostIsolationMachineCode.value === machineCode) {
+          hostIsolationError.value = e.message || '读取主机白名单失败';
+        }
       } finally {
-        hostIsolationLoading.value = false;
+        if (generation === hostIsolationLoadGeneration) hostIsolationLoading.value = false;
       }
     };
 
     const saveAgentHostIsolation = async (enabled = true) => {
+      const machineCode = String(hostIsolationMachineCode.value || '').trim();
       const state = hostIsolationState.value;
-      if (!state || hostIsolationSaving.value) return;
+      if (!machineCode || !state || hostIsolationSaving.value) return;
       if (!enabled && (!state.enabled || !window.confirm('关闭后将删除该 Agent 主机上的 S5M 专属防护规则，Docker 已发布端口将不再受此白名单保护。确定关闭吗？'))) return;
       const parsed = hostIsolationParsed.value;
       if (enabled && parsed.invalid.length) {
@@ -1553,7 +1565,7 @@ createApp({
       hostIsolationSaving.value = true;
       hostIsolationError.value = '';
       try {
-        const response = await api('/api/v1/agents/' + encodeURIComponent(hostIsolationMachineCode.value) + '/host-isolation', {
+        const response = await api('/api/v1/agents/' + encodeURIComponent(machineCode) + '/host-isolation', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1567,7 +1579,7 @@ createApp({
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.error || data.message || '保存主机白名单失败');
         showMsg(enabled ? '白名单已保存并排队，等待 Agent 验证。' : '关闭隔离命令已排队，等待 Agent 确认清理完成。', 'success');
-        await openAgentHostIsolation(hostIsolationMachineCode.value);
+        if (hostIsolationMachineCode.value === machineCode) await openAgentHostIsolation(machineCode);
         await loadAgentsData();
       } catch (e) {
         hostIsolationError.value = e.message || '保存主机白名单失败';
@@ -1578,15 +1590,16 @@ createApp({
     };
 
     const retryAgentHostIsolation = async () => {
-      if (hostIsolationRetrying.value || !hostIsolationMachineCode.value) return;
+      const machineCode = String(hostIsolationMachineCode.value || '').trim();
+      if (hostIsolationRetrying.value || !machineCode) return;
       hostIsolationRetrying.value = true;
       hostIsolationError.value = '';
       try {
-        const response = await api('/api/v1/agents/' + encodeURIComponent(hostIsolationMachineCode.value) + '/host-isolation/retry', { method: 'POST' });
+        const response = await api('/api/v1/agents/' + encodeURIComponent(machineCode) + '/host-isolation/retry', { method: 'POST' });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.error || data.message || '重试排队失败');
         showMsg('重试命令已排队，等待 Agent 在线执行。', 'success');
-        await openAgentHostIsolation(hostIsolationMachineCode.value);
+        if (hostIsolationMachineCode.value === machineCode) await openAgentHostIsolation(machineCode);
         await loadAgentsData();
       } catch (e) {
         hostIsolationError.value = e.message || '重试排队失败';
@@ -1616,6 +1629,7 @@ createApp({
     const loadAgentKernelUpdateInfo = async () => {
       const machineCode = String(kernelUpdateMachineCode.value || '').trim();
       if (!machineCode) return;
+      const generation = ++kernelUpdateLoadGeneration;
       kernelUpdateInfoLoading.value = true;
       kernelUpdateInfo.value = null;
       kernelUpdateVersion.value = '';
@@ -1623,17 +1637,22 @@ createApp({
       try {
         const result = await sendBrowserWSControl({ type: 'agent.mihomo.update-info', machine_code: machineCode });
         const data = result.data || result;
+        if (generation !== kernelUpdateLoadGeneration || kernelUpdateMachineCode.value !== machineCode) return;
         kernelUpdateInfo.value = data;
         kernelUpdateVersion.value = String(data.latest_version || '');
         kernelUpdateSHA256.value = String(data.sha256 || '').toLowerCase();
       } catch (e) {
-        kernelUpdateInfo.value = { error: e.message || '查询官方版本失败' };
+        if (generation === kernelUpdateLoadGeneration && kernelUpdateMachineCode.value === machineCode) {
+          kernelUpdateInfo.value = { error: e.message || '查询官方版本失败' };
+        }
       } finally {
-        kernelUpdateInfoLoading.value = false;
+        if (generation === kernelUpdateLoadGeneration) kernelUpdateInfoLoading.value = false;
       }
     };
 
     const openAgentKernelUpdate = (code) => {
+      ++kernelUpdateLoadGeneration;
+      kernelUpdateInfoLoading.value = false;
       kernelUpdateMachineCode.value = String(code || '').trim();
       kernelUpdateVersion.value = '';
       kernelUpdateSHA256.value = '';
