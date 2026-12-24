@@ -305,6 +305,8 @@ type AgentHostIsolationAuditEntry struct {
 	Action string `json:"action"`
 	Generation int64 `json:"generation"`
 	PolicySHA256 string `json:"policy_sha256"`
+	ResultStatus string `json:"result_status,omitempty"`
+	ResultMessage string `json:"result_message,omitempty"`
 	BeforeState json.RawMessage `json:"before_state,omitempty"`
 	AfterState json.RawMessage `json:"after_state"`
 	CreatedAt time.Time `json:"created_at"`
@@ -313,7 +315,7 @@ type AgentHostIsolationAuditEntry struct {
 func (s *Store) ListAgentHostIsolationAudit(machineCode string, limit int) ([]AgentHostIsolationAuditEntry, error) {
 	if limit < 1 || limit > 100 { limit = 50 }
 	rows, err := s.db.Query(`
-		SELECT id,machine_code,actor_username,action,generation,policy_sha256,
+		SELECT id,machine_code,actor_username,action,generation,policy_sha256,result_status,result_message,
 		       COALESCE(before_state::text,''),after_state::text,created_at
 		  FROM agent_host_isolation_audit
 		 WHERE machine_code=?
@@ -326,7 +328,7 @@ func (s *Store) ListAgentHostIsolationAudit(machineCode string, limit int) ([]Ag
 	for rows.Next() {
 		var item AgentHostIsolationAuditEntry
 		var before, after string
-		if err := rows.Scan(&item.ID,&item.MachineCode,&item.ActorUsername,&item.Action,&item.Generation,&item.PolicySHA256,&before,&after,&item.CreatedAt); err != nil { return nil, err }
+		if err := rows.Scan(&item.ID,&item.MachineCode,&item.ActorUsername,&item.Action,&item.Generation,&item.PolicySHA256,&item.ResultStatus,&item.ResultMessage,&before,&after,&item.CreatedAt); err != nil { return nil, err }
 		if before != "" { item.BeforeState = json.RawMessage(before) }
 		item.AfterState = json.RawMessage(after)
 		out = append(out,item)
@@ -497,6 +499,26 @@ func (s *Store) AckAgentCommandWithConfig(machineCode, commandID, status, messag
 			if !generationOK || !digestOK || json.Unmarshal([]byte(config), &evidence) != nil ||
 				evidence.Generation != uint64(generation) || evidence.SHA256 != digest || !evidence.Verified || evidence.Scope != "linux-docker-host" {
 				return false, false, fmt.Errorf("Host Isolation 成功 ACK 缺少与待执行命令匹配的宿主机验证证据")
+			}
+		}
+		if pendingType == "host_isolation.apply" {
+			generation, generationOK := pending["generation"].(float64)
+			digest, digestOK := pending["sha256"].(string)
+			var desiredRaw string
+			if !generationOK || !digestOK || tx.QueryRow(`SELECT value FROM settings WHERE key=? FOR SHARE`, hostIsolationSettingKey(machineCode)).Scan(&desiredRaw) != nil {
+				return false, false, fmt.Errorf("无法读取当前 Host Isolation 期望策略，拒绝记录 ACK")
+			}
+			var desired struct { Generation uint64 `json:"generation"`; SHA256 string `json:"sha256"` }
+			if json.Unmarshal([]byte(desiredRaw), &desired) != nil || desired.Generation != uint64(generation) || desired.SHA256 != digest {
+				return false, false, fmt.Errorf("Host Isolation ACK 与当前期望策略版本不一致")
+			}
+			action := "apply_failed"
+			if status == "success" { action = "apply_succeeded" }
+			if _, err := tx.Exec(`INSERT INTO agent_host_isolation_audit
+				(machine_code,actor_username,action,generation,policy_sha256,before_state,after_state,result_status,result_message)
+				VALUES(?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?)`,
+				machineCode, "agent:"+machineCode, action, int64(generation), digest, desiredRaw, desiredRaw, status, message); err != nil {
+				return false, false, fmt.Errorf("写入 Host Isolation 执行结果审计失败: %w", err)
 			}
 		}
 		resultFields := map[string]any{
