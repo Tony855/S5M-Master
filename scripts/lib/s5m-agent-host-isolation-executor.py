@@ -164,6 +164,15 @@ def apply_request(request: Any, runner=subprocess.run, policy_path: Path = POLIC
 
     container = os.environ.get("S5M_AGENT_CONTAINER", "s5m-agent")
     if request["enabled"] is False:
+        try:
+            policy_info = policy_path.lstat()
+        except FileNotFoundError:
+            policy_info = None
+        if policy_info is not None and (
+            stat.S_ISLNK(policy_info.st_mode) or not stat.S_ISREG(policy_info.st_mode) or
+            (require_root and policy_info.st_uid != 0) or stat.S_IMODE(policy_info.st_mode) & 0o022
+        ):
+            raise ExecutorError("refusing to disable with an unsafe policy file")
         result = runner([sys.executable, str(controller), "--disable", "--container", container],
                         text=True, capture_output=True, check=False, timeout=90)
         if result.returncode != 0:
