@@ -382,12 +382,23 @@ def render_prestart_nftables(policy: dict[str, Any],
     return body, hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 def nft_table_has_s5m_ownership(output: str) -> bool:
-    """Require the explicit table-level marker before replacing/removing this table."""
+    """Require the exact marker on the nft JSON table object, not a chain or rule."""
     if not isinstance(output, str) or not output.strip():
         return False
-    if f'table inet {TABLE_NAME}' not in output:
+    try:
+        document = json.loads(output)
+    except (TypeError, json.JSONDecodeError):
         return False
-    return f'comment "{TABLE_OWNERSHIP_COMMENT}"' in output
+    if not isinstance(document, dict) or not isinstance(document.get("nftables"), list):
+        return False
+    tables = []
+    for entry in document["nftables"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("table"), dict):
+            continue
+        table = entry["table"]
+        if table.get("family") == "inet" and table.get("name") == TABLE_NAME:
+            tables.append(table)
+    return len(tables) == 1 and tables[0].get("comment") == TABLE_OWNERSHIP_COMMENT
 
 
 def apply_nftables(script: str, runner=subprocess.run) -> str:
@@ -402,10 +413,12 @@ def apply_nftables(script: str, runner=subprocess.run) -> str:
                         text=True, capture_output=True, check=False)
         previous_table = exists.stdout if exists.returncode == 0 else ""
         if exists.returncode == 0:
-            if not nft_table_has_s5m_ownership(previous_table):
+            ownership = runner(["nft", "-j", "list", "table", "inet", TABLE_NAME],
+                               text=True, capture_output=True, check=False)
+            if ownership.returncode != 0 or not nft_table_has_s5m_ownership(ownership.stdout):
                 raise PolicyError(
                     "refusing to replace unowned or legacy nftables table; "
-                    "S5M ownership marker is missing"
+                    "S5M table-level ownership marker is missing"
                 )
         elif exists.returncode != 1:
             raise PolicyError("cannot determine ownership table state: " + (exists.stderr or "").strip())
@@ -438,9 +451,11 @@ def apply_nftables(script: str, runner=subprocess.run) -> str:
         verification_error = ""
         if verified.returncode != 0:
             verification_error = "nftables post-apply verification failed: " + (verified.stderr or "").strip()
-        elif not nft_table_has_s5m_ownership(verified.stdout):
-            verification_error = "nftables post-apply verification failed: S5M ownership marker is missing"
         else:
+            ownership = runner(["nft", "-j", "list", "table", "inet", TABLE_NAME],
+                               text=True, capture_output=True, check=False)
+            if ownership.returncode != 0 or not nft_table_has_s5m_ownership(ownership.stdout):
+                verification_error = "nftables post-apply verification failed: S5M table-level ownership marker is missing"
             for required in ("input_guard", "forward_guard", "trusted4", "trusted6"):
                 if required not in verified.stdout:
                     verification_error = "nftables post-apply verification missing " + required
