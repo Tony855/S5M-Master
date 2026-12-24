@@ -66,7 +66,7 @@ Both Linux Docker deployment entry points must use the same host-controller inte
 
 The integration is shared through `scripts/lib/s5m-agent-host-isolation-runtime.sh`, is called by both Linux deployment entry points, and must not alter RouterOS-specific deployment paths. It distinguishes the RouterOS image before invoking Linux Host operations. Compose does not install this controller; its loopback default is the safe default, and non-loopback Compose publications require a separately installed and verified Host policy/controller.
 
-Remote registration requires both an explicit non-loopback bind and a non-empty trusted CIDR policy. If only one is configured, refuse the unsafe remote publication or keep it loopback-only; never silently open it.
+Host Isolation inbound filtering is disabled by default so a fresh Agent can expose its registration page without an empty allowlist locking out every source. Once an administrator enables Host Isolation, require at least one trusted CIDR and enforce it on the published INPUT/FORWARD paths. The default-off state must not silently install deny-all rules.
 
 ## 6. Evidence boundary
 
