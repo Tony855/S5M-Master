@@ -104,6 +104,22 @@ class PolicyTests(unittest.TestCase):
                          [8080, 8081, 8082, 8083])
         self.assertEqual([x["host_port"] for x in result["loopback_only"]], [8084, 8085])
 
+    def test_disable_preflight_is_digest_bound_and_read_only(self):
+        observed = {"id": "a" * 64, "name": "s5m-agent",
+                    "image_id": "sha256:" + "b" * 64, "state": "running"}
+        mappings = [{"host_ip": "192.168.1.20", "host_port": 8080,
+                     "container_port": 80, "protocol": "tcp",
+                     "container_addresses": ["172.18.0.4"]}]
+        with patch.object(host, "inspect_container_snapshot", return_value=(observed, mappings)):
+            first = host.build_disable_preflight("s5m-agent")
+            second = host.build_disable_preflight("s5m-agent")
+        self.assertTrue(first["requires_confirmation"])
+        self.assertEqual(first["snapshot_sha256"], second["snapshot_sha256"])
+        self.assertEqual(first["container"]["id"], "a" * 64)
+        self.assertEqual(first["externally_reachable"], mappings)
+        self.assertFalse(first["mutated_host_state"])
+        self.assertEqual(first["scope"], "linux-docker-host")
+
     def test_disable_inspection_requires_no_confirmation_for_loopback_only_or_empty(self):
         for mappings in ([], [
             {"host_ip": "127.0.0.1", "host_port": 8080, "protocol": "tcp"},
