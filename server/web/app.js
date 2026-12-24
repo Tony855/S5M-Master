@@ -120,6 +120,8 @@ createApp({
     let browserEventsGeneration = 0;
     let browserEventsRetryAttempt = 0;
     let browserEventsStableTimer = null;
+    let browserEventsTicketController = null;
+    let browserEventsConnectTimer = null;
     let staleStatusTimer = null;
     const browserWSRequests = new Map();
     const telemetryLastRenderAt = new Map();
@@ -363,6 +365,12 @@ createApp({
       browserEventsStopped = true;
       if (browserEventsStableTimer !== null) clearTimeout(browserEventsStableTimer);
       browserEventsStableTimer = null;
+      if (browserEventsTicketController !== null) {
+        browserEventsTicketController.abort();
+        browserEventsTicketController = null;
+      }
+      if (browserEventsConnectTimer !== null) clearTimeout(browserEventsConnectTimer);
+      browserEventsConnectTimer = null;
       browserEventsConnecting = false;
       browserEventsGeneration++;
       realtimeStatus.value = 'disconnected';
@@ -455,7 +463,16 @@ createApp({
       const generation = ++browserEventsGeneration;
       realtimeStatus.value = 'connecting';
       try {
-        const res = await api('/api/v1/events/ticket', { method: 'POST' });
+        const ticketController = new AbortController();
+        browserEventsTicketController = ticketController;
+        const ticketTimeout = setTimeout(() => ticketController.abort(), 10000);
+        let res;
+        try {
+          res = await api('/api/v1/events/ticket', { method: 'POST', signal: ticketController.signal });
+        } finally {
+          clearTimeout(ticketTimeout);
+          if (browserEventsTicketController === ticketController) browserEventsTicketController = null;
+        }
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.ticket) throw new Error(data.error || '获取实时通道授权失败');
         if (generation !== browserEventsGeneration || browserEventsStopped || !token.value) return;
@@ -463,11 +480,19 @@ createApp({
         const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const socket = new WebSocket(scheme + '//' + window.location.host + '/api/v1/events/ws?ticket=' + encodeURIComponent(data.ticket));
         browserEventsSocket = socket;
+        browserEventsConnectTimer = setTimeout(() => {
+          browserEventsConnectTimer = null;
+          if (generation === browserEventsGeneration && browserEventsSocket === socket && socket.readyState === WebSocket.CONNECTING) {
+            try { socket.close(); } catch (_) {}
+          }
+        }, 10000);
         socket.onopen = () => {
           if (generation !== browserEventsGeneration || browserEventsStopped || !token.value || browserEventsSocket !== socket) {
             try { socket.close(); } catch (_) {}
             return;
           }
+          if (browserEventsConnectTimer !== null) clearTimeout(browserEventsConnectTimer);
+          browserEventsConnectTimer = null;
           realtimeStatus.value = 'connected';
           if (browserEventsStableTimer !== null) clearTimeout(browserEventsStableTimer);
           browserEventsStableTimer = setTimeout(() => {
@@ -685,6 +710,8 @@ createApp({
         };
         socket.onerror = () => { try { socket.close(); } catch (_) {} };
         socket.onclose = () => {
+          if (browserEventsConnectTimer !== null) clearTimeout(browserEventsConnectTimer);
+          browserEventsConnectTimer = null;
           if (generation !== browserEventsGeneration) return;
           const wasCurrentSocket = browserEventsSocket === socket;
           if (wasCurrentSocket) {
