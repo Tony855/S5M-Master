@@ -72,7 +72,7 @@ func TestHostIsolationRetryIsExplicitAndAudited(t *testing.T) {
 	}
 	items, err := store.ListAgentHostIsolationAudit(machine, 50)
 	if err != nil { t.Fatal(err) }
-	if len(items) != 1 || items[0].Action != "policy_retry" || items[0].ActorUsername != "operator" || items[0].Generation != 7 {
+	if len(items) != 2 || items[0].Action != "policy_retry" || items[0].ActorUsername != "operator" || items[0].Generation != 7 || items[1].Action != "apply_failed" {
 		t.Fatalf("unexpected retry audit: %#v", items)
 	}
 }
@@ -81,6 +81,8 @@ func TestHostIsolationSuccessACKRequiresMatchingHostEvidence(t *testing.T) {
 	store := openIsolatedRevocationTestStore(t)
 	const machine = "host-isolation-ack-evidence-agent"
 	const digest = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+	desired := `{"version":1,"enabled":true,"generation":3,"sha256":"`+digest+`","policy":{"version":1,"trusted_sources":{"ipv4":[],"ipv6":[]}}}`
+	if err := store.UpdateSettings(map[string]string{hostIsolationSettingKey(machine): desired}); err != nil { t.Fatal(err) }
 	if err := store.UpdateSettings(map[string]string{
 		"agent_machine_" + machine: "dedicated-machine-token",
 		"agent_token": "global-token",
@@ -98,5 +100,10 @@ func TestHostIsolationSuccessACKRequiresMatchingHostEvidence(t *testing.T) {
 	valid := `{"generation":3,"sha256":"`+digest+`","verified":true,"scope":"linux-docker-host"}`
 	if _, matched, err := store.AckAgentCommandWithConfig(machine, "host-isolation-evidence-command", "success", "ok", valid, 102); err != nil || !matched {
 		t.Fatalf("matching Host Evidence ACK rejected: matched=%v err=%v", matched, err)
+	}
+	items, err := store.ListAgentHostIsolationAudit(machine, 10)
+	if err != nil { t.Fatal(err) }
+	if len(items) != 1 || items[0].Action != "apply_succeeded" || items[0].ResultStatus != "success" {
+		t.Fatalf("verified ACK outcome missing from durable audit: %#v", items)
 	}
 }
