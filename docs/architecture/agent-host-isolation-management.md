@@ -12,7 +12,7 @@ The Linux Host controller and its installer are already present:
 - Policy path: `/etc/s5m-agent/host-isolation.json`
 - Policy shape: `{"version":1,"trusted_sources":{"ipv4":[],"ipv6":[]}}`
 
-The controller strictly validates IPv4/IPv6 CIDRs, rejects duplicates, family mismatches and `/0`, and manages only the S5M-owned nftables table. Empty trusted-source arrays mean deny all remote sources. The UI/API must preserve these semantics.
+The controller strictly validates IPv4/IPv6 CIDRs, rejects duplicates, family mismatches and `/0`, and manages only the S5M-owned nftables table. **Default state is disabled:** when both trusted-source arrays are empty, no remote INPUT/FORWARD allow-or-drop rules are installed; loopback-only publication protections remain. When at least one trusted CIDR is configured, allowlist enforcement is enabled and unlisted sources are denied. The management envelope's explicit `enabled` state remains authoritative for remote enable/disable operations.
 
 ## UI contract
 
@@ -49,7 +49,7 @@ The command protocol therefore terminates at a dedicated host-side executor inst
 - The Agent WebSocket command handler forwards the typed payload to this socket and ACKs only the host executor's verified result. It must never claim success based solely on writing a policy file.
 - The executor is a separate least-privilege boundary, not an HTTP endpoint and not a general-purpose privileged RPC. It must not modify unrelated nftables tables, Docker chains, SSH rules or other host firewall state.
 
-A disable operation is intentionally not part of the first executor protocol. Until a separate teardown design proves Docker publication inspection, pre-start guard coordination and fail-closed rollback, `enabled=false` must be rejected as unsupported rather than removing protection.
+The executor supports an explicit disable operation. The default-off state is also represented by an empty dual-stack trusted-source policy at deployment time; it leaves the S5M-owned controller/evidence lifecycle available without installing remote inbound drop rules. Explicit enable still requires at least one valid trusted CIDR.
 
 ## Agent execution contract
 
@@ -58,8 +58,8 @@ A disable operation is intentionally not part of the first executor protocol. Un
 - On failure, retain the last-known effective protection and report a failed ACK with a sanitized diagnostic. Do not acknowledge desired state as applied.
 - Reconcile the persisted desired generation after restart and report observed state through authenticated status/ACK.
 - Do not clear the firewall table or stop the boot guard as a shortcut for disabling the feature.
-- A disable request is a distinct lifecycle operation, not an empty allowlist. Before removing S5M-owned protection, inspect current Docker publications and require an explicit, separately confirmed unsafe-exposure acknowledgement if any non-loopback Agent publication remains. Never touch SSH or unrelated firewall resources.
-- If teardown cannot be proven safe, reject disable and keep the last-known protection.
+- Explicit disable is a distinct lifecycle operation. It removes only the verified S5M-owned nftables table and stops only S5M Host-isolation units; it must never touch SSH or unrelated firewall resources.
+- An empty dual-stack policy is the default-off state during deployment: no remote inbound filtering is installed. A configured non-empty policy enables allowlist enforcement.
 
 ## Current implementation boundary
 
