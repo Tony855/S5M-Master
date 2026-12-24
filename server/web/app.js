@@ -119,6 +119,7 @@ createApp({
     let browserEventsConnecting = false;
     let browserEventsGeneration = 0;
     let browserEventsRetryAttempt = 0;
+    let browserEventsStableTimer = null;
     let staleStatusTimer = null;
     const browserWSRequests = new Map();
     const telemetryLastRenderAt = new Map();
@@ -360,6 +361,8 @@ createApp({
 
     const stopBrowserEvents = () => {
       browserEventsStopped = true;
+      if (browserEventsStableTimer !== null) clearTimeout(browserEventsStableTimer);
+      browserEventsStableTimer = null;
       browserEventsConnecting = false;
       browserEventsGeneration++;
       realtimeStatus.value = 'disconnected';
@@ -466,7 +469,11 @@ createApp({
             return;
           }
           realtimeStatus.value = 'connected';
-          browserEventsRetryAttempt = 0;
+          if (browserEventsStableTimer !== null) clearTimeout(browserEventsStableTimer);
+          browserEventsStableTimer = setTimeout(() => {
+            browserEventsStableTimer = null;
+            browserEventsRetryAttempt = 0;
+          }, 30000);
           if (browserEventsRetryTimer !== null) clearTimeout(browserEventsRetryTimer);
           browserEventsRetryTimer = null;
           // A reconnect establishes a new event-stream epoch. Drop per-Agent
@@ -688,6 +695,8 @@ createApp({
             rejectPendingBrowserWSRequests('实时通道已断开，操作结果未确认；请刷新状态后再决定是否重试');
           }
           if (!wasCurrentSocket || browserEventsStopped || !token.value) return;
+          if (browserEventsStableTimer !== null) clearTimeout(browserEventsStableTimer);
+          browserEventsStableTimer = null;
           realtimeStatus.value = 'reconnecting';
           scheduleBrowserEventsReconnect();
         };
