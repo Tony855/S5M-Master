@@ -1542,6 +1542,8 @@ type hostIsolationExecutorResponse struct {
 	Generation uint64 `json:"generation"`
 	SHA256 string `json:"sha256"`
 	Verified bool `json:"verified"`
+	Scope string `json:"scope"`
+	Disabled bool `json:"disabled,omitempty"`
 	Message string `json:"message,omitempty"`
 }
 
@@ -1570,7 +1572,9 @@ func applyAgentHostIsolationCommand(cmd agentCommand) (string, string, error) {
 	if err != nil || len(responseBytes) > 4096 { return "", "", fmt.Errorf("读取宿主机白名单执行结果失败或超限") }
 	var response hostIsolationExecutorResponse
 	if err := json.Unmarshal(responseBytes, &response); err != nil { return "", "", fmt.Errorf("宿主机白名单执行结果格式无效") }
-	if response.Status != "success" || !response.Verified || response.Generation != cmd.Generation || response.SHA256 != cmd.SHA256 {
+	if response.Status != "success" || !response.Verified || response.Scope != "linux-docker-host" ||
+		response.Generation != cmd.Generation || response.SHA256 != cmd.SHA256 ||
+		response.Disabled == cmd.Enabled {
 		message := strings.TrimSpace(response.Message)
 		if message == "" { message = "宿主机未确认指定版本已应用" }
 		return "", "", fmt.Errorf("%s", message)
