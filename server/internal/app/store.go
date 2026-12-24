@@ -228,6 +228,37 @@ func (s *Store) SaveAgentHostIsolationDesiredState(machineCode, stateKey, stateJ
 	return tx.Commit()
 }
 
+func (s *Store) QueueAgentHostIsolationRetry(machineCode, commandJSON, actor string, generation int64, digest, stateJSON string) error {
+	tx, err := s.db.Beginx()
+	if err != nil { return err }
+	defer tx.Rollback()
+	var token, globalToken string
+	if err := tx.QueryRow(`SELECT value FROM settings WHERE key=? FOR UPDATE`, "agent_machine_"+machineCode).Scan(&token); err != nil {
+		if err == sql.ErrNoRows { return fmt.Errorf("Agent binding is no longer authorized") }
+		return err
+	}
+	err = tx.QueryRow(`SELECT value FROM settings WHERE key='agent_token' FOR SHARE`).Scan(&globalToken)
+	if err != nil && err != sql.ErrNoRows { return err }
+	if strings.TrimSpace(token) == "" || token == globalToken { return fmt.Errorf("Agent binding is no longer authorized") }
+	result, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING`, "agent_command_"+machineCode, commandJSON)
+	if err != nil { return err }
+	created, err := result.RowsAffected()
+	if err != nil { return err }
+	if created != 1 { return ErrAgentCommandPending }
+	var state any
+	if err := json.Unmarshal([]byte(stateJSON), &state); err != nil { return err }
+	snapshot, err := json.Marshal(state)
+	if err != nil { return err }
+	if _, err := tx.Exec(`
+		INSERT INTO agent_host_isolation_audit
+			(machine_code,actor_username,action,generation,policy_sha256,before_state,after_state)
+		VALUES(?,?,'policy_retry',?,?,?::jsonb,?::jsonb)
+	`, machineCode, actor, generation, digest, string(snapshot), string(snapshot)); err != nil {
+		return fmt.Errorf("写入主机隔离重试审计记录失败: %w", err)
+	}
+	return tx.Commit()
+}
+
 type AgentHostIsolationAuditEntry struct {
 	ID int64 `json:"id"`
 	MachineCode string `json:"machine_code"`
