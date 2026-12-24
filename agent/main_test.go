@@ -2961,6 +2961,7 @@ func TestRunAgentWebSocketSessionKeepsSocketAfterConfigNotApproved(t *testing.T)
 		t.Fatalf("get machine ID: %v", err)
 	}
 	cfg := Config{
+		CentralURL:  "http://127.0.0.1:1",
 		Token:       "websocket-session-test-token",
 		MachineCode: machineCode,
 		AgentID:     "123e4567-e89b-42d3-a456-426614174100",
