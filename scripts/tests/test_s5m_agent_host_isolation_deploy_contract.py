@@ -70,3 +70,13 @@ assert "NoNewPrivileges=true" in executor_unit
 assert "ProtectSystem=strict" in executor_unit
 assert "ReadWritePaths=/run/s5m-agent-host-isolation" in executor_unit
 assert "s5m-agent-host-isolation-executor.service" in (ROOT/"lib/install-s5m-agent-host-isolation.py").read_text(encoding="utf-8")
+
+# Full-reinstall archives are retained on every failure path and cleaned only
+# after the candidate container passes verification. The exact data-dir glob
+# also cleans archives from a prior failed attempt, without touching other paths.
+recreate=interactive.split("do_recreate() {",1)[1].split("# ---------- 生命周期控制 ----------",1)[0]
+assert 'local -a successful_wipe_backups=("${DATA_DIR}".backup.*.tar.gz)' in recreate
+assert '[[ -f "${backup_file}" && ! -L "${backup_file}" ]] || continue' in recreate
+assert recreate.rindex("if ! verify_container; then") < recreate.index("local -a successful_wipe_backups=")
+assert 'if [[ "${wipe_data}" == "true" ]]; then' in recreate[recreate.index("local -a successful_wipe_backups=")-80:]
+assert "永久保留" not in recreate
