@@ -712,8 +712,8 @@ do_recreate() {
 
   local -a effective_port_map=("${PORT_MAP[@]}")
 
-  # Full reset keeps a verified root-only archive permanently. It is never
-  # extracted or deleted by the deployment process.
+  # Full reset creates a root-only recovery archive. It is removed only
+  # after the replacement container has passed all deployment verification.
   if [[ "${wipe_data}" == "true" && -d "${DATA_DIR}" ]]; then
     command -v tar >/dev/null 2>&1 || { err "找不到 tar，拒绝删除持久化数据"; return 1; }
     wipe_backup_path="$(umask 077; mktemp --suffix=.tar.gz "${DATA_DIR}.backup.$(date -u +%Y%m%dT%H%M%SZ).${BASHPID}.XXXXXX")" || {
@@ -727,7 +727,7 @@ do_recreate() {
       err "数据备份、权限或完整性校验失败，拒绝删除数据；保留备份现场：${wipe_backup_path}"
       return 1
     fi
-    log "数据备份已验证并永久保留：${wipe_backup_path}"
+    log "数据备份完整性验证通过；仅在完整重装验收成功后自动清理：${wipe_backup_path}"
   fi
 
   local -a host_publish_args=()
@@ -819,8 +819,20 @@ do_recreate() {
   fi
 
 
-  if [[ -n "${wipe_backup_path}" ]]; then
-    log "完整重装数据备份永久保留供人工检查：${wipe_backup_path}"
+  if [[ "${wipe_data}" == "true" ]]; then
+    # Clean only archives generated for this exact Agent data directory.
+    # This also removes a backup left by an earlier failed full-reinstall
+    # attempt, but never touches unrelated files or symlink targets.
+    local backup_file
+    local -a successful_wipe_backups=("${DATA_DIR}".backup.*.tar.gz)
+    for backup_file in "${successful_wipe_backups[@]}"; do
+      [[ -f "${backup_file}" && ! -L "${backup_file}" ]] || continue
+      if ! rm -f -- "${backup_file}"; then
+        warn "重装已通过验证，但备份清理失败，请手动检查：${backup_file}"
+      else
+        log "完整重装验收成功，已清理备份：${backup_file}"
+      fi
+    done
   fi
   log "Agent 部署及容器健康验证通过"
   return 0
