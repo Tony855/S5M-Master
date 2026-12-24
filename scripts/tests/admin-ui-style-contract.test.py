@@ -50,9 +50,9 @@ assert re.search(r"\.aside\s*\{[^}]*border-right:\s*0", css), "mobile sidebar mu
 assert ".aside .el-menu" in css and "overflow-x:auto" in css, "mobile navigation must remain horizontally scrollable"
 
 # The late-loaded theme stylesheet must not restore a fixed desktop sidebar on phones.
-assert re.search(r"@media\s*\(max-width:\s*760px\)[^{]*\{[^}]*\.layout\s*\{[^}]*flex-direction:\s*column", theme_css), "mobile theme must preserve the stacked application shell"
-assert re.search(r"@media\s*\(max-width:\s*760px\)[^{]*\{[^}]*\.aside\s*\{[^}]*width:\s*100%\s*!important[^}]*flex:\s*0\s+0\s+auto\s*!important", theme_css), "mobile theme must let the sidebar span the viewport instead of retaining its desktop width"
-assert re.search(r"@media\s*\(max-width:\s*760px\)[^{]*\{[^}]*\.main\s*\{[^}]*width:\s*100%", theme_css), "mobile theme must keep the main content full width"
+assert "@media(max-width:760px){.layout{width:100%;min-width:0;flex-direction:column}" in theme_css, "mobile theme must preserve the stacked application shell"
+assert ".aside{width:100%!important;min-width:0;flex:0 0 auto!important" in theme_css, "mobile theme must let the sidebar span the viewport instead of retaining its desktop width"
+assert ".main{width:100%;min-width:0;flex:1 1 auto}" in theme_css, "mobile theme must keep the main content full width"
 
 # Dashboard metric sections keep node health separate from traffic telemetry.
 assert 'aria-labelledby="dashboard-node-metrics-title"' in html, "node metric section is missing"
