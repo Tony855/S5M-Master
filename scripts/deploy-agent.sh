@@ -297,7 +297,7 @@ WEB_BIND_ADDR="$WEB_BIND_IP"
 PROXY_BIND_ADDR="$PROXY_BIND_IP"
 [[ "$PROXY_BIND_IP" == *:* ]] && PROXY_BIND_ADDR="[$PROXY_BIND_IP]"
 args=(run -d --name "$CONTAINER_NAME" --restart "$RESTART_POLICY")
-args+=(-e "S5M_HOSTNAME=$S5M_HOSTNAME" -v "$DATA_DIR:/data" )
+args+=(-e "S5M_HOSTNAME=$S5M_HOSTNAME" -v "$DATA_DIR:/data" -v "/run/s5m-agent-host-isolation/control:/run/s5m-agent-host-isolation/control:ro" )
 [[ -n "$EXTRA_ENV_FILE" ]] && args+=(--env-file "$EXTRA_ENV_FILE")
 (( WEB_PORT > 0 )) && args+=(-p "$WEB_BIND_ADDR:$WEB_PORT:80/tcp")
 (( PROXY_PORT > 0 )) && args+=(-p "$PROXY_BIND_ADDR:$PROXY_PORT:7890/tcp")
