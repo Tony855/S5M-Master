@@ -182,23 +182,22 @@
         setStatusValue('authorizationStatus', 'pending', '待授权');
         setStatusValue('connectionStatus', 'pending', '离线');
         setStatus('', data.config_exists ? '未检测到有效绑定密钥，请重新绑定。' : '等待绑定服务器。');
-      } else if (data.connection_state === 'online' || data.connected === true) {
-        btn.innerText = '重新绑定服务器';
-        setStatusValue('authorizationStatus', 'active', '已授权');
-        setStatusValue('connectionStatus', 'active', '在线');
-        setStatus('');
-        const msg = document.getElementById('msg');
-        if (msg) msg.style.display = 'none';
-      } else if (data.connection_state === 'reconnecting' || data.connection_error === true) {
-        btn.innerText = '重新绑定服务器';
-        setStatusValue('authorizationStatus', 'pending', '待确认');
-        setStatusValue('connectionStatus', 'pending', '重连中');
-        setStatus('error', '服务器连接暂未建立，Agent 正在自动重试。');
       } else {
         btn.innerText = '重新绑定服务器';
-        setStatusValue('authorizationStatus', 'pending', '待确认');
-        setStatusValue('connectionStatus', 'pending', '连接中');
-        setStatus('', '绑定信息已保存，等待服务器确认认证心跳…');
+        const authorized = data.authorization_state === 'authorized';
+        setStatusValue('authorizationStatus', authorized ? 'active' : 'pending', authorized ? '已授权' : '待确认');
+        if (data.connection_state === 'online' || data.connected === true) {
+          setStatusValue('connectionStatus', 'active', '在线');
+          setStatus('');
+          const msg = document.getElementById('msg');
+          if (msg) msg.style.display = 'none';
+        } else if (data.connection_state === 'reconnecting' || data.connection_error === true) {
+          setStatusValue('connectionStatus', 'pending', '重连中');
+          setStatus('error', authorized ? '服务器连接暂时中断，Agent 正在自动重试。' : '服务器连接暂未建立，Agent 正在自动重试。');
+        } else {
+          setStatusValue('connectionStatus', 'pending', '连接中');
+          setStatus('', '绑定信息已保存，等待服务器确认认证心跳…');
+        }
       }
       updateBindButton();
     } catch (_) {
