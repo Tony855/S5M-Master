@@ -70,7 +70,7 @@ assert.match(html, /hostIsolationAudit/,
   'The Host Isolation dialog must render administrator audit history');
 assert.match(html, /@click="saveAgentHostIsolation\(false\)">关闭隔离/,
   'The Host Isolation dialog must expose an explicit disable action');
-assert.match(html, /空白列表代表拒绝所有/,
+assert.match(html, /白名单为空时保持网络隔离关闭/,
   'The UI must explain that an empty allowlist means deny-all, not disable');
 
 console.log('PASS admin page response contract regression tests');
