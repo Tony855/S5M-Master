@@ -480,6 +480,20 @@ func (s *Store) AckAgentCommandWithConfig(machineCode, commandID, status, messag
 	var pending map[string]any
 	if raw != "" && json.Unmarshal([]byte(raw), &pending) == nil && pendingString(pending, "id") == commandID {
 		pendingType := pendingString(pending, "type")
+		if pendingType == "host_isolation.apply" && status == "success" {
+			var evidence struct {
+				Generation uint64 `json:"generation"`
+				SHA256 string `json:"sha256"`
+				Verified bool `json:"verified"`
+				Scope string `json:"scope"`
+			}
+			generation, generationOK := pending["generation"].(float64)
+			digest, digestOK := pending["sha256"].(string)
+			if !generationOK || !digestOK || json.Unmarshal([]byte(config), &evidence) != nil ||
+				evidence.Generation != uint64(generation) || evidence.SHA256 != digest || !evidence.Verified || evidence.Scope != "linux-docker-host" {
+				return false, false, fmt.Errorf("Host Isolation 成功 ACK 缺少与待执行命令匹配的宿主机验证证据")
+			}
+		}
 		resultFields := map[string]any{
 			"id": commandID, "type": pendingType, "status": status,
 			"message": message, "updated_at": updatedAt,
