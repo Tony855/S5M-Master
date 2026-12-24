@@ -710,9 +710,9 @@ createApp({
         };
         socket.onerror = () => { try { socket.close(); } catch (_) {} };
         socket.onclose = () => {
+          if (generation !== browserEventsGeneration) return;
           if (browserEventsConnectTimer !== null) clearTimeout(browserEventsConnectTimer);
           browserEventsConnectTimer = null;
-          if (generation !== browserEventsGeneration) return;
           const wasCurrentSocket = browserEventsSocket === socket;
           if (wasCurrentSocket) {
             browserEventsSocket = null;
