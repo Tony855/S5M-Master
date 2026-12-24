@@ -2,6 +2,7 @@ package app
 
 import (
 	"net/http"
+	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -27,7 +28,7 @@ func TestAgentHostIsolationDesiredPolicyIsPerNodeAndGenerationFenced(t *testing.
 	app.handleSaveAgentHostIsolation(put, hostIsolationRequest(http.MethodPut, code,
 		`{"expected_generation":0,"enabled":true,"policy":{"version":1,"trusted_sources":{"ipv4":["192.0.2.10","198.51.100.0/24"],"ipv6":["2001:db8::10/128"]}}}`))
 	if put.Code != http.StatusAccepted || !strings.Contains(put.Body.String(), `"generation":1`) ||
-		!strings.Contains(put.Body.String(), `"sync_status":"pending_agent_protocol"`) {
+		!strings.Contains(put.Body.String(), `"sync_status":"pending"`) {
 		t.Fatalf("PUT status=%d body=%s", put.Code, put.Body.String())
 	}
 
@@ -43,6 +44,25 @@ func TestAgentHostIsolationDesiredPolicyIsPerNodeAndGenerationFenced(t *testing.
 	raw := settings[hostIsolationSettingKey(code)]
 	if !strings.Contains(raw, `"198.51.100.0/24"`) || !strings.Contains(raw, `"2001:db8::10/128"`) {
 		t.Fatalf("saved per-Agent policy missing entries: %s", raw)
+	}
+	var queued map[string]any
+	if err := json.Unmarshal([]byte(settings["agent_command_"+code]), &queued); err != nil {
+		t.Fatalf("decode queued Host Isolation command: %v", err)
+	}
+	if queued["type"] != "host_isolation.apply" || queued["generation"] != float64(1) {
+		t.Fatalf("unexpected queued Host Isolation command: %#v", queued)
+	}
+	var desired struct { SHA256 string `json:"sha256"` }
+	if err := json.Unmarshal([]byte(raw), &desired); err != nil { t.Fatal(err) }
+	evidence := `{"generation":1,"sha256":"`+desired.SHA256+`","verified":true,"scope":"linux-docker-host"}`
+	if err := app.ackAgentWSCommand(code, queued["id"].(string), "success", "verified", evidence); err != nil {
+		t.Fatalf("persist Host Isolation ACK: %v", err)
+	}
+	applied := httptest.NewRecorder()
+	app.handleGetAgentHostIsolation(applied, hostIsolationRequest(http.MethodGet, code, ""))
+	if applied.Code != http.StatusOK || !strings.Contains(applied.Body.String(), `"sync_status":"applied"`) ||
+		!strings.Contains(applied.Body.String(), `"applied_generation":1`) {
+		t.Fatalf("GET after verified ACK status=%d body=%s", applied.Code, applied.Body.String())
 	}
 }
 
