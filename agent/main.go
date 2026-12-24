@@ -1664,7 +1664,7 @@ func processAgentCommandWebSocket(cfg Config) error {
 	// example, downloading and restarting Mihomo). Refresh the deadline for the
 	// ACK write instead of reusing the deadline set before command execution.
 	ackPayload := map[string]any{"type": "command.ack", "id": cmd.ID, "command_status": status, "message": message}
-	if hostIsolationEvidence != "" { ackPayload["config"] = hostIsolationEvidence }
+	if commandConfig != "" { ackPayload["config"] = commandConfig }
 	if err := writeAgentWSJSON(conn, ackPayload); err != nil {
 		return fmt.Errorf("命令已执行但 WebSocket ACK 发送失败，主控端可能重新投递: %w", err)
 	}
@@ -2947,8 +2947,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				return fmt.Errorf("WebSocket 命令缺少有效 ID")
 			}
 			cmd := *commandEnvelope.Command
-			var hostIsolationEvidence string
-			commandStatus, message, _, journalErr := executeAgentCommandWithJournal(cmd, func() (string, string, error) {
+			commandStatus, message, commandConfig, journalErr := executeAgentCommandWithJournal(cmd, func() (string, string, error) {
 				lifecycleState, lifecycleErr := readAgentRuntimeLifecycleState()
 				if lifecycleErr != nil {
 					return "", "", fmt.Errorf("无法验证 Agent 生命周期状态，拒绝执行命令: %w", lifecycleErr)
@@ -2962,11 +2961,11 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				case "update_mihomo":
 					message, commandErr = updateMihomoKernel(cmd)
 				case "host_isolation.apply":
-					message, hostIsolationEvidence, commandErr = applyAgentHostIsolationCommand(cmd)
+					message, commandConfig, commandErr = applyAgentHostIsolationCommand(cmd)
 				default:
 					commandErr = fmt.Errorf("不支持的 Agent 命令类型: %s", cmd.Type)
 				}
-				return message, "", commandErr
+				return message, commandConfig, commandErr
 			})
 			if journalErr != nil {
 				// A journal error is not an executed command result. ACKing it as
