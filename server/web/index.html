@@ -228,7 +228,7 @@
           </div>
 
           <!-- 桌面端表格 -->
-          <div class="proxy-table-region" role="region" aria-label="代理节点列表" tabindex="0">
+          <div v-if="!isCompactViewport" class="proxy-table-region" role="region" aria-label="代理节点列表" tabindex="0">
           <el-table ref="proxyTableRef" class="desktop-table" :data="filteredProxies" style="width: 100%" stripe v-loading="loadingProxies" @selection-change="onProxySelectionChange">
             <el-table-column type="selection" width="48"></el-table-column>
             <el-table-column prop="id" label="ID" width="70"></el-table-column>
@@ -261,7 +261,7 @@
           </div>
 
           <!-- 手机端卡片 -->
-          <div v-loading="loadingProxies">
+          <div v-if="isCompactViewport" v-loading="loadingProxies">
             <div v-for="item in filteredProxies" :key="item.id" class="proxy-mobile-card" role="group" :aria-label="'代理 ' + item.name">
               <div class="proxy-mobile-row"><div class="proxy-mobile-label">选择</div><div class="proxy-mobile-value"><el-checkbox :model-value="selectedProxyIds.includes(Number(item.id))" @change="checked => toggleMobileProxySelection(item.id, checked)">选择此代理</el-checkbox></div></div>
               <div class="proxy-mobile-row"><div class="proxy-mobile-label">名称</div><div class="proxy-mobile-value"><strong>{{ item.name }}</strong></div></div>
