@@ -58,18 +58,15 @@ COPY scripts/lib/https-allowlist-download.py /usr/local/bin/https-allowlist-down
 COPY --from=agent-builder /out/mmdb-verify-build /usr/local/bin/mmdb-verify
 RUN set -eux; \
     mkdir -p /out; \
-    for attempt in 1 2 3; do \
-      if python3 /usr/local/bin/https-allowlist-download.py \
-        --url "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/f378ba89c314450fab523fbe913850b54902d8ab/country.mmdb" \
-        --output /out/Country.mmdb \
-        --sha256 "4d6e48b9e08fc4e7c5caa7dcda5f12d56648e515dcfc9303954b27c28963dfd9" \
-        --max-bytes 16777216 \
-        --allowed-host raw.githubusercontent.com; then \
-        break; \
-      fi; \
-      if [ "$attempt" -eq 3 ]; then echo "S5M_MMDB_STATE=download_failed source_commit=f378ba89c314450fab523fbe913850b54902d8ab" >&2; exit 1; fi; \
-      sleep "$attempt"; \
-    done; \
+    python3 /usr/local/bin/https-allowlist-download.py \
+      --url "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/f378ba89c314450fab523fbe913850b54902d8ab/country.mmdb" \
+      --output /out/Country.mmdb \
+      --sha256 "4d6e48b9e08fc4e7c5caa7dcda5f12d56648e515dcfc9303954b27c28963dfd9" \
+      --max-bytes 16777216 \
+      --max-attempts 5 \
+      --retry-base-seconds 2 \
+      --retry-max-seconds 30 \
+      --allowed-host raw.githubusercontent.com; \
     test -s /out/Country.mmdb || { echo "S5M_MMDB_STATE=download_failed source_commit=f378ba89c314450fab523fbe913850b54902d8ab" >&2; exit 1; }; \
     /usr/local/bin/mmdb-verify /out/Country.mmdb
 

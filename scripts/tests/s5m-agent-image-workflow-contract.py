@@ -5,6 +5,7 @@ from pathlib import Path
 workflow = Path(".github/workflows/s5m-agent-image.yml").read_text(encoding="utf-8")
 standard = Path("agent/Dockerfile").read_text(encoding="utf-8")
 routeros = Path("agent/Dockerfile.routeros").read_text(encoding="utf-8")
+downloader = Path("scripts/lib/https-allowlist-download.py").read_text(encoding="utf-8")
 
 assert "workflow_dispatch:" in workflow
 assert "version:" in workflow and "type: string" in workflow
@@ -14,15 +15,22 @@ assert "matrix:" in workflow
 assert "agent/Dockerfile" in workflow
 assert "agent/Dockerfile.routeros" in workflow
 assert "linux/amd64,linux/arm64" in workflow
-assert "push: ${{ inputs.publish }}" in workflow
-assert 'PUBLISH: ${{ inputs.publish }}' in workflow
-assert '$GITHUB_REF" != "refs/heads/main"' in workflow
+assert "push: false" in workflow
+assert "push: true" in workflow
+assert "needs: build" in workflow
+assert "needs: stage" in workflow
+assert "candidate-${{ github.run_id }}-${{ github.run_attempt }}" in workflow
+assert "Promote both staged manifests to release tags" in workflow
+assert "docker buildx imagetools inspect" in workflow
+assert "docker buildx imagetools create" in workflow
+assert "if: ${{ inputs.publish }}" in workflow
+assert '$GITHUB_REF" == "refs/heads/main"' in workflow
 assert "allowed only from refs/heads/main" in workflow
-assert 'VERSION="${VERSION#v}"' in workflow
+assert 'VERSION="${INPUT_VERSION#v}"' in workflow
 assert r'"$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' in workflow
 assert 'echo "version=$VERSION" >> "$GITHUB_OUTPUT"' in workflow
 assert "steps.validate.outputs.version" in workflow
-assert "ghcr.io/tony855/${{ matrix.image }}:${{ steps.validate.outputs.version }}" in workflow
+assert "ghcr.io/tony855/${{ matrix.image }}:" in workflow
 assert "actions/checkout@" in workflow and "docker/build-push-action@" in workflow
 assert "S5M-Agent-SmartDNS" not in workflow
 assert "smartdns" not in workflow.lower()
@@ -30,4 +38,11 @@ assert 'org.opencontainers.image.source="https://github.com/Tony855/S5M-Master"'
 assert 'org.opencontainers.image.source="https://github.com/Tony855/S5M-Master"' in routeros
 assert "server/Dockerfile" not in workflow
 assert "ghcr.io/tony855/s5m-server" not in workflow
+
+# Retry policy remains bounded and does not weaken artifact verification.
+assert "Retry-After" in downloader
+assert "429" in downloader and "503" in downloader
+assert "retry_max_seconds" in downloader
+assert "SHA-256 does not match" in downloader
+assert "artifact URL is outside the HTTPS host allowlist" in downloader
 print("Independent S5M-Agent image workflow contract verified.")

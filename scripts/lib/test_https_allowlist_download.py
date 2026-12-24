@@ -133,7 +133,7 @@ class DownloadPolicyTests(unittest.TestCase):
             response = Response(data, "https://release-assets.githubusercontent.com/asset")
             with patch.object(downloader.urllib.request, "build_opener", return_value=Opener(response)):
                 with self.assertRaises(downloader.DownloadError):
-                    downloader.download("https://github.com/start", output, "0" * 64, self.hosts, 1024)
+                    downloader.download("https://github.com/start", output, "0" * 64, self.hosts, 1024, max_attempts=1)
             self.assertEqual(output.read_bytes(), b"previous-valid")
 
             response = Response(data, "https://release-assets.githubusercontent.com/asset")
@@ -165,7 +165,7 @@ class DownloadPolicyTests(unittest.TestCase):
             output.write_bytes(b"previous-valid-mmdb")
             with patch.object(downloader.urllib.request, "build_opener", return_value=TimeoutOpener()):
                 with self.assertRaises(downloader.urllib.error.URLError):
-                    downloader.download("https://github.com/start", output, "0" * 64, self.hosts, 1024)
+                    downloader.download("https://github.com/start", output, "0" * 64, self.hosts, 1024, max_attempts=1)
             self.assertEqual(output.read_bytes(), b"previous-valid-mmdb")
 
     def test_disk_fsync_failure_preserves_previous_file(self):
@@ -213,6 +213,103 @@ class DownloadPolicyTests(unittest.TestCase):
                         future.result()
             self.assertEqual(output.read_bytes(), data)
             self.assertEqual(list(Path(directory).glob(".Country.mmdb.*")), [])
+
+
+    def test_retries_rate_limit_and_honors_retry_after(self):
+        from email.message import Message
+
+        data = b"retried pinned artifact"
+        digest = hashlib.sha256(data).hexdigest()
+        headers = Message()
+        headers["Retry-After"] = "7"
+        rate_limited = downloader.urllib.error.HTTPError(
+            "https://raw.githubusercontent.com/file", 429, "Too Many Requests", headers, None
+        )
+
+        class SequenceOpener:
+            def __init__(self):
+                self.calls = 0
+
+            def open(self, _request, timeout):
+                self.calls += 1
+                if self.calls == 1:
+                    raise rate_limited
+                return Response(data, "https://raw.githubusercontent.com/file")
+
+        delays = []
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "Country.mmdb"
+            opener = SequenceOpener()
+            with patch.object(downloader.urllib.request, "build_opener", return_value=opener):
+                downloader.download(
+                    "https://raw.githubusercontent.com/file", output, digest, self.hosts, 1024,
+                    max_attempts=3, sleep=delays.append,
+                )
+            self.assertEqual(opener.calls, 2)
+            self.assertEqual(delays, [7.0])
+            self.assertEqual(output.read_bytes(), data)
+
+    def test_retries_transient_server_error_with_bounded_backoff(self):
+        from email.message import Message
+
+        data = b"temporary server error recovered"
+        digest = hashlib.sha256(data).hexdigest()
+        unavailable = downloader.urllib.error.HTTPError(
+            "https://raw.githubusercontent.com/file", 503, "Service Unavailable", Message(), None
+        )
+
+        class SequenceOpener:
+            def __init__(self):
+                self.calls = 0
+
+            def open(self, _request, timeout):
+                self.calls += 1
+                if self.calls < 3:
+                    raise unavailable
+                return Response(data, "https://raw.githubusercontent.com/file")
+
+        delays = []
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "Country.mmdb"
+            opener = SequenceOpener()
+            with patch.object(downloader.urllib.request, "build_opener", return_value=opener):
+                with patch.object(downloader.random, "uniform", side_effect=lambda low, high: high):
+                    downloader.download(
+                        "https://raw.githubusercontent.com/file", output, digest, self.hosts, 1024,
+                        max_attempts=3, retry_base_seconds=2, retry_max_seconds=3,
+                        sleep=delays.append,
+                    )
+            self.assertEqual(opener.calls, 3)
+            self.assertEqual(delays, [2, 3])
+            self.assertEqual(output.read_bytes(), data)
+
+    def test_does_not_retry_permanent_http_errors(self):
+        from email.message import Message
+
+        not_found = downloader.urllib.error.HTTPError(
+            "https://raw.githubusercontent.com/file", 404, "Not Found", Message(), None
+        )
+
+        class FailingOpener:
+            def __init__(self):
+                self.calls = 0
+
+            def open(self, _request, timeout):
+                self.calls += 1
+                raise not_found
+
+        opener = FailingOpener()
+        delays = []
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "Country.mmdb"
+            with patch.object(downloader.urllib.request, "build_opener", return_value=opener):
+                with self.assertRaises(downloader.urllib.error.HTTPError):
+                    downloader.download(
+                        "https://raw.githubusercontent.com/file", output, "0" * 64,
+                        self.hosts, 1024, max_attempts=4, sleep=delays.append,
+                    )
+        self.assertEqual(opener.calls, 1)
+        self.assertEqual(delays, [])
 
 
 if __name__ == "__main__":
