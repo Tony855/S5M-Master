@@ -18,6 +18,7 @@ import (
 type App struct {
 	cfg    Config
 	store  *Store
+	hostIsolationMu sync.Mutex
 	jwtKey []byte
 	loginLimiter loginAttemptLimiter
 
@@ -106,6 +107,10 @@ func (a *App) Router(static fs.FS) http.Handler {
 		"GET /api/v1/auth/me":                      a.handleMe,
 		"POST /api/v1/events/ticket":               a.handleCreateBrowserEventsTicket,
 		"GET /api/v1/agents":                       a.handleGetAgents,
+		"GET /api/v1/agents/{code}/host-isolation": a.handleGetAgentHostIsolation,
+		"GET /api/v1/agents/{code}/host-isolation/audit": a.handleGetAgentHostIsolationAudit,
+		"POST /api/v1/agents/{code}/host-isolation/retry": a.handleRetryAgentHostIsolation,
+		"PUT /api/v1/agents/{code}/host-isolation": a.handleSaveAgentHostIsolation,
 		"POST /api/v1/agents/{code}/subscription-token": a.handleRotateAgentSubscriptionToken,
 		"POST /api/v1/agents/generate":             a.handleGenerateAgentToken,
 		"GET /api/v1/agents/kernel-update-info":    a.handleAgentMihomoUpdateInfo,
@@ -168,7 +173,14 @@ func (a *App) Router(static fs.FS) http.Handler {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
-	mux.Handle("/", serveAdminSPA(static))
+	// Embedded assets are shipped as one versioned application bundle without
+	// content-hashed filenames. Revalidate every asset so a deployment cannot
+	// mix a cached app.js with a newer index.html or stylesheet.
+	adminSPA := serveAdminSPA(static)
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		adminSPA.ServeHTTP(w, r)
+	}))
 	return withRecover(a.withStoreAccessGate(mux))
 }
 
