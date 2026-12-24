@@ -460,6 +460,30 @@ def discover_container(container: str, runner=subprocess.run) -> list[dict[str, 
 
 
 
+def build_disable_preflight(container: str, runner=subprocess.run) -> dict[str, Any]:
+    """Return a read-only, digest-bound Docker publication snapshot for disable review."""
+    observed, mappings = inspect_container_snapshot(container, runner=runner)
+    classification = classify_published_bindings(mappings)
+    snapshot = {
+        "version": 1,
+        "scope": HOST_EVIDENCE_SCOPE,
+        "container_id": observed["id"],
+        "published_bindings": mappings,
+    }
+    canonical = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return {
+        "version": 1,
+        "scope": HOST_EVIDENCE_SCOPE,
+        "container": observed,
+        "published_bindings": mappings,
+        "requires_confirmation": classification["requires_confirmation"],
+        "externally_reachable": classification["externally_reachable"],
+        "loopback_only": classification["loopback_only"],
+        "snapshot_sha256": hashlib.sha256(canonical).hexdigest(),
+        "mutated_host_state": False,
+    }
+
+
 DEFAULT_EVIDENCE_PATH = "/var/lib/s5m-agent/host-isolation-evidence.json"
 DEFAULT_RECONCILE_STATE = "/var/lib/s5m-agent-host-isolation/last-reconcile.json"
 RECONCILE_MAX_AGE_SECONDS = 120
@@ -768,6 +792,7 @@ def main() -> int:
     parser.add_argument("--policy", default="/etc/s5m-agent/host-isolation.json")
     parser.add_argument("--validate-policy", action="store_true")
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--inspect-disable", action="store_true", help="read-only Docker publication preflight; does not disable or change firewall state")
     parser.add_argument("--write-evidence", action="store_true", help="persist independent Linux Docker Host evidence")
     parser.add_argument("--evidence-file", default=DEFAULT_EVIDENCE_PATH)
     parser.add_argument("--apply-prestart", action="store_true", help="install a port guard before Docker creates the container")
@@ -781,6 +806,10 @@ def main() -> int:
         policy = load_policy(args.policy)
         if args.validate_policy:
             print(json.dumps(policy, sort_keys=True))
+            return 0
+        if args.inspect_disable:
+            result = build_disable_preflight(args.container)
+            print(json.dumps(result, sort_keys=True))
             return 0
         if args.apply_prestart:
             if not args.bindings_file:
