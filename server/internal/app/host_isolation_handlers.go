@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -123,6 +124,17 @@ func (a *App) handleSaveAgentHostIsolation(w http.ResponseWriter, r *http.Reques
 	settings, err := a.store.GetSettings()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取当前白名单失败")
+		return
+	}
+	var runtimeStatus map[string]any
+	if err := json.Unmarshal([]byte(settings["agent_status_"+code]), &runtimeStatus); err != nil ||
+		runtimeStatus["runtime_platform"] != "linux_container" || runtimeStatus["tun_supported"] != true {
+		writeErr(w, http.StatusConflict, "该 Agent 尚未报告受支持的 Linux Docker 运行环境；RouterOS 和未知平台不支持主机隔离")
+		return
+	}
+	lastSeen, _ := strconv.ParseInt(settings["agent_lastseen_"+code], 10, 64)
+	if lastSeen <= 0 || time.Since(time.Unix(lastSeen, 0)) > 90*time.Second || lastSeen > time.Now().Add(30*time.Second).Unix() {
+		writeErr(w, http.StatusConflict, "Agent 运行环境报告已过期或离线；请等待新心跳后重试")
 		return
 	}
 	key := hostIsolationSettingKey(code)
