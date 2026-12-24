@@ -730,8 +730,18 @@ do_recreate() {
     log "数据备份完整性验证通过；仅在完整重装验收成功后自动清理：${wipe_backup_path}"
   fi
 
+  local -a host_publish_args=()
+  local host_i
+  for ((host_i=0; host_i<${#effective_port_map[@]}; host_i++)); do
+    if [[ "${effective_port_map[$host_i]}" == "-p" ]]; then
+      (( host_i + 1 < ${#effective_port_map[@]} )) || { err "Docker -p 参数缺少端口映射"; return 1; }
+      host_publish_args+=(--publish "${effective_port_map[$((host_i + 1))]}")
+      ((host_i+=1))
+    fi
+  done
+  local host_bindings_file="/run/s5m-agent-host-isolation/deploy-s5m-agent.${BASHPID}.json"
   if ! s5m_host_isolation_bootstrap_assets "$SCRIPT_DIR"; then err "Linux Docker Host 执行器组件初始化失败；未停止旧容器"; return 1; fi
-  if ! s5m_host_isolation_prepare "$IMAGE" "$CONTAINER_NAME"; then err "Linux Docker Host 执行器准备失败；未停止旧容器"; return 1; fi
+  if ! s5m_host_isolation_prepare "$IMAGE" "$CONTAINER_NAME" "$host_bindings_file" "${host_publish_args[@]}"; then err "Host Isolation 执行器或已启用策略准备失败；未停止旧容器"; return 1; fi
 
   # Fail-stop transition: remove the old container without renaming or restarting it.
   if container_exists; then
@@ -793,6 +803,12 @@ do_recreate() {
     if docker container inspect "${CONTAINER_NAME}" >/dev/null 2>&1; then
       docker logs --tail=100 "${CONTAINER_NAME}" 2>&1 || true
     fi
+    return 1
+  fi
+
+  if ! s5m_host_isolation_reconcile "$CONTAINER_NAME"; then
+    err "已启用 Host Isolation 动态规则接管失败；pre-start guard 保留，部署不标记成功"
+    docker logs --tail=100 "$CONTAINER_NAME" 2>&1 || true
     return 1
   fi
 
