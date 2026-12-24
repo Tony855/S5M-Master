@@ -40,7 +40,7 @@ def _pairs_no_duplicates(pairs):
 
 
 def _canonical_policy(raw: Any) -> tuple[dict, str]:
-    if not isinstance(raw, dict) or set(raw) != {"version", "trusted_sources"} or raw.get("version") != 1:
+    if not isinstance(raw, dict) or set(raw) != {"version", "trusted_sources"} or isinstance(raw.get("version"), bool) or not isinstance(raw.get("version"), int) or raw.get("version") != 1:
         raise ExecutorError("invalid policy envelope")
     sources = raw.get("trusted_sources")
     if not isinstance(sources, dict) or set(sources) != {"ipv4", "ipv6"}:
@@ -133,7 +133,7 @@ def apply_request(request: Any, runner=subprocess.run, policy_path: Path = POLIC
         "version", "operation", "generation", "sha256", "enabled", "policy"
     }:
         raise ExecutorError("invalid request fields")
-    if request["version"] != 1 or request["operation"] != "apply_policy":
+    if isinstance(request["version"], bool) or not isinstance(request["version"], int) or request["version"] != 1 or request["operation"] != "apply_policy":
         raise ExecutorError("unsupported executor protocol or operation")
     if request["enabled"] is not True:
         raise ExecutorError("disable is not supported by this executor")
@@ -155,7 +155,7 @@ def apply_request(request: Any, runner=subprocess.run, policy_path: Path = POLIC
         previous_digest = previous.get("sha256")
         if isinstance(previous_generation, bool) or not isinstance(previous_generation, int) or previous_generation < 0:
             raise ExecutorError("applied-generation journal has invalid generation")
-        if not isinstance(previous_digest, str):
+        if not isinstance(previous_digest, str) or (previous_generation > 0 and not SHA256_RE.fullmatch(previous_digest)):
             raise ExecutorError("applied-generation journal has invalid digest")
     if generation < previous_generation:
         raise ExecutorError("stale policy generation")
