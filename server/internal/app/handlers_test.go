@@ -2023,9 +2023,11 @@ func TestDedicatedAgentConfigCodesOnlyIncludesVisibleAgents(t *testing.T) {
 		"heartbeat-only": true,
 	}
 	got := dedicatedAgentConfigCodes(settings, codes)
-	sort.Strings(got)
-	want := []string{"pending", "registered"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("dedicatedAgentConfigCodes() = %#v, want %#v", got, want)
+	seen := make(map[string]bool, len(got))
+	for _, code := range got {
+		seen[code] = true
+	}
+	if len(got) != 2 || !seen["pending"] || !seen["registered"] {
+		t.Fatalf("dedicatedAgentConfigCodes() = %#v, want only pending and registered Agents", got)
 	}
 }
