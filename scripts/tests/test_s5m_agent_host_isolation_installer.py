@@ -29,6 +29,15 @@ class HostInstallerTests(unittest.TestCase):
   self.assertTrue((self.root/"etc/systemd/system/s5m-agent-host-isolation-executor.service").is_file())
   self.assertTrue((self.root/"var/lib/s5m-agent-host-isolation").is_dir())
 
+
+ def test_disabled_install_does_not_require_nftables(self):
+  def runner_without_nft(command,**kwargs):
+   if command[:1]==["nft"]:
+    return SimpleNamespace(returncode=127,stdout="",stderr="nft not installed")
+   return self.runner_ok(command,**kwargs)
+  result=installer.install(self.src,self.root,runner=runner_without_nft,enable_systemd=False,require_root=False)
+  self.assertTrue(result["installed"])
+  self.assertTrue((self.root/"usr/lib/s5m-agent/s5m-agent-host-isolation-executor.py").is_file())
  def test_systemd_enables_only_the_idle_executor(self):
   calls=[]
   def recording_runner(command,**kwargs):
