@@ -26,7 +26,7 @@ func TestAgentHostIsolationDesiredPolicyIsPerNodeAndGenerationFenced(t *testing.
 
 	get := httptest.NewRecorder()
 	app.handleGetAgentHostIsolation(get, hostIsolationRequest(http.MethodGet, code, ""))
-	if get.Code != http.StatusOK || !strings.Contains(get.Body.String(), `"sync_status":"not_configured"`) {
+	if get.Code != http.StatusOK || !strings.Contains(get.Body.String(), `"sync_status":"not_configured"`) || !strings.Contains(get.Body.String(), `"enabled":false`) {
 		t.Fatalf("initial GET status=%d body=%s", get.Code, get.Body.String())
 	}
 
@@ -40,7 +40,7 @@ func TestAgentHostIsolationDesiredPolicyIsPerNodeAndGenerationFenced(t *testing.
 
 	stale := httptest.NewRecorder()
 	app.handleSaveAgentHostIsolation(stale, hostIsolationRequest(http.MethodPut, code,
-		`{"expected_generation":0,"enabled":true,"policy":{"version":1,"trusted_sources":{"ipv4":[],"ipv6":[]}}}`))
+		`{"expected_generation":0,"enabled":true,"policy":{"version":1,"trusted_sources":{"ipv4":["192.0.2.10"],"ipv6":[]}}}`))
 	if stale.Code != http.StatusConflict {
 		t.Fatalf("stale PUT status=%d body=%s, want 409", stale.Code, stale.Body.String())
 	}
@@ -69,6 +69,26 @@ func TestAgentHostIsolationDesiredPolicyIsPerNodeAndGenerationFenced(t *testing.
 	if applied.Code != http.StatusOK || !strings.Contains(applied.Body.String(), `"sync_status":"applied"`) ||
 		!strings.Contains(applied.Body.String(), `"applied_generation":1`) {
 		t.Fatalf("GET after verified ACK status=%d body=%s", applied.Code, applied.Body.String())
+	}
+}
+
+
+func TestAgentHostIsolationCannotEnableWithEmptyAllowlist(t *testing.T) {
+	app, code, _ := websocketTestApp(t)
+	if err := app.store.UpdateSettings(map[string]string{
+		"agent_status_"+code: `{"runtime_platform":"linux_container","tun_supported":false}`,
+		"agent_lastseen_"+code: fmt.Sprint(time.Now().Unix()),
+	}); err != nil { t.Fatal(err) }
+	recorder := httptest.NewRecorder()
+	app.handleSaveAgentHostIsolation(recorder, hostIsolationRequest(http.MethodPut, code,
+		`{"expected_generation":0,"enabled":true,"policy":{"version":1,"trusted_sources":{"ipv4":[],"ipv6":[]}}}`))
+	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "白名单为空时不能启用") {
+		t.Fatalf("empty allowlist enable status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	settings, err := app.store.GetSettings()
+	if err != nil { t.Fatal(err) }
+	if settings[hostIsolationSettingKey(code)] != "" || settings["agent_command_"+code] != "" {
+		t.Fatalf("empty allowlist must not persist desired state or queue a command: %#v", settings)
 	}
 }
 
