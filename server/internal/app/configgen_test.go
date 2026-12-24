@@ -1037,7 +1037,7 @@ func TestSyncAuthorizedNodeConfigsDoesNotOverwriteSharedProxyCandidate(t *testin
 	reason,err:=store.AgentPolicyReview("node-a");if err!=nil||reason==""{t.Fatalf("changed shared-proxy policy should require review: %q %v",reason,err)}
 	candidate,err:=app.BuildConfigForMachine("node-a");if err!=nil{t.Fatal(err)}
 	candidate,err=normalizeAgentProxyConfig(candidate);if err!=nil{t.Fatal(err)}
-	if !strings.Contains(candidate,"&s5m_shared_proxy")||!strings.Contains(candidate,"<<:"){t.Fatalf("candidate should preserve shared-proxy anchor until administrator review:\n%s",candidate)}
+	if strings.Contains(candidate,"&s5m_shared_proxy")||strings.Contains(candidate,"<<:"){t.Fatalf("candidate must remain compatible with strict Agent YAML validation:\n%s",candidate)}
 	for _,want:=range []string{"same-vless-443","same-vless-8443","port: 443","port: 8443","uuid: 123e4567-e89b-12d3-a456-426614174000"}{if !strings.Contains(candidate,want){t.Errorf("candidate missing %q:\n%s",want,candidate)}}
 }
 func TestOpenStoreDoesNotCreateGlobalTUNSetting(t *testing.T) {
