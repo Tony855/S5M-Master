@@ -15,7 +15,7 @@ class HostInstallerTests(unittest.TestCase):
  def runner_ok(self,command,**kwargs):
   if command[:2]==["systemctl","show"]: return SimpleNamespace(returncode=0,stdout="LoadState=not-found\nUnitFileState=\nActiveState=inactive\n",stderr="")
   return SimpleNamespace(returncode=0,stdout="{}",stderr="")
- def test_installs_helpers_units_and_default_deny_policy(self):
+ def test_installs_helpers_and_inactive_default_policy(self):
   result=installer.install(self.src,self.root,runner=self.runner_ok,enable_systemd=False,require_root=False)
   policy=self.root/"etc/s5m-agent/host-isolation.json"
   self.assertTrue(result["policy_created"])
@@ -28,6 +28,20 @@ class HostInstallerTests(unittest.TestCase):
   self.assertTrue((self.root/"usr/lib/s5m-agent/s5m-agent-host-isolation-executor.py").is_file())
   self.assertTrue((self.root/"etc/systemd/system/s5m-agent-host-isolation-executor.service").is_file())
   self.assertTrue((self.root/"var/lib/s5m-agent-host-isolation").is_dir())
+
+ def test_systemd_enables_only_the_idle_executor(self):
+  calls=[]
+  def recording_runner(command,**kwargs):
+   calls.append(command)
+   return self.runner_ok(command,**kwargs)
+  installer.install(self.src,self.root,runner=recording_runner,enable_systemd=True,require_root=False)
+  enabled=[command for command in calls if command[:2]==["systemctl","enable"]]
+  self.assertEqual(enabled,[["systemctl","enable","--now","s5m-agent-host-isolation-executor.service"]])
+  for unit in ("s5m-agent-host-isolation-events.service",
+               "s5m-agent-host-isolation-reconcile.timer",
+               "s5m-agent-host-isolation-boot-guard.service"):
+   self.assertFalse(any(unit in command and command[:2] in (["systemctl","enable"],["systemctl","start"])
+                        for command in calls),f"{unit} must remain disabled on install")
  def test_preserves_operator_policy_exactly(self):
   policy_dir=self.root/"etc/s5m-agent"; policy_dir.mkdir(parents=True)
   policy=policy_dir/"host-isolation.json"
@@ -60,13 +74,13 @@ class HostInstallerTests(unittest.TestCase):
   destination=self.root/"usr/lib/s5m-agent/linux-docker-host-isolation.py"
   destination.parent.mkdir(parents=True)
   destination.write_text("previous controller")
-  def fail_timer(command,**kwargs):
+  def fail_executor(command,**kwargs):
    if command[:2]==["systemctl","show"]: return SimpleNamespace(returncode=0,stdout="LoadState=not-found\nUnitFileState=\nActiveState=inactive\n",stderr="")
-   if command[:3]==["systemctl","enable","--now"] and command[-1].endswith("reconcile.timer"):
+   if command[:3]==["systemctl","enable","--now"] and command[-1].endswith("executor.service"):
     return SimpleNamespace(returncode=1,stdout="",stderr="timer failed")
    return SimpleNamespace(returncode=0,stdout="",stderr="")
   with self.assertRaisesRegex(installer.InstallError,"systemd setup failed"):
-   installer.install(self.src,self.root,runner=fail_timer,enable_systemd=True,require_root=False)
+   installer.install(self.src,self.root,runner=fail_executor,enable_systemd=True,require_root=False)
   self.assertEqual(destination.read_text(),"previous controller")
   self.assertFalse((self.root/"etc/s5m-agent/host-isolation.json").exists())
   self.assertFalse((self.root/"etc/systemd/system/s5m-agent-host-isolation-events.service").exists())
@@ -79,7 +93,7 @@ class HostInstallerTests(unittest.TestCase):
    if command[:2]==["systemctl","show"]: return SimpleNamespace(returncode=0,stdout="LoadState=not-found\nUnitFileState=\nActiveState=inactive\n",stderr="")
    if command[:3]==["systemctl","enable","--now"] and command[-1].endswith("reconcile.timer"):
     return SimpleNamespace(returncode=1,stdout="",stderr="timer failed")
-   if command[:2]==["systemctl","stop"] and command[-1].endswith("events.service"):
+   if command[:2]==["systemctl","stop"] and command[-1].endswith("executor.service"):
     return SimpleNamespace(returncode=1,stdout="",stderr="stop failed")
    return SimpleNamespace(returncode=0,stdout="",stderr="")
   with self.assertRaisesRegex(installer.InstallError,"rollback incomplete"):
