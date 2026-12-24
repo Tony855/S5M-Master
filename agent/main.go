@@ -1664,7 +1664,7 @@ func processAgentCommandWebSocket(cfg Config) error {
 	// example, downloading and restarting Mihomo). Refresh the deadline for the
 	// ACK write instead of reusing the deadline set before command execution.
 	ackPayload := map[string]any{"type": "command.ack", "id": cmd.ID, "command_status": status, "message": message}
-	if commandConfig != "" { ackPayload["config"] = commandConfig }
+	if hostIsolationEvidence != "" { ackPayload["config"] = hostIsolationEvidence }
 	if err := writeAgentWSJSON(conn, ackPayload); err != nil {
 		return fmt.Errorf("命令已执行但 WebSocket ACK 发送失败，主控端可能重新投递: %w", err)
 	}
@@ -2984,7 +2984,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				"type": "command.ack", "id": cmd.ID,
 				"command_status": commandStatus, "message": message,
 			}
-			if hostIsolationEvidence != "" { ackPayload["config"] = hostIsolationEvidence }
+			if commandConfig != "" { ackPayload["config"] = commandConfig }
 			if err := writeAgentWSJSON(conn, ackPayload); err != nil {
 				return fmt.Errorf("命令已执行但 ACK 发送失败（服务端将按命令 ID 幂等重投）: %w", err)
 			}
