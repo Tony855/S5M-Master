@@ -264,8 +264,15 @@ func (s *Store) QueueAgentHostIsolationRetry(machineCode, commandJSON, actor str
 	var previousResult map[string]any
 	var resultRaw string
 	if err := tx.QueryRow(`SELECT value FROM settings WHERE key=? FOR SHARE`, "agent_command_result_"+machineCode).Scan(&resultRaw); err != nil ||
-		json.Unmarshal([]byte(resultRaw), &previousResult) != nil || previousResult["type"] != "host_isolation.apply" || previousResult["status"] != "failed" {
-		return fmt.Errorf("没有可重试的失败结果")
+		json.Unmarshal([]byte(resultRaw), &previousResult) != nil || previousResult["type"] != "host_isolation.apply" ||
+		previousResult["status"] != "failed" || previousResult["generation"] != float64(generation) || previousResult["sha256"] != digest {
+		return fmt.Errorf("没有与当前策略版本匹配的失败结果")
+	}
+	var retryCommand map[string]any
+	if err := json.Unmarshal([]byte(commandJSON), &retryCommand); err != nil ||
+		retryCommand["type"] != "host_isolation.apply" || retryCommand["generation"] != float64(generation) ||
+		retryCommand["sha256"] != digest || retryCommand["enabled"] != true {
+		return fmt.Errorf("重试命令与当前策略版本不一致")
 	}
 	result, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING`, "agent_command_"+machineCode, commandJSON)
 	if err != nil { return err }
