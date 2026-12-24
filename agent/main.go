@@ -1643,11 +1643,12 @@ func processAgentCommandWebSocket(cfg Config) error {
 	cmd := *envelope.Command
 	var runErr error
 	message := ""
+	hostIsolationEvidence := ""
 	switch cmd.Type {
 	case "update_mihomo":
 		message, runErr = updateMihomoKernel(cmd)
 	case "host_isolation.apply":
-		message, _, runErr = applyAgentHostIsolationCommand(cmd)
+		message, hostIsolationEvidence, runErr = applyAgentHostIsolationCommand(cmd)
 	default:
 		runErr = fmt.Errorf("不支持的 Agent 命令类型: %s", cmd.Type)
 	}
@@ -1662,7 +1663,9 @@ func processAgentCommandWebSocket(cfg Config) error {
 	// The command may take longer than the initial connection deadlines (for
 	// example, downloading and restarting Mihomo). Refresh the deadline for the
 	// ACK write instead of reusing the deadline set before command execution.
-	if err := writeAgentWSJSON(conn, map[string]any{"type": "command.ack", "id": cmd.ID, "command_status": status, "message": message}); err != nil {
+	ackPayload := map[string]any{"type": "command.ack", "id": cmd.ID, "command_status": status, "message": message}
+	if hostIsolationEvidence != "" { ackPayload["config"] = hostIsolationEvidence }
+	if err := writeAgentWSJSON(conn, ackPayload); err != nil {
 		return fmt.Errorf("命令已执行但 WebSocket ACK 发送失败，主控端可能重新投递: %w", err)
 	}
 	var ack struct {
