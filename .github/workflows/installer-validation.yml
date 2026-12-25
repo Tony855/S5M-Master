@@ -471,6 +471,10 @@ jobs:
           go vet ./...
           CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/S5M-Server .
 
+      - name: Run Agent list handler benchmarks
+        working-directory: server
+        run: go test ./internal/app -run '^$' -bench '^BenchmarkAgentListHandler$' -benchmem -count=1
+
   validate-local-postgres17-runner:
     name: Validate local PostgreSQL 17 test runner
     runs-on: ubuntu-latest
