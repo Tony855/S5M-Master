@@ -925,6 +925,7 @@ func TestHandleGetAgentsExposesPendingAndCompletedCommandState(t *testing.T) {
 		"agent_machine_" + machineCode:        "dedicated-secret",
 		"agent_command_" + machineCode:        pending,
 		"agent_command_result_" + machineCode: previous,
+		"agent_remark_" + machineCode: "新加坡边缘节点",
 		"agent_config_requested_at_" + machineCode: "1700000123",
 	}); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
@@ -946,6 +947,7 @@ func TestHandleGetAgentsExposesPendingAndCompletedCommandState(t *testing.T) {
 	if serverTime, ok := node["server_time"].(float64); !ok || serverTime <= 0 {
 		t.Fatalf("server_time = %#v, want positive authoritative Unix timestamp", node["server_time"])
 	}
+	if node["remark"] != "新加坡边缘节点" { t.Fatalf("remark = %#v, want persisted Agent remark", node["remark"]) }
 	if node["token_configured"] != true {
 		t.Fatalf("token_configured = %#v, want true for an authorized Agent", node["token_configured"])
 	}
@@ -970,6 +972,25 @@ func TestHandleGetAgentsExposesPendingAndCompletedCommandState(t *testing.T) {
 	}
 }
 
+func TestHandleUpdateAgentRemarkPersistsAndClearsOnlyDeviceMetadata(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "agent-remark.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	const code = "remark-node"
+	if err := store.UpdateSettings(map[string]string{"agent_token": "global-token", "agent_machine_"+code: "dedicated-token"}); err != nil { t.Fatalf("seed Agent: %v", err) }
+	app := &App{store: store}
+	call := func(remark string) *httptest.ResponseRecorder {
+		t.Helper()
+		body, _ := json.Marshal(map[string]string{"machine_code": code, "remark": remark})
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/agents/remark", strings.NewReader(string(body)))
+		rec := httptest.NewRecorder(); app.handleUpdateAgentRemark(rec, req); return rec
+	}
+	if rec := call("边缘节点 A"); rec.Code != http.StatusOK { t.Fatalf("save status=%d body=%s", rec.Code, rec.Body.String()) }
+	value, err := store.GetSetting("agent_remark_"+code); if err != nil || value != "边缘节点 A" { t.Fatalf("saved remark=%q err=%v", value, err) }
+	if rec := call(""); rec.Code != http.StatusOK { t.Fatalf("clear status=%d body=%s", rec.Code, rec.Body.String()) }
+	value, err = store.GetSetting("agent_remark_"+code); if err != nil || value != "" { t.Fatalf("cleared remark=%q err=%v", value, err) }
+	if rec := call(strings.Repeat("界", 65)); rec.Code != http.StatusBadRequest { t.Fatalf("long remark status=%d body=%s", rec.Code, rec.Body.String()) }
+}
 func TestDecodeLimitedRejectsTrailingJSONAndOversizedBodies(t *testing.T) {
 	for _, tc := range []struct {
 		name string

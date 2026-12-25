@@ -70,6 +70,7 @@ type browserControlMessage struct {
 	RequestID       string          `json:"request_id"`
 	TaskID          string          `json:"task_id"`
 	MachineCode     string          `json:"machine_code"`
+	Remark          string          `json:"remark"`
 	ProxyID         string          `json:"proxy_id"`
 	ProxyPayload    json.RawMessage `json:"proxy"`
 	YAML            string          `json:"yaml"`
@@ -321,6 +322,12 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleGetLogs, httptest.NewRequest(http.MethodGet, "/api/v1/logs", nil))
 		case "nodes.config-sync.retry":
 			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleRetryNodeConfigSync, httptest.NewRequest(http.MethodPost, "/api/v1/nodes/config-sync", nil))
+		case "agent.remark.set":
+			body, _ := json.Marshal(map[string]string{"machine_code": message.MachineCode, "remark": message.Remark})
+			req := httptest.NewRequest(http.MethodPut, "/api/v1/agents/remark", strings.NewReader(string(body)))
+			req.Header.Set("Content-Type", "application/json")
+			req = req.WithContext(context.WithValue(req.Context(), userKey, u))
+			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleUpdateAgentRemark, req)
 		case "agent.binding.generate":
 			body, _ := json.Marshal(map[string]string{"machine_code": message.MachineCode})
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/generate", strings.NewReader(string(body)))

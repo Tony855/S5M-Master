@@ -396,8 +396,16 @@
                   <span class="instance-status-item"><span class="instance-status-label">连接状态</span><span :class="item.online ? 'status-badge status-online' : 'status-badge status-offline'">{{ item.online ? '在线' : '离线' }}</span></span>
                 </div>
                 <div class="instance-host-system">
-                  <span class="instance-host-label">主机与系统</span>
-                  <strong>{{ item.hostname || '主机未知' }} · {{ item.os || '系统未知' }}{{ item.arch ? '/' + item.arch : '' }}</strong>
+                  <span class="instance-host-label">主机名</span>
+                  <strong>{{ item.hostname || '主机未知' }}</strong>
+                </div>
+                <div class="instance-host-system">
+                  <span class="instance-host-label">备注名</span>
+                  <strong>{{ item.remark || '未设置' }}</strong>
+                </div>
+                <div class="instance-host-system">
+                  <span class="instance-host-label">系统</span>
+                  <strong>{{ item.os || '系统未知' }}{{ item.arch ? '/' + item.arch : '' }}</strong>
                 </div>
                 <div class="instance-host-system instance-runtime-capabilities">
                   <span class="instance-host-label">运行环境与能力</span>
@@ -440,6 +448,7 @@
               <div class="instance-actions" role="group" :aria-label="'实例操作 ' + item.code">
                 <el-button size="small" type="primary" plain @click="openProxiesForMachine(item.code)">关联代理（{{ getMachineProxyCount(item.code) }}）</el-button>
                 <el-button size="small" @click="openNodeConfigForMachine(item.code)">独立配置</el-button>
+                <el-button size="small" @click="editAgentRemark(item)">设置备注名</el-button>
                 <el-button size="small" type="success" plain v-if="item.runtimePlatform === 'linux_container'" @click="openAgentHostIsolation(item.code)">主机白名单</el-button>
                 <el-button size="small" type="warning" plain @click="openAgentKernelUpdate(item.code)">更新 Mihomo</el-button>
                 <el-button size="small" type="info" plain :loading="subscriptionTokenBusy[item.code]" :disabled="subscriptionTokenBusy[item.code]" @click="rotateAgentSubscriptionToken(item.code)">生成/轮换订阅链接</el-button>
