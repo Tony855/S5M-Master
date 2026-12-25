@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"math"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -12,17 +11,16 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
-	proxyimport "s5m-server/internal/proxy"
 	"gopkg.in/yaml.v3"
 
 	"s5m-server/internal/agent"
@@ -30,6 +28,7 @@ import (
 	"s5m-server/internal/mihomodns"
 	"s5m-server/internal/monitoring"
 	"s5m-server/internal/platform"
+	proxyimport "s5m-server/internal/proxy"
 )
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -224,8 +223,9 @@ func (a *App) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	// Serialize policy-input changes with Apply snapshot creation.
-	a.policyMutationMu.Lock()
-	defer a.policyMutationMu.Unlock()
+	unlockPolicy, ok := lockRequestContext(w, r, &a.policyMutationMu, "等待策略变更锁超时")
+	if !ok { return }
+	defer unlockPolicy()
 	var in map[string]string
 	if err := decode(r, &in); err != nil || in == nil {
 		writeErr(w, http.StatusBadRequest, "参数错误")
@@ -373,8 +373,9 @@ func (a *App) handleGetMachineProxyMode(w http.ResponseWriter, r *http.Request) 
 
 func (a *App) handleSetMachineProxyMode(w http.ResponseWriter, r *http.Request) {
 	// Serialize policy-input changes with Apply snapshot creation.
-	a.policyMutationMu.Lock()
-	defer a.policyMutationMu.Unlock()
+	unlockPolicy, ok := lockRequestContext(w, r, &a.policyMutationMu, "等待策略变更锁超时")
+	if !ok { return }
+	defer unlockPolicy()
 	code := strings.TrimSpace(r.PathValue("code"))
 	if code == "" || code == "__GLOBAL__" { writeErr(w, http.StatusBadRequest, "机器码无效"); return }
 	var in struct { RoutingMode string `json:"routing_mode"` }
@@ -425,8 +426,9 @@ func (a *App) validateProxy(p *Proxy) string { return proxyimport.Validate(p) }
 
 func (a *App) handleCreateProxy(w http.ResponseWriter, r *http.Request) {
 	// Serialize policy-input changes with Apply snapshot creation.
-	a.policyMutationMu.Lock()
-	defer a.policyMutationMu.Unlock()
+	unlockPolicy, ok := lockRequestContext(w, r, &a.policyMutationMu, "等待策略变更锁超时")
+	if !ok { return }
+	defer unlockPolicy()
 	var in struct {
 		Proxy
 		AgentMachineCodes []string `json:"agent_machine_codes"`
@@ -476,8 +478,9 @@ func (a *App) handleCreateProxy(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 	// Serialize policy-input changes with Apply snapshot creation.
-	a.policyMutationMu.Lock()
-	defer a.policyMutationMu.Unlock()
+	unlockPolicy, ok := lockRequestContext(w, r, &a.policyMutationMu, "等待策略变更锁超时")
+	if !ok { return }
+	defer unlockPolicy()
 	rawID := strings.TrimSpace(r.PathValue("id"))
 	id, err := strconv.ParseInt(rawID, 10, 64)
 	if err != nil || id <= 0 {
@@ -598,8 +601,9 @@ func (a *App) validateExistingProxyIDsContext(ctx context.Context, ids []int64) 
 
 func (a *App) handleDeleteProxy(w http.ResponseWriter, r *http.Request) {
 	// Serialize policy-input changes with Apply snapshot creation.
-	a.policyMutationMu.Lock()
-	defer a.policyMutationMu.Unlock()
+	unlockPolicy, ok := lockRequestContext(w, r, &a.policyMutationMu, "等待策略变更锁超时")
+	if !ok { return }
+	defer unlockPolicy()
 	rawID := strings.TrimSpace(r.PathValue("id"))
 	id, err := strconv.ParseInt(rawID, 10, 64)
 	if err != nil || id <= 0 {
@@ -634,8 +638,9 @@ func (a *App) handleDeleteProxy(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleBulkDeleteProxies(w http.ResponseWriter, r *http.Request) {
 	// Serialize policy-input changes with Apply snapshot creation.
-	a.policyMutationMu.Lock()
-	defer a.policyMutationMu.Unlock()
+	unlockPolicy, ok := lockRequestContext(w, r, &a.policyMutationMu, "等待策略变更锁超时")
+	if !ok { return }
+	defer unlockPolicy()
 	var in struct { IDs []int64 `json:"ids"` }
 	if err := decode(r, &in); err != nil { writeErr(w, http.StatusBadRequest, "参数错误"); return }
 	if err := a.validateExistingProxyIDs(in.IDs); err != nil {
@@ -654,8 +659,9 @@ func (a *App) handleBulkDeleteProxies(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleBulkBindProxies(w http.ResponseWriter, r *http.Request) {
 	// Serialize policy-input changes with Apply snapshot creation.
-	a.policyMutationMu.Lock()
-	defer a.policyMutationMu.Unlock()
+	unlockPolicy, ok := lockRequestContext(w, r, &a.policyMutationMu, "等待策略变更锁超时")
+	if !ok { return }
+	defer unlockPolicy()
 	var in struct {
 		IDs []int64 `json:"ids"`
 		MachineCode string `json:"machine_code"`
@@ -776,8 +782,9 @@ func (a *App) handleGetLogs(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleImportProxies(w http.ResponseWriter, r *http.Request) {
 	// Serialize policy-input changes with Apply snapshot creation.
-	a.policyMutationMu.Lock()
-	defer a.policyMutationMu.Unlock()
+	unlockPolicy, ok := lockRequestContext(w, r, &a.policyMutationMu, "等待策略变更锁超时")
+	if !ok { return }
+	defer unlockPolicy()
 	var in struct {
 		Content string `json:"content"`
 		MachineCode string `json:"machine_code"`
@@ -889,11 +896,13 @@ func (a *App) handleAgentRegister(w http.ResponseWriter, r *http.Request) {
 	// Serialize registration with dedicated-token allocation and revocation.
 	// Otherwise a registration racing with deletion could receive a freshly
 	// minted JWT for a credential that was revoked while the request was in flight.
-	agentTokenGenerateMu.Lock()
-	defer agentTokenGenerateMu.Unlock()
+	unlockToken, ok := lockRequestContext(w, r, &agentTokenGenerateMu, "等待 Agent Token 锁超时")
+	if !ok { return }
+	defer unlockToken()
 
-	settings, err := a.store.GetSettings()
+	settings, err := a.store.GetSettingsContext(r.Context())
 	if err != nil {
+		if r.Context().Err() != nil { return }
 		writeErr(w, http.StatusInternalServerError, "读取 Agent 注册配置失败")
 		return
 	}
@@ -1375,8 +1384,9 @@ func (a *App) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 	// The per-node command lock closes the gap between a WebSocket authorization
 	// check and its subsequent DB read/write: revocation must not race a command
 	// frame onto an already-revoked Agent connection.
-	agentTokenGenerateMu.Lock()
-	defer agentTokenGenerateMu.Unlock()
+	unlockToken, ok := lockRequestContext(w, r, &agentTokenGenerateMu, "等待 Agent Token 锁超时")
+	if !ok { return }
+	defer unlockToken()
 	unlockCommand, lockErr := a.lockAgentWSCommandContext(r.Context(), code)
 	if lockErr != nil {
 		if r.Context().Err() != nil { return }
@@ -1536,7 +1546,7 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 }
 
 // agentTokenGenerateMu 防止同一进程内并发请求重复分配同一机器码。
-var agentTokenGenerateMu sync.Mutex
+var agentTokenGenerateMu contextMutex
 
 // 为指定机器码分配专属 Token。
 // 已存在的 Token 不会被覆盖；需要更换时应走单独、明确授权的轮换流程。
@@ -1568,8 +1578,9 @@ func (a *App) handleGenerateAgentToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	agentTokenGenerateMu.Lock()
-	defer agentTokenGenerateMu.Unlock()
+	unlockToken, ok := lockRequestContext(w, r, &agentTokenGenerateMu, "等待 Agent Token 锁超时")
+	if !ok { return }
+	defer unlockToken()
 
 	settings, err := a.store.GetSettingsContext(r.Context())
 	if err != nil {
@@ -1647,8 +1658,9 @@ func (a *App) handleGenerateAgentToken(w http.ResponseWriter, r *http.Request) {
 func (a *App) handleGetNodeConfig(w http.ResponseWriter, r *http.Request) {
 	// GET may persist a normalized draft. Serialize that write with policy
 	// changes, Apply creation and Agent config delivery.
-	a.policyMutationMu.Lock()
-	defer a.policyMutationMu.Unlock()
+	unlockPolicy, ok := lockRequestContext(w, r, &a.policyMutationMu, "等待策略变更锁超时")
+	if !ok { return }
+	defer unlockPolicy()
 	code := strings.TrimSpace(r.PathValue("code"))
 	if code == "" {
 		writeErr(w, 400, "机器码不能为空")
@@ -1726,8 +1738,9 @@ func (a *App) handleGetNodeConfig(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleSaveNodeConfig(w http.ResponseWriter, r *http.Request) {
 	// Serialize policy-input changes with Apply snapshot creation.
-	a.policyMutationMu.Lock()
-	defer a.policyMutationMu.Unlock()
+	unlockPolicy, ok := lockRequestContext(w, r, &a.policyMutationMu, "等待策略变更锁超时")
+	if !ok { return }
+	defer unlockPolicy()
 	code := strings.TrimSpace(r.PathValue("code"))
 	if code == "" {
 		writeErr(w, 400, "机器码不能为空")
@@ -1796,10 +1809,11 @@ func (a *App) handleSaveNodeConfig(w http.ResponseWriter, r *http.Request) {
 
 // handleRetryNodeConfigSync recomputes candidates and marks changed approved
 // Agent policies for administrator review without changing the active YAML.
-func (a *App) handleRetryNodeConfigSync(w http.ResponseWriter, _ *http.Request) {
+func (a *App) handleRetryNodeConfigSync(w http.ResponseWriter, r *http.Request) {
 	// Serialize policy-input changes with Apply snapshot creation.
-	a.policyMutationMu.Lock()
-	defer a.policyMutationMu.Unlock()
+	unlockPolicy, ok := lockRequestContext(w, r, &a.policyMutationMu, "等待策略变更锁超时")
+	if !ok { return }
+	defer unlockPolicy()
 	if err := a.syncAuthorizedNodeConfigs(); err != nil {
 		writeErr(w, http.StatusInternalServerError, "节点策略复核标记失败: "+err.Error())
 		return

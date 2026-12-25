@@ -450,8 +450,9 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "Apply 目标或请求 ID 无效"})
 				return
 			}
-			unlockNode := a.lockAgentWSCommand(code)
 			ctx, cancel := context.WithTimeout(rpcCtx, 15*time.Second)
+			unlockNode, lockErr := a.lockAgentWSCommandContext(ctx, code)
+			if lockErr != nil { cancel(); _ = client.writeJSON(map[string]any{"type":"request.result", "request_id":message.RequestID, "ok":false, "error":lockErr.Error()}); return }
 			snapshot, applyErr := a.createAgentApplySnapshot(ctx, code, requestID)
 			cancel()
 			unlockNode()
@@ -811,7 +812,8 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	// this fence, a new socket could supersede the old generation after the old
 	// socket passed its generation check but before it sent a command or persisted
 	// an ACK. Keep lock ordering consistent: command lock, then agentWSMu.
-	unlockCommand := a.lockAgentWSCommand(machineCode)
+	unlockCommand, lockErr := a.lockAgentWSCommandContext(r.Context(), machineCode)
+	if lockErr != nil { closeAgentWebSocket(conn, "Agent connection cancelled while waiting for command lock"); return }
 
 	// The credential may have been revoked after the initial JWT check but
 	// before the WebSocket upgrade completed. Revalidate under the same lock
@@ -919,7 +921,8 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			// and session replacement take the same per-Agent lock before agentWSMu.
 			// This keeps a node's heartbeat/telemetry snapshots ordered while allowing
 			// unrelated nodes to proceed during PostgreSQL I/O.
-			unlockNode := a.lockAgentWSCommand(machineCode)
+			unlockNode, lockErr := a.lockAgentWSCommandContext(r.Context(), machineCode)
+			if lockErr != nil { return }
 			a.agentWSMu.Lock()
 			if a.agentWSGeneration[machineCode] != generation || a.agentWSConnections[machineCode] != session {
 				a.agentWSMu.Unlock()
@@ -999,7 +1002,8 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 		if isAgentWSRequestMessageType(msg.Type) {
 			// Serialize each node's operation with revocation, but never hold the
 			// process-wide session mutex across credential or configuration DB I/O.
-			unlockNode := a.lockAgentWSCommand(machineCode)
+			unlockNode, lockErr := a.lockAgentWSCommandContext(r.Context(), machineCode)
+			if lockErr != nil { return }
 			a.agentWSMu.Lock()
 			stale := a.agentWSGeneration[machineCode] != generation
 			a.agentWSMu.Unlock()
@@ -1016,7 +1020,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			switch msg.Type {
 			case "config.request":
-				err = a.sendAgentWSConfig(conn, machineCode, msg)
+				err = a.sendAgentWSConfig(r.Context(), conn, machineCode, msg)
 			case "command.request":
 				err = a.sendAgentWSCommand(conn, machineCode, msg.ID)
 			case "command.ack":
@@ -1115,7 +1119,8 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 		// Serialize this Agent's heartbeat with its telemetry persistence and
 		// revocation/session replacement, but never hold the global session mutex
 		// while PostgreSQL performs a potentially blocking write.
-		unlockNode := a.lockAgentWSCommand(machineCode)
+		unlockNode, lockErr := a.lockAgentWSCommandContext(r.Context(), machineCode)
+			if lockErr != nil { return }
 		// Revocation and session replacement also take unlockNode first, so
 		// credential lookup can safely happen without holding the global mutex.
 		// This avoids blocking unrelated Agents on a PostgreSQL read.
@@ -1252,8 +1257,9 @@ func (a *App) buildAgentApplyYAML(machineCode string) (string, string, error) {
 func (a *App) createAgentApplySnapshot(ctx context.Context, machineCode, requestID string) (*AgentApplySnapshot, error) {
 	// Shared policy inputs and approved node YAML remain stable from review-gate
 	// validation through immutable snapshot persistence.
-	a.policyMutationMu.Lock()
-	defer a.policyMutationMu.Unlock()
+	unlockPolicy, err := a.policyMutationMu.LockContext(ctx)
+	if err != nil { return nil, err }
+	defer unlockPolicy()
 
 	return agent.NewApplyService(a.store).CreateApprovedSnapshot(
 		ctx, machineCode, requestID, a.buildAgentApplyYAML,
@@ -1262,14 +1268,15 @@ func (a *App) createAgentApplySnapshot(ctx context.Context, machineCode, request
 // sendAgentWSConfig is read-only with respect to Apply transactions. It can
 // redeliver one exact pending snapshot or report the already-active generation;
 // only the administrator Apply action may allocate a new generation.
-func (a *App) sendAgentWSConfig(conn *websocket.Conn, machineCode string, msg agentWSMessage) error {
+func (a *App) sendAgentWSConfig(ctx context.Context, conn *websocket.Conn, machineCode string, msg agentWSMessage) error {
 	// Keep the review gate and pending snapshot stable until the exact response
 	// is written. Otherwise a concurrent policy/config mutation can invalidate a
 	// snapshot after it was read but before the stale YAML reaches the Agent.
-	a.policyMutationMu.Lock()
-	defer a.policyMutationMu.Unlock()
+	unlockPolicy, err := a.policyMutationMu.LockContext(ctx)
+	if err != nil { return err }
+	defer unlockPolicy()
 	requestID, clientHash := msg.ID, msg.ConfigHash
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
 	// An Agent that restarted before its Apply became Managed persists a
