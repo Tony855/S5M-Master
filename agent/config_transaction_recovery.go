@@ -202,7 +202,7 @@ func recoverInterruptedConfigTransactionBeforeServices() error {
 func recoverInterruptedConfigTransactionWithRuntimeChecks(checkRuntime bool) error {
  configTransactionRecoveryMu.Lock()
  defer configTransactionRecoveryMu.Unlock()
- record, err := readConfigTransactionRecoveryRecord()
+ _, err := readConfigTransactionRecoveryRecord()
  if os.IsNotExist(err) { return nil }
  if err != nil { return fmt.Errorf("发现配置事务恢复记录但无法安全读取，拒绝继续启动: %w", err) }
 
