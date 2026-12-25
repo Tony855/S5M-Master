@@ -33,3 +33,19 @@ func TestAgentMachineFromRequestRejectsWhitespaceOnlyDedicatedToken(t *testing.T
 		t.Fatal("whitespace-only dedicated token must not authorize an Agent")
 	}
 }
+
+func TestAgentWebSocketReturnsServerErrorWhenCredentialStoreUnavailable(t *testing.T) {
+	app, _, token := websocketTestApp(t)
+	if err := app.store.db.Close(); err != nil {
+		t.Fatalf("close credential store: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/agent/ws", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	recorder := httptest.NewRecorder()
+	app.handleAgentWebSocket(recorder, req)
+
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("WebSocket status = %d, want %d; body=%s", recorder.Code, http.StatusInternalServerError, recorder.Body.String())
+	}
+}

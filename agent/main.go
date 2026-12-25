@@ -80,22 +80,18 @@ func safeAgentRegistrationFailure(status int, body []byte) string {
 	}
 }
 
-const routerOSControlPlaneDNSDefault = "127.0.0.1:5353"
-
+// RouterOS control-plane DNS must remain available while Mihomo is stopped
+// by the authorization Fence or lifecycle guard. Use the container's system
+// resolver by default; an explicit override is retained for deployments that
+// provision a dedicated bootstrap resolver independent of Mihomo.
 func routerOSControlPlaneDNSAddress() string {
-	if address := strings.TrimSpace(os.Getenv("S5M_ROUTEROS_CONTROL_DNS")); address != "" {
-		return address
-	}
-	return routerOSControlPlaneDNSDefault
+	return strings.TrimSpace(os.Getenv("S5M_ROUTEROS_CONTROL_DNS"))
 }
 
-// newRouterOSControlPlaneResolver sends Go DNS queries to Mihomo's local
-// bootstrap listener. The listener uses the v2net.cc DoT policy configured
-// before s6 starts the Agent, so controller resolution does not depend on the
-// RouterOS container's inherited /etc/resolv.conf.
 func newRouterOSControlPlaneResolver(dnsAddress string) *net.Resolver {
-	if strings.TrimSpace(dnsAddress) == "" {
-		dnsAddress = routerOSControlPlaneDNSDefault
+	dnsAddress = strings.TrimSpace(dnsAddress)
+	if dnsAddress == "" {
+		return net.DefaultResolver
 	}
 	return &net.Resolver{
 		PreferGo:     true,
@@ -109,7 +105,9 @@ func newRouterOSControlPlaneResolver(dnsAddress string) *net.Resolver {
 
 func agentControlPlaneResolver() *net.Resolver {
 	if isRouterOSRuntime() {
-		return newRouterOSControlPlaneResolver(routerOSControlPlaneDNSAddress())
+		if address := routerOSControlPlaneDNSAddress(); address != "" {
+			return newRouterOSControlPlaneResolver(address)
+		}
 	}
 	return net.DefaultResolver
 }
@@ -122,8 +120,8 @@ func newAgentControlPlaneDialer() *net.Dialer {
 	}
 }
 
-// newAgentHTTPClient applies the same RouterOS DNS path to HTTPS control-plane
-// and release downloads while preserving normal system DNS on other platforms.
+// newAgentHTTPClient uses the independent control-plane resolver for HTTPS
+// control-plane requests and release downloads; Mihomo DNS is data-plane only.
 func newAgentHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout: timeout,
@@ -1475,7 +1473,9 @@ func reportHeartbeatWebSocket(cfg Config, status map[string]any) error {
 	if err != nil {
 		if response != nil {
 			if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
-				return fmt.Errorf("Agent authorization revoked: WebSocket handshake HTTP %d", response.StatusCode)
+				// A rejected credential can mean rotation or a stale binding. Keep
+				// the local binding, but the caller must lock the data plane.
+				return &agentCredentialRejectedError{statusCode: response.StatusCode}
 			}
 			return fmt.Errorf("WebSocket 握手失败：HTTP %d：%w", response.StatusCode, err)
 		}
@@ -1620,6 +1620,9 @@ func processAgentCommandWebSocket(cfg Config) error {
 	conn, response, err := newAgentWebSocketDialer().Dial(base.String(), header)
 	if err != nil {
 		if response != nil {
+			if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+				return &agentCredentialRejectedError{statusCode: response.StatusCode}
+			}
 			return fmt.Errorf("WebSocket 握手失败：HTTP %d：%w", response.StatusCode, err)
 		}
 		return fmt.Errorf("WebSocket 连接失败：%w", err)
@@ -2645,6 +2648,9 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 	conn, response, err := dialer.Dial(base.String(), header)
 	if err != nil {
 		if response != nil {
+			if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+				return &agentCredentialRejectedError{statusCode: response.StatusCode}
+			}
 			return fmt.Errorf("WebSocket 握手失败：HTTP %d：%w", response.StatusCode, err)
 		}
 		return fmt.Errorf("WebSocket 连接失败：%w", err)
@@ -3306,6 +3312,39 @@ var agentConnectionFailed atomic.Bool
 // persisted heartbeat. Transient socket loss must not downgrade authorization.
 var agentAuthorizationConfirmed atomic.Bool
 
+type agentCredentialRejectedError struct {
+	statusCode int
+}
+
+func (e *agentCredentialRejectedError) Error() string {
+	if e == nil {
+		return "Agent credentials rejected by controller"
+	}
+	return fmt.Sprintf("Agent credentials rejected by controller: WebSocket handshake HTTP %d", e.statusCode)
+}
+
+func isAgentCredentialRejected(err error) bool {
+	var rejected *agentCredentialRejectedError
+	return errors.As(err, &rejected)
+}
+
+// lockAgentAfterCredentialRejection prevents stale data-plane traffic from
+// continuing under a credential the Master no longer accepts. Keep the local
+// binding/Fence for explicit recovery; never interpret this as a revocation ACK.
+func lockAgentAfterCredentialRejection(stop func() error) error {
+	agentAuthorizationConfirmed.Store(false)
+	state, stateErr := readAgentRuntimeLifecycleState()
+	var lockErr error
+	if stateErr != nil || state.Mode != agentRuntimeLocked {
+		lockErr = lockAgentRuntimeLifecycle("Master rejected Agent credentials; data plane remains Locked until authorization is restored and a higher-generation policy is activated")
+	}
+	var stopErr error
+	if stop != nil {
+		stopErr = stop()
+	}
+	return errors.Join(lockErr, stopErr)
+}
+
 func isAgentAuthorizationRevoked(err error) bool {
 	return err != nil && strings.Contains(strings.ToLower(err.Error()), "agent authorization revoked")
 }
@@ -3714,6 +3753,13 @@ func main() {
 				}
 				backoff = 2 * time.Second
 				continue
+			}
+			if isAgentCredentialRejected(err) {
+				if lockErr := lockAgentAfterCredentialRejection(stopMihomoDataPlane); lockErr != nil {
+					fmt.Printf("Master 拒绝 Agent 凭证，锁定数据面时发生错误: %s\n", safeMihomoValidationDiagnostic([]byte(lockErr.Error())))
+				} else {
+					fmt.Println("Master 拒绝 Agent 凭证；本地绑定保留，Mihomo 数据面已锁定并停止")
+				}
 			}
 			markAgentConnectionFailed(bindingGeneration)
 			fmt.Printf("Agent WebSocket 会话断开: %s\n", safeMihomoValidationDiagnostic([]byte(err.Error())))

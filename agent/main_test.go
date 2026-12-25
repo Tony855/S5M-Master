@@ -22,7 +22,15 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-func TestAgentControlPlaneResolverUsesMihomoDNSOnRouterOS(t *testing.T) {
+func TestAgentControlPlaneResolverUsesSystemDNSByDefaultOnRouterOS(t *testing.T) {
+	t.Setenv("S5M_ROUTEROS", "1")
+	t.Setenv("S5M_ROUTEROS_CONTROL_DNS", "")
+	if got := agentControlPlaneResolver(); got != net.DefaultResolver {
+		t.Fatal("RouterOS control-plane DNS must not depend on the Mihomo listener")
+	}
+}
+
+func TestAgentControlPlaneResolverHonorsIndependentExplicitDNSOnRouterOS(t *testing.T) {
 	listener, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -37,11 +45,11 @@ func TestAgentControlPlaneResolverUsesMihomoDNSOnRouterOS(t *testing.T) {
 	defer cancel()
 	conn, err := resolver.Dial(ctx, "udp", "192.0.2.53:53")
 	if err != nil {
-		t.Fatalf("RouterOS resolver did not dial local Mihomo DNS: %v", err)
+		t.Fatalf("RouterOS resolver did not use the explicit independent DNS endpoint: %v", err)
 	}
 	defer conn.Close()
 	if got, want := conn.RemoteAddr().String(), listener.LocalAddr().String(); got != want {
-		t.Fatalf("DNS destination = %q, want local Mihomo listener %q", got, want)
+		t.Fatalf("DNS destination = %q, want explicit endpoint %q", got, want)
 	}
 }
 
@@ -2130,14 +2138,103 @@ func TestSafeMihomoValidationDiagnosticRedactsQuotedCredentialsAndBearerTokens(t
 
 
 func TestIsAgentAuthorizationRevoked(t *testing.T) {
-	if !isAgentAuthorizationRevoked(fmt.Errorf("Agent authorization revoked: HTTP 401")) {
-		t.Fatal("401 authorization failure must be recognized")
+	if isAgentAuthorizationRevoked(&agentCredentialRejectedError{statusCode: http.StatusUnauthorized}) {
+		t.Fatal("credential rejection/rotation is not proof of an authorization-revocation event")
 	}
 	if !isAgentAuthorizationRevoked(fmt.Errorf("websocket: close 1000 (normal): Agent authorization revoked")) {
-		t.Fatal("controller revocation close reason must be recognized")
+		t.Fatal("explicit controller revocation close reason must be recognized")
 	}
 	if isAgentAuthorizationRevoked(fmt.Errorf("dial tcp: i/o timeout")) {
 		t.Fatal("transient network errors must not be treated as revoked credentials")
+	}
+}
+
+func TestAgentCredentialRejectedErrorClassification(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		err := &agentCredentialRejectedError{statusCode: status}
+		if !isAgentCredentialRejected(err) {
+			t.Fatalf("HTTP %d credential rejection was not classified", status)
+		}
+		if isAgentAuthorizationRevoked(err) {
+			t.Fatalf("HTTP %d credential rejection was misclassified as revocation", status)
+		}
+	}
+	if isAgentCredentialRejected(fmt.Errorf("Master internal error")) {
+		t.Fatal("Master internal errors must not be classified as credential rejection")
+	}
+}
+
+func TestRunAgentWebSocketSessionClassifiesCredentialAndServerErrors(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		rejected bool
+	}{
+		{http.StatusUnauthorized, true},
+		{http.StatusForbidden, true},
+		{http.StatusInternalServerError, false},
+	} {
+		t.Run(fmt.Sprintf("HTTP_%d", tc.status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+			}))
+			defer server.Close()
+			err := runAgentWebSocketSession(Config{CentralURL: server.URL, Token: "test-token"}, agentBindingGeneration.Load())
+			if err == nil {
+				t.Fatal("failed handshake unexpectedly succeeded")
+			}
+			if got := isAgentCredentialRejected(err); got != tc.rejected {
+				t.Fatalf("credential rejection classification = %v, want %v; error=%v", got, tc.rejected, err)
+			}
+			if isAgentAuthorizationRevoked(err) {
+				t.Fatalf("HTTP %d handshake must not be classified as an explicit revocation event", tc.status)
+			}
+		})
+	}
+}
+
+func TestLockAgentAfterCredentialRejectionPreservesBindingAndLockedReason(t *testing.T) {
+	t.Setenv("MIHOMO_HOME", t.TempDir())
+	previousAuthorization := agentAuthorizationConfirmed.Load()
+	defer agentAuthorizationConfirmed.Store(previousAuthorization)
+	agentAuthorizationConfirmed.Store(true)
+	if err := initializeAgentRuntimeLifecycleState(); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	stop := func() error { called = true; return nil }
+	if err := lockAgentAfterCredentialRejection(stop); err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Fatal("Mihomo stop callback was not called")
+	}
+	state, err := readAgentRuntimeLifecycleState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Mode != agentRuntimeLocked {
+		t.Fatalf("runtime mode = %q, want Locked", state.Mode)
+	}
+	if agentAuthorizationConfirmed.Load() {
+		t.Fatal("rejected credentials must clear the last authenticated authorization confirmation")
+	}
+	state.LockReason = "existing failed-Apply receipt must remain authoritative"
+	if err := writeAgentRuntimeLifecycleState(state); err != nil {
+		t.Fatal(err)
+	}
+	called = false
+	if err := lockAgentAfterCredentialRejection(stop); err != nil {
+		t.Fatal(err)
+	}
+	state, err = readAgentRuntimeLifecycleState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.LockReason != "existing failed-Apply receipt must remain authoritative" {
+		t.Fatalf("existing Locked reason was overwritten: %q", state.LockReason)
+	}
+	if !called {
+		t.Fatal("Mihomo stop callback was not called for an already-Locked runtime")
 	}
 }
 

@@ -41,6 +41,42 @@ func ensureAuthorizationRevocationFenceV2Identity(identity authorizationRevocati
 	return nil
 }
 
+
+// persistInitialAuthorizationRevocationIdentity commits the authenticated
+// identity in a crash-safe order. agent.json is written first; if the process
+// stops before the Fence state is created, the data-plane guard remains
+// fail-closed and the next authenticated poll can safely complete the Fence.
+func persistInitialAuthorizationRevocationIdentity(cfg *Config, bindingGeneration uint64, identity authorizationRevocationV2Identity) error {
+	authorizationRevocationFenceV2WriteMu.Lock()
+	defer authorizationRevocationFenceV2WriteMu.Unlock()
+
+	if err := validateAuthorizationRevocationV2Identity(identity); err != nil {
+		return err
+	}
+	state, err := readAuthorizationRevocationFenceV2State()
+	if errors.Is(err, os.ErrNotExist) {
+		if _, legacyErr := os.Lstat(filepath.Join(mihomoHome(), "authorization-revocation.fence")); legacyErr == nil {
+			return errors.New("legacy v1 authorization Fence exists; explicit migration is required")
+		} else if !errors.Is(legacyErr, os.ErrNotExist) {
+			return fmt.Errorf("inspect legacy authorization Fence: %w", legacyErr)
+		}
+		if err := persistAgentAuthorizationRevocationIdentity(cfg, bindingGeneration, identity); err != nil {
+			return err
+		}
+		return writeAuthorizationRevocationFenceV2State(authorizationRevocationFenceV2State{
+			Version: 2,
+			Identity: identity,
+		})
+	}
+	if err != nil {
+		return fmt.Errorf("existing authorization revocation identity state is invalid: %w", err)
+	}
+	if state.Identity != identity {
+		return errors.New("Master-provided Agent identity does not match locally persisted revocation identity")
+	}
+	return persistAgentAuthorizationRevocationIdentity(cfg, bindingGeneration, identity)
+}
+
 func persistAgentAuthorizationRevocationIdentity(cfg *Config, bindingGeneration uint64, identity authorizationRevocationV2Identity) error {
 	if cfg == nil {
 		return errors.New("Agent config is nil")
@@ -228,10 +264,7 @@ func processAgentAuthorizationRevocationV2(conn *websocket.Conn, cfg *Config, bi
 		return errors.New("Master revocation identity conflicts with locally pinned agent_id")
 	}
 	if response.Type == "authorization_revocation.none" {
-		if err := ensureAuthorizationRevocationFenceV2Identity(identity); err != nil {
-			return err
-		}
-		return persistAgentAuthorizationRevocationIdentity(cfg, bindingGeneration, identity)
+		return persistInitialAuthorizationRevocationIdentity(cfg, bindingGeneration, identity)
 	}
 	if response.Type == "authorization_revocation.clear" {
 		auth := authorizationRevocationV2ClearAuthorization{
