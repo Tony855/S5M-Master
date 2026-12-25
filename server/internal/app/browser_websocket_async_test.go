@@ -433,7 +433,7 @@ func TestPostgresBrowserRPCReadQueriesHonorContextCancellation(t *testing.T) {
 		{"replace proxy Agent bindings batch", func() error { return store.ReplaceProxyAgentBindingsBatchContext(cancelledCtx, []int64{1}, []string{"probe"}) }},
 		{"set Agent policy reviews", func() error { return store.SetAgentPolicyReviewsContext(cancelledCtx, map[string]string{"probe": "pending"}) }},
 		{"delete Agent binding transaction", func() error { return store.DeleteAgentBindingContext(cancelledCtx, "probe") }},
-		{"save Host Isolation policy transaction", func() error { return store.SaveAgentHostIsolationDesiredStateContext(cancelledCtx, "probe", "state", "{}", "test", 1, strings.Repeat("a", 64)) }},
+		{"save Host Isolation policy transaction", func() error { return store.SaveAgentHostIsolationDesiredStateContext(cancelledCtx, "probe", "state", "{}", "test", "test-actor", 1, strings.Repeat("a", 64)) }},
 		{"queue Host Isolation retry transaction", func() error { return store.QueueAgentHostIsolationRetryContext(cancelledCtx, "probe", "{}", "test", 1, strings.Repeat("a", 64), "{}") }},
 	}
 	for _, read := range cancelledReads {
@@ -517,7 +517,7 @@ func TestPostgresBrowserRPCReadQueriesHonorContextCancellation(t *testing.T) {
 			return store.DeleteAgentBindingContext(ctx, "probe")
 		}},
 		{"save Host Isolation policy", func(ctx context.Context) error {
-			return store.SaveAgentHostIsolationDesiredStateContext(ctx, "probe", "state", "{}", "test", 1, strings.Repeat("a", 64))
+			return store.SaveAgentHostIsolationDesiredStateContext(ctx, "probe", "state", "{}", "test", "test-actor", 1, strings.Repeat("a", 64))
 		}},
 		{"queue Host Isolation retry", func(ctx context.Context) error {
 			return store.QueueAgentHostIsolationRetryContext(ctx, "probe", "{}", "test", 1, strings.Repeat("a", 64), "{}")
