@@ -25,7 +25,7 @@ func TestPreServiceCommandsAreHandledWithoutEnteringAgentLoop(t *testing.T) {
 		t.Fatalf("fresh unbound volume lifecycle mode = %q, want bootstrap_direct", lifecycle.Mode)
 	}
 
-	config := []byte("secret: test-secret\ntun:\n  enable: true\ndns:\n  enable: true\n  listen: 127.0.0.1:5353\n  fallback:\n    - https://legacy-fallback.example/dns-query\n  fallback-filter:\n    geoip: true\nrules:\n  - MATCH,REJECT\n")
+	config := []byte("secret: test-secret\ntun:\n  enable: true\ndns:\n  enable: true\n  listen: 127.0.0.1:5353\n  nameserver-policy:\n    geosite:cn:\n      - https://dns.alidns.com/dns-query\n      - https://doh.pub/dns-query\n  fallback:\n    - https://legacy-fallback.example/dns-query\n  fallback-filter:\n    geoip: true\nrules:\n  - MATCH,REJECT\n")
 	if err := os.WriteFile(filepath.Join(home, "config.yaml"), config, 0600); err != nil {
 		t.Fatal(err)
 	}
