@@ -8,7 +8,13 @@ trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 printf '#!/bin/sh\nexit 0\n' > "$TMP/mihomo.initial"
 chmod 0755 "$TMP/mihomo.initial"
 printf 'secret: test-secret\n' > "$TMP/default-config.yaml"
-printf '#!/bin/sh\n[ "$1" = "--ensure-v2net-dns-bootstrap-before-services" ] || exit 2\nexit 0\n' > "$TMP/s5m-agent-stub"
+cat > "$TMP/s5m-agent-stub" <<'EOF'
+#!/bin/sh
+case "$1" in
+  --recover-config-transaction-before-services|--ensure-v2net-dns-bootstrap-before-services) exit 0 ;;
+  *) exit 2 ;;
+esac
+EOF
 chmod 0755 "$TMP/s5m-agent-stub"
 
 run_init() {
