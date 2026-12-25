@@ -417,6 +417,8 @@ func TestPostgresBrowserRPCReadQueriesHonorContextCancellation(t *testing.T) {
 		{"registered Agents", func() error { _, err := store.ListRegisteredAgentMachineCodesContext(cancelledCtx); return err }},
 		{"node config", func() error { _, err := store.GetNodeConfigContext(cancelledCtx, "probe"); return err }},
 		{"proxy bindings", func() error { _, err := store.ListProxiesWithAgentBindingsContext(cancelledCtx); return err }},
+		{"create proxy transaction", func() error { return store.CreateProxyWithAgentBindingsContext(cancelledCtx, &Proxy{}, []string{}) }},
+		{"update proxy transaction", func() error { return store.UpdateProxyWithOptionalAgentBindingsContext(cancelledCtx, &Proxy{ID: 1}, nil) }},
 	}
 	for _, read := range cancelledReads {
 		if err := read.read(); !errors.Is(err, context.Canceled) {
