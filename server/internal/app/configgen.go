@@ -514,12 +514,12 @@ func buildConfigFromProxiesWithMode(proxies []Proxy, machineCode, secret, routin
 		proxyGroupsYAML = "\n" + indent(string(groupBytes), "    ")
 	}
 
-	// Keep only the exact controller endpoint direct under TUN strict-route.
-	// Match Agent first-boot defaults; do not bypass every v2net.cc subdomain.
+	// The complete v2net.cc domain family is intentionally routed DIRECT.
+	// Keep the exact controller hostname rule as an additional bootstrap guarantee.
+	rules := []string{"DOMAIN-SUFFIX,v2net.cc,DIRECT"}
 	if strings.TrimSpace(controllerHost) == "" {
 		controllerHost = "bind.v2net.cc"
 	}
-	rules := []string{}
 	if controllerHost != "" {
 		if ip := net.ParseIP(controllerHost); ip != nil {
 			bits := 32
@@ -695,10 +695,7 @@ func mergeManagedRuleValues(customValue, generatedValue any) ([]any, error) {
 		}
 		rule = strings.TrimSpace(rule)
 		upper := strings.ToUpper(rule)
-		// Retire the old broad controller bypass even when it survives in a
-		// saved node template. Agent startup normalization removes the same rule.
-		if strings.EqualFold(rule, "DOMAIN-SUFFIX,v2net.cc,DIRECT") ||
-			strings.HasPrefix(upper, "MATCH,") || seen[rule] {
+		if strings.HasPrefix(upper, "MATCH,") || seen[rule] {
 			continue
 		}
 		merged = append(merged, rule)
