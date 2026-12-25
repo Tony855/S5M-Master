@@ -90,6 +90,22 @@ func TestRecoveryPreparedJournalNeverRestoresPreviousSnapshot(t *testing.T){
  if _,err:=os.Stat(configTransactionRecoveryPath());err!=nil{t.Fatalf("journal should remain until Master ACK: %v",err)}
 }
 
+func TestRecoverPreparedJournalRejectsManagedWithoutActivationReceipt(t *testing.T) {
+ setupConfigTransactionFixture(t)
+ if err := initializeAgentRuntimeLifecycleState(); err != nil { t.Fatal(err) }
+ digest := testRuntimeDigest('f')
+ if err := beginAgentManagedPolicyApply(5, "prepared-managed-5", digest); err != nil { t.Fatal(err) }
+ if err := markAgentManagedPolicyApplied(5, "prepared-managed-5", digest); err != nil { t.Fatal(err) }
+ if err := acknowledgeAgentManagedPolicy(5, "prepared-managed-5", digest); err != nil { t.Fatal(err) }
+ if err := activateAgentManagedPolicy(5, "prepared-managed-5", digest); err != nil { t.Fatal(err) }
+ if err := acknowledgeAgentManagedActivationReceipt(5, "prepared-managed-5", digest); err != nil { t.Fatal(err) }
+ if err := writeConfigTransactionRecoveryRecord(configTransactionRecoveryRecord{Version: 1, Phase: "prepared"}); err != nil { t.Fatal(err) }
+ if err := recoverInterruptedConfigTransaction(); err == nil { t.Fatal("prepared journal with Managed/no activation receipt must fail closed") }
+ if _, err := os.Stat(configTransactionRecoveryPath()); err != nil { t.Fatalf("unsafe prepared journal must be retained: %v", err) }
+ state, err := readAgentRuntimeLifecycleState(); if err != nil { t.Fatal(err) }
+ if state.Mode != agentRuntimeManaged { t.Fatalf("recovery unexpectedly changed lifecycle state: %+v", state) }
+}
+
 func TestRecoverStagedJournalPreservesPendingActivationReceipt(t *testing.T) {
  setupConfigTransactionFixture(t)
  if err := initializeAgentRuntimeLifecycleState(); err != nil { t.Fatal(err) }

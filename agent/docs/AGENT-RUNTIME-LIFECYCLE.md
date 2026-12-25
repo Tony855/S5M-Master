@@ -78,12 +78,24 @@ The transaction owns only:
 - managed-route CIDR state;
 - controller policy identity/hash.
 
-A durable journal is written before mutation. On any Apply failure, the Agent
-must not restore snapshots or reload an older policy. It preserves candidate/
-partial state and the journal, persists the exact failed receipt with
-`rollback_state=not_attempted`, and remains Locked. Startup recovery performs
-that same fail-stop finalization before normal services start; it removes
-transaction sidecars only after the failure receipt is durable. Old journal records may contain a
+A durable journal is written before mutation. V2 Apply follows a strict
+fail-stop order:
+
+1. Persist the exact Pending generation/request/digest, stop the Mihomo s6
+   service, and wait until the process is down.
+2. Stage candidate files and run Mihomo's offline `-t` validation. Never reload
+   a candidate while the lifecycle is Pending.
+3. Persist Applied and send the existing Applied ACK.
+4. Persist the exact Master ACK, then persist Activation authorization.
+5. Start Mihomo through s6, verify its live rules API against the staged
+   configuration and digest, then send the Activated receipt.
+6. On any activation failure, stop Mihomo, persist Locked plus the exact
+   failure receipt, and keep the journal until Master acknowledges it.
+
+The journal and transaction sidecars are removed only after the matching
+success or failure terminal receipt is durably acknowledged. Startup recovery
+preserves candidate/partial files, reconciles interrupted Pending state into a
+Locked failure receipt, and never restores an older active policy. Old journal records may contain a
 retired SmartDNS snapshot; the reader validates and ignores that field so an
 upgraded volume can recover safely. It does not start SmartDNS, restore
 SmartDNS configuration, or delete legacy SmartDNS files.

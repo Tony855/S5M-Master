@@ -2696,7 +2696,12 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			localHash = controllerConfigHash(localData)
 		}
 		sendActivationReceipt := func(state agentRuntimeLifecycleState) error {
-			if !state.ActivationReceiptPending { return nil }
+			if !state.ActivationReceiptPending {
+				if !state.FailedApplyReceiptPending && (state.Mode == agentRuntimeManaged || state.Mode == agentRuntimeLocked) {
+					return finalizeAgentConfigTransaction()
+				}
+				return nil
+			}
 			if (state.Mode != agentRuntimeManaged && state.Mode != agentRuntimeLocked) || state.ActivatedGeneration == 0 || state.LastActivatedRequestID == "" || state.PolicySHA256 == "" {
 				return fmt.Errorf("本地 Activated receipt retry state 不完整")
 			}

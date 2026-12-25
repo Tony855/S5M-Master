@@ -169,7 +169,7 @@ func applyAgentConfigTransactionWithControllerPayload(mihomoYAML []byte, central
 
 // A transaction covers only Mihomo's atomic config, managed-route state and
 // the canonical controller payload hash. The durable journal is written before
-// the first mutation and remains on failure until the lifecycle failure receipt is durable.
+// the first mutation and remains until Master acknowledges the exact terminal success/failure receipt.
 func applyAgentConfigTransactionWithOptions(mihomoYAML []byte, centralURL string, controllerPayload []byte) error {
  if isRouterOSRuntime() {
   normalized, err := normalizeRouterOSRuntimeYAML(mihomoYAML)
