@@ -445,6 +445,11 @@ func (a *App) handleGetNodeTemplateStatus(w http.ResponseWriter, r *http.Request
 		}
 	}
 	sort.Strings(codes)
+	nodeConfigs, configErr := a.store.ListNodeConfigYAMLContext(r.Context(), codes)
+	if configErr != nil {
+		writeErr(w, http.StatusInternalServerError, "读取节点配置以检查模板偏差失败")
+		return
+	}
 	out := make([]state, 0, len(codes))
 	for _, code := range codes {
 		s, ok := bindings[code]
@@ -453,12 +458,7 @@ func (a *App) handleGetNodeTemplateStatus(w http.ResponseWriter, r *http.Request
 		}
 		// Compare the stored configuration hash to identify manual edits after template application.
 		if s.Source != "untracked" && s.Source != "independent" {
-			cfg, configErr := a.store.GetNodeConfigContext(r.Context(), code)
-			if configErr != nil {
-				writeErr(w, http.StatusInternalServerError, "读取节点配置以检查模板偏差失败")
-				return
-			}
-			if cfg == nil || hashConfig(cfg.YAML) != s.ConfigSHA256 {
+			if yamlText, exists := nodeConfigs[code]; !exists || hashConfig(yamlText) != s.ConfigSHA256 {
 				s.Status = "drifted"
 			}
 		}
