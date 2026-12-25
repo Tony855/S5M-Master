@@ -2167,7 +2167,7 @@ func monitorAgentDataPlaneLifecycle() {
 				message += "; s6 stop failed: " + stopErr.Error()
 			}
 			if message != lastFailure {
-				fmt.Printf("Agent lifecycle watchdog blocked Mihomo: %s\\n", safeMihomoValidationDiagnostic([]byte(message)))
+				fmt.Printf("Agent lifecycle watchdog blocked Mihomo: %s\n", safeMihomoValidationDiagnostic([]byte(message)))
 				lastFailure = message
 			}
 		} else {
