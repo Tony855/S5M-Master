@@ -1669,16 +1669,11 @@ func TestAgentWebSocketConfigRequestDoesNotHoldGlobalLockDuringDatabaseIO(t *tes
 }
 
 
-func TestAgentWebSocketDatabaseWaitCancellationReleasesAgentLock(t *testing.T) {
+func TestAgentWebSocketDatabaseWaitIsBounded(t *testing.T) {
 	for _, messageType := range []string{"heartbeat", "telemetry"} {
 		t.Run(messageType, func(t *testing.T) {
 			app, code, token := websocketTestApp(t)
-			cancelRequestCh := make(chan context.CancelFunc, 1)
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				ctx, cancel := context.WithCancel(r.Context())
-				cancelRequestCh <- cancel
-				app.handleAgentWebSocket(w, r.WithContext(ctx))
-			}))
+			server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
 			defer server.Close()
 
 			header := http.Header{}
@@ -1686,15 +1681,14 @@ func TestAgentWebSocketDatabaseWaitCancellationReleasesAgentLock(t *testing.T) {
 			conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
 			if err != nil { t.Fatalf("dial authenticated WebSocket: %v", err) }
 			defer conn.Close()
-			_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+			_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
 			var welcome map[string]any
 			if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
 				t.Fatalf("read welcome: payload=%#v err=%v", welcome, err)
 			}
-			cancelRequest := <-cancelRequestCh
 
 			// Hold the only pool connection so the WebSocket persistence call
-			// blocks while retaining the per-Agent serialization lock.
+			// waits for a connection while retaining the per-Agent lock.
 			app.store.db.SetMaxOpenConns(1)
 			waitCountBefore := app.store.db.Stats().WaitCount
 			tx, err := app.store.db.Begin()
@@ -1711,6 +1705,8 @@ func TestAgentWebSocketDatabaseWaitCancellationReleasesAgentLock(t *testing.T) {
 				"connections": float64(3),
 				"config_sha256": strings.Repeat("a", 64),
 				"last_error": "",
+				"traffic_error": "",
+				"connections_error": "",
 			}
 			if err := conn.WriteJSON(map[string]any{"type": messageType, "id": "db-wait-"+messageType, "status": status}); err != nil {
 				t.Fatalf("send %s frame: %v", messageType, err)
@@ -1722,14 +1718,14 @@ func TestAgentWebSocketDatabaseWaitCancellationReleasesAgentLock(t *testing.T) {
 				time.Sleep(time.Millisecond)
 			}
 
-			// Cancel the upgraded request while its DB operation is waiting for a
-			// pool connection. The Agent lock must be released before pool recovery.
-			cancelRequest()
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			// The HTTP request context is not guaranteed to be cancelled by a
+			// WebSocket peer close after Upgrade. The explicit 10-second DB timeout
+			// must nevertheless release the per-Agent lock.
+			unlockCtx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 			defer cancel()
-			unlock, err := app.lockAgentWSCommandContext(ctx, code)
+			unlock, err := app.lockAgentWSCommandContext(unlockCtx, code)
 			if err != nil {
-				t.Fatalf("Agent lock remained held after cancelled WebSocket database wait: %v", err)
+				t.Fatalf("Agent lock was not released after bounded database wait: %v", err)
 			}
 			unlock()
 		})
