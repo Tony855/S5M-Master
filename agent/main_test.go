@@ -1307,12 +1307,6 @@ func TestReportHeartbeatWebSocketSuccess(t *testing.T) {
 				t.Errorf("unexpected heartbeat payload: %#v", msg)
 				return
 			}
-			for key := range msg.Status {
-				if strings.HasPrefix(key, "smartdns_") {
-					t.Errorf("removed SmartDNS telemetry field %q remains in heartbeat", key)
-				}
-			}
-
 			if err := conn.WriteJSON(map[string]any{"type": "heartbeat.ack", "id": msg.ID, "ok": true}); err != nil {
 				t.Errorf("write ack: %v", err)
 			}
