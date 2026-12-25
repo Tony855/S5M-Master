@@ -68,12 +68,6 @@ dns:
     "geosite:cn":
       - tls://223.5.5.5
       - tls://223.6.6.6
-  fallback:
-    - tls://223.5.5.5
-    - tls://223.6.6.6
-  fallback-filter:
-    geoip: true
-    geoip-code: CN
 proxies: []
 proxy-groups: []
 rules:
