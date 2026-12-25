@@ -559,25 +559,6 @@ func validateAuthorizationRevocationFenceV2BeforeDataPlaneStart() error {
 	return nil
 }
 
-// validateAgentDataPlaneLive is checked continuously by both image supervisors.
-// Pending and Locked states must stop the existing process; candidate policy
-// must never carry traffic before Master ACK and durable Activation.
-func validateAgentDataPlaneLive() error {
-	if err := validateAuthorizationRevocationFenceV2BeforeDataPlaneStart(); err != nil {
-		return fmt.Errorf("authorization revocation Fence blocks data-plane runtime: %w", err)
-	}
-	state, err := readAgentRuntimeLifecycleState()
-	if err != nil { return fmt.Errorf("cannot verify Agent lifecycle during data-plane runtime: %w", err) }
-	switch state.Mode {
-	case agentRuntimeBootstrapDirect, agentRuntimeManaged:
-		return nil
-	case agentRuntimeLocked:
-		return fmt.Errorf("Agent runtime is Locked; stopping live data-plane service")
-	default:
-		return fmt.Errorf("Agent runtime mode %q is not permitted to keep the data plane running", state.Mode)
-	}
-}
-
 func validateAgentDataPlaneStart() error {
 	if err := validateAuthorizationRevocationFenceV2BeforeDataPlaneStart(); err != nil {
 		return fmt.Errorf("authorization revocation Fence blocks data-plane startup: %w", err)
