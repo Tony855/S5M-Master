@@ -84,7 +84,7 @@ run_service_case() {
   SERVICE_DIR="$TMP/$name/service"
   MIHOMO_HOME="$TMP/$name/data" S5M_TEST_STATE="$TMP/$name/state" S5M_TEST_EVENTS="$TMP/$name/events" S5M_TEST_MIHOMO_PID="$TMP/$name/mihomo.pid" s6-supervise "$SERVICE_DIR" &
   SUPERVISOR_PID=$!
-  s6-svwait -U -t 10 "$SERVICE_DIR"
+  s6-svwait -u -t 10 "$SERVICE_DIR"
   sleep 2
   if grep -q '^start$' "$TMP/$name/events"; then
     echo "$name s6 service started Mihomo while Pending" >&2
@@ -108,7 +108,7 @@ run_service_case() {
   # Restart while Locked stays gated; an authorized transition starts Mihomo.
   printf 'locked\n' > "$TMP/$name/state"
   s6-svc -u "$SERVICE_DIR"
-  s6-svwait -U -t 10 "$SERVICE_DIR"
+  s6-svwait -u -t 10 "$SERVICE_DIR"
   sleep 3
   starts="$(grep -c '^start$' "$TMP/$name/events" 2>/dev/null || true)"
   [ "$starts" -eq 1 ] || { echo "$name service restarted Mihomo while Locked" >&2; return 1; }
