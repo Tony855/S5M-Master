@@ -97,6 +97,15 @@ assert.equal(counted.remote_online, 2);
 assert.equal(counted.mihomo_healthy, 1);
 assert.equal(counted.remote_mihomo_healthy, 1);
 
+const countHelperStart = source.indexOf('const withRemoteNodeCounts = (current, nodes) => {');
+const countHelperEnd = source.indexOf('// Aggregate only remote Agent Mihomo telemetry', countHelperStart);
+assert.ok(countHelperStart >= 0 && countHelperEnd > countHelperStart, 'remote node counters helper must exist');
+const countHelperSource = source.slice(countHelperStart, countHelperEnd);
+assert.equal(countHelperSource.includes('.filter('), false,
+  'live node aggregate counters must not allocate separate filtered arrays');
+assert.equal(countHelperSource.includes('for (const node of nodes)'), true,
+  'live node aggregate counters must use one pass over the node list');
+
 assert.doesNotMatch(source, /const getMachineCount =/);
 assert.doesNotMatch(source, /const proxyCountForMachine =/);
 assert.match(source, /getMachineProxyCount/);
@@ -153,8 +162,10 @@ assert.match(registerHandler[0], /CompleteAgentRegistration[\s\S]*writeJSON\(w, 
 
 const telemetryBranch = source.match(/else if \(message\.type === 'agent\.telemetry\.updated'[\s\S]*?(?=else if \(\(message\.type === 'agent\.command\.updated')/);
 assert.ok(telemetryBranch, 'live telemetry event handler must exist');
-assert.match(telemetryBranch[0], /\.\.\.normalizeTelemetryFields\(status, receivedAt\)/,
+assert.match(telemetryBranch[0], /const telemetryFields = normalizeTelemetryFields\(status, receivedAt\)/,
   'only timestamped telemetry events may update live Agent-list metrics');
+assert.equal(telemetryBranch[0].split('normalizeTelemetryFields(status, receivedAt)').length - 1, 1,
+  'each telemetry event must normalize metrics only once for both views');
 assert.match(telemetryBranch[0], /if \(remoteIndex >= 0 \|\| index >= 0\)[\s\S]*agentStatusRevision\+\+/,
   'telemetry that updates only the Agent list must invalidate an in-flight list snapshot');
 const commandBranch = source.match(/else if \(\(message\.type === 'agent\.command\.updated'[\s\S]*?(?=\n        \};)/);
@@ -167,14 +178,14 @@ assert.equal(commandBranch[0].includes('pendingCommand,') && commandBranch[0].in
   'command events must update both pending and terminal result state in the live instance');
 assert.equal(telemetryBranch[0].includes('online: true'), false, 'telemetry must never mark an Agent online');
 assert.equal(telemetryBranch[0].includes('last_seen:'), false, 'telemetry must never advance heartbeat last_seen');
-assert.equal(telemetryBranch[0].includes('updated_at: formatAgentTimestamp(Math.floor(receivedAt / 1000))'), true,
-  'telemetry refreshes the displayed last-report time using server receive time');
+assert.equal(telemetryBranch[0].includes('updated_at: telemetryUpdatedAt'), true,
+  'telemetry refreshes the displayed last-report time using the precomputed server receive time');
 assert.equal(source.includes('updated_at: formatAgentTimestamp(last)'), true,
   'initial Agent list uses authenticated heartbeat time for last report');
 assert.equal(source.includes('updated_at: formatAgentTimestamp(receivedAt)'), true,
   'live heartbeat uses server heartbeat receive time');
-assert.equal(source.includes('updated_at: formatAgentTimestamp(Math.floor(receivedAt / 1000))'), true,
-  'live telemetry uses server receive time for last-report display');
+assert.equal(source.includes('const telemetryUpdatedAt = formatAgentTimestamp(Math.floor(receivedAt / 1000))'), true,
+  'live telemetry derives the last-report display time from server receive time');
 assert.equal(source.includes('new Date(receivedAt).toLocaleString()'), false,
   'telemetry timestamps must not use a second display format');
 
