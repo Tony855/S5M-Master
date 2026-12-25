@@ -214,6 +214,7 @@ createApp({
     const queueingKernelUpdate = ref(false);
     const systemLogs = ref('');
     const loadingSystemLogs = ref(false);
+    let systemLogsReloadQueued = false;
     const restoringBackup = ref(false);
 
     const proxyDialog = ref(false);
@@ -224,6 +225,9 @@ createApp({
     const machineProxyModeLoadErrors = reactive({});
     const machineProxyModeLoading = reactive({});
     const machineProxyModeLoadGeneration = reactive({});
+    let machineProxyModesRequestActive = false;
+    const machineProxyModesActiveCodes = new Set();
+    const machineProxyModesQueuedCodes = new Set();
 
     const showImport = ref(false);
     const importTab = ref('text');
@@ -892,6 +896,10 @@ createApp({
     };
 
     const loadSystemLogs = async () => {
+      if (loadingSystemLogs.value) {
+        systemLogsReloadQueued = true;
+        return;
+      }
       loadingSystemLogs.value = true;
       try {
         const result = await sendBrowserWSControl({ type: 'system.logs.get' });
@@ -904,6 +912,10 @@ createApp({
         showMsg(e.message || '读取系统日志失败', 'error');
       } finally {
         loadingSystemLogs.value = false;
+        if (systemLogsReloadQueued) {
+          systemLogsReloadQueued = false;
+          Promise.resolve().then(() => loadSystemLogs());
+        }
       }
     };
 
@@ -1579,6 +1591,19 @@ createApp({
       const codes = Array.from(new Set((Array.isArray(items) ? items : [])
         .map(item => String(item && item.code || '').trim()).filter(Boolean)));
       if (!codes.length) return;
+      if (machineProxyModesRequestActive) {
+        codes.forEach(code => {
+          machineProxyModesQueuedCodes.add(code);
+          if (!machineProxyModesActiveCodes.has(code)) {
+            machineProxyModeLoading[code] = true;
+            delete machineProxyModeLoadErrors[code];
+          }
+        });
+        return;
+      }
+      machineProxyModesRequestActive = true;
+      machineProxyModesActiveCodes.clear();
+      codes.forEach(code => machineProxyModesActiveCodes.add(code));
       const generations = {};
       codes.forEach(code => {
         generations[code] = (Number(machineProxyModeLoadGeneration[code]) || 0) + 1;
@@ -1604,7 +1629,16 @@ createApp({
         codes.forEach(code => { if (isCurrent(code)) machineProxyModeLoadErrors[code] = message; });
         console.warn('批量读取机器代理模式失败', e);
       } finally {
-        codes.forEach(code => { if (isCurrent(code)) machineProxyModeLoading[code] = false; });
+        codes.forEach(code => {
+          if (isCurrent(code) && !machineProxyModesQueuedCodes.has(code)) machineProxyModeLoading[code] = false;
+        });
+        machineProxyModesRequestActive = false;
+        machineProxyModesActiveCodes.clear();
+        if (machineProxyModesQueuedCodes.size > 0) {
+          const queuedCodes = Array.from(machineProxyModesQueuedCodes);
+          machineProxyModesQueuedCodes.clear();
+          Promise.resolve().then(() => loadMachineProxyModes(queuedCodes.map(code => ({ code }))));
+        }
       }
     };
 

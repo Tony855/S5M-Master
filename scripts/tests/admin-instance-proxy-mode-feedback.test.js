@@ -9,8 +9,8 @@ const loader = app.match(/const loadMachineProxyModes = async \(items\) => \{[\s
 assert.ok(loader, 'machine proxy mode loader must exist');
 assert.match(loader[0], /machineProxyModeLoadErrors\[code\] = message/,
   'failed mode loads must be represented per machine');
-assert.match(loader[0], /if \(isCurrent\(code\)\) machineProxyModeLoading\[code\] = false/,
-  'per-machine loading state must always be cleared');
+assert.match(loader[0], /if \(isCurrent\(code\) && !machineProxyModesQueuedCodes\.has\(code\)\) machineProxyModeLoading\[code\] = false/,
+  'per-machine loading state must be cleared unless a queued follow-up is still pending');
 assert.match(loader[0], /!data \|\| typeof data !== 'object' \|\| Array\.isArray\(data\)/,
   'invalid response shapes must not silently look like successful defaults');
 assert.match(loader[0], /codes\.some\(code => typeof data\[code\] !== 'string'\)/,
@@ -36,7 +36,7 @@ assert.match(loader[0], /machineProxyModeLoadGeneration\[code\] = generations\[c
   'each reload must advance a per-machine request generation');
 assert.match(loader[0], /if \(!isCurrent\(code\)\) return/,
   'stale proxy-mode responses must not overwrite newer results');
-assert.match(loader[0], /if \(isCurrent\(code\)\) machineProxyModeLoading\[code\] = false/,
-  'stale requests must not release a newer request loading lock');
+assert.match(loader[0], /if \(isCurrent\(code\) && !machineProxyModesQueuedCodes\.has\(code\)\) machineProxyModeLoading\[code\] = false/,
+  'stale requests must not release a newer request loading lock, and queued requests must retain loading state');
 
 console.log('PASS admin instance proxy-mode feedback regression tests');
