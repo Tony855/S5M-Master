@@ -53,6 +53,17 @@ rules:
 	}
 }
 
+func TestNormalizeRouterOSRuntimeYAMLPreservesDisabledIPv6(t *testing.T) {
+	input := []byte("ipv6: false\ndns:\n  ipv6: false\n  fake-ip-range6: fdfe:dcba:9876::1/64\ntun:\n  enable: false\n")
+	got, err := normalizeRouterOSRuntimeYAML(input)
+	if err != nil { t.Fatalf("normalize: %v", err) }
+	var config map[string]any
+	if err := yaml.Unmarshal(got, &config); err != nil { t.Fatalf("decode: %v", err) }
+	if config["ipv6"] != false { t.Fatalf("root ipv6 = %#v, want false: %s", config["ipv6"], got) }
+	dns, ok := config["dns"].(map[string]any)
+	if !ok || dns["ipv6"] != false { t.Fatalf("dns ipv6 must remain disabled: %#v", config["dns"]) }
+}
+
 func TestNormalizeRouterOSRuntimeYAMLAddsDisabledTUNWhenMissing(t *testing.T) {
 	got, err := normalizeRouterOSRuntimeYAML([]byte("mode: rule\nrules:\n  - MATCH,DIRECT\n"))
 	if err != nil {

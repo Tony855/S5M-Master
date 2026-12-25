@@ -168,6 +168,7 @@ createApp({
     const applyingConfig = ref(false);
     const configTunEnabled = ref(false);
     const configDnsEnabled = ref(false);
+    const configIpv6Enabled = ref(true);
     const configDnsNameservers = ref('');
     const selectedConfigNode = ref('');
     const savingConfig = ref(false);
@@ -2031,8 +2032,30 @@ createApp({
         ? lines[child.index].trim().slice(key.length + 1).split('#')[0].trim().replace(/^['"]|['"]$/g, '')
         : '';
     };
+    const readYamlRootScalar = (yaml, key) => {
+      const line = String(yaml || '').split(/\r?\n/).find(item =>
+        item.trim() && !/^\s*#/.test(item) && yamlIndent(item) === 0 && new RegExp('^' + key + '\\s*:').test(item.trim())
+      );
+      return line ? line.trim().slice(key.length + 1).split('#')[0].trim().replace(/^['"]|['"]$/g, '') : '';
+    };
+    const setYamlRootScalar = (yaml, key, value) => {
+      const lines = String(yaml || '').split(/\r?\n/);
+      const index = lines.findIndex(item =>
+        item.trim() && !/^\s*#/.test(item) && yamlIndent(item) === 0 && new RegExp('^' + key + '\\s*:').test(item.trim())
+      );
+      if (index >= 0) {
+        const original = lines[index];
+        const inlineComment = original.match(/\s+#.*$/);
+        lines[index] = key + ': ' + value + (inlineComment ? inlineComment[0] : '');
+      } else {
+        lines.unshift(key + ': ' + value);
+      }
+      return lines.join('\n');
+    };
     const syncConfigQuickSettingsFromYaml = () => {
       const isYamlEnabled = value => /^(?:true|yes|on)$/i.test(String(value || '').trim().replace(/^['"]|['"]$/g, ''));
+      const ipv6Value = readYamlRootScalar(configYaml.value, 'ipv6');
+      configIpv6Enabled.value = ipv6Value === '' ? true : isYamlEnabled(ipv6Value);
       configTunEnabled.value = isYamlEnabled(readYamlScalar(configYaml.value, 'tun', 'enable'));
       configDnsEnabled.value = isYamlEnabled(readYamlScalar(configYaml.value, 'dns', 'enable'));
       const lines = String(configYaml.value || '').split(/\r?\n/), bounds = yamlSectionBounds(lines, 'dns');
@@ -2063,8 +2086,21 @@ createApp({
       try {
         let lines = String(configYaml.value || '').split(/\r?\n/);
         assertUniqueYamlSections(lines, ['tun', 'dns']);
-        let yaml = setYamlScalar(lines.join('\n'), 'tun', 'enable', configTunEnabled.value ? 'true' : 'false');
+        let yaml = setYamlRootScalar(lines.join('\n'), 'ipv6', configIpv6Enabled.value ? 'true' : 'false');
+        yaml = setYamlScalar(yaml, 'tun', 'enable', configTunEnabled.value ? 'true' : 'false');
         yaml = setYamlScalar(yaml, 'dns', 'enable', configDnsEnabled.value ? 'true' : 'false');
+        yaml = setYamlScalar(yaml, 'dns', 'ipv6', configIpv6Enabled.value ? 'true' : 'false');
+        if (configIpv6Enabled.value) {
+          yaml = setYamlScalar(yaml, 'dns', 'fake-ip-range6', 'fdfe:dcba:9876::1/64');
+        } else {
+          const disabledLines = yaml.split(/\r?\n/);
+          const dnsBounds = yamlSectionBounds(disabledLines, 'dns');
+          if (dnsBounds) {
+            const range6 = findYamlChild(disabledLines, dnsBounds, 'fake-ip-range6');
+            if (range6.index >= 0) disabledLines.splice(range6.index, 1);
+          }
+          yaml = disabledLines.join('\n');
+        }
         lines = yaml.split(/\r?\n/);
         const bounds = yamlSectionBounds(lines, 'dns');
         const values = String(configDnsNameservers.value || '').split(/\r?\n/).map(v => v.trim()).filter(Boolean);
@@ -2266,7 +2302,7 @@ createApp({
       newMachineCode, generatedToken, generating, agentEntries, agentLoading, agentRefreshing, agentSearch, agentStatusFilter, filteredAgentEntries,
       retryingNodeConfigSync, retryNodeConfigSync,
       machineProxyModes, machineProxyModeLoadErrors, machineProxyModeLoading, loadMachineProxyModes,
-      configYaml, configLoading, configLoadError, configTunEnabled, configDnsEnabled, configDnsNameservers, syncConfigQuickSettingsFromYaml, applyConfigQuickSettings,
+      configYaml, configLoading, configLoadError, configTunEnabled, configDnsEnabled, configIpv6Enabled, configDnsNameservers, syncConfigQuickSettingsFromYaml, applyConfigQuickSettings,
       selectedConfigNode, savingConfig, savedConfigYaml, applyingConfig, applyNodeConfig, publishing,
       kernelUpdateDialog, kernelUpdateMachineCode, kernelUpdateVersion, kernelUpdateSHA256, queueingKernelUpdate, kernelUpdateInfo, kernelUpdateInfoLoading,
       openAgentKernelUpdate, loadAgentKernelUpdateInfo, queueAgentKernelUpdate,

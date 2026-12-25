@@ -5,6 +5,21 @@ import (
     "testing"
 )
 
+func TestNormalizeAgentProxyConfigRespectsDisabledIPv6(t *testing.T) {
+	input := "ipv6: false\ndns:\n  enable: true\n  ipv6: true\n  fake-ip-range6: fdfe:dcba:9876::1/64\nproxies: []\nrules: []\n"
+	got, err := NormalizeAgentProxyConfig(input)
+	if err != nil { t.Fatalf("normalize disabled IPv6 config: %v", err) }
+	if !strings.Contains(got, "ipv6: false") || !strings.Contains(got, "  ipv6: false") {
+		t.Fatalf("IPv6 settings were not synchronized:\n%s", got)
+	}
+	if strings.Contains(got, "fake-ip-range6:") {
+		t.Fatalf("IPv6 Fake-IP range must be removed while IPv6 is disabled:\n%s", got)
+	}
+	twice, err := NormalizeAgentProxyConfig(got)
+	if err != nil { t.Fatalf("normalize a second time: %v", err) }
+	if got != twice { t.Fatalf("disabled IPv6 normalization is not idempotent:\n%s", twice) }
+}
+
 func TestNormalizeAgentProxyConfigIsIdempotent(t *testing.T) {
     input := "mode: rule\ndns:\n  enable: true\nproxies: []\nrules: []\n"
     once, err := NormalizeAgentProxyConfig(input)
