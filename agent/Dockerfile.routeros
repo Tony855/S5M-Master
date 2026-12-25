@@ -113,7 +113,7 @@ COPY agent/index.html /app/index.html
 COPY agent/healthcheck-routeros.sh /healthcheck.sh
 COPY agent/default-config-routeros.yaml /app/default-config.yaml
 COPY agent/routeros/cont-init.d/ /etc/cont-init.d/
-COPY agent/cont-init.d/15-legacy-mihomo-migrate /etc/cont-init.d/15-legacy-mihomo-migrate
+COPY agent/cont-init.d/15-legacy-mihomo-migrate
 COPY agent/cont-init.d/18-mmdb-bootstrap /etc/cont-init.d/18-mmdb-bootstrap
 COPY agent/routeros/services/ /etc/s6-overlay/s6-rc.d/
 RUN chmod 0755 /etc/cont-init.d/10-mihomo-config /etc/cont-init.d/15-legacy-mihomo-migrate /etc/cont-init.d/18-mmdb-bootstrap \
