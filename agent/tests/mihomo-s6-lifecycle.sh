@@ -74,7 +74,7 @@ run_service_case() {
   printf 'pending\n' > "$TMP/$name/state"
 
   if [ "$name" = standard ]; then
-    sed "s|/usr/local/bin/mihomo|$TMP/mihomo|g; s|/app/s5m-agent|$TMP/s5m-agent-stub|g" "$source" > "$TMP/$name/service/run"
+    sed "s|/usr/local/bin/mihomo|$TMP/mihomo|g; s|/app/s5m-agent|$TMP/s5m-agent-stub|g; s|^#!/command/with-contenv sh$|#!/bin/sh|" "$source" > "$TMP/$name/service/run"
   else
     sed "s|/app/s5m-agent|$TMP/s5m-agent-stub|g" "$source" > "$TMP/$name/service/run"
     cp "$TMP/mihomo" "$TMP/$name/data/bin/mihomo"
