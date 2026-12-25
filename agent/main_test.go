@@ -1837,71 +1837,41 @@ func TestApplyAgentControlErrorNoopWhenEmpty(t *testing.T) {
 }
 
 func TestEnsureV2NetDirectRulePrecedesMatchAndIsIdempotent(t *testing.T) {
-	cfg := map[string]interface{}{
-		"rules": []interface{}{
-			"DOMAIN,example.com,Proxy",
-			"MATCH,Proxy",
-		},
-	}
-	if !ensureV2NetDirectRule(cfg) {
-		t.Fatal("expected v2net.cc direct rule to be inserted")
-	}
+	cfg := map[string]interface{}{"rules": []interface{}{"DOMAIN,example.com,Proxy", "MATCH,Proxy"}}
+	if !ensureV2NetDirectRule(cfg) { t.Fatal("expected v2net.cc direct rules to be inserted") }
 	rules := cfg["rules"].([]interface{})
-	if len(rules) != 3 || rules[0] != "DOMAIN,bind.v2net.cc,DIRECT" || rules[2] != "MATCH,Proxy" {
-		t.Fatalf("unexpected rule order: %#v", rules)
-	}
-	if ensureV2NetDirectRule(cfg) {
-		t.Fatal("existing v2net.cc direct rule should not be inserted twice")
-	}
+	want := []interface{}{"DOMAIN,bind.v2net.cc,DIRECT", "DOMAIN-SUFFIX,v2net.cc,DIRECT", "DOMAIN,example.com,Proxy", "MATCH,Proxy"}
+	if fmt.Sprint(rules) != fmt.Sprint(want) { t.Fatalf("unexpected rule order: %#v", rules) }
+	if ensureV2NetDirectRule(cfg) { t.Fatal("correctly placed direct rules should be idempotent") }
 }
 
 func TestEnsureV2NetDirectRuleAddsRulesWhenMissing(t *testing.T) {
 	cfg := map[string]interface{}{}
-	if !ensureV2NetDirectRule(cfg) {
-		t.Fatal("expected direct rule to be added when rules block is missing")
-	}
+	if !ensureV2NetDirectRule(cfg) { t.Fatal("expected direct rules to be added when rules block is missing") }
 	rules, ok := cfg["rules"].([]interface{})
-	if !ok || len(rules) != 1 || rules[0] != "DOMAIN,bind.v2net.cc,DIRECT" {
-		t.Fatalf("unexpected rules: %#v", cfg["rules"])
-	}
+	want := []interface{}{"DOMAIN,bind.v2net.cc,DIRECT", "DOMAIN-SUFFIX,v2net.cc,DIRECT"}
+	if !ok || fmt.Sprint(rules) != fmt.Sprint(want) { t.Fatalf("unexpected rules: %#v", cfg["rules"]) }
 }
 
-func TestEnsureV2NetDirectRuleMovesRuleBeforeMatch(t *testing.T) {
-	cfg := map[string]interface{}{
-		"rules": []interface{}{
-			"MATCH,Proxy",
-			"DOMAIN,bind.v2net.cc,DIRECT",
-			"DOMAIN,example.com,DIRECT",
-		},
-	}
-	if !ensureV2NetDirectRule(cfg) {
-		t.Fatal("expected misplaced direct rule to be moved before MATCH")
-	}
+func TestEnsureV2NetDirectRuleMovesRulesBeforeMatch(t *testing.T) {
+	cfg := map[string]interface{}{"rules": []interface{}{"MATCH,Proxy", "DOMAIN,bind.v2net.cc,DIRECT", "DOMAIN,example.com,DIRECT"}}
+	if !ensureV2NetDirectRule(cfg) { t.Fatal("expected direct rules to be moved before MATCH") }
 	rules := cfg["rules"].([]interface{})
-	if len(rules) != 3 || rules[0] != "DOMAIN,bind.v2net.cc,DIRECT" || rules[1] != "MATCH,Proxy" || rules[2] != "DOMAIN,example.com,DIRECT" {
-		t.Fatalf("unexpected rule order after repair: %#v", rules)
-	}
-	if ensureV2NetDirectRule(cfg) {
-		t.Fatal("correctly placed direct rule should remain unchanged")
-	}
+	want := []interface{}{"DOMAIN,bind.v2net.cc,DIRECT", "DOMAIN-SUFFIX,v2net.cc,DIRECT", "MATCH,Proxy", "DOMAIN,example.com,DIRECT"}
+	if fmt.Sprint(rules) != fmt.Sprint(want) { t.Fatalf("unexpected rule order after repair: %#v", rules) }
+	if ensureV2NetDirectRule(cfg) { t.Fatal("correctly placed direct rules should remain unchanged") }
 }
 
 func TestEnsureV2NetDirectRuleDeduplicatesExistingRules(t *testing.T) {
-	cfg := map[string]interface{}{
-		"rules": []interface{}{
-			"DOMAIN,bind.v2net.cc,DIRECT",
-			"DOMAIN,example.com,DIRECT",
-			"DOMAIN,bind.v2net.cc,DIRECT",
-			"MATCH,Proxy",
-		},
-	}
-	if !ensureV2NetDirectRule(cfg) {
-		t.Fatal("expected duplicate direct rules to be normalized")
-	}
+	cfg := map[string]interface{}{"rules": []interface{}{
+		"DOMAIN,bind.v2net.cc,DIRECT", "DOMAIN,example.com,DIRECT",
+		"DOMAIN,bind.v2net.cc,DIRECT", "DOMAIN-SUFFIX,v2net.cc,DIRECT",
+		"MATCH,Proxy", "DOMAIN-SUFFIX,v2net.cc,DIRECT",
+	}}
+	if !ensureV2NetDirectRule(cfg) { t.Fatal("expected duplicate direct rules to be normalized") }
 	rules := cfg["rules"].([]interface{})
-	if len(rules) != 3 || rules[0] != "DOMAIN,bind.v2net.cc,DIRECT" || rules[1] != "DOMAIN,example.com,DIRECT" || rules[2] != "MATCH,Proxy" {
-		t.Fatalf("unexpected deduplicated rule order: %#v", rules)
-	}
+	want := []interface{}{"DOMAIN,bind.v2net.cc,DIRECT", "DOMAIN-SUFFIX,v2net.cc,DIRECT", "DOMAIN,example.com,DIRECT", "MATCH,Proxy"}
+	if fmt.Sprint(rules) != fmt.Sprint(want) { t.Fatalf("unexpected deduplicated rule order: %#v", rules) }
 }
 
 func TestEnsureV2NetDNSBootstrapPreservesV2NetDirectSuffixAndUsesOrdinaryDNS(t *testing.T) {
