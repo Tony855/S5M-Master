@@ -1669,6 +1669,68 @@ func TestAgentWebSocketConfigRequestDoesNotHoldGlobalLockDuringDatabaseIO(t *tes
 }
 
 
+func TestAgentWebSocketDatabaseWaitCancellationReleasesAgentLock(t *testing.T) {
+	for _, messageType := range []string{"heartbeat", "telemetry"} {
+		t.Run(messageType, func(t *testing.T) {
+			app, code, token := websocketTestApp(t)
+			server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+			defer server.Close()
+
+			header := http.Header{}
+			header.Set("Authorization", "Bearer "+token)
+			conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+			if err != nil { t.Fatalf("dial authenticated WebSocket: %v", err) }
+			defer conn.Close()
+			_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+			var welcome map[string]any
+			if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
+				t.Fatalf("read welcome: payload=%#v err=%v", welcome, err)
+			}
+
+			// Hold the only pool connection so the WebSocket persistence call
+			// blocks while retaining the per-Agent serialization lock.
+			app.store.db.SetMaxOpenConns(1)
+			waitCountBefore := app.store.db.Stats().WaitCount
+			tx, err := app.store.db.Begin()
+			if err != nil { t.Fatalf("begin blocking transaction: %v", err) }
+			defer tx.Rollback()
+
+			status := map[string]any{
+				"mihomo_version": "db-wait-test",
+				"mihomo_healthy": true,
+				"upload_total": float64(12),
+				"download_total": float64(34),
+				"upload_speed": float64(1),
+				"download_speed": float64(2),
+				"connections": float64(3),
+				"config_sha256": strings.Repeat("a", 64),
+				"last_error": "",
+			}
+			if err := conn.WriteJSON(map[string]any{"type": messageType, "id": "db-wait-"+messageType, "status": status}); err != nil {
+				t.Fatalf("send %s frame: %v", messageType, err)
+			}
+
+			deadline := time.Now().Add(2 * time.Second)
+			for app.store.db.Stats().WaitCount <= waitCountBefore {
+				if time.Now().After(deadline) { t.Fatal("WebSocket persistence did not block on the occupied PostgreSQL pool") }
+				time.Sleep(time.Millisecond)
+			}
+
+			// Closing the peer cancels the HTTP request context. The context-aware
+			// store call must release the Agent lock without waiting for pool release.
+			_ = conn.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			unlock, err := app.lockAgentWSCommandContext(ctx, code)
+			if err != nil {
+				t.Fatalf("Agent lock remained held after WebSocket disconnect cancelled database wait: %v", err)
+			}
+			unlock()
+		})
+	}
+}
+
+
 func TestDecodeAgentWSMessageRejectsAmbiguousJSONMembers(t *testing.T) {
 	valid := []byte(`{"type":"heartbeat","status":{"nested":[{"name":"one"},{"name":"two"}]}}`)
 	if _, err := decodeAgentWSMessage(valid); err != nil {
