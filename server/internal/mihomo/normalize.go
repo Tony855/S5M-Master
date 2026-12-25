@@ -3,6 +3,8 @@ package mihomo
 import (
     "fmt"
     "net"
+    "net/url"
+    "strconv"
     "strings"
 
     "gopkg.in/yaml.v3"
@@ -180,32 +182,58 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 	}
 	// Bootstrap resolvers must use encrypted DNS with literal IP endpoints.
 	// This avoids plaintext bootstrap queries and hostname-resolution loops.
-	filterLiteralBootstrap := func(sequence *yaml.Node) {
+	filterLiteralBootstrap := func(sequence *yaml.Node, field string) error {
 		kept := make([]*yaml.Node, 0, len(sequence.Content))
-		for _, item := range sequence.Content {
-			if item.Kind != yaml.ScalarNode { continue }
+		for i, item := range sequence.Content {
+			if item == nil || item.Kind != yaml.ScalarNode {
+				return fmt.Errorf("%s[%d] 必须是 DoT 字符串", field, i)
+			}
 			value := strings.TrimSpace(item.Value)
-			if strings.HasPrefix(value, "tls://") {
-				value = strings.TrimPrefix(value, "tls://")
-			} else if strings.Contains(value, "://") {
-				continue
+			if value == "" {
+				return fmt.Errorf("%s[%d] 不能为空", field, i)
 			}
-			if net.ParseIP(strings.Trim(value, "[]")) == nil ||
-				value == "127.0.0.1" {
-				continue
+			endpoint := value
+			if !strings.Contains(endpoint, "://") {
+				if net.ParseIP(strings.Trim(endpoint, "[]")) != nil {
+					if strings.Contains(endpoint, ":") && !strings.HasPrefix(endpoint, "[") {
+						endpoint = "[" + endpoint + "]"
+					}
+					endpoint = "tls://" + endpoint
+				} else {
+					endpoint = "tls://" + endpoint
+				}
 			}
-			item.Value = "tls://" + value
+			u, err := url.Parse(endpoint)
+			if err != nil || u == nil || u.Scheme != "tls" || u.Host == "" || u.User != nil ||
+				u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+				return fmt.Errorf("%s[%d] 必须是 tls:// 字面 IP 地址", field, i)
+			}
+			ip := net.ParseIP(u.Hostname())
+			if ip == nil || ip.IsUnspecified() || ip.IsLoopback() || ip.IsLinkLocalUnicast() ||
+				ip.IsLinkLocalMulticast() || ip.IsMulticast() {
+				return fmt.Errorf("%s[%d] 必须是可路由的字面 IP，不能使用域名或本地地址", field, i)
+			}
+			if port := u.Port(); port != "" {
+				n, err := strconv.Atoi(port)
+				if err != nil || n < 1 || n > 65535 {
+					return fmt.Errorf("%s[%d] 端口无效", field, i)
+				}
+			}
+			item.Value = "tls://" + u.Host
 			kept = append(kept, item)
 		}
 		sequence.Content = kept
+		return nil
 	}
-	filterLiteralBootstrap(defaultDNS)
-	for _, server := range []string{"tls://223.5.5.5", "tls://223.6.6.6"} {
-		found := false
-		for _, item := range defaultDNS.Content {
-			if item.Value == server { found = true; break }
+	if err := filterLiteralBootstrap(defaultDNS, "dns.default-nameserver"); err != nil {
+		return "", err
+	}
+	// Preserve an explicitly configured Master resolver pool. Defaults are
+	// used only when no bootstrap resolver was supplied.
+	if len(defaultDNS.Content) == 0 {
+		for _, server := range []string{"tls://223.5.5.5", "tls://223.6.6.6"} {
+			defaultDNS.Content = append(defaultDNS.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: server})
 		}
-		if !found { defaultDNS.Content = append(defaultDNS.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: server}) }
 	}
 
 	// Resolve proxy endpoint hostnames through explicit bootstrap DNS servers rather
@@ -227,13 +255,13 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 		}
 	}
 	// Proxy endpoint bootstrap follows the same literal-IP-only policy.
-	filterLiteralBootstrap(proxyDNS)
-	for _, server := range []string{"tls://223.5.5.5", "tls://223.6.6.6"} {
-		found := false
-		for _, item := range proxyDNS.Content {
-			if item.Value == server { found = true; break }
+	if err := filterLiteralBootstrap(proxyDNS, "dns.proxy-server-nameserver"); err != nil {
+		return "", err
+	}
+	if len(proxyDNS.Content) == 0 {
+		for _, server := range []string{"tls://223.5.5.5", "tls://223.6.6.6"} {
+			proxyDNS.Content = append(proxyDNS.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: server})
 		}
-		if !found { proxyDNS.Content = append(proxyDNS.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: server}) }
 	}
 
 	// Exclude private/local ranges from TUN route capture and also exclude literal
