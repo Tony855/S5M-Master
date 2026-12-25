@@ -1023,6 +1023,13 @@ func TestHandleOverviewUsesDashboardRemoteAgentFieldNames(t *testing.T) {
 		t.Fatalf("mark fixture Agent as registered: %v", err)
 	}
 
+	for _, proxy := range []*Proxy{
+		{Name: "enabled-proxy", Type: "socks5", Server: "127.0.0.1", Port: 1080, SourceCIDR: "0.0.0.0/0", Extra: map[string]any{}, Enabled: true},
+		{Name: "disabled-proxy", Type: "socks5", Server: "127.0.0.2", Port: 1081, SourceCIDR: "0.0.0.0/0", Extra: map[string]any{}, Enabled: false},
+	} {
+		if err := store.CreateProxy(proxy); err != nil { t.Fatalf("create overview proxy fixture: %v", err) }
+	}
+
 	app := &App{store: store}
 	rec := httptest.NewRecorder()
 	app.handleOverview(rec, httptest.NewRequest(http.MethodGet, "/api/v1/monitor/overview", nil))
@@ -1038,6 +1045,10 @@ func TestHandleOverviewUsesDashboardRemoteAgentFieldNames(t *testing.T) {
 		t.Fatalf("server_time = %#v, want positive authoritative Unix timestamp", payload["server_time"])
 	}
 	for key, want := range map[string]float64{
+		"total":                 2,
+		"enabled":               1,
+		"proxy_total":           2,
+		"proxy_enabled":         1,
 		"remote_node_total":     1,
 		"remote_online":         1,
 		"remote_mihomo_healthy": 1,
