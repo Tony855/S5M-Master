@@ -2,48 +2,12 @@
 set -eu
 
 MIHOMO_HOME="${MIHOMO_HOME:-/data}"
-MIHOMO_PID=
 
-stop_mihomo() {
-  if [ -n "$MIHOMO_PID" ]; then
-    kill -TERM "$MIHOMO_PID" 2>/dev/null || true
-    wait "$MIHOMO_PID" 2>/dev/null || true
-    MIHOMO_PID=
-  fi
-}
-
-terminate() { stop_mihomo; exit 0; }
-trap terminate TERM INT
-
-start_mihomo() {
-  /usr/local/bin/mihomo -d "$MIHOMO_HOME" -f "$MIHOMO_HOME/config.yaml" &
-  MIHOMO_PID=$!
-}
-
-# Keep the control-plane Agent alive while the data plane is Locked. The
-# supervisor rechecks the durable lifecycle and revocation Fence continuously.
-while :; do
-  if [ -z "$MIHOMO_PID" ]; then
-    # A fresh process (including an s6 restart) must pass the strict gate.
-    # Pending Apply is never allowed to start a new data-plane process.
-    if ! /app/s5m-agent --validate-data-plane-before-service; then
-      sleep 2
-      continue
-    fi
-    start_mihomo
-  fi
-
-  # Pending and Locked are both fail-stop: the live guard stops an existing
-  # process immediately, and the strict startup gate prevents a restart.
-  # Candidate policy is activated only after durable Master ACK.
-  if ! /app/s5m-agent --validate-data-plane-live; then
-    stop_mihomo
-    sleep 2
-    continue
-  fi
-
-  if ! kill -0 "$MIHOMO_PID" 2>/dev/null; then
-    if wait "$MIHOMO_PID"; then exit 0; else status=$?; exit "$status"; fi
-  fi
+# Agent is an independent s6 service and starts before this data-plane service.
+# Keep this service gated while Pending/Locked; once authorized, replace this
+# gate process with Mihomo so s6-supervise owns the actual Mihomo PID.
+while ! /app/s5m-agent --validate-data-plane-before-service; do
   sleep 2
 done
+
+exec /usr/local/bin/mihomo -d "$MIHOMO_HOME" -f "$MIHOMO_HOME/config.yaml"
