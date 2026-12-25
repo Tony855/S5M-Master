@@ -3585,13 +3585,6 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) == 3 && os.Args[1] == "--migrate-legacy-mihomo-config" {
-		if err := migrateLegacyMihomoConfigForImage(os.Args[2]); err != nil {
-			fmt.Fprintf(os.Stderr, "legacy Mihomo config migration failed: %v\n", err)
-			os.Exit(1)
-		}
-		return
-	}
 	// Recover an interrupted multi-file config transaction before the Agent
 	// reconnects to the controller or accepts another config update.
 	if err := os.MkdirAll(mihomoHome(), 0700); err != nil {
