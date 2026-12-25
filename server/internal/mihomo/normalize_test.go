@@ -48,3 +48,44 @@ func TestNormalizeAgentProxyConfigDoesNotInjectOrHideFallbackFields(t *testing.T
 		t.Fatalf("normalizer must preserve unsupported input fields for explicit template validation, rather than silently deleting them:\n%s", withFallback)
 	}
 }
+
+func TestNormalizeAgentProxyConfigPreservesBootstrapIPv6AndPorts(t *testing.T) {
+	input := "dns:\n  enable: true\n  default-nameserver:\n    - tls://[2606:4700:4700::1111]:853\n  proxy-server-nameserver:\n    - tls://1.1.1.1:8853\nproxies: []\nrules: []\n"
+	got, err := NormalizeAgentProxyConfig(input)
+	if err != nil {
+		t.Fatalf("normalize custom bootstrap pool: %v", err)
+	}
+	for _, want := range []string{
+		"tls://[2606:4700:4700::1111]:853",
+		"tls://1.1.1.1:8853",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("normalized config lost bootstrap resolver %q:\n%s", want, got)
+		}
+	}
+	for _, unwanted := range []string{"tls://223.5.5.5", "tls://223.6.6.6"} {
+		if strings.Contains(got, unwanted) {
+			t.Fatalf("normalizer appended default resolver %q to an explicit Master pool:\n%s", unwanted, got)
+		}
+	}
+}
+
+func TestNormalizeAgentProxyConfigRejectsInvalidBootstrapResolver(t *testing.T) {
+	input := "dns:\n  enable: true\n  default-nameserver:\n    - tls://dns.example:853\nproxies: []\nrules: []\n"
+	if got, err := NormalizeAgentProxyConfig(input); err == nil {
+		t.Fatalf("expected hostname bootstrap resolver to be rejected, got:\n%s", got)
+	}
+}
+
+func TestNormalizeAgentProxyConfigUsesDefaultsOnlyForEmptyBootstrapPool(t *testing.T) {
+	input := "dns:\n  enable: true\n  default-nameserver: []\n  proxy-server-nameserver: []\nproxies: []\nrules: []\n"
+	got, err := NormalizeAgentProxyConfig(input)
+	if err != nil {
+		t.Fatalf("normalize empty bootstrap pool: %v", err)
+	}
+	for _, want := range []string{"tls://223.5.5.5", "tls://223.6.6.6"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("default bootstrap resolver %q missing:\n%s", want, got)
+		}
+	}
+}
