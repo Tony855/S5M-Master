@@ -87,6 +87,9 @@ func TestNormalizeRouterOSRuntimeYAMLForcesAgentControlPlaneDNS(t *testing.T) {
     bind.v2net.cc:
       - tls://223.5.5.5
       - tls://223.6.6.6
+    geosite:cn:
+      - https://dns.alidns.com/dns-query
+      - https://doh.pub/dns-query
   fake-ip-filter-mode: whitelist
   fake-ip-filter: []
 rules:
@@ -120,8 +123,11 @@ tun:
 	if !ok {
 		t.Fatalf("dns.nameserver-policy is not a mapping: %#v", dns["nameserver-policy"])
 	}
-	if got := fmt.Sprint(policy["bind.v2net.cc"]); got != "[tls://223.5.5.5 tls://223.6.6.6]" {
-		t.Fatalf("v2net.cc DNS policy = %s", got)
+	if _, exists := policy["bind.v2net.cc"]; exists {
+		t.Fatalf("controller hostname must not have a dedicated DNS policy: %#v", policy)
+	}
+	if got := fmt.Sprint(policy["geosite:cn"]); got != "[https://dns.alidns.com/dns-query https://doh.pub/dns-query]" {
+		t.Fatalf("geosite:cn DNS policy was not preserved: %s", got)
 	}
 
 	rules, ok := config["rules"].([]any)
