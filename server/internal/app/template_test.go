@@ -56,6 +56,9 @@ func TestDefaultMihomoTemplateIsUsableStarter(t *testing.T) {
 	if strings.Contains(defaultMihomoTemplate, "127.0.0.1:6053") || strings.Contains(defaultMihomoTemplate, "MATCH,DIRECT") {
 		t.Fatal("starter template must not depend on SmartDNS or use a DIRECT catch-all")
 	}
+	if strings.Contains(defaultMihomoTemplate, "tls://dns.alidns.com:853") || strings.Contains(defaultMihomoTemplate, `"+.v2net.cc":`) {
+		t.Fatal("starter template must not define a dedicated v2net.cc DNS resolver policy")
+	}
 	if strings.Contains(defaultMihomoTemplate, "fallback:") || strings.Contains(defaultMihomoTemplate, "fallback-filter:") {
 		t.Fatal("starter template must not advertise unsupported DNS fallback settings")
 	}
