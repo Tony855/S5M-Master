@@ -1918,7 +1918,7 @@ func TestEnsureV2NetDNSBootstrapMigratesLegacyBroadPolicyToExactController(t *te
 		"dns": map[string]interface{}{
 			"nameserver-policy": map[string]interface{}{
 				"+.v2net.cc": []interface{}{"tls://223.5.5.5", "tls://223.6.6.6"},
-				"geosite:cn": "127.0.0.1:6054",
+				"geosite:cn": "https://dns.example/dns-query",
 			},
 		},
 		"rules": []interface{}{
@@ -1941,7 +1941,7 @@ func TestEnsureV2NetDNSBootstrapMigratesLegacyBroadPolicyToExactController(t *te
 	if got := fmt.Sprint(policy["control.example.net"]); got != fmt.Sprint([]interface{}{"tls://223.5.5.5", "tls://223.6.6.6"}) {
 		t.Fatalf("exact controller bootstrap policy = %s", got)
 	}
-	if policy["geosite:cn"] != "127.0.0.1:6054" {
+	if policy["geosite:cn"] != "https://dns.example/dns-query" {
 		t.Fatalf("existing domestic DNS policy was not preserved: %#v", policy)
 	}
 	rules := cfg["rules"].([]interface{})
@@ -1962,7 +1962,7 @@ func TestEnsureV2NetDNSBootstrapUsesDedicatedDoTAndIsIdempotent(t *testing.T) {
 			"fake-ip-filter-mode": "whitelist",
 			"fake-ip-filter": []interface{}{"*.lan"},
 			"nameserver-policy": map[string]interface{}{
-				"geosite:cn": "127.0.0.1:6054",
+				"geosite:cn": "https://dns.example/dns-query",
 			},
 		},
 		"rules": []interface{}{
@@ -1983,7 +1983,7 @@ func TestEnsureV2NetDNSBootstrapUsesDedicatedDoTAndIsIdempotent(t *testing.T) {
 	if !ok || len(resolvers) != 2 || resolvers[0] != "tls://223.5.5.5" || resolvers[1] != "tls://223.6.6.6" {
 		t.Fatalf("v2net.cc must use independent DoT resolvers: %#v", policy["bind.v2net.cc"])
 	}
-	if policy["geosite:cn"] != "127.0.0.1:6054" {
+	if policy["geosite:cn"] != "https://dns.example/dns-query" {
 		t.Fatalf("existing DNS policy was not preserved: %#v", policy)
 	}
 	if dns["respect-rules"] != true {
@@ -2684,7 +2684,7 @@ func TestEnsureMihomoRuntimeVersionDoesNotRestoreAfterHealthFailure(t *testing.T
 	}
 }
 
-func TestDecodeAgentWSJSONStrictRejectsLegacySmartDNSContractFields(t *testing.T) {
+func TestDecodeAgentWSJSONStrictRejectsRetiredServiceContractFields(t *testing.T) {
 	type configResponse struct {
 		Type            string                              `json:"type"`
 		ID              string                              `json:"id"`
@@ -2719,23 +2719,23 @@ func TestDecodeAgentWSJSONStrictRejectsLegacySmartDNSContractFields(t *testing.T
 		},
 		{
 			name: "unknown nested mapping field",
-			data: `{"type":"config.sync","id":"cfg-1","ingress_contract":{"version":1,"ready":true,"ipv4_address":"172.31.10.2","ipv6_address":"","client_cidrs":["192.168.50.0/24"],"mappings":[{"client_cidr":"192.168.50.0/24","proxy_name":"proxy-a","listener_name":"s5m-smartdns-16001","listener_address":"127.0.0.1","listener_port":16001,"public_bind":true}]}}`,
+			data: `{"type":"config.sync","id":"cfg-1","ingress_contract":{"version":1,"ready":true,"ipv4_address":"172.31.10.2","ipv6_address":"","client_cidrs":["192.168.50.0/24"],"mappings":[{"client_cidr":"192.168.50.0/24","proxy_name":"proxy-a","listener_name":"retired-dns-16001","listener_address":"127.0.0.1","listener_port":16001,"public_bind":true}]}}`,
 		},
 		{
 			name: "unknown top-level instruction field",
 			data: `{"type":"config.sync","id":"cfg-1","skip_ingress_attestation":true}`,
 		},
 		{
-			name: "retired SmartDNS config digest",
-			data: `{"type":"config.sync","id":"cfg-1","smartdns_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`,
+			name: "retired service config digest",
+			data: `{"type":"config.sync","id":"cfg-1","retired_service_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`,
 		},
 		{
-			name: "retired SmartDNS config payload",
-			data: `{"type":"config.sync","id":"cfg-1","smartdns_yaml":"bind 127.0.0.1:6053"}`,
+			name: "retired service config payload",
+			data: `{"type":"config.sync","id":"cfg-1","retired_service_config":"resolver 127.0.0.1:5354"}`,
 		},
 		{
-			name: "retired SmartDNS applied digest",
-			data: `{"type":"config.sync","id":"cfg-1","smartdns_applied_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`,
+			name: "retired service applied digest",
+			data: `{"type":"config.sync","id":"cfg-1","retired_service_applied_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`,
 		},
 		{
 			name: "trailing second JSON value",
@@ -2752,13 +2752,13 @@ func TestDecodeAgentWSJSONStrictRejectsLegacySmartDNSContractFields(t *testing.T
 	}
 }
 
-func TestDecodeAgentWSJSONStrictRejectsRemovedSmartDNSCommandPayload(t *testing.T) {
+func TestDecodeAgentWSJSONStrictRejectsRemovedServiceCommandPayload(t *testing.T) {
 	var envelope struct {
 		Type    string        `json:"type"`
 		ID      string        `json:"id"`
 		Command *agentCommand `json:"command"`
 	}
-	data := []byte(`{"type":"command.deliver","id":"poll-1","command":{"id":"cmd-1","type":"configure_smartdns","config":"bind 127.0.0.1:6053","unexpected_runtime_override":true}}`)
+	data := []byte(`{"type":"command.deliver","id":"poll-1","command":{"id":"cmd-1","type":"configure_retired_service","config":"resolver 127.0.0.1:5354","unexpected_runtime_override":true}}`)
 	if err := decodeAgentWSJSONStrict(data, &envelope); err == nil {
 		t.Fatal("strict WebSocket decoder accepted an unknown command instruction field")
 	}
