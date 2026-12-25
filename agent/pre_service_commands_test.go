@@ -59,8 +59,11 @@ func TestPreServiceCommandsAreHandledWithoutEnteringAgentLoop(t *testing.T) {
 		t.Fatalf("legacy fallback resolver remained in repaired config:\n%s", got)
 	}
 	policy := dns["nameserver-policy"].(map[string]interface{})
-	if _, ok := policy["control.example.net"]; !ok {
-		t.Fatalf("controller DNS bootstrap policy missing: %#v", policy)
+	if _, ok := policy["control.example.net"]; ok {
+		t.Fatalf("controller hostname must not have a dedicated DNS policy: %#v", policy)
+	}
+	if _, ok := policy["geosite:cn"]; !ok {
+		t.Fatalf("ordinary China DNS policy was not preserved: %#v", policy)
 	}
 
 	// The repair is idempotent and does not rewrite an already-correct config.
