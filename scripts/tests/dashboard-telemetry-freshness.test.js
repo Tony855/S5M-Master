@@ -274,3 +274,6 @@ assert.equal(heartbeatBranch[0].includes('updateDashboardAgentStatus(code, statu
   'heartbeat handling must pass the resolved overview index to the dashboard updater');
 assert.equal(heartbeatBranch[0].includes('agentEntries.value.splice(agentIndex, 1, updated)'), true,
   'heartbeat handling must reuse the resolved Agent list index for mutation');
+
+assert.equal(telemetryBranch[0].includes('loadAgentsData()'), false,
+  'telemetry events must not trigger full Agent inventory reads; binding/heartbeat lifecycle owns list refreshes');

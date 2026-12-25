@@ -700,8 +700,6 @@ createApp({
                 ...normalizeTelemetryFields(status, receivedAt),
                 updated_at: formatAgentTimestamp(Math.floor(receivedAt / 1000))
               });
-            } else {
-              loadAgentsData();
             }
           } else if ((message.type === 'agent.command.updated' || message.type === 'agent.command.queued') && message.machine_code) {
             const code = String(message.machine_code);
