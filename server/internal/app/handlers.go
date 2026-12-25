@@ -206,7 +206,7 @@ func isInternalSettingKey(key string) bool {
 }
 
 func (a *App) handleGetSettings(w http.ResponseWriter, r *http.Request) {
-	settings, err := a.store.GetSettings()
+	settings, err := a.store.GetSettingsContext(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取设置失败")
 		return
@@ -399,7 +399,7 @@ func (a *App) handleSetMachineProxyMode(w http.ResponseWriter, r *http.Request) 
 }
 
 func (a *App) handleListProxies(w http.ResponseWriter, r *http.Request) {
-	list, err := a.store.ListProxiesWithAgentBindings()
+	list, err := a.store.ListProxiesWithAgentBindingsContext(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取代理列表及 Agent 授权失败")
 		return
@@ -694,7 +694,7 @@ func (a *App) handleBulkBindProxies(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
-	list, err := a.store.ListProxies()
+	list, err := a.store.ListProxiesContext(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取代理概览失败")
 		return
@@ -709,12 +709,12 @@ func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
 
 	// Dashboard telemetry comes exclusively from remote Agent nodes.
 	remoteNodes := make([]map[string]any, 0)
-	registeredCodes, registeredErr := a.store.ListRegisteredAgentMachineCodes()
+	registeredCodes, registeredErr := a.store.ListRegisteredAgentMachineCodesContext(r.Context())
 	if registeredErr != nil {
 		writeErr(w, http.StatusInternalServerError, "读取 Agent 注册状态失败")
 		return
 	}
-	settings, settingsErr := a.store.GetAgentSettings()
+	settings, settingsErr := a.store.GetAgentSettingsContext(r.Context())
 	if settingsErr != nil {
 		writeErr(w, http.StatusInternalServerError, "读取 Agent 概览设置失败")
 		return
@@ -1425,12 +1425,12 @@ func dedicatedAgentConfigCodes(settings map[string]string, codes map[string]bool
 // 返回所有已注册的机器码 -> Token 映射
 // 依赖 store 里 settings 表的 agent_machine_<code> 键
 func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
-	settings, err := a.store.GetAgentSettings()
+	settings, err := a.store.GetAgentSettingsContext(r.Context())
 	if err != nil {
 		writeErr(w, 500, "读取 Agent 设置失败: "+err.Error())
 		return
 	}
-	registeredCodes, err := a.store.ListRegisteredAgentMachineCodes()
+	registeredCodes, err := a.store.ListRegisteredAgentMachineCodesContext(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取 Agent 注册状态失败")
 		return
@@ -1464,7 +1464,7 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 	// response. Historical heartbeat-only keys and empty/global-token entries
 	// are excluded by the same dedicated-token rule used below.
 	configCodes := dedicatedAgentConfigCodes(settings, codes)
-	nodeConfigs, configErr := a.store.ListNodeConfigYAML(configCodes)
+	nodeConfigs, configErr := a.store.ListNodeConfigYAMLContext(r.Context(), configCodes)
 	if configErr != nil {
 		writeErr(w, http.StatusInternalServerError, "读取 Agent 节点配置失败")
 		return
