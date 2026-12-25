@@ -27,6 +27,7 @@ func TestRecoverCommittedMihomoTransactionKeepsCandidateAndCleansOnlyOwnedBackup
   Controller:transactionRecoveryFile{Data:[]byte("old-hash"),Existed:true}}
  if err:=writeConfigTransactionRecoveryRecord(record);err!=nil{t.Fatal(err)}
  for _,name:=range []string{"config.yaml","controller-route-cidrs.json","controller-config.yaml"}{writeRecoveryFixtureFile(t,filepath.Join(dir,name)+".previous",[]byte("old"))}
+ writeRecoveryFixtureFile(t,filepath.Join(dir,"unowned-service.previous"),[]byte("unowned backup"))
  if err:=recoverInterruptedConfigTransaction();err!=nil{t.Fatal(err)}
  if got,_:=os.ReadFile(filepath.Join(dir,"config.yaml"));string(got)!="old-mihomo"{t.Fatalf("candidate changed: %q",got)}
  if _,err:=os.Stat(filepath.Join(dir,"unowned-service.previous"));err!=nil{t.Fatalf("unowned backup should remain untouched: %v",err)}
