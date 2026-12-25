@@ -541,10 +541,6 @@ func ensureV2NetDirectRule(cfg map[string]interface{}, controllerHosts ...string
 		value, isString := item.(string)
 		if isString {
 			trimmed := strings.TrimSpace(value)
-			if strings.EqualFold(trimmed, "DOMAIN-SUFFIX,v2net.cc,DIRECT") {
-				changed = true
-				continue
-			}
 			if strings.EqualFold(trimmed, rule) {
 				if firstAt < 0 { firstAt = len(next) }
 				count++
