@@ -402,3 +402,30 @@ func (s *Store) ListActiveProxyIDsForAgent(machineCode string) ([]int64, error) 
 func filterProxiesForAgent(proxies []Proxy, proxyIDs []int64, machineCode string) []Proxy {
 	return proxy.FilterProxiesForAgent(proxies, proxyIDs, machineCode)
 }
+
+// ListProxiesWithAgentBindingsContext propagates browser request cancellation
+// through both the proxy scan and the authorization-binding scan.
+func (s *Store) ListProxiesWithAgentBindingsContext(ctx context.Context) ([]Proxy, error) {
+	proxies, err := s.ListProxiesContext(ctx)
+	if err != nil { return nil, err }
+	byID := make(map[int64]int, len(proxies))
+	for i := range proxies {
+		proxies[i].MachineCodes = make([]string, 0)
+		byID[proxies[i].ID] = i
+	}
+	if len(proxies) == 0 { return proxies, nil }
+	rows, err := s.db.QueryContext(ctx, `SELECT b.proxy_id, a.machine_code
+		FROM proxy_agent_bindings b JOIN agent_identities a ON a.agent_id=b.agent_id
+		WHERE b.state='active' AND a.registered_at IS NOT NULL
+		ORDER BY b.proxy_id, a.machine_code`)
+	if err != nil { return nil, err }
+	defer rows.Close()
+	for rows.Next() {
+		var proxyID int64
+		var machineCode string
+		if err := rows.Scan(&proxyID, &machineCode); err != nil { return nil, err }
+		if index, ok := byID[proxyID]; ok { proxies[index].MachineCodes = append(proxies[index].MachineCodes, machineCode) }
+	}
+	if err := rows.Err(); err != nil { return nil, err }
+	return proxies, nil
+}
