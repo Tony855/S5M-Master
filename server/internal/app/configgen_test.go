@@ -918,7 +918,7 @@ func TestBuildConfigIncludesTUNDNSDefaults(t *testing.T) {
 		t.Fatalf("generated DNS config must not advertise unsupported fallback resolvers:\n%s", got)
 	}
 }
- 
+
 func TestBuildConfigSerializesEquivalentProxiesWithoutYAMLMergeKeys(t *testing.T) {
 	proxies := []Proxy{
 		{Name: "node-443", Mode: "proxy", Type: "vless", Server: "1.2.3.4", Port: 443, MachineCode: "", Enabled: true,
