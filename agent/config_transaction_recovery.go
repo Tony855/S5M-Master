@@ -183,7 +183,7 @@ func recoverInterruptedConfigTransactionBeforeServices() error {
  return recoverInterruptedConfigTransactionWithRuntimeChecks(false)
 }
 
-func recoverInterruptedConfigTransactionWithRuntimeChecks(checkRuntime bool) error {
+func recoverInterruptedConfigTransactionWithRuntimeChecks(_ bool) error {
  configTransactionRecoveryMu.Lock()
  defer configTransactionRecoveryMu.Unlock()
  record, err := readConfigTransactionRecoveryRecord()
@@ -191,25 +191,24 @@ func recoverInterruptedConfigTransactionWithRuntimeChecks(checkRuntime bool) err
  if err != nil { return fmt.Errorf("发现配置事务恢复记录但无法安全读取，拒绝继续启动: %w", err) }
 
  mihomoPath, managedPath, controllerPath := mihomoConfigPath(), managedRouteCIDRsPath(), controllerConfigPath()
- if record.Phase == "prepared" {
-  mihomoConfigApplyMu.Lock()
-  defer mihomoConfigApplyMu.Unlock()
-  var restoreErrors []error
-  if err := transactionRestoreFileSnapshot(mihomoPath, record.Mihomo.Data, record.Mihomo.Existed); err != nil { restoreErrors = append(restoreErrors, fmt.Errorf("恢复 Mihomo 配置失败: %w", err)) }
-  if err := transactionRestoreFileSnapshot(managedPath, record.ManagedRoutes.Data, record.ManagedRoutes.Existed); err != nil { restoreErrors = append(restoreErrors, fmt.Errorf("恢复 managed CIDR 记录失败: %w", err)) }
-  if err := transactionRestoreFileSnapshot(controllerPath, record.Controller.Data, record.Controller.Existed); err != nil { restoreErrors = append(restoreErrors, fmt.Errorf("恢复主控配置哈希失败: %w", err)) }
-  if len(restoreErrors) != 0 { return fmt.Errorf("配置事务启动恢复未完成，恢复记录保留: %w", errors.Join(restoreErrors...)) }
-  if checkRuntime {
-   if err := transactionReloadMihomo(); err != nil { return fmt.Errorf("恢复后的 Mihomo 未通过运行规则验证，恢复记录保留: %w", err) }
+ // A prepared journal means the candidate transaction was interrupted. V2
+ // forbids restoring its previous snapshot as an active policy. Leave all
+ // candidate/partial files untouched and terminalize the exact pending Apply
+ // as failed before deleting any transaction evidence.
+ disposition, message := "not_attempted", "Agent restarted during Apply; candidate and partial state retained; runtime Locked"
+ if err := finalizeInterruptedAgentManagedPolicyApply(disposition, message); err != nil {
+  return fmt.Errorf("persist interrupted Managed Apply terminal receipt; transaction evidence retained: %w", err)
+ }
+ // The durable failure receipt now owns the diagnostic. Only now may the
+ // obsolete snapshot sidecars and journal be removed. Never touch retired
+ // SmartDNS files or their sidecars on upgraded volumes.
+ for _, path := range []string{mihomoPath, managedPath, controllerPath} {
+  if err := transactionRemoveBackup(path); err != nil {
+   return fmt.Errorf("清理已终结失败事务的备份失败（恢复记录保留）: %w", err)
   }
  }
- disposition, message := "not_attempted", "Agent restarted during a committed Apply; candidate retained and runtime Locked"
- if record.Phase == "prepared" { disposition, message = "succeeded", "Agent restarted during Apply; prior Mihomo snapshot restored and runtime Locked" }
- if err := finalizeInterruptedAgentManagedPolicyApply(disposition, message); err != nil { return fmt.Errorf("persist interrupted Managed Apply terminal receipt: %w", err) }
- // Do not delete legacy SmartDNS files or their sidecars on an upgraded volume.
- for _, path := range []string{mihomoPath, managedPath, controllerPath} {
-  if err := transactionRemoveBackup(path); err != nil { return fmt.Errorf("清理配置事务备份失败（恢复记录保留）: %w", err) }
+ if err := removeConfigTransactionRecoveryRecord(); err != nil {
+  return fmt.Errorf("清理已终结失败事务的恢复记录失败: %w", err)
  }
- if err := removeConfigTransactionRecoveryRecord(); err != nil { return fmt.Errorf("清理配置事务恢复记录失败: %w", err) }
  return nil
 }
