@@ -2166,6 +2166,9 @@ func TestAgentCredentialRejectedErrorClassification(t *testing.T) {
 
 func TestLockAgentAfterCredentialRejectionPreservesBindingAndLockedReason(t *testing.T) {
 	t.Setenv("MIHOMO_HOME", t.TempDir())
+	previousAuthorization := agentAuthorizationConfirmed.Load()
+	defer agentAuthorizationConfirmed.Store(previousAuthorization)
+	agentAuthorizationConfirmed.Store(true)
 	if err := initializeAgentRuntimeLifecycleState(); err != nil {
 		t.Fatal(err)
 	}
