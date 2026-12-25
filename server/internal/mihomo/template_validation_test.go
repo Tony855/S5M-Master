@@ -17,8 +17,6 @@ dns:
     - tls://223.5.5.5
   nameserver:
     - https://dns.example/dns-query
-  fallback:
-    - quic://dns.example
 rules:
   - DOMAIN,bind.v2net.cc,DIRECT
   - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve
@@ -53,5 +51,20 @@ func TestValidateProxyGroupsRejectsNestedDirectMember(t *testing.T) {
 	}}
 	if err := ValidateProxyGroups(cfg); err == nil || !strings.Contains(err.Error(), "DIRECT") {
 		t.Fatalf("expected DIRECT group member rejection, got %v", err)
+	}
+}
+
+func TestValidateTemplateYAMLRejectsUnsupportedFallbackFields(t *testing.T) {
+	for _, field := range []string{"fallback", "fallback-filter"} {
+		t.Run(field, func(t *testing.T) {
+			addition := "  fallback:\n    - tls://1.1.1.1\n"
+			if field == "fallback-filter" {
+				addition = "  fallback-filter:\n    geoip: true\n"
+			}
+			input := strings.Replace(validTemplateForTest, "rules:\n", addition+"rules:\n", 1)
+			if err := ValidateTemplateYAML(input); err == nil || !strings.Contains(err.Error(), field) {
+				t.Fatalf("expected explicit %s rejection, got %v", field, err)
+			}
+		})
 	}
 }

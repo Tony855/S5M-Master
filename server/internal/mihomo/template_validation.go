@@ -78,7 +78,13 @@ func ValidateTemplateSecurity(cfg map[string]any) error {
 	if err != nil || net.ParseIP(strings.Trim(listenHost, "[]")) == nil || !net.ParseIP(strings.Trim(listenHost, "[]")).IsLoopback() {
 		return fmt.Errorf("dns.listen 必须只绑定 127.0.0.1 或 ::1")
 	}
-	for _, key := range []string{"nameserver", "fallback", "default-nameserver", "proxy-server-nameserver"} {
+	if _, exists := dns["fallback"]; exists {
+		return fmt.Errorf("dns.fallback 不受 S5M DNS 策略支持；请将解析器配置在 dns.nameserver")
+	}
+	if _, exists := dns["fallback-filter"]; exists {
+		return fmt.Errorf("dns.fallback-filter 不受 S5M DNS 策略支持；请移除该字段")
+	}
+	for _, key := range []string{"nameserver", "default-nameserver", "proxy-server-nameserver"} {
 		if raw, exists := dns[key]; exists {
 			items, ok := raw.([]any)
 			if !ok {

@@ -587,6 +587,15 @@ func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...stri
 		policy = map[string]interface{}{}; dns["nameserver-policy"] = policy; changed = true
 	}
 	if _, exists := policy["+.v2net.cc"]; exists { delete(policy, "+.v2net.cc"); changed = true }
+	// Legacy persistent volumes may still contain Mihomo's independent
+	// fallback pool. Remove it before either Agent image starts the data plane
+	// so all ordinary DNS continues to use the single Master-managed pool.
+	for _, key := range []string{"fallback", "fallback-filter"} {
+		if _, exists := dns[key]; exists {
+			delete(dns, key)
+			changed = true
+		}
+	}
 	// Mihomo's own DoH/DoT requests must obey the same proxy routing
 	// policy as application traffic. Never allow a controller payload to
 	// disable this and bypass the DNS/proxy egress rules.

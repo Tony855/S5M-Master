@@ -25,7 +25,7 @@ func TestPreServiceCommandsAreHandledWithoutEnteringAgentLoop(t *testing.T) {
 		t.Fatalf("fresh unbound volume lifecycle mode = %q, want bootstrap_direct", lifecycle.Mode)
 	}
 
-	config := []byte("secret: test-secret\ntun:\n  enable: true\ndns:\n  enable: true\n  listen: 127.0.0.1:5353\nrules:\n  - MATCH,REJECT\n")
+	config := []byte("secret: test-secret\ntun:\n  enable: true\ndns:\n  enable: true\n  listen: 127.0.0.1:5353\n  fallback:\n    - https://legacy-fallback.example/dns-query\n  fallback-filter:\n    geoip: true\nrules:\n  - MATCH,REJECT\n")
 	if err := os.WriteFile(filepath.Join(home, "config.yaml"), config, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -50,6 +50,14 @@ func TestPreServiceCommandsAreHandledWithoutEnteringAgentLoop(t *testing.T) {
 		t.Fatalf("controller direct rule missing from repaired config:\n%s", got)
 	}
 	dns := cfg["dns"].(map[string]interface{})
+	for _, key := range []string{"fallback", "fallback-filter"} {
+		if _, exists := dns[key]; exists {
+			t.Fatalf("legacy persistent config retained unsupported dns.%s: %#v", key, dns[key])
+		}
+	}
+	if strings.Contains(string(got), "legacy-fallback.example") {
+		t.Fatalf("legacy fallback resolver remained in repaired config:\n%s", got)
+	}
 	policy := dns["nameserver-policy"].(map[string]interface{})
 	if _, ok := policy["control.example.net"]; !ok {
 		t.Fatalf("controller DNS bootstrap policy missing: %#v", policy)
