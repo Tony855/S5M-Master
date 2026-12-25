@@ -201,8 +201,9 @@ func (a *App) handleSaveMihomoTemplateDraft(w http.ResponseWriter, r *http.Reque
 
 func (a *App) handlePublishMihomoTemplate(w http.ResponseWriter, r *http.Request) {
 	// Serialize template lifecycle mutations to prevent publish/delete/apply/rollback races.
-	a.configPublishMu.Lock()
-	defer a.configPublishMu.Unlock()
+	unlockPublish, ok := lockRequestContext(w, r, &a.configPublishMu, "等待模板生命周期锁超时")
+	if !ok { return }
+	defer unlockPublish()
 	var in struct {
 		Note string `json:"note"`
 	}
@@ -252,8 +253,9 @@ func (a *App) handlePublishMihomoTemplate(w http.ResponseWriter, r *http.Request
 // handleDeleteMihomoTemplateVersion removes only an unused historical template version.
 func (a *App) handleDeleteMihomoTemplateVersion(w http.ResponseWriter, r *http.Request) {
 	// Serialize template lifecycle mutations to prevent publish/delete/apply/rollback races.
-	a.configPublishMu.Lock()
-	defer a.configPublishMu.Unlock()
+	unlockPublish, ok := lockRequestContext(w, r, &a.configPublishMu, "等待模板生命周期锁超时")
+	if !ok { return }
+	defer unlockPublish()
 	version, err := strconv.Atoi(strings.TrimSpace(r.PathValue("version")))
 	if err != nil || version < 1 {
 		writeErr(w, http.StatusBadRequest, "模板版本号无效")
@@ -469,11 +471,13 @@ func (a *App) handleGetNodeTemplateStatus(w http.ResponseWriter, r *http.Request
 
 func (a *App) handleApplyMihomoTemplate(w http.ResponseWriter, r *http.Request) {
 	// Serialize node policy replacement with explicit Apply snapshot creation.
-	a.policyMutationMu.Lock()
-	defer a.policyMutationMu.Unlock()
+	unlockPolicy, ok := lockRequestContext(w, r, &a.policyMutationMu, "等待策略变更锁超时")
+	if !ok { return }
+	defer unlockPolicy()
 	// Serialize template lifecycle mutations to prevent publish/delete/apply/rollback races.
-	a.configPublishMu.Lock()
-	defer a.configPublishMu.Unlock()
+	unlockPublish, ok := lockRequestContext(w, r, &a.configPublishMu, "等待模板生命周期锁超时")
+	if !ok { return }
+	defer unlockPublish()
 	var in struct {
 		MachineCode string `json:"machine_code"`
 		Version     int    `json:"version"`
@@ -597,11 +601,13 @@ var _ = json.Valid
 
 func (a *App) handleRollbackNodeTemplate(w http.ResponseWriter, r *http.Request) {
 	// Serialize node policy replacement with explicit Apply snapshot creation.
-	a.policyMutationMu.Lock()
-	defer a.policyMutationMu.Unlock()
+	unlockPolicy, ok := lockRequestContext(w, r, &a.policyMutationMu, "等待策略变更锁超时")
+	if !ok { return }
+	defer unlockPolicy()
 	// Serialize template lifecycle mutations to prevent publish/delete/apply/rollback races.
-	a.configPublishMu.Lock()
-	defer a.configPublishMu.Unlock()
+	unlockPublish, ok := lockRequestContext(w, r, &a.configPublishMu, "等待模板生命周期锁超时")
+	if !ok { return }
+	defer unlockPublish()
 	var in struct {
 		MachineCode string `json:"machine_code"`
 		Confirm     bool   `json:"confirm"`
