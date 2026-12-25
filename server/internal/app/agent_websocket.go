@@ -1427,39 +1427,48 @@ func (a *App) ackAgentWSActivated(machineCode string, msg agentWSMessage) error 
 }
 
 // sendAgentWSCommand redelivers the persisted pending command until an ACK is stored.
-// lockAgentWSCommand serializes commands for one Agent while allowing
-// unrelated nodes to execute and acknowledge commands concurrently.
 type agentWSCommandLock struct {
-	mu   sync.Mutex
+	gate chan struct{}
 	refs int
 }
 
-// lockAgentWSCommand serializes commands for one Agent while allowing unrelated
-// Agents to proceed independently. References include both holders and waiters,
-// so an idle lock can be safely removed without splitting a node's lock domain.
-func (a *App) lockAgentWSCommand(machineCode string) func() {
+// lockAgentWSCommandContext preserves per-Agent command ordering while allowing
+// unrelated Agents to proceed. Waiters can abandon acquisition on cancellation.
+func (a *App) lockAgentWSCommandContext(ctx context.Context, machineCode string) (func(), error) {
+	if ctx == nil { ctx = context.Background() }
 	a.agentWSCommandMu.Lock()
-	if a.agentWSCommandLocks == nil {
-		a.agentWSCommandLocks = make(map[string]*agentWSCommandLock)
-	}
+	if a.agentWSCommandLocks == nil { a.agentWSCommandLocks = make(map[string]*agentWSCommandLock) }
 	lock := a.agentWSCommandLocks[machineCode]
 	if lock == nil {
-		lock = &agentWSCommandLock{}
+		lock = &agentWSCommandLock{gate: make(chan struct{}, 1)}
+		lock.gate <- struct{}{}
 		a.agentWSCommandLocks[machineCode] = lock
 	}
 	lock.refs++
 	a.agentWSCommandMu.Unlock()
-
-	lock.mu.Lock()
-	return func() {
-		lock.mu.Unlock()
+	releaseRef := func() {
 		a.agentWSCommandMu.Lock()
 		lock.refs--
-		if lock.refs == 0 && a.agentWSCommandLocks[machineCode] == lock {
-			delete(a.agentWSCommandLocks, machineCode)
-		}
+		if lock.refs == 0 && a.agentWSCommandLocks[machineCode] == lock { delete(a.agentWSCommandLocks, machineCode) }
 		a.agentWSCommandMu.Unlock()
 	}
+	if err := ctx.Err(); err != nil { releaseRef(); return nil, err }
+	select {
+	case <-ctx.Done():
+		releaseRef()
+		return nil, ctx.Err()
+	case <-lock.gate:
+		if err := ctx.Err(); err != nil { lock.gate <- struct{}{}; releaseRef(); return nil, err }
+	}
+	var once sync.Once
+	return func() { once.Do(func() { lock.gate <- struct{}{}; releaseRef() }) }, nil
+}
+
+// lockAgentWSCommand is retained for context-free tests and lifecycle callers.
+func (a *App) lockAgentWSCommand(machineCode string) func() {
+	unlock, err := a.lockAgentWSCommandContext(context.Background(), machineCode)
+	if err != nil { panic(err) }
+	return unlock
 }
 
 func (a *App) sendAgentWSCommand(conn *websocket.Conn, machineCode, requestID string) error {

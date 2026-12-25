@@ -951,7 +951,12 @@ func (a *App) handleAgentConfig(w http.ResponseWriter, r *http.Request) {
 
 	// Serialize this node's config fetch with revocation, without blocking
 	// unrelated Agents on the process-wide session mutex during database work.
-	unlockNode := a.lockAgentWSCommand(machineCode)
+	unlockNode, lockErr := a.lockAgentWSCommandContext(r.Context(), machineCode)
+	if lockErr != nil {
+		if r.Context().Err() != nil { return }
+		writeErr(w, http.StatusRequestTimeout, "等待 Agent 命令锁超时")
+		return
+	}
 	defer unlockNode()
 	currentCode, currentAuthErr := a.agentMachineFromRequest(r)
 	if currentAuthErr != nil || currentCode != machineCode {
@@ -1193,7 +1198,12 @@ func (a *App) handleAgentCommand(w http.ResponseWriter, r *http.Request) {
 
 	// Serialize this node's command read with revocation, while allowing other
 	// Agents to proceed during credential and settings lookups.
-	unlockNode := a.lockAgentWSCommand(code)
+	unlockNode, lockErr := a.lockAgentWSCommandContext(r.Context(), code)
+	if lockErr != nil {
+		if r.Context().Err() != nil { return }
+		writeErr(w, http.StatusRequestTimeout, "等待 Agent 命令锁超时")
+		return
+	}
 	defer unlockNode()
 	currentCode, authErr := a.agentMachineFromRequest(r)
 	if authErr != nil || currentCode != code {
@@ -1244,7 +1254,12 @@ func (a *App) handleAgentCommandAck(w http.ResponseWriter, r *http.Request) {
 	// Serialize ACK persistence with revocation using the per-node lock. Recheck
 	// the credential after decoding the body, but keep PostgreSQL I/O outside the
 	// process-wide session mutex.
-	unlockNode := a.lockAgentWSCommand(code)
+	unlockNode, lockErr := a.lockAgentWSCommandContext(r.Context(), code)
+	if lockErr != nil {
+		if r.Context().Err() != nil { return }
+		writeErr(w, http.StatusRequestTimeout, "等待 Agent 命令锁超时")
+		return
+	}
 	defer unlockNode()
 	currentCode, authErr := a.agentMachineFromRequest(r)
 	if authErr != nil || currentCode != code {
@@ -1312,7 +1327,12 @@ func (a *App) handleAgentHeartbeat(w http.ResponseWriter, r *http.Request) {
 	// Serialize the fallback heartbeat with WebSocket heartbeats and revocation
 	// for this node. Credential reads and PostgreSQL writes must not hold agentWSMu,
 	// which protects every Agent's in-memory session state.
-	unlockNode := a.lockAgentWSCommand(code)
+	unlockNode, lockErr := a.lockAgentWSCommandContext(r.Context(), code)
+	if lockErr != nil {
+		if r.Context().Err() != nil { return }
+		writeErr(w, http.StatusRequestTimeout, "等待 Agent 命令锁超时")
+		return
+	}
 	defer unlockNode()
 	currentCode, currentAuthErr := a.agentMachineFromRequest(r)
 	if currentAuthErr != nil || currentCode != code {
@@ -1357,7 +1377,12 @@ func (a *App) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 	// frame onto an already-revoked Agent connection.
 	agentTokenGenerateMu.Lock()
 	defer agentTokenGenerateMu.Unlock()
-	unlockCommand := a.lockAgentWSCommand(code)
+	unlockCommand, lockErr := a.lockAgentWSCommandContext(r.Context(), code)
+	if lockErr != nil {
+		if r.Context().Err() != nil { return }
+		writeErr(w, http.StatusRequestTimeout, "等待 Agent 命令锁超时")
+		return
+	}
 	defer unlockCommand()
 	// The per-node lock fences concurrent heartbeats, commands, ACKs and
 	// reconnects. Keep the global session mutex free while PostgreSQL revokes the
