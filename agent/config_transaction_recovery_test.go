@@ -12,8 +12,15 @@ func writeRecoveryFixtureFile(t *testing.T,path string,data []byte){
  t.Helper();if err:=os.WriteFile(path,data,0600);err!=nil{t.Fatal(err)}
 }
 
+func prepareInterruptedApplyLifecycle(t *testing.T) {
+ t.Helper()
+ if err:=initializeAgentRuntimeLifecycleState();err!=nil{t.Fatal(err)}
+ if err:=beginAgentManagedPolicyApply(1,"interrupted-apply-1",testRuntimeDigest('a'));err!=nil{t.Fatal(err)}
+}
+
 func TestRecoverPreparedMihomoTransactionPreservesCandidateAndIgnoresLegacySmartDNSSnapshot(t *testing.T){
  dir:=setupConfigTransactionFixture(t)
+ prepareInterruptedApplyLifecycle(t)
  oldReload:=transactionReloadMihomo
  t.Cleanup(func(){transactionReloadMihomo=oldReload})
  reloads:=0
@@ -65,12 +72,13 @@ func TestRecoveryJournalRejectsMalformedOrUnknownFields(t *testing.T){
 
 func TestRecoveryPreparedJournalNeverRestoresPreviousSnapshot(t *testing.T){
  dir:=setupConfigTransactionFixture(t)
+ prepareInterruptedApplyLifecycle(t)
  record:=configTransactionRecoveryRecord{Version:1,Phase:"prepared",
   Mihomo:transactionRecoveryFile{Data:[]byte("old"),Existed:true},
   ManagedRoutes:transactionRecoveryFile{Data:[]byte("old-routes"),Existed:true},
   Controller:transactionRecoveryFile{Data:[]byte("old-hash"),Existed:true}}
  if err:=writeConfigTransactionRecoveryRecord(record);err!=nil{t.Fatal(err)}
- for name,want:=range map[string]string{"config.yaml":"old-mihomo","controller-route-cidrs.json":"[\"192.0.2.10/32\"]","controller-config.yaml":"old-controller-hash"}{
+ for name,want:=range map[string]string{"config.yaml":"candidate-mihomo","controller-route-cidrs.json":"candidate-routes","controller-config.yaml":"candidate-hash"}{
   if got,err:=os.ReadFile(filepath.Join(dir,name));err!=nil||string(got)!=want{t.Fatalf("fixture %s=%q err=%v",name,got,err)}
  }
  if err:=recoverInterruptedConfigTransaction();err!=nil{t.Fatal(err)}
