@@ -550,6 +550,10 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) validateExistingProxyIDs(ids []int64) error {
+	return a.validateExistingProxyIDsContext(context.Background(), ids)
+}
+
+func (a *App) validateExistingProxyIDsContext(ctx context.Context, ids []int64) error {
 	if len(ids) == 0 || len(ids) > 500 {
 		return fmt.Errorf("请选择 1-500 个代理")
 	}
@@ -568,7 +572,7 @@ func (a *App) validateExistingProxyIDs(ids []int64) error {
 		args[i] = id
 	}
 	query := "SELECT id FROM proxies WHERE id IN (" + strings.Join(placeholders, ",") + ")"
-	rows, err := a.store.db.Query(query, args...)
+	rows, err := a.store.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("批量校验代理 ID 失败: %w", err)
 	}
@@ -669,11 +673,11 @@ func (a *App) handleBulkBindProxies(w http.ResponseWriter, r *http.Request) {
 		values := []string{legacy}
 		codes = &values
 	}
-	if err := a.store.ValidateProxyAgentCodes(*codes); err != nil {
+	if err := a.store.ValidateProxyAgentCodesContext(r.Context(), *codes); err != nil {
 		writeErr(w, http.StatusBadRequest, "Agent 授权列表无效: "+err.Error())
 		return
 	}
-	if err := a.validateExistingProxyIDs(in.IDs); err != nil {
+	if err := a.validateExistingProxyIDsContext(r.Context(), in.IDs); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, err.Error())
 		} else {
@@ -681,15 +685,15 @@ func (a *App) handleBulkBindProxies(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	same, err := a.store.ProxyAgentBindingsMatch(in.IDs, *codes)
+	same, err := a.store.ProxyAgentBindingsMatchContext(r.Context(), in.IDs, *codes)
 	if err != nil { writeErr(w, http.StatusInternalServerError, "检查代理授权变更失败: "+err.Error()); return }
 	if same {
 		writeJSON(w, http.StatusOK, map[string]any{"updated": 0, "agent_machine_codes": *codes, "message": "代理授权关系未变化，无需复核 Agent 策略"})
 		return
 	}
-	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
-	if err := a.store.ReplaceProxyAgentBindingsBatch(in.IDs, *codes); err != nil { writeErr(w, http.StatusBadRequest, "批量更新代理授权失败: "+err.Error()); return }
-	if err := a.syncAuthorizedNodeConfigs(); err != nil { writeErr(w, http.StatusInternalServerError, "代理授权已更新，但策略复核标记失败: "+err.Error()); return }
+	if err := a.markAuthorizedNodeConfigsPendingContext(r.Context()); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
+	if err := a.store.ReplaceProxyAgentBindingsBatchContext(r.Context(), in.IDs, *codes); err != nil { writeErr(w, http.StatusBadRequest, "批量更新代理授权失败: "+err.Error()); return }
+	if err := a.syncAuthorizedNodeConfigsContext(r.Context()); err != nil { writeErr(w, http.StatusInternalServerError, "代理授权已更新，但策略复核标记失败: "+err.Error()); return }
 	writeJSON(w, http.StatusOK, map[string]any{"updated": len(in.IDs), "agent_machine_codes": *codes, "message": "批量更新代理授权成功"})
 }
 
@@ -804,27 +808,27 @@ func (a *App) handleImportProxies(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "已取消全局代理授权，请明确选择 Agent")
 		return
 	}
-	if err := a.store.ValidateProxyAgentCodes(in.AgentMachineCodes); err != nil {
+	if err := a.store.ValidateProxyAgentCodesContext(r.Context(), in.AgentMachineCodes); err != nil {
 		writeErr(w, http.StatusBadRequest, "导入 Agent 授权列表无效: "+err.Error())
 		return
 	}
 	successCount := 0
 	proxies, failReasons := parseProxyImportContent(in.Content)
 	for _, p := range proxies { p.MachineCode = "" }
-	existing, err := a.store.ListProxies()
+	existing, err := a.store.ListProxiesContext(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取现有代理列表失败，未执行导入")
 		return
 	}
 	proxies, skippedCount := filterDuplicateProxyImports(existing, proxies)
 	if len(proxies) > 0 {
-		if err := a.markAuthorizedNodeConfigsPending(); err != nil {
+		if err := a.markAuthorizedNodeConfigsPendingContext(r.Context()); err != nil {
 			writeErr(w, http.StatusInternalServerError, "导入前无法建立 Agent 策略复核门禁: "+err.Error())
 			return
 		}
 	}
 	for _, p := range proxies {
-		if err := a.store.CreateProxyWithAgentBindings(p, in.AgentMachineCodes); err != nil {
+		if err := a.store.CreateProxyWithAgentBindingsContext(r.Context(), p, in.AgentMachineCodes); err != nil {
 			p.Name = p.Name + "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 			if err := a.store.CreateProxyWithAgentBindings(p, in.AgentMachineCodes); err != nil {
 				failReasons = append(failReasons, fmt.Sprintf("节点 %q 存入失败", p.Name))
@@ -842,7 +846,7 @@ func (a *App) handleImportProxies(w http.ResponseWriter, r *http.Request) {
 	}
 	syncFailed := false
 	if successCount > 0 {
-		if err := a.syncAuthorizedNodeConfigs(); err != nil {
+		if err := a.syncAuthorizedNodeConfigsContext(r.Context()); err != nil {
 			syncFailed = true
 			msg = strings.TrimSpace(msg + "; 已导入 " + strconv.Itoa(successCount) + " 条，但策略复核标记失败: " + err.Error())
 		}
