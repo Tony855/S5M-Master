@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
+	"gopkg.in/yaml.v3"
 
 	"s5m-server/internal/agent"
 	"s5m-server/internal/httpapi"
@@ -28,103 +29,6 @@ import (
 	"s5m-server/internal/monitoring"
 	"s5m-server/internal/platform"
 	proxyimport "s5m-server/internal/proxy"
-)func writeJSON(w http.ResponseWriter, code int, v any) {
-	httpapi.WriteJSON(w, code, v)
-}
-
-func writeErr(w http.ResponseWriter, code int, msg string) {
-	slog.Error("API 报错", "code", code, "msg", msg)
-	httpapi.WriteJSON(w, code, map[string]string{"error": msg})
-}
-
-const maxJSONRequestBody = httpapi.DefaultMaxJSONRequestBody
-
-var errRequestBodyTooLarge = httpapi.ErrRequestBodyTooLarge
-
-func decodeLimited(r *http.Request, maxBytes int64, sizeLabel string, v any) error {
-	return httpapi.DecodeLimited(r, maxBytes, sizeLabel, v)
-}
-
-func decode(r *http.Request, v any) error {
-	return decodeLimited(r, maxJSONRequestBody, "2 MiB", v)
-}
-
-func decodeErrorStatus(err error) int {
-	return httpapi.DecodeErrorStatus(err)
-}
-
-func (a *App) handleCreateBrowserEventsTicket(w http.ResponseWriter, r *http.Request) {
-	u := currentUser(r)
-	if u == nil || u.Role != "admin" {
-		writeErr(w, http.StatusForbidden, "需要管理员权限")
-		return
-	}
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		writeErr(w, http.StatusInternalServerError, "生成实时通道授权失败")
-		return
-	}
-	ticket := hex.EncodeToString(buf)
-	now := time.Now()
-	a.browserTicketMu.Lock()
-	if a.browserTickets == nil {
-		a.browserTickets = make(map[string]browserWSTicket)
-	}
-	for key, value := range a.browserTickets {
-		if !value.ExpiresAt.After(now) {
-			delete(a.browserTickets, key)
-		}
-	}
-	a.browserTickets[ticket] = browserWSTicket{Username: u.Username, AuthVersion: u.AuthVersion, ExpiresAt: now.Add(30 * time.Second)}
-	a.browserTicketMu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"ticket": ticket, "expires_in": 30})
-}
-
-func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
-	clientKey := loginClientKey(r)
-	if allowed, retryAfter := a.loginLimiter.allow(clientKey, time.Now()); !allowed {
-		seconds := int(math.Ceil(retryAfter.Seconds()))
-		if seconds < 1 {
-			seconds = 1
-		}
-		w.Header().Set("Retry-After", strconv.Itoa(seconds))
-		writeErr(w, http.StatusTooManyRequests, "登录尝试过于频繁，请稍后重试")
-		return
-	}
-	var in struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-	}
-	if err := decodeLimited(r, 8<<10, "8 KiB", &in); err != nil {
-		writeErr(w, decodeErrorStatus(err), "参数错误")
-		return
-	}
-	u, err := a.store.UserByUsername(in.Username)
-	if err != nil || u == nil || !u.Enabled {
-		// Perform the same bcrypt work for unknown/disabled accounts to reduce
-		// username-enumeration timing differences.
-		_ = bcrypt.CompareHashAndPassword(dummyLoginPasswordHash, []byte(in.Password))
-		writeErr(w, http.StatusUnauthorized, "账号或密码错误")
-		return
-	}
-	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(in.Password)) != nil {
-		writeErr(w, http.StatusUnauthorized, "账号或密码错误")
-		return
-	}
-	a.loginLimiter.reset(clientKey)
-	tok, err := a.signToken(u)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "生成登录凭证失败")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"token": tok, "user": u})
-}
-
-func (a *App) handleMe(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, currentUser(r)) }
-
-const (
-	minimumPasswordRunes = 12
-	maximumPasswordBytes = 72 // bcrypt silently truncates passwords beyond 72 bytes.
 )
 
 func validateNewPassword(password string) string {
