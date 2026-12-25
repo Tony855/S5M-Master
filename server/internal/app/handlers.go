@@ -26,7 +26,7 @@ import (
 	"s5m-server/internal/httpapi"
 	"s5m-server/internal/mihomodns"
 	"s5m-server/internal/monitoring"
-	platformimport "s5m-server/internal/platform"
+	"s5m-server/internal/platform"
 	proxyimport "s5m-server/internal/proxy"
 )func writeJSON(w http.ResponseWriter, code int, v any) {
 	httpapi.WriteJSON(w, code, v)
