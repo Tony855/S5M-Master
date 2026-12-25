@@ -538,6 +538,8 @@ jobs:
           sh -n agent/routeros/tests/persistent-volume-init.sh
       - name: Validate Mihomo initialization safety
         run: sh agent/tests/mihomo-init-safety.sh
+      - name: Validate RouterOS persistent-volume initialization
+        run: sh agent/routeros/tests/persistent-volume-init.sh
       - name: Assert Agent has no SmartDNS command or telemetry entrypoint
         run: |
           python3 - <<'PY'
