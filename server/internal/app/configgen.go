@@ -695,7 +695,10 @@ func mergeManagedRuleValues(customValue, generatedValue any) ([]any, error) {
 		}
 		rule = strings.TrimSpace(rule)
 		upper := strings.ToUpper(rule)
-		if strings.HasPrefix(upper, "MATCH,") || seen[rule] {
+		// Retire the old broad controller bypass even when it survives in a
+		// saved node template. Agent startup normalization removes the same rule.
+		if strings.EqualFold(rule, "DOMAIN-SUFFIX,v2net.cc,DIRECT") ||
+			strings.HasPrefix(upper, "MATCH,") || seen[rule] {
 			continue
 		}
 		merged = append(merged, rule)
