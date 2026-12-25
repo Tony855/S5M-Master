@@ -417,6 +417,9 @@ func TestPostgresBrowserRPCReadQueriesHonorContextCancellation(t *testing.T) {
 		{"registered Agents", func() error { _, err := store.ListRegisteredAgentMachineCodesContext(cancelledCtx); return err }},
 		{"node config", func() error { _, err := store.GetNodeConfigContext(cancelledCtx, "probe"); return err }},
 		{"proxy bindings", func() error { _, err := store.ListProxiesWithAgentBindingsContext(cancelledCtx); return err }},
+		{"Agent policy review", func() error { _, err := store.AgentPolicyReviewContext(cancelledCtx, "probe"); return err }},
+		{"approved node config transaction", func() error { return store.SaveApprovedNodeConfigContext(cancelledCtx, "probe", "config", strings.Repeat("a", 64)) }},
+		{"optimistic node config transaction", func() error { _, err := store.SaveNodeConfigIfUnchangedContext(cancelledCtx, "probe", "old", "new"); return err }},
 		{"create proxy transaction", func() error { return store.CreateProxyWithAgentBindingsContext(cancelledCtx, &Proxy{}, []string{}) }},
 		{"update proxy transaction", func() error { return store.UpdateProxyWithOptionalAgentBindingsContext(cancelledCtx, &Proxy{ID: 1}, nil) }},
 	}
@@ -474,6 +477,13 @@ func TestPostgresBrowserRPCReadQueriesHonorContextCancellation(t *testing.T) {
 		}},
 		{"update proxy", func(ctx context.Context) error {
 			return store.UpdateProxyWithOptionalAgentBindingsContext(ctx, &Proxy{ID: 1}, nil)
+		}},
+		{"save approved node config", func(ctx context.Context) error {
+			return store.SaveApprovedNodeConfigContext(ctx, "probe", "config", strings.Repeat("a", 64))
+		}},
+		{"save normalized node config", func(ctx context.Context) error {
+			_, err := store.SaveNodeConfigIfUnchangedContext(ctx, "probe", "old", "new")
+			return err
 		}},
 	} {
 		holdWrite, holdErr := db.Begin()

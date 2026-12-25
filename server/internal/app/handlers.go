@@ -970,7 +970,7 @@ func (a *App) handleAgentConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	nodeConfig, err := a.store.GetNodeConfig(machineCode)
+	nodeConfig, err := a.store.GetNodeConfigContext(r.Context(), machineCode)
 	if err != nil {
 		slog.Error("读取节点配置失败", "machine_code", machineCode, "error", err)
 		writeErr(w, http.StatusInternalServerError, "读取节点配置失败")
@@ -995,7 +995,7 @@ func (a *App) handleAgentConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if normalized != yml {
-		updated, saveErr := a.store.SaveNodeConfigIfUnchanged(machineCode, yml, normalized)
+		updated, saveErr := a.store.SaveNodeConfigIfUnchangedContext(r.Context(), machineCode, yml, normalized)
 		if saveErr != nil {
 			writeErr(w, http.StatusInternalServerError, "保存校正后的节点配置失败")
 			return
@@ -1004,7 +1004,7 @@ func (a *App) handleAgentConfig(w http.ResponseWriter, r *http.Request) {
 			yml = normalized
 		} else {
 			// Do not send a stale config after a concurrent manual save.
-			latest, readErr := a.store.GetNodeConfig(machineCode)
+			latest, readErr := a.store.GetNodeConfigContext(r.Context(), machineCode)
 			if readErr != nil || latest == nil {
 				writeErr(w, http.StatusInternalServerError, "重新读取并发更新后的节点配置失败")
 				return
@@ -1632,7 +1632,7 @@ func (a *App) handleGetNodeConfig(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "机器码不能为空")
 		return
 	}
-	settings, err := a.store.GetSettings()
+	settings, err := a.store.GetSettingsContext(r.Context())
 	if err != nil {
 		writeErr(w, 500, "读取授权状态失败")
 		return
@@ -1642,7 +1642,7 @@ func (a *App) handleGetNodeConfig(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "节点未授权")
 		return
 	}
-	cfg, err := a.store.GetNodeConfig(code)
+	cfg, err := a.store.GetNodeConfigContext(r.Context(), code)
 	if err != nil {
 		writeErr(w, 500, "读取节点配置失败")
 		return
@@ -1663,7 +1663,7 @@ func (a *App) handleGetNodeConfig(w http.ResponseWriter, r *http.Request) {
 		// first managed policy; Bootstrap Direct remains active until explicit save.
 		cfg = &NodeConfig{MachineCode: code, YAML: normalized}
 	}
-	reviewReason, reviewErr := a.store.AgentPolicyReview(code)
+	reviewReason, reviewErr := a.store.AgentPolicyReviewContext(r.Context(), code)
 	if reviewErr != nil {
 		writeErr(w, http.StatusInternalServerError, "读取节点策略复核状态失败")
 		return
@@ -1680,7 +1680,7 @@ func (a *App) handleGetNodeConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if normalized != cfg.YAML {
-			updated, saveErr := a.store.SaveNodeConfigIfUnchanged(code, cfg.YAML, normalized)
+			updated, saveErr := a.store.SaveNodeConfigIfUnchangedContext(r.Context(), code, cfg.YAML, normalized)
 			if saveErr != nil {
 				writeErr(w, http.StatusInternalServerError, "保存校正后的节点配置失败")
 				return
@@ -1688,7 +1688,7 @@ func (a *App) handleGetNodeConfig(w http.ResponseWriter, r *http.Request) {
 			if updated {
 				cfg.YAML = normalized
 			} else {
-				cfg, err = a.store.GetNodeConfig(code)
+				cfg, err = a.store.GetNodeConfigContext(r.Context(), code)
 				if err != nil || cfg == nil {
 					writeErr(w, http.StatusInternalServerError, "重新读取并发更新后的节点配置失败")
 					return
@@ -1711,7 +1711,7 @@ func (a *App) handleSaveNodeConfig(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "机器码不能为空")
 		return
 	}
-	settings, err := a.store.GetSettings()
+	settings, err := a.store.GetSettingsContext(r.Context())
 	if err != nil {
 		writeErr(w, 500, "读取授权状态失败")
 		return
@@ -1765,7 +1765,7 @@ func (a *App) handleSaveNodeConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	// Save the approved YAML, clear its review gate, invalidate stale Apply,
 	// and update template provenance atomically. Never hide metadata write errors.
-	if err := a.store.SaveApprovedNodeConfig(code, normalizedYAML, hashConfig(normalizedYAML)); err != nil {
+	if err := a.store.SaveApprovedNodeConfigContext(r.Context(), code, normalizedYAML, hashConfig(normalizedYAML)); err != nil {
 		writeErr(w, http.StatusInternalServerError, "保存已批准节点配置失败: "+err.Error())
 		return
 	}

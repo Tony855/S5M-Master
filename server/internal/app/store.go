@@ -1195,6 +1195,12 @@ func (s *Store) SaveNodeConfig(machineCode, yamlText string) error {
 // A failure in any part leaves the previous draft, gate, binding and Apply state
 // intact.
 func (s *Store) SaveApprovedNodeConfig(machineCode, yamlText, configSHA256 string) error {
+	return s.SaveApprovedNodeConfigContext(context.Background(), machineCode, yamlText, configSHA256)
+}
+
+// SaveApprovedNodeConfigContext ties the approved config transaction to the
+// initiating request while preserving atomic Apply invalidation and provenance.
+func (s *Store) SaveApprovedNodeConfigContext(ctx context.Context, machineCode, yamlText, configSHA256 string) error {
 	code := strings.TrimSpace(machineCode)
 	if code == "" || len(code) > 64 {
 		return fmt.Errorf("Agent machine_code 无效")
@@ -1202,7 +1208,7 @@ func (s *Store) SaveApprovedNodeConfig(machineCode, yamlText, configSHA256 strin
 	if len(configSHA256) != 64 {
 		return fmt.Errorf("节点配置 SHA-256 无效")
 	}
-	tx, err := s.db.Beginx()
+	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -1238,7 +1244,13 @@ func (s *Store) SaveApprovedNodeConfig(machineCode, yamlText, configSHA256 strin
 // be initialized only when expectedYAML is empty. This prevents background
 // normalization from overwriting a newer manual edit.
 func (s *Store) SaveNodeConfigIfUnchanged(machineCode, expectedYAML, yamlText string) (bool, error) {
-	tx, err := s.db.Beginx()
+	return s.SaveNodeConfigIfUnchangedContext(context.Background(), machineCode, expectedYAML, yamlText)
+}
+
+// SaveNodeConfigIfUnchangedContext keeps optimistic normalization and pending
+// Apply invalidation in one transaction cancellable by the initiating request.
+func (s *Store) SaveNodeConfigIfUnchangedContext(ctx context.Context, machineCode, expectedYAML, yamlText string) (bool, error) {
+	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
@@ -1473,9 +1485,14 @@ const agentPolicyReviewSettingPrefix = "agent_policy_review_"
 // AgentPolicyReview returns a non-empty reason while the stored approved YAML
 // is stale relative to proxy authorization or routing inputs.
 func (s *Store) AgentPolicyReview(machineCode string) (string, error) {
+	return s.AgentPolicyReviewContext(context.Background(), machineCode)
+}
+
+// AgentPolicyReviewContext allows browser RPC cancellation to reach the setting read.
+func (s *Store) AgentPolicyReviewContext(ctx context.Context, machineCode string) (string, error) {
 	machineCode = strings.TrimSpace(machineCode)
 	if machineCode == "" { return "", fmt.Errorf("Agent machine_code 不能为空") }
-	value, err := s.GetSetting(agentPolicyReviewSettingPrefix + machineCode)
+	value, err := s.GetSettingContext(ctx, agentPolicyReviewSettingPrefix + machineCode)
 	if err == sql.ErrNoRows { return "", nil }
 	if err != nil { return "", fmt.Errorf("读取 Agent 策略复核状态失败: %w", err) }
 	return strings.TrimSpace(value), nil
