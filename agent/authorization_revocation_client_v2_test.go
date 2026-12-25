@@ -72,6 +72,94 @@ func TestCurrentAgentAuthorizationRevocationIdentityRejectsSymlink(t *testing.T)
 	}
 }
 
+
+func TestPersistInitialAuthorizationRevocationIdentityRecoversInterruptedCommit(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("MIHOMO_HOME", home)
+	machineCode, err := getMachineID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{CentralURL: "https://master.invalid", Token: "signed-token", MachineCode: machineCode}
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "agent.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	identity := authorizationRevocationV2Identity{
+		AgentID: "123e4567-e89b-42d3-a456-426614174100",
+		MachineCode: machineCode,
+	}
+	previous := agentBindingGeneration.Load()
+	agentBindingGeneration.Store(177)
+	defer agentBindingGeneration.Store(previous)
+
+	// Model a process stop after the binding write but before Fence creation.
+	if err := persistAgentAuthorizationRevocationIdentity(&cfg, 177, identity); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateAuthorizationRevocationFenceV2BeforeDataPlaneStart(); err == nil {
+		t.Fatal("data plane must remain fail-closed while the Fence commit is incomplete")
+	}
+
+	// The next authenticated poll completes the missing Fence without changing
+	// the pinned identity or replacing the token.
+	if err := persistInitialAuthorizationRevocationIdentity(&cfg, 177, identity); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateAuthorizationRevocationFenceV2BeforeDataPlaneStart(); err != nil {
+		t.Fatalf("recovered identity/Fence pair should pass the Fence guard: %v", err)
+	}
+	persisted, err := os.ReadFile(filepath.Join(home, "agent.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Config
+	if err := json.Unmarshal(persisted, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.AgentID != identity.AgentID || got.MachineCode != machineCode || got.Token != "signed-token" {
+		t.Fatalf("recovery changed the wrong binding fields: %+v", got)
+	}
+}
+
+func TestPersistInitialAuthorizationRevocationIdentityRejectsFenceMismatchBeforeBindingWrite(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("MIHOMO_HOME", home)
+	machineCode, err := getMachineID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{CentralURL: "https://master.invalid", Token: "signed-token", MachineCode: machineCode}
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "agent.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	pinned := authorizationRevocationV2Identity{
+		AgentID: "123e4567-e89b-42d3-a456-426614174100",
+		MachineCode: machineCode,
+	}
+	if err := ensureAuthorizationRevocationFenceV2Identity(pinned); err != nil {
+		t.Fatal(err)
+	}
+	other := pinned
+	other.AgentID = "123e4567-e89b-42d3-a456-426614174101"
+	previous := agentBindingGeneration.Load()
+	agentBindingGeneration.Store(178)
+	defer agentBindingGeneration.Store(previous)
+	if err := persistInitialAuthorizationRevocationIdentity(&cfg, 178, other); err == nil {
+		t.Fatal("mismatched Master identity must be rejected")
+	}
+	if cfg.AgentID != "" {
+		t.Fatal("mismatched identity was written to agent.json")
+	}
+}
+
 func TestProcessAgentAuthorizationRevocationV2PinsIdentityFromAuthenticatedPoll(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("MIHOMO_HOME", home)

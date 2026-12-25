@@ -80,22 +80,18 @@ func safeAgentRegistrationFailure(status int, body []byte) string {
 	}
 }
 
-const routerOSControlPlaneDNSDefault = "127.0.0.1:5353"
-
+// RouterOS control-plane DNS must remain available while Mihomo is stopped
+// by the authorization Fence or lifecycle guard. Use the container's system
+// resolver by default; an explicit override is retained for deployments that
+// provision a dedicated bootstrap resolver independent of Mihomo.
 func routerOSControlPlaneDNSAddress() string {
-	if address := strings.TrimSpace(os.Getenv("S5M_ROUTEROS_CONTROL_DNS")); address != "" {
-		return address
-	}
-	return routerOSControlPlaneDNSDefault
+	return strings.TrimSpace(os.Getenv("S5M_ROUTEROS_CONTROL_DNS"))
 }
 
-// newRouterOSControlPlaneResolver sends Go DNS queries to Mihomo's local
-// bootstrap listener. The listener uses the v2net.cc DoT policy configured
-// before s6 starts the Agent, so controller resolution does not depend on the
-// RouterOS container's inherited /etc/resolv.conf.
 func newRouterOSControlPlaneResolver(dnsAddress string) *net.Resolver {
-	if strings.TrimSpace(dnsAddress) == "" {
-		dnsAddress = routerOSControlPlaneDNSDefault
+	dnsAddress = strings.TrimSpace(dnsAddress)
+	if dnsAddress == "" {
+		return net.DefaultResolver
 	}
 	return &net.Resolver{
 		PreferGo:     true,
@@ -109,7 +105,9 @@ func newRouterOSControlPlaneResolver(dnsAddress string) *net.Resolver {
 
 func agentControlPlaneResolver() *net.Resolver {
 	if isRouterOSRuntime() {
-		return newRouterOSControlPlaneResolver(routerOSControlPlaneDNSAddress())
+		if address := routerOSControlPlaneDNSAddress(); address != "" {
+			return newRouterOSControlPlaneResolver(address)
+		}
 	}
 	return net.DefaultResolver
 }
@@ -122,8 +120,8 @@ func newAgentControlPlaneDialer() *net.Dialer {
 	}
 }
 
-// newAgentHTTPClient applies the same RouterOS DNS path to HTTPS control-plane
-// and release downloads while preserving normal system DNS on other platforms.
+// newAgentHTTPClient uses the independent control-plane resolver for HTTPS
+// control-plane requests and release downloads; Mihomo DNS is data-plane only.
 func newAgentHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout: timeout,

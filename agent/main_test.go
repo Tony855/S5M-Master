@@ -22,7 +22,15 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-func TestAgentControlPlaneResolverUsesMihomoDNSOnRouterOS(t *testing.T) {
+func TestAgentControlPlaneResolverUsesSystemDNSByDefaultOnRouterOS(t *testing.T) {
+	t.Setenv("S5M_ROUTEROS", "1")
+	t.Setenv("S5M_ROUTEROS_CONTROL_DNS", "")
+	if got := agentControlPlaneResolver(); got != net.DefaultResolver {
+		t.Fatal("RouterOS control-plane DNS must not depend on the Mihomo listener")
+	}
+}
+
+func TestAgentControlPlaneResolverHonorsIndependentExplicitDNSOnRouterOS(t *testing.T) {
 	listener, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -37,11 +45,11 @@ func TestAgentControlPlaneResolverUsesMihomoDNSOnRouterOS(t *testing.T) {
 	defer cancel()
 	conn, err := resolver.Dial(ctx, "udp", "192.0.2.53:53")
 	if err != nil {
-		t.Fatalf("RouterOS resolver did not dial local Mihomo DNS: %v", err)
+		t.Fatalf("RouterOS resolver did not use the explicit independent DNS endpoint: %v", err)
 	}
 	defer conn.Close()
 	if got, want := conn.RemoteAddr().String(), listener.LocalAddr().String(); got != want {
-		t.Fatalf("DNS destination = %q, want local Mihomo listener %q", got, want)
+		t.Fatalf("DNS destination = %q, want explicit endpoint %q", got, want)
 	}
 }
 
