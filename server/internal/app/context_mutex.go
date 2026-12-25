@@ -13,6 +13,24 @@ type contextMutex struct {
 	gate chan struct{}
 }
 
+// Lock and Unlock retain sync.Mutex-compatible behavior for existing internal
+// tests and synchronous callers. Request handlers should use LockContext.
+func (m *contextMutex) Lock() {
+	m.mu.Lock()
+	if m.gate == nil { m.gate = make(chan struct{}, 1) }
+	gate := m.gate
+	m.mu.Unlock()
+	gate <- struct{}{}
+}
+
+func (m *contextMutex) Unlock() {
+	m.mu.Lock()
+	gate := m.gate
+	m.mu.Unlock()
+	if gate == nil { panic("unlock of unlocked contextMutex") }
+	<-gate
+}
+
 func (m *contextMutex) LockContext(ctx context.Context) (func(), error) {
 	if ctx == nil { ctx = context.Background() }
 	m.mu.Lock()
