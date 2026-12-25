@@ -29,11 +29,11 @@ chmod 0755 "$TMP/mihomo"
 wait_for_count() {
   expected="$1"; event="$2"; attempt=0
   while [ "$attempt" -lt 12 ]; do
-    actual="$(grep -c "^\${event}$" "$S5M_TEST_EVENTS" 2>/dev/null || true)"
+    actual="$(grep -c "^$event$" "$S5M_TEST_EVENTS" 2>/dev/null || true)"
     [ "$actual" -ge "$expected" ] && return 0
     sleep 1; attempt=$((attempt + 1))
   done
-  echo "timed out waiting for \${expected} \${event} event(s); got \${actual}" >&2
+  echo "timed out waiting for $expected $event event(s); got $actual" >&2
   return 1
 }
 run_supervisor_case() {
