@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"strings"
 	"net/http"
 	"net/http/httptest"
@@ -206,3 +207,57 @@ func TestValidateMihomoTemplateAllowsProxyGroupsWithoutDirect(t *testing.T) {
 	}
 }
 
+
+
+func TestGetNodeTemplateStatusLoadsNodeConfigsInOneBatch(t *testing.T) {
+	a, cleanup := newTemplateRollbackTestApp(t)
+	defer cleanup()
+	if _, err := a.store.db.Exec(`
+		INSERT INTO settings(key,value) VALUES
+			('mihomo_template_current_version','2'),
+			('agent_machine_node-b','dedicated')
+		ON CONFLICT(key) DO UPDATE SET value=excluded.value
+	`); err != nil {
+		t.Fatalf("seed template version and second Agent: %v", err)
+	}
+	if _, err := a.store.db.Exec(`
+		INSERT INTO node_template_bindings(machine_code,template_version,config_sha256,source,updated_at)
+		VALUES
+			('node-a',2,?,'template',CURRENT_TIMESTAMP),
+			('node-b',2,?,'template',CURRENT_TIMESTAMP)
+	`, hashConfig("same-yaml"), hashConfig("original-yaml")); err != nil {
+		t.Fatalf("seed template bindings: %v", err)
+	}
+	if _, err := a.store.db.Exec(`
+		INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES
+			('node-a','same-yaml',CURRENT_TIMESTAMP),
+			('node-b','changed-yaml',CURRENT_TIMESTAMP)
+	`); err != nil {
+		t.Fatalf("seed node configs: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/mihomo/template/status", nil)
+	rec := httptest.NewRecorder()
+	a.handleGetNodeTemplateStatus(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		Nodes []struct {
+			MachineCode string `json:"machine_code"`
+			Status      string `json:"status"`
+		} `json:"nodes"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode template status response: %v", err)
+	}
+	if len(payload.Nodes) != 2 {
+		t.Fatalf("node count = %d, want 2; payload=%s", len(payload.Nodes), rec.Body.String())
+	}
+	if payload.Nodes[0].MachineCode != "node-a" || payload.Nodes[0].Status != "current" {
+		t.Fatalf("node-a status = %+v, want current", payload.Nodes[0])
+	}
+	if payload.Nodes[1].MachineCode != "node-b" || payload.Nodes[1].Status != "drifted" {
+		t.Fatalf("node-b status = %+v, want drifted", payload.Nodes[1])
+	}
+}
