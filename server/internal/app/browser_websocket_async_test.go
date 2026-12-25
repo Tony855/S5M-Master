@@ -566,3 +566,66 @@ func TestPostgresBrowserRPCReadQueriesHonorContextCancellation(t *testing.T) {
 		t.Fatalf("running PostgreSQL query error=%v, want context.DeadlineExceeded", err)
 	}
 }
+
+ 
+func TestBrowserEventQueueIsBoundedAndDisconnectsSlowClient(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	client := &browserEventClient{
+		ctx: ctx, cancel: cancel,
+		eventQueue: make(chan map[string]any, 1),
+	}
+	if accepted, overflow := enqueueBrowserEvent(client, map[string]any{"type": "first"}); !accepted || overflow {
+		t.Fatalf("first enqueue = (%v, %v), want accepted", accepted, overflow)
+	}
+	if accepted, overflow := enqueueBrowserEvent(client, map[string]any{"type": "second"}); accepted || !overflow {
+		t.Fatalf("second enqueue = (%v, %v), want bounded-queue overflow", accepted, overflow)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("queue overflow did not cancel the slow browser client")
+	}
+}
+
+func TestBrowserEventWriterPreservesPerClientQueueOrder(t *testing.T) {
+	serverConnReady := make(chan *websocket.Conn, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := browserEventsUpgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		serverConnReady <- conn
+	}))
+	defer server.Close()
+
+	origin := server.URL
+	clientConn, response, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), http.Header{"Origin": []string{origin}})
+	if err != nil {
+		t.Fatalf("dial browser WebSocket: response=%v err=%v", response, err)
+	}
+	defer clientConn.Close()
+	serverConn := <-serverConnReady
+	defer serverConn.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	serverClient := &browserEventClient{
+		conn: serverConn, ctx: ctx, cancel: cancel,
+		eventQueue: make(chan map[string]any, 4),
+	}
+	go (&App{}).runBrowserEventWriter(serverClient)
+	for _, eventType := range []string{"first", "second", "third"} {
+		if accepted, overflow := enqueueBrowserEvent(serverClient, map[string]any{"type": eventType}); !accepted || overflow {
+			t.Fatalf("enqueue %q = (%v, %v)", eventType, accepted, overflow)
+		}
+	}
+	for _, want := range []string{"first", "second", "third"} {
+		_ = clientConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		var got map[string]any
+		if err := clientConn.ReadJSON(&got); err != nil {
+			t.Fatalf("read %q event: %v", want, err)
+		}
+		if got["type"] != want {
+			t.Fatalf("event type = %v, want %q", got["type"], want)
+		}
+	}
+}
