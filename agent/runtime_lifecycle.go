@@ -575,6 +575,12 @@ func validateAgentDataPlaneStart() error {
 	}
 }
 
+// validateAgentDataPlaneLive is used by the Agent control plane's lifecycle
+// watchdog. s6 owns the Mihomo PID; the Agent owns the policy decision.
+func validateAgentDataPlaneLive() error {
+	return validateAgentDataPlaneStart()
+}
+
 func lockAgentRuntimeLifecycle(reason string) error {
 	state, err := readAgentRuntimeLifecycleState()
 	if err != nil { return err }
