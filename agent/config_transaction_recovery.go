@@ -195,9 +195,12 @@ func recoverInterruptedConfigTransactionWithRuntimeChecks(_ bool) error {
  // forbids restoring its previous snapshot as an active policy. Leave all
  // candidate/partial files untouched and terminalize the exact pending Apply
  // as failed before deleting any transaction evidence.
- disposition, message := "not_attempted", "Agent restarted during Apply; candidate and partial state retained; runtime Locked"
- if err := finalizeInterruptedAgentManagedPolicyApply(disposition, message); err != nil {
-  return fmt.Errorf("persist interrupted Managed Apply terminal receipt; transaction evidence retained: %w", err)
+ if record.Phase == "prepared" {
+  disposition := "not_attempted"
+  message := "Agent restarted during Apply; candidate and partial state retained; runtime Locked"
+  if err := finalizeInterruptedAgentManagedPolicyApply(disposition, message); err != nil {
+   return fmt.Errorf("persist interrupted Managed Apply terminal receipt; transaction evidence retained: %w", err)
+  }
  }
  // The durable failure receipt now owns the diagnostic. Only now may the
  // obsolete snapshot sidecars and journal be removed. Never touch retired
