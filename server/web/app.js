@@ -135,6 +135,7 @@ createApp({
     const telemetryLastSeq = new Map();
     let overviewTimer = null;
     let overviewReloadQueued = false;
+    let agentListReloadQueued = false;
     let proxyReloadQueued = false;
     let overviewResyncRequested = false;
     const proxies = ref([]);
@@ -1465,7 +1466,12 @@ createApp({
     const loadAgentsData = async () => {
       // Never overlap instance requests. Once data exists, refresh silently so
       // the current list and expanded cards remain mounted while the request runs.
-      if (agentLoading.value || agentRefreshing.value) return;
+      if (agentLoading.value || agentRefreshing.value) {
+        // Keep one follow-up refresh when a heartbeat, binding event, or
+        // manual refresh arrives while the authoritative list is in flight.
+        agentListReloadQueued = true;
+        return;
+      }
       const revocationRevision = agentBindingRevision;
       const statusRevision = agentStatusRevision;
       let retryAfterRevocation = false;
@@ -1569,7 +1575,9 @@ createApp({
           retryAfterStatusEvent = true;
         } else {
           agentEntries.value = list;
-          if (page.value === 'instances') await loadMachineProxyModes(list);
+          // Render the authoritative Agent list immediately. Proxy-mode data
+          // is secondary and must not hold the first-render loading state open.
+          if (page.value === 'instances') Promise.resolve().then(() => loadMachineProxyModes(list));
         }
       } catch (e) {
         if (!hasExistingData) {
@@ -1582,7 +1590,8 @@ createApp({
       } finally {
         agentLoading.value = false;
         agentRefreshing.value = false;
-        if (retryAfterRevocation || retryAfterStatusEvent) {
+        if (retryAfterRevocation || retryAfterStatusEvent || agentListReloadQueued) {
+          agentListReloadQueued = false;
           Promise.resolve().then(() => loadAgentsData());
         }
       }
