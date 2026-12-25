@@ -462,7 +462,7 @@ func (a *App) handleCreateProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
-	if err := a.store.CreateProxyWithAgentBindings(&p, codes); err != nil {
+	if err := a.store.CreateProxyWithAgentBindingsContext(r.Context(), &p, codes); err != nil {
 		writeErr(w, 409, err.Error())
 		return
 	}
@@ -534,7 +534,7 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
-	if err := a.store.UpdateProxyWithOptionalAgentBindings(&p, codes); err != nil {
+	if err := a.store.UpdateProxyWithOptionalAgentBindingsContext(r.Context(), &p, codes); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, "代理不存在")
 		} else {
