@@ -51,12 +51,6 @@ dns:
         - tls://223.5.5.5
         - tls://223.6.6.6
     nameserver:
-    fallback:
-        - https://dns.cloudflare.com/dns-query
-        - https://dns.google/dns-query
-    fallback-filter:
-        geoip: true
-        geoip-code: CN
 tun:
     enable: true
     stack: system
