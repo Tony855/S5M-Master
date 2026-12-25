@@ -196,10 +196,30 @@ func recoverInterruptedConfigTransactionWithRuntimeChecks(_ bool) error {
  // candidate/partial files untouched and terminalize the exact pending Apply
  // as failed before deleting any transaction evidence.
  if record.Phase == "prepared" {
-  disposition := "not_attempted"
-  message := "Agent restarted during Apply; candidate and partial state retained; runtime Locked"
-  if err := finalizeInterruptedAgentManagedPolicyApply(disposition, message); err != nil {
-   return fmt.Errorf("persist interrupted Managed Apply terminal receipt; transaction evidence retained: %w", err)
+  state, stateErr := readAgentRuntimeLifecycleState()
+  if stateErr != nil {
+   return fmt.Errorf("read lifecycle state before finalizing interrupted Apply; transaction evidence retained: %w", stateErr)
+  }
+  switch {
+  case state.Mode == agentRuntimeManagedPending:
+   disposition := "not_attempted"
+   message := "Agent restarted during Apply; candidate and partial state retained; runtime Locked"
+   if err := finalizeInterruptedAgentManagedPolicyApply(disposition, message); err != nil {
+    return fmt.Errorf("persist interrupted Managed Apply terminal receipt; transaction evidence retained: %w", err)
+   }
+   finalized, verifyErr := readAgentRuntimeLifecycleState()
+   if verifyErr != nil || finalized.Mode != agentRuntimeLocked ||
+    finalized.FailedApplyGeneration != state.Generation ||
+    finalized.FailedApplyRequestID != state.PendingRequestID ||
+    finalized.FailedApplyPolicySHA256 != state.PendingPolicySHA256 ||
+    finalized.FailedApplyRollbackState != disposition {
+    return fmt.Errorf("interrupted Apply failure receipt was not durably verified; transaction evidence retained: %w", verifyErr)
+   }
+  case state.Mode == agentRuntimeLocked && state.FailedApplyGeneration > 0 &&
+   state.FailedApplyRequestID != "" && validAgentRuntimeSHA256(state.FailedApplyPolicySHA256, false):
+   // An earlier startup attempt already persisted the exact failure receipt.
+  default:
+   return fmt.Errorf("prepared transaction has no matching durable pending/failed lifecycle receipt; preserve journal and refuse startup")
   }
  }
  // The durable failure receipt now owns the diagnostic. Only now may the
