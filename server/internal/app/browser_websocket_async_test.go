@@ -427,6 +427,7 @@ func TestPostgresBrowserRPCReadQueriesHonorContextCancellation(t *testing.T) {
 		{"update proxy transaction", func() error { return store.UpdateProxyWithOptionalAgentBindingsContext(cancelledCtx, &Proxy{ID: 1}, nil) }},
 		{"queue authorized Agent command transaction", func() error { return store.QueueAuthorizedAgentCommandContext(cancelledCtx, "probe", `{"id":"probe","type":"restart"}`) }},
 		{"update settings transaction", func() error { return store.UpdateSettingsContext(cancelledCtx, map[string]string{"probe": "value"}) }},
+		{"update password", func() error { return store.UpdatePasswordContext(cancelledCtx, 1, "old", "new") }},
 	}
 	for _, read := range cancelledReads {
 		if err := read.read(); !errors.Is(err, context.Canceled) {
@@ -495,6 +496,9 @@ func TestPostgresBrowserRPCReadQueriesHonorContextCancellation(t *testing.T) {
 		}},
 		{"update settings", func(ctx context.Context) error {
 			return store.UpdateSettingsContext(ctx, map[string]string{"probe": "value"})
+		}},
+		{"update password", func(ctx context.Context) error {
+			return store.UpdatePasswordContext(ctx, 1, "old", "new")
 		}},
 	} {
 		holdWrite, holdErr := db.Begin()
