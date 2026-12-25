@@ -2094,11 +2094,15 @@ func newMihomoRestartRequest(secret string) (*http.Request, error) {
 	return req, nil
 }
 
+var mihomoServiceControlMu sync.Mutex
+
 // restartMihomo asks s6-supervise to restart only the Mihomo process from
 // /usr/local/bin/mihomo. Do not take the service down through s6-rc: the Agent
 // declares a dependency on Mihomo, so a dependency-aware down operation may also
 // stop the Agent while it is processing this command and prevent its ACK.
 func restartMihomo(secret string) error {
+	mihomoServiceControlMu.Lock()
+	defer mihomoServiceControlMu.Unlock()
 	_ = secret // Retained in the signature for compatibility with update flow.
 	output, err := exec.Command("s6-svc", "-r", "/run/service/mihomo").CombinedOutput()
 	if err != nil {
@@ -2117,6 +2121,12 @@ func validateMihomoConfigOnDisk() error {
 
 // stopMihomoDataPlane stops only Mihomo; the Agent control channel stays alive.
 func stopMihomoDataPlane() error {
+	mihomoServiceControlMu.Lock()
+	defer mihomoServiceControlMu.Unlock()
+	return stopMihomoDataPlaneLocked()
+}
+
+func stopMihomoDataPlaneLocked() error {
 	output, err := exec.Command("s6-svc", "-d", "/run/service/mihomo").CombinedOutput()
 	if err != nil { return fmt.Errorf("请求停止 Mihomo 服务失败: %v: %s", err, strings.TrimSpace(string(output))) }
 	output, err = exec.Command("s6-svwait", "-D", "-t", "30000", "/run/service/mihomo").CombinedOutput()
@@ -2126,6 +2136,8 @@ func stopMihomoDataPlane() error {
 
 // startMihomoDataPlane is called only after durable Master ACK authorizes activation.
 func startMihomoDataPlane(expectedDigest string) error {
+	mihomoServiceControlMu.Lock()
+	defer mihomoServiceControlMu.Unlock()
 	controllerData, err := os.ReadFile(controllerConfigPath())
 	if err != nil { return fmt.Errorf("读取已提交的主控配置摘要失败: %w", err) }
 	if controllerConfigHash(controllerData) != expectedDigest { return fmt.Errorf("待激活主控配置摘要与 Master ACK 不一致，拒绝启动 Mihomo") }
@@ -2144,11 +2156,13 @@ func monitorAgentDataPlaneLifecycle() {
 	defer ticker.Stop()
 	lastFailure := ""
 	for range ticker.C {
+		mihomoServiceControlMu.Lock()
 		if err := exec.Command("s6-svok", "/run/service/mihomo").Run(); err != nil {
+			mihomoServiceControlMu.Unlock()
 			continue // s6 has not created this service's supervise endpoint yet.
 		}
 		if guardErr := validateAgentDataPlaneLive(); guardErr != nil {
-			stopErr := stopMihomoDataPlane()
+			stopErr := stopMihomoDataPlaneLocked()
 			message := guardErr.Error()
 			if stopErr != nil {
 				message += "; s6 stop failed: " + stopErr.Error()
@@ -2157,9 +2171,10 @@ func monitorAgentDataPlaneLifecycle() {
 				fmt.Printf("Agent lifecycle watchdog blocked Mihomo: %s\\n", safeMihomoValidationDiagnostic([]byte(message)))
 				lastFailure = message
 			}
-			continue
+		} else {
+			lastFailure = ""
 		}
-		lastFailure = ""
+		mihomoServiceControlMu.Unlock()
 	}
 }
 
