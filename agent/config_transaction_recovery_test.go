@@ -39,6 +39,7 @@ func TestRecoveryJournalRejectsMalformedOrUnknownFields(t *testing.T){
   `{"version":2,"phase":"prepared","mihomo":{"data":"","existed":false},"managed_routes":{"data":"","existed":false},"controller":{"data":"","existed":false}}`,
   `{"version":1,"phase":"prepared","mihomo":{"data":null,"existed":true},"managed_routes":{"data":"","existed":false},"controller":{"data":"","existed":false}}`,
   `{"version":1,"phase":"prepared","mihomo":{"data":"","existed":false},"managed_routes":{"data":"","existed":false},"controller":{"data":"","existed":false},"unexpected":true}`,
+  `{"version":1,"phase":"prepared","mihomo":{"data":"","existed":false},"managed_routes":{"data":"","existed":false},"controller":{"data":"","existed":false},"retired_service":{"data":"","existed":false}}`,
   `{"version":1,"version":1,"phase":"prepared","mihomo":{"data":"","existed":false},"managed_routes":{"data":"","existed":false},"controller":{"data":"","existed":false}}`,
  }
  for i,data:=range cases{
