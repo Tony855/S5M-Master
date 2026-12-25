@@ -2094,11 +2094,14 @@ func newMihomoRestartRequest(secret string) (*http.Request, error) {
 	return req, nil
 }
 
-// restartMihomo asks s6-supervise to restart only the Mihomo process from
-// /usr/local/bin/mihomo. Do not take the service down through s6-rc: the Agent
-// declares a dependency on Mihomo, so a dependency-aware down operation may also
-// stop the Agent while it is processing this command and prevent its ACK.
+var mihomoServiceControlMu sync.Mutex
+
+// restartMihomo asks s6-supervise to restart the Mihomo data-plane process.
+// The Agent service is an independent prerequisite of Mihomo, so this operation
+// affects only the data plane and leaves the control channel running.
 func restartMihomo(secret string) error {
+	mihomoServiceControlMu.Lock()
+	defer mihomoServiceControlMu.Unlock()
 	_ = secret // Retained in the signature for compatibility with update flow.
 	output, err := exec.Command("s6-svc", "-r", "/run/service/mihomo").CombinedOutput()
 	if err != nil {
@@ -2117,6 +2120,12 @@ func validateMihomoConfigOnDisk() error {
 
 // stopMihomoDataPlane stops only Mihomo; the Agent control channel stays alive.
 func stopMihomoDataPlane() error {
+	mihomoServiceControlMu.Lock()
+	defer mihomoServiceControlMu.Unlock()
+	return stopMihomoDataPlaneLocked()
+}
+
+func stopMihomoDataPlaneLocked() error {
 	output, err := exec.Command("s6-svc", "-d", "/run/service/mihomo").CombinedOutput()
 	if err != nil { return fmt.Errorf("请求停止 Mihomo 服务失败: %v: %s", err, strings.TrimSpace(string(output))) }
 	output, err = exec.Command("s6-svwait", "-D", "-t", "30000", "/run/service/mihomo").CombinedOutput()
@@ -2126,14 +2135,46 @@ func stopMihomoDataPlane() error {
 
 // startMihomoDataPlane is called only after durable Master ACK authorizes activation.
 func startMihomoDataPlane(expectedDigest string) error {
+	mihomoServiceControlMu.Lock()
+	defer mihomoServiceControlMu.Unlock()
 	controllerData, err := os.ReadFile(controllerConfigPath())
 	if err != nil { return fmt.Errorf("读取已提交的主控配置摘要失败: %w", err) }
 	if controllerConfigHash(controllerData) != expectedDigest { return fmt.Errorf("待激活主控配置摘要与 Master ACK 不一致，拒绝启动 Mihomo") }
 	output, err := exec.Command("s6-svc", "-u", "/run/service/mihomo").CombinedOutput()
 	if err != nil { return fmt.Errorf("请求启动 Mihomo 服务失败: %v: %s", err, strings.TrimSpace(string(output))) }
-	output, err = exec.Command("s6-svwait", "-U", "-t", "30000", "/run/service/mihomo").CombinedOutput()
+	output, err = exec.Command("s6-svwait", "-u", "-t", "30000", "/run/service/mihomo").CombinedOutput()
 	if err != nil { return fmt.Errorf("等待 Mihomo 服务启动失败: %v: %s", err, strings.TrimSpace(string(output))) }
 	return waitForMihomoRuntimeReady(45 * time.Second)
+}
+
+// monitorAgentDataPlaneLifecycle keeps the policy decision in the Agent process.
+// s6 remains the only process supervisor: an invalid lifecycle/Fence state asks
+// s6 to stop Mihomo, without managing or signaling a child process directly.
+func monitorAgentDataPlaneLifecycle() {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	lastFailure := ""
+	for range ticker.C {
+		mihomoServiceControlMu.Lock()
+		if err := exec.Command("s6-svok", "/run/service/mihomo").Run(); err != nil {
+			mihomoServiceControlMu.Unlock()
+			continue // s6 has not created this service's supervise endpoint yet.
+		}
+		if guardErr := validateAgentDataPlaneLive(); guardErr != nil {
+			stopErr := stopMihomoDataPlaneLocked()
+			message := guardErr.Error()
+			if stopErr != nil {
+				message += "; s6 stop failed: " + stopErr.Error()
+			}
+			if message != lastFailure {
+				fmt.Printf("Agent lifecycle watchdog blocked Mihomo: %s\n", safeMihomoValidationDiagnostic([]byte(message)))
+				lastFailure = message
+			}
+		} else {
+			lastFailure = ""
+		}
+		mihomoServiceControlMu.Unlock()
+	}
 }
 
 // waitForMihomoRuntimeReady checks the live rules API against the exact candidate.
@@ -3490,13 +3531,6 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) == 2 && os.Args[1] == "--validate-data-plane-live" {
-		if err := validateAgentDataPlaneLive(); err != nil {
-			fmt.Fprintf(os.Stderr, "Agent live data-plane guard rejected service: %v\\n", err)
-			os.Exit(1)
-		}
-		return
-	}
 	if len(os.Args) == 2 && os.Args[1] == "--validate-data-plane-before-service" {
 		if err := validateAgentDataPlaneStart(); err != nil {
 			fmt.Fprintf(os.Stderr, "Agent data-plane startup guard rejected service: %v\n", err)
@@ -3529,6 +3563,8 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Agent 联合配置事务恢复失败，停止启动以避免使用不一致配置: %v\n", err)
 		os.Exit(1)
 	}
+
+	go monitorAgentDataPlaneLifecycle()
 
 	// 启动 80 端口提供 Web 注册界面
 	go func() {

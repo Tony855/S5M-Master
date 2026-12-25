@@ -81,6 +81,8 @@ func validateAuthorizationRevocationV2Event(event authorizationRevocationV2Event
 }
 
 var stopAuthorizationRevocationV2Service = func(service string) error {
+	mihomoServiceControlMu.Lock()
+	defer mihomoServiceControlMu.Unlock()
 	path := filepath.Join("/run/service", service)
 	output, err := exec.Command("s6-svc", "-d", path).CombinedOutput()
 	if err != nil { return fmt.Errorf("stop %s through s6: %w: %s", service, err, strings.TrimSpace(string(output))) }

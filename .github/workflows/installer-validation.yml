@@ -528,6 +528,9 @@ jobs:
           sh -n agent/healthcheck.sh
           sh -n agent/healthcheck-routeros.sh
           sh -n agent/tests/mihomo-init-safety.sh
+          sh -n agent/services/mihomo/run
+          sh -n agent/routeros/services/mihomo/run
+          sh -n agent/tests/mihomo-s6-lifecycle.sh
           sh -n agent/routeros/tests/persistent-volume-init.sh
       - name: Validate Mihomo initialization safety
         run: sh agent/tests/mihomo-init-safety.sh
@@ -571,8 +574,12 @@ jobs:
               assert "smartdns" not in Path(path).read_text(encoding="utf-8").lower()
           PY
 
-      - name: Exercise standard and RouterOS Mihomo supervisor fail-stop lifecycle
-        run: sh agent/tests/mihomo-supervisor-fail-stop.sh
+      - name: Install s6 for Mihomo service lifecycle validation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y s6
+      - name: Exercise standard and RouterOS s6 Mihomo service lifecycle
+        run: sh agent/tests/mihomo-s6-lifecycle.sh
       - name: Run Agent unit tests
         working-directory: agent
         env:
