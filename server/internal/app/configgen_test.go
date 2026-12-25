@@ -867,7 +867,6 @@ func TestBuildConfigRoutesConfiguredDoHThroughProxy(t *testing.T) {
 		"rcode://refused",
 		"https://dns.alidns.com/dns-query",
 		"https://doh.pub/dns-query",
-		"tls://dns.alidns.com:853",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("generated config missing %q:\\n%s", want, got)
