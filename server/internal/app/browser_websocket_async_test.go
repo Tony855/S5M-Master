@@ -463,6 +463,52 @@ func TestPostgresBrowserRPCReadQueriesHonorContextCancellation(t *testing.T) {
 		t.Fatalf("release held PostgreSQL connection: %v", err)
 	}
 
+	// Proxy write transactions must also stop while waiting for a pooled
+	// connection; a disconnected browser must not pin an RPC worker here.
+	for _, write := range []struct {
+		name string
+		run  func(context.Context) error
+	}{
+		{"create proxy", func(ctx context.Context) error {
+			return store.CreateProxyWithAgentBindingsContext(ctx, &Proxy{}, []string{})
+		}},
+		{"update proxy", func(ctx context.Context) error {
+			return store.UpdateProxyWithOptionalAgentBindingsContext(ctx, &Proxy{ID: 1}, nil)
+		}},
+	} {
+		holdWrite, holdErr := db.Begin()
+		if holdErr != nil {
+			t.Fatalf("hold PostgreSQL connection for %s: %v", write.name, holdErr)
+		}
+		writeCtx, cancelWrite := context.WithCancel(context.Background())
+		writeDone := make(chan error, 1)
+		waitCountBefore := db.Stats().WaitCount
+		go func() { writeDone <- write.run(writeCtx) }()
+		waitDeadline := time.Now().Add(2 * time.Second)
+		for db.Stats().WaitCount == waitCountBefore {
+			if time.Now().After(waitDeadline) {
+				_ = holdWrite.Rollback()
+				cancelWrite()
+				t.Fatalf("%s transaction did not wait for the held connection", write.name)
+			}
+			time.Sleep(time.Millisecond)
+		}
+		cancelWrite()
+		select {
+		case writeErr := <-writeDone:
+			if !errors.Is(writeErr, context.Canceled) {
+				_ = holdWrite.Rollback()
+				t.Fatalf("%s transaction error=%v, want context.Canceled", write.name, writeErr)
+			}
+		case <-time.After(time.Second):
+			_ = holdWrite.Rollback()
+			t.Fatalf("cancelled %s transaction remained blocked waiting for a database connection", write.name)
+		}
+		if err := holdWrite.Rollback(); err != nil {
+			t.Fatalf("release held PostgreSQL connection after %s: %v", write.name, err)
+		}
+	}
+
 	// Also prove cancellation reaches a query after PostgreSQL has started it,
 	// not only a query waiting in database/sql's connection pool.
 	queryCtx, queryCancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
