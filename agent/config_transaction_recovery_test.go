@@ -18,30 +18,6 @@ func prepareInterruptedApplyLifecycle(t *testing.T) {
  if err:=beginAgentManagedPolicyApply(1,"interrupted-apply-1",testRuntimeDigest('a'));err!=nil{t.Fatal(err)}
 }
 
-func TestRecoverPreparedMihomoTransactionPreservesCandidateAndIgnoresLegacySmartDNSSnapshot(t *testing.T){
- dir:=setupConfigTransactionFixture(t)
- prepareInterruptedApplyLifecycle(t)
- oldReload:=transactionReloadMihomo
- t.Cleanup(func(){transactionReloadMihomo=oldReload})
- reloads:=0
- transactionReloadMihomo=func()error{reloads++;return nil}
- // This is the exact legacy journal shape from the previous Agent release.
- legacy:=`{"version":1,"phase":"prepared","smartdns":{"data":"b2xkLXNtYXJ0ZG5z","existed":true},"mihomo":{"data":"b2xkLW1paG9tbw==","existed":true},"managed_routes":{"data":"b2xkLXJvdXRlcw==","existed":true},"controller":{"data":"b2xkLWhhc2g=","existed":true}}`
- writeRecoveryFixtureFile(t,configTransactionRecoveryPath(),[]byte(legacy))
- writeRecoveryFixtureFile(t,filepath.Join(dir,"config.yaml"),[]byte("candidate-mihomo"))
- writeRecoveryFixtureFile(t,filepath.Join(dir,"controller-route-cidrs.json"),[]byte("candidate-routes"))
- writeRecoveryFixtureFile(t,filepath.Join(dir,"controller-config.yaml"),[]byte("candidate-hash"))
- writeRecoveryFixtureFile(t,filepath.Join(dir,"smartdns.conf"),[]byte("legacy-live-smartdns"))
- writeRecoveryFixtureFile(t,filepath.Join(dir,"smartdns.conf.previous"),[]byte("legacy-smartdns-backup"))
- if err:=recoverInterruptedConfigTransaction();err!=nil{t.Fatal(err)}
- for name,want:=range map[string]string{"config.yaml":"candidate-mihomo","controller-route-cidrs.json":"candidate-routes","controller-config.yaml":"candidate-hash","smartdns.conf":"legacy-live-smartdns","smartdns.conf.previous":"legacy-smartdns-backup"}{
-  got,err:=os.ReadFile(filepath.Join(dir,name));if err!=nil||string(got)!=want{t.Fatalf("%s=%q err=%v want=%q",name,got,err,want)}
- }
- if reloads!=0{t.Fatalf("Mihomo reloads=%d want 0",reloads)}
- state,stateErr:=readAgentRuntimeLifecycleState();if stateErr!=nil||state.Mode!=agentRuntimeLocked||!state.FailedApplyReceiptPending{t.Fatalf("interrupted Apply failure receipt not retained: %+v err=%v",state,stateErr)}
- if _,err:=os.Lstat(configTransactionRecoveryPath());err!=nil{t.Fatalf("journal must remain until Master receipt ACK: %v",err)}
-}
-
 func TestRecoverCommittedMihomoTransactionKeepsCandidateAndCleansOnlyOwnedBackups(t *testing.T){
  dir:=setupConfigTransactionFixture(t)
  transactionReloadMihomo=func()error{t.Fatal("committed recovery must not reload");return nil}
@@ -51,10 +27,10 @@ func TestRecoverCommittedMihomoTransactionKeepsCandidateAndCleansOnlyOwnedBackup
   Controller:transactionRecoveryFile{Data:[]byte("old-hash"),Existed:true}}
  if err:=writeConfigTransactionRecoveryRecord(record);err!=nil{t.Fatal(err)}
  for _,name:=range []string{"config.yaml","controller-route-cidrs.json","controller-config.yaml"}{writeRecoveryFixtureFile(t,filepath.Join(dir,name)+".previous",[]byte("old"))}
- writeRecoveryFixtureFile(t,filepath.Join(dir,"smartdns.conf.previous"),[]byte("legacy backup"))
+ writeRecoveryFixtureFile(t,filepath.Join(dir,"unowned-service.previous"),[]byte("unowned backup"))
  if err:=recoverInterruptedConfigTransaction();err!=nil{t.Fatal(err)}
  if got,_:=os.ReadFile(filepath.Join(dir,"config.yaml"));string(got)!="old-mihomo"{t.Fatalf("candidate changed: %q",got)}
- if _,err:=os.Stat(filepath.Join(dir,"smartdns.conf.previous"));err!=nil{t.Fatalf("legacy backup should remain untouched: %v",err)}
+ if _,err:=os.Stat(filepath.Join(dir,"unowned-service.previous"));err!=nil{t.Fatalf("unowned backup should remain untouched: %v",err)}
 }
 
 func TestRecoveryJournalRejectsMalformedOrUnknownFields(t *testing.T){
@@ -63,6 +39,7 @@ func TestRecoveryJournalRejectsMalformedOrUnknownFields(t *testing.T){
   `{"version":2,"phase":"prepared","mihomo":{"data":"","existed":false},"managed_routes":{"data":"","existed":false},"controller":{"data":"","existed":false}}`,
   `{"version":1,"phase":"prepared","mihomo":{"data":null,"existed":true},"managed_routes":{"data":"","existed":false},"controller":{"data":"","existed":false}}`,
   `{"version":1,"phase":"prepared","mihomo":{"data":"","existed":false},"managed_routes":{"data":"","existed":false},"controller":{"data":"","existed":false},"unexpected":true}`,
+  `{"version":1,"phase":"prepared","mihomo":{"data":"","existed":false},"managed_routes":{"data":"","existed":false},"controller":{"data":"","existed":false},"retired_service":{"data":"","existed":false}}`,
   `{"version":1,"version":1,"phase":"prepared","mihomo":{"data":"","existed":false},"managed_routes":{"data":"","existed":false},"controller":{"data":"","existed":false}}`,
  }
  for i,data:=range cases{

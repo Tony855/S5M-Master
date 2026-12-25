@@ -171,18 +171,7 @@ func readAgentRuntimeLifecycleState() (agentRuntimeLifecycleState, error) {
  if err := json.Unmarshal(data, &raw); err != nil { return agentRuntimeLifecycleState{}, fmt.Errorf("%w: %v", errAgentRuntimeStateCorrupt, err) }
  var version int
  if err := json.Unmarshal(raw["schema_version"], &version); err != nil { return agentRuntimeLifecycleState{}, fmt.Errorf("%w: missing schema version", errAgentRuntimeStateCorrupt) }
- migrated := version == 2
- if version != 2 && version != agentRuntimeStateSchemaVersion { return agentRuntimeLifecycleState{}, fmt.Errorf("%w: unsupported schema version %d", errAgentRuntimeStateCorrupt, version) }
- if migrated {
-  var oldCapability string
-  if err := json.Unmarshal(raw["capability"], &oldCapability); err != nil ||
-   (oldCapability != "smartdns" && oldCapability != "no_smartdns" && oldCapability != "routeros") {
-   return agentRuntimeLifecycleState{}, fmt.Errorf("%w: invalid legacy image capability", errAgentRuntimeStateCorrupt)
-  }
-  for _, key := range []string{"last_known_good_smartdns_sha256","applied_smartdns_sha256","pending_smartdns_sha256","failed_apply_smartdns_sha256","failed_apply_applied_smartdns_sha256"} { delete(raw,key) }
-  raw["schema_version"], _ = json.Marshal(agentRuntimeStateSchemaVersion)
-  raw["capability"], _ = json.Marshal(currentAgentRuntimeCapability())
- }
+ if version != agentRuntimeStateSchemaVersion { return agentRuntimeLifecycleState{}, fmt.Errorf("%w: unsupported schema version %d", errAgentRuntimeStateCorrupt, version) }
  normalized, err := json.Marshal(raw)
  if err != nil { return agentRuntimeLifecycleState{}, err }
  decoder := json.NewDecoder(bytes.NewReader(normalized))
@@ -191,7 +180,6 @@ func readAgentRuntimeLifecycleState() (agentRuntimeLifecycleState, error) {
  if err := decoder.Decode(&state); err != nil { return agentRuntimeLifecycleState{}, fmt.Errorf("%w: %v", errAgentRuntimeStateCorrupt, err) }
  if err := validateAgentRuntimeLifecycleState(state); err != nil { return agentRuntimeLifecycleState{}, err }
  if state.Capability != currentAgentRuntimeCapability() { return agentRuntimeLifecycleState{}, fmt.Errorf("%w: image capability changed from %s to %s", errAgentRuntimeStateCorrupt, state.Capability, currentAgentRuntimeCapability()) }
- if migrated { if err := writeAgentRuntimeLifecycleState(state); err != nil { return agentRuntimeLifecycleState{}, fmt.Errorf("persist migrated Agent lifecycle state: %w", err) } }
  return state, nil
 }
 

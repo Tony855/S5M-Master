@@ -235,58 +235,22 @@ func TestAgentFailedApplyReceiptKeepsRuntimeLocked(t *testing.T){
  if err:=beginAgentManagedPolicyApply(9,"req-9",digest);err!=nil{t.Fatalf("higher-generation repair should be allowed after receipt ACK: %v",err)}
 }
 
-func TestAgentRuntimeMigratesV2LifecycleStateWithoutLosingV2Receipts(t *testing.T){
- dir:=t.TempDir();t.Setenv("MIHOMO_HOME",dir)
+func TestAgentRuntimeRejectsUnsupportedLifecycleSchema(t *testing.T) {
+ dir:=t.TempDir()
+ t.Setenv("MIHOMO_HOME",dir)
  if err:=initializeAgentRuntimeLifecycleState();err!=nil{t.Fatal(err)}
- digest,failed:=testRuntimeDigest('a'),testRuntimeDigest('b')
- state,err:=readAgentRuntimeLifecycleState();if err!=nil{t.Fatal(err)}
- state.SchemaVersion=2
- state.Capability="smartdns"
- state.Mode=agentRuntimeLocked
- state.EverManaged=true
- state.PolicyActivated=true
- state.Generation=4
- state.AppliedGeneration=3
- state.AcknowledgedGeneration=3
- state.ActivatedGeneration=3
- state.PolicySHA256=digest
- state.LastKnownGoodSHA256=digest
- state.LastKnownGoodGeneration=3
- state.AppliedSHA256=digest
- state.ActivationReceiptPending=true
- state.LastActivatedRequestID="req-3"
- state.FailedApplyReceiptPending=true
- state.FailedApplyGeneration=4
- state.FailedApplyRequestID="req-4"
- state.FailedApplyPolicySHA256=failed
- state.FailedApplyAppliedSHA256=digest
- state.FailedApplyRollbackState="succeeded"
- state.FailedApplyMessage="rollback verified"
- state.LockReason="failed apply"
- data,err:=json.Marshal(state);if err!=nil{t.Fatal(err)}
- var raw map[string]any
- if err:=json.Unmarshal(data,&raw);err!=nil{t.Fatal(err)}
- raw["last_known_good_smartdns_sha256"]=testRuntimeDigest('f')
- raw["applied_smartdns_sha256"]=testRuntimeDigest('f')
- raw["pending_smartdns_sha256"]=""
- raw["failed_apply_smartdns_sha256"]=""
- raw["failed_apply_applied_smartdns_sha256"]=""
- legacy,err:=json.Marshal(raw);if err!=nil{t.Fatal(err)}
+ original,err:=os.ReadFile(agentRuntimeLifecycleStatePath())
+ if err!=nil{t.Fatal(err)}
+ var raw map[string]json.RawMessage
+ if err:=json.Unmarshal(original,&raw);err!=nil{t.Fatal(err)}
+ raw["schema_version"]=json.RawMessage("2")
+ legacy,err:=json.Marshal(raw)
+ if err!=nil{t.Fatal(err)}
  if err:=os.WriteFile(agentRuntimeLifecycleStatePath(),legacy,0600);err!=nil{t.Fatal(err)}
- migrated,err:=readAgentRuntimeLifecycleState();if err!=nil{t.Fatal(err)}
- if migrated.SchemaVersion!=3||migrated.Capability!="mihomo"{t.Fatalf("state not migrated: %+v",migrated)}
- if migrated.Mode!=agentRuntimeLocked||migrated.Generation!=4||migrated.AppliedGeneration!=3||
-  migrated.AcknowledgedGeneration!=3||migrated.ActivatedGeneration!=3||
-  migrated.LastKnownGoodGeneration!=3||migrated.LastKnownGoodSHA256!=digest||
-  !migrated.ActivationReceiptPending||migrated.LastActivatedRequestID!="req-3"||
-  !migrated.FailedApplyReceiptPending||migrated.FailedApplyGeneration!=4||
-  migrated.FailedApplyRequestID!="req-4"||migrated.FailedApplyPolicySHA256!=failed||
-  migrated.FailedApplyAppliedSHA256!=digest||migrated.FailedApplyRollbackState!="succeeded"||
-  migrated.FailedApplyMessage!="rollback verified"||migrated.LockReason!="failed apply" {
-  t.Fatalf("V2 generation/ACK/Activation/failure receipt/Locked state was not preserved: %+v",migrated)
- }
- persisted,err:=os.ReadFile(agentRuntimeLifecycleStatePath());if err!=nil{t.Fatal(err)}
- for _,key:=range []string{"smartdns","no_smartdns"}{if strings.Contains(string(persisted),key){t.Fatalf("retired lifecycle field/capability persisted: %s",key)}}
+ if _,err:=readAgentRuntimeLifecycleState();err==nil{t.Fatal("unsupported lifecycle schema must fail closed")}
+ persisted,err:=os.ReadFile(agentRuntimeLifecycleStatePath())
+ if err!=nil{t.Fatal(err)}
+ if string(persisted)!=string(legacy){t.Fatal("unsupported lifecycle state must remain untouched for recovery")}
 }
 
 func TestAgentRuntimeLifecycleRejectsSymlinkAndKeepsBoundVolumeLocked(t *testing.T){

@@ -101,12 +101,3 @@ func TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline(t *testing.T) {
   t.Fatalf("RouterOS first boot must keep TUN disabled: %#v", routerOS["tun"])
  }
 }
-
-func TestLegacyMihomoVolumeMigrationRemainsAnUpgradeOnlyEntrypoint(t *testing.T){
- script:=readAgentContractFile(t,"cont-init.d/15-legacy-mihomo-migrate")
- source:=readAgentContractFile(t,"legacy_mihomo_migration.go")
- if !strings.Contains(script,"--migrate-legacy-mihomo-config"){t.Fatal("legacy volume migration entrypoint is not wired")}
- if !strings.Contains(source,"127.0.0.1:6053")||!strings.Contains(source,"127.0.0.1:6054"){
-  t.Fatal("legacy volume migration no longer recognizes retired DNS listener addresses")
- }
-}

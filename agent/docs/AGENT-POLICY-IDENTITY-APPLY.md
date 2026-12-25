@@ -2,7 +2,7 @@
 
 S5M-Master is the single development, CI, and release source for the Server
 control plane and Agent execution plane. The Agent runs Mihomo on the remote
-node; the Server does not own or run a local Mihomo/SmartDNS dataplane.
+node; the Server does not own or run a local Mihomo dataplane.
 
 ## 1. One stable Agent identity
 
@@ -55,7 +55,7 @@ Each target-specific Apply record binds:
 - canonical Mihomo policy SHA-256;
 - image capability and schema version.
 
-There is no SmartDNS companion payload or digest. The Agent applies Mihomo
+The Agent applies Mihomo
 configuration, managed routes, and controller policy identity as one durable
 configuration transaction.
 

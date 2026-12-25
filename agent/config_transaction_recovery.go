@@ -128,25 +128,20 @@ func validateRecoverySnapshot(raw json.RawMessage, name string) error {
  return nil
 }
 
-// Legacy prepared journals included a SmartDNS snapshot. It is validated but
-// deliberately ignored: the new Agent no longer owns that service or file.
-// Mihomo, managed routes and controller hash are still recovered atomically.
+// Recovery journals contain only the active Mihomo transaction snapshots.
 func validateConfigTransactionRecoveryShape(data []byte) (map[string]json.RawMessage, error) {
  if err := rejectDuplicateJSONKeys(data); err != nil { return nil, fmt.Errorf("invalid recovery JSON: %w", err) }
  var root map[string]json.RawMessage
  if err := json.Unmarshal(data, &root); err != nil { return nil, err }
- if len(root) != 5 && len(root) != 6 { return nil, fmt.Errorf("recovery journal has unexpected top-level fields") }
+ if len(root) != 5 { return nil, fmt.Errorf("recovery journal has unexpected top-level fields") }
  for _, key := range []string{"version","phase","mihomo","managed_routes","controller"} {
   if raw, ok := root[key]; !ok || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) { return nil, fmt.Errorf("missing required field %q", key) }
  }
  for _, key := range []string{"mihomo","managed_routes","controller"} {
   if err := validateRecoverySnapshot(root[key], key); err != nil { return nil, err }
  }
- if raw, ok := root["smartdns"]; ok {
-  if err := validateRecoverySnapshot(raw, "legacy smartdns"); err != nil { return nil, err }
- }
  for key := range root {
-  if key != "version" && key != "phase" && key != "mihomo" && key != "managed_routes" && key != "controller" && key != "smartdns" {
+  if key != "version" && key != "phase" && key != "mihomo" && key != "managed_routes" && key != "controller" {
    return nil, fmt.Errorf("unknown recovery field %q", key)
   }
  }
@@ -159,9 +154,6 @@ func readConfigTransactionRecoveryRecord() (configTransactionRecoveryRecord, err
  if err != nil { return record, err }
  root, err := validateConfigTransactionRecoveryShape(data)
  if err != nil { return record, fmt.Errorf("配置事务恢复记录结构无效: %w", err) }
- // Remove the retired field before strict decoding. This accepts old volumes
- // without reintroducing SmartDNS state into the new runtime model.
- delete(root, "smartdns")
  normalized, err := json.Marshal(root)
  if err != nil { return record, err }
  decoder := json.NewDecoder(bytes.NewReader(normalized))

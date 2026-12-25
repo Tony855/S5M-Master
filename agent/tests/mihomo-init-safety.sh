@@ -19,7 +19,6 @@ run_init() {
   MIHOMO_HOME="$1" \
   MIHOMO_BIN="$TMP/mihomo-installed" \
   DEFAULT_CONFIG_PATH="${2:-$TMP/default.yaml}" \
-  LEGACY_CONFIG_PATH="$TMP/legacy/config.yaml" \
     sh "$INIT"
 }
 
@@ -86,17 +85,6 @@ printf 'sentinel\n' > "$TMP/sentinel"
 ln -s "$TMP/sentinel" "$BAD_CONFIG/config.yaml"
 if run_init "$BAD_CONFIG"; then
   echo "symlinked config unexpectedly accepted" >&2
-  exit 1
-fi
-test "$(cat "$TMP/sentinel")" = sentinel
-
-# A symlinked no-SmartDNS migration backup must be rejected.
-BAD_BACKUP="$TMP/bad-backup"
-mkdir -p "$BAD_BACKUP"
-printf 'secret: preserved\n' > "$BAD_BACKUP/config.yaml"
-ln -s "$TMP/sentinel" "$BAD_BACKUP/config.yaml.pre-no-smartdns"
-if run_init "$BAD_BACKUP"; then
-  echo "symlinked migration backup unexpectedly accepted" >&2
   exit 1
 fi
 test "$(cat "$TMP/sentinel")" = sentinel
