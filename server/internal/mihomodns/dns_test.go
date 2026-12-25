@@ -74,8 +74,6 @@ func TestApplyPreservesRefusedDefaultAndRoutesExplicitPolicies(t *testing.T) {
     geosite:cn:
       - https://dns.alidns.com/dns-query
       - https://doh.pub/dns-query
-    "+.v2net.cc":
-      - tls://dns.alidns.com:853
 proxy-groups:
   - name: PROXY
     type: select
