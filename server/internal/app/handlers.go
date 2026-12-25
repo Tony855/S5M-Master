@@ -830,7 +830,7 @@ func (a *App) handleImportProxies(w http.ResponseWriter, r *http.Request) {
 	for _, p := range proxies {
 		if err := a.store.CreateProxyWithAgentBindingsContext(r.Context(), p, in.AgentMachineCodes); err != nil {
 			p.Name = p.Name + "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-			if err := a.store.CreateProxyWithAgentBindings(p, in.AgentMachineCodes); err != nil {
+			if err := a.store.CreateProxyWithAgentBindingsContext(r.Context(), p, in.AgentMachineCodes); err != nil {
 				failReasons = append(failReasons, fmt.Sprintf("节点 %q 存入失败", p.Name))
 				continue
 			}
