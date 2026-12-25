@@ -49,6 +49,13 @@ func BenchmarkAgentListHandler(b *testing.B) {
 				); err != nil {
 					b.Fatalf("mark Agent %s registered: %v", code, err)
 				}
+				configYAML := fmt.Sprintf("mixed-port: 7890\nmode: rule\n# benchmark Agent %s\n", code)
+				if _, err := store.db.Exec(
+					"INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,CURRENT_TIMESTAMP)",
+					code, configYAML,
+				); err != nil {
+					b.Fatalf("seed node config for Agent %s: %v", code, err)
+				}
 			}
 
 			app := &App{store: store}
@@ -66,6 +73,9 @@ func BenchmarkAgentListHandler(b *testing.B) {
 			initial := request()
 			if got := strings.Count(initial.Body.String(), `"token_configured":true`); got != fleetSize {
 				b.Fatalf("Agent list returned %d configured Agents, want %d", got, fleetSize)
+			}
+			if got := strings.Count(initial.Body.String(), `"desired_config_sha256":"`); got != fleetSize {
+				b.Fatalf("Agent list returned %d desired config hashes, want %d", got, fleetSize)
 			}
 			b.SetBytes(int64(initial.Body.Len()))
 			b.ReportAllocs()
