@@ -32,7 +32,7 @@ repeats the format check for both the embedded source and staged candidate.
 ## Startup contract
 
 The build stage downloads, digest-verifies, and format-validates the database
-independently of Agent DNS, SmartDNS, Mihomo routing, or a proxy egress route.
+independently of Agent DNS, Mihomo routing, or a proxy egress route.
 Every image variant carries that verified artifact. During s6 container
 initialization, the Agent takes a cross-process `mkdir` lock on the persistent
 Mihomo home before inspecting or changing the database, then:
@@ -47,7 +47,7 @@ Mihomo home before inspecting or changing the database, then:
    status persistence fails, the candidate and failure diagnostics remain in place
    and initialization exits nonzero.
 6. Runs `mihomo -t` against the exact persisted config and MMDB before any
-   supervised Mihomo or SmartDNS service starts.
+   supervised Mihomo service starts.
 
 This makes first boot independent of runtime DNS and avoids a GeoIP download
 recursion through the proxy being initialized. A failed integrity check or
