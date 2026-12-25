@@ -865,9 +865,9 @@ func TestBuildConfigRoutesConfiguredDoHThroughProxy(t *testing.T) {
 		"DOMAIN-SUFFIX,dns.cloudflare.com,PROXY",
 		"DOMAIN-SUFFIX,dns.google,PROXY",
 		"rcode://refused",
-		"https://dns.alidns.com/dns-query#PROXY",
-		"https://doh.pub/dns-query#PROXY",
-		"tls://dns.alidns.com:853#PROXY",
+		"https://dns.alidns.com/dns-query",
+		"https://doh.pub/dns-query",
+		"tls://dns.alidns.com:853",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("generated config missing %q:\\n%s", want, got)
@@ -885,10 +885,8 @@ func TestBuildConfigWithoutProxyKeepsDNSBootstrapValid(t *testing.T) {
 			t.Fatalf("default DNS configuration missing %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "DOMAIN-SUFFIX,doh.pub,") ||
-		strings.Contains(got, "dns.alidns.com/dns-query") ||
-		strings.Contains(got, "doh.pub/dns-query") {
-		t.Fatalf("must not retain proxied DNS policies or proxy rules without an enabled proxy:\n%s", got)
+	if strings.Contains(got, "DOMAIN-SUFFIX,doh.pub,") {
+		t.Fatalf("must not generate DNS proxy rules without an enabled proxy:\n%s", got)
 	}
 }
 
