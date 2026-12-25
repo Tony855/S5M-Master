@@ -184,8 +184,8 @@ assert.equal(source.includes('updated_at: formatAgentTimestamp(last)'), true,
   'initial Agent list uses authenticated heartbeat time for last report');
 assert.equal(source.includes('updated_at: formatAgentTimestamp(receivedAt)'), true,
   'live heartbeat uses server heartbeat receive time');
-assert.equal(source.includes('updated_at: formatAgentTimestamp(Math.floor(receivedAt / 1000))'), true,
-  'live telemetry uses server receive time for last-report display');
+assert.equal(source.includes('const telemetryUpdatedAt = formatAgentTimestamp(Math.floor(receivedAt / 1000))'), true,
+  'live telemetry derives the last-report display time from server receive time');
 assert.equal(source.includes('new Date(receivedAt).toLocaleString()'), false,
   'telemetry timestamps must not use a second display format');
 
