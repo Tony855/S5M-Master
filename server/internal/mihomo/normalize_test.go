@@ -30,3 +30,21 @@ func TestValidateUniqueYAMLMappingKeysRejectsMergeKeys(t *testing.T) {
 		t.Fatalf("expected YAML merge-key rejection, got normalized=%q err=%v", normalized, err)
 	}
 }
+
+func TestNormalizeAgentProxyConfigDoesNotInjectOrHideFallbackFields(t *testing.T) {
+	withoutFallback, err := NormalizeAgentProxyConfig("mode: rule\ndns:\n  enable: true\nproxies: []\nrules: []\n")
+	if err != nil {
+		t.Fatalf("normalize config without fallback: %v", err)
+	}
+	if strings.Contains(withoutFallback, "fallback:") || strings.Contains(withoutFallback, "fallback-filter:") {
+		t.Fatalf("normalizer injected unsupported fallback settings:\n%s", withoutFallback)
+	}
+
+	withFallback, err := NormalizeAgentProxyConfig("mode: rule\ndns:\n  enable: true\n  fallback:\n    - https://legacy.example/dns-query\n  fallback-filter:\n    geoip: true\nproxies: []\nrules: []\n")
+	if err != nil {
+		t.Fatalf("normalize legacy config with fallback: %v", err)
+	}
+	if !strings.Contains(withFallback, "fallback:") || !strings.Contains(withFallback, "fallback-filter:") {
+		t.Fatalf("normalizer must preserve unsupported input fields for explicit template validation, rather than silently deleting them:\n%s", withFallback)
+	}
+}
