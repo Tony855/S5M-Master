@@ -34,6 +34,10 @@ assert.match(agents[0], /else \{\s*console\.warn\('静默刷新实例失败，�
 
 const logs = source.match(/const loadSystemLogs = async \(\) => \{[\s\S]*?\n    \};/);
 assert.ok(logs, 'system log loader must exist');
+assert.match(logs[0], /if \(loadingSystemLogs\.value\) \{[\s\S]*systemLogsReloadQueued = true;[\s\S]*return;/,
+  'concurrent system log loads must coalesce into one follow-up request');
+assert.match(logs[0], /if \(systemLogsReloadQueued\) \{[\s\S]*systemLogsReloadQueued = false;[\s\S]*loadSystemLogs\(\)/,
+  'a queued system log refresh must run after the active request releases its lock');
 assert.match(logs[0], /typeof data\.logs !== 'string'/,
   'missing or malformed logs must be a read failure, not an empty log result');
 assert.match(logs[0], /systemLogs\.value = data\.logs/);
@@ -109,3 +113,14 @@ assert.match(source, /filteredProxies\.value\.every\(row => selectedProxyIdSet\.
   'select-all state must use constant-time membership checks');
 assert.match(html, /selectedProxyIdSet\.has\(Number\(item\.id\)\)/,
   'mobile proxy cards must use constant-time selection membership checks');
+
+const machineProxyModes = source.match(/const loadMachineProxyModes = async \(items\) => \{[\s\S]*?\n    \};/);
+assert.ok(machineProxyModes, 'machine proxy mode loader must exist');
+assert.match(machineProxyModes[0], /if \(machineProxyModesRequestActive\) \{[\s\S]*machineProxyModesQueuedCodes\.add\(code\)/,
+  'overlapping proxy-mode batches must be coalesced instead of issuing duplicate requests');
+assert.match(machineProxyModes[0], /machineProxyModesQueuedCodes\.has\(code\)/,
+  'a queued follow-up must retain loading state for codes awaiting the next batch');
+assert.match(machineProxyModes[0], /if \(machineProxyModesQueuedCodes\.size > 0\) \{[\s\S]*machineProxyModesQueuedCodes\.clear\(\)[\s\S]*loadMachineProxyModes\(/,
+  'queued proxy-mode codes must be fetched after the active batch releases its lock');
+assert.match(machineProxyModes[0], /machineProxyModeLoadGeneration\[code\] === generations\[code\]/,
+  'proxy-mode generation fencing must remain in place to reject stale responses');
