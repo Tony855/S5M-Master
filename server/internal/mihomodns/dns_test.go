@@ -95,9 +95,8 @@ proxy-groups:
 		got[1] != "https://doh.pub/dns-query#PROXY" {
 		t.Fatalf("CN policy must use encrypted PROXY-routed resolvers: %#v", got)
 	}
-	if got := policy["+.v2net.cc"].([]any); len(got) != 1 ||
-		got[0] != "tls://dns.alidns.com:853#PROXY" {
-		t.Fatalf("v2net policy must use encrypted PROXY-routed DoT: %#v", got)
+	if _, exists := policy["+.v2net.cc"]; exists {
+		t.Fatalf("v2net.cc must not have a dedicated DNS policy: %#v", policy["+.v2net.cc"])
 	}
 }
 
