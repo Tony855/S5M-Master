@@ -2131,7 +2131,7 @@ func startMihomoDataPlane(expectedDigest string) error {
 	if controllerConfigHash(controllerData) != expectedDigest { return fmt.Errorf("待激活主控配置摘要与 Master ACK 不一致，拒绝启动 Mihomo") }
 	output, err := exec.Command("s6-svc", "-u", "/run/service/mihomo").CombinedOutput()
 	if err != nil { return fmt.Errorf("请求启动 Mihomo 服务失败: %v: %s", err, strings.TrimSpace(string(output))) }
-	output, err = exec.Command("s6-svwait", "-U", "-t", "30000", "/run/service/mihomo").CombinedOutput()
+	output, err = exec.Command("s6-svwait", "-u", "-t", "30000", "/run/service/mihomo").CombinedOutput()
 	if err != nil { return fmt.Errorf("等待 Mihomo 服务启动失败: %v: %s", err, strings.TrimSpace(string(output))) }
 	return waitForMihomoRuntimeReady(45 * time.Second)
 }
