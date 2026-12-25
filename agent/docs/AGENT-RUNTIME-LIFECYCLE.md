@@ -21,6 +21,21 @@ uses the same Agent policy lifecycle with its platform-specific Mihomo setup.
    recovery preserves candidate/partial state and diagnostics; it never restores
    an older active policy as a fallback.
 
+## Process supervision
+
+s6 is the sole process supervisor for both the Agent control plane and Mihomo.
+The Agent service starts independently and is ordered before the Mihomo service.
+The Mihomo service checks the durable startup authorization gate while Pending
+or Locked; after authorization it uses `exec` to replace the gate process with
+the Mihomo binary. Therefore the PID supervised by `s6-supervise` is Mihomo
+itself, not a shell-owned child process.
+
+Apply and authorization-revocation paths stop Mihomo through `s6-svc` while
+leaving the Agent control channel running. The exact same service topology and
+lifecycle contract are used by the standard and RouterOS images. There is no
+second child-process supervisor or periodic process-kill loop inside the
+Mihomo service script.
+
 ## Lifecycle states
 
 - `bootstrap_direct`: clean, never-managed installation.
