@@ -117,6 +117,6 @@ fi
 S5M_AGENT_BINARY="${S5M_AGENT_BINARY:-/app/s5m-agent}"
 "${S5M_AGENT_BINARY}" --recover-config-transaction-before-services
 
-# Ensure the controller domain has a dedicated DoT bootstrap path before
-# Mihomo and the Agent services start. This also repairs existing volumes.
+# Enforce ordinary DNS policy and the controller/v2net.cc DIRECT routing
+# rules before Mihomo and the Agent services start. This also repairs existing volumes.
 "${S5M_AGENT_BINARY}" --ensure-v2net-dns-bootstrap-before-services
