@@ -2648,6 +2648,9 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 	conn, response, err := dialer.Dial(base.String(), header)
 	if err != nil {
 		if response != nil {
+			if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+				return &agentCredentialRejectedError{statusCode: response.StatusCode}
+			}
 			return fmt.Errorf("WebSocket 握手失败：HTTP %d：%w", response.StatusCode, err)
 		}
 		return fmt.Errorf("WebSocket 连接失败：%w", err)
