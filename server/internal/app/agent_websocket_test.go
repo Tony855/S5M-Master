@@ -2061,6 +2061,8 @@ func TestAgentWebSocketProcessesHighFrequencyTelemetryBurst(t *testing.T) {
 			"mihomo_healthy": true,
 			"config_sha256": strings.Repeat("a", 64),
 			"last_error": "",
+			"traffic_error": "",
+			"connections_error": "",
 		}
 		if err := conn.WriteJSON(map[string]any{"type": "telemetry", "id": fmt.Sprintf("telemetry-%d", i), "status": status}); err != nil {
 			conn.Close()
