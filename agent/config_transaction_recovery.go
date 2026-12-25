@@ -221,7 +221,7 @@ func recoverInterruptedConfigTransactionWithRuntimeChecks(_ bool) error {
    return nil
   case state.Mode == agentRuntimeManaged && record.Phase == "staged":
    // A staged Managed generation with no pending receipt has completed activation ACK.
-  case state.Mode == agentRuntimeLocked:
+  case state.Mode == agentRuntimeLocked && !state.FailedApplyReceiptPending && !state.ActivationReceiptPending:
    // Locked with no pending receipt remains fail-closed; finish interrupted cleanup.
   default:
    return fmt.Errorf("prepared/staged transaction has no matching durable lifecycle receipt; preserve journal and refuse startup")
