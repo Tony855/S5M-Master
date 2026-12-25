@@ -1,6 +1,10 @@
 name: Build and publish S5M-Agent image
 
 on:
+  pull_request:
+    paths:
+      - "agent/**"
+      - ".github/workflows/s5m-agent-image.yml"
   workflow_dispatch:
     inputs:
       version:
@@ -17,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: s5m-agent-image-${{ inputs.version }}
+  group: s5m-agent-image-${{ github.event.pull_request.number || inputs.version }}
   cancel-in-progress: false
 
 jobs:
@@ -42,7 +46,7 @@ jobs:
         id: validate
         shell: bash
         env:
-          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_VERSION: ${{ inputs.version || '0.0.0' }}
           DOCKERFILE: ${{ matrix.dockerfile }}
         run: |
           set -Eeuo pipefail
