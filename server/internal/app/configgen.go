@@ -516,7 +516,7 @@ func buildConfigFromProxiesWithMode(proxies []Proxy, machineCode, secret, routin
 
 	// The complete v2net.cc domain family is intentionally routed DIRECT.
 	// Keep the exact controller hostname rule as an additional bootstrap guarantee.
-	rules := []string{"DOMAIN-SUFFIX,v2net.cc,DIRECT"}
+	rules := []string{}
 	if strings.TrimSpace(controllerHost) == "" {
 		controllerHost = "bind.v2net.cc"
 	}
@@ -531,6 +531,9 @@ func buildConfigFromProxiesWithMode(proxies []Proxy, machineCode, secret, routin
 			rules = append(rules, fmt.Sprintf("DOMAIN,%s,DIRECT", controllerHost))
 		}
 	}
+	// The full v2net.cc domain family intentionally uses DIRECT, after the
+	// exact controller rule to match Agent runtime normalization.
+	rules = append(rules, "DOMAIN-SUFFIX,v2net.cc,DIRECT")
 
 	// Mihomo's own DoH bootstrap uses independent literal-IP DNS.
 	if len(outs) > 0 && routingMode != "global" && routingMode != "return" {
