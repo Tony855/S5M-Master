@@ -2022,3 +2022,85 @@ func TestSanitizeAgentStatusDropsLegacySubsystemTelemetry(t *testing.T) {
 		if _, ok := status[key]; ok { t.Errorf("legacy status field %q was not discarded", key) }
 	}
 }
+
+
+func TestAgentWebSocketProcessesHighFrequencyTelemetryBurst(t *testing.T) {
+	app, code, token := websocketTestApp(t)
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil {
+		server.Close()
+		t.Fatalf("dial authenticated WebSocket: %v", err)
+	}
+	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil {
+		conn.Close()
+		server.Close()
+		t.Fatalf("read welcome: %v", err)
+	}
+	if welcome["type"] != "welcome" {
+		conn.Close()
+		server.Close()
+		t.Fatalf("welcome type = %#v", welcome["type"])
+	}
+
+	const frames = 64
+	for i := 0; i < frames; i++ {
+		status := map[string]any{
+			"upload_speed": float64(i + 1),
+			"download_speed": float64((i + 1) * 2),
+			"connections": float64(i % 8),
+			"upload_total": float64(1000 + i),
+			"download_total": float64(2000 + i),
+			"mihomo_version": "telemetry-burst-test",
+			"mihomo_healthy": true,
+			"config_sha256": strings.Repeat("a", 64),
+			"last_error": "",
+			"traffic_error": "",
+			"connections_error": "",
+		}
+		if err := conn.WriteJSON(map[string]any{"type": "telemetry", "id": fmt.Sprintf("telemetry-%d", i), "status": status}); err != nil {
+			conn.Close()
+			server.Close()
+			t.Fatalf("write telemetry frame %d: %v", i, err)
+		}
+	}
+	// Wait until the server has consumed the entire burst before closing the
+	// socket or httptest server. A successful WriteJSON only means the frame
+	// reached the local network stack, not that the handler processed it.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		app.agentWSMu.Lock()
+		gotSeq := app.agentTelemetrySeq[code]
+		app.agentWSMu.Unlock()
+		if gotSeq == frames {
+			break
+		}
+		if time.Now().After(deadline) {
+			conn.Close()
+			server.Close()
+			t.Fatalf("processed telemetry sequence = %d, want %d", gotSeq, frames)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "test complete"), time.Now().Add(time.Second))
+	_ = conn.Close()
+	server.Close()
+
+	settings, err := app.store.GetSettings()
+	if err != nil {
+		t.Fatalf("read persisted Agent status: %v", err)
+	}
+	var saved map[string]any
+	if err := json.Unmarshal([]byte(settings["agent_status_"+code]), &saved); err != nil {
+		t.Fatalf("decode persisted Agent status: %v", err)
+	}
+	if saved["upload_speed"] != float64(1) || saved["download_speed"] != float64(2) {
+		t.Fatalf("first persisted telemetry snapshot = %#v, want first frame values (persistence is throttled)", saved)
+	}
+}
