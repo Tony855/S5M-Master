@@ -2125,7 +2125,10 @@ func stopMihomoDataPlane() error {
 }
 
 // startMihomoDataPlane is called only after durable Master ACK authorizes activation.
-func startMihomoDataPlane() error {
+func startMihomoDataPlane(expectedDigest string) error {
+	controllerData, err := os.ReadFile(controllerConfigPath())
+	if err != nil { return fmt.Errorf("读取已提交的主控配置摘要失败: %w", err) }
+	if controllerConfigHash(controllerData) != expectedDigest { return fmt.Errorf("待激活主控配置摘要与 Master ACK 不一致，拒绝启动 Mihomo") }
 	output, err := exec.Command("s6-svc", "-u", "/run/service/mihomo").CombinedOutput()
 	if err != nil { return fmt.Errorf("请求启动 Mihomo 服务失败: %v: %s", err, strings.TrimSpace(string(output))) }
 	output, err = exec.Command("s6-svwait", "-U", "-t", "30000", "/run/service/mihomo").CombinedOutput()
@@ -2698,7 +2701,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				return fmt.Errorf("本地 Activated receipt retry state 不完整")
 			}
 			if state.Mode == agentRuntimeManaged {
-				if err := startMihomoDataPlane(); err != nil {
+				if err := startMihomoDataPlane(state.PolicySHA256); err != nil {
 					stopErr := stopMihomoDataPlane()
 					failureErr := recordAgentManagedActivationFailure(state.ActivatedGeneration, state.LastActivatedRequestID,
 						state.PolicySHA256, currentAgentAppliedDigest(), "Mihomo 启动或运行规则健康检查失败: "+safeMihomoValidationDiagnostic([]byte(err.Error())))
@@ -2974,6 +2977,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 					if err := acknowledgeAgentManagedPolicyFailure(configResponse.ConfigGeneration, configRequestID, configHash); err != nil {
 						return recordAgentConfigSyncFailure(fmt.Errorf("服务器已确认失败 Apply，但本地无法清除收据重试锁存: %w", err))
 					}
+					if err := finalizeAgentConfigTransaction(); err != nil { return recordAgentConfigSyncFailure(fmt.Errorf("失败 Apply 收据已确认，但事务证据清理失败: %w", err)) }
 				}
 				break
 			}
