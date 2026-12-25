@@ -1904,7 +1904,7 @@ func TestEnsureV2NetDirectRuleDeduplicatesExistingRules(t *testing.T) {
 	}
 }
 
-func TestEnsureV2NetDNSBootstrapMigratesLegacyBroadPolicyToExactController(t *testing.T) {
+func TestEnsureV2NetDNSBootstrapPreservesV2NetDirectSuffixAndUsesOrdinaryDNS(t *testing.T) {
 	cfg := map[string]interface{}{
 		"dns": map[string]interface{}{
 			"nameserver-policy": map[string]interface{}{
@@ -1918,7 +1918,7 @@ func TestEnsureV2NetDNSBootstrapMigratesLegacyBroadPolicyToExactController(t *te
 		},
 	}
 	if !ensureV2NetDirectRule(cfg, "control.example.net") {
-		t.Fatal("expected legacy broad direct rule to be replaced")
+		t.Fatal("expected exact controller direct rule to be inserted")
 	}
 	changed, err := ensureV2NetDNSBootstrap(cfg, "control.example.net")
 	if err != nil || !changed {
@@ -1936,13 +1936,17 @@ func TestEnsureV2NetDNSBootstrapMigratesLegacyBroadPolicyToExactController(t *te
 		t.Fatalf("existing domestic DNS policy was not preserved: %#v", policy)
 	}
 	rules := cfg["rules"].([]interface{})
+	foundSuffixDirect := false
 	for _, raw := range rules {
 		if raw == "DOMAIN-SUFFIX,v2net.cc,DIRECT" {
-			t.Fatalf("broad controller direct bypass survived migration: %#v", rules)
+			foundSuffixDirect = true
 		}
 	}
-	if rules[0] != "DOMAIN,control.example.net,DIRECT" {
-		t.Fatalf("exact controller direct rule must precede all fallback rules: %#v", rules)
+	if !foundSuffixDirect {
+		t.Fatalf("intentional v2net.cc suffix DIRECT rule was removed: %#v", rules)
+	}
+	if rules[0] != "DOMAIN,control.example.net,DIRECT" || rules[1] != "DOMAIN-SUFFIX,v2net.cc,DIRECT" {
+		t.Fatalf("exact controller rule and v2net suffix DIRECT rule ordering is wrong: %#v", rules)
 	}
 }
 
