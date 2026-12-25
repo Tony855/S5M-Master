@@ -141,30 +141,31 @@ func TestConfigTransactionCommitsMihomoRoutesAndControllerHash(t *testing.T) {
  if _,err:=os.Lstat(configTransactionRecoveryPath());!os.IsNotExist(err){t.Fatalf("committed journal remains: %v",err)}
 }
 
-func TestConfigTransactionRollsBackMihomoRoutesAndHashOnReloadFailure(t *testing.T) {
+func TestConfigTransactionFailurePreservesCandidateAndNeverReloadsOldPolicy(t *testing.T) {
  dir:=setupConfigTransactionFixture(t)
  setSuccessfulMihomoTransactionSeams(t)
  reloads:=0
- transactionReloadMihomo=func()error{reloads++;if reloads==1{return errors.New("candidate reload failed")};return nil}
+ transactionReloadMihomo=func()error{reloads++;return errors.New("candidate reload failed")}
  err:=applyAgentConfigTransaction([]byte("candidate-mihomo"),"")
- if err==nil||configTransactionRollbackState(err)!="succeeded"{t.Fatalf("expected successful rollback receipt, got %v",err)}
+ if err==nil||configTransactionRollbackState(err)!="not_attempted"{t.Fatalf("expected fail-stop receipt, got %v",err)}
+ if reloads!=1{t.Fatalf("reload count=%d; rollback must not reload prior policy",reloads)}
  for name,want:=range map[string]string{
-  "config.yaml":"old-mihomo",
-  "controller-route-cidrs.json":"[\"192.0.2.10/32\"]",
+  "config.yaml":"candidate-mihomo",
+  "controller-route-cidrs.json":"[\"198.51.100.44/32\"]",
   "controller-config.yaml":"old-controller-hash",
  }{
-  got,readErr:=os.ReadFile(filepath.Join(dir,name));if readErr!=nil||string(got)!=want{t.Fatalf("%s not restored: %q err=%v",name,got,readErr)}
+  got,readErr:=os.ReadFile(filepath.Join(dir,name));if readErr!=nil||string(got)!=want{t.Fatalf("%s changed unexpectedly: %q err=%v",name,got,readErr)}
  }
- if _,statErr:=os.Lstat(configTransactionRecoveryPath());!os.IsNotExist(statErr){t.Fatalf("successful rollback journal remains: %v",statErr)}
+ if _,statErr:=os.Stat(configTransactionRecoveryPath());statErr!=nil{t.Fatalf("fail-stop journal must remain: %v",statErr)}
 }
 
-func TestConfigTransactionRetainsJournalWhenRollbackReloadFails(t *testing.T) {
+func TestConfigTransactionMutationFailureRetainsJournalAndReportsNotAttempted(t *testing.T) {
  setupConfigTransactionFixture(t)
  setSuccessfulMihomoTransactionSeams(t)
- transactionReloadMihomo=func()error{return errors.New("reload unavailable")}
+ transactionMergeMihomo=func([]byte,string)(bool,error){return false,errors.New("partial merge failed")}
  err:=applyAgentConfigTransaction([]byte("candidate-mihomo"),"")
- if err==nil||configTransactionRollbackState(err)!="failed"{t.Fatalf("expected failed rollback receipt, got %v",err)}
- if _,statErr:=os.Stat(configTransactionRecoveryPath());statErr!=nil{t.Fatalf("failed rollback must retain journal: %v",statErr)}
+ if err==nil||configTransactionRollbackState(err)!="not_attempted"{t.Fatalf("expected not-attempted failure receipt, got %v",err)}
+ if _,statErr:=os.Stat(configTransactionRecoveryPath());statErr!=nil{t.Fatalf("fail-stop journal must remain: %v",statErr)}
 }
 
 func TestConfigTransactionDoesNotMutateBeforeJournalIsDurable(t *testing.T) {
