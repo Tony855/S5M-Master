@@ -105,6 +105,14 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 		}
 		return nil
 	}
+	deleteMappingKey := func(mapping *yaml.Node, key string) {
+		for i := 0; i+1 < len(mapping.Content); i += 2 {
+			if mapping.Content[i].Value == key {
+				mapping.Content = append(mapping.Content[:i], mapping.Content[i+2:]...)
+				return
+			}
+		}
+	}
 	deleteKeys := map[string]bool{"mixed-port": true, "port": true, "socks-port": true, "redir-port": true, "tproxy-port": true, "listeners": true, "allow-lan": true, "bind-address": true, "external-controller": true}
 	filtered := make([]*yaml.Node, 0, len(root.Content))
 	for i := 0; i+1 < len(root.Content); i += 2 {
@@ -121,8 +129,23 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 	setScalar(root, "bind-address", "127.0.0.1", "!!str")
 	setScalar(root, "external-controller", "127.0.0.1:8088", "!!str")
 	setScalar(root, "find-process-mode", "strict", "!!str")
-	// Preserve AAAA answers end-to-end; TUN auto-route handles IPv6 traffic.
-	setScalar(root, "ipv6", "true", "!!bool")
+	// The root ipv6 switch is authoritative. Existing configs default to enabled,
+	// while an explicit false from the administrator must survive normalization.
+	ipv6Enabled := true
+	if ipv6Node := mappingValue(root, "ipv6"); ipv6Node != nil {
+		if ipv6Node.Kind != yaml.ScalarNode || ipv6Node.Tag != "!!bool" {
+			return "", fmt.Errorf("Agent Mihomo ipv6 必须是布尔值")
+		}
+		switch strings.ToLower(strings.TrimSpace(ipv6Node.Value)) {
+		case "true":
+			ipv6Enabled = true
+		case "false":
+			ipv6Enabled = false
+		default:
+			return "", fmt.Errorf("Agent Mihomo ipv6 必须是 true 或 false")
+		}
+	}
+	setScalar(root, "ipv6", strconv.FormatBool(ipv6Enabled), "!!bool")
 
 	// Keep the controller's own hostname out of fake-IP answers to avoid breaking
 	// Agent registration/heartbeats when strict-route TUN is enabled.
@@ -146,9 +169,13 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 				&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "fake-ip-filter"}, filter)
 		}
 	}
-	// Preserve AAAA answers and keep local/private/controller names out of fake-IP.
-	setScalar(dns, "ipv6", "true", "!!bool")
-	setScalar(dns, "fake-ip-range6", "fdfe:dcba:9876::1/64", "!!str")
+	// Keep DNS AAAA and IPv6 Fake-IP behavior aligned with the root IPv6 switch.
+	setScalar(dns, "ipv6", strconv.FormatBool(ipv6Enabled), "!!bool")
+	if ipv6Enabled {
+		setScalar(dns, "fake-ip-range6", "fdfe:dcba:9876::1/64", "!!str")
+	} else {
+		deleteMappingKey(dns, "fake-ip-range6")
+	}
 	setScalar(dns, "fake-ip-filter-mode", "blacklist", "!!str")
 	for _, pattern := range []string{"*.lan", "*.local", "geosite:private", "v2net.cc", "*.v2net.cc", "+.v2net.cc", "bind.v2net.cc"} {
 		found := false
