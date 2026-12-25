@@ -240,21 +240,25 @@ func (s *Store) QueueAuthorizedAgentCommandContext(ctx context.Context, machineC
 // the matching Agent command, and records the administrator audit event. The
 // credential row lock shares the same revocation boundary as command delivery.
 func (s *Store) SaveAgentHostIsolationDesiredState(machineCode, stateKey, stateJSON, commandJSON, actor string, generation int64, digest string) error {
-	tx, err := s.db.Beginx()
+	return s.SaveAgentHostIsolationDesiredStateContext(context.Background(), machineCode, stateKey, stateJSON, commandJSON, actor, generation, digest)
+}
+
+func (s *Store) SaveAgentHostIsolationDesiredStateContext(ctx context.Context, machineCode, stateKey, stateJSON, commandJSON, actor string, generation int64, digest string) error {
+	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil { return err }
 	defer tx.Rollback()
 
 	var token, globalToken string
-	if err := tx.QueryRow(`SELECT value FROM settings WHERE key=? FOR UPDATE`, "agent_machine_"+machineCode).Scan(&token); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=? FOR UPDATE`, "agent_machine_"+machineCode).Scan(&token); err != nil {
 		if err == sql.ErrNoRows { return fmt.Errorf("Agent binding is no longer authorized") }
 		return fmt.Errorf("读取 Agent 绑定授权失败: %w", err)
 	}
-	err = tx.QueryRow(`SELECT value FROM settings WHERE key='agent_token' FOR SHARE`).Scan(&globalToken)
+	err = tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key='agent_token' FOR SHARE`).Scan(&globalToken)
 	if err != nil && err != sql.ErrNoRows { return fmt.Errorf("读取全局 Agent 授权配置失败: %w", err) }
 	if strings.TrimSpace(token) == "" || token == globalToken { return fmt.Errorf("Agent binding is no longer authorized") }
 
 	var before string
-	err = tx.QueryRow(`SELECT value FROM settings WHERE key=? FOR UPDATE`, stateKey).Scan(&before)
+	err = tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=? FOR UPDATE`, stateKey).Scan(&before)
 	if err != nil && err != sql.ErrNoRows { return fmt.Errorf("读取旧白名单审计快照失败: %w", err) }
 	var currentGeneration uint64
 	if before != "" {
@@ -279,10 +283,10 @@ func (s *Store) SaveAgentHostIsolationDesiredState(machineCode, stateKey, stateJ
 		return fmt.Errorf("Agent 命令与白名单策略版本不一致")
 	}
 
-	if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, stateKey, stateJSON); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, stateKey, stateJSON); err != nil {
 		return fmt.Errorf("保存白名单期望配置失败: %w", err)
 	}
-	queued, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING`, "agent_command_"+machineCode, commandJSON)
+	queued, err := tx.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING`, "agent_command_"+machineCode, commandJSON)
 	if err != nil { return fmt.Errorf("排队 Agent 白名单命令失败: %w", err) }
 	created, err := queued.RowsAffected()
 	if err != nil { return err }
@@ -298,7 +302,7 @@ func (s *Store) SaveAgentHostIsolationDesiredState(machineCode, stateKey, stateJ
 	if err != nil { return err }
 	afterJSON, err := json.Marshal(afterValue)
 	if err != nil { return err }
-	if _, err := tx.Exec(`
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO agent_host_isolation_audit
 			(machine_code,actor_username,action,generation,policy_sha256,before_state,after_state)
 		VALUES(?,?,'policy_updated',?,?,NULLIF(?,'null')::jsonb,?::jsonb)
@@ -309,24 +313,28 @@ func (s *Store) SaveAgentHostIsolationDesiredState(machineCode, stateKey, stateJ
 }
 
 func (s *Store) QueueAgentHostIsolationRetry(machineCode, commandJSON, actor string, generation int64, digest, stateJSON string) error {
-	tx, err := s.db.Beginx()
+	return s.QueueAgentHostIsolationRetryContext(context.Background(), machineCode, commandJSON, actor, generation, digest, stateJSON)
+}
+
+func (s *Store) QueueAgentHostIsolationRetryContext(ctx context.Context, machineCode, commandJSON, actor string, generation int64, digest, stateJSON string) error {
+	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil { return err }
 	defer tx.Rollback()
 	var token, globalToken string
-	if err := tx.QueryRow(`SELECT value FROM settings WHERE key=? FOR UPDATE`, "agent_machine_"+machineCode).Scan(&token); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=? FOR UPDATE`, "agent_machine_"+machineCode).Scan(&token); err != nil {
 		if err == sql.ErrNoRows { return fmt.Errorf("Agent binding is no longer authorized") }
 		return err
 	}
-	err = tx.QueryRow(`SELECT value FROM settings WHERE key='agent_token' FOR SHARE`).Scan(&globalToken)
+	err = tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key='agent_token' FOR SHARE`).Scan(&globalToken)
 	if err != nil && err != sql.ErrNoRows { return err }
 	if strings.TrimSpace(token) == "" || token == globalToken { return fmt.Errorf("Agent binding is no longer authorized") }
 	var currentState string
-	if err := tx.QueryRow(`SELECT value FROM settings WHERE key=? FOR SHARE`, hostIsolationSettingKey(machineCode)).Scan(&currentState); err != nil || currentState != stateJSON {
+	if err := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=? FOR SHARE`, hostIsolationSettingKey(machineCode)).Scan(&currentState); err != nil || currentState != stateJSON {
 		return fmt.Errorf("重试目标白名单已变化，拒绝排队")
 	}
 	var previousResult map[string]any
 	var resultRaw string
-	if err := tx.QueryRow(`SELECT value FROM settings WHERE key=? FOR SHARE`, "agent_command_result_"+machineCode).Scan(&resultRaw); err != nil ||
+	if err := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=? FOR SHARE`, "agent_command_result_"+machineCode).Scan(&resultRaw); err != nil ||
 		json.Unmarshal([]byte(resultRaw), &previousResult) != nil || previousResult["type"] != "host_isolation.apply" ||
 		previousResult["status"] != "failed" || previousResult["generation"] != float64(generation) || previousResult["sha256"] != digest {
 		return fmt.Errorf("没有与当前策略版本匹配的失败结果")
@@ -341,7 +349,7 @@ func (s *Store) QueueAgentHostIsolationRetry(machineCode, commandJSON, actor str
 		retryCommand["sha256"] != digest || retryCommand["enabled"] != desiredState.Enabled {
 		return fmt.Errorf("重试命令与当前策略版本不一致")
 	}
-	result, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING`, "agent_command_"+machineCode, commandJSON)
+	result, err := tx.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING`, "agent_command_"+machineCode, commandJSON)
 	if err != nil { return err }
 	created, err := result.RowsAffected()
 	if err != nil { return err }
@@ -350,7 +358,7 @@ func (s *Store) QueueAgentHostIsolationRetry(machineCode, commandJSON, actor str
 	if err := json.Unmarshal([]byte(stateJSON), &state); err != nil { return err }
 	snapshot, err := json.Marshal(state)
 	if err != nil { return err }
-	if _, err := tx.Exec(`
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO agent_host_isolation_audit
 			(machine_code,actor_username,action,generation,policy_sha256,before_state,after_state)
 		VALUES(?,?,'policy_retry',?,?,?::jsonb,?::jsonb)
