@@ -43,6 +43,7 @@ dns:
 proxies: []
 proxy-groups: []
 rules:
+  - DOMAIN-SUFFIX,v2net.cc,DIRECT
   - DOMAIN,bind.v2net.cc,DIRECT
   # Permit only the literal-IP DoT bootstrap endpoints required for controller bootstrap.
   - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve
