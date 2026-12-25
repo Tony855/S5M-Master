@@ -698,17 +698,10 @@ func (a *App) handleBulkBindProxies(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
-	list, err := a.store.ListProxiesContext(r.Context())
+	total, enabled, err := a.store.CountProxiesContext(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取代理概览失败")
 		return
-	}
-
-	enabled := 0
-	for _, p := range list {
-		if p.Enabled {
-			enabled++
-		}
 	}
 
 	// Dashboard telemetry comes exclusively from remote Agent nodes.
@@ -739,9 +732,9 @@ func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"server_time":    time.Now().Unix(),
-		"total":          len(list),
+		"total":          total,
 		"enabled":        enabled,
-		"proxy_total":    len(list),
+		"proxy_total":    total,
 		"proxy_enabled":  enabled,
 		"remote_nodes":   remoteNodes,
 		"agent_total":    len(remoteNodes),
