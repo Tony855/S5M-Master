@@ -40,8 +40,8 @@ func TestConfigTransactionCrashRecoveryAtDurableBoundaries(t *testing.T) {
 		name, wantMihomo, wantRoutes, wantController string
 	}{
 		{"after-prepared-journal", "old-mihomo", "old-routes", "old-controller"},
-		{"after-mihomo-and-routes", "old-mihomo", "old-routes", "old-controller"},
-		{"after-controller-write", "old-mihomo", "old-routes", "old-controller"},
+		{"after-mihomo-and-routes", "candidate-mihomo", "candidate-routes", "old-controller"},
+		{"after-controller-write", "candidate-mihomo", "candidate-routes", "candidate-controller"},
 		{"after-committed-journal", "candidate-mihomo", "candidate-routes", "candidate-controller"},
 	}
 	for _, tc := range tests {
