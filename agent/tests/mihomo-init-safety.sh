@@ -124,7 +124,7 @@ test "$(cat "$TMP/sentinel")" = sentinel
 BAD_KERNEL="$TMP/bad-kernel"
 mkdir -p "$BAD_KERNEL"
 if MIHOMO_HOME="$BAD_KERNEL" MIHOMO_BIN="$TMP/kernel-link" DEFAULT_CONFIG_PATH="$TMP/default.yaml" sh -c 'ln -s "$1" "$2"' _ "$TMP/sentinel" "$TMP/kernel-link"; then :; fi
-if MIHOMO_HOME="$BAD_KERNEL" MIHOMO_BIN="$TMP/kernel-link" DEFAULT_CONFIG_PATH="$TMP/default.yaml" LEGACY_CONFIG_PATH="$TMP/legacy/config.yaml" sh "$INIT"; then
+if MIHOMO_HOME="$BAD_KERNEL" MIHOMO_BIN="$TMP/kernel-link" DEFAULT_CONFIG_PATH="$TMP/default.yaml" sh "$INIT"; then
   echo "symlinked kernel unexpectedly accepted" >&2
   exit 1
 fi
