@@ -69,14 +69,14 @@ func TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline(t *testing.T) {
  }
  policy, ok := standardDNS["nameserver-policy"].(map[string]any)
  if !ok { t.Fatalf("nameserver-policy is not a mapping: %#v", standardDNS["nameserver-policy"]) }
- if len(policy) != 2 {
-  t.Fatalf("only exact controller and geosite:cn DNS policies are allowed, got %#v", policy)
+ if len(policy) != 1 {
+  t.Fatalf("only geosite:cn DNS policy is allowed; controller hostnames use ordinary DNS policy, got %#v", policy)
  }
  if _, exists := policy["+.v2net.cc"]; exists {
   t.Fatalf("wildcard v2net.cc must not have a dedicated DNS resolver: %#v", policy)
  }
- if got := policy["bind.v2net.cc"]; !reflect.DeepEqual(got, []any{"tls://223.5.5.5", "tls://223.6.6.6"}) {
-  t.Fatalf("controller bootstrap must remain exact-host DoT only, got %#v", got)
+ if _, exists := policy["bind.v2net.cc"]; exists {
+  t.Fatalf("controller hostname must not have a dedicated DNS resolver: %#v", policy)
  }
  if got := policy["geosite:cn"]; !reflect.DeepEqual(got, []any{"https://dns.alidns.com/dns-query", "https://doh.pub/dns-query"}) {
   t.Fatalf("China DNS policy differs from the Master baseline: %#v", got)
