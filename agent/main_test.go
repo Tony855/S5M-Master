@@ -2184,6 +2184,9 @@ func TestLockAgentAfterCredentialRejectionPreservesBindingAndLockedReason(t *tes
 	if state.Mode != agentRuntimeLocked {
 		t.Fatalf("runtime mode = %q, want Locked", state.Mode)
 	}
+	if agentAuthorizationConfirmed.Load() {
+		t.Fatal("rejected credentials must clear the last authenticated authorization confirmation")
+	}
 	state.LockReason = "existing failed-Apply receipt must remain authoritative"
 	if err := writeAgentRuntimeLifecycleState(state); err != nil {
 		t.Fatal(err)

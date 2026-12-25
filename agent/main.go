@@ -3329,6 +3329,7 @@ func isAgentCredentialRejected(err error) bool {
 // continuing under a credential the Master no longer accepts. Keep the local
 // binding/Fence for explicit recovery; never interpret this as a revocation ACK.
 func lockAgentAfterCredentialRejection(stop func() error) error {
+	agentAuthorizationConfirmed.Store(false)
 	state, stateErr := readAgentRuntimeLifecycleState()
 	var lockErr error
 	if stateErr != nil || state.Mode != agentRuntimeLocked {
