@@ -507,7 +507,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			}
 			_ = client.writeJSON(reply)
 		case "agent.mihomo.update":
-			if err := a.queueAgentMihomoUpdate(message.MachineCode, message.Version, message.SHA256); err != nil {
+			if err := a.queueAgentMihomoUpdateContext(rpcCtx, message.MachineCode, message.Version, message.SHA256); err != nil {
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": err.Error()})
 				return
 			}
@@ -687,6 +687,10 @@ func newAgentCommandID() (string, error) {
 }
 
 func (a *App) queueAgentMihomoUpdate(machineCode, version, sha256sum string) error {
+	return a.queueAgentMihomoUpdateContext(context.Background(), machineCode, version, sha256sum)
+}
+
+func (a *App) queueAgentMihomoUpdateContext(ctx context.Context, machineCode, version, sha256sum string) error {
 	machineCode = strings.TrimSpace(machineCode)
 	version = strings.TrimSpace(version)
 	sha256sum = strings.ToLower(strings.TrimSpace(sha256sum))
@@ -704,7 +708,7 @@ func (a *App) queueAgentMihomoUpdate(machineCode, version, sha256sum string) err
 	if err != nil {
 		return fmt.Errorf("生成内核更新命令失败")
 	}
-	if err := a.store.QueueAuthorizedAgentCommand(machineCode, string(payload)); err != nil {
+	if err := a.store.QueueAuthorizedAgentCommandContext(ctx, machineCode, string(payload)); err != nil {
 		if errors.Is(err, ErrAgentCommandPending) {
 			return fmt.Errorf("该 Agent 已有待执行命令，请等待完成后重试")
 		}

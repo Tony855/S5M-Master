@@ -263,7 +263,7 @@ func (a *App) handleDeleteMihomoTemplateVersion(w http.ResponseWriter, r *http.R
 	// Load settings before opening the transaction. The PostgreSQL store may use
 	// a single connection; calling Store.GetSettings while a transaction is
 	// active can wait forever for that same connection.
-	settings, settingsErr := a.store.GetSettings()
+	settings, settingsErr := a.store.GetSettingsContext(r.Context())
 	if settingsErr != nil {
 		writeErr(w, http.StatusInternalServerError, "读取节点授权状态失败")
 		return

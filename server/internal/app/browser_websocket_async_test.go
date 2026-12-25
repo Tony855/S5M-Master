@@ -425,6 +425,7 @@ func TestPostgresBrowserRPCReadQueriesHonorContextCancellation(t *testing.T) {
 		{"optimistic node config transaction", func() error { _, err := store.SaveNodeConfigIfUnchangedContext(cancelledCtx, "probe", "old", "new"); return err }},
 		{"create proxy transaction", func() error { return store.CreateProxyWithAgentBindingsContext(cancelledCtx, &Proxy{}, []string{}) }},
 		{"update proxy transaction", func() error { return store.UpdateProxyWithOptionalAgentBindingsContext(cancelledCtx, &Proxy{ID: 1}, nil) }},
+		{"queue authorized Agent command transaction", func() error { return store.QueueAuthorizedAgentCommandContext(cancelledCtx, "probe", `{"id":"probe","type":"restart"}`) }},
 	}
 	for _, read := range cancelledReads {
 		if err := read.read(); !errors.Is(err, context.Canceled) {
@@ -487,6 +488,9 @@ func TestPostgresBrowserRPCReadQueriesHonorContextCancellation(t *testing.T) {
 		{"save normalized node config", func(ctx context.Context) error {
 			_, err := store.SaveNodeConfigIfUnchangedContext(ctx, "probe", "old", "new")
 			return err
+		}},
+		{"queue authorized Agent command", func(ctx context.Context) error {
+			return store.QueueAuthorizedAgentCommandContext(ctx, "probe", `{"id":"probe","type":"restart"}`)
 		}},
 	} {
 		holdWrite, holdErr := db.Begin()

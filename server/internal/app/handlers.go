@@ -1047,7 +1047,7 @@ func (a *App) handleAgentMihomoUpdateInfo(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusBadRequest, "缺少目标机器码")
 		return
 	}
-	settings, err := a.store.GetSettings()
+	settings, err := a.store.GetSettingsContext(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取 Agent 设置失败")
 		return
@@ -1170,7 +1170,7 @@ func (a *App) handleQueueMihomoUpdate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, decodeErrorStatus(err), "请求 JSON 无效")
 		return
 	}
-	if err := a.queueAgentMihomoUpdate(in.MachineCode, in.Version, in.SHA256); err != nil {
+	if err := a.queueAgentMihomoUpdateContext(r.Context(), in.MachineCode, in.Version, in.SHA256); err != nil {
 		status := http.StatusBadRequest
 		if strings.Contains(err.Error(), "未授权") {
 			status = http.StatusNotFound
@@ -1549,7 +1549,7 @@ func (a *App) handleGenerateAgentToken(w http.ResponseWriter, r *http.Request) {
 	agentTokenGenerateMu.Lock()
 	defer agentTokenGenerateMu.Unlock()
 
-	settings, err := a.store.GetSettings()
+	settings, err := a.store.GetSettingsContext(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取机器码配置失败")
 		return
@@ -1587,7 +1587,7 @@ func (a *App) handleGenerateAgentToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 原子创建绑定，绝不覆盖已存在的 Token。
-	created, err := a.store.CreateSettingIfAbsent(key, token)
+	created, err := a.store.CreateSettingIfAbsentContext(r.Context(), key, token)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "保存 Token 失败")
 		return
@@ -1601,7 +1601,7 @@ func (a *App) handleGenerateAgentToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 回读验证，避免把未成功保存的凭证返回给调用方。
-	saved, err := a.store.GetSettings()
+	saved, err := a.store.GetSettingsContext(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "Token 已提交保存，但回读验证失败")
 		return

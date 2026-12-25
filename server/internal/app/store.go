@@ -190,28 +190,29 @@ func (s *Store) CreateSettingIfAbsentContext(ctx context.Context, key, value str
 	return n == 1, nil
 }
 
-// queueAuthorizedAgentCommand serializes authorization checks and command insertion
-// with binding revocation, so a command cannot be queued for a just-revoked Agent.
-func (s *Store) queueAuthorizedAgentCommand(machineCode, commandJSON string) error {
-	tx, err := s.db.Beginx()
+// queueAuthorizedAgentCommandContext serializes authorization checks and command
+// insertion with binding revocation while honoring the requesting operation's
+// cancellation and deadline.
+func (s *Store) queueAuthorizedAgentCommandContext(ctx context.Context, machineCode, commandJSON string) error {
+	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil { return err }
 	defer tx.Rollback()
 	var token, globalToken string
-	err = tx.QueryRow(`SELECT value FROM settings WHERE key=? FOR UPDATE`, "agent_machine_"+machineCode).Scan(&token)
+	err = tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=? FOR UPDATE`, "agent_machine_"+machineCode).Scan(&token)
 	if err == sql.ErrNoRows {
 		return fmt.Errorf("Agent binding is no longer authorized")
 	}
 	if err != nil {
 		return fmt.Errorf("读取 Agent 绑定授权失败: %w", err)
 	}
-	err = tx.QueryRow(`SELECT value FROM settings WHERE key='agent_token' FOR SHARE`).Scan(&globalToken)
+	err = tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key='agent_token' FOR SHARE`).Scan(&globalToken)
 	if err != nil && err != sql.ErrNoRows {
 		return fmt.Errorf("读取全局 Agent 授权配置失败: %w", err)
 	}
 	if token == "" || token == globalToken {
 		return fmt.Errorf("Agent binding is no longer authorized")
 	}
-	result, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING`, "agent_command_"+machineCode, commandJSON)
+	result, err := tx.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING`, "agent_command_"+machineCode, commandJSON)
 	if err != nil { return err }
 	created, err := result.RowsAffected()
 	if err != nil { return err }
@@ -219,10 +220,20 @@ func (s *Store) queueAuthorizedAgentCommand(machineCode, commandJSON string) err
 	return tx.Commit()
 }
 
+// queueAuthorizedAgentCommand preserves the legacy non-request API.
+func (s *Store) queueAuthorizedAgentCommand(machineCode, commandJSON string) error {
+	return s.queueAuthorizedAgentCommandContext(context.Background(), machineCode, commandJSON)
+}
+
 // QueueAuthorizedAgentCommand atomically verifies the Agent binding and inserts
 // an Agent command using the same revocation-safe authorization boundary.
 func (s *Store) QueueAuthorizedAgentCommand(machineCode, commandJSON string) error {
-	return s.queueAuthorizedAgentCommand(machineCode, commandJSON)
+	return s.QueueAuthorizedAgentCommandContext(context.Background(), machineCode, commandJSON)
+}
+
+// QueueAuthorizedAgentCommandContext is the cancellable request-scoped variant.
+func (s *Store) QueueAuthorizedAgentCommandContext(ctx context.Context, machineCode, commandJSON string) error {
+	return s.queueAuthorizedAgentCommandContext(ctx, machineCode, commandJSON)
 }
 
 // SaveAgentHostIsolationDesiredState atomically persists desired policy, queues
