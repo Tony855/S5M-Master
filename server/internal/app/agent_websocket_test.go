@@ -1718,7 +1718,7 @@ func TestAgentWebSocketDatabaseWaitCancellationReleasesAgentLock(t *testing.T) {
 
 			deadline := time.Now().Add(2 * time.Second)
 			for app.store.db.Stats().WaitCount <= waitCountBefore {
-				if time.Now().After(deadline) { t.Fatal("WebSocket persistence did not block on the occupied PostgreSQL pool") }
+				if time.Now().After(deadline) { t.Fatal("WebSocket persistence did not block on the occupied database pool") }
 				time.Sleep(time.Millisecond)
 			}
 
