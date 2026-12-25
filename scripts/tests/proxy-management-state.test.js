@@ -7,6 +7,12 @@ const app = fs.readFileSync('server/web/app.js', 'utf8');
 const html = fs.readFileSync('server/web/index.html', 'utf8');
 const loader = app.match(/const loadProxies = async \(\) => \{[\s\S]*?\n    \};/);
 assert.ok(loader, 'proxy list loader must exist');
+assert.match(app, /let proxyReloadQueued = false;/,
+  'proxy refresh queue state must be initialized');
+assert.match(loader[0], /if \(loadingProxies\.value\) \{\s*proxyReloadQueued = true;\s*return;\s*\}/,
+  'overlapping proxy list requests must be coalesced');
+assert.match(loader[0], /if \(proxyReloadQueued\) \{\s*proxyReloadQueued = false;\s*Promise\.resolve\(\)\.then\(\(\) => loadProxies\(\)\);\s*\}/,
+  'a refresh requested during an active load must run once after it completes');
 assert.match(loader[0], /if \(!Array\.isArray\(result\.data\)\) throw new Error\('服务器返回的代理列表格式无效'\)/,
   'malformed proxy list responses must be treated as load failures');
 assert.match(loader[0], /selectedProxyIds\.value = selectedProxyIds\.value\.filter\(id => availableProxyIds\.has\(Number\(id\)\)\)/,
