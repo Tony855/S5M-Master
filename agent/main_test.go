@@ -2138,7 +2138,7 @@ func TestSafeMihomoValidationDiagnosticRedactsQuotedCredentialsAndBearerTokens(t
 
 
 func TestIsAgentAuthorizationRevoked(t *testing.T) {
-	if isAgentAuthorizationRevoked(fmt.Errorf("Agent credentials rejected by controller: WebSocket handshake HTTP 401")) {
+	if isAgentAuthorizationRevoked(&agentCredentialRejectedError{statusCode: http.StatusUnauthorized}) {
 		t.Fatal("credential rejection/rotation is not proof of an authorization-revocation event")
 	}
 	if !isAgentAuthorizationRevoked(fmt.Errorf("websocket: close 1000 (normal): Agent authorization revoked")) {
@@ -2146,6 +2146,61 @@ func TestIsAgentAuthorizationRevoked(t *testing.T) {
 	}
 	if isAgentAuthorizationRevoked(fmt.Errorf("dial tcp: i/o timeout")) {
 		t.Fatal("transient network errors must not be treated as revoked credentials")
+	}
+}
+
+func TestAgentCredentialRejectedErrorClassification(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		err := &agentCredentialRejectedError{statusCode: status}
+		if !isAgentCredentialRejected(err) {
+			t.Fatalf("HTTP %d credential rejection was not classified", status)
+		}
+		if isAgentAuthorizationRevoked(err) {
+			t.Fatalf("HTTP %d credential rejection was misclassified as revocation", status)
+		}
+	}
+	if isAgentCredentialRejected(fmt.Errorf("Master internal error")) {
+		t.Fatal("Master internal errors must not be classified as credential rejection")
+	}
+}
+
+func TestLockAgentAfterCredentialRejectionPreservesBindingAndLockedReason(t *testing.T) {
+	t.Setenv("MIHOMO_HOME", t.TempDir())
+	if err := initializeAgentRuntimeLifecycleState(); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	stop := func() error { called = true; return nil }
+	if err := lockAgentAfterCredentialRejection(stop); err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Fatal("Mihomo stop callback was not called")
+	}
+	state, err := readAgentRuntimeLifecycleState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Mode != agentRuntimeLocked {
+		t.Fatalf("runtime mode = %q, want Locked", state.Mode)
+	}
+	state.LockReason = "existing failed-Apply receipt must remain authoritative"
+	if err := writeAgentRuntimeLifecycleState(state); err != nil {
+		t.Fatal(err)
+	}
+	called = false
+	if err := lockAgentAfterCredentialRejection(stop); err != nil {
+		t.Fatal(err)
+	}
+	state, err = readAgentRuntimeLifecycleState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.LockReason != "existing failed-Apply receipt must remain authoritative" {
+		t.Fatalf("existing Locked reason was overwritten: %q", state.LockReason)
+	}
+	if !called {
+		t.Fatal("Mihomo stop callback was not called for an already-Locked runtime")
 	}
 }
 

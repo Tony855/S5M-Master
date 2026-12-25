@@ -1473,10 +1473,9 @@ func reportHeartbeatWebSocket(cfg Config, status map[string]any) error {
 	if err != nil {
 		if response != nil {
 			if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
-				// A rejected credential can mean rotation or a stale binding. It is
-				// not proof of an authorization-revocation event and must not cause
-				// the local binding/Fence identity to be deleted.
-				return fmt.Errorf("Agent credentials rejected by controller: WebSocket handshake HTTP %d", response.StatusCode)
+				// A rejected credential can mean rotation or a stale binding. Keep
+				// the local binding, but the caller must lock the data plane.
+				return &agentCredentialRejectedError{statusCode: response.StatusCode}
 			}
 			return fmt.Errorf("WebSocket 握手失败：HTTP %d：%w", response.StatusCode, err)
 		}
@@ -1621,6 +1620,9 @@ func processAgentCommandWebSocket(cfg Config) error {
 	conn, response, err := newAgentWebSocketDialer().Dial(base.String(), header)
 	if err != nil {
 		if response != nil {
+			if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+				return &agentCredentialRejectedError{statusCode: response.StatusCode}
+			}
 			return fmt.Errorf("WebSocket 握手失败：HTTP %d：%w", response.StatusCode, err)
 		}
 		return fmt.Errorf("WebSocket 连接失败：%w", err)
@@ -3307,6 +3309,38 @@ var agentConnectionFailed atomic.Bool
 // persisted heartbeat. Transient socket loss must not downgrade authorization.
 var agentAuthorizationConfirmed atomic.Bool
 
+type agentCredentialRejectedError struct {
+	statusCode int
+}
+
+func (e *agentCredentialRejectedError) Error() string {
+	if e == nil {
+		return "Agent credentials rejected by controller"
+	}
+	return fmt.Sprintf("Agent credentials rejected by controller: WebSocket handshake HTTP %d", e.statusCode)
+}
+
+func isAgentCredentialRejected(err error) bool {
+	var rejected *agentCredentialRejectedError
+	return errors.As(err, &rejected)
+}
+
+// lockAgentAfterCredentialRejection prevents stale data-plane traffic from
+// continuing under a credential the Master no longer accepts. Keep the local
+// binding/Fence for explicit recovery; never interpret this as a revocation ACK.
+func lockAgentAfterCredentialRejection(stop func() error) error {
+	state, stateErr := readAgentRuntimeLifecycleState()
+	var lockErr error
+	if stateErr != nil || state.Mode != agentRuntimeLocked {
+		lockErr = lockAgentRuntimeLifecycle("Master rejected Agent credentials; data plane remains Locked until authorization is restored and a higher-generation policy is activated")
+	}
+	var stopErr error
+	if stop != nil {
+		stopErr = stop()
+	}
+	return errors.Join(lockErr, stopErr)
+}
+
 func isAgentAuthorizationRevoked(err error) bool {
 	return err != nil && strings.Contains(strings.ToLower(err.Error()), "agent authorization revoked")
 }
@@ -3715,6 +3749,13 @@ func main() {
 				}
 				backoff = 2 * time.Second
 				continue
+			}
+			if isAgentCredentialRejected(err) {
+				if lockErr := lockAgentAfterCredentialRejection(stopMihomoDataPlane); lockErr != nil {
+					fmt.Printf("Master 拒绝 Agent 凭证，锁定数据面时发生错误: %s\n", safeMihomoValidationDiagnostic([]byte(lockErr.Error())))
+				} else {
+					fmt.Println("Master 拒绝 Agent 凭证；本地绑定保留，Mihomo 数据面已锁定并停止")
+				}
 			}
 			markAgentConnectionFailed(bindingGeneration)
 			fmt.Printf("Agent WebSocket 会话断开: %s\n", safeMihomoValidationDiagnostic([]byte(err.Error())))
