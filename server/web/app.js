@@ -135,6 +135,7 @@ createApp({
     const telemetryLastSeq = new Map();
     let overviewTimer = null;
     let overviewReloadQueued = false;
+    let proxyReloadQueued = false;
     let overviewResyncRequested = false;
     const proxies = ref([]);
     const loadingProxies = ref(false);
@@ -964,6 +965,10 @@ createApp({
     };
 
     const loadProxies = async () => {
+      if (loadingProxies.value) {
+        proxyReloadQueued = true;
+        return;
+      }
       loadingProxies.value = true;
       proxyLoadError.value = '';
       try {
@@ -981,6 +986,10 @@ createApp({
         // 删除分组最后一个代理后回到“全部”；Agent 注册记录不会被删除。
         if (activeGroup.value !== 'ALL' && activeGroup.value !== 'UNBOUND' &&
             !proxies.value.some(p => (Array.isArray(p.machine_codes) ? p.machine_codes : []).includes(activeGroup.value))) activeGroup.value = 'ALL';
+        if (proxyReloadQueued) {
+          proxyReloadQueued = false;
+          Promise.resolve().then(() => loadProxies());
+        }
       }
     };
 
