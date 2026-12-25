@@ -76,7 +76,7 @@ run_service_case() {
   if [ "$name" = standard ]; then
     sed "s|/usr/local/bin/mihomo|$TMP/mihomo|g; s|/app/s5m-agent|$TMP/s5m-agent-stub|g; s|^#!/command/with-contenv sh$|#!/bin/sh|" "$source" > "$TMP/$name/service/run"
   else
-    sed "s|/app/s5m-agent|$TMP/s5m-agent-stub|g" "$source" > "$TMP/$name/service/run"
+    sed "s|/app/s5m-agent|$TMP/s5m-agent-stub|g; s|^#!/command/with-contenv sh$|#!/bin/sh|" "$source" > "$TMP/$name/service/run"
     cp "$TMP/mihomo" "$TMP/$name/data/bin/mihomo"
   fi
   chmod 0755 "$TMP/$name/service/run"
