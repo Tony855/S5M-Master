@@ -133,7 +133,7 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 	// while an explicit false from the administrator must survive normalization.
 	ipv6Enabled := true
 	if ipv6Node := mappingValue(root, "ipv6"); ipv6Node != nil {
-		if ipv6Node.Kind != yaml.ScalarNode || ipv6Node.Tag != "!!bool" {
+		if ipv6Node.Kind != yaml.ScalarNode {
 			return "", fmt.Errorf("Agent Mihomo ipv6 必须是布尔值")
 		}
 		switch strings.ToLower(strings.TrimSpace(ipv6Node.Value)) {
