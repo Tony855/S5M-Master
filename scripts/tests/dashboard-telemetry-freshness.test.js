@@ -97,6 +97,13 @@ assert.equal(counted.remote_online, 2);
 assert.equal(counted.mihomo_healthy, 1);
 assert.equal(counted.remote_mihomo_healthy, 1);
 
+const countHelperSource = source.match(/const withRemoteNodeCounts = \(current, nodes\) => \{[\\s\\S]*?\\n    \\};/);
+assert.ok(countHelperSource, 'remote node counters helper must exist');
+assert.equal(countHelperSource[0].includes('.filter('), false,
+  'live node aggregate counters must not allocate separate filtered arrays');
+assert.match(countHelperSource[0], /for \\(const node of nodes\\)/,
+  'live node aggregate counters must use one pass over the node list');
+
 assert.doesNotMatch(source, /const getMachineCount =/);
 assert.doesNotMatch(source, /const proxyCountForMachine =/);
 assert.match(source, /getMachineProxyCount/);
