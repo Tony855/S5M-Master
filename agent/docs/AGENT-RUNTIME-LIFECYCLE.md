@@ -1,7 +1,6 @@
 # Unified Agent Runtime Lifecycle
 
-The Agent image contains the Go Agent control plane and Mihomo dataplane. There
-are no SmartDNS image variants or SmartDNS runtime services. The RouterOS image
+The Agent image contains the Go Agent control plane and Mihomo dataplane. The RouterOS image
 uses the same Agent policy lifecycle with its platform-specific Mihomo setup.
 
 ## Security invariants
@@ -65,9 +64,8 @@ receipt, lock reason, and current image capability.
 
 The record is written atomically. Duplicate JSON keys, unknown fields,
 symlinks, malformed digests, unsupported schema versions, and invalid
-generation ordering are rejected. Existing schema-v2 records are migrated by
-dropping retired SmartDNS-only fields while preserving V2 generation,
-activation, failure receipt, and Locked state.
+generation ordering are rejected. Unsupported older state schemas fail closed;
+there is no old-volume migration path.
 
 ## V2 Apply and acknowledgement ordering
 
@@ -110,10 +108,9 @@ fail-stop order:
 The journal and transaction sidecars are removed only after the matching
 success or failure terminal receipt is durably acknowledged. Startup recovery
 preserves candidate/partial files, reconciles interrupted Pending state into a
-Locked failure receipt, and never restores an older active policy. Old journal records may contain a
-retired SmartDNS snapshot; the reader validates and ignores that field so an
-upgraded volume can recover safely. It does not start SmartDNS, restore
-SmartDNS configuration, or delete legacy SmartDNS files.
+Locked failure receipt, and never restores an older active policy. Journal
+records with unknown or retired fields are rejected and retained for operator
+recovery.
 
 ## Runtime and readiness
 
@@ -125,18 +122,10 @@ SmartDNS configuration, or delete legacy SmartDNS files.
 - RouterOS must not enable Linux TUN or take over host routes as a side effect
   of Bootstrap; its WAN/NAT/DNS forwarding behavior remains intact.
 
-## Legacy-volume migration
-
-On startup, the one-time Mihomo config migration preserves user policy and
-secrets while removing retired SmartDNS listeners, process rules, and proxy
-group references from old persisted Mihomo YAML. It keeps a pre-migration
-backup and is idempotent. This is data cleanup for upgraded volumes, not a
-SmartDNS runtime or service dependency.
-
 ## Verification
 
 CI covers V2 generation replay/downgrade, exact request identity, separate
 Applied/Activated receipts, fail-closed Locked behavior, durable Mihomo
-transaction rollback/recovery, legacy schema migration, and RouterOS runtime
+transaction rollback/recovery, unsupported schema rejection, and RouterOS runtime
 contracts. Production-device acceptance and image publication are outside
 this PR's validation scope.
