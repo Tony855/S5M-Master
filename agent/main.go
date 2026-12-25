@@ -2096,10 +2096,9 @@ func newMihomoRestartRequest(secret string) (*http.Request, error) {
 
 var mihomoServiceControlMu sync.Mutex
 
-// restartMihomo asks s6-supervise to restart only the Mihomo process from
-// /usr/local/bin/mihomo. Do not take the service down through s6-rc: the Agent
-// declares a dependency on Mihomo, so a dependency-aware down operation may also
-// stop the Agent while it is processing this command and prevent its ACK.
+// restartMihomo asks s6-supervise to restart the Mihomo data-plane process.
+// The Agent service is an independent prerequisite of Mihomo, so this operation
+// affects only the data plane and leaves the control channel running.
 func restartMihomo(secret string) error {
 	mihomoServiceControlMu.Lock()
 	defer mihomoServiceControlMu.Unlock()
