@@ -548,13 +548,13 @@ func (s *Store) AckAgentCommandWithConfigContext(ctx context.Context, machineCod
 	defer tx.Rollback()
 
 	var bindingToken, globalToken string
-	if err := tx.QueryRowxContext(ctx, `SELECT value FROM settings WHERE key=? FOR UPDATE`, "agent_machine_"+machineCode).Scan(&bindingToken); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=? FOR UPDATE`, "agent_machine_"+machineCode).Scan(&bindingToken); err != nil {
 		if err == sql.ErrNoRows {
 			return false, false, nil
 		}
 		return false, false, fmt.Errorf("锁定 Agent 绑定授权失败: %w", err)
 	}
-	if err := tx.QueryRowxContext(ctx, `SELECT value FROM settings WHERE key='agent_token' FOR SHARE`).Scan(&globalToken); err != nil && err != sql.ErrNoRows {
+	if err := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key='agent_token' FOR SHARE`).Scan(&globalToken); err != nil && err != sql.ErrNoRows {
 		return false, false, fmt.Errorf("锁定全局 Agent 授权配置失败: %w", err)
 	}
 	if strings.TrimSpace(bindingToken) == "" || bindingToken == globalToken {
@@ -564,7 +564,7 @@ func (s *Store) AckAgentCommandWithConfigContext(ctx context.Context, machineCod
 	pendingKey := "agent_command_" + machineCode
 	resultKey := "agent_command_result_" + machineCode
 	var raw string
-	err = tx.QueryRowxContext(ctx, `SELECT value FROM settings WHERE key=? FOR UPDATE`, pendingKey).Scan(&raw)
+	err = tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=? FOR UPDATE`, pendingKey).Scan(&raw)
 	pendingExists := err == nil
 	if err == sql.ErrNoRows {
 		raw = ""
@@ -592,7 +592,7 @@ func (s *Store) AckAgentCommandWithConfigContext(ctx context.Context, machineCod
 			generation, generationOK := pending["generation"].(float64)
 			digest, digestOK := pending["sha256"].(string)
 			var desiredRaw string
-			if !generationOK || !digestOK || tx.QueryRowxContext(ctx, `SELECT value FROM settings WHERE key=? FOR SHARE`, hostIsolationSettingKey(machineCode)).Scan(&desiredRaw) != nil {
+			if !generationOK || !digestOK || tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=? FOR SHARE`, hostIsolationSettingKey(machineCode)).Scan(&desiredRaw) != nil {
 				return false, false, fmt.Errorf("无法读取当前 Host Isolation 期望策略，拒绝记录 ACK")
 			}
 			var desired struct { Generation uint64 `json:"generation"`; SHA256 string `json:"sha256"` }
@@ -641,7 +641,7 @@ func (s *Store) AckAgentCommandWithConfigContext(ctx context.Context, machineCod
 	}
 
 	var previous string
-	err = tx.QueryRowxContext(ctx, `SELECT value FROM settings WHERE key=? FOR UPDATE`, resultKey).Scan(&previous)
+	err = tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=? FOR UPDATE`, resultKey).Scan(&previous)
 	if err != nil && err != sql.ErrNoRows {
 		return false, false, err
 	}
@@ -1980,20 +1980,6 @@ func (s *Store) GetSettingContext(ctx context.Context, key string) (string, erro
 	var value string
 	err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
 	return value, err
-}
-
-func (s *Store) GetSettingsContext(ctx context.Context) (map[string]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM settings`)
-	if err != nil { return nil, err }
-	defer rows.Close()
-	result := make(map[string]string)
-	for rows.Next() {
-		var key, value string
-		if err := rows.Scan(&key, &value); err != nil { return nil, fmt.Errorf("读取设置行失败: %w", err) }
-		result[key] = value
-	}
-	if err := rows.Err(); err != nil { return nil, fmt.Errorf("遍历设置记录失败: %w", err) }
-	return result, nil
 }
 
 func (s *Store) GetAgentSettingsContext(ctx context.Context) (map[string]string, error) {
