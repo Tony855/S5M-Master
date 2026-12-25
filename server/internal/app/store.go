@@ -2019,6 +2019,15 @@ func (s *Store) ListNodeConfigYAMLContext(ctx context.Context, machineCodes []st
 	return result, nil
 }
 
+// CountProxiesContext returns dashboard proxy counters without loading or decoding every proxy row.
+func (s *Store) CountProxiesContext(ctx context.Context) (total, enabled int, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE enabled) FROM proxies`).Scan(&total, &enabled)
+	if err != nil {
+		return 0, 0, fmt.Errorf("统计代理数量失败: %w", err)
+	}
+	return total, enabled, nil
+}
+
 func (s *Store) ListProxiesContext(ctx context.Context) ([]Proxy, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id,name,mode,type,server,port,source_cidr,machine_code,config_json,enabled FROM proxies ORDER BY id`)
 	if err != nil { return nil, err }
