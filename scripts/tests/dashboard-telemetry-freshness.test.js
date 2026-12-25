@@ -254,3 +254,19 @@ assert.match(socketOpenBranch[0], /if \(page\.value === 'system'\) loadSystemLog
 assert.doesNotMatch(source, /fetch\('\/api\/v1\/auth\/me'/,
   'startup must not duplicate the authenticated WebSocket ticket session check');
 
+
+
+const dashboardStatusHelper = source.match(/const updateDashboardAgentStatus = \\(code, status, lastSeen, nodeIndex\\) => \\{[\\s\\S]*?\\n    \\};/);
+assert.ok(dashboardStatusHelper, 'dashboard heartbeat updater must accept a precomputed overview index');
+assert.doesNotMatch(dashboardStatusHelper[0], /findIndex\\(/,
+  'dashboard heartbeat updater must not rescan the overview collection');
+assert.match(dashboardStatusHelper[0], /nodes\\[nodeIndex\\]/,
+  'dashboard heartbeat updater must reuse the resolved overview index');
+const heartbeatLookupCount = (heartbeatBranch[0].match(/agentEntries\\.value\\.findIndex\\(/g) || []).length;
+const overviewLookupCount = (heartbeatBranch[0].match(/overviewNodes\\.findIndex\\(/g) || []).length;
+assert.equal(heartbeatLookupCount, 1, 'heartbeat handling must resolve the Agent list index once');
+assert.equal(overviewLookupCount, 1, 'heartbeat handling must resolve the overview index once');
+assert.match(heartbeatBranch[0], /updateDashboardAgentStatus\\(code, status, receivedAt, overviewIndex\\)/,
+  'heartbeat handling must pass the resolved overview index to the dashboard updater');
+assert.match(heartbeatBranch[0], /agentEntries\\.value\\.splice\\(agentIndex, 1, updated\\)/,
+  'heartbeat handling must reuse the resolved Agent list index for mutation');
