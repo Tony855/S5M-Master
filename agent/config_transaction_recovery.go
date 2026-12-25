@@ -218,9 +218,7 @@ func recoverInterruptedConfigTransactionWithRuntimeChecks(_ bool) error {
   case state.Mode == agentRuntimeLocked &&
    state.FailedApplyGeneration > 0 && state.FailedApplyGeneration == state.Generation &&
    state.FailedApplyRequestID != "" &&
-   validAgentRuntimeSHA256(state.FailedApplyPolicySHA256, false) &&
-   state.FailedApplyRollbackState == "not_attempted" &&
-   state.PendingRequestID == "" && state.PendingPolicySHA256 == "":
+   validAgentRuntimeSHA256(state.FailedApplyPolicySHA256, false):
    // An earlier startup attempt already persisted the matching fail-stop receipt.
   default:
    return fmt.Errorf("prepared transaction has no matching durable pending/failed lifecycle receipt; preserve journal and refuse startup")
