@@ -79,10 +79,10 @@ func TestRecoveryPreparedJournalNeverRestoresPreviousSnapshot(t *testing.T){
   Controller:transactionRecoveryFile{Data:[]byte("old-hash"),Existed:true}}
  if err:=writeConfigTransactionRecoveryRecord(record);err!=nil{t.Fatal(err)}
  for name,want:=range map[string]string{"config.yaml":"candidate-mihomo","controller-route-cidrs.json":"candidate-routes","controller-config.yaml":"candidate-hash"}{
-  if got,err:=os.ReadFile(filepath.Join(dir,name));err!=nil||string(got)!=want{t.Fatalf("fixture %s=%q err=%v",name,got,err)}
+  if err:=os.WriteFile(filepath.Join(dir,name),[]byte(want),0600);err!=nil{t.Fatal(err)}
  }
  if err:=recoverInterruptedConfigTransaction();err!=nil{t.Fatal(err)}
- for name,want:=range map[string]string{"config.yaml":"old-mihomo","controller-route-cidrs.json":"[\"192.0.2.10/32\"]","controller-config.yaml":"old-controller-hash"}{
+ for name,want:=range map[string]string{"config.yaml":"candidate-mihomo","controller-route-cidrs.json":"candidate-routes","controller-config.yaml":"candidate-hash"}{
   if got,err:=os.ReadFile(filepath.Join(dir,name));err!=nil||string(got)!=want{t.Fatalf("recovery modified %s=%q err=%v",name,got,err)}
  }
  if _,err:=os.Stat(configTransactionRecoveryPath());!os.IsNotExist(err){t.Fatalf("journal should be cleaned after durable/no-op receipt: %v",err)}
