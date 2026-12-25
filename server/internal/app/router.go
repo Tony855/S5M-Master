@@ -37,10 +37,10 @@ type App struct {
 	browserWSClients   map[*browserEventClient]struct{}
 	browserTicketMu    sync.Mutex
 	browserTickets     map[string]browserWSTicket
-	configPublishMu    sync.Mutex
+	configPublishMu    contextMutex
 	// policyMutationMu fences shared policy-input writes and node policy saves
 	// against administrator Apply snapshot creation.
-	policyMutationMu sync.Mutex
+	policyMutationMu contextMutex
 	// storeAccessMu excludes every in-flight API/WebSocket handler while
 	// PostgreSQL restore swaps the Store connection pool.
 	storeAccessMu sync.RWMutex
