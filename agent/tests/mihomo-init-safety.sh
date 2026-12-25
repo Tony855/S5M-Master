@@ -19,7 +19,6 @@ run_init() {
   MIHOMO_HOME="$1" \
   MIHOMO_BIN="$TMP/mihomo-installed" \
   DEFAULT_CONFIG_PATH="${2:-$TMP/default.yaml}" \
-  LEGACY_CONFIG_PATH="$TMP/legacy/config.yaml" \
     sh "$INIT"
 }
 
