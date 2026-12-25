@@ -39,7 +39,7 @@ func configTransactionRecoveryPath() string {
 }
 
 func writeConfigTransactionRecoveryRecord(record configTransactionRecoveryRecord) error {
- if record.Version != 1 || (record.Phase != "prepared" && record.Phase != "committed") {
+ if record.Version != 1 || (record.Phase != "prepared" && record.Phase != "staged" && record.Phase != "committed") {
   return fmt.Errorf("配置事务恢复记录版本或阶段无效")
  }
  data, err := json.Marshal(record)
@@ -168,7 +168,7 @@ func readConfigTransactionRecoveryRecord() (configTransactionRecoveryRecord, err
  decoder.DisallowUnknownFields()
  if err := decoder.Decode(&record); err != nil { return record, fmt.Errorf("解析配置事务恢复记录失败: %w", err) }
  if err := decoder.Decode(new(any)); err != io.EOF { return record, fmt.Errorf("配置事务恢复记录尾部数据无效") }
- if record.Version != 1 || (record.Phase != "prepared" && record.Phase != "committed") { return record, fmt.Errorf("配置事务恢复记录版本或阶段无效") }
+ if record.Version != 1 || (record.Phase != "prepared" && record.Phase != "staged" && record.Phase != "committed") { return record, fmt.Errorf("配置事务恢复记录版本或阶段无效") }
  for name, snapshot := range map[string]transactionRecoveryFile{"Mihomo":record.Mihomo,"managed routes":record.ManagedRoutes,"controller":record.Controller} {
   if len(snapshot.Data) > transactionSnapshotMaxBytes || (!snapshot.Existed && len(snapshot.Data) != 0) { return record, fmt.Errorf("%s snapshot content is invalid", name) }
  }
@@ -195,45 +195,45 @@ func recoverInterruptedConfigTransactionWithRuntimeChecks(_ bool) error {
  // forbids restoring its previous snapshot as an active policy. Leave all
  // candidate/partial files untouched and terminalize the exact pending Apply
  // as failed before deleting any transaction evidence.
- if record.Phase == "prepared" {
+ if record.Phase == "prepared" || record.Phase == "staged" {
   state, stateErr := readAgentRuntimeLifecycleState()
   if stateErr != nil {
-   return fmt.Errorf("read lifecycle state before finalizing interrupted Apply; transaction evidence retained: %w", stateErr)
+   return fmt.Errorf("read lifecycle state before reconciling interrupted Apply; transaction evidence retained: %w", stateErr)
   }
   switch {
   case state.Mode == agentRuntimeManagedPending:
-   disposition := "not_attempted"
-   message := "Agent restarted during Apply; candidate and partial state retained; runtime Locked"
-   if err := finalizeInterruptedAgentManagedPolicyApply(disposition, message); err != nil {
+   generation, requestID, digest := state.Generation, state.PendingRequestID, state.PendingPolicySHA256
+   if err := finalizeInterruptedAgentManagedPolicyApply("not_attempted", "Agent restarted during Apply before authorized activation; data plane remains stopped"); err != nil {
     return fmt.Errorf("persist interrupted Managed Apply terminal receipt; transaction evidence retained: %w", err)
    }
    finalized, verifyErr := readAgentRuntimeLifecycleState()
    if verifyErr != nil || finalized.Mode != agentRuntimeLocked ||
-    finalized.FailedApplyGeneration != state.Generation ||
-    finalized.FailedApplyRequestID != state.PendingRequestID ||
-    finalized.FailedApplyPolicySHA256 != state.PendingPolicySHA256 ||
-    finalized.FailedApplyRollbackState != disposition {
+    finalized.FailedApplyGeneration != generation || finalized.FailedApplyRequestID != requestID ||
+    finalized.FailedApplyPolicySHA256 != digest || !finalized.FailedApplyReceiptPending {
     return fmt.Errorf("interrupted Apply failure receipt was not durably verified; transaction evidence retained: %w", verifyErr)
    }
-  case state.Mode == agentRuntimeLocked &&
+   return nil
+  case state.Mode == agentRuntimeLocked && state.FailedApplyReceiptPending &&
    state.FailedApplyGeneration > 0 && state.FailedApplyGeneration == state.Generation &&
-   state.FailedApplyRequestID != "" &&
-   validAgentRuntimeSHA256(state.FailedApplyPolicySHA256, false):
-   // An earlier startup attempt already persisted the matching fail-stop receipt.
+   state.FailedApplyRequestID != "" && validAgentRuntimeSHA256(state.FailedApplyPolicySHA256, false):
+   return nil
+  case (state.Mode == agentRuntimeManaged || state.Mode == agentRuntimeLocked) && state.ActivationReceiptPending:
+   return nil
+  case state.Mode == agentRuntimeManaged || state.Mode == agentRuntimeLocked:
+   // Matching terminal receipt was already ACKed; finish interrupted cleanup.
   default:
-   return fmt.Errorf("prepared transaction has no matching durable pending/failed lifecycle receipt; preserve journal and refuse startup")
+   return fmt.Errorf("prepared/staged transaction has no matching durable lifecycle receipt; preserve journal and refuse startup")
   }
  }
- // The durable failure receipt now owns the diagnostic. Only now may the
- // obsolete snapshot sidecars and journal be removed. Never touch retired
- // SmartDNS files or their sidecars on upgraded volumes.
+ // Legacy committed journals are safe to clean. New staged journals reach
+ // this block only after the exact terminal receipt latch has been cleared.
  for _, path := range []string{mihomoPath, managedPath, controllerPath} {
   if err := transactionRemoveBackup(path); err != nil {
-   return fmt.Errorf("清理已终结失败事务的备份失败（恢复记录保留）: %w", err)
+   return fmt.Errorf("清理已终结事务的备份失败（恢复记录保留）: %w", err)
   }
  }
  if err := removeConfigTransactionRecoveryRecord(); err != nil {
-  return fmt.Errorf("清理已终结失败事务的恢复记录失败: %w", err)
+  return fmt.Errorf("清理已终结事务的恢复记录失败: %w", err)
  }
  return nil
 }

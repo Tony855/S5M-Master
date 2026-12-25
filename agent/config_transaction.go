@@ -152,7 +152,8 @@ func removeTransactionBackup(path string) error {
 
 var (
  transactionMergeMihomo = mergeConfigWithCentralURLLocked
- transactionReloadMihomo = reloadMihomo
+ transactionReloadMihomo = reloadMihomo // test seam only; V2 Apply never calls it
+ transactionValidateMihomo = validateMihomoConfigOnDisk
  transactionWriteControllerConfig = writeControllerConfig
  transactionRemoveBackup = removeTransactionBackup
  transactionSnapshotFile = snapshotFileForTransaction
@@ -220,19 +221,29 @@ func applyAgentConfigTransactionWithOptions(mihomoYAML []byte, centralURL string
    state: "not_attempted",
   }
  }
- if _, err := transactionMergeMihomo(mihomoYAML, centralURL); err != nil { return rollback(fmt.Errorf("应用 Mihomo 配置失败: %w", err)) }
- if err := transactionReloadMihomo(); err != nil { return rollback(fmt.Errorf("Mihomo 事务健康检查失败: %w", err)) }
+ if _, err := transactionMergeMihomo(mihomoYAML, centralURL); err != nil { return rollback(fmt.Errorf("写入候选 Mihomo 配置失败: %w", err)) }
+ // Keep Mihomo stopped throughout Pending/Applied. Validate the exact on-disk
+ // candidate offline; never hot-reload an unactivated policy.
+ if err := transactionValidateMihomo(); err != nil { return rollback(fmt.Errorf("候选 Mihomo 配置离线校验失败: %w", err)) }
  if err := transactionWriteControllerConfig(controllerPayload); err != nil { return rollback(fmt.Errorf("提交主控配置哈希失败: %w", err)) }
- journal.Phase = "committed"
- if err := transactionWriteRecoveryRecord(journal); err != nil { return rollback(fmt.Errorf("提交配置事务恢复记录失败: %w", err)) }
- var cleanupErrors []error
- for _, path := range []string{mihomoPath, managedPath, controllerPath} {
-  if err := transactionRemoveBackup(path); err != nil { cleanupErrors = append(cleanupErrors, err) }
+ journal.Phase = "staged"
+ if err := transactionWriteRecoveryRecord(journal); err != nil { return rollback(fmt.Errorf("持久化候选配置阶段失败: %w", err)) }
+ // Preserve sidecars and journal until the exact terminal receipt is ACKed.
+ return nil
+}
+
+// finalizeAgentConfigTransaction removes transaction-owned sidecars only after
+// Master durably acknowledges the matching success/failure receipt.
+func finalizeAgentConfigTransaction() error {
+ configTransactionRecoveryMu.Lock()
+ defer configTransactionRecoveryMu.Unlock()
+ path := configTransactionRecoveryPath()
+ if _, err := os.Lstat(path); os.IsNotExist(err) { return nil } else if err != nil { return err }
+ var errs []error
+ for _, target := range []string{mihomoConfigPath(), managedRouteCIDRsPath(), controllerConfigPath()} {
+  if err := transactionRemoveBackup(target); err != nil { errs = append(errs, err) }
  }
- if len(cleanupErrors) != 0 {
-  fmt.Printf("Mihomo 配置已提交，但事务备份清理失败；保留提交记录等待启动恢复重试: %v\\n", errors.Join(cleanupErrors...))
-  return nil
- }
- if err := removeConfigTransactionRecoveryRecord(); err != nil { fmt.Printf("Mihomo 配置已提交，但清理恢复记录失败: %v\\n", err) }
+ if len(errs) != 0 { return fmt.Errorf("清理已确认 Apply 事务备份失败，恢复记录保留: %w", errors.Join(errs...)) }
+ if err := removeConfigTransactionRecoveryRecord(); err != nil { return fmt.Errorf("清理已确认 Apply 事务记录失败: %w", err) }
  return nil
 }

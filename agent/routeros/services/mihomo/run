@@ -33,10 +33,9 @@ while :; do
     start_mihomo
   fi
 
-  # Once started under an authorized state, keep the existing process alive
-  # during managed_pending so the Apply transaction can reload and verify it.
-  # Locked/Fenced states still stop it; if it exits while pending, the strict
-  # gate above prevents an unauthorized restart.
+  # Pending and Locked are both fail-stop: the live guard stops an existing
+  # process immediately, and the strict startup gate prevents a restart.
+  # Candidate policy is activated only after durable Master ACK.
   if ! /app/s5m-agent --validate-data-plane-live; then
     stop_mihomo
     sleep 2
