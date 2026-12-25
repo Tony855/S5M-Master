@@ -256,17 +256,21 @@ assert.doesNotMatch(source, /fetch\('\/api\/v1\/auth\/me'/,
 
 
 
-const dashboardStatusHelper = source.match(/const updateDashboardAgentStatus = \\(code, status, lastSeen, nodeIndex\\) => \\{[\\s\\S]*?\\n    \\};/);
+const dashboardStatusHelperStart = source.indexOf('const updateDashboardAgentStatus = (code, status, lastSeen, nodeIndex) => {');
+const dashboardStatusHelperEnd = source.indexOf('\n    };', dashboardStatusHelperStart);
+const dashboardStatusHelper = dashboardStatusHelperStart >= 0 && dashboardStatusHelperEnd > dashboardStatusHelperStart
+  ? source.slice(dashboardStatusHelperStart, dashboardStatusHelperEnd)
+  : '';
 assert.ok(dashboardStatusHelper, 'dashboard heartbeat updater must accept a precomputed overview index');
-assert.doesNotMatch(dashboardStatusHelper[0], /findIndex\\(/,
+assert.equal(dashboardStatusHelper.includes('findIndex('), false,
   'dashboard heartbeat updater must not rescan the overview collection');
-assert.match(dashboardStatusHelper[0], /nodes\\[nodeIndex\\]/,
+assert.equal(dashboardStatusHelper.includes('nodes[nodeIndex]'), true,
   'dashboard heartbeat updater must reuse the resolved overview index');
-const heartbeatLookupCount = (heartbeatBranch[0].match(/agentEntries\\.value\\.findIndex\\(/g) || []).length;
-const overviewLookupCount = (heartbeatBranch[0].match(/overviewNodes\\.findIndex\\(/g) || []).length;
+const heartbeatLookupCount = heartbeatBranch[0].split('agentEntries.value.findIndex(').length - 1;
+const overviewLookupCount = heartbeatBranch[0].split('overviewNodes.findIndex(').length - 1;
 assert.equal(heartbeatLookupCount, 1, 'heartbeat handling must resolve the Agent list index once');
 assert.equal(overviewLookupCount, 1, 'heartbeat handling must resolve the overview index once');
-assert.match(heartbeatBranch[0], /updateDashboardAgentStatus\\(code, status, receivedAt, overviewIndex\\)/,
+assert.equal(heartbeatBranch[0].includes('updateDashboardAgentStatus(code, status, receivedAt, overviewIndex)'), true,
   'heartbeat handling must pass the resolved overview index to the dashboard updater');
-assert.match(heartbeatBranch[0], /agentEntries\\.value\\.splice\\(agentIndex, 1, updated\\)/,
+assert.equal(heartbeatBranch[0].includes('agentEntries.value.splice(agentIndex, 1, updated)'), true,
   'heartbeat handling must reuse the resolved Agent list index for mutation');
