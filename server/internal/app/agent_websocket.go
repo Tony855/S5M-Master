@@ -1002,7 +1002,8 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 		if isAgentWSRequestMessageType(msg.Type) {
 			// Serialize each node's operation with revocation, but never hold the
 			// process-wide session mutex across credential or configuration DB I/O.
-			unlockNode := a.lockAgentWSCommand(machineCode)
+			unlockNode, lockErr := a.lockAgentWSCommandContext(r.Context(), machineCode)
+			if lockErr != nil { return }
 			a.agentWSMu.Lock()
 			stale := a.agentWSGeneration[machineCode] != generation
 			a.agentWSMu.Unlock()
@@ -1118,7 +1119,8 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 		// Serialize this Agent's heartbeat with its telemetry persistence and
 		// revocation/session replacement, but never hold the global session mutex
 		// while PostgreSQL performs a potentially blocking write.
-		unlockNode := a.lockAgentWSCommand(machineCode)
+		unlockNode, lockErr := a.lockAgentWSCommandContext(r.Context(), machineCode)
+			if lockErr != nil { return }
 		// Revocation and session replacement also take unlockNode first, so
 		// credential lookup can safely happen without holding the global mutex.
 		// This avoids blocking unrelated Agents on a PostgreSQL read.
