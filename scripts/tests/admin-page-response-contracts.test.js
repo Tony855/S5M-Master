@@ -12,9 +12,9 @@ const browserSocketHandler = browserSocketStart >= 0 && browserSocketEnd > brows
   ? source.slice(browserSocketStart, browserSocketEnd)
   : '';
 assert.ok(browserSocketHandler, 'browser WebSocket message handler must exist');
-assert.match(browserSocketHandler[0], /const message = envelope;/,
+assert.match(browserSocketHandler, /const message = envelope;/,
   'the already-decoded WebSocket envelope must be reused as the event message');
-assert.equal((browserSocketHandler[0].match(/JSON\.parse\(event\.data\)/g) || []).length, 1,
+assert.equal((browserSocketHandler.match(/JSON\.parse\(event\.data\)/g) || []).length, 1,
   'each WebSocket event payload must be JSON-decoded exactly once');
 
 const overview = source.match(/const loadOverview = async \(\) => \{[\s\S]*?\n    \};/);
