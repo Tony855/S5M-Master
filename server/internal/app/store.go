@@ -1987,7 +1987,7 @@ func (s *Store) GetSettingsContext(ctx context.Context) (map[string]string, erro
 func (s *Store) GetAgentSettingsContext(ctx context.Context) (map[string]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM settings
 		WHERE key = 'agent_token' OR key LIKE 'agent_machine_%' OR key LIKE 'agent_lastseen_%'
-		   OR key LIKE 'agent_status_%' OR key LIKE 'agent_command_result_%'
+		   OR key LIKE 'agent_status_%' OR key LIKE 'agent_remark_%' OR key LIKE 'agent_command_result_%'
 		   OR key LIKE 'agent_command_%' OR key LIKE 'agent_config_requested_at_%'`)
 	if err != nil { return nil, err }
 	defer rows.Close()

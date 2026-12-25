@@ -737,7 +737,7 @@ createApp({
               const commandType = String(message.command_type || (pending && pending.type) || '');
               const commandStatus = queued ? 'queued' : String(message.status || 'unknown');
               const pendingCommand = queued
-                ? { ...(pending || {}), id: commandID || pendingID, type: commandType || (pending && pending.type) || '', ...(typeof message.enabled === 'boolean' ? { enabled: message.enabled } : {}) }
+                ? { ...(pending || {}), id: commandID || pendingID, type: commandType || (pending && pending.type) || '', ...(typeof message.enabled === 'boolean' ? { enabled: message.enabled } : {}), ...(typeof message.version === 'string' && message.version.trim() ? { version: message.version.trim() } : {}) }
                 : (matchesPending ? null : pending);
               const commandResult = queued ? previous.commandResult : (matchesPending ? {
                 type: commandType,
@@ -1528,6 +1528,7 @@ createApp({
 
           list.push({
             code,
+            remark: String(item.remark || ''),
             authorized: item.authorized === true,
             registered: item.registered === true,
             tokenConfigured: item.token_configured === true,
@@ -1872,6 +1873,22 @@ createApp({
       }
     };
 
+    const editAgentRemark = async (item) => {
+      const machineCode = String(item && item.code || '').trim();
+      if (!machineCode) return;
+      try {
+        const result = await ElementPlus.ElMessageBox.prompt(
+          '备注名仅用于管理后台识别设备，不会修改主机名、机器码或 Agent 身份。留空可清除备注。',
+          '设置设备备注名',
+          { inputValue: String(item.remark || ''), inputPlaceholder: '例如：新加坡边缘节点',
+            inputValidator: value => String(value || '').trim().length <= 64 || '备注名不能超过 64 个字符',
+            confirmButtonText: '保存', cancelButtonText: '取消' }
+        );
+        await sendBrowserWSControl({ type: 'agent.remark.set', machine_code: machineCode, remark: String(result.value || '').trim() });
+        await loadAgentsData();
+        showMsg('设备备注名已保存', 'success');
+      } catch (e) { if (e !== 'cancel' && e !== 'close') showMsg(e.message || '保存设备备注名失败', 'error'); }
+    };
     const deleteAgent = async (code) => {
       if (!confirm('确定删除机器码 "' + code + '" 的 Token？')) return;
       try {
@@ -2334,7 +2351,7 @@ createApp({
       showImport, importTab, importText, importing, importMachineCodes, selectedProxyIds, proxyTableRef, selectedProxyIdSet, allFilteredProxiesSelected, toggleSelectAllFilteredProxies, bulkMachineCodes, bulkProxyBusy, onProxySelectionChange, toggleMobileProxySelection, bulkDeleteProxies, bulkBindProxies,
       switchPage, doLogin, logout, loadOverview,
       loadProxies, openCreateProxy, openEditProxy, saveProxy, deleteProxy, importProxies, handleFileUpload,
-      loadAgentsData, generateAgentToken, deleteAgent, safeCopy, rotateAgentSubscriptionToken, subscriptionTokenBusy,
+      loadAgentsData, generateAgentToken, deleteAgent, editAgentRemark, safeCopy, rotateAgentSubscriptionToken, subscriptionTokenBusy,
       loadNodeConfig, saveNodeConfig,
       fmtBytes, fmtSpeed
     };

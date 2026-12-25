@@ -118,6 +118,7 @@ func (a *App) Router(static fs.FS) http.Handler {
 		"DELETE /api/v1/agents":                    a.handleDeleteAgent,
 		"PUT /api/v1/auth/password":                a.handlePassword,
 		"GET /api/v1/settings":                     a.handleGetSettings,
+		"PUT /api/v1/agents/remark":               a.handleUpdateAgentRemark,
 		"GET /api/v1/mihomo/template":              a.handleGetMihomoTemplate,
 		"PUT /api/v1/mihomo/template":              a.handleSaveMihomoTemplateDraft,
 		"POST /api/v1/mihomo/template/validate":    a.handleValidateMihomoTemplate,

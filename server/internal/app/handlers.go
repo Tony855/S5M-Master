@@ -195,7 +195,7 @@ func (a *App) handlePassword(w http.ResponseWriter, r *http.Request) {
 func isInternalSettingKey(key string) bool {
 	for _, prefix := range []string{
 		"agent_machine_", "agent_mihomo_secret_", "agent_secret_", "agent_command_",
-		"agent_command_result_", "agent_host_isolation_", "agent_lastseen_", "agent_config_requested_at_", "agent_status_", "agent_policy_review_", "agent_subscription_token_hash_", "mihomo_secret_",
+		"agent_command_result_", "agent_host_isolation_", "agent_remark_", "agent_lastseen_", "agent_config_requested_at_", "agent_status_", "agent_policy_review_", "agent_subscription_token_hash_", "mihomo_secret_",
 	} {
 		if strings.HasPrefix(key, prefix) {
 			return true
@@ -1473,6 +1473,7 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 		Authorized            bool              `json:"authorized"`
 		Registered            bool              `json:"registered"`
 		TokenConfigured       bool              `json:"token_configured"`
+		Remark                string            `json:"remark"`
 		LastSeen              int64             `json:"last_seen"`
 		LastConfigRequestedAt int64             `json:"last_config_requested_at"`
 		ServerTime            int64             `json:"server_time"`
@@ -1532,6 +1533,7 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 		registered := registeredCodes[code]
 		info := AgentInfo{
 			Authorized: registered, Registered: registered, TokenConfigured: true,
+			Remark: settings["agent_remark_"+code],
 			LastSeen: lastSeen, LastConfigRequestedAt: lastConfigRequestedAt, ServerTime: time.Now().Unix(), Status: status,
 			CommandResult: commandResult, PendingCommand: pendingCommand,
 		}
@@ -1547,6 +1549,25 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, result)
 }
 
+// handleUpdateAgentRemark stores an administrator-only display label for one Agent.
+// The remark is metadata only: it never changes the Agent identity or policy.
+func (a *App) handleUpdateAgentRemark(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		MachineCode string `json:"machine_code"`
+		Remark string `json:"remark"`
+	}
+	if err := decodeLimited(r, 8<<10, "8 KiB", &in); err != nil { writeErr(w, decodeErrorStatus(err), "JSON 参数错误"); return }
+	in.MachineCode = strings.TrimSpace(in.MachineCode)
+	in.Remark = strings.TrimSpace(in.Remark)
+	if !regexp.MustCompile("^[A-Za-z0-9_-]{1,64}$").MatchString(in.MachineCode) { writeErr(w, http.StatusBadRequest, "机器码格式无效"); return }
+	if utf8.RuneCountInString(in.Remark) > 64 || strings.ContainsAny(in.Remark, "\r\n") { writeErr(w, http.StatusBadRequest, "备注名不能超过 64 个字符或包含换行"); return }
+	settings, err := a.store.GetAgentSettingsContext(r.Context())
+	if err != nil { writeErr(w, http.StatusInternalServerError, "读取 Agent 设置失败"); return }
+	token := strings.TrimSpace(settings["agent_machine_"+in.MachineCode])
+	if token == "" || token == strings.TrimSpace(settings["agent_token"]) { writeErr(w, http.StatusNotFound, "目标 Agent 未注册或没有专属 Token"); return }
+	if err := a.store.UpdateSettingsContext(r.Context(), map[string]string{"agent_remark_"+in.MachineCode: in.Remark}); err != nil { writeErr(w, http.StatusInternalServerError, "保存设备备注名失败"); return }
+	writeJSON(w, http.StatusOK, map[string]string{"message": "设备备注名已保存", "remark": in.Remark})
+}
 // agentTokenGenerateMu 防止同一进程内并发请求重复分配同一机器码。
 var agentTokenGenerateMu contextMutex
 
