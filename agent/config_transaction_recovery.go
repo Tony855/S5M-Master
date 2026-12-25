@@ -39,7 +39,7 @@ func configTransactionRecoveryPath() string {
 }
 
 func writeConfigTransactionRecoveryRecord(record configTransactionRecoveryRecord) error {
- if record.Version != 1 || (record.Phase != "prepared" && record.Phase != "committed") {
+ if record.Version != 1 || (record.Phase != "prepared" && record.Phase != "staged" && record.Phase != "committed") {
   return fmt.Errorf("配置事务恢复记录版本或阶段无效")
  }
  data, err := json.Marshal(record)
@@ -168,7 +168,7 @@ func readConfigTransactionRecoveryRecord() (configTransactionRecoveryRecord, err
  decoder.DisallowUnknownFields()
  if err := decoder.Decode(&record); err != nil { return record, fmt.Errorf("解析配置事务恢复记录失败: %w", err) }
  if err := decoder.Decode(new(any)); err != io.EOF { return record, fmt.Errorf("配置事务恢复记录尾部数据无效") }
- if record.Version != 1 || (record.Phase != "prepared" && record.Phase != "committed") { return record, fmt.Errorf("配置事务恢复记录版本或阶段无效") }
+ if record.Version != 1 || (record.Phase != "prepared" && record.Phase != "staged" && record.Phase != "committed") { return record, fmt.Errorf("配置事务恢复记录版本或阶段无效") }
  for name, snapshot := range map[string]transactionRecoveryFile{"Mihomo":record.Mihomo,"managed routes":record.ManagedRoutes,"controller":record.Controller} {
   if len(snapshot.Data) > transactionSnapshotMaxBytes || (!snapshot.Existed && len(snapshot.Data) != 0) { return record, fmt.Errorf("%s snapshot content is invalid", name) }
  }
@@ -183,7 +183,7 @@ func recoverInterruptedConfigTransactionBeforeServices() error {
  return recoverInterruptedConfigTransactionWithRuntimeChecks(false)
 }
 
-func recoverInterruptedConfigTransactionWithRuntimeChecks(checkRuntime bool) error {
+func recoverInterruptedConfigTransactionWithRuntimeChecks(_ bool) error {
  configTransactionRecoveryMu.Lock()
  defer configTransactionRecoveryMu.Unlock()
  record, err := readConfigTransactionRecoveryRecord()
@@ -191,25 +191,51 @@ func recoverInterruptedConfigTransactionWithRuntimeChecks(checkRuntime bool) err
  if err != nil { return fmt.Errorf("发现配置事务恢复记录但无法安全读取，拒绝继续启动: %w", err) }
 
  mihomoPath, managedPath, controllerPath := mihomoConfigPath(), managedRouteCIDRsPath(), controllerConfigPath()
- if record.Phase == "prepared" {
-  mihomoConfigApplyMu.Lock()
-  defer mihomoConfigApplyMu.Unlock()
-  var restoreErrors []error
-  if err := transactionRestoreFileSnapshot(mihomoPath, record.Mihomo.Data, record.Mihomo.Existed); err != nil { restoreErrors = append(restoreErrors, fmt.Errorf("恢复 Mihomo 配置失败: %w", err)) }
-  if err := transactionRestoreFileSnapshot(managedPath, record.ManagedRoutes.Data, record.ManagedRoutes.Existed); err != nil { restoreErrors = append(restoreErrors, fmt.Errorf("恢复 managed CIDR 记录失败: %w", err)) }
-  if err := transactionRestoreFileSnapshot(controllerPath, record.Controller.Data, record.Controller.Existed); err != nil { restoreErrors = append(restoreErrors, fmt.Errorf("恢复主控配置哈希失败: %w", err)) }
-  if len(restoreErrors) != 0 { return fmt.Errorf("配置事务启动恢复未完成，恢复记录保留: %w", errors.Join(restoreErrors...)) }
-  if checkRuntime {
-   if err := transactionReloadMihomo(); err != nil { return fmt.Errorf("恢复后的 Mihomo 未通过运行规则验证，恢复记录保留: %w", err) }
+ // A prepared journal means the candidate transaction was interrupted. V2
+ // forbids restoring its previous snapshot as an active policy. Leave all
+ // candidate/partial files untouched and terminalize the exact pending Apply
+ // as failed before deleting any transaction evidence.
+ if record.Phase == "prepared" || record.Phase == "staged" {
+  state, stateErr := readAgentRuntimeLifecycleState()
+  if stateErr != nil {
+   return fmt.Errorf("read lifecycle state before reconciling interrupted Apply; transaction evidence retained: %w", stateErr)
+  }
+  switch {
+  case state.Mode == agentRuntimeManagedPending:
+   generation, requestID, digest := state.Generation, state.PendingRequestID, state.PendingPolicySHA256
+   if err := finalizeInterruptedAgentManagedPolicyApply("not_attempted", "Agent restarted during Apply before authorized activation; data plane remains stopped"); err != nil {
+    return fmt.Errorf("persist interrupted Managed Apply terminal receipt; transaction evidence retained: %w", err)
+   }
+   finalized, verifyErr := readAgentRuntimeLifecycleState()
+   if verifyErr != nil || finalized.Mode != agentRuntimeLocked ||
+    finalized.FailedApplyGeneration != generation || finalized.FailedApplyRequestID != requestID ||
+    finalized.FailedApplyPolicySHA256 != digest || !finalized.FailedApplyReceiptPending {
+    return fmt.Errorf("interrupted Apply failure receipt was not durably verified; transaction evidence retained: %w", verifyErr)
+   }
+   return nil
+  case state.Mode == agentRuntimeLocked && state.FailedApplyReceiptPending &&
+   state.FailedApplyGeneration > 0 && state.FailedApplyGeneration == state.Generation &&
+   state.FailedApplyRequestID != "" && validAgentRuntimeSHA256(state.FailedApplyPolicySHA256, false):
+   return nil
+  case record.Phase == "staged" && (state.Mode == agentRuntimeManaged || state.Mode == agentRuntimeLocked) && state.ActivationReceiptPending:
+   return nil
+  case state.Mode == agentRuntimeManaged && record.Phase == "staged":
+   // A staged Managed generation with no pending receipt has completed activation ACK.
+  case state.Mode == agentRuntimeLocked && !state.FailedApplyReceiptPending && !state.ActivationReceiptPending:
+   // Locked with no pending receipt remains fail-closed; finish interrupted cleanup.
+  default:
+   return fmt.Errorf("prepared/staged transaction has no matching durable lifecycle receipt; preserve journal and refuse startup")
   }
  }
- disposition, message := "not_attempted", "Agent restarted during a committed Apply; candidate retained and runtime Locked"
- if record.Phase == "prepared" { disposition, message = "succeeded", "Agent restarted during Apply; prior Mihomo snapshot restored and runtime Locked" }
- if err := finalizeInterruptedAgentManagedPolicyApply(disposition, message); err != nil { return fmt.Errorf("persist interrupted Managed Apply terminal receipt: %w", err) }
- // Do not delete legacy SmartDNS files or their sidecars on an upgraded volume.
+ // Legacy committed journals are safe to clean. New staged journals reach
+ // this block only after the exact terminal receipt latch has been cleared.
  for _, path := range []string{mihomoPath, managedPath, controllerPath} {
-  if err := transactionRemoveBackup(path); err != nil { return fmt.Errorf("清理配置事务备份失败（恢复记录保留）: %w", err) }
+  if err := transactionRemoveBackup(path); err != nil {
+   return fmt.Errorf("清理已终结事务的备份失败（恢复记录保留）: %w", err)
+  }
  }
- if err := removeConfigTransactionRecoveryRecord(); err != nil { return fmt.Errorf("清理配置事务恢复记录失败: %w", err) }
+ if err := removeConfigTransactionRecoveryRecord(); err != nil {
+  return fmt.Errorf("清理已终结事务的恢复记录失败: %w", err)
+ }
  return nil
 }

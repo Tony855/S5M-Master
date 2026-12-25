@@ -23,7 +23,7 @@ func (e *configTransactionRollbackError) Unwrap() error { return e.cause }
 
 func configTransactionRollbackState(err error) string {
 	var rollbackErr *configTransactionRollbackError
-	if errors.As(err, &rollbackErr) && (rollbackErr.state == "succeeded" || rollbackErr.state == "failed") {
+	if errors.As(err, &rollbackErr) && (rollbackErr.state == "succeeded" || rollbackErr.state == "failed" || rollbackErr.state == "not_attempted") {
 		return rollbackErr.state
 	}
 	return "not_reported"
@@ -152,7 +152,8 @@ func removeTransactionBackup(path string) error {
 
 var (
  transactionMergeMihomo = mergeConfigWithCentralURLLocked
- transactionReloadMihomo = reloadMihomo
+ transactionReloadMihomo = reloadMihomo // test seam only; V2 Apply never calls it
+ transactionValidateMihomo = validateMihomoConfigOnDisk
  transactionWriteControllerConfig = writeControllerConfig
  transactionRemoveBackup = removeTransactionBackup
  transactionSnapshotFile = snapshotFileForTransaction
@@ -168,7 +169,7 @@ func applyAgentConfigTransactionWithControllerPayload(mihomoYAML []byte, central
 
 // A transaction covers only Mihomo's atomic config, managed-route state and
 // the canonical controller payload hash. The durable journal is written before
-// the first mutation, and remains until rollback or committed cleanup completes.
+// the first mutation and remains until Master acknowledges the exact terminal success/failure receipt.
 func applyAgentConfigTransactionWithOptions(mihomoYAML []byte, centralURL string, controllerPayload []byte) error {
  if isRouterOSRuntime() {
   normalized, err := normalizeRouterOSRuntimeYAML(mihomoYAML)
@@ -211,36 +212,38 @@ func applyAgentConfigTransactionWithOptions(mihomoYAML []byte, centralURL string
   return cleanupPrepared(fmt.Errorf("持久化配置事务恢复记录失败，拒绝修改运行配置: %w", err))
  }
 
+ // V2 failure is terminal and fail-stop. Do not restore or reload the
+ // previous policy: preserve the candidate/partial files and durable journal
+ // as evidence until the failed receipt is persisted by the lifecycle layer.
  rollback := func(cause error) error {
-  var rollbackErrors []error
-  journal.Phase = "prepared"
-  if err := transactionWriteRecoveryRecord(journal); err != nil { rollbackErrors = append(rollbackErrors, fmt.Errorf("重置事务恢复阶段失败: %w", err)) }
-  if err := atomicWriteFile(mihomoPath+".previous", oldMihomo, 0600); err != nil { rollbackErrors = append(rollbackErrors, fmt.Errorf("重建 Mihomo 回滚备份失败: %w", err)) }
-  if err := transactionRestoreFileSnapshot(mihomoPath, oldMihomo, hadMihomo); err != nil { rollbackErrors = append(rollbackErrors, fmt.Errorf("恢复 Mihomo 配置失败: %w", err)) }
-  if err := transactionRestoreFileSnapshot(managedPath, oldManaged, hadManaged); err != nil { rollbackErrors = append(rollbackErrors, fmt.Errorf("恢复 managed CIDR 记录失败: %w", err)) }
-  if err := transactionRestoreFileSnapshot(controllerPath, oldController, hadController); err != nil { rollbackErrors = append(rollbackErrors, fmt.Errorf("恢复主控配置哈希失败: %w", err)) }
-  if err := transactionReloadMihomo(); err != nil { rollbackErrors = append(rollbackErrors, fmt.Errorf("回滚后的 Mihomo 未通过运行规则验证: %w", err)) }
-  if len(rollbackErrors) != 0 {
-   return &configTransactionRollbackError{cause: fmt.Errorf("%w；回滚存在错误，恢复记录保留供下次启动重试: %w", cause, errors.Join(rollbackErrors...)), state:"failed"}
+  return &configTransactionRollbackError{
+   cause: fmt.Errorf("%w；未执行回滚，候选现场与事务恢复记录已保留，运行时必须保持 Locked", cause),
+   state: "not_attempted",
   }
-  if err := removeConfigTransactionRecoveryRecord(); err != nil {
-   return &configTransactionRollbackError{cause: fmt.Errorf("%w；配置已恢复，但清理事务恢复记录失败: %w", cause, err), state:"failed"}
-  }
-  return &configTransactionRollbackError{cause:cause,state:"succeeded"}
  }
- if _, err := transactionMergeMihomo(mihomoYAML, centralURL); err != nil { return rollback(fmt.Errorf("应用 Mihomo 配置失败: %w", err)) }
- if err := transactionReloadMihomo(); err != nil { return rollback(fmt.Errorf("Mihomo 事务健康检查失败: %w", err)) }
+ if _, err := transactionMergeMihomo(mihomoYAML, centralURL); err != nil { return rollback(fmt.Errorf("写入候选 Mihomo 配置失败: %w", err)) }
+ // Keep Mihomo stopped throughout Pending/Applied. Validate the exact on-disk
+ // candidate offline; never hot-reload an unactivated policy.
+ if err := transactionValidateMihomo(); err != nil { return rollback(fmt.Errorf("候选 Mihomo 配置离线校验失败: %w", err)) }
  if err := transactionWriteControllerConfig(controllerPayload); err != nil { return rollback(fmt.Errorf("提交主控配置哈希失败: %w", err)) }
- journal.Phase = "committed"
- if err := transactionWriteRecoveryRecord(journal); err != nil { return rollback(fmt.Errorf("提交配置事务恢复记录失败: %w", err)) }
- var cleanupErrors []error
- for _, path := range []string{mihomoPath, managedPath, controllerPath} {
-  if err := transactionRemoveBackup(path); err != nil { cleanupErrors = append(cleanupErrors, err) }
+ journal.Phase = "staged"
+ if err := transactionWriteRecoveryRecord(journal); err != nil { return rollback(fmt.Errorf("持久化候选配置阶段失败: %w", err)) }
+ // Preserve sidecars and journal until the exact terminal receipt is ACKed.
+ return nil
+}
+
+// finalizeAgentConfigTransaction removes transaction-owned sidecars only after
+// Master durably acknowledges the matching success/failure receipt.
+func finalizeAgentConfigTransaction() error {
+ configTransactionRecoveryMu.Lock()
+ defer configTransactionRecoveryMu.Unlock()
+ path := configTransactionRecoveryPath()
+ if _, err := os.Lstat(path); os.IsNotExist(err) { return nil } else if err != nil { return err }
+ var errs []error
+ for _, target := range []string{mihomoConfigPath(), managedRouteCIDRsPath(), controllerConfigPath()} {
+  if err := transactionRemoveBackup(target); err != nil { errs = append(errs, err) }
  }
- if len(cleanupErrors) != 0 {
-  fmt.Printf("Mihomo 配置已提交，但事务备份清理失败；保留提交记录等待启动恢复重试: %v\\n", errors.Join(cleanupErrors...))
-  return nil
- }
- if err := removeConfigTransactionRecoveryRecord(); err != nil { fmt.Printf("Mihomo 配置已提交，但清理恢复记录失败: %v\\n", err) }
+ if len(errs) != 0 { return fmt.Errorf("清理已确认 Apply 事务备份失败，恢复记录保留: %w", errors.Join(errs...)) }
+ if err := removeConfigTransactionRecoveryRecord(); err != nil { return fmt.Errorf("清理已确认 Apply 事务记录失败: %w", err) }
  return nil
 }

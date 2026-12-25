@@ -96,11 +96,11 @@ func setupConfigTransactionFixture(t *testing.T) string {
  t.Helper()
  dir := t.TempDir()
  t.Setenv("MIHOMO_HOME",dir)
- oldMerge,oldReload := transactionMergeMihomo,transactionReloadMihomo
+ oldMerge,oldReload,oldValidate := transactionMergeMihomo,transactionReloadMihomo,transactionValidateMihomo
  oldWrite,oldRemove,oldSnapshot := transactionWriteControllerConfig,transactionRemoveBackup,transactionSnapshotFile
  oldRestore,oldJournal := transactionRestoreFileSnapshot,transactionWriteRecoveryRecord
  t.Cleanup(func(){
-  transactionMergeMihomo,transactionReloadMihomo=oldMerge,oldReload
+  transactionMergeMihomo,transactionReloadMihomo,transactionValidateMihomo=oldMerge,oldReload,oldValidate
   transactionWriteControllerConfig,transactionRemoveBackup,transactionSnapshotFile=oldWrite,oldRemove,oldSnapshot
   transactionRestoreFileSnapshot,transactionWriteRecoveryRecord=oldRestore,oldJournal
  })
@@ -121,7 +121,8 @@ func setSuccessfulMihomoTransactionSeams(t *testing.T) {
   if err:=atomicWriteFile(managedRouteCIDRsPath(),[]byte("[\"198.51.100.44/32\"]"),0600);err!=nil{return false,err}
   return true,nil
  }
- transactionReloadMihomo=func()error{return nil}
+ transactionReloadMihomo=func()error{return errors.New("reload must not be called during Pending")}
+ transactionValidateMihomo=func()error{return nil}
  transactionWriteControllerConfig=func(data []byte)error{return atomicWriteFile(controllerConfigPath(),data,0600)}
 }
 
@@ -136,35 +137,44 @@ func TestConfigTransactionCommitsMihomoRoutesAndControllerHash(t *testing.T) {
   "controller-config.yaml":string(payload),
  }{
   got,err:=os.ReadFile(filepath.Join(dir,name));if err!=nil||string(got)!=want{t.Fatalf("%s=%q err=%v want=%q",name,got,err,want)}
-  if _,err:=os.Lstat(filepath.Join(dir,name)+".previous");!os.IsNotExist(err){t.Fatalf("%s backup remains: %v",name,err)}
+  if _,err:=os.Lstat(filepath.Join(dir,name)+".previous");err!=nil{t.Fatalf("%s backup must remain until terminal receipt ACK: %v",name,err)}
  }
- if _,err:=os.Lstat(configTransactionRecoveryPath());!os.IsNotExist(err){t.Fatalf("committed journal remains: %v",err)}
+ record,err:=readConfigTransactionRecoveryRecord();if err!=nil||record.Phase!="staged"{t.Fatalf("staged journal=%+v err=%v",record,err)}
+ if err:=finalizeAgentConfigTransaction();err!=nil{t.Fatalf("finalize acknowledged transaction: %v",err)}
+ for _,name:=range []string{"config.yaml","controller-route-cidrs.json","controller-config.yaml"}{if _,err:=os.Lstat(filepath.Join(dir,name)+".previous");!os.IsNotExist(err){t.Fatalf("%s backup remains after finalization: %v",name,err)}}
+ if _,err:=os.Lstat(configTransactionRecoveryPath());!os.IsNotExist(err){t.Fatalf("journal remains after finalization: %v",err)}
 }
 
-func TestConfigTransactionRollsBackMihomoRoutesAndHashOnReloadFailure(t *testing.T) {
+func TestConfigTransactionFailurePreservesCandidateAndDoesNotReloadOldPolicy(t *testing.T) {
  dir:=setupConfigTransactionFixture(t)
  setSuccessfulMihomoTransactionSeams(t)
+ validations:=0
+ transactionValidateMihomo=func()error{validations++;return errors.New("offline candidate validation failed")}
  reloads:=0
- transactionReloadMihomo=func()error{reloads++;if reloads==1{return errors.New("candidate reload failed")};return nil}
+ transactionReloadMihomo=func()error{reloads++;return errors.New("unexpected reload")}
  err:=applyAgentConfigTransaction([]byte("candidate-mihomo"),"")
- if err==nil||configTransactionRollbackState(err)!="succeeded"{t.Fatalf("expected successful rollback receipt, got %v",err)}
+ if err==nil||configTransactionRollbackState(err)!="not_attempted"{t.Fatalf("expected fail-stop receipt, got %v",err)}
+ if validations!=1||reloads!=0{t.Fatalf("validation calls=%d reload calls=%d; want 1/0",validations,reloads)}
  for name,want:=range map[string]string{
-  "config.yaml":"old-mihomo",
-  "controller-route-cidrs.json":"[\"192.0.2.10/32\"]",
+  "config.yaml":"candidate-mihomo",
+  "controller-route-cidrs.json":"[\"198.51.100.44/32\"]",
   "controller-config.yaml":"old-controller-hash",
  }{
-  got,readErr:=os.ReadFile(filepath.Join(dir,name));if readErr!=nil||string(got)!=want{t.Fatalf("%s not restored: %q err=%v",name,got,readErr)}
+  got,readErr:=os.ReadFile(filepath.Join(dir,name));if readErr!=nil||string(got)!=want{t.Fatalf("%s candidate state mismatch: %q err=%v want=%q",name,got,readErr,want)}
  }
- if _,statErr:=os.Lstat(configTransactionRecoveryPath());!os.IsNotExist(statErr){t.Fatalf("successful rollback journal remains: %v",statErr)}
+ if _,statErr:=os.Stat(configTransactionRecoveryPath());statErr!=nil{t.Fatalf("failed Apply journal must remain: %v",statErr)}
 }
 
-func TestConfigTransactionRetainsJournalWhenRollbackReloadFails(t *testing.T) {
+func TestConfigTransactionMergeFailureDoesNotAttemptRollback(t *testing.T) {
  setupConfigTransactionFixture(t)
  setSuccessfulMihomoTransactionSeams(t)
- transactionReloadMihomo=func()error{return errors.New("reload unavailable")}
+ transactionMergeMihomo=func([]byte,string)(bool,error){return false,errors.New("merge failed")}
+ reloads:=0
+ transactionReloadMihomo=func()error{reloads++;return nil}
  err:=applyAgentConfigTransaction([]byte("candidate-mihomo"),"")
- if err==nil||configTransactionRollbackState(err)!="failed"{t.Fatalf("expected failed rollback receipt, got %v",err)}
- if _,statErr:=os.Stat(configTransactionRecoveryPath());statErr!=nil{t.Fatalf("failed rollback must retain journal: %v",statErr)}
+ if err==nil||configTransactionRollbackState(err)!="not_attempted"{t.Fatalf("expected not_attempted, got %v",err)}
+ if reloads!=0{t.Fatalf("merge failure must not reload any policy, got %d",reloads)}
+ if _,statErr:=os.Stat(configTransactionRecoveryPath());statErr!=nil{t.Fatalf("failed Apply journal must remain: %v",statErr)}
 }
 
 func TestConfigTransactionDoesNotMutateBeforeJournalIsDurable(t *testing.T) {
@@ -185,4 +195,5 @@ func TestConfigTransactionRollbackStateReportsOnlyObservedOutcomes(t *testing.T)
  if got:=configTransactionRollbackState(errors.New("unclassified"));got!="not_reported"{t.Fatalf("got %q",got)}
  if got:=configTransactionRollbackState(&configTransactionRollbackError{cause:errors.New("failed"),state:"succeeded"});got!="succeeded"{t.Fatalf("got %q",got)}
  if got:=configTransactionRollbackState(&configTransactionRollbackError{cause:errors.New("failed"),state:"failed"});got!="failed"{t.Fatalf("got %q",got)}
+ if got:=configTransactionRollbackState(&configTransactionRollbackError{cause:errors.New("failed"),state:"not_attempted"});got!="not_attempted"{t.Fatalf("got %q",got)}
 }

@@ -202,6 +202,25 @@ func TestAgentRuntimePendingResumesOnlyExactRequest(t *testing.T){
  if err:=beginAgentManagedPolicyApply(5,"req-5",digest);err==nil{t.Fatal("higher generation must not overlap pending transaction")}
 }
 
+func TestAgentActivationFailureCreatesExactLockedFailureReceipt(t *testing.T) {
+ t.Setenv("MIHOMO_HOME", t.TempDir())
+ if err := initializeAgentRuntimeLifecycleState(); err != nil { t.Fatal(err) }
+ digest, applied := testRuntimeDigest('c'), testRuntimeDigest('d')
+ if err := beginAgentManagedPolicyApply(14, "activation-failed-14", digest); err != nil { t.Fatal(err) }
+ if err := markAgentManagedPolicyApplied(14, "activation-failed-14", digest); err != nil { t.Fatal(err) }
+ if err := acknowledgeAgentManagedPolicy(14, "activation-failed-14", digest); err != nil { t.Fatal(err) }
+ if err := activateAgentManagedPolicy(14, "activation-failed-14", digest); err != nil { t.Fatal(err) }
+ if err := recordAgentManagedActivationFailure(14, "activation-failed-14", digest, applied, "Mihomo readiness timeout"); err != nil { t.Fatal(err) }
+ state, err := readAgentRuntimeLifecycleState(); if err != nil { t.Fatal(err) }
+ if state.Mode != agentRuntimeLocked || state.ActivationReceiptPending || !state.FailedApplyReceiptPending ||
+  state.FailedApplyGeneration != 14 || state.FailedApplyRequestID != "activation-failed-14" ||
+  state.FailedApplyPolicySHA256 != digest || state.FailedApplyAppliedSHA256 != applied ||
+  state.FailedApplyRollbackState != "not_attempted" { t.Fatalf("activation failure receipt mismatch: %+v", state) }
+ if err := acknowledgeAgentManagedPolicyFailure(14, "activation-failed-14", digest); err != nil { t.Fatal(err) }
+ state, err = readAgentRuntimeLifecycleState(); if err != nil { t.Fatal(err) }
+ if state.Mode != agentRuntimeLocked || state.FailedApplyReceiptPending { t.Fatalf("failure receipt ACK must not unlock: %+v", state) }
+}
+
 func TestAgentFailedApplyReceiptKeepsRuntimeLocked(t *testing.T){
  t.Setenv("MIHOMO_HOME",t.TempDir())
  if err:=initializeAgentRuntimeLifecycleState();err!=nil{t.Fatal(err)}
@@ -299,8 +318,8 @@ func TestPendingApplyKeepsOnlyExistingMihomoProcessAlive(t *testing.T) {
 	if err := validateAgentDataPlaneStart(); err == nil {
 		t.Fatal("strict startup gate must reject a process restart during pending Apply")
 	}
-	if err := validateAgentDataPlaneLive(); err != nil {
-		t.Fatalf("already-running Mihomo must remain available for Apply reload: %v", err)
+	if err := validateAgentDataPlaneLive(); err == nil {
+		t.Fatal("Pending lifecycle must stop an already-running Mihomo process")
 	}
 	if err := recordAgentManagedPolicyFailure(1, "pending-apply-1", digest, "", "failed", "test failure"); err != nil { t.Fatal(err) }
 	if err := validateAgentDataPlaneLive(); err == nil {

@@ -18,8 +18,8 @@ uses the same Agent policy lifecycle with its platform-specific Mihomo setup.
 6. Unknown, corrupt, missing, or downgraded lifecycle state never grants direct
    egress. A bound volume without trustworthy state remains Locked.
 7. State and configuration changes are durable and atomic. Interrupted Apply
-   recovery restores only the Mihomo policy, managed-route state, and controller
-   policy identity; it never restores an older active policy as a fallback.
+   recovery preserves candidate/partial state and diagnostics; it never restores
+   an older active policy as a fallback.
 
 ## Lifecycle states
 
@@ -78,9 +78,24 @@ The transaction owns only:
 - managed-route CIDR state;
 - controller policy identity/hash.
 
-A durable journal is written before mutation. Rollback restores these three
-snapshots and verifies Mihomo reload. Startup recovery processes interrupted
-journals before normal services start. Old journal records may contain a
+A durable journal is written before mutation. V2 Apply follows a strict
+fail-stop order:
+
+1. Persist the exact Pending generation/request/digest, stop the Mihomo s6
+   service, and wait until the process is down.
+2. Stage candidate files and run Mihomo's offline `-t` validation. Never reload
+   a candidate while the lifecycle is Pending.
+3. Persist Applied and send the existing Applied ACK.
+4. Persist the exact Master ACK, then persist Activation authorization.
+5. Start Mihomo through s6, verify its live rules API against the staged
+   configuration and digest, then send the Activated receipt.
+6. On any activation failure, stop Mihomo, persist Locked plus the exact
+   failure receipt, and keep the journal until Master acknowledges it.
+
+The journal and transaction sidecars are removed only after the matching
+success or failure terminal receipt is durably acknowledged. Startup recovery
+preserves candidate/partial files, reconciles interrupted Pending state into a
+Locked failure receipt, and never restores an older active policy. Old journal records may contain a
 retired SmartDNS snapshot; the reader validates and ignores that field so an
 upgraded volume can recover safely. It does not start SmartDNS, restore
 SmartDNS configuration, or delete legacy SmartDNS files.

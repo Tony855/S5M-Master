@@ -2107,6 +2107,55 @@ func restartMihomo(secret string) error {
 	return nil
 }
 
+// validateMihomoConfigOnDisk runs Mihomo's own parser against the staged file
+// while the supervised data-plane process is stopped.
+func validateMihomoConfigOnDisk() error {
+	output, err := exec.Command(mihomoBinaryPath(), "-t", "-d", mihomoHome(), "-f", mihomoConfigPath()).CombinedOutput()
+	if err != nil { return fmt.Errorf("Mihomo 离线校验失败: %s", safeMihomoValidationDiagnostic(output)) }
+	return nil
+}
+
+// stopMihomoDataPlane stops only Mihomo; the Agent control channel stays alive.
+func stopMihomoDataPlane() error {
+	output, err := exec.Command("s6-svc", "-d", "/run/service/mihomo").CombinedOutput()
+	if err != nil { return fmt.Errorf("请求停止 Mihomo 服务失败: %v: %s", err, strings.TrimSpace(string(output))) }
+	output, err = exec.Command("s6-svwait", "-D", "-t", "30000", "/run/service/mihomo").CombinedOutput()
+	if err != nil { return fmt.Errorf("等待 Mihomo 服务完全停止失败: %v: %s", err, strings.TrimSpace(string(output))) }
+	return nil
+}
+
+// startMihomoDataPlane is called only after durable Master ACK authorizes activation.
+func startMihomoDataPlane(expectedDigest string) error {
+	controllerData, err := os.ReadFile(controllerConfigPath())
+	if err != nil { return fmt.Errorf("读取已提交的主控配置摘要失败: %w", err) }
+	if controllerConfigHash(controllerData) != expectedDigest { return fmt.Errorf("待激活主控配置摘要与 Master ACK 不一致，拒绝启动 Mihomo") }
+	output, err := exec.Command("s6-svc", "-u", "/run/service/mihomo").CombinedOutput()
+	if err != nil { return fmt.Errorf("请求启动 Mihomo 服务失败: %v: %s", err, strings.TrimSpace(string(output))) }
+	output, err = exec.Command("s6-svwait", "-U", "-t", "30000", "/run/service/mihomo").CombinedOutput()
+	if err != nil { return fmt.Errorf("等待 Mihomo 服务启动失败: %v: %s", err, strings.TrimSpace(string(output))) }
+	return waitForMihomoRuntimeReady(45 * time.Second)
+}
+
+// waitForMihomoRuntimeReady checks the live rules API against the exact candidate.
+func waitForMihomoRuntimeReady(timeout time.Duration) error {
+	configData, err := os.ReadFile(mihomoConfigPath())
+	if err != nil { return fmt.Errorf("读取候选 Mihomo 配置进行激活检查失败: %w", err) }
+	secrets, err := mihomoSecretCandidates(mihomoConfigPath())
+	if err != nil { return err }
+	client := &http.Client{Timeout: 3 * time.Second}
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for {
+		for _, secret := range secrets {
+			if err := verifyMihomoRuntimeRules(client, "http://127.0.0.1:8088", secret, configData); err == nil { return nil } else { lastErr = err }
+		}
+		if !time.Now().Before(deadline) { break }
+		time.Sleep(500 * time.Millisecond)
+	}
+	if lastErr == nil { lastErr = fmt.Errorf("Mihomo rules API did not become ready") }
+	return fmt.Errorf("Mihomo activation readiness failed within %s: %w", timeout, lastErr)
+}
+
 func mihomoVersionMatches(actual, expected string) bool {
 	actual = strings.TrimPrefix(strings.TrimSpace(actual), "v")
 	expected = strings.TrimPrefix(strings.TrimSpace(expected), "v")
@@ -2647,9 +2696,23 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			localHash = controllerConfigHash(localData)
 		}
 		sendActivationReceipt := func(state agentRuntimeLifecycleState) error {
-			if !state.ActivationReceiptPending { return nil }
+			if !state.ActivationReceiptPending {
+				if !state.FailedApplyReceiptPending && (state.Mode == agentRuntimeManaged || state.Mode == agentRuntimeLocked) {
+					return finalizeAgentConfigTransaction()
+				}
+				return nil
+			}
 			if (state.Mode != agentRuntimeManaged && state.Mode != agentRuntimeLocked) || state.ActivatedGeneration == 0 || state.LastActivatedRequestID == "" || state.PolicySHA256 == "" {
 				return fmt.Errorf("本地 Activated receipt retry state 不完整")
+			}
+			if state.Mode == agentRuntimeManaged {
+				if err := startMihomoDataPlane(state.PolicySHA256); err != nil {
+					stopErr := stopMihomoDataPlane()
+					failureErr := recordAgentManagedActivationFailure(state.ActivatedGeneration, state.LastActivatedRequestID,
+						state.PolicySHA256, currentAgentAppliedDigest(), "Mihomo 启动或运行规则健康检查失败: "+safeMihomoValidationDiagnostic([]byte(err.Error())))
+					if failureErr != nil { return fmt.Errorf("Activation readiness failed (%v), stop=%v, and Locked receipt persistence failed: %w", err, stopErr, failureErr) }
+					return fmt.Errorf("Activation readiness failed; Mihomo stopped and Agent Locked: %w", err)
+				}
 			}
 			if err := writeAgentWSJSON(conn, map[string]any{"type":"config.activated","id":state.LastActivatedRequestID,
 				"config_generation":state.ActivatedGeneration,"applied_sha256":state.PolicySHA256,}); err != nil { return fmt.Errorf("发送 Activated receipt 失败: %w",err) }
@@ -2662,6 +2725,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 					state.PolicySHA256, ack.Message); err != nil {
 					return fmt.Errorf("持久化服务器 Apply 失效终态失败，Agent 保持 Locked: %w", err)
 				}
+				if err := finalizeAgentConfigTransaction(); err != nil { return fmt.Errorf("服务器已确认失效终态，但事务证据清理失败: %w", err) }
 				return nil
 			}
 			if ack.Type != "config.activated.acknowledged" || ack.ID != state.LastActivatedRequestID || ack.ConfigGeneration != state.ActivatedGeneration || !ack.OK {
@@ -2670,6 +2734,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			if err := acknowledgeAgentManagedActivationReceipt(state.ActivatedGeneration,state.LastActivatedRequestID,state.PolicySHA256); err != nil {
 				return fmt.Errorf("持久化 Activated receipt 确认失败: %w",err)
 			}
+			if err := finalizeAgentConfigTransaction(); err != nil { return fmt.Errorf("Activated receipt 已确认，但事务证据清理失败: %w",err) }
 			return nil
 		}
 		lifecycleState, stateErr := readAgentRuntimeLifecycleState()
@@ -2803,6 +2868,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			if err := acknowledgeAgentManagedPolicyFailure(configResponse.ConfigGeneration, configRequestID, configResponse.SHA256); err != nil {
 				return recordAgentConfigSyncFailure(fmt.Errorf("确认服务器激活中断终态失败，Agent 保持 Locked: %w", err))
 			}
+			if err := finalizeAgentConfigTransaction(); err != nil { return recordAgentConfigSyncFailure(fmt.Errorf("Activation 失败收据已确认，但事务证据清理失败: %w", err)) }
 		case "config.failed":
 			lifecycleState, stateErr := readAgentRuntimeLifecycleState()
 			if stateErr != nil {
@@ -2819,6 +2885,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				if err := acknowledgeAgentManagedPolicyFailure(configResponse.ConfigGeneration, configRequestID, configResponse.SHA256); err != nil {
 					return recordAgentConfigSyncFailure(fmt.Errorf("确认服务器失败收据失败，Agent 保持 Locked: %w", err))
 				}
+				if err := finalizeAgentConfigTransaction(); err != nil { return recordAgentConfigSyncFailure(fmt.Errorf("失败 Apply 收据已确认，但事务证据清理失败: %w", err)) }
 				break
 			}
 			if lifecycleState.Mode != agentRuntimeManagedPending ||
@@ -2839,6 +2906,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				configResponse.SHA256); err != nil {
 				return recordAgentConfigSyncFailure(fmt.Errorf("确认主控终态失败 Apply 收据失败，Agent 保持 Locked: %w", err))
 			}
+			if err := finalizeAgentConfigTransaction(); err != nil { return recordAgentConfigSyncFailure(fmt.Errorf("主控失败收据已确认，但事务证据清理失败: %w", err)) }
 		case "config.unchanged":
 			if err := validateAgentUnchangedConfigForLifecycle(configResponse.ConfigGeneration, configResponse.SHA256); err != nil {
 				return recordAgentConfigSyncFailure(err)
@@ -2872,6 +2940,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 					if err := acknowledgeAgentManagedPolicyFailure(configResponse.ConfigGeneration, configRequestID, configHash); err != nil {
 						return recordAgentConfigSyncFailure(fmt.Errorf("重送失败 Apply 收据后无法清除重试锁存: %w", err))
 					}
+					if err := finalizeAgentConfigTransaction(); err != nil { return recordAgentConfigSyncFailure(fmt.Errorf("重送失败 Apply 收据已确认，但事务证据清理失败: %w", err)) }
 					break
 				}
 				if err := beginAgentManagedPolicyApplySerialized(configResponse.ConfigGeneration, configRequestID, configHash); err != nil {
@@ -2879,7 +2948,9 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				}
 			}
 
-			applyErr := applyAgentConfigTransaction([]byte(configResponse.YAML), cfg.CentralURL)
+			var applyErr error
+			if configResponse.ConfigGeneration > 0 { applyErr = stopMihomoDataPlane() }
+			if applyErr == nil { applyErr = applyAgentConfigTransaction([]byte(configResponse.YAML), cfg.CentralURL) }
 			if applyErr != nil {
 				setAgentConfigSyncError("Mihomo 配置事务失败: " + applyErr.Error())
 				fmt.Printf("WebSocket Mihomo 配置应用失败: %s\n", safeMihomoValidationDiagnostic([]byte(applyErr.Error())))
@@ -2913,6 +2984,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 					if err := acknowledgeAgentManagedPolicyFailure(configResponse.ConfigGeneration, configRequestID, configHash); err != nil {
 						return recordAgentConfigSyncFailure(fmt.Errorf("服务器已确认失败 Apply，但本地无法清除收据重试锁存: %w", err))
 					}
+					if err := finalizeAgentConfigTransaction(); err != nil { return recordAgentConfigSyncFailure(fmt.Errorf("失败 Apply 收据已确认，但事务证据清理失败: %w", err)) }
 				}
 				break
 			}

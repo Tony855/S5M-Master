@@ -411,6 +411,31 @@ func acknowledgeAgentManagedActivationReceipt(generation uint64, requestID, poli
  return writeAgentRuntimeLifecycleState(state)
 }
 
+func recordAgentManagedActivationFailure(generation uint64, requestID, policyDigest, appliedDigest, message string) error {
+ state, err := readAgentRuntimeLifecycleState()
+ if err != nil { return err }
+ if state.Mode != agentRuntimeManaged || !state.ActivationReceiptPending ||
+  state.ActivatedGeneration != generation || state.LastActivatedRequestID != requestID ||
+  state.PolicySHA256 != policyDigest {
+  return fmt.Errorf("activation failure does not match the durable activated generation")
+ }
+ if !validAgentRuntimeSHA256(appliedDigest, true) { return fmt.Errorf("activation failure applied digest is invalid") }
+ message = strings.TrimSpace(message)
+ if message == "" { message = "Mihomo failed runtime readiness after authorized activation" }
+ if len(message) > 2048 { message = message[:2048] }
+ state.Mode = agentRuntimeLocked
+ state.FailedApplyReceiptPending = true
+ state.FailedApplyGeneration = generation
+ state.FailedApplyRequestID = requestID
+ state.FailedApplyPolicySHA256 = policyDigest
+ state.FailedApplyAppliedSHA256 = appliedDigest
+ state.FailedApplyRollbackState = "not_attempted"
+ state.FailedApplyMessage = message
+ state.LockReason = message
+ state.ActivationReceiptPending = false
+ return writeAgentRuntimeLifecycleState(state)
+}
+
 func validateAgentCommandAllowedInLifecycle(state agentRuntimeLifecycleState, commandType string) error {
  if state.Mode == agentRuntimeLocked { return fmt.Errorf("Agent runtime is Locked; refusing state-changing command %q", commandType) }
  return nil
@@ -534,11 +559,9 @@ func validateAuthorizationRevocationFenceV2BeforeDataPlaneStart() error {
 	return nil
 }
 
-// validateAgentDataPlaneLive is used only while an already-started Mihomo
-// child is running. A pending Apply must keep that process alive so the
-// transaction can reload and verify the candidate; if the child exits, the
-// supervisor's strict startup gate below prevents it from being restarted.
-// Locked lifecycle and authorization revocation still stop the live process.
+// validateAgentDataPlaneLive is checked continuously by both image supervisors.
+// Pending and Locked states must stop the existing process; candidate policy
+// must never carry traffic before Master ACK and durable Activation.
 func validateAgentDataPlaneLive() error {
 	if err := validateAuthorizationRevocationFenceV2BeforeDataPlaneStart(); err != nil {
 		return fmt.Errorf("authorization revocation Fence blocks data-plane runtime: %w", err)
@@ -546,7 +569,7 @@ func validateAgentDataPlaneLive() error {
 	state, err := readAgentRuntimeLifecycleState()
 	if err != nil { return fmt.Errorf("cannot verify Agent lifecycle during data-plane runtime: %w", err) }
 	switch state.Mode {
-	case agentRuntimeBootstrapDirect, agentRuntimeManaged, agentRuntimeManagedPending:
+	case agentRuntimeBootstrapDirect, agentRuntimeManaged:
 		return nil
 	case agentRuntimeLocked:
 		return fmt.Errorf("Agent runtime is Locked; stopping live data-plane service")

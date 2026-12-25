@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,7 +19,8 @@ func TestConfigTransactionCrashRecoveryAtDurableBoundaries(t *testing.T) {
 			if crashCase == "after-mihomo-and-routes" { crash() }
 			return true, nil
 		}
-		transactionReloadMihomo = func() error { return nil }
+		transactionReloadMihomo = func() error { return errors.New("reload must not occur during Pending") }
+		transactionValidateMihomo = func() error { return nil }
 		transactionWriteControllerConfig = func(candidate []byte) error {
 			if err := atomicWriteFile(controllerConfigPath(), candidate, 0600); err != nil { return err }
 			if crashCase == "after-controller-write" { crash() }
@@ -27,7 +29,7 @@ func TestConfigTransactionCrashRecoveryAtDurableBoundaries(t *testing.T) {
 		transactionWriteRecoveryRecord = func(record configTransactionRecoveryRecord) error {
 			if err := writeConfigTransactionRecoveryRecord(record); err != nil { return err }
 			if crashCase == "after-prepared-journal" && record.Phase == "prepared" { crash() }
-			if crashCase == "after-committed-journal" && record.Phase == "committed" { crash() }
+			if crashCase == "after-staged-journal" && record.Phase == "staged" { crash() }
 			return nil
 		}
 		if err := applyAgentConfigTransactionWithControllerPayload([]byte("candidate-mihomo"), "", []byte("candidate-controller")); err != nil {
@@ -40,9 +42,9 @@ func TestConfigTransactionCrashRecoveryAtDurableBoundaries(t *testing.T) {
 		name, wantMihomo, wantRoutes, wantController string
 	}{
 		{"after-prepared-journal", "old-mihomo", "old-routes", "old-controller"},
-		{"after-mihomo-and-routes", "old-mihomo", "old-routes", "old-controller"},
-		{"after-controller-write", "old-mihomo", "old-routes", "old-controller"},
-		{"after-committed-journal", "candidate-mihomo", "candidate-routes", "candidate-controller"},
+		{"after-mihomo-and-routes", "candidate-mihomo", "candidate-routes", "old-controller"},
+		{"after-controller-write", "candidate-mihomo", "candidate-routes", "candidate-controller"},
+		{"after-staged-journal", "candidate-mihomo", "candidate-routes", "candidate-controller"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -55,6 +57,9 @@ func TestConfigTransactionCrashRecoveryAtDurableBoundaries(t *testing.T) {
 			} {
 				if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0600); err != nil { t.Fatal(err) }
 			}
+			// The child process simulates a crash after an Apply has begun.
+			// Persist the matching Pending lifecycle identity before launching it.
+			prepareInterruptedApplyLifecycle(t)
 			cmd := exec.Command(os.Args[0], "-test.run=^TestConfigTransactionCrashRecoveryAtDurableBoundaries$")
 			cmd.Env = append(os.Environ(), "MIHOMO_HOME="+dir, "S5M_CONFIG_TX_CRASH_CASE="+tc.name)
 			err := cmd.Run()
@@ -72,13 +77,11 @@ func TestConfigTransactionCrashRecoveryAtDurableBoundaries(t *testing.T) {
 			} {
 				got, readErr := os.ReadFile(filepath.Join(dir, name))
 				if readErr != nil || string(got) != want { t.Errorf("%s after %s = %q, err=%v; want %q", name, tc.name, got, readErr, want) }
-				if _, statErr := os.Lstat(filepath.Join(dir, name)+".previous"); !os.IsNotExist(statErr) {
-					t.Errorf("%s transaction sidecar remains after recovery: %v", name, statErr)
-				}
+				if _, statErr := os.Lstat(filepath.Join(dir, name)+".previous"); statErr != nil { t.Errorf("%s transaction sidecar must remain until Master receipt ACK: %v", name, statErr) }
 			}
-			if _, statErr := os.Lstat(configTransactionRecoveryPath()); !os.IsNotExist(statErr) {
-				t.Errorf("recovery journal remains after %s recovery: %v", tc.name, statErr)
-			}
+			state, stateErr := readAgentRuntimeLifecycleState()
+			if stateErr != nil || state.Mode != agentRuntimeLocked || !state.FailedApplyReceiptPending { t.Errorf("recovery did not persist failure receipt: %+v err=%v", state, stateErr) }
+			if _, statErr := os.Lstat(configTransactionRecoveryPath()); statErr != nil { t.Errorf("recovery journal must remain until Master ACK after %s: %v", tc.name, statErr) }
 		})
 	}
 }
