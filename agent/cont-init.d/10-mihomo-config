@@ -8,7 +8,7 @@ MIHOMO_BIN="${MIHOMO_BIN:-/usr/local/bin/mihomo}"
 DEFAULT_CONFIG_PATH="${DEFAULT_CONFIG_PATH:-/app/default-config.yaml}"
 
 # Persistent volumes are untrusted input. Reject traversal and every symlink
-# component before mkdir, migration, chmod, or config writes.
+# component before directory changes, chmod, or config writes.
 case "$MIHOMO_HOME" in
   /*) ;;
   *) echo "Mihomo 数据目录必须是绝对路径" >&2; exit 1 ;;
