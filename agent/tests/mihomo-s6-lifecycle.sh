@@ -9,12 +9,21 @@ for variant in standard routeros; do
   test -f "$services/mihomo/dependencies.d/agent"
   test ! -e "$services/agent/dependencies.d/mihomo"
 done
+command -v s6-supervise >/dev/null
+command -v s6-svc >/dev/null
+command -v s6-svwait >/dev/null
+command -v s6-svstat >/dev/null
+
 TMP="$(mktemp -d)"
-SERVICE_PID=
+SUPERVISOR_PID=
+SERVICE_DIR=
 cleanup() {
-  if [ -n "$SERVICE_PID" ]; then
-    kill -TERM "$SERVICE_PID" 2>/dev/null || true
-    wait "$SERVICE_PID" 2>/dev/null || true
+  if [ -n "$SERVICE_DIR" ]; then
+    s6-svc -d "$SERVICE_DIR" 2>/dev/null || true
+  fi
+  if [ -n "$SUPERVISOR_PID" ]; then
+    kill -TERM "$SUPERVISOR_PID" 2>/dev/null || true
+    wait "$SUPERVISOR_PID" 2>/dev/null || true
   fi
   rm -rf "$TMP"
 }
@@ -36,6 +45,7 @@ chmod 0755 "$TMP/s5m-agent-stub"
 
 cat > "$TMP/mihomo" <<'MIHOMO'
 #!/usr/bin/env sh
+echo "$$" > "$S5M_TEST_MIHOMO_PID"
 echo start >> "$S5M_TEST_EVENTS"
 trap 'echo stop >> "$S5M_TEST_EVENTS"; exit 0' TERM INT
 while :; do sleep 1 & wait "$!" || true; done
@@ -59,21 +69,23 @@ wait_for_count() {
 run_service_case() {
   name="$1"
   source="$2"
-  mkdir -p "$TMP/$name/data/bin"
+  mkdir -p "$TMP/$name/data/bin" "$TMP/$name/service"
   : > "$TMP/$name/events"
   printf 'pending\n' > "$TMP/$name/state"
 
   if [ "$name" = standard ]; then
-    sed "s|/usr/local/bin/mihomo|$TMP/mihomo|g; s|/app/s5m-agent|$TMP/s5m-agent-stub|g" "$source" > "$TMP/$name/run"
+    sed "s|/usr/local/bin/mihomo|$TMP/mihomo|g; s|/app/s5m-agent|$TMP/s5m-agent-stub|g" "$source" > "$TMP/$name/service/run"
   else
-    sed "s|/app/s5m-agent|$TMP/s5m-agent-stub|g" "$source" > "$TMP/$name/run"
+    sed "s|/app/s5m-agent|$TMP/s5m-agent-stub|g" "$source" > "$TMP/$name/service/run"
     cp "$TMP/mihomo" "$TMP/$name/data/bin/mihomo"
   fi
-  chmod 0755 "$TMP/$name/run"
+  chmod 0755 "$TMP/$name/service/run"
 
-  MIHOMO_HOME="$TMP/$name/data" S5M_TEST_STATE="$TMP/$name/state" S5M_TEST_EVENTS="$TMP/$name/events" sh "$TMP/$name/run" &
-  SERVICE_PID=$!
-  sleep 3
+  SERVICE_DIR="$TMP/$name/service"
+  MIHOMO_HOME="$TMP/$name/data" S5M_TEST_STATE="$TMP/$name/state" S5M_TEST_EVENTS="$TMP/$name/events" S5M_TEST_MIHOMO_PID="$TMP/$name/mihomo.pid" s6-supervise "$SERVICE_DIR" &
+  SUPERVISOR_PID=$!
+  s6-svwait -U -t 10 "$SERVICE_DIR"
+  sleep 2
   if grep -q '^start$' "$TMP/$name/events"; then
     echo "$name s6 service started Mihomo while Pending" >&2
     return 1
@@ -81,34 +93,42 @@ run_service_case() {
 
   printf 'managed\n' > "$TMP/$name/state"
   S5M_TEST_STATE="$TMP/$name/state" S5M_TEST_EVENTS="$TMP/$name/events" wait_for_count 1 start
-  cmdline="$(tr '\000' ' ' < "/proc/$SERVICE_PID/cmdline")"
-  case "$cmdline" in
-    *mihomo*) ;;
-    *) echo "$name service did not exec into Mihomo; supervised command: $cmdline" >&2; return 1 ;;
-  esac
+  supervised_pid="$(s6-svstat -o pid "$SERVICE_DIR")"
+  mihomo_pid="$(cat "$TMP/$name/mihomo.pid")"
+  [ "$supervised_pid" = "$mihomo_pid" ] || {
+    echo "$name s6 supervises PID $supervised_pid, but Mihomo PID is $mihomo_pid" >&2
+    return 1
+  }
 
-  # s6-svc -d signals the supervised PID directly; after exec this is Mihomo,
-  # not a shell-owned child process.
-  kill -TERM "$SERVICE_PID"
-  wait "$SERVICE_PID" 2>/dev/null || true
-  SERVICE_PID=
+  # s6-svc -d must stop the actual Mihomo process, not a shell-owned child.
+  s6-svc -d "$SERVICE_DIR"
+  s6-svwait -D -t 10 "$SERVICE_DIR"
   S5M_TEST_STATE="$TMP/$name/state" S5M_TEST_EVENTS="$TMP/$name/events" wait_for_count 1 stop
 
-  # A fresh s6 service start while Locked remains gated. A later authorized
-  # start passes the same gate and execs the actual Mihomo binary.
+  # Restart while Locked stays gated; an authorized transition starts Mihomo.
   printf 'locked\n' > "$TMP/$name/state"
-  MIHOMO_HOME="$TMP/$name/data" S5M_TEST_STATE="$TMP/$name/state" S5M_TEST_EVENTS="$TMP/$name/events" sh "$TMP/$name/run" &
-  SERVICE_PID=$!
+  s6-svc -u "$SERVICE_DIR"
+  s6-svwait -U -t 10 "$SERVICE_DIR"
   sleep 3
   starts="$(grep -c '^start$' "$TMP/$name/events" 2>/dev/null || true)"
   [ "$starts" -eq 1 ] || { echo "$name service restarted Mihomo while Locked" >&2; return 1; }
 
   printf 'managed\n' > "$TMP/$name/state"
   S5M_TEST_STATE="$TMP/$name/state" S5M_TEST_EVENTS="$TMP/$name/events" wait_for_count 2 start
-  kill -TERM "$SERVICE_PID"
-  wait "$SERVICE_PID" 2>/dev/null || true
-  SERVICE_PID=
+  supervised_pid="$(s6-svstat -o pid "$SERVICE_DIR")"
+  mihomo_pid="$(cat "$TMP/$name/mihomo.pid")"
+  [ "$supervised_pid" = "$mihomo_pid" ] || {
+    echo "$name restarted s6 PID $supervised_pid does not match Mihomo PID $mihomo_pid" >&2
+    return 1
+  }
+  s6-svc -d "$SERVICE_DIR"
+  s6-svwait -D -t 10 "$SERVICE_DIR"
   S5M_TEST_STATE="$TMP/$name/state" S5M_TEST_EVENTS="$TMP/$name/events" wait_for_count 2 stop
+
+  kill -TERM "$SUPERVISOR_PID" 2>/dev/null || true
+  wait "$SUPERVISOR_PID" 2>/dev/null || true
+  SUPERVISOR_PID=
+  SERVICE_DIR=
 }
 
 run_service_case standard "$ROOT/agent/services/mihomo/run"
