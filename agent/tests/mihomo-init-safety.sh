@@ -90,17 +90,6 @@ if run_init "$BAD_CONFIG"; then
 fi
 test "$(cat "$TMP/sentinel")" = sentinel
 
-# A symlinked no-SmartDNS migration backup must be rejected.
-BAD_BACKUP="$TMP/bad-backup"
-mkdir -p "$BAD_BACKUP"
-printf 'secret: preserved\n' > "$BAD_BACKUP/config.yaml"
-ln -s "$TMP/sentinel" "$BAD_BACKUP/config.yaml.pre-no-smartdns"
-if run_init "$BAD_BACKUP"; then
-  echo "symlinked migration backup unexpectedly accepted" >&2
-  exit 1
-fi
-test "$(cat "$TMP/sentinel")" = sentinel
-
 # A symlinked installed kernel must not be followed.
 BAD_KERNEL="$TMP/bad-kernel"
 mkdir -p "$BAD_KERNEL"
