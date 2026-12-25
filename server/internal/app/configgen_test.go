@@ -862,6 +862,7 @@ func TestBuildConfigRoutesConfiguredDoHThroughProxy(t *testing.T) {
 		"fake-ip-range: 198.18.0.1/16",
 		"fake-ip-range6: fdfe:dcba:9876::1/64",
 		"DOMAIN,bind.v2net.cc,DIRECT",
+		"DOMAIN-SUFFIX,v2net.cc,DIRECT",
 		"DOMAIN-SUFFIX,dns.alidns.com,PROXY",
 		"DOMAIN-SUFFIX,doh.pub,PROXY",
 		"DOMAIN-SUFFIX,dns.cloudflare.com,PROXY",
@@ -874,6 +875,10 @@ func TestBuildConfigRoutesConfiguredDoHThroughProxy(t *testing.T) {
 			t.Errorf("generated config missing %q:\\n%s", want, got)
 		}
 	}
+	if strings.Index(got, "DOMAIN,bind.v2net.cc,DIRECT") < 0 ||
+		strings.Index(got, "DOMAIN,bind.v2net.cc,DIRECT") > strings.Index(got, "DOMAIN-SUFFIX,v2net.cc,DIRECT") {
+		t.Fatalf("exact controller DIRECT rule must precede the complete v2net.cc suffix DIRECT rule:\\n%s", got)
+	}
 }
 
 func TestBuildConfigWithoutProxyKeepsDNSBootstrapValid(t *testing.T) {
@@ -881,7 +886,7 @@ func TestBuildConfigWithoutProxyKeepsDNSBootstrapValid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildConfigFromProxies() error = %v", err)
 	}
-	for _, want := range []string{"listen: 127.0.0.1:5353", "nameserver:", "rcode://refused", "tls://223.5.5.5", "tls://223.6.6.6", "DOMAIN,bind.v2net.cc,DIRECT"} {
+	for _, want := range []string{"listen: 127.0.0.1:5353", "nameserver:", "rcode://refused", "tls://223.5.5.5", "tls://223.6.6.6", "DOMAIN,bind.v2net.cc,DIRECT", "DOMAIN-SUFFIX,v2net.cc,DIRECT"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("default DNS configuration missing %q:\n%s", want, got)
 		}
