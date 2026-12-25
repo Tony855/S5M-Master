@@ -51,6 +51,9 @@ func TestDefaultMihomoTemplateIsUsableStarter(t *testing.T) {
 	if strings.Contains(defaultMihomoTemplate, "127.0.0.1:6053") || strings.Contains(defaultMihomoTemplate, "MATCH,DIRECT") {
 		t.Fatal("starter template must not depend on SmartDNS or use a DIRECT catch-all")
 	}
+	if strings.Contains(defaultMihomoTemplate, "fallback:") || strings.Contains(defaultMihomoTemplate, "fallback-filter:") {
+		t.Fatal("starter template must not advertise unsupported DNS fallback settings")
+	}
 	if strings.Contains(defaultMihomoTemplate, "151.242.11.70") ||
 		strings.Contains(defaultMihomoTemplate, "0103da505e81003e") {
 		t.Fatal("starter template must not expose a user's proxy endpoint or API secret")
