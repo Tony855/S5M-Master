@@ -428,6 +428,7 @@ func TestPostgresBrowserRPCReadQueriesHonorContextCancellation(t *testing.T) {
 		{"create proxy transaction", func() error { return store.CreateProxyWithAgentBindingsContext(cancelledCtx, &Proxy{}, []string{}) }},
 		{"update proxy transaction", func() error { return store.UpdateProxyWithOptionalAgentBindingsContext(cancelledCtx, &Proxy{ID: 1}, nil) }},
 		{"queue authorized Agent command transaction", func() error { return store.QueueAuthorizedAgentCommandContext(cancelledCtx, "probe", `{"id":"probe","type":"restart"}`) }},
+		{"Agent command ACK transaction", func() error { _, _, err := store.AckAgentCommandWithConfigContext(cancelledCtx, "probe", "probe", "success", "test", "", 1); return err }},
 		{"update settings transaction", func() error { return store.UpdateSettingsContext(cancelledCtx, map[string]string{"probe": "value"}) }},
 		{"update password", func() error { return store.UpdatePasswordContext(cancelledCtx, 1, "old", "new") }},
 		{"replace proxy Agent bindings batch", func() error { return store.ReplaceProxyAgentBindingsBatchContext(cancelledCtx, []int64{1}, []string{"probe"}) }},
@@ -500,6 +501,10 @@ func TestPostgresBrowserRPCReadQueriesHonorContextCancellation(t *testing.T) {
 		}},
 		{"queue authorized Agent command", func(ctx context.Context) error {
 			return store.QueueAuthorizedAgentCommandContext(ctx, "probe", `{"id":"probe","type":"restart"}`)
+		}},
+		{"Agent command ACK", func(ctx context.Context) error {
+			_, _, err := store.AckAgentCommandWithConfigContext(ctx, "probe", "probe", "success", "test", "", 1)
+			return err
 		}},
 		{"update settings", func(ctx context.Context) error {
 			return store.UpdateSettingsContext(ctx, map[string]string{"probe": "value"})
