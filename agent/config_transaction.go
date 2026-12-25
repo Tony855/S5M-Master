@@ -212,21 +212,13 @@ func applyAgentConfigTransactionWithOptions(mihomoYAML []byte, centralURL string
  }
 
  rollback := func(cause error) error {
-  var rollbackErrors []error
-  journal.Phase = "prepared"
-  if err := transactionWriteRecoveryRecord(journal); err != nil { rollbackErrors = append(rollbackErrors, fmt.Errorf("重置事务恢复阶段失败: %w", err)) }
-  if err := atomicWriteFile(mihomoPath+".previous", oldMihomo, 0600); err != nil { rollbackErrors = append(rollbackErrors, fmt.Errorf("重建 Mihomo 回滚备份失败: %w", err)) }
-  if err := transactionRestoreFileSnapshot(mihomoPath, oldMihomo, hadMihomo); err != nil { rollbackErrors = append(rollbackErrors, fmt.Errorf("恢复 Mihomo 配置失败: %w", err)) }
-  if err := transactionRestoreFileSnapshot(managedPath, oldManaged, hadManaged); err != nil { rollbackErrors = append(rollbackErrors, fmt.Errorf("恢复 managed CIDR 记录失败: %w", err)) }
-  if err := transactionRestoreFileSnapshot(controllerPath, oldController, hadController); err != nil { rollbackErrors = append(rollbackErrors, fmt.Errorf("恢复主控配置哈希失败: %w", err)) }
-  if err := transactionReloadMihomo(); err != nil { rollbackErrors = append(rollbackErrors, fmt.Errorf("回滚后的 Mihomo 未通过运行规则验证: %w", err)) }
-  if len(rollbackErrors) != 0 {
-   return &configTransactionRollbackError{cause: fmt.Errorf("%w；回滚存在错误，恢复记录保留供下次启动重试: %w", cause, errors.Join(rollbackErrors...)), state:"failed"}
+  // V2 Apply is fail-stop: never restore or reload the previous policy.
+  // Keep candidate/partial files and the durable journal for the failure
+  // receipt and startup diagnosis. Locked prevents user traffic.
+  return &configTransactionRollbackError{
+   cause: fmt.Errorf("%w；V2 fail-stop：未回滚旧策略，候选现场及事务记录已保留", cause),
+   state: "not_attempted",
   }
-  if err := removeConfigTransactionRecoveryRecord(); err != nil {
-   return &configTransactionRollbackError{cause: fmt.Errorf("%w；配置已恢复，但清理事务恢复记录失败: %w", cause, err), state:"failed"}
-  }
-  return &configTransactionRollbackError{cause:cause,state:"succeeded"}
  }
  if _, err := transactionMergeMihomo(mihomoYAML, centralURL); err != nil { return rollback(fmt.Errorf("应用 Mihomo 配置失败: %w", err)) }
  if err := transactionReloadMihomo(); err != nil { return rollback(fmt.Errorf("Mihomo 事务健康检查失败: %w", err)) }
