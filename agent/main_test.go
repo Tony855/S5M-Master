@@ -2164,6 +2164,34 @@ func TestAgentCredentialRejectedErrorClassification(t *testing.T) {
 	}
 }
 
+func TestRunAgentWebSocketSessionClassifiesCredentialAndServerErrors(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		rejected bool
+	}{
+		{http.StatusUnauthorized, true},
+		{http.StatusForbidden, true},
+		{http.StatusInternalServerError, false},
+	} {
+		t.Run(fmt.Sprintf("HTTP_%d", tc.status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+			}))
+			defer server.Close()
+			err := runAgentWebSocketSession(Config{CentralURL: server.URL, Token: "test-token"}, agentBindingGeneration.Load())
+			if err == nil {
+				t.Fatal("failed handshake unexpectedly succeeded")
+			}
+			if got := isAgentCredentialRejected(err); got != tc.rejected {
+				t.Fatalf("credential rejection classification = %v, want %v; error=%v", got, tc.rejected, err)
+			}
+			if isAgentAuthorizationRevoked(err) {
+				t.Fatalf("HTTP %d handshake must not be classified as an explicit revocation event", tc.status)
+			}
+		})
+	}
+}
+
 func TestLockAgentAfterCredentialRejectionPreservesBindingAndLockedReason(t *testing.T) {
 	t.Setenv("MIHOMO_HOME", t.TempDir())
 	previousAuthorization := agentAuthorizationConfirmed.Load()
