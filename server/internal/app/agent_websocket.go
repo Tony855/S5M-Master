@@ -861,6 +861,10 @@ func shouldLogAgentTelemetry(now, last time.Time, interval time.Duration) bool {
 func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	machineCode, err := a.agentMachineFromRequest(r)
 	if err != nil {
+		if errors.Is(err, errAgentCredentialLookupUnavailable) {
+			writeErr(w, http.StatusInternalServerError, "读取 Agent 授权失败")
+			return
+		}
 		writeErr(w, http.StatusUnauthorized, err.Error())
 		return
 	}

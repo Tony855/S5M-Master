@@ -1036,6 +1036,8 @@ func (a *App) handleAgentConfig(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(yml))
 }
 
+var errAgentCredentialLookupUnavailable = errors.New("Agent credential lookup unavailable")
+
 // agentMachineFromRequest validates the per-machine JWT and confirms its dedicated token is still active.
 func (a *App) agentMachineFromRequest(r *http.Request) (string, error) {
 	identity, err := agent.ParseBearerToken(r.Header.Get("Authorization"), a.jwtKey)
@@ -1044,7 +1046,7 @@ func (a *App) agentMachineFromRequest(r *http.Request) (string, error) {
 	}
 	machineToken, legacyToken, err := a.store.AgentMachineCredential(identity.MachineCode)
 	if err != nil {
-		return "", fmt.Errorf("读取 Agent 授权失败: %w", err)
+		return "", fmt.Errorf("%w: %v", errAgentCredentialLookupUnavailable, err)
 	}
 	if !agent.ValidateCredential(machineToken, legacyToken, identity.CredentialVersion) {
 		return "", fmt.Errorf("Agent 未授权或授权已失效")
