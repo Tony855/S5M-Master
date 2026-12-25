@@ -178,8 +178,8 @@ assert.equal(commandBranch[0].includes('pendingCommand,') && commandBranch[0].in
   'command events must update both pending and terminal result state in the live instance');
 assert.equal(telemetryBranch[0].includes('online: true'), false, 'telemetry must never mark an Agent online');
 assert.equal(telemetryBranch[0].includes('last_seen:'), false, 'telemetry must never advance heartbeat last_seen');
-assert.equal(telemetryBranch[0].includes('updated_at: formatAgentTimestamp(Math.floor(receivedAt / 1000))'), true,
-  'telemetry refreshes the displayed last-report time using server receive time');
+assert.equal(telemetryBranch[0].includes('updated_at: telemetryUpdatedAt'), true,
+  'telemetry refreshes the displayed last-report time using the precomputed server receive time');
 assert.equal(source.includes('updated_at: formatAgentTimestamp(last)'), true,
   'initial Agent list uses authenticated heartbeat time for last report');
 assert.equal(source.includes('updated_at: formatAgentTimestamp(receivedAt)'), true,
