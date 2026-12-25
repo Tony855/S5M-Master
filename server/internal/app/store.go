@@ -1834,13 +1834,19 @@ func replaceProxyAgentBindingsTx(tx *postgresTx, proxyID int64, machineCodes []s
 
 
 func (s *Store) CreateProxyWithAgentBindings(p *Proxy, machineCodes []string) error {
+	return s.CreateProxyWithAgentBindingsContext(context.Background(), p, machineCodes)
+}
+
+// CreateProxyWithAgentBindingsContext ties the proxy and grant transaction to
+// the initiating request so a disconnected browser cannot leave DB work running.
+func (s *Store) CreateProxyWithAgentBindingsContext(ctx context.Context, p *Proxy, machineCodes []string) error {
 	codes, err := normalizeProxyAgentCodes(machineCodes)
 	if err != nil { return err }
 	p.MachineCode = ""
 	p.Mode = "rule"
 	extra, err := json.Marshal(p.Extra)
 	if err != nil { return fmt.Errorf("序列化代理扩展配置失败: %w", err) }
-	tx, err := s.db.BeginTxx(context.Background(), nil)
+	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil { return err }
 	defer tx.Rollback()
 	if err := tx.QueryRow(`INSERT INTO proxies(name,mode,type,server,port,source_cidr,machine_code,config_json,enabled)
@@ -1856,6 +1862,12 @@ func (s *Store) CreateProxyWithAgentBindings(p *Proxy, machineCodes []string) er
 
 
 func (s *Store) UpdateProxyWithOptionalAgentBindings(p *Proxy, machineCodes *[]string) error {
+	return s.UpdateProxyWithOptionalAgentBindingsContext(context.Background(), p, machineCodes)
+}
+
+// UpdateProxyWithOptionalAgentBindingsContext preserves the existing nil versus
+// empty grant semantics while binding the transaction to the request context.
+func (s *Store) UpdateProxyWithOptionalAgentBindingsContext(ctx context.Context, p *Proxy, machineCodes *[]string) error {
 	p.MachineCode = ""
 	var codes []string
 	var err error
@@ -1865,7 +1877,7 @@ func (s *Store) UpdateProxyWithOptionalAgentBindings(p *Proxy, machineCodes *[]s
 	}
 	extra, err := json.Marshal(p.Extra)
 	if err != nil { return fmt.Errorf("序列化代理配置失败: %w", err) }
-	tx, err := s.db.BeginTxx(context.Background(), nil)
+	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil { return err }
 	defer tx.Rollback()
 	result, err := tx.Exec(`UPDATE proxies SET name=?,type=?,server=?,port=?,source_cidr=?,machine_code=?,config_json=?,enabled=? WHERE id=?`,
