@@ -96,3 +96,31 @@ func TestRecoveryJournalRemovalFailureIsReported(t *testing.T){
  transactionRemoveRecoveryJournal=func(string)error{return errors.New("unlink denied")}
  if err:=removeConfigTransactionRecoveryRecord();err==nil||!strings.Contains(err.Error(),"删除"){t.Fatalf("expected unlink failure, got %v",err)}
 }
+
+func TestRecoveryPreparedJournalRejectsStaleLockedFailureReceipt(t *testing.T) {
+ dir := setupConfigTransactionFixture(t)
+ prepareInterruptedApplyLifecycle(t)
+ digest := testRuntimeDigest('a')
+ if err := recordAgentManagedPolicyFailure(1, "interrupted-apply-1", digest, "", "not_attempted", "interrupted Apply"); err != nil {
+  t.Fatal(err)
+ }
+ state, err := readAgentRuntimeLifecycleState()
+ if err != nil { t.Fatal(err) }
+ // Simulate a later generation having advanced while an old receipt remains.
+ state.Generation = 2
+ if err := writeAgentRuntimeLifecycleState(state); err != nil { t.Fatal(err) }
+ record := configTransactionRecoveryRecord{Version: 1, Phase: "prepared",
+  Mihomo: transactionRecoveryFile{Data: []byte("old"), Existed: true},
+  ManagedRoutes: transactionRecoveryFile{Data: []byte("old-routes"), Existed: true},
+  Controller: transactionRecoveryFile{Data: []byte("old-hash"), Existed: true}}
+ if err := writeConfigTransactionRecoveryRecord(record); err != nil { t.Fatal(err) }
+ if err := recoverInterruptedConfigTransaction(); err == nil {
+  t.Fatal("stale Locked failure receipt must not authorize prepared-journal cleanup")
+ }
+ if _, err := os.Stat(configTransactionRecoveryPath()); err != nil {
+  t.Fatalf("prepared journal must remain after receipt mismatch: %v", err)
+ }
+ if _, err := os.Stat(filepath.Join(dir, "config.yaml.previous")); err != nil {
+  t.Fatalf("transaction backup must remain after receipt mismatch: %v", err)
+ }
+}
