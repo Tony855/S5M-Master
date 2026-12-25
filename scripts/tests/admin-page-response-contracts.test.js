@@ -8,6 +8,14 @@ const html = fs.readFileSync('server/web/index.html', 'utf8');
 
 const overview = source.match(/const loadOverview = async \(\) => \{[\s\S]*?\n    \};/);
 assert.ok(overview, 'dashboard overview loader must exist');
+assert.match(source, /let overviewReloadQueued = false;/,
+  'dashboard refreshes must have a single-flight follow-up flag');
+assert.match(overview[0], /if \(loadingOverview\.value\) \{[\s\S]*overviewReloadQueued = true;[\s\S]*return;/,
+  'concurrent overview refreshes must coalesce rather than overlap or disappear');
+assert.match(overview[0], /else \{[\s\S]*overviewReloadQueued = true;/,
+  'a snapshot invalidated by a newer live event must schedule a fresh snapshot');
+assert.match(overview[0], /if \(overviewReloadQueued\) \{[\s\S]*overviewReloadQueued = false;[\s\S]*loadOverview\(\)/,
+  'the coalesced overview refresh must run after the active request releases its lock');
 assert.match(overview[0], /const snapshot = result\.data/);
 assert.match(overview[0], /!snapshot \|\| typeof snapshot !== 'object' \|\| Array\.isArray\(snapshot\)/,
   'malformed dashboard responses must be rejected');
