@@ -299,8 +299,8 @@ func TestPendingApplyKeepsOnlyExistingMihomoProcessAlive(t *testing.T) {
 	if err := validateAgentDataPlaneStart(); err == nil {
 		t.Fatal("strict startup gate must reject a process restart during pending Apply")
 	}
-	if err := validateAgentDataPlaneLive(); err != nil {
-		t.Fatalf("already-running Mihomo must remain available for Apply reload: %v", err)
+	if err := validateAgentDataPlaneLive(); err == nil {
+		t.Fatal("Pending lifecycle must stop an already-running Mihomo process")
 	}
 	if err := recordAgentManagedPolicyFailure(1, "pending-apply-1", digest, "", "failed", "test failure"); err != nil { t.Fatal(err) }
 	if err := validateAgentDataPlaneLive(); err == nil {

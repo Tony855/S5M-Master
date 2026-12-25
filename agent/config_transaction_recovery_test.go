@@ -38,7 +38,8 @@ func TestRecoverPreparedMihomoTransactionPreservesCandidateAndIgnoresLegacySmart
   got,err:=os.ReadFile(filepath.Join(dir,name));if err!=nil||string(got)!=want{t.Fatalf("%s=%q err=%v want=%q",name,got,err,want)}
  }
  if reloads!=0{t.Fatalf("Mihomo reloads=%d want 0",reloads)}
- if _,err:=os.Lstat(configTransactionRecoveryPath());!os.IsNotExist(err){t.Fatalf("journal remains: %v",err)}
+ state,stateErr:=readAgentRuntimeLifecycleState();if stateErr!=nil||state.Mode!=agentRuntimeLocked||!state.FailedApplyReceiptPending{t.Fatalf("interrupted Apply failure receipt not retained: %+v err=%v",state,stateErr)}
+ if _,err:=os.Lstat(configTransactionRecoveryPath());err!=nil{t.Fatalf("journal must remain until Master receipt ACK: %v",err)}
 }
 
 func TestRecoverCommittedMihomoTransactionKeepsCandidateAndCleansOnlyOwnedBackups(t *testing.T){
@@ -85,7 +86,8 @@ func TestRecoveryPreparedJournalNeverRestoresPreviousSnapshot(t *testing.T){
  for name,want:=range map[string]string{"config.yaml":"candidate-mihomo","controller-route-cidrs.json":"candidate-routes","controller-config.yaml":"candidate-hash"}{
   if got,err:=os.ReadFile(filepath.Join(dir,name));err!=nil||string(got)!=want{t.Fatalf("recovery modified %s=%q err=%v",name,got,err)}
  }
- if _,err:=os.Stat(configTransactionRecoveryPath());!os.IsNotExist(err){t.Fatalf("journal should be cleaned after durable/no-op receipt: %v",err)}
+ state,stateErr:=readAgentRuntimeLifecycleState();if stateErr!=nil||state.Mode!=agentRuntimeLocked||!state.FailedApplyReceiptPending{t.Fatalf("failure receipt not retained: %+v err=%v",state,stateErr)}
+ if _,err:=os.Stat(configTransactionRecoveryPath());err!=nil{t.Fatalf("journal should remain until Master ACK: %v",err)}
 }
 
 func TestRecoveryJournalRemovalFailureIsReported(t *testing.T){
