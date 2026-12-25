@@ -601,6 +601,7 @@ func TestMergeManagedRuleValuesRequiresOneTerminalMatchAndValidCustomRules(t *te
 	}
 
 	merged, err := mergeManagedRuleValues([]any{
+		"DOMAIN-SUFFIX,v2net.cc,DIRECT",
 		"DOMAIN-SUFFIX,custom.example,DIRECT",
 		"MATCH,DIRECT",
 		"DOMAIN-SUFFIX,custom.example,DIRECT",
@@ -645,7 +646,7 @@ rules:
 			t.Errorf("合并配置缺少 %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "stale-proxy") || strings.Contains(got, "MATCH,DIRECT") || strings.Contains(got, "GEOIP,CN,DIRECT") {
+	if strings.Contains(got, "stale-proxy") || strings.Contains(got, "MATCH,DIRECT") || strings.Contains(got, "GEOIP,CN,DIRECT") || strings.Contains(got, "DOMAIN-SUFFIX,v2net.cc,DIRECT") {
 		t.Fatalf("严格规则模式必须移除旧终结 MATCH/DIRECT 和大陆自动直连:\n%s", got)
 	}
 	if strings.Index(got, "DOMAIN,controller.example.com,DIRECT") > strings.Index(got, "DOMAIN-SUFFIX,custom.example,DIRECT") ||
@@ -877,7 +878,7 @@ func TestBuildConfigWithoutProxyKeepsDNSBootstrapValid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildConfigFromProxies() error = %v", err)
 	}
-	for _, want := range []string{"listen: 127.0.0.1:5353", "nameserver:", "rcode://refused", "tls://223.5.5.5", "tls://223.6.6.6", "DOMAIN-SUFFIX,v2net.cc,DIRECT"} {
+	for _, want := range []string{"listen: 127.0.0.1:5353", "nameserver:", "rcode://refused", "tls://223.5.5.5", "tls://223.6.6.6", "DOMAIN,bind.v2net.cc,DIRECT"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("default DNS configuration missing %q:\n%s", want, got)
 		}
