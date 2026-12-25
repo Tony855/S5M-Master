@@ -191,25 +191,21 @@ func recoverInterruptedConfigTransactionWithRuntimeChecks(checkRuntime bool) err
  if err != nil { return fmt.Errorf("发现配置事务恢复记录但无法安全读取，拒绝继续启动: %w", err) }
 
  mihomoPath, managedPath, controllerPath := mihomoConfigPath(), managedRouteCIDRsPath(), controllerConfigPath()
- if record.Phase == "prepared" {
-  mihomoConfigApplyMu.Lock()
-  defer mihomoConfigApplyMu.Unlock()
-  var restoreErrors []error
-  if err := transactionRestoreFileSnapshot(mihomoPath, record.Mihomo.Data, record.Mihomo.Existed); err != nil { restoreErrors = append(restoreErrors, fmt.Errorf("恢复 Mihomo 配置失败: %w", err)) }
-  if err := transactionRestoreFileSnapshot(managedPath, record.ManagedRoutes.Data, record.ManagedRoutes.Existed); err != nil { restoreErrors = append(restoreErrors, fmt.Errorf("恢复 managed CIDR 记录失败: %w", err)) }
-  if err := transactionRestoreFileSnapshot(controllerPath, record.Controller.Data, record.Controller.Existed); err != nil { restoreErrors = append(restoreErrors, fmt.Errorf("恢复主控配置哈希失败: %w", err)) }
-  if len(restoreErrors) != 0 { return fmt.Errorf("配置事务启动恢复未完成，恢复记录保留: %w", errors.Join(restoreErrors...)) }
-  if checkRuntime {
-   if err := transactionReloadMihomo(); err != nil { return fmt.Errorf("恢复后的 Mihomo 未通过运行规则验证，恢复记录保留: %w", err) }
+ // Interrupted Apply is terminal and fail-stop. Never restore or reload the
+ // old snapshots as an active policy. Preserve candidate/partial state until
+ // the failed generation is durably recorded as Locked.
+ disposition := "not_attempted"
+ message := "Agent restarted during Apply; candidate/partial state retained and runtime Locked"
+ if err := finalizeInterruptedAgentManagedPolicyApply(disposition, message); err != nil {
+  return fmt.Errorf("persist interrupted Managed Apply terminal receipt: %w", err)
+ }
+ for _, path := range []string{mihomoPath, managedPath, controllerPath} {
+  if err := transactionRemoveBackup(path); err != nil {
+   return fmt.Errorf("清理配置事务备份失败（恢复记录保留）: %w", err)
   }
  }
- disposition, message := "not_attempted", "Agent restarted during a committed Apply; candidate retained and runtime Locked"
- if record.Phase == "prepared" { disposition, message = "succeeded", "Agent restarted during Apply; prior Mihomo snapshot restored and runtime Locked" }
- if err := finalizeInterruptedAgentManagedPolicyApply(disposition, message); err != nil { return fmt.Errorf("persist interrupted Managed Apply terminal receipt: %w", err) }
- // Do not delete legacy SmartDNS files or their sidecars on an upgraded volume.
- for _, path := range []string{mihomoPath, managedPath, controllerPath} {
-  if err := transactionRemoveBackup(path); err != nil { return fmt.Errorf("清理配置事务备份失败（恢复记录保留）: %w", err) }
+ if err := removeConfigTransactionRecoveryRecord(); err != nil {
+  return fmt.Errorf("清理配置事务恢复记录失败: %w", err)
  }
- if err := removeConfigTransactionRecoveryRecord(); err != nil { return fmt.Errorf("清理配置事务恢复记录失败: %w", err) }
  return nil
 }
