@@ -277,3 +277,6 @@ assert.equal(heartbeatBranch[0].includes('agentEntries.value.splice(agentIndex, 
 
 assert.equal(telemetryBranch[0].includes('loadAgentsData()'), false,
   'telemetry events must not trigger full Agent inventory reads; binding/heartbeat lifecycle owns list refreshes');
+
+assert.equal(heartbeatBranch[0].includes('loadAgentsData()'), false,
+  'heartbeat events must not trigger full Agent inventory reads when the dashboard inventory is not loaded');
