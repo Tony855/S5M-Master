@@ -217,7 +217,7 @@ func recoverInterruptedConfigTransactionWithRuntimeChecks(_ bool) error {
    state.FailedApplyGeneration > 0 && state.FailedApplyGeneration == state.Generation &&
    state.FailedApplyRequestID != "" && validAgentRuntimeSHA256(state.FailedApplyPolicySHA256, false):
    return nil
-  case (state.Mode == agentRuntimeManaged || state.Mode == agentRuntimeLocked) && state.ActivationReceiptPending:
+  case record.Phase == "staged" && (state.Mode == agentRuntimeManaged || state.Mode == agentRuntimeLocked) && state.ActivationReceiptPending:
    return nil
   case state.Mode == agentRuntimeManaged && record.Phase == "staged":
    // A staged Managed generation with no pending receipt has completed activation ACK.
