@@ -92,7 +92,16 @@ func ValidateTemplateSecurity(cfg map[string]any) error {
 			}
 			for i, item := range items {
 				endpoint, ok := item.(string)
-				if !ok || !IsEncryptedDNSEndpoint(endpoint) {
+				if !ok {
+					return fmt.Errorf("dns.%s[%d] 必须是字符串", key, i)
+				}
+				if key == "nameserver" && strings.EqualFold(strings.TrimSpace(endpoint), "rcode://refused") {
+					if len(items) != 1 {
+						return fmt.Errorf("dns.nameserver 的 rcode://refused 必须单独作为唯一默认项")
+					}
+					continue
+				}
+				if !IsEncryptedDNSEndpoint(endpoint) {
 					return fmt.Errorf("dns.%s[%d] 必须使用加密 DNS", key, i)
 				}
 				if (key == "default-nameserver" || key == "proxy-server-nameserver") && !IsLiteralEncryptedBootstrapDNSEndpoint(endpoint) {

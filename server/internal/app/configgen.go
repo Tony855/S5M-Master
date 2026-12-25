@@ -52,6 +52,11 @@ dns:
         - tls://223.5.5.5
         - tls://223.6.6.6
     nameserver:
+        - rcode://refused
+    nameserver-policy:
+        'geosite:cn':
+            - https://dns.alidns.com/dns-query
+            - https://doh.pub/dns-query
 tun:
     enable: true
     stack: system

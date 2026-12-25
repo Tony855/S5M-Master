@@ -83,16 +83,23 @@ func ApplyWithBootstrap(yml string, proxyAvailable, failClosedWithoutProxy bool,
 	configuredNameservers := mappingValue(dns, "nameserver")
 	configuredPolicy := mappingValue(dns, "nameserver-policy")
 	if proxyAvailable {
-		servers, err := proxyRoutedSequence(configuredNameservers, "dns.nameserver")
-		if err != nil {
-			return "", err
-		}
-		if len(servers.Content) == 0 {
-			// No configured upstream means no public/direct fallback. The
-			// administrator must explicitly configure DoH/DoT in the control plane.
+		// rcode://refused is an intentional catch-all sentinel: only domains
+		// with an explicit encrypted nameserver-policy may resolve. Do not
+		// reinterpret it as a resolver or replace it with a DIRECT fallback.
+		if isRefusedNameserver(configuredNameservers) {
 			setMappingValue(dns, "nameserver", stringSequence("rcode://refused"))
 		} else {
-			setMappingValue(dns, "nameserver", servers)
+			servers, err := proxyRoutedSequence(configuredNameservers, "dns.nameserver")
+			if err != nil {
+				return "", err
+			}
+			if len(servers.Content) == 0 {
+				// No configured upstream means no public/direct fallback. The
+				// administrator must explicitly configure DoH/DoT in the control plane.
+				setMappingValue(dns, "nameserver", stringSequence("rcode://refused"))
+			} else {
+				setMappingValue(dns, "nameserver", servers)
+			}
 		}
 		policy, err := proxyRoutedPolicy(configuredPolicy)
 		if err != nil {
@@ -122,6 +129,19 @@ func ApplyWithBootstrap(yml string, proxyAvailable, failClosedWithoutProxy bool,
 		return "", fmt.Errorf("序列化 Mihomo 原生 DNS 配置失败: %w", err)
 	}
 	return strings.TrimSpace(string(out)) + "\n", nil
+}
+
+// isRefusedNameserver reports the exact single-entry catch-all refusal sentinel.
+func isRefusedNameserver(node *yaml.Node) bool {
+	if node == nil {
+		return false
+	}
+	if node.Kind == yaml.ScalarNode {
+		return strings.EqualFold(strings.TrimSpace(node.Value), "rcode://refused")
+	}
+	return node.Kind == yaml.SequenceNode && len(node.Content) == 1 &&
+		node.Content[0] != nil && node.Content[0].Kind == yaml.ScalarNode &&
+		strings.EqualFold(strings.TrimSpace(node.Content[0].Value), "rcode://refused")
 }
 
 // proxyRoutedSequence validates configured encrypted upstreams and adds

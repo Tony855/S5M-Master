@@ -65,6 +65,39 @@ tun:
 	}
 }
 
+func TestApplyPreservesRefusedDefaultAndRoutesExplicitPolicies(t *testing.T) {
+	input := `dns:
+  enable: true
+  nameserver:
+    - rcode://refused
+  nameserver-policy:
+    geosite:cn:
+      - https://dns.alidns.com/dns-query
+      - https://doh.pub/dns-query
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [node-a]
+`
+	got, err := Apply(input, true, true)
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	dns := decodeDNS(t, got)
+	if servers := dns["nameserver"].([]any); len(servers) != 1 || servers[0] != "rcode://refused" {
+		t.Fatalf("default DNS must remain fail-closed: %#v", servers)
+	}
+	policy := dns["nameserver-policy"].(map[string]any)
+	if got := policy["geosite:cn"].([]any); len(got) != 2 ||
+		got[0] != "https://dns.alidns.com/dns-query#PROXY" ||
+		got[1] != "https://doh.pub/dns-query#PROXY" {
+		t.Fatalf("CN policy must use encrypted PROXY-routed resolvers: %#v", got)
+	}
+	if _, exists := policy["+.v2net.cc"]; exists {
+		t.Fatalf("v2net.cc must not have a dedicated DNS policy: %#v", policy["+.v2net.cc"])
+	}
+}
+
 func TestApplyFailsClosedWithoutAuthorizedProxy(t *testing.T) {
 	input := `dns:
   enable: true
