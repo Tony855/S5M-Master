@@ -2136,6 +2136,33 @@ func startMihomoDataPlane(expectedDigest string) error {
 	return waitForMihomoRuntimeReady(45 * time.Second)
 }
 
+// monitorAgentDataPlaneLifecycle keeps the policy decision in the Agent process.
+// s6 remains the only process supervisor: an invalid lifecycle/Fence state asks
+// s6 to stop Mihomo, without managing or signaling a child process directly.
+func monitorAgentDataPlaneLifecycle() {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	lastFailure := ""
+	for range ticker.C {
+		if err := exec.Command("s6-svok", "/run/service/mihomo").Run(); err != nil {
+			continue // s6 has not created this service's supervise endpoint yet.
+		}
+		if guardErr := validateAgentDataPlaneLive(); guardErr != nil {
+			stopErr := stopMihomoDataPlane()
+			message := guardErr.Error()
+			if stopErr != nil {
+				message += "; s6 stop failed: " + stopErr.Error()
+			}
+			if message != lastFailure {
+				fmt.Printf("Agent lifecycle watchdog blocked Mihomo: %s\\n", safeMihomoValidationDiagnostic([]byte(message)))
+				lastFailure = message
+			}
+			continue
+		}
+		lastFailure = ""
+	}
+}
+
 // waitForMihomoRuntimeReady checks the live rules API against the exact candidate.
 func waitForMihomoRuntimeReady(timeout time.Duration) error {
 	configData, err := os.ReadFile(mihomoConfigPath())
@@ -3522,6 +3549,8 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Agent 联合配置事务恢复失败，停止启动以避免使用不一致配置: %v\n", err)
 		os.Exit(1)
 	}
+
+	go monitorAgentDataPlaneLifecycle()
 
 	// 启动 80 端口提供 Web 注册界面
 	go func() {
