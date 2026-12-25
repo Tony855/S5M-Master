@@ -17,9 +17,10 @@ uses the same Agent policy lifecycle with its platform-specific Mihomo setup.
    enters Locked, and requires an explicit higher-generation repair.
 6. Unknown, corrupt, missing, or downgraded lifecycle state never grants direct
    egress. A bound volume without trustworthy state remains Locked.
-7. State and configuration changes are durable and atomic. Interrupted Apply
-   recovery restores only the Mihomo policy, managed-route state, and controller
-   policy identity; it never restores an older active policy as a fallback.
+7. State and configuration changes are durable and atomic. Failed or interrupted
+   Apply recovery never restores or reloads an older policy. It preserves the
+   candidate/partial files and diagnostics, durably records the failed generation,
+   keeps the runtime Locked, and only then cleans transaction-owned journal files.
 
 ## Lifecycle states
 
@@ -78,9 +79,11 @@ The transaction owns only:
 - managed-route CIDR state;
 - controller policy identity/hash.
 
-A durable journal is written before mutation. Rollback restores these three
-snapshots and verifies Mihomo reload. Startup recovery processes interrupted
-journals before normal services start. Old journal records may contain a
+A durable journal is written before mutation. A failed transaction does not
+restore snapshots or reload the prior policy; it retains candidate/partial state
+and the journal until the failure receipt is durable. Startup recovery
+terminalizes an interrupted generation as failed/Locked before cleaning its
+journal and sidecars. It never reloads an older policy. Old journal records may contain a
 retired SmartDNS snapshot; the reader validates and ignores that field so an
 upgraded volume can recover safely. It does not start SmartDNS, restore
 SmartDNS configuration, or delete legacy SmartDNS files.
