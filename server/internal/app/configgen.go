@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -93,24 +94,79 @@ func indent(s, prefix string) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
-func (a *App) BuildConfigForMachine(machineCode string)(string,error){
-	proxies,err:=a.store.ListProxies();if err!=nil{return "",err}
-	if strings.TrimSpace(machineCode)!=""{ids,e:=a.store.ListActiveProxyIDsForAgent(machineCode);if e!=nil{return "",fmt.Errorf("读取 Agent 代理授权失败: %w",e)};proxies=filterProxiesForAgent(proxies,ids,machineCode)}
-	secretKey:="mihomo_secret_controller";if machineCode!=""{secretKey="agent_mihomo_secret_"+machineCode};secret,err:=a.getOrCreateMihomoSecret(secretKey);if err!=nil{return "",err}
-	settings,err:=a.store.GetSettings();if err!=nil{return "",fmt.Errorf("读取 Mihomo 设置失败: %w",err)}
-	mode:="rule";if strings.TrimSpace(machineCode)!=""{mode,err=a.store.GetMachineProxyMode(machineCode);if err!=nil{return "",fmt.Errorf("读取机器代理模式失败: %w",err)}}
-	yml,err:=buildConfigFromProxiesWithMode(proxies,machineCode,secret,mode,controllerHostFromSettings(settings));if err!=nil{return "",err}
-	if strings.TrimSpace(machineCode)!=""{yml,err=normalizeAgentProxyConfig(yml);if err!=nil{return "",err}}
-	hasProxy:=false;for _,p:=range proxies{if p.Enabled{hasProxy=true;break}}
-	bootstrapResolvers, bootstrapErr := mihomodns.ParseBootstrapResolvers(settings["bootstrap_dns"])
-	if bootstrapErr != nil { return "", fmt.Errorf("主控端 Bootstrap DNS 配置无效: %w", bootstrapErr) }
-	yml,err=mihomodns.ApplyWithBootstrap(yml,hasProxy,strings.TrimSpace(machineCode)!="",bootstrapResolvers);if err!=nil{return "",fmt.Errorf("应用 Mihomo 原生 DNS 策略失败: %w",err)}
-	return yml,nil
+func (a *App) BuildConfigForMachine(machineCode string) (string, error) {
+	return a.BuildConfigForMachineContext(context.Background(), machineCode)
+}
+
+// BuildConfigForMachineContext propagates request cancellation through every
+// database read and the one-time secret lookup used to build a node candidate.
+func (a *App) BuildConfigForMachineContext(ctx context.Context, machineCode string) (string, error) {
+	proxies, err := a.store.ListProxiesContext(ctx)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(machineCode) != "" {
+		ids, err := a.store.ListActiveProxyIDsForAgentContext(ctx, machineCode)
+		if err != nil {
+			return "", fmt.Errorf("读取 Agent 代理授权失败: %w", err)
+		}
+		proxies = filterProxiesForAgent(proxies, ids, machineCode)
+	}
+	secretKey := "mihomo_secret_controller"
+	if machineCode != "" {
+		secretKey = "agent_mihomo_secret_" + machineCode
+	}
+	secret, err := a.getOrCreateMihomoSecretContext(ctx, secretKey)
+	if err != nil {
+		return "", err
+	}
+	settings, err := a.store.GetSettingsContext(ctx)
+	if err != nil {
+		return "", fmt.Errorf("读取 Mihomo 设置失败: %w", err)
+	}
+	mode := "rule"
+	if strings.TrimSpace(machineCode) != "" {
+		mode, err = a.store.GetMachineProxyModeContext(ctx, machineCode)
+		if err != nil {
+			return "", fmt.Errorf("读取机器代理模式失败: %w", err)
+		}
+	}
+	yml, err := buildConfigFromProxiesWithMode(proxies, machineCode, secret, mode, controllerHostFromSettings(settings))
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(machineCode) != "" {
+		yml, err = normalizeAgentProxyConfig(yml)
+		if err != nil {
+			return "", err
+		}
+	}
+	hasProxy := false
+	for _, p := range proxies {
+		if p.Enabled {
+			hasProxy = true
+			break
+		}
+	}
+	bootstrapResolvers, err := mihomodns.ParseBootstrapResolvers(settings["bootstrap_dns"])
+	if err != nil {
+		return "", fmt.Errorf("主控端 Bootstrap DNS 配置无效: %w", err)
+	}
+	yml, err = mihomodns.ApplyWithBootstrap(yml, hasProxy, strings.TrimSpace(machineCode) != "", bootstrapResolvers)
+	if err != nil {
+		return "", fmt.Errorf("应用 Mihomo 原生 DNS 策略失败: %w", err)
+	}
+	return yml, nil
 }
 
 // getOrCreateMihomoSecret creates a cryptographically random API secret once per controller/Agent.
 func (a *App) getOrCreateMihomoSecret(key string) (string, error) {
-	settings, err := a.store.GetSettings()
+	return a.getOrCreateMihomoSecretContext(context.Background(), key)
+}
+
+// getOrCreateMihomoSecretContext keeps setting reads and creation cancellable.
+func (a *App) getOrCreateMihomoSecretContext(ctx context.Context, key string) (string, error) {
+	settings, err := a.store.GetSettingsContext(ctx)
 	if err != nil {
 		return "", fmt.Errorf("读取 Mihomo 密钥失败: %w", err)
 	}
@@ -122,14 +178,14 @@ func (a *App) getOrCreateMihomoSecret(key string) (string, error) {
 		return "", fmt.Errorf("生成 Mihomo 随机密钥失败: %w", err)
 	}
 	secret := hex.EncodeToString(buf)
-	created, err := a.store.CreateSettingIfAbsent(key, secret)
+	created, err := a.store.CreateSettingIfAbsentContext(ctx, key, secret)
 	if err != nil {
 		return "", fmt.Errorf("保存 Mihomo 密钥失败: %w", err)
 	}
 	if created {
 		return secret, nil
 	}
-	settings, err = a.store.GetSettings()
+	settings, err = a.store.GetSettingsContext(ctx)
 	if err != nil {
 		return "", fmt.Errorf("回读 Mihomo 密钥失败: %w", err)
 	}

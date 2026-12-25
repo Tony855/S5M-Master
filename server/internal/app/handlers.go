@@ -982,7 +982,7 @@ func (a *App) handleAgentConfig(w http.ResponseWriter, r *http.Request) {
 		yml = nodeConfig.YAML
 	}
 	if strings.TrimSpace(yml) == "" {
-		yml, err = a.BuildConfigForMachine(machineCode)
+		yml, err = a.BuildConfigForMachineContext(r.Context(), machineCode)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "生成节点配置失败: "+err.Error())
 			return
@@ -1649,7 +1649,7 @@ func (a *App) handleGetNodeConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	initialPolicyMissing := cfg == nil || strings.TrimSpace(cfg.YAML) == ""
 	if initialPolicyMissing {
-		yml, buildErr := a.BuildConfigForMachine(code)
+		yml, buildErr := a.BuildConfigForMachineContext(r.Context(), code)
 		if buildErr != nil {
 			writeErr(w, 500, "生成初始节点策略候选失败: "+buildErr.Error())
 			return

@@ -367,11 +367,17 @@ func (s *Store) ListProxiesWithAgentBindings() ([]Proxy, error) {
 	return proxies, nil
 }
 func (s *Store) ListActiveProxyIDsForAgent(machineCode string) ([]int64, error) {
+	return s.ListActiveProxyIDsForAgentContext(context.Background(), machineCode)
+}
+
+// ListActiveProxyIDsForAgentContext propagates cancellation through the
+// explicit proxy authorization lookup used while building an Agent config.
+func (s *Store) ListActiveProxyIDsForAgentContext(ctx context.Context, machineCode string) ([]int64, error) {
 	machineCode = strings.TrimSpace(machineCode)
 	if machineCode == "" || machineCode == "__GLOBAL__" {
 		return nil, fmt.Errorf("Agent machine_code 无效")
 	}
-	rows, err := s.db.Query(`
+	rows, err := s.db.QueryContext(ctx, `
 		SELECT b.proxy_id
 		  FROM proxy_agent_bindings b
 		  JOIN agent_identities a ON a.agent_id = b.agent_id
