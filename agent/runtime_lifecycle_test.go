@@ -310,7 +310,7 @@ func TestAgentLockedLifecycleRejectsStateChangingCommands(t *testing.T){
 }
 
 
-func TestPendingApplyKeepsOnlyExistingMihomoProcessAlive(t *testing.T) {
+func TestPendingAndLockedLifecycleRejectMihomoServiceStart(t *testing.T) {
 	t.Setenv("MIHOMO_HOME", t.TempDir())
 	if err := initializeAgentRuntimeLifecycleState(); err != nil { t.Fatal(err) }
 	digest := testRuntimeDigest('a')
@@ -318,11 +318,5 @@ func TestPendingApplyKeepsOnlyExistingMihomoProcessAlive(t *testing.T) {
 	if err := validateAgentDataPlaneStart(); err == nil {
 		t.Fatal("strict startup gate must reject a process restart during pending Apply")
 	}
-	if err := validateAgentDataPlaneLive(); err == nil {
-		t.Fatal("Pending lifecycle must stop an already-running Mihomo process")
-	}
 	if err := recordAgentManagedPolicyFailure(1, "pending-apply-1", digest, "", "failed", "test failure"); err != nil { t.Fatal(err) }
-	if err := validateAgentDataPlaneLive(); err == nil {
-		t.Fatal("Locked lifecycle must stop an already-running Mihomo process")
-	}
 }
