@@ -1779,9 +1779,6 @@ func TestSetCentralRouteExclusionsKeepsCurrentManagedCIDRWithoutChange(t *testin
 			"proxy-server-nameserver": []interface{}{"tls://223.5.5.5", "tls://223.6.6.6"},
 			"fake-ip-filter-mode": "blacklist",
 			"fake-ip-filter": []interface{}{"v2net.cc", "*.v2net.cc", "+.v2net.cc", "bind.v2net.cc"},
-			"nameserver-policy": map[string]interface{}{
-				"bind.v2net.cc": []interface{}{"tls://223.5.5.5", "tls://223.6.6.6"},
-			},
 		},
 		"rules": []interface{}{
 			"DOMAIN,bind.v2net.cc,DIRECT",
@@ -1932,8 +1929,8 @@ func TestEnsureV2NetDNSBootstrapMigratesLegacyBroadPolicyToExactController(t *te
 	if _, exists := policy["+.v2net.cc"]; exists {
 		t.Fatalf("broad v2net.cc bootstrap policy survived migration: %#v", policy)
 	}
-	if got := fmt.Sprint(policy["control.example.net"]); got != fmt.Sprint([]interface{}{"tls://223.5.5.5", "tls://223.6.6.6"}) {
-		t.Fatalf("exact controller bootstrap policy = %s", got)
+	if _, exists := policy["control.example.net"]; exists {
+		t.Fatalf("controller hostname must use ordinary DNS policy: %#v", policy)
 	}
 	if policy["geosite:cn"] != "https://dns.example/dns-query" {
 		t.Fatalf("existing domestic DNS policy was not preserved: %#v", policy)
@@ -1969,13 +1966,12 @@ func TestEnsureV2NetDNSBootstrapUsesDedicatedDoTAndIsIdempotent(t *testing.T) {
 		t.Fatalf("ensureV2NetDNSBootstrap: %v", err)
 	}
 	if !changed {
-		t.Fatal("expected DNS bootstrap policy and direct routes to be installed")
+		t.Fatal("expected DNS bootstrap routing and proxy resolver settings to be installed")
 	}
 	dns := cfg["dns"].(map[string]interface{})
 	policy := dns["nameserver-policy"].(map[string]interface{})
-	resolvers, ok := policy["bind.v2net.cc"].([]interface{})
-	if !ok || len(resolvers) != 2 || resolvers[0] != "tls://223.5.5.5" || resolvers[1] != "tls://223.6.6.6" {
-		t.Fatalf("v2net.cc must use independent DoT resolvers: %#v", policy["bind.v2net.cc"])
+	if _, exists := policy["bind.v2net.cc"]; exists {
+		t.Fatalf("controller hostname must not have a dedicated DNS policy: %#v", policy)
 	}
 	if policy["geosite:cn"] != "https://dns.example/dns-query" {
 		t.Fatalf("existing DNS policy was not preserved: %#v", policy)
@@ -2033,8 +2029,14 @@ func TestSetCentralRouteExclusionsInstallsDNSBootstrapBeforeLookup(t *testing.T)
 		t.Fatalf("DNS bootstrap must be installed before controller DNS lookup: %#v", cfg["dns"])
 	}
 	policy, ok := dns["nameserver-policy"].(map[string]interface{})
-	if !ok || fmt.Sprint(policy["bind.v2net.cc"]) != fmt.Sprint([]interface{}{"tls://223.5.5.5", "tls://223.6.6.6"}) {
-		t.Fatalf("v2net.cc bootstrap policy missing after lookup failure: %#v", dns["nameserver-policy"])
+	if ok {
+		if _, exists := policy["bind.v2net.cc"]; exists {
+			t.Fatalf("controller hostname must not have a dedicated DNS policy: %#v", policy)
+		}
+	}
+	proxyBootstrap, ok := dns["proxy-server-nameserver"].([]interface{})
+	if !ok || fmt.Sprint(proxyBootstrap) != fmt.Sprint([]interface{}{"tls://223.5.5.5", "tls://223.6.6.6"}) {
+		t.Fatalf("proxy hostname bootstrap resolvers missing after controller lookup failure: %#v", dns["proxy-server-nameserver"])
 	}
 	rules := cfg["rules"].([]interface{})
 	for _, required := range []string{
