@@ -36,7 +36,7 @@ assert.match(loader[0], /machineProxyModeLoadGeneration\[code\] = generations\[c
   'each reload must advance a per-machine request generation');
 assert.match(loader[0], /if \(!isCurrent\(code\)\) return/,
   'stale proxy-mode responses must not overwrite newer results');
-assert.match(loader[0], /if \(isCurrent\(code\)\) machineProxyModeLoading\[code\] = false/,
-  'stale requests must not release a newer request loading lock');
+assert.match(loader[0], /if \(isCurrent\(code\) && !machineProxyModesQueuedCodes\.has\(code\)\) machineProxyModeLoading\[code\] = false/,
+  'stale requests must not release a newer request loading lock, and queued requests must retain loading state');
 
 console.log('PASS admin instance proxy-mode feedback regression tests');
