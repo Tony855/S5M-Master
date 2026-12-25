@@ -85,7 +85,17 @@ fi
 chmod 0700 "${MIHOMO_BIN}"
 
 if [ ! -s "${CONFIG_PATH}" ]; then
-  cp "${DEFAULT_CONFIG_PATH}" "${CONFIG_PATH}"
+  config_tmp="$(mktemp "${CONFIG_PATH}.tmp.XXXXXX")" || {
+    echo "无法创建 Mihomo 初始配置临时文件" >&2
+    exit 1
+  }
+  trap 'rm -f "$config_tmp"' EXIT
+  trap 'exit 1' HUP INT TERM
+  cp "${DEFAULT_CONFIG_PATH}" "$config_tmp"
+  chmod 0600 "$config_tmp"
+  mv -f "$config_tmp" "${CONFIG_PATH}"
+  trap - HUP INT TERM
+  trap - EXIT
 fi
 [ -f "${CONFIG_PATH}" ] && [ ! -L "${CONFIG_PATH}" ] || { echo "Mihomo 配置文件无效" >&2; exit 1; }
 # Existing volumes may have permissive modes from older releases. Always
