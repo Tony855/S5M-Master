@@ -38,6 +38,37 @@ run_init "$PLACEHOLDER_DATA" "$TMP/default-placeholder.yaml"
 grep -Eq '^secret: "[0-9a-f]{64}"$' "$PLACEHOLDER_DATA/config.yaml"
 test "$(stat -c '%a' "$PLACEHOLDER_DATA/config.yaml")" = 600
 
+# A failed default-config copy must not leave a partial persistent config.
+FAIL_COPY_BIN="$TMP/standard-fail-copy-bin"
+mkdir -p "$FAIL_COPY_BIN"
+REAL_CP="$(command -v cp)"
+cat > "$FAIL_COPY_BIN/cp" <<'EOF'
+#!/bin/sh
+if [ "$1" = "$S5M_FAIL_COPY_SOURCE" ]; then
+  printf 'partial-config\n' > "$2"
+  exit 1
+fi
+exec "$S5M_REAL_CP" "$@"
+EOF
+chmod 0755 "$FAIL_COPY_BIN/cp"
+FAIL_DEFAULT="$TMP/standard-fail-default.yaml"
+printf 'secret: test-secret\n' > "$FAIL_DEFAULT"
+FAIL_DATA="$TMP/standard-copy-failure"
+if PATH="$FAIL_COPY_BIN:$PATH" \
+  S5M_REAL_CP="$REAL_CP" \
+  S5M_FAIL_COPY_SOURCE="$FAIL_DEFAULT" \
+  MIHOMO_HOME="$FAIL_DATA" \
+  MIHOMO_BIN="$TMP/mihomo-installed" \
+  DEFAULT_CONFIG_PATH="$FAIL_DEFAULT" \
+  S5M_AGENT_BINARY="$S5M_AGENT_BINARY" \
+  S5M_AGENT_CALLS="$S5M_AGENT_CALLS" \
+  sh "$INIT"; then
+  echo "standard image accepted a failed initial config copy" >&2
+  exit 1
+fi
+test ! -e "$FAIL_DATA/config.yaml"
+test -z "$(find "$FAIL_DATA" -maxdepth 1 -name 'config.yaml.tmp.*' -print -quit)"
+
 # The interrupted transaction is recovered before the DNS bootstrap is enforced.
 test "$(sed -n '1p' "$S5M_AGENT_CALLS")" = "--recover-config-transaction-before-services"
 test "$(sed -n '2p' "$S5M_AGENT_CALLS")" = "--ensure-v2net-dns-bootstrap-before-services"
@@ -92,8 +123,8 @@ test "$(cat "$TMP/sentinel")" = sentinel
 # A symlinked installed kernel must not be followed.
 BAD_KERNEL="$TMP/bad-kernel"
 mkdir -p "$BAD_KERNEL"
-if MIHOMO_HOME="$BAD_KERNEL" MIHOMO_BIN="$TMP/kernel-link" DEFAULT_CONFIG_PATH="$TMP/default.yaml" LEGACY_CONFIG_PATH="$TMP/legacy/config.yaml" sh -c 'ln -s "$1" "$2"' _ "$TMP/sentinel" "$TMP/kernel-link"; then :; fi
-if MIHOMO_HOME="$BAD_KERNEL" MIHOMO_BIN="$TMP/kernel-link" DEFAULT_CONFIG_PATH="$TMP/default.yaml" LEGACY_CONFIG_PATH="$TMP/legacy/config.yaml" sh "$INIT"; then
+if MIHOMO_HOME="$BAD_KERNEL" MIHOMO_BIN="$TMP/kernel-link" DEFAULT_CONFIG_PATH="$TMP/default.yaml" sh -c 'ln -s "$1" "$2"' _ "$TMP/sentinel" "$TMP/kernel-link"; then :; fi
+if MIHOMO_HOME="$BAD_KERNEL" MIHOMO_BIN="$TMP/kernel-link" DEFAULT_CONFIG_PATH="$TMP/default.yaml" sh "$INIT"; then
   echo "symlinked kernel unexpectedly accepted" >&2
   exit 1
 fi
@@ -103,7 +134,7 @@ printf 'candidate-kernel\n' > "$CANDIDATE_KERNEL"
 chmod 0755 "$CANDIDATE_KERNEL"
 printf 'stale-previous-kernel\n' > "$CANDIDATE_KERNEL.previous"
 chmod 0755 "$CANDIDATE_KERNEL.previous"
-MIHOMO_HOME="$BAD_KERNEL" MIHOMO_BIN="$CANDIDATE_KERNEL" DEFAULT_CONFIG_PATH="$TMP/default.yaml" LEGACY_CONFIG_PATH="$TMP/legacy/config.yaml" sh "$INIT"
+MIHOMO_HOME="$BAD_KERNEL" MIHOMO_BIN="$CANDIDATE_KERNEL" DEFAULT_CONFIG_PATH="$TMP/default.yaml" sh "$INIT"
 test "$(cat "$CANDIDATE_KERNEL")" = candidate-kernel
 test "$(cat "$CANDIDATE_KERNEL.previous")" = stale-previous-kernel
 test "$(cat "$TMP/sentinel")" = sentinel
