@@ -901,8 +901,9 @@ func (a *App) handleAgentRegister(w http.ResponseWriter, r *http.Request) {
 	if !ok { return }
 	defer unlockToken()
 
-	settings, err := a.store.GetSettings()
+	settings, err := a.store.GetSettingsContext(r.Context())
 	if err != nil {
+		if r.Context().Err() != nil { return }
 		writeErr(w, http.StatusInternalServerError, "读取 Agent 注册配置失败")
 		return
 	}
@@ -1809,7 +1810,7 @@ func (a *App) handleSaveNodeConfig(w http.ResponseWriter, r *http.Request) {
 
 // handleRetryNodeConfigSync recomputes candidates and marks changed approved
 // Agent policies for administrator review without changing the active YAML.
-func (a *App) handleRetryNodeConfigSync(w http.ResponseWriter, _ *http.Request) {
+func (a *App) handleRetryNodeConfigSync(w http.ResponseWriter, r *http.Request) {
 	// Serialize policy-input changes with Apply snapshot creation.
 	unlockPolicy, ok := lockRequestContext(w, r, &a.policyMutationMu, "等待策略变更锁超时")
 	if !ok { return }
