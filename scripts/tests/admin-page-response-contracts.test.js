@@ -6,7 +6,11 @@ const fs = require('node:fs');
 const source = fs.readFileSync('server/web/app.js', 'utf8');
 const html = fs.readFileSync('server/web/index.html', 'utf8');
 
-const browserSocketHandler = source.match(/socket\.onmessage = \(event\) => \{[\\s\\S]*?\n        \};/);
+const browserSocketStart = source.indexOf('socket.onmessage = (event) => {');
+const browserSocketEnd = source.indexOf('\n        };', browserSocketStart);
+const browserSocketHandler = browserSocketStart >= 0 && browserSocketEnd > browserSocketStart
+  ? source.slice(browserSocketStart, browserSocketEnd)
+  : '';
 assert.ok(browserSocketHandler, 'browser WebSocket message handler must exist');
 assert.match(browserSocketHandler[0], /const message = envelope;/,
   'the already-decoded WebSocket envelope must be reused as the event message');
