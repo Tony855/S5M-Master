@@ -585,6 +585,16 @@ func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...stri
 		policy = map[string]interface{}{}; dns["nameserver-policy"] = policy; changed = true
 	}
 	if _, exists := policy["+.v2net.cc"]; exists { delete(policy, "+.v2net.cc"); changed = true }
+	// The controller hostname uses the ordinary DNS policy. Its DIRECT rule
+	// controls traffic routing; do not pin its DNS queries to a special resolver.
+	for _, key := range []string{host, "bind.v2net.cc"} {
+		if key != "" {
+			if _, exists := policy[key]; exists {
+				delete(policy, key)
+				changed = true
+			}
+		}
+	}
 	// Legacy persistent volumes may still contain Mihomo's independent
 	// fallback pool. Remove it before either Agent image starts the data plane
 	// so all ordinary DNS continues to use the single Master-managed pool.
