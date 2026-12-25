@@ -111,8 +111,9 @@ func normalizeRouterOSRuntimeYAML(data []byte) ([]byte, error) {
 		}
 		dns = map[string]interface{}{}
 	}
-	// The Agent's Go resolver is pinned to this loopback listener. Keep it
-	// enabled and stable even when the controller sends a different DNS bind.
+	// This loopback listener belongs to Mihomo's data-plane DNS only.
+	// Agent control-plane DNS uses the container system resolver independently,
+	// so the Agent can recover while this data-plane service is stopped.
 	dns["enable"] = true
 	dns["listen"] = "127.0.0.1:5353"
 	config["dns"] = dns
