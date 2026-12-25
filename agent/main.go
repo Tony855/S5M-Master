@@ -2901,6 +2901,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 				configResponse.SHA256); err != nil {
 				return recordAgentConfigSyncFailure(fmt.Errorf("确认主控终态失败 Apply 收据失败，Agent 保持 Locked: %w", err))
 			}
+			if err := finalizeAgentConfigTransaction(); err != nil { return recordAgentConfigSyncFailure(fmt.Errorf("主控失败收据已确认，但事务证据清理失败: %w", err)) }
 		case "config.unchanged":
 			if err := validateAgentUnchangedConfigForLifecycle(configResponse.ConfigGeneration, configResponse.SHA256); err != nil {
 				return recordAgentConfigSyncFailure(err)
@@ -2934,6 +2935,7 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 					if err := acknowledgeAgentManagedPolicyFailure(configResponse.ConfigGeneration, configRequestID, configHash); err != nil {
 						return recordAgentConfigSyncFailure(fmt.Errorf("重送失败 Apply 收据后无法清除重试锁存: %w", err))
 					}
+					if err := finalizeAgentConfigTransaction(); err != nil { return recordAgentConfigSyncFailure(fmt.Errorf("重送失败 Apply 收据已确认，但事务证据清理失败: %w", err)) }
 					break
 				}
 				if err := beginAgentManagedPolicyApplySerialized(configResponse.ConfigGeneration, configRequestID, configHash); err != nil {
