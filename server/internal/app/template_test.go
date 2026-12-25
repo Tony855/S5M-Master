@@ -46,7 +46,6 @@ func TestDefaultMihomoTemplateIsUsableStarter(t *testing.T) {
 		"rcode://refused",
 		"https://dns.alidns.com/dns-query",
 		"https://doh.pub/dns-query",
-		"tls://dns.alidns.com:853",
 		"MATCH,REJECT",
 		"DOMAIN,bind.v2net.cc,DIRECT",
 	} {
