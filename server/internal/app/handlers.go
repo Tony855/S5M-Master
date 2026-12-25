@@ -162,7 +162,7 @@ func (a *App) handlePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	u, err := a.store.UserByUsername(cu.Username)
+	u, err := a.store.UserByUsernameContext(r.Context(), cu.Username)
 	if err != nil || u == nil || !u.Enabled {
 		writeErr(w, http.StatusUnauthorized, "账号不存在或已禁用，请重新登录")
 		return
@@ -179,7 +179,7 @@ func (a *App) handlePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := a.store.UpdatePassword(u.ID, u.PasswordHash, string(h)); err != nil {
+	if err := a.store.UpdatePasswordContext(r.Context(), u.ID, u.PasswordHash, string(h)); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusConflict, "密码已在其他请求中更新，请重新登录")
 			return

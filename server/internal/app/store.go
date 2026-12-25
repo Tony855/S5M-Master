@@ -670,7 +670,12 @@ func (s *Store) UserByUsernameContext(ctx context.Context, name string) (*User, 
 // verified hash is still current, and increments auth_version to revoke every
 // JWT issued before this change.
 func (s *Store) UpdatePassword(id int64, expectedHash, hash string) error {
-	result, err := s.db.Exec(`UPDATE users SET password_hash=?, auth_version=auth_version+1 WHERE id=? AND password_hash=?`, hash, id, expectedHash)
+	return s.UpdatePasswordContext(context.Background(), id, expectedHash, hash)
+}
+
+// UpdatePasswordContext binds the credential update to the initiating request.
+func (s *Store) UpdatePasswordContext(ctx context.Context, id int64, expectedHash, hash string) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE users SET password_hash=?, auth_version=auth_version+1 WHERE id=? AND password_hash=?`, hash, id, expectedHash)
 	if err != nil {
 		return err
 	}
