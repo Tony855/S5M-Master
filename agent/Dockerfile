@@ -117,7 +117,7 @@ COPY agent/healthcheck.sh /healthcheck.sh
 COPY agent/default-config.yaml /app/default-config.yaml
 COPY agent/cont-init.d/ /etc/cont-init.d/
 COPY agent/services/ /etc/s6-overlay/s6-rc.d/
-RUN chmod 0755 /healthcheck.sh /etc/cont-init.d/10-mihomo-config /etc/cont-init.d/15-legacy-mihomo-migrate /etc/cont-init.d/18-mmdb-bootstrap \
+RUN chmod 0755 /healthcheck.sh /etc/cont-init.d/10-mihomo-config /etc/cont-init.d/18-mmdb-bootstrap \
     /etc/s6-overlay/s6-rc.d/mihomo/run \
     /etc/s6-overlay/s6-rc.d/agent/run \
     && chmod 0644 /etc/s6-overlay/s6-rc.d/mihomo/type \
