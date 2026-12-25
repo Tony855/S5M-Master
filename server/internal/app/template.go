@@ -64,8 +64,6 @@ dns:
     "geosite:cn":
       - https://dns.alidns.com/dns-query
       - https://doh.pub/dns-query
-    "+.v2net.cc":
-      - tls://dns.alidns.com:853
 proxies: []
 proxy-groups: []
 rules:
