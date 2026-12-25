@@ -25,11 +25,16 @@ assert.match(overview[0], /overviewLoadError\.value = e\.message/);
 
 const agents = source.match(/const loadAgentsData = async \(\) => \{[\s\S]*?\n    \};/);
 assert.ok(agents, 'Agent list loader must exist');
-assert.match(source, /let agentListReloadQueued = false;/,\n  'concurrent Agent list refreshes must retain one follow-up request');
-assert.match(agents[0], /if \(agentLoading\.value \|\| agentRefreshing\.value\) \{[\s\S]*agentListReloadQueued = true;[\s\S]*return;/,\n  'a refresh arriving during an active Agent list request must be queued');
-assert.match(agents[0], /retryAfterRevocation \|\| retryAfterStatusEvent \|\| agentListReloadQueued/,\n  'queued refreshes must run after the active Agent list request releases its loading state');
-assert.doesNotMatch(agents[0], /await loadMachineProxyModes\(list\)/,\n  'secondary proxy-mode loading must not block the Agent list first render');
-assert.match(agents[0], /Promise\.resolve\(\)\.then\(\(\) => loadMachineProxyModes\(list\)\)/,\n  'proxy-mode data must still load asynchronously after the Agent list snapshot is accepted');
+assert.match(source, /let agentListReloadQueued = false;/,
+  'concurrent Agent list refreshes must retain one follow-up request');
+assert.match(agents[0], /if \(agentLoading\.value \|\| agentRefreshing\.value\) \{[\s\S]*agentListReloadQueued = true;[\s\S]*return;/,
+  'a refresh arriving during an active Agent list request must be queued');
+assert.match(agents[0], /retryAfterRevocation \|\| retryAfterStatusEvent \|\| agentListReloadQueued/,
+  'queued refreshes must run after the active Agent list request releases its loading state');
+assert.doesNotMatch(agents[0], /await loadMachineProxyModes\(list\)/,
+  'secondary proxy-mode loading must not block the Agent list first render');
+assert.match(agents[0], /Promise\.resolve\(\)\.then\(\(\) => loadMachineProxyModes\(list\)\)/,
+  'proxy-mode data must still load asynchronously after the Agent list snapshot is accepted');
 assert.match(agents[0], /const data = result\.data/);
 assert.match(agents[0], /!data \|\| typeof data !== 'object' \|\| Array\.isArray\(data\)/,
   'malformed Agent list responses must not be treated as an empty list');
