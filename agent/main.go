@@ -1473,7 +1473,10 @@ func reportHeartbeatWebSocket(cfg Config, status map[string]any) error {
 	if err != nil {
 		if response != nil {
 			if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
-				return fmt.Errorf("Agent authorization revoked: WebSocket handshake HTTP %d", response.StatusCode)
+				// A rejected credential can mean rotation or a stale binding. It is
+				// not proof of an authorization-revocation event and must not cause
+				// the local binding/Fence identity to be deleted.
+				return fmt.Errorf("Agent credentials rejected by controller: WebSocket handshake HTTP %d", response.StatusCode)
 			}
 			return fmt.Errorf("WebSocket 握手失败：HTTP %d：%w", response.StatusCode, err)
 		}

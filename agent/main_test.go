@@ -2138,11 +2138,11 @@ func TestSafeMihomoValidationDiagnosticRedactsQuotedCredentialsAndBearerTokens(t
 
 
 func TestIsAgentAuthorizationRevoked(t *testing.T) {
-	if !isAgentAuthorizationRevoked(fmt.Errorf("Agent authorization revoked: HTTP 401")) {
-		t.Fatal("401 authorization failure must be recognized")
+	if isAgentAuthorizationRevoked(fmt.Errorf("Agent credentials rejected by controller: WebSocket handshake HTTP 401")) {
+		t.Fatal("credential rejection/rotation is not proof of an authorization-revocation event")
 	}
 	if !isAgentAuthorizationRevoked(fmt.Errorf("websocket: close 1000 (normal): Agent authorization revoked")) {
-		t.Fatal("controller revocation close reason must be recognized")
+		t.Fatal("explicit controller revocation close reason must be recognized")
 	}
 	if isAgentAuthorizationRevoked(fmt.Errorf("dial tcp: i/o timeout")) {
 		t.Fatal("transient network errors must not be treated as revoked credentials")
