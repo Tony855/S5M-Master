@@ -57,14 +57,11 @@ func TestValidateProxyGroupsRejectsNestedDirectMember(t *testing.T) {
 func TestValidateTemplateYAMLRejectsUnsupportedFallbackFields(t *testing.T) {
 	for _, field := range []string{"fallback", "fallback-filter"} {
 		t.Run(field, func(t *testing.T) {
-			input := validTemplateForTest + field + ":
-  - tls://1.1.1.1
-"
+			addition := "  fallback:\n    - tls://1.1.1.1\n"
 			if field == "fallback-filter" {
-				input = validTemplateForTest + "fallback-filter:
-  geoip: true
-"
+				addition = "  fallback-filter:\n    geoip: true\n"
 			}
+			input := strings.Replace(validTemplateForTest, "rules:\n", addition+"rules:\n", 1)
 			if err := ValidateTemplateYAML(input); err == nil || !strings.Contains(err.Error(), field) {
 				t.Fatalf("expected explicit %s rejection, got %v", field, err)
 			}
