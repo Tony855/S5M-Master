@@ -1170,7 +1170,7 @@ func (a *App) handleQueueMihomoUpdate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, decodeErrorStatus(err), "请求 JSON 无效")
 		return
 	}
-	if err := a.queueAgentMihomoUpdate(r.Context(), in.MachineCode, in.Version, in.SHA256); err != nil {
+	if err := a.queueAgentMihomoUpdateContext(r.Context(), in.MachineCode, in.Version, in.SHA256); err != nil {
 		status := http.StatusBadRequest
 		if strings.Contains(err.Error(), "未授权") {
 			status = http.StatusNotFound
