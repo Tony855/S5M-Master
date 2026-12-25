@@ -12,13 +12,12 @@ func writeRecoveryFixtureFile(t *testing.T,path string,data []byte){
  t.Helper();if err:=os.WriteFile(path,data,0600);err!=nil{t.Fatal(err)}
 }
 
-func TestRecoverPreparedMihomoTransactionAndIgnoreLegacySmartDNSSnapshot(t *testing.T){
+func TestRecoverPreparedMihomoTransactionPreservesCandidateAndIgnoresLegacySmartDNSSnapshot(t *testing.T){
  dir:=setupConfigTransactionFixture(t)
  oldReload:=transactionReloadMihomo
  t.Cleanup(func(){transactionReloadMihomo=oldReload})
  reloads:=0
  transactionReloadMihomo=func()error{reloads++;return nil}
- // This is the exact legacy journal shape from the previous Agent release.
  legacy:=`{"version":1,"phase":"prepared","smartdns":{"data":"b2xkLXNtYXJ0ZG5z","existed":true},"mihomo":{"data":"b2xkLW1paG9tbw==","existed":true},"managed_routes":{"data":"b2xkLXJvdXRlcw==","existed":true},"controller":{"data":"b2xkLWhhc2g=","existed":true}}`
  writeRecoveryFixtureFile(t,configTransactionRecoveryPath(),[]byte(legacy))
  writeRecoveryFixtureFile(t,filepath.Join(dir,"config.yaml"),[]byte("candidate-mihomo"))
@@ -27,10 +26,10 @@ func TestRecoverPreparedMihomoTransactionAndIgnoreLegacySmartDNSSnapshot(t *test
  writeRecoveryFixtureFile(t,filepath.Join(dir,"smartdns.conf"),[]byte("legacy-live-smartdns"))
  writeRecoveryFixtureFile(t,filepath.Join(dir,"smartdns.conf.previous"),[]byte("legacy-smartdns-backup"))
  if err:=recoverInterruptedConfigTransaction();err!=nil{t.Fatal(err)}
- for name,want:=range map[string]string{"config.yaml":"old-mihomo","controller-route-cidrs.json":"old-routes","controller-config.yaml":"old-hash","smartdns.conf":"legacy-live-smartdns","smartdns.conf.previous":"legacy-smartdns-backup"}{
+ for name,want:=range map[string]string{"config.yaml":"candidate-mihomo","controller-route-cidrs.json":"candidate-routes","controller-config.yaml":"candidate-hash","smartdns.conf":"legacy-live-smartdns","smartdns.conf.previous":"legacy-smartdns-backup"}{
   got,err:=os.ReadFile(filepath.Join(dir,name));if err!=nil||string(got)!=want{t.Fatalf("%s=%q err=%v want=%q",name,got,err,want)}
  }
- if reloads!=1{t.Fatalf("Mihomo reloads=%d want 1",reloads)}
+ if reloads!=0{t.Fatalf("Mihomo reloads=%d; interrupted recovery must not reload prior policy",reloads)}
  if _,err:=os.Lstat(configTransactionRecoveryPath());!os.IsNotExist(err){t.Fatalf("journal remains: %v",err)}
 }
 
@@ -63,7 +62,7 @@ func TestRecoveryJournalRejectsMalformedOrUnknownFields(t *testing.T){
  }
 }
 
-func TestRecoveryJournalRetainedWhenMihomoRestoreFails(t *testing.T){
+func TestRecoveryDoesNotRequireOldSnapshotRestore(t *testing.T){
  dir:=setupConfigTransactionFixture(t)
  record:=configTransactionRecoveryRecord{Version:1,Phase:"prepared",
   Mihomo:transactionRecoveryFile{Data:[]byte("old"),Existed:true},
@@ -72,8 +71,8 @@ func TestRecoveryJournalRetainedWhenMihomoRestoreFails(t *testing.T){
  if err:=writeConfigTransactionRecoveryRecord(record);err!=nil{t.Fatal(err)}
  if err:=os.Remove(filepath.Join(dir,"config.yaml"));err!=nil{t.Fatal(err)}
  if err:=os.Mkdir(filepath.Join(dir,"config.yaml"),0700);err!=nil{t.Fatal(err)}
- if err:=recoverInterruptedConfigTransaction();err==nil{t.Fatal("expected restore failure")}
- if _,err:=os.Stat(configTransactionRecoveryPath());err!=nil{t.Fatalf("journal must remain: %v",err)}
+ if err:=recoverInterruptedConfigTransaction();err!=nil{t.Fatalf("recovery must not restore old snapshots: %v",err)}
+ if _,err:=os.Stat(configTransactionRecoveryPath());!os.IsNotExist(err){t.Fatalf("journal remains: %v",err)}
 }
 
 func TestRecoveryJournalRemovalFailureIsReported(t *testing.T){
