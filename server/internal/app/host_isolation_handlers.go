@@ -213,7 +213,7 @@ func (a *App) handleSaveAgentHostIsolation(w http.ResponseWriter, r *http.Reques
 	user := currentUser(r)
 	actor := "unknown"
 	if user != nil { actor = user.Username }
-	if err := a.store.SaveAgentHostIsolationDesiredState(code, key, string(raw), string(commandPayload), actor, int64(next.Generation), next.SHA256); err != nil {
+	if err := a.store.SaveAgentHostIsolationDesiredStateContext(r.Context(), code, key, string(raw), string(commandPayload), actor, int64(next.Generation), next.SHA256); err != nil {
 		if errors.Is(err, ErrAgentCommandPending) {
 			writeErr(w, http.StatusConflict, "该 Agent 已有待执行命令，请等待完成后再修改白名单")
 			return
@@ -308,7 +308,7 @@ func (a *App) handleRetryAgentHostIsolation(w http.ResponseWriter, r *http.Reque
 	user := currentUser(r)
 	actor := "unknown"
 	if user != nil { actor = user.Username }
-	if err := a.store.QueueAgentHostIsolationRetry(code, string(commandPayload), actor, int64(state.Generation), state.SHA256, settings[hostIsolationSettingKey(code)]); err != nil {
+	if err := a.store.QueueAgentHostIsolationRetryContext(r.Context(), code, string(commandPayload), actor, int64(state.Generation), state.SHA256, settings[hostIsolationSettingKey(code)]); err != nil {
 		if errors.Is(err, ErrAgentCommandPending) {
 			writeErr(w, http.StatusConflict, "该 Agent 已有待执行命令")
 			return
