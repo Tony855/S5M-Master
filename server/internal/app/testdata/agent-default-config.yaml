@@ -25,34 +25,30 @@ dns:
     - '+.v2net.cc'
     - "bind.v2net.cc"
     - "geosite:private"
-  # Bootstrap resolvers are encrypted and independent of the proxy being built.
+  # Bootstrap resolvers are encrypted literal-IP endpoints, independent of proxy DNS.
   default-nameserver:
     - tls://223.5.5.5
     - tls://223.6.6.6
   proxy-server-nameserver:
     - tls://223.5.5.5
     - tls://223.6.6.6
-  # DNS upstream sockets follow Mihomo routing rules, preventing direct DNS egress.
   respect-rules: true
+  # Refuse all domains without an explicit encrypted policy resolver.
   nameserver:
-    - https://dns.cloudflare.com/dns-query
-    - https://dns.google/dns-query
+    - rcode://refused
   nameserver-policy:
-    # Resolve the controller domain through independent DoT bootstrap DNS.
+    # Controller bootstrap is exact-host only; no wildcard v2net.cc DNS override.
     "bind.v2net.cc":
       - tls://223.5.5.5
       - tls://223.6.6.6
-    "+.v2net.cc":
-      - tls://223.5.5.5
-      - tls://223.6.6.6
     "geosite:cn":
-      - tls://223.5.5.5
-      - tls://223.6.6.6
+      - https://dns.alidns.com/dns-query
+      - https://doh.pub/dns-query
 proxies: []
 proxy-groups: []
 rules:
   - DOMAIN,bind.v2net.cc,DIRECT
-  # Permit only the literal-IP DoT bootstrap endpoints required for v2net.cc.
+  # Permit only the literal-IP DoT bootstrap endpoints required for controller bootstrap.
   - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve
   - IP-CIDR,223.6.6.6/32,DIRECT,no-resolve
   - MATCH,REJECT
