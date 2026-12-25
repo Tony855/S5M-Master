@@ -170,7 +170,13 @@ func (s *Store) ListNodeConfigYAML(machineCodes []string) (map[string]string, er
 
 // CreateSettingIfAbsent 原子创建配置项；若 key 已存在，不覆盖已有值。
 func (s *Store) CreateSettingIfAbsent(key, value string) (bool, error) {
-	result, err := s.db.Exec(
+	return s.CreateSettingIfAbsentContext(context.Background(), key, value)
+}
+
+// CreateSettingIfAbsentContext makes one-time setting creation cancellable by
+// the request that needs the setting.
+func (s *Store) CreateSettingIfAbsentContext(ctx context.Context, key, value string) (bool, error) {
+	result, err := s.db.ExecContext(ctx,
 		`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING`,
 		key, value,
 	)
@@ -717,8 +723,13 @@ func (s *Store) ListMachineProxyModes() (map[string]string, error) {
 }
 
 func (s *Store) GetMachineProxyMode(machineCode string) (string, error) {
+	return s.GetMachineProxyModeContext(context.Background(), machineCode)
+}
+
+// GetMachineProxyModeContext propagates request cancellation to the routing-mode read.
+func (s *Store) GetMachineProxyModeContext(ctx context.Context, machineCode string) (string, error) {
 	var mode string
-	err := s.db.QueryRow(`SELECT routing_mode FROM machine_proxy_settings WHERE machine_code=?`, strings.TrimSpace(machineCode)).Scan(&mode)
+	err := s.db.QueryRowContext(ctx, `SELECT routing_mode FROM machine_proxy_settings WHERE machine_code=?`, strings.TrimSpace(machineCode)).Scan(&mode)
 	if err == sql.ErrNoRows { return "rule", nil }
 	if err != nil { return "", err }
 	return mode, nil
