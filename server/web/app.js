@@ -411,14 +411,13 @@ createApp({
       }
     };
 
-    const updateDashboardAgentStatus = (code, status, lastSeen) => {
+    const updateDashboardAgentStatus = (code, status, lastSeen, nodeIndex) => {
       const current = overview.value || {};
       const nodes = Array.isArray(current.remote_nodes) ? current.remote_nodes.slice() : [];
-      const index = nodes.findIndex(node => String(node.machine_code || '') === String(code));
-      if (index < 0) return;
-      const previous = nodes[index] || {};
+      if (!Number.isInteger(nodeIndex) || nodeIndex < 0 || nodeIndex >= nodes.length) return;
+      const previous = nodes[nodeIndex] || {};
       const healthy = status.mihomo_api_healthy === true || status.mihomo_healthy === true;
-      nodes.splice(index, 1, {
+      nodes.splice(nodeIndex, 1, {
         ...previous,
         hostname: String(status.hostname || previous.hostname || ''),
         online: true,
@@ -594,9 +593,14 @@ createApp({
             const status = message.status && typeof message.status === 'object' ? message.status : {};
             syncServerClock(message.server_time);
             const receivedAt = Number(message.last_seen) || Math.floor(serverNowSeconds());
-            const currentEntry = agentEntries.value.find(item => item.code === code);
-            const currentOverviewNode = (Array.isArray(overview.value.remote_nodes) ? overview.value.remote_nodes : [])
-              .find(node => String(node.machine_code || '') === code);
+            // Resolve each collection index once and reuse it for both ordering
+            // checks and state mutation; high-frequency heartbeats must not rescan
+            // the same Agent and overview arrays in downstream helpers.
+            const agentIndex = agentEntries.value.findIndex(item => item.code === code);
+            const overviewNodes = Array.isArray(overview.value.remote_nodes) ? overview.value.remote_nodes : [];
+            const overviewIndex = overviewNodes.findIndex(node => String(node.machine_code || '') === code);
+            const currentEntry = agentIndex >= 0 ? agentEntries.value[agentIndex] : null;
+            const currentOverviewNode = overviewIndex >= 0 ? overviewNodes[overviewIndex] : null;
             const latestKnownHeartbeat = Math.max(
               Number(currentEntry && currentEntry.last_seen) || 0,
               Number(currentOverviewNode && currentOverviewNode.last_seen) || 0
@@ -607,10 +611,9 @@ createApp({
             agentStatusRevision++;
             // Live telemetry is authoritative per Agent; dashboard totals are
             // derived from all remote_nodes rather than whichever Agent reported last.
-            updateDashboardAgentStatus(code, status, receivedAt);
-            const index = agentEntries.value.findIndex(item => item.code === code);
-            if (index >= 0) {
-              const previous = agentEntries.value[index];
+            updateDashboardAgentStatus(code, status, receivedAt, overviewIndex);
+            if (agentIndex >= 0) {
+              const previous = agentEntries.value[agentIndex];
               const updated = {
                 ...previous,
                 // An authenticated, persisted Agent heartbeat can only arrive
@@ -640,7 +643,7 @@ createApp({
                   : ((status.mihomo_api_healthy === true || status.mihomo_healthy === true) ? '' : String(status.last_error || 'Agent 已连接，但 Mihomo API 健康检查未通过')),
                 updated_at: formatAgentTimestamp(receivedAt)
               };
-              agentEntries.value.splice(index, 1, updated);
+              agentEntries.value.splice(agentIndex, 1, updated);
             } else {
               loadAgentsData();
             }
