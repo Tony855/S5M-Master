@@ -37,10 +37,6 @@ dns:
   nameserver:
     - rcode://refused
   nameserver-policy:
-    # Controller bootstrap is exact-host only; no wildcard v2net.cc DNS override.
-    "bind.v2net.cc":
-      - tls://223.5.5.5
-      - tls://223.6.6.6
     "geosite:cn":
       - https://dns.alidns.com/dns-query
       - https://doh.pub/dns-query
