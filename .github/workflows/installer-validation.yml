@@ -554,7 +554,7 @@ jobs:
           assert "smartdns_yaml" not in source
           assert "smartdns_applied_sha256" not in source
           assert "IngressContract" not in source
-          assert "TestDecodeAgentWSJSONStrictRejectsRemovedSmartDNSCommandPayload" in tests
+          assert "TestDecodeAgentWSJSONStrictRejectsRemovedServiceCommandPayload" in tests
           lifecycle = Path("agent/runtime_lifecycle.go").read_text(encoding="utf-8")
           transaction = Path("agent/config_transaction.go").read_text(encoding="utf-8")
           recovery = Path("agent/config_transaction_recovery.go").read_text(encoding="utf-8")
