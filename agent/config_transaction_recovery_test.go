@@ -29,7 +29,7 @@ func TestRecoverCommittedMihomoTransactionKeepsCandidateAndCleansOnlyOwnedBackup
  for _,name:=range []string{"config.yaml","controller-route-cidrs.json","controller-config.yaml"}{writeRecoveryFixtureFile(t,filepath.Join(dir,name)+".previous",[]byte("old"))}
  if err:=recoverInterruptedConfigTransaction();err!=nil{t.Fatal(err)}
  if got,_:=os.ReadFile(filepath.Join(dir,"config.yaml"));string(got)!="old-mihomo"{t.Fatalf("candidate changed: %q",got)}
- if _,err:=os.Stat(filepath.Join(dir,"smartdns.conf.previous"));err!=nil{t.Fatalf("legacy backup should remain untouched: %v",err)}
+ if _,err:=os.Stat(filepath.Join(dir,"unowned-service.previous"));err!=nil{t.Fatalf("unowned backup should remain untouched: %v",err)}
 }
 
 func TestRecoveryJournalRejectsMalformedOrUnknownFields(t *testing.T){
