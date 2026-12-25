@@ -135,12 +135,12 @@ func hashConfig(yml string) string {
 }
 
 func (a *App) handleGetMihomoTemplate(w http.ResponseWriter, r *http.Request) {
-	draft, err := a.store.GetSetting("mihomo_template_draft")
+	draft, err := a.store.GetSettingContext(r.Context(),"mihomo_template_draft")
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取模板草稿失败")
 		return
 	}
-	currentRaw, err := a.store.GetSetting("mihomo_template_current_version")
+	currentRaw, err := a.store.GetSettingContext(r.Context(),"mihomo_template_current_version")
 	if err != nil && err != sql.ErrNoRows {
 		writeErr(w, http.StatusInternalServerError, "读取当前模板版本失败")
 		return
@@ -154,7 +154,7 @@ func (a *App) handleGetMihomoTemplate(w http.ResponseWriter, r *http.Request) {
 		}
 		current = parsed
 	}
-	rows, err := a.store.db.Query("SELECT version, sha256, note, created_at FROM mihomo_template_versions ORDER BY version DESC")
+	rows, err := a.store.db.QueryContext(r.Context(),"SELECT version, sha256, note, created_at FROM mihomo_template_versions ORDER BY version DESC")
 	if err != nil {
 		writeErr(w, 500, "读取模板版本失败")
 		return
@@ -388,7 +388,7 @@ func (a *App) handleDeleteMihomoTemplateVersion(w http.ResponseWriter, r *http.R
 }
 
 func (a *App) handleGetNodeTemplateStatus(w http.ResponseWriter, r *http.Request) {
-	settings, err := a.store.GetSettings()
+	settings, err := a.store.GetSettingsContext(r.Context())
 	if err != nil {
 		writeErr(w, 500, "读取节点授权状态失败")
 		return
@@ -402,7 +402,7 @@ func (a *App) handleGetNodeTemplateStatus(w http.ResponseWriter, r *http.Request
 		}
 		current = parsed
 	}
-	rows, err := a.store.db.Query("SELECT machine_code, template_version, config_sha256, source, updated_at FROM node_template_bindings")
+	rows, err := a.store.db.QueryContext(r.Context(),"SELECT machine_code, template_version, config_sha256, source, updated_at FROM node_template_bindings")
 	if err != nil {
 		writeErr(w, 500, "读取节点模板状态失败")
 		return
@@ -453,7 +453,7 @@ func (a *App) handleGetNodeTemplateStatus(w http.ResponseWriter, r *http.Request
 		}
 		// Compare the stored configuration hash to identify manual edits after template application.
 		if s.Source != "untracked" && s.Source != "independent" {
-			cfg, configErr := a.store.GetNodeConfig(code)
+			cfg, configErr := a.store.GetNodeConfigContext(r.Context(), code)
 			if configErr != nil {
 				writeErr(w, http.StatusInternalServerError, "读取节点配置以检查模板偏差失败")
 				return

@@ -1880,3 +1880,104 @@ func (s *Store) UpdateProxyWithOptionalAgentBindings(p *Proxy, machineCodes *[]s
 	return tx.Commit()
 }
 
+
+
+// Context-aware read methods are used by browser WebSocket RPC handlers so a
+// disconnected browser can cancel database work instead of occupying an RPC slot.
+func (s *Store) GetSettingContext(ctx context.Context, key string) (string, error) {
+	var value string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
+	return value, err
+}
+
+func (s *Store) GetSettingsContext(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM settings`)
+	if err != nil { return nil, err }
+	defer rows.Close()
+	result := make(map[string]string)
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil { return nil, fmt.Errorf("读取设置行失败: %w", err) }
+		result[key] = value
+	}
+	if err := rows.Err(); err != nil { return nil, fmt.Errorf("遍历设置记录失败: %w", err) }
+	return result, nil
+}
+
+func (s *Store) GetAgentSettingsContext(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM settings
+		WHERE key = 'agent_token' OR key LIKE 'agent_machine_%' OR key LIKE 'agent_lastseen_%'
+		   OR key LIKE 'agent_status_%' OR key LIKE 'agent_command_result_%'
+		   OR key LIKE 'agent_command_%' OR key LIKE 'agent_config_requested_at_%'`)
+	if err != nil { return nil, err }
+	defer rows.Close()
+	result := make(map[string]string)
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil { return nil, fmt.Errorf("读取 Agent 设置失败: %w", err) }
+		result[key] = value
+	}
+	if err := rows.Err(); err != nil { return nil, fmt.Errorf("遍历 Agent 设置失败: %w", err) }
+	return result, nil
+}
+
+func (s *Store) ListNodeConfigYAMLContext(ctx context.Context, machineCodes []string) (map[string]string, error) {
+	result := make(map[string]string, len(machineCodes))
+	if len(machineCodes) == 0 { return result, nil }
+	placeholders := make([]string, len(machineCodes))
+	args := make([]any, len(machineCodes))
+	for i, code := range machineCodes { placeholders[i] = "?"; args[i] = code }
+	rows, err := s.db.QueryContext(ctx, `SELECT machine_code, yaml_text FROM node_configs WHERE machine_code IN (`+strings.Join(placeholders, ",")+`)`, args...)
+	if err != nil { return nil, err }
+	defer rows.Close()
+	for rows.Next() {
+		var code, yamlText string
+		if err := rows.Scan(&code, &yamlText); err != nil { return nil, err }
+		result[code] = yamlText
+	}
+	if err := rows.Err(); err != nil { return nil, err }
+	return result, nil
+}
+
+func (s *Store) ListProxiesContext(ctx context.Context) ([]Proxy, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,name,mode,type,server,port,source_cidr,machine_code,config_json,enabled FROM proxies ORDER BY id`)
+	if err != nil { return nil, err }
+	defer rows.Close()
+	var out []Proxy
+	for rows.Next() {
+		var p Proxy
+		var extra string
+		var enabled bool
+		if err := rows.Scan(&p.ID, &p.Name, &p.Mode, &p.Type, &p.Server, &p.Port, &p.SourceCIDR, &p.MachineCode, &extra, &enabled); err != nil { return nil, err }
+		p.Enabled = enabled
+		p.Extra = map[string]any{}
+		if err := json.Unmarshal([]byte(extra), &p.Extra); err != nil { return nil, fmt.Errorf("解析代理 %d 的扩展配置失败: %w", p.ID, err) }
+		if p.Extra == nil { p.Extra = map[string]any{} }
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil { return nil, fmt.Errorf("遍历代理记录失败: %w", err) }
+	return out, nil
+}
+
+func (s *Store) ListRegisteredAgentMachineCodesContext(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT machine_code FROM agent_identities WHERE registered_at IS NOT NULL ORDER BY machine_code`)
+	if err != nil { return nil, fmt.Errorf("读取已注册 Agent 身份失败: %w", err) }
+	defer rows.Close()
+	registered := make(map[string]bool)
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err != nil { return nil, fmt.Errorf("读取已注册 Agent 机器码失败: %w", err) }
+		registered[code] = true
+	}
+	if err := rows.Err(); err != nil { return nil, fmt.Errorf("遍历已注册 Agent 身份失败: %w", err) }
+	return registered, nil
+}
+
+func (s *Store) GetNodeConfigContext(ctx context.Context, machineCode string) (*NodeConfig, error) {
+	config := &NodeConfig{}
+	err := s.db.QueryRowContext(ctx, `SELECT machine_code, yaml_text, updated_at FROM node_configs WHERE machine_code=?`, machineCode).
+		Scan(&config.MachineCode, &config.YAML, &config.UpdatedAt)
+	if err == sql.ErrNoRows { return nil, nil }
+	if err != nil { return nil, err }
+	return config, nil
+}

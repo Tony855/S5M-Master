@@ -2,9 +2,12 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -383,5 +386,88 @@ func TestBrowserWebSocketEndToEndPingSurvivesBlockedSessionLookup(t *testing.T) 
 			t.Fatalf("browser WebSocket cleanup incomplete: clients=%d slots=%d", activeConnections, len(browserEventsConnectionSlots))
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+
+func TestPostgresBrowserRPCReadQueriesHonorContextCancellation(t *testing.T) {
+	databaseURL := strings.TrimSpace(os.Getenv("S5M_TEST_APP_DATABASE_URL"))
+	if databaseURL == "" {
+		t.Skip("PostgreSQL browser RPC cancellation test requires S5M_TEST_APP_DATABASE_URL")
+	}
+	db, err := sql.Open("pgx", databaseURL)
+	if err != nil {
+		t.Fatalf("open PostgreSQL test database: %v", err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+
+	store := &Store{db: &postgresDB{DB: db}}
+	cancelledCtx, cancelImmediately := context.WithCancel(context.Background())
+	cancelImmediately()
+	cancelledReads := []struct {
+		name string
+		read func() error
+	}{
+		{"setting", func() error { _, err := store.GetSettingContext(cancelledCtx, "probe"); return err }},
+		{"settings", func() error { _, err := store.GetSettingsContext(cancelledCtx); return err }},
+		{"agent settings", func() error { _, err := store.GetAgentSettingsContext(cancelledCtx); return err }},
+		{"node config batch", func() error { _, err := store.ListNodeConfigYAMLContext(cancelledCtx, []string{"probe"}); return err }},
+		{"proxies", func() error { _, err := store.ListProxiesContext(cancelledCtx); return err }},
+		{"registered Agents", func() error { _, err := store.ListRegisteredAgentMachineCodesContext(cancelledCtx); return err }},
+		{"node config", func() error { _, err := store.GetNodeConfigContext(cancelledCtx, "probe"); return err }},
+		{"proxy bindings", func() error { _, err := store.ListProxiesWithAgentBindingsContext(cancelledCtx); return err }},
+	}
+	for _, read := range cancelledReads {
+		if err := read.read(); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s query error=%v, want context.Canceled", read.name, err)
+		}
+	}
+
+	hold, err := db.Begin()
+	if err != nil {
+		t.Fatalf("hold the only PostgreSQL connection: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	queryDone := make(chan error, 1)
+	waitCountBefore := db.Stats().WaitCount
+	go func() {
+		_, queryErr := store.GetSettingsContext(ctx)
+		queryDone <- queryErr
+	}()
+
+	waitDeadline := time.Now().Add(2 * time.Second)
+	for db.Stats().WaitCount == waitCountBefore {
+		if time.Now().After(waitDeadline) {
+			_ = hold.Rollback()
+			cancel()
+			t.Fatal("context-aware settings query did not wait for the held connection")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	select {
+	case queryErr := <-queryDone:
+		if !errors.Is(queryErr, context.Canceled) {
+			_ = hold.Rollback()
+			t.Fatalf("cancelled settings query error=%v, want context.Canceled", queryErr)
+		}
+	case <-time.After(time.Second):
+		_ = hold.Rollback()
+		t.Fatal("cancelled settings query remained blocked waiting for a database connection")
+	}
+	if err := hold.Rollback(); err != nil {
+		t.Fatalf("release held PostgreSQL connection: %v", err)
+	}
+
+	// Also prove cancellation reaches a query after PostgreSQL has started it,
+	// not only a query waiting in database/sql's connection pool.
+	queryCtx, queryCancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer queryCancel()
+	var result int
+	err = db.QueryRowContext(queryCtx, "SELECT 1 FROM pg_sleep(10)").Scan(&result)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("running PostgreSQL query error=%v, want context.DeadlineExceeded", err)
 	}
 }
