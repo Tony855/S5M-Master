@@ -42,7 +42,7 @@ run_supervisor_case() {
   : > "$TMP/$name/events"
   printf 'pending\n' > "$TMP/$name/state"
   if [ "$name" = standard ]; then
-    sed "s|/usr/local/bin/mihomo|$TMP/$name/mihomo|g; s|/app/s5m-agent|$TMP/s5m-agent-stub|g" "$source" > "$TMP/$name/run"
+    sed "s|/usr/local/bin/mihomo|$TMP/mihomo|g; s|/app/s5m-agent|$TMP/s5m-agent-stub|g" "$source" > "$TMP/$name/run"
   else
     sed "s|/app/s5m-agent|$TMP/s5m-agent-stub|g" "$source" > "$TMP/$name/run"
     cp "$TMP/mihomo" "$TMP/$name/data/bin/mihomo"
