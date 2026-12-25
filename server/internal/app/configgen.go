@@ -514,8 +514,12 @@ func buildConfigFromProxiesWithMode(proxies []Proxy, machineCode, secret, routin
 		proxyGroupsYAML = "\n" + indent(string(groupBytes), "    ")
 	}
 
-	rules := []string{"DOMAIN-SUFFIX,v2net.cc,DIRECT"}
-	// Keep Agent-to-controller HTTPS/WebSocket traffic direct under TUN strict-route.
+	// Keep only the exact controller endpoint direct under TUN strict-route.
+	// Match Agent first-boot defaults; do not bypass every v2net.cc subdomain.
+	if strings.TrimSpace(controllerHost) == "" {
+		controllerHost = "bind.v2net.cc"
+	}
+	rules := []string{}
 	if controllerHost != "" {
 		if ip := net.ParseIP(controllerHost); ip != nil {
 			bits := 32
@@ -650,7 +654,7 @@ func buildConfigFromProxiesWithMode(proxies []Proxy, machineCode, secret, routin
 // mergeManagedProxySections keeps the Agent's per-node YAML settings but refreshes
 // proxies/rules from the authoritative proxy database before node Apply.
 // mergeManagedRuleValues keeps operator rules ahead of the generated terminal MATCH.
-// System bypasses (v2net.cc/controller) and generated safety rules remain first.
+// The exact controller bypass and generated safety rules remain first.
 // Operator-provided MATCH rules are ignored so they cannot shadow the final policy.
 func mergeManagedRuleValues(customValue, generatedValue any) ([]any, error) {
 	generated, ok := generatedValue.([]any)
