@@ -353,7 +353,7 @@ func (s *Store) ValidateProxyAgentCodesContext(ctx context.Context, machineCodes
 	if err != nil { return err }
 	for _, code := range codes {
 		var credential string
-		if err := s.db.QueryRowContext(ctx, SELECT value FROM settings WHERE key = ?", "agent_machine_"+code).Scan(&credential); err != nil {
+		if err := s.db.QueryRowContext(ctx, "SELECT value FROM settings WHERE key = ?", "agent_machine_"+code).Scan(&credential); err != nil {
 			if err == sql.ErrNoRows { return fmt.Errorf("Agent 未注册或已删除，拒绝授权: %s", code) }
 			return fmt.Errorf("读取 Agent 专属凭据失败: %w", err)
 		}
