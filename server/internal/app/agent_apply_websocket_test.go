@@ -849,3 +849,69 @@ func TestAgentConfigDeliveryWaitsForPolicyFence(t *testing.T) {
 		t.Fatalf("old Apply snapshot was not terminalized: snapshot=%+v err=%v", terminal, err)
 	}
 }
+
+
+func TestAgentWebSocketReconcilesRestartBeforeDurableApplyACK(t *testing.T) {
+	app, machineCode, token := websocketTestApp(t)
+	ctx := context.Background()
+	snapshot, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "restart-before-ack-request", "mixed-port: 7890\\n")
+	if err != nil { t.Fatal(err) }
+
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil { t.Fatal(err) }
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
+		t.Fatalf("read welcome: %#v err=%v", welcome, err)
+	}
+
+	failureMessage := "Agent restarted before Apply ACK; runtime remains Locked"
+	sendInterruptedReceipt := func() map[string]any {
+		t.Helper()
+		if err := conn.WriteJSON(map[string]any{
+			"type": "config.request", "id": snapshot.RequestID, "config_sha256": "",
+			"failed_apply_receipt_pending": true,
+			"failed_apply_generation": snapshot.Generation,
+			"failed_apply_request_id": snapshot.RequestID,
+			"failed_apply_policy_sha256": snapshot.SHA256,
+			"failed_apply_applied_sha256": "",
+			"failed_apply_rollback_state": "not_attempted",
+			"failed_apply_message": failureMessage,
+		}); err != nil { t.Fatal(err) }
+		var response map[string]any
+		if err := conn.ReadJSON(&response); err != nil { t.Fatal(err) }
+		return response
+	}
+
+	first := sendInterruptedReceipt()
+	if first["type"] != "config.failed" || first["id"] != snapshot.RequestID ||
+		first["config_generation"] != float64(snapshot.Generation) ||
+		first["apply_state"] != "failed" || first["rollback_state"] != "not_attempted" ||
+		first["message"] != failureMessage {
+		t.Fatalf("pre-ACK interrupted Apply receipt was not durably reconciled: %#v", first)
+	}
+
+	terminal, err := app.store.AgentApplyTransactionByRequestID(ctx, machineCode, snapshot.RequestID)
+	if err != nil { t.Fatal(err) }
+	if terminal == nil || terminal.State != "failed" || terminal.ActivationState != "failed" ||
+		terminal.RollbackState != "not_attempted" || terminal.Message != failureMessage ||
+		terminal.AppliedSHA256 != "" {
+		t.Fatalf("Master did not persist the exact pre-ACK failure terminal state: %+v", terminal)
+	}
+	pending, err := app.store.PendingAgentApplySnapshot(ctx, machineCode)
+	if err != nil { t.Fatal(err) }
+	if pending != nil { t.Fatalf("failed pre-ACK generation remains pending: %+v", pending) }
+
+	replayed := sendInterruptedReceipt()
+	if replayed["type"] != "config.failed" || replayed["id"] != snapshot.RequestID ||
+		replayed["config_generation"] != float64(snapshot.Generation) ||
+		replayed["apply_state"] != "failed" || replayed["rollback_state"] != "not_attempted" ||
+		replayed["message"] != failureMessage {
+		t.Fatalf("lost-response replay changed the durable pre-ACK failure receipt: %#v", replayed)
+	}
+}
