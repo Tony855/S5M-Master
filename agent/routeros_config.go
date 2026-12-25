@@ -14,9 +14,9 @@ func isRouterOSRuntime() bool {
 	return strings.TrimSpace(os.Getenv("S5M_ROUTEROS")) == "1"
 }
 
-// validateRouterOSYAMLKeys rejects ambiguous mappings, including nested ones.
+// validateAgentYAMLMappingKeys rejects ambiguous mappings, including nested ones.
 // The visited set also makes recursive YAML aliases safe to inspect.
-func validateRouterOSYAMLKeys(node *yaml.Node) error {
+func validateAgentYAMLMappingKeys(node *yaml.Node) error {
 	visited := make(map[*yaml.Node]bool)
 	var walk func(*yaml.Node) error
 	walk = func(current *yaml.Node) error {
@@ -69,7 +69,7 @@ func normalizeRouterOSRuntimeYAML(data []byte) ([]byte, error) {
 	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
 		return nil, fmt.Errorf("配置根节点必须是 YAML mapping")
 	}
-	if err := validateRouterOSYAMLKeys(&doc); err != nil {
+	if err := validateAgentYAMLMappingKeys(&doc); err != nil {
 		return nil, fmt.Errorf("配置包含歧义: %w", err)
 	}
 

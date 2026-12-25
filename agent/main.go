@@ -268,6 +268,13 @@ func validateMihomoConfigYAML(data []byte) (map[string]interface{}, error) {
 	if len(data) == 0 || len(data) > 2*1024*1024 {
 		return nil, fmt.Errorf("服务器配置为空或超过 2 MiB")
 	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("服务器 Mihomo YAML 无效: %w", err)
+	}
+	if err := validateAgentYAMLMappingKeys(&doc); err != nil {
+		return nil, fmt.Errorf("服务器 Mihomo YAML 存在歧义: %w", err)
+	}
 	var cfg map[string]interface{}
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("服务器 Mihomo YAML 无效: %w", err)

@@ -916,6 +916,7 @@ func TestValidateMihomoConfigYAML(t *testing.T) {
 		{name: "tun wrong type", data: []byte("secret: test\ntun: false\ndns: {}\n"), wantErr: true},
 		{name: "missing dns", data: []byte("secret: test\ntun: {}\n"), wantErr: true},
 		{name: "dns wrong type", data: []byte("secret: test\ntun: {}\ndns: true\n"), wantErr: true},
+		{name: "YAML merge key", data: []byte("defaults: &defaults\n  secret: hidden\n  tun: {}\n  dns: {}\n<<: *defaults\n"), wantErr: true},
 		{name: "over size limit", data: append(valid, []byte(strings.Repeat(" ", 2*1024*1024))...), wantErr: true},
 	}
 	for _, tt := range tests {
