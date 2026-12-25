@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -443,8 +444,8 @@ func TestPostgresBrowserRPCReadQueriesHonorContextCancellation(t *testing.T) {
 	// not only a query waiting in database/sql's connection pool.
 	queryCtx, queryCancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer queryCancel()
-	var slept any
-	err = db.QueryRowContext(queryCtx, "SELECT pg_sleep(10)").Scan(&slept)
+	var result int
+	err = db.QueryRowContext(queryCtx, "SELECT 1 FROM pg_sleep(10)").Scan(&result)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("running PostgreSQL query error=%v, want context.DeadlineExceeded", err)
 	}
