@@ -1096,9 +1096,9 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			case "config.request":
 				err = a.sendAgentWSConfig(r.Context(), conn, machineCode, msg)
 			case "command.request":
-				err = a.sendAgentWSCommand(r.Context(), conn, machineCode, msg.ID)
+				err = a.sendAgentWSCommandContext(r.Context(), conn, machineCode, msg.ID)
 			case "command.ack":
-				err = a.ackAgentWSCommand(r.Context(), machineCode, msg.ID, msg.CommandStatus, msg.Message, msg.Config)
+				err = a.ackAgentWSCommandContext(r.Context(), machineCode, msg.ID, msg.CommandStatus, msg.Message, msg.Config)
 			case "config.ack":
 				err = a.ackAgentWSApply(machineCode, msg)
 			case "config.activated":
@@ -1552,7 +1552,11 @@ func (a *App) lockAgentWSCommand(machineCode string) func() {
 	return unlock
 }
 
-func (a *App) sendAgentWSCommand(parent context.Context, conn *websocket.Conn, machineCode, requestID string) error {
+func (a *App) sendAgentWSCommand(conn *websocket.Conn, machineCode, requestID string) error {
+	return a.sendAgentWSCommandContext(context.Background(), conn, machineCode, requestID)
+}
+
+func (a *App) sendAgentWSCommandContext(parent context.Context, conn *websocket.Conn, machineCode, requestID string) error {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	settings, err := a.store.GetSettingsContext(ctx)
@@ -1576,7 +1580,11 @@ func (a *App) sendAgentWSCommand(parent context.Context, conn *websocket.Conn, m
 
 // ackAgentWSCommand persists an ACK only for the currently pending command.
 // Duplicate ACKs are accepted only when the prior result has the same command ID.
-func (a *App) ackAgentWSCommand(parent context.Context, machineCode, commandID, status, message, config string) error {
+func (a *App) ackAgentWSCommand(machineCode, commandID, status, message, config string) error {
+	return a.ackAgentWSCommandContext(context.Background(), machineCode, commandID, status, message, config)
+}
+
+func (a *App) ackAgentWSCommandContext(parent context.Context, machineCode, commandID, status, message, config string) error {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	if strings.TrimSpace(commandID) == "" || (status != "success" && status != "failed") || len(message) > 2048 {
