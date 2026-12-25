@@ -686,7 +686,11 @@ func newAgentCommandID() (string, error) {
 	return hex.EncodeToString(id[:]), nil
 }
 
-func (a *App) queueAgentMihomoUpdate(ctx context.Context, machineCode, version, sha256sum string) error {
+func (a *App) queueAgentMihomoUpdate(machineCode, version, sha256sum string) error {
+	return a.queueAgentMihomoUpdateContext(context.Background(), machineCode, version, sha256sum)
+}
+
+func (a *App) queueAgentMihomoUpdateContext(ctx context.Context, machineCode, version, sha256sum string) error {
 	machineCode = strings.TrimSpace(machineCode)
 	version = strings.TrimSpace(version)
 	sha256sum = strings.ToLower(strings.TrimSpace(sha256sum))
