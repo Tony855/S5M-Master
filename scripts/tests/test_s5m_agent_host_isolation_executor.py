@@ -81,6 +81,12 @@ class HostIsolationExecutorTests(unittest.TestCase):
         with self.assertRaisesRegex(executor.ExecutorError, "stale"):
             self.apply(self.request(generation=2))
 
+    def test_enabled_policy_rejects_empty_allowlist_before_writing(self):
+        empty = {"version": 1, "trusted_sources": {"ipv4": [], "ipv6": []}}
+        with self.assertRaisesRegex(executor.ExecutorError, "requires at least one trusted CIDR"):
+            self.apply(self.request(policy=empty, enabled=True))
+        self.assertFalse(self.policy_path.exists())
+
     def test_same_generation_different_digest_is_rejected(self):
         self.apply(self.request())
         changed = {
