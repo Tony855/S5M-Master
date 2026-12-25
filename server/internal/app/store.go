@@ -1581,14 +1581,14 @@ func (s *Store) SetAgentPolicyReviewsContext(ctx context.Context, reasons map[st
 	// Apply creation and authorization revocation.
 	for _, code := range codes {
 		var credential string
-		credentialErr := tx.QueryRowContext(ctx,`
+		credentialErr := tx.QueryRowContext(ctx, `
 			SELECT value FROM settings WHERE key=$1 FOR SHARE
 		`, "agent_machine_"+code).Scan(&credential)
 		if credentialErr != nil && credentialErr != sql.ErrNoRows {
 			return fmt.Errorf("锁定 Agent 专属凭据失败 (%s): %w", code, credentialErr)
 		}
 		var agentID string
-		identityErr := tx.QueryRowContext(ctx,`
+		identityErr := tx.QueryRowContext(ctx, `
 			SELECT agent_id::text FROM agent_identities WHERE machine_code=$1 FOR UPDATE
 		`, code).Scan(&agentID)
 		if identityErr != nil && identityErr != sql.ErrNoRows {
@@ -1596,7 +1596,7 @@ func (s *Store) SetAgentPolicyReviewsContext(ctx context.Context, reasons map[st
 		}
 		reason := normalizedReasons[code]
 		if reason != "" && identityErr == nil {
-			if _, err := tx.ExecContext(ctx,`
+			if _, err := tx.ExecContext(ctx, `
 				UPDATE agent_apply_transactions
 				   SET apply_state='failed',
 				       rollback_state='not_attempted',
@@ -1610,7 +1610,7 @@ func (s *Store) SetAgentPolicyReviewsContext(ctx context.Context, reasons map[st
 				return fmt.Errorf("失效待复核 Agent Apply 快照失败 (%s): %w", code, err)
 			}
 		}
-		if _, err := tx.ExecContext(ctx,`
+		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO settings(key,value) VALUES($1,$2)
 			ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
 		`, agentPolicyReviewSettingPrefix+code, reason); err != nil {
