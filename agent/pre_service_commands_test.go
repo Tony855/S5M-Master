@@ -25,7 +25,7 @@ func TestPreServiceCommandsAreHandledWithoutEnteringAgentLoop(t *testing.T) {
 		t.Fatalf("fresh unbound volume lifecycle mode = %q, want bootstrap_direct", lifecycle.Mode)
 	}
 
-	config := []byte("secret: test-secret\ntun:\n  enable: true\ndns:\n  enable: true\n  listen: 127.0.0.1:5353\n  fallback:\n    - https://legacy-fallback.example/dns-query\n  fallback-filter:\n    geoip: true\nrules:\n  - MATCH,REJECT\n")
+	config := []byte("secret: test-secret\ntun:\n  enable: true\ndns:\n  enable: true\n  listen: 127.0.0.1:5353\n  nameserver-policy:\n    geosite:cn:\n      - https://dns.alidns.com/dns-query\n      - https://doh.pub/dns-query\n  fallback:\n    - https://legacy-fallback.example/dns-query\n  fallback-filter:\n    geoip: true\nrules:\n  - MATCH,REJECT\n")
 	if err := os.WriteFile(filepath.Join(home, "config.yaml"), config, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -59,8 +59,11 @@ func TestPreServiceCommandsAreHandledWithoutEnteringAgentLoop(t *testing.T) {
 		t.Fatalf("legacy fallback resolver remained in repaired config:\n%s", got)
 	}
 	policy := dns["nameserver-policy"].(map[string]interface{})
-	if _, ok := policy["control.example.net"]; !ok {
-		t.Fatalf("controller DNS bootstrap policy missing: %#v", policy)
+	if _, ok := policy["control.example.net"]; ok {
+		t.Fatalf("controller hostname must not have a dedicated DNS policy: %#v", policy)
+	}
+	if _, ok := policy["geosite:cn"]; !ok {
+		t.Fatalf("ordinary China DNS policy was not preserved: %#v", policy)
 	}
 
 	// The repair is idempotent and does not rewrite an already-correct config.

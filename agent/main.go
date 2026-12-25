@@ -582,9 +582,20 @@ func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...stri
 	policy, ok := dns["nameserver-policy"].(map[string]interface{})
 	if !ok {
 		if _, exists := dns["nameserver-policy"]; exists { return false, fmt.Errorf("Mihomo dns.nameserver-policy 必须是对象") }
-		policy = map[string]interface{}{}; dns["nameserver-policy"] = policy; changed = true
+		// No policy map is needed when the config has no domain-specific DNS rules.
+		policy = map[string]interface{}{}
 	}
 	if _, exists := policy["+.v2net.cc"]; exists { delete(policy, "+.v2net.cc"); changed = true }
+	// The controller hostname uses the ordinary DNS policy. Its DIRECT rule
+	// controls traffic routing; do not pin its DNS queries to a special resolver.
+	for _, key := range []string{host, "bind.v2net.cc"} {
+		if key != "" {
+			if _, exists := policy[key]; exists {
+				delete(policy, key)
+				changed = true
+			}
+		}
+	}
 	// Legacy persistent volumes may still contain Mihomo's independent
 	// fallback pool. Remove it before either Agent image starts the data plane
 	// so all ordinary DNS continues to use the single Master-managed pool.
@@ -633,13 +644,6 @@ func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...stri
 		if !found { fakeIPFilter = append(fakeIPFilter, pattern); changed = true }
 	}
 	dns["fake-ip-filter"] = fakeIPFilter
-	if host != "" {
-		requiredResolvers := []interface{}{"tls://223.5.5.5", "tls://223.6.6.6"}
-		currentResolvers, _ := policy[host].([]interface{})
-		if len(currentResolvers) != len(requiredResolvers) || fmt.Sprint(currentResolvers) != fmt.Sprint(requiredResolvers) {
-			policy[host] = requiredResolvers; changed = true
-		}
-	}
 	rawRules, ok := cfg["rules"].([]interface{})
 	if !ok {
 		if _, exists := cfg["rules"]; exists { return false, fmt.Errorf("Mihomo rules 必须是数组") }
