@@ -98,12 +98,12 @@ assert.equal(counted.mihomo_healthy, 1);
 assert.equal(counted.remote_mihomo_healthy, 1);
 
 const countHelperStart = source.indexOf('const withRemoteNodeCounts = (current, nodes) => {');
-const countHelperEnd = source.indexOf('\\n    };', countHelperStart);
+const countHelperEnd = source.indexOf('// Aggregate only remote Agent Mihomo telemetry', countHelperStart);
 assert.ok(countHelperStart >= 0 && countHelperEnd > countHelperStart, 'remote node counters helper must exist');
 const countHelperSource = source.slice(countHelperStart, countHelperEnd);
 assert.equal(countHelperSource.includes('.filter('), false,
   'live node aggregate counters must not allocate separate filtered arrays');
-assert.match(countHelperSource, /for \\(const node of nodes\\)/,
+assert.equal(countHelperSource.includes('for (const node of nodes)'), true,
   'live node aggregate counters must use one pass over the node list');
 
 assert.doesNotMatch(source, /const getMachineCount =/);
