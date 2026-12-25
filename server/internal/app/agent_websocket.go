@@ -1491,7 +1491,7 @@ func (a *App) ackAgentWSApply(machineCode string, msg agentWSMessage) error {
 		msg.RollbackState, message); err != nil {
 		return fmt.Errorf("持久化 Agent Apply ACK 失败: %w", err)
 	}
-	fmt.Printf("agent_ws: config ack durably persisted machine_code=%q generation=%d request_id=%q state=%q\n",
+	fmt.Printf("agent_ws: config ack durably persisted machine_code=%q generation=%d request_id=%q state=%q\\n",
 		machineCode, msg.ConfigGeneration, msg.ID, msg.ApplyState)
 	return nil
 }
