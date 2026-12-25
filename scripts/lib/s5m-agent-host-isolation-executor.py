@@ -141,6 +141,8 @@ def apply_request(request: Any, runner=subprocess.run, policy_path: Path = POLIC
     if isinstance(generation, bool) or not isinstance(generation, int) or not 1 <= generation <= 2**63 - 1:
         raise ExecutorError("invalid policy generation")
     policy, digest = _canonical_policy(request["policy"])
+    if request["enabled"] and not (policy["trusted_sources"]["ipv4"] or policy["trusted_sources"]["ipv6"]):
+        raise ExecutorError("enabled Host Isolation requires at least one trusted CIDR")
     supplied = request["sha256"]
     if not isinstance(supplied, str) or not SHA256_RE.fullmatch(supplied) or supplied != digest:
         raise ExecutorError("policy SHA-256 mismatch")
