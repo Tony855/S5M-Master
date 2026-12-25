@@ -134,6 +134,7 @@ createApp({
     const telemetryLastReceivedAt = new Map();
     const telemetryLastSeq = new Map();
     let overviewTimer = null;
+    let overviewReloadQueued = false;
     let overviewResyncRequested = false;
     const proxies = ref([]);
     const loadingProxies = ref(false);
@@ -851,6 +852,12 @@ createApp({
       // data channel. Do not silently fall back to repeated HTTP requests.
       // A heartbeat event may arrive while this snapshot is in flight; never
       // let that older snapshot overwrite the newer live node status.
+      if (loadingOverview.value) {
+        // Coalesce concurrent reconnect/navigation/event refreshes into one
+        // follow-up snapshot instead of dropping the newer refresh request.
+        overviewReloadQueued = true;
+        return;
+      }
       const statusRevision = agentStatusRevision;
       loadingOverview.value = true;
       overviewLoadError.value = '';
@@ -866,12 +873,20 @@ createApp({
         syncServerClock(snapshot.server_time);
         if (statusRevision === agentStatusRevision) {
           overview.value = snapshot;
+        } else {
+          // A live status event superseded this snapshot. Fetch a fresh snapshot
+          // after this request finishes so unrelated nodes/counts also resync.
+          overviewReloadQueued = true;
         }
       } catch (e) {
         overviewLoadError.value = e.message || '读取仪表盘概览失败';
         console.warn('通过实时通道读取仪表盘概览失败', e);
       } finally {
         loadingOverview.value = false;
+        if (overviewReloadQueued) {
+          overviewReloadQueued = false;
+          Promise.resolve().then(() => loadOverview());
+        }
       }
     };
 
