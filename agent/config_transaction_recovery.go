@@ -215,9 +215,13 @@ func recoverInterruptedConfigTransactionWithRuntimeChecks(_ bool) error {
     finalized.FailedApplyRollbackState != disposition {
     return fmt.Errorf("interrupted Apply failure receipt was not durably verified; transaction evidence retained: %w", verifyErr)
    }
-  case state.Mode == agentRuntimeLocked && state.FailedApplyGeneration > 0 &&
-   state.FailedApplyRequestID != "" && validAgentRuntimeSHA256(state.FailedApplyPolicySHA256, false):
-   // An earlier startup attempt already persisted the exact failure receipt.
+  case state.Mode == agentRuntimeLocked &&
+   state.FailedApplyGeneration > 0 && state.FailedApplyGeneration == state.Generation &&
+   state.FailedApplyRequestID != "" &&
+   validAgentRuntimeSHA256(state.FailedApplyPolicySHA256, false) &&
+   state.FailedApplyRollbackState == "not_attempted" &&
+   state.PendingRequestID == "" && state.PendingPolicySHA256 == "":
+   // An earlier startup attempt already persisted the matching fail-stop receipt.
   default:
    return fmt.Errorf("prepared transaction has no matching durable pending/failed lifecycle receipt; preserve journal and refuse startup")
   }
