@@ -6,7 +6,6 @@ MIHOMO_HOME="${MIHOMO_HOME:-/data}"
 CONFIG_PATH="${MIHOMO_HOME}/config.yaml"
 MIHOMO_BIN="${MIHOMO_BIN:-/usr/local/bin/mihomo}"
 DEFAULT_CONFIG_PATH="${DEFAULT_CONFIG_PATH:-/app/default-config.yaml}"
-LEGACY_CONFIG_PATH="${LEGACY_CONFIG_PATH:-/data/s5m-next/config.yaml}"
 
 # Persistent volumes are untrusted input. Reject traversal and every symlink
 # component before mkdir, migration, chmod, or config writes.
@@ -46,7 +45,7 @@ mkdir -p "$MIHOMO_HOME"
 chmod 0700 "$MIHOMO_HOME"
 
 # Never follow a volume-provided config symlink.
-for path in "$CONFIG_PATH" "$CONFIG_PATH.pre-no-smartdns"; do
+for path in "$CONFIG_PATH"; do
   [ ! -L "$path" ] || { echo "拒绝符号链接配置文件：$path" >&2; exit 1; }
 done
 if [ -e "$CONFIG_PATH" ] && [ ! -f "$CONFIG_PATH" ]; then
@@ -56,22 +55,6 @@ fi
 for path in "$MIHOMO_BIN"; do
   [ ! -L "$path" ] || { echo "拒绝符号链接 Mihomo 内核：$path" >&2; exit 1; }
 done
-
-# One-time migration from the retired directory; never follow a symlink source.
-LEGACY_DIR="$(dirname "$LEGACY_CONFIG_PATH")"
-if [ -L "$LEGACY_DIR" ] || [ -L "$LEGACY_CONFIG_PATH" ]; then
-  echo "拒绝从符号链接迁移旧 Mihomo 配置" >&2
-  exit 1
-fi
-if [ ! -s "$CONFIG_PATH" ] && [ -s "$LEGACY_CONFIG_PATH" ]; then
-  config_tmp="$(mktemp "${CONFIG_PATH}.tmp.XXXXXX")"
-  trap 'rm -f "$config_tmp"' EXIT HUP INT TERM
-  cp "$LEGACY_CONFIG_PATH" "$config_tmp"
-  chmod 0600 "$config_tmp"
-  mv -f "$config_tmp" "$CONFIG_PATH"
-  trap - EXIT HUP INT TERM
-  echo "已将旧 Mihomo 配置迁移到 $CONFIG_PATH"
-fi
 
 if [ ! -s "$CONFIG_PATH" ]; then
   config_tmp="$(mktemp "${CONFIG_PATH}.tmp.XXXXXX")"
@@ -97,8 +80,7 @@ if grep -Eq '^secret:[[:space:]]*"?(__S5M_GENERATED_SECRET__|__S5M_MIHOMO_SECRET
 fi
 
 # Restore an interrupted multi-file config transaction before s6 starts
-# Mihomo or SmartDNS. The old config was previously healthy; supervised
-# services will start from these restored bytes after cont-init completes.
+# Mihomo. Services start only after cont-init completes.
 S5M_AGENT_BINARY="${S5M_AGENT_BINARY:-/app/s5m-agent}"
 "$S5M_AGENT_BINARY" --recover-config-transaction-before-services
 "$S5M_AGENT_BINARY" --ensure-v2net-dns-bootstrap-before-services
