@@ -904,13 +904,8 @@ func TestBuildConfigIncludesTUNDNSDefaults(t *testing.T) {
 		"'+.v2net.cc'",
 		"default-nameserver:",
 		"proxy-server-nameserver:",
-		"fallback:",
 		"dns-hijack:",
 		"ipv6: true",
-		"https://dns.cloudflare.com/dns-query",
-		"https://dns.google/dns-query",
-		"fallback-filter:",
-		"geoip-code: CN",
 		"tls://223.5.5.5",
 		"tls://223.6.6.6",
 	} {
@@ -918,8 +913,12 @@ func TestBuildConfigIncludesTUNDNSDefaults(t *testing.T) {
 			t.Errorf("generated TUN/DNS config missing %q:\n%s", want, got)
 		}
 	}
+	if strings.Contains(got, "fallback:") || strings.Contains(got, "fallback-filter:") ||
+		strings.Contains(got, "dns.cloudflare.com/dns-query") || strings.Contains(got, "dns.google/dns-query") {
+		t.Fatalf("generated DNS config must not advertise unsupported fallback resolvers:\n%s", got)
+	}
 }
-
+ 
 func TestBuildConfigSerializesEquivalentProxiesWithoutYAMLMergeKeys(t *testing.T) {
 	proxies := []Proxy{
 		{Name: "node-443", Mode: "proxy", Type: "vless", Server: "1.2.3.4", Port: 443, MachineCode: "", Enabled: true,
