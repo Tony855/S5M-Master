@@ -192,7 +192,7 @@ func (a *App) handleSaveMihomoTemplateDraft(w http.ResponseWriter, r *http.Reque
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if err := a.store.UpdateSettings(map[string]string{"mihomo_template_draft": in.YAML}); err != nil {
+	if err := a.store.UpdateSettingsContext(r.Context(),map[string]string{"mihomo_template_draft": in.YAML}); err != nil {
 		writeErr(w, 500, "保存模板草稿失败")
 		return
 	}
@@ -212,7 +212,7 @@ func (a *App) handlePublishMihomoTemplate(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	draft, err := a.store.GetSetting("mihomo_template_draft")
+	draft, err := a.store.GetSettingContext(r.Context(), "mihomo_template_draft")
 	if err != nil || strings.TrimSpace(draft) == "" {
 		writeErr(w, 400, "请先保存模板草稿")
 		return
@@ -221,24 +221,24 @@ func (a *App) handlePublishMihomoTemplate(w http.ResponseWriter, r *http.Request
 		writeErr(w, 400, err.Error())
 		return
 	}
-	tx, err := a.store.db.Beginx()
+	tx, err := a.store.db.BeginTxx(r.Context(), nil)
 	if err != nil {
 		writeErr(w, 500, "创建模板版本失败")
 		return
 	}
 	defer tx.Rollback()
 	var current int
-	if err := tx.QueryRow("SELECT COALESCE(MAX(version),0) FROM mihomo_template_versions").Scan(&current); err != nil {
+	if err := tx.QueryRowContext(r.Context(), "SELECT COALESCE(MAX(version),0) FROM mihomo_template_versions").Scan(&current); err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取当前模板版本失败")
 		return
 	}
 	next := current + 1
 	created := time.Now().UTC().Format(time.RFC3339)
-	if _, err = tx.Exec("INSERT INTO mihomo_template_versions(version,yaml_text,sha256,note,created_at) VALUES(?,?,?,?,?)", next, draft, hashConfig(draft), strings.TrimSpace(in.Note), created); err != nil {
+	if _, err = tx.ExecContext(r.Context(), "INSERT INTO mihomo_template_versions(version,yaml_text,sha256,note,created_at) VALUES(?,?,?,?,?)", next, draft, hashConfig(draft), strings.TrimSpace(in.Note), created); err != nil {
 		writeErr(w, 500, "发布模板版本失败")
 		return
 	}
-	if _, err = tx.Exec("INSERT INTO settings(key,value) VALUES('mihomo_template_current_version',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", fmt.Sprint(next)); err != nil {
+	if _, err = tx.ExecContext(r.Context(), "INSERT INTO settings(key,value) VALUES('mihomo_template_current_version',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", fmt.Sprint(next)); err != nil {
 		writeErr(w, 500, "更新当前模板版本失败")
 		return
 	}
@@ -492,7 +492,7 @@ func (a *App) handleApplyMihomoTemplate(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 400, "必须明确确认覆盖所选节点配置")
 		return
 	}
-	settings, err := a.store.GetSettings()
+	settings, err := a.store.GetSettingsContext(r.Context())
 	if err != nil {
 		writeErr(w, 500, "读取节点授权状态失败")
 		return
@@ -502,7 +502,7 @@ func (a *App) handleApplyMihomoTemplate(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 404, "节点未授权")
 		return
 	}
-	tx, err := a.store.db.Beginx()
+	tx, err := a.store.db.BeginTxx(r.Context(), nil)
 	if err != nil {
 		writeErr(w, 500, "开始应用模板事务失败")
 		return
@@ -511,7 +511,7 @@ func (a *App) handleApplyMihomoTemplate(w http.ResponseWriter, r *http.Request) 
 	// Read the version inside the same transaction as the node write. This
 	// prevents a concurrent version deletion from racing a successful apply.
 	var template string
-	if err := tx.QueryRow("SELECT yaml_text FROM mihomo_template_versions WHERE version=?", in.Version).Scan(&template); err != nil {
+	if err := tx.QueryRowContext(r.Context(), "SELECT yaml_text FROM mihomo_template_versions WHERE version=?", in.Version).Scan(&template); err != nil {
 		if err == sql.ErrNoRows {
 			writeErr(w, http.StatusNotFound, "模板版本不存在")
 		} else {
@@ -553,13 +553,13 @@ func (a *App) handleApplyMihomoTemplate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var oldYAML string
-	if err := tx.QueryRow("SELECT yaml_text FROM node_configs WHERE machine_code=?", code).Scan(&oldYAML); err != nil && err != sql.ErrNoRows {
+	if err := tx.QueryRowContext(r.Context(), "SELECT yaml_text FROM node_configs WHERE machine_code=?", code).Scan(&oldYAML); err != nil && err != sql.ErrNoRows {
 		writeErr(w, http.StatusInternalServerError, "读取原节点配置失败")
 		return
 	}
 	var oldVersion int
 	var oldSource string
-	if err := tx.QueryRow("SELECT template_version,source FROM node_template_bindings WHERE machine_code=?", code).Scan(&oldVersion, &oldSource); err != nil && err != sql.ErrNoRows {
+	if err := tx.QueryRowContext(r.Context(), "SELECT template_version,source FROM node_template_bindings WHERE machine_code=?", code).Scan(&oldVersion, &oldSource); err != nil && err != sql.ErrNoRows {
 		writeErr(w, http.StatusInternalServerError, "读取原节点模板版本信息失败")
 		return
 	}
@@ -567,21 +567,21 @@ func (a *App) handleApplyMihomoTemplate(w http.ResponseWriter, r *http.Request) 
 		oldSource = "independent"
 	}
 	if strings.TrimSpace(oldYAML) != "" {
-		if _, err = tx.Exec("INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,created_at) VALUES(?,?,?,?,?)", code, oldYAML, oldVersion, oldSource, time.Now().UTC().Format(time.RFC3339)); err != nil {
+		if _, err = tx.ExecContext(r.Context(), "INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,created_at) VALUES(?,?,?,?,?)", code, oldYAML, oldVersion, oldSource, time.Now().UTC().Format(time.RFC3339)); err != nil {
 			writeErr(w, 500, "备份原节点配置失败")
 			return
 		}
-		if _, err = tx.Exec("DELETE FROM node_template_history WHERE machine_code=? AND id NOT IN (SELECT id FROM node_template_history WHERE machine_code=? ORDER BY id DESC LIMIT 20)", code, code); err != nil {
+		if _, err = tx.ExecContext(r.Context(), "DELETE FROM node_template_history WHERE machine_code=? AND id NOT IN (SELECT id FROM node_template_history WHERE machine_code=? ORDER BY id DESC LIMIT 20)", code, code); err != nil {
 			writeErr(w, 500, "清理旧节点配置备份失败")
 			return
 		}
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	if _, err = tx.Exec("INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?) ON CONFLICT(machine_code) DO UPDATE SET yaml_text=excluded.yaml_text,updated_at=excluded.updated_at", code, template, now); err != nil {
+	if _, err = tx.ExecContext(r.Context(), "INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?) ON CONFLICT(machine_code) DO UPDATE SET yaml_text=excluded.yaml_text,updated_at=excluded.updated_at", code, template, now); err != nil {
 		writeErr(w, 500, "保存节点配置失败")
 		return
 	}
-	if _, err = tx.Exec("INSERT INTO node_template_bindings(machine_code,template_version,config_sha256,source,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(machine_code) DO UPDATE SET template_version=excluded.template_version,config_sha256=excluded.config_sha256,source=excluded.source,updated_at=excluded.updated_at", code, in.Version, hashConfig(template), "template", now); err != nil {
+	if _, err = tx.ExecContext(r.Context(), "INSERT INTO node_template_bindings(machine_code,template_version,config_sha256,source,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(machine_code) DO UPDATE SET template_version=excluded.template_version,config_sha256=excluded.config_sha256,source=excluded.source,updated_at=excluded.updated_at", code, in.Version, hashConfig(template), "template", now); err != nil {
 		writeErr(w, 500, "保存节点模板版本信息失败")
 		return
 	}
@@ -615,7 +615,7 @@ func (a *App) handleRollbackNodeTemplate(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 400, "必须选择节点并明确确认恢复")
 		return
 	}
-	settings, err := a.store.GetSettings()
+	settings, err := a.store.GetSettingsContext(r.Context())
 	if err != nil {
 		writeErr(w, 500, "读取节点授权状态失败")
 		return
@@ -625,7 +625,7 @@ func (a *App) handleRollbackNodeTemplate(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 404, "节点未授权")
 		return
 	}
-	tx, err := a.store.db.Beginx()
+	tx, err := a.store.db.BeginTxx(r.Context(), nil)
 	if err != nil {
 		writeErr(w, 500, "开始恢复事务失败")
 		return
@@ -635,7 +635,7 @@ func (a *App) handleRollbackNodeTemplate(w http.ResponseWriter, r *http.Request)
 	var historyID int64
 	var previousYAML, previousSource string
 	var previousVersion int
-	err = tx.QueryRow("SELECT id, previous_yaml, previous_template_version, previous_source FROM node_template_history WHERE machine_code=? ORDER BY id DESC LIMIT 1", code).Scan(&historyID, &previousYAML, &previousVersion, &previousSource)
+	err = tx.QueryRowContext(r.Context(), "SELECT id, previous_yaml, previous_template_version, previous_source FROM node_template_history WHERE machine_code=? ORDER BY id DESC LIMIT 1", code).Scan(&historyID, &previousYAML, &previousVersion, &previousSource)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			writeErr(w, 404, "该节点没有可恢复的配置备份")
@@ -645,7 +645,7 @@ func (a *App) handleRollbackNodeTemplate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var currentYAML string
-	if err := tx.QueryRow("SELECT yaml_text FROM node_configs WHERE machine_code=?", code).Scan(&currentYAML); err != nil {
+	if err := tx.QueryRowContext(r.Context(), "SELECT yaml_text FROM node_configs WHERE machine_code=?", code).Scan(&currentYAML); err != nil {
 		if err == sql.ErrNoRows {
 			writeErr(w, 404, "节点当前配置不存在，无法安全恢复")
 		} else {
@@ -655,7 +655,7 @@ func (a *App) handleRollbackNodeTemplate(w http.ResponseWriter, r *http.Request)
 	}
 	var currentVersion int
 	var currentSource string
-	err = tx.QueryRow("SELECT template_version, source FROM node_template_bindings WHERE machine_code=?", code).Scan(&currentVersion, &currentSource)
+	err = tx.QueryRowContext(r.Context(), "SELECT template_version, source FROM node_template_bindings WHERE machine_code=?", code).Scan(&currentVersion, &currentSource)
 	if err != nil && err != sql.ErrNoRows {
 		writeErr(w, 500, "读取节点模板版本信息失败")
 		return
@@ -671,16 +671,16 @@ func (a *App) handleRollbackNodeTemplate(w http.ResponseWriter, r *http.Request)
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	if strings.TrimSpace(currentYAML) != "" {
-		if _, err := tx.Exec("INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,created_at) VALUES(?,?,?,?,?)", code, currentYAML, currentVersion, currentSource, now); err != nil {
+		if _, err := tx.ExecContext(r.Context(), "INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,created_at) VALUES(?,?,?,?,?)", code, currentYAML, currentVersion, currentSource, now); err != nil {
 			writeErr(w, 500, "备份当前节点配置失败")
 			return
 		}
-		if _, err := tx.Exec("DELETE FROM node_template_history WHERE machine_code=? AND id NOT IN (SELECT id FROM node_template_history WHERE machine_code=? ORDER BY id DESC LIMIT 20)", code, code); err != nil {
+		if _, err := tx.ExecContext(r.Context(), "DELETE FROM node_template_history WHERE machine_code=? AND id NOT IN (SELECT id FROM node_template_history WHERE machine_code=? ORDER BY id DESC LIMIT 20)", code, code); err != nil {
 			writeErr(w, 500, "清理旧节点配置备份失败")
 			return
 		}
 	}
-	result, err := tx.Exec("UPDATE node_configs SET yaml_text=?, updated_at=? WHERE machine_code=?", previousYAML, now, code)
+	result, err := tx.ExecContext(r.Context(), "UPDATE node_configs SET yaml_text=?, updated_at=? WHERE machine_code=?", previousYAML, now, code)
 	if err != nil {
 		writeErr(w, 500, "恢复节点配置失败")
 		return
@@ -694,7 +694,7 @@ func (a *App) handleRollbackNodeTemplate(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 409, "节点当前配置已变化，无法安全恢复")
 		return
 	}
-	if _, err := tx.Exec("INSERT INTO node_template_bindings(machine_code,template_version,config_sha256,source,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(machine_code) DO UPDATE SET template_version=excluded.template_version,config_sha256=excluded.config_sha256,source=excluded.source,updated_at=excluded.updated_at", code, previousVersion, hashConfig(previousYAML), previousSource, now); err != nil {
+	if _, err := tx.ExecContext(r.Context(), "INSERT INTO node_template_bindings(machine_code,template_version,config_sha256,source,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(machine_code) DO UPDATE SET template_version=excluded.template_version,config_sha256=excluded.config_sha256,source=excluded.source,updated_at=excluded.updated_at", code, previousVersion, hashConfig(previousYAML), previousSource, now); err != nil {
 		writeErr(w, 500, "恢复节点模板版本信息失败")
 		return
 	}
