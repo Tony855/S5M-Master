@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"math"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -12,26 +11,23 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 	proxyimport "s5m-server/internal/proxy"
-	"gopkg.in/yaml.v3"
-
 	"s5m-server/internal/agent"
 	"s5m-server/internal/httpapi"
 	"s5m-server/internal/mihomodns"
 	"s5m-server/internal/monitoring"
 	"s5m-server/internal/platform"
 )
-
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	httpapi.WriteJSON(w, code, v)
 }
