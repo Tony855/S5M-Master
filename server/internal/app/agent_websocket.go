@@ -59,6 +59,9 @@ type browserEventClient struct {
 	ctx         context.Context
 	cancel      context.CancelFunc
 	rpcQueue    chan browserRPCJob
+	// eventQueue isolates Agent/HTTP event producers from slow browser sockets.
+	// A full queue closes the client so it reconnects and reloads an authoritative snapshot.
+	eventQueue  chan map[string]any
 	mu          sync.Mutex
 }
 
@@ -183,6 +186,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 	client := &browserEventClient{
 		conn: conn, username: issued.Username, authVersion: issued.AuthVersion,
 		ctx: clientCtx, cancel: cancelClient, rpcQueue: make(chan browserRPCJob, 8),
+		eventQueue: make(chan map[string]any, 64),
 	}
 	a.browserWSMu.Lock()
 	if a.browserWSClients == nil {
@@ -191,6 +195,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 	a.browserWSClients[client] = struct{}{}
 	a.browserWSMu.Unlock()
 	go a.runBrowserRPCWorker(client, browserEventsRPCSlots)
+	go a.runBrowserEventWriter(client)
 	defer func() {
 		cancelClient()
 		<-browserEventsConnectionSlots
@@ -616,6 +621,64 @@ func (a *App) runBrowserHTTPHandlerWithContext(ctx context.Context, user any, cl
 	a.runBrowserHTTPHandler(client, requestID, handler, req.WithContext(browserRPCContext(ctx, user, client)))
 }
 
+// enqueueBrowserEvent never performs network I/O on the event producer path.
+// A saturated client is disconnected so the browser can reconnect and resync its
+// active page from the authoritative HTTP/WebSocket snapshot endpoints.
+func enqueueBrowserEvent(client *browserEventClient, event map[string]any) (accepted, overflow bool) {
+	if client == nil || client.eventQueue == nil {
+		return false, false
+	}
+	if client.ctx != nil {
+		select {
+		case <-client.ctx.Done():
+			return false, false
+		default:
+		}
+	}
+	select {
+	case client.eventQueue <- event:
+		return true, false
+	default:
+		if client.cancel != nil {
+			client.cancel()
+		}
+		if client.conn != nil {
+			_ = client.conn.Close()
+		}
+		return false, true
+	}
+}
+
+// runBrowserEventWriter is the sole asynchronous event writer for one browser.
+// The bounded queue prevents a slow client from stalling Agent telemetry or other
+// publishers; cancellation/connection close releases a writer blocked on I/O.
+func (a *App) runBrowserEventWriter(client *browserEventClient) {
+	ctx := client.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case event := <-client.eventQueue:
+			if ctx.Err() != nil {
+				return
+			}
+			if err := client.writeJSON(event); err != nil {
+				fmt.Printf("browser_ws: event write failed user=%q event_type=%v: %v\n", client.username, event["type"], err)
+				if client.cancel != nil {
+					client.cancel()
+				}
+				if client.conn != nil {
+					_ = client.conn.Close()
+				}
+				return
+			}
+		}
+	}
+}
+
 func (a *App) publishBrowserEvent(event map[string]any) {
 	a.browserWSMu.Lock()
 	clients := make([]*browserEventClient, 0, len(a.browserWSClients))
@@ -624,12 +687,8 @@ func (a *App) publishBrowserEvent(event map[string]any) {
 	}
 	a.browserWSMu.Unlock()
 	for _, client := range clients {
-		if err := client.writeJSON(event); err != nil {
-			fmt.Printf("browser_ws: event write failed user=%q event_type=%v: %v\n", client.username, event["type"], err)
-			a.browserWSMu.Lock()
-			delete(a.browserWSClients, client)
-			a.browserWSMu.Unlock()
-			_ = client.conn.Close()
+		if _, overflow := enqueueBrowserEvent(client, event); overflow {
+			fmt.Printf("browser_ws: event queue full; disconnecting slow client user=%q event_type=%v\n", client.username, event["type"])
 		}
 	}
 }
