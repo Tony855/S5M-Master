@@ -1,6 +1,14 @@
 #!/usr/bin/env sh
 set -eu
 ROOT="$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)"
+for variant in standard routeros; do
+  case "$variant" in
+    standard) services="$ROOT/agent/services" ;;
+    routeros) services="$ROOT/agent/routeros/services" ;;
+  esac
+  test -f "$services/mihomo/dependencies.d/agent"
+  test ! -e "$services/agent/dependencies.d/mihomo"
+done
 TMP="$(mktemp -d)"
 SERVICE_PID=
 cleanup() {
