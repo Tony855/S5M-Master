@@ -90,6 +90,25 @@ func TestRecoveryPreparedJournalNeverRestoresPreviousSnapshot(t *testing.T){
  if _,err:=os.Stat(configTransactionRecoveryPath());err!=nil{t.Fatalf("journal should remain until Master ACK: %v",err)}
 }
 
+func TestRecoverStagedJournalPreservesPendingActivationReceipt(t *testing.T) {
+ setupConfigTransactionFixture(t)
+ if err := initializeAgentRuntimeLifecycleState(); err != nil { t.Fatal(err) }
+ digest := testRuntimeDigest('e')
+ if err := beginAgentManagedPolicyApply(3, "staged-activation-3", digest); err != nil { t.Fatal(err) }
+ if err := markAgentManagedPolicyApplied(3, "staged-activation-3", digest); err != nil { t.Fatal(err) }
+ if err := acknowledgeAgentManagedPolicy(3, "staged-activation-3", digest); err != nil { t.Fatal(err) }
+ if err := activateAgentManagedPolicy(3, "staged-activation-3", digest); err != nil { t.Fatal(err) }
+ record := configTransactionRecoveryRecord{Version: 1, Phase: "staged"}
+ if err := writeConfigTransactionRecoveryRecord(record); err != nil { t.Fatal(err) }
+ if err := recoverInterruptedConfigTransaction(); err != nil { t.Fatal(err) }
+ state, err := readAgentRuntimeLifecycleState(); if err != nil { t.Fatal(err) }
+ if state.Mode != agentRuntimeManaged || !state.ActivationReceiptPending { t.Fatalf("activation receipt was not preserved: %+v", state) }
+ if _, err := os.Stat(configTransactionRecoveryPath()); err != nil { t.Fatalf("staged journal must remain until receipt ACK: %v", err) }
+ if err := acknowledgeAgentManagedActivationReceipt(3, "staged-activation-3", digest); err != nil { t.Fatal(err) }
+ if err := recoverInterruptedConfigTransaction(); err != nil { t.Fatal(err) }
+ if _, err := os.Stat(configTransactionRecoveryPath()); !os.IsNotExist(err) { t.Fatalf("journal should be cleaned after durable activation ACK: %v", err) }
+}
+
 func TestRecoveryJournalRemovalFailureIsReported(t *testing.T){
  dir:=t.TempDir();t.Setenv("MIHOMO_HOME",dir)
  writeRecoveryFixtureFile(t,configTransactionRecoveryPath(),[]byte("journal"))
