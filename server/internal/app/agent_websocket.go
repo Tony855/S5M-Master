@@ -1096,9 +1096,9 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			case "config.request":
 				err = a.sendAgentWSConfig(r.Context(), conn, machineCode, msg)
 			case "command.request":
-				err = a.sendAgentWSCommand(conn, machineCode, msg.ID)
+				err = a.sendAgentWSCommand(r.Context(), conn, machineCode, msg.ID)
 			case "command.ack":
-				err = a.ackAgentWSCommand(machineCode, msg.ID, msg.CommandStatus, msg.Message, msg.Config)
+				err = a.ackAgentWSCommand(r.Context(), machineCode, msg.ID, msg.CommandStatus, msg.Message, msg.Config)
 			case "config.ack":
 				err = a.ackAgentWSApply(machineCode, msg)
 			case "config.activated":
@@ -1552,8 +1552,10 @@ func (a *App) lockAgentWSCommand(machineCode string) func() {
 	return unlock
 }
 
-func (a *App) sendAgentWSCommand(conn *websocket.Conn, machineCode, requestID string) error {
-	settings, err := a.store.GetSettings()
+func (a *App) sendAgentWSCommand(parent context.Context, conn *websocket.Conn, machineCode, requestID string) error {
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	settings, err := a.store.GetSettingsContext(ctx)
 	if err != nil {
 		return err
 	}
@@ -1574,7 +1576,9 @@ func (a *App) sendAgentWSCommand(conn *websocket.Conn, machineCode, requestID st
 
 // ackAgentWSCommand persists an ACK only for the currently pending command.
 // Duplicate ACKs are accepted only when the prior result has the same command ID.
-func (a *App) ackAgentWSCommand(machineCode, commandID, status, message, config string) error {
+func (a *App) ackAgentWSCommand(parent context.Context, machineCode, commandID, status, message, config string) error {
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
 	if strings.TrimSpace(commandID) == "" || (status != "success" && status != "failed") || len(message) > 2048 {
 		return fmt.Errorf("命令 ID、状态或结果消息无效")
 	}
@@ -1582,7 +1586,7 @@ func (a *App) ackAgentWSCommand(machineCode, commandID, status, message, config 
 	// local filesystem paths before persisting it or publishing it to the UI.
 	message = sanitizeAgentWebSocketText(message)
 	if len(config) > 8<<10 { return fmt.Errorf("Agent 返回的配置数据超过 8 KiB") }
-	_, matched, err := a.store.AckAgentCommandWithConfig(machineCode, commandID, status, message, config, time.Now().Unix())
+	_, matched, err := a.store.AckAgentCommandWithConfigContext(ctx, machineCode, commandID, status, message, config, time.Now().Unix())
 	if err != nil {
 		return fmt.Errorf("原子保存命令结果失败: %w", err)
 	}
