@@ -1673,7 +1673,12 @@ func TestAgentWebSocketDatabaseWaitCancellationReleasesAgentLock(t *testing.T) {
 	for _, messageType := range []string{"heartbeat", "telemetry"} {
 		t.Run(messageType, func(t *testing.T) {
 			app, code, token := websocketTestApp(t)
-			server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+			cancelRequestCh := make(chan context.CancelFunc, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ctx, cancel := context.WithCancel(r.Context())
+				cancelRequestCh <- cancel
+				app.handleAgentWebSocket(w, r.WithContext(ctx))
+			}))
 			defer server.Close()
 
 			header := http.Header{}
@@ -1686,6 +1691,7 @@ func TestAgentWebSocketDatabaseWaitCancellationReleasesAgentLock(t *testing.T) {
 			if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
 				t.Fatalf("read welcome: payload=%#v err=%v", welcome, err)
 			}
+			cancelRequest := <-cancelRequestCh
 
 			// Hold the only pool connection so the WebSocket persistence call
 			// blocks while retaining the per-Agent serialization lock.
@@ -1716,20 +1722,19 @@ func TestAgentWebSocketDatabaseWaitCancellationReleasesAgentLock(t *testing.T) {
 				time.Sleep(time.Millisecond)
 			}
 
-			// Closing the peer cancels the HTTP request context. The context-aware
-			// store call must release the Agent lock without waiting for pool release.
-			_ = conn.Close()
+			// Cancel the upgraded request while its DB operation is waiting for a
+			// pool connection. The Agent lock must be released before pool recovery.
+			cancelRequest()
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 			unlock, err := app.lockAgentWSCommandContext(ctx, code)
 			if err != nil {
-				t.Fatalf("Agent lock remained held after WebSocket disconnect cancelled database wait: %v", err)
+				t.Fatalf("Agent lock remained held after cancelled WebSocket database wait: %v", err)
 			}
 			unlock()
 		})
 	}
 }
-
 
 func TestDecodeAgentWSMessageRejectsAmbiguousJSONMembers(t *testing.T) {
 	valid := []byte(`{"type":"heartbeat","status":{"nested":[{"name":"one"},{"name":"two"}]}}`)
