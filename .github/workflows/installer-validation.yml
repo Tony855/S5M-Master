@@ -471,6 +471,238 @@ jobs:
           go vet ./...
           CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/S5M-Server .
 
+      - name: Run Agent list handler benchmarks
+        working-directory: server
+        run: go test ./internal/app -run '^
+    name: Validate local PostgreSQL 17 test runner
+    runs-on: ubuntu-latest
+    container:
+      image: postgres:17
+      options: --user root
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install runner prerequisites
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git openssl python3 tar gzip util-linux
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.23.x"
+          cache-dependency-path: server/go.sum
+
+      - name: Verify PostgreSQL 17 isolated-cluster prerequisites
+        run: |
+          test "$(id -u)" -eq 0
+          id postgres
+          test -d /var/lib/postgresql
+          for binary in initdb pg_ctl postgres; do
+            test -x "/usr/lib/postgresql/17/bin/$binary"
+          done
+          command -v runuser
+          command -v openssl
+          command -v python3
+
+      - name: Run the production-default local PostgreSQL 17 test path
+        run: |
+          env -u S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE \
+            bash scripts/lib/run-postgres-tests.sh "$GITHUB_WORKSPACE/server" 1 1 50
+
+  validate-agent-runtime:
+    name: Validate S5M-Agent runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: agent/go.mod
+          cache: true
+          cache-dependency-path: agent/go.sum
+      - name: Validate Agent shell entrypoints
+        run: |
+          sh -n agent/healthcheck.sh
+          sh -n agent/healthcheck-routeros.sh
+          sh -n agent/tests/mihomo-init-safety.sh
+          sh -n agent/services/mihomo/run
+          sh -n agent/routeros/services/mihomo/run
+          sh -n agent/tests/mihomo-s6-lifecycle.sh
+          sh -n agent/routeros/tests/persistent-volume-init.sh
+      - name: Validate Mihomo initialization safety
+        run: sh agent/tests/mihomo-init-safety.sh
+      - name: Assert Agent has no SmartDNS command or telemetry entrypoint
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path("agent/main.go").read_text(encoding="utf-8")
+          tests = Path("agent/main_test.go").read_text(encoding="utf-8")
+          assert 'case "read_smartdns_config":' not in source
+          assert 'case "configure_smartdns":' not in source
+          assert 'case "set_smartdns_enabled":' not in source
+          assert "collectSmartDNSStatus(status)" not in source
+          assert "PROCESS-NAME,smartdns" not in source
+          assert "smartdns_config_sha256" not in source
+          assert "smartdns_sha256" not in source
+          assert "smartdns_yaml" not in source
+          assert "smartdns_applied_sha256" not in source
+          assert "IngressContract" not in source
+          assert "TestDecodeAgentWSJSONStrictRejectsRemovedSmartDNSCommandPayload" in tests
+          lifecycle = Path("agent/runtime_lifecycle.go").read_text(encoding="utf-8")
+          transaction = Path("agent/config_transaction.go").read_text(encoding="utf-8")
+          recovery = Path("agent/config_transaction_recovery.go").read_text(encoding="utf-8")
+          isolation = Path("agent/authorization_revocation_isolation_v2.go").read_text(encoding="utf-8")
+          network = Path("agent/authorization_revocation_network_v2.go").read_text(encoding="utf-8")
+          for retired in ("agentSupportsSmartDNS", "smartDNSFeatureSupported", "smartDNSConfigPath", "smartDNSServiceStart"):
+              assert retired not in lifecycle + transaction + isolation + network
+          for path in ("agent/smartdns_runtime.go", "agent/smartdns_ingress_attestation.go",
+                       "agent/smartdns_ingress_observation.go", "agent/smartdns_per_client_ingress_validation.go",
+                       "agent/default-config-no-smartdns.yaml", "agent/healthcheck-no-smartdns.sh"):
+              assert not Path(path).exists(), f"retired Agent runtime file remains: {path}"
+          assert "smartdns" in recovery  # legacy journal reader only; old volume state is ignored safely
+          compatibility_files = {"legacy_mihomo_migration.go", "config_transaction_recovery.go", "runtime_lifecycle.go"}
+          for path in Path("agent").glob("*.go"):
+              if path.name.endswith("_test.go") or path.name in compatibility_files:
+                  continue
+              assert "smartdns" not in path.read_text(encoding="utf-8").lower(), f"SmartDNS runtime reference remains in {path}"
+          assert not list(Path("agent").glob("smartdns_*.go"))
+          assert "15-legacy-mihomo-migrate" in Path("agent/Dockerfile.routeros").read_text(encoding="utf-8")
+          for path in ("agent/Dockerfile", "agent/Dockerfile.routeros", "agent/healthcheck.sh"):
+              assert "smartdns" not in Path(path).read_text(encoding="utf-8").lower()
+          PY
+
+      - name: Install s6 for Mihomo service lifecycle validation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y s6
+      - name: Exercise standard and RouterOS s6 Mihomo service lifecycle
+        run: sh agent/tests/mihomo-s6-lifecycle.sh
+      - name: Run Agent unit tests
+        working-directory: agent
+        env:
+          GOTOOLCHAIN: local
+        run: go test ./...
+ -bench '^BenchmarkAgentListHandler
+    name: Validate local PostgreSQL 17 test runner
+    runs-on: ubuntu-latest
+    container:
+      image: postgres:17
+      options: --user root
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install runner prerequisites
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git openssl python3 tar gzip util-linux
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.23.x"
+          cache-dependency-path: server/go.sum
+
+      - name: Verify PostgreSQL 17 isolated-cluster prerequisites
+        run: |
+          test "$(id -u)" -eq 0
+          id postgres
+          test -d /var/lib/postgresql
+          for binary in initdb pg_ctl postgres; do
+            test -x "/usr/lib/postgresql/17/bin/$binary"
+          done
+          command -v runuser
+          command -v openssl
+          command -v python3
+
+      - name: Run the production-default local PostgreSQL 17 test path
+        run: |
+          env -u S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE \
+            bash scripts/lib/run-postgres-tests.sh "$GITHUB_WORKSPACE/server" 1 1 50
+
+  validate-agent-runtime:
+    name: Validate S5M-Agent runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: agent/go.mod
+          cache: true
+          cache-dependency-path: agent/go.sum
+      - name: Validate Agent shell entrypoints
+        run: |
+          sh -n agent/healthcheck.sh
+          sh -n agent/healthcheck-routeros.sh
+          sh -n agent/tests/mihomo-init-safety.sh
+          sh -n agent/services/mihomo/run
+          sh -n agent/routeros/services/mihomo/run
+          sh -n agent/tests/mihomo-s6-lifecycle.sh
+          sh -n agent/routeros/tests/persistent-volume-init.sh
+      - name: Validate Mihomo initialization safety
+        run: sh agent/tests/mihomo-init-safety.sh
+      - name: Assert Agent has no SmartDNS command or telemetry entrypoint
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path("agent/main.go").read_text(encoding="utf-8")
+          tests = Path("agent/main_test.go").read_text(encoding="utf-8")
+          assert 'case "read_smartdns_config":' not in source
+          assert 'case "configure_smartdns":' not in source
+          assert 'case "set_smartdns_enabled":' not in source
+          assert "collectSmartDNSStatus(status)" not in source
+          assert "PROCESS-NAME,smartdns" not in source
+          assert "smartdns_config_sha256" not in source
+          assert "smartdns_sha256" not in source
+          assert "smartdns_yaml" not in source
+          assert "smartdns_applied_sha256" not in source
+          assert "IngressContract" not in source
+          assert "TestDecodeAgentWSJSONStrictRejectsRemovedSmartDNSCommandPayload" in tests
+          lifecycle = Path("agent/runtime_lifecycle.go").read_text(encoding="utf-8")
+          transaction = Path("agent/config_transaction.go").read_text(encoding="utf-8")
+          recovery = Path("agent/config_transaction_recovery.go").read_text(encoding="utf-8")
+          isolation = Path("agent/authorization_revocation_isolation_v2.go").read_text(encoding="utf-8")
+          network = Path("agent/authorization_revocation_network_v2.go").read_text(encoding="utf-8")
+          for retired in ("agentSupportsSmartDNS", "smartDNSFeatureSupported", "smartDNSConfigPath", "smartDNSServiceStart"):
+              assert retired not in lifecycle + transaction + isolation + network
+          for path in ("agent/smartdns_runtime.go", "agent/smartdns_ingress_attestation.go",
+                       "agent/smartdns_ingress_observation.go", "agent/smartdns_per_client_ingress_validation.go",
+                       "agent/default-config-no-smartdns.yaml", "agent/healthcheck-no-smartdns.sh"):
+              assert not Path(path).exists(), f"retired Agent runtime file remains: {path}"
+          assert "smartdns" in recovery  # legacy journal reader only; old volume state is ignored safely
+          compatibility_files = {"legacy_mihomo_migration.go", "config_transaction_recovery.go", "runtime_lifecycle.go"}
+          for path in Path("agent").glob("*.go"):
+              if path.name.endswith("_test.go") or path.name in compatibility_files:
+                  continue
+              assert "smartdns" not in path.read_text(encoding="utf-8").lower(), f"SmartDNS runtime reference remains in {path}"
+          assert not list(Path("agent").glob("smartdns_*.go"))
+          assert "15-legacy-mihomo-migrate" in Path("agent/Dockerfile.routeros").read_text(encoding="utf-8")
+          for path in ("agent/Dockerfile", "agent/Dockerfile.routeros", "agent/healthcheck.sh"):
+              assert "smartdns" not in Path(path).read_text(encoding="utf-8").lower()
+          PY
+
+      - name: Install s6 for Mihomo service lifecycle validation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y s6
+      - name: Exercise standard and RouterOS s6 Mihomo service lifecycle
+        run: sh agent/tests/mihomo-s6-lifecycle.sh
+      - name: Run Agent unit tests
+        working-directory: agent
+        env:
+          GOTOOLCHAIN: local
+        run: go test ./...
+ -benchmem -count=1
+
   validate-local-postgres17-runner:
     name: Validate local PostgreSQL 17 test runner
     runs-on: ubuntu-latest
