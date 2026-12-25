@@ -97,11 +97,13 @@ assert.equal(counted.remote_online, 2);
 assert.equal(counted.mihomo_healthy, 1);
 assert.equal(counted.remote_mihomo_healthy, 1);
 
-const countHelperSource = source.match(/const withRemoteNodeCounts = \(current, nodes\) => \{[\\s\\S]*?\\n    \\};/);
-assert.ok(countHelperSource, 'remote node counters helper must exist');
-assert.equal(countHelperSource[0].includes('.filter('), false,
+const countHelperStart = source.indexOf('const withRemoteNodeCounts = (current, nodes) => {');
+const countHelperEnd = source.indexOf('\\n    };', countHelperStart);
+assert.ok(countHelperStart >= 0 && countHelperEnd > countHelperStart, 'remote node counters helper must exist');
+const countHelperSource = source.slice(countHelperStart, countHelperEnd);
+assert.equal(countHelperSource.includes('.filter('), false,
   'live node aggregate counters must not allocate separate filtered arrays');
-assert.match(countHelperSource[0], /for \\(const node of nodes\\)/,
+assert.match(countHelperSource, /for \\(const node of nodes\\)/,
   'live node aggregate counters must use one pass over the node list');
 
 assert.doesNotMatch(source, /const getMachineCount =/);
