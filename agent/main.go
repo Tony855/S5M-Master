@@ -2874,6 +2874,11 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 					}
 					break
 				}
+				if lifecycleState.Mode == agentRuntimeLocked && !lifecycleState.FailedApplyReceiptPending && lifecycleState.FailedApplyGeneration > 0 {
+					if err := cleanupFailedConfigTransactionArtifacts(); err != nil {
+						return recordAgentConfigSyncFailure(fmt.Errorf("清理已确认失败 Apply 的旧事务记录失败，拒绝覆盖新代际: %w", err))
+					}
+				}
 				if err := beginAgentManagedPolicyApplySerialized(configResponse.ConfigGeneration, configRequestID, configHash); err != nil {
 					return recordAgentConfigSyncFailure(err)
 				}
