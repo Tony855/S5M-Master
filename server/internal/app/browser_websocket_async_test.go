@@ -403,6 +403,27 @@ func TestPostgresBrowserRPCReadQueriesHonorContextCancellation(t *testing.T) {
 	db.SetMaxOpenConns(1)
 
 	store := &Store{db: &postgresDB{DB: db}}
+	cancelledCtx, cancelImmediately := context.WithCancel(context.Background())
+	cancelImmediately()
+	cancelledReads := []struct {
+		name string
+		read func() error
+	}{
+		{"setting", func() error { _, err := store.GetSettingContext(cancelledCtx, "probe"); return err }},
+		{"settings", func() error { _, err := store.GetSettingsContext(cancelledCtx); return err }},
+		{"agent settings", func() error { _, err := store.GetAgentSettingsContext(cancelledCtx); return err }},
+		{"node config batch", func() error { _, err := store.ListNodeConfigYAMLContext(cancelledCtx, []string{"probe"}); return err }},
+		{"proxies", func() error { _, err := store.ListProxiesContext(cancelledCtx); return err }},
+		{"registered Agents", func() error { _, err := store.ListRegisteredAgentMachineCodesContext(cancelledCtx); return err }},
+		{"node config", func() error { _, err := store.GetNodeConfigContext(cancelledCtx, "probe"); return err }},
+		{"proxy bindings", func() error { _, err := store.ListProxiesWithAgentBindingsContext(cancelledCtx); return err }},
+	}
+	for _, read := range cancelledReads {
+		if err := read.read(); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s query error=%v, want context.Canceled", read.name, err)
+		}
+	}
+
 	hold, err := db.Begin()
 	if err != nil {
 		t.Fatalf("hold the only PostgreSQL connection: %v", err)
