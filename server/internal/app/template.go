@@ -192,7 +192,7 @@ func (a *App) handleSaveMihomoTemplateDraft(w http.ResponseWriter, r *http.Reque
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if err := a.store.UpdateSettingsContext(r.Context(),map[string]string{"mihomo_template_draft": in.YAML}); err != nil {
+	if err := a.store.UpdateSettingsContext(r.Context(), map[string]string{"mihomo_template_draft": in.YAML}); err != nil {
 		writeErr(w, 500, "保存模板草稿失败")
 		return
 	}
