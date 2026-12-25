@@ -644,8 +644,6 @@ createApp({
                 updated_at: formatAgentTimestamp(receivedAt)
               };
               agentEntries.value.splice(agentIndex, 1, updated);
-            } else {
-              loadAgentsData();
             }
           } else if (message.type === 'agent.telemetry.updated' && message.machine_code) {
             const code = String(message.machine_code);
