@@ -195,7 +195,6 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 	a.browserWSClients[client] = struct{}{}
 	a.browserWSMu.Unlock()
 	go a.runBrowserRPCWorker(client, browserEventsRPCSlots)
-	go a.runBrowserEventWriter(client)
 	defer func() {
 		cancelClient()
 		<-browserEventsConnectionSlots
@@ -205,7 +204,12 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		_ = conn.Close()
 		fmt.Printf("browser_ws: closed user=%q duration_ms=%d\n", client.username, time.Since(connectedAt).Milliseconds())
 	}()
-	_ = client.writeJSON(map[string]any{"type": "connected", "at": time.Now().Unix()})
+	if err := client.writeJSON(map[string]any{"type": "connected", "at": time.Now().Unix()}); err != nil {
+		return
+	}
+	// Start event delivery only after the connection banner is written, so an
+	// event queued during registration cannot overtake the initial connected frame.
+	go a.runBrowserEventWriter(client)
 	// WebSocket is the primary live control channel. HTTP remains the
 	// authentication/ticket, initial snapshot, health, and recovery path.
 	conn.SetReadLimit(browserEventsMaxMessageBytes)
