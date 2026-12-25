@@ -569,8 +569,8 @@ func TestBuildConfigNormalizesPersistedProxyFields(t *testing.T) {
 
 func TestMergeManagedRuleValuesRequiresOneTerminalMatchAndValidCustomRules(t *testing.T) {
 	generated := []any{
-		"DOMAIN-SUFFIX,v2net.cc,DIRECT",
 		"DOMAIN,controller.example.com,DIRECT",
+		"DOMAIN-SUFFIX,v2net.cc,DIRECT",
 		"MATCH,REJECT",
 	}
 	for _, tc := range []struct {
@@ -591,7 +591,7 @@ func TestMergeManagedRuleValuesRequiresOneTerminalMatchAndValidCustomRules(t *te
 		name string
 		generated []any
 	}{
-		{name: "missing terminal", generated: []any{"DOMAIN-SUFFIX,v2net.cc,DIRECT"}},
+		{name: "missing terminal", generated: []any{"DOMAIN,controller.example.com,DIRECT", "DOMAIN-SUFFIX,v2net.cc,DIRECT"}},
 		{name: "multiple terminals", generated: []any{"MATCH,DIRECT", "MATCH,REJECT"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -602,6 +602,7 @@ func TestMergeManagedRuleValuesRequiresOneTerminalMatchAndValidCustomRules(t *te
 	}
 
 	merged, err := mergeManagedRuleValues([]any{
+		"DOMAIN-SUFFIX,v2net.cc,DIRECT",
 		"DOMAIN-SUFFIX,custom.example,DIRECT",
 		"MATCH,DIRECT",
 		"DOMAIN-SUFFIX,custom.example,DIRECT",
@@ -633,8 +634,8 @@ proxies:
   - name: managed-proxy
     type: http
 rules:
-  - DOMAIN-SUFFIX,v2net.cc,DIRECT
   - DOMAIN,controller.example.com,DIRECT
+  - DOMAIN-SUFFIX,v2net.cc,DIRECT
   - MATCH,REJECT
 `
 
@@ -642,7 +643,7 @@ rules:
 	if err != nil {
 		t.Fatalf("合并全局配置失败: %v", err)
 	}
-	for _, want := range []string{"mode: rule", "mixed-port: 7890", "enable: true", "managed-proxy", "DOMAIN-SUFFIX,v2net.cc,DIRECT", "DOMAIN,controller.example.com,DIRECT", "DOMAIN-SUFFIX,custom.example,DIRECT", "MATCH,REJECT"} {
+	for _, want := range []string{"mode: rule", "mixed-port: 7890", "enable: true", "managed-proxy", "DOMAIN,controller.example.com,DIRECT", "DOMAIN-SUFFIX,v2net.cc,DIRECT", "DOMAIN-SUFFIX,custom.example,DIRECT", "MATCH,REJECT"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("合并配置缺少 %q:\n%s", want, got)
 		}
@@ -650,7 +651,8 @@ rules:
 	if strings.Contains(got, "stale-proxy") || strings.Contains(got, "MATCH,DIRECT") || strings.Contains(got, "GEOIP,CN,DIRECT") {
 		t.Fatalf("严格规则模式必须移除旧终结 MATCH/DIRECT 和大陆自动直连:\n%s", got)
 	}
-	if strings.Index(got, "DOMAIN-SUFFIX,v2net.cc,DIRECT") > strings.Index(got, "DOMAIN-SUFFIX,custom.example,DIRECT") ||
+	if strings.Index(got, "DOMAIN,controller.example.com,DIRECT") > strings.Index(got, "DOMAIN-SUFFIX,v2net.cc,DIRECT") ||
+		strings.Index(got, "DOMAIN-SUFFIX,v2net.cc,DIRECT") > strings.Index(got, "DOMAIN-SUFFIX,custom.example,DIRECT") ||
 		strings.Index(got, "DOMAIN-SUFFIX,custom.example,DIRECT") > strings.Index(got, "MATCH,REJECT") {
 		t.Fatalf("系统直连规则、自定义规则、最终 MATCH 顺序错误:\n%s", got)
 	}
@@ -859,7 +861,7 @@ func TestBuildConfigRoutesConfiguredDoHThroughProxy(t *testing.T) {
 		"listen: 127.0.0.1:5353",
 		"fake-ip-range: 198.18.0.1/16",
 		"fake-ip-range6: fdfe:dcba:9876::1/64",
-		"DOMAIN-SUFFIX,v2net.cc,DIRECT",
+		"DOMAIN,bind.v2net.cc,DIRECT",
 		"DOMAIN-SUFFIX,dns.alidns.com,PROXY",
 		"DOMAIN-SUFFIX,doh.pub,PROXY",
 		"DOMAIN-SUFFIX,dns.cloudflare.com,PROXY",
@@ -879,7 +881,7 @@ func TestBuildConfigWithoutProxyKeepsDNSBootstrapValid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildConfigFromProxies() error = %v", err)
 	}
-	for _, want := range []string{"listen: 127.0.0.1:5353", "nameserver:", "rcode://refused", "tls://223.5.5.5", "tls://223.6.6.6", "DOMAIN-SUFFIX,v2net.cc,DIRECT"} {
+	for _, want := range []string{"listen: 127.0.0.1:5353", "nameserver:", "rcode://refused", "tls://223.5.5.5", "tls://223.6.6.6", "DOMAIN,bind.v2net.cc,DIRECT"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("default DNS configuration missing %q:\n%s", want, got)
 		}

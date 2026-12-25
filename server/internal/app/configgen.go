@@ -514,8 +514,12 @@ func buildConfigFromProxiesWithMode(proxies []Proxy, machineCode, secret, routin
 		proxyGroupsYAML = "\n" + indent(string(groupBytes), "    ")
 	}
 
-	rules := []string{"DOMAIN-SUFFIX,v2net.cc,DIRECT"}
-	// Keep Agent-to-controller HTTPS/WebSocket traffic direct under TUN strict-route.
+	// The complete v2net.cc domain family is intentionally routed DIRECT.
+	// Keep the exact controller hostname rule as an additional bootstrap guarantee.
+	rules := []string{}
+	if strings.TrimSpace(controllerHost) == "" {
+		controllerHost = "bind.v2net.cc"
+	}
 	if controllerHost != "" {
 		if ip := net.ParseIP(controllerHost); ip != nil {
 			bits := 32
@@ -527,6 +531,9 @@ func buildConfigFromProxiesWithMode(proxies []Proxy, machineCode, secret, routin
 			rules = append(rules, fmt.Sprintf("DOMAIN,%s,DIRECT", controllerHost))
 		}
 	}
+	// The full v2net.cc domain family intentionally uses DIRECT, after the
+	// exact controller rule to match Agent runtime normalization.
+	rules = append(rules, "DOMAIN-SUFFIX,v2net.cc,DIRECT")
 
 	// Mihomo's own DoH bootstrap uses independent literal-IP DNS.
 	if len(outs) > 0 && routingMode != "global" && routingMode != "return" {
@@ -650,7 +657,7 @@ func buildConfigFromProxiesWithMode(proxies []Proxy, machineCode, secret, routin
 // mergeManagedProxySections keeps the Agent's per-node YAML settings but refreshes
 // proxies/rules from the authoritative proxy database before node Apply.
 // mergeManagedRuleValues keeps operator rules ahead of the generated terminal MATCH.
-// System bypasses (v2net.cc/controller) and generated safety rules remain first.
+// The exact controller bypass and generated safety rules remain first.
 // Operator-provided MATCH rules are ignored so they cannot shadow the final policy.
 func mergeManagedRuleValues(customValue, generatedValue any) ([]any, error) {
 	generated, ok := generatedValue.([]any)

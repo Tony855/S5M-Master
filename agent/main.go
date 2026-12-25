@@ -526,45 +526,44 @@ func controllerHostFromMihomoRules(cfg map[string]interface{}) string {
 }
 
 func ensureV2NetDirectRule(cfg map[string]interface{}, controllerHosts ...string) bool {
-	if cfg == nil { return false }
+	if cfg == nil {
+		return false
+	}
 	host := ""
-	if len(controllerHosts) > 0 { host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(controllerHosts[0])), ".") }
-	if host == "" { host = "bind.v2net.cc" }
-	if host == "" || net.ParseIP(host) != nil || strings.ContainsAny(host, ", \t\r\n/*+") { return false }
+	if len(controllerHosts) > 0 {
+		host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(controllerHosts[0])), ".")
+	}
+	if host == "" {
+		host = "bind.v2net.cc"
+	}
+	if host == "" || net.ParseIP(host) != nil || strings.ContainsAny(host, ", \t\r\n/*+") {
+		return false
+	}
+
 	raw, ok := cfg["rules"].([]interface{})
-	if !ok { raw = []interface{}{} }
-	rule := "DOMAIN," + host + ",DIRECT"
-	changed := false
-	next := make([]interface{}, 0, len(raw)+1)
-	count, firstAt := 0, -1
+	if !ok {
+		raw = []interface{}{}
+	}
+	exactRule := "DOMAIN," + host + ",DIRECT"
+	suffixRule := "DOMAIN-SUFFIX,v2net.cc,DIRECT"
+
+	// The exact controller rule must win first; the intentionally broad
+	// v2net.cc DIRECT rule follows it and must survive every normalization.
+	next := make([]interface{}, 0, len(raw)+2)
+	next = append(next, exactRule, suffixRule)
 	for _, item := range raw {
 		value, isString := item.(string)
 		if isString {
 			trimmed := strings.TrimSpace(value)
-			if strings.EqualFold(trimmed, "DOMAIN-SUFFIX,v2net.cc,DIRECT") {
-				changed = true
-				continue
-			}
-			if strings.EqualFold(trimmed, rule) {
-				if firstAt < 0 { firstAt = len(next) }
-				count++
+			if strings.EqualFold(trimmed, exactRule) || strings.EqualFold(trimmed, suffixRule) {
 				continue
 			}
 		}
 		next = append(next, item)
 	}
-	if count != 1 { changed = true }
-	// Controller bypass must precede every user or generated routing rule,
-	// not merely the terminal MATCH; otherwise a broader rule can shadow it.
-	if count == 1 && firstAt == 0 && !changed {
-		cfg["rules"] = raw
-		return false
-	}
-	next = append(next, nil)
-	copy(next[1:], next)
-	next[0] = rule
+	changed := fmt.Sprint(next) != fmt.Sprint(raw)
 	cfg["rules"] = next
-	return true
+	return changed
 }
 
 func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...string) (bool, error) {

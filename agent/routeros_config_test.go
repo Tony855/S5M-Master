@@ -149,8 +149,14 @@ tun:
 			t.Errorf("required bootstrap rule %q missing: %s", rule, got)
 		}
 	}
+	if _, exists := rulePositions["DOMAIN-SUFFIX,v2net.cc,DIRECT"]; !exists {
+		t.Fatalf("intentional v2net.cc suffix DIRECT rule is missing: %s", got)
+	}
+	if rulePositions["DOMAIN,bind.v2net.cc,DIRECT"] >= rulePositions["DOMAIN-SUFFIX,v2net.cc,DIRECT"] {
+		t.Fatalf("exact controller rule must precede v2net suffix DIRECT rule: %s", got)
+	}
 	if rulePositions["DOMAIN-SUFFIX,v2net.cc,DIRECT"] >= rulePositions["MATCH,PROXY"] {
-		t.Fatalf("controller direct rule must precede MATCH: %s", got)
+		t.Fatalf("v2net suffix DIRECT rule must precede MATCH: %s", got)
 	}
 }
 
