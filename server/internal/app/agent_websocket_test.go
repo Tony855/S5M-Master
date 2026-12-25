@@ -2068,15 +2068,27 @@ func TestAgentWebSocketProcessesHighFrequencyTelemetryBurst(t *testing.T) {
 			t.Fatalf("write telemetry frame %d: %v", i, err)
 		}
 	}
+	// Wait until the server has consumed the entire burst before closing the
+	// socket or httptest server. A successful WriteJSON only means the frame
+	// reached the local network stack, not that the handler processed it.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		app.agentWSMu.Lock()
+		gotSeq := app.agentTelemetrySeq[code]
+		app.agentWSMu.Unlock()
+		if gotSeq == frames {
+			break
+		}
+		if time.Now().After(deadline) {
+			conn.Close()
+			server.Close()
+			t.Fatalf("processed telemetry sequence = %d, want %d", gotSeq, frames)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "test complete"), time.Now().Add(time.Second))
 	_ = conn.Close()
 	server.Close()
-
-	app.agentWSMu.Lock()
-	gotSeq := app.agentTelemetrySeq[code]
-	app.agentWSMu.Unlock()
-	if gotSeq != frames {
-		t.Fatalf("processed telemetry sequence = %d, want %d", gotSeq, frames)
-	}
 
 	settings, err := app.store.GetSettings()
 	if err != nil {
