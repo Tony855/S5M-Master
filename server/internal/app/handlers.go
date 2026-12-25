@@ -1369,7 +1369,7 @@ func (a *App) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 	// The per-node lock fences concurrent heartbeats, commands, ACKs and
 	// reconnects. Keep the global session mutex free while PostgreSQL revokes the
 	// credential and removes its associated records.
-	if err := a.store.DeleteAgentBinding(code); err != nil {
+	if err := a.store.DeleteAgentBindingContext(r.Context(), code); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, "Agent 绑定不存在")
 			return
