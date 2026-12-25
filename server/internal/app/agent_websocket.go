@@ -1427,6 +1427,11 @@ func (a *App) ackAgentWSActivated(machineCode string, msg agentWSMessage) error 
 }
 
 // sendAgentWSCommand redelivers the persisted pending command until an ACK is stored.
+type agentWSCommandLock struct {
+	gate chan struct{}
+	refs int
+}
+
 // lockAgentWSCommandContext preserves per-Agent command ordering while allowing
 // unrelated Agents to proceed. Waiters can abandon acquisition on cancellation.
 func (a *App) lockAgentWSCommandContext(ctx context.Context, machineCode string) (func(), error) {
