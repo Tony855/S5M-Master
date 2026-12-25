@@ -59,15 +59,13 @@ dns:
     - tls://223.6.6.6
   respect-rules: true
   nameserver:
-    - tls://223.5.5.5
-    - tls://223.6.6.6
+    - rcode://refused
   nameserver-policy:
-    "+.v2net.cc":
-      - tls://223.5.5.5
-      - tls://223.6.6.6
     "geosite:cn":
-      - tls://223.5.5.5
-      - tls://223.6.6.6
+      - https://dns.alidns.com/dns-query
+      - https://doh.pub/dns-query
+    "+.v2net.cc":
+      - tls://dns.alidns.com:853
 proxies: []
 proxy-groups: []
 rules:
