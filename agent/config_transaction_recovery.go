@@ -175,6 +175,22 @@ func readConfigTransactionRecoveryRecord() (configTransactionRecoveryRecord, err
  return record, nil
 }
 
+// cleanupFailedConfigTransactionArtifacts is called only after the exact
+// failed Apply receipt has been durably acknowledged by Master. It never
+// restores policy files; it removes only sidecars and the journal owned by
+// the terminal failed transaction.
+func cleanupFailedConfigTransactionArtifacts() error {
+ for _, path := range []string{mihomoConfigPath(), managedRouteCIDRsPath(), controllerConfigPath()} {
+  if err := transactionRemoveBackup(path); err != nil {
+   return fmt.Errorf("清理失败 Apply 事务备份失败（记录保留）: %w", err)
+  }
+ }
+ if err := removeConfigTransactionRecoveryRecord(); err != nil {
+  return fmt.Errorf("清理失败 Apply 事务记录失败: %w", err)
+ }
+ return nil
+}
+
 func recoverInterruptedConfigTransaction() error {
  return recoverInterruptedConfigTransactionWithRuntimeChecks(true)
 }
