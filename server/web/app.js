@@ -96,8 +96,15 @@ createApp({
       };
     };
     const withRemoteNodeCounts = (current, nodes) => {
-      const online = nodes.filter(node => node.online === true).length;
-      const mihomoHealthy = nodes.filter(node => node.online === true && node.healthy === true).length;
+      // Count both aggregates in one pass. This runs on live heartbeat and
+      // telemetry updates, so avoid two filter passes and their temporary arrays.
+      let online = 0;
+      let mihomoHealthy = 0;
+      for (const node of nodes) {
+        if (node.online !== true) continue;
+        online++;
+        if (node.healthy === true) mihomoHealthy++;
+      }
       return { ...current, remote_nodes: nodes, agent_online: online, remote_online: online,
         mihomo_healthy: mihomoHealthy, remote_mihomo_healthy: mihomoHealthy };
     };
@@ -667,9 +674,12 @@ createApp({
             if (renderedAt - (telemetryLastRenderAt.get(code) || 0) < 450) return;
             telemetryLastReceivedAt.set(code, receivedAt);
             telemetryLastRenderAt.set(code, renderedAt);
-            const remoteNodes = Array.isArray(overview.value.remote_nodes) ? overview.value.remote_nodes.slice() : [];
+            const remoteNodes = Array.isArray(overview.value.remote_nodes) ? overview.value.remote_nodes : [];
             const remoteIndex = remoteNodes.findIndex(node => String(node.machine_code || '') === code);
             const index = agentEntries.value.findIndex(item => item.code === code);
+            // Normalize once and reuse the same timestamp/metrics for both views.
+            const telemetryFields = normalizeTelemetryFields(status, receivedAt);
+            const telemetryUpdatedAt = formatAgentTimestamp(Math.floor(receivedAt / 1000));
             if (remoteIndex >= 0 || index >= 0) {
               // Invalidate any in-flight Agent list snapshot even when this
               // telemetry event only updates agentEntries (not overview).
@@ -677,14 +687,15 @@ createApp({
             }
             if (remoteIndex >= 0) {
               const previousNode = remoteNodes[remoteIndex];
-              remoteNodes.splice(remoteIndex, 1, {
+              const updatedRemoteNodes = remoteNodes.slice();
+              updatedRemoteNodes.splice(remoteIndex, 1, {
                 ...previousNode,
                 // Telemetry refreshes the displayed last-report time, but never
                 // changes Agent liveness or the authenticated heartbeat timestamp.
-                ...normalizeTelemetryFields(status, receivedAt),
-                updated_at: formatAgentTimestamp(Math.floor(receivedAt / 1000))
+                ...telemetryFields,
+                updated_at: telemetryUpdatedAt
               });
-              overview.value = { ...overview.value, remote_nodes: remoteNodes };
+              overview.value = { ...overview.value, remote_nodes: updatedRemoteNodes };
             } else if (!overviewResyncRequested) {
               // A telemetry frame can race the first overview snapshot after reconnect.
               // Coalesce unknown-node resyncs instead of issuing a request every 450ms.
@@ -695,8 +706,8 @@ createApp({
               const previous = agentEntries.value[index];
               agentEntries.value.splice(index, 1, {
                 ...previous,
-                ...normalizeTelemetryFields(status, receivedAt),
-                updated_at: formatAgentTimestamp(Math.floor(receivedAt / 1000))
+                ...telemetryFields,
+                updated_at: telemetryUpdatedAt
               });
             }
           } else if ((message.type === 'agent.command.updated' || message.type === 'agent.command.queued') && message.machine_code) {
