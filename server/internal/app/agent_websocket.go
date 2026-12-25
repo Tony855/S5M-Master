@@ -1035,15 +1035,21 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 					machineCode, telemetry["upload_speed"], telemetry["download_speed"], telemetry["upload_total"], telemetry["download_total"], telemetry["connections"], telemetry["telemetry_stale"], telemetry["traffic_error"], telemetry["connections_error"])
 			}
 			if shouldPersist {
-				settings, settingsErr := a.store.GetSettings()
-				if settingsErr != nil {
-					fmt.Printf("agent_ws: telemetry snapshot read failed machine_code=%q: %s\n", machineCode, safeAgentWebSocketError("读取统计快照", settingsErr))
-				} else {
+				// Bound both the snapshot read and write: this per-Agent lock also
+				// fences revocation and session replacement.
+				func() {
+					persistCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+					defer cancel()
+					settings, settingsErr := a.store.GetSettingsContext(persistCtx)
+					if settingsErr != nil {
+						fmt.Printf("agent_ws: telemetry snapshot read failed machine_code=%q: %s\\n", machineCode, safeAgentWebSocketError("读取统计快照", settingsErr))
+						return
+					}
 					var saved map[string]any
 					raw := strings.TrimSpace(settings["agent_status_"+machineCode])
 					if raw != "" {
 						if unmarshalErr := json.Unmarshal([]byte(raw), &saved); unmarshalErr != nil {
-							fmt.Printf("agent_ws: telemetry snapshot decode failed machine_code=%q: %s\n", machineCode, safeAgentWebSocketError("解析已有统计快照", unmarshalErr))
+							fmt.Printf("agent_ws: telemetry snapshot decode failed machine_code=%q: %s\\n", machineCode, safeAgentWebSocketError("解析已有统计快照", unmarshalErr))
 						}
 					}
 					if saved == nil {
@@ -1055,11 +1061,11 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 					saved["telemetry_received_at_ms"] = receivedAt.UnixMilli()
 					payload, marshalErr := json.Marshal(saved)
 					if marshalErr != nil {
-						fmt.Printf("agent_ws: telemetry snapshot encode failed machine_code=%q: %s\n", machineCode, safeAgentWebSocketError("序列化统计快照", marshalErr))
-					} else if updateErr := a.store.UpdateSettings(map[string]string{"agent_status_"+machineCode: string(payload)}); updateErr != nil {
-						fmt.Printf("agent_ws: telemetry snapshot persistence failed machine_code=%q: %s\n", machineCode, safeAgentWebSocketError("保存统计快照", updateErr))
+						fmt.Printf("agent_ws: telemetry snapshot encode failed machine_code=%q: %s\\n", machineCode, safeAgentWebSocketError("序列化统计快照", marshalErr))
+					} else if updateErr := a.store.UpdateSettingsContext(persistCtx, map[string]string{"agent_status_"+machineCode: string(payload)}); updateErr != nil {
+						fmt.Printf("agent_ws: telemetry snapshot persistence failed machine_code=%q: %s\\n", machineCode, safeAgentWebSocketError("保存统计快照", updateErr))
 					}
-				}
+				}()
 			}
 			unlockNode()
 			a.publishBrowserEvent(map[string]any{"type": "agent.telemetry.updated", "machine_code": machineCode, "event_seq": telemetryEventSeq, "received_at_ms": receivedAt.UnixMilli(), "status": telemetry})
@@ -1236,10 +1242,13 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		a.agentWSMu.Unlock()
-		if err := a.store.UpdateSettings(map[string]string{
+		persistCtx, cancelPersist := context.WithTimeout(r.Context(), 10*time.Second)
+		persistErr := a.store.UpdateSettingsContext(persistCtx, map[string]string{
 			"agent_lastseen_" + machineCode: now,
 			"agent_status_" + machineCode:   string(payload),
-		}); err != nil {
+		})
+		cancelPersist()
+		if persistErr != nil {
 			unlockNode()
 			_ = writeAgentWSJSON(conn, machineCode, map[string]string{
 				"type":    "error",
@@ -1248,6 +1257,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			})
 			continue
 		}
+
 		a.agentWSMu.Lock()
 		a.agentHeartbeatAt[machineCode] = receivedAt.UnixNano()
 		a.agentWSMu.Unlock()
