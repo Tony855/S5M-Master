@@ -162,8 +162,10 @@ assert.match(registerHandler[0], /CompleteAgentRegistration[\s\S]*writeJSON\(w, 
 
 const telemetryBranch = source.match(/else if \(message\.type === 'agent\.telemetry\.updated'[\s\S]*?(?=else if \(\(message\.type === 'agent\.command\.updated')/);
 assert.ok(telemetryBranch, 'live telemetry event handler must exist');
-assert.match(telemetryBranch[0], /\.\.\.normalizeTelemetryFields\(status, receivedAt\)/,
+assert.match(telemetryBranch[0], /const telemetryFields = normalizeTelemetryFields\(status, receivedAt\)/,
   'only timestamped telemetry events may update live Agent-list metrics');
+assert.equal(telemetryBranch[0].split('normalizeTelemetryFields(status, receivedAt)').length - 1, 1,
+  'each telemetry event must normalize metrics only once for both views');
 assert.match(telemetryBranch[0], /if \(remoteIndex >= 0 \|\| index >= 0\)[\s\S]*agentStatusRevision\+\+/,
   'telemetry that updates only the Agent list must invalidate an in-flight list snapshot');
 const commandBranch = source.match(/else if \(\(message\.type === 'agent\.command\.updated'[\s\S]*?(?=\n        \};)/);
