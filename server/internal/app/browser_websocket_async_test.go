@@ -629,3 +629,47 @@ func TestBrowserEventWriterPreservesPerClientQueueOrder(t *testing.T) {
 		}
 	}
 }
+
+
+func TestBrowserEventFanoutIsolatesSlowClientFromHealthyClients(t *testing.T) {
+	slowCtx, cancelSlow := context.WithCancel(context.Background())
+	defer cancelSlow()
+	slowClient := &browserEventClient{
+		username: "slow",
+		ctx: slowCtx,
+		cancel: cancelSlow,
+		eventQueue: make(chan map[string]any, 1),
+	}
+	// Fill the slow client's bounded queue before publishing. Its overflow
+	// must not prevent the same event from reaching any healthy client.
+	slowClient.eventQueue <- map[string]any{"type": "already-queued"}
+
+	healthyClients := []*browserEventClient{
+		{username: "healthy-a", eventQueue: make(chan map[string]any, 1)},
+		{username: "healthy-b", eventQueue: make(chan map[string]any, 1)},
+	}
+	app := &App{browserWSClients: map[*browserEventClient]struct{}{
+		slowClient: {},
+		healthyClients[0]: {},
+		healthyClients[1]: {},
+	}}
+
+	app.publishBrowserEvent(map[string]any{"type": "agent.telemetry.updated"})
+
+	if slowCtx.Err() == nil {
+		t.Fatal("slow client was not cancelled after its event queue overflowed")
+	}
+	for _, client := range healthyClients {
+		select {
+		case event := <-client.eventQueue:
+			if event["type"] != "agent.telemetry.updated" {
+				t.Errorf("client %q received event type %v", client.username, event["type"])
+			}
+		default:
+			t.Errorf("healthy client %q did not receive the published event", client.username)
+		}
+	}
+	if got := len(slowClient.eventQueue); got != 1 {
+		t.Errorf("slow client's queued event count=%d, want the original event only", got)
+	}
+}
