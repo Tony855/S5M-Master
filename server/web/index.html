@@ -501,6 +501,13 @@
             </div>
             <div class="card-panel" style="margin:0;padding:14px;background:var(--panel,rgba(127,127,127,.06));">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+                <strong>IPv6 支持</strong>
+                <el-switch v-model="configIpv6Enabled" @change="applyConfigQuickSettings" :disabled="!selectedConfigNode" />
+              </div>
+              <p class="section-hint" style="margin:8px 0 0;">控制当前 Agent 的 Mihomo IPv6 与 DNS AAAA/Fake-IP IPv6。关闭不会禁用宿主机内核 IPv6；保存配置后仍需单独应用。</p>
+            </div>
+            <div class="card-panel" style="margin:0;padding:14px;background:var(--panel,rgba(127,127,127,.06));">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
                 <strong>DNS 接管</strong>
                 <el-switch v-model="configDnsEnabled" @change="applyConfigQuickSettings" :disabled="!selectedConfigNode" />
               </div>
