@@ -565,8 +565,10 @@ createApp({
             }
             return;
           }
-          let message;
-          try { message = JSON.parse(event.data); } catch (_) { return; }
+          // The envelope is the event message too; reuse the parsed object.
+          // Parsing the same WebSocket payload twice adds avoidable work on
+          // high-frequency Agent status/telemetry streams.
+          const message = envelope;
           if (message.type === 'agent.binding.revoked' && message.machine_code) {
             const revokedCode = String(message.machine_code);
             // Invalidate snapshots already in flight: an older agents.list.get
