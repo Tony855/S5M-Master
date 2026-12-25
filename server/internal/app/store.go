@@ -461,7 +461,12 @@ func (s *Store) InvalidateRestoredSecurityState() error {
 }
 
 func (s *Store) UpdateSettings(updates map[string]string) error {
-	tx, err := s.db.Beginx()
+	return s.UpdateSettingsContext(context.Background(), updates)
+}
+
+// UpdateSettingsContext commits a settings batch while honoring request cancellation.
+func (s *Store) UpdateSettingsContext(ctx context.Context, updates map[string]string) error {
+	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -492,7 +497,7 @@ func (s *Store) UpdateSettings(updates map[string]string) error {
 	})
 	for _, k := range keys {
 		v := updates[k]
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
 			k, v,
 		); err != nil {
