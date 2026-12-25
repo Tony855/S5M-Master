@@ -507,7 +507,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			}
 			_ = client.writeJSON(reply)
 		case "agent.mihomo.update":
-			if err := a.queueAgentMihomoUpdate(rpcCtx, message.MachineCode, message.Version, message.SHA256); err != nil {
+			if err := a.queueAgentMihomoUpdateContext(rpcCtx, message.MachineCode, message.Version, message.SHA256); err != nil {
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": err.Error()})
 				return
 			}
