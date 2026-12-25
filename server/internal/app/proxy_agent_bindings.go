@@ -69,6 +69,12 @@ func (s *Store) ReplaceProxyAgentBindings(proxyID int64, machineCodes []string) 
 // every selected proxy. Validation and identity resolution happen before any
 // grant is revoked, so an invalid member cannot leave a partially updated batch.
 func (s *Store) ReplaceProxyAgentBindingsBatch(proxyIDs []int64, machineCodes []string) error {
+	return s.ReplaceProxyAgentBindingsBatchContext(context.Background(), proxyIDs, machineCodes)
+}
+
+// ReplaceProxyAgentBindingsBatchContext keeps the atomic grant replacement
+// cancellable without changing its deterministic lock order or revocation outbox.
+func (s *Store) ReplaceProxyAgentBindingsBatchContext(ctx context.Context, proxyIDs []int64, machineCodes []string) error {
 	if len(proxyIDs) == 0 || len(proxyIDs) > 500 {
 		return fmt.Errorf("请选择 1-500 个代理")
 	}
@@ -91,7 +97,7 @@ func (s *Store) ReplaceProxyAgentBindingsBatch(proxyIDs []int64, machineCodes []
 		selectedCodes[code] = struct{}{}
 	}
 
-	tx, err := s.db.BeginTxx(context.Background(), nil)
+	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("开始批量代理授权事务失败: %w", err)
 	}
@@ -101,7 +107,7 @@ func (s *Store) ReplaceProxyAgentBindingsBatch(proxyIDs []int64, machineCodes []
 	// this order before locking credentials and stable Agent identities.
 	for _, id := range ids {
 		var found int64
-		if err := tx.QueryRow("SELECT id FROM proxies WHERE id=? FOR UPDATE", id).Scan(&found); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT id FROM proxies WHERE id=? FOR UPDATE", id).Scan(&found); err != nil {
 			if err == sql.ErrNoRows {
 				return sql.ErrNoRows
 			}
@@ -113,7 +119,7 @@ func (s *Store) ReplaceProxyAgentBindingsBatch(proxyIDs []int64, machineCodes []
 	// may still be in progress, so the set is re-read after identity locks.
 	oldCodes := make(map[string]struct{})
 	for _, proxyID := range ids {
-		rows, err := tx.Query("SELECT a.machine_code FROM proxy_agent_bindings b JOIN agent_identities a ON a.agent_id=b.agent_id WHERE b.proxy_id=? AND b.state='active' ORDER BY a.machine_code", proxyID)
+		rows, err := tx.QueryContext(ctx, "SELECT a.machine_code FROM proxy_agent_bindings b JOIN agent_identities a ON a.agent_id=b.agent_id WHERE b.proxy_id=? AND b.state='active' ORDER BY a.machine_code", proxyID)
 		if err != nil {
 			return fmt.Errorf("读取代理 %d 旧授权失败: %w", proxyID, err)
 		}
@@ -150,7 +156,7 @@ func (s *Store) ReplaceProxyAgentBindingsBatch(proxyIDs []int64, machineCodes []
 	agentIDByCode := make(map[string]string, len(orderedCodes))
 	for _, code := range orderedCodes {
 		var credential string
-		credentialErr := tx.QueryRow("SELECT value FROM settings WHERE key=? FOR SHARE", "agent_machine_"+code).Scan(&credential)
+		credentialErr := tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE key=? FOR SHARE", "agent_machine_"+code).Scan(&credential)
 		if credentialErr != nil && credentialErr != sql.ErrNoRows {
 			return fmt.Errorf("锁定 Agent 专属凭据失败 (%s): %w", code, credentialErr)
 		}
@@ -162,7 +168,7 @@ func (s *Store) ReplaceProxyAgentBindingsBatch(proxyIDs []int64, machineCodes []
 
 		var agentID string
 		var registered bool
-		if err := tx.QueryRow("SELECT agent_id::text, registered_at IS NOT NULL FROM agent_identities WHERE machine_code=? FOR UPDATE", code).Scan(&agentID, &registered); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT agent_id::text, registered_at IS NOT NULL FROM agent_identities WHERE machine_code=? FOR UPDATE", code).Scan(&agentID, &registered); err != nil {
 			if err == sql.ErrNoRows {
 				return fmt.Errorf("Agent 稳定身份不存在，拒绝修改授权: %s", code)
 			}
@@ -184,7 +190,7 @@ func (s *Store) ReplaceProxyAgentBindingsBatch(proxyIDs []int64, machineCodes []
 	// Re-read and lock each active edge after all identity locks. A no-op
 	// replacement must not advance authorization revisions or invalidate Apply.
 	for _, proxyID := range ids {
-		rows, err := tx.Query("SELECT a.machine_code FROM proxy_agent_bindings b JOIN agent_identities a ON a.agent_id=b.agent_id WHERE b.proxy_id=? AND b.state='active' ORDER BY a.machine_code FOR UPDATE OF b", proxyID)
+		rows, err := tx.QueryContext(ctx, "SELECT a.machine_code FROM proxy_agent_bindings b JOIN agent_identities a ON a.agent_id=b.agent_id WHERE b.proxy_id=? AND b.state='active' ORDER BY a.machine_code FOR UPDATE OF b", proxyID)
 		if err != nil {
 			return fmt.Errorf("锁定代理 %d 现有授权失败: %w", proxyID, err)
 		}
@@ -239,11 +245,11 @@ func (s *Store) ReplaceProxyAgentBindingsBatch(proxyIDs []int64, machineCodes []
 	}
 
 	for _, change := range changes {
-		if _, err := tx.Exec("UPDATE proxy_agent_bindings SET state='revoked', revoked_at=CURRENT_TIMESTAMP WHERE proxy_id=? AND state='active'", change.proxyID); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE proxy_agent_bindings SET state='revoked', revoked_at=CURRENT_TIMESTAMP WHERE proxy_id=? AND state='active'", change.proxyID); err != nil {
 			return fmt.Errorf("撤销代理 %d 旧授权失败: %w", change.proxyID, err)
 		}
 		for _, code := range codes {
-			if _, err := tx.Exec("INSERT INTO proxy_agent_bindings(proxy_id,agent_id,state,revoked_at) VALUES (?,?::uuid,'active',NULL) ON CONFLICT(proxy_id,agent_id) DO UPDATE SET state='active',revoked_at=NULL", change.proxyID, agentIDByCode[code]); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO proxy_agent_bindings(proxy_id,agent_id,state,revoked_at) VALUES (?,?::uuid,'active',NULL) ON CONFLICT(proxy_id,agent_id) DO UPDATE SET state='active',revoked_at=NULL", change.proxyID, agentIDByCode[code]); err != nil {
 				return fmt.Errorf("写入代理 %d 新授权失败: %w", change.proxyID, err)
 			}
 		}
@@ -257,7 +263,7 @@ func (s *Store) ReplaceProxyAgentBindingsBatch(proxyIDs []int64, machineCodes []
 	revisions := make(map[string]int64, len(changedIDs))
 	for _, agentID := range changedIDs {
 		var revision int64
-		if err := tx.QueryRow("UPDATE agent_identities SET authorization_revision=authorization_revision+1 WHERE agent_id=?::uuid RETURNING authorization_revision", agentID).Scan(&revision); err != nil {
+		if err := tx.QueryRowContext(ctx, "UPDATE agent_identities SET authorization_revision=authorization_revision+1 WHERE agent_id=?::uuid RETURNING authorization_revision", agentID).Scan(&revision); err != nil {
 			return fmt.Errorf("递增 Agent 授权版本失败 (%s): %w", agentID, err)
 		}
 		revisions[agentID] = revision
@@ -271,7 +277,7 @@ func (s *Store) ReplaceProxyAgentBindingsBatch(proxyIDs []int64, machineCodes []
 		if len(removedByAgent[agentID]) != 0 {
 			continue
 		}
-		if _, err := tx.Exec("UPDATE agent_apply_transactions SET apply_state='failed', result_message='Agent proxy grant changed; pending Apply invalidated', rollback_state='authorization_changed', updated_at=CURRENT_TIMESTAMP WHERE agent_id=?::uuid AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))", agentID); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE agent_apply_transactions SET apply_state='failed', result_message='Agent proxy grant changed; pending Apply invalidated', rollback_state='authorization_changed', updated_at=CURRENT_TIMESTAMP WHERE agent_id=?::uuid AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))", agentID); err != nil {
 			return fmt.Errorf("使授权变更 Agent 的 pending Apply 失效失败 (%s): %w", agentID, err)
 		}
 	}
@@ -290,6 +296,11 @@ func (s *Store) ReplaceProxyAgentBindingsBatch(proxyIDs []int64, machineCodes []
 // exactly the requested active Agent set. It is a read-only preflight used to
 // avoid invalidating policy review state for a no-op bulk authorization request.
 func (s *Store) ProxyAgentBindingsMatch(proxyIDs []int64, machineCodes []string) (bool, error) {
+	return s.ProxyAgentBindingsMatchContext(context.Background(), proxyIDs, machineCodes)
+}
+
+// ProxyAgentBindingsMatchContext makes the no-op preflight cancellable.
+func (s *Store) ProxyAgentBindingsMatchContext(ctx context.Context, proxyIDs []int64, machineCodes []string) (bool, error) {
 	if len(proxyIDs) == 0 || len(proxyIDs) > 500 {
 		return false, fmt.Errorf("请选择 1-500 个代理")
 	}
@@ -306,7 +317,7 @@ func (s *Store) ProxyAgentBindingsMatch(proxyIDs []int64, machineCodes []string)
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
 	args := make([]any, len(ids))
 	for i, id := range ids { args[i] = id }
-	rows, err := s.db.Query(
+	rows, err := s.db.QueryContext(ctx,
 		"SELECT b.proxy_id,a.machine_code FROM proxy_agent_bindings b JOIN agent_identities a ON a.agent_id=b.agent_id WHERE b.state='active' AND b.proxy_id IN ("+placeholders+") ORDER BY b.proxy_id,a.machine_code",
 		args...,
 	)
@@ -332,17 +343,23 @@ func (s *Store) ProxyAgentBindingsMatch(proxyIDs []int64, machineCodes []string)
 }
 
 func (s *Store) ValidateProxyAgentCodes(machineCodes []string) error {
+	return s.ValidateProxyAgentCodesContext(context.Background(), machineCodes)
+}
+
+// ValidateProxyAgentCodesContext binds credential and identity validation to
+// the initiating request.
+func (s *Store) ValidateProxyAgentCodesContext(ctx context.Context, machineCodes []string) error {
 	codes, err := normalizeProxyAgentCodes(machineCodes)
 	if err != nil { return err }
 	for _, code := range codes {
 		var credential string
-		if err := s.db.QueryRow("SELECT value FROM settings WHERE key = ?", "agent_machine_"+code).Scan(&credential); err != nil {
+		if err := s.db.QueryRowContext(ctx, "SELECT value FROM settings WHERE key = ?", "agent_machine_"+code).Scan(&credential); err != nil {
 			if err == sql.ErrNoRows { return fmt.Errorf("Agent 未注册或已删除，拒绝授权: %s", code) }
 			return fmt.Errorf("读取 Agent 专属凭据失败: %w", err)
 		}
 		if strings.TrimSpace(credential) == "" { return fmt.Errorf("Agent 专属凭据为空，拒绝授权: %s", code) }
 		var identity string
-		if err := s.db.QueryRow("SELECT agent_id::text FROM agent_identities WHERE machine_code = ? AND registered_at IS NOT NULL", code).Scan(&identity); err != nil {
+		if err := s.db.QueryRowContext(ctx, "SELECT agent_id::text FROM agent_identities WHERE machine_code = ? AND registered_at IS NOT NULL", code).Scan(&identity); err != nil {
 			if err == sql.ErrNoRows { return fmt.Errorf("Agent 未注册，拒绝授权: %s", code) }
 			return fmt.Errorf("读取 Agent 身份失败: %w", err)
 		}

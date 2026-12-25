@@ -1542,6 +1542,12 @@ func (s *Store) SetAgentPolicyReview(machineCode, reason string) error {
 // the same transaction, so a previously delivered or redelivered stale
 // snapshot cannot become Managed after the review gate is set.
 func (s *Store) SetAgentPolicyReviews(reasons map[string]string) error {
+	return s.SetAgentPolicyReviewsContext(context.Background(), reasons)
+}
+
+// SetAgentPolicyReviewsContext atomically updates review gates and invalidates
+// pending Apply snapshots using the caller's cancellation context.
+func (s *Store) SetAgentPolicyReviewsContext(ctx context.Context, reasons map[string]string) error {
 	if len(reasons) == 0 {
 		return nil
 	}
@@ -1564,7 +1570,7 @@ func (s *Store) SetAgentPolicyReviews(reasons map[string]string) error {
 	}
 	sort.Strings(codes)
 
-	tx, err := s.db.Beginx()
+	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("启动 Agent 策略复核事务失败: %w", err)
 	}
@@ -1575,14 +1581,14 @@ func (s *Store) SetAgentPolicyReviews(reasons map[string]string) error {
 	// Apply creation and authorization revocation.
 	for _, code := range codes {
 		var credential string
-		credentialErr := tx.QueryRow(`
+		credentialErr := tx.QueryRowContext(ctx, `
 			SELECT value FROM settings WHERE key=$1 FOR SHARE
 		`, "agent_machine_"+code).Scan(&credential)
 		if credentialErr != nil && credentialErr != sql.ErrNoRows {
 			return fmt.Errorf("锁定 Agent 专属凭据失败 (%s): %w", code, credentialErr)
 		}
 		var agentID string
-		identityErr := tx.QueryRow(`
+		identityErr := tx.QueryRowContext(ctx, `
 			SELECT agent_id::text FROM agent_identities WHERE machine_code=$1 FOR UPDATE
 		`, code).Scan(&agentID)
 		if identityErr != nil && identityErr != sql.ErrNoRows {
@@ -1590,7 +1596,7 @@ func (s *Store) SetAgentPolicyReviews(reasons map[string]string) error {
 		}
 		reason := normalizedReasons[code]
 		if reason != "" && identityErr == nil {
-			if _, err := tx.Exec(`
+			if _, err := tx.ExecContext(ctx, `
 				UPDATE agent_apply_transactions
 				   SET apply_state='failed',
 				       rollback_state='not_attempted',
@@ -1604,7 +1610,7 @@ func (s *Store) SetAgentPolicyReviews(reasons map[string]string) error {
 				return fmt.Errorf("失效待复核 Agent Apply 快照失败 (%s): %w", code, err)
 			}
 		}
-		if _, err := tx.Exec(`
+		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO settings(key,value) VALUES($1,$2)
 			ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
 		`, agentPolicyReviewSettingPrefix+code, reason); err != nil {

@@ -200,7 +200,13 @@ func (a *App) getOrCreateMihomoSecretContext(ctx context.Context, key string) (s
 // policy input is changed. If the subsequent mutation fails, the gate remains
 // closed until an administrator retries policy review.
 func (a *App) markAuthorizedNodeConfigsPending() error {
-	settings, err := a.store.GetSettings()
+	return a.markAuthorizedNodeConfigsPendingContext(context.Background())
+}
+
+// markAuthorizedNodeConfigsPendingContext persists the fail-closed Apply gate
+// while honoring cancellation from the initiating request.
+func (a *App) markAuthorizedNodeConfigsPendingContext(ctx context.Context) error {
+	settings, err := a.store.GetSettingsContext(ctx)
 	if err != nil {
 		return fmt.Errorf("读取机器授权失败: %w", err)
 	}
@@ -219,7 +225,7 @@ func (a *App) markAuthorizedNodeConfigsPending() error {
 	if len(pending) == 0 {
 		return nil
 	}
-	if err := a.store.SetAgentPolicyReviews(pending); err != nil {
+	if err := a.store.SetAgentPolicyReviewsContext(ctx, pending); err != nil {
 		return fmt.Errorf("预先设置 Agent 策略 fail-closed 复核标记并失效旧 Apply 失败: %w", err)
 	}
 	return nil
@@ -228,7 +234,13 @@ func (a *App) markAuthorizedNodeConfigsPending() error {
 // syncAuthorizedNodeConfigs recomputes per-Agent candidates and marks missing or
 // changed policies for administrator review. It never writes node YAML or auto-Applys.
 func (a *App) syncAuthorizedNodeConfigs() error {
-	settings, err := a.store.GetSettings()
+	return a.syncAuthorizedNodeConfigsContext(context.Background())
+}
+
+// syncAuthorizedNodeConfigsContext recomputes policy candidates while keeping
+// every database operation tied to the initiating browser request.
+func (a *App) syncAuthorizedNodeConfigsContext(ctx context.Context) error {
+	settings, err := a.store.GetSettingsContext(ctx)
 	if err != nil {
 		return fmt.Errorf("读取机器授权失败: %w", err)
 	}
@@ -252,19 +264,19 @@ func (a *App) syncAuthorizedNodeConfigs() error {
 		pendingReview[machineCode] = "代理授权或路由输入已变化；候选配置正在复核，复核完成前禁止 Apply"
 	}
 	if len(pendingReview) > 0 {
-		if err := a.store.SetAgentPolicyReviews(pendingReview); err != nil {
+		if err := a.store.SetAgentPolicyReviewsContext(ctx, pendingReview); err != nil {
 			return fmt.Errorf("预先设置 Agent 策略 fail-closed 复核标记失败: %w", err)
 		}
 	}
 	sort.Strings(machineCodes)
 	for _, machineCode := range machineCodes {
-		generated, err := a.BuildConfigForMachine(machineCode)
+		generated, err := a.BuildConfigForMachineContext(ctx, machineCode)
 		if err != nil {
 			return fmt.Errorf("为机器 %s 生成配置失败: %w", machineCode, err)
 		}
 		// Existing complete per-node YAML is authoritative for TUN, DNS, ports and other settings.
 		// Proxy edits refresh only generated proxies/rules and preserve the node's secret.
-		existing, err := a.store.GetNodeConfig(machineCode)
+		existing, err := a.store.GetNodeConfigContext(ctx, machineCode)
 		if err != nil {
 			return fmt.Errorf("读取机器 %s 的独立配置失败: %w", machineCode, err)
 		}
@@ -330,7 +342,7 @@ func (a *App) syncAuthorizedNodeConfigs() error {
 	// Persist the complete review-marker batch atomically. If one Agent cannot
 	// be marked, no subset of Agents may be left with stale approval state.
 	if len(reviewUpdates) > 0 {
-		if err := a.store.SetAgentPolicyReviews(reviewUpdates); err != nil {
+		if err := a.store.SetAgentPolicyReviewsContext(ctx, reviewUpdates); err != nil {
 			return fmt.Errorf("原子更新 Agent 策略复核状态失败: %w", err)
 		}
 	}
