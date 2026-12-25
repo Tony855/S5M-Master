@@ -567,9 +567,8 @@ jobs:
                        "agent/default-config-no-smartdns.yaml", "agent/healthcheck-no-smartdns.sh"):
               assert not Path(path).exists(), f"retired Agent runtime file remains: {path}"
           assert "smartdns" not in recovery
-          compatibility_files = {"runtime_lifecycle.go"}
           for path in Path("agent").glob("*.go"):
-              if path.name.endswith("_test.go") or path.name in compatibility_files:
+              if path.name.endswith("_test.go"):
                   continue
               assert "smartdns" not in path.read_text(encoding="utf-8").lower(), f"SmartDNS runtime reference remains in {path}"
           assert not list(Path("agent").glob("smartdns_*.go"))
