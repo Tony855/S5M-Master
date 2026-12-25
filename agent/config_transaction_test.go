@@ -189,4 +189,5 @@ func TestConfigTransactionRollbackStateReportsOnlyObservedOutcomes(t *testing.T)
  if got:=configTransactionRollbackState(errors.New("unclassified"));got!="not_reported"{t.Fatalf("got %q",got)}
  if got:=configTransactionRollbackState(&configTransactionRollbackError{cause:errors.New("failed"),state:"succeeded"});got!="succeeded"{t.Fatalf("got %q",got)}
  if got:=configTransactionRollbackState(&configTransactionRollbackError{cause:errors.New("failed"),state:"failed"});got!="failed"{t.Fatalf("got %q",got)}
+ if got:=configTransactionRollbackState(&configTransactionRollbackError{cause:errors.New("failed"),state:"not_attempted"});got!="not_attempted"{t.Fatalf("got %q",got)}
 }
