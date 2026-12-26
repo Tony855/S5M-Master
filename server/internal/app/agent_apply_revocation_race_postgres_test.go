@@ -225,3 +225,56 @@ func TestPostgresAgentApplySnapshotFencesExactApprovedDraft(t *testing.T) {
 		}
 	})
 }
+
+
+func TestPostgresAgentApplyGenerationAdvancesPastAgentLifecycleWatermark(t *testing.T) {
+	store := openIsolatedRevocationTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	const machineCode = "apply-generation-watermark"
+	if err := store.UpdateSettings(map[string]string{
+		"agent_machine_" + machineCode: "generation-watermark-token",
+	}); err != nil {
+		t.Fatalf("seed Agent credential: %v", err)
+	}
+	agentID, err := store.EnsureAgentIdentity(ctx, machineCode)
+	if err != nil {
+		t.Fatalf("create Agent identity: %v", err)
+	}
+	if _, err := store.db.ExecContext(ctx,
+		"UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE agent_id=?::uuid", agentID); err != nil {
+		t.Fatalf("complete Agent registration: %v", err)
+	}
+	const reviewedDraft = "secret: reviewed-secret\nmode: rule\n"
+	if err := store.SaveNodeConfig(machineCode, reviewedDraft); err != nil {
+		t.Fatalf("save reviewed draft: %v", err)
+	}
+
+	// Simulate a Master database whose Apply history is behind an Agent that
+	// has already durably activated generation 7.
+	lifecycleStatus := `{"agent_lifecycle_state_known":true,"agent_lifecycle_mode":"managed","agent_lifecycle_generation":7,"agent_lifecycle_applied_generation":7,"agent_lifecycle_acknowledged_generation":7,"agent_lifecycle_activated_generation":7,"agent_failed_apply_receipt_pending":false}`
+	if err := store.UpdateSettings(map[string]string{
+		"agent_lastseen_" + machineCode: fmt.Sprintf("%d", time.Now().Unix()),
+		"agent_status_" + machineCode: lifecycleStatus,
+	}); err != nil {
+		t.Fatalf("seed Agent lifecycle heartbeat: %v", err)
+	}
+	var revision int64
+	if err := store.db.QueryRowContext(ctx,
+		"SELECT authorization_revision FROM agent_identities WHERE agent_id=?::uuid", agentID).Scan(&revision); err != nil {
+		t.Fatalf("read authorization revision: %v", err)
+	}
+
+	snapshot, err := store.PrepareAgentApplySnapshotWithFence(
+		ctx, machineCode, "generation-watermark-request",
+		"secret: reviewed-secret\nmixed-port: 7890\nmode: rule\n",
+		revision, digestAgentApplyPayload(reviewedDraft),
+	)
+	if err != nil {
+		t.Fatalf("create Apply snapshot above Agent watermark: %v", err)
+	}
+	if snapshot.Generation != 8 {
+		t.Fatalf("Apply generation = %d, want 8 (greater than Agent activated generation 7)", snapshot.Generation)
+	}
+}
