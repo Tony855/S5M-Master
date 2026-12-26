@@ -1852,6 +1852,7 @@ func TestSetCentralRouteExclusionsKeepsCurrentManagedCIDRWithoutChange(t *testin
 		},
 		"rules": []interface{}{
 			"DOMAIN,bind.v2net.cc,DIRECT",
+			"DOMAIN-SUFFIX,v2net.cc,DIRECT",
 			"IP-CIDR,223.5.5.5/32,DIRECT,no-resolve",
 			"IP-CIDR,223.6.6.6/32,DIRECT,no-resolve",
 			"MATCH,Proxy",
