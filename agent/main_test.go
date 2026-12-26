@@ -2389,7 +2389,7 @@ func TestClearRevokedAgentBindingRemovesOnlyLocalCredential(t *testing.T) {
 
 func TestSafeAgentRegistrationFailureDiagnostics(t *testing.T) {
 	tests := []struct { name string; status int; body string; want string }{
-		{name:"dedicated token mismatch", status:http.StatusForbidden, body:"机器码或专属 Token 不匹配", want:"没有匹配的专属注册密钥"},
+		{name:"dedicated token mismatch", status:http.StatusForbidden, body:"机器码或专属 Token 不匹配", want:"设备尚未授权"},
 		{name:"global token not initialized", status:http.StatusInternalServerError, body:"主控台未初始化全局 Token", want:"尚未初始化 Agent 全局授权配置"},
 		{name:"invalid machine code", status:http.StatusBadRequest, body:"机器码格式错误", want:"机器码格式无效"},
 		{name:"unknown upstream body is not leaked", status:http.StatusForbidden, body:"secret=do-not-leak", want:"HTTP 403"},
