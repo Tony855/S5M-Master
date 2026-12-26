@@ -56,18 +56,15 @@ func TestPreServiceCommandsAreHandledWithoutEnteringAgentLoop(t *testing.T) {
 			rulePositions[rule] = i
 		}
 	}
-	exactControllerRule := "DOMAIN,control.example.net,DIRECT"
 	v2netSuffixRule := "DOMAIN-SUFFIX,v2net.cc,DIRECT"
-	for _, required := range []string{exactControllerRule, v2netSuffixRule} {
-		if _, exists := rulePositions[required]; !exists {
-			t.Fatalf("required startup routing rule %q missing from repaired config:\\n%s", required, got)
-		}
+	if _, exists := rulePositions[v2netSuffixRule]; !exists {
+		t.Fatalf("required v2net suffix routing rule %q missing from repaired config:\\n%s", v2netSuffixRule, got)
 	}
-	if rulePositions[exactControllerRule] >= rulePositions[v2netSuffixRule] {
-		t.Fatalf("exact controller rule must precede the broad v2net.cc DIRECT rule:\\n%s", got)
+	if _, exists := rulePositions["DOMAIN,control.example.net,DIRECT"]; exists {
+		t.Fatalf("control-plane hostname must not receive a redundant Mihomo exact DIRECT rule:\\n%s", got)
 	}
 	if rulePositions[v2netSuffixRule] >= rulePositions["MATCH,REJECT"] {
-		t.Fatalf("broad v2net.cc DIRECT rule must precede MATCH:\\n%s", got)
+		t.Fatalf("v2net.cc DIRECT rule must precede MATCH:\\n%s", got)
 	}
 	dns := cfg["dns"].(map[string]interface{})
 	for _, key := range []string{"fallback", "fallback-filter"} {
