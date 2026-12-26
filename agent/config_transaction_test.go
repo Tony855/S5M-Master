@@ -227,7 +227,7 @@ func TestStandardProductionConfigTransactionEnforcesManagedDNSAndV2NetDirectForI
 		t.Fatal(err)
 	}
 	fakeMihomo := filepath.Join(binDir, "mihomo")
-	if err := os.WriteFile(fakeMihomo, []byte("#!/bin/sh\\nexit 0\\n"), 0700); err != nil {
+	if err := os.WriteFile(fakeMihomo, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 
