@@ -78,6 +78,7 @@ func ValidateHeartbeatStatus(status map[string]any) error {
 	for _, key := range []string{
 		"agent_lifecycle_generation", "agent_lifecycle_applied_generation",
 		"agent_lifecycle_acknowledged_generation", "agent_lifecycle_activated_generation",
+		"agent_failed_apply_generation",
 		"agent_revocation_active_epoch", "agent_revocation_clear_watermark_epoch",
 	} {
 		if value, exists := status[key]; exists {
