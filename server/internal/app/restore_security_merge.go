@@ -119,6 +119,9 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 
 	// Remove the candidate's backup-era authorization graph in FK order.
 	for _, table := range []string{
+		"agent_proxy_source_allocations",
+		"agent_source_cidr_pools",
+		"agent_source_cidr_state",
 		"agent_authorization_revocation_clear_outbox",
 		"agent_authorization_revocation_outbox",
 		"agent_apply_transactions",
@@ -133,7 +136,7 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 
 	// Restore stable identities first so all subsequent security rows retain
 	// their original UUID references, registration proof and revision number.
-	for _, table := range []string{"agent_identities", "agent_authorization_revocation_state", "agent_authorization_revocation_outbox", "agent_apply_transactions", "agent_authorization_revocation_clear_outbox"} {
+	for _, table := range []string{"agent_identities", "agent_source_cidr_state", "agent_source_cidr_pools", "agent_authorization_revocation_state", "agent_authorization_revocation_outbox", "agent_apply_transactions", "agent_authorization_revocation_clear_outbox"} {
 		if err := copySecurityRowsJSON(ctx, sourceTx, targetTx, table); err != nil {
 			return err
 		}
@@ -195,6 +198,7 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 		return fmt.Errorf("读取线上 Agent 代理授权关系失败: %w", err)
 	}
 	missingGrantReview := make(map[string][]int64)
+	sourceProxyTargets := make(map[int64]int64)
 	for bindingRows.Next() {
 		var agentID, machineCode, state, name, proxyMode, proxyType, server, sourceCIDR, proxyMachineCode, configJSON string
 		var sourceProxyID int64
@@ -206,22 +210,47 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 			bindingRows.Close()
 			return fmt.Errorf("读取线上 Agent 代理授权记录失败: %w", err)
 		}
-		var candidateProxyID int64
-		matchErr := targetTx.QueryRowContext(ctx, `
+		candidateRows, matchErr := targetTx.QueryContext(ctx, `
 			SELECT id FROM proxies
 			 WHERE name=$1 AND mode=$2 AND type=$3 AND server=$4 AND port=$5
 			   AND source_cidr=$6 AND machine_code=$7 AND config_json=$8::jsonb AND enabled=$9
-		`, name, proxyMode, proxyType, server, port, sourceCIDR, proxyMachineCode, configJSON, enabled).Scan(&candidateProxyID)
-		if matchErr == sql.ErrNoRows {
+			 ORDER BY id
+		`, name, proxyMode, proxyType, server, port, sourceCIDR, proxyMachineCode, configJSON, enabled)
+		if matchErr != nil {
+			bindingRows.Close()
+			return fmt.Errorf("匹配恢复候选库代理身份失败 (%s): %w", name, matchErr)
+		}
+		candidateIDs := make([]int64, 0, 2)
+		for candidateRows.Next() {
+			var candidateID int64
+			if err := candidateRows.Scan(&candidateID); err != nil {
+				candidateRows.Close()
+				bindingRows.Close()
+				return fmt.Errorf("读取恢复候选库代理身份失败 (%s): %w", name, err)
+			}
+			candidateIDs = append(candidateIDs, candidateID)
+		}
+		if err := candidateRows.Err(); err != nil {
+			candidateRows.Close()
+			bindingRows.Close()
+			return fmt.Errorf("遍历恢复候选库代理身份失败 (%s): %w", name, err)
+		}
+		if err := candidateRows.Close(); err != nil {
+			bindingRows.Close()
+			return fmt.Errorf("关闭恢复候选库代理身份查询失败 (%s): %w", name, err)
+		}
+		if len(candidateIDs) != 1 {
 			if state == "active" {
 				missingGrantReview[machineCode] = append(missingGrantReview[machineCode], sourceProxyID)
 			}
 			continue
 		}
-		if matchErr != nil {
+		candidateProxyID := candidateIDs[0]
+		if previous, ok := sourceProxyTargets[sourceProxyID]; ok && previous != candidateProxyID {
 			bindingRows.Close()
-			return fmt.Errorf("匹配恢复候选库代理身份失败 (%s): %w", name, matchErr)
+			return fmt.Errorf("线上代理 %d 在恢复候选库中匹配到多个不同代理 ID", sourceProxyID)
 		}
+		sourceProxyTargets[sourceProxyID] = candidateProxyID
 		if _, err := targetTx.ExecContext(ctx, `
 			INSERT INTO proxy_agent_bindings(proxy_id,agent_id,state,created_at,revoked_at)
 			VALUES($1,$2::uuid,$3,$4,$5)
@@ -236,6 +265,10 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 	}
 	if err := bindingRows.Close(); err != nil {
 		return fmt.Errorf("关闭线上 Agent 代理授权查询失败: %w", err)
+	}
+
+	if err := mergeLiveAgentSourceCIDRAllocations(ctx, sourceTx, targetTx, sourceProxyTargets); err != nil {
+		return fmt.Errorf("合并线上设备来源地址池与代理分配失败: %w", err)
 	}
 
 	for machineCode, proxyIDs := range missingGrantReview {
