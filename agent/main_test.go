@@ -739,6 +739,55 @@ func TestVerifyMihomoRuntimeRules(t *testing.T) {
 	}
 }
 
+func TestVerifyMihomoRuntimeRuleProviders(t *testing.T) {
+	config := []byte("rule-providers:\\n  google:\\n    type: inline\\n    behavior: domain\\n    payload: []\\n  private:\\n    type: file\\n    behavior: classical\\n    path: ./private.yaml\\n")
+	tests := []struct {
+		name    string
+		status  int
+		body    string
+		wantErr bool
+	}{
+		{name: "all configured providers present", status: http.StatusOK, body: `{"providers":{"google":{},"private":{}}}`},
+		{name: "missing configured provider", status: http.StatusOK, body: `{"providers":{"google":{}}}`, wantErr: true},
+		{name: "missing providers map", status: http.StatusOK, body: `{}`, wantErr: true},
+		{name: "malformed response", status: http.StatusOK, body: `not-json`, wantErr: true},
+		{name: "unauthorized", status: http.StatusUnauthorized, body: `{"message":"Unauthorized"}`, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/providers/rules" || r.Method != http.MethodGet {
+					t.Errorf("request = %s %s, want GET /providers/rules", r.Method, r.URL.Path)
+				}
+				if r.Header.Get("Authorization") != "Bearer test-secret" {
+					t.Errorf("Authorization = %q", r.Header.Get("Authorization"))
+				}
+				w.WriteHeader(tt.status)
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			defer server.Close()
+			err := verifyMihomoRuntimeRuleProviders(server.Client(), server.URL, "test-secret", config)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("verifyMihomoRuntimeRuleProviders() error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestVerifyMihomoRuntimeRuleProvidersSkipsEmptyConfig(t *testing.T) {
+	called := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+	}))
+	defer server.Close()
+	if err := verifyMihomoRuntimeRuleProviders(server.Client(), server.URL, "test-secret", []byte("rules:\\n  - MATCH,DIRECT\\n")); err != nil {
+		t.Fatalf("provider-free config returned error: %v", err)
+	}
+	if called {
+		t.Fatal("provider-free config must not request /providers/rules")
+	}
+}
+
 func TestMihomoSecretCandidates(t *testing.T) {
 	dir := t.TempDir()
 	configPath := dir + "/config.yaml"
