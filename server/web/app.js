@@ -62,7 +62,7 @@ createApp({
     const TELEMETRY_FRESHNESS_MS = 15000;
     // Telemetry freshness is based only on the server receive timestamp. Agent
     // heartbeat and Agent wall-clock sample timestamps are not substitutes.
-    const isTelemetryFresh = (node, now = Date.now()) => {
+    const isTelemetryFresh = (node, now = serverNowMilliseconds()) => {
       const receivedAt = Number(node && (node.telemetryUpdatedAt || node.telemetry_updated_at_ms)) || 0;
       return node && node.telemetryStale !== true && node.telemetry_stale !== true
         && receivedAt > 0 && now >= receivedAt && now - receivedAt <= TELEMETRY_FRESHNESS_MS;
@@ -112,7 +112,7 @@ createApp({
     // Aggregate only remote Agent Mihomo telemetry; never mix in controller-local traffic.
     const traffic = computed(() => {
       const nodes = Array.isArray(overview.value.remote_nodes) ? overview.value.remote_nodes : [];
-      const now = Date.now();
+      const now = serverNowMilliseconds();
       const totals = { up: 0, down: 0, conns: 0, uploadTotal: 0, downloadTotal: 0, contributingNodes: 0 };
       nodes.forEach(node => {
         totals.uploadTotal += Math.max(0, Number(node.uploadTotal) || 0);
@@ -1596,7 +1596,8 @@ createApp({
     let agentBindingRevision = 0;
     let agentStatusRevision = 0;
     let serverClockOffsetMs = 0;
-    const serverNowSeconds = () => (Date.now() + serverClockOffsetMs) / 1000;
+    const serverNowMilliseconds = () => Date.now() + serverClockOffsetMs;
+    const serverNowSeconds = () => serverNowMilliseconds() / 1000;
     const syncServerClock = (serverTime) => {
       const value = Number(serverTime) || 0;
       if (value > 0) serverClockOffsetMs = value * 1000 - Date.now();
