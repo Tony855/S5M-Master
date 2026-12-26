@@ -783,3 +783,30 @@ cache
 This confirms the namespace main routing table can select the existing Docker bridge gateway and eth0 source when the output interface is constrained. It does not itself prove marked sockets use that path, nor does it validate IPv6. Combined with the previously captured default lookup via `198.18.0.2 dev Meta table 2022`, this supports a minimal in-container policy-routing exception for explicitly marked control-plane sockets, subject to automated tests and exact rule-priority verification.
 
 No Docker network, route, firewall, container, service, or production configuration was changed by this diagnostic. This completes the read-only IPv4 route feasibility check; implementation and CI remain outstanding.
+
+
+### 13.18 Unified implementation batch opened — 2026-12-26
+
+The user asked to continue under PR #674 as the sole governance baseline and to batch the work. One unified implementation PR has been opened:
+
+- PR #675: https://github.com/Tony855/S5M-Master/pull/675
+- Branch: `fix/agent-control-plane-direct-egress`
+- Head SHA at opening: `668fc7f8e49ff6150f820344261a7679e03f879f`
+- Base: `main` at `f7b76cda566aa0d1b7a8178d67dd761036591316`
+
+The batch currently changes only five files: both Agent default templates, `agent/main.go`, `agent/main_test.go`, and `agent/routeros_config_test.go`.
+
+Implementation approach:
+- Standard Linux Agent control-plane DNS uses Go's system resolver configuration with a custom Go resolver dial callback; DNS sockets are bound to the verified container uplink `eth0`.
+- HTTP/HTTPS and WebSocket use the same control-plane dialer and bind sockets to `eth0`; environment proxy inheritance is disabled.
+- Binding uses Linux `SO_BINDTODEVICE` and existing `NET_RAW`; no additional capability, host route, host firewall, Docker mode, or daemon is introduced. Socket-binding failure is fail-closed. Loopback connections are exempt.
+- RouterOS keeps its existing resolver path and does not receive the Linux `eth0` binding. Existing TUN-off normalization remains in place.
+- v2net Fake-IP normalization retains only `*.v2net.cc`; v2net nameserver-policy keys are removed; v2net DIRECT normalization retains only one `DOMAIN-SUFFIX,v2net.cc,DIRECT` rule.
+
+Validation state at PR creation:
+- GitHub reported exactly five check runs for the implementation head; all were `queued` at the time checked: Agent runtime, Native Server installer, PostgreSQL 17, Agent standard image, Agent RouterOS image.
+- Combined commit status was `pending` with no legacy status entries.
+- The local container could not resolve github.com for a local clone, so no local Go test result is claimed. GitHub Actions is the authoritative validation path for this batch.
+- PR #675 remains Draft/Open. It must not be merged until all five required jobs succeed on its exact latest head SHA.
+
+No production configuration, running container, route, firewall, service, image publication or real-device state was changed. This implementation is not yet considered verified or complete.
