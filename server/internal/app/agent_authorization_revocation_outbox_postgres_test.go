@@ -555,8 +555,10 @@ func TestPostgresApplySnapshotDoesNotRacePastRevocationClearAck(t *testing.T) {
 		ApplyRequestID: clearAuth.ApplyRequestID, ApplyGeneration: clearAuth.ApplyGeneration,
 	}
 
-	// Hold the stable identity row so the Apply transaction starts (and takes
-	// its SERIALIZABLE snapshot) but cannot reach the pending-ticket check yet.
+	// Hold the identity row, then queue the clear ACK before the next Apply.
+	// Both operations must serialize on this row: the ACK commits first and the
+	// Apply transaction, whose SERIALIZABLE snapshot predates that commit, must
+	// fail rather than crossing the pending-clear gate with stale state.
 	lockTx, err := store.db.BeginTxx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -569,54 +571,54 @@ func TestPostgresApplySnapshotDoesNotRacePastRevocationClearAck(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	type prepareResult struct {
-		snapshot *AgentApplySnapshot
-		err error
-	}
-	prepareDone := make(chan prepareResult, 1)
+	type operationResult struct { err error }
+	ackDone := make(chan operationResult, 1)
 	go func() {
-		next, prepareErr := store.PrepareAgentApplySnapshot(ctx, machine, "clear-ack-race-next", "mixed-port: 7891\n")
-		prepareDone <- prepareResult{snapshot: next, err: prepareErr}
+		ackDone <- operationResult{err: store.AcknowledgeAgentAuthorizationRevocationClear(ctx, ack)}
 	}()
 
-	// Confirm the Apply transaction is blocked on the identity row before
-	// committing the ACK; this makes the ordering deterministic.
-	deadline := time.Now().Add(10 * time.Second)
-	waiting := false
-	for time.Now().Before(deadline) {
-		var found bool
-		if err := store.db.QueryRowContext(ctx, `
-			SELECT EXISTS(
-				SELECT 1 FROM pg_stat_activity
+	waitForIdentityLock := func(minimum int) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			var waiting int
+			if err := store.db.QueryRowContext(ctx, `
+				SELECT COUNT(*)
+				FROM pg_stat_activity
 				WHERE datname=current_database()
 				  AND wait_event_type='Lock'
 				  AND query ILIKE '%FROM agent_identities%'
 				  AND query ILIKE '%FOR UPDATE%'
-			)
-		`).Scan(&found); err != nil {
-			t.Fatal(err)
+			`).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+			if waiting >= minimum { return }
+			time.Sleep(20 * time.Millisecond)
 		}
-		if found {
-			waiting = true
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
+		t.Fatalf("expected at least %d transaction(s) waiting for the Agent identity lock", minimum)
 	}
-	if !waiting {
-		t.Fatal("Apply snapshot transaction did not reach the expected Agent identity lock")
-	}
+	waitForIdentityLock(1)
 
-	if err := store.AcknowledgeAgentAuthorizationRevocationClear(ctx, ack); err != nil {
-		t.Fatalf("commit exact clear ACK while Apply waits: %v", err)
-	}
+	prepareDone := make(chan operationResult, 1)
+	go func() {
+		_, prepareErr := store.PrepareAgentApplySnapshot(ctx, machine, "clear-ack-race-next", "mixed-port: 7891\n")
+		prepareDone <- operationResult{err: prepareErr}
+	}()
+	waitForIdentityLock(2)
+
 	if err := lockTx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-
+	select {
+	case result := <-ackDone:
+		if result.err != nil { t.Fatalf("exact clear ACK should commit first: %v", result.err) }
+	case <-ctx.Done():
+		t.Fatalf("clear ACK did not finish after releasing identity lock: %v", ctx.Err())
+	}
 	select {
 	case result := <-prepareDone:
 		if result.err == nil {
-			t.Fatalf("Apply snapshot crossed a stale SERIALIZABLE snapshot after clear ACK: %+v", result.snapshot)
+			t.Fatal("Apply snapshot crossed a stale SERIALIZABLE snapshot after clear ACK")
 		}
 	case <-ctx.Done():
 		t.Fatalf("blocked Apply snapshot did not finish after releasing identity lock: %v", ctx.Err())
