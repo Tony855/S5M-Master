@@ -22,7 +22,7 @@ proxy-groups:
   - name: PROXY
     type: select
     proxies: [managed-node]
-rules: [MATCH,PROXY]
+rules: ["MATCH,PROXY"]
 `
 	cases := []struct {
 		name string
