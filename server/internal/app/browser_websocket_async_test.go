@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -692,5 +693,38 @@ func TestBrowserEventFanoutIsolatesSlowClientFromHealthyClients(t *testing.T) {
 	}
 	if got := len(slowClient.eventQueue); got != 1 {
 		t.Errorf("slow client's queued event count=%d, want the original event only", got)
+	}
+}
+
+
+type cancelAfterFirstContextCheck struct {
+	context.Context
+	checks atomic.Int32
+	cancel context.CancelFunc
+}
+
+func (c *cancelAfterFirstContextCheck) Err() error {
+	if c.checks.Add(1) == 1 {
+		return nil
+	}
+	c.cancel()
+	return context.Canceled
+}
+
+func TestRetryNodeConfigSyncUsesRequestContext(t *testing.T) {
+	app, _, _ := websocketTestApp(t)
+	baseCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx := &cancelAfterFirstContextCheck{Context: baseCtx, cancel: cancel}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/config-sync", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+
+	app.handleRetryNodeConfigSync(rec, req)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("retry config sync status = %d, want %d; body=%s", rec.Code, http.StatusInternalServerError, rec.Body.String())
+	}
+	if !errors.Is(baseCtx.Err(), context.Canceled) {
+		t.Fatalf("request context was not cancelled during the context-aware sync: %v", baseCtx.Err())
 	}
 }
