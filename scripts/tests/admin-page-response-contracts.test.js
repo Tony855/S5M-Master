@@ -169,6 +169,8 @@ assert.ok(source.includes('const normalizeTelemetryFields = (status, receivedAt)
   'initial and live telemetry must share freshness normalization');
 assert.ok(source.includes('const agentMihomoStatus = (item) => {'),
   'Mihomo status must distinguish unknown from explicitly stopped or unhealthy');
+assert.ok(source.slice(source.lastIndexOf('return {')).includes('agentMihomoStatus'),
+  'the Mihomo status formatter must be exposed to the Vue device-detail template');
 assert.ok(source.includes('invalidateAgentConfigDetail(message.machine_code)'),
   'binding changes must invalidate cached per-device configuration status');
 assert.ok(source.includes('loadedAt: Date.now()'),
