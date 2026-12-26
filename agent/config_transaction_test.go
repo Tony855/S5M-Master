@@ -5,6 +5,7 @@ import (
  "errors"
  "os"
  "path/filepath"
+ "strings"
  "testing"
 
  "gopkg.in/yaml.v3"
@@ -262,6 +263,9 @@ tun:
 dns:
   enable: true
   listen: 127.0.0.1:5353
+  default-nameserver:
+    - tls://223.5.5.5
+    - tls://223.6.6.6
   nameserver:
     - "https://dns.example/dns-query#PROXY"
   nameserver-policy:
