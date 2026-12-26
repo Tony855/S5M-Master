@@ -23,6 +23,7 @@ import (
 )
 
 func TestAgentControlPlaneResolverUsesSystemDNSByDefaultOnRouterOS(t *testing.T) {
+	t.Setenv("S5M_ROUTEROS", "1")
 	t.Setenv("S5M_ROUTEROS_CONTROL_DNS", "")
 	if got := agentControlPlaneResolver(); got != net.DefaultResolver {
 		t.Fatal("RouterOS control-plane DNS must not depend on the Mihomo listener")
@@ -2990,7 +2991,6 @@ rules:
 func TestMergeConfigWithCentralURLKeepsCandidateWhenManagedRouteRecordCommitFails(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("MIHOMO_HOME", home)
-	t.Setenv("S5M_ROUTEROS", "1")
 	binDir := filepath.Join(home, "bin")
 	if err := os.MkdirAll(binDir, 0700); err != nil { t.Fatal(err) }
 	fakeMihomo := filepath.Join(binDir, "mihomo")
