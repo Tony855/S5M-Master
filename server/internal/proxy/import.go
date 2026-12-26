@@ -115,7 +115,7 @@ func ParseProxyLine(line string) (*domain.Proxy, error) {
 	if line == "" {
 		return nil, fmt.Errorf("内容为空")
 	}
-	p := &domain.Proxy{Mode: "rule", SourceCIDR: "0.0.0.0/0", Enabled: true, Extra: map[string]any{}}
+	p := &domain.Proxy{Mode: "rule", Enabled: true, Extra: map[string]any{}}
 	if idx := strings.LastIndex(line, "#"); idx != -1 {
 		name, err := url.PathUnescape(line[idx+1:])
 		if err != nil {
@@ -434,7 +434,6 @@ func ParseProxyImportContent(content string) ([]*domain.Proxy, []string) {
 				}
 				p = parsed
 				p.Mode = "rule"
-				p.SourceCIDR = "0.0.0.0/0"
 				p.Enabled = true
 				if name := strings.TrimSpace(server.Name); name != "" {
 					p.Name = name
