@@ -28,6 +28,7 @@ const (
 	agentWSMaxVersionBytes = 128
 	agentWSMaxErrorBytes   = 2048
 	browserEventsRPCTimeout     = 30 * time.Second
+	browserEventsRPCReadsPerConnection = 4
 )
 
 var agentWSUpgrader = websocket.Upgrader{
@@ -49,6 +50,7 @@ type browserWSTicket struct {
 type browserRPCJob struct {
 	requestID string
 	rpcType   string
+	readOnly  bool
 	run       func(context.Context)
 }
 
@@ -584,7 +586,7 @@ func (a *App) enqueueBrowserRPC(client *browserEventClient, requestID, rpcType s
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	job := browserRPCJob{requestID: requestID, rpcType: rpcType, run: fn}
+	job := browserRPCJob{requestID: requestID, rpcType: rpcType, readOnly: isBrowserRPCReadOnly(rpcType), run: fn}
 	select {
 	case <-ctx.Done():
 		return
@@ -597,31 +599,72 @@ func (a *App) enqueueBrowserRPC(client *browserEventClient, requestID, rpcType s
 	}
 }
 
+// Only explicitly side-effect-free snapshot reads may overlap. In particular,
+// node.config.get is excluded because it can initialize/normalize a draft.
+// Every other RPC remains an ordering barrier.
+func isBrowserRPCReadOnly(rpcType string) bool {
+	switch rpcType {
+	case "monitor.overview.get", "agents.list.get", "proxies.list.get",
+		"settings.get", "mihomo.template.get", "mihomo.template.nodes.get",
+		"system.logs.get":
+		return true
+	default:
+		return false
+	}
+}
+
 func (a *App) runBrowserRPCWorker(client *browserEventClient, slots chan struct{}) {
 	ctx := client.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	readSlots := make(chan struct{}, browserEventsRPCReadsPerConnection)
+	var activeReads sync.WaitGroup
+
+	run := func(job browserRPCJob) {
+		select {
+		case <-ctx.Done():
+			return
+		case slots <- struct{}{}:
+		}
+		defer func() { <-slots }()
+		if ctx.Err() != nil {
+			return
+		}
+		started := time.Now()
+		rpcCtx, cancelRPC := context.WithTimeout(ctx, browserEventsRPCTimeout)
+		job.run(rpcCtx)
+		cancelRPC()
+		if elapsed := time.Since(started); elapsed >= 2*time.Second {
+			fmt.Printf("browser_ws: slow rpc user=%q type=%q request_id=%q duration_ms=%d queue_depth=%d\\n", client.username, job.rpcType, job.requestID, elapsed.Milliseconds(), len(client.rpcQueue))
+		}
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case job := <-client.rpcQueue:
-			select {
-			case <-ctx.Done():
-				return
-			case slots <- struct{}{}:
-				if ctx.Err() == nil {
-					started := time.Now()
-					rpcCtx, cancelRPC := context.WithTimeout(ctx, browserEventsRPCTimeout)
-					job.run(rpcCtx)
-					cancelRPC()
-					if elapsed := time.Since(started); elapsed >= 2*time.Second {
-						fmt.Printf("browser_ws: slow rpc user=%q type=%q request_id=%q duration_ms=%d queue_depth=%d\n", client.username, job.rpcType, job.requestID, elapsed.Milliseconds(), len(client.rpcQueue))
+			if job.readOnly {
+				activeReads.Add(1)
+				go func(job browserRPCJob) {
+					defer activeReads.Done()
+					select {
+					case <-ctx.Done():
+						return
+					case readSlots <- struct{}{}:
 					}
-				}
-				<-slots
+					defer func() { <-readSlots }()
+					run(job)
+				}(job)
+				continue
 			}
+
+			// A write waits for all earlier reads; the worker does not dequeue
+			// later reads until this write has completed. This preserves FIFO
+			// write ordering and prevents reads from crossing a write boundary.
+			activeReads.Wait()
+			run(job)
 		}
 	}
 }
