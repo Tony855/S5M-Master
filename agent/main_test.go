@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -2129,11 +2130,11 @@ func TestEnsureV2NetDNSBootstrapPreservesExistingDataPlaneDNSPolicy(t *testing.T
 	}
 	dns := cfg["dns"].(map[string]interface{})
 	filter := dns["fake-ip-filter"].([]interface{})
-	if !containsStringValue(filter, "*.v2net.cc") {
+	if !testContainsStringValue(filter, "*.v2net.cc") {
 		t.Fatalf("v2net wildcard exclusion missing: %#v", filter)
 	}
-	if containsStringValue(filter, "v2net.cc") || containsStringValue(filter, "+.v2net.cc") ||
-		containsStringValue(filter, "bind.v2net.cc") {
+	if testContainsStringValue(filter, "v2net.cc") || testContainsStringValue(filter, "+.v2net.cc") ||
+		testContainsStringValue(filter, "bind.v2net.cc") {
 		t.Fatalf("legacy v2net Fake-IP entries survived: %#v", filter)
 	}
 }
@@ -3378,4 +3379,12 @@ func TestRunAgentWebSocketSessionKeepsSocketAfterConfigNotApproved(t *testing.T)
 	if !agentAuthorizationConfirmed.Load() {
 		t.Fatal("successful heartbeat acknowledgements must preserve authorization confirmation")
 	}
+}
+func testContainsStringValue(values []interface{}, want string) bool {
+	for _, value := range values {
+		if text, ok := value.(string); ok && text == want {
+			return true
+		}
+	}
+	return false
 }
