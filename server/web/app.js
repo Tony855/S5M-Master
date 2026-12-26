@@ -168,6 +168,21 @@ createApp({
         return matchesQuery && matchesStatus;
       });
     });
+    // Render a bounded number of full instance cards. Filtering still runs over
+    // the complete authoritative list; only DOM/component creation is incremental.
+    const AGENT_LIST_INITIAL_RENDER_COUNT = 30;
+    const AGENT_LIST_RENDER_BATCH_SIZE = 30;
+    const visibleAgentCount = ref(AGENT_LIST_INITIAL_RENDER_COUNT);
+    const visibleAgentEntries = computed(() => filteredAgentEntries.value.slice(0, visibleAgentCount.value));
+    const showMoreAgentEntries = () => {
+      visibleAgentCount.value = Math.min(
+        filteredAgentEntries.value.length,
+        visibleAgentCount.value + AGENT_LIST_RENDER_BATCH_SIZE
+      );
+    };
+    watch([agentSearch, agentStatusFilter], () => {
+      visibleAgentCount.value = AGENT_LIST_INITIAL_RENDER_COUNT;
+    });
     const retryingNodeConfigSync = ref(false);
     const configYaml = ref('');
     const savedConfigYaml = ref('');
@@ -2358,6 +2373,7 @@ createApp({
       overview, loadingOverview, overviewLoadError, traffic, realtimeStatus, connectBrowserEvents, proxies, loadingProxies, proxyLoadError, filteredProxies, availableMachineCodes, proxyGroupCodes, activeGroup,
       getUnboundCount, getMachineProxyCount, machineCodeOptionLabel, machineCodeStatus, nodeConfigState, openProxiesForMachine, openNodeConfigForMachine,
       newMachineCode, generatedToken, generating, agentEntries, agentLoading, agentRefreshing, agentSearch, agentStatusFilter, filteredAgentEntries,
+      visibleAgentEntries, showMoreAgentEntries,
       retryingNodeConfigSync, retryNodeConfigSync,
       machineProxyModes, machineProxyModeLoadErrors, machineProxyModeLoading, loadMachineProxyModes,
       configYaml, configLoading, configLoadError, configTunEnabled, configDnsEnabled, configIpv6Enabled, configDnsNameservers, syncConfigQuickSettingsFromYaml, applyConfigQuickSettings,
