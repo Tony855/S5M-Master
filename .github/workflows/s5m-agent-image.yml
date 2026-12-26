@@ -13,7 +13,7 @@ on:
         required: true
         type: string
       publish:
-        description: "Publish the built images to GHCR (otherwise build only)"
+        description: "Publish GHCR images and GitHub Release offline archives (otherwise build only)"
         required: true
         default: true
         type: boolean
@@ -149,10 +149,207 @@ jobs:
             org.opencontainers.image.version=${{ steps.validate.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
 
+  archives:
+    name: Build ${{ matrix.variant }} offline archive (${{ matrix.platform }})
+    if: ${{ inputs.publish }}
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: standard
+            dockerfile: agent/Dockerfile
+            image: s5m-agent
+            platform: linux/amd64
+            arch: amd64
+            asset: s5m-agent
+          - variant: standard
+            dockerfile: agent/Dockerfile
+            image: s5m-agent
+            platform: linux/arm64
+            arch: arm64
+            asset: s5m-agent
+          - variant: routeros
+            dockerfile: agent/Dockerfile.routeros
+            image: s5m-agent-routeros
+            platform: linux/amd64
+            arch: amd64
+            asset: s5m-agent-routeros
+          - variant: routeros
+            dockerfile: agent/Dockerfile.routeros
+            image: s5m-agent-routeros
+            platform: linux/arm64
+            arch: arm64
+            asset: s5m-agent-routeros
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout S5M-Master source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Validate release version and publishing branch
+        id: validate
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_REPOSITORY" == "Tony855/S5M-Master" ]]
+          [[ "$GITHUB_REF" == "refs/heads/main" ]] || {
+            echo "Release archives may only be built from refs/heads/main." >&2
+            exit 1
+          }
+          VERSION="${INPUT_VERSION#v}"
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@68827325e0b33c7199eb31dd4e31fbe9023e06e3 # v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3
+
+      - name: Build loadable single-platform Docker archive
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6
+        with:
+          context: .
+          file: ./${{ matrix.dockerfile }}
+          platforms: ${{ matrix.platform }}
+          push: false
+          tags: ghcr.io/tony855/${{ matrix.image }}:${{ steps.validate.outputs.version }}
+          outputs: type=docker,dest=/tmp/${{ matrix.asset }}-${{ steps.validate.outputs.version }}-linux-${{ matrix.arch }}.tar
+          labels: |
+            org.opencontainers.image.title=S5M-Agent ${{ matrix.variant }}
+            org.opencontainers.image.description=S5M-Master Agent execution plane
+            org.opencontainers.image.source=https://github.com/Tony855/S5M-Master
+            org.opencontainers.image.version=${{ steps.validate.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Verify archive architecture and image metadata
+        shell: bash
+        env:
+          VERSION: ${{ steps.validate.outputs.version }}
+          IMAGE: ${{ matrix.image }}
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+          ASSET: ${{ matrix.asset }}
+        run: |
+          set -Eeuo pipefail
+          ARCHIVE="/tmp/${ASSET}-${VERSION}-linux-${ARCH}.tar"
+          test -s "$ARCHIVE"
+          docker load --input "$ARCHIVE"
+          ACTUAL="$(docker image inspect "ghcr.io/tony855/$IMAGE:$VERSION" --format '{{.Os}}/{{.Architecture}}')"
+          [[ "$ACTUAL" == "$PLATFORM" ]] || {
+            echo "Archive architecture mismatch: expected $PLATFORM, got $ACTUAL" >&2
+            exit 1
+          }
+          mkdir -p dist
+          cp "$ARCHIVE" dist/
+
+      - name: Upload offline archive artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: agent-release-${{ matrix.asset }}-${{ matrix.arch }}
+          path: dist/*.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  release:
+    name: Create GitHub Release with four offline archives
+    if: ${{ inputs.publish }}
+    needs: [promote, archives]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout S5M-Master source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Download all four verified archives
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: agent-release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify complete release payload and create checksums
+        id: release_payload
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -Eeuo pipefail
+          VERSION="${INPUT_VERSION#v}"
+          expected=(
+            "s5m-agent-${VERSION}-linux-amd64.tar"
+            "s5m-agent-${VERSION}-linux-arm64.tar"
+            "s5m-agent-routeros-${VERSION}-linux-amd64.tar"
+            "s5m-agent-routeros-${VERSION}-linux-arm64.tar"
+          )
+          for file in "${expected[@]}"; do
+            test -s "dist/$file" || {
+              echo "Missing or empty Release asset: $file" >&2
+              exit 1
+            }
+          done
+          cd dist
+          sha256sum "${expected[@]}" > SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 4
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Reject an existing version tag
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          TAG="v${{ steps.release_payload.outputs.version }}"
+          if git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "Refusing to overwrite existing version tag $TAG." >&2
+            exit 1
+          fi
+
+      - name: Create versioned GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.release_payload.outputs.version }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          TAG="v$VERSION"
+          cat > dist/RELEASE-NOTES.md <<EOF
+          # S5M-Agent $VERSION
+
+          This release publishes both official multi-architecture container images and four single-platform Docker archives.
+
+          ## GHCR images
+          - Standard: `ghcr.io/tony855/s5m-agent:$VERSION`
+          - RouterOS: `ghcr.io/tony855/s5m-agent-routeros:$VERSION`
+
+          ## Offline Docker archives
+          - Standard Linux AMD64: `s5m-agent-$VERSION-linux-amd64.tar`
+          - Standard Linux ARM64: `s5m-agent-$VERSION-linux-arm64.tar`
+          - RouterOS Linux AMD64: `s5m-agent-routeros-$VERSION-linux-amd64.tar`
+          - RouterOS Linux ARM64: `s5m-agent-routeros-$VERSION-linux-arm64.tar`
+
+          Verify downloads with `sha256sum -c SHA256SUMS`, then import the matching archive using `docker load -i FILE.tar`.
+          EOF
+          gh release create "$TAG" \
+            dist/s5m-agent-"$VERSION"-linux-amd64.tar \
+            dist/s5m-agent-"$VERSION"-linux-arm64.tar \
+            dist/s5m-agent-routeros-"$VERSION"-linux-amd64.tar \
+            dist/s5m-agent-routeros-"$VERSION"-linux-arm64.tar \
+            dist/SHA256SUMS \
+            dist/RELEASE-NOTES.md \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "S5M-Agent $VERSION" \
+            --notes-file dist/RELEASE-NOTES.md
+
   promote:
     name: Promote and verify both Agent image variants
     if: ${{ inputs.publish }}
-    needs: stage
+    needs: [stage, archives]
     runs-on: ubuntu-latest
     permissions:
       contents: read
