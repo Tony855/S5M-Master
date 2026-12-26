@@ -145,7 +145,7 @@ for binding in (
     '@click="saveProxy"',
     '@click="importProxies"',
     '@change="handleFileUpload"',
-    '@click="safeCopy(item.code)"',
+    '@click="safeCopy(selectedAgent.code)"',
     '@click="loadSystemLogs"',
     '@change="restoreBackup"',
     '@input="syncConfigQuickSettingsFromYaml"',
