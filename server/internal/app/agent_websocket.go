@@ -866,7 +866,7 @@ func shouldLogAgentTelemetry(now, last time.Time, interval time.Duration) bool {
 }
 
 func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
-	machineCode, err := a.agentMachineFromRequest(r)
+	machineCode, err := a.agentMachineFromRequestContext(r.Context(), r)
 	if err != nil {
 		if errors.Is(err, errAgentCredentialLookupUnavailable) {
 			writeErr(w, http.StatusInternalServerError, "读取 Agent 授权失败")
@@ -896,7 +896,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	// for every frame.
 	// The per-Agent lock fences revocation and replacement while this
 	// credential lookup runs. Keep PostgreSQL reads outside the global session mutex.
-	currentCode, authErr := a.agentMachineFromRequest(r)
+	currentCode, authErr := a.agentMachineFromRequestContext(r.Context(), r)
 	if authErr != nil || currentCode != machineCode {
 		unlockCommand()
 		closeAgentWebSocket(conn, "Agent binding is no longer authorized")
@@ -1092,7 +1092,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 				_ = writeAgentWSJSON(conn, machineCode, map[string]string{"type": "error", "id": msg.ID, "message": "Agent WebSocket 连接已被更新连接取代"})
 				return
 			}
-			authorizedCode, authErr := a.agentMachineFromRequest(r)
+			authorizedCode, authErr := a.agentMachineFromRequestContext(r.Context(), r)
 			if authErr != nil || authorizedCode != machineCode {
 				unlockNode()
 				_ = writeAgentWSJSON(conn, machineCode, map[string]string{"type": "error", "id": msg.ID, "message": "Agent 未授权或授权已失效"})
@@ -1204,7 +1204,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 		// Revocation and session replacement also take unlockNode first, so
 		// credential lookup can safely happen without holding the global mutex.
 		// This avoids blocking unrelated Agents on a PostgreSQL read.
-		authorizedCode, authErr := a.agentMachineFromRequest(r)
+		authorizedCode, authErr := a.agentMachineFromRequestContext(r.Context(), r)
 		a.agentWSMu.Lock()
 		if a.agentWSGeneration[machineCode] != generation {
 			a.agentWSMu.Unlock()
