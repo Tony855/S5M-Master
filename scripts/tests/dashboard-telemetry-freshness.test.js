@@ -94,9 +94,9 @@ assert.equal(expiredFields.connections, 0);
 assert.equal(expiredFields.uploadSpeed, 0);
 assert.equal(expiredFields.downloadSpeed, 0);
 
-const mihomoStatusHelper = source.match(/const agentMihomoStatus = \(item\) => \{[\\s\\S]*?\\n    \\};/);
+const mihomoStatusHelper = source.match(/const agentMihomoStatus = \(item\) => \{[\s\S]*?\n    \};/);
 assert.ok(mihomoStatusHelper, 'Agent workspace Mihomo status formatter must exist');
-vm.runInNewContext(mihomoStatusHelper[0] + '\\nthis.agentMihomoStatus = agentMihomoStatus;', context);
+vm.runInNewContext(mihomoStatusHelper[0] + '\nthis.agentMihomoStatus = agentMihomoStatus;', context);
 const formatMihomoStatus = context.agentMihomoStatus;
 assert.equal(formatMihomoStatus({ online: true }), '状态未知', 'missing Mihomo evidence must remain unknown');
 assert.equal(formatMihomoStatus({ online: true, mihomoProcessReported: true, mihomoRunning: false }), '进程未运行',
