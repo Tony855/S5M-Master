@@ -28,6 +28,17 @@ func loadAgentSourcePoolsTx(ctx context.Context, tx *postgresTx, agentID string)
 	return out, nil
 }
 
+func bumpAgentSourceCIDRRevisionTx(ctx context.Context, tx *postgresTx, agentID string) (int64, error) {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO agent_source_cidr_state(agent_id) VALUES(?::uuid) ON CONFLICT(agent_id) DO NOTHING", agentID); err != nil {
+		return 0, fmt.Errorf("初始化设备来源路由版本失败: %w", err)
+	}
+	var revision int64
+	if err := tx.QueryRowContext(ctx, "UPDATE agent_source_cidr_state SET revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE agent_id=?::uuid RETURNING revision", agentID).Scan(&revision); err != nil {
+		return 0, fmt.Errorf("递增设备来源路由版本失败: %w", err)
+	}
+	return revision, nil
+}
+
 func lockRegisteredAgentTx(ctx context.Context, tx *postgresTx, machineCode string) (string, error) {
 	var agentID string
 	var registered bool
@@ -85,6 +96,9 @@ func (s *Store) CreateAgentSourceCIDRPoolContext(ctx context.Context, machineCod
 		RETURNING id,revision
 	`, agentID, parsed.Name, parsed.CIDR).Scan(&parsed.ID, &parsed.Revision); err != nil {
 		return nil, fmt.Errorf("创建设备来源地址池失败: %w", err)
+	}
+	if _, err := bumpAgentSourceCIDRRevisionTx(ctx, tx, agentID); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("提交设备来源地址池创建失败: %w", err)
@@ -180,6 +194,9 @@ func (s *Store) UpdateAgentSourceCIDRPoolContext(ctx context.Context, machineCod
 	`, parsed.Name, parsed.CIDR, enabled, poolID, agentID).Scan(&parsed.Revision); err != nil {
 		return nil, fmt.Errorf("更新设备来源地址池失败: %w", err)
 	}
+	if _, err := bumpAgentSourceCIDRRevisionTx(ctx, tx, agentID); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("提交设备来源地址池更新失败: %w", err)
 	}
@@ -219,6 +236,9 @@ func (s *Store) DeleteAgentSourceCIDRPoolContext(ctx context.Context, machineCod
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE agent_source_cidr_pools SET enabled=FALSE,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND agent_id=?::uuid", poolID, agentID); err != nil {
 		return fmt.Errorf("删除设备来源地址池失败: %w", err)
+	}
+	if _, err := bumpAgentSourceCIDRRevisionTx(ctx, tx, agentID); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
