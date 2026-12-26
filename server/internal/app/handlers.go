@@ -1772,7 +1772,7 @@ func (a *App) handleRetryNodeConfigSync(w http.ResponseWriter, r *http.Request) 
 	unlockPolicy, ok := lockRequestContext(w, r, &a.policyMutationMu, "等待策略变更锁超时")
 	if !ok { return }
 	defer unlockPolicy()
-	if err := a.syncAuthorizedNodeConfigs(); err != nil {
+	if err := a.syncAuthorizedNodeConfigsContext(r.Context()); err != nil {
 		writeErr(w, http.StatusInternalServerError, "节点策略复核标记失败: "+err.Error())
 		return
 	}
