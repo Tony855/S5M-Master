@@ -1,0 +1,897 @@
+# S5M Agent 主控域名解析与控制面网络隔离治理方案
+
+> **本文件是本治理任务的唯一执行基线。** 后续相关审计、设计、代码修改、测试、PR 和验收必须遵循本文。任何偏离必须先在本 PR 中说明原因并取得用户明确确认。
+>
+> **生命周期约束：** 本 PR 是跨批次跟踪 PR。在本文全部任务完成、最终回归通过、残留检查完成并得到用户明确验收之前，必须保持 Open；不得提前关闭、合并或以“方案已记录”作为完成依据。
+
+## 1. 修正后的目标（替代此前复杂方案）
+
+本任务改为最小修复，只解决 Agent 主控域名解析和控制面连接故障：
+
+1. 统一 v2net Fake-IP 与 DIRECT 规则。
+2. 控制面 DNS 不依赖 Mihomo DNS。
+3. 控制面 DNS、HTTP/HTTPS、WebSocket 连接绕过 Mihomo TUN；数据面仍由 Mihomo 管理。
+
+不建设独立 DNS 子系统，不做复杂缓存/多级上游调度，不重构全套路由管理。控制面 resolver 复用现有 Agent 代码结构，增加满足故障修复所需的最小超时、有限重试和 A/AAAA 支持即可。
+
+**核心边界：控制面直连，数据面继续由 Mihomo 管理。** 不得通过放宽 `MATCH,REJECT`、添加宽泛 IP 白名单或关闭 TLS 验证来绕过问题。
+
+## 2. 范围与边界
+
+- 唯一允许操作的仓库：`Tony855/S5M-Master`。
+- 不操作其他仓库；不修改独立的 S5M-Server 仓库。
+- 本 PR 先承载治理方案和任务台账，后续每批实际代码修改按独立批次 PR 执行，并回链本 PR。
+- 不部署生产环境、不发布镜像、不执行真实设备验收；除非用户另行明确授权。
+- 不恢复 SmartDNS；不引入新的 DNS 守护进程；保留现有 s6 进程管理方式，不引入 Supervisor。
+- 不增加未经证明必要的特权、`NET_ADMIN`、`privileged` 或宿主机防火墙复杂度。
+- 不把 `SO_BINDTODEVICE`、独立 DoH 客户端或独立 Go Resolver 单独视为已经实现网络隔离的证据。
+
+## 3. 已确认的现场证据
+
+现场为 Debian 13 Docker bridge Agent：
+
+- 宿主机查询 `bind.v2net.cc` 正常，曾返回 `109.176.19.70`；宿主机出口曾观察到 `151.242.11.70`。
+- 容器 `/etc/resolv.conf` 使用 `8.8.8.8` 和 `1.1.1.1`，Docker `HostConfig.Dns=[]`。
+- 容器 `getent ahostsv4/6 bind.v2net.cc` 无结果。
+- 容器对公共 DNS 查询普通域名时得到 Fake-IP（例如 `198.18.0.4`），查询 `bind.v2net.cc` 得到 `REFUSED`。
+- Mihomo DNS 监听 `127.0.0.1:5353`；直接查询该监听时，普通域名得到 Fake-IP，`bind.v2net.cc` 得到 `REFUSED`。
+- 当时运行配置使用 `nameserver: [rcode://refused]`，仅为 `geosite:cn` 配置国内 DoH policy；因此不属于 `geosite:cn` 的控制域名落入拒绝路径。
+- 容器 DNS 查询受到 Mihomo TUN DNS hijack 影响是已有证据支持的故障因素。
+- DoH 的 HTTPS/TCP 连接仍可能受 TUN auto-route 和规则影响；尚无充分证据证明 DNS hijack 是唯一根因，亦未证明控制面 HTTPS 已经绕过 TUN。
+
+**证据限制：** 上述 IP、出口和运行配置均是故障现场观测值，不得写成永久地址或当前部署保证。当前路由策略、IPv6 路由、容器 capabilities、实际 TCP/TLS 路径仍须重新采集验证。
+
+## 4. 已锁定的 Mihomo 域名规则决策
+
+### 4.1 Fake-IP filter
+
+最终规则只保留子域名通配，不加入根域名：
+
+```yaml
+fake-ip-filter-mode: blacklist
+fake-ip-filter:
+  - "*.lan"
+  - "*.local"
+  - "*.v2net.cc"
+  - "geosite:private"
+```
+
+明确禁止重新加入：
+
+- `v2net.cc`
+- `+.v2net.cc`
+- `bind.v2net.cc`
+
+### 4.2 DIRECT 路由规则
+
+最终只保留一条：
+
+```yaml
+rules:
+  - DOMAIN-SUFFIX,v2net.cc,DIRECT
+```
+
+不得同时添加 `DOMAIN,bind.v2net.cc,DIRECT`。Mihomo 的 `DOMAIN-SUFFIX` 规则覆盖根域名及其子域名，单独的 bind 域名规则重复。
+
+### 4.3 DNS policy 禁止项
+
+不得为 `v2net.cc` 或 `bind.v2net.cc` 增加专属 `nameserver-policy`，不得用 DNS policy 替代控制面网络隔离。
+
+### 4.4 三种配置职责不得混淆
+
+- `fake-ip-filter`：决定哪些域名不使用 Fake-IP。
+- `DOMAIN-SUFFIX,v2net.cc,DIRECT`：决定匹配流量的 Mihomo 出站路由。
+- `nameserver-policy`：决定特定域名使用哪个 DNS 上游。
+
+这三者互不替代。
+
+## 5. 数据面 DNS 目标策略
+
+### 5.1 国内 DNS
+
+目标国内 DoH：
+
+- 阿里 DoH：`https://dns.alidns.com/dns-query`
+- DNSPod DoH：`https://doh.pub/dns-query`
+
+目标国内 DoT Bootstrap IP：
+
+- `tls://223.5.5.5`
+- `tls://223.6.6.6`
+
+国内域名策略目标：
+
+```yaml
+nameserver-policy:
+  "geosite:cn":
+    - https://dns.alidns.com/dns-query
+    - https://doh.pub/dns-query
+```
+
+### 5.2 国外 DNS
+
+候选国外加密 DNS 上游（必须在目标运行环境验证证书、可达性、超时和代理路由后才能纳入正式默认配置）：
+
+| 服务 | DoH | DoT 主机名 | IPv4 |
+|---|---|---|---|
+| Cloudflare | `https://cloudflare-dns.com/dns-query` | `one.one.one.one` | `1.1.1.1`, `1.0.0.1` |
+| Google | `https://dns.google/dns-query` | `dns.google` | `8.8.8.8`, `8.8.4.4` |
+| Quad9 | `https://dns.quad9.net/dns-query` | `dns.quad9.net` | `9.9.9.9`, `149.112.112.112` |
+
+约束：
+
+- 有可用且已授权的代理策略组时，普通国外 DNS 上游必须按项目实际生成逻辑走代理出口。
+- `#PROXY` 只能在确认实际配置确有该策略组且引用合法时使用；不得凭空假定策略组存在。
+- 无可用代理时，普通国外 DNS 必须 fail-closed：
+  ```yaml
+  nameserver:
+    - rcode://refused
+  ```
+- 不得在无代理场景自动回退到 Cloudflare、Google、Quad9 等国外公共 DNS 直连。
+- 不得假定 nameserver 列表必然按书写顺序逐个重试；须以 Mihomo 版本、真实行为和项目实现测试为准。
+
+### 5.3 Bootstrap resolver 职责
+
+- `default-nameserver`：用于解析 DNS 上游自身域名，配置必须是 IP 地址，可使用加密 DNS。
+- `proxy-server-nameserver`：用于解析代理节点服务器域名，避免代理节点解析依赖尚未建立的代理连接。
+- 两者可以使用同一组国内 DoT IP，但职责不同。
+- `respect-rules: true` 时，DNS 上游连接遵循 Mihomo 规则；必须验证 `proxy-server-nameserver` 和 Bootstrap 路径不会形成循环依赖。
+- 不得将现场公共 DNS IP 当作永久硬编码依赖；优先使用 Master 已有的可配置 Bootstrap DNS 设置和校验机制。
+
+## 6. 配置目标模板（逻辑基线，不可直接覆盖线上配置）
+
+标准 Linux Agent DNS 逻辑目标：
+
+```yaml
+dns:
+  enable: true
+  ipv6: true
+  listen: 127.0.0.1:5353
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-range6: fdfe:dcba:9876::1/64
+  fake-ip-filter-mode: blacklist
+  fake-ip-filter:
+    - "*.lan"
+    - "*.local"
+    - "*.v2net.cc"
+    - "geosite:private"
+  default-nameserver:
+    - tls://223.5.5.5
+    - tls://223.6.6.6
+  proxy-server-nameserver:
+    - tls://223.5.5.5
+    - tls://223.6.6.6
+  respect-rules: true
+  nameserver:
+    - rcode://refused
+  nameserver-policy:
+    "geosite:cn":
+      - https://dns.alidns.com/dns-query
+      - https://doh.pub/dns-query
+
+rules:
+  - DOMAIN-SUFFIX,v2net.cc,DIRECT
+```
+
+说明：
+
+- 上述 `nameserver` 是无代理时的 fail-closed 基线；有代理时必须由 Master 按真实授权代理策略生成国外加密 DNS upstream。
+- 这是 DNS 与 v2net 规则的最小逻辑片段，不是完整 Mihomo 配置；不得覆盖现有完整 rules、代理组、节点、TUN 或其他策略。
+- Bootstrap IP 的 DIRECT 路由规则须结合当前完整规则集和真实流量路径审计后确定，不得盲目覆盖已有规则。
+
+RouterOS 目标：
+
+- DNS 策略与上述一致。
+- TUN 默认关闭。
+- 不生成 Linux 专用 `route-exclude-address`、`route-exclude-address6`。
+- 不因控制面 DNS 治理而自动开启 RouterOS TUN。
+- RouterOS 控制面网络出口必须采用适合 RouterOS 运行环境的实现，不照搬 Linux Docker/TUN bypass。
+
+## 7. 最小控制面隔离要求（替代旧复杂架构）
+
+### 7.1 DNS
+
+- 控制面解析不得调用 Mihomo DNS `127.0.0.1:5353`。
+- 使用 Agent 容器现有系统 DNS 入口，但必须同时确保 DNS 请求本身不被 TUN DNS hijack 截获。
+- 支持 A/AAAA、合理超时和有限重试；不建设独立 DNS 守护进程、多级缓存、健康调度或复杂故障切换系统。
+- 不得把系统 resolver 名义上的独立误认为网络路径已经独立。
+
+### 7.2 控制面连接
+
+- 控制面 DNS、HTTP/HTTPS、WebSocket 统一走容器普通网络出口，不进入 Mihomo TUN。
+- 优先复用现有容器 `eth0` / 默认网关及现有权限；具体实现须根据当前 policy rules、路由表和 socket mark 冲突审计确定。
+- 若现有容器权限无法实现该路径，不得擅自增加 capabilities、privileged、host network 或修改宿主机防火墙；先报告最小必要部署边界并取得用户确认。
+- TLS 证书链、hostname 和 SNI 验证必须保持开启；不得使用 `InsecureSkipVerify`。
+- 不改普通代理流量路径，不放宽 Mihomo `MATCH,REJECT`。
+
+### 7.3 RouterOS
+
+- RouterOS TUN 仍默认关闭。
+- 不把 Linux Docker/TUN bypass 路由实现直接照搬到 RouterOS。
+- 仅在其现有网络模型内复用控制面 resolver/连接接口；若需额外权限或网络改动，先报告，不擅自扩大范围。
+
+### 7.4 不实施的旧设计
+
+取消独立 DNS 子系统、多级缓存与上游调度、动态路由刷新架构、复杂多阶段隔离重构、额外守护进程及无证据的部署权限扩张。
+
+## 8. 最小源码核对清单
+
+只核对确定修复所需的代码路径：
+
+1. `agent/default-config.yaml` 与 `agent/default-config-routeros.yaml`：Fake-IP 和 v2net DIRECT 规则。
+2. `agent/main.go`：`ensureV2NetDNSBootstrap()`、`ensureV2NetDirectRule()` 及控制面 resolver。
+3. `agent/pre_service_commands.go`：启动前归一化调用。
+4. Agent HTTP Transport/DialContext 与 WebSocket dialer：DNS、socket 出口是否共用并绕过 TUN。
+5. Mihomo TUN policy rules、DNS hijack、当前容器路由及 Docker 权限：确认最小直连方式是否可行。
+6. RouterOS 对应 resolver/dialer 和 TUN-off 边界。
+7. 上述路径对应的现有测试。
+
+不重新审计与本故障无关的 Master 数据面 DNS 生成器；不重复审计已合并且没有新失败证据的工作。
+
+## 9. 修正后的执行计划
+
+### Batch 0 — 治理文档修正与最小核对
+
+- [x] 已有现场证据记录：宿主机 DNS/TLS 正常、Agent DNS REFUSED、Agent 目标路由进入 Meta/table 2022、IP-pinned 诊断命中 Mihomo `MATCH,REJECT`。
+- [x] 已定位 v2net 模板、启动归一化逻辑和相关测试中的规则冲突。
+- [x] 更新本文件和 PR 描述，正式废止旧的复杂多阶段方案。
+- [x] 完成源码调用链核对；控制面 DNS、HTTP/HTTPS、WebSocket 共用 eth0 绑定 socket 路径，RouterOS 不套用 Linux 绑定。运行时 DNS hijack/数据包路径验收仍列入 Batch 2，未经授权不执行。
+- [x] 已确认实现使用现有 Agent NET_RAW 能力，不增加 capabilities、privileged 或宿主机权限；运行时行为仍待现场验收。
+
+### Batch 1 — 单个最小实现 PR
+
+<badge>已完成</badge>
+
+- 实现 PR #675 已 squash 合并，merge commit `4ca2dbf21649f915663646c60e22318225a359a5`。
+- 最新 PR head `d14c019e8f8d0ab424893df60e5c0a2f9aacad89` 的五项必需 CI 全部 success：Agent runtime、Native Server installer、PostgreSQL 17、Agent standard image、Agent RouterOS image。
+- Stage/Promote skipped，按门禁约定接受；没有等待 main-push jobs。
+
+
+一次性修改并测试：
+
+- 两个 Agent 默认配置模板。
+- `ensureV2NetDNSBootstrap()` 和 `ensureV2NetDirectRule()`，并确保启动前及 RouterOS 归一化不会重新引入违规项。
+- 控制面 DNS 使用非 Mihomo DNS 路径。
+- 控制面 HTTP/HTTPS/WebSocket 使用统一的 TUN-bypass 出口。
+- 对应单元/集成测试。
+
+规则必须严格保持：
+- Fake-IP filter 的 v2net 项只允许 `*.v2net.cc`。
+- v2net DIRECT 只允许一条 `DOMAIN-SUFFIX,v2net.cc,DIRECT`。
+- 不加 v2net 专用 nameserver-policy。
+- 数据面无授权代理时继续 `rcode://refused`。
+- Mihomo `MATCH,REJECT` 不变。
+- RouterOS TUN 默认关闭。
+
+### Batch 2 — 验证与收尾
+
+- [ ] 现场验证控制面 DNS 不经过 Mihomo DNS hijack（需部署新镜像/重启 Agent；当前未授权）。
+- [ ] 现场验证控制面 TCP/TLS/HTTP/WebSocket 不进入 Meta TUN，TLS 校验正常（需部署新镜像/重启 Agent；当前未授权）。
+- [ ] 现场验证普通代理流量仍由 Mihomo 接管（需运行时验收；当前未授权）。
+- [ ] 现场验证 RouterOS TUN-off 和控制面连接边界（需目标 RouterOS 运行环境；当前未授权）。
+- [ ] 现场验证首启、Mihomo 重启/配置更新、短暂断网后的控制面恢复（需运行时验收；当前未授权）。
+- [x] 完成代码残留扫描及 PR 必需 CI 回归；生产容器实际配置残留检查仍待现场验收。
+
+不得将文档修订、静态源码核对或单项测试描述为故障已修复。
+
+## 10. 每批 PR 与 CI 门禁
+
+- 每个实现批次使用独立分支和独立 PR；在批次 PR 中引用本治理 PR。
+- 每次合并前必须验证最新 PR head SHA 对应的必需 CI checks，不能拿旧 commit 的通过结果代替。
+- 五项必需检查必须全部 success：
+  1. Agent runtime
+  2. Native Server installer
+  3. PostgreSQL 17
+  4. Agent standard image
+  5. Agent RouterOS image
+- Stage/Promote 可为 skipped。
+- 不等待、不核验 main push 触发的三个 jobs。
+- 不触发镜像发布、GHCR 发布、release、package 或生产部署。
+- 如 CI 无权限读取、缺失、失败或仍在运行，明确报告，不得声称通过；失败必须先修复再合并。
+- 每次完成一个批次后更新本 PR 的任务清单、实现 PR、head SHA、测试和 CI 证据。
+
+## 11. 现阶段已知历史工作（只作基线，不代表本方案全部完成）
+
+以下历史 PR 已被搜索到并显示为 merged，后续应检查其现有实现和测试，避免重复：
+
+- PR #463：Master Bootstrap DNS 可配置。
+- PR #450：保留管理员配置的 Mihomo DNS upstream、代理路由和 fail-closed。
+- PR #658：RouterOS TUN 路由选项保持禁用。
+- PR #663：修复字面 IP controller URL 下 v2net suffix DIRECT 规则保留。
+- PR #666：覆盖 Master 托管 DNS candidate pipeline 的测试。
+
+这些历史 PR 只证明相关历史批次已合并，不代表现场故障已经解决，也不代表控制面 DNS/TCP/TLS/WebSocket 已完成独立网络隔离。Phase 0 必须检查当前 main 上的真实代码与测试。
+
+## 12. 初始进度状态（创建本方案 PR 时）
+
+- [x] 已收敛 v2net fake-IP filter、唯一 DIRECT 规则和禁止项。
+- [x] 已整理现场 DNS 劫持证据及其边界。
+- [x] 已定义国内/国外 DNS、有代理/无代理 fail-closed 方向。
+- [x] 已定义控制面与 Mihomo 数据面隔离目标。
+- [x] 已列出分阶段任务和 CI 门禁。
+- [x] Phase 0 当前 main 源码和调用链静态审计。
+- [ ] Phase 0 网络路由、capabilities 和真实 TCP/TLS 路径验证（只完成既有现场 IPv4 路由/能力证据；新代码部署后的真实路径未验证）。
+- [x] Phase 1 Agent 模板/启动归一化实现及回归测试（PR #675）。
+- [x] Phase 2 标准 Linux 控制面 DNS resolver socket 路径实现（PR #675）；现场 DNS 验收待完成。
+- [x] Phase 3 标准 Linux 控制面 HTTP/HTTPS/WebSocket eth0 socket 绑定实现（PR #675）；现场路径验收待完成。
+- [x] Phase 4 自动化启动/配置归一化相关回归覆盖已通过 Agent runtime CI；真实设备首启/重启/断网恢复待现场验收。
+- [ ] Phase 5 五项必需 CI 已全部通过；生产运行时残留检查、现场验收和用户最终验收仍未完成。
+
+**当前状态：仅方案记录；没有声称任何尚未完成的代码修复或现场故障解决。**
+
+
+## 13. Phase 0 static source audit — 2026-12-26
+
+### 13.1 Baseline and prior PRs
+
+- Audited repository: `Tony855/S5M-Master` only.
+- Current `main` SHA: `f7b76cda566aa0d1b7a8178d67dd761036591316`.
+- PR #674 remains Draft/Open. The only other open PR found is #673 (admin Agent-card incremental rendering), unrelated and out of scope.
+- Reviewed merged baseline PR summaries: #450 (managed encrypted DNS, #PROXY and fail-closed), #463 (configurable Bootstrap DNS), #658 (RouterOS TUN restrictions), #663 (v2net suffix rule with IP controller URL), #666 (final candidate-pipeline tests). Do not reimplement these merged changes without new failing evidence.
+
+### 13.2 Confirmed source conflicts with this plan
+
+**A. Both shipped default YAML templates violate the final rules.**
+
+Files: `agent/default-config.yaml`, `agent/default-config-routeros.yaml`.
+
+Both contain Fake-IP filter entries `v2net.cc`, `*.v2net.cc`, `+.v2net.cc`, and `bind.v2net.cc`; only `*.v2net.cc` is permitted for this domain. Both also contain both `DOMAIN,bind.v2net.cc,DIRECT` and `DOMAIN-SUFFIX,v2net.cc,DIRECT`; only the suffix rule is permitted for v2net routing.
+
+**B. Startup repair reintroduces the forbidden filter entries.**
+
+File: `agent/main.go`, `ensureV2NetDNSBootstrap`.
+
+It appends all four v2net patterns, rather than normalizing the v2net filter to the single approved `*.v2net.cc` entry. This repair runs before s6 services in both standard and RouterOS init scripts, so it rewrites existing persistent configs and restores the forbidden entries on startup. Its removal of v2net-specific nameserver-policy keys is aligned with the plan.
+
+**C. DIRECT normalizer re-adds the duplicate bind rule.**
+
+File: `agent/main.go`, `ensureV2NetDirectRule`.
+
+For `bind.v2net.cc`, it generates an exact `DOMAIN,bind.v2net.cc,DIRECT` before the suffix rule and preserves existing exact v2net-subdomain DIRECT exceptions. This directly conflicts with the final decision. Correct behavior must keep one v2net DIRECT rule: `DOMAIN-SUFFIX,v2net.cc,DIRECT`. A custom controller hostname outside v2net.cc must be treated separately and must not create a duplicate v2net rule.
+
+**D. Standard Linux control-plane DNS is not independent.**
+
+File: `agent/main.go`, `agentControlPlaneResolver`.
+
+Standard Linux returns `net.DefaultResolver`. The explicit DNS address override is only consulted for RouterOS via `S5M_ROUTEROS_CONTROL_DNS`. Standard Compose does not provision a separate resolver. Therefore the Linux system resolver can be captured by the same container DNS redirection/TUN DNS-hijack path observed in the incident. The resolver has no explicit primary/secondary upstream pool, TTL/negative-cache control, health state, bounded retries/backoff or resolver-specific diagnostics. Existing tests assert the system resolver for non-RouterOS and will need deliberate replacement.
+
+**E. HTTP/WebSocket reuse the same resolver but do not establish an independent route.**
+
+File: `agent/main.go`.
+
+HTTP and WebSocket use `newAgentControlPlaneDialer`, which uses the resolver above. HTTP also uses `http.ProxyFromEnvironment`; standard Compose does not configure a proxy environment. The dialer does not bind to a verified independent interface/route. General HTTP clients retain default redirect behavior; only registration explicitly rejects redirects. A custom WebSocket dialer does not bypass the container routing table/TUN by itself.
+
+**F. Dynamic route exclusions are not a complete isolation solution.**
+
+File: `agent/main.go`, `resolvedCentralRouteCIDRs`, `setCentralRouteExclusions`, config transaction path.
+
+Controller IPs are first resolved using the same resolver, so the first bootstrap lookup remains vulnerable. Route exclusions are applied during config transactions; no independent TTL/refresh loop was found in the call sites. The helper collects IPv4 and IPv6 host CIDRs but writes them through `tun.route-exclude-address`; correct IPv6 field/schema behavior needs verification against the pinned Mihomo version. TUN route exclusions do not supply an independent resolver or prove Docker bridge/NAT egress isolation.
+
+**G. Existing Docker permissions are container-namespace scoped.**
+
+Files: `agent/docker-compose.yml`, `agent/docker-compose.tun.yml`, `agent/Dockerfile`.
+
+Standard Compose already grants `NET_ADMIN` and `/dev/net/tun` for Mihomo inside the Agent container namespace. It does not specify host networking or `privileged`. This does not grant authority over host routes and does not prove host-level control-plane bypass. Do not add further capabilities without evidence and explicit approval.
+
+**H. RouterOS boundary exists, but its control-plane DNS defaults to system DNS.**
+
+Files: `agent/routeros_config.go`, `agent/default-config-routeros.yaml`, `agent/Dockerfile.routeros`, `agent/routeros/cont-init.d/10-mihomo-config`.
+
+RouterOS normalization forces TUN off and removes Linux route/DNS-hijack keys. Its resolver uses `S5M_ROUTEROS_CONTROL_DNS` only when explicitly set; otherwise it uses `net.DefaultResolver`. The RouterOS image sets `S5M_ROUTEROS=1`, but no dedicated resolver override was found in the inspected image environment. Preserve the TUN-disabled boundary.
+
+### 13.3 Master data-plane DNS pipeline confirmed
+
+Files: `server/internal/mihomodns/dns.go`, `server/internal/app/configgen.go`.
+
+- Master Bootstrap settings are parsed and applied to both `default-nameserver` and `proxy-server-nameserver`.
+- When the exact `PROXY` group is available, encrypted ordinary upstreams are normalized to `#PROXY`; invalid/plaintext upstreams are rejected.
+- Without a usable proxy group, ordinary nameserver becomes `rcode://refused` and nameserver-policy is removed.
+- Mihomo fallback pools are removed.
+- v2net nameserver-policy keys are filtered.
+- The final candidate path reapplies Master DNS policy after merging saved Agent YAML.
+- PR #666 already tests this final candidate path; preserve it unless new failing evidence appears.
+
+This data-plane generator does not solve the independent control-plane DNS/TCP/TLS path.
+
+### 13.4 Evidence still missing (cannot be proven from source alone)
+
+- Actual deployed container `/etc/resolv.conf`, Docker network inspect, effective capabilities and seccomp.
+- Full `ip rule`, IPv4/IPv6 route tables, TUN routes and packet path with Mihomo running/stopped.
+- Actual UDP/TCP DNS hijack and HTTPS/TLS/WebSocket packet path.
+- IPv6 route-exclusion behavior on the pinned Mihomo version.
+- DNS/TLS upstream reachability, certificate validation, MTU/PMTU from the actual container.
+- Any runtime RouterOS DNS override configured outside the repository.
+
+No production configuration changes, container restarts or deployments were made.
+
+### 13.5 Phase 0 progress
+
+- [x] Current main SHA and open PR inventory recorded.
+- [x] Relevant merged DNS PR summaries reviewed.
+- [x] Agent resolver, HTTP client, WebSocket dialer and call sites inspected.
+- [x] Standard/RouterOS defaults and s6 pre-service repair path inspected.
+- [x] Master DNS generator and saved-candidate reapplication path inspected.
+- [x] Docker Compose network/capability declarations and RouterOS TUN boundary inspected.
+- [x] Static end-to-end call-chain/architecture diagrams recorded (Section 13.6).
+- [ ] Live runtime routes, DNS hijack and TCP/TLS/WebSocket packet-path evidence.
+- [ ] IPv6 route-exclusion behavior verified against pinned Mihomo.
+- [ ] Phase 0 accepted as complete.
+
+**Phase 0 is PARTIALLY COMPLETE.** Findings A–H are static source findings. No code fix or live isolation is claimed, and the incident is not claimed resolved.
+
+
+### 13.6 Static architecture and call-chain diagrams
+
+Current standard Linux path (derived from the inspected source and Compose declarations):
+
+```mermaid
+flowchart TD
+  A[s6 cont-init: restore config transaction] --> B[ensure v2net DNS and DIRECT normalization]
+  B --> C[s6 starts Agent service]
+  C --> D[Agent control-plane resolver]
+  D --> E[net.DefaultResolver]
+  E --> F[container /etc/resolv.conf]
+  F --> G[Docker bridge DNS path]
+  G --> H{Mihomo TUN DNS hijack active?}
+  H -- yes --> I[Mihomo DNS 127.0.0.1:5353]
+  I --> J{nameserver-policy match?}
+  J -- no --> K[rcode://refused]
+  J -- yes --> L[managed encrypted DNS upstream]
+  H -- no --> M[container configured DNS upstream]
+
+  C --> N[HTTP client / WebSocket dialer]
+  N --> O[system resolver + container socket routing]
+  O --> P{Mihomo TUN route captures TCP?}
+  P -- yes --> Q[Mihomo routing rules / route exclusion]
+  P -- no --> R[Docker bridge egress]
+```
+
+The DNS path in this diagram explains the observed failure mode; the exact packet path must still be confirmed from live route and packet evidence. The TCP branch is deliberately marked as a decision because the current source does not prove whether the dynamic route exclusion succeeds in every lifecycle state.
+
+Current config-Apply call chain:
+
+```mermaid
+flowchart TD
+  A[Master candidate YAML] --> B[Agent receives controller config]
+  B --> C[validate and preserve controller payload]
+  C --> D[setCentralRouteExclusions]
+  D --> E[ensureV2NetDirectRule]
+  D --> F[ensureV2NetDNSBootstrap]
+  D --> G[resolvedCentralRouteCIDRs]
+  G --> H[agentControlPlaneResolver]
+  H --> I[net.DefaultResolver on Linux]
+  D --> J[write tun route-exclude-address]
+  J --> K[RouterOS branch strips Linux TUN route keys]
+  J --> L[standard Linux candidate validation and Mihomo reload]
+```
+
+Target architecture (logical goal; not yet implemented or validated):
+
+```mermaid
+flowchart TD
+  A[Agent control-plane services] --> B[Dedicated control-plane resolver]
+  B --> C[Bootstrap and encrypted resolver pool]
+  C --> D[Explicit independent control-plane egress]
+  D --> E[Master HTTPS and WebSocket]
+  F[Mihomo] --> G[Mihomo DNS for data plane only]
+  G --> H[Master-managed DNS upstream policy]
+  H --> I{Authorized proxy available?}
+  I -- yes --> J[Encrypted upstream through approved proxy group]
+  I -- no --> K[rcode://refused]
+  E -. no dependency .-> F
+  B -. no fallback .-> G
+```
+
+These diagrams document the current static call chain and desired separation. They do not substitute for runtime packet-path proof.
+
+
+## 13.7 Live runtime evidence — 2026-12-26 (user-supplied read-only capture)
+
+Host: Debian 13, Docker container `s5m-agent`. This capture is from the running container; it does not change production state.
+
+**Docker boundary**
+- `NetworkMode=bridge`, `Privileged=false`.
+- `CapAdd=[NET_ADMIN, NET_RAW]`; `/dev/net/tun` is passed through.
+- Container address `172.17.0.2/16`, bridge gateway `172.17.0.1`; no container IPv6 global address or IPv6 default route was shown.
+- The effective capability bitmask was captured, but the output was not decoded into per-capability names. Do not infer additional capabilities from the hex value without decoding it.
+
+**Container DNS and route state**
+- `/etc/resolv.conf` contains `8.8.8.8` and `1.1.1.1`.
+- `ip rule` includes policy rules 9000–9010; rule 9000 directs destinations in `198.18.0.0/30` to table 2022, and table 2022 has default route via `198.18.0.2 dev Meta`.
+- Main IPv4 default route is via `172.17.0.1 dev eth0`; TUN interface `Meta` is up with `198.18.0.1/30`, MTU 9000.
+- IPv6 output shows only link-local Meta addressing and no IPv6 default route. This is the observed container namespace state, not proof of host-level IPv6 behavior.
+- Listening sockets include Mihomo DNS UDP/TCP on `127.0.0.1:5353`, Mihomo REST on `127.0.0.1:8088`, and Agent HTTP on `:80`.
+
+**DNS results**
+- `getent ahostsv4 bind.v2net.cc` returned no result.
+- Queries to `8.8.8.8:53` over UDP and TCP both returned `REFUSED` in 0–4 ms.
+- Direct query to `127.0.0.1:5353` also returned `REFUSED`.
+- The upstream-address query response had authoritative/AD flags and near-zero latency. Combined with the active TUN policy route and local Mihomo DNS listener, this is strongly consistent with interception/synthetic handling inside the container path; however, without packet capture or the exact live Mihomo DNS/TUN config, the precise interception point is not yet proven.
+- The output did not include a comparison query for a known allowed domain during this capture.
+
+**HTTPS evidence gap**
+- The attempted `curl` check did not run because `curl` is not installed in the Agent container. No conclusion about HTTPS/TLS or WebSocket reachability can be drawn from that failed command.
+
+**Phase 0 status update**
+- [x] Docker network mode, container address, TUN presence, IPv4/IPv6 namespace routes, and listening sockets captured.
+- [x] Container resolver configuration and UDP/TCP DNS behavior captured.
+- [ ] Decode effective capability mask and inspect seccomp only if needed for a candidate design.
+- [ ] Capture exact running Mihomo DNS/TUN keys (without dumping secrets), and compare allowed vs refused DNS names.
+- [ ] Prove packet destination/path for DNS and TCP/443 (container-side tcpdump or equivalent).
+- [ ] Run HTTPS/TLS/SNI test using tools available in the image or a minimal temporary diagnostic method that does not alter the image or production configuration.
+- [ ] Verify WebSocket path and IPv6 route-exclusion semantics.
+- [ ] Complete Phase 0 acceptance.
+
+**Interpretation:** Live evidence strengthens the hypothesis that container DNS is being intercepted by the active Mihomo/TUN path and then refused by the current data-plane DNS policy. It does not establish the TCP/TLS/WebSocket path, and does not justify changing DNS upstreams or adding network privileges yet. No production config was changed, no container was restarted, and no deployment/image publication occurred.
+
+
+### 13.8 Additional live DNS comparison and running-config evidence — 2026-12-26
+
+A second read-only capture from the same Agent container establishes the following:
+
+- Mihomo is started as `/usr/local/bin/mihomo -d /data -f /data/config.yaml`; this identifies the active config path.
+- `dig @8.8.8.8 example.com A` and `dig @127.0.0.1 -p 5353 example.com A` both return `NOERROR` with Fake-IP `198.18.0.4`.
+- The same two query paths for `bind.v2net.cc A` both return `REFUSED`.
+- Therefore the DNS service is not globally unavailable: behavior differs by queried domain. The current policy/config path specifically refuses the controller hostname while synthesizing Fake-IP for a normal domain.
+- The running `/data/config.yaml` grep output confirms both `DOMAIN,bind.v2net.cc,DIRECT` and `DOMAIN-SUFFIX,v2net.cc,DIRECT` are present. This is a live config violation of the approved single-rule policy. The grep also confirms `MATCH,REJECT`, `auto-route: true`, and a `dns-hijack` key, but did not show the full values or DNS policy context.
+- Host-side `getent` resolves `bind.v2net.cc` to `109.176.19.70`.
+- The attempted Agent `wget https://bind.v2net.cc/` failed with `bad address`. Although the command was passed a `MASTER_IP` environment variable, the URL still used the hostname, so this is another DNS-dependent failure and is not a TCP-to-IP test.
+- Available Agent diagnostics include `dig`, `wget`, and `timeout`; `curl` and `openssl` were not found.
+
+**Updated interpretation:** Domain-specific refusal is confirmed and is consistent with the live data-plane policy returning `rcode://refused` for names not matched by an allowed `nameserver-policy`. The duplicate exact DIRECT rule is independently confirmed in the live YAML and must be removed by the planned normalizer. However, a DIRECT routing rule does not itself grant DNS resolution and cannot override the DNS server's refusal. Exact `dns-hijack` values and the complete relevant DNS block are still needed to prove which DNS policy branch is active.
+
+**Phase 0 checklist**
+- [x] Compare an allowed ordinary domain and the controller hostname against both the configured external resolver address and local Mihomo DNS; results differ by domain.
+- [x] Identify the active Mihomo config file and confirm the duplicate controller DIRECT rule in the live config.
+- [ ] Capture full relevant DNS/TUN values from the live config, with credentials and proxy node details excluded.
+- [ ] Test TCP/TLS to the host-resolved IP without relying on container DNS; validate hostname/SNI and certificate separately.
+- [ ] Prove DNS and TCP/443 packet paths; test WebSocket lifecycle.
+- [ ] Verify IPv6 route-exclusion behavior on the pinned Mihomo version.
+- [ ] Complete Phase 0 acceptance.
+
+No live config was changed. No Agent restart, image build/publication, deployment, or device acceptance was performed.
+
+
+### 13.9 Additional route, complete DNS/TUN config and IP-connect evidence — 2026-12-26
+
+A third read-only capture from the same Debian 13 Docker Agent adds the following evidence:
+
+**Control-plane destination route**
+- `ip -4 route get 109.176.19.70` returns `109.176.19.70 via 198.18.0.2 dev Meta table 2022 src 198.18.0.1`.
+- Therefore, the controller's currently resolved IPv4 destination is explicitly routed through the Mihomo TUN interface and table 2022, not directly through Docker `eth0`. This confirms that control-plane TCP traffic is subject to the TUN/data-plane routing path in the observed runtime.
+- Host main routing remains via the host uplink; Docker bridge network is `172.17.0.0/16` via `docker0`. Host `nft` and `iptables` binaries are present, but `tcpdump` is absent. No packet capture was performed.
+
+**Full active DNS/TUN policy**
+- `/data/config.yaml` is the active Mihomo config.
+- `fake-ip-filter` currently contains all of: `v2net.cc`, `*.v2net.cc`, `+.v2net.cc`, and `bind.v2net.cc`. This is a direct violation of the locked decision; only `*.v2net.cc` is allowed.
+- DNS `nameserver` is `rcode://refused`; `nameserver-policy` contains only `geosite:cn` with AliDNS and DNSPod DoH. There is no v2net-specific policy. A controller name not matching the configured policy is therefore refused under this fail-closed configuration.
+- Bootstrap entries are `tls://223.5.5.5` and `tls://223.6.6.6` in both `default-nameserver` and `proxy-server-nameserver`.
+- Rules contain both `DOMAIN,bind.v2net.cc,DIRECT` and `DOMAIN-SUFFIX,v2net.cc,DIRECT`, followed by literal-IP DIRECT exceptions for the two DoT bootstrap IPs and `MATCH,REJECT`. The exact bind rule is redundant and prohibited by the locked decision.
+- TUN is enabled with `auto-route: true`, `auto-detect-interface: true`, and DNS hijack for `any:53` and `tcp://any:53`.
+- `proxies` and `proxy-groups` are empty in this live config. This is consistent with the `rcode://refused` fail-closed behavior; do not weaken it by adding direct foreign DNS fallback.
+
+**TLS/IP diagnostic**
+- A request to `https://109.176.19.70/` with `wget --no-check-certificate` and an HTTP `Host: bind.v2net.cc` header reached the TLS client but ended with `unexpected eof while reading` / `Connection reset by peer`.
+- This is not a valid hostname/SNI certificate test: the URL used an IP literal, so the HTTP Host header does not set TLS SNI. The test establishes only that the attempted TCP/TLS exchange did not complete. It does not identify whether reset was caused by Mihomo routing/rules, the remote endpoint, an intermediary, or missing/incorrect SNI.
+- The earlier hostname-based wget failed before connection with `bad address`; it remains evidence of the DNS failure, not a TCP result.
+- Container has `dig`, `wget`, and `timeout`; no `curl`, `openssl`, or `tcpdump`.
+
+**Updated Phase 0 interpretation**
+- [x] Live IPv4 route lookup proves the controller IP is routed through `Meta` / table 2022.
+- [x] Full active DNS and TUN settings captured (credentials and proxy nodes were not dumped).
+- [x] Live forbidden Fake-IP entries and duplicate v2net DIRECT rule confirmed.
+- [x] Confirmed no proxy/proxy-group in the captured active config and fail-closed DNS behavior remains configured.
+- [ ] Prove packet-level DNS and TCP/443 path; no packet capture tool was available.
+- [ ] Obtain a valid TLS test with correct SNI and hostname verification using a diagnostic method available without changing the production image/config.
+- [ ] Verify WebSocket path and lifecycle behavior.
+- [ ] Verify IPv6 route-exclusion behavior against the pinned Mihomo version.
+- [ ] Complete Phase 0 acceptance.
+
+**Safety and scope:** This capture did not modify `/data/config.yaml`, host firewall rules, Docker settings, routes, or services. No container restart, installation, image build/publication, deployment, or real-device acceptance was performed. Phase 0 remains PARTIAL; no code fix or incident resolution is claimed.
+
+
+### 13.10 Host Docker forwarding and diagnostic-tool evidence — 2026-12-26
+
+A fourth read-only capture from Debian 13 host `sqzaqceib2` establishes:
+
+**Host Docker forwarding**
+- `iptables -P FORWARD DROP`, with Docker-managed forwarding chains installed.
+- `DOCKER-USER` contains only `RETURN`; no user-defined deny rule was observed.
+- Forward chain permits `RELATED,ESTABLISHED` traffic toward `docker0`, jumps new traffic toward `docker0` through Docker's DNAT chain, and accepts traffic from `docker0` toward non-`docker0` interfaces.
+- The `docker0` to non-`docker0` ACCEPT counter had 283 packets / 165302 bytes at capture time; the FORWARD chain had 604 packets / 4616404 bytes total. These are aggregate counters and do not identify the Agent-to-controller flow.
+- Published port 80 DNAT rule to `172.17.0.2:80` had 22 packets / 1136 bytes. This is inbound published-port traffic and is not evidence for outbound controller connectivity.
+- nftables showed `ip nat` and `ip filter`; the displayed `ip filter FORWARD` chain matches the Docker-managed iptables rules. No additional deny rule was shown in the inspected chains. Other nftables tables/chains were not exhaustively enumerated.
+- Current evidence does not support attributing the controller failure to a host Docker FORWARD/DOCKER-USER deny rule. It does not prove the specific TCP/443 flow succeeded.
+
+**Diagnostic tools**
+- Agent's `/usr/bin/wget` is BusyBox 1.37.0. Its help does not include `--no-check-certificate`; the prior TLS diagnostic therefore encountered the BusyBox TLS client's behavior and cannot be treated as a verified hostname test.
+- Host has `/usr/bin/openssl`, `/usr/bin/curl`, and `/usr/bin/wget`; Agent container still lacks curl/openssl/tcpdump.
+- A host-side `curl --resolve bind.v2net.cc:443:109.176.19.70 https://bind.v2net.cc/` or `openssl s_client -connect 109.176.19.70:443 -servername bind.v2net.cc` can test the host's own DNS-bypassed SNI/TLS baseline. Such a test does not traverse the Agent's network namespace/TUN and cannot replace an Agent-path test.
+
+**Phase 0 update**
+- [x] Host Docker FORWARD and DOCKER-USER rules inspected; no specific outbound deny rule identified.
+- [x] Docker bridge outbound ACCEPT rule and aggregate counters observed.
+- [x] Agent wget limitations and host TLS diagnostic tools identified.
+- [ ] Test host-side DNS-bypassed SNI/TLS baseline (diagnostic only; not a substitute for Agent path).
+- [ ] Prove packet-level Agent DNS and TCP/443 path; no packet capture tool is installed.
+- [ ] Obtain a valid Agent-path TLS test with correct SNI and hostname verification, without changing production config/image.
+- [ ] Verify WebSocket path and lifecycle behavior.
+- [ ] Verify IPv6 route-exclusion behavior against pinned Mihomo version.
+- [ ] Complete Phase 0 acceptance.
+
+No firewall, Docker, route, Agent config, or service was changed. No package was installed, no container was restarted, and no image was built or published. Phase 0 remains PARTIAL.
+
+
+### 13.11 Host DNS-bypassed SNI/TLS baseline — 2026-12-26
+
+A fifth read-only capture from host `sqzaqceib2` confirms the Master endpoint is healthy from the host's ordinary uplink:
+
+- Host route lookup for `109.176.19.70` returns `via 151.242.11.1 dev eth0 src 151.242.11.70`, unlike the Agent namespace route via `Meta` / table 2022.
+- `curl --resolve bind.v2net.cc:443:109.176.19.70 https://bind.v2net.cc/` completed TLS 1.3 with certificate verification enabled; SAN matched `bind.v2net.cc`, Let's Encrypt chain verified, and HTTP returned `200 OK`.
+- `openssl s_client -connect 109.176.19.70:443 -servername bind.v2net.cc -verify_hostname bind.v2net.cc -verify_return_error` completed handshake and reported `Verification: OK`, `Verified peername: bind.v2net.cc`, and `Verify return code: 0 (ok)`.
+- This proves the endpoint and certificate work from the host's own route. It does not prove the Agent's TUN path works, because the host's route bypasses the Agent namespace and Mihomo TUN.
+
+**Phase 0 update**
+- [x] Host-side DNS-bypassed HTTPS request with correct SNI and certificate validation succeeds (HTTP 200).
+- [x] Host-side OpenSSL SNI/hostname verification succeeds.
+- [ ] Repeat the same DNS-bypassed curl/SNI test inside the Agent network namespace (e.g. host curl executed via `nsenter -t <Agent PID> -n`) to preserve the Agent's TUN route while avoiding changes to the container filesystem or config.
+- [ ] Prove packet-level Agent DNS and TCP/443 path.
+- [ ] Verify WebSocket path and lifecycle behavior.
+- [ ] Verify IPv6 route-exclusion behavior against pinned Mihomo version.
+- [ ] Complete Phase 0 acceptance.
+
+No Agent configuration, host route, firewall, Docker setting, or service was changed. No container restart, package installation, image build/publication, or deployment was performed. Phase 0 remains PARTIAL.
+
+
+### 13.12 Agent network-namespace DNS-bypassed TLS comparison — 2026-12-26
+
+A further read-only test used the host's curl/OpenSSL binaries inside the Agent network namespace (PID 1774) and pinned the destination IP while retaining the correct TLS SNI:
+
+- Agent namespace route lookup for `109.176.19.70`: `via 198.18.0.2 dev Meta table 2022 src 198.18.0.1`.
+- `nsenter -t 1774 -n -- curl -sv --resolve bind.v2net.cc:443:109.176.19.70 https://bind.v2net.cc/` sent a TLS 1.3 ClientHello, then received an unexpected EOF before ServerHello/certificate; curl reported `unexpected eof while reading`.
+- `nsenter -t 1774 -n -- openssl s_client -connect 109.176.19.70:443 -servername bind.v2net.cc -verify_hostname bind.v2net.cc -verify_return_error` likewise connected at TCP level, wrote ClientHello, read zero TLS bytes, and reported unexpected EOF / no peer certificate.
+- The second command in the captured transcript omitted those `-connect`, SNI and hostname-verification options, so it is not an additional certificate validation result.
+- Compared with section 13.11, the host's ordinary `eth0` path completes TLS verification and receives HTTP 200, while the Agent namespace's route through Mihomo TUN does not complete TLS. Because the destination IP is pinned in the namespace test, DNS is not involved in this specific TLS failure.
+
+**Evidence-based conclusion:** the immediate TLS failure is on the Agent namespace egress path (or a component on that path), not a failure of the Master HTTPS endpoint or DNS lookup. The exact cause is not yet isolated: possible layers include Mihomo TUN handling/rules, proxy/upstream egress, or an intermediate network device. TCP reaching the TLS ClientHello stage does not prove the remote TLS server received it, and an EOF alone does not identify who closed the flow.
+
+**Phase 0 update**
+- [x] Host-side DNS-bypassed HTTPS + SNI + certificate verification succeeds (HTTP 200).
+- [x] Agent namespace DNS-bypassed TLS + SNI test reproduces EOF before peer certificate.
+- [ ] Determine whether Mihomo receives/routes the flow and which outbound is selected; correlate with Mihomo logs and runtime API/config without changing production state.
+- [ ] Obtain packet-level evidence or equivalent per-flow telemetry at the Agent TUN/egress boundary.
+- [ ] Verify WebSocket path and lifecycle behavior.
+- [ ] Verify IPv6 route-exclusion behavior against pinned Mihomo version.
+- [ ] Complete Phase 0 acceptance.
+
+No Agent config, host firewall, route, Docker setting, or service was changed. No restart, installation, image publication, or deployment was performed. Phase 0 remains PARTIAL; do not start Phase 1 implementation yet.
+
+
+### 13.13 Mihomo connection log identifies the immediate reject rule — 2026-12-26
+
+The Agent container log captured during the DNS-bypassed namespace TLS test contains three matching events:
+
+- `[TCP] 198.18.0.1:45626 --> 109.176.19.70:443 match Match using REJECT`
+- `[TCP] 198.18.0.1:57828 --> 109.176.19.70:443 match Match using REJECT`
+- `[TCP] 198.18.0.1:57842 --> 109.176.19.70:443 match Match using REJECT`
+
+This is direct evidence that Mihomo observed the tested TCP flows and selected the terminal `MATCH` rule with `REJECT`. It explains the TLS EOF for this diagnostic flow more specifically than the earlier network-path hypothesis: the immediate local action is Mihomo policy rejection, not a certificate validation failure. The request was made with curl `--resolve` to pin the IP while preserving URL hostname/SNI; the rule log nevertheless shows `Match`, not the expected `DOMAIN-SUFFIX,v2net.cc,DIRECT` rule.
+
+Important limitation: because `--resolve` bypassed DNS and connected to a literal destination address at the socket layer, this diagnostic alone does not establish what metadata Mihomo would have for an ordinary application request after successful hostname resolution, nor whether TLS sniffing is enabled/effective. The next audit must inspect the active TUN sniffing configuration and capture logs from a real hostname-based Agent control-plane attempt. Do not add a broad IP allowlist or weaken the terminal REJECT as a workaround.
+
+Mihomo REST API `GET /version` returned `{"message":"Unauthorized"}`; unauthenticated `/proxies`, `/rules`, and `/connections` reads therefore yielded no usable data. No attempt was made to bypass authentication or change the API secret.
+
+**Phase 0 update**
+- [x] Confirm Mihomo receives the diagnostic TCP flows and explicitly rejects them via terminal `MATCH,REJECT`.
+- [ ] Determine why the expected domain suffix rule is not selected for the diagnostic flow (hostname metadata / TLS sniffing / rule order and active config).
+- [ ] Capture a real hostname-based control-plane attempt after DNS is made observable, without changing production config during this audit.
+- [ ] Inspect authenticated Mihomo API only through an already-authorized secret source; do not expose secrets in output.
+- [ ] Verify WebSocket path/lifecycle and IPv6 route-exclusion behavior.
+- [ ] Complete Phase 0 acceptance.
+
+No production configuration, rule, firewall, route, Docker setting, or service was changed. Phase 0 remains PARTIAL; Phase 1 implementation is not started.
+
+
+
+### 13.14 Source and test audit after Mihomo MATCH,REJECT evidence — 2026-12-26
+
+The latest live Agent log showed the DNS-bypassed diagnostic TCP flows to 109.176.19.70:443 matching Mihomo's terminal `MATCH,REJECT`. A follow-up source audit on the tracking branch confirms this diagnostic behavior must be interpreted separately from the ordinary hostname-based control-plane path:
+
+**Runtime interpretation**
+- The diagnostic used `curl --resolve bind.v2net.cc:443:109.176.19.70`. It pins the socket destination IP while retaining TLS SNI and HTTP hostname. Mihomo logged the destination as an IP and selected `MATCH,REJECT`; the log proves local policy rejection for this diagnostic flow.
+- A domain suffix rule is not guaranteed to match an IP-only flow merely because the TLS ClientHello contains SNI. Whether Mihomo can use SNI for rule matching depends on active sniffing configuration and the relevant rule behavior. Therefore this result does not prove that a normal hostname-resolved request will or will not match the suffix rule.
+- The active Mihomo REST API returned Unauthorized. No attempt was made to bypass authentication or retrieve its secret.
+
+**Confirmed source conflicts with locked decisions**
+- Both `agent/default-config.yaml` and `agent/default-config-routeros.yaml` still include `v2net.cc`, `*.v2net.cc`, `+.v2net.cc`, and `bind.v2net.cc` in `fake-ip-filter`; the only permitted v2net entry is `*.v2net.cc`.
+- `ensureV2NetDNSBootstrap()` in `agent/main.go` explicitly appends those four patterns. It therefore reintroduces forbidden entries even if templates are corrected.
+- `ensureV2NetDirectRule()` explicitly generates `DOMAIN,<controller-host>,DIRECT` for a hostname controller URL, then generates `DOMAIN-SUFFIX,v2net.cc,DIRECT`. For bind.v2net.cc this recreates the prohibited exact rule.
+- `ensureV2NetDNSBootstrapOnDisk()` in `agent/pre_service_commands.go` invokes both normalizers before services start. RouterOS config normalization also invokes both functions. Thus changing only YAML templates would not fix persisted configs or startup behavior.
+- Existing `agent/main_test.go` tests assert the prohibited behavior: they expect `DOMAIN,bind.v2net.cc,DIRECT` and all four Fake-IP patterns. These tests must be rewritten alongside implementation, not treated as evidence that the locked policy is satisfied.
+- The same audit confirms `agentControlPlaneResolver()` returns `net.DefaultResolver` for standard Linux; only RouterOS supports the explicit `S5M_ROUTEROS_CONTROL_DNS` override. HTTP and WebSocket clients use that resolver, but this does not establish independent routing: their sockets still use the namespace's ordinary routing policy.
+
+**DNS versus routing conclusion**
+- Live data-plane `nameserver: rcode://refused` with only `geosite:cn` nameserver-policy explains why an ordinary `bind.v2net.cc` DNS lookup is refused when no applicable policy resolver exists. The v2net DIRECT rule is a traffic-routing rule and cannot supply DNS resolution.
+- The confirmed `MATCH,REJECT` event explains the IP-pinned diagnostic's immediate local rejection. It does not establish that the domain suffix rule was bypassed for a successful DNS-resolved hostname request.
+- Do not add v2net-specific nameserver-policy, public DNS fallback, broad IP allowlists, or weaken terminal REJECT. Preserve fail-closed data-plane DNS and design control-plane DNS plus egress isolation as separate concerns.
+
+**Phase 0 / batch sequencing**
+- [x] Identify Mihomo's immediate MATCH,REJECT action for the IP-pinned diagnostic flow.
+- [x] Trace the two forbidden normalization functions through Linux pre-service startup and RouterOS normalization.
+- [x] Identify existing unit tests that encode the forbidden exact DIRECT rule and Fake-IP entries.
+- [ ] Inspect active sniffing values and capture a normal hostname-based control-plane attempt without altering production state.
+- [ ] Complete control-plane DNS and route isolation evidence, including TCP/TLS/HTTP/WebSocket behavior.
+- [ ] Verify IPv6 route exclusion against the pinned Mihomo version.
+- [ ] Complete Phase 0 acceptance before opening implementation batch PRs.
+
+**Implementation batch identified, not started:** one linked PR should update both templates, both normalization functions, startup/RouterOS call paths as needed, and all affected tests together. It must preserve the single suffix DIRECT rule, the sole `*.v2net.cc` Fake-IP entry, data-plane DNS fail-closed behavior, RouterOS TUN-off boundary, and all existing unrelated rules. Do not merge until all five required CI jobs pass on the exact latest PR head SHA.
+
+No source code, tests, live Agent config, firewall, route, Docker setting, or service was changed in this audit. No restart, image build/publication, deployment, or real-device acceptance was performed. Phase 0 remains PARTIAL; implementation has not started.
+
+
+### 13.15 User-approved simplified repair plan — 2026-12-26
+
+The user explicitly approved replacing the previous complex multi-phase architecture with a minimal repair plan. This section and the revised normative sections 1, 7, 8 and 9 supersede the earlier complex resolver/cache/failover/route-management design.
+
+**Only three repair objectives remain:**
+1. Normalize both Agent templates and all startup/RouterOS normalization paths so the v2net Fake-IP filter contains only `*.v2net.cc` (alongside unrelated existing entries), and the sole v2net DIRECT rule is `DOMAIN-SUFFIX,v2net.cc,DIRECT`.
+2. Resolve control-plane hostnames without using Mihomo DNS; use the existing container system DNS path only when it is proven not to be intercepted by Mihomo TUN DNS hijack. Keep implementation minimal: A/AAAA, bounded timeout and limited retry; no standalone DNS daemon or elaborate cache/upstream scheduler.
+3. Route control-plane DNS, HTTP/HTTPS and WebSocket outside Mihomo TUN using the existing container ordinary network path, while leaving ordinary proxy traffic on Mihomo. Preserve TLS verification, terminal `MATCH,REJECT`, no added privileges, and RouterOS TUN disabled by default.
+
+**Explicitly cancelled:** independent DNS subsystem, multi-level cache and resolver health scheduling, complex dynamic route refresh architecture, broad network-isolation redesign, extra daemon, broad IP allowlists, changes to Master data-plane DNS, Docker host-network/privileged changes, and unrelated features.
+
+**Execution:** first finish only the minimal socket/DNS-path feasibility check; then one unified implementation PR covering templates, normalizers, resolver, HTTP/WebSocket dialers and tests. No production deployment, image publication or real-device acceptance. Merge only after all five required CI jobs succeed on the exact latest implementation PR head SHA.
+
+**Status:** plan approval received; this documentation change does not mean code implementation or incident resolution has started/completed. Existing live evidence remains valid; Phase 0 is not to be expanded into the cancelled architecture audit.
+
+
+### 13.16 Minimal source feasibility audit — 2026-12-26
+
+Current `main` audited at `bb3b63f8d91824b80608ca52a86d90316d9234f4`; deployment script at the same main snapshot family was read at `4a98fe6269e18e15567d78ddde6bcd1dd6587359`.
+
+**Existing control-plane code**
+- `agentControlPlaneResolver()` returns `net.DefaultResolver` on standard Linux; only RouterOS may use its explicit `S5M_ROUTEROS_CONTROL_DNS` resolver override.
+- `newAgentControlPlaneDialer()` sets timeout, keepalive and resolver, but no socket control/mark or interface binding. Therefore it does not bypass Linux policy routing/TUN.
+- `newAgentHTTPClient()` uses `http.ProxyFromEnvironment`; environment proxy variables can alter the intended direct path and must not be allowed to silently redirect control-plane HTTP through a proxy.
+- `newAgentWebSocketDialer()` shares the same ordinary `net.Dialer`, but likewise has no independent route selection.
+- Existing code already has an 8-second DNS diagnostic timeout and a 10-second dial timeout; do not add a larger resolver framework.
+
+**Existing deployment capability**
+- `scripts/deploy-s5m-agent.sh` already adds `NET_ADMIN` and `NET_RAW` to the standard Linux Agent container and maps `/dev/net/tun`.
+- This is evidence of the deployment script's configured capabilities, not a fresh proof of the current live container's effective capability set. Do not add capabilities.
+
+**Minimal route feasibility still to verify**
+- The observed live namespace policy routes ordinary non-DNS traffic through table 2022 / Meta; the existing main-table default route is suppressed by the current policy rule. A resolver change alone cannot bypass that route.
+- A socket-marked control-plane path with one narrowly scoped in-container policy rule is a candidate, but is not approved as implemented until its routing behavior is verified against the live namespace rules and existing marks. No broad IP allowlist or host route changes are acceptable.
+- Before implementation, one read-only route lookup is still needed to confirm the container's ordinary eth0 path and gateway: run `ip -4 route get 109.176.19.70 oif eth0` inside the Agent network namespace. This does not modify routes or configuration.
+
+**Conclusion**
+- The current resolver is system DNS but not network-isolated; current HTTP/WebSocket dialers are not TUN-bypassed. The minimal implementation must unify marked DNS and TCP sockets, not merely replace the resolver.
+- No source code, test, runtime config, route, firewall, Docker setting or service was changed. This is a source audit only; implementation has not started.
+
+
+### 13.17 Agent eth0 route lookup confirms in-container direct gateway — 2026-12-26
+
+User executed inside the Agent network namespace:
+
+```sh
+PID=$(docker inspect -f '{{.State.Pid}}' s5m-agent)
+nsenter -t "$PID" -n -- ip -4 route get 109.176.19.70 oif eth0
+```
+
+Observed result:
+
+```text
+109.176.19.70 via 172.17.0.1 dev eth0 src 172.17.0.2 uid 0
+cache
+```
+
+This confirms the namespace main routing table can select the existing Docker bridge gateway and eth0 source when the output interface is constrained. It does not itself prove marked sockets use that path, nor does it validate IPv6. Combined with the previously captured default lookup via `198.18.0.2 dev Meta table 2022`, this supports a minimal in-container policy-routing exception for explicitly marked control-plane sockets, subject to automated tests and exact rule-priority verification.
+
+No Docker network, route, firewall, container, service, or production configuration was changed by this diagnostic. This completes the read-only IPv4 route feasibility check; implementation and CI remain outstanding.
+
+
+### 13.18 Unified implementation batch opened — 2026-12-26
+
+The user asked to continue under PR #674 as the sole governance baseline and to batch the work. One unified implementation PR has been opened:
+
+- PR #675: https://github.com/Tony855/S5M-Master/pull/675
+- Branch: `fix/agent-control-plane-direct-egress`
+- Head SHA at opening: `668fc7f8e49ff6150f820344261a7679e03f879f`
+- Base: `main` at `f7b76cda566aa0d1b7a8178d67dd761036591316`
+
+The batch currently changes only five files: both Agent default templates, `agent/main.go`, `agent/main_test.go`, and `agent/routeros_config_test.go`.
+
+Implementation approach:
+- Standard Linux Agent control-plane DNS uses Go's system resolver configuration with a custom Go resolver dial callback; DNS sockets are bound to the verified container uplink `eth0`.
+- HTTP/HTTPS and WebSocket use the same control-plane dialer and bind sockets to `eth0`; environment proxy inheritance is disabled.
+- Binding uses Linux `SO_BINDTODEVICE` and existing `NET_RAW`; no additional capability, host route, host firewall, Docker mode, or daemon is introduced. Socket-binding failure is fail-closed. Loopback connections are exempt.
+- RouterOS keeps its existing resolver path and does not receive the Linux `eth0` binding. Existing TUN-off normalization remains in place.
+- v2net Fake-IP normalization retains only `*.v2net.cc`; v2net nameserver-policy keys are removed; v2net DIRECT normalization retains only one `DOMAIN-SUFFIX,v2net.cc,DIRECT` rule.
+
+Validation state at PR creation:
+- GitHub reported exactly five check runs for the implementation head; all were `queued` at the time checked: Agent runtime, Native Server installer, PostgreSQL 17, Agent standard image, Agent RouterOS image.
+- Combined commit status was `pending` with no legacy status entries.
+- The local container could not resolve github.com for a local clone, so no local Go test result is claimed. GitHub Actions is the authoritative validation path for this batch.
+- PR #675 remains Draft/Open. It must not be merged until all five required jobs succeed on its exact latest head SHA.
+
+No production configuration, running container, route, firewall, service, image publication or real-device state was changed. This implementation is not yet considered verified or complete.
+
+
+### 13.19 Static review after implementation commit — 2026-12-26
+
+Latest implementation PR #675 head: `cca01ba601721f16d63a3fe2c8c7141cd517f71d`.
+
+Static review confirms:
+- Exactly five files are in the implementation PR; no Master data-plane DNS generator, Docker deployment file, host firewall, or route file was changed.
+- Standard and RouterOS Agent templates no longer contain the redundant exact bind DIRECT rule or the root/plus/bind Fake-IP entries.
+- Agent startup normalization now canonicalizes v2net Fake-IP entries to `*.v2net.cc`, removes v2net nameserver-policy keys, and canonicalizes v2net DIRECT rules to one suffix rule.
+- Control-plane DNS uses the Go resolver with a custom socket dial path bound to `eth0` on standard Linux. HTTP and WebSocket share the bound dialer and do not inherit environment proxies. RouterOS is excluded from Linux interface binding; loopback sockets are exempt.
+- The implementation uses existing `NET_RAW` only; no new capability or host-level change is introduced. The previously captured effective capability mask `0xa80435fb` includes bit 13 (`CAP_NET_RAW`).
+- The current source has one `changed := false` declaration in the DNS normalizer; static scan found no old v2net Fake-IP pattern list or generated exact bind DIRECT rule in `agent/main.go`.
+
+CI on the exact latest head `cca01ba...` is not complete: standard and RouterOS image jobs are in progress; the Installer Validation workflow is pending and has not exposed its jobs yet. No five-job pass is claimed. Earlier check runs on prior head `668fc7f...` are obsolete and do not count.
+
+The implementation PR remains Draft/Open. Do not merge, publish images, deploy, or perform live-device acceptance until all five required jobs are visible and successful on the exact latest head SHA, followed by the agreed review. No production Agent configuration or running service has been changed.
+
+
+### 13.20 CI regression feedback and corrected test expectations — 2026-12-26
+
+The first implementation head `668fc7f8e49ff6150f820344261a7679e03f879f` produced an Agent runtime test failure. The failure log identified four stale expectations, not a reason to restore the old rule set:
+
+1. `TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline` compared the updated Agent template against a stale Master testdata fixture and still required `+.v2net.cc`.
+2. `TestSetCentralRouteExclusionsKeepsCurrentManagedCIDRWithoutChange` used a legacy Fake-IP filter and exact bind rule, so its fixture was no longer a canonical idempotence case.
+3. `TestSetCentralRouteExclusionsInstallsDNSBootstrapBeforeLookup` still required the removed exact bind DIRECT rule.
+4. `TestPreServiceCommandsAreHandledWithoutEnteringAgentLoop` still required an exact external controller hostname DIRECT rule, which is no longer needed because control-plane sockets bypass TUN.
+
+All four test expectations were updated in the implementation branch; the testdata fixture now byte-matches `agent/default-config.yaml`. No Master production template or data-plane DNS generator was changed.
+
+Latest implementation head after these test corrections: `bc70752448039e1f5abff0fce1ef5f618f274a4a`.
+- PR #675: https://github.com/Tony855/S5M-Master/pull/675 (Draft/Open).
+- Latest head's Installer Validation and Agent image workflows have been created but are pending behind the earlier Installer Validation run. No latest-head check is yet successful or complete.
+- Earlier head failures are recorded as diagnostic feedback only; they are not accepted as final validation.
+- No merge, image publication, production deployment, or real-device test has occurred.
+
+
+### 13.21 Implementation PR merged after all five required checks passed — 2026-12-26
+
+Implementation PR #675 was merged by squash after verifying every required check on the exact final PR head SHA.
+
+- PR: https://github.com/Tony855/S5M-Master/pull/675
+- Final PR head SHA: `d14c019e8f8d0ab424893df60e5c0a2f9aacad89`
+- Merge commit on main: `4ca2dbf21649f915663646c60e22318225a359a5`
+- Merge result: GitHub confirmed `merged=true`.
+
+Required checks on the exact final head:
+1. Agent runtime — success
+2. Native Server installer — success
+3. PostgreSQL 17 — success
+4. Agent standard image — success
+5. Agent RouterOS image — success
+
+Stage/Promote were skipped as permitted. No main-push jobs were awaited or checked.
+
+**Code status:** the simplified repair batch is merged. Both Agent templates and startup normalization now enforce the canonical v2net entries; standard Linux control-plane DNS, HTTP/HTTPS and WebSocket use the existing eth0-bound socket path; RouterOS retains its own resolver behavior and TUN-off boundary.
+
+**Operational status:** no image was published, no Agent container was restarted, no production configuration/route/firewall was changed, and no live post-merge network acceptance was performed. Therefore this is a merged code repair, not a claim that the production incident has been verified resolved. The operational rollout/acceptance remains intentionally outstanding and requires a separately authorized deployment step.
+
+PR #674 remains the sole governance baseline and remains Draft/Open pending the user's explicit acceptance of the overall result and any separately authorized operational verification.
+
+
+### 13.22 Post-merge governance status and next authorized boundary — 2026-12-26
+
+The post-merge repository audit confirms that `main` is exactly at merge commit `4ca2dbf21649f915663646c60e22318225a359a5` (comparison against the merge commit: identical; no unreviewed commits or extra files since merge at audit time). PR #675 is merged. Its merged diff is limited to the two Agent default templates, Agent runtime/normalization code, related Agent tests, and the Master-side Agent default-config test fixture. No production Master data-plane DNS generator, deployment script, Docker network definition, host route, firewall or release workflow was changed by this batch.
+
+**Current task state:** implementation and five required CI jobs are complete. The remaining work is exclusively runtime/operational acceptance: DNS not intercepted by Mihomo DNS hijack; TCP/TLS/HTTP/WebSocket bypassing Meta TUN with certificate verification intact; ordinary proxy traffic remaining under Mihomo; RouterOS TUN-off boundary; startup/config-update/restart/temporary-network-loss recovery; and deployed-config residue inspection.
+
+
+
+Static residue review of the eight merged files additionally confirms:
+- Both shipped Agent YAML templates contain only the approved `*.v2net.cc` Fake-IP entry and one `DOMAIN-SUFFIX,v2net.cc,DIRECT` rule; their terminal `MATCH,REJECT` remains intact.
+- No v2net-specific nameserver-policy entry exists in either shipped template. The legacy forbidden strings in Go tests are intentional negative-test inputs, not shipped defaults.
+- No `InsecureSkipVerify: true` or `ProxyFromEnvironment` remains in the touched control-plane implementation path.
+- SmartDNS text found in the touched templates is a comment explicitly stating there is no SmartDNS dependency; test references are negative residue assertions. No SmartDNS service or runtime dependency was introduced.
+- This is a static repository scan only; it does not replace inspection of the deployed container's effective config or packet path.
+
+**Authorization boundary:** user has not authorized image publication, production deployment, Agent container restart, or real-device acceptance. Therefore do not start any of these actions. Do not close PR #674. Continue with read-only repository-side checks only until explicit authorization is provided. The incident must not be described as resolved solely because code and CI are merged/passing.
