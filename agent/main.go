@@ -551,37 +551,46 @@ func ensureV2NetDirectRule(cfg map[string]interface{}, controllerHosts ...string
 	if !ok {
 		raw = []interface{}{}
 	}
-	// Mihomo uses first-match semantics. Put the managed controller exceptions
-	// before every user rule so a broader DOMAIN-KEYWORD/GEOSITE/REGEX rule
-	// cannot shadow the v2net.cc DIRECT policy. Preserve the relative order of
-	// all unrelated rules while removing duplicate managed entries.
+	// Mihomo uses first-match semantics. Keep the configured controller host
+	// exception first, then any existing exact v2net.cc DIRECT exceptions, then
+	// the suffix rule. This ensures broad user rules cannot shadow the managed
+	// suffix while preserving an existing bind.v2net.cc exact rule for IP-based
+	// controller URLs. All unrelated rules retain their relative order.
 	next := make([]interface{}, 0, len(raw)+2)
-	exactSeen, suffixSeen := false, false
+	existingExact := make([]interface{}, 0, 2)
+	existingExactSeen := make(map[string]bool)
 	for _, item := range raw {
 		value, isString := item.(string)
 		if isString {
 			trimmed := strings.TrimSpace(value)
-			if exactRule != "" && strings.EqualFold(trimmed, exactRule) {
-				if exactSeen {
-					continue
-				}
-				exactSeen = true
+			if strings.EqualFold(trimmed, suffixRule) {
 				continue
 			}
-			if strings.EqualFold(trimmed, suffixRule) {
-				if suffixSeen {
+			parts := strings.Split(trimmed, ",")
+			if len(parts) == 3 &&
+				strings.EqualFold(strings.TrimSpace(parts[0]), "DOMAIN") &&
+				strings.EqualFold(strings.TrimSpace(parts[2]), "DIRECT") {
+				existingHost := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(parts[1])), ".")
+				if existingHost == "v2net.cc" || strings.HasSuffix(existingHost, ".v2net.cc") {
+					if exactRule != "" && strings.EqualFold(trimmed, exactRule) {
+						continue
+					}
+					key := strings.ToLower(trimmed)
+					if !existingExactSeen[key] {
+						existingExactSeen[key] = true
+						existingExact = append(existingExact, trimmed)
+					}
 					continue
 				}
-				suffixSeen = true
-				continue
 			}
 		}
 		next = append(next, item)
 	}
-	managed := make([]interface{}, 0, 2)
+	managed := make([]interface{}, 0, len(existingExact)+2)
 	if exactRule != "" {
 		managed = append(managed, exactRule)
 	}
+	managed = append(managed, existingExact...)
 	managed = append(managed, suffixRule)
 	next = append(managed, next...)
 	changed := fmt.Sprint(next) != fmt.Sprint(raw)
