@@ -1487,6 +1487,7 @@ func collectMihomoStatus() map[string]any {
 		"agent_lifecycle_applied_generation": uint64(0),
 		"agent_lifecycle_acknowledged_generation": uint64(0),
 		"agent_lifecycle_activated_generation": uint64(0),
+		"agent_failed_apply_generation": uint64(0),
 		"agent_failed_apply_receipt_pending": false,
 		"agent_revocation_fence_known": false,
 		"agent_revocation_fence_active": false,
@@ -1500,6 +1501,7 @@ func collectMihomoStatus() map[string]any {
 		status["agent_lifecycle_applied_generation"] = lifecycle.AppliedGeneration
 		status["agent_lifecycle_acknowledged_generation"] = lifecycle.AcknowledgedGeneration
 		status["agent_lifecycle_activated_generation"] = lifecycle.ActivatedGeneration
+		status["agent_failed_apply_generation"] = lifecycle.FailedApplyGeneration
 		status["agent_failed_apply_receipt_pending"] = lifecycle.FailedApplyReceiptPending
 	}
 	if fence, fenceErr := readAuthorizationRevocationFenceV2State(); fenceErr == nil {
