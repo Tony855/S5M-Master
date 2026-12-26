@@ -135,11 +135,6 @@ func (s *Store) PendingAgentAuthorizationRevocationClear(ctx context.Context, ma
 		WHERE clear_authorization_id=(
 			SELECT clear_authorization_id FROM agent_authorization_revocation_clear_outbox
 			WHERE machine_code=? AND delivery_state='pending'
-			  AND supersedes_event_id=(
-				SELECT event_id FROM agent_authorization_revocation_outbox
-				WHERE agent_id=?::uuid
-				ORDER BY revoke_epoch DESC LIMIT 1
-			  )
 			ORDER BY created_at DESC LIMIT 1 FOR UPDATE
 		)
 		RETURNING clear_authorization_id::text,agent_id::text,machine_code,supersedes_event_id::text,
@@ -203,6 +198,11 @@ func (s *Store) sendPendingAgentAuthorizationRevocationClear(
 		WHERE clear_authorization_id=(
 			SELECT clear_authorization_id FROM agent_authorization_revocation_clear_outbox
 			WHERE machine_code=? AND delivery_state='pending'
+			  AND supersedes_event_id=(
+				SELECT event_id FROM agent_authorization_revocation_outbox
+				WHERE agent_id=?::uuid
+				ORDER BY revoke_epoch DESC LIMIT 1
+			  )
 			ORDER BY created_at DESC LIMIT 1 FOR UPDATE
 		)
 		RETURNING clear_authorization_id::text,agent_id::text,machine_code,supersedes_event_id::text,
