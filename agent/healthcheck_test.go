@@ -87,7 +87,7 @@ func TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline(t *testing.T) {
  hasWildcardFilter := false
  for _, item := range fakeIPFilter {
   if item == "*.v2net.cc" { hasWildcardFilter = true }
-   if item == "v2net.cc" || item == "+.v2net.cc" || item == "bind.v2net.cc" { t.Fatalf("legacy v2net Fake-IP entry remains: %#v", fakeIPFilter) }
+  if item == "v2net.cc" || item == "+.v2net.cc" || item == "bind.v2net.cc" { t.Fatalf("legacy v2net Fake-IP entry remains: %#v", fakeIPFilter) }
  }
  if !hasWildcardFilter {
   t.Fatal("*.v2net.cc must be the only v2net Fake-IP exclusion")
