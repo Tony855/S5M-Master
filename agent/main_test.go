@@ -749,6 +749,9 @@ func TestVerifyMihomoRuntimeRuleProviders(t *testing.T) {
 	}{
 		{name: "all configured providers present", status: http.StatusOK, body: `{"providers":{"google":{},"private":{}}}`},
 		{name: "missing configured provider", status: http.StatusOK, body: `{"providers":{"google":{}}}`, wantErr: true},
+		{name: "null provider metadata", status: http.StatusOK, body: `{"providers":{"google":null,"private":{}}}`, wantErr: true},
+		{name: "array provider metadata", status: http.StatusOK, body: `{"providers":{"google":[],"private":{}}}`, wantErr: true},
+		{name: "string provider metadata", status: http.StatusOK, body: `{"providers":{"google":"loaded","private":{}}}`, wantErr: true},
 		{name: "missing providers map", status: http.StatusOK, body: `{}`, wantErr: true},
 		{name: "malformed response", status: http.StatusOK, body: `not-json`, wantErr: true},
 		{name: "unauthorized", status: http.StatusUnauthorized, body: `{"message":"Unauthorized"}`, wantErr: true},
