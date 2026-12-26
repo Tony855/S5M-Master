@@ -135,6 +135,11 @@ func (s *Store) PendingAgentAuthorizationRevocationClear(ctx context.Context, ma
 		WHERE clear_authorization_id=(
 			SELECT clear_authorization_id FROM agent_authorization_revocation_clear_outbox
 			WHERE machine_code=? AND delivery_state='pending'
+			  AND supersedes_event_id=(
+				SELECT event_id FROM agent_authorization_revocation_outbox
+				WHERE agent_id=?::uuid
+				ORDER BY revoke_epoch DESC LIMIT 1
+			  )
 			ORDER BY created_at DESC LIMIT 1 FOR UPDATE
 		)
 		RETURNING clear_authorization_id::text,agent_id::text,machine_code,supersedes_event_id::text,
@@ -203,7 +208,7 @@ func (s *Store) sendPendingAgentAuthorizationRevocationClear(
 		RETURNING clear_authorization_id::text,agent_id::text,machine_code,supersedes_event_id::text,
 			supersedes_revoke_epoch,supersedes_authorization_revision,current_authorization_revision,
 			grant_set_sha256,apply_transaction_id::text,apply_request_id,apply_generation,issued_at,expires_at
-	`, machineCode).Scan(&out.ClearAuthorizationID,&out.AgentID,&out.MachineCode,&out.SupersedesEventID,
+	`, machineCode, agentID).Scan(&out.ClearAuthorizationID,&out.AgentID,&out.MachineCode,&out.SupersedesEventID,
 		&out.SupersedesRevokeEpoch,&out.SupersedesAuthorizationRevision,&out.CurrentAuthorizationRevision,
 		&out.GrantSetSHA256,&out.ApplyTransactionID,&out.ApplyRequestID,&out.ApplyGeneration,&out.IssuedAt,&out.ExpiresAt)
 	if err == sql.ErrNoRows {
