@@ -538,6 +538,9 @@ createApp({
         // array invalidates the full instance-list render even when no status
         // changed, including while the administrator is viewing another page.
         if (agentEntries.value.some(item => item.online && !isAgentHeartbeatOnline(item.last_seen, now))) {
+          agentEntries.value.forEach(item => {
+            if (item.online && !isAgentHeartbeatOnline(item.last_seen, now)) appendAgentSessionHistory(item.code, '连接状态已变为离线', '设备心跳超过有效时限，当前连接状态为离线。', now * 1000);
+          });
           agentEntries.value = agentEntries.value.map(item => {
             if (item.online && !isAgentHeartbeatOnline(item.last_seen, now)) {
               return { ...item, online: false, mihomoRunning: false, mihomoApiHealthy: false, runtimeMessage: '运行状态已记录，但心跳已超时；当前 Mihomo 状态未知' };
