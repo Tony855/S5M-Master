@@ -231,6 +231,10 @@ func TestStandardProductionConfigTransactionEnforcesManagedDNSAndV2NetDirectForI
 		t.Fatal(err)
 	}
 
+	oldBinaryPathOverride := mihomoBinaryPathOverrideForTest
+	mihomoBinaryPathOverrideForTest = func() string { return fakeMihomo }
+	t.Cleanup(func() { mihomoBinaryPathOverrideForTest = oldBinaryPathOverride })
+
 	oldConfig := []byte(`secret: local-secret
 mode: rule
 tun:
