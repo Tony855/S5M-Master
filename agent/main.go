@@ -1152,8 +1152,13 @@ func verifyMihomoRuntimeRuleProviders(client *http.Client, controllerURL, secret
 		return fmt.Errorf("Mihomo 规则集响应缺少 providers 映射")
 	}
 	for _, name := range expected {
-		if _, ok := payload.Providers[name]; !ok {
+		rawProvider, ok := payload.Providers[name]
+		if !ok {
 			return fmt.Errorf("Mihomo 运行时缺少配置中的规则集 %q", name)
+		}
+		var provider map[string]json.RawMessage
+		if err := json.Unmarshal(rawProvider, &provider); err != nil || provider == nil {
+			return fmt.Errorf("Mihomo 运行时规则集 %q 元数据必须是 JSON 对象", name)
 		}
 	}
 	return nil
