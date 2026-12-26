@@ -1989,10 +1989,10 @@ func TestEnsureV2NetDNSBootstrapPreservesV2NetDirectSuffixAndUsesOrdinaryDNS(t *
 			"MATCH,PROXY",
 		},
 	}
-	if !ensureV2NetDirectRule(cfg, "control.example.net") {
+	if !ensureV2NetDirectRule(cfg, "bind.v2net.cc") {
 		t.Fatal("expected exact controller direct rule to be inserted")
 	}
-	changed, err := ensureV2NetDNSBootstrap(cfg, "control.example.net")
+	changed, err := ensureV2NetDNSBootstrap(cfg, "bind.v2net.cc")
 	if err != nil || !changed {
 		t.Fatalf("expected legacy DNS policy migration: changed=%v err=%v", changed, err)
 	}
@@ -2001,7 +2001,7 @@ func TestEnsureV2NetDNSBootstrapPreservesV2NetDirectSuffixAndUsesOrdinaryDNS(t *
 	if _, exists := policy["+.v2net.cc"]; exists {
 		t.Fatalf("broad v2net.cc bootstrap policy survived migration: %#v", policy)
 	}
-	if _, exists := policy["control.example.net"]; exists {
+	if _, exists := policy["bind.v2net.cc"]; exists {
 		t.Fatalf("controller hostname must use ordinary DNS policy: %#v", policy)
 	}
 	if policy["geosite:cn"] != "https://dns.example/dns-query" {
@@ -2017,7 +2017,7 @@ func TestEnsureV2NetDNSBootstrapPreservesV2NetDirectSuffixAndUsesOrdinaryDNS(t *
 	if !foundSuffixDirect {
 		t.Fatalf("intentional v2net.cc suffix DIRECT rule was removed: %#v", rules)
 	}
-	if rules[0] != "DOMAIN,control.example.net,DIRECT" || rules[1] != "DOMAIN-SUFFIX,v2net.cc,DIRECT" {
+	if rules[0] != "DOMAIN,bind.v2net.cc,DIRECT" || rules[1] != "DOMAIN-SUFFIX,v2net.cc,DIRECT" {
 		t.Fatalf("exact controller rule and v2net suffix DIRECT rule ordering is wrong: %#v", rules)
 	}
 }
