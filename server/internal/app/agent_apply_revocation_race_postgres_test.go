@@ -169,6 +169,13 @@ func TestPostgresAgentApplySnapshotFencesExactApprovedDraft(t *testing.T) {
 		if err := store.SaveNodeConfig(machineCode, draft); err != nil {
 			t.Fatalf("save approved draft: %v", err)
 		}
+		lifecycleStatus := `{"agent_lifecycle_state_known":true,"agent_lifecycle_mode":"bootstrap_direct","agent_lifecycle_generation":0,"agent_lifecycle_applied_generation":0,"agent_lifecycle_acknowledged_generation":0,"agent_lifecycle_activated_generation":0,"agent_failed_apply_receipt_pending":false}`
+		if err := store.UpdateSettings(map[string]string{
+			"agent_lastseen_" + machineCode: fmt.Sprintf("%d", time.Now().Unix()),
+			"agent_status_" + machineCode: lifecycleStatus,
+		}); err != nil {
+			t.Fatalf("seed Agent lifecycle heartbeat: %v", err)
+		}
 		var revision int64
 		if err := store.db.QueryRowContext(ctx,
 			"SELECT authorization_revision FROM agent_identities WHERE agent_id=?::uuid", agentID).Scan(&revision); err != nil {
