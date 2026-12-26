@@ -1103,8 +1103,7 @@ func expectedMihomoRuleProviderNames(config []byte) ([]string, error) {
 	}
 	names := make([]string, 0, len(providers))
 	for name, value := range providers {
-		name = strings.TrimSpace(name)
-		if name == "" {
+		if strings.TrimSpace(name) == "" {
 			return nil, fmt.Errorf("待验证 Mihomo 配置包含空规则集名称")
 		}
 		if _, ok := value.(map[string]interface{}); !ok {
