@@ -354,3 +354,103 @@ TLS 必须正常校验证书链和 hostname/SNI；禁止 `InsecureSkipVerify`。
 - [ ] Phase 5 全量回归、残留检查和最终验收。
 
 **当前状态：仅方案记录；没有声称任何尚未完成的代码修复或现场故障解决。**
+
+
+## 13. Phase 0 static source audit — 2026-12-26
+
+### 13.1 Baseline and prior PRs
+
+- Audited repository: `Tony855/S5M-Master` only.
+- Current `main` SHA: `f7b76cda566aa0d1b7a8178d67dd761036591316`.
+- PR #674 remains Draft/Open. The only other open PR found is #673 (admin Agent-card incremental rendering), unrelated and out of scope.
+- Reviewed merged baseline PR summaries: #450 (managed encrypted DNS, #PROXY and fail-closed), #463 (configurable Bootstrap DNS), #658 (RouterOS TUN restrictions), #663 (v2net suffix rule with IP controller URL), #666 (final candidate-pipeline tests). Do not reimplement these merged changes without new failing evidence.
+
+### 13.2 Confirmed source conflicts with this plan
+
+**A. Both shipped default YAML templates violate the final rules.**
+
+Files: `agent/default-config.yaml`, `agent/default-config-routeros.yaml`.
+
+Both contain Fake-IP filter entries `v2net.cc`, `*.v2net.cc`, `+.v2net.cc`, and `bind.v2net.cc`; only `*.v2net.cc` is permitted for this domain. Both also contain both `DOMAIN,bind.v2net.cc,DIRECT` and `DOMAIN-SUFFIX,v2net.cc,DIRECT`; only the suffix rule is permitted for v2net routing.
+
+**B. Startup repair reintroduces the forbidden filter entries.**
+
+File: `agent/main.go`, `ensureV2NetDNSBootstrap`.
+
+It appends all four v2net patterns, rather than normalizing the v2net filter to the single approved `*.v2net.cc` entry. This repair runs before s6 services in both standard and RouterOS init scripts, so it rewrites existing persistent configs and restores the forbidden entries on startup. Its removal of v2net-specific nameserver-policy keys is aligned with the plan.
+
+**C. DIRECT normalizer re-adds the duplicate bind rule.**
+
+File: `agent/main.go`, `ensureV2NetDirectRule`.
+
+For `bind.v2net.cc`, it generates an exact `DOMAIN,bind.v2net.cc,DIRECT` before the suffix rule and preserves existing exact v2net-subdomain DIRECT exceptions. This directly conflicts with the final decision. Correct behavior must keep one v2net DIRECT rule: `DOMAIN-SUFFIX,v2net.cc,DIRECT`. A custom controller hostname outside v2net.cc must be treated separately and must not create a duplicate v2net rule.
+
+**D. Standard Linux control-plane DNS is not independent.**
+
+File: `agent/main.go`, `agentControlPlaneResolver`.
+
+Standard Linux returns `net.DefaultResolver`. The explicit DNS address override is only consulted for RouterOS via `S5M_ROUTEROS_CONTROL_DNS`. Standard Compose does not provision a separate resolver. Therefore the Linux system resolver can be captured by the same container DNS redirection/TUN DNS-hijack path observed in the incident. The resolver has no explicit primary/secondary upstream pool, TTL/negative-cache control, health state, bounded retries/backoff or resolver-specific diagnostics. Existing tests assert the system resolver for non-RouterOS and will need deliberate replacement.
+
+**E. HTTP/WebSocket reuse the same resolver but do not establish an independent route.**
+
+File: `agent/main.go`.
+
+HTTP and WebSocket use `newAgentControlPlaneDialer`, which uses the resolver above. HTTP also uses `http.ProxyFromEnvironment`; standard Compose does not configure a proxy environment. The dialer does not bind to a verified independent interface/route. General HTTP clients retain default redirect behavior; only registration explicitly rejects redirects. A custom WebSocket dialer does not bypass the container routing table/TUN by itself.
+
+**F. Dynamic route exclusions are not a complete isolation solution.**
+
+File: `agent/main.go`, `resolvedCentralRouteCIDRs`, `setCentralRouteExclusions`, config transaction path.
+
+Controller IPs are first resolved using the same resolver, so the first bootstrap lookup remains vulnerable. Route exclusions are applied during config transactions; no independent TTL/refresh loop was found in the call sites. The helper collects IPv4 and IPv6 host CIDRs but writes them through `tun.route-exclude-address`; correct IPv6 field/schema behavior needs verification against the pinned Mihomo version. TUN route exclusions do not supply an independent resolver or prove Docker bridge/NAT egress isolation.
+
+**G. Existing Docker permissions are container-namespace scoped.**
+
+Files: `agent/docker-compose.yml`, `agent/docker-compose.tun.yml`, `agent/Dockerfile`.
+
+Standard Compose already grants `NET_ADMIN` and `/dev/net/tun` for Mihomo inside the Agent container namespace. It does not specify host networking or `privileged`. This does not grant authority over host routes and does not prove host-level control-plane bypass. Do not add further capabilities without evidence and explicit approval.
+
+**H. RouterOS boundary exists, but its control-plane DNS defaults to system DNS.**
+
+Files: `agent/routeros_config.go`, `agent/default-config-routeros.yaml`, `agent/Dockerfile.routeros`, `agent/routeros/cont-init.d/10-mihomo-config`.
+
+RouterOS normalization forces TUN off and removes Linux route/DNS-hijack keys. Its resolver uses `S5M_ROUTEROS_CONTROL_DNS` only when explicitly set; otherwise it uses `net.DefaultResolver`. The RouterOS image sets `S5M_ROUTEROS=1`, but no dedicated resolver override was found in the inspected image environment. Preserve the TUN-disabled boundary.
+
+### 13.3 Master data-plane DNS pipeline confirmed
+
+Files: `server/internal/mihomodns/dns.go`, `server/internal/app/configgen.go`.
+
+- Master Bootstrap settings are parsed and applied to both `default-nameserver` and `proxy-server-nameserver`.
+- When the exact `PROXY` group is available, encrypted ordinary upstreams are normalized to `#PROXY`; invalid/plaintext upstreams are rejected.
+- Without a usable proxy group, ordinary nameserver becomes `rcode://refused` and nameserver-policy is removed.
+- Mihomo fallback pools are removed.
+- v2net nameserver-policy keys are filtered.
+- The final candidate path reapplies Master DNS policy after merging saved Agent YAML.
+- PR #666 already tests this final candidate path; preserve it unless new failing evidence appears.
+
+This data-plane generator does not solve the independent control-plane DNS/TCP/TLS path.
+
+### 13.4 Evidence still missing (cannot be proven from source alone)
+
+- Actual deployed container `/etc/resolv.conf`, Docker network inspect, effective capabilities and seccomp.
+- Full `ip rule`, IPv4/IPv6 route tables, TUN routes and packet path with Mihomo running/stopped.
+- Actual UDP/TCP DNS hijack and HTTPS/TLS/WebSocket packet path.
+- IPv6 route-exclusion behavior on the pinned Mihomo version.
+- DNS/TLS upstream reachability, certificate validation, MTU/PMTU from the actual container.
+- Any runtime RouterOS DNS override configured outside the repository.
+
+No production configuration changes, container restarts or deployments were made.
+
+### 13.5 Phase 0 progress
+
+- [x] Current main SHA and open PR inventory recorded.
+- [x] Relevant merged DNS PR summaries reviewed.
+- [x] Agent resolver, HTTP client, WebSocket dialer and call sites inspected.
+- [x] Standard/RouterOS defaults and s6 pre-service repair path inspected.
+- [x] Master DNS generator and saved-candidate reapplication path inspected.
+- [x] Docker Compose network/capability declarations and RouterOS TUN boundary inspected.
+- [ ] Complete end-to-end call-chain/architecture diagrams.
+- [ ] Live runtime routes, DNS hijack and TCP/TLS/WebSocket packet-path evidence.
+- [ ] IPv6 route-exclusion behavior verified against pinned Mihomo.
+- [ ] Phase 0 accepted as complete.
+
+**Phase 0 is PARTIALLY COMPLETE.** Findings A–H are static source findings. No code fix or live isolation is claimed, and the incident is not claimed resolved.
