@@ -1034,8 +1034,12 @@ func TestBuildConfigRoutesConfiguredDoHThroughProxy(t *testing.T) {
 		"DOMAIN-SUFFIX,dns.alidns.com,PROXY",
 		"DOMAIN-SUFFIX,doh.pub,PROXY",
 		"DOMAIN-SUFFIX,dns.cloudflare.com,PROXY",
+		"DOMAIN-SUFFIX,cloudflare-dns.com,PROXY",
 		"DOMAIN-SUFFIX,dns.google,PROXY",
-		"rcode://refused",
+		"DOMAIN-SUFFIX,dns.quad9.net,PROXY",
+		"https://cloudflare-dns.com/dns-query",
+		"https://dns.google/dns-query",
+		"https://dns.quad9.net/dns-query",
 		"https://dns.alidns.com/dns-query",
 		"https://doh.pub/dns-query",
 	} {
@@ -1086,6 +1090,7 @@ func TestBuildConfigIncludesTUNDNSDefaults(t *testing.T) {
 		"ipv6: true",
 		"tls://223.5.5.5",
 		"tls://223.6.6.6",
+		"rcode://refused",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("generated TUN/DNS config missing %q:\n%s", want, got)
