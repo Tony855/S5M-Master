@@ -726,3 +726,40 @@ Mihomo REST API `GET /version` returned `{"message":"Unauthorized"}`; unauthenti
 - [ ] Complete Phase 0 acceptance.
 
 No production configuration, rule, firewall, route, Docker setting, or service was changed. Phase 0 remains PARTIAL; Phase 1 implementation is not started.
+
+
+
+### 13.14 Source and test audit after Mihomo MATCH,REJECT evidence — 2026-12-26
+
+The latest live Agent log showed the DNS-bypassed diagnostic TCP flows to 109.176.19.70:443 matching Mihomo's terminal `MATCH,REJECT`. A follow-up source audit on the tracking branch confirms this diagnostic behavior must be interpreted separately from the ordinary hostname-based control-plane path:
+
+**Runtime interpretation**
+- The diagnostic used `curl --resolve bind.v2net.cc:443:109.176.19.70`. It pins the socket destination IP while retaining TLS SNI and HTTP hostname. Mihomo logged the destination as an IP and selected `MATCH,REJECT`; the log proves local policy rejection for this diagnostic flow.
+- A domain suffix rule is not guaranteed to match an IP-only flow merely because the TLS ClientHello contains SNI. Whether Mihomo can use SNI for rule matching depends on active sniffing configuration and the relevant rule behavior. Therefore this result does not prove that a normal hostname-resolved request will or will not match the suffix rule.
+- The active Mihomo REST API returned Unauthorized. No attempt was made to bypass authentication or retrieve its secret.
+
+**Confirmed source conflicts with locked decisions**
+- Both `agent/default-config.yaml` and `agent/default-config-routeros.yaml` still include `v2net.cc`, `*.v2net.cc`, `+.v2net.cc`, and `bind.v2net.cc` in `fake-ip-filter`; the only permitted v2net entry is `*.v2net.cc`.
+- `ensureV2NetDNSBootstrap()` in `agent/main.go` explicitly appends those four patterns. It therefore reintroduces forbidden entries even if templates are corrected.
+- `ensureV2NetDirectRule()` explicitly generates `DOMAIN,<controller-host>,DIRECT` for a hostname controller URL, then generates `DOMAIN-SUFFIX,v2net.cc,DIRECT`. For bind.v2net.cc this recreates the prohibited exact rule.
+- `ensureV2NetDNSBootstrapOnDisk()` in `agent/pre_service_commands.go` invokes both normalizers before services start. RouterOS config normalization also invokes both functions. Thus changing only YAML templates would not fix persisted configs or startup behavior.
+- Existing `agent/main_test.go` tests assert the prohibited behavior: they expect `DOMAIN,bind.v2net.cc,DIRECT` and all four Fake-IP patterns. These tests must be rewritten alongside implementation, not treated as evidence that the locked policy is satisfied.
+- The same audit confirms `agentControlPlaneResolver()` returns `net.DefaultResolver` for standard Linux; only RouterOS supports the explicit `S5M_ROUTEROS_CONTROL_DNS` override. HTTP and WebSocket clients use that resolver, but this does not establish independent routing: their sockets still use the namespace's ordinary routing policy.
+
+**DNS versus routing conclusion**
+- Live data-plane `nameserver: rcode://refused` with only `geosite:cn` nameserver-policy explains why an ordinary `bind.v2net.cc` DNS lookup is refused when no applicable policy resolver exists. The v2net DIRECT rule is a traffic-routing rule and cannot supply DNS resolution.
+- The confirmed `MATCH,REJECT` event explains the IP-pinned diagnostic's immediate local rejection. It does not establish that the domain suffix rule was bypassed for a successful DNS-resolved hostname request.
+- Do not add v2net-specific nameserver-policy, public DNS fallback, broad IP allowlists, or weaken terminal REJECT. Preserve fail-closed data-plane DNS and design control-plane DNS plus egress isolation as separate concerns.
+
+**Phase 0 / batch sequencing**
+- [x] Identify Mihomo's immediate MATCH,REJECT action for the IP-pinned diagnostic flow.
+- [x] Trace the two forbidden normalization functions through Linux pre-service startup and RouterOS normalization.
+- [x] Identify existing unit tests that encode the forbidden exact DIRECT rule and Fake-IP entries.
+- [ ] Inspect active sniffing values and capture a normal hostname-based control-plane attempt without altering production state.
+- [ ] Complete control-plane DNS and route isolation evidence, including TCP/TLS/HTTP/WebSocket behavior.
+- [ ] Verify IPv6 route exclusion against the pinned Mihomo version.
+- [ ] Complete Phase 0 acceptance before opening implementation batch PRs.
+
+**Implementation batch identified, not started:** one linked PR should update both templates, both normalization functions, startup/RouterOS call paths as needed, and all affected tests together. It must preserve the single suffix DIRECT rule, the sole `*.v2net.cc` Fake-IP entry, data-plane DNS fail-closed behavior, RouterOS TUN-off boundary, and all existing unrelated rules. Do not merge until all five required CI jobs pass on the exact latest PR head SHA.
+
+No source code, tests, live Agent config, firewall, route, Docker setting, or service was changed in this audit. No restart, image build/publication, deployment, or real-device acceptance was performed. Phase 0 remains PARTIAL; implementation has not started.
