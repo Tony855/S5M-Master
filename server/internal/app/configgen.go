@@ -242,8 +242,6 @@ func (a *App) syncAuthorizedNodeConfigs() error {
 	return a.syncAuthorizedNodeConfigsContext(context.Background())
 }
 
-// syncAuthorizedNodeConfigsContext recomputes policy candidates while keeping
-// every database operation tied to the initiating browser request.
 // buildNodeConfigCandidateContext builds the current complete managed candidate without changing approval state or persisting YAML.
 func (a *App) buildNodeConfigCandidateContext(ctx context.Context, machineCode string) (string, *NodeConfig, error) {
 	generated, err := a.BuildConfigForMachineContext(ctx, machineCode)
@@ -274,6 +272,8 @@ func (a *App) buildNodeConfigCandidateContext(ctx context.Context, machineCode s
 	if len(doc) == 0 { return "", nil, fmt.Errorf("节点候选 YAML 内容为空") }
 	return generated, existing, nil
 }
+
+// syncAuthorizedNodeConfigsContext recomputes candidates and updates review gates atomically.
 
 func (a *App) syncAuthorizedNodeConfigsContext(ctx context.Context) error {
 	settings, err := a.store.GetSettingsContext(ctx)
