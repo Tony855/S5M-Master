@@ -1480,11 +1480,15 @@ func (a *App) sendAgentWSConfig(ctx context.Context, conn *websocket.Conn, machi
 
 // ackAgentWSApply binds the receipt to the authenticated WebSocket machine identity.
 func (a *App) ackAgentWSApply(machineCode string, msg agentWSMessage) error {
+	return a.ackAgentWSApplyContext(context.Background(), machineCode, msg)
+}
+
+func (a *App) ackAgentWSApplyContext(parent context.Context, machineCode string, msg agentWSMessage) error {
 	if msg.ConfigGeneration == 0 || strings.TrimSpace(msg.ID) == "" {
 		return fmt.Errorf("Agent Apply ACK 缺少 generation 或 request ID")
 	}
 	message := sanitizeAgentWebSocketText(msg.Message)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	if err := a.store.AckAgentApply(ctx, machineCode, msg.ID, msg.ConfigGeneration,
 		msg.ApplyState, msg.AppliedSHA256,
@@ -1499,10 +1503,14 @@ func (a *App) ackAgentWSApply(machineCode string, msg agentWSMessage) error {
 // ackAgentWSActivated records the second, post-readiness receipt against the
 // authenticated WebSocket identity and immutable transaction snapshot.
 func (a *App) ackAgentWSActivated(machineCode string, msg agentWSMessage) error {
+	return a.ackAgentWSActivatedContext(context.Background(), machineCode, msg)
+}
+
+func (a *App) ackAgentWSActivatedContext(parent context.Context, machineCode string, msg agentWSMessage) error {
 	if strings.TrimSpace(msg.ID) == "" || msg.ConfigGeneration == 0 {
 		return fmt.Errorf("Agent activation receipt 缺少 request ID 或 generation")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	if err := a.store.ActivateAgentApply(ctx, machineCode, msg.ID, msg.ConfigGeneration,
 		msg.AppliedSHA256); err != nil {
