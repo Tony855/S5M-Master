@@ -100,14 +100,17 @@ assert.ok(hostIsolationRetry, 'Host Isolation retry handler must exist');
 assert.match(hostIsolationRetry[0], /host-isolation\/retry/,
   'The retry button must call the explicit retry endpoint');
 
-assert.match(html, /@click="openAgentHostIsolation\(item\.code\)">主机白名单/,
-  'Each Agent row must expose its own Host Isolation editor');
+assert.match(html, /@click="openAgentHostIsolation\(selectedAgent\.code\)">主机白名单/,
+  'The selected Agent detail must expose its Host Isolation editor');
 assert.match(html, /hostIsolationAudit/,
   'The Host Isolation dialog must render administrator audit history');
 assert.match(html, /@click="saveAgentHostIsolation\(false\)">关闭隔离/,
   'The Host Isolation dialog must expose an explicit disable action');
 assert.match(html, /白名单为空时网络隔离保持关闭/,
   'The UI must explain that an empty allowlist keeps Host Isolation disabled');
+
+assert.match(html, /rotateAgentSubscriptionToken\(selectedAgent\.code\)/, 'the selected device detail must retain subscription token rotation');
+assert.match(html, /saveMachineProxyMode\(selectedAgent\.code\)/, 'the selected device detail must retain per-device proxy mode controls');
 
 console.log('PASS admin page response contract regression tests');
 
