@@ -209,6 +209,9 @@ func TestMergeLiveAgentSecurityStateRestoresSourcePoolsAndRemapsProxyIDs(t *test
 	`, liveAgentID, pool.ID, liveProxyID); err != nil {
 		t.Fatalf("seed live Agent source allocation: %v", err)
 	}
+	if _, err := liveStore.db.ExecContext(ctx, "INSERT INTO legacy_proxy_source_cidr_archive(proxy_id,proxy_name,source_cidr,active_binding_count,migration_state) VALUES($1,'shared-cidr-proxy','192.168.50.0/24',1,'review_required')", liveProxyID); err != nil {
+		t.Fatalf("seed live legacy CIDR archive: %v", err)
+	}
 
 	if err := mergeLiveAgentSecurityState(ctx, liveStore.db.DB, candidateStore.db.DB); err != nil {
 		t.Fatalf("merge live security and source routing state: %v", err)
@@ -239,4 +242,11 @@ func TestMergeLiveAgentSecurityStateRestoresSourcePoolsAndRemapsProxyIDs(t *test
 		t.Fatal(err)
 	}
 	if bindingCount != 1 { t.Fatalf("restored active binding count=%d, want 1", bindingCount) }
+	var archivedCIDR, archiveState string
+	if err := candidateStore.db.QueryRowContext(ctx, "SELECT source_cidr,migration_state FROM legacy_proxy_source_cidr_archive WHERE proxy_id=$1", candidateProxyID).Scan(&archivedCIDR, &archiveState); err != nil {
+		t.Fatalf("read restored legacy CIDR archive: %v", err)
+	}
+	if archivedCIDR != "192.168.50.0/24" || archiveState != "review_required" {
+		t.Fatalf("restored legacy archive mismatch: cidr=%s state=%s", archivedCIDR, archiveState)
+	}
 }
