@@ -15,6 +15,7 @@ func TestConfigTransactionCrashRecoveryAtDurableBoundaries(t *testing.T) {
 		crash := func() { os.Exit(configTransactionCrashExitCode) }
 		transactionMergeMihomo = func(candidate []byte, _ string) (bool, error) {
 			if err := atomicWriteFile(mihomoConfigPath(), candidate, 0600); err != nil { return false, err }
+			if crashCase == "after-mihomo-only" { crash() }
 			if err := atomicWriteFile(managedRouteCIDRsPath(), []byte("candidate-routes"), 0600); err != nil { return false, err }
 			if crashCase == "after-mihomo-and-routes" { crash() }
 			return true, nil
@@ -42,6 +43,7 @@ func TestConfigTransactionCrashRecoveryAtDurableBoundaries(t *testing.T) {
 		name, wantMihomo, wantRoutes, wantController string
 	}{
 		{"after-prepared-journal", "old-mihomo", "old-routes", "old-controller"},
+		{"after-mihomo-only", "candidate-mihomo", "old-routes", "old-controller"},
 		{"after-mihomo-and-routes", "candidate-mihomo", "candidate-routes", "old-controller"},
 		{"after-controller-write", "candidate-mihomo", "candidate-routes", "candidate-controller"},
 		{"after-staged-journal", "candidate-mihomo", "candidate-routes", "candidate-controller"},
