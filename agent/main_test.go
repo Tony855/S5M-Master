@@ -2996,6 +2996,10 @@ func TestMergeConfigWithCentralURLKeepsCandidateWhenManagedRouteRecordCommitFail
 	fakeMihomo := filepath.Join(binDir, "mihomo")
 	if err := os.WriteFile(fakeMihomo, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil { t.Fatal(err) }
 
+	previousBinaryPathOverride := mihomoBinaryPathOverrideForTest
+	mihomoBinaryPathOverrideForTest = func() string { return fakeMihomo }
+	t.Cleanup(func() { mihomoBinaryPathOverrideForTest = previousBinaryPathOverride })
+
 	oldConfig := []byte("secret: old-secret\ntun:\n  enable: true\n  route-exclude-address: []\ndns:\n  enable: true\nrules:\n  - MATCH,REJECT\n")
 	newConfig := []byte("secret: incoming-secret\ntun:\n  enable: true\n  route-exclude-address: []\ndns:\n  enable: true\nrules:\n  - DOMAIN,example.test,REJECT\n  - MATCH,REJECT\n")
 	mainPath := mihomoConfigPath()
