@@ -28,4 +28,17 @@ const commentLine = '  nameserver: ["https://dns.example/#path"] # keep this';
 assert.equal(commentAt(commentLine), commentLine.lastIndexOf('#'));
 assert.equal(commentAt('nameserver: [dns#fragment]'), -1);
 
+
+const defaultsBlock = source.match(/const defaultConfigDnsNameservers = \[[\\s\\S]*?\\];/);
+assert.ok(defaultsBlock, 'DNS quick settings must expose the three default encrypted upstreams');
+const defaultsContext = {};
+vm.runInNewContext(defaultsBlock[0] + '\\nthis.defaults = defaultConfigDnsNameservers;', defaultsContext);
+assert.deepEqual(Array.from(defaultsContext.defaults), [
+  'https://cloudflare-dns.com/dns-query',
+  'https://dns.google/dns-query',
+  'https://dns.quad9.net/dns-query'
+]);
+assert.match(source, /values\.length === 1 && values\[0\] === 'rcode:\/\/refused'/,
+  'legacy fail-closed nameserver should show the editable default upstream pool');
+
 console.log('PASS config YAML quick settings regression tests');
