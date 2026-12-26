@@ -171,6 +171,7 @@ createApp({
     const retryingNodeConfigSync = ref(false);
     const configYaml = ref('');
     const savedConfigYaml = ref('');
+    const candidateConfigSHA256 = ref('');
     const configLoading = ref(false);
     const configLoadError = ref('');
     const applyingConfig = ref(false);
@@ -183,6 +184,7 @@ createApp({
     watch(selectedConfigNode, (code) => {
       configYaml.value = '';
       savedConfigYaml.value = '';
+      candidateConfigSHA256.value = '';
       syncConfigQuickSettingsFromYaml();
       if (code && String(code).trim()) loadNodeConfig();
     });
@@ -2186,6 +2188,7 @@ createApp({
       const generation = ++nodeConfigLoadGeneration;
       configYaml.value = '';
       savedConfigYaml.value = '';
+      candidateConfigSHA256.value = '';
       configLoadError.value = '';
       configLoading.value = false;
       syncConfigQuickSettingsFromYaml();
@@ -2196,6 +2199,7 @@ createApp({
         const data = result.data || result;
         if (generation !== nodeConfigLoadGeneration || String(selectedConfigNode.value || '').trim() !== code) return;
         configYaml.value = String(data.config_yaml || '');
+        candidateConfigSHA256.value = String(data.candidate_sha256 || '');
         savedConfigYaml.value = data.needs_review === true ? '' : configYaml.value;
         syncConfigQuickSettingsFromYaml();
         if (data.needs_review === true) {
@@ -2207,6 +2211,7 @@ createApp({
         if (generation !== nodeConfigLoadGeneration || String(selectedConfigNode.value || '').trim() !== code) return;
         configYaml.value = '';
         savedConfigYaml.value = '';
+        candidateConfigSHA256.value = '';
         configLoadError.value = e.message || '节点配置读取失败，请检查实时连接后重试';
         syncConfigQuickSettingsFromYaml();
         showMsg('读取节点配置失败：' + configLoadError.value, 'error');
@@ -2219,12 +2224,21 @@ createApp({
       const code = String(selectedConfigNode.value || '').trim(), yaml = String(configYaml.value || '');
       if (!code) return showMsg('保存失败：请先选择节点机器码', 'warning');
       if (!yaml.trim()) return showMsg('保存失败：YAML 配置不能为空', 'warning');
+      if (!/^[a-f0-9]{64}$/i.test(candidateConfigSHA256.value)) return showMsg('保存失败：候选版本摘要缺失，请重新加载候选配置', 'warning');
       if (savingConfig.value) return;
       savingConfig.value = true;
       try {
-        const result = await sendBrowserWSControl({ type: 'node.config.save', machine_code: code, config_yaml: yaml });
+        const result = await sendBrowserWSControl({ type: 'node.config.save', machine_code: code, config_yaml: yaml, candidate_sha256: candidateConfigSHA256.value });
         const data = result.data || result;
-        if (result.ok === false || data.ok === false || data.error) throw new Error(result.error || data.error || data.message || '服务器拒绝保存配置');
+        if (result.ok === false || data.ok === false || data.error) {
+          if (Number(result.status || data.status) === 409) {
+            savedConfigYaml.value = '';
+            candidateConfigSHA256.value = '';
+            showMsg('策略版本已变化，陈旧候选未保存；请重新加载候选配置后再保存', 'warning');
+            return;
+          }
+          throw new Error(result.error || data.error || data.message || '服务器拒绝保存配置');
+        }
         const verifyResult = await sendBrowserWSControl({ type: 'node.config.get', machine_code: code });
         const verify = verifyResult.data || verifyResult;
         if (String(verify.config_yaml || '') !== yaml) {
@@ -2236,6 +2250,7 @@ createApp({
           showMsg('已保存并验证提交时的 YAML；编辑器内容在保存期间发生变化，请再次保存最新修改', 'warning');
           return;
         }
+        candidateConfigSHA256.value = String(verify.candidate_sha256 || '');
         savedConfigYaml.value = yaml;
         showMsg(data.message || '节点 YAML 已保存为草稿；需要单独点击“应用配置”才会创建 Apply 快照', 'success');
       } catch (e) {
