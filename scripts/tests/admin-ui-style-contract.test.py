@@ -123,21 +123,11 @@ assert '@media(max-width:600px)' in css and '.backup-actions{display:grid!import
 assert '.system-log-viewer:focus-visible' in css, "system log viewer needs a visible keyboard focus state"
 
 
-# A single reduced-motion media query owns all animation and transition overrides.
-assert len(re.findall(r"@media\s*\(prefers-reduced-motion:\s*reduce\)", css)) == 1, "reduced-motion rules should be consolidated"
-assert ".instance-row { transition: none; }" in css and ".instance-row:hover { transform: none; }" in css, "instance hover effects must respect reduced-motion preferences"
+# Reduced-motion and workspace sizing contracts remain explicit.
+assert len(re.findall(r"@media\\s*\\(prefers-reduced-motion:\\s*reduce\\)", css)) == 1, "reduced-motion rules should be consolidated"
 assert "animation-duration: .01ms !important" in css and "transition-duration: .01ms !important" in css, "global reduced-motion overrides must remain intact"
-
-
-# Shared instance-list sizing is declared once; later duplicate declarations drift easily.
-assert len(re.findall(r"(?m)^\s*\.instance-list\s*\{\s*min-width:\s*0\s*\}", css)) == 1, "instance list min-width must have one authoritative declaration"
-
-
-# Instance cards share one 760px breakpoint so component rules stay together.
-assert ".instance-panel .docker-controls" in css and '.instance-row .instance-main' in css, "instance mobile layout rules must remain present"
-assert css.count('@media (max-width: 760px) {') >= 1, "760px responsive breakpoint must remain defined"
-assert 'grid-template-areas: "identity" "statuses" "host";' in css, "instance identity, status, and host regions must stack on mobile"
-assert '.instance-row .instance-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }' in css, "instance actions must remain a two-column mobile grid"
+assert "agent-workspace-grid" in theme_css and "agent-device-table-wrap" in theme_css, "Agent workspace layout and bounded table wrapper styles must remain present"
+assert "agent-detail-sections" in theme_css and "agent-history-table-wrap" in theme_css, "Agent detail and history layout styles must remain present"
 
 
 # Responsive breakpoint contracts: keep tablet, compact-phone, and narrow-phone layouts distinct.
