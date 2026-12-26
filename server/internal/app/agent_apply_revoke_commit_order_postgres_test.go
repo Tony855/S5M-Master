@@ -119,7 +119,7 @@ func TestPostgresAgentApplyAndRevokeCommitOrdersFailClosed(t *testing.T) {
 		if err := store.ReplaceProxyAgentBindingsBatchContext(ctx, []int64{proxy.ID}, []string{machine}); err != nil {
 			t.Fatal(err)
 		}
-		snapshot, err := store.PrepareAgentApplySnapshot(ctx, machine, "simultaneous-apply-revoke-request", "mixed-port: 7890\\n")
+		snapshot, err := store.PrepareAgentApplySnapshot(ctx, machine, "simultaneous-apply-revoke-request", "mixed-port: 7890\n")
 		if err != nil {
 			t.Fatal(err)
 		}
