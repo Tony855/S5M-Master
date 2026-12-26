@@ -33,13 +33,8 @@ func mergeLiveAgentSourceCIDRAllocations(ctx context.Context, sourceTx, targetTx
 		}
 		targetProxyID, ok := proxyTargets[sourceProxyID]
 		if !ok {
-			// A released historical row whose proxy no longer exists in the
-			// restore candidate cannot be reattached safely. Active grants that
-			// cannot be mapped are already fenced by missingGrantReview.
-			if state == "active" {
-				rows.Close()
-				return fmt.Errorf("Agent %s 的活动来源分配引用了无法映射的代理 %d", agentID, sourceProxyID)
-			}
+			// The caller has already fenced any active grant whose proxy could
+			// not be mapped. Never attach this allocation to a guessed proxy ID.
 			continue
 		}
 		if state == "active" {
