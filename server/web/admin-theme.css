@@ -390,3 +390,12 @@ html,body{background:var(--bg);color:var(--text)}.layout{background:var(--bg)}
  .agent-token-inline .token-create-row{display:grid;grid-template-columns:minmax(0,1fr)}
 }
 @media(prefers-reduced-motion:reduce){.agent-device-table tbody tr{transition:none}}
+
+
+.agent-proxy-mode-panel{display:grid;grid-template-columns:minmax(130px,1fr) minmax(190px,240px) auto;align-items:center;gap:9px;padding:12px;margin-top:12px;border:1px solid var(--theme-border,var(--border));border-radius:10px;background:var(--theme-muted,#f7f9fc)}
+.agent-proxy-mode-panel>div strong,.agent-proxy-mode-panel>div span{display:block}
+.agent-proxy-mode-panel>div strong{font-size:11px;color:var(--theme-text,var(--text))}
+.agent-proxy-mode-panel>div span,.agent-subscription-note{margin-top:4px;color:var(--theme-sub,var(--sub));font-size:10px;line-height:1.5}
+.agent-proxy-mode-panel>.agent-detail-error{grid-column:1/-1}
+.agent-subscription-note{margin:8px 0 0}
+@media(max-width:760px){.agent-proxy-mode-panel{grid-template-columns:minmax(0,1fr)}.agent-proxy-mode-panel .el-select,.agent-proxy-mode-panel .el-button{width:100%}}
