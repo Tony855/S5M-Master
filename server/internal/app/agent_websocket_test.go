@@ -31,9 +31,25 @@ func websocketTestApp(t *testing.T) (*App, string, string) {
 	const code = "ws_node_01"
 	const secret = "ws-dedicated-secret"
 	app := &App{store: store, jwtKey: []byte("test-ws-signing-key")}
+	receivedAt := time.Now().Unix()
+	statusJSON, err := json.Marshal(map[string]any{
+		"agent_lifecycle_state_known": true,
+		"agent_lifecycle_mode": "bootstrap_direct",
+		"agent_lifecycle_generation": uint64(0),
+		"agent_lifecycle_applied_generation": uint64(0),
+		"agent_lifecycle_acknowledged_generation": uint64(0),
+		"agent_lifecycle_activated_generation": uint64(0),
+		"agent_failed_apply_receipt_pending": false,
+		"runtime_platform": "linux_container",
+		"tun_supported": true,
+		"received_at": receivedAt,
+	})
+	if err != nil { t.Fatalf("marshal Agent lifecycle fixture: %v", err) }
 	if err := store.UpdateSettings(map[string]string{
 		"agent_token":           "global-secret",
 		"agent_machine_" + code: secret,
+		"agent_lastseen_" + code: strconv.FormatInt(receivedAt, 10),
+		"agent_status_" + code: string(statusJSON),
 	}); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
