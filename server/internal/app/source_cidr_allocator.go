@@ -222,7 +222,11 @@ func planSourceCIDRAllocations(
 			continue
 		}
 		ip, network, parseErr := net.ParseCIDR(old.CIDR)
-		if parseErr != nil || ip.To4() == nil || func() bool { _, bits := network.Mask.Size(); return bits != 32 }() || !pool.network.Contains(ip.To4()) {
+		if parseErr != nil || ip.To4() == nil {
+			continue
+		}
+		ones, bits := network.Mask.Size()
+		if bits != 32 || ones != 32 || !pool.network.Contains(ip.To4()) {
 			continue
 		}
 		host := ip.To4()
