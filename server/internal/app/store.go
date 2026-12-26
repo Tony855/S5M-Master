@@ -897,10 +897,14 @@ func (s *Store) UpdateProxy(p *Proxy) error {
 }
 
 func (s *Store) DeleteProxy(id int64) error {
+	return s.DeleteProxyContext(context.Background(), id)
+}
+
+func (s *Store) DeleteProxyContext(ctx context.Context, id int64) error {
 	if id <= 0 {
 		return fmt.Errorf("代理 ID 无效")
 	}
-	return s.deleteProxiesWithRevocation([]int64{id}, true)
+	return s.deleteProxiesWithRevocationContext(ctx, []int64{id}, true)
 }
 
 func (s *Store) DeleteProxies(ids []int64) error {
@@ -912,6 +916,10 @@ func (s *Store) DeleteProxies(ids []int64) error {
 // proxy rows -> dedicated credentials -> stable Agent identities -> binding rows,
 // matching grant replacement and Agent credential revocation.
 func (s *Store) deleteProxiesWithRevocation(proxyIDs []int64, single bool) error {
+	return s.deleteProxiesWithRevocationContext(context.Background(), proxyIDs, single)
+}
+
+func (s *Store) deleteProxiesWithRevocationContext(ctx context.Context, proxyIDs []int64, single bool) error {
 	if len(proxyIDs) == 0 {
 		return fmt.Errorf("未选择代理")
 	}
@@ -929,7 +937,7 @@ func (s *Store) deleteProxiesWithRevocation(proxyIDs []int64, single bool) error
 		}
 	}
 
-	tx, err := s.db.Beginx()
+	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("开始代理删除事务失败: %w", err)
 	}
@@ -937,7 +945,7 @@ func (s *Store) deleteProxiesWithRevocation(proxyIDs []int64, single bool) error
 
 	for _, id := range ids {
 		var found int64
-		if err := tx.QueryRow("SELECT id FROM proxies WHERE id=? FOR UPDATE", id).Scan(&found); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT id FROM proxies WHERE id=? FOR UPDATE", id).Scan(&found); err != nil {
 			if err == sql.ErrNoRows {
 				if single {
 					return sql.ErrNoRows
@@ -953,7 +961,7 @@ func (s *Store) deleteProxiesWithRevocation(proxyIDs []int64, single bool) error
 	// against concurrent Agent deletion and grant replacement.
 	oldCodes := make(map[string]struct{})
 	for _, proxyID := range ids {
-		rows, err := tx.Query(`
+		rows, err := tx.QueryContext(ctx, `
 			SELECT a.machine_code
 			  FROM proxy_agent_bindings b
 			  JOIN agent_identities a ON a.agent_id=b.agent_id
@@ -991,11 +999,11 @@ func (s *Store) deleteProxiesWithRevocation(proxyIDs []int64, single bool) error
 		// before locking the stable identity. A missing credential is allowed
 		// here because a concurrent revoke may already have committed.
 		var credential string
-		if err := tx.QueryRow("SELECT value FROM settings WHERE key=? FOR SHARE", "agent_machine_"+code).Scan(&credential); err != nil && err != sql.ErrNoRows {
+		if err := tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE key=? FOR SHARE", "agent_machine_"+code).Scan(&credential); err != nil && err != sql.ErrNoRows {
 			return fmt.Errorf("锁定 Agent 专属凭据失败 (%s): %w", code, err)
 		}
 		var agentID string
-		if err := tx.QueryRow("SELECT agent_id::text FROM agent_identities WHERE machine_code=? FOR UPDATE", code).Scan(&agentID); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT agent_id::text FROM agent_identities WHERE machine_code=? FOR UPDATE", code).Scan(&agentID); err != nil {
 			if err == sql.ErrNoRows {
 				return fmt.Errorf("代理授权引用的 Agent 稳定身份不存在: %s", code)
 			}
@@ -1006,7 +1014,7 @@ func (s *Store) deleteProxiesWithRevocation(proxyIDs []int64, single bool) error
 
 	revokedByAgent := make(map[string][]int64)
 	for _, proxyID := range ids {
-		rows, err := tx.Query(`
+		rows, err := tx.QueryContext(ctx, `
 			SELECT a.machine_code
 			  FROM proxy_agent_bindings b
 			  JOIN agent_identities a ON a.agent_id=b.agent_id
@@ -1046,7 +1054,7 @@ func (s *Store) deleteProxiesWithRevocation(proxyIDs []int64, single bool) error
 	sort.Strings(agentIDs)
 	for _, agentID := range agentIDs {
 		var revision int64
-		if err := tx.QueryRow(`
+		if err := tx.QueryRowContext(ctx, `
 			UPDATE agent_identities
 			   SET authorization_revision=authorization_revision+1
 			 WHERE agent_id=?::uuid
@@ -1060,7 +1068,7 @@ func (s *Store) deleteProxiesWithRevocation(proxyIDs []int64, single bool) error
 	}
 
 	for _, id := range ids {
-		result, err := tx.Exec("DELETE FROM proxies WHERE id=?", id)
+		result, err := tx.ExecContext(ctx, "DELETE FROM proxies WHERE id=?", id)
 		if err != nil {
 			return fmt.Errorf("删除代理 %d 失败: %w", id, err)
 		}
