@@ -19,6 +19,7 @@ func TestPostgresAgentApplyAndProxyRevocationCommitOrderRaces(t *testing.T) {
 		proxyID     int64
 		snapshot    *AgentApplySnapshot
 	}
+	nextProxyPort := 24000
 	makeFixture := func(suffix string) fixture {
 		t.Helper()
 		machineCode := "apply-revoke-race-" + suffix
@@ -34,8 +35,9 @@ func TestPostgresAgentApplyAndProxyRevocationCommitOrderRaces(t *testing.T) {
 		}
 		proxy := &Proxy{
 			Name: "apply-revoke-race-" + suffix, Type: "socks5", Server: "127.0.0.1",
-			Port: 24000, SourceCIDR: "0.0.0.0/0", Extra: map[string]any{}, Enabled: true,
+			Port: nextProxyPort, SourceCIDR: "0.0.0.0/0", Extra: map[string]any{}, Enabled: true,
 		}
+		nextProxyPort++
 		if err := store.CreateProxy(proxy); err != nil {
 			t.Fatalf("create proxy %s: %v", suffix, err)
 		}
