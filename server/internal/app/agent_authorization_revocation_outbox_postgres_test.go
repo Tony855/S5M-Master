@@ -706,3 +706,144 @@ func TestPostgresAuthorizationRevocationLeaseReleaseBackoffAndStaleToken(t *test
 		t.Fatalf("current replacement lease could not be released: %v", err)
 	}
 }
+
+
+// A committed clear ACK may be retried after a newer revoke has committed.
+// The retry must remain idempotent without acknowledging or consuming the new
+// durable revocation event.
+func TestPostgresExactClearAckReplayDoesNotConsumeNewerRevocation(t *testing.T) {
+	store := openIsolatedRevocationTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	const machine = "clear-ack-replay-new-revoke-agent"
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + machine: "clear-ack-replay-token"}); err != nil {
+		t.Fatal(err)
+	}
+	agentID, err := store.EnsureAgentIdentity(ctx, machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `
+		UPDATE agent_identities
+		   SET registered_at=CURRENT_TIMESTAMP, authorization_revision=3
+		 WHERE agent_id=?::uuid
+	`, agentID); err != nil {
+		t.Fatal(err)
+	}
+	var proxyID int64
+	if err := store.db.QueryRowContext(ctx, `
+		INSERT INTO proxies(name,type,server,port)
+		VALUES('clear-ack-replay-proxy','socks5','127.0.0.1',21083)
+		RETURNING id
+	`).Scan(&proxyID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `
+		INSERT INTO proxy_agent_bindings(proxy_id,agent_id,state)
+		VALUES(?,?::uuid,'active')
+	`, proxyID, agentID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `
+		INSERT INTO agent_authorization_revocation_state(agent_id,revoke_epoch)
+		VALUES(?::uuid,1)
+	`, agentID); err != nil {
+		t.Fatal(err)
+	}
+	var oldEventID string
+	if err := store.db.QueryRowContext(ctx, `
+		INSERT INTO agent_authorization_revocation_outbox(
+			agent_id,machine_code,event_type,revoke_epoch,authorization_revision,
+			revoked_proxy_ids,delivery_state,acknowledged_at
+		) VALUES(?::uuid,?,'authorization_revoked',1,2,'[]'::jsonb,'acknowledged',CURRENT_TIMESTAMP)
+		RETURNING event_id::text
+	`, agentID, machine).Scan(&oldEventID); err != nil {
+		t.Fatal(err)
+	}
+
+	snapshot, err := store.PrepareAgentApplySnapshot(ctx, machine, "clear-ack-replay-apply", "mixed-port: 7890\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AckAgentApply(ctx, machine, snapshot.RequestID, snapshot.Generation, "applied", snapshot.SHA256, "none", "applied"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ActivateAgentApply(ctx, machine, snapshot.RequestID, snapshot.Generation, snapshot.SHA256); err != nil {
+		t.Fatal(err)
+	}
+	clearAuth, err := store.PendingAgentAuthorizationRevocationClear(ctx, machine)
+	if err != nil || clearAuth == nil {
+		t.Fatalf("expected clear authorization after successful Apply, auth=%+v err=%v", clearAuth, err)
+	}
+	if clearAuth.SupersedesEventID != oldEventID {
+		t.Fatalf("clear authorization supersedes %q, want original event %q", clearAuth.SupersedesEventID, oldEventID)
+	}
+	ack := AgentAuthorizationRevocationClearAck{
+		ProtocolVersion: 2,
+		ClearAuthorizationID: clearAuth.ClearAuthorizationID,
+		AgentID: agentID,
+		MachineCode: machine,
+		SupersedesEventID: oldEventID,
+		SupersedesRevokeEpoch: clearAuth.SupersedesRevokeEpoch,
+		SupersedesAuthorizationRevision: clearAuth.SupersedesAuthorizationRevision,
+		CurrentAuthorizationRevision: clearAuth.CurrentAuthorizationRevision,
+		ApplyTransactionID: clearAuth.ApplyTransactionID,
+		ApplyRequestID: clearAuth.ApplyRequestID,
+		ApplyGeneration: clearAuth.ApplyGeneration,
+	}
+	if err := store.AcknowledgeAgentAuthorizationRevocationClear(ctx, ack); err != nil {
+		t.Fatalf("commit original exact clear ACK: %v", err)
+	}
+
+	// Revoke the active grant after the original clear ACK has committed.
+	if err := store.ReplaceProxyAgentBindingsBatchContext(ctx, []int64{proxyID}, []string{}); err != nil {
+		t.Fatalf("commit newer proxy revocation: %v", err)
+	}
+	var newerEventID string
+	if err := store.db.QueryRowContext(ctx, `
+		SELECT event_id::text
+		  FROM agent_authorization_revocation_outbox
+		 WHERE agent_id=?::uuid AND revoke_epoch=2
+	`, agentID).Scan(&newerEventID); err != nil {
+		t.Fatalf("read newer durable revocation: %v", err)
+	}
+	if newerEventID == oldEventID {
+		t.Fatal("new revoke reused the original durable event ID")
+	}
+
+	// The old ACK is now a duplicate of an already committed receipt. It must
+	// be accepted, but must not change the newer event's pending state.
+	if err := store.AcknowledgeAgentAuthorizationRevocationClear(ctx, ack); err != nil {
+		t.Fatalf("exact old clear ACK replay after newer revoke: %v", err)
+	}
+	var newerState string
+	if err := store.db.QueryRowContext(ctx, `
+		SELECT delivery_state FROM agent_authorization_revocation_outbox
+		 WHERE event_id=?::uuid AND agent_id=?::uuid
+	`, newerEventID, agentID).Scan(&newerState); err != nil {
+		t.Fatal(err)
+	}
+	if newerState != "pending" {
+		t.Fatalf("newer revocation state after old clear ACK replay = %q, want pending", newerState)
+	}
+	var pendingRevocations int
+	if err := store.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM agent_authorization_revocation_outbox
+		 WHERE agent_id=?::uuid AND delivery_state<>'acknowledged'
+	`, agentID).Scan(&pendingRevocations); err != nil {
+		t.Fatal(err)
+	}
+	if pendingRevocations != 1 {
+		t.Fatalf("pending durable revocations after old ACK replay = %d, want 1", pendingRevocations)
+	}
+	var clearState string
+	if err := store.db.QueryRowContext(ctx, `
+		SELECT delivery_state FROM agent_authorization_revocation_clear_outbox
+		 WHERE clear_authorization_id=?::uuid
+	`, clearAuth.ClearAuthorizationID).Scan(&clearState); err != nil {
+		t.Fatal(err)
+	}
+	if clearState != "acknowledged" {
+		t.Fatalf("original clear ticket state after exact replay = %q, want acknowledged", clearState)
+	}
+}
