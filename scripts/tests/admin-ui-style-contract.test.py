@@ -83,23 +83,19 @@ assert "@media(max-width:600px)" in css and ".proxy-editor-form .el-form-item{di
 assert re.search(r"\.proxy-json-input textarea[^}]*font-family:\s*ui-monospace", css), "advanced JSON editor needs a monospace font"
 
 
-# Instance management cards expose meaningful semantic groups without changing actions.
-assert 'role="list" aria-label="Agent 节点状态"' in html, "Agent list needs an accessible list label"
-assert 'role="listitem" :aria-label="\'节点实例 \' + item.code' in html, "each instance card needs an accessible name"
-assert 'role="group" aria-label="实例授权与连接状态"' in html, "instance authorization and connectivity statuses need a group label"
-# Device identity is visually prioritized and keeps hostname/remark together beneath the machine code.
-identity_markup = re.search(r'<div class="instance-identity">([\s\S]*?)</div>\s*</div>\s*<div class="instance-statuses"', html)
-assert identity_markup, "instance identity block must exist"
-assert identity_markup.group(1).find('class="agent-code"') < identity_markup.group(1).find('class="instance-host-identity"'), "hostname/remark must appear below the machine code"
-host_identity = re.search(r'<div class="instance-host-identity">([\s\S]*?)</div>', html)
-assert host_identity, "hostname and remark need a shared identity row"
-assert re.search(r'主机名[\s\S]*item\.hostname[\s\S]*备注名[\s\S]*item\.remark', host_identity.group(1)), "remark must be placed to the right of hostname in the identity row"
-assert '.instance-row .instance-identity-top .agent-code {\n  color: #2563eb;' in css, "machine code must be enlarged and blue"
-assert 'role="group" :aria-label="\'实例操作 \' + item.code' in html, "instance actions need a per-instance group label"
-assert 'role="group" aria-label="代理模式管理"' in html, "per-instance proxy mode controls need a semantic group"
+# Agent device management uses an accessible, responsive table-based workspace.
+assert 'class="agent-device-table"' in html and 'aria-label="Agent 设备列表"' in html, "Agent device table needs an accessible label"
+assert 'class="agent-workspace-filters"' in html and 'v-model="agentSearch"' in html, "Agent workspace search must remain available"
+assert 'v-model="agentStatusFilter"' in html, "Agent workspace status filter must remain available"
+for heading in ("设备名称", "机器码", "授权状态", "连接状态", "配置状态"):
+    assert heading in html, f"Agent device table column is missing: {heading}"
+for section in ("设备信息", "授权详情", "连接详情", "配置详情"):
+    assert section in html, f"Selected-device detail section is missing: {section}"
+assert 'aria-label="当前设备代理模式"' in html, "per-device proxy mode selector needs an accessible label"
 assert 'role="group" aria-label="SmartDNS 管理"' not in html, "obsolete SmartDNS controls must be removed"
-assert "@media(max-width:600px)" in css and ".machine-proxy-mode{display:grid!important" in css, "instance proxy mode controls must stack on mobile"
-assert re.search(r"\.instance-actions \.el-button\s*\{[^}]*white-space:\s*normal", css), "instance action labels must wrap rather than overflow"
+assert "agent-workspace-grid" in theme_css and "@media(max-width:760px)" in theme_css, "Agent workspace must provide a responsive mobile layout"
+assert "agent-device-table{min-width:660px}" in theme_css, "Agent table must remain horizontally scrollable on phones"
+assert 'agentSessionHistory' in html and '设备状态历史及操作结果' in html, "workspace must expose current-session status and operation history"
 
 
 # Per-node YAML configuration controls retain accessible labels and mobile layouts.
