@@ -1685,159 +1685,88 @@ func (a *App) handleGenerateAgentToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleGetNodeConfig(w http.ResponseWriter, r *http.Request) {
-	// GET may persist a normalized draft. Serialize that write with policy
-	// changes, Apply creation and Agent config delivery.
 	unlockPolicy, ok := lockRequestContext(w, r, &a.policyMutationMu, "等待策略变更锁超时")
 	if !ok { return }
 	defer unlockPolicy()
 	code := strings.TrimSpace(r.PathValue("code"))
-	if code == "" {
-		writeErr(w, 400, "机器码不能为空")
-		return
-	}
+	if code == "" { writeErr(w, 400, "机器码不能为空"); return }
 	settings, err := a.store.GetSettingsContext(r.Context())
-	if err != nil {
-		writeErr(w, 500, "读取授权状态失败")
-		return
-	}
+	if err != nil { writeErr(w, 500, "读取授权状态失败"); return }
 	mt := settings["agent_machine_"+code]
-	if strings.TrimSpace(mt) == "" || mt == settings["agent_token"] {
-		writeErr(w, 404, "节点未授权")
-		return
+	if strings.TrimSpace(mt) == "" || mt == settings["agent_token"] { writeErr(w, 404, "节点未授权"); return }
+
+	candidate, existing, err := a.buildNodeConfigCandidateContext(r.Context(), code)
+	if err != nil { writeErr(w, http.StatusInternalServerError, "生成节点策略候选失败: "+err.Error()); return }
+	initialMissing := existing == nil || strings.TrimSpace(existing.YAML) == ""
+	reason, err := a.store.AgentPolicyReviewContext(r.Context(), code)
+	if err != nil { writeErr(w, http.StatusInternalServerError, "读取节点策略复核状态失败"); return }
+	if initialMissing && reason == "" {
+		reason = "尚无管理员批准的 Agent YAML；当前显示的是初始候选配置，保存前不会下发 Apply"
 	}
-	cfg, err := a.store.GetNodeConfigContext(r.Context(), code)
-	if err != nil {
-		writeErr(w, 500, "读取节点配置失败")
-		return
-	}
-	initialPolicyMissing := cfg == nil || strings.TrimSpace(cfg.YAML) == ""
-	if initialPolicyMissing {
-		yml, buildErr := a.BuildConfigForMachineContext(r.Context(), code)
-		if buildErr != nil {
-			writeErr(w, 500, "生成初始节点策略候选失败: "+buildErr.Error())
-			return
-		}
-		normalized, normalizeErr := normalizeAgentProxyConfig(yml)
-		if normalizeErr != nil {
-			writeErr(w, 500, "校验初始节点策略候选失败: "+normalizeErr.Error())
-			return
-		}
-		// Return an editable candidate only. GET must not persist or approve the
-		// first managed policy; Bootstrap Direct remains active until explicit save.
-		cfg = &NodeConfig{MachineCode: code, YAML: normalized}
-	}
-	reviewReason, reviewErr := a.store.AgentPolicyReviewContext(r.Context(), code)
-	if reviewErr != nil {
-		writeErr(w, http.StatusInternalServerError, "读取节点策略复核状态失败")
-		return
-	}
-	if initialPolicyMissing && reviewReason == "" {
-		reviewReason = "尚无管理员批准的 Agent YAML；当前显示的是初始候选配置，保存前不会下发 Apply"
-	}
-	// Do not mutate an approved YAML as a side effect of GET while its generated
-	// proxy/routing candidate is awaiting explicit administrator review.
-	if reviewReason == "" {
-		normalized, normalizeErr := normalizeAgentProxyConfig(cfg.YAML)
-		if normalizeErr != nil {
-			writeErr(w, http.StatusInternalServerError, "节点配置端口校正失败: "+normalizeErr.Error())
-			return
-		}
-		if normalized != cfg.YAML {
-			updated, saveErr := a.store.SaveNodeConfigIfUnchangedContext(r.Context(), code, cfg.YAML, normalized)
-			if saveErr != nil {
-				writeErr(w, http.StatusInternalServerError, "保存校正后的节点配置失败")
+	if !initialMissing {
+		normalizedApproved, normalizeErr := normalizeAgentProxyConfig(existing.YAML)
+		if normalizeErr != nil { writeErr(w, http.StatusInternalServerError, "校验已批准节点配置失败: "+normalizeErr.Error()); return }
+		if reason == "" && strings.TrimSpace(candidate) != strings.TrimSpace(normalizedApproved) {
+			reason = "当前生成候选与已批准配置不一致；请复核候选并显式保存后再 Apply"
+			if err := a.store.SetAgentPolicyReviewsContext(r.Context(), map[string]string{code: reason}); err != nil {
+				writeErr(w, http.StatusInternalServerError, "建立节点策略复核门禁失败: "+err.Error())
 				return
 			}
-			if updated {
-				cfg.YAML = normalized
-			} else {
-				cfg, err = a.store.GetNodeConfigContext(r.Context(), code)
-				if err != nil || cfg == nil {
-					writeErr(w, http.StatusInternalServerError, "重新读取并发更新后的节点配置失败")
-					return
-				}
-			}
+		}
+		if reason == "" && normalizedApproved != existing.YAML {
+			updated, saveErr := a.store.SaveNodeConfigIfUnchangedContext(r.Context(), code, existing.YAML, normalizedApproved)
+			if saveErr != nil { writeErr(w, http.StatusInternalServerError, "保存校正后的节点配置失败"); return }
+			if !updated { writeErr(w, http.StatusConflict, "节点配置已被并发修改，请重新加载候选配置"); return }
+			candidate = normalizedApproved
 		}
 	}
-	cfg.NeedsReview = reviewReason != ""
-	cfg.ReviewReason = reviewReason
-	writeJSON(w, 200, cfg)
+	cfg := existing
+	if cfg == nil { cfg = &NodeConfig{MachineCode: code} }
+	cfg.YAML, cfg.CandidateSHA256 = candidate, hashConfig(candidate)
+	cfg.NeedsReview, cfg.ReviewReason = reason != "", reason
+	writeJSON(w, http.StatusOK, cfg)
 }
-
 
 func (a *App) handleSaveNodeConfig(w http.ResponseWriter, r *http.Request) {
-	// Serialize policy-input changes with Apply snapshot creation.
 	unlockPolicy, ok := lockRequestContext(w, r, &a.policyMutationMu, "等待策略变更锁超时")
-	if !ok { return }
-	defer unlockPolicy()
+	if !ok { return }; defer unlockPolicy()
 	code := strings.TrimSpace(r.PathValue("code"))
-	if code == "" {
-		writeErr(w, 400, "机器码不能为空")
-		return
-	}
+	if code == "" { writeErr(w, 400, "机器码不能为空"); return }
 	settings, err := a.store.GetSettingsContext(r.Context())
-	if err != nil {
-		writeErr(w, 500, "读取授权状态失败")
-		return
-	}
+	if err != nil { writeErr(w, 500, "读取授权状态失败"); return }
 	mt := settings["agent_machine_"+code]
-	if strings.TrimSpace(mt) == "" || mt == settings["agent_token"] {
-		writeErr(w, 404, "节点未授权")
-		return
-	}
+	if strings.TrimSpace(mt) == "" || mt == settings["agent_token"] { writeErr(w, 404, "节点未授权"); return }
 	var in struct {
 		YAML string `json:"config_yaml"`
+		CandidateSHA256 string `json:"candidate_sha256"`
 	}
 	if err := decodeLimited(r, 2<<20, "2 MiB", &in); err != nil {
-		if strings.Contains(err.Error(), "2 MiB") {
-			writeErr(w, http.StatusRequestEntityTooLarge, "节点配置请求超过 2 MiB 限制")
-		} else {
-			writeErr(w, http.StatusBadRequest, "请求 JSON 无效")
-		}
+		if strings.Contains(err.Error(), "2 MiB") { writeErr(w, http.StatusRequestEntityTooLarge, "节点配置请求超过 2 MiB 限制") } else { writeErr(w, http.StatusBadRequest, "请求 JSON 无效") }
 		return
 	}
-	if strings.TrimSpace(in.YAML) == "" {
-		writeErr(w, 400, "YAML 不能为空")
+	if len(strings.TrimSpace(in.CandidateSHA256)) != 64 { writeErr(w, http.StatusBadRequest, "候选配置版本摘要无效，请重新加载候选配置"); return }
+	currentCandidate, _, candidateErr := a.buildNodeConfigCandidateContext(r.Context(), code)
+	if candidateErr != nil { writeErr(w, http.StatusInternalServerError, "重新生成当前节点候选失败: "+candidateErr.Error()); return }
+	if !strings.EqualFold(strings.TrimSpace(in.CandidateSHA256), hashConfig(currentCandidate)) {
+		writeErr(w, http.StatusConflict, "节点策略候选已更新，拒绝保存陈旧配置；请重新加载候选配置后再保存")
 		return
 	}
+	if strings.TrimSpace(in.YAML) == "" { writeErr(w, 400, "YAML 不能为空"); return }
 	var cfg map[string]any
-	if err := yaml.Unmarshal([]byte(in.YAML), &cfg); err != nil {
-		writeErr(w, http.StatusBadRequest, fmt.Sprintf("Mihomo YAML 解析失败：%v", err))
-		return
-	}
-	if len(cfg) == 0 {
-		writeErr(w, http.StatusBadRequest, "Mihomo YAML 配置为空：至少需要一个顶层配置项")
-		return
-	}
+	if err := yaml.Unmarshal([]byte(in.YAML), &cfg); err != nil { writeErr(w, http.StatusBadRequest, fmt.Sprintf("Mihomo YAML 解析失败：%v", err)); return }
+	if len(cfg) == 0 { writeErr(w, http.StatusBadRequest, "Mihomo YAML 配置为空：至少需要一个顶层配置项"); return }
 	secret, _ := cfg["secret"].(string)
-	if strings.TrimSpace(secret) == "" {
-		writeErr(w, 400, "完整配置必须包含非空 secret")
-		return
-	}
-	if _, ok := cfg["tun"]; !ok {
-		writeErr(w, 400, "完整配置缺少 tun 配置块；关闭 TUN 时也应设置 tun.enable: false")
-		return
-	}
-	if _, ok := cfg["dns"]; !ok {
-		writeErr(w, 400, "完整配置缺少 dns 配置块")
-		return
-	}
+	if strings.TrimSpace(secret) == "" { writeErr(w, 400, "完整配置必须包含非空 secret"); return }
+	if _, ok := cfg["tun"]; !ok { writeErr(w, 400, "完整配置缺少 tun 配置块；关闭 TUN 时也应设置 tun.enable: false"); return }
+	if _, ok := cfg["dns"]; !ok { writeErr(w, 400, "完整配置缺少 dns 配置块"); return }
 	normalizedYAML, normalizeErr := normalizeAgentProxyConfig(in.YAML)
-	if normalizeErr != nil {
-		writeErr(w, http.StatusBadRequest, "透明代理配置校验失败: "+normalizeErr.Error())
-		return
-	}
-	// Save the approved YAML, clear its review gate, invalidate stale Apply,
-	// and update template provenance atomically. Never hide metadata write errors.
+	if normalizeErr != nil { writeErr(w, http.StatusBadRequest, "透明代理配置校验失败: "+normalizeErr.Error()); return }
 	if err := a.store.SaveApprovedNodeConfigContext(r.Context(), code, normalizedYAML, hashConfig(normalizedYAML)); err != nil {
-		writeErr(w, http.StatusInternalServerError, "保存已批准节点配置失败: "+err.Error())
-		return
+		writeErr(w, http.StatusInternalServerError, "保存已批准节点配置失败: "+err.Error()); return
 	}
-	writeJSON(w, 200, map[string]string{"message": "完整节点配置已保存为独立草稿；请在节点配置页单独点击“应用配置”创建 Apply 快照"})
+	writeJSON(w, http.StatusOK, map[string]string{"message": "完整节点配置已保存为独立草稿；请在节点配置页单独点击“应用配置”创建 Apply 快照"})
 }
 
-// handleRetryNodeConfigSync recomputes candidates and marks changed approved
-// Agent policies for administrator review without changing the active YAML.
 func (a *App) handleRetryNodeConfigSync(w http.ResponseWriter, r *http.Request) {
 	// Serialize policy-input changes with Apply snapshot creation.
 	unlockPolicy, ok := lockRequestContext(w, r, &a.policyMutationMu, "等待策略变更锁超时")

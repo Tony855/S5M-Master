@@ -1230,6 +1230,7 @@ func (s *Store) DeleteAgentBindingContext(ctx context.Context, machineCode strin
 type NodeConfig struct {
 	MachineCode string `json:"machine_code"`
 	YAML        string `json:"config_yaml"`
+	CandidateSHA256 string `json:"candidate_sha256,omitempty"`
 	UpdatedAt   string `json:"updated_at"`
 	NeedsReview bool `json:"needs_review,omitempty"`
 	ReviewReason string `json:"review_reason,omitempty"`
