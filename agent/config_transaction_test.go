@@ -5,7 +5,7 @@ import (
  "errors"
  "os"
  "path/filepath"
- "testing"
+ "testing"\n\n "gopkg.in/yaml.v3"
 )
 
 func TestSnapshotFileForTransactionPreservesExactPreviousBytes(t *testing.T) {
