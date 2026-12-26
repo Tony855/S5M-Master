@@ -2251,6 +2251,11 @@ createApp({
           return;
         }
         candidateConfigSHA256.value = String(verify.candidate_sha256 || '');
+        if (verify.needs_review === true) {
+          savedConfigYaml.value = '';
+          showMsg('配置已保存，但当前生成策略仍与批准内容不一致；请复核候选后再 Apply', 'warning');
+          return;
+        }
         savedConfigYaml.value = yaml;
         showMsg(data.message || '节点 YAML 已保存为草稿；需要单独点击“应用配置”才会创建 Apply 快照', 'success');
       } catch (e) {
