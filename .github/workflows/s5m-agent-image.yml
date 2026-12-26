@@ -351,16 +351,16 @@ jobs:
           This release publishes both official multi-architecture container images and four single-platform Docker archives.
 
           ## GHCR images
-          - Standard: `ghcr.io/tony855/s5m-agent:$VERSION`
-          - RouterOS: `ghcr.io/tony855/s5m-agent-routeros:$VERSION`
+          - Standard: ghcr.io/tony855/s5m-agent:$VERSION
+          - RouterOS: ghcr.io/tony855/s5m-agent-routeros:$VERSION
 
           ## Offline Docker archives
-          - Standard Linux AMD64: `s5m-agent-$VERSION-linux-amd64.tar`
-          - Standard Linux ARM64: `s5m-agent-$VERSION-linux-arm64.tar`
-          - RouterOS Linux AMD64: `s5m-agent-routeros-$VERSION-linux-amd64.tar`
-          - RouterOS Linux ARM64: `s5m-agent-routeros-$VERSION-linux-arm64.tar`
+          - Standard Linux AMD64: s5m-agent-$VERSION-linux-amd64.tar
+          - Standard Linux ARM64: s5m-agent-$VERSION-linux-arm64.tar
+          - RouterOS Linux AMD64: s5m-agent-routeros-$VERSION-linux-amd64.tar
+          - RouterOS Linux ARM64: s5m-agent-routeros-$VERSION-linux-arm64.tar
 
-          Verify downloads with `sha256sum -c SHA256SUMS`, then import the matching archive using `docker load -i FILE.tar`.
+          Verify downloads with sha256sum -c SHA256SUMS, then import the matching archive using docker load -i FILE.tar.
           EOF
           gh release create "$TAG" \
             dist/s5m-agent-"$VERSION"-linux-amd64.tar \
