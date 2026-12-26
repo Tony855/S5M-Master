@@ -82,7 +82,8 @@ createApp({
         pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
     };
     const normalizeTelemetryFields = (status, receivedAt) => {
-      const stale = status.telemetry_stale === true;
+      const timestamp = Number(receivedAt) || Number(status.telemetry_received_at_ms) || 0;
+      const stale = status.telemetry_stale === true || !isTelemetryFresh({ telemetryUpdatedAt: timestamp });
       return {
         connections: stale ? 0 : Math.max(0, Number(status.connections) || 0),
         uploadSpeed: stale ? 0 : Math.max(0, Number(status.upload_speed) || 0),
@@ -92,7 +93,7 @@ createApp({
         telemetryError: [status.traffic_error, status.connections_error].filter(Boolean).join('；'),
         telemetryStale: stale,
         telemetrySampledAt: Number(status.telemetry_sampled_at_ms) > 0 ? Number(status.telemetry_sampled_at_ms) : 0,
-        telemetryUpdatedAt: Number(receivedAt) || 0
+        telemetryUpdatedAt: timestamp
       };
     };
     const withRemoteNodeCounts = (current, nodes) => {
@@ -168,6 +169,15 @@ createApp({
     const agentConfigLoadGenerations = new Map();
     const agentSessionHistory = ref([]);
     let agentSessionHistorySequence = 0;
+    const agentCommandHistoryKeys = new Set();
+    const appendAgentCommandHistory = (code, queued, commandID, commandStatus, detail, at) => {
+      const eventKey = [String(code || ''), String(commandID || ''), queued ? 'queued' : 'result', String(commandStatus || ''), Number(at) || 0].join(':');
+      if (agentCommandHistoryKeys.has(eventKey)) return;
+      agentCommandHistoryKeys.add(eventKey);
+      if (agentCommandHistoryKeys.size > 300) agentCommandHistoryKeys.delete(agentCommandHistoryKeys.values().next().value);
+      appendAgentSessionHistory(code, queued ? '操作已排队' : '操作结果已返回',
+        String(commandStatus || '设备操作') + '：' + String(detail || (queued ? '等待设备执行' : '未知结果')), at);
+    };
     const appendAgentSessionHistory = (code, title, detail, at = Date.now()) => {
       const machineCode = String(code || '').trim();
       if (!machineCode) return;
@@ -190,7 +200,7 @@ createApp({
       if (detail.needsReview) return { label: '待复核', className: 'is-warning' };
       return detail.hasConfig ? { label: '已加载', className: 'is-good' } : { label: '未配置', className: 'is-muted' };
     };
-    const selectedAgent = computed(() => agentEntries.value.find(item => item.code === selectedAgentCode.value) || null);
+    const selectedAgent = computed(() => filteredAgentEntries.value.find(item => item.code === selectedAgentCode.value) || null);
     const filteredAgentEntries = computed(() => {
       const query = String(agentSearch.value || '').trim().toLowerCase();
       return agentEntries.value.filter(item => {
@@ -211,6 +221,19 @@ createApp({
       selectedAgentCode.value = String(code || '').trim();
     };
     watch([agentSearch, agentStatusFilter], () => { visibleAgentCount.value = AGENT_LIST_INITIAL_RENDER_COUNT; });
+    watch(filteredAgentEntries, (items) => {
+      if (!items.some(item => item.code === selectedAgentCode.value)) {
+        selectedAgentCode.value = items.length ? items[0].code : '';
+      }
+    });
+    const invalidateAgentConfigDetail = (code) => {
+      const key = String(code || '').trim();
+      if (!key) return;
+      agentConfigLoadGenerations.set(key, (agentConfigLoadGenerations.get(key) || 0) + 1);
+      agentConfigLoading[key] = false;
+      delete agentConfigDetails[key];
+      delete agentConfigErrors[key];
+    };
     const loadAgentConfigDetail = async (code) => {
       const key = String(code || '').trim();
       if (!key || agentConfigLoading[key]) return;
@@ -226,7 +249,8 @@ createApp({
           needsReview: data.needs_review === true,
           reviewReason: String(data.review_reason || ''),
           candidateSHA: String(data.candidate_sha256 || ''),
-          hasConfig: typeof data.config_yaml === 'string' && data.config_yaml.trim().length > 0
+          hasConfig: typeof data.config_yaml === 'string' && data.config_yaml.trim().length > 0,
+          loadedAt: Date.now()
         };
       } catch (error) {
         if (agentConfigLoadGenerations.get(key) === generation) {
@@ -664,11 +688,13 @@ createApp({
             telemetryLastRenderAt.delete(revokedCode);
             telemetryLastReceivedAt.delete(revokedCode);
             telemetryLastSeq.delete(revokedCode);
+            invalidateAgentConfigDetail(revokedCode);
             agentEntries.value = agentEntries.value.filter(item => item.code !== revokedCode);
             loadAgentsData();
             return;
           }
           if (message.type === 'agent.binding.updated') {
+            invalidateAgentConfigDetail(message.machine_code);
             appendAgentSessionHistory(message.machine_code, '授权信息已更新', '服务器收到设备绑定或重新绑定事件。');
             // A registration/rebind event must invalidate older list snapshots
             // just like revocation; otherwise the newly authorized node can
@@ -720,7 +746,9 @@ createApp({
                 runtimePlatform: String(status.runtime_platform || previous.runtimePlatform || ''),
                 tunSupportedReported: typeof status.tun_supported === 'boolean',
                 tunSupported: typeof status.tun_supported === 'boolean' ? status.tun_supported : previous.tunSupported,
-                mihomoRunning: status.mihomo_process_running === true || (status.mihomo_process_running === undefined && status.mihomo_healthy === true),
+                mihomoProcessReported: typeof status.mihomo_process_running === 'boolean',
+                mihomoRunning: status.mihomo_process_running === true,
+                mihomoApiReported: typeof status.mihomo_api_healthy === 'boolean' || typeof status.mihomo_healthy === 'boolean',
                 mihomoApiHealthy: status.mihomo_api_healthy === true || status.mihomo_healthy === true,
                 mihomoVersion: normalizeMihomoVersion(status.mihomo_version || previous.mihomoVersion),
                 // Heartbeats carry the Agent's cached telemetry snapshot, but do not
@@ -776,7 +804,7 @@ createApp({
                 // Telemetry refreshes the displayed last-report time, but never
                 // changes Agent liveness or the authenticated heartbeat timestamp.
                 ...telemetryFields,
-                updated_at: telemetryUpdatedAt
+                telemetryUpdatedAtLabel: telemetryUpdatedAt
               });
               overview.value = { ...overview.value, remote_nodes: updatedRemoteNodes };
             } else if (!overviewResyncRequested) {
@@ -790,7 +818,7 @@ createApp({
               agentEntries.value.splice(index, 1, {
                 ...previous,
                 ...telemetryFields,
-                updated_at: telemetryUpdatedAt
+                telemetryUpdatedAtLabel: telemetryUpdatedAt
               });
             }
           } else if ((message.type === 'agent.command.updated' || message.type === 'agent.command.queued') && message.machine_code) {
@@ -800,11 +828,14 @@ createApp({
             // newer queued/success/failed result from the live event stream.
             agentStatusRevision++;
             const index = agentEntries.value.findIndex(item => item.code === code);
+            const queued = message.type === 'agent.command.queued';
+            const commandID = String(message.command_id || '');
+            const eventAtMs = Number(message.at_ms) || (Number(message.at) > 0 ? Number(message.at) * 1000 : Date.now());
+            const eventCommandStatus = queued ? 'queued' : String(message.status || 'unknown');
+            appendAgentCommandHistory(code, queued, commandID, eventCommandStatus,
+              queued ? '等待设备执行' : String(message.message || eventCommandStatus), eventAtMs);
             if (index >= 0) {
               const previous = agentEntries.value[index];
-              const queued = message.type === 'agent.command.queued';
-              const commandID = String(message.command_id || '');
-              const eventAtMs = Number(message.at_ms) || (Number(message.at) > 0 ? Number(message.at) * 1000 : Date.now());
               const previousAtMs = Number(previous.lastCommandAtMs)
                 || (Number(previous.lastCommandAt) > 0 ? Number(previous.lastCommandAt) * 1000 : 0);
               // Command events may be delayed or reordered. Keep the newest
@@ -819,7 +850,6 @@ createApp({
               const matchesPending = Boolean(pending && (!commandID || !pendingID || pendingID === commandID));
               const commandType = String(message.command_type || (pending && pending.type) || '');
               const commandStatus = queued ? 'queued' : String(message.status || 'unknown');
-              appendAgentSessionHistory(code, queued ? '操作已排队' : '操作结果已返回', (commandType || '设备操作') + '：' + (queued ? '等待设备执行' : (String(message.message || commandStatus))), eventAtMs);
               const pendingCommand = queued
                 ? { ...(pending || {}), id: commandID || pendingID, type: commandType || (pending && pending.type) || '', ...(typeof message.enabled === 'boolean' ? { enabled: message.enabled } : {}), ...(typeof message.version === 'string' && message.version.trim() ? { version: message.version.trim() } : {}) }
                 : (matchesPending ? null : pending);
@@ -1598,6 +1628,9 @@ createApp({
           const mihomoVersion = normalizeMihomoVersion(status.mihomo_version);
           const runtimeReported = reportedAt > 0 || Boolean(hostname || os || arch || mihomoVersion);
           const lastError = String(status.last_error || '');
+          const telemetryFields = normalizeTelemetryFields(status, Number(status.telemetry_received_at_ms) || 0);
+          const mihomoProcessReported = typeof status.mihomo_process_running === 'boolean';
+          const mihomoApiReported = typeof status.mihomo_api_healthy === 'boolean' || typeof status.mihomo_healthy === 'boolean';
 
           let runtimeMessage = '';
           if (!runtimeReported) {
@@ -1606,8 +1639,10 @@ createApp({
               : '尚无通信记录；请检查 Agent 是否启动、绑定 Token 和主控地址';
           } else if (!online) {
             runtimeMessage = '运行状态已记录，但心跳已超时；请检查 Agent 进程和网络连接';
-          } else if (!(status.mihomo_api_healthy === true || status.mihomo_healthy === true)) {
-            runtimeMessage = lastError || 'Agent 已上报，但 Mihomo API 未通过健康检查';
+          } else if (mihomoProcessReported && status.mihomo_process_running === false) {
+            runtimeMessage = lastError || 'Agent 已明确报告 Mihomo 进程未运行';
+          } else if (mihomoApiReported && !(status.mihomo_api_healthy === true || status.mihomo_healthy === true)) {
+            runtimeMessage = lastError || 'Mihomo API 健康检查未通过';
           }
 
           list.push({
@@ -1616,11 +1651,7 @@ createApp({
             authorized: item.authorized === true,
             registered: item.registered === true,
             tokenConfigured: item.token_configured === true,
-            connections: Number.isFinite(Number(status.connections)) ? Math.max(0, Number(status.connections)) : null,
-            uploadSpeed: Math.max(0, Number(status.upload_speed) || 0),
-            downloadSpeed: Math.max(0, Number(status.download_speed) || 0),
-            telemetryStale: status.telemetry_stale === true,
-            telemetrySampledAt: Number(status.telemetry_sampled_at_ms) > 0 ? Number(status.telemetry_sampled_at_ms) : 0,
+            ...telemetryFields,
             online,
             last_seen: last,
             hostname,
@@ -1630,7 +1661,9 @@ createApp({
             runtimePlatform: String(status.runtime_platform || ''),
             tunSupportedReported: typeof status.tun_supported === 'boolean',
             tunSupported: typeof status.tun_supported === 'boolean' ? status.tun_supported : null,
-            mihomoRunning: online && (status.mihomo_process_running === true || (status.mihomo_process_running === undefined && status.mihomo_healthy === true)),
+            mihomoProcessReported,
+            mihomoRunning: online && status.mihomo_process_running === true,
+            mihomoApiReported,
             mihomoApiHealthy: online && (status.mihomo_api_healthy === true || status.mihomo_healthy === true),
             mihomoVersion,
             ImageIncludedReported: typeof status._image_included === 'boolean',
@@ -1657,6 +1690,7 @@ createApp({
             runtimeMessage,
             lastError,
             updated_at: formatAgentTimestamp(last),
+            telemetryUpdatedAtLabel: telemetryFields.telemetryUpdatedAt > 0 ? formatAgentTimestamp(Math.floor(telemetryFields.telemetryUpdatedAt / 1000)) : '',
             pendingCommand: item.pending_command && typeof item.pending_command === 'object' ? item.pending_command : null,
             commandResult: item.command_result && typeof item.command_result === 'object' ? item.command_result : null
           });
