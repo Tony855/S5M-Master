@@ -448,9 +448,74 @@ No production configuration changes, container restarts or deployments were made
 - [x] Standard/RouterOS defaults and s6 pre-service repair path inspected.
 - [x] Master DNS generator and saved-candidate reapplication path inspected.
 - [x] Docker Compose network/capability declarations and RouterOS TUN boundary inspected.
-- [ ] Complete end-to-end call-chain/architecture diagrams.
+- [x] Static end-to-end call-chain/architecture diagrams recorded (Section 13.6).
 - [ ] Live runtime routes, DNS hijack and TCP/TLS/WebSocket packet-path evidence.
 - [ ] IPv6 route-exclusion behavior verified against pinned Mihomo.
 - [ ] Phase 0 accepted as complete.
 
 **Phase 0 is PARTIALLY COMPLETE.** Findings A–H are static source findings. No code fix or live isolation is claimed, and the incident is not claimed resolved.
+
+
+### 13.6 Static architecture and call-chain diagrams
+
+Current standard Linux path (derived from the inspected source and Compose declarations):
+
+```mermaid
+flowchart TD
+  A[s6 cont-init: restore config transaction] --> B[ensure v2net DNS and DIRECT normalization]
+  B --> C[s6 starts Agent service]
+  C --> D[Agent control-plane resolver]
+  D --> E[net.DefaultResolver]
+  E --> F[container /etc/resolv.conf]
+  F --> G[Docker bridge DNS path]
+  G --> H{Mihomo TUN DNS hijack active?}
+  H -- yes --> I[Mihomo DNS 127.0.0.1:5353]
+  I --> J{nameserver-policy match?}
+  J -- no --> K[rcode://refused]
+  J -- yes --> L[managed encrypted DNS upstream]
+  H -- no --> M[container configured DNS upstream]
+
+  C --> N[HTTP client / WebSocket dialer]
+  N --> O[system resolver + container socket routing]
+  O --> P{Mihomo TUN route captures TCP?}
+  P -- yes --> Q[Mihomo routing rules / route exclusion]
+  P -- no --> R[Docker bridge egress]
+```
+
+The DNS path in this diagram explains the observed failure mode; the exact packet path must still be confirmed from live route and packet evidence. The TCP branch is deliberately marked as a decision because the current source does not prove whether the dynamic route exclusion succeeds in every lifecycle state.
+
+Current config-Apply call chain:
+
+```mermaid
+flowchart TD
+  A[Master candidate YAML] --> B[Agent receives controller config]
+  B --> C[validate and preserve controller payload]
+  C --> D[setCentralRouteExclusions]
+  D --> E[ensureV2NetDirectRule]
+  D --> F[ensureV2NetDNSBootstrap]
+  D --> G[resolvedCentralRouteCIDRs]
+  G --> H[agentControlPlaneResolver]
+  H --> I[net.DefaultResolver on Linux]
+  D --> J[write tun route-exclude-address]
+  J --> K[RouterOS branch strips Linux TUN route keys]
+  J --> L[standard Linux candidate validation and Mihomo reload]
+```
+
+Target architecture (logical goal; not yet implemented or validated):
+
+```mermaid
+flowchart TD
+  A[Agent control-plane services] --> B[Dedicated control-plane resolver]
+  B --> C[Bootstrap and encrypted resolver pool]
+  C --> D[Explicit independent control-plane egress]
+  D --> E[Master HTTPS and WebSocket]
+  F[Mihomo] --> G[Mihomo DNS for data plane only]
+  G --> H[Master-managed DNS upstream policy]
+  H --> I{Authorized proxy available?}
+  I -- yes --> J[Encrypted upstream through approved proxy group]
+  I -- no --> K[rcode://refused]
+  E -. no dependency .-> F
+  B -. no fallback .-> G
+```
+
+These diagrams document the current static call chain and desired separation. They do not substitute for runtime packet-path proof.
