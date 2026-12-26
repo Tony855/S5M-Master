@@ -63,7 +63,7 @@ func TestPostgresAgentActivationAndProxyRevocationDeterministicLockOrder(t *test
 			}
 			defer lockTx.Rollback()
 			var lockedID string
-			if err := lockTx.QueryRowxContext(ctx,
+			if err := lockTx.QueryRowContext(ctx,
 				"SELECT agent_id::text FROM agent_identities WHERE machine_code=$1 FOR UPDATE", machine).Scan(&lockedID); err != nil {
 				t.Fatalf("lock stable Agent identity: %v", err)
 			}
