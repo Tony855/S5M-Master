@@ -66,6 +66,13 @@ func TestPostgresStaleRevocationClearAckRejectedAfterNewerRevoke(t *testing.T) {
 	if clearAuth.SupersedesEventID != firstRevokeEventID {
 		t.Fatalf("clear authorization supersedes unexpected event: %+v", clearAuth)
 	}
+	// Keep the epoch allocator in sync with the manually seeded durable event.
+	if _, err := store.db.ExecContext(ctx, `
+		INSERT INTO agent_authorization_revocation_state(agent_id,revoke_epoch)
+		VALUES(?::uuid,1)
+	`, agentID); err != nil {
+		t.Fatal(err)
+	}
 
 	// A second proxy revocation commits after the old clear ticket was issued.
 	// The old ticket must no longer be able to clear the newer durable Fence.
