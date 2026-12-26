@@ -541,26 +541,34 @@ func ensureV2NetDirectRule(cfg map[string]interface{}, controllerHosts ...string
 	if host == "" {
 		host = "bind.v2net.cc"
 	}
-	if host == "" || net.ParseIP(host) != nil || strings.ContainsAny(host, ", \t\r\n/*+") {
-		return false
+	// A literal-IP controller URL has no DOMAIN rule target, but it must not
+	// suppress the independent v2net.cc suffix policy. The controller IP is
+	// handled by the TUN route exclusions; the domain-family exception remains
+	// required regardless of how the control plane itself is addressed.
+	exactRule := ""
+	if host != "" && net.ParseIP(host) == nil && !strings.ContainsAny(host, ", \t\r\n/*+") {
+		exactRule = "DOMAIN," + host + ",DIRECT"
 	}
+	suffixRule := "DOMAIN-SUFFIX,v2net.cc,DIRECT"
 
 	raw, ok := cfg["rules"].([]interface{})
 	if !ok {
 		raw = []interface{}{}
 	}
-	exactRule := "DOMAIN," + host + ",DIRECT"
-	suffixRule := "DOMAIN-SUFFIX,v2net.cc,DIRECT"
 
-	// The exact controller rule must win first; the intentionally broad
-	// v2net.cc DIRECT rule follows it and must survive every normalization.
+	// The exact controller rule must win first when a hostname is available;
+	// the intentionally broad v2net.cc DIRECT rule always follows it.
 	next := make([]interface{}, 0, len(raw)+2)
-	next = append(next, exactRule, suffixRule)
+	if exactRule != "" {
+		next = append(next, exactRule)
+	}
+	next = append(next, suffixRule)
 	for _, item := range raw {
 		value, isString := item.(string)
 		if isString {
 			trimmed := strings.TrimSpace(value)
-			if strings.EqualFold(trimmed, exactRule) || strings.EqualFold(trimmed, suffixRule) {
+			if (exactRule != "" && strings.EqualFold(trimmed, exactRule)) ||
+				strings.EqualFold(trimmed, suffixRule) {
 				continue
 			}
 		}
