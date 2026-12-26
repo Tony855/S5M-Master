@@ -12,6 +12,34 @@ import (
 // grants have been replaced. Pool IDs remain stable; proxy IDs are remapped by
 // exact semantic identity in the caller.
 func mergeLiveAgentSourceCIDRAllocations(ctx context.Context, sourceTx, targetTx *sql.Tx, proxyTargets map[int64]int64) error {
+	archiveRows, err := sourceTx.QueryContext(ctx, "SELECT proxy_id,proxy_name,source_cidr,active_binding_count,migration_state,archived_at FROM legacy_proxy_source_cidr_archive ORDER BY proxy_id")
+	if err != nil {
+		return fmt.Errorf("读取线上旧代理来源 CIDR 归档失败: %w", err)
+	}
+	for archiveRows.Next() {
+		var sourceProxyID int64
+		var proxyName, sourceCIDR, migrationState string
+		var activeBindingCount int
+		var archivedAt time.Time
+		if err := archiveRows.Scan(&sourceProxyID, &proxyName, &sourceCIDR, &activeBindingCount, &migrationState, &archivedAt); err != nil {
+			archiveRows.Close()
+			return fmt.Errorf("读取旧代理来源 CIDR 归档记录失败: %w", err)
+		}
+		if targetProxyID, ok := proxyTargets[sourceProxyID]; ok {
+			if _, err := targetTx.ExecContext(ctx, "INSERT INTO legacy_proxy_source_cidr_archive(proxy_id,proxy_name,source_cidr,active_binding_count,migration_state,archived_at) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(proxy_id) DO UPDATE SET proxy_name=EXCLUDED.proxy_name,source_cidr=EXCLUDED.source_cidr,active_binding_count=EXCLUDED.active_binding_count,migration_state=EXCLUDED.migration_state,archived_at=EXCLUDED.archived_at", targetProxyID, proxyName, sourceCIDR, activeBindingCount, migrationState, archivedAt); err != nil {
+				archiveRows.Close()
+				return fmt.Errorf("合并代理 %d 的旧来源 CIDR 归档失败: %w", targetProxyID, err)
+			}
+		}
+	}
+	if err := archiveRows.Err(); err != nil {
+		archiveRows.Close()
+		return fmt.Errorf("遍历旧代理来源 CIDR 归档失败: %w", err)
+	}
+	if err := archiveRows.Close(); err != nil {
+		return fmt.Errorf("关闭旧代理来源 CIDR 归档查询失败: %w", err)
+	}
+
 	for _, table := range []string{"agent_source_cidr_state", "agent_source_cidr_pools"} {
 		if err := copySecurityRowsJSON(ctx, sourceTx, targetTx, table); err != nil {
 			return err
