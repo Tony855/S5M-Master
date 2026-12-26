@@ -601,7 +601,7 @@ func TestPostgresApplySnapshotDoesNotRacePastRevocationClearAck(t *testing.T) {
 
 	prepareDone := make(chan operationResult, 1)
 	go func() {
-		_, prepareErr := store.PrepareAgentApplySnapshot(ctx, machine, "clear-ack-race-next", "mixed-port: 7891\\n")
+		_, prepareErr := store.PrepareAgentApplySnapshot(ctx, machine, "clear-ack-race-next", "mixed-port: 7891\n")
 		prepareDone <- operationResult{err: prepareErr}
 	}()
 	waitForIdentityLock(2)
