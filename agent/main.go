@@ -213,7 +213,12 @@ func validateCentralURL(raw string) (string, error) {
 	return centralURL, nil
 }
 
+var mihomoBinaryPathOverrideForTest func() string
+
 func mihomoBinaryPath() string {
+	if mihomoBinaryPathOverrideForTest != nil {
+		return mihomoBinaryPathOverrideForTest()
+	}
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("S5M_ROUTEROS")), "1") {
 		return filepath.Join(mihomoHome(), "bin", "mihomo")
 	}
