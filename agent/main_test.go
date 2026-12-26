@@ -2625,7 +2625,7 @@ func TestLoadOrCreateMachineIDFallbackConcurrentCallersShareIdentity(t *testing.
 func TestCommitRouteConfigDetectsPostRenameDurabilityFailure(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	candidate := []byte("tun:\n  route-exclude-address: [198.51.100.20/32]\n")
+	candidate := []byte("tun:\\n  route-exclude-address: [198.51.100.20/32]\\n")
 	injected := errors.New("injected directory fsync failure after rename")
 	committed, err := commitRouteConfig(path, candidate, func(path string, data []byte, mode os.FileMode) error {
 		if err := os.WriteFile(path, data, mode); err != nil {
@@ -2961,7 +2961,7 @@ rules:
 		t.Fatal(readErr)
 	}
 	if string(got) != string(oldConfig) {
-		t.Fatalf("route exclusion failure replaced the active config:\n%s", got)
+		t.Fatalf("route exclusion failure replaced the active config:\\n%s", got)
 	}
 	if _, statErr := os.Stat(mainPath + ".tmp"); !os.IsNotExist(statErr) {
 		t.Fatalf("route exclusion failure left a candidate file: stat err=%v", statErr)
