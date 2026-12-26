@@ -810,3 +810,20 @@ Validation state at PR creation:
 - PR #675 remains Draft/Open. It must not be merged until all five required jobs succeed on its exact latest head SHA.
 
 No production configuration, running container, route, firewall, service, image publication or real-device state was changed. This implementation is not yet considered verified or complete.
+
+
+### 13.19 Static review after implementation commit — 2026-12-26
+
+Latest implementation PR #675 head: `cca01ba601721f16d63a3fe2c8c7141cd517f71d`.
+
+Static review confirms:
+- Exactly five files are in the implementation PR; no Master data-plane DNS generator, Docker deployment file, host firewall, or route file was changed.
+- Standard and RouterOS Agent templates no longer contain the redundant exact bind DIRECT rule or the root/plus/bind Fake-IP entries.
+- Agent startup normalization now canonicalizes v2net Fake-IP entries to `*.v2net.cc`, removes v2net nameserver-policy keys, and canonicalizes v2net DIRECT rules to one suffix rule.
+- Control-plane DNS uses the Go resolver with a custom socket dial path bound to `eth0` on standard Linux. HTTP and WebSocket share the bound dialer and do not inherit environment proxies. RouterOS is excluded from Linux interface binding; loopback sockets are exempt.
+- The implementation uses existing `NET_RAW` only; no new capability or host-level change is introduced. The previously captured effective capability mask `0xa80435fb` includes bit 13 (`CAP_NET_RAW`).
+- The current source has one `changed := false` declaration in the DNS normalizer; static scan found no old v2net Fake-IP pattern list or generated exact bind DIRECT rule in `agent/main.go`.
+
+CI on the exact latest head `cca01ba...` is not complete: standard and RouterOS image jobs are in progress; the Installer Validation workflow is pending and has not exposed its jobs yet. No five-job pass is claimed. Earlier check runs on prior head `668fc7f...` are obsolete and do not count.
+
+The implementation PR remains Draft/Open. Do not merge, publish images, deploy, or perform live-device acceptance until all five required jobs are visible and successful on the exact latest head SHA, followed by the agreed review. No production Agent configuration or running service has been changed.
