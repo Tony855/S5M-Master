@@ -265,6 +265,19 @@ func (a *App) buildNodeConfigCandidateContext(ctx context.Context, machineCode s
 		if marshalErr != nil { return "", nil, fmt.Errorf("序列化完整节点候选失败: %w", marshalErr) }
 		generated = string(encoded)
 	}
+	// Re-apply the Master DNS policy after merging node-owned YAML. The
+	// generated baseline was already normalized, but the saved node document
+	// deliberately retains its DNS block and must not bypass managed egress.
+	settings, err := a.store.GetSettingsContext(ctx)
+	if err != nil { return "", nil, fmt.Errorf("读取 Mihomo DNS 设置失败: %w", err) }
+	bootstrapResolvers, err := mihomodns.ParseBootstrapResolvers(settings["bootstrap_dns"])
+	if err != nil { return "", nil, fmt.Errorf("主控端 Bootstrap DNS 配置无效: %w", err) }
+	var candidateDoc map[string]any
+	if err := yaml.Unmarshal([]byte(generated), &candidateDoc); err != nil { return "", nil, fmt.Errorf("解析合并后的节点候选失败: %w", err) }
+	proxyAvailable := false
+	if proxies, ok := candidateDoc["proxies"].([]any); ok { proxyAvailable = len(proxies) > 0 }
+	generated, err = mihomodns.ApplyWithBootstrap(generated, proxyAvailable, true, bootstrapResolvers)
+	if err != nil { return "", nil, fmt.Errorf("合并后重新应用 Mihomo DNS 策略失败: %w", err) }
 	generated, err = normalizeAgentProxyConfig(generated)
 	if err != nil { return "", nil, fmt.Errorf("校正节点候选配置失败: %w", err) }
 	var doc map[string]any

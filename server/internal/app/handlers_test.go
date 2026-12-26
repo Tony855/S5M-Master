@@ -2007,6 +2007,71 @@ func TestSaveNodeConfigExplicitApprovalClearsPolicyReviewGate(t *testing.T) {
 	}
 }
 
+func TestNodeConfigCandidateReappliesManagedDNSAfterCustomYAMLMerge(t *testing.T) {
+	for _, withProxy := range []bool{false, true} {
+		name := "without-authorized-proxy"
+		if withProxy { name = "with-authorized-proxy" }
+		t.Run(name, func(t *testing.T) {
+			app, machineCode, _ := websocketTestApp(t)
+			if withProxy {
+				proxy := &Proxy{Name: "candidate-dns-proxy", Type: "socks5", Server: "192.0.2.10", Port: 1080, Enabled: true, Extra: map[string]any{}}
+				if err := app.store.CreateProxy(proxy); err != nil { t.Fatalf("CreateProxy: %v", err) }
+				if err := app.store.ReplaceProxyAgentBindings(proxy.ID, []string{machineCode}); err != nil { t.Fatalf("bind proxy to Agent: %v", err) }
+			}
+			customYAML := `secret: node-secret
+mode: rule
+tun:
+  enable: false
+dns:
+  enable: false
+  nameserver:
+    - https://custom-resolver.example/dns-query
+  nameserver-policy:
+    geosite:cn:
+      - https://cn-resolver.example/dns-query
+    "+.v2net.cc": https://wrong-v2net.example/dns-query
+    "bind.v2net.cc": tls://wrong-controller.example
+  fallback:
+    - https://fallback.example/dns-query
+`
+			if err := app.store.SaveNodeConfig(machineCode, customYAML); err != nil { t.Fatalf("SaveNodeConfig: %v", err) }
+			candidate, _, err := app.buildNodeConfigCandidateContext(context.Background(), machineCode)
+			if err != nil { t.Fatalf("build candidate: %v", err) }
+			var config map[string]any
+			if err := yaml.Unmarshal([]byte(candidate), &config); err != nil { t.Fatalf("decode candidate: %v", err) }
+			dns, ok := config["dns"].(map[string]any)
+			if !ok { t.Fatalf("candidate DNS block missing: %#v", config["dns"]) }
+			if dns["enable"] != true { t.Fatalf("custom YAML disabled Mihomo DNS: %#v", dns["enable"]) }
+			for _, key := range []string{"default-nameserver", "proxy-server-nameserver"} {
+				got, ok := dns[key].([]any)
+				if !ok || len(got) != 2 || got[0] != "tls://223.5.5.5" || got[1] != "tls://223.6.6.6" {
+					t.Fatalf("%s did not use Master bootstrap pool: %#v", key, dns[key])
+				}
+			}
+			if _, exists := dns["fallback"]; exists { t.Fatalf("custom fallback bypassed managed DNS policy: %#v", dns["fallback"]) }
+			if withProxy {
+				servers, ok := dns["nameserver"].([]any)
+				if !ok || len(servers) != 1 || servers[0] != "https://custom-resolver.example/dns-query#PROXY" {
+					t.Fatalf("custom encrypted nameserver not routed through PROXY: %#v", dns["nameserver"])
+				}
+				policy, ok := dns["nameserver-policy"].(map[string]any)
+				if !ok { t.Fatalf("custom CN policy missing: %#v", dns["nameserver-policy"]) }
+				cn, ok := policy["geosite:cn"].([]any)
+				if !ok || len(cn) != 1 || cn[0] != "https://cn-resolver.example/dns-query#PROXY" {
+					t.Fatalf("custom CN policy not routed through PROXY: %#v", policy["geosite:cn"])
+				}
+				for key := range policy { normalized := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(key, "+."))); if normalized == "v2net.cc" || strings.HasSuffix(normalized, ".v2net.cc") { t.Fatalf("v2net/controller DNS policy must be removed: %#v", policy) } }
+			} else {
+				servers, ok := dns["nameserver"].([]any)
+				if !ok || len(servers) != 1 || servers[0] != "rcode://refused" {
+					t.Fatalf("no-proxy candidate must fail closed: %#v", dns["nameserver"])
+				}
+				if _, exists := dns["nameserver-policy"]; exists { t.Fatalf("no-proxy candidate retained DNS policies: %#v", dns["nameserver-policy"]) }
+			}
+		})
+	}
+}
+
 func TestSaveNodeConfigRejectsCandidateChangedBetweenRequests(t *testing.T) {
 	app, machineCode, _ := websocketTestApp(t)
 	ctx := context.Background()
