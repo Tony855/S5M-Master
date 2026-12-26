@@ -1390,6 +1390,59 @@ func (a *App) createAgentApplySnapshot(ctx context.Context, machineCode, request
 		ctx, machineCode, requestID, a.buildAgentApplyYAML,
 	)
 }
+// validatePendingAgentApplyGeneration prevents a durable but stale Master
+// snapshot from being redelivered after the Agent has already advanced its
+// local lifecycle. The immediately preceding authenticated heartbeat supplies
+// a fresh state report; unknown or stale reports fail closed.
+func (a *App) validatePendingAgentApplyGeneration(ctx context.Context, machineCode string, pending *AgentApplySnapshot) error {
+	if pending == nil || pending.Generation == 0 {
+		return fmt.Errorf("Master pending Apply generation 无效")
+	}
+	settings, err := a.store.GetSettingsContext(ctx)
+	if err != nil {
+		return fmt.Errorf("读取 Agent 生命周期状态失败: %w", err)
+	}
+	status, err := decodeAgentRuntimeCapabilitySnapshot(settings["agent_status_"+machineCode])
+	if err != nil {
+		return fmt.Errorf("Agent 生命周期状态不可用，拒绝下发 pending Apply: %w", err)
+	}
+	known, ok := status["agent_lifecycle_state_known"].(bool)
+	if !ok || !known {
+		return fmt.Errorf("Agent 尚未报告可信的本地生命周期状态，拒绝下发 pending Apply")
+	}
+	mode, ok := status["agent_lifecycle_mode"].(string)
+	if !ok {
+		return fmt.Errorf("Agent 生命周期模式缺失，拒绝下发 pending Apply")
+	}
+	rawGeneration, ok := status["agent_lifecycle_generation"].(float64)
+	if !ok || rawGeneration < 0 || rawGeneration > 9.0e15 || rawGeneration != float64(uint64(rawGeneration)) {
+		return fmt.Errorf("Agent 本地生命周期 generation 无效，拒绝下发 pending Apply")
+	}
+	generation := uint64(rawGeneration)
+	switch mode {
+	case "bootstrap_direct":
+		if generation != 0 || pending.Generation == 0 {
+			return fmt.Errorf("Agent Bootstrap Direct 生命周期与 Master pending generation 不一致")
+		}
+	case "managed_pending":
+		if pending.Generation != generation {
+			return fmt.Errorf("Master pending generation=%d 与 Agent 本地 pending generation=%d 不一致", pending.Generation, generation)
+		}
+	case "managed":
+		if generation == 0 || pending.Generation <= generation {
+			return fmt.Errorf("Master pending generation=%d 不大于 Agent 已激活 generation=%d", pending.Generation, generation)
+		}
+	case "locked":
+		failedReceiptPending, _ := status["agent_failed_apply_receipt_pending"].(bool)
+		if generation == 0 || failedReceiptPending || pending.Generation <= generation {
+			return fmt.Errorf("Agent 处于 Locked 或失败回执待确认状态；Master pending generation=%d 不能作为更高版本恢复", pending.Generation)
+		}
+	default:
+		return fmt.Errorf("Agent 生命周期模式 %q 不允许接收 pending Apply", mode)
+	}
+	return nil
+}
+
 // sendAgentWSConfig is read-only with respect to Apply transactions. It can
 // redeliver one exact pending snapshot or report the already-active generation;
 // only the administrator Apply action may allocate a new generation.
@@ -1489,6 +1542,13 @@ func (a *App) sendAgentWSConfig(ctx context.Context, conn *websocket.Conn, machi
 		return err
 	}
 	if pending != nil {
+		if generationErr := a.validatePendingAgentApplyGeneration(ctx, machineCode, pending); generationErr != nil {
+			return writeAgentWSJSON(conn, machineCode, map[string]any{
+				"type": "config.not_approved", "id": requestID,
+				"code": "generation_conflict",
+				"message": "Master 与 Agent 的策略版本记录不一致，已阻止旧配置下发；请核对 Apply 事务与设备生命周期状态。详细原因: " + sanitizeAgentWebSocketText(generationErr.Error()),
+			})
+		}
 		// The snapshot's request ID is assigned by the controller at explicit
 		// Apply time. On first delivery the Agent may still have a bootstrap
 		// request ID; the Agent adopts this immutable transaction ID locally.
