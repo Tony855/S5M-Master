@@ -541,31 +541,61 @@ func ensureV2NetDirectRule(cfg map[string]interface{}, controllerHosts ...string
 	if host == "" {
 		host = "bind.v2net.cc"
 	}
-	if host == "" || net.ParseIP(host) != nil || strings.ContainsAny(host, ", \t\r\n/*+") {
-		return false
+	exactRule := ""
+	if net.ParseIP(host) == nil && !strings.ContainsAny(host, ", \t\r\n/*+") {
+		exactRule = "DOMAIN," + host + ",DIRECT"
 	}
+	suffixRule := "DOMAIN-SUFFIX,v2net.cc,DIRECT"
 
 	raw, ok := cfg["rules"].([]interface{})
 	if !ok {
 		raw = []interface{}{}
 	}
-	exactRule := "DOMAIN," + host + ",DIRECT"
-	suffixRule := "DOMAIN-SUFFIX,v2net.cc,DIRECT"
-
-	// The exact controller rule must win first; the intentionally broad
-	// v2net.cc DIRECT rule follows it and must survive every normalization.
+	// Mihomo uses first-match semantics. Keep the configured controller host
+	// exception first, then any existing exact v2net.cc DIRECT exceptions, then
+	// the suffix rule. This ensures broad user rules cannot shadow the managed
+	// suffix while preserving an existing bind.v2net.cc exact rule for IP-based
+	// controller URLs. All unrelated rules retain their relative order.
 	next := make([]interface{}, 0, len(raw)+2)
-	next = append(next, exactRule, suffixRule)
+	existingExact := make([]interface{}, 0, 2)
+	existingExactSeen := make(map[string]bool)
 	for _, item := range raw {
 		value, isString := item.(string)
 		if isString {
 			trimmed := strings.TrimSpace(value)
-			if strings.EqualFold(trimmed, exactRule) || strings.EqualFold(trimmed, suffixRule) {
+			if strings.EqualFold(trimmed, suffixRule) || (exactRule != "" && strings.EqualFold(trimmed, exactRule)) {
+				// Remove the configured exact controller rule wherever it appears
+				// before prepending the single managed copy. It is not necessarily
+				// under v2net.cc, so the domain-family branch below cannot dedupe it.
 				continue
+			}
+			parts := strings.Split(trimmed, ",")
+			if len(parts) == 3 &&
+				strings.EqualFold(strings.TrimSpace(parts[0]), "DOMAIN") &&
+				strings.EqualFold(strings.TrimSpace(parts[2]), "DIRECT") {
+				existingHost := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(parts[1])), ".")
+				if existingHost == "v2net.cc" || strings.HasSuffix(existingHost, ".v2net.cc") {
+					if exactRule != "" && strings.EqualFold(trimmed, exactRule) {
+						continue
+					}
+					key := strings.ToLower(trimmed)
+					if !existingExactSeen[key] {
+						existingExactSeen[key] = true
+						existingExact = append(existingExact, trimmed)
+					}
+					continue
+				}
 			}
 		}
 		next = append(next, item)
 	}
+	managed := make([]interface{}, 0, len(existingExact)+2)
+	if exactRule != "" {
+		managed = append(managed, exactRule)
+	}
+	managed = append(managed, existingExact...)
+	managed = append(managed, suffixRule)
+	next = append(managed, next...)
 	changed := fmt.Sprint(next) != fmt.Sprint(raw)
 	cfg["rules"] = next
 	return changed
