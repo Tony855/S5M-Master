@@ -762,3 +762,24 @@ Current `main` audited at `bb3b63f8d91824b80608ca52a86d90316d9234f4`; deployment
 **Conclusion**
 - The current resolver is system DNS but not network-isolated; current HTTP/WebSocket dialers are not TUN-bypassed. The minimal implementation must unify marked DNS and TCP sockets, not merely replace the resolver.
 - No source code, test, runtime config, route, firewall, Docker setting or service was changed. This is a source audit only; implementation has not started.
+
+
+### 13.17 Agent eth0 route lookup confirms in-container direct gateway — 2026-12-26
+
+User executed inside the Agent network namespace:
+
+```sh
+PID=$(docker inspect -f '{{.State.Pid}}' s5m-agent)
+nsenter -t "$PID" -n -- ip -4 route get 109.176.19.70 oif eth0
+```
+
+Observed result:
+
+```text
+109.176.19.70 via 172.17.0.1 dev eth0 src 172.17.0.2 uid 0
+cache
+```
+
+This confirms the namespace main routing table can select the existing Docker bridge gateway and eth0 source when the output interface is constrained. It does not itself prove marked sockets use that path, nor does it validate IPv6. Combined with the previously captured default lookup via `198.18.0.2 dev Meta table 2022`, this supports a minimal in-container policy-routing exception for explicitly marked control-plane sockets, subject to automated tests and exact rule-priority verification.
+
+No Docker network, route, firewall, container, service, or production configuration was changed by this diagnostic. This completes the read-only IPv4 route feasibility check; implementation and CI remain outstanding.
