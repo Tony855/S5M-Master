@@ -811,7 +811,7 @@ func (s *Store) SetMachineProxyMode(machineCode, mode string) error {
 }
 
 func (s *Store) ListProxies() ([]Proxy, error) {
-	rows, err := s.db.Query(`SELECT id,name,mode,type,server,port,source_cidr,machine_code,config_json,enabled FROM proxies ORDER BY id`)
+	rows, err := s.db.Query(`SELECT id,name,mode,type,server,port,machine_code,config_json,enabled FROM proxies ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -821,7 +821,7 @@ func (s *Store) ListProxies() ([]Proxy, error) {
 		var p Proxy
 		var extra string
 		var en bool
-		if err := rows.Scan(&p.ID, &p.Name, &p.Mode, &p.Type, &p.Server, &p.Port, &p.SourceCIDR, &p.MachineCode, &extra, &en); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Mode, &p.Type, &p.Server, &p.Port, &p.MachineCode, &extra, &en); err != nil {
 			return nil, err
 		}
 		p.Enabled = en
@@ -844,8 +844,8 @@ func (s *Store) GetProxy(id int64) (*Proxy, error) {
 	var p Proxy
 	var extra string
 	var en bool
-	err := s.db.QueryRow(`SELECT id,name,mode,type,server,port,source_cidr,machine_code,config_json,enabled FROM proxies WHERE id=?`, id).
-		Scan(&p.ID, &p.Name, &p.Mode, &p.Type, &p.Server, &p.Port, &p.SourceCIDR, &p.MachineCode, &extra, &en)
+	err := s.db.QueryRow(`SELECT id,name,mode,type,server,port,machine_code,config_json,enabled FROM proxies WHERE id=?`, id).
+		Scan(&p.ID, &p.Name, &p.Mode, &p.Type, &p.Server, &p.Port, &p.MachineCode, &extra, &en)
 	if err != nil {
 		return nil, err
 	}
@@ -868,7 +868,7 @@ func (s *Store) CreateProxy(p *Proxy) error {
 	if err != nil {
 		return fmt.Errorf("序列化代理扩展配置失败: %w", err)
 	}
-	err = s.db.QueryRow(`INSERT INTO proxies(name,mode,type,server,port,source_cidr,machine_code,config_json,enabled) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id`, p.Name, p.Mode, p.Type, p.Server, p.Port, p.SourceCIDR, p.MachineCode, string(extra), p.Enabled).Scan(&p.ID)
+	err = s.db.QueryRow(`INSERT INTO proxies(name,mode,type,server,port,machine_code,config_json,enabled) VALUES(?,?,?,?,?,?,?,?) RETURNING id`, p.Name, p.Mode, p.Type, p.Server, p.Port, p.MachineCode, string(extra), p.Enabled).Scan(&p.ID)
 	if err != nil {
 		return err
 	}
@@ -882,7 +882,7 @@ func (s *Store) UpdateProxy(p *Proxy) error {
 	if err != nil {
 		return fmt.Errorf("序列化代理配置失败: %w", err)
 	}
-	result, err := s.db.Exec(`UPDATE proxies SET name=?,type=?,server=?,port=?,source_cidr=?,machine_code=?,config_json=?,enabled=? WHERE id=?`, p.Name, p.Type, p.Server, p.Port, p.SourceCIDR, p.MachineCode, string(extra), p.Enabled, p.ID)
+	result, err := s.db.Exec(`UPDATE proxies SET name=?,type=?,server=?,port=?,machine_code=?,config_json=?,enabled=? WHERE id=?`, p.Name, p.Type, p.Server, p.Port, p.MachineCode, string(extra), p.Enabled, p.ID)
 	if err != nil {
 		return err
 	}
@@ -1961,8 +1961,8 @@ func (s *Store) CreateProxyWithAgentBindingsContext(ctx context.Context, p *Prox
 	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil { return err }
 	defer tx.Rollback()
-	if err := tx.QueryRow(`INSERT INTO proxies(name,mode,type,server,port,source_cidr,machine_code,config_json,enabled)
-		VALUES(?,?,?,?,?,?,?,?,?) RETURNING id`, p.Name,p.Mode,p.Type,p.Server,p.Port,p.SourceCIDR,p.MachineCode,string(extra),p.Enabled).Scan(&p.ID); err != nil {
+	if err := tx.QueryRow(`INSERT INTO proxies(name,mode,type,server,port,machine_code,config_json,enabled)
+		VALUES(?,?,?,?,?,?,?,?) RETURNING id`, p.Name,p.Mode,p.Type,p.Server,p.Port,p.MachineCode,string(extra),p.Enabled).Scan(&p.ID); err != nil {
 		return err
 	}
 	if err := replaceProxyAgentBindingsTx(tx, p.ID, codes); err != nil { return err }
@@ -1992,8 +1992,8 @@ func (s *Store) UpdateProxyWithOptionalAgentBindingsContext(ctx context.Context,
 	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil { return err }
 	defer tx.Rollback()
-	result, err := tx.Exec(`UPDATE proxies SET name=?,type=?,server=?,port=?,source_cidr=?,machine_code=?,config_json=?,enabled=? WHERE id=?`,
-		p.Name,p.Type,p.Server,p.Port,p.SourceCIDR,p.MachineCode,string(extra),p.Enabled,p.ID)
+	result, err := tx.Exec(`UPDATE proxies SET name=?,type=?,server=?,port=?,machine_code=?,config_json=?,enabled=? WHERE id=?`,
+		p.Name,p.Type,p.Server,p.Port,p.MachineCode,string(extra),p.Enabled,p.ID)
 	if err != nil { return err }
 	affected, err := result.RowsAffected()
 	if err != nil { return err }
@@ -2059,7 +2059,7 @@ func (s *Store) CountProxiesContext(ctx context.Context) (total, enabled int, er
 }
 
 func (s *Store) ListProxiesContext(ctx context.Context) ([]Proxy, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,name,mode,type,server,port,source_cidr,machine_code,config_json,enabled FROM proxies ORDER BY id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,name,mode,type,server,port,machine_code,config_json,enabled FROM proxies ORDER BY id`)
 	if err != nil { return nil, err }
 	defer rows.Close()
 	var out []Proxy
@@ -2067,7 +2067,7 @@ func (s *Store) ListProxiesContext(ctx context.Context) ([]Proxy, error) {
 		var p Proxy
 		var extra string
 		var enabled bool
-		if err := rows.Scan(&p.ID, &p.Name, &p.Mode, &p.Type, &p.Server, &p.Port, &p.SourceCIDR, &p.MachineCode, &extra, &enabled); err != nil { return nil, err }
+		if err := rows.Scan(&p.ID, &p.Name, &p.Mode, &p.Type, &p.Server, &p.Port, &p.MachineCode, &extra, &enabled); err != nil { return nil, err }
 		p.Enabled = enabled
 		p.Extra = map[string]any{}
 		if err := json.Unmarshal([]byte(extra), &p.Extra); err != nil { return nil, fmt.Errorf("解析代理 %d 的扩展配置失败: %w", p.ID, err) }
