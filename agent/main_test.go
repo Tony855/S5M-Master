@@ -3397,7 +3397,7 @@ func TestRouterOSRouteNormalizationDoesNotResolveControllerForDisabledTUN(t *tes
 		"rules": []interface{}{"MATCH,REJECT"},
 		"dns":   map[string]interface{}{},
 		"tun": map[string]interface{}{
-			"enable": true,
+			"enable": false,
 			"route-exclude-address":  []interface{}{"192.0.2.10/32"},
 			"route-exclude-address6": []interface{}{"2001:db8::10/128"},
 		},
