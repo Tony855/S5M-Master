@@ -189,5 +189,9 @@ assert.ok(agentWorkspace[0].includes('aria-pressed="selectedAgentCode === item.c
   'device selection must be keyboard-operable through a semantic button');
 assert.ok(agentWorkspace[0].includes("selectedAgent.telemetryStale ? '数据已过期'"),
   'expired telemetry must not be presented as live zero-valued traffic');
+assert.ok(agentWorkspace[0].includes('最后心跳') && agentWorkspace[0].includes('最后遥测'),
+  'heartbeat and telemetry timestamps must be displayed as separate facts');
+assert.ok(agentWorkspace[0].includes('未授权或待授权'),
+  'the authorization filter label must match the states included by its predicate');
 assert.match(css, /\.agent-workspace-grid[\s\S]*@media\(max-width:760px\)/,
   'Agent device workspace must adapt to narrow screens');
