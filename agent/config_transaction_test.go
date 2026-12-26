@@ -218,6 +218,154 @@ rules:
 	}
 }
 
+func TestStandardProductionConfigTransactionEnforcesManagedDNSAndV2NetDirectForIPController(t *testing.T) {
+	dir := setupConfigTransactionFixture(t)
+	t.Setenv("S5M_ROUTEROS", "0")
+	binDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(binDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	fakeMihomo := filepath.Join(binDir, "mihomo")
+	if err := os.WriteFile(fakeMihomo, []byte("#!/bin/sh\\nexit 0\\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	oldConfig := []byte(`secret: local-secret
+mode: rule
+tun:
+  enable: true
+dns:
+  enable: true
+  listen: 127.0.0.1:5353
+rules:
+  - MATCH,REJECT
+`)
+	if err := os.WriteFile(mihomoConfigPath(), oldConfig, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	transactionMergeMihomo = mergeConfigWithCentralURLLocked
+	transactionValidateMihomo = validateMihomoConfigOnDisk
+	transactionWriteControllerConfig = writeControllerConfig
+	transactionSnapshotFile = snapshotFileForTransaction
+	transactionRemoveBackup = removeTransactionBackup
+	transactionRestoreFileSnapshot = restoreFileSnapshot
+	transactionWriteRecoveryRecord = writeConfigTransactionRecoveryRecord
+
+	controllerPayload := []byte(`secret: controller-secret
+mode: rule
+tun:
+  enable: true
+  stack: system
+  auto-route: true
+  auto-detect-interface: true
+dns:
+  enable: true
+  listen: 127.0.0.1:5353
+  nameserver:
+    - "https://dns.example/dns-query#PROXY"
+  nameserver-policy:
+    "geosite:cn":
+      - "https://dns.example/dns-query#PROXY"
+    "+.v2net.cc":
+      - "https://dns.example/dns-query#PROXY"
+  fallback:
+    - "https://fallback.example/dns-query"
+  fallback-filter:
+    geoip: true
+rules:
+  - MATCH,PROXY
+`)
+	if err := applyAgentConfigTransaction(controllerPayload, "https://203.0.113.8"); err != nil {
+		t.Fatalf("production standard config transaction: %v", err)
+	}
+
+	runtimeYAML, err := os.ReadFile(mihomoConfigPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var runtimeConfig map[string]interface{}
+	if err := yaml.Unmarshal(runtimeYAML, &runtimeConfig); err != nil {
+		t.Fatalf("decode runtime YAML: %v", err)
+	}
+	if runtimeConfig["secret"] != "local-secret" {
+		t.Fatalf("runtime Mihomo secret = %#v, want preserved local secret", runtimeConfig["secret"])
+	}
+	tun, ok := runtimeConfig["tun"].(map[string]interface{})
+	if !ok || tun["enable"] != true {
+		t.Fatalf("standard Agent TUN must remain enabled: %#v", runtimeConfig["tun"])
+	}
+
+	dns, ok := runtimeConfig["dns"].(map[string]interface{})
+	if !ok || dns["enable"] != true || dns["respect-rules"] != true {
+		t.Fatalf("standard Agent DNS must be enabled and respect routing rules: %#v", runtimeConfig["dns"])
+	}
+	if _, exists := dns["fallback"]; exists {
+		t.Fatalf("unmanaged DNS fallback survived production normalization: %#v", dns["fallback"])
+	}
+	if _, exists := dns["fallback-filter"]; exists {
+		t.Fatalf("unmanaged DNS fallback-filter survived production normalization: %#v", dns["fallback-filter"])
+	}
+	policy, ok := dns["nameserver-policy"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("managed encrypted nameserver policy missing: %#v", dns["nameserver-policy"])
+	}
+	if _, exists := policy["+.v2net.cc"]; exists {
+		t.Fatalf("v2net.cc must not receive a dedicated nameserver policy: %#v", policy)
+	}
+	if _, exists := policy["geosite:cn"]; !exists {
+		t.Fatalf("unrelated managed encrypted DNS policy was lost: %#v", policy)
+	}
+	for _, field := range []string{"default-nameserver", "proxy-server-nameserver"} {
+		servers, ok := dns[field].([]interface{})
+		if !ok || len(servers) != 2 || servers[0] != "tls://223.5.5.5" || servers[1] != "tls://223.6.6.6" {
+			t.Fatalf("%s = %#v, want the two literal-IP DoT bootstrap resolvers", field, dns[field])
+		}
+	}
+	filterMode, _ := dns["fake-ip-filter-mode"].(string)
+	if !strings.EqualFold(filterMode, "blacklist") {
+		t.Fatalf("fake-ip-filter-mode = %#v, want blacklist", dns["fake-ip-filter-mode"])
+	}
+
+	rules, ok := runtimeConfig["rules"].([]interface{})
+	if !ok {
+		t.Fatalf("runtime rules missing: %#v", runtimeConfig["rules"])
+	}
+	rulePositions := make(map[string]int, len(rules))
+	for i, raw := range rules {
+		if value, ok := raw.(string); ok {
+			rulePositions[value] = i
+		}
+	}
+	for _, required := range []string{
+		"DOMAIN-SUFFIX,v2net.cc,DIRECT",
+		"IP-CIDR,223.5.5.5/32,DIRECT,no-resolve",
+		"IP-CIDR,223.6.6.6/32,DIRECT,no-resolve",
+	} {
+		if _, exists := rulePositions[required]; !exists {
+			t.Fatalf("required production DNS/controller routing rule %q missing: %#v", required, rules)
+		}
+	}
+	if rulePositions["DOMAIN-SUFFIX,v2net.cc,DIRECT"] >= rulePositions["MATCH,PROXY"] {
+		t.Fatalf("v2net.cc DIRECT exception must precede the terminal proxy rule: %#v", rules)
+	}
+
+	controllerOnDisk, err := os.ReadFile(controllerConfigPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(controllerOnDisk, controllerPayload) {
+		t.Fatalf("controller payload bytes changed: got %q want %q", controllerOnDisk, controllerPayload)
+	}
+	hashSource, err := configHashSource()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(hashSource, controllerPayload) {
+		t.Fatalf("controller hash source is not the exact acknowledged payload: %q", hashSource)
+	}
+}
+
 func TestConfigTransactionCommitsMihomoRoutesAndControllerHash(t *testing.T) {
  dir:=setupConfigTransactionFixture(t)
  setSuccessfulMihomoTransactionSeams(t)
