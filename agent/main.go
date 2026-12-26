@@ -1114,9 +1114,44 @@ func expectedMihomoRuleProviderNames(config []byte) ([]string, error) {
 	return names, nil
 }
 
+// expectedMihomoRuleProviderReferences returns the provider names used by
+// RULE-SET entries in the candidate routing rules.
+func expectedMihomoRuleProviderReferences(config []byte) (map[string]struct{}, error) {
+	var parsed map[string]interface{}
+	if err := yaml.Unmarshal(config, &parsed); err != nil {
+		return nil, fmt.Errorf("解析待验证 Mihomo 配置失败: %w", err)
+	}
+	references := make(map[string]struct{})
+	raw, exists := parsed["rules"]
+	if !exists {
+		return references, nil
+	}
+	rules, ok := raw.([]interface{})
+	if !ok {
+		return nil, fmt.Errorf("待验证 Mihomo 配置中的 rules 必须是数组")
+	}
+	for i, item := range rules {
+		line, ok := item.(string)
+		if !ok {
+			return nil, fmt.Errorf("待验证规则第 %d 项不是字符串", i)
+		}
+		parts := strings.Split(line, ",")
+		if len(parts) < 2 || !strings.EqualFold(strings.TrimSpace(parts[0]), "RULE-SET") {
+			continue
+		}
+		name := strings.TrimSpace(parts[1])
+		if name == "" {
+			return nil, fmt.Errorf("待验证规则第 %d 项缺少规则集名称", i)
+		}
+		references[name] = struct{}{}
+	}
+	return references, nil
+}
+
 // verifyMihomoRuntimeRuleProviders confirms every configured rule provider is
-// present in Mihomo's live provider registry. It deliberately does not infer
-// freshness or non-empty content from provider metadata.
+// present and initialized in Mihomo's live provider registry. Mihomo exposes
+// ruleCount in provider metadata; a referenced provider with no loaded rules
+// cannot satisfy the managed routing policy. This does not infer freshness.
 func verifyMihomoRuntimeRuleProviders(client *http.Client, controllerURL, secret string, config []byte) error {
 	expected, err := expectedMihomoRuleProviderNames(config)
 	if err != nil {
@@ -1124,6 +1159,10 @@ func verifyMihomoRuntimeRuleProviders(client *http.Client, controllerURL, secret
 	}
 	if len(expected) == 0 {
 		return nil
+	}
+	references, err := expectedMihomoRuleProviderReferences(config)
+	if err != nil {
+		return err
 	}
 	req, err := http.NewRequest(http.MethodGet, strings.TrimRight(controllerURL, "/")+"/providers/rules", nil)
 	if err != nil {
@@ -1156,9 +1195,19 @@ func verifyMihomoRuntimeRuleProviders(client *http.Client, controllerURL, secret
 		if !ok {
 			return fmt.Errorf("Mihomo 运行时缺少配置中的规则集 %q", name)
 		}
-		var provider map[string]json.RawMessage
-		if err := json.Unmarshal(rawProvider, &provider); err != nil || provider == nil {
-			return fmt.Errorf("Mihomo 运行时规则集 %q 元数据必须是 JSON 对象", name)
+		var provider struct {
+			Name      string `json:"name"`
+			Type      string `json:"type"`
+			RuleCount *int   `json:"ruleCount"`
+		}
+		if err := json.Unmarshal(rawProvider, &provider); err != nil {
+			return fmt.Errorf("Mihomo 运行时规则集 %q 元数据必须是 JSON 对象: %w", name, err)
+		}
+		if provider.Name != name || provider.Type != "Rule" || provider.RuleCount == nil || *provider.RuleCount < 0 {
+			return fmt.Errorf("Mihomo 运行时规则集 %q 元数据缺少匹配的 name、Rule 类型或有效 ruleCount", name)
+		}
+		if _, referenced := references[name]; referenced && *provider.RuleCount == 0 {
+			return fmt.Errorf("Mihomo 运行时规则集 %q 已登记但没有已加载规则，拒绝确认配置生效", name)
 		}
 	}
 	return nil

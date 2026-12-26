@@ -740,18 +740,24 @@ func TestVerifyMihomoRuntimeRules(t *testing.T) {
 }
 
 func TestVerifyMihomoRuntimeRuleProviders(t *testing.T) {
-	config := []byte("rule-providers:\n  google:\n    type: inline\n    behavior: domain\n    payload: []\n  private:\n    type: file\n    behavior: classical\n    path: ./private.yaml\n")
+	config := []byte("rule-providers:\n  google:\n    type: inline\n    behavior: domain\n    payload:\n      - google.com\n  private:\n    type: file\n    behavior: classical\n    path: ./private.yaml\nrules:\n  - RULE-SET,google,Proxy\n  - RULE-SET,private,Proxy\n")
+	validProviders := `{"providers":{"google":{"name":"google","type":"Rule","ruleCount":1},"private":{"name":"private","type":"Rule","ruleCount":4}}}`
 	tests := []struct {
 		name    string
 		status  int
 		body    string
 		wantErr bool
 	}{
-		{name: "all configured providers present", status: http.StatusOK, body: `{"providers":{"google":{},"private":{}}}`},
-		{name: "missing configured provider", status: http.StatusOK, body: `{"providers":{"google":{}}}`, wantErr: true},
-		{name: "null provider metadata", status: http.StatusOK, body: `{"providers":{"google":null,"private":{}}}`, wantErr: true},
-		{name: "array provider metadata", status: http.StatusOK, body: `{"providers":{"google":[],"private":{}}}`, wantErr: true},
-		{name: "string provider metadata", status: http.StatusOK, body: `{"providers":{"google":"loaded","private":{}}}`, wantErr: true},
+		{name: "all configured providers initialized", status: http.StatusOK, body: validProviders},
+		{name: "missing configured provider", status: http.StatusOK, body: `{"providers":{"google":{"name":"google","type":"Rule","ruleCount":1}}}`, wantErr: true},
+		{name: "null provider metadata", status: http.StatusOK, body: `{"providers":{"google":null,"private":{"name":"private","type":"Rule","ruleCount":4}}}`, wantErr: true},
+		{name: "array provider metadata", status: http.StatusOK, body: `{"providers":{"google":[],"private":{"name":"private","type":"Rule","ruleCount":4}}}`, wantErr: true},
+		{name: "string provider metadata", status: http.StatusOK, body: `{"providers":{"google":"loaded","private":{"name":"private","type":"Rule","ruleCount":4}}}`, wantErr: true},
+		{name: "missing rule count", status: http.StatusOK, body: `{"providers":{"google":{"name":"google","type":"Rule"},"private":{"name":"private","type":"Rule","ruleCount":4}}}`, wantErr: true},
+		{name: "negative rule count", status: http.StatusOK, body: `{"providers":{"google":{"name":"google","type":"Rule","ruleCount":-1},"private":{"name":"private","type":"Rule","ruleCount":4}}}`, wantErr: true},
+		{name: "provider name mismatch", status: http.StatusOK, body: `{"providers":{"google":{"name":"other","type":"Rule","ruleCount":1},"private":{"name":"private","type":"Rule","ruleCount":4}}}`, wantErr: true},
+		{name: "wrong provider type", status: http.StatusOK, body: `{"providers":{"google":{"name":"google","type":"Proxy","ruleCount":1},"private":{"name":"private","type":"Rule","ruleCount":4}}}`, wantErr: true},
+		{name: "referenced provider has no loaded rules", status: http.StatusOK, body: `{"providers":{"google":{"name":"google","type":"Rule","ruleCount":0},"private":{"name":"private","type":"Rule","ruleCount":4}}}`, wantErr: true},
 		{name: "missing providers map", status: http.StatusOK, body: `{}`, wantErr: true},
 		{name: "malformed response", status: http.StatusOK, body: `not-json`, wantErr: true},
 		{name: "unauthorized", status: http.StatusUnauthorized, body: `{"message":"Unauthorized"}`, wantErr: true},
@@ -774,6 +780,17 @@ func TestVerifyMihomoRuntimeRuleProviders(t *testing.T) {
 				t.Fatalf("verifyMihomoRuntimeRuleProviders() error = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestVerifyMihomoRuntimeRuleProvidersAllowsUnusedEmptyProvider(t *testing.T) {
+	config := []byte("rule-providers:\n  unused:\n    type: inline\n    behavior: domain\n    payload: []\nrules:\n  - MATCH,DIRECT\n")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"providers":{"unused":{"name":"unused","type":"Rule","ruleCount":0}}}`)
+	}))
+	defer server.Close()
+	if err := verifyMihomoRuntimeRuleProviders(server.Client(), server.URL, "test-secret", config); err != nil {
+		t.Fatalf("unused empty provider returned error: %v", err)
 	}
 }
 
