@@ -563,7 +563,10 @@ func ensureV2NetDirectRule(cfg map[string]interface{}, controllerHosts ...string
 		value, isString := item.(string)
 		if isString {
 			trimmed := strings.TrimSpace(value)
-			if strings.EqualFold(trimmed, suffixRule) {
+			if strings.EqualFold(trimmed, suffixRule) || (exactRule != "" && strings.EqualFold(trimmed, exactRule)) {
+				// Remove the configured exact controller rule wherever it appears
+				// before prepending the single managed copy. It is not necessarily
+				// under v2net.cc, so the domain-family branch below cannot dedupe it.
 				continue
 			}
 			parts := strings.Split(trimmed, ",")
