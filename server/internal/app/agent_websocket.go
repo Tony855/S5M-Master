@@ -1431,7 +1431,7 @@ func (a *App) sendAgentWSConfig(ctx context.Context, conn *websocket.Conn, machi
 		return writeAgentWSJSON(conn, machineCode, response)
 	}
 
-	reviewReason, err := a.store.AgentPolicyReview(machineCode)
+	reviewReason, err := a.store.AgentPolicyReviewContext(ctx, machineCode)
 	if err != nil {
 		return err
 	}
