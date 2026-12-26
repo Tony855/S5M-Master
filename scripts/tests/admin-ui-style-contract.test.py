@@ -124,7 +124,7 @@ assert '.system-log-viewer:focus-visible' in css, "system log viewer needs a vis
 
 
 # Reduced-motion and workspace sizing contracts remain explicit.
-assert len(re.findall(r"@media\\s*\\(prefers-reduced-motion:\\s*reduce\\)", css)) == 1, "reduced-motion rules should be consolidated"
+assert len(re.findall(r"@media\s*\(prefers-reduced-motion:\s*reduce\)", css)) == 1, "reduced-motion rules should be consolidated"
 assert "animation-duration: .01ms !important" in css and "transition-duration: .01ms !important" in css, "global reduced-motion overrides must remain intact"
 assert "agent-workspace-grid" in theme_css and "agent-device-table-wrap" in theme_css, "Agent workspace layout and bounded table wrapper styles must remain present"
 assert "agent-detail-sections" in theme_css and "agent-history-table-wrap" in theme_css, "Agent detail and history layout styles must remain present"
