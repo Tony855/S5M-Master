@@ -1,7 +1,7 @@
 -- Introduce multiple device-owned source pools and per-device/proxy allocations.
--- Keep proxies.source_cidr until every application consumer, restore path,
--- subscription path, importer, and UI has moved to the new model. A later
--- forward-only migration will retire the legacy column.
+-- Archive the old proxy-level value before application consumers move to the
+-- device-owned model. Migration 00018 drops the obsolete proxy column after
+-- the application, restore, subscription, importer, and UI paths are updated.
 CREATE TABLE legacy_proxy_source_cidr_archive (
     proxy_id BIGINT PRIMARY KEY,
     proxy_name TEXT NOT NULL,
