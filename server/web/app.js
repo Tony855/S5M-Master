@@ -537,9 +537,11 @@ createApp({
       const previous = nodes[nodeIndex] || {};
       const apiReported = typeof status.mihomo_api_healthy === 'boolean' || typeof status.mihomo_healthy === 'boolean';
       const processStopped = status.mihomo_process_running === false;
-      const healthy = apiReported
-        ? (status.mihomo_api_healthy === true || status.mihomo_healthy === true)
-        : (!processStopped && previous.healthy === true);
+      const healthy = processStopped
+        ? false
+        : (apiReported
+          ? (status.mihomo_api_healthy === true || status.mihomo_healthy === true)
+          : previous.healthy === true);
       const telemetryFields = Number(status.telemetry_received_at_ms) > 0
         ? normalizeTelemetryFields(status, Number(status.telemetry_received_at_ms))
         : null;
