@@ -1,0 +1,356 @@
+# S5M Agent 主控域名解析与控制面网络隔离治理方案
+
+> **本文件是本治理任务的唯一执行基线。** 后续相关审计、设计、代码修改、测试、PR 和验收必须遵循本文。任何偏离必须先在本 PR 中说明原因并取得用户明确确认。
+>
+> **生命周期约束：** 本 PR 是跨批次跟踪 PR。在本文全部任务完成、最终回归通过、残留检查完成并得到用户明确验收之前，必须保持 Open；不得提前关闭、合并或以“方案已记录”作为完成依据。
+
+## 1. 目标与问题定义
+
+修复 S5M-Agent 无法稳定解析/连接 Master 控制域名（当前故障域名示例：`bind.v2net.cc`）的问题，并从架构上保证控制面网络不依赖 Mihomo 数据面 DNS、代理规则或 TUN 路由状态。
+
+目标不是简单地增加一个 DNS 地址，而是完整保证：
+
+1. Agent 控制面域名解析可用，包含 A/AAAA、TTL、缓存、超时、重试和故障恢复。
+2. 控制面 DNS、TCP、TLS、HTTP、WebSocket、Ping/Pong、重连及配置 ACK 走明确、可验证的控制面网络路径。
+3. Mihomo DNS 仅服务数据面；控制面不得回退到 Mihomo DNS。
+4. 无可用代理时，数据面国外 DNS 必须 fail-closed，不得偷偷改为直连国外公共 DNS。
+5. 标准 Linux Agent 与 RouterOS Agent 保持各自网络能力边界，不将 Linux TUN 路由做法照搬到 RouterOS。
+6. 保持现有 Master/Agent 授权、注册、配置 Apply、ACK、激活、失败回执、锁定和 fail-closed 语义。
+
+## 2. 范围与边界
+
+- 唯一允许操作的仓库：`Tony855/S5M-Master`。
+- 不操作其他仓库；不修改独立的 S5M-Server 仓库。
+- 本 PR 先承载治理方案和任务台账，后续每批实际代码修改按独立批次 PR 执行，并回链本 PR。
+- 不部署生产环境、不发布镜像、不执行真实设备验收；除非用户另行明确授权。
+- 不恢复 SmartDNS；不引入新的 DNS 守护进程；保留现有 s6 进程管理方式，不引入 Supervisor。
+- 不增加未经证明必要的特权、`NET_ADMIN`、`privileged` 或宿主机防火墙复杂度。
+- 不把 `SO_BINDTODEVICE`、独立 DoH 客户端或独立 Go Resolver 单独视为已经实现网络隔离的证据。
+
+## 3. 已确认的现场证据
+
+现场为 Debian 13 Docker bridge Agent：
+
+- 宿主机查询 `bind.v2net.cc` 正常，曾返回 `109.176.19.70`；宿主机出口曾观察到 `151.242.11.70`。
+- 容器 `/etc/resolv.conf` 使用 `8.8.8.8` 和 `1.1.1.1`，Docker `HostConfig.Dns=[]`。
+- 容器 `getent ahostsv4/6 bind.v2net.cc` 无结果。
+- 容器对公共 DNS 查询普通域名时得到 Fake-IP（例如 `198.18.0.4`），查询 `bind.v2net.cc` 得到 `REFUSED`。
+- Mihomo DNS 监听 `127.0.0.1:5353`；直接查询该监听时，普通域名得到 Fake-IP，`bind.v2net.cc` 得到 `REFUSED`。
+- 当时运行配置使用 `nameserver: [rcode://refused]`，仅为 `geosite:cn` 配置国内 DoH policy；因此不属于 `geosite:cn` 的控制域名落入拒绝路径。
+- 容器 DNS 查询受到 Mihomo TUN DNS hijack 影响是已有证据支持的故障因素。
+- DoH 的 HTTPS/TCP 连接仍可能受 TUN auto-route 和规则影响；尚无充分证据证明 DNS hijack 是唯一根因，亦未证明控制面 HTTPS 已经绕过 TUN。
+
+**证据限制：** 上述 IP、出口和运行配置均是故障现场观测值，不得写成永久地址或当前部署保证。当前路由策略、IPv6 路由、容器 capabilities、实际 TCP/TLS 路径仍须重新采集验证。
+
+## 4. 已锁定的 Mihomo 域名规则决策
+
+### 4.1 Fake-IP filter
+
+最终规则只保留子域名通配，不加入根域名：
+
+```yaml
+fake-ip-filter-mode: blacklist
+fake-ip-filter:
+  - "*.lan"
+  - "*.local"
+  - "*.v2net.cc"
+  - "geosite:private"
+```
+
+明确禁止重新加入：
+
+- `v2net.cc`
+- `+.v2net.cc`
+- `bind.v2net.cc`
+
+### 4.2 DIRECT 路由规则
+
+最终只保留一条：
+
+```yaml
+rules:
+  - DOMAIN-SUFFIX,v2net.cc,DIRECT
+```
+
+不得同时添加 `DOMAIN,bind.v2net.cc,DIRECT`。Mihomo 的 `DOMAIN-SUFFIX` 规则覆盖根域名及其子域名，单独的 bind 域名规则重复。
+
+### 4.3 DNS policy 禁止项
+
+不得为 `v2net.cc` 或 `bind.v2net.cc` 增加专属 `nameserver-policy`，不得用 DNS policy 替代控制面网络隔离。
+
+### 4.4 三种配置职责不得混淆
+
+- `fake-ip-filter`：决定哪些域名不使用 Fake-IP。
+- `DOMAIN-SUFFIX,v2net.cc,DIRECT`：决定匹配流量的 Mihomo 出站路由。
+- `nameserver-policy`：决定特定域名使用哪个 DNS 上游。
+
+这三者互不替代。
+
+## 5. 数据面 DNS 目标策略
+
+### 5.1 国内 DNS
+
+目标国内 DoH：
+
+- 阿里 DoH：`https://dns.alidns.com/dns-query`
+- DNSPod DoH：`https://doh.pub/dns-query`
+
+目标国内 DoT Bootstrap IP：
+
+- `tls://223.5.5.5`
+- `tls://223.6.6.6`
+
+国内域名策略目标：
+
+```yaml
+nameserver-policy:
+  "geosite:cn":
+    - https://dns.alidns.com/dns-query
+    - https://doh.pub/dns-query
+```
+
+### 5.2 国外 DNS
+
+候选国外加密 DNS 上游（必须在目标运行环境验证证书、可达性、超时和代理路由后才能纳入正式默认配置）：
+
+| 服务 | DoH | DoT 主机名 | IPv4 |
+|---|---|---|---|
+| Cloudflare | `https://cloudflare-dns.com/dns-query` | `one.one.one.one` | `1.1.1.1`, `1.0.0.1` |
+| Google | `https://dns.google/dns-query` | `dns.google` | `8.8.8.8`, `8.8.4.4` |
+| Quad9 | `https://dns.quad9.net/dns-query` | `dns.quad9.net` | `9.9.9.9`, `149.112.112.112` |
+
+约束：
+
+- 有可用且已授权的代理策略组时，普通国外 DNS 上游必须按项目实际生成逻辑走代理出口。
+- `#PROXY` 只能在确认实际配置确有该策略组且引用合法时使用；不得凭空假定策略组存在。
+- 无可用代理时，普通国外 DNS 必须 fail-closed：
+  ```yaml
+  nameserver:
+    - rcode://refused
+  ```
+- 不得在无代理场景自动回退到 Cloudflare、Google、Quad9 等国外公共 DNS 直连。
+- 不得假定 nameserver 列表必然按书写顺序逐个重试；须以 Mihomo 版本、真实行为和项目实现测试为准。
+
+### 5.3 Bootstrap resolver 职责
+
+- `default-nameserver`：用于解析 DNS 上游自身域名，配置必须是 IP 地址，可使用加密 DNS。
+- `proxy-server-nameserver`：用于解析代理节点服务器域名，避免代理节点解析依赖尚未建立的代理连接。
+- 两者可以使用同一组国内 DoT IP，但职责不同。
+- `respect-rules: true` 时，DNS 上游连接遵循 Mihomo 规则；必须验证 `proxy-server-nameserver` 和 Bootstrap 路径不会形成循环依赖。
+- 不得将现场公共 DNS IP 当作永久硬编码依赖；优先使用 Master 已有的可配置 Bootstrap DNS 设置和校验机制。
+
+## 6. 配置目标模板（逻辑基线，不可直接覆盖线上配置）
+
+标准 Linux Agent DNS 逻辑目标：
+
+```yaml
+dns:
+  enable: true
+  ipv6: true
+  listen: 127.0.0.1:5353
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-range6: fdfe:dcba:9876::1/64
+  fake-ip-filter-mode: blacklist
+  fake-ip-filter:
+    - "*.lan"
+    - "*.local"
+    - "*.v2net.cc"
+    - "geosite:private"
+  default-nameserver:
+    - tls://223.5.5.5
+    - tls://223.6.6.6
+  proxy-server-nameserver:
+    - tls://223.5.5.5
+    - tls://223.6.6.6
+  respect-rules: true
+  nameserver:
+    - rcode://refused
+  nameserver-policy:
+    "geosite:cn":
+      - https://dns.alidns.com/dns-query
+      - https://doh.pub/dns-query
+
+rules:
+  - DOMAIN-SUFFIX,v2net.cc,DIRECT
+```
+
+说明：
+
+- 上述 `nameserver` 是无代理时的 fail-closed 基线；有代理时必须由 Master 按真实授权代理策略生成国外加密 DNS upstream。
+- 这是 DNS 与 v2net 规则的最小逻辑片段，不是完整 Mihomo 配置；不得覆盖现有完整 rules、代理组、节点、TUN 或其他策略。
+- Bootstrap IP 的 DIRECT 路由规则须结合当前完整规则集和真实流量路径审计后确定，不得盲目覆盖已有规则。
+
+RouterOS 目标：
+
+- DNS 策略与上述一致。
+- TUN 默认关闭。
+- 不生成 Linux 专用 `route-exclude-address`、`route-exclude-address6`。
+- 不因控制面 DNS 治理而自动开启 RouterOS TUN。
+- RouterOS 控制面网络出口必须采用适合 RouterOS 运行环境的实现，不照搬 Linux Docker/TUN bypass。
+
+## 7. 控制面与数据面隔离要求
+
+### 7.1 DNS resolver
+
+控制面使用独立 resolver，至少覆盖：
+
+- A/AAAA 查询和 IPv4/IPv6 地址选择策略。
+- 正缓存 TTL、负缓存 TTL、缓存上限和过期刷新。
+- Bootstrap、primary/secondary upstream。
+- 查询超时、连接超时、重试上限、退避和 jitter。
+- SERVFAIL、REFUSED、NXDOMAIN、超时、TLS 验证失败、网络不可达等错误分类。
+- 上游健康状态和恢复探测。
+- CentralURL 域名、字面 IPv4、IPv6、端口及 http/https 场景。
+- 不允许回退 Mihomo DNS；不允许静默回退到同样可能被劫持的系统 DNS。
+
+独立 Go Resolver 或独立 DoH 客户端本身不等于网络路径隔离。
+
+### 7.2 控制面网络出口
+
+必须验证并保证控制面下列流量使用独立、稳定、可恢复的网络路径：
+
+- DNS 查询；
+- TCP 建连；
+- TLS 握手和 SNI/hostname 验证；
+- HTTP 请求、响应及安全重定向；
+- WebSocket 建连、Ping/Pong；
+- 断线恢复、重连退避；
+- 配置同步和 Apply ACK/receipt。
+
+不能只证明 DNS 查询成功；必须证明实际 HTTPS/WebSocket 数据包不再被 Mihomo TUN、DNS hijack 或 `MATCH,REJECT` 错误捕获。
+
+TLS 必须正常校验证书链和 hostname/SNI；禁止 `InsecureSkipVerify`。
+
+### 7.3 网络能力与最小权限
+
+先审计实际容器 capabilities、Docker network mode、路由表和部署脚本。没有证据前：
+
+- 不增加 `NET_ADMIN`；
+- 不启用 `privileged`；
+- 不假设容器可修改宿主机路由；
+- 不把 `SO_BINDTODEVICE` 当作通用解决方案；
+- 不通过未验证的 route exclusion 伪装控制面隔离已完成。
+
+若现有部署能力不足，必须在 PR 中明确写出所需的最小部署边界和风险，先由用户确认后再实施。
+
+## 8. 源码审计清单
+
+修改前以当时最新 `main` SHA 为基准重新核实，不以历史搜索结果代替当前源码：
+
+1. `agent/main.go`：当前 `net.DefaultResolver` 使用、控制面 resolver 初始化与调用关系。
+2. Agent HTTP Client/Transport：DialContext、DNS、连接池、代理、重定向、TLS 和超时。
+3. Agent WebSocket：resolver、连接生命周期、Ping/Pong、慢 RPC、重连退避、断线恢复。
+4. `agent/pre_service_commands.go`：`ensureV2NetDNSBootstrapOnDisk`、fake-IP filter、nameserver-policy 清理、respect-rules、proxy-server-nameserver、Bootstrap DIRECT 规则。
+5. `agent/default-config.yaml` 与 RouterOS 默认模板。
+6. Mihomo 启动、TUN 路由、DNS hijack、规则生成和配置重载路径。
+7. Master `server/internal/app/configgen.go` 与 Mihomo DNS Apply/Bootstrap 逻辑。
+8. Master 已有 Bootstrap DNS 设置 API、持久化、验证、默认值和兼容性。
+9. Agent Dockerfile、entrypoint、Compose、部署脚本、network mode、capabilities。
+10. 配置候选生成、Apply 实际下发路径、授权代理组来源及相关回归测试。
+
+审计输出必须明确：文件/函数、调用链、当前行为、证据、风险、建议修改点、测试覆盖和未确认事项。
+
+## 9. 分批执行计划
+
+### Phase 0 — 基线和调用链审计
+
+- [ ] 记录当前 main SHA、分支和相关 PR 状态。
+- [ ] 汇总已合并 DNS 相关 PR 的实际改动，避免重复修改或重复审计。
+- [ ] 审计上述完整源码清单。
+- [ ] 重新采集/核验 Docker capabilities、IPv4/IPv6 路由、TUN、DNS hijack、TCP/TLS 实际路径。
+- [ ] 形成现状架构图、DNS 流程图、控制面与数据面网络路径图。
+- [ ] 明确哪些问题已由历史 PR 解决，哪些仍缺少证据或代码。
+
+### Phase 1 — 统一数据面 DNS 配置生成
+
+- [ ] 对齐标准 Linux 首启模板、已有配置修复逻辑和 Master 下发配置。
+- [ ] 对齐 RouterOS 模板和配置事务路径。
+- [ ] 固定 `fake-ip-filter` 子域名规则：只保留 `*.v2net.cc`，不加入根域名。
+- [ ] 固定唯一 v2net DIRECT 规则：`DOMAIN-SUFFIX,v2net.cc,DIRECT`。
+- [ ] 有授权代理时生成合法国外加密 DNS upstream；无代理时严格 `rcode://refused`。
+- [ ] 保证 `default-nameserver`、`proxy-server-nameserver` 与 Master Bootstrap DNS 配置职责清晰。
+- [ ] 验证用户保存的 YAML、候选配置和实际 Apply 配置一致，不出现旁路覆盖。
+- [ ] 增加标准 Linux、RouterOS、有代理、无代理、域名/IP CentralURL 的回归测试。
+
+### Phase 2 — 独立控制面 DNS resolver
+
+- [ ] 定义控制面 resolver 接口和生命周期。
+- [ ] 实现 A/AAAA、缓存、TTL、negative cache、Bootstrap、primary/secondary。
+- [ ] 实现超时、错误分类、有限重试、backoff+jitter 和恢复探测。
+- [ ] 明确系统 resolver 使用边界，禁止 Mihomo DNS fallback。
+- [ ] 为并发、缓存过期、故障切换和 IPv4/IPv6 选择增加测试。
+
+### Phase 3 — 控制面独立网络出口
+
+- [ ] 基于 Phase 0 证据选择最小权限的 Linux/Docker 网络隔离方案。
+- [ ] 证明控制面 TCP/TLS/HTTP/WebSocket 路径不受 Mihomo TUN 和 REJECT 规则干扰。
+- [ ] 证明 DNS 和 HTTPS 出口在 TUN 开关、Mihomo 重启、代理不可用等状态下符合设计。
+- [ ] 审计 redirect、连接池、旧 IP 缓存、DNS 刷新及 WebSocket 长连接。
+- [ ] 单独设计并验证 RouterOS 网络出口，不生成 Linux 专用路由字段。
+- [ ] 若需要部署权限/网络结构变化，先记录风险与用户确认，不擅自扩大权限。
+
+### Phase 4 — 启动、托管、重启恢复一致性
+
+- [ ] 首次启动无 Mihomo、无代理时仍能完成控制面域名解析与注册。
+- [ ] Mihomo 启动、配置更新、TUN 开关不破坏控制面连接。
+- [ ] Master 托管配置 Apply、ACK、激活、失败回执、Locked 状态保持原语义。
+- [ ] Mihomo 崩溃/重启、DNS 上游故障、网络短暂中断后控制面可恢复。
+- [ ] 确保无 SmartDNS 依赖、无旧 SmartDNS 运行时回退。
+
+### Phase 5 — 全量回归和最终验收
+
+- [ ] 全量单元、集成、配置生成、Agent runtime、安装器和 PostgreSQL 测试。
+- [ ] 检查 DNS 配置模板、生成器、修复逻辑、文档和测试中的残留冲突。
+- [ ] 检查所有规则中不再出现重复的 bind 专属 DOMAIN DIRECT 规则。
+- [ ] 检查 `fake-ip-filter` 不包含根域名 `v2net.cc`。
+- [ ] 检查不存在 `v2net.cc` / `bind.v2net.cc` 专属 nameserver-policy。
+- [ ] 检查无代理 fail-closed、代理组授权和实际 DNS 出口。
+- [ ] 检查标准 Linux 与 RouterOS TUN 差异。
+- [ ] 更新本 PR 的完成清单、验证 SHA、CI 结果、剩余风险和最终验收结论。
+- [ ] 只有全部完成并得到用户明确验收后，才允许关闭本 PR。
+
+## 10. 每批 PR 与 CI 门禁
+
+- 每个实现批次使用独立分支和独立 PR；在批次 PR 中引用本治理 PR。
+- 每次合并前必须验证最新 PR head SHA 对应的必需 CI checks，不能拿旧 commit 的通过结果代替。
+- 五项必需检查必须全部 success：
+  1. Agent runtime
+  2. Native Server installer
+  3. PostgreSQL 17
+  4. Agent standard image
+  5. Agent RouterOS image
+- Stage/Promote 可为 skipped。
+- 不等待、不核验 main push 触发的三个 jobs。
+- 不触发镜像发布、GHCR 发布、release、package 或生产部署。
+- 如 CI 无权限读取、缺失、失败或仍在运行，明确报告，不得声称通过；失败必须先修复再合并。
+- 每次完成一个批次后更新本 PR 的任务清单、实现 PR、head SHA、测试和 CI 证据。
+
+## 11. 现阶段已知历史工作（只作基线，不代表本方案全部完成）
+
+以下历史 PR 已被搜索到并显示为 merged，后续应检查其现有实现和测试，避免重复：
+
+- PR #463：Master Bootstrap DNS 可配置。
+- PR #450：保留管理员配置的 Mihomo DNS upstream、代理路由和 fail-closed。
+- PR #658：RouterOS TUN 路由选项保持禁用。
+- PR #663：修复字面 IP controller URL 下 v2net suffix DIRECT 规则保留。
+- PR #666：覆盖 Master 托管 DNS candidate pipeline 的测试。
+
+这些历史 PR 只证明相关历史批次已合并，不代表现场故障已经解决，也不代表控制面 DNS/TCP/TLS/WebSocket 已完成独立网络隔离。Phase 0 必须检查当前 main 上的真实代码与测试。
+
+## 12. 初始进度状态（创建本方案 PR 时）
+
+- [x] 已收敛 v2net fake-IP filter、唯一 DIRECT 规则和禁止项。
+- [x] 已整理现场 DNS 劫持证据及其边界。
+- [x] 已定义国内/国外 DNS、有代理/无代理 fail-closed 方向。
+- [x] 已定义控制面与 Mihomo 数据面隔离目标。
+- [x] 已列出分阶段任务和 CI 门禁。
+- [ ] Phase 0 当前 main 源码和调用链审计。
+- [ ] Phase 0 网络路由、capabilities 和真实 TCP/TLS 路径验证。
+- [ ] Phase 1 统一配置生成实现及回归测试。
+- [ ] Phase 2 独立控制面 resolver 实现。
+- [ ] Phase 3 独立控制面网络出口实现。
+- [ ] Phase 4 启动/托管/重启恢复测试。
+- [ ] Phase 5 全量回归、残留检查和最终验收。
+
+**当前状态：仅方案记录；没有声称任何尚未完成的代码修复或现场故障解决。**
