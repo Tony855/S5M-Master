@@ -41,6 +41,7 @@ func readAgentLifecycleReportTx(ctx context.Context, tx *sql.Tx, machineCode str
 		AppliedGeneration *uint64 `json:"agent_lifecycle_applied_generation"`
 		AcknowledgedGeneration *uint64 `json:"agent_lifecycle_acknowledged_generation"`
 		ActivatedGeneration *uint64 `json:"agent_lifecycle_activated_generation"`
+		FailedApplyGeneration *uint64 `json:"agent_failed_apply_generation"`
 		FailedApplyReceiptPending *bool `json:"agent_failed_apply_receipt_pending"`
 	}
 	if err := json.Unmarshal([]byte(raw), &status); err != nil {
@@ -49,7 +50,7 @@ func readAgentLifecycleReportTx(ctx context.Context, tx *sql.Tx, machineCode str
 	if status.StateKnown == nil || !*status.StateKnown || status.Mode == nil ||
 		status.Generation == nil || status.AppliedGeneration == nil ||
 		status.AcknowledgedGeneration == nil || status.ActivatedGeneration == nil ||
-		status.FailedApplyReceiptPending == nil {
+		status.FailedApplyGeneration == nil || status.FailedApplyReceiptPending == nil {
 		return nil, fmt.Errorf("Agent 尚未上报完整生命周期状态；拒绝创建可能低于本地版本的 Apply 快照")
 	}
 	switch *status.Mode {
@@ -74,7 +75,9 @@ func readAgentLifecycleReportTx(ctx context.Context, tx *sql.Tx, machineCode str
 	if *status.Mode == "managed_pending" && *status.Generation == 0 {
 		return nil, fmt.Errorf("Agent pending 生命周期缺少有效 generation，拒绝创建 Apply 快照")
 	}
-	if *status.Mode == "locked" && (*status.Generation == 0 || *status.FailedApplyReceiptPending) {
+	if *status.Mode == "locked" && (*status.Generation == 0 ||
+		*status.FailedApplyReceiptPending || *status.FailedApplyGeneration == 0 ||
+		*status.FailedApplyGeneration != *status.Generation) {
 		return nil, fmt.Errorf("Agent 仍处于 Locked 或失败回执待确认状态；必须先完成失败回执确认，再执行更高版本恢复")
 	}
 	lastSeen, err := strconv.ParseInt(strings.TrimSpace(lastSeenRaw), 10, 64)
