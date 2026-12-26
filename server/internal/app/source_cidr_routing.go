@@ -52,7 +52,7 @@ func (s *Store) PreviewAgentSourceRoutingContext(ctx context.Context, machineCod
 	existing := make([]SourceCIDRAllocation, 0)
 	enabled := make(map[int64]bool)
 	for _, proxy := range view.Proxies {
-		enabled[proxy.ProxyID] = proxy.Enabled
+		enabled[proxy.ProxyID] = proxy.Enabled && proxy.Mode != "direct" && proxy.Mode != "reject"
 		if proxy.Selected && proxy.SourceCIDR != "" {
 			existing = append(existing, SourceCIDRAllocation{
 				ProxyID: proxy.ProxyID, PoolID: proxy.PoolID,
