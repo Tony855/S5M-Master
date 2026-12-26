@@ -559,3 +559,30 @@ Host: Debian 13, Docker container `s5m-agent`. This capture is from the running 
 - [ ] Complete Phase 0 acceptance.
 
 **Interpretation:** Live evidence strengthens the hypothesis that container DNS is being intercepted by the active Mihomo/TUN path and then refused by the current data-plane DNS policy. It does not establish the TCP/TLS/WebSocket path, and does not justify changing DNS upstreams or adding network privileges yet. No production config was changed, no container was restarted, and no deployment/image publication occurred.
+
+
+### 13.8 Additional live DNS comparison and running-config evidence — 2026-12-26
+
+A second read-only capture from the same Agent container establishes the following:
+
+- Mihomo is started as `/usr/local/bin/mihomo -d /data -f /data/config.yaml`; this identifies the active config path.
+- `dig @8.8.8.8 example.com A` and `dig @127.0.0.1 -p 5353 example.com A` both return `NOERROR` with Fake-IP `198.18.0.4`.
+- The same two query paths for `bind.v2net.cc A` both return `REFUSED`.
+- Therefore the DNS service is not globally unavailable: behavior differs by queried domain. The current policy/config path specifically refuses the controller hostname while synthesizing Fake-IP for a normal domain.
+- The running `/data/config.yaml` grep output confirms both `DOMAIN,bind.v2net.cc,DIRECT` and `DOMAIN-SUFFIX,v2net.cc,DIRECT` are present. This is a live config violation of the approved single-rule policy. The grep also confirms `MATCH,REJECT`, `auto-route: true`, and a `dns-hijack` key, but did not show the full values or DNS policy context.
+- Host-side `getent` resolves `bind.v2net.cc` to `109.176.19.70`.
+- The attempted Agent `wget https://bind.v2net.cc/` failed with `bad address`. Although the command was passed a `MASTER_IP` environment variable, the URL still used the hostname, so this is another DNS-dependent failure and is not a TCP-to-IP test.
+- Available Agent diagnostics include `dig`, `wget`, and `timeout`; `curl` and `openssl` were not found.
+
+**Updated interpretation:** Domain-specific refusal is confirmed and is consistent with the live data-plane policy returning `rcode://refused` for names not matched by an allowed `nameserver-policy`. The duplicate exact DIRECT rule is independently confirmed in the live YAML and must be removed by the planned normalizer. However, a DIRECT routing rule does not itself grant DNS resolution and cannot override the DNS server's refusal. Exact `dns-hijack` values and the complete relevant DNS block are still needed to prove which DNS policy branch is active.
+
+**Phase 0 checklist**
+- [x] Compare an allowed ordinary domain and the controller hostname against both the configured external resolver address and local Mihomo DNS; results differ by domain.
+- [x] Identify the active Mihomo config file and confirm the duplicate controller DIRECT rule in the live config.
+- [ ] Capture full relevant DNS/TUN values from the live config, with credentials and proxy node details excluded.
+- [ ] Test TCP/TLS to the host-resolved IP without relying on container DNS; validate hostname/SNI and certificate separately.
+- [ ] Prove DNS and TCP/443 packet paths; test WebSocket lifecycle.
+- [ ] Verify IPv6 route-exclusion behavior on the pinned Mihomo version.
+- [ ] Complete Phase 0 acceptance.
+
+No live config was changed. No Agent restart, image build/publication, deployment, or device acceptance was performed.
