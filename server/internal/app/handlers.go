@@ -610,7 +610,7 @@ func (a *App) handleDeleteProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "代理 ID 无效")
 		return
 	}
-	if err := a.validateExistingProxyIDs([]int64{id}); err != nil {
+	if err := a.validateExistingProxyIDsContext(r.Context(), []int64{id}); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, err.Error())
 		} else {
@@ -619,8 +619,8 @@ func (a *App) handleDeleteProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
-	if err := a.store.DeleteProxy(id); err != nil {
+	if err := a.markAuthorizedNodeConfigsPendingContext(r.Context()); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
+	if err := a.store.DeleteProxyContext(r.Context(), id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, "代理不存在")
 		} else {
@@ -628,7 +628,7 @@ func (a *App) handleDeleteProxy(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if err := a.syncAuthorizedNodeConfigs(); err != nil {
+	if err := a.syncAuthorizedNodeConfigsContext(r.Context()); err != nil {
 		writeErr(w, http.StatusInternalServerError, "代理已删除，但策略复核标记失败: "+err.Error())
 		return
 	}
