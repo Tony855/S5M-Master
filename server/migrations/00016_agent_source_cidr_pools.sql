@@ -86,3 +86,40 @@ CREATE INDEX idx_agent_proxy_source_allocations_pool_state
 
 CREATE INDEX idx_agent_proxy_source_allocations_proxy_state
     ON agent_proxy_source_allocations(proxy_id, state, agent_id);
+
+-- Legacy non-default proxy CIDRs cannot be copied to each bound Agent safely.
+-- Archive them for manual per-device reassignment and require policy review
+-- before a candidate config can be applied.
+WITH affected_agents AS (
+    SELECT DISTINCT a.machine_code
+      FROM proxies p
+      JOIN proxy_agent_bindings b ON b.proxy_id=p.id AND b.state='active'
+      JOIN agent_identities a ON a.agent_id=b.agent_id AND a.registered_at IS NOT NULL
+     WHERE BTRIM(COALESCE(p.source_cidr, '')) NOT IN ('', '0.0.0.0/0', '::/0')
+)
+INSERT INTO settings(key, value)
+SELECT
+    'agent_policy_review_' || machine_code,
+    '旧代理级来源 CIDR 已归档；请在节点设备详情中为每条设备—代理关联选择地址池并重新分配来源 IP，完成配置复核前禁止 Apply'
+FROM affected_agents
+ON CONFLICT(key) DO UPDATE
+SET value = CASE
+    WHEN settings.value = '' THEN EXCLUDED.value
+    WHEN POSITION(EXCLUDED.value IN settings.value) > 0 THEN settings.value
+    ELSE settings.value || E'\n' || EXCLUDED.value
+END;
+
+UPDATE agent_apply_transactions t
+   SET apply_state='failed',
+       rollback_state='policy_changed',
+       result_message='Legacy proxy source CIDR was archived; a fresh reviewed Agent configuration is required',
+       activation_state=CASE WHEN activation_state='pending' THEN 'failed' ELSE activation_state END,
+       activation_failure_message=CASE WHEN activation_state='pending' THEN 'Legacy proxy source CIDR migration requires review' ELSE activation_failure_message END,
+       updated_at=CURRENT_TIMESTAMP
+ WHERE t.agent_id IN (
+    SELECT DISTINCT b.agent_id
+      FROM proxies p
+      JOIN proxy_agent_bindings b ON b.proxy_id=p.id AND b.state='active'
+     WHERE BTRIM(COALESCE(p.source_cidr, '')) NOT IN ('', '0.0.0.0/0', '::/0')
+ )
+   AND (t.apply_state='pending' OR (t.apply_state='acknowledged' AND t.activation_state='pending'));
