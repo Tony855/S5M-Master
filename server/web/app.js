@@ -164,7 +164,7 @@ createApp({
     const agentConfigDetails = reactive({});
     const agentConfigLoading = reactive({});
     const agentConfigErrors = reactive({});
-    let agentConfigLoadGeneration = 0;
+    const agentConfigLoadGenerations = new Map();
     const agentSessionHistory = ref([]);
     let agentSessionHistorySequence = 0;
     const appendAgentSessionHistory = (code, title, detail, at = Date.now()) => {
@@ -217,13 +217,14 @@ createApp({
     const loadAgentConfigDetail = async (code) => {
       const key = String(code || '').trim();
       if (!key || agentConfigLoading[key]) return;
-      const generation = ++agentConfigLoadGeneration;
+      const generation = (agentConfigLoadGenerations.get(key) || 0) + 1;
+      agentConfigLoadGenerations.set(key, generation);
       agentConfigLoading[key] = true;
       delete agentConfigErrors[key];
       try {
         const result = await sendBrowserWSControl({ type: 'node.config.get', machine_code: key });
         const data = result.data || result;
-        if (generation !== agentConfigLoadGeneration || selectedAgentCode.value !== key) return;
+        if (agentConfigLoadGenerations.get(key) !== generation) return;
         agentConfigDetails[key] = {
           needsReview: data.needs_review === true,
           reviewReason: String(data.review_reason || ''),
@@ -231,11 +232,11 @@ createApp({
           hasConfig: typeof data.config_yaml === 'string' && data.config_yaml.trim().length > 0
         };
       } catch (error) {
-        if (generation === agentConfigLoadGeneration && selectedAgentCode.value === key) {
+        if (agentConfigLoadGenerations.get(key) === generation) {
           agentConfigErrors[key] = error && error.message ? error.message : '读取设备配置状态失败。';
         }
       } finally {
-        if (generation === agentConfigLoadGeneration) agentConfigLoading[key] = false;
+        if (agentConfigLoadGenerations.get(key) === generation) agentConfigLoading[key] = false;
       }
     };
     const retryingNodeConfigSync = ref(false);
@@ -1673,6 +1674,9 @@ createApp({
           agentEntries.value = list;
           if (!selectedAgentCode.value || !list.some(item => item.code === selectedAgentCode.value)) {
             selectedAgentCode.value = list.length ? list[0].code : '';
+          }
+          if (selectedAgentCode.value && !agentConfigDetails[selectedAgentCode.value]) {
+            Promise.resolve().then(() => loadAgentConfigDetail(selectedAgentCode.value));
           }
           // Render the authoritative Agent list immediately. Proxy-mode data
           // is secondary and must not hold the first-render loading state open.
