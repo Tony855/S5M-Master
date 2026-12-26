@@ -2412,7 +2412,7 @@ func TestRegistrationPageAllowsAllSafeControllerDiagnostics(t *testing.T) {
 	// Keep all controller-originated diagnostics visible instead of rewriting
 	// machine-code, initialization, or missing-endpoint errors as network timeouts.
 	for _, want := range []string{
-		"专属注册密钥|机器码格式|服务器|HTTP [1-5][0-9]{2}|HTTPS|TLS|连接服务器",
+		"设备尚未授权|具体原因暂时无法确认|机器码格式|服务器|HTTP [1-5][0-9]{2}|HTTPS|TLS|连接服务器",
 	} {
 		if !strings.Contains(string(page), want) {
 			t.Fatalf("registration page diagnostic allowlist is missing %q", want)
