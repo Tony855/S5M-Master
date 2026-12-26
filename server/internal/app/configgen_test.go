@@ -1862,7 +1862,7 @@ func TestGeneratedConfigUsesDefaultProxyDoHResolvers(t *testing.T) {
 }
 
 
-func TestBuildConfigWholePoolAddsReservedHostDirectExceptionsBeforeProxyRule(t *testing.T) {
+func TestBuildConfigWholePoolDoesNotEmitReservedHostDirectExceptions(t *testing.T) {
 	proxies := []Proxy{{
 		Name: "pool-proxy", Mode: "proxy", Type: "socks5",
 		Server: "192.0.2.10", Port: 1080,
@@ -1872,23 +1872,13 @@ func TestBuildConfigWholePoolAddsReservedHostDirectExceptionsBeforeProxyRule(t *
 	if err != nil {
 		t.Fatalf("build whole-pool config: %v", err)
 	}
-	want := []string{
-		"SRC-IP-CIDR,192.168.0.1/32,DIRECT",
-		"SRC-IP-CIDR,192.168.0.255/32,DIRECT",
-		"SRC-IP-CIDR,192.168.1.1/32,DIRECT",
-		"SRC-IP-CIDR,192.168.1.255/32,DIRECT",
-		"SRC-IP-CIDR,192.168.0.0/23,pool-proxy",
+	if !strings.Contains(got, "SRC-IP-CIDR,192.168.0.0/23,pool-proxy") {
+		t.Fatalf("whole-pool proxy rule missing:\\n%s", got)
 	}
-	previous := -1
-	for _, rule := range want {
-		index := strings.Index(got, rule)
-		if index < 0 {
-			t.Fatalf("generated config missing rule %q:\n%s", rule, got)
+	for _, reserved := range []string{"192.168.0.1", "192.168.0.255", "192.168.1.1", "192.168.1.255"} {
+		if strings.Contains(got, "SRC-IP-CIDR,"+reserved+"/32,DIRECT") {
+			t.Fatalf("whole-pool mode must not emit a DIRECT exception for reserved address %s:\\n%s", reserved, got)
 		}
-		if index <= previous {
-			t.Fatalf("reserved DIRECT exception %q must precede the broader pool proxy rule", rule)
-		}
-		previous = index
 	}
 }
 
@@ -1904,12 +1894,6 @@ func TestBuildConfigSingleIPDoesNotAddWholePoolReservedExceptions(t *testing.T) 
 	}
 	if strings.Contains(got, "SRC-IP-CIDR,192.168.0.1/32,DIRECT") ||
 		strings.Contains(got, "SRC-IP-CIDR,192.168.0.255/32,DIRECT") {
-		t.Fatalf("single-IP allocation must not emit whole-pool exceptions:\n%s", got)
-	}
-}
-
-func TestSourceCIDRReservedDirectRulesRejectExcessiveExpansion(t *testing.T) {
-	if _, err := sourceCIDRReservedDirectRules("10.0.0.0/8"); err == nil {
-		t.Fatal("large pool requiring unbounded reserved-host rules must be rejected")
+		t.Fatalf("single-IP allocation must not emit whole-pool exceptions:\\n%s", got)
 	}
 }
