@@ -116,6 +116,26 @@ func (a *App) BuildConfigForMachineContext(ctx context.Context, machineCode stri
 			return "", fmt.Errorf("读取 Agent 代理授权失败: %w", err)
 		}
 		proxies = filterProxiesForAgent(proxies, ids, machineCode)
+		// Proxy-level source_cidr is legacy metadata. Agent routing must use
+		// only the allocation attached to this Agent/proxy authorization edge.
+		for i := range proxies {
+			proxies[i].SourceCIDR = ""
+		}
+		allocations, err := a.store.ListActiveSourceCIDRAllocationsForAgentContext(ctx, machineCode)
+		if err != nil {
+			return "", fmt.Errorf("读取并校验 Agent 来源地址分配失败: %w", err)
+		}
+		proxyIndex := make(map[int64]int, len(proxies))
+		for i := range proxies {
+			proxyIndex[proxies[i].ID] = i
+		}
+		for _, allocation := range allocations {
+			index, ok := proxyIndex[allocation.ProxyID]
+			if !ok {
+				return "", fmt.Errorf("Agent 来源地址分配引用了未授权代理 %d", allocation.ProxyID)
+			}
+			proxies[index].SourceCIDR = allocation.CIDR
+		}
 	}
 	secretKey := "mihomo_secret_controller"
 	if machineCode != "" {
