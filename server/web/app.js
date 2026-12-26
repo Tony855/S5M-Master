@@ -157,17 +157,87 @@ createApp({
     const agentLoading = ref(false);
     const agentSearch = ref('');
     const agentStatusFilter = ref('all');
-    const subscriptionTokenBusy = reactive({});
+    const selectedAgentCode = ref('');
+    const AGENT_LIST_INITIAL_RENDER_COUNT = 30;
+    const AGENT_LIST_RENDER_BATCH_SIZE = 30;
+    const visibleAgentCount = ref(AGENT_LIST_INITIAL_RENDER_COUNT);
+    const agentConfigDetails = reactive({});
+    const agentConfigLoading = reactive({});
+    const agentConfigErrors = reactive({});
+    let agentConfigLoadGeneration = 0;
+    const agentSessionHistory = ref([]);
+    let agentSessionHistorySequence = 0;
+    const appendAgentSessionHistory = (code, title, detail, at = Date.now()) => {
+      const machineCode = String(code || '').trim();
+      if (!machineCode) return;
+      agentSessionHistory.value.unshift({
+        id: ++agentSessionHistorySequence,
+        code: machineCode,
+        title: String(title || '设备事件'),
+        detail: String(detail || '状态已更新'),
+        time: new Date(Number(at) || Date.now()).toLocaleString()
+      });
+      if (agentSessionHistory.value.length > 30) agentSessionHistory.value.length = 30;
+    };
+    const clearAgentSessionHistory = () => { agentSessionHistory.value = []; };
+    const agentConfigStatus = (code) => {
+      const key = String(code || '').trim();
+      if (!key || agentConfigLoading[key]) return { label: '读取中', className: 'is-pending' };
+      if (agentConfigErrors[key]) return { label: '读取失败', className: 'is-error' };
+      const detail = agentConfigDetails[key];
+      if (!detail) return { label: '未读取', className: 'is-muted' };
+      if (detail.needsReview) return { label: '待复核', className: 'is-warning' };
+      return detail.hasConfig ? { label: '已加载', className: 'is-good' } : { label: '未配置', className: 'is-muted' };
+    };
+    const selectedAgent = computed(() => agentEntries.value.find(item => item.code === selectedAgentCode.value) || null);
     const filteredAgentEntries = computed(() => {
       const query = String(agentSearch.value || '').trim().toLowerCase();
       return agentEntries.value.filter(item => {
-        const matchesQuery = !query || [item.code, item.hostname, item.os, item.arch, item.runtimePlatform].some(value => String(value || '').toLowerCase().includes(query));
+        const matchesQuery = !query || [item.code, item.remark, item.hostname, item.os, item.arch, item.runtimePlatform].some(value => String(value || '').toLowerCase().includes(query));
+        const configState = agentConfigStatus(item.code);
         const matchesStatus = agentStatusFilter.value === 'all'
           || (agentStatusFilter.value === 'online' && item.online)
-          || (agentStatusFilter.value === 'offline' && !item.online);
+          || (agentStatusFilter.value === 'offline' && !item.online)
+          || (agentStatusFilter.value === 'authorized' && item.authorized)
+          || (agentStatusFilter.value === 'unauthorized' && !item.authorized)
+          || (agentStatusFilter.value === 'config_review' && configState.label === '待复核')
+          || (agentStatusFilter.value === 'config_error' && configState.label === '读取失败');
         return matchesQuery && matchesStatus;
       });
     });
+    const visibleAgentEntries = computed(() => filteredAgentEntries.value.slice(0, visibleAgentCount.value));
+    const showMoreAgentEntries = () => {
+      visibleAgentCount.value = Math.min(filteredAgentEntries.value.length, visibleAgentCount.value + AGENT_LIST_RENDER_BATCH_SIZE);
+    };
+    const selectAgentDevice = (code) => {
+      selectedAgentCode.value = String(code || '').trim();
+      if (selectedAgentCode.value) loadAgentConfigDetail(selectedAgentCode.value);
+    };
+    watch([agentSearch, agentStatusFilter], () => { visibleAgentCount.value = AGENT_LIST_INITIAL_RENDER_COUNT; });
+    const loadAgentConfigDetail = async (code) => {
+      const key = String(code || '').trim();
+      if (!key || agentConfigLoading[key]) return;
+      const generation = ++agentConfigLoadGeneration;
+      agentConfigLoading[key] = true;
+      delete agentConfigErrors[key];
+      try {
+        const result = await sendBrowserWSControl({ type: 'node.config.get', machine_code: key });
+        const data = result.data || result;
+        if (generation !== agentConfigLoadGeneration || selectedAgentCode.value !== key) return;
+        agentConfigDetails[key] = {
+          needsReview: data.needs_review === true,
+          reviewReason: String(data.review_reason || ''),
+          candidateSHA: String(data.candidate_sha256 || ''),
+          hasConfig: typeof data.config_yaml === 'string' && data.config_yaml.trim().length > 0
+        };
+      } catch (error) {
+        if (generation === agentConfigLoadGeneration && selectedAgentCode.value === key) {
+          agentConfigErrors[key] = error && error.message ? error.message : '读取设备配置状态失败。';
+        }
+      } finally {
+        if (generation === agentConfigLoadGeneration) agentConfigLoading[key] = false;
+      }
+    };
     const retryingNodeConfigSync = ref(false);
     const configYaml = ref('');
     const savedConfigYaml = ref('');
@@ -585,6 +655,8 @@ createApp({
           const message = envelope;
           if (message.type === 'agent.binding.revoked' && message.machine_code) {
             const revokedCode = String(message.machine_code);
+            appendAgentSessionHistory(revokedCode, '授权已撤销', '服务器已撤销该设备的授权。');
+            if (selectedAgentCode.value === revokedCode) selectedAgentCode.value = '';
             // Invalidate snapshots already in flight: an older agents.list.get
             // response must never resurrect a binding removed by this event.
             agentBindingRevision++;
@@ -596,6 +668,7 @@ createApp({
             return;
           }
           if (message.type === 'agent.binding.updated') {
+            appendAgentSessionHistory(message.machine_code, '授权信息已更新', '服务器收到设备绑定或重新绑定事件。');
             // A registration/rebind event must invalidate older list snapshots
             // just like revocation; otherwise the newly authorized node can
             // remain absent until another manual refresh or reconnect.
@@ -623,6 +696,7 @@ createApp({
             // WebSocket delivery can be delayed or reordered. Never let an older
             // authenticated heartbeat move this Agent's liveness backwards.
             if (receivedAt < latestKnownHeartbeat) return;
+            if (currentEntry && !currentEntry.online) appendAgentSessionHistory(code, '连接状态已恢复', '设备已重新连接服务器。', receivedAt * 1000);
             agentStatusRevision++;
             // Live telemetry is authoritative per Agent; dashboard totals are
             // derived from all remote_nodes rather than whichever Agent reported last.
@@ -744,6 +818,7 @@ createApp({
               const matchesPending = Boolean(pending && (!commandID || !pendingID || pendingID === commandID));
               const commandType = String(message.command_type || (pending && pending.type) || '');
               const commandStatus = queued ? 'queued' : String(message.status || 'unknown');
+              appendAgentSessionHistory(code, queued ? '操作已排队' : '操作结果已返回', (commandType || '设备操作') + '：' + (queued ? '等待设备执行' : (String(message.message || commandStatus))), eventAtMs);
               const pendingCommand = queued
                 ? { ...(pending || {}), id: commandID || pendingID, type: commandType || (pending && pending.type) || '', ...(typeof message.enabled === 'boolean' ? { enabled: message.enabled } : {}), ...(typeof message.version === 'string' && message.version.trim() ? { version: message.version.trim() } : {}) }
                 : (matchesPending ? null : pending);
@@ -1596,6 +1671,9 @@ createApp({
           retryAfterStatusEvent = true;
         } else {
           agentEntries.value = list;
+          if (!selectedAgentCode.value || !list.some(item => item.code === selectedAgentCode.value)) {
+            selectedAgentCode.value = list.length ? list[0].code : '';
+          }
           // Render the authoritative Agent list immediately. Proxy-mode data
           // is secondary and must not hold the first-render loading state open.
           if (page.value === 'instances') Promise.resolve().then(() => loadMachineProxyModes(list));
@@ -2370,6 +2448,9 @@ createApp({
       overview, loadingOverview, overviewLoadError, traffic, realtimeStatus, connectBrowserEvents, proxies, loadingProxies, proxyLoadError, filteredProxies, availableMachineCodes, proxyGroupCodes, activeGroup,
       getUnboundCount, getMachineProxyCount, machineCodeOptionLabel, machineCodeStatus, nodeConfigState, openProxiesForMachine, openNodeConfigForMachine,
       newMachineCode, generatedToken, generating, agentEntries, agentLoading, agentRefreshing, agentSearch, agentStatusFilter, filteredAgentEntries,
+      selectedAgentCode, selectedAgent, visibleAgentEntries, showMoreAgentEntries, selectAgentDevice,
+      agentConfigDetails, agentConfigLoading, agentConfigErrors, agentConfigStatus, loadAgentConfigDetail,
+      agentSessionHistory, clearAgentSessionHistory,
       retryingNodeConfigSync, retryNodeConfigSync,
       machineProxyModes, machineProxyModeLoadErrors, machineProxyModeLoading, loadMachineProxyModes,
       configYaml, configLoading, configLoadError, configTunEnabled, configDnsEnabled, configIpv6Enabled, configDnsNameservers, syncConfigQuickSettingsFromYaml, applyConfigQuickSettings,
