@@ -2392,7 +2392,7 @@ func TestSafeAgentRegistrationFailureDiagnostics(t *testing.T) {
 		{name:"dedicated token mismatch", status:http.StatusForbidden, body:"机器码或专属 Token 不匹配", want:"没有匹配的专属注册密钥"},
 		{name:"global token not initialized", status:http.StatusInternalServerError, body:"主控台未初始化全局 Token", want:"尚未初始化 Agent 全局授权配置"},
 		{name:"invalid machine code", status:http.StatusBadRequest, body:"机器码格式错误", want:"机器码格式无效"},
-		{name:"unknown upstream body is not leaked", status:http.StatusForbidden, body:"secret=do-not-leak", want:"HTTP 403"},
+		{name:"unknown upstream body is not leaked", status:http.StatusForbidden, body:"secret=do-not-leak", want:"具体原因暂时无法确认"},
 		{name:"not found", status:http.StatusNotFound, body:"", want:"HTTP 404"},
 		{name:"rate limited", status:http.StatusTooManyRequests, body:"Agent 注册请求过于频繁", want:"Retry-After"},
 	}
@@ -2412,7 +2412,7 @@ func TestRegistrationPageAllowsAllSafeControllerDiagnostics(t *testing.T) {
 	// Keep all controller-originated diagnostics visible instead of rewriting
 	// machine-code, initialization, or missing-endpoint errors as network timeouts.
 	for _, want := range []string{
-		"专属注册密钥|机器码格式|服务器|HTTP [1-5][0-9]{2}|HTTPS|TLS|连接服务器",
+		"设备尚未授权|具体原因暂时无法确认|机器码格式|服务器|HTTP [1-5][0-9]{2}|HTTPS|TLS|连接服务器",
 	} {
 		if !strings.Contains(string(page), want) {
 			t.Fatalf("registration page diagnostic allowlist is missing %q", want)
