@@ -629,7 +629,6 @@ func ensureV2NetDirectRule(cfg map[string]interface{}, _ ...string) bool {
 func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...string) (bool, error) {
 	if cfg == nil { return false, fmt.Errorf("Mihomo 配置为空") }
 	changed := false
-	changed := false
 	dns, ok := cfg["dns"].(map[string]interface{})
 	if !ok {
 		if _, exists := cfg["dns"]; exists { return false, fmt.Errorf("Mihomo dns 配置必须是对象") }
