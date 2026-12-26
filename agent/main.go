@@ -1114,9 +1114,8 @@ func expectedMihomoRuleProviderNames(config []byte) ([]string, error) {
 	return names, nil
 }
 
-// verifyMihomoRuntimeRuleProviders confirms every configured rule provider is
-// present in Mihomo's live provider registry. It deliberately does not infer
-// freshness or non-empty content from provider metadata.
+// expectedMihomoRuleProviderReferences returns the provider names used by
+// RULE-SET entries in the candidate routing rules.
 func expectedMihomoRuleProviderReferences(config []byte) (map[string]struct{}, error) {
 	var parsed map[string]interface{}
 	if err := yaml.Unmarshal(config, &parsed); err != nil {
