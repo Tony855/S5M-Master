@@ -1939,10 +1939,9 @@ func TestSetCentralRouteExclusionsKeepsCurrentManagedCIDRWithoutChange(t *testin
 			"respect-rules": true,
 			"proxy-server-nameserver": []interface{}{"tls://223.5.5.5", "tls://223.6.6.6"},
 			"fake-ip-filter-mode": "blacklist",
-			"fake-ip-filter": []interface{}{"v2net.cc", "*.v2net.cc", "+.v2net.cc", "bind.v2net.cc"},
+			"fake-ip-filter": []interface{}{"*.v2net.cc"},
 		},
 		"rules": []interface{}{
-			"DOMAIN,bind.v2net.cc,DIRECT",
 			"DOMAIN-SUFFIX,v2net.cc,DIRECT",
 			"IP-CIDR,223.5.5.5/32,DIRECT,no-resolve",
 			"IP-CIDR,223.6.6.6/32,DIRECT,no-resolve",
@@ -2166,7 +2165,7 @@ func TestSetCentralRouteExclusionsInstallsDNSBootstrapBeforeLookup(t *testing.T)
 	}
 	rules := cfg["rules"].([]interface{})
 	for _, required := range []string{
-		"DOMAIN,bind.v2net.cc,DIRECT",
+		"DOMAIN-SUFFIX,v2net.cc,DIRECT",
 		"IP-CIDR,223.5.5.5/32,DIRECT,no-resolve",
 		"IP-CIDR,223.6.6.6/32,DIRECT,no-resolve",
 	} {
