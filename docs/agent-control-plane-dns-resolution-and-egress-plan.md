@@ -885,4 +885,13 @@ The post-merge repository audit confirms that `main` is exactly at merge commit 
 
 **Current task state:** implementation and five required CI jobs are complete. The remaining work is exclusively runtime/operational acceptance: DNS not intercepted by Mihomo DNS hijack; TCP/TLS/HTTP/WebSocket bypassing Meta TUN with certificate verification intact; ordinary proxy traffic remaining under Mihomo; RouterOS TUN-off boundary; startup/config-update/restart/temporary-network-loss recovery; and deployed-config residue inspection.
 
+
+
+Static residue review of the eight merged files additionally confirms:
+- Both shipped Agent YAML templates contain only the approved `*.v2net.cc` Fake-IP entry and one `DOMAIN-SUFFIX,v2net.cc,DIRECT` rule; their terminal `MATCH,REJECT` remains intact.
+- No v2net-specific nameserver-policy entry exists in either shipped template. The legacy forbidden strings in Go tests are intentional negative-test inputs, not shipped defaults.
+- No `InsecureSkipVerify: true` or `ProxyFromEnvironment` remains in the touched control-plane implementation path.
+- SmartDNS text found in the touched templates is a comment explicitly stating there is no SmartDNS dependency; test references are negative residue assertions. No SmartDNS service or runtime dependency was introduced.
+- This is a static repository scan only; it does not replace inspection of the deployed container's effective config or packet path.
+
 **Authorization boundary:** user has not authorized image publication, production deployment, Agent container restart, or real-device acceptance. Therefore do not start any of these actions. Do not close PR #674. Continue with read-only repository-side checks only until explicit authorization is provided. The incident must not be described as resolved solely because code and CI are merged/passing.
