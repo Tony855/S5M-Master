@@ -656,3 +656,24 @@ A fourth read-only capture from Debian 13 host `sqzaqceib2` establishes:
 - [ ] Complete Phase 0 acceptance.
 
 No firewall, Docker, route, Agent config, or service was changed. No package was installed, no container was restarted, and no image was built or published. Phase 0 remains PARTIAL.
+
+
+### 13.11 Host DNS-bypassed SNI/TLS baseline — 2026-12-26
+
+A fifth read-only capture from host `sqzaqceib2` confirms the Master endpoint is healthy from the host's ordinary uplink:
+
+- Host route lookup for `109.176.19.70` returns `via 151.242.11.1 dev eth0 src 151.242.11.70`, unlike the Agent namespace route via `Meta` / table 2022.
+- `curl --resolve bind.v2net.cc:443:109.176.19.70 https://bind.v2net.cc/` completed TLS 1.3 with certificate verification enabled; SAN matched `bind.v2net.cc`, Let's Encrypt chain verified, and HTTP returned `200 OK`.
+- `openssl s_client -connect 109.176.19.70:443 -servername bind.v2net.cc -verify_hostname bind.v2net.cc -verify_return_error` completed handshake and reported `Verification: OK`, `Verified peername: bind.v2net.cc`, and `Verify return code: 0 (ok)`.
+- This proves the endpoint and certificate work from the host's own route. It does not prove the Agent's TUN path works, because the host's route bypasses the Agent namespace and Mihomo TUN.
+
+**Phase 0 update**
+- [x] Host-side DNS-bypassed HTTPS request with correct SNI and certificate validation succeeds (HTTP 200).
+- [x] Host-side OpenSSL SNI/hostname verification succeeds.
+- [ ] Repeat the same DNS-bypassed curl/SNI test inside the Agent network namespace (e.g. host curl executed via `nsenter -t <Agent PID> -n`) to preserve the Agent's TUN route while avoiding changes to the container filesystem or config.
+- [ ] Prove packet-level Agent DNS and TCP/443 path.
+- [ ] Verify WebSocket path and lifecycle behavior.
+- [ ] Verify IPv6 route-exclusion behavior against pinned Mihomo version.
+- [ ] Complete Phase 0 acceptance.
+
+No Agent configuration, host route, firewall, Docker setting, or service was changed. No container restart, package installation, image build/publication, or deployment was performed. Phase 0 remains PARTIAL.
