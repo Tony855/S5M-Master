@@ -1954,7 +1954,8 @@ func TestSaveNodeConfigExplicitApprovalClearsPolicyReviewGate(t *testing.T) {
 	stale,err:=app.store.PrepareAgentApplySnapshot(ctx,machineCode,"explicit-node-save-stale-apply","mixed-port: 7890\\n")
 	if err!=nil{t.Fatal(err)}
 	if err:=app.store.SetAgentPolicyReview(machineCode,"proxy authorization changed");err!=nil{t.Fatal(err)}
-	yamlText:="mixed-port: 7890\nsecret: approved-secret\nmode: rule\ntun:\n  enable: false\ndns:\n  enable: true\n"\n\tcandidate,_,candidateErr:=app.buildNodeConfigCandidateContext(ctx,machineCode);if candidateErr!=nil{t.Fatal(candidateErr)}
+	yamlText:="mixed-port: 7890\nsecret: approved-secret\nmode: rule\ntun:\n  enable: false\ndns:\n  enable: true\n"
+	candidate,_,candidateErr:=app.buildNodeConfigCandidateContext(ctx,machineCode);if candidateErr!=nil{t.Fatal(candidateErr)}
 	body,err:=json.Marshal(map[string]string{"config_yaml":yamlText,"candidate_sha256":hashConfig(candidate)});if err!=nil{t.Fatal(err)}
 	req:=httptest.NewRequest(http.MethodPut,"/api/v1/nodes/"+machineCode+"/config",strings.NewReader(string(body)))
 	req.SetPathValue("code",machineCode)
