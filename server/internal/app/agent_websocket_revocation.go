@@ -40,9 +40,7 @@ func (a *App) sendAgentWSAuthorizationRevocationContext(parent context.Context, 
 		return err
 	}
 	if len(events) == 0 {
-		clearAuth, clearErr := a.store.PendingAgentAuthorizationRevocationClear(ctx, machineCode)
-		if clearErr != nil { return fmt.Errorf("load pending revocation clear authorization: %w", clearErr) }
-		if clearAuth != nil {
+		sentClear, clearErr := a.store.sendPendingAgentAuthorizationRevocationClear(ctx, machineCode, func(clearAuth *AgentAuthorizationRevocationClear) error {
 			return writeAgentWSJSON(conn, machineCode, map[string]any{
 				"type": "authorization_revocation.clear", "protocol_version": 2, "id": requestID,
 				"agent_id": clearAuth.AgentID, "machine_code": clearAuth.MachineCode,
@@ -58,7 +56,9 @@ func (a *App) sendAgentWSAuthorizationRevocationContext(parent context.Context, 
 				"issued_at": clearAuth.IssuedAt.UTC().Format(time.RFC3339Nano),
 				"expires_at": clearAuth.ExpiresAt.UTC().Format(time.RFC3339Nano),
 			})
-		}
+		})
+		if clearErr != nil { return clearErr }
+		if sentClear { return nil }
 		return writeAgentWSJSON(conn, machineCode, map[string]any{
 			"type": "authorization_revocation.none",
 			"protocol_version": 2,
