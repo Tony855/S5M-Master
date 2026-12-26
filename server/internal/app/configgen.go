@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/binary"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -375,6 +376,44 @@ func marshalProxiesWithoutAliases(proxies []proxyOut) ([]byte, error) {
 	return yaml.Marshal(proxies)
 }
 
+// sourceCIDRReservedDirectRules builds higher-priority DIRECT exceptions for
+// every .1 and .255 host address inside a whole-pool allocation. Mihomo CIDR
+// matchers cannot express a wildcard in the final octet, so each exception is
+// emitted as an exact /32. Bound expansion to avoid pathological /8 or larger
+// pools producing hundreds of thousands of rules and exhausting Agent memory.
+const maxSourceCIDRReservedDirectBlocks = 4096
+
+func sourceCIDRReservedDirectRules(cidr string) ([]string, error) {
+	ip, network, err := net.ParseCIDR(cidr)
+	if err != nil || ip.To4() == nil {
+		return nil, fmt.Errorf("整段来源地址池必须是有效 IPv4 CIDR：%q", cidr)
+	}
+	first := binary.BigEndian.Uint32(network.IP.To4())
+	last := first | ^binary.BigEndian.Uint32(network.Mask)
+	firstBlock := first & 0xffffff00
+	lastBlock := last & 0xffffff00
+	blockCount := (lastBlock-firstBlock)/256 + 1
+	if blockCount > maxSourceCIDRReservedDirectBlocks {
+		return nil, fmt.Errorf("整段地址池 %s 跨越 %d 个 /24 网段，超过 .1/.255 DIRECT 例外规则安全上限 %d；请拆分为较小且不重叠的地址池", network.String(), blockCount, maxSourceCIDRReservedDirectBlocks)
+	}
+	rules := make([]string, 0, int(blockCount)*2)
+	for block := firstBlock; ; block += 256 {
+		for _, suffix := range []uint32{1, 255} {
+			value := block + suffix
+			var raw [4]byte
+			binary.BigEndian.PutUint32(raw[:], value)
+			host := net.IP(raw[:])
+			if network.Contains(host) {
+				rules = append(rules, fmt.Sprintf("SRC-IP-CIDR,%s/32,DIRECT", host.String()))
+			}
+		}
+		if block == lastBlock {
+			break
+		}
+	}
+	return rules, nil
+}
+
 func buildConfigFromProxies(proxies []Proxy, machineCode, secret string) (string, error) {
 	return buildConfigFromProxiesWithMode(proxies, machineCode, secret, "rule", "")
 }
@@ -567,6 +606,15 @@ func buildConfigFromProxiesWithMode(proxies []Proxy, machineCode, secret, routin
 		}
 
 		seenCIDR[canonical] = target
+		// A whole-pool allocation must not proxy any in-pool .1/.255 host.
+		// Emit exact /32 DIRECT rules before its broader SRC-IP-CIDR rule.
+		if ones < 32 {
+			exceptions, exceptionErr := sourceCIDRReservedDirectRules(canonical)
+			if exceptionErr != nil {
+				return "", fmt.Errorf("代理 %q：%w", p.Name, exceptionErr)
+			}
+			rules = append(rules, exceptions...)
+		}
 		rules = append(rules, fmt.Sprintf("SRC-IP-CIDR,%s,%s", canonical, target))
 	}
 
