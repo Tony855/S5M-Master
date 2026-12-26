@@ -340,6 +340,39 @@ func TestAgentWebSocketReconcilesRestartAfterDurableApplyACKBeforeActivation(t *
 	if next.Generation <= snapshot.Generation {
 		t.Fatalf("new Apply generation %d did not advance beyond failed generation %d", next.Generation, snapshot.Generation)
 	}
+
+	// A delayed replay of the old generation's failure receipt must remain
+	// idempotent without terminalizing or otherwise changing the newer Apply.
+	if err := conn.WriteJSON(map[string]any{
+		"type": "config.request", "id": snapshot.RequestID, "config_sha256": "",
+		"failed_apply_receipt_pending": true,
+		"failed_apply_generation": snapshot.Generation,
+		"failed_apply_request_id": snapshot.RequestID,
+		"failed_apply_policy_sha256": snapshot.SHA256,
+		"failed_apply_applied_sha256": snapshot.SHA256,
+		"failed_apply_rollback_state": "not_attempted",
+		"failed_apply_message": failureMessage,
+	}); err != nil { t.Fatalf("replay stale generation failure receipt: %v", err) }
+	var staleReplay map[string]any
+	if err := conn.ReadJSON(&staleReplay); err != nil { t.Fatal(err) }
+	if staleReplay["type"] != "config.activation_failed.acknowledged" ||
+		staleReplay["id"] != snapshot.RequestID ||
+		staleReplay["config_generation"] != float64(snapshot.Generation) ||
+		staleReplay["ok"] != true {
+		t.Fatalf("stale generation failure receipt was not acknowledged against its original identity: %#v", staleReplay)
+	}
+	newer, err := app.store.AgentApplyTransactionByRequestID(ctx, machineCode, next.RequestID)
+	if err != nil { t.Fatal(err) }
+	if newer == nil || newer.Generation != next.Generation || newer.State != "pending" ||
+		newer.ActivationState == "failed" {
+		t.Fatalf("stale generation failure receipt changed newer Apply transaction: %+v", newer)
+	}
+	oldTerminal, err := app.store.AgentApplyTransactionByRequestID(ctx, machineCode, snapshot.RequestID)
+	if err != nil { t.Fatal(err) }
+	if oldTerminal == nil || oldTerminal.Generation != snapshot.Generation ||
+		oldTerminal.ActivationState != "failed" || oldTerminal.ActivationFailureMessage != failureMessage {
+		t.Fatalf("old generation failure terminal changed after stale replay: %+v", oldTerminal)
+	}
 }
 
 func TestPrepareAgentApplySnapshotRejectsChangedSavedDraft(t *testing.T) {
