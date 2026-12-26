@@ -955,7 +955,7 @@ func TestPendingAgentApplyGenerationMustNotRegressLifecycle(t *testing.T) {
 	pending := &AgentApplySnapshot{Generation: 7}
 
 	status := func(mode string, generation uint64, applied uint64, acknowledged uint64, activated uint64) string {
-		return fmt.Sprintf(`{"agent_lifecycle_state_known":true,"agent_lifecycle_mode":%q,"agent_lifecycle_generation":%d,"agent_lifecycle_applied_generation":%d,"agent_lifecycle_acknowledged_generation":%d,"agent_lifecycle_activated_generation":%d,"agent_failed_apply_receipt_pending":false,"runtime_platform":"linux_container","tun_supported":true,"received_at":%d}`,
+		return fmt.Sprintf(`{"agent_lifecycle_state_known":true,"agent_lifecycle_mode":%q,"agent_lifecycle_generation":%d,"agent_lifecycle_applied_generation":%d,"agent_lifecycle_acknowledged_generation":%d,"agent_lifecycle_activated_generation":%d,"agent_failed_apply_generation":0,"agent_failed_apply_receipt_pending":false,"runtime_platform":"linux_container","tun_supported":true,"received_at":%d}`,
 			mode, generation, applied, acknowledged, activated, time.Now().Unix())
 	}
 	if err := app.store.UpdateSettings(map[string]string{
