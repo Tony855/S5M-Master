@@ -161,14 +161,33 @@ assert.match(agentWorkspace[0], /设备信息[\s\S]*授权详情[\s\S]*连接详
   'the selected device detail must separate device, authorization, connection and configuration');
 assert.match(agentWorkspace[0], /设备状态历史及操作结果[\s\S]*agentSessionHistory/,
   'the bottom workspace must show session status history and operation results');
-assert.match(source, /const selectedAgent = computed\(\(\) => agentEntries\.value\.find/);
+assert.ok(source.includes('const selectedAgent = computed(() => filteredAgentEntries.value.find'),
+  'selected device detail must stay inside the active search and filter result');
+assert.ok(source.includes('watch(filteredAgentEntries, (items) => {'),
+  'selection must move to a visible device or clear when filters hide the current device');
+assert.ok(source.includes('const normalizeTelemetryFields = (status, receivedAt) => {') && source.includes('isTelemetryFresh({ telemetryUpdatedAt: timestamp })'),
+  'initial and live telemetry must share freshness normalization');
+assert.ok(source.includes('const agentMihomoStatus = (item) => {'),
+  'Mihomo status must distinguish unknown from explicitly stopped or unhealthy');
+assert.ok(source.includes('invalidateAgentConfigDetail(message.machine_code)'),
+  'binding changes must invalidate cached per-device configuration status');
+assert.ok(source.includes('loadedAt: Date.now()'),
+  'configuration detail must record when the server state was last read');
+assert.ok(agentWorkspace[0].includes('重新读取配置状态'),
+  'configuration detail must allow an explicit refresh after a successful read');
 assert.match(source, /const visibleAgentEntries = computed\(\(\) => filteredAgentEntries\.value\.slice\(0, visibleAgentCount\.value\)\)/,
   'the device table must retain bounded initial rendering');
 assert.match(source, /const loadAgentConfigDetail = async \(code\) => \{[\s\S]*node\.config\.get/,
   'configuration status must be read from the authoritative node configuration endpoint');
 assert.match(source, /needsReview: data\.needs_review === true/,
   'configuration review state must only be displayed when the server explicitly reports it');
-assert.match(source, /appendAgentSessionHistory\(code, queued \? '操作已排队' : '操作结果已返回'/,
-  'operation history must be populated from actual command events');
+assert.ok(source.includes('appendAgentCommandHistory(code, queued, commandID'),
+  'command events must be recorded even when the device is not in the loaded list');
+assert.ok(source.includes('telemetryUpdatedAtLabel: telemetryUpdatedAt'),
+  'telemetry events must not overwrite the last authenticated heartbeat time');
+assert.ok(agentWorkspace[0].includes('aria-pressed="selectedAgentCode === item.code"'),
+  'device selection must be keyboard-operable through a semantic button');
+assert.ok(agentWorkspace[0].includes("selectedAgent.telemetryStale ? '数据已过期'"),
+  'expired telemetry must not be presented as live zero-valued traffic');
 assert.match(css, /\.agent-workspace-grid[\s\S]*@media\(max-width:760px\)/,
   'Agent device workspace must adapt to narrow screens');
