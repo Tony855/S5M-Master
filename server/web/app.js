@@ -2505,7 +2505,7 @@ createApp({
       getUnboundCount, getMachineProxyCount, machineCodeOptionLabel, machineCodeStatus, nodeConfigState, openProxiesForMachine, openNodeConfigForMachine,
       newMachineCode, generatedToken, generating, agentEntries, agentLoading, agentRefreshing, agentSearch, agentStatusFilter, filteredAgentEntries,
       selectedAgentCode, selectedAgent, visibleAgentEntries, showMoreAgentEntries, selectAgentDevice,
-      agentConfigDetails, agentConfigLoading, agentConfigErrors, agentConfigStatus, loadAgentConfigDetail,
+      agentConfigDetails, agentConfigLoading, agentConfigErrors, agentConfigStatus, agentMihomoStatus, loadAgentConfigDetail,
       agentSessionHistory, clearAgentSessionHistory,
       retryingNodeConfigSync, retryNodeConfigSync,
       machineProxyModes, machineProxyModeLoadErrors, machineProxyModeLoading, loadMachineProxyModes,
