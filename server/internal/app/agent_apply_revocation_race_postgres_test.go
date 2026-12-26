@@ -108,24 +108,26 @@ func TestPostgresAgentApplyAndProxyRevocationCommitOrderRaces(t *testing.T) {
 			ackErr    error
 			revokeErr error
 		}
-		results := make(chan result, attempts)
+		results := make([]result, attempts)
 		var wg sync.WaitGroup
 		fixtures := make([]fixture, attempts)
 		for i := 0; i < attempts; i++ {
 			fixtures[i] = makeFixture(fmt.Sprintf("parallel-%d", i))
 			f := fixtures[i]
-			wg.Add(1)
-			go func() {
+			wg.Add(2)
+			go func(index int) {
 				defer wg.Done()
 				<-start
-				ackErr := store.AckAgentApply(ctx, f.machineCode, f.snapshot.RequestID, f.snapshot.Generation, "applied", f.snapshot.SHA256, "none", "applied")
-				revokeErr := revoke(f)
-				results <- result{ackErr: ackErr, revokeErr: revokeErr}
-			}()
+				results[index].ackErr = store.AckAgentApply(ctx, f.machineCode, f.snapshot.RequestID, f.snapshot.Generation, "applied", f.snapshot.SHA256, "none", "applied")
+			}(i)
+			go func(index int) {
+				defer wg.Done()
+				<-start
+				results[index].revokeErr = revoke(f)
+			}(i)
 		}
 		close(start)
 		wg.Wait()
-		close(results)
 		for i, got := range results {
 			if got.revokeErr != nil {
 				t.Errorf("parallel revoke %d failed: %v", i, got.revokeErr)
