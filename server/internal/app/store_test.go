@@ -732,6 +732,19 @@ func TestActivateAgentApplyRequiresExactAcknowledgedSnapshotAndIsIdempotent(t *t
 	if err := store.ActivateAgentApply(ctx,machineCode,"wrong-request",1,policyHash); err == nil {
 		t.Fatal("activation receipt with wrong request ID was accepted")
 	}
+	if err := store.ActivateAgentApply(ctx,machineCode,"request-1",2,policyHash); err == nil {
+		t.Fatal("activation receipt with wrong generation was accepted")
+	}
+	var activationState string
+	if err := store.db.QueryRow(`
+		SELECT activation_state FROM agent_apply_transactions
+		WHERE agent_id=$1::uuid AND generation=1
+	`,agentID).Scan(&activationState); err != nil {
+		t.Fatal(err)
+	}
+	if activationState != "pending" {
+		t.Fatalf("wrong-generation receipt changed generation 1 activation state to %q", activationState)
+	}
 	if err := store.ActivateAgentApply(ctx,machineCode,"request-1",1,policyHash); err != nil {
 		t.Fatalf("activate exact acknowledged snapshot: %v",err)
 	}
