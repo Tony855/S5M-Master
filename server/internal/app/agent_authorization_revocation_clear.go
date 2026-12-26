@@ -161,33 +161,111 @@ func validateAgentAuthorizationRevocationClearAck(ack AgentAuthorizationRevocati
 }
 
 func (s *Store) AcknowledgeAgentAuthorizationRevocationClear(ctx context.Context, ack AgentAuthorizationRevocationClearAck) error {
-	if err:=validateAgentAuthorizationRevocationClearAck(ack);err!=nil{return err}
-	payload,err:=json.Marshal(ack);if err!=nil{return err}
-	digest:=sha256.Sum256(payload)
-	tx,err:=s.db.BeginTxx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
-	var state string;var currentDigest []byte
-	err=tx.QueryRowContext(ctx,`
-		SELECT delivery_state,ack_sha256 FROM agent_authorization_revocation_clear_outbox
+	if err := validateAgentAuthorizationRevocationClearAck(ack); err != nil {
+		return err
+	}
+	payload, err := json.Marshal(ack)
+	if err != nil {
+		return err
+	}
+	digest := sha256.Sum256(payload)
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	// Serialize clear ACK with every new proxy-grant revocation. Revocation
+	// transactions lock this stable identity before advancing its revision and
+	// appending the next durable event.
+	var currentRevision int64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT authorization_revision
+		FROM agent_identities
+		WHERE agent_id=?::uuid AND machine_code=? AND registered_at IS NOT NULL
+		FOR UPDATE
+	`, ack.AgentID, ack.MachineCode).Scan(&currentRevision); err != nil {
+		return fmt.Errorf("clear ACK Agent identity is not registered: %w", err)
+	}
+
+	var state string
+	var currentDigest []byte
+	err = tx.QueryRowContext(ctx, `
+		SELECT delivery_state,ack_sha256
+		FROM agent_authorization_revocation_clear_outbox
 		WHERE clear_authorization_id=?::uuid AND agent_id=?::uuid AND machine_code=?
 		 AND supersedes_event_id=?::uuid AND supersedes_revoke_epoch=?
 		 AND supersedes_authorization_revision=? AND current_authorization_revision=?
 		 AND apply_transaction_id=?::uuid AND apply_request_id=? AND apply_generation=?
 		FOR UPDATE
-	`,ack.ClearAuthorizationID,ack.AgentID,ack.MachineCode,ack.SupersedesEventID,ack.SupersedesRevokeEpoch,
-		ack.SupersedesAuthorizationRevision,ack.CurrentAuthorizationRevision,ack.ApplyTransactionID,ack.ApplyRequestID,ack.ApplyGeneration).Scan(&state,&currentDigest)
-	if err!=nil{return fmt.Errorf("clear ACK does not match a persisted authorization: %w",err)}
-	if state=="acknowledged" {
-		if bytes.Equal(currentDigest,digest[:]) { return tx.Commit() }
+	`, ack.ClearAuthorizationID, ack.AgentID, ack.MachineCode, ack.SupersedesEventID,
+		ack.SupersedesRevokeEpoch, ack.SupersedesAuthorizationRevision,
+		ack.CurrentAuthorizationRevision, ack.ApplyTransactionID, ack.ApplyRequestID,
+		ack.ApplyGeneration).Scan(&state, &currentDigest)
+	if err != nil {
+		return fmt.Errorf("clear ACK does not match a persisted authorization: %w", err)
+	}
+	// Exact retries remain idempotent even if a later revocation has since
+	// committed. They do not consume or acknowledge any newer event.
+	if state == "acknowledged" {
+		if bytes.Equal(currentDigest, digest[:]) {
+			return tx.Commit()
+		}
 		return fmt.Errorf("clear authorization already acknowledged with a different receipt")
 	}
-	if state!="pending" { return fmt.Errorf("clear authorization state is invalid: %s",state) }
-	result,err:=tx.ExecContext(ctx,`
+	if state != "pending" {
+		return fmt.Errorf("clear authorization state is invalid: %s", state)
+	}
+	if currentRevision != ack.CurrentAuthorizationRevision {
+		return fmt.Errorf("clear authorization is stale: Agent authorization revision advanced")
+	}
+
+	var latestEventID, latestDeliveryState string
+	var latestEpoch, latestRevision int64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT event_id::text,revoke_epoch,authorization_revision,delivery_state
+		FROM agent_authorization_revocation_outbox
+		WHERE agent_id=?::uuid
+		ORDER BY revoke_epoch DESC
+		LIMIT 1
+		FOR UPDATE
+	`, ack.AgentID).Scan(&latestEventID, &latestEpoch, &latestRevision, &latestDeliveryState); err != nil {
+		return fmt.Errorf("read latest durable revocation for clear ACK: %w", err)
+	}
+	if latestEventID != ack.SupersedesEventID ||
+		latestEpoch != ack.SupersedesRevokeEpoch ||
+		latestRevision != ack.SupersedesAuthorizationRevision ||
+		latestDeliveryState != "acknowledged" {
+		return fmt.Errorf("clear authorization no longer matches the latest acknowledged revocation")
+	}
+	var hasUnacknowledged bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM agent_authorization_revocation_outbox
+			WHERE agent_id=?::uuid AND delivery_state<>'acknowledged'
+		)
+	`, ack.AgentID).Scan(&hasUnacknowledged); err != nil {
+		return fmt.Errorf("check outstanding revocations before clear ACK: %w", err)
+	}
+	if hasUnacknowledged {
+		return fmt.Errorf("clear authorization cannot be acknowledged while a newer revocation is pending")
+	}
+
+	result, err := tx.ExecContext(ctx, `
 		UPDATE agent_authorization_revocation_clear_outbox
 		SET delivery_state='acknowledged',ack_payload=?::jsonb,ack_sha256=?,acknowledged_at=CURRENT_TIMESTAMP
 		WHERE clear_authorization_id=?::uuid AND delivery_state='pending' AND expires_at>CURRENT_TIMESTAMP
-	`,string(payload),digest[:],ack.ClearAuthorizationID)
-	if err!=nil{return err}
-	n,err:=result.RowsAffected();if err!=nil{return err};if n!=1{return fmt.Errorf("clear authorization expired or was concurrently consumed")}
+	`, string(payload), digest[:], ack.ClearAuthorizationID)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return fmt.Errorf("clear authorization expired or was concurrently consumed")
+	}
 	return tx.Commit()
 }
 
