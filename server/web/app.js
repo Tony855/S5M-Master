@@ -535,7 +535,11 @@ createApp({
       const nodes = Array.isArray(current.remote_nodes) ? current.remote_nodes.slice() : [];
       if (!Number.isInteger(nodeIndex) || nodeIndex < 0 || nodeIndex >= nodes.length) return;
       const previous = nodes[nodeIndex] || {};
-      const healthy = status.mihomo_api_healthy === true || status.mihomo_healthy === true;
+      const apiReported = typeof status.mihomo_api_healthy === 'boolean' || typeof status.mihomo_healthy === 'boolean';
+      const processStopped = status.mihomo_process_running === false;
+      const healthy = apiReported
+        ? (status.mihomo_api_healthy === true || status.mihomo_healthy === true)
+        : (!processStopped && previous.healthy === true);
       const telemetryFields = Number(status.telemetry_received_at_ms) > 0
         ? normalizeTelemetryFields(status, Number(status.telemetry_received_at_ms))
         : null;
@@ -756,21 +760,23 @@ createApp({
                 runtimePlatform: String(status.runtime_platform || previous.runtimePlatform || ''),
                 tunSupportedReported: typeof status.tun_supported === 'boolean',
                 tunSupported: typeof status.tun_supported === 'boolean' ? status.tun_supported : previous.tunSupported,
-                mihomoProcessReported: typeof status.mihomo_process_running === 'boolean',
-                mihomoRunning: status.mihomo_process_running === true,
-                mihomoApiReported: typeof status.mihomo_api_healthy === 'boolean' || typeof status.mihomo_healthy === 'boolean',
-                mihomoApiHealthy: status.mihomo_api_healthy === true || status.mihomo_healthy === true,
+                mihomoProcessReported: typeof status.mihomo_process_running === 'boolean' ? true : previous.mihomoProcessReported === true,
+                mihomoRunning: typeof status.mihomo_process_running === 'boolean' ? status.mihomo_process_running : previous.mihomoRunning === true,
+                mihomoApiReported: (typeof status.mihomo_api_healthy === 'boolean' || typeof status.mihomo_healthy === 'boolean') ? true : previous.mihomoApiReported === true,
+                mihomoApiHealthy: (typeof status.mihomo_api_healthy === 'boolean' || typeof status.mihomo_healthy === 'boolean')
+                  ? (status.mihomo_api_healthy === true || status.mihomo_healthy === true)
+                  : previous.mihomoApiHealthy === true,
                 mihomoVersion: normalizeMihomoVersion(status.mihomo_version || previous.mihomoVersion),
                 // Heartbeats carry the Agent's cached telemetry snapshot, but do not
                 // have the server receive timestamp required to establish freshness.
                 // Only agent.telemetry.updated may advance these displayed metrics.
                 runtimeReported: true,
-                lastError: String(status.last_error || ''),
+                lastError: typeof status.last_error === 'string' ? status.last_error : String(previous.lastError || ''),
                 runtimeMessage: (typeof status.mihomo_process_running === 'boolean' && status.mihomo_process_running === false)
                   ? String(status.last_error || 'Agent 已明确报告 Mihomo 进程未运行')
                   : ((typeof status.mihomo_api_healthy === 'boolean' || typeof status.mihomo_healthy === 'boolean')
                     ? ((status.mihomo_api_healthy === true || status.mihomo_healthy === true) ? '' : String(status.last_error || 'Mihomo API 健康检查未通过'))
-                    : String(status.last_error || '')),
+                    : String(status.last_error || previous.lastError || '')),
                 updated_at: formatAgentTimestamp(receivedAt)
               };
               agentEntries.value.splice(agentIndex, 1, updated);
