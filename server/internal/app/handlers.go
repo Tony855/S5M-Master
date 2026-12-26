@@ -1040,11 +1040,17 @@ var errAgentCredentialLookupUnavailable = errors.New("Agent credential lookup un
 
 // agentMachineFromRequest validates the per-machine JWT and confirms its dedicated token is still active.
 func (a *App) agentMachineFromRequest(r *http.Request) (string, error) {
+	return a.agentMachineFromRequestContext(r.Context(), r)
+}
+
+func (a *App) agentMachineFromRequestContext(parent context.Context, r *http.Request) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
 	identity, err := agent.ParseBearerToken(r.Header.Get("Authorization"), a.jwtKey)
 	if err != nil {
 		return "", err
 	}
-	machineToken, legacyToken, err := a.store.AgentMachineCredential(identity.MachineCode)
+	machineToken, legacyToken, err := a.store.AgentMachineCredentialContext(ctx, identity.MachineCode)
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", errAgentCredentialLookupUnavailable, err)
 	}
