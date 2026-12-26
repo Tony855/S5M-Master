@@ -1945,6 +1945,37 @@ func TestEnsureV2NetDirectRuleDeduplicatesExistingRules(t *testing.T) {
 	if fmt.Sprint(rules) != fmt.Sprint(want) { t.Fatalf("unexpected deduplicated rule order: %#v", rules) }
 }
 
+
+func TestEnsureV2NetDirectRuleForIPControllerPreservesExistingExactRule(t *testing.T) {
+	cfg := map[string]interface{}{"rules": []interface{}{
+		"DOMAIN,bind.v2net.cc,DIRECT",
+		"DOMAIN,example.com,DIRECT",
+		"DOMAIN-SUFFIX,v2net.cc,DIRECT",
+		"MATCH,Proxy",
+	}}
+	if !ensureV2NetDirectRule(cfg, "203.0.113.8") {
+		t.Fatal("expected v2net suffix rule to move ahead of unrelated rules")
+	}
+	rules := cfg["rules"].([]interface{})
+	want := []interface{}{
+		"DOMAIN,bind.v2net.cc,DIRECT",
+		"DOMAIN-SUFFIX,v2net.cc,DIRECT",
+		"DOMAIN,example.com,DIRECT",
+		"MATCH,Proxy",
+	}
+	if fmt.Sprint(rules) != fmt.Sprint(want) {
+		t.Fatalf("unexpected IP-controller rule order: %#v", rules)
+	}
+	for _, raw := range rules {
+		if raw == "DOMAIN,203.0.113.8,DIRECT" {
+			t.Fatal("literal-IP controller must not produce a DOMAIN rule")
+		}
+	}
+	if ensureV2NetDirectRule(cfg, "203.0.113.8") {
+		t.Fatal("correctly placed IP-controller direct rules should be idempotent")
+	}
+}
+
 func TestEnsureV2NetDNSBootstrapPreservesV2NetDirectSuffixAndUsesOrdinaryDNS(t *testing.T) {
 	cfg := map[string]interface{}{
 		"dns": map[string]interface{}{
