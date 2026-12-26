@@ -1558,6 +1558,18 @@ func TestGetNodeConfigRemovesExplicitProxyListeners(t *testing.T) {
 	}
 }
 
+
+func TestBuildNodeConfigCandidateRejectsDuplicateYAMLKeys(t *testing.T) {
+	app, code, _ := websocketTestApp(t)
+	duplicateYAML := "secret: node-secret\ntun:\n  enable: true\ndns:\n  enable: true\nproxy-groups:\n  - name: CUSTOM\n    type: select\n    proxies: [DIRECT]\nproxy-groups:\n  - name: SHADOW\n    type: select\n    proxies: [DIRECT]\n"
+	if err := app.store.SaveNodeConfig(code, duplicateYAML); err != nil {
+		t.Fatalf("save duplicate-key fixture: %v", err)
+	}
+	if _, _, err := app.buildNodeConfigCandidateContext(context.Background(), code); err == nil || !strings.Contains(err.Error(), "歧义") {
+		t.Fatalf("candidate builder error = %v, want duplicate-key ambiguity rejection", err)
+	}
+}
+
 func TestSaveNodeConfigReportsYAMLParseError(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-yaml-error.db"))
 	if err != nil {
