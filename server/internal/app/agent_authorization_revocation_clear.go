@@ -149,6 +149,83 @@ func (s *Store) PendingAgentAuthorizationRevocationClear(ctx context.Context, ma
 	return &out,nil
 }
 
+
+// sendPendingAgentAuthorizationRevocationClear holds the stable Agent identity
+// lock through the bounded WebSocket write. This serializes clear delivery with
+// new grant revocations and prevents a leased-but-unacknowledged event from
+// being bypassed when another session polls the same Agent.
+func (s *Store) sendPendingAgentAuthorizationRevocationClear(
+	ctx context.Context,
+	machineCode string,
+	send func(*AgentAuthorizationRevocationClear) error,
+) (bool, error) {
+	machineCode = strings.TrimSpace(machineCode)
+	if machineCode == "" || send == nil {
+		return false, fmt.Errorf("Agent machine_code and clear delivery callback are required")
+	}
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+
+	var agentID string
+	if err := tx.QueryRowContext(ctx, `
+		SELECT agent_id::text FROM agent_identities
+		WHERE machine_code=?
+		FOR UPDATE
+	`, machineCode).Scan(&agentID); err != nil {
+		return false, fmt.Errorf("lock Agent identity before clear delivery: %w", err)
+	}
+
+	var hasUnacknowledged bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM agent_authorization_revocation_outbox
+			WHERE agent_id=?::uuid AND delivery_state<>'acknowledged'
+		)
+	`, agentID).Scan(&hasUnacknowledged); err != nil {
+		return false, fmt.Errorf("check outstanding revocations before clear delivery: %w", err)
+	}
+	if hasUnacknowledged {
+		return false, nil
+	}
+
+	var out AgentAuthorizationRevocationClear
+	err = tx.QueryRowContext(ctx, `
+		UPDATE agent_authorization_revocation_clear_outbox
+		SET issued_at=CURRENT_TIMESTAMP, expires_at=CURRENT_TIMESTAMP + INTERVAL '5 minutes'
+		WHERE clear_authorization_id=(
+			SELECT clear_authorization_id FROM agent_authorization_revocation_clear_outbox
+			WHERE machine_code=? AND delivery_state='pending'
+			  AND supersedes_event_id=(
+				SELECT event_id FROM agent_authorization_revocation_outbox
+				WHERE agent_id=?::uuid
+				ORDER BY revoke_epoch DESC LIMIT 1
+			  )
+			ORDER BY created_at DESC LIMIT 1 FOR UPDATE
+		)
+		RETURNING clear_authorization_id::text,agent_id::text,machine_code,supersedes_event_id::text,
+			supersedes_revoke_epoch,supersedes_authorization_revision,current_authorization_revision,
+			grant_set_sha256,apply_transaction_id::text,apply_request_id,apply_generation,issued_at,expires_at
+	`, machineCode, agentID).Scan(&out.ClearAuthorizationID,&out.AgentID,&out.MachineCode,&out.SupersedesEventID,
+		&out.SupersedesRevokeEpoch,&out.SupersedesAuthorizationRevision,&out.CurrentAuthorizationRevision,
+		&out.GrantSetSHA256,&out.ApplyTransactionID,&out.ApplyRequestID,&out.ApplyGeneration,&out.IssuedAt,&out.ExpiresAt)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("load pending Agent revocation clear authorization: %w", err)
+	}
+	if err := send(&out); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit Agent revocation clear delivery: %w", err)
+	}
+	return true, nil
+}
+
 func validateAgentAuthorizationRevocationClearAck(ack AgentAuthorizationRevocationClearAck) error {
 	if ack.ProtocolVersion!=2 || strings.TrimSpace(ack.ClearAuthorizationID)=="" ||
 		strings.TrimSpace(ack.AgentID)=="" || strings.TrimSpace(ack.MachineCode)=="" ||
