@@ -1519,6 +1519,8 @@ func TestGetNodeConfigRemovesExplicitProxyListeners(t *testing.T) {
 
 	var response struct {
 		YAML string `json:"config_yaml"`
+		CandidateSHA256 string `json:"candidate_sha256"`
+		NeedsReview bool `json:"needs_review"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 		t.Fatalf("decode node config response: %v", err)
@@ -1548,8 +1550,11 @@ func TestGetNodeConfigRemovesExplicitProxyListeners(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read persisted node config: %v", err)
 	}
-	if stored == nil || stored.YAML != response.YAML {
-		t.Fatalf("normalized config was not persisted: stored=%#v response=%q", stored, response.YAML)
+	if stored == nil || stored.YAML != staleYAML {
+		t.Fatalf("GET must not auto-approve a changed managed candidate: stored=%#v", stored)
+	}
+	if !response.NeedsReview || len(response.CandidateSHA256) != 64 {
+		t.Fatalf("changed candidate must carry a review gate and SHA-256: %+v", response)
 	}
 }
 
