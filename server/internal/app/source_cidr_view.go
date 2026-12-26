@@ -17,6 +17,7 @@ type AgentSourceRoutingView struct {
 type AgentSourceRoutingProxy struct {
 	ProxyID              int64  `json:"proxy_id"`
 	Name                 string `json:"name"`
+	Mode                 string `json:"mode"`
 	Enabled              bool   `json:"enabled"`
 	Selected             bool   `json:"selected"`
 	PoolID               int64  `json:"pool_id,omitempty"`
@@ -83,7 +84,7 @@ func (s *Store) GetAgentSourceRoutingContext(ctx context.Context, machineCode st
 	}
 
 	proxyRows, err := s.db.QueryContext(ctx, `
-		SELECT p.id, p.name, p.enabled,
+		SELECT p.id, p.name, p.mode, p.enabled,
 		       (b.proxy_id IS NOT NULL),
 		       COALESCE(a.pool_id, 0),
 		       COALESCE(a.allocation_mode, ''),
@@ -105,7 +106,7 @@ func (s *Store) GetAgentSourceRoutingContext(ctx context.Context, machineCode st
 	for proxyRows.Next() {
 		var item AgentSourceRoutingProxy
 		if err := proxyRows.Scan(
-			&item.ProxyID, &item.Name, &item.Enabled, &item.Selected,
+			&item.ProxyID, &item.Name, &item.Mode, &item.Enabled, &item.Selected,
 			&item.PoolID, &item.AllocationMode, &item.SourceCIDR,
 			&item.LegacySourceCIDR, &item.LegacyMigrationState,
 		); err != nil {
