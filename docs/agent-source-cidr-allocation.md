@@ -10,7 +10,7 @@
 
 实现以下完整能力：
 
-- 每台 Agent 设备独立配置一个 IPv4 CIDR 来源地址池。
+- 每台 Agent 设备可配置多个互不重叠的 IPv4 CIDR 来源地址池；每个地址池独立启用/停用并单独管理。
 - 一台设备可关联多个代理；同一代理可关联多台设备。
 - 每条设备—代理关系支持 `single`（自动分配稳定 /32）和 `pool`（独占设备完整地址池）两种模式。
 - 同一设备内有效分配不得相同或 CIDR 重叠；不同设备的地址池彼此独立，可以重复。
@@ -45,16 +45,22 @@ Mihomo 的 `SRC-IP-CIDR` 匹配的是 Mihomo 实际收到的流量源 IP。主�
 
 - `agent_identities`：设备稳定身份，继续作为设备主键来源。
 - `proxy_agent_bindings`：唯一授权关系，继续表达设备与代理的多对多关联。
-- `agent_source_cidr_pools`：每台设备一个地址池。
+- `agent_source_cidr_pools`：每台设备可拥有多个地址池，每个池有独立 ID、名称、CIDR、启用状态和版本。
 - `agent_proxy_source_allocations`：每条设备—代理关系一个有效分配及历史记录。
 
 建议字段：
 
 **agent_source_cidr_pools**
-- `agent_id UUID PRIMARY KEY REFERENCES agent_identities(agent_id)`
+- `id BIGINT GENERATED ... PRIMARY KEY`
+- `agent_id UUID NOT NULL REFERENCES agent_identities(agent_id)`
+- `name TEXT NOT NULL`
 - `source_cidr CIDR NOT NULL`
+- `enabled BOOLEAN NOT NULL DEFAULT TRUE`
 - `revision BIGINT NOT NULL`
 - `updated_at TIMESTAMPTZ NOT NULL`
+- 同一设备内地址池 CIDR 不允许相同或重叠；由锁定设备行后的事务统一校验。
+
+**agent_proxy_source_allocations** 另增加 `pool_id BIGINT NOT NULL REFERENCES agent_source_cidr_pools(id)`；每条设备—代理分配明确属于一个池。一个设备可以有多个不重叠池，单 IP 模式只在选定池中分配，整段模式只独占选定的一个池，不锁定设备其他不重叠地址池。
 
 **agent_proxy_source_allocations**
 - `id BIGINT GENERATED ... PRIMARY KEY`
@@ -72,16 +78,16 @@ Mihomo 的 `SRC-IP-CIDR` 匹配的是 Mihomo 实际收到的流量源 IP。主�
 **single 模式**
 - 分配一个稳定 IPv4 /32。
 - 优先保留该设备—代理关系当前仍在地址池内且未冲突的有效分配。
-- 新分配从地址池内选择最小可用主机地址；跳过 IPv4 网络地址、广播地址和已占用地址。
-- 地址池耗尽、地址池无可用主机地址、地址池变更导致现有分配无法保留时，预览必须给出具体变化/冲突；提交不得静默迁移。
+- 新分配从该代理选定的地址池内选择最小可用主机地址；跳过 IPv4 网络地址、广播地址、末段为 `.1`、末段为 `.255` 的地址和已占用地址。`.1` 和 `.255` 是额外保留策略，即使某个 CIDR 的它们不是该 CIDR 的网络/广播地址也不分配。
+- 所选地址池耗尽、没有符合保留策略的可用主机地址、地址池变更导致现有分配无法保留时，预览必须给出具体变化/冲突；提交不得静默迁移。
 
 **pool 模式**
-- 该代理独占设备完整地址池，分配 CIDR 必须等于设备池 CIDR。
-- 同一设备不能同时存在其他 active single 或 pool 分配。
+- 该代理独占它选定的一个完整地址池，分配 CIDR 必须等于该池 CIDR；同一设备的其他不重叠地址池仍可分配给其他代理。
+- 同一池不能同时存在其他 active single 或 pool 分配；同一设备的其他不重叠池不受影响。
 - 切换到 pool 模式前，若其他代理仍占用该设备地址池中的地址，必须先在同一次预览/确认操作中处理冲突；不允许重叠共存。
 
 **通用约束**
-- 同一设备内任何两个 active 分配不得相同或重叠，包括父子网关系。
+- 同一设备内任何两个地址池不得相同或重叠；任何两个 active 分配也不得相同或重叠，包括父子网关系。
 - 不同设备可使用相同 CIDR。
 - 解绑时将分配标记为 released，保留历史；重新关联时按确定的稳定复用规则复用仍空闲且在池内的历史分配，否则重新分配。
 - 地址池不设置隐式默认值；管理员逐设备配置。
@@ -95,7 +101,7 @@ flowchart TD
   PREVIEW --> VALIDATE[校验授权、池范围、容量与 CIDR 重叠]
   VALIDATE --> CONFIRM[管理员显式确认]
   CONFIRM --> TX[单设备数据库事务]
-  TX --> POOL[保存设备地址池]
+  TX --> POOL[保存设备多个地址池]
   TX --> BIND[更新现有 proxy_agent_bindings]
   TX --> ALLOC[保存/释放设备-代理地址分配]
   TX --> REVIEW[标记该设备候选配置待复核]
@@ -121,8 +127,8 @@ flowchart LR
 
 设备中心接口建议：
 
-- `GET /api/v1/nodes/{code}/source-routing`：读取设备地址池、revision、当前代理授权和分配状态。
-- `POST /api/v1/nodes/{code}/source-routing/preview`：预览池/代理/模式变化，返回新增、保留、释放、重分配和冲突。
+- `GET /api/v1/nodes/{code}/source-routing`：读取设备全部地址池、各池 revision、当前代理授权和分配状态。
+- `POST /api/v1/nodes/{code}/source-routing/preview`：预览地址池集合/代理/模式/池选择变化，返回新增、保留、释放、重分配和冲突。
 - `PUT /api/v1/nodes/{code}/source-routing`：提交已确认的变更，要求 `expected_revision` 与当前版本一致。
 
 提交必须：
@@ -170,9 +176,9 @@ flowchart LR
 
 ## 9. 验证矩阵
 
-- IPv4 CIDR 语法、规范化、非法地址族、边界前缀、网络/广播地址。
+- IPv4 CIDR 语法、规范化、非法地址族、边界前缀、网络/广播地址、额外 `.1`/`.255` 保留地址。
 - 最低可用地址、稳定复用、耗尽、释放后复用。
-- 同一设备重复 /32、父子 CIDR 重叠、pool 与 single 冲突。
+- 同一设备多个地址池重叠、同一设备重复 /32、父子 CIDR 重叠、同池 pool 与 single 冲突、不同池独立分配。
 - 不同设备使用相同地址池。
 - 单设备多代理、同代理多设备、跨设备更新不误撤销其他授权。
 - 模式切换、地址池扩缩、revision 过期、并发提交、事务中途失败回滚。
