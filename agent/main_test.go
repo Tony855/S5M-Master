@@ -740,7 +740,7 @@ func TestVerifyMihomoRuntimeRules(t *testing.T) {
 }
 
 func TestVerifyMihomoRuntimeRuleProviders(t *testing.T) {
-	config := []byte("rule-providers:\\n  google:\\n    type: inline\\n    behavior: domain\\n    payload: []\\n  private:\\n    type: file\\n    behavior: classical\\n    path: ./private.yaml\\n")
+	config := []byte("rule-providers:\n  google:\n    type: inline\n    behavior: domain\n    payload: []\n  private:\n    type: file\n    behavior: classical\n    path: ./private.yaml\n")
 	tests := []struct {
 		name    string
 		status  int
@@ -780,7 +780,7 @@ func TestVerifyMihomoRuntimeRuleProvidersSkipsEmptyConfig(t *testing.T) {
 		called = true
 	}))
 	defer server.Close()
-	if err := verifyMihomoRuntimeRuleProviders(server.Client(), server.URL, "test-secret", []byte("rules:\\n  - MATCH,DIRECT\\n")); err != nil {
+	if err := verifyMihomoRuntimeRuleProviders(server.Client(), server.URL, "test-secret", []byte("rules:\n  - MATCH,DIRECT\n")); err != nil {
 		t.Fatalf("provider-free config returned error: %v", err)
 	}
 	if called {
@@ -2625,7 +2625,7 @@ func TestLoadOrCreateMachineIDFallbackConcurrentCallersShareIdentity(t *testing.
 func TestCommitRouteConfigDetectsPostRenameDurabilityFailure(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	candidate := []byte("tun:\\n  route-exclude-address: [198.51.100.20/32]\\n")
+	candidate := []byte("tun:\n  route-exclude-address: [198.51.100.20/32]\n")
 	injected := errors.New("injected directory fsync failure after rename")
 	committed, err := commitRouteConfig(path, candidate, func(path string, data []byte, mode os.FileMode) error {
 		if err := os.WriteFile(path, data, mode); err != nil {
@@ -2961,7 +2961,7 @@ rules:
 		t.Fatal(readErr)
 	}
 	if string(got) != string(oldConfig) {
-		t.Fatalf("route exclusion failure replaced the active config:\\n%s", got)
+		t.Fatalf("route exclusion failure replaced the active config:\n%s", got)
 	}
 	if _, statErr := os.Stat(mainPath + ".tmp"); !os.IsNotExist(statErr) {
 		t.Fatalf("route exclusion failure left a candidate file: stat err=%v", statErr)
