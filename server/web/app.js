@@ -170,13 +170,13 @@ createApp({
     const agentSessionHistory = ref([]);
     let agentSessionHistorySequence = 0;
     const agentCommandHistoryKeys = new Set();
-    const appendAgentCommandHistory = (code, queued, commandID, commandStatus, detail, at) => {
-      const eventKey = [String(code || ''), String(commandID || ''), queued ? 'queued' : 'result', String(commandStatus || ''), Number(at) || 0].join(':');
+    const appendAgentCommandHistory = (code, queued, commandID, commandType, commandStatus, detail, at) => {
+      const eventKey = [String(code || ''), String(commandID || Number(at) || ''), queued ? 'queued' : String(commandStatus || 'unknown')].join(':');
       if (agentCommandHistoryKeys.has(eventKey)) return;
       agentCommandHistoryKeys.add(eventKey);
       if (agentCommandHistoryKeys.size > 300) agentCommandHistoryKeys.delete(agentCommandHistoryKeys.values().next().value);
       appendAgentSessionHistory(code, queued ? '操作已排队' : '操作结果已返回',
-        String(commandStatus || '设备操作') + '：' + String(detail || (queued ? '等待设备执行' : '未知结果')), at);
+        String(commandType || '设备操作') + '：' + String(detail || (queued ? '等待设备执行' : commandStatus || '未知结果')), at);
     };
     const appendAgentSessionHistory = (code, title, detail, at = Date.now()) => {
       const machineCode = String(code || '').trim();
@@ -199,6 +199,18 @@ createApp({
       if (!detail) return { label: '未读取', className: 'is-muted' };
       if (detail.needsReview) return { label: '待复核', className: 'is-warning' };
       return detail.hasConfig ? { label: '已加载', className: 'is-good' } : { label: '未配置', className: 'is-muted' };
+    };
+    const agentMihomoStatus = (item) => {
+      if (!item || !item.online) return '设备离线，状态未知';
+      if (item.mihomoProcessReported && item.mihomoRunning === false) return '进程未运行';
+      if (item.mihomoProcessReported && item.mihomoRunning === true) {
+        if (item.mihomoApiReported && item.mihomoApiHealthy) return '运行正常';
+        if (item.mihomoApiReported && !item.mihomoApiHealthy) return '进程运行中，API 健康检查未通过';
+        return '进程运行中，API 状态未知';
+      }
+      if (item.mihomoApiReported && item.mihomoApiHealthy) return 'API 健康检查正常';
+      if (item.mihomoApiReported && !item.mihomoApiHealthy) return 'API 健康检查未通过';
+      return '状态未知';
     };
     const selectedAgent = computed(() => filteredAgentEntries.value.find(item => item.code === selectedAgentCode.value) || null);
     const filteredAgentEntries = computed(() => {
@@ -524,6 +536,9 @@ createApp({
       if (!Number.isInteger(nodeIndex) || nodeIndex < 0 || nodeIndex >= nodes.length) return;
       const previous = nodes[nodeIndex] || {};
       const healthy = status.mihomo_api_healthy === true || status.mihomo_healthy === true;
+      const telemetryFields = Number(status.telemetry_received_at_ms) > 0
+        ? normalizeTelemetryFields(status, Number(status.telemetry_received_at_ms))
+        : null;
       nodes.splice(nodeIndex, 1, {
         ...previous,
         hostname: String(status.hostname || previous.hostname || ''),
@@ -533,15 +548,10 @@ createApp({
         mihomo_version: status.mihomo_version || previous.mihomo_version || '',
         // Heartbeat/status events must not refresh or overwrite telemetry. Only
         // an explicit server receive timestamp can advance the telemetry sample.
-        ...(Number(status.telemetry_received_at_ms) > 0 ? {
-          connections: status.telemetry_stale === true ? 0 : Math.max(0, Number(status.connections) || 0),
-          downloadSpeed: status.telemetry_stale === true ? 0 : Math.max(0, Number(status.download_speed) || 0),
-          uploadSpeed: status.telemetry_stale === true ? 0 : Math.max(0, Number(status.upload_speed) || 0),
+        ...(telemetryFields ? {
+          ...telemetryFields,
           downloadTotal: Number.isFinite(Number(status.download_total)) ? Math.max(0, Number(status.download_total)) : Math.max(0, Number(previous.downloadTotal) || 0),
-          uploadTotal: Number.isFinite(Number(status.upload_total)) ? Math.max(0, Number(status.upload_total)) : Math.max(0, Number(previous.uploadTotal) || 0),
-          telemetryStale: status.telemetry_stale === true,
-          telemetrySampledAt: Number(status.telemetry_sampled_at_ms) > 0 ? Number(status.telemetry_sampled_at_ms) : Number(previous.telemetrySampledAt) || 0,
-          telemetryUpdatedAt: Number(status.telemetry_received_at_ms)
+          uploadTotal: Number.isFinite(Number(status.upload_total)) ? Math.max(0, Number(status.upload_total)) : Math.max(0, Number(previous.uploadTotal) || 0)
         } : {}),
         last_seen: lastSeen,
         updated_at: formatAgentTimestamp(lastSeen),
@@ -756,9 +766,11 @@ createApp({
                 // Only agent.telemetry.updated may advance these displayed metrics.
                 runtimeReported: true,
                 lastError: String(status.last_error || ''),
-                runtimeMessage: status.mihomo_process_running === true && status.mihomo_api_healthy !== true && status.mihomo_healthy !== true
-                  ? String(status.last_error || 'Mihomo 进程运行中，但 API 健康检查未通过')
-                  : ((status.mihomo_api_healthy === true || status.mihomo_healthy === true) ? '' : String(status.last_error || 'Agent 已连接，但 Mihomo API 健康检查未通过')),
+                runtimeMessage: (typeof status.mihomo_process_running === 'boolean' && status.mihomo_process_running === false)
+                  ? String(status.last_error || 'Agent 已明确报告 Mihomo 进程未运行')
+                  : ((typeof status.mihomo_api_healthy === 'boolean' || typeof status.mihomo_healthy === 'boolean')
+                    ? ((status.mihomo_api_healthy === true || status.mihomo_healthy === true) ? '' : String(status.last_error || 'Mihomo API 健康检查未通过'))
+                    : String(status.last_error || '')),
                 updated_at: formatAgentTimestamp(receivedAt)
               };
               agentEntries.value.splice(agentIndex, 1, updated);
@@ -832,7 +844,7 @@ createApp({
             const commandID = String(message.command_id || '');
             const eventAtMs = Number(message.at_ms) || (Number(message.at) > 0 ? Number(message.at) * 1000 : Date.now());
             const eventCommandStatus = queued ? 'queued' : String(message.status || 'unknown');
-            appendAgentCommandHistory(code, queued, commandID, eventCommandStatus,
+            appendAgentCommandHistory(code, queued, commandID, String(message.command_type || ''), eventCommandStatus,
               queued ? '等待设备执行' : String(message.message || eventCommandStatus), eventAtMs);
             if (index >= 0) {
               const previous = agentEntries.value[index];
