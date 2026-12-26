@@ -26,7 +26,7 @@ func TestAgentControlPlaneResolverUsesSystemDNSByDefaultOnRouterOS(t *testing.T)
 	t.Setenv("S5M_ROUTEROS", "1")
 	t.Setenv("S5M_ROUTEROS_CONTROL_DNS", "")
 	if got := agentControlPlaneResolver(); got != net.DefaultResolver {
-		t.Fatal("RouterOS control-plane DNS must not depend on the Mihomo listener")
+		t.Fatal("RouterOS control-plane DNS must retain its system resolver when no explicit DNS override is configured")
 	}
 }
 
@@ -53,10 +53,100 @@ func TestAgentControlPlaneResolverHonorsIndependentExplicitDNSOnRouterOS(t *test
 	}
 }
 
-func TestAgentControlPlaneResolverUsesSystemDNSOutsideRouterOS(t *testing.T) {
+func TestAgentControlPlaneResolverUsesBoundSystemDNSOnLinux(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux socket binding is only used by standard Linux Agent images")
+	}
 	t.Setenv("S5M_ROUTEROS", "0")
-	if got := agentControlPlaneResolver(); got != net.DefaultResolver {
-		t.Fatal("non-RouterOS Agent must retain the platform system resolver")
+	t.Setenv("S5M_ROUTEROS_CONTROL_DNS", "")
+
+	resolver := agentControlPlaneResolver()
+	if resolver == net.DefaultResolver || !resolver.PreferGo || resolver.Dial == nil {
+		t.Fatal("standard Linux Agent must use the Go system-config resolver with an explicitly bound DNS dial path")
+	}
+
+	oldSetter := setAgentControlPlaneSocketDevice
+	oldOverride := agentControlPlaneInterfaceOverrideForTest
+	var boundDevice string
+	setAgentControlPlaneSocketDevice = func(_ int, device string) error {
+		boundDevice = device
+		return nil
+	}
+	agentControlPlaneInterfaceOverrideForTest = ""
+	t.Cleanup(func() {
+		setAgentControlPlaneSocketDevice = oldSetter
+		agentControlPlaneInterfaceOverrideForTest = oldOverride
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	conn, err := resolver.Dial(ctx, "udp", "109.176.19.70:53")
+	if err != nil {
+		t.Fatalf("dial through control-plane resolver: %v", err)
+	}
+	_ = conn.Close()
+	if boundDevice != "eth0" {
+		t.Fatalf("control-plane DNS socket bound to %q, want eth0", boundDevice)
+	}
+}
+
+func TestAgentControlPlaneSocketControlSkipsRouterOSAndLoopback(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux socket binding is only used by standard Linux Agent images")
+	}
+	oldSetter := setAgentControlPlaneSocketDevice
+	oldOverride := agentControlPlaneInterfaceOverrideForTest
+	calls := 0
+	setAgentControlPlaneSocketDevice = func(_ int, _ string) error {
+		calls++
+		return nil
+	}
+	t.Cleanup(func() {
+		setAgentControlPlaneSocketDevice = oldSetter
+		agentControlPlaneInterfaceOverrideForTest = oldOverride
+	})
+
+	listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.ParseIP("127.0.0.1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	raw, err := listener.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("S5M_ROUTEROS", "1")
+	agentControlPlaneInterfaceOverrideForTest = ""
+	if err := agentControlPlaneSocketControl("tcp", "109.176.19.70:443", raw); err != nil {
+		t.Fatalf("RouterOS socket control: %v", err)
+	}
+	if calls != 0 {
+		t.Fatal("RouterOS must not inherit the Linux eth0 binding")
+	}
+
+	t.Setenv("S5M_ROUTEROS", "0")
+	if err := agentControlPlaneSocketControl("tcp", "127.0.0.1:8080", raw); err != nil {
+		t.Fatalf("loopback socket control: %v", err)
+	}
+	if calls != 0 {
+		t.Fatal("loopback sockets must remain on loopback")
+	}
+}
+
+func TestAgentHTTPClientDoesNotUseEnvironmentProxy(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:3128")
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:3128")
+	client := newAgentHTTPClient(5 * time.Second)
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("unexpected HTTP transport type: %T", client.Transport)
+	}
+	if transport.Proxy != nil {
+		t.Fatal("control-plane HTTP must not inherit environment proxy settings")
+	}
+	if newAgentWebSocketDialer().Proxy != nil {
+		t.Fatal("control-plane WebSocket must not use an environment proxy")
 	}
 }
 
@@ -1907,187 +1997,146 @@ func TestApplyAgentControlErrorNoopWhenEmpty(t *testing.T) {
 	}
 }
 
-func TestEnsureV2NetDirectRulePrecedesMatchAndIsIdempotent(t *testing.T) {
-	cfg := map[string]interface{}{"rules": []interface{}{"DOMAIN,example.com,Proxy", "MATCH,Proxy"}}
-	if !ensureV2NetDirectRule(cfg) { t.Fatal("expected v2net.cc direct rules to be inserted") }
-	rules := cfg["rules"].([]interface{})
-	want := []interface{}{"DOMAIN,bind.v2net.cc,DIRECT", "DOMAIN-SUFFIX,v2net.cc,DIRECT", "DOMAIN,example.com,Proxy", "MATCH,Proxy"}
-	if fmt.Sprint(rules) != fmt.Sprint(want) { t.Fatalf("unexpected rule order: %#v", rules) }
-	if ensureV2NetDirectRule(cfg) { t.Fatal("correctly placed direct rules should be idempotent") }
-}
-
-func TestEnsureV2NetDirectRuleAddsRulesWhenMissing(t *testing.T) {
-	cfg := map[string]interface{}{}
-	if !ensureV2NetDirectRule(cfg) { t.Fatal("expected direct rules to be added when rules block is missing") }
-	rules, ok := cfg["rules"].([]interface{})
-	want := []interface{}{"DOMAIN,bind.v2net.cc,DIRECT", "DOMAIN-SUFFIX,v2net.cc,DIRECT"}
-	if !ok || fmt.Sprint(rules) != fmt.Sprint(want) { t.Fatalf("unexpected rules: %#v", cfg["rules"]) }
-}
-
-func TestEnsureV2NetDirectRuleMovesRulesBeforeMatch(t *testing.T) {
-	cfg := map[string]interface{}{"rules": []interface{}{"MATCH,Proxy", "DOMAIN,bind.v2net.cc,DIRECT", "DOMAIN,example.com,DIRECT"}}
-	if !ensureV2NetDirectRule(cfg) { t.Fatal("expected direct rules to be moved before MATCH") }
-	rules := cfg["rules"].([]interface{})
-	want := []interface{}{"DOMAIN,bind.v2net.cc,DIRECT", "DOMAIN-SUFFIX,v2net.cc,DIRECT", "MATCH,Proxy", "DOMAIN,example.com,DIRECT"}
-	if fmt.Sprint(rules) != fmt.Sprint(want) { t.Fatalf("unexpected rule order after repair: %#v", rules) }
-	if ensureV2NetDirectRule(cfg) { t.Fatal("correctly placed direct rules should remain unchanged") }
-}
-
-func TestEnsureV2NetDirectRuleDeduplicatesExistingRules(t *testing.T) {
-	cfg := map[string]interface{}{"rules": []interface{}{
-		"DOMAIN,bind.v2net.cc,DIRECT", "DOMAIN,example.com,DIRECT",
-		"DOMAIN,bind.v2net.cc,DIRECT", "DOMAIN-SUFFIX,v2net.cc,DIRECT",
-		"MATCH,Proxy", "DOMAIN-SUFFIX,v2net.cc,DIRECT",
-	}}
-	if !ensureV2NetDirectRule(cfg) { t.Fatal("expected duplicate direct rules to be normalized") }
-	rules := cfg["rules"].([]interface{})
-	want := []interface{}{"DOMAIN,bind.v2net.cc,DIRECT", "DOMAIN-SUFFIX,v2net.cc,DIRECT", "DOMAIN,example.com,DIRECT", "MATCH,Proxy"}
-	if fmt.Sprint(rules) != fmt.Sprint(want) { t.Fatalf("unexpected deduplicated rule order: %#v", rules) }
-}
-
-
-func TestEnsureV2NetDirectRuleForIPControllerPreservesExistingExactRule(t *testing.T) {
+func TestEnsureV2NetDirectRuleNormalizesToOneSuffixRule(t *testing.T) {
 	cfg := map[string]interface{}{"rules": []interface{}{
 		"DOMAIN,bind.v2net.cc,DIRECT",
-		"DOMAIN,example.com,DIRECT",
+		"DOMAIN,v2net.cc,DIRECT",
+		"DOMAIN-SUFFIX,foo.v2net.cc,DIRECT",
 		"DOMAIN-SUFFIX,v2net.cc,DIRECT",
-		"MATCH,Proxy",
+		"DOMAIN,example.com,DIRECT",
+		"MATCH,REJECT",
 	}}
-	if !ensureV2NetDirectRule(cfg, "203.0.113.8") {
-		t.Fatal("expected v2net suffix rule to move ahead of unrelated rules")
+	if !ensureV2NetDirectRule(cfg, "bind.v2net.cc") {
+		t.Fatal("expected legacy v2net direct rules to be normalized")
 	}
 	rules := cfg["rules"].([]interface{})
 	want := []interface{}{
-		"DOMAIN,bind.v2net.cc,DIRECT",
 		"DOMAIN-SUFFIX,v2net.cc,DIRECT",
 		"DOMAIN,example.com,DIRECT",
-		"MATCH,Proxy",
+		"MATCH,REJECT",
 	}
 	if fmt.Sprint(rules) != fmt.Sprint(want) {
-		t.Fatalf("unexpected IP-controller rule order: %#v", rules)
+		t.Fatalf("unexpected normalized rules: got %#v want %#v", rules, want)
 	}
-	for _, raw := range rules {
-		if raw == "DOMAIN,203.0.113.8,DIRECT" {
-			t.Fatal("literal-IP controller must not produce a DOMAIN rule")
-		}
-	}
-	if ensureV2NetDirectRule(cfg, "203.0.113.8") {
-		t.Fatal("correctly placed IP-controller direct rules should be idempotent")
+	if ensureV2NetDirectRule(cfg, "other.example") {
+		t.Fatal("v2net DIRECT normalization must be idempotent")
 	}
 }
 
-func TestEnsureV2NetDNSBootstrapPreservesV2NetDirectSuffixAndUsesOrdinaryDNS(t *testing.T) {
+func TestEnsureV2NetDirectRuleAddsSingleSuffixWhenMissing(t *testing.T) {
+	cfg := map[string]interface{}{}
+	if !ensureV2NetDirectRule(cfg) {
+		t.Fatal("expected v2net suffix rule to be added")
+	}
+	rules, ok := cfg["rules"].([]interface{})
+	want := []interface{}{"DOMAIN-SUFFIX,v2net.cc,DIRECT"}
+	if !ok || fmt.Sprint(rules) != fmt.Sprint(want) {
+		t.Fatalf("unexpected rules: %#v", cfg["rules"])
+	}
+}
+
+func TestEnsureV2NetDNSBootstrapNormalizesFakeIPFilterAndPolicy(t *testing.T) {
 	cfg := map[string]interface{}{
 		"dns": map[string]interface{}{
-			"nameserver-policy": map[string]interface{}{
-				"+.v2net.cc": []interface{}{"tls://223.5.5.5", "tls://223.6.6.6"},
-				"geosite:cn": "https://dns.example/dns-query",
+			"respect-rules": true,
+			"fake-ip-filter-mode": "blacklist",
+			"fake-ip-filter": []interface{}{
+				"*.lan", "v2net.cc", "*.v2net.cc", "+.v2net.cc",
+				"bind.v2net.cc", "api.v2net.cc", "geosite:private",
 			},
-		},
-		"rules": []interface{}{
-			"DOMAIN-SUFFIX,v2net.cc,DIRECT",
-			"MATCH,PROXY",
-		},
-	}
-	if !ensureV2NetDirectRule(cfg, "bind.v2net.cc") {
-		t.Fatal("expected exact controller direct rule to be inserted")
-	}
-	changed, err := ensureV2NetDNSBootstrap(cfg, "bind.v2net.cc")
-	if err != nil || !changed {
-		t.Fatalf("expected legacy DNS policy migration: changed=%v err=%v", changed, err)
-	}
-	dns := cfg["dns"].(map[string]interface{})
-	policy := dns["nameserver-policy"].(map[string]interface{})
-	if _, exists := policy["+.v2net.cc"]; exists {
-		t.Fatalf("broad v2net.cc bootstrap policy survived migration: %#v", policy)
-	}
-	if _, exists := policy["bind.v2net.cc"]; exists {
-		t.Fatalf("controller hostname must use ordinary DNS policy: %#v", policy)
-	}
-	if policy["geosite:cn"] != "https://dns.example/dns-query" {
-		t.Fatalf("existing domestic DNS policy was not preserved: %#v", policy)
-	}
-	rules := cfg["rules"].([]interface{})
-	foundSuffixDirect := false
-	for _, raw := range rules {
-		if raw == "DOMAIN-SUFFIX,v2net.cc,DIRECT" {
-			foundSuffixDirect = true
-		}
-	}
-	if !foundSuffixDirect {
-		t.Fatalf("intentional v2net.cc suffix DIRECT rule was removed: %#v", rules)
-	}
-	if rules[0] != "DOMAIN,bind.v2net.cc,DIRECT" || rules[1] != "DOMAIN-SUFFIX,v2net.cc,DIRECT" {
-		t.Fatalf("exact controller rule and v2net suffix DIRECT rule ordering is wrong: %#v", rules)
-	}
-}
-
-func TestEnsureV2NetDNSBootstrapUsesDedicatedDoTAndIsIdempotent(t *testing.T) {
-	cfg := map[string]interface{}{
-		"dns": map[string]interface{}{
-			"respect-rules": false,
-			"fake-ip-filter-mode": "whitelist",
-			"fake-ip-filter": []interface{}{"*.lan"},
 			"nameserver-policy": map[string]interface{}{
+				"v2net.cc": "https://dns.invalid/query",
+				"*.v2net.cc": "https://dns.invalid/query",
+				"+.v2net.cc": "https://dns.invalid/query",
+				"bind.v2net.cc": "https://dns.invalid/query",
 				"geosite:cn": "https://dns.example/dns-query",
 			},
 		},
 		"rules": []interface{}{
 			"DOMAIN,bind.v2net.cc,DIRECT",
+			"DOMAIN-SUFFIX,v2net.cc,DIRECT",
 			"MATCH,REJECT",
 		},
 	}
-	changed, err := ensureV2NetDNSBootstrap(cfg)
-	if err != nil {
-		t.Fatalf("ensureV2NetDNSBootstrap: %v", err)
+	if !ensureV2NetDirectRule(cfg, "bind.v2net.cc") {
+		t.Fatal("expected legacy v2net direct rules to be normalized")
 	}
-	if !changed {
-		t.Fatal("expected DNS bootstrap routing and proxy resolver settings to be installed")
+	changed, err := ensureV2NetDNSBootstrap(cfg, "bind.v2net.cc")
+	if err != nil || !changed {
+		t.Fatalf("expected legacy DNS policy migration: changed=%v err=%v", changed, err)
 	}
+
 	dns := cfg["dns"].(map[string]interface{})
-	policy := dns["nameserver-policy"].(map[string]interface{})
-	if _, exists := policy["bind.v2net.cc"]; exists {
-		t.Fatalf("controller hostname must not have a dedicated DNS policy: %#v", policy)
+	filter, ok := dns["fake-ip-filter"].([]interface{})
+	if !ok {
+		t.Fatalf("fake-ip-filter is not an array: %#v", dns["fake-ip-filter"])
+	}
+	wantFilter := []interface{}{"*.lan", "*.v2net.cc", "geosite:private"}
+	if fmt.Sprint(filter) != fmt.Sprint(wantFilter) {
+		t.Fatalf("unexpected Fake-IP filter: got %#v want %#v", filter, wantFilter)
+	}
+	policy, ok := dns["nameserver-policy"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("nameserver-policy is not a mapping: %#v", dns["nameserver-policy"])
+	}
+	for key := range policy {
+		if isV2NetDomainPattern(key) {
+			t.Fatalf("v2net must not have a dedicated nameserver policy: %#v", policy)
+		}
 	}
 	if policy["geosite:cn"] != "https://dns.example/dns-query" {
-		t.Fatalf("existing DNS policy was not preserved: %#v", policy)
+		t.Fatalf("unrelated DNS policy was not preserved: %#v", policy)
 	}
-	if dns["respect-rules"] != true {
-		t.Fatalf("Mihomo DNS must respect proxy routing rules: respect-rules=%#v", dns["respect-rules"])
-	}
-	proxyBootstrap, ok := dns["proxy-server-nameserver"].([]interface{})
-	if !ok || fmt.Sprint(proxyBootstrap) != fmt.Sprint([]interface{}{"tls://223.5.5.5", "tls://223.6.6.6"}) {
-		t.Fatalf("respect-rules requires independent proxy hostname bootstrap resolvers: %#v", dns["proxy-server-nameserver"])
-	}
-	if dns["fake-ip-filter-mode"] != "blacklist" {
-		t.Fatalf("controller hostname must not use Fake-IP: mode=%#v", dns["fake-ip-filter-mode"])
-	}
-	fakeIPFilter, ok := dns["fake-ip-filter"].([]interface{})
-	if !ok {
-		t.Fatalf("controller Fake-IP exclusions missing: %#v", dns["fake-ip-filter"])
-	}
-	for _, required := range []string{"v2net.cc", "*.v2net.cc", "+.v2net.cc", "bind.v2net.cc"} {
-		found := false
-		for _, raw := range fakeIPFilter {
-			if raw == required { found = true; break }
-		}
-		if !found { t.Errorf("Fake-IP exclusion %q missing: %#v", required, fakeIPFilter) }
-	}
+
 	rules := cfg["rules"].([]interface{})
-	want := []interface{}{
-		"DOMAIN,bind.v2net.cc,DIRECT",
-		"IP-CIDR,223.5.5.5/32,DIRECT,no-resolve",
-		"IP-CIDR,223.6.6.6/32,DIRECT,no-resolve",
-		"MATCH,REJECT",
+	if len(rules) == 0 || rules[0] != "DOMAIN-SUFFIX,v2net.cc,DIRECT" {
+		t.Fatalf("the sole v2net DIRECT rule must be first: %#v", rules)
 	}
-	if fmt.Sprint(rules) != fmt.Sprint(want) {
-		t.Fatalf("bootstrap rules must preserve DNS bootstrap priority: got %#v want %#v", rules, want)
+	v2netDirectCount := 0
+	for _, raw := range rules {
+		if value, ok := raw.(string); ok {
+			parts := strings.Split(value, ",")
+			if len(parts) >= 3 && strings.EqualFold(strings.TrimSpace(parts[2]), "DIRECT") &&
+				(strings.EqualFold(strings.TrimSpace(parts[0]), "DOMAIN") || strings.EqualFold(strings.TrimSpace(parts[0]), "DOMAIN-SUFFIX")) &&
+				isV2NetDomainPattern(parts[1]) {
+				v2netDirectCount++
+			}
+		}
+	}
+	if v2netDirectCount != 1 {
+		t.Fatalf("expected exactly one v2net DIRECT rule, got %d: %#v", v2netDirectCount, rules)
 	}
 	if changed, err := ensureV2NetDNSBootstrap(cfg); err != nil || changed {
-		t.Fatalf("bootstrap normalization must be idempotent: changed=%v err=%v", changed, err)
+		t.Fatalf("DNS normalization must be idempotent: changed=%v err=%v", changed, err)
+	}
+	if ensureV2NetDirectRule(cfg) {
+		t.Fatal("DIRECT normalization must be idempotent")
 	}
 }
 
+func TestEnsureV2NetDNSBootstrapPreservesExistingDataPlaneDNSPolicy(t *testing.T) {
+	cfg := map[string]interface{}{
+		"dns": map[string]interface{}{
+			"nameserver-policy": map[string]interface{}{
+				"geosite:cn": "https://dns.example/dns-query",
+			},
+			"fake-ip-filter": []interface{}{"*.lan", "geosite:private"},
+		},
+		"rules": []interface{}{"MATCH,REJECT"},
+	}
+	if _, err := ensureV2NetDNSBootstrap(cfg); err != nil {
+		t.Fatalf("ensureV2NetDNSBootstrap: %v", err)
+	}
+	dns := cfg["dns"].(map[string]interface{})
+	filter := dns["fake-ip-filter"].([]interface{})
+	if !containsStringValue(filter, "*.v2net.cc") {
+		t.Fatalf("v2net wildcard exclusion missing: %#v", filter)
+	}
+	if containsStringValue(filter, "v2net.cc") || containsStringValue(filter, "+.v2net.cc") ||
+		containsStringValue(filter, "bind.v2net.cc") {
+		t.Fatalf("legacy v2net Fake-IP entries survived: %#v", filter)
+	}
+}
 func TestSetCentralRouteExclusionsInstallsDNSBootstrapBeforeLookup(t *testing.T) {
 	cfg := map[string]interface{}{
 		"rules": []interface{}{"MATCH,REJECT"},
