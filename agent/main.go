@@ -213,7 +213,12 @@ func validateCentralURL(raw string) (string, error) {
 	return centralURL, nil
 }
 
+var mihomoBinaryPathOverrideForTest func() string
+
 func mihomoBinaryPath() string {
+	if mihomoBinaryPathOverrideForTest != nil {
+		return mihomoBinaryPathOverrideForTest()
+	}
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("S5M_ROUTEROS")), "1") {
 		return filepath.Join(mihomoHome(), "bin", "mihomo")
 	}
@@ -930,6 +935,19 @@ func mergeConfigWithCentralURLLocked(agentYml []byte, centralURL string) (bool, 
 		managedCentralCIDRs, _, routeErr = setCentralRouteExclusions(nextCfg, centralURL)
 		if routeErr != nil {
 			return false, fmt.Errorf("更新主控直连路由排除地址失败，拒绝应用配置: %w", routeErr)
+		}
+		if isRouterOSRuntime() {
+			// RouterOS keeps Mihomo TUN disabled. The shared controller-route
+			// resolver is still used for DNS/direct-rule normalization, but its
+			// Linux TUN route exclusions must not be reintroduced afterwards.
+			if tun, ok := nextCfg["tun"].(map[string]interface{}); ok {
+				delete(tun, "route-exclude-address")
+				delete(tun, "route-exclude-address6")
+			}
+			managedCentralCIDRs = nil
+			if err := writeManagedRouteCIDRs(nil); err != nil {
+				return false, fmt.Errorf("清理 RouterOS 不适用的动态主控地址记录失败: %w", err)
+			}
 		}
 	}
 
