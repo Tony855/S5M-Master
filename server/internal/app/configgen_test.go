@@ -94,7 +94,7 @@ proxy-groups:
   - name: PROXY
     type: select
     proxies: [managed-node]
-rules: [MATCH,PROXY]
+rules: ["MATCH,PROXY"]
 `
 	got, err := mergeManagedProxySections(custom, generated)
 	if err != nil {
