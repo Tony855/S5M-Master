@@ -61,9 +61,9 @@ func safeAgentRegistrationFailure(status int, body []byte) string {
 	switch status {
 	case http.StatusForbidden:
 		if strings.Contains(message, "机器码或专属 Token 不匹配") {
-			return "服务器拒绝绑定：该机器码没有匹配的专属注册密钥。请在服务器核对机器码并重新生成/复制该设备的专属密钥；不要使用全局 Token。"
+			return "设备尚未授权，请联系管理员完成设备授权后重试。"
 		}
-		return "服务器拒绝注册（HTTP 403）：请核对该机器码对应的专属注册密钥及设备授权状态。"
+		return "设备尚未授权，请联系管理员完成设备授权后重试。"
 	case http.StatusBadRequest:
 		if strings.Contains(message, "机器码格式错误") { return "服务器认为机器码格式无效，请升级 Agent 并核对机器码。" }
 		if strings.Contains(message, "专属 Token 长度无效") { return "服务器认为专属注册密钥长度无效，请重新复制密钥。" }
