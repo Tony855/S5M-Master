@@ -126,6 +126,96 @@ func setSuccessfulMihomoTransactionSeams(t *testing.T) {
  transactionWriteControllerConfig=func(data []byte)error{return atomicWriteFile(controllerConfigPath(),data,0600)}
 }
 
+func TestRouterOSProductionConfigTransactionKeepsTUNRouteOptionsDisabled(t *testing.T) {
+	dir := setupConfigTransactionFixture(t)
+	t.Setenv("S5M_ROUTEROS", "1")
+	binDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(binDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	fakeMihomo := filepath.Join(binDir, "mihomo")
+	if err := os.WriteFile(fakeMihomo, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	oldConfig := []byte(`secret: local-secret
+mode: rule
+tun:
+  enable: false
+  route-exclude-address: []
+dns:
+  enable: true
+  listen: 127.0.0.1:5353
+rules:
+  - MATCH,DIRECT
+`)
+	if err := os.WriteFile(mihomoConfigPath(), oldConfig, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	transactionMergeMihomo = mergeConfigWithCentralURLLocked
+	transactionValidateMihomo = validateMihomoConfigOnDisk
+	transactionWriteControllerConfig = writeControllerConfig
+	transactionSnapshotFile = snapshotFileForTransaction
+	transactionRemoveBackup = removeTransactionBackup
+	transactionRestoreFileSnapshot = restoreFileSnapshot
+	transactionWriteRecoveryRecord = writeConfigTransactionRecoveryRecord
+
+	controllerPayload := []byte(`secret: controller-secret
+mode: rule
+tun:
+  enable: true
+  auto-route: true
+  route-exclude-address:
+    - 192.0.2.0/24
+dns:
+  enable: true
+  listen: 0.0.0.0:53
+  nameserver:
+    - tls://1.1.1.1
+rules:
+  - MATCH,PROXY
+`)
+	if err := applyAgentConfigTransaction(controllerPayload, "https://203.0.113.8"); err != nil {
+		t.Fatalf("production RouterOS config transaction: %v", err)
+	}
+
+	runtimeYAML, err := os.ReadFile(mihomoConfigPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var runtimeConfig map[string]interface{}
+	if err := yaml.Unmarshal(runtimeYAML, &runtimeConfig); err != nil {
+		t.Fatalf("decode runtime YAML: %v", err)
+	}
+	tun, ok := runtimeConfig["tun"].(map[string]interface{})
+	if !ok || tun["enable"] != false {
+		t.Fatalf("RouterOS TUN must remain disabled: %#v", runtimeConfig["tun"])
+	}
+	for _, key := range []string{"auto-route", "auto-redirect", "auto-detect-interface", "dns-hijack", "route-exclude-address", "route-exclude-address6"} {
+		if _, exists := tun[key]; exists {
+			t.Errorf("RouterOS production transaction reintroduced forbidden TUN key %q: %#v", key, tun)
+		}
+	}
+	if runtimeConfig["secret"] != "local-secret" {
+		t.Fatalf("runtime Mihomo secret = %#v, want preserved local secret", runtimeConfig["secret"])
+	}
+	controllerOnDisk, err := os.ReadFile(controllerConfigPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(controllerOnDisk, controllerPayload) {
+		t.Fatalf("controller payload bytes changed: got %q want %q", controllerOnDisk, controllerPayload)
+	}
+	hashSource, err := configHashSource()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(hashSource, controllerPayload) {
+		t.Fatalf("controller hash source is not the exact acknowledged payload: %q", hashSource)
+	}
+}
+
 func TestConfigTransactionCommitsMihomoRoutesAndControllerHash(t *testing.T) {
  dir:=setupConfigTransactionFixture(t)
  setSuccessfulMihomoTransactionSeams(t)
