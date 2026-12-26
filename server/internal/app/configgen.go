@@ -244,112 +244,68 @@ func (a *App) syncAuthorizedNodeConfigs() error {
 
 // syncAuthorizedNodeConfigsContext recomputes policy candidates while keeping
 // every database operation tied to the initiating browser request.
+// buildNodeConfigCandidateContext builds the current complete managed candidate without changing approval state or persisting YAML.
+func (a *App) buildNodeConfigCandidateContext(ctx context.Context, machineCode string) (string, *NodeConfig, error) {
+	generated, err := a.BuildConfigForMachineContext(ctx, machineCode)
+	if err != nil { return "", nil, fmt.Errorf("生成 Agent 策略失败: %w", err) }
+	existing, err := a.store.GetNodeConfigContext(ctx, machineCode)
+	if err != nil { return "", nil, fmt.Errorf("读取独立节点配置失败: %w", err) }
+	if existing != nil && strings.TrimSpace(existing.YAML) != "" {
+		var currentDoc, generatedDoc map[string]any
+		if err := yaml.Unmarshal([]byte(existing.YAML), &currentDoc); err != nil { return "", nil, fmt.Errorf("独立节点 YAML 无效: %w", err) }
+		if len(currentDoc) == 0 { return "", nil, fmt.Errorf("独立节点 YAML 必须是非空映射") }
+		if err := yaml.Unmarshal([]byte(generated), &generatedDoc); err != nil { return "", nil, fmt.Errorf("生成的节点 YAML 无效: %w", err) }
+		if value, ok := generatedDoc["mode"]; ok { currentDoc["mode"] = value }
+		if value, ok := generatedDoc["proxies"]; ok { currentDoc["proxies"] = value }
+		groups, mergeErr := mergeManagedProxyGroupValues(currentDoc["proxy-groups"], generatedDoc["proxy-groups"])
+		if mergeErr != nil { return "", nil, fmt.Errorf("合并自定义代理分组失败: %w", mergeErr) }
+		if len(groups) > 0 { currentDoc["proxy-groups"] = groups }
+		rules, mergeErr := mergeManagedRuleValues(currentDoc["rules"], generatedDoc["rules"])
+		if mergeErr != nil { return "", nil, fmt.Errorf("合并自定义规则失败: %w", mergeErr) }
+		currentDoc["rules"] = rules
+		encoded, marshalErr := yaml.Marshal(currentDoc)
+		if marshalErr != nil { return "", nil, fmt.Errorf("序列化完整节点候选失败: %w", marshalErr) }
+		generated = string(encoded)
+	}
+	generated, err = normalizeAgentProxyConfig(generated)
+	if err != nil { return "", nil, fmt.Errorf("校正节点候选配置失败: %w", err) }
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(generated), &doc); err != nil { return "", nil, fmt.Errorf("节点候选 YAML 校验失败: %w", err) }
+	if len(doc) == 0 { return "", nil, fmt.Errorf("节点候选 YAML 内容为空") }
+	return generated, existing, nil
+}
+
 func (a *App) syncAuthorizedNodeConfigsContext(ctx context.Context) error {
 	settings, err := a.store.GetSettingsContext(ctx)
-	if err != nil {
-		return fmt.Errorf("读取机器授权失败: %w", err)
-	}
+	if err != nil { return fmt.Errorf("读取机器授权失败: %w", err) }
 	const prefix = "agent_machine_"
-	reviewUpdates := make(map[string]string)
-	// Fail closed before generating any candidate. A single malformed node YAML,
-	// missing secret, or proxy-generation error must not leave every Agent's
-	// previously approved policy eligible for a new Apply after shared inputs
-	// have already changed.
-	pendingReview := make(map[string]string)
+	reviewUpdates, pendingReview := make(map[string]string), make(map[string]string)
 	machineCodes := make([]string, 0)
 	for key, token := range settings {
-		if !strings.HasPrefix(key, prefix) || strings.TrimSpace(token) == "" {
-			continue
-		}
-		machineCode := strings.TrimSpace(strings.TrimPrefix(key, prefix))
-		if machineCode == "" {
-			continue
-		}
-		machineCodes = append(machineCodes, machineCode)
-		pendingReview[machineCode] = "代理授权或路由输入已变化；候选配置正在复核，复核完成前禁止 Apply"
+		if !strings.HasPrefix(key, prefix) || strings.TrimSpace(token) == "" { continue }
+		code := strings.TrimSpace(strings.TrimPrefix(key, prefix))
+		if code == "" { continue }
+		machineCodes = append(machineCodes, code)
+		pendingReview[code] = "代理授权或路由输入已变化；候选配置正在复核，复核完成前禁止 Apply"
 	}
 	if len(pendingReview) > 0 {
-		if err := a.store.SetAgentPolicyReviewsContext(ctx, pendingReview); err != nil {
-			return fmt.Errorf("预先设置 Agent 策略 fail-closed 复核标记失败: %w", err)
-		}
+		if err := a.store.SetAgentPolicyReviewsContext(ctx, pendingReview); err != nil { return fmt.Errorf("预先设置 Agent 策略 fail-closed 复核标记失败: %w", err) }
 	}
 	sort.Strings(machineCodes)
-	for _, machineCode := range machineCodes {
-		generated, err := a.BuildConfigForMachineContext(ctx, machineCode)
-		if err != nil {
-			return fmt.Errorf("为机器 %s 生成配置失败: %w", machineCode, err)
-		}
-		// Existing complete per-node YAML is authoritative for TUN, DNS, ports and other settings.
-		// Proxy edits refresh only generated proxies/rules and preserve the node's secret.
-		existing, err := a.store.GetNodeConfigContext(ctx, machineCode)
-		if err != nil {
-			return fmt.Errorf("读取机器 %s 的独立配置失败: %w", machineCode, err)
-		}
-		if existing != nil && strings.TrimSpace(existing.YAML) != "" {
-			var currentDoc, generatedDoc map[string]any
-			if err := yaml.Unmarshal([]byte(existing.YAML), &currentDoc); err != nil {
-				return fmt.Errorf("机器 %s 的独立 YAML 无效: %w", machineCode, err)
-			}
-			if len(currentDoc) == 0 {
-				return fmt.Errorf("机器 %s 的独立 YAML 必须是非空映射", machineCode)
-			}
-			if err := yaml.Unmarshal([]byte(generated), &generatedDoc); err != nil {
-				return fmt.Errorf("机器 %s 的生成 YAML 无效: %w", machineCode, err)
-			}
-			// Mihomo must stay in rule mode for managed routing rules to take
-			// effect. A stale/custom "mode: global" would bypass MATCH,REJECT and
-			// silently defeat the node's selected routing policy.
-			if value, ok := generatedDoc["mode"]; ok {
-				currentDoc["mode"] = value
-			}
-			if value, ok := generatedDoc["proxies"]; ok {
-				currentDoc["proxies"] = value
-			}
-			mergedGroups, mergeErr := mergeManagedProxyGroupValues(currentDoc["proxy-groups"], generatedDoc["proxy-groups"])
-			if mergeErr != nil {
-				return fmt.Errorf("合并机器 %s 的自定义代理分组失败: %w", machineCode, mergeErr)
-			}
-			if len(mergedGroups) > 0 {
-				currentDoc["proxy-groups"] = mergedGroups
-			}
-			mergedRules, mergeErr := mergeManagedRuleValues(currentDoc["rules"], generatedDoc["rules"])
-			if mergeErr != nil {
-				return fmt.Errorf("合并机器 %s 的自定义规则失败: %w", machineCode, mergeErr)
-			}
-			currentDoc["rules"] = mergedRules
-			marshaled, marshalErr := yaml.Marshal(currentDoc)
-			if marshalErr != nil {
-				return fmt.Errorf("序列化机器 %s 的独立配置失败: %w", machineCode, marshalErr)
-			}
-			generated = string(marshaled)
-		}
-		generated, err = normalizeAgentProxyConfig(generated)
-		if err != nil {
-			return fmt.Errorf("机器 %s 的透明代理配置校正失败: %w", machineCode, err)
-		}
-		var doc map[string]any
-		if err := yaml.Unmarshal([]byte(generated), &doc); err != nil {
-			return fmt.Errorf("机器 %s 的 YAML 校验失败: %w", machineCode, err)
-		}
-		if len(doc) == 0 {
-			return fmt.Errorf("机器 %s 的 YAML 内容为空", machineCode)
-		}
-		if existing == nil || strings.TrimSpace(existing.YAML) == "" {
-			// Bootstrap Direct remains active until an administrator explicitly
-			// saves the first managed policy. Never auto-create an approved YAML.
-			reviewUpdates[machineCode] = "尚无管理员批准的 Agent YAML；请复核初始策略并显式保存后再 Apply"
-		} else if strings.TrimSpace(generated) != strings.TrimSpace(existing.YAML) {
-			reviewUpdates[machineCode] = "代理授权或路由输入已变化；请复核并显式保存该 Agent 的完整 YAML 后再 Apply"
-		} else {
-			reviewUpdates[machineCode] = ""
+	for _, code := range machineCodes {
+		candidate, existing, err := a.buildNodeConfigCandidateContext(ctx, code)
+		if err != nil { return fmt.Errorf("为机器 %s 生成配置失败: %w", code, err) }
+		switch {
+		case existing == nil || strings.TrimSpace(existing.YAML) == "":
+			reviewUpdates[code] = "尚无管理员批准的 Agent YAML；请复核初始策略并显式保存后再 Apply"
+		case strings.TrimSpace(candidate) != strings.TrimSpace(existing.YAML):
+			reviewUpdates[code] = "代理授权或路由输入已变化；请复核并显式保存该 Agent 的完整 YAML 后再 Apply"
+		default:
+			reviewUpdates[code] = ""
 		}
 	}
-	// Persist the complete review-marker batch atomically. If one Agent cannot
-	// be marked, no subset of Agents may be left with stale approval state.
 	if len(reviewUpdates) > 0 {
-		if err := a.store.SetAgentPolicyReviewsContext(ctx, reviewUpdates); err != nil {
-			return fmt.Errorf("原子更新 Agent 策略复核状态失败: %w", err)
-		}
+		if err := a.store.SetAgentPolicyReviewsContext(ctx, reviewUpdates); err != nil { return fmt.Errorf("原子更新 Agent 策略复核状态失败: %w", err) }
 	}
 	return nil
 }
