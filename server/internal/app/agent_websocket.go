@@ -663,7 +663,16 @@ func (a *App) runBrowserRPCWorker(client *browserEventClient, slots chan struct{
 			// A write waits for all earlier reads; the worker does not dequeue
 			// later reads until this write has completed. This preserves FIFO
 			// write ordering and prevents reads from crossing a write boundary.
-			activeReads.Wait()
+			readsDone := make(chan struct{})
+			go func() {
+				activeReads.Wait()
+				close(readsDone)
+			}()
+			select {
+			case <-ctx.Done():
+				return
+			case <-readsDone:
+			}
 			run(job)
 		}
 	}
