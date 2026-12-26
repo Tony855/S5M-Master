@@ -178,7 +178,13 @@ createApp({
     const configTunEnabled = ref(false);
     const configDnsEnabled = ref(false);
     const configIpv6Enabled = ref(true);
-    const configDnsNameservers = ref('');
+    const defaultConfigDnsNameservers = [
+      'https://cloudflare-dns.com/dns-query',
+      'https://dns.google/dns-query',
+      'https://dns.quad9.net/dns-query'
+    ];
+    const defaultConfigDnsNameserversText = defaultConfigDnsNameservers.join('\n');
+    const configDnsNameservers = ref(defaultConfigDnsNameserversText);
     const selectedConfigNode = ref('');
     const savingConfig = ref(false);
     watch(selectedConfigNode, (code) => {
@@ -2099,16 +2105,20 @@ createApp({
       configTunEnabled.value = isYamlEnabled(readYamlScalar(configYaml.value, 'tun', 'enable'));
       configDnsEnabled.value = isYamlEnabled(readYamlScalar(configYaml.value, 'dns', 'enable'));
       const lines = String(configYaml.value || '').split(/\r?\n/), bounds = yamlSectionBounds(lines, 'dns');
-      if (!bounds) { configDnsNameservers.value = ''; return; }
+      if (!bounds) { configDnsNameservers.value = defaultConfigDnsNameserversText; return; }
       const child = findYamlChild(lines, bounds, 'nameserver');
-      if (child.index < 0) { configDnsNameservers.value = ''; return; }
+      if (child.index < 0) { configDnsNameservers.value = defaultConfigDnsNameserversText; return; }
       const rawLine = lines[child.index];
       const trimmedLine = rawLine.trim();
       const commentAt = yamlInlineCommentIndex(trimmedLine);
       const rawValue = trimmedLine.slice('nameserver:'.length, commentAt < 0 ? undefined : commentAt).trim();
       if (rawValue.startsWith('[')) {
-        try { configDnsNameservers.value = (parseYamlFlowSequence(rawValue) || []).join('\n'); }
-        catch (_) { configDnsNameservers.value = ''; }
+        try {
+          const values = parseYamlFlowSequence(rawValue) || [];
+          configDnsNameservers.value = values.length === 1 && values[0] === 'rcode://refused'
+            ? defaultConfigDnsNameserversText
+            : (values.length ? values.join('\n') : defaultConfigDnsNameserversText);
+        } catch (_) { configDnsNameservers.value = defaultConfigDnsNameserversText; }
         return;
       }
       const values = [];
@@ -2119,7 +2129,9 @@ createApp({
         const match = line.trim().match(/^-[ \t]*(.*)$/);
         if (match) values.push(match[1].replace(/^['"]|['"]$/g, '').trim());
       }
-      configDnsNameservers.value = values.join('\n');
+      configDnsNameservers.value = values.length === 1 && values[0] === 'rcode://refused'
+        ? defaultConfigDnsNameserversText
+        : (values.length ? values.join('\n') : defaultConfigDnsNameserversText);
     };
     const applyConfigQuickSettings = () => {
       if (!selectedConfigNode.value) return showMsg('请先选择节点', 'warning');
