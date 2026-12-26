@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net"
 	"strings"
 )
 
@@ -81,8 +82,8 @@ func (s *Store) CreateAgentSourceCIDRPoolContext(ctx context.Context, machineCod
 	if err := tx.QueryRowContext(ctx, `
 		INSERT INTO agent_source_cidr_pools(agent_id,name,source_cidr,enabled)
 		VALUES(?::uuid,?,?,TRUE)
-		RETURNING id,revision,created_at,updated_at
-	`, agentID, parsed.Name, parsed.CIDR).Scan(&parsed.ID, &parsed.Revision, newTimeValue(), newTimeValue()); err != nil {
+		RETURNING id,revision
+	`, agentID, parsed.Name, parsed.CIDR).Scan(&parsed.ID, &parsed.Revision); err != nil {
 		return nil, fmt.Errorf("创建设备来源地址池失败: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -154,8 +155,8 @@ func (s *Store) UpdateAgentSourceCIDRPoolContext(ctx context.Context, machineCod
 			_ = rows.Close()
 			return nil, err
 		}
-		_, allocation, parseErr := netParseCIDR4(allocationCIDR)
-		if parseErr != nil || !sourceCIDRPoolContains(parsed.network, allocation) {
+		ip, allocation, parseErr := net.ParseCIDR(allocationCIDR)
+		if parseErr != nil || ip.To4() == nil || allocation.IP.To4() == nil || !sourceCIDRPoolContains(parsed.network, allocation) {
 			_ = rows.Close()
 			return nil, fmt.Errorf("新地址池范围不包含现有分配 %s；请先调整代理分配", allocationCIDR)
 		}
