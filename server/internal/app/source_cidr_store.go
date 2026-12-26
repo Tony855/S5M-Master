@@ -16,7 +16,10 @@ func (s *Store) ListActiveSourceCIDRAllocationsForAgentContext(ctx context.Conte
 	var agentID string
 	if err := s.db.QueryRowContext(ctx, "SELECT agent_id::text FROM agent_identities WHERE machine_code=? AND registered_at IS NOT NULL", machineCode).Scan(&agentID); err != nil {
 		if err == sql.ErrNoRows {
-			return nil, fmt.Errorf("Agent 设备不存在或尚未完成注册")
+			// Config generation is also used for authorized-but-not-yet-registered
+			// devices. They cannot own source pools yet, so produce no source
+			// routing rules rather than failing the entire baseline candidate.
+			return []SourceCIDRAllocation{}, nil
 		}
 		return nil, fmt.Errorf("读取 Agent 稳定身份失败: %w", err)
 	}
