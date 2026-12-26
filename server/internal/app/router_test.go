@@ -326,8 +326,8 @@ func TestAgentRuntimeEndpointsUseWebSocketOnly(t *testing.T) {
 			req := httptest.NewRequest(tc.method, tc.path, nil)
 			response := httptest.NewRecorder()
 			handler.ServeHTTP(response, req)
-			if response.Code == http.StatusOK || response.Code == http.StatusAccepted {
-				t.Fatalf("legacy HTTP runtime endpoint unexpectedly available: status=%d body=%s", response.Code, response.Body.String())
+			if response.Code != http.StatusNotFound {
+				t.Fatalf("legacy HTTP runtime endpoint must be unregistered and return 404: status=%d body=%s", response.Code, response.Body.String())
 			}
 		})
 	}
