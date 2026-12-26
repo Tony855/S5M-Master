@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/hex"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"s5m-server/internal/mihomodns"
 )
 
 
@@ -1031,8 +1034,12 @@ func TestBuildConfigRoutesConfiguredDoHThroughProxy(t *testing.T) {
 		"DOMAIN-SUFFIX,dns.alidns.com,PROXY",
 		"DOMAIN-SUFFIX,doh.pub,PROXY",
 		"DOMAIN-SUFFIX,dns.cloudflare.com,PROXY",
+		"DOMAIN-SUFFIX,cloudflare-dns.com,PROXY",
 		"DOMAIN-SUFFIX,dns.google,PROXY",
-		"rcode://refused",
+		"DOMAIN-SUFFIX,dns.quad9.net,PROXY",
+		"https://cloudflare-dns.com/dns-query",
+		"https://dns.google/dns-query",
+		"https://dns.quad9.net/dns-query",
 		"https://dns.alidns.com/dns-query",
 		"https://doh.pub/dns-query",
 	} {
@@ -1083,6 +1090,7 @@ func TestBuildConfigIncludesTUNDNSDefaults(t *testing.T) {
 		"ipv6: true",
 		"tls://223.5.5.5",
 		"tls://223.6.6.6",
+		"rcode://refused",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("generated TUN/DNS config missing %q:\n%s", want, got)
@@ -1785,4 +1793,70 @@ rules:
 			t.Fatalf("no-proxy candidate retained public resolver configuration:\n%s", candidate)
 		}
 	})
+}
+
+
+func TestGeneratedConfigUsesDefaultProxyDoHResolvers(t *testing.T) {
+	proxy := Proxy{
+		Name: "default-dns-proxy", Mode: "proxy", Type: "socks5",
+		Server: "192.0.2.10", Port: 1080, MachineCode: "node-dns-default",
+		Enabled: true, Extra: map[string]any{},
+	}
+	generated, err := buildConfigFromProxiesWithMode(
+		[]Proxy{proxy}, "node-dns-default", "test-secret", "rule", "",
+	)
+	if err != nil {
+		t.Fatalf("buildConfigFromProxiesWithMode: %v", err)
+	}
+	var before map[string]any
+	if err := yaml.Unmarshal([]byte(generated), &before); err != nil {
+		t.Fatalf("decode generated YAML: %v", err)
+	}
+	dns, ok := before["dns"].(map[string]any)
+	if !ok {
+		t.Fatalf("generated DNS section missing: %#v", before["dns"])
+	}
+	want := []any{
+		"https://cloudflare-dns.com/dns-query",
+		"https://dns.google/dns-query",
+		"https://dns.quad9.net/dns-query",
+	}
+	if got, ok := dns["nameserver"].([]any); !ok || !reflect.DeepEqual(got, want) {
+		t.Fatalf("generated default nameserver pool = %#v, want %#v", dns["nameserver"], want)
+	}
+
+	applied, err := mihomodns.Apply(generated, true, true)
+	if err != nil {
+		t.Fatalf("mihomodns.Apply: %v", err)
+	}
+	var after map[string]any
+	if err := yaml.Unmarshal([]byte(applied), &after); err != nil {
+		t.Fatalf("decode managed YAML: %v", err)
+	}
+	managedDNS := after["dns"].(map[string]any)
+	wantRouted := []any{
+		"https://cloudflare-dns.com/dns-query#PROXY",
+		"https://dns.google/dns-query#PROXY",
+		"https://dns.quad9.net/dns-query#PROXY",
+	}
+	if got, ok := managedDNS["nameserver"].([]any); !ok || !reflect.DeepEqual(got, wantRouted) {
+		t.Fatalf("managed default nameserver pool = %#v, want %#v", managedDNS["nameserver"], wantRouted)
+	}
+	rules, ok := after["rules"].([]any)
+	if !ok {
+		t.Fatalf("managed routing rules missing: %#v", after["rules"])
+	}
+	for _, domain := range []string{"cloudflare-dns.com", "dns.google", "dns.quad9.net"} {
+		wantRule := "DOMAIN-SUFFIX," + domain + ",PROXY"
+		found := false
+		for _, rule := range rules {
+			if rule == wantRule {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("DoH endpoint hostname %q is not explicitly routed through PROXY: %#v", domain, rules)
+		}
+	}
 }

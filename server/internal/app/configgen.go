@@ -52,7 +52,7 @@ dns:
         - tls://223.5.5.5
         - tls://223.6.6.6
     nameserver:
-        - rcode://refused
+__DNS_NAMESERVERS__
     nameserver-policy:
         'geosite:cn':
             - https://dns.alidns.com/dns-query
@@ -498,7 +498,7 @@ func buildConfigFromProxiesWithMode(proxies []Proxy, machineCode, secret, routin
 
 	// Mihomo's own DoH bootstrap uses independent literal-IP DNS.
 	if len(outs) > 0 && routingMode != "global" && routingMode != "return" {
-		for _, domain := range []string{"dns.alidns.com", "doh.pub", "dns.cloudflare.com", "dns.google"} {
+		for _, domain := range []string{"dns.alidns.com", "doh.pub", "dns.cloudflare.com", "cloudflare-dns.com", "dns.google", "dns.quad9.net"} {
 			rules = append(rules, fmt.Sprintf("DOMAIN-SUFFIX,%s,PROXY", domain))
 		}
 	}
@@ -612,6 +612,17 @@ func buildConfigFromProxiesWithMode(proxies []Proxy, machineCode, secret, routin
 	out = strings.Replace(out, "__PROXIES__", proxiesYAML, 1)
 	out = strings.Replace(out, "__PROXY_GROUPS__", proxyGroupsYAML, 1)
 	out = strings.Replace(out, "__RULES__", rulesYAML, 1)
+	// Ordinary public DoH upstreams are only enabled when an eligible PROXY
+	// egress exists. Keep first-boot/no-proxy configs fail-closed.
+	dnsNameserversYAML := "        - rcode://refused"
+	if len(outs) > 0 {
+		dnsNameserversYAML = strings.Join([]string{
+			"        - https://cloudflare-dns.com/dns-query",
+			"        - https://dns.google/dns-query",
+			"        - https://dns.quad9.net/dns-query",
+		}, "\n")
+	}
+	out = strings.Replace(out, "__DNS_NAMESERVERS__", dnsNameserversYAML, 1)
 	return out, nil
 }
 
