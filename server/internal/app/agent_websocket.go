@@ -28,7 +28,7 @@ const (
 	agentWSHeartbeatTTL    = 10 * time.Minute
 	agentWSMaxVersionBytes = 128
 	agentWSMaxErrorBytes   = 2048
-	browserEventsRPCTimeout       = 30 * time.Second
+	browserEventsRPCTimeout     = 30 * time.Second
 )
 
 var agentWSUpgrader = websocket.Upgrader{
