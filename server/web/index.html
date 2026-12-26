@@ -523,7 +523,7 @@
           </div>
           <div style="margin:12px 0;">
             <div style="font-weight:600;margin-bottom:8px;">DNS 上游服务器</div>
-            <el-input class="config-dns-input" aria-label="DNS 上游服务器，每行一个地址" v-model="configDnsNameservers" type="textarea" :rows="3" :disabled="!selectedConfigNode" placeholder="每行一个 DNS 地址，例如 https://dns.cloudflare.com/dns-query" />
+            <el-input class="config-dns-input" aria-label="DNS 上游服务器，每行一个地址" v-model="configDnsNameservers" type="textarea" :rows="4" :disabled="!selectedConfigNode" placeholder="默认三个 DoH 上游：Cloudflare、Google、Quad9；每行一个地址" />
             <div style="display:flex;justify-content:flex-end;margin-top:8px;">
               <el-button size="small" @click="applyConfigQuickSettings" :disabled="!selectedConfigNode">应用基础设置到 YAML 草稿</el-button>
             </div>
