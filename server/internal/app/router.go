@@ -130,6 +130,7 @@ func (a *App) Router(static fs.FS) http.Handler {
 		"PUT /api/v1/settings":                     a.handleUpdateSettings,
 		"GET /api/v1/nodes/proxy-modes":           a.handleListMachineProxyModes,
 		"GET /api/v1/nodes/{code}/proxy-mode":        a.handleGetMachineProxyMode,
+		"GET /api/v1/nodes/{code}/source-routing":    a.handleGetAgentSourceRouting,
 		"PUT /api/v1/nodes/{code}/proxy-mode":        a.handleSetMachineProxyMode,
 		"GET /api/v1/nodes/{code}/config":          a.handleGetNodeConfig,
 		"PUT /api/v1/nodes/{code}/config":          a.handleSaveNodeConfig,
