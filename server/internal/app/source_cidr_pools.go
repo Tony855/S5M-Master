@@ -174,9 +174,22 @@ func (s *Store) UpdateAgentSourceCIDRPoolContext(ctx context.Context, machineCod
 			_ = rows.Close()
 			return nil, fmt.Errorf("新地址池范围不包含现有分配 %s；请先调整代理分配", allocationCIDR)
 		}
-		if mode == "pool" && allocation.String() != parsed.canonical {
+		switch mode {
+		case "single":
+			ones, bits := allocation.Mask.Size()
+			host := ip.To4()
+			if bits != 32 || ones != 32 || host.Equal(parsed.network.IP) || host.Equal(sourceCIDRLastAddress(parsed.network)) || sourceCIDRReservedHost(host) {
+				_ = rows.Close()
+				return nil, fmt.Errorf("新地址池会使现有单 IP 分配 %s 成为网络地址、广播地址或保留地址；请先调整代理分配", allocationCIDR)
+			}
+		case "pool":
+			if allocation.String() != parsed.canonical {
+				_ = rows.Close()
+				return nil, fmt.Errorf("该地址池正被代理整段占用，不能直接修改 CIDR；请先调整代理分配")
+			}
+		default:
 			_ = rows.Close()
-			return nil, fmt.Errorf("该地址池正被代理整段占用，不能直接修改 CIDR；请先调整代理分配")
+			return nil, fmt.Errorf("现有代理地址分配模式无效: %s", mode)
 		}
 	}
 	if err := rows.Err(); err != nil {
