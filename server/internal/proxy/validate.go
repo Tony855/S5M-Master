@@ -1,7 +1,6 @@
 package proxy
 
 import (
- "net"
  "regexp"
  "strings"
  "s5m-server/internal/domain"
