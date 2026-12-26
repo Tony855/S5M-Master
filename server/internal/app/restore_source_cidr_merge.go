@@ -40,10 +40,11 @@ func mergeLiveAgentSourceCIDRAllocations(ctx context.Context, sourceTx, targetTx
 		return fmt.Errorf("关闭旧代理来源 CIDR 归档查询失败: %w", err)
 	}
 
-	for _, table := range []string{"agent_source_cidr_state", "agent_source_cidr_pools"} {
-		if err := copySecurityRowsJSON(ctx, sourceTx, targetTx, table); err != nil {
-			return err
-		}
+	// agent_source_cidr_state is copied together with Agent identities by
+	// mergeLiveAgentSecurityState. Copying it again here violates its one-row-
+	// per-Agent primary key. This phase owns only the pool and allocation graph.
+	if err := copySecurityRowsJSON(ctx, sourceTx, targetTx, "agent_source_cidr_pools"); err != nil {
+		return err
 	}
 
 	rows, err := sourceTx.QueryContext(ctx, "SELECT id,agent_id::text,pool_id,proxy_id,source_cidr::text,allocation_mode,state,created_at,released_at FROM agent_proxy_source_allocations ORDER BY id")
