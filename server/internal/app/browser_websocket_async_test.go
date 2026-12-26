@@ -19,7 +19,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-func TestBrowserRPCDispatchKeepsWebSocketReadLoopResponsive(t *testing.T) {
+func TestBrowserRPCReadRequestsRunConcurrentlyAndKeepWebSocketReadLoopResponsive(t *testing.T) {
 	serverConnReady := make(chan *websocket.Conn, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := browserEventsUpgrader.Upgrade(w, r, nil)
@@ -121,9 +121,11 @@ func TestBrowserRPCDispatchKeepsWebSocketReadLoopResponsive(t *testing.T) {
 
 	select {
 	case <-secondStarted:
-		t.Fatal("per-connection RPC worker ran a later request before the active request finished")
-	case <-time.After(50 * time.Millisecond):
-		// Later RPC remains queued while the active handler is blocked.
+		// A later explicitly read-only snapshot may run beside the active read.
+	case err := <-readErrors:
+		t.Fatalf("read WebSocket while snapshot is blocked: %v", err)
+	case <-time.After(time.Second):
+		t.Fatal("later read-only RPC was blocked behind an active read")
 	}
 
 	if err := clientConn.WriteControl(websocket.PingMessage, []byte("probe"), time.Now().Add(time.Second)); err != nil {
@@ -149,12 +151,62 @@ func TestBrowserRPCDispatchKeepsWebSocketReadLoopResponsive(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("snapshot result was not delivered")
 	}
+}
+
+func TestBrowserRPCWritesFormBarriersBetweenConcurrentReads(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	client := &browserEventClient{ctx: ctx, rpcQueue: make(chan browserRPCJob, 8)}
+	app := &App{}
+	slots := make(chan struct{}, 4)
+
+	firstReadStarted := make(chan struct{})
+	releaseFirstRead := make(chan struct{})
+	writeStarted := make(chan struct{})
+	releaseWrite := make(chan struct{})
+	secondReadStarted := make(chan struct{})
+
+	app.enqueueBrowserRPC(client, "read-before", "monitor.overview.get", func(context.Context) {
+		close(firstReadStarted)
+		<-releaseFirstRead
+	})
+	app.enqueueBrowserRPC(client, "write", "proxy.save", func(context.Context) {
+		close(writeStarted)
+		<-releaseWrite
+	})
+	app.enqueueBrowserRPC(client, "read-after", "agents.list.get", func(context.Context) {
+		close(secondReadStarted)
+	})
+	go app.runBrowserRPCWorker(client, slots)
+
 	select {
-	case <-secondStarted:
-		// The next request starts after the first result has been written.
+	case <-firstReadStarted:
 	case <-time.After(time.Second):
-		t.Fatal("queued request did not start after the previous request completed")
+		t.Fatal("first read did not start")
 	}
+	select {
+	case <-writeStarted:
+		t.Fatal("write crossed an earlier in-flight read")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(releaseFirstRead)
+	select {
+	case <-writeStarted:
+	case <-time.After(time.Second):
+		t.Fatal("write did not start after earlier reads completed")
+	}
+	select {
+	case <-secondReadStarted:
+		t.Fatal("later read crossed an in-flight write barrier")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(releaseWrite)
+	select {
+	case <-secondReadStarted:
+	case <-time.After(time.Second):
+		t.Fatal("later read did not start after the write completed")
+	}
+	cancel()
 }
 
 func TestBrowserRPCWorkerCancelsActiveAndDropsQueuedWorkOnDisconnect(t *testing.T) {
