@@ -21,18 +21,18 @@ func TestNormalizeAgentProxyConfigRespectsDisabledIPv6(t *testing.T) {
 }
 
 func TestNormalizeAgentProxyConfigRejectsUndeclaredRuleSetProvider(t *testing.T) {
-	input := "rule-providers:\\n  ads:\\n    type: inline\\n    behavior: domain\\n    payload: []\\nrules:\\n  - RULE-SET,missing,REJECT\\n"
+	input := "rule-providers:\n  ads:\n    type: inline\n    behavior: domain\n    payload: []\nrules:\n  - RULE-SET,missing,REJECT\n"
 	if got, err := NormalizeAgentProxyConfig(input); err == nil || !strings.Contains(err.Error(), "未声明的规则集") {
 		t.Fatalf("expected undeclared RULE-SET provider rejection, got normalized=%q err=%v", got, err)
 	}
 }
 
 func TestNormalizeAgentProxyConfigAcceptsDeclaredRuleSetProvider(t *testing.T) {
-	input := "rule-providers:\\n  ads:\\n    type: inline\\n    behavior: domain\\n    payload: []\\nrules:\\n  - RULE-SET,ads,REJECT\\n"
+	input := "rule-providers:\n  ads:\n    type: inline\n    behavior: domain\n    payload: []\nrules:\n  - RULE-SET,ads,REJECT\n"
 	if got, err := NormalizeAgentProxyConfig(input); err != nil {
 		t.Fatalf("declared RULE-SET provider was rejected: %v", err)
 	} else if !strings.Contains(got, "RULE-SET,ads,REJECT") {
-		t.Fatalf("normalized config lost declared RULE-SET rule:\\n%s", got)
+		t.Fatalf("normalized config lost declared RULE-SET rule:\n%s", got)
 	}
 }
 
