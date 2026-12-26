@@ -23,7 +23,7 @@ type ApplySnapshotRepository interface {
 // ApplyCandidateBuilder builds the exact per-Agent runtime candidate and
 // returns the digest of the administrator-saved draft from which it was built.
 // It must not persist a snapshot or mutate the saved draft.
-type ApplyCandidateBuilder func(machineCode string) (policyYAML, draftSHA256 string, err error)
+type ApplyCandidateBuilder func(ctx context.Context, machineCode string) (policyYAML, draftSHA256 string, err error)
 
 // ApplyService coordinates the explicit Apply use case. It deliberately does
 // not expose snapshot creation through ordinary config.request handling.
@@ -53,7 +53,7 @@ func (s *ApplyService) CreateApprovedSnapshot(
 	if err != nil {
 		return nil, fmt.Errorf("read Agent authorization revision: %w", err)
 	}
-	policyYAML, draftSHA256, err := build(machineCode)
+	policyYAML, draftSHA256, err := build(ctx, machineCode)
 	if err != nil {
 		return nil, err
 	}
