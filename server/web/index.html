@@ -426,10 +426,34 @@
                       <el-input v-model="sourcePoolDraft.cidr" placeholder="IPv4 CIDR，例如：192.168.10.0/24" aria-label="IPv4 CIDR" />
                       <el-button type="primary" :loading="sourcePoolBusy[selectedAgent.code]" :disabled="sourcePoolBusy[selectedAgent.code]" @click="createAgentSourcePool(selectedAgent.code)">添加地址池</el-button>
                     </div>
-                    <div v-if="agentSourceRouting[selectedAgent.code] && agentSourceRouting[selectedAgent.code].proxies.some(item => item.selected)" class="agent-source-pool-assignments">
-                      <strong>当前代理关联</strong>
-                      <div v-for="item in agentSourceRouting[selectedAgent.code].proxies.filter(item => item.selected)" :key="item.proxy_id" class="agent-source-pool-row">
-                        <div><strong>{{ item.name }}</strong><code>{{ item.source_cidr || '尚未分配来源 CIDR' }}</code><small>{{ item.allocation_mode === 'pool' ? '整段地址池模式' : (item.allocation_mode === 'single' ? '单 IP 模式' : '待分配') }}</small></div>
+                    <div v-if="agentSourceRouting[selectedAgent.code]" class="agent-source-pool-assignments">
+                      <strong>设备代理关联与分配</strong>
+                      <p class="agent-detail-muted">可在当前设备下选择多个代理。每条关联独立选择一个地址池和分配模式；整段模式会独占所选池，其他不重叠地址池仍可分配给其他代理。</p>
+                      <div v-for="item in agentSourceRouting[selectedAgent.code].proxies.filter(item => item.enabled)" :key="item.proxy_id" class="agent-source-pool-row agent-source-proxy-assignment">
+                        <div class="agent-source-proxy-heading">
+                          <el-checkbox :model-value="isSourceProxySelected(selectedAgent.code, item.proxy_id)" @change="toggleSourceProxy(selectedAgent.code, item.proxy_id, $event)">{{ item.name }}</el-checkbox>
+                          <code v-if="item.selected">{{ item.source_cidr || '尚未分配来源 CIDR' }}</code>
+                        </div>
+                        <template v-if="isSourceProxySelected(selectedAgent.code, item.proxy_id)">
+                          <el-select :model-value="sourceProxyAssignment(selectedAgent.code, item.proxy_id).pool_id" placeholder="选择地址池" @change="setSourceProxyPool(selectedAgent.code, item.proxy_id, $event)">
+                            <el-option v-for="pool in agentSourceRouting[selectedAgent.code].pools.filter(pool => pool.enabled)" :key="pool.id" :label="pool.name + ' · ' + pool.cidr" :value="pool.id" />
+                          </el-select>
+                          <el-select :model-value="sourceProxyAssignment(selectedAgent.code, item.proxy_id).mode" aria-label="地址分配模式" @change="setSourceProxyMode(selectedAgent.code, item.proxy_id, $event)">
+                            <el-option label="单 IP 自动分配 /32" value="single" />
+                            <el-option label="独占整段地址池" value="pool" />
+                          </el-select>
+                        </template>
+                      </div>
+                      <div class="agent-source-routing-actions">
+                        <el-button size="small" :loading="sourceRoutingBusy[selectedAgent.code]" :disabled="sourceRoutingBusy[selectedAgent.code]" @click="previewAgentSourceRouting(selectedAgent.code)">预览分配结果</el-button>
+                        <el-button size="small" type="primary" :loading="sourceRoutingBusy[selectedAgent.code]" :disabled="sourceRoutingBusy[selectedAgent.code] || !sourceRoutingPreviews[selectedAgent.code]" @click="saveAgentSourceRouting(selectedAgent.code)">确认保存关联</el-button>
+                      </div>
+                      <div v-if="sourceRoutingPreviews[selectedAgent.code]" class="agent-source-routing-preview">
+                        <strong>分配预览</strong>
+                        <p>新增 {{ sourceRoutingPreviews[selectedAgent.code].added_proxy_ids.length }} 项 · 释放 {{ sourceRoutingPreviews[selectedAgent.code].removed_proxy_ids.length }} 项 · 调整 {{ sourceRoutingPreviews[selectedAgent.code].changed_proxy_ids.length }} 项</p>
+                        <div v-for="allocation in sourceRoutingPreviews[selectedAgent.code].allocations" :key="allocation.proxy_id" class="agent-source-pool-row">
+                          <span>代理 #{{ allocation.proxy_id }}</span><code>{{ allocation.cidr }}</code><small>{{ allocation.mode === 'pool' ? '整段地址池' : '单 IP' }}</small>
+                        </div>
                       </div>
                     </div>
                   </template>
