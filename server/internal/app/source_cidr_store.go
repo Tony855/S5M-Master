@@ -14,11 +14,11 @@ func (s *Store) ListActiveSourceCIDRAllocationsForAgentContext(ctx context.Conte
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT a.proxy_id, a.pool_id, a.source_cidr::text, a.allocation_mode,
-		       p.source_cidr::text, p.enabled
+		       p.source_cidr::text, p.enabled, COALESCE(b.state, '')
 		  FROM agent_proxy_source_allocations a
 		  JOIN agent_identities i ON i.agent_id=a.agent_id
-		  JOIN proxy_agent_bindings b
-		    ON b.agent_id=a.agent_id AND b.proxy_id=a.proxy_id AND b.state='active'
+		  LEFT JOIN proxy_agent_bindings b
+		    ON b.agent_id=a.agent_id AND b.proxy_id=a.proxy_id
 		  JOIN agent_source_cidr_pools p
 		    ON p.id=a.pool_id AND p.agent_id=a.agent_id
 		 WHERE i.machine_code=? AND i.registered_at IS NOT NULL
@@ -36,13 +36,17 @@ func (s *Store) ListActiveSourceCIDRAllocationsForAgentContext(ctx context.Conte
 		var item SourceCIDRAllocation
 		var poolCIDR string
 		var poolEnabled bool
-		if err := rows.Scan(&item.ProxyID, &item.PoolID, &item.CIDR, &item.Mode, &poolCIDR, &poolEnabled); err != nil {
+		var bindingState string
+		if err := rows.Scan(&item.ProxyID, &item.PoolID, &item.CIDR, &item.Mode, &poolCIDR, &poolEnabled, &bindingState); err != nil {
 			return nil, fmt.Errorf("读取 Agent 来源地址分配记录失败: %w", err)
 		}
 		if seenProxy[item.ProxyID] {
 			return nil, fmt.Errorf("Agent 设备的代理 %d 存在多条有效来源地址分配", item.ProxyID)
 		}
 		seenProxy[item.ProxyID] = true
+		if bindingState != "active" {
+			return nil, fmt.Errorf("Agent 设备代理 %d 存在有效分配，但当前授权关系不是 active", item.ProxyID)
+		}
 		if !poolEnabled {
 			return nil, fmt.Errorf("Agent 设备的地址池 %d 已停用，但代理 %d 仍有有效分配", item.PoolID, item.ProxyID)
 		}
