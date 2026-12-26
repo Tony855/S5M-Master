@@ -1954,8 +1954,8 @@ func TestSaveNodeConfigExplicitApprovalClearsPolicyReviewGate(t *testing.T) {
 	stale,err:=app.store.PrepareAgentApplySnapshot(ctx,machineCode,"explicit-node-save-stale-apply","mixed-port: 7890\\n")
 	if err!=nil{t.Fatal(err)}
 	if err:=app.store.SetAgentPolicyReview(machineCode,"proxy authorization changed");err!=nil{t.Fatal(err)}
-	yamlText:="mixed-port: 7890\nsecret: approved-secret\nmode: rule\ntun:\n  enable: false\ndns:\n  enable: true\n"
-	body,err:=json.Marshal(map[string]string{"config_yaml":yamlText});if err!=nil{t.Fatal(err)}
+	yamlText:="mixed-port: 7890\nsecret: approved-secret\nmode: rule\ntun:\n  enable: false\ndns:\n  enable: true\n"\n\tcandidate,_,candidateErr:=app.buildNodeConfigCandidateContext(ctx,machineCode);if candidateErr!=nil{t.Fatal(candidateErr)}
+	body,err:=json.Marshal(map[string]string{"config_yaml":yamlText,"candidate_sha256":hashConfig(candidate)});if err!=nil{t.Fatal(err)}
 	req:=httptest.NewRequest(http.MethodPut,"/api/v1/nodes/"+machineCode+"/config",strings.NewReader(string(body)))
 	req.SetPathValue("code",machineCode)
 	recorder:=httptest.NewRecorder()
@@ -1982,6 +1982,51 @@ func TestSaveNodeConfigExplicitApprovalClearsPolicyReviewGate(t *testing.T) {
 		t.Fatalf("approved config provenance mismatch: version=%d source=%q sha=%q", templateVersion, source, configSHA)
 	}
 }
+
+func TestSaveNodeConfigRejectsCandidateChangedBetweenRequests(t *testing.T) {
+	app, machineCode, _ := websocketTestApp(t)
+	ctx := context.Background()
+	approvedYAML := "mixed-port: 7890\nsecret: stable-secret\nmode: rule\ntun:\n  enable: false\ndns:\n  enable: true\n"
+	if err := app.store.SaveNodeConfig(machineCode, approvedYAML); err != nil { t.Fatal(err) }
+	if err := app.store.SetMachineProxyMode(machineCode, "rule"); err != nil { t.Fatal(err) }
+	oldCandidate, _, err := app.buildNodeConfigCandidateContext(ctx, machineCode)
+	if err != nil { t.Fatal(err) }
+	oldSHA := hashConfig(oldCandidate)
+	staleApply, err := app.store.PrepareAgentApplySnapshot(ctx, machineCode, "stale-candidate-apply", approvedYAML)
+	if err != nil { t.Fatal(err) }
+	if err := app.store.SetAgentPolicyReview(machineCode, "policy changed; review required"); err != nil { t.Fatal(err) }
+	reasonBefore, err := app.store.AgentPolicyReview(machineCode)
+	if err != nil { t.Fatal(err) }
+	transactionBefore, err := app.store.AgentApplyTransactionByRequestID(ctx, machineCode, staleApply.RequestID)
+	if err != nil { t.Fatal(err) }
+	pendingBefore, err := app.store.PendingAgentApplySnapshot(ctx, machineCode)
+	if err != nil { t.Fatal(err) }
+	if err := app.store.SetMachineProxyMode(machineCode, "split"); err != nil { t.Fatal(err) }
+	body, err := json.Marshal(map[string]string{"config_yaml": oldCandidate, "candidate_sha256": oldSHA})
+	if err != nil { t.Fatal(err) }
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/nodes/"+machineCode+"/config", strings.NewReader(string(body)))
+	req.SetPathValue("code", machineCode)
+	rec := httptest.NewRecorder()
+	app.handleSaveNodeConfig(rec, req)
+	if rec.Code != http.StatusConflict { t.Fatalf("stale save status=%d body=%s, want 409", rec.Code, rec.Body.String()) }
+	stored, err := app.store.GetNodeConfig(machineCode)
+	if err != nil { t.Fatal(err) }
+	if stored == nil || stored.YAML != approvedYAML { t.Fatalf("stale candidate changed approved YAML: got=%+v", stored) }
+	reasonAfter, err := app.store.AgentPolicyReview(machineCode)
+	if err != nil { t.Fatal(err) }
+	if reasonAfter != reasonBefore || reasonAfter == "" { t.Fatalf("stale save changed review gate: before=%q after=%q", reasonBefore, reasonAfter) }
+	transactionAfter, err := app.store.AgentApplyTransactionByRequestID(ctx, machineCode, staleApply.RequestID)
+	if err != nil { t.Fatal(err) }
+	if transactionBefore == nil || transactionAfter == nil || transactionAfter.State != transactionBefore.State || transactionAfter.ActivationState != transactionBefore.ActivationState {
+		t.Fatalf("stale save changed Apply transaction: before=%+v after=%+v", transactionBefore, transactionAfter)
+	}
+	pendingAfter, err := app.store.PendingAgentApplySnapshot(ctx, machineCode)
+	if err != nil { t.Fatal(err) }
+	if (pendingBefore == nil) != (pendingAfter == nil) || (pendingBefore != nil && (pendingBefore.RequestID != pendingAfter.RequestID || pendingBefore.SHA256 != pendingAfter.SHA256)) {
+		t.Fatalf("stale save changed pending Apply snapshot: before=%+v after=%+v", pendingBefore, pendingAfter)
+	}
+}
+
 
 func TestProxyDeletePreflightDoesNotStrandAgentReviewGate(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-delete-review-preflight.db"))
