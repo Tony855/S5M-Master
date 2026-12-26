@@ -10,7 +10,7 @@ downloader = Path("scripts/lib/https-allowlist-download.py").read_text(encoding=
 assert "workflow_dispatch:" in workflow
 assert "version:" in workflow and "type: string" in workflow
 assert "X.Y.Z or vX.Y.Z" in workflow
-assert "publish:" in workflow and "default: false" in workflow
+assert "publish:" in workflow and "default: true" in workflow
 assert "matrix:" in workflow
 assert "agent/Dockerfile" in workflow
 assert "agent/Dockerfile.routeros" in workflow
