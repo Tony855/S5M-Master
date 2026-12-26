@@ -369,7 +369,7 @@
           <div class="card-title"><span>节点设备管理</span><el-button size="small" type="primary" :loading="agentLoading || agentRefreshing" :disabled="agentLoading || agentRefreshing" @click="loadAgentsData">刷新节点设备</el-button></div>
           <p class="import-note">在这里统一管理已注册节点实例，并直接查看该实例关联的代理节点和独立 Mihomo 配置。代理管理只维护代理节点资料；每台机器的路由模式在下方独立设置，互不影响。节点配置中的 DNS、TUN、端口等其他设置会保留。</p>
 
-          <div class="subsection-heading"><span>已注册实例</span><span class="section-hint">共 {{ agentEntries.length }} 个，当前显示 {{ filteredAgentEntries.length }} 个</span></div>
+          <div class="subsection-heading"><span>已注册实例</span><span class="section-hint">共 {{ agentEntries.length }} 台，匹配 {{ filteredAgentEntries.length }} 台，已显示 {{ visibleAgentEntries.length }} 台</span></div>
           <div class="docker-controls" style="margin:10px 0 14px">
             <el-input v-model="agentSearch" clearable placeholder="搜索机器码、主机名或系统" />
             <el-select v-model="agentStatusFilter" style="max-width:170px" aria-label="筛选实例状态">
@@ -383,7 +383,7 @@
           <div v-else-if="!agentEntries.length" class="empty-state">暂无已注册实例。请先在上方生成实例 Token，并在目标机器部署 Agent。</div>
           <div v-else-if="!filteredAgentEntries.length" class="empty-state">没有符合搜索条件的实例，请调整关键词或状态筛选。</div>
           <div v-else class="instance-list" role="list" aria-label="Agent 节点状态">
-            <article v-for="item in filteredAgentEntries" :key="item.code" class="agent-item instance-row" role="listitem" :aria-label="'节点实例 ' + item.code">
+            <article v-for="item in visibleAgentEntries" :key="item.code" class="agent-item instance-row" role="listitem" :aria-label="'节点实例 ' + item.code">
               <div class="instance-main">
                 <div class="instance-identity">
                   <div class="instance-identity-top">
@@ -469,6 +469,11 @@
               </div>
               
             </article>
+          </div>
+          <div v-if="visibleAgentEntries.length < filteredAgentEntries.length" class="instance-load-more" style="display:flex;justify-content:center;padding:14px 0;">
+            <el-button @click="showMoreAgentEntries">
+              继续显示 {{ Math.min(30, filteredAgentEntries.length - visibleAgentEntries.length) }} 台设备
+            </el-button>
           </div>
 
         </div>
