@@ -39,7 +39,7 @@ func TestApplyServiceCreatesFencedSnapshotInOrder(t *testing.T) {
 	service := NewApplyService(repo)
 	buildCalled := false
 	got, err := service.CreateApprovedSnapshot(context.Background(), "agent-1", "apply-7",
-		func(machine string) (string, string, error) {
+		func(_ context.Context, machine string) (string, string, error) {
 			buildCalled = true
 			if machine != "agent-1" { t.Fatalf("builder received machine %q", machine) }
 			return "mixed-port: 7890\n", "draft-sha256", nil
@@ -59,7 +59,7 @@ func TestApplyServiceDoesNotBuildWhenRevisionReadFails(t *testing.T) {
 	repo := &applySnapshotRepositoryStub{revisionErr: errors.New("database unavailable")}
 	called := false
 	_, err := NewApplyService(repo).CreateApprovedSnapshot(context.Background(), "agent-1", "r1",
-		func(string) (string, string, error) { called = true; return "yaml", "digest", nil })
+		func(context.Context, string) (string, string, error) { called = true; return "yaml", "digest", nil })
 	if err == nil || called { t.Fatalf("revision failure must stop candidate build: err=%v called=%v", err, called) }
 	if len(repo.calls) != 1 { t.Fatalf("unexpected repository calls: %v", repo.calls) }
 }
@@ -67,7 +67,7 @@ func TestApplyServiceDoesNotBuildWhenRevisionReadFails(t *testing.T) {
 func TestApplyServiceDoesNotPersistWhenCandidateBuildFails(t *testing.T) {
 	repo := &applySnapshotRepositoryStub{revision: 3}
 	_, err := NewApplyService(repo).CreateApprovedSnapshot(context.Background(), "agent-1", "r1",
-		func(string) (string, string, error) { return "", "", errors.New("policy review required") })
+		func(context.Context, string) (string, string, error) { return "", "", errors.New("policy review required") })
 	if err == nil { t.Fatal("candidate build error was discarded") }
 	if len(repo.calls) != 1 || repo.calls[0] != "revision" {
 		t.Fatalf("failed candidate must not allocate snapshot: %v", repo.calls)
@@ -83,14 +83,14 @@ func TestApplyServiceRejectsIncompleteCandidateAndEmptyRepositoryResult(t *testi
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &applySnapshotRepositoryStub{revision: 1, snapshot: tc.snapshot}
 			_, err := NewApplyService(repo).CreateApprovedSnapshot(context.Background(), "agent-1", "r1",
-				func(string) (string, string, error) { return tc.yaml, tc.digest, nil })
+				func(context.Context, string) (string, string, error) { return tc.yaml, tc.digest, nil })
 			if err == nil { t.Fatal("incomplete Apply result accepted") }
 		})
 	}
 }
 
 func TestApplyServiceRejectsMissingDependencies(t *testing.T) {
-	if _, err := NewApplyService(nil).CreateApprovedSnapshot(context.Background(), "a", "r", func(string)(string,string,error){return "y","d",nil}); err == nil {
+	if _, err := NewApplyService(nil).CreateApprovedSnapshot(context.Background(), "a", "r", func(context.Context, string)(string,string,error){return "y","d",nil}); err == nil {
 		t.Fatal("missing repository accepted")
 	}
 	if _, err := NewApplyService(&applySnapshotRepositoryStub{}).CreateApprovedSnapshot(context.Background(), "a", "r", nil); err == nil {
