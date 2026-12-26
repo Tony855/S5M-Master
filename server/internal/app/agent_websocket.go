@@ -28,6 +28,7 @@ const (
 	agentWSHeartbeatTTL    = 10 * time.Minute
 	agentWSMaxVersionBytes = 128
 	agentWSMaxErrorBytes   = 2048
+	browserEventsRPCTimeout     = 30 * time.Second
 )
 
 var agentWSUpgrader = websocket.Upgrader{
@@ -612,7 +613,9 @@ func (a *App) runBrowserRPCWorker(client *browserEventClient, slots chan struct{
 			case slots <- struct{}{}:
 				if ctx.Err() == nil {
 					started := time.Now()
-					job.run(ctx)
+					rpcCtx, cancelRPC := context.WithTimeout(ctx, browserEventsRPCTimeout)
+					job.run(rpcCtx)
+					cancelRPC()
 					if elapsed := time.Since(started); elapsed >= 2*time.Second {
 						fmt.Printf("browser_ws: slow rpc user=%q type=%q request_id=%q duration_ms=%d queue_depth=%d\n", client.username, job.rpcType, job.requestID, elapsed.Milliseconds(), len(client.rpcQueue))
 					}
