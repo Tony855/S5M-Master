@@ -167,6 +167,12 @@ createApp({
     const agentConfigLoading = reactive({});
     const agentConfigErrors = reactive({});
     const agentConfigLoadGenerations = new Map();
+    const agentSourceRouting = reactive({});
+    const agentSourceRoutingLoading = reactive({});
+    const agentSourceRoutingErrors = reactive({});
+    const agentSourceRoutingGenerations = new Map();
+    const sourcePoolDraft = reactive({ name: '', cidr: '' });
+    const sourcePoolBusy = reactive({});
     const agentSessionHistory = ref([]);
     let agentSessionHistorySequence = 0;
     const agentCommandHistoryKeys = new Set();
@@ -225,6 +231,11 @@ createApp({
       });
     });
     const selectedAgent = computed(() => filteredAgentEntries.value.find(item => item.code === selectedAgentCode.value) || null);
+    watch(selectedAgentCode, code => {
+      sourcePoolDraft.name = '';
+      sourcePoolDraft.cidr = '';
+      if (code) loadAgentSourceRouting(code);
+    });
     const visibleAgentEntries = computed(() => filteredAgentEntries.value.slice(0, visibleAgentCount.value));
     const showMoreAgentEntries = () => {
       visibleAgentCount.value = Math.min(filteredAgentEntries.value.length, visibleAgentCount.value + AGENT_LIST_RENDER_BATCH_SIZE);
@@ -455,6 +466,79 @@ createApp({
       if (res.status === 401) { logout(); throw new Error('登录已失效'); }
       return res;
     }
+
+    const loadAgentSourceRouting = async (code) => {
+      const machineCode = String(code || '').trim();
+      if (!machineCode) return;
+      const generation = (agentSourceRoutingGenerations.get(machineCode) || 0) + 1;
+      agentSourceRoutingGenerations.set(machineCode, generation);
+      agentSourceRoutingLoading[machineCode] = true;
+      agentSourceRoutingErrors[machineCode] = '';
+      try {
+        const response = await api('/api/v1/nodes/' + encodeURIComponent(machineCode) + '/source-routing');
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || '读取设备来源地址池失败');
+        if (agentSourceRoutingGenerations.get(machineCode) !== generation) return;
+        if (!data || !Array.isArray(data.pools) || !Array.isArray(data.proxies)) throw new Error('服务器返回的来源地址池数据格式无效');
+        agentSourceRouting[machineCode] = data;
+      } catch (e) {
+        if (agentSourceRoutingGenerations.get(machineCode) === generation) {
+          agentSourceRoutingErrors[machineCode] = e.message || '读取设备来源地址池失败';
+        }
+      } finally {
+        if (agentSourceRoutingGenerations.get(machineCode) === generation) agentSourceRoutingLoading[machineCode] = false;
+      }
+    };
+    const sourcePoolAllocationCount = (code, poolID) => {
+      const view = agentSourceRouting[String(code || '')];
+      return view && Array.isArray(view.proxies) ? view.proxies.filter(item => item.selected && Number(item.pool_id) === Number(poolID)).length : 0;
+    };
+    const createAgentSourcePool = async (code) => {
+      const machineCode = String(code || '').trim();
+      const name = String(sourcePoolDraft.name || '').trim();
+      const cidr = String(sourcePoolDraft.cidr || '').trim();
+      if (!name || !cidr) return showMsg('请填写地址池名称和 IPv4 CIDR', 'warning');
+      if (sourcePoolBusy[machineCode]) return;
+      sourcePoolBusy[machineCode] = true;
+      try {
+        const response = await api('/api/v1/nodes/' + encodeURIComponent(machineCode) + '/source-pools', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, cidr })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || '创建地址池失败');
+        sourcePoolDraft.name = '';
+        sourcePoolDraft.cidr = '';
+        await loadAgentSourceRouting(machineCode);
+        showMsg('设备地址池已创建', 'success');
+      } catch (e) {
+        showMsg(e.message || '创建设备地址池失败', 'error');
+      } finally {
+        sourcePoolBusy[machineCode] = false;
+      }
+    };
+    const disableAgentSourcePool = async (code, pool) => {
+      const machineCode = String(code || '').trim();
+      if (!pool || sourcePoolBusy[machineCode]) return;
+      try {
+        await ElementPlus.ElMessageBox.confirm('停用地址池不会删除历史分配记录。请确认该地址池当前没有代理分配。', '停用地址池', { type: 'warning', confirmButtonText: '停用', cancelButtonText: '取消' });
+        sourcePoolBusy[machineCode] = true;
+        const response = await api('/api/v1/nodes/' + encodeURIComponent(machineCode) + '/source-pools/' + encodeURIComponent(pool.id), {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expected_revision: pool.revision })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || '停用地址池失败');
+        await loadAgentSourceRouting(machineCode);
+        showMsg('地址池已停用', 'success');
+      } catch (e) {
+        if (e !== 'cancel' && e !== 'close') showMsg(e.message || '停用地址池失败', 'error');
+      } finally {
+        sourcePoolBusy[machineCode] = false;
+      }
+    };
 
     async function parseErr(res) {
       try { const d = await res.json(); return d.error || d.message || ('HTTP ' + res.status); }
@@ -2505,6 +2589,8 @@ createApp({
       getUnboundCount, getMachineProxyCount, machineCodeOptionLabel, machineCodeStatus, nodeConfigState, openProxiesForMachine, openNodeConfigForMachine,
       newMachineCode, generatedToken, generating, agentEntries, agentLoading, agentRefreshing, agentSearch, agentStatusFilter, filteredAgentEntries,
       selectedAgentCode, selectedAgent, visibleAgentEntries, showMoreAgentEntries, selectAgentDevice,
+      agentSourceRouting, agentSourceRoutingLoading, agentSourceRoutingErrors, sourcePoolDraft, sourcePoolBusy,
+      loadAgentSourceRouting, sourcePoolAllocationCount, createAgentSourcePool, disableAgentSourcePool,
       agentConfigDetails, agentConfigLoading, agentConfigErrors, agentConfigStatus, agentMihomoStatus, loadAgentConfigDetail,
       agentSessionHistory, clearAgentSessionHistory,
       retryingNodeConfigSync, retryNodeConfigSync,
