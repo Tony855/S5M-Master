@@ -71,6 +71,7 @@ func TestBrowserRPCDispatchKeepsWebSocketReadLoopResponsive(t *testing.T) {
 
 	started := make(chan struct{})
 	release := make(chan struct{})
+	deadlineSeen := make(chan time.Time, 1)
 	slots := make(chan struct{}, 1)
 	dispatchStarted := time.Now()
 	rpcCtx, cancelRPC := context.WithCancel(context.Background())
@@ -82,6 +83,12 @@ func TestBrowserRPCDispatchKeepsWebSocketReadLoopResponsive(t *testing.T) {
 	app := &App{}
 	go app.runBrowserRPCWorker(serverClient, slots)
 	app.enqueueBrowserRPC(serverClient, "slow-rpc", "monitor.overview.get", func(ctx context.Context) {
+		deadline, ok := ctx.Deadline()
+		if !ok {
+			deadlineSeen <- time.Time{}
+		} else {
+			deadlineSeen <- deadline
+		}
 		close(started)
 		<-release
 		_ = serverClient.writeJSON(map[string]any{
@@ -100,6 +107,15 @@ func TestBrowserRPCDispatchKeepsWebSocketReadLoopResponsive(t *testing.T) {
 	case <-started:
 	case <-time.After(time.Second):
 		t.Fatal("snapshot handler did not start")
+	}
+	select {
+	case deadline := <-deadlineSeen:
+		remaining := time.Until(deadline)
+		if deadline.IsZero() || remaining <= browserEventsRPCTimeout-time.Second || remaining > browserEventsRPCTimeout {
+			t.Fatalf("browser RPC deadline remaining=%s, want a deadline within %s", remaining, browserEventsRPCTimeout)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("browser RPC did not expose its operation deadline")
 	}
 
 	select {
