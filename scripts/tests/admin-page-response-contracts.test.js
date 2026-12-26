@@ -53,6 +53,19 @@ assert.match(agents[0], /if \(!hasExistingData\) \{[\s\S]*agentLoadError\.value/
 assert.match(agents[0], /else \{\s*console\.warn\('静默刷新实例失败，保留现有列表'/,
   'a failed background refresh must preserve the last known Agent list');
 
+assert.match(source, /const AGENT_LIST_INITIAL_RENDER_COUNT = 30;/,
+  'the instance list must cap its initial DOM render to a bounded batch');
+assert.match(source, /const visibleAgentEntries = computed\(\(\) => filteredAgentEntries\.value\.slice\(0, visibleAgentCount\.value\)\)/,
+  'the rendered instance rows must be sliced after full-list filtering');
+assert.match(source, /watch\(\[agentSearch, agentStatusFilter\], \(\) => \{[\s\S]*visibleAgentCount\.value = AGENT_LIST_INITIAL_RENDER_COUNT/ ,
+  'changing search or status filters must reset the visible batch');
+assert.match(source, /const showMoreAgentEntries = \(\) => \{[\s\S]*visibleAgentCount\.value = Math\.min/ ,
+  'the list must expose a bounded incremental render action');
+assert.match(html, /v-for="item in visibleAgentEntries"/,
+  'the instance card loop must render only the visible slice');
+assert.match(html, /class="instance-load-more"[\s\S]*@click="showMoreAgentEntries"/,
+  'remaining devices must remain reachable through the load-more control');
+
 const logs = source.match(/const loadSystemLogs = async \(\) => \{[\s\S]*?\n    \};/);
 assert.ok(logs, 'system log loader must exist');
 assert.match(logs[0], /if \(loadingSystemLogs\.value\) \{[\s\S]*systemLogsReloadQueued = true;[\s\S]*return;/,
