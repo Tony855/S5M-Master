@@ -541,12 +541,8 @@ func ensureV2NetDirectRule(cfg map[string]interface{}, controllerHosts ...string
 	if host == "" {
 		host = "bind.v2net.cc"
 	}
-	// A literal-IP controller URL has no DOMAIN rule target, but it must not
-	// suppress the independent v2net.cc suffix policy. The controller IP is
-	// handled by the TUN route exclusions; the domain-family exception remains
-	// required regardless of how the control plane itself is addressed.
 	exactRule := ""
-	if host != "" && net.ParseIP(host) == nil && !strings.ContainsAny(host, ", \t\r\n/*+") {
+	if net.ParseIP(host) == nil && !strings.ContainsAny(host, ", \t\r\n/*+") {
 		exactRule = "DOMAIN," + host + ",DIRECT"
 	}
 	suffixRule := "DOMAIN-SUFFIX,v2net.cc,DIRECT"
@@ -555,24 +551,82 @@ func ensureV2NetDirectRule(cfg map[string]interface{}, controllerHosts ...string
 	if !ok {
 		raw = []interface{}{}
 	}
-
-	// The exact controller rule must win first when a hostname is available;
-	// the intentionally broad v2net.cc DIRECT rule always follows it.
 	next := make([]interface{}, 0, len(raw)+2)
-	if exactRule != "" {
-		next = append(next, exactRule)
-	}
-	next = append(next, suffixRule)
+	exactSeen, suffixSeen := false, false
 	for _, item := range raw {
 		value, isString := item.(string)
 		if isString {
 			trimmed := strings.TrimSpace(value)
-			if (exactRule != "" && strings.EqualFold(trimmed, exactRule)) ||
-				strings.EqualFold(trimmed, suffixRule) {
+			if exactRule != "" && strings.EqualFold(trimmed, exactRule) {
+				if exactSeen {
+					continue
+				}
+				exactSeen = true
+				next = append(next, exactRule)
+				continue
+			}
+			if strings.EqualFold(trimmed, suffixRule) {
+				if suffixSeen {
+					continue
+				}
+				suffixSeen = true
+				next = append(next, suffixRule)
 				continue
 			}
 		}
 		next = append(next, item)
+	}
+
+	// Always keep the v2net.cc suffix exception, even when the controller URL
+	// is a literal IP. Insert missing managed rules before the terminal rule.
+	matchIndex := len(next)
+	for i, item := range next {
+		if value, ok := item.(string); ok {
+			parts := strings.Split(strings.TrimSpace(value), ",")
+			if len(parts) > 0 && strings.EqualFold(strings.TrimSpace(parts[0]), "MATCH") {
+				matchIndex = i
+				break
+			}
+		}
+	}
+	if !suffixSeen {
+		next = append(next, nil)
+		copy(next[matchIndex+1:], next[matchIndex:])
+		next[matchIndex] = suffixRule
+		suffixSeen = true
+	}
+	if exactRule != "" && !exactSeen {
+		suffixIndex := len(next)
+		for i, item := range next {
+			if value, ok := item.(string); ok && strings.EqualFold(strings.TrimSpace(value), suffixRule) {
+				suffixIndex = i
+				break
+			}
+		}
+		next = append(next, nil)
+		copy(next[suffixIndex+1:], next[suffixIndex:])
+		next[suffixIndex] = exactRule
+	} else if exactRule != "" {
+		exactIndex, suffixIndex := -1, -1
+		for i, item := range next {
+			value, ok := item.(string)
+			if !ok {
+				continue
+			}
+			if strings.EqualFold(strings.TrimSpace(value), exactRule) && exactIndex < 0 {
+				exactIndex = i
+			}
+			if strings.EqualFold(strings.TrimSpace(value), suffixRule) && suffixIndex < 0 {
+				suffixIndex = i
+			}
+		}
+		if exactIndex > suffixIndex && suffixIndex >= 0 {
+			exact := next[exactIndex]
+			next = append(next[:exactIndex], next[exactIndex+1:]...)
+			next = append(next, nil)
+			copy(next[suffixIndex+1:], next[suffixIndex:])
+			next[suffixIndex] = exact
+		}
 	}
 	changed := fmt.Sprint(next) != fmt.Sprint(raw)
 	cfg["rules"] = next
