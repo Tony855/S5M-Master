@@ -10,6 +10,101 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+
+func TestMergeManagedProxySectionsRejectsUnmanagedProxyProviderInventory(t *testing.T) {
+	generated := `mode: rule
+proxies:
+  - name: managed-node
+    type: socks5
+    server: 192.0.2.10
+    port: 1080
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [managed-node]
+rules: [MATCH,PROXY]
+`
+	cases := []struct {
+		name string
+		custom string
+	}{
+		{
+			name: "top-level proxy-providers",
+			custom: `proxy-providers:
+  external:
+    type: http
+    url: https://example.invalid/proxies.yaml
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [DIRECT]
+`,
+		},
+		{
+			name: "group use",
+			custom: `proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [DIRECT]
+    use: [external]
+`,
+		},
+		{
+			name: "include-all providers",
+			custom: `proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [DIRECT]
+    include-all-proxy-providers: true
+`,
+		},
+		{
+			name: "include-all mixed inventory",
+			custom: `proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [DIRECT]
+    include-all: true
+`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := mergeManagedProxySections(tc.custom, generated); err == nil {
+				t.Fatal("unmanaged proxy-provider inventory must be rejected")
+			}
+		})
+	}
+}
+
+func TestMergeManagedProxySectionsAllowsDatabaseOnlyIncludeAllProxies(t *testing.T) {
+	custom := `proxy-groups:
+  - name: PROXY
+    type: select
+    include-all-proxies: true
+    proxies: [DIRECT]
+`
+	generated := `mode: rule
+proxies:
+  - name: managed-node
+    type: socks5
+    server: 192.0.2.10
+    port: 1080
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [managed-node]
+rules: [MATCH,PROXY]
+`
+	got, err := mergeManagedProxySections(custom, generated)
+	if err != nil {
+		t.Fatalf("database-only include-all-proxies should be allowed: %v", err)
+	}
+	if !strings.Contains(got, "include-all-proxies: true") {
+		t.Fatalf("safe database-only include-all-proxies option was not preserved: %s", got)
+	}
+}
+
 func TestMergeManagedProxySectionsRejectsDuplicateCustomMappingKeys(t *testing.T) {
 	custom := "mode: rule\ndns:\n  enable: true\ndns:\n  enable: false\n"
 	generated := "mode: rule\nproxies: []\nproxy-groups: []\nrules: []\n"
