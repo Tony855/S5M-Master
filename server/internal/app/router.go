@@ -131,6 +131,8 @@ func (a *App) Router(static fs.FS) http.Handler {
 		"GET /api/v1/nodes/proxy-modes":           a.handleListMachineProxyModes,
 		"GET /api/v1/nodes/{code}/proxy-mode":        a.handleGetMachineProxyMode,
 		"GET /api/v1/nodes/{code}/source-routing":    a.handleGetAgentSourceRouting,
+		"POST /api/v1/nodes/{code}/source-routing/preview": a.handlePreviewAgentSourceRouting,
+		"PUT /api/v1/nodes/{code}/source-routing":         a.handleSaveAgentSourceRouting,
 		"POST /api/v1/nodes/{code}/source-pools":       a.handleCreateAgentSourceCIDRPool,
 		"PUT /api/v1/nodes/{code}/source-pools/{poolID}": a.handleUpdateAgentSourceCIDRPool,
 		"DELETE /api/v1/nodes/{code}/source-pools/{poolID}": a.handleDeleteAgentSourceCIDRPool,
