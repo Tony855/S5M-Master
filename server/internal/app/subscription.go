@@ -112,7 +112,7 @@ func (s *Store) ListAgentSubscriptionProxies(ctx context.Context, machineCode, t
 	// this response snapshot rather than slipping between token validation and
 	// proxy enumeration.
 	rows, err := tx.Query(`
-		SELECT p.id,p.name,p.mode,p.type,p.server,p.port,p.source_cidr,p.machine_code,p.config_json,p.enabled
+		SELECT p.id,p.name,p.mode,p.type,p.server,p.port,p.machine_code,p.config_json,p.enabled
 		  FROM proxy_agent_bindings b
 		  JOIN proxies p ON p.id = b.proxy_id
 		 WHERE b.agent_id = ?::uuid AND b.state = 'active' AND p.enabled = TRUE
@@ -126,7 +126,7 @@ func (s *Store) ListAgentSubscriptionProxies(ctx context.Context, machineCode, t
 		var p Proxy
 		var extra string
 		var enabled bool
-		if err := rows.Scan(&p.ID, &p.Name, &p.Mode, &p.Type, &p.Server, &p.Port, &p.SourceCIDR, &p.MachineCode, &extra, &enabled); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Mode, &p.Type, &p.Server, &p.Port, &p.MachineCode, &extra, &enabled); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
