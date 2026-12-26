@@ -136,7 +136,8 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 
 	// Restore stable identities first so all subsequent security rows retain
 	// their original UUID references, registration proof and revision number.
-	for _, table := range []string{"agent_identities", "agent_source_cidr_state", "agent_source_cidr_pools", "agent_authorization_revocation_state", "agent_authorization_revocation_outbox", "agent_apply_transactions", "agent_authorization_revocation_clear_outbox"} {
+	// Source CIDR pools and allocations are restored by mergeLiveAgentSourceCIDRAllocations below.
+	for _, table := range []string[]string{"agent_identities", "agent_source_cidr_state", "agent_authorization_revocation_state", "agent_authorization_revocation_outbox", "agent_apply_transactions", "agent_authorization_revocation_clear_outbox"} {
 		if err := copySecurityRowsJSON(ctx, sourceTx, targetTx, table); err != nil {
 			return err
 		}
