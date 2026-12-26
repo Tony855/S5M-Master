@@ -1000,6 +1000,9 @@ type mihomoRuntimeRule struct {
 	Type    string `json:"type"`
 	Payload string `json:"payload"`
 	Proxy   string `json:"proxy"`
+	Extra   struct {
+		Disabled bool `json:"disabled"`
+	} `json:"extra"`
 }
 
 func expectedMihomoRules(config []byte) ([]mihomoRuntimeRule, error) {
@@ -1069,6 +1072,12 @@ func compareMihomoRuntimeRules(expected, actual []mihomoRuntimeRule) error {
 	}
 	for i := range expected {
 		want, got := expected[i], actual[i]
+		// Mihomo keeps disabled rules in GET /rules. Their presence alone does
+		// not mean they participate in routing, so a disabled managed rule must
+		// fail the runtime-policy verification.
+		if got.Extra.Disabled {
+			return fmt.Errorf("Mihomo 第 %d 条规则已在运行时禁用: %s,%s,%s", i, got.Type, got.Payload, got.Proxy)
+		}
 		if normalizeMihomoRuleType(want.Type) != normalizeMihomoRuleType(got.Type) ||
 			!mihomoRulePayloadEqual(want.Type, want.Payload, got.Payload) ||
 			strings.TrimSpace(want.Proxy) != strings.TrimSpace(got.Proxy) {
