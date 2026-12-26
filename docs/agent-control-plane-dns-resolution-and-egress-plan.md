@@ -701,3 +701,28 @@ A further read-only test used the host's curl/OpenSSL binaries inside the Agent 
 - [ ] Complete Phase 0 acceptance.
 
 No Agent config, host firewall, route, Docker setting, or service was changed. No restart, installation, image publication, or deployment was performed. Phase 0 remains PARTIAL; do not start Phase 1 implementation yet.
+
+
+### 13.13 Mihomo connection log identifies the immediate reject rule — 2026-12-26
+
+The Agent container log captured during the DNS-bypassed namespace TLS test contains three matching events:
+
+- `[TCP] 198.18.0.1:45626 --> 109.176.19.70:443 match Match using REJECT`
+- `[TCP] 198.18.0.1:57828 --> 109.176.19.70:443 match Match using REJECT`
+- `[TCP] 198.18.0.1:57842 --> 109.176.19.70:443 match Match using REJECT`
+
+This is direct evidence that Mihomo observed the tested TCP flows and selected the terminal `MATCH` rule with `REJECT`. It explains the TLS EOF for this diagnostic flow more specifically than the earlier network-path hypothesis: the immediate local action is Mihomo policy rejection, not a certificate validation failure. The request was made with curl `--resolve` to pin the IP while preserving URL hostname/SNI; the rule log nevertheless shows `Match`, not the expected `DOMAIN-SUFFIX,v2net.cc,DIRECT` rule.
+
+Important limitation: because `--resolve` bypassed DNS and connected to a literal destination address at the socket layer, this diagnostic alone does not establish what metadata Mihomo would have for an ordinary application request after successful hostname resolution, nor whether TLS sniffing is enabled/effective. The next audit must inspect the active TUN sniffing configuration and capture logs from a real hostname-based Agent control-plane attempt. Do not add a broad IP allowlist or weaken the terminal REJECT as a workaround.
+
+Mihomo REST API `GET /version` returned `{"message":"Unauthorized"}`; unauthenticated `/proxies`, `/rules`, and `/connections` reads therefore yielded no usable data. No attempt was made to bypass authentication or change the API secret.
+
+**Phase 0 update**
+- [x] Confirm Mihomo receives the diagnostic TCP flows and explicitly rejects them via terminal `MATCH,REJECT`.
+- [ ] Determine why the expected domain suffix rule is not selected for the diagnostic flow (hostname metadata / TLS sniffing / rule order and active config).
+- [ ] Capture a real hostname-based control-plane attempt after DNS is made observable, without changing production config during this audit.
+- [ ] Inspect authenticated Mihomo API only through an already-authorized secret source; do not expose secrets in output.
+- [ ] Verify WebSocket path/lifecycle and IPv6 route-exclusion behavior.
+- [ ] Complete Phase 0 acceptance.
+
+No production configuration, rule, firewall, route, Docker setting, or service was changed. Phase 0 remains PARTIAL; Phase 1 implementation is not started.
