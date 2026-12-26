@@ -217,7 +217,7 @@ func (s *Store) DeleteAgentSourceCIDRPoolContext(ctx context.Context, machineCod
 	if activeCount > 0 {
 		return fmt.Errorf("地址池仍有代理分配，不能删除；请先调整代理关联")
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM agent_source_cidr_pools WHERE id=? AND agent_id=?::uuid", poolID, agentID); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE agent_source_cidr_pools SET enabled=FALSE,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND agent_id=?::uuid", poolID, agentID); err != nil {
 		return fmt.Errorf("删除设备来源地址池失败: %w", err)
 	}
 	return tx.Commit()
