@@ -83,10 +83,43 @@ jobs:
             org.opencontainers.image.version=${{ steps.validate.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
 
+  release_guard:
+    name: Validate official release version before publishing
+    if: ${{ inputs.publish }}
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout S5M-Master source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Reject invalid branch, version, or existing release tag
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_REPOSITORY" == "Tony855/S5M-Master" ]]
+          [[ "$GITHUB_REF" == "refs/heads/main" ]] || {
+            echo "Official Agent publication is allowed only from refs/heads/main." >&2
+            exit 1
+          }
+          VERSION="${INPUT_VERSION#v}"
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
+            echo "Version must be X.Y.Z or vX.Y.Z." >&2
+            exit 1
+          }
+          TAG="v$VERSION"
+          if git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "Refusing to overwrite existing version tag $TAG." >&2
+            exit 1
+          fi
+
   stage:
     name: Stage S5M-Agent ${{ matrix.variant }} image
     if: ${{ inputs.publish }}
-    needs: build
+    needs: [build, release_guard]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -152,7 +185,7 @@ jobs:
   archives:
     name: Build ${{ matrix.variant }} offline archive (${{ matrix.platform }})
     if: ${{ inputs.publish }}
-    needs: build
+    needs: [build, release_guard]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -293,21 +326,16 @@ jobs:
               echo "Missing or empty Release asset: $file" >&2
               exit 1
             }
+            size="$(stat -c%s "dist/$file")"
+            (( size < 2147483648 )) || {
+              echo "Release asset exceeds GitHub's 2 GiB per-file limit: $file" >&2
+              exit 1
+            }
           done
           cd dist
           sha256sum "${expected[@]}" > SHA256SUMS
           test "$(wc -l < SHA256SUMS)" -eq 4
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-
-      - name: Reject an existing version tag
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          TAG="v${{ steps.release_payload.outputs.version }}"
-          if git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null 2>&1; then
-            echo "Refusing to overwrite existing version tag $TAG." >&2
-            exit 1
-          fi
 
       - name: Create versioned GitHub Release
         env:
