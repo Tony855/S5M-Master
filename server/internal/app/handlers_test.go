@@ -1675,6 +1675,40 @@ func TestUpdateSettingsDoesNotSetReviewGateForEmptyOrUnchangedValues(t *testing.
 	assertGateClear("unchanged update")
 }
 
+func TestMachineProxyModesIncludeDevicesWithoutProxyBindingsOrExplicitMode(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "machine-proxy-mode-defaults.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+
+	const unconfiguredCode = "device-without-proxy"
+	const configuredCode = "device-with-proxy-mode"
+	if err := store.UpdateSettings(map[string]string{
+		"agent_machine_" + unconfiguredCode: "dedicated-token-a",
+		"agent_machine_" + configuredCode: "dedicated-token-b",
+	}); err != nil {
+		t.Fatalf("seed device credentials: %v", err)
+	}
+	if err := store.SetMachineProxyMode(configuredCode, "split"); err != nil {
+		t.Fatalf("set explicit mode: %v", err)
+	}
+
+	// Deliberately create no proxy rows or proxy_agent_bindings. A device's
+	// routing-mode default must not depend on having a proxy assigned.
+	app := &App{store: store}
+	rec := httptest.NewRecorder()
+	app.handleListMachineProxyModes(rec, httptest.NewRequest(http.MethodGet, "/api/v1/nodes/proxy-modes", nil))
+	if rec.Code != http.StatusOK { t.Fatalf("GET status=%d body=%s", rec.Code, rec.Body.String()) }
+
+	var modes map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &modes); err != nil { t.Fatalf("decode modes: %v", err) }
+	if got := modes[unconfiguredCode]; got != "rule" {
+		t.Fatalf("unconfigured device mode=%q, want safe default rule; response=%s", got, rec.Body.String())
+	}
+	if got := modes[configuredCode]; got != "split" {
+		t.Fatalf("configured device mode=%q, want split; response=%s", got, rec.Body.String())
+	}
+}
+
 func TestMachineProxyModeAPIStoresModeIndependently(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "machine-proxy-mode-api.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
