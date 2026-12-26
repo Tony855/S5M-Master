@@ -1434,7 +1434,11 @@ func (a *App) validatePendingAgentApplyGeneration(ctx context.Context, machineCo
 		}
 	case "locked":
 		failedReceiptPending, _ := status["agent_failed_apply_receipt_pending"].(bool)
-		if generation == 0 || failedReceiptPending || pending.Generation <= generation {
+		failedGenerationValue, failedGenerationOK := status["agent_failed_apply_generation"].(float64)
+		if !failedGenerationOK || failedGenerationValue <= 0 ||
+			failedGenerationValue != float64(uint64(failedGenerationValue)) ||
+			uint64(failedGenerationValue) != generation ||
+			generation == 0 || failedReceiptPending || pending.Generation <= generation {
 			return fmt.Errorf("Agent 处于 Locked 或失败回执待确认状态；Master pending generation=%d 不能作为更高版本恢复", pending.Generation)
 		}
 	default:
