@@ -1106,19 +1106,19 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			case "command.ack":
 				err = a.ackAgentWSCommandContext(r.Context(), machineCode, msg.ID, msg.CommandStatus, msg.Message, msg.Config)
 			case "config.ack":
-				err = a.ackAgentWSApply(machineCode, msg)
+				err = a.ackAgentWSApplyContext(r.Context(), machineCode, msg)
 			case "config.activated":
-				err = a.ackAgentWSActivated(machineCode, msg)
+				err = a.ackAgentWSActivatedContext(r.Context(), machineCode, msg)
 			case "authorization_revocation.poll":
-				if msg.ProtocolVersion != 2 { err = fmt.Errorf("unsupported authorization revocation protocol version %d", msg.ProtocolVersion) } else { err = a.sendAgentWSAuthorizationRevocation(conn, machineCode, msg.ID) }
+				if msg.ProtocolVersion != 2 { err = fmt.Errorf("unsupported authorization revocation protocol version %d", msg.ProtocolVersion) } else { err = a.sendAgentWSAuthorizationRevocationContext(r.Context(), conn, machineCode, msg.ID) }
 			case "authorization_revocation.ack":
-				err = a.ackAgentWSAuthorizationRevocation(machineCode, msg)
+				err = a.ackAgentWSAuthorizationRevocationContext(r.Context(), machineCode, msg)
 			case "authorization_revocation.clear.ack":
-				err = a.ackAgentWSAuthorizationRevocationClear(machineCode, msg)
+				err = a.ackAgentWSAuthorizationRevocationClearContext(r.Context(), machineCode, msg)
 			}
 			unlockNode()
 			if err != nil && msg.Type == "config.activated" {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 				terminal, lookupErr := a.store.AgentApplyTransactionByRequestID(ctx, machineCode, msg.ID)
 				cancel()
 				if lookupErr == nil && terminal != nil && terminal.State == "failed" &&
@@ -1480,11 +1480,15 @@ func (a *App) sendAgentWSConfig(ctx context.Context, conn *websocket.Conn, machi
 
 // ackAgentWSApply binds the receipt to the authenticated WebSocket machine identity.
 func (a *App) ackAgentWSApply(machineCode string, msg agentWSMessage) error {
+	return a.ackAgentWSApplyContext(context.Background(), machineCode, msg)
+}
+
+func (a *App) ackAgentWSApplyContext(parent context.Context, machineCode string, msg agentWSMessage) error {
 	if msg.ConfigGeneration == 0 || strings.TrimSpace(msg.ID) == "" {
 		return fmt.Errorf("Agent Apply ACK 缺少 generation 或 request ID")
 	}
 	message := sanitizeAgentWebSocketText(msg.Message)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	if err := a.store.AckAgentApply(ctx, machineCode, msg.ID, msg.ConfigGeneration,
 		msg.ApplyState, msg.AppliedSHA256,
@@ -1499,10 +1503,14 @@ func (a *App) ackAgentWSApply(machineCode string, msg agentWSMessage) error {
 // ackAgentWSActivated records the second, post-readiness receipt against the
 // authenticated WebSocket identity and immutable transaction snapshot.
 func (a *App) ackAgentWSActivated(machineCode string, msg agentWSMessage) error {
+	return a.ackAgentWSActivatedContext(context.Background(), machineCode, msg)
+}
+
+func (a *App) ackAgentWSActivatedContext(parent context.Context, machineCode string, msg agentWSMessage) error {
 	if strings.TrimSpace(msg.ID) == "" || msg.ConfigGeneration == 0 {
 		return fmt.Errorf("Agent activation receipt 缺少 request ID 或 generation")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	if err := a.store.ActivateAgentApply(ctx, machineCode, msg.ID, msg.ConfigGeneration,
 		msg.AppliedSHA256); err != nil {

@@ -22,10 +22,14 @@ func isAgentWSRequestMessageType(messageType string) bool {
 }
 
 func (a *App) sendAgentWSAuthorizationRevocation(conn *websocket.Conn, machineCode, requestID string) error {
+	return a.sendAgentWSAuthorizationRevocationContext(context.Background(), conn, machineCode, requestID)
+}
+
+func (a *App) sendAgentWSAuthorizationRevocationContext(parent context.Context, conn *websocket.Conn, machineCode, requestID string) error {
 	if strings.TrimSpace(requestID) == "" {
 		return fmt.Errorf("authorization revocation poll request ID is required")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	agentID, err := a.store.EnsureAgentIdentity(ctx, machineCode)
 	if err != nil {
@@ -89,10 +93,14 @@ func (a *App) sendAgentWSAuthorizationRevocation(conn *websocket.Conn, machineCo
 }
 
 func (a *App) ackAgentWSAuthorizationRevocationClear(machineCode string, msg agentWSMessage) error {
+	return a.ackAgentWSAuthorizationRevocationClearContext(context.Background(), machineCode, msg)
+}
+
+func (a *App) ackAgentWSAuthorizationRevocationClearContext(parent context.Context, machineCode string, msg agentWSMessage) error {
 	if msg.ProtocolVersion != 2 || strings.TrimSpace(msg.ID) == "" {
 		return fmt.Errorf("authorization revocation clear ACK protocol version or request ID is invalid")
 	}
-	ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second)
+	ctx,cancel:=context.WithTimeout(parent,10*time.Second)
 	defer cancel()
 	return a.store.AcknowledgeAgentAuthorizationRevocationClear(ctx,AgentAuthorizationRevocationClearAck{
 		ProtocolVersion:msg.ProtocolVersion,
@@ -110,12 +118,16 @@ func (a *App) ackAgentWSAuthorizationRevocationClear(machineCode string, msg age
 }
 
 func (a *App) ackAgentWSAuthorizationRevocation(machineCode string, msg agentWSMessage) error {
+	return a.ackAgentWSAuthorizationRevocationContext(context.Background(), machineCode, msg)
+}
+
+func (a *App) ackAgentWSAuthorizationRevocationContext(parent context.Context, machineCode string, msg agentWSMessage) error {
 	if msg.ProtocolVersion != 2 || strings.TrimSpace(msg.ID) == "" {
 		return fmt.Errorf("authorization revocation ACK protocol version or request ID is invalid")
 	}
 	evidence, err := decodeAgentAuthorizationRevocationIsolationEvidence(msg.IsolationEvidence)
 	if err != nil { return err }
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	receipt := AgentAuthorizationRevocationReceipt{
 		ProtocolVersion: msg.ProtocolVersion,
