@@ -757,13 +757,31 @@ func (s *Store) DeleteInstance(id int64) error {
 	return nil
 }
 
-// GetMachineProxyMode returns the persisted routing policy for one machine.
+// ListMachineProxyModes returns one routing mode for every Agent that is
+// visible in the admin device list. A device without an explicit setting uses
+// the same safe "rule" default as GetMachineProxyMode; proxy authorization is
+// deliberately not consulted because routing mode exists independently of
+// whether any proxy node has been assigned to that device.
 func (s *Store) ListMachineProxyModes() (map[string]string, error) {
-	rows, err := s.db.Query(`SELECT machine_code,routing_mode FROM machine_proxy_settings ORDER BY machine_code`)
+	rows, err := s.db.Query(`
+		SELECT substr(credentials.key, 15),
+		       COALESCE(machine_modes.routing_mode, 'rule')
+		  FROM settings AS credentials
+		  LEFT JOIN machine_proxy_settings AS machine_modes
+		    ON machine_modes.machine_code = substr(credentials.key, 15)
+		 WHERE substr(credentials.key, 1, 14) = 'agent_machine_'
+		   AND trim(credentials.value) <> ''
+		   AND substr(credentials.key, 15) <> '__GLOBAL__'
+		 ORDER BY substr(credentials.key, 15)
+	`)
 	if err != nil { return nil, err }
 	defer rows.Close()
 	out := make(map[string]string)
-	for rows.Next() { var code, mode string; if err := rows.Scan(&code, &mode); err != nil { return nil, err }; out[code] = mode }
+	for rows.Next() {
+		var code, mode string
+		if err := rows.Scan(&code, &mode); err != nil { return nil, err }
+		out[code] = mode
+	}
 	if err := rows.Err(); err != nil { return nil, err }
 	return out, nil
 }
