@@ -39,6 +39,7 @@ func websocketTestApp(t *testing.T) (*App, string, string) {
 		"agent_lifecycle_applied_generation": uint64(0),
 		"agent_lifecycle_acknowledged_generation": uint64(0),
 		"agent_lifecycle_activated_generation": uint64(0),
+		"agent_failed_apply_generation": uint64(0),
 		"agent_failed_apply_receipt_pending": false,
 		"runtime_platform": "linux_container",
 		"tun_supported": true,
