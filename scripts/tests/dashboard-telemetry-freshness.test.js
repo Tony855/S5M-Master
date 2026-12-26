@@ -85,6 +85,26 @@ assert.equal(staleFields.downloadSpeed, 0);
 assert.equal(staleFields.uploadTotal, 5000, 'stale telemetry retains cumulative totals');
 assert.equal(staleFields.telemetryStale, true);
 assert.equal(staleFields.telemetryError, 'timeout');
+const expiredFields = normalizeTelemetry({
+  connections: 9, upload_speed: 120, download_speed: 240,
+  telemetry_stale: false
+}, now - 15001);
+assert.equal(expiredFields.telemetryStale, true, 'persisted telemetry older than the receive-time freshness window is stale');
+assert.equal(expiredFields.connections, 0);
+assert.equal(expiredFields.uploadSpeed, 0);
+assert.equal(expiredFields.downloadSpeed, 0);
+
+const mihomoStatusHelper = source.match(/const agentMihomoStatus = \(item\) => \{[\\s\\S]*?\\n    \\};/);
+assert.ok(mihomoStatusHelper, 'Agent workspace Mihomo status formatter must exist');
+vm.runInNewContext(mihomoStatusHelper[0] + '\\nthis.agentMihomoStatus = agentMihomoStatus;', context);
+const formatMihomoStatus = context.agentMihomoStatus;
+assert.equal(formatMihomoStatus({ online: true }), '状态未知', 'missing Mihomo evidence must remain unknown');
+assert.equal(formatMihomoStatus({ online: true, mihomoProcessReported: true, mihomoRunning: false }), '进程未运行',
+  'an explicit stopped process report must be distinguished from missing evidence');
+assert.equal(formatMihomoStatus({ online: true, mihomoProcessReported: true, mihomoRunning: true }), '进程运行中，API 状态未知',
+  'a running process without API evidence must not be called healthy');
+assert.equal(formatMihomoStatus({ online: true, mihomoProcessReported: true, mihomoRunning: true, mihomoApiReported: true, mihomoApiHealthy: false }), '进程运行中，API 健康检查未通过');
+assert.equal(formatMihomoStatus({ online: false, mihomoProcessReported: true, mihomoRunning: true }), '设备离线，状态未知');
 
 const countsHelper = source.match(/const withRemoteNodeCounts = \(current, nodes\) => \{[\s\S]*?\n    \};/);
 assert.ok(countsHelper, 'shared remote node counters helper must exist');
