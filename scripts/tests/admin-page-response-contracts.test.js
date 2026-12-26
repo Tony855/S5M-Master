@@ -145,3 +145,26 @@ assert.match(machineProxyModes[0], /if \(machineProxyModesQueuedCodes\.size > 0\
   'queued proxy-mode codes must be fetched after the active batch releases its lock');
 assert.match(machineProxyModes[0], /machineProxyModeLoadGeneration\[code\] === generations\[code\]/,
   'proxy-mode generation fencing must remain in place to reject stale responses');
+
+
+const agentWorkspace = html.match(/<div v-if="page === 'instances'" class="agent-workspace">[\\s\\S]*?<div v-if="page === 'config'">/);
+assert.ok(agentWorkspace, 'Agent device management must use the dedicated workspace layout');
+assert.match(agentWorkspace[0], /agent-workspace-filters[\\s\\S]*v-model="agentSearch"[\\s\\S]*v-model="agentStatusFilter"/,
+  'Agent device search and status filters must be grouped in the workspace toolbar');
+assert.match(agentWorkspace[0], /agent-device-table[\\s\\S]*设备名称[\\s\\S]*机器码[\\s\\S]*授权状态[\\s\\S]*连接状态[\\s\\S]*配置状态/,
+  'the device list must expose the five requested columns');
+assert.match(agentWorkspace[0], /设备信息[\\s\\S]*授权详情[\\s\\S]*连接详情[\\s\\S]*配置详情/,
+  'the selected device detail must separate device, authorization, connection and configuration');
+assert.match(agentWorkspace[0], /设备状态历史及操作结果[\\s\\S]*agentSessionHistory/,
+  'the bottom workspace must show session status history and operation results');
+assert.match(source, /const selectedAgent = computed\\(\\(\\) => agentEntries\\.value\\.find/);
+assert.match(source, /const visibleAgentEntries = computed\\(\\(\\) => filteredAgentEntries\\.value\\.slice\\(0, visibleAgentCount\\.value\\)\\)/,
+  'the device table must retain bounded initial rendering');
+assert.match(source, /const loadAgentConfigDetail = async \\(code\\) => \\{[\\s\\S]*node\\.config\\.get/,
+  'configuration status must be read from the authoritative node configuration endpoint');
+assert.match(source, /needsReview: data\\.needs_review === true/,
+  'configuration review state must only be displayed when the server explicitly reports it');
+assert.match(source, /appendAgentSessionHistory\\(code, queued \\? '操作已排队' : '操作结果已返回'/,
+  'operation history must be populated from actual command events');
+assert.match(css, /\\.agent-workspace-grid[\\s\\S]*@media\\(max-width:760px\\)/,
+  'Agent device workspace must adapt to narrow screens');
