@@ -9,6 +9,7 @@ import (
 
 type AgentSourceRoutingView struct {
 	MachineCode string                   `json:"machine_code"`
+	Revision    int64                    `json:"revision"`
 	Pools       []SourceCIDRPool          `json:"pools"`
 	Proxies     []AgentSourceRoutingProxy `json:"proxies"`
 }
@@ -49,6 +50,12 @@ func (s *Store) GetAgentSourceRoutingContext(ctx context.Context, machineCode st
 		MachineCode: machineCode,
 		Pools:       make([]SourceCIDRPool, 0),
 		Proxies:     make([]AgentSourceRoutingProxy, 0),
+	}
+	if _, err := s.db.ExecContext(ctx, "INSERT INTO agent_source_cidr_state(agent_id) VALUES(?::uuid) ON CONFLICT(agent_id) DO NOTHING", agentID); err != nil {
+		return nil, fmt.Errorf("初始化设备来源路由版本失败: %w", err)
+	}
+	if err := s.db.QueryRowContext(ctx, "SELECT revision FROM agent_source_cidr_state WHERE agent_id=?::uuid", agentID).Scan(&view.Revision); err != nil {
+		return nil, fmt.Errorf("读取设备来源路由版本失败: %w", err)
 	}
 	poolRows, err := s.db.QueryContext(ctx, `
 		SELECT id, name, source_cidr::text, enabled, revision
