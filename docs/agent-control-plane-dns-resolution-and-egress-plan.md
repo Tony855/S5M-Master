@@ -586,3 +586,41 @@ A second read-only capture from the same Agent container establishes the followi
 - [ ] Complete Phase 0 acceptance.
 
 No live config was changed. No Agent restart, image build/publication, deployment, or device acceptance was performed.
+
+
+### 13.9 Additional route, complete DNS/TUN config and IP-connect evidence — 2026-12-26
+
+A third read-only capture from the same Debian 13 Docker Agent adds the following evidence:
+
+**Control-plane destination route**
+- `ip -4 route get 109.176.19.70` returns `109.176.19.70 via 198.18.0.2 dev Meta table 2022 src 198.18.0.1`.
+- Therefore, the controller's currently resolved IPv4 destination is explicitly routed through the Mihomo TUN interface and table 2022, not directly through Docker `eth0`. This confirms that control-plane TCP traffic is subject to the TUN/data-plane routing path in the observed runtime.
+- Host main routing remains via the host uplink; Docker bridge network is `172.17.0.0/16` via `docker0`. Host `nft` and `iptables` binaries are present, but `tcpdump` is absent. No packet capture was performed.
+
+**Full active DNS/TUN policy**
+- `/data/config.yaml` is the active Mihomo config.
+- `fake-ip-filter` currently contains all of: `v2net.cc`, `*.v2net.cc`, `+.v2net.cc`, and `bind.v2net.cc`. This is a direct violation of the locked decision; only `*.v2net.cc` is allowed.
+- DNS `nameserver` is `rcode://refused`; `nameserver-policy` contains only `geosite:cn` with AliDNS and DNSPod DoH. There is no v2net-specific policy. A controller name not matching the configured policy is therefore refused under this fail-closed configuration.
+- Bootstrap entries are `tls://223.5.5.5` and `tls://223.6.6.6` in both `default-nameserver` and `proxy-server-nameserver`.
+- Rules contain both `DOMAIN,bind.v2net.cc,DIRECT` and `DOMAIN-SUFFIX,v2net.cc,DIRECT`, followed by literal-IP DIRECT exceptions for the two DoT bootstrap IPs and `MATCH,REJECT`. The exact bind rule is redundant and prohibited by the locked decision.
+- TUN is enabled with `auto-route: true`, `auto-detect-interface: true`, and DNS hijack for `any:53` and `tcp://any:53`.
+- `proxies` and `proxy-groups` are empty in this live config. This is consistent with the `rcode://refused` fail-closed behavior; do not weaken it by adding direct foreign DNS fallback.
+
+**TLS/IP diagnostic**
+- A request to `https://109.176.19.70/` with `wget --no-check-certificate` and an HTTP `Host: bind.v2net.cc` header reached the TLS client but ended with `unexpected eof while reading` / `Connection reset by peer`.
+- This is not a valid hostname/SNI certificate test: the URL used an IP literal, so the HTTP Host header does not set TLS SNI. The test establishes only that the attempted TCP/TLS exchange did not complete. It does not identify whether reset was caused by Mihomo routing/rules, the remote endpoint, an intermediary, or missing/incorrect SNI.
+- The earlier hostname-based wget failed before connection with `bad address`; it remains evidence of the DNS failure, not a TCP result.
+- Container has `dig`, `wget`, and `timeout`; no `curl`, `openssl`, or `tcpdump`.
+
+**Updated Phase 0 interpretation**
+- [x] Live IPv4 route lookup proves the controller IP is routed through `Meta` / table 2022.
+- [x] Full active DNS and TUN settings captured (credentials and proxy nodes were not dumped).
+- [x] Live forbidden Fake-IP entries and duplicate v2net DIRECT rule confirmed.
+- [x] Confirmed no proxy/proxy-group in the captured active config and fail-closed DNS behavior remains configured.
+- [ ] Prove packet-level DNS and TCP/443 path; no packet capture tool was available.
+- [ ] Obtain a valid TLS test with correct SNI and hostname verification using a diagnostic method available without changing the production image/config.
+- [ ] Verify WebSocket path and lifecycle behavior.
+- [ ] Verify IPv6 route-exclusion behavior against the pinned Mihomo version.
+- [ ] Complete Phase 0 acceptance.
+
+**Safety and scope:** This capture did not modify `/data/config.yaml`, host firewall rules, Docker settings, routes, or services. No container restart, installation, image build/publication, deployment, or real-device acceptance was performed. Phase 0 remains PARTIAL; no code fix or incident resolution is claimed.
