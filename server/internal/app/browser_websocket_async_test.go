@@ -228,7 +228,7 @@ func TestBrowserRPCWorkerCancelsActiveAndDropsQueuedWorkOnDisconnect(t *testing.
 		<-ctx.Done()
 		close(activeCanceled)
 	})
-	app.enqueueBrowserRPC(client, "queued", "agents.list.get", func(ctx context.Context) {
+	app.enqueueBrowserRPC(client, "queued", "proxy.save", func(ctx context.Context) {
 		queuedRan <- struct{}{}
 	})
 	go app.runBrowserRPCWorker(client, slots)
