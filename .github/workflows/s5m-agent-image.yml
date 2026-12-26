@@ -15,7 +15,7 @@ on:
       publish:
         description: "Publish the built images to GHCR (otherwise build only)"
         required: true
-        default: false
+        default: true
         type: boolean
 
 permissions:
@@ -193,4 +193,3 @@ jobs:
             docker buildx imagetools inspect "ghcr.io/tony855/$image:$VERSION"
             docker buildx imagetools inspect "ghcr.io/tony855/$image:latest"
           done
-
