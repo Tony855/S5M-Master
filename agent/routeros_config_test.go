@@ -141,7 +141,7 @@ tun:
 		}
 	}
 	for _, rule := range []string{
-		"DOMAIN,bind.v2net.cc,DIRECT",
+		"DOMAIN-SUFFIX,v2net.cc,DIRECT",
 		"IP-CIDR,223.5.5.5/32,DIRECT,no-resolve",
 		"IP-CIDR,223.6.6.6/32,DIRECT,no-resolve",
 	} {
@@ -149,14 +149,18 @@ tun:
 			t.Errorf("required bootstrap rule %q missing: %s", rule, got)
 		}
 	}
-	if _, exists := rulePositions["DOMAIN-SUFFIX,v2net.cc,DIRECT"]; !exists {
-		t.Fatalf("intentional v2net.cc suffix DIRECT rule is missing: %s", got)
-	}
-	if rulePositions["DOMAIN,bind.v2net.cc,DIRECT"] >= rulePositions["DOMAIN-SUFFIX,v2net.cc,DIRECT"] {
-		t.Fatalf("exact controller rule must precede v2net suffix DIRECT rule: %s", got)
+	if _, exists := rulePositions["DOMAIN,bind.v2net.cc,DIRECT"]; exists {
+		t.Fatalf("redundant exact controller DIRECT rule survived normalization: %s", got)
 	}
 	if rulePositions["DOMAIN-SUFFIX,v2net.cc,DIRECT"] >= rulePositions["MATCH,PROXY"] {
 		t.Fatalf("v2net suffix DIRECT rule must precede MATCH: %s", got)
+	}
+	filter, ok := dns["fake-ip-filter"].([]any)
+	if !ok {
+		t.Fatalf("fake-ip-filter is not an array: %#v", dns["fake-ip-filter"])
+	}
+	if fmt.Sprint(filter) != fmt.Sprint([]any{"*.v2net.cc"}) {
+		t.Fatalf("RouterOS v2net Fake-IP exception must be only *.v2net.cc: %#v", filter)
 	}
 }
 
