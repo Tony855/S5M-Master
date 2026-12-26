@@ -1,18 +1,18 @@
 package postgres
 
 import (
-    "context"
-    "crypto/sha256"
-    "encoding/json"
-    "database/sql"
-    "encoding/hex"
-    "fmt"
-    "strconv"
-    "strings"
-    "time"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
 
-    "s5m-server/internal/applyprotocol"
-    "s5m-server/internal/domain"
+	"s5m-server/internal/applyprotocol"
+	"s5m-server/internal/domain"
 )
 
 const agentPolicyReviewSettingPrefix = "agent_policy_review_"
