@@ -1088,6 +1088,78 @@ func compareMihomoRuntimeRules(expected, actual []mihomoRuntimeRule) error {
 	return nil
 }
 
+func expectedMihomoRuleProviderNames(config []byte) ([]string, error) {
+	var parsed map[string]interface{}
+	if err := yaml.Unmarshal(config, &parsed); err != nil {
+		return nil, fmt.Errorf("解析待验证 Mihomo 配置失败: %w", err)
+	}
+	raw, exists := parsed["rule-providers"]
+	if !exists {
+		return nil, nil
+	}
+	providers, ok := raw.(map[string]interface{})
+	if !ok {
+		return nil, fmt.Errorf("待验证 Mihomo 配置中的 rule-providers 必须是映射")
+	}
+	names := make([]string, 0, len(providers))
+	for name, value := range providers {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return nil, fmt.Errorf("待验证 Mihomo 配置包含空规则集名称")
+		}
+		if _, ok := value.(map[string]interface{}); !ok {
+			return nil, fmt.Errorf("待验证 Mihomo 规则集 %q 配置必须是映射", name)
+		}
+		names = append(names, name)
+	}
+	return names, nil
+}
+
+// verifyMihomoRuntimeRuleProviders confirms every configured rule provider is
+// present in Mihomo's live provider registry. It deliberately does not infer
+// freshness or non-empty content from provider metadata.
+func verifyMihomoRuntimeRuleProviders(client *http.Client, controllerURL, secret string, config []byte) error {
+	expected, err := expectedMihomoRuleProviderNames(config)
+	if err != nil {
+		return err
+	}
+	if len(expected) == 0 {
+		return nil
+	}
+	req, err := http.NewRequest(http.MethodGet, strings.TrimRight(controllerURL, "/")+"/providers/rules", nil)
+	if err != nil {
+		return fmt.Errorf("创建 Mihomo 规则集读取请求失败: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+secret)
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("读取 Mihomo 当前规则集失败: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return fmt.Errorf("读取 Mihomo 规则集响应失败: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("读取 Mihomo 规则集返回 HTTP %d", resp.StatusCode)
+	}
+	var payload struct {
+		Providers map[string]json.RawMessage `json:"providers"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return fmt.Errorf("解析 Mihomo 规则集响应失败: %w", err)
+	}
+	if payload.Providers == nil {
+		return fmt.Errorf("Mihomo 规则集响应缺少 providers 映射")
+	}
+	for _, name := range expected {
+		if _, ok := payload.Providers[name]; !ok {
+			return fmt.Errorf("Mihomo 运行时缺少配置中的规则集 %q", name)
+		}
+	}
+	return nil
+}
+
 func verifyMihomoRuntimeRules(client *http.Client, controllerURL, secret string, config []byte) error {
 	expected, err := expectedMihomoRules(config)
 	if err != nil {
@@ -1119,7 +1191,10 @@ func verifyMihomoRuntimeRules(client *http.Client, controllerURL, secret string,
 	if payload.Rules == nil {
 		return fmt.Errorf("Mihomo 生效规则响应缺少 rules 数组")
 	}
-	return compareMihomoRuntimeRules(expected, payload.Rules)
+	if err := compareMihomoRuntimeRules(expected, payload.Rules); err != nil {
+		return err
+	}
+	return verifyMihomoRuntimeRuleProviders(client, controllerURL, secret, config)
 }
 
 // mihomoSecretCandidates returns unique secrets in previous-then-current order.
