@@ -81,6 +81,7 @@ type browserControlMessage struct {
 	SHA256          string          `json:"sha256"`
 	Config          string          `json:"config"`
 	ConfigYAML      string          `json:"config_yaml"`
+	CandidateSHA256 string          `json:"candidate_sha256"`
 	Note            string          `json:"note"`
 	Confirm         bool            `json:"confirm"`
 	PasswordOld     string          `json:"old"`
@@ -505,7 +506,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			}
 			_ = client.writeJSON(reply)
 		case "node.config.save":
-			body, _ := json.Marshal(map[string]string{"config_yaml": message.ConfigYAML})
+			body, _ := json.Marshal(map[string]string{"config_yaml": message.ConfigYAML, "candidate_sha256": message.CandidateSHA256})
 			req := httptest.NewRequest(http.MethodPut, "/api/v1/nodes/"+message.MachineCode+"/config", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
 			req.SetPathValue("code", message.MachineCode)
@@ -514,7 +515,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			a.handleSaveNodeConfig(rec, req)
 			var payload map[string]any
 			_ = json.Unmarshal(rec.Body.Bytes(), &payload)
-			reply := map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": rec.Code >= 200 && rec.Code < 300}
+			reply := map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": rec.Code >= 200 && rec.Code < 300, "status": rec.Code}
 			for key, value := range payload {
 				reply[key] = value
 			}
