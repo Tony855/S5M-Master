@@ -188,7 +188,7 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 	// proxy that merely reused the same numeric ID or display name.
 	bindingRows, err := sourceTx.QueryContext(ctx, `
 		SELECT b.agent_id::text, a.machine_code, b.proxy_id, b.state, b.created_at, b.revoked_at,
-		       p.name, p.mode, p.type, p.server, p.port, p.source_cidr, p.machine_code, p.config_json::text, p.enabled
+		       p.name, p.mode, p.type, p.server, p.port, p.machine_code, p.config_json::text, p.enabled
 		  FROM proxy_agent_bindings b
 		  JOIN agent_identities a ON a.agent_id=b.agent_id
 		  JOIN proxies p ON p.id=b.proxy_id
@@ -200,22 +200,22 @@ func mergeLiveAgentSecurityState(ctx context.Context, liveDB, candidateDB *sql.D
 	missingGrantReview := make(map[string][]int64)
 	sourceProxyTargets := make(map[int64]int64)
 	for bindingRows.Next() {
-		var agentID, machineCode, state, name, proxyMode, proxyType, server, sourceCIDR, proxyMachineCode, configJSON string
+		var agentID, machineCode, state, name, proxyMode, proxyType, server, proxyMachineCode, configJSON string
 		var sourceProxyID int64
 		var createdAt time.Time
 		var revokedAt sql.NullTime
 		var port int
 		var enabled bool
-		if err := bindingRows.Scan(&agentID, &machineCode, &sourceProxyID, &state, &createdAt, &revokedAt, &name, &proxyMode, &proxyType, &server, &port, &sourceCIDR, &proxyMachineCode, &configJSON, &enabled); err != nil {
+		if err := bindingRows.Scan(&agentID, &machineCode, &sourceProxyID, &state, &createdAt, &revokedAt, &name, &proxyMode, &proxyType, &server, &port, &proxyMachineCode, &configJSON, &enabled); err != nil {
 			bindingRows.Close()
 			return fmt.Errorf("读取线上 Agent 代理授权记录失败: %w", err)
 		}
 		candidateRows, matchErr := targetTx.QueryContext(ctx, `
 			SELECT id FROM proxies
 			 WHERE name=$1 AND mode=$2 AND type=$3 AND server=$4 AND port=$5
-			   AND source_cidr=$6 AND machine_code=$7 AND config_json=$8::jsonb AND enabled=$9
+			   AND machine_code=$6 AND config_json=$7::jsonb AND enabled=$8
 			 ORDER BY id
-		`, name, proxyMode, proxyType, server, port, sourceCIDR, proxyMachineCode, configJSON, enabled)
+		`, name, proxyMode, proxyType, server, port, proxyMachineCode, configJSON, enabled)
 		if matchErr != nil {
 			bindingRows.Close()
 			return fmt.Errorf("匹配恢复候选库代理身份失败 (%s): %w", name, matchErr)
