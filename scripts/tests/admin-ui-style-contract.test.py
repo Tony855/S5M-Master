@@ -87,6 +87,14 @@ assert re.search(r"\.proxy-json-input textarea[^}]*font-family:\s*ui-monospace",
 assert 'role="list" aria-label="Agent 节点状态"' in html, "Agent list needs an accessible list label"
 assert 'role="listitem" :aria-label="\'节点实例 \' + item.code' in html, "each instance card needs an accessible name"
 assert 'role="group" aria-label="实例授权与连接状态"' in html, "instance authorization and connectivity statuses need a group label"
+# Device identity is visually prioritized and keeps hostname/remark together beneath the machine code.
+identity_markup = re.search(r'<div class="instance-identity">([\\s\\S]*?)</div>\\s*</div>\\s*<div class="instance-statuses"', html)
+assert identity_markup, "instance identity block must exist"
+assert identity_markup.group(1).find('class="agent-code"') < identity_markup.group(1).find('class="instance-host-identity"'), "hostname/remark must appear below the machine code"
+host_identity = re.search(r'<div class="instance-host-identity">([\\s\\S]*?)</div>', html)
+assert host_identity, "hostname and remark need a shared identity row"
+assert re.search(r'主机名[\\s\\S]*item\\.hostname[\\s\\S]*备注名[\\s\\S]*item\\.remark', host_identity.group(1)), "remark must be placed to the right of hostname in the identity row"
+assert '.instance-row .instance-identity-top .agent-code {\\n  color: #2563eb;' in css, "machine code must be enlarged and blue"
 assert 'role="group" :aria-label="\'实例操作 \' + item.code' in html, "instance actions need a per-instance group label"
 assert 'role="group" aria-label="代理模式管理"' in html, "per-instance proxy mode controls need a semantic group"
 assert 'role="group" aria-label="SmartDNS 管理"' not in html, "obsolete SmartDNS controls must be removed"
