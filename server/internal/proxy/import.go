@@ -420,7 +420,7 @@ func ParseProxyImportContent(content string) ([]*domain.Proxy, []string) {
 		for i, server := range input.Servers {
 			serverAddress := strings.TrimSpace(server.Server)
 			if serverAddress == "" { serverAddress = strings.TrimSpace(server.Address) }
-			p := &domain.Proxy{Mode: "rule", Type: protocol, Server: serverAddress, Port: server.Port, SourceCIDR: "0.0.0.0/0", Enabled: true, Extra: map[string]any{}}
+			p := &domain.Proxy{Mode: "rule", Type: protocol, Server: serverAddress, Port: server.Port, Enabled: true, Extra: map[string]any{}}
 			p.Name = strings.TrimSpace(server.Name)
 			if p.Name == "" { p.Name = strings.TrimSpace(server.Remarks) }
 			// Some provider JSON formats include a complete vmess:// URI per server.
