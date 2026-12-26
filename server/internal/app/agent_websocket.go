@@ -1106,19 +1106,19 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			case "command.ack":
 				err = a.ackAgentWSCommandContext(r.Context(), machineCode, msg.ID, msg.CommandStatus, msg.Message, msg.Config)
 			case "config.ack":
-				err = a.ackAgentWSApply(machineCode, msg)
+				err = a.ackAgentWSApplyContext(r.Context(), machineCode, msg)
 			case "config.activated":
-				err = a.ackAgentWSActivated(machineCode, msg)
+				err = a.ackAgentWSActivatedContext(r.Context(), machineCode, msg)
 			case "authorization_revocation.poll":
-				if msg.ProtocolVersion != 2 { err = fmt.Errorf("unsupported authorization revocation protocol version %d", msg.ProtocolVersion) } else { err = a.sendAgentWSAuthorizationRevocation(conn, machineCode, msg.ID) }
+				if msg.ProtocolVersion != 2 { err = fmt.Errorf("unsupported authorization revocation protocol version %d", msg.ProtocolVersion) } else { err = a.sendAgentWSAuthorizationRevocationContext(r.Context(), conn, machineCode, msg.ID) }
 			case "authorization_revocation.ack":
-				err = a.ackAgentWSAuthorizationRevocation(machineCode, msg)
+				err = a.ackAgentWSAuthorizationRevocationContext(r.Context(), machineCode, msg)
 			case "authorization_revocation.clear.ack":
-				err = a.ackAgentWSAuthorizationRevocationClear(machineCode, msg)
+				err = a.ackAgentWSAuthorizationRevocationClearContext(r.Context(), machineCode, msg)
 			}
 			unlockNode()
 			if err != nil && msg.Type == "config.activated" {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 				terminal, lookupErr := a.store.AgentApplyTransactionByRequestID(ctx, machineCode, msg.ID)
 				cancel()
 				if lookupErr == nil && terminal != nil && terminal.State == "failed" &&
