@@ -169,7 +169,7 @@ func TestPostgresAgentApplySnapshotFencesExactApprovedDraft(t *testing.T) {
 		if err := store.SaveNodeConfig(machineCode, draft); err != nil {
 			t.Fatalf("save approved draft: %v", err)
 		}
-		lifecycleStatus := `{"agent_lifecycle_state_known":true,"agent_lifecycle_mode":"bootstrap_direct","agent_lifecycle_generation":0,"agent_lifecycle_applied_generation":0,"agent_lifecycle_acknowledged_generation":0,"agent_lifecycle_activated_generation":0,"agent_failed_apply_receipt_pending":false}`
+		lifecycleStatus := `{"agent_lifecycle_state_known":true,"agent_lifecycle_mode":"bootstrap_direct","agent_lifecycle_generation":0,"agent_lifecycle_applied_generation":0,"agent_lifecycle_acknowledged_generation":0,"agent_lifecycle_activated_generation":0,"agent_failed_apply_generation":0,"agent_failed_apply_receipt_pending":false}`
 		if err := store.UpdateSettings(map[string]string{
 			"agent_lastseen_" + machineCode: fmt.Sprintf("%d", time.Now().Unix()),
 			"agent_status_" + machineCode: lifecycleStatus,
