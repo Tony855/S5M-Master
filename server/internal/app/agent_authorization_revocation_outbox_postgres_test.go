@@ -847,3 +847,75 @@ func TestPostgresExactClearAckReplayDoesNotConsumeNewerRevocation(t *testing.T) 
 		t.Fatalf("original clear ticket state after exact replay = %q, want acknowledged", clearState)
 	}
 }
+
+
+// A pending revocation remains blocking while another WebSocket session holds
+// its lease. A second poll must not fall through to an older pending Clear.
+func TestPostgresRevocationClearDeliveryWaitsForLeasedNewerEvent(t *testing.T) {
+	store := openIsolatedRevocationTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	const machine = "clear-delivery-leased-newer-event-agent"
+	if err := store.UpdateSettings(map[string]string{"agent_machine_" + machine: "clear-delivery-leased-token"}); err != nil {
+		t.Fatal(err)
+	}
+	agentID, err := store.EnsureAgentIdentity(ctx, machine)
+	if err != nil { t.Fatal(err) }
+	if _, err := store.db.ExecContext(ctx, `
+		UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP, authorization_revision=3
+		WHERE agent_id=?::uuid
+	`, agentID); err != nil { t.Fatal(err) }
+	var proxyID int64
+	if err := store.db.QueryRowContext(ctx, `
+		INSERT INTO proxies(name,type,server,port)
+		VALUES('clear-delivery-leased-proxy','socks5','127.0.0.1',21084) RETURNING id
+	`).Scan(&proxyID); err != nil { t.Fatal(err) }
+	if _, err := store.db.ExecContext(ctx, `
+		INSERT INTO proxy_agent_bindings(proxy_id,agent_id,state) VALUES(?,?::uuid,'active')
+	`, proxyID, agentID); err != nil { t.Fatal(err) }
+	if _, err := store.db.ExecContext(ctx, `
+		INSERT INTO agent_authorization_revocation_state(agent_id,revoke_epoch) VALUES(?::uuid,1)
+	`, agentID); err != nil { t.Fatal(err) }
+	if _, err := store.db.ExecContext(ctx, `
+		INSERT INTO agent_authorization_revocation_outbox(
+			agent_id,machine_code,event_type,revoke_epoch,authorization_revision,
+			revoked_proxy_ids,delivery_state,acknowledged_at
+		) VALUES(?::uuid,?,'authorization_revoked',1,2,'[]'::jsonb,'acknowledged',CURRENT_TIMESTAMP)
+	`, agentID, machine); err != nil { t.Fatal(err) }
+	snapshot, err := store.PrepareAgentApplySnapshot(ctx, machine, "clear-delivery-leased-apply", "mixed-port: 7890\\n")
+	if err != nil { t.Fatal(err) }
+	if err := store.AckAgentApply(ctx, machine, snapshot.RequestID, snapshot.Generation, "applied", snapshot.SHA256, "none", "applied"); err != nil { t.Fatal(err) }
+	if err := store.ActivateAgentApply(ctx, machine, snapshot.RequestID, snapshot.Generation, snapshot.SHA256); err != nil { t.Fatal(err) }
+	if clear, err := store.PendingAgentAuthorizationRevocationClear(ctx, machine); err != nil || clear == nil {
+		t.Fatalf("expected existing pending clear authorization, clear=%+v err=%v", clear, err)
+	}
+
+	if err := store.ReplaceProxyAgentBindingsBatchContext(ctx, []int64{proxyID}, []string{}); err != nil {
+		t.Fatalf("create newer revocation: %v", err)
+	}
+	leased, err := store.ClaimAgentAuthorizationRevocations(ctx, machine, 1, agentWSAuthorizationRevocationLeaseDuration)
+	if err != nil || len(leased) != 1 || leased[0].RevokeEpoch != 2 {
+		t.Fatalf("lease newer revocation in first session: events=%+v err=%v", leased, err)
+	}
+
+	app := &App{store: store}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil { t.Errorf("upgrade WebSocket: %v", err); return }
+		defer conn.Close()
+		if err := app.sendAgentWSAuthorizationRevocation(conn, machine, "leased-event-poll"); err != nil {
+			t.Errorf("send revocation poll response: %v", err)
+		}
+	}))
+	defer server.Close()
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil { t.Fatal(err) }
+	defer conn.Close()
+	var response struct { Type string `json:"type"`; ID string `json:"id"` }
+	if err := conn.ReadJSON(&response); err != nil { t.Fatal(err) }
+	if response.Type != "authorization_revocation.none" || response.ID != "leased-event-poll" {
+		t.Fatalf("poll bypassed leased newer revoke with stale Clear: %+v", response)
+	}
+}
