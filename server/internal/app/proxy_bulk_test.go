@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 )
@@ -95,5 +97,23 @@ func TestUpdateProxyAndDeleteProxyRejectMissingIDs(t *testing.T) {
 	got, err := store.GetProxy(p.ID)
 	if err != nil || got.Name != "proxy-a" {
 		t.Fatalf("existing proxy unexpectedly changed: got=%#v err=%v", got, err)
+	}
+}
+
+
+func TestDeleteProxyContextHonorsCancellation(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-delete-cancel.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+
+	id := seedBulkProxy(t, store, "proxy-cancel")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if err := store.DeleteProxyContext(ctx, id); !errors.Is(err, context.Canceled) {
+		t.Fatalf("DeleteProxyContext error = %v, want context.Canceled", err)
+	}
+	if got, err := store.GetProxy(id); err != nil || got.Name != "proxy-cancel" {
+		t.Fatalf("cancelled delete changed proxy: got=%#v err=%v", got, err)
 	}
 }
