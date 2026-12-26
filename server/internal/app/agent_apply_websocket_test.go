@@ -948,3 +948,40 @@ func TestAgentWebSocketReconcilesRestartBeforeDurableApplyACK(t *testing.T) {
 		t.Fatalf("lost-response replay changed the durable pre-ACK failure receipt: %#v", replayed)
 	}
 }
+
+
+func TestPendingAgentApplyGenerationMustNotRegressLifecycle(t *testing.T) {
+	app, machineCode, _ := websocketTestApp(t)
+	pending := &AgentApplySnapshot{Generation: 7}
+
+	status := func(mode string, generation uint64, applied uint64, acknowledged uint64, activated uint64) string {
+		return fmt.Sprintf(`{"agent_lifecycle_state_known":true,"agent_lifecycle_mode":%q,"agent_lifecycle_generation":%d,"agent_lifecycle_applied_generation":%d,"agent_lifecycle_acknowledged_generation":%d,"agent_lifecycle_activated_generation":%d,"agent_failed_apply_receipt_pending":false,"runtime_platform":"linux_container","tun_supported":true,"received_at":%d}`,
+			mode, generation, applied, acknowledged, activated, time.Now().Unix())
+	}
+	if err := app.store.UpdateSettings(map[string]string{
+		"agent_status_" + machineCode: status("managed", 7, 7, 7, 7),
+	}); err != nil {
+		t.Fatalf("persist Agent lifecycle status: %v", err)
+	}
+	if err := app.validatePendingAgentApplyGeneration(context.Background(), machineCode, pending); err == nil {
+		t.Fatal("Master pending generation equal to Agent activated generation was allowed")
+	}
+
+	if err := app.store.UpdateSettings(map[string]string{
+		"agent_status_" + machineCode: status("managed", 6, 6, 6, 6),
+	}); err != nil {
+		t.Fatalf("persist older Agent lifecycle status: %v", err)
+	}
+	if err := app.validatePendingAgentApplyGeneration(context.Background(), machineCode, pending); err != nil {
+		t.Fatalf("newer pending generation should be deliverable: %v", err)
+	}
+
+	if err := app.store.UpdateSettings(map[string]string{
+		"agent_status_" + machineCode: status("managed_pending", 7, 6, 6, 6),
+	}); err != nil {
+		t.Fatalf("persist pending Agent lifecycle status: %v", err)
+	}
+	if err := app.validatePendingAgentApplyGeneration(context.Background(), machineCode, pending); err != nil {
+		t.Fatalf("exact pending generation should be resumable: %v", err)
+	}
+}
