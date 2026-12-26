@@ -677,3 +677,27 @@ A fifth read-only capture from host `sqzaqceib2` confirms the Master endpoint is
 - [ ] Complete Phase 0 acceptance.
 
 No Agent configuration, host route, firewall, Docker setting, or service was changed. No container restart, package installation, image build/publication, or deployment was performed. Phase 0 remains PARTIAL.
+
+
+### 13.12 Agent network-namespace DNS-bypassed TLS comparison — 2026-12-26
+
+A further read-only test used the host's curl/OpenSSL binaries inside the Agent network namespace (PID 1774) and pinned the destination IP while retaining the correct TLS SNI:
+
+- Agent namespace route lookup for `109.176.19.70`: `via 198.18.0.2 dev Meta table 2022 src 198.18.0.1`.
+- `nsenter -t 1774 -n -- curl -sv --resolve bind.v2net.cc:443:109.176.19.70 https://bind.v2net.cc/` sent a TLS 1.3 ClientHello, then received an unexpected EOF before ServerHello/certificate; curl reported `unexpected eof while reading`.
+- `nsenter -t 1774 -n -- openssl s_client -connect 109.176.19.70:443 -servername bind.v2net.cc -verify_hostname bind.v2net.cc -verify_return_error` likewise connected at TCP level, wrote ClientHello, read zero TLS bytes, and reported unexpected EOF / no peer certificate.
+- The second command in the captured transcript omitted those `-connect`, SNI and hostname-verification options, so it is not an additional certificate validation result.
+- Compared with section 13.11, the host's ordinary `eth0` path completes TLS verification and receives HTTP 200, while the Agent namespace's route through Mihomo TUN does not complete TLS. Because the destination IP is pinned in the namespace test, DNS is not involved in this specific TLS failure.
+
+**Evidence-based conclusion:** the immediate TLS failure is on the Agent namespace egress path (or a component on that path), not a failure of the Master HTTPS endpoint or DNS lookup. The exact cause is not yet isolated: possible layers include Mihomo TUN handling/rules, proxy/upstream egress, or an intermediate network device. TCP reaching the TLS ClientHello stage does not prove the remote TLS server received it, and an EOF alone does not identify who closed the flow.
+
+**Phase 0 update**
+- [x] Host-side DNS-bypassed HTTPS + SNI + certificate verification succeeds (HTTP 200).
+- [x] Agent namespace DNS-bypassed TLS + SNI test reproduces EOF before peer certificate.
+- [ ] Determine whether Mihomo receives/routes the flow and which outbound is selected; correlate with Mihomo logs and runtime API/config without changing production state.
+- [ ] Obtain packet-level evidence or equivalent per-flow telemetry at the Agent TUN/egress boundary.
+- [ ] Verify WebSocket path and lifecycle behavior.
+- [ ] Verify IPv6 route-exclusion behavior against pinned Mihomo version.
+- [ ] Complete Phase 0 acceptance.
+
+No Agent config, host firewall, route, Docker setting, or service was changed. No restart, installation, image publication, or deployment was performed. Phase 0 remains PARTIAL; do not start Phase 1 implementation yet.
