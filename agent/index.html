@@ -257,7 +257,7 @@
     } catch (e) {
       // The local Agent returns an allowlisted, non-secret diagnostic from the controller.
       const reason = e && e.message ? e.message : '';
-      const safeReason = /专属注册密钥|机器码格式|服务器|HTTP [1-5][0-9]{2}|HTTPS|TLS|连接服务器/.test(reason)
+      const safeReason = /设备尚未授权|机器码格式|服务器|HTTP [1-5][0-9]{2}|HTTPS|TLS|连接服务器/.test(reason)
         ? reason : '绑定请求超时或网络中断，请检查节点到服务器的 DNS、HTTPS/TLS 和网络连通性。';
       showMsg('绑定失败：' + safeReason, false);
       btn.innerText = '重试绑定';
