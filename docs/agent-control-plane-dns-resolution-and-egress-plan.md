@@ -827,3 +827,21 @@ Static review confirms:
 CI on the exact latest head `cca01ba...` is not complete: standard and RouterOS image jobs are in progress; the Installer Validation workflow is pending and has not exposed its jobs yet. No five-job pass is claimed. Earlier check runs on prior head `668fc7f...` are obsolete and do not count.
 
 The implementation PR remains Draft/Open. Do not merge, publish images, deploy, or perform live-device acceptance until all five required jobs are visible and successful on the exact latest head SHA, followed by the agreed review. No production Agent configuration or running service has been changed.
+
+
+### 13.20 CI regression feedback and corrected test expectations — 2026-12-26
+
+The first implementation head `668fc7f8e49ff6150f820344261a7679e03f879f` produced an Agent runtime test failure. The failure log identified four stale expectations, not a reason to restore the old rule set:
+
+1. `TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline` compared the updated Agent template against a stale Master testdata fixture and still required `+.v2net.cc`.
+2. `TestSetCentralRouteExclusionsKeepsCurrentManagedCIDRWithoutChange` used a legacy Fake-IP filter and exact bind rule, so its fixture was no longer a canonical idempotence case.
+3. `TestSetCentralRouteExclusionsInstallsDNSBootstrapBeforeLookup` still required the removed exact bind DIRECT rule.
+4. `TestPreServiceCommandsAreHandledWithoutEnteringAgentLoop` still required an exact external controller hostname DIRECT rule, which is no longer needed because control-plane sockets bypass TUN.
+
+All four test expectations were updated in the implementation branch; the testdata fixture now byte-matches `agent/default-config.yaml`. No Master production template or data-plane DNS generator was changed.
+
+Latest implementation head after these test corrections: `bc70752448039e1f5abff0fce1ef5f618f274a4a`.
+- PR #675: https://github.com/Tony855/S5M-Master/pull/675 (Draft/Open).
+- Latest head's Installer Validation and Agent image workflows have been created but are pending behind the earlier Installer Validation run. No latest-head check is yet successful or complete.
+- Earlier head failures are recorded as diagnostic feedback only; they are not accepted as final validation.
+- No merge, image publication, production deployment, or real-device test has occurred.
