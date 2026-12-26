@@ -624,3 +624,35 @@ A third read-only capture from the same Debian 13 Docker Agent adds the followin
 - [ ] Complete Phase 0 acceptance.
 
 **Safety and scope:** This capture did not modify `/data/config.yaml`, host firewall rules, Docker settings, routes, or services. No container restart, installation, image build/publication, deployment, or real-device acceptance was performed. Phase 0 remains PARTIAL; no code fix or incident resolution is claimed.
+
+
+### 13.10 Host Docker forwarding and diagnostic-tool evidence — 2026-12-26
+
+A fourth read-only capture from Debian 13 host `sqzaqceib2` establishes:
+
+**Host Docker forwarding**
+- `iptables -P FORWARD DROP`, with Docker-managed forwarding chains installed.
+- `DOCKER-USER` contains only `RETURN`; no user-defined deny rule was observed.
+- Forward chain permits `RELATED,ESTABLISHED` traffic toward `docker0`, jumps new traffic toward `docker0` through Docker's DNAT chain, and accepts traffic from `docker0` toward non-`docker0` interfaces.
+- The `docker0` to non-`docker0` ACCEPT counter had 283 packets / 165302 bytes at capture time; the FORWARD chain had 604 packets / 4616404 bytes total. These are aggregate counters and do not identify the Agent-to-controller flow.
+- Published port 80 DNAT rule to `172.17.0.2:80` had 22 packets / 1136 bytes. This is inbound published-port traffic and is not evidence for outbound controller connectivity.
+- nftables showed `ip nat` and `ip filter`; the displayed `ip filter FORWARD` chain matches the Docker-managed iptables rules. No additional deny rule was shown in the inspected chains. Other nftables tables/chains were not exhaustively enumerated.
+- Current evidence does not support attributing the controller failure to a host Docker FORWARD/DOCKER-USER deny rule. It does not prove the specific TCP/443 flow succeeded.
+
+**Diagnostic tools**
+- Agent's `/usr/bin/wget` is BusyBox 1.37.0. Its help does not include `--no-check-certificate`; the prior TLS diagnostic therefore encountered the BusyBox TLS client's behavior and cannot be treated as a verified hostname test.
+- Host has `/usr/bin/openssl`, `/usr/bin/curl`, and `/usr/bin/wget`; Agent container still lacks curl/openssl/tcpdump.
+- A host-side `curl --resolve bind.v2net.cc:443:109.176.19.70 https://bind.v2net.cc/` or `openssl s_client -connect 109.176.19.70:443 -servername bind.v2net.cc` can test the host's own DNS-bypassed SNI/TLS baseline. Such a test does not traverse the Agent's network namespace/TUN and cannot replace an Agent-path test.
+
+**Phase 0 update**
+- [x] Host Docker FORWARD and DOCKER-USER rules inspected; no specific outbound deny rule identified.
+- [x] Docker bridge outbound ACCEPT rule and aggregate counters observed.
+- [x] Agent wget limitations and host TLS diagnostic tools identified.
+- [ ] Test host-side DNS-bypassed SNI/TLS baseline (diagnostic only; not a substitute for Agent path).
+- [ ] Prove packet-level Agent DNS and TCP/443 path; no packet capture tool is installed.
+- [ ] Obtain a valid Agent-path TLS test with correct SNI and hostname verification, without changing production config/image.
+- [ ] Verify WebSocket path and lifecycle behavior.
+- [ ] Verify IPv6 route-exclusion behavior against pinned Mihomo version.
+- [ ] Complete Phase 0 acceptance.
+
+No firewall, Docker, route, Agent config, or service was changed. No package was installed, no container was restarted, and no image was built or published. Phase 0 remains PARTIAL.
