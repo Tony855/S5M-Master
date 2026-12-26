@@ -168,7 +168,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusUnauthorized, "实时通道授权无效或已过期")
 		return
 	}
-	u, err := a.store.UserByUsername(issued.Username)
+	u, err := a.store.UserByUsernameContext(r.Context(), issued.Username)
 	if err != nil || u == nil || !u.Enabled || u.Role != "admin" || u.AuthVersion != issued.AuthVersion {
 		writeErr(w, http.StatusUnauthorized, "管理员账户或实时通道授权已失效，请重新登录")
 		return
