@@ -23,11 +23,11 @@
 
 ### 2.1 当前模型与调用链
 
-1. `proxies.source_cidr` 是代理级字段，数据库初始 schema 默认 `0.0.0.0/0`。
+1. 旧版本 `proxies.source_cidr` 是代理级字段，已在本批次迁移中归档；运行时代码不再读写该字段。
 2. 授权关系已由 `proxy_agent_bindings(proxy_id, agent_id)` 表示多对多；不能再建第二套授权关系。
 3. `BuildConfigForMachineContext` 先按 `proxy_agent_bindings` 过滤代理，再由 `buildConfigFromProxiesWithMode` 读取 `Proxy.SourceCIDR` 生成 `SRC-IP-CIDR`。
 4. 当前生成器只拒绝规范化后完全相同的 CIDR，没有拒绝父子网/包含关系造成的重叠。
-5. `subscription.go`、`restore_security_merge.go`、代理 CRUD/导入校验、`domain.Proxy`、Web 管理端表单和列表都读取或写入旧代理级字段。
+5. 初始审计发现订阅、恢复、代理 CRUD/导入校验和 Web 表单依赖旧字段；本批次已迁移订阅、恢复、代理 CRUD/导入校验与 UI，并通过后续迁移删除 `proxies.source_cidr`。`domain.Proxy.SourceCIDR` 仅保留为按设备配置生成时的临时投影，不再持久化。
 6. 现有管理页面的代理授权编辑以代理为中心；设备详情页只有跳转到代理页的入口，没有设备独立地址池和设备中心的分配预览/保存 API。
 7. 策略输入变更与 Apply 快照已通过 `policyMutationMu` 串行化；代理授权撤销使用稳定 Agent 身份锁、授权版本和持久化撤权 Outbox。新接口必须复用这些保护，不得绕开。
 
@@ -160,8 +160,8 @@ flowchart LR
 - `0.0.0.0/0` 视为旧默认值，不代表显式来源分流。
 - 旧 CIDR 不能因为代理关联多个设备就复制给每台设备；多设备共享、一个设备多个代理且地址池无法唯一推断、无绑定、无效 CIDR 等情况必须进入待确认归档。
 - 对唯一绑定且可无歧义映射的旧记录，也必须保证地址池语义与分配模式明确；不满足条件时保留归档而不自动生成规则。
-- 完成所有 Go/SQL/订阅/恢复/导入/前端消费者迁移后，再从 `proxies` 删除旧字段；归档数据保留以供审计。
-- 数据库恢复时，备份中的地址池/分配属于业务策略数据；恢复安全合并仍以线上最新授权关系为准。恢复后必须校验 active allocations 与最终 active bindings 的一致性；被撤销授权的分配不得重新成为有效规则。新增授权但缺少分配的设备必须标记待复核，不得自动推断。
+- 迁移 00016 先归档旧值并为受影响设备建立策略复核门禁；运行时代码完成迁移后，迁移 00018 删除 `proxies.source_cidr`。归档表保留原值以供审计。
+- 数据库恢复时，线上最新地址池、地址池版本和分配历史随安全授权状态一并合并；代理 ID 必须按唯一语义匹配映射到恢复候选库，歧义匹配不猜测。恢复后校验 active allocations 与最终 active bindings 的一致性；被撤销授权的分配不得重新成为有效规则。
 - 为恢复安全合并、迁移中断重试、旧备份兼容和孤儿分配增加 PostgreSQL 测试。
 
 ## 8. 前端调整
