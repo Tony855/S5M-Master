@@ -417,8 +417,23 @@
                 <el-button size="small" @click="editAgentRemark(selectedAgent)">设置设备名称</el-button>
                 <el-button v-if="selectedAgent.runtimePlatform === 'linux_container'" size="small" @click="openAgentHostIsolation(selectedAgent.code)">主机白名单</el-button>
                 <el-button size="small" type="warning" plain @click="openAgentKernelUpdate(selectedAgent.code)">更新 Mihomo</el-button>
+                <el-button size="small" type="info" plain :loading="subscriptionTokenBusy[selectedAgent.code]" :disabled="subscriptionTokenBusy[selectedAgent.code]" @click="rotateAgentSubscriptionToken(selectedAgent.code)">生成/轮换订阅链接</el-button>
                 <el-button size="small" type="danger" plain @click="deleteAgent(selectedAgent.code)">撤销授权</el-button>
               </div>
+              <div class="agent-proxy-mode-panel">
+                <div><strong>设备代理模式</strong><span>仅影响当前设备，不改变其他设备的路由设置。</span></div>
+                <el-select v-model="machineProxyModes[selectedAgent.code]" :disabled="machineProxyModeLoading[selectedAgent.code] || Boolean(machineProxyModeLoadErrors[selectedAgent.code])" aria-label="当前设备代理模式">
+                  <el-option label="规则模式（未命中规则拒绝）" value="rule" />
+                  <el-option label="分流模式（未匹配流量直连）" value="split" />
+                  <el-option label="全局模式（全部走代理）" value="global" />
+                  <el-option label="回国模式" value="return" />
+                  <el-option label="游戏模式" value="game" />
+                </el-select>
+                <el-button size="small" type="primary" :loading="savingMachineProxyMode[selectedAgent.code]" :disabled="machineProxyModeLoading[selectedAgent.code] || Boolean(machineProxyModeLoadErrors[selectedAgent.code])" @click="saveMachineProxyMode(selectedAgent.code)">保存模式</el-button>
+                <span v-if="machineProxyModeLoadErrors[selectedAgent.code]" class="agent-detail-error">读取代理模式失败：{{ machineProxyModeLoadErrors[selectedAgent.code] }} <el-button size="small" @click="loadMachineProxyModes([{ code: selectedAgent.code }])">重新读取</el-button></span>
+                <span v-else-if="machineProxyModeLoading[selectedAgent.code]" class="agent-detail-muted">正在读取设备代理模式…</span>
+              </div>
+              <p class="agent-subscription-note">订阅链接仅包含此设备当前获准使用的代理；重新生成后，旧链接将立即失效。</p>
             </template>
             <div v-else class="agent-detail-empty"><el-icon><Monitor /></el-icon><strong>请选择一台设备</strong><span>设备详情将在此处显示。</span></div>
           </section>
