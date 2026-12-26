@@ -1686,23 +1686,39 @@ func (a *App) handleGenerateAgentToken(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleGetNodeConfig(w http.ResponseWriter, r *http.Request) {
 	unlockPolicy, ok := lockRequestContext(w, r, &a.policyMutationMu, "等待策略变更锁超时")
-	if !ok { return }; defer unlockPolicy()
+	if !ok { return }
+	defer unlockPolicy()
 	code := strings.TrimSpace(r.PathValue("code"))
 	if code == "" { writeErr(w, 400, "机器码不能为空"); return }
 	settings, err := a.store.GetSettingsContext(r.Context())
 	if err != nil { writeErr(w, 500, "读取授权状态失败"); return }
 	mt := settings["agent_machine_"+code]
 	if strings.TrimSpace(mt) == "" || mt == settings["agent_token"] { writeErr(w, 404, "节点未授权"); return }
+
 	candidate, existing, err := a.buildNodeConfigCandidateContext(r.Context(), code)
 	if err != nil { writeErr(w, http.StatusInternalServerError, "生成节点策略候选失败: "+err.Error()); return }
 	initialMissing := existing == nil || strings.TrimSpace(existing.YAML) == ""
 	reason, err := a.store.AgentPolicyReviewContext(r.Context(), code)
 	if err != nil { writeErr(w, http.StatusInternalServerError, "读取节点策略复核状态失败"); return }
-	if initialMissing && reason == "" { reason = "尚无管理员批准的 Agent YAML；当前显示的是初始候选配置，保存前不会下发 Apply" }
-	if !initialMissing && reason == "" && candidate != existing.YAML {
-		updated, saveErr := a.store.SaveNodeConfigIfUnchangedContext(r.Context(), code, existing.YAML, candidate)
-		if saveErr != nil { writeErr(w, http.StatusInternalServerError, "保存校正后的节点配置失败"); return }
-		if !updated { writeErr(w, http.StatusConflict, "节点配置已被并发修改，请重新加载候选配置"); return }
+	if initialMissing && reason == "" {
+		reason = "尚无管理员批准的 Agent YAML；当前显示的是初始候选配置，保存前不会下发 Apply"
+	}
+	if !initialMissing {
+		normalizedApproved, normalizeErr := normalizeAgentProxyConfig(existing.YAML)
+		if normalizeErr != nil { writeErr(w, http.StatusInternalServerError, "校验已批准节点配置失败: "+normalizeErr.Error()); return }
+		if reason == "" && strings.TrimSpace(candidate) != strings.TrimSpace(normalizedApproved) {
+			reason = "当前生成候选与已批准配置不一致；请复核候选并显式保存后再 Apply"
+			if err := a.store.SetAgentPolicyReviewsContext(r.Context(), map[string]string{code: reason}); err != nil {
+				writeErr(w, http.StatusInternalServerError, "建立节点策略复核门禁失败: "+err.Error())
+				return
+			}
+		}
+		if reason == "" && normalizedApproved != existing.YAML {
+			updated, saveErr := a.store.SaveNodeConfigIfUnchangedContext(r.Context(), code, existing.YAML, normalizedApproved)
+			if saveErr != nil { writeErr(w, http.StatusInternalServerError, "保存校正后的节点配置失败"); return }
+			if !updated { writeErr(w, http.StatusConflict, "节点配置已被并发修改，请重新加载候选配置"); return }
+			candidate = normalizedApproved
+		}
 	}
 	cfg := existing
 	if cfg == nil { cfg = &NodeConfig{MachineCode: code} }
