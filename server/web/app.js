@@ -157,6 +157,7 @@ createApp({
     const agentLoading = ref(false);
     const agentSearch = ref('');
     const agentStatusFilter = ref('all');
+    const subscriptionTokenBusy = reactive({});
     const selectedAgentCode = ref('');
     const AGENT_LIST_INITIAL_RENDER_COUNT = 30;
     const AGENT_LIST_RENDER_BATCH_SIZE = 30;
