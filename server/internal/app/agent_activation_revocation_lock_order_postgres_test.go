@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"testing"
 	"time"
 )
@@ -177,7 +176,6 @@ func TestPostgresAgentActivationAndProxyRevocationDeterministicLockOrder(t *test
 				}
 			}
 			t.Logf("verified %s: Apply=%s/%s, authorization_revision=%d", name, applyState, activationState, revision)
-			_ = fmt.Sprintf("%s", name) // keep the subtest label explicit in diagnostics
 		})
 	}
 }
