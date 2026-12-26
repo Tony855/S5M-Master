@@ -195,14 +195,11 @@ createApp({
       const query = String(agentSearch.value || '').trim().toLowerCase();
       return agentEntries.value.filter(item => {
         const matchesQuery = !query || [item.code, item.remark, item.hostname, item.os, item.arch, item.runtimePlatform].some(value => String(value || '').toLowerCase().includes(query));
-        const configState = agentConfigStatus(item.code);
         const matchesStatus = agentStatusFilter.value === 'all'
           || (agentStatusFilter.value === 'online' && item.online)
           || (agentStatusFilter.value === 'offline' && !item.online)
           || (agentStatusFilter.value === 'authorized' && item.authorized)
-          || (agentStatusFilter.value === 'unauthorized' && !item.authorized)
-          || (agentStatusFilter.value === 'config_review' && configState.label === '待复核')
-          || (agentStatusFilter.value === 'config_error' && configState.label === '读取失败');
+          || (agentStatusFilter.value === 'unauthorized' && !item.authorized);
         return matchesQuery && matchesStatus;
       });
     });
@@ -212,7 +209,6 @@ createApp({
     };
     const selectAgentDevice = (code) => {
       selectedAgentCode.value = String(code || '').trim();
-      if (selectedAgentCode.value) loadAgentConfigDetail(selectedAgentCode.value);
     };
     watch([agentSearch, agentStatusFilter], () => { visibleAgentCount.value = AGENT_LIST_INITIAL_RENDER_COUNT; });
     const loadAgentConfigDetail = async (code) => {
@@ -1678,9 +1674,6 @@ createApp({
           agentEntries.value = list;
           if (!selectedAgentCode.value || !list.some(item => item.code === selectedAgentCode.value)) {
             selectedAgentCode.value = list.length ? list[0].code : '';
-          }
-          if (selectedAgentCode.value && !agentConfigDetails[selectedAgentCode.value]) {
-            Promise.resolve().then(() => loadAgentConfigDetail(selectedAgentCode.value));
           }
           // Render the authoritative Agent list immediately. Proxy-mode data
           // is secondary and must not hold the first-render loading state open.
