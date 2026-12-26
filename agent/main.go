@@ -103,13 +103,70 @@ func newRouterOSControlPlaneResolver(dnsAddress string) *net.Resolver {
 	}
 }
 
+var agentControlPlaneInterfaceOverrideForTest string
+
+var setAgentControlPlaneSocketDevice = func(fd int, device string) error {
+	return syscall.SetsockoptString(fd, syscall.SOL_SOCKET, syscall.SO_BINDTODEVICE, device)
+}
+
+func agentControlPlaneInterface() string {
+	if agentControlPlaneInterfaceOverrideForTest != "" {
+		return agentControlPlaneInterfaceOverrideForTest
+	}
+	if runtime.GOOS == "linux" && !isRouterOSRuntime() {
+		// Standard Agent images use Docker bridge networking; the verified
+		// container uplink is eth0. RouterOS keeps its own network model.
+		return "eth0"
+	}
+	return ""
+}
+
+func agentControlPlaneSocketControl(network, address string, raw syscall.RawConn) error {
+	device := agentControlPlaneInterface()
+	if device == "" {
+		return nil
+	}
+	host, _, err := net.SplitHostPort(address)
+	if err == nil {
+		if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil && ip.IsLoopback() {
+			return nil
+		}
+	}
+	var socketErr error
+	if err := raw.Control(func(fd uintptr) {
+		socketErr = setAgentControlPlaneSocketDevice(int(fd), device)
+	}); err != nil {
+		return err
+	}
+	return socketErr
+}
+
+func newAgentControlPlaneSocketDialer() *net.Dialer {
+	return &net.Dialer{
+		Timeout:   10 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control:   agentControlPlaneSocketControl,
+	}
+}
+
 func agentControlPlaneResolver() *net.Resolver {
 	if isRouterOSRuntime() {
 		if address := routerOSControlPlaneDNSAddress(); address != "" {
 			return newRouterOSControlPlaneResolver(address)
 		}
+		return net.DefaultResolver
 	}
-	return net.DefaultResolver
+	if runtime.GOOS != "linux" {
+		return net.DefaultResolver
+	}
+	socketDialer := newAgentControlPlaneSocketDialer()
+	return &net.Resolver{
+		PreferGo:     true,
+		StrictErrors: true,
+		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			return socketDialer.DialContext(ctx, network, address)
+		},
+	}
 }
 
 func newAgentControlPlaneDialer() *net.Dialer {
@@ -117,16 +174,17 @@ func newAgentControlPlaneDialer() *net.Dialer {
 		Timeout:   10 * time.Second,
 		KeepAlive: 30 * time.Second,
 		Resolver:  agentControlPlaneResolver(),
+		Control:   agentControlPlaneSocketControl,
 	}
 }
 
-// newAgentHTTPClient uses the independent control-plane resolver for HTTPS
-// control-plane requests and release downloads; Mihomo DNS is data-plane only.
+// Control-plane HTTP requests must not inherit HTTP(S)_PROXY settings: that
+// would move the control channel onto an unrelated proxy route.
 func newAgentHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout: timeout,
 		Transport: &http.Transport{
-			Proxy:             http.ProxyFromEnvironment,
+			Proxy:             nil,
 			DialContext:       newAgentControlPlaneDialer().DialContext,
 			ForceAttemptHTTP2: true,
 		},
@@ -136,6 +194,7 @@ func newAgentHTTPClient(timeout time.Duration) *http.Client {
 func newAgentWebSocketDialer() *websocket.Dialer {
 	dialer := newAgentControlPlaneDialer()
 	return &websocket.Dialer{
+		Proxy:            nil,
 		HandshakeTimeout: 8 * time.Second,
 		NetDialContext:   dialer.DialContext,
 	}
@@ -530,72 +589,38 @@ func controllerHostFromMihomoRules(cfg map[string]interface{}) string {
 	return "bind.v2net.cc"
 }
 
-func ensureV2NetDirectRule(cfg map[string]interface{}, controllerHosts ...string) bool {
+func isV2NetDomainPattern(raw string) bool {
+	host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(raw)), ".")
+	host = strings.TrimPrefix(host, "+.")
+	host = strings.TrimPrefix(host, "*.")
+	return host == "v2net.cc" || strings.HasSuffix(host, ".v2net.cc")
+}
+
+func ensureV2NetDirectRule(cfg map[string]interface{}, _ ...string) bool {
 	if cfg == nil {
 		return false
 	}
-	host := ""
-	if len(controllerHosts) > 0 {
-		host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(controllerHosts[0])), ".")
-	}
-	if host == "" {
-		host = "bind.v2net.cc"
-	}
-	exactRule := ""
-	if net.ParseIP(host) == nil && !strings.ContainsAny(host, ", \t\r\n/*+") {
-		exactRule = "DOMAIN," + host + ",DIRECT"
-	}
-	suffixRule := "DOMAIN-SUFFIX,v2net.cc,DIRECT"
-
+	const suffixRule = "DOMAIN-SUFFIX,v2net.cc,DIRECT"
 	raw, ok := cfg["rules"].([]interface{})
 	if !ok {
 		raw = []interface{}{}
 	}
-	// Mihomo uses first-match semantics. Keep the configured controller host
-	// exception first, then any existing exact v2net.cc DIRECT exceptions, then
-	// the suffix rule. This ensures broad user rules cannot shadow the managed
-	// suffix while preserving an existing bind.v2net.cc exact rule for IP-based
-	// controller URLs. All unrelated rules retain their relative order.
-	next := make([]interface{}, 0, len(raw)+2)
-	existingExact := make([]interface{}, 0, 2)
-	existingExactSeen := make(map[string]bool)
+	next := make([]interface{}, 0, len(raw)+1)
 	for _, item := range raw {
 		value, isString := item.(string)
 		if isString {
-			trimmed := strings.TrimSpace(value)
-			if strings.EqualFold(trimmed, suffixRule) || (exactRule != "" && strings.EqualFold(trimmed, exactRule)) {
-				// Remove the configured exact controller rule wherever it appears
-				// before prepending the single managed copy. It is not necessarily
-				// under v2net.cc, so the domain-family branch below cannot dedupe it.
+			parts := strings.Split(strings.TrimSpace(value), ",")
+			if len(parts) >= 3 &&
+				(strings.EqualFold(strings.TrimSpace(parts[0]), "DOMAIN") ||
+					strings.EqualFold(strings.TrimSpace(parts[0]), "DOMAIN-SUFFIX")) &&
+				strings.EqualFold(strings.TrimSpace(parts[2]), "DIRECT") &&
+				isV2NetDomainPattern(parts[1]) {
 				continue
-			}
-			parts := strings.Split(trimmed, ",")
-			if len(parts) == 3 &&
-				strings.EqualFold(strings.TrimSpace(parts[0]), "DOMAIN") &&
-				strings.EqualFold(strings.TrimSpace(parts[2]), "DIRECT") {
-				existingHost := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(parts[1])), ".")
-				if existingHost == "v2net.cc" || strings.HasSuffix(existingHost, ".v2net.cc") {
-					if exactRule != "" && strings.EqualFold(trimmed, exactRule) {
-						continue
-					}
-					key := strings.ToLower(trimmed)
-					if !existingExactSeen[key] {
-						existingExactSeen[key] = true
-						existingExact = append(existingExact, trimmed)
-					}
-					continue
-				}
 			}
 		}
 		next = append(next, item)
 	}
-	managed := make([]interface{}, 0, len(existingExact)+2)
-	if exactRule != "" {
-		managed = append(managed, exactRule)
-	}
-	managed = append(managed, existingExact...)
-	managed = append(managed, suffixRule)
-	next = append(managed, next...)
+	next = append([]interface{}{suffixRule}, next...)
 	changed := fmt.Sprint(next) != fmt.Sprint(raw)
 	cfg["rules"] = next
 	return changed
@@ -604,10 +629,6 @@ func ensureV2NetDirectRule(cfg map[string]interface{}, controllerHosts ...string
 func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...string) (bool, error) {
 	if cfg == nil { return false, fmt.Errorf("Mihomo 配置为空") }
 	changed := false
-	host := ""
-	if len(controllerHosts) > 0 { host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(controllerHosts[0])), ".") }
-	if host == "" { host = "bind.v2net.cc" }
-	if host == "" || net.ParseIP(host) != nil || strings.ContainsAny(host, ", \t\r\n/*+") { host = "" }
 	dns, ok := cfg["dns"].(map[string]interface{})
 	if !ok {
 		if _, exists := cfg["dns"]; exists { return false, fmt.Errorf("Mihomo dns 配置必须是对象") }
@@ -619,15 +640,10 @@ func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...stri
 		// No policy map is needed when the config has no domain-specific DNS rules.
 		policy = map[string]interface{}{}
 	}
-	if _, exists := policy["+.v2net.cc"]; exists { delete(policy, "+.v2net.cc"); changed = true }
-	// The controller hostname uses the ordinary DNS policy. Its DIRECT rule
-	// controls traffic routing; do not pin its DNS queries to a special resolver.
-	for _, key := range []string{host, "bind.v2net.cc"} {
-		if key != "" {
-			if _, exists := policy[key]; exists {
-				delete(policy, key)
-				changed = true
-			}
+	for key := range policy {
+		if isV2NetDomainPattern(key) {
+			delete(policy, key)
+			changed = true
 		}
 	}
 	// Legacy persistent volumes may still contain Mihomo's independent
@@ -672,11 +688,26 @@ func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...stri
 		default: return false, fmt.Errorf("Mihomo dns.fake-ip-filter 必须是字符串数组")
 		}
 	}
-	for _, pattern := range []string{"v2net.cc", "*.v2net.cc", "+.v2net.cc", "bind.v2net.cc"} {
-		found := false
-		for _, raw := range fakeIPFilter { if value, ok := raw.(string); ok && strings.EqualFold(strings.TrimSpace(value), pattern) { found = true; break } }
-		if !found { fakeIPFilter = append(fakeIPFilter, pattern); changed = true }
+	normalizedFilter := make([]interface{}, 0, len(fakeIPFilter)+1)
+	hasV2NetWildcard := false
+	for _, raw := range fakeIPFilter {
+		value, ok := raw.(string)
+		if ok && isV2NetDomainPattern(value) {
+			if strings.EqualFold(strings.TrimSpace(value), "*.v2net.cc") && !hasV2NetWildcard {
+				normalizedFilter = append(normalizedFilter, "*.v2net.cc")
+				hasV2NetWildcard = true
+			}
+			continue
+		}
+		normalizedFilter = append(normalizedFilter, raw)
 	}
+	if !hasV2NetWildcard {
+		normalizedFilter = append(normalizedFilter, "*.v2net.cc")
+	}
+	if fmt.Sprint(normalizedFilter) != fmt.Sprint(fakeIPFilter) {
+		changed = true
+	}
+	fakeIPFilter = normalizedFilter
 	dns["fake-ip-filter"] = fakeIPFilter
 	rawRules, ok := cfg["rules"].([]interface{})
 	if !ok {
