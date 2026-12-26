@@ -73,7 +73,7 @@ func TestBrowserRPCReadRequestsRunConcurrentlyAndKeepWebSocketReadLoopResponsive
 	started := make(chan struct{})
 	release := make(chan struct{})
 	deadlineSeen := make(chan time.Time, 1)
-	slots := make(chan struct{}, 1)
+	slots := make(chan struct{}, 2)
 	dispatchStarted := time.Now()
 	rpcCtx, cancelRPC := context.WithCancel(context.Background())
 	defer cancelRPC()
