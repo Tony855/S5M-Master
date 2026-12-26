@@ -54,6 +54,59 @@ func ValidateUniqueYAMLMappingKeys(node *yaml.Node) error {
 
 // normalizeAgentProxyConfig applies the Agent policy until the serialized YAML reaches a stable fixed point.
 // This keeps persisted configuration and its SHA-256 stable across repeated WebSocket requests.
+// validateRuleSetProviderReferences rejects RULE-SET rules whose provider
+// name is not declared in the same candidate YAML. Mihomo would reject such a
+// config during Agent-side validation; catching it here keeps invalid drafts
+// out of the Master approval/apply workflow.
+func validateRuleSetProviderReferences(root *yaml.Node) error {
+	mappingValue := func(mapping *yaml.Node, key string) *yaml.Node {
+		if mapping == nil || mapping.Kind != yaml.MappingNode {
+			return nil
+		}
+		for i := 0; i+1 < len(mapping.Content); i += 2 {
+			if mapping.Content[i].Kind == yaml.ScalarNode && mapping.Content[i].Value == key {
+				return mapping.Content[i+1]
+			}
+		}
+		return nil
+	}
+	rules := mappingValue(root, "rules")
+	if rules == nil || rules.Kind != yaml.SequenceNode {
+		return nil
+	}
+	providers := mappingValue(root, "rule-providers")
+	providerNames := make(map[string]struct{})
+	if providers != nil {
+		if providers.Kind != yaml.MappingNode {
+			return fmt.Errorf("Agent Mihomo rule-providers 必须是映射")
+		}
+		for i := 0; i+1 < len(providers.Content); i += 2 {
+			key := providers.Content[i]
+			if key.Kind != yaml.ScalarNode || strings.TrimSpace(key.Value) == "" {
+				return fmt.Errorf("Agent Mihomo rule-providers 包含无效名称")
+			}
+			providerNames[key.Value] = struct{}{}
+		}
+	}
+	for i, item := range rules.Content {
+		if item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
+			continue
+		}
+		parts := strings.Split(item.Value, ",")
+		if len(parts) < 2 || !strings.EqualFold(strings.TrimSpace(parts[0]), "RULE-SET") {
+			continue
+		}
+		name := strings.TrimSpace(parts[1])
+		if name == "" {
+			return fmt.Errorf("Agent Mihomo 第 %d 条 RULE-SET 规则缺少规则集名称", i)
+		}
+		if _, exists := providerNames[name]; !exists {
+			return fmt.Errorf("Agent Mihomo 第 %d 条 RULE-SET 规则引用了未声明的规则集 %q", i, name)
+		}
+	}
+	return nil
+}
+
 func NormalizeAgentProxyConfig(yml string) (string, error) {
 	current := yml
 	for attempt := 0; attempt < 8; attempt++ {
@@ -82,6 +135,9 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 		return "", fmt.Errorf("Agent Mihomo 配置必须是 YAML 对象")
 	}
 	root := doc.Content[0]
+	if err := validateRuleSetProviderReferences(root); err != nil {
+		return "", err
+	}
 	setScalar := func(mapping *yaml.Node, key, value, tag string) {
 		for i := 0; i+1 < len(mapping.Content); i += 2 {
 			if mapping.Content[i].Value == key {
