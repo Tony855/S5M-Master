@@ -291,9 +291,6 @@
             <el-form-item label="启用代理">
               <el-switch v-model="proxyForm.enabled" active-text="启用" inactive-text="禁用"></el-switch>
             </el-form-item>
-            <el-form-item label="源 IP (CIDR)">
-              <el-input v-model="proxyForm.source_cidr" placeholder="例如 192.168.1.0/24，0.0.0.0/0 表示全部"></el-input>
-            </el-form-item>
             <el-form-item label="名称"><el-input v-model="proxyForm.name"></el-input></el-form-item>
             <el-form-item label="类型">
               <el-select v-model="proxyForm.type" style="width:100%">
