@@ -1998,8 +1998,10 @@ func TestAgentWebSocketProjectsRouterOSCapabilitiesWithoutMutatingSavedYAML(t *t
 	if err := app.store.SaveNodeConfig(code, configYAML); err != nil {
 		t.Fatalf("save node config: %v", err)
 	}
+	receivedAt := time.Now().Unix()
 	if err := app.store.UpdateSettings(map[string]string{
-		"agent_status_" + code: fmt.Sprintf(`{"runtime_platform":"routeros_container","tun_supported":false,"received_at":%d}`, time.Now().Unix()),
+		"agent_lastseen_" + code: strconv.FormatInt(receivedAt, 10),
+		"agent_status_" + code: fmt.Sprintf(`{"agent_lifecycle_state_known":true,"agent_lifecycle_mode":"bootstrap_direct","agent_lifecycle_generation":0,"agent_lifecycle_applied_generation":0,"agent_lifecycle_acknowledged_generation":0,"agent_lifecycle_activated_generation":0,"agent_failed_apply_receipt_pending":false,"runtime_platform":"routeros_container","tun_supported":false,"received_at":%d}`, receivedAt),
 	}); err != nil {
 		t.Fatalf("save RouterOS runtime capabilities: %v", err)
 	}
