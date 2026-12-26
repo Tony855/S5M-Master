@@ -5,6 +5,7 @@ const fs = require('node:fs');
 
 const source = fs.readFileSync('server/web/app.js', 'utf8');
 const html = fs.readFileSync('server/web/index.html', 'utf8');
+const css = fs.readFileSync('server/web/admin-theme.css', 'utf8');
 
 const browserSocketStart = source.indexOf('socket.onmessage = (event) => {');
 const browserSocketEnd = source.indexOf('\n        };', browserSocketStart);
