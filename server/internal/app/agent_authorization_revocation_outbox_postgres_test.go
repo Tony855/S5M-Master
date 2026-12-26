@@ -918,4 +918,21 @@ func TestPostgresRevocationClearDeliveryWaitsForLeasedNewerEvent(t *testing.T) {
 	if response.Type != "authorization_revocation.none" || response.ID != "leased-event-poll" {
 		t.Fatalf("poll bypassed leased newer revoke with stale Clear: %+v", response)
 	}
+
+	// Once the newer event is acknowledged, the old ticket must still not be
+	// redelivered while the newer Apply has not yet produced its own Clear.
+	if _, err := store.db.ExecContext(ctx, `
+		UPDATE agent_authorization_revocation_outbox
+		   SET delivery_state='acknowledged', acknowledged_at=CURRENT_TIMESTAMP
+		 WHERE machine_code=? AND revoke_epoch=2
+	`, machine); err != nil {
+		t.Fatal(err)
+	}
+	sent, err := store.sendPendingAgentAuthorizationRevocationClear(ctx, machine, func(*AgentAuthorizationRevocationClear) error {
+		t.Fatal("stale Clear for the older revoke was delivered")
+		return nil
+	})
+	if err != nil || sent {
+		t.Fatalf("stale Clear delivery after newer revoke ACK: sent=%v err=%v", sent, err)
+	}
 }
