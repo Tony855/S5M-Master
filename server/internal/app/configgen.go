@@ -889,6 +889,9 @@ func mergeManagedProxySections(customYAML, generatedYAML string) (string, error)
 	if len(customDoc) == 0 {
 		return "", fmt.Errorf("节点 YAML 必须是非空映射")
 	}
+	if err := validateDatabaseManagedProxyInventory(customDoc); err != nil {
+		return "", err
+	}
 
 	var generatedDoc map[string]any
 	if err := yaml.Unmarshal([]byte(generatedYAML), &generatedDoc); err != nil {
@@ -958,6 +961,38 @@ func mergeManagedProxySections(customYAML, generatedYAML string) (string, error)
 		return "", fmt.Errorf("序列化节点 YAML 失败: %w", err)
 	}
 	return string(merged), nil
+}
+
+
+// validateDatabaseManagedProxyInventory prevents saved node YAML from adding
+// proxy-provider sources that are outside the Master database authorization
+// inventory. Dynamic group membership is allowed only when it enumerates the
+// generated proxies list; provider-backed membership is not.
+func validateDatabaseManagedProxyInventory(doc map[string]any) error {
+	if _, exists := doc["proxy-providers"]; exists {
+		return fmt.Errorf("节点 YAML 不允许定义 proxy-providers；代理出口必须来自 Master 授权清单")
+	}
+	groups, ok := doc["proxy-groups"].([]any)
+	if !ok && doc["proxy-groups"] != nil {
+		return fmt.Errorf("自定义 proxy-groups 必须是数组")
+	}
+	for i, raw := range groups {
+		group, ok := raw.(map[string]any)
+		if !ok {
+			return fmt.Errorf("自定义 proxy-groups[%d] 必须是对象", i)
+		}
+		if use, exists := group["use"]; exists {
+			if values, ok := use.([]any); !ok || len(values) > 0 {
+				return fmt.Errorf("自定义 proxy-groups[%d] 不允许使用 proxy-provider 的 use 成员", i)
+			}
+		}
+		for _, key := range []string{"include-all", "include-all-proxy-providers"} {
+			if enabled, ok := group[key].(bool); ok && enabled {
+				return fmt.Errorf("自定义 proxy-groups[%d] 不允许启用 %s", i, key)
+			}
+		}
+	}
+	return nil
 }
 
 // syncConfigDirectory persists directory-entry changes made by rename/remove.

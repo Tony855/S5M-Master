@@ -10,6 +10,171 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+
+func TestMergeManagedProxySectionsRejectsUnmanagedProxyProviderInventory(t *testing.T) {
+	generated := `mode: rule
+proxies:
+  - name: managed-node
+    type: socks5
+    server: 192.0.2.10
+    port: 1080
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [managed-node]
+rules: ["MATCH,PROXY"]
+`
+	cases := []struct {
+		name string
+		custom string
+	}{
+		{
+			name: "top-level proxy-providers",
+			custom: `proxy-providers:
+  external:
+    type: http
+    url: https://example.invalid/proxies.yaml
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [DIRECT]
+`,
+		},
+		{
+			name: "group use",
+			custom: `proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [DIRECT]
+    use: [external]
+`,
+		},
+		{
+			name: "include-all providers",
+			custom: `proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [DIRECT]
+    include-all-proxy-providers: true
+`,
+		},
+		{
+			name: "include-all mixed inventory",
+			custom: `proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [DIRECT]
+    include-all: true
+`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := mergeManagedProxySections(tc.custom, generated); err == nil {
+				t.Fatal("unmanaged proxy-provider inventory must be rejected")
+			}
+		})
+	}
+}
+
+func TestMergeManagedProxySectionsAllowsDatabaseOnlyIncludeAllProxies(t *testing.T) {
+	custom := `proxy-groups:
+  - name: PROXY
+    type: select
+    include-all-proxies: true
+    proxies: [DIRECT]
+`
+	generated := `mode: rule
+proxies:
+  - name: managed-node
+    type: socks5
+    server: 192.0.2.10
+    port: 1080
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [managed-node]
+rules: ["MATCH,PROXY"]
+`
+	got, err := mergeManagedProxySections(custom, generated)
+	if err != nil {
+		t.Fatalf("database-only include-all-proxies should be allowed: %v", err)
+	}
+	if !strings.Contains(got, "include-all-proxies: true") {
+		t.Fatalf("safe database-only include-all-proxies option was not preserved: %s", got)
+	}
+}
+
+func TestBuildAgentApplyYAMLUsesDatabaseAuthorizedProxyInventory(t *testing.T) {
+	app, machineCode, _ := websocketTestApp(t)
+	managed := &Proxy{
+		Name: "database-authorized-proxy", Type: "socks5",
+		Server: "192.0.2.10", Port: 1080, SourceCIDR: "0.0.0.0/0",
+		MachineCode: machineCode, Enabled: true, Extra: map[string]any{},
+	}
+	if err := app.store.CreateProxy(managed); err != nil {
+		t.Fatalf("CreateProxy: %v", err)
+	}
+	grantProxyToAgentForTest(t, app.store, machineCode, managed.ID)
+
+	// A saved draft can be edited independently of the preview freshness hash.
+	// Apply must still rebuild its proxy inventory from the current DB grants.
+	custom := `secret: node-secret
+mode: rule
+tun:
+  enable: false
+dns:
+  enable: true
+proxies:
+  - name: unapproved-static-proxy
+    type: socks5
+    server: 198.51.100.99
+    port: 1099
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [unapproved-static-proxy]
+rules:
+  - MATCH,PROXY
+`
+	if err := app.store.SaveNodeConfig(machineCode, custom); err != nil {
+		t.Fatalf("SaveNodeConfig: %v", err)
+	}
+
+	got, _, err := app.buildAgentApplyYAML(context.Background(), machineCode)
+	if err != nil {
+		t.Fatalf("buildAgentApplyYAML: %v", err)
+	}
+	var config map[string]any
+	if err := yaml.Unmarshal([]byte(got), &config); err != nil {
+		t.Fatalf("decode Apply YAML: %v", err)
+	}
+	proxies, ok := config["proxies"].([]any)
+	if !ok || len(proxies) != 1 {
+		t.Fatalf("Apply proxy inventory = %#v, want exactly one DB-authorized proxy", config["proxies"])
+	}
+	proxy, ok := proxies[0].(map[string]any)
+	if !ok || proxy["name"] != "database-authorized-proxy" {
+		t.Fatalf("Apply included a proxy outside the DB authorization inventory: %#v", proxies)
+	}
+	groups, ok := config["proxy-groups"].([]any)
+	if !ok {
+		t.Fatalf("Apply proxy-groups missing: %#v", config["proxy-groups"])
+	}
+	for _, raw := range groups {
+		group, ok := raw.(map[string]any)
+		if !ok || group["name"] != "PROXY" {
+			continue
+		}
+		members, _ := group["proxies"].([]any)
+		for _, member := range members {
+			if member == "unapproved-static-proxy" {
+				t.Fatalf("Apply PROXY group retained an unapproved static proxy: %#v", members)
+			}
+		}
+	}
+}
+
 func TestMergeManagedProxySectionsRejectsDuplicateCustomMappingKeys(t *testing.T) {
 	custom := "mode: rule\ndns:\n  enable: true\ndns:\n  enable: false\n"
 	generated := "mode: rule\nproxies: []\nproxy-groups: []\nrules: []\n"

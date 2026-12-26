@@ -19,7 +19,6 @@ import (
 	"github.com/gorilla/websocket"
 
 	"s5m-server/internal/agent"
-	"s5m-server/internal/mihomodns"
 )
 
 const (
@@ -1300,10 +1299,16 @@ func (a *App) buildAgentApplyYAML(ctx context.Context, machineCode string) (stri
 	if approved == nil || strings.TrimSpace(approved.YAML) == "" {
 		return "", "", fmt.Errorf("Agent %s 尚无管理员明确保存的 Managed YAML；保持 Bootstrap Direct，拒绝创建 Apply 快照", machineCode)
 	}
-	yml, err := normalizeAgentProxyConfig(approved.YAML)
+
+	// Apply must use the same database-authoritative merge and managed DNS
+	// pipeline as the candidate shown to the administrator. Do not apply the
+	// saved draft directly: it may contain stale or hand-edited proxy entries
+	// that are not present in the Agent's current authorization inventory.
+	yml, _, err := a.buildNodeConfigCandidateContext(ctx, machineCode)
 	if err != nil {
-		return "", "", err
+		return "", "", fmt.Errorf("构建与节点配置页一致的 Agent Apply 候选失败: %w", err)
 	}
+
 	settings, err := a.store.GetSettingsContext(ctx)
 	if err != nil {
 		return "", "", fmt.Errorf("读取 Agent 运行能力失败: %w", err)
@@ -1311,26 +1316,6 @@ func (a *App) buildAgentApplyYAML(ctx context.Context, machineCode string) (stri
 	runtimeStatus, err := decodeAgentRuntimeCapabilitySnapshot(settings["agent_status_"+machineCode])
 	if err != nil {
 		return "", "", fmt.Errorf("Agent 运行能力快照无效，拒绝创建 Apply 快照: %w", err)
-	}
-	allProxies, err := a.store.ListProxiesContext(ctx)
-	if err != nil {
-		return "", "", err
-	}
-	proxyIDs, err := a.store.ListActiveProxyIDsForAgentContext(ctx, machineCode)
-	if err != nil {
-		return "", "", err
-	}
-	authorizedProxies := filterProxiesForAgent(allProxies, proxyIDs, machineCode)
-	hasProxy := false
-	for _, proxy := range authorizedProxies {
-		if proxy.Enabled {
-			hasProxy = true
-			break
-		}
-	}
-	yml, err = mihomodns.Apply(yml, hasProxy, true)
-	if err != nil {
-		return "", "", fmt.Errorf("应用 Mihomo 原生 DNS 策略失败: %w", err)
 	}
 	yml, err = applyAgentRuntimeCapabilities(yml, runtimeStatus)
 	if err != nil {
