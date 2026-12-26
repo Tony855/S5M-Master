@@ -429,7 +429,7 @@
                     <div v-if="agentSourceRouting[selectedAgent.code]" class="agent-source-pool-assignments">
                       <strong>设备代理关联与分配</strong>
                       <p class="agent-detail-muted">可在当前设备下选择多个代理。每条关联独立选择一个地址池和分配模式；整段模式会独占所选池，其他不重叠地址池仍可分配给其他代理。</p>
-                      <div v-for="item in agentSourceRouting[selectedAgent.code].proxies.filter(item => item.enabled)" :key="item.proxy_id" class="agent-source-pool-row agent-source-proxy-assignment">
+                      <div v-for="item in agentSourceRouting[selectedAgent.code].proxies.filter(item => item.selected || (item.enabled && item.mode !== 'direct' && item.mode !== 'reject'))" :key="item.proxy_id" class="agent-source-pool-row agent-source-proxy-assignment">
                         <div class="agent-source-proxy-heading">
                           <el-checkbox :model-value="isSourceProxySelected(selectedAgent.code, item.proxy_id)" @change="toggleSourceProxy(selectedAgent.code, item.proxy_id, $event)">{{ item.name }}</el-checkbox>
                           <code v-if="item.selected">{{ item.source_cidr || '尚未分配来源 CIDR' }}</code>
