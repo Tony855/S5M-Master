@@ -350,7 +350,7 @@ createApp({
     const restoringBackup = ref(false);
 
     const proxyDialog = ref(false);
-    const proxyForm = reactive({ id: 0, name: '', type: 'socks5', server: '', port: 1080, machine_codes: [], source_cidr: '0.0.0.0/0', enabled: true, username: '', password: '', extra_json: '{}' });
+    const proxyForm = reactive({ id: 0, name: '', type: 'socks5', server: '', port: 1080, machine_codes: [], enabled: true, username: '', password: '', extra_json: '{}' });
     const savingProxy = ref(false);
     const machineProxyModes = reactive({});
     const savingMachineProxyMode = reactive({});
@@ -1252,7 +1252,6 @@ createApp({
         id: row.id || 0, name: row.name || row.proxy_name || '',
         type: row.type || row.proxy_type || 'socks5',
         server: row.server || '', port: row.port || 1080, machine_codes: Array.isArray(row.machine_codes) ? row.machine_codes.slice() : [],
-        source_cidr: row.source_cidr || '0.0.0.0/0',
         enabled: row.enabled === true || row.enabled === 1,
         username: extra.username || '', password: extra.password || '',
         extra_json: JSON.stringify(extra, null, 2)
@@ -1289,7 +1288,7 @@ createApp({
           proxy_id: isEdit ? String(proxyForm.id) : '',
           proxy: {
             name: proxyForm.name, type: proxyForm.type, server: proxyForm.server, port: proxyForm.port,
-            agent_machine_codes: Array.isArray(proxyForm.machine_codes) ? proxyForm.machine_codes : [], source_cidr: proxyForm.source_cidr || '0.0.0.0/0',
+            agent_machine_codes: Array.isArray(proxyForm.machine_codes) ? proxyForm.machine_codes : [],
             enabled: Boolean(proxyForm.enabled), extra: extra
           }
         });
