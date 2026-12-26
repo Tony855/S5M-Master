@@ -74,6 +74,9 @@ func ApplyWithBootstrap(yml string, proxyAvailable, failClosedWithoutProxy bool,
 	if dns.Kind != yaml.MappingNode {
 		return "", fmt.Errorf("Mihomo 配置 dns 必须是对象")
 	}
+	// Mihomo DNS is the only supported client resolver path. A saved node
+	// document must not disable it when the Master rebuilds a candidate.
+	setMappingValue(dns, "enable", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
 
 	// Bootstrap is deliberately independent of ordinary client DNS. These
 	// literal-IP DoT endpoints prevent hostname and proxy-resolution loops.
@@ -207,6 +210,9 @@ func proxyRoutedPolicy(node *yaml.Node) (*yaml.Node, error) {
 		if key == nil || key.Kind != yaml.ScalarNode {
 			return nil, fmt.Errorf("dns.nameserver-policy 的键必须是字符串")
 		}
+		// v2net.cc and the controller hostname use the ordinary routing
+		// table's DIRECT exception, never a dedicated DNS resolver policy.
+		if isV2NetDNSPolicyKey(key.Value) { continue }
 		seq, err := policyValueSequence(value, "dns.nameserver-policy."+key.Value)
 		if err != nil {
 			return nil, err
@@ -217,6 +223,14 @@ func proxyRoutedPolicy(node *yaml.Node) (*yaml.Node, error) {
 		out.Content = append(out.Content, key, seq)
 	}
 	return out, nil
+}
+
+func isV2NetDNSPolicyKey(raw string) bool {
+	key := strings.ToLower(strings.TrimSpace(raw))
+	key = strings.TrimPrefix(key, "+.")
+	key = strings.TrimPrefix(key, "*.")
+	key = strings.TrimPrefix(key, ".")
+	return key == "v2net.cc" || strings.HasSuffix(key, ".v2net.cc")
 }
 
 func policyValueSequence(node *yaml.Node, field string) (*yaml.Node, error) {
