@@ -1837,4 +1837,21 @@ func TestGeneratedConfigUsesDefaultProxyDoHResolvers(t *testing.T) {
 	if got, ok := managedDNS["nameserver"].([]any); !ok || !reflect.DeepEqual(got, wantRouted) {
 		t.Fatalf("managed default nameserver pool = %#v, want %#v", managedDNS["nameserver"], wantRouted)
 	}
+	rules, ok := after["rules"].([]any)
+	if !ok {
+		t.Fatalf("managed routing rules missing: %#v", after["rules"])
+	}
+	for _, domain := range []string{"cloudflare-dns.com", "dns.google", "dns.quad9.net"} {
+		wantRule := "DOMAIN-SUFFIX," + domain + ",PROXY"
+		found := false
+		for _, rule := range rules {
+			if rule == wantRule {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("DoH endpoint hostname %q is not explicitly routed through PROXY: %#v", domain, rules)
+		}
+	}
 }
