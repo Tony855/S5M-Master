@@ -1281,15 +1281,15 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 // buildAgentApplyYAML creates the exact per-Agent runtime candidate from the
 // administrator-saved draft and current authorization/runtime inputs. It never
 // persists a draft or creates an Apply generation.
-func (a *App) buildAgentApplyYAML(machineCode string) (string, string, error) {
-	reviewReason, err := a.store.AgentPolicyReview(machineCode)
+func (a *App) buildAgentApplyYAML(ctx context.Context, machineCode string) (string, string, error) {
+	reviewReason, err := a.store.AgentPolicyReviewContext(ctx, machineCode)
 	if err != nil {
 		return "", "", err
 	}
 	if reviewReason != "" {
 		return "", "", fmt.Errorf("Agent %s 的策略授权或路由输入已变化，必须先由管理员复核并显式保存节点配置：%s", machineCode, reviewReason)
 	}
-	approved, err := a.store.GetNodeConfig(machineCode)
+	approved, err := a.store.GetNodeConfigContext(ctx, machineCode)
 	if err != nil {
 		return "", "", err
 	}
@@ -1300,7 +1300,7 @@ func (a *App) buildAgentApplyYAML(machineCode string) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	settings, err := a.store.GetSettings()
+	settings, err := a.store.GetSettingsContext(ctx)
 	if err != nil {
 		return "", "", fmt.Errorf("读取 Agent 运行能力失败: %w", err)
 	}
@@ -1308,11 +1308,11 @@ func (a *App) buildAgentApplyYAML(machineCode string) (string, string, error) {
 	if err != nil {
 		return "", "", fmt.Errorf("Agent 运行能力快照无效，拒绝创建 Apply 快照: %w", err)
 	}
-	allProxies, err := a.store.ListProxies()
+	allProxies, err := a.store.ListProxiesContext(ctx)
 	if err != nil {
 		return "", "", err
 	}
-	proxyIDs, err := a.store.ListActiveProxyIDsForAgent(machineCode)
+	proxyIDs, err := a.store.ListActiveProxyIDsForAgentContext(ctx, machineCode)
 	if err != nil {
 		return "", "", err
 	}
