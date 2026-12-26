@@ -235,7 +235,6 @@
             <el-table-column prop="name" label="名称" min-width="140"></el-table-column>
             <el-table-column prop="type" label="类型" width="90"></el-table-column>
             <el-table-column label="服务器" min-width="180"><template #default="scope">{{ scope.row.server }}:{{ scope.row.port }}</template></el-table-column>
-            <el-table-column prop="source_cidr" label="源 IP (CIDR)" min-width="170"></el-table-column>
             <el-table-column label="启用状态" width="110" align="center">
               <template #default="scope">
                 <el-tag :type="scope.row.enabled === true ? 'success' : 'danger'" effect="light">
@@ -267,7 +266,6 @@
               <div class="proxy-mobile-row"><div class="proxy-mobile-label">名称</div><div class="proxy-mobile-value"><strong>{{ item.name }}</strong></div></div>
               <div class="proxy-mobile-row"><div class="proxy-mobile-label">类型</div><div class="proxy-mobile-value">{{ item.type }}</div></div>
               <div class="proxy-mobile-row"><div class="proxy-mobile-label">服务器</div><div class="proxy-mobile-value">{{ item.server }}:{{ item.port }}</div></div>
-              <div class="proxy-mobile-row"><div class="proxy-mobile-label">源 IP (CIDR)</div><div class="proxy-mobile-value">{{ item.source_cidr || '0.0.0.0/0' }}</div></div>
               <div class="proxy-mobile-row"><div class="proxy-mobile-label">启用状态</div><div class="proxy-mobile-value"><el-tag :type="item.enabled === true ? 'success' : 'danger'" effect="light">{{ item.enabled === true ? '已启用' : '已禁用' }}</el-tag></div></div>
               <div class="proxy-mobile-row">
                 <div class="proxy-mobile-label">关联实例</div><div class="proxy-mobile-value"><span v-if="item.machine_codes && item.machine_codes.length">{{ item.machine_codes.join(', ') }}</span><span v-else>未授权</span><div class="section-hint">{{ item.machine_codes && item.machine_codes.length ? '明确授权给所列 Agent' : '未关联 Agent，不会同步到节点配置' }}</div></div>
@@ -292,9 +290,6 @@
             </el-form-item>
             <el-form-item label="启用代理">
               <el-switch v-model="proxyForm.enabled" active-text="启用" inactive-text="禁用"></el-switch>
-            </el-form-item>
-            <el-form-item label="源 IP (CIDR)">
-              <el-input v-model="proxyForm.source_cidr" placeholder="例如 192.168.1.0/24，0.0.0.0/0 表示全部"></el-input>
             </el-form-item>
             <el-form-item label="名称"><el-input v-model="proxyForm.name"></el-input></el-form-item>
             <el-form-item label="类型">
@@ -409,6 +404,59 @@
                 <section class="agent-detail-block"><h4>设备信息</h4><dl><div><dt>设备名称</dt><dd>{{ selectedAgent.remark || '未设置' }}</dd></div><div><dt>主机名</dt><dd>{{ selectedAgent.hostname || '未上报' }}</dd></div><div><dt>操作系统</dt><dd>{{ selectedAgent.os || '未知' }}{{ selectedAgent.arch ? ' / ' + selectedAgent.arch : '' }}</dd></div><div><dt>运行环境</dt><dd>{{ selectedAgent.runtimePlatformReported ? (selectedAgent.runtimePlatform === 'routeros_container' ? 'RouterOS Container' : (selectedAgent.runtimePlatform === 'linux_container' ? 'Linux Container' : selectedAgent.runtimePlatform)) : '未上报' }}</dd></div><div><dt>最后心跳</dt><dd>{{ selectedAgent.updated_at || '暂无记录' }}</dd></div><div><dt>最后遥测</dt><dd>{{ selectedAgent.telemetryUpdatedAtLabel || '暂无记录' }}</dd></div></dl></section>
                 <section class="agent-detail-block"><h4>授权详情</h4><dl><div><dt>授权状态</dt><dd>{{ selectedAgent.authorized ? '已授权' : (selectedAgent.tokenConfigured ? '待授权' : '未授权') }}</dd></div><div><dt>授权说明</dt><dd>{{ selectedAgent.authorized ? '设备已通过服务器授权。' : (selectedAgent.tokenConfigured ? '设备专属凭据已配置，尚未完成授权注册。' : '设备尚未配置专属授权凭据。') }}</dd></div></dl></section>
                 <section class="agent-detail-block"><h4>连接详情</h4><dl><div><dt>连接状态</dt><dd>{{ selectedAgent.online ? '在线' : '离线' }}</dd></div><div><dt>遥测状态</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? '数据有效' : '暂无数据') }}</dd></div><div><dt>活动连接</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? selectedAgent.connections : '暂无数据') }}</dd></div><div><dt>实时上传</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? fmtSpeed(selectedAgent.uploadSpeed || 0) : '暂无数据') }}</dd></div><div><dt>实时下载</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? fmtSpeed(selectedAgent.downloadSpeed || 0) : '暂无数据') }}</dd></div><div><dt>Mihomo 状态</dt><dd>{{ agentMihomoStatus(selectedAgent) }}</dd></div><div v-if="selectedAgent.runtimeMessage || selectedAgent.lastError"><dt>运行诊断</dt><dd>{{ selectedAgent.lastError || selectedAgent.runtimeMessage }}</dd></div></dl></section>
+                <section class="agent-detail-block agent-source-pools-block">
+                  <h4>来源 IP 地址池</h4>
+                  <p class="agent-detail-muted">每台设备可配置多个互不重叠的 IPv4 地址池。自动分配会跳过网络地址、广播地址以及末段为 .1 和 .255 的地址；Master 不会自动修改终端 IP。</p>
+                  <div v-if="agentSourceRoutingLoading[selectedAgent.code]" class="agent-detail-muted">正在读取设备地址池…</div>
+                  <div v-else-if="agentSourceRoutingErrors[selectedAgent.code]" class="agent-detail-error">{{ agentSourceRoutingErrors[selectedAgent.code] }} <el-button size="small" @click="loadAgentSourceRouting(selectedAgent.code)">重新读取</el-button></div>
+                  <template v-else>
+                    <div v-if="agentSourceRouting[selectedAgent.code] && agentSourceRouting[selectedAgent.code].pools.length" class="agent-source-pool-list">
+                      <div v-for="pool in agentSourceRouting[selectedAgent.code].pools" :key="pool.id" class="agent-source-pool-row">
+                        <div><strong>{{ pool.name }}</strong><code>{{ pool.cidr }}</code><small>已关联代理：{{ sourcePoolAllocationCount(selectedAgent.code, pool.id) }} 个 · 版本 {{ pool.revision }}</small></div>
+                        <el-tag :type="pool.enabled ? 'success' : 'info'">{{ pool.enabled ? '已启用' : '已停用' }}</el-tag>
+                        <el-button v-if="pool.enabled && sourcePoolAllocationCount(selectedAgent.code, pool.id) === 0" size="small" plain type="danger" :loading="sourcePoolBusy[selectedAgent.code]" @click="disableAgentSourcePool(selectedAgent.code, pool)">停用</el-button>
+                      </div>
+                    </div>
+                    <div v-else class="agent-detail-muted">该设备尚未配置来源 IP 地址池。</div>
+                    <div class="agent-source-pool-create">
+                      <el-input v-model="sourcePoolDraft.name" placeholder="地址池名称，例如：办公网" maxlength="48" aria-label="地址池名称" />
+                      <el-input v-model="sourcePoolDraft.cidr" placeholder="IPv4 CIDR，例如：192.168.10.0/24" aria-label="IPv4 CIDR" />
+                      <small class="agent-detail-muted">单 IP 自动分配会跳过网络地址、广播地址，以及末段为 .1 或 .255 的地址。</small>
+                      <el-button type="primary" :loading="sourcePoolBusy[selectedAgent.code]" :disabled="sourcePoolBusy[selectedAgent.code]" @click="createAgentSourcePool(selectedAgent.code)">添加地址池</el-button>
+                    </div>
+                    <div v-if="agentSourceRouting[selectedAgent.code]" class="agent-source-pool-assignments">
+                      <strong>设备代理关联与分配</strong>
+                      <p class="agent-detail-muted">可在当前设备下选择多个代理。每条关联独立选择一个地址池和分配模式；整段模式会独占所选池，其他不重叠地址池仍可分配给其他代理。</p>
+                      <div v-for="item in agentSourceRouting[selectedAgent.code].proxies.filter(item => item.selected || (item.enabled && item.mode !== 'direct' && item.mode !== 'reject'))" :key="item.proxy_id" class="agent-source-pool-row agent-source-proxy-assignment">
+                        <div class="agent-source-proxy-heading">
+                          <el-checkbox :model-value="isSourceProxySelected(selectedAgent.code, item.proxy_id)" @change="toggleSourceProxy(selectedAgent.code, item.proxy_id, $event)">{{ item.name }}</el-checkbox>
+                          <code v-if="item.selected">{{ item.source_cidr || (item.legacy_source_cidr ? '旧配置待确认：' + item.legacy_source_cidr : '尚未分配来源 CIDR') }}</code>
+                          <small v-if="item.selected && item.legacy_migration_state">旧代理级来源配置已归档，不会自动迁移；请按当前设备地址池重新分配。</small>
+                        </div>
+                        <template v-if="isSourceProxySelected(selectedAgent.code, item.proxy_id)">
+                          <el-select :model-value="sourceProxyAssignment(selectedAgent.code, item.proxy_id).pool_id" placeholder="选择地址池" @change="setSourceProxyPool(selectedAgent.code, item.proxy_id, $event)">
+                            <el-option v-for="pool in agentSourceRouting[selectedAgent.code].pools.filter(pool => pool.enabled)" :key="pool.id" :label="pool.name + ' · ' + pool.cidr" :value="pool.id" />
+                          </el-select>
+                          <el-select :model-value="sourceProxyAssignment(selectedAgent.code, item.proxy_id).mode" aria-label="地址分配模式" @change="setSourceProxyMode(selectedAgent.code, item.proxy_id, $event)">
+                            <el-option label="单 IP 自动分配 /32" value="single" />
+                            <el-option label="独占整段地址池" value="pool" />
+                          </el-select>
+                        </template>
+                      </div>
+                      <div class="agent-source-routing-actions">
+                        <el-button size="small" :loading="sourceRoutingBusy[selectedAgent.code]" :disabled="sourceRoutingBusy[selectedAgent.code]" @click="previewAgentSourceRouting(selectedAgent.code)">预览分配结果</el-button>
+                        <el-button size="small" type="primary" :loading="sourceRoutingBusy[selectedAgent.code]" :disabled="sourceRoutingBusy[selectedAgent.code] || !sourceRoutingPreviews[selectedAgent.code]" @click="saveAgentSourceRouting(selectedAgent.code)">确认保存关联</el-button>
+                      </div>
+                      <div v-if="sourceRoutingPreviews[selectedAgent.code]" class="agent-source-routing-preview">
+                        <strong>分配预览</strong>
+                        <p>新增 {{ sourceRoutingPreviews[selectedAgent.code].added_proxy_ids.length }} 项 · 释放 {{ sourceRoutingPreviews[selectedAgent.code].removed_proxy_ids.length }} 项 · 调整 {{ sourceRoutingPreviews[selectedAgent.code].changed_proxy_ids.length }} 项</p>
+                        <div v-for="allocation in sourceRoutingPreviews[selectedAgent.code].allocations" :key="allocation.proxy_id" class="agent-source-pool-row">
+                          <span>代理 #{{ allocation.proxy_id }}</span><code>{{ allocation.cidr }}</code><small>{{ allocation.mode === 'pool' ? '整段地址池' : '单 IP' }}</small>
+                        </div>
+                      </div>
+                    </div>
+                  </template>
+                </section>
                 <section class="agent-detail-block"><h4>配置详情</h4><div v-if="agentConfigLoading[selectedAgent.code]" class="agent-detail-muted">正在读取服务器保存的设备配置…</div><div v-else-if="agentConfigErrors[selectedAgent.code]" class="agent-detail-error">{{ agentConfigErrors[selectedAgent.code] }}</div><template v-else-if="agentConfigDetails[selectedAgent.code]"><dl><div><dt>配置状态</dt><dd>{{ agentConfigStatus(selectedAgent.code).label }}</dd></div><div><dt>复核原因</dt><dd>{{ agentConfigDetails[selectedAgent.code].reviewReason || '无待复核原因' }}</dd></div><div><dt>候选配置摘要</dt><dd><code>{{ agentConfigDetails[selectedAgent.code].candidateSHA || '未提供' }}</code></dd></div><div><dt>配置内容</dt><dd>{{ agentConfigDetails[selectedAgent.code].hasConfig ? '服务器已返回配置内容' : '服务器未返回配置内容' }}</dd></div><div><dt>最近读取</dt><dd>{{ new Date(agentConfigDetails[selectedAgent.code].loadedAt).toLocaleString() }}</dd></div></dl></template><div v-else class="agent-detail-muted">尚未读取该设备的配置状态。</div><el-button size="small" :disabled="agentConfigLoading[selectedAgent.code]" @click="loadAgentConfigDetail(selectedAgent.code)">{{ agentConfigDetails[selectedAgent.code] ? '重新读取配置状态' : '读取配置状态' }}</el-button></section>
               </div>
               <div class="agent-detail-actions">

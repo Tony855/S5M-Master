@@ -1,7 +1,6 @@
 package proxy
 
 import (
- "net"
  "regexp"
  "strings"
  "s5m-server/internal/domain"
@@ -29,9 +28,6 @@ func Validate(p *domain.Proxy) string {
 	switch p.Type { case "socks5", "http", "ss", "vmess", "vless", "trojan": default: return "代理类型无效，必须是 socks5、http、ss、vmess、vless 或 trojan" }
 	if p.Server == "" || strings.ContainsAny(p.Server, " \t\r\n") { return "代理必须填写有效的服务器地址和端口，服务器地址不能包含空白字符" }
 	if p.Port < 1 || p.Port > 65535 { return "代理端口必须在 1-65535 之间" }
-	p.SourceCIDR = strings.TrimSpace(p.SourceCIDR)
-	if p.SourceCIDR == "" { p.SourceCIDR = "0.0.0.0/0" }
-	if _, _, err := net.ParseCIDR(p.SourceCIDR); err != nil { return "源 IP 必须是合法 CIDR" }
 	return ""
 }
 

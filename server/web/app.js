@@ -167,6 +167,15 @@ createApp({
     const agentConfigLoading = reactive({});
     const agentConfigErrors = reactive({});
     const agentConfigLoadGenerations = new Map();
+    const agentSourceRouting = reactive({});
+    const agentSourceRoutingLoading = reactive({});
+    const agentSourceRoutingErrors = reactive({});
+    const agentSourceRoutingGenerations = new Map();
+    const sourcePoolDraft = reactive({ name: '', cidr: '' });
+    const sourcePoolBusy = reactive({});
+    const sourceRoutingDrafts = reactive({});
+    const sourceRoutingPreviews = reactive({});
+    const sourceRoutingBusy = reactive({});
     const agentSessionHistory = ref([]);
     let agentSessionHistorySequence = 0;
     const agentCommandHistoryKeys = new Set();
@@ -225,6 +234,11 @@ createApp({
       });
     });
     const selectedAgent = computed(() => filteredAgentEntries.value.find(item => item.code === selectedAgentCode.value) || null);
+    watch(selectedAgentCode, code => {
+      sourcePoolDraft.name = '';
+      sourcePoolDraft.cidr = '';
+      if (code) loadAgentSourceRouting(code);
+    });
     const visibleAgentEntries = computed(() => filteredAgentEntries.value.slice(0, visibleAgentCount.value));
     const showMoreAgentEntries = () => {
       visibleAgentCount.value = Math.min(filteredAgentEntries.value.length, visibleAgentCount.value + AGENT_LIST_RENDER_BATCH_SIZE);
@@ -339,7 +353,7 @@ createApp({
     const restoringBackup = ref(false);
 
     const proxyDialog = ref(false);
-    const proxyForm = reactive({ id: 0, name: '', type: 'socks5', server: '', port: 1080, machine_codes: [], source_cidr: '0.0.0.0/0', enabled: true, username: '', password: '', extra_json: '{}' });
+    const proxyForm = reactive({ id: 0, name: '', type: 'socks5', server: '', port: 1080, machine_codes: [], enabled: true, username: '', password: '', extra_json: '{}' });
     const savingProxy = ref(false);
     const machineProxyModes = reactive({});
     const savingMachineProxyMode = reactive({});
@@ -455,6 +469,164 @@ createApp({
       if (res.status === 401) { logout(); throw new Error('登录已失效'); }
       return res;
     }
+
+    const loadAgentSourceRouting = async (code) => {
+      const machineCode = String(code || '').trim();
+      if (!machineCode) return;
+      const generation = (agentSourceRoutingGenerations.get(machineCode) || 0) + 1;
+      agentSourceRoutingGenerations.set(machineCode, generation);
+      agentSourceRoutingLoading[machineCode] = true;
+      agentSourceRoutingErrors[machineCode] = '';
+      try {
+        const response = await api('/api/v1/nodes/' + encodeURIComponent(machineCode) + '/source-routing');
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || '读取设备来源地址池失败');
+        if (agentSourceRoutingGenerations.get(machineCode) !== generation) return;
+        if (!data || !Array.isArray(data.pools) || !Array.isArray(data.proxies)) throw new Error('服务器返回的来源地址池数据格式无效');
+        agentSourceRouting[machineCode] = data;
+        sourceRoutingDrafts[machineCode] = data.proxies.filter(item => item.selected).map(item => ({
+          proxy_id: Number(item.proxy_id),
+          pool_id: Number(item.pool_id) || (data.pools.find(pool => pool.enabled) || {}).id || 0,
+          mode: item.allocation_mode || 'single'
+        }));
+        delete sourceRoutingPreviews[machineCode];
+      } catch (e) {
+        if (agentSourceRoutingGenerations.get(machineCode) === generation) {
+          agentSourceRoutingErrors[machineCode] = e.message || '读取设备来源地址池失败';
+        }
+      } finally {
+        if (agentSourceRoutingGenerations.get(machineCode) === generation) agentSourceRoutingLoading[machineCode] = false;
+      }
+    };
+    const sourcePoolAllocationCount = (code, poolID) => {
+      const view = agentSourceRouting[String(code || '')];
+      return view && Array.isArray(view.proxies) ? view.proxies.filter(item => item.selected && Number(item.pool_id) === Number(poolID)).length : 0;
+    };
+    const sourceProxyAssignment = (code, proxyID) => {
+      const list = sourceRoutingDrafts[String(code || '')] || [];
+      return list.find(item => Number(item.proxy_id) === Number(proxyID)) || null;
+    };
+    const isSourceProxySelected = (code, proxyID) => Boolean(sourceProxyAssignment(code, proxyID));
+    const invalidateSourceRoutingPreview = (code) => { delete sourceRoutingPreviews[String(code || '')]; };
+    const toggleSourceProxy = (code, proxyID, checked) => {
+      const machineCode = String(code || '');
+      const list = sourceRoutingDrafts[machineCode] || (sourceRoutingDrafts[machineCode] = []);
+      const index = list.findIndex(item => Number(item.proxy_id) === Number(proxyID));
+      if (checked && index < 0) {
+        const view = agentSourceRouting[machineCode];
+        const firstPool = view && view.pools.find(pool => pool.enabled);
+        list.push({ proxy_id: Number(proxyID), pool_id: firstPool ? Number(firstPool.id) : 0, mode: 'single' });
+      } else if (!checked && index >= 0) {
+        list.splice(index, 1);
+      }
+      invalidateSourceRoutingPreview(machineCode);
+    };
+    const setSourceProxyPool = (code, proxyID, poolID) => {
+      const item = sourceProxyAssignment(code, proxyID);
+      if (item) item.pool_id = Number(poolID) || 0;
+      invalidateSourceRoutingPreview(code);
+    };
+    const setSourceProxyMode = (code, proxyID, mode) => {
+      const item = sourceProxyAssignment(code, proxyID);
+      if (item) item.mode = mode;
+      invalidateSourceRoutingPreview(code);
+    };
+    const previewAgentSourceRouting = async (code) => {
+      const machineCode = String(code || '').trim();
+      const view = agentSourceRouting[machineCode];
+      if (!view || sourceRoutingBusy[machineCode]) return;
+      sourceRoutingBusy[machineCode] = true;
+      try {
+        const assignments = (sourceRoutingDrafts[machineCode] || []).map(item => ({
+          proxy_id: Number(item.proxy_id), pool_id: Number(item.pool_id), mode: item.mode
+        }));
+        const response = await api('/api/v1/nodes/' + encodeURIComponent(machineCode) + '/source-routing/preview', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expected_revision: Number(view.revision), assignments })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || '预览来源路由失败');
+        sourceRoutingPreviews[machineCode] = { ...data, assignments };
+      } catch (e) {
+        delete sourceRoutingPreviews[machineCode];
+        showMsg(e.message || '预览来源路由失败', 'error');
+      } finally {
+        sourceRoutingBusy[machineCode] = false;
+      }
+    };
+    const saveAgentSourceRouting = async (code) => {
+      const machineCode = String(code || '').trim();
+      const preview = sourceRoutingPreviews[machineCode];
+      if (!preview || sourceRoutingBusy[machineCode]) return;
+      try {
+        await ElementPlus.ElMessageBox.confirm(
+          '确认按预览结果更新该设备的代理授权与来源 IP 分配？此操作只更新主控端策略，不会自动保存完整 YAML 或 Apply。',
+          '确认保存设备代理分流',
+          { type: 'warning', confirmButtonText: '确认保存', cancelButtonText: '取消' }
+        );
+        sourceRoutingBusy[machineCode] = true;
+        const response = await api('/api/v1/nodes/' + encodeURIComponent(machineCode) + '/source-routing', {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expected_revision: Number(preview.revision), assignments: preview.assignments })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || '保存设备代理分流失败');
+        delete sourceRoutingPreviews[machineCode];
+        await loadAgentSourceRouting(machineCode);
+        showMsg(data.message || '设备代理分流已保存，等待管理员复核配置', 'success');
+      } catch (e) {
+        if (e !== 'cancel' && e !== 'close') showMsg(e.message || '保存设备代理分流失败', 'error');
+      } finally {
+        sourceRoutingBusy[machineCode] = false;
+      }
+    };
+
+    const createAgentSourcePool = async (code) => {
+      const machineCode = String(code || '').trim();
+      const name = String(sourcePoolDraft.name || '').trim();
+      const cidr = String(sourcePoolDraft.cidr || '').trim();
+      if (!name || !cidr) return showMsg('请填写地址池名称和 IPv4 CIDR', 'warning');
+      if (sourcePoolBusy[machineCode]) return;
+      sourcePoolBusy[machineCode] = true;
+      try {
+        const response = await api('/api/v1/nodes/' + encodeURIComponent(machineCode) + '/source-pools', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, cidr })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || '创建地址池失败');
+        sourcePoolDraft.name = '';
+        sourcePoolDraft.cidr = '';
+        await loadAgentSourceRouting(machineCode);
+        showMsg('设备地址池已创建', 'success');
+      } catch (e) {
+        showMsg(e.message || '创建设备地址池失败', 'error');
+      } finally {
+        sourcePoolBusy[machineCode] = false;
+      }
+    };
+    const disableAgentSourcePool = async (code, pool) => {
+      const machineCode = String(code || '').trim();
+      if (!pool || sourcePoolBusy[machineCode]) return;
+      try {
+        await ElementPlus.ElMessageBox.confirm('停用地址池不会删除历史分配记录。请确认该地址池当前没有代理分配。', '停用地址池', { type: 'warning', confirmButtonText: '停用', cancelButtonText: '取消' });
+        sourcePoolBusy[machineCode] = true;
+        const response = await api('/api/v1/nodes/' + encodeURIComponent(machineCode) + '/source-pools/' + encodeURIComponent(pool.id), {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expected_revision: pool.revision })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || '停用地址池失败');
+        await loadAgentSourceRouting(machineCode);
+        showMsg('地址池已停用', 'success');
+      } catch (e) {
+        if (e !== 'cancel' && e !== 'close') showMsg(e.message || '停用地址池失败', 'error');
+      } finally {
+        sourcePoolBusy[machineCode] = false;
+      }
+    };
 
     async function parseErr(res) {
       try { const d = await res.json(); return d.error || d.message || ('HTTP ' + res.status); }
@@ -1154,7 +1326,7 @@ createApp({
     };
 
     const openCreateProxy = () => {
-      Object.assign(proxyForm, { id: 0, name: '', type: 'socks5', server: '', port: 1080, machine_codes: [], source_cidr: '0.0.0.0/0', enabled: true, username: '', password: '', extra_json: '{}' });
+      Object.assign(proxyForm, { id: 0, name: '', type: 'socks5', server: '', port: 1080, machine_codes: [], enabled: true, username: '', password: '', extra_json: '{}' });
       // 如果当前正在看某个机器的分组，默认绑定该机器
       if (activeGroup.value !== 'ALL' && activeGroup.value !== 'UNBOUND') {
         proxyForm.machine_codes = [activeGroup.value];
@@ -1168,7 +1340,6 @@ createApp({
         id: row.id || 0, name: row.name || row.proxy_name || '',
         type: row.type || row.proxy_type || 'socks5',
         server: row.server || '', port: row.port || 1080, machine_codes: Array.isArray(row.machine_codes) ? row.machine_codes.slice() : [],
-        source_cidr: row.source_cidr || '0.0.0.0/0',
         enabled: row.enabled === true || row.enabled === 1,
         username: extra.username || '', password: extra.password || '',
         extra_json: JSON.stringify(extra, null, 2)
@@ -1205,7 +1376,7 @@ createApp({
           proxy_id: isEdit ? String(proxyForm.id) : '',
           proxy: {
             name: proxyForm.name, type: proxyForm.type, server: proxyForm.server, port: proxyForm.port,
-            agent_machine_codes: Array.isArray(proxyForm.machine_codes) ? proxyForm.machine_codes : [], source_cidr: proxyForm.source_cidr || '0.0.0.0/0',
+            agent_machine_codes: Array.isArray(proxyForm.machine_codes) ? proxyForm.machine_codes : [],
             enabled: Boolean(proxyForm.enabled), extra: extra
           }
         });
@@ -2505,6 +2676,11 @@ createApp({
       getUnboundCount, getMachineProxyCount, machineCodeOptionLabel, machineCodeStatus, nodeConfigState, openProxiesForMachine, openNodeConfigForMachine,
       newMachineCode, generatedToken, generating, agentEntries, agentLoading, agentRefreshing, agentSearch, agentStatusFilter, filteredAgentEntries,
       selectedAgentCode, selectedAgent, visibleAgentEntries, showMoreAgentEntries, selectAgentDevice,
+      agentSourceRouting, agentSourceRoutingLoading, agentSourceRoutingErrors, sourcePoolDraft, sourcePoolBusy,
+      sourceRoutingDrafts, sourceRoutingPreviews, sourceRoutingBusy,
+      loadAgentSourceRouting, sourcePoolAllocationCount, createAgentSourcePool, disableAgentSourcePool,
+      sourceProxyAssignment, isSourceProxySelected, toggleSourceProxy, setSourceProxyPool, setSourceProxyMode,
+      previewAgentSourceRouting, saveAgentSourceRouting,
       agentConfigDetails, agentConfigLoading, agentConfigErrors, agentConfigStatus, agentMihomoStatus, loadAgentConfigDetail,
       agentSessionHistory, clearAgentSessionHistory,
       retryingNodeConfigSync, retryNodeConfigSync,
