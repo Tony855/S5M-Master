@@ -500,7 +500,7 @@ func buildConfigFromProxiesWithMode(proxies []Proxy, machineCode, secret, routin
 
 	// Mihomo's own DoH bootstrap uses independent literal-IP DNS.
 	if len(outs) > 0 && routingMode != "global" && routingMode != "return" {
-		for _, domain := range []string{"dns.alidns.com", "doh.pub", "dns.cloudflare.com", "dns.google"} {
+		for _, domain := range []string{"dns.alidns.com", "doh.pub", "dns.cloudflare.com", "cloudflare-dns.com", "dns.google", "dns.quad9.net"} {
 			rules = append(rules, fmt.Sprintf("DOMAIN-SUFFIX,%s,PROXY", domain))
 		}
 	}
