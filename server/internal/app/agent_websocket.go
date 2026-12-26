@@ -866,7 +866,7 @@ func shouldLogAgentTelemetry(now, last time.Time, interval time.Duration) bool {
 }
 
 func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
-	machineCode, err := a.agentMachineFromRequest(r)
+	machineCode, err := a.agentMachineFromRequestContext(r.Context(), r)
 	if err != nil {
 		if errors.Is(err, errAgentCredentialLookupUnavailable) {
 			writeErr(w, http.StatusInternalServerError, "读取 Agent 授权失败")
@@ -896,7 +896,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	// for every frame.
 	// The per-Agent lock fences revocation and replacement while this
 	// credential lookup runs. Keep PostgreSQL reads outside the global session mutex.
-	currentCode, authErr := a.agentMachineFromRequest(r)
+	currentCode, authErr := a.agentMachineFromRequestContext(r.Context(), r)
 	if authErr != nil || currentCode != machineCode {
 		unlockCommand()
 		closeAgentWebSocket(conn, "Agent binding is no longer authorized")
@@ -1035,10 +1035,16 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 					machineCode, telemetry["upload_speed"], telemetry["download_speed"], telemetry["upload_total"], telemetry["download_total"], telemetry["connections"], telemetry["telemetry_stale"], telemetry["traffic_error"], telemetry["connections_error"])
 			}
 			if shouldPersist {
-				settings, settingsErr := a.store.GetSettings()
-				if settingsErr != nil {
-					fmt.Printf("agent_ws: telemetry snapshot read failed machine_code=%q: %s\n", machineCode, safeAgentWebSocketError("读取统计快照", settingsErr))
-				} else {
+				// Bound both the snapshot read and write: this per-Agent lock also
+				// fences revocation and session replacement.
+				func() {
+					persistCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+					defer cancel()
+					settings, settingsErr := a.store.GetSettingsContext(persistCtx)
+					if settingsErr != nil {
+						fmt.Printf("agent_ws: telemetry snapshot read failed machine_code=%q: %s\n", machineCode, safeAgentWebSocketError("读取统计快照", settingsErr))
+						return
+					}
 					var saved map[string]any
 					raw := strings.TrimSpace(settings["agent_status_"+machineCode])
 					if raw != "" {
@@ -1056,10 +1062,10 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 					payload, marshalErr := json.Marshal(saved)
 					if marshalErr != nil {
 						fmt.Printf("agent_ws: telemetry snapshot encode failed machine_code=%q: %s\n", machineCode, safeAgentWebSocketError("序列化统计快照", marshalErr))
-					} else if updateErr := a.store.UpdateSettings(map[string]string{"agent_status_"+machineCode: string(payload)}); updateErr != nil {
+					} else if updateErr := a.store.UpdateSettingsContext(persistCtx, map[string]string{"agent_status_"+machineCode: string(payload)}); updateErr != nil {
 						fmt.Printf("agent_ws: telemetry snapshot persistence failed machine_code=%q: %s\n", machineCode, safeAgentWebSocketError("保存统计快照", updateErr))
 					}
-				}
+				}()
 			}
 			unlockNode()
 			a.publishBrowserEvent(map[string]any{"type": "agent.telemetry.updated", "machine_code": machineCode, "event_seq": telemetryEventSeq, "received_at_ms": receivedAt.UnixMilli(), "status": telemetry})
@@ -1086,7 +1092,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 				_ = writeAgentWSJSON(conn, machineCode, map[string]string{"type": "error", "id": msg.ID, "message": "Agent WebSocket 连接已被更新连接取代"})
 				return
 			}
-			authorizedCode, authErr := a.agentMachineFromRequest(r)
+			authorizedCode, authErr := a.agentMachineFromRequestContext(r.Context(), r)
 			if authErr != nil || authorizedCode != machineCode {
 				unlockNode()
 				_ = writeAgentWSJSON(conn, machineCode, map[string]string{"type": "error", "id": msg.ID, "message": "Agent 未授权或授权已失效"})
@@ -1198,7 +1204,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 		// Revocation and session replacement also take unlockNode first, so
 		// credential lookup can safely happen without holding the global mutex.
 		// This avoids blocking unrelated Agents on a PostgreSQL read.
-		authorizedCode, authErr := a.agentMachineFromRequest(r)
+		authorizedCode, authErr := a.agentMachineFromRequestContext(r.Context(), r)
 		a.agentWSMu.Lock()
 		if a.agentWSGeneration[machineCode] != generation {
 			a.agentWSMu.Unlock()
@@ -1236,10 +1242,13 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		a.agentWSMu.Unlock()
-		if err := a.store.UpdateSettings(map[string]string{
+		persistCtx, cancelPersist := context.WithTimeout(r.Context(), 10*time.Second)
+		persistErr := a.store.UpdateSettingsContext(persistCtx, map[string]string{
 			"agent_lastseen_" + machineCode: now,
 			"agent_status_" + machineCode:   string(payload),
-		}); err != nil {
+		})
+		cancelPersist()
+		if persistErr != nil {
 			unlockNode()
 			_ = writeAgentWSJSON(conn, machineCode, map[string]string{
 				"type":    "error",
@@ -1248,6 +1257,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			})
 			continue
 		}
+
 		a.agentWSMu.Lock()
 		a.agentHeartbeatAt[machineCode] = receivedAt.UnixNano()
 		a.agentWSMu.Unlock()

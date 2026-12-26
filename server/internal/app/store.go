@@ -90,11 +90,16 @@ func (s *Store) GetSetting(key string) (string, error) {
 // Agent JWT. It deliberately avoids loading the complete settings table on
 // every heartbeat and WebSocket reconnect.
 func (s *Store) AgentMachineCredential(machineCode string) (machineToken, legacyToken string, err error) {
+	return s.AgentMachineCredentialContext(context.Background(), machineCode)
+}
+
+// AgentMachineCredentialContext makes WebSocket authorization checks cancellable.
+func (s *Store) AgentMachineCredentialContext(ctx context.Context, machineCode string) (machineToken, legacyToken string, err error) {
 	code := strings.TrimSpace(machineCode)
 	if code == "" || len(code) > 64 {
 		return "", "", fmt.Errorf("Agent machine_code 无效")
 	}
-	err = s.db.QueryRow(`
+	err = s.db.QueryRowContext(ctx, `
 		SELECT
 			COALESCE((SELECT value FROM settings WHERE key = ?), ''),
 			COALESCE((SELECT value FROM settings WHERE key = 'agent_token'), '')
