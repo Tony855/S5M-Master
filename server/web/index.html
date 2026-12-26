@@ -235,7 +235,6 @@
             <el-table-column prop="name" label="名称" min-width="140"></el-table-column>
             <el-table-column prop="type" label="类型" width="90"></el-table-column>
             <el-table-column label="服务器" min-width="180"><template #default="scope">{{ scope.row.server }}:{{ scope.row.port }}</template></el-table-column>
-            <el-table-column prop="source_cidr" label="源 IP (CIDR)" min-width="170"></el-table-column>
             <el-table-column label="启用状态" width="110" align="center">
               <template #default="scope">
                 <el-tag :type="scope.row.enabled === true ? 'success' : 'danger'" effect="light">
@@ -267,7 +266,6 @@
               <div class="proxy-mobile-row"><div class="proxy-mobile-label">名称</div><div class="proxy-mobile-value"><strong>{{ item.name }}</strong></div></div>
               <div class="proxy-mobile-row"><div class="proxy-mobile-label">类型</div><div class="proxy-mobile-value">{{ item.type }}</div></div>
               <div class="proxy-mobile-row"><div class="proxy-mobile-label">服务器</div><div class="proxy-mobile-value">{{ item.server }}:{{ item.port }}</div></div>
-              <div class="proxy-mobile-row"><div class="proxy-mobile-label">源 IP (CIDR)</div><div class="proxy-mobile-value">{{ item.source_cidr || '0.0.0.0/0' }}</div></div>
               <div class="proxy-mobile-row"><div class="proxy-mobile-label">启用状态</div><div class="proxy-mobile-value"><el-tag :type="item.enabled === true ? 'success' : 'danger'" effect="light">{{ item.enabled === true ? '已启用' : '已禁用' }}</el-tag></div></div>
               <div class="proxy-mobile-row">
                 <div class="proxy-mobile-label">关联实例</div><div class="proxy-mobile-value"><span v-if="item.machine_codes && item.machine_codes.length">{{ item.machine_codes.join(', ') }}</span><span v-else>未授权</span><div class="section-hint">{{ item.machine_codes && item.machine_codes.length ? '明确授权给所列 Agent' : '未关联 Agent，不会同步到节点配置' }}</div></div>
