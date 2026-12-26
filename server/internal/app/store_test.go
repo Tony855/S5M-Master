@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAgentMachineCredentialReadsDedicatedAndLegacyToken(t *testing.T) {
@@ -33,6 +34,52 @@ func TestAgentMachineCredentialReadsDedicatedAndLegacyToken(t *testing.T) {
 	}
 	if _, _, err := store.AgentMachineCredential(strings.Repeat("x", 65)); err == nil {
 		t.Fatal("overlong machine code must be rejected")
+	}
+}
+
+
+func TestAgentMachineCredentialContextCancelsDatabasePoolWait(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "agent-credential-context-cancel.db"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.db.Close()
+
+	if err := store.UpdateSettings(map[string]string{
+		"agent_machine_context-node": "dedicated-secret",
+		"agent_token": "legacy-secret",
+	}); err != nil {
+		t.Fatalf("seed Agent credentials: %v", err)
+	}
+
+	// Occupy the only pool connection. The credential lookup must honor its
+	// context while waiting for database/sql to provide a connection.
+	store.db.SetMaxOpenConns(1)
+	tx, err := store.db.Begin()
+	if err != nil {
+		t.Fatalf("begin connection-pool blocker: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, _, err = store.AgentMachineCredentialContext(ctx, "context-node")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		_ = tx.Rollback()
+		t.Fatalf("credential lookup error = %v, want context deadline exceeded", err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatalf("release connection-pool blocker: %v", err)
+	}
+
+	// A cancelled waiter must not poison the pool or the next authorization read.
+	retryCtx, retryCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer retryCancel()
+	machineToken, legacyToken, err := store.AgentMachineCredentialContext(retryCtx, "context-node")
+	if err != nil {
+		t.Fatalf("credential lookup after cancellation: %v", err)
+	}
+	if machineToken != "dedicated-secret" || legacyToken != "legacy-secret" {
+		t.Fatalf("credential lookup after cancellation = (%q,%q), want seeded values", machineToken, legacyToken)
 	}
 }
 
