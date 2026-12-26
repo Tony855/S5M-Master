@@ -173,6 +173,9 @@ createApp({
     const agentSourceRoutingGenerations = new Map();
     const sourcePoolDraft = reactive({ name: '', cidr: '' });
     const sourcePoolBusy = reactive({});
+    const sourceRoutingDrafts = reactive({});
+    const sourceRoutingPreviews = reactive({});
+    const sourceRoutingBusy = reactive({});
     const agentSessionHistory = ref([]);
     let agentSessionHistorySequence = 0;
     const agentCommandHistoryKeys = new Set();
@@ -481,6 +484,12 @@ createApp({
         if (agentSourceRoutingGenerations.get(machineCode) !== generation) return;
         if (!data || !Array.isArray(data.pools) || !Array.isArray(data.proxies)) throw new Error('服务器返回的来源地址池数据格式无效');
         agentSourceRouting[machineCode] = data;
+        sourceRoutingDrafts[machineCode] = data.proxies.filter(item => item.selected).map(item => ({
+          proxy_id: Number(item.proxy_id),
+          pool_id: Number(item.pool_id) || (data.pools.find(pool => pool.enabled) || {}).id || 0,
+          mode: item.allocation_mode || 'single'
+        }));
+        delete sourceRoutingPreviews[machineCode];
       } catch (e) {
         if (agentSourceRoutingGenerations.get(machineCode) === generation) {
           agentSourceRoutingErrors[machineCode] = e.message || '读取设备来源地址池失败';
@@ -493,6 +502,85 @@ createApp({
       const view = agentSourceRouting[String(code || '')];
       return view && Array.isArray(view.proxies) ? view.proxies.filter(item => item.selected && Number(item.pool_id) === Number(poolID)).length : 0;
     };
+    const sourceProxyAssignment = (code, proxyID) => {
+      const list = sourceRoutingDrafts[String(code || '')] || [];
+      return list.find(item => Number(item.proxy_id) === Number(proxyID)) || null;
+    };
+    const isSourceProxySelected = (code, proxyID) => Boolean(sourceProxyAssignment(code, proxyID));
+    const invalidateSourceRoutingPreview = (code) => { delete sourceRoutingPreviews[String(code || '')]; };
+    const toggleSourceProxy = (code, proxyID, checked) => {
+      const machineCode = String(code || '');
+      const list = sourceRoutingDrafts[machineCode] || (sourceRoutingDrafts[machineCode] = []);
+      const index = list.findIndex(item => Number(item.proxy_id) === Number(proxyID));
+      if (checked && index < 0) {
+        const view = agentSourceRouting[machineCode];
+        const firstPool = view && view.pools.find(pool => pool.enabled);
+        list.push({ proxy_id: Number(proxyID), pool_id: firstPool ? Number(firstPool.id) : 0, mode: 'single' });
+      } else if (!checked && index >= 0) {
+        list.splice(index, 1);
+      }
+      invalidateSourceRoutingPreview(machineCode);
+    };
+    const setSourceProxyPool = (code, proxyID, poolID) => {
+      const item = sourceProxyAssignment(code, proxyID);
+      if (item) item.pool_id = Number(poolID) || 0;
+      invalidateSourceRoutingPreview(code);
+    };
+    const setSourceProxyMode = (code, proxyID, mode) => {
+      const item = sourceProxyAssignment(code, proxyID);
+      if (item) item.mode = mode;
+      invalidateSourceRoutingPreview(code);
+    };
+    const previewAgentSourceRouting = async (code) => {
+      const machineCode = String(code || '').trim();
+      const view = agentSourceRouting[machineCode];
+      if (!view || sourceRoutingBusy[machineCode]) return;
+      sourceRoutingBusy[machineCode] = true;
+      try {
+        const assignments = (sourceRoutingDrafts[machineCode] || []).map(item => ({
+          proxy_id: Number(item.proxy_id), pool_id: Number(item.pool_id), mode: item.mode
+        }));
+        const response = await api('/api/v1/nodes/' + encodeURIComponent(machineCode) + '/source-routing/preview', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expected_revision: Number(view.revision), assignments })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || '预览来源路由失败');
+        sourceRoutingPreviews[machineCode] = { ...data, assignments };
+      } catch (e) {
+        delete sourceRoutingPreviews[machineCode];
+        showMsg(e.message || '预览来源路由失败', 'error');
+      } finally {
+        sourceRoutingBusy[machineCode] = false;
+      }
+    };
+    const saveAgentSourceRouting = async (code) => {
+      const machineCode = String(code || '').trim();
+      const preview = sourceRoutingPreviews[machineCode];
+      if (!preview || sourceRoutingBusy[machineCode]) return;
+      try {
+        await ElementPlus.ElMessageBox.confirm(
+          '确认按预览结果更新该设备的代理授权与来源 IP 分配？此操作只更新主控端策略，不会自动保存完整 YAML 或 Apply。',
+          '确认保存设备代理分流',
+          { type: 'warning', confirmButtonText: '确认保存', cancelButtonText: '取消' }
+        );
+        sourceRoutingBusy[machineCode] = true;
+        const response = await api('/api/v1/nodes/' + encodeURIComponent(machineCode) + '/source-routing', {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expected_revision: Number(preview.revision), assignments: preview.assignments })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || '保存设备代理分流失败');
+        delete sourceRoutingPreviews[machineCode];
+        await loadAgentSourceRouting(machineCode);
+        showMsg(data.message || '设备代理分流已保存，等待管理员复核配置', 'success');
+      } catch (e) {
+        if (e !== 'cancel' && e !== 'close') showMsg(e.message || '保存设备代理分流失败', 'error');
+      } finally {
+        sourceRoutingBusy[machineCode] = false;
+      }
+    };
+
     const createAgentSourcePool = async (code) => {
       const machineCode = String(code || '').trim();
       const name = String(sourcePoolDraft.name || '').trim();
@@ -2589,7 +2677,10 @@ createApp({
       newMachineCode, generatedToken, generating, agentEntries, agentLoading, agentRefreshing, agentSearch, agentStatusFilter, filteredAgentEntries,
       selectedAgentCode, selectedAgent, visibleAgentEntries, showMoreAgentEntries, selectAgentDevice,
       agentSourceRouting, agentSourceRoutingLoading, agentSourceRoutingErrors, sourcePoolDraft, sourcePoolBusy,
+      sourceRoutingDrafts, sourceRoutingPreviews, sourceRoutingBusy,
       loadAgentSourceRouting, sourcePoolAllocationCount, createAgentSourcePool, disableAgentSourcePool,
+      sourceProxyAssignment, isSourceProxySelected, toggleSourceProxy, setSourceProxyPool, setSourceProxyMode,
+      previewAgentSourceRouting, saveAgentSourceRouting,
       agentConfigDetails, agentConfigLoading, agentConfigErrors, agentConfigStatus, agentMihomoStatus, loadAgentConfigDetail,
       agentSessionHistory, clearAgentSessionHistory,
       retryingNodeConfigSync, retryNodeConfigSync,
