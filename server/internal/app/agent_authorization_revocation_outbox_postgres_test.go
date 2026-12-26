@@ -882,7 +882,7 @@ func TestPostgresRevocationClearDeliveryWaitsForLeasedNewerEvent(t *testing.T) {
 			revoked_proxy_ids,delivery_state,acknowledged_at
 		) VALUES(?::uuid,?,'authorization_revoked',1,2,'[]'::jsonb,'acknowledged',CURRENT_TIMESTAMP)
 	`, agentID, machine); err != nil { t.Fatal(err) }
-	snapshot, err := store.PrepareAgentApplySnapshot(ctx, machine, "clear-delivery-leased-apply", "mixed-port: 7890\\n")
+	snapshot, err := store.PrepareAgentApplySnapshot(ctx, machine, "clear-delivery-leased-apply", "mixed-port: 7890\n")
 	if err != nil { t.Fatal(err) }
 	if err := store.AckAgentApply(ctx, machine, snapshot.RequestID, snapshot.Generation, "applied", snapshot.SHA256, "none", "applied"); err != nil { t.Fatal(err) }
 	if err := store.ActivateAgentApply(ctx, machine, snapshot.RequestID, snapshot.Generation, snapshot.SHA256); err != nil { t.Fatal(err) }
