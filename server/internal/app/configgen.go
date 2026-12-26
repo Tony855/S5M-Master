@@ -249,21 +249,13 @@ func (a *App) buildNodeConfigCandidateContext(ctx context.Context, machineCode s
 	existing, err := a.store.GetNodeConfigContext(ctx, machineCode)
 	if err != nil { return "", nil, fmt.Errorf("读取独立节点配置失败: %w", err) }
 	if existing != nil && strings.TrimSpace(existing.YAML) != "" {
-		var currentDoc, generatedDoc map[string]any
-		if err := yaml.Unmarshal([]byte(existing.YAML), &currentDoc); err != nil { return "", nil, fmt.Errorf("独立节点 YAML 无效: %w", err) }
-		if len(currentDoc) == 0 { return "", nil, fmt.Errorf("独立节点 YAML 必须是非空映射") }
-		if err := yaml.Unmarshal([]byte(generated), &generatedDoc); err != nil { return "", nil, fmt.Errorf("生成的节点 YAML 无效: %w", err) }
-		if value, ok := generatedDoc["mode"]; ok { currentDoc["mode"] = value }
-		if value, ok := generatedDoc["proxies"]; ok { currentDoc["proxies"] = value }
-		groups, mergeErr := mergeManagedProxyGroupValues(currentDoc["proxy-groups"], generatedDoc["proxy-groups"])
-		if mergeErr != nil { return "", nil, fmt.Errorf("合并自定义代理分组失败: %w", mergeErr) }
-		if len(groups) > 0 { currentDoc["proxy-groups"] = groups }
-		rules, mergeErr := mergeManagedRuleValues(currentDoc["rules"], generatedDoc["rules"])
-		if mergeErr != nil { return "", nil, fmt.Errorf("合并自定义规则失败: %w", mergeErr) }
-		currentDoc["rules"] = rules
-		encoded, marshalErr := yaml.Marshal(currentDoc)
-		if marshalErr != nil { return "", nil, fmt.Errorf("序列化完整节点候选失败: %w", marshalErr) }
-		generated = string(encoded)
+		// Keep the live candidate path on the same validated merge pipeline as
+		// the standalone merge helper: reject duplicate YAML keys and prune
+		// stale proxy/group/rule references before DNS policy is re-applied.
+		generated, err = mergeManagedProxySections(existing.YAML, generated)
+		if err != nil {
+			return "", nil, fmt.Errorf("合并独立节点配置失败: %w", err)
+		}
 	}
 	// Re-apply the Master DNS policy after merging node-owned YAML. The
 	// generated baseline was already normalized, but the saved node document
