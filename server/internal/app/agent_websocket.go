@@ -636,7 +636,7 @@ func (a *App) runBrowserRPCWorker(client *browserEventClient, slots chan struct{
 		job.run(rpcCtx)
 		cancelRPC()
 		if elapsed := time.Since(started); elapsed >= 2*time.Second {
-			fmt.Printf("browser_ws: slow rpc user=%q type=%q request_id=%q duration_ms=%d queue_depth=%d\\n", client.username, job.rpcType, job.requestID, elapsed.Milliseconds(), len(client.rpcQueue))
+			fmt.Printf("browser_ws: slow rpc user=%q type=%q request_id=%q duration_ms=%d queue_depth=%d\n", client.username, job.rpcType, job.requestID, elapsed.Milliseconds(), len(client.rpcQueue))
 		}
 	}
 
