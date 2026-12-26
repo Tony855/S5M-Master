@@ -253,7 +253,7 @@ func TestPostgresAgentApplyGenerationAdvancesPastAgentLifecycleWatermark(t *test
 
 	// Simulate a Master database whose Apply history is behind an Agent that
 	// has already durably activated generation 7.
-	lifecycleStatus := `{"agent_lifecycle_state_known":true,"agent_lifecycle_mode":"managed","agent_lifecycle_generation":7,"agent_lifecycle_applied_generation":7,"agent_lifecycle_acknowledged_generation":7,"agent_lifecycle_activated_generation":7,"agent_failed_apply_receipt_pending":false}`
+	lifecycleStatus := `{"agent_lifecycle_state_known":true,"agent_lifecycle_mode":"managed","agent_lifecycle_generation":7,"agent_lifecycle_applied_generation":7,"agent_lifecycle_acknowledged_generation":7,"agent_lifecycle_activated_generation":7,"agent_failed_apply_generation":0,"agent_failed_apply_receipt_pending":false}`
 	if err := store.UpdateSettings(map[string]string{
 		"agent_lastseen_" + machineCode: fmt.Sprintf("%d", time.Now().Unix()),
 		"agent_status_" + machineCode: lifecycleStatus,
