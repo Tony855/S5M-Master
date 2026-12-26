@@ -1860,3 +1860,56 @@ func TestGeneratedConfigUsesDefaultProxyDoHResolvers(t *testing.T) {
 		}
 	}
 }
+
+
+func TestBuildConfigWholePoolAddsReservedHostDirectExceptionsBeforeProxyRule(t *testing.T) {
+	proxies := []Proxy{{
+		Name: "pool-proxy", Mode: "proxy", Type: "socks5",
+		Server: "192.0.2.10", Port: 1080,
+		SourceCIDR: "192.168.0.0/23", Enabled: true,
+	}}
+	got, err := buildConfigFromProxies(proxies, "", "test-secret")
+	if err != nil {
+		t.Fatalf("build whole-pool config: %v", err)
+	}
+	want := []string{
+		"SRC-IP-CIDR,192.168.0.1/32,DIRECT",
+		"SRC-IP-CIDR,192.168.0.255/32,DIRECT",
+		"SRC-IP-CIDR,192.168.1.1/32,DIRECT",
+		"SRC-IP-CIDR,192.168.1.255/32,DIRECT",
+		"SRC-IP-CIDR,192.168.0.0/23,pool-proxy",
+	}
+	previous := -1
+	for _, rule := range want {
+		index := strings.Index(got, rule)
+		if index < 0 {
+			t.Fatalf("generated config missing rule %q:\n%s", rule, got)
+		}
+		if index <= previous {
+			t.Fatalf("reserved DIRECT exception %q must precede the broader pool proxy rule", rule)
+		}
+		previous = index
+	}
+}
+
+func TestBuildConfigSingleIPDoesNotAddWholePoolReservedExceptions(t *testing.T) {
+	proxies := []Proxy{{
+		Name: "single-proxy", Mode: "proxy", Type: "socks5",
+		Server: "192.0.2.11", Port: 1080,
+		SourceCIDR: "192.168.0.2/32", Enabled: true,
+	}}
+	got, err := buildConfigFromProxies(proxies, "", "test-secret")
+	if err != nil {
+		t.Fatalf("build single-IP config: %v", err)
+	}
+	if strings.Contains(got, "SRC-IP-CIDR,192.168.0.1/32,DIRECT") ||
+		strings.Contains(got, "SRC-IP-CIDR,192.168.0.255/32,DIRECT") {
+		t.Fatalf("single-IP allocation must not emit whole-pool exceptions:\n%s", got)
+	}
+}
+
+func TestSourceCIDRReservedDirectRulesRejectExcessiveExpansion(t *testing.T) {
+	if _, err := sourceCIDRReservedDirectRules("10.0.0.0/8"); err == nil {
+		t.Fatal("large pool requiring unbounded reserved-host rules must be rejected")
+	}
+}
