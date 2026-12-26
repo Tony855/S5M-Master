@@ -519,3 +519,43 @@ flowchart TD
 ```
 
 These diagrams document the current static call chain and desired separation. They do not substitute for runtime packet-path proof.
+
+
+## 13.7 Live runtime evidence — 2026-12-26 (user-supplied read-only capture)
+
+Host: Debian 13, Docker container `s5m-agent`. This capture is from the running container; it does not change production state.
+
+**Docker boundary**
+- `NetworkMode=bridge`, `Privileged=false`.
+- `CapAdd=[NET_ADMIN, NET_RAW]`; `/dev/net/tun` is passed through.
+- Container address `172.17.0.2/16`, bridge gateway `172.17.0.1`; no container IPv6 global address or IPv6 default route was shown.
+- The effective capability bitmask was captured, but the output was not decoded into per-capability names. Do not infer additional capabilities from the hex value without decoding it.
+
+**Container DNS and route state**
+- `/etc/resolv.conf` contains `8.8.8.8` and `1.1.1.1`.
+- `ip rule` includes policy rules 9000–9010; rule 9000 directs destinations in `198.18.0.0/30` to table 2022, and table 2022 has default route via `198.18.0.2 dev Meta`.
+- Main IPv4 default route is via `172.17.0.1 dev eth0`; TUN interface `Meta` is up with `198.18.0.1/30`, MTU 9000.
+- IPv6 output shows only link-local Meta addressing and no IPv6 default route. This is the observed container namespace state, not proof of host-level IPv6 behavior.
+- Listening sockets include Mihomo DNS UDP/TCP on `127.0.0.1:5353`, Mihomo REST on `127.0.0.1:8088`, and Agent HTTP on `:80`.
+
+**DNS results**
+- `getent ahostsv4 bind.v2net.cc` returned no result.
+- Queries to `8.8.8.8:53` over UDP and TCP both returned `REFUSED` in 0–4 ms.
+- Direct query to `127.0.0.1:5353` also returned `REFUSED`.
+- The upstream-address query response had authoritative/AD flags and near-zero latency. Combined with the active TUN policy route and local Mihomo DNS listener, this is strongly consistent with interception/synthetic handling inside the container path; however, without packet capture or the exact live Mihomo DNS/TUN config, the precise interception point is not yet proven.
+- The output did not include a comparison query for a known allowed domain during this capture.
+
+**HTTPS evidence gap**
+- The attempted `curl` check did not run because `curl` is not installed in the Agent container. No conclusion about HTTPS/TLS or WebSocket reachability can be drawn from that failed command.
+
+**Phase 0 status update**
+- [x] Docker network mode, container address, TUN presence, IPv4/IPv6 namespace routes, and listening sockets captured.
+- [x] Container resolver configuration and UDP/TCP DNS behavior captured.
+- [ ] Decode effective capability mask and inspect seccomp only if needed for a candidate design.
+- [ ] Capture exact running Mihomo DNS/TUN keys (without dumping secrets), and compare allowed vs refused DNS names.
+- [ ] Prove packet destination/path for DNS and TCP/443 (container-side tcpdump or equivalent).
+- [ ] Run HTTPS/TLS/SNI test using tools available in the image or a minimal temporary diagnostic method that does not alter the image or production configuration.
+- [ ] Verify WebSocket path and IPv6 route-exclusion semantics.
+- [ ] Complete Phase 0 acceptance.
+
+**Interpretation:** Live evidence strengthens the hypothesis that container DNS is being intercepted by the active Mihomo/TUN path and then refused by the current data-plane DNS policy. It does not establish the TCP/TLS/WebSocket path, and does not justify changing DNS upstreams or adding network privileges yet. No production config was changed, no container was restarted, and no deployment/image publication occurred.
