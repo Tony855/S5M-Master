@@ -1679,3 +1679,110 @@ func TestSyncAuthorizedNodeConfigsDoesNotCreateUnapprovedInitialPolicy(t *testin
 	reason,err:=store.AgentPolicyReview("new-agent")
 	if err!=nil||reason==""{t.Fatalf("new Agent must require explicit initial policy review: %q %v",reason,err)}
 }
+
+
+func TestBuildNodeConfigCandidateReappliesManagedDNSAfterNodeYAMLMerge(t *testing.T) {
+	t.Run("authorized proxy routes managed upstreams through PROXY", func(t *testing.T) {
+		store, err := OpenStore(filepath.Join(t.TempDir(), "candidate-dns-proxy.db"))
+		if err != nil { t.Fatalf("OpenStore: %v", err) }
+		defer store.db.Close()
+		if err := store.UpdateSettings(map[string]string{
+			"agent_machine_node-dns": "agent-token",
+			"agent_mihomo_secret_node-dns": "node-secret",
+			"bootstrap_dns": "tls://1.1.1.1\ntls://9.9.9.9",
+		}); err != nil { t.Fatalf("UpdateSettings: %v", err) }
+		custom := `mode: rule
+secret: keep-node-secret
+tun:
+  enable: true
+dns:
+  enable: false
+  nameserver:
+    - https://resolver.example/dns-query
+  nameserver-policy:
+    geosite:cn:
+      - https://cn-resolver.example/dns-query
+proxies: []
+proxy-groups:
+  - name: CUSTOM-MANUAL
+    type: select
+    proxies: [DIRECT]
+rules:
+  - MATCH,REJECT
+`
+		if err := store.SaveNodeConfig("node-dns", custom); err != nil { t.Fatalf("SaveNodeConfig: %v", err) }
+		proxy := &Proxy{Name:"authorized-dns-proxy", Mode:"rule", Type:"socks5", Server:"192.0.2.60", Port:1080, MachineCode:"node-dns", Enabled:true}
+		if err := store.CreateProxy(proxy); err != nil { t.Fatalf("CreateProxy: %v", err) }
+		grantProxyToAgentForTest(t, store, "node-dns", proxy.ID)
+
+		candidate, existing, err := (&App{store:store}).buildNodeConfigCandidateContext(context.Background(), "node-dns")
+		if err != nil { t.Fatalf("buildNodeConfigCandidateContext: %v", err) }
+		if existing == nil || existing.YAML != custom { t.Fatalf("candidate build changed approved draft: %+v", existing) }
+		var doc map[string]any
+		if err := yaml.Unmarshal([]byte(candidate), &doc); err != nil { t.Fatalf("decode candidate: %v", err) }
+		dns := doc["dns"].(map[string]any)
+		if dns["enable"] != true { t.Fatalf("managed candidate disabled Mihomo DNS: %#v", dns["enable"]) }
+		for _, key := range []string{"nameserver", "nameserver-policy"} {
+			encoded, err := yaml.Marshal(dns[key])
+			if err != nil { t.Fatal(err) }
+			if strings.Contains(string(encoded), "resolver.example") && !strings.Contains(string(encoded), "#PROXY") {
+				t.Fatalf("%s retained an un-routed resolver after node YAML merge: %s", key, encoded)
+			}
+		}
+		servers := dns["nameserver"].([]any)
+		if len(servers) != 1 || servers[0] != "https://resolver.example/dns-query#PROXY" {
+			t.Fatalf("managed ordinary DNS upstream not routed through PROXY: %#v", servers)
+		}
+		policy := dns["nameserver-policy"].(map[string]any)
+		cn := policy["geosite:cn"].([]any)
+		if len(cn) != 1 || cn[0] != "https://cn-resolver.example/dns-query#PROXY" {
+			t.Fatalf("managed CN DNS policy not routed through PROXY: %#v", cn)
+		}
+		for _, key := range []string{"default-nameserver", "proxy-server-nameserver"} {
+			got := dns[key].([]any)
+			if len(got) != 2 || got[0] != "tls://1.1.1.1" || got[1] != "tls://9.9.9.9" {
+				t.Fatalf("%s did not use Master bootstrap pool: %#v", key, got)
+			}
+		}
+	})
+
+	t.Run("no authorized proxy removes resolver policies and fails closed", func(t *testing.T) {
+		store, err := OpenStore(filepath.Join(t.TempDir(), "candidate-dns-no-proxy.db"))
+		if err != nil { t.Fatalf("OpenStore: %v", err) }
+		defer store.db.Close()
+		if err := store.UpdateSettings(map[string]string{
+			"agent_machine_node-no-proxy": "agent-token",
+			"agent_mihomo_secret_node-no-proxy": "node-secret",
+		}); err != nil { t.Fatalf("UpdateSettings: %v", err) }
+		custom := `mode: rule
+secret: keep-node-secret
+tun:
+  enable: true
+dns:
+  enable: true
+  nameserver: [https://resolver.example/dns-query]
+  nameserver-policy:
+    geosite:cn: [https://cn-resolver.example/dns-query]
+proxies: []
+proxy-groups: []
+rules:
+  - MATCH,REJECT
+`
+		if err := store.SaveNodeConfig("node-no-proxy", custom); err != nil { t.Fatalf("SaveNodeConfig: %v", err) }
+		candidate, _, err := (&App{store:store}).buildNodeConfigCandidateContext(context.Background(), "node-no-proxy")
+		if err != nil { t.Fatalf("buildNodeConfigCandidateContext: %v", err) }
+		var doc map[string]any
+		if err := yaml.Unmarshal([]byte(candidate), &doc); err != nil { t.Fatalf("decode candidate: %v", err) }
+		dns := doc["dns"].(map[string]any)
+		servers := dns["nameserver"].([]any)
+		if len(servers) != 1 || servers[0] != "rcode://refused" {
+			t.Fatalf("no-proxy candidate nameserver must fail closed: %#v", servers)
+		}
+		if _, ok := dns["nameserver-policy"]; ok {
+			t.Fatalf("no-proxy candidate retained unusable DNS policies: %#v", dns["nameserver-policy"])
+		}
+		if strings.Contains(candidate, "resolver.example") || strings.Contains(candidate, "cn-resolver.example") {
+			t.Fatalf("no-proxy candidate retained public resolver configuration:\n%s", candidate)
+		}
+	})
+}
