@@ -235,11 +235,18 @@ RouterOS 目标：
 
 - [x] 已有现场证据记录：宿主机 DNS/TLS 正常、Agent DNS REFUSED、Agent 目标路由进入 Meta/table 2022、IP-pinned 诊断命中 Mihomo `MATCH,REJECT`。
 - [x] 已定位 v2net 模板、启动归一化逻辑和相关测试中的规则冲突。
-- [ ] 更新本文件和 PR 描述，正式废止旧的复杂多阶段方案。
-- [ ] 对控制面 HTTP/WebSocket 实际 socket 路径和 DNS hijack 做最后必要核对；只检查实现所需信息，不扩大审计范围。
-- [ ] 确认当前容器现有权限是否足以实现控制面普通网络出口；若不足，暂停并向用户报告，不擅自扩权。
+- [x] 更新本文件和 PR 描述，正式废止旧的复杂多阶段方案。
+- [x] 完成源码调用链核对；控制面 DNS、HTTP/HTTPS、WebSocket 共用 eth0 绑定 socket 路径，RouterOS 不套用 Linux 绑定。运行时 DNS hijack/数据包路径验收仍列入 Batch 2，未经授权不执行。
+- [x] 已确认实现使用现有 Agent NET_RAW 能力，不增加 capabilities、privileged 或宿主机权限；运行时行为仍待现场验收。
 
 ### Batch 1 — 单个最小实现 PR
+
+<badge>已完成</badge>
+
+- 实现 PR #675 已 squash 合并，merge commit `4ca2dbf21649f915663646c60e22318225a359a5`。
+- 最新 PR head `d14c019e8f8d0ab424893df60e5c0a2f9aacad89` 的五项必需 CI 全部 success：Agent runtime、Native Server installer、PostgreSQL 17、Agent standard image、Agent RouterOS image。
+- Stage/Promote skipped，按门禁约定接受；没有等待 main-push jobs。
+
 
 一次性修改并测试：
 
@@ -259,12 +266,12 @@ RouterOS 目标：
 
 ### Batch 2 — 验证与收尾
 
-- [ ] 验证控制面 DNS 不经过 Mihomo DNS hijack。
-- [ ] 验证控制面 TCP/TLS/HTTP/WebSocket 不进入 Meta TUN，TLS 校验正常。
-- [ ] 验证普通代理流量仍由 Mihomo 接管。
-- [ ] 验证 RouterOS TUN-off 和控制面连接边界。
-- [ ] 验证首启、Mihomo 重启/配置更新、短暂断网后的控制面恢复。
-- [ ] 完成残留扫描和回归测试。
+- [ ] 现场验证控制面 DNS 不经过 Mihomo DNS hijack（需部署新镜像/重启 Agent；当前未授权）。
+- [ ] 现场验证控制面 TCP/TLS/HTTP/WebSocket 不进入 Meta TUN，TLS 校验正常（需部署新镜像/重启 Agent；当前未授权）。
+- [ ] 现场验证普通代理流量仍由 Mihomo 接管（需运行时验收；当前未授权）。
+- [ ] 现场验证 RouterOS TUN-off 和控制面连接边界（需目标 RouterOS 运行环境；当前未授权）。
+- [ ] 现场验证首启、Mihomo 重启/配置更新、短暂断网后的控制面恢复（需运行时验收；当前未授权）。
+- [x] 完成代码残留扫描及 PR 必需 CI 回归；生产容器实际配置残留检查仍待现场验收。
 
 不得将文档修订、静态源码核对或单项测试描述为故障已修复。
 
@@ -303,13 +310,13 @@ RouterOS 目标：
 - [x] 已定义国内/国外 DNS、有代理/无代理 fail-closed 方向。
 - [x] 已定义控制面与 Mihomo 数据面隔离目标。
 - [x] 已列出分阶段任务和 CI 门禁。
-- [ ] Phase 0 当前 main 源码和调用链审计。
-- [ ] Phase 0 网络路由、capabilities 和真实 TCP/TLS 路径验证。
-- [ ] Phase 1 统一配置生成实现及回归测试。
-- [ ] Phase 2 独立控制面 resolver 实现。
-- [ ] Phase 3 独立控制面网络出口实现。
-- [ ] Phase 4 启动/托管/重启恢复测试。
-- [ ] Phase 5 全量回归、残留检查和最终验收。
+- [x] Phase 0 当前 main 源码和调用链静态审计。
+- [ ] Phase 0 网络路由、capabilities 和真实 TCP/TLS 路径验证（只完成既有现场 IPv4 路由/能力证据；新代码部署后的真实路径未验证）。
+- [x] Phase 1 Agent 模板/启动归一化实现及回归测试（PR #675）。
+- [x] Phase 2 标准 Linux 控制面 DNS resolver socket 路径实现（PR #675）；现场 DNS 验收待完成。
+- [x] Phase 3 标准 Linux 控制面 HTTP/HTTPS/WebSocket eth0 socket 绑定实现（PR #675）；现场路径验收待完成。
+- [x] Phase 4 自动化启动/配置归一化相关回归覆盖已通过 Agent runtime CI；真实设备首启/重启/断网恢复待现场验收。
+- [ ] Phase 5 五项必需 CI 已全部通过；生产运行时残留检查、现场验收和用户最终验收仍未完成。
 
 **当前状态：仅方案记录；没有声称任何尚未完成的代码修复或现场故障解决。**
 
@@ -870,3 +877,12 @@ Stage/Promote were skipped as permitted. No main-push jobs were awaited or check
 **Operational status:** no image was published, no Agent container was restarted, no production configuration/route/firewall was changed, and no live post-merge network acceptance was performed. Therefore this is a merged code repair, not a claim that the production incident has been verified resolved. The operational rollout/acceptance remains intentionally outstanding and requires a separately authorized deployment step.
 
 PR #674 remains the sole governance baseline and remains Draft/Open pending the user's explicit acceptance of the overall result and any separately authorized operational verification.
+
+
+### 13.22 Post-merge governance status and next authorized boundary — 2026-12-26
+
+The post-merge repository audit confirms that `main` is exactly at merge commit `4ca2dbf21649f915663646c60e22318225a359a5` (comparison against the merge commit: identical; no unreviewed commits or extra files since merge at audit time). PR #675 is merged. Its merged diff is limited to the two Agent default templates, Agent runtime/normalization code, related Agent tests, and the Master-side Agent default-config test fixture. No production Master data-plane DNS generator, deployment script, Docker network definition, host route, firewall or release workflow was changed by this batch.
+
+**Current task state:** implementation and five required CI jobs are complete. The remaining work is exclusively runtime/operational acceptance: DNS not intercepted by Mihomo DNS hijack; TCP/TLS/HTTP/WebSocket bypassing Meta TUN with certificate verification intact; ordinary proxy traffic remaining under Mihomo; RouterOS TUN-off boundary; startup/config-update/restart/temporary-network-loss recovery; and deployed-config residue inspection.
+
+**Authorization boundary:** user has not authorized image publication, production deployment, Agent container restart, or real-device acceptance. Therefore do not start any of these actions. Do not close PR #674. Continue with read-only repository-side checks only until explicit authorization is provided. The incident must not be described as resolved solely because code and CI are merged/passing.
