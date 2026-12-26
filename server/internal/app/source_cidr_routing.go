@@ -65,6 +65,24 @@ func (s *Store) PreviewAgentSourceRoutingContext(ctx context.Context, machineCod
 		return nil, err
 	}
 	added, removed, changed := sourceRoutingPlanChanges(existing, desired)
+	addedSet := make(map[int64]bool, len(added))
+	removedSet := make(map[int64]bool, len(removed))
+	for _, id := range added { addedSet[id] = true }
+	for _, id := range removed { removedSet[id] = true }
+	desiredSet := make(map[int64]bool, len(requests))
+	for _, request := range requests { desiredSet[request.ProxyID] = true }
+	for _, proxy := range view.Proxies {
+		if proxy.Selected && !desiredSet[proxy.ProxyID] && !removedSet[proxy.ProxyID] {
+			removed = append(removed, proxy.ProxyID)
+			removedSet[proxy.ProxyID] = true
+		}
+		if desiredSet[proxy.ProxyID] && !proxy.Selected && !addedSet[proxy.ProxyID] {
+			added = append(added, proxy.ProxyID)
+			addedSet[proxy.ProxyID] = true
+		}
+	}
+	sort.Slice(added, func(i, j int) bool { return added[i] < added[j] })
+	sort.Slice(removed, func(i, j int) bool { return removed[i] < removed[j] })
 	return &AgentSourceRoutingPlanView{
 		Revision: view.Revision, Allocations: desired,
 		Added: added, Removed: removed, Changed: changed,
