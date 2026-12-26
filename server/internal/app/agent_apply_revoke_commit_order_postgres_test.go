@@ -98,4 +98,90 @@ func TestPostgresAgentApplyAndRevokeCommitOrdersFailClosed(t *testing.T) {
 			t.Fatalf("durable revoke outbox count = %d, want 1", revokeCount)
 		}
 	})
+
+	t.Run("simultaneous-activation-and-proxy-revocation", func(t *testing.T) {
+		store := openIsolatedRevocationTestStore(t)
+		ctx := context.Background()
+		const machine = "simultaneous-apply-revoke-agent"
+		if err := store.UpdateSettings(map[string]string{"agent_machine_" + machine: "dedicated-token"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.EnsureAgentIdentity(ctx, machine); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.db.ExecContext(ctx, "UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", machine); err != nil {
+			t.Fatal(err)
+		}
+		proxy := &Proxy{Name: "simultaneous-apply-revoke-proxy", Type: "socks5", Server: "127.0.0.1", Port: 21082, SourceCIDR: "0.0.0.0/0", Extra: map[string]any{}, Enabled: true}
+		if err := store.CreateProxy(proxy); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.ReplaceProxyAgentBindingsBatchContext(ctx, []int64{proxy.ID}, []string{machine}); err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := store.PrepareAgentApplySnapshot(ctx, machine, "simultaneous-apply-revoke-request", "mixed-port: 7890\\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.AckAgentApply(ctx, machine, snapshot.RequestID, snapshot.Generation, "applied", snapshot.SHA256, "none", "applied"); err != nil {
+			t.Fatal(err)
+		}
+
+		start := make(chan struct{})
+		activateDone := make(chan error, 1)
+		revokeDone := make(chan error, 1)
+		go func() {
+			<-start
+			activateDone <- store.ActivateAgentApply(ctx, machine, snapshot.RequestID, snapshot.Generation, snapshot.SHA256)
+		}()
+		go func() {
+			<-start
+			revokeDone <- store.ReplaceProxyAgentBindingsBatchContext(ctx, []int64{proxy.ID}, []string{})
+		}()
+		close(start)
+		activateErr := <-activateDone
+		if err := <-revokeDone; err != nil {
+			t.Fatalf("concurrent proxy revocation failed: %v", err)
+		}
+
+		var applyState, activationState string
+		if err := store.db.QueryRowContext(ctx, `
+			SELECT apply_state,activation_state FROM agent_apply_transactions
+			WHERE agent_id=(SELECT agent_id FROM agent_identities WHERE machine_code=?)
+			  AND generation=?
+		`, machine, snapshot.Generation).Scan(&applyState, &activationState); err != nil {
+			t.Fatal(err)
+		}
+		var revokeCount, pendingRevokeCount, clearCount, pendingClearCount int
+		if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM agent_authorization_revocation_outbox WHERE machine_code=?", machine).Scan(&revokeCount); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM agent_authorization_revocation_outbox WHERE machine_code=? AND delivery_state<>'acknowledged'", machine).Scan(&pendingRevokeCount); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM agent_authorization_revocation_clear_outbox WHERE machine_code=?", machine).Scan(&clearCount); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM agent_authorization_revocation_clear_outbox WHERE machine_code=? AND delivery_state='pending'", machine).Scan(&pendingClearCount); err != nil {
+			t.Fatal(err)
+		}
+		if revokeCount != 1 || pendingRevokeCount != 1 {
+			t.Fatalf("durable revocation state: total=%d pending=%d, want 1 pending event", revokeCount, pendingRevokeCount)
+		}
+		if activateErr == nil {
+			if applyState != "acknowledged" || activationState != "activated" {
+				t.Fatalf("activation won but durable Apply state is %q/%q", applyState, activationState)
+			}
+			if clearCount != 1 || pendingClearCount != 1 {
+				t.Fatalf("activation won but its superseded clear ticket was not preserved pending: total=%d pending=%d", clearCount, pendingClearCount)
+			}
+		} else {
+			if applyState != "failed" || activationState == "activated" {
+				t.Fatalf("revocation won but Apply was not fenced: state=%q activation=%q (activation error: %v)", applyState, activationState, activateErr)
+			}
+			if clearCount != 0 {
+				t.Fatalf("revocation won but stale activation created %d clear tickets", clearCount)
+			}
+		}
+	})
 }
