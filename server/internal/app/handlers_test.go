@@ -2060,7 +2060,7 @@ dns:
 				if !ok || len(cn) != 1 || cn[0] != "https://cn-resolver.example/dns-query#PROXY" {
 					t.Fatalf("custom CN policy not routed through PROXY: %#v", policy["geosite:cn"])
 				}
-				for key := range policy { if isV2NetDNSPolicyKey(key) { t.Fatalf("v2net/controller DNS policy must be removed: %#v", policy) } }
+				for key := range policy { normalized := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(key, "+."))); if normalized == "v2net.cc" || strings.HasSuffix(normalized, ".v2net.cc") { t.Fatalf("v2net/controller DNS policy must be removed: %#v", policy) } }
 			} else {
 				servers, ok := dns["nameserver"].([]any)
 				if !ok || len(servers) != 1 || servers[0] != "rcode://refused" {
