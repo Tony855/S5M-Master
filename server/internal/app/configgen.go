@@ -52,7 +52,9 @@ dns:
         - tls://223.5.5.5
         - tls://223.6.6.6
     nameserver:
-        - rcode://refused
+        - https://cloudflare-dns.com/dns-query
+        - https://dns.google/dns-query
+        - https://dns.quad9.net/dns-query
     nameserver-policy:
         'geosite:cn':
             - https://dns.alidns.com/dns-query
