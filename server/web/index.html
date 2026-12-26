@@ -429,7 +429,8 @@
                       <div v-for="item in agentSourceRouting[selectedAgent.code].proxies.filter(item => item.selected || (item.enabled && item.mode !== 'direct' && item.mode !== 'reject'))" :key="item.proxy_id" class="agent-source-pool-row agent-source-proxy-assignment">
                         <div class="agent-source-proxy-heading">
                           <el-checkbox :model-value="isSourceProxySelected(selectedAgent.code, item.proxy_id)" @change="toggleSourceProxy(selectedAgent.code, item.proxy_id, $event)">{{ item.name }}</el-checkbox>
-                          <code v-if="item.selected">{{ item.source_cidr || '尚未分配来源 CIDR' }}</code>
+                          <code v-if="item.selected">{{ item.source_cidr || (item.legacy_source_cidr ? '旧配置待确认：' + item.legacy_source_cidr : '尚未分配来源 CIDR') }}</code>
+                          <small v-if="item.selected && item.legacy_migration_state">旧代理级来源配置已归档，不会自动迁移；请按当前设备地址池重新分配。</small>
                         </div>
                         <template v-if="isSourceProxySelected(selectedAgent.code, item.proxy_id)">
                           <el-select :model-value="sourceProxyAssignment(selectedAgent.code, item.proxy_id).pool_id" placeholder="选择地址池" @change="setSourceProxyPool(selectedAgent.code, item.proxy_id, $event)">
