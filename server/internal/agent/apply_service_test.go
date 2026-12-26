@@ -38,9 +38,11 @@ func TestApplyServiceCreatesFencedSnapshotInOrder(t *testing.T) {
 	repo := &applySnapshotRepositoryStub{revision: 12, snapshot: want}
 	service := NewApplyService(repo)
 	buildCalled := false
-	got, err := service.CreateApprovedSnapshot(context.Background(), "agent-1", "apply-7",
-		func(_ context.Context, machine string) (string, string, error) {
+	buildCtx := context.WithValue(context.Background(), struct{}{}, "apply-builder-context")
+	got, err := service.CreateApprovedSnapshot(buildCtx, "agent-1", "apply-7",
+		func(gotCtx context.Context, machine string) (string, string, error) {
 			buildCalled = true
+			if gotCtx != buildCtx { t.Fatal("candidate builder did not receive the Apply request context") }
 			if machine != "agent-1" { t.Fatalf("builder received machine %q", machine) }
 			return "mixed-port: 7890\n", "draft-sha256", nil
 		})
