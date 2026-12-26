@@ -845,3 +845,28 @@ Latest implementation head after these test corrections: `bc70752448039e1f5abff0
 - Latest head's Installer Validation and Agent image workflows have been created but are pending behind the earlier Installer Validation run. No latest-head check is yet successful or complete.
 - Earlier head failures are recorded as diagnostic feedback only; they are not accepted as final validation.
 - No merge, image publication, production deployment, or real-device test has occurred.
+
+
+### 13.21 Implementation PR merged after all five required checks passed — 2026-12-26
+
+Implementation PR #675 was merged by squash after verifying every required check on the exact final PR head SHA.
+
+- PR: https://github.com/Tony855/S5M-Master/pull/675
+- Final PR head SHA: `d14c019e8f8d0ab424893df60e5c0a2f9aacad89`
+- Merge commit on main: `4ca2dbf21649f915663646c60e22318225a359a5`
+- Merge result: GitHub confirmed `merged=true`.
+
+Required checks on the exact final head:
+1. Agent runtime — success
+2. Native Server installer — success
+3. PostgreSQL 17 — success
+4. Agent standard image — success
+5. Agent RouterOS image — success
+
+Stage/Promote were skipped as permitted. No main-push jobs were awaited or checked.
+
+**Code status:** the simplified repair batch is merged. Both Agent templates and startup normalization now enforce the canonical v2net entries; standard Linux control-plane DNS, HTTP/HTTPS and WebSocket use the existing eth0-bound socket path; RouterOS retains its own resolver behavior and TUN-off boundary.
+
+**Operational status:** no image was published, no Agent container was restarted, no production configuration/route/firewall was changed, and no live post-merge network acceptance was performed. Therefore this is a merged code repair, not a claim that the production incident has been verified resolved. The operational rollout/acceptance remains intentionally outstanding and requires a separately authorized deployment step.
+
+PR #674 remains the sole governance baseline and remains Draft/Open pending the user's explicit acceptance of the overall result and any separately authorized operational verification.
