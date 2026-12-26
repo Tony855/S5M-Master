@@ -15,13 +15,13 @@ assert.match(loader[0], /!data \|\| typeof data !== 'object' \|\| Array\.isArray
   'invalid response shapes must not silently look like successful defaults');
 assert.match(loader[0], /codes\.some\(code => typeof data\[code\] !== 'string'\)/,
   'missing per-machine mode values must not be replaced with a guessed default');
-assert.match(html, /读取代理模式失败：\{\{ machineProxyModeLoadErrors\[item\.code\] \}\}/,
-  'the instance card must show the mode load error');
-assert.match(html, /@click="loadMachineProxyModes\(\[\{ code: item\.code \}\]\)"/,
-  'the instance card must provide a retry action');
+assert.match(html, /读取代理模式失败：\{\{ machineProxyModeLoadErrors\[selectedAgent\.code\] \}\}/,
+  'the selected-device detail must show the mode load error');
+assert.match(html, /@click="loadMachineProxyModes\(\[\{ code: selectedAgent\.code \}\]\)"/,
+  'the selected-device detail must provide a retry action');
 assert.match(app, /machineProxyModeLoading\[machineCode\] \|\| machineProxyModeLoadErrors\[machineCode\]/,
   'saving must be blocked while the mode is loading or failed');
-assert.match(html, /:disabled="machineProxyModeLoading\[item\.code\] \|\| Boolean\(machineProxyModeLoadErrors\[item\.code\]\)"/,
+assert.match(html, /:disabled="machineProxyModeLoading\[selectedAgent\.code\] \|\| Boolean\(machineProxyModeLoadErrors\[selectedAgent\.code\]\)"/,
   'mode selector and save action must stay disabled until a valid value is loaded');
 assert.match(app, /page\.value === 'instances'\) Promise\.resolve\(\)\.then\(\(\) => loadMachineProxyModes\(list\)\)/,
   'proxy modes must load asynchronously only for the instances page, without blocking unrelated Agent list refreshes');
