@@ -9,6 +9,7 @@ type Proxy struct {
 	Type         string         `json:"type"`
 	Server       string         `json:"server"`
 	Port         int            `json:"port"`
+	// SourceCIDR is a transient per-Agent config projection; it is never a proxy property or persisted.
 	SourceCIDR   string         `json:"-"`
 	MachineCode  string         `json:"machine_code"`
 	MachineCodes []string       `json:"machine_codes"`
