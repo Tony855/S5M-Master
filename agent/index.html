@@ -3,68 +3,66 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>S5M 节点设备注册</title>
+  <title>S5M-Agent 设备管理</title>
   <style>
-    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #0f172a; color: #f8fafc; padding: 20px; }
-    .card { background: #1e293b; padding: 30px; border-radius: 16px; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.5); width: 100%; max-width: 420px; border: 1px solid rgba(255,255,255,0.05); }
-    .logo { width: 56px; height: 56px; margin: 0 auto 20px; border-radius: 14px; background: linear-gradient(135deg, #4361ee, #4cc9f0); display: flex; justify-content: center; align-items: center; font-size: 24px; font-weight: 800; color: #fff; }
-    h2 { text-align: center; margin: 0 0 20px; font-size: 22px; font-weight: 600; }
-    label { display: block; margin-bottom: 8px; color: #cbd5e1; font-size: 13px; font-weight: 500; }
-    input { width: 100%; padding: 12px 16px; margin-bottom: 20px; background: rgba(15,23,42,0.6); border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; color: #fff; font-size: 14px; }
-    input:focus { outline: none; border-color: #4361ee; }
-    button { width: 100%; padding: 12px; border: none; border-radius: 8px; background: linear-gradient(135deg, #4361ee, #4cc9f0); color: #fff; font-size: 15px; font-weight: 600; cursor: pointer; }
-    button:disabled { opacity: 0.5; cursor: not-allowed; }
-    #msg { text-align: center; margin-top: 16px; font-size: 13px; padding: 10px; border-radius: 6px; display: none; }
-    .msg-success { background: rgba(16,185,129,0.1); color: #34d399; }
-    .msg-error { background: rgba(239,68,68,0.1); color: #f87171; }
-    .status { margin-top: 25px; padding-top: 18px; border-top: 1px solid rgba(255,255,255,0.08); display: grid; gap: 12px; }
-    .status-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
-    .status-label { color: #94a3b8; }
-    .status-value { color: #e2e8f0; font-weight: 600; }
-    .status-value.active { color: #34d399; }
-    .status-value.pending { color: #fbbf24; }
-    .status-value.error { color: #f87171; }
-    .status-note { min-height: 0; color: #94a3b8; font-size: 12px; line-height: 1.5; text-align: center; }
-    .status-note:empty { display: none; }
-    .machine-box { display: flex; flex-direction: column; align-items: stretch; gap: 10px; background: rgba(0,0,0,0.3); padding: 15px; border-radius: 8px; margin-bottom: 25px; border: 1px solid rgba(255,255,255,0.05); }
-    .machine-text { font-size: 13px; color: #94a3b8; font-family: monospace; word-break: break-all; max-height: 120px; overflow-y: auto; line-height: 1.4; text-align: left; }
-    .hostname-text { font-size: 14px; color: #e2e8f0; line-height: 1.5; text-align: left; overflow-wrap: anywhere; }
-    .machine-label { color: #64748b; font-size: 11px; margin-bottom: 4px; text-align: left; }
-    .btn-copy { width: 100%; padding: 10px; font-size: 14px; background: rgba(76,201,240,0.15); color: #4cc9f0; border: 1px solid rgba(76,201,240,0.3); border-radius: 6px; cursor: pointer; white-space: nowrap; }
-    .support-section { margin-top: 18px; padding-top: 15px; border-top: 1px solid rgba(255,255,255,0.09); }
-    .support-section[hidden] { display: none; }
-    .support-title { margin-bottom: 10px; color: #dbeafe; font-size: 13px; font-weight: 600; text-align: left; }
-    .support-links { display: grid; grid-template-columns: 1fr; gap: 8px; }
-    .support-link { display: flex; align-items: center; gap: 11px; width: 100%; padding: 11px 12px; border: 1px solid rgba(76,201,240,0.25); border-radius: 8px; background: rgba(76,201,240,0.07); color: #e0f2fe; text-align: left; text-decoration: none; }
-    .support-link:hover { background: rgba(76,201,240,0.14); }
-    .support-icon { display: grid; place-items: center; flex: 0 0 30px; height: 30px; border-radius: 7px; background: rgba(76,201,240,0.14); color: #7dd3fc; font-size: 16px; }
-    .support-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-    .support-copy strong { font-size: 13px; font-weight: 600; }
-    .support-copy small { color: #94a3b8; font-size: 11px; line-height: 1.4; }
-    .support-arrow { margin-left: auto; color: #7dd3fc; }
+    :root{color-scheme:light;--blue:#1769e8;--ink:#172b4d;--muted:#64748b;--line:#dce7f7}
+    *{box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+    body{margin:0;min-height:100vh;padding:20px 14px;background:#f3f6fc;color:var(--ink)}
+    .topbar{max-width:680px;margin:0 auto 14px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+    .brand{display:flex;align-items:center;gap:9px;color:#17477e;font-size:19px;font-weight:750}
+    .brand-mark,.page-icon{display:grid;place-items:center;background:#eaf2ff;color:var(--blue);border-radius:11px;width:36px;height:36px}
+    .refresh{font-size:11px;color:var(--muted)}
+    .card{max-width:680px;margin:auto;padding:20px;background:#fff;border:1px solid var(--line);border-radius:16px;box-shadow:0 8px 26px #1f467510}
+    .heading{display:flex;align-items:center;gap:12px;margin-bottom:16px}
+    .page-icon{width:44px;height:44px;border-radius:13px}
+    h1{margin:0;font-size:20px}.subtitle{margin:4px 0 0;color:var(--muted);font-size:12px}
+    .device{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:14px;background:#f3f7ff;border:1px solid #e2ebfa;border-radius:12px}
+    .fields{display:grid;gap:11px;min-width:0}.field{display:flex;gap:9px;align-items:flex-start;min-width:0}
+    .field-copy{min-width:0}.field-label{font-size:11px;color:var(--muted);margin-bottom:3px}
+    .field-value{font-size:13px;overflow-wrap:anywhere;line-height:1.4}.machine-value{font:12px ui-monospace,monospace}
+    button{border:0;cursor:pointer;font-weight:650}button:disabled{opacity:.5;cursor:not-allowed}
+    .copy{display:flex;align-items:center;gap:5px;padding:9px 10px;background:white;border:1px solid #c8d9f4;border-radius:8px;color:#24558f;font-size:11px;white-space:nowrap}
+    .status-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:11px}
+    .status-card{display:flex;align-items:center;gap:9px;padding:12px;border:1px solid var(--line);border-radius:11px}
+    .status-icon{display:grid;place-items:center;flex:0 0 32px;width:32px;height:32px;border-radius:9px;background:#eff5ff;color:var(--blue)}
+    .status-label{font-size:11px;color:var(--muted)}.status-value{font-size:14px;font-weight:700;margin-top:3px}
+    .status-value.active{color:#13834f}.status-value.pending{color:#a66a08}.status-value.error{color:#c43b3b}
+    .status-banner{display:flex;align-items:flex-start;gap:8px;margin-top:11px;padding:11px 12px;border:1px solid #d8e6fb;border-radius:10px;background:#f5f9ff;color:#355477;font-size:12px;line-height:1.55}
+    .status-banner:empty{display:none}.status-banner.error{border-color:#f3cccc;background:#fff5f5;color:#a83333}.status-banner.success{border-color:#b8ebd0;background:#effbf4;color:#176b42}
+    .binding{margin-top:14px;padding:15px;border:1px solid var(--line);border-radius:12px}
+    .section-title{display:flex;align-items:center;gap:8px;margin:0 0 11px;font-size:14px}
+    .form{display:flex;gap:8px}input{min-width:0;flex:1;padding:11px 12px;border:1px solid #cbd9ec;border-radius:8px;font-size:13px;color:var(--ink)}
+    input:focus{outline:2px solid #c8ddff;border-color:var(--blue)}
+    .primary{display:flex;align-items:center;justify-content:center;gap:6px;padding:0 13px;border-radius:8px;background:var(--blue);color:white;font-size:12px;white-space:nowrap}
+    #msg{display:none;margin-top:9px;padding:9px 11px;border-radius:8px;font-size:12px;line-height:1.5}
+    .msg-success{display:block!important;background:#effbf4;color:#176b42}.msg-error{display:block!important;background:#fff5f5;color:#a83333}
+    .support-section{margin-top:13px;padding-top:12px;border-top:1px solid #edf1f7}.support-section[hidden]{display:none}
+    .support-title{font-size:12px;font-weight:650;color:#53657e;margin-bottom:8px}.support-links{display:grid;gap:7px}
+    .support-link{display:flex;align-items:center;gap:9px;padding:9px;border:1px solid var(--line);border-radius:8px;color:#28527e;background:#f8fbff;text-decoration:none}
+    .support-icon{display:grid;place-items:center;width:27px;height:27px;border-radius:7px;background:#eaf2ff;color:var(--blue)}
+    .support-copy{display:flex;flex-direction:column;gap:2px}.support-copy strong{font-size:12px}.support-copy small{font-size:10px;color:var(--muted)}.support-arrow{margin-left:auto}
+    .icon{width:18px;height:18px;display:block;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+    @media(max-width:480px){body{padding:13px 10px}.card{padding:15px}.device{grid-template-columns:1fr}.copy{justify-self:start}.status-card{padding:10px 8px;gap:7px}.status-icon{width:29px;height:29px;flex-basis:29px}.form{flex-direction:column}.primary{min-height:40px}}
   </style>
 </head>
 <body>
-<div class="card">
-  <div class="logo">S5</div>
-  <h2>节点设备注册</h2>
-  <div class="machine-box">
-    <div><div class="machine-label">主机名</div><div class="hostname-text" id="hostname">读取主机名中...</div></div>
-    <div><div class="machine-label">机器码</div><div class="machine-text" id="machineId">获取机器码中...</div></div>
-    <button class="btn-copy" onclick="copyMachineId()">复制</button>
-  </div>
-  <label>注册密钥</label>
-  <input type="password" id="secret" placeholder="请输入<密钥>绑定服务器" autocomplete="off" required oninput="updateBindButton()">
-  <button id="btn" onclick="save()" disabled>绑定服务器</button>
-  <div id="msg"></div>
-  <div class="status" aria-live="polite" aria-label="设备状态">
-    <div class="status-row"><span class="status-label">授权状态</span><span class="status-value pending" id="authorizationStatus">检测中</span></div>
-    <div class="status-row"><span class="status-label">连接状态</span><span class="status-value pending" id="connectionStatus">检测中</span></div>
-    <div class="status-note" id="statusText">正在检测设备状态…</div>
-  </div>
+<header class="topbar"><div class="brand"><span class="brand-mark"><svg class="icon" viewBox="0 0 24 24"><path d="M12 2 20 5v6c0 5-3.4 8.8-8 11-4.6-2.2-8-6-8-11V5l8-3Z"/><path d="m8.5 12 2.2 2.2 4.8-5"/></svg></span>S5M-Agent</div><div class="refresh">● 状态自动刷新</div></header>
+<main class="card">
+  <div class="heading"><span class="page-icon"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg></span><div><h1>设备管理</h1><p class="subtitle">查看设备授权与连接状态</p></div></div>
+  <section class="device" aria-label="设备信息"><div class="fields">
+    <div class="field"><svg class="icon" viewBox="0 0 24 24"><path d="M20 13 11 22 2 13V4h9l9 9Z"/><circle cx="7" cy="9" r="1"/></svg><div class="field-copy"><div class="field-label">设备名称</div><div class="field-value" id="hostname">读取中…</div></div></div>
+    <div class="field"><svg class="icon" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0-9 9v3M7 15v-3a5 5 0 0 1 10 0v5m-5-5v5a3 3 0 0 0 6 0v-2"/></svg><div class="field-copy"><div class="field-label">机器码</div><div class="field-value machine-value" id="machineId">获取中…</div></div></div>
+  </div><button class="copy" onclick="copyMachineId()">▢ 复制机器码</button></section>
+  <section class="status-grid" aria-live="polite" aria-label="设备状态">
+    <div class="status-card"><span class="status-icon" id="authorizationIcon">◈</span><div><div class="status-label">授权状态</div><div class="status-value pending" id="authorizationStatus">检测中</div></div></div>
+    <div class="status-card"><span class="status-icon" id="connectionIcon">⌁</span><div><div class="status-label">连接状态</div><div class="status-value pending" id="connectionStatus">检测中</div></div></div>
+  </section>
+  <div class="status-banner" id="statusText" role="status" aria-live="polite"></div>
+  <section class="binding"><h2 class="section-title">⚿ 绑定服务器</h2>
+    <div class="form"><input type="password" id="secret" placeholder="请输入注册密钥" autocomplete="off" required oninput="updateBindButton()"><button class="primary" id="btn" onclick="save()" disabled>↗ 绑定服务器</button></div><div id="msg"></div>
+  </section>
   <section id="supportSection" class="support-section" hidden><div class="support-title">需要帮助？联系技术支持</div><div id="supportLinks" class="support-links"></div></section>
-</div>
+</main>
 <script>
   // 修改此变量即可更换 Agent 默认连接的服务器地址。
   const DEFAULT_SERVER_URL = 'https://bind.v2net.cc';
@@ -151,7 +149,7 @@
       // DEFAULT_SERVER_URL and is intentionally not exposed in the registration UI.
       await refreshBindingStatus();
       window.setInterval(refreshBindingStatus, 3000);
-    } catch(e) { document.getElementById('machineId').innerText = '获取失败'; if (!document.getElementById('hostname').innerText || document.getElementById('hostname').innerText === '读取主机名中...') document.getElementById('hostname').innerText = '读取失败'; setStatus('error', 'Agent 后端无响应'); }
+    } catch(e) { document.getElementById('machineId').innerText = '获取失败'; if (!document.getElementById('hostname').innerText || document.getElementById('hostname').innerText === '读取主机名中...') document.getElementById('hostname').innerText = '读取失败'; setStatus('error', '设备状态暂时无法读取，正在自动重试。'); }
   };
   let bindingStatusRequest = false;
   let bindingStatusRevision = 0;
@@ -174,14 +172,14 @@
         setStatus('error', '设备绑定状态暂不可用，请稍后重试或联系管理员');
       } else if (data.config_valid === false) {
         btn.innerText = '重试绑定';
-        setStatusValue('authorizationStatus', 'error', '授权失败');
-        setStatusValue('connectionStatus', 'error', '离线');
+        setStatusValue('authorizationStatus', 'error', '暂不可用');
+        setStatusValue('connectionStatus', 'error', '未知');
         setStatus('error', '绑定信息异常，请联系管理员处理');
       } else if (!data.has_token) {
         btn.innerText = '绑定服务器';
-        setStatusValue('authorizationStatus', 'pending', '待授权');
-        setStatusValue('connectionStatus', 'pending', '离线');
-        setStatus('', data.config_exists ? '未检测到有效绑定密钥，请重新绑定。' : '等待绑定服务器。');
+        setStatusValue('authorizationStatus', 'pending', '未授权');
+        setStatusValue('connectionStatus', 'pending', '未连接');
+        setStatus('error', '设备尚未授权，请联系管理员完成设备授权后重试。');
       } else {
         btn.innerText = '重新绑定服务器';
         const authorized = data.authorization_state === 'authorized';
@@ -202,7 +200,7 @@
       updateBindButton();
     } catch (_) {
       if (requestRevision === bindingStatusRevision) {
-        setStatus('error', 'Agent 状态接口暂时不可用，正在自动刷新…');
+        setStatus('error', '设备状态暂时无法读取，正在自动重试。');
       }
     } finally {
       bindingStatusRequest = false;
@@ -223,14 +221,20 @@
   function setStatus(state, text) {
     const note = document.getElementById('statusText');
     if (!note) return;
-    note.className = 'status-note' + (state === 'error' ? ' error' : '');
-    note.innerText = text || '';
+    note.className = 'status-banner' + (state === 'error' ? ' error' : state === 'success' ? ' success' : '');
+    note.textContent = text || '';
   }
   function setStatusValue(id, state, text) {
     const el = document.getElementById(id);
     if (!el) return;
     el.className = 'status-value ' + state;
     el.innerText = text;
+    const icon = document.getElementById(id === 'authorizationStatus' ? 'authorizationIcon' : 'connectionIcon');
+    if (!icon) return;
+    const glyph = id === 'authorizationStatus'
+      ? (text === '已授权' ? '✓' : text === '未授权' ? '!' : text === '待确认' ? '◷' : '?')
+      : (text === '在线' ? '⌁' : text === '重连中' ? '↻' : text === '未连接' ? '⊘' : text === '连接中' ? '◷' : '?');
+    icon.textContent = glyph;
   }
   async function save() {
     let url = String(DEFAULT_SERVER_URL || '').trim().replace(/\/$/, '');
@@ -252,7 +256,7 @@
       // Re-enable the button so a failed/expired connection can be retried without reload.
       btn.innerText = '重新绑定服务器';
       bindingStatusRevision++;
-      setStatus('', '绑定成功，正在连接服务器…');
+      setStatus('', '绑定信息已保存，正在等待服务器确认。');
       await refreshBindingStatus();
     } catch (e) {
       // The local Agent returns an allowlisted, non-secret diagnostic from the controller.

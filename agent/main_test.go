@@ -2434,8 +2434,8 @@ func TestRegistrationPageShowsConnectingImmediatelyAfterBind(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read registration page: %v", err)
 	}
-	if !strings.Contains(string(page), "setStatus('', '绑定成功，正在连接服务器…')") {
-		t.Fatal("successful registration must immediately show connecting instead of retaining a stale offline state")
+	if !strings.Contains(string(page), "setStatus('', '绑定信息已保存，正在等待服务器确认。')") {
+		t.Fatal("successful local bind must show that credentials were saved while awaiting server confirmation")
 	}
 }
 
