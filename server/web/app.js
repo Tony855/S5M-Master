@@ -212,7 +212,6 @@ createApp({
       if (item.mihomoApiReported && !item.mihomoApiHealthy) return 'API 健康检查未通过';
       return '状态未知';
     };
-    const selectedAgent = computed(() => filteredAgentEntries.value.find(item => item.code === selectedAgentCode.value) || null);
     const filteredAgentEntries = computed(() => {
       const query = String(agentSearch.value || '').trim().toLowerCase();
       return agentEntries.value.filter(item => {
@@ -225,6 +224,7 @@ createApp({
         return matchesQuery && matchesStatus;
       });
     });
+    const selectedAgent = computed(() => filteredAgentEntries.value.find(item => item.code === selectedAgentCode.value) || null);
     const visibleAgentEntries = computed(() => filteredAgentEntries.value.slice(0, visibleAgentCount.value));
     const showMoreAgentEntries = () => {
       visibleAgentCount.value = Math.min(filteredAgentEntries.value.length, visibleAgentCount.value + AGENT_LIST_RENDER_BATCH_SIZE);
