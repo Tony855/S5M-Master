@@ -409,6 +409,33 @@
                 <section class="agent-detail-block"><h4>设备信息</h4><dl><div><dt>设备名称</dt><dd>{{ selectedAgent.remark || '未设置' }}</dd></div><div><dt>主机名</dt><dd>{{ selectedAgent.hostname || '未上报' }}</dd></div><div><dt>操作系统</dt><dd>{{ selectedAgent.os || '未知' }}{{ selectedAgent.arch ? ' / ' + selectedAgent.arch : '' }}</dd></div><div><dt>运行环境</dt><dd>{{ selectedAgent.runtimePlatformReported ? (selectedAgent.runtimePlatform === 'routeros_container' ? 'RouterOS Container' : (selectedAgent.runtimePlatform === 'linux_container' ? 'Linux Container' : selectedAgent.runtimePlatform)) : '未上报' }}</dd></div><div><dt>最后心跳</dt><dd>{{ selectedAgent.updated_at || '暂无记录' }}</dd></div><div><dt>最后遥测</dt><dd>{{ selectedAgent.telemetryUpdatedAtLabel || '暂无记录' }}</dd></div></dl></section>
                 <section class="agent-detail-block"><h4>授权详情</h4><dl><div><dt>授权状态</dt><dd>{{ selectedAgent.authorized ? '已授权' : (selectedAgent.tokenConfigured ? '待授权' : '未授权') }}</dd></div><div><dt>授权说明</dt><dd>{{ selectedAgent.authorized ? '设备已通过服务器授权。' : (selectedAgent.tokenConfigured ? '设备专属凭据已配置，尚未完成授权注册。' : '设备尚未配置专属授权凭据。') }}</dd></div></dl></section>
                 <section class="agent-detail-block"><h4>连接详情</h4><dl><div><dt>连接状态</dt><dd>{{ selectedAgent.online ? '在线' : '离线' }}</dd></div><div><dt>遥测状态</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? '数据有效' : '暂无数据') }}</dd></div><div><dt>活动连接</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? selectedAgent.connections : '暂无数据') }}</dd></div><div><dt>实时上传</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? fmtSpeed(selectedAgent.uploadSpeed || 0) : '暂无数据') }}</dd></div><div><dt>实时下载</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? fmtSpeed(selectedAgent.downloadSpeed || 0) : '暂无数据') }}</dd></div><div><dt>Mihomo 状态</dt><dd>{{ agentMihomoStatus(selectedAgent) }}</dd></div><div v-if="selectedAgent.runtimeMessage || selectedAgent.lastError"><dt>运行诊断</dt><dd>{{ selectedAgent.lastError || selectedAgent.runtimeMessage }}</dd></div></dl></section>
+                <section class="agent-detail-block agent-source-pools-block">
+                  <h4>来源 IP 地址池</h4>
+                  <p class="agent-detail-muted">每台设备可配置多个互不重叠的 IPv4 地址池。自动分配会跳过网络地址、广播地址以及末段为 .1 和 .255 的地址；Master 不会自动修改终端 IP。</p>
+                  <div v-if="agentSourceRoutingLoading[selectedAgent.code]" class="agent-detail-muted">正在读取设备地址池…</div>
+                  <div v-else-if="agentSourceRoutingErrors[selectedAgent.code]" class="agent-detail-error">{{ agentSourceRoutingErrors[selectedAgent.code] }} <el-button size="small" @click="loadAgentSourceRouting(selectedAgent.code)">重新读取</el-button></div>
+                  <template v-else>
+                    <div v-if="agentSourceRouting[selectedAgent.code] && agentSourceRouting[selectedAgent.code].pools.length" class="agent-source-pool-list">
+                      <div v-for="pool in agentSourceRouting[selectedAgent.code].pools" :key="pool.id" class="agent-source-pool-row">
+                        <div><strong>{{ pool.name }}</strong><code>{{ pool.cidr }}</code><small>已关联代理：{{ sourcePoolAllocationCount(selectedAgent.code, pool.id) }} 个 · 版本 {{ pool.revision }}</small></div>
+                        <el-tag :type="pool.enabled ? 'success' : 'info'">{{ pool.enabled ? '已启用' : '已停用' }}</el-tag>
+                        <el-button v-if="pool.enabled && sourcePoolAllocationCount(selectedAgent.code, pool.id) === 0" size="small" plain type="danger" :loading="sourcePoolBusy[selectedAgent.code]" @click="disableAgentSourcePool(selectedAgent.code, pool)">停用</el-button>
+                      </div>
+                    </div>
+                    <div v-else class="agent-detail-muted">该设备尚未配置来源 IP 地址池。</div>
+                    <div class="agent-source-pool-create">
+                      <el-input v-model="sourcePoolDraft.name" placeholder="地址池名称，例如：办公网" maxlength="48" aria-label="地址池名称" />
+                      <el-input v-model="sourcePoolDraft.cidr" placeholder="IPv4 CIDR，例如：192.168.10.0/24" aria-label="IPv4 CIDR" />
+                      <el-button type="primary" :loading="sourcePoolBusy[selectedAgent.code]" :disabled="sourcePoolBusy[selectedAgent.code]" @click="createAgentSourcePool(selectedAgent.code)">添加地址池</el-button>
+                    </div>
+                    <div v-if="agentSourceRouting[selectedAgent.code] && agentSourceRouting[selectedAgent.code].proxies.some(item => item.selected)" class="agent-source-pool-assignments">
+                      <strong>当前代理关联</strong>
+                      <div v-for="item in agentSourceRouting[selectedAgent.code].proxies.filter(item => item.selected)" :key="item.proxy_id" class="agent-source-pool-row">
+                        <div><strong>{{ item.name }}</strong><code>{{ item.source_cidr || '尚未分配来源 CIDR' }}</code><small>{{ item.allocation_mode === 'pool' ? '整段地址池模式' : (item.allocation_mode === 'single' ? '单 IP 模式' : '待分配') }}</small></div>
+                      </div>
+                    </div>
+                  </template>
+                </section>
                 <section class="agent-detail-block"><h4>配置详情</h4><div v-if="agentConfigLoading[selectedAgent.code]" class="agent-detail-muted">正在读取服务器保存的设备配置…</div><div v-else-if="agentConfigErrors[selectedAgent.code]" class="agent-detail-error">{{ agentConfigErrors[selectedAgent.code] }}</div><template v-else-if="agentConfigDetails[selectedAgent.code]"><dl><div><dt>配置状态</dt><dd>{{ agentConfigStatus(selectedAgent.code).label }}</dd></div><div><dt>复核原因</dt><dd>{{ agentConfigDetails[selectedAgent.code].reviewReason || '无待复核原因' }}</dd></div><div><dt>候选配置摘要</dt><dd><code>{{ agentConfigDetails[selectedAgent.code].candidateSHA || '未提供' }}</code></dd></div><div><dt>配置内容</dt><dd>{{ agentConfigDetails[selectedAgent.code].hasConfig ? '服务器已返回配置内容' : '服务器未返回配置内容' }}</dd></div><div><dt>最近读取</dt><dd>{{ new Date(agentConfigDetails[selectedAgent.code].loadedAt).toLocaleString() }}</dd></div></dl></template><div v-else class="agent-detail-muted">尚未读取该设备的配置状态。</div><el-button size="small" :disabled="agentConfigLoading[selectedAgent.code]" @click="loadAgentConfigDetail(selectedAgent.code)">{{ agentConfigDetails[selectedAgent.code] ? '重新读取配置状态' : '读取配置状态' }}</el-button></section>
               </div>
               <div class="agent-detail-actions">
