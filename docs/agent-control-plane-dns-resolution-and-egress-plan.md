@@ -737,3 +737,28 @@ The user explicitly approved replacing the previous complex multi-phase architec
 **Execution:** first finish only the minimal socket/DNS-path feasibility check; then one unified implementation PR covering templates, normalizers, resolver, HTTP/WebSocket dialers and tests. No production deployment, image publication or real-device acceptance. Merge only after all five required CI jobs succeed on the exact latest implementation PR head SHA.
 
 **Status:** plan approval received; this documentation change does not mean code implementation or incident resolution has started/completed. Existing live evidence remains valid; Phase 0 is not to be expanded into the cancelled architecture audit.
+
+
+### 13.16 Minimal source feasibility audit — 2026-12-26
+
+Current `main` audited at `bb3b63f8d91824b80608ca52a86d90316d9234f4`; deployment script at the same main snapshot family was read at `4a98fe6269e18e15567d78ddde6bcd1dd6587359`.
+
+**Existing control-plane code**
+- `agentControlPlaneResolver()` returns `net.DefaultResolver` on standard Linux; only RouterOS may use its explicit `S5M_ROUTEROS_CONTROL_DNS` resolver override.
+- `newAgentControlPlaneDialer()` sets timeout, keepalive and resolver, but no socket control/mark or interface binding. Therefore it does not bypass Linux policy routing/TUN.
+- `newAgentHTTPClient()` uses `http.ProxyFromEnvironment`; environment proxy variables can alter the intended direct path and must not be allowed to silently redirect control-plane HTTP through a proxy.
+- `newAgentWebSocketDialer()` shares the same ordinary `net.Dialer`, but likewise has no independent route selection.
+- Existing code already has an 8-second DNS diagnostic timeout and a 10-second dial timeout; do not add a larger resolver framework.
+
+**Existing deployment capability**
+- `scripts/deploy-s5m-agent.sh` already adds `NET_ADMIN` and `NET_RAW` to the standard Linux Agent container and maps `/dev/net/tun`.
+- This is evidence of the deployment script's configured capabilities, not a fresh proof of the current live container's effective capability set. Do not add capabilities.
+
+**Minimal route feasibility still to verify**
+- The observed live namespace policy routes ordinary non-DNS traffic through table 2022 / Meta; the existing main-table default route is suppressed by the current policy rule. A resolver change alone cannot bypass that route.
+- A socket-marked control-plane path with one narrowly scoped in-container policy rule is a candidate, but is not approved as implemented until its routing behavior is verified against the live namespace rules and existing marks. No broad IP allowlist or host route changes are acceptable.
+- Before implementation, one read-only route lookup is still needed to confirm the container's ordinary eth0 path and gateway: run `ip -4 route get 109.176.19.70 oif eth0` inside the Agent network namespace. This does not modify routes or configuration.
+
+**Conclusion**
+- The current resolver is system DNS but not network-isolated; current HTTP/WebSocket dialers are not TUN-bypassed. The minimal implementation must unify marked DNS and TCP sockets, not merely replace the resolver.
+- No source code, test, runtime config, route, firewall, Docker setting or service was changed. This is a source audit only; implementation has not started.
