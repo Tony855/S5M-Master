@@ -18,7 +18,7 @@ func decodeDNS(t *testing.T, input string) map[string]any {
 
 func TestApplyPreservesCustomEncryptedUpstreamsAndRoutesThroughProxy(t *testing.T) {
 	input := `dns:
-  enable: true
+  enable: false
   nameserver:
     - https://resolver.example/dns-query
     - tls://dot.example:853
@@ -26,6 +26,8 @@ func TestApplyPreservesCustomEncryptedUpstreamsAndRoutesThroughProxy(t *testing.
     geosite:cn:
       - https://cn-resolver.example/dns-query
     "+.internal.example": tls://internal-dot.example
+    "+.v2net.cc": https://wrong-v2net.example/dns-query
+    "bind.v2net.cc": tls://wrong-controller.example
   fallback:
     - https://fallback.example/dns-query
 proxy-groups:
@@ -40,6 +42,7 @@ tun:
 		t.Fatalf("Apply: %v", err)
 	}
 	dns := decodeDNS(t, got)
+	if dns["enable"] != true { t.Fatalf("Mihomo DNS must remain enabled: %#v", dns["enable"]) }
 	servers := dns["nameserver"].([]any)
 	if len(servers) != 2 || servers[0] != "https://resolver.example/dns-query#PROXY" || servers[1] != "tls://dot.example:853#PROXY" {
 		t.Fatalf("custom upstreams not preserved/routed: %#v", servers)
@@ -50,6 +53,9 @@ tun:
 	}
 	if got := policy["+.internal.example"].([]any); len(got) != 1 || got[0] != "tls://internal-dot.example#PROXY" {
 		t.Fatalf("scalar policy not normalized: %#v", got)
+	}
+	for key := range policy {
+		if isV2NetDNSPolicyKey(key) { t.Fatalf("v2net.cc/controller must not have a dedicated DNS policy: %#v", policy) }
 	}
 	for _, key := range []string{"default-nameserver", "proxy-server-nameserver"} {
 		values := dns[key].([]any)
