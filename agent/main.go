@@ -551,6 +551,10 @@ func ensureV2NetDirectRule(cfg map[string]interface{}, controllerHosts ...string
 	if !ok {
 		raw = []interface{}{}
 	}
+	// Mihomo uses first-match semantics. Put the managed controller exceptions
+	// before every user rule so a broader DOMAIN-KEYWORD/GEOSITE/REGEX rule
+	// cannot shadow the v2net.cc DIRECT policy. Preserve the relative order of
+	// all unrelated rules while removing duplicate managed entries.
 	next := make([]interface{}, 0, len(raw)+2)
 	exactSeen, suffixSeen := false, false
 	for _, item := range raw {
@@ -562,7 +566,6 @@ func ensureV2NetDirectRule(cfg map[string]interface{}, controllerHosts ...string
 					continue
 				}
 				exactSeen = true
-				next = append(next, exactRule)
 				continue
 			}
 			if strings.EqualFold(trimmed, suffixRule) {
@@ -570,64 +573,17 @@ func ensureV2NetDirectRule(cfg map[string]interface{}, controllerHosts ...string
 					continue
 				}
 				suffixSeen = true
-				next = append(next, suffixRule)
 				continue
 			}
 		}
 		next = append(next, item)
 	}
-
-	// Always keep the v2net.cc suffix exception, even when the controller URL
-	// is a literal IP. Insert missing managed rules before the terminal rule.
-	matchIndex := len(next)
-	for i, item := range next {
-		if value, ok := item.(string); ok {
-			parts := strings.Split(strings.TrimSpace(value), ",")
-			if len(parts) > 0 && strings.EqualFold(strings.TrimSpace(parts[0]), "MATCH") {
-				matchIndex = i
-				break
-			}
-		}
+	managed := make([]interface{}, 0, 2)
+	if exactRule != "" {
+		managed = append(managed, exactRule)
 	}
-	if !suffixSeen {
-		next = append(next, nil)
-		copy(next[matchIndex+1:], next[matchIndex:])
-		next[matchIndex] = suffixRule
-		suffixSeen = true
-	}
-	if exactRule != "" && !exactSeen {
-		suffixIndex := len(next)
-		for i, item := range next {
-			if value, ok := item.(string); ok && strings.EqualFold(strings.TrimSpace(value), suffixRule) {
-				suffixIndex = i
-				break
-			}
-		}
-		next = append(next, nil)
-		copy(next[suffixIndex+1:], next[suffixIndex:])
-		next[suffixIndex] = exactRule
-	} else if exactRule != "" {
-		exactIndex, suffixIndex := -1, -1
-		for i, item := range next {
-			value, ok := item.(string)
-			if !ok {
-				continue
-			}
-			if strings.EqualFold(strings.TrimSpace(value), exactRule) && exactIndex < 0 {
-				exactIndex = i
-			}
-			if strings.EqualFold(strings.TrimSpace(value), suffixRule) && suffixIndex < 0 {
-				suffixIndex = i
-			}
-		}
-		if exactIndex > suffixIndex && suffixIndex >= 0 {
-			exact := next[exactIndex]
-			next = append(next[:exactIndex], next[exactIndex+1:]...)
-			next = append(next, nil)
-			copy(next[suffixIndex+1:], next[suffixIndex:])
-			next[suffixIndex] = exact
-		}
-	}
+	managed = append(managed, suffixRule)
+	next = append(managed, next...)
 	changed := fmt.Sprint(next) != fmt.Sprint(raw)
 	cfg["rules"] = next
 	return changed
