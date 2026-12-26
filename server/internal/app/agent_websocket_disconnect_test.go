@@ -1,0 +1,83 @@
+package app
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+// A peer disconnect does not reliably cancel the HTTP request context after
+// WebSocket upgrade. Verify the bounded heartbeat DB operation still releases
+// the per-Agent lock so a later lifecycle operation cannot remain blocked.
+func TestAgentWebSocketDisconnectDuringDatabaseWaitReleasesAgentLock(t *testing.T) {
+	app, code, token := websocketTestApp(t)
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), header)
+	if err != nil {
+		t.Fatalf("dial authenticated Agent WebSocket: %v", err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
+		t.Fatalf("read welcome: payload=%#v err=%v", welcome, err)
+	}
+
+	app.store.db.SetMaxOpenConns(1)
+	waitCountBefore := app.store.db.Stats().WaitCount
+	tx, err := app.store.db.Begin()
+	if err != nil {
+		t.Fatalf("hold the only database connection: %v", err)
+	}
+	defer tx.Rollback()
+
+	status := map[string]any{
+		"mihomo_version": "disconnect-db-wait-test",
+		"mihomo_healthy": true,
+		"upload_total": float64(1),
+		"download_total": float64(2),
+		"upload_speed": float64(3),
+		"download_speed": float64(4),
+		"connections": float64(1),
+		"config_sha256": strings.Repeat("a", 64),
+		"last_error": "",
+		"traffic_error": "",
+		"connections_error": "",
+	}
+	if err := conn.WriteJSON(map[string]any{"type": "heartbeat", "id": "disconnect-db-wait", "status": status}); err != nil {
+		t.Fatalf("send heartbeat: %v", err)
+	}
+
+	waitDeadline := time.Now().Add(2 * time.Second)
+	for app.store.db.Stats().WaitCount <= waitCountBefore {
+		if time.Now().After(waitDeadline) {
+			t.Fatal("heartbeat did not enter the blocked database-pool wait")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	// Closing the peer while the handler is blocked is the condition under test.
+	_ = conn.Close()
+
+	// The handler's 10-second DB deadline must release the per-Agent lock even
+	// when the upgraded request context is not cancelled by the peer close.
+	unlockCtx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	unlock, err := app.lockAgentWSCommandContext(unlockCtx, code)
+	if err != nil {
+		t.Fatalf("Agent lock remained held after disconnected heartbeat DB timeout: %v", err)
+	}
+	unlock()
+
+	if err := tx.Rollback(); err != nil {
+		t.Fatalf("release held database connection: %v", err)
+	}
+}
