@@ -1607,7 +1607,11 @@ func TestSaveNodeConfigDistinguishesEmptyYAMLDocument(t *testing.T) {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
 	app := &App{store: store}
-	body := `{"config_yaml":"---\n# empty\n"}`
+	candidate, _, candidateErr := app.buildNodeConfigCandidateContext(context.Background(), code)
+	if candidateErr != nil { t.Fatal(candidateErr) }
+	bodyBytes, marshalErr := json.Marshal(map[string]string{"config_yaml": "---\n# empty\n", "candidate_sha256": hashConfig(candidate)})
+	if marshalErr != nil { t.Fatal(marshalErr) }
+	body := string(bodyBytes)
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/nodes/"+code+"/config", strings.NewReader(body))
 	req.SetPathValue("code", code)
 	rec := httptest.NewRecorder()
@@ -1632,7 +1636,14 @@ func TestSaveNodeConfigRemovesUnpublishedProxyPort(t *testing.T) {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
 	app := &App{store: store}
-	body := `{"config_yaml":"mixed-port: 7899\nsecret: node-secret\ntun:\n  enable: false\ndns:\n  enable: false\n"}`
+	candidate, _, candidateErr := app.buildNodeConfigCandidateContext(context.Background(), code)
+	if candidateErr != nil { t.Fatal(candidateErr) }
+	bodyBytes, marshalErr := json.Marshal(map[string]string{
+		"config_yaml": "mixed-port: 7899\nsecret: node-secret\ntun:\n  enable: false\ndns:\n  enable: false\n",
+		"candidate_sha256": hashConfig(candidate),
+	})
+	if marshalErr != nil { t.Fatal(marshalErr) }
+	body := string(bodyBytes)
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/nodes/"+code+"/config", strings.NewReader(body))
 	req.SetPathValue("code", code)
 	rec := httptest.NewRecorder()
