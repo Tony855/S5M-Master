@@ -143,3 +143,78 @@ func TestPostgresAgentApplyAndProxyRevocationCommitOrderRaces(t *testing.T) {
 		}
 	})
 }
+
+
+func TestPostgresAgentApplySnapshotFencesExactApprovedDraft(t *testing.T) {
+	store := openIsolatedRevocationTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	prepare := func(suffix, draft string) (string, int64) {
+		t.Helper()
+		machineCode := "apply-draft-fence-" + suffix
+		if err := store.UpdateSettings(map[string]string{
+			"agent_machine_" + machineCode: "draft-fence-token-" + suffix,
+		}); err != nil {
+			t.Fatalf("seed Agent credential: %v", err)
+		}
+		agentID, err := store.EnsureAgentIdentity(ctx, machineCode)
+		if err != nil {
+			t.Fatalf("create Agent identity: %v", err)
+		}
+		if _, err := store.db.ExecContext(ctx,
+			"UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE agent_id=?::uuid", agentID); err != nil {
+			t.Fatalf("complete Agent registration: %v", err)
+		}
+		if err := store.SaveNodeConfig(machineCode, draft); err != nil {
+			t.Fatalf("save approved draft: %v", err)
+		}
+		var revision int64
+		if err := store.db.QueryRowContext(ctx,
+			"SELECT authorization_revision FROM agent_identities WHERE agent_id=?::uuid", agentID).Scan(&revision); err != nil {
+			t.Fatalf("read authorization revision: %v", err)
+		}
+		return machineCode, revision
+	}
+
+	const reviewedDraft = "secret: reviewed-secret\nmode: rule\n"
+	const candidate = "secret: reviewed-secret\nmixed-port: 7890\nmode: rule\n"
+
+	t.Run("unchanged draft persists exact candidate bytes", func(t *testing.T) {
+		machineCode, revision := prepare("unchanged", reviewedDraft)
+		snapshot, err := store.PrepareAgentApplySnapshotWithFence(
+			ctx, machineCode, "unchanged-draft-request", candidate,
+			revision, digestAgentApplyPayload(reviewedDraft),
+		)
+		if err != nil {
+			t.Fatalf("create fenced snapshot: %v", err)
+		}
+		if snapshot.YAML != candidate || snapshot.SHA256 != digestAgentApplyPayload(candidate) {
+			t.Fatalf("snapshot must hash exact final candidate bytes, not the saved draft: %+v", snapshot)
+		}
+	})
+
+	t.Run("changed draft rejects snapshot without allocating generation", func(t *testing.T) {
+		machineCode, revision := prepare("changed", reviewedDraft)
+		const replacementDraft = "secret: replacement-secret\nmode: rule\n"
+		if _, err := store.db.ExecContext(ctx,
+			"UPDATE node_configs SET yaml_text=? WHERE machine_code=?", replacementDraft, machineCode); err != nil {
+			t.Fatalf("simulate concurrent approved-draft replacement: %v", err)
+		}
+		if _, err := store.PrepareAgentApplySnapshotWithFence(
+			ctx, machineCode, "changed-draft-request", candidate,
+			revision, digestAgentApplyPayload(reviewedDraft),
+		); err == nil {
+			t.Fatal("stale candidate was accepted after the saved draft changed")
+		}
+		var count int
+		if err := store.db.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM agent_apply_transactions t JOIN agent_identities i ON i.agent_id=t.agent_id WHERE i.machine_code=?",
+			machineCode).Scan(&count); err != nil {
+			t.Fatalf("count Apply generations after stale rejection: %v", err)
+		}
+		if count != 0 {
+			t.Fatalf("stale draft rejection allocated %d Apply generations", count)
+		}
+	})
+}
