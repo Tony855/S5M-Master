@@ -37,6 +37,7 @@ CREATE TABLE agent_source_cidr_pools (
         REFERENCES agent_identities(agent_id) ON DELETE CASCADE,
     source_cidr CIDR NOT NULL
         CHECK (MASKLEN(source_cidr) BETWEEN 1 AND 30),
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
     revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
