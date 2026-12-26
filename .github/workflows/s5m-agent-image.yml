@@ -368,7 +368,6 @@ jobs:
             dist/s5m-agent-routeros-"$VERSION"-linux-amd64.tar \
             dist/s5m-agent-routeros-"$VERSION"-linux-arm64.tar \
             dist/SHA256SUMS \
-            dist/RELEASE-NOTES.md \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "S5M-Agent $VERSION" \
