@@ -4,18 +4,17 @@
 >
 > **生命周期约束：** 本 PR 是跨批次跟踪 PR。在本文全部任务完成、最终回归通过、残留检查完成并得到用户明确验收之前，必须保持 Open；不得提前关闭、合并或以“方案已记录”作为完成依据。
 
-## 1. 目标与问题定义
+## 1. 修正后的目标（替代此前复杂方案）
 
-修复 S5M-Agent 无法稳定解析/连接 Master 控制域名（当前故障域名示例：`bind.v2net.cc`）的问题，并从架构上保证控制面网络不依赖 Mihomo 数据面 DNS、代理规则或 TUN 路由状态。
+本任务改为最小修复，只解决 Agent 主控域名解析和控制面连接故障：
 
-目标不是简单地增加一个 DNS 地址，而是完整保证：
+1. 统一 v2net Fake-IP 与 DIRECT 规则。
+2. 控制面 DNS 不依赖 Mihomo DNS。
+3. 控制面 DNS、HTTP/HTTPS、WebSocket 连接绕过 Mihomo TUN；数据面仍由 Mihomo 管理。
 
-1. Agent 控制面域名解析可用，包含 A/AAAA、TTL、缓存、超时、重试和故障恢复。
-2. 控制面 DNS、TCP、TLS、HTTP、WebSocket、Ping/Pong、重连及配置 ACK 走明确、可验证的控制面网络路径。
-3. Mihomo DNS 仅服务数据面；控制面不得回退到 Mihomo DNS。
-4. 无可用代理时，数据面国外 DNS 必须 fail-closed，不得偷偷改为直连国外公共 DNS。
-5. 标准 Linux Agent 与 RouterOS Agent 保持各自网络能力边界，不将 Linux TUN 路由做法照搬到 RouterOS。
-6. 保持现有 Master/Agent 授权、注册、配置 Apply、ACK、激活、失败回执、锁定和 fail-closed 语义。
+不建设独立 DNS 子系统，不做复杂缓存/多级上游调度，不重构全套路由管理。控制面 resolver 复用现有 Agent 代码结构，增加满足故障修复所需的最小超时、有限重试和 A/AAAA 支持即可。
+
+**核心边界：控制面直连，数据面继续由 Mihomo 管理。** 不得通过放宽 `MATCH,REJECT`、添加宽泛 IP 白名单或关闭 TLS 验证来绕过问题。
 
 ## 2. 范围与边界
 
@@ -189,126 +188,85 @@ RouterOS 目标：
 - 不因控制面 DNS 治理而自动开启 RouterOS TUN。
 - RouterOS 控制面网络出口必须采用适合 RouterOS 运行环境的实现，不照搬 Linux Docker/TUN bypass。
 
-## 7. 控制面与数据面隔离要求
+## 7. 最小控制面隔离要求（替代旧复杂架构）
 
-### 7.1 DNS resolver
+### 7.1 DNS
 
-控制面使用独立 resolver，至少覆盖：
+- 控制面解析不得调用 Mihomo DNS `127.0.0.1:5353`。
+- 使用 Agent 容器现有系统 DNS 入口，但必须同时确保 DNS 请求本身不被 TUN DNS hijack 截获。
+- 支持 A/AAAA、合理超时和有限重试；不建设独立 DNS 守护进程、多级缓存、健康调度或复杂故障切换系统。
+- 不得把系统 resolver 名义上的独立误认为网络路径已经独立。
 
-- A/AAAA 查询和 IPv4/IPv6 地址选择策略。
-- 正缓存 TTL、负缓存 TTL、缓存上限和过期刷新。
-- Bootstrap、primary/secondary upstream。
-- 查询超时、连接超时、重试上限、退避和 jitter。
-- SERVFAIL、REFUSED、NXDOMAIN、超时、TLS 验证失败、网络不可达等错误分类。
-- 上游健康状态和恢复探测。
-- CentralURL 域名、字面 IPv4、IPv6、端口及 http/https 场景。
-- 不允许回退 Mihomo DNS；不允许静默回退到同样可能被劫持的系统 DNS。
+### 7.2 控制面连接
 
-独立 Go Resolver 或独立 DoH 客户端本身不等于网络路径隔离。
+- 控制面 DNS、HTTP/HTTPS、WebSocket 统一走容器普通网络出口，不进入 Mihomo TUN。
+- 优先复用现有容器 `eth0` / 默认网关及现有权限；具体实现须根据当前 policy rules、路由表和 socket mark 冲突审计确定。
+- 若现有容器权限无法实现该路径，不得擅自增加 capabilities、privileged、host network 或修改宿主机防火墙；先报告最小必要部署边界并取得用户确认。
+- TLS 证书链、hostname 和 SNI 验证必须保持开启；不得使用 `InsecureSkipVerify`。
+- 不改普通代理流量路径，不放宽 Mihomo `MATCH,REJECT`。
 
-### 7.2 控制面网络出口
+### 7.3 RouterOS
 
-必须验证并保证控制面下列流量使用独立、稳定、可恢复的网络路径：
+- RouterOS TUN 仍默认关闭。
+- 不把 Linux Docker/TUN bypass 路由实现直接照搬到 RouterOS。
+- 仅在其现有网络模型内复用控制面 resolver/连接接口；若需额外权限或网络改动，先报告，不擅自扩大范围。
 
-- DNS 查询；
-- TCP 建连；
-- TLS 握手和 SNI/hostname 验证；
-- HTTP 请求、响应及安全重定向；
-- WebSocket 建连、Ping/Pong；
-- 断线恢复、重连退避；
-- 配置同步和 Apply ACK/receipt。
+### 7.4 不实施的旧设计
 
-不能只证明 DNS 查询成功；必须证明实际 HTTPS/WebSocket 数据包不再被 Mihomo TUN、DNS hijack 或 `MATCH,REJECT` 错误捕获。
+取消独立 DNS 子系统、多级缓存与上游调度、动态路由刷新架构、复杂多阶段隔离重构、额外守护进程及无证据的部署权限扩张。
 
-TLS 必须正常校验证书链和 hostname/SNI；禁止 `InsecureSkipVerify`。
+## 8. 最小源码核对清单
 
-### 7.3 网络能力与最小权限
+只核对确定修复所需的代码路径：
 
-先审计实际容器 capabilities、Docker network mode、路由表和部署脚本。没有证据前：
+1. `agent/default-config.yaml` 与 `agent/default-config-routeros.yaml`：Fake-IP 和 v2net DIRECT 规则。
+2. `agent/main.go`：`ensureV2NetDNSBootstrap()`、`ensureV2NetDirectRule()` 及控制面 resolver。
+3. `agent/pre_service_commands.go`：启动前归一化调用。
+4. Agent HTTP Transport/DialContext 与 WebSocket dialer：DNS、socket 出口是否共用并绕过 TUN。
+5. Mihomo TUN policy rules、DNS hijack、当前容器路由及 Docker 权限：确认最小直连方式是否可行。
+6. RouterOS 对应 resolver/dialer 和 TUN-off 边界。
+7. 上述路径对应的现有测试。
 
-- 不增加 `NET_ADMIN`；
-- 不启用 `privileged`；
-- 不假设容器可修改宿主机路由；
-- 不把 `SO_BINDTODEVICE` 当作通用解决方案；
-- 不通过未验证的 route exclusion 伪装控制面隔离已完成。
+不重新审计与本故障无关的 Master 数据面 DNS 生成器；不重复审计已合并且没有新失败证据的工作。
 
-若现有部署能力不足，必须在 PR 中明确写出所需的最小部署边界和风险，先由用户确认后再实施。
+## 9. 修正后的执行计划
 
-## 8. 源码审计清单
+### Batch 0 — 治理文档修正与最小核对
 
-修改前以当时最新 `main` SHA 为基准重新核实，不以历史搜索结果代替当前源码：
+- [x] 已有现场证据记录：宿主机 DNS/TLS 正常、Agent DNS REFUSED、Agent 目标路由进入 Meta/table 2022、IP-pinned 诊断命中 Mihomo `MATCH,REJECT`。
+- [x] 已定位 v2net 模板、启动归一化逻辑和相关测试中的规则冲突。
+- [ ] 更新本文件和 PR 描述，正式废止旧的复杂多阶段方案。
+- [ ] 对控制面 HTTP/WebSocket 实际 socket 路径和 DNS hijack 做最后必要核对；只检查实现所需信息，不扩大审计范围。
+- [ ] 确认当前容器现有权限是否足以实现控制面普通网络出口；若不足，暂停并向用户报告，不擅自扩权。
 
-1. `agent/main.go`：当前 `net.DefaultResolver` 使用、控制面 resolver 初始化与调用关系。
-2. Agent HTTP Client/Transport：DialContext、DNS、连接池、代理、重定向、TLS 和超时。
-3. Agent WebSocket：resolver、连接生命周期、Ping/Pong、慢 RPC、重连退避、断线恢复。
-4. `agent/pre_service_commands.go`：`ensureV2NetDNSBootstrapOnDisk`、fake-IP filter、nameserver-policy 清理、respect-rules、proxy-server-nameserver、Bootstrap DIRECT 规则。
-5. `agent/default-config.yaml` 与 RouterOS 默认模板。
-6. Mihomo 启动、TUN 路由、DNS hijack、规则生成和配置重载路径。
-7. Master `server/internal/app/configgen.go` 与 Mihomo DNS Apply/Bootstrap 逻辑。
-8. Master 已有 Bootstrap DNS 设置 API、持久化、验证、默认值和兼容性。
-9. Agent Dockerfile、entrypoint、Compose、部署脚本、network mode、capabilities。
-10. 配置候选生成、Apply 实际下发路径、授权代理组来源及相关回归测试。
+### Batch 1 — 单个最小实现 PR
 
-审计输出必须明确：文件/函数、调用链、当前行为、证据、风险、建议修改点、测试覆盖和未确认事项。
+一次性修改并测试：
 
-## 9. 分批执行计划
+- 两个 Agent 默认配置模板。
+- `ensureV2NetDNSBootstrap()` 和 `ensureV2NetDirectRule()`，并确保启动前及 RouterOS 归一化不会重新引入违规项。
+- 控制面 DNS 使用非 Mihomo DNS 路径。
+- 控制面 HTTP/HTTPS/WebSocket 使用统一的 TUN-bypass 出口。
+- 对应单元/集成测试。
 
-### Phase 0 — 基线和调用链审计
+规则必须严格保持：
+- Fake-IP filter 的 v2net 项只允许 `*.v2net.cc`。
+- v2net DIRECT 只允许一条 `DOMAIN-SUFFIX,v2net.cc,DIRECT`。
+- 不加 v2net 专用 nameserver-policy。
+- 数据面无授权代理时继续 `rcode://refused`。
+- Mihomo `MATCH,REJECT` 不变。
+- RouterOS TUN 默认关闭。
 
-- [ ] 记录当前 main SHA、分支和相关 PR 状态。
-- [ ] 汇总已合并 DNS 相关 PR 的实际改动，避免重复修改或重复审计。
-- [ ] 审计上述完整源码清单。
-- [ ] 重新采集/核验 Docker capabilities、IPv4/IPv6 路由、TUN、DNS hijack、TCP/TLS 实际路径。
-- [ ] 形成现状架构图、DNS 流程图、控制面与数据面网络路径图。
-- [ ] 明确哪些问题已由历史 PR 解决，哪些仍缺少证据或代码。
+### Batch 2 — 验证与收尾
 
-### Phase 1 — 统一数据面 DNS 配置生成
+- [ ] 验证控制面 DNS 不经过 Mihomo DNS hijack。
+- [ ] 验证控制面 TCP/TLS/HTTP/WebSocket 不进入 Meta TUN，TLS 校验正常。
+- [ ] 验证普通代理流量仍由 Mihomo 接管。
+- [ ] 验证 RouterOS TUN-off 和控制面连接边界。
+- [ ] 验证首启、Mihomo 重启/配置更新、短暂断网后的控制面恢复。
+- [ ] 完成残留扫描和回归测试。
 
-- [ ] 对齐标准 Linux 首启模板、已有配置修复逻辑和 Master 下发配置。
-- [ ] 对齐 RouterOS 模板和配置事务路径。
-- [ ] 固定 `fake-ip-filter` 子域名规则：只保留 `*.v2net.cc`，不加入根域名。
-- [ ] 固定唯一 v2net DIRECT 规则：`DOMAIN-SUFFIX,v2net.cc,DIRECT`。
-- [ ] 有授权代理时生成合法国外加密 DNS upstream；无代理时严格 `rcode://refused`。
-- [ ] 保证 `default-nameserver`、`proxy-server-nameserver` 与 Master Bootstrap DNS 配置职责清晰。
-- [ ] 验证用户保存的 YAML、候选配置和实际 Apply 配置一致，不出现旁路覆盖。
-- [ ] 增加标准 Linux、RouterOS、有代理、无代理、域名/IP CentralURL 的回归测试。
-
-### Phase 2 — 独立控制面 DNS resolver
-
-- [ ] 定义控制面 resolver 接口和生命周期。
-- [ ] 实现 A/AAAA、缓存、TTL、negative cache、Bootstrap、primary/secondary。
-- [ ] 实现超时、错误分类、有限重试、backoff+jitter 和恢复探测。
-- [ ] 明确系统 resolver 使用边界，禁止 Mihomo DNS fallback。
-- [ ] 为并发、缓存过期、故障切换和 IPv4/IPv6 选择增加测试。
-
-### Phase 3 — 控制面独立网络出口
-
-- [ ] 基于 Phase 0 证据选择最小权限的 Linux/Docker 网络隔离方案。
-- [ ] 证明控制面 TCP/TLS/HTTP/WebSocket 路径不受 Mihomo TUN 和 REJECT 规则干扰。
-- [ ] 证明 DNS 和 HTTPS 出口在 TUN 开关、Mihomo 重启、代理不可用等状态下符合设计。
-- [ ] 审计 redirect、连接池、旧 IP 缓存、DNS 刷新及 WebSocket 长连接。
-- [ ] 单独设计并验证 RouterOS 网络出口，不生成 Linux 专用路由字段。
-- [ ] 若需要部署权限/网络结构变化，先记录风险与用户确认，不擅自扩大权限。
-
-### Phase 4 — 启动、托管、重启恢复一致性
-
-- [ ] 首次启动无 Mihomo、无代理时仍能完成控制面域名解析与注册。
-- [ ] Mihomo 启动、配置更新、TUN 开关不破坏控制面连接。
-- [ ] Master 托管配置 Apply、ACK、激活、失败回执、Locked 状态保持原语义。
-- [ ] Mihomo 崩溃/重启、DNS 上游故障、网络短暂中断后控制面可恢复。
-- [ ] 确保无 SmartDNS 依赖、无旧 SmartDNS 运行时回退。
-
-### Phase 5 — 全量回归和最终验收
-
-- [ ] 全量单元、集成、配置生成、Agent runtime、安装器和 PostgreSQL 测试。
-- [ ] 检查 DNS 配置模板、生成器、修复逻辑、文档和测试中的残留冲突。
-- [ ] 检查所有规则中不再出现重复的 bind 专属 DOMAIN DIRECT 规则。
-- [ ] 检查 `fake-ip-filter` 不包含根域名 `v2net.cc`。
-- [ ] 检查不存在 `v2net.cc` / `bind.v2net.cc` 专属 nameserver-policy。
-- [ ] 检查无代理 fail-closed、代理组授权和实际 DNS 出口。
-- [ ] 检查标准 Linux 与 RouterOS TUN 差异。
-- [ ] 更新本 PR 的完成清单、验证 SHA、CI 结果、剩余风险和最终验收结论。
-- [ ] 只有全部完成并得到用户明确验收后，才允许关闭本 PR。
+不得将文档修订、静态源码核对或单项测试描述为故障已修复。
 
 ## 10. 每批 PR 与 CI 门禁
 
@@ -763,3 +721,19 @@ The latest live Agent log showed the DNS-bypassed diagnostic TCP flows to 109.17
 **Implementation batch identified, not started:** one linked PR should update both templates, both normalization functions, startup/RouterOS call paths as needed, and all affected tests together. It must preserve the single suffix DIRECT rule, the sole `*.v2net.cc` Fake-IP entry, data-plane DNS fail-closed behavior, RouterOS TUN-off boundary, and all existing unrelated rules. Do not merge until all five required CI jobs pass on the exact latest PR head SHA.
 
 No source code, tests, live Agent config, firewall, route, Docker setting, or service was changed in this audit. No restart, image build/publication, deployment, or real-device acceptance was performed. Phase 0 remains PARTIAL; implementation has not started.
+
+
+### 13.15 User-approved simplified repair plan — 2026-12-26
+
+The user explicitly approved replacing the previous complex multi-phase architecture with a minimal repair plan. This section and the revised normative sections 1, 7, 8 and 9 supersede the earlier complex resolver/cache/failover/route-management design.
+
+**Only three repair objectives remain:**
+1. Normalize both Agent templates and all startup/RouterOS normalization paths so the v2net Fake-IP filter contains only `*.v2net.cc` (alongside unrelated existing entries), and the sole v2net DIRECT rule is `DOMAIN-SUFFIX,v2net.cc,DIRECT`.
+2. Resolve control-plane hostnames without using Mihomo DNS; use the existing container system DNS path only when it is proven not to be intercepted by Mihomo TUN DNS hijack. Keep implementation minimal: A/AAAA, bounded timeout and limited retry; no standalone DNS daemon or elaborate cache/upstream scheduler.
+3. Route control-plane DNS, HTTP/HTTPS and WebSocket outside Mihomo TUN using the existing container ordinary network path, while leaving ordinary proxy traffic on Mihomo. Preserve TLS verification, terminal `MATCH,REJECT`, no added privileges, and RouterOS TUN disabled by default.
+
+**Explicitly cancelled:** independent DNS subsystem, multi-level cache and resolver health scheduling, complex dynamic route refresh architecture, broad network-isolation redesign, extra daemon, broad IP allowlists, changes to Master data-plane DNS, Docker host-network/privileged changes, and unrelated features.
+
+**Execution:** first finish only the minimal socket/DNS-path feasibility check; then one unified implementation PR covering templates, normalizers, resolver, HTTP/WebSocket dialers and tests. No production deployment, image publication or real-device acceptance. Merge only after all five required CI jobs succeed on the exact latest implementation PR head SHA.
+
+**Status:** plan approval received; this documentation change does not mean code implementation or incident resolution has started/completed. Existing live evidence remains valid; Phase 0 is not to be expanded into the cancelled architecture audit.
