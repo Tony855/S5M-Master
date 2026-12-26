@@ -350,128 +350,106 @@
         </el-dialog>
       </div>
 
-      <div v-if="page === 'instances'">
-        <!-- Generate an instance token first, as requested. -->
-        <div class="card-panel token-panel">
-          <div class="card-title"><span>生成实例 Token</span><span class="section-hint">用于将 Agent 安全绑定到本控制台</span></div>
-          <div class="token-create-row" role="group" aria-label="生成 Agent 实例 Token">
-            <el-input v-model="newMachineCode" placeholder="输入实例机器码" clearable></el-input>
-            <el-button type="primary" @click="generateAgentToken" :loading="generating">生成实例 Token</el-button>
+      <div v-if="page === 'instances'" class="agent-workspace">
+        <section class="agent-workspace-toolbar card-panel">
+          <div class="agent-workspace-heading">
+            <div><div class="page-eyebrow">DEVICE MANAGEMENT</div><h2>Agent 设备管理</h2><p>集中查看设备授权、连接和配置状态，并跟踪最近的状态变化与操作结果。</p></div>
+            <el-button type="primary" :loading="agentLoading || agentRefreshing" :disabled="agentLoading || agentRefreshing" @click="loadAgentsData"><el-icon><Refresh /></el-icon>刷新设备</el-button>
           </div>
-          <div v-if="generatedToken" class="generated-token-box">
-            <div><div class="token-label">新生成的实例 Token</div><strong class="generated-token-value">{{ generatedToken }}</strong></div>
-            <el-button type="success" @click="safeCopy(generatedToken)">复制 Token</el-button>
-          </div>
-        </div>
-
-        <!-- Unified instance area: registration, status and proxy/config association. -->
-        <div class="card-panel instance-panel">
-          <div class="card-title"><span>节点设备管理</span><el-button size="small" type="primary" :loading="agentLoading || agentRefreshing" :disabled="agentLoading || agentRefreshing" @click="loadAgentsData">刷新节点设备</el-button></div>
-          <p class="import-note">在这里统一管理已注册节点实例，并直接查看该实例关联的代理节点和独立 Mihomo 配置。代理管理只维护代理节点资料；每台机器的路由模式在下方独立设置，互不影响。节点配置中的 DNS、TUN、端口等其他设置会保留。</p>
-
-          <div class="subsection-heading"><span>已注册实例</span><span class="section-hint">共 {{ agentEntries.length }} 个，当前显示 {{ filteredAgentEntries.length }} 个</span></div>
-          <div class="docker-controls" style="margin:10px 0 14px">
-            <el-input v-model="agentSearch" clearable placeholder="搜索机器码、主机名或系统" />
-            <el-select v-model="agentStatusFilter" style="max-width:170px" aria-label="筛选实例状态">
-              <el-option label="全部实例" value="all" />
-              <el-option label="仅在线" value="online" />
-              <el-option label="仅离线" value="offline" />
+          <div class="agent-workspace-filters">
+            <el-input v-model="agentSearch" clearable placeholder="搜索设备名称或机器码" aria-label="搜索 Agent 设备">
+              <template #prefix><el-icon><Search /></el-icon></template>
+            </el-input>
+            <el-select v-model="agentStatusFilter" aria-label="筛选设备状态" placeholder="全部状态">
+              <el-option label="全部设备" value="all" />
+              <el-option label="在线设备" value="online" />
+              <el-option label="离线设备" value="offline" />
+              <el-option label="已授权" value="authorized" />
+              <el-option label="未授权或待授权" value="unauthorized" />
             </el-select>
+            <span class="agent-workspace-count">共 {{ agentEntries.length }} 台 · 匹配 {{ filteredAgentEntries.length }} 台</span>
           </div>
-          <div v-if="agentLoading" class="empty-state">正在加载实例…</div>
-          <div v-else-if="agentLoadError" class="empty-state error-state">{{ agentLoadError }}<div style="margin-top:10px"><el-button size="small" @click="loadAgentsData">重试</el-button></div></div>
-          <div v-else-if="!agentEntries.length" class="empty-state">暂无已注册实例。请先在上方生成实例 Token，并在目标机器部署 Agent。</div>
-          <div v-else-if="!filteredAgentEntries.length" class="empty-state">没有符合搜索条件的实例，请调整关键词或状态筛选。</div>
-          <div v-else class="instance-list" role="list" aria-label="Agent 节点状态">
-            <article v-for="item in filteredAgentEntries" :key="item.code" class="agent-item instance-row" role="listitem" :aria-label="'节点实例 ' + item.code">
-              <div class="instance-main">
-                <div class="instance-identity">
-                  <div class="instance-identity-top">
-                    <div class="agent-code">{{ item.code }}</div>
-                    <el-button size="small" plain class="instance-copy-button" @click="safeCopy(item.code)">复制机器码</el-button>
-                  </div>
-                  <div class="instance-host-identity">
-                    <span class="instance-host-label">主机名</span>
-                    <strong>{{ item.hostname || '主机未知' }}</strong>
-                    <span class="instance-host-label">备注名</span>
-                    <strong>{{ item.remark || '未设置' }}</strong>
-                  </div>
-                </div>
-                <div class="instance-statuses" role="group" aria-label="实例授权与连接状态">
-                  <span class="instance-status-item"><span class="instance-status-label">授权状态</span><span :class="item.authorized ? 'status-badge status-online' : 'status-badge status-offline'">{{ item.authorized ? '已授权' : (item.tokenConfigured ? '待授权' : '未授权') }}</span></span>
-                  <span class="instance-status-item"><span class="instance-status-label">连接状态</span><span :class="item.online ? 'status-badge status-online' : 'status-badge status-offline'">{{ item.online ? '在线' : '离线' }}</span></span>
-                </div>
-                <div class="instance-host-system">
-                  <span class="instance-host-label">系统</span>
-                  <strong>{{ item.os || '系统未知' }}{{ item.arch ? '/' + item.arch : '' }}</strong>
-                </div>
-                <div class="instance-host-system instance-runtime-capabilities">
-                  <span class="instance-host-label">运行环境与能力</span>
-                  <strong>
-                    {{ item.runtimePlatformReported ? (item.runtimePlatform === 'routeros_container' ? 'RouterOS Container' : (item.runtimePlatform === 'linux_container' ? 'Linux Container' : item.runtimePlatform)) : '运行环境未上报' }}
-                    · TUN：{{ item.tunSupportedReported ? (item.tunSupported ? '支持' : '不支持（配置强制关闭）') : '能力未上报' }}
-                  </strong>
-                  <span v-if="!item.online && (item.runtimePlatformReported || item.tunSupportedReported)" class="section-hint">显示最后一次心跳能力；节点离线时不代表当前实时状态</span>
-                </div>
-              </div>
-              <div class="instance-summary">
-                <div class="instance-summary-secondary">
-                  <span>连接数：<strong>{{ item.connections ?? '—' }}</strong></span>
-                  <span>实时上传：<strong>{{ fmtSpeed(item.uploadSpeed || 0) }}</strong></span>
-                  <span>实时下载：<strong>{{ fmtSpeed(item.downloadSpeed || 0) }}</strong></span>
-                  <span>最后上报：<strong>{{ item.updated_at || '暂无记录' }}</strong></span>
-                  <div class="instance-mihomo-status">
-                    <div class="instance-mihomo-runtime">
-                      <strong class="instance-mihomo-label">Mihomo 运行状态</strong>
-                      <span class="instance-summary-mihomo" :class="!item.online ? 'is-unknown' : (item.mihomoRunning && item.mihomoApiHealthy ? 'is-running' : (item.mihomoRunning ? 'is-unknown' : (item.runtimeReported ? 'is-stopped' : 'is-unknown')))">
-                        {{ !item.online ? (item.runtimeReported ? '状态未知（Agent 离线）' : '状态未知') : (item.mihomoRunning ? (item.mihomoApiHealthy ? '运行中' : '进程运行中 · API异常') : (item.runtimeReported ? '未运行/异常' : '状态未知')) }}
-                      </span>
-                      <strong class="instance-mihomo-version" v-if="item.mihomoVersion">{{ item.online ? 'v' : '最后上报 v' }}{{ item.mihomoVersion }}</strong>
-                      <span class="instance-mihomo-version is-unknown" v-else>版本未知</span>
-                    </div>
-                    <div class="instance-update-row">
-                      <span class="instance-update-label">更新状态</span>
-                      <span class="instance-summary-update" :class="item.pendingCommand && item.pendingCommand.type === 'update_mihomo' ? 'is-pending' : (item.commandResult && item.commandResult.type === 'update_mihomo' ? (item.commandResult.status === 'success' ? 'is-success' : (item.commandResult.status === 'failed' ? 'is-failed' : 'is-unknown')) : 'is-unknown')">
-                        <template v-if="item.pendingCommand && item.pendingCommand.type === 'update_mihomo'">正在更新 · 目标版本 {{ item.pendingCommand.version || '未知' }}</template>
-                        <template v-else-if="item.commandResult && item.commandResult.type === 'update_mihomo'">{{ item.commandResult.status === 'success' ? '更新成功' : (item.commandResult.status === 'failed' ? '更新失败' : (item.commandResult.status || '状态未知')) }} · {{ item.commandResult.message || '无详细信息' }}{{ item.commandResult.updated_at ? ' · ' + new Date(Number(item.commandResult.updated_at) * 1000).toLocaleString() : '' }}</template>
-                        <template v-else>暂无更新记录</template>
-                      </span>
-                    </div>
-                  </div>
-                  <span>关联代理：<strong>{{ getMachineProxyCount(item.code) }}</strong></span>
-                  <span v-if="item.telemetryStale" class="instance-summary-error">流量数据已过期，当前显示最后一次成功采样{{ item.telemetrySampledAt ? '（' + new Date(item.telemetrySampledAt).toLocaleString() + '）' : '（尚无有效采样）' }}</span>
-                  <span v-if="item.runtimeMessage || item.lastError || item.telemetryError" class="instance-summary-error">Agent 状态/错误信息：{{ [item.runtimeMessage, item.lastError, item.telemetryError].filter(Boolean).join('；') }}</span>
-                </div>
-              </div>
-              <div class="instance-actions" role="group" :aria-label="'实例操作 ' + item.code">
-                <el-button size="small" type="primary" plain @click="openProxiesForMachine(item.code)">关联代理（{{ getMachineProxyCount(item.code) }}）</el-button>
-                <el-button size="small" @click="openNodeConfigForMachine(item.code)">独立配置</el-button>
-                <el-button size="small" @click="editAgentRemark(item)">设置备注名</el-button>
-                <el-button size="small" type="success" plain v-if="item.runtimePlatform === 'linux_container'" @click="openAgentHostIsolation(item.code)">主机白名单</el-button>
-                <el-button size="small" type="warning" plain @click="openAgentKernelUpdate(item.code)">更新 Mihomo</el-button>
-                <el-button size="small" type="info" plain :loading="subscriptionTokenBusy[item.code]" :disabled="subscriptionTokenBusy[item.code]" @click="rotateAgentSubscriptionToken(item.code)">生成/轮换订阅链接</el-button>
-                <el-button size="small" type="danger" plain @click="deleteAgent(item.code)">撤销绑定</el-button>
-              </div>
-              <p class="section-hint" style="padding:0 14px 10px;margin:0;">订阅链接只包含此设备当前获准的代理；重新生成会立即使旧链接失效。</p>
-              <div class="machine-proxy-mode" role="group" aria-label="代理模式管理" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 14px;border-top:1px solid var(--border,#e5e7eb);">
-                <strong>代理模式管理</strong>
-                <el-select v-model="machineProxyModes[item.code]" :disabled="machineProxyModeLoading[item.code] || Boolean(machineProxyModeLoadErrors[item.code])" style="width:240px" aria-label="机器代理模式">
-                  <el-option label="规则模式（未命中规则拒绝）" value="rule"></el-option>
-                  <el-option label="分流模式（未匹配流量直连）" value="split"></el-option>
-                  <el-option label="全局模式（全部走代理）" value="global"></el-option>
-                  <el-option label="回国模式（大陆流量走代理回国，境外流量直连）" value="return"></el-option>
-                  <el-option label="游戏模式（游戏域名走代理）" value="game"></el-option>
-                </el-select>
-                <el-button size="small" type="primary" :loading="savingMachineProxyMode[item.code]" @click="saveMachineProxyMode(item.code)" :disabled="machineProxyModeLoading[item.code] || Boolean(machineProxyModeLoadErrors[item.code])">保存模式</el-button>
-                <span class="section-hint">仅影响此机器；代理节点的增删、禁用或重新绑定不会改变此设置</span>
-                <span v-if="machineProxyModeLoadErrors[item.code]" class="instance-summary-error" role="alert">读取代理模式失败：{{ machineProxyModeLoadErrors[item.code] }}</span>
-                <el-button v-if="machineProxyModeLoadErrors[item.code]" size="small" text type="primary" :loading="machineProxyModeLoading[item.code]" @click="loadMachineProxyModes([{ code: item.code }])">重试读取模式</el-button>
-              </div>
-              
-            </article>
-          </div>
+        </section>
 
+        <div class="agent-workspace-grid">
+          <section class="agent-list-panel card-panel" aria-label="Agent 设备列表">
+            <div class="agent-section-heading"><div><h3>设备列表</h3><span>选择设备查看详细信息</span></div><span class="agent-section-count">{{ visibleAgentEntries.length }} / {{ filteredAgentEntries.length }}</span></div>
+            <div v-if="agentLoading" class="empty-state">正在加载设备信息…</div>
+            <div v-else-if="agentLoadError" class="empty-state error-state">{{ agentLoadError }}<el-button size="small" @click="loadAgentsData">重新加载</el-button></div>
+            <div v-else-if="!filteredAgentEntries.length" class="empty-state">{{ agentEntries.length ? '没有符合当前搜索或筛选条件的设备。' : '暂无 Agent 设备。' }}</div>
+            <div v-else class="agent-device-table-wrap">
+              <table class="agent-device-table">
+                <thead><tr><th>设备名称</th><th>机器码</th><th>授权状态</th><th>连接状态</th><th>配置状态</th></tr></thead>
+                <tbody>
+                  <tr v-for="item in visibleAgentEntries" :key="item.code" :class="{ 'is-selected': selectedAgentCode === item.code }" :aria-selected="selectedAgentCode === item.code" @click="selectAgentDevice(item.code)">
+                    <td><button type="button" class="agent-device-select" :aria-pressed="selectedAgentCode === item.code" @click.stop="selectAgentDevice(item.code)"><strong>{{ item.remark || item.hostname || '未命名设备' }}</strong><small>{{ item.hostname || '主机名未上报' }}</small></button></td>
+                    <td><code>{{ item.code }}</code></td>
+                    <td><span class="agent-state-pill" :class="item.authorized ? 'is-good' : 'is-muted'">{{ item.authorized ? '已授权' : (item.tokenConfigured ? '待授权' : '未授权') }}</span></td>
+                    <td><span class="agent-state-pill" :class="item.online ? 'is-good' : 'is-muted'">{{ item.online ? '在线' : '离线' }}</span></td>
+                    <td><span class="agent-state-pill" :class="agentConfigStatus(item.code).className">{{ agentConfigStatus(item.code).label }}</span></td>
+                  </tr>
+                </tbody>
+              </table>
+              <div v-if="visibleAgentEntries.length < filteredAgentEntries.length" class="agent-list-more"><el-button plain @click="showMoreAgentEntries">继续显示 {{ Math.min(30, filteredAgentEntries.length - visibleAgentEntries.length) }} 台设备</el-button></div>
+            </div>
+          </section>
+
+          <section class="agent-detail-panel card-panel" aria-label="Agent 设备详情">
+            <template v-if="selectedAgent">
+              <div class="agent-detail-heading">
+                <div><div class="page-eyebrow">DEVICE DETAILS</div><h3>{{ selectedAgent.remark || selectedAgent.hostname || '未命名设备' }}</h3><span class="agent-detail-code">{{ selectedAgent.code }}</span></div>
+                <el-button size="small" plain @click="safeCopy(selectedAgent.code)">复制机器码</el-button>
+              </div>
+              <div class="agent-detail-status-row">
+                <span class="agent-state-pill" :class="selectedAgent.authorized ? 'is-good' : 'is-muted'">授权：{{ selectedAgent.authorized ? '已授权' : (selectedAgent.tokenConfigured ? '待授权' : '未授权') }}</span>
+                <span class="agent-state-pill" :class="selectedAgent.online ? 'is-good' : 'is-muted'">连接：{{ selectedAgent.online ? '在线' : '离线' }}</span>
+                <span class="agent-state-pill" :class="agentConfigStatus(selectedAgent.code).className">配置：{{ agentConfigStatus(selectedAgent.code).label }}</span>
+              </div>
+              <div class="agent-detail-sections">
+                <section class="agent-detail-block"><h4>设备信息</h4><dl><div><dt>设备名称</dt><dd>{{ selectedAgent.remark || '未设置' }}</dd></div><div><dt>主机名</dt><dd>{{ selectedAgent.hostname || '未上报' }}</dd></div><div><dt>操作系统</dt><dd>{{ selectedAgent.os || '未知' }}{{ selectedAgent.arch ? ' / ' + selectedAgent.arch : '' }}</dd></div><div><dt>运行环境</dt><dd>{{ selectedAgent.runtimePlatformReported ? (selectedAgent.runtimePlatform === 'routeros_container' ? 'RouterOS Container' : (selectedAgent.runtimePlatform === 'linux_container' ? 'Linux Container' : selectedAgent.runtimePlatform)) : '未上报' }}</dd></div><div><dt>最后心跳</dt><dd>{{ selectedAgent.updated_at || '暂无记录' }}</dd></div><div><dt>最后遥测</dt><dd>{{ selectedAgent.telemetryUpdatedAtLabel || '暂无记录' }}</dd></div></dl></section>
+                <section class="agent-detail-block"><h4>授权详情</h4><dl><div><dt>授权状态</dt><dd>{{ selectedAgent.authorized ? '已授权' : (selectedAgent.tokenConfigured ? '待授权' : '未授权') }}</dd></div><div><dt>授权说明</dt><dd>{{ selectedAgent.authorized ? '设备已通过服务器授权。' : (selectedAgent.tokenConfigured ? '设备专属凭据已配置，尚未完成授权注册。' : '设备尚未配置专属授权凭据。') }}</dd></div></dl></section>
+                <section class="agent-detail-block"><h4>连接详情</h4><dl><div><dt>连接状态</dt><dd>{{ selectedAgent.online ? '在线' : '离线' }}</dd></div><div><dt>遥测状态</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? '数据有效' : '暂无数据') }}</dd></div><div><dt>活动连接</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? selectedAgent.connections : '暂无数据') }}</dd></div><div><dt>实时上传</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? fmtSpeed(selectedAgent.uploadSpeed || 0) : '暂无数据') }}</dd></div><div><dt>实时下载</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? fmtSpeed(selectedAgent.downloadSpeed || 0) : '暂无数据') }}</dd></div><div><dt>Mihomo 状态</dt><dd>{{ agentMihomoStatus(selectedAgent) }}</dd></div><div v-if="selectedAgent.runtimeMessage || selectedAgent.lastError"><dt>运行诊断</dt><dd>{{ selectedAgent.lastError || selectedAgent.runtimeMessage }}</dd></div></dl></section>
+                <section class="agent-detail-block"><h4>配置详情</h4><div v-if="agentConfigLoading[selectedAgent.code]" class="agent-detail-muted">正在读取服务器保存的设备配置…</div><div v-else-if="agentConfigErrors[selectedAgent.code]" class="agent-detail-error">{{ agentConfigErrors[selectedAgent.code] }}</div><template v-else-if="agentConfigDetails[selectedAgent.code]"><dl><div><dt>配置状态</dt><dd>{{ agentConfigStatus(selectedAgent.code).label }}</dd></div><div><dt>复核原因</dt><dd>{{ agentConfigDetails[selectedAgent.code].reviewReason || '无待复核原因' }}</dd></div><div><dt>候选配置摘要</dt><dd><code>{{ agentConfigDetails[selectedAgent.code].candidateSHA || '未提供' }}</code></dd></div><div><dt>配置内容</dt><dd>{{ agentConfigDetails[selectedAgent.code].hasConfig ? '服务器已返回配置内容' : '服务器未返回配置内容' }}</dd></div><div><dt>最近读取</dt><dd>{{ new Date(agentConfigDetails[selectedAgent.code].loadedAt).toLocaleString() }}</dd></div></dl></template><div v-else class="agent-detail-muted">尚未读取该设备的配置状态。</div><el-button size="small" :disabled="agentConfigLoading[selectedAgent.code]" @click="loadAgentConfigDetail(selectedAgent.code)">{{ agentConfigDetails[selectedAgent.code] ? '重新读取配置状态' : '读取配置状态' }}</el-button></section>
+              </div>
+              <div class="agent-detail-actions">
+                <el-button size="small" @click="openProxiesForMachine(selectedAgent.code)">关联代理（{{ getMachineProxyCount(selectedAgent.code) }}）</el-button>
+                <el-button size="small" @click="openNodeConfigForMachine(selectedAgent.code)">打开独立配置</el-button>
+                <el-button size="small" @click="editAgentRemark(selectedAgent)">设置设备名称</el-button>
+                <el-button v-if="selectedAgent.runtimePlatform === 'linux_container'" size="small" @click="openAgentHostIsolation(selectedAgent.code)">主机白名单</el-button>
+                <el-button size="small" type="warning" plain @click="openAgentKernelUpdate(selectedAgent.code)">更新 Mihomo</el-button>
+                <el-button size="small" type="info" plain :loading="subscriptionTokenBusy[selectedAgent.code]" :disabled="subscriptionTokenBusy[selectedAgent.code]" @click="rotateAgentSubscriptionToken(selectedAgent.code)">生成/轮换订阅链接</el-button>
+                <el-button size="small" type="danger" plain @click="deleteAgent(selectedAgent.code)">撤销授权</el-button>
+              </div>
+              <div class="agent-proxy-mode-panel">
+                <div><strong>设备代理模式</strong><span>仅影响当前设备，不改变其他设备的路由设置。</span></div>
+                <el-select v-model="machineProxyModes[selectedAgent.code]" :disabled="machineProxyModeLoading[selectedAgent.code] || Boolean(machineProxyModeLoadErrors[selectedAgent.code])" aria-label="当前设备代理模式">
+                  <el-option label="规则模式（未命中规则拒绝）" value="rule" />
+                  <el-option label="分流模式（未匹配流量直连）" value="split" />
+                  <el-option label="全局模式（全部走代理）" value="global" />
+                  <el-option label="回国模式" value="return" />
+                  <el-option label="游戏模式" value="game" />
+                </el-select>
+                <el-button size="small" type="primary" :loading="savingMachineProxyMode[selectedAgent.code]" :disabled="machineProxyModeLoading[selectedAgent.code] || Boolean(machineProxyModeLoadErrors[selectedAgent.code])" @click="saveMachineProxyMode(selectedAgent.code)">保存模式</el-button>
+                <span v-if="machineProxyModeLoadErrors[selectedAgent.code]" class="agent-detail-error">读取代理模式失败：{{ machineProxyModeLoadErrors[selectedAgent.code] }} <el-button size="small" @click="loadMachineProxyModes([{ code: selectedAgent.code }])">重新读取</el-button></span>
+                <span v-else-if="machineProxyModeLoading[selectedAgent.code]" class="agent-detail-muted">正在读取设备代理模式…</span>
+              </div>
+              <p class="agent-subscription-note">订阅链接仅包含此设备当前获准使用的代理；重新生成后，旧链接将立即失效。</p>
+            </template>
+            <div v-else class="agent-detail-empty"><el-icon><Monitor /></el-icon><strong>请选择一台设备</strong><span>设备详情将在此处显示。</span></div>
+          </section>
         </div>
+
+        <section class="agent-history-panel card-panel">
+          <div class="agent-section-heading"><div><h3>设备状态历史及操作结果</h3><span>显示当前管理会话收到的最新事件；不代表服务器长期审计记录。</span></div><el-button size="small" plain @click="clearAgentSessionHistory" :disabled="agentSessionHistory.length === 0">清空本地记录</el-button></div>
+          <div v-if="agentSessionHistory.length" class="agent-history-table-wrap"><table class="agent-history-table"><thead><tr><th>时间</th><th>设备</th><th>事件</th><th>结果 / 说明</th></tr></thead><tbody><tr v-for="entry in agentSessionHistory" :key="entry.id"><td>{{ entry.time }}</td><td><code>{{ entry.code }}</code></td><td>{{ entry.title }}</td><td>{{ entry.detail }}</td></tr></tbody></table></div>
+          <div v-else class="agent-history-empty">当前会话尚未收到设备状态变化或操作结果。</div>
+        </section>
+
+        <section class="card-panel agent-token-inline">
+          <div class="agent-section-heading"><div><h3>设备授权凭据</h3><span>生成用于设备首次绑定的专属 Token。</span></div></div>
+          <div class="token-create-row" role="group" aria-label="生成 Agent 设备 Token"><el-input v-model="newMachineCode" placeholder="输入 16 位机器码" clearable></el-input><el-button type="primary" @click="generateAgentToken" :loading="generating">生成 Token</el-button></div>
+          <div v-if="generatedToken" class="generated-token-box"><div><div class="token-label">新生成的设备 Token</div><strong class="generated-token-value">{{ generatedToken }}</strong></div><el-button type="success" @click="safeCopy(generatedToken)">复制 Token</el-button></div>
+        </section>
       </div>
 
       <div v-if="page === 'config'">

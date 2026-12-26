@@ -5,6 +5,7 @@ const fs = require('node:fs');
 
 const source = fs.readFileSync('server/web/app.js', 'utf8');
 const html = fs.readFileSync('server/web/index.html', 'utf8');
+const css = fs.readFileSync('server/web/admin-theme.css', 'utf8');
 
 const browserSocketStart = source.indexOf('socket.onmessage = (event) => {');
 const browserSocketEnd = source.indexOf('\n        };', browserSocketStart);
@@ -99,14 +100,17 @@ assert.ok(hostIsolationRetry, 'Host Isolation retry handler must exist');
 assert.match(hostIsolationRetry[0], /host-isolation\/retry/,
   'The retry button must call the explicit retry endpoint');
 
-assert.match(html, /@click="openAgentHostIsolation\(item\.code\)">主机白名单/,
-  'Each Agent row must expose its own Host Isolation editor');
+assert.match(html, /@click="openAgentHostIsolation\(selectedAgent\.code\)">主机白名单/,
+  'The selected Agent detail must expose its Host Isolation editor');
 assert.match(html, /hostIsolationAudit/,
   'The Host Isolation dialog must render administrator audit history');
 assert.match(html, /@click="saveAgentHostIsolation\(false\)">关闭隔离/,
   'The Host Isolation dialog must expose an explicit disable action');
 assert.match(html, /白名单为空时网络隔离保持关闭/,
   'The UI must explain that an empty allowlist keeps Host Isolation disabled');
+
+assert.match(html, /rotateAgentSubscriptionToken\(selectedAgent\.code\)/, 'the selected device detail must retain subscription token rotation');
+assert.match(html, /saveMachineProxyMode\(selectedAgent\.code\)/, 'the selected device detail must retain per-device proxy mode controls');
 
 console.log('PASS admin page response contract regression tests');
 
@@ -145,3 +149,51 @@ assert.match(machineProxyModes[0], /if \(machineProxyModesQueuedCodes\.size > 0\
   'queued proxy-mode codes must be fetched after the active batch releases its lock');
 assert.match(machineProxyModes[0], /machineProxyModeLoadGeneration\[code\] === generations\[code\]/,
   'proxy-mode generation fencing must remain in place to reject stale responses');
+
+
+const agentWorkspace = html.match(/<div v-if="page === 'instances'" class="agent-workspace">[\s\S]*?<div v-if="page === 'config'">/);
+assert.ok(agentWorkspace, 'Agent device management must use the dedicated workspace layout');
+assert.match(agentWorkspace[0], /agent-workspace-filters[\s\S]*v-model="agentSearch"[\s\S]*v-model="agentStatusFilter"/,
+  'Agent device search and status filters must be grouped in the workspace toolbar');
+assert.match(agentWorkspace[0], /agent-device-table[\s\S]*设备名称[\s\S]*机器码[\s\S]*授权状态[\s\S]*连接状态[\s\S]*配置状态/,
+  'the device list must expose the five requested columns');
+assert.match(agentWorkspace[0], /设备信息[\s\S]*授权详情[\s\S]*连接详情[\s\S]*配置详情/,
+  'the selected device detail must separate device, authorization, connection and configuration');
+assert.match(agentWorkspace[0], /设备状态历史及操作结果[\s\S]*agentSessionHistory/,
+  'the bottom workspace must show session status history and operation results');
+assert.ok(source.includes('const selectedAgent = computed(() => filteredAgentEntries.value.find'),
+  'selected device detail must stay inside the active search and filter result');
+assert.ok(source.includes('watch(filteredAgentEntries, (items) => {'),
+  'selection must move to a visible device or clear when filters hide the current device');
+assert.ok(source.includes('const normalizeTelemetryFields = (status, receivedAt) => {') && source.includes('isTelemetryFresh({ telemetryUpdatedAt: timestamp })'),
+  'initial and live telemetry must share freshness normalization');
+assert.ok(source.includes('const agentMihomoStatus = (item) => {'),
+  'Mihomo status must distinguish unknown from explicitly stopped or unhealthy');
+assert.ok(source.slice(source.lastIndexOf('return {')).includes('agentMihomoStatus'),
+  'the Mihomo status formatter must be exposed to the Vue device-detail template');
+assert.ok(source.includes('invalidateAgentConfigDetail(message.machine_code)'),
+  'binding changes must invalidate cached per-device configuration status');
+assert.ok(source.includes('loadedAt: Date.now()'),
+  'configuration detail must record when the server state was last read');
+assert.ok(agentWorkspace[0].includes('重新读取配置状态'),
+  'configuration detail must allow an explicit refresh after a successful read');
+assert.match(source, /const visibleAgentEntries = computed\(\(\) => filteredAgentEntries\.value\.slice\(0, visibleAgentCount\.value\)\)/,
+  'the device table must retain bounded initial rendering');
+assert.match(source, /const loadAgentConfigDetail = async \(code\) => \{[\s\S]*node\.config\.get/,
+  'configuration status must be read from the authoritative node configuration endpoint');
+assert.match(source, /needsReview: data\.needs_review === true/,
+  'configuration review state must only be displayed when the server explicitly reports it');
+assert.ok(source.includes('appendAgentCommandHistory(code, queued, commandID'),
+  'command events must be recorded even when the device is not in the loaded list');
+assert.ok(source.includes('telemetryUpdatedAtLabel: telemetryUpdatedAt'),
+  'telemetry events must not overwrite the last authenticated heartbeat time');
+assert.ok(agentWorkspace[0].includes('aria-pressed="selectedAgentCode === item.code"'),
+  'device selection must be keyboard-operable through a semantic button');
+assert.ok(agentWorkspace[0].includes("selectedAgent.telemetryStale ? '数据已过期'"),
+  'expired telemetry must not be presented as live zero-valued traffic');
+assert.ok(agentWorkspace[0].includes('最后心跳') && agentWorkspace[0].includes('最后遥测'),
+  'heartbeat and telemetry timestamps must be displayed as separate facts');
+assert.ok(agentWorkspace[0].includes('未授权或待授权'),
+  'the authorization filter label must match the states included by its predicate');
+assert.match(css, /\.agent-workspace-grid[\s\S]*@media\(max-width:760px\)/,
+  'Agent device workspace must adapt to narrow screens');

@@ -10,15 +10,17 @@ downloader = Path("scripts/lib/https-allowlist-download.py").read_text(encoding=
 assert "workflow_dispatch:" in workflow
 assert "version:" in workflow and "type: string" in workflow
 assert "X.Y.Z or vX.Y.Z" in workflow
-assert "publish:" in workflow and "default: false" in workflow
+assert "publish:" in workflow and "default: true" in workflow
 assert "matrix:" in workflow
 assert "agent/Dockerfile" in workflow
 assert "agent/Dockerfile.routeros" in workflow
 assert "linux/amd64,linux/arm64" in workflow
 assert "push: false" in workflow
 assert "push: true" in workflow
-assert "needs: build" in workflow
-assert "needs: stage" in workflow
+assert "needs: build" in workflow  # release_guard must wait for the image build
+assert "needs: [build, release_guard]" in workflow  # staging and offline archives require the release guard
+assert "needs: [stage, archives]" in workflow  # promotion requires staged manifests and verified offline archives
+assert "needs: [promote, archives]" in workflow  # Release creation requires promotion and all archives
 assert "candidate-${{ github.run_id }}-${{ github.run_attempt }}" in workflow
 assert "Promote both staged manifests to release tags" in workflow
 assert "docker buildx imagetools inspect" in workflow

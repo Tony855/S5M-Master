@@ -13,18 +13,18 @@ assert.match(agentMarkup, /连接状态[\s\S]*id="connectionStatus"/,
 assert.doesNotMatch(agentMarkup, /statusDot|Agent 在线|Agent 离线|服务器地址\s*[:：]/,
   'Agent UI must not show a duplicate top-level connection badge or server address field');
 const instanceMarkup = fs.readFileSync('server/web/index.html', 'utf8');
-const instanceStatusMarkup = instanceMarkup.match(/<div class="instance-statuses"[\s\S]*?<\/div>/);
-assert.ok(instanceStatusMarkup, 'Master instance status group must exist');
+const instanceStatusMarkup = instanceMarkup.match(/<div v-if="page === 'instances'" class="agent-workspace">[\s\S]*?<div v-if="page === 'config'">/);
+assert.ok(instanceStatusMarkup, 'Master Agent device workspace must exist');
 assert.match(instanceStatusMarkup[0], /授权状态[\s\S]*item\.authorized \? '已授权'/,
-  'Master instance cards must display authorization state, not registration state');
+  'Master device list must display authorization state, not registration state');
 assert.match(instanceStatusMarkup[0], /连接状态[\s\S]*item\.online \? '在线' : '离线'/,
-  'Master instance cards must display connection state once with a concise label');
+  'Master device list must display connection state once with a concise label');
 assert.doesNotMatch(instanceStatusMarkup[0], /item\.registered|已注册|Agent 在线|Agent 离线/,
-  'Master instance cards must not expose duplicate registration/online badges');
+  'Master device workspace must not expose a separate registration status or duplicate connection badges');
 assert.doesNotMatch(source, /smartdns/i, 'Master UI must not expose retired SmartDNS functionality');
-const helper = source.match(/const isTelemetryFresh = \(node, now = Date\.now\(\)\) => \{[\s\S]*?\n    \};/);
+const helper = source.match(/const isTelemetryFresh = \(node, now = serverNowMilliseconds\(\)\) => \{[\s\S]*?\n    \};/);
 assert.ok(helper, 'dashboard telemetry freshness helper must exist');
-const context = { TELEMETRY_FRESHNESS_MS: 15000 };
+const context = { TELEMETRY_FRESHNESS_MS: 15000, serverNowMilliseconds: () => 1_800_000_000_000 };
 vm.runInNewContext(helper[0] + '\nthis.isTelemetryFresh = isTelemetryFresh;', context);
 const isFresh = context.isTelemetryFresh;
 const now = 1_800_000_000_000;
@@ -37,8 +37,10 @@ assert.equal(isFresh({ last_seen: Math.floor(now / 1000) }, now), false, 'heartb
 assert.equal(isFresh({ telemetrySampledAt: now - 1 }, now), false, 'Agent wall-clock sample time is not trusted');
 assert.equal(isFresh({}, now), false, 'missing receive timestamp is stale');
 
-assert.match(source, /telemetryUpdatedAt: Number\(status\.telemetry_received_at_ms\)/,
+assert.match(source, /Number\(status\.telemetry_received_at_ms\)/,
   'status updates may advance freshness only with the server receive timestamp');
+assert.match(source, /telemetryUpdatedAt: timestamp/,
+  'normalized telemetry must retain the server receive timestamp without substituting heartbeat time');
 assert.doesNotMatch(source, /telemetryUpdatedAt: Number\(lastSeen\)/,
   'heartbeat last_seen must never be copied into telemetry freshness');
 assert.match(source, /!isTelemetryFresh\(node\)/,
@@ -83,6 +85,26 @@ assert.equal(staleFields.downloadSpeed, 0);
 assert.equal(staleFields.uploadTotal, 5000, 'stale telemetry retains cumulative totals');
 assert.equal(staleFields.telemetryStale, true);
 assert.equal(staleFields.telemetryError, 'timeout');
+const expiredFields = normalizeTelemetry({
+  connections: 9, upload_speed: 120, download_speed: 240,
+  telemetry_stale: false
+}, now - 15001);
+assert.equal(expiredFields.telemetryStale, true, 'persisted telemetry older than the receive-time freshness window is stale');
+assert.equal(expiredFields.connections, 0);
+assert.equal(expiredFields.uploadSpeed, 0);
+assert.equal(expiredFields.downloadSpeed, 0);
+
+const mihomoStatusHelper = source.match(/const agentMihomoStatus = \(item\) => \{[\s\S]*?\n    \};/);
+assert.ok(mihomoStatusHelper, 'Agent workspace Mihomo status formatter must exist');
+vm.runInNewContext(mihomoStatusHelper[0] + '\nthis.agentMihomoStatus = agentMihomoStatus;', context);
+const formatMihomoStatus = context.agentMihomoStatus;
+assert.equal(formatMihomoStatus({ online: true }), '状态未知', 'missing Mihomo evidence must remain unknown');
+assert.equal(formatMihomoStatus({ online: true, mihomoProcessReported: true, mihomoRunning: false }), '进程未运行',
+  'an explicit stopped process report must be distinguished from missing evidence');
+assert.equal(formatMihomoStatus({ online: true, mihomoProcessReported: true, mihomoRunning: true }), '进程运行中，API 状态未知',
+  'a running process without API evidence must not be called healthy');
+assert.equal(formatMihomoStatus({ online: true, mihomoProcessReported: true, mihomoRunning: true, mihomoApiReported: true, mihomoApiHealthy: false }), '进程运行中，API 健康检查未通过');
+assert.equal(formatMihomoStatus({ online: false, mihomoProcessReported: true, mihomoRunning: true }), '设备离线，状态未知');
 
 const countsHelper = source.match(/const withRemoteNodeCounts = \(current, nodes\) => \{[\s\S]*?\n    \};/);
 assert.ok(countsHelper, 'shared remote node counters helper must exist');
@@ -178,8 +200,8 @@ assert.equal(commandBranch[0].includes('pendingCommand,') && commandBranch[0].in
   'command events must update both pending and terminal result state in the live instance');
 assert.equal(telemetryBranch[0].includes('online: true'), false, 'telemetry must never mark an Agent online');
 assert.equal(telemetryBranch[0].includes('last_seen:'), false, 'telemetry must never advance heartbeat last_seen');
-assert.equal(telemetryBranch[0].includes('updated_at: telemetryUpdatedAt'), true,
-  'telemetry refreshes the displayed last-report time using the precomputed server receive time');
+assert.equal(telemetryBranch[0].includes('telemetryUpdatedAtLabel: telemetryUpdatedAt'), true,
+  'telemetry refreshes the last-report time without overwriting the authenticated heartbeat time');
 assert.equal(source.includes('updated_at: formatAgentTimestamp(last)'), true,
   'initial Agent list uses authenticated heartbeat time for last report');
 assert.equal(source.includes('updated_at: formatAgentTimestamp(receivedAt)'), true,
