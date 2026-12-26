@@ -399,3 +399,11 @@ html,body{background:var(--bg);color:var(--text)}.layout{background:var(--bg)}
 .agent-proxy-mode-panel>.agent-detail-error{grid-column:1/-1}
 .agent-subscription-note{margin:8px 0 0}
 @media(max-width:760px){.agent-proxy-mode-panel{grid-template-columns:minmax(0,1fr)}.agent-proxy-mode-panel .el-select,.agent-proxy-mode-panel .el-button{width:100%}}
+
+
+.agent-device-select{display:grid;gap:4px;width:100%;padding:0;border:0;background:transparent;text-align:left;color:inherit;font:inherit;cursor:pointer}
+.agent-device-select strong,.agent-device-select small{display:block;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.agent-device-select strong{font-weight:700}
+.agent-device-select small{margin-top:4px;color:var(--theme-sub,var(--sub));font-size:10px}
+.agent-device-select:focus-visible{outline:2px solid var(--theme-brand,#356df3);outline-offset:3px;border-radius:4px}
+.agent-device-table tbody tr:focus-within{background:var(--theme-brand-soft,#edf3ff)}
