@@ -70,7 +70,6 @@
   @media(max-width:760px){
     .layout{min-height:100dvh;min-height:100svh;flex-direction:column;overflow:visible}.aside{width:100%!important;flex:0 0 auto;z-index:2;flex-direction:column;border-bottom:1px solid #273449}
     .logo{font-size:16px;border-bottom:0}.logo:after{display:none}
-    .aside .el-menu{display:flex;overflow-x:auto;gap:4px;padding:0 8px 8px;scrollbar-width:thin}
     .aside .el-menu-item{flex:0 0 auto;height:42px;line-height:42px;margin:0;padding:0 13px!important;border-radius:8px;white-space:nowrap}
     .aside .el-menu-item.is-active{box-shadow:inset 0 -2px #60a5fa;background:#243b60}
 
@@ -693,6 +692,7 @@ html, body, #app {
     box-sizing: border-box;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-x: contain;
+    scrollbar-width: thin;
   }
 
   .aside .el-menu > .el-menu-item,
