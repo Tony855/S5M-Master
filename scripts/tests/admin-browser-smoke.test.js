@@ -348,6 +348,37 @@ function rpcData(type) {
 
 
 
+            const navigationLayout = await page.locator('.aside .el-menu').evaluate(element => {
+              const style = getComputedStyle(element);
+              const rect = element.getBoundingClientRect();
+              return {
+                display: style.display,
+                flexDirection: style.flexDirection,
+                flexWrap: style.flexWrap,
+                overflowX: style.overflowX,
+                scrollbarWidth: style.scrollbarWidth,
+                width: rect.width,
+                right: rect.right
+              };
+            });
+            if (viewport.width <= 760) {
+              assert.equal(navigationLayout.display, 'flex',
+                viewport.name + '/' + theme + ': mobile navigation must remain a flex row');
+              assert.equal(navigationLayout.flexDirection, 'row',
+                viewport.name + '/' + theme + ': mobile navigation must remain horizontally arranged');
+              assert.equal(navigationLayout.flexWrap, 'nowrap',
+                viewport.name + '/' + theme + ': mobile navigation items must stay in one scrollable row');
+              assert.equal(navigationLayout.overflowX, 'auto',
+                viewport.name + '/' + theme + ': mobile navigation must scroll horizontally');
+              assert.equal(navigationLayout.scrollbarWidth, 'thin',
+                viewport.name + '/' + theme + ': mobile navigation must retain its compact scrollbar');
+              assert.ok(navigationLayout.right <= viewport.width + 1,
+                viewport.name + '/' + theme + ': mobile navigation must not extend beyond the viewport');
+            } else {
+              assert.notEqual(navigationLayout.overflowX, 'auto',
+                viewport.name + '/' + theme + ': desktop/tablet navigation must not inherit mobile horizontal scrolling');
+            }
+
             if (item.key === 'dashboard') {
               const dashboardShell = await page.evaluate(() => {
                 const topbar = document.querySelector('.top-bar');
