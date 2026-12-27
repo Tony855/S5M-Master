@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/gorilla/websocket"
 )
 
 var errStoreRestoreInProgress = errors.New("PostgreSQL restore is already in progress")
