@@ -222,3 +222,59 @@ func TestBrowserRPCDeadlineIncludesGlobalSlotWait(t *testing.T) {
 		t.Fatalf("expired queued write executed %d times; want 0", got)
 	}
 }
+
+
+// If a handler returns after its request context has expired, its late
+// response must not race the worker's single deadline/unknown-outcome result.
+func TestBrowserRPCLateHandlerResponseIsSuppressed(t *testing.T) {
+	serverConnCh := make(chan *websocket.Conn, 1)
+	serverDone := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		serverConnCh <- conn
+		<-serverDone
+		_ = conn.Close()
+	}))
+	defer func() {
+		close(serverDone)
+		server.Close()
+	}()
+
+	clientConn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatalf("dial test WebSocket: %v", err)
+	}
+	defer clientConn.Close()
+	var serverConn *websocket.Conn
+	select {
+	case serverConn = <-serverConnCh:
+	case <-time.After(time.Second):
+		t.Fatal("server WebSocket was not upgraded")
+	}
+	eventCtx, cancelEvent := context.WithCancel(context.Background())
+	client := &browserEventClient{conn: serverConn, ctx: eventCtx, cancel: cancelEvent, username: "test-admin"}
+	defer cancelEvent()
+
+	requestCtx, cancelRequest := context.WithCancel(context.Background())
+	cancelRequest()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/test", nil).WithContext(requestCtx)
+	var handlerCalls atomic.Int32
+	(&App{}).runBrowserHTTPHandler(client, "late-handler", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		handlerCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}), req)
+	if got := handlerCalls.Load(); got != 1 {
+		t.Fatalf("handler calls = %d, want 1", got)
+	}
+
+	_ = clientConn.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	var response map[string]any
+	if err := clientConn.ReadJSON(&response); err == nil {
+		t.Fatalf("late handler response must be suppressed, got %#v", response)
+	}
+}
