@@ -1540,3 +1540,13 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 仪表盘浏览器断言覆盖 1440/768px 桌面/平板 top bar 64px、统计卡片 22px padding、桌面 logo spacing；390/320px 手机 top bar 56px、logo padding、统计卡片 14px/13px 和统计数值字号范围。代理筛选触控高度覆盖全部四主题与四视口。
 - 前一 head `3c4661e5e5d27f2200435b62d7ffe2289b30ff7b` 的 Admin Browser Acceptance、Agent Image、Installer Validation、Mihomo DNS Core、Documentation、Source Archive 已通过；S5M-Server CI 与 Multi-Architecture 当时仍在执行。以上结果不代表本批新提交已通过；本批须以新 head 全量 CI 为准。
 - 本批不声称解决真实管理员后台加载慢问题；Chromium 仍为 mock API/WS 验收，真实后端、生产网络和真实设备体验待单独测量。
+
+
+### 批量整改批次 15（2026-12-28，修复仪表盘顶部栏主题级联覆盖）
+
+- 批次 14 最新 head 的 Admin Browser Acceptance 失败。日志明确显示四套主题下桌面/平板 `.top-bar` 的 computed min-height 均为 54px（目标 64px），手机/窄屏均为 54px（目标 56px）；不是浏览器偶发问题，也不是测试 mock 造成。
+- 根因：基础样式 `app.css` 已有桌面 64px、移动端 56px 的分端设计，但后加载的 `admin-theme.css` 桌面基础规则将 `.top-bar` 覆盖为 54px；移动端规则只改 margin/padding，继承了主题层 54px，导致两端均被覆盖。
+- 修复 `admin-theme.css`：桌面/平板主题层显式恢复 `min-height:64px`；`max-width:760px` 手机主题层显式设置 `min-height:56px`，并将移动端 margin-bottom 恢复为 16px。保留桌面/移动端各自 padding、圆角及其他页面布局，不修改 Vue 绑定和主题变量。
+- CSS 修复提交：`721588a694312d3801223bd2e9618f30bd614da9`。
+- 静态回归契约新增针对后加载主题 CSS 的桌面 64px、移动端 56px 断言，防止主题层再次覆盖基础分端值。测试提交：`85a8f464a2ad477f01e40076f3f2ba7020a9fbd5`。
+- 本批仅修复并锁定顶部栏分端尺寸；须以最新 head 的 Chromium Browser Acceptance 和完整 PR CI 结果验收，未通过前不标记关闭。真实设备和真实后端性能验收仍未完成。
