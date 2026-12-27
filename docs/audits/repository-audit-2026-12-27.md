@@ -1571,3 +1571,12 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - Chromium 浏览器测试增加桌面/平板与移动端分别断言：移动端必须为 flex row、nowrap、overflow-x auto、thin scrollbar，且导航容器不得超出视口；桌面/平板不得继承移动端横向滚动。覆盖既有四主题与 1440/768/390/320 视口矩阵。测试提交：`8a657a09dacd922d4955319b29c8889ce84a278e`。
 - 静态 CSS contract 增加旧重复规则缺失断言，并保护唯一权威移动端规则的 nowrap 与 scrollbar 设置。测试提交：`a3ebb001cb661e66b02425921965455c165d3a8d`。
 - 本批尚待最新 head CI 验证；Chromium mock API/WS 测试仍不能替代真实设备验收。真实后台加载慢、后端慢请求/慢 SQL 与 WebSocket 生产链路测量仍未关闭。
+
+### 批量整改批次 18（2026-12-28，修复主题层覆盖的仪表盘统计卡片分端内边距）
+
+- 复核 PR #691 head `dca8cf5342beff947526ad499d5aa05b7e544224` 的 Admin Browser Acceptance #186 失败日志，确认四套主题均出现同一组 computed-style 失败：桌面/平板统计卡片 padding 计算为 `19px`（验收要求 `22px`）；手机/窄屏水平 padding 计算为 `14px`（验收要求 `13px`）。这是后加载主题 CSS 的真实级联覆盖，不是 Chromium 随机波动。
+- 根因：`admin-theme.css` 的桌面主题规则 `.stat-card{padding:19px 20px}` 覆盖 `app.css` 的桌面统计卡片 `22px`；主题文件移动端规则 `.stat-card{padding:14px}` 又覆盖 `app.css` 的移动端 `14px 13px`。四主题都加载同一主题样式文件，因此全部受影响。
+- 已修复 `admin-theme.css`：桌面/平板主题卡片 padding 改为 `22px`；手机/窄屏主题卡片 padding 改为 `14px 13px`。仅恢复已由浏览器验收明确要求的分端值，不调整断点、卡片布局、主题色、交互或 Vue 绑定。
+- CSS 修复提交：`12468c184cbb0cd485ca3bff5ff756f05a119d8f`。
+- 静态 CSS contract 增加后加载主题 CSS 的唯一声明与旧覆盖声明缺失断言，保护桌面/平板和手机/窄屏最终 padding。测试提交：`c889b681f05f79c834c39e95f3f15c9d920a7aac`。
+- 本批尚未由新 head Chromium Browser Acceptance 验收；旧 head 的 Browser Acceptance #186 失败链接为 https://github.com/Tony855/S5M-Master/actions/runs/52180553344 。修复提交后必须以新 head 完整 CI 为准。真实后端加载性能、生产网络与真实设备视觉验收仍未完成。
