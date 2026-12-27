@@ -1894,3 +1894,15 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 下一批 D2 工作：先验证该 CI；若通过，继续补充并发回滚单赢家、授权 revision/撤权竞争、policy review gate 拒绝、runtime capability 变化/过期、事务中途及提交失败原子回滚测试。若失败，按最新日志逐项修复并重跑，不放宽安全断言。
 - D3、全仓回归和 SmartDNS 全量 runtime residual scan 仍未完成；本轮不以局部定向扫描代替全仓结论。
 - 本批仅更新 dev 测试与台账；未合并 main、未修改 PR #674 base、未发布镜像、未部署或触碰真实 Agent。
+
+
+
+### 15.14.38 Batch D2：Rollback V2 修正后 Server CI 通过与覆盖缺口复核（2026-12-27）
+
+- 测试修正提交 `d4fb9314166a1af122fd69a3eb34d4944660214b` 对应 Server CI run `52087966936` 已完成，结论 `success`。唯一 PostgreSQL 17 job 的全部步骤均成功：初始化 PostgreSQL 容器、Checkout 精确源码、Go setup、模块下载、完整 PostgreSQL 17 测试套件、`go vet ./...`、S5M-Server build。由此确认本次测试断言修正通过完整 Server CI；不等同于 D2 全部覆盖完成，也不等同于 PR #674 五项全仓 CI 门禁通过。
+- 本轮复核 `template_rollback_test.go` 当前基础测试：template 成功恢复、缺少当前配置、绑定读取失败 fail-closed、恢复前模板身份留存、独立来源恢复、历史版本缺失、未完成 Apply 拒绝覆盖。现有通用 Apply 测试 `agent_apply_revocation_race_postgres_test.go` 已覆盖 Apply 与代理撤权/ACK 的提交顺序及事务回滚，但不能替代 Rollback V2 handler/use-case 自身在撤权竞争下的测试。
+- Rollback V2 App 用例当前已包含策略复核 gate、授权 revision 读取、可信 runtime capability/平台校验、SERIALIZABLE 事务、历史行锁定复核、Apply snapshot fence、配置/历史/绑定/Generation 同事务提交。代码路径存在不代表这些边界均已有针对回滚入口的回归测试。
+- D2 尚缺的专门测试仍包括：并发回滚竞争及最终 YAML/history/Generation 原子性；回滚准备期间授权 revision 变化或撤权竞争；策略复核 gate 拒绝且无状态变更；runtime capability 在候选生成与事务复核间变化、过期或平台不兼容；事务中途错误与 commit 失败时 YAML/history/binding/Generation 全部回滚；failure receipt、pending/locked 生命周期恢复。
+- 下一批按这些缺口集中补测试，先复用现有 PostgreSQL race/transaction fixture 与注入点，避免重复建设通用 Apply 测试；每个拒绝路径均检查 YAML、history、binding 和 Generation 不发生部分写入。测试覆盖与 Server CI 全部通过后，才将 D2 标记完成并推进 D3。
+- 最新已验证代码提交为 `d4fb9314166a1af122fd69a3eb34d4944660214b`；该 run 验证的是测试修正代码。台账当前 dev 提交及后续新增代码须各自以精确 SHA 对应 CI 结果为准。
+- PR #674 仍保持 Open/Draft，base=`main`，head=`plan/agent-control-plane-dns-isolation`；dev 的 Server CI 成功不作为该 PR head 的 CI 证据。未更改 PR base、未合并 main、未发布镜像、未部署或触碰真实 Agent。
