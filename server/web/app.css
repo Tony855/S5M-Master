@@ -1424,7 +1424,7 @@ html, body, #app {
 .backup-restore-picker{margin-left:0}
 .proxy-load-error{margin:12px 0}
 .proxy-bulk-controls{margin:10px 0 14px;flex-wrap:wrap}
-.proxy-bulk-agent-select{min-width:260px}
+.proxy-bulk-controls .proxy-bulk-agent-select{min-width:260px}
 .proxy-desktop-table{width:100%}
 .proxy-unassigned-label{color:var(--sub)}
 .proxy-delete-action{margin-left:6px}
@@ -1434,7 +1434,7 @@ html, body, #app {
 .proxy-import-dialog{max-width:560px}
 @media(max-width:760px){
   .proxy-bulk-controls{align-items:stretch}
-  .proxy-bulk-agent-select{width:100%;min-width:0}
+  .proxy-bulk-controls .proxy-bulk-agent-select{width:100%;min-width:0}
   .proxy-desktop-table{min-width:720px}
   .node-yaml-card-title{align-items:flex-start}
   .template-selector-toolbar{align-items:stretch}
