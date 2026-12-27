@@ -46,6 +46,28 @@ assert.doesNotMatch(source, /telemetryUpdatedAt: Number\(lastSeen\)/,
 assert.match(source, /!isTelemetryFresh\(node\)/,
   'stale timer must expire live telemetry while heartbeat remains online');
 
+const expireEntriesHelper = source.match(/const expireStaleAgentEntries = \(entries, now, onExpired\) => \{[\s\S]*?\n    \};/);
+assert.ok(expireEntriesHelper, 'Agent heartbeat expiry must be isolated as a testable single-pass helper');
+const expiryContext = { isAgentHeartbeatOnline: (lastSeen, current) => Number(lastSeen) > 0 && current - Number(lastSeen) <= 90 };
+vm.runInNewContext(expireEntriesHelper[0] + '\nthis.expireStaleAgentEntries = expireStaleAgentEntries;', expiryContext);
+const stableEntries = [{ code: 'online', online: true, last_seen: 995, mihomoRunning: true }];
+let expiryCallbacks = 0;
+const unchangedEntries = expiryContext.expireStaleAgentEntries(stableEntries, 1000, () => { expiryCallbacks++; });
+assert.equal(unchangedEntries, stableEntries, 'fresh Agent snapshots retain their original array identity');
+assert.equal(expiryCallbacks, 0, 'fresh Agent rows do not emit expiry callbacks');
+const mixedEntries = [
+  { code: 'fresh', online: true, last_seen: 995, mihomoRunning: true },
+  { code: 'stale', online: true, last_seen: 800, mihomoRunning: true }
+];
+const expiredCodes = [];
+const expiredEntries = expiryContext.expireStaleAgentEntries(mixedEntries, 1000, item => expiredCodes.push(item.code));
+assert.notEqual(expiredEntries, mixedEntries, 'expired rows publish a replacement array');
+assert.deepEqual(expiredCodes, ['stale'], 'expiry callback runs only for stale online rows');
+assert.equal(expiredEntries[0], mixedEntries[0], 'fresh rows retain object identity');
+assert.equal(expiredEntries[1].online, false, 'expired rows transition offline');
+assert.equal(expiredEntries[1].mihomoRunning, false, 'expired rows do not retain a running Mihomo status');
+assert.equal(mixedEntries[1].online, true, 'expiry does not mutate the previous snapshot');
+
 assert.match(source, /if \(eventAtMs < previousAtMs[\s\S]*previous\.lastCommandStatus !== 'queued'\)/,
   'older command events and duplicate queued events must not downgrade a terminal command result');
 assert.match(source, /lastCommandAtMs: eventAtMs/,
