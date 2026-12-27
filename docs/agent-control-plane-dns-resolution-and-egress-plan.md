@@ -1792,3 +1792,16 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 建议下一步将 Repository 的快照创建拆为可复用的 transaction-scoped primitive（接收调用方已开启的 `*sql.Tx`，内部执行现有身份/授权/生命周期/Generation 检查和插入），并保留当前公开方法作为开启 serializable transaction 的包装。再由 Profile Apply repository use-case 在同一事务内更新 node config、template binding 和 Apply snapshot。需要明确事务锁顺序与现有撤权、SaveApprovedNodeConfig、profile delete/bind 路径一致，并补 PostgreSQL 17 并发/故障回滚测试。
 - Profile rollback 不能直接恢复历史 YAML 后结束；它应先读取并校验历史 YAML 与 profile identity，再以相同的 transaction-scoped Apply V2 primitive 创建新 generation，回滚历史记录也要在同一事务中写入。
 - 本轮只完成静态审计和方案入账，没有改业务代码、没有部署或触碰真实 Agent。下一步实施顺序：抽取 transaction-scoped Apply V2 primitive → 先给普通显式 Apply 保持行为不变的回归测试 → 新增 Profile Apply/rollback 原子事务 → 增加失败注入、并发和 generation fence PostgreSQL 测试 → 再接入批量 API/UI。
+
+### 15.14.29 Batch D：Apply V2 transaction-scoped primitive 首轮实现与模板候选生成依赖（2026-12-27）
+
+- 在 `server/internal/persistence/postgres/agent_apply.go` 抽取 `prepareAgentApplySnapshotTx`，并新增导出方法 `PrepareAgentApplySnapshotWithFenceTx(ctx, tx, ...)`。原有 `PrepareAgentApplySnapshot*` API 保留原行为，仍由 Repository 开启 SERIALIZABLE 事务、调用事务级 primitive 并负责 commit；调用方 Tx API 不提交、不回滚调用方事务。
+- `server/internal/app/store.go` 新增 `PrepareAgentApplySnapshotWithFenceTx` Store 转发入口，使用 `*sql.Tx` 让 app 层可在单个事务内组合 Apply Generation、节点 YAML、模板绑定和历史快照。
+- `server/internal/app/agent_apply_revocation_race_postgres_test.go` 新增 PostgreSQL 集成测试：调用方回滚后 Apply Generation 数量为 0；调用方提交后 Generation 持久化且数量为 1。测试使用 SERIALIZABLE 事务，与现有授权版本、saved-draft digest、生命周期心跳、撤权 outbox、设备稳定身份 fence 共用原逻辑。
+- 对应提交：`f68f70ff825330ab2e3cac1e338e87a4acd832e0`（Repository primitive）、`94c2e07467ddf44234612b9725480c6c1c92f1ad`（Store 入口）、`7e70c3b71125ea3631219cd51ea51f366870fa2b`（提交/回滚集成测试）。本节写入时，`7e70c3b` 的 Documentation validation 已通过，Installer Validation 与 Agent image workflow 仍 pending、尚无 jobs；代码和 PostgreSQL 测试尚未由该 head CI 证明通过。
+- 当前普通 Apply 仍通过 `ApplyService.CreateApprovedSnapshot` → `PrepareAgentApplySnapshotWithFence`，因此原有对外调用链没有切换到 Tx API，也没有改变普通 Apply 的提交时机。事务级 API 只供后续原子化 Profile Apply/rollback 使用。
+- 继续审计 `buildNodeConfigCandidateContext`：它固定读取当前 `node_configs` YAML，再通过 `mergeManagedProxySections` 与 Master 动态策略合并；`buildAgentApplyYAML` 还要求已有管理员保存的非空 YAML，并把该 YAML digest 作为 Apply fence。Profile Apply 不能把 Profile YAML 直接写入 `node_configs` 后再调用原 builder，否则会形成先写后建 Generation 的两事务问题，也会使 fence 对比的变成新 YAML 而不是构建候选时审核过的旧草稿。
+- 下一步必须新增纯函数/只读候选构建路径：输入 Profile 不可变版本 YAML，复用 Master 动态代理策略、DNS policy、设备 Secret、平台 runtime capability 合并；同时独立读取并返回当前已批准 node config 的 digest 作为并发 fence。候选生成不得写数据库或清除 policy review gate。若设备没有已保存的批准配置，须明确 fail-closed 返回，不得绕过现有管理员审核流程。
+- Profile Apply 的事务顺序需先锁定并验证 Profile/version（包括 platform_scope 与 Agent 可信 runtime capability），然后在同一个 SERIALIZABLE 事务中以旧 node_config digest 调用 Tx snapshot primitive，再写最终 YAML、调用 `TemplateProfileRepository.BindTx` 写入 template_id/version/source/config_sha256，并记录当前配置历史；任何一步失败整体 rollback。必须确保 profile version 不会在候选构建与提交间被删除或改变，候选 YAML 摘要与绑定摘要完全一致。
+- 当前不实施批量 API/UI：先完成单设备 Profile Apply/rollback 的原子生命周期和 PostgreSQL 集成测试，再以逐设备独立事务实现手动批量应用。一个设备失败不能回滚其他设备，也不能自动选择全部设备。
+- 本轮没有合并、部署、发布镜像或修改真实 Agent。下一阶段：实现只读 Profile 候选构建器及其 DNS/Secret/platform tests；随后实现单设备 Profile Apply 原子事务，再实现 rollback。
