@@ -1862,3 +1862,18 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 继续只在 `Tony855/S5M-Master` 的 `dev` 分支开发，不合并 `main`，不发布镜像、不部署、不重启服务。浏览器 originating context 仍不可用，故 CSS 运行时验收和真实性能数据仍待环境恢复。不得虚报整体完成百分比或性能收益。
 
 **本轮结论：Dashboard 5 秒过期检查由“更新列表后再次统计”改为单次遍历，已提交产品代码和两类回归测试；最终 SHA 的两条 CI 正在等待 Job 启动，验证尚未完成。**
+
+
+### 第二十九轮 CI 失败修正与复验记录（2026-12-27）
+
+- SHA `ca38eeb096e3c173dcc865a5663f0afda7c44ec4` 的 Installer Validation run `52122733184`：
+  - Agent runtime Job `161171339857`：success，Agent 单元测试、Mihomo 生命周期和 SmartDNS 入口缺失检查均通过。
+  - PostgreSQL 17 runner Job `161171339937`：检查时仍在执行。
+  - Native installer Job `161171340104`：失败点为 `node scripts/tests/dashboard-telemetry-freshness.test.js` 的新增断言，实际值为 2，测试期望值为 1。
+- 失败原因已定位：遥测过期不改变 Agent 的 `online` 和既有 `healthy` 状态，只清除过期实时流量/连接数；因此在线且健康的计数仍包含该设备。该行为与原有 `withRemoteNodeCounts` 统计语义一致。
+- 已将错误断言修正为 2，并明确断言说明；未修改产品代码状态语义。
+- 修正提交：`2d26b291f8fcae2d88542469e300ad332e7fc926`；测试文件 Blob：`661183117a08d2db2c931bdf86ae25cc731c1b8a`。
+- 修正 SHA 的 Installer Validation run `52122951413` 已创建；提交台帐更新时仍 pending、尚无 Job。此 run 若被后续台帐提交的并发策略取消，将以最新台帐 SHA 自动触发的 Installer Validation 作为复验结果，不将取消记为通过。
+- S5M-Server CI run `52122661185` 针对产品代码 SHA `791cb5d5` 仍在执行 PostgreSQL 17 完整测试；不能用测试修正提交或台帐提交替代该产品代码 SHA 的 Server CI 结果。
+
+**修正结论：本轮 CI 发现的是新增测试期望值错误，已按原有业务语义修正；完整复验仍待最新 Installer Validation 和 S5M-Server CI 完成。**
