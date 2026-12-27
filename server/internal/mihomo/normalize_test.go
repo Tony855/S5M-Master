@@ -27,7 +27,9 @@ func TestNormalizeAgentProxyConfigCanonicalizesV2NetFakeIPFilter(t *testing.T) {
 	for _, unwanted := range []string{"    - v2net.cc", "    - '*.v2net.cc'", "    - bind.v2net.cc", "    - api.v2net.cc"} {
 		if strings.Contains(got, unwanted) { t.Fatalf("obsolete Fake-IP entry survived (%s):\\n%s", unwanted, got) }
 	}
-	if strings.Count(got, "    - +.v2net.cc") != 1 { t.Fatalf("canonical +.v2net.cc exception must appear exactly once:\\n%s", got) }
+	if strings.Count(got, "    - '+.v2net.cc'") != 1 {
+		t.Fatalf("canonical +.v2net.cc exception must appear exactly once:\n%s", got)
+	}
 	twice, err := NormalizeAgentProxyConfig(got)
 	if err != nil { t.Fatalf("normalize canonical config again: %v", err) }
 	if got != twice { t.Fatalf("v2net Fake-IP normalization is not idempotent:\\n%s", twice) }
