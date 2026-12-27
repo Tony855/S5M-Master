@@ -1069,3 +1069,15 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 3.12 PostgreSQL rollback 错误聚合：当前代码已使用 `rollbackPostgresRestore` 聚合补偿步骤错误，`respondAfterRollback` 仅在回滚完整且恢复记录清理成功时返回原始错误状态；回滚不完整时返回 503 并保持 API fail-closed。仍需最终 PG17 故障注入矩阵验证。
 - 3.18 管理员凭据初始化 psql argv 泄露：已在此前凭据初始化修复中改为安全传递凭据；待最终 Installer Validation 覆盖。
 - 3.19 依赖安全：JWT 已升级并有 token 长度上限；pgx/x/text/x/crypto 是否存在当前可达漏洞，交由新增 govulncheck 结果判定。
+
+
+### 3.66 Server 多架构构建与 Agent 列表性能基准结果
+
+- [S5M-Server Multi-Architecture Image Validation](https://github.com/Tony855/S5M-Master/actions/runs/52149305484) 已通过：在不发布镜像的前提下完成 linux/amd64 与 linux/arm64 Buildx 构建（被测提交 `cb447eaca24244cc0995932360b53618580b9b16`）。
+- [Installer Validation](https://github.com/Tony855/S5M-Master/actions/runs/52148968366) 已通过；Agent 列表 handler benchmark 实测（Intel Xeon Platinum 8573C、Go 1.23.12）：
+  - 30 台：0.716 ms/op，141,589 B/op，2,520 allocs/op。
+  - 100 台：1.579 ms/op，463,106 B/op，8,159 allocs/op。
+  - 500 台：5.534 ms/op，2,649,636 B/op，40,642 allocs/op。
+  - 1,000 台：11.438 ms/op，5,697,084 B/op，81,230 allocs/op。
+- 该结果是 Server handler 微基准，不是浏览器首屏或实际网络 API 耗时；管理页仍只初始渲染 30 条，其余数据用于搜索/过滤。不能仅凭此数据宣称用户报告的整页加载慢已解决。
+- 当前最新代码提交 `db69798265b102e96e88e8159781cbaea4c5af16` 的 PostgreSQL 17 普通完整测试已通过；Race Detector 正在运行。最新工作流配置/台帐提交 SHA `813721a895b59323828b3f7fdd21304262412b19` 的 Server CI 与 Installer Validation 正在排队/运行。
