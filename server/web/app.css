@@ -1444,7 +1444,7 @@ html, body, #app {
 }
 @media(max-width:600px){
   .config-node-select{width:100%;min-width:0}
-  .node-config-toolbar>.el-button{width:100%;min-height:40px}
+  .node-config-toolbar>.el-button{width:100%}
   .node-config-action-button{width:100%;min-height:42px}
   
   .proxy-empty-state{padding:16px 10px}
