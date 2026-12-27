@@ -392,9 +392,9 @@ func (a *App) rollbackMihomoTemplateProfile(ctx context.Context, machineCode str
 	).Scan(&latestHistoryID); err != nil || latestHistoryID != historyID {
 		return nil, fmt.Errorf("节点历史配置在回滚期间发生变化，请重新加载后重试")
 	}
-	if lockedYAML != previousYAML || lockedVersionNumber != previousVersion ||
+	if lockedYAML != previousYAML || lockedVersionNumber != historyVersion ||
 		strings.TrimSpace(lockedSource) != previousSource ||
-		strings.TrimSpace(lockedTemplateID) != previousTemplateID || lockedVersionNumber != historyVersion {
+		strings.TrimSpace(lockedTemplateID) != strings.TrimSpace(lockedTemplateIDForHistory(previousSource, previousTemplateID)) {
 		return nil, fmt.Errorf("待恢复的历史配置在回滚期间发生变化，请重新加载后重试")
 	}
 
