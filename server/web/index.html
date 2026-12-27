@@ -551,8 +551,8 @@
             <summary><span>高级配置 · 完整 Mihomo YAML</span><small>代理规则、DNS 策略、路由、端口及自定义字段</small></summary>
             <div class="node-config-section-body">
               <p class="section-hint">这里是当前节点完整配置的原文编辑区。手动修改不会自动保存；请检查 YAML 格式，再点击下方保存。代理授权或路由规则变化只会标记此节点配置待复核，不会自动覆盖或应用；请检查候选规则并显式保存完整 YAML 后再 Apply。</p>
-              <div v-if="configLoading" class="empty-state" role="status" class="node-config-load-state">正在读取所选节点的 YAML 配置…</div>
-              <div v-else-if="configLoadError" class="empty-state error-state" role="alert" class="node-config-load-state">
+              <div v-if="configLoading" class="empty-state node-config-load-state" role="status">正在读取所选节点的 YAML 配置…</div>
+              <div v-else-if="configLoadError" class="empty-state error-state node-config-load-state" role="alert">
                 节点配置读取失败：{{ configLoadError }}
                 <div class="admin-retry-action"><el-button size="small" type="primary" @click="loadNodeConfig" :loading="configLoading">重试读取</el-button></div>
               </div>
@@ -565,7 +565,7 @@
             <el-button type="warning" :loading="retryingNodeConfigSync" @click="retryNodeConfigSync">检查所有节点候选策略</el-button>
           </div>
           <p class="section-hint node-config-spaced">保存只更新当前节点的配置草稿，不会创建 Apply generation。只有保存并回读验证成功后，才能单独点击“应用配置”创建不可变快照；Agent 普通 config.request 只会恢复 pending 快照或报告当前 generation 不变，不会自动应用草稿。每个机器码独立保存，未保存配置的节点不会回退到全局 YAML。</p>
-          <details class="node-config-section" class="node-config-spaced">
+          <details class="node-config-section node-config-spaced">
             <summary><span>同步说明与故障恢复</span><small>用于重新检查授权和路由变化</small></summary>
             <div class="node-config-section-body">
               <p class="import-note">检查操作会重新生成候选规则并标记有变化的节点待复核；不会覆盖已保存 YAML，也不会自动 Apply。请逐个打开待复核节点，检查并显式保存完整配置。</p>
