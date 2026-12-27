@@ -176,6 +176,13 @@ rules:
 	if err := yaml.Unmarshal([]byte(got), &config); err != nil {
 		t.Fatalf("decode Apply YAML: %v", err)
 	}
+	deviceSecret, err := app.getOrCreateMihomoSecret("agent_mihomo_secret_" + machineCode)
+	if err != nil {
+		t.Fatalf("read generated device Secret: %v", err)
+	}
+	if config["secret"] != deviceSecret {
+		t.Fatalf("Apply Secret = %#v, want per-device Secret", config["secret"])
+	}
 	proxies, ok := config["proxies"].([]any)
 	if !ok || len(proxies) != 1 {
 		t.Fatalf("Apply proxy inventory = %#v, want exactly one DB-authorized proxy", config["proxies"])
