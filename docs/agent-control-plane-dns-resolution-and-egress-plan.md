@@ -1957,3 +1957,12 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 已确认本轮剩余专项仍未闭环：①回滚候选构建后至 Generation fence 之间的授权 revision 变化/撤权竞争；②数据库事务 commit 阶段失败时 YAML、history、binding、Generation 全部回滚；③Failure Receipt 从 pending/failed 到清除/恢复的可继续 Apply 路径；④Locked 状态进入、保持及解除/恢复路径。配置写入失败、绑定写入失败、runtime capability 变化竞态测试均等待上述精确 SHA 的 CI 结果。
 - 为避免虚构测试结果，本轮没有在未验证数据库触发点和生命周期语义前盲目追加测试，也没有提前进入 D3。下一批将把授权 revision fence 与 deferred-constraint commit-failure 故障注入优先合并为一批 PostgreSQL 测试；Receipt/Locked 生命周期随后以真实状态转换和现有 Agent 事件处理逻辑为依据补齐。
 - PR #674 仍为 Open/Draft，base=`main`、head=`plan/agent-control-plane-dns-isolation`、head SHA=`a89c25fef2d264b093e698eec55b135bedf4858d`；未更改 PR、未合并 main。未发布镜像、未部署或触碰真实 Agent。
+
+
+### 15.14.44 Batch D2：配置/绑定写入故障注入测试完整 CI 通过（2026-12-27）
+
+- 状态更正：15.14.43 记录时，`dbcd5bf286767dad3569836486a4fd13155d0fe9` 对应 run `52089687578` 仍在运行；随后已完成，最终结论为 `success`。唯一 job `PostgreSQL 17 tests, vet, and build` 成功，完整 PostgreSQL 17 测试、`go vet`、S5M-Server build 及清理步骤全部成功。
+- 因此 `TestRollbackNodeTemplateRollsBackGenerationAndHistoryWhenConfigWriteFails` 与 `TestRollbackNodeTemplateRollsBackConfigAndGenerationWhenBindingWriteFails` 两项事务原子性故障注入测试已在精确代码 SHA `dbcd5bf286767dad3569836486a4fd13155d0fe9` 上通过完整 Server CI。
+- runtime capability 变化竞态测试提交 `6b73e8200f004ddfb0bcacd853d375b196b0c777` 对应 run `52089838307` 已从 pending 进入 `in_progress`；当前正在初始化 PostgreSQL 容器，checkout、Go setup、完整测试、vet、build 尚未完成，继续等待精确 SHA 验证。
+- 本次台账提交为 `e99fb065c7e5271f8713d81f8e084c1e62b4868f`；该 SHA 是文档台账提交，不是上述业务测试的被测 SHA。当前 dev HEAD 更新为该台账提交。
+- D2 剩余：Rollback V2 授权 revision/撤权竞态、commit failure、Failure Receipt 清除后的恢复、Locked 生命周期。D2 未完成，不启动 D3。
