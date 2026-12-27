@@ -14,6 +14,30 @@ import (
 )
 
 
+func TestMergeManagedProxySectionsKeepsGeneratedPerDeviceSecret(t *testing.T) {
+	custom := `secret: shared-template-secret
+mode: rule
+`
+	generated := `secret: device-specific-secret
+mode: rule
+proxies: []
+proxy-groups: []
+rules:
+  - MATCH,REJECT
+`
+	got, err := mergeManagedProxySections(custom, generated)
+	if err != nil {
+		t.Fatalf("mergeManagedProxySections: %v", err)
+	}
+	var config map[string]any
+	if err := yaml.Unmarshal([]byte(got), &config); err != nil {
+		t.Fatalf("decode merged YAML: %v", err)
+	}
+	if config["secret"] != "device-specific-secret" {
+		t.Fatalf("merged Secret = %#v, want the generated per-device Secret", config["secret"])
+	}
+}
+
 func TestMergeManagedProxySectionsRejectsUnmanagedProxyProviderInventory(t *testing.T) {
 	generated := `mode: rule
 proxies:

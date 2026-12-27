@@ -247,6 +247,7 @@ func TestValidateMihomoTemplateRejectsUnsafeDNSAndRoutes(t *testing.T) {
 		{name: "hostname bootstrap", yaml: strings.Replace(defaultMihomoTemplate, "tls://223.5.5.5", "tls://dns.alidns.com", 1)},
 		{name: "duplicate DNS key", yaml: strings.Replace(defaultMihomoTemplate, "  enable: true", "  enable: true\n  enable: false", 1)},
 		{name: "LAN exposure", yaml: strings.Replace(defaultMihomoTemplate, "allow-lan: false", "allow-lan: true", 1)},
+		{name: "device secret in public template", yaml: strings.Replace(defaultMihomoTemplate, "allow-lan: false", "allow-lan: false\nsecret: shared-template-secret", 1)},
 		{name: "public DNS listener", yaml: strings.Replace(defaultMihomoTemplate, "127.0.0.1:5353", "0.0.0.0:5353", 1)},
 		{name: "public controller listener", yaml: strings.Replace(defaultMihomoTemplate, "127.0.0.1:8088", "0.0.0.0:8088", 1)},
 	}

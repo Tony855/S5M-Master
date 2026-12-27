@@ -923,6 +923,11 @@ func mergeManagedProxySections(customYAML, generatedYAML string) (string, error)
 	if err := yaml.Unmarshal([]byte(generatedYAML), &generatedDoc); err != nil {
 		return "", fmt.Errorf("生成的 YAML 无效: %w", err)
 	}
+	// Device-local controller credentials are never template-owned. The generated
+	// per-Agent secret must override any stale/custom value in the saved YAML.
+	if secret, ok := generatedDoc["secret"]; ok {
+		customDoc["secret"] = secret
+	}
 	// The top-level Mihomo mode is managed: generated rules (including the
 	// terminal MATCH policy) are only authoritative when Mihomo evaluates rules.
 	if value, ok := generatedDoc["mode"]; ok {

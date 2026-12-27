@@ -19,7 +19,7 @@ import (
 
 // defaultMihomoTemplate is shown when no draft has been saved yet. It is a
 // safe starter template based on the project's generated configuration shape.
-// Replace the example proxy endpoint and secret before applying it to a node.
+// The Master injects device-specific secrets and dynamic proxy policy when building an Apply candidate.
 const defaultMihomoTemplate = `# Fail-closed starter: no public proxy listener
 allow-lan: false
 mode: rule
@@ -27,7 +27,6 @@ log-level: info
 find-process-mode: strict
 ipv6: true
 external-controller: 127.0.0.1:8088
-secret: "REPLACE_WITH_A_UNIQUE_RANDOM_SECRET"
 profile:
   store-selected: true
   store-fake-ip: true
@@ -525,10 +524,6 @@ func (a *App) handleApplyMihomoTemplate(w http.ResponseWriter, r *http.Request) 
 	var cfg map[string]any
 	if err := yaml.Unmarshal([]byte(template), &cfg); err != nil {
 		writeErr(w, http.StatusBadRequest, "模板 YAML 无效")
-		return
-	}
-	if secret, ok := cfg["secret"].(string); !ok || strings.TrimSpace(secret) == "" {
-		writeErr(w, http.StatusBadRequest, "应用到节点的完整配置必须包含非空 secret")
 		return
 	}
 	if _, ok := cfg["tun"]; !ok {
