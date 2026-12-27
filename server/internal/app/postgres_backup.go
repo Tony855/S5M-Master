@@ -377,13 +377,13 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	defer releaseStoreAccess()
 
 	restoreJournal := postgresRestoreJournal{
-		Version: postgresRestoreJournalVersion,
-		TargetDatabase: targetName,
-		AppUsername: appUser,
-		CandidateDatabase: tempName,
-		RetainedDatabase: backupName,
-		Stage: "prepared",
-		UpdatedAt: time.Now().UTC(),
+		Version:            postgresRestoreJournalVersion,
+		TargetDatabase:     targetName,
+		AppUsername:        appUser,
+		CandidateDatabase:  tempName,
+		RetainedDatabase:   backupName,
+		Stage:              "prepared",
+		UpdatedAt:          time.Now().UTC(),
 	}
 	if err := writePostgresRestoreJournal(a.cfg.BackupDir, restoreJournal); err != nil {
 		writeErr(w, http.StatusServiceUnavailable, "无法持久化数据库恢复状态；已取消恢复")
@@ -434,13 +434,7 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		respondAfterRollback(http.StatusServiceUnavailable, "持久化数据库恢复阶段失败；已取消恢复", rollbackErr)
 		return
 	}
-	if err := updateRestoreJournal("original_connections_disabled"); err != nil {
-		rollbackErr := rollbackPostgresRestore(recoverDatabase, reopenStore,
-			postgresRestoreRecoveryStep{stage: "re-enable original database after journal failure", statement: "ALTER DATABASE " + qTarget + " WITH ALLOW_CONNECTIONS true"},
-		)
-		respondAfterRollback(http.StatusServiceUnavailable, "持久化数据库恢复阶段失败；已取消恢复", rollbackErr)
-		return
-	}
+
 	var active int
 	if err := restoreConn.QueryRowContext(ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE datname=$1 AND pid<>pg_backend_pid()", targetName).Scan(&active); err != nil || active != 0 {
 		rollbackErr := rollbackPostgresRestore(recoverDatabase, reopenStore,
