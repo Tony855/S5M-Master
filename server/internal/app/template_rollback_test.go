@@ -10,7 +10,7 @@ import (
 
 func newTemplateRollbackTestApp(t *testing.T) (*App, func()) {
 	t.Helper()
-	store, err := OpenStore(filepath.Join(t.TempDir(), "template-rollback.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "template-rollback.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
