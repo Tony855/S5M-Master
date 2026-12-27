@@ -55,6 +55,21 @@ assert "@media(max-width:760px){.layout{width:100%;min-width:0;flex-direction:co
 assert ".aside{width:100%!important;min-width:0;flex:0 0 auto!important" in theme_css, "mobile theme must let the sidebar span the viewport instead of retaining its desktop width"
 assert ".main{width:100%;min-width:0;flex:1 1 auto}" in theme_css, "mobile theme must keep the main content full width"
 
+# Desktop and mobile dashboard shell sizing must be owned by the final cascade rules.
+assert '.top-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:64px' in css, "desktop dashboard top bar must retain its 64px minimum height"
+assert '.stat-card{position:relative;overflow:hidden;padding:22px;}' in css, "desktop dashboard cards must retain 22px padding"
+assert '.logo{font-size:20px;letter-spacing:-.7px;padding-top:28px}' in css, "desktop logo top spacing must remain explicit"
+assert '.top-bar{min-height:56px;padding:8px 10px;margin-bottom:16px' in css, "mobile dashboard top bar must retain its authoritative sizing"
+assert '.logo{padding:13px 16px 10px}' in css, "mobile logo must retain its authoritative padding"
+assert '.stat-card{padding:14px 13px;border-radius:13px}' in css, "mobile dashboard cards must retain compact padding"
+assert '.stat-value{font-size:clamp(19px,5.6vw,24px)' in css, "mobile dashboard metric values must use responsive sizing"
+for obsolete in (
+    '.logo{padding:13px 16px;font-size:16px;border-bottom:0}',
+    '.top-bar{margin-bottom:18px;padding-bottom:12px;min-height:42px}',
+    '.stat-card{padding:15px}.stat-title{margin-bottom:10px}.stat-value{font-size:22px}',
+):
+    assert obsolete not in css, f"shadowed mobile dashboard declarations must be removed: {obsolete}"
+
 # Dashboard metric sections keep node health separate from traffic telemetry.
 assert 'aria-labelledby="dashboard-node-metrics-title"' in html, "node metric section is missing"
 assert 'aria-labelledby="dashboard-traffic-metrics-title"' in html, "traffic metric section is missing"
