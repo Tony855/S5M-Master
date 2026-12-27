@@ -16,6 +16,12 @@ const themes = ['light', 'dark', 'soft', 'ocean'];
   fs.mkdirSync(artifactDir, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
+  await page.addInitScript(() => {
+    const theme = new URL(window.location.href).searchParams.get('theme');
+    if (['light', 'dark', 'soft', 'ocean'].includes(theme)) {
+      localStorage.setItem('s5m_admin_theme', theme);
+    }
+  });
   const pageErrors = [];
   const failedRequests = [];
   page.on('pageerror', error => pageErrors.push(error.message));
@@ -34,10 +40,7 @@ const themes = ['light', 'dark', 'soft', 'ocean'];
     for (const viewport of viewports) {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       for (const theme of themes) {
-        await page.addInitScript(value => {
-          localStorage.setItem('s5m_admin_theme', value);
-        }, theme);
-        await page.goto(baseURL, { waitUntil: 'networkidle' });
+        await page.goto(`${baseURL}?theme=${theme}`, { waitUntil: 'networkidle' });
         await page.locator('.login-wrap').waitFor({ state: 'visible' });
         await page.getByText('欢迎登录', { exact: true }).waitFor();
         await page.locator('input[placeholder="账号 (默认 admin)"]').waitFor({ state: 'visible' });
@@ -66,7 +69,7 @@ const themes = ['light', 'dark', 'soft', 'ocean'];
     }
 
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.goto(baseURL, { waitUntil: 'networkidle' });
+    await page.goto(`${baseURL}?theme=light`, { waitUntil: 'networkidle' });
     await page.locator('input[placeholder="密码"]').fill('intentionally-invalid');
     await page.getByRole('button', { name: /登\s*录/ }).click();
     await page.getByText('浏览器验收模拟凭据无效', { exact: true }).waitFor({ timeout: 5000 });
