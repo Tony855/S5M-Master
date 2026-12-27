@@ -171,7 +171,7 @@ Agent 中有若干固定命令调用使用 `exec.Command` 而非 `exec.CommandCo
 **代码证据：** `server/internal/app/postgres_backup.go`、`server/internal/app/store_lifecycle.go`、`server/internal/app/restore_test.go`、`server/internal/app/store_lifecycle_test.go`。
 
 
-### 3.13 Agent Mihomo 配置校验子进程无超时，可能永久占用配置事务锁（P1，已确认，未修复）
+### 3.13 Agent Mihomo 配置校验子进程无超时，可能永久占用配置事务锁（P1，已确认，已修复，待 CI）
 
 复核 Agent 控制面动态路由刷新与配置 Apply 的共用锁后，确认存在可导致配置控制面永久阻塞的生命周期风险：
 
@@ -190,7 +190,9 @@ Agent 中有若干固定命令调用使用 `exec.Command` 而非 `exec.CommandCo
 - 区分命令超时、context 取消和校验失败，超时后不得提交候选配置或提前更新配置 hash；沿用现有 fail-closed/Locked 语义。
 - 增加测试：模拟永不返回的 Mihomo 校验命令、等待锁期间取消、WebSocket 断线清理、重连不累积 goroutine，以及 Apply/回滚在超时后仍可取得配置锁。
 
-**代码证据：** `agent/main.go` 中 `refreshCentralRouteExclusions`、`refreshAndApplyCentralRouteExclusions`、`mergeConfigWithCentralURLLocked`、`runAgentRouteRefreshLoop`、`runAgentWebSocketSession`。
+**修复内容：** 将全局配置锁等待改为可取消的 `TryLock` 轮询；配置锁等待最多 90 秒并尊重会话取消；Mihomo `-t` 校验统一使用 `exec.CommandContext`，最长 45 秒；新内核 `-v` 自检限制为 10 秒；动态路由刷新将会话 context 传入锁等待和校验过程；WebSocket 会话退出时取消并等待路由刷新 goroutine 与遥测 goroutine 全部结束。新增锁取消、校验超时和路由刷新退出回归测试。
+
+**代码证据：** `agent/main.go` 中 `refreshCentralRouteExclusionsContext`、`refreshAndApplyCentralRouteExclusionsContext`、`mergeConfigWithCentralURLLockedContext`、`validateMihomoConfigWithContext`、`runAgentRouteRefreshLoop`、`runAgentWebSocketSession`。
 
 
 ### 3.14 CI 验证覆盖边界（验证缺口，不是产品代码缺陷）
@@ -338,7 +340,7 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 | AUDIT-STATUS-001 | Agent 列表 API 和前端状态对象仍保留独立 registered 字段 | 已确认并已修复，待 CI | 后端响应和前端状态对象只保留 authorized |
 | AUDIT-STATUS-002 | 代理授权选择器展示未授权设备，且仍使用“已注册”措辞 | 已确认并已修复，待 CI | 仅列出 authorized=true 的设备并统一文案 |
 | AUDIT-ARCH-001 | Agent 主入口文件过大 | 维护性风险，非已确认缺陷 | 评估是否影响审计/测试，不做无必要重构 |
-| AUDIT-PROC-001 | Agent Mihomo 动态路由与配置 Apply 使用无超时的校验子进程，并持有全局配置锁；路由刷新 goroutine 未在会话退出时等待结束 | P1，已确认，未修复 | 为关键子进程和锁等待增加 deadline/cancel，等待 goroutine 退出并补挂起/重连测试 |
+| AUDIT-PROC-001 | Agent Mihomo 动态路由与配置 Apply 使用无超时的校验子进程，并持有全局配置锁；路由刷新 goroutine 未在会话退出时等待结束 | P1，已确认并已修复，待 CI | 验证 45 秒子进程 deadline、90 秒可取消锁等待、断线清理和重连不累积 goroutine |
 | AUDIT-WS-001 | 长连接和慢 RPC 交互 | 需要更深入审计 | 检查读写协程、事件队列、锁顺序、断线清理和重连 |
 | AUDIT-WS-002 | Browser RPC 客户端 15 秒超时、服务端 30 秒超时；客户端超时不取消服务端 job | P2，已确认协议超时不一致，副作用范围待量化 | 对齐超时/取消语义并验证写操作幂等性和超时竞态 |
 | AUDIT-DB-001 | 数据库恢复事务/锁/清理 | 需要更深入审计 | 覆盖每个失败分支及并发恢复测试 |
