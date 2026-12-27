@@ -2045,3 +2045,10 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 纠正执行记录：同一业务代码曾在中间 SHA `18ae086ee67bea3719bc7fdb51086810ba209f11` 触发 run `52095984482`，因提交序列化时 Go 反引号被转义而在测试阶段失败；该中间 SHA 已从 dev 分支历史替换，不作为当前实现依据。修正后的代码树 SHA `fc28ffed7a82146f520896c9c8b17bf5d0ab1fc0` 对应 run `52096048488` 仍在运行，但该 SHA 缺少本台账 D2 结项记录；最终验收仍以 `54008eb` 对应 run 为准。
 - 当前 D3 仍未完成：前端仍需从旧 Browser WebSocket `mihomo.template.*` 调用迁移到 Profile REST API，补充多模板选择/创建管理、平台兼容的设备筛选、多设备勾选和逐设备结果展示；随后补充 UI/API 回归并验证完整 CI。
 - 未合并 main，未修改 PR #674，未发布镜像，未部署或触碰真实 Agent。
+
+
+### 15.14.52 Batch D3：批量 Apply 测试模板安全基线夹具修正（2026-12-27）
+
+- 首轮 PostgreSQL 17 测试发现批量成功路径的 fixture 复用了 Rollback 测试的最小历史 YAML（仅含 `log-level`），不满足当前强制 Mihomo DNS 安全策略，因此服务端正确拒绝该模板；测试预期成功的前提不成立。
+- 已将批量测试的 default Profile v7 fixture 替换为仓库现有且通过安全校验的 `defaultMihomoTemplate`，不修改生产校验逻辑、不降低 DNS/模板安全要求。部分失败设备仍使用“缺少已批准配置”作为独立失败场景。
+- 修正代码将与台账通过一次 Git tree/commit 批量提交；后续以修正后的最终 SHA 对应 PostgreSQL 17、Vet、Build 完整 CI 作为 D3 API 验收依据。旧中间 SHA 的失败不作为最终代码结论。

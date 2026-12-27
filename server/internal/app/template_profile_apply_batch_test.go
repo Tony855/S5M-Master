@@ -15,6 +15,15 @@ func TestApplyMihomoTemplateProfileBatchKeepsDeviceResultsIndependent(t *testing
 	a, cleanup := newTemplateRollbackTestApp(t)
 	defer cleanup()
 
+	// The rollback fixture seeds a minimal historical YAML for its own tests.
+	// Batch Apply must use a complete policy-valid immutable Profile version.
+	if _, err := a.store.db.Exec(
+		"UPDATE mihomo_template_profile_versions SET yaml_text=$1, sha256=$2 WHERE template_id='default' AND version=7",
+		defaultMihomoTemplate, hashConfig(defaultMihomoTemplate),
+	); err != nil {
+		t.Fatalf("replace default profile fixture with a policy-valid template: %v", err)
+	}
+
 	if _, err := a.store.db.Exec(
 		"INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES('node-a',?,CURRENT_TIMESTAMP)",
 		"mixed-port: 7890\n",
