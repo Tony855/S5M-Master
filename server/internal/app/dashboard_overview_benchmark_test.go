@@ -29,7 +29,7 @@ func BenchmarkDashboardOverviewHandler(b *testing.B) {
 			settings["agent_token"] = "dashboard-global-token"
 			codes := make([]string, fleetSize)
 			for i := range codes {
-				code := fmt.Sprintf("DASH%012d", i)
+				code := fmt.Sprintf("%016x", i)
 				codes[i] = code
 				settings["agent_machine_"+code] = "dedicated-" + code
 				settings["agent_lastseen_"+code] = now
