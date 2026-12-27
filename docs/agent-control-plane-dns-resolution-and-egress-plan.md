@@ -1370,3 +1370,11 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 新增测试确认最终顺序为 v2net suffix、Master Bootstrap IPv4/IPv6 例外、普通 MATCH 规则。
 - 候选最终的 `NormalizeAgentProxyConfig` 仍会再次规范化并确保 v2net suffix 是第一条规则。
 - 最新提交：实现 `a68648614ccaff97bfeb1cfb0e66e5b42be9b5b5`；测试 `d5e927fc1e528a6a9ec32abb7d143456808c0b8b`。
+
+
+#### 15.13.11 Bootstrap 默认值单一代码来源
+
+- `server/internal/mihomo/normalize.go` 原先另有两处 223.5.5.5/223.6.6.6 fallback 硬编码；现改为调用 `mihomodns.DefaultBootstrapResolvers()`，与 Master 设置 parser 和配置生成共用同一默认值来源。
+- `server/internal/app/template.go` 的内置 starter template 仍展示原默认 Bootstrap 值和对应规则，作为可编辑模板的初始示例；最终 Agent 候选会由 `ApplyWithDNSSettings` 覆盖字段、重建 Bootstrap DIRECT 规则。该模板展示层在 Batch D 默认模板审计中继续核对，不将其当作运行时权威来源。
+- Agent Linux/RouterOS 镜像首启模板保留独立 Bootstrap fallback，符合“首启 fallback 与获批后 Master 运行配置分阶段”的设计。
+- 共享默认值提交：`14215b62204feaa860cf310205b67cd29e2354ee`。
