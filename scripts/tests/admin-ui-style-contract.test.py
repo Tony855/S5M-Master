@@ -318,7 +318,7 @@ def extract_css_blocks(source: str, marker: str) -> list[str]:
 
 mobile_template_blocks = extract_css_blocks(css, "@media(max-width:760px)")
 assert any(
-    re.search(r"\\.template-node-select\\s*\\{[^}]*width:\\s*100%;\\s*min-width:\\s*0", block)
+    re.search(r"\.template-node-select\s*\{[^}]*width:\s*100%;\s*min-width:\s*0", block)
     for block in mobile_template_blocks
 ), "template selector full-width override must remain scoped to the mobile breakpoint"
 assert "@media(max-width:680px)" in css and ".template-version-row,.template-node-row{align-items:stretch;flex-direction:column;gap:10px}" in css, "mobile template cards must stack their node content"
