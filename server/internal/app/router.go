@@ -19,6 +19,8 @@ import (
 type App struct {
 	cfg    Config
 	store  *Store
+	// afterRollbackCandidateBuilt is a deterministic concurrency-test seam; nil in production.
+	afterRollbackCandidateBuilt func(context.Context, string) error
 	hostIsolationMu sync.Mutex
 	jwtKey []byte
 	loginLimiter loginAttemptLimiter
