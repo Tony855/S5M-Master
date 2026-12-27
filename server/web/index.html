@@ -13,9 +13,9 @@
   <div v-if="!token" class="login-wrap">
     <div class="login-card">
       <div class="login-brand"><span class="login-mark">S5</span><div><div class="login-title">S5M Proxy</div><div class="login-subtitle">安全代理与实例管理平台</div></div></div><div class="login-divider"></div><div class="login-welcome">欢迎登录</div><div class="login-caption">使用管理员账号继续</div>
-      <el-input v-model="loginUser" placeholder="账号 (默认 admin)" autocomplete="username" inputmode="text" autocapitalize="off" spellcheck="false" style="margin-bottom: 20px;" @keydown.enter="handleLoginEnter"></el-input>
-      <el-input v-model="loginPass" type="password" placeholder="密码" show-password autocomplete="current-password" inputmode="text" autocapitalize="off" spellcheck="false" style="margin-bottom: 25px;" @keydown.enter="handleLoginEnter"></el-input>
-      <el-button type="primary" style="width: 100%; height: 40px; font-size: 16px;" @click="doLogin" :loading="loggingIn">登 录</el-button>
+      <el-input class="login-user-input" v-model="loginUser" placeholder="账号 (默认 admin)" autocomplete="username" inputmode="text" autocapitalize="off" spellcheck="false" @keydown.enter="handleLoginEnter"></el-input>
+      <el-input class="login-password-input" v-model="loginPass" type="password" placeholder="密码" show-password autocomplete="current-password" inputmode="text" autocapitalize="off" spellcheck="false" @keydown.enter="handleLoginEnter"></el-input>
+      <el-button class="login-submit-button" type="primary" @click="doLogin" :loading="loggingIn">登 录</el-button>
     </div>
   </div>
 
@@ -198,7 +198,7 @@
             <span>代理列表 (共 {{ proxies.length }} 个，当前分组 {{ filteredProxies.length }} 个)</span>
             <div>
               <el-button size="small" :disabled="!filteredProxies.length || loadingProxies" @click="toggleSelectAllFilteredProxies">{{ allFilteredProxiesSelected ? '取消全选当前分组' : '全选当前分组' }}</el-button>
-              <el-button size="small" type="primary" style="margin-right: 10px;" @click="showImport = true">批量导入</el-button>
+              <el-button size="small" type="primary" class="proxy-import-button" @click="showImport = true">批量导入</el-button>
               <el-button size="small" type="success" @click="openCreateProxy">新增节点</el-button>
             </div>
           </div>
@@ -651,7 +651,7 @@
 
         <section class="card-panel">
           <div class="card-title">节点模板状态与恢复</div>
-          <div class="template-node-toolbar" style="flex-wrap:wrap;">
+          <div class="template-node-toolbar">
             <el-button size="small" @click="selectAllTemplateNodes" :disabled="templateBusy || !templateEligibleNodes.length">全选符合平台范围的设备</el-button>
             <el-button size="small" @click="clearTemplateNodeSelection" :disabled="templateBusy || !templateSelectedNodeCodes.length">清空选择</el-button>
             <span class="section-hint">已选择 {{ templateSelectedNodeCodes.length }} 台；符合平台范围且已授权 {{ templateEligibleNodes.length }} 台</span>
@@ -673,7 +673,7 @@
               </div>
             </div>
           </div>
-          <div v-if="templateBatchResults.length" class="template-node-list" style="margin-top:14px;">
+          <div v-if="templateBatchResults.length" class="template-node-list template-batch-results">
             <div class="subsection-heading">最近一次批量 Apply 结果</div>
             <div v-for="item in templateBatchResults" :key="item.machine_code" class="template-node-row">
               <strong>{{ item.machine_code }}</strong>
