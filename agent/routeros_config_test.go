@@ -159,8 +159,8 @@ tun:
 	if !ok {
 		t.Fatalf("fake-ip-filter is not an array: %#v", dns["fake-ip-filter"])
 	}
-	if fmt.Sprint(filter) != fmt.Sprint([]any{"*.v2net.cc"}) {
-		t.Fatalf("RouterOS v2net Fake-IP exception must be only *.v2net.cc: %#v", filter)
+	if fmt.Sprint(filter) != fmt.Sprint([]any{"+.v2net.cc"}) {
+		t.Fatalf("RouterOS v2net Fake-IP exception must be only +.v2net.cc: %#v", filter)
 	}
 }
 
