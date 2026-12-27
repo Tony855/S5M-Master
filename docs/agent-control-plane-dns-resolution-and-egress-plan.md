@@ -1281,7 +1281,7 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 #### 15.13.2 统一配置模型
 
 - 普通 DNS 默认加密上游的唯一设置键为 `mihomo_dns_nameservers`，默认值由 `server/internal/mihomodns/dns.go` 集中维护；允许 1–8 个 DoH/DoT/DoQ endpoint，拒绝明文 DNS、凭据和 `#DIRECT` 等出口片段。
-- Bootstrap DNS 继续使用既有唯一键 `bootstrap_dns`，只接受 1–4 个 `tls://` 字面 IP；它只用于解析代理服务器及加密 DNS 上游域名，不作为普通客户端 DNS。
+- Bootstrap DNS 继续使用既有唯一键 `bootstrap_dns`，只接受 1–4 个 `tls://` 字面 IP；它只用于解析代理服务器及加密 DNS 上游域名，不作为普通客户端 DNS。最终候选同时根据该 IP 池动态生成 `IP-CIDR`/`IP-CIDR6,DIRECT,no-resolve` 例外，避免 Bootstrap 查询落入普通代理路由。
 - `handleGetSettings` 返回两个字段的有效默认值，前端不再复制 DNS provider 默认地址。
 - 有可用 PROXY 时，Master 的普通 nameserver 默认池在候选配置最终合并后覆盖旧设备 YAML 值，并统一追加 `#PROXY`；显式 `nameserver-policy` 仍保留并按既有逻辑追加 `#PROXY`。
 - 没有可用 PROXY 或候选缺少托管 PROXY group 时，普通 nameserver 保持 `rcode://refused`，并移除 nameserver-policy、fallback 和 fallback-filter，不提供 DIRECT/明文回退。
@@ -1329,3 +1329,17 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 首轮 Go 日志中 `internal/mihomodns` 包测试已通过；`internal/app` 仅报告上述旧 nameserver 期望失败。Agent runtime、standard image、RouterOS image 和文档检查通过；Native installer 与 PostgreSQL 17 因上述测试失败未通过。以上只说明旧 head 的失败根因，不代表修复后的最新 head 已通过。
 
 当前最新代码修复提交：`6fd27f50cb9386f2876ee1a6e90d293554145d16`；管理端配置说明另更新于 `d88aa4166831ec3cc146b536abdd3843138efd61`。最新完整 CI 必须在更新后的治理台账提交对应 head SHA 上重新执行。
+
+
+#### 15.13.7 Bootstrap DNS 出口规则与可配置地址联动
+
+继续检查 Bootstrap DNS 运行路径后，发现仅统一 `default-nameserver` 和 `proxy-server-nameserver` 字段还不够：自定义 Bootstrap IP 也必须有对应的直连路由例外，不能依赖普通流量的 `MATCH` 规则或代理组处理。
+
+已补充：
+- `ApplyWithDNSSettings` 解析当前 Master Bootstrap DNS IP 池，并在最终候选 `rules` 最前面补齐每个 IPv4 的 `IP-CIDR,<ip>/32,DIRECT,no-resolve`，以及每个 IPv6 的 `IP-CIDR6,<ip>/128,DIRECT,no-resolve`。
+- 已存在完全相同的直连规则不会重复插入；默认模板原有两个 Bootstrap 例外因此不会产生重复规则。
+- 新增单元测试覆盖自定义 IPv4/IPv6 Bootstrap IP 的动态直连规则和重复规则去重。
+- 该逻辑仍属于静态配置生成与单元测试；真实 Mihomo Core 对自定义 IPv6 Bootstrap 路由的运行行为属于用户跳过的 Batch B，未作通过声明。
+- 相关实现提交：`6350e5ba28b1cc4a0e5c0a0dfe15422eb6ff99c1`、`e823da52d54a2e2a5a9eb88228f3963d33dec40b`；测试提交：`1feac2f8caf32071dd1ff6e0d539cde5f364ffa7`、`e0c0d594cdf4dfad3ef74bf3586f9ded88e54134`、`7b4d811994e6ca1c962c149775513b32631e6361`。
+
+当前 Batch C 仍需在最新 head SHA 上重新运行 Go/Node 测试及五项必需 PR CI；在这些检查完成前不得标记 Batch C 完成。
