@@ -23,7 +23,7 @@ assert '"127.0.0.1:7890:7890/udp"' in manager
 assert '"127.0.0.1:80:80/tcp"' in manager
 assert 'PORT_MAP[$((port_i + 1))]="0.0.0.0:80:80/tcp"' in manager
 assert 'WEB_BIND_MIGRATED="true"' in manager
-assert 'LEGACY_IMAGE_MIGRATED' in manager and 'WEB_BIND_MIGRATED' in manager
+assert 'LEGACY_IMAGE_MIGRATED' not in manager and 'WEB_BIND_MIGRATED' in manager
 assert 's5m_host_isolation_prepare ' in manager
 assert 's5m_host_isolation_reconcile ' in manager
 
@@ -35,4 +35,4 @@ assert '127.0.0.1' not in compose
 assert 's5m_host_isolation_prepare()' in runtime
 assert 's5m_host_isolation_reconcile()' in runtime
 
-print("Agent Web 0.0.0.0 bind, legacy mapping migration and Mihomo loopback isolation verified.")
+print("Agent Web 0.0.0.0 bind and Mihomo loopback isolation verified.")
