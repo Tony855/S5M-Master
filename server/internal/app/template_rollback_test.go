@@ -29,7 +29,7 @@ func seedTemplateRollback(t *testing.T, a *App, withCurrent bool) {
 			t.Fatalf("seed current config: %v", err)
 		}
 	}
-	if _, err := a.store.db.Exec(`INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,created_at) VALUES('node-a','previous-yaml',7,'template',CURRENT_TIMESTAMP)`); err != nil {
+	if _, err := a.store.db.Exec(`INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,previous_template_id,created_at) VALUES('node-a','previous-yaml',7,'template','default',CURRENT_TIMESTAMP)`); err != nil {
 		t.Fatalf("seed history: %v", err)
 	}
 }
@@ -58,13 +58,13 @@ func TestRollbackNodeTemplateRestoresConfigAndAllowsMissingBinding(t *testing.T)
 	if yaml != "previous-yaml" {
 		t.Fatalf("yaml = %q, want previous-yaml", yaml)
 	}
+	var templateID, source string
 	var version int
-	var source string
-	if err := a.store.db.QueryRow(`SELECT template_version,source FROM node_template_bindings WHERE machine_code='node-a'`).Scan(&version, &source); err != nil {
+	if err := a.store.db.QueryRow(`SELECT template_id,template_version,source FROM node_template_bindings WHERE machine_code='node-a'`).Scan(&templateID, &version, &source); err != nil {
 		t.Fatalf("read restored binding: %v", err)
 	}
-	if version != 7 || source != "template" {
-		t.Fatalf("binding = (%d,%q), want (7,template)", version, source)
+	if templateID != "default" || version != 7 || source != "template" {
+		t.Fatalf("binding = (%q,%d,%q), want (default,7,template)", templateID, version, source)
 	}
 }
 

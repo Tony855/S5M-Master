@@ -117,6 +117,18 @@ func normalizeTemplateHistorySource(source string) string {
 
 
 
+
+// nullableTemplateID preserves profile provenance only for template-backed
+// configurations. Legacy template history predating profile identities belongs
+// to the migrated default profile; independent and unknown sources stay unbound.
+func nullableTemplateID(source, templateID string) any {
+	if strings.EqualFold(strings.TrimSpace(source), "template") {
+		if strings.TrimSpace(templateID) == "" { return "default" }
+		return strings.TrimSpace(templateID)
+	}
+	return nil
+}
+
 func hashConfig(yml string) string {
 	sum := sha256.Sum256([]byte(yml))
 	return hex.EncodeToString(sum[:])
@@ -297,7 +309,7 @@ func (a *App) handleDeleteMihomoTemplateVersion(w http.ResponseWriter, r *http.R
 	}
 
 	rows, err := tx.QueryContext(r.Context(),
-		"SELECT machine_code FROM node_template_bindings WHERE source='template' AND template_version=? ORDER BY machine_code", version)
+		"SELECT machine_code FROM node_template_bindings WHERE source='template' AND COALESCE(template_id,'default')='default' AND template_version=? ORDER BY machine_code", version)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "检查节点模板绑定失败")
 		return
@@ -340,7 +352,7 @@ func (a *App) handleDeleteMihomoTemplateVersion(w http.ResponseWriter, r *http.R
 	// the same table is still active inside the transaction.
 	for _, machineCode := range orphanBindings {
 		if _, err := tx.ExecContext(r.Context(),
-			"DELETE FROM node_template_bindings WHERE machine_code=? AND source='template' AND template_version=?",
+			"DELETE FROM node_template_bindings WHERE machine_code=? AND source='template' AND COALESCE(template_id,'default')='default' AND template_version=?",
 			machineCode, version); err != nil {
 			writeErr(w, http.StatusInternalServerError, "清理已删除节点的遗留模板绑定失败")
 			return
@@ -392,7 +404,7 @@ func (a *App) handleGetNodeTemplateStatus(w http.ResponseWriter, r *http.Request
 		}
 		current = parsed
 	}
-	rows, err := a.store.db.QueryContext(r.Context(),"SELECT machine_code, template_version, config_sha256, source, updated_at FROM node_template_bindings")
+	rows, err := a.store.db.QueryContext(r.Context(),"SELECT machine_code, template_id, template_version, config_sha256, source, updated_at FROM node_template_bindings")
 	if err != nil {
 		writeErr(w, 500, "读取节点模板状态失败")
 		return
@@ -400,6 +412,7 @@ func (a *App) handleGetNodeTemplateStatus(w http.ResponseWriter, r *http.Request
 	defer rows.Close()
 	type state struct {
 		MachineCode     string `json:"machine_code"`
+		TemplateID      string `json:"template_id,omitempty"`
 		TemplateVersion int    `json:"template_version"`
 		LatestVersion   int    `json:"latest_version"`
 		ConfigSHA256    string `json:"config_sha256"`
@@ -410,7 +423,7 @@ func (a *App) handleGetNodeTemplateStatus(w http.ResponseWriter, r *http.Request
 	bindings := map[string]state{}
 	for rows.Next() {
 		var s state
-		if err := rows.Scan(&s.MachineCode, &s.TemplateVersion, &s.ConfigSHA256, &s.Source, &s.UpdatedAt); err != nil {
+		if err := rows.Scan(&s.MachineCode, &s.TemplateID, &s.TemplateVersion, &s.ConfigSHA256, &s.Source, &s.UpdatedAt); err != nil {
 			writeErr(w, 500, "读取节点模板状态失败")
 			return
 		}
@@ -546,8 +559,8 @@ func (a *App) handleApplyMihomoTemplate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var oldVersion int
-	var oldSource string
-	if err := tx.QueryRowContext(r.Context(), "SELECT template_version,source FROM node_template_bindings WHERE machine_code=?", code).Scan(&oldVersion, &oldSource); err != nil && err != sql.ErrNoRows {
+	var oldSource, oldTemplateID string
+	if err := tx.QueryRowContext(r.Context(), "SELECT template_version,source,COALESCE(template_id,'') FROM node_template_bindings WHERE machine_code=?", code).Scan(&oldVersion, &oldSource, &oldTemplateID); err != nil && err != sql.ErrNoRows {
 		writeErr(w, http.StatusInternalServerError, "读取原节点模板版本信息失败")
 		return
 	}
@@ -555,7 +568,7 @@ func (a *App) handleApplyMihomoTemplate(w http.ResponseWriter, r *http.Request) 
 		oldSource = "independent"
 	}
 	if strings.TrimSpace(oldYAML) != "" {
-		if _, err = tx.ExecContext(r.Context(), "INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,created_at) VALUES(?,?,?,?,?)", code, oldYAML, oldVersion, oldSource, time.Now().UTC().Format(time.RFC3339)); err != nil {
+		if _, err = tx.ExecContext(r.Context(), "INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,previous_template_id,created_at) VALUES(?,?,?,?,?,?)", code, oldYAML, oldVersion, oldSource, nullableTemplateID(oldSource, oldTemplateID), time.Now().UTC().Format(time.RFC3339)); err != nil {
 			writeErr(w, 500, "备份原节点配置失败")
 			return
 		}
@@ -569,7 +582,7 @@ func (a *App) handleApplyMihomoTemplate(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 500, "保存节点配置失败")
 		return
 	}
-	if _, err = tx.ExecContext(r.Context(), "INSERT INTO node_template_bindings(machine_code,template_version,config_sha256,source,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(machine_code) DO UPDATE SET template_version=excluded.template_version,config_sha256=excluded.config_sha256,source=excluded.source,updated_at=excluded.updated_at", code, in.Version, hashConfig(template), "template", now); err != nil {
+	if _, err = tx.ExecContext(r.Context(), "INSERT INTO node_template_bindings(machine_code,template_id,template_version,config_sha256,source,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(machine_code) DO UPDATE SET template_id=excluded.template_id,template_version=excluded.template_version,config_sha256=excluded.config_sha256,source=excluded.source,updated_at=excluded.updated_at", code, "default", in.Version, hashConfig(template), "template", now); err != nil {
 		writeErr(w, 500, "保存节点模板版本信息失败")
 		return
 	}
@@ -623,9 +636,9 @@ func (a *App) handleRollbackNodeTemplate(w http.ResponseWriter, r *http.Request)
 	defer tx.Rollback()
 
 	var historyID int64
-	var previousYAML, previousSource string
+	var previousYAML, previousSource, previousTemplateID string
 	var previousVersion int
-	err = tx.QueryRowContext(r.Context(), "SELECT id, previous_yaml, previous_template_version, previous_source FROM node_template_history WHERE machine_code=? ORDER BY id DESC LIMIT 1", code).Scan(&historyID, &previousYAML, &previousVersion, &previousSource)
+	err = tx.QueryRowContext(r.Context(), "SELECT id, previous_yaml, previous_template_version, previous_source, COALESCE(previous_template_id,'') FROM node_template_history WHERE machine_code=? ORDER BY id DESC LIMIT 1", code).Scan(&historyID, &previousYAML, &previousVersion, &previousSource, &previousTemplateID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			writeErr(w, 404, "该节点没有可恢复的配置备份")
@@ -661,7 +674,7 @@ func (a *App) handleRollbackNodeTemplate(w http.ResponseWriter, r *http.Request)
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	if strings.TrimSpace(currentYAML) != "" {
-		if _, err := tx.ExecContext(r.Context(), "INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,created_at) VALUES(?,?,?,?,?)", code, currentYAML, currentVersion, currentSource, now); err != nil {
+		if _, err := tx.ExecContext(r.Context(), "INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,previous_template_id,created_at) VALUES(?,?,?,?,?,?)", code, currentYAML, currentVersion, currentSource, nil, now); err != nil {
 			writeErr(w, 500, "备份当前节点配置失败")
 			return
 		}
@@ -684,7 +697,7 @@ func (a *App) handleRollbackNodeTemplate(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 409, "节点当前配置已变化，无法安全恢复")
 		return
 	}
-	if _, err := tx.ExecContext(r.Context(), "INSERT INTO node_template_bindings(machine_code,template_version,config_sha256,source,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(machine_code) DO UPDATE SET template_version=excluded.template_version,config_sha256=excluded.config_sha256,source=excluded.source,updated_at=excluded.updated_at", code, previousVersion, hashConfig(previousYAML), previousSource, now); err != nil {
+	if _, err := tx.ExecContext(r.Context(), "INSERT INTO node_template_bindings(machine_code,template_id,template_version,config_sha256,source,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(machine_code) DO UPDATE SET template_id=excluded.template_id,template_version=excluded.template_version,config_sha256=excluded.config_sha256,source=excluded.source,updated_at=excluded.updated_at", code, nullableTemplateID(previousSource, previousTemplateID), previousVersion, hashConfig(previousYAML), previousSource, now); err != nil {
 		writeErr(w, 500, "恢复节点模板版本信息失败")
 		return
 	}

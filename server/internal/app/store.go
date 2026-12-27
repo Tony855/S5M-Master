@@ -1326,7 +1326,7 @@ func (s *Store) SaveApprovedNodeConfigContext(ctx context.Context, machineCode, 
 	if _, err := tx.Exec(`INSERT INTO node_template_bindings
 		(machine_code,template_version,config_sha256,source,updated_at)
 		VALUES(?,0,?,'independent',?)
-		ON CONFLICT(machine_code) DO UPDATE SET template_version=0,
+		ON CONFLICT(machine_code) DO UPDATE SET template_id=NULL,template_version=0,
 		config_sha256=EXCLUDED.config_sha256,source='independent',updated_at=EXCLUDED.updated_at`,
 		code, configSHA256, now); err != nil {
 		return fmt.Errorf("更新节点独立配置来源记录失败: %w", err)

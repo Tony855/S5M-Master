@@ -22,6 +22,7 @@ func newTemplateDeleteTestApp(t *testing.T) (*App, func()) {
 		)`,
 		`CREATE TABLE IF NOT EXISTS node_template_bindings (
 			machine_code TEXT PRIMARY KEY,
+			template_id TEXT NULL,
 			template_version INTEGER NOT NULL DEFAULT 0,
 			config_sha256 TEXT NOT NULL DEFAULT '',
 			source TEXT NOT NULL DEFAULT 'template',
@@ -110,7 +111,7 @@ func TestDeleteMihomoTemplateVersionRejectsBoundVersionWithoutMutation(t *testin
 	if _, err := a.store.db.Exec(`INSERT INTO settings(key,value) VALUES('agent_token','global-token'),('agent_machine_node-a','dedicated-token') ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`); err != nil {
 		t.Fatalf("seed Agent credentials: %v", err)
 	}
-	if _, err := a.store.db.Exec(`INSERT INTO node_template_bindings(machine_code,template_version,source,updated_at) VALUES('node-a',3,'template',CURRENT_TIMESTAMP)`); err != nil {
+	if _, err := a.store.db.Exec(`INSERT INTO node_template_bindings(machine_code,template_id,template_version,source,updated_at) VALUES('node-a','default',3,'template',CURRENT_TIMESTAMP)`); err != nil {
 		t.Fatalf("seed node binding: %v", err)
 	}
 	rec := callDeleteTemplateVersion(a, "3")
@@ -179,7 +180,7 @@ func TestDeleteMihomoTemplateVersionCleansOrphanBindingsAfterCursorRead(t *testi
 	if _, err := a.store.db.Exec(`INSERT INTO settings(key,value) VALUES('agent_token','global-token') ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`); err != nil {
 		t.Fatalf("seed global Agent token: %v", err)
 	}
-	if _, err := a.store.db.Exec(`INSERT INTO node_template_bindings(machine_code,template_version,source,updated_at) VALUES('revoked-node',2,'template',CURRENT_TIMESTAMP)`); err != nil {
+	if _, err := a.store.db.Exec(`INSERT INTO node_template_bindings(machine_code,template_id,template_version,source,updated_at) VALUES('revoked-node','default',2,'template',CURRENT_TIMESTAMP)`); err != nil {
 		t.Fatalf("seed orphan binding: %v", err)
 	}
 
