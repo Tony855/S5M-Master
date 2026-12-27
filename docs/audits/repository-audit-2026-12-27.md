@@ -1297,3 +1297,15 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 当前没有发现应立即删除的 context 注入或放宽超时槽位的安全理由；剩余工作是对 handler 下游文件/网络/锁调用逐一核实是否具备有界等待，并补充连接断开、慢操作与 shutdown 交叉压力/soak 及 Race 验证。未将本次静态调用链复核表述为 WebSocket 稳定性验收完成。
 - PostgreSQL 活动连接测试的断言已调整为比较恢复前后 catalog 存在状态，确保原本不存在的辅助库不会被误判为应当存在；测试仍待当前 SHA CI 验证。
 
+
+
+## 3.80 最终 SHA 自动化验收汇总与真实环境验收边界（2026-12-28）
+
+- 验收基准：dev 当前提交 `50dacde9faffe87e10563c0f8b476979de144642`。该 SHA 的 8 项 PR 工作流全部完成且结论为 success：S5M-Server CI、Installer Validation、Server Multi-Architecture、Agent Image、Mihomo DNS Core、Admin Browser Acceptance、Documentation Validation、Source Archive Validation。Server CI 内 PostgreSQL 17 全量测试、Race Detector、govulncheck、go vet、前端语法/合同检查及 Server build 均通过。所有结果仅适用于该 SHA。
+- Admin Browser Acceptance 工作流 `.github/workflows/admin-browser-acceptance.yml` 的实际步骤是启动 `python3 -m http.server` 提供 `server/web` 静态文件，再运行 Playwright smoke；没有启动 S5M-Server、连接真实数据库或建立真实后端 WebSocket。故该工作流只证明静态前端响应式/交互 smoke 通过，不能证明真实后台首屏、API/WS、SQL 或桌面/移动端端到端性能达标。
+- Dashboard 与 Agent List benchmark 使用 `openTestStore`、`httptest` 和合成 Agent/Proxy fixtures，属于隔离 handler benchmark；不能替代真实服务环境测量。
+- WebSocket 已有 Agent ping/cancellation、断线/重连、Master restart 后命令持久化重投、Browser RPC 并发/取消/慢客户端和 500 节点锁竞争测试；当前 CI 的 PG17/Race 通过证明上述已纳入测试的路径在该 SHA 通过回归，但不等于真实生产长连接 soak 或真实网络抖动验收。永久忽略 Context 的下游 handler 仍需按既有 3.77/3.79 风险边界审查。
+- PostgreSQL 恢复子进程中断矩阵、活动连接保护与 fail-closed 测试已由该 SHA 的 PostgreSQL 17 全量测试及 Race 工作流通过；没有因此放宽 advisory lock、活动连接检查或歧义状态 fail-closed 策略。
+- 本轮结论：该 SHA 的自动化 CI 验收关闭；真实后台性能、真实网络 WebSocket 长时间 soak 仍未验收。由于没有连接到可用的真实 staging 管理后台、授权会话和采集数据，本轮不伪造真实环境数据、不盲目做性能代码改动。最终全仓运行时验收不能标记为全部完成。
+- PR #691 当前 head 为 `dev`，目标仍为 `main`。GitHub 不允许将 PR 的 base 设置为与 head 相同的 `dev`；创建一个与当前 dev 完全相同的新 head 再以 dev 为 base 会得到空 PR，不能承载现有差异。故本轮不创建空 PR、不重写分支、不改变 PR 目标；PR 继续保持 Draft，不合并 main。
+- 边界：仅 Tony855/S5M-Master；不部署、不发布镜像、不操作真实 Agent，不把旧 SHA 的 CI 结果挪作新 SHA 结果。
