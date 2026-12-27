@@ -818,3 +818,63 @@ func TestPostgresRestoreStartupKeepsAmbiguousCatalogStatesFailClosed(t *testing.
 		}
 	}
 }
+
+func TestPostgresRestoreStartupRefusesToRenameActiveCandidate(t *testing.T) {
+	adminURL := strings.TrimSpace(os.Getenv("S5M_TEST_DATABASE_URL"))
+	appURLRaw := strings.TrimSpace(os.Getenv("S5M_TEST_APP_DATABASE_URL"))
+	if adminURL == "" || appURLRaw == "" {
+		t.Skip("PostgreSQL restore startup test requires S5M_TEST_DATABASE_URL and S5M_TEST_APP_DATABASE_URL")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	admin, err := sql.Open("pgx", adminURL)
+	if err != nil { t.Fatalf("open maintenance database: %v", err) }
+	defer admin.Close()
+	owner := mustRestoreAppUsername(t, appURLRaw)
+	suffix := randomHex(8)
+	target := "s5m_active_" + suffix
+	candidate := target + "_restore_" + suffix
+	retained := target + "_before_restore_" + suffix
+	createRestoreCatalogDatabase(t, ctx, admin, appURLRaw, target, "candidate", true)
+	createRestoreCatalogDatabase(t, ctx, admin, appURLRaw, retained, "original", true)
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cleanupCancel()
+		for _, name := range []string{target, candidate, retained} {
+			_, _ = admin.ExecContext(cleanupCtx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)")
+		}
+	})
+	activeURL, err := postgresDatabaseURL(appURLRaw, target)
+	if err != nil { t.Fatal(err) }
+	active, err := sql.Open("pgx", activeURL)
+	if err != nil { t.Fatal(err) }
+	defer active.Close()
+	if err := active.PingContext(ctx); err != nil { t.Fatalf("open active candidate connection: %v", err) }
+
+	backupDir := t.TempDir()
+	journal := postgresRestoreJournal{
+		Version: postgresRestoreJournalVersion, TargetDatabase: target, AppUsername: owner,
+		CandidateDatabase: candidate, RetainedDatabase: retained,
+		Stage: "candidate_promoted", UpdatedAt: time.Now().UTC(),
+	}
+	if err := writePostgresRestoreJournal(backupDir, journal); err != nil { t.Fatal(err) }
+	cfgURL, err := postgresDatabaseURL(appURLRaw, target)
+	if err != nil { t.Fatal(err) }
+	cfg := Config{DatabaseURL: cfgURL, DatabaseAdminURL: adminURL, BackupDir: backupDir}
+	if err := inspectPendingPostgresRestoreJournal(ctx, cfg); err == nil {
+		t.Fatal("startup unexpectedly renamed a candidate database with an active connection")
+	}
+	if journal, err := readPostgresRestoreJournal(backupDir); err != nil || journal == nil {
+		t.Fatalf("active-connection journal must be preserved: %#v err=%v", journal, err)
+	}
+	if got := readRestoreCatalogMarker(t, ctx, appURLRaw, target); got != "candidate" {
+		t.Fatalf("active target marker=%q, want candidate", got)
+	}
+	if got := readRestoreCatalogMarker(t, ctx, appURLRaw, retained); got != "original" {
+		t.Fatalf("retained marker=%q, want original", got)
+	}
+	var targetAllows bool
+	if err := admin.QueryRowContext(ctx, "SELECT datallowconn FROM pg_database WHERE datname=$1", target).Scan(&targetAllows); err != nil { t.Fatal(err) }
+	if !targetAllows { t.Fatal("active target database was unexpectedly disabled") }
+}
+
