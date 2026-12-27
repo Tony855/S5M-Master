@@ -270,6 +270,43 @@ function rpcData(type) {
               viewport.name + '/' + theme + '/' + item.key + ': body horizontal overflow ' + state.bodyWidth + ' > ' + state.viewportWidth);
             assert.ok(state.stylesheets.some(url => url.endsWith('/app.css')), 'app.css did not load');
             assert.ok(state.stylesheets.some(url => url.endsWith('/admin-theme.css')), 'admin-theme.css did not load');
+            if (item.key === 'config') {
+              const configLayout = await page.locator('.config-node-selector').evaluate(element => {
+                const toolbar = document.querySelector('.node-config-toolbar');
+                const actions = document.querySelector('.node-config-actions');
+                const actionButton = actions?.querySelector('.el-button');
+                return {
+                  selectorDisplay: getComputedStyle(element).display,
+                  toolbarAlignItems: getComputedStyle(toolbar).alignItems,
+                  toolbarButtonFlexBasis: getComputedStyle(toolbar.querySelector('.el-button')).flexBasis,
+                  toolbarButtonMinHeight: getComputedStyle(toolbar.querySelector('.el-button')).minHeight,
+                  actionsDisplay: getComputedStyle(actions).display,
+                  actionButtonWidth: actionButton.getBoundingClientRect().width,
+                  actionsContentWidth: actions.clientWidth
+                    - parseFloat(getComputedStyle(actions).paddingLeft)
+                    - parseFloat(getComputedStyle(actions).paddingRight),
+                  actionButtonMinHeight: getComputedStyle(actionButton).minHeight
+                };
+              });
+              if (viewport.width <= 600) {
+                assert.equal(configLayout.selectorDisplay, 'grid', viewport.name + '/' + theme + ': node selector must stack on mobile');
+                assert.equal(configLayout.toolbarAlignItems, 'stretch', viewport.name + '/' + theme + ': mobile node toolbar must stretch controls');
+                assert.equal(configLayout.toolbarButtonFlexBasis, '100%', viewport.name + '/' + theme + ': mobile node toolbar buttons must occupy their own row');
+                assert.equal(configLayout.toolbarButtonMinHeight, '40px', viewport.name + '/' + theme + ': mobile node toolbar buttons need 40px minimum height');
+                assert.equal(configLayout.actionsDisplay, 'grid', viewport.name + '/' + theme + ': node config actions must stack on mobile');
+                assert.equal(configLayout.actionButtonMinHeight, '42px', viewport.name + '/' + theme + ': mobile node config actions need 42px touch height');
+                assert.ok(Math.abs(configLayout.actionButtonWidth - configLayout.actionsContentWidth) <= 1,
+                  viewport.name + '/' + theme + ': mobile node config actions must fill available width');
+              } else {
+                assert.equal(configLayout.selectorDisplay, 'flex', viewport.name + '/' + theme + ': desktop/tablet node selector must retain flex layout');
+                assert.equal(configLayout.toolbarAlignItems, 'center', viewport.name + '/' + theme + ': desktop/tablet node toolbar must vertically center controls');
+                assert.notEqual(configLayout.toolbarButtonFlexBasis, '100%', viewport.name + '/' + theme + ': desktop/tablet node toolbar buttons must not be forced into full rows');
+                assert.equal(configLayout.actionsDisplay, 'flex', viewport.name + '/' + theme + ': desktop/tablet node config actions must retain horizontal flex layout');
+                assert.ok(configLayout.actionButtonWidth < configLayout.actionsContentWidth - 1,
+                  viewport.name + '/' + theme + ': desktop/tablet node config action buttons must not stretch to full row');
+              }
+            }
+
             if (item.key === 'system') {
               const backupLayout = await page.locator('.backup-actions').evaluate(element => {
                 const button = element.querySelector('.el-button');
