@@ -511,6 +511,69 @@ function rpcData(type) {
             }
 
 
+            if (item.key === 'config') {
+              const configLayout = await page.evaluate(() => {
+                const selector = document.createElement('div');
+                selector.className = 'config-node-selector';
+                const select = document.createElement('div');
+                select.className = 'config-node-select';
+                selector.append(select);
+                const toolbar = document.createElement('div');
+                toolbar.className = 'node-config-toolbar';
+                const refresh = document.createElement('button');
+                refresh.className = 'el-button';
+                refresh.textContent = '刷新配置';
+                toolbar.append(refresh);
+                const actions = document.createElement('div');
+                actions.className = 'node-config-actions';
+                const save = document.createElement('button');
+                save.className = 'el-button node-config-action-button';
+                save.textContent = '保存配置';
+                actions.append(save);
+                document.body.append(selector, toolbar, actions);
+                const result = {
+                  selectorDisplay: getComputedStyle(selector).display,
+                  selectorWidth: selector.getBoundingClientRect().width,
+                  selectWidth: select.getBoundingClientRect().width,
+                  selectMinWidth: getComputedStyle(select).minWidth,
+                  toolbarDisplay: getComputedStyle(toolbar).display,
+                  refreshWidth: refresh.getBoundingClientRect().width,
+                  actionsDisplay: getComputedStyle(actions).display,
+                  actionWidth: save.getBoundingClientRect().width,
+                  actionMinHeight: getComputedStyle(save).minHeight
+                };
+                selector.remove();
+                toolbar.remove();
+                actions.remove();
+                return result;
+              });
+              if (viewport.width <= 600) {
+                assert.equal(configLayout.selectorDisplay, 'grid',
+                  viewport.name + '/' + theme + ': configuration target selector must become a single-column grid on mobile');
+                assert.ok(configLayout.selectorWidth > 0 && configLayout.selectWidth > 0,
+                  viewport.name + '/' + theme + ': mobile configuration selector must have measurable width');
+                assert.ok(Math.abs(configLayout.selectorWidth - configLayout.selectWidth) <= 1,
+                  viewport.name + '/' + theme + ': mobile configuration target select must fill its container');
+                assert.equal(configLayout.selectMinWidth, '0px',
+                  viewport.name + '/' + theme + ': mobile configuration target select must release desktop minimum width');
+                assert.ok(configLayout.refreshWidth > 0,
+                  viewport.name + '/' + theme + ': mobile configuration toolbar action must remain visible');
+                assert.equal(configLayout.actionsDisplay, 'grid',
+                  viewport.name + '/' + theme + ': mobile configuration actions must stack vertically');
+                assert.ok(configLayout.actionWidth > 0,
+                  viewport.name + '/' + theme + ': mobile configuration action must remain visible');
+              } else {
+                assert.equal(configLayout.selectorDisplay, 'flex',
+                  viewport.name + '/' + theme + ': desktop/tablet configuration target selector must retain horizontal layout');
+                assert.equal(configLayout.selectMinWidth, '240px',
+                  viewport.name + '/' + theme + ': desktop/tablet configuration target select must retain readable minimum width');
+                assert.equal(configLayout.toolbarDisplay, 'flex',
+                  viewport.name + '/' + theme + ': desktop/tablet configuration toolbar must retain horizontal layout');
+                assert.equal(configLayout.actionsDisplay, 'flex',
+                  viewport.name + '/' + theme + ': desktop/tablet configuration actions must retain horizontal layout');
+              }
+            }
+
             if (item.key === 'templates') {
               const templateNodeLayout = await page.evaluate(() => {
                 const row = document.createElement('div');
