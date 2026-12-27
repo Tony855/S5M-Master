@@ -73,7 +73,7 @@ func TestMihomoDNSCoreIntegration(t *testing.T) {
 			t.Fatalf("build generated config: %v", err)
 		}
 		// Point the generated default nameserver at the controlled DoH endpoint.
-		// ApplyWithBootstrap must still attach #PROXY to this ordinary resolver.
+		// ApplyWithDNSSettings must attach #PROXY to this ordinary resolver.
 		var config map[string]any
 		if err := yaml.Unmarshal([]byte(raw), &config); err != nil {
 			t.Fatalf("decode generated config: %v", err)
