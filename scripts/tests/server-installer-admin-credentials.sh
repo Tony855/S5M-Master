@@ -12,10 +12,10 @@ cat >"$TMP/bin/psql" <<'PSQL'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ -n "${S5M_TEST_PSQL_TRACE:-}" ]]; then
-  printf '%s\\n' "$*" >>"$S5M_TEST_PSQL_TRACE"
+  printf '%s\n' "$*" >>"$S5M_TEST_PSQL_TRACE"
   if [[ -n "${PGPASSFILE:-}" ]]; then
     [[ "$(stat -c '%a' "$PGPASSFILE")" == "600" ]]
-    printf '%s\\n' "$PGPASSFILE" >>"$S5M_TEST_PGPASS_PATH_TRACE"
+    printf '%s\n' "$PGPASSFILE" >>"$S5M_TEST_PGPASS_PATH_TRACE"
     cat "$PGPASSFILE" >>"$S5M_TEST_PGPASS_TRACE"
   fi
 fi
@@ -91,7 +91,7 @@ export S5M_TEST_USERS_TABLE=false S5M_TEST_ADMIN_EXISTS=false
 ensure_admin_credentials "$ENV_FILE" "$CREDENTIALS" "$DB_URL"
 ! grep -Fq 'secret' "$S5M_TEST_PSQL_TRACE"
 grep -Fq 'postgresql://test%40user@db.example:5433/s5m_test?sslmode=disable' "$S5M_TEST_PSQL_TRACE"
-grep -Fq 'db.example:5433:s5m_test:test@user:secret\\:with\\\\chars' "$S5M_TEST_PGPASS_TRACE"
+grep -Fq 'db.example:5433:s5m_test:test@user:secret\:with\\chars' "$S5M_TEST_PGPASS_TRACE"
 while IFS= read -r pgpass_path; do
   [[ ! -e "$pgpass_path" ]]
 done <"$S5M_TEST_PGPASS_PATH_TRACE"
