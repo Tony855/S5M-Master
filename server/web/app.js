@@ -155,6 +155,26 @@ createApp({
     const generatedToken = ref('');
     const generating = ref(false);
     const agentEntries = ref([]);
+    // Live status/telemetry/command events repeatedly look up the same Agent.
+    // Cache indexes by the current array identity: immutable snapshot replacement
+    // naturally invalidates the cache, while in-place row replacement keeps the
+    // machine-code-to-index mapping valid.
+    const agentEntryIndexes = new WeakMap();
+    const findAgentEntryIndex = (machineCode) => {
+      const code = String(machineCode || '');
+      if (!code) return -1;
+      const entries = agentEntries.value;
+      let indexes = agentEntryIndexes.get(entries);
+      if (!indexes) {
+        indexes = new Map();
+        for (let index = 0; index < entries.length; index++) {
+          const entryCode = String(entries[index] && entries[index].code || '');
+          if (entryCode && !indexes.has(entryCode)) indexes.set(entryCode, index);
+        }
+        agentEntryIndexes.set(entries, indexes);
+      }
+      return indexes.has(code) ? indexes.get(code) : -1;
+    };
     const agentLoadError = ref('');
     const agentLoading = ref(false);
     const agentSearch = ref('');
@@ -922,7 +942,7 @@ createApp({
             // Resolve each collection index once and reuse it for both ordering
             // checks and state mutation; high-frequency heartbeats must not rescan
             // the same Agent and overview arrays in downstream helpers.
-            const agentIndex = agentEntries.value.findIndex(item => item.code === code);
+            const agentIndex = findAgentEntryIndex(code);
             const overviewNodes = Array.isArray(overview.value.remote_nodes) ? overview.value.remote_nodes : [];
             const overviewIndex = overviewNodes.findIndex(node => String(node.machine_code || '') === code);
             const currentEntry = agentIndex >= 0 ? agentEntries.value[agentIndex] : null;
@@ -1001,7 +1021,7 @@ createApp({
             telemetryLastRenderAt.set(code, renderedAt);
             const remoteNodes = Array.isArray(overview.value.remote_nodes) ? overview.value.remote_nodes : [];
             const remoteIndex = remoteNodes.findIndex(node => String(node.machine_code || '') === code);
-            const index = agentEntries.value.findIndex(item => item.code === code);
+            const index = findAgentEntryIndex(code);
             // Normalize once and reuse the same timestamp/metrics for both views.
             const telemetryFields = normalizeTelemetryFields(status, receivedAt);
             const telemetryUpdatedAt = formatAgentTimestamp(Math.floor(receivedAt / 1000));
@@ -1041,7 +1061,7 @@ createApp({
             // Invalidate snapshots already in flight so they cannot erase a
             // newer queued/success/failed result from the live event stream.
             agentStatusRevision++;
-            const index = agentEntries.value.findIndex(item => item.code === code);
+            const index = findAgentEntryIndex(code);
             const queued = message.type === 'agent.command.queued';
             const commandID = String(message.command_id || '');
             const eventAtMs = Number(message.at_ms) || (Number(message.at) > 0 ? Number(message.at) * 1000 : Date.now());
