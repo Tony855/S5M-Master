@@ -957,3 +957,23 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - C：恢复 journal 与启动前 catalog 核验已接入，但仍 fail-closed；PG17 各阶段子进程中断/重启测试和可证明安全的自动恢复策略未完成。
 - D：真实后台请求瀑布、慢 SQL、首屏与移动/桌面性能基线仍未完成。
 - E：全仓 Race、依赖安全、工具链兼容、多架构构建和剩余模块审计仍未完成。
+
+
+### 3.56 PostgreSQL restore 完成态 journal 的窄范围启动收敛（代码已提交，CI 验证中）
+
+**代码变更：**
+- 提交 `81b51a52b60f938c6b6051cc37ad62a0c93c1326`：新增严格的完成态 catalog 判定，仅当 journal 阶段为 `store_reopened`、正式目标库存在且 owner 匹配应用用户并允许连接、候选库已不存在、保留库仍存在且 owner 匹配时，才将该恢复认定为已完成。
+- 该状态对应在线恢复流程中候选库已提升、应用账号已成功打开正式库、完成阶段已持久化但进程可能在删除 journal 前退出的窗口。
+- 启动检查在持有与在线恢复相同的 advisory lock 并重新读取 journal 后，才执行上述判定；符合条件时只删除并 fsync journal，**不重命名、不删除、不修改任何数据库**。
+- 任何阶段不匹配、目标库不可连接、候选库仍存在、保留库缺失或 owner 不匹配仍 fail-closed，保留所有数据库。
+- 新增窄范围 catalog 判定单元测试，覆盖成功形态及候选库残留、目标库连接关闭、保留库缺失、owner 错误、阶段错误等拒绝情形。
+
+**安全边界：**
+- 这只收敛“完成状态已持久化、journal 清理前崩溃”的单一无歧义窗口，不等于所有阶段自动恢复。
+- `prepared`、`original_connections_disabled`、`original_renamed`、`security_state_merged`、`candidate_promoted` 等中间阶段仍 fail-closed；尚未完成 PG17 子进程中断/重启矩阵前，不执行中间阶段数据库自动改名或删除。
+- 保留数据库即使 `ALLOW_CONNECTIONS=false` 也不被改动；它仍保留供管理员后续核验。
+
+**验证状态：**
+- 当前代码 SHA：`665d5b29b35aecc0a0958fe8f9c849aba7833b32`。
+- 同 SHA 的 S5M-Server CI、Installer Validation、Admin Browser Acceptance、DNS Core integration 均已触发，等待完成；不得跨 SHA 借用成功结果。
+- 该改动未部署、未发布，也未触碰真实 Agent。
