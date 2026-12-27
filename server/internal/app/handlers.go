@@ -218,6 +218,13 @@ func (a *App) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 			publicSettings[key] = value
 		}
 	}
+	// Expose effective defaults so the admin UI never duplicates DNS provider constants.
+	if strings.TrimSpace(publicSettings["bootstrap_dns"]) == "" {
+		publicSettings["bootstrap_dns"] = strings.Join(mihomodns.DefaultBootstrapResolvers(), "\n")
+	}
+	if strings.TrimSpace(publicSettings["mihomo_dns_nameservers"]) == "" {
+		publicSettings["mihomo_dns_nameservers"] = strings.Join(mihomodns.DefaultNameserverResolvers(), "\n")
+	}
 	writeJSON(w, http.StatusOK, publicSettings)
 }
 
@@ -245,6 +252,11 @@ func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		resolvers, err := mihomodns.ParseBootstrapResolvers(raw)
 		if err != nil { writeErr(w, http.StatusBadRequest, err.Error()); return }
 		in["bootstrap_dns"] = strings.Join(resolvers, "\n")
+	}
+	if raw, ok := in["mihomo_dns_nameservers"]; ok {
+		resolvers, err := mihomodns.ParseDefaultNameserverResolvers(raw)
+		if err != nil { writeErr(w, http.StatusBadRequest, err.Error()); return }
+		in["mihomo_dns_nameservers"] = strings.Join(resolvers, "\n")
 	}
 	if mode, ok := in["proxy_routing_mode"]; ok {
 		switch strings.TrimSpace(mode) {
