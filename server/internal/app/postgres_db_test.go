@@ -98,7 +98,7 @@ func TestPostgresMigrationsSerializeConcurrentStartup(t *testing.T) {
 
 	var applied int
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil { t.Fatal(err) }
-	if applied != 18 { t.Fatalf("applied migration count = %d, want exactly 18", applied) }
+	if applied != 19 { t.Fatalf("applied migration count = %d, want exactly 19", applied) }
 
 	var schemaObjects int
 	if err := db.QueryRowContext(ctx, `
@@ -106,12 +106,14 @@ func TestPostgresMigrationsSerializeConcurrentStartup(t *testing.T) {
 		 WHERE table_schema = current_schema()
 		   AND table_name IN ('agent_identities', 'proxy_agent_bindings',
 		                      'agent_authorization_revocation_state',
-		                      'agent_authorization_revocation_outbox')
+		                      'agent_authorization_revocation_outbox',
+		                      'mihomo_template_profiles',
+		                      'mihomo_template_profile_versions')
 	`).Scan(&schemaObjects); err != nil {
 		t.Fatal(err)
 	}
-	if schemaObjects != 4 {
-		t.Fatalf("authorization schema table count = %d, want 4", schemaObjects)
+	if schemaObjects != 6 {
+		t.Fatalf("authorization/template schema table count = %d, want 6", schemaObjects)
 	}
 	for _, column := range []struct{ table, name string }{
 		{"agent_identities", "authorization_revision"},
@@ -120,6 +122,7 @@ func TestPostgresMigrationsSerializeConcurrentStartup(t *testing.T) {
 		{"agent_authorization_revocation_outbox", "lease_expires_at"},
 		{"agent_authorization_revocation_outbox", "ack_payload"},
 		{"agent_authorization_revocation_outbox", "ack_sha256"},
+		{"node_template_bindings", "template_id"},
 	} {
 		var exists bool
 		if err := db.QueryRowContext(ctx, `
