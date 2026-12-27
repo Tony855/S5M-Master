@@ -4,6 +4,8 @@ set -Eeuo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 MIHOMO_VERSION="v1.19.31"
 MIHOMO_SHA256="04cf9f09671704f839ddbee2e93069dc831a4123a75281e725d1d96ab9ac1afc"
+GEOSITE_URL="https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat"
+GEOSITE_SHA256="1539862baf6ba6116a7021f47cc1966da4df3f8422f38fb7d17791e81b7a2cd6"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 
@@ -24,9 +26,12 @@ printf '%s  %s\n' "$MIHOMO_SHA256" "$TMP/mihomo.gz" | sha256sum --check --status
 gzip --decompress --stdout "$TMP/mihomo.gz" > "$TMP/mihomo"
 chmod 0755 "$TMP/mihomo"
 
+curl --fail --location --retry 3 --retry-all-errors "$GEOSITE_URL" --output "$TMP/geosite.dat"
+printf "%s  %s\n" "$GEOSITE_SHA256" "$TMP/geosite.dat" | sha256sum --check --status
+
 "$TMP/mihomo" -v | grep -Fq "$MIHOMO_VERSION"
 (
   cd "$ROOT/server"
-  S5M_MIHOMO_BIN="$TMP/mihomo" go test ./internal/app \
+  S5M_MIHOMO_BIN="$TMP/mihomo" S5M_GEOSITE_DAT="$TMP/geosite.dat" go test ./internal/app \
     -run '^TestMihomoDNSCoreIntegration$' -count=1 -v
 )
