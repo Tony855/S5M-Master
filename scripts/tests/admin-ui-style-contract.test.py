@@ -217,4 +217,4 @@ assert 'class="proxy-import-button"' in html and '.proxy-import-button{margin-ri
 assert '.proxy-import-button{margin-right:0}' in css
 assert 'class="template-batch-results"' in html and '.template-batch-results{margin-top:14px}' in css
 assert '.template-batch-results{margin-top:10px}' in css
-assert len(re.findall(r'\\sstyle="', html)) == 0, "all static inline styles should be extracted from the admin template"
+assert len(re.findall(r'\sstyle="', html)) == 0, "all static inline styles should be extracted from the admin template"
