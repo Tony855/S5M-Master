@@ -366,8 +366,7 @@ func TestApplyWithDNSSettingsAddsDirectRulesForConfiguredBootstrapIPs(t *testing
 rules:
   - MATCH,PROXY
 `
-	bootstrap, err := ParseBootstrapResolvers("tls://1.1.1.1
-tls://[2606:4700:4700::1111]:853")
+	bootstrap, err := ParseBootstrapResolvers("tls://1.1.1.1\ntls://[2606:4700:4700::1111]:853")
 	if err != nil { t.Fatal(err) }
 	got, err := ApplyWithDNSSettings(input, true, true, bootstrap, DefaultNameserverResolvers())
 	if err != nil { t.Fatal(err) }
