@@ -169,6 +169,24 @@ func TestTemplateProfileApplyConfigTxCommitsAndRollsBackAsOneUnit(t *testing.T) 
 		if bindings != 0 || history != 0 { t.Fatalf("rollback left binding=%d history=%d", bindings, history) }
 	})
 
+	t.Run("stale approved config is rejected", func(t *testing.T) {
+		tx, err := a.store.db.BeginTx(ctx, nil)
+		if err != nil { t.Fatalf("begin stale-config transaction: %v", err) }
+		if _, _, err := repo.GetVersionTx(ctx, tx, templateID, published.Version); err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("lock profile version: %v", err)
+		}
+		if err := repo.ApplyConfigTx(ctx, tx, machineCode, templateID, published.Version, oldYAML+"stale", newYAML); err == nil {
+			_ = tx.Rollback()
+			t.Fatal("stale approved YAML was accepted")
+		}
+		if err := tx.Rollback(); err != nil { t.Fatalf("rollback stale-config transaction: %v", err) }
+		var got string
+		if err := a.store.db.QueryRowContext(ctx,
+			"SELECT yaml_text FROM node_configs WHERE machine_code=$1", machineCode).Scan(&got); err != nil { t.Fatal(err) }
+		if got != oldYAML { t.Fatalf("stale-config attempt changed node YAML: %q", got) }
+	})
+
 	t.Run("commit", func(t *testing.T) {
 		tx, err := a.store.db.BeginTx(ctx, nil)
 		if err != nil { t.Fatalf("begin commit transaction: %v", err) }
