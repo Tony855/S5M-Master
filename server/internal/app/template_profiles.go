@@ -27,8 +27,10 @@ func writeTemplateProfileError(w http.ResponseWriter, err error) {
 		errors.Is(err, postgresstore.ErrTemplateVersionInUse),
 		errors.Is(err, postgresstore.ErrTemplateVersionCurrent):
 		writeErr(w, http.StatusConflict, err.Error())
+	case strings.Contains(strings.ToLower(err.Error()), "duplicate key"):
+		writeErr(w, http.StatusConflict, "模板 ID 已存在")
 	default:
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusInternalServerError, "模板操作失败")
 	}
 }
 
