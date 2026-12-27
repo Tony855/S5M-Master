@@ -1527,3 +1527,15 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 修复提交：`5071e9bde9c8aff05518f4064a143b3dff286bb3`。
 - 该 head 的文档验证已通过；Agent Standard/RouterOS 镜像、PostgreSQL 17、Native Installer 和 Agent Runtime 验证在最近一次读取时仍运行中。必须以此 head 最终完成结果为准，不沿用旧 head 结果。
 - Batch D 仍未完成：本次仅修正测试契约，不代表多模板身份、批量 Apply V2、平台兼容及回滚 Generation 已实现。PR #674 继续保持 Open/Draft；没有生产部署或真实设备 Apply。
+
+
+#### 15.14.11 多模板身份 Schema 第一阶段（2026-12-27）
+
+- 在确认现有迁移最高版本为 `00013` 后，新增前向迁移 `server/migrations/00014_mihomo_template_profiles.sql`；不修改任何已发布迁移。
+- 新增 `mihomo_template_profiles`：以稳定 `template_id` 为主键，包含管理员显示名称、平台范围（`any` / `linux_container` / `routeros_container`）、独立草稿和当前版本指针。
+- 新增 `mihomo_template_profile_versions`：不可变版本按 `(template_id, version)` 唯一，保留 YAML、SHA-256、备注和创建时间。
+- 对旧全局模板做兼容迁移：旧草稿/current_version 映射为 `default` profile；所有旧版本复制到 `default` 版本族。
+- `node_template_bindings` 新增可空 `template_id`；仅 `source='template'` 的既有绑定映射到 `default`；独立或未知来源继续保持未绑定，不进入默认模板批量应用集合。
+- 本迁移只增加新表/列和复制历史数据，不删除旧表、旧设置、node_configs、历史 YAML 或 Secret。当前业务 API 尚未切换到新表；该提交仅完成可回滚审查的 Schema 基础，不得宣称多模板功能已可用。
+- 实现提交：`98b4c35097b3c618e98f2752251ce9e9580d5e0a`。迁移已确认以 `00013` 为前序版本，仍须通过最新 head 的 PostgreSQL 17 全量迁移与回归测试。
+- 下一步：补充迁移兼容测试；再将模板 CRUD/发布/删除按 `template_id` 切换，接着实现设备绑定状态和平台兼容校验；最后统一接入批量 Apply V2。不得先改 UI 假装支持多模板。
