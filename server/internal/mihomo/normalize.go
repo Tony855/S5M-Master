@@ -271,19 +271,12 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 	// Canonicalize the v2net controller bypass rule as one suffix rule. The
 	// suffix covers bind.v2net.cc and every other controller subdomain.
 	rules := mappingValue(root, "rules")
-	if rules == nil || rules.Kind != yaml.SequenceNode {
+	if rules != nil && rules.Kind != yaml.SequenceNode {
+		return "", fmt.Errorf("Agent Mihomo rules 必须是数组")
+	}
+	if rules == nil {
 		rules = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
-		found := false
-		for i := 0; i+1 < len(root.Content); i += 2 {
-			if root.Content[i].Value == "rules" {
-				root.Content[i+1] = rules
-				found = true
-				break
-			}
-		}
-		if !found {
-			root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "rules"}, rules)
-		}
+		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "rules"}, rules)
 	}
 	normalizedRules := make([]*yaml.Node, 0, len(rules.Content)+1)
 	for _, item := range rules.Content {
