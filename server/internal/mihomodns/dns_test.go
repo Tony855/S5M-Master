@@ -364,6 +364,8 @@ func TestApplyWithDNSSettingsAddsDirectRulesForConfiguredBootstrapIPs(t *testing
 	input := `dns:
   nameserver: [rcode://refused]
 rules:
+  - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve
+  - IP-CIDR,223.6.6.6/32,DIRECT,no-resolve
   - MATCH,PROXY
 `
 	bootstrap, err := ParseBootstrapResolvers("tls://1.1.1.1\ntls://[2606:4700:4700::1111]:853")
