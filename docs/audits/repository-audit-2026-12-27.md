@@ -1162,3 +1162,13 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 修复：为 `server/go.sum` 补齐 `v0.54.0` 模块及 go.mod 两条官方校验和；未调整依赖版本、未跳过测试、未放宽校验。
 - 代码提交：`10be4c528217dbf2dc17f4dabe4a14647411f038`。
 - 验证边界：修复已提交到 `dev`，等待该提交对应的 Mihomo DNS Core 与 S5M-Server CI 重新执行；在新一轮结果完成前，不标记验证通过。
+
+
+## 3.71 GitHub Actions 触发去重与发布边界收敛（2026-12-28）
+
+- 问题：同一 dev 分支提交同时触发 push 与 pull_request 验证，造成 Server CI、Installer Validation、管理后台浏览器验收及 Agent 镜像验证重复执行；Agent 镜像工作流的 push 入口还会在普通代码提交时启动镜像构建，和本批仅需验证代码的目标不符。
+- 修复提交：`f49e92159eb9a51b310841c10673b3fbd47e10af` 移除以下工作流的普通 push 触发：Admin Browser Acceptance、Installer Validation、S5M-Agent image、S5M-Server CI、S5M-Server image validation、Source Archive Validation。S5M-Server image validation 的 PR 触发不再限制目标分支为 dev，确保面向 main 的 PR #691 也能执行 no-push 构建验证。
+- 后续修正：检查发现 Server CI 触发段在首轮批量变更后残留了 push 分支列表，已在提交 `0d019bbbecf2d58c1ec6b2ab60e3b6a3754d643a` 重建为单一 pull_request 触发段，保留原有 paths 过滤范围。
+- 发布边界：Agent 镜像 PR 工作流仍只执行验证与 no-push 构建；正式发布仍仅保留 workflow_dispatch 显式入口，并继续由既有发布保护检查限制正式发布分支。S5M-Server 镜像仍由手动 workflow_dispatch 控制；Server source release 仍仅由 `s5m-server-v*` 标签触发。
+- 预期效果：普通 dev 提交不再单独启动上述 push 工作流；PR synchronize 事件负责执行匹配路径的验证，减少重复执行。未取消已启动的历史运行；当前 GitHub 连接没有取消 workflow run 的写入接口。
+- 验证状态：工作流 YAML 触发段已回读检查；需以本次最新 SHA 对应的 PR workflow runs 作为最终验证证据。未合并 main、未部署、未发布镜像。
