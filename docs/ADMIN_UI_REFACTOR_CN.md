@@ -1914,3 +1914,52 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - CI 已闭环；浏览器实测与设备规模测试仍需对应真实运行环境，不能以静态测试或 CI 成功代替。
 
 **本轮结论：`c030cf64` 的 Installer Validation（三个 Job）和 S5M-Server CI（完整测试、vet、前端契约、构建）全部通过；第二十九轮 Dashboard 单遍优化验证闭环。剩余重点转为真实浏览器级联/性能/视觉验收与设备规模测试。**
+
+## 第三十一轮集中批量跟进：Agent 列表 30 台基准与精确 SHA CI 闭环（2026-12-27）
+
+### 本轮代码与验证对象
+
+- 当前产品/测试提交：`23397572732fb946a155ed586d4d854abb9c88fe`（`test(agent): add 30-device list benchmark baseline`）。
+- 在既有 Agent 列表 Handler benchmark 中补齐 30 台设备档位，形成 30/100/500/1000 四档；本轮只补齐基准覆盖，不改变产品 API、列表分页或 Agent 状态语义。
+- Benchmark 在 Installer Validation 的隔离 PostgreSQL 17 环境执行，命令：
+  `go test ./internal/app -run '^$' -bench '^BenchmarkAgentListHandler$' -benchmem -count=1`。
+
+### Benchmark 实测结果
+
+| Agent 数量 | ns/op | B/op | allocs/op |
+|---:|---:|---:|---:|
+| 30 | 674,224 | 141,582 | 2,520 |
+| 100 | 1,408,563 | 464,190 | 8,159 |
+| 500 | 4,593,413 | 2,630,690 | 40,640 |
+| 1,000 | 10,304,505 | 5,697,049 | 81,229 |
+
+- 四档 benchmark 均执行成功，测试进程输出 `PASS`。
+- 该数据是 CI runner 上 PostgreSQL 数据层的 Handler 微基准，可作为后续同环境对比基线；不是完整 Agent fleet 压力测试，也不能推导 WebSocket 稳定性、浏览器列表渲染性能、生产环境 CPU/内存容量或并发上限。
+- 当前仅有单次 `-count=1` 数据；后续若要比较优化收益，应在相同 runner/数据库条件下重复采样并记录方差，不能把单次数据包装成性能提升结论。
+
+### 精确 SHA CI 结果
+
+- S5M-Server CI run `52124326698`：**completed / success**。
+  - PostgreSQL 17 完整测试套件、`go vet`、管理后台 JS 语法与契约测试、S5M-Server build 全部成功。
+- Installer Validation run `52124326837`：**completed / success，3 个 Job 全部成功**。
+  - 本地 PostgreSQL 17 测试 runner：success。
+  - S5M-Agent runtime：success；包括 SmartDNS 入口缺失检查、Mihomo 生命周期与 Agent 单元测试。
+  - Native S5M-Server installer：success；安装器/Host Isolation/回滚/下载器/发布契约/ShellCheck/Go tests/build 及 Agent list handler benchmark 全部通过。
+- 两条工作流均对应当前精确 SHA `23397572732fb946a155ed586d4d854abb9c88fe`，未使用旧 SHA 的结果替代。
+
+### 更新后的剩余工作与阻塞
+
+1. **P1：完整 Agent fleet 压力测试**：仍需真实并发设备/事件负载，采集 CPU、内存、数据库连接池等待、事件循环延迟、WebSocket Ping/Pong 与重连表现；当前 Handler benchmark 不等价于该项。
+2. **P1：CSS 运行时级联裁定**：跨 `app.css` 与 `admin-theme.css` 的静态差异候选，仍需真实浏览器 DOM/computed-style 证据；不按静态差异机械删除。
+3. **P1：首屏性能实测**：仍需真实登录浏览器的资源瀑布、WebSocket 握手、首个页面 RPC、Vue 首次渲染 Performance trace。
+4. **P1：六页面 × 四主题 × 桌面/平板/手机回归**：尚无完整真实浏览器矩阵验收证据。
+5. **P2：后续源码可证问题**：按台帐顺序继续集中批量处理；不重复已完成的索引缓存、心跳单遍和 Dashboard 单遍优化，不添加无证据缓存或新功能。
+
+### 执行边界与状态
+
+- 继续仅在 `Tony855/S5M-Master` 的 `dev` 分支工作，不合并 `main`；当前比较为 ahead 69 / behind 1，保持分支分离。
+- 不发布镜像、不部署、不重启真实服务。
+- 本轮精确 SHA 的 Server CI 与 Installer Validation 已全部通过；本台帐提交会产生新 SHA，必须继续跟踪新 SHA 的 CI，不能把本轮旧 SHA 的通过结果自动套用到台帐提交。
+- 真实浏览器 originating context 当前不可用，因此浏览器级联、Performance trace 和视觉矩阵仍是环境阻塞项；不得声称完成。
+
+**本轮结论：30/100/500/1000 台 Handler 微基准均成功并已记录实际耗时/分配数据；精确 SHA `233975727` 的两组 CI 全部通过。完整 fleet 压测与浏览器验收仍未完成。**
