@@ -1834,3 +1834,12 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 对应提交：`13b690de612f5c9652189eb0b39ddd831820428f`、`672d64c96881c5014f7ba024fac8ce0020ef22e1`、`dd333146ab5e60ed780a6d892c0029e374ca7c59`、`0d0c5ec38ee4abd242e7aed2a34a1e4020ebcb35`、`a69275ccf0f6ee1f94b58f7407e011c76a156170`、`b8863b581cf2e15b7d00e871e9ad422d330e8ff6`。
 - 注意：候选生成的底层 `BuildConfigForMachineContext` 仍有 get-or-create Secret 逻辑；新 Profile runtime helper 先确认设备 Secret 已存在，故该路径不会触发创建。普通候选路径既有行为未改变。
 - 本节所列代码与测试尚未由最新 head CI 验证。下一步应基于 `GetVersionTx`、runtime candidate helper 和 `PrepareAgentApplySnapshotWithFenceTx` 实现单设备 Profile Apply 原子 use-case：在同一 SERIALIZABLE Tx 内锁 profile/version、通过旧批准 YAML digest 和授权 revision fence 创建 Generation、写历史、更新 node_configs、调用 BindTx；任何一步失败必须整体回滚。
+
+### 15.14.33 Batch D：Profile 配置、绑定与历史的事务级持久化原语（2026-12-27）
+
+- `TemplateProfileRepository.ApplyConfigTx(ctx, tx, machineCode, templateID, version, expectedYAML, candidateYAML)` 新增：在调用方事务中锁定当前 node_configs 并比较旧 YAML，读取并锁定既有模板绑定，写入上一份配置及 template identity 历史、保留最近 20 条历史、CAS 更新 node_configs，再通过 `BindTx` 写入 template_id/version/source/config_sha256。方法不自行 commit/rollback。
+- 该方法要求调用方在同一个事务中先调用 `GetVersionTx` 锁定 Profile/version，并在调用本方法前通过 `PrepareAgentApplySnapshotWithFenceTx` 创建 Apply V2 snapshot；任一步失败都应由调用方 rollback。它没有自行创建 Generation，避免形成第二套 Apply 生命周期。
+- `template_profiles_test.go` 新增 PostgreSQL 集成测试，分别验证 caller rollback 时 node_configs、binding、history 均无残留，以及 caller commit 时配置、模板绑定和历史记录一起持久化。
+- 代码提交：`372e7961c38f4b15a77f64d621a5019f7142ae12`；集成测试提交：`695b6069b501a56c959e7756247965cead35270f`。最新 head CI 尚待完成，不能标记测试已通过。
+- 该原语仍未接入 HTTP handler，也未与 Apply Generation primitive 组成实际 Profile Apply use-case；没有任何 Profile Apply 已发送到 Agent。下一步实现 App 层 use-case：候选生成前读取批准 YAML、policy review gate、authorization revision 和可信 capability；候选生成后开启 SERIALIZABLE Tx，`GetVersionTx` 复核版本与平台范围，调用 `PrepareAgentApplySnapshotWithFenceTx`（以旧批准 YAML digest 为 fence），再调用 `ApplyConfigTx`，最后一次 commit。使用稳定唯一 request_id；不允许旧 handler 先写配置再另行创建 Generation。
+- 本轮未合并、未部署、未发布镜像、未触碰真实 Agent。
