@@ -2008,6 +2008,7 @@ rules:
 	for _, tc := range []struct {
 		name, platform, scope string
 		tunSupported bool
+		age time.Duration
 		wantTUN bool
 		wantErr bool
 	}{
@@ -2015,12 +2016,13 @@ rules:
 		{name: "routeros compatible", platform: "routeros_container", scope: "routeros_container", tunSupported: false, wantTUN: false},
 		{name: "platform mismatch", platform: "routeros_container", scope: "linux_container", tunSupported: false, wantErr: true},
 		{name: "unknown platform", platform: "unknown", scope: "any", tunSupported: false, wantErr: true},
+		{name: "stale capability", platform: "linux_container", scope: "any", tunSupported: true, age: 2 * time.Minute, wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			status, err := json.Marshal(map[string]any{
 				"runtime_platform": tc.platform,
 				"tun_supported": tc.tunSupported,
-				"received_at": time.Now().Unix(),
+				"received_at": time.Now().Add(-tc.age).Unix(),
 			})
 			if err != nil { t.Fatalf("marshal runtime status: %v", err) }
 			candidate, err := (&App{store: store}).buildMihomoTemplateCandidateForRuntimeContext(
