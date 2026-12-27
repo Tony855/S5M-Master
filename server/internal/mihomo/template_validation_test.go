@@ -18,7 +18,7 @@ dns:
   nameserver:
     - https://dns.example/dns-query
 rules:
-  - DOMAIN,bind.v2net.cc,DIRECT
+  - DOMAIN-SUFFIX,v2net.cc,DIRECT
   - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve
   - MATCH,REJECT
 proxies: []
@@ -28,6 +28,13 @@ proxy-groups: []
 func TestValidateTemplateYAMLAcceptsEncryptedFailClosedTemplate(t *testing.T) {
 	if err := ValidateTemplateYAML(validTemplateForTest); err != nil {
 		t.Fatalf("valid template rejected: %v", err)
+	}
+}
+
+func TestValidateTemplateYAMLRejectsDuplicateExactControllerDirectRule(t *testing.T) {
+	input := strings.Replace(validTemplateForTest, "  - DOMAIN-SUFFIX,v2net.cc,DIRECT\n", "  - DOMAIN,bind.v2net.cc,DIRECT\n  - DOMAIN-SUFFIX,v2net.cc,DIRECT\n", 1)
+	if err := ValidateTemplateYAML(input); err == nil || !strings.Contains(err.Error(), "未授权 DIRECT") {
+		t.Fatalf("expected redundant exact controller DIRECT rule rejection, got %v", err)
 	}
 }
 
