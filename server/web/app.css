@@ -51,8 +51,8 @@
   .group-tab:hover{background:#e2e8f0}.group-tab.active{background:var(--brand-soft);color:var(--brand-strong);border-color:#bfdbfe}
   .group-tab.active.danger{background:#fef2f2;color:#b91c1c;border-color:#fecaca}.group-tab.active.success{background:#f0fdf4;color:#15803d;border-color:#bbf7d0}
   .machine-tag{display:inline-block;padding:3px 7px;background:#eef2ff;color:#4338ca;border-radius:6px;font-size:11px;font-weight:700;overflow-wrap:anywhere}
-  .proxy-mobile-card{display:none;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:12px;box-shadow:var(--shadow)}
-  .proxy-mobile-row{display:flex;gap:10px;margin-bottom:9px;font-size:13px}.proxy-mobile-label{color:var(--sub);width:78px;flex-shrink:0}.proxy-mobile-value{color:var(--text);overflow-wrap:anywhere;flex:1}.proxy-mobile-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--border)}
+  .proxy-mobile-card{display:none}
+  .proxy-mobile-row{font-size:13px}.proxy-mobile-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--border)}
   .el-empty{padding:26px 0}
   .import-note{margin:0 0 16px;padding:11px 13px;background:#eff6ff;border:1px solid #dbeafe;border-radius:9px;color:#1e40af;font-size:12px;line-height:1.6}
   .instance-link-summary{display:flex;gap:16px;flex-wrap:wrap;margin:9px 0;padding:9px 11px;background:var(--surface-soft,var(--surface));border:1px solid var(--border);border-radius:8px;font-size:12px;color:var(--sub)}
