@@ -1459,3 +1459,52 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - PostgreSQL 17 runner 的 `Run the production-default local PostgreSQL 17 test path` step 已 completed/success。
 - 但 Jobs API 与 workflow run API 仍将这两个 Job/run 标记为 `in_progress`，因此 Job 尚未整体结束；应记录为“核心测试步骤通过，Job 收尾未完成”，不能标记该 run 3/3 success。
 - 最新 HEAD `e3a402f` 的 run `52118082005` 仍为 pending、Jobs 列表为空。本次台帐提交会产生新的文档 HEAD，需按新 SHA 单独等待 CI，不能借用父提交的状态。
+
+
+
+## 第二十四轮集中批次：CI 完成收敛并启动最新 HEAD 全量验证（2026-12-27）
+
+### 本轮 CI 复核
+
+- 上一轮长期未收敛的 run `52117832691`（SHA `45c32bcc929965bdf6b38ce4831a288cce2b859d`）现已结束，最终结论 **3/3 success**：
+  - Validate native S5M-Server installer：success。
+  - Validate S5M-Agent runtime：success。
+  - Validate local PostgreSQL 17 test runner：success。
+- 当前 dev HEAD（本轮开始核验时）为 `5ed426a6182d0096fc64b84a1c4e230e5c3e9712`。其精确 push run 为 `52118305466`，Installer Validation，当前总体状态仍 queued；Jobs API 已返回：
+  - Validate native S5M-Server installer：in_progress，正在 Initialize containers；后续包含 admin UI stylesheet contract、Server installer contract、ShellCheck、Go tests 与 Agent list handler benchmarks 等步骤。
+  - Validate local PostgreSQL 17 test runner：in_progress，正在 Initialize containers；生产默认 PostgreSQL 17 测试尚未开始。
+  - Validate S5M-Agent runtime：queued，尚无步骤明细。
+  - 当前没有失败 Job；但三个 Job 均未整体完成，不能标记最新 HEAD CI 通过。
+- 上述状态严格对应 SHA `5ed426a`，不借用 `45c32bcc` 的 3/3 结果。
+
+### 分支与变更范围
+
+- main HEAD：`798c3b169d0bbc998e13256cf2abef7283b4cb1f`。
+- dev 相对 main：ahead 34、behind 1，状态 diverged。
+- compare 仍只有两份文档存在差异：`docs/ADMIN_UI_REFACTOR_CN.md` 与 `docs/agent-control-plane-dns-resolution-and-egress-plan.md`。
+- 本轮仅更新本台帐；未修改产品代码、测试代码或 CSS，未合并 main、未发布、未部署、未重启服务。
+
+### 剩余工作与集中处理顺序
+
+1. **P0 最新 HEAD CI**：跟踪 run `52118305466` 的 Server installer、PostgreSQL 17、Agent Runtime 三个 Job，等全部结束后核对最终结论；若失败，按失败步骤聚类处理，不拆成零散补丁。
+2. **P1 浏览器运行时验收**：六页面、四主题、桌面/平板/手机视口、DOM/computed-style、横向溢出、网络瀑布及 Performance trace 仍未实测；需恢复浏览器扩展的 originating browser context 和后台测试登录态后一次性执行。
+3. **P1 CSS 最终裁定**：复用既有 10 个候选类名与 87 项属性差异候选，不重复静态盘点；基于真实 DOM、媒体条件和 computed style 批量裁定。
+4. **P1 规模性能基线**：30/100/500/1000 台设备的 CPU、内存、列表更新、事件处理与 WebSocket 指标仍无实测数据。
+5. **P2 产品代码实施**：继续遵守用户此前明确的“未经明确同意不要修改仓库代码”；当前没有新增产品代码修改授权，故不改 HTML/CSS/JS、后端业务或测试代码。获得授权后再按依赖关系合并批量实施，并对同一 SHA 做完整回归。
+
+### 状态清单
+
+- [x] 六页面、四主题预览方案确认。
+- [x] 页面加载、数据请求、WebSocket 生命周期静态架构审计。
+- [x] CSS 重复 selector、跨文件交集、87 项属性差异及媒体/重要性初筛。
+- [x] 10 个候选 CSS 类名静态搜索。
+- [x] run `52117072410`（SHA `68fd043`）3/3 success。
+- [x] run `52117427152`（SHA `85f66588`）3/3 success。
+- [x] run `52117832691`（SHA `45c32bcc`）最终 3/3 success。
+- [ ] 当前 HEAD `5ed426a` 的 run `52118305466` 三 Job 全部结束并成功。
+- [ ] 六页面、四主题、多视口浏览器运行时验收。
+- [ ] 87 项 CSS 差异候选最终级联裁定。
+- [ ] 30/100/500/1000 台设备性能基线。
+- [ ] 明确授权后的产品代码集中实施及最终回归。
+
+**本轮结论：上一轮阻塞 CI 已全部收敛为 3/3 success；最新 HEAD 的全量 Installer Validation 已排队并开始初始化，Server installer 与 PostgreSQL 17 Job 已启动，Agent Runtime 仍排队。CI 阻塞有所解除，但最新 SHA 尚未通过。剩余主要工作为最新 CI、浏览器实测、规模性能基线及等待明确授权的产品代码实施。**
