@@ -440,3 +440,13 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 继续只在 `dev` 批量修复；不部署、不发布、不操作真实 Agent，不主动合并 `main`。
 - 先以修复提交的最新 SHA 收敛 Installer Validation；再处理仍未闭环的凭据初始化回归、PostgreSQL 恢复错误聚合、WebSocket 生产生命周期/慢 RPC、管理后台真实首屏性能与 CSS computed-style、设备规模压测等项目。
 - 不重复修改已通过的 Browser mock 路由；不把隔离 UI 验收等同于真实后端端到端验收。
+
+
+### 3.27 Installer 凭据初始化状态解析缺陷（二次复核发现，已修复，最新 CI 待验证）
+
+- 在修复 3.26 的重复损坏尾部后，继续逐行复核 ensure_admin_credentials，发现数据库状态查询输出两行（users 表是否存在、是否已有用户），但调用方使用单次 Bash read 读取两行。read 只消费第一行，第二个状态可能为空，导致 case "$admin_exists" 进入未知状态分支，首次安装/空用户表初始化不能正确继续。
+- 已将状态读取改为 mapfile -t，并强制检查结果恰好为两行；缺失或额外输出均 fail closed，不生成、不覆盖凭据。
+- 修复提交：2c11cad66cdc4ba6ec394d3caf9731d4ba7eba49。
+- 既有测试 scripts/tests/server-installer-admin-credentials.sh 已覆盖 fresh database、已有用户、空用户表、数据库查询失败、PGPASSFILE 权限/清理及显式密码。该回归测试应能捕获本问题；必须等待该修复 SHA 对应 Installer Validation 结果确认。
+- 151683e 的语法修复 CI 尚未开始执行有效 job（对应 run 52130694784 当前 jobs 列表为空），不能作为通过证据。其后 2c11cad 是更新的代码 SHA，所有验证必须以最新提交为准。
+- 当前处理顺序：先收敛本项 Installer 验收；不要把脚本语法通过等同于凭据初始化逻辑通过；之后继续 PostgreSQL 恢复故障注入与 WebSocket 生产链路审计。
