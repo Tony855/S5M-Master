@@ -1378,3 +1378,11 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - `server/internal/app/template.go` 的内置 starter template 仍展示原默认 Bootstrap 值和对应规则，作为可编辑模板的初始示例；最终 Agent 候选会由 `ApplyWithDNSSettings` 覆盖字段、重建 Bootstrap DIRECT 规则。该模板展示层在 Batch D 默认模板审计中继续核对，不将其当作运行时权威来源。
 - Agent Linux/RouterOS 镜像首启模板保留独立 Bootstrap fallback，符合“首启 fallback 与获批后 Master 运行配置分阶段”的设计。
 - 共享默认值提交：`14215b62204feaa860cf310205b67cd29e2354ee`。
+
+
+#### 15.13.12 重复 v2net 规则输入防重复插入
+
+- 当输入 YAML 含重复的 `DOMAIN-SUFFIX,v2net.cc,DIRECT` 时，Bootstrap 规则只插入第一条 v2net suffix 之后一次，不会因每个重复项都插入一份 Bootstrap 池。
+- 后续 `NormalizeAgentProxyConfig` 仍负责将 v2net suffix 规范为唯一第一条规则。
+- 新增重复 v2net 输入测试，验证 Bootstrap IPv4/IPv6 规则不会被重复复制。
+- 修复提交：`d1632086158d226532c538b5c1ab6002e7def70b`；测试提交：`1cdefe5945b03aff7f27af04cdac0b736a0e2ca2`。
