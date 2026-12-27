@@ -18,6 +18,7 @@ var (
 	ErrTemplateVersionInUse = errors.New("模板版本仍被设备绑定，不能删除")
 	ErrTemplateVersionCurrent = errors.New("当前发布版本不能删除")
 	ErrTemplateVersionNotFound = errors.New("模板版本不存在")
+	ErrTemplateDraftChanged = errors.New("模板草稿在发布前已发生变化，请重新校验后发布")
 )
 
 type TemplateProfile struct {
@@ -165,6 +166,64 @@ func (r *TemplateProfileRepository) Publish(ctx context.Context, templateID, yam
 	if err := tx.Commit(); err != nil { return nil, fmt.Errorf("提交 Mihomo 模板发布事务失败: %w", err) }
 	return &TemplateProfileVersion{TemplateID: templateID, Version: next, YAML: yamlText,
 		SHA256: digest, Note: strings.TrimSpace(note), CreatedAt: now}, nil
+}
+
+// PublishDraft publishes the exact draft that the caller validated. The profile row
+// lock prevents a concurrent draft update from being silently published after
+// validation; a stale expectedDraft is rejected so the caller can re-read and
+// revalidate the latest draft.
+func (r *TemplateProfileRepository) PublishDraft(ctx context.Context, templateID, expectedDraft, note string) (*TemplateProfileVersion, error) {
+	templateID = strings.TrimSpace(templateID)
+	if templateID == "" || strings.TrimSpace(expectedDraft) == "" {
+		return nil, fmt.Errorf("模板 ID 和发布草稿不能为空")
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("启动模板草稿发布事务失败: %w", err)
+	}
+	defer tx.Rollback()
+
+	var current int
+	var draftYAML string
+	if err := tx.QueryRowContext(ctx, `
+		SELECT current_version, draft_yaml
+		FROM mihomo_template_profiles
+		WHERE template_id=$1
+		FOR UPDATE
+	`, templateID).Scan(&current, &draftYAML); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrTemplateProfileNotFound
+		}
+		return nil, fmt.Errorf("锁定 Mihomo 模板草稿失败: %w", err)
+	}
+	if draftYAML != expectedDraft {
+		return nil, ErrTemplateDraftChanged
+	}
+	hash := sha256.Sum256([]byte(draftYAML))
+	digest := hex.EncodeToString(hash[:])
+	next := current + 1
+	now := time.Now().UTC()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO mihomo_template_profile_versions
+		(template_id, version, yaml_text, sha256, note, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6)
+	`, templateID, next, draftYAML, digest, strings.TrimSpace(note), now); err != nil {
+		return nil, fmt.Errorf("保存 Mihomo 模板不可变版本失败: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE mihomo_template_profiles
+		SET current_version=$2, updated_at=$3
+		WHERE template_id=$1
+	`, templateID, next, now); err != nil {
+		return nil, fmt.Errorf("更新 Mihomo 模板当前版本失败: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("提交 Mihomo 模板草稿发布事务失败: %w", err)
+	}
+	return &TemplateProfileVersion{
+		TemplateID: templateID, Version: next, YAML: draftYAML,
+		SHA256: digest, Note: strings.TrimSpace(note), CreatedAt: now,
+	}, nil
 }
 
 func (r *TemplateProfileRepository) ListVersions(ctx context.Context, templateID string) ([]TemplateProfileVersion, error) {
