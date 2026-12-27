@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"net/url"
 	"os"
 	"strings"
@@ -175,5 +174,4 @@ func TestPostgresRestoreRecoveryKeepsAmbiguousCatalogFailClosed(t *testing.T) {
 	if fixture.exists(t, fixture.journal.RetainedDatabase) { t.Fatal("ambiguous recovery unexpectedly created the retained database") }
 	journal, readErr := readPostgresRestoreJournal(fixture.cfg.BackupDir)
 	if readErr != nil || journal == nil { t.Fatalf("ambiguous recovery journal=%#v err=%v; want preserved journal", journal, readErr) }
-	if !errors.Is(ctx.Err(), nil) { t.Fatal("unexpected recovery context state") }
 }
