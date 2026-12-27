@@ -523,3 +523,68 @@ func TestBrowserRPCReadAdmissionBoundsGoroutinesPerConnection(t *testing.T) {
 		t.Fatalf("global RPC slots retained after admitted handlers drained: %d", got)
 	}
 }
+
+
+// Disconnecting while read RPCs wait for the per-connection admission permit
+// must cancel the waiting jobs without starting additional handler goroutines.
+func TestBrowserRPCDisconnectCancelsReadsWaitingForAdmission(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	client := &browserEventClient{
+		ctx: ctx, cancel: cancel, username: "read-admission-disconnect-test",
+		rpcQueue: make(chan browserRPCJob, browserEventsRPCReadsPerConnection+2),
+	}
+	slots := make(chan struct{}, browserEventsRPCReadsPerConnection+2)
+	workerDone := make(chan struct{})
+	go func() {
+		(&App{}).runBrowserRPCWorker(client, slots)
+		close(workerDone)
+	}()
+
+	started := make(chan struct{}, browserEventsRPCReadsPerConnection+1)
+	releases := make([]chan struct{}, browserEventsRPCReadsPerConnection)
+	for i := 0; i < browserEventsRPCReadsPerConnection; i++ {
+		releases[i] = make(chan struct{})
+		release := releases[i]
+		client.rpcQueue <- newBrowserRPCJob(ctx, fmt.Sprintf("admission-held-%d", i),
+			"monitor.overview.get", time.Minute, func(context.Context) {
+				started <- struct{}{}
+				<-release
+			})
+	}
+	for i := 0; i < browserEventsRPCReadsPerConnection; i++ {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			cancel()
+			for _, release := range releases { close(release) }
+			t.Fatal("admitted read handler did not start")
+		}
+	}
+
+	var waitingExecutions atomic.Int32
+	client.rpcQueue <- newBrowserRPCJob(ctx, "admission-waiting-read",
+		"agents.list.get", time.Minute, func(context.Context) {
+			waitingExecutions.Add(1)
+		})
+	// Give the worker time to dequeue the fifth request and block on its
+	// admission permit; no handler may start while all permits are occupied.
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	for _, release := range releases { close(release) }
+
+	select {
+	case <-workerDone:
+	case <-time.After(time.Second):
+		t.Fatal("RPC worker did not stop after disconnect")
+	}
+	deadline := time.Now().Add(time.Second)
+	for len(slots) != 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if got := waitingExecutions.Load(); got != 0 {
+		t.Fatalf("read waiting for admission executed %d times after disconnect", got)
+	}
+	if got := len(slots); got != 0 {
+		t.Fatalf("global RPC slots retained after disconnect handlers drained: %d", got)
+	}
+}
