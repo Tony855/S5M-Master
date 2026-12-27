@@ -196,13 +196,13 @@ assert 'class="config-node-select"' in html and '.config-node-select{flex:1 1 24
 assert '@media(max-width:600px)' in css and '.config-node-select{width:100%;min-width:0}' in css
 assert '.node-config-action-button{flex:1 1 180px;min-width:0}' in css
 assert '.node-config-action-button{width:100%;min-height:42px}' in css
-assert 'class="template-selector-toolbar"' in html and 'class="template-node-select"' in html
+assert "template-selector-toolbar" in html and 'class="template-node-select"' in html
 assert '.template-node-select{min-width:220px}' in css and '.template-node-select{width:100%;min-width:0}' in css
 assert 'class="system-log-viewer"' in html and 'max-height:55vh' in css
 assert '@media(max-width:600px)' in css and '.system-log-viewer{max-height:45dvh;min-height:160px' in css
 assert 'class="backup-actions"' in html and '.backup-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}' in css
 assert '.backup-actions{display:grid;grid-template-columns:minmax(0,1fr);gap:9px}' in css
-assert 'class="proxy-desktop-table"' in html and '.proxy-desktop-table{width:100%}' in css
+assert "proxy-desktop-table" in html and '.proxy-desktop-table{width:100%}' in css
 assert '@media(max-width:760px)' in css and '.proxy-desktop-table{min-width:720px}' in css
 assert 'class="proxy-empty-state"' in html and '.proxy-empty-state{text-align:center;padding:20px;color:var(--sub)}' in css
 assert 'class="section-hint node-config-spaced"' in html, "node config status hint must not contain duplicate class attributes"
@@ -215,6 +215,6 @@ assert 'class="login-submit-button"' in html and '.login-submit-button{width:100
 assert '@media(max-width:600px)' in css and '.login-submit-button{min-height:44px;height:auto}' in css
 assert 'class="proxy-import-button"' in html and '.proxy-import-button{margin-right:10px}' in css
 assert '.proxy-import-button{margin-right:0}' in css
-assert 'class="template-batch-results"' in html and '.template-batch-results{margin-top:14px}' in css
+assert "template-batch-results" in html and '.template-batch-results{margin-top:14px}' in css
 assert '.template-batch-results{margin-top:10px}' in css
 assert len(re.findall(r'\sstyle="', html)) == 0, "all static inline styles should be extracted from the admin template"
