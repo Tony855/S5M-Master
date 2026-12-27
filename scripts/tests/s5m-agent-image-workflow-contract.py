@@ -10,7 +10,7 @@ downloader = Path("scripts/lib/https-allowlist-download.py").read_text(encoding=
 assert "workflow_dispatch:" in workflow
 assert "push:" in workflow and "branches: [dev]" in workflow
 assert "scripts/tests/s5m-agent-image-workflow-contract.py" in workflow
-assert "name: Validate S5M-Agent source, lifecycle, and Host Isolation contracts" in workflow
+assert "name: Validate S5M-Agent source, lifecycle, and host-isolation contracts" in workflow
 assert "go test ./..." in workflow and "go vet ./..." in workflow
 assert "sh agent/tests/mihomo-init-safety.sh" in workflow
 assert "needs: validate" in workflow
