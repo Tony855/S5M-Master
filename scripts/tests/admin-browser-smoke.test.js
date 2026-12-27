@@ -188,12 +188,8 @@ function rpcData(type) {
             await page.locator('.page-heading h1').getByText(item.title, { exact: true }).waitFor();
 
             if (item.rpc) {
-              await page.waitForFunction(expected => {
-                const seen = window.__s5mBrowserAcceptanceRPCs || [];
-                return expected.every(type => seen.includes(type));
-              }, item.rpc, { timeout: 1000 }).catch(() => {});
+              await page.waitForTimeout(100);
               for (const rpc of item.rpc) {
-                await page.waitForTimeout(50);
                 assert.ok(rpcSeen.has(rpc), viewport.name + '/' + theme + '/' + item.key + ': missing WebSocket RPC ' + rpc);
               }
             }
