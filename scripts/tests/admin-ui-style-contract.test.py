@@ -158,6 +158,10 @@ assert not re.search(r"@media\s*\([^)]*\)\s*\{\s*\}", css), "empty media queries
 assert "@media(min-width:761px) and (max-width:1100px){.aside{width:218px!important;flex:0 0 218px}}" in theme_css, "tablet sidebar width must override the desktop theme width"
 assert '@media(max-width:1100px){.dashboard-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}' in css, "dashboard metrics must use two columns at tablet widths"
 assert '@media(max-width:380px){.dashboard-metric-grid{grid-template-columns:minmax(0,1fr)}}' in css, "dashboard metrics must collapse to one column on narrow phones"
+# The later mobile main rule owns all padding sides, so earlier same-breakpoint padding overrides are dead declarations.
+assert '.main{width:100%;padding:14px 12px calc(28px + env(safe-area-inset-bottom));overflow-x:hidden;overflow-y:visible}' in css, "mobile main container must keep the authoritative safe-area padding"
+assert '.main{padding:16px 12px 28px}' not in css, "shadowed mobile main padding shorthand must be removed"
+assert '.main{padding-top:14px}' not in css, "shadowed mobile main top padding must be removed"
 assert '.proxy-editor-dialog .el-dialog__body,' in css and 'max-height:calc(100dvh - 190px)' in css, "proxy dialogs must fit within mobile viewport height"
 
 
