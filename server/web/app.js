@@ -175,6 +175,24 @@ createApp({
       }
       return indexes.has(code) ? indexes.get(code) : -1;
     };
+    // Overview snapshots are immutable too: every status/telemetry update
+    // publishes a replacement remote_nodes array. Cache its machine-code index
+    // by array identity so repeated live events do not rescan every dashboard row.
+    const overviewRemoteNodeIndexes = new WeakMap();
+    const findOverviewRemoteNodeIndex = (nodes, machineCode) => {
+      const code = String(machineCode || '');
+      if (!code || !Array.isArray(nodes)) return -1;
+      let indexes = overviewRemoteNodeIndexes.get(nodes);
+      if (!indexes) {
+        indexes = new Map();
+        for (let index = 0; index < nodes.length; index++) {
+          const nodeCode = String(nodes[index] && nodes[index].machine_code || '');
+          if (nodeCode && !indexes.has(nodeCode)) indexes.set(nodeCode, index);
+        }
+        overviewRemoteNodeIndexes.set(nodes, indexes);
+      }
+      return indexes.has(code) ? indexes.get(code) : -1;
+    };
     const agentLoadError = ref('');
     const agentLoading = ref(false);
     const agentSearch = ref('');
@@ -944,7 +962,7 @@ createApp({
             // the same Agent and overview arrays in downstream helpers.
             const agentIndex = findAgentEntryIndex(code);
             const overviewNodes = Array.isArray(overview.value.remote_nodes) ? overview.value.remote_nodes : [];
-            const overviewIndex = overviewNodes.findIndex(node => String(node.machine_code || '') === code);
+            const overviewIndex = findOverviewRemoteNodeIndex(overviewNodes, code);
             const currentEntry = agentIndex >= 0 ? agentEntries.value[agentIndex] : null;
             const currentOverviewNode = overviewIndex >= 0 ? overviewNodes[overviewIndex] : null;
             const latestKnownHeartbeat = Math.max(
@@ -1020,7 +1038,7 @@ createApp({
             telemetryLastReceivedAt.set(code, receivedAt);
             telemetryLastRenderAt.set(code, renderedAt);
             const remoteNodes = Array.isArray(overview.value.remote_nodes) ? overview.value.remote_nodes : [];
-            const remoteIndex = remoteNodes.findIndex(node => String(node.machine_code || '') === code);
+            const remoteIndex = findOverviewRemoteNodeIndex(remoteNodes, code);
             const index = findAgentEntryIndex(code);
             // Normalize once and reuse the same timestamp/metrics for both views.
             const telemetryFields = normalizeTelemetryFields(status, receivedAt);
