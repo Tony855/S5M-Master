@@ -382,3 +382,10 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 针对 URL 拦截匹配，将 WebSocket route matcher 从正则改为 Playwright URL glob；修复提交 `cfc31acaed9140979f060184e2d4634ab5c3747f`。该 SHA 的浏览器 run [52127714907](https://github.com/Tony855/S5M-Master/actions/runs/52127714907) 已启动，正在安装 Chromium；Server CI run [52127715025](https://github.com/Tony855/S5M-Master/actions/runs/52127715025) 最近一次查询仍为 pending。尚无该 SHA 的通过证据。
 
 **当前判断：** 浏览器验收基础设施和测试脚本已提交；六页面验收仍未通过。下一步以 `cfc31ac` 最新 head 的真实 CI 结果为准；若仍失败，读取新日志定位 WebSocket handler、ticket/认证或消息协议的具体差异，不再仅靠猜测调整 matcher。不得将旧 SHA 成功结果套用于新 SHA，不得将 mock 浏览器测试描述为真实 Agent/生产验收。
+
+
+### 3.22 两项 CI 阻塞的诊断补强（测试夹具修复提交，待 CI）
+
+- Agent Runtime run [52113123565](https://github.com/Tony855/S5M-Master/actions/runs/52113123565) 的失败 Job Validate S5M-Agent runtime 中，Server/Installer 与 PostgreSQL runner 均通过；失败集中在 Exercise standard and RouterOS s6 Mihomo service lifecycle。日志首个错误是 s6-svwait 无法读取 supervise/status；后续 getcwd 和 stub 文件缺失是测试 trap 清理临时目录后的次生错误。测试夹具增加对 supervise/status 的有界等待和 supervisor 退出诊断；未修改 Agent 生产服务脚本。
+- Browser Acceptance 的旧日志只表明登录后未进入 connected 状态，不能确认是 URL 匹配、ticket、握手还是前端事件处理。测试夹具增加 WebSocket route 是否命中、浏览器 WebSocket open/close、收发帧、错误和当前 UI 状态诊断；不绕过 connected 断言、不放宽页面检查。
+- 本批变更只增强诊断并消除已确认的 s6 status 初始化竞态，必须以新提交的 Browser Acceptance 与 Agent Runtime CI 结果确认；不得将其标记为产品缺陷修复或验收通过。
