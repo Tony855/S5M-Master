@@ -2260,3 +2260,23 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 最新代码提交 cb50f9146534fec0785fe195e5c808d3b6f5af5b 已触发 Mihomo DNS Core run 52104978560、Installer Validation run 52104978553、Server CI run 52104978605；记录本节时均尚未完成，不能宣称通过。后续以 PR 最新同一 head SHA 检查结果为准。
 - 当前 TUN 验收明确区分：真实 Core 对 Linux tun.enable=true 与 dns-hijack 配置的接受性，以及 RouterOS tun.enable=false 的接受性已纳入 Core -t；这不等于在真实宿主机上验证了 TUN 实际流量劫持路径。若后续 CI runner 无法安全建立 TUN 设备，实际宿主机 TUN 流量仍单独标为未验证，不以 -t 冒充。
 - 本批不发布镜像、不创建 Release、不部署、不重启 Agent、不操作真实设备。所有 Batch B 验证完成并在最终同一 head SHA 通过后，再按用户后续指示合并入 dev。
+
+
+### 15.15.1 Batch B 真实 Core 与 TUN 集成验收通过（2026-12-27）
+
+- 最终代码验收 SHA：157e41e69c16b18bd6702593076b0990e052274d。该 SHA 上以下四项 PR workflow 均 completed/success：
+  - Mihomo DNS Core integration：run 52105478446。
+  - S5M-Server CI（PostgreSQL 17 全量测试、Vet、管理端 JS 检查与 Server build）：run 52105478454。
+  - Installer Validation（Agent runtime、local PostgreSQL 17 runner、native Server installer）：run 52105478497，三个 job 全部 success。
+  - Documentation validation：run 52105478456。
+- Mihomo DNS Core run 的实际测试日志确认以下五个子测试全部 PASS：
+  1. fake-ip-exclusion-uses-proxy-routed-default-doh：bind.v2net.cc 通过 Fake-IP 排除返回受控 DoH 的真实 A 记录，并确认请求通过可观测 SOCKS5 PROXY。
+  2. no-proxy-remains-refused：无有效代理返回 REFUSED，受控 DoH 上游请求计数为零。
+  3. saved-refused-is-overridden-and-geosite-policy-wins：历史保存的 rcode://refused 在当前 Master DNS 合成路径中由主控默认 DoH 池覆盖；geosite:cn 与普通默认 nameserver 分别返回不同的受控答案，并分别验证经 PROXY 的真实出口。
+  4. linux-and-routeros-tun-defaults：固定 Core v1.19.31 对 Linux TUN/DNS-hijack 模板和 RouterOS TUN-off 模板均通过真实 Core 配置校验。
+  5. linux-tun-dns-hijack-real-udp-and-tcp-traffic：在有 /dev/net/tun 的 Linux runner 上以 root 启动 Mihomo，创建独立 s5mtest0 TUN，临时仅将测试网段 198.19.0.0/16 路由到该接口，分别发送 UDP 与 TCP DNS 查询，均收到受控 DoH 的真实答案；确认 DoH 请求经过可观测 SOCKS5 PROXY。测试退出时删除临时路由并终止 Core 进程。
+- Core 固定版本 v1.19.31 的官方压缩资产 SHA-256 为 04cf9f09671704f839ddbee2e93069dc831a4123a75281e725d1d96ab9ac1afc；geosite.dat SHA-256 为 1539862baf6ba6116a7021f47cc1966da4df3f8422f38fb7d17791e81b7a2cd6。脚本先下载再校验，测试不依赖可变内容未经校验的 GEO 数据。
+- 早期首轮失败均为恢复测试时发现的旧断言与 Batch C 当前 DNS 合成顺序不一致，或 Fake-IP 模式下预期了真实 IP；已修正测试以验证当前真实配置链路，最终同一代码 SHA 的 Core 集成与其余 CI 均成功。没有放宽产品逻辑或删除断言来取得通过。
+- 至此 Batch B 原验收矩阵全部完成；此前 15.12 的跳过记录保留为历史事实，当前状态由用户最新恢复指令及本节通过证据覆盖。Batch B 不再有未执行的 DNS Core/TUN 验收项。
+- 本批仅运行 GitHub CI 中的隔离集成测试，不发布镜像、不创建 Release、不部署、不重启 Agent、不连接真实生产设备。测试中临时创建的 TUN 与路由仅存在于一次性 CI runner。
+- PR #688 目标分支为 dev，当前保持 Draft/Open；待文档更新触发的最终校验完成后，按用户此前“合并入 dev”的指示完成合并，不合并 main。
