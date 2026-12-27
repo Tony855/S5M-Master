@@ -149,7 +149,7 @@ function rpcData(type) {
           });
         });
 
-        page.routeWebSocket(/\/api\/v1\/events\/ws\?ticket=/, socket => {
+        page.routeWebSocket('**/api/v1/events/ws?ticket=*', socket => {
           socket.send(JSON.stringify({ type: 'connected', at: Math.floor(Date.now() / 1000) }));
           socket.onMessage(message => {
             let request;
