@@ -169,7 +169,22 @@ func ensureBootstrapDirectRules(root *yaml.Node, bootstrapResolvers []string) er
 	for _, rule := range desiredRules {
 		prepend = append(prepend, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: rule})
 	}
-	rules.Content = append(prepend, filtered...)
+	// Keep the canonical v2net DIRECT suffix rule first; Bootstrap exceptions
+	// follow it and still precede all ordinary routing rules.
+	ordered := make([]*yaml.Node, 0, len(prepend)+len(filtered))
+	inserted := false
+	for _, item := range filtered {
+		ordered = append(ordered, item)
+		if item != nil && item.Kind == yaml.ScalarNode &&
+			strings.EqualFold(strings.TrimSpace(item.Value), "DOMAIN-SUFFIX,v2net.cc,DIRECT") {
+			ordered = append(ordered, prepend...)
+			inserted = true
+		}
+	}
+	if !inserted {
+		ordered = append(prepend, ordered...)
+	}
+	rules.Content = ordered
 	return nil
 }
 
