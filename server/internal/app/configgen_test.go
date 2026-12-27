@@ -1026,10 +1026,12 @@ func TestBuildConfigRoutesConfiguredDoHThroughProxy(t *testing.T) {
 		Name: "proxy-a", Mode: "proxy", Type: "socks5",
 		Server: "192.0.2.10", Port: 1080, MachineCode: "", Enabled: true,
 	}}
-	got, err := buildConfigFromProxies(proxies, "", "test-secret")
+	generated, err := buildConfigFromProxies(proxies, "", "test-secret")
 	if err != nil {
 		t.Fatalf("buildConfigFromProxies() error = %v", err)
 	}
+	got, err := mihomodns.ApplyWithDNSSettings(generated, true, true, mihomodns.DefaultBootstrapResolvers(), mihomodns.DefaultNameserverResolvers())
+	if err != nil { t.Fatalf("ApplyWithDNSSettings: %v", err) }
 	for _, want := range []string{
 		"listen: 127.0.0.1:5353",
 		"fake-ip-range: 198.18.0.1/16",
@@ -1701,6 +1703,7 @@ func TestBuildNodeConfigCandidateReappliesManagedDNSAfterNodeYAMLMerge(t *testin
 			"agent_machine_node-dns": "agent-token",
 			"agent_mihomo_secret_node-dns": "node-secret",
 			"bootstrap_dns": "tls://1.1.1.1\ntls://9.9.9.9",
+			"mihomo_dns_nameservers": "https://master-dns.example/dns-query\ntls://master-dot.example:853",
 		}); err != nil { t.Fatalf("UpdateSettings: %v", err) }
 		custom := `mode: rule
 secret: keep-node-secret
@@ -1741,8 +1744,8 @@ rules:
 			}
 		}
 		servers := dns["nameserver"].([]any)
-		if len(servers) != 1 || servers[0] != "https://resolver.example/dns-query#PROXY" {
-			t.Fatalf("managed ordinary DNS upstream not routed through PROXY: %#v", servers)
+		if len(servers) != 2 || servers[0] != "https://master-dns.example/dns-query#PROXY" || servers[1] != "tls://master-dot.example:853#PROXY" {
+			t.Fatalf("Master-managed ordinary DNS upstreams not applied after saved YAML merge: %#v", servers)
 		}
 		policy := dns["nameserver-policy"].(map[string]any)
 		cn := policy["geosite:cn"].([]any)
@@ -1819,16 +1822,11 @@ func TestGeneratedConfigUsesDefaultProxyDoHResolvers(t *testing.T) {
 	if !ok {
 		t.Fatalf("generated DNS section missing: %#v", before["dns"])
 	}
-	want := []any{
-		"https://cloudflare-dns.com/dns-query",
-		"https://dns.google/dns-query",
-		"https://dns.quad9.net/dns-query",
-	}
-	if got, ok := dns["nameserver"].([]any); !ok || !reflect.DeepEqual(got, want) {
-		t.Fatalf("generated default nameserver pool = %#v, want %#v", dns["nameserver"], want)
+	if got, ok := dns["nameserver"].([]any); !ok || !reflect.DeepEqual(got, []any{"rcode://refused"}) {
+		t.Fatalf("raw generator must remain fail-closed until Master DNS settings are applied: %#v", dns["nameserver"])
 	}
 
-	applied, err := mihomodns.Apply(generated, true, true)
+	applied, err := mihomodns.ApplyWithDNSSettings(generated, true, true, mihomodns.DefaultBootstrapResolvers(), mihomodns.DefaultNameserverResolvers())
 	if err != nil {
 		t.Fatalf("mihomodns.Apply: %v", err)
 	}
