@@ -7,7 +7,6 @@ standard = Path("agent/Dockerfile").read_text(encoding="utf-8")
 routeros = Path("agent/Dockerfile.routeros").read_text(encoding="utf-8")
 downloader = Path("scripts/lib/https-allowlist-download.py").read_text(encoding="utf-8")
 
-assert "workflow_dispatch:" in workflow
 assert "pull_request:" in workflow and "workflow_dispatch:" in workflow
 trigger_block = workflow.split("on:", 1)[1].split("\npermissions:", 1)[0]
 assert not any(line.strip() == "push:" for line in trigger_block.splitlines()), "Agent image validation must not run on ordinary dev pushes"
