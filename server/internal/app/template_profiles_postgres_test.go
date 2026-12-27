@@ -30,7 +30,16 @@ func TestPostgresTemplateProfileRepositoryLifecycleAndConcurrentPublish(t *testi
 	if err := repo.SaveDraft(ctx, "profile-concurrency", "mixed-port: 7891\n"); err != nil {
 		t.Fatalf("save draft: %v", err)
 	}
-	if _, err := repo.Get(ctx, "profile-concurrency"); err != nil { t.Fatalf("get profile: %v", err) }
+	validatedDraft, err := repo.Get(ctx, "profile-concurrency")
+	if err != nil {
+		t.Fatalf("get profile: %v", err)
+	}
+	if err := repo.SaveDraft(ctx, "profile-concurrency", "mixed-port: 7892\\n"); err != nil {
+		t.Fatalf("concurrently replace validated draft: %v", err)
+	}
+	if _, err := repo.PublishDraft(ctx, "profile-concurrency", validatedDraft.DraftYAML, "stale"); !errors.Is(err, postgresstore.ErrTemplateDraftChanged) {
+		t.Fatalf("publishing stale draft error=%v, want ErrTemplateDraftChanged", err)
+	}
 
 	const writers = 8
 	start := make(chan struct{})
