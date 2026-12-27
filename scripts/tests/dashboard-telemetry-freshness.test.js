@@ -251,28 +251,22 @@ console.log('PASS dashboard telemetry freshness regression tests');
 
 const staleTimer = source.match(/const startStaleStatusTimer = \(\) => \{[\s\S]*?\n    \};/);
 assert.ok(staleTimer, 'Agent stale-status timer must exist');
-assert.match(source, /const expireStaleAgentEntries = \\(entries, now, onExpired\\) => \\{/,
+assert.match(source, /const expireStaleAgentEntries = \(entries, now, onExpired\) => \{/,
   'Agent-list timeout must use the canonical single-pass expiry helper');
-assert.match(staleTimer[0], /expireStaleAgentEntries\\(currentEntries, now,/,
-  'five-second timer must delegate Agent-list expiry to the single-pass helper');
-assert.match(staleTimer[0], /if \\(updatedEntries !== currentEntries\\) \\{[\\s\\S]*agentEntries\\.value = updatedEntries/,
-  'five-second timer must publish the Agent list only when an entry expires');
-assert.match(staleTimer[0], /!isAgentHeartbeatOnline\\(node\\.last_seen, now\\)/,
+assert.match(staleTimer[0], /const currentEntries = agentEntries\.value;/,
+  'stale timer must capture the current Agent snapshot once');
+assert.match(staleTimer[0], /const updatedEntries = expireStaleAgentEntries\(currentEntries, now,/,
+  'stale timer must use the single-pass Agent expiry helper');
+assert.match(staleTimer[0], /if \(updatedEntries !== currentEntries\) \{[\s\S]*agentEntries\.value = updatedEntries/,
+  'stale timer must avoid reactive list replacement when no Agent expires');
+assert.match(staleTimer[0], /!isAgentHeartbeatOnline\(node\.last_seen, now\)/,
   'dashboard overview timeout must use the canonical heartbeat freshness rule');
 assert.match(source, /const online = isAgentHeartbeatOnline\(last, now\)/,
   'initial Agent list status must use the canonical heartbeat freshness rule');
 assert.match(staleTimer[0], /let statusChanged = false;/,
   'stale timer tracks whether it mutates Agent status');
-assert.match(staleTimer[0], /const currentEntries = agentEntries\\.value;/,
-  'stale timer must capture the current Agent snapshot once');
-assert.match(staleTimer[0], /const updatedEntries = expireStaleAgentEntries\\(currentEntries, now,/,
-  'stale timer must use the single-pass Agent expiry helper');
-assert.match(staleTimer[0], /if \\(updatedEntries !== currentEntries\\) \\{[\\s\\S]*agentEntries\\.value = updatedEntries/,
-  'stale timer must avoid reactive list replacement when no Agent expires');
 assert.match(staleTimer[0], /if \(changed\) \{[\s\S]*statusChanged = true;[\s\S]*overview\.value = withRemoteNodeCounts/,
   'overview stale-state changes must also invalidate snapshots');
-assert.match(staleTimer[0], /if \(agentEntries\.value\.some\(item => item\.online && !isAgentHeartbeatOnline\(item\.last_seen, now\)\)\) \{[\s\S]*agentEntries\.value = agentEntries\.value\.map/,
-  'the five-second timer must replace the Agent list only when an Agent actually becomes stale');
 assert.match(staleTimer[0], /if \(statusChanged\) agentStatusRevision\+\+/,
   'timeout mutations must invalidate in-flight Agent-list and overview snapshots');
 
