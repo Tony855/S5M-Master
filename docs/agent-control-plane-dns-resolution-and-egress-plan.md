@@ -1589,3 +1589,16 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 本轮只完成源码复审和台账记录，没有新增业务代码提交、没有发布镜像或部署、没有对真实 Agent 执行 Apply。
 - 同一 head `7ba80cc6f67674ed53dfc7422d03626bb955d27d` 的 Documentation validation、Agent image workflow、Installer Validation 均已完成并成功；Installer Validation 下 PostgreSQL 17、Native Server Installer、Agent Runtime 三个 jobs 全部 success。该结果只证明当前已提交代码通过这些 workflow，不代表 Batch D 完成。
 - 下一步顺序：先定义 profile API/数据访问边界与字段 allowlist；再实现 profile CRUD、独立 draft/publish/version 与 template_id binding；随后实现设备平台兼容筛选和逐设备结果的批量 Apply；最后将每设备候选接入 Apply V2 Generation/ACK/Activation/失败补偿，并补齐旧接口兼容和迁移回归测试。Batch B 仍按用户决定跳过，Batch F 真实设备验收仍需单独授权。
+
+
+### 15.14.17 最新 head CI 验证与多模板 API 实施边界（2026-12-27）
+
+- 最新 head `8d3adacc43b8bd0bed0d14a91d15a67db25540a9` 的 PR 工作流全部完成：Documentation validation success；Agent image workflow 中 Standard 与 RouterOS 验证 jobs success；Installer Validation 中 PostgreSQL 17、Agent Runtime、Native Server Installer jobs success。Release/version promotion/offline archive/Release creation 步骤按 PR 验证工作流预期 skipped，不视为发布失败，也没有发布镜像。
+- PR #674 仍为 Open / Draft；CI 通过不代表 Batch D/E 完成，不触发合并。
+- API 实施应以 `mihomo_template_profiles` 与 `mihomo_template_profile_versions` 为唯一模板身份和版本数据源。不得继续将 `mihomo_template_versions` 或全局 settings draft/current pointer 作为新 API 的权威来源；旧 API 如需兼容，应明确代理到 `default` profile，且不能双写两套互相独立的版本状态。
+- 预期 API 资源边界：profile 列表/详情、创建/更新元数据、保存 draft、发布不可变版本、删除未绑定的历史版本、设备绑定状态查询。所有版本资源必须携带 `template_id`；版本号只在同一 profile 内单调递增。
+- profile 删除必须拒绝删除仍被任何设备绑定的 profile，且默认 profile `default` 不允许删除。版本删除必须拒绝删除该 profile 当前版本或仍被设备绑定的版本；删除检查与删除操作必须在同一事务中完成。
+- 新绑定写入必须同时保存 `template_id`、`template_version`、`source=template`、配置 hash；`source=independent` 的设备保持 `template_id=NULL`，不参与模板批量 Apply。旧绑定只在迁移中映射为 `default`，未知 source 不得自动提升为 template。
+- profile 创建/更新必须校验稳定 ID 格式、名称长度、平台范围；platform_scope 仅允许 `any`、`linux_container`、`routeros_container`。不能只靠客户端筛选平台；Apply 服务端必须重新读取设备 capability，并在缺失、未认证、过期或未知时拒绝应用。
+- 批量 Apply 请求仅接受管理员明确选择的设备列表、模板 ID/版本和显式覆盖确认；服务端对每台设备独立构建、校验、创建 Apply V2 Generation 并返回逐设备状态。不得使用单个大事务让一台设备失败回滚其他设备，也不得在 Apply V2 之前直接写入最终 node_configs。
+- 本轮只完成最新 head CI 核验及 API 数据边界定义，没有提交业务代码变更。下一实现切片应先增加 profile repository/transaction helper 与迁移兼容测试，再逐步替换旧单模板 handlers；不应先开放未经 Apply V2 保护的批量 Apply API。
