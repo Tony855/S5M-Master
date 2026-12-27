@@ -1824,3 +1824,13 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 代码提交：`26bcde10b520beda0534a64532994f28f047b31d`；测试提交：`678d7e12c4c1349f948f5e2e1e8e5fbe1324c189`。这些提交之后仍需在最新 PR head 上等待 CI，不能仅凭测试代码存在宣称验证通过。
 - 后续 Profile Apply 还必须先检查 profile platform_scope 与 Agent 当前可信、未过期 runtime capability；对 Linux/RouterOS TUN 参数执行平台专属约束；并以当前已批准 node_configs YAML 摘要作为旧草稿 fence。之后同一 PostgreSQL SERIALIZABLE 事务内调用 `PrepareAgentApplySnapshotWithFenceTx`、写最终 YAML、写 template_id/version/source/config_sha256、保存 history。当前尚未接入这些写操作。
 - 本轮未合并、未部署、未发布镜像、未触碰真实 Agent。
+
+### 15.14.32 Batch D：Profile 事务锁定与平台能力候选约束（2026-12-27）
+
+- `TemplateProfileRepository.GetVersionTx(ctx, tx, templateID, version)` 新增：在调用方事务中对 Profile 行执行 `FOR UPDATE`，读取 Profile 元数据和精确不可变版本；profile 不存在与版本不存在分别返回既有 typed errors。Profile 锁与 `Delete` / `DeleteVersion` 共用，可供后续原子 Apply 在提交前阻止模板范围修改或版本删除。
+- `template_profiles_test.go` 在 Profile 生命周期集成测试中覆盖事务内读取指定 Profile/version、验证 `platform_scope`、版本号和不可变 YAML，再由调用方控制 rollback。
+- `buildMihomoTemplateCandidateForRuntimeContext` 新增严格候选路径：对 runtime capability JSON 执行既有 `DecodeRuntimeCapabilitySnapshot` 校验（含 received_at 新鲜度、平台/TUN 字段一致性），仅接受显式 `linux_container` / `routeros_container`；按 Profile `platform_scope` 匹配；要求 Agent 专属 Mihomo Secret 已存在，防止候选构建阶段隐式创建凭据；最后对 RouterOS 应用现有 TUN-off / Linux 专属参数清理。
+- `configgen_test.go` 新增 Linux 兼容、RouterOS 兼容、平台不匹配、未知平台和过期能力快照测试，并验证 RouterOS 最终候选关闭 TUN 且不保留 `auto-route`。
+- 对应提交：`13b690de612f5c9652189eb0b39ddd831820428f`、`672d64c96881c5014f7ba024fac8ce0020ef22e1`、`dd333146ab5e60ed780a6d892c0029e374ca7c59`、`0d0c5ec38ee4abd242e7aed2a34a1e4020ebcb35`、`a69275ccf0f6ee1f94b58f7407e011c76a156170`、`b8863b581cf2e15b7d00e871e9ad422d330e8ff6`。
+- 注意：候选生成的底层 `BuildConfigForMachineContext` 仍有 get-or-create Secret 逻辑；新 Profile runtime helper 先确认设备 Secret 已存在，故该路径不会触发创建。普通候选路径既有行为未改变。
+- 本节所列代码与测试尚未由最新 head CI 验证。下一步应基于 `GetVersionTx`、runtime candidate helper 和 `PrepareAgentApplySnapshotWithFenceTx` 实现单设备 Profile Apply 原子 use-case：在同一 SERIALIZABLE Tx 内锁 profile/version、通过旧批准 YAML digest 和授权 revision fence 创建 Generation、写历史、更新 node_configs、调用 BindTx；任何一步失败必须整体回滚。
