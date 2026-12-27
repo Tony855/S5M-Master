@@ -110,11 +110,25 @@ if [[ ! -d /var/lib/postgresql ]]; then
   echo "❌ PostgreSQL 数据目录不存在，无法创建隔离测试集群。" >&2
   exit 1
 fi
+# Record the actual filesystem capacity before creating the temporary cluster.
+python3 - /var/lib/postgresql <<'PY'
+import os
+import sys
+
+path = sys.argv[1]
+stat = os.statvfs(path)
+free_bytes = stat.f_bavail * stat.f_frsize
+free_inodes = stat.f_favail
+print(f"ℹ️ PostgreSQL 测试目录文件系统预检基线：path={path} available_bytes={free_bytes} available_inodes={free_inodes}")
+PY
+
 TEST_ROOT="$(mktemp -d /var/lib/postgresql/s5m-installer-test.XXXXXX)"
 PGDATA="$TEST_ROOT/data"
 SOCKET_DIR="$TEST_ROOT/socket"
 
 PG_START_ATTEMPTED=0
+CAPACITY_MONITOR_PID=""
+CAPACITY_REPORT="$TEST_ROOT/capacity-peak.json"
 
 # pg_ctl relies on postmaster.pid. Independently inspect /proc so a missing or
 # damaged PID file cannot make a still-running server look safely stopped.
@@ -151,6 +165,16 @@ PY
 
 cleanup_test_cluster() {
   local test_status=$?
+
+  if [[ -n "$CAPACITY_MONITOR_PID" ]]; then
+    kill -TERM "$CAPACITY_MONITOR_PID" 2>/dev/null || true
+    wait "$CAPACITY_MONITOR_PID" 2>/dev/null || true
+    CAPACITY_MONITOR_PID=""
+  fi
+  if [[ -s "$CAPACITY_REPORT" ]]; then
+    echo "ℹ️ PostgreSQL 测试期间文件系统容量峰值采样："
+    cat "$CAPACITY_REPORT"
+  fi
   local pg_status=0
   local stop_status=0
   local postmaster_pid=""
@@ -222,6 +246,42 @@ trap cleanup_test_cluster EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
+# Sample the filesystem throughout initdb and the complete Go test run. This
+# measurement establishes an evidence-based minimum before enforcing a limit.
+python3 - /var/lib/postgresql "$CAPACITY_REPORT" <<'PY' &
+import json
+import os
+import signal
+import sys
+import time
+
+path, report = sys.argv[1:]
+minimum_bytes = None
+minimum_inodes = None
+samples = 0
+stopped = False
+
+def stop(_signum, _frame):
+    global stopped
+    stopped = True
+
+signal.signal(signal.SIGTERM, stop)
+while not stopped:
+    stat = os.statvfs(path)
+    available_bytes = stat.f_bavail * stat.f_frsize
+    available_inodes = stat.f_favail
+    minimum_bytes = available_bytes if minimum_bytes is None else min(minimum_bytes, available_bytes)
+    if available_inodes >= 0:
+        minimum_inodes = available_inodes if minimum_inodes is None else min(minimum_inodes, available_inodes)
+    samples += 1
+    time.sleep(0.5)
+with open(report, "w", encoding="utf-8") as stream:
+    json.dump({"filesystem_path": path, "samples": samples,
+               "minimum_available_bytes": minimum_bytes,
+               "minimum_available_inodes": minimum_inodes}, stream, ensure_ascii=False)
+    stream.write("\\n")
+PY
+CAPACITY_MONITOR_PID=$!
 # Install the cleanup trap before changing ownership or creating PGDATA so
 # every failure after mktemp removes only this uniquely-created test directory.
 chown postgres:postgres "$TEST_ROOT"
