@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Contract for the independent, manually triggered S5M-Agent image workflow."""
+"""Contract for dev validation and controlled S5M-Agent image builds."""
 from pathlib import Path
 
 workflow = Path(".github/workflows/s5m-agent-image.yml").read_text(encoding="utf-8")
@@ -8,6 +8,12 @@ routeros = Path("agent/Dockerfile.routeros").read_text(encoding="utf-8")
 downloader = Path("scripts/lib/https-allowlist-download.py").read_text(encoding="utf-8")
 
 assert "workflow_dispatch:" in workflow
+assert "push:" in workflow and "branches: [dev]" in workflow
+assert "scripts/tests/s5m-agent-image-workflow-contract.py" in workflow
+assert "name: Validate S5M-Agent source, lifecycle, and Host Isolation contracts" in workflow
+assert "go test ./..." in workflow and "go vet ./..." in workflow
+assert "sh agent/tests/mihomo-init-safety.sh" in workflow
+assert "needs: validate" in workflow
 assert "version:" in workflow and "type: string" in workflow
 assert "X.Y.Z or vX.Y.Z" in workflow
 assert "publish:" in workflow and "default: true" in workflow
