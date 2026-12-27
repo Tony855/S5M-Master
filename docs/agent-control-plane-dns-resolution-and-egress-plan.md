@@ -1317,3 +1317,15 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 前端系统页 WebSocket 重连会同时重新加载系统日志和 Master DNS 设置；对应 `dashboard-telemetry-freshness.test.js` 旧断言已更新为新行为。
 - 首轮 Batch C CI 基线 head `f64fe127ef27df32773979914612621a682508d8`：Documentation validation success；Agent runtime success；standard/RouterOS image validation success（发布/Stage/Promote 均 skipped）；Native Server installer failure，日志定位为旧前端断言仍要求 `if (page.value === 'system') loadSystemLogs()` 单行形式，和新增系统页 DNS 设置加载代码块形式不一致；PostgreSQL 17 job当时仍在运行。该结果不是最新 head 的验证结果。
 - 已更新前端断言，等待后续最新 head CI 复验；当前最新代码提交为 `e1fc613c647d1b198239cf3157a2152c4148cea9`。本轮尚未取得最新 head 的完整测试结论。
+
+
+#### 15.13.6 首轮 Batch C CI 失败定位与修复（2026-12-27）
+
+针对首轮 head `f64fe127ef27df32773979914612621a682508d8` 的失败日志，确认两项测试契约与新 DNS 所有权模型不一致：
+
+1. PostgreSQL 17 runner 的 Go 测试失败于 `TestNodeConfigCandidateReappliesManagedDNSAfterCustomYAMLMerge/with-authorized-proxy`。旧断言要求设备 YAML 中的 `custom-resolver.example` 继续成为默认 nameserver；新设计明确由 Master 默认池覆盖设备级 `dns.nameserver`，保留的是显式 `nameserver-policy`。已更新 `handlers_test.go`，断言三条 Master 默认上游均追加 `#PROXY`，并继续检查 CN policy 保留、Bootstrap 注入和无代理拒绝。修复提交：`52a392a86a03143c2b9b2b4b58020a19119d1cbb`、`6fd27f50cb9386f2876ee1a6e90d293554145d16`。
+2. Native Server installer 的 Node 前端回归测试失败于 `dashboard-telemetry-freshness.test.js`。旧断言要求系统页 WebSocket 重连只调用单行 `loadSystemLogs()`；现在系统页还必须重新加载 Master DNS 设置。已更新断言，同时要求重连时加载日志与 DNS 设置。修复提交：`6adc5ef577195ea393335086853b25b462901740`。
+
+首轮 Go 日志中 `internal/mihomodns` 包测试已通过；`internal/app` 仅报告上述旧 nameserver 期望失败。Agent runtime、standard image、RouterOS image 和文档检查通过；Native installer 与 PostgreSQL 17 因上述测试失败未通过。以上只说明旧 head 的失败根因，不代表修复后的最新 head 已通过。
+
+当前最新代码修复提交：`6fd27f50cb9386f2876ee1a6e90d293554145d16`；管理端配置说明另更新于 `d88aa4166831ec3cc146b536abdd3843138efd61`。最新完整 CI 必须在更新后的治理台账提交对应 head SHA 上重新执行。
