@@ -7,7 +7,10 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"strings"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 func TestStoreRestoreGateRemainsClosedWhenRecoveryFails(t *testing.T) {
@@ -109,9 +112,29 @@ func TestStoreRestoreGateWaitsForInflightAPIAndRejectsNewRequests(t *testing.T) 
 }
 
 
-func TestCloseWebSocketsCancelsBrowserRPCContexts(t *testing.T) {
+func TestCloseWebSocketsCancelsBrowserRPCContextsAndClosesSocket(t *testing.T) {
+	serverRead := make(chan error, 1)
+	upgrader := websocket.Upgrader{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			serverRead <- err
+			return
+		}
+		defer conn.Close()
+		_, _, err = conn.ReadMessage()
+		serverRead <- err
+	}))
+	defer server.Close()
+
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatalf("dial test WebSocket: %v", err)
+	}
+	defer conn.Close()
+
 	ctx, cancel := context.WithCancel(context.Background())
-	client := &browserEventClient{ctx: ctx, cancel: cancel}
+	client := &browserEventClient{ctx: ctx, cancel: cancel, conn: conn}
 	app := &App{browserWSClients: map[*browserEventClient]struct{}{client: {}}}
 
 	app.CloseWebSockets("test shutdown")
@@ -119,5 +142,13 @@ func TestCloseWebSocketsCancelsBrowserRPCContexts(t *testing.T) {
 	case <-ctx.Done():
 	case <-time.After(time.Second):
 		t.Fatal("browser RPC context was not canceled during WebSocket shutdown")
+	}
+	select {
+	case err := <-serverRead:
+		if err == nil {
+			t.Fatal("server-side WebSocket read unexpectedly succeeded after shutdown")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("browser WebSocket connection remained open after shutdown")
 	}
 }
