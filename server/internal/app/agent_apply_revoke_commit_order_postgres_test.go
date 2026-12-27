@@ -186,8 +186,8 @@ func TestPostgresAgentApplyAndRevokeCommitOrdersFailClosed(t *testing.T) {
 		if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM agent_authorization_revocation_clear_outbox WHERE machine_code=? AND delivery_state='pending'", machine).Scan(&pendingClearCount); err != nil {
 			t.Fatal(err)
 		}
-		if revokeCount != 1 || pendingRevokeCount != 1 {
-			t.Fatalf("durable revocation state: total=%d pending=%d, want 1 pending event", revokeCount, pendingRevokeCount)
+		if revokeCount != 2 || pendingRevokeCount != 1 {
+			t.Fatalf("durable revocation state: total=%d pending=%d, want 2 events (one prior acknowledged, one new pending)", revokeCount, pendingRevokeCount)
 		}
 		if activateErr == nil {
 			if applyState != "acknowledged" || activationState != "activated" {
