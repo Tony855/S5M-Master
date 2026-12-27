@@ -1,6 +1,12 @@
 package app
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+
+	"github.com/gorilla/websocket"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -154,5 +160,65 @@ func TestAgentWSCommandLocksPreservePerNodeIsolationAt500Nodes(t *testing.T) {
 	defer app.agentWSCommandMu.Unlock()
 	if got := len(app.agentWSCommandLocks); got != 0 {
 		t.Fatalf("500-node command soak retained %d idle locks", got)
+	}
+}
+
+
+// Browser RPC deadlines begin at enqueue. Saturating the global worker slots must
+// expire the queued job without allowing its side effect to start.
+func TestBrowserRPCDeadlineIncludesGlobalSlotWait(t *testing.T) {
+	serverConnCh := make(chan *websocket.Conn, 1)
+	serverDone := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		serverConnCh <- conn
+		<-serverDone
+		_ = conn.Close()
+	}))
+	defer func() {
+		close(serverDone)
+		server.Close()
+	}()
+
+	clientConn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatalf("dial test WebSocket: %v", err)
+	}
+	defer clientConn.Close()
+	var serverConn *websocket.Conn
+	select {
+	case serverConn = <-serverConnCh:
+	case <-time.After(time.Second):
+		t.Fatal("server WebSocket was not upgraded")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	client := &browserEventClient{
+		conn: serverConn, ctx: ctx, cancel: cancel, username: "test-admin",
+		rpcQueue: make(chan browserRPCJob, 4),
+	}
+	slots := make(chan struct{}, 1)
+	slots <- struct{}{} // Keep the only global RPC slot occupied.
+	app := &App{}
+	go app.runBrowserRPCWorker(client, slots)
+
+	var executed atomic.Int32
+	job := newBrowserRPCJob(ctx, "deadline-slot-wait", "agent.binding.revoke", 50*time.Millisecond,
+		func(context.Context) { executed.Add(1) })
+	client.rpcQueue <- job
+
+	_ = clientConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var response map[string]any
+	if err := clientConn.ReadJSON(&response); err != nil {
+		t.Fatalf("read deadline response: %v", err)
+	}
+	if response["request_id"] != "deadline-slot-wait" || response["ok"] != false {
+		t.Fatalf("unexpected deadline response: %#v", response)
+	}
+	if got := executed.Load(); got != 0 {
+		t.Fatalf("expired queued write executed %d times; want 0", got)
 	}
 }
