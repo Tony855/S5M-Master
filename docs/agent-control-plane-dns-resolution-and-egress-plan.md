@@ -2013,3 +2013,13 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 本轮没有为了消除排队而修改 CI concurrency 策略，也没有再提交业务代码，避免产生更多重复 CI 队列。下一步等待 `52094891950` 结束后，立即核验最终 SHA `e79eeeb...` 对应 run `52094902003` 的 PostgreSQL 17、Vet、Build 全结果；如失败按日志修复，修复代码尽量通过 Git Trees/单次 Commit 批量提交，避免多文件多次 push 造成重复 CI。
 - D2 仍未关闭；D3 不启动。已通过的配置写入/绑定写入故障原子性测试仍以 `dbcd5bf286767dad3569836486a4fd13155d0fe9` / run `52089687578` 为依据。Failure Receipt / Locked 既有测试不重复实现，待最终 SHA CI 复验。
 - PR #674 继续保持 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`；未修改 PR、未合并 main、未发布镜像、未部署或触碰真实 Agent。
+
+
+### 15.14.49 Batch D2：中间提交失败归因与最终竞态代码 CI 执行状态（2026-12-27）
+
+- run `52094891950` 已完成，结论 `failure`，被测 SHA `35282661dfc0e622413e6e937f38ec9d0ec89d62`。失败仍是 runtime capability 竞态测试返回 200 而预期 409；复核该 SHA 对应的提交顺序后确认，它只包含 `App.afterRollbackCandidateBuilt` 字段，尚未包含 Rollback 候选生成完成后的 hook 调用，因此该中间提交运行时测试注入并未生效。此失败属于分步提交期间的非最终状态，不代表最终竞态修正 SHA 的结论；也不能将该 run 标记为最终代码验证。
+- 最终代码 SHA `e79eeebaca7d36fb0bcacd0d530dd848725b2b4` 对应 run `52094902003` 已从 pending 进入 `in_progress`。PostgreSQL 17 服务、Checkout、Go setup、模块下载全部成功；当前完整 PostgreSQL 17 测试正在执行，Vet 与 Build 尚未开始。
+- 最终代码已同时包含 seam 字段、候选生成后的 hook 调用、runtime capability 竞态测试及 authorization revision 竞态测试；后续以 `52094902003` 的完整结论为准，不以中间 SHA 运行结果替代。
+- 本轮检查 deferred COMMIT failure 测试实现：使用 `DEFERRABLE INITIALLY DEFERRED` constraint trigger，在 History 写入后于事务提交阶段抛错，并验证 YAML、History、Generation、Binding 均恢复原状。该测试已在中间 SHA 日志中执行并显示预期注入错误，但仍须以最终 SHA 全量 CI 结果为准。
+- 台账更新仅改文档，不触发 Server CI 的 dev push path；没有追加业务代码提交。D2 继续保持进行中，D3 不提前启动。PR #674、main、镜像与真实设备边界均未改变。
+
