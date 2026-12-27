@@ -785,3 +785,24 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - E 全仓质量：未完成。
 - 当前不提供总体百分比：没有统一工作量估算，且 B–E 剩余工作不可直接按测试数量折算。
 - 执行边界继续保持：仅 `Tony855/S5M-Master` 的 `dev`；不合并 main、不部署、不发布、不操作真实 Agent。
+
+
+### 3.47 PostgreSQL 恢复启动边界复核（2026-12-28）
+
+**本轮复核到的真实代码事实：**
+- `server/internal/app/router.go` 的 `New(cfg)` 直接调用 `OpenStore(cfg.DatabaseURL)`，然后执行 `ensureAdmin()`；启动路径没有先连接 `DatabaseAdminURL` 检查恢复遗留数据库，也没有调用恢复协调器。
+- `server/main.go` 在 `app.New(cfg)` 成功后才启动 HTTP listener。因此当原数据库已改名为 `*_before_restore_*`、候选数据库尚未改名为正式库时进程退出，重启时会先因正式库不存在而在 `OpenStore` 失败；现有请求内 `defer`、rollback helper 和 Store gate 都不能跨进程恢复。
+- 恢复 handler 使用随机后缀命名 `<target>_restore_<suffix>` 与 `<target>_before_restore_<suffix>`。这些名称可辅助诊断，但仅靠“正式库缺失 + 找到一个备份库”推断恢复意图存在误判风险；不能在启动时盲目改名或删除候选库。
+- 因此“启动自动 crash recovery”目前明确未实现。不得将普通 handler rollback 测试描述为进程中断恢复。
+
+**实施前必须完成的安全设计与验证：**
+1. 设计持久化、版本化、具备目标数据库身份/候选库/保留库/阶段/创建时间的 restore journal；写入和状态推进必须在每个不可逆数据库改名边界前后有明确持久化语义。
+2. 在启动 OpenStore 前通过独立维护连接读取 journal，并获取与在线 restore 相同的 advisory lock；对 journal 状态与 `pg_database` 实际名称、owner、连接许可做交叉核对。
+3. 只对无歧义且可证明安全的状态自动恢复；遇到冲突、多个候选/备份、身份不匹配或 journal 损坏时必须停止启动并保持 API 不可用，保留所有数据库供人工处置。
+4. 在 PostgreSQL 17 集成测试中通过独立子进程/测试进程中止模拟每个持久化阶段，重启后核验正式库、备份库、候选库、`datallowconn`、关键 Agent 授权状态及 Store 可用性。
+5. 只有以上完整测试通过后，才允许把自动 crash recovery 标记为完成。
+
+**本轮结论：**
+- 本轮是代码路径复核与风险定界，没有修改生产逻辑；不把未实现的启动恢复伪装成代码修复。
+- 下一批代码工作仍以 C 为主：先设计并实现 journal 与启动协调器，再一次性补齐 PG17 多阶段进程中断测试；随后并行推进 B 的 WebSocket 生命周期与 shutdown 收敛。
+- 本轮分支基线：`82c3f82f3e9096aac7a096d3a43ef0a31a649774`。台帐更新本身是文档提交，不等于业务代码 CI 验收。
