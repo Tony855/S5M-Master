@@ -2,6 +2,9 @@ package app
 
 import (
 	"context"
+
+	postgresstore "s5m-server/internal/persistence/postgres"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -118,4 +121,83 @@ func mustJSONQuote(t *testing.T, value string) string {
 	data, err := json.Marshal(value)
 	if err != nil { t.Fatalf("marshal JSON string: %v", err) }
 	return string(data)
+}
+
+
+func TestTemplateProfileApplyConfigTxCommitsAndRollsBackAsOneUnit(t *testing.T) {
+	a, cleanup := newTemplateRollbackTestApp(t)
+	defer cleanup()
+	ctx := context.Background()
+	repo := a.store.TemplateProfiles()
+	const templateID = "atomic-profile"
+	if err := repo.Create(ctx, postgresstore.TemplateProfile{
+		TemplateID: templateID, DisplayName: "Atomic Profile",
+		PlatformScope: "linux_container", DraftYAML: defaultMihomoTemplate,
+	}); err != nil { t.Fatalf("create profile: %v", err) }
+	published, err := repo.PublishDraft(ctx, templateID, defaultMihomoTemplate, "test")
+	if err != nil { t.Fatalf("publish profile: %v", err) }
+	const machineCode = "node-a"
+	oldYAML := strings.Replace(defaultMihomoTemplate, "log-level: info", "log-level: warning", 1)
+	newYAML := strings.Replace(defaultMihomoTemplate, "log-level: info", "log-level: debug", 1)
+	if _, err := a.store.db.ExecContext(ctx,
+		"INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES($1,$2,CURRENT_TIMESTAMP)",
+		machineCode, oldYAML); err != nil { t.Fatalf("seed approved node config: %v", err) }
+
+	t.Run("rollback", func(t *testing.T) {
+		tx, err := a.store.db.BeginTx(ctx, nil)
+		if err != nil { t.Fatalf("begin rollback transaction: %v", err) }
+		if _, _, err := repo.GetVersionTx(ctx, tx, templateID, published.Version); err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("lock profile version: %v", err)
+		}
+		if err := repo.ApplyConfigTx(ctx, tx, machineCode, templateID, published.Version, oldYAML, newYAML); err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("apply profile config in transaction: %v", err)
+		}
+		if err := tx.Rollback(); err != nil { t.Fatalf("rollback transaction: %v", err) }
+		var got string
+		if err := a.store.db.QueryRowContext(ctx,
+			"SELECT yaml_text FROM node_configs WHERE machine_code=$1", machineCode).Scan(&got); err != nil {
+			t.Fatalf("read config after rollback: %v", err)
+		}
+		if got != oldYAML { t.Fatalf("config after rollback changed: got %q", got) }
+		var bindings, history int
+		if err := a.store.db.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM node_template_bindings WHERE machine_code=$1", machineCode).Scan(&bindings); err != nil { t.Fatal(err) }
+		if err := a.store.db.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM node_template_history WHERE machine_code=$1", machineCode).Scan(&history); err != nil { t.Fatal(err) }
+		if bindings != 0 || history != 0 { t.Fatalf("rollback left binding=%d history=%d", bindings, history) }
+	})
+
+	t.Run("commit", func(t *testing.T) {
+		tx, err := a.store.db.BeginTx(ctx, nil)
+		if err != nil { t.Fatalf("begin commit transaction: %v", err) }
+		if _, _, err := repo.GetVersionTx(ctx, tx, templateID, published.Version); err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("lock profile version: %v", err)
+		}
+		if err := repo.ApplyConfigTx(ctx, tx, machineCode, templateID, published.Version, oldYAML, newYAML); err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("apply profile config in transaction: %v", err)
+		}
+		if err := tx.Commit(); err != nil { t.Fatalf("commit transaction: %v", err) }
+		var got string
+		if err := a.store.db.QueryRowContext(ctx,
+			"SELECT yaml_text FROM node_configs WHERE machine_code=$1", machineCode).Scan(&got); err != nil {
+			t.Fatalf("read committed config: %v", err)
+		}
+		if got != newYAML { t.Fatalf("committed config = %q, want candidate", got) }
+		var templateIDGot, source string
+		var version int
+		if err := a.store.db.QueryRowContext(ctx,
+			"SELECT template_id,template_version,source FROM node_template_bindings WHERE machine_code=$1", machineCode).
+			Scan(&templateIDGot, &version, &source); err != nil { t.Fatalf("read committed binding: %v", err) }
+		if templateIDGot != templateID || version != published.Version || source != "template" {
+			t.Fatalf("binding=(%q,%d,%q), want (%q,%d,template)", templateIDGot, version, source, templateID, published.Version)
+		}
+		var history int
+		if err := a.store.db.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM node_template_history WHERE machine_code=$1", machineCode).Scan(&history); err != nil { t.Fatal(err) }
+		if history != 1 { t.Fatalf("history rows=%d, want 1", history) }
+	})
 }
