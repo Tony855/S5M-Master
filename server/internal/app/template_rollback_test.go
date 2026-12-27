@@ -614,3 +614,58 @@ func TestRollbackNodeTemplateRollsBackConfigAndGenerationWhenBindingWriteFails(t
 		t.Fatalf("binding-write failure left partial state: yaml=%q history=%d generations=%d bindings=%d", yaml, historyCount, generationCount, bindingCount)
 	}
 }
+
+// TestRollbackNodeTemplateRejectsRuntimeCapabilityChangedAfterCandidateBuild
+// mutates the trusted runtime snapshot from inside the Apply transaction,
+// after candidate construction but before the transaction recheck.
+func TestRollbackNodeTemplateRejectsRuntimeCapabilityChangedAfterCandidateBuild(t *testing.T) {
+	a, cleanup := newTemplateRollbackTestApp(t)
+	defer cleanup()
+	seedTemplateRollback(t, a, true)
+
+	if _, err := a.store.db.Exec(`
+		CREATE FUNCTION mutate_rollback_runtime_snapshot() RETURNS trigger AS $$
+		BEGIN
+			UPDATE settings
+			SET value = value || ' '
+			WHERE key = 'agent_status_node-a';
+			RETURN NEW;
+		END;
+		$$ LANGUAGE plpgsql
+	`); err != nil {
+		t.Fatalf("create runtime snapshot mutation function: %v", err)
+	}
+	if _, err := a.store.db.Exec(`
+		CREATE TRIGGER mutate_rollback_runtime_snapshot
+		AFTER INSERT ON agent_apply_transactions
+		FOR EACH ROW EXECUTE FUNCTION mutate_rollback_runtime_snapshot()
+	`); err != nil {
+		t.Fatalf("create runtime snapshot mutation trigger: %v", err)
+	}
+	defer func() {
+		_, _ = a.store.db.Exec("DROP TRIGGER IF EXISTS mutate_rollback_runtime_snapshot ON agent_apply_transactions")
+		_, _ = a.store.db.Exec("DROP FUNCTION IF EXISTS mutate_rollback_runtime_snapshot()")
+	}()
+
+	rec := callRollbackNodeTemplate(a)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("rollback status=%d, want 409; body=%s", rec.Code, rec.Body.String())
+	}
+	var yaml string
+	if err := a.store.db.QueryRow("SELECT yaml_text FROM node_configs WHERE machine_code='node-a'").Scan(&yaml); err != nil {
+		t.Fatalf("read current config: %v", err)
+	}
+	var historyCount, generationCount int
+	if err := a.store.db.QueryRow("SELECT COUNT(*) FROM node_template_history WHERE machine_code='node-a'").Scan(&historyCount); err != nil {
+		t.Fatalf("count history: %v", err)
+	}
+	if err := a.store.db.QueryRow(`
+		SELECT COUNT(*) FROM agent_apply_transactions
+		WHERE agent_id=(SELECT agent_id FROM agent_identities WHERE machine_code='node-a')
+	`).Scan(&generationCount); err != nil {
+		t.Fatalf("count generations: %v", err)
+	}
+	if yaml != "current-yaml" || historyCount != 1 || generationCount != 0 {
+		t.Fatalf("runtime capability race left partial state: yaml=%q history=%d generations=%d", yaml, historyCount, generationCount)
+	}
+}
