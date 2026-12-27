@@ -90,9 +90,14 @@ func TestRollbackNodeTemplateFailsClosedOnBindingReadError(t *testing.T) {
 	a, cleanup := newTemplateRollbackTestApp(t)
 	defer cleanup()
 	seedTemplateRollback(t, a, true)
-	if _, err := a.store.db.Exec(`DROP TABLE node_template_bindings`); err != nil {
-		t.Fatalf("drop binding table: %v", err)
+	if _, err := a.store.db.Exec(`ALTER TABLE node_template_bindings RENAME TO node_template_bindings_failure_fixture`); err != nil {
+		t.Fatalf("rename binding table for failure injection: %v", err)
 	}
+	defer func() {
+		if _, err := a.store.db.Exec(`ALTER TABLE node_template_bindings_failure_fixture RENAME TO node_template_bindings`); err != nil {
+			t.Errorf("restore binding table after failure injection: %v", err)
+		}
+	}()
 
 	rec := callRollbackNodeTemplate(a)
 	if rec.Code != http.StatusInternalServerError {
@@ -114,6 +119,24 @@ func TestRollbackNodeTemplateFailsClosedOnBindingReadError(t *testing.T) {
 	}
 }
 
+func TestRollbackNodeTemplatePreservesCurrentTemplateIdentityInHistory(t *testing.T) {
+	a, cleanup := newTemplateRollbackTestApp(t)
+	defer cleanup()
+	seedTemplateRollback(t, a, true)
+	if _, err := a.store.db.Exec(`INSERT INTO node_template_bindings(machine_code,template_id,template_version,config_sha256,source,updated_at) VALUES('node-a','default',9,?,'template',CURRENT_TIMESTAMP)`, hashConfig("current-yaml")); err != nil {
+		t.Fatalf("seed current template binding: %v", err)
+	}
+	if rec := callRollbackNodeTemplate(a); rec.Code != http.StatusOK {
+		t.Fatalf("rollback status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var templateID string
+	var version int
+	var source string
+	if err := a.store.db.QueryRow(`SELECT previous_template_id,previous_template_version,previous_source FROM node_template_history WHERE machine_code='node-a' ORDER BY id DESC LIMIT 1`).Scan(&templateID,&version,&source); err != nil {
+		t.Fatalf("read pre-rollback history snapshot: %v",err)
+	}
+	if templateID!="default" || version!=9 || source!="template" { t.Fatalf("history binding=(%q,%d,%q), want (default,9,template)",templateID,version,source) }
+}
 
 func TestApplyMihomoTemplateRejectsDeletedVersionWithoutMutation(t *testing.T) {
 	a, cleanup := newTemplateRollbackTestApp(t)

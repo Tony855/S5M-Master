@@ -657,8 +657,8 @@ func (a *App) handleRollbackNodeTemplate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var currentVersion int
-	var currentSource string
-	err = tx.QueryRowContext(r.Context(), "SELECT template_version, source FROM node_template_bindings WHERE machine_code=?", code).Scan(&currentVersion, &currentSource)
+	var currentSource, currentTemplateID string
+	err = tx.QueryRowContext(r.Context(), "SELECT template_version, source, COALESCE(template_id,'') FROM node_template_bindings WHERE machine_code=?", code).Scan(&currentVersion, &currentSource, &currentTemplateID)
 	if err != nil && err != sql.ErrNoRows {
 		writeErr(w, 500, "读取节点模板版本信息失败")
 		return
@@ -674,7 +674,7 @@ func (a *App) handleRollbackNodeTemplate(w http.ResponseWriter, r *http.Request)
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	if strings.TrimSpace(currentYAML) != "" {
-		if _, err := tx.ExecContext(r.Context(), "INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,previous_template_id,created_at) VALUES(?,?,?,?,?,?)", code, currentYAML, currentVersion, currentSource, nil, now); err != nil {
+		if _, err := tx.ExecContext(r.Context(), "INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,previous_template_id,created_at) VALUES(?,?,?,?,?,?)", code, currentYAML, currentVersion, currentSource, nullableTemplateID(currentSource, currentTemplateID), now); err != nil {
 			writeErr(w, 500, "备份当前节点配置失败")
 			return
 		}

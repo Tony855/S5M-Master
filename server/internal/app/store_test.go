@@ -703,8 +703,8 @@ func TestPostgresMigrationRunnerIsIdempotent(t *testing.T) {
 	if err := store.db.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil {
 		t.Fatalf("count applied migrations: %v", err)
 	}
-	if applied != 19 {
-		t.Fatalf("applied migration count=%d, want 19", applied)
+	if applied != 20 {
+		t.Fatalf("applied migration count=%d, want 20", applied)
 	}
 }
 

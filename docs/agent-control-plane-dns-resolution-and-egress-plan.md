@@ -1709,3 +1709,12 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 再迁移 Apply、rollback、独立配置保存和设备撤权相关写入，增加模板身份保留/清除测试；
 - 再迁移 publish、delete、status 和 draft API 到 profile-aware Repository，并补充跨模板同版本号删除隔离测试；
 - 最后将模板应用/回滚接入 Apply V2 完整生命周期，之后才实现管理员批量设备选择和逐设备结果。
+
+
+### 15.14.22 Batch D：模板身份历史回滚与 CI 失败修复（2026-12-27）
+
+- PR head `73d8a759cdebcb6a523654ca990e774268544dc3` 的 Documentation validation、Agent image workflow 均通过；Installer Validation 失败。
+- PostgreSQL 17 失败证据：`TestPostgresMigrationsSerializeConcurrentStartup` 与 `TestPostgresMigrationRunnerIsIdempotent` 仍断言 19 个迁移，实际已执行 20 个；这是新增 `00020_template_history_profile_identity.sql` 后未同步更新测试计数。
+- 同一 PostgreSQL 17 测试还发现 `TestGetNodeTemplateStatusLoadsNodeConfigsInOneBatch` 因前置 `TestRollbackNodeTemplateFailsClosedOnBindingReadError` 永久 DROP 共享测试数据库中的 `node_template_bindings` 表而失败。修复测试夹具为临时改名并在测试结束时恢复，避免污染后续测试。
+- 回滚逻辑此前读取当前绑定时没有读取 `template_id`，备份回滚前当前配置时写入 NULL，导致连续回滚会丢失模板身份；修复为同时读取并保存当前模板身份，并增加回归测试。
+- 本节修复需以新 head 的三项必需 PR workflow 重新验证；未通过前不进入下一代码批次、不合并。
