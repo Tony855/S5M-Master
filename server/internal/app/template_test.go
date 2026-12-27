@@ -378,6 +378,7 @@ func TestGetNodeTemplateStatusLoadsNodeConfigsInOneBatch(t *testing.T) {
 	var payload struct {
 		Nodes []struct {
 			MachineCode string `json:"machine_code"`
+			TemplateID  string `json:"template_id"`
 			Status      string `json:"status"`
 		} `json:"nodes"`
 	}
@@ -389,6 +390,9 @@ func TestGetNodeTemplateStatusLoadsNodeConfigsInOneBatch(t *testing.T) {
 	}
 	if payload.Nodes[0].MachineCode != "node-a" || payload.Nodes[0].Status != "current" {
 		t.Fatalf("node-a status = %+v, want current", payload.Nodes[0])
+	}
+	if payload.Nodes[0].TemplateID != "" || payload.Nodes[1].TemplateID != "" {
+		t.Fatalf("legacy bindings without template identity must decode as empty template IDs: %+v", payload.Nodes)
 	}
 	if payload.Nodes[1].MachineCode != "node-b" || payload.Nodes[1].Status != "drifted" {
 		t.Fatalf("node-b status = %+v, want drifted", payload.Nodes[1])
