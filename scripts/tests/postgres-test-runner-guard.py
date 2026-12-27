@@ -104,6 +104,8 @@ class ExternalDatabaseGuardTests(unittest.TestCase):
         self.assertIn("os.statvfs(path)", source)
         self.assertIn("minimum_available_bytes", source)
         self.assertIn("minimum_available_inodes", source)
+        self.assertIn('dirname -- "${BASH_SOURCE[0]}"', source)
+        self.assertNotIn('dirname -- "\\${BASH_SOURCE[0]}"', source)
 
     def test_port_start_log_uses_braced_printf_expansion(self):
         source = RUNNER.read_text(encoding="utf-8")
