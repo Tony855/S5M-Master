@@ -1815,3 +1815,12 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - `mergeManagedProxySections` 会把 Master 生成的设备 Secret 和 mode 覆盖到模板层，并由 Master 接管 proxies、proxy-groups、managed rules；DNS policy 在合并后重应用。Profile builder 还必须验证平台专属 `tun` 配置和 Agent 可信 runtime capability，且独立返回旧批准 `node_configs` 的 digest 作为 snapshot fence。当前 `buildNodeConfigCandidateContext` 返回的 existing `NodeConfig` 可用于旧摘要，但候选生成函数不得执行数据库写入。
 - 下一项实现应先抽取 `buildNodeConfigCandidateFromBaseContext(ctx, machineCode, baseYAML)`，使现有普通候选继续以 saved node YAML 为 base，Profile 候选以 Profile immutable version 为 base；抽取后先验证普通候选字节级/语义级行为不回归，再添加 Profile 平台/Secret/DNS 测试。之后再实现同一事务内 Apply snapshot + YAML + binding + history。
 - 本轮未合并、未部署、未发布镜像、未触碰真实 Agent。
+
+### 15.14.31 Batch D：统一候选构建器抽取与 Profile 候选测试（2026-12-27）
+
+- `server/internal/app/configgen.go` 新增只读公共层候选构建函数 `buildNodeConfigCandidateFromBaseContext(ctx, machineCode, baseYAML)`；普通设备候选继续使用保存的 node YAML 作为 base，新增 `buildMihomoTemplateCandidateContext` 使用不可变 Profile YAML 作为 base。两者共用同一条 Master 生成、设备 Secret/mode/proxies/groups/rules 合并、DNS policy 重应用、fail-closed 和 `normalizeAgentProxyConfig` 流水线。
+- 该函数不写 node_configs、不修改模板绑定、不清理 policy review gate；现有 `buildNodeConfigCandidateContext` 仍返回原保存配置，供现有候选摘要和管理员复核路径使用。Profile builder 当前仅完成候选生成层，不执行 Apply，也尚未验证/绑定可信 runtime capability 的平台快照。
+- `server/internal/app/configgen_test.go` 新增 `TestMihomoTemplateCandidateUsesManagedDeviceAndDNSLayers`：验证模板内伪造 Secret 被设备专属 Secret 覆盖、mode 由 Master 接管、模板 TUN 公共块保留、DNS 开关和 resolver 被 Master 管理策略覆盖、无授权代理时普通 DNS fail-closed 为 `rcode://refused`。
+- 代码提交：`26bcde10b520beda0534a64532994f28f047b31d`；测试提交：`678d7e12c4c1349f948f5e2e1e8e5fbe1324c189`。这些提交之后仍需在最新 PR head 上等待 CI，不能仅凭测试代码存在宣称验证通过。
+- 后续 Profile Apply 还必须先检查 profile platform_scope 与 Agent 当前可信、未过期 runtime capability；对 Linux/RouterOS TUN 参数执行平台专属约束；并以当前已批准 node_configs YAML 摘要作为旧草稿 fence。之后同一 PostgreSQL SERIALIZABLE 事务内调用 `PrepareAgentApplySnapshotWithFenceTx`、写最终 YAML、写 template_id/version/source/config_sha256、保存 history。当前尚未接入这些写操作。
+- 本轮未合并、未部署、未发布镜像、未触碰真实 Agent。
