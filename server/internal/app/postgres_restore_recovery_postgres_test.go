@@ -436,6 +436,10 @@ func TestPostgresRestoreRecoveryRefusesActiveDatabaseConnections(t *testing.T) {
 				t.Fatalf("establish active fixture connection: %v", err)
 			}
 
+			initialStates := make(map[string]bool, len(fixture.names))
+			for _, name := range fixture.names {
+				initialStates[name] = fixture.exists(t, name)
+			}
 			err = inspectPendingPostgresRestoreJournal(ctx, fixture.cfg)
 			if err == nil || !strings.Contains(err.Error(), "活动连接") {
 				t.Fatalf("recovery error=%v, want active-connection fail-closed rejection", err)
@@ -445,8 +449,8 @@ func TestPostgresRestoreRecoveryRefusesActiveDatabaseConnections(t *testing.T) {
 				t.Fatalf("journal after active-connection rejection=%#v err=%v; want preserved journal", journal, readErr)
 			}
 			for _, name := range fixture.names {
-				if !fixture.exists(t, name) {
-					t.Errorf("database %s was removed despite active-connection rejection", name)
+				if got := fixture.exists(t, name); got != initialStates[name] {
+					t.Errorf("database %s exists=%t after rejection, want original state %t", name, got, initialStates[name])
 				}
 			}
 			if tc.activeDatabase == "target" {
