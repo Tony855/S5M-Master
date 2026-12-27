@@ -508,3 +508,109 @@ func TestRollbackNodeTemplateRejectsPendingFailureReceiptWithoutMutation(t *test
 		t.Fatalf("pending-receipt rejection mutated state: yaml=%q generations=%d history=%d", yaml, generations, historyCount)
 	}
 }
+
+// TestRollbackNodeTemplateRollsBackGenerationAndHistoryWhenConfigWriteFails
+// injects a database error after the Apply snapshot and history insert have
+// occurred, proving all three writes share one transaction.
+func TestRollbackNodeTemplateRollsBackGenerationAndHistoryWhenConfigWriteFails(t *testing.T) {
+	a, cleanup := newTemplateRollbackTestApp(t)
+	defer cleanup()
+	seedTemplateRollback(t, a, true)
+
+	if _, err := a.store.db.Exec(`
+		CREATE FUNCTION reject_rollback_config_update() RETURNS trigger AS $$
+		BEGIN
+			RAISE EXCEPTION 'injected rollback config write failure';
+		END;
+		$$ LANGUAGE plpgsql
+	`); err != nil {
+		t.Fatalf("create config failure trigger function: %v", err)
+	}
+	if _, err := a.store.db.Exec(`
+		CREATE TRIGGER reject_rollback_config_update
+		BEFORE UPDATE ON node_configs
+		FOR EACH ROW EXECUTE FUNCTION reject_rollback_config_update()
+	`); err != nil {
+		t.Fatalf("create config failure trigger: %v", err)
+	}
+	defer func() {
+		_, _ = a.store.db.Exec("DROP TRIGGER IF EXISTS reject_rollback_config_update ON node_configs")
+		_, _ = a.store.db.Exec("DROP FUNCTION IF EXISTS reject_rollback_config_update()")
+	}()
+
+	rec := callRollbackNodeTemplate(a)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("rollback status=%d, want 409; body=%s", rec.Code, rec.Body.String())
+	}
+	var yaml string
+	if err := a.store.db.QueryRow("SELECT yaml_text FROM node_configs WHERE machine_code='node-a'").Scan(&yaml); err != nil {
+		t.Fatalf("read current config: %v", err)
+	}
+	var historyCount, generationCount int
+	if err := a.store.db.QueryRow("SELECT COUNT(*) FROM node_template_history WHERE machine_code='node-a'").Scan(&historyCount); err != nil {
+		t.Fatalf("count history: %v", err)
+	}
+	if err := a.store.db.QueryRow(`
+		SELECT COUNT(*) FROM agent_apply_transactions
+		WHERE agent_id=(SELECT agent_id FROM agent_identities WHERE machine_code='node-a')
+	`).Scan(&generationCount); err != nil {
+		t.Fatalf("count generations: %v", err)
+	}
+	if yaml != "current-yaml" || historyCount != 1 || generationCount != 0 {
+		t.Fatalf("config-write failure left partial state: yaml=%q history=%d generations=%d", yaml, historyCount, generationCount)
+	}
+}
+
+// TestRollbackNodeTemplateRollsBackConfigAndGenerationWhenBindingWriteFails
+// injects a failure after the candidate YAML and history have been written.
+func TestRollbackNodeTemplateRollsBackConfigAndGenerationWhenBindingWriteFails(t *testing.T) {
+	a, cleanup := newTemplateRollbackTestApp(t)
+	defer cleanup()
+	seedTemplateRollback(t, a, true)
+
+	if _, err := a.store.db.Exec(`
+		CREATE FUNCTION reject_rollback_binding_write() RETURNS trigger AS $$
+		BEGIN
+			RAISE EXCEPTION 'injected rollback binding write failure';
+		END;
+		$$ LANGUAGE plpgsql
+	`); err != nil {
+		t.Fatalf("create binding failure trigger function: %v", err)
+	}
+	if _, err := a.store.db.Exec(`
+		CREATE TRIGGER reject_rollback_binding_write
+		BEFORE INSERT OR UPDATE ON node_template_bindings
+		FOR EACH ROW EXECUTE FUNCTION reject_rollback_binding_write()
+	`); err != nil {
+		t.Fatalf("create binding failure trigger: %v", err)
+	}
+	defer func() {
+		_, _ = a.store.db.Exec("DROP TRIGGER IF EXISTS reject_rollback_binding_write ON node_template_bindings")
+		_, _ = a.store.db.Exec("DROP FUNCTION IF EXISTS reject_rollback_binding_write()")
+	}()
+
+	rec := callRollbackNodeTemplate(a)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("rollback status=%d, want 409; body=%s", rec.Code, rec.Body.String())
+	}
+	var yaml string
+	if err := a.store.db.QueryRow("SELECT yaml_text FROM node_configs WHERE machine_code='node-a'").Scan(&yaml); err != nil {
+		t.Fatalf("read current config: %v", err)
+	}
+	var historyCount, generationCount, bindingCount int
+	if err := a.store.db.QueryRow("SELECT COUNT(*) FROM node_template_history WHERE machine_code='node-a'").Scan(&historyCount); err != nil {
+		t.Fatalf("count history: %v", err)
+	}
+	if err := a.store.db.QueryRow(`
+		SELECT COUNT(*) FROM agent_apply_transactions
+		WHERE agent_id=(SELECT agent_id FROM agent_identities WHERE machine_code='node-a')
+	`).Scan(&generationCount); err != nil {
+		t.Fatalf("count generations: %v", err)
+	}
+	if err := a.store.db.QueryRow("SELECT COUNT(*) FROM node_template_bindings WHERE machine_code='node-a'").Scan(&bindingCount); err != nil {
+		t.Fatalf("count bindings: %v", err)
+	}
+	if yaml != "current-yaml" || historyCount != 1 || generationCount != 0 || bindingCount != 0 {
+		t.Fatalf("binding-write failure left partial state: yaml=%q history=%d generations=%d bindings=%d", yaml, historyCount, generationCount, bindingCount)
+	}
+}
