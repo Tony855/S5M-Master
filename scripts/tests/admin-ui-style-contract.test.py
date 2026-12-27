@@ -233,6 +233,9 @@ assert '.login-card{width:min(100%,430px);padding:clamp(24px,6vw,40px)' in css, 
 assert '@media(max-width:760px)' in css and '.login-card{padding:26px 22px;border-radius:20px}' in css, "mobile login card must use compact padding"
 assert '@media(max-width:380px){.login-card{padding:28px 22px}.login-mark{width:46px;height:46px;flex-basis:46px}.login-title{font-size:22px}' in css, "narrow-phone login card, mark, and title must use compact sizing"
 assert css.count(".login-card{padding:28px 22px}") == 1, "narrow-phone login card padding must have one authoritative declaration"
+mobile_login_padding_index = css.find(".login-card{padding:26px 22px;border-radius:20px}")
+narrow_login_padding_index = css.find("@media(max-width:380px){.login-card{padding:28px 22px}")
+assert mobile_login_padding_index >= 0 and narrow_login_padding_index > mobile_login_padding_index, "narrow-phone login override must follow the regular mobile rule in the cascade"
 assert "@media(max-width:380px){.grid-cards{grid-template-columns:1fr}.login-card{padding:28px 22px}}" not in css, "shadowed early narrow-phone login padding must be removed"
 assert '@media(max-width:760px)' in css and '.login-title{font-size:24px}' in css, "regular mobile login title must remain 24px"
 assert 'class="proxy-import-button"' in html and '.proxy-import-button{margin-right:10px}' in css
