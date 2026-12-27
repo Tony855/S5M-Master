@@ -296,6 +296,10 @@ assert.doesNotMatch(source, /(?:overviewNodes|remoteNodes)\.findIndex\(node => S
   'high-frequency dashboard events must not linearly scan remote_nodes');
 assert.match(source, /const expireStaleAgentEntries = \(entries, now, onExpired\) => \{[\s\S]*let updatedEntries = null;[\s\S]*for \(let index = 0; index < entries\.length; index\+\+\)/,
   'Agent heartbeat expiry must be implemented by a single-pass helper');
+assert.match(source, /const expireStaleRemoteNodes = \\(nodes, now\\) => \\{[\\s\\S]*let updatedNodes = null;[\\s\\S]*for \\(let index = 0; index < nodes.length; index\\+\\+\\)/,
+  'dashboard expiry and online/healthy aggregates must be calculated in one pass');
+assert.match(source, /const expiry = expireStaleRemoteNodes\\(current\\.remote_nodes, now\\)[\\s\\S]*agent_online: expiry\\.online[\\s\\S]*mihomo_healthy: expiry\\.mihomoHealthy/,
+  'dashboard stale timer must publish the combined expiry and aggregate result');
 assert.match(source, /const currentEntries = agentEntries\.value;[\s\S]*const updatedEntries = expireStaleAgentEntries\(currentEntries, now,/,
   'the heartbeat expiry timer must delegate to the helper and preserve the current array when no row expires');
 assert.doesNotMatch(source, /agentEntries\.value\.some\(item => item\.online && !isAgentHeartbeatOnline[\s\S]{0,600}agentEntries\.value\.forEach\([\s\S]{0,600}agentEntries\.value = agentEntries\.value\.map/,
