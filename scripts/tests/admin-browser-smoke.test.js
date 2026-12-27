@@ -442,6 +442,56 @@ function rpcData(type) {
 
 
             if (item.key === 'proxies') {
+              const bulkControlsLayout = await page.evaluate(() => {
+                const root = document.createElement('div');
+                root.className = 'docker-controls proxy-bulk-controls';
+                const hint = document.createElement('span');
+                hint.className = 'section-hint';
+                hint.textContent = '已选择 2 个代理';
+                const select = document.createElement('div');
+                select.className = 'el-select proxy-bulk-agent-select';
+                select.textContent = '选择 Agent';
+                const assign = document.createElement('button');
+                assign.className = 'el-button';
+                assign.textContent = '批量关联';
+                const clear = document.createElement('button');
+                clear.className = 'el-button';
+                clear.textContent = '清除选择';
+                root.append(hint, select, assign, clear);
+                document.body.append(root);
+                const style = getComputedStyle(root);
+                const contentWidth = root.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+                const result = {
+                  display: style.display,
+                  direction: style.flexDirection,
+                  flexWrap: style.flexWrap,
+                  minWidth: style.minWidth,
+                  hintWidth: hint.getBoundingClientRect().width,
+                  selectWidth: select.getBoundingClientRect().width,
+                  selectMinWidth: getComputedStyle(select).minWidth,
+                  assignWidth: assign.getBoundingClientRect().width,
+                  clearWidth: clear.getBoundingClientRect().width,
+                  contentWidth
+                };
+                root.remove();
+                return result;
+              });
+              if (viewport.width <= 760) {
+                assert.equal(bulkControlsLayout.display, 'flex', viewport.name + '/' + theme + ': mobile proxy bulk controls must retain flex container for vertical stacking');
+                assert.equal(bulkControlsLayout.direction, 'column', viewport.name + '/' + theme + ': mobile proxy bulk controls must stack vertically');
+                assert.equal(bulkControlsLayout.selectMinWidth, '0px', viewport.name + '/' + theme + ': mobile bulk Agent selector must release desktop minimum width');
+                for (const [label, width] of [['hint', bulkControlsLayout.hintWidth], ['selector', bulkControlsLayout.selectWidth], ['assign', bulkControlsLayout.assignWidth], ['clear', bulkControlsLayout.clearWidth]]) {
+                  assert.ok(width > 0 && Math.abs(width - bulkControlsLayout.contentWidth) <= 1,
+                    viewport.name + '/' + theme + ': mobile proxy bulk ' + label + ' must fill its own row');
+                }
+              } else {
+                assert.equal(bulkControlsLayout.display, 'flex', viewport.name + '/' + theme + ': desktop proxy bulk controls must remain horizontal flex');
+                assert.notEqual(bulkControlsLayout.direction, 'column', viewport.name + '/' + theme + ': desktop proxy bulk controls must not inherit mobile stacking');
+                assert.equal(bulkControlsLayout.selectMinWidth, '260px', viewport.name + '/' + theme + ': desktop Agent selector must retain readable minimum width');
+                assert.ok(bulkControlsLayout.selectWidth >= 260,
+                  viewport.name + '/' + theme + ': desktop Agent selector must remain readable');
+              }
+
               const groupTabLayout = await page.locator('.group-tab').first().evaluate(element => ({
                 minHeight: getComputedStyle(element).minHeight,
                 height: Math.round(element.getBoundingClientRect().height),
@@ -664,6 +714,67 @@ function rpcData(type) {
             }
 
             if (item.key === 'templates') {
+              const templateWorkspaceLayout = await page.evaluate(() => {
+                const root = document.createElement('section');
+                root.className = 'mihomo-template-workspace';
+                const summary = document.createElement('div');
+                summary.className = 'template-summary-grid';
+                summary.innerHTML = '<div><strong>12</strong><span>版本数量</span></div><div><strong>8</strong><span>节点数量</span></div><div><strong>3</strong><span>待发布</span></div>';
+                const actions = document.createElement('div');
+                actions.className = 'template-action-row';
+                actions.innerHTML = '<button class="el-button">校验模板</button><button class="el-button">发布模板</button>';
+                const version = document.createElement('article');
+                version.className = 'template-version-row';
+                const main = document.createElement('div');
+                main.className = 'template-version-main';
+                main.innerHTML = '<strong>版本 12</strong><small>更新时间与变更说明</small>';
+                const versionActions = document.createElement('div');
+                versionActions.className = 'template-version-actions';
+                versionActions.innerHTML = '<button class="el-button">查看</button><button class="el-button">回滚</button>';
+                version.append(main, versionActions);
+                root.append(summary, actions, version);
+                document.body.append(root);
+                const summaryStyle = getComputedStyle(summary);
+                const actionStyle = getComputedStyle(actions);
+                const versionStyle = getComputedStyle(version);
+                const versionActionsStyle = getComputedStyle(versionActions);
+                const buttons = Array.from(root.querySelectorAll('.template-action-row .el-button,.template-version-actions .el-button'));
+                const result = {
+                  summaryColumns: summaryStyle.gridTemplateColumns.trim().split(' ').filter(Boolean).length,
+                  summaryGap: summaryStyle.gap,
+                  summaryCardPadding: getComputedStyle(summary.firstElementChild).padding,
+                  actionDisplay: actionStyle.display,
+                  actionColumns: actionStyle.gridTemplateColumns,
+                  actionButtonWidths: Array.from(actions.querySelectorAll('.el-button')).map(el => el.getBoundingClientRect().width),
+                  versionDirection: versionStyle.flexDirection,
+                  versionActionsDisplay: versionActionsStyle.display,
+                  versionActionButtonMinHeight: getComputedStyle(versionActions.querySelector('.el-button')).minHeight,
+                  allButtonsVisible: buttons.every(el => el.getBoundingClientRect().width > 0)
+                };
+                root.remove();
+                return result;
+              });
+              if (viewport.width <= 680) {
+                assert.equal(templateWorkspaceLayout.summaryColumns, 3, viewport.name + '/' + theme + ': mobile template summary must retain three compact metric columns');
+                assert.equal(templateWorkspaceLayout.summaryGap, '7px', viewport.name + '/' + theme + ': mobile template summary gap must be compact');
+                assert.equal(templateWorkspaceLayout.summaryCardPadding, '9px', viewport.name + '/' + theme + ': mobile template summary cards must use compact padding');
+                assert.equal(templateWorkspaceLayout.actionDisplay, 'grid', viewport.name + '/' + theme + ': mobile template actions must stack in a single column');
+                assert.equal(templateWorkspaceLayout.versionDirection, 'column', viewport.name + '/' + theme + ': mobile template version rows must stack');
+                assert.equal(templateWorkspaceLayout.versionActionsDisplay, 'grid', viewport.name + '/' + theme + ': mobile version actions must use a grid');
+                assert.equal(templateWorkspaceLayout.versionActionButtonMinHeight, '38px', viewport.name + '/' + theme + ': mobile version actions must retain touch height');
+                assert.ok(templateWorkspaceLayout.actionButtonWidths.every(width => width > 0),
+                  viewport.name + '/' + theme + ': mobile template action buttons must remain visible');
+              } else {
+                assert.equal(templateWorkspaceLayout.summaryColumns, 3, viewport.name + '/' + theme + ': desktop template summary must retain three columns');
+                assert.equal(templateWorkspaceLayout.actionDisplay, 'flex', viewport.name + '/' + theme + ': desktop template actions must remain horizontal');
+                assert.equal(templateWorkspaceLayout.versionDirection, 'row', viewport.name + '/' + theme + ': desktop template version rows must remain horizontal');
+                assert.equal(templateWorkspaceLayout.versionActionsDisplay, 'flex', viewport.name + '/' + theme + ': desktop version actions must remain horizontal');
+                assert.ok(templateWorkspaceLayout.actionButtonWidths[0] < viewport.width,
+                  viewport.name + '/' + theme + ': desktop template actions must not stretch to viewport width');
+              }
+              assert.equal(templateWorkspaceLayout.allButtonsVisible, true,
+                viewport.name + '/' + theme + ': template actions must remain visible in every viewport');
+
               const templateNodeLayout = await page.evaluate(() => {
                 const row = document.createElement('div');
                 row.className = 'template-node-row';
