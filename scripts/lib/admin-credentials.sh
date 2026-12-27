@@ -117,7 +117,14 @@ print(urlunsplit(parsed._replace(netloc=netloc)))
     echo "❌ 无法确认目标数据库是否已有管理员账户；拒绝生成或覆盖凭据。" >&2
     return 1
   fi
-  IFS=$'\n' read -r users_table_exists admin_exists <<< "$database_state"
+  local -a database_state_lines=()
+  mapfile -t database_state_lines <<< "$database_state"
+  if [[ "${#database_state_lines[@]}" -ne 2 ]]; then
+    echo "❌ 数据库状态查询返回了不完整结果；拒绝生成或覆盖凭据。" >&2
+    return 1
+  fi
+  users_table_exists="${database_state_lines[0]}"
+  admin_exists="${database_state_lines[1]}"
   case "$admin_exists" in
     true)
       echo "ℹ️ 数据库已存在用户，保留现有数据库认证状态；跳过初始密码生成和恢复文件覆盖。"
