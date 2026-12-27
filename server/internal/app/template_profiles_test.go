@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -73,6 +74,23 @@ func TestMihomoTemplateProfileHTTPHandlersLifecycle(t *testing.T) {
 	if published.Code != http.StatusCreated || !strings.Contains(published.Body.String(), `"version":2`) {
 		t.Fatalf("publish second version status=%d body=%s", published.Code, published.Body.String())
 	}
+
+	// The Apply transaction must lock profile metadata and load the exact
+	// immutable version through its caller-owned transaction.
+	tx, err := a.store.db.BeginTx(context.Background(), nil)
+	if err != nil { t.Fatalf("begin profile version read transaction: %v", err) }
+	profile, version, err := a.store.TemplateProfiles().GetVersionTx(context.Background(), tx, id, 2)
+	if err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("GetVersionTx: %v", err)
+	}
+	if profile.TemplateID != id || profile.PlatformScope != "linux_container" ||
+		version.TemplateID != id || version.Version != 2 ||
+		!strings.Contains(version.YAML, "log-level: warning") {
+		_ = tx.Rollback()
+		t.Fatalf("locked profile/version mismatch: profile=%+v version=%+v", profile, version)
+	}
+	if err := tx.Rollback(); err != nil { t.Fatalf("rollback profile version read transaction: %v", err) }
 
 	deletedVersionRequest := httptest.NewRequest(http.MethodDelete, "/api/v1/mihomo/templates/"+id+"/versions/1", nil)
 	deletedVersionRequest.SetPathValue("templateID", id)
