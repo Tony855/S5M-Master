@@ -38,6 +38,8 @@ on:
       - "scripts/tests/server-installer-admin-credentials.sh"
       - "scripts/lib/mihomo-release.py"
       - "scripts/lib/run-postgres-tests.sh"
+      - "scripts/lib/go-toolchain.sh"
+      - "scripts/tests/go-toolchain-contract.py"
       - "scripts/tests/postgres-test-runner-guard.py"
       - "scripts/tests/test_mihomo_release.py"
       - "scripts/lib/https-allowlist-download.py"
@@ -109,6 +111,8 @@ on:
       - "scripts/tests/server-installer-rollback-errors.py"
       - "scripts/lib/mihomo-release.py"
       - "scripts/lib/run-postgres-tests.sh"
+      - "scripts/lib/go-toolchain.sh"
+      - "scripts/tests/go-toolchain-contract.py"
       - "scripts/tests/postgres-test-runner-guard.py"
       - "scripts/tests/test_mihomo_release.py"
       - "scripts/tests/test_mihomo_update_lock.py"
@@ -179,7 +183,7 @@ jobs:
 
       - name: Check Bash syntax
         run: |
-          bash -n scripts/install.sh scripts/lib/postgres-command-paths.sh scripts/lib/installer-lock.sh scripts/tests/server-installer-lock.sh scripts/lib/pgdg-keyring.sh scripts/lib/apt-bootstrap.sh scripts/tests/apt-bootstrap-sources.sh scripts/lib/pgdg-state.sh scripts/tests/pgdg-state-rollback.sh scripts/lib/run-postgres-tests.sh scripts/tests/pgdg-keyring-permissions.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh scripts/tests/agent-upgrade-doc-safety.sh
+          bash -n scripts/install.sh scripts/lib/go-toolchain.sh scripts/lib/postgres-command-paths.sh scripts/lib/installer-lock.sh scripts/tests/server-installer-lock.sh scripts/lib/pgdg-keyring.sh scripts/lib/apt-bootstrap.sh scripts/tests/apt-bootstrap-sources.sh scripts/lib/pgdg-state.sh scripts/tests/pgdg-state-rollback.sh scripts/lib/run-postgres-tests.sh scripts/tests/pgdg-keyring-permissions.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh scripts/tests/agent-upgrade-doc-safety.sh
           for script in scripts/install-server.sh scripts/server-installer/*.sh; do bash -n "$script"; done
           bash scripts/tests/pgdg-keyring-permissions.sh
           bash scripts/tests/apt-bootstrap-sources.sh
@@ -212,6 +216,9 @@ jobs:
             declare -p TEST_PORT
             printf "PostgreSQL test cluster port: 127.0.0.1:%s\\n" "$TEST_PORT"
           '
+      - name: Verify pinned Go toolchain installation contract
+        run: python3 scripts/tests/go-toolchain-contract.py
+
       - name: Verify admin UI stylesheet contract
         run: python3 scripts/tests/admin-ui-style-contract.test.py
 
@@ -417,7 +424,7 @@ jobs:
         run: bash scripts/tests/server-installer-admin-credentials.sh
 
       - name: Run ShellCheck errors
-        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/lib/installer-lock.sh scripts/lib/postgres-command-paths.sh scripts/lib/pgdg-state.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh
+        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/go-toolchain.sh scripts/lib/admin-credentials.sh scripts/lib/installer-lock.sh scripts/lib/postgres-command-paths.sh scripts/lib/pgdg-state.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh
 
       - name: Verify immutable GitHub Action references
         run: bash scripts/tests/verify-workflow-action-pins.sh
@@ -453,7 +460,7 @@ jobs:
       - name: Test and build bundled S5M-Server source
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.23.x"
+          go-version: "1.27.5"
           cache-dependency-path: server/go.sum
 
       - name: Create least-privilege PostgreSQL test role
@@ -497,7 +504,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.23.x"
+          go-version: "1.27.5"
           cache-dependency-path: server/go.sum
 
       - name: Verify PostgreSQL 17 isolated-cluster prerequisites

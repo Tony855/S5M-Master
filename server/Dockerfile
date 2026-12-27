@@ -1,6 +1,8 @@
 # Multi-stage build: keep the runtime image small and run as non-root.
-FROM golang:1.23-alpine AS builder
+FROM golang:1.27.5-alpine AS builder
 RUN apk add --no-cache ca-certificates tzdata
+ENV GOTOOLCHAIN=local
+
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download

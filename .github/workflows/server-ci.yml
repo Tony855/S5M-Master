@@ -57,7 +57,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.23.x"
+          go-version: "1.27.5"
           cache-dependency-path: server/go.sum
 
       - name: Download Go modules
@@ -76,7 +76,7 @@ jobs:
       - name: Run govulncheck on reachable Go code
         working-directory: server
         env:
-          GOTOOLCHAIN: auto
+          GOTOOLCHAIN: local
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
 
       - name: Run go vet

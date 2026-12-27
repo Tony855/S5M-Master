@@ -304,7 +304,7 @@ for f in web/index.html web/app.js web/vendor/vue.global.prod.js web/vendor/elem
 done
 
 # 安装系统依赖（含可选的 nginx/certbot）
-apt_packages=(ca-certificates curl git build-essential golang-go postgresql-17 postgresql-client-17 libcap2-bin openssl python3 gzip iproute2 util-linux acl)
+apt_packages=(ca-certificates curl git build-essential postgresql-17 postgresql-client-17 libcap2-bin openssl python3 gzip iproute2 util-linux acl)
 if [[ -n "$S5M_DOMAIN" ]]; then apt_packages+=(nginx certbot python3-certbot-nginx); fi
 # PostgreSQL 17 is the only supported application database.
 # Use the official PGDG repository so Ubuntu's older distribution snapshot cannot silently install PostgreSQL 16.
@@ -347,6 +347,11 @@ if ! apt-get install -y -qq "${apt_packages[@]}" > /dev/null; then
   echo "❌ apt-get install 失败：${apt_packages[*]}" >&2
   exit 1
 fi
+
+# Use the pinned, checksum-verified Go toolchain instead of the distribution package.
+# shellcheck source=../lib/go-toolchain.sh
+source "$ROOT/scripts/lib/go-toolchain.sh"
+s5m_install_go_toolchain || exit 1
 
 # shellcheck source=../lib/postgres-command-paths.sh
 source "$ROOT/scripts/lib/postgres-command-paths.sh"
