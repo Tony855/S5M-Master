@@ -331,6 +331,11 @@ func (a *App) rollbackMihomoTemplateProfile(ctx context.Context, machineCode str
 	if err != nil {
 		return nil, fmt.Errorf("构建回滚候选配置失败: %w", err)
 	}
+	if a.afterRollbackCandidateBuilt != nil {
+		if err := a.afterRollbackCandidateBuilt(ctx, machineCode); err != nil {
+			return nil, fmt.Errorf("回滚候选生成后复核失败: %w", err)
+		}
+	}
 
 	var requestBytes [16]byte
 	if _, err := rand.Read(requestBytes[:]); err != nil {
