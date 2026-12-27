@@ -368,19 +368,20 @@ rules:
   - IP-CIDR,223.6.6.6/32,DIRECT,no-resolve
   - MATCH,PROXY
 `
-	bootstrap, err := ParseBootstrapResolvers("tls://1.1.1.1\ntls://[2606:4700:4700::1111]:853")
+	bootstrap, err := ParseBootstrapResolvers("tls://223.5.5.5\ntls://1.1.1.1\ntls://[2606:4700:4700::1111]:853")
 	if err != nil { t.Fatal(err) }
 	got, err := ApplyWithDNSSettings(input, true, true, bootstrap, DefaultNameserverResolvers())
 	if err != nil { t.Fatal(err) }
 	var doc map[string]any
 	if err := yaml.Unmarshal([]byte(got), &doc); err != nil { t.Fatal(err) }
 	rules, ok := doc["rules"].([]any)
-	if !ok || len(rules) != 3 {
+	if !ok || len(rules) != 4 {
 		t.Fatalf("Bootstrap DNS direct rules missing: %#v", doc["rules"])
 	}
-	if rules[0] != "IP-CIDR,1.1.1.1/32,DIRECT,no-resolve" ||
-		rules[1] != "IP-CIDR6,2606:4700:4700::1111/128,DIRECT,no-resolve" ||
-		rules[2] != "MATCH,PROXY" {
+	if rules[0] != "IP-CIDR,223.5.5.5/32,DIRECT,no-resolve" ||
+		rules[1] != "IP-CIDR,1.1.1.1/32,DIRECT,no-resolve" ||
+		rules[2] != "IP-CIDR6,2606:4700:4700::1111/128,DIRECT,no-resolve" ||
+		rules[3] != "MATCH,PROXY" {
 		t.Fatalf("Bootstrap DNS route rules = %#v", rules)
 	}
 }
