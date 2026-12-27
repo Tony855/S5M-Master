@@ -246,6 +246,11 @@ assert '.node-config-action-button{flex:1 1 180px;min-width:0}' in css
 assert '.node-config-action-button{width:100%;min-height:42px}' in css
 assert "template-selector-toolbar" in html and 'class="template-node-select"' in html
 assert '.template-node-select{min-width:220px}' in css and '.template-node-select{width:100%;min-width:0}' in css
+assert css.count(".template-node-select{display:grid;gap:4px;min-width:0;padding:0;border:0;background:transparent;color:var(--text);text-align:left;cursor:pointer}") == 1, "template node selector base identity layout must have one declaration"
+assert css.count(".template-node-select{min-width:220px}") == 1, "desktop/tablet template selector minimum width must have one declaration"
+assert css.count(".template-node-select{width:100%;min-width:0}") == 1, "mobile template selector full-width override must have one declaration"
+assert "@media(max-width:680px)" in css and ".template-version-row,.template-node-row{align-items:stretch;flex-direction:column;gap:10px}" in css, "mobile template cards must stack their node content"
+
 assert 'class="system-log-viewer"' in html and 'max-height:55vh' in css
 assert '@media(max-width:600px)' in css and '.system-log-viewer{max-height:45dvh!important;min-height:160px!important;padding:11px!important;font-size:11px!important}' in css
 assert 'class="backup-actions"' in html and '.backup-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}' in css
