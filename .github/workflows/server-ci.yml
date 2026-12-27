@@ -60,7 +60,7 @@ jobs:
         run: go mod download
 
       - name: Run complete PostgreSQL 17 test suite
-        run: scripts/lib/run-postgres-tests.sh "$GITHUB_WORKSPACE/server" 1 1 50
+        run: bash scripts/lib/run-postgres-tests.sh "$GITHUB_WORKSPACE/server" 1 1 50
 
       - name: Run go vet
         working-directory: server
