@@ -2202,3 +2202,13 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - Installer Validation 当前包含 native installer、local PostgreSQL 17 runner、Agent runtime 三个 job；Agent runtime 的 shell、Mihomo 初始化、RouterOS volume、SmartDNS 负向断言等早期步骤已通过，s6 生命周期测试正在执行。Server CI 正在初始化 PostgreSQL 服务，测试/Vet/UI/Build 尚未全部结束。
 - 本批只修改 CI 触发分支与安装器静态契约测试，不改变生产 Nginx 行为、不部署、不连接真实设备。浏览器扩展连接仍不可用，因此管理后台真实点击/移动端交互与跨网络 WebSocket soak 实测仍未完成；这些项目不以静态契约测试替代。
 - PR #674 继续 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`；不合并 main、不修改 PR、不发布镜像、不部署或触碰真实 Agent。
+
+
+### 15.14.68 Batch E：Installer 回归断言修正与 CI 重跑（2026-12-27）
+
+- 上一批目标 SHA `05abededfd9d274ee109a07437b0db913d1b5004` 的 Server CI run `52102168149` 已全部通过（PostgreSQL 17 全量测试、Vet、管理后台 JS 语法/契约检查及 Server Build）。
+- Installer Validation run `52102168087` 的 local PostgreSQL 17 runner 与 Agent runtime 两个 job 全部通过；native Server installer job 仅在 Certbot rollback 静态契约的 Upgrade header 断言处失败。失败原因是 Python 测试字符串对安装器 heredoc 中字面反斜杠的转义数量写错，并非 Nginx 配置或安装器执行失败。
+- 已将断言改为 raw string，精确匹配源码中的 `proxy_set_header Upgrade \\$http_upgrade;`，修复提交：`221d65ba0881fb89bfde497f54227f691b674d1a`。同时将 `scripts/tests/server-installer-certbot-rollback.py` 纳入 Installer Validation 的 push paths，避免仅改此契约测试时漏跑安装器验证；工作流路径补强提交：`739d170a3a5432b3d4975cc837d8d78879c80278`。
+- 修复后已重新触发 Installer Validation run `52103129449` 与 Server CI run `52103129447`，两者均针对修复测试代码 SHA `221d65ba0881fb89bfde497f54227f691b674d1a`。台账更新时两条均为 `in_progress`，不得提前标记通过；待结果完成后继续更新本台账。
+- 当前 `dev` HEAD 为 `739d170a3a5432b3d4975cc837d8d78879c80278`。PR #674 仍 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`；未合并 main、未发布镜像、未部署或触碰真实 Agent。
+- 管理后台真实浏览器交互仍受浏览器上下文不可用阻塞；跨公网/反向代理 WebSocket soak test 未执行。静态契约和 CI 不替代这两项实测。
