@@ -1493,3 +1493,13 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 该修改不改变桌面/平板/手机断点、选择器匹配范围（重复 token 原本不会扩大匹配范围）、主题覆盖或任何声明值。
 - CSS contract 增加反向断言，防止这两个 selector list 再次出现重复项。
 - CSS 提交：3d400837f79291ae9668decba9a8deada33fe1ad；测试提交：0d12594c382bec0af574e4b17629cc28ecd45dcd。等待最新 CI 验证。
+
+
+### 批量整改批次 11（2026-12-28，桌面/移动端节点配置布局与 WebSocket 测试竞态）
+
+- 最新前序 head `3a2fc81fef54e18902d97ab5b94a8e19f8370076` 的 8 项 PR 工作流中，7 项成功、S5M-Server CI 失败。失败定位为 `TestBrowserRPCDisconnectCancelsHandlerAndQueuedWrites`：handler 已收到 context cancellation，但测试立即读取全局 RPC slot 数量；worker 退出与 handler goroutine 的 deferred slot 释放并非同一个同步事件，导致偶发观察到 1 个槽位尚未释放。
+- 修正测试同步：等待 handler goroutine 完成 deferred slot release，设置 1 秒有界 drain deadline；不改生产 RPC 并发/槽位逻辑，不用任意长 sleep 掩盖竞态。修复提交：`62ba4e81b6a4e8be941ea336fdefd73ff3956e94`。
+- `UI-CSS-02`：在 `app.css` 的移动端 `max-width:600px` 节点配置工具栏规则中，确认后置 `.node-config-toolbar>.el-button` 重复声明了前一同断点规则已设置的 `min-height:40px`；删除后置重复属性，保留后置 `width:100%`，并保留前置 `flex:1 1 100%;min-height:40px`。不改变手机计算布局，不修改桌面/平板规则。CSS 提交：`fbf44ebf733e1141cd05fb39baead8cb21c50e0e`。
+- `UI-VISUAL-09`：Chromium smoke 新增配置管理页真实 computed-style 断言。桌面/平板（宽度大于 600px）验证节点选择器为 flex、工具栏垂直居中、操作区为 flex 且按钮不拉伸整行；手机/窄屏（宽度不大于 600px）验证节点选择器为 grid、工具栏按钮纵向拉伸且至少 40px、操作区为单列 grid、按钮至少 42px 并填满可用内容宽度。覆盖既有四主题与 1440/768/390/320 视口矩阵。浏览器测试提交：`090c7a368b1210f9346260e3b058e1bcb43edded`。
+- 静态 CSS contract 同步增加节点配置工具栏重复声明数量与属性唯一性检查，防止移动端 `min-height:40px` 再次被重复声明。测试提交：`b02e636980daaaaf6e289b49105debb10e3f1221`。
+- 本批仍不将 CSS 整改与 WebSocket 测试失败混为一谈；真实后端/真实设备视觉回归未完成。上述新提交必须以最终 head 的完整 CI 结果验收。
