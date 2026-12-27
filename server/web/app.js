@@ -736,7 +736,9 @@ createApp({
       const timeout = setTimeout(() => {
         browserWSRequests.delete(requestId);
         reject(new Error('实时操作等待超时，请刷新节点状态后确认任务是否已排队'));
-      }, 15000);
+      // Server deadline starts at enqueue and includes queue/slot waits (30s).
+      // Leave room for the bounded response write before declaring the result unknown.
+      }, 36000);
       browserWSRequests.set(requestId, {
         resolve: (value) => { clearTimeout(timeout); resolve(value); },
         reject: (error) => { clearTimeout(timeout); reject(error); }
