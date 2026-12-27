@@ -1882,3 +1882,15 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 本次定向扫描中仍有的非运行时引用：`server/internal/app/agent_websocket.go` 仅丢弃旧 heartbeat 中的 SmartDNS 诊断字段；`scripts/tests/agent-deploy-canonical-ownership.sh` 保留禁止 SmartDNS 回归的断言；部署说明写明镜像不含 SmartDNS runtime；历史架构文档及 `00010_remove_master_smartdns_settings.sql` 保留迁移与移除证据。它们不是 Agent runtime 组件，不应为追求全仓零字符串而删除。此处为重点路径定向扫描，不宣称全仓所有历史文本均无该字符串。
 - D2 目前仍标记为实现中、未通过最终 CI。下一步先等待 run `52086762590` 收敛，再验证 `178a474` 对应最终 run；如有失败按日志修复并重跑。最终 Server CI 通过后，再批量完成 D2 并发/撤权/能力变化/事务提交失败覆盖，再推进 D3 WebSocket RPC 与前端 REST 批量应用。
 - 本批未合并 main、未更新 PR #674 base、未发布镜像、未部署或触碰真实 Agent。
+
+
+### 15.14.37 Batch D2：最终 CI 失败定位、回滚测试断言校正与复验启动（2026-12-27）
+
+- 已读取最终代码 SHA `178a4744bed0f66390e51ea3f41201f303852797` 对应的 CI run `52086907319` 完整失败日志。PostgreSQL 17 测试套件只有一条明确的 Go 测试失败：`TestRollbackNodeTemplateRestoresConfigAndAllowsMissingBinding`，失败位置为 `template_rollback_test.go:88`；日志显示回滚成功响应已返回，但测试错误地要求候选 YAML 保留 `mixed-port: 7891`。
+- 根因是测试把 `mixed-port` 当作模板公共层字段，但当前配置合并流水线由 Master 统一管理监听端口并归一化为 `mixed-port: 7890`。该差异符合既定配置所有权边界，不应修改生产候选生成器去接受模板覆盖 Master 管理字段。
+- 已在 `server/internal/app/template_rollback_test.go` 将该成功路径的模板版本 fixture、历史 YAML 和断言改为使用公共字段 `log-level: debug`，验证历史模板公共层被恢复；不再以 Master 管理的 `mixed-port` 作为恢复成功条件。变更提交：`d4fb9314166a1af122fd69a3eb34d4944660214b`。
+- 日志中的 `TestRollbackNodeTemplateFailsClosedOnBindingReadError` 是有意重命名绑定表的故障注入测试；handler 按预期返回冲突并 fail-closed，测试 defer 随后恢复表。它不是本次 CI 失败项。
+- 当前测试修正仅是断言与 fixture 的定向校正；尚未在 PostgreSQL 17、`go vet` 或 Server build 上复验。必须以该提交或后续包含它的最新 dev SHA 对应的完整 CI 结果为准，不能预先标记 D2 通过。
+- 下一批 D2 工作：先验证该 CI；若通过，继续补充并发回滚单赢家、授权 revision/撤权竞争、policy review gate 拒绝、runtime capability 变化/过期、事务中途及提交失败原子回滚测试。若失败，按最新日志逐项修复并重跑，不放宽安全断言。
+- D3、全仓回归和 SmartDNS 全量 runtime residual scan 仍未完成；本轮不以局部定向扫描代替全仓结论。
+- 本批仅更新 dev 测试与台账；未合并 main、未修改 PR #674 base、未发布镜像、未部署或触碰真实 Agent。
