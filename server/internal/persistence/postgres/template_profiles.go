@@ -137,7 +137,7 @@ func (r *TemplateProfileRepository) Publish(ctx context.Context, templateID, yam
 	if templateID == "" || strings.TrimSpace(yamlText) == "" { return nil, fmt.Errorf("模板 ID 和发布内容不能为空") }
 	hash := sha256.Sum256([]byte(yamlText))
 	digest := hex.EncodeToString(hash[:])
-	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil { return nil, fmt.Errorf("启动模板发布事务失败: %w", err) }
 	defer tx.Rollback()
 	var current int
@@ -189,7 +189,7 @@ func (r *TemplateProfileRepository) ListVersions(ctx context.Context, templateID
 func (r *TemplateProfileRepository) DeleteVersion(ctx context.Context, templateID string, version int) error {
 	templateID = strings.TrimSpace(templateID)
 	if templateID == "" || version < 1 { return fmt.Errorf("模板 ID 或版本号无效") }
-	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil { return fmt.Errorf("启动模板版本删除事务失败: %w", err) }
 	defer tx.Rollback()
 	var current int
@@ -220,7 +220,7 @@ func (r *TemplateProfileRepository) Delete(ctx context.Context, templateID strin
 	templateID = strings.TrimSpace(templateID)
 	if templateID == "" { return fmt.Errorf("模板 ID 不能为空") }
 	if templateID == "default" { return ErrTemplateProfileDefault }
-	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil { return fmt.Errorf("启动模板删除事务失败: %w", err) }
 	defer tx.Rollback()
 	var lockedID string
