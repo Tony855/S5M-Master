@@ -123,6 +123,30 @@ Agent 中有若干固定命令调用使用 `exec.Command` 而非 `exec.CommandCo
 
 本 PR 已将选择器数据源限制为已授权设备，将文案统一为“已授权 Agent”，并将缺失设备的提示改为“设备信息暂不可用”；新增代理管理状态契约测试，防止待授权设备再次进入可选列表。
 
+
+### 3.11 Native 安装器管理员凭据使用公开固定默认密码（P0，已确认，未修复）
+
+沿安装器到登录认证完整追踪后，确认存在可直接利用的管理员凭据风险：
+
+1. `scripts/server-installer/30-runtime.sh` 在安装和升级路径调用 `ensure_admin_credentials`。
+2. `scripts/lib/admin-credentials.sh` 在 `S5M_ADMIN_PASSWORD` 为空时写入仓库内固定值 `Hcd@1008610086`，并将同一密码写入 root-only 恢复文件。
+3. `server/internal/app/config.go` 将该环境变量加载为 `AdminPass`；首次数据库初始化时，`App.ensureAdmin()` 将其 bcrypt 哈希写入管理员账户。
+4. `handleLogin` 只校验密码并签发正常 JWT；用户表和 `User` 结构没有首次改密标志，登录响应也没有要求强制改密的状态。密码修改接口要求先完成普通登录，因此不能弥补首次登录风险。
+5. `scripts/tests/server-installer-admin-credentials.sh` 明确断言新安装密码必须等于上述固定值；CI 因此会把这一不安全行为验证为预期行为。
+
+**影响：** 对使用默认安装凭据且管理端可被访问的新安装实例，任何知道公开仓库内容的人都能尝试使用相同管理员密码登录。将密码文件设置为 0600 并不能使仓库内公开的固定密码成为秘密。
+
+另有升级一致性问题：若已有数据库用户，但环境文件中的管理员密码为空，安装器 helper 会把固定值写入环境文件和 root 恢复文件；应用启动时 `ensureAdmin()` 因数据库已有用户而直接返回，不会同步修改数据库密码。因此恢复文件可能显示一个并非当前有效的密码。
+
+**修复要求（本 PR 内批量处理）：**
+- 删除固定默认密码；首次创建管理员时使用密码学安全随机值，或要求操作者显式提供密码，禁止任何公开默认凭据。
+- 对首次安装实现可持久化、可验证的强制首次改密流程；必须在服务端授权层限制未改密会话，而不只是前端弹窗。
+- 对已有用户且环境密码缺失/为空的升级场景，禁止伪造或覆盖恢复凭据；必须保留现有数据库认证状态，并明确提示需要走独立凭据恢复流程。
+- 重写安装器凭据测试：验证随机性、升级不轮换、已有用户密码不被伪报，以及首次登录强制改密的服务端门禁。
+- 检查日志、环境文件和恢复文件权限，确保新凭据只在必要位置出现。
+
+**代码证据：** `scripts/lib/admin-credentials.sh`、`scripts/server-installer/30-runtime.sh`、`server/internal/app/config.go`、`server/internal/app/router.go`、`server/internal/app/handlers.go`、`server/internal/domain/user.go`、`server/migrations/00001_initial_schema.sql`、`scripts/tests/server-installer-admin-credentials.sh`。当前 main CI 日志显示该凭据测试通过，但它通过的原因正是测试固定默认密码，不能视为安全验证。
+
 ## 4. Mihomo/DNS 策略核验基线
 
 当前 main 的两个 Agent 默认模板均满足：
@@ -167,6 +191,7 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 | ID | 项目 | 当前判断 | 后续动作 |
 |---|---|---|---|
 | AUDIT-CI-001 | PR #674 仅触发文档验证 | 已确认的验证覆盖缺口；已调整工作流路径过滤 | 以本 PR 最新 head 验证五项必要 CI |
+| AUDIT-AUTH-001 | Native 安装器在空密码时写入公开固定管理员密码，且没有服务端强制首次改密；已有用户环境密码缺失时可能生成错误恢复凭据 | P0，已确认，未修复；现有测试反而固定断言该密码 | 本 PR 内修复凭据生成、首次改密服务端门禁和已有用户恢复语义，并补端到端回归测试 |
 | AUDIT-UX-002 | 已知 Agent 注册 HTTP 403 仍暴露绑定密钥排障细节 | 已确认并已修复，待 CI | 精确文案及敏感细节禁止项回归测试已加入 |
 | AUDIT-SMARTDNS-001 | 部署脚本保留旧镜像/旧配置迁移，Agent 模板注释和测试夹具保留旧名称 | 已确认并已清理，待 CI | 删除无迁移需求的兼容分支并更新部署契约测试 |
 | AUDIT-STATUS-001 | Agent 列表 API 和前端状态对象仍保留独立 registered 字段 | 已确认并已修复，待 CI | 后端响应和前端状态对象只保留 authorized |
@@ -191,6 +216,6 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 
 ## 8. 本阶段结论
 
-第一轮确认了当前 main 的 CI 基线通过，并初步核对了 Agent 控制面网络、WebSocket 资源边界、PostgreSQL 迁移/恢复和 DNS 默认模板。尚未完成全仓逐模块审计；目前没有足够证据宣布发现了新的 P0/P1 代码缺陷，也没有把静态检查冒充为运行时验收。
+第一轮确认了当前 main 的 CI 基线通过，并初步核对了 Agent 控制面网络、WebSocket 资源边界、PostgreSQL 迁移/恢复和 DNS 默认模板。第二轮沿 Native 安装器到登录认证链路确认 AUDIT-AUTH-001：空密码会回落到公开固定管理员密码，且没有服务端强制首次改密门禁。全仓逐模块审计仍未完成；该问题尚未修复，不能把当前 CI 通过解释为安全验收。
 
 本报告是持续更新的审计台账，不是最终验收报告。
