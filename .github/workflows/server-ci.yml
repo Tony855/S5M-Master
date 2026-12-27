@@ -1,0 +1,73 @@
+name: S5M-Server CI
+
+on:
+  pull_request:
+    paths:
+      - "server/**"
+      - "scripts/lib/run-postgres-tests.sh"
+      - ".github/workflows/server-ci.yml"
+  push:
+    branches:
+      - dev
+    paths:
+      - "server/**"
+      - "scripts/lib/run-postgres-tests.sh"
+      - ".github/workflows/server-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s5m-server-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  server:
+    name: PostgreSQL 17 tests, vet, and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: s5m_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d s5m_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE: "1"
+      S5M_TEST_DATABASE_IS_DISPOSABLE: "1"
+      S5M_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/s5m_test?sslmode=disable
+      S5M_TEST_APP_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/s5m_test?sslmode=disable
+    steps:
+      - name: Checkout exact source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.23.x"
+          cache-dependency-path: server/go.sum
+
+      - name: Download Go modules
+        working-directory: server
+        run: go mod download
+
+      - name: Run complete PostgreSQL 17 test suite
+        run: scripts/lib/run-postgres-tests.sh "$GITHUB_WORKSPACE/server" 1 1 50
+
+      - name: Run go vet
+        working-directory: server
+        run: go vet ./...
+
+      - name: Build S5M-Server
+        working-directory: server
+        env:
+          CGO_ENABLED: "0"
+        run: go build -trimpath -ldflags="-s -w" -o /tmp/S5M-Server .
