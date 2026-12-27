@@ -410,3 +410,12 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 回归测试增强：使用带 percent-encoded 用户名、密码特殊字符、非默认端口及 sslmode 查询参数的连接 URI；检查 psql argv 不含密码、参数 URI 已去除密码、PGPASSFILE 权限为 0600、pgpass 转义内容正确，并检查 helper 返回后临时文件已清理。既有数据库状态判断、随机初始管理员密码、升级保留和失败 fail-closed 测试保持不变。
 - 代码提交：helper `60e4edd048931a1b7356bc78bfbbab731709c57e`；回归测试最终提交 `37e7daecd96216ef6883622b81491b9cc9a697dc`。中间提交 `0e79768` 与 `b2fde74` 是实现/测试的分步提交，不作为最终验收 SHA。
 - 最新提交触发 S5M-Server CI run `52129689993` 和 Installer Validation run `52129690031`；本次台帐更新时两者仍 pending，不能标记通过。此前 run `52129656010` / `52129655983` 对应较早中间 SHA，不能替代最终提交验证。
+
+
+### 3.25 Browser WebSocket mock 第二轮定位（首轮 matcher 修复无效；第二轮修订待 CI）
+
+- Browser Acceptance run `52129397652` 在提交 `7adfd322` 后仍出现与上一轮完全相同的 `routeMatched=false` 和静态服务器 404。由此确认：3.23 中“查询字符串 glob 的 `?` 语义是根因”这一初步假设不足以解释故障；仅扩大 glob 匹配范围没有效果，不能把首轮修改视为修复。
+- 对照 Playwright 官方 API 文档，`page.routeWebSocket` 仅接管注册后创建的 WebSocket；文档建议在创建页面前注册。虽然原脚本是在 `page.goto` 前注册，但为消除页面级注册时序和字符串 glob 两个变量，本轮进一步调整为：在创建 page 之前调用 `browserContext.routeWebSocket`，使用 URL predicate 精确匹配 `pathname === '/api/v1/events/ws'` 且 query 中存在 ticket。
+- 修订提交：`010d50b84db182ce735a9a701dfa8e9b62258fce`。Browser Acceptance run `52129811045` 已启动；S5M-Server CI run `52129811017` 已排队/启动。本台帐更新时尚无最终结果。
+- 当前结论：真实 Server 路由已核对存在（`router.go` 注册 `GET /api/v1/events/ws`）；失败仍局限于静态 UI 验收环境的 WebSocket mock 未接管连接。必须等待第二轮 CI 日志；若仍失败，下一步应检查 Playwright 1.56.1 的 WebSocketRoute 能力和静态服务器/浏览器上下文隔离配置，不能继续仅靠变更 glob。
+- Playwright 官方说明：Page 与 BrowserContext 均提供 `routeWebSocket`，并明确要求路由在目标 WebSocket 创建前安装；BrowserContext 版本可在创建页面前覆盖该 context 中的页面。参考：<https://playwright.dev/docs/api/class-page>、<https://playwright.dev/docs/api/class-browsercontext>。
