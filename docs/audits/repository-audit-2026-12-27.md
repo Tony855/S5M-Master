@@ -898,3 +898,41 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 仍需实现启动时通过独立维护连接获取与在线恢复一致的 advisory lock。
 - 仍需读取 `pg_database` 核验数据库 owner、名称、`datallowconn`，对无歧义状态做安全恢复。
 - 仍需 PostgreSQL 17 子进程中断/重启集成测试覆盖每个数据库改名边界。
+
+
+### 3.53 PostgreSQL 恢复启动前 Catalog 核验与互斥保护（代码已提交，CI 待验收）
+
+**代码变更：**
+- `app.New` 在 `OpenStore` 前调用恢复记录核验；没有待处理 journal 时不额外连接维护数据库。
+- 有待处理 journal 时，要求主库 URL 的数据库名/应用用户与 journal 完全一致；维护 URL 必须指向同一 PostgreSQL 实例上的独立维护数据库。
+- 启动检查通过独立维护连接获取与在线恢复相同的 session advisory lock；拿锁后重新读取 journal，避免在线恢复刚完成并清除 journal 时，启动流程误判旧记录。
+- 持锁查询 `pg_database` 与 `pg_roles`，核验目标库、候选库、保留库是否存在、owner 与 `datallowconn`；owner 不匹配、连接异常、锁冲突或记录身份变化均拒绝启动。
+- 当前仍不自动改名、不删除数据库。即使 catalog 状态已采集，也只有在后续状态分类和 PG17 中断恢复测试证明安全后，才允许自动执行补偿。
+- 新增无 journal、缺少维护 URL、数据库身份不匹配及 PostgreSQL text[] 参数编码测试。
+- 代码提交：`2004ee7448241a2f5fd9fc9c671ac078131a419d`、`58326d29ea9839e33dff88bcd7f89e2fba0abd52`、`c87e1c1d1d4d7fd67cab28129605423b4ace8677`。
+
+**CI（最新代码 SHA c87e1c1）：**
+- [S5M-Server CI](https://github.com/Tony855/S5M-Master/actions/runs/52145460745)：pending，尚未开始 Job。
+- [Installer Validation](https://github.com/Tony855/S5M-Master/actions/runs/52145460968)：pending，尚未开始 Job。
+- 之前 SHA 的运行被后续 push 取消，不作为当前代码验收。没有本地 Go/PG17 执行结果。
+
+### 3.54 台帐剩余工作复核（2026-12-28）
+
+本次按台帐 3.1–3.53 复核分类，避免把局部代码提交误记为整个工作域完成：
+
+| 工作域 | 当前结论 | 尚未关闭的事项 |
+|---|---|---|
+| A 管理员首次登录强制改密 | 已完成，且存量管理员不被批量强制改密 | 不重复审计；仅处理新回归 |
+| B WebSocket 稳定性 | 部分完成 | Agent 连接生命周期与 shutdown join；永久忽略 context 的 handler 有界资源隔离；慢 RPC/写屏障、并发压力与长时间 soak 验证；当前最新 shutdown 代码仍需同 SHA CI |
+| C PostgreSQL 恢复 | 部分完成 | journal 与主流程阶段留痕已接入；启动前 advisory lock/catalog 核验已接入；仍缺数据库状态的安全自动恢复策略、每个持久化阶段的 PG17 子进程中断/重启测试，以及恢复后 Agent 授权状态验证。当前采取 fail-closed，不宣称 crash recovery 完成 |
+| D 管理后台性能 | 未完成整体验收 | 已有列表 API/页面性能问题线索，但缺真实浏览器瀑布、首屏、慢 SQL、WebSocket 并发影响、移动端/桌面端基线与修复后对比 |
+| E 全仓质量 | 未完成整体验收 | 需要按实际工作流补 Race、govulncheck/依赖安全、多架构构建与剩余模块测试；已通过的单项 CI 不能代表全仓全部完成 |
+
+**审计口径与执行顺序：**
+1. 先等待当前 SHA 的 Server CI 和 Installer Validation，修复同 SHA 暴露的问题后再继续，不以旧 SHA 成功代替。
+2. C 下一批优先补 PG17 catalog 状态分类测试和独立子进程 crash/restart 测试；自动恢复只允许对证明无歧义的状态启用，冲突仍 fail-closed。
+3. B 并行处理 Agent WebSocket 生命周期和 handler 资源隔离，不提前释放写操作屏障或全局槽位。
+4. D 做浏览器实测和慢 SQL 定位后集中批量修复，不凭静态代码推算性能改善。
+5. E 在 B/C/D 的代码批次稳定后执行全仓验证矩阵。
+
+**边界：**仅 `Tony855/S5M-Master` 的 `dev` 分支；不合并 `main`，不部署、不发布、不操作真实 Agent。当前没有可诚实给出的整体完成百分比。
