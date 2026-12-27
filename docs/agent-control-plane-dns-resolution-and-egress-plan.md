@@ -2279,4 +2279,13 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 早期首轮失败均为恢复测试时发现的旧断言与 Batch C 当前 DNS 合成顺序不一致，或 Fake-IP 模式下预期了真实 IP；已修正测试以验证当前真实配置链路，最终同一代码 SHA 的 Core 集成与其余 CI 均成功。没有放宽产品逻辑或删除断言来取得通过。
 - 至此 Batch B 原验收矩阵全部完成；此前 15.12 的跳过记录保留为历史事实，当前状态由用户最新恢复指令及本节通过证据覆盖。Batch B 不再有未执行的 DNS Core/TUN 验收项。
 - 本批仅运行 GitHub CI 中的隔离集成测试，不发布镜像、不创建 Release、不部署、不重启 Agent、不连接真实生产设备。测试中临时创建的 TUN 与路由仅存在于一次性 CI runner。
-- PR #688 目标分支为 dev，当前保持 Draft/Open；待文档更新触发的最终校验完成后，按用户此前“合并入 dev”的指示完成合并，不合并 main。
+- PR #688 已于 2026-12-27 合并进入 dev，合并提交为 200998eb22e812ee9a75575d57db5b5cd8776f14；未合并 main。
+
+
+### 15.15.2 Batch B 合并入 dev 与最终结项（2026-12-27）
+
+- PR #688 已从 Draft 标记为 Ready，并以 squash 方式成功合并至 dev；GitHub 返回 merged=true。
+- 合并提交：200998eb22e812ee9a75575d57db5b5cd8776f14。合并后通过 GitHub Branch API 复核，dev HEAD 与该合并提交一致；PR #688 状态为 closed/merged。
+- 最终合并前 head 6580dfa5239b165ef3a2d11edd6788cdf60f1bac 上，以下四条 CI 全部 completed/success：Mihomo DNS Core integration run 52106043932、S5M-Server CI run 52106043856、Installer Validation run 52106044022、Documentation validation run 52106043853。四条 run 的 head_sha 均为 6580dfa5239b165ef3a2d11edd6788cdf60f1bac。
+- 最终专项日志确认五个 Core 子测试通过，包含真实 Linux TUN UDP/TCP DNS 劫持与 PROXY DoH 出口；RouterOS TUN-off 配置校验通过。
+- Batch B 已完成并合并入 dev。没有合并 main，没有推送镜像、创建 Release、部署 Agent、重启服务或操作真实生产设备。
