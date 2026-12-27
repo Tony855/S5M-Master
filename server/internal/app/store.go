@@ -21,6 +21,12 @@ var ErrAgentCommandPending = errors.New("pending command already exists")
 
 type Store struct{ db *postgresDB }
 
+// TemplateProfiles exposes the single PostgreSQL repository for profile
+// lifecycle and binding operations. Handlers should not issue profile-table SQL.
+func (s *Store) TemplateProfiles() *postgresstore.TemplateProfileRepository {
+ return postgresstore.NewTemplateProfileRepository(s.db.DB)
+}
+
 type User = domain.User
 type Instance = domain.Instance
 type Proxy = domain.Proxy

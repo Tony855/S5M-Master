@@ -1677,3 +1677,12 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 测试验证真实绑定的历史版本和 profile 均不可删除；解除绑定后允许删除历史版本及非 default profile。
 - 测试提交：`2e9a3874644312b993919564faf404a7552086f7`。
 - 后续 CI 调度观察到：提交 `c4fb90d68131a2d831b1d8a87018d36bdf46f93d` 的 Installer Validation 已排队；其后续被更新 head 的 push 取消。当前分支 head 为 `2e9a3874644312b993919564faf404a7552086f7`，尚未观察到该精确 head 对应的 workflow run；必须以该 head 的实际 CI 结果作为验收，不得引用被取消的旧 run。
+
+
+### 15.14.20 Batch D：Store 入口与模板绑定事务保护（2026-12-27）
+
+- 将 Template Profile Repository 暴露为 Store 的统一访问入口 Store.TemplateProfiles()；HTTP 层后续应通过 Store 调用，不直接创建 Repository 或散落访问 profile 表 SQL。
+- 新增 Bind / BindTx：写入模板来源绑定前，先在同一事务中 SELECT FOR UPDATE 锁定 profile 行，再验证 (template_id, version) 存在，最后写入 node_template_bindings.template_id、template_version、source=template 和配置 SHA-256。
+- 该锁与 Delete / DeleteVersion 使用相同 profile 行锁；绑定与删除的事务顺序因此可串行化：先绑定则删除看到绑定并拒绝，先删除则绑定发现 profile/version 不存在并拒绝。
+- 新增 PostgreSQL 集成测试覆盖 Store 入口、绑定与历史版本删除的并发竞争、解除绑定后的 profile 清理。测试依赖 CI 的隔离 PostgreSQL 凭据；必须以最新 head 的 PostgreSQL 17 Job 结果确认，不把测试代码提交视为测试已通过。
+- 本切片没有切换旧全局模板 handlers，没有将旧 Apply/rollback 接入新绑定方法，也没有开放批量 Apply；下一步需把 profile-aware 读写 API 与现有绑定写入点统一迁移，再进入 Apply V2。
