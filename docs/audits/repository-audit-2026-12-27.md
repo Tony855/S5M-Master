@@ -333,8 +333,8 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 |---|---|---|---|
 | AUDIT-CI-001 | PR #674 仅触发文档验证 | 已确认的验证覆盖缺口；已调整工作流路径过滤 | 以本 PR 最新 head 验证五项必要 CI |
 | AUDIT-CI-002 | Server 多架构镜像工作流仅手动触发，PR 门禁不构建 Server Docker 镜像；并发关键包未运行 race detector | 验证覆盖缺口，非已确认产品缺陷 | 评估 publish=false 的 PR 镜像构建和针对性 race 测试；当前五项必需门禁保持不变 |
-| AUDIT-AUTH-001 | Native 安装器在空密码时写入公开固定管理员密码，且已有用户环境密码缺失时可能生成错误恢复凭据 | P0，已在 PR 分支移除固定值；随机初始化、现有数据库保护已实现，凭据测试首次失败原因是测试环境变量未清理，已修正并待最终 CI | 验证随机凭据、升级保留、数据库状态不确定时 fail closed 和初始密码策略 |
-| AUDIT-DB-002 | PostgreSQL 恢复流程丢弃部分回滚错误，个别分支可能在恢复失败时仍报告“已回滚并保留原数据库” | P1，已确认，未修复；现有测试未覆盖完整回滚故障注入与响应准确性 | 统一聚合回滚阶段结果，保留 API fail-closed，并补 PostgreSQL 故障注入测试 |
+| AUDIT-AUTH-001 | Native 安装器管理员凭据初始化与首次登录改密 | 固定默认密码、psql argv 暴露和凭据状态解析问题均已有修复提交；凭据初始化回归已在前一 Installer Validation 基线通过，最新 SHA 仍待验证。首次登录强制改密仍未实现（见 3.29） | 最新 SHA 验证凭据脚本；确认存量管理员迁移策略后实现首次登录门禁 |
+| AUDIT-DB-002 | PostgreSQL 恢复全流程故障注入 | 回滚错误聚合 helper 与单元测试已存在；缺口是完整恢复路径的阶段性故障注入、数据库重命名/连接开关组合、进程重启恢复和 PostgreSQL 17 集成覆盖 | 不重写已有 helper；补齐端到端故障注入和恢复状态报告测试 |
 | AUDIT-UX-002 | 已知 Agent 注册 HTTP 403 仍暴露绑定密钥排障细节 | 已确认并已修复，待 CI | 精确文案及敏感细节禁止项回归测试已加入 |
 | AUDIT-SMARTDNS-001 | 部署脚本保留旧镜像/旧配置迁移，Agent 模板注释和测试夹具保留旧名称 | 已确认并已清理，待 CI | 删除无迁移需求的兼容分支并更新部署契约测试 |
 | AUDIT-STATUS-001 | Agent 列表 API 和前端状态对象仍保留独立 registered 字段 | 已确认并已修复，待 CI | 后端响应和前端状态对象只保留 authorized |
@@ -342,9 +342,9 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 | AUDIT-ARCH-001 | Agent 主入口文件过大 | 维护性风险，非已确认缺陷 | 评估是否影响审计/测试，不做无必要重构 |
 | AUDIT-PROC-001 | Agent Mihomo 动态路由与配置 Apply 使用无超时的校验子进程，并持有全局配置锁；路由刷新 goroutine 未在会话退出时等待结束 | P1，已确认并已修复，待 CI | 验证 45 秒子进程 deadline、90 秒可取消锁等待、断线清理和重连不累积 goroutine |
 | AUDIT-WS-001 | 长连接和慢 RPC 交互 | 需要更深入审计 | 检查读写协程、事件队列、锁顺序、断线清理和重连 |
-| AUDIT-WS-002 | Browser RPC 客户端 15 秒超时、服务端 30 秒超时；客户端超时不取消服务端 job | P2，已确认协议超时不一致，副作用范围待量化 | 对齐超时/取消语义并验证写操作幂等性和超时竞态 |
+| AUDIT-WS-002 | Browser RPC deadline 与取消语义 | 首批已修复：入队即启动 30 秒 job deadline，覆盖队列/读屏障/slot/执行；客户端等待调整为 36 秒；增加全局 slot 等待超时后不执行写副作用测试。其余断线、执行中 handler 取消、幂等竞态仍待补测与 CI | 继续补齐取消/幂等测试，以最新 SHA CI 结果销项 |
 | AUDIT-DB-001 | 数据库恢复事务/锁/清理 | 需要更深入审计 | 覆盖每个失败分支及并发恢复测试 |
-| AUDIT-UI-001 | 后台页面加载性能 | 尚未完成 | 追踪启动请求、WS RPC 数量、DOM/计算开销和慢接口 |
+| AUDIT-UI-001 | 后台页面加载性能 | 六页面/主题/视口隔离浏览器验收已通过；真实性能基线仍未完成，缺少真实 Server 请求瀑布、首屏 API/WS RPC 数量与耗时、DOM/计算和慢查询测量 | 做不触碰生产的本地/CI 受控性能测量，定位后再批量优化 |
 | AUDIT-DNS-001 | 控制面与数据面 DNS/出口 | 静态路径已核对，现场未验收 | 保留运行时验收为未授权事项，不宣称生产故障已解决 |
 
 ## 7. 后续审计与验证阶段
@@ -498,3 +498,13 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 代码提交顺序：服务端 `83043bb04020b541e201f3a54087ae65e78b5a12`；浏览器等待窗口 `669696e692c7df6407c2a057bfe76e6cc2ffc8a5`；slot 等待回归测试 `b131a33a14ea435730d2f7d255f3e9f8fbb36bbc`。后续验证以包含上述全部提交的最新 dev HEAD 为准。
 - 当前状态：代码已提交，尚未取得最新 SHA 的 CI 结果；该测试只覆盖全局 slot 等待，不代表所有断线、前序读取屏障、handler 取消及幂等竞态已覆盖。
 - 不部署、不发布镜像、不操作真实 Agent；不合并 main。
+
+
+### 3.31 最新批量修复 CI 状态快照（2026-12-27 UTC）
+
+- 当前 `dev` HEAD：`8823f27aff890db7aac604c108833d61462c9918`；该 SHA 包含 RPC 服务端 deadline、浏览器 36 秒等待、slot 等待回归测试及本台帐更新。
+- 最新 HEAD Installer Validation run `52132396988`：pending，尚未生成 jobs；Agent image workflow `52132396955`：queued。该镜像工作流仅做验证，发布/晋级/Release 不得执行。
+- RPC 服务端提交 `83043bb` 的 S5M-Server CI run `52132255993`：in_progress；其后的浏览器等待调整 SHA `669696e` 对应 Admin Browser Acceptance run `52132307999`：completed/success。该浏览器验收是静态 UI + mock API/RPC，不等于真实 Server/Agent E2E。
+- 含新增 slot deadline 测试的 SHA `b131a33`：Installer Validation run `52132314917` in_progress（Agent runtime、PostgreSQL 17、native installer 三个 jobs 均已启动）；S5M-Server CI run `52132314962` pending。后续 `8823f27` 为台帐文档提交，不能将 `b131a33` 的 CI 结果直接标记为最新 HEAD 完整通过。
+- 前一基线 Installer Validation run `52131372660`（SHA `c3aa1df`）的三个 jobs 均 success；它只证明该旧 SHA 的安装器/PG/Agent 测试通过。
+- 当前不合并 main、不部署、不发布镜像、不创建 Release、不操作真实 Agent。
