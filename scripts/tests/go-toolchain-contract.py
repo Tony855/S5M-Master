@@ -25,12 +25,20 @@ assert "golang-go" not in apt_line
 assert 'go env GOVERSION' in runtime and 'go1.27.5' in runtime
 assert 'go 1.27.0' in module and 'toolchain go1.27.5' in module
 assert 'github.com/jackc/pgx/v5 v5.9.2' in module
+assert 'golang.org/x/crypto v0.54.0' in module
+assert 'golang.org/x/net v0.56.0' in module
 assert 'golang.org/x/sync v0.22.0' in module
+assert 'golang.org/x/sys v0.47.0' in module
+assert 'golang.org/x/term v0.45.0' in module
 assert 'golang.org/x/text v0.41.0' in module
 assert 'golang:1.27.5-alpine' in dockerfile
 for checksum_line in (
     'github.com/jackc/pgx/v5 v5.9.2 h1:3ZhOzMWnR4yJ+RW1XImIPsD1aNSz4T4fyP7zlQb56hw=',
+    'golang.org/x/crypto v0.54.0 h1:YLIA59K4fiNzHzjnZt2tUJQjQtUWfWbeHBqKtk3eScw=',
+    'golang.org/x/net v0.56.0 h1:Rw8j/hFzGvJUZwNBXnAtf5sVDVt+65SK2C7IxCxZt5o=',
     'golang.org/x/sync v0.22.0 h1:SZjpbeLmrCk4xhRSZFNZW5gFUeCeFgjekvI/+gfScek=',
+    'golang.org/x/sys v0.47.0 h1:o7XGOvZQCADBQQ4Y7VNq2dRWQR7JmOUW8Kxx4ZsNgWs=',
+    'golang.org/x/term v0.45.0 h1:NwWyBmoJCbfTHpxrWoZ9C6/VxOf7ic219I8xZZFdrf0=',
     'golang.org/x/text v0.41.0 h1:vz/seA0lnX87Othu2f/0L24RcgrXD9/YFTSuGjj3rH8=',
 ):
     assert checksum_line in sums, checksum_line
