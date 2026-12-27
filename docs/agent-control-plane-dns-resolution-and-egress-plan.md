@@ -2034,3 +2034,14 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - D3 已进入实施阶段。现状复核：Profile CRUD、Draft/Publish/Version REST API 和单设备 Profile Apply V2 handler 已存在；但管理页面仍调用旧 Browser WebSocket RPC（`mihomo.template.*`），旧 Apply 每次只选择一台设备。下一批集中处理 Profile-aware REST 接线、管理员显式多设备选择、批量 API 的逐设备独立事务与结果汇总，并补 PostgreSQL 集成测试；禁止自动向全部设备推送。
 - 最新被测业务代码 SHA：`e79eeebaca7d36fb8e571ee48f78d9e16bdb61bc`；该 SHA 的 Server CI 已通过。当前 dev HEAD（含本台账更新前）为 `1efa421e9e3d2c29aff2859baa85ff2e34320f15`。
 - PR #674 仍保持 Open/Draft，base=`main`、head=`plan/agent-control-plane-dns-isolation`；未更改 PR base/head，未合并 main，未发布镜像、未部署或触碰真实 Agent。
+
+
+### 15.14.51 Batch D3：Profile 批量 Apply API 与逐设备隔离测试提交（2026-12-27）
+
+- 新增 `POST /api/v1/mihomo/templates/{templateID}/apply-batch`。请求必须明确提供 1–100 个不重复的 `machine_codes`、不可变模板版本及 `confirm=true`；服务端不会自动发现或追加其他设备。
+- 批量入口逐台调用既有单设备 Profile Apply V2 use-case。每台设备独立执行 SERIALIZABLE 事务并独立创建 Generation；某台设备失败会记录该设备错误并继续处理其他已选择设备，不会回滚已成功设备。响应汇总所选数、成功数、失败数及逐设备 request_id/Generation/错误。
+- 新增 PostgreSQL 回归测试：一台设备 Apply 成功、另一台因缺少已批准配置失败，验证成功设备 Generation=1、失败设备 Generation=0；另验证重复设备选择在任何持久化写入前返回 400。
+- 业务代码提交：`54008eb5e820db363531564ab745cd9ca1948c8c`。对应最终 SHA Server CI run `52096177660` 当前 pending，尚未取得 PostgreSQL 17 全量测试、`go vet` 和 build 结论，不能标记通过。
+- 纠正执行记录：同一业务代码曾在中间 SHA `18ae086ee67bea3719bc7fdb51086810ba209f11` 触发 run `52095984482`，因提交序列化时 Go 反引号被转义而在测试阶段失败；该中间 SHA 已从 dev 分支历史替换，不作为当前实现依据。修正后的代码树 SHA `fc28ffed7a82146f520896c9c8b17bf5d0ab1fc0` 对应 run `52096048488` 仍在运行，但该 SHA 缺少本台账 D2 结项记录；最终验收仍以 `54008eb` 对应 run 为准。
+- 当前 D3 仍未完成：前端仍需从旧 Browser WebSocket `mihomo.template.*` 调用迁移到 Profile REST API，补充多模板选择/创建管理、平台兼容的设备筛选、多设备勾选和逐设备结果展示；随后补充 UI/API 回归并验证完整 CI。
+- 未合并 main，未修改 PR #674，未发布镜像，未部署或触碰真实 Agent。
