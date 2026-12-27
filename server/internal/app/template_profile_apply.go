@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -31,6 +32,27 @@ func (a *App) applyMihomoTemplateProfile(ctx context.Context, templateID, machin
 		return nil, fmt.Errorf("等待模板生命周期锁失败: %w", err)
 	}
 	defer unlockProfile()
+
+	profiles := a.store.TemplateProfiles()
+	profile, err := profiles.Get(ctx, templateID)
+	if err != nil {
+		return nil, fmt.Errorf("读取 Mihomo 模板失败: %w", err)
+	}
+	versions, err := profiles.ListVersions(ctx, templateID)
+	if err != nil {
+		return nil, fmt.Errorf("读取 Mihomo 模板版本失败: %w", err)
+	}
+	var selected *postgresstore.TemplateProfileVersion
+	for i := range versions {
+		if versions[i].Version == version {
+			item := versions[i]
+			selected = &item
+			break
+		}
+	}
+	if selected == nil {
+		return nil, postgresstore.ErrTemplateVersionNotFound
+	}
 
 	reviewReason, err := a.store.AgentPolicyReviewContext(ctx, machineCode)
 	if err != nil {
@@ -60,26 +82,6 @@ func (a *App) applyMihomoTemplateProfile(ctx context.Context, templateID, machin
 		return nil, fmt.Errorf("Agent 尚未报告运行平台能力，拒绝应用模板")
 	}
 
-	profiles := a.store.TemplateProfiles()
-	profile, err := profiles.Get(ctx, templateID)
-	if err != nil {
-		return nil, fmt.Errorf("读取 Mihomo 模板失败: %w", err)
-	}
-	versions, err := profiles.ListVersions(ctx, templateID)
-	if err != nil {
-		return nil, fmt.Errorf("读取 Mihomo 模板版本失败: %w", err)
-	}
-	var selected *postgresstore.TemplateProfileVersion
-	for i := range versions {
-		if versions[i].Version == version {
-			item := versions[i]
-			selected = &item
-			break
-		}
-	}
-	if selected == nil {
-		return nil, postgresstore.ErrTemplateVersionNotFound
-	}
 	normalizedTemplate, err := normalizeAgentProxyConfig(selected.YAML)
 	if err != nil {
 		return nil, fmt.Errorf("模板不能应用: %w", err)
@@ -140,6 +142,14 @@ func (a *App) applyMihomoTemplateProfile(ctx context.Context, templateID, machin
 	return snapshot, nil
 }
 
+func writeMihomoTemplateApplyError(w http.ResponseWriter, err error) {
+	if errors.Is(err, postgresstore.ErrTemplateProfileNotFound) || errors.Is(err, postgresstore.ErrTemplateVersionNotFound) {
+		writeErr(w, 404, err.Error())
+		return
+	}
+	writeErr(w, 409, err.Error())
+}
+
 func (a *App) handleApplyMihomoTemplateProfile(w http.ResponseWriter, r *http.Request) {
 	templateID, ok := templateProfileID(r)
 	if !ok {
@@ -155,13 +165,17 @@ func (a *App) handleApplyMihomoTemplateProfile(w http.ResponseWriter, r *http.Re
 		writeErr(w, 400, "模板 Apply 请求 JSON 无效")
 		return
 	}
+	if strings.TrimSpace(in.MachineCode) == "" || in.Version < 1 {
+		writeErr(w, 400, "必须选择节点和有效模板版本")
+		return
+	}
 	if !in.Confirm {
 		writeErr(w, 400, "必须明确确认覆盖所选节点配置")
 		return
 	}
 	snapshot, err := a.applyMihomoTemplateProfile(r.Context(), templateID, in.MachineCode, in.Version)
 	if err != nil {
-		writeErr(w, 409, err.Error())
+		writeMihomoTemplateApplyError(w, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{

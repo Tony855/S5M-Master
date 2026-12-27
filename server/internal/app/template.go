@@ -480,13 +480,17 @@ func (a *App) handleApplyMihomoTemplate(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, "请求 JSON 无效")
 		return
 	}
+	if strings.TrimSpace(in.MachineCode) == "" || in.Version < 1 {
+		writeErr(w, http.StatusBadRequest, "必须选择节点和有效模板版本")
+		return
+	}
 	if !in.Confirm {
 		writeErr(w, http.StatusBadRequest, "必须明确确认覆盖所选节点配置")
 		return
 	}
 	snapshot, err := a.applyMihomoTemplateProfile(r.Context(), "default", in.MachineCode, in.Version)
 	if err != nil {
-		writeErr(w, http.StatusConflict, err.Error())
+		writeMihomoTemplateApplyError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
