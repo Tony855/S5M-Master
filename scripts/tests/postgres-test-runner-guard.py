@@ -94,7 +94,7 @@ class ExternalDatabaseGuardTests(unittest.TestCase):
         cleanup_function = source.index("cleanup_test_cluster() {")
         cleanup_report = source.index('cat "$CAPACITY_REPORT"', cleanup_function)
         monitor = source.index("CAPACITY_MONITOR_PID=$!")
-        initdb = source.index('runuser -u postgres -- "$PG_BIN/initdb"')
+        initdb = source.index('runuser -u postgres -- "$PG_BIN/initdb"', monitor)
         self.assertLess(guard, create)
         self.assertIn("S5M_TEST_MIN_FREE_BYTES", CAPACITY_GUARD.read_text(encoding="utf-8"))
         self.assertIn("S5M_TEST_MIN_FREE_INODES", CAPACITY_GUARD.read_text(encoding="utf-8"))
