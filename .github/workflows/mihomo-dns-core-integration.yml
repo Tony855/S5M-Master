@@ -35,6 +35,12 @@ jobs:
           go-version: "1.23.x"
           cache: false
 
+      - name: Ensure Linux TUN device is available
+        shell: bash
+        run: |
+          sudo modprobe tun || true
+          test -c /dev/net/tun
+
       - name: Run pinned Mihomo DNS Core integration tests
         shell: bash
-        run: bash scripts/tests/mihomo-dns-core-integration.sh
+        run: S5M_REQUIRE_TUN=1 bash scripts/tests/mihomo-dns-core-integration.sh
