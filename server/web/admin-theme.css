@@ -34,7 +34,7 @@ html,body{background:var(--bg);color:var(--text)}.layout{background:var(--bg)}
 :where(.el-button,.el-menu-item,.group-tab,.admin-menu-trigger):focus-visible{outline:2px solid rgba(49,95,206,.72);outline-offset:2px}
 @media(max-width:760px){.layout{width:100%;min-width:0;flex-direction:column}.aside{width:100%!important;min-width:0;flex:0 0 auto!important;background:#fff;border-bottom:1px solid var(--border);box-shadow:none}.main{width:100%;min-width:0;flex:1 1 auto}.logo{padding:12px 15px 9px}.logo-mark{width:31px;height:31px;flex-basis:31px;border-radius:9px;font-size:16px}.logo-copy strong{font-size:16px}.aside .el-menu{padding:0 8px 8px;gap:3px}.aside .el-menu-item{height:40px;line-height:40px;padding:0 11px!important;font-size:12px}.aside .el-menu-item .el-icon{font-size:15px}.aside-footer{display:none}.main{padding:14px 13px 28px}.top-bar{margin-bottom:20px;padding:7px 9px 7px 12px;border-radius:10px}.page-heading{margin-bottom:20px}.page-heading h1{font-size:21px}.page-heading-mark{width:38px;height:38px;border-radius:11px;font-size:18px}.dashboard-metric-section{margin-bottom:17px}.stat-card{padding:14px}.stat-value{font-size:22px}.card-panel{padding:15px}}
 @media(max-width:380px){.page-heading p{max-width:250px;line-height:1.5}}
-@media(prefers-reduced-motion:reduce){.aside .el-menu-item,.stat-card,.card-panel,.el-button{transition:none!important}}
+
 
 
 /* Theme variants — shared semantic tokens and component surfaces. */
@@ -157,7 +157,7 @@ html,body{background:var(--bg);color:var(--text)}.layout{background:var(--bg)}
  .node-config-actions .el-button{min-width:0!important}
  .backup-actions .el-button{flex:1}
 }
-@media(prefers-reduced-motion:reduce){.group-tab,.instance-row{transition:none!important}}
+
 
 
 /* Final theme coverage pass: make legacy page components consume semantic theme tokens. */
@@ -389,7 +389,7 @@ html,body{background:var(--bg);color:var(--text)}.layout{background:var(--bg)}
  .agent-history-table{min-width:560px}
  .agent-token-inline .token-create-row{display:grid;grid-template-columns:minmax(0,1fr)}
 }
-@media(prefers-reduced-motion:reduce){.agent-device-table tbody tr{transition:none}}
+
 
 
 .agent-proxy-mode-panel{display:grid;grid-template-columns:minmax(130px,1fr) minmax(190px,240px) auto;align-items:center;gap:9px;padding:12px;margin-top:12px;border:1px solid var(--theme-border,var(--border));border-radius:10px;background:var(--theme-muted,#f7f9fc)}
@@ -424,3 +424,6 @@ html,body{background:var(--bg);color:var(--text)}.layout{background:var(--bg)}
 .agent-source-routing-preview{margin-top:12px;padding-top:10px;border-top:1px solid var(--theme-border,var(--border))}
 .agent-source-routing-preview>p{color:var(--theme-muted,var(--muted));font-size:12px}
 @media(max-width:760px){.agent-source-proxy-assignment{grid-template-columns:minmax(0,1fr)}.agent-source-routing-actions{display:grid;grid-template-columns:1fr 1fr}.agent-source-routing-actions .el-button{width:100%;margin:0}}
+
+/* Keep all theme-specific motion reductions in one predictable cascade layer. */
+@media(prefers-reduced-motion:reduce){.aside .el-menu-item,.stat-card,.card-panel,.el-button{transition:none!important}.group-tab,.instance-row{transition:none!important}.agent-device-table tbody tr{transition:none}}
