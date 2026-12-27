@@ -301,14 +301,40 @@ assert.equal(dashboardStatusHelper.includes('findIndex('), false,
   'dashboard heartbeat updater must not rescan the overview collection');
 assert.equal(dashboardStatusHelper.includes('nodes[nodeIndex]'), true,
   'dashboard heartbeat updater must reuse the resolved overview index');
-const heartbeatLookupCount = heartbeatBranch[0].split('agentEntries.value.findIndex(').length - 1;
-const overviewLookupCount = heartbeatBranch[0].split('overviewNodes.findIndex(').length - 1;
-assert.equal(heartbeatLookupCount, 1, 'heartbeat handling must resolve the Agent list index once');
-assert.equal(overviewLookupCount, 1, 'heartbeat handling must resolve the overview index once');
+assert.equal(heartbeatBranch[0].includes('findAgentEntryIndex(code)'), true,
+  'heartbeat handling must use the cached Agent list index');
+assert.equal(heartbeatBranch[0].includes('findOverviewRemoteNodeIndex(overviewNodes, code)'), true,
+  'heartbeat handling must use the cached overview index');
+const telemetryBranchForLookup = source.match(/else if \(message\.type === 'agent\.telemetry\.updated'[\\s\\S]*?(?=else if \(\(message\.type === 'agent\\.command\\.updated')/);
+assert.ok(telemetryBranchForLookup, 'live telemetry event handler must exist for cached lookup');
+assert.equal(telemetryBranchForLookup[0].includes('findAgentEntryIndex(code)'), true,
+  'telemetry handling must use the cached Agent list index');
+assert.equal(telemetryBranchForLookup[0].includes('findOverviewRemoteNodeIndex(remoteNodes, code)'), true,
+  'telemetry handling must use the cached overview index');
 assert.equal(heartbeatBranch[0].includes('updateDashboardAgentStatus(code, status, receivedAt, overviewIndex)'), true,
   'heartbeat handling must pass the resolved overview index to the dashboard updater');
 assert.equal(heartbeatBranch[0].includes('agentEntries.value.splice(agentIndex, 1, updated)'), true,
   'heartbeat handling must reuse the resolved Agent list index for mutation');
+
+const agentIndexHelper = source.match(/const agentEntryIndexes = new WeakMap\(\);[\\s\\S]*?const findAgentEntryIndex = \(machineCode\) => \{[\\s\\S]*?\n    \};/);
+assert.ok(agentIndexHelper, 'Agent list index cache must exist');
+const agentIndexContext = { agentEntries: { value: [{ code: 'node-a' }, { code: 'node-b' }, { code: 'node-a' }] } };
+vm.runInNewContext(agentIndexHelper[0] + '\\nthis.findAgentEntryIndex = findAgentEntryIndex;', agentIndexContext);
+assert.equal(agentIndexContext.findAgentEntryIndex('node-b'), 1, 'Agent cache resolves the matching row');
+assert.equal(agentIndexContext.findAgentEntryIndex('node-a'), 0, 'Agent cache preserves first-match behavior for duplicate codes');
+agentIndexContext.agentEntries.value = [{ code: 'node-c' }];
+assert.equal(agentIndexContext.findAgentEntryIndex('node-c'), 0, 'replacing the Agent snapshot rebuilds its index');
+assert.equal(agentIndexContext.findAgentEntryIndex('node-a'), -1, 'replaced Agent snapshots do not leak old index entries');
+
+const overviewIndexHelper = source.match(/const overviewRemoteNodeIndexes = new WeakMap\(\);[\\s\\S]*?const findOverviewRemoteNodeIndex = \(nodes, machineCode\) => \{[\\s\\S]*?\n    \};/);
+assert.ok(overviewIndexHelper, 'overview remote-node index cache must exist');
+const overviewIndexContext = {};
+vm.runInNewContext(overviewIndexHelper[0] + '\\nthis.findOverviewRemoteNodeIndex = findOverviewRemoteNodeIndex;', overviewIndexContext);
+const overviewRows = [{ machine_code: 'node-x' }, { machine_code: 'node-y' }];
+assert.equal(overviewIndexContext.findOverviewRemoteNodeIndex(overviewRows, 'node-y'), 1, 'overview cache resolves the matching node');
+assert.equal(overviewIndexContext.findOverviewRemoteNodeIndex(overviewRows, 'missing'), -1, 'overview cache reports missing nodes');
+assert.equal(overviewIndexContext.findOverviewRemoteNodeIndex([{ machine_code: 'node-z' }], 'node-z'), 0,
+  'replacement overview snapshots receive independent indexes');
 
 assert.equal(telemetryBranch[0].includes('loadAgentsData()'), false,
   'telemetry events must not trigger full Agent inventory reads; binding/heartbeat lifecycle owns list refreshes');
