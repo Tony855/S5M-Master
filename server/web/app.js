@@ -1257,6 +1257,7 @@ createApp({
 
     const loadMihomoTemplate = async () => {
       const generation = ++templateLoadGeneration;
+      const preserveLocalDraft = templateDraftYaml.value !== templateSavedYaml.value;
       templateLoading.value = true;
       templateLoadError.value = '';
       try {
@@ -1271,7 +1272,7 @@ createApp({
           throw new Error('服务器返回的模板或节点状态格式无效');
         }
         if (generation !== templateLoadGeneration) return;
-        templateDraftYaml.value = templateData.draft_yaml;
+        if (!preserveLocalDraft) templateDraftYaml.value = templateData.draft_yaml;
         templateSavedYaml.value = templateData.draft_yaml;
         templateCurrentVersion.value = Math.max(0, Number(templateData.current_version) || 0);
         templateVersions.value = templateData.versions;
