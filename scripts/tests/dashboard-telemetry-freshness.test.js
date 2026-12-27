@@ -141,6 +141,48 @@ assert.equal(counted.remote_online, 2);
 assert.equal(counted.mihomo_healthy, 1);
 assert.equal(counted.remote_mihomo_healthy, 1);
 
+const remoteExpiryHelper = source.match(/const expireStaleRemoteNodes = \(nodes, now\) => \{[\s\S]*?\n    \};/);
+assert.ok(remoteExpiryHelper, 'dashboard expiry and aggregate counters must share a single-pass helper');
+const remoteExpiryContext = {
+  isAgentHeartbeatOnline: (lastSeen, current) => Number(lastSeen) > 0 && current - Number(lastSeen) <= 90,
+  isTelemetryFresh: node => node.telemetryFresh === true
+};
+vm.runInNewContext(remoteExpiryHelper[0] + '\\nthis.expireStaleRemoteNodes = expireStaleRemoteNodes;', remoteExpiryContext);
+const expireRemoteNodes = remoteExpiryContext.expireStaleRemoteNodes;
+const remoteStable = [
+  { machine_code: 'a', online: true, healthy: true, last_seen: 995, telemetryFresh: true, connections: 3 },
+  { machine_code: 'b', online: false, healthy: true, last_seen: 800 }
+];
+const stableExpiry = expireRemoteNodes(remoteStable, 1000);
+assert.equal(stableExpiry.changed, false, 'fresh dashboard nodes retain the original snapshot');
+assert.equal(stableExpiry.nodes, remoteStable, 'unchanged dashboard nodes preserve array identity');
+assert.equal(stableExpiry.online, 1, 'online aggregate is computed during the expiry pass');
+assert.equal(stableExpiry.mihomoHealthy, 1, 'healthy aggregate is computed during the expiry pass');
+const remoteMixed = [
+  { machine_code: 'fresh', online: true, healthy: true, last_seen: 995, telemetryFresh: true, connections: 3 },
+  { machine_code: 'heartbeat-stale', online: true, healthy: true, last_seen: 800, telemetryFresh: true, connections: 4 },
+  { machine_code: 'telemetry-stale', online: true, healthy: true, last_seen: 995, telemetryFresh: false, connections: 5, uploadSpeed: 7, downloadSpeed: 8 }
+];
+const mixedExpiry = expireRemoteNodes(remoteMixed, 1000);
+assert.equal(mixedExpiry.changed, true, 'stale dashboard rows publish one replacement snapshot');
+assert.equal(mixedExpiry.nodes[0], remoteMixed[0], 'fresh dashboard rows retain object identity');
+assert.equal(mixedExpiry.nodes[1].online, false, 'heartbeat expiry marks the dashboard node offline');
+assert.equal(mixedExpiry.nodes[1].healthy, false, 'heartbeat expiry clears Mihomo health');
+assert.equal(mixedExpiry.nodes[1].mihomo_api_online, false, 'heartbeat expiry clears Mihomo API state');
+assert.equal(mixedExpiry.nodes[2].telemetryStale, true, 'telemetry expiry is independent from heartbeat state');
+assert.equal(mixedExpiry.nodes[2].online, true, 'stale telemetry does not mark a live Agent offline');
+assert.equal(mixedExpiry.nodes[2].connections, 0, 'stale telemetry clears current connection count');
+assert.equal(mixedExpiry.nodes[2].uploadSpeed, 0, 'stale telemetry clears upload speed');
+assert.equal(mixedExpiry.nodes[2].downloadSpeed, 0, 'stale telemetry clears download speed');
+assert.equal(mixedExpiry.online, 2, 'post-expiry online aggregate excludes heartbeat-stale nodes');
+assert.equal(mixedExpiry.mihomoHealthy, 1, 'post-expiry healthy aggregate excludes heartbeat-stale nodes');
+assert.equal(remoteMixed[1].online, true, 'dashboard expiry does not mutate the prior snapshot');
+assert.equal(remoteMixed[2].connections, 5, 'telemetry expiry does not mutate the prior snapshot');
+assert.match(remoteExpiryHelper[0], /for \(let index = 0; index < nodes\.length; index\+\+\)/,
+  'dashboard expiry and aggregate counters must use one indexed pass');
+assert.equal(remoteExpiryHelper[0].includes('withRemoteNodeCounts'), false,
+  'dashboard expiry must not trigger a second full-list aggregate pass');
+
 const countHelperStart = source.indexOf('const withRemoteNodeCounts = (current, nodes) => {');
 const countHelperEnd = source.indexOf('// Aggregate only remote Agent Mihomo telemetry', countHelperStart);
 assert.ok(countHelperStart >= 0 && countHelperEnd > countHelperStart, 'remote node counters helper must exist');
@@ -259,14 +301,14 @@ assert.match(staleTimer[0], /const updatedEntries = expireStaleAgentEntries\(cur
   'stale timer must use the single-pass Agent expiry helper');
 assert.match(staleTimer[0], /if \(updatedEntries !== currentEntries\) \{[\s\S]*agentEntries\.value = updatedEntries/,
   'stale timer must avoid reactive list replacement when no Agent expires');
-assert.match(staleTimer[0], /!isAgentHeartbeatOnline\(node\.last_seen, now\)/,
-  'dashboard overview timeout must use the canonical heartbeat freshness rule');
+assert.match(staleTimer[0], /expireStaleRemoteNodes\(current\.remote_nodes, now\)/,
+  'dashboard overview expiry must use the single-pass expiry and aggregate helper');
 assert.match(source, /const online = isAgentHeartbeatOnline\(last, now\)/,
   'initial Agent list status must use the canonical heartbeat freshness rule');
 assert.match(staleTimer[0], /let statusChanged = false;/,
   'stale timer tracks whether it mutates Agent status');
-assert.match(staleTimer[0], /if \(changed\) \{[\s\S]*statusChanged = true;[\s\S]*overview\.value = withRemoteNodeCounts/,
-  'overview stale-state changes must also invalidate snapshots');
+assert.match(staleTimer[0], /if \(expiry\.changed\) \{[\s\S]*statusChanged = true;[\s\S]*agent_online: expiry\.online[\s\S]*mihomo_healthy: expiry\.mihomoHealthy/,
+  'overview expiry must update status and aggregate counters from the same pass');
 assert.match(staleTimer[0], /if \(statusChanged\) agentStatusRevision\+\+/,
   'timeout mutations must invalidate in-flight Agent-list and overview snapshots');
 
