@@ -1081,3 +1081,19 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
   - 1,000 台：11.438 ms/op，5,697,084 B/op，81,230 allocs/op。
 - 该结果是 Server handler 微基准，不是浏览器首屏或实际网络 API 耗时；管理页仍只初始渲染 30 条，其余数据用于搜索/过滤。不能仅凭此数据宣称用户报告的整页加载慢已解决。
 - 当前最新代码提交 `db69798265b102e96e88e8159781cbaea4c5af16` 的 PostgreSQL 17 普通完整测试已通过；Race Detector 正在运行。最新工作流配置/台帐提交 SHA `813721a895b59323828b3f7fdd21304262412b19` 的 Server CI 与 Installer Validation 正在排队/运行。
+
+
+### 3.67 PostgreSQL restore 启动恢复状态机（保留全部数据库）
+
+**实现：**
+- 提交 `d389e2e1fbc9c2d6e30b66e3f5b96c7d` 至 `0149509b14e90f0ad669c927c7d062d3ec3f6c78`：启动前持有与在线恢复相同的 advisory lock，重新读取 journal 并核对数据库 owner，再按 catalog 形态执行窄范围恢复。
+- `prepared` / `original_connections_disabled`：目标库仍存在、候选库存在、保留库不存在；保留目标库，必要时重新允许连接，候选库保留供检查。
+- `original_renamed` / `security_state_merged`：目标库不存在、候选库和保留库存在；确认保留库无活动连接后，将原库改回目标名并重新允许连接，候选库保留。
+- `candidate_promoted` 且 Store 尚未确认重开：目标库和保留库存在、候选名不存在；先隔离目标库和保留库，确认无活动连接，将未确认候选库移回候选名，再把保留原库恢复为目标库。
+- `store_reopened`：只保留已提升目标库和原库备份，确认目标库无其他活动连接且应用账号可 Ping 后，仅清理 journal。
+- 所有路径都不 DROP 数据库；若 owner 不匹配、活动连接仍存在、catalog 形态不符合上述任一状态或 DDL/连接校验失败，保留 journal 并 fail-closed。恢复中途再次崩溃时，下一次启动按新的目录形态继续恢复。
+
+**PG17 测试：**
+- 新增实际 PostgreSQL catalog 集成矩阵，覆盖 prepared、原库连接关闭、原库已重命名、security state 已合并、candidate promoted、store reopened、回滚中断后原库已恢复，以及三库同时存在的歧义状态。
+- 新增活动连接保护测试，验证候选库仍有活动连接时拒绝重命名并保留 journal/数据库。
+- 测试代码已提交；当前最新 SHA 的 Server CI、Race、Installer Validation 尚待完成。尚未做真实子进程 `os.Exit`/重启矩阵，因此当前结论是“PG17 目录状态恢复矩阵已覆盖”，不是“真实进程崩溃注入全部阶段已验收”。
