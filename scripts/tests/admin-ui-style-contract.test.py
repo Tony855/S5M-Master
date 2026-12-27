@@ -183,3 +183,21 @@ assert 'class="proxy-mobile-card" role="group" :aria-label="\'代理 \' + item.n
 assert '.proxy-table-region:focus-visible' in css, "desktop proxy table region needs a visible focus indicator"
 
 print("Admin UI stylesheet contract: PASS")
+
+
+# Desktop and mobile layout contracts for the extracted admin markup.
+assert 'class="config-node-selector" role="group" aria-label="选择配置目标节点"' in html
+assert 'class="config-node-select"' in html and '.config-node-select{flex:1 1 240px;min-width:240px}' in css
+assert '@media(max-width:600px)' in css and '.config-node-select{width:100%;min-width:0}' in css
+assert '.node-config-action-button{flex:1 1 180px;min-width:0}' in css
+assert '.node-config-action-button{width:100%;min-height:42px}' in css
+assert 'class="template-selector-toolbar"' in html and 'class="template-node-select"' in html
+assert '.template-node-select{min-width:220px}' in css and '.template-node-select{width:100%;min-width:0}' in css
+assert 'class="system-log-viewer"' in html and 'max-height:55vh' in css
+assert '@media(max-width:600px)' in css and '.system-log-viewer{max-height:45dvh;min-height:160px' in css
+assert 'class="backup-actions"' in html and '.backup-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}' in css
+assert '.backup-actions{display:grid;grid-template-columns:minmax(0,1fr);gap:9px}' in css
+assert 'class="proxy-desktop-table"' in html and '.proxy-desktop-table{width:100%}' in css
+assert '@media(max-width:760px)' in css and '.proxy-desktop-table{min-width:720px}' in css
+assert 'class="proxy-empty-state"' in html and '.proxy-empty-state{text-align:center;padding:20px;color:var(--sub)}' in css
+assert 'class="section-hint node-config-spaced"' in html, "node config status hint must not contain duplicate class attributes"
