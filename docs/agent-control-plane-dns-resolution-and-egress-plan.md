@@ -2000,3 +2000,16 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 新 Server CI run `52094902003` 正在排队（pending），对应最终代码 SHA `e79eeebaca7d36fb8e571ee48f78d9e16bdb61bc`。尚未取得 PostgreSQL 17 全量测试、`go vet ./...`、S5M-Server build 结果，不能标记通过。
 - D2 当前待闭环只保留：本轮竞态修正 CI 完整通过；随后复核 Rollback V2 授权 revision / runtime snapshot 两条竞态确实命中拒绝路径。Failure Receipt / Locked 生命周期已有独立测试覆盖，不重复新增。
 - 本轮只在 dev 修改代码和台账；未合并 main、未修改 PR #674、未发布镜像、未部署或触碰真实 Agent。
+
+
+### 15.14.48 Batch D2：竞态修正 CI 队列与验证顺序复核（2026-12-27）
+
+- 本轮核验 GitHub Actions 工作流配置及 dev 最近 15 条运行记录，确认 `server-ci.yml` 的 concurrency group 按 PR 编号或 Git ref 分组，`cancel-in-progress: false`。同一 dev 分支的 push CI 串行执行；本轮三个文件分别提交，触发了多个独立 push workflow，因此最终代码 SHA 的验证需要排在先前运行之后。此前 `52094902003` 的 pending 并非测试失败，也不是已经完成；其 jobs 列表为空，说明尚未开始执行。
+- 当前队列状态：
+  - run `52094891950`，被测 SHA `35282661dfc0e622413e6e937f38ec9d0ec89d62`：`in_progress`。PostgreSQL 17 全量测试正在执行；初始化、Checkout、Go setup、模块下载均成功；Vet/Build 尚未开始。该 SHA 仅包含测试 seam 字段的第一段提交，不是最终竞态测试 SHA。
+  - run `52094896380`，被测 SHA `7c5e9e570bb65fde7ab08c7a0f0edcc9ef63d703`：`cancelled`。该中间提交不是最终验证目标。
+  - run `52094902003`，被测 SHA `e79eeebaca7d36fb0bcacd0d530dd848725b2b4`：`pending`，jobs 为空。此 run 才包含完整的 runtime capability 与 authorization revision 竞态测试，应作为本批最终 CI 结论依据。
+- 已复核最终 dev 文件：Rollback 候选构建完成后调用仅供测试的 `afterRollbackCandidateBuilt` seam；runtime 测试在该位置改变 `agent_status_<machine_code>`，authorization 测试在该位置递增已注册 Agent 的 `authorization_revision`；两者随后都进入原有事务复核/fence，并断言 HTTP 409 及 YAML、History、Generation、Binding 均无部分写入。测试 fixture 会创建并注册 Agent identity，因此授权版本更新具有实际目标行。
+- 本轮没有为了消除排队而修改 CI concurrency 策略，也没有再提交业务代码，避免产生更多重复 CI 队列。下一步等待 `52094891950` 结束后，立即核验最终 SHA `e79eeeb...` 对应 run `52094902003` 的 PostgreSQL 17、Vet、Build 全结果；如失败按日志修复，修复代码尽量通过 Git Trees/单次 Commit 批量提交，避免多文件多次 push 造成重复 CI。
+- D2 仍未关闭；D3 不启动。已通过的配置写入/绑定写入故障原子性测试仍以 `dbcd5bf286767dad3569836486a4fd13155d0fe9` / run `52089687578` 为依据。Failure Receipt / Locked 既有测试不重复实现，待最终 SHA CI 复验。
+- PR #674 继续保持 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`；未修改 PR、未合并 main、未发布镜像、未部署或触碰真实 Agent。
