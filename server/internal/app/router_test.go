@@ -34,9 +34,24 @@ func TestEnsureAdminRequiresExplicitPassword(t *testing.T) {
 		t.Fatalf("unexpected administrator account created without a password: %d", count)
 	}
 
+	a.cfg.AdminPass = "short"
+	if err := a.ensureAdmin(); err == nil {
+		t.Fatal("expected a weak initial administrator password to be rejected")
+	}
+	count, err = store.CountUsers()
+	if err != nil || count != 0 {
+		t.Fatalf("weak password created an administrator: count=%d err=%v", count, err)
+	}
+
 	a.cfg.AdminPass = "test-only-strong-password"
 	if err := a.ensureAdmin(); err != nil {
 		t.Fatalf("ensureAdmin with configured password: %v", err)
+	}
+	// On upgrade, an existing database user remains authoritative even when
+	// S5M_ADMIN_PASSWORD is absent from the installer environment.
+	a.cfg.AdminPass = ""
+	if err := a.ensureAdmin(); err != nil {
+		t.Fatalf("ensureAdmin must preserve existing database credentials: %v", err)
 	}
 	count, err = store.CountUsers()
 	if err != nil {

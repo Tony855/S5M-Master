@@ -71,9 +71,12 @@ func (a *App) ensureAdmin() error {
 	if n > 0 {
 		return nil
 	}
-	pass := strings.TrimSpace(a.cfg.AdminPass)
-	if pass == "" {
+	pass := a.cfg.AdminPass
+	if strings.TrimSpace(pass) == "" {
 		return fmt.Errorf("首次启动必须设置 S5M_ADMIN_PASSWORD；拒绝使用默认管理员密码")
+	}
+	if policyError := validateNewPassword(pass); policyError != "" {
+		return fmt.Errorf("首次管理员密码不符合安全要求: %s", policyError)
 	}
 	if strings.TrimSpace(a.cfg.AdminUser) == "" {
 		return fmt.Errorf("首次启动必须设置有效的 S5M_ADMIN_USER")
