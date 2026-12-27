@@ -69,7 +69,7 @@
         <div v-if="kernelUpdateInfoLoading" class="empty-state">正在查询官方稳定版本并校验发行文件…</div>
         <div v-else-if="kernelUpdateInfo && kernelUpdateInfo.error" class="empty-state error-state">
           {{ kernelUpdateInfo.error }}
-          <div style="margin-top:10px"><el-button size="small" @click="loadAgentKernelUpdateInfo">重新查询</el-button></div>
+          <div class="admin-retry-action"><el-button size="small" @click="loadAgentKernelUpdateInfo">重新查询</el-button></div>
         </div>
         <div v-else-if="kernelUpdateInfo" class="node-update-summary">
           <div class="instance-link-summary">
@@ -151,7 +151,7 @@
           <div class="card-title dashboard-section-title"><span><strong>远程节点运行状态</strong><small>Agent 连通性、Mihomo 健康、连接与流量</small></span><el-button size="small" @click="loadOverview">刷新数据</el-button></div>
           <div v-if="overviewLoadError" class="empty-state error-state" role="alert">
             仪表盘数据加载失败：{{ overviewLoadError }}
-            <div style="margin-top:10px"><el-button size="small" type="primary" @click="loadOverview" :loading="loadingOverview">重试加载</el-button></div>
+            <div class="admin-retry-action"><el-button size="small" type="primary" @click="loadOverview" :loading="loadingOverview">重试加载</el-button></div>
           </div>
           <div v-else-if="loadingOverview && (!overview.remote_nodes || !overview.remote_nodes.length)" class="empty-state" role="status">正在加载节点运行状态…</div>
           <div v-else-if="!overview.remote_nodes || !overview.remote_nodes.length" class="empty-state">暂无远程节点数据。请先部署并绑定 S5M Agent，且确保 Agent 能访问对应的 Mihomo Controller。</div>
@@ -205,7 +205,7 @@
           
           <div v-if="proxyLoadError" class="empty-state error-state" role="alert" style="margin:12px 0">
             代理列表加载失败：{{ proxyLoadError }}
-            <div style="margin-top:10px"><el-button size="small" type="primary" @click="loadProxies" :loading="loadingProxies">重试加载</el-button></div>
+            <div class="admin-retry-action"><el-button size="small" type="primary" @click="loadProxies" :loading="loadingProxies">重试加载</el-button></div>
           </div>
           <div class="docker-controls proxy-bulk-controls" role="region" aria-label="已选代理批量操作" style="margin:10px 0 14px;flex-wrap:wrap" v-if="selectedProxyIds.length">
             <span class="section-hint">已选择 {{ selectedProxyIds.length }} 个代理</span>
@@ -283,7 +283,7 @@
         <el-dialog v-model="proxyDialog" class="proxy-editor-dialog" :title="proxyForm.id ? '编辑节点' : '新增节点'" width="90%" style="max-width: 520px;">
           <el-form class="proxy-editor-form" :model="proxyForm" label-width="90px">
             <el-form-item label="关联节点实例">
-              <el-select v-model="proxyForm.machine_codes" multiple collapse-tags filterable clearable placeholder="选择一个或多个已授权 Agent；留空表示不授权" style="width:100%">
+              <el-select v-model="proxyForm.machine_codes" multiple collapse-tags filterable clearable placeholder="选择一个或多个已授权 Agent；留空表示不授权" class="proxy-field-full-width">
                 <el-option v-for="code in availableMachineCodes" :key="code" :label="machineCodeOptionLabel(code)" :value="code"></el-option>
               </el-select>
               <div class="section-hint proxy-field-help" id="proxy-machine-help">一个代理可以授权给多个 Agent。留空表示不下发到任何 Agent；不再支持全局代理授权。保存后会建立明确的 N:M 授权关系。</div>
@@ -293,13 +293,13 @@
             </el-form-item>
             <el-form-item label="名称"><el-input v-model="proxyForm.name"></el-input></el-form-item>
             <el-form-item label="类型">
-              <el-select v-model="proxyForm.type" style="width:100%">
+              <el-select v-model="proxyForm.type" class="proxy-field-full-width">
                 <el-option label="socks5" value="socks5"></el-option><el-option label="http" value="http"></el-option>
                 <el-option label="ss" value="ss"></el-option><el-option label="vmess" value="vmess"></el-option><el-option label="vless" value="vless"></el-option><el-option label="trojan" value="trojan"></el-option>
               </el-select>
             </el-form-item>
             <el-form-item label="服务器"><el-input v-model="proxyForm.server"></el-input></el-form-item>
-            <el-form-item label="端口"><el-input-number v-model="proxyForm.port" :min="1" :max="65535" style="width:100%"></el-input-number></el-form-item>
+            <el-form-item label="端口"><el-input-number v-model="proxyForm.port" :min="1" :max="65535" class="proxy-field-full-width"></el-input-number></el-form-item>
             <el-form-item label="账号"><el-input v-model="proxyForm.username" placeholder="可选"></el-input></el-form-item>
             <el-form-item label="密码"><el-input v-model="proxyForm.password" placeholder="留空则保留现有密码；清除请编辑高级参数 JSON"></el-input></el-form-item>
             <el-form-item class="proxy-json-form-item" label="高级参数 JSON">
@@ -319,7 +319,7 @@
           <p class="proxy-import-security-note">导入文件或文本可能包含代理账号、密码及 UUID。请仅导入可信来源的数据，并妥善保护原始文件。</p>
           <el-form label-position="top">
             <el-form-item label="导入后关联实例">
-              <el-select v-model="importMachineCodes" multiple collapse-tags clearable filterable placeholder="选择一个或多个授权 Agent（可留空）" style="width:100%">
+              <el-select v-model="importMachineCodes" multiple collapse-tags clearable filterable placeholder="选择一个或多个授权 Agent（可留空）" class="proxy-field-full-width">
                 <el-option v-for="code in availableMachineCodes" :key="code" :label="machineCodeOptionLabel(code)" :value="code"></el-option>
               </el-select>
             </el-form-item>
@@ -551,10 +551,10 @@
             <summary><span>高级配置 · 完整 Mihomo YAML</span><small>代理规则、DNS 策略、路由、端口及自定义字段</small></summary>
             <div class="node-config-section-body">
               <p class="section-hint">这里是当前节点完整配置的原文编辑区。手动修改不会自动保存；请检查 YAML 格式，再点击下方保存。代理授权或路由规则变化只会标记此节点配置待复核，不会自动覆盖或应用；请检查候选规则并显式保存完整 YAML 后再 Apply。</p>
-              <div v-if="configLoading" class="empty-state" role="status" style="margin:10px 0;">正在读取所选节点的 YAML 配置…</div>
-              <div v-else-if="configLoadError" class="empty-state error-state" role="alert" style="margin:10px 0;">
+              <div v-if="configLoading" class="empty-state" role="status" class="node-config-load-state">正在读取所选节点的 YAML 配置…</div>
+              <div v-else-if="configLoadError" class="empty-state error-state" role="alert" class="node-config-load-state">
                 节点配置读取失败：{{ configLoadError }}
-                <div style="margin-top:10px"><el-button size="small" type="primary" @click="loadNodeConfig" :loading="configLoading">重试读取</el-button></div>
+                <div class="admin-retry-action"><el-button size="small" type="primary" @click="loadNodeConfig" :loading="configLoading">重试读取</el-button></div>
               </div>
               <el-input class="node-yaml-editor" aria-label="当前节点完整 Mihomo YAML 配置" v-model="configYaml" @input="syncConfigQuickSettingsFromYaml" type="textarea" :rows="24" :disabled="!selectedConfigNode || configLoading" placeholder="选择节点后自动加载其专属 Mihomo YAML..." />
             </div>
@@ -564,8 +564,8 @@
             <el-button type="success" style="flex:1;min-width:150px;" @click="applyNodeConfig" :loading="applyingConfig" :disabled="!selectedConfigNode || !configYaml.trim() || configYaml !== savedConfigYaml || savingConfig">应用配置</el-button>
             <el-button type="warning" :loading="retryingNodeConfigSync" @click="retryNodeConfigSync">检查所有节点候选策略</el-button>
           </div>
-          <p class="section-hint" style="margin-top:10px;">保存只更新当前节点的配置草稿，不会创建 Apply generation。只有保存并回读验证成功后，才能单独点击“应用配置”创建不可变快照；Agent 普通 config.request 只会恢复 pending 快照或报告当前 generation 不变，不会自动应用草稿。每个机器码独立保存，未保存配置的节点不会回退到全局 YAML。</p>
-          <details class="node-config-section" style="margin-top:10px;">
+          <p class="section-hint" class="node-config-spaced">保存只更新当前节点的配置草稿，不会创建 Apply generation。只有保存并回读验证成功后，才能单独点击“应用配置”创建不可变快照；Agent 普通 config.request 只会恢复 pending 快照或报告当前 generation 不变，不会自动应用草稿。每个机器码独立保存，未保存配置的节点不会回退到全局 YAML。</p>
+          <details class="node-config-section" class="node-config-spaced">
             <summary><span>同步说明与故障恢复</span><small>用于重新检查授权和路由变化</small></summary>
             <div class="node-config-section-body">
               <p class="import-note">检查操作会重新生成候选规则并标记有变化的节点待复核；不会覆盖已保存 YAML，也不会自动 Apply。请逐个打开待复核节点，检查并显式保存完整配置。</p>
@@ -605,7 +605,7 @@
           <p class="import-note">模板发布只创建新的版本，不会自动覆盖节点。需要更新节点时，请在下方明确选择目标节点和模板版本后单独应用。Master 只执行 YAML 结构与 S5M 安全策略校验，Mihomo 内核由 Agent 在应用配置时独立校验。</p>
           <div v-if="templateLoadError" class="empty-state error-state" role="alert">
             {{ templateLoadError }}
-            <div style="margin-top:10px"><el-button size="small" type="primary" @click="loadMihomoTemplate" :loading="templateLoading">重试读取</el-button></div>
+            <div class="admin-retry-action"><el-button size="small" type="primary" @click="loadMihomoTemplate" :loading="templateLoading">重试读取</el-button></div>
           </div>
           <div v-else-if="templateLoading && !templateDraftYaml" class="empty-state" role="status">正在读取模板版本和节点状态…</div>
           <template v-else>
