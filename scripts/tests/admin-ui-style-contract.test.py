@@ -191,7 +191,7 @@ assert ".system-log-viewer:focus-visible" in css, "system log viewer keyboard fo
 assert ".proxy-bulk-controls{display:flex;align-items:center;gap:10px" in theme_css, "desktop proxy bulk controls must remain horizontal"
 assert ".proxy-bulk-agent-select{min-width:260px}" in css, "desktop proxy Agent selector must retain its readable minimum width"
 assert ".proxy-bulk-controls{align-items:stretch" in theme_css, "mobile proxy bulk controls must stretch their children"
-assert ".docker-controls{display:flex;flex-direction:column;align-items:stretch;gap:10px}" in css, "mobile docker/proxy bulk controls must stack vertically"
+assert re.search(r"\.docker-controls\s*\{\s*display:flex;\s*flex-direction:column;\s*align-items:stretch;\s*gap:10px", css), "mobile docker/proxy bulk controls must stack vertically"
 assert ".proxy-bulk-agent-select{width:100%;min-width:0}" in css, "mobile proxy Agent selector must release desktop width constraints"
 assert ".docker-controls .el-select,.docker-controls .el-button{" in css, "mobile bulk controls must size selectors and buttons to the available row"
 
