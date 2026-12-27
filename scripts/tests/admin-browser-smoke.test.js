@@ -232,6 +232,7 @@ function rpcData(type) {
             assert.equal(loginLayout.titleFontSize, '24px', viewport.name + '/' + theme + ': regular mobile login title must be 24px');
           } else {
             assert.equal(loginLayout.cardPaddingTop, '40px', viewport.name + '/' + theme + ': desktop/tablet login card must retain 40px vertical padding');
+            assert.equal(loginLayout.cardPaddingLeft, '40px', viewport.name + '/' + theme + ': desktop/tablet login card must retain 40px horizontal padding');
             assert.equal(loginLayout.markWidth, '54px', viewport.name + '/' + theme + ': desktop/tablet login mark must remain 54px');
             assert.equal(loginLayout.titleFontSize, '27px', viewport.name + '/' + theme + ': desktop/tablet login title must remain 27px');
           }
