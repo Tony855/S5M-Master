@@ -476,9 +476,17 @@ func TestPostgresRestoreSwapsValidatedDatabaseAndInvalidatesRestoredSecurityStat
 	if err := writePostgresRestoreJournal(app.cfg.BackupDir, completedJournal); err != nil {
 		t.Fatalf("write simulated completed restore journal: %v", err)
 	}
+	if err := app.store.db.Close(); err != nil {
+		t.Fatalf("close pre-restart application store: %v", err)
+	}
 	if err := inspectPendingPostgresRestoreJournal(ctx, app.cfg); err != nil {
 		t.Fatalf("startup should reconcile the exact completed catalog state: %v", err)
 	}
+	reopenedStore, err := OpenStore(app.cfg.DatabaseURL)
+	if err != nil {
+		t.Fatalf("reopen application store after startup reconciliation: %v", err)
+	}
+	app.store = reopenedStore
 	if journal, err := readPostgresRestoreJournal(app.cfg.BackupDir); err != nil || journal != nil {
 		t.Fatalf("completed restore journal after startup reconciliation = %#v, err=%v", journal, err)
 	}
