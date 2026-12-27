@@ -36,6 +36,9 @@ case "$sql" in
   *EXISTS*) printf '%s\n' "${S5M_TEST_ADMIN_EXISTS:-false}" ;;
   *) exit 3 ;;
 esac
+if [[ "${S5M_TEST_PSQL_EXTRA_OUTPUT:-0}" == "1" ]]; then
+  printf '%s\\n' "unexpected-extra-row"
+fi
 PSQL
 chmod 0755 "$TMP/bin/psql"
 
@@ -163,6 +166,22 @@ fi
 [[ -z "$(sed -n 's/^S5M_ADMIN_PASSWORD=//p' "$ENV_FILE" | tail -n1)" ]]
 [[ ! -e "$CREDENTIALS" ]]
 unset S5M_TEST_PSQL_FAIL
+
+# Unexpected extra database output must not be interpreted as a valid bootstrap
+# state or permit credential generation.
+ENV_FILE="$TMP/extra-output.env"
+CREDENTIALS="$TMP/extra-output-credentials.txt"
+cat >"$ENV_FILE" <<'EOF'
+S5M_ADMIN_USER=admin
+S5M_ADMIN_PASSWORD=
+EOF
+export S5M_TEST_PSQL_EXTRA_OUTPUT=1 S5M_TEST_USERS_TABLE=false
+if ensure_admin_credentials "$ENV_FILE" "$CREDENTIALS" "postgresql://test/test"; then
+  echo "expected malformed database state output to fail closed" >&2
+  exit 1
+fi
+[[ ! -e "$CREDENTIALS" ]]
+unset S5M_TEST_PSQL_EXTRA_OUTPUT
 
 # Explicit operator-supplied passwords are preserved exactly, including shell
 # metacharacters when quoted in the environment file.
