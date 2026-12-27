@@ -10,7 +10,7 @@ import (
 // insert to fail after its DDL has run, then verify PostgreSQL rolled the DDL
 // back with the version row. Removing the injected failure must allow a clean retry.
 func TestPostgresMigrationFailureRollsBackDDLAndCanRetry(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "migration-interrupted-retry"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "migration-interrupted-retry"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
