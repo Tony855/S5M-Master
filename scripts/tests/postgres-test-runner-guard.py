@@ -1,13 +1,53 @@
 #!/usr/bin/env python3
 """Regression tests for the PostgreSQL runner's external-database safety gate."""
+import importlib.util
 import os
 import pathlib
 import subprocess
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 RUNNER = ROOT / "scripts/lib/run-postgres-tests.sh"
+CAPACITY_GUARD = ROOT / "scripts/lib/postgres-test-capacity.py"
+SPEC = importlib.util.spec_from_file_location("postgres_test_capacity", CAPACITY_GUARD)
+CAPACITY = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(CAPACITY)
+
+
+class FilesystemCapacityGuardTests(unittest.TestCase):
+    @staticmethod
+    def stat(bytes_free=2 * 1024**3, inodes_free=100_000):
+        return SimpleNamespace(f_bavail=bytes_free, f_frsize=1, f_favail=inodes_free)
+
+    def test_capacity_above_both_limits_passes(self):
+        result = CAPACITY.check_capacity("/test", 1024, 100, lambda _path: self.stat())
+        self.assertEqual(result, (2 * 1024**3, 100_000))
+
+    def test_insufficient_bytes_fail(self):
+        with self.assertRaisesRegex(RuntimeError, "可用空间不足"):
+            CAPACITY.check_capacity("/test", 3 * 1024**3, 100, lambda _path: self.stat())
+
+    def test_insufficient_inodes_fail(self):
+        with self.assertRaisesRegex(RuntimeError, "可用 inode 不足"):
+            CAPACITY.check_capacity("/test", 1024, 100_001, lambda _path: self.stat())
+
+    def test_statvfs_error_fails_closed(self):
+        def fail(_path):
+            raise OSError("statvfs unavailable")
+        with self.assertRaisesRegex(OSError, "statvfs unavailable"):
+            CAPACITY.check_capacity("/test", 1, 1, fail)
+
+    def test_unknown_inode_capacity_fails_closed(self):
+        with self.assertRaisesRegex(RuntimeError, "does not report available inode"):
+            CAPACITY.check_capacity("/test", 1, 1, lambda _path: self.stat(inodes_free=-1))
+
+    def test_non_positive_threshold_is_rejected(self):
+        with mock.patch.dict(os.environ, {"S5M_TEST_MIN_FREE_BYTES": "0"}):
+            with self.assertRaisesRegex(ValueError, "positive integer"):
+                CAPACITY.positive_limit("S5M_TEST_MIN_FREE_BYTES", 1)
 
 
 class ExternalDatabaseGuardTests(unittest.TestCase):
@@ -49,13 +89,15 @@ class ExternalDatabaseGuardTests(unittest.TestCase):
 
     def test_local_runner_reports_filesystem_capacity_before_cluster_creation(self):
         source = RUNNER.read_text(encoding="utf-8")
-        baseline = source.index("PostgreSQL 测试目录文件系统预检基线")
+        guard = source.index('postgres-test-capacity.py" /var/lib/postgresql')
         create = source.index('TEST_ROOT="$(mktemp -d /var/lib/postgresql/s5m-installer-test.XXXXXX)"')
         cleanup_function = source.index("cleanup_test_cluster() {")
         cleanup_report = source.index('cat "$CAPACITY_REPORT"', cleanup_function)
         monitor = source.index("CAPACITY_MONITOR_PID=$!")
         initdb = source.index('runuser -u postgres -- "$PG_BIN/initdb"')
-        self.assertLess(baseline, create)
+        self.assertLess(guard, create)
+        self.assertIn("S5M_TEST_MIN_FREE_BYTES", CAPACITY_GUARD.read_text(encoding="utf-8"))
+        self.assertIn("S5M_TEST_MIN_FREE_INODES", CAPACITY_GUARD.read_text(encoding="utf-8"))
         self.assertLess(cleanup_function, cleanup_report)
         self.assertLess(create, monitor)
         self.assertLess(monitor, initdb)
