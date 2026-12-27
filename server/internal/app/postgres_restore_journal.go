@@ -313,6 +313,7 @@ func reconcilePendingPostgresRestoreCatalog(
 			_ = enable(journal.RetainedDatabase)
 			return err
 		}
+		if err := enable(journal.CandidateDatabase); err != nil { return err }
 		if err := rename(journal.RetainedDatabase, journal.TargetDatabase); err != nil {
 			return err
 		}
