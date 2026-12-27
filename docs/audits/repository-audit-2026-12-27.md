@@ -1178,7 +1178,7 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 
 - 验证依据：工作流 [S5M-Server CI](https://github.com/Tony855/S5M-Master/actions/runs/52162691177) 在 `go mod tidy -diff` 阶段失败，后续 PostgreSQL 17 全量测试、Race、govulncheck、vet、管理端检查和构建均被跳过。该运行不能计为 Server CI 通过。
 - 根因：CI 的 Go 1.27.5 工具链重新整理模块图时，发现 `server/go.mod` 保留了不再需要的间接依赖 `golang.org/x/net v0.56.0`、`golang.org/x/sys v0.47.0`、`golang.org/x/term v0.45.0`；`server/go.sum` 也保留相应旧校验记录、`golang.org/x/crypto v0.31.0/go.mod` 和 `golang.org/x/text v0.40.0` 旧记录。
-- 修复：提交 `b7908c4e80020605fb3170bb68e136c071aab5ce` 从 go.mod 移除上述三项过期间接依赖；提交 `83fe315a05098e8ecd714fa52874dc4d3571699a` 清理对应旧 go.sum 记录。没有删除 `go mod tidy -diff` 门禁，没有更改直接依赖版本，也没有跳过安全检查。
+- 首轮修复：提交 `b7908c4e80020605fb3170bb68e136c071aab5ce` 从 go.mod 移除三项过期间接依赖；提交 `83fe315a05098e8ecd714fa52874dc4d3571699a` 清理了部分旧 go.sum 记录。后续同 SHA CI 仍失败，证明首轮清理不完整。
 - 验证状态：修复已提交到 dev，等待最新 SHA 的 Server CI 重新执行。当前环境无法直接在本地联网执行 Go 模块下载，因此以 GitHub Actions 中的 Go 1.27.5 `go mod tidy -diff` 结果作为最终一致性验证；未通过之前不标记完成。
 - 安全边界：PR #691 保持 Draft；不合并 main、不部署、不发布镜像。
 
@@ -1210,3 +1210,11 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 **本次不报整体百分比**：台帐没有统一工作量估算，按工作域的“已完成/部分完成/未完成”标记更准确。当前未发现需要回滚的产品代码；本轮新增的阻塞是模块 tidy 门禁，已提交修复，待 CI 证实。
 
 **边界**：仅 `Tony855/S5M-Master` 的 `dev` 与现有 PR #691；PR 保持 Draft，不合并 main，不部署、不发布镜像、不操作真实 Agent。
+
+
+## 3.74 Go 1.27.5 tidy 二次失败定位与 go.sum 精确收敛（2026-12-28）
+
+- 验证证据：[S5M-Server CI](https://github.com/Tony855/S5M-Master/actions/runs/52162877515) 在 `go mod tidy -diff` 再次失败。日志给出精确差异：go.mod 中三项旧间接依赖已删除，但 go.sum 仍残留 `golang.org/x/net v0.56.0/go.mod`、`x/sys v0.47.0/go.mod`、`x/term v0.45.0/go.mod`、`x/text v0.40.0/go.mod`；`github.com/stretchr/testify v1.11.1` 两条记录顺序也与 Go 1.27.5 tidy 输出不一致。
+- 修复：提交 `6bb22554c73bb88232720a13f4346b4125be0c31` 删除上述四条过期 go.mod 校验记录，并将 testify v1.11.1 的两条校验记录移动到 Go tidy 要求的位置。未更改依赖版本、未降低验证门禁。
+- 验证状态：该精确修复尚未取得最新 SHA 的 `go mod tidy -diff` 结果；必须等待新 SHA Server CI。此前 `52162877515` 明确失败，不能计为通过。
+- 后续状态：当前 PR head 仍会因为每次提交触发 pull_request 工作流而产生新一轮验证；所有结果只按同一最终 SHA 汇总。
