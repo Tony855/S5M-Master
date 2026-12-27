@@ -1029,7 +1029,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 				// per-frame responses. Sending an unsolicited error here would be
 				// consumed as the next heartbeat/config/command response and tear
 				// down an otherwise healthy control session.
-				fmt.Printf("agent_ws: telemetry rejected machine_code=%q: %s\\n", machineCode, safeAgentWebSocketError("校验 Telemetry", err))
+				fmt.Printf("agent_ws: telemetry rejected machine_code=%q: %s\n", machineCode, safeAgentWebSocketError("校验 Telemetry", err))
 				_ = conn.SetReadDeadline(time.Now().Add(agentWSHeartbeatTTL))
 				continue
 			}
