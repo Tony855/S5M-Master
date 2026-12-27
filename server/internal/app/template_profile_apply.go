@@ -425,13 +425,27 @@ func (a *App) rollbackMihomoTemplateProfile(ctx context.Context, machineCode str
 	if strings.TrimSpace(currentSource) == "" {
 		currentSource = "independent"
 	}
+	var currentTemplateIDValue any
+	switch currentSource {
+	case "template":
+		if strings.TrimSpace(currentTemplateID) == "" || currentVersion < 1 {
+			return nil, fmt.Errorf("当前模板绑定身份不完整，拒绝创建回滚历史")
+		}
+		currentTemplateIDValue = strings.TrimSpace(currentTemplateID)
+	case "independent":
+		if strings.TrimSpace(currentTemplateID) != "" || currentVersion != 0 {
+			return nil, fmt.Errorf("当前独立配置来源与模板绑定字段不一致，拒绝创建回滚历史")
+		}
+	default:
+		return nil, fmt.Errorf("当前配置来源 %q 不受支持，拒绝回滚", currentSource)
+	}
 	if _, err := tx.Tx.ExecContext(ctx, `
 		INSERT INTO node_template_history(
 			machine_code, previous_yaml, previous_template_version,
 			previous_source, previous_template_id, created_at
 		) VALUES($1,$2,$3,$4,$5,CURRENT_TIMESTAMP)
 	`, machineCode, currentYAML, currentVersion, currentSource,
-		nullableTemplateID(currentSource, currentTemplateID)); err != nil {
+		currentTemplateIDValue); err != nil {
 		return nil, fmt.Errorf("保存回滚前配置历史失败: %w", err)
 	}
 
