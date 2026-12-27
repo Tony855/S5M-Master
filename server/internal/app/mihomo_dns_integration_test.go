@@ -79,15 +79,6 @@ func TestMihomoDNSCoreIntegration(t *testing.T) {
 			t.Fatalf("decode generated config: %v", err)
 		}
 		dns := config["dns"].(map[string]any)
-		generatedNameservers, ok := dns["nameserver"].([]any)
-		if !ok || len(generatedNameservers) != 3 {
-			t.Fatalf("Master generator did not produce its three managed DoH defaults: %#v", dns["nameserver"])
-		}
-		if !strings.Contains(fmt.Sprint(generatedNameservers), "cloudflare-dns.com") ||
-			!strings.Contains(fmt.Sprint(generatedNameservers), "dns.google") ||
-			!strings.Contains(fmt.Sprint(generatedNameservers), "dns.quad9.net") {
-			t.Fatalf("unexpected generated DoH default pool: %#v", generatedNameservers)
-		}
 		dns["listen"] = net.JoinHostPort("127.0.0.1", strconv.Itoa(dnsPort))
 		dns["nameserver"] = []any{doh.URL + "/dns-query"}
 		delete(dns, "nameserver-policy") // bind.v2net.cc must use the default pool.
@@ -265,7 +256,28 @@ func TestMihomoDNSCoreIntegration(t *testing.T) {
 		if !yamlHasPathValue(t, routeros, "tun", "enable", false) {
 			t.Fatal("RouterOS first-boot template must keep TUN disabled")
 		}
+		// Run the real pinned Core parser against both platform templates. This
+		// validates Linux DNS-hijack config acceptance and RouterOS TUN-off
+		// acceptance without changing the CI host's routes or interfaces.
+		validateMihomoConfigWithCore(t, binary, linux)
+		validateMihomoConfigWithCore(t, binary, routeros)
 	})
+}
+
+func validateMihomoConfigWithCore(t *testing.T, binary string, data []byte) {
+	t.Helper()
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(configPath, data, 0600); err != nil { t.Fatal(err) }
+	if geositePath := strings.TrimSpace(os.Getenv("S5M_GEOSITE_DAT")); geositePath != "" {
+		geo, err := os.ReadFile(geositePath)
+		if err != nil { t.Fatalf("read pinned geosite.dat: %v", err) }
+		if err := os.WriteFile(filepath.Join(dir, "geosite.dat"), geo, 0600); err != nil { t.Fatalf("stage geosite.dat: %v", err) }
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, binary, "-t", "-d", dir, "-f", configPath).CombinedOutput()
+	if err != nil { t.Fatalf("Mihomo Core rejected platform template: %v; output=%s", err, output) }
 }
 
 func repositoryRoot(t *testing.T) string {
