@@ -485,7 +485,7 @@ save_config() {
 }
 
 # Persist the Web-bind migration atomically so the next menu run retains the same public Web binding.
-if [[ "${WEB_BIND_MIGRATED}" == "true" ]];
+if [[ "${WEB_BIND_MIGRATED}" == "true" ]]; then
   save_config
 fi
 
