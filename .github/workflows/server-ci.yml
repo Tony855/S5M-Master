@@ -73,6 +73,12 @@ jobs:
           CGO_ENABLED: "1"
         run: go test -race -p 1 ./...
 
+      - name: Run govulncheck on reachable Go code
+        working-directory: server
+        env:
+          GOTOOLCHAIN: auto
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+
       - name: Run go vet
         working-directory: server
         run: go vet ./...
