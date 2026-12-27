@@ -196,7 +196,7 @@ func TestPostgresRestoreDatabaseNameArrayEncoding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encode PostgreSQL database name array: %v", err)
 	}
-	if got, want := value, "{\\"s5m_master\\",\\"s5m_master_restore_0123456789abcdef\\"}"; got != want {
+	if got, want := value, `{"s5m_master","s5m_master_restore_0123456789abcdef"}`; got != want {
 		t.Fatalf("encoded PostgreSQL text array = %v, want %s", got, want)
 	}
 }
