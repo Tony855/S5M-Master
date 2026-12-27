@@ -616,3 +616,83 @@ func TestPostgresRestoreRollbackAttemptsEveryFailedCompensationCombination(t *te
 		})
 	}
 }
+
+func TestPostgresRestoreStartupKeepsIntermediateCatalogStatesFailClosed(t *testing.T) {
+	adminURL := strings.TrimSpace(os.Getenv("S5M_TEST_DATABASE_URL"))
+	appURLRaw := strings.TrimSpace(os.Getenv("S5M_TEST_APP_DATABASE_URL"))
+	if adminURL == "" || appURLRaw == "" {
+		t.Skip("PostgreSQL restore startup test requires S5M_TEST_DATABASE_URL and S5M_TEST_APP_DATABASE_URL")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	admin, err := sql.Open("pgx", adminURL)
+	if err != nil { t.Fatalf("open maintenance database: %v", err) }
+	defer admin.Close()
+	appURL, err := url.Parse(appURLRaw)
+	if err != nil || appURL.User == nil { t.Fatalf("invalid app database URL: %v", err) }
+	owner := appURL.User.Username()
+
+	for _, scenario := range []struct {
+		name string
+		stage string
+		targetExists bool
+		targetAllows bool
+		candidateExists bool
+		retainedExists bool
+	}{
+		{name: "original connections disabled", stage: "original_connections_disabled", targetExists: true, targetAllows: false, candidateExists: true},
+		{name: "original renamed", stage: "original_renamed", candidateExists: true, retainedExists: true},
+		{name: "candidate promoted before store reopen", stage: "candidate_promoted", targetExists: true, targetAllows: true, retainedExists: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			suffix := randomHex(8)
+			target := "s5m_crash_" + suffix
+			candidate := target + "_restore_" + suffix
+			retained := target + "_before_restore_" + suffix
+			created := make([]string, 0, 3)
+			for name, exists := range map[string]bool{target: scenario.targetExists, candidate: scenario.candidateExists, retained: scenario.retainedExists} {
+				if !exists { continue }
+				if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" OWNER "+pgx.Identifier{owner}.Sanitize()); err != nil {
+					t.Fatalf("create %s: %v", name, err)
+				}
+				created = append(created, name)
+			}
+			t.Cleanup(func() {
+					for _, name := range created {
+						_, _ = admin.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)")
+					}
+				})
+			if scenario.targetExists && !scenario.targetAllows {
+				if _, err := admin.ExecContext(ctx, "ALTER DATABASE "+pgx.Identifier{target}.Sanitize()+" WITH ALLOW_CONNECTIONS false"); err != nil {
+					t.Fatalf("disable target database connections: %v", err)
+				}
+			}
+			journal := postgresRestoreJournal{
+				Version: postgresRestoreJournalVersion, TargetDatabase: target, AppUsername: owner,
+				CandidateDatabase: candidate, RetainedDatabase: retained,
+				Stage: scenario.stage, UpdatedAt: time.Now().UTC(),
+			}
+			backupDir := t.TempDir()
+			if err := writePostgresRestoreJournal(backupDir, journal); err != nil { t.Fatalf("write restore journal: %v", err) }
+			configuredURL, err := postgresDatabaseURL(appURLRaw, target)
+			if err != nil { t.Fatalf("build target URL: %v", err) }
+			cfg := Config{DatabaseURL: configuredURL, DatabaseAdminURL: adminURL, BackupDir: backupDir}
+			if err := inspectPendingPostgresRestoreJournal(ctx, cfg); err == nil {
+				t.Fatal("intermediate catalog state unexpectedly allowed startup")
+			}
+			for name, wantExists := range map[string]bool{target: scenario.targetExists, candidate: scenario.candidateExists, retained: scenario.retainedExists} {
+				var exists bool
+				if err := admin.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname=$1)", name).Scan(&exists); err != nil {
+					t.Fatalf("inspect database %s: %v", name, err)
+				}
+				if exists != wantExists { t.Fatalf("database %s exists=%t, want %t", name, exists, wantExists) }
+			}
+			if _, err := readPostgresRestoreJournal(backupDir); err != nil {
+				t.Fatalf("ambiguous recovery journal must be preserved: %v", err)
+			} else if journal, _ := readPostgresRestoreJournal(backupDir); journal == nil {
+				t.Fatal("ambiguous recovery journal was removed")
+			}
+		})
+	}
+}
+
