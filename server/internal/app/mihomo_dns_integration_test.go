@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -99,7 +100,7 @@ func TestMihomoDNSCoreIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		candidateText, err := mihomodns.ApplyWithBootstrap(string(candidate), true, true, []string{"tls://223.5.5.5"})
+		candidateText, err := mihomodns.ApplyWithDNSSettings(string(candidate), true, true, []string{"tls://223.5.5.5"}, []string{doh.URL + "/dns-query"})
 		if err != nil {
 			t.Fatalf("apply managed DNS policy: %v", err)
 		}
@@ -129,12 +130,14 @@ func TestMihomoDNSCoreIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatalf("build no-proxy config: %v", err)
 		}
-		candidate, err := mihomodns.ApplyWithBootstrap(raw, false, true, []string{"tls://223.5.5.5"})
+		doh := newDeterministicDoH(t, "203.0.113.43")
+		defer doh.Close()
+		candidate, err := mihomodns.ApplyWithDNSSettings(raw, false, true, []string{"tls://223.5.5.5"}, []string{doh.URL + "/dns-query"})
 		if err != nil {
 			t.Fatalf("apply no-proxy DNS policy: %v", err)
 		}
-		if !strings.Contains(candidate, "rcode://refused") {
-			t.Fatalf("no-proxy config lost fail-closed resolver:\n%s", candidate)
+		if !strings.Contains(candidate, "rcode://refused") || strings.Contains(candidate, doh.URL) {
+			t.Fatalf("no-proxy config must remain REFUSED and must not retain the DoH upstream:\n%s", candidate)
 		}
 		var config map[string]any
 		if err := yaml.Unmarshal([]byte(candidate), &config); err != nil {
@@ -156,6 +159,93 @@ func TestMihomoDNSCoreIntegration(t *testing.T) {
 				t.Fatalf("no-proxy DNS RCODE = %d, want REFUSED (5)", response[3]&0x0f)
 			}
 		})
+		if got := doh.requests.Load(); got != 0 {
+			t.Fatalf("no-proxy REFUSED query unexpectedly reached DoH upstream %d times", got)
+		}
+	})
+
+	t.Run("saved-refused-is-overridden-and-geosite-policy-wins", func(t *testing.T) {
+		policyDoH := newDeterministicDoH(t, "203.0.113.44")
+		defer policyDoH.Close()
+		defaultDoH := newDeterministicDoH(t, "203.0.113.45")
+		defer defaultDoH.Close()
+
+		caFile := filepath.Join(t.TempDir(), "mihomo-test-ca.pem")
+		bundle := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: policyDoH.Certificate().Raw}),
+			pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: defaultDoH.Certificate().Raw})...)
+		if err := os.WriteFile(caFile, bundle, 0600); err != nil { t.Fatal(err) }
+		oldCertFile, hadCertFile := os.LookupEnv("SSL_CERT_FILE")
+		if err := os.Setenv("SSL_CERT_FILE", caFile); err != nil { t.Fatal(err) }
+		defer func() {
+			if hadCertFile { _ = os.Setenv("SSL_CERT_FILE", oldCertFile) } else { _ = os.Unsetenv("SSL_CERT_FILE") }
+		}()
+
+		socks, requests := startObservedSOCKS5(t)
+		defer socks.Close()
+		proxyPort := socks.Addr().(*net.TCPAddr).Port
+		raw, err := buildConfigFromProxiesWithMode([]Proxy{{
+			Name: "test-egress", Type: "socks5", Server: "127.0.0.1", Port: proxyPort, Enabled: true,
+		}}, "", "integration-secret", "rule", "")
+		if err != nil { t.Fatalf("build generated config: %v", err) }
+
+		var config map[string]any
+		if err := yaml.Unmarshal([]byte(raw), &config); err != nil { t.Fatal(err) }
+		dns := config["dns"].(map[string]any)
+		// Model a previously saved node YAML sentinel. The current Master
+		// pipeline makes its managed ordinary resolver authoritative.
+		dns["nameserver"] = []any{"rcode://refused"}
+		dns["nameserver-policy"] = map[string]any{"geosite:cn": []any{policyDoH.URL + "/dns-query"}}
+		seed, err := yaml.Marshal(config)
+		if err != nil { t.Fatal(err) }
+		candidate, err := mihomodns.ApplyWithDNSSettings(string(seed), true, true,
+			[]string{"tls://223.5.5.5"}, []string{defaultDoH.URL + "/dns-query"})
+		if err != nil { t.Fatalf("apply Master DNS settings: %v", err) }
+		if strings.Contains(candidate, "rcode://refused") ||
+			!strings.Contains(candidate, defaultDoH.URL+"/dns-query#PROXY") ||
+			!strings.Contains(candidate, policyDoH.URL+"/dns-query#PROXY") {
+			t.Fatalf("Master default resolver and geosite policy were not correctly routed:\n%s", candidate)
+		}
+
+		makeLiveConfig := func() (string, int) {
+			var live map[string]any
+			if err := yaml.Unmarshal([]byte(candidate), &live); err != nil { t.Fatal(err) }
+			dns := live["dns"].(map[string]any)
+			port := freePort(t, "udp")
+			dns["listen"] = net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+			tun := live["tun"].(map[string]any)
+			tun["enable"] = false
+			delete(tun, "dns-hijack")
+			live["mixed-port"] = freePort(t, "tcp")
+			delete(live, "external-controller")
+			data, err := yaml.Marshal(live)
+			if err != nil { t.Fatal(err) }
+			return string(data), port
+		}
+		policyConfig, policyPort := makeLiveConfig()
+		runMihomoDNSQueryAndAssert(t, binary, policyConfig, policyPort, "www.baidu.com", func(response []byte) {
+			if got := parseDNSAAnswer(t, response); got != "203.0.113.44" {
+				t.Fatalf("geosite:cn resolver answer = %s, want policy DoH answer 203.0.113.44", got)
+			}
+		})
+		wantPolicyTarget := strings.TrimPrefix(policyDoH.URL, "https://")
+		select {
+		case target := <-requests:
+			if target != wantPolicyTarget { t.Fatalf("geosite:cn DoH target = %q, want %q", target, wantPolicyTarget) }
+		case <-time.After(3 * time.Second): t.Fatal("geosite:cn query did not traverse the configured PROXY egress")
+		}
+
+		defaultConfig, defaultPort := makeLiveConfig()
+		runMihomoDNSQueryAndAssert(t, binary, defaultConfig, defaultPort, "bind.v2net.cc", func(response []byte) {
+			if got := parseDNSAAnswer(t, response); got != "203.0.113.45" {
+				t.Fatalf("non-geosite default resolver answer = %s, want Master DoH answer 203.0.113.45", got)
+			}
+		})
+		wantDefaultTarget := strings.TrimPrefix(defaultDoH.URL, "https://")
+		select {
+		case target := <-requests:
+			if target != wantDefaultTarget { t.Fatalf("default DoH target = %q, want %q", target, wantDefaultTarget) }
+		case <-time.After(3 * time.Second): t.Fatal("default DoH query did not traverse the configured PROXY egress")
+		}
 	})
 
 	// Platform entry defaults are intentionally different. The live DNS
@@ -215,13 +305,17 @@ func freePort(t *testing.T, network string) int {
 	return ln.Addr().(*net.TCPAddr).Port
 }
 
-func newDeterministicDoH(t *testing.T, answer string) *httptest.Server {
+type deterministicDoH struct { *httptest.Server; requests atomic.Int64 }
+
+func newDeterministicDoH(t *testing.T, answer string) *deterministicDoH {
 	t.Helper()
 	ip := net.ParseIP(answer).To4()
 	if ip == nil {
 		t.Fatalf("invalid test answer IP %q", answer)
 	}
+	result := &deterministicDoH{}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		result.requests.Add(1)
 		var query []byte
 		var err error
 		if r.Method == http.MethodGet {
@@ -241,7 +335,8 @@ func newDeterministicDoH(t *testing.T, answer string) *httptest.Server {
 		w.Header().Set("Content-Type", "application/dns-message")
 		_, _ = w.Write(response)
 	}))
-	return server
+	result.Server = server
+	return result
 }
 
 func makeDNSAResponse(query []byte, answer net.IP) ([]byte, error) {
@@ -326,9 +421,18 @@ func buildDNSAQuery(name string) []byte {
 }
 
 func runMihomoDNSAndAssert(t *testing.T, binary, config string, port int, assert func([]byte)) {
+	runMihomoDNSQueryAndAssert(t, binary, config, port, "bind.v2net.cc", assert)
+}
+
+func runMihomoDNSQueryAndAssert(t *testing.T, binary, config string, port int, queryName string, assert func([]byte)) {
 	t.Helper()
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.yaml")
+	if geositePath := strings.TrimSpace(os.Getenv("S5M_GEOSITE_DAT")); geositePath != "" {
+		data, err := os.ReadFile(geositePath)
+		if err != nil { t.Fatalf("read pinned geosite.dat: %v", err) }
+		if err := os.WriteFile(filepath.Join(dir, "geosite.dat"), data, 0600); err != nil { t.Fatalf("stage geosite.dat: %v", err) }
+	}
 	if err := os.WriteFile(configPath, []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +458,7 @@ func runMihomoDNSAndAssert(t *testing.T, binary, config string, port int, assert
 			<-processDone
 		}
 	}()
-	query := buildDNSAQuery("bind.v2net.cc")
+	query := buildDNSAQuery(queryName)
 	deadline := time.Now().Add(12 * time.Second)
 	var lastErr error
 	for time.Now().Before(deadline) {
@@ -395,8 +499,7 @@ func startObservedSOCKS5(t *testing.T) (net.Listener, <-chan string) {
 		t.Fatal(err)
 	}
 	requests := make(chan string, 8)
-	var once sync.Once
-	go func() {
+		go func() {
 		for {
 			conn, err := listener.Accept()
 			if err != nil {
@@ -440,7 +543,7 @@ func startObservedSOCKS5(t *testing.T) (net.Listener, <-chan string) {
 				if _, err := io.ReadFull(client, portBytes); err != nil { return }
 				port := binary.BigEndian.Uint16(portBytes)
 				target := net.JoinHostPort(host, strconv.Itoa(int(port)))
-				once.Do(func() { requests <- target })
+				select { case requests <- target: default: }
 				upstream, err := net.DialTimeout("tcp", target, 5*time.Second)
 				if err != nil {
 					_, _ = client.Write([]byte{5, 5, 0, 1, 0, 0, 0, 0, 0, 0})
