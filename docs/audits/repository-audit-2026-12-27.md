@@ -1590,3 +1590,13 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 静态 CSS contract 增加旧登录卡片、标题字号、伪元素声明缺失检查，以及内容面板有效 margin 与分端 padding 声明检查，防止被覆盖的旧规则回流。测试提交：18926f4fcd0f08416d6742aa7bd30551c527ed8b。
 - 批次 18 的 Admin Browser Acceptance #189 已通过：https://github.com/Tony855/S5M-Master/actions/runs/52180979336 。该结果验证批次 18，不代表本批新增的内容面板断言已通过。本批最新 head 必须重新执行浏览器验收和完整 CI。
 - 本批仍未解决真实后端管理员页面加载慢；mock API/WS 的浏览器验收不能替代生产 API、SQL、WebSocket 并发和真实设备性能测量。
+
+
+### 批量整改批次 20（2026-12-28，代理管理移动卡片样式级联去重与分端浏览器验收）
+
+- 复核 server/web/index.html 的实际样式加载顺序：app.css 在前、admin-theme.css 在后。代理移动卡片的最终视觉布局由后加载主题层负责；基础层仍只需控制桌面隐藏状态及代理行的共享字号。
+- app.css 原 .proxy-mobile-card 重复声明背景、边框、圆角、内边距、间距和阴影，均由主题层后续规则重新定义；.proxy-mobile-row 的 flex、gap 和 margin-bottom 被主题 grid 布局覆盖/遗留出多余行间距；标签固定宽度及值区 flex 也与主题 grid 列定义冲突。已收敛为基础 .proxy-mobile-card{display:none}、.proxy-mobile-row{font-size:13px}，删除被主题层接管或与 grid 不兼容的基础声明；保留代理操作区仍有效的共享布局规则。CSS 提交：dd0cafe62dfc6149a8079086e5f5b9221c9a24c8。
+- UI-VISUAL-09：浏览器 smoke 在代理管理页增加真实 computed-style 探针，四主题 × 1440/768/390/320 视口分别验证：桌面/平板移动卡片隐藏；手机/窄屏卡片显示且使用 14px padding；代理行使用主题 grid、12px 列间距、7px 垂直 padding、无旧 flex margin；标签/值区字体分别为 12px/13px，值区 min-width 为 0。测试提交：7e283d8985d97d553ff5055bf64366386d89fe1f。
+- 静态 CSS contract 增加基础层旧 flex/固定宽度声明缺失断言，并保护主题层卡片、grid 行、标签与值区样式。测试提交：ac6788dd7630bbe7d09eab9ba4906787fb057066。
+- 本批修改未改变代理数据、Vue 绑定、桌面代理表格或代理操作逻辑；桌面/平板和移动端的显示职责分别保持。需以批次 20 最新 head 的静态测试、Admin Browser Acceptance 及全量 PR CI 结果为最终验收；在 CI 完成前不标记通过。
+- 此项仅处理代理管理移动卡片的 CSS 级联冗余，不代表真实管理员后台慢加载问题已解决。真实 API、慢 SQL、WebSocket 生产链路及真实设备性能仍待独立测量。
