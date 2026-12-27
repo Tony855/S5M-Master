@@ -1261,3 +1261,14 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 在最新 SHA 的 Server CI 与 Agent image validation 完成前，不将上述两处修复标记为 CI 已验证通过；也不把前一 SHA 的失败结果移作最新 SHA 结论。
 
 **边界**：只修改 `Tony855/S5M-Master` 的 `dev` 与现有 PR #691；保持 Draft，不合并 main，不部署、不发布镜像、不操作真实 Agent。
+
+
+## 3.76 最新 SHA CI 反馈：修正两项过时的静态契约测试（2026-12-28）
+
+- 最新 SHA `f9012772c1155b400fb80348e14fd1150d111d96` 的 [Agent image validation](https://github.com/Tony855/S5M-Master/actions/runs/52163614046) 中，Agent Go tests、go vet、初始化安全测试均通过；部署合约步骤失败。日志显示工作流契约测试使用全文 `"push:" not in workflow`，误把构建步骤的 `push: false` 和受控发布阶段的 `push: true` 当成事件触发器。实际 YAML 的 `on:` 事件块没有普通 `push` 触发。
+- 修复：提交 `535736d24943eb4dc5b94b8e84b168fb4d63564f` 将断言限制在 YAML 事件触发块内，只禁止顶层 push 事件，不再误判镜像构建动作的 push 参数；随后提交 `09809c7843296cc7183d1ac84b85efb2a2f554df` 修正事件块切片边界，避免扫描事件块以外的构建配置。
+- 最新 SHA `f9012772` 的 [Installer Validation](https://github.com/Tony855/S5M-Master/actions/runs/52163614064) 中，Go runtime、Agent runtime、Bash 语法和 PGDG 安全测试已通过；native installer job 的 `go-toolchain-contract.py` 失败。根因是契约测试仍强制要求已从 Go module tidy 清理的 `x/net v0.56.0`、`x/sys v0.47.0`、`x/term v0.45.0` 及对应校验和。
+- 修复：提交 `0e0332cc4bb13f6dd45eeb5adaa29163d060f0ba` 同步删除上述过期依赖断言与 checksum 断言；未改动工具链版本、下载校验和或 Go 安装逻辑。
+- 验证边界：以上是对失败日志的根因修复，必须在后续最新 SHA 的 Agent image validation 和 Installer Validation 中重新执行并通过，才可关闭问题。旧 SHA 的失败仍保留为历史证据。
+- 同一 SHA 的 [Installer Validation](https://github.com/Tony855/S5M-Master/actions/runs/52163614064) PG17 runtime job 仍在执行；不能仅凭 Agent runtime 成功认定 Installer Validation 全部通过。
+
