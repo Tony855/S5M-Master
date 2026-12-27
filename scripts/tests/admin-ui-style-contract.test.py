@@ -275,3 +275,17 @@ assert theme_css.count(".stat-card{padding:22px}") == 1, "theme desktop/tablet d
 assert theme_css.count(".stat-card{padding:14px 13px}") == 1, "theme mobile dashboard cards must retain 14px vertical and 13px horizontal padding"
 assert ".stat-card{padding:19px 20px}" not in theme_css, "shadowed desktop theme dashboard padding must not override the app layout"
 assert ".stat-card{padding:14px}" not in theme_css, "shadowed mobile theme dashboard padding must not override the app layout"
+
+# Obsolete base login declarations are superseded by the refined login component styles.
+assert '.login-card{width:min(100%,420px);padding:36px;' not in css, "shadowed legacy login card declaration must be removed"
+assert '.login-card{width:min(100%,430px);padding:clamp(24px,6vw,40px)' in css, "refined login card sizing must remain authoritative"
+assert '.login-title{text-align:left}' in css, "login title alignment must be preserved when removing shadowed typography"
+assert '.login-title{text-align:left;font-size:25px;font-weight:800' not in css, "shadowed legacy login title typography must be removed"
+assert '.login-title:after{content:"S5M Proxy Control"' not in css, "obsolete login title pseudo-element must be removed"
+assert css.count('.login-title:after{content:none}') == 1, "login title pseudo-element must have one authoritative disabled rule"
+
+# The base content-panel padding is owned by later visual/theme rules at each breakpoint.
+assert '.card-panel{margin-bottom:20px}' in css, "base content-panel spacing must remain"
+assert '.card-panel{padding:22px;margin-bottom:20px}' not in css, "shadowed base content-panel padding must be removed"
+assert '.card-panel{padding:24px}' in css, "refined desktop content-panel padding must remain"
+assert '.card-panel{padding:15px}' in theme_css, "mobile theme content-panel padding must remain"
