@@ -182,6 +182,11 @@ assert 'class="proxy-table-region" role="region" aria-label="代理节点列表"
 assert 'class="proxy-mobile-card" role="group" :aria-label="\'代理 \' + item.name"' in html, "mobile proxy cards need a named group role"
 assert '.proxy-table-region:focus-visible' in css, "desktop proxy table region needs a visible focus indicator"
 
+# Static HTML attribute integrity: Vue :class bindings are allowed, duplicate plain class attributes are not.
+for tag in re.findall(r"<[^>]+>", html, re.DOTALL):
+    static_class_attrs = re.findall(r"(?<![:\w-])class\s*=", tag)
+    assert len(static_class_attrs) <= 1, f"duplicate static class attributes in tag: {tag[:240]}"
+
 print("Admin UI stylesheet contract: PASS")
 
 
