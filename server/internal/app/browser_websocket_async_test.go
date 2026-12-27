@@ -780,3 +780,32 @@ func TestRetryNodeConfigSyncUsesRequestContext(t *testing.T) {
 		t.Fatalf("request context was not cancelled during the context-aware sync: %v", baseCtx.Err())
 	}
 }
+
+
+// Disconnect cleanup must join the connection-owned event and heartbeat loops
+// before the connection admission slot can be reused.
+func TestBrowserEventBackgroundLoopsExitOnDisconnect(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	client := &browserEventClient{
+		ctx: ctx,
+		rpcQueue: make(chan browserRPCJob, 1),
+		eventQueue: make(chan map[string]any, 1),
+	}
+	stopPing := make(chan struct{})
+	client.startBackground(func() { (&App{}).runBrowserEventWriter(client) })
+	client.startBackground(func() { runBrowserPingLoop(client, stopPing) })
+
+	cancel()
+	close(stopPing)
+
+	waited := make(chan struct{})
+	go func() {
+		client.backgroundWG.Wait()
+		close(waited)
+	}()
+	select {
+	case <-waited:
+	case <-time.After(time.Second):
+		t.Fatal("connection-owned WebSocket background loops did not exit after disconnect")
+	}
+}

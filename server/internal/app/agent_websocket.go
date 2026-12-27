@@ -69,6 +69,35 @@ type browserEventClient struct {
 	// A full queue closes the client so it reconnects and reloads an authoritative snapshot.
 	eventQueue  chan map[string]any
 	mu          sync.Mutex
+	backgroundWG sync.WaitGroup
+}
+
+func (c *browserEventClient) startBackground(run func()) {
+	c.backgroundWG.Add(1)
+	go func() {
+		defer c.backgroundWG.Done()
+		run()
+	}()
+}
+
+func runBrowserPingLoop(client *browserEventClient, stop <-chan struct{}) {
+	ticker := time.NewTicker(25 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			// Gorilla permits WriteControl concurrently with data writes.
+			// Do not queue heartbeat behind a slow JSON response.
+			err := client.conn.WriteControl(websocket.PingMessage, []byte("s5m"), time.Now().Add(5*time.Second))
+			if err != nil {
+				fmt.Printf("browser_ws: ping failed user=%q: %v\n", client.username, err)
+				_ = client.conn.Close()
+				return
+			}
+		}
+	}
 }
 
 type browserControlMessage struct {
@@ -202,14 +231,20 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 	}
 	a.browserWSClients[client] = struct{}{}
 	a.browserWSMu.Unlock()
+	pingDone := make(chan struct{})
 	go a.runBrowserRPCWorker(client, browserEventsRPCSlots)
 	defer func() {
+		// Stop producers first, then close the socket to interrupt any bounded
+		// in-flight write. Join the connection-owned loops before releasing its
+		// admission slot or removing it from the active-client registry.
 		cancelClient()
+		close(pingDone)
+		_ = conn.Close()
+		client.backgroundWG.Wait()
 		<-browserEventsConnectionSlots
 		a.browserWSMu.Lock()
 		delete(a.browserWSClients, client)
 		a.browserWSMu.Unlock()
-		_ = conn.Close()
 		fmt.Printf("browser_ws: closed user=%q duration_ms=%d\n", client.username, time.Since(connectedAt).Milliseconds())
 	}()
 	if err := client.writeJSON(map[string]any{"type": "connected", "at": time.Now().Unix()}); err != nil {
@@ -217,7 +252,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 	}
 	// Start event delivery only after the connection banner is written, so an
 	// event queued during registration cannot overtake the initial connected frame.
-	go a.runBrowserEventWriter(client)
+	client.startBackground(func() { a.runBrowserEventWriter(client) })
 	// WebSocket is the primary live control channel. HTTP remains the
 	// authentication/ticket, initial snapshot, health, and recovery path.
 	conn.SetReadLimit(browserEventsMaxMessageBytes)
@@ -226,27 +261,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(90 * time.Second)) })
-	pingDone := make(chan struct{})
-	defer close(pingDone)
-	go func() {
-		ticker := time.NewTicker(25 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-pingDone:
-				return
-			case <-ticker.C:
-				// Gorilla permits WriteControl concurrently with data writes.
-				// Do not queue heartbeat behind a slow JSON response.
-				err := client.conn.WriteControl(websocket.PingMessage, []byte("s5m"), time.Now().Add(5*time.Second))
-				if err != nil {
-					fmt.Printf("browser_ws: ping failed user=%q: %v\n", client.username, err)
-					_ = client.conn.Close()
-					return
-				}
-			}
-		}
-	}()
+	client.startBackground(func() { runBrowserPingLoop(client, pingDone) })
 	for {
 		messageType, payload, err := conn.ReadMessage()
 		if err != nil {
