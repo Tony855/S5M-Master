@@ -47,6 +47,19 @@ class ExternalDatabaseGuardTests(unittest.TestCase):
         )
 
 
+    def test_local_runner_reports_filesystem_capacity_before_cluster_creation(self):
+        source = RUNNER.read_text(encoding="utf-8")
+        baseline = source.index("PostgreSQL 测试目录文件系统预检基线")
+        create = source.index('TEST_ROOT="$(mktemp -d /var/lib/postgresql/s5m-installer-test.XXXXXX)"')
+        monitor = source.index("CAPACITY_MONITOR_PID=$!")
+        cleanup = source.index('cat "$CAPACITY_REPORT"')
+        self.assertLess(baseline, create)
+        self.assertLess(create, monitor)
+        self.assertLess(monitor, cleanup)
+        self.assertIn("os.statvfs(path)", source)
+        self.assertIn("minimum_available_bytes", source)
+        self.assertIn("minimum_available_inodes", source)
+
     def test_port_start_log_uses_braced_printf_expansion(self):
         source = RUNNER.read_text(encoding="utf-8")
         self.assertIn("127.0.0.1:%s，尝试 %s/5", source)
