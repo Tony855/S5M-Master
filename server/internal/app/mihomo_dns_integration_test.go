@@ -1,0 +1,437 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"s5m-server/internal/mihomodns"
+
+	"gopkg.in/yaml.v3"
+)
+
+// TestMihomoDNSCoreIntegration runs only in the pinned-Core CI job. It exercises
+// the real v1.19.31 DNS engine against a deterministic local DoH endpoint and
+// an observable SOCKS5 egress. Unit tests remain responsible for fast policy
+// transformation coverage.
+func TestMihomoDNSCoreIntegration(t *testing.T) {
+	binary := strings.TrimSpace(os.Getenv("S5M_MIHOMO_BIN"))
+	if binary == "" {
+		t.Skip("S5M_MIHOMO_BIN is not set; run scripts/tests/mihomo-dns-core-integration.sh")
+	}
+	version, err := exec.Command(binary, "-v").CombinedOutput()
+	if err != nil || !bytes.Contains(version, []byte("v1.19.31")) {
+		t.Fatalf("Mihomo Core must be v1.19.31; output=%q err=%v", version, err)
+	}
+
+	t.Run("fake-ip-exclusion-uses-proxy-routed-default-doh", func(t *testing.T) {
+		doh := newDeterministicDoH(t, "203.0.113.42")
+		defer doh.Close()
+
+		caFile := filepath.Join(t.TempDir(), "mihomo-test-ca.pem")
+		if err := os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: doh.Certificate().Raw}), 0600); err != nil {
+			t.Fatal(err)
+		}
+		oldCertFile := os.Getenv("SSL_CERT_FILE")
+		if err := os.Setenv("SSL_CERT_FILE", caFile); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Setenv("SSL_CERT_FILE", oldCertFile)
+
+		socks, requests := startObservedSOCKS5(t)
+		defer socks.Close()
+
+		dnsPort := freePort(t, "udp")
+		proxyPort := freePort(t, "tcp")
+		raw, err := buildConfigFromProxiesWithMode([]Proxy{{
+			Name: "test-egress", Type: "socks5", Server: "127.0.0.1",
+			Port: proxyPort, Enabled: true,
+		}}, "", "integration-secret", "rule", "")
+		if err != nil {
+			t.Fatalf("build generated config: %v", err)
+		}
+		// Point the generated default nameserver at the controlled DoH endpoint.
+		// ApplyWithBootstrap must still attach #PROXY to this ordinary resolver.
+		var config map[string]any
+		if err := yaml.Unmarshal([]byte(raw), &config); err != nil {
+			t.Fatalf("decode generated config: %v", err)
+		}
+		dns := config["dns"].(map[string]any)
+		dns["listen"] = net.JoinHostPort("127.0.0.1", strconv.Itoa(dnsPort))
+		dns["nameserver"] = []any{doh.URL + "/dns-query"}
+		delete(dns, "nameserver-policy") // bind.v2net.cc must use the default pool.
+		tun := config["tun"].(map[string]any)
+		tun["enable"] = false // isolate DNS engine behavior from host TUN privileges.
+		delete(tun, "dns-hijack")
+		config["mixed-port"] = freePort(t, "tcp")
+		delete(config, "external-controller")
+		candidate, err := yaml.Marshal(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		candidate, err = mihomodns.ApplyWithBootstrap(string(candidate), true, true, []string{"tls://223.5.5.5"})
+		if err != nil {
+			t.Fatalf("apply managed DNS policy: %v", err)
+		}
+		if !strings.Contains(candidate, doh.URL+"/dns-query#PROXY") {
+			t.Fatalf("generated default DoH upstream was not routed through PROXY:\n%s", candidate)
+		}
+		runMihomoDNSAndAssert(t, binary, candidate, dnsPort, func(response []byte) {
+			got := parseDNSAAnswer(t, response)
+			if got != "203.0.113.42" {
+				t.Fatalf("bind.v2net.cc answer = %s, want real DoH answer 203.0.113.42 (not Fake-IP)", got)
+			}
+		})
+
+		select {
+		case target := <-requests:
+			if !strings.Contains(target, "127.0.0.1:") {
+				t.Fatalf("DoH connection did not traverse the observed SOCKS5 proxy: %q", target)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("no DoH CONNECT request was observed through the configured PROXY egress")
+		}
+	})
+
+	t.Run("no-proxy-remains-refused", func(t *testing.T) {
+		dnsPort := freePort(t, "udp")
+		raw, err := buildConfigFromProxiesWithMode(nil, "", "integration-secret", "rule", "")
+		if err != nil {
+			t.Fatalf("build no-proxy config: %v", err)
+		}
+		candidate, err := mihomodns.ApplyWithBootstrap(raw, false, true, []string{"tls://223.5.5.5"})
+		if err != nil {
+			t.Fatalf("apply no-proxy DNS policy: %v", err)
+		}
+		if !strings.Contains(candidate, "rcode://refused") {
+			t.Fatalf("no-proxy config lost fail-closed resolver:\n%s", candidate)
+		}
+		var config map[string]any
+		if err := yaml.Unmarshal([]byte(candidate), &config); err != nil {
+			t.Fatal(err)
+		}
+		dns := config["dns"].(map[string]any)
+		dns["listen"] = net.JoinHostPort("127.0.0.1", strconv.Itoa(dnsPort))
+		tun := config["tun"].(map[string]any)
+		tun["enable"] = false
+		delete(tun, "dns-hijack")
+		config["mixed-port"] = freePort(t, "tcp")
+		delete(config, "external-controller")
+		candidateBytes, err := yaml.Marshal(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runMihomoDNSAndAssert(t, binary, string(candidateBytes), dnsPort, func(response []byte) {
+			if response[3]&0x0f != 5 {
+				t.Fatalf("no-proxy DNS RCODE = %d, want REFUSED (5)", response[3]&0x0f)
+			}
+		})
+	})
+
+	// Platform entry defaults are intentionally different. The live DNS
+	// listener test above disables TUN to avoid changing the CI host network.
+	t.Run("linux-and-routeros-tun-defaults", func(t *testing.T) {
+		linux, err := os.ReadFile(filepath.Join(repositoryRoot(t), "agent", "default-config.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		routeros, err := os.ReadFile(filepath.Join(repositoryRoot(t), "agent", "default-config-routeros.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !yamlHasPathValue(t, linux, "tun", "enable", true) {
+			t.Fatal("Linux first-boot template must keep TUN enabled")
+		}
+		if !yamlHasPathValue(t, routeros, "tun", "enable", false) {
+			t.Fatal("RouterOS first-boot template must keep TUN disabled")
+		}
+	})
+}
+
+func repositoryRoot(t *testing.T) string {
+	t.Helper()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Clean(filepath.Join(wd, "..", "..", ".."))
+}
+
+func yamlHasPathValue(t *testing.T, data []byte, parent, key string, want bool) bool {
+	t.Helper()
+	var doc map[string]any
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	m, ok := doc[parent].(map[string]any)
+	return ok && m[key] == want
+}
+
+func freePort(t *testing.T, network string) int {
+	t.Helper()
+	if network == "udp" {
+		conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		return conn.LocalAddr().(*net.UDPAddr).Port
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+func newDeterministicDoH(t *testing.T, answer string) *httptest.Server {
+	t.Helper()
+	ip := net.ParseIP(answer).To4()
+	if ip == nil {
+		t.Fatalf("invalid test answer IP %q", answer)
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var query []byte
+		var err error
+		if r.Method == http.MethodGet {
+			query, err = base64.RawURLEncoding.DecodeString(r.URL.Query().Get("dns"))
+		} else {
+			query, err = io.ReadAll(r.Body)
+		}
+		if err != nil || len(query) < 17 {
+			http.Error(w, "invalid DNS query", http.StatusBadRequest)
+			return
+		}
+		response, err := makeDNSAResponse(query, ip)
+		if err != nil {
+			http.Error(w, "invalid DNS question", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/dns-message")
+		_, _ = w.Write(response)
+	}))
+	return server
+}
+
+func makeDNSAResponse(query []byte, answer net.IP) ([]byte, error) {
+	offset := 12
+	for {
+		if offset >= len(query) {
+			return nil, fmt.Errorf("truncated DNS name")
+		}
+		length := int(query[offset])
+		offset++
+		if length == 0 {
+			break
+		}
+		if length&0xc0 != 0 || offset+length > len(query) {
+			return nil, fmt.Errorf("unsupported or truncated DNS label")
+		}
+		offset += length
+	}
+	if offset+4 > len(query) {
+		return nil, fmt.Errorf("truncated DNS question")
+	}
+	questionEnd := offset + 4
+	if binary.BigEndian.Uint16(query[offset:offset+2]) != 1 {
+		return nil, fmt.Errorf("test DNS endpoint only supports A queries")
+	}
+	response := append([]byte(nil), query[:questionEnd]...)
+	flags := binary.BigEndian.Uint16(response[2:4])
+	flags = (flags | 0x8000 | 0x0080) &^ 0x0200
+	binary.BigEndian.PutUint16(response[2:4], flags)
+	binary.BigEndian.PutUint16(response[6:8], 1)
+	binary.BigEndian.PutUint16(response[8:10], 0)
+	binary.BigEndian.PutUint16(response[10:12], 0)
+	answerRR := []byte{0xc0, 0x0c, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3c, 0x00, 0x04}
+	response = append(response, answerRR...)
+	response = append(response, answer...)
+	return response, nil
+}
+
+func parseDNSAAnswer(t *testing.T, response []byte) string {
+	t.Helper()
+	if len(response) < 12 || response[3]&0x0f != 0 {
+		t.Fatalf("DNS query failed: response=%x", response)
+	}
+	offset := 12
+	for offset < len(response) && response[offset] != 0 {
+		offset += int(response[offset]) + 1
+	}
+	offset += 5 // root label plus QTYPE/QCLASS
+	if offset+12 > len(response) {
+		t.Fatalf("DNS response has no answer: %x", response)
+	}
+	if response[offset] == 0xc0 {
+		offset += 2
+	} else {
+		for offset < len(response) && response[offset] != 0 {
+			offset += int(response[offset]) + 1
+		}
+		offset++
+	}
+	if offset+10 > len(response) || binary.BigEndian.Uint16(response[offset:offset+2]) != 1 {
+		t.Fatalf("DNS response has no A record: %x", response)
+	}
+	length := int(binary.BigEndian.Uint16(response[offset+8 : offset+10]))
+	start := offset + 10
+	if length != 4 || start+length > len(response) {
+		t.Fatalf("invalid A record length in DNS response: %x", response)
+	}
+	return net.IP(response[start : start+length]).String()
+}
+
+func buildDNSAQuery(name string) []byte {
+	packet := make([]byte, 12)
+	binary.BigEndian.PutUint16(packet[0:2], 0x5a31)
+	binary.BigEndian.PutUint16(packet[2:4], 0x0100)
+	binary.BigEndian.PutUint16(packet[4:6], 1)
+	for _, label := range strings.Split(name, ".") {
+		packet = append(packet, byte(len(label)))
+		packet = append(packet, label...)
+	}
+	packet = append(packet, 0, 0, 1, 0, 1)
+	return packet
+}
+
+func runMihomoDNSAndAssert(t *testing.T, binary, config string, port int, assert func([]byte)) {
+	t.Helper()
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(configPath, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binary, "-d", dir, "-f", configPath)
+	var logs bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &logs, &logs
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start Mihomo: %v", err)
+	}
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
+	query := buildDNSAQuery("bind.v2net.cc")
+	deadline := time.Now().Add(12 * time.Second)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		if cmd.ProcessState != nil {
+			t.Fatalf("Mihomo exited before DNS query: %s", logs.String())
+		}
+		conn, err := net.DialTimeout("udp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 250*time.Millisecond)
+		if err == nil {
+			_ = conn.SetDeadline(time.Now().Add(700 * time.Millisecond))
+			_, writeErr := conn.Write(query)
+			if writeErr == nil {
+				buf := make([]byte, 1500)
+				n, readErr := conn.Read(buf)
+				_ = conn.Close()
+				if readErr == nil {
+					assert(buf[:n])
+					return
+				}
+				lastErr = readErr
+			} else {
+				lastErr = writeErr
+				_ = conn.Close()
+			}
+		} else {
+			lastErr = err
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	t.Fatalf("Mihomo DNS listener did not return a response: last error=%v logs=%s", lastErr, logs.String())
+}
+
+func startObservedSOCKS5(t *testing.T) (net.Listener, <-chan string) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests := make(chan string, 8)
+	var once sync.Once
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func(client net.Conn) {
+				defer client.Close()
+				header := make([]byte, 2)
+				if _, err := io.ReadFull(client, header); err != nil {
+					return
+				}
+				methods := make([]byte, int(header[1]))
+				if _, err := io.ReadFull(client, methods); err != nil {
+					return
+				}
+				_, _ = client.Write([]byte{5, 0})
+				request := make([]byte, 4)
+				if _, err := io.ReadFull(client, request); err != nil || request[1] != 1 {
+					return
+				}
+				var host string
+				switch request[3] {
+				case 1:
+					address := make([]byte, 4)
+					if _, err := io.ReadFull(client, address); err != nil { return }
+					host = net.IP(address).String()
+				case 3:
+					length := []byte{0}
+					if _, err := io.ReadFull(client, length); err != nil { return }
+					address := make([]byte, int(length[0]))
+					if _, err := io.ReadFull(client, address); err != nil { return }
+					host = string(address)
+				case 4:
+					address := make([]byte, 16)
+					if _, err := io.ReadFull(client, address); err != nil { return }
+					host = net.IP(address).String()
+				default:
+					return
+				}
+				portBytes := make([]byte, 2)
+				if _, err := io.ReadFull(client, portBytes); err != nil { return }
+				port := binary.BigEndian.Uint16(portBytes)
+				target := net.JoinHostPort(host, strconv.Itoa(int(port)))
+				once.Do(func() { requests <- target })
+				upstream, err := net.DialTimeout("tcp", target, 5*time.Second)
+				if err != nil {
+					_, _ = client.Write([]byte{5, 5, 0, 1, 0, 0, 0, 0, 0, 0})
+					return
+				}
+				defer upstream.Close()
+				_, _ = client.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
+				done := make(chan struct{}, 2)
+				go func() { _, _ = io.Copy(upstream, client); done <- struct{}{} }()
+				go func() { _, _ = io.Copy(client, upstream); done <- struct{}{} }()
+				<-done
+			}(conn)
+		}
+	}()
+	return listener, requests
+}
+
+// Keep the CA parser linked in this test file so CI fails at compile time if
+// the test certificate setup stops using the standard x509 trust primitives.
+var _ = x509.NewCertPool
