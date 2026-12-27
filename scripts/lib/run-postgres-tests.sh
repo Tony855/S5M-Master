@@ -279,7 +279,7 @@ with open(report, "w", encoding="utf-8") as stream:
     json.dump({"filesystem_path": path, "samples": samples,
                "minimum_available_bytes": minimum_bytes,
                "minimum_available_inodes": minimum_inodes}, stream, ensure_ascii=False)
-    stream.write("\\n")
+    stream.write("\n")
 PY
 CAPACITY_MONITOR_PID=$!
 # Install the cleanup trap before changing ownership or creating PGDATA so
