@@ -704,3 +704,14 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - 本轮仅增加静态级联风险台帐，没有改产品代码。
 
 **状态：重复选择器全量静态索引和跨样式表同名属性差异矩阵已形成；真实 DOM 命中、最终 computed style、浏览器性能和六页面验收仍待完成。**
+
+
+## 第六轮索引完整性校正
+
+- 对第五轮（35 行）和第六轮（200 行）实际表格逐行去重后，与 CSS 当前解析的 236 个重复 selector 项进行集合差异复核，发现仍有 1 项未被两张表覆盖。该项补列如下，避免“全量索引”存在漏项。
+
+| Selector | app.css 命中规则 | admin-theme.css 命中规则 |
+|---|---|---|
+| `.agent-detail-sections` | — | L355 base {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px}<br>L374 @media(max-width:1100px) {grid-template-columns:repeat(2,minmax(0,1fr))}<br>L385 @media(max-width:760px) {grid-template-columns:minmax(0,1fr)} |
+
+**校正后：35 + 200 + 1 = 236 个重复 selector 项，三张索引表覆盖完整。**
