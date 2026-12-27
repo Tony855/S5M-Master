@@ -798,6 +798,25 @@ createApp({
       overview.value = withRemoteNodeCounts(current, nodes);
     };
 
+    const expireStaleAgentEntries = (entries, now, onExpired) => {
+      let updatedEntries = null;
+      for (let index = 0; index < entries.length; index++) {
+        const item = entries[index];
+        if (item.online && !isAgentHeartbeatOnline(item.last_seen, now)) {
+          if (typeof onExpired === 'function') onExpired(item);
+          if (updatedEntries === null) updatedEntries = entries.slice();
+          updatedEntries[index] = {
+            ...item,
+            online: false,
+            mihomoRunning: false,
+            mihomoApiHealthy: false,
+            runtimeMessage: '运行状态已记录，但心跳已超时；当前 Mihomo 状态未知'
+          };
+        }
+      }
+      return updatedEntries || entries;
+    };
+
     const startStaleStatusTimer = () => {
       if (staleStatusTimer !== null) return;
       staleStatusTimer = setInterval(() => {
@@ -807,22 +826,10 @@ createApp({
         // array invalidates the full instance-list render even when no status
         // changed, including while the administrator is viewing another page.
         const currentEntries = agentEntries.value;
-        let updatedEntries = null;
-        for (let index = 0; index < currentEntries.length; index++) {
-          const item = currentEntries[index];
-          if (item.online && !isAgentHeartbeatOnline(item.last_seen, now)) {
-            appendAgentSessionHistory(item.code, '连接状态已变为离线', '设备心跳超过有效时限，当前连接状态为离线。', now * 1000);
-            if (updatedEntries === null) updatedEntries = currentEntries.slice();
-            updatedEntries[index] = {
-              ...item,
-              online: false,
-              mihomoRunning: false,
-              mihomoApiHealthy: false,
-              runtimeMessage: '运行状态已记录，但心跳已超时；当前 Mihomo 状态未知'
-            };
-          }
-        }
-        if (updatedEntries !== null) {
+        const updatedEntries = expireStaleAgentEntries(currentEntries, now, item => {
+          appendAgentSessionHistory(item.code, '连接状态已变为离线', '设备心跳超过有效时限，当前连接状态为离线。', now * 1000);
+        });
+        if (updatedEntries !== currentEntries) {
           agentEntries.value = updatedEntries;
           statusChanged = true;
         }
