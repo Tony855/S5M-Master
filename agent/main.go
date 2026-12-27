@@ -761,6 +761,27 @@ func setCentralRouteExclusions(cfg map[string]interface{}, centralURL string) ([
 	if bootstrapErr != nil {
 		return nil, domainRuleChanged, bootstrapErr
 	}
+	// RouterOS keeps Mihomo TUN disabled. It has no TUN route-exclusion
+	// requirement, so resolving the controller hostname here is both
+	// unnecessary and a source of avoidable DNS failures during config
+	// normalization and the periodic route-refresh loop.
+	if isRouterOSRuntime() {
+		tun, ok := cfg["tun"].(map[string]interface{})
+		if !ok {
+			return nil, domainRuleChanged || dnsBootstrapChanged, fmt.Errorf("Mihomo 配置缺少 tun 块")
+		}
+		changed := domainRuleChanged || dnsBootstrapChanged
+		for _, key := range []string{"route-exclude-address", "route-exclude-address6"} {
+			if _, exists := tun[key]; exists {
+				delete(tun, key)
+				changed = true
+			}
+		}
+		if err := writeManagedRouteCIDRs(nil); err != nil {
+			return nil, changed, fmt.Errorf("清理 RouterOS 不适用的动态主控地址记录失败: %w", err)
+		}
+		return nil, changed, nil
+	}
 	cidrs, err := resolvedCentralRouteCIDRs(centralURL)
 	if err != nil {
 		return nil, domainRuleChanged || dnsBootstrapChanged, err
@@ -997,19 +1018,7 @@ func mergeConfigWithCentralURLLocked(agentYml []byte, centralURL string) (bool, 
 		if routeErr != nil {
 			return false, fmt.Errorf("更新主控直连路由排除地址失败，拒绝应用配置: %w", routeErr)
 		}
-		if isRouterOSRuntime() {
-			// RouterOS keeps Mihomo TUN disabled. The shared controller-route
-			// resolver is still used for DNS/direct-rule normalization, but its
-			// Linux TUN route exclusions must not be reintroduced afterwards.
-			if tun, ok := nextCfg["tun"].(map[string]interface{}); ok {
-				delete(tun, "route-exclude-address")
-				delete(tun, "route-exclude-address6")
-			}
-			managedCentralCIDRs = nil
-			if err := writeManagedRouteCIDRs(nil); err != nil {
-				return false, fmt.Errorf("清理 RouterOS 不适用的动态主控地址记录失败: %w", err)
-			}
-		}
+
 	}
 
 	oldNorm, err := yaml.Marshal(oldCfg)
@@ -1478,6 +1487,7 @@ func collectMihomoStatus() map[string]any {
 		"agent_lifecycle_applied_generation": uint64(0),
 		"agent_lifecycle_acknowledged_generation": uint64(0),
 		"agent_lifecycle_activated_generation": uint64(0),
+		"agent_failed_apply_generation": uint64(0),
 		"agent_failed_apply_receipt_pending": false,
 		"agent_revocation_fence_known": false,
 		"agent_revocation_fence_active": false,
@@ -1491,6 +1501,7 @@ func collectMihomoStatus() map[string]any {
 		status["agent_lifecycle_applied_generation"] = lifecycle.AppliedGeneration
 		status["agent_lifecycle_acknowledged_generation"] = lifecycle.AcknowledgedGeneration
 		status["agent_lifecycle_activated_generation"] = lifecycle.ActivatedGeneration
+		status["agent_failed_apply_generation"] = lifecycle.FailedApplyGeneration
 		status["agent_failed_apply_receipt_pending"] = lifecycle.FailedApplyReceiptPending
 	}
 	if fence, fenceErr := readAuthorizationRevocationFenceV2State(); fenceErr == nil {

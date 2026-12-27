@@ -1,19 +1,95 @@
 package postgres
 
 import (
-    "context"
-    "crypto/sha256"
-    "encoding/json"
-    "database/sql"
-    "encoding/hex"
-    "fmt"
-    "strings"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
 
-    "s5m-server/internal/applyprotocol"
-    "s5m-server/internal/domain"
+	"s5m-server/internal/applyprotocol"
+	"s5m-server/internal/domain"
 )
 
 const agentPolicyReviewSettingPrefix = "agent_policy_review_"
+const agentLifecycleReportFreshness = 90 * time.Second
+
+type agentLifecycleReport struct {
+	Mode string
+	Generation uint64
+}
+
+// readAgentLifecycleReportTx reads the most recent authenticated heartbeat
+// while the Apply transaction is serialized. The report must be fresh because
+// Agent-local lifecycle state may be ahead of restored Master Apply history.
+func readAgentLifecycleReportTx(ctx context.Context, tx *sql.Tx, machineCode string) (*agentLifecycleReport, error) {
+	var raw, lastSeenRaw string
+	if err := tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE key=$1 FOR SHARE", "agent_status_"+machineCode).Scan(&raw); err != nil {
+		return nil, fmt.Errorf("读取 Agent 生命周期心跳失败；请等待设备重新上线并上报状态后再 Apply: %w", err)
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE key=$1 FOR SHARE", "agent_lastseen_"+machineCode).Scan(&lastSeenRaw); err != nil {
+		return nil, fmt.Errorf("读取 Agent 最近心跳时间失败；请等待设备重新上线并上报状态后再 Apply: %w", err)
+	}
+	var status struct {
+		StateKnown *bool `json:"agent_lifecycle_state_known"`
+		Mode *string `json:"agent_lifecycle_mode"`
+		Generation *uint64 `json:"agent_lifecycle_generation"`
+		AppliedGeneration *uint64 `json:"agent_lifecycle_applied_generation"`
+		AcknowledgedGeneration *uint64 `json:"agent_lifecycle_acknowledged_generation"`
+		ActivatedGeneration *uint64 `json:"agent_lifecycle_activated_generation"`
+		FailedApplyGeneration *uint64 `json:"agent_failed_apply_generation"`
+		FailedApplyReceiptPending *bool `json:"agent_failed_apply_receipt_pending"`
+	}
+	if err := json.Unmarshal([]byte(raw), &status); err != nil {
+		return nil, fmt.Errorf("Agent 生命周期心跳格式无效，拒绝创建 Apply 快照: %w", err)
+	}
+	if status.StateKnown == nil || !*status.StateKnown || status.Mode == nil ||
+		status.Generation == nil || status.AppliedGeneration == nil ||
+		status.AcknowledgedGeneration == nil || status.ActivatedGeneration == nil ||
+		status.FailedApplyGeneration == nil || status.FailedApplyReceiptPending == nil {
+		return nil, fmt.Errorf("Agent 尚未上报完整生命周期状态；拒绝创建可能低于本地版本的 Apply 快照")
+	}
+	switch *status.Mode {
+	case "bootstrap_direct", "managed_pending", "managed", "locked":
+	default:
+		return nil, fmt.Errorf("Agent 生命周期状态 %q 不允许创建 Apply 快照", *status.Mode)
+	}
+	if *status.AppliedGeneration > *status.Generation ||
+		*status.AcknowledgedGeneration > *status.AppliedGeneration ||
+		*status.ActivatedGeneration > *status.AcknowledgedGeneration {
+		return nil, fmt.Errorf("Agent 生命周期 generation 顺序不一致，拒绝创建 Apply 快照")
+	}
+	if *status.Mode == "bootstrap_direct" && *status.Generation != 0 {
+		return nil, fmt.Errorf("Agent Bootstrap Direct 生命周期版本异常，拒绝创建 Apply 快照")
+	}
+	if *status.Mode == "managed" && (*status.Generation == 0 ||
+		*status.AppliedGeneration != *status.Generation ||
+		*status.AcknowledgedGeneration != *status.Generation ||
+		*status.ActivatedGeneration != *status.Generation) {
+		return nil, fmt.Errorf("Agent Managed 生命周期尚未完整激活，拒绝创建下一代 Apply 快照")
+	}
+	if *status.Mode == "managed_pending" && *status.Generation == 0 {
+		return nil, fmt.Errorf("Agent pending 生命周期缺少有效 generation，拒绝创建 Apply 快照")
+	}
+	if *status.Mode == "locked" && (*status.Generation == 0 ||
+		*status.FailedApplyReceiptPending || *status.FailedApplyGeneration == 0 ||
+		*status.FailedApplyGeneration != *status.Generation) {
+		return nil, fmt.Errorf("Agent 仍处于 Locked 或失败回执待确认状态；必须先完成失败回执确认，再执行更高版本恢复")
+	}
+	lastSeen, err := strconv.ParseInt(strings.TrimSpace(lastSeenRaw), 10, 64)
+	if err != nil || lastSeen <= 0 {
+		return nil, fmt.Errorf("Agent 最近心跳时间无效，拒绝创建 Apply 快照")
+	}
+	age := time.Since(time.Unix(lastSeen, 0))
+	if age > agentLifecycleReportFreshness || age < -30*time.Second {
+		return nil, fmt.Errorf("Agent 生命周期报告已过期；请等待设备上线并发送最新心跳后再 Apply")
+	}
+	return &agentLifecycleReport{Mode: *status.Mode, Generation: *status.Generation}, nil
+}
 
 // AgentApplyRepository owns PostgreSQL transactions for immutable Agent Apply snapshots.
 type AgentApplyRepository struct { db *sql.DB }
@@ -152,6 +228,13 @@ func (r *AgentApplyRepository) prepareAgentApplySnapshot(ctx context.Context, ma
 			return nil, fmt.Errorf("节点策略在 Apply 候选生成期间被标记为待复核；拒绝创建快照")
 		}
 	}
+	var lifecycle *agentLifecycleReport
+	if expectedDraftSHA256 != "" {
+		lifecycle, err = readAgentLifecycleReportTx(ctx, tx, machineCode)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var existing domain.AgentApplySnapshot
 	var activationState string
 	err = tx.QueryRowContext(ctx, `
@@ -163,6 +246,15 @@ func (r *AgentApplyRepository) prepareAgentApplySnapshot(ctx context.Context, ma
 	`, agentID, registeredAt.Time).Scan(&existing.Generation, &existing.RequestID, &existing.YAML,
 		&existing.SHA256, &existing.State, &activationState)
 	if err == nil {
+		if lifecycle != nil {
+			if lifecycle.Mode == "managed_pending" {
+				if existing.Generation != lifecycle.Generation {
+					return nil, fmt.Errorf("Master pending Apply generation=%d 与 Agent 本地 pending generation=%d 不一致；拒绝重发", existing.Generation, lifecycle.Generation)
+				}
+			} else if existing.Generation <= lifecycle.Generation {
+				return nil, fmt.Errorf("Master pending Apply generation=%d 不大于 Agent 本地 generation=%d；拒绝重发旧策略，需先核对事务历史", existing.Generation, lifecycle.Generation)
+			}
+		}
 		if existing.RequestID != requestID {
 			return nil, fmt.Errorf("Agent 存在未完成 Apply generation=%d request_id=%q；拒绝被新请求覆盖", existing.Generation, existing.RequestID)
 		}
@@ -175,10 +267,15 @@ func (r *AgentApplyRepository) prepareAgentApplySnapshot(ctx context.Context, ma
 	if err != sql.ErrNoRows {
 		return nil, fmt.Errorf("读取 Agent pending Apply 失败: %w", err)
 	}
+	if lifecycle != nil && lifecycle.Mode == "managed_pending" {
+		return nil, fmt.Errorf("Agent 本地仍有 pending generation=%d，但 Master 没有对应事务；拒绝创建新 generation，需先恢复事务一致性", lifecycle.Generation)
+	}
 	var generation uint64
-	if err := tx.QueryRowContext(ctx, `
-		SELECT COALESCE(MAX(generation),0)+1 FROM agent_apply_transactions WHERE agent_id=$1::uuid
-	`, agentID).Scan(&generation); err != nil {
+	var reportedGeneration int64
+	if lifecycle != nil {
+		reportedGeneration = int64(lifecycle.Generation)
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT GREATEST(COALESCE(MAX(generation),0),$2)+1 FROM agent_apply_transactions WHERE agent_id=$1::uuid", agentID, reportedGeneration).Scan(&generation); err != nil {
 		return nil, fmt.Errorf("分配 Agent Apply generation 失败: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `

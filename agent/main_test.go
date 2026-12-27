@@ -3387,3 +3387,41 @@ func testContainsStringValue(values []interface{}, want string) bool {
 	}
 	return false
 }
+
+
+func TestRouterOSRouteNormalizationDoesNotResolveControllerForDisabledTUN(t *testing.T) {
+	t.Setenv("S5M_ROUTEROS", "1")
+	t.Setenv("MIHOMO_HOME", t.TempDir())
+
+	cfg := map[string]interface{}{
+		"rules": []interface{}{"MATCH,REJECT"},
+		"dns":   map[string]interface{}{},
+		"tun": map[string]interface{}{
+			"enable": false,
+			"route-exclude-address":  []interface{}{"192.0.2.10/32"},
+			"route-exclude-address6": []interface{}{"2001:db8::10/128"},
+		},
+	}
+	// An invalid controller URL would fail immediately if the Linux-only
+	// route-exclusion path attempted to resolve it. RouterOS has TUN disabled,
+	// so normalization must not need a controller DNS lookup at all.
+	cidrs, changed, err := setCentralRouteExclusions(cfg, "not a valid controller URL")
+	if err != nil {
+		t.Fatalf("RouterOS normalization unexpectedly required controller DNS: %v", err)
+	}
+	if len(cidrs) != 0 {
+		t.Fatalf("RouterOS managed controller CIDRs = %#v, want none", cidrs)
+	}
+	if !changed {
+		t.Fatal("stale RouterOS TUN route exclusions should be removed")
+	}
+	tun := cfg["tun"].(map[string]interface{})
+	for _, key := range []string{"route-exclude-address", "route-exclude-address6"} {
+		if _, exists := tun[key]; exists {
+			t.Fatalf("RouterOS config retained Linux-only %s: %#v", key, tun[key])
+		}
+	}
+	if got := readManagedRouteCIDRs(); len(got) != 0 {
+		t.Fatalf("RouterOS route journal = %#v, want empty", got)
+	}
+}

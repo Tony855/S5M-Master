@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -946,5 +947,81 @@ func TestAgentWebSocketReconcilesRestartBeforeDurableApplyACK(t *testing.T) {
 		replayed["apply_state"] != "failed" || replayed["rollback_state"] != "not_attempted" ||
 		replayed["message"] != failureMessage {
 		t.Fatalf("lost-response replay changed the durable pre-ACK failure receipt: %#v", replayed)
+	}
+}
+
+
+func TestPendingAgentApplyGenerationMustNotRegressLifecycle(t *testing.T) {
+	app, machineCode, _ := websocketTestApp(t)
+	pending := &AgentApplySnapshot{Generation: 7}
+
+	status := func(mode string, generation uint64, applied uint64, acknowledged uint64, activated uint64) string {
+		return fmt.Sprintf(`{"agent_lifecycle_state_known":true,"agent_lifecycle_mode":%q,"agent_lifecycle_generation":%d,"agent_lifecycle_applied_generation":%d,"agent_lifecycle_acknowledged_generation":%d,"agent_lifecycle_activated_generation":%d,"agent_failed_apply_generation":0,"agent_failed_apply_receipt_pending":false,"runtime_platform":"linux_container","tun_supported":true,"received_at":%d}`,
+			mode, generation, applied, acknowledged, activated, time.Now().Unix())
+	}
+	if err := app.store.UpdateSettings(map[string]string{
+		"agent_status_" + machineCode: status("managed", 7, 7, 7, 7),
+	}); err != nil {
+		t.Fatalf("persist Agent lifecycle status: %v", err)
+	}
+	if err := app.validatePendingAgentApplyGeneration(context.Background(), machineCode, pending); err == nil {
+		t.Fatal("Master pending generation equal to Agent activated generation was allowed")
+	}
+
+	if err := app.store.UpdateSettings(map[string]string{
+		"agent_status_" + machineCode: status("managed", 6, 6, 6, 6),
+	}); err != nil {
+		t.Fatalf("persist older Agent lifecycle status: %v", err)
+	}
+	if err := app.validatePendingAgentApplyGeneration(context.Background(), machineCode, pending); err != nil {
+		t.Fatalf("newer pending generation should be deliverable: %v", err)
+	}
+
+	if err := app.store.UpdateSettings(map[string]string{
+		"agent_status_" + machineCode: status("managed", 6, 6, 5, 5),
+	}); err != nil {
+		t.Fatalf("persist inconsistent Managed lifecycle status: %v", err)
+	}
+	if err := app.validatePendingAgentApplyGeneration(context.Background(), machineCode, pending); err == nil {
+		t.Fatal("Master pending generation was allowed despite an incompletely activated Managed lifecycle")
+	}
+
+	if err := app.store.UpdateSettings(map[string]string{
+		"agent_status_" + machineCode: status("managed_pending", 7, 6, 6, 6),
+	}); err != nil {
+		t.Fatalf("persist pending Agent lifecycle status: %v", err)
+	}
+	if err := app.validatePendingAgentApplyGeneration(context.Background(), machineCode, pending); err != nil {
+		t.Fatalf("exact pending generation should be resumable: %v", err)
+	}
+
+	// A matching lifecycle payload is not sufficient when its authenticated
+	// heartbeat is stale: pending redelivery must use the same freshness fence
+	// as creation of a new explicit Apply snapshot.
+	if err := app.store.UpdateSettings(map[string]string{
+		"agent_lastseen_" + machineCode: strconv.FormatInt(time.Now().Add(-91*time.Second).Unix(), 10),
+	}); err != nil {
+		t.Fatalf("persist stale Agent heartbeat: %v", err)
+	}
+	if err := app.validatePendingAgentApplyGeneration(context.Background(), machineCode, pending); err == nil {
+		t.Fatal("pending Apply was allowed with an expired Agent heartbeat")
+	}
+
+	if err := app.store.UpdateSettings(map[string]string{
+		"agent_lastseen_" + machineCode: strconv.FormatInt(time.Now().Add(31*time.Second).Unix(), 10),
+	}); err != nil {
+		t.Fatalf("persist future Agent heartbeat: %v", err)
+	}
+	if err := app.validatePendingAgentApplyGeneration(context.Background(), machineCode, pending); err == nil {
+		t.Fatal("pending Apply was allowed with an implausibly future Agent heartbeat")
+	}
+
+	if err := app.store.UpdateSettings(map[string]string{
+		"agent_lastseen_" + machineCode: "",
+	}); err != nil {
+		t.Fatalf("clear Agent heartbeat timestamp: %v", err)
+	}
+	if err := app.validatePendingAgentApplyGeneration(context.Background(), machineCode, pending); err == nil {
+		t.Fatal("pending Apply was allowed without an authenticated heartbeat timestamp")
 	}
 }
