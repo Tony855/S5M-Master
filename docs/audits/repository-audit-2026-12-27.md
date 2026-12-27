@@ -1383,7 +1383,27 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 
 ### 当前状态
 
-- 本节全部问题状态：**已登记，待整改**。
-- 本次没有修改产品代码，也没有执行浏览器视觉验收。
+- 当前状态：**批量整改进行中**。第一批已提交；Admin Browser Acceptance、Installer Validation、Agent Image、Mihomo DNS Core、Server Multi-Architecture、Source Archive、Documentation 在第一批 SHA 上通过；S5M-Server CI 因恢复集成测试失败，不能将全仓 CI 记为通过。
+- 第一批代码提交：8f9b72c065b8c9889a3c0f571ee39b18f8fc82dc。Admin Browser Acceptance 使用隔离 mock API/WS，结果只证明测试覆盖的 DOM/主题契约，不代表真实后端浏览器验收。
 - 后续管理后台 HTML/CSS 优化以本节 UI-CSS-01 至 UI-PERF-10 为唯一基准，逐项更新状态、证据、提交和 CI 结果；已验证关闭的条目不重复审计，除非出现新的失败证据。
-- 仅限 `Tony855/S5M-Master` 的 `dev` 与现有 PR #691；PR 保持 Draft，不合并 `main`，不部署、不发布镜像、不操作真实 Agent。
+- 仅限 Tony855/S5M-Master 的 dev 与现有 PR #691；PR 保持 Draft，不合并 main，不部署、不发布镜像、不操作真实 Agent。
+
+### 批量整改批次 2（2026-12-28，代码已提交，待 CI 验证）
+
+- UI-HTML-06：继续抽取剩余重复静态内联样式：5 处错误状态重试区间距、4 处代理编辑/导入控件宽度、2 处节点 YAML 加载/错误状态间距、2 处节点配置说明区间距；不触碰 Vue 动态样式与绑定。
+- UI-CSS-01：新增 4 个语义 class，集中承载上述重复静态布局；只增加明确用途的共享规则，不重排现有主题覆盖和媒体查询顺序。
+- UI-CSS-02：本批只清除有直接证据的重复内联声明，不对 193 组 CSS 重复选择器作机械合并；主题、状态、断点覆盖仍须按 computed-style 逐组判定。
+- 回归契约：新增断言校验 4 个共享 class 的使用数量及对应 CSS 声明；Admin Browser Acceptance 和静态样式契约均须在新 head 上通过后，才更新状态。
+
+### 第一批验证结果（2026-12-28）
+
+- 第一批 Admin Browser Acceptance：成功；workflow: https://github.com/Tony855/S5M-Master/actions/runs/52169141591
+- 第一批 Installer Validation：成功；workflow: https://github.com/Tony855/S5M-Master/actions/runs/52169141589
+- 第一批 Agent Image：成功；workflow: https://github.com/Tony855/S5M-Master/actions/runs/52169141601
+- 第一批 Mihomo DNS Core：成功；workflow: https://github.com/Tony855/S5M-Master/actions/runs/52169141673
+- 第一批 Server Multi-Architecture：成功；workflow: https://github.com/Tony855/S5M-Master/actions/runs/52169141705
+- 第一批 Source Archive：成功；workflow: https://github.com/Tony855/S5M-Master/actions/runs/52169141690
+- 第一批 Documentation：成功；workflow: https://github.com/Tony855/S5M-Master/actions/runs/52169141566
+- 第一批 S5M-Server CI：失败；失败用例为 TestPostgresRestoreSwapsValidatedDatabaseAndInvalidatesRestoredSecurityState，restore_test.go:483，启动恢复检查发现候选数据库仍有 1 个活动连接。此项是独立的 PostgreSQL 恢复测试问题，未将其误记为 CSS 整改失败或通过；需单独修复并重跑完整服务端测试。
+
+
