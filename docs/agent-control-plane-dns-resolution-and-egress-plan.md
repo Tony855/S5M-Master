@@ -1146,31 +1146,44 @@ rules:
 - Batch B 需实测：Fake-IP 排除后是否按真实域名查询；未命中 geosite:cn 的域名是否使用普通 nameserver；普通 DoH 的 `#PROXY` 是否真实走代理；`rcode://refused` 的最终行为；Linux TUN DNS hijack 与 RouterOS TUN-off 差异。
 - 本次未改动任何业务代码；未触发 CI 或运行时部署。
 
-### 15.10 Batch B 环境与现有 CI 能力核对（2026-12-27）
+### 15.10 Batch B 真实 Mihomo Core 集成测试（2026-12-27）
 
-Batch B 已完成执行环境/现有测试能力核对，但尚未完成 Mihomo Core 真实 DNS 行为测试。
+Batch B 已建立真实 Core 集成测试入口并接入 PR CI；测试结果仍以最新 head SHA 对应的 GitHub Actions job 为准。未将测试代码已提交等同于验证通过。
 
-#### 已确认
+#### 已新增
 
-- 标准 Linux 与 RouterOS Dockerfile 均固定 `MIHOMO_VERSION=v1.19.31`，并固定 AMD64/ARM64 官方压缩资产 SHA-256；Batch B 必须使用该版本。
-- 现有 `.github/workflows/s5m-agent-image.yml` 在普通 PR 验证阶段会构建标准与 RouterOS 镜像（`push: false`），因此构建过程中会下载固定 Mihomo Core；但它没有启动内核并验证 DNS 查询。
-- 现有 `.github/workflows/installer-validation.yml` 的 Agent Go 测试和镜像/服务检查不等于 DNS Core 集成测试。
-- `agent/tests/mihomo-s6-lifecycle.sh` 使用 stub Mihomo 进程验证 s6 生命周期；`agent/tests/mihomo-init-safety.sh` 也使用 stub binary 验证初始化安全。这些测试没有执行真实 Mihomo DNS。
-- 当前 `server/internal/mihomodns/dns_test.go`、`configgen_test.go` 和前端 quick-settings 测试主要断言 YAML/字符串变换，不覆盖真实 DNS 查询、Fake-IP 排除行为或代理网络出口。
+- `server/internal/app/mihomo_dns_integration_test.go`：
+  - 要求 `S5M_MIHOMO_BIN` 指向真实 Mihomo，且版本输出必须包含 `v1.19.31`。
+  - 直接调用 Master `buildConfigFromProxiesWithMode` 生成含授权代理出口的配置，并断言生成器提供三条当前 DoH 默认上游。
+  - 使用本地 TLS DoH 测试端点和可观测 SOCKS5 转发器，将测试 DoH 地址替换为本地端点，再经 `mihomodns.ApplyWithBootstrap` 验证 `#PROXY` 路由。
+  - 查询真实 `bind.v2net.cc` DNS 名称，断言 Mihomo 返回 DoH 测试端点提供的真实 A 记录 `203.0.113.42`，而非 Fake-IP；同时断言 DoH CONNECT 请求经过测试 SOCKS5 出口。
+  - 无代理配置启动真实 Mihomo，断言 `rcode://refused` 返回 DNS REFUSED。
+  - 核对 Linux 首启模板 TUN 默认开启、RouterOS 首启模板 TUN 默认关闭。
+- `scripts/tests/mihomo-dns-core-integration.sh`：下载官方 Mihomo v1.19.31 Linux AMD64 compatible 资产，校验值与 `agent/Dockerfile` 中的 SHA-256 一致，再运行指定 Go 集成测试。
+- `.github/workflows/mihomo-dns-core-integration.yml`：新增独立 PR CI job，权限仅 `contents: read`，不发布镜像、不部署设备；DNS 台账更新也会触发该 job。
+- 当前治理分支已提交测试代码与工作流；必须等该 head SHA 的 job 结束并检查日志后才能标记通过。
 
-#### 当前执行阻塞
+#### 本测试的边界（不可过度宣称）
 
-- 当前执行容器无法解析 `github.com`（`git ls-remote` 报 `Could not resolve host: github.com`），且没有 Docker CLI；无法在此容器下载官方 v1.19.31 二进制并启动真实 Mihomo。
-- 因此本轮没有声称已完成 Core 集成测试，也没有用 YAML 单元测试替代真实行为验证。
-- 尚未触发 GitHub CI；未添加测试代码；未发布镜像、未部署设备。
+- 为避免 CI runner 上创建/接管系统 TUN，本次真实 DNS 查询测试会关闭测试进程的 TUN，只验证 Mihomo DNS 引擎、Fake-IP 排除、DoH 请求与 SOCKS5 代理出口。
+- Linux TUN 开启与 RouterOS TUN 关闭目前只核对了首启模板默认值；尚未验证真实 TUN DNS hijack 数据路径。
+- 为隔离默认 nameserver 路径，测试中移除了 `geosite:cn` nameserver-policy；该 policy 的匹配优先级/真实上游行为尚未通过本次集成测试覆盖。
+- 当前测试覆盖无代理时的 REFUSED；设备已保存 YAML 在有代理时仍显式保留 `rcode://refused` 的 Core 行为还需补充独立用例。
+- 尚未证明所有外部 DNS 运营商可用；本地 DoH 测试端点用于验证 Mihomo 的真实 DoH 请求路径，不代表外部服务的可用性。
 
-#### Batch B 下一执行动作
+#### CI 证据
 
-1. 在 #674 的实际治理代码分支中增加独立 DNS Core 集成测试入口，下载官方 v1.19.31 对应架构资产并校验 Dockerfile 同源 SHA-256。
-2. 用真实 Mihomo 运行生成配置；使用可控的本地 DoH 测试端点与可观测代理出口，验证普通 DNS 上游是否经 `#PROXY`，避免依赖外部公共 DNS 的不稳定结果。
-3. 分别验证 `+.v2net.cc` Fake-IP 排除、普通 nameserver fallback、`geosite:cn` policy、`rcode://refused`、无代理拒绝及 fallback 不泄漏。
-4. Linux TUN DNS hijack 与 RouterOS TUN-off 分开验证；不要求在 RouterOS 测试中启用 Linux TUN。
-5. 让集成测试在 PR CI 中执行，并以 #674 最新 head SHA 的结果作为证据。若本地网络仍不可用，必须依赖可读取的 GitHub Actions job 日志，不得标记通过。
+- 最新一次提交后已触发 `Validate Mihomo DNS Core integration`、`Installer Validation`、`Build and publish S5M-Agent image` 与文档校验。
+- 运行结果需绑定最终 head SHA；当前 job 尚未取得完成结论，不能标记成功。
+- 当前执行容器没有 Docker CLI 且无法解析 `github.com`；真实 Core 的下载和运行交由上述 GitHub Actions job 执行。
+
+#### Batch B 剩余动作
+
+1. 读取最新 head SHA 的 Mihomo DNS Core job 日志，修复编译、配置或运行时测试失败。
+2. 补充“有代理但设备 YAML 显式保留 `rcode://refused`”的真实 Core 用例。
+3. 对 `geosite:cn` policy 设计可控数据源/匹配测试，验证 policy 优先级与其 `#PROXY` 出口。
+4. 在不修改宿主机网络的前提下验证 Linux TUN DNS hijack 配置的 Core 接受性；真实 TUN 流量接管留待获授权的运行时验收。RouterOS 保持 TUN-off。
+5. 同一最终 head SHA 上取得集成 job 完成成功，才将 Batch B 标记完成。
 
 ### 15.8 当前进度快照
 
@@ -1182,7 +1195,7 @@ Batch B 已完成执行环境/现有测试能力核对，但尚未完成 Mihomo 
 | Bootstrap DNS 来源 | Batch A 静态调用链已完成 | Master 设置经 API/DB 注入；缺少管理后台控件；Batch C 收敛重复默认值 |
 | 普通 DNS 默认加密上游策略 | 静态来源已定位 | 当前三条 DoH 硬编码在生成器/编辑器；服务选择与策略治理待 Batch B/C |
 | 默认模板/设备配置架构收敛 | 方案已明确，未实现 | 等待 Batch D |
-| 自动化集成与完整 CI | 未开始本轮新增工作 | 按 Batch B-E 顺序执行 |
+| Mihomo Core DNS 集成测试 | 已接入 PR CI，结果待定 | 覆盖真实 DoH、SOCKS5 #PROXY、Fake-IP 排除及无代理 REFUSED；geosite policy、保存拒绝哨兵、有 TUN 测试仍待补 |
 | 生产/真实设备验收 | 未授权、未执行 | 必须另获明确授权 |
 
-Batch A 静态调用链审计已完成；本轮未修改业务代码、未运行 CI。当前不宣称客户端 bind.v2net.cc 解析已恢复。下一步固定为 Batch B：使用锁定的 Mihomo Core v1.19.31 做真实 DNS 行为集成验证。
+Batch A 静态调用链审计已完成。Batch B 已新增固定 Mihomo Core v1.19.31 的真实 DNS 集成测试和 PR CI job；测试结果仍待最新 head SHA 的 Actions 结论。当前不宣称客户端 bind.v2net.cc 解析已恢复。
