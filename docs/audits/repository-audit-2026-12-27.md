@@ -474,8 +474,9 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 **Browser WebSocket RPC 超时：**
 - `server/web/app.js` 的浏览器请求 Promise 当前在 15 秒后删除 request_id 并向 UI 返回超时；服务端 `browserEventsRPCTimeout` 为 30 秒，且服务端计时在 worker 开始执行 job 时才启动，未覆盖 RPC 队列等待和写操作等待前序读取任务的时间。
 - 结果是浏览器可能先提示超时并丢弃 request_id，而服务端仍继续执行写操作，稍后返回的结果无法关联到原 Promise；这会造成用户不确定操作是否已提交。仅把客户端超时改成 30/35 秒不足以覆盖排队时间。
-- 后续应将 deadline 从入队时开始计时，覆盖队列等待、全局 RPC slot 等待和执行；过期 job 不得开始副作用，运行中的 handler 必须使用可取消 context；客户端等待上限应略大于服务端完整 deadline，并测试写操作超时、断线、队列饱和与重复请求幂等。
-- 本轮仅确认并记录，尚未修改生产 WebSocket 超时逻辑。
+- 已提交首批修复（提交见 3.30）：RPC job 在入队时创建带 deadline 的 context；该 deadline 覆盖队列等待、前序读取任务屏障、每连接读取 slot、全局 RPC slot 和 handler 执行。过期且尚未开始的 job 不执行副作用；超时结果明确返回“操作结果尚未确认”，避免将客户端本地超时误报为服务端操作失败。
+- 运行中的 handler 收到同一个 job context，支持通过请求 context 取消数据库/业务操作；客户端等待窗口调整为 36 秒，给服务端 30 秒完整 deadline 与有界响应写入留出余量。
+- 已新增“全局 RPC slot 被占满时，排队写操作过期后不得执行”的 WebSocket 回归测试；仍须由最新 SHA 的 Go/Installer CI 验证，并补充前序读取屏障、连接断开和 handler 取消竞态测试。
 
 **PostgreSQL restore 进度修正：**
 - 当前 `postgres_backup.go` 已存在 `rollbackPostgresRestore` 错误聚合 helper，使用 `errors.Join` 尝试全部补偿步骤，任一失败时不 reopen Store；`restore_test.go` 已有 helper 级失败聚合、Store 保持关闭、成功后 reopen 和 reopen 失败测试。
@@ -485,3 +486,15 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 最新代码提交（包含本次台帐更新）为 `c3aa1dfcbb152ebf1eb17ddc2adc0e863190f094`；`dev` 相对 `main` ahead 101 / behind 1。
 - Installer Validation run `52131372660` 正在执行，head SHA 为 `c3aa1df`；S5M-Server CI run `52131334330` 正在执行，head SHA 为 `2ac969e`。不同 SHA 的结果不可互相替代。
 - Agent runtime/standard/RouterOS build run `52131372641` 已成功；Stage、Promote、Release 与离线归档发布步骤必须保持 skipped，不执行镜像发布。
+
+
+### 3.30 Browser WebSocket RPC 全链路 deadline 首批修复（已提交，CI 待验证）
+
+- 服务端文件：`server/internal/app/agent_websocket.go`。新增 job context、cancel 和 enqueue timestamp；`enqueueBrowserRPC` 在消息入队前即创建 30 秒 deadline，不再等 worker 获得全局 slot 后才开始计时。
+- 同一 deadline 覆盖：队列等待、写操作等待先前只读任务结束、每连接只读并发 slot 等待、全局 RPC slot 等待及 handler 执行。过期 job 在获得执行资格前会被丢弃，不会启动写副作用；handler 使用 job context，使支持 request context 的数据库和业务调用可被取消。
+- 服务端超时会返回明确的“操作结果尚未确认”错误；不会把超时描述为写操作一定失败。慢 RPC 日志增加从入队到结束的总耗时。
+- 浏览器文件：`server/web/app.js`。本地 pending Promise 等待时间由 15 秒调整为 36 秒，覆盖服务端 30 秒全链路 deadline 和最多 5 秒的响应写入上限。
+- 新增 `TestBrowserRPCDeadlineIncludesGlobalSlotWait`：占满全局 RPC slot，令排队写任务短 deadline 过期，断言收到超时结果且副作用执行次数为零。
+- 代码提交顺序：服务端 `83043bb04020b541e201f3a54087ae65e78b5a12`；浏览器等待窗口 `669696e692c7df6407c2a057bfe76e6cc2ffc8a5`；slot 等待回归测试 `b131a33a14ea435730d2f7d255f3e9f8fbb36bbc`。后续验证以包含上述全部提交的最新 dev HEAD 为准。
+- 当前状态：代码已提交，尚未取得最新 SHA 的 CI 结果；该测试只覆盖全局 slot 等待，不代表所有断线、前序读取屏障、handler 取消及幂等竞态已覆盖。
+- 不部署、不发布镜像、不操作真实 Agent；不合并 main。
