@@ -669,3 +669,63 @@ func TestRollbackNodeTemplateRejectsRuntimeCapabilityChangedAfterCandidateBuild(
 		t.Fatalf("runtime capability race left partial state: yaml=%q history=%d generations=%d", yaml, historyCount, generationCount)
 	}
 }
+
+
+// TestRollbackNodeTemplateRollsBackAllStateWhenCommitFails injects a deferred
+// PostgreSQL constraint-trigger failure. All rollback writes succeed inside
+// the transaction, but COMMIT fails; no YAML, history, binding, or Generation
+// change may escape the failed transaction.
+func TestRollbackNodeTemplateRollsBackAllStateWhenCommitFails(t *testing.T) {
+	a, cleanup := newTemplateRollbackTestApp(t)
+	defer cleanup()
+	seedTemplateRollback(t, a, true)
+
+	if _, err := a.store.db.Exec(`
+		CREATE FUNCTION reject_rollback_commit() RETURNS trigger AS $$
+		BEGIN
+			RAISE EXCEPTION 'injected deferred rollback commit failure';
+		END;
+		$$ LANGUAGE plpgsql
+	`); err != nil {
+		t.Fatalf("create deferred commit failure function: %v", err)
+	}
+	if _, err := a.store.db.Exec(`
+		CREATE CONSTRAINT TRIGGER reject_rollback_commit
+		AFTER INSERT ON node_template_history
+		DEFERRABLE INITIALLY DEFERRED
+		FOR EACH ROW EXECUTE FUNCTION reject_rollback_commit()
+	`); err != nil {
+		t.Fatalf("create deferred commit failure trigger: %v", err)
+	}
+	defer func() {
+		_, _ = a.store.db.Exec("DROP TRIGGER IF EXISTS reject_rollback_commit ON node_template_history")
+		_, _ = a.store.db.Exec("DROP FUNCTION IF EXISTS reject_rollback_commit()")
+	}()
+
+	rec := callRollbackNodeTemplate(a)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("rollback status=%d, want 409 after commit failure; body=%s", rec.Code, rec.Body.String())
+	}
+
+	var yaml string
+	if err := a.store.db.QueryRow("SELECT yaml_text FROM node_configs WHERE machine_code='node-a'").Scan(&yaml); err != nil {
+		t.Fatalf("read current config after failed commit: %v", err)
+	}
+	var historyCount, generationCount, bindingCount int
+	if err := a.store.db.QueryRow("SELECT COUNT(*) FROM node_template_history WHERE machine_code='node-a'").Scan(&historyCount); err != nil {
+		t.Fatalf("count history after failed commit: %v", err)
+	}
+	if err := a.store.db.QueryRow(`
+		SELECT COUNT(*) FROM agent_apply_transactions
+		WHERE agent_id=(SELECT agent_id FROM agent_identities WHERE machine_code='node-a')
+	`).Scan(&generationCount); err != nil {
+		t.Fatalf("count generations after failed commit: %v", err)
+	}
+	if err := a.store.db.QueryRow("SELECT COUNT(*) FROM node_template_bindings WHERE machine_code='node-a'").Scan(&bindingCount); err != nil {
+		t.Fatalf("count bindings after failed commit: %v", err)
+	}
+	if yaml != "current-yaml" || historyCount != 1 || generationCount != 0 || bindingCount != 0 {
+		t.Fatalf("failed commit leaked partial rollback state: yaml=%q history=%d generations=%d bindings=%d",
+			yaml, historyCount, generationCount, bindingCount)
+	}
+}
