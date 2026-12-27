@@ -727,15 +727,19 @@ func (a *App) runBrowserRPCWorker(client *browserEventClient, slots chan struct{
 				job = newBrowserRPCJob(ctx, job.requestID, job.rpcType, browserEventsRPCTimeout, job.run)
 			}
 			if job.readOnly {
+				// Acquire the per-connection read permit before creating a goroutine.
+				// Acquiring it inside the goroutine bounded active handlers but still
+				// allowed a burst of queued reads to create an unbounded number of
+				// goroutines waiting for the same four permits.
+				select {
+				case <-job.ctx.Done():
+					finishExpired(job)
+					continue
+				case readSlots <- struct{}{}:
+				}
 				activeReads.Add(1)
 				go func(job browserRPCJob) {
 					defer activeReads.Done()
-					select {
-					case <-job.ctx.Done():
-						finishExpired(job)
-						return
-					case readSlots <- struct{}{}:
-					}
 					defer func() { <-readSlots }()
 					run(job)
 				}(job)

@@ -425,3 +425,94 @@ func TestBrowserRPCDisconnectCancelsHandlerAndQueuedWrites(t *testing.T) {
 		t.Fatalf("global RPC slots retained after cooperative handler exit: %d", got)
 	}
 }
+
+
+// Read-only RPC admission must be bounded before goroutines are created. A
+// burst larger than the per-connection limit must wait in the worker queue
+// rather than creating one goroutine per request while waiting for a permit.
+func TestBrowserRPCReadAdmissionBoundsGoroutinesPerConnection(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	client := &browserEventClient{
+		ctx: ctx, cancel: cancel, username: "read-admission-test",
+		rpcQueue: make(chan browserRPCJob, 8),
+	}
+	slots := make(chan struct{}, 8)
+	workerDone := make(chan struct{})
+	go func() {
+		(&App{}).runBrowserRPCWorker(client, slots)
+		close(workerDone)
+	}()
+
+	const reads = browserEventsRPCReadsPerConnection + 1
+	started := make(chan int, reads)
+	release := make([]chan struct{}, reads)
+	var active atomic.Int32
+	var maximum atomic.Int32
+	for i := 0; i < reads; i++ {
+		release[i] = make(chan struct{})
+		index := i
+		client.rpcQueue <- newBrowserRPCJob(ctx, fmt.Sprintf("bounded-read-%d", index),
+			"monitor.overview.get", time.Minute, func(context.Context) {
+				current := active.Add(1)
+				for previous := maximum.Load(); current > previous; previous = maximum.Load() {
+					if maximum.CompareAndSwap(previous, current) {
+						break
+					}
+				}
+				started <- index
+				<-release[index]
+				active.Add(-1)
+			})
+	}
+
+	seen := make(map[int]bool, reads)
+	for i := 0; i < browserEventsRPCReadsPerConnection; i++ {
+		select {
+		case index := <-started:
+			seen[index] = true
+		case <-time.After(time.Second):
+			cancel()
+			for _, ch := range release { close(ch) }
+			t.Fatal("one of the first four read handlers did not start")
+		}
+	}
+	select {
+	case index := <-started:
+		cancel()
+		for _, ch := range release { close(ch) }
+		t.Fatalf("read handler %d started before a permit was released", index)
+	case <-time.After(75 * time.Millisecond):
+	}
+
+	// Release one admitted read. The fifth request may now start, while the
+	// maximum number of simultaneously running read handlers stays at four.
+	first := -1
+	for index := range seen {
+		first = index
+		break
+	}
+	close(release[first])
+	select {
+	case index := <-started:
+		seen[index] = true
+	case <-time.After(time.Second):
+		cancel()
+		for i, ch := range release { if i != first { close(ch) } }
+		t.Fatal("waiting read did not start after a permit was released")
+	}
+	for i, ch := range release {
+		if i != first { close(ch) }
+	}
+	cancel()
+	select {
+	case <-workerDone:
+	case <-time.After(time.Second):
+		t.Fatal("browser RPC worker did not stop after cancellation")
+	}
+	if got := maximum.Load(); got > browserEventsRPCReadsPerConnection {
+		t.Fatalf("maximum concurrent read handlers=%d, want at most %d", got, browserEventsRPCReadsPerConnection)
+	}
+	if got := len(slots); got != 0 {
+		t.Fatalf("global RPC slots retained after all admitted handlers exited: %d", got)
+	}
+}
