@@ -516,7 +516,7 @@
             <span>节点独立配置</span>
             
           </div>
-          <p class="import-note">当前配置只属于上方选中的机器码。代理管理自动维护此节点 YAML 的 proxies / proxy-groups / rules；基础设置只修改本节点 TUN 与 DNS，不会改动其他节点。</p>
+          <p class="import-note">当前配置只属于上方选中的机器码。代理管理自动维护此节点 YAML 的 proxies / proxy-groups / rules；基础设置只修改本节点 TUN、DNS 模块开关和 IPv6。普通 DNS 默认上游由“系统运维 → 主控 DNS 策略”统一管理，候选配置生成时会覆盖本 YAML 的 dns.nameserver；显式 nameserver-policy 保留，并在有代理时经 PROXY。</p>
           <div class="node-config-toolbar" role="group" aria-label="节点配置读取与刷新操作" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:14px 0;">
             <el-button @click="loadNodeConfig" :disabled="!selectedConfigNode">重新读取本节点配置</el-button>
             <el-button @click="loadAgentsData" :loading="agentLoading || agentRefreshing">刷新节点状态</el-button>
