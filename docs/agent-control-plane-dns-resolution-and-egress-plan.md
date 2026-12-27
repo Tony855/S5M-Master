@@ -1518,3 +1518,12 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 新增测试：模板中出现共享 Secret 必须校验失败；配置合并必须保留生成的设备 Secret；`buildAgentApplyYAML` 输出必须等于对应设备独立 Secret。
 - 实现提交：`36e8bcd388e7e614629e0c04e65603e8a3d56570`；补充候选 Secret 断言：`63745552ca84fcd8f94bbbf0ff99d4a2e5437ab9`。
 - 当前仅声明代码和测试已提交；尚未取得最新 head 的 Go/Node/五项 PR CI 结果，不标记修复通过。
+
+
+#### 15.14.10 Secret 测试契约修正与 CI 复验（2026-12-27）
+
+- 首轮最新 head `1a63579fa0cdb6174215704b256e2bda759d28bd` 的 PostgreSQL 17 测试和 Native Installer 验证均因同一个测试断言失败：`TestGetNodeConfigRemovesExplicitProxyListeners` 仍要求旧 YAML 中的 `secret: keep-this-secret` 被保留，与“最终候选必须使用每设备生成 Secret”的新安全契约冲突。
+- 已修正该测试：要求候选存在生成的 Secret，并明确拒绝沿用旧 YAML Secret；不改变生产逻辑，不恢复旧 Secret 继承行为。
+- 修复提交：`5071e9bde9c8aff05518f4064a143b3dff286bb3`。
+- 该 head 的文档验证已通过；Agent Standard/RouterOS 镜像、PostgreSQL 17、Native Installer 和 Agent Runtime 验证在最近一次读取时仍运行中。必须以此 head 最终完成结果为准，不沿用旧 head 结果。
+- Batch D 仍未完成：本次仅修正测试契约，不代表多模板身份、批量 Apply V2、平台兼容及回滚 Generation 已实现。PR #674 继续保持 Open/Draft；没有生产部署或真实设备 Apply。
