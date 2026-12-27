@@ -22,7 +22,7 @@ import (
 
 func websocketTestApp(t *testing.T) (*App, string, string) {
 	t.Helper()
-	store, err := OpenStore(filepath.Join(t.TempDir(), "agent-ws.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "agent-ws.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
