@@ -2205,3 +2205,25 @@ func TestAgentWebSocketProcessesHighFrequencyTelemetryBurst(t *testing.T) {
 		t.Fatalf("first persisted telemetry snapshot = %#v, want first frame values (persistence is throttled)", saved)
 	}
 }
+
+func TestBrowserEventsWebSocketRejectsForcedPasswordChange(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "browser-ws-forced-password.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	if err := store.CreateInitialAdmin("first-admin", "unused-hash"); err != nil { t.Fatalf("create initial admin: %v", err) }
+	u, err := store.UserByUsername("first-admin")
+	if err != nil { t.Fatalf("read initial admin: %v", err) }
+	const ticket = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	a := &App{
+		store: store,
+		browserTickets: map[string]browserWSTicket{
+			ticket: {Username: u.Username, AuthVersion: u.AuthVersion, ExpiresAt: time.Now().Add(time.Minute)},
+		},
+	}
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/events/ws?ticket="+ticket, nil)
+	a.handleBrowserEventsWebSocket(response, request)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("forced-change WebSocket ticket returned HTTP %d, want %d", response.Code, http.StatusUnauthorized)
+	}
+}

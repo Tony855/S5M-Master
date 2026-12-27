@@ -2971,7 +2971,7 @@ createApp({
     onMounted(() => {
       window.addEventListener('resize', updateCompactViewport, { passive: true });
       updateCompactViewport();
-      if (token.value) {
+      if (token.value && !mustChangePassword.value) {
         // The authenticated ticket request validates the saved session. The
         // active page snapshot is loaded after the WebSocket opens.
         browserEventsStopped = false;
