@@ -124,8 +124,14 @@ type browserControlMessage struct {
 
 const browserEventsMaxConnections = 128
 
+const (
+	browserEventsReadRPCSlotLimit = 24
+	browserEventsWriteRPCSlotLimit = 8
+)
+
 var (
-	browserEventsRPCSlots = make(chan struct{}, 32)
+	browserEventsReadRPCSlots = make(chan struct{}, browserEventsReadRPCSlotLimit)
+	browserEventsWriteRPCSlots = make(chan struct{}, browserEventsWriteRPCSlotLimit)
 	browserEventsConnectionSlots = make(chan struct{}, browserEventsMaxConnections)
 )
 
@@ -232,7 +238,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 	a.browserWSClients[client] = struct{}{}
 	a.browserWSMu.Unlock()
 	pingDone := make(chan struct{})
-	go a.runBrowserRPCWorker(client, browserEventsRPCSlots)
+	go a.runBrowserRPCWorkerWithSlots(client, browserEventsReadRPCSlots, browserEventsWriteRPCSlots)
 	defer func() {
 		// Stop producers first, then close the socket to interrupt any bounded
 		// in-flight write. Join the connection-owned loops before releasing its
@@ -659,7 +665,14 @@ func isBrowserRPCReadOnly(rpcType string) bool {
 	}
 }
 
+// runBrowserRPCWorker preserves the shared-pool form used by focused tests.
 func (a *App) runBrowserRPCWorker(client *browserEventClient, slots chan struct{}) {
+	a.runBrowserRPCWorkerWithSlots(client, slots, slots)
+}
+
+// Production uses independent read/write admission pools so slow snapshots
+// cannot consume the reserved capacity for state-changing RPCs.
+func (a *App) runBrowserRPCWorkerWithSlots(client *browserEventClient, readGlobalSlots, writeGlobalSlots chan struct{}) {
 	ctx := client.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -697,13 +710,17 @@ func (a *App) runBrowserRPCWorker(client *browserEventClient, slots chan struct{
 				job.cancel()
 			}
 		}()
+		globalSlots := writeGlobalSlots
+		if job.readOnly {
+			globalSlots = readGlobalSlots
+		}
 		select {
 		case <-job.ctx.Done():
 			finishExpired(job)
 			return
-		case slots <- struct{}{}:
+		case globalSlots <- struct{}{}:
 		}
-		defer func() { <-slots }()
+		defer func() { <-globalSlots }()
 		if job.ctx.Err() != nil {
 			finishExpired(job)
 			return
