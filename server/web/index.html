@@ -674,7 +674,7 @@
             </div>
             <div>
               <label for="master-bootstrap-dns" style="display:block;font-weight:600;margin-bottom:8px;">Bootstrap DNS（DoT 字面 IP）</label>
-              <el-input id="master-bootstrap-dns" v-model="dnsBootstrapResolversText" type="textarea" :rows="5" :disabled="dnsSettingsLoading || dnsSettingsSaving" placeholder="例如 tls://223.5.5.5，每行一个 IP 上游" />
+              <el-input id="master-bootstrap-dns" v-model="dnsBootstrapResolversText" type="textarea" :rows="5" :disabled="dnsSettingsLoading || dnsSettingsSaving" placeholder="每行一个 tls:// IPv4 或 IPv6 字面 IP 地址" />
               <p class="section-hint">仅用于解析代理服务器和加密 DNS 上游的域名，必须填写 tls:// 字面 IP；最多 4 个，不承担普通客户端 DNS 查询。</p>
             </div>
           </div>
