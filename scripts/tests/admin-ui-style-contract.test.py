@@ -231,7 +231,7 @@ assert '@media(max-width:600px)' in css and '.login-submit-button{min-height:44p
 # Login presentation keeps separate desktop, mobile, and narrow-phone sizing contracts.
 assert '.login-card{width:min(100%,430px);padding:clamp(24px,6vw,40px)' in css, "desktop login card sizing must remain bounded and responsive"
 assert '@media(max-width:760px)' in css and '.login-card{padding:26px 22px;border-radius:20px}' in css, "mobile login card must use compact padding"
-assert '@media(max-width:380px){.login-mark{width:46px;height:46px;flex-basis:46px}.login-title{font-size:22px}' in css, "narrow-phone login mark and title must shrink"
+assert '@media(max-width:380px){.login-card{padding:28px 22px}.login-mark{width:46px;height:46px;flex-basis:46px}.login-title{font-size:22px}' in css, "narrow-phone login card, mark, and title must use compact sizing"
 assert '@media(max-width:760px)' in css and '.login-title{font-size:24px}' in css, "regular mobile login title must remain 24px"
 assert 'class="proxy-import-button"' in html and '.proxy-import-button{margin-right:10px}' in css
 assert '.proxy-import-button{margin-right:0}' in css
