@@ -395,7 +395,7 @@ createApp({
     
     // Proxy authorization is sourced only from explicit N:M binding data.
     const availableMachineCodes = computed(() => Array.from(new Set(
-      agentEntries.value.map(agent => String(agent.code || '').trim()).filter(Boolean)
+      agentEntries.value.filter(agent => agent.authorized === true).map(agent => String(agent.code || '').trim()).filter(Boolean)
     )).sort());
     const proxyGroupCodes = computed(() => Array.from(new Set(
       proxies.value.flatMap(proxy => Array.isArray(proxy.machine_codes) ? proxy.machine_codes : []).map(code => String(code || '').trim()).filter(Boolean)
@@ -407,7 +407,7 @@ createApp({
     });
     const machineCodeOptionLabel = (code) => {
       const item = agentEntryByCode.value[code];
-      if (!item) return code + '（未注册/待核对）';
+      if (!item) return code + '（设备信息暂不可用）';
       return code + (item.hostname ? ' · ' + item.hostname : '') + (item.online ? '（在线）' : '（离线）');
     };
     const machineCodeStatus = (code) => {

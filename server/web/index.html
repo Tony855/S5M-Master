@@ -283,7 +283,7 @@
         <el-dialog v-model="proxyDialog" class="proxy-editor-dialog" :title="proxyForm.id ? '编辑节点' : '新增节点'" width="90%" style="max-width: 520px;">
           <el-form class="proxy-editor-form" :model="proxyForm" label-width="90px">
             <el-form-item label="关联节点实例">
-              <el-select v-model="proxyForm.machine_codes" multiple collapse-tags filterable clearable placeholder="选择一个或多个已注册 Agent；留空表示不授权" style="width:100%">
+              <el-select v-model="proxyForm.machine_codes" multiple collapse-tags filterable clearable placeholder="选择一个或多个已授权 Agent；留空表示不授权" style="width:100%">
                 <el-option v-for="code in availableMachineCodes" :key="code" :label="machineCodeOptionLabel(code)" :value="code"></el-option>
               </el-select>
               <div class="section-hint proxy-field-help" id="proxy-machine-help">一个代理可以授权给多个 Agent。留空表示不下发到任何 Agent；不再支持全局代理授权。保存后会建立明确的 N:M 授权关系。</div>
