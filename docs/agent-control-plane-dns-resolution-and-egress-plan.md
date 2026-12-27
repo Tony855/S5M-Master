@@ -2098,3 +2098,12 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - SmartDNS 历史迁移 `00010_remove_master_smartdns_settings.sql` 与历史架构清理文档继续保留；不得删除历史迁移或为追求关键词归零而破坏数据库升级链。
 - 下一批：以 `52099180415` 对应最终 SHA 的 PostgreSQL 17、Vet、Node 语法、两项 JS 契约、Python 样式和 Build 全部成功作为 D3 页面 CI 验收门槛；随后完成 Agent/Master 全量 SmartDNS runtime 残留扫描、Server/Agent/Frontend 全量回归与页面实际浏览器交互验收。浏览器真实交互和真实设备验收未执行，不得记为完成。
 - 当前 dev 只做开发与验证；PR #674 仍 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`；未合并 main、未改 PR base/head、未发布镜像、未部署或触碰真实 Agent。
+
+
+### 15.14.58 Batch D3：前端契约测试中间提交失败归因与最终候选复核（2026-12-27）
+
+- 更正 15.14.57 的 CI 状态：中间 SHA `42de0ff07e8ff199e580bef77d5983ca236bfad8` 对应 run `52098966502` 已完成，PostgreSQL 17 全量测试、`go vet`、Node.js setup 与 `node --check server/web/app.js` 均成功；失败发生在管理后台契约测试步骤。
+- 失败原因是首轮批量替换测试断言时，正则表达式转义过度，Node 在加载测试脚本时报告 `SyntaxError: Invalid regular expression`。不是管理后台业务代码语法错误，也不是 PostgreSQL 测试失败。
+- 已将模板契约断言改为直接字符串/函数片段检查，避免不必要的复杂正则转义；最终候选代码与 CI 配置 SHA 为 `55df8ef0f3312c6d71764aeeb1e75f35ef158f86`，对应 run `52099180415` 当前 `pending`，等待前序 workflow 结束后执行。
+- `scripts/tests/**` 已加入 Server CI 的 push 与 pull_request paths，确保只修改管理后台测试脚本也会触发该工作流。台账文档提交不改变被测业务代码；最终验收仍以 `55df8ef...` 的完整 CI 结果为准。
+- 本轮未修改 D3 业务实现，不把中间测试脚本失败计为业务回归通过；未合并 main、未修改 PR #674、未发布镜像、未部署或触碰真实 Agent。
