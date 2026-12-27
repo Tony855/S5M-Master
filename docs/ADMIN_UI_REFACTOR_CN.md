@@ -735,3 +735,36 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 5. P2：执行 30/100/500/1000 台设备规模的前端事件与列表渲染容量测试。
 
 **状态：静态 selector 全量索引与跨文件属性差异候选已完成；浏览器实测被浏览器上下文缺失阻塞，产品代码实现仍等待明确授权。**
+
+
+
+## 第九轮集中跟进：CI 状态纠正与剩余任务收敛（2026-12-27）
+
+### 本轮复核结果
+
+- 当前 `dev` HEAD：`7810542de14fd02c834a38482b8294a9c3f84fb0`；本台帐 Blob SHA：`c653eb87fdc4bdee5e3391a534e09a32aaeb2ef5`。
+- `main` HEAD：`798c3b169d0bbc998e13256cf2abef7283b4cb1f`。GitHub compare 当前显示 `dev` 与 `main` 为 diverged：dev ahead 18、behind 1；文件差异仅有 `docs/ADMIN_UI_REFACTOR_CN.md` 和 `docs/agent-control-plane-dns-resolution-and-egress-plan.md`。该差异为台帐文档，不包含产品代码。本轮不合并 main。
+- 更正第八轮记录：Installer Validation run `52114242589` 并非仍在 pending，而是已结束且 conclusion 为 `cancelled`；其 head SHA 为 `2696b14ea5eb8a6cade75f7a9cba63e0c2557911`。run `52113811398` 同样为 `cancelled`，head SHA 为 `1eef39a666c51228b0fc9e4653b35d59c5d1b1aa`。两次运行均未提供可用于宣称 CI 通过的成功 Job 结果。
+- Installer Validation run `52113538787` 的三个 Job 曾全部成功，但它对应较早 SHA `f1a01d9f9b33948b49da54bb54f709ee347668f6`，不能代表当前 dev HEAD 的 CI。
+- 当前 dev HEAD `7810542de14fd02c834a38482b8294a9c3f84fb0` 没有查到对应的 Installer Validation workflow run。故当前结论是：**最新 dev SHA 的 CI 尚无通过证据**，不能写成“最新 CI 已通过”。
+- CSS 源文件 SHA 仍是前轮记录的 `app.css` `6bd71576c40ff657e427b19a464921a11a21c8df` 与 `admin-theme.css` `1c01a07d8ad0a90e205d4002de80ff093d751606`；本轮没有修改这两份 CSS，也没有修改 HTML/JS 或后端业务代码。
+
+### 剩余工作合并为四个工作包
+
+1. **P0 浏览器实测（环境阻塞）**：需要可用的连接浏览器上下文和管理后台测试登录态。取得后一次性采集桌面/平板/手机视口、四主题、滚动容器、DOM 命中、computed style、首屏网络瀑布图和 Performance trace。当前缺少浏览器上下文，因此不能虚构测量值或认定性能根因。
+2. **P1 CSS 候选裁定（静态分析可继续）**：对 87 个属性差异候选按媒体条件交集、specificity、!important、主题作用域及 DOM 存在性分组；先裁定 P0 滚动链，再处理侧栏/导航、设备卡片/操作区、表格/弹层主题。现有 236 项重复 selector 索引和 110 项跨文件交集不再重复清点。
+3. **P1 产品代码实施（授权阻塞）**：用户尚未明确授权仓库 HTML/CSS/JS 改动，故只保留统一批量实施方案，不开始编辑产品代码、不创建产品代码 PR、不部署。获得授权后按六页面和四主题统一批次实施，避免逐条追加覆盖。
+4. **P2 性能与回归验证**：在实现后执行 30/100/500/1000 台设备规模的事件/列表负载测试、已有静态契约与 JS 契约、构建及同一 head SHA 的 CI，再进行浏览器交互回归。当前尚无真实设备规模基准。
+
+### 当前进度判定
+
+- [x] 六页面/四主题预览方向确认。
+- [x] 页面初始化、按需请求、请求合并、WebSocket 生命周期的首轮静态架构审阅。
+- [x] 236 项重复 selector 索引及 110 项跨文件交集、87 项属性差异候选矩阵。
+- [x] 校正两次未通过的 CI 运行状态为 cancelled，并区分旧 SHA 成功结果与当前 SHA。
+- [ ] 87 项候选的媒体条件交集和复杂 specificity 的完整标准级裁定。
+- [ ] 浏览器实测和真实性能基线。
+- [ ] 用户授权后的统一产品代码实施。
+- [ ] 实施后同 SHA CI、设备规模压测和六页面浏览器验收。
+
+**本轮结论：台帐和 CI 状态已纠正；静态索引阶段完成，最终级联裁定、浏览器性能实测和产品代码实施仍未完成。当前不能给出有证据支持的整体完成百分比。**
