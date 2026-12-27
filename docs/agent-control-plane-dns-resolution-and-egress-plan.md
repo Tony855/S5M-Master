@@ -2168,3 +2168,16 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - Agent 命令锁测试已覆盖：同设备串行、不同设备并行、取消等待、锁条目回收、500 设备压力/突发锁测试；断线期间数据库等待超时后释放设备锁。
 - 上述测试均属于 Server PostgreSQL 全量测试套件，最终 SHA `b8b9bf7...` 对应 Server CI run `52100935387` 正在执行。当前只能确认测试覆盖存在，需等该 run 完整通过；真实浏览器跨网络长连接与反向代理超时/断线恢复实测仍未执行。
 - 未发现需要新增 WebSocket 功能或重复增加测试的证据；本批不堆叠新功能，继续优先完成现有全量 CI 和剩余实际交互验收。
+
+
+### 15.14.66 Batch E：Server/Agent 双工作流全量 CI 通过与当前验收边界（2026-12-27）
+
+- Agent 修正提交 SHA `b8b9bf7c62736035b9e70e75318bcf43f2b5b141` 对应 Agent workflow run `52100935381` 已完整成功：Agent validate、标准版镜像构建、RouterOS 镜像构建均 success。validate 覆盖 Go 全量测试、go vet、Mihomo 初始化安全、部署/升级/镜像工作流契约、Web 绑定、Host Isolation 部署/安装/执行器/Linux Docker 隔离测试；标准版与 RouterOS AMD64/ARM64 构建均通过。
+- 同一 SHA 的 Server CI run `52100935387` 已完整成功：PostgreSQL 17 全量测试、`go vet ./...`、管理后台 JavaScript 语法检查、管理后台契约测试、Server build 全部 success。
+- Agent workflow 的 stage、release version gate、offline archive、promotion、GitHub Release 均 skipped；本次只验证构建，不推送 GHCR、不发布、不部署。
+- 当前 dev HEAD 为文档提交 `dd4488404ca888accc628f8cdeab5cecb66812b6`，其业务代码祖先包含上述通过 CI 的 SHA；最近新增提交均为台账文档记录。不能把文档 HEAD 说成独立重新执行过完整 CI 的业务 SHA。
+- SmartDNS 运行时定向扫描已覆盖 Master 全部生产 Go 源码、Agent 全部生产 Go 源码、镜像 Dockerfile/默认配置/健康检查/启动入口、部署与 Host Isolation 关键路径；未发现运行时服务、二进制、端口、健康检查或镜像依赖。保留的命中仅为负向测试、历史字段清理兼容及说明性注释；历史迁移和清理文档保留。
+- WebSocket 稳定性自动化覆盖复核已记录于 15.14.65：Ping/Pong、慢 RPC 期间读循环、断线取消、连接槽位、并发屏障、Agent 心跳/连接替换/授权撤销/命令 ACK 与恢复、设备命令锁竞争等已有测试，不重复堆叠测试。真实浏览器跨网络与反向代理长连接实测仍未执行。
+- 本轮尝试读取已连接浏览器页面以开展后台实际交互验收，但浏览器连接返回 originating browser context 不可用；因此页面真实点击、切换模板、移动端布局与刷新竞态仍标记为未验收，不能用静态契约测试代替。
+- 当前阶段：D2 Rollback V2、D3 Profile REST/批量 Apply/回滚、E 阶段 Server/Agent CI 与 runtime SmartDNS 定向扫描均已完成自动化门槛；剩余重点是浏览器真实交互与跨网络 WebSocket 实测，以及在不部署真实 Agent 的前提下完成其余可自动化回归。真实设备验收仍未获授权。
+- PR #674 继续 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`；未合并 main、未更改 PR base/head、未发布镜像、未部署或触碰真实 Agent。
