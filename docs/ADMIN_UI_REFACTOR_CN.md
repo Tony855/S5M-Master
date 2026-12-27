@@ -1963,3 +1963,43 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - 真实浏览器 originating context 当前不可用，因此浏览器级联、Performance trace 和视觉矩阵仍是环境阻塞项；不得声称完成。
 
 **本轮结论：30/100/500/1000 台 Handler 微基准均成功并已记录实际耗时/分配数据；精确 SHA `233975727` 的两组 CI 全部通过。完整 fleet 压测与浏览器验收仍未完成。**
+
+
+## 第三十二轮集中批量跟进：集成 Chromium 浏览器验收 CI（2026-12-27）
+
+### CI 环境与执行结果
+
+- 新增独立工作流：`.github/workflows/admin-browser-acceptance.yml`，在 `dev` push、相关 Pull Request 和手动触发时运行。
+- 使用 GitHub-hosted Ubuntu 24.04 runner，固定 Playwright `1.56.1`，自动安装 Chromium 与系统依赖；不依赖开发者本地浏览器或本地 Browser extension。
+- 工作流以隔离静态 HTTP 服务托管 `server/web`，不连接真实 S5M-Server 数据库、真实管理员账号或真实 Agent。
+- 浏览器验收脚本：`scripts/tests/admin-browser-smoke.test.js`。
+- 精确 SHA：`fad1aaf9868eb8e2d5be49dbfe83613dd5ee2cfd`。
+- Admin Browser Acceptance run `52125795640`：**completed / success**；Playwright 安装、Chromium 及系统依赖安装、静态服务启动、浏览器检查、截图 Artifact 上传全部成功。
+- Artifact：`admin-browser-acceptance`，包含 12 张截图（3 种视口 × 4 种主题）和 HTTP 服务诊断日志，保留 7 天。
+- 首次使用 Ubuntu 26.04 runner 时，Playwright `1.56.1` 不支持该运行环境；已根据 CI 真实失败日志改用 Ubuntu 24.04，随后精确 SHA 的浏览器工作流成功。首次失败记录不计入通过结果。
+
+### 当前自动化覆盖范围
+
+- 桌面 1440×1000、平板 768×1024、手机 390×844。
+- 经典浅色、深色专业、柔和灰白、蓝色科技四主题。
+- 登录页 DOM 可见性、账号/密码输入、主题初始化、`app.css` 与 `admin-theme.css` 资源加载。
+- 每个视口/主题组合的 document/body 横向溢出检查。
+- 模拟登录失败响应，检查错误提示交互。
+- 未捕获浏览器 JavaScript 异常与失败网络请求检查。
+- 生成每个组合的全页截图并上传 CI Artifact。
+
+### 尚未覆盖、不可提前关闭的验收项
+
+1. 当前浏览器脚本只验收未登录登录页，不代表六个已登录业务页面已经通过。
+2. 六页面 × 四主题 × 桌面/平板/手机完整视觉与交互回归仍待扩展，需要可控的认证态/API/WebSocket 测试夹具。
+3. CSS 跨文件 computed-style 级联裁定仍未完成。
+4. 真实登录后的首屏 Performance trace、资源瀑布、ticket/WS/首个 RPC/Vue 首次渲染测量仍未完成。
+5. 30/100/500/1000 台真实事件负载、CPU/内存、事件循环延迟与 WebSocket 稳定性压力测试仍未完成。
+
+### 执行边界
+
+- 测试只使用静态页面和模拟登录失败响应，不保存或使用真实管理员凭据，不调用生产 API，不操作真实 Agent。
+- 继续只在 `Tony855/S5M-Master` 的 `dev` 分支开发，不合并 `main`，不发布镜像、不部署、不重启服务。
+- 本轮浏览器 CI 已有精确 SHA 成功结果；后续台帐提交产生新 SHA 后，仍须按该 SHA 重新检查受影响工作流。
+
+**本轮结论：已把可重复的 Chromium/Playwright 安装和浏览器执行环境接入 GitHub Actions，精确 SHA `fad1aaf` 的浏览器 Job 全部通过并上传 12 张截图。此结果只关闭登录页浏览器 smoke 基线，不关闭完整业务页面视觉验收、真实性能测量或设备规模压测。**
