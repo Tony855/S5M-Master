@@ -248,7 +248,10 @@ func reconcilePendingPostgresRestoreCatalog(
 	// These shapes prove the original target database is already at its
 	// production name. This covers prepared, connection-disabled, and a
 	// process that died part-way through rollback after restoring the name.
-	if targetExists && candidateExists && !retainedExists && journal.Stage != "store_reopened" {
+	if targetExists && candidateExists && !retainedExists &&
+		(journal.Stage == "prepared" ||
+			journal.Stage == "original_connections_disabled" ||
+			journal.Stage == "rollback_started") {
 		if err := ensureNoActive(journal.TargetDatabase); err != nil { return err }
 		if !target.allowConnections {
 			if err := enable(journal.TargetDatabase); err != nil { return err }

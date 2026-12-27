@@ -141,6 +141,7 @@ func TestPostgresRestoreRecoveryReconcilesCrashBoundaryCatalogStates(t *testing.
 		{stage: "security_state_merged", shape: "candidate_and_retained", wantTarget: true, wantCandidate: true},
 		{stage: "candidate_promoted", shape: "promoted_target_and_retained", wantTarget: true, wantCandidate: true},
 		{stage: "rollback_started", shape: "candidate_and_retained", wantTarget: true, wantCandidate: true},
+		{stage: "rollback_started", shape: "target_and_candidate", wantTarget: true, wantCandidate: true},
 		{stage: "store_reopened", shape: "completed_target_and_retained", wantTarget: true, wantRetained: true},
 	}
 	for _, tc := range cases {
@@ -276,16 +277,35 @@ func TestPostgresRestoreRecoveryCrashHelper(t *testing.T) {
 }
 
 func TestPostgresRestoreRecoveryKeepsAmbiguousCatalogFailClosed(t *testing.T) {
-	fixture := newRestoreRecoveryFixture(t, "original_renamed", "candidate_only_ambiguous")
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	err := inspectPendingPostgresRestoreJournal(ctx, fixture.cfg)
-	if err == nil || !strings.Contains(err.Error(), "拒绝启动") {
-		t.Fatalf("ambiguous recovery error=%v, want fail-closed rejection", err)
+	cases := []struct {
+		name, stage, shape string
+		wantTarget, wantCandidate, wantRetained bool
+	}{
+		{name: "missing original database", stage: "original_renamed", shape: "candidate_only_ambiguous", wantCandidate: true},
+		{name: "candidate promoted stage without retained original", stage: "candidate_promoted", shape: "target_and_candidate", wantTarget: true, wantCandidate: true},
 	}
-	if fixture.exists(t, fixture.journal.TargetDatabase) { t.Fatal("ambiguous recovery unexpectedly created the target database") }
-	if !fixture.exists(t, fixture.journal.CandidateDatabase) { t.Fatal("ambiguous recovery removed the candidate database") }
-	if fixture.exists(t, fixture.journal.RetainedDatabase) { t.Fatal("ambiguous recovery unexpectedly created the retained database") }
-	journal, readErr := readPostgresRestoreJournal(fixture.cfg.BackupDir)
-	if readErr != nil || journal == nil { t.Fatalf("ambiguous recovery journal=%#v err=%v; want preserved journal", journal, readErr) }
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newRestoreRecoveryFixture(t, tc.stage, tc.shape)
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			err := inspectPendingPostgresRestoreJournal(ctx, fixture.cfg)
+			if err == nil || !strings.Contains(err.Error(), "拒绝启动") {
+				t.Fatalf("ambiguous recovery error=%v, want fail-closed rejection", err)
+			}
+			if got := fixture.exists(t, fixture.journal.TargetDatabase); got != tc.wantTarget {
+				t.Fatalf("target exists=%t, want %t; recovery must not alter ambiguous catalog", got, tc.wantTarget)
+			}
+			if got := fixture.exists(t, fixture.journal.CandidateDatabase); got != tc.wantCandidate {
+				t.Fatalf("candidate exists=%t, want %t; recovery must preserve ambiguous catalog", got, tc.wantCandidate)
+			}
+			if got := fixture.exists(t, fixture.journal.RetainedDatabase); got != tc.wantRetained {
+				t.Fatalf("retained exists=%t, want %t; recovery must preserve ambiguous catalog", got, tc.wantRetained)
+			}
+			journal, readErr := readPostgresRestoreJournal(fixture.cfg.BackupDir)
+			if readErr != nil || journal == nil {
+				t.Fatalf("ambiguous recovery journal=%#v err=%v; want preserved journal", journal, readErr)
+			}
+		})
+	}
 }
