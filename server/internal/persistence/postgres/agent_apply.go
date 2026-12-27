@@ -262,6 +262,7 @@ func (r *AgentApplyRepository) prepareAgentApplySnapshotTx(
 			return nil, fmt.Errorf("节点策略在 Apply 候选生成期间被标记为待复核；拒绝创建快照")
 		}
 	}
+	var err error
 	var lifecycle *agentLifecycleReport
 	if expectedDraftSHA256 != "" {
 		lifecycle, err = readAgentLifecycleReportTx(ctx, tx, machineCode)
