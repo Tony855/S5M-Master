@@ -1414,31 +1414,41 @@ func (a *App) validatePendingAgentApplyGeneration(ctx context.Context, machineCo
 	if !ok {
 		return fmt.Errorf("Agent 生命周期模式缺失，拒绝下发 pending Apply")
 	}
-	rawGeneration, ok := status["agent_lifecycle_generation"].(float64)
-	if !ok || rawGeneration < 0 || rawGeneration > 9.0e15 || rawGeneration != float64(uint64(rawGeneration)) {
-		return fmt.Errorf("Agent 本地生命周期 generation 无效，拒绝下发 pending Apply")
+	readGeneration := func(key string) (uint64, bool) {
+		raw, exists := status[key].(float64)
+		if !exists || raw < 0 || raw > 9.0e15 || raw != float64(uint64(raw)) {
+			return 0, false
+		}
+		return uint64(raw), true
 	}
-	generation := uint64(rawGeneration)
+	generation, generationOK := readGeneration("agent_lifecycle_generation")
+	applied, appliedOK := readGeneration("agent_lifecycle_applied_generation")
+	acknowledged, acknowledgedOK := readGeneration("agent_lifecycle_acknowledged_generation")
+	activated, activatedOK := readGeneration("agent_lifecycle_activated_generation")
+	failedGeneration, failedGenerationOK := readGeneration("agent_failed_apply_generation")
+	failedReceiptPending, failedReceiptFieldOK := status["agent_failed_apply_receipt_pending"].(bool)
+	if !generationOK || !appliedOK || !acknowledgedOK || !activatedOK ||
+		!failedGenerationOK || !failedReceiptFieldOK ||
+		applied > generation || acknowledged > applied || activated > acknowledged {
+		return fmt.Errorf("Agent 生命周期 generation 字段缺失或顺序不一致，拒绝下发 pending Apply")
+	}
 	switch mode {
 	case "bootstrap_direct":
-		if generation != 0 || pending.Generation == 0 {
+		if generation != 0 || applied != 0 || acknowledged != 0 || activated != 0 || pending.Generation == 0 {
 			return fmt.Errorf("Agent Bootstrap Direct 生命周期与 Master pending generation 不一致")
 		}
 	case "managed_pending":
-		if pending.Generation != generation {
+		if generation == 0 || activated >= generation || pending.Generation != generation {
 			return fmt.Errorf("Master pending generation=%d 与 Agent 本地 pending generation=%d 不一致", pending.Generation, generation)
 		}
 	case "managed":
-		if generation == 0 || pending.Generation <= generation {
-			return fmt.Errorf("Master pending generation=%d 不大于 Agent 已激活 generation=%d", pending.Generation, generation)
+		if generation == 0 || applied != generation || acknowledged != generation ||
+			activated != generation || pending.Generation <= generation {
+			return fmt.Errorf("Agent Managed 生命周期不完整，或 Master pending generation=%d 不高于 Agent 已激活 generation=%d", pending.Generation, generation)
 		}
 	case "locked":
-		failedReceiptPending, _ := status["agent_failed_apply_receipt_pending"].(bool)
-		failedGenerationValue, failedGenerationOK := status["agent_failed_apply_generation"].(float64)
-		if !failedGenerationOK || failedGenerationValue <= 0 ||
-			failedGenerationValue != float64(uint64(failedGenerationValue)) ||
-			uint64(failedGenerationValue) != generation ||
-			generation == 0 || failedReceiptPending || pending.Generation <= generation {
+		if generation == 0 || failedGeneration == 0 || failedGeneration != generation ||
+			failedReceiptPending || pending.Generation <= generation {
 			return fmt.Errorf("Agent 处于 Locked 或失败回执待确认状态；Master pending generation=%d 不能作为更高版本恢复", pending.Generation)
 		}
 	default:
