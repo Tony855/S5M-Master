@@ -3,8 +3,8 @@ package app
 import (
 	"context"
 	"os"
-	"strings"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -188,5 +188,15 @@ func TestInspectPendingPostgresRestoreJournalRejectsConfiguredIdentityMismatch(t
 	}
 	if err := inspectPendingPostgresRestoreJournal(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "不一致") {
 		t.Fatalf("identity mismatch error = %v, want fail-closed identity mismatch", err)
+	}
+}
+
+func TestPostgresRestoreDatabaseNameArrayEncoding(t *testing.T) {
+	value, err := (pqTextArray{"s5m_master", "s5m_master_restore_0123456789abcdef"}).Value()
+	if err != nil {
+		t.Fatalf("encode PostgreSQL database name array: %v", err)
+	}
+	if got, want := value, "{\\"s5m_master\\",\\"s5m_master_restore_0123456789abcdef\\"}"; got != want {
+		t.Fatalf("encoded PostgreSQL text array = %v, want %s", got, want)
 	}
 }
