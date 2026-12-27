@@ -547,14 +547,6 @@
               <p class="section-hint" style="margin:8px 0 0;">控制当前节点 Mihomo DNS 模块，不影响其他节点的 DNS 配置。</p>
             </div>
           </div>
-          <div style="margin:12px 0;">
-            <div style="font-weight:600;margin-bottom:8px;">DNS 上游服务器</div>
-            <el-input class="config-dns-input" aria-label="DNS 上游服务器，每行一个地址" v-model="configDnsNameservers" type="textarea" :rows="4" :disabled="!selectedConfigNode" placeholder="默认三个 DoH 上游：Cloudflare、Google、Quad9；每行一个地址" />
-            <div style="font-size:12px;color:var(--el-text-color-secondary);margin-top:6px;">默认上游仅在存在已授权 PROXY 出口时生效；没有可用代理时仍拒绝解析。</div>
-            <div style="display:flex;justify-content:flex-end;margin-top:8px;">
-              <el-button size="small" @click="applyConfigQuickSettings" :disabled="!selectedConfigNode">应用基础设置到 YAML 草稿</el-button>
-            </div>
-          </div>
           <details class="node-config-section" style="margin-top:16px;">
             <summary><span>高级配置 · 完整 Mihomo YAML</span><small>代理规则、DNS 策略、路由、端口及自定义字段</small></summary>
             <div class="node-config-section-body">
@@ -667,6 +659,30 @@
       </div>
 
       <div v-if="page === 'system'">
+        <div class="card-panel">
+          <div class="card-title">
+            <span>主控 DNS 策略</span>
+            <el-button size="small" :loading="dnsSettingsLoading" @click="loadDnsSettings">刷新设置</el-button>
+          </div>
+          <p class="import-note">这里统一管理所有 Agent 候选配置使用的默认 DNS 上游。修改后，受影响设备会进入待复核状态；不会自动覆盖设备配置或自动 Apply。</p>
+          <div v-if="dnsSettingsLoadError" class="empty-state error-state" role="alert">{{ dnsSettingsLoadError }}</div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:12px;">
+            <div>
+              <label for="master-dns-upstreams" style="display:block;font-weight:600;margin-bottom:8px;">普通 DNS 默认加密上游</label>
+              <el-input id="master-dns-upstreams" v-model="dnsDefaultResolversText" type="textarea" :rows="5" :disabled="dnsSettingsLoading || dnsSettingsSaving" placeholder="每行一个 DoH / DoT / DoQ 地址" />
+              <p class="section-hint">每行一个 DoH、DoT 或 DoQ 地址，最多 8 个。存在有效代理出口时统一追加 #PROXY；没有可用代理时，普通 DNS 继续返回 REFUSED。</p>
+            </div>
+            <div>
+              <label for="master-bootstrap-dns" style="display:block;font-weight:600;margin-bottom:8px;">Bootstrap DNS（DoT 字面 IP）</label>
+              <el-input id="master-bootstrap-dns" v-model="dnsBootstrapResolversText" type="textarea" :rows="5" :disabled="dnsSettingsLoading || dnsSettingsSaving" placeholder="例如 tls://223.5.5.5，每行一个 IP 上游" />
+              <p class="section-hint">仅用于解析代理服务器和加密 DNS 上游的域名，必须填写 tls:// 字面 IP；最多 4 个，不承担普通客户端 DNS 查询。</p>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+            <el-button :disabled="dnsSettingsLoading || dnsSettingsSaving" @click="loadDnsSettings">放弃本地修改并重新读取</el-button>
+            <el-button type="primary" :loading="dnsSettingsSaving" :disabled="dnsSettingsLoading" @click="saveDnsSettings">保存主控 DNS 设置</el-button>
+          </div>
+        </div>
         <div class="card-panel">
           <div class="card-title">
             <span>系统运维</span>
