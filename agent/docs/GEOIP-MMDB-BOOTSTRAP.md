@@ -23,7 +23,7 @@ Downloads are HTTPS-only, allow only `raw.githubusercontent.com`, are capped at
 16 MiB, and are retried at most three times. The verified downloader writes a
 temporary file, fsyncs it, checks the digest, and atomically replaces its output.
 
-Mihomo v1.19.31 uses `maxminddb-golang` to open MMDB files. The `mmdb-verify`
+Mihomo v1.19.35 uses `maxminddb-golang` to open MMDB files. The `mmdb-verify`
 helper is built with the same pinned library version (`v1.12.0`) and calls
 `maxminddb.Open`, matching Mihomo's own `mmdb.Verify` format check. The build
 stage rejects an invalid file before it is embedded, and runtime bootstrap

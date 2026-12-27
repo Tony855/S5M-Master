@@ -1051,12 +1051,12 @@ func TestValidateKernelUpdateCommand(t *testing.T) {
 		sha256  string
 		wantErr bool
 	}{
-		{name: "valid", version: "v1.19.31", sha256: strings.Repeat("a", 64)},
-		{name: "missing v prefix", version: "1.19.31", sha256: strings.Repeat("a", 64), wantErr: true},
-		{name: "version injection", version: "v1.19.31/../../latest", sha256: strings.Repeat("a", 64), wantErr: true},
-		{name: "prerelease unsupported", version: "v1.19.31-rc.1", sha256: strings.Repeat("a", 64), wantErr: true},
-		{name: "short checksum", version: "v1.19.31", sha256: "abcd", wantErr: true},
-		{name: "non hex checksum", version: "v1.19.31", sha256: strings.Repeat("z", 64), wantErr: true},
+		{name: "valid", version: "v1.19.35", sha256: strings.Repeat("a", 64)},
+		{name: "missing v prefix", version: "1.19.35", sha256: strings.Repeat("a", 64), wantErr: true},
+		{name: "version injection", version: "v1.19.35/../../latest", sha256: strings.Repeat("a", 64), wantErr: true},
+		{name: "prerelease unsupported", version: "v1.19.35-rc.1", sha256: strings.Repeat("a", 64), wantErr: true},
+		{name: "short checksum", version: "v1.19.35", sha256: "abcd", wantErr: true},
+		{name: "non hex checksum", version: "v1.19.35", sha256: strings.Repeat("z", 64), wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1119,13 +1119,13 @@ func TestMihomoVersionMatches(t *testing.T) {
 		name, actual, expected string
 		want                   bool
 	}{
-		{name: "exact", actual: "1.19.31", expected: "1.19.31", want: true},
-		{name: "prefix v", actual: "v1.19.31", expected: "1.19.31", want: true},
-		{name: "both prefix v", actual: "v1.19.31", expected: "v1.19.31", want: true},
-		{name: "different version", actual: "1.19.30", expected: "1.19.31"},
-		{name: "empty actual", actual: "", expected: "1.19.31"},
-		{name: "empty expected", actual: "1.19.31", expected: ""},
-		{name: "suffix mismatch", actual: "1.19.31-dev", expected: "1.19.31"},
+		{name: "exact", actual: "1.19.35", expected: "1.19.35", want: true},
+		{name: "prefix v", actual: "v1.19.35", expected: "1.19.35", want: true},
+		{name: "both prefix v", actual: "v1.19.35", expected: "v1.19.35", want: true},
+		{name: "different version", actual: "1.19.30", expected: "1.19.35"},
+		{name: "empty actual", actual: "", expected: "1.19.35"},
+		{name: "empty expected", actual: "1.19.35", expected: ""},
+		{name: "suffix mismatch", actual: "1.19.35-dev", expected: "1.19.35"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

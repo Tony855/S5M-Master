@@ -2,8 +2,8 @@
 set -Eeuo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
-MIHOMO_VERSION="v1.19.31"
-MIHOMO_SHA256="04cf9f09671704f839ddbee2e93069dc831a4123a75281e725d1d96ab9ac1afc"
+MIHOMO_VERSION="v1.19.35"
+MIHOMO_SHA256="798912cbd19709af3851cfa774870c60750f6475d78dbf3379b56c68cd81ed6f"
 GEOSITE_URL="https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat"
 GEOSITE_SHA256="1539862baf6ba6116a7021f47cc1966da4df3f8422f38fb7d17791e81b7a2cd6"
 TMP="$(mktemp -d)"

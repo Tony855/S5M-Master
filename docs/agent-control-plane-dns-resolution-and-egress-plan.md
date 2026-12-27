@@ -2289,3 +2289,11 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 最终合并前 head 6580dfa5239b165ef3a2d11edd6788cdf60f1bac 上，以下四条 CI 全部 completed/success：Mihomo DNS Core integration run 52106043932、S5M-Server CI run 52106043856、Installer Validation run 52106044022、Documentation validation run 52106043853。四条 run 的 head_sha 均为 6580dfa5239b165ef3a2d11edd6788cdf60f1bac。
 - 最终专项日志确认五个 Core 子测试通过，包含真实 Linux TUN UDP/TCP DNS 劫持与 PROXY DoH 出口；RouterOS TUN-off 配置校验通过。
 - Batch B 已完成并合并入 dev。没有合并 main，没有推送镜像、创建 Release、部署 Agent、重启服务或操作真实生产设备。
+
+
+### 15.15.3 Mihomo 固定版本升级至 v1.19.35（2026-12-27）
+
+- 用户明确要求将原固定 Mihomo v1.19.31 升级为 v1.19.35。本次按统一版本策略同步 Agent 标准版与 RouterOS 镜像、Batch B 真实 Core DNS 集成脚本、专项 CI 标题、版本校验测试和 MMDB 兼容说明；不只替换版本文本。
+- 官方 MetaCubeX/mihomo v1.19.35 发布资产校验值：Linux AMD64 compatible gzip SHA-256 为 `798912cbd19709af3851cfa774870c60750f6475d78dbf3379b56c68cd81ed6f`；Linux ARM64 gzip SHA-256 为 `c905e5b269be631c0b0335ea23e26693d168f01ffc6bedcd818f6e7fa86fcf94`。下载时继续执行 SHA-256 fail-closed 校验。
+- 本次版本升级须以真实 Mihomo v1.19.35 重跑五项 DNS/Core/TUN 集成测试，并通过 Agent runtime、标准版与 RouterOS 镜像构建及 Server/Installer/文档 CI 后，方可合并 dev。未完成 CI 前不得标记升级验收通过。
+- 当前目标分支为 `chore/upgrade-mihomo-v1.19.35-20261227`，目标合并分支为 `dev`；不合并 main、不推送镜像、不创建 Release、不部署 Agent、不操作真实设备。
