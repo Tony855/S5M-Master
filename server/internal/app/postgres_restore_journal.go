@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 const postgresRestoreJournalVersion = 1
@@ -185,18 +187,131 @@ func inspectPendingPostgresRestoreJournal(ctx context.Context, cfg Config) error
 			return fmt.Errorf("恢复记录涉及的数据库 %q 所有者与应用数据库用户不一致；拒绝启动并保留所有数据库", name)
 		}
 	}
-	// The online restore writes store_reopened only after the promoted target
-	// has been successfully opened by the application role. If that exact
-	// catalog shape survives a process crash, the operation is complete: keep
-	// the retained database untouched and remove only the stale journal.
-	if isCompletedPostgresRestoreCatalogState(*journal, states) {
+	return reconcilePendingPostgresRestoreCatalog(ctx, lockConn, cfg, *journal, states)
+}
+
+
+
+func reconcilePendingPostgresRestoreCatalog(
+	ctx context.Context,
+	conn *sql.Conn,
+	cfg Config,
+	journal postgresRestoreJournal,
+	states map[string]postgresRestoreDatabaseState,
+) error {
+	target, targetExists := states[journal.TargetDatabase]
+	candidate, candidateExists := states[journal.CandidateDatabase]
+	retained, retainedExists := states[journal.RetainedDatabase]
+
+	activeConnections := func(database string) (int, error) {
+		var count int
+		err := conn.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM pg_stat_activity WHERE datname=$1 AND pid<>pg_backend_pid()", database,
+		).Scan(&count)
+		return count, err
+	}
+	verifyTargetAndRemoveJournal := func() error {
+		probe, err := sql.Open("pgx", cfg.DatabaseURL)
+		if err != nil {
+			return fmt.Errorf("恢复后打开正式数据库连接失败；保留 journal 并拒绝启动: %w", err)
+		}
+		defer probe.Close()
+		if err := probe.PingContext(ctx); err != nil {
+			return fmt.Errorf("恢复后正式数据库不可由应用用户连接；保留 journal 并拒绝启动: %w", err)
+		}
 		if err := removePostgresRestoreJournal(cfg.BackupDir); err != nil {
-			return fmt.Errorf("恢复数据库已完成，但清理完成态 journal 失败；拒绝启动: %w", err)
+			return fmt.Errorf("数据库目录已恢复，但清理 journal 失败；拒绝启动: %w", err)
 		}
 		return nil
 	}
+	ensureNoActive := func(database string) error {
+		count, err := activeConnections(database)
+		if err != nil {
+			return fmt.Errorf("检查数据库 %q 活动连接失败；拒绝自动恢复: %w", database, err)
+		}
+		if count != 0 {
+			return fmt.Errorf("数据库 %q 仍有 %d 个活动连接；拒绝自动恢复并保留所有数据库", database, count)
+		}
+		return nil
+	}
+	rename := func(from, to string) error {
+		statement := "ALTER DATABASE " + pgx.Identifier{from}.Sanitize() + " RENAME TO " + pgx.Identifier{to}.Sanitize()
+		if _, err := conn.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("数据库 %q 重命名为 %q 失败；保留 journal 供下次启动继续恢复: %w", from, to, err)
+		}
+		return nil
+	}
+	enable := func(database string) error {
+		statement := "ALTER DATABASE " + pgx.Identifier{database}.Sanitize() + " WITH ALLOW_CONNECTIONS true"
+		if _, err := conn.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("重新启用数据库 %q 连接失败；保留 journal: %w", database, err)
+		}
+		return nil
+	}
+
+	// store_reopened is persisted only after OpenStore succeeded. Preserve the
+	// promoted target and retained backup; remove only the completed journal.
+	if isCompletedPostgresRestoreCatalogState(journal, states) {
+		if err := ensureNoActive(journal.TargetDatabase); err != nil { return err }
+		return verifyTargetAndRemoveJournal()
+	}
+
+	// These shapes prove the original target database is already at its
+	// production name. This covers prepared, connection-disabled, and a
+	// process that died part-way through rollback after restoring the name.
+	if targetExists && candidateExists && !retainedExists && journal.Stage != "store_reopened" {
+		if err := ensureNoActive(journal.TargetDatabase); err != nil { return err }
+		if !target.allowConnections {
+			if err := enable(journal.TargetDatabase); err != nil { return err }
+		}
+		return verifyTargetAndRemoveJournal()
+	}
+
+	// The original database was renamed, but the candidate has not become the
+	// production target (or rollback already moved it back to its candidate
+	// name). Restore only the retained original; never drop the candidate.
+	if !targetExists && candidateExists && retainedExists &&
+		(journal.Stage == "original_connections_disabled" ||
+			journal.Stage == "original_renamed" ||
+			journal.Stage == "security_state_merged" ||
+			journal.Stage == "candidate_promoted" ||
+			journal.Stage == "rollback_started") {
+		if err := ensureNoActive(journal.RetainedDatabase); err != nil { return err }
+		if err := rename(journal.RetainedDatabase, journal.TargetDatabase); err != nil { return err }
+		if err := enable(journal.TargetDatabase); err != nil { return err }
+		return verifyTargetAndRemoveJournal()
+	}
+
+	// If the candidate was promoted but Store reopen was not durably recorded,
+	// conservatively roll back to the retained original. Disable new target
+	// connections, re-check active sessions, and preserve the rejected candidate
+	// under its journaled candidate name.
+	if (journal.Stage == "candidate_promoted" || journal.Stage == "rollback_started") &&
+		targetExists && !candidateExists && retainedExists {
+		if err := ensureNoActive(journal.TargetDatabase); err != nil { return err }
+		if err := ensureNoActive(journal.RetainedDatabase); err != nil { return err }
+		if _, err := conn.ExecContext(ctx, "ALTER DATABASE "+pgx.Identifier{journal.TargetDatabase}.Sanitize()+" WITH ALLOW_CONNECTIONS false"); err != nil {
+			return fmt.Errorf("隔离尚未确认重开的候选数据库失败；拒绝自动恢复: %w", err)
+		}
+		if err := ensureNoActive(journal.TargetDatabase); err != nil {
+			if enableErr := enable(journal.TargetDatabase); enableErr != nil {
+				return fmt.Errorf("候选数据库仍有活动连接，且重新启用失败: %v; %w", enableErr, err)
+			}
+			return err
+		}
+		if err := rename(journal.TargetDatabase, journal.CandidateDatabase); err != nil {
+			_ = enable(journal.TargetDatabase)
+			return err
+		}
+		if err := rename(journal.RetainedDatabase, journal.TargetDatabase); err != nil {
+			return err
+		}
+		if err := enable(journal.TargetDatabase); err != nil { return err }
+		return verifyTargetAndRemoveJournal()
+	}
+
 	return fmt.Errorf(
-		"检测到未完成的 PostgreSQL 恢复（阶段 %s）；目录核验：目标库=%s，候选库=%s，保留库=%s。自动恢复尚未启用；拒绝启动并保留所有数据库",
+		"检测到无法无歧义恢复的 PostgreSQL 数据库目录（阶段 %s）；目标库=%s，候选库=%s，保留库=%s。拒绝启动并保留所有数据库",
 		journal.Stage, describeRestoreDatabaseState(states, journal.TargetDatabase),
 		describeRestoreDatabaseState(states, journal.CandidateDatabase),
 		describeRestoreDatabaseState(states, journal.RetainedDatabase),
