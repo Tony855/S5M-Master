@@ -111,6 +111,8 @@ assert 'role="group" aria-label="SmartDNS 配置操作"' not in html, "obsolete 
 assert '@media(max-width:600px)' in css and '.config-node-selector{display:grid!important' in css, "node selector must stack on mobile"
 assert '@media(max-width:600px)' in css and '.node-config-actions{display:grid!important' in css, "node config actions must stack on mobile"
 assert '.node-yaml-editor textarea{min-height:360px}' in css, "node YAML editor needs a readable minimum height"
+assert '.config-dns-input,.node-yaml-editor,.node-yaml-editor textarea,.node-yaml-editor textarea' not in css, "node YAML textarea selector must not be duplicated in a selector group"
+assert '.machine-proxy-mode,.instance-identity-top{' not in css, "instance identity selector must not be repeated in the shared selector group"
 
 
 # System operations expose navigable logs and clearly grouped destructive/maintenance actions.
