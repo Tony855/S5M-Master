@@ -1044,3 +1044,69 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - [ ] 明确授权后的产品代码统一重构和最终回归。
 
 **本轮结论：已确认 dev tree 完整可枚举，CI 最新 HEAD 已有精确匹配运行但仍 pending；旧 run 仍有一个 Job 进行中。全仓 CSS 引用、浏览器实测、性能测试和产品实施均未完成。不得给出未经实测的整体百分比。**
+
+
+## 第十六轮集中批次：候选类名仓库代码搜索与 CI 状态收敛（2026-12-27）
+
+### 10 个疑似遗留 CSS 类名检索结果
+
+本轮针对以下 10 个类名逐项执行 GitHub 仓库代码搜索：
+
+- `agent-code`
+- `agent-item`
+- `instance-row`
+- `instance-actions`
+- `instance-panel`
+- `instance-summary-secondary`
+- `instance-identity-top`
+- `instance-statuses`
+- `instance-host-label`
+- `instance-host-system`
+
+每个类名的代码搜索均返回 2 个匹配文件，且匹配文件只有：
+
+- `server/web/app.css`
+- `server/web/admin-theme.css`
+
+结合本轮 Git compare：`dev` 相对 `main` 的产品文件没有差异，差异仅为两份台帐文档。因此默认分支代码搜索结果可用于当前 dev 产品代码的交叉核对。
+
+**结论边界：**当前代码搜索证据表明这 10 个类名只在两份 CSS 样式文件中出现，未检索到模板、JS、测试或其他产品代码引用。该结果足以将其列为“静态代码引用缺失候选”，但不能直接删除：Vue 运行时动态 class、服务端生成 DOM、外部集成或浏览器状态仍需运行时核验。未删除 CSS。
+
+### CI 状态更新
+
+- run `52115486853`，SHA `d1ce6d06031cd2a2f538a056f3ce209fc9e2ca1b`：三个 Job 现已全部 success。
+- run `52116159595`，SHA `8906b41bc7c42fcb4f8ac368a03731577ce3732d`：三个 Job 全部 success。
+- 当前 dev HEAD `9f773daab1bd88dcfb9fadabe2cb3c067d7dfd28`：精确匹配 run `52116304353`，Agent runtime success；Native Server installer 与 PostgreSQL 17 runner 仍 in_progress，整体尚未通过。
+- 上述成功只适用于各自对应 SHA，不转移为当前 HEAD 的验证结论。
+
+### 本轮工作边界
+
+- 只读仓库代码搜索、分支比较、CI 状态；更新本台帐。
+- 未修改产品代码、测试代码或 CSS；未删除任何候选规则。
+- 未合并 main、未发布、未部署、未重启服务。
+
+### 剩余任务与集中执行顺序
+
+1. **P0 当前 SHA CI**：收敛 run `52116304353` 的两个剩余 Job；当前台帐提交产生新 SHA 后，再核验新 SHA 是否触发 CI。
+2. **P1 运行时 CSS 裁定**：10 个候选已完成静态代码搜索，下一步不再重复搜索；只做浏览器 DOM/class/computed-style 核验，确认是否动态生成及是否实际命中。
+3. **P1 级联裁定**：对 87 项差异候选按 P0/P1 风险批量检查完整 media 条件、specificity、origin/layer/importance 与加载顺序；浏览器 computed style 为最终依据。
+4. **P1 浏览器与性能**：六页面、四主题、桌面/移动视口；30/100/500/1000 设备规模性能采样。当前尚无有效浏览器 Performance trace 或真实设备规模压测数据。
+5. **P2 产品重构**：继续遵守用户此前的明确边界，尚未获得明确产品代码修改授权，不修改 HTML/CSS/JS/后端业务代码或测试代码。
+
+### 状态清单
+
+- [x] 六页面、四主题设计方向确认。
+- [x] 页面加载与 WebSocket 首轮静态架构审计。
+- [x] 236 项重复 selector 索引、110 项跨文件交集、87 项属性差异初筛。
+- [x] 媒体宽度与 `!important` 初筛。
+- [x] 10 个候选类名仓库代码搜索：每项只命中两份 CSS 文件。
+- [x] run `52115486853` 三 Job 全部成功（SHA `d1ce6d0`）。
+- [x] run `52116159595` 三 Job 全部成功（SHA `8906b41`）。
+- [ ] 当前 HEAD `9f773da` 的 run `52116304353` 全部 Job 成功。
+- [ ] 10 个候选运行时 DOM/class/computed-style 裁定。
+- [ ] 87 项差异完整级联裁定。
+- [ ] 六页面、四主题、桌面/移动浏览器实测。
+- [ ] 30/100/500/1000 设备性能基线。
+- [ ] 明确授权后的产品代码统一重构与最终回归。
+
+**本轮结论：10 个候选类名已完成静态仓库代码搜索，当前证据均只在两份 CSS 文件中出现；两条历史 SHA 的 Installer Validation 已全绿。当前 dev HEAD 对应 CI 仍有两个 Job 执行中。静态审计的候选清单已收敛，下一步应转向浏览器运行时验证和性能实测，不再反复做相同代码搜索。**
