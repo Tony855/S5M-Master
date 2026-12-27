@@ -1726,3 +1726,12 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - 所有 CI 结论必须绑定准确 SHA；未取得浏览器和设备规模实测数据前，不虚报视觉验收或性能收益。
 
 **本轮结论：已依据 CI 实际失败日志修正两份过时回归契约；最新 SHA 的两条 CI 尚未启动 Job，修正仍待验证。CSS 规则尚未修改，原因是当前缺少真实 DOM/computed-style 证据，直接删除会有破坏主题和断点布局的风险。**
+
+
+### 第二十七轮追加核对（台帐回读前）
+
+- 对最新产品代码 SHA \`72dc968f64d5761ec83d8731b497cee6a85faf43\` 的两份测试契约与 \`app.js\` 进行正则级静态匹配复核，7 项检查全部匹配；这只是源码契约复核，不替代 Node 测试或 CI。
+- 最新产品代码 SHA 的 S5M-Server CI run \`52119906797\` 检查时仍为 pending、无 Job；对应 Installer Validation run \`52119906847\` 因后续提交触发并发取消。最新文档提交 SHA \`542b0ff9720f3e786ad671a2bf0d5d4c6a63530c\` 的 Installer Validation run \`52120027688\` 也仍为 pending、无 Job。
+- 两条旧 SHA 在途任务尚未结束，不能将旧 SHA 的状态替代最新 SHA 的验证。
+- CSS 补充盘点：\`app.css\` 当前有 40 个 \`@media\` 块，\`admin-theme.css\` 有 16 个；重复较多的断点包括 760px（两种空格写法分别存在）。相同媒体条件分散出现并不自动等于可安全合并，必须保留源顺序并核对交叉选择器。
+- 台帐本轮提交：\`542b0ff9720f3e786ad671a2bf0d5d4c6a63530c\`；Blob：\`0b5f73ce6ab4efed879380c78c61c5709e5b66a7\`。该提交只记录状态，不包含 CSS 产品修复。
