@@ -37,7 +37,7 @@ case "$sql" in
   *) exit 3 ;;
 esac
 if [[ "${S5M_TEST_PSQL_EXTRA_OUTPUT:-0}" == "1" ]]; then
-  printf '%s\\n' "unexpected-extra-row"
+  printf '%s\n' "unexpected-extra-row"
 fi
 PSQL
 chmod 0755 "$TMP/bin/psql"
