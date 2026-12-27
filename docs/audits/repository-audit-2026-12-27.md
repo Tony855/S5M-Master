@@ -1641,3 +1641,15 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 静态 CSS contract 增加节点设备管理桌面/平板/移动端布局与日志窗口分端尺寸约束。静态测试提交：`4b313302067ff7264eec1408d1eec0bfeb49f713`；其中移动断点 regex 转义修正提交：`5ec3be48d1a227e5cca7b7544116260009607faa`。
 - 本批没有发现足以证明必须改写节点设备管理或系统运维整体视觉布局的其他 CSS 缺陷；未机械合并主题、状态和断点规则。当前浏览器验收仍通过隔离的 mock API/WS 页面执行，能验证前端样式和基础交互，不代表真实生产 API、SQL、WebSocket、反向代理和移动设备性能已验证。后台实际加载慢仍列为未关闭事项。
 - 本批修复与测试提交已推送到 `dev`；最终验收必须以本批最后一笔台帐提交对应的 head SHA 上重新运行的 Admin Browser Acceptance、Installer Validation、S5M-Server CI 及其余 PR 工作流为准。此前 Batch 23 的 6 项成功结果只用于定位，不替代本批新 head 验收。
+
+
+### 批量整改批次 25（2026-12-28，代理批量操作与 Mihomo 模板管理分端验收、CI 遗留修复）
+
+- 复核 Batch 24 最新 head `4ecf3231aee8f1852346795ca534357a4e159c43`：Admin Browser Acceptance、Agent Image、Source Archive、Documentation、Multi-Architecture、Mihomo DNS Core 共 6 项成功；Installer Validation 与 S5M-Server CI 失败。CI 链接：Admin Browser Acceptance https://github.com/Tony855/S5M-Master/actions/runs/52188049010；Installer Validation https://github.com/Tony855/S5M-Master/actions/runs/52188049123；S5M-Server CI https://github.com/Tony855/S5M-Master/actions/runs/52188049034。
+- Installer Validation 的失败经日志确认是静态契约正则使用 `[^}]*`，在嵌套 CSS 规则遇到第一个右花括号时提前停止，未能匹配同一移动端媒体查询中后续的 `.node-config-actions`。这属于测试匹配表达式缺陷，不是 CSS 缺失。已将正则改为跨行非贪婪匹配，并保留 max-width:600px 断点作用域。修复提交：`e1f5a2d3f7095e29aa0c60fdcec8d82676ac5105`。
+- 代理管理页补充批量操作栏响应式 Chromium 探针：桌面/平板验证水平 flex、Agent 选择器保留 260px 最小宽度；手机/窄屏验证垂直堆叠、选择器释放桌面最小宽度、提示/选择器/按钮填满各自可用行宽。覆盖四主题与 1440/768/390/320 视口。测试提交：`4f2a036927a078ca7cd4ba90da2b544b916cefd3`。
+- Mihomo 模板管理页补充响应式 Chromium 探针：桌面/平板验证三列摘要、主操作横排、版本记录与版本操作横排；手机/窄屏验证摘要卡片紧凑间距与内边距、主操作单列、版本记录纵向堆叠、版本按钮网格及触控高度。既有模板节点选择器断点验收继续保留。测试提交：`4f2a036927a078ca7cd4ba90da2b544b916cefd3`。
+- 静态 CSS contract 增加代理批量操作栏桌面/移动端职责，以及模板摘要、主操作、版本记录/按钮分端布局约束。静态测试提交：`5a7cd7d4b9ab6c39cc22bd2a552422b96ab187ad`；移动端 docker-controls 多行 CSS 规则匹配调整提交：`92a2b4926403b0010157961453faed16873feb40`。
+- S5M-Server CI 的失败不是前端 UI：PostgreSQL 17 集成测试 `TestPostgresRestoreRecoverySurvivesSubprocessCrashAtPersistedStages/candidate_promoted` 在模拟子进程崩溃后立即检测到旧数据库有一个活动连接，恢复逻辑按 fail-closed 设计拒绝继续。未放宽生产恢复代码的活动连接保护。为测试夹具关闭 marker DB 空闲连接，并在子进程退出后增加最多 5 秒的测试夹具连接排空等待；若仍有连接，测试明确失败，不会终止或忽略活动会话。修复提交：`cc7c0722a653cd9c347ed0ace69787525aa900f3`、`2b990122b39d94588e08651065f86c4c2baaba3d`。该修复尚待 PostgreSQL 17 CI 重新验证，不能提前视为通过。
+- 本批复核未发现代理批量操作或模板管理现有桌面/移动端 CSS 必须改写的视觉缺陷，因此没有为了制造 CSS 变更而改变布局值；本批主要补齐两页缺失的真实浏览器计算样式验收。所有探针仍使用 mock API/WS，不代表真实后台 API/SQL/WebSocket 性能已验收。
+- 本批最终台帐提交后，必须对最新 head 重新运行 Admin Browser Acceptance、Installer Validation、S5M-Server CI 及其余 PR 工作流。Batch 24 的成功结果不得替代新 head 的验收。真实后台加载慢和生产 WebSocket 稳定性仍是独立未关闭事项。
