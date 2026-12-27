@@ -112,10 +112,10 @@ func TestPostgresTemplateProfileBindingSerializesWithDeletion(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create profile: %v", err)
 	}
-	if _, err := repo.Publish(ctx, "profile-binding-race", "mixed-port: 7890\\n", "v1"); err != nil {
+	if _, err := repo.Publish(ctx, "profile-binding-race", "mixed-port: 7890\n", "v1"); err != nil {
 		t.Fatalf("publish v1: %v", err)
 	}
-	if _, err := repo.Publish(ctx, "profile-binding-race", "mixed-port: 7891\\n", "v2"); err != nil {
+	if _, err := repo.Publish(ctx, "profile-binding-race", "mixed-port: 7891\n", "v2"); err != nil {
 		t.Fatalf("publish v2: %v", err)
 	}
 	configHash := fmt.Sprintf("%x", sha256.Sum256([]byte("device config")))

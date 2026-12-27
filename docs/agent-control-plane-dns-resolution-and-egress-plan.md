@@ -1689,3 +1689,5 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 
 
 - 格式与最终并发断言修订：26e7c5deb69e4f84723aecf722bf075b6e8e3992 的绑定切片在 CI 启动前完成 gofmt 风格整理，并将测试改为真正并发启动 Bind 与 DeleteVersion；断言只允许两种串行化结果（绑定先成功且删除返回 ErrTemplateVersionInUse，或删除先成功且绑定返回 ErrTemplateVersionNotFound）。最终代码以紧随其后的修订提交为准。
+
+- 测试数据修正：并发测试的 YAML fixture 使用 Go 字符串换行转义，避免把反斜杠字符写入 YAML 标量；修正后的最终 head 仍需重新跑完整 PR CI。
