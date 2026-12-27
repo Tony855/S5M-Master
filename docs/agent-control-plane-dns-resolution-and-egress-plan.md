@@ -2212,3 +2212,13 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 修复后已重新触发 Installer Validation run `52103129449` 与 Server CI run `52103129447`，两者均针对修复测试代码 SHA `221d65ba0881fb89bfde497f54227f691b674d1a`。台账更新时两条均为 `in_progress`，不得提前标记通过；待结果完成后继续更新本台账。
 - 当前 `dev` HEAD 为 `739d170a3a5432b3d4975cc837d8d78879c80278`。PR #674 仍 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`；未合并 main、未发布镜像、未部署或触碰真实 Agent。
 - 管理后台真实浏览器交互仍受浏览器上下文不可用阻塞；跨公网/反向代理 WebSocket soak test 未执行。静态契约和 CI 不替代这两项实测。
+
+
+### 15.14.69 Batch E：修复后双 CI 通过与 dev 最新工作流触发验证（2026-12-27）
+
+- 修复提交 `221d65ba0881fb89bfde497f54227f691b674d1a` 的 Installer Validation run `52103129449` 已完成且 conclusion=`success`：Agent runtime、native S5M-Server installer、local PostgreSQL 17 test runner 三个 job 全部通过。
+- 同一修复 SHA 的 Server CI run `52103129447` 已完成且 conclusion=`success`：PostgreSQL 17 tests、Vet、管理后台 JS syntax/contract checks、Server build 所在 job 全部通过。
+- 工作流路径补强提交 `739d170a3a5432b3d4975cc837d8d78879c80278` 又自动触发 Installer Validation run `52103152571`，验证 workflow 对测试文件/自身变更的触发路径。复核时 Agent runtime job 已通过；local PostgreSQL 17 runner 和 native installer job 仍在运行，不能提前标记整条流水线通过。
+- 当前 dev HEAD（本节更新前）为 `83cbdb05ad081043b995c9a0c7bcee1e9453bb01`。上一批修复代码与两条 CI 已通过；本次 workflow 自身变更的独立触发验证仍待 run `52103152571` 完成。该文档更新为 docs-only，不改变生产代码。
+- 浏览器连接再次尝试仍返回 originating browser context 不可用，管理后台真实浏览器交互/移动端回归未验收；跨公网与反向代理 WebSocket soak test 未执行。两项仍是环境实测阻塞，不以 CI 代替。
+- PR #674 继续 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`；未合并 main、未更改 PR、未发布镜像、未部署或触碰真实 Agent。
