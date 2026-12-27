@@ -419,3 +419,24 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 修订提交：`010d50b84db182ce735a9a701dfa8e9b62258fce`。Browser Acceptance run `52129811045` 已启动；S5M-Server CI run `52129811017` 已排队/启动。本台帐更新时尚无最终结果。
 - 当前结论：真实 Server 路由已核对存在（`router.go` 注册 `GET /api/v1/events/ws`）；失败仍局限于静态 UI 验收环境的 WebSocket mock 未接管连接。必须等待第二轮 CI 日志；若仍失败，下一步应检查 Playwright 1.56.1 的 WebSocketRoute 能力和静态服务器/浏览器上下文隔离配置，不能继续仅靠变更 glob。
 - Playwright 官方说明：Page 与 BrowserContext 均提供 `routeWebSocket`，并明确要求路由在目标 WebSocket 创建前安装；BrowserContext 版本可在创建页面前覆盖该 context 中的页面。参考：<https://playwright.dev/docs/api/class-page>、<https://playwright.dev/docs/api/class-browsercontext>。
+
+
+### 3.26 Browser Acceptance 第二轮修复结果与管理员凭据脚本损坏（已定位并修复，最新 CI 待验证）
+
+**Browser Acceptance：**
+- 修复提交 `010d50b84db182ce735a9a701dfa8e9b62258fce` 对应 run [52129811045](https://github.com/Tony855/S5M-Master/actions/runs/52129811045)，结果 `completed / success`。
+- Chromium 141 / Playwright 环境安装成功；登录 401/成功、ticket REST、WebSocket mock/RPC 均通过。
+- 六个管理页面 × 四种主题 × 三种视口，共 72 个页面状态全部通过；无页面脚本异常、无失败请求、无横向溢出。
+- 该项仅验证隔离静态 UI 与模拟 API/RPC，不代表真实 Server/Agent 生产端到端验收。AUDIT-BROWSER-001 可标记为“测试夹具修复完成、隔离浏览器 CI 通过”。
+
+**Installer Validation 新阻断：**
+- dev HEAD `3e8628364ca4d365d1d52eeecb76f69dd3348f95` 对应 Installer Validation run [52129860120](https://github.com/Tony855/S5M-Master/actions/runs/52129860120) 失败。
+- Agent runtime 与 PostgreSQL 17 jobs 均成功；Native Server installer job 在 `Test initial admin credential generation and recovery` 阶段调用 Shell 时失败：`scripts/lib/admin-credentials.sh: line 300: unexpected EOF while looking for matching `"``。
+- 复核文件发现凭据 helper 的有效函数在第 178 行已闭合，但其后又残留两段重复/截断代码（约 179–302 行），导致 shell 语法错误。此为凭据脚本文件内容损坏，不是管理员首次登录强制改密逻辑导致。
+- 已删除闭合函数之后的重复损坏尾部，仅保留完整函数实现。修复提交：`151683e4205050c9ddae65666b9a8642889204ab`。必须以该 SHA 的 Installer Validation 重新运行，并确认凭据安全回归测试通过；本次不能提前标记已验证。
+- 同次 Agent image workflow [52129860104](https://github.com/Tony855/S5M-Master/actions/runs/52129860104)：Agent Go/runtime、标准与 RouterOS 镜像构建验证成功；Stage、Promote、Release jobs 全部 skipped，未发布镜像、未创建 Release。
+
+**当前约束与下一步：**
+- 继续只在 `dev` 批量修复；不部署、不发布、不操作真实 Agent，不主动合并 `main`。
+- 先以修复提交的最新 SHA 收敛 Installer Validation；再处理仍未闭环的凭据初始化回归、PostgreSQL 恢复错误聚合、WebSocket 生产生命周期/慢 RPC、管理后台真实首屏性能与 CSS computed-style、设备规模压测等项目。
+- 不重复修改已通过的 Browser mock 路由；不把隔离 UI 验收等同于真实后端端到端验收。
