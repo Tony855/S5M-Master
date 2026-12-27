@@ -1307,3 +1307,13 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 需要检查自定义普通 DNS endpoint 的 hostname 连接是否按 Mihomo `#PROXY` selector 生效；本轮不声称有真实 Core 验证。
 - DNS provider 的可用性、真实 TUN DNS hijack 和真实设备解析仍未验证。
 - 当前 Batch C 状态：首轮实现已提交，测试/CI 待验证；如 CI 失败，先修复再进入 Batch D。
+
+
+#### 15.13.5 Batch C 后续修正与最新验证基线
+
+- 移除 `configgen.go` 基础模板中重复的 Bootstrap DNS IP；`default-nameserver` 与 `proxy-server-nameserver` 在基础模板中为空占位，最终由 `bootstrap_dns` 唯一注入。Agent 镜像首启模板仍保留其独立 bootstrap fallback。
+- 候选配置回归用例改为设备已保存 `rcode://refused` 的真实合并场景，验证有代理时由 Master 普通 DNS 默认池覆盖旧拒绝哨兵；显式 `nameserver-policy` 仍保留。
+- 普通 DNS endpoint scheme 统一小写规范化；系统页面 Bootstrap DNS placeholder 不再重复硬编码某个默认 IP。
+- 前端系统页 WebSocket 重连会同时重新加载系统日志和 Master DNS 设置；对应 `dashboard-telemetry-freshness.test.js` 旧断言已更新为新行为。
+- 首轮 Batch C CI 基线 head `f64fe127ef27df32773979914612621a682508d8`：Documentation validation success；Agent runtime success；standard/RouterOS image validation success（发布/Stage/Promote 均 skipped）；Native Server installer failure，日志定位为旧前端断言仍要求 `if (page.value === 'system') loadSystemLogs()` 单行形式，和新增系统页 DNS 设置加载代码块形式不一致；PostgreSQL 17 job当时仍在运行。该结果不是最新 head 的验证结果。
+- 已更新前端断言，等待后续最新 head CI 复验；当前最新代码提交为 `e1fc613c647d1b198239cf3157a2152c4148cea9`。本轮尚未取得最新 head 的完整测试结论。
