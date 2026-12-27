@@ -197,6 +197,44 @@ function rpcData(type) {
           await page.goto(baseURL + '?theme=' + theme, { waitUntil: 'networkidle' });
           await page.locator('.login-wrap').waitFor({ state: 'visible' });
           await page.getByText('欢迎登录', { exact: true }).waitFor();
+          const loginLayout = await page.locator('.login-card').evaluate(element => {
+            const wrap = document.querySelector('.login-wrap');
+            const mark = document.querySelector('.login-mark');
+            const title = document.querySelector('.login-title');
+            const rect = element.getBoundingClientRect();
+            const wrapStyle = getComputedStyle(wrap);
+            const cardStyle = getComputedStyle(element);
+            return {
+              cardWidth: rect.width,
+              cardLeft: rect.left,
+              cardRight: rect.right,
+              cardPaddingTop: cardStyle.paddingTop,
+              cardPaddingLeft: cardStyle.paddingLeft,
+              cardRadius: cardStyle.borderRadius,
+              markWidth: mark ? getComputedStyle(mark).width : null,
+              titleFontSize: title ? getComputedStyle(title).fontSize : null,
+              wrapDisplay: wrapStyle.display,
+              wrapMinHeight: wrapStyle.minHeight
+            };
+          });
+          assert.ok(loginLayout.cardLeft >= -1 && loginLayout.cardRight <= viewport.width + 1,
+            viewport.name + '/' + theme + ': login card must remain inside the viewport');
+          assert.equal(loginLayout.wrapDisplay, 'grid', viewport.name + '/' + theme + ': login shell must keep centered grid layout');
+          if (viewport.width <= 380) {
+            assert.equal(loginLayout.cardPaddingTop, '28px', viewport.name + '/' + theme + ': narrow phone login card vertical padding must be 28px');
+            assert.equal(loginLayout.cardPaddingLeft, '22px', viewport.name + '/' + theme + ': narrow phone login card horizontal padding must be 22px');
+            assert.equal(loginLayout.markWidth, '46px', viewport.name + '/' + theme + ': narrow phone login mark must shrink to 46px');
+            assert.equal(loginLayout.titleFontSize, '22px', viewport.name + '/' + theme + ': narrow phone login title must shrink to 22px');
+          } else if (viewport.width <= 760) {
+            assert.equal(loginLayout.cardPaddingTop, '26px', viewport.name + '/' + theme + ': mobile login card vertical padding must be 26px');
+            assert.equal(loginLayout.cardPaddingLeft, '22px', viewport.name + '/' + theme + ': mobile login card horizontal padding must be 22px');
+            assert.equal(loginLayout.markWidth, '54px', viewport.name + '/' + theme + ': regular mobile login mark must remain 54px');
+            assert.equal(loginLayout.titleFontSize, '24px', viewport.name + '/' + theme + ': regular mobile login title must be 24px');
+          } else {
+            assert.equal(loginLayout.cardPaddingTop, '40px', viewport.name + '/' + theme + ': desktop/tablet login card must retain 40px vertical padding');
+            assert.equal(loginLayout.markWidth, '54px', viewport.name + '/' + theme + ': desktop/tablet login mark must remain 54px');
+            assert.equal(loginLayout.titleFontSize, '27px', viewport.name + '/' + theme + ': desktop/tablet login title must remain 27px');
+          }
           const navigationMetrics = await page.evaluate(() => {
             const navigation = performance.getEntriesByType('navigation')[0];
             const resources = performance.getEntriesByType('resource');
