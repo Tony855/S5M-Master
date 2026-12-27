@@ -471,126 +471,32 @@ func (a *App) handleGetNodeTemplateStatus(w http.ResponseWriter, r *http.Request
 }
 
 func (a *App) handleApplyMihomoTemplate(w http.ResponseWriter, r *http.Request) {
-	// Serialize node policy replacement with explicit Apply snapshot creation.
-	unlockPolicy, ok := lockRequestContext(w, r, &a.policyMutationMu, "等待策略变更锁超时")
-	if !ok { return }
-	defer unlockPolicy()
-	// Serialize template lifecycle mutations to prevent publish/delete/apply/rollback races.
-	unlockPublish, ok := lockRequestContext(w, r, &a.configPublishMu, "等待模板生命周期锁超时")
-	if !ok { return }
-	defer unlockPublish()
 	var in struct {
 		MachineCode string `json:"machine_code"`
 		Version     int    `json:"version"`
 		Confirm     bool   `json:"confirm"`
 	}
 	if err := decodeLimited(r, 16<<10, "16 KiB", &in); err != nil {
-		writeErr(w, 400, "请求 JSON 无效")
-		return
-	}
-	code := strings.TrimSpace(in.MachineCode)
-	if code == "" || in.Version < 1 {
-		writeErr(w, 400, "必须选择节点和有效模板版本")
+		writeErr(w, http.StatusBadRequest, "请求 JSON 无效")
 		return
 	}
 	if !in.Confirm {
-		writeErr(w, 400, "必须明确确认覆盖所选节点配置")
+		writeErr(w, http.StatusBadRequest, "必须明确确认覆盖所选节点配置")
 		return
 	}
-	settings, err := a.store.GetSettingsContext(r.Context())
+	snapshot, err := a.applyMihomoTemplateProfile(r.Context(), "default", in.MachineCode, in.Version)
 	if err != nil {
-		writeErr(w, 500, "读取节点授权状态失败")
+		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
-	mt := settings["agent_machine_"+code]
-	if mt == "" || mt == settings["agent_token"] {
-		writeErr(w, 404, "节点未授权")
-		return
-	}
-	tx, err := a.store.db.BeginTxx(r.Context(), nil)
-	if err != nil {
-		writeErr(w, 500, "开始应用模板事务失败")
-		return
-	}
-	defer tx.Rollback()
-	// Read the version inside the same transaction as the node write. This
-	// prevents a concurrent version deletion from racing a successful apply.
-	var template string
-	if err := tx.QueryRowContext(r.Context(), "SELECT yaml_text FROM mihomo_template_versions WHERE version=?", in.Version).Scan(&template); err != nil {
-		if err == sql.ErrNoRows {
-			writeErr(w, http.StatusNotFound, "模板版本不存在")
-		} else {
-			writeErr(w, http.StatusInternalServerError, "读取模板版本失败")
-		}
-		return
-	}
-	normalizedTemplate, normalizeErr := normalizeAgentProxyConfig(template)
-	if normalizeErr != nil {
-		writeErr(w, http.StatusBadRequest, "模板不能应用: "+normalizeErr.Error())
-		return
-	}
-	template = normalizedTemplate
-	if err := validateMihomoTemplate(template); err != nil {
-		writeErr(w, http.StatusBadRequest, "模板不能应用: "+err.Error())
-		return
-	}
-	var cfg map[string]any
-	if err := yaml.Unmarshal([]byte(template), &cfg); err != nil {
-		writeErr(w, http.StatusBadRequest, "模板 YAML 无效")
-		return
-	}
-	if _, ok := cfg["tun"]; !ok {
-		writeErr(w, http.StatusBadRequest, "应用到节点的完整配置必须包含 tun 配置块")
-		return
-	}
-	if _, ok := cfg["dns"]; !ok {
-		writeErr(w, http.StatusBadRequest, "应用到节点的完整配置必须包含 dns 配置块")
-		return
-	}
-	// The explicit template replacement supersedes any unresolved snapshot.
-	// Invalidate it in this transaction before committing the new node config.
-	if err := invalidatePendingAgentApplyTx(tx, code); err != nil {
-		writeErr(w, http.StatusInternalServerError, "失效旧 Agent Apply 快照失败")
-		return
-	}
-	var oldYAML string
-	if err := tx.QueryRowContext(r.Context(), "SELECT yaml_text FROM node_configs WHERE machine_code=?", code).Scan(&oldYAML); err != nil && err != sql.ErrNoRows {
-		writeErr(w, http.StatusInternalServerError, "读取原节点配置失败")
-		return
-	}
-	var oldVersion int
-	var oldSource, oldTemplateID string
-	if err := tx.QueryRowContext(r.Context(), "SELECT template_version,source,COALESCE(template_id,'') FROM node_template_bindings WHERE machine_code=?", code).Scan(&oldVersion, &oldSource, &oldTemplateID); err != nil && err != sql.ErrNoRows {
-		writeErr(w, http.StatusInternalServerError, "读取原节点模板版本信息失败")
-		return
-	}
-	if oldSource == "" {
-		oldSource = "independent"
-	}
-	if strings.TrimSpace(oldYAML) != "" {
-		if _, err = tx.ExecContext(r.Context(), "INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,previous_template_id,created_at) VALUES(?,?,?,?,?,?)", code, oldYAML, oldVersion, oldSource, nullableTemplateID(oldSource, oldTemplateID), time.Now().UTC().Format(time.RFC3339)); err != nil {
-			writeErr(w, 500, "备份原节点配置失败")
-			return
-		}
-		if _, err = tx.ExecContext(r.Context(), "DELETE FROM node_template_history WHERE machine_code=? AND id NOT IN (SELECT id FROM node_template_history WHERE machine_code=? ORDER BY id DESC LIMIT 20)", code, code); err != nil {
-			writeErr(w, 500, "清理旧节点配置备份失败")
-			return
-		}
-	}
-	now := time.Now().UTC().Format(time.RFC3339)
-	if _, err = tx.ExecContext(r.Context(), "INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?) ON CONFLICT(machine_code) DO UPDATE SET yaml_text=excluded.yaml_text,updated_at=excluded.updated_at", code, template, now); err != nil {
-		writeErr(w, 500, "保存节点配置失败")
-		return
-	}
-	if _, err = tx.ExecContext(r.Context(), "INSERT INTO node_template_bindings(machine_code,template_id,template_version,config_sha256,source,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(machine_code) DO UPDATE SET template_id=excluded.template_id,template_version=excluded.template_version,config_sha256=excluded.config_sha256,source=excluded.source,updated_at=excluded.updated_at", code, "default", in.Version, hashConfig(template), "template", now); err != nil {
-		writeErr(w, 500, "保存节点模板版本信息失败")
-		return
-	}
-	if err = tx.Commit(); err != nil {
-		writeErr(w, 500, "提交节点模板配置失败")
-		return
-	}
-	writeJSON(w, 200, map[string]any{"message": "模板已应用到所选节点；原配置已备份，Agent 将在下一次拉取时获取配置", "machine_code": code, "template_version": in.Version})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"message": "模板已生成新的 Apply V2 配置快照；Agent 将按 Generation 生命周期拉取、确认并激活配置",
+		"machine_code": strings.TrimSpace(in.MachineCode),
+		"template_id": "default",
+		"template_version": in.Version,
+		"request_id": snapshot.RequestID,
+		"generation": snapshot.Generation,
+	})
 }
 
 // Ensure the file's JSON contract stays explicit for future API evolution.
