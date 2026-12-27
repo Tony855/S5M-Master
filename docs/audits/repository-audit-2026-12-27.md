@@ -588,3 +588,31 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 不部署、不发布镜像/Release、不操作真实 Agent。
 - 当前 dev 相对 main：ahead 115 / behind 1，状态 diverged；PR 0。
 - 本节为台帐与状态纠正，不代表以上业务缺陷已修复。
+
+
+### 3.38 管理员首次登录强制改密全链路首轮实现（代码已提交，最终 CI 验收中）
+
+**代码提交：**
+- 主实现提交：`caf3bfd24e59938c07d33eed6b42e1c8341f2c6d`。
+- 补充提交：`b4e1d3901981a7ddef57acd784b94b5b706fdbca`。
+- 本轮当前代码基线：`b4e1d3901981a7ddef57acd784b94b5b706fdbca`。
+
+**已落地的代码范围：**
+- 新增 PostgreSQL migration `00021_admin_first_login_password_change.sql`，`must_change_password BOOLEAN NOT NULL DEFAULT FALSE`；不批量修改存量用户。
+- 新增 domain 字段和 Store 查询映射；仅 `ensureAdmin` 新建初始管理员时显式写入 true；普通 CreateUser 继续使用 false 默认值。
+- REST auth middleware 在强制改密期间仅允许 `PUT /api/v1/auth/password`，其他 REST API 返回 403。
+- WebSocket Ticket 兑换拒绝强制改密账号；每次已建立连接的 RPC 再次检查强制改密状态，非密码修改操作拒绝并关闭连接。
+- 密码更新 SQL 同一条原子 UPDATE 中更新哈希、清除强制改密标志并递增 `auth_version`，保留基于旧密码哈希的并发 CAS。
+- 前端首次登录自动弹出不可通过关闭按钮/ESC/取消按钮绕过的改密对话框；改密走受限 REST 路径；刷新后保持强制改密状态，不建立管理 WebSocket。
+- 增加新管理员与普通存量用户标志、REST 门禁、密码更新原子状态、WebSocket Ticket 拒绝的回归覆盖；迁移幂等测试版本数更新为 21。
+
+**CI 验收状态：**
+- 首轮主实现 SHA `caf3bfd24e59938c07d33eed6b42e1c8341f2c6d`：Admin Browser Acceptance run `52137369212` 已 success。
+- 补充回归后的最终 SHA `b4e1d3901981a7ddef57acd784b94b5b706fdbca`：S5M-Server CI run `52137470659`、Admin Browser Acceptance run `52137470701`、Installer Validation run `52137470666` 已触发；截至本台帐更新时，浏览器验收正在运行，S5M-Server CI 与 Installer Validation 等待前序任务释放后执行，尚不能标记最终通过。
+- Installer Validation 前序 SHA `caf3bfd` 的 Agent Runtime job success；原生安装器 Go tests 和 PostgreSQL 17 生产默认路径仍在运行中。不得把前序 SHA 的部分成功作为最终 SHA 的通过结论。
+- 必须以 `b4e1d390...` 对应的全部必要 CI 结果验收；若失败，按实际日志修复并重跑。
+
+**仍需注意：**
+- 当前实现将受限状态持久化在数据库并由后端每请求检查；浏览器本地标志仅用于恢复 UI，不作为权限判断依据。
+- 需在 CI 完成后继续核对完整真实 REST/WS 登录流程和存量数据库升级兼容性；若测试暴露边界缺陷，不得仅凭静态检查宣布关闭 P1。
+- 本轮未合并 main、未部署、未发布镜像/Release、未操作真实 Agent。
