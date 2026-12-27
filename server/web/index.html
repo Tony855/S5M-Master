@@ -544,7 +544,7 @@
                 <strong>DNS 接管</strong>
                 <el-switch v-model="configDnsEnabled" @change="applyConfigQuickSettings" :disabled="!selectedConfigNode" />
               </div>
-              <p class="section-hint" style="margin:8px 0 0;">控制当前节点 Mihomo DNS 模块，不影响其他节点的 DNS 配置。</p>
+              <p class="section-hint" style="margin:8px 0 0;">仅控制当前节点 Mihomo DNS 模块开关。普通 DNS 默认加密上游由“系统运维 → 主控 DNS 策略”统一管理。</p>
             </div>
           </div>
           <details class="node-config-section" style="margin-top:16px;">
