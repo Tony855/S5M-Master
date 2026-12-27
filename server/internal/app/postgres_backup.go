@@ -406,7 +406,7 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		if journalErr != nil {
 			slog.Error("failed to persist PostgreSQL restore rollback stage; startup recovery will remain fail-closed if rollback is interrupted", "error", journalErr)
 		}
-		rollbackErr := rollbackWithJournal(recoverStep, reopenStore, steps...)
+		rollbackErr := rollbackPostgresRestore(recoverStep, reopenStore, steps...)
 		if rollbackErr != nil && journalErr != nil {
 			return errors.Join(fmt.Errorf("persist rollback stage: %w", journalErr), rollbackErr)
 		}
