@@ -454,6 +454,60 @@ function rpcData(type) {
                 viewport.name + '/' + theme + ': proxy group filter rendered height must be at least 40px');
               assert.equal(groupTabLayout.flexWrap, 'wrap',
                 viewport.name + '/' + theme + ': proxy group filters must wrap instead of overflowing narrow viewports');
+
+              const proxyCardLayout = await page.evaluate(() => {
+                const card = document.createElement('div');
+                card.className = 'proxy-mobile-card';
+                const row = document.createElement('div');
+                row.className = 'proxy-mobile-row';
+                const label = document.createElement('span');
+                label.className = 'proxy-mobile-label';
+                const value = document.createElement('span');
+                value.className = 'proxy-mobile-value';
+                row.append(label, value);
+                card.append(row);
+                document.body.append(card);
+                const cardStyle = getComputedStyle(card);
+                const rowStyle = getComputedStyle(row);
+                const labelStyle = getComputedStyle(label);
+                const valueStyle = getComputedStyle(value);
+                const result = {
+                  cardDisplay: cardStyle.display,
+                  cardPadding: cardStyle.padding,
+                  rowDisplay: rowStyle.display,
+                  rowGap: rowStyle.columnGap,
+                  rowMarginBottom: rowStyle.marginBottom,
+                  rowPaddingTop: rowStyle.paddingTop,
+                  labelFontSize: labelStyle.fontSize,
+                  valueFontSize: valueStyle.fontSize,
+                  valueMinWidth: valueStyle.minWidth
+                };
+                card.remove();
+                return result;
+              });
+              if (viewport.width <= 760) {
+                assert.equal(proxyCardLayout.cardDisplay, 'block',
+                  viewport.name + '/' + theme + ': mobile proxy cards must be visible');
+                assert.equal(proxyCardLayout.cardPadding, '14px',
+                  viewport.name + '/' + theme + ': mobile proxy cards must use theme-owned 14px padding');
+                assert.equal(proxyCardLayout.rowDisplay, 'grid',
+                  viewport.name + '/' + theme + ': mobile proxy rows must use the theme grid layout');
+                assert.equal(proxyCardLayout.rowGap, '12px',
+                  viewport.name + '/' + theme + ': mobile proxy row columns must retain 12px spacing');
+                assert.equal(proxyCardLayout.rowMarginBottom, '0px',
+                  viewport.name + '/' + theme + ': mobile proxy rows must not retain obsolete flex-row margins');
+                assert.equal(proxyCardLayout.rowPaddingTop, '7px',
+                  viewport.name + '/' + theme + ': mobile proxy rows must retain compact vertical padding');
+                assert.equal(proxyCardLayout.labelFontSize, '12px',
+                  viewport.name + '/' + theme + ': mobile proxy labels must retain 12px typography');
+                assert.equal(proxyCardLayout.valueFontSize, '13px',
+                  viewport.name + '/' + theme + ': mobile proxy values must retain 13px typography');
+                assert.equal(proxyCardLayout.valueMinWidth, '0px',
+                  viewport.name + '/' + theme + ': mobile proxy values must shrink without horizontal overflow');
+              } else {
+                assert.equal(proxyCardLayout.cardDisplay, 'none',
+                  viewport.name + '/' + theme + ': desktop/tablet must keep mobile proxy cards hidden');
+              }
             }
 
 
