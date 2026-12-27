@@ -1055,3 +1055,17 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 
 - 提交 `db69798265b102e96e88e8159781cbaea4c5af16`：加入先前已确认 revoke event 后，最终 outbox 应有 2 条事件（1 条旧 acknowledged + 1 条新 pending），待处理数仍为 1；修正原来仍按“只有一条事件”断言的旧计数。
 - 该修正只调整测试期望，保留对新撤权事件必须 pending、旧 clear ticket 不得丢失的断言。
+
+
+### 3.65 依赖可达性扫描与 Server 多架构构建验证补齐
+
+**CI 变更：**
+- 提交 `cb447eaca24244cc0995932360b53618580b9b16`：Server CI 增加固定版本 `govulncheck v1.1.4`，按 Go 调用图扫描 `server/...` 中可达的已知漏洞；不再仅凭 go.mod 版本号推断漏洞可利用性。
+- 新增 `.github/workflows/s5m-server-image-validation.yml`，在 dev push 与 PR #691 中执行 S5M-Server `linux/amd64`、`linux/arm64` Buildx 构建，明确 `push: false`，不登录 GHCR、不发布镜像。
+- 原手动 S5M-Server 发布 workflow 保持不变；本次没有触发 Release 或镜像推送。
+- 该提交的 govulncheck 与多架构 build 工作流均待 CI 返回结果；若发现可达漏洞，将按实际调用路径修复或升级依赖，并重新跑全套验证。
+
+**历史问题状态复核：**
+- 3.12 PostgreSQL rollback 错误聚合：当前代码已使用 `rollbackPostgresRestore` 聚合补偿步骤错误，`respondAfterRollback` 仅在回滚完整且恢复记录清理成功时返回原始错误状态；回滚不完整时返回 503 并保持 API fail-closed。仍需最终 PG17 故障注入矩阵验证。
+- 3.18 管理员凭据初始化 psql argv 泄露：已在此前凭据初始化修复中改为安全传递凭据；待最终 Installer Validation 覆盖。
+- 3.19 依赖安全：JWT 已升级并有 token 长度上限；pgx/x/text/x/crypto 是否存在当前可达漏洞，交由新增 govulncheck 结果判定。
