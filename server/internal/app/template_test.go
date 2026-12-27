@@ -60,6 +60,20 @@ func TestDefaultMihomoTemplateIsUsableStarter(t *testing.T) {
 			t.Fatalf("default template contains obsolete Fake-IP exception %q", unwanted)
 		}
 	}
+	fakeFilterStart := strings.Index(defaultMihomoTemplate, "  fake-ip-filter:\n")
+	fakeFilterEnd := strings.Index(defaultMihomoTemplate[fakeFilterStart:], "  default-nameserver:")
+	if fakeFilterStart < 0 || fakeFilterEnd < 0 {
+		t.Fatal("default template fake-ip-filter section is missing")
+	}
+	fakeFilter := defaultMihomoTemplate[fakeFilterStart : fakeFilterStart+fakeFilterEnd]
+	if !strings.Contains(fakeFilter, `    - "+.v2net.cc"`) {
+		t.Fatal("default template must retain +.v2net.cc as its only v2net Fake-IP exception")
+	}
+	for _, obsolete := range []string{`    - "v2net.cc"`, `    - "*.v2net.cc"`, `    - "bind.v2net.cc"`} {
+		if strings.Contains(fakeFilter, obsolete) {
+			t.Fatalf("default template contains obsolete v2net Fake-IP entry %q", obsolete)
+		}
+	}
 	if strings.Contains(defaultMihomoTemplate, "127.0.0.1:6053") || strings.Contains(defaultMihomoTemplate, "MATCH,DIRECT") {
 		t.Fatal("starter template must not depend on SmartDNS or use a DIRECT catch-all")
 	}
