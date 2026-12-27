@@ -2338,3 +2338,12 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - PR #690 已将已验证的 dev 合并到 main；main HEAD 核验为 `798c3b169d0bbc998e13256cf2abef7283b4cb1f`。合并后 Installer Validation run `52109300668` completed/success，三个 jobs（Agent runtime、native Server installer、local PostgreSQL 17 test runner）全部 success。
 - **结论：Mihomo v1.19.35 升级、dev 合并后 CI 和 main 合并后 Installer Validation 均已完成；15.15.5 中的 CI 待办关闭。** 不再重复运行已通过的同 SHA 验证。
 - 本轮只核验并记录现有 CI/合并结果；未推送 GHCR、未创建 Release、未部署 Agent、未重启服务、未操作真实设备。Phase 0 控制平面 DNS/路由运行时证据仍属于独立事项，不因本节完成而标记为已解决。
+
+
+### 15.15.7 最新台账状态纠正与 PR #674 合并事实复核（2026-12-27）
+
+- 复核 GitHub PR API：PR #674 当前为 `state=closed`、`merged=true`，合并时间 `2026-12-27T12:34:44Z`，merge commit `a89c25fef2d264b093e698eec55b135bedf4858d`。此前 15.14.71 中“PR #674 继续 Open/Draft”的记录属于当时状态，不代表当前状态；以本节最新复核为准。
+- PR #690 已合并，merge commit `798c3b169d0bbc998e13256cf2abef7283b4cb1f`。GitHub compare 证明 `a89c25fef2d264b093e698eec55b135bedf4858d` 是当前 main HEAD `798c3b169d0bbc998e13256cf2abef7283b4cb1f` 的祖先；PR #674 的合并内容已包含在当前 main 历史中。
+- 当前分支 HEAD：dev `b330a9694918ff82b368bf658cea4c1b87bf63b7`；main `798c3b169d0bbc998e13256cf2abef7283b4cb1f`。
+- 本次台账复核期间，dev HEAD `b330a9694918ff82b368bf658cea4c1b87bf63b7` 触发 Installer Validation run `52112263563`，查询时仍为 in_progress，Agent runtime、native Server installer、local PostgreSQL 17 test runner 三个 jobs 均在运行；不得提前记为成功。前一中间 SHA `dd64086a3eb83827b455129f8b4be0836b996e4c` 的 run `52112204583` 已 cancelled，不作为验收结果。
+- 本节只纠正 PR/分支状态和记录 CI 排队状态；未修改业务代码、未推送镜像、未发布 Release、未部署 Agent、未触碰真实设备。
