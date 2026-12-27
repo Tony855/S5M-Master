@@ -470,3 +470,41 @@ func TestRollbackNodeTemplateRejectsStaleRuntimeCapabilityWithoutMutation(t *tes
 		t.Fatalf("stale-capability rejection mutated state: yaml=%q generations=%d history=%d", yaml, generations, historyCount)
 	}
 }
+
+
+// TestRollbackNodeTemplateRejectsPendingFailureReceiptWithoutMutation ensures
+// a prior failed Apply receipt keeps rollback fail-closed until reconciliation.
+func TestRollbackNodeTemplateRejectsPendingFailureReceiptWithoutMutation(t *testing.T) {
+	a, cleanup := newTemplateRollbackTestApp(t)
+	defer cleanup()
+	seedTemplateRollback(t, a, true)
+
+	pendingReceiptStatus := fmt.Sprintf(`{"agent_lifecycle_state_known":true,"agent_lifecycle_mode":"bootstrap_direct","agent_lifecycle_generation":1,"agent_lifecycle_applied_generation":0,"agent_lifecycle_acknowledged_generation":0,"agent_lifecycle_activated_generation":0,"agent_failed_apply_generation":1,"agent_failed_apply_receipt_pending":true,"runtime_platform":"linux_container","tun_supported":true,"received_at":%d}`, time.Now().Unix())
+	if err := a.store.UpdateSettings(map[string]string{"agent_status_node-a": pendingReceiptStatus}); err != nil {
+		t.Fatalf("set pending failed Apply receipt: %v", err)
+	}
+
+	rec := callRollbackNodeTemplate(a)
+	if rec.Code == http.StatusOK {
+		t.Fatalf("rollback succeeded while a failed Apply receipt was pending: %s", rec.Body.String())
+	}
+	var yaml string
+	if err := a.store.db.QueryRow(`SELECT yaml_text FROM node_configs WHERE machine_code='node-a'`).Scan(&yaml); err != nil {
+		t.Fatalf("read current config: %v", err)
+	}
+	var generations, historyCount int
+	if err := a.store.db.QueryRow(`
+		SELECT COUNT(*) FROM agent_apply_transactions
+		WHERE agent_id=(SELECT agent_id FROM agent_identities WHERE machine_code='node-a')
+	`).Scan(&generations); err != nil {
+		t.Fatalf("count rollback generations: %v", err)
+	}
+	if err := a.store.db.QueryRow(`
+		SELECT COUNT(*) FROM node_template_history WHERE machine_code='node-a'
+	`).Scan(&historyCount); err != nil {
+		t.Fatalf("count rollback history: %v", err)
+	}
+	if yaml != "current-yaml" || generations != 0 || historyCount != 1 {
+		t.Fatalf("pending-receipt rejection mutated state: yaml=%q generations=%d history=%d", yaml, generations, historyCount)
+	}
+}
