@@ -4,7 +4,6 @@ on:
   pull_request:
     paths:
       - "agent/**"
-      - "docs/audits/**"
       - "server/internal/app/configgen.go"
       - "scripts/deploy-agent.sh"
       - "scripts/deploy-s5m-agent.sh"
