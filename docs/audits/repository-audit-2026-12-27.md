@@ -1442,3 +1442,13 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 
 
 - 最新 Installer Validation 再发现 3 条新 class 的静态断言误将“class token 存在”写成“class 属性必须仅包含该 token”；实际 HTML 为避免覆盖原有语义类而采用多 token class 属性。已改为按 token 检查 `template-selector-toolbar`、`proxy-desktop-table`、`template-batch-results`，不要求丢弃原 class。Browser Acceptance 的 320px/390px/768px/1440px 四种视口交互测试已完成并通过；仍以最终 head 的完整 CI 为准。
+
+
+### 批量整改批次 5（2026-12-28，移动端重复规则清理）
+
+- UI-CSS-02：在 app.css 中确认 .backup-actions>.el-button,.backup-actions>label.el-button 的相同声明在两个 max-width:600px 手机媒体查询块中重复出现；删除后一个完全相同的声明，保留前一个移动端规则。该项具有相同选择器、相同媒体范围、相同声明的直接证据，不涉及主题覆盖或桌面规则。
+- 桌面端：未改动桌面 .backup-actions 的 flex/换行布局、桌面按钮尺寸或任何桌面断点规则。
+- 移动端：保留 600px 以下备份操作单列布局、按钮 100% 宽度、至少 42px 高度及居中内容；仅消除重复声明，不改变计算样式目标。
+- 回归契约：新增静态断言，要求该移动端按钮尺寸规则只出现一次；原有桌面/平板/手机/窄屏四视口、四主题、多页面 Chromium smoke 保持不变。
+- 本批提交：CSS 6bf784b10cee40404115b90bb395c4b6a20de957；契约测试 fcbb9f4483a60b9b48916e36fe91869b0dcdb94a。本批尚待最新 head 的 CI 验证，不提前标记验收完成。
+- 保护边界：本批只处理一条有明确证据的重复移动端规则；其余重复选择器仍需按主题、状态、断点和浏览器 computed-style 分类，不做机械合并。
