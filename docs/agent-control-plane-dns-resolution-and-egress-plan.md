@@ -1805,3 +1805,13 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - Profile Apply 的事务顺序需先锁定并验证 Profile/version（包括 platform_scope 与 Agent 可信 runtime capability），然后在同一个 SERIALIZABLE 事务中以旧 node_config digest 调用 Tx snapshot primitive，再写最终 YAML、调用 `TemplateProfileRepository.BindTx` 写入 template_id/version/source/config_sha256，并记录当前配置历史；任何一步失败整体 rollback。必须确保 profile version 不会在候选构建与提交间被删除或改变，候选 YAML 摘要与绑定摘要完全一致。
 - 当前不实施批量 API/UI：先完成单设备 Profile Apply/rollback 的原子生命周期和 PostgreSQL 集成测试，再以逐设备独立事务实现手动批量应用。一个设备失败不能回滚其他设备，也不能自动选择全部设备。
 - 本轮没有合并、部署、发布镜像或修改真实 Agent。下一阶段：实现只读 Profile 候选构建器及其 DNS/Secret/platform tests；随后实现单设备 Profile Apply 原子事务，再实现 rollback。
+
+### 15.14.30 Apply Tx primitive 首轮 CI 编译失败与修复（2026-12-27）
+
+- head `5b2e3f13806424acddcb01aa39e2dbd1da8088f7` 的 Installer Validation run `52081408287` 中，PostgreSQL 17 test runner 和 Native Server Installer 的 Go tests 均因同一编译错误失败：`server/internal/persistence/postgres/agent_apply.go:267-299 undefined: err`。Agent Runtime 成功；Agent image workflow 成功；Documentation validation 成功。
+- 根因：抽取事务级 `prepareAgentApplySnapshotTx` 时，原方法体之前依赖外层 `err` 变量；新 helper 在 `lifecycle` 读取处没有声明该变量。该失败属于本次抽取引入的 Go 编译问题，不是 PostgreSQL 17 服务启动或迁移失败。
+- 已在 `788d9b8fccf114281cb87e0808662c7e159430dd` 增加局部 `var err error`，供 lifecycle 查询和 pending transaction 查询共用。新 head 的 Installer Validation、Agent image、Documentation 三个 workflow 已触发，尚待完成；修复暂不能标记 CI 通过。
+- Profile 候选生成依赖确认：现有 `buildNodeConfigCandidateContext` 先调用 `BuildConfigForMachineContext`，再将保存的节点 YAML 作为自定义层调用 `mergeManagedProxySections`，随后重新应用 Master Bootstrap/普通 DNS、代理可用性 fail-closed 和 `normalizeAgentProxyConfig`。Profile 候选必须把不可变 Profile YAML 作为自定义公共层传入相同合并流水线，不能直接把 Profile YAML 写入 `node_configs` 后调用旧 builder。
+- `mergeManagedProxySections` 会把 Master 生成的设备 Secret 和 mode 覆盖到模板层，并由 Master 接管 proxies、proxy-groups、managed rules；DNS policy 在合并后重应用。Profile builder 还必须验证平台专属 `tun` 配置和 Agent 可信 runtime capability，且独立返回旧批准 `node_configs` 的 digest 作为 snapshot fence。当前 `buildNodeConfigCandidateContext` 返回的 existing `NodeConfig` 可用于旧摘要，但候选生成函数不得执行数据库写入。
+- 下一项实现应先抽取 `buildNodeConfigCandidateFromBaseContext(ctx, machineCode, baseYAML)`，使现有普通候选继续以 saved node YAML 为 base，Profile 候选以 Profile immutable version 为 base；抽取后先验证普通候选字节级/语义级行为不回归，再添加 Profile 平台/Secret/DNS 测试。之后再实现同一事务内 Apply snapshot + YAML + binding + history。
+- 本轮未合并、未部署、未发布镜像、未触碰真实 Agent。
