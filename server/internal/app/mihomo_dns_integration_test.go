@@ -274,7 +274,7 @@ func TestMihomoDNSCoreIntegration(t *testing.T) {
 	})
 }
 
-func runLinuxTUNDNSHijack(t *testing.T, binary string) {
+func runLinuxTUNDNSHijack(t *testing.T, mihomoBinary string) {
 	t.Helper()
 	if os.Geteuid() != 0 { t.Fatal("real Linux TUN DNS-hijack test must run as root") }
 	if _, err := os.Stat("/dev/net/tun"); err != nil { t.Fatalf("/dev/net/tun is unavailable: %v", err) }
@@ -329,7 +329,7 @@ func runLinuxTUNDNSHijack(t *testing.T, binary string) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, "-d", dir, "-f", configPath)
+	cmd := exec.CommandContext(ctx, mihomoBinary, "-d", dir, "-f", configPath)
 	var logs lockedBuffer
 	cmd.Stdout, cmd.Stderr = &logs, &logs
 	if err := cmd.Start(); err != nil { t.Fatalf("start Mihomo with Linux TUN: %v", err) }
