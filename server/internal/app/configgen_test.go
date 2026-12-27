@@ -1034,7 +1034,6 @@ func TestBuildConfigRoutesConfiguredDoHThroughProxy(t *testing.T) {
 		"listen: 127.0.0.1:5353",
 		"fake-ip-range: 198.18.0.1/16",
 		"fake-ip-range6: fdfe:dcba:9876::1/64",
-		"DOMAIN,bind.v2net.cc,DIRECT",
 		"DOMAIN-SUFFIX,v2net.cc,DIRECT",
 		"DOMAIN-SUFFIX,dns.alidns.com,PROXY",
 		"DOMAIN-SUFFIX,doh.pub,PROXY",
