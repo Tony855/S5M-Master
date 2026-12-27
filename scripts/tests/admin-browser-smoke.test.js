@@ -254,10 +254,15 @@ function rpcData(type) {
               documentWidth: document.documentElement.scrollWidth,
               bodyWidth: document.body.scrollWidth,
               pageTitle: document.querySelector('.page-heading h1')?.textContent?.trim() || '',
+              duplicateIds: Array.from(document.querySelectorAll('[id]')).map(element => element.id).filter((id, index, ids) => ids.indexOf(id) !== index),
+              themeBackground: getComputedStyle(document.documentElement).getPropertyValue('--theme-bg').trim(),
+              themeSurface: getComputedStyle(document.documentElement).getPropertyValue('--theme-surface').trim(),
               stylesheets: Array.from(document.styleSheets).map(sheet => sheet.href).filter(Boolean)
             }));
             assert.equal(state.theme, theme, viewport.name + '/' + theme + '/' + item.key + ': theme mismatch');
             assert.equal(state.pageTitle, item.title, viewport.name + '/' + theme + '/' + item.key + ': page title mismatch');
+            assert.deepEqual(state.duplicateIds, [], viewport.name + '/' + theme + '/' + item.key + ': duplicate DOM ids');
+            assert.ok(state.themeBackground && state.themeSurface, viewport.name + '/' + theme + '/' + item.key + ': theme design tokens did not resolve');
             assert.ok(state.documentWidth <= state.viewportWidth,
               viewport.name + '/' + theme + '/' + item.key + ': document horizontal overflow ' + state.documentWidth + ' > ' + state.viewportWidth);
             assert.ok(state.bodyWidth <= state.viewportWidth,
