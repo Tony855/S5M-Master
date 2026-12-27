@@ -830,3 +830,26 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 4. D/E 按既定范围继续，不以本次局部修复关闭整个 B 批次。
 
 **分支边界：**仅 `Tony855/S5M-Master` 的 `dev`；不合并 main、不部署、不发布、不操作真实 Agent。
+
+
+### 3.49 WebSocket shutdown 主动关闭与对端断连回归测试（最新 CI 排队中）
+
+**代码变更：**
+- 提交 23d2a3101c10541e52afaa281543edaa09160003：在收到 SIGINT/SIGTERM 后，先主动关闭 Agent/浏览器 WebSocket，再执行 HTTP Server Shutdown，最后关闭 Store。浏览器客户端关闭时同步取消其 RPC context。
+- 提交 69d2e9b3f3e034af2fe0cc08032e6fd429f03d6c：补齐 shutdown 测试所需的 context 导入；该 SHA 的 Server CI 已通过，Installer Validation 已通过。
+- 提交 a3d1c47b4df7c403308df3ea96063f859df5918d：扩展回归测试，使用真实测试 WebSocket 连接，验证 shutdown 会取消浏览器 RPC context 并关闭连接对端。
+- 提交 d8cf248fc8a3b73af656cfbf6cca5157e99f32c5：修正测试导入顺序；这是当前最新代码 SHA。
+- 先前 23d2a31 的 Server CI 失败原因已定位：测试文件缺少 context 导入（undefined: context），不是生产代码运行失败。该错误已在 69d2e9b 修正。
+
+**CI 状态：**
+- [S5M-Server CI #115（SHA 69d2e9b）](https://github.com/Tony855/S5M-Master/actions/runs/52143003774)：completed / success。
+- [Installer Validation #3485（SHA 69d2e9b）](https://github.com/Tony855/S5M-Master/actions/runs/52143003802)：completed / success。
+- [S5M-Server CI #116（当前 SHA d8cf248）](https://github.com/Tony855/S5M-Master/actions/runs/52143571071)：pending，尚未创建 jobs。
+- [Installer Validation #3486（当前 SHA d8cf248）](https://github.com/Tony855/S5M-Master/actions/runs/52143571103)：queued，尚未完成。
+- 不能将 69d2e9b 的成功结果作为 a3d1c47 或 d8cf248 的验收结果。当前最新 SHA 必须等待自己的两个工作流完成。
+
+**当前结论与边界：**
+- 已实现服务收到停止信号后先关闭 hijacked WebSocket 的生产逻辑；已增加真实连接断开测试。
+- 尚未证明所有 Agent/浏览器连接在高并发、慢 handler、异常写入及长期运行情况下都能有界退出；永久忽略 context 的 RPC handler 仍需独立的资源隔离设计，不能通过提前释放 slot 破坏写入顺序。
+- PostgreSQL restore 持久化 journal、启动恢复协调器、PG17 进程中断测试仍未实现；本轮没有把这项未完成工作包装成“自动恢复”。
+- 本轮未部署、未发布镜像/Release、未操作真实 Agent；仅在 Tony855/S5M-Master 的 dev 分支提交。
