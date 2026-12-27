@@ -2107,3 +2107,10 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 已将模板契约断言改为直接字符串/函数片段检查，避免不必要的复杂正则转义；最终候选代码与 CI 配置 SHA 为 `55df8ef0f3312c6d71764aeeb1e75f35ef158f86`，对应 run `52099180415` 当前 `pending`，等待前序 workflow 结束后执行。
 - `scripts/tests/**` 已加入 Server CI 的 push 与 pull_request paths，确保只修改管理后台测试脚本也会触发该工作流。台账文档提交不改变被测业务代码；最终验收仍以 `55df8ef...` 的完整 CI 结果为准。
 - 本轮未修改 D3 业务实现，不把中间测试脚本失败计为业务回归通过；未合并 main、未修改 PR #674、未发布镜像、未部署或触碰真实 Agent。
+
+
+### 15.14.59 Batch D3：最终前端验收 SHA 已进入 PostgreSQL 17 全量 CI（2026-12-27）
+
+- 最终候选代码与 CI 配置 SHA `55df8ef0f3312c6d71764aeeb1e75f35ef158f86` 对应 run `52099180415` 已由 `pending` 进入 `in_progress`，job `161096219381` 已成功完成初始化、PostgreSQL 服务启动、精确源码 checkout、Go setup 与模块下载；当前正在执行完整 PostgreSQL 17 测试套件。
+- 后续步骤尚未执行：`go vet`、Node.js setup、管理后台 JavaScript 语法检查、两个 Node 契约测试、Python 移动端样式契约、Server build。必须全部成功后才能关闭 D3 页面 CI 验收。
+- 当前 dev HEAD 可能因本台账追加记录而高于被测代码 SHA；本轮仅追加文档，不改变 run `52099180415` 所验证的业务代码树。不得将文档提交 SHA 当作被测代码 SHA。
