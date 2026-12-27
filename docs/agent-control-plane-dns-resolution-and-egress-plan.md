@@ -1262,7 +1262,48 @@ server/internal/app/mihomo_dns_integration_test.go 在 yaml.Marshal 后，变量
 
 - Batch A：静态调用链审计，已完成。
 - Batch B：用户决定跳过，未验证风险接受。
-- Batch C：现在开始，统一 DNS 配置来源与生成逻辑；先审计字段来源、写入/读取调用链、配置合并和 Apply 影响面，再实施统一修改。
+- Batch C：已完成首轮调用链审计并提交统一 DNS 设置实现；当前等待对应单元测试和最新 head SHA 的 CI 验证，未标记完成。
 - Batch D/E/F：保持原顺序；Batch E 的常规单元测试和五项必需 PR CI 仍然执行。Batch B 专用真实 Core 集成 job 不再是门禁。
 
 PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C、Batch D、Batch E 的常规测试与五项 CI，也不改变未经授权不得发布、部署、重启 Agent 或进行真实设备验收的限制。
+
+
+### 15.13 Batch C DNS 配置来源审计与首轮收敛实现（2026-12-27）
+
+#### 15.13.1 审计确认的问题
+
+- 普通 DNS 默认 DoH 上游此前分别硬编码在 `server/internal/app/configgen.go` 和 `server/web/app.js`；前后端各自维护 Cloudflare、Google、Quad9 三条默认地址，存在来源重复。
+- `server/internal/app/handlers.go` 已提供通用 GET/PUT settings API，支持 `bootstrap_dns` 校验和持久化；但管理页面没有读取/修改该字段的界面，且普通 DNS 上游没有对应 Master 设置键。
+- 设备配置编辑器的“DNS 上游服务器”输入框把普通 DNS 默认上游作为每台设备 YAML 草稿字段维护；这与“Master 统一维护默认 DNS 策略”的目标冲突。
+- `BuildConfigForMachineContext` 会先生成基础 YAML 并注入 Bootstrap DNS；`buildNodeConfigCandidateContext` 随后合并设备已保存 YAML，再次执行 DNS 归一化。只改基础生成器无法覆盖已保存 YAML 中的旧 nameserver 或 `rcode://refused`。
+- 通用 settings PUT 已通过 `policyMutationMu` 与 Apply 快照串行化；变更时先设置 Agent 策略待复核门禁，保存后重新计算候选，不会自动覆盖设备 YAML 或自动 Apply。新的 Master DNS 设置复用此生命周期。
+
+#### 15.13.2 统一配置模型
+
+- 普通 DNS 默认加密上游的唯一设置键为 `mihomo_dns_nameservers`，默认值由 `server/internal/mihomodns/dns.go` 集中维护；允许 1–8 个 DoH/DoT/DoQ endpoint，拒绝明文 DNS、凭据和 `#DIRECT` 等出口片段。
+- Bootstrap DNS 继续使用既有唯一键 `bootstrap_dns`，只接受 1–4 个 `tls://` 字面 IP；它只用于解析代理服务器及加密 DNS 上游域名，不作为普通客户端 DNS。
+- `handleGetSettings` 返回两个字段的有效默认值，前端不再复制 DNS provider 默认地址。
+- 有可用 PROXY 时，Master 的普通 nameserver 默认池在候选配置最终合并后覆盖旧设备 YAML 值，并统一追加 `#PROXY`；显式 `nameserver-policy` 仍保留并按既有逻辑追加 `#PROXY`。
+- 没有可用 PROXY 或候选缺少托管 PROXY group 时，普通 nameserver 保持 `rcode://refused`，并移除 nameserver-policy、fallback 和 fallback-filter，不提供 DIRECT/明文回退。
+- 设备配置页不再提供重复的普通 DNS 上游编辑框；TUN、DNS 模块开关和 IPv6 快捷设置继续按设备编辑。
+- 管理员在“系统运维 → 主控 DNS 策略”统一修改普通 DNS 默认上游和 Bootstrap DNS。保存后设备进入待复核状态；管理员仍需按既有流程检查配置并单独 Apply。
+
+#### 15.13.3 已提交的实现与测试
+
+- `server/internal/mihomodns/dns.go`：集中普通 DNS 默认值；新增 DoH/DoT/DoQ 解析校验、有效默认值导出和 `ApplyWithDNSSettings`。
+- `server/internal/app/configgen.go`：基础模板默认 fail-closed；Master DNS 设置注入普通 DNS 默认池；候选在合并已保存设备 YAML 后重新应用 Master DNS 与 Bootstrap DNS。
+- `server/internal/app/handlers.go`：GET 返回两个 DNS 字段的有效默认值；PUT 校验并规范化 `mihomo_dns_nameservers`。
+- `server/web/app.js` 与 `server/web/index.html`：新增 Master DNS 设置读取/保存和管理界面；删除设备级重复 nameserver 快捷编辑。
+- `server/internal/mihomodns/dns_test.go`：新增默认值、加密 endpoint 校验、保存拒绝哨兵被 Master 默认覆盖、显式 policy 保留和无代理 fail-closed 单元测试。
+- `server/internal/app/configgen_test.go`：覆盖设备 YAML 合并后由 Master nameserver 覆盖、Bootstrap 注入、policy 保留和无代理拒绝。
+- `server/internal/app/handlers_test.go`：覆盖 GET 有效默认值、拒绝明文上游、合法设置规范化。
+- `scripts/tests/config-yaml-quick-settings.test.js`：更新前端契约，确保 DNS 默认上游只在 Master 设置维护。
+- 上述代码和测试已提交到治理分支；当前没有本地执行 Go/Node 测试的运行证据。必须以最新 head SHA 的 PR CI 为准。
+
+#### 15.13.4 待验证与边界
+
+- 需要检查 Go 编译、mihomodns 单元测试、配置生成测试、settings handler 测试、前端 quick-settings 回归和五项必需 PR CI。
+- 真实 Mihomo Core 行为属于用户已决定跳过的 Batch B，不得在本节重新标记为通过。
+- 需要检查自定义普通 DNS endpoint 的 hostname 连接是否按 Mihomo `#PROXY` selector 生效；本轮不声称有真实 Core 验证。
+- DNS provider 的可用性、真实 TUN DNS hijack 和真实设备解析仍未验证。
+- 当前 Batch C 状态：首轮实现已提交，测试/CI 待验证；如 CI 失败，先修复再进入 Batch D。
