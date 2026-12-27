@@ -136,11 +136,13 @@ func ensureBootstrapDirectRules(root *yaml.Node, bootstrapResolvers []string) er
 			return fmt.Errorf("Bootstrap DNS 必须使用字面 IP，无法生成直连路由规则")
 		}
 		bits := 128
+		ruleType := "IP-CIDR6"
 		if ipv4 := ip.To4(); ipv4 != nil {
 			ip = ipv4
 			bits = 32
+			ruleType = "IP-CIDR"
 		}
-		rule := fmt.Sprintf("IP-CIDR,%s/%d,DIRECT,no-resolve", ip.String(), bits)
+		rule := fmt.Sprintf("%s,%s/%d,DIRECT,no-resolve", ruleType, ip.String(), bits)
 		if _, ok := existing[rule]; ok {
 			continue
 		}
