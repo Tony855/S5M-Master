@@ -2,6 +2,8 @@ package app
 
 import (
 	"errors"
+	"encoding/json"
+	"sort"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -33,6 +35,112 @@ func writeTemplateProfileError(w http.ResponseWriter, err error) {
 	default:
 		writeErr(w, http.StatusInternalServerError, "模板操作失败")
 	}
+}
+
+
+
+// handleGetMihomoTemplateProfileNodes returns binding/drift information scoped
+// to one Profile. Runtime platform is included so the administrator UI can
+// filter eligible devices without guessing from host OS strings.
+func (a *App) handleGetMihomoTemplateProfileNodes(w http.ResponseWriter, r *http.Request) {
+	id, ok := templateProfileID(r)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "模板 ID 格式无效")
+		return
+	}
+	profile, err := a.store.TemplateProfiles().Get(r.Context(), id)
+	if err != nil {
+		writeTemplateProfileError(w, err)
+		return
+	}
+	settings, err := a.store.GetSettingsContext(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "读取节点授权状态失败")
+		return
+	}
+	type nodeState struct {
+		MachineCode string \`json:"machine_code"\`
+		TemplateID string \`json:"template_id,omitempty"\`
+		TemplateVersion int \`json:"template_version"\`
+		LatestVersion int \`json:"latest_version"\`
+		ConfigSHA256 string \`json:"config_sha256"\`
+		Source string \`json:"source"\`
+		Status string \`json:"status"\`
+		UpdatedAt string \`json:"updated_at"\`
+		RuntimePlatform string \`json:"runtime_platform"\`
+	}
+	bindings := map[string]nodeState{}
+	rows, err := a.store.db.QueryContext(r.Context(), \`
+		SELECT machine_code, COALESCE(template_id, ''), template_version,
+		       config_sha256, source, updated_at
+		FROM node_template_bindings
+	\`)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "读取节点模板状态失败")
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item nodeState
+		if err := rows.Scan(&item.MachineCode, &item.TemplateID, &item.TemplateVersion,
+			&item.ConfigSHA256, &item.Source, &item.UpdatedAt); err != nil {
+			writeErr(w, http.StatusInternalServerError, "解析节点模板状态失败")
+			return
+		}
+		bindings[item.MachineCode] = item
+	}
+	if err := rows.Err(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "遍历节点模板状态失败")
+		return
+	}
+	codes := make([]string, 0)
+	for key, value := range settings {
+		if strings.HasPrefix(key, "agent_machine_") && value != "" && value != settings["agent_token"] {
+			codes = append(codes, strings.TrimPrefix(key, "agent_machine_"))
+		}
+	}
+	sort.Strings(codes)
+	nodeConfigs, err := a.store.ListNodeConfigYAMLContext(r.Context(), codes)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "读取节点配置以检查模板偏差失败")
+		return
+	}
+	out := make([]nodeState, 0, len(codes))
+	for _, code := range codes {
+		item, exists := bindings[code]
+		if !exists {
+			item = nodeState{MachineCode: code, Source: "untracked", Status: "untracked"}
+		}
+		item.LatestVersion = profile.CurrentVersion
+		if item.Source == "independent" {
+			item.Status = "independent"
+		} else if item.TemplateID != "" && item.TemplateID != id {
+			item.Status = "other_template"
+		} else if item.Source == "untracked" {
+			item.Status = "untracked"
+		} else if item.TemplateVersion < profile.CurrentVersion {
+			item.Status = "outdated"
+		} else {
+			item.Status = "current"
+		}
+		if item.TemplateID == id && item.Source != "independent" && item.Source != "untracked" {
+			if yamlText, found := nodeConfigs[code]; !found || hashConfig(yamlText) != item.ConfigSHA256 {
+				item.Status = "drifted"
+			}
+		}
+		var runtime struct {
+			Platform string \`json:"runtime_platform"\`
+		}
+		if raw := strings.TrimSpace(settings["agent_status_"+code]); raw != "" {
+			_ = json.Unmarshal([]byte(raw), &runtime)
+		}
+		item.RuntimePlatform = runtime.Platform
+		out = append(out, item)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"template_id": id, "platform_scope": profile.PlatformScope,
+		"current_version": profile.CurrentVersion, "nodes": out,
+	})
 }
 
 func (a *App) handleListMihomoTemplateProfiles(w http.ResponseWriter, r *http.Request) {

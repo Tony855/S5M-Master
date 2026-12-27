@@ -352,6 +352,14 @@ createApp({
     const dnsSettingsLoadError = ref('');
     let dnsSettingsLoadGeneration = 0;
 
+    const templateProfiles = ref([]);
+    const selectedTemplateID = ref('default');
+    const templateCreateID = ref('');
+    const templateCreateName = ref('');
+    const templateCreatePlatform = ref('any');
+    const templateCreating = ref(false);
+    const templateSelectedNodeCodes = ref([]);
+    const templateBatchResults = ref([]);
     const templateDraftYaml = ref('');
     const templateSavedYaml = ref('');
     const templateCurrentVersion = ref(0);
@@ -1302,31 +1310,62 @@ createApp({
       }
     };
 
+    const templateEligibleNodes = computed(() => {
+      const scope = templateProfiles.value.find(item => item.template_id === selectedTemplateID.value)?.platform_scope || 'any';
+      return templateNodes.value.filter(node => {
+        const agent = agentEntries.value.find(item => item.code === node.machine_code);
+        if (!agent || !agent.authorized) return false;
+        return scope === 'any' || agent.runtimePlatform === scope;
+      });
+    });
     const loadMihomoTemplate = async () => {
       const generation = ++templateLoadGeneration;
       const preserveLocalDraft = templateDraftYaml.value !== templateSavedYaml.value;
       templateLoading.value = true;
       templateLoadError.value = '';
       try {
-        const [templateResult, nodesResult] = await Promise.all([
-          sendBrowserWSControl({ type: 'mihomo.template.get' }),
-          sendBrowserWSControl({ type: 'mihomo.template.nodes.get' })
+        const listResponse = await api('/api/v1/mihomo/templates');
+        const listData = await listResponse.json().catch(() => ({}));
+        if (!listResponse.ok) throw new Error(listData.error || listData.message || '读取模板列表失败');
+        if (!listData || !Array.isArray(listData.templates)) throw new Error('服务器返回的模板列表格式无效');
+        templateProfiles.value = listData.templates;
+        if (!templateProfiles.value.some(item => item.template_id === selectedTemplateID.value)) {
+          selectedTemplateID.value = templateProfiles.value.some(item => item.template_id === 'default')
+            ? 'default' : (templateProfiles.value[0]?.template_id || '');
+        }
+        const id = String(selectedTemplateID.value || '').trim();
+        if (!id) throw new Error('当前没有可管理的模板');
+        const encodedID = encodeURIComponent(id);
+        const [profileResponse, versionsResponse, nodesResponse] = await Promise.all([
+          api('/api/v1/mihomo/templates/' + encodedID),
+          api('/api/v1/mihomo/templates/' + encodedID + '/versions'),
+          api('/api/v1/mihomo/templates/' + encodedID + '/nodes')
         ]);
-        const templateData = templateResult.data || templateResult;
-        const nodesData = nodesResult.data || nodesResult;
-        if (!templateData || typeof templateData.draft_yaml !== 'string' ||
-            !Array.isArray(templateData.versions) || !nodesData || !Array.isArray(nodesData.nodes)) {
-          throw new Error('服务器返回的模板或节点状态格式无效');
-        }
+        const [profile, versions, nodes] = await Promise.all([
+          profileResponse.json().catch(() => ({})),
+          versionsResponse.json().catch(() => ({})),
+          nodesResponse.json().catch(() => ({}))
+        ]);
+        if (!profileResponse.ok) throw new Error(profile.error || profile.message || '读取模板详情失败');
+        if (!versionsResponse.ok) throw new Error(versions.error || versions.message || '读取模板版本失败');
+        if (!nodesResponse.ok) throw new Error(nodes.error || nodes.message || '读取模板节点状态失败');
         if (generation !== templateLoadGeneration) return;
-        if (!preserveLocalDraft) templateDraftYaml.value = templateData.draft_yaml;
-        templateSavedYaml.value = templateData.draft_yaml;
-        templateCurrentVersion.value = Math.max(0, Number(templateData.current_version) || 0);
-        templateVersions.value = templateData.versions;
-        templateNodes.value = nodesData.nodes;
-        if (!templateNodes.value.some(node => node.machine_code === templateSelectedNode.value)) {
-          templateSelectedNode.value = templateNodes.value.length ? templateNodes.value[0].machine_code : '';
+        if (typeof profile.draft_yaml !== 'string' || !Array.isArray(versions.versions) || !Array.isArray(nodes.nodes)) {
+          throw new Error('服务器返回的模板详情、版本或设备状态格式无效');
         }
+        if (!preserveLocalDraft) templateDraftYaml.value = profile.draft_yaml;
+        templateSavedYaml.value = profile.draft_yaml;
+        templateCurrentVersion.value = Math.max(0, Number(profile.current_version) || 0);
+        templateVersions.value = versions.versions;
+        templateNodes.value = nodes.nodes;
+        const eligible = new Set(templateNodes.value.filter(node => {
+          const agent = agentEntries.value.find(item => item.code === node.machine_code);
+          return agent && agent.authorized &&
+            (profile.platform_scope === 'any' || agent.runtimePlatform === profile.platform_scope);
+        }).map(node => node.machine_code));
+        templateSelectedNodeCodes.value = templateSelectedNodeCodes.value.filter(code => eligible.has(code));
+        templateSelectedNode.value = templateSelectedNodeCodes.value[0] || '';
+        templateBatchResults.value = [];
         templateValidation.value = null;
       } catch (error) {
         if (generation === templateLoadGeneration) {
@@ -1338,6 +1377,31 @@ createApp({
       }
     };
 
+    const createMihomoTemplateProfile = async () => {
+      const id = String(templateCreateID.value || '').trim();
+      const name = String(templateCreateName.value || '').trim();
+      if (!id || !name) return showMsg('请填写模板 ID 和名称', 'warning');
+      if (templateCreating.value || templateBusy.value) return;
+      templateCreating.value = true;
+      try {
+        const response = await api('/api/v1/mihomo/templates', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ template_id: id, display_name: name, platform_scope: templateCreatePlatform.value, draft_yaml: '' })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || '创建模板失败');
+        selectedTemplateID.value = id;
+        templateCreateID.value = '';
+        templateCreateName.value = '';
+        await loadMihomoTemplate();
+        showMsg('模板已创建，请编辑并发布首个版本', 'success');
+      } catch (error) {
+        showMsg(error.message || '创建模板失败', 'error');
+      } finally {
+        templateCreating.value = false;
+      }
+    };
+
     const validateMihomoTemplateDraft = async () => {
       const yaml = String(templateDraftYaml.value || '');
       if (!yaml.trim()) return showMsg('模板 YAML 不能为空', 'warning');
@@ -1345,9 +1409,11 @@ createApp({
       templateBusy.value = true;
       templateValidation.value = null;
       try {
-        const result = await sendBrowserWSControl({ type: 'mihomo.template.validate', yaml });
-        const data = result.data || result;
-        if (result.ok === false || data.ok === false) throw new Error(result.error || data.error || '模板校验失败');
+        const response = await api('/api/v1/mihomo/template/validate', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ yaml })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || data.ok === false) throw new Error(data.error || data.message || '模板校验失败');
         templateValidation.value = { ok: true, message: data.message || 'YAML 结构及 S5M 安全策略校验通过' };
         showMsg(templateValidation.value.message, 'success');
       } catch (error) {
@@ -1360,13 +1426,16 @@ createApp({
 
     const saveMihomoTemplateDraft = async () => {
       const yaml = String(templateDraftYaml.value || '');
-      if (!yaml.trim()) return showMsg('模板 YAML 不能为空', 'warning');
+      const id = String(selectedTemplateID.value || '').trim();
+      if (!id || !yaml.trim()) return showMsg('请先选择模板并填写有效 YAML', 'warning');
       if (templateBusy.value) return;
       templateBusy.value = true;
       try {
-        const result = await sendBrowserWSControl({ type: 'mihomo.template.save', yaml });
-        const data = result.data || result;
-        if (result.ok === false || data.ok === false) throw new Error(result.error || data.error || data.message || '保存模板草稿失败');
+        const response = await api('/api/v1/mihomo/templates/' + encodeURIComponent(id) + '/draft', {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ yaml })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || '保存模板草稿失败');
         templateSavedYaml.value = yaml;
         templateValidation.value = null;
         showMsg(data.message || '模板草稿已保存；尚未发布，也不会覆盖任何节点', 'success');
@@ -1380,26 +1449,34 @@ createApp({
 
     const publishMihomoTemplate = async () => {
       const yaml = String(templateDraftYaml.value || '');
-      if (!yaml.trim()) return showMsg('模板 YAML 不能为空', 'warning');
+      const id = String(selectedTemplateID.value || '').trim();
+      if (!id || !yaml.trim()) return showMsg('请先选择模板并填写有效 YAML', 'warning');
       if (templateBusy.value) return;
       try {
         await ElementPlus.ElMessageBox.confirm(
-          '发布会创建新的模板版本，但不会自动覆盖任何 Agent 节点。后续仍需逐台选择节点并明确应用。',
+          '发布会创建新的不可变模板版本，但不会自动覆盖任何 Agent 节点。后续仍需明确选择设备并单独应用。',
           '确认发布模板',
           { type: 'warning', confirmButtonText: '确认发布', cancelButtonText: '取消' }
         );
       } catch (_) { return; }
       templateBusy.value = true;
       try {
-        const validation = await sendBrowserWSControl({ type: 'mihomo.template.validate', yaml });
-        const validationData = validation.data || validation;
-        if (validation.ok === false || validationData.ok === false) throw new Error(validation.error || validationData.error || '模板校验失败');
-        const saved = await sendBrowserWSControl({ type: 'mihomo.template.save', yaml });
-        const savedData = saved.data || saved;
-        if (saved.ok === false || savedData.ok === false) throw new Error(saved.error || savedData.error || savedData.message || '保存模板草稿失败');
-        const result = await sendBrowserWSControl({ type: 'mihomo.template.publish', note: templatePublishNote.value });
-        const data = result.data || result;
-        if (result.ok === false || data.ok === false) throw new Error(result.error || data.error || data.message || '发布模板失败');
+        const validationResponse = await api('/api/v1/mihomo/template/validate', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ yaml })
+        });
+        const validation = await validationResponse.json().catch(() => ({}));
+        if (!validationResponse.ok || validation.ok === false) throw new Error(validation.error || validation.message || '模板校验失败');
+        const saveResponse = await api('/api/v1/mihomo/templates/' + encodeURIComponent(id) + '/draft', {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ yaml })
+        });
+        const saved = await saveResponse.json().catch(() => ({}));
+        if (!saveResponse.ok) throw new Error(saved.error || saved.message || '保存模板草稿失败');
+        const response = await api('/api/v1/mihomo/templates/' + encodeURIComponent(id) + '/publish', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ note: templatePublishNote.value })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || '发布模板失败');
         templateSavedYaml.value = yaml;
         templateValidation.value = { ok: true, message: '模板校验通过' };
         showMsg(data.message || ('模板 v' + data.version + ' 已发布'), 'success');
@@ -1411,31 +1488,50 @@ createApp({
       }
     };
 
+    const toggleTemplateNodeSelection = (code, checked) => {
+      const key = String(code || '').trim();
+      const selected = new Set(templateSelectedNodeCodes.value);
+      if (checked) selected.add(key); else selected.delete(key);
+      templateSelectedNodeCodes.value = Array.from(selected);
+      templateSelectedNode.value = templateSelectedNodeCodes.value[0] || '';
+    };
+    const selectAllTemplateNodes = () => {
+      templateSelectedNodeCodes.value = templateEligibleNodes.value.map(node => node.machine_code);
+      templateSelectedNode.value = templateSelectedNodeCodes.value[0] || '';
+    };
+    const clearTemplateNodeSelection = () => {
+      templateSelectedNodeCodes.value = [];
+      templateSelectedNode.value = '';
+    };
+
     const applyMihomoTemplateToNode = async (version) => {
-      const code = String(templateSelectedNode.value || '').trim();
+      const codes = templateSelectedNodeCodes.value.slice();
       const targetVersion = Number(version);
-      if (!code) return showMsg('请先选择已授权的 Agent 节点', 'warning');
+      const id = String(selectedTemplateID.value || '').trim();
+      if (!id || !codes.length) return showMsg('请至少选择一台符合模板平台范围的已授权设备', 'warning');
       if (!Number.isInteger(targetVersion) || targetVersion < 1) return showMsg('请选择有效的模板版本', 'warning');
       if (templateBusy.value) return;
       try {
         await ElementPlus.ElMessageBox.confirm(
-          '即将使用模板 v' + targetVersion + ' 覆盖节点 ' + code + ' 的当前配置。原配置会备份，Agent 将在后续同步中获取新配置。',
-          '确认应用模板',
-          { type: 'warning', confirmButtonText: '确认应用', cancelButtonText: '取消' }
+          '即将使用模板 ' + id + ' v' + targetVersion + ' 覆盖已选择的 ' + codes.length + ' 台设备。每台设备独立创建 Apply V2 Generation；单台失败不会影响其他设备。',
+          '确认批量应用模板',
+          { type: 'warning', confirmButtonText: '确认批量应用', cancelButtonText: '取消' }
         );
       } catch (_) { return; }
       templateBusy.value = true;
+      templateBatchResults.value = [];
       try {
-        const result = await sendBrowserWSControl({
-          type: 'mihomo.template.apply', machine_code: code,
-          template_version: targetVersion, confirm: true
+        const response = await api('/api/v1/mihomo/templates/' + encodeURIComponent(id) + '/apply-batch', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ machine_codes: codes, version: targetVersion, confirm: true })
         });
-        const data = result.data || result;
-        if (result.ok === false || data.ok === false) throw new Error(result.error || data.error || data.message || '应用模板失败');
-        showMsg(data.message || ('模板 v' + targetVersion + ' 已提交给节点 ' + code), 'success');
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || '批量应用模板请求失败');
+        templateBatchResults.value = Array.isArray(data.results) ? data.results : [];
+        showMsg('批量 Apply 已处理：成功 ' + (Number(data.succeeded_count) || 0) + ' 台，失败 ' + (Number(data.failed_count) || 0) + ' 台', Number(data.failed_count) > 0 ? 'warning' : 'success');
         await loadMihomoTemplate();
       } catch (error) {
-        showMsg(error.message || '应用模板失败', 'error');
+        showMsg(error.message || '批量应用模板失败', 'error');
       } finally {
         templateBusy.value = false;
       }
@@ -1468,30 +1564,31 @@ createApp({
 
     const deleteMihomoTemplateVersion = async (version) => {
       const targetVersion = Number(version);
-      if (!Number.isInteger(targetVersion) || targetVersion < 1) return;
+      const id = String(selectedTemplateID.value || '').trim();
+      if (!id || !Number.isInteger(targetVersion) || targetVersion < 1) return;
       if (targetVersion === templateCurrentVersion.value) return showMsg('不能删除当前发布版本；请先发布新版本', 'warning');
       if (templateBusy.value) return;
       try {
         await ElementPlus.ElMessageBox.confirm(
-          '确定删除历史模板版本 v' + targetVersion + '？仍被节点绑定的版本无法删除。',
+          '确定删除模板 ' + id + ' 的历史版本 v' + targetVersion + '？仍被设备绑定的版本无法删除。',
           '确认删除模板版本',
           { type: 'warning', confirmButtonText: '删除版本', cancelButtonText: '取消' }
         );
       } catch (_) { return; }
       templateBusy.value = true;
       try {
-        const result = await sendBrowserWSControl({ type: 'mihomo.template.delete', version: String(targetVersion) });
-        if (result.ok === false) throw new Error(result.error || '删除模板版本失败');
-        showMsg(result.message || ('模板历史版本 v' + targetVersion + ' 已删除'), 'success');
+        const response = await api('/api/v1/mihomo/templates/' + encodeURIComponent(id) + '/versions/' + targetVersion, { method: 'DELETE' });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || '删除模板版本失败');
+        showMsg(data.message || ('模板历史版本 v' + targetVersion + ' 已删除'), 'success');
         await loadMihomoTemplate();
       } catch (error) {
-        const bound = Array.isArray(error.bound_nodes) && error.bound_nodes.length
-          ? '；仍绑定节点：' + error.bound_nodes.join('、') : '';
-        showMsg((error.message || '删除模板版本失败') + bound, 'error');
+        showMsg(error.message || '删除模板版本失败', 'error');
       } finally {
         templateBusy.value = false;
       }
     };
+
 
     const downloadBackup = async () => {
       try {
@@ -2810,6 +2907,7 @@ createApp({
       hostIsolationDialog, hostIsolationMachineCode, hostIsolationLoading, hostIsolationSaving, hostIsolationRetrying, hostIsolationError, hostIsolationState, hostIsolationInput, hostIsolationAudit, hostIsolationParsed, openAgentHostIsolation, saveAgentHostIsolation, retryAgentHostIsolation,
       systemLogs, loadingSystemLogs, restoringBackup, loadSystemLogs, downloadBackup, restoreBackup,
       dnsBootstrapResolversText, dnsDefaultResolversText, dnsSettingsLoading, dnsSettingsSaving, dnsSettingsLoadError, loadDnsSettings, saveDnsSettings,
+      templateProfiles, selectedTemplateID, templateCreateID, templateCreateName, templateCreatePlatform, templateCreating, templateSelectedNodeCodes, templateBatchResults, templateEligibleNodes, toggleTemplateNodeSelection, selectAllTemplateNodes, clearTemplateNodeSelection, createMihomoTemplateProfile,
       templateDraftYaml, templateSavedYaml, templateCurrentVersion, templateVersions, templateNodes, templateSelectedNode,
       templatePublishNote, templateLoading, templateBusy, templateLoadError, templateValidation,
       loadMihomoTemplate, validateMihomoTemplateDraft, saveMihomoTemplateDraft, publishMihomoTemplate,

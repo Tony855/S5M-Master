@@ -2052,3 +2052,13 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 首轮 PostgreSQL 17 测试发现批量成功路径的 fixture 复用了 Rollback 测试的最小历史 YAML（仅含 `log-level`），不满足当前强制 Mihomo DNS 安全策略，因此服务端正确拒绝该模板；测试预期成功的前提不成立。
 - 已将批量测试的 default Profile v7 fixture 替换为仓库现有且通过安全校验的 `defaultMihomoTemplate`，不修改生产校验逻辑、不降低 DNS/模板安全要求。部分失败设备仍使用“缺少已批准配置”作为独立失败场景。
 - 修正代码将与台账通过一次 Git tree/commit 批量提交；后续以修正后的最终 SHA 对应 PostgreSQL 17、Vet、Build 完整 CI 作为 D3 API 验收依据。旧中间 SHA 的失败不作为最终代码结论。
+
+
+### 15.14.53 Batch D3：Profile REST 管理页面与平台筛选、显式多设备选择（2026-12-27）
+
+- 已确认 D3 API 批量 Apply 最终 SHA `afcd49766832ebab7403934f466c7b5dedc8853c` 的 Server CI run `52096482735` 完整成功，PostgreSQL 17、Vet、Build 全部通过。
+- 新增 Profile-scoped `GET /api/v1/mihomo/templates/{templateID}/nodes`，返回模板绑定/偏离状态及 Agent runtime platform，供前端按模板平台范围筛选；不依赖浏览器 WebSocket 推送设备清单。
+- 管理页面模板列表、模板详情、版本列表、节点状态、创建模板、保存草稿、发布版本、校验、删除历史版本及批量 Apply 已迁移到 Bearer-auth REST API。
+- 前端新增模板选择和创建入口；按 `any/linux_container/routeros_container` 平台范围筛选已授权设备；支持全选/清空/逐台勾选，并显示批量 Apply 每台设备的 accepted/failed、Generation、request ID 或错误原因。仍需管理员明确二次确认，不会自动向未选设备推送。
+- 本批尚待完成：Profile-scoped nodes API PostgreSQL 集成测试、前端静态/交互回归；模板回滚目前仍沿用旧 WebSocket RPC，需评估并迁移到 Profile REST API；随后完整 Server CI。
+- 本轮只改 dev；PR #674 仍保持 Open/Draft，未合并 main、未发布镜像、未部署或触碰真实 Agent。

@@ -583,6 +583,25 @@
             <span>Mihomo 模板管理</span>
             <el-button size="small" @click="loadMihomoTemplate" :loading="templateLoading" :disabled="templateBusy">刷新模板与节点状态</el-button>
           </div>
+          <div class="template-node-toolbar" style="margin:12px 0;flex-wrap:wrap;">
+            <el-select v-model="selectedTemplateID" filterable placeholder="选择模板" aria-label="选择 Mihomo 模板" style="min-width:220px;" :disabled="templateBusy" @change="loadMihomoTemplate">
+              <el-option v-for="profile in templateProfiles" :key="profile.template_id" :label="profile.display_name + '（' + profile.template_id + '）'" :value="profile.template_id" />
+            </el-select>
+            <span class="section-hint">平台范围：{{ (templateProfiles.find(item => item.template_id === selectedTemplateID) || {}).platform_scope || '—' }}</span>
+          </div>
+          <details class="node-config-section" style="margin-bottom:14px;">
+            <summary><span>创建模板</span><small>独立模板 ID、名称和平台范围</small></summary>
+            <div class="node-config-section-body" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;">
+              <el-input v-model="templateCreateID" maxlength="64" placeholder="模板 ID，例如 linux-standard" aria-label="新模板 ID" />
+              <el-input v-model="templateCreateName" maxlength="128" placeholder="模板显示名称" aria-label="新模板名称" />
+              <el-select v-model="templateCreatePlatform" aria-label="新模板平台范围">
+                <el-option label="所有平台" value="any" />
+                <el-option label="Linux Container" value="linux_container" />
+                <el-option label="RouterOS Container" value="routeros_container" />
+              </el-select>
+              <el-button type="primary" :loading="templateCreating" :disabled="templateCreating || templateBusy" @click="createMihomoTemplateProfile">创建模板</el-button>
+            </div>
+          </details>
           <p class="import-note">模板发布只创建新的版本，不会自动覆盖节点。需要更新节点时，请在下方明确选择目标节点和模板版本后单独应用。Master 只执行 YAML 结构与 S5M 安全策略校验，Mihomo 内核由 Agent 在应用配置时独立校验。</p>
           <div v-if="templateLoadError" class="empty-state error-state" role="alert">
             {{ templateLoadError }}
@@ -623,7 +642,7 @@
                 <small>{{ version.created_at }}</small>
               </div>
               <div class="template-version-actions">
-                <el-button size="small" type="primary" plain :disabled="templateBusy || !templateSelectedNode" @click="applyMihomoTemplateToNode(version.version)">应用到所选节点</el-button>
+                <el-button size="small" type="primary" plain :disabled="templateBusy || !templateSelectedNodeCodes.length || !templateEligibleNodes.length" @click="applyMihomoTemplateToNode(version.version)">批量应用到已选设备（{{ templateSelectedNodeCodes.length }}）</el-button>
                 <el-button size="small" type="danger" plain :disabled="templateBusy || version.version === templateCurrentVersion" @click="deleteMihomoTemplateVersion(version.version)">删除历史版本</el-button>
               </div>
             </article>
@@ -632,25 +651,37 @@
 
         <section class="card-panel">
           <div class="card-title">节点模板状态与恢复</div>
-          <div class="template-node-toolbar">
-            <el-select v-model="templateSelectedNode" :disabled="templateBusy" filterable clearable placeholder="选择已授权 Agent 节点" aria-label="模板操作目标节点">
-              <el-option v-for="node in templateNodes" :key="node.machine_code" :label="node.machine_code" :value="node.machine_code" />
-            </el-select>
-            <el-button type="warning" plain :disabled="templateBusy || !templateSelectedNode" @click="rollbackMihomoNodeTemplate">恢复最近一次配置备份</el-button>
+          <div class="template-node-toolbar" style="flex-wrap:wrap;">
+            <el-button size="small" @click="selectAllTemplateNodes" :disabled="templateBusy || !templateEligibleNodes.length">全选符合平台范围的设备</el-button>
+            <el-button size="small" @click="clearTemplateNodeSelection" :disabled="templateBusy || !templateSelectedNodeCodes.length">清空选择</el-button>
+            <span class="section-hint">已选择 {{ templateSelectedNodeCodes.length }} 台；符合平台范围且已授权 {{ templateEligibleNodes.length }} 台</span>
+            <el-button type="warning" plain :disabled="templateBusy || !templateSelectedNode" @click="rollbackMihomoNodeTemplate">恢复所选设备最近一次配置备份</el-button>
           </div>
-          <div v-if="!templateNodes.length" class="empty-state">当前没有已授权的 Agent 节点。</div>
+          <div v-if="!templateEligibleNodes.length" class="empty-state">当前没有符合此模板平台范围的已授权设备。</div>
           <div v-else class="template-node-list">
-            <div v-for="node in templateNodes" :key="node.machine_code" class="template-node-row" :class="{ 'is-selected': templateSelectedNode === node.machine_code }">
-              <button type="button" class="template-node-select" @click="templateSelectedNode = node.machine_code" :aria-pressed="templateSelectedNode === node.machine_code">
+            <div v-for="node in templateEligibleNodes" :key="node.machine_code" class="template-node-row" :class="{ 'is-selected': templateSelectedNodeCodes.includes(node.machine_code) }">
+              <el-checkbox :model-value="templateSelectedNodeCodes.includes(node.machine_code)" :disabled="templateBusy" @change="checked => toggleTemplateNodeSelection(node.machine_code, checked)">
                 <strong>{{ node.machine_code }}</strong>
-                <code>{{ node.machine_code }}</code>
-              </button>
+              </el-checkbox>
               <div class="template-node-meta">
                 <el-tag size="small" :type="node.status === 'current' ? 'success' : (node.status === 'drifted' ? 'danger' : (node.status === 'outdated' ? 'warning' : 'info'))">
-                  {{ node.status === 'current' ? '当前版本' : (node.status === 'outdated' ? '版本落后' : (node.status === 'drifted' ? '配置已偏离' : (node.status === 'independent' ? '独立配置' : '未纳入模板管理'))) }}
+                  {{ node.status === 'current' ? '当前版本' : (node.status === 'outdated' ? '版本落后' : (node.status === 'drifted' ? '配置已偏离' : (node.status === 'independent' ? '独立配置' : (node.status === 'other_template' ? '绑定其他模板' : '未纳入模板管理')))) }}
                 </el-tag>
+                <span>平台：{{ node.runtime_platform || '未知' }}</span>
                 <span>绑定版本：{{ node.template_version > 0 ? 'v' + node.template_version : '—' }}</span>
                 <span>最新版本：{{ node.latest_version > 0 ? 'v' + node.latest_version : '—' }}</span>
+              </div>
+            </div>
+          </div>
+          <div v-if="templateBatchResults.length" class="template-node-list" style="margin-top:14px;">
+            <div class="subsection-heading">最近一次批量 Apply 结果</div>
+            <div v-for="item in templateBatchResults" :key="item.machine_code" class="template-node-row">
+              <strong>{{ item.machine_code }}</strong>
+              <div class="template-node-meta">
+                <el-tag size="small" :type="item.status === 'accepted' ? 'success' : 'danger'">{{ item.status === 'accepted' ? '已创建 Apply Generation' : '应用失败' }}</el-tag>
+                <span v-if="item.generation">Generation：{{ item.generation }}</span>
+                <span v-if="item.request_id">请求：{{ item.request_id }}</span>
+                <span v-if="item.error">{{ item.error }}</span>
               </div>
             </div>
           </div>
