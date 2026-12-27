@@ -1677,41 +1677,41 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 
 ### 本轮 CI 失败定位
 
-- Installer Validation run \`52119272602\`（HEAD \`e961e131\`）中，Agent Runtime Job 已通过；原生 Server installer Job 在 \`scripts/tests/dashboard-telemetry-freshness.test.js\` 的旧断言处失败。
-- S5M-Server CI run \`52119225022\`（HEAD \`ac16d8a\`）的 PostgreSQL 17 全套 Go 测试及 \`go vet\` 已通过；失败发生在 \`scripts/tests/admin-page-response-contracts.test.js:297\`。
-- 两处失败都源于测试仍要求旧版内联 \`some()/map()\` 扫描实现，而当前产品代码已经提取 \`expireStaleAgentEntries\` 单遍辅助函数。测试与实现不一致，不能据此认定心跳过期业务逻辑失败。
+- Installer Validation run `52119272602`（HEAD `e961e131`）中，Agent Runtime Job 已通过；原生 Server installer Job 在 `scripts/tests/dashboard-telemetry-freshness.test.js` 的旧断言处失败。
+- S5M-Server CI run `52119225022`（HEAD `ac16d8a`）的 PostgreSQL 17 全套 Go 测试及 `go vet` 已通过；失败发生在 `scripts/tests/admin-page-response-contracts.test.js:297`。
+- 两处失败都源于测试仍要求旧版内联 `some()/map()` 扫描实现，而当前产品代码已经提取 `expireStaleAgentEntries` 单遍辅助函数。测试与实现不一致，不能据此认定心跳过期业务逻辑失败。
 - 原生安装验证的其他安装器、凭据恢复、ShellCheck、Agent Runtime 检查在对应 Job 日志中已执行通过；但整个 Job 因前端契约失败仍判定失败。
 
 ### 已实施修正
 
-- \`scripts/tests/dashboard-telemetry-freshness.test.js\`：移除针对旧定时器实现的断言，改为检查单遍辅助函数、当前快照捕获、无变化时不替换数组，以及 Dashboard 超时规则和 revision 失效逻辑。
-- \`scripts/tests/admin-page-response-contracts.test.js\`：改为检查 \`expireStaleAgentEntries\` 的单遍实现和定时器委托调用，不再要求已废弃的内联扫描。
+- `scripts/tests/dashboard-telemetry-freshness.test.js`：移除针对旧定时器实现的断言，改为检查单遍辅助函数、当前快照捕获、无变化时不替换数组，以及 Dashboard 超时规则和 revision 失效逻辑。
+- `scripts/tests/admin-page-response-contracts.test.js`：改为检查 `expireStaleAgentEntries` 的单遍实现和定时器委托调用，不再要求已废弃的内联扫描。
 - 最新测试文件 Blob：
-  - dashboard telemetry test：\`5743563c3d303a852b011c5d8e7524f12b2cb4e4\`
-  - admin response contract test：\`3a13aaa831bcb687f54afd6c8130dbd91ee56264\`
+  - dashboard telemetry test：`5743563c3d303a852b011c5d8e7524f12b2cb4e4`
+  - admin response contract test：`3a13aaa831bcb687f54afd6c8130dbd91ee56264`
 - 本轮连续修正提交：
-  - \`0bb70f2551511fd030ea62dda6c5d06e31f51d24\`
-  - \`437e97ff655c85e501a4e11e93622586e2acbe59\`
-  - \`74f454f9152a6bbb81112abb9d31aeedc52cb3f6\`
-  - \`72dc968f64d5761ec83d8731b497cee6a85faf43\`
-- 最新 \`dev\` HEAD：\`72dc968f64d5761ec83d8731b497cee6a85faf43\`。
-- 最新 HEAD 的 Installer Validation run \`52119906847\` 与 S5M-Server CI run \`52119906797\` 已创建，但检查时均为 pending 且尚无 Job；不能记为通过。
+  - `0bb70f2551511fd030ea62dda6c5d06e31f51d24`
+  - `437e97ff655c85e501a4e11e93622586e2acbe59`
+  - `74f454f9152a6bbb81112abb9d31aeedc52cb3f6`
+  - `72dc968f64d5761ec83d8731b497cee6a85faf43`
+- 最新 `dev` HEAD：`72dc968f64d5761ec83d8731b497cee6a85faf43`。
+- 最新 HEAD 的 Installer Validation run `52119906847` 与 S5M-Server CI run `52119906797` 已创建，但检查时均为 pending 且尚无 Job；不能记为通过。
 - 较早的 SHA 运行仍有在途任务，它们不能替代最新 SHA 的验证。
 
 ### CSS 重复选择器处理结论
 
 - 本轮重新读取两份 CSS，Blob SHA 未变化：
-  - \`server/web/app.css\`：\`6bd71576c40ff657e427b19a464921a11a21c8df\`
-  - \`server/web/admin-theme.css\`：\`1c01a07d8ad0a90e205d4002de80ff093d751606\`
+  - `server/web/app.css`：`6bd71576c40ff657e427b19a464921a11a21c8df`
+  - `server/web/admin-theme.css`：`1c01a07d8ad0a90e205d4002de80ff093d751606`
 - 对两文件规则块进行补充扫描：未发现整段 selector + declaration 完全相同的规则块；重复选择器主要是同一选择器在不同断点、主题和后续覆盖层中重复声明，并非可直接删除的完全重复块。
 - 补充扫描至少发现 70 组跨文件同名选择器存在不同属性值；该统计口径与前轮 87 个属性差异候选不同，不能混用或将其认定为 70/87 个真实视觉缺陷。
-- 已确认的高风险选择器仍包括 \`.top-bar\`、\`.aside\`、\`.aside .el-menu-item\`、\`.instance-row\`、\`.group-tab\`、\`.main\`、\`.logo\` 等。
+- 已确认的高风险选择器仍包括 `.top-bar`、`.aside`、`.aside .el-menu-item`、`.instance-row`、`.group-tab`、`.main`、`.logo` 等。
 - 浏览器连接仍无法取得 originating browser context，因此目前无法读取实际 DOM/computed style。为避免破坏四主题和响应式布局，本轮没有盲目删除或移动 CSS 声明；CSS 清理仍未完成。
 - 浏览器工具返回：需要在带已连接扩展的原始浏览器上下文中打开 ChatGPT 后重试。这是当前验收环境阻塞，不是后台产品故障。
 
 ### 更新后的按序剩余工作
 
-1. **P0 最新 SHA CI 闭环**：跟踪 \`72dc968\` 对应的 Installer Validation 与 S5M-Server CI；若失败，按实际失败步骤继续修正，并在最终 SHA 上完整通过。
+1. **P0 最新 SHA CI 闭环**：跟踪 `72dc968` 对应的 Installer Validation 与 S5M-Server CI；若失败，按实际失败步骤继续修正，并在最终 SHA 上完整通过。
 2. **P1 CSS 级联整理**：先建立 selector / media / specificity / source-order 冲突矩阵；取得浏览器上下文后逐页采集 computed style，再批量合并有证据支持的规则。禁止按重复计数直接删规则。
 3. **P1 后台首屏性能**：浏览器网络瀑布和 Performance trace 分别测量 ticket、WebSocket 握手、首个页面 RPC、Vue 首次渲染；确认瓶颈后再改串行链路。
 4. **P1 六页面、四主题、多视口验收**：桌面、平板、手机逐页检查布局、横向溢出、交互、焦点、对话框和表格。
@@ -1720,9 +1720,9 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 
 ### 授权与执行边界更新
 
-- 用户本轮明确要求“台帐哪些没修复的全部按顺序修复并做好记录”，并结合此前“根据台帐记录继续修复代码”的授权，现已明确授权继续在 \`dev\` 修改相关产品代码和测试。
+- 用户本轮明确要求“台帐哪些没修复的全部按顺序修复并做好记录”，并结合此前“根据台帐记录继续修复代码”的授权，现已明确授权继续在 `dev` 修改相关产品代码和测试。
 - 早期台帐中“等待用户明确授权后才可修改代码”的旧状态由本条授权更新，不再作为当前阻塞。
-- 继续只在 \`Tony855/S5M-Master\` 的 \`dev\` 分支开发；不主动合并 \`main\`，不执行发布、GHCR push、部署或服务重启。
+- 继续只在 `Tony855/S5M-Master` 的 `dev` 分支开发；不主动合并 `main`，不执行发布、GHCR push、部署或服务重启。
 - 所有 CI 结论必须绑定准确 SHA；未取得浏览器和设备规模实测数据前，不虚报视觉验收或性能收益。
 
 **本轮结论：已依据 CI 实际失败日志修正两份过时回归契约；最新 SHA 的两条 CI 尚未启动 Job，修正仍待验证。CSS 规则尚未修改，原因是当前缺少真实 DOM/computed-style 证据，直接删除会有破坏主题和断点布局的风险。**
@@ -1730,8 +1730,69 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 
 ### 第二十七轮追加核对（台帐回读前）
 
-- 对最新产品代码 SHA \`72dc968f64d5761ec83d8731b497cee6a85faf43\` 的两份测试契约与 \`app.js\` 进行正则级静态匹配复核，7 项检查全部匹配；这只是源码契约复核，不替代 Node 测试或 CI。
-- 最新产品代码 SHA 的 S5M-Server CI run \`52119906797\` 检查时仍为 pending、无 Job；对应 Installer Validation run \`52119906847\` 因后续提交触发并发取消。最新文档提交 SHA \`542b0ff9720f3e786ad671a2bf0d5d4c6a63530c\` 的 Installer Validation run \`52120027688\` 也仍为 pending、无 Job。
+- 对最新产品代码 SHA `72dc968f64d5761ec83d8731b497cee6a85faf43` 的两份测试契约与 `app.js` 进行正则级静态匹配复核，7 项检查全部匹配；这只是源码契约复核，不替代 Node 测试或 CI。
+- 最新产品代码 SHA 的 S5M-Server CI run `52119906797` 检查时仍为 pending、无 Job；对应 Installer Validation run `52119906847` 因后续提交触发并发取消。最新文档提交 SHA `542b0ff9720f3e786ad671a2bf0d5d4c6a63530c` 的 Installer Validation run `52120027688` 也仍为 pending、无 Job。
 - 两条旧 SHA 在途任务尚未结束，不能将旧 SHA 的状态替代最新 SHA 的验证。
-- CSS 补充盘点：\`app.css\` 当前有 40 个 \`@media\` 块，\`admin-theme.css\` 有 16 个；重复较多的断点包括 760px（两种空格写法分别存在）。相同媒体条件分散出现并不自动等于可安全合并，必须保留源顺序并核对交叉选择器。
-- 台帐本轮提交：\`542b0ff9720f3e786ad671a2bf0d5d4c6a63530c\`；Blob：\`0b5f73ce6ab4efed879380c78c61c5709e5b66a7\`。该提交只记录状态，不包含 CSS 产品修复。
+- CSS 补充盘点：`app.css` 当前有 40 个 `@media` 块，`admin-theme.css` 有 16 个；重复较多的断点包括 760px（两种空格写法分别存在）。相同媒体条件分散出现并不自动等于可安全合并，必须保留源顺序并核对交叉选择器。
+- 台帐本轮提交：`542b0ff9720f3e786ad671a2bf0d5d4c6a63530c`；Blob：`0b5f73ce6ab4efed879380c78c61c5709e5b66a7`。该提交只记录状态，不包含 CSS 产品修复。
+
+
+## 第二十八轮集中批量修复：CSS 安全去重与最新 CI 收敛（2026-12-27）
+
+### 本轮 CSS 实际修复
+
+在前轮静态级联审计基础上，仅清理能够证明被后续同级声明取代的重复声明，不按 selector 重复次数盲目合并：
+
+- 文件：\`server/web/app.css\`
+- 原 Blob：\`6bd71576c40ff657e427b19a464921a11a21c8df\`
+- 第一批 CSS 清理提交：\`f73afba567966fff021d130bdfb218b6b256d9bd\`
+- 清理后的最终 Blob：\`3f9149cecc36098b2f9469ee84738d907e63e0f4\`
+- 最终 CSS 清理提交：\`25c2b1855cf04dca078e844f6410d7f980346b7a\`
+- 删除 33 处重复声明。筛选条件为相同 selector、相同 at-rule/media 上下文、相同 property、相同 value，并且其后第一个同属性声明仍为相同值；若中间出现不同值则保留，避免破坏 fallback。
+- 删除清理后仅剩空内容的 2 个样式规则块。
+- 清理后复扫：\`app.css\` 与 \`admin-theme.css\` 在相同 selector + 相同 at-rule 上下文内，没有剩余符合该安全条件的完全相同属性声明候选。
+- \`admin-theme.css\` 未修改，Blob 仍为 \`1c01a07d8ad0a90e205d4002de80ff093d751606\`。
+- 静态复核：CSS 大括号平衡；没有空规则块；焦点可见、减少动态效果、移动导航、代理弹窗和表格等既有静态契约仍在。
+- 本次只清理明确冗余声明；没有宣称全部重复 selector 或跨文件主题覆盖问题已解决。
+
+### 剩余 CSS 级联风险口径
+
+对清理后的两份样式表按 selector 和属性值重新汇总：
+
+- 70 个跨文件同名 selector 至少有一个属性值集合不同。
+- 对应 180 组 selector/property 组合存在不同值。
+- 该统计合并了不同媒体上下文中的声明，是静态候选数量，不代表 180 个真实视觉缺陷，也不能与前轮 87 个 selector / 414 个声明配对口径直接相减。
+- 高风险仍集中于 \`.aside\`、\`.logo\`、\`.main\`、\`.top-bar\`、\`.instance-row\`、\`.instance-actions\`、\`.stat-card\`、\`.card-panel\`、\`.group-tab\`。
+- 尚未取得真实浏览器 DOM/computed style；因此主题文件中有意覆盖基础样式的部分仍需运行时裁定，不继续机械删除。
+
+### 本轮 CI 结果
+
+针对最终 CSS 代码 SHA \`25c2b1855cf04dca078e844f6410d7f980346b7a\`：
+
+- Installer Validation run \`52120853612\`：**completed / success**。
+  - Native S5M-Server installer：success，42 steps。
+  - S5M-Agent runtime：success，13 steps。
+  - Local PostgreSQL 17 test runner：success，11 steps。
+  - 原生安装 Job 的 Admin UI stylesheet contract、嵌入式 JavaScript syntax、Server build、Go tests、Agent list handler benchmarks 均通过。
+- S5M-Server CI run \`52120853541\`：记录时仍为 in progress；完整 PostgreSQL 17 test suite 正在执行，尚未有失败步骤。必须继续跟踪最终结果。
+- 前一 CSS 提交 SHA \`f73afba567966fff021d130bdfb218b6b256d9bd\` 的 S5M-Server CI run \`52120800512\`：completed / success。
+- 既有产品代码 SHA \`72dc968f64d5761ec83d8731b497cee6a85faf43\` 的 S5M-Server CI run \`52119906797\`：completed / success。
+- 上述不同 SHA 的成功结果分别记录，不互相替代；\`25c2b18\` 的 S5M-Server CI 仍需最终通过。
+
+### 更新后的剩余总工作包
+
+1. **P0：最新 SHA 的 S5M-Server CI 闭环**：完成 PostgreSQL 17 全套测试、go vet、前端语法/契约测试和构建；若失败按日志修复。
+2. **P1：CSS 运行时级联裁定**：70 个 selector / 180 个 selector-property 差异组合逐步按主题、断点和 source order 核实；只修复确认有问题的覆盖。
+3. **P1：后台首屏性能实测**：需要可用的浏览器会话与登录态，采集 ticket、WebSocket 握手、首个页面 RPC、Vue 渲染的网络瀑布和 Performance trace。源码显示首屏页面快照在 WebSocket onopen 后发起，存在串行等待候选，但没有浏览器测量前不改该协议链路。
+4. **P1：六页面 × 四主题 × 多视口验收**：逐页检查桌面、平板、手机布局、交互、焦点、弹窗、表格和横向溢出。
+5. **P1：30/100/500/1000 台设备规模测试**：测量 CPU、内存、心跳/遥测处理、列表渲染、事件循环延迟和 WebSocket 稳定性。
+6. **P2：其他产品修复**：只对可复现、有代码证据的问题集中批量处理；不重复已完成的索引缓存和心跳单遍优化，不增加无依据的缓存或功能。
+
+### 当前分支与执行边界
+
+- 本轮代码只修改 \`server/web/app.css\`，没有改业务 API、WebSocket 协议或 Agent/Server 业务逻辑。
+- 继续只在 \`Tony855/S5M-Master\` 的 \`dev\` 分支；不合并 \`main\`，不发布、推送镜像、部署或重启服务。
+- 浏览器扩展当前仍无法取得 originating browser context；浏览器验收和真实性能数据仍属环境阻塞，不冒充已完成。
+- 不使用单一百分比表达全部进度；代码修复、CI、浏览器验收和规模测试分别核算。
+
+**本轮结论：CSS 第一批 33 处可证明冗余声明已实际清理，Installer Validation 在最终 CSS SHA 上全部通过；S5M-Server CI 仍在执行。跨文件 CSS 主题覆盖、浏览器实测和设备规模测试仍未完成。**
