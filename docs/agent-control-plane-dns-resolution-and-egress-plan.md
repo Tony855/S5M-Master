@@ -1946,3 +1946,14 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 上述新增测试尚未取得 CI 结果；最新精确代码 SHA `6b73e8200f004ddfb0bcacd853d375b196b0c777` 对应 Server CI 必须完整通过 PostgreSQL 17、go vet、build 后才能记为验证通过。
 - 授权 revision/撤权竞态、数据库 commit failure、Failure Receipt 清除后恢复及 Locked 生命周期仍为 D2 剩余专项。
 - 最新代码只在 dev；未合并 main、未改 PR #674 base/head、未发布镜像、未部署或触碰真实 Agent。
+
+
+### 15.14.43 Batch D2：CI 持续状态复核与剩余测试边界收敛（2026-12-27）
+
+- 本轮重新读取 dev 分支、两条精确 SHA 的 Server CI、Rollback V2 实现及测试文件。dev 当前 HEAD 仍为台账提交前后同一 SHA：`d5ddd7382e52db32c5628cb7e445db2e437af4c1`；本轮未产生新的业务代码提交。
+- `dbcd5bf286767dad3569836486a4fd13155d0fe9` 对应 run `52089687578` 仍为 `in_progress`。PostgreSQL 17 全量测试仍在执行；初始化、容器、精确源码 checkout、Go setup、模块下载步骤均成功；`go vet` 与 Server build 尚未开始。当前不得记为通过。
+- `6b73e8200f004ddfb0bcacd853d375b196b0c777` 对应 run `52089838307` 仍为 `pending`，Jobs 列表尚为空；不得记为通过。
+- 已复核 Rollback V2 实际实现：授权 revision 在候选构建前读取，并由 `PrepareAgentApplySnapshotWithFenceTx` 在事务中执行 fence；运行能力快照在候选构建后以 settings 行锁复核；随后锁定历史、当前配置与绑定，并在单一 SERIALIZABLE 事务内创建 Generation、写入回滚前 history、更新 YAML、恢复来源绑定、裁剪历史后 commit。此实现顺序明确了后续竞态与事务故障测试应命中的窗口，不能用通用 Apply ACK/撤权测试代替回滚入口自身的覆盖。
+- 已确认本轮剩余专项仍未闭环：①回滚候选构建后至 Generation fence 之间的授权 revision 变化/撤权竞争；②数据库事务 commit 阶段失败时 YAML、history、binding、Generation 全部回滚；③Failure Receipt 从 pending/failed 到清除/恢复的可继续 Apply 路径；④Locked 状态进入、保持及解除/恢复路径。配置写入失败、绑定写入失败、runtime capability 变化竞态测试均等待上述精确 SHA 的 CI 结果。
+- 为避免虚构测试结果，本轮没有在未验证数据库触发点和生命周期语义前盲目追加测试，也没有提前进入 D3。下一批将把授权 revision fence 与 deferred-constraint commit-failure 故障注入优先合并为一批 PostgreSQL 测试；Receipt/Locked 生命周期随后以真实状态转换和现有 Agent 事件处理逻辑为依据补齐。
+- PR #674 仍为 Open/Draft，base=`main`、head=`plan/agent-control-plane-dns-isolation`、head SHA=`a89c25fef2d264b093e698eec55b135bedf4858d`；未更改 PR、未合并 main。未发布镜像、未部署或触碰真实 Agent。
