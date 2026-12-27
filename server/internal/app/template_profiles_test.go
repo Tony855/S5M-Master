@@ -74,8 +74,6 @@ func TestMihomoTemplateProfileHTTPHandlersLifecycle(t *testing.T) {
 		t.Fatalf("publish second version status=%d body=%s", published.Code, published.Body.String())
 	}
 
-	deletedVersion := callTemplateProfileHandler(t, a.handleDeleteMihomoTemplateProfileVersion, http.MethodDelete,
-		"/api/v1/mihomo/templates/"+id+"/versions/1", "", id)
 	deletedVersionRequest := httptest.NewRequest(http.MethodDelete, "/api/v1/mihomo/templates/"+id+"/versions/1", nil)
 	deletedVersionRequest.SetPathValue("templateID", id)
 	deletedVersionRequest.SetPathValue("version", "1")
