@@ -1450,7 +1450,7 @@ html, body, #app {
   .node-config-action-button{width:100%;min-height:42px}
   .system-log-viewer{max-height:45dvh;min-height:160px;padding:11px;font-size:11px}
   .backup-actions{display:grid;grid-template-columns:minmax(0,1fr);gap:9px}
-  .backup-actions>.el-button,.backup-actions>label.el-button{width:100%;min-height:42px;display:flex;align-items:center;justify-content:center}
+  
   .proxy-empty-state{padding:16px 10px}
 }
 
