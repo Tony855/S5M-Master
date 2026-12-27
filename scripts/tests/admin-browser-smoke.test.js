@@ -538,6 +538,8 @@ function rpcData(type) {
               if (viewport.width <= 680) {
                 assert.equal(templateNodeLayout.rowDirection, 'column',
                   viewport.name + '/' + theme + ': template node cards must stack on mobile');
+                assert.ok(templateNodeLayout.rowContentWidth > 0 && templateNodeLayout.selectRectWidth > 0,
+                  viewport.name + '/' + theme + ': mobile template selector and card content must have measurable width');
                 assert.ok(Math.abs(templateNodeLayout.selectRectWidth - templateNodeLayout.rowContentWidth) <= 1,
                   viewport.name + '/' + theme + ': mobile template node selector must fill the card content width');
                 assert.equal(templateNodeLayout.selectMinWidth, '0px',
