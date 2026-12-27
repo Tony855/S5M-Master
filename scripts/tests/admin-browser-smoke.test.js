@@ -746,6 +746,7 @@ function rpcData(type) {
                   actionDisplay: actionStyle.display,
                   actionColumns: actionStyle.gridTemplateColumns,
                   actionButtonWidths: Array.from(actions.querySelectorAll('.el-button')).map(el => el.getBoundingClientRect().width),
+                  actionContentWidth: actions.clientWidth - parseFloat(actionStyle.paddingLeft) - parseFloat(actionStyle.paddingRight),
                   versionDirection: versionStyle.flexDirection,
                   versionActionsDisplay: versionActionsStyle.display,
                   versionActionButtonMinHeight: getComputedStyle(versionActions.querySelector('.el-button')).minHeight,
@@ -764,6 +765,8 @@ function rpcData(type) {
                 assert.equal(templateWorkspaceLayout.versionActionButtonMinHeight, '38px', viewport.name + '/' + theme + ': mobile version actions must retain touch height');
                 assert.ok(templateWorkspaceLayout.actionButtonWidths.every(width => width > 0),
                   viewport.name + '/' + theme + ': mobile template action buttons must remain visible');
+                assert.ok(templateWorkspaceLayout.actionContentWidth > 0 && templateWorkspaceLayout.actionButtonWidths.every(width => Math.abs(width - templateWorkspaceLayout.actionContentWidth) <= 1),
+                  viewport.name + '/' + theme + ': mobile template action buttons must fill their own row');
               } else {
                 assert.equal(templateWorkspaceLayout.summaryColumns, 3, viewport.name + '/' + theme + ': desktop template summary must retain three columns');
                 assert.equal(templateWorkspaceLayout.actionDisplay, 'flex', viewport.name + '/' + theme + ': desktop template actions must remain horizontal');
@@ -771,6 +774,8 @@ function rpcData(type) {
                 assert.equal(templateWorkspaceLayout.versionActionsDisplay, 'flex', viewport.name + '/' + theme + ': desktop version actions must remain horizontal');
                 assert.ok(templateWorkspaceLayout.actionButtonWidths[0] < viewport.width,
                   viewport.name + '/' + theme + ': desktop template actions must not stretch to viewport width');
+                assert.ok(templateWorkspaceLayout.actionButtonWidths.every(width => width > 0 && width < templateWorkspaceLayout.actionContentWidth),
+                  viewport.name + '/' + theme + ': desktop template actions must retain intrinsic button widths');
               }
               assert.equal(templateWorkspaceLayout.allButtonsVisible, true,
                 viewport.name + '/' + theme + ': template actions must remain visible in every viewport');
