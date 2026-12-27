@@ -7,6 +7,8 @@ const source = fs.readFileSync('server/web/app.js', 'utf8');
 const html = fs.readFileSync('server/web/index.html', 'utf8');
 const css = fs.readFileSync('server/web/admin-theme.css', 'utf8');
 const appCss = fs.readFileSync('server/web/app.css', 'utf8');
+const router = fs.readFileSync('server/internal/app/router.go', 'utf8');
+const browserWS = fs.readFileSync('server/internal/app/agent_websocket.go', 'utf8');
 
 const browserSocketStart = source.indexOf('socket.onmessage = (event) => {');
 const browserSocketEnd = source.indexOf('\n        };', browserSocketStart);
@@ -125,12 +127,22 @@ assert.match(source, /if \(v === 'templates'\) loadMihomoTemplate\(\)/,
 assert.match(source, /if \(page\.value === 'templates'\) loadMihomoTemplate\(\)/,
   'reconnecting the browser WebSocket while on the template page must refresh its snapshots');
 
+const templateRoutes = [
+  'GET /api/v1/mihomo/template', 'PUT /api/v1/mihomo/template',
+  'POST /api/v1/mihomo/template/validate', 'POST /api/v1/mihomo/template/publish',
+  'DELETE /api/v1/mihomo/template/{version}', 'GET /api/v1/mihomo/template/nodes',
+  'POST /api/v1/mihomo/template/apply', 'POST /api/v1/mihomo/template/rollback'
+];
+for (const route of templateRoutes) {
+  assert.ok(router.includes("'" + route + "'"), 'template API route must remain mounted: ' + route);
+}
 for (const rpcType of [
   'mihomo.template.get', 'mihomo.template.nodes.get', 'mihomo.template.validate',
   'mihomo.template.save', 'mihomo.template.publish', 'mihomo.template.apply',
   'mihomo.template.rollback', 'mihomo.template.delete'
 ]) {
   assert.ok(source.includes("type: '" + rpcType + "'"), 'template UI must call existing RPC ' + rpcType);
+  assert.ok(browserWS.includes('case "' + rpcType + '"'), 'browser WebSocket must dispatch existing template RPC ' + rpcType);
 }
 assert.match(source, /const loadMihomoTemplate = async \(\) => \{/,
   'template page must load draft, published versions and node bindings');
