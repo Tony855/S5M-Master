@@ -61,9 +61,12 @@ func TestDefaultMihomoTemplateIsUsableStarter(t *testing.T) {
 		}
 	}
 	fakeFilterStart := strings.Index(defaultMihomoTemplate, "  fake-ip-filter:\n")
-	fakeFilterEnd := strings.Index(defaultMihomoTemplate[fakeFilterStart:], "  default-nameserver:")
-	if fakeFilterStart < 0 || fakeFilterEnd < 0 {
+	if fakeFilterStart < 0 {
 		t.Fatal("default template fake-ip-filter section is missing")
+	}
+	fakeFilterEnd := strings.Index(defaultMihomoTemplate[fakeFilterStart:], "  default-nameserver:")
+	if fakeFilterEnd < 0 {
+		t.Fatal("default template default-nameserver section is missing")
 	}
 	fakeFilter := defaultMihomoTemplate[fakeFilterStart : fakeFilterStart+fakeFilterEnd]
 	if !strings.Contains(fakeFilter, `    - "+.v2net.cc"`) {
