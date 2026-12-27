@@ -187,6 +187,24 @@ assert ".system-log-viewer{max-height:55vh;min-height:180px;overflow:auto;white-
 assert ".system-log-viewer{max-height:45dvh!important;min-height:160px!important" in css, "mobile system log viewer must use viewport-relative height"
 assert ".system-log-viewer:focus-visible" in css, "system log viewer keyboard focus treatment must remain present"
 
+# Proxy bulk controls: horizontal desktop layout and full-width mobile controls.
+assert ".proxy-bulk-controls{display:flex;align-items:center;gap:10px" in theme_css, "desktop proxy bulk controls must remain horizontal"
+assert ".proxy-bulk-agent-select{min-width:260px}" in css, "desktop proxy Agent selector must retain its readable minimum width"
+assert ".proxy-bulk-controls{align-items:stretch" in theme_css, "mobile proxy bulk controls must stretch their children"
+assert ".docker-controls{display:flex;flex-direction:column;align-items:stretch;gap:10px}" in css, "mobile docker/proxy bulk controls must stack vertically"
+assert ".proxy-bulk-agent-select{width:100%;min-width:0}" in css, "mobile proxy Agent selector must release desktop width constraints"
+assert ".docker-controls .el-select,.docker-controls .el-button{" in css, "mobile bulk controls must size selectors and buttons to the available row"
+
+# Template workspace: three summary columns and separate desktop/mobile action layouts.
+assert ".template-summary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))" in css, "desktop template summary must retain three metric columns"
+assert ".template-summary-grid>div{display:flex;flex-direction:column" in css, "template summary cards must retain their content hierarchy"
+assert ".template-action-row,.template-version-actions,.template-node-toolbar{display:flex;align-items:center" in css, "desktop template actions and toolbars must remain horizontal"
+assert "@media(max-width:680px){" in css and ".template-summary-grid>div{padding:9px}" in css, "mobile template summary cards must use compact padding"
+assert ".template-action-row{display:grid;grid-template-columns:minmax(0,1fr)}" in css, "mobile template primary actions must stack"
+assert ".template-version-row,.template-node-row{align-items:stretch;flex-direction:column" in css, "mobile template cards must stack their content"
+assert ".template-version-actions{display:grid;grid-template-columns:minmax(0,1fr);width:100%}" in css, "mobile template version actions must stack"
+assert ".template-version-actions>.el-button{width:100%;min-height:38px" in css, "mobile template version actions must retain touch height"
+
 # Reduced-motion and workspace sizing contracts remain explicit.
 assert len(re.findall(r"@media\s*\(prefers-reduced-motion:\s*reduce\)", css)) == 1, "app reduced-motion rules should remain consolidated"
 assert len(re.findall(r"@media\s*\(prefers-reduced-motion:\s*reduce\)", theme_css)) == 1, "theme reduced-motion rules should be consolidated"
