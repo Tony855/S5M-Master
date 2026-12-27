@@ -1602,3 +1602,39 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - profile 创建/更新必须校验稳定 ID 格式、名称长度、平台范围；platform_scope 仅允许 `any`、`linux_container`、`routeros_container`。不能只靠客户端筛选平台；Apply 服务端必须重新读取设备 capability，并在缺失、未认证、过期或未知时拒绝应用。
 - 批量 Apply 请求仅接受管理员明确选择的设备列表、模板 ID/版本和显式覆盖确认；服务端对每台设备独立构建、校验、创建 Apply V2 Generation 并返回逐设备状态。不得使用单个大事务让一台设备失败回滚其他设备，也不得在 Apply V2 之前直接写入最终 node_configs。
 - 本轮只完成最新 head CI 核验及 API 数据边界定义，没有提交业务代码变更。下一实现切片应先增加 profile repository/transaction helper 与迁移兼容测试，再逐步替换旧单模板 handlers；不应先开放未经 Apply V2 保护的批量 Apply API。
+
+
+### 15.14.18 Batch D：Profile 数据访问层与现有 Apply V2 接入点审计（2026-12-27）
+
+审计基线：PR #674 head `508a3ca68769033077a1b2a7ec7ae2566d93752e`。
+
+#### 数据库与事务边界
+
+- Server 仅使用 PostgreSQL：`Store` 持有 `*postgresDB`，由 `OpenStore` 调用 `internal/persistence/postgres.Open`。
+- `postgresDB` / `postgresTx` 对 `database/sql` 进行封装，并统一执行 PostgreSQL 占位符重绑定；事务入口为 `BeginTxx(ctx, opts)`，提交/回滚仍使用标准 SQL transaction。
+- Store 既有业务方法大量直接执行 SQL；Apply V2 已有独立 PostgreSQL Repository（`internal/persistence/postgres.NewAgentApplyRepository`），Store 对外暴露 Prepare、Pending、LatestAcknowledged 等生命周期方法。
+- 模板 profile 数据访问层应落在 PostgreSQL persistence 层并由 Store 提供上下文方法；不要在 HTTP handler 中散落重复 SQL，也不要引入第二套数据库抽象或 SQLite 兼容分支。
+- PostgreSQL 测试使用真实隔离集群路径；新 Repository 测试应复用现有 PostgreSQL 测试基础设施，覆盖并发发布、删除与绑定竞争。
+
+#### 当前模板逻辑的实际耦合
+
+- `template.go` 的 GET、保存草稿、发布、删除版本、Apply、回滚仍读写旧全局 settings 和 `mihomo_template_versions`。
+- 发布事务以旧表 `MAX(version)+1` 计算版本号，并更新全局 `mihomo_template_current_version`；新 profile 表目前仅迁移复制，未成为运行时权威来源。
+- Apply 仍通过单个 `machine_code + version` 读取旧版本，在事务中直接更新设备配置和绑定；没有创建 Apply V2 Generation。回滚仍沿用旧全局模板版本语义。
+- Router 仅注册旧模板 GET/PUT/validate/publish/delete/nodes/apply/rollback 路由；尚无 profile CRUD、profile 独立版本、平台兼容设备筛选或批量 Apply API。
+- `node_template_bindings.template_id` 已由迁移新增，但旧 handlers 和状态读取尚未消费该字段。
+- Apply V2 的 Prepare/Pending/ACK/Activation/failed receipt 能力已存在，应复用其 Store/Repository 入口；模板 Apply 不得自行写入最终配置或绕过 Generation fence。
+
+#### 下一代码切片（不开放批量 Apply）
+
+1. 新增 profile Repository：按 `template_id` 读取 profile、草稿、current_version 和版本列表；创建/更新/删除 profile 时在事务内执行约束检查。
+2. 增加按 `(template_id, version)` 发布不可变版本的方法；版本号在 profile 行锁保护下递增，避免并发发布产生重复版本。
+3. 增加模板绑定读取/写入方法，明确 `source=template` 必须具有 template_id 和版本；`source=independent` 保持 template_id NULL；未知 source 不自动迁移。
+4. 为上述 Repository 编写 PostgreSQL 集成测试：迁移后 default 数据完整、独立 profile 版本序列、并发发布唯一性、绑定约束、删除 default 拒绝、被绑定 profile/版本删除拒绝、检查与删除同事务。
+5. 本切片通过后，再切换只读 profile API；随后切换 draft/publish/delete。Apply/rollback 必须等 Apply V2 Generation/ACK/Activation/失败补偿改造完成后再开放 profile 维度与批量入口。
+
+#### 本轮核验状态
+
+- PR #674 head `508a3ca68769033077a1b2a7ec7ae2566d93752e` 的 Documentation validation、Agent Standard/RouterOS image build、Agent Runtime、Native Installer、PostgreSQL 17 test runner 均通过。
+- Release version gate、offline archive、image stage/promote、GitHub Release jobs 在 PR 事件下 skipped，属于预期，不代表发布。
+- 本节为代码结构审计与实施切片定义；尚未新增 Repository 代码，未切换 API，未执行批量 Apply，未部署或操作真实设备。
