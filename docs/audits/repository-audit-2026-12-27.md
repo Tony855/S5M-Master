@@ -342,7 +342,7 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 | AUDIT-ARCH-001 | Agent 主入口文件过大 | 维护性风险，非已确认缺陷 | 评估是否影响审计/测试，不做无必要重构 |
 | AUDIT-PROC-001 | Agent Mihomo 动态路由与配置 Apply 使用无超时的校验子进程，并持有全局配置锁；路由刷新 goroutine 未在会话退出时等待结束 | P1，已确认并已修复，待 CI | 验证 45 秒子进程 deadline、90 秒可取消锁等待、断线清理和重连不累积 goroutine |
 | AUDIT-WS-001 | 长连接和慢 RPC 交互 | 需要更深入审计 | 检查读写协程、事件队列、锁顺序、断线清理和重连 |
-| AUDIT-WS-002 | Browser RPC deadline 与取消语义 | 入队 deadline、36 秒客户端等待、过期写任务不执行及迟到 handler 响应抑制均已提交；slot 等待与迟到响应测试已加入。断线、执行中 handler 取消和幂等竞态仍待补测/CI | 补齐取消/幂等测试，以最新 SHA CI 结果销项 |
+| AUDIT-WS-002 | Browser RPC deadline 与取消语义 | 入队 deadline、36 秒客户端等待、过期写任务不执行、迟到响应抑制及执行中 handler 超时即时回报已提交；断线取消、前序读取屏障和幂等竞态仍待补测/CI | 补齐断线/屏障/幂等测试，以最新 SHA CI 结果销项 |
 | AUDIT-DB-001 | 数据库恢复事务/锁/清理 | 需要更深入审计 | 覆盖每个失败分支及并发恢复测试 |
 | AUDIT-UI-001 | 后台页面加载性能 | 六页面/主题/视口隔离浏览器验收已通过；真实性能基线仍未完成，缺少真实 Server 请求瀑布、首屏 API/WS RPC 数量与耗时、DOM/计算和慢查询测量 | 做不触碰生产的本地/CI 受控性能测量，定位后再批量优化 |
 | AUDIT-DNS-001 | 控制面与数据面 DNS/出口 | 静态路径已核对，现场未验收 | 保留运行时验收为未授权事项，不宣称生产故障已解决 |
@@ -518,3 +518,12 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 相关前置验证：`b131a33` 的 Installer Validation run `52132314917` 已完成 success（Agent runtime、PostgreSQL 17、native installer 三个 job 全部通过）；同 SHA 的 Server CI run `52132314962` 仍 in_progress。`83043bb` 的 Server CI run `52132255993` 已 success，但不包含后续测试与迟到响应修复。
 - 当前限制：仍需补充 WebSocket 断线后执行中 handler 的取消测试、前序读取屏障过期测试，以及非幂等写操作的重试/结果查询语义测试。不能仅凭本次测试宣称所有超时竞态已解决。
 - 未部署、未发布镜像、未操作真实 Agent、未合并 main。
+
+
+### 3.33 Browser RPC 执行中 handler 超时即时回报（代码与回归测试已提交，CI 待验证）
+
+- 继续检查 3.30–3.32 后发现：虽然迟到响应已被抑制，但 worker 仍同步调用 handler；若 handler 内部下游调用忽略取消并长时间阻塞，worker 只能等 handler 返回后才发送超时结果，浏览器会持续等待，30 秒 deadline 失去及时反馈意义。
+- 将 handler 执行放入受控 goroutine；worker 在 job deadline 到达时立即发送唯一的“操作结果尚未确认”响应，并取消 job context。为避免超时后放行新的写操作，worker 仍持有全局 RPC slot 和当前连接的顺序屏障，直到 handler 真正退出；handler 后续返回时由统一响应出口抑制迟到结果。
+- 新增 `TestBrowserRPCDeadlineReportsWhileHandlerIsStillRunning`：故意让 handler 忽略 context 并阻塞，断言 deadline 到达时客户端先收到 unknown-outcome；释放 handler 后断言只收到一条结果，且 handler 只执行一次。
+- 本次代码、测试和台帐在同一提交批次中更新；必须以新 SHA 的 S5M-Server CI 与 Installer Validation 结果验证。若下游调用永久不返回，worker 仍会保留该 slot/顺序屏障，不会错误地并发执行后续写操作；这属于有意的 fail-safe 行为，后续仍需检查服务级 shutdown 与 goroutine 生命周期。
+- 不部署、不发布镜像、不操作真实 Agent、不合并 main。

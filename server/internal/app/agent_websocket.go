@@ -676,7 +676,21 @@ func (a *App) runBrowserRPCWorker(client *browserEventClient, slots chan struct{
 			return
 		}
 		started := time.Now()
-		job.run(job.ctx)
+		// Run the handler separately so the worker can publish the deadline
+		// result promptly even when a downstream call is slow to observe
+		// cancellation. Keep the global slot and ordering barrier until the
+		// handler actually exits; timing out must not admit overlapping writes.
+		handlerDone := make(chan struct{})
+		go func() {
+			defer close(handlerDone)
+			job.run(job.ctx)
+		}()
+		select {
+		case <-handlerDone:
+		case <-job.ctx.Done():
+			finishExpired(job)
+			<-handlerDone
+		}
 		if errors.Is(job.ctx.Err(), context.DeadlineExceeded) {
 			finishExpired(job)
 		}

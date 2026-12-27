@@ -278,3 +278,95 @@ func TestBrowserRPCLateHandlerResponseIsSuppressed(t *testing.T) {
 		t.Fatalf("late handler response must be suppressed, got %#v", response)
 	}
 }
+
+// A running handler may outlive its request deadline. The worker must publish
+// one unknown-outcome response promptly, retain its slot until the handler exits,
+// and suppress the handler's later response.
+func TestBrowserRPCDeadlineReportsWhileHandlerIsStillRunning(t *testing.T) {
+	serverConnCh := make(chan *websocket.Conn, 1)
+	serverDone := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		serverConnCh <- conn
+		<-serverDone
+		_ = conn.Close()
+	}))
+	defer func() {
+		close(serverDone)
+		server.Close()
+	}()
+
+	clientConn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatalf("dial test WebSocket: %v", err)
+	}
+	defer clientConn.Close()
+	var serverConn *websocket.Conn
+	select {
+	case serverConn = <-serverConnCh:
+	case <-time.After(time.Second):
+		t.Fatal("server WebSocket was not upgraded")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	client := &browserEventClient{
+		conn: serverConn, ctx: ctx, cancel: cancel, username: "test-admin",
+		rpcQueue: make(chan browserRPCJob, 2),
+	}
+	app := &App{}
+	slots := make(chan struct{}, 1)
+	go app.runBrowserRPCWorker(client, slots)
+
+	handlerStarted := make(chan struct{})
+	releaseHandler := make(chan struct{})
+	var handlerCalls atomic.Int32
+	job := newBrowserRPCJob(ctx, "deadline-running-handler", "agent.binding.revoke", 75*time.Millisecond,
+		func(jobCtx context.Context) {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/test", nil)
+			app.runBrowserHTTPHandlerWithContext(jobCtx, nil, client, "deadline-running-handler",
+				http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					handlerCalls.Add(1)
+					close(handlerStarted)
+					<-releaseHandler // Deliberately ignore context until the test releases it.
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write([]byte(`{"ok":true}`))
+				}), req)
+		})
+	client.rpcQueue <- job
+	select {
+	case <-handlerStarted:
+	case <-time.After(time.Second):
+		t.Fatal("handler did not start")
+	}
+
+	_ = clientConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var response map[string]any
+	if err := clientConn.ReadJSON(&response); err != nil {
+		t.Fatalf("deadline response was not sent while handler remained blocked: %v", err)
+	}
+	if response["request_id"] != "deadline-running-handler" || response["ok"] != false {
+		t.Fatalf("unexpected deadline response: %#v", response)
+	}
+	if message, _ := response["error"].(string); !strings.Contains(message, "结果尚未确认") {
+		t.Fatalf("deadline response must explain unknown outcome, got %#v", response)
+	}
+
+	close(releaseHandler)
+	deadline := time.Now().Add(time.Second)
+	for handlerCalls.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if got := handlerCalls.Load(); got != 1 {
+		t.Fatalf("handler calls = %d, want 1", got)
+	}
+	_ = clientConn.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+	var late map[string]any
+	if err := clientConn.ReadJSON(&late); err == nil {
+		t.Fatalf("handler emitted a second late response: %#v", late)
+	}
+}
