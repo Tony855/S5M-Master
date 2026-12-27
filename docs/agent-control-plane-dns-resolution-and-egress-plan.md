@@ -2320,3 +2320,21 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - PR #689 已于 2026-12-27 成功 squash 合并至 `dev`，合并提交 `4e4a528403980158bf7cf2dd810a3c671a761a5a`；合并后 GitHub PR 与 Branch API 均确认 merged=true 且 dev HEAD 等于该合并提交。
 - 合并后自动触发的 dev push workflows：Agent image validation run `52108240020`、Installer Validation run `52108240011`、S5M-Server CI run `52108240085`。本节更新时三条均 queued，必须继续跟进到 completed；不得用 PR CI 替代合并后 dev push CI。
 - 本次仅完成代码合并和 CI 镜像构建验证；不推送 GHCR、不创建 Release、不部署 Agent、不重启服务、不操作真实设备。未合并 main。
+
+
+### 15.15.6 Mihomo v1.19.35 合并后 dev CI 与 main 验收完成（2026-12-27）
+
+- 更新依据：GitHub Actions 实际运行记录及分支 HEAD 核验；本节覆盖并关闭 15.15.5 中“合并后 dev push workflows queued”的待跟进项。
+- PR #689 合并后的 dev push workflows 均已 completed/success，验收 SHA 为 `4e4a528403980158bf7cf2dd810a3c671a761a5a`：
+  - Agent image validation：run `52108240020`。
+  - Installer Validation：run `52108240011`。
+  - S5M-Server CI：run `52108240085`。
+- 更新台账后的 dev HEAD `3ead20c5e148c6e799fd2c99986fc038002690dc` 上，五条验证 workflow 均 completed/success：
+  - Agent image validation：run `52108729282`。
+  - Mihomo DNS Core integration：run `52108729114`。
+  - S5M-Server CI：run `52108729193`。
+  - Installer Validation：run `52108729100`。
+  - Documentation validation：run `52108729250`。
+- PR #690 已将已验证的 dev 合并到 main；main HEAD 核验为 `798c3b169d0bbc998e13256cf2abef7283b4cb1f`。合并后 Installer Validation run `52109300668` completed/success，三个 jobs（Agent runtime、native Server installer、local PostgreSQL 17 test runner）全部 success。
+- **结论：Mihomo v1.19.35 升级、dev 合并后 CI 和 main 合并后 Installer Validation 均已完成；15.15.5 中的 CI 待办关闭。** 不再重复运行已通过的同 SHA 验证。
+- 本轮只核验并记录现有 CI/合并结果；未推送 GHCR、未创建 Release、未部署 Agent、未重启服务、未操作真实设备。Phase 0 控制平面 DNS/路由运行时证据仍属于独立事项，不因本节完成而标记为已解决。
