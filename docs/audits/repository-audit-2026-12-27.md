@@ -663,3 +663,32 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 本节仅修正台帐状态，不修改业务代码；下一批必须围绕 B/C 的剩余验证缺口集中推进，不重复已通过的首次改密实现。
 - 仅在 `dev` 工作；不合并 main、不部署、不发布镜像/Release、不操作真实 Agent。
 - 不提供虚构总体百分比；各问题域尚未按统一工作量估算，使用“已通过/部分完成/待处理”状态跟踪。
+
+
+### 3.41 B/C 批次二次代码走查与最新 CI 跟进（2026-12-27）
+
+**分支与 CI 快照：**
+- 本节基于 dev HEAD `0a309646631d0a7f5cc27dd37e432ec5d7233df6`；没有修改业务代码。
+- Agent 构建验证 run `52138855901`：源码/生命周期/Host Isolation job 已 success；Standard Image 与 RouterOS Image 两个验证 job 仍 in_progress。此工作流仅验证构建，不执行 Stage、Promote、Release 或镜像发布。
+- Installer Validation run `52138855864`：head SHA 为本节基线，当前 pending，尚未创建 jobs；不能标记通过。
+- A 首次登录强制改密仍以 `272dda93` 的 Server CI 与 Installer Validation 双成功作为业务代码验收依据；其后 `0a309646` 是台帐文档提交，不改变该业务代码结论。
+
+**B WebSocket 二次走查确认的剩余边界：**
+- `runBrowserRPCWorker` 对 handler 使用独立 goroutine；超时后立即发送 unknown-outcome，但仍等待 handler 真正退出才释放全局 RPC slot 和顺序屏障。这避免同一连接后续写操作与未结束操作重叠。
+- 全局 RPC slot 当前容量为 32。若下游 handler 永久忽略 context，最多可能占满全局执行槽并使其他浏览器 RPC 长期排队；Go 不能安全强杀 goroutine。不能通过超时后直接释放 slot 解决，否则会破坏写操作顺序与结果一致性。
+- 连接处理 defer 会取消 client context 并关闭 socket，但 worker、event writer、ping loop 与 handler 没有统一的可观测收敛等待/生命周期登记。现有断线测试只证明合作取消的 handler 能退出；仍需覆盖永久阻塞、shutdown 期间队列排空/丢弃、连接关闭和全局资源计数。
+- 下一次代码批次应先明确隔离策略：限制每连接/全局在途 handler、阻止资源耗尽继续接纳新 RPC、提供可诊断的超时/熔断指标；对不可取消的 handler 保留顺序安全约束，不伪造 goroutine 可终止能力。随后补 shutdown 与 race/压力测试。
+
+**C PostgreSQL restore 二次走查确认的剩余边界：**
+- 当前恢复实现已包含：隔离临时库创建、pg_restore、OpenStore/迁移验证、安全状态清理、关闭 Store 访问门、关闭原 Store、禁用原库连接、检查其他连接、原库改名保留、合并线上 Agent 安全状态、候选库改名切换、重新打开 Store，以及切换失败时恢复旧库的补偿步骤。
+- 现有集成测试覆盖真实 PostgreSQL 17 成功恢复与安全状态合并，但尚未对上述每个阶段提供可控故障注入。因此仍不能证明所有失败组合都能回到“原库可连接且 Store 正确 reopen”或“明确 fail-closed”状态。
+- 需要把数据库操作抽象为可替换的阶段执行边界/故障注入点，并在 PG17 集成测试中逐阶段注入失败，核验数据库名称、ALLOW_CONNECTIONS、活跃连接、Store 状态、临时库/保留库清理结果；另测进程在切换窗口中断后的恢复诊断。保留现有 rollback helper，不重复实现。
+
+**当前剩余总工作：**
+1. B WebSocket 资源隔离、生命周期收敛、shutdown、顺序屏障竞态与 race/压力测试。
+2. C PostgreSQL restore 阶段故障注入、恢复中断与 PG17 端到端失败组合。
+3. D 真实后台性能基线（API/WS 请求瀑布、慢 SQL、首屏 JS/DOM、移动端）。
+4. E 依赖可达漏洞、工具链兼容、多架构构建、全仓 race 与剩余模块审计。
+- A 已验收关闭，不重复审计。
+- 不给出无工作量依据的总体百分比。B/C 目前是代码已部分加固但关键失败路径未验收；D/E 尚未完成。
+- 仅限 dev；不合并 main、不部署、不发布、不操作真实 Agent。
