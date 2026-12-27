@@ -1407,3 +1407,13 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 第一批 S5M-Server CI：失败；失败用例为 TestPostgresRestoreSwapsValidatedDatabaseAndInvalidatesRestoredSecurityState，restore_test.go:483，启动恢复检查发现候选数据库仍有 1 个活动连接。此项是独立的 PostgreSQL 恢复测试问题，未将其误记为 CSS 整改失败或通过；需单独修复并重跑完整服务端测试。
 
 
+
+
+### 批量整改批次 3（2026-12-28，桌面/移动端分层样式，待 CI 验证）
+
+- 先确认批次 2 的 8 项 CI 全部成功：S5M-Server CI、Installer Validation、Source Archive、Admin Browser Acceptance、Mihomo DNS Core、Server Multi-Architecture、Agent Image、Documentation 均成功；对应 head 为 `98ec2a945f478e41e81ae776dc1734015bd119d9`。
+- `UI-HTML-06`：继续将节点配置工具栏/操作区、模板选择与创建区域、系统日志、备份恢复操作、代理表格与空状态等静态内联样式抽取为语义 class；修复一处重复 `class` 属性，合并为单一 class 列表；未改动 Vue 状态、事件、数据绑定和业务逻辑。
+- `UI-CSS-01`：共享结构布局规则放入 `app.css`，主题色与组件外观仍由 `admin-theme.css` 管理，不改变 CSS 加载顺序。
+- 桌面端：节点选择区、配置工具栏、操作按钮、模板工具栏和备份操作保持横向/弹性布局；代理桌面表格保持完整宽度与横向可滚动容器。
+- 移动端：600px 以下节点选择、节点操作、备份恢复操作改为单列触控布局；模板选择控件占满可用宽度；日志高度改用动态视口单位；760px 以下代理表格保留最小可读宽度并在容器内横向滚动，代理空状态缩小内边距。
+- 回归契约新增桌面与移动端独立断言，检查布局类、媒体查询、按钮触控尺寸、日志视口和表格宽度；CI 通过后再更新验收状态。真实设备/真实后端浏览器视觉验收仍未完成，不能标记 UI-VISUAL-09 关闭。
