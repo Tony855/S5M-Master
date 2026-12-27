@@ -1146,6 +1146,32 @@ rules:
 - Batch B 需实测：Fake-IP 排除后是否按真实域名查询；未命中 geosite:cn 的域名是否使用普通 nameserver；普通 DoH 的 `#PROXY` 是否真实走代理；`rcode://refused` 的最终行为；Linux TUN DNS hijack 与 RouterOS TUN-off 差异。
 - 本次未改动任何业务代码；未触发 CI 或运行时部署。
 
+### 15.10 Batch B 环境与现有 CI 能力核对（2026-12-27）
+
+Batch B 已完成执行环境/现有测试能力核对，但尚未完成 Mihomo Core 真实 DNS 行为测试。
+
+#### 已确认
+
+- 标准 Linux 与 RouterOS Dockerfile 均固定 `MIHOMO_VERSION=v1.19.31`，并固定 AMD64/ARM64 官方压缩资产 SHA-256；Batch B 必须使用该版本。
+- 现有 `.github/workflows/s5m-agent-image.yml` 在普通 PR 验证阶段会构建标准与 RouterOS 镜像（`push: false`），因此构建过程中会下载固定 Mihomo Core；但它没有启动内核并验证 DNS 查询。
+- 现有 `.github/workflows/installer-validation.yml` 的 Agent Go 测试和镜像/服务检查不等于 DNS Core 集成测试。
+- `agent/tests/mihomo-s6-lifecycle.sh` 使用 stub Mihomo 进程验证 s6 生命周期；`agent/tests/mihomo-init-safety.sh` 也使用 stub binary 验证初始化安全。这些测试没有执行真实 Mihomo DNS。
+- 当前 `server/internal/mihomodns/dns_test.go`、`configgen_test.go` 和前端 quick-settings 测试主要断言 YAML/字符串变换，不覆盖真实 DNS 查询、Fake-IP 排除行为或代理网络出口。
+
+#### 当前执行阻塞
+
+- 当前执行容器无法解析 `github.com`（`git ls-remote` 报 `Could not resolve host: github.com`），且没有 Docker CLI；无法在此容器下载官方 v1.19.31 二进制并启动真实 Mihomo。
+- 因此本轮没有声称已完成 Core 集成测试，也没有用 YAML 单元测试替代真实行为验证。
+- 尚未触发 GitHub CI；未添加测试代码；未发布镜像、未部署设备。
+
+#### Batch B 下一执行动作
+
+1. 在 #674 的实际治理代码分支中增加独立 DNS Core 集成测试入口，下载官方 v1.19.31 对应架构资产并校验 Dockerfile 同源 SHA-256。
+2. 用真实 Mihomo 运行生成配置；使用可控的本地 DoH 测试端点与可观测代理出口，验证普通 DNS 上游是否经 `#PROXY`，避免依赖外部公共 DNS 的不稳定结果。
+3. 分别验证 `+.v2net.cc` Fake-IP 排除、普通 nameserver fallback、`geosite:cn` policy、`rcode://refused`、无代理拒绝及 fallback 不泄漏。
+4. Linux TUN DNS hijack 与 RouterOS TUN-off 分开验证；不要求在 RouterOS 测试中启用 Linux TUN。
+5. 让集成测试在 PR CI 中执行，并以 #674 最新 head SHA 的结果作为证据。若本地网络仍不可用，必须依赖可读取的 GitHub Actions job 日志，不得标记通过。
+
 ### 15.8 当前进度快照
 
 | 阶段 | 状态 | 说明 |
