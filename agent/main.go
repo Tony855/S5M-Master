@@ -910,7 +910,7 @@ func refreshCentralRouteExclusionsContext(ctx context.Context, centralURL string
 	}
 	validationOutput, validationErr := validateMihomoConfigWithContext(ctx, mihomoBinaryPath(), validationPath)
 	if validationErr != nil {
-		return false, fmt.Errorf("主控直连排除配置未通过 Mihomo 校验: %s: %w", safeMihomoValidationDiagnostic(validationOutput), validationErr)
+		return false, fmt.Errorf("主控直连排除配置未通过 Mihomo 校验: %s: %w", safeMihomoValidationDiagnostic(validationOutput), safeMihomoValidationError(validationErr))
 	}
 	tmp, err := os.CreateTemp(mihomoHome(), ".mihomo-route-*")
 	if err != nil {
@@ -1111,7 +1111,7 @@ func mergeConfigWithCentralURLLockedContext(ctx context.Context, agentYml []byte
 		// validation failures until the independent, integrity-checked MMDB
 		// bootstrap is available.
 		_ = os.Remove(tmpPath)
-		return false, fmt.Errorf("新配置未通过 Mihomo 校验：%s: %w", safeMihomoValidationDiagnostic(validationOutput), validationErr)
+		return false, fmt.Errorf("新配置未通过 Mihomo 校验：%s: %w", safeMihomoValidationDiagnostic(validationOutput), safeMihomoValidationError(validationErr))
 	}
 	if err := atomicWriteFile(mainPath, newNorm, 0600); err != nil {
 		_ = os.Remove(tmpPath)
@@ -2305,12 +2305,12 @@ func updateMihomoKernel(cmd agentCommand) (result string, retErr error) {
 	}
 	stage = "binary-self-test"
 	if _, err := runMihomoBinaryCommandWithTimeout(context.Background(), newPath, 10*time.Second, "-v"); err != nil {
-		return "", fmt.Errorf("新内核自检失败（已隐藏底层路径详情）: %w", err)
+		return "", fmt.Errorf("新内核自检失败（已隐藏底层路径详情）")
 	}
 	stage = "config-validation"
 	if output, err := validateMihomoConfigWithContext(context.Background(), newPath, configPath); err != nil {
 		fmt.Printf("mihomo_update: failed command_id=%q stage=config-validation error=%q\\n", cmd.ID, safeMihomoValidationDiagnostic(output))
-		return "", fmt.Errorf("新内核未通过当前配置校验（已隐藏底层路径详情）: %w", err)
+		return "", fmt.Errorf("新内核未通过当前配置校验（已隐藏底层路径详情）")
 	}
 	fmt.Printf("mihomo_update: config validated command_id=%q\n", cmd.ID)
 	configData, err := os.ReadFile(configPath)
@@ -2421,10 +2421,20 @@ func validateMihomoConfigWithContext(ctx context.Context, binary, configPath str
 	return runMihomoBinaryCommandWithTimeout(ctx, binary, mihomoConfigValidationTimeout, "-t", "-d", mihomoHome(), "-f", configPath)
 }
 
+func safeMihomoValidationError(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("Mihomo 配置校验超时: %w", context.DeadlineExceeded)
+	}
+	if errors.Is(err, context.Canceled) {
+		return fmt.Errorf("Mihomo 配置校验已取消: %w", context.Canceled)
+	}
+	return fmt.Errorf("Mihomo 配置校验失败")
+}
+
 func validateMihomoConfigOnDisk() error {
 	output, err := validateMihomoConfigWithContext(context.Background(), mihomoBinaryPath(), mihomoConfigPath())
 	if err != nil {
-		return fmt.Errorf("Mihomo 离线校验失败: %s: %w", safeMihomoValidationDiagnostic(output), err)
+		return fmt.Errorf("Mihomo 离线校验失败: %s: %w", safeMihomoValidationDiagnostic(output), safeMihomoValidationError(err))
 	}
 	return nil
 }
