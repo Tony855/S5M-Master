@@ -27,7 +27,7 @@ import (
 )
 
 // TestMihomoDNSCoreIntegration runs only in the pinned-Core CI job. It exercises
-// the real v1.19.31 DNS engine against a deterministic local DoH endpoint and
+// the real v1.19.35 DNS engine against a deterministic local DoH endpoint and
 // an observable SOCKS5 egress. Unit tests remain responsible for fast policy
 // transformation coverage.
 func TestMihomoDNSCoreIntegration(t *testing.T) {
@@ -36,8 +36,8 @@ func TestMihomoDNSCoreIntegration(t *testing.T) {
 		t.Skip("S5M_MIHOMO_BIN is not set; run scripts/tests/mihomo-dns-core-integration.sh")
 	}
 	version, err := exec.Command(binary, "-v").CombinedOutput()
-	if err != nil || !bytes.Contains(version, []byte("v1.19.31")) {
-		t.Fatalf("Mihomo Core must be v1.19.31; output=%q err=%v", version, err)
+	if err != nil || !bytes.Contains(version, []byte("v1.19.35")) {
+		t.Fatalf("Mihomo Core must be v1.19.35; output=%q err=%v", version, err)
 	}
 
 	t.Run("fake-ip-exclusion-uses-proxy-routed-default-doh", func(t *testing.T) {
