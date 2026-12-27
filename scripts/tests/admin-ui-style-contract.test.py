@@ -171,6 +171,22 @@ assert ".proxy-field-full-width{width:100%}" in css, "shared proxy control width
 assert ".node-config-load-state{margin:10px 0}" in css, "shared node config state spacing class is missing"
 assert ".node-config-spaced{margin-top:10px}" in css, "shared node config spacing class is missing"
 
+# Agent device management: desktop/tablet two-column workspace and mobile stacked panels.
+assert ".agent-workspace-grid{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(420px,.92fr)" in theme_css, "desktop device workspace must retain its list/detail columns"
+assert "@media(max-width:1100px){.agent-workspace-grid{grid-template-columns:minmax(0,1fr)}" in theme_css, "tablet device workspace must stack list and detail"
+assert ".agent-workspace-filters{display:flex;align-items:center" in theme_css, "desktop/tablet device filters must remain horizontal"
+assert "@media(max-width:760px){" in theme_css and ".agent-workspace-filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(112px,.7fr)" in theme_css, "mobile device filters must use the compact grid"
+assert ".agent-device-table-wrap,.agent-history-table-wrap{width:100%;min-width:0;overflow:auto}" in theme_css, "device and history tables must scroll inside shrinkable wrappers"
+assert ".agent-device-table{min-width:660px}" in theme_css and ".agent-history-table{min-width:560px}" in theme_css, "mobile tables must retain readable minimum widths inside their scroll wrappers"
+assert ".agent-detail-sections{grid-template-columns:repeat(2,minmax(0,1fr))}" in theme_css, "desktop/tablet device details must use two columns"
+assert ".agent-detail-sections{grid-template-columns:minmax(0,1fr)}" in theme_css, "mobile device details must stack"
+assert ".agent-detail-actions{display:flex;flex-wrap:wrap" in theme_css and ".agent-detail-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}" in theme_css, "device actions must have separate desktop and mobile layouts"
+
+# System operations: log viewer has distinct desktop/mobile height limits and wraps long lines.
+assert ".system-log-viewer{max-height:55vh;min-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere" in css, "desktop system log viewer must be bounded and wrap long lines"
+assert ".system-log-viewer{max-height:45dvh!important;min-height:160px!important" in css, "mobile system log viewer must use viewport-relative height"
+assert ".system-log-viewer:focus-visible" in css, "system log viewer keyboard focus treatment must remain present"
+
 # Reduced-motion and workspace sizing contracts remain explicit.
 assert len(re.findall(r"@media\s*\(prefers-reduced-motion:\s*reduce\)", css)) == 1, "app reduced-motion rules should remain consolidated"
 assert len(re.findall(r"@media\s*\(prefers-reduced-motion:\s*reduce\)", theme_css)) == 1, "theme reduced-motion rules should be consolidated"
