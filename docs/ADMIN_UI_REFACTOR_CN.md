@@ -1001,3 +1001,46 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - [ ] 明确授权后的产品代码统一重构及最终回归。
 
 **本轮结论：旧 SHA `86ed4a2` 的 Installer Validation 三个 Job 已全部成功；较新 SHA `d1ce6d0` 的 run 仍有两个 Job 执行中。10 个候选类名在指定源码文件中未发现直接模板/脚本引用，但尚未完成 dev 全仓及浏览器运行时验证。产品代码仍未修改。**
+
+
+## 第十五轮集中批次：CI 收敛状态与 dev 源码树核验（2026-12-27）
+
+### 当前分支与源码树
+
+- 本轮读取 `dev` 分支 HEAD：`8906b41bc7c42fcb4f8ac368a03731577ce3732d`。
+- 递归 Git tree 返回 372 个文件，`truncated=false`；其中 web 相关文件包含 `server/web/app.css`、`admin-theme.css`、`app.js`、`index.html` 及 vendor 文件。
+- 该结果确认可枚举完整 Git tree，但本轮尚未逐个读取 372 个 blob 并全文检索，因此不能将 10 个类名标记为“全仓无引用”。全仓引用审计仍未完成。
+- 本轮没有修改产品代码。
+
+### CI 最新状态
+
+- run `52115331791`（SHA `86ed4a2`）：三个 Job 全部 success。
+- run `52115486853`（SHA `d1ce6d0`）：Agent runtime 与 PostgreSQL 17 runner success；Native S5M-Server installer 仍为 in_progress。整体仍为 in_progress，不能报全绿。
+- 当前 HEAD `8906b41bc7c42fcb4f8ac368a03731577ce3732d` 已查到精确匹配的 Installer Validation run `52116159595`，状态为 pending，尚无可核验 Job 结果。
+- 不把其他 SHA 的成功结果挪用为当前 HEAD 的 CI 结果。
+
+### 本轮剩余任务重新排序
+
+1. **P0 CI**：跟踪 `52116159595`，并继续收敛旧 run `52115486853` 的 Native installer Job；最终只以当前目标 SHA 的完整成功作为该提交验证通过。
+2. **P1 全仓 CSS 引用**：基于本轮已确认的完整 dev tree，批量读取适用的源文件 blob，检索 10 个候选类名；排除 vendor/minified 误命中并保留文件路径、行号。尚未执行完毕。
+3. **P1 浏览器验证**：连接浏览器和有效测试登录态后，批量完成六页面、四主题、桌面/移动视口、DOM/computed style、滚动和 Performance trace。
+4. **P1 性能测试**：完成 30/100/500/1000 台设备规模下列表刷新、事件分发、CPU/内存与 WebSocket 指标采样。
+5. **P2 产品实施**：遵守此前明确边界，未取得明确授权前不修改产品代码；授权后按风险分组集中实施并完整回归。
+
+### 状态清单
+
+- [x] 六页面、四主题设计方向确认。
+- [x] 页面加载和 WebSocket 首轮静态架构审计。
+- [x] 236 项重复 selector 索引、110 项跨文件交集、87 项属性差异初筛。
+- [x] CSS 媒体宽度与 `!important` 初筛。
+- [x] 10 个候选在指定六文件中的直接字面引用复核。
+- [x] Git tree 完整性核验（372 blobs，未截断）。
+- [x] run `52115331791` 三 Job 全部成功（仅 SHA `86ed4a2`）。
+- [ ] run `52115486853` Native installer Job 完成。
+- [ ] 当前 HEAD `8906b41` 的 run `52116159595` 全部 Job 成功。
+- [ ] 10 个候选全仓逐文件引用检索与浏览器 DOM 裁定。
+- [ ] 87 项差异完整级联裁定及浏览器实测。
+- [ ] 30/100/500/1000 台设备性能基线。
+- [ ] 明确授权后的产品代码统一重构和最终回归。
+
+**本轮结论：已确认 dev tree 完整可枚举，CI 最新 HEAD 已有精确匹配运行但仍 pending；旧 run 仍有一个 Job 进行中。全仓 CSS 引用、浏览器实测、性能测试和产品实施均未完成。不得给出未经实测的整体百分比。**
