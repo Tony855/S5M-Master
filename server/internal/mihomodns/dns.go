@@ -119,13 +119,7 @@ func ensureBootstrapDirectRules(root *yaml.Node, bootstrapResolvers []string) er
 	if rules.Kind != yaml.SequenceNode {
 		return fmt.Errorf("Mihomo 配置 rules 必须是数组")
 	}
-	existing := make(map[string]struct{}, len(rules.Content))
-	for _, item := range rules.Content {
-		if item != nil && item.Kind == yaml.ScalarNode {
-			existing[strings.TrimSpace(item.Value)] = struct{}{}
-		}
-	}
-	var prepend []*yaml.Node
+	desired := make(map[string]struct{}, len(bootstrapResolvers))
 	for _, endpoint := range bootstrapResolvers {
 		u, err := url.Parse(endpoint)
 		if err != nil || u == nil {
@@ -142,16 +136,39 @@ func ensureBootstrapDirectRules(root *yaml.Node, bootstrapResolvers []string) er
 			bits = 32
 			ruleType = "IP-CIDR"
 		}
-		rule := fmt.Sprintf("%s,%s/%d,DIRECT,no-resolve", ruleType, ip.String(), bits)
+		desired[fmt.Sprintf("%s,%s/%d,DIRECT,no-resolve", ruleType, ip.String(), bits)] = struct{}{}
+	}
+	// The starter template contains the built-in Bootstrap IP exceptions.
+	// Drop either default exception when the Master pool no longer contains it.
+	retiredDefaults := map[string]struct{}{
+		"IP-CIDR,223.5.5.5/32,DIRECT,no-resolve": {},
+		"IP-CIDR,223.6.6.6/32,DIRECT,no-resolve": {},
+	}
+	filtered := make([]*yaml.Node, 0, len(rules.Content))
+	existing := make(map[string]struct{}, len(rules.Content))
+	for _, item := range rules.Content {
+		value := ""
+		if item != nil && item.Kind == yaml.ScalarNode {
+			value = strings.TrimSpace(item.Value)
+		}
+		if _, isDefault := retiredDefaults[value]; isDefault {
+			if _, stillConfigured := desired[value]; !stillConfigured {
+				continue
+			}
+		}
+		filtered = append(filtered, item)
+		if value != "" {
+			existing[value] = struct{}{}
+		}
+	}
+	var prepend []*yaml.Node
+	for rule := range desired {
 		if _, ok := existing[rule]; ok {
 			continue
 		}
-		existing[rule] = struct{}{}
 		prepend = append(prepend, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: rule})
 	}
-	if len(prepend) > 0 {
-		rules.Content = append(prepend, rules.Content...)
-	}
+	rules.Content = append(prepend, filtered...)
 	return nil
 }
 
