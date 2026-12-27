@@ -1,0 +1,40 @@
+name: Validate Mihomo DNS Core integration
+
+on:
+  pull_request:
+    paths:
+      - "server/internal/app/configgen.go"
+      - "server/internal/app/configgen_test.go"
+      - "server/internal/app/mihomo_dns_integration_test.go"
+      - "server/internal/mihomodns/**"
+      - "docs/agent-control-plane-dns-resolution-and-egress-plan.md"
+      - "agent/default-config.yaml"
+      - "agent/default-config-routeros.yaml"
+      - "scripts/tests/mihomo-dns-core-integration.sh"
+      - ".github/workflows/mihomo-dns-core-integration.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mihomo-dns-core-integration-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  mihomo-dns-core:
+    name: Validate real Mihomo v1.19.31 DNS behavior
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout S5M-Master source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.23.x"
+          cache: false
+
+      - name: Run pinned Mihomo DNS Core integration tests
+        shell: bash
+        run: bash scripts/tests/mihomo-dns-core-integration.sh
