@@ -110,6 +110,10 @@ assert 'role="group" aria-label="节点配置保存与策略复核操作"' in ht
 assert 'role="group" aria-label="SmartDNS 配置操作"' not in html, "obsolete SmartDNS actions must be removed"
 assert '@media(max-width:600px)' in css and '.config-node-selector{display:grid!important' in css, "node selector must stack on mobile"
 assert '@media(max-width:600px)' in css and '.node-config-actions{display:grid!important' in css, "node config actions must stack on mobile"
+toolbar_button_rules = re.findall(r"\.node-config-toolbar>\.el-button\s*\{([^}]*)\}", css)
+assert len(toolbar_button_rules) == 2, "node config toolbar must keep one base mobile sizing rule and one later width-only override"
+assert sum("min-height:40px" in rule for rule in toolbar_button_rules) == 1, "node config toolbar min-height must not be redundantly redeclared"
+assert sum("width:100%" in rule for rule in toolbar_button_rules) == 1, "mobile node config toolbar width must have one authoritative declaration"
 assert '.node-yaml-editor textarea{min-height:360px}' in css, "node YAML editor needs a readable minimum height"
 assert '.config-dns-input,.node-yaml-editor,.node-yaml-editor textarea,.node-yaml-editor textarea' not in css, "node YAML textarea selector must not be duplicated in a selector group"
 assert '.machine-proxy-mode,.instance-identity-top{' not in css, "instance identity selector must not be repeated in the shared selector group"
