@@ -949,3 +949,175 @@ These are source-level findings only. They do not prove the deployed container's
 - [ ] Record actual runtime evidence and obtain the user's explicit acceptance.
 
 No production deployment, image publication, container restart, host firewall/route change, or live-device acceptance has been performed as part of this documentation update. PR #674 must remain Draft/Open until the outstanding gates are completed and explicitly accepted.
+
+
+## 15. 当前完整治理方案与后续执行台账 — 2026-12-27
+
+> 本节是当前后续执行的权威计划。此前章节保留为历史证据；如有冲突，以本节、当前 main 源码和最新用户明确决策为准。PR #674 是唯一治理基线。所有相关审计、方案更新、验证记录均回写本文件及 PR #674。
+
+### 15.1 总体目标与配置架构
+
+建立清晰、单一、可追踪的 Agent 配置生成与网络职责边界，避免默认模板、Master 动态生成、设备配置和 Agent 启动归一化相互覆盖。
+
+1. 默认模板：只提供平台适配后的公共运行配置底座，不保存设备身份、密钥、代理节点、出口授权、来源地址分流等动态数据。
+2. Master 管理的设备配置：按设备读取授权代理、来源 IP/CIDR 分配、代理模式、设备 Secret、DNS 设置及平台信息，生成每台设备的最终候选配置。
+3. 最终配置：公共模板配置 + Master 管理的动态配置 + 设备专属配置合成；独立配置模式不继承默认模板。
+4. Apply 生命周期：所有来源统一进入配置校验、保存、Apply 快照、Generation、ACK、Activation、失败回执及 Locked/fail-closed 状态流程。不得由模板应用或回滚绕过统一 Apply 管线。
+5. 模板更新：管理员修改默认模板后，手动选择目标设备，批量为每台设备重新生成最终配置并 Apply；不自动影响设备。独立配置设备不参与模板批量应用。每台设备分别记录成功或失败，不能以批次总体成功掩盖单设备失败。
+6. 平台差异：Linux 与 RouterOS 使用各自兼容的运行参数。Linux TUN/DNS hijack 行为不得无差别复制到 RouterOS；RouterOS 默认 TUN 关闭。
+
+### 15.2 配置职责边界
+
+| 配置内容 | 唯一职责来源 | 默认模板 |
+|---|---|---|
+| mode、log-level、ipv6、find-process-mode、profile | 公共运行模板 | 是 |
+| DNS enable/listen/Fake-IP 模式与地址池 | 公共模板并保留平台差异 | 是 |
+| Fake-IP v2net 排除项 | 系统统一归一化 | 不允许模板覆盖 |
+| v2net DIRECT 路由规则 | Master/Agent 统一归一化 | 不允许模板重复定义 |
+| Mihomo API Secret | 每台设备独立生成/保存 | 否 |
+| proxies、proxy-groups、出口规则 | Master 按授权动态生成 | 否 |
+| 设备来源 IP/CIDR 分流 | 设备与代理授权分配关系 | 否 |
+| Bootstrap DNS | Master 的 bootstrap_dns 设置；首启模板只作启动 fallback | 否 |
+| 普通 DoH/DoT DNS 上游及 #PROXY | Master DNS 策略与有效代理授权 | 否 |
+| DNS 劫持 | 平台运行模式 | Linux TUN 专属 |
+| Agent 自身解析主控域名 | Agent 控制面系统 resolver | 否 |
+
+禁止默认模板存放设备 Secret、代理出口、设备来源 CIDR、控制面域名 DIRECT 例外、Bootstrap DNS 和普通 DNS 上游。不要让完整模板 YAML 覆盖 Master 动态生成的数据。
+
+### 15.3 DNS 四条链路及规则
+
+必须严格区分以下链路：
+
+1. Bootstrap DNS：解析 DoH 上游域名和代理节点服务器域名，避免解析依赖代理连接。Master 设置 bootstrap_dns 是 Master 生成配置的运行时来源；default-nameserver 与 proxy-server-nameserver 是不同职责，可使用同一组经校验的字面 IP DoT 地址。
+2. 普通客户端 DNS：由 Mihomo DNS 处理。存在已授权 PROXY 出口时，普通加密 DoH/DoT 上游必须经 #PROXY；无有效代理时 nameserver 必须为 rcode://refused，不允许 DIRECT、明文 DNS 或系统 DNS fallback。
+3. DNS 劫持：Linux TUN 接管客户端 53 端口并交给 Mihomo DNS；RouterOS 默认 TUN 关闭，不套用 Linux 劫持配置。
+4. Agent 控制面 DNS：Agent 自身解析 Master 域名，使用系统 resolver/控制面 socket 路径；不得依赖 Mihomo 127.0.0.1:5353。DNS socket 和控制面 TCP/TLS/HTTP/WebSocket 必须验证实际出口不经过 Mihomo TUN。
+
+域名规则是强制约束，不得改写：
+
+```yaml
+fake-ip-filter:
+  - "+.v2net.cc"
+rules:
+  - DOMAIN-SUFFIX,v2net.cc,DIRECT
+```
+
+不允许增加 v2net.cc 根域、*.v2net.cc、bind.v2net.cc 单独 Fake-IP 项；不允许增加 DOMAIN,bind.v2net.cc,DIRECT；不允许增加 v2net 专属 nameserver-policy。Fake-IP 排除不等于存在真实 DNS 上游，DIRECT 路由也不负责 DNS 查询。
+
+### 15.4 本轮新增的 DNS 缺口与修复方向
+
+当前 main 静态审计（2026-12-27）确认：
+
+- Linux 与 RouterOS 默认模板的普通 dns.nameserver 是 rcode://refused。
+- 默认 nameserver-policy 只有 geosite:cn 的 DoH 上游。
+- mihomodns.ApplyWithBootstrap() 保留显式 rcode://refused；有 PROXY 时仅把现有 nameserver-policy 上游追加 #PROXY；proxyRoutedPolicy() 删除 v2net 域名 policy。
+- 因此 bind.v2net.cc 被排除 Fake-IP 后，若未命中其他显式 nameserver-policy，仍可能落到 rcode://refused。Fake-IP filter 不会自动提供真实解析器；default-nameserver 只用于 DNS 上游自身域名解析，不是普通域名兜底。
+- Agent 自身系统 resolver 与客户端 Mihomo DNS 是两条不同链路。控制面连接成功不能证明客户端 Mihomo DNS 正常。
+
+修复方向：
+
+1. 有有效且已授权 PROXY 出口时，为普通 nameserver 配置 Master 管理的默认加密 DoH 上游池，统一追加 #PROXY，作为未命中专用 nameserver-policy 的默认解析路径；保留已有显式策略（例如 geosite:cn）。
+2. 无可用 PROXY 时继续使用唯一 rcode://refused，并清除会绕过代理策略的 fallback/fallback-filter 和不适用 policy；不得新增 DIRECT 或明文回退。
+3. Bootstrap DNS 仍只负责解析上游/代理服务器域名，不得拿来填充普通 nameserver 兜底。
+4. 不为 v2net.cc 添加专属 DNS policy；bind.v2net.cc 应通过普通默认加密 DNS 上游获得真实 IP，路由再由唯一 DOMAIN-SUFFIX 规则决定。
+5. 对普通 DNS 上游的选取、Master 设置字段、缺省值、代理组引用及配置校验做完整调用链审计；不得在未确认可用性前擅自把候选国外 DNS 服务写入正式默认值。
+
+### 15.5 Bootstrap DNS 默认值治理
+
+- Master 设备配置生成以 settings[bootstrap_dns] 为唯一运行时来源，经 ParseBootstrapResolvers 校验后注入 default-nameserver 与 proxy-server-nameserver。
+- mihomodns 包内 defaultBootstrapResolvers 只作为 Master 设置为空时的集中 fallback，不应形成多份彼此独立的业务默认值。
+- configgen.go 的 baseTemplate 不应再维护一份看似生效、实际随后被覆盖的重复 Bootstrap DNS 值；若保留占位必须明确为非权威占位并有测试。
+- Agent Linux/RouterOS 首启模板中的 Bootstrap DNS 只用于未注册/未获批前的启动阶段；Master 配置获批后由 Master 设置接管。必须通过测试覆盖首启、配置审批和后续 Apply 的切换。
+- 不把 Bootstrap DNS 与普通 nameserver、系统 resolver 混用；不把 6053/6054 SmartDNS 监听作为任何引导依赖。
+
+### 15.6 分批执行计划（按顺序，不跳步）
+
+#### Batch A — 基线与完整调用链审计（当前进行）
+
+- [x] 以当前 main 为准复核 Mihomo DNS 生成、ApplyWithBootstrap、默认模板及 v2net 规则。
+- [x] 将 bind.v2net.cc 普通 DNS 上游缺口和初步方案写入 #674。
+- [ ] 固定当前 main SHA，追踪 Master DNS 设置 UI/API/存储/校验到配置生成的完整调用链。
+- [ ] 追踪普通 nameserver 默认值与 nameserver-policy 的来源、覆盖顺序、无代理/有代理分支。
+- [ ] 查明 Mihomo Core 实际版本、DNS policy 匹配顺序、fake-ip-filter 命中后的真实查询行为及 rcode://refused 语义。
+- [ ] 审计 Linux/RouterOS 模板、启动默认配置、Master 生成配置之间的最终优先级。
+- [ ] 形成字段级唯一来源表和缺陷清单；本批只读，不修改代码。
+
+#### Batch B — 固定版本 Mihomo DNS 集成验证
+
+- [ ] 使用仓库锁定的 Mihomo Core 版本，加载当前实际生成配置。
+- [ ] 验证 bind.v2net.cc 命中 +.v2net.cc Fake-IP 排除后会发起真实 DNS 查询。
+- [ ] 验证 bind.v2net.cc 未命中 geosite:cn 时使用默认 nameserver，而不是 default-nameserver。
+- [ ] 验证有 PROXY 时默认 DoH 上游实际经 #PROXY，且返回真实 IP。
+- [ ] 验证无有效 PROXY 时拒绝解析，不发生 DIRECT、明文 DNS 或 fallback 泄漏。
+- [ ] 分别验证 Linux TUN DNS hijack 与 RouterOS TUN-off 配置。
+- [ ] 将测试固定为自动化回归，不能只断言 YAML 字符串。
+
+#### Batch C — 统一 DNS 配置来源与生成逻辑
+
+- [ ] 将普通 DNS 默认加密上游纳入 Master DNS 设置的明确策略和校验。
+- [ ] 有有效代理时生成默认 nameserver 的 #PROXY 加密上游；保留显式 nameserver-policy 优先策略。
+- [ ] 无有效代理时保持 nameserver=[rcode://refused]，移除所有绕过策略的 fallback/policy。
+- [ ] 将 Bootstrap DNS 运行时来源统一为 Master bootstrap_dns；清理无意义的重复硬编码来源。
+- [ ] 保留 Agent 首启 Bootstrap DNS fallback，并明确只在首启阶段使用。
+- [ ] 确保 v2net Fake-IP 与 DIRECT 规则严格符合唯一规则，不生成 v2net 专属 nameserver-policy。
+- [ ] 统一 Linux/RouterOS 平台校验，防止不兼容 TUN 参数跨平台写入。
+
+#### Batch D — 默认模板与设备配置架构收敛
+
+- [ ] 默认模板只保存公共配置，不包含 Secret、代理、授权、来源 CIDR、DNS 上游等设备动态内容。
+- [ ] 每台 Agent 选择一个默认模板；允许设备选择独立配置模式。
+- [ ] 设备最终配置按公共模板 + Master 动态策略 + 设备专属参数合成；独立配置不继承默认模板。
+- [ ] 模板修改后仅由管理员手动选择设备批量应用，不自动推送全部设备。
+- [ ] 批量应用对每台设备独立生成候选配置、校验、快照、Apply 和结果记录。
+- [ ] 模板应用、普通保存、模板回滚共用统一配置写入与 Apply 生命周期；不得绕过 Generation/ACK/Activation/Locked。
+- [ ] Secret 必须按设备隔离；不得把一个模板 Secret 复制给多台设备。
+- [ ] 独立配置设备不参与默认模板批量更新。
+
+#### Batch E — 全面回归与 CI
+
+- [ ] 单元测试覆盖 DNS 默认值、上游策略、Bootstrap 注入、代理可用/不可用、Fake-IP、v2net DIRECT、平台差异。
+- [ ] Mihomo Core 集成测试覆盖真实解析、PROXY 出口、拒绝路径及 DNS hijack 行为。
+- [ ] 配置管理测试覆盖模板选择、独立配置、批量应用、单设备失败隔离、回滚和 Apply 状态机。
+- [ ] 运行相关 Go tests、Agent runtime tests、Server tests、配置生成/模板测试和仓库要求的完整 CI。
+- [ ] 每次验证绑定最新 PR head SHA；不得用旧 SHA 的通过结果替代。
+- [ ] 五项必需 CI 必须全部 success：Agent runtime、Native Server installer、PostgreSQL 17、Agent standard image、Agent RouterOS image。Stage/Promote 可 skipped；不等待 main push 的三个 jobs。
+- [ ] 进行 SmartDNS 残留、旧 DNS 端口、重复默认值、违规域名规则及不兼容平台参数扫描。
+
+#### Batch F — 运行时验收与最终关闭门槛
+
+- [ ] 只有获得用户明确授权后，才安排镜像发布、部署、容器重启和真实设备验收。
+- [ ] 验证 Agent 控制面 DNS、TCP/TLS、HTTP、WebSocket 不经过 Mihomo DNS/TUN，证书校验正常。
+- [ ] 验证客户端普通 DNS 有代理时经加密代理上游，无代理时 fail-closed。
+- [ ] 验证普通代理流量仍由 Mihomo 管理，MATCH,REJECT 未被放宽。
+- [ ] 验证 Linux 首启、配置审批、Apply、Mihomo 重启、断网恢复。
+- [ ] 验证 RouterOS 首启、TUN-off、DNS 与控制面路径。
+- [ ] 检查真实设备持久配置及运行配置无旧规则、旧上游和 SmartDNS 残留。
+- [ ] 汇总全部证据、遗留项和实际结果，取得用户明确最终验收。
+
+### 15.7 执行纪律与禁止事项
+
+- 唯一仓库：Tony855/S5M-Master；唯一治理基线：PR #674。不得转移到其他仓库或另建治理主线。
+- 后续按本台账顺序执行，统一批量处理；每批开始前核对当前 main 与 PR head，完成后更新本文件和 #674。
+- 本轮新增 DNS/模板工作在 #674 唯一治理分支中跟踪；如仓库协作机制要求独立代码 PR，必须明确回链 #674，且不能取代 #674 的唯一治理地位。不得重复实施已合并的 #675/#682/#687。
+- 只修复有源码、测试或运行证据支持的问题；不堆叠新功能，不重复审计已合并且没有新失败证据的部分。
+- 修改前先完成调用链和影响面审计；一批统一实现，不拆成大量零碎改动。
+- 代码修改后先运行对应测试，再运行五项必需 CI；同一最新 head SHA 全部通过后才允许合并实施代码。
+- 不等待 main push 的三个 jobs；不把 skipped 的 Stage/Promote 当失败。
+- 未经用户明确授权，不发布镜像/Release、不部署生产、不修改生产配置/数据库/宿主机网络/防火墙、不重启 Agent、不执行真实设备验收。
+- 不增加 SmartDNS，不引入新的 DNS 守护进程，不使用明文 DNS，不允许无代理 DNS DIRECT fallback，不放宽 Mihomo MATCH,REJECT。
+- PR #674 必须保持 Draft/Open；全部台账任务、测试、CI、残留检查、运行时验收和用户明确验收完成前不得关闭或合并。
+
+### 15.8 当前进度快照
+
+| 阶段 | 状态 | 说明 |
+|---|---|---|
+| 历史控制面隔离实现 | 已合并 | #675/#682/#687 已合并；代码与 CI 不等于现场验收完成 |
+| v2net 唯一规则 | 已完成源码核对 | 仅 +.v2net.cc 与 DOMAIN-SUFFIX,v2net.cc,DIRECT |
+| bind.v2net.cc 普通 DNS 缺口 | 已确认静态配置风险 | 需要固定版本 Mihomo Core 集成验证 |
+| Bootstrap DNS 来源 | 已定位主要重复点 | Master 设置为生成配置运行时来源；需完成全调用链审计 |
+| 普通 DNS 默认加密上游策略 | 待审计/设计验证 | 不得擅自选定未经验证的默认服务 |
+| 默认模板/设备配置架构收敛 | 方案已明确，未实现 | 等待 Batch D |
+| 自动化集成与完整 CI | 未开始本轮新增工作 | 按 Batch B-E 顺序执行 |
+| 生产/真实设备验收 | 未授权、未执行 | 必须另获明确授权 |
+
+当前不宣称本轮 DNS 缺口已修复，也不宣称客户端 bind.v2net.cc 解析已恢复。下一执行步骤固定为 Batch A 剩余的 Master DNS 设置完整调用链审计，随后进行 Batch B 固定版本 Mihomo Core 集成验证。
