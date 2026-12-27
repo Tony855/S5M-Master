@@ -1212,7 +1212,7 @@ html, body, #app {
 .instance-row{min-width:0}
 .instance-identity,.instance-identity-top,.instance-statuses,
 .instance-host-system,.instance-summary,.instance-actions,
-.machine-proxy-mode,.instance-identity-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.machine-proxy-mode{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .instance-statuses{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .instance-host-system strong,
 .instance-summary-secondary,
@@ -1239,7 +1239,7 @@ html, body, #app {
 .node-config-actions,.config-node-selector>.el-select{flex:1 1 260px;min-width:0;max-width:100%}
 .node-config-toolbar>.section-hint{min-width:0;overflow-wrap:anywhere}
 .config-network-grid>.card-panel{min-width:0}
-.config-dns-input,.node-yaml-editor,.node-yaml-editor textarea,.node-yaml-editor textarea{min-height:360px}
+.config-dns-input,.node-yaml-editor,.node-yaml-editor textarea{min-height:360px}
 .node-config-actions>.el-button{min-width:0}
 .node-config-actions>.el-button[type=primary]{flex:1 1 220px}
 @media(max-width:600px){
