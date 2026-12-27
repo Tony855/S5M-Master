@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -112,7 +113,15 @@ func TestGetMihomoTemplateReturnsStarterWithoutPersistingIt(t *testing.T) {
 	rec := httptest.NewRecorder()
 	a.handleGetMihomoTemplate(rec, httptest.NewRequest(http.MethodGet, "/api/v1/mihomo/template", nil))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+		var currentDatabase, currentSchema, currentBinding string
+		var currentMigrations, currentPID int
+		diagnosticErr := a.store.db.QueryRow(`
+			SELECT current_database(), current_schema(),
+			       COALESCE(to_regclass('public.node_template_bindings')::text, '<missing>'),
+			       (SELECT COUNT(*) FROM schema_migrations), pg_backend_pid()
+		`).Scan(&currentDatabase, &currentSchema, &currentBinding, &currentMigrations, &currentPID)
+		t.Fatalf("status = %d, want 200; body=%s; db=%s schema=%s binding=%s migrations=%d backend_pid=%d diagnostic_err=%v",
+			rec.Code, rec.Body.String(), currentDatabase, currentSchema, currentBinding, currentMigrations, currentPID, diagnosticErr)
 	}
 	var response struct {
 		DraftYAML      string                 `json:"draft_yaml"`
@@ -326,6 +335,16 @@ func TestValidateMihomoTemplateAllowsProxyGroupsWithoutDirect(t *testing.T) {
 func TestGetNodeTemplateStatusLoadsNodeConfigsInOneBatch(t *testing.T) {
 	a, cleanup := newTemplateRollbackTestApp(t)
 	defer cleanup()
+	var databaseName, schemaName, bindingRelation string
+	var migrationCount, backendPID int
+	if err := a.store.db.QueryRow(`
+		SELECT current_database(), current_schema(),
+		       COALESCE(to_regclass('public.node_template_bindings')::text, '<missing>'),
+		       (SELECT COUNT(*) FROM schema_migrations), pg_backend_pid()
+	`).Scan(&databaseName, &schemaName, &bindingRelation, &migrationCount, &backendPID); err != nil {
+		t.Fatalf("read template status test database diagnostics: %v", err)
+	}
+	fmt.Printf("S5M_TEMPLATE_DB_DIAG test=%s database=%s schema=%s binding=%s migrations=%d backend_pid=%d\n", t.Name(), databaseName, schemaName, bindingRelation, migrationCount, backendPID)
 	if _, err := a.store.db.Exec(`
 		INSERT INTO settings(key,value) VALUES
 			('mihomo_template_current_version','2'),

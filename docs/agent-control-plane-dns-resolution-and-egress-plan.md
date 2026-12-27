@@ -1718,3 +1718,13 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 同一 PostgreSQL 17 测试还发现 `TestGetNodeTemplateStatusLoadsNodeConfigsInOneBatch` 因前置 `TestRollbackNodeTemplateFailsClosedOnBindingReadError` 永久 DROP 共享测试数据库中的 `node_template_bindings` 表而失败。修复测试夹具为临时改名并在测试结束时恢复，避免污染后续测试。
 - 回滚逻辑此前读取当前绑定时没有读取 `template_id`，备份回滚前当前配置时写入 NULL，导致连续回滚会丢失模板身份；修复为同时读取并保存当前模板身份，并增加回归测试。
 - 本节修复需以新 head 的三项必需 PR workflow 重新验证；未通过前不进入下一代码批次、不合并。
+
+
+### 15.14.23 Batch E：PostgreSQL 模板状态测试表缺失问题的二次诊断（2026-12-27）
+
+- 最新失败 head `1d2b6b24225af1f9c0b098e638c6f32c27a73d13` 的 PostgreSQL 17 日志显示：`TestGetNodeTemplateStatusLoadsNodeConfigsInOneBatch` 的绑定 INSERT 已成功，随后状态 handler 查询同一表时 PostgreSQL 报 `relation "node_template_bindings" does not exist`。因此该测试数据库中的表是在测试数据写入后、handler 查询前消失或改名；单纯“迁移未创建表”不能解释这一时序。
+- 同一日志中 `DELETE FROM node_template_bindings` 对应 `injected revoke rollback` 触发器主动抛错，是撤权事务回滚测试的预期故障注入，不是成功删除表或绑定行的证据。
+- 当前 PR 分支 `template_rollback_test.go` 已由永久 DROP 改为临时 RENAME，并注册 defer 恢复；源码顺序为先注册恢复 defer、后执行测试清理 defer，正常返回时恢复应先执行。此前 CI 仍失败，说明不能仅凭源码断言恢复污染问题已经解决。
+- `newTemplateRollbackTestApp` 与状态测试均通过 `t.TempDir()` 路径调用 `openTestStore`；`postgresstore.Open` 按路径 SHA-256 派生 `s5m_test_<hash>` 数据库。现有日志未包含失败查询的 `current_database()`，尚不能实证测试是否连接到同一个数据库，也不能据此断言测试数据库隔离实现有缺陷。
+- 本轮增加诊断输出：在回滚故障注入前、恢复后，以及状态测试开始时记录 `current_database()`、`current_schema()`、`to_regclass('public.node_template_bindings')`、迁移数量和 backend PID；状态查询失败时将相同诊断加入断言。下一轮以 PostgreSQL 17 job 原始输出对比数据库名，确定是否发生跨测试数据库污染或同库并发 DDL。
+- 这是诊断性测试变更，不是根因修复。未修改历史 migration、未补建业务表、未绕过迁移；PR 保持 Draft/Open。诊断变更必须通过最新 head 的 PostgreSQL 17 与 Native Installer Go tests 后，才继续 Batch D 业务 API 接线。

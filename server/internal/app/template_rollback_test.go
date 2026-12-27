@@ -2,6 +2,7 @@ package app
 
 import (
 	"net/http"
+	"fmt"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -90,12 +91,32 @@ func TestRollbackNodeTemplateFailsClosedOnBindingReadError(t *testing.T) {
 	a, cleanup := newTemplateRollbackTestApp(t)
 	defer cleanup()
 	seedTemplateRollback(t, a, true)
+	var databaseName, schemaName, bindingRelation string
+	var migrationCount, backendPID int
+	if err := a.store.db.QueryRow(`
+		SELECT current_database(), current_schema(),
+		       COALESCE(to_regclass('public.node_template_bindings')::text, '<missing>'),
+		       (SELECT COUNT(*) FROM schema_migrations), pg_backend_pid()
+	`).Scan(&databaseName, &schemaName, &bindingRelation, &migrationCount, &backendPID); err != nil {
+		t.Fatalf("read rollback test database diagnostics: %v", err)
+	}
+	fmt.Printf("S5M_TEMPLATE_DB_DIAG test=%s database=%s schema=%s binding_before=%s migrations=%d backend_pid=%d\n", t.Name(), databaseName, schemaName, bindingRelation, migrationCount, backendPID)
 	if _, err := a.store.db.Exec(`ALTER TABLE node_template_bindings RENAME TO node_template_bindings_failure_fixture`); err != nil {
 		t.Fatalf("rename binding table for failure injection: %v", err)
 	}
 	defer func() {
 		if _, err := a.store.db.Exec(`ALTER TABLE node_template_bindings_failure_fixture RENAME TO node_template_bindings`); err != nil {
-			t.Errorf("restore binding table after failure injection: %v", err)
+			t.Errorf("restore binding table after failure injection in database %s: %v", databaseName, err)
+			return
+		}
+		var restoredRelation string
+		if err := a.store.db.QueryRow("SELECT COALESCE(to_regclass('public.node_template_bindings')::text, '<missing>')").Scan(&restoredRelation); err != nil {
+			t.Errorf("verify restored binding table in database %s: %v", databaseName, err)
+			return
+		}
+		fmt.Printf("S5M_TEMPLATE_DB_DIAG test=%s database=%s binding_after_restore=%s\n", t.Name(), databaseName, restoredRelation)
+		if restoredRelation != "node_template_bindings" {
+			t.Errorf("binding table restore verification in database %s = %q, want node_template_bindings", databaseName, restoredRelation)
 		}
 	}()
 
