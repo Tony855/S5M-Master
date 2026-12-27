@@ -8,7 +8,8 @@ const artifactDir = process.env.ADMIN_BROWSER_ARTIFACT_DIR || path.join(process.
 const viewports = [
   { name: 'desktop', width: 1440, height: 1000 },
   { name: 'tablet', width: 768, height: 1024 },
-  { name: 'mobile', width: 390, height: 844 }
+  { name: 'mobile', width: 390, height: 844 },
+  { name: 'narrow-mobile', width: 320, height: 740 }
 ];
 const themes = ['light', 'dark', 'soft', 'ocean'];
 const pages = [
