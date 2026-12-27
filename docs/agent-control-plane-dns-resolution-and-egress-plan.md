@@ -2191,3 +2191,14 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 本批只修改 CI 触发分支与安装器静态契约测试，不改变生产 Nginx 行为、不部署、不连接真实设备。将通过一次 Git tree/commit 集中提交；提交后必须等待 dev 上 Installer Validation workflow 的实际结果，不能提前结项。
 - 当前浏览器扩展连接仍不可用，因此管理后台真实浏览器点击/移动端交互与跨网络 WebSocket soak 实测仍未完成；这些项目不以静态契约测试替代。
 - PR #674 继续 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`；不合并 main、不修改 PR、不发布镜像、不部署或触碰真实 Agent。
+
+
+### 15.14.67 Batch E：Installer CI 纳入 dev 与 Nginx WebSocket 代理契约补强（2026-12-27）
+
+- 本轮复核发现 Installer Validation workflow 的 push 触发分支只有 `main`，虽然支持 Pull Request 和手动触发，但持续独立维护的 `dev` 上修改安装器、Nginx/HTTPS 配置或对应测试时不会自动运行完整安装器验证。已将 push 分支扩展为 `main, dev`，保留现有路径过滤、PR 与 workflow_dispatch 入口。
+- WebSocket 稳定性源码复核：管理后台服务端每 25 秒发送 Ping、90 秒读超时并由 Pong 刷新；Agent 服务端以 10 分钟读 TTL 接收 Agent 每 30 秒 heartbeat，Agent 客户端等待 heartbeat ACK 最长 90 秒；浏览器端具备带 jitter 的指数退避（上限 30 秒）、稳定连接后重置退避、断线后拒绝未确认请求并提示刷新核实。现有测试覆盖不替代跨公网与反向代理实测。
+- Nginx 安装器在 HTTP 首次签发阶段和 HTTPS 最终配置阶段均使用 HTTP/1.1、Upgrade/Connection 转发与 3600 秒 proxy_read_timeout。已扩展 `scripts/tests/server-installer-certbot-rollback.py`，分别要求两段配置都保留上述指令；静态检查确认 Python 字符串转义与安装器 heredoc 中的两个反斜杠匹配。
+- 本批集中业务/测试/工作流提交 SHA：`05abededfd9d274ee109a07437b0db913d1b5004`。该 SHA 已触发 Installer Validation run `52102168087` 和 Server CI run `52102168149`；本台账记录时两个 workflow 均为 `in_progress`，尚未获得完整结论，不能提前验收。
+- Installer Validation 当前包含 native installer、local PostgreSQL 17 runner、Agent runtime 三个 job；Agent runtime 的 shell、Mihomo 初始化、RouterOS volume、SmartDNS 负向断言等早期步骤已通过，s6 生命周期测试正在执行。Server CI 正在初始化 PostgreSQL 服务，测试/Vet/UI/Build 尚未全部结束。
+- 本批只修改 CI 触发分支与安装器静态契约测试，不改变生产 Nginx 行为、不部署、不连接真实设备。浏览器扩展连接仍不可用，因此管理后台真实点击/移动端交互与跨网络 WebSocket soak 实测仍未完成；这些项目不以静态契约测试替代。
+- PR #674 继续 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`；不合并 main、不修改 PR、不发布镜像、不部署或触碰真实 Agent。
