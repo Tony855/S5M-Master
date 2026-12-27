@@ -1966,3 +1966,13 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - runtime capability 变化竞态测试提交 `6b73e8200f004ddfb0bcacd853d375b196b0c777` 对应 run `52089838307` 已从 pending 进入 `in_progress`；当前正在初始化 PostgreSQL 容器，checkout、Go setup、完整测试、vet、build 尚未完成，继续等待精确 SHA 验证。
 - 本次台账提交为 `e99fb065c7e5271f8713d81f8e084c1e62b4868f`；该 SHA 是文档台账提交，不是上述业务测试的被测 SHA。当前 dev HEAD 更新为该台账提交。
 - D2 剩余：Rollback V2 授权 revision/撤权竞态、commit failure、Failure Receipt 清除后的恢复、Locked 生命周期。D2 未完成，不启动 D3。
+
+
+### 15.14.45 Batch D2：Rollback V2 延迟提交失败原子性测试（2026-12-27）
+
+- 本轮在 dev 新增 PostgreSQL 延迟约束触发器故障注入测试：`TestRollbackNodeTemplateRollsBackAllStateWhenCommitFails`。测试在回滚历史表上创建 `DEFERRABLE INITIALLY DEFERRED` constraint trigger，使回滚事务内的 Generation、History、YAML、Binding 写入先执行，随后在 COMMIT 阶段抛错；断言事务失败后当前 YAML 仍为原值、History 数量不变、Apply Generation 不存在、Binding 不产生。
+- 测试代码提交：`75be7318175a11499ad41712ed9c0a31b8688003`，已触发 S5M-Server CI run `52090171442`，当前状态 `pending`。尚未取得 PostgreSQL 17 全量测试、go vet、Server build 的结果，不得标记通过。
+- runtime capability 竞态测试 SHA `6b73e8200f004ddfb0bcacd853d375b196b0c777` 对应 run `52089838307` 仍为 `in_progress`；PostgreSQL 17 全量测试正在执行，vet/build 尚未开始。
+- 本轮未改生产逻辑。授权 revision 在候选构建与事务 fence 之间的 Rollback 专项竞态、Failure Receipt 清除后恢复、Locked 生命周期仍未完成。已通过的配置写入/Binding 写入失败原子性测试继续按精确 SHA `dbcd5bf286767dad3569836486a4fd13155d0fe9` 记录，不重复计算本轮覆盖。
+- 台账更新提交独立于业务测试提交；本条记录只说明新增测试和 CI 运行状态，不将 pending 结果写成通过。D2 仍未完成，D3 不提前启动。
+- PR #674 保持 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`；未修改 PR、未合并 main、未发布镜像、未部署或触碰真实 Agent。
