@@ -806,3 +806,47 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - [ ] 用户明确授权后，按 P0→P1 批次统一整理产品 CSS/HTML；当前仍不修改产品代码。
 
 **状态：87 项静态差异候选及媒体宽度初筛已复核；真实 DOM 层叠裁定、浏览器性能实测和产品代码实施尚未完成。**
+
+
+## 第十一轮集中批次：级联胜出条件与疑似遗留选择器分类（2026-12-27）
+
+### 审计文件基线
+
+- `app.css`：`6bd71576c40ff657e427b19a464921a11a21c8df`
+- `admin-theme.css`：`1c01a07d8ad0a90e205d4002de80ff093d751606`
+- `index.html`：`0be1dda7437bf796c15633b0a669f5cf614f28b2`
+- `app.js`：`9e24cc1eba224a2b06b546bffff0e24b239a42aa`
+- HTML 引入顺序再次确认：Element Plus CSS → `/app.css` → `/admin-theme.css`。在同源、同重要性、同级联层且同一 selector 的情况下，两个文件中同名 selector 的 specificity 相同，后加载的主题文件按源码顺序胜出。此规则仍受媒体条件、`!important`、inline style 和其他更高优先级规则影响。
+
+### 414 组差异配对的 !important 分类
+
+| 配对类型 | 数量 |
+|---|---:|
+| 两侧均为 `!important` | 21 |
+| 仅 app.css 为 `!important` | 0 |
+| 仅 admin-theme.css 为 `!important` | 9 |
+| 两侧均非 `!important` | 384 |
+| 合计 | 414 |
+
+- 410 组宽度媒体区间有交集，4 组无交集；这仍只是 min/max-width 初筛，不覆盖完整媒体特征组合。
+- 对同一 selector 的 21 组双 important 配对，在两条规则都命中且同层/同源时，后加载的 admin-theme.css 胜出；9 组主题侧 important 配对优先于 app.css 普通声明。不能简单把全部 414 组当成 414 个需要修复的冲突。
+- 本轮同一 selector 的 specificity 采用 selector 结构相同原则判等；没有用不完整的伪类解析器伪造标准 specificity 排名。跨 selector 竞争、复杂伪类函数、inline style 和 DOM 命中仍需浏览器 CSSOM 验证。
+
+### 疑似遗留样式候选
+
+- 对 87 个差异 selector 的类名，检索当前 `index.html` 与 `app.js` 的字面引用。
+- 发现 15 个项目自定义类名在两份当前模板/脚本中未找到字面引用，主要集中于旧设备行/设备面板样式（例如 `.instance-row`、`.instance-actions`、`.instance-panel`、`.instance-host-system`）和旧设备项样式（例如 `.agent-item`、`.agent-code`）。
+- 另外有 `.is-focus`、`.is-focused` 等 Element Plus 运行时状态类，不能因为源码没有字面引用就判断无效；Element Plus 生成类、动态 class、第三方组件 DOM 也不适用简单字符串判死。
+- 这 15 个仅列为**疑似未引用/遗留 CSS 清理候选**，不是已确认死 CSS。删除前仍需浏览器实际 DOM 覆盖、运行时 class 和页面交互验证；当前不删除任何规则。
+
+### 本轮结论与后续批次
+
+- [x] 确认 87 个差异 selector 的同名 selector specificity 相同；同一条件下 admin-theme.css 后加载。
+- [x] 将 414 组配对按重要性分成 21 双 important、9 主题侧 important、384 普通配对。
+- [x] 将 15 个自定义类名未在当前 HTML/JS 找到字面引用的项目列为疑似遗留清理候选。
+- [ ] 浏览器 CSSOM/computed style 验证主题覆盖、移动断点和滚动容器。
+- [ ] 确认 15 个疑似遗留候选的运行时 DOM/组件引用，决定保留或清理。
+- [ ] 完成 30/100/500/1000 设备规模性能基线和网络/CPU trace。
+- [ ] 用户明确授权后才进行产品代码批量整理及回归验证。
+
+**状态：静态级联胜出条件已进一步收敛；真实 DOM、浏览器性能和产品实现仍未完成。**
