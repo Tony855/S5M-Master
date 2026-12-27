@@ -35,6 +35,30 @@ func TestNormalizeAgentProxyConfigCanonicalizesV2NetFakeIPFilter(t *testing.T) {
 	if got != twice { t.Fatalf("v2net Fake-IP normalization is not idempotent:\\n%s", twice) }
 }
 
+func TestNormalizeAgentProxyConfigCanonicalizesV2NetDirectRoute(t *testing.T) {
+	input := "dns:\n  enable: true\n  fake-ip-filter: []\nproxies: []\nrules:\n  - DOMAIN,bind.v2net.cc,DIRECT\n  - DOMAIN-SUFFIX,api.v2net.cc,DIRECT\n  - DOMAIN-SUFFIX,v2net.cc,DIRECT\n  - MATCH,REJECT\n"
+	got, err := NormalizeAgentProxyConfig(input)
+	if err != nil {
+		t.Fatalf("normalize v2net DIRECT routes: %v", err)
+	}
+	if strings.Contains(got, "DOMAIN,bind.v2net.cc,DIRECT") || strings.Contains(got, "DOMAIN-SUFFIX,api.v2net.cc,DIRECT") {
+		t.Fatalf("redundant v2net DIRECT routes survived normalization:\n%s", got)
+	}
+	if strings.Count(got, "DOMAIN-SUFFIX,v2net.cc,DIRECT") != 1 {
+		t.Fatalf("v2net routing must contain exactly one suffix DIRECT rule:\n%s", got)
+	}
+	if !strings.Contains(got, "rules:\n  - DOMAIN-SUFFIX,v2net.cc,DIRECT") {
+		t.Fatalf("v2net suffix DIRECT rule must precede operator rules and catch-all:\n%s", got)
+	}
+	twice, err := NormalizeAgentProxyConfig(got)
+	if err != nil {
+		t.Fatalf("normalize canonical v2net routes again: %v", err)
+	}
+	if got != twice {
+		t.Fatalf("v2net route normalization is not idempotent:\n%s", twice)
+	}
+}
+
 func TestNormalizeAgentProxyConfigRejectsUndeclaredRuleSetProvider(t *testing.T) {
 	input := "rule-providers:\n  ads:\n    type: inline\n    behavior: domain\n    payload: []\nrules:\n  - RULE-SET,missing,REJECT\n"
 	if got, err := NormalizeAgentProxyConfig(input); err == nil || !strings.Contains(err.Error(), "未声明的规则集") {
