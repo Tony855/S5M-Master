@@ -97,7 +97,7 @@ Agent 中有若干固定命令调用使用 `exec.Command` 而非 `exec.CommandCo
 - 两个部署契约测试还在要求保留上述迁移逻辑。
 - Agent 默认 YAML 注释和 MMDB 初始化注释仍出现 SmartDNS 字样；通用 Mihomo fallback 测试夹具也错误地使用 `SMARTDNS-PROXY` 作为组名。
 
-这些与“无需旧设备迁移、删除 SmartDNS 遗留命名和迁移逻辑”的边界冲突。本 PR 已删除旧配置/镜像迁移分支，更新部署契约测试，清理 Agent 默认配置及初始化注释，并将 fallback 测试组名改为通用名称。历史数据库迁移文件不删除，避免破坏 PostgreSQL 不可变迁移历史；Master 端用于丢弃旧遥测字段的安全过滤也不属于 Agent 镜像运行依赖。
+这些与“无需旧设备迁移、删除 SmartDNS 遗留命名和迁移逻辑”的边界冲突。本 PR 已删除旧配置/镜像迁移分支，更新部署契约测试，清理 Agent 默认配置及初始化注释，并将 fallback 测试组名改为通用名称。部署脚本/契约测试清理提交：`69a2f127d13706231d47291df9a2e623bd95be7d`；Agent 镜像配置和初始化注释清理提交：`4d07de6169df097df876855dfa1ff3c9de40fd17`。Agent Dockerfile 的 runtime stage 只复制编译后的二进制、默认配置、健康检查、初始化和 s6 服务文件，不复制 Go 测试源码或部署脚本；已检查的运行时复制目标不再含 SmartDNS 字样。历史数据库迁移文件不删除，避免破坏 PostgreSQL 不可变迁移历史；Master 端用于丢弃旧遥测字段的安全过滤也不属于 Agent 镜像运行依赖。
 
 ## 4. Mihomo/DNS 策略核验基线
 
