@@ -1411,7 +1411,7 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 3. **模板 Secret 会覆盖设备独立 Secret。**
    - `BuildConfigForMachineContext` 为每台设备读取/生成 `agent_mihomo_secret_<machine_code>`。
    - `buildNodeConfigCandidateContext` 将已保存节点 YAML 作为 custom YAML 合并到生成配置。
-   - `mergeManagedProxySections` 强制替换 `mode/proxies/proxy-groups/rules` 等托管区块，但不强制恢复生成配置中的 `secret`；模板中的 Secret 会保留并覆盖设备 Secret。当前 starter placeholder 若被应用，多个设备可能得到同一 Secret。
+   - 初始审计发现 `mergeManagedProxySections` 未强制恢复生成配置中的 `secret`，模板 Secret 会覆盖设备 Secret。首轮修复已在 `36e8bcd388e7e614629e0c04e65603e8a3d56570` 提交：合并时强制使用生成的设备 Secret；starter template 移除 Secret；模板校验拒绝 Secret；模板 apply 不再要求模板提供 Secret。新增候选合并和模板校验测试，最新 head `63745552ca84fcd8f94bbbf0ff99d4a2e5437ab9` 的 CI 尚待完成。
    - 模板校验只在 Secret 存在时要求非空；模板应用 handler 还要求模板必须含非空 Secret，与“模板不保存 Secret、Secret 按设备隔离”矛盾。
 
 4. **模板应用和回滚没有直接进入 Apply V2。**
@@ -1447,7 +1447,7 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 
 #### 15.14.4 本轮范围与下一步
 
-- 本轮只读审计确认了数据模型、模板字段、Secret 覆盖、单设备 UI 和 Apply V2 生命周期缺口；未修改业务代码。
+- 本轮只读审计确认了数据模型、模板字段、Secret 覆盖、单设备 UI 和 Apply V2 生命周期缺口；随后已提交 Secret 隔离首轮修复，尚待最新 head CI 验证。未部署或对设备应用配置。
 - 字段矩阵已记录于 15.14.5，模板身份/平台兼容模型和批量 Apply 状态契约已记录于 15.14.6–15.14.7。下一步统一修改 schema、API、候选合成、模板 UI 和 Apply V2 入口；不要先做局部 UI 或只把单设备按钮改成多选。
 - 回归必须覆盖多模板版本隔离、设备模板绑定、独立配置排除、平台兼容、模板 Secret 拒绝、跨设备 Secret 隔离、动态代理/CIDR/DNS 不被模板覆盖、批量部分失败隔离、每设备 Generation/ACK/Activation 和模板回滚新 Generation。
 - Batch D 当前状态：“审计发现已记录，字段矩阵与模板身份方案待完成；尚未开始业务代码实现”。PR #674 保持 Open/Draft。
@@ -1509,3 +1509,12 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 
 - nameserver-policy 的匹配键可以属于模板公共 DNS 策略，但 resolver endpoint 不宜分散在不同模板。推荐将 policy resolver endpoint 与普通 nameserver 一样纳入 Master DNS 策略；在实现前应核对现有业务是否依赖每设备自定义 nameserver-policy，避免无意删除显式策略。
 - 本轮未开始 schema/API/UI/Apply V2 业务实现。下一阶段按 15.14.5–15.14.7 的矩阵和模型统一实施，并在新 head 运行完整回归及五项必需 CI。
+
+
+#### 15.14.9 Secret 隔离首轮代码修复（2026-12-27）
+
+- `mergeManagedProxySections` 现在始终以 `BuildConfigForMachineContext` 生成的设备 Secret 覆盖已保存 YAML 中的 Secret，避免模板或独立 YAML 注入共享 Secret。
+- starter template 删除 Secret 占位；公共模板校验器拒绝 `secret` 字段；模板应用不再要求模板携带 Secret。
+- 新增测试：模板中出现共享 Secret 必须校验失败；配置合并必须保留生成的设备 Secret；`buildAgentApplyYAML` 输出必须等于对应设备独立 Secret。
+- 实现提交：`36e8bcd388e7e614629e0c04e65603e8a3d56570`；补充候选 Secret 断言：`63745552ca84fcd8f94bbbf0ff99d4a2e5437ab9`。
+- 当前仅声明代码和测试已提交；尚未取得最新 head 的 Go/Node/五项 PR CI 结果，不标记修复通过。
