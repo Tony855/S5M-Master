@@ -170,8 +170,10 @@ assert.match(heartbeatBranch[0], /if \(receivedAt < latestKnownHeartbeat\) retur
   'older heartbeat events must not overwrite newer per-Agent state');
 assert.match(heartbeatBranch[0], /Math\.max\([\s\S]*currentEntry[\s\S]*currentOverviewNode/,
   'heartbeat ordering compares both the Agent list and dashboard overview timestamps');
-assert.match(heartbeatBranch[0], /authorized: true,[\s\S]*registered: true,[\s\S]*tokenConfigured: true/,
-  'an authenticated live heartbeat must promote the in-memory registration state');
+assert.match(heartbeatBranch[0], /authorized: true,[\s\S]*tokenConfigured: true/,
+  'an authenticated live heartbeat must promote the in-memory authorization state');
+assert.doesNotMatch(heartbeatBranch[0], /\\bregistered:/,
+  'the browser state must not expose a separate registration status');
 const heartbeatAckAt = websocketSource.indexOf('"type": "heartbeat.ack"');
 const browserStatusEventAt = websocketSource.indexOf('"type": "agent.status.updated"');
 assert.ok(heartbeatAckAt >= 0 && browserStatusEventAt > heartbeatAckAt,

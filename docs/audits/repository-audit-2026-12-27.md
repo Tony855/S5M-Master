@@ -110,6 +110,13 @@ Agent 中有若干固定命令调用使用 `exec.Command` 而非 `exec.CommandCo
 
 这说明在 CI 基准机上，服务端 Agent 列表 handler 的 1,000 节点处理约 14 ms，暂未显示明显的服务端计算瓶颈；但它不包含真实浏览器 DOM 渲染、移动设备性能、反向代理 RTT、实际 PostgreSQL 数据分布和 WebSocket 慢 RPC。不能据此宣称用户报告的页面加载慢已解决。后续应将浏览器初始化请求数、首屏数据时间、WebSocket 首次连接/首个快照耗时和真实设备渲染纳入独立测量。
 
+
+### 3.9 Agent 列表 API 仍暴露独立 registered 字段（已确认，已修复，待 CI）
+
+用户此前明确要求取消单独的“注册状态”，只保留“授权状态”，连接状态继续独立显示，并要求后端 API 与页面保持一致。复核发现 `handleGetAgents` 仍返回重复的 `registered` 字段，前端还将它复制进 Agent 状态对象；现有页面虽未直接渲染该字段，但 API 契约仍泄露了已经取消的状态维度。
+
+本 PR 已删除响应结构中的 `registered` 字段及前端状态副本，并更新后端 API 回归测试，要求无论设备尚未授权还是已授权，响应均不包含 `registered`。数据库内部的 `registered_at` 仍保留作为授权证明，不将内部身份注册证据等同于独立用户可见状态。
+
 ## 4. Mihomo/DNS 策略核验基线
 
 当前 main 的两个 Agent 默认模板均满足：
@@ -156,6 +163,7 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 | AUDIT-CI-001 | PR #674 仅触发文档验证 | 已确认的验证覆盖缺口；已调整工作流路径过滤 | 以本 PR 最新 head 验证五项必要 CI |
 | AUDIT-UX-002 | 已知 Agent 注册 HTTP 403 仍暴露绑定密钥排障细节 | 已确认并已修复，待 CI | 精确文案及敏感细节禁止项回归测试已加入 |
 | AUDIT-SMARTDNS-001 | 部署脚本保留旧镜像/旧配置迁移，Agent 模板注释和测试夹具保留旧名称 | 已确认并已清理，待 CI | 删除无迁移需求的兼容分支并更新部署契约测试 |
+| AUDIT-STATUS-001 | Agent 列表 API 和前端状态对象仍保留独立 registered 字段 | 已确认并已修复，待 CI | 后端响应和前端状态对象只保留 authorized |
 | AUDIT-ARCH-001 | Agent 主入口文件过大 | 维护性风险，非已确认缺陷 | 评估是否影响审计/测试，不做无必要重构 |
 | AUDIT-PROC-001 | 多处固定外部命令使用 exec.Command | 待核查风险 | 逐条确认命令最长耗时、输入来源和取消边界 |
 | AUDIT-WS-001 | 长连接和慢 RPC 交互 | 需要更深入审计 | 检查读写协程、事件队列、锁顺序、断线清理和重连 |

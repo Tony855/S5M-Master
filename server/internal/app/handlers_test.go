@@ -67,8 +67,11 @@ func TestAgentListingDistinguishesPreallocatedTokenFromRegisteredAgent(t *testin
 	}
 
 	pending := listAgents()[code]
-	if pending["token_configured"] != true || pending["registered"] != false || pending["authorized"] != false {
-		t.Fatalf("preallocated token was reported as registered/authorized: %#v", pending)
+	if pending["token_configured"] != true || pending["authorized"] != false {
+		t.Fatalf("preallocated token was reported as unauthorized incorrectly: %#v", pending)
+	}
+	if _, exists := pending["registered"]; exists {
+		t.Fatalf("Agent list API must not expose a separate registration status: %#v", pending)
 	}
 	if total := listOverview()["agent_total"]; total != float64(0) {
 		t.Fatalf("overview agent_total for preallocated-only Agent = %v, want 0", total)
@@ -78,8 +81,11 @@ func TestAgentListingDistinguishesPreallocatedTokenFromRegisteredAgent(t *testin
 		t.Fatalf("complete dedicated-token registration: %v", err)
 	}
 	registered := listAgents()[code]
-	if registered["token_configured"] != true || registered["registered"] != true || registered["authorized"] != true {
-		t.Fatalf("completed Agent registration was not reported: %#v", registered)
+	if registered["token_configured"] != true || registered["authorized"] != true {
+		t.Fatalf("completed Agent authorization was not reported: %#v", registered)
+	}
+	if _, exists := registered["registered"]; exists {
+		t.Fatalf("Agent list API must not expose a separate registration status: %#v", registered)
 	}
 	if total := listOverview()["agent_total"]; total != float64(1) {
 		t.Fatalf("overview agent_total after registration = %v, want 1", total)

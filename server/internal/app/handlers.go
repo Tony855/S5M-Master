@@ -1477,7 +1477,6 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 	}
 	type AgentInfo struct {
 		Authorized            bool              `json:"authorized"`
-		Registered            bool              `json:"registered"`
 		TokenConfigured       bool              `json:"token_configured"`
 		Remark                string            `json:"remark"`
 		LastSeen              int64             `json:"last_seen"`
@@ -1538,7 +1537,7 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 		}
 		registered := registeredCodes[code]
 		info := AgentInfo{
-			Authorized: registered, Registered: registered, TokenConfigured: true,
+			Authorized: registered, TokenConfigured: true,
 			Remark: settings["agent_remark_"+code],
 			LastSeen: lastSeen, LastConfigRequestedAt: lastConfigRequestedAt, ServerTime: time.Now().Unix(), Status: status,
 			CommandResult: commandResult, PendingCommand: pendingCommand,

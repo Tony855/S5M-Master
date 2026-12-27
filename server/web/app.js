@@ -938,7 +938,6 @@ createApp({
                 // An authenticated, persisted Agent heartbeat can only arrive
                 // after successful dedicated-token registration.
                 authorized: true,
-                registered: true,
                 tokenConfigured: true,
                 online: true,
                 last_seen: receivedAt,
@@ -2048,7 +2047,6 @@ createApp({
             code,
             remark: String(item.remark || ''),
             authorized: item.authorized === true,
-            registered: item.registered === true,
             tokenConfigured: item.token_configured === true,
             ...telemetryFields,
             online,
