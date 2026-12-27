@@ -1669,3 +1669,11 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 绑定删除保护测试：`68c819efb265014df6eb5df5ad8e29ebd35a00d7`
 - 前一 head `991251bbd0b9dc689c753e770b494b9c03858516` 的 Documentation validation、Agent Standard/RouterOS image jobs、Agent Runtime、PostgreSQL 17 runner 已通过；Native Installer job 当时仍运行中。
 - 新 head `68c819efb265014df6eb5df5ad8e29ebd35a00d7` 的 CI 已触发，尚未取得完成结果。本节记录实现提交，不将代码提交等同于测试通过。
+
+
+#### 15.14.19 补充记录：测试夹具占位符与最终待验 head
+
+- PostgreSQL 集成测试中的绑定 fixture 已统一使用 Store 的 `?` 参数占位符，由 `postgresDB` 负责转换为 PostgreSQL 参数格式。
+- 测试验证真实绑定的历史版本和 profile 均不可删除；解除绑定后允许删除历史版本及非 default profile。
+- 测试提交：`2e9a3874644312b993919564faf404a7552086f7`。
+- 后续 CI 调度观察到：提交 `c4fb90d68131a2d831b1d8a87018d36bdf46f93d` 的 Installer Validation 已排队；其后续被更新 head 的 push 取消。当前分支 head 为 `2e9a3874644312b993919564faf404a7552086f7`，尚未观察到该精确 head 对应的 workflow run；必须以该 head 的实际 CI 结果作为验收，不得引用被取消的旧 run。
