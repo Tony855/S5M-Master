@@ -18,6 +18,7 @@ type restoreRecoveryFixture struct {
 	admin *sql.DB
 	cfg Config
 	journal postgresRestoreJournal
+	adminURL string
 	names []string
 }
 
@@ -57,6 +58,25 @@ func newRestoreRecoveryFixture(t *testing.T, stage, shape string) *restoreRecove
 		if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" OWNER "+pgx.Identifier{owner}.Sanitize()); err != nil {
 			t.Fatalf("create fixture database %s: %v", name, err)
 		}
+		databaseURL, err := postgresDatabaseURL(adminURL, name)
+		if err != nil { t.Fatalf("build marker database URL for %s: %v", name, err) }
+		markerDB, err := sql.Open("pgx", databaseURL)
+		if err != nil { t.Fatalf("open marker database %s: %v", name, err) }
+		defer markerDB.Close()
+		if err := markerDB.PingContext(ctx); err != nil { t.Fatalf("ping marker database %s: %v", name, err) }
+		if _, err := markerDB.ExecContext(ctx, "CREATE TABLE s5m_restore_recovery_marker (value TEXT NOT NULL)"); err != nil {
+			t.Fatalf("create marker table in %s: %v", name, err)
+		}
+		marker := "restored-candidate"
+		if name == target {
+			marker = "original-target"
+			if shape == "promoted_target_and_retained" || shape == "completed_target_and_retained" { marker = "promoted-candidate" }
+		} else if name == retained {
+			marker = "original-retained"
+		}
+		if _, err := markerDB.ExecContext(ctx, "INSERT INTO s5m_restore_recovery_marker(value) VALUES($1)", marker); err != nil {
+			t.Fatalf("insert marker in %s: %v", name, err)
+		}
 	}
 	switch shape {
 	case "target_and_candidate":
@@ -79,7 +99,7 @@ func newRestoreRecoveryFixture(t *testing.T, stage, shape string) *restoreRecove
 	if stage == "original_connections_disabled" {
 		if _, err := admin.ExecContext(ctx, "ALTER DATABASE "+pgx.Identifier{target}.Sanitize()+" WITH ALLOW_CONNECTIONS false"); err != nil { t.Fatal(err) }
 	}
-	if shape == "candidate_and_retained" || shape == "promoted_target_and_retained" || shape == "completed_target_and_retained" {
+	if shape == "candidate_and_retained" || shape == "promoted_target_and_retained" {
 		if _, err := admin.ExecContext(ctx, "ALTER DATABASE "+pgx.Identifier{retained}.Sanitize()+" WITH ALLOW_CONNECTIONS false"); err != nil { t.Fatal(err) }
 	}
 	if shape == "promoted_target_and_retained" {
@@ -103,6 +123,7 @@ func newRestoreRecoveryFixture(t *testing.T, stage, shape string) *restoreRecove
 		admin: admin,
 		cfg: Config{DatabaseURL: targetURL, DatabaseAdminURL: adminURL, BackupDir: backupDir},
 		journal: journal,
+		adminURL: adminURL,
 		names: names,
 	}
 }
@@ -116,6 +137,23 @@ func (f *restoreRecoveryFixture) exists(t *testing.T, name string) bool {
 		t.Fatalf("inspect fixture database %s: %v", name, err)
 	}
 	return exists
+}
+
+
+func (f *restoreRecoveryFixture) marker(t *testing.T, name string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	databaseURL, err := postgresDatabaseURL(f.adminURL, name)
+	if err != nil { t.Fatalf("build marker URL for %s: %v", name, err) }
+	db, err := sql.Open("pgx", databaseURL)
+	if err != nil { t.Fatalf("open marker database %s: %v", name, err) }
+	defer db.Close()
+	var marker string
+	if err := db.QueryRowContext(ctx, "SELECT value FROM s5m_restore_recovery_marker").Scan(&marker); err != nil {
+		t.Fatalf("read marker from %s: %v", name, err)
+	}
+	return marker
 }
 
 func (f *restoreRecoveryFixture) allowConnections(t *testing.T, name string) bool {
