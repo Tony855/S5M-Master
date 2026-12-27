@@ -1469,3 +1469,11 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 已修正测试：从容器 clientWidth 中扣除左右 padding，计算真实可用内容宽度，再与按钮 boundingClientRect 宽度比较；保留手机/窄屏四主题、42px 触控高度、grid 单列以及桌面/平板 flex 断言。
 - 本批仅调整浏览器测试的尺寸测量口径，没有修改 CSS，因此没有改变桌面端或移动端样式行为。
 - 修复提交：e4f9112c63ab0cd822d4b4d75ae99f4fad5672c1。需等待新 head 的 Chromium CI 复验，旧失败 run 不作为最终验收结论。
+
+
+### 批量整改批次 8（2026-12-28，清理被 !important 完全遮蔽的移动端重复声明）
+
+- UI-CSS-02：复核 app.css 中两个 max-width:600px 组件区块后，确认后一个区块的四条声明被前一个相同选择器、相同断点且相同目标值的 !important 声明完全遮蔽：config-node-selector 的 grid 布局、node-config-toolbar 的 stretch 对齐、system-log-viewer 的移动尺寸、backup-actions 的单列布局。
+- 已删除这四条后置普通声明，保留前置有效规则及其他不重复的移动端声明（包括 config-node-select、工具栏按钮宽度、node-config-action-button、proxy-empty-state）。不修改桌面端 flex 备份布局，也不更改平板断点或四套主题。
+- 同步更新 CSS contract：明确断言权威移动端规则存在、被遮蔽的重复声明不存在；备份按钮 42px 规则唯一性断言继续保留。
+- CSS 提交：3f51f1328aff05464eb59edba200e25134248e7b；回归契约提交：48b4d8be306cef1d76cb3cb75ee1e6922cc506da。等待最新 CI 验证后再决定是否关闭该项。
