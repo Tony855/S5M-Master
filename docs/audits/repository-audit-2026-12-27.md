@@ -1528,3 +1528,15 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 静态 contract 再增加 padding 声明唯一性及早期死规则缺失断言，防止重复声明回流。测试提交：608a0439841350c971aa6dcbd21075433d944e0a。
 - 本批提交后的全量 PR CI 尚待运行；必须以最终最新 head 的 Admin Browser Acceptance 与其余工作流结果为准。此前 head 204d1bf46df4a99e689426541d0f0894b0d3fcfd 的 Admin Browser Acceptance 失败，其他 7 项成功；旧 head 结果不作为新提交的验收结果。
 - 真实后端、真实设备及管理员登录性能仍未验收；此修复仅关闭窄屏登录样式级联缺陷，不宣称解决后台加载慢问题。
+
+
+### 批量整改批次 14（2026-12-28，代理筛选触控尺寸与仪表盘分端样式级联清理）
+
+- `UI-CSS-02` / `UI-VISUAL-09`：发现 `app.css` 原本为 `.group-tab` 设置 40px 最小触控高度，但后加载的 `admin-theme.css` 将桌面/平板覆盖为 34px、手机覆盖为 32px，造成静态 CSS contract 与浏览器最终计算样式不一致。修复主题样式：桌面/平板和手机/窄屏均恢复 `min-height:40px`；保留桌面与移动端各自的 padding、字体和换行布局。
+- 同时删除 `admin-theme.css` 中被后置主题规则完全覆盖的旧 `.group-tab` / `.group-tab.active` 规则，不动主题激活态专属选择器及移动端 `.group-tabs` flex-wrap。
+- 主题 CSS 修复提交：`78661bceabb417523d52016e5e237fe193bdf63f`；代理筛选按钮四主题/四视口 computed-style 浏览器检查提交：`6fbd57ffd9f871b20aafe6f45548a3c938f426dd`；主题 CSS 静态契约提交：`942b0e64c645bbbcb14d610d8970ad8d8a7706a0`。
+- `UI-CSS-02`：进一步确认手机断点内早期 `.logo` padding、`.top-bar` 高度/间距、`.stat-card` padding、`.stat-title` 间距和 `.stat-value` 字号均被后置同断点规则覆盖。移除这些死声明，保留有效的移动端最终值：logo `13px 16px 10px`、top bar `56px/16px`、统计卡片 `14px 13px`、统计数值 `clamp(19px,5.6vw,24px)`。不改桌面/平板声明及任何 Vue 绑定。
+- 仪表盘 CSS 清理提交：`6f4aca5b91a5b9815fe6801436b88161eee60383`；Chromium 增加桌面/平板与手机/窄屏 dashboard computed-style 分端断言提交：`4d68e7e63e550189f68268ba7a998cfbcbc761cc`；静态 CSS contract 提交：`40be1cad6de88ff518ebeada0727826aeb6e8918`。
+- 仪表盘浏览器断言覆盖 1440/768px 桌面/平板 top bar 64px、统计卡片 22px padding、桌面 logo spacing；390/320px 手机 top bar 56px、logo padding、统计卡片 14px/13px 和统计数值字号范围。代理筛选触控高度覆盖全部四主题与四视口。
+- 前一 head `3c4661e5e5d27f2200435b62d7ffe2289b30ff7b` 的 Admin Browser Acceptance、Agent Image、Installer Validation、Mihomo DNS Core、Documentation、Source Archive 已通过；S5M-Server CI 与 Multi-Architecture 当时仍在执行。以上结果不代表本批新提交已通过；本批须以新 head 全量 CI 为准。
+- 本批不声称解决真实管理员后台加载慢问题；Chromium 仍为 mock API/WS 验收，真实后端、生产网络和真实设备体验待单独测量。
