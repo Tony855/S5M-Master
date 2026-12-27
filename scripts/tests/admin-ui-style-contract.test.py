@@ -63,6 +63,8 @@ assert '.stat-card{position:relative;overflow:hidden;padding:22px;}' in css, "de
 assert '.logo{font-size:20px;letter-spacing:-.7px;padding-top:28px}' in css, "desktop logo top spacing must remain explicit"
 assert '.top-bar{min-height:56px;padding:8px 10px;margin-bottom:16px' in css, "mobile dashboard top bar must retain its authoritative sizing"
 assert '.logo{padding:13px 16px 10px}' in css, "mobile logo must retain its authoritative padding"
+assert '.logo{display:flex;align-items:center;gap:12px;padding:28px 22px 22px;' in theme_css, "late-loaded desktop theme must preserve the desktop logo spacing"
+assert '.logo{padding:13px 16px 10px}' in theme_css, "late-loaded mobile theme must preserve the mobile logo spacing"
 assert '.stat-card{padding:14px 13px;border-radius:13px}' in css, "mobile dashboard cards must retain compact padding"
 assert '.stat-value{font-size:clamp(19px,5.6vw,24px)' in css, "mobile dashboard metric values must use responsive sizing"
 for obsolete in (
