@@ -1796,3 +1796,69 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - 不使用单一百分比表达全部进度；代码修复、CI、浏览器验收和规模测试分别核算。
 
 **本轮结论：CSS 第一批 33 处可证明冗余声明已实际清理，Installer Validation 在最终 CSS SHA 上全部通过；S5M-Server CI 仍在执行。跨文件 CSS 主题覆盖、浏览器实测和设备规模测试仍未完成。**
+
+
+## 第二十九轮集中批量修复：Dashboard 过期检查与聚合统计合并（2026-12-27）
+
+### 本轮实际代码修复
+
+此前 Dashboard 的 5 秒状态定时器在发现 remote_nodes 状态变化时：
+1. 先通过 `map()` 遍历节点并生成更新数组；
+2. 再调用 `withRemoteNodeCounts()` 遍历同一批节点，重新统计在线数和 Mihomo 健康数。
+
+本轮将两段工作合并为单次遍历：
+
+- 新增 `expireStaleRemoteNodes(nodes, now)`，在同一循环内处理心跳过期、遥测过期和聚合计数。
+- 只有发现节点状态确实变化时才惰性复制数组；无变化时保留原数组引用。
+- 保留心跳过期与遥测过期的语义差异：心跳过期会标记离线并清除 Mihomo 健康状态；仅遥测过期则保持设备在线，只清零实时流量/连接数。
+- 在线数与 Mihomo 健康数依据更新后的节点状态统计，替代原先更新数组后再进行的第二次遍历。
+- 不修改 WebSocket 生命周期、RPC、API、服务端事件顺序或授权状态。
+
+### 回归测试
+
+- `scripts/tests/dashboard-telemetry-freshness.test.js` 新增 VM 运行时用例，覆盖：
+  - 无变化时保留数组引用；
+  - 在线及 Mihomo 健康聚合计数；
+  - 心跳过期节点转离线；
+  - 遥测过期节点仍保持在线；
+  - 实时连接数、上下行速率清零；
+  - 旧快照与旧节点对象不被修改；
+  - 过期检查与计数不再调用第二次聚合遍历。
+- `scripts/tests/admin-page-response-contracts.test.js` 增加单遍 helper 与定时器调用契约。
+
+### 提交与验证状态
+
+- 产品代码提交：`0dcdf7c08efe2faecc541cf38915f0122744320`。
+- Dashboard 运行时测试提交：`d588be472d2cd19d1aa7d679c84e767d53274786`。
+- 管理后台契约测试提交：`7136db6575b00ca1cb8bc60e13fb0484ed8c33c8`。
+- 契约断言修正提交：`7d904d680382d47907713c59e0d08b859669a209`。
+- VM 分隔符修正提交：`791cb5d5db27420ce8c85861bc8de9248e0d8982`。
+- 当前产品代码与测试最终 HEAD：`791cb5d5db27420ce8c85861bc8de9248e0d8982`。
+- 当前文件 Blob：
+  - `server/web/app.js`：`7c357828ddeb72ceeff50c66c87b455945a5a856`。
+  - `scripts/tests/dashboard-telemetry-freshness.test.js`：`81a1ec6289e7b6c4785a793acbd496ffe6e34712`。
+  - `scripts/tests/admin-page-response-contracts.test.js`：`e09a3541f731fd0b255e4a1c64a6e7a1a48936e1`。
+- 精确 SHA `791cb5d5` 的 Installer Validation run `52122661241`：已创建，检查时仍 pending，尚无 Job。
+- 精确 SHA `791cb5d5` 的 S5M-Server CI run `52122661185`：已创建，检查时仍 pending，尚无 Job。
+- 因此本轮代码修复已提交，但 Node VM 测试、完整 Installer Validation 与 S5M-Server CI 尚不能标记通过。必须继续跟踪上述精确 SHA 的工作流；如发现测试失败，按失败日志修正。
+
+### 更新后的剩余工作
+
+1. **P0：本轮最终 SHA CI 闭环**：跟踪 `791cb5d5` 对应的 Installer Validation 与 S5M-Server CI；Job 完成前不标记通过。
+2. **P1：CSS 运行时级联裁定**：跨文件差异候选仍需真实 DOM/computed style 验证，禁止按静态差异直接删除。
+3. **P1：后台首屏性能实测**：采集 ticket、WebSocket 握手、首个 RPC、Vue 首次渲染的网络瀑布与 Performance trace。
+4. **P1：六页面 × 四主题 × 多视口验收**：桌面、平板、手机布局和交互回归。
+5. **P1：30/100/500/1000 台设备规模测试**：采集 CPU、内存、事件处理、列表渲染、事件循环延迟和 WebSocket 稳定性。
+6. **P2：后续代码修复**：继续优先处理能从源码与测试证明的重复工作；运行时相关问题必须等待浏览器/设备实测，不以猜测替代证据。
+
+### 历史 CI 状态更正
+
+- `25c2b185` 的 S5M-Server CI run `52120853541` 最终成功。
+- `2a04ac5b` 的 Installer Validation run `52121535177` 最终成功，3 个 Job 全部通过。
+- 上述成功结果关闭第二十八轮对应的 CI 待办，但不能替代本轮 `791cb5d5` 的新代码验证。
+
+### 执行边界
+
+继续只在 `Tony855/S5M-Master` 的 `dev` 分支开发，不合并 `main`，不发布镜像、不部署、不重启服务。浏览器 originating context 仍不可用，故 CSS 运行时验收和真实性能数据仍待环境恢复。不得虚报整体完成百分比或性能收益。
+
+**本轮结论：Dashboard 5 秒过期检查由“更新列表后再次统计”改为单次遍历，已提交产品代码和两类回归测试；最终 SHA 的两条 CI 正在等待 Job 启动，验证尚未完成。**
