@@ -707,20 +707,17 @@ func TestPostgresRestoreStartupRecoversUnambiguousCatalogStates(t *testing.T) {
 			target := "s5m_crash_" + suffix
 			candidate := target + "_restore_" + suffix
 			retained := target + "_before_restore_" + suffix
-			created := make([]string, 0, 3)
+			created := []string{target, candidate, retained}
 			if scenario.targetExists {
 				marker := scenario.targetMarker
 				if marker == "" { marker = "original" }
 				createRestoreCatalogDatabase(t, ctx, admin, appURLRaw, target, marker, scenario.targetAllows)
-				created = append(created, target)
 			}
 			if scenario.candidateExists {
 				createRestoreCatalogDatabase(t, ctx, admin, appURLRaw, candidate, "candidate", true)
-				created = append(created, candidate)
 			}
 			if scenario.retainedExists {
 				createRestoreCatalogDatabase(t, ctx, admin, appURLRaw, retained, "original", true)
-				created = append(created, retained)
 			}
 			t.Cleanup(func() {
 				cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
