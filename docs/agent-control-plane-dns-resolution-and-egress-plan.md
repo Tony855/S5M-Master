@@ -1567,3 +1567,11 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - PostgreSQL 备份代码中一条过时的 `Agent-SmartDNS` 产品注释已改为通用产品数据库描述（提交 `04b2eb62bc3b63e08e464fdde1fbfd8965315693`）。
 - 历史基线文档 `SMARTDNS-REMOVAL-BASELINE-INVENTORY.md` 明确标注为实施前历史盘点，不代表当前实现；保留其审计证据价值。
 - 当前结论：没有证据表明 `00010` 对应 SmartDNS 运行时仍存在；历史迁移保留是正确做法。后续残留扫描应区分历史迁移/历史审计、旧输入字段兼容、当前运行时代码三类，不得为追求全文无字符串而破坏数据库升级链。
+
+### 15.14.15 最新 head CI 失败定位与迁移回归断言修正（2026-12-27）
+
+- 在 head `f7c7abdb4566c5fdf56a11ba14da80017c81069b` 检查最新 PR workflow：Agent Runtime、Standard/RouterOS 镜像构建、Documentation validation 均成功；Installer Validation 失败。
+- PostgreSQL 17 并发迁移测试明确失败原因为 `TestPostgresMigrationsSerializeConcurrentStartup` 仍断言迁移数为 18，而当前迁移链已新增 `00019_mihomo_template_profiles.sql`，实际为 19。Native Installer Go tests 复用同一测试断言，因此同一问题导致两条必需验证失败。
+- 已修正 `server/internal/app/postgres_db_test.go`：期望迁移数更新为 19；并发迁移测试新增对 `mihomo_template_profiles`、`mihomo_template_profile_versions` 两张表及 `node_template_bindings.template_id` 列的存在性断言，避免只改数量却漏测新迁移结构。
+- 修复提交：`0b4f225e5aabdfd5966c57d539c596c83cc9778d`。本修复尚未通过新 head CI 验证；等待相同新 head 的 PostgreSQL 17 与 Native Installer 检查结果。日志中 `node_template_bindings` / `node_configs` 不存在的记录来自 fail-closed 测试夹具主动删除表后的预期路径，未出现独立 `--- FAIL` 断言，当前不作为额外失败根因。
+- Batch B 仍按用户决定跳过；真实 Mihomo Core DNS 集成行为未验证。没有发布镜像、部署或对真实 Agent 执行 Apply。
