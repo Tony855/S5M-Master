@@ -305,7 +305,7 @@ assert.equal(heartbeatBranch[0].includes('findAgentEntryIndex(code)'), true,
   'heartbeat handling must use the cached Agent list index');
 assert.equal(heartbeatBranch[0].includes('findOverviewRemoteNodeIndex(overviewNodes, code)'), true,
   'heartbeat handling must use the cached overview index');
-const telemetryBranchForLookup = source.match(/else if \(message\.type === 'agent\.telemetry\.updated'[\s\S]*?(?=else if \(\(message\.type === 'agent\.command\\.updated')/);
+const telemetryBranchForLookup = source.match(/else if \(message\.type === 'agent\.telemetry\.updated'[\s\S]*?(?=else if \(\(message\.type === 'agent\.command\.updated')/);
 assert.ok(telemetryBranchForLookup, 'live telemetry event handler must exist for cached lookup');
 assert.equal(telemetryBranchForLookup[0].includes('findAgentEntryIndex(code)'), true,
   'telemetry handling must use the cached Agent list index');
