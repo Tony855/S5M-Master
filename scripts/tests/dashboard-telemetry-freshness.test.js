@@ -175,7 +175,7 @@ assert.equal(mixedExpiry.nodes[2].connections, 0, 'stale telemetry clears curren
 assert.equal(mixedExpiry.nodes[2].uploadSpeed, 0, 'stale telemetry clears upload speed');
 assert.equal(mixedExpiry.nodes[2].downloadSpeed, 0, 'stale telemetry clears download speed');
 assert.equal(mixedExpiry.online, 2, 'post-expiry online aggregate excludes heartbeat-stale nodes');
-assert.equal(mixedExpiry.mihomoHealthy, 1, 'post-expiry healthy aggregate excludes heartbeat-stale nodes');
+assert.equal(mixedExpiry.mihomoHealthy, 2, 'post-expiry healthy aggregate excludes heartbeat-stale nodes but retains healthy Agents with stale telemetry');
 assert.equal(remoteMixed[1].online, true, 'dashboard expiry does not mutate the prior snapshot');
 assert.equal(remoteMixed[2].connections, 5, 'telemetry expiry does not mutate the prior snapshot');
 assert.match(remoteExpiryHelper[0], /for \(let index = 0; index < nodes\.length; index\+\+\)/,
