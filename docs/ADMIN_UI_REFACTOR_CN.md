@@ -2003,3 +2003,48 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - 本轮浏览器 CI 已有精确 SHA 成功结果；后续台帐提交产生新 SHA 后，仍须按该 SHA 重新检查受影响工作流。
 
 **本轮结论：已把可重复的 Chromium/Playwright 安装和浏览器执行环境接入 GitHub Actions，精确 SHA `fad1aaf` 的浏览器 Job 全部通过并上传 12 张截图。此结果只关闭登录页浏览器 smoke 基线，不关闭完整业务页面视觉验收、真实性能测量或设备规模压测。**
+
+
+## 第三十三轮集中批量跟进：浏览器验收基线闭环与六页面测试协议梳理（2026-12-27）
+
+### 精确 SHA CI 闭环
+
+- 最新台帐基线提交：`7f9462497781b782318fc49bf7a0ef9d4ecc9750`。
+- Installer Validation run `52125925471`：**completed / success**，三个 Job 全部成功：
+  - `Validate local PostgreSQL 17 test runner`：success，生产默认 PostgreSQL 17 隔离测试路径通过。
+  - `Validate S5M-Agent runtime`：success，Agent shell/Mihomo 初始化、RouterOS 持久卷、无 SmartDNS 入口、s6 生命周期和 Agent 单元测试通过。
+  - `Validate native S5M-Server installer`：success，安装器契约、Host Isolation、下载器、回滚、ShellCheck、Go tests、Server source build 和 Agent list handler benchmark 均通过。
+- 此结果绑定精确 SHA `7f9462497781b782318fc49bf7a0ef9d4ecc9750`，不以旧 SHA 结果替代。
+- Chromium 浏览器验收 run `52125795640` 对应 `fad1aaf9868eb8e2d5be49dbfe83613dd5ee2cfd`，已成功；仅关闭登录页 smoke 基线，不代表登录后六页面验收通过。
+
+### 六页面 Playwright 测试夹具：协议只读梳理
+
+已复核 `server/web/app.js` 的真实前端入口，后续测试夹具按以下现有协议构造，不虚构接口：
+
+1. 登录：`POST /api/v1/auth/login`，JSON body 包含 `username`、`password`；成功响应需要 `token`，可包含 `user.username`。
+2. 登录后浏览器通过 `POST /api/v1/events/ticket` 获取短期 ticket；页面使用 `/api/v1/events/ws?ticket=...` 建立 WebSocket。
+3. 浏览器 RPC 使用 `request_id` 请求信封；响应为 `type: "request.result"`，通过相同 `request_id` 匹配 pending 请求。
+4. 页面首屏按当前选中页面加载快照：Dashboard `monitor.overview.get`；代理管理 `proxies.list.get` 并读取 Agent 列表；设备管理 `agents.list.get` 并读取代理列表；配置管理读取 Agent 列表；Mihomo 模板页调用模板加载流程；系统运维读取 `system.logs.get` 与 `settings.get`。
+5. WebSocket 断开时前端拒绝 pending RPC，并按指数退避重连；测试夹具必须模拟连接关闭、重连和请求结果，不应绕过真实页面 RPC 调用逻辑。
+
+以上是对现有前端协议的读取与测试设计输入，不是已完成的六页面浏览器测试，也没有改动业务 API、认证逻辑或 WebSocket 协议。
+
+### 剩余工作包（按集中批次排序）
+
+| 优先级 | 工作包 | 当前状态 | 关闭标准 |
+|---|---|---|---|
+| P0 | 六页面隔离认证/API/WebSocket Playwright fixture | 协议已梳理，fixture 未实现 | 模拟登录成功、ticket、WebSocket RPC 和断线重连；不接触真实账号/Agent |
+| P0 | 六页面 × 四主题 × 三视口验收 | 未完成 | 六页面逐页加载、关键交互、控制台错误、失败请求、横向溢出及截图全部有报告 |
+| P1 | CSS computed-style 级联裁定 | 静态矩阵已有，浏览器实测未完成 | 对高风险 DOM 节点按主题/视口记录最终计算样式，再修复证实的问题 |
+| P1 | 首屏性能 trace / 网络瀑布 | 未完成 | 分开测量静态资源、登录后 ticket、WS 握手、首个 RPC 和 Vue 首次渲染 |
+| P1 | 30/100/500/1000 设备事件压力测试 | 仅有 Handler 微基准 | 真实模拟事件负载，记录 CPU、内存、事件循环延迟、RPC 排队和 WS 稳定性 |
+
+### 下一批实施边界
+
+- 下一批优先实现隔离 Playwright fixture 和六页面验收，不再重复安装 Chromium/Playwright；复用已通过的 Ubuntu 24.04 + Playwright 1.56.1 环境。
+- 模拟 API/WebSocket 只在测试进程内运行，所有页面数据使用合成数据；不保存真实凭据、不访问生产服务、不触发真实 Agent 操作。
+- 性能 trace 与视觉测试分开报告，避免 mock 环境耗时被误报为生产性能。
+- CSS 修改仅限浏览器实测确认的问题；不按重复 selector 统计直接删除规则。
+- 继续仅在 `Tony855/S5M-Master` 的 `dev` 分支工作；不合并 `main`，不发布镜像、不部署、不重启真实服务。
+
+**本轮结论：最新台帐 SHA 的 Installer Validation 三个 Job 已全部通过；前端登录、ticket、WebSocket RPC 与页面快照协议已完成只读梳理。六页面测试夹具、完整主题/视口回归、computed-style、首屏性能和设备规模压力测试仍未完成，不能提前关闭。**
