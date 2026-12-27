@@ -238,3 +238,13 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - [ ] 用户明确授权后，执行六页面 HTML/CSS/JS 统一表现层重构和全量回归。
 
 **状态：主要高风险选择器属性级复核完成；完整 CSS 全量矩阵、浏览器性能实测及授权后的视觉实现仍未完成。**
+
+
+### 补充：组合选择器展开后的重复命中统计（2026-12-27）
+
+上一节统计按完整规则前缀计数；为避免逗号组合选择器（例如 `.stat-card,.card-panel`）漏计，本次另按顶层逗号拆分后的选择器项重新统计。该统计不把函数参数中的逗号拆开，且只用于定位重复命中，不代表可删除规则。
+
+- app.css 命中较多的选择器项：`.card-panel` 10、`.instance-panel` 10、`.main` 9、`.instance-row` 8、`.aside` 7、`.layout` 6、`.stat-card` 6、`.instance-list` 6、`.instance-actions` 6、`.docker-controls` 6、`.instance-row .instance-actions .el-button` 6、`.top-bar` 5、`.grid-cards` 5、`.docker-table-wrap` 5、`.token-panel` 5。
+- admin-theme.css 命中较多的选择器项：`.instance-row` 5、`.group-tab` 5、`.stat-card` 4、`.card-panel` 4、`.aside` 3、`.aside .el-menu-item` 3、`.main` 3、`.top-bar` 3、`.instance-actions` 3、`.instance-actions .el-button` 3、`.agent-detail-sections` 3。
+- 媒体条件分布并不只有单一 760px 断点：app.css 还包含 1100/1050/680/600/380px 与 1500px 最小宽度，以及 reduced-motion；admin-theme.css 还包含 980px、1100px、761–1100px 区间和 reduced-motion。必须先归并真实断点区间和组件职责，再改写 CSS。
+- 以上为静态选择器项出现次数；属性级完整矩阵仍需记录每条声明的 source order、specificity、媒体条件、主题 scope 和命中 DOM。不得将该统计误读为“重复规则可删除数量”。
