@@ -1281,3 +1281,11 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - WebSocket 资源边界复核：每连接读 handler admission 在创建 goroutine 前由固定容量的 `browserEventsRPCReadsPerConnection` 限制；全局读/写 admission 分离；单个 handler 超时后 worker 先发出唯一 unknown-outcome 响应，但继续持有对应执行槽和写入顺序屏障直到 handler 真正退出，避免无法取消的写 handler 退出前放行后续写入。此行为有 `TestBrowserRPCDeadlineReportsWhileHandlerIsStillRunning` 覆盖。
 - 不擅自“超时后释放”仍在执行的写操作槽位：handler 若忽略 Context，Go 无法安全强杀该 goroutine；过早释放会允许第二个写操作并发执行，破坏状态一致性。现有 admission 上限使活动 handler 资源受限，但永久忽略 Context 的外部调用仍是明确的剩余风险；下一步应继续审计所有 handler 的下游调用是否支持 context、是否存在无界 I/O/锁等待，并用压力测试验证隔离边界。
 - 最新 SHA `e741d967671c82428559c80b40504abc21aafe3f` 的 CI 尚未全部完成：[Documentation validation](https://github.com/Tony855/S5M-Master/actions/runs/52164103114) 与 [Source Archive Validation](https://github.com/Tony855/S5M-Master/actions/runs/52164103102) 通过；其余工作流仍在排队或等待执行。该 SHA 的结果不能替代后续新提交 SHA 验证。
+
+## 3.78 PostgreSQL 17 恢复活动连接边界测试补充（2026-12-28）
+
+- 复核 postgres_restore_recovery_postgres_test.go：已有真实子进程在 prepared、original_connections_disabled、original_renamed、security_state_merged、candidate_promoted、store_reopened 持久化阶段主动退出，再由父进程重启恢复；另有 catalog 状态矩阵、歧义状态 fail-closed 测试。
+- 新增 TestPostgresRestoreRecoveryRefusesActiveDatabaseConnections：分别覆盖原目标库仍有活动连接，以及候选提升后保留原库仍有活动连接的恢复场景。断言恢复拒绝自动重命名、保留 journal、保留全部数据库和原始数据标记。
+- 此测试属于真实 PostgreSQL 集成测试，依赖 S5M_TEST_DATABASE_URL 与 S5M_TEST_APP_DATABASE_URL；未在本轮本地执行。必须以 PR #691 最新 SHA 的 PG17/Installer CI 结果验收，不能把新增测试视为已通过。
+- 本次未改变生产恢复逻辑；不放宽 advisory lock、活动连接检查或 fail-closed 策略。
+

@@ -386,3 +386,77 @@ func TestPostgresRestoreRecoveryKeepsAmbiguousCatalogFailClosed(t *testing.T) {
 		})
 	}
 }
+
+func TestPostgresRestoreRecoveryRefusesActiveDatabaseConnections(t *testing.T) {
+	cases := []struct {
+		name, stage, shape, activeDatabase string
+		enableActiveDatabase              bool
+	}{
+		{
+			name:           "active original target before rename",
+			stage:          "prepared",
+			shape:          "target_and_candidate",
+			activeDatabase: "target",
+		},
+		{
+			name:                 "active retained original before rollback",
+			stage:                "candidate_promoted",
+			shape:                "promoted_target_and_retained",
+			activeDatabase:       "retained",
+			enableActiveDatabase: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newRestoreRecoveryFixture(t, tc.stage, tc.shape)
+			activeName := fixture.journal.TargetDatabase
+			if tc.activeDatabase == "retained" {
+				activeName = fixture.journal.RetainedDatabase
+			}
+			if tc.enableActiveDatabase {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				if _, err := fixture.admin.ExecContext(ctx,
+					"ALTER DATABASE "+pgx.Identifier{activeName}.Sanitize()+" WITH ALLOW_CONNECTIONS true"); err != nil {
+					t.Fatalf("enable active fixture database: %v", err)
+				}
+			}
+			activeURL, err := postgresDatabaseURL(fixture.adminURL, activeName)
+			if err != nil {
+				t.Fatalf("build active connection URL: %v", err)
+			}
+			activeDB, err := sql.Open("pgx", activeURL)
+			if err != nil {
+				t.Fatalf("open active fixture database: %v", err)
+			}
+			defer activeDB.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := activeDB.PingContext(ctx); err != nil {
+				t.Fatalf("establish active fixture connection: %v", err)
+			}
+
+			err = inspectPendingPostgresRestoreJournal(ctx, fixture.cfg)
+			if err == nil || !strings.Contains(err.Error(), "活动连接") {
+				t.Fatalf("recovery error=%v, want active-connection fail-closed rejection", err)
+			}
+			journal, readErr := readPostgresRestoreJournal(fixture.cfg.BackupDir)
+			if readErr != nil || journal == nil {
+				t.Fatalf("journal after active-connection rejection=%#v err=%v; want preserved journal", journal, readErr)
+			}
+			for _, name := range fixture.names {
+				if !fixture.exists(t, name) {
+					t.Errorf("database %s was removed despite active-connection rejection", name)
+				}
+			}
+			if tc.activeDatabase == "target" {
+				if got := fixture.marker(t, fixture.journal.TargetDatabase); got != "original-target" {
+					t.Fatalf("active target marker changed to %q", got)
+				}
+			} else if got := fixture.marker(t, fixture.journal.RetainedDatabase); got != "original-retained" {
+				t.Fatalf("active retained marker changed to %q", got)
+			}
+		})
+	}
+}
+
