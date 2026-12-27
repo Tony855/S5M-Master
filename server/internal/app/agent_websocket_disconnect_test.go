@@ -99,3 +99,51 @@ func TestCloseWebSocketsCancelsAgentSessionContext(t *testing.T) {
 		t.Fatal("Agent WebSocket session context was not cancelled")
 	}
 }
+
+
+// A WebSocket that has upgraded but is still waiting for the per-Agent command
+// lock must be included in shutdown cancellation and release its lock waiter.
+func TestCloseWebSocketsCancelsPendingAgentSessionWaitingForCommandLock(t *testing.T) {
+	app, code, token := websocketTestApp(t)
+	unlock := app.lockAgentWSCommand(code)
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), header)
+	if err != nil { unlock(); t.Fatalf("dial Agent WebSocket: %v", err) }
+	defer conn.Close()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		app.agentWSMu.Lock()
+		pending := len(app.agentWSPending)
+		app.agentWSMu.Unlock()
+		if pending > 0 { break }
+		if time.Now().After(deadline) {
+			unlock()
+			t.Fatal("upgraded Agent connection was not registered as pending")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	app.CloseWebSockets("test shutdown while waiting for Agent lock")
+	unlock()
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		app.agentWSMu.Lock()
+		pending := len(app.agentWSPending)
+		active := len(app.agentWSConnections)
+		app.agentWSMu.Unlock()
+		if pending == 0 && active == 0 { break }
+		if time.Now().After(deadline) {
+			t.Fatalf("pending Agent session did not exit: pending=%d active=%d", pending, active)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	unlockAgain, err := app.lockAgentWSCommandContext(ctx, code)
+	if err != nil { t.Fatalf("cancelled pending session retained per-Agent command lock: %v", err) }
+	unlockAgain()
+}
