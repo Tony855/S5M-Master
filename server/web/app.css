@@ -1453,3 +1453,18 @@ html, body, #app {
   .backup-actions>.el-button,.backup-actions>label.el-button{width:100%;min-height:42px;display:flex;align-items:center;justify-content:center}
   .proxy-empty-state{padding:16px 10px}
 }
+
+
+/* Login and proxy/template action layouts retain separate wide and narrow-screen sizing. */
+.login-user-input{margin-bottom:20px}
+.login-password-input{margin-bottom:25px}
+.login-submit-button{width:100%;height:40px;font-size:16px}
+.proxy-import-button{margin-right:10px}
+.template-batch-results{margin-top:14px}
+@media(max-width:600px){
+  .login-user-input{margin-bottom:16px}
+  .login-password-input{margin-bottom:18px}
+  .login-submit-button{min-height:44px;height:auto}
+  .proxy-import-button{margin-right:0}
+  .template-batch-results{margin-top:10px}
+}
