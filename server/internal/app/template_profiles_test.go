@@ -116,6 +116,47 @@ func TestMihomoTemplateProfileHTTPHandlersLifecycle(t *testing.T) {
 	}
 }
 
+
+
+func TestGetMihomoTemplateProfileNodesIncludesRuntimePlatform(t *testing.T) {
+	a, cleanup := newTemplateRollbackTestApp(t)
+	defer cleanup()
+
+	runtimeStatus := \`{"runtime_platform":"routeros_container","received_at":1234567890}\`
+	if err := a.store.UpdateSettings(map[string]string{
+		"agent_token": "global-token",
+		"agent_machine_router-node": "router-node-token",
+		"agent_status_router-node": runtimeStatus,
+	}); err != nil {
+		t.Fatalf("seed Agent settings: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/mihomo/templates/default/nodes", nil)
+	req.SetPathValue("templateID", "default")
+	rec := httptest.NewRecorder()
+	a.handleGetMihomoTemplateProfileNodes(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var response struct {
+		TemplateID string \`json:"template_id"\`
+		PlatformScope string \`json:"platform_scope"\`
+		Nodes []struct {
+			MachineCode string \`json:"machine_code"\`
+			RuntimePlatform string \`json:"runtime_platform"\`
+			Status string \`json:"status"\`
+		} \`json:"nodes"\`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode nodes response: %v", err)
+	}
+	if response.TemplateID != "default" || len(response.Nodes) != 1 ||
+		response.Nodes[0].MachineCode != "router-node" ||
+		response.Nodes[0].RuntimePlatform != "routeros_container" {
+		t.Fatalf("unexpected profile nodes response: %+v", response)
+	}
+}
+
 func mustJSONQuote(t *testing.T, value string) string {
 	t.Helper()
 	data, err := json.Marshal(value)

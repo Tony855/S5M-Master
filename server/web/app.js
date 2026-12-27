@@ -1312,11 +1312,9 @@ createApp({
 
     const templateEligibleNodes = computed(() => {
       const scope = templateProfiles.value.find(item => item.template_id === selectedTemplateID.value)?.platform_scope || 'any';
-      return templateNodes.value.filter(node => {
-        const agent = agentEntries.value.find(item => item.code === node.machine_code);
-        if (!agent || !agent.authorized) return false;
-        return scope === 'any' || agent.runtimePlatform === scope;
-      });
+      return templateNodes.value.filter(node =>
+        scope === 'any' || node.runtime_platform === scope
+      );
     });
     const loadMihomoTemplate = async () => {
       const generation = ++templateLoadGeneration;
@@ -1358,14 +1356,11 @@ createApp({
         templateCurrentVersion.value = Math.max(0, Number(profile.current_version) || 0);
         templateVersions.value = versions.versions;
         templateNodes.value = nodes.nodes;
-        const eligible = new Set(templateNodes.value.filter(node => {
-          const agent = agentEntries.value.find(item => item.code === node.machine_code);
-          return agent && agent.authorized &&
-            (profile.platform_scope === 'any' || agent.runtimePlatform === profile.platform_scope);
-        }).map(node => node.machine_code));
+        const eligible = new Set(templateNodes.value.filter(node =>
+          profile.platform_scope === 'any' || node.runtime_platform === profile.platform_scope
+        ).map(node => node.machine_code));
         templateSelectedNodeCodes.value = templateSelectedNodeCodes.value.filter(code => eligible.has(code));
         templateSelectedNode.value = templateSelectedNodeCodes.value[0] || '';
-        templateBatchResults.value = [];
         templateValidation.value = null;
       } catch (error) {
         if (generation === templateLoadGeneration) {

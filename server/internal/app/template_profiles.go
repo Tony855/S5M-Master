@@ -1,11 +1,11 @@
 package app
 
 import (
-	"errors"
 	"encoding/json"
-	"sort"
+	"errors"
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -59,22 +59,22 @@ func (a *App) handleGetMihomoTemplateProfileNodes(w http.ResponseWriter, r *http
 		return
 	}
 	type nodeState struct {
-		MachineCode string \`json:"machine_code"\`
-		TemplateID string \`json:"template_id,omitempty"\`
-		TemplateVersion int \`json:"template_version"\`
-		LatestVersion int \`json:"latest_version"\`
-		ConfigSHA256 string \`json:"config_sha256"\`
-		Source string \`json:"source"\`
-		Status string \`json:"status"\`
-		UpdatedAt string \`json:"updated_at"\`
-		RuntimePlatform string \`json:"runtime_platform"\`
+		MachineCode string `json:"machine_code"`
+		TemplateID string `json:"template_id,omitempty"`
+		TemplateVersion int `json:"template_version"`
+		LatestVersion int `json:"latest_version"`
+		ConfigSHA256 string `json:"config_sha256"`
+		Source string `json:"source"`
+		Status string `json:"status"`
+		UpdatedAt string `json:"updated_at"`
+		RuntimePlatform string `json:"runtime_platform"`
 	}
 	bindings := map[string]nodeState{}
-	rows, err := a.store.db.QueryContext(r.Context(), \`
+	rows, err := a.store.db.QueryContext(r.Context(), `
 		SELECT machine_code, COALESCE(template_id, ''), template_version,
 		       config_sha256, source, updated_at
 		FROM node_template_bindings
-	\`)
+	`)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取节点模板状态失败")
 		return
@@ -129,7 +129,7 @@ func (a *App) handleGetMihomoTemplateProfileNodes(w http.ResponseWriter, r *http
 			}
 		}
 		var runtime struct {
-			Platform string \`json:"runtime_platform"\`
+			Platform string `json:"runtime_platform"`
 		}
 		if raw := strings.TrimSpace(settings["agent_status_"+code]); raw != "" {
 			_ = json.Unmarshal([]byte(raw), &runtime)
