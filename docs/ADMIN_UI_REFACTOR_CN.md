@@ -1209,3 +1209,48 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - [ ] 获得明确授权后的产品代码集中实施及同 SHA 完整回归。
 
 **本轮结论：上一轮遗留的 `9f773da` CI 已收敛为 3/3 全绿；当前最新 `68fd043` 的 CI 已实际启动且三项均在执行，不能提前报绿。分支比较确认差异仍仅为两份台帐文档。产品代码未修改、未合并 main、未发布或部署。整体完成率仍不以静态审计或文档轮次虚报。**
+
+
+## 第十九轮集中批次：最新 CI 持续跟踪与剩余任务收敛（2026-12-27）
+
+### 本轮核验结果
+
+- 当前 `dev` HEAD：`4c26f80f2dc64ec5d4d80d0a429ee9b035240ea4`。
+- 对当前 HEAD 查询到精确匹配 Installer Validation run：`52117259539`，状态仍为 `pending`；Jobs API 尚未返回 Job 明细。不能认定通过或失败。
+- 前一轮 run `52117072410` 对应 SHA `68fd04302cb0b06f58a0e2d494237e0098258f83`。本轮再次核验：
+  - `Validate S5M-Agent runtime`：success。
+  - `Validate native S5M-Server installer`：in_progress，当前停留在 Go tests 步骤。
+  - `Validate local PostgreSQL 17 test runner`：in_progress，当前停留在 production-default local PostgreSQL 17 test path。
+  - 无失败 Job 或失败步骤；两个 Job 仍未结束，整体不能报通过。
+- run `52116304353`（SHA `9f773da`）上一轮已确认 3/3 success；该结果只适用于该 SHA。
+
+### 分支与变更范围
+
+- 当前 `dev` HEAD 仍为 `4c26f80f2dc64ec5d4d80d0a429ee9b035240ea4`。
+- 当前 `main` HEAD 仍为 `798c3b169d0bbc998e13256cf2abef7283b4cb1f`；此前 compare 显示 dev ahead 28、behind 1，差异仅为两份台帐文档。
+- 本轮未修改产品代码或测试代码，未合并 main、未发布、未部署、未重启服务。
+
+### 剩余工作按依赖集中排序
+
+1. **P0 CI 收敛**：继续跟踪 `52117072410` 的 Server/ PostgreSQL 两个 Job；同时等待当前 HEAD 的 `52117259539` 从 pending 进入可读取 Job 状态。只有当前目标 SHA 的三个 Job 全部 success 才能关闭该项。
+2. **P1 浏览器验收**：六页面、四主题、桌面/平板/手机视口、DOM/computed style、滚动容器和网络/Performance trace 仍未实测。先恢复带连接扩展的浏览器上下文及有效后台测试登录态，再集中一次完成；此前连接失败，不代表产品本身故障。
+3. **P1 CSS 级联裁定**：保留既有 236 项重复 selector、110 项跨文件交集、87 项属性差异候选统计，不再重复盘点；待浏览器 DOM 和 computed style 可用后，按 P0/P1 风险批量裁定，禁止静态重复计数直接删规则。
+4. **P1 规模性能测试**：30/100/500/1000 台设备规模下的列表更新、事件分发、CPU/内存和 WebSocket 稳定性尚无实测数据；需测试环境与可复现数据集。
+5. **P2 产品实施**：用户此前明确要求未经明确同意不得修改仓库代码。当前没有新的修改授权，故继续只读审计和台帐跟踪；HTML/CSS/JS、后端业务及测试代码均不得改动。获得明确授权后再将可实施项按依赖合并为少量大批次，完成同 SHA 测试与浏览器回归。
+
+### 状态清单
+
+- [x] 六页面、四主题预览设计确认。
+- [x] 页面加载、数据请求、WebSocket 生命周期静态架构审计。
+- [x] CSS selector 重复、跨文件交集、属性差异及初步媒体/重要性筛查。
+- [x] 10 个疑似遗留类名静态搜索；未误判为可直接删除。
+- [x] run `52116304353`（SHA `9f773da`）三个 Job 全部成功。
+- [x] run `52117072410` 的 Agent Runtime Job 成功。
+- [ ] run `52117072410` 的 Native Server installer 与 PostgreSQL 17 两个 Job 完成。
+- [ ] 当前 HEAD `4c26f80` 的 run `52117259539` 产生 Job 并完成 3/3 成功。
+- [ ] 浏览器六页面/四主题/多视口验收及 10 个候选类名运行时裁定。
+- [ ] 87 项 CSS 差异候选完整级联裁定。
+- [ ] 30/100/500/1000 台设备性能基线。
+- [ ] 明确授权后的产品代码集中实施及同 SHA 完整回归。
+
+**本轮结论：当前 HEAD 的 CI 仍在 pending，上一 SHA 的两个测试 Job 仍在执行；已有 Agent Runtime 成功但不能代表整轮通过。当前可独立完成的静态审计已基本收敛，剩余关键路径是 CI、浏览器实测、规模性能基线和等待明确授权的产品实施。没有新的产品代码变更。**
