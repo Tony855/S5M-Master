@@ -1026,3 +1026,12 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 提交 `e861dbcf771b00b1d52e501294cf5c6c76536e87`：新增真实 WebSocket 测试，先持有 Agent 的 per-node command lock，再建立已 Upgrade、尚未取得锁的连接；触发 `CloseWebSockets` 后释放锁。
 - 断言 pending 会话从注册表退出、不会进入 active 会话表，并且 per-Agent 锁等待引用已释放，可再次成功取得同一节点命令锁。
 - 该测试覆盖了“Upgrade 已完成但尚未注册 active”这一 shutdown 竞态；不将其扩大解释为普通网络断线可打断所有同步阻塞调用。
+
+
+### 3.61 Browser RPC 全局读写准入池隔离
+
+- 提交 `af0db059bdbb524048ac34ac9d4c2853d0ed7fc2`：将生产环境全局 RPC 准入从共享 32 槽拆为只读 24 槽、写操作 8 槽；写操作拥有独立保留容量，避免大量慢快照读取占满全部全局槽位。
+- 同一连接仍保持原有顺序语义：写操作必须等待该连接之前的读取结束，后续读取也不能越过写操作屏障；拆分仅隔离不同连接之间的全局读写资源。
+- 连接级只读准入仍先于 handler goroutine 创建，避免高峰期产生无界等待 goroutine。
+- 提交 `6f31ec2e8c5ef5988bbe6f7bee6df3762a57ab26`：新增跨连接回归测试，模拟全局只读池耗尽，验证写操作仍能通过独立保留池执行。
+- 这不是对永久忽略 context 的 handler 的强制终止；若写池自身全部被永久阻塞，写操作仍会有界拒绝/超时，资源保持有界，不释放仍在执行的 handler 槽位以破坏写顺序。
