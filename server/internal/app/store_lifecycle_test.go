@@ -106,3 +106,17 @@ func TestStoreRestoreGateWaitsForInflightAPIAndRejectsNewRequests(t *testing.T) 
 		t.Fatalf("API request after restore release status=%d, want %d", afterRecorder.Code, http.StatusOK)
 	}
 }
+
+
+func TestCloseWebSocketsCancelsBrowserRPCContexts(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	client := &browserEventClient{ctx: ctx, cancel: cancel}
+	app := &App{browserWSClients: map[*browserEventClient]struct{}{client: {}}}
+
+	app.CloseWebSockets("test shutdown")
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("browser RPC context was not canceled during WebSocket shutdown")
+	}
+}

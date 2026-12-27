@@ -90,13 +90,25 @@ func (a *App) closeActiveWebSockets(reason string) {
 	}
 	a.browserWSMu.Unlock()
 	for _, client := range browserClients {
-		if client == nil || client.conn == nil {
+		if client == nil {
 			continue
 		}
-		client.mu.Lock()
-		_ = client.conn.Close()
-		client.mu.Unlock()
+		// Cancel queued/in-flight browser RPC contexts before closing the socket.
+		if client.cancel != nil {
+			client.cancel()
+		}
+		if client.conn != nil {
+			client.mu.Lock()
+			_ = client.conn.Close()
+			client.mu.Unlock()
+		}
 	}
+}
+
+// CloseWebSockets terminates hijacked WebSocket connections before HTTP shutdown.
+// net/http does not include hijacked connections in Server.Shutdown.
+func (a *App) CloseWebSockets(reason string) {
+	a.closeActiveWebSockets(reason)
 }
 
 // Close stops long-lived WebSockets, waits for active Store users, and closes

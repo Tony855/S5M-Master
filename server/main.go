@@ -62,6 +62,9 @@ func main() {
 		}
 	case <-shutdownCtx.Done():
 		logger.Info("收到停止信号，开始优雅关闭")
+		// Hijacked WebSocket connections are not closed by http.Server.Shutdown.
+		// Close them first so their handlers release Store access and Shutdown can finish.
+		a.CloseWebSockets("Master is shutting down")
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		if err := srv.Shutdown(ctx); err != nil {
 			logger.Error("HTTP 优雅关闭超时，强制关闭监听连接", "err", err)
