@@ -1194,7 +1194,7 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 ### 当前验证边界
 
 - SHA `8b80fdc` 的 Server CI [仍在排队](https://github.com/Tony855/S5M-Master/actions/runs/52162877515)，尚未执行 tidy 修复验证；Installer Validation [正在运行](https://github.com/Tony855/S5M-Master/actions/runs/52162877357)，Agent Runtime、原生安装器和 PG17 runner 均已启动，尚无最终结论。
-- Admin Browser Acceptance [等待执行](https://github.com/Tony855/S5M-Master/actions/runs/52162877429)，Mihomo DNS Core [等待执行](https://github.com/Tony855/S5M-Master/actions/runs/52162877424)，S5M-Server 多架构构建 [等待执行](https://github.com/Tony855/S5M-Master/actions/runs/52162877414)。Agent image validation [当前待执行](https://github.com/Tony855/S5M-Master/actions/runs/52162877410) 是旧触发规则产生的运行；已从最新工作流中排除 audit-only docs，后续不应再因台帐文档改动触发。
+- Admin Browser Acceptance [等待执行](https://github.com/Tony855/S5M-Master/actions/runs/52162877429)，Mihomo DNS Core [等待执行](https://github.com/Tony855/S5M-Master/actions/runs/52162877424)，S5M-Server 多架构构建 [等待执行](https://github.com/Tony855/S5M-Master/actions/runs/52162877414)。Agent image validation [等待执行](https://github.com/Tony855/S5M-Master/actions/runs/52162877410) 仍会在当前 PR 触发，因为 pull_request 的 paths 按 PR 相对目标分支的整体变更文件集合匹配，而 PR #691 本身包含 Agent 源码/部署相关变更；这是相关验证，不应误判为仅由审计台帐触发。移除 docs/audits/** 可避免未来只修改审计文档的独立 PR 无谓触发 Agent 构建，但不会屏蔽本 PR 中真实 Agent 变更对应的验证。
 - 上述 SHA 后又有 Agent workflow 触发条件修订提交 `e5b5aeab29a263ee4159f492cb753748205b781a`；该最新 SHA 的匹配 PR 工作流结果仍需查询并验收。不得把 `8b80fdc` 的结果直接视为最终 SHA 的全量通过。
 
 ### 台帐剩余工作审计（以 3.1–3.72 为范围）
