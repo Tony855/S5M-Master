@@ -36,7 +36,11 @@ func TestValidateTemplateYAMLAcceptsEncryptedFailClosedTemplate(t *testing.T) {
 func TestValidateTemplateYAMLRejectsNonCanonicalV2NetFakeIPEntries(t *testing.T) {
 	for _, entry := range []string{"v2net.cc", "*.v2net.cc", "bind.v2net.cc", "api.v2net.cc"} {
 		t.Run(entry, func(t *testing.T) {
-			input := strings.Replace(validTemplateForTest, "    - +.v2net.cc", "    - "+entry, 1)
+			yamlValue := entry
+			if strings.HasPrefix(entry, "*.") {
+				yamlValue = "'" + entry + "'"
+			}
+			input := strings.Replace(validTemplateForTest, "    - +.v2net.cc", "    - "+yamlValue, 1)
 			if err := ValidateTemplateYAML(input); err == nil || !strings.Contains(err.Error(), "v2net.cc") {
 				t.Fatalf("expected non-canonical Fake-IP entry %q to be rejected, got %v", entry, err)
 			}
