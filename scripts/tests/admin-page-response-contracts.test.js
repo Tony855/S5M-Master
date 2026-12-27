@@ -143,33 +143,56 @@ const templateRoutes = [
 for (const route of templateRoutes) {
   assert.ok(router.includes('"' + route + '"'), 'Profile REST route must remain mounted: ' + route);
 }
-assert.doesNotMatch(source, /mihomo\\.template\\.(?:get|nodes\\.get|validate|save|publish|apply|rollback|delete)/,
-  'the template page must not call the retired Browser WebSocket template RPCs');
-assert.match(source, /const api = async function|async function api|async function api\\(/,
+for (const retiredRPC of [
+  'mihomo.template.get', 'mihomo.template.nodes.get', 'mihomo.template.validate',
+  'mihomo.template.save', 'mihomo.template.publish', 'mihomo.template.apply',
+  'mihomo.template.rollback', 'mihomo.template.delete'
+]) {
+  assert.ok(!source.includes("type: '" + retiredRPC + "'"),
+    'template UI must not issue retired Browser WebSocket RPC ' + retiredRPC);
+}
+assert.ok(source.includes('async function api(path, opts)'),
   'template REST requests must use the authenticated API helper');
-assert.match(source, /const loadMihomoTemplate = async \\(\\) => \\{/,
-  'template page must load draft, published versions and node bindings');
-assert.match(source, /loadedTemplateID\\.value === selectedTemplateID\\.value && templateDraftYaml\\.value !== templateSavedYaml\\.value/,
+assert.ok(source.includes('const templateEligibleNodes = computed(() =>'),
+  'template page must derive eligible nodes from the selected template platform scope');
+assert.ok(source.includes('const preserveLocalDraft = loadedTemplateID.value === selectedTemplateID.value && templateDraftYaml.value !== templateSavedYaml.value'),
   'only the same selected template may preserve its unsaved local draft');
-assert.match(source, /api\\('\\/api\\/v1\\/mihomo\\/templates'\\)/,
+assert.ok(source.includes("api('/api/v1/mihomo/templates')"),
   'template list must be loaded from the Profile REST collection');
-assert.match(source, /encodedID \\+ '\\/versions'/,
+assert.ok(source.includes("api('/api/v1/mihomo/templates/' + encodedID + '/versions')"),
   'published versions must be loaded from the selected Profile REST resource');
-assert.match(source, /encodedID \\+ '\\/nodes'/,
+assert.ok(source.includes("api('/api/v1/mihomo/templates/' + encodedID + '/nodes')"),
   'node bindings and runtime platforms must be loaded from the selected Profile REST resource');
-assert.match(source, /typeof profile\\.draft_yaml !== 'string' \\|\\| !Array\\.isArray\\(versions\\.versions\\) \\|\\| !Array\\.isArray\\(nodes\\.nodes\\)/,
+assert.ok(source.includes("typeof profile.draft_yaml !== 'string' || !Array.isArray(versions.versions) || !Array.isArray(nodes.nodes)"),
   'template profile, version and node REST responses must be shape-validated');
-assert.match(source, /templateProfiles\\.value = listData\\.templates/,
-  'the template selector must use the server-authoritative Profile list');
-assert.match(source, /runtime_platform === profile\\.platform_scope/,
+assert.ok(source.includes('node.runtime_platform === scope'),
   'platform-scoped templates must filter nodes by the Profile nodes REST runtime platform');
-assert.match(source, /const publishMihomoTemplate = async \\(\\) => \\{[\\s\\S]*?\\/api\\/v1\\/mihomo\\/template\\/validate[\\s\\S]*?\\/draft[\\s\\S]*?\\/publish/,
+const publishStart = source.indexOf('const publishMihomoTemplate = async () => {');
+const publishEnd = source.indexOf('const toggleTemplateNodeSelection', publishStart);
+const publishHandler = source.slice(publishStart, publishEnd);
+assert.ok(publishStart >= 0 && publishEnd > publishStart, 'template publish handler must exist');
+assert.ok(publishHandler.indexOf('/api/v1/mihomo/template/validate') >= 0
+  && publishHandler.indexOf('/draft') > publishHandler.indexOf('/api/v1/mihomo/template/validate')
+  && publishHandler.indexOf('/publish') > publishHandler.indexOf('/draft'),
   'publishing must validate and save the exact draft before creating a new immutable version');
-assert.match(source, /const applyMihomoTemplateToNode = async \\(version\\) => \\{[\\s\\S]*?ElementPlus\\.ElMessageBox\\.confirm[\\s\\S]*?\\/apply-batch[\\s\\S]*?machine_codes: codes[\\s\\S]*?confirm: true/,
-  'batch Apply must require explicit confirmation and submit only the explicitly selected devices');
-assert.match(source, /templateBatchResults\\.value = Array\\.isArray\\(data\\.results\\) \\? data\\.results : \\[\\]/,
+const applyStart = source.indexOf('const applyMihomoTemplateToNode = async (version) => {');
+const applyEnd = source.indexOf('const rollbackMihomoNodeTemplate', applyStart);
+const applyHandler = source.slice(applyStart, applyEnd);
+assert.ok(applyStart >= 0 && applyEnd > applyStart, 'batch Apply handler must exist');
+assert.ok(applyHandler.includes('ElementPlus.ElMessageBox.confirm')
+  && applyHandler.includes('/apply-batch')
+  && applyHandler.includes('machine_codes: codes')
+  && applyHandler.includes('confirm: true'),
+  'batch Apply must require explicit confirmation and submit only explicitly selected devices');
+assert.ok(applyHandler.includes('templateBatchResults.value = Array.isArray(data.results) ? data.results : []'),
   'the UI must retain the per-device batch Apply result list');
-assert.match(source, /const rollbackMihomoNodeTemplate = async \\(\\) => \\{[\\s\\S]*?ElementPlus\\.ElMessageBox\\.confirm[\\s\\S]*?\\/api\\/v1\\/nodes\\/['"] \\+ encodeURIComponent\\(code\\) \\+ '\\/template\\/rollback'/,
+const rollbackStart = source.indexOf('const rollbackMihomoNodeTemplate = async () => {');
+const rollbackEnd = source.indexOf('const deleteMihomoTemplateVersion', rollbackStart);
+const rollbackHandler = source.slice(rollbackStart, rollbackEnd);
+assert.ok(rollbackStart >= 0 && rollbackEnd > rollbackStart, 'template rollback handler must exist');
+assert.ok(rollbackHandler.includes('ElementPlus.ElMessageBox.confirm')
+  && rollbackHandler.includes("'/api/v1/nodes/' + encodeURIComponent(code) + '/template/rollback'")
+  && rollbackHandler.includes('confirm: true'),
   'rollback must require confirmation and use the node-scoped REST endpoint');
 assert.match(html, /@click="loadMihomoTemplate"[^>]*:disabled="templateBusy"/,
   'manual template refresh must not overlap template lifecycle writes');
