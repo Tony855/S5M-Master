@@ -1044,13 +1044,13 @@ rules:
 
 #### Batch B — 固定版本 Mihomo DNS 集成验证
 
-- [ ] 使用仓库锁定的 Mihomo Core 版本，加载当前实际生成配置。
-- [ ] 验证 bind.v2net.cc 命中 +.v2net.cc Fake-IP 排除后会发起真实 DNS 查询。
-- [ ] 验证 bind.v2net.cc 未命中 geosite:cn 时使用默认 nameserver，而不是 default-nameserver。
-- [ ] 验证有 PROXY 时默认 DoH 上游实际经 #PROXY，且返回真实 IP。
-- [ ] 验证无有效 PROXY 时拒绝解析，不发生 DIRECT、明文 DNS 或 fallback 泄漏。
-- [ ] 分别验证 Linux TUN DNS hijack 与 RouterOS TUN-off 配置。
-- [ ] 将测试固定为自动化回归，不能只断言 YAML 字符串。
+- [跳过] 使用仓库锁定的 Mihomo Core 版本加载当前实际生成配置。
+- [跳过] 验证 bind.v2net.cc 命中 +.v2net.cc Fake-IP 排除后会发起真实 DNS 查询。
+- [跳过] 验证 bind.v2net.cc 未命中 geosite:cn 时使用默认 nameserver，而不是 default-nameserver。
+- [跳过] 验证有 PROXY 时默认 DoH 上游实际经 #PROXY，且返回真实 IP。
+- [跳过] 验证无有效 PROXY 时拒绝解析，不发生 DIRECT、明文 DNS 或 fallback 泄漏。
+- [跳过] 分别验证 Linux TUN DNS hijack 与 RouterOS TUN-off 配置。
+- [跳过] 将真实 Core 测试固定为自动化回归；该批不作为当前执行门槛。
 
 #### Batch C — 统一 DNS 配置来源与生成逻辑
 
@@ -1238,3 +1238,31 @@ server/internal/app/mihomo_dns_integration_test.go 在 yaml.Marshal 后，变量
 - 目前尚未取得修复后 CI 结果，因此不能标记该修复通过，也不能宣告 Batch B 完成。
 - 新一轮 CI 通过编译后，继续补充保存的 rcode://refused 哨兵在有代理时的真实 Core 行为、geosite:cn policy 优先级/代理出口，以及 Linux TUN DNS hijack 配置接受性测试。
 - PR #674 继续保持 Open / Draft；未合并、未发布镜像、未部署、未重启 Agent。
+
+
+### 15.12 用户决定跳过 Batch B，转入 Batch C（2026-12-27）
+
+用户明确指示“跳过”Batch B。该决定作为本项目执行授权记录：Batch B 不再继续补充测试、不等待其 CI，也不把未验证项目标记为通过。Batch B 状态为“用户决定跳过 / 未验证风险接受”，后续不得将其描述为已完成或已验证。
+
+#### 清理动作
+
+- 删除仅为 Batch B 引入的 `server/internal/app/mihomo_dns_integration_test.go`、`scripts/tests/mihomo-dns-core-integration.sh` 和 `.github/workflows/mihomo-dns-core-integration.yml`，避免保留未经实际运行验证的专用测试及额外 CI 门禁。
+- 删除提交依次为：`325695666d963f704dc609c9046e37929c7e5f88`、`4e1a386315c41d91ff1524f61dd5f12422d8f14e`、`e8e044f7ce11b37d13d2d88b1c59f1c1109ce7ee`。
+- 15.10 与 15.11 保留为历史记录，说明曾尝试建立测试、首轮 CI 编译失败及其修复；其后测试 harness 已按用户决定撤销。历史记录不代表测试通过。
+
+#### 接受的未验证风险
+
+- 未用真实 Mihomo v1.19.31 验证 Fake-IP 排除后的真实 DNS 查询、DoH 经 #PROXY 的实际出口及无代理 REFUSED 行为。
+- 未验证设备已保存 YAML 保留 `rcode://refused` 且当前已有代理时的 Core 实际行为。
+- 未验证 `geosite:cn` policy 的真实匹配优先级与代理出口。
+- 未验证 Linux TUN DNS hijack 的实际流量路径；RouterOS TUN-off 仅保留既有模板静态审计结论。
+- 因此不能声称 bind.v2net.cc 的客户端 DNS 解析已通过真实 Core 验证。后续若出现相关线上故障或新的明确要求，应重新打开对应验证，不得引用本次跳过作为通过证据。
+
+#### 执行顺序调整
+
+- Batch A：静态调用链审计，已完成。
+- Batch B：用户决定跳过，未验证风险接受。
+- Batch C：现在开始，统一 DNS 配置来源与生成逻辑；先审计字段来源、写入/读取调用链、配置合并和 Apply 影响面，再实施统一修改。
+- Batch D/E/F：保持原顺序；Batch E 的常规单元测试和五项必需 PR CI 仍然执行。Batch B 专用真实 Core 集成 job 不再是门禁。
+
+PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C、Batch D、Batch E 的常规测试与五项 CI，也不改变未经授权不得发布、部署、重启 Agent 或进行真实设备验收的限制。
