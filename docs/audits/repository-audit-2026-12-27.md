@@ -99,6 +99,17 @@ Agent 中有若干固定命令调用使用 `exec.Command` 而非 `exec.CommandCo
 
 这些与“无需旧设备迁移、删除 SmartDNS 遗留命名和迁移逻辑”的边界冲突。本 PR 已删除旧配置/镜像迁移分支，更新部署契约测试，清理 Agent 默认配置及初始化注释，并将 fallback 测试组名改为通用名称。部署脚本/契约测试清理提交：`69a2f127d13706231d47291df9a2e623bd95be7d`；Agent 镜像配置和初始化注释清理提交：`4d07de6169df097df876855dfa1ff3c9de40fd17`。Agent Dockerfile 的 runtime stage 只复制编译后的二进制、默认配置、健康检查、初始化和 s6 服务文件，不复制 Go 测试源码或部署脚本；已检查的运行时复制目标不再含 SmartDNS 字样。历史数据库迁移文件不删除，避免破坏 PostgreSQL 不可变迁移历史；Master 端用于丢弃旧遥测字段的安全过滤也不属于 Agent 镜像运行依赖。
 
+
+### 3.8 管理后台 Agent 列表性能基线（已测量，仍需浏览器端实测）
+
+当前 main 的 Native Server Installer CI 已执行 `BenchmarkAgentListHandler`，包含 settings 读取、注册身份读取、节点 YAML 读取、hash 计算和 JSON 序列化。基准结果（Linux amd64 / Intel Xeon Platinum 8573C）：
+- 100 Agents：1.92 ms/op，468,916 B/op。
+- 500 Agents：6.60 ms/op，2,646,868 B/op。
+- 1,000 Agents：14.21 ms/op，5,713,879 B/op。
+- Benchmark PASS。
+
+这说明在 CI 基准机上，服务端 Agent 列表 handler 的 1,000 节点处理约 14 ms，暂未显示明显的服务端计算瓶颈；但它不包含真实浏览器 DOM 渲染、移动设备性能、反向代理 RTT、实际 PostgreSQL 数据分布和 WebSocket 慢 RPC。不能据此宣称用户报告的页面加载慢已解决。后续应将浏览器初始化请求数、首屏数据时间、WebSocket 首次连接/首个快照耗时和真实设备渲染纳入独立测量。
+
 ## 4. Mihomo/DNS 策略核验基线
 
 当前 main 的两个 Agent 默认模板均满足：
