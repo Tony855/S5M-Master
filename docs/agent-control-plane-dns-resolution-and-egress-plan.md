@@ -2114,3 +2114,23 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 最终候选代码与 CI 配置 SHA `55df8ef0f3312c6d71764aeeb1e75f35ef158f86` 对应 run `52099180415` 已由 `pending` 进入 `in_progress`，job `161096219381` 已成功完成初始化、PostgreSQL 服务启动、精确源码 checkout、Go setup 与模块下载；当前正在执行完整 PostgreSQL 17 测试套件。
 - 后续步骤尚未执行：`go vet`、Node.js setup、管理后台 JavaScript 语法检查、两个 Node 契约测试、Python 移动端样式契约、Server build。必须全部成功后才能关闭 D3 页面 CI 验收。
 - 当前 dev HEAD 可能因本台账追加记录而高于被测代码 SHA；本轮仅追加文档，不改变 run `52099180415` 所验证的业务代码树。不得将文档提交 SHA 当作被测代码 SHA。
+
+
+### 15.14.60 Batch D3：最终 Profile REST 页面 CI 全项通过（2026-12-27）
+
+- 最终候选 SHA `55df8ef0f3312c6d71764aeeb1e75f35ef158f86` 对应 Server CI run `52099180415` 已完成且结论为 `success`。
+- PostgreSQL 17 全量测试、`go vet`、Node.js 22 setup、`node --check server/web/app.js`、管理后台两个 JavaScript 契约测试、Python 管理后台样式/移动端契约测试、S5M-Server build 全部成功。
+- D3 Profile REST 页面、显式多设备批量 Apply、逐设备结果展示、REST 回滚与跨模板草稿隔离的服务端/前端 CI 门槛已关闭。此结论不等同于浏览器真实操作验收或 Agent 真实设备验收。
+- 此后 dev 最新代码继续推进 Agent 全量 CI 接入；不得把 `55df8ef...` 当作最新 dev HEAD。
+
+### 15.14.61 Batch E：补齐 Agent dev 自动验证与 Go/部署/Host Isolation 测试门槛（2026-12-27）
+
+- E 阶段审查发现原 `.github/workflows/s5m-agent-image.yml` 只在 Pull Request 或手动触发；dev push 不会自动触发 Agent 验证，且原工作流只构建标准版/RouterOS 多架构镜像，没有执行 Agent Go 全量测试或 `go vet`。
+- 已在 dev 提交 `125a7550467e417dcf0bbdc8b0a559a8d3050d36` 集中补齐：Agent 工作流针对 dev 分支相关 Agent/部署/Host Isolation 文件变更自动触发；新增独立 validate job，执行 Agent `go test ./...`、`go vet ./...`、Mihomo 初始化安全脚本、部署/升级/镜像工作流契约、Agent Web 绑定契约、Host Isolation 部署/安装/执行器/Linux Docker 隔离单元测试；原标准版和 RouterOS AMD64/ARM64 镜像构建变为依赖 validate 成功后执行，仍为 `push: false`，不会发布 GHCR 镜像。
+- 同步更新 `scripts/tests/s5m-agent-image-workflow-contract.py`，防止 dev 自动触发与 Agent Go 测试门槛回退。PR 与 workflow_dispatch 入口保留；官方 release/stage/promotion 仍受原 main 分支与显式 publish 条件限制。
+- 当前 SHA `125a755...` 对应 Agent workflow run `52100790629` 正在执行；validate job `161100991114` 已完成 checkout/Go setup，当前执行 Agent Go tests。后续还需完成 Agent vet、初始化安全、部署/Host Isolation 契约测试，以及标准/RouterOS 多架构 build。该 run 尚无最终结论。
+- 同一 SHA 对应 Server CI run `52100790627` 也已启动，需完整通过 PostgreSQL 17、Vet、管理后台语法/契约/样式检查及 Server build。
+- SmartDNS 定向扫描继续覆盖 Agent 镜像 Dockerfile、标准/RouterOS 默认配置、健康检查、初始化脚本、Mihomo s6 入口、Agent 主程序及全部非测试 Go 源文件、部署脚本、镜像导出、Host Isolation Python/runtime/systemd 文件。Agent 运行时代码与镜像/默认配置/部署路径未发现 SmartDNS 服务、二进制、监听器或构建依赖；已知关键词仅在测试中用于断言旧功能不存在，或在 Master DNS 注释和 Agent WebSocket 兼容清理代码中用于说明/丢弃历史 telemetry 字段。
+- SmartDNS 历史迁移 `00010_remove_master_smartdns_settings.sql` 和历史架构清理文档继续保留；不因历史关键字命中而删除迁移链。
+- 当前尚未完成：Server 全量 SmartDNS 残留扫描、Agent/Server 全量 CI 结果、浏览器真实页面交互回归、WebSocket 长连接稳定性实测。未部署 Agent、未发布镜像、未触碰真实设备。
+- PR #674 仍 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`；没有合并 main 或更改该 PR。
