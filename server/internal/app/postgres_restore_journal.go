@@ -93,24 +93,6 @@ func (j postgresRestoreJournal) validate() error {
 	return nil
 }
 
-// ensureNoPendingPostgresRestoreJournal prevents the process from opening
-// a possibly half-switched production database after an interrupted restore.
-// Automatic recovery is intentionally not attempted until catalog identity and
-// database-state reconciliation can be proven safe.
-func ensureNoPendingPostgresRestoreJournal(backupDir string) error {
-	journal, err := readPostgresRestoreJournal(backupDir)
-	if err != nil {
-		return fmt.Errorf("检查 PostgreSQL 恢复记录失败；拒绝启动以保持 fail-closed: %w", err)
-	}
-	if journal != nil {
-		return fmt.Errorf(
-			"检测到未完成的 PostgreSQL 恢复记录（阶段 %s，目标库 %s，候选库 %s，保留库 %s）；自动恢复尚未启用，拒绝启动并保留数据库供人工核验",
-			journal.Stage, journal.TargetDatabase, journal.CandidateDatabase, journal.RetainedDatabase,
-		)
-	}
-	return nil
-}
-
 type postgresRestoreDatabaseState struct {
 	owner string
 	allowConnections bool
