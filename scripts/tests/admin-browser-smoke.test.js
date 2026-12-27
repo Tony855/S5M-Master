@@ -511,6 +511,49 @@ function rpcData(type) {
             }
 
 
+            if (item.key === 'templates') {
+              const templateNodeLayout = await page.evaluate(() => {
+                const row = document.createElement('div');
+                row.className = 'template-node-row';
+                const select = document.createElement('button');
+                select.className = 'template-node-select';
+                select.textContent = '测试节点';
+                row.append(select);
+                document.body.append(row);
+                const rowStyle = getComputedStyle(row);
+                const selectStyle = getComputedStyle(select);
+                const result = {
+                  rowDirection: rowStyle.flexDirection,
+                  rowGap: rowStyle.gap,
+                  selectWidth: selectStyle.width,
+                  selectMinWidth: selectStyle.minWidth,
+                  selectDisplay: selectStyle.display,
+                  selectTextAlign: selectStyle.textAlign
+                };
+                row.remove();
+                return result;
+              });
+              if (viewport.width <= 680) {
+                assert.equal(templateNodeLayout.rowDirection, 'column',
+                  viewport.name + '/' + theme + ': template node cards must stack on mobile');
+                assert.equal(templateNodeLayout.selectWidth, '100%',
+                  viewport.name + '/' + theme + ': mobile template node selector must fill the card width');
+                assert.equal(templateNodeLayout.selectMinWidth, '0px',
+                  viewport.name + '/' + theme + ': mobile template selector must release the desktop minimum width');
+                assert.equal(templateNodeLayout.selectDisplay, 'grid',
+                  viewport.name + '/' + theme + ': template node identity must retain its readable grid layout');
+              } else {
+                assert.equal(templateNodeLayout.rowDirection, 'row',
+                  viewport.name + '/' + theme + ': desktop/tablet template node cards must retain horizontal layout');
+                assert.equal(templateNodeLayout.selectMinWidth, '220px',
+                  viewport.name + '/' + theme + ': desktop/tablet template selector must retain its minimum readable width');
+                assert.equal(templateNodeLayout.selectDisplay, 'grid',
+                  viewport.name + '/' + theme + ': desktop/tablet template node identity must retain its grid layout');
+              }
+              assert.equal(templateNodeLayout.selectTextAlign, 'left',
+                viewport.name + '/' + theme + ': template node selector text must remain left aligned');
+            }
+
             if (item.key === 'system') {
               const backupLayout = await page.locator('.backup-actions').evaluate(element => {
                 const button = element.querySelector('.el-button');
