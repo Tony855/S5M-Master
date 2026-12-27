@@ -1619,3 +1619,13 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 静态 CSS contract 增加移动端 `max-width:760px` 作用域断言，防止全宽覆盖规则意外泄漏到桌面/平板。测试提交：`1d3f3addab21a574daf63f5d3f460e26287f46ef`。 后续代码复核发现 Python 正则的括号转义多写了一层，已立即更正；修正提交：`ef21fc5bcf51f5ba1a8a885ecfc6fbdf18a6939c`。 浏览器几何断言还会检查内容区和按钮宽度均大于 0，避免未布局/未渲染时零宽度误通过。
 - 本批修复后必须以最新 head 的 Admin Browser Acceptance 和全量 PR CI 为准；批次 21 Admin Browser Acceptance 失败链接： https://github.com/Tony855/S5M-Master/actions/runs/52182797615 。不能将批次 21 其他成功工作流当成本批验收结果。
 - 本批没有解决真实后台加载慢问题。现有 Chromium 环境仍 mock API/WS；生产 API 延迟、慢 SQL、WebSocket 生命周期/并发及反向代理超时仍需真实后端测量。
+
+
+### 批量整改批次 23（2026-12-28，配置管理桌面/移动端级联验收补齐）
+
+- 复核 `app.css` 与 `admin-theme.css` 中配置管理节点选择、工具栏和操作区样式。确认基础桌面布局为横向 flex，目标选择器保留 240px 可读最小宽度；不把桌面规则合并进移动端规则，也不删除有意的主题/断点覆盖。
+- 发现现有 Chromium 接受测试覆盖六个管理页面、四套主题和四种视口，但配置管理页缺少节点选择器、工具栏、操作区的独立计算样式验收。
+- 新增配置管理浏览器探针：桌面/平板断言选择器、工具栏和操作区保持横向 flex；手机/窄屏断言选择器转为单列 grid、选择框占满内容宽度且释放 240px 最小宽度、工具栏按钮可见、操作区纵向排列。宽度按容器 content box 测量，排除主题 padding 对几何比较的影响。浏览器测试提交：`b4d4bbef5ac42e3c7236887c2ca7b3c7dc0ca788`、`fb42616ee994fb08a763076a631bc30202dd8d32`。
+- 静态 CSS contract 锁定桌面横向布局及移动端 `max-width:600px` 断点覆盖，防止手机样式泄漏到桌面。静态测试提交：`94bda805e4fe8a0b23c565c05b5d9bf725ffc219`、`6ba73f853935520f9623cd7e127e7aef0b3fe4c1`。
+- 本批未改动业务逻辑和视觉值：审计未发现配置管理相关样式需要更改，主要缺口是自动化验收不足。必须以本批最终 head 的 Admin Browser Acceptance 和静态契约 CI 作为验收结果。
+- 真实后台加载慢问题仍未解决；当前浏览器测试 mock API/WS，不能代替真实 API/SQL/WebSocket/反向代理性能测量。
