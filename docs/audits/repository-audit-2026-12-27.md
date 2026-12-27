@@ -936,3 +936,24 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 5. E 在 B/C/D 的代码批次稳定后执行全仓验证矩阵。
 
 **边界：**仅 `Tony855/S5M-Master` 的 `dev` 分支；不合并 `main`，不部署、不发布、不操作真实 Agent。当前没有可诚实给出的整体完成百分比。
+
+
+### 3.55 Agent WebSocket 会话上下文取消接入关闭/替换路径（代码已提交，CI 验证中）
+
+**代码变更：**
+- 提交 `775a8fa61f0de04adb9353e458be6b18d9f0d697`：`agentWSConnection` 保存每个会话独立的取消函数；连接完成认证并注册后建立 session context。
+- Agent 会话中的 PostgreSQL 读写、每节点命令锁等待、配置/命令/ACK 处理均改为使用 session context；取消会话后，合作遵守 context 的数据库操作可以尽早结束，不再只依赖单个 10 秒操作超时。
+- 新连接替换旧连接时，先取消旧 session context，再关闭旧 socket；Agent 授权撤销、数据库恢复关闭 WebSocket、服务关闭也会取消 session context 后关闭连接。
+- 新增 `TestCloseWebSocketsCancelsAgentSessionContext`，验证服务主动关闭 Agent WebSocket 时其会话 context 被取消。
+- 此修复解决的是 Master 主动关闭/替换/撤销 Agent WebSocket 时业务操作上下文未统一取消的问题；不能宣称普通网络断线在同步阻塞 handler 中可被即时检测，也不能终止忽略 context 的第三方调用。
+
+**验证状态：**
+- 提交后的代码已触发 Server CI、Installer Validation；待同 SHA 工作流完成后再验收。
+- 同批额外触发的 Admin Browser Acceptance、DNS Core validation 和 Agent 源码生命周期验证均不代表已发布镜像；本轮没有部署、发布或操作真实 Agent。
+- 后续仍需验证 Agent 会话替换、撤销、Store restore、进程 shutdown 与并发 DB 操作之间的取消竞态，并继续覆盖 Race/压力测试。
+
+**B/C/D/E 剩余状态不变：**
+- B：浏览器 RPC 资源隔离、Agent 会话主动取消已部分加固；永久阻塞 handler 的资源耗尽防护、端到端 shutdown 收敛和压力/soak/Race 尚未关闭。
+- C：恢复 journal 与启动前 catalog 核验已接入，但仍 fail-closed；PG17 各阶段子进程中断/重启测试和可证明安全的自动恢复策略未完成。
+- D：真实后台请求瀑布、慢 SQL、首屏与移动/桌面性能基线仍未完成。
+- E：全仓 Race、依赖安全、工具链兼容、多架构构建和剩余模块审计仍未完成。
