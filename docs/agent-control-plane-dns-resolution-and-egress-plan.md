@@ -2234,3 +2234,16 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 自动化代码验收方面，D2 Rollback V2、D3 Profile REST/批量 Apply/回滚、Server/Agent CI、Agent 标准版与 RouterOS AMD64/ARM64 镜像构建（仅构建、不推送）、生产 Go/runtime SmartDNS 定向扫描及 Installer/Nginx WebSocket 代理契约验证均已完成。当前不再重复审计这些已关闭项目，也不新增功能堆叠。
 - 当前按计划工作项估算整体进度约 90%（不是 CI 通过率）：自动化代码与构建验收已闭合；剩余约 10% 主要是浏览器真实交互/移动端回归、跨公网与反向代理 WebSocket 实测，以及上述实测完成后的最终结项复核。真实 Agent 设备验收未获授权，继续不执行。
 - PR #674 仍 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`；没有合并 main、没有修改该 PR、没有推送镜像、没有发布或部署 Agent，也未触碰真实设备。
+
+
+
+### 15.14.71 Batch E：按用户决定跳过环境实测并进入结项（2026-12-27）
+
+- 用户明确决定跳过以下两项，不再作为项目结项阻塞条件：
+  1. 管理后台真实浏览器交互、模板切换、刷新竞态及移动端布局回归；
+  2. 跨公网/反向代理 WebSocket 长连接稳定性 soak test。
+- 上述两项状态统一标记为“用户决定跳过（未执行）”，不标记为通过或已验证；后续不再等待浏览器 originating context 恢复，也不再安排公网压力实测。
+- 自动化验收结论保持不变：修复代码 Server CI run `52103129447`、Installer Validation run `52103129449` 均 success；workflow 变更触发的 Installer Validation run `52103152571` 三个 jobs 全部 success。此前完成的 Server/Agent 测试、Agent 双平台镜像构建（仅构建）、Installer/Nginx WebSocket 静态契约和生产 Go/runtime SmartDNS 定向扫描均保留原验收结论。
+- 当前阶段转为最终结项复核：核对 `dev` 最新 HEAD、台账章节、关键 CI 结果与 PR #674 状态；不重新审计已关闭内容，不增加新功能，不部署、不发布、不触碰真实 Agent。
+- 跳过上述两项后，按本项目已约定的验收范围，剩余环境实测不再构成未完成工作；最终结项状态以本节复核结果为准。真实 Agent 设备验收仍未获授权，不在本次跳过范围内，也不执行。
+- PR #674 继续 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`；不合并 main、不修改 PR base/head、不发布镜像、不部署 Agent。
