@@ -1,0 +1,94 @@
+package app
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func validPostgresRestoreJournal() postgresRestoreJournal {
+	return postgresRestoreJournal{
+		Version: postgresRestoreJournalVersion,
+		TargetDatabase: "s5m_master",
+		AppUsername: "s5m_app",
+		CandidateDatabase: "s5m_master_restore_0123456789abcdef",
+		RetainedDatabase: "s5m_master_before_restore_0123456789abcdef",
+		Stage: "prepared",
+		UpdatedAt: time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC),
+	}
+}
+
+func TestPostgresRestoreJournalAtomicRoundTripAndRemoval(t *testing.T) {
+	dir := t.TempDir()
+	want := validPostgresRestoreJournal()
+	if err := writePostgresRestoreJournal(dir, want); err != nil {
+		t.Fatalf("write journal: %v", err)
+	}
+	info, err := os.Stat(postgresRestoreJournalPath(dir))
+	if err != nil {
+		t.Fatalf("stat journal: %v", err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("journal permissions = %o, want 600", info.Mode().Perm())
+	}
+	got, err := readPostgresRestoreJournal(dir)
+	if err != nil {
+		t.Fatalf("read journal: %v", err)
+	}
+	if got == nil || *got != want {
+		t.Fatalf("journal round trip mismatch: got %#v, want %#v", got, want)
+	}
+	if err := removePostgresRestoreJournal(dir); err != nil {
+		t.Fatalf("remove journal: %v", err)
+	}
+	got, err = readPostgresRestoreJournal(dir)
+	if err != nil || got != nil {
+		t.Fatalf("journal after removal = %#v, err %v; want nil, nil", got, err)
+	}
+}
+
+func TestReadPostgresRestoreJournalRejectsUnsafeOrCorruptFiles(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+	}{
+		{name: "unknown field", body: "{\"version\":1,\"unexpected\":true}"},
+		{name: "invalid identifier", body: "{\"version\":1,\"target_database\":\"x; DROP DATABASE y\"}"},
+		{name: "trailing data", body: "{} {}"},
+		{name: "unsupported version", body: "{\"version\":99}"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, postgresRestoreJournalFile), []byte(tt.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := readPostgresRestoreJournal(dir); err == nil {
+				t.Fatal("read journal succeeded; want validation error")
+			}
+		})
+	}
+}
+
+func TestPostgresRestoreJournalRejectsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, postgresRestoreJournalPath(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readPostgresRestoreJournal(dir); err == nil {
+		t.Fatal("read symlink journal succeeded; want rejection")
+	}
+}
+
+func TestPostgresRestoreJournalRejectsDuplicateDatabaseNames(t *testing.T) {
+	journal := validPostgresRestoreJournal()
+	journal.CandidateDatabase = journal.TargetDatabase
+	if err := journal.validate(); err == nil {
+		t.Fatal("duplicate database names accepted")
+	}
+}

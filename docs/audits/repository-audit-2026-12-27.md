@@ -853,3 +853,14 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 尚未证明所有 Agent/浏览器连接在高并发、慢 handler、异常写入及长期运行情况下都能有界退出；永久忽略 context 的 RPC handler 仍需独立的资源隔离设计，不能通过提前释放 slot 破坏写入顺序。
 - PostgreSQL restore 持久化 journal、启动恢复协调器、PG17 进程中断测试仍未实现；本轮没有把这项未完成工作包装成“自动恢复”。
 - 本轮未部署、未发布镜像/Release、未操作真实 Agent；仅在 Tony855/S5M-Master 的 dev 分支提交。
+
+
+### 3.50 PostgreSQL 恢复 journal 持久化基础实现（代码已提交，尚未接入恢复流程）
+
+**代码变更：**
+- 新增版本化 postgresRestoreJournal 数据结构，记录目标数据库、应用数据库用户、候选库、保留库、阶段和更新时间；数据库标识符使用严格白名单校验，禁止将 journal 内容直接作为任意 SQL 标识符。
+- 新增原子写入：临时文件 0600、文件 fsync、原子 rename、目录 fsync；读取时拒绝符号链接、非普通文件、超限文件、未知字段、尾随数据、版本不支持及非法数据库名。
+- 新增 journal 读写/删除及权限、往返、损坏文件、符号链接、重复数据库名测试。
+- **当前边界：**本提交只建立持久化格式和文件 I/O 原语，尚未把阶段写入嵌入 handleRestoreBackup，也尚未在 app.New 的 OpenStore 前执行启动恢复。因此不能宣称已具备 crash recovery；后续必须完成数据库状态分类、同 advisory lock 下的启动协调、主流程阶段推进和 PG17 子进程中断测试后才能关闭 C 项。
+
+**CI 验收：**本提交的 S5M-Server CI 与 Installer Validation 尚待触发并通过；此前 SHA 的 CI 不作为本提交验收结果。
