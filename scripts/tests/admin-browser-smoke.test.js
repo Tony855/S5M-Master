@@ -57,12 +57,22 @@ function rpcData(type) {
         const failedRequests = [];
         const rpcSeen = new Set();
         const restSeen = new Set();
+        const websocketDiagnostics = [];
 
         page.on('pageerror', error => pageErrors.push(error.message));
         page.on('requestfailed', request => failedRequests.push({
           url: request.url(),
           error: request.failure()?.errorText || 'request failed'
         }));
+        page.on('websocket', socket => {
+          const diagnostic = { url: socket.url(), opened: false, closed: false, sent: [], received: [], errors: [] };
+          websocketDiagnostics.push(diagnostic);
+          socket.on('open', () => { diagnostic.opened = true; });
+          socket.on('close', () => { diagnostic.closed = true; });
+          socket.on('framereceived', frame => diagnostic.received.push(String(frame).slice(0, 500)));
+          socket.on('framesent', frame => diagnostic.sent.push(String(frame).slice(0, 500)));
+          socket.on('socketerror', error => diagnostic.errors.push(String(error)));
+        });
 
         await page.addInitScript(selectedTheme => {
           localStorage.setItem('s5m_admin_theme', selectedTheme);
@@ -149,7 +159,9 @@ function rpcData(type) {
           });
         });
 
+        let websocketRouteMatched = false;
         page.routeWebSocket('**/api/v1/events/ws?ticket=*', socket => {
+          websocketRouteMatched = true;
           socket.send(JSON.stringify({ type: 'connected', at: Math.floor(Date.now() / 1000) }));
           socket.onMessage(message => {
             let request;
@@ -181,7 +193,11 @@ function rpcData(type) {
           await page.locator('input[placeholder="密码"]').fill('isolated-success');
           await page.getByRole('button', { name: /登\s*录/ }).click();
           await page.locator('.layout').waitFor({ state: 'visible' });
-          await page.getByText('实时通道已连接', { exact: true }).waitFor({ timeout: 10000 });
+          try {
+            await page.getByText('实时通道已连接', { exact: true }).waitFor({ timeout: 10000 });
+          } catch (error) {
+            throw new Error('WebSocket connection did not reach connected state; routeMatched=' + websocketRouteMatched + '; sockets=' + JSON.stringify(websocketDiagnostics) + '; realtimeText=' + JSON.stringify(await page.locator('body').innerText().catch(() => '')) + '; cause=' + error.message);
+          }
 
           for (const item of pages) {
             await page.getByRole('menuitem', { name: item.title }).click();
