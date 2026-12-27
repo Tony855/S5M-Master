@@ -84,11 +84,11 @@ if parsed.scheme not in ("postgres", "postgresql") or not host:
 
 if password is not None:
     def escape(value):
-        return value.replace("\\\\", "\\\\\\\\").replace(":", "\\\\:")
+        return value.replace("\\", "\\\\").replace(":", "\\:")
     database = unquote(parsed.path.lstrip("/")) or "*"
     username = unquote(parsed.username or "*")
     fields = [host, str(port or 5432), database, username, unquote(password)]
-    pathlib.Path(sys.argv[1]).write_text(":".join(escape(item) for item in fields) + "\\n", encoding="utf-8")
+    pathlib.Path(sys.argv[1]).write_text(":".join(escape(item) for item in fields) + "\n", encoding="utf-8")
     pathlib.Path(sys.argv[1]).chmod(0o600)
 
 safe_host = "[" + host + "]" if ":" in host and not host.startswith("[") else host
@@ -112,13 +112,12 @@ print(urlunsplit(parsed._replace(netloc=netloc)))
         exit 1
         ;;
     esac
-    printf '%s\\n%s\\n' "$users_table_exists" "$admin_exists"
+    printf '%s\n%s\n' "$users_table_exists" "$admin_exists"
   )"; then
     echo "❌ 无法确认目标数据库是否已有管理员账户；拒绝生成或覆盖凭据。" >&2
     return 1
   fi
-  users_table_exists="${database_state%%
-
+  IFS=$'\n' read -r users_table_exists admin_exists <<< "$database_state"
   case "$admin_exists" in
     true)
       echo "ℹ️ 数据库已存在用户，保留现有数据库认证状态；跳过初始密码生成和恢复文件覆盖。"
