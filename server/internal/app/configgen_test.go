@@ -1059,10 +1059,12 @@ func TestBuildConfigRoutesConfiguredDoHThroughProxy(t *testing.T) {
 }
 
 func TestBuildConfigWithoutProxyKeepsDNSBootstrapValid(t *testing.T) {
-	got, err := buildConfigFromProxies(nil, "", "test-secret")
+	generated, err := buildConfigFromProxies(nil, "", "test-secret")
 	if err != nil {
 		t.Fatalf("buildConfigFromProxies() error = %v", err)
 	}
+	got, err := mihomodns.ApplyWithDNSSettings(generated, false, true, mihomodns.DefaultBootstrapResolvers(), mihomodns.DefaultNameserverResolvers())
+	if err != nil { t.Fatalf("ApplyWithDNSSettings without proxy: %v", err) }
 	for _, want := range []string{"listen: 127.0.0.1:5353", "nameserver:", "rcode://refused", "tls://223.5.5.5", "tls://223.6.6.6", "DOMAIN-SUFFIX,v2net.cc,DIRECT"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("default DNS configuration missing %q:\n%s", want, got)
@@ -1089,12 +1091,10 @@ func TestBuildConfigIncludesTUNDNSDefaults(t *testing.T) {
 		"'*.local'",
 		"'geosite:private'",
 		"'+.v2net.cc'",
-		"default-nameserver:",
-		"proxy-server-nameserver:",
+		"default-nameserver: []",
+		"proxy-server-nameserver: []",
 		"dns-hijack:",
 		"ipv6: true",
-		"tls://223.5.5.5",
-		"tls://223.6.6.6",
 		"rcode://refused",
 	} {
 		if !strings.Contains(got, want) {
@@ -1102,6 +1102,7 @@ func TestBuildConfigIncludesTUNDNSDefaults(t *testing.T) {
 		}
 	}
 	if strings.Contains(got, "fallback:") || strings.Contains(got, "fallback-filter:") ||
+		strings.Contains(got, "tls://223.5.5.5") || strings.Contains(got, "tls://223.6.6.6") ||
 		strings.Contains(got, "dns.cloudflare.com/dns-query") || strings.Contains(got, "dns.google/dns-query") {
 		t.Fatalf("generated DNS config must not advertise unsupported fallback resolvers:\n%s", got)
 	}
