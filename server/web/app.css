@@ -73,7 +73,7 @@
     .aside .el-menu{display:flex;overflow-x:auto;gap:4px;padding:0 8px 8px;scrollbar-width:thin}
     .aside .el-menu-item{flex:0 0 auto;height:42px;line-height:42px;margin:0;padding:0 13px!important;border-radius:8px;white-space:nowrap}
     .aside .el-menu-item.is-active{box-shadow:inset 0 -2px #60a5fa;background:#243b60}
-    .main{padding:16px 12px 28px}.top-bar{margin-bottom:18px;padding-bottom:12px;min-height:42px}
+    .top-bar{margin-bottom:18px;padding-bottom:12px;min-height:42px}
     .grid-cards{grid-template-columns:repeat(2,minmax(0,1fr));}.stat-card{padding:15px}.stat-title{margin-bottom:10px}.stat-value{font-size:22px}
     .card-panel{margin-bottom:14px}.card-title{font-size:15px;margin-bottom:15px;padding-bottom:12px}
     .desktop-table{display:none!important}.proxy-mobile-card{display:block}.mihomo-body{align-items:flex-start;flex-direction:column}.mihomo-version{font-size:18px}
@@ -104,7 +104,7 @@
   .el-table th.el-table__cell{background:#f7f9fd!important}
   .el-tag{font-weight:650;border-radius:7px}
   .el-dialog{box-shadow:0 24px 80px rgba(16,24,40,.18)}
-  @media(max-width:760px){.main{padding-top:14px}.aside{border-right:0;border-bottom:1px solid #263653;box-shadow:0 8px 24px rgba(16,24,40,.08)}.logo{padding:13px 16px 10px}.top-bar{border-radius:11px;padding:10px 12px;}.card-panel{padding:15px}.logo:before{width:29px;height:29px;border-radius:9px}}
+  @media(max-width:760px){.aside{border-right:0;border-bottom:1px solid #263653;box-shadow:0 8px 24px rgba(16,24,40,.08)}.logo{padding:13px 16px 10px}.top-bar{border-radius:11px;padding:10px 12px;}.card-panel{padding:15px}.logo:before{width:29px;height:29px;border-radius:9px}}
 
   /* Refined login and unified instance management; mobile-first layout. */
   .login-wrap{position:relative;isolation:isolate;overflow:hidden;padding:22px;background:radial-gradient(ellipse at 15% 10%,rgba(96,165,250,.30),transparent 38%),radial-gradient(ellipse at 90% 88%,rgba(129,140,248,.24),transparent 38%),linear-gradient(145deg,#101a2d,#172744 55%,#1c3154)}
