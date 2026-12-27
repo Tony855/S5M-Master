@@ -1272,3 +1272,12 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 验证边界：以上是对失败日志的根因修复，必须在后续最新 SHA 的 Agent image validation 和 Installer Validation 中重新执行并通过，才可关闭问题。旧 SHA 的失败仍保留为历史证据。
 - 同一 SHA 的 [Installer Validation](https://github.com/Tony855/S5M-Master/actions/runs/52163614064) PG17 runtime job 仍在执行；不能仅凭 Agent runtime 成功认定 Installer Validation 全部通过。
 
+
+
+## 3.77 CI 契约测试二次收敛与 WebSocket 资源隔离复核（2026-12-28）
+
+- Agent workflow contract 在本轮修复中已将触发器断言限制到 YAML `on:` 块，避免把 build-push-action 的 `push: false/true` 参数误判为事件触发。复核时又发现 `workflow_dispatch` 存在重复断言，提交 `7f98df598e785130fa9427a4670b4d7863a94467` 删除重复断言，保持单一、明确的契约。
+- Go toolchain contract 已删除对 tidy 清理掉的三项过期间接依赖及其校验和的静态断言；工具链版本、架构 SHA256、Go 版本、Dockerfile 与 CI pin 检查仍保留。
+- WebSocket 资源边界复核：每连接读 handler admission 在创建 goroutine 前由固定容量的 `browserEventsRPCReadsPerConnection` 限制；全局读/写 admission 分离；单个 handler 超时后 worker 先发出唯一 unknown-outcome 响应，但继续持有对应执行槽和写入顺序屏障直到 handler 真正退出，避免无法取消的写 handler 退出前放行后续写入。此行为有 `TestBrowserRPCDeadlineReportsWhileHandlerIsStillRunning` 覆盖。
+- 不擅自“超时后释放”仍在执行的写操作槽位：handler 若忽略 Context，Go 无法安全强杀该 goroutine；过早释放会允许第二个写操作并发执行，破坏状态一致性。现有 admission 上限使活动 handler 资源受限，但永久忽略 Context 的外部调用仍是明确的剩余风险；下一步应继续审计所有 handler 的下游调用是否支持 context、是否存在无界 I/O/锁等待，并用压力测试验证隔离边界。
+- 最新 SHA `e741d967671c82428559c80b40504abc21aafe3f` 的 CI 尚未全部完成：[Documentation validation](https://github.com/Tony855/S5M-Master/actions/runs/52164103114) 与 [Source Archive Validation](https://github.com/Tony855/S5M-Master/actions/runs/52164103102) 通过；其余工作流仍在排队或等待执行。该 SHA 的结果不能替代后续新提交 SHA 验证。
