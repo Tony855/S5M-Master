@@ -1986,3 +1986,17 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 上述属于已有实现/测试覆盖，不新增重复测试。它们仍需随本轮最新代码 SHA 的完整 CI 再次确认；已完成的旧 SHA CI 只能证明当时源码。
 - 因此当前 D2 未闭环的关键专项收敛为：① Rollback V2 候选生成后、事务 fence 前的授权 revision 变化/撤权竞态；② Rollback V2 deferred commit failure 原子性测试（新测试 SHA `75be7318175a11499ad41712ed9c0a31b8688003`，CI run `52090171442` pending）；③ runtime capability 变化竞态测试（SHA `6b73e8200f004ddfb0bcacd853d375b196b0c777`，CI run `52089838307` in_progress）。
 - 既有 Receipt/Locked 生命周期测试的存在不等于 Rollback V2 授权竞态和事务提交故障已完成；D2 仍保持进行中，D3 暂不启动。
+
+
+### 15.14.47 Batch D2：Rollback V2 竞态测试时序修正与授权 revision 覆盖（2026-12-27）
+
+- 复核两个失败 CI 的精确日志：runtime capability 测试在 SHA `6b73e8200f004ddfb0bcacd853d375b196b0c777` / run `52089838307` 失败；新增 deferred commit failure 测试在 SHA `75be7318175a11499ad41712ed9c0a31b8688003` / run `52090171442` 也因同一条 runtime capability 测试失败。失败断言均为 `TestRollbackNodeTemplateRejectsRuntimeCapabilityChangedAfterCandidateBuild` 实际返回 200、预期 409；PostgreSQL 17 测试阶段失败，go vet 与 Server build 因前置失败而跳过。
+- 根因已定位：旧测试把 runtime status 更新放在 `agent_apply_transactions` 的 AFTER INSERT trigger 中，但 Rollback V2 在插入 Generation 之前已经完成事务内 runtime snapshot 复核。因此旧注入点发生在被测 fence 之后，不能证明候选生成后、事务复核前的竞态行为；这是测试时序错误，不应据此修改安全断言或误判生产 fence 已被验证。
+- 已将测试注入点移到 Rollback V2 候选生成完成后、SERIALIZABLE 事务启动前。通过 App 内仅供测试使用、生产环境保持 nil 的 `afterRollbackCandidateBuilt` 同步 seam，分别覆盖：
+  1. runtime status 在候选生成后变化，事务复核必须拒绝，且 YAML、History、Binding、Generation 无部分写入；
+  2. Agent `authorization_revision` 在候选生成后递增，`PrepareAgentApplySnapshotWithFenceTx` 必须拒绝旧候选，且 YAML、History、Binding、Generation 无部分写入。
+- 原 deferred constraint commit failure 测试保留；它在前两轮日志中没有独立断言失败，待新一轮完整 CI 一并复验。
+- 修正涉及三个提交：App 测试 seam `35282661dfc0e622413e6e937f38ec9d0ec89d62`；Rollback 候选边界调用 `7c5e9e570bb65fde7ab08c7a0f0edcc9ef63d703`；runtime 与 authorization revision 竞态测试 `e79eeebaca7d36fb8e571ee48f78d9e16bdb61bc`。当前 dev HEAD 为最后一个提交。
+- 新 Server CI run `52094902003` 正在排队（pending），对应最终代码 SHA `e79eeebaca7d36fb8e571ee48f78d9e16bdb61bc`。尚未取得 PostgreSQL 17 全量测试、`go vet ./...`、S5M-Server build 结果，不能标记通过。
+- D2 当前待闭环只保留：本轮竞态修正 CI 完整通过；随后复核 Rollback V2 授权 revision / runtime snapshot 两条竞态确实命中拒绝路径。Failure Receipt / Locked 生命周期已有独立测试覆盖，不重复新增。
+- 本轮只在 dev 修改代码和台账；未合并 main、未修改 PR #674、未发布镜像、未部署或触碰真实 Agent。
