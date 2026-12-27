@@ -2,11 +2,13 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/hex"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -1977,5 +1979,69 @@ rules:
 	}
 	if strings.Contains(candidate, "template-resolver.example") {
 		t.Fatalf("template resolver bypassed Master DNS policy:\n%s", candidate)
+	}
+}
+
+
+func TestMihomoTemplateCandidateRequiresFreshCompatibleRuntimePlatform(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "template-runtime-platform.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	const code = "node-template-runtime"
+	if err := store.UpdateSettings(map[string]string{
+		"agent_machine_" + code: "dedicated-agent-token",
+		"agent_mihomo_secret_" + code: "device-only-secret",
+	}); err != nil { t.Fatalf("UpdateSettings: %v", err) }
+
+	template := `mode: rule
+tun:
+  enable: true
+  auto-route: true
+  stack: system
+dns:
+  enable: true
+proxies: []
+proxy-groups: []
+rules:
+  - MATCH,REJECT
+`
+	for _, tc := range []struct {
+		name, platform, scope string
+		tunSupported bool
+		wantTUN bool
+		wantErr bool
+	}{
+		{name: "linux compatible", platform: "linux_container", scope: "linux_container", tunSupported: true, wantTUN: true},
+		{name: "routeros compatible", platform: "routeros_container", scope: "routeros_container", tunSupported: false, wantTUN: false},
+		{name: "platform mismatch", platform: "routeros_container", scope: "linux_container", tunSupported: false, wantErr: true},
+		{name: "unknown platform", platform: "unknown", scope: "any", tunSupported: false, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, err := json.Marshal(map[string]any{
+				"runtime_platform": tc.platform,
+				"tun_supported": tc.tunSupported,
+				"received_at": time.Now().Unix(),
+			})
+			if err != nil { t.Fatalf("marshal runtime status: %v", err) }
+			candidate, err := (&App{store: store}).buildMihomoTemplateCandidateForRuntimeContext(
+				context.Background(), code, template, tc.scope, string(status),
+			)
+			if tc.wantErr {
+				if err == nil { t.Fatalf("expected platform rejection, candidate=%s", candidate) }
+				return
+			}
+			if err != nil { t.Fatalf("build runtime-compatible candidate: %v", err) }
+			var doc map[string]any
+			if err := yaml.Unmarshal([]byte(candidate), &doc); err != nil { t.Fatalf("decode candidate: %v", err) }
+			tun, ok := doc["tun"].(map[string]any)
+			if !ok || tun["enable"] != tc.wantTUN {
+				t.Fatalf("candidate TUN = %#v, want enable=%v", doc["tun"], tc.wantTUN)
+			}
+			if tc.platform == "routeros_container" {
+				if _, exists := tun["auto-route"]; exists {
+					t.Fatalf("RouterOS candidate retained Linux auto-route: %#v", tun)
+				}
+			}
+		})
 	}
 }
