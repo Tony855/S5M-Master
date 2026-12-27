@@ -533,7 +533,7 @@ function rpcData(type) {
                 document.body.append(selector, toolbar, actions);
                 const result = {
                   selectorDisplay: getComputedStyle(selector).display,
-                  selectorWidth: selector.getBoundingClientRect().width,
+                  selectorContentWidth: selector.clientWidth - parseFloat(getComputedStyle(selector).paddingLeft) - parseFloat(getComputedStyle(selector).paddingRight),
                   selectWidth: select.getBoundingClientRect().width,
                   selectMinWidth: getComputedStyle(select).minWidth,
                   toolbarDisplay: getComputedStyle(toolbar).display,
@@ -550,9 +550,9 @@ function rpcData(type) {
               if (viewport.width <= 600) {
                 assert.equal(configLayout.selectorDisplay, 'grid',
                   viewport.name + '/' + theme + ': configuration target selector must become a single-column grid on mobile');
-                assert.ok(configLayout.selectorWidth > 0 && configLayout.selectWidth > 0,
+                assert.ok(configLayout.selectorContentWidth > 0 && configLayout.selectWidth > 0,
                   viewport.name + '/' + theme + ': mobile configuration selector must have measurable width');
-                assert.ok(Math.abs(configLayout.selectorWidth - configLayout.selectWidth) <= 1,
+                assert.ok(Math.abs(configLayout.selectorContentWidth - configLayout.selectWidth) <= 1,
                   viewport.name + '/' + theme + ': mobile configuration target select must fill its container');
                 assert.equal(configLayout.selectMinWidth, '0px',
                   viewport.name + '/' + theme + ': mobile configuration target select must release desktop minimum width');
