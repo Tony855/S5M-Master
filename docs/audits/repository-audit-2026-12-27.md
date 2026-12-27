@@ -1513,3 +1513,15 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - `UI-VISUAL-09`：Chromium smoke 在登录后端交互之前读取登录卡片真实 computed style 和 bounding box。桌面/平板（>760px）验证 40px 卡片垂直内边距、54px 标志和 27px 标题；普通手机（381–760px）验证 26px/22px 内边距、54px 标志和 24px 标题；窄屏手机（≤380px）验证 28px/22px 内边距、46px 标志和 22px 标题，并检查卡片不溢出视口。继续覆盖四主题与 1440/768/390/320 视口。浏览器测试提交：`04d1ee3cc5984d1a7887bffb8330618fe7e79a81`。
 - 同步增加登录页分端静态 CSS 契约，保护桌面、普通手机、窄屏手机三个断点。测试提交：`d21bf8dd1315330415b5008351893dea6d215978`。
 - 本批需等待最终 head 完整 CI；Chromium mock API/WS 测试通过不等同真实生产网络、真实设备或实际管理员登录验收。
+
+
+### 批量整改批次 13（2026-12-28，修复窄屏登录卡片被覆盖的移动端样式）
+
+- 复核批次 12 的最终 head CI，发现 Admin Browser Acceptance 在 320px 窄屏视口的四套主题均失败：登录卡片计算后的顶部 padding 为 26px，而既有窄屏设计断言要求 28px。
+- 根因不是主题变量或浏览器差异：@media(max-width:380px) 中原有 .login-card{padding:28px 22px} 位于 @media(max-width:760px) 之前，后者的 .login-card{padding:26px 22px} 源码顺序更靠后，覆盖了窄屏规则。四套主题均受影响。
+- UI-CSS-04 / UI-VISUAL-09：将窄屏 .login-card{padding:28px 22px} 放入现有后置 max-width:380px 规则，确保 320px 窄屏最终 computed style 为 28px；保留普通手机 381–760px 的 26px、桌面/平板 clamp 最大 40px。没有改变 54px/46px 标志、27px/24px/22px 标题的分端设置，也没有改动其他页面或主题覆盖。
+- CSS 修复提交：0b92358c453e6d3bc4838cb19a5f481af0b7409f。
+- UI-CSS-02 / UI-VISUAL-09：静态 CSS contract 增加窄屏登录卡片 28px padding 与窄屏标志/标题规则的联合断言，避免未来只保留标志缩小、却让卡片内边距被普通移动端规则覆盖。测试提交：b11ee5429f51155eb055077c0ceb7b5ac6625b8e。
+- Chromium smoke 已有真实 computed-style 断言覆盖四套主题与 1440/768/390/320 视口；此次修复保留 320px 断言为 28px，不通过降低测试预期掩盖 CSS 级联缺陷。
+- 本批提交后的全量 PR CI 尚待运行；必须以最终最新 head 的 Admin Browser Acceptance 与其余工作流结果为准。此前 head 204d1bf46df4a99e689426541d0f0894b0d3fcfd 的 Admin Browser Acceptance 失败，其他 7 项成功；旧 head 结果不作为新提交的验收结果。
+- 真实后端、真实设备及管理员登录性能仍未验收；此修复仅关闭窄屏登录样式级联缺陷，不宣称解决后台加载慢问题。
