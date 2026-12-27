@@ -546,3 +546,15 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 新增测试 TestBrowserRPCDisconnectCancelsHandlerAndQueuedWrites，提交 a6cd2819baa304cdb918967156013b3402fcc85f。
 - 本用例只覆盖 handler 遵守 context 取消时的断连路径；不能证明忽略 context 的永久阻塞 handler 可被 Go 强制终止。当前设计仍会保留全局 slot/顺序屏障直到 handler 真正退出，以防超时后并发执行另一项写操作；永久阻塞 handler 的资源隔离/熔断策略仍需单独评估。
 - 必须以包含该测试的最新 dev SHA 对应 CI 结果验收；不复用 b620dd2 的旧 SHA 成功结果。未部署、未发布镜像、未操作真实 Agent，未合并 main。
+
+
+
+### 3.36 管理员首次登录强制改密门禁复核与存量账号策略确认（缺陷确认，待实现）
+
+- 以当前 dev 代码复核 `domain.User`、数据库用户结构、`ensureAdmin`、`handleLogin`、`auth`、`requireAdmin`、浏览器 Ticket、WebSocket RPC 和现有密码修改 handler：没有 `must_change_password` 等持久化状态；登录成功后直接签发完整 JWT；REST 中间件只校验用户有效性、auth_version 和管理员角色；WebSocket Ticket/RPC 也未检查首次改密状态。
+- 因此当前实现**没有管理员首次登录强制改密功能**。现有 `PUT /api/v1/auth/password` 是普通登录后的主动改密流程，不能代替首次登录门禁。该问题仍为 P1，未修复。
+- 用户已明确产品策略：新初始化的管理员首次登录必须修改密码；已部署、已存在的管理员账号不因本功能上线而被统一强制改密。实现时必须保证数据库迁移对既有行使用“不要求首次改密”的默认值，仅在新管理员初始化路径显式设置为 true；禁止把存量管理员批量标记为 true。
+- 后续修复需覆盖：用户表迁移和 domain/store 字段；首次管理员创建标志；登录响应仅返回受限改密会话/标志而非完整管理会话；REST 中间件限制非改密 API；WebSocket Ticket 与既有连接 RPC 双重拒绝；仅允许首次改密接口通过；密码更新与清除标志、递增 auth_version 在同一事务中原子完成；成功后撤销旧 Token/连接；并发改密、旧 Token、直接 REST、WS ticket、RPC bypass、迁移既有用户和新初始化用户的集成测试。
+- 当前代码中安装器会生成随机初始密码这一点不能替代用户明确要求的首次登录强制改密；不能以“密码随机”或“用户可以主动改密”为由关闭本项。
+- 本次最新前置代码 SHA `f9bfbe09614b4b01a944547e8e871b6e842b8d75` 的 Installer Validation run `52135023863` 已全部成功（原生安装器、PostgreSQL 17 测试、Agent Runtime 三个 jobs success）；同 SHA 的 Agent 构建验证 run `52135023871` success；断线取消测试代码 SHA `a6cd2819baa304cdb918967156013b3402fcc85f` 的 S5M-Server CI run `52135000538` 和 Installer Validation run `52135000691` 均 success。以上仅验证对应旧 SHA，不包含本条文档更新，也不代表首次改密功能已实现。
+- 本条仅记录复核结论与用户确认的存量账号策略；没有改变业务代码、没有部署、没有发布镜像、没有合并 main。
