@@ -1869,3 +1869,16 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 必测：template/independent 两类成功回滚；历史 Profile/version 缺失；平台不匹配；授权撤销/策略复核拒绝；runtime capability 变化或过期；配置摘要 fence 冲突；并发回滚；事务中途失败/commit 失败；旧 pending generation 的终止和新 generation 的 pending/locked 恢复。不得将旧 `invalidatePendingAgentApplyTx` 当作新 Generation 的替代。
 - 本节仅完成 D2 代码路径、schema 和现有测试 fixture 的审计与实施边界确认；D2 业务代码尚未修改或提交。下一步按上述原子事务方案实现 Repository + App use-case + PostgreSQL 集成测试，再接 D3 RPC/REST/前端批量应用。
 - 本轮没有合并到 main、没有发布镜像、没有部署或触碰真实 Agent。
+
+### 15.14.36 Batch D2：Rollback V2 实现、测试夹具修正与 SmartDNS runtime 定向扫描（2026-12-27）
+
+- D2 已从审计进入业务实现，代码当前基线（台账提交前）为 `178a4744bed0f66390e51ea3f41201f303852797`。旧 `handleRollbackNodeTemplate` 已改为委托 `rollbackMihomoTemplateProfile`，不再直接恢复 YAML 并失效旧快照。
+- Rollback V2 当前实现：读取最近历史快照；拒绝空 YAML、未知来源和不一致来源字段；template 来源要求 Profile 与 immutable version 存在，并在事务中锁定复核 Profile 平台范围和版本 SHA；independent 来源不得推断或绑定 default Profile；通过策略复核 gate、授权 revision、可信且新鲜 runtime capability 和已存在的设备 Mihomo Secret 生成候选；以 SERIALIZABLE 事务创建新的 Apply V2 Generation，并对当前批准 YAML digest 做 fence；同一事务锁定并复核历史行、保存回滚前历史、CAS 更新候选 YAML、恢复来源绑定并裁剪历史记录，最后单次 commit。任一步失败均回滚事务。
+- 对 Agent 存在 unresolved Apply 的情形不调用旧 `invalidatePendingAgentApplyTx` 强行清除；新的 Apply V2 快照创建会按现有生命周期规则拒绝覆盖未完成 Generation。新增测试覆盖该 fail-closed 行为，确认 YAML、历史和 Generation 计数不发生部分变化。
+- 新增/调整 PostgreSQL 测试覆盖 template 来源成功、independent 来源成功、缺失历史版本、缺失当前配置、绑定表读取失败、回滚前来源历史留存、未完成 Apply 拒绝覆盖。测试夹具需要完整的 Agent 注册身份、运行能力、设备 Mihomo Secret 和最近心跳时间。
+- CI 纠错记录：run `52086063086`（旧代码 `a9203768`）曾因测试夹具未提供 default immutable version 失败；run `52086404170`（`b0eeb158`）发现测试夹具缺少 `agent_lastseen`，且部分 SQL YAML 字符串没有正确使用 PostgreSQL escape string，导致一项测试断言比较了不同字节内容。已在后续测试夹具提交中补齐心跳时间并修正 `E'...\\n'` 转义。上述失败均不能算作 D2 通过。
+- 当前 CI 状态：run `52086762590` 针对中间提交 `66e88201705a0c53b8148a33e8b727a5bf67c9a8` 仍在 PostgreSQL 17 测试阶段；它不包含最后的 `agent_lastseen`/SQL 转义夹具修正。包含这些修正的代码提交 `178a4744bed0f66390e51ea3f41201f303852797` 对应 run `52086907319` 处于 pending，必须以该最终 SHA 的 CI 结果作为 D2 验证门槛。`go vet` 和 build 尚未对最终 SHA 验证。
+- SmartDNS runtime 定向扫描固定在 `178a4744bed0f66390e51ea3f41201f303852797`：检查 Agent main/runtime lifecycle、健康检查、Dockerfile/compose、s6 Mihomo/Agent 服务、默认配置、配置事务与崩溃恢复、授权撤销、遥测、RouterOS 配置、部署脚本、Host Isolation runtime/systemd、Agent 镜像 workflow 和部署测试。上述运行时代码、镜像、健康检查及部署路径未发现 `smartdns`、`no-smartdns`、6053 或 6054 残留。
+- 本次定向扫描中仍有的非运行时引用：`server/internal/app/agent_websocket.go` 仅丢弃旧 heartbeat 中的 SmartDNS 诊断字段；`scripts/tests/agent-deploy-canonical-ownership.sh` 保留禁止 SmartDNS 回归的断言；部署说明写明镜像不含 SmartDNS runtime；历史架构文档及 `00010_remove_master_smartdns_settings.sql` 保留迁移与移除证据。它们不是 Agent runtime 组件，不应为追求全仓零字符串而删除。此处为重点路径定向扫描，不宣称全仓所有历史文本均无该字符串。
+- D2 目前仍标记为实现中、未通过最终 CI。下一步先等待 run `52086762590` 收敛，再验证 `178a474` 对应最终 run；如有失败按日志修复并重跑。最终 Server CI 通过后，再批量完成 D2 并发/撤权/能力变化/事务提交失败覆盖，再推进 D3 WebSocket RPC 与前端 REST 批量应用。
+- 本批未合并 main、未更新 PR #674 base、未发布镜像、未部署或触碰真实 Agent。
