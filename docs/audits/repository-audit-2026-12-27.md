@@ -1675,3 +1675,13 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 本批 CSS 未作无依据变更：桌面 flex 与移动单列 grid 已正确；新增验收把实际布局约束明确锁定。后续以最终台帐提交对应的新 HEAD CI 为准，当前所有本批相关 CI 仍待重新执行，不能预先标记通过。
 - Batch 26 最新 head 的 PostgreSQL 17 测试与 Agent runtime 子工作流已通过；S5M-Server CI 主工作流仍在运行，Multi-Architecture 仍在运行。详见 https://github.com/Tony855/S5M-Master/actions/runs/52189813297 和 https://github.com/Tony855/S5M-Master/actions/runs/52189813250。上述旧 head 状态不替代 Batch 27 最新 head 的重新验证。
 - 真实后台加载慢及生产 API/SQL/WebSocket/反向代理性能问题仍未关闭；本批浏览器测试为前端响应式验收，不构成生产性能结论。
+
+
+### 批量整改批次 28（2026-12-28，修复移动断点嵌套 CSS 契约误报并恢复双 CI）
+
+- 以 Batch 27 最新 head `1e015c874201df4e337a33e3221ad353456399af` 复核全部工作流。Admin Browser Acceptance、Multi-Architecture、Mihomo DNS Core、Source Archive、S5M-Agent Image、Documentation 通过；Installer Validation 与 S5M-Server CI 失败。CI 链接：Admin Browser Acceptance https://github.com/Tony855/S5M-Master/actions/runs/52190327207；Installer Validation https://github.com/Tony855/S5M-Master/actions/runs/52190327188；S5M-Server CI https://github.com/Tony855/S5M-Master/actions/runs/52190327145；Multi-Architecture https://github.com/Tony855/S5M-Master/actions/runs/52190327136；Mihomo DNS Core https://github.com/Tony855/S5M-Master/actions/runs/52190327168；Source Archive https://github.com/Tony855/S5M-Master/actions/runs/52190327152；S5M-Agent Image https://github.com/Tony855/S5M-Master/actions/runs/52190327200；Documentation https://github.com/Tony855/S5M-Master/actions/runs/52190327211。
+- Installer Validation 的根因在 `scripts/tests/admin-ui-style-contract.test.py`：原正则以 `[^}]*` 搜索整个 max-width:760px 媒体查询，但媒体查询中代理批量操作等前置规则已经包含闭合花括号，导致搜索在抵达模板选择器移动端规则前提前终止。CSS 实际规则存在且正确：桌面/平板基础规则保持 220px 最小宽度；移动断点下选择器全宽且 min-width 为 0。未改写视觉 CSS。
+- S5M-Server CI 的 Go/PostgreSQL 17 测试阶段通过，最终同样在执行管理员 UI stylesheet contract 时因上述断言失败而退出；它不是独立的数据库恢复故障，也不是 Go 测试失败。不得把预期故障注入日志误判为失败根因。
+- 静态契约现改为按花括号深度提取完整的 max-width:760px CSS 媒体查询块，再在块内验证模板选择器全宽规则；同时继续要求基础桌面规则唯一保留 220px、移动规则只声明一次，避免通过放宽断言掩盖真实级联回归。提交：`5bbc8f13fe998097f0f1f919690984b29f365caf`；随后修正 Python 正则字面量转义：`882c71aa61bad2145a024822a36096654cde6607`。
+- 分端职责保持不变：桌面/平板选择器最小宽度 220px、模板节点卡片横向布局；手机/窄屏选择器 100% 宽且 min-width 为 0、节点卡片纵向堆叠。Batch 27 的四主题 × 1440/768/390/320 Chromium computed-style/几何验收继续保留，本批没有为了修复测试而改变移动或桌面视觉行为。
+- 本批代码测试修复已提交；最新 head 的 Installer Validation、S5M-Server CI、Admin Browser Acceptance 与其余工作流必须重新运行，尚未验收通过。真实后台慢加载、生产 API/慢 SQL/WebSocket/反向代理性能仍未关闭；mock API/WS 浏览器验收不能证明生产性能问题已解决。
