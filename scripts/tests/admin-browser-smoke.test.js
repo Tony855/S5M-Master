@@ -52,12 +52,41 @@ function rpcData(type) {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height }
         });
-        const page = await context.newPage();
         const pageErrors = [];
         const failedRequests = [];
         const rpcSeen = new Set();
         const restSeen = new Set();
         const websocketDiagnostics = [];
+        let websocketRouteMatched = false;
+
+        // Register at context scope before creating the page. This ensures the
+        // route is installed before any page can create its WebSocket, and the
+        // URL predicate compares parsed path/query fields without glob syntax.
+        context.routeWebSocket(
+          url => url.pathname === '/api/v1/events/ws' && url.searchParams.has('ticket'),
+          socket => {
+            websocketRouteMatched = true;
+            socket.send(JSON.stringify({ type: 'connected', at: Math.floor(Date.now() / 1000) }));
+            socket.onMessage(message => {
+              let request;
+              try {
+                request = JSON.parse(String(message));
+              } catch (_) {
+                return;
+              }
+              if (!request || typeof request.type !== 'string' || typeof request.request_id !== 'string') return;
+              rpcSeen.add(request.type);
+              socket.send(JSON.stringify({
+                type: 'request.result',
+                request_id: request.request_id,
+                ok: true,
+                data: rpcData(request.type)
+              }));
+            });
+          }
+        );
+
+        const page = await context.newPage();
 
         page.on('pageerror', error => pageErrors.push(error.message));
         page.on('requestfailed', request => failedRequests.push({
@@ -159,34 +188,7 @@ function rpcData(type) {
           });
         });
 
-        let websocketRouteMatched = false;
-        // Match the WebSocket endpoint path and its query string as one URL. A
-        // literal `?ticket=` glob is ambiguous because `?` is a glob wildcard;
-        // matching the endpoint prefix avoids falling through to the static
-        // Python server (which correctly returns 404 for an unhandled upgrade).
-        page.routeWebSocket('**/api/v1/events/ws*', socket => {
-          const websocketURL = new URL(socket.url());
-          assert.equal(websocketURL.pathname, '/api/v1/events/ws', 'unexpected WebSocket endpoint');
-          assert.ok(websocketURL.searchParams.get('ticket'), 'WebSocket ticket query parameter is required');
-          websocketRouteMatched = true;
-          socket.send(JSON.stringify({ type: 'connected', at: Math.floor(Date.now() / 1000) }));
-          socket.onMessage(message => {
-            let request;
-            try {
-              request = JSON.parse(String(message));
-            } catch (_) {
-              return;
-            }
-            if (!request || typeof request.type !== 'string' || typeof request.request_id !== 'string') return;
-            rpcSeen.add(request.type);
-            socket.send(JSON.stringify({
-              type: 'request.result',
-              request_id: request.request_id,
-              ok: true,
-              data: rpcData(request.type)
-            }));
-          });
-        });
+
 
         try {
           await page.goto(baseURL + '?theme=' + theme, { waitUntil: 'networkidle' });
