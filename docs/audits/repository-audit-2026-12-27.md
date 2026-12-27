@@ -461,3 +461,27 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 当前 `dev` 相对 `main` ahead 99 / behind 1；未合并、未部署。
 - Agent 标准与 RouterOS 镜像构建验证 run `52130923802` 成功；Agent runtime 与两种镜像验证 job 均 success，Stage、Promote、Release 和离线归档发布 job 均 skipped，未发布镜像或 Release。
 - 本项只修正回归测试夹具，不代表凭据初始化逻辑已经通过；必须以 `2ac969e` 对应 CI 的实际结果销项。
+
+
+### 3.29 首次登录改密门禁与 Browser RPC 超时语义复核（缺陷已确认，待批量修复）
+
+**管理员首次登录强制改密：**
+- 对当前 dev 的迁移目录、用户 Store、登录 handler、认证 middleware 和 Browser WebSocket RPC 入口进行交叉检查：迁移最新到 `00020_template_history_profile_identity.sql`，users 表/用户模型没有 `must_change_password` 持久字段；`handleLogin` 验证密码后直接签发完整 token；`requireAdmin` 仅校验角色；WebSocket ticket/连接与 RPC 也没有首次改密状态门禁。
+- 已有自愿改密 handler 与 UI，改密后通过 `auth_version` 撤销旧 token/其他管理连接，但不能代替首次登录强制门禁。当前用户可以首次登录后不改密码而直接使用管理功能，属于确认的 P1 缺陷。
+- 修复应增加持久化状态、登录响应标志、REST middleware 与 WebSocket ticket/RPC 双重门禁；只允许完成密码修改的最小认证路径通过；成功改密时原子清除标志并递增 auth_version，撤销旧凭证。需要覆盖直接 REST、已有 WS、重新签发 ticket、密码修改并发和数据库迁移测试。
+- 仍需明确既有已部署管理员账号的迁移策略；不能默认把所有现有管理员标记为必须改密，也不能擅自跳过可能需要强制改密的账号。此前用户已明确要求“管理员首次登录需要修改密码”，但没有确定现有存量账号是否一并纳入。
+
+**Browser WebSocket RPC 超时：**
+- `server/web/app.js` 的浏览器请求 Promise 当前在 15 秒后删除 request_id 并向 UI 返回超时；服务端 `browserEventsRPCTimeout` 为 30 秒，且服务端计时在 worker 开始执行 job 时才启动，未覆盖 RPC 队列等待和写操作等待前序读取任务的时间。
+- 结果是浏览器可能先提示超时并丢弃 request_id，而服务端仍继续执行写操作，稍后返回的结果无法关联到原 Promise；这会造成用户不确定操作是否已提交。仅把客户端超时改成 30/35 秒不足以覆盖排队时间。
+- 后续应将 deadline 从入队时开始计时，覆盖队列等待、全局 RPC slot 等待和执行；过期 job 不得开始副作用，运行中的 handler 必须使用可取消 context；客户端等待上限应略大于服务端完整 deadline，并测试写操作超时、断线、队列饱和与重复请求幂等。
+- 本轮仅确认并记录，尚未修改生产 WebSocket 超时逻辑。
+
+**PostgreSQL restore 进度修正：**
+- 当前 `postgres_backup.go` 已存在 `rollbackPostgresRestore` 错误聚合 helper，使用 `errors.Join` 尝试全部补偿步骤，任一失败时不 reopen Store；`restore_test.go` 已有 helper 级失败聚合、Store 保持关闭、成功后 reopen 和 reopen 失败测试。
+- 因此“回滚错误聚合逻辑完全未实现”这一旧台帐表述已过时；准确剩余项是完整恢复流程的逐阶段故障注入、数据库重命名/连接开关失败组合、进程重启恢复与真实 PostgreSQL 17 整体回归，不能重复重写已有 helper。
+
+**验证边界：**
+- 最新代码提交（包含本次台帐更新）为 `c3aa1dfcbb152ebf1eb17ddc2adc0e863190f094`；`dev` 相对 `main` ahead 101 / behind 1。
+- Installer Validation run `52131372660` 正在执行，head SHA 为 `c3aa1df`；S5M-Server CI run `52131334330` 正在执行，head SHA 为 `2ac969e`。不同 SHA 的结果不可互相替代。
+- Agent runtime/standard/RouterOS build run `52131372641` 已成功；Stage、Promote、Release 与离线归档发布步骤必须保持 skipped，不执行镜像发布。
