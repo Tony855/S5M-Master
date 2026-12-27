@@ -1373,6 +1373,14 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 4. 最后运行真实浏览器视觉回归，并与后台真实 API/WS 性能测量分开记录，不能把 CSS 静态整改等同于页面加载慢已解决。
 5. 保留现有四套主题、五个页面、响应式能力和全部业务交互；不堆叠新功能，不做无证据的大规模重写。
 
+### 批量整改批次 1（2026-12-28，代码已提交，待 CI/浏览器验收）
+
+- `UI-HTML-06`：将节点网络设置中重复三次的卡片、卡片标题/说明样式，以及主控 DNS 两个字段标签、上游网格和操作区静态布局从 HTML 内联 style 提取为语义 class；未改动 Vue 数据绑定、事件处理、条件渲染或业务逻辑。
+- `UI-CSS-04`：将 `admin-theme.css` 中分散的 3 个 `prefers-reduced-motion: reduce` 块合并为 1 个，保留原有全部选择器和声明；未合并其他媒体查询，避免改变不同页面/断点规则的源码顺序。
+- `UI-HTML-07` / `UI-THEME-08`：扩展 Chromium smoke，在每个页面/主题/视口检查实际 DOM 重复 ID，并验证主题背景/表面 token 已解析；该测试仍使用隔离 mock API/WS，不代表真实后端验收。
+- `UI-CSS-02`：本批未批量合并跨区块重复选择器；静态扫描中的大量重复是有意的主题、状态或断点覆盖，需按 computed-style 证据分组，不能机械删除。
+- 本批修改文件：`server/web/app.css`、`server/web/admin-theme.css`、`server/web/index.html`、`scripts/tests/admin-browser-smoke.test.js`、`scripts/tests/admin-ui-style-contract.test.py`。本地/远程 CI 尚未运行，所有相关条目保持待验证，不提前标记关闭。
+
 ### 当前状态
 
 - 本节全部问题状态：**已登记，待整改**。
