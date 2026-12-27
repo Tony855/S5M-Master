@@ -2247,3 +2247,36 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 当前阶段转为最终结项复核：核对 `dev` 最新 HEAD、台账章节、关键 CI 结果与 PR #674 状态；不重新审计已关闭内容，不增加新功能，不部署、不发布、不触碰真实 Agent。
 - 跳过上述两项后，按本项目已约定的验收范围，剩余环境实测不再构成未完成工作；最终结项状态以本节复核结果为准。真实 Agent 设备验收仍未获授权，不在本次跳过范围内，也不执行。
 - PR #674 继续 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`；不合并 main、不修改 PR base/head、不发布镜像、不部署 Agent。
+
+
+### 15.15 Batch B 重新开启：固定 Mihomo Core DNS 集成验证（2026-12-27）
+
+- 用户最新明确指示恢复并完成此前跳过的 Batch B；该新指示取代 15.12 中“本阶段跳过、不继续执行”的当前执行授权，但 15.12 历史记录保留，不改写为当时未曾跳过。
+- 验收范围恢复为固定 Mihomo Core v1.19.31：Fake-IP 排除后的真实 DNS 查询；Master 默认加密 DoH 的 #PROXY 出口；无有效代理时 REFUSED 且无上游请求；保存 YAML 中的 rcode://refused 在当前 Master DNS 合成流程中的实际覆盖行为；geosite:cn policy 匹配优先级与实际代理出口；Linux TUN DNS-hijack 与 RouterOS TUN-off 配置由真实 Core 校验。
+- 已从跳过前的历史提交恢复真实 Core 测试、SHA-256 校验下载脚本和独立 PR workflow；在 dev HEAD 2d84e63ffbdf20a097b4d293ddf230517b088d8f 上建立分支 fix/restore-mihomo-dns-core-batch-b-20261227，并创建目标为 dev 的 Draft PR #688。没有改动 main，PR #674 不作为本批合并目标。
+- 恢复后首轮 Core CI run 52104768110 失败：旧 harness 仍断言 buildConfigFromProxiesWithMode() 直接返回三条 Master DoH 默认值；Batch C 已把 Master DNS 权威合成放在 ApplyWithDNSSettings()，因此实际生成器基线返回 rcode://refused，属于过时测试断言，不是生产代码故障。已据此将真实 Core 测试改为调用当前 ApplyWithDNSSettings() 路径。
+- 当前测试已增加：无代理 REFUSED 且受控 DoH 端点请求数为零；已保存 rcode://refused 经 Master DNS 合成后被当前 Master 默认 DoH 上游替换；真实 geosite:cn policy 与普通默认 nameserver 分别使用不同本地 DoH 回答，并分别核对可观测 SOCKS5 目标；Linux/RouterOS 默认配置由真实 Core -t 校验。
+- geosite.dat 测试资产 SHA-256 固定为 1539862baf6ba6116a7021f47cc1966da4df3f8422f38fb7d17791e81b7a2cd6；Mihomo Core 资产继续固定 v1.19.31 与原 Dockerfile SHA-256。下载脚本对两个资产均执行哈希校验。
+- 最新代码提交 cb50f9146534fec0785fe195e5c808d3b6f5af5b 已触发 Mihomo DNS Core run 52104978560、Installer Validation run 52104978553、Server CI run 52104978605；记录本节时均尚未完成，不能宣称通过。后续以 PR 最新同一 head SHA 检查结果为准。
+- 当前 TUN 验收明确区分：真实 Core 对 Linux tun.enable=true 与 dns-hijack 配置的接受性，以及 RouterOS tun.enable=false 的接受性已纳入 Core -t；这不等于在真实宿主机上验证了 TUN 实际流量劫持路径。若后续 CI runner 无法安全建立 TUN 设备，实际宿主机 TUN 流量仍单独标为未验证，不以 -t 冒充。
+- 本批不发布镜像、不创建 Release、不部署、不重启 Agent、不操作真实设备。所有 Batch B 验证完成并在最终同一 head SHA 通过后，再按用户后续指示合并入 dev。
+
+
+### 15.15.1 Batch B 真实 Core 与 TUN 集成验收通过（2026-12-27）
+
+- 最终代码验收 SHA：157e41e69c16b18bd6702593076b0990e052274d。该 SHA 上以下四项 PR workflow 均 completed/success：
+  - Mihomo DNS Core integration：run 52105478446。
+  - S5M-Server CI（PostgreSQL 17 全量测试、Vet、管理端 JS 检查与 Server build）：run 52105478454。
+  - Installer Validation（Agent runtime、local PostgreSQL 17 runner、native Server installer）：run 52105478497，三个 job 全部 success。
+  - Documentation validation：run 52105478456。
+- Mihomo DNS Core run 的实际测试日志确认以下五个子测试全部 PASS：
+  1. fake-ip-exclusion-uses-proxy-routed-default-doh：bind.v2net.cc 通过 Fake-IP 排除返回受控 DoH 的真实 A 记录，并确认请求通过可观测 SOCKS5 PROXY。
+  2. no-proxy-remains-refused：无有效代理返回 REFUSED，受控 DoH 上游请求计数为零。
+  3. saved-refused-is-overridden-and-geosite-policy-wins：历史保存的 rcode://refused 在当前 Master DNS 合成路径中由主控默认 DoH 池覆盖；geosite:cn 与普通默认 nameserver 分别返回不同的受控答案，并分别验证经 PROXY 的真实出口。
+  4. linux-and-routeros-tun-defaults：固定 Core v1.19.31 对 Linux TUN/DNS-hijack 模板和 RouterOS TUN-off 模板均通过真实 Core 配置校验。
+  5. linux-tun-dns-hijack-real-udp-and-tcp-traffic：在有 /dev/net/tun 的 Linux runner 上以 root 启动 Mihomo，创建独立 s5mtest0 TUN，临时仅将测试网段 198.19.0.0/16 路由到该接口，分别发送 UDP 与 TCP DNS 查询，均收到受控 DoH 的真实答案；确认 DoH 请求经过可观测 SOCKS5 PROXY。测试退出时删除临时路由并终止 Core 进程。
+- Core 固定版本 v1.19.31 的官方压缩资产 SHA-256 为 04cf9f09671704f839ddbee2e93069dc831a4123a75281e725d1d96ab9ac1afc；geosite.dat SHA-256 为 1539862baf6ba6116a7021f47cc1966da4df3f8422f38fb7d17791e81b7a2cd6。脚本先下载再校验，测试不依赖可变内容未经校验的 GEO 数据。
+- 早期首轮失败均为恢复测试时发现的旧断言与 Batch C 当前 DNS 合成顺序不一致，或 Fake-IP 模式下预期了真实 IP；已修正测试以验证当前真实配置链路，最终同一代码 SHA 的 Core 集成与其余 CI 均成功。没有放宽产品逻辑或删除断言来取得通过。
+- 至此 Batch B 原验收矩阵全部完成；此前 15.12 的跳过记录保留为历史事实，当前状态由用户最新恢复指令及本节通过证据覆盖。Batch B 不再有未执行的 DNS Core/TUN 验收项。
+- 本批仅运行 GitHub CI 中的隔离集成测试，不发布镜像、不创建 Release、不部署、不重启 Agent、不连接真实生产设备。测试中临时创建的 TUN 与路由仅存在于一次性 CI runner。
+- PR #688 目标分支为 dev，当前保持 Draft/Open；待文档更新触发的最终校验完成后，按用户此前“合并入 dev”的指示完成合并，不合并 main。
