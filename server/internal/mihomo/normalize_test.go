@@ -20,6 +20,19 @@ func TestNormalizeAgentProxyConfigRespectsDisabledIPv6(t *testing.T) {
 	if got != twice { t.Fatalf("disabled IPv6 normalization is not idempotent:\n%s", twice) }
 }
 
+func TestNormalizeAgentProxyConfigCanonicalizesV2NetFakeIPFilter(t *testing.T) {
+	input := "dns:\n  enable: true\n  fake-ip-filter:\n    - v2net.cc\n    - '*.v2net.cc'\n    - '+.v2net.cc'\n    - bind.v2net.cc\n    - '*.lan'\nproxies: []\nrules: []\n"
+	got, err := NormalizeAgentProxyConfig(input)
+	if err != nil { t.Fatalf("normalize v2net Fake-IP filter: %v", err) }
+	for _, unwanted := range []string{"    - v2net.cc", "    - '*.v2net.cc'", "    - bind.v2net.cc"} {
+		if strings.Contains(got, unwanted) { t.Fatalf("obsolete Fake-IP entry survived (%s):\\n%s", unwanted, got) }
+	}
+	if !strings.Contains(got, "    - +.v2net.cc") { t.Fatalf("canonical +.v2net.cc exception missing:\\n%s", got) }
+	twice, err := NormalizeAgentProxyConfig(got)
+	if err != nil { t.Fatalf("normalize canonical config again: %v", err) }
+	if got != twice { t.Fatalf("v2net Fake-IP normalization is not idempotent:\\n%s", twice) }
+}
+
 func TestNormalizeAgentProxyConfigRejectsUndeclaredRuleSetProvider(t *testing.T) {
 	input := "rule-providers:\n  ads:\n    type: inline\n    behavior: domain\n    payload: []\nrules:\n  - RULE-SET,missing,REJECT\n"
 	if got, err := NormalizeAgentProxyConfig(input); err == nil || !strings.Contains(err.Error(), "未声明的规则集") {
