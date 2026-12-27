@@ -2134,3 +2134,11 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - SmartDNS 历史迁移 `00010_remove_master_smartdns_settings.sql` 和历史架构清理文档继续保留；不因历史关键字命中而删除迁移链。
 - 当前尚未完成：Server 全量 SmartDNS 残留扫描、Agent/Server 全量 CI 结果、浏览器真实页面交互回归、WebSocket 长连接稳定性实测。未部署 Agent、未发布镜像、未触碰真实设备。
 - PR #674 仍 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`；没有合并 main 或更改该 PR。
+
+
+### 15.14.62 Batch E：Agent 首轮 CI 结果与契约断言修正（2026-12-27）
+
+- Agent workflow 首轮 run `52100790629` 对 SHA `125a7550467e417dcf0bbdc8b0a559a8d3050d36` 执行结果：Agent `go test ./...`、`go vet ./...`、Mihomo 初始化安全测试、Shell 语法、升级文档契约、Agent Web 绑定契约均通过。
+- 唯一失败为新增镜像工作流契约测试第 13 行断言大小写与 workflow job 实际名称不一致：断言写成 `Host Isolation`，实际 job name 使用 `host-isolation`。已修正为与 workflow 一致的小写，不修改 Agent 业务代码、运行时策略或 Host Isolation 实现。
+- 修正提交 SHA：`b8b9bf7c62736035b9e70e75318bcf43f2b5b141`。由于该提交只改测试断言，仍需等待其触发的 Agent workflow 与 Server CI 完整运行；不能沿用前一 SHA 的失败结论，也不能提前宣称 Agent 全量验收通过。
+- 前一 Agent run 的镜像构建矩阵因 validate job 失败而正确跳过；未发生镜像 push、发布、部署或设备操作。
