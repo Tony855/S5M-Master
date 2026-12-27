@@ -707,7 +707,7 @@ func TestPostgresRestoreStartupRecoversUnambiguousCatalogStates(t *testing.T) {
 		{name: "security state merged", stage: "security_state_merged", candidateExists: true, retainedExists: true, wantTargetMarker: "original", wantCandidateExists: true, wantCandidateMarker: "candidate"},
 		{name: "candidate promoted", stage: "candidate_promoted", targetMarker: "candidate", targetExists: true, targetAllows: true, retainedExists: true, wantTargetMarker: "original", wantCandidateExists: true, wantCandidateMarker: "candidate"},
 		{name: "store reopened", stage: "store_reopened", targetMarker: "candidate", targetExists: true, targetAllows: true, retainedExists: true, wantTargetMarker: "candidate", wantRetainedExists: true, wantRetainedMarker: "original"},
-		{name: "rollback interrupted after original restored", stage: "candidate_promoted", targetMarker: "original", targetExists: true, targetAllows: true, candidateExists: true, wantTargetMarker: "original", wantCandidateExists: true, wantCandidateMarker: "candidate"},
+		{name: "rollback interrupted after original restored", stage: "rollback_started", targetMarker: "original", targetExists: true, targetAllows: true, candidateExists: true, wantTargetMarker: "original", wantCandidateExists: true, wantCandidateMarker: "candidate"},
 	}
 	for _, scenario := range tests {
 		t.Run(scenario.name, func(t *testing.T) {

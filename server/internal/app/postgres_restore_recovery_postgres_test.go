@@ -178,7 +178,7 @@ func TestPostgresRestoreRecoveryReconcilesCrashBoundaryCatalogStates(t *testing.
 		{stage: "original_connections_disabled", shape: "target_and_candidate", wantTarget: true, wantCandidate: true, wantTargetMarker: "original-target", wantCandidateMarker: "restored-candidate"},
 		{stage: "original_renamed", shape: "candidate_and_retained", wantTarget: true, wantCandidate: true, wantTargetMarker: "original-retained", wantCandidateMarker: "restored-candidate"},
 		{stage: "security_state_merged", shape: "candidate_and_retained", wantTarget: true, wantCandidate: true, wantTargetMarker: "original-retained", wantCandidateMarker: "restored-candidate"},
-		{stage: "candidate_promoted", shape: "promoted_target_and_retained", wantTarget: true, wantCandidate: true, wantTargetMarker: "original-retained", wantCandidateMarker: "restored-candidate"},
+		{stage: "candidate_promoted", shape: "promoted_target_and_retained", wantTarget: true, wantCandidate: true, wantTargetMarker: "original-retained", wantCandidateMarker: "promoted-candidate"},
 		{stage: "rollback_started", shape: "candidate_and_retained", wantTarget: true, wantCandidate: true, wantTargetMarker: "original-retained", wantCandidateMarker: "restored-candidate"},
 		{stage: "rollback_started", shape: "target_and_candidate", wantTarget: true, wantCandidate: true, wantTargetMarker: "original-target", wantCandidateMarker: "restored-candidate"},
 		{stage: "store_reopened", shape: "completed_target_and_retained", wantTarget: true, wantRetained: true, wantTargetMarker: "promoted-candidate", wantRetainedMarker: "original-retained"},

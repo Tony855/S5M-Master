@@ -25,7 +25,7 @@ const (
 	agentWSMaxMessageBytes         = 16 << 10
 	browserEventsMaxMessageBytes   = 4 << 20
 	agentWSPingInterval    = 30 * time.Second
-	agentWSHeartbeatTTL    = 2 * time.Minute
+	agentWSHeartbeatTTL    = 5 * time.Minute
 	agentWSMaxVersionBytes = 128
 	agentWSMaxErrorBytes   = 2048
 	browserEventsRPCTimeout     = 30 * time.Second

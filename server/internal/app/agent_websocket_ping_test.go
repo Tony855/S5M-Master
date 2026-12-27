@@ -14,8 +14,8 @@ func TestAgentWebSocketHeartbeatWindowBoundsStaleSessions(t *testing.T) {
 	if agentWSPingInterval != 30*time.Second {
 		t.Fatalf("Agent WebSocket ping interval=%s, want 30s", agentWSPingInterval)
 	}
-	if agentWSHeartbeatTTL < 4*agentWSPingInterval || agentWSHeartbeatTTL > 5*agentWSPingInterval {
-		t.Fatalf("Agent WebSocket heartbeat TTL=%s, want 4–5 ping intervals", agentWSHeartbeatTTL)
+	if agentWSHeartbeatTTL != 10*agentWSPingInterval {
+		t.Fatalf("Agent WebSocket heartbeat TTL=%s, want exactly 10 ping intervals", agentWSHeartbeatTTL)
 	}
 }
 
