@@ -179,8 +179,8 @@ func TestOpenStoreRejectsForeignProductIdentity(t *testing.T) {
 		_, _ = admin.ExecContext(cleanupCtx, "DROP DATABASE IF EXISTS "+quotedDatabase+" WITH (FORCE)")
 	}()
 	appURL.Path = "/" + databaseName
-	store, err := OpenStore(appURL.String())
-	if err != nil { t.Fatalf("OpenStore() on a fresh PostgreSQL database: %v", err) }
+	store, err := openTestStore(t, appURL.String())
+	if err != nil { t.Fatalf("openTestStore(t, ) on a fresh PostgreSQL database: %v", err) }
 	foreignProduct := "s5m_master"
 	if databaseProductIdentity == foreignProduct { foreignProduct = "s5m_agent_smartdns" }
 	if _, err := store.db.Exec("ALTER TABLE s5m_product_identity DROP CONSTRAINT s5m_product_identity_product_id_check"); err != nil {
@@ -192,8 +192,8 @@ func TestOpenStoreRejectsForeignProductIdentity(t *testing.T) {
 		t.Fatalf("set foreign product identity: %v", err)
 	}
 	if err := store.db.Close(); err != nil { t.Fatal(err) }
-	if _, err := OpenStore(appURL.String()); err == nil || !strings.Contains(err.Error(), "产品身份验证失败") {
-		t.Fatalf("OpenStore() error = %v, want foreign product identity rejection", err)
+	if _, err := openTestStore(t, appURL.String()); err == nil || !strings.Contains(err.Error(), "产品身份验证失败") {
+		t.Fatalf("openTestStore(t, ) error = %v, want foreign product identity rejection", err)
 	}
 }
 
