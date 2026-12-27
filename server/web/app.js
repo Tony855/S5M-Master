@@ -110,6 +110,37 @@ createApp({
       return { ...current, remote_nodes: nodes, agent_online: online, remote_online: online,
         mihomo_healthy: mihomoHealthy, remote_mihomo_healthy: mihomoHealthy };
     };
+    const expireStaleRemoteNodes = (nodes, now) => {
+      let updatedNodes = null;
+      let online = 0;
+      let mihomoHealthy = 0;
+      for (let index = 0; index < nodes.length; index++) {
+        const node = nodes[index];
+        let updated = node;
+        if (node.online === true && !isAgentHeartbeatOnline(node.last_seen, now)) {
+          updated = { ...node, online: false, healthy: false, mihomo_api_online: false, connections: 0, uploadSpeed: 0, downloadSpeed: 0 };
+        } else if (node.online === true && !isTelemetryFresh(node) &&
+            (node.telemetryStale !== true || Number(node.connections) !== 0 ||
+             Number(node.uploadSpeed) !== 0 || Number(node.downloadSpeed) !== 0)) {
+          updated = { ...node, telemetryStale: true, connections: 0, uploadSpeed: 0, downloadSpeed: 0 };
+        }
+        if (updated !== node) {
+          if (updatedNodes === null) updatedNodes = nodes.slice();
+          updatedNodes[index] = updated;
+        }
+        if (updated.online === true) {
+          online++;
+          if (updated.healthy === true) mihomoHealthy++;
+        }
+      }
+      return {
+        nodes: updatedNodes || nodes,
+        changed: updatedNodes !== null,
+        online,
+        mihomoHealthy
+      };
+    };
+
     // Aggregate only remote Agent Mihomo telemetry; never mix in controller-local traffic.
     const traffic = computed(() => {
       const nodes = Array.isArray(overview.value.remote_nodes) ? overview.value.remote_nodes : [];
@@ -835,23 +866,17 @@ createApp({
         }
         const current = overview.value || {};
         if (Array.isArray(current.remote_nodes)) {
-          let changed = false;
-          const nodes = current.remote_nodes.map(node => {
-            if (node.online === true && !isAgentHeartbeatOnline(node.last_seen, now)) {
-              changed = true;
-              return { ...node, online: false, healthy: false, mihomo_api_online: false, connections: 0, uploadSpeed: 0, downloadSpeed: 0 };
-            }
-            if (node.online === true && !isTelemetryFresh(node) &&
-                (node.telemetryStale !== true || Number(node.connections) !== 0 ||
-                 Number(node.uploadSpeed) !== 0 || Number(node.downloadSpeed) !== 0)) {
-              changed = true;
-              return { ...node, telemetryStale: true, connections: 0, uploadSpeed: 0, downloadSpeed: 0 };
-            }
-            return node;
-          });
-          if (changed) {
+          const expiry = expireStaleRemoteNodes(current.remote_nodes, now);
+          if (expiry.changed) {
             statusChanged = true;
-            overview.value = withRemoteNodeCounts(current, nodes);
+            overview.value = {
+              ...current,
+              remote_nodes: expiry.nodes,
+              agent_online: expiry.online,
+              remote_online: expiry.online,
+              mihomo_healthy: expiry.mihomoHealthy,
+              remote_mihomo_healthy: expiry.mihomoHealthy
+            };
           }
         }
         // A timeout mutation is newer than any list/overview request already in
