@@ -806,3 +806,27 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 本轮是代码路径复核与风险定界，没有修改生产逻辑；不把未实现的启动恢复伪装成代码修复。
 - 下一批代码工作仍以 C 为主：先设计并实现 journal 与启动协调器，再一次性补齐 PG17 多阶段进程中断测试；随后并行推进 B 的 WebSocket 生命周期与 shutdown 收敛。
 - 本轮分支基线：`82c3f82f3e9096aac7a096d3a43ef0a31a649774`。台帐更新本身是文档提交，不等于业务代码 CI 验收。
+
+
+### 3.48 WebSocket 浏览器连接后台循环退出等待（代码已提交，CI 验收中）
+
+**代码变更：**
+- 代码提交：`1e999b739b62a216fc26186cc76217e42d4a733f`（`fix(websocket): join browser connection background loops`）。
+- `browserEventClient` 新增连接自有后台 goroutine WaitGroup 与统一启动方法。
+- 将浏览器事件 writer、Ping/Pong 心跳发送循环纳入连接生命周期。
+- 连接退出时先取消 client context、关闭 ping stop channel、关闭 WebSocket conn，再等待上述两个连接自有后台循环退出；完成等待后才释放全局连接准入槽位并从活动客户端表删除。
+- 抽出 `runBrowserPingLoop`，新增 `TestBrowserEventBackgroundLoopsExitOnDisconnect`，验证断连取消后事件 writer 与心跳循环均可退出并完成 join。
+- RPC worker/handler 未纳入无期限 WaitGroup 等待：永久忽略 context 的 handler 仍可能阻塞 worker；不能为了快速回收连接名额而提前释放其全局 RPC slot 或破坏写入顺序。本修复不宣称关闭该风险。
+
+**CI（同一代码 SHA）：**
+- [S5M-Server CI #113](https://github.com/Tony855/S5M-Master/actions/runs/52142042621)：已启动，当前查询为 in_progress；PostgreSQL 17 测试尚未开始（runner 正在初始化）。
+- [Installer Validation #3481](https://github.com/Tony855/S5M-Master/actions/runs/52142037805)：已创建，当前 pending，尚未创建 jobs。
+- 以上均不是通过结果；必须等待同 SHA 结果。未进行部署、镜像发布或 Release。
+
+**本批剩余边界：**
+1. 继续处理 Agent WebSocket 连接生命周期及 shutdown join；区分连接自有后台循环与可能永久阻塞的业务 handler。
+2. 为 RPC worker/handler 增加有界资源隔离策略，保持超时未知结果与写操作屏障语义。
+3. C PostgreSQL restore 的持久化 journal、启动恢复协调器及 PG17 进程中断测试仍未实现；不得把当前 helper rollback 测试视为 crash recovery。
+4. D/E 按既定范围继续，不以本次局部修复关闭整个 B 批次。
+
+**分支边界：**仅 `Tony855/S5M-Master` 的 `dev`；不合并 main、不部署、不发布、不操作真实 Agent。
