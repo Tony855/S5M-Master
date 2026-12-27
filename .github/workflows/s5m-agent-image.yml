@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "agent/**"
+      - "docs/audits/**"
       - "server/internal/app/configgen.go"
       - ".github/workflows/s5m-agent-image.yml"
   workflow_dispatch:
