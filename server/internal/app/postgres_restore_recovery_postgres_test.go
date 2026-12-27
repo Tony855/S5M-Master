@@ -62,6 +62,8 @@ func newRestoreRecoveryFixture(t *testing.T, stage, shape string) *restoreRecove
 		if err != nil { t.Fatalf("build marker database URL for %s: %v", name, err) }
 		markerDB, err := sql.Open("pgx", databaseURL)
 		if err != nil { t.Fatalf("open marker database %s: %v", name, err) }
+		markerDB.SetMaxOpenConns(1)
+		markerDB.SetMaxIdleConns(0)
 		defer markerDB.Close()
 		if err := markerDB.PingContext(ctx); err != nil { t.Fatalf("ping marker database %s: %v", name, err) }
 		if _, err := markerDB.ExecContext(ctx, "CREATE TABLE s5m_restore_recovery_marker (value TEXT NOT NULL)"); err != nil {
@@ -167,6 +169,37 @@ func (f *restoreRecoveryFixture) allowConnections(t *testing.T, name string) boo
 	return allowed
 }
 
+func (f *restoreRecoveryFixture) waitForNoFixtureConnections(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var active int
+		if err := f.admin.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM pg_stat_activity
+			WHERE datname = ANY($1::text[]) AND pid <> pg_backend_pid()
+		`, pqTextArray(f.names)).Scan(&active); err != nil {
+			t.Fatalf("inspect fixture database connections after subprocess exit: %v", err)
+		}
+		if active == 0 {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			var details string
+			_ = f.admin.QueryRowContext(context.Background(), `
+				SELECT COALESCE(string_agg(datname || ':' || COALESCE(application_name,'') || ':' || COALESCE(state,''), ', '), '')
+				FROM pg_stat_activity
+				WHERE datname = ANY($1::text[]) AND pid <> pg_backend_pid()
+			`, pqTextArray(f.names)).Scan(&details)
+			t.Fatalf("fixture database connections did not drain after child process exit (active=%d, sessions=%s)", active, details)
+		case <-ticker.C:
+		}
+	}
+}
+
 func TestPostgresRestoreRecoveryReconcilesCrashBoundaryCatalogStates(t *testing.T) {
 	cases := []struct {
 		stage string
@@ -186,6 +219,7 @@ func TestPostgresRestoreRecoveryReconcilesCrashBoundaryCatalogStates(t *testing.
 	for _, tc := range cases {
 		t.Run(tc.stage, func(t *testing.T) {
 			fixture := newRestoreRecoveryFixture(t, tc.stage, tc.shape)
+			fixture.waitForNoFixtureConnections(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			if err := inspectPendingPostgresRestoreJournal(ctx, fixture.cfg); err != nil {
