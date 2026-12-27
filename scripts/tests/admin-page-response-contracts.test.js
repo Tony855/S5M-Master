@@ -134,7 +134,7 @@ for (const rpcType of [
 }
 assert.match(source, /const loadMihomoTemplate = async \(\) => \{/,
   'template page must load draft, published versions and node bindings');
-assert.match(source, /Array\.isArray\(templateData\.versions\).*Array\.isArray\(nodesData\.nodes\)/,
+assert.match(source, /Array\\.isArray\\(templateData\\.versions\\)[\\s\\S]*Array\\.isArray\\(nodesData\\.nodes\\)/,
   'template page must validate the shape of both API snapshots');
 assert.match(source, /const publishMihomoTemplate = async \(\) => \{[\s\S]*mihomo\.template\.validate[\s\S]*mihomo\.template\.save[\s\S]*mihomo\.template\.publish/,
   'publishing must validate and save the exact draft before creating a version');
