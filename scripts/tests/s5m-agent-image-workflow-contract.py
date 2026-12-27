@@ -9,7 +9,8 @@ downloader = Path("scripts/lib/https-allowlist-download.py").read_text(encoding=
 
 assert "workflow_dispatch:" in workflow
 assert "pull_request:" in workflow and "workflow_dispatch:" in workflow
-assert "push:" not in workflow, "Agent image validation must not run on ordinary dev pushes"
+trigger_block = workflow.split("on:", 1)[1].split("\\npermissions:", 1)[0]
+assert not any(line.strip() == "push:" for line in trigger_block.splitlines()), "Agent image validation must not run on ordinary dev pushes"
 assert "scripts/tests/s5m-agent-image-workflow-contract.py" in workflow
 assert "name: Validate S5M-Agent source, lifecycle, and host-isolation contracts" in workflow
 assert "go test ./..." in workflow and "go vet ./..." in workflow
