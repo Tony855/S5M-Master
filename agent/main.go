@@ -2210,9 +2210,9 @@ func updateMihomoKernel(cmd agentCommand) (result string, retErr error) {
 	// After an Agent crash between rename and restart/health-check, reconcile the
 	// runtime version before acknowledging the retried command.
 	stage = "check-current-version"
-	fmt.Printf("mihomo_update: checking current version command_id=%q\\n", cmd.ID)
+	fmt.Printf("mihomo_update: checking current version command_id=%q\n", cmd.ID)
 	if output, err := runMihomoBinaryCommandWithTimeout(context.Background(), binaryPath, 10*time.Second, "-v"); err == nil {
-		versionPattern := regexp.MustCompile(`\\bv` + regexp.QuoteMeta(strings.TrimPrefix(cmd.Version, "v")) + `\\b`)
+		versionPattern := regexp.MustCompile(`\bv` + regexp.QuoteMeta(strings.TrimPrefix(cmd.Version, "v")) + `\b`)
 		if versionPattern.Match(output) {
 			configData, readErr := os.ReadFile(configPath)
 			if readErr != nil {
@@ -2236,7 +2236,7 @@ func updateMihomoKernel(cmd agentCommand) (result string, retErr error) {
 			if recoveryErr != nil {
 				return "", fmt.Errorf("磁盘内核已是目标版本，但运行态恢复/验证失败: %w", recoveryErr)
 			}
-			fmt.Printf("mihomo_update: recovered command_id=%q reason=runtime-version-verified duration_ms=%d\\n", cmd.ID, time.Since(started).Milliseconds())
+			fmt.Printf("mihomo_update: recovered command_id=%q reason=runtime-version-verified duration_ms=%d\n", cmd.ID, time.Since(started).Milliseconds())
 			return "Mihomo 磁盘和运行态均已确认目标版本 " + cmd.Version + "，升级重试已恢复", nil
 		}
 	} else if errors.Is(err, context.DeadlineExceeded) {
@@ -2311,7 +2311,7 @@ func updateMihomoKernel(cmd agentCommand) (result string, retErr error) {
 	}
 	stage = "config-validation"
 	if output, err := validateMihomoConfigWithContext(context.Background(), newPath, configPath); err != nil {
-		fmt.Printf("mihomo_update: failed command_id=%q stage=config-validation error=%q\\n", cmd.ID, safeMihomoValidationDiagnostic(output))
+		fmt.Printf("mihomo_update: failed command_id=%q stage=config-validation error=%q\n", cmd.ID, safeMihomoValidationDiagnostic(output))
 		return "", fmt.Errorf("新内核未通过当前配置校验（已隐藏底层路径详情）")
 	}
 	fmt.Printf("mihomo_update: config validated command_id=%q\n", cmd.ID)
@@ -2929,7 +2929,7 @@ func runAgentRouteRefreshLoop(ctx context.Context, centralURL string, interval t
 				return
 			}
 			setAgentRouteSyncError("主控直连路由更新失败: " + err.Error())
-			fmt.Printf("刷新主控直连排除地址失败: %s\\n", safeMihomoValidationDiagnostic([]byte(err.Error())))
+			fmt.Printf("刷新主控直连排除地址失败: %s\n", safeMihomoValidationDiagnostic([]byte(err.Error())))
 			return
 		}
 		setAgentRouteSyncError("")
