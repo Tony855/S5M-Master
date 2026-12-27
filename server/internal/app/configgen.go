@@ -42,12 +42,8 @@ dns:
         - '*.local'
         - '+.v2net.cc'
         - 'geosite:private'
-    default-nameserver:
-        - tls://223.5.5.5
-        - tls://223.6.6.6
-    proxy-server-nameserver:
-        - tls://223.5.5.5
-        - tls://223.6.6.6
+    default-nameserver: []
+    proxy-server-nameserver: []
     nameserver:
         - rcode://refused
     nameserver-policy:
