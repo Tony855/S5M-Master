@@ -21,7 +21,7 @@ import (
 )
 
 func TestAgentListingDistinguishesPreallocatedTokenFromRegisteredAgent(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "agent-registration-listing.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "agent-registration-listing.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -218,7 +218,7 @@ func TestValidateProxyRejectsUnknownModeAndInvalidPorts(t *testing.T) {
 }
 
 func TestProxyHandlersRejectInvalidMachineAssociation(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-association-api.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "proxy-association-api.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -261,7 +261,7 @@ func TestProxyHandlersRejectInvalidMachineAssociation(t *testing.T) {
 }
 
 func TestProxyHandlersDoNotSetReviewGateForUnregisteredGrantTargets(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-invalid-grant-gate.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "proxy-invalid-grant-gate.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 	if err := store.UpdateSettings(map[string]string{"agent_machine_gate-test": "dedicated-token"}); err != nil {
@@ -298,7 +298,7 @@ func TestProxyHandlersDoNotSetReviewGateForUnregisteredGrantTargets(t *testing.T
 }
 
 func TestBulkBindNoopDoesNotSetAgentPolicyReviewGate(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "bulk-bind-noop-review-gate.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "bulk-bind-noop-review-gate.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 	const machine = "bulk-bind-noop-agent"
@@ -319,7 +319,7 @@ func TestBulkBindNoopDoesNotSetAgentPolicyReviewGate(t *testing.T) {
 }
 
 func TestProxyHandlersPersistExplicitNMAgentBindings(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-nm-handler.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "proxy-nm-handler.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 	ctx := context.Background()
@@ -361,7 +361,7 @@ func TestProxyHandlersPersistExplicitNMAgentBindings(t *testing.T) {
 }
 
 func TestCreateProxyPersistsIndependentRuleMode(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-rule-mode.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "proxy-rule-mode.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 	app := &App{store: store}
@@ -546,7 +546,7 @@ func TestValidateAgentRegistrationInput(t *testing.T) {
 }
 
 func TestAgentAuthorizationUsesOneValidatorAndRevokesChangedTokens(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "agent-auth-test.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "agent-auth-test.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -594,7 +594,7 @@ func TestAgentAuthorizationUsesOneValidatorAndRevokesChangedTokens(t *testing.T)
 }
 
 func TestSaveNodeConfigRejectsTrailingJSON(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-json.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "node-config-json.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -675,7 +675,7 @@ func TestImportProxiesRejectsOversizedBodyWith413(t *testing.T) {
 }
 
 func TestSaveNodeConfigRejectsOversizedBodyWith413(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-oversize.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "node-config-oversize.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -907,7 +907,7 @@ func TestParseProxyImportContentRejectsMalformedJSON(t *testing.T) {
 }
 
 func TestHandleGetAgentsExposesPendingAndCompletedCommandState(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "agent-command-state.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "agent-command-state.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -973,7 +973,7 @@ func TestHandleGetAgentsExposesPendingAndCompletedCommandState(t *testing.T) {
 }
 
 func TestHandleUpdateAgentRemarkPersistsAndClearsOnlyDeviceMetadata(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "agent-remark.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "agent-remark.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 	const code = "remark-node"
@@ -1016,7 +1016,7 @@ func TestDecodeLimitedRejectsTrailingJSONAndOversizedBodies(t *testing.T) {
 }
 
 func TestHandleOverviewUsesDashboardRemoteAgentFieldNames(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "overview-agent-fields.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "overview-agent-fields.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1122,7 +1122,7 @@ func TestHandleAgentMihomoUpdateInfoUsesHeartbeatSettings(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			store, err := OpenStore(filepath.Join(t.TempDir(), "agent-mihomo-update.db"))
+			store, err := openTestStore(t, filepath.Join(t.TempDir(), "agent-mihomo-update.db"))
 			if err != nil {
 				t.Fatalf("OpenStore: %v", err)
 			}
@@ -1151,7 +1151,7 @@ func TestHandleAgentMihomoUpdateInfoUsesHeartbeatSettings(t *testing.T) {
 }
 
 func TestImportedProxiesRemainUnboundUntilExplicitlyAssociated(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-import-unbound.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "proxy-import-unbound.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1190,7 +1190,7 @@ func TestImportedProxiesRemainUnboundUntilExplicitlyAssociated(t *testing.T) {
 }
 
 func TestImportProxiesPersistsAndFeedsGeneratedConfig(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-import-integration.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "proxy-import-integration.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1262,7 +1262,7 @@ func TestImportProxiesPersistsAndFeedsGeneratedConfig(t *testing.T) {
 }
 
 func TestAgentCommandAckIsAtomicAndRejectsStaleIDs(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "command-ack.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "command-ack.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1333,7 +1333,7 @@ func TestHandleAgentCommandSerializesWithQueueAndAck(t *testing.T) {
 // TestAgentTokenGenerateAndRegisterLifecycle covers the full dedicated-token
 // issuance and registration path, including duplicate issuance and global-token rejection.
 func TestAgentTokenGenerateAndRegisterLifecycle(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "agent-token-lifecycle.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "agent-token-lifecycle.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1571,7 +1571,7 @@ func TestBuildNodeConfigCandidateRejectsDuplicateYAMLKeys(t *testing.T) {
 }
 
 func TestSaveNodeConfigReportsYAMLParseError(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-yaml-error.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "node-config-yaml-error.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1609,7 +1609,7 @@ func TestSaveNodeConfigReportsYAMLParseError(t *testing.T) {
 }
 
 func TestSaveNodeConfigDistinguishesEmptyYAMLDocument(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-yaml-empty.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "node-config-yaml-empty.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1634,7 +1634,7 @@ func TestSaveNodeConfigDistinguishesEmptyYAMLDocument(t *testing.T) {
 }
 
 func TestSaveNodeConfigRemovesUnpublishedProxyPort(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-port.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "node-config-port.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1680,7 +1680,7 @@ func TestSaveNodeConfigRemovesUnpublishedProxyPort(t *testing.T) {
 }
 
 func TestUpdateSettingsDoesNotSetReviewGateForEmptyOrUnchangedValues(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "settings-noop-review-gate.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "settings-noop-review-gate.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 	if err := store.UpdateSettings(map[string]string{
@@ -1711,7 +1711,7 @@ func TestUpdateSettingsDoesNotSetReviewGateForEmptyOrUnchangedValues(t *testing.
 }
 
 func TestMachineProxyModesIncludeDevicesWithoutProxyBindingsOrExplicitMode(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "machine-proxy-mode-defaults.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "machine-proxy-mode-defaults.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 
@@ -1745,7 +1745,7 @@ func TestMachineProxyModesIncludeDevicesWithoutProxyBindingsOrExplicitMode(t *te
 }
 
 func TestMachineProxyModeAPIStoresModeIndependently(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "machine-proxy-mode-api.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "machine-proxy-mode-api.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 	app := &App{store: store}
@@ -1844,7 +1844,7 @@ func TestParseProxyImportContentAcceptsOneHundredSocks5HLinks(t *testing.T) {
 
 
 func TestHandleImportProxiesPersistsOneHundredSocks5HNodesAndSkipsDuplicates(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "socks5h-bulk-import.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "socks5h-bulk-import.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -2130,7 +2130,7 @@ func TestSaveNodeConfigRejectsCandidateChangedBetweenRequests(t *testing.T) {
 
 
 func TestProxyDeletePreflightDoesNotStrandAgentReviewGate(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-delete-review-preflight.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "proxy-delete-review-preflight.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}

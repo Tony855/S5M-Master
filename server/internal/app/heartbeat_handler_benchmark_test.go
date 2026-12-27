@@ -19,7 +19,7 @@ import (
 // the global heartbeat lock, and PostgreSQL persistence. It is not a multi-Agent fleet
 // benchmark; the persistence benchmark remains responsible for varying fleet size.
 func BenchmarkHTTPAgentHeartbeatHandler(b *testing.B) {
-	store, err := OpenStore(filepath.Join(b.TempDir(), "http-heartbeat-benchmark.db"))
+	store, err := openTestStore(b, filepath.Join(b.TempDir(), "http-heartbeat-benchmark.db"))
 	if err != nil {
 		b.Fatalf("OpenStore: %v", err)
 	}

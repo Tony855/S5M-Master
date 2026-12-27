@@ -7,7 +7,7 @@ import (
 )
 
 func TestAckAgentCommandRejectsOldIDWhenReplacementIsPending(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "ack-replacement.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "ack-replacement.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -44,7 +44,7 @@ func TestAckAgentCommandRejectsOldIDWhenReplacementIsPending(t *testing.T) {
 }
 
 func TestAckAgentCommandTreatsSameCompletedIDAsDuplicateOnlyWithoutPendingCommand(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "ack-duplicate.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "ack-duplicate.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestAckAgentCommandTreatsSameCompletedIDAsDuplicateOnlyWithoutPendingComman
 }
 
 func TestAckAgentCommandDoesNotAcceptDuplicateWhenPendingRecordIsMalformed(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "ack-malformed-pending.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "ack-malformed-pending.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -116,7 +116,7 @@ func TestPendingAgentCommandSurvivesStoreRestartAndACKPersistsResult(t *testing.
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "restart-command.db")
-			store, err := OpenStore(path)
+			store, err := openTestStore(t, path)
 			if err != nil {
 				t.Fatalf("OpenStore before restart: %v", err)
 			}
@@ -134,7 +134,7 @@ func TestPendingAgentCommandSurvivesStoreRestartAndACKPersistsResult(t *testing.
 				t.Fatalf("close store to simulate master restart: %v", err)
 			}
 
-			restarted, err := OpenStore(path)
+			restarted, err := openTestStore(t, path)
 			if err != nil {
 				t.Fatalf("OpenStore after restart: %v", err)
 			}

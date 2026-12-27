@@ -341,7 +341,7 @@ dns:
 }
 
 func TestSyncAuthorizedNodeConfigsRejectsNullExistingYAMLWithoutPanicOrWrites(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-null-yaml.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "node-config-null-yaml.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -399,7 +399,7 @@ func TestSyncAuthorizedNodeConfigsRejectsNullExistingYAMLWithoutPanicOrWrites(t 
 }
 
 func TestSyncAuthorizedNodeConfigsDoesNotWriteBatchWhenAnyExistingYAMLIsInvalid(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-invalid-yaml.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "node-config-invalid-yaml.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -451,7 +451,7 @@ func TestSyncAuthorizedNodeConfigsDoesNotWriteBatchWhenAnyExistingYAMLIsInvalid(
 }
 
 func TestSyncAuthorizedNodeConfigsPreservesApprovedYAMLAndRequiresReview(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-sync.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "node-config-sync.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 	if err := store.UpdateSettings(map[string]string{
@@ -497,7 +497,7 @@ rules:
 	reason,err:=store.AgentPolicyReview("node-a");if err!=nil||reason!=""{t.Fatalf("explicit policy save should clear review marker: reason=%q err=%v",reason,err)}
 }
 func TestSyncAuthorizedNodeConfigsSkipsUnauthorizedNodeConfigs(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-authorization.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "node-config-authorization.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -547,7 +547,7 @@ func TestSyncAuthorizedNodeConfigsSkipsUnauthorizedNodeConfigs(t *testing.T) {
 }
 
 func TestSyncAuthorizedNodeConfigsWithNoAuthorizedNodesLeavesExistingConfigsUntouched(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-no-agents.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "node-config-no-agents.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -570,7 +570,7 @@ func TestSyncAuthorizedNodeConfigsWithNoAuthorizedNodesLeavesExistingConfigsUnto
 }
 
 func TestSaveNodeConfigsRollsBackEntireBatchOnWriteFailure(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-atomic.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "node-config-atomic.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -608,7 +608,7 @@ func TestSaveNodeConfigsRollsBackEntireBatchOnWriteFailure(t *testing.T) {
 }
 
 func TestSaveNodeConfigsEmptyBatchIsNoOp(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-empty.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "node-config-empty.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -836,7 +836,7 @@ func TestMergeManagedProxySectionsRejectsInvalidOrEmptyYAML(t *testing.T) {
 }
 
 func TestGetOrCreateMihomoSecretGeneratesAndReusesSecret(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "mihomo-secret-test.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "mihomo-secret-test.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -956,7 +956,7 @@ func TestStrictRuleModeIsDefault(t *testing.T) {
 }
 
 func TestMachineRoutingModeIsIndependentFromProxyCRUD(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "machine-routing.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "machine-routing.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 
@@ -978,7 +978,7 @@ func TestMachineRoutingModeIsIndependentFromProxyCRUD(t *testing.T) {
 }
 
 func TestStoreCreateProxyDefaultsToStrictRuleMode(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-default-mode.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "proxy-default-mode.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1200,7 +1200,7 @@ func TestMarshalProxiesWithoutAliasesPreservesDifferentProtocolOptions(t *testin
 }
 
 func TestSyncAuthorizedNodeConfigsDoesNotOverwriteSharedProxyCandidate(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-anchor-expansion.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "node-config-anchor-expansion.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 	if err:=store.UpdateSettings(map[string]string{"agent_machine_node-a":"agent-token","agent_mihomo_secret_node-a":"node-secret","tun_enable":"true"});err!=nil{t.Fatal(err)}
@@ -1223,7 +1223,7 @@ func TestSyncAuthorizedNodeConfigsDoesNotOverwriteSharedProxyCandidate(t *testin
 	for _,want:=range []string{"same-vless-443","same-vless-8443","port: 443","port: 8443","uuid: 123e4567-e89b-12d3-a456-426614174000"}{if !strings.Contains(candidate,want){t.Errorf("candidate missing %q:\n%s",want,candidate)}}
 }
 func TestOpenStoreDoesNotCreateGlobalTUNSetting(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "tun-default.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "tun-default.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 	if _, err := store.GetSetting("tun_enable"); err == nil {
@@ -1232,7 +1232,7 @@ func TestOpenStoreDoesNotCreateGlobalTUNSetting(t *testing.T) {
 }
 
 func TestBuildConfigForMachineIgnoresLegacyGlobalTUNSetting(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "tun-opt-in.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "tun-opt-in.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 	// A legacy global value must not override the per-node config baseline.
@@ -1656,7 +1656,7 @@ func TestPruneDanglingProxyReferencesCleansNestedGroupsAndRules(t *testing.T) {
 }
 
 func TestSyncAuthorizedNodeConfigsKeepsTUNDNSSettingsPerNode(t *testing.T) {
-	store,err:=OpenStore(filepath.Join(t.TempDir(),"node-tun-dns-isolation.db"));if err!=nil{t.Fatal(err)}
+	store,err:=openTestStore(t, filepath.Join(t.TempDir(),"node-tun-dns-isolation.db"));if err!=nil{t.Fatal(err)}
 	defer store.db.Close()
 	if err:=store.UpdateSettings(map[string]string{"agent_machine_node-a":"token-a","agent_machine_node-b":"token-b","agent_mihomo_secret_node-a":"secret-a","agent_mihomo_secret_node-b":"secret-b"});err!=nil{t.Fatal(err)}
 	configs:=map[string]string{
@@ -1677,7 +1677,7 @@ func TestSyncAuthorizedNodeConfigsKeepsTUNDNSSettingsPerNode(t *testing.T) {
 
 
 func TestSyncAuthorizedNodeConfigsDoesNotCreateUnapprovedInitialPolicy(t *testing.T) {
-	store,err:=OpenStore(filepath.Join(t.TempDir(),"node-config-initial-review.db"));if err!=nil{t.Fatal(err)}
+	store,err:=openTestStore(t, filepath.Join(t.TempDir(),"node-config-initial-review.db"));if err!=nil{t.Fatal(err)}
 	defer store.db.Close()
 	if err:=store.UpdateSettings(map[string]string{"agent_machine_new-agent":"token","agent_mihomo_secret_new-agent":"secret"});err!=nil{t.Fatal(err)}
 	app:=&App{store:store}
@@ -1691,7 +1691,7 @@ func TestSyncAuthorizedNodeConfigsDoesNotCreateUnapprovedInitialPolicy(t *testin
 
 func TestBuildNodeConfigCandidateReappliesManagedDNSAfterNodeYAMLMerge(t *testing.T) {
 	t.Run("authorized proxy routes managed upstreams through PROXY", func(t *testing.T) {
-		store, err := OpenStore(filepath.Join(t.TempDir(), "candidate-dns-proxy.db"))
+		store, err := openTestStore(t, filepath.Join(t.TempDir(), "candidate-dns-proxy.db"))
 		if err != nil { t.Fatalf("OpenStore: %v", err) }
 		defer store.db.Close()
 		if err := store.UpdateSettings(map[string]string{
@@ -1755,7 +1755,7 @@ rules:
 	})
 
 	t.Run("no authorized proxy removes resolver policies and fails closed", func(t *testing.T) {
-		store, err := OpenStore(filepath.Join(t.TempDir(), "candidate-dns-no-proxy.db"))
+		store, err := openTestStore(t, filepath.Join(t.TempDir(), "candidate-dns-no-proxy.db"))
 		if err != nil { t.Fatalf("OpenStore: %v", err) }
 		defer store.db.Close()
 		if err := store.UpdateSettings(map[string]string{

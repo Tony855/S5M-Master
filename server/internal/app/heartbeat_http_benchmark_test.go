@@ -23,7 +23,7 @@ import (
 func BenchmarkAgentHTTPHeartbeatEndToEnd(b *testing.B) {
 	for _, fleetSize := range []int{100, 300, 500} {
 		b.Run(fmt.Sprintf("nodes_%d", fleetSize), func(b *testing.B) {
-			store, err := OpenStore(filepath.Join(b.TempDir(), "heartbeat-http-benchmark.db"))
+			store, err := openTestStore(b, filepath.Join(b.TempDir(), "heartbeat-http-benchmark.db"))
 			if err != nil {
 				b.Fatalf("OpenStore: %v", err)
 			}

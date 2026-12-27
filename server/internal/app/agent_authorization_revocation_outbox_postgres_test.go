@@ -46,7 +46,7 @@ func openIsolatedRevocationTestStore(t *testing.T) *Store {
 		_, _ = admin.ExecContext(cleanupCtx, "DROP DATABASE IF EXISTS "+quotedDatabase+" WITH (FORCE)")
 	})
 	appURL.Path = "/" + databaseName
-	store, err := OpenStore(appURL.String())
+	store, err := openTestStore(t, appURL.String())
 	if err != nil { t.Fatalf("OpenStore on isolated PostgreSQL database: %v", err) }
 	t.Cleanup(func() { _ = store.db.Close() })
 	return store

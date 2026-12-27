@@ -57,12 +57,12 @@ func TestMergeLiveAgentSecurityStateRollsBackCandidateOnFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	liveStore, err := OpenStore(liveURL)
+	liveStore, err := openTestStore(t, liveURL)
 	if err != nil {
 		t.Fatalf("open live source database: %v", err)
 	}
 	defer liveStore.db.Close()
-	candidateStore, err := OpenStore(candidateURL)
+	candidateStore, err := openTestStore(t, candidateURL)
 	if err != nil {
 		t.Fatalf("open restore candidate database: %v", err)
 	}
@@ -165,10 +165,10 @@ func TestMergeLiveAgentSecurityStateRestoresSourcePoolsAndRemapsProxyIDs(t *test
 	if err != nil { t.Fatal(err) }
 	candidateURL, err := postgresDatabaseURL(appURLRaw, candidateName)
 	if err != nil { t.Fatal(err) }
-	liveStore, err := OpenStore(liveURL)
+	liveStore, err := openTestStore(t, liveURL)
 	if err != nil { t.Fatalf("open live source database: %v", err) }
 	defer liveStore.db.Close()
-	candidateStore, err := OpenStore(candidateURL)
+	candidateStore, err := openTestStore(t, candidateURL)
 	if err != nil { t.Fatalf("open restore candidate database: %v", err) }
 	defer candidateStore.db.Close()
 

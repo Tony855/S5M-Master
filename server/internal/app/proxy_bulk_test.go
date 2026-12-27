@@ -15,7 +15,7 @@ func seedBulkProxy(t *testing.T, store *Store, name string) int64 {
 }
 
 func TestDeleteProxiesDeletesSelectedRowsOnly(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-bulk-delete.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "proxy-bulk-delete.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 
@@ -35,7 +35,7 @@ func TestDeleteProxiesDeletesSelectedRowsOnly(t *testing.T) {
 
 
 func TestDeleteProxiesRollsBackWhenAnyProxyIsMissing(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-bulk-delete-rollback.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "proxy-bulk-delete-rollback.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 
@@ -49,7 +49,7 @@ func TestDeleteProxiesRollsBackWhenAnyProxyIsMissing(t *testing.T) {
 }
 
 func TestDeleteProxiesRejectsDuplicateIDsWithoutDeleting(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-bulk-delete-duplicate.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "proxy-bulk-delete-duplicate.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 
@@ -63,7 +63,7 @@ func TestDeleteProxiesRejectsDuplicateIDsWithoutDeleting(t *testing.T) {
 }
 
 func TestDeleteProxiesRejectsInvalidIDsBeforeMutation(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-bulk-delete-invalid.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "proxy-bulk-delete-invalid.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 
@@ -78,7 +78,7 @@ func TestDeleteProxiesRejectsInvalidIDsBeforeMutation(t *testing.T) {
 
 
 func TestUpdateProxyAndDeleteProxyRejectMissingIDs(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-crud-missing.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "proxy-crud-missing.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 
@@ -102,7 +102,7 @@ func TestUpdateProxyAndDeleteProxyRejectMissingIDs(t *testing.T) {
 
 
 func TestDeleteProxyContextHonorsCancellation(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-delete-cancel.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "proxy-delete-cancel.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 

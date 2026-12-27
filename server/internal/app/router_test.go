@@ -16,7 +16,7 @@ import (
 )
 
 func TestEnsureAdminRequiresExplicitPassword(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "admin-init.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "admin-init.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestEnsureAdminRequiresExplicitPassword(t *testing.T) {
 }
 
 func TestHealthChecksDatabaseReadiness(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "health.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "health.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -69,7 +69,7 @@ func TestHealthChecksDatabaseReadiness(t *testing.T) {
 }
 
 func TestRetryNodeConfigSyncReturnsSuccessWhenNoAuthorizedNodes(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "config-sync.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "config-sync.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestRetryNodeConfigSyncReturnsSuccessWhenNoAuthorizedNodes(t *testing.T) {
 }
 
 func TestBackupEndpointRequiresBearerAuthentication(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "backup-auth.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "backup-auth.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestBackupEndpointRequiresBearerAuthentication(t *testing.T) {
 
 func TestManagementEndpointsRequireAdminRole(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "role-auth.db")
-	store, err := OpenStore(dbPath)
+	store, err := openTestStore(t, dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -135,7 +135,7 @@ func TestManagementEndpointsRequireAdminRole(t *testing.T) {
 
 func TestOperatorCannotAccessAdministrativeRouteMatrix(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "role-matrix.db")
-	store, err := OpenStore(dbPath)
+	store, err := openTestStore(t, dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -180,7 +180,7 @@ func TestOperatorCannotAccessAdministrativeRouteMatrix(t *testing.T) {
 }
 
 func TestGlobalConfigEndpointsAreRemoved(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "removed-global-config.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "removed-global-config.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 	a := &App{store: store, jwtKey: []byte("test-signing-key")}
@@ -206,7 +206,7 @@ func TestGlobalConfigEndpointsAreRemoved(t *testing.T) {
 }
 
 func TestRemovedContainerManagementEndpointsReturnNotFound(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "removed-container-api.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "removed-container-api.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestRemovedContainerManagementEndpointsReturnNotFound(t *testing.T) {
 
 func TestDeleteMihomoTemplateVersionRequiresAdminRole(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "template-delete-auth.db")
-	store, err := OpenStore(dbPath)
+	store, err := openTestStore(t, dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -288,7 +288,7 @@ func TestEmbeddedAdminAssetsAreNotCachedAcrossDeployments(t *testing.T) {
 }
 
 func TestFaviconReturnsNoContentInsteadOfNotFound(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "favicon.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "favicon.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -304,7 +304,7 @@ func TestFaviconReturnsNoContentInsteadOfNotFound(t *testing.T) {
 }
 
 func TestAgentRuntimeEndpointsUseWebSocketOnly(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "runtime-routes.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "runtime-routes.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -392,7 +392,7 @@ func TestWithRecoverBoundsRequestBodyReadAndClearsDeadline(t *testing.T) {
 
 func TestPasswordChangeRevokesAllPreviouslyIssuedJWTs(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "password-revocation.db")
-	store, err := OpenStore(dbPath)
+	store, err := openTestStore(t, dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -442,7 +442,7 @@ func TestPasswordChangeRevokesAllPreviouslyIssuedJWTs(t *testing.T) {
 	if err := store.db.Close(); err != nil {
 		t.Fatalf("close store: %v", err)
 	}
-	store, err = OpenStore(dbPath)
+	store, err = openTestStore(t, dbPath)
 	if err != nil {
 		t.Fatalf("reopen store: %v", err)
 	}
@@ -475,7 +475,7 @@ func TestPasswordChangeRevokesAllPreviouslyIssuedJWTs(t *testing.T) {
 }
 
 func TestPasswordUpdateRejectsStaleVerifiedHash(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "password-race.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "password-race.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -497,7 +497,7 @@ func TestPasswordUpdateRejectsStaleVerifiedHash(t *testing.T) {
 
 
 func TestRestoredDatabaseInvalidatesOldSessionsAndPendingCommands(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "restore-security-state.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "restore-security-state.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}

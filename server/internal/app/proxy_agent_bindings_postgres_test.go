@@ -60,7 +60,7 @@ func TestPostgresProxyAgentBindingBatchConcurrency(t *testing.T) {
 	}()
 
 	appURL.Path = "/" + databaseName
-	store, err := OpenStore(appURL.String())
+	store, err := openTestStore(t, appURL.String())
 	if err != nil {
 		t.Fatalf("OpenStore on isolated PostgreSQL database: %v", err)
 	}
@@ -207,7 +207,7 @@ func TestPostgresProxyAgentBindingConcurrentRevokeReregister(t *testing.T) {
 	}()
 
 	appURL.Path = "/" + databaseName
-	store, err := OpenStore(appURL.String())
+	store, err := openTestStore(t, appURL.String())
 	if err != nil { t.Fatalf("OpenStore on isolated PostgreSQL database: %v", err) }
 	defer store.db.Close()
 
@@ -358,7 +358,7 @@ func TestPostgresAgentRevocationOutboxIsDurableAndTransactional(t *testing.T) {
 		_, _ = admin.ExecContext(cleanupCtx, "DROP DATABASE IF EXISTS "+quotedDatabase+" WITH (FORCE)")
 	}()
 	appURL.Path = "/" + databaseName
-	store, err := OpenStore(appURL.String())
+	store, err := openTestStore(t, appURL.String())
 	if err != nil { t.Fatalf("OpenStore on isolated PostgreSQL database: %v", err) }
 	defer store.db.Close()
 
@@ -478,7 +478,7 @@ func TestPostgresProxyGrantReplacementEmitsRevocationOutbox(t *testing.T) {
 		_, _ = admin.ExecContext(cleanupCtx, "DROP DATABASE IF EXISTS "+quotedDatabase+" WITH (FORCE)")
 	}()
 	appURL.Path = "/" + databaseName
-	store, err := OpenStore(appURL.String())
+	store, err := openTestStore(t, appURL.String())
 	if err != nil { t.Fatalf("OpenStore on isolated PostgreSQL database: %v", err) }
 	defer store.db.Close()
 
@@ -582,7 +582,7 @@ func TestPostgresProxyDeletionPersistsAgentRevocationOutbox(t *testing.T) {
 		_, _ = admin.ExecContext(cleanupCtx, "DROP DATABASE IF EXISTS "+quotedDatabase+" WITH (FORCE)")
 	}()
 	appURL.Path = "/" + databaseName
-	store, err := OpenStore(appURL.String())
+	store, err := openTestStore(t, appURL.String())
 	if err != nil {
 		t.Fatalf("OpenStore on isolated PostgreSQL database: %v", err)
 	}

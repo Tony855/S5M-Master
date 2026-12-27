@@ -11,7 +11,7 @@ func TestPrepareAgentApplySnapshotRequiresCompletedRegistration(t *testing.T) {
 	if strings.TrimSpace(os.Getenv("S5M_TEST_DATABASE_URL")) == "" {
 		t.Skip("requires isolated PostgreSQL test database")
 	}
-	store, err := OpenStore(t.TempDir())
+	store, err := openTestStore(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("open isolated PostgreSQL test database: %v", err)
 	}

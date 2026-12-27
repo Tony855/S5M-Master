@@ -271,7 +271,7 @@ func TestBrowserWebSocketConnectionSlotsAreBounded(t *testing.T) {
 }
 
 func TestBrowserWebSocketEndToEndPingSurvivesBlockedSessionLookup(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "browser-ws.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "browser-ws.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}

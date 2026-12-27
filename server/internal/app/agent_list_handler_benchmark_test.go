@@ -17,7 +17,7 @@ import (
 func BenchmarkAgentListHandler(b *testing.B) {
 	for _, fleetSize := range []int{100, 500, 1000} {
 		b.Run(fmt.Sprintf("agents_%d", fleetSize), func(b *testing.B) {
-			store, err := OpenStore(filepath.Join(b.TempDir(), "agent-list-benchmark.db"))
+			store, err := openTestStore(b, filepath.Join(b.TempDir(), "agent-list-benchmark.db"))
 			if err != nil {
 				b.Fatalf("OpenStore: %v", err)
 			}
