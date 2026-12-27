@@ -450,3 +450,14 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 既有测试 scripts/tests/server-installer-admin-credentials.sh 已覆盖 fresh database、已有用户、空用户表、数据库查询失败、PGPASSFILE 权限/清理及显式密码。该回归测试应能捕获本问题；必须等待该修复 SHA 对应 Installer Validation 结果确认。
 - 151683e 的语法修复 CI 尚未开始执行有效 job（对应 run 52130694784 当前 jobs 列表为空），不能作为通过证据。其后 2c11cad 是更新的代码 SHA，所有验证必须以最新提交为准。
 - 当前处理顺序：先收敛本项 Installer 验收；不要把脚本语法通过等同于凭据初始化逻辑通过；之后继续 PostgreSQL 恢复故障注入与 WebSocket 生产链路审计。
+
+
+### 3.28 凭据初始化异常输出回归用例修正（已提交，最新 SHA CI 待验证）
+
+- 继续检查 3.27 新增的 malformed database output 测试时，发现测试 mock 的 printf 格式字符串把换行写成了字面量 `\\n`，并未真正向标准输出追加第二行。旧用例虽然会因单行内容不符合预期而失败关闭，但没有准确模拟“两行后再出现第三行”的异常输出场景。
+- 已修正为真实换行输出，使 mock 在 `false/false` 状态后追加独立第三行；`ensure_admin_credentials` 的 `mapfile` 行数检查应拒绝该状态，且不得生成凭据文件。
+- 修复提交：`2ac969eca68b1d5248dbe1562d6f4bdcd09849a0`。
+- 该 SHA 自动触发 Installer Validation run `52131334345` 与 S5M-Server CI run `52131334330`；本次台帐更新时两者均 pending，尚无通过结论。此前 `f19078f` Installer Validation `52131024132` 仍在运行，但不覆盖本次最新测试修正。
+- 当前 `dev` 相对 `main` ahead 99 / behind 1；未合并、未部署。
+- Agent 标准与 RouterOS 镜像构建验证 run `52130923802` 成功；Agent runtime 与两种镜像验证 job 均 success，Stage、Promote、Release 和离线归档发布 job 均 skipped，未发布镜像或 Release。
+- 本项只修正回归测试夹具，不代表凭据初始化逻辑已经通过；必须以 `2ac969e` 对应 CI 的实际结果销项。
