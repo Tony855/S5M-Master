@@ -616,57 +616,75 @@ func TestRollbackNodeTemplateRollsBackConfigAndGenerationWhenBindingWriteFails(t
 }
 
 // TestRollbackNodeTemplateRejectsRuntimeCapabilityChangedAfterCandidateBuild
-// mutates the trusted runtime snapshot from inside the Apply transaction,
-// after candidate construction but before the transaction recheck.
+// changes the trusted runtime snapshot after candidate construction and before
+// the SERIALIZABLE transaction rechecks it.
 func TestRollbackNodeTemplateRejectsRuntimeCapabilityChangedAfterCandidateBuild(t *testing.T) {
 	a, cleanup := newTemplateRollbackTestApp(t)
 	defer cleanup()
 	seedTemplateRollback(t, a, true)
 
-	if _, err := a.store.db.Exec(`
-		CREATE FUNCTION mutate_rollback_runtime_snapshot() RETURNS trigger AS $$
-		BEGIN
-			UPDATE settings
-			SET value = value || ' '
-			WHERE key = 'agent_status_node-a';
-			RETURN NEW;
-		END;
-		$$ LANGUAGE plpgsql
-	`); err != nil {
-		t.Fatalf("create runtime snapshot mutation function: %v", err)
+	a.afterRollbackCandidateBuilt = func(ctx context.Context, machineCode string) error {
+		_, err := a.store.db.ExecContext(ctx,
+			"UPDATE settings SET value=value || ' ' WHERE key=$1", "agent_status_"+machineCode)
+		return err
 	}
-	if _, err := a.store.db.Exec(`
-		CREATE TRIGGER mutate_rollback_runtime_snapshot
-		AFTER INSERT ON agent_apply_transactions
-		FOR EACH ROW EXECUTE FUNCTION mutate_rollback_runtime_snapshot()
-	`); err != nil {
-		t.Fatalf("create runtime snapshot mutation trigger: %v", err)
-	}
-	defer func() {
-		_, _ = a.store.db.Exec("DROP TRIGGER IF EXISTS mutate_rollback_runtime_snapshot ON agent_apply_transactions")
-		_, _ = a.store.db.Exec("DROP FUNCTION IF EXISTS mutate_rollback_runtime_snapshot()")
-	}()
-
 	rec := callRollbackNodeTemplate(a)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("rollback status=%d, want 409; body=%s", rec.Code, rec.Body.String())
 	}
+	assertRollbackStateUnchanged(t, a, "runtime capability race")
+}
+
+// TestRollbackNodeTemplateRejectsAuthorizationRevisionChangedAfterCandidateBuild
+// advances the durable authorization revision after candidate construction.
+// The Apply snapshot fence must reject the stale candidate without side effects.
+func TestRollbackNodeTemplateRejectsAuthorizationRevisionChangedAfterCandidateBuild(t *testing.T) {
+	a, cleanup := newTemplateRollbackTestApp(t)
+	defer cleanup()
+	seedTemplateRollback(t, a, true)
+
+	a.afterRollbackCandidateBuilt = func(ctx context.Context, machineCode string) error {
+		result, err := a.store.db.ExecContext(ctx,
+			"UPDATE agent_identities SET authorization_revision=authorization_revision+1 WHERE machine_code=$1 AND registered_at IS NOT NULL",
+			machineCode)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil {
+			return err
+		} else if n != 1 {
+			return fmt.Errorf("authorization revision update affected %d rows, want 1", n)
+		}
+		return nil
+	}
+	rec := callRollbackNodeTemplate(a)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("rollback status=%d, want 409; body=%s", rec.Code, rec.Body.String())
+	}
+	assertRollbackStateUnchanged(t, a, "authorization revision race")
+}
+
+func assertRollbackStateUnchanged(t *testing.T, a *App, scenario string) {
+	t.Helper()
 	var yaml string
 	if err := a.store.db.QueryRow("SELECT yaml_text FROM node_configs WHERE machine_code='node-a'").Scan(&yaml); err != nil {
-		t.Fatalf("read current config: %v", err)
+		t.Fatalf("%s: read current config: %v", scenario, err)
 	}
-	var historyCount, generationCount int
+	var historyCount, generationCount, bindingCount int
 	if err := a.store.db.QueryRow("SELECT COUNT(*) FROM node_template_history WHERE machine_code='node-a'").Scan(&historyCount); err != nil {
-		t.Fatalf("count history: %v", err)
+		t.Fatalf("%s: count history: %v", scenario, err)
 	}
 	if err := a.store.db.QueryRow(`
 		SELECT COUNT(*) FROM agent_apply_transactions
 		WHERE agent_id=(SELECT agent_id FROM agent_identities WHERE machine_code='node-a')
 	`).Scan(&generationCount); err != nil {
-		t.Fatalf("count generations: %v", err)
+		t.Fatalf("%s: count generations: %v", scenario, err)
 	}
-	if yaml != "current-yaml" || historyCount != 1 || generationCount != 0 {
-		t.Fatalf("runtime capability race left partial state: yaml=%q history=%d generations=%d", yaml, historyCount, generationCount)
+	if err := a.store.db.QueryRow("SELECT COUNT(*) FROM node_template_bindings WHERE machine_code='node-a'").Scan(&bindingCount); err != nil {
+		t.Fatalf("%s: count bindings: %v", scenario, err)
+	}
+	if yaml != "current-yaml" || historyCount != 1 || generationCount != 0 || bindingCount != 0 {
+		t.Fatalf("%s left partial state: yaml=%q history=%d generations=%d bindings=%d", scenario, yaml, historyCount, generationCount, bindingCount)
 	}
 }
 
