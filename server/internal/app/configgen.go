@@ -40,10 +40,7 @@ dns:
     fake-ip-filter:
         - '*.lan'
         - '*.local'
-        - 'v2net.cc'
-        - '*.v2net.cc'
         - '+.v2net.cc'
-        - 'bind.v2net.cc'
         - 'geosite:private'
     default-nameserver:
         - tls://223.5.5.5
