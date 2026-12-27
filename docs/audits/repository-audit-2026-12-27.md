@@ -537,3 +537,12 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 本修复仅针对日志中已证实的失败根因；必须以本提交新 SHA 的 S5M-Server CI 和 Installer Validation 重新验证。未将旧 SHA 的任何成功结果挪作本次验证。
 - 本轮 `542d57f` 的 Agent Runtime、标准镜像和 RouterOS 镜像验证 job 已成功；发布/暂存/晋级/Release 全部 skipped，未发布镜像。
 - 不部署、不操作真实 Agent、不合并 main。
+
+
+### 3.35 Browser WebSocket 断开时 RPC 取消回归覆盖（已提交，最新 SHA CI 待验证）
+
+- 在现有 runBrowserRPCWorker 执行模型基础上补充断连回归测试：模拟一个正在执行、会等待请求 context 取消的只读 handler；随后向同一连接队列加入写操作，再取消浏览器连接 context。
+- 测试验证断连会取消正在执行 handler 的 context、使 per-connection worker 退出、阻止队列中的写操作启动，并在 handler 合作退出后释放全局 RPC slot。
+- 新增测试 TestBrowserRPCDisconnectCancelsHandlerAndQueuedWrites，提交 a6cd2819baa304cdb918967156013b3402fcc85f。
+- 本用例只覆盖 handler 遵守 context 取消时的断连路径；不能证明忽略 context 的永久阻塞 handler 可被 Go 强制终止。当前设计仍会保留全局 slot/顺序屏障直到 handler 真正退出，以防超时后并发执行另一项写操作；永久阻塞 handler 的资源隔离/熔断策略仍需单独评估。
+- 必须以包含该测试的最新 dev SHA 对应 CI 结果验收；不复用 b620dd2 的旧 SHA 成功结果。未部署、未发布镜像、未操作真实 Agent，未合并 main。
