@@ -230,6 +230,7 @@ func (a *App) rollbackMihomoTemplateProfile(ctx context.Context, machineCode str
 	var historyID int64
 	var previousYAML, previousSource, previousTemplateID string
 	var previousVersion int
+	historyVersion := 0
 	err = a.store.db.QueryRowContext(ctx, `
 		SELECT id, previous_yaml, previous_template_version,
 		       COALESCE(previous_source,'independent'),
@@ -249,6 +250,7 @@ func (a *App) rollbackMihomoTemplateProfile(ctx context.Context, machineCode str
 		return nil, fmt.Errorf("历史配置内容为空，拒绝恢复")
 	}
 
+	historyVersion = previousVersion
 	previousSource = strings.TrimSpace(previousSource)
 	if previousSource == "" {
 		previousSource = "independent"
@@ -392,7 +394,7 @@ func (a *App) rollbackMihomoTemplateProfile(ctx context.Context, machineCode str
 	}
 	if lockedYAML != previousYAML || lockedVersionNumber != previousVersion ||
 		strings.TrimSpace(lockedSource) != previousSource ||
-		strings.TrimSpace(lockedTemplateID) != previousTemplateID {
+		strings.TrimSpace(lockedTemplateID) != previousTemplateID || lockedVersionNumber != historyVersion {
 		return nil, fmt.Errorf("待恢复的历史配置在回滚期间发生变化，请重新加载后重试")
 	}
 
@@ -428,7 +430,7 @@ func (a *App) rollbackMihomoTemplateProfile(ctx context.Context, machineCode str
 			previous_source, previous_template_id, created_at
 		) VALUES($1,$2,$3,$4,$5,CURRENT_TIMESTAMP)
 	`, machineCode, currentYAML, currentVersion, currentSource,
-		nullableTemplateIDForProfile(currentSource, currentTemplateID)); err != nil {
+		nullableTemplateID(currentSource, currentTemplateID)); err != nil {
 		return nil, fmt.Errorf("保存回滚前配置历史失败: %w", err)
 	}
 
@@ -440,8 +442,11 @@ func (a *App) rollbackMihomoTemplateProfile(ctx context.Context, machineCode str
 		return nil, fmt.Errorf("保存回滚候选配置失败: %w", err)
 	}
 	updated, err := result.RowsAffected()
-	if err != nil || updated != 1 {
+	if err != nil {
 		return nil, fmt.Errorf("确认回滚候选配置写入失败: %w", err)
+	}
+	if updated != 1 {
+		return nil, fmt.Errorf("Agent 当前配置已变化，回滚操作已取消")
 	}
 
 	if previousSource == "template" {
