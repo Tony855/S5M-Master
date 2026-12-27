@@ -191,3 +191,50 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - [ ] 等待用户明确授权后执行 HTML/CSS/JS 表现层批量重构。
 
 **状态：CSS 级联矩阵第一版完成；未修改任何前端业务代码。**
+
+
+## 第四轮集中批次：属性级级联复核与 CI 结果（2026-12-27）
+
+### 复核基线
+
+- CSS 文件 SHA：app.css `6bd71576c40ff657e427b19a464921a11a21c8df`；admin-theme.css `1c01a07d8ad0a90e205d4002de80ff093d751606`。
+- HTML 样式顺序仍为 Element Plus → app.css → admin-theme.css。以下判断基于当前源文件声明和加载顺序，不等同于浏览器 computed style。
+- app.css 静态规则约 624 条，admin-theme.css 约 329 条。按完整选择器字符串统计的重复数：app.css：`.instance-row` 8、`.main` 6、`.card-panel` 6、`.aside` 5、`.top-bar` 5、`.instance-list` 5、`.instance-actions` 4、`.group-tab` 2；admin-theme.css：`.main` 3、`.top-bar` 3、`.group-tab` 3、`.instance-actions` 3、`.agent-detail-sections` 3、`.aside` 2、`.card-panel` 2、`.instance-list` 1、`.instance-row` 1。逗号组合选择器单独计数，不拆成多个简单选择器。
+
+### 属性级覆盖核对（当前可确认范围）
+
+| 组件 | app.css 声明职责 | admin-theme.css 后置覆盖/断点行为 | 处理结论 |
+|---|---|---|---|
+| `.main` | 基础 `min-width/flex/padding/overflow:auto`；窄屏多处重写宽度、内边距、横纵溢出和高度 | 桌面重置 padding/background；移动端重设 width/min-width/flex/padding | 必须先决定唯一滚动容器。保留移动端 `overflow-x:hidden/overflow-y:visible` 和安全区内边距的意图，统一规则前需浏览器验证滚动行为 |
+| `.aside` | 桌面 244px；≤1100px 218px；≤760px 全宽、纵向壳层 | 后置桌面 236px；≤760px 再设全宽和 `flex:0 0 auto!important` | 同优先级 important 的后置宽度声明会覆盖前值；断点下仍有多个结构规则，整理时明确桌面/移动两个模式 |
+| `.top-bar` | 初始右对齐；后续改为左右分布、64px 最小高度、背景/边框/阴影；多个窄屏间距修正 | 后置统一边框、背景、圆角、padding；≤760px 调整 margin/padding/gap | 结构、表面和断点分层；避免把主题背景/阴影硬编码进结构规则 |
+| `.card-panel` | 基础 padding 22px；移动 15px；后续刷新覆盖到 24/15/13px 等 | 后置统一 21px；≤760px 15px | padding 是明显的历史追加覆盖点；需按页面密度统一 token，不可机械选最后一个值 |
+| `.instance-row` | 从早期简单卡片演进到 flex 卡片、间距/边框/hover，再有多轮移动端与兼容规则 | 后置改为三列 grid；≤980px 两列并将操作区换行；≤760px 单列、操作区两列网格 | 以设备管理真实 DOM 为准，保留 980/760 两级布局语义；避免 app.css 旧卡片规则与主题 grid 规则互相覆盖 |
+| `.instance-list` | 基础双列；窄屏单列；后续又有 gap/min-width 和设备卡片双列规则 | 后置定义 grid/gap，具体列数由组件/断点规则补充 | 列数需由一个明确断点矩阵控制，不能让不同页面共用同名选择器却承担不同列布局 |
+| `.group-tab` | 基础尺寸、背景、hover/active/danger/success 色彩 | 后置主题 token 色彩、边框和尺寸；≤760px 及更窄断点继续缩小 | 状态颜色统一走主题 token；状态选择器需独立保留，避免 active/danger/success 被基础规则覆盖 |
+| `.instance-actions` | 早期 flex 换行，后续 grid 双列等 | 后置桌面纵向按钮；≤980px 横向换行；≤760px 两列 grid | 这是有意的布局切换，不是简单重复；统一断点后应以触屏可用性和按钮数量验收 |
+| `.agent-detail-sections` | app.css 无同名基础规则 | theme CSS 桌面双列、≤1100px 仍双列、≤760px 单列 | 保留平板双列、手机单列；核对 760px 边界与容器宽度，不再添加重复规则 |
+
+### 当前确定的重构风险与优先级
+
+1. **P0：滚动与视口** — `.main`、`.layout`、`html/body/#app` 的 overflow、height、min-height 和 safe-area 规则交错，优先做滚动容器矩阵和真实设备验证。
+2. **P1：设备卡片结构** — `.instance-row/.instance-list/.instance-actions` 存在旧结构与新 grid 结构并存，先以实际 DOM 和断点行为建立单一布局来源。
+3. **P1：主题表面与组件间距** — `.aside/.top-bar/.card-panel/.group-tab` 的固定颜色、padding 与主题 token 混用；结构与主题职责应分离。
+4. **P2：设备详情断点** — `.agent-detail-sections` 规则较集中，主要核验 1100px/760px 行为和移动端单列。
+
+### 自动化 CI 状态
+
+- Installer Validation run `52112719346` 已完成；Agent runtime、Native S5M-Server installer、Local PostgreSQL 17 test runner 三个 jobs 全部 success。
+- 该 run 对应提交 `f1a01d9f9b33948b49da54bb54f709ee347668f6`。随后提交 `c5a8d22743fc7f902b42ce723ddf87cb215caae5` 仅新增本台账文档；截至本次查询，没有发现该 docs-only SHA 对应的新 workflow run。不得将前一 SHA 的 CI 结果伪称为新 SHA 的独立验证。
+- Run 链接：https://github.com/Tony855/S5M-Master/actions/runs/52112719346
+
+### 本轮状态
+
+- [x] 对主要重复选择器完成属性职责和后置覆盖行为的第二轮静态核对。
+- [x] 明确 `.main` 滚动、设备卡片 grid、主题 token 和断点切换的重构优先级。
+- [x] 复核上一台账提交触发的 Installer Validation，三个 jobs 全部成功。
+- [ ] 为所有 CSS 重复规则建立完整逐属性 source-order/媒体条件表（当前矩阵覆盖主要高风险选择器，尚非全量）。
+- [ ] 浏览器 computed-style、滚动/触控验收、Performance trace、网络瀑布图及不同设备规模基准。
+- [ ] 用户明确授权后，执行六页面 HTML/CSS/JS 统一表现层重构和全量回归。
+
+**状态：主要高风险选择器属性级复核完成；完整 CSS 全量矩阵、浏览器性能实测及授权后的视觉实现仍未完成。**
