@@ -32,6 +32,23 @@ printf "%s  %s\n" "$GEOSITE_SHA256" "$TMP/geosite.dat" | sha256sum --check --sta
 "$TMP/mihomo" -v | grep -Fq "$MIHOMO_VERSION"
 (
   cd "$ROOT/server"
-  S5M_MIHOMO_BIN="$TMP/mihomo" S5M_GEOSITE_DAT="$TMP/geosite.dat" go test ./internal/app \
-    -run '^TestMihomoDNSCoreIntegration$' -count=1 -v
+  GO_BIN="$(command -v go)"
+  if [[ "${S5M_REQUIRE_TUN:-0}" == "1" ]]; then
+    [[ -c /dev/net/tun ]] || { echo "S5M_REQUIRE_TUN=1 but /dev/net/tun is unavailable" >&2; exit 2; }
+    if [[ $EUID -eq 0 ]]; then
+      S5M_TEST_TUN=1 S5M_MIHOMO_BIN="$TMP/mihomo" S5M_GEOSITE_DAT="$TMP/geosite.dat" "$GO_BIN" test ./internal/app -run '^TestMihomoDNSCoreIntegration
+)
+ -count=1 -v
+    else
+      sudo -n env "PATH=$PATH" "GOROOT=$(go env GOROOT)" "GOPATH=$(go env GOPATH)" "GOMODCACHE=$(go env GOMODCACHE)" \
+        S5M_TEST_TUN=1 S5M_MIHOMO_BIN="$TMP/mihomo" S5M_GEOSITE_DAT="$TMP/geosite.dat" "$GO_BIN" test ./internal/app -run '^TestMihomoDNSCoreIntegration
+)
+ -count=1 -v
+    fi
+  else
+    S5M_MIHOMO_BIN="$TMP/mihomo" S5M_GEOSITE_DAT="$TMP/geosite.dat" "$GO_BIN" test ./internal/app \
+      -run '^TestMihomoDNSCoreIntegration
+)
+ -count=1 -v
+  fi
 )
