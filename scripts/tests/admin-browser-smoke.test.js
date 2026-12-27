@@ -346,6 +346,23 @@ function rpcData(type) {
               }
             }
 
+
+            if (item.key === 'proxies') {
+              const groupTabLayout = await page.locator('.group-tab').first().evaluate(element => ({
+                minHeight: getComputedStyle(element).minHeight,
+                height: Math.round(element.getBoundingClientRect().height),
+                display: getComputedStyle(element).display,
+                flexWrap: getComputedStyle(element.parentElement).flexWrap
+              }));
+              assert.equal(groupTabLayout.minHeight, '40px',
+                viewport.name + '/' + theme + ': proxy group filters must retain 40px touch targets after theme styles load');
+              assert.ok(groupTabLayout.height >= 40,
+                viewport.name + '/' + theme + ': proxy group filter rendered height must be at least 40px');
+              assert.equal(groupTabLayout.flexWrap, 'wrap',
+                viewport.name + '/' + theme + ': proxy group filters must wrap instead of overflowing narrow viewports');
+            }
+
+
             if (item.key === 'system') {
               const backupLayout = await page.locator('.backup-actions').evaluate(element => {
                 const button = element.querySelector('.el-button');
