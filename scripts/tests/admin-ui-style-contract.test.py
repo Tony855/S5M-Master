@@ -136,6 +136,12 @@ assert 'role="group" aria-label="节点配置保存与策略复核操作"' in ht
 assert 'role="group" aria-label="SmartDNS 配置操作"' not in html, "obsolete SmartDNS actions must be removed"
 assert '@media(max-width:600px)' in css and '.config-node-selector{display:grid!important' in css, "node selector must stack on mobile"
 assert '@media(max-width:600px)' in css and '.node-config-actions{display:grid!important' in css, "node config actions must stack on mobile"
+assert '.config-node-selector{display:flex;gap:10px;align-items:center;flex-wrap:wrap}' in css, "desktop configuration target selector must remain horizontal"
+assert '.config-node-select{flex:1 1 240px;min-width:240px}' in css, "desktop configuration target select must retain its readable minimum width"
+assert '.node-config-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:14px 0}' in css, "desktop configuration toolbar must remain horizontal"
+assert '.node-config-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:16px}' in css, "desktop configuration actions must remain horizontal"
+assert re.search(r"@media\\(max-width:600px\\)\\{[^}]*\\.config-node-selector\\{display:grid!important", css), "mobile configuration selector override must remain breakpoint-scoped"
+assert re.search(r"@media\\(max-width:600px\\)\\{[^}]*\\.node-config-actions\\{display:grid!important", css), "mobile configuration action stacking must remain breakpoint-scoped"
 toolbar_button_rules = re.findall(r"\.node-config-toolbar>\.el-button\s*\{([^}]*)\}", css)
 assert len(toolbar_button_rules) == 2, "node config toolbar must keep one base mobile sizing rule and one later width-only override"
 assert sum("min-height:40px" in rule for rule in toolbar_button_rules) == 1, "node config toolbar min-height must not be redundantly redeclared"
