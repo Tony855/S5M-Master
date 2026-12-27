@@ -2229,7 +2229,7 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 
 - Installer Validation run `52103152571` 已完成且 conclusion=`success`，对应 workflow 路径补强提交 `739d170a3a5432b3d4975cc837d8d78879c80278`。三个 job——local PostgreSQL 17 test runner、S5M-Agent runtime、native S5M-Server installer——全部 completed/success。此前因测试字符串转义失败的修复回归，以及 workflow 自身变更触发的验证现已全部闭合。
 - 修复代码 SHA `221d65ba0881fb89bfde497f54227f691b674d1a` 的 Installer Validation run `52103129449` 与 Server CI run `52103129447` 均已通过；workflow 补强 SHA `739d170a3a5432b3d4975cc837d8d78879c80278` 的 Installer Validation run `52103152571` 也已通过。Server CI 覆盖 PostgreSQL 17 全量测试、Vet、管理后台 JS syntax/contract checks 与 Server build；Installer Validation 覆盖 Agent runtime、原生安装器和本地 PostgreSQL 17 runner。
-- 当前 `dev` HEAD 为文档提交 `9b515f278fb39ca90c7b88d7157cbbef23ef4968`；该提交只修改本台账文件，不包含业务代码变更。修复代码与工作流触发规则均已由各自对应 SHA 的 CI 验证；docs-only 台账提交不触发受路径过滤的生产 CI。
+- 修复代码与工作流触发规则均已由各自对应 SHA 的 CI 验证；本节写入前的 `dev` HEAD `9b515f278fb39ca90c7b88d7157cbbef23ef4968` 仅含台账文档更新。本节台账提交 `1e2c9a5629fe9972c8b43c07aee1f3c77ec542a1` 同样只修改本文件，不包含业务代码变更；docs-only 台账提交不触发受路径过滤的生产 CI。
 - 本轮再次尝试读取连接浏览器标签页，仍因 originating browser context 不可用而失败。管理后台真实页面交互、模板切换、移动端布局与刷新竞态仍未验收；跨公网/反向代理 WebSocket 长连接 soak test 仍未执行。两项必须在真实浏览器/网络环境可用后实测，不能用静态测试或 CI 替代。
 - 自动化代码验收方面，D2 Rollback V2、D3 Profile REST/批量 Apply/回滚、Server/Agent CI、Agent 标准版与 RouterOS AMD64/ARM64 镜像构建（仅构建、不推送）、生产 Go/runtime SmartDNS 定向扫描及 Installer/Nginx WebSocket 代理契约验证均已完成。当前不再重复审计这些已关闭项目，也不新增功能堆叠。
 - 当前按计划工作项估算整体进度约 90%（不是 CI 通过率）：自动化代码与构建验收已闭合；剩余约 10% 主要是浏览器真实交互/移动端回归、跨公网与反向代理 WebSocket 实测，以及上述实测完成后的最终结项复核。真实 Agent 设备验收未获授权，继续不执行。
