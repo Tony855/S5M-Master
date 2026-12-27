@@ -7,6 +7,7 @@ on:
       - "server/internal/app/configgen_test.go"
       - "server/internal/app/mihomo_dns_integration_test.go"
       - "server/internal/mihomodns/**"
+      - "docs/agent-control-plane-dns-resolution-and-egress-plan.md"
       - "agent/default-config.yaml"
       - "agent/default-config-routeros.yaml"
       - "scripts/tests/mihomo-dns-core-integration.sh"
