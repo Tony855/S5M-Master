@@ -297,13 +297,6 @@ createApp({
     const configTunEnabled = ref(false);
     const configDnsEnabled = ref(false);
     const configIpv6Enabled = ref(true);
-    const defaultConfigDnsNameservers = [
-      'https://cloudflare-dns.com/dns-query',
-      'https://dns.google/dns-query',
-      'https://dns.quad9.net/dns-query'
-    ];
-    const defaultConfigDnsNameserversText = defaultConfigDnsNameservers.join('\n');
-    const configDnsNameservers = ref(defaultConfigDnsNameserversText);
     const selectedConfigNode = ref('');
     const savingConfig = ref(false);
     watch(selectedConfigNode, (code) => {
@@ -352,6 +345,12 @@ createApp({
     const loadingSystemLogs = ref(false);
     let systemLogsReloadQueued = false;
     const restoringBackup = ref(false);
+    const dnsBootstrapResolversText = ref('');
+    const dnsDefaultResolversText = ref('');
+    const dnsSettingsLoading = ref(false);
+    const dnsSettingsSaving = ref(false);
+    const dnsSettingsLoadError = ref('');
+    let dnsSettingsLoadGeneration = 0;
 
     const templateDraftYaml = ref('');
     const templateSavedYaml = ref('');
@@ -857,7 +856,7 @@ createApp({
           if (page.value === 'instances') { loadAgentsData(); loadProxies(); }
           if (page.value === 'config') loadAgentsData();
           if (page.value === 'templates') loadMihomoTemplate();
-          if (page.value === 'system') loadSystemLogs();
+          if (page.value === 'system') { loadSystemLogs(); loadDnsSettings(); }
         };
         socket.onmessage = (event) => {
           if (generation !== browserEventsGeneration || browserEventsStopped || !token.value || browserEventsSocket !== socket) return;
@@ -1184,7 +1183,7 @@ createApp({
       if (v === 'instances') { loadAgentsData(); loadProxies(); }
       if (v === 'config') loadAgentsData();
       if (v === 'templates') loadMihomoTemplate();
-      if (v === 'system') loadSystemLogs();
+      if (v === 'system') { loadSystemLogs(); loadDnsSettings(); }
     };
 
     const loadOverview = async () => {
@@ -1251,6 +1250,55 @@ createApp({
           systemLogsReloadQueued = false;
           Promise.resolve().then(() => loadSystemLogs());
         }
+      }
+    };
+
+    const loadDnsSettings = async () => {
+      if (dnsSettingsLoading.value) return;
+      const generation = ++dnsSettingsLoadGeneration;
+      dnsSettingsLoading.value = true;
+      dnsSettingsLoadError.value = '';
+      try {
+        const result = await sendBrowserWSControl({ type: 'settings.get' });
+        const data = result.data || result;
+        if (!data || typeof data !== 'object' || Array.isArray(data) ||
+            typeof data.bootstrap_dns !== 'string' || typeof data.mihomo_dns_nameservers !== 'string') {
+          throw new Error('服务器返回的主控 DNS 设置格式无效');
+        }
+        if (generation !== dnsSettingsLoadGeneration) return;
+        dnsBootstrapResolversText.value = data.bootstrap_dns;
+        dnsDefaultResolversText.value = data.mihomo_dns_nameservers;
+      } catch (e) {
+        if (generation === dnsSettingsLoadGeneration) {
+          dnsSettingsLoadError.value = e.message || '读取主控 DNS 设置失败';
+          showMsg(dnsSettingsLoadError.value, 'error');
+        }
+      } finally {
+        if (generation === dnsSettingsLoadGeneration) dnsSettingsLoading.value = false;
+      }
+    };
+
+    const saveDnsSettings = async () => {
+      if (dnsSettingsSaving.value || dnsSettingsLoading.value) return;
+      dnsSettingsSaving.value = true;
+      dnsSettingsLoadError.value = '';
+      try {
+        const response = await api('/api/v1/settings', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            bootstrap_dns: dnsBootstrapResolversText.value,
+            mihomo_dns_nameservers: dnsDefaultResolversText.value
+          })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || '保存主控 DNS 设置失败');
+        showMsg(data.message || '主控 DNS 设置已保存；受影响设备需要管理员复核并单独 Apply', 'success');
+        await loadDnsSettings();
+      } catch (e) {
+        showMsg(e.message || '保存主控 DNS 设置失败', 'error');
+      } finally {
+        dnsSettingsSaving.value = false;
       }
     };
 
@@ -2452,79 +2500,6 @@ createApp({
     // Parse only the simple scalar flow-sequence form used by Mihomo nameserver.
     // Nested collections/tags are intentionally rejected instead of being rewritten
     // by this lightweight editor.
-    const parseYamlFlowSequence = value => {
-      const source = String(value || '').trim();
-      if (!source.startsWith('[') || !source.endsWith(']')) return null;
-      const body = source.slice(1, -1);
-      const items = [];
-      let token = '', quote = '', escaped = false;
-      const push = () => {
-        const raw = token.trim();
-        if (!raw) {
-          if (items.length || body.trim()) throw new Error('DNS nameserver 行内列表包含空项目');
-          return;
-        }
-        if (raw.startsWith('[') || raw.startsWith('{') || raw.endsWith(']') || raw.endsWith('}')) {
-          throw new Error('DNS nameserver 行内列表只支持简单字符串项目；请改用逐行列表');
-        }
-        if (raw.startsWith('"')) {
-          try { items.push(JSON.parse(raw)); } catch (_) { throw new Error('DNS nameserver 行内列表的双引号字符串格式无效'); }
-        } else if (raw.startsWith("'")) {
-          if (raw.length < 2 || !raw.endsWith("'")) throw new Error('DNS nameserver 行内列表的单引号字符串未闭合');
-          items.push(raw.slice(1, -1).replace(/''/g, "'"));
-        } else {
-          if (raw.includes('"') || raw.includes("'")) throw new Error('DNS nameserver 行内列表的引号格式无效');
-          items.push(raw);
-        }
-        token = '';
-      };
-      for (let i = 0; i < body.length; i++) {
-        const ch = body[i];
-        if (quote === '"') {
-          token += ch;
-          if (escaped) escaped = false;
-          else if (ch === '\\') escaped = true;
-          else if (ch === '"') quote = '';
-          continue;
-        }
-        if (quote === "'") {
-          token += ch;
-          if (ch === "'" && body[i + 1] === "'") token += body[++i];
-          else if (ch === "'") quote = '';
-          continue;
-        }
-        if (ch === '"' || ch === "'") { quote = ch; token += ch; continue; }
-        if (ch === '[' || ch === ']' || ch === '{' || ch === '}') {
-          throw new Error('DNS nameserver 行内列表不支持嵌套结构；请改用逐行列表');
-        }
-        if (ch === ',') { push(); continue; }
-        token += ch;
-      }
-      if (quote) throw new Error('DNS nameserver 行内列表存在未闭合引号');
-      if (token.trim() || body.trim()) push();
-      return items;
-    };
-    const yamlInlineCommentIndex = line => {
-      const source = String(line || '');
-      let quote = '', escaped = false;
-      for (let i = 0; i < source.length; i++) {
-        const ch = source[i];
-        if (quote === '"') {
-          if (escaped) escaped = false;
-          else if (ch === '\\') escaped = true;
-          else if (ch === '"') quote = '';
-          continue;
-        }
-        if (quote === "'") {
-          if (ch === "'" && source[i + 1] === "'") i++;
-          else if (ch === "'") quote = '';
-          continue;
-        }
-        if (ch === '"' || ch === "'") quote = ch;
-        else if (ch === '#' && (i === 0 || /\s/.test(source[i - 1]))) return i;
-      }
-      return -1;
-    };
     const yamlSectionBounds = (lines, section) => {
       const start = lines.findIndex(line => new RegExp('^' + section + ':\\s*(?:#.*)?$').test(line));
       if (start < 0) return null;
@@ -2614,39 +2589,11 @@ createApp({
       configIpv6Enabled.value = ipv6Value === '' ? true : isYamlEnabled(ipv6Value);
       configTunEnabled.value = isYamlEnabled(readYamlScalar(configYaml.value, 'tun', 'enable'));
       configDnsEnabled.value = isYamlEnabled(readYamlScalar(configYaml.value, 'dns', 'enable'));
-      const lines = String(configYaml.value || '').split(/\r?\n/), bounds = yamlSectionBounds(lines, 'dns');
-      if (!bounds) { configDnsNameservers.value = defaultConfigDnsNameserversText; return; }
-      const child = findYamlChild(lines, bounds, 'nameserver');
-      if (child.index < 0) { configDnsNameservers.value = defaultConfigDnsNameserversText; return; }
-      const rawLine = lines[child.index];
-      const trimmedLine = rawLine.trim();
-      const commentAt = yamlInlineCommentIndex(trimmedLine);
-      const rawValue = trimmedLine.slice('nameserver:'.length, commentAt < 0 ? undefined : commentAt).trim();
-      if (rawValue.startsWith('[')) {
-        try {
-          const values = parseYamlFlowSequence(rawValue) || [];
-          configDnsNameservers.value = values.length === 1 && values[0] === 'rcode://refused'
-            ? defaultConfigDnsNameserversText
-            : (values.length ? values.join('\n') : defaultConfigDnsNameserversText);
-        } catch (_) { configDnsNameservers.value = defaultConfigDnsNameserversText; }
-        return;
-      }
-      const values = [];
-      for (let i = child.index + 1; i < bounds.end; i++) {
-        const line = lines[i];
-        if (!line.trim() || /^\s*#/.test(line)) continue;
-        if (yamlIndent(line) <= child.indent) break;
-        const match = line.trim().match(/^-[ \t]*(.*)$/);
-        if (match) values.push(match[1].replace(/^['"]|['"]$/g, '').trim());
-      }
-      configDnsNameservers.value = values.length === 1 && values[0] === 'rcode://refused'
-        ? defaultConfigDnsNameserversText
-        : (values.length ? values.join('\n') : defaultConfigDnsNameserversText);
     };
     const applyConfigQuickSettings = () => {
       if (!selectedConfigNode.value) return showMsg('请先选择节点', 'warning');
       try {
-        let lines = String(configYaml.value || '').split(/\r?\n/);
+        const lines = String(configYaml.value || '').split(/\r?\n/);
         assertUniqueYamlSections(lines, ['tun', 'dns']);
         let yaml = setYamlRootScalar(lines.join('\n'), 'ipv6', configIpv6Enabled.value ? 'true' : 'false');
         yaml = setYamlScalar(yaml, 'tun', 'enable', configTunEnabled.value ? 'true' : 'false');
@@ -2663,41 +2610,7 @@ createApp({
           }
           yaml = disabledLines.join('\n');
         }
-        lines = yaml.split(/\r?\n/);
-        const bounds = yamlSectionBounds(lines, 'dns');
-        const values = String(configDnsNameservers.value || '').split(/\r?\n/).map(v => v.trim()).filter(Boolean);
-        if (bounds) {
-          const child = findYamlChild(lines, bounds, 'nameserver');
-          let index = child.index;
-          if (index < 0) {
-            lines.splice(bounds.end, 0, ' '.repeat(child.indent) + 'nameserver:');
-            index = bounds.end;
-          }
-          const keyIndent = yamlIndent(lines[index]);
-          const trimmedLine = lines[index].trim();
-          const commentAt = yamlInlineCommentIndex(trimmedLine);
-          const rawValue = trimmedLine.slice('nameserver:'.length, commentAt < 0 ? undefined : commentAt).trim();
-          if (rawValue) {
-            if (!rawValue.startsWith('[')) {
-              throw new Error('当前 nameserver 使用非列表格式；为避免破坏原 YAML，请先在高级配置中改为列表格式');
-            }
-            parseYamlFlowSequence(rawValue);
-            const inlineComment = commentAt < 0 ? '' : ' ' + lines[index].slice(commentAt).trim();
-            lines[index] = ' '.repeat(keyIndent) + 'nameserver:' + inlineComment;
-          }
-          let end = index + 1;
-          while (end < lines.length) {
-            const line = lines[end];
-            if (line.trim() && yamlIndent(line) <= keyIndent) break;
-            end++;
-          }
-          const listIndent = keyIndent + 2;
-          lines.splice(index + 1, end - index - 1, ...values.map(value => ' '.repeat(listIndent) + '- ' + JSON.stringify(value)));
-        } else {
-          lines.push('dns:', '  enable: ' + (configDnsEnabled.value ? 'true' : 'false'), '  nameserver:',
-            ...values.map(value => '    - ' + JSON.stringify(value)));
-        }
-        configYaml.value = lines.join('\n').replace(/\n*$/, '\n');
+        configYaml.value = yaml.replace(/\n*$/, '\n');
         syncConfigQuickSettingsFromYaml();
         showMsg('快捷设置已更新 YAML（尚未保存），请检查后保存', 'success');
       } catch (error) {
@@ -2890,12 +2803,13 @@ createApp({
       agentSessionHistory, clearAgentSessionHistory,
       retryingNodeConfigSync, retryNodeConfigSync,
       machineProxyModes, machineProxyModeLoadErrors, machineProxyModeLoading, loadMachineProxyModes,
-      configYaml, configLoading, configLoadError, configTunEnabled, configDnsEnabled, configIpv6Enabled, configDnsNameservers, syncConfigQuickSettingsFromYaml, applyConfigQuickSettings,
+      configYaml, configLoading, configLoadError, configTunEnabled, configDnsEnabled, configIpv6Enabled, syncConfigQuickSettingsFromYaml, applyConfigQuickSettings,
       selectedConfigNode, savingConfig, savedConfigYaml, applyingConfig, applyNodeConfig, publishing,
       kernelUpdateDialog, kernelUpdateMachineCode, kernelUpdateVersion, kernelUpdateSHA256, queueingKernelUpdate, kernelUpdateInfo, kernelUpdateInfoLoading,
       openAgentKernelUpdate, loadAgentKernelUpdateInfo, queueAgentKernelUpdate,
       hostIsolationDialog, hostIsolationMachineCode, hostIsolationLoading, hostIsolationSaving, hostIsolationRetrying, hostIsolationError, hostIsolationState, hostIsolationInput, hostIsolationAudit, hostIsolationParsed, openAgentHostIsolation, saveAgentHostIsolation, retryAgentHostIsolation,
       systemLogs, loadingSystemLogs, restoringBackup, loadSystemLogs, downloadBackup, restoreBackup,
+      dnsBootstrapResolversText, dnsDefaultResolversText, dnsSettingsLoading, dnsSettingsSaving, dnsSettingsLoadError, loadDnsSettings, saveDnsSettings,
       templateDraftYaml, templateSavedYaml, templateCurrentVersion, templateVersions, templateNodes, templateSelectedNode,
       templatePublishNote, templateLoading, templateBusy, templateLoadError, templateValidation,
       loadMihomoTemplate, validateMihomoTemplateDraft, saveMihomoTemplateDraft, publishMihomoTemplate,
