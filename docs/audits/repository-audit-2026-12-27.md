@@ -1143,3 +1143,14 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 上一轮 PG17 测试暴露的心跳窗口、回滚阶段持久化和测试数据标记预期问题已在当前提交修正；不得将上一轮失败的 CI 结果计为通过。当前仍以 Race、govulncheck、vet 和最终 Server build 全部通过作为 Server CI 收口条件。
 
 PR #691 继续保持 Draft；未合并 main、未部署、未发布。
+
+
+### 3.69 govulncheck 因旧版 SSA 解析器不兼容 Go 1.27 的 CI 修复（代码已提交，待同 SHA 验证）
+
+- 故障证据：S5M-Server CI 的 govulncheck 步骤在 golang.org/x/tools v0.29.0 的 SSA 构建阶段 panic，错误为 `unexpected expr: *ast.KeyValueExpr`；扫描器没有完成分析，因此该次运行不能作为“无漏洞”结果。
+- 根因定位：工作流固定使用 govulncheck v1.1.4，该版本依赖的旧版 golang.org/x/tools 不支持当前 Go 1.27 AST 语法。该错误属于扫描器解析器崩溃，不是已确认的项目依赖漏洞。
+- 修复：提交 `dae4ff7cb2bd4447996890b311aa1ae0d7fe85ec`，将 Server CI 的 govulncheck 固定版本升级到 v1.9.0，保留版本固定，不使用浮动的 @latest；并在工作流中注明旧版 SSA 解析器与 Go 1.27 AST 的兼容问题。
+- 安全门禁仍保持严格：govulncheck 发现漏洞或执行失败时，步骤仍会使 CI 失败；没有通过忽略 panic、吞掉退出码或跳过扫描来规避检查。
+- 外部技术依据：Docker Moby 在相同的 `unexpected expr: *ast.KeyValueExpr` 故障上升级 govulncheck 到 v1.9.0，并确认新版本可完成分析（参考 https://upd.dev/docker/moby/compare/v27.0.0-rc.2...master ）。
+- 验证边界：本提交只修复工作流版本；必须等待 `dae4ff7` 对应的 S5M-Server CI 完整执行，并确认 govulncheck、Race、vet、管理端检查及 Server build 全部完成。旧 SHA 的成功结果不替代本次验证。
+- 本次只更新 dev 工作流和台帐；PR #691 继续保持 Draft，不合并 main，不部署、不发布、不操作真实 Agent。
