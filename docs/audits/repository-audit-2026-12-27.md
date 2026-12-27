@@ -147,6 +147,28 @@ Agent 中有若干固定命令调用使用 `exec.Command` 而非 `exec.CommandCo
 
 **代码证据：** `scripts/lib/admin-credentials.sh`、`scripts/server-installer/30-runtime.sh`、`server/internal/app/config.go`、`server/internal/app/router.go`、`server/internal/app/handlers.go`、`server/internal/domain/user.go`、`server/migrations/00001_initial_schema.sql`、`scripts/tests/server-installer-admin-credentials.sh`。当前 main CI 日志显示该凭据测试通过，但它通过的原因正是测试固定默认密码，不能视为安全验证。
 
+
+### 3.12 PostgreSQL 恢复回滚错误被调用方丢弃，部分响应可能误报回滚成功（P1，已确认，未修复）
+
+审查 `server/internal/app/postgres_backup.go` 的数据库切换与恢复分支，确认：
+
+- 恢复窗口中发生错误后，多个分支通过 `_ = recoverDatabase(...)` 调用原库重命名或重新启用连接的恢复语句，直接丢弃返回错误。
+- `recoverDatabase` 虽会在单条 SQL 恢复失败时调用 `markStoreRestoreFailed`，保持 `storeRestoreInProgress` 门禁关闭并写入服务端日志，但调用方没有统一收集所有恢复阶段的失败原因。
+- 安全状态合并失败分支在两次恢复 SQL 后仍固定返回“合并线上 Agent 安全状态失败；已回滚并保留原数据库”。如果原数据库重命名或重新启用失败，这条响应就是不准确的。
+- 其他失败分支也可能只返回“已取消恢复”或“已尝试回滚”，没有把数据库名称、连接可用性和连接池重建的实际结果汇总给管理员。
+- `restore_test.go` 覆盖正常隔离恢复、线上用户凭据合并、旧命令/Apply 清理、授权关系恢复和旧库保留；`store_lifecycle_test.go` 覆盖恢复失败后 API gate 保持关闭。但未发现对上述连续回滚 SQL 失败、错误聚合和 HTTP 响应准确性的完整故障注入覆盖。
+
+**安全边界：** 当前 `storeRestoreFailed` 的 fail-closed 设计应保留。此问题不是要求在回滚失败时开放 API，而是要求准确记录和报告恢复结果，避免把部分失败伪报为已恢复。
+
+**修复要求（本 PR 内批量处理）：**
+- 为恢复操作引入统一 rollback result，分别记录原库重命名、连接重新启用、连接池重建、临时库清理各阶段结果。
+- 不再使用忽略错误的 `_ = recoverDatabase(...)`；所有失败均进入结构化错误汇总和服务端日志。
+- 只有确认原库名称和连接状态均恢复、Store 连接池可用时，才能向管理员报告“已回滚并恢复服务”。
+- 回滚不完整时明确返回“回滚未完成，API 已保持关闭”，附上失败阶段和保留数据库名称；不得泄露连接密码或 DSN。
+- 增加 PostgreSQL 故障注入测试，覆盖重命名失败、ALLOW_CONNECTIONS 恢复失败、Store reopen 失败、连续多步失败及 API gate 保持关闭。
+
+**代码证据：** `server/internal/app/postgres_backup.go`、`server/internal/app/store_lifecycle.go`、`server/internal/app/restore_test.go`、`server/internal/app/store_lifecycle_test.go`。
+
 ## 4. Mihomo/DNS 策略核验基线
 
 当前 main 的两个 Agent 默认模板均满足：
@@ -192,6 +214,7 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 |---|---|---|---|
 | AUDIT-CI-001 | PR #674 仅触发文档验证 | 已确认的验证覆盖缺口；已调整工作流路径过滤 | 以本 PR 最新 head 验证五项必要 CI |
 | AUDIT-AUTH-001 | Native 安装器在空密码时写入公开固定管理员密码，且没有服务端强制首次改密；已有用户环境密码缺失时可能生成错误恢复凭据 | P0，已确认，未修复；现有测试反而固定断言该密码 | 本 PR 内修复凭据生成、首次改密服务端门禁和已有用户恢复语义，并补端到端回归测试 |
+| AUDIT-DB-002 | PostgreSQL 恢复流程丢弃部分回滚错误，个别分支可能在恢复失败时仍报告“已回滚并保留原数据库” | P1，已确认，未修复；现有测试未覆盖完整回滚故障注入与响应准确性 | 统一聚合回滚阶段结果，保留 API fail-closed，并补 PostgreSQL 故障注入测试 |
 | AUDIT-UX-002 | 已知 Agent 注册 HTTP 403 仍暴露绑定密钥排障细节 | 已确认并已修复，待 CI | 精确文案及敏感细节禁止项回归测试已加入 |
 | AUDIT-SMARTDNS-001 | 部署脚本保留旧镜像/旧配置迁移，Agent 模板注释和测试夹具保留旧名称 | 已确认并已清理，待 CI | 删除无迁移需求的兼容分支并更新部署契约测试 |
 | AUDIT-STATUS-001 | Agent 列表 API 和前端状态对象仍保留独立 registered 字段 | 已确认并已修复，待 CI | 后端响应和前端状态对象只保留 authorized |
@@ -216,6 +239,6 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 
 ## 8. 本阶段结论
 
-第一轮确认了当前 main 的 CI 基线通过，并初步核对了 Agent 控制面网络、WebSocket 资源边界、PostgreSQL 迁移/恢复和 DNS 默认模板。第二轮沿 Native 安装器到登录认证链路确认 AUDIT-AUTH-001：空密码会回落到公开固定管理员密码，且没有服务端强制首次改密门禁。全仓逐模块审计仍未完成；该问题尚未修复，不能把当前 CI 通过解释为安全验收。
+第一轮确认了当前 main 的 CI 基线通过，并初步核对了 Agent 控制面网络、WebSocket 资源边界、PostgreSQL 迁移/恢复和 DNS 默认模板。第二轮沿 Native 安装器到登录认证链路确认 AUDIT-AUTH-001：空密码会回落到公开固定管理员密码，且没有服务端强制首次改密门禁；沿 PostgreSQL 恢复失败路径确认 AUDIT-DB-002：部分回滚错误被丢弃，可能误报回滚成功。两项均尚未修复；全仓逐模块审计仍未完成，当前 CI 通过不能解释为安全验收。
 
 本报告是持续更新的审计台账，不是最终验收报告。
