@@ -140,4 +140,31 @@ fi
 [[ -z "$(sed -n 's/^S5M_ADMIN_PASSWORD=//p' "$ENV_FILE" | tail -n1)" ]]
 [[ ! -e "$CREDENTIALS" ]]
 
+
+# Explicit operator-supplied passwords are preserved exactly, including shell
+# metacharacters when quoted in the environment file.
+ENV_FILE="$TMP/explicit.env"
+CREDENTIALS="$TMP/explicit-credentials.txt"
+cat >"$ENV_FILE" <<'EOF'
+S5M_ADMIN_USER=operator
+S5M_ADMIN_PASSWORD='Strong "password" $with # symbols'
+EOF
+export S5M_TEST_USERS_TABLE=false S5M_TEST_ADMIN_EXISTS=false
+ensure_admin_credentials "$ENV_FILE" "$CREDENTIALS" "postgresql://test/test"
+grep -Fxq '用户名: operator' "$CREDENTIALS"
+grep -Fxq '密码: Strong "password" $with # symbols' "$CREDENTIALS"
+
+# Weak explicit passwords are rejected rather than silently accepted.
+ENV_FILE="$TMP/weak.env"
+CREDENTIALS="$TMP/weak-credentials.txt"
+cat >"$ENV_FILE" <<'EOF'
+S5M_ADMIN_USER=admin
+S5M_ADMIN_PASSWORD=short
+EOF
+if ensure_admin_credentials "$ENV_FILE" "$CREDENTIALS" "postgresql://test/test"; then
+  echo "expected weak explicit password to be rejected" >&2
+  exit 1
+fi
+[[ ! -e "$CREDENTIALS" ]]
+
 echo "Server installer admin credential bootstrap and upgrade safety tests passed."
