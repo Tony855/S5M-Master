@@ -71,16 +71,17 @@ func (a *App) markStoreRestoreFailed(stage string, err error) {
 }
 
 func (a *App) closeActiveWebSockets(reason string) {
-	agentConnections := make([]*websocket.Conn, 0)
+	agentConnections := make([]*agentWSConnection, 0)
 	a.agentWSMu.Lock()
 	for _, session := range a.agentWSConnections {
-		if session != nil && session.conn != nil {
-			agentConnections = append(agentConnections, session.conn)
+		if session != nil {
+			agentConnections = append(agentConnections, session)
 		}
 	}
 	a.agentWSMu.Unlock()
-	for _, conn := range agentConnections {
-		closeAgentWebSocket(conn, reason)
+	for _, session := range agentConnections {
+		if session.cancel != nil { session.cancel() }
+		if session.conn != nil { closeAgentWebSocket(session.conn, reason) }
 	}
 
 	browserClients := make([]*browserEventClient, 0)

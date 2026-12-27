@@ -1448,8 +1448,9 @@ func (a *App) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 	// Always clear it on revocation, including when the Agent is offline.
 	delete(a.agentTelemetrySeq, code)
 	a.agentWSMu.Unlock()
-	if revokedSession != nil && revokedSession.conn != nil {
-		closeAgentWebSocket(revokedSession.conn, "Agent authorization revoked")
+	if revokedSession != nil {
+		if revokedSession.cancel != nil { revokedSession.cancel() }
+		if revokedSession.conn != nil { closeAgentWebSocket(revokedSession.conn, "Agent authorization revoked") }
 	}
 
 	// Publish only after revocation is committed and the Agent heartbeat lock is released.

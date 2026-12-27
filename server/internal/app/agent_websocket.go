@@ -877,7 +877,8 @@ func closeAgentWebSocket(conn *websocket.Conn, reason string) {
 }
 
 type agentWSConnection struct {
-	conn *websocket.Conn
+	conn   *websocket.Conn
+	cancel context.CancelFunc
 }
 
 type agentWSMessage = agent.WebSocketMessage
@@ -1062,6 +1063,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 		closeAgentWebSocket(conn, "Agent binding is no longer authorized")
 		return
 	}
+	sessionCtx, cancelSession := context.WithCancel(r.Context())
 	a.agentWSMu.Lock()
 
 	// A newly authenticated connection supersedes any older connection for the
@@ -1077,17 +1079,19 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	// Detach the previous socket while holding the session mutex, but perform
 	// the potentially blocking network close only after releasing the global lock.
-	var previousConn *websocket.Conn
+	var previousSession *agentWSConnection
 	if previous := a.agentWSConnections[machineCode]; previous != nil {
-		previousConn = previous.conn
+		previousSession = previous
 	}
-	session := &agentWSConnection{conn: conn}
+	session := &agentWSConnection{conn: conn, cancel: cancelSession}
 	a.agentWSConnections[machineCode] = session
 	a.agentWSMu.Unlock()
-	if previousConn != nil {
-		closeAgentWebSocket(previousConn, "Agent connection superseded")
+	if previousSession != nil {
+		if previousSession.cancel != nil { previousSession.cancel() }
+		if previousSession.conn != nil { closeAgentWebSocket(previousSession.conn, "Agent connection superseded") }
 	}
 	unlockCommand()
+	defer cancelSession()
 	defer func() {
 		a.agentWSMu.Lock()
 		if a.agentWSConnections[machineCode] == session {
@@ -1160,7 +1164,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			// and session replacement take the same per-Agent lock before agentWSMu.
 			// This keeps a node's heartbeat/telemetry snapshots ordered while allowing
 			// unrelated nodes to proceed during PostgreSQL I/O.
-			unlockNode, lockErr := a.lockAgentWSCommandContext(r.Context(), machineCode)
+			unlockNode, lockErr := a.lockAgentWSCommandContext(sessionCtx, machineCode)
 			if lockErr != nil { return }
 			a.agentWSMu.Lock()
 			if a.agentWSGeneration[machineCode] != generation || a.agentWSConnections[machineCode] != session {
@@ -1203,7 +1207,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 				// Bound both the snapshot read and write: this per-Agent lock also
 				// fences revocation and session replacement.
 				func() {
-					persistCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+					persistCtx, cancel := context.WithTimeout(sessionCtx, 10*time.Second)
 					defer cancel()
 					settings, settingsErr := a.store.GetSettingsContext(persistCtx)
 					if settingsErr != nil {
@@ -1247,7 +1251,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 		if isAgentWSRequestMessageType(msg.Type) {
 			// Serialize each node's operation with revocation, but never hold the
 			// process-wide session mutex across credential or configuration DB I/O.
-			unlockNode, lockErr := a.lockAgentWSCommandContext(r.Context(), machineCode)
+			unlockNode, lockErr := a.lockAgentWSCommandContext(sessionCtx, machineCode)
 			if lockErr != nil { return }
 			a.agentWSMu.Lock()
 			stale := a.agentWSGeneration[machineCode] != generation
@@ -1257,7 +1261,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 				_ = writeAgentWSJSON(conn, machineCode, map[string]string{"type": "error", "id": msg.ID, "message": "Agent WebSocket 连接已被更新连接取代"})
 				return
 			}
-			authorizedCode, authErr := a.agentMachineFromRequestContext(r.Context(), r)
+			authorizedCode, authErr := a.agentMachineFromRequestContext(sessionCtx, r)
 			if authErr != nil || authorizedCode != machineCode {
 				unlockNode()
 				_ = writeAgentWSJSON(conn, machineCode, map[string]string{"type": "error", "id": msg.ID, "message": "Agent 未授权或授权已失效"})
@@ -1265,25 +1269,25 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			switch msg.Type {
 			case "config.request":
-				err = a.sendAgentWSConfig(r.Context(), conn, machineCode, msg)
+				err = a.sendAgentWSConfig(sessionCtx, conn, machineCode, msg)
 			case "command.request":
-				err = a.sendAgentWSCommandContext(r.Context(), conn, machineCode, msg.ID)
+				err = a.sendAgentWSCommandContext(sessionCtx, conn, machineCode, msg.ID)
 			case "command.ack":
-				err = a.ackAgentWSCommandContext(r.Context(), machineCode, msg.ID, msg.CommandStatus, msg.Message, msg.Config)
+				err = a.ackAgentWSCommandContext(sessionCtx, machineCode, msg.ID, msg.CommandStatus, msg.Message, msg.Config)
 			case "config.ack":
-				err = a.ackAgentWSApplyContext(r.Context(), machineCode, msg)
+				err = a.ackAgentWSApplyContext(sessionCtx, machineCode, msg)
 			case "config.activated":
-				err = a.ackAgentWSActivatedContext(r.Context(), machineCode, msg)
+				err = a.ackAgentWSActivatedContext(sessionCtx, machineCode, msg)
 			case "authorization_revocation.poll":
-				if msg.ProtocolVersion != 2 { err = fmt.Errorf("unsupported authorization revocation protocol version %d", msg.ProtocolVersion) } else { err = a.sendAgentWSAuthorizationRevocationContext(r.Context(), conn, machineCode, msg.ID) }
+				if msg.ProtocolVersion != 2 { err = fmt.Errorf("unsupported authorization revocation protocol version %d", msg.ProtocolVersion) } else { err = a.sendAgentWSAuthorizationRevocationContext(sessionCtx, conn, machineCode, msg.ID) }
 			case "authorization_revocation.ack":
-				err = a.ackAgentWSAuthorizationRevocationContext(r.Context(), machineCode, msg)
+				err = a.ackAgentWSAuthorizationRevocationContext(sessionCtx, machineCode, msg)
 			case "authorization_revocation.clear.ack":
-				err = a.ackAgentWSAuthorizationRevocationClearContext(r.Context(), machineCode, msg)
+				err = a.ackAgentWSAuthorizationRevocationClearContext(sessionCtx, machineCode, msg)
 			}
 			unlockNode()
 			if err != nil && msg.Type == "config.activated" {
-				ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+				ctx, cancel := context.WithTimeout(sessionCtx, 5*time.Second)
 				terminal, lookupErr := a.store.AgentApplyTransactionByRequestID(ctx, machineCode, msg.ID)
 				cancel()
 				if lookupErr == nil && terminal != nil && terminal.State == "failed" &&
@@ -1364,12 +1368,12 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 		// Serialize this Agent's heartbeat with its telemetry persistence and
 		// revocation/session replacement, but never hold the global session mutex
 		// while PostgreSQL performs a potentially blocking write.
-		unlockNode, lockErr := a.lockAgentWSCommandContext(r.Context(), machineCode)
+		unlockNode, lockErr := a.lockAgentWSCommandContext(sessionCtx, machineCode)
 			if lockErr != nil { return }
 		// Revocation and session replacement also take unlockNode first, so
 		// credential lookup can safely happen without holding the global mutex.
 		// This avoids blocking unrelated Agents on a PostgreSQL read.
-		authorizedCode, authErr := a.agentMachineFromRequestContext(r.Context(), r)
+		authorizedCode, authErr := a.agentMachineFromRequestContext(sessionCtx, r)
 		a.agentWSMu.Lock()
 		if a.agentWSGeneration[machineCode] != generation {
 			a.agentWSMu.Unlock()
@@ -1407,7 +1411,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		a.agentWSMu.Unlock()
-		persistCtx, cancelPersist := context.WithTimeout(r.Context(), 10*time.Second)
+		persistCtx, cancelPersist := context.WithTimeout(sessionCtx, 10*time.Second)
 		persistErr := a.store.UpdateSettingsContext(persistCtx, map[string]string{
 			"agent_lastseen_" + machineCode: now,
 			"agent_status_" + machineCode:   string(payload),

@@ -81,3 +81,21 @@ func TestAgentWebSocketDisconnectDuringDatabaseWaitReleasesAgentLock(t *testing.
 		t.Fatalf("release held database connection: %v", err)
 	}
 }
+
+
+// Closing or superseding an upgraded Agent socket must cancel its session
+// context as well as closing the network connection. This interrupts bounded
+// PostgreSQL work that otherwise outlives a peer disconnect.
+func TestCloseWebSocketsCancelsAgentSessionContext(t *testing.T) {
+	app := &App{}
+	ctx, cancel := context.WithCancel(context.Background())
+	app.agentWSConnections = map[string]*agentWSConnection{
+		"agent-test": {cancel: cancel},
+	}
+	app.CloseWebSockets("test shutdown")
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("Agent WebSocket session context was not cancelled")
+	}
+}
