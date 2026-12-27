@@ -24,7 +24,7 @@ concurrency:
 jobs:
   chromium:
     name: Chromium admin UI smoke acceptance
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Checkout exact source
