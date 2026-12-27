@@ -256,6 +256,7 @@ func (a *App) rollbackMihomoTemplateProfile(ctx context.Context, machineCode str
 		previousSource = "independent"
 	}
 	previousTemplateID = strings.TrimSpace(previousTemplateID)
+	historyTemplateID := previousTemplateID
 	var profile *postgresstore.TemplateProfile
 	var selectedVersion *postgresstore.TemplateProfileVersion
 	profiles := a.store.TemplateProfiles()
@@ -394,7 +395,7 @@ func (a *App) rollbackMihomoTemplateProfile(ctx context.Context, machineCode str
 	}
 	if lockedYAML != previousYAML || lockedVersionNumber != historyVersion ||
 		strings.TrimSpace(lockedSource) != previousSource ||
-		strings.TrimSpace(lockedTemplateID) != strings.TrimSpace(lockedTemplateIDForHistory(previousSource, previousTemplateID)) {
+		strings.TrimSpace(lockedTemplateID) != historyTemplateID {
 		return nil, fmt.Errorf("待恢复的历史配置在回滚期间发生变化，请重新加载后重试")
 	}
 
