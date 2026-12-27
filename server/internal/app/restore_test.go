@@ -456,6 +456,35 @@ func TestPostgresRestoreSwapsValidatedDatabaseAndInvalidatesRestoredSecurityStat
 	if err := app.store.db.Ping(); err != nil {
 		t.Fatalf("new active database pool is not usable after restore: %v", err)
 	}
+
+	// Simulate a process exit after the completed stage was durably written but
+	// before the online handler removed the journal. Startup may clear only this
+	// exact PostgreSQL catalog shape and must preserve the retained database.
+	suffix := strings.TrimPrefix(retainedDatabase, databaseName+"_before_restore_")
+	if len(suffix) != 16 || suffix == retainedDatabase {
+		t.Fatalf("unexpected retained database name %q", retainedDatabase)
+	}
+	completedJournal := postgresRestoreJournal{
+		Version: postgresRestoreJournalVersion,
+		TargetDatabase: databaseName,
+		AppUsername: appURL.User.Username(),
+		CandidateDatabase: databaseName+"_restore_"+suffix,
+		RetainedDatabase: retainedDatabase,
+		Stage: "store_reopened",
+		UpdatedAt: time.Now().UTC(),
+	}
+	if err := writePostgresRestoreJournal(app.cfg.BackupDir, completedJournal); err != nil {
+		t.Fatalf("write simulated completed restore journal: %v", err)
+	}
+	if err := inspectPendingPostgresRestoreJournal(ctx, app.cfg); err != nil {
+		t.Fatalf("startup should reconcile the exact completed catalog state: %v", err)
+	}
+	if journal, err := readPostgresRestoreJournal(app.cfg.BackupDir); err != nil || journal != nil {
+		t.Fatalf("completed restore journal after startup reconciliation = %#v, err=%v", journal, err)
+	}
+	if err := admin.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname=$1)", retainedDatabase).Scan(&retainedExists); err != nil || !retainedExists {
+		t.Fatalf("startup reconciliation must preserve retained database %q: exists=%t err=%v", retainedDatabase, retainedExists, err)
+	}
 }
 
 
