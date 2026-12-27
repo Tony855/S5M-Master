@@ -3455,6 +3455,7 @@ func TestMihomoConfigValidationHonorsContextCancellation(t *testing.T) {
 
 func TestMihomoConfigApplyLockWaitCanBeCancelled(t *testing.T) {
 	mihomoConfigApplyMu.Lock()
+	defer mihomoConfigApplyMu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
@@ -3470,12 +3471,13 @@ func TestMihomoConfigApplyLockWaitCanBeCancelled(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("Mihomo config lock wait did not honor cancellation")
 	}
-	mihomoConfigApplyMu.Unlock()
 }
 
 func TestAgentRouteRefreshLoopExitsWhenSessionContextIsCancelled(t *testing.T) {
 	mihomoConfigApplyMu.Lock()
+	defer mihomoConfigApplyMu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -3488,5 +3490,4 @@ func TestAgentRouteRefreshLoopExitsWhenSessionContextIsCancelled(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("route refresh goroutine did not exit after session cancellation while waiting for the config lock")
 	}
-	mihomoConfigApplyMu.Unlock()
 }
