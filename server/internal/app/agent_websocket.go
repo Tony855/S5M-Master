@@ -1025,7 +1025,12 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 		}
 		if msg.Type == "telemetry" {
 			if err := validateAgentWSTelemetry(msg.Status); err != nil {
-				_ = writeAgentWSJSON(conn, machineCode, map[string]string{"type": "error", "id": msg.ID, "message": err.Error()})
+				// Telemetry is a one-way stream: the Agent publisher does not read
+				// per-frame responses. Sending an unsolicited error here would be
+				// consumed as the next heartbeat/config/command response and tear
+				// down an otherwise healthy control session.
+				fmt.Printf("agent_ws: telemetry rejected machine_code=%q: %s\\n", machineCode, safeAgentWebSocketError("校验 Telemetry", err))
+				_ = conn.SetReadDeadline(time.Now().Add(agentWSHeartbeatTTL))
 				continue
 			}
 			sanitizeAgentStatusDiagnostics(msg.Status)
