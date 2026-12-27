@@ -118,8 +118,8 @@ type postgresRestoreDatabaseState struct {
 
 // inspectPendingPostgresRestoreJournal checks a pending operation against the
 // PostgreSQL catalog under the same advisory lock used by online restore.
-// It intentionally never renames or drops a database: ambiguous crash states
-// remain fail-closed until a separately tested recovery rule exists.
+// It only renames databases for narrowly recognized states, never drops any
+// database, and leaves every ambiguous state fail-closed.
 func inspectPendingPostgresRestoreJournal(ctx context.Context, cfg Config) error {
 	journal, err := readPostgresRestoreJournal(cfg.BackupDir)
 	if err != nil {
@@ -200,8 +200,8 @@ func reconcilePendingPostgresRestoreCatalog(
 	states map[string]postgresRestoreDatabaseState,
 ) error {
 	target, targetExists := states[journal.TargetDatabase]
-	candidate, candidateExists := states[journal.CandidateDatabase]
-	retained, retainedExists := states[journal.RetainedDatabase]
+	_, candidateExists := states[journal.CandidateDatabase]
+	_, retainedExists := states[journal.RetainedDatabase]
 
 	activeConnections := func(database string) (int, error) {
 		var count int
@@ -295,7 +295,7 @@ func reconcilePendingPostgresRestoreCatalog(
 		}
 		if err := ensureNoActive(journal.TargetDatabase); err != nil {
 			if enableErr := enable(journal.TargetDatabase); enableErr != nil {
-				return fmt.Errorf("候选数据库仍有活动连接，且重新启用失败: %v; %w", enableErr, err)
+				return fmt.Errorf("候选数据库仍有活动连接: %w；重新启用数据库失败: %v", err, enableErr)
 			}
 			return err
 		}
