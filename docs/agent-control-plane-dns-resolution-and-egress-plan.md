@@ -1736,3 +1736,12 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 修复：状态查询改为 `COALESCE(template_id, '')`，将数据库 NULL 规范化为空字符串，不改变数据库绑定来源或模板身份；回归测试明确断言旧绑定可读取且 template_id 为空。
 - PostgreSQL 日志中 `relation "node_template_bindings" does not exist` 来自回滚测试主动改名表期间的预期故障注入，不是状态接口失败根因。保留诊断输出以便后续若再出现真实数据库问题时定位；后续可在确认稳定后清理诊断噪声。
 - 本修复仅覆盖状态查询的 NULL 兼容性，不代表多模板 Profile API、批量 Apply、Apply V2 生命周期或 Batch D 完成。必须以修复后同一最新 head 的 PostgreSQL 17、Native Installer、Agent Runtime、Standard/RouterOS 镜像及文档检查结果验收。
+
+### 15.14.25 Batch D：多模板 Profile HTTP 生命周期 API 接线（2026-12-27）
+
+- 新增受管理员认证路由：模板列表、创建、详情、元数据更新、删除、草稿保存、发布、版本列表、历史版本删除。
+- Handler 统一通过 `Store.TemplateProfiles()` 调用 PostgreSQL Repository，不直接访问 Profile 表；生命周期写操作使用现有 `configPublishMu` 串行化。
+- 请求校验模板 ID、显示名称、平台范围和 YAML；默认模板禁止删除；被设备绑定的模板/版本由 Repository 拒绝删除；当前发布版本禁止删除。
+- 新增 API 生命周期回归测试，覆盖默认 Profile 保留、Profile 创建/列表/元数据更新、草稿保存、连续发布版本、历史版本删除及 Profile 删除。
+- 现有单模板兼容 API、旧全局模板状态 API 和单设备 Apply/rollback 仍保留，尚未切换到 Profile-aware 批量 Apply；此提交不能标记 Batch D 完成。
+- 仍需在后续批次接入 Profile-aware Apply / rollback / status、平台兼容筛选、批量设备选择和逐设备结果，并统一走 Apply V2 Generation/ACK/Activation/receipt/Locked 生命周期。必须由最新 head PostgreSQL 17 与 Native Installer CI 验证本 API 测试。
