@@ -2,14 +2,6 @@ name: S5M-Server Multi-Architecture Image Validation
 
 on:
   pull_request:
-    branches:
-      - dev
-    paths:
-      - "server/**"
-      - ".github/workflows/s5m-server-image-validation.yml"
-  push:
-    branches:
-      - dev
     paths:
       - "server/**"
       - ".github/workflows/s5m-server-image-validation.yml"

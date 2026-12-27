@@ -7,13 +7,6 @@ on:
       - "scripts/validate-source-archive.py"
       - "scripts/tests/test-source-archive-validation.py"
       - ".github/workflows/source-archive-validation.yml"
-  push:
-    branches: [main]
-    paths:
-      - "source.zip"
-      - "scripts/validate-source-archive.py"
-      - "scripts/tests/test-source-archive-validation.py"
-      - ".github/workflows/source-archive-validation.yml"
 
 permissions:
   contents: read

@@ -9,8 +9,6 @@ on:
       - "scripts/lib/run-postgres-tests.sh"
       - "scripts/tests/**"
       - ".github/workflows/server-ci.yml"
-  push:
-    branches:
       - dev
     paths:
       - "server/**"
