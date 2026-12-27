@@ -333,7 +333,7 @@ html,body{background:var(--bg);color:var(--text)}.layout{background:var(--bg)}
 .agent-section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
 .agent-section-heading h3{margin:0;color:var(--theme-text,var(--text));font-size:15px;font-weight:750}
 .agent-section-heading span:not(.agent-section-count){display:block;margin-top:4px;color:var(--theme-sub,var(--sub));font-size:11px;line-height:1.5}
-.agent-device-table-wrap,.agent-history-table-wrap{width:100%;overflow:auto}
+.agent-device-table-wrap,.agent-history-table-wrap{width:100%;min-width:0;overflow:auto}
 .agent-device-table,.agent-history-table{width:100%;border-collapse:separate;border-spacing:0;font-size:12px;text-align:left}
 .agent-device-table th,.agent-history-table th{padding:10px 9px;color:var(--theme-sub,var(--sub));font-size:10px;font-weight:700;white-space:nowrap;border-bottom:1px solid var(--theme-border,var(--border));background:var(--theme-muted,#f7f9fc)}
 .agent-device-table td,.agent-history-table td{padding:12px 9px;color:var(--theme-text,var(--text));border-bottom:1px solid var(--theme-border,var(--border));vertical-align:middle}
