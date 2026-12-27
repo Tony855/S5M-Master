@@ -219,6 +219,9 @@ jobs:
       - name: Verify pinned Go toolchain installation contract
         run: python3 scripts/tests/go-toolchain-contract.py
 
+      - name: Verify pinned Go archive checksums and installer idempotence
+        run: sudo bash -Eeuo pipefail -c 'source scripts/lib/go-toolchain.sh; s5m_install_go_toolchain; s5m_install_go_toolchain'
+
       - name: Verify admin UI stylesheet contract
         run: python3 scripts/tests/admin-ui-style-contract.test.py
 
