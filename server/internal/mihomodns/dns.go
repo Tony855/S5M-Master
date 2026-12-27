@@ -150,27 +150,23 @@ func ensureBootstrapDirectRules(root *yaml.Node, bootstrapResolvers []string) er
 		"IP-CIDR,223.6.6.6/32,DIRECT,no-resolve": {},
 	}
 	filtered := make([]*yaml.Node, 0, len(rules.Content))
-	existing := make(map[string]struct{}, len(rules.Content))
 	for _, item := range rules.Content {
 		value := ""
 		if item != nil && item.Kind == yaml.ScalarNode {
 			value = strings.TrimSpace(item.Value)
 		}
-		if _, isDefault := retiredDefaults[value]; isDefault {
-			if _, stillConfigured := desired[value]; !stillConfigured {
-				continue
-			}
-		}
-		filtered = append(filtered, item)
-		if value != "" {
-			existing[value] = struct{}{}
-		}
-	}
-	var prepend []*yaml.Node
-	for _, rule := range desiredRules {
-		if _, ok := existing[rule]; ok {
+		// Rebuild every currently managed Bootstrap rule at the top in the
+		// exact Master input order; this also removes stale built-in defaults.
+		if _, managed := desired[value]; managed {
 			continue
 		}
+		if _, retired := retiredDefaults[value]; retired {
+			continue
+		}
+		filtered = append(filtered, item)
+	}
+	prepend := make([]*yaml.Node, 0, len(desiredRules))
+	for _, rule := range desiredRules {
 		prepend = append(prepend, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: rule})
 	}
 	rules.Content = append(prepend, filtered...)
