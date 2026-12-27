@@ -2086,3 +2086,15 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - Profile nodes API 首轮集成测试失败的原因已定位：公共 `newTemplateRollbackTestApp` fixture 默认创建 `node-a`，新测试又增加 `router-node`，所以接口正确返回两台设备，而测试错误地只预期一台。
 - 已修正断言：验证列表含两台设备，并通过机器码定位 `router-node`，核验其 `runtime_platform=routeros_container`；不更改生产接口或过滤行为。
 - REST 回滚入口及前端草稿隔离改造已包含在当前 dev HEAD；最终验收以本次修正后的 SHA 完整 CI 为准。
+
+
+### 15.14.57 Batch D3：管理后台 REST 契约验收接入 CI 与 SmartDNS 运行时残留初筛（2026-12-27）
+
+- D3 服务端最终业务代码 SHA `54f8f9b59682802c22718f467748dbcbcf36f733` 对应 Server CI run `52098081767` 已完整成功：PostgreSQL 17 全量测试、`go vet ./...`、S5M-Server build 全部通过。
+- 前端复核发现旧管理后台契约测试仍断言模板页面必须调用 `mihomo.template.*` Browser WebSocket RPC，并使用旧的单模板 API 路由/草稿状态表达；这些断言已不适用于当前 Profile REST 页面。已更新 `scripts/tests/admin-page-response-contracts.test.js`，改为核验 Profile REST 路由、已认证 API helper、模板/版本/节点快照、平台过滤、同模板草稿隔离、显式多设备确认、批量逐设备结果、节点 REST 回滚，并禁止模板页面重新调用退役 RPC。
+- 扩展 `.github/workflows/server-ci.yml`：新增 Node.js 22、`node --check server/web/app.js`、管理后台两个 Node 契约测试及 `admin-ui-style-contract.test.py`；并将 `scripts/tests/**` 纳入 push 与 pull_request 触发路径，避免仅修改测试脚本时漏掉 CI。
+- 前端验收批次最终候选 dev SHA 为 `55df8ef0f3312c6d71764aeeb1e75f35ef158f86`，对应 Server CI run `52099180415` 当前为 `pending`，尚未开始执行；不得提前标记前端验收通过。此前 SHA `42de0ff07e8ff199e580bef77d5983ca236bfad8` 对应 run `52098966502` 正在执行，但它是修正前中间提交，不作为最终验收依据。
+- SmartDNS 运行时残留初筛覆盖 Agent 镜像入口、Linux/RouterOS Dockerfile、默认配置、健康检查、Mihomo 启动入口、Agent 主程序、部署脚本、镜像导出脚本、部署契约测试、Master Mihomo DNS 与 Agent WebSocket 输入兼容处理共 19 个关键文件。未发现 Agent runtime service、镜像构建或默认配置重新引入 SmartDNS 的证据；发现的残留仅包括：测试明确断言旧名称不存在、DNS 代码注释说明已退役监听器、WebSocket 兼容清理逻辑丢弃旧 SmartDNS telemetry 字段。它们不构成运行时依赖，但全仓扫描尚未完成。
+- SmartDNS 历史迁移 `00010_remove_master_smartdns_settings.sql` 与历史架构清理文档继续保留；不得删除历史迁移或为追求关键词归零而破坏数据库升级链。
+- 下一批：以 `52099180415` 对应最终 SHA 的 PostgreSQL 17、Vet、Node 语法、两项 JS 契约、Python 样式和 Build 全部成功作为 D3 页面 CI 验收门槛；随后完成 Agent/Master 全量 SmartDNS runtime 残留扫描、Server/Agent/Frontend 全量回归与页面实际浏览器交互验收。浏览器真实交互和真实设备验收未执行，不得记为完成。
+- 当前 dev 只做开发与验证；PR #674 仍 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`；未合并 main、未改 PR base/head、未发布镜像、未部署或触碰真实 Agent。
