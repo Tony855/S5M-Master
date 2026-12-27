@@ -1567,3 +1567,79 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - [ ] CSS 87 项候选最终级联裁定及经证据支持的批量修复。
 
 **本轮结论：已首次从台帐跟踪阶段转入实际产品代码修复，完成 Agent 高频事件查找的快照索引优化，并加入回归契约。当前精确 SHA 的两条 CI 尚处 pending；没有本地完整测试或浏览器性能数据，因此暂不宣称修复验证通过或量化性能收益。**
+
+
+## 第二十六轮集中批次：Dashboard 索引缓存、心跳超时单遍更新及 CI 回归修正（2026-12-27）
+
+### 本轮产品代码集中修复
+
+在第二十五轮 Agent 列表索引优化基础上，继续处理 Dashboard 高频路径：
+
+1. **Dashboard remote_nodes 索引缓存**
+   - 新增 `overviewRemoteNodeIndexes` WeakMap 和 `findOverviewRemoteNodeIndex(nodes, machineCode)`。
+   - 心跳事件与遥测事件两处 `remote_nodes.findIndex` 改为按数组身份缓存索引。
+   - 仅缓存数组快照到机器码索引；现有更新路径通过复制数组、替换 overview snapshot 发布新数组，因而新快照自然建立新索引。
+   - `updateDashboardAgentStatus` 继续接收预计算 index 并按下标更新，不增加第二次扫描。
+   - 保留事件乱序检查、心跳时间戳、遥测 freshness、450ms 渲染节流及 revision 保护。
+
+2. **Agent 心跳超时定时器单遍更新**
+   - 原逻辑在每 5 秒 tick 可能先 `some`、再 `forEach`、最后 `map` 三次遍历 Agent 列表。
+   - 改为单次 for 循环检测超时并记录历史；仅在发现过期行时惰性复制一次数组并更新对应行。
+   - 没有状态过期时保留原数组引用，避免无意义的列表响应式更新和重渲染。
+   - Dashboard remote_nodes 原有单次 map 及变更后发布快照逻辑保持不变。
+
+3. **回归测试**
+   - `scripts/tests/admin-page-response-contracts.test.js` 增加 Dashboard 索引缓存和心跳超时单遍更新契约。
+   - `scripts/tests/dashboard-telemetry-freshness.test.js` 更新旧实现断言，改为验证 Agent/overview 缓存查找；增加缓存命中、缺失项、重复机器码首项语义和数组快照替换后重新建索引的测试。
+   - 回读确认：
+     - `server/web/app.js` Blob：`32335143fa2db623dd1a111d140c6eb34fb4654a`。
+     - `scripts/tests/admin-page-response-contracts.test.js` Blob：`aaf30290a2335684f87c7406d2dc1378fb38a03a`。
+     - `scripts/tests/dashboard-telemetry-freshness.test.js` Blob：`a19de7a8cf1a81e300095ad6f0197d891ff9b48d`。
+   - 静态回读：Agent 三处事件查找使用缓存；Dashboard 两处事件查找使用缓存；旧 Agent/overview 事件线性 findIndex 匹配数均为 0；超时更新为单遍实现。
+
+### CI 失败原因与修正
+
+- 对 run `52118677267`（SHA `a9e518150a7dbed7a1c8f290912311ab8734f469`）下载失败 Job 日志并定位：
+  - Native Server installer Job 中 JavaScript 语法检查成功。
+  - proxy import、proxy management state、dashboard telemetry freshness 的前置部分通过。
+  - 失败发生于 `scripts/tests/dashboard-telemetry-freshness.test.js:306`：测试仍要求旧的 `agentEntries.value.findIndex` / `overviewNodes.findIndex` 写法，实际实现已经切换为缓存索引，因此旧断言报 `0 !== 1`。
+  - Agent Runtime Job success；PostgreSQL 17 Job 后续 success。
+  - 该次失败是测试契约过时，不是 JavaScript 语法错误；但在测试更新后仍需重新跑 CI，不能提前视为通过。
+- 已更新上述旧断言并增加可执行 helper 测试；随后回读并修正测试正则转义，确认最终文件使用正确的正则和换行拼接。
+- run `52118979222` 与 `52118979180` 对应中间 SHA `444bf7453d24fee1f7a9adaa60afc69eb06eeca0`，因继续提交而被 GitHub 自动取消；不计作成功或失败。
+- 当前代码 HEAD `e86d04fe32ead39cf5f6c0c0c6af0455d2b3844f` 的精确 push CI：
+  - Installer Validation run `52119098616`：pending。
+  - S5M-Server CI run `52119098625`：pending。
+  - 尚无 Job 明细，必须继续跟踪该 SHA；不得把中间 SHA 的取消状态或上一 SHA 的失败状态移植到当前 HEAD。
+
+### 分支与变更范围
+
+- 本轮继续只在 `dev` 开发，没有合并 `main`、发布、部署或重启服务。
+- 当前 compare 需要以最新台帐提交为准；产品改动仍集中在 `server/web/app.js` 与两份现有测试文件。
+- 本轮没有修改 HTML/CSS、Go 后端、API 协议或 WebSocket 生命周期。
+- 没有浏览器性能 trace 或 30/100/500/1000 台设备实测数据；不宣称具体性能提升比例。
+
+### 剩余任务与下一批次
+
+1. **P0 最新 SHA CI**：跟踪 `e86d04f` 及本台帐提交产生的精确 SHA；确认 Installer Validation、S5M-Server CI、PostgreSQL 17、Agent Runtime 等实际 Job 最终结论。
+2. **P0 回归失败闭环**：确认更新后的 `dashboard-telemetry-freshness.test.js` 在 CI 实际通过；如仍失败，依据新日志修正测试或实现。
+3. **P1 运行时性能验证**：需要恢复浏览器 originating context 与测试登录态，集中采集六页面/四主题、多视口、WebSocket 网络瀑布、Performance trace。
+4. **P1 设备规模基线**：30/100/500/1000 台设备的 CPU、内存、心跳/遥测更新、列表渲染、事件循环延迟和 WebSocket 稳定性尚未测量。
+5. **P1 CSS 最终裁定**：87 项差异候选需在真实 DOM/computed style 下判断；不按静态差异计数盲目删除。
+6. **P2 后续产品修复**：以 CI 与运行时数据识别下一批可复现瓶颈，再集中批量修改；避免无证据继续添加缓存或重构。
+
+### 状态清单
+
+- [x] Agent 心跳/遥测/命令事件三处 Agent 列表查找缓存。
+- [x] Dashboard 心跳/遥测两处 remote_nodes 查找缓存。
+- [x] Agent 心跳超时定时器从最多三次列表遍历改为单遍惰性复制。
+- [x] 管理后台静态回归契约更新。
+- [x] 遥测 freshness 测试更新并加入缓存快照行为测试。
+- [x] 失败 CI 日志定位到旧测试断言。
+- [ ] 当前代码 HEAD `e86d04f` 的 Installer Validation 通过。
+- [ ] 当前代码 HEAD `e86d04f` 的 S5M-Server CI 通过。
+- [ ] 浏览器六页面/四主题/多视口运行时验收。
+- [ ] 30/100/500/1000 设备性能基线。
+- [ ] CSS 87 项差异候选最终级联裁定。
+
+**本轮结论：完成第二批实际性能代码修复，覆盖 Agent 列表、Dashboard remote_nodes 两类高频索引路径，以及 5 秒心跳超时任务的重复遍历。发现并修正上一批 CI 的过时测试断言。当前最新 SHA 的两条 CI 尚 pending；所有新代码仍待最新 CI 验证，浏览器与规模性能数据仍缺。**
