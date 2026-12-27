@@ -2142,3 +2142,20 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 唯一失败为新增镜像工作流契约测试第 13 行断言大小写与 workflow job 实际名称不一致：断言写成 `Host Isolation`，实际 job name 使用 `host-isolation`。已修正为与 workflow 一致的小写，不修改 Agent 业务代码、运行时策略或 Host Isolation 实现。
 - 修正提交 SHA：`b8b9bf7c62736035b9e70e75318bcf43f2b5b141`。由于该提交只改测试断言，仍需等待其触发的 Agent workflow 与 Server CI 完整运行；不能沿用前一 SHA 的失败结论，也不能提前宣称 Agent 全量验收通过。
 - 前一 Agent run 的镜像构建矩阵因 validate job 失败而正确跳过；未发生镜像 push、发布、部署或设备操作。
+
+
+### 15.14.63 Batch E：Agent 全量代码验证与双平台镜像构建通过（2026-12-27）
+
+- 修正后的 Agent workflow run `52100935381` 对 SHA `b8b9bf7c62736035b9e70e75318bcf43f2b5b141` 已完整成功。
+- Agent validate job `161101441969` 全部成功：`go test ./...`、`go vet ./...`、Mihomo 初始化安全测试、Agent Shell 语法检查、升级文档安全契约、Web 绑定契约、镜像工作流契约、交互安装引导测试、Host Isolation 部署/安装/执行器/Linux Docker 隔离测试。
+- 标准版镜像 build job `161101684056` 和 RouterOS 镜像 build job `161101684047` 均成功完成 AMD64/ARM64 多架构构建。该工作流的构建参数为 `push: false`；stage、offline archives、promotion、release jobs 均因没有显式 publish 输入而跳过，没有向 GHCR 推送、没有创建 Release。
+- Agent 的 Go、部署、Host Isolation 与双平台镜像构建自动验收门槛已关闭。真实设备升级/运行验收仍未执行。
+
+### 15.14.64 Batch E：Master/Agent 生产 Go 源码 SmartDNS 运行时残留定向扫描（2026-12-27）
+
+- 已逐文件扫描 `server/internal/**` 全部 60 个非测试 Go 源文件，以及 `server/main.go` 和 `server/migrations/embed.go`；未发现 SmartDNS 服务启动、进程管理、端口监听、配置生成或镜像依赖。关键词仅在 `server/internal/mihomodns/dns.go` 的两处说明性注释，以及 `server/internal/app/agent_websocket.go` 的旧 telemetry 字段丢弃兼容逻辑中出现。
+- `agent/**` 全部 14 个非测试 Go 源文件已扫描，包括 Agent 主程序、配置事务、恢复、运行时生命周期、服务前置命令、RouterOS 配置与 telemetry；未发现 SmartDNS 字符串或运行时引用。
+- 同时定向扫描标准版/RouterOS Dockerfile、默认 YAML、healthcheck、cont-init、Mihomo s6 service、Agent 镜像导出与部署脚本、Host Isolation Python/runtime/systemd 关键文件；未发现 SmartDNS binary、服务、端口、健康检查、默认配置或 image variant 依赖。
+- 保留的关键词命中属于明确的负向测试断言、DNS 清理注释和 WebSocket 历史 telemetry 字段剔除逻辑，不会启动 SmartDNS。历史清理文档与 `00010_remove_master_smartdns_settings.sql` 仍必须保留。
+- 本项关闭的是生产 Go 源码与 Agent runtime/deploy 关键路径的定向扫描；迁移历史/文档中的 SmartDNS 记录是有意保留的历史证据，不纳入运行时残留。
+- 同 SHA `b8b9bf7...` 的 Server CI run `52100935387` 在本条记录时仍执行 PostgreSQL 17 全量测试；待其 PostgreSQL、Vet、前端检查、Build 全部通过后，才可关闭本批 Server 回归门槛。
