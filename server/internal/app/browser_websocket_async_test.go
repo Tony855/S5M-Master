@@ -827,7 +827,11 @@ func TestBrowserRPCReadSaturationDoesNotStarveWritesAcrossClients(t *testing.T) 
 	app.enqueueBrowserRPC(readClient, "blocked-read", "monitor.overview.get", func(context.Context) {
 		readStarted <- struct{}{}
 	})
-	go app.runBrowserRPCWorkerWithSlots(readClient, readSlots, writeSlots)
+	readWorkerDone := make(chan struct{})
+	go func() {
+		defer close(readWorkerDone)
+		app.runBrowserRPCWorkerWithSlots(readClient, readSlots, writeSlots)
+	}()
 	select {
 	case <-readStarted:
 		t.Fatal("read handler started despite the shared read pool being saturated")
@@ -837,7 +841,11 @@ func TestBrowserRPCReadSaturationDoesNotStarveWritesAcrossClients(t *testing.T) 
 	app.enqueueBrowserRPC(writeClient, "reserved-write", "proxy.save", func(context.Context) {
 		writeStarted <- struct{}{}
 	})
-	go app.runBrowserRPCWorkerWithSlots(writeClient, readSlots, writeSlots)
+	writeWorkerDone := make(chan struct{})
+	go func() {
+		defer close(writeWorkerDone)
+		app.runBrowserRPCWorkerWithSlots(writeClient, readSlots, writeSlots)
+	}()
 	select {
 	case <-writeStarted:
 		// The reserved write pool remains available while reads are saturated.
@@ -853,5 +861,12 @@ func TestBrowserRPCReadSaturationDoesNotStarveWritesAcrossClients(t *testing.T) 
 	cancelRead()
 	<-readSlots // Release the synthetic occupied read permit.
 	cancelWrite()
+	for name, done := range map[string]<-chan struct{}{"read": readWorkerDone, "write": writeWorkerDone} {
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatalf("%s RPC worker did not exit after client cancellation", name)
+		}
+	}
 }
 
