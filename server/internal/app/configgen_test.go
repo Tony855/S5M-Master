@@ -1929,3 +1929,53 @@ func TestBuildConfigSingleIPDoesNotAddWholePoolReservedExceptions(t *testing.T) 
 		t.Fatalf("single-IP allocation must not emit whole-pool exceptions:\\n%s", got)
 	}
 }
+
+
+func TestMihomoTemplateCandidateUsesManagedDeviceAndDNSLayers(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "template-candidate-managed-layers.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	const code = "node-template-candidate"
+	if err := store.UpdateSettings(map[string]string{
+		"agent_machine_" + code: "dedicated-agent-token",
+		"agent_mihomo_secret_" + code: "device-only-secret",
+	}); err != nil { t.Fatalf("UpdateSettings: %v", err) }
+
+	template := `secret: template-must-not-own-secret
+mode: global
+tun:
+  enable: true
+dns:
+  enable: false
+  nameserver: [https://template-resolver.example/dns-query]
+proxies: []
+proxy-groups: []
+rules:
+  - MATCH,REJECT
+`
+	candidate, err := (&App{store: store}).buildMihomoTemplateCandidateContext(context.Background(), code, template)
+	if err != nil { t.Fatalf("buildMihomoTemplateCandidateContext: %v", err) }
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(candidate), &doc); err != nil { t.Fatalf("decode candidate: %v", err) }
+	if got := doc["secret"]; got != "device-only-secret" {
+		t.Fatalf("candidate secret = %#v, want per-device secret", got)
+	}
+	if got := doc["mode"]; got != "rule" {
+		t.Fatalf("candidate mode = %#v, want Master-managed rule mode", got)
+	}
+	tun, ok := doc["tun"].(map[string]any)
+	if !ok || tun["enable"] != true {
+		t.Fatalf("template platform tun block was not preserved: %#v", doc["tun"])
+	}
+	dns, ok := doc["dns"].(map[string]any)
+	if !ok || dns["enable"] != true {
+		t.Fatalf("Master DNS policy did not override template DNS toggle: %#v", doc["dns"])
+	}
+	servers, ok := dns["nameserver"].([]any)
+	if !ok || len(servers) != 1 || servers[0] != "rcode://refused" {
+		t.Fatalf("candidate without authorized proxies must fail closed: %#v", dns["nameserver"])
+	}
+	if strings.Contains(candidate, "template-resolver.example") {
+		t.Fatalf("template resolver bypassed Master DNS policy:\n%s", candidate)
+	}
+}
