@@ -64,6 +64,10 @@ jobs:
         working-directory: server
         run: go mod download
 
+      - name: Verify Go module files are tidy
+        working-directory: server
+        run: go mod tidy -diff
+
       - name: Run complete PostgreSQL 17 test suite
         run: bash scripts/lib/run-postgres-tests.sh "$GITHUB_WORKSPACE/server" 1 1 50
 
