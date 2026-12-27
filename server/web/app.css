@@ -139,7 +139,7 @@
   .docker-controls .el-select{flex:1;min-width:0}
   .docker-status{margin:12px 0;color:var(--sub);font-size:13px;overflow-wrap:anywhere}
   .docker-table-wrap{width:100%;border-radius:10px}
-  .docker-table-wrap .el-table{}
+
   .docker-output{max-height:55vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;background:#101828;color:#e5edf8;padding:14px;border-radius:10px}
   @media(max-width:760px){
     .login-card{padding:26px 22px;border-radius:20px}
@@ -149,7 +149,7 @@
     .generated-token-box{align-items:stretch;flex-direction:column}
     .generated-token-box .el-button{width:100%;margin:0}
     .instance-list{grid-template-columns:minmax(0,1fr)}
-    .docker-controls{}
+
     .docker-controls .el-button{width:100%;margin:0}
     .instance-actions .el-button{flex:1}
     .section-hint{font-size:11px}
@@ -272,8 +272,8 @@
 
 
 
-  
-  
+
+
 /* S5M unified instance layout fix */
 html, body, #app {
   min-width: 0;
@@ -326,8 +326,8 @@ html, body, #app {
     max-width: 100%;
     padding-left: 12px;
     padding-right: 12px;
-    
-    
+
+
   }
   .instance-panel, .token-panel, .card-panel {
     width: 100%;
@@ -393,13 +393,13 @@ html, body, #app {
 .docker-panel .docker-table-wrap {
   display: block;
   position: relative;
-  
-  
-  
+
+
+
   height: auto;
-  
-  
-  
+
+
+
 }
 .docker-panel .docker-table-wrap .el-table {
   width: 720px !important;
@@ -860,7 +860,7 @@ html, body, #app {
   gap: 16px;
 }
 .instance-row {
-  
+
   height: 100%;
   padding: 18px;
   border: 1px solid var(--border, #e5eaf2);
@@ -879,7 +879,7 @@ html, body, #app {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  
+
 }
 .instance-row .agent-code {
   min-width: 0;
