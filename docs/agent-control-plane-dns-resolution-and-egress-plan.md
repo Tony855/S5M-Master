@@ -1976,3 +1976,13 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 本轮未改生产逻辑。授权 revision 在候选构建与事务 fence 之间的 Rollback 专项竞态、Failure Receipt 清除后恢复、Locked 生命周期仍未完成。已通过的配置写入/Binding 写入失败原子性测试继续按精确 SHA `dbcd5bf286767dad3569836486a4fd13155d0fe9` 记录，不重复计算本轮覆盖。
 - 台账更新提交独立于业务测试提交；本条记录只说明新增测试和 CI 运行状态，不将 pending 结果写成通过。D2 仍未完成，D3 不提前启动。
 - PR #674 保持 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`；未修改 PR、未合并 main、未发布镜像、未部署或触碰真实 Agent。
+
+
+### 15.14.46 Batch D2：Failure Receipt 与 Locked 恢复覆盖复核（2026-12-27）
+
+- 本轮进一步检查现有测试文件后，修正 15.14.43–15.14.45 对剩余范围的估计：Failure Receipt 清除后的恢复与 Locked 重启恢复并非完全空白，仓库已有专门测试覆盖，不能继续作为“未开始”重复安排。
+- `server/internal/app/agent_apply_transaction_test.go` 中的 `TestAgentApplyFailedReceiptIsImmutableAndIdempotent` 已验证失败回执持久化、精确重复回执幂等、冲突/迟到成功回执拒绝、终态不再作为 pending，并允许后续更高 Generation。
+- `server/internal/app/agent_apply_websocket_test.go` 中的 `TestAgentWebSocketReconcilesRestartAfterDurableApplyACKBeforeActivation` 已验证 Agent 在 ACK 后、Managed 激活前重启时以 Locked 失败回执恢复；Master 持久化 activation failure、确认回执、允许更高 Generation，并确保旧 Generation 的延迟回执不污染新事务。
+- 上述属于已有实现/测试覆盖，不新增重复测试。它们仍需随本轮最新代码 SHA 的完整 CI 再次确认；已完成的旧 SHA CI 只能证明当时源码。
+- 因此当前 D2 未闭环的关键专项收敛为：① Rollback V2 候选生成后、事务 fence 前的授权 revision 变化/撤权竞态；② Rollback V2 deferred commit failure 原子性测试（新测试 SHA `75be7318175a11499ad41712ed9c0a31b8688003`，CI run `52090171442` pending）；③ runtime capability 变化竞态测试（SHA `6b73e8200f004ddfb0bcacd853d375b196b0c777`，CI run `52089838307` in_progress）。
+- 既有 Receipt/Locked 生命周期测试的存在不等于 Rollback V2 授权竞态和事务提交故障已完成；D2 仍保持进行中，D3 暂不启动。
