@@ -1289,3 +1289,11 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 此测试属于真实 PostgreSQL 集成测试，依赖 S5M_TEST_DATABASE_URL 与 S5M_TEST_APP_DATABASE_URL；未在本轮本地执行。必须以 PR #691 最新 SHA 的 PG17/Installer CI 结果验收，不能把新增测试视为已通过。
 - 本次未改变生产恢复逻辑；不放宽 advisory lock、活动连接检查或 fail-closed 策略。
 
+## 3.79 Browser WebSocket RPC Context 传播与资源边界复核（2026-12-28）
+
+- 对当前 dev 的 browser WebSocket RPC 分发逐项复核：复用 HTTP handler 的分支统一经 runBrowserHTTPHandlerWithContext 注入 RPC context、管理员身份和 client；少数直接调用 recorder 的 handler（模板版本删除、Agent Mihomo 更新信息、节点配置读取/保存）也显式使用 browserRPCContext；Apply 快照创建和节点命令锁使用 RPC context。
+- runBrowserRPCWorkerWithSlots 的超时路径仍保留执行槽和写入顺序屏障直到 handler 真正退出；read-only handler 在创建 goroutine 前取得每连接最多 4 个读许可，写操作等待之前的读操作结束；读写全局槽位独立。断线/超时不会因提前释放槽位而允许写 handler 重叠。
+- 已有 PostgreSQL browser RPC context 集成测试覆盖一组 Store 查询/事务在连接池等待与 SQL 执行中途取消的行为；它依赖 PG 测试数据库环境，仍须由当前 SHA 的 PG17 CI 运行证明。
+- 当前没有发现应立即删除的 context 注入或放宽超时槽位的安全理由；剩余工作是对 handler 下游文件/网络/锁调用逐一核实是否具备有界等待，并补充连接断开、慢操作与 shutdown 交叉压力/soak 及 Race 验证。未将本次静态调用链复核表述为 WebSocket 稳定性验收完成。
+- PostgreSQL 活动连接测试的断言已调整为比较恢复前后 catalog 存在状态，确保原本不存在的辅助库不会被误判为应当存在；测试仍待当前 SHA CI 验证。
+
