@@ -295,12 +295,12 @@ func TestRollbackNodeTemplateRejectsDeletedHistoricalProfileVersion(t *testing.T
 func TestRollbackNodeTemplateRejectsUnresolvedApplyWithoutMutation(t *testing.T) {
 	a, cleanup := newTemplateRollbackTestApp(t)
 	defer cleanup()
-	if _, err := a.store.db.Exec(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES('node-a',EE'mixed-port: 7890\n',CURRENT_TIMESTAMP)`); err != nil {
+	if _, err := a.store.db.Exec(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES('node-a',E'mixed-port: 7890\n',CURRENT_TIMESTAMP)`); err != nil {
 		t.Fatalf("seed current config: %v", err)
 	}
 	if _, err := a.store.db.Exec(`
 		INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,previous_template_id,created_at)
-		VALUES('node-a',EE'mixed-port: 7892\n',0,'independent',NULL,CURRENT_TIMESTAMP)
+		VALUES('node-a',E'mixed-port: 7892\n',0,'independent',NULL,CURRENT_TIMESTAMP)
 	`); err != nil {
 		t.Fatalf("seed independent history: %v", err)
 	}
