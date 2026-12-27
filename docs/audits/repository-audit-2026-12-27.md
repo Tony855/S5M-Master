@@ -1019,3 +1019,10 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 
 **验证状态：**
 - 最新代码提交后尚待 Server CI、Race、Installer Validation 与 Browser Acceptance 对同一最终 SHA 完成；本轮没有本地 Go/PG17 执行结果。
+
+
+### 3.60 Agent pending WebSocket shutdown 的真实连接回归测试
+
+- 提交 `e861dbcf771b00b1d52e501294cf5c6c76536e87`：新增真实 WebSocket 测试，先持有 Agent 的 per-node command lock，再建立已 Upgrade、尚未取得锁的连接；触发 `CloseWebSockets` 后释放锁。
+- 断言 pending 会话从注册表退出、不会进入 active 会话表，并且 per-Agent 锁等待引用已释放，可再次成功取得同一节点命令锁。
+- 该测试覆盖了“Upgrade 已完成但尚未注册 active”这一 shutdown 竞态；不将其扩大解释为普通网络断线可打断所有同步阻塞调用。
