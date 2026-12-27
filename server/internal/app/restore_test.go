@@ -170,7 +170,7 @@ func TestPostgresRestoreSwapsValidatedDatabaseAndInvalidatesRestoredSecurityStat
 	}()
 
 	appURL.Path = "/" + databaseName
-	store, err := OpenStore(appURL.String())
+	store, err := openTestStore(t, appURL.String())
 	if err != nil {
 		t.Fatalf("open isolated restore target: %v", err)
 	}
