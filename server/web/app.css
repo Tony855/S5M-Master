@@ -1399,3 +1399,10 @@ html, body, #app {
 .dns-resolver-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:12px}
 .dns-settings-label{display:block;font-weight:600;margin-bottom:8px}
 .dns-settings-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+
+
+/* Shared static layout hooks extracted from repeated admin template inline styles. */
+.admin-retry-action{margin-top:10px}
+.proxy-field-full-width{width:100%}
+.node-config-load-state{margin:10px 0}
+.node-config-spaced{margin-top:10px}
