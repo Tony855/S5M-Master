@@ -1254,3 +1254,53 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - [ ] 明确授权后的产品代码集中实施及同 SHA 完整回归。
 
 **本轮结论：当前 HEAD 的 CI 仍在 pending，上一 SHA 的两个测试 Job 仍在执行；已有 Agent Runtime 成功但不能代表整轮通过。当前可独立完成的静态审计已基本收敛，剩余关键路径是 CI、浏览器实测、规模性能基线和等待明确授权的产品实施。没有新的产品代码变更。**
+
+
+## 第二十轮集中批次：CI 完整收敛与当前 HEAD 三 Job 验证（2026-12-27）
+
+### 本轮 CI 状态
+
+- 当前 `dev` HEAD：`85f66588aadf2b18e95a19bade61bb9956a74a25`。
+- 前一轮 run `52117072410`（SHA `68fd04302cb0b06f58a0e2d494237e0098258f83`）本轮复查已全部完成：
+  - `Validate native S5M-Server installer`：success。
+  - `Validate S5M-Agent runtime`：success。
+  - `Validate local PostgreSQL 17 test runner`：success。
+  - 该 SHA 的 Installer Validation 为 3/3 success。
+- run `52117259539`（SHA `4c26f80`）Jobs 查询仍为空；不计为成功，也不将其作为当前 HEAD 的验证。
+- 当前 HEAD `85f66588` 精确匹配 run `52117427152`。本轮检查时三个 Job 均已启动，全部仍为 in_progress，未发现失败步骤：
+  - Agent Runtime：正在执行 s6/Mihomo 服务生命周期验证。
+  - Native Server installer：容器初始化阶段。
+  - PostgreSQL 17 runner：Checkout 阶段。
+- 当前 HEAD 的 CI 尚未完成；只有三个 Job 全部 success 才能关闭。
+
+### 分支状态
+
+- `main` HEAD：`798c3b169d0bbc998e13256cf2abef7283b4cb1f`。
+- `dev` 相对 `main`：ahead 29、behind 1，状态 diverged。
+- compare 结果的差异文件仍只有两份台帐文档：`docs/ADMIN_UI_REFACTOR_CN.md` 与 `docs/agent-control-plane-dns-resolution-and-egress-plan.md`。
+- 本轮未合并 main，未修改产品代码或测试代码，未发布、部署或重启服务。
+
+### 剩余任务合并与执行顺序
+
+1. **P0 当前 HEAD CI**：跟踪 `52117427152` 三个 Job；完成后检查所有步骤结论。若成功，记录该精确 SHA 全绿；若失败，按具体步骤定位，不扩大无关范围。
+2. **P1 浏览器运行时验收**：六页面、四主题、桌面/平板/手机视口、DOM/computed style、横向溢出、网络瀑布和 Performance trace 尚未完成。当前仍缺有效的连接浏览器上下文与测试登录态；环境恢复后集中一次执行。
+3. **P1 CSS 级联裁定**：不重复已完成的 236 项 selector 索引、110 项跨文件交集、87 项属性差异初筛。剩余是结合真实 DOM/computed style 和完整媒体条件作最终裁定，不凭静态计数删除。
+4. **P1 规模性能基线**：30/100/500/1000 台设备的事件处理、列表更新、CPU/内存及 WebSocket 稳定性仍无实测证据。
+5. **P2 产品实施**：仍受用户此前“未经明确同意不要修改仓库代码”的要求约束。本轮没有新的产品代码修改授权，故不改 HTML/CSS/JS、后端业务或测试代码；授权后再按依赖分组集中批量实施和同 SHA 回归。
+
+### 状态清单
+
+- [x] 六页面、四主题预览方案确认。
+- [x] 页面初始化、按需加载、请求合并和 WebSocket 生命周期静态架构审计。
+- [x] CSS 重复 selector、跨文件交集、属性差异及媒体/重要性初筛。
+- [x] 10 个疑似遗留类名静态仓库检索；未擅自删除。
+- [x] run `52116304353`（SHA `9f773da`）3/3 success。
+- [x] run `52117072410`（SHA `68fd043`）3/3 success。
+- [ ] run `52117427152`（当前 HEAD `85f66588`）3/3 success。
+- [ ] 浏览器六页面、四主题、多视口及 WebSocket 实际运行验收。
+- [ ] 10 个候选类名运行时 DOM/computed-style 裁定。
+- [ ] 87 项 CSS 属性差异候选完整级联裁定。
+- [ ] 30/100/500/1000 台设备性能基线。
+- [ ] 明确授权后的产品代码批量实施和最终回归。
+
+**本轮结论：上一 SHA `68fd043` 的三 Job CI 已全部成功，当前 HEAD `85f66588` 的精确匹配 CI 已启动且三个 Job 均在执行。静态审计阶段已收敛；项目剩余关键路径是当前 CI、浏览器实测、规模性能基线，以及等待明确授权的产品代码实施。未虚报整体完成率，未修改产品代码。**
