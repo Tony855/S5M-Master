@@ -38,7 +38,7 @@ func newTemplateRollbackTestApp(t *testing.T) (*App, func()) {
 		store.db.Close()
 		t.Fatalf("mark Agent registered: %v", err)
 	}
-	versionYAML := "mixed-port: 7891\\n"
+	versionYAML := "mixed-port: 7891\n"
 	if _, err := store.db.Exec(`
 		INSERT INTO mihomo_template_profile_versions(template_id,version,yaml_text,sha256,note,created_at)
 		VALUES('default',7,$1,$2,'rollback fixture',CURRENT_TIMESTAMP)
@@ -57,7 +57,7 @@ func seedTemplateRollback(t *testing.T, a *App, withCurrent bool) {
 			t.Fatalf("seed current config: %v", err)
 		}
 	}
-	if _, err := a.store.db.Exec(`INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,previous_template_id,created_at) VALUES('node-a','mixed-port: 7891\\n',7,'template','default',CURRENT_TIMESTAMP)`); err != nil {
+	if _, err := a.store.db.Exec(`INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,previous_template_id,created_at) VALUES('node-a','mixed-port: 7891\n',7,'template','default',CURRENT_TIMESTAMP)`); err != nil {
 		t.Fatalf("seed history: %v", err)
 	}
 }
@@ -219,12 +219,12 @@ func TestApplyMihomoTemplateRejectsDeletedVersionWithoutMutation(t *testing.T) {
 func TestRollbackNodeTemplatePreservesIndependentSource(t *testing.T) {
 	a, cleanup := newTemplateRollbackTestApp(t)
 	defer cleanup()
-	if _, err := a.store.db.Exec(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES('node-a','mixed-port: 7890\\n',CURRENT_TIMESTAMP)`); err != nil {
+	if _, err := a.store.db.Exec(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES('node-a','mixed-port: 7890\n',CURRENT_TIMESTAMP)`); err != nil {
 		t.Fatalf("seed current config: %v", err)
 	}
 	if _, err := a.store.db.Exec(`
 		INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,previous_template_id,created_at)
-		VALUES('node-a','mixed-port: 7892\\n',0,'independent',NULL,CURRENT_TIMESTAMP)
+		VALUES('node-a','mixed-port: 7892\n',0,'independent',NULL,CURRENT_TIMESTAMP)
 	`); err != nil {
 		t.Fatalf("seed independent history: %v", err)
 	}
@@ -258,12 +258,12 @@ func TestRollbackNodeTemplatePreservesIndependentSource(t *testing.T) {
 func TestRollbackNodeTemplateRejectsDeletedHistoricalProfileVersion(t *testing.T) {
 	a, cleanup := newTemplateRollbackTestApp(t)
 	defer cleanup()
-	if _, err := a.store.db.Exec(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES('node-a','mixed-port: 7890\\n',CURRENT_TIMESTAMP)`); err != nil {
+	if _, err := a.store.db.Exec(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES('node-a','mixed-port: 7890\n',CURRENT_TIMESTAMP)`); err != nil {
 		t.Fatalf("seed current config: %v", err)
 	}
 	if _, err := a.store.db.Exec(`
 		INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,previous_template_id,created_at)
-		VALUES('node-a','mixed-port: 7892\\n',999,'template','default',CURRENT_TIMESTAMP)
+		VALUES('node-a','mixed-port: 7892\n',999,'template','default',CURRENT_TIMESTAMP)
 	`); err != nil {
 		t.Fatalf("seed missing-version history: %v", err)
 	}
@@ -275,7 +275,7 @@ func TestRollbackNodeTemplateRejectsDeletedHistoricalProfileVersion(t *testing.T
 	if err := a.store.db.QueryRow("SELECT yaml_text FROM node_configs WHERE machine_code='node-a'").Scan(&current); err != nil {
 		t.Fatalf("read current config: %v", err)
 	}
-	if current != "mixed-port: 7890\\n" {
+	if current != "mixed-port: 7890\n" {
 		t.Fatalf("current config mutated after missing historical version: %q", current)
 	}
 	var generations int
