@@ -8,6 +8,10 @@ on:
       - "scripts/tests/test-source-archive-validation.py"
       - ".github/workflows/source-archive-validation.yml"
 
+concurrency:
+  group: source-archive-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

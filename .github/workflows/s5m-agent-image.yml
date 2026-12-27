@@ -33,7 +33,7 @@ permissions:
 
 concurrency:
   group: s5m-agent-image-${{ github.event.pull_request.number || inputs.version || github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   validate:

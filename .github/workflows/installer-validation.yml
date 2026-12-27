@@ -3,7 +3,7 @@ name: Installer Validation
 
 concurrency:
   group: installer-validation-ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 on:
   pull_request:
@@ -61,18 +61,13 @@ on:
       - "server/docker-compose.yml"
       - "docs/AGENT-DEPLOYMENT.md"
       - "README.md"
-      - "docs/audits/**"
       - "scripts/tests/compose-image-overrides.sh"
       - "scripts/tests/verify-workflow-action-pins.sh"
-      - "server/**"
-      - "agent/**"
       - "scripts/tests/proxy-import-parser.test.js"
       - "scripts/tests/proxy-management-state.test.js"
       - "scripts/tests/dashboard-telemetry-freshness.test.js"
       - "scripts/tests/admin-page-response-contracts.test.js"
-      - "server/web/app.css"
       - "server/web/admin-theme.css"
-      - "server/web/index.html"
       - "scripts/tests/admin-ui-style-contract.test.py"
       - ".github/workflows/installer-validation.yml"
   workflow_dispatch:

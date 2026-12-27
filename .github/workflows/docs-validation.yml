@@ -8,6 +8,10 @@ on:
       - "scripts/tests/docs-index-links.py"
       - ".github/workflows/docs-validation.yml"
 
+concurrency:
+  group: docs-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

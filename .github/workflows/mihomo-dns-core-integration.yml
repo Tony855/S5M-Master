@@ -18,7 +18,7 @@ permissions:
 
 concurrency:
   group: mihomo-dns-core-integration-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   mihomo-dns-core:
