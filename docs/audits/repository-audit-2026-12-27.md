@@ -977,3 +977,12 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 当前代码 SHA：`665d5b29b35aecc0a0958fe8f9c849aba7833b32`。
 - 同 SHA 的 S5M-Server CI、Installer Validation、Admin Browser Acceptance、DNS Core integration 均已触发，等待完成；不得跨 SHA 借用成功结果。
 - 该改动未部署、未发布，也未触碰真实 Agent。
+
+
+### 3.57 PostgreSQL 17 完成态恢复 journal 真实目录集成验证补充（代码已提交，CI 验证中）
+
+- 在现有 `TestPostgresRestoreSwapsValidatedDatabaseAndInvalidatesRestoredSecurityState` 成功恢复集成测试末尾，新增模拟“`store_reopened` 已持久化、journal 尚未删除时进程退出”的恢复场景。
+- 测试使用真实 PostgreSQL catalog：从实际保留库名反推出同一恢复任务的候选库名，写入完成态 journal，再调用启动前 `inspectPendingPostgresRestoreJournal`。
+- 断言启动检查仅清理完成态 journal，保留库仍存在，原正式库仍可用；该路径复用既有 PostgreSQL 17 集成测试环境（`S5M_TEST_DATABASE_URL` 与 `S5M_TEST_APP_DATABASE_URL`）。
+- 本测试只覆盖完成态 journal 清理窗口，不覆盖中间阶段进程中断，也不授权自动重命名/删除任何数据库。
+- 补充代码提交：`426d926e3bc28c2fe94492c0f4bca0754abad7fc`。后续台帐文档提交不改变测试逻辑；必须等待最终最新 SHA 的 Server CI 与 Installer Validation。
