@@ -370,3 +370,58 @@ func TestBrowserRPCDeadlineReportsWhileHandlerIsStillRunning(t *testing.T) {
 		t.Fatalf("handler emitted a second late response: %#v", late)
 	}
 }
+
+
+// Disconnecting a browser must cancel its in-flight RPC context, stop the
+// per-connection worker, and prevent queued writes from starting.
+func TestBrowserRPCDisconnectCancelsHandlerAndQueuedWrites(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	client := &browserEventClient{
+		ctx: ctx, cancel: cancel, username: "disconnect-test",
+		rpcQueue: make(chan browserRPCJob, 2),
+	}
+	slots := make(chan struct{}, 1)
+	workerDone := make(chan struct{})
+	go func() {
+		(&App{}).runBrowserRPCWorker(client, slots)
+		close(workerDone)
+	}()
+
+	handlerStarted := make(chan struct{})
+	handlerCanceled := make(chan struct{})
+	var queuedWriteExecutions atomic.Int32
+	first := newBrowserRPCJob(ctx, "disconnect-running-read", "monitor.overview.get", time.Minute,
+		func(jobCtx context.Context) {
+			close(handlerStarted)
+			<-jobCtx.Done()
+			close(handlerCanceled)
+		})
+	second := newBrowserRPCJob(ctx, "disconnect-queued-write", "agent.binding.revoke", time.Minute,
+		func(context.Context) { queuedWriteExecutions.Add(1) })
+	client.rpcQueue <- first
+	select {
+	case <-handlerStarted:
+	case <-time.After(time.Second):
+		t.Fatal("first RPC handler did not start")
+	}
+	client.rpcQueue <- second
+
+	cancel()
+	select {
+	case <-handlerCanceled:
+	case <-time.After(time.Second):
+		t.Fatal("disconnect did not cancel the in-flight handler context")
+	}
+	select {
+	case <-workerDone:
+	case <-time.After(time.Second):
+		t.Fatal("RPC worker did not stop after browser disconnect")
+	}
+	if got := queuedWriteExecutions.Load(); got != 0 {
+		t.Fatalf("queued write executed %d times after disconnect; want 0", got)
+	}
+	if got := len(slots); got != 0 {
+		t.Fatalf("global RPC slots retained after cooperative handler exit: %d", got)
+	}
+}
