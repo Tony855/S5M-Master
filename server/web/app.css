@@ -154,7 +154,7 @@
     .instance-actions .el-button{flex:1}
     .section-hint{font-size:11px}
   }
-  @media(max-width:380px){.login-mark{width:46px;height:46px;flex-basis:46px}.login-title{font-size:22px}.card-panel{padding:13px}}
+  @media(max-width:380px){.login-card{padding:28px 22px}.login-mark{width:46px;height:46px;flex-basis:46px}.login-title{font-size:22px}.card-panel{padding:13px}}
 
   /* Mobile overflow and Safari viewport fixes for instance management */
   html,body,#app{width:100%;max-width:100%;min-width:0}
