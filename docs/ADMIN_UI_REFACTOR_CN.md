@@ -1643,3 +1643,31 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - [ ] CSS 87 项差异候选最终级联裁定。
 
 **本轮结论：完成第二批实际性能代码修复，覆盖 Agent 列表、Dashboard remote_nodes 两类高频索引路径，以及 5 秒心跳超时任务的重复遍历。发现并修正上一批 CI 的过时测试断言。当前最新 SHA 的两条 CI 尚 pending；所有新代码仍待最新 CI 验证，浏览器与规模性能数据仍缺。**
+
+
+### 第二十六轮追加验证：将心跳超时单遍逻辑提取为可执行单元（2026-12-27）
+
+为避免只靠静态正则约束定时器实现，本轮又将超时更新逻辑提取为纯函数 `expireStaleAgentEntries(entries, now, onExpired)`：
+
+- 定时器将当前 Agent 列表与服务器校准后的当前秒数传入纯函数；仅当返回新数组时才替换响应式列表。
+- 新增实际运行的 Node VM 单元断言，验证：
+  - 没有过期行时返回同一数组引用，不触发回调。
+  - 仅过期在线行触发回调并被置为离线。
+  - 未过期行保留原对象引用。
+  - 旧数组不被原位修改。
+  - 过期设备的 Mihomo 运行状态不继续显示为运行中。
+- 最终文件回读：
+  - `server/web/app.js` Blob：`f7b9767f058b828dd564bfc25510986338fb7ed0`。
+  - `scripts/tests/dashboard-telemetry-freshness.test.js` Blob：`a256dbe309a0b642b0fff206469a40fc79643674`。
+- 代码测试提交：`ac16d8afe519090924cda0ae59b208e4a659be39`。
+
+### 最新 CI 状态更正
+
+- 中间提交 `e86d04f` 的 Installer Validation run `52119098616` 最终 cancelled，未产生 Job 明细；S5M-Server CI run `52119098625` 在最近一次查询时仍 pending、Jobs 为空。
+- 后续代码提交 `fe332b6` 的两条工作流 run `52119220397`、`52119220455` 均因后续提交而 cancelled，不作为测试结果。
+- 当前代码测试 SHA `ac16d8a` 的精确 push runs：
+  - Installer Validation：`52119224859`，pending，Jobs 暂无明细。
+  - S5M-Server CI：`52119225022`，pending，Jobs 暂无明细。
+- 上述两个 run 是当前代码 SHA 的验证入口；在其产生 Job 并最终结束前，不标记本批 CI 通过。
+
+**补充结论：心跳超时转换已从定时器内联代码提取为可独立执行的纯函数，并加入数组身份、回调、不可变性与状态转换测试。当前代码测试 SHA 为 `ac16d8a`，精确 CI 仍 pending；本轮不把中间 SHA cancelled 计入通过。**
