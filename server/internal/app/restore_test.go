@@ -521,3 +521,68 @@ func TestPostgresRestoreRollbackReportsStoreReopenFailure(t *testing.T) {
 		t.Fatalf("rollback error=%v, want Store reopen failure", err)
 	}
 }
+
+
+// Every compensation stage must be attempted even when an earlier stage fails.
+// The Store must remain closed for any failure combination, including multiple
+// independent failures in the same rollback attempt.
+func TestPostgresRestoreRollbackAttemptsEveryFailedCompensationCombination(t *testing.T) {
+	steps := []postgresRestoreRecoveryStep{
+		{stage: "move rejected restored database aside", statement: "move candidate"},
+		{stage: "restore pre-restore database name", statement: "restore backup name"},
+		{stage: "re-enable pre-restore database", statement: "allow connections"},
+	}
+	failureSets := [][]int{
+		{0}, {1}, {2}, {0, 1}, {0, 2}, {1, 2}, {0, 1, 2},
+	}
+	for _, failed := range failureSets {
+		failedSet := make(map[int]bool, len(failed))
+		for _, index := range failed {
+			failedSet[index] = true
+		}
+		t.Run(fmt.Sprint(failed), func(t *testing.T) {
+			calls := make([]int, len(steps))
+			reopened := false
+			injected := make([]error, len(steps))
+			for index := range steps {
+				injected[index] = fmt.Errorf("injected compensation failure %d", index)
+			}
+			err := rollbackPostgresRestore(
+				func(stage, statement string) error {
+					for index, step := range steps {
+						if stage == step.stage && statement == step.statement {
+							calls[index]++
+							if failedSet[index] {
+								return injected[index]
+							}
+							return nil
+						}
+					}
+					t.Fatalf("unexpected compensation stage %q (%q)", stage, statement)
+					return nil
+				},
+				func() error {
+					reopened = true
+					return nil
+				},
+				steps...,
+			)
+			for index, count := range calls {
+				if count != 1 {
+					t.Errorf("compensation %q called %d times, want exactly once", steps[index].stage, count)
+				}
+			}
+			if reopened {
+				t.Fatal("runtime Store reopened despite an injected compensation failure")
+			}
+			if err == nil {
+				t.Fatal("rollback unexpectedly succeeded with injected failures")
+			}
+			for index := range failedSet {
+				if !errors.Is(err, injected[index]) {
+					t.Errorf("rollback error %v does not include failure %d", err, index)
+				}
+			}
+		})
+	}
+}

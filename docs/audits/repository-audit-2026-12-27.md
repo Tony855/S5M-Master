@@ -731,3 +731,11 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 5. E 全仓质量：依赖安全、工具链、多架构、Race 和剩余模块审计仍未完成。
 
 **执行边界：**仅限 `Tony855/S5M-Master` 的 `dev`；不合并 main、不部署、不发布镜像/Release、不操作真实 Agent。当前不提供无统一工作量依据的总体百分比。
+
+
+### 3.44 PostgreSQL restore rollback 失败组合回归覆盖（代码已提交，CI 验收中）
+
+- 新增测试：`TestPostgresRestoreRollbackAttemptsEveryFailedCompensationCombination`，针对候选库移出、恢复旧库名称、重新启用旧库三个补偿阶段，逐个失败及所有多阶段失败组合执行表驱动测试。
+- 验证每个补偿阶段恰好执行一次；任一补偿失败时不允许 reopen Store；返回错误必须保留每个注入失败的可识别错误。
+- 该测试补强的是既有 `rollbackPostgresRestore` helper 的失败组合验证，没有重复实现 helper，也没有宣称覆盖完整 restore handler 的每个数据库阶段。
+- 仍未关闭的 C 项：restore 主流程阶段注入、PostgreSQL 17 下数据库 rename/ALLOW_CONNECTIONS/活动连接/Store 状态的逐阶段验证，以及进程中断恢复。
