@@ -47,11 +47,17 @@ func TestMihomoDNSCoreIntegration(t *testing.T) {
 		if err := os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: doh.Certificate().Raw}), 0600); err != nil {
 			t.Fatal(err)
 		}
-		oldCertFile := os.Getenv("SSL_CERT_FILE")
+		oldCertFile, hadCertFile := os.LookupEnv("SSL_CERT_FILE")
 		if err := os.Setenv("SSL_CERT_FILE", caFile); err != nil {
 			t.Fatal(err)
 		}
-		defer os.Setenv("SSL_CERT_FILE", oldCertFile)
+		defer func() {
+			if hadCertFile {
+				_ = os.Setenv("SSL_CERT_FILE", oldCertFile)
+			} else {
+				_ = os.Unsetenv("SSL_CERT_FILE")
+			}
+		}()
 
 		socks, requests := startObservedSOCKS5(t)
 		defer socks.Close()
@@ -329,7 +335,7 @@ func runMihomoDNSAndAssert(t *testing.T, binary, config string, port int, assert
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "-d", dir, "-f", configPath)
-	var logs bytes.Buffer
+	var logs lockedBuffer
 	cmd.Stdout, cmd.Stderr = &logs, &logs
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start Mihomo: %v", err)
@@ -452,3 +458,20 @@ func startObservedSOCKS5(t *testing.T) (net.Listener, <-chan string) {
 	return listener, requests
 }
 
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.String()
+}
