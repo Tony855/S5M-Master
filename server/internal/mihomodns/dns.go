@@ -110,11 +110,56 @@ func Apply(yml string, proxyAvailable, failClosedWithoutProxy bool) (string, err
 	return ApplyWithBootstrap(yml, proxyAvailable, failClosedWithoutProxy, defaultBootstrapResolvers)
 }
 
+func ensureBootstrapDirectRules(root *yaml.Node, bootstrapResolvers []string) error {
+	rules := mappingValue(root, "rules")
+	if rules == nil {
+		rules = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+		setMappingValue(root, "rules", rules)
+	}
+	if rules.Kind != yaml.SequenceNode {
+		return fmt.Errorf("Mihomo 配置 rules 必须是数组")
+	}
+	existing := make(map[string]struct{}, len(rules.Content))
+	for _, item := range rules.Content {
+		if item != nil && item.Kind == yaml.ScalarNode {
+			existing[strings.TrimSpace(item.Value)] = struct{}{}
+		}
+	}
+	var prepend []*yaml.Node
+	for _, endpoint := range bootstrapResolvers {
+		u, err := url.Parse(endpoint)
+		if err != nil || u == nil {
+			return fmt.Errorf("Bootstrap DNS 地址无效，无法生成直连路由规则")
+		}
+		ip := net.ParseIP(u.Hostname())
+		if ip == nil {
+			return fmt.Errorf("Bootstrap DNS 必须使用字面 IP，无法生成直连路由规则")
+		}
+		bits := 128
+		if ipv4 := ip.To4(); ipv4 != nil {
+			ip = ipv4
+			bits = 32
+		}
+		rule := fmt.Sprintf("IP-CIDR,%s/%d,DIRECT,no-resolve", ip.String(), bits)
+		if _, ok := existing[rule]; ok {
+			continue
+		}
+		existing[rule] = struct{}{}
+		prepend = append(prepend, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: rule})
+	}
+	if len(prepend) > 0 {
+		rules.Content = append(prepend, rules.Content...)
+	}
+	return nil
+}
+
 // ApplyWithDNSSettings makes the Master default encrypted resolver pool authoritative
 // after any per-node YAML merge. Explicit nameserver-policy entries remain intact and are
 // independently routed through PROXY by ApplyWithBootstrap.
 func ApplyWithDNSSettings(yml string, proxyAvailable, failClosedWithoutProxy bool, bootstrapResolvers, ordinaryResolvers []string) (string, error) {
 	validated, err := ParseDefaultNameserverResolvers(strings.Join(ordinaryResolvers, "\n"))
+	if err != nil { return "", err }
+	validatedBootstrap, err := ParseBootstrapResolvers(strings.Join(bootstrapResolvers, "\n"))
 	if err != nil { return "", err }
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(yml), &doc); err != nil { return "", fmt.Errorf("解析 Mihomo DNS 配置失败: %w", err) }
@@ -127,9 +172,10 @@ func ApplyWithDNSSettings(yml string, proxyAvailable, failClosedWithoutProxy boo
 	}
 	if dns.Kind != yaml.MappingNode { return "", fmt.Errorf("Mihomo 配置 dns 必须是对象") }
 	setMappingValue(dns, "nameserver", stringSequence(validated...))
+	if err := ensureBootstrapDirectRules(root, validatedBootstrap); err != nil { return "", err }
 	prepared, err := yaml.Marshal(&doc)
 	if err != nil { return "", fmt.Errorf("序列化主控 DNS 默认上游失败: %w", err) }
-	return ApplyWithBootstrap(string(prepared), proxyAvailable, failClosedWithoutProxy, bootstrapResolvers)
+	return ApplyWithBootstrap(string(prepared), proxyAvailable, failClosedWithoutProxy, validatedBootstrap)
 }
 
 func ApplyWithBootstrap(yml string, proxyAvailable, failClosedWithoutProxy bool, bootstrapResolvers []string) (string, error) {
