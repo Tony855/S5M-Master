@@ -8,6 +8,8 @@ import (
     "strings"
 
     "gopkg.in/yaml.v3"
+
+    "s5m-server/internal/mihomodns"
 )
 
 func ValidateUniqueYAMLMappingKeys(node *yaml.Node) error {
@@ -362,7 +364,7 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 	// Preserve an explicitly configured Master resolver pool. Defaults are
 	// used only when no bootstrap resolver was supplied.
 	if len(defaultDNS.Content) == 0 {
-		for _, server := range []string{"tls://223.5.5.5", "tls://223.6.6.6"} {
+		for _, server := range mihomodns.DefaultBootstrapResolvers() {
 			defaultDNS.Content = append(defaultDNS.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: server})
 		}
 	}
@@ -390,7 +392,7 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 		return "", err
 	}
 	if len(proxyDNS.Content) == 0 {
-		for _, server := range []string{"tls://223.5.5.5", "tls://223.6.6.6"} {
+		for _, server := range mihomodns.DefaultBootstrapResolvers() {
 			proxyDNS.Content = append(proxyDNS.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: server})
 		}
 	}
