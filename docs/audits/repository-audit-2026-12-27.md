@@ -1439,3 +1439,6 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 
 - 当前 head 的 Installer Validation 暴露旧契约断言仍要求完整 class 属性值等于 `node-config-load-state`；HTML 已正确将该 class 与 `empty-state` / `error-state` 合并为同一个 class 属性，因此属于测试断言过时，不是页面缺少样式类。
 - 已将 `node-config-load-state` 与 `node-config-spaced` 的计数检查改为按 class token 计数，保留“两个状态容器、两个说明区”的数量约束；将在修正后的新 head 重跑完整 CI。
+
+
+- 最新 Installer Validation 再发现 3 条新 class 的静态断言误将“class token 存在”写成“class 属性必须仅包含该 token”；实际 HTML 为避免覆盖原有语义类而采用多 token class 属性。已改为按 token 检查 `template-selector-toolbar`、`proxy-desktop-table`、`template-batch-results`，不要求丢弃原 class。Browser Acceptance 的 320px/390px/768px/1440px 四种视口交互测试已完成并通过；仍以最终 head 的完整 CI 为准。
