@@ -72,6 +72,15 @@ func TestMihomoDNSCoreIntegration(t *testing.T) {
 			t.Fatalf("decode generated config: %v", err)
 		}
 		dns := config["dns"].(map[string]any)
+		generatedNameservers, ok := dns["nameserver"].([]any)
+		if !ok || len(generatedNameservers) != 3 {
+			t.Fatalf("Master generator did not produce its three managed DoH defaults: %#v", dns["nameserver"])
+		}
+		if !strings.Contains(fmt.Sprint(generatedNameservers), "cloudflare-dns.com") ||
+			!strings.Contains(fmt.Sprint(generatedNameservers), "dns.google") ||
+			!strings.Contains(fmt.Sprint(generatedNameservers), "dns.quad9.net") {
+			t.Fatalf("unexpected generated DoH default pool: %#v", generatedNameservers)
+		}
 		dns["listen"] = net.JoinHostPort("127.0.0.1", strconv.Itoa(dnsPort))
 		dns["nameserver"] = []any{doh.URL + "/dns-query"}
 		delete(dns, "nameserver-policy") // bind.v2net.cc must use the default pool.
@@ -325,16 +334,28 @@ func runMihomoDNSAndAssert(t *testing.T, binary, config string, port int, assert
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start Mihomo: %v", err)
 	}
+	processDone := make(chan struct{})
+	var processErr error
+	go func() {
+		processErr = cmd.Wait()
+		close(processDone)
+	}()
 	defer func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+		select {
+		case <-processDone:
+		default:
+			_ = cmd.Process.Kill()
+			<-processDone
+		}
 	}()
 	query := buildDNSAQuery("bind.v2net.cc")
 	deadline := time.Now().Add(12 * time.Second)
 	var lastErr error
 	for time.Now().Before(deadline) {
-		if cmd.ProcessState != nil {
-			t.Fatalf("Mihomo exited before DNS query: %s", logs.String())
+		select {
+		case <-processDone:
+			t.Fatalf("Mihomo exited before DNS query: err=%v logs=%s", processErr, logs.String())
+		default:
 		}
 		conn, err := net.DialTimeout("udp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 250*time.Millisecond)
 		if err == nil {
