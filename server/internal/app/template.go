@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
 
 	"s5m-server/internal/mihomo"
 )
