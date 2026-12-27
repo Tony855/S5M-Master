@@ -404,7 +404,7 @@ func (a *App) handleGetNodeTemplateStatus(w http.ResponseWriter, r *http.Request
 		}
 		current = parsed
 	}
-	rows, err := a.store.db.QueryContext(r.Context(),"SELECT machine_code, template_id, template_version, config_sha256, source, updated_at FROM node_template_bindings")
+	rows, err := a.store.db.QueryContext(r.Context(),"SELECT machine_code, COALESCE(template_id, ''), template_version, config_sha256, source, updated_at FROM node_template_bindings")
 	if err != nil {
 		writeErr(w, 500, "读取节点模板状态失败")
 		return
