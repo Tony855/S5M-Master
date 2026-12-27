@@ -282,6 +282,12 @@ assert.ok(source.includes('appendAgentCommandHistory(code, queued, commandID'),
   'command events must be recorded even when the device is not in the loaded list');
 assert.ok(source.includes('telemetryUpdatedAtLabel: telemetryUpdatedAt'),
   'telemetry events must not overwrite the last authenticated heartbeat time');
+assert.match(source, /const agentEntryIndexes = new WeakMap\(\);[\s\S]*const findAgentEntryIndex = \(machineCode\) => \{[\s\S]*agentEntryIndexes\.get\(entries\)/,
+  'live Agent event lookups must use an array-identity index cache');
+assert.equal((source.match(/findAgentEntryIndex\(code\)/g) || []).length, 3,
+  'heartbeat, telemetry and command events must share the cached Agent lookup');
+assert.doesNotMatch(source, /agentEntries\.value\.findIndex\(item => item\.code === code\)/,
+  'high-frequency Agent events must not linearly scan the full device list');
 assert.ok(agentWorkspace[0].includes('aria-pressed="selectedAgentCode === item.code"'),
   'device selection must be keyboard-operable through a semantic button');
 assert.ok(agentWorkspace[0].includes("selectedAgent.telemetryStale ? '数据已过期'"),
