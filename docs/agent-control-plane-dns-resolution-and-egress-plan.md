@@ -1728,3 +1728,11 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - `newTemplateRollbackTestApp` 与状态测试均通过 `t.TempDir()` 路径调用 `openTestStore`；`postgresstore.Open` 按路径 SHA-256 派生 `s5m_test_<hash>` 数据库。现有日志未包含失败查询的 `current_database()`，尚不能实证测试是否连接到同一个数据库，也不能据此断言测试数据库隔离实现有缺陷。
 - 本轮增加诊断输出：在回滚故障注入前、恢复后，以及状态测试开始时记录 `current_database()`、`current_schema()`、`to_regclass('public.node_template_bindings')`、迁移数量和 backend PID；状态查询失败时将相同诊断加入断言。下一轮以 PostgreSQL 17 job 原始输出对比数据库名，确定是否发生跨测试数据库污染或同库并发 DDL。
 - 这是诊断性测试变更，不是根因修复。未修改历史 migration、未补建业务表、未绕过迁移；PR 保持 Draft/Open。诊断变更必须通过最新 head 的 PostgreSQL 17 与 Native Installer Go tests 后，才继续 Batch D 业务 API 接线。
+
+### 15.14.24 Batch E：模板状态接口 NULL 扫描错误修复（2026-12-27）
+
+- 复查 PostgreSQL 17 诊断后，确认 15.14.23 中“绑定表在 INSERT 后消失或改名”的初步推断不成立：回滚测试和模板状态测试使用不同的 `s5m_test_*` 数据库；回滚测试的表改名已恢复。
+- `node_template_bindings.template_id` 在迁移 00019 中明确允许 NULL，以兼容独立配置及历史绑定。状态接口此前直接把该列扫描到 Go `string` 字段；测试插入的历史绑定没有 `template_id`，会在 `rows.Scan` 时失败并返回 HTTP 500。
+- 修复：状态查询改为 `COALESCE(template_id, '')`，将数据库 NULL 规范化为空字符串，不改变数据库绑定来源或模板身份；回归测试明确断言旧绑定可读取且 template_id 为空。
+- PostgreSQL 日志中 `relation "node_template_bindings" does not exist` 来自回滚测试主动改名表期间的预期故障注入，不是状态接口失败根因。保留诊断输出以便后续若再出现真实数据库问题时定位；后续可在确认稳定后清理诊断噪声。
+- 本修复仅覆盖状态查询的 NULL 兼容性，不代表多模板 Profile API、批量 Apply、Apply V2 生命周期或 Batch D 完成。必须以修复后同一最新 head 的 PostgreSQL 17、Native Installer、Agent Runtime、Standard/RouterOS 镜像及文档检查结果验收。
