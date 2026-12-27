@@ -96,6 +96,39 @@ func TestHashConfigIsStable(t *testing.T) {
 }
 
 
+func TestValidateMihomoTemplateDoesNotRequireMasterBinary(t *testing.T) {
+	a := &App{}
+	body, err := json.Marshal(map[string]string{"yaml": defaultMihomoTemplate})
+	if err != nil { t.Fatalf("marshal template: %v", err) }
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/mihomo/template/validate", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	a.handleValidateMihomoTemplate(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 without a local Mihomo binary; body=%s", rec.Code, rec.Body.String())
+	}
+	var response map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil { t.Fatalf("decode validation response: %v", err) }
+	if response["validated_by"] != "s5m-master-policy" {
+		t.Fatalf("validated_by = %#v, want s5m-master-policy", response["validated_by"])
+	}
+	if _, exists := response["output"]; exists {
+		t.Fatal("Master policy validation must not claim Mihomo kernel output")
+	}
+}
+
+func TestValidateMihomoTemplateRejectsInvalidPolicyWithoutBinary(t *testing.T) {
+	body, err := json.Marshal(map[string]string{"yaml": strings.Replace(defaultMihomoTemplate, "MATCH,REJECT", "MATCH,DIRECT", 1)})
+	if err != nil { t.Fatalf("marshal template: %v", err) }
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/mihomo/template/validate", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	(&App{}).handleValidateMihomoTemplate(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400; body=%s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestPublishMihomoTemplateRejectsMalformedJSON(t *testing.T) {
 	a, cleanup := newTemplateRollbackTestApp(t)
 	defer cleanup()
