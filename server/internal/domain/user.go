@@ -9,4 +9,5 @@ type User struct {
 	Role         string `json:"role"`
 	Enabled      bool   `json:"enabled"`
 	AuthVersion  int64  `json:"-"`
+	MustChangePassword bool `json:"must_change_password"`
 }

@@ -684,13 +684,20 @@ func (s *Store) CreateUser(username, hash, role string) error {
 	return err
 }
 
+// CreateInitialAdmin marks only the newly bootstrapped administrator for a
+// mandatory password change. Existing accounts are never changed by startup.
+func (s *Store) CreateInitialAdmin(username, hash string) error {
+	_, err := s.db.Exec(`INSERT INTO users(username,password_hash,role,must_change_password) VALUES(?,?,'admin',TRUE)`, username, hash)
+	return err
+}
+
 func (s *Store) UserByUsername(name string) (*User, error) {
 	return s.UserByUsernameContext(context.Background(), name)
 }
 
 func (s *Store) UserByUsernameContext(ctx context.Context, name string) (*User, error) {
 	u := &User{}
-	err := s.db.QueryRowContext(ctx, `SELECT id,username,password_hash,role,enabled,auth_version FROM users WHERE username=?`, name).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.Enabled, &u.AuthVersion)
+	err := s.db.QueryRowContext(ctx, `SELECT id,username,password_hash,role,enabled,auth_version,must_change_password FROM users WHERE username=?`, name).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.Enabled, &u.AuthVersion, &u.MustChangePassword)
 	if err != nil {
 		return nil, err
 	}
@@ -706,7 +713,7 @@ func (s *Store) UpdatePassword(id int64, expectedHash, hash string) error {
 
 // UpdatePasswordContext binds the credential update to the initiating request.
 func (s *Store) UpdatePasswordContext(ctx context.Context, id int64, expectedHash, hash string) error {
-	result, err := s.db.ExecContext(ctx, `UPDATE users SET password_hash=?, auth_version=auth_version+1 WHERE id=? AND password_hash=?`, hash, id, expectedHash)
+	result, err := s.db.ExecContext(ctx, `UPDATE users SET password_hash=?, must_change_password=FALSE, auth_version=auth_version+1 WHERE id=? AND password_hash=?`, hash, id, expectedHash)
 	if err != nil {
 		return err
 	}

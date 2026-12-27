@@ -703,8 +703,8 @@ func TestPostgresMigrationRunnerIsIdempotent(t *testing.T) {
 	if err := store.db.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil {
 		t.Fatalf("count applied migrations: %v", err)
 	}
-	if applied != 20 {
-		t.Fatalf("applied migration count=%d, want 20", applied)
+	if applied != 21 {
+		t.Fatalf("applied migration count=%d, want 21", applied)
 	}
 }
 
@@ -823,3 +823,19 @@ func TestMigrateRejectsChangedAppliedMigrationChecksum(t *testing.T) {
 }
 
 
+
+func TestUpdatePasswordClearsForcedChangeAndIncrementsAuthVersion(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "password-change-atomic.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	if err := store.CreateInitialAdmin("first-admin", "old-hash"); err != nil { t.Fatalf("create initial admin: %v", err) }
+	before, err := store.UserByUsername("first-admin")
+	if err != nil { t.Fatalf("read before update: %v", err) }
+	if !before.MustChangePassword { t.Fatal("fixture must require password change") }
+	if err := store.UpdatePassword(before.ID, before.PasswordHash, "new-hash"); err != nil { t.Fatalf("update password: %v", err) }
+	after, err := store.UserByUsername("first-admin")
+	if err != nil { t.Fatalf("read after update: %v", err) }
+	if after.MustChangePassword { t.Fatal("password update did not clear forced-change flag") }
+	if after.AuthVersion != before.AuthVersion+1 { t.Fatalf("auth version=%d, want %d", after.AuthVersion, before.AuthVersion+1) }
+	if after.PasswordHash != "new-hash" { t.Fatal("password hash was not replaced") }
+}

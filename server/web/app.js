@@ -53,7 +53,8 @@ createApp({
     const loginPass = ref('');
     const loggingIn = ref(false);
     const currentUser = ref(safeStorage.get('s5m_next_user'));
-    const pwdDialog = ref(false);
+    const mustChangePassword = ref(safeStorage.get('s5m_must_change_password') === '1');
+    const pwdDialog = ref(mustChangePassword.value);
     const pwdSaving = ref(false);
     const pwdForm = reactive({ old: '', new: '', confirm: '' });
 
@@ -1204,6 +1205,9 @@ createApp({
       stopBrowserEvents();
       safeStorage.remove('s5m_next_token');
       safeStorage.remove('s5m_next_user');
+      safeStorage.remove('s5m_must_change_password');
+      mustChangePassword.value = false;
+      pwdDialog.value = false;
       token.value = ''; currentUser.value = ''; loginPass.value = '';
     };
 
@@ -1226,10 +1230,20 @@ createApp({
       if (pwdForm.old === pwdForm.new) return showMsg('新密码不能与当前密码相同', 'warning');
       pwdSaving.value = true;
       try {
-        const result = await sendBrowserWSControl({ type: 'auth.password.change', old: pwdForm.old, new: pwdForm.new });
-        const data = result && result.data && typeof result.data === 'object' ? result.data : result;
-        if (!result || result.ok !== true || (data && data.ok === false) || (data && data.error)) {
-          throw new Error((data && (data.error || data.message)) || '服务器未确认密码修改成功');
+        if (mustChangePassword.value) {
+          const response = await fetch('/api/v1/auth/password', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token.value },
+            body: JSON.stringify({ old: pwdForm.old, new: pwdForm.new })
+          });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(data.error || data.message || '首次登录密码修改失败');
+        } else {
+          const result = await sendBrowserWSControl({ type: 'auth.password.change', old: pwdForm.old, new: pwdForm.new });
+          const data = result && result.data && typeof result.data === 'object' ? result.data : result;
+          if (!result || result.ok !== true || (data && data.ok === false) || (data && data.error)) {
+            throw new Error((data && (data.error || data.message)) || '服务器未确认密码修改成功');
+          }
         }
         pwdDialog.value = false;
         resetPwdForm();
@@ -1250,11 +1264,22 @@ createApp({
         const data = await res.json().catch(() => ({}));
         if (res.ok && data.token) {
           const username = data.user.username || loginUser.value;
+          mustChangePassword.value = data.user.must_change_password === true;
+          safeStorage.set('s5m_must_change_password', mustChangePassword.value ? '1' : '0');
           const tokenStored = safeStorage.set('s5m_next_token', data.token);
           const userStored = safeStorage.set('s5m_next_user', username);
           token.value = data.token; currentUser.value = username;
           if (!tokenStored || !userStored) showMsg('登录成功，但浏览器禁止持久化登录状态；关闭或刷新页面后需要重新登录', 'warning');
-          loginPass.value = ''; browserEventsStopped = false; switchPage('dashboard'); startStaleStatusTimer(); connectBrowserEvents();
+          if (mustChangePassword.value) {
+            pwdForm.old = loginPass.value;
+            pwdForm.new = '';
+            pwdForm.confirm = '';
+            pwdDialog.value = true;
+            loginPass.value = '';
+            showMsg('首次登录需要先修改管理员密码', 'warning');
+          } else {
+            loginPass.value = ''; browserEventsStopped = false; switchPage('dashboard'); startStaleStatusTimer(); connectBrowserEvents();
+          }
         } else { showMsg(data.error || data.message || '账号或密码错误', 'error'); }
       } catch (e) { showMsg('网络错误', 'error'); }
       loggingIn.value = false;
@@ -2966,7 +2991,7 @@ createApp({
 
     return {
       page, pageTitle, navItems, isCompactViewport, theme, themeOptions, currentThemeLabel, setTheme, token, loginUser, loginPass, loggingIn, currentUser,
-      pwdDialog, pwdSaving, pwdForm, handleLoginEnter, handleUserMenu, resetPwdForm, changeAdminPassword,
+      pwdDialog, pwdSaving, pwdForm, mustChangePassword, handleLoginEnter, handleUserMenu, resetPwdForm, changeAdminPassword,
       overview, loadingOverview, overviewLoadError, traffic, realtimeStatus, connectBrowserEvents, proxies, loadingProxies, proxyLoadError, filteredProxies, availableMachineCodes, proxyGroupCodes, activeGroup,
       getUnboundCount, getMachineProxyCount, machineCodeOptionLabel, machineCodeStatus, nodeConfigState, openProxiesForMachine, openNodeConfigForMachine,
       newMachineCode, generatedToken, generating, agentEntries, agentLoading, agentRefreshing, agentSearch, agentStatusFilter, filteredAgentEntries,

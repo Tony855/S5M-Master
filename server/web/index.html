@@ -54,14 +54,14 @@
         <div><div class="page-eyebrow">S5M / ADMINISTRATION</div><h1>{{ pageTitle }}</h1><p>集中管理代理资源、节点设备与系统运行状态</p></div>
         <div class="page-heading-mark"><el-icon><component :is="navItems.find(item => item.key === page)?.icon" /></el-icon></div>
       </header>
-      <el-dialog v-model="pwdDialog" title="修改管理员密码" width="min(460px, 94vw)" :close-on-click-modal="false" @closed="resetPwdForm">
+      <el-dialog v-model="pwdDialog" :title="mustChangePassword ? '首次登录：请修改管理员密码' : '修改管理员密码'" width="min(460px, 94vw)" :close-on-click-modal="false" :close-on-press-escape="!mustChangePassword" :show-close="!mustChangePassword" @closed="resetPwdForm">
         <el-form label-position="top" @submit.prevent="changeAdminPassword">
           <el-form-item label="当前密码" required><el-input v-model="pwdForm.old" type="password" autocomplete="current-password" show-password placeholder="请输入当前密码" /></el-form-item>
           <el-form-item label="新密码" required><el-input v-model="pwdForm.new" type="password" autocomplete="new-password" show-password placeholder="至少 12 个字符，最多 72 个 UTF-8 字节" /></el-form-item>
           <el-form-item label="确认新密码" required><el-input v-model="pwdForm.confirm" type="password" autocomplete="new-password" show-password placeholder="再次输入新密码" /></el-form-item>
-          <p class="password-hint">密码更新成功后，所有旧登录凭证将失效，需要使用新密码重新登录。</p>
+          <p class="password-hint">{{ mustChangePassword ? '为保护管理账户，首次登录必须完成密码修改后才能进入管理后台。' : '密码更新成功后，所有旧登录凭证将失效，需要使用新密码重新登录。' }}</p>
         </el-form>
-        <template #footer><el-button @click="pwdDialog=false">取消</el-button><el-button type="primary" :loading="pwdSaving" @click="changeAdminPassword">保存新密码</el-button></template>
+        <template #footer><el-button v-if="!mustChangePassword" @click="pwdDialog=false">取消</el-button><el-button type="primary" :loading="pwdSaving" @click="changeAdminPassword">保存新密码</el-button></template>
       </el-dialog>
 
       <el-dialog v-model="kernelUpdateDialog" title="更新节点 Mihomo 内核" width="min(620px, 94vw)" :close-on-click-modal="false">

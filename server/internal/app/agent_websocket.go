@@ -176,7 +176,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	u, err := a.store.UserByUsernameContext(r.Context(), issued.Username)
-	if err != nil || u == nil || !u.Enabled || u.Role != "admin" || u.AuthVersion != issued.AuthVersion {
+	if err != nil || u == nil || !u.Enabled || u.Role != "admin" || u.AuthVersion != issued.AuthVersion || u.MustChangePassword {
 		writeErr(w, http.StatusUnauthorized, "管理员账户或实时通道授权已失效，请重新登录")
 		return
 	}
@@ -291,6 +291,12 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		u, authErr := a.store.UserByUsernameContext(rpcCtx, client.username)
 		if authErr != nil || u == nil || !u.Enabled || u.Role != "admin" || u.AuthVersion != client.authVersion {
 			_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "管理员会话已失效，请重新登录"})
+			client.cancel()
+			_ = client.conn.Close()
+			return
+		}
+		if u.MustChangePassword && message.Type != "auth.password.change" {
+			_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": "首次登录必须先修改管理员密码"})
 			client.cancel()
 			_ = client.conn.Close()
 			return

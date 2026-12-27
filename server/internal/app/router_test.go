@@ -631,3 +631,46 @@ func TestAuthRejectsOversizedBearerTokenBeforeParsing(t *testing.T) {
 		t.Fatal("oversized bearer token reached the authenticated handler")
 	}
 }
+
+func TestEnsureAdminMarksOnlyNewAdministratorForForcedPasswordChange(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "first-admin-password.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	a := &App{cfg: Config{AdminUser: "first-admin", AdminPass: "test-only-strong-password"}, store: store}
+	if err := a.ensureAdmin(); err != nil { t.Fatalf("ensureAdmin: %v", err) }
+	created, err := store.UserByUsername("first-admin")
+	if err != nil { t.Fatalf("read initial admin: %v", err) }
+	if !created.MustChangePassword { t.Fatal("new initial administrator must require a password change") }
+	if err := store.CreateUser("legacy-admin", "already-hashed", "admin"); err != nil { t.Fatalf("create legacy admin fixture: %v", err) }
+	legacy, err := store.UserByUsername("legacy-admin")
+	if err != nil { t.Fatalf("read legacy admin: %v", err) }
+	if legacy.MustChangePassword { t.Fatal("existing/ordinary account must retain migration default false") }
+	a.cfg.AdminPass = "replacement-password-should-not-be-used"
+	if err := a.ensureAdmin(); err != nil { t.Fatalf("repeat ensureAdmin: %v", err) }
+	after, err := store.UserByUsername("first-admin")
+	if err != nil { t.Fatalf("read existing initial admin: %v", err) }
+	if !after.MustChangePassword { t.Fatal("startup must not rewrite an existing account's forced-change state") }
+}
+
+func TestAuthRestrictsForcedPasswordSessionToPasswordEndpoint(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "first-admin-auth-gate.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	if err := store.CreateInitialAdmin("first-admin", "unused-hash"); err != nil { t.Fatalf("create initial admin: %v", err) }
+	u, err := store.UserByUsername("first-admin")
+	if err != nil { t.Fatalf("read initial admin: %v", err) }
+	a := &App{store: store, jwtKey: []byte("test-signing-key")}
+	token, err := a.signToken(u)
+	if err != nil { t.Fatalf("sign restricted session: %v", err) }
+	handler := a.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	blocked := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	request.Header.Set("Authorization", "Bearer "+token)
+	handler.ServeHTTP(blocked, request)
+	if blocked.Code != http.StatusForbidden { t.Fatalf("management/session endpoint status=%d, want 403", blocked.Code) }
+	allowed := httptest.NewRecorder()
+	request = httptest.NewRequest(http.MethodPut, "/api/v1/auth/password", nil)
+	request.Header.Set("Authorization", "Bearer "+token)
+	handler.ServeHTTP(allowed, request)
+	if allowed.Code != http.StatusNoContent { t.Fatalf("password endpoint status=%d, want 204", allowed.Code) }
+}

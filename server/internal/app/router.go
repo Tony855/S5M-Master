@@ -88,7 +88,7 @@ func (a *App) ensureAdmin() error {
 	if err != nil {
 		return fmt.Errorf("生成管理员密码哈希失败: %w", err)
 	}
-	return a.store.CreateUser(a.cfg.AdminUser, string(h), "admin")
+	return a.store.CreateInitialAdmin(a.cfg.AdminUser, string(h))
 }
 
 func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
