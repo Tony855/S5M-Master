@@ -809,3 +809,49 @@ func TestBrowserEventBackgroundLoopsExitOnDisconnect(t *testing.T) {
 		t.Fatal("connection-owned WebSocket background loops did not exit after disconnect")
 	}
 }
+
+func TestBrowserRPCReadSaturationDoesNotStarveWritesAcrossClients(t *testing.T) {
+	readSlots := make(chan struct{}, 1)
+	writeSlots := make(chan struct{}, 1)
+	readSlots <- struct{}{} // Simulate every shared read permit being occupied.
+	readCtx, cancelRead := context.WithCancel(context.Background())
+	defer cancelRead()
+	writeCtx, cancelWrite := context.WithCancel(context.Background())
+	defer cancelWrite()
+	readClient := &browserEventClient{ctx: readCtx, rpcQueue: make(chan browserRPCJob, 2)}
+	writeClient := &browserEventClient{ctx: writeCtx, rpcQueue: make(chan browserRPCJob, 2)}
+	app := &App{}
+	readStarted := make(chan struct{}, 1)
+	writeStarted := make(chan struct{}, 1)
+
+	app.enqueueBrowserRPC(readClient, "blocked-read", "monitor.overview.get", func(context.Context) {
+		readStarted <- struct{}{}
+	})
+	go app.runBrowserRPCWorkerWithSlots(readClient, readSlots, writeSlots)
+	select {
+	case <-readStarted:
+		t.Fatal("read handler started despite the shared read pool being saturated")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	app.enqueueBrowserRPC(writeClient, "reserved-write", "proxy.save", func(context.Context) {
+		writeStarted <- struct{}{}
+	})
+	go app.runBrowserRPCWorkerWithSlots(writeClient, readSlots, writeSlots)
+	select {
+	case <-writeStarted:
+		// The reserved write pool remains available while reads are saturated.
+	case <-time.After(time.Second):
+		t.Fatal("write RPC was starved by saturation of the read-only pool")
+	}
+	select {
+	case <-readStarted:
+		t.Fatal("blocked read unexpectedly ran without a read permit")
+	default:
+	}
+
+	cancelRead()
+	<-readSlots // Release the synthetic occupied read permit.
+	cancelWrite()
+}
+
