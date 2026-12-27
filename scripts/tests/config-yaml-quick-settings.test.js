@@ -23,7 +23,7 @@ assert.match(html, /v-model="dnsBootstrapResolversText"/,
 assert.match(html, /不会自动覆盖设备配置或自动 Apply/,
   'Master DNS edits must explain the manual review and Apply boundary');
 
-const quickSettings = source.match(/const applyConfigQuickSettings = async? \(\) => \{[\s\S]*?\n    \};/);
+const quickSettings = source.match(/const applyConfigQuickSettings = \(\) => \{[\s\S]*?\n    \};/);
 assert.ok(quickSettings, 'per-node TUN/DNS enable quick settings must remain available');
 assert.match(quickSettings[0], /setYamlScalar\(yaml, 'dns', 'enable'/,
   'per-node DNS module toggle must remain');
