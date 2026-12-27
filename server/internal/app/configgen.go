@@ -652,7 +652,7 @@ func buildConfigFromProxiesWithMode(proxies []Proxy, machineCode, secret, routin
 // mergeManagedProxySections keeps the Agent's per-node YAML settings but refreshes
 // proxies/rules from the authoritative proxy database before node Apply.
 // mergeManagedRuleValues keeps operator rules ahead of the generated terminal MATCH.
-// The exact controller bypass and generated safety rules remain first.
+// Generated controller bypasses and safety rules remain ahead of operator rules.
 // Operator-provided MATCH rules are ignored so they cannot shadow the final policy.
 func mergeManagedRuleValues(customValue, generatedValue any) ([]any, error) {
 	generated, ok := generatedValue.([]any)
