@@ -58,6 +58,27 @@ func (j postgresRestoreJournal) validate() error {
 		j.CandidateDatabase == j.RetainedDatabase {
 		return errors.New("PostgreSQL restore journal database names must be distinct")
 	}
+	// The online restore path derives both auxiliary names from one random
+	// 64-bit suffix. Requiring that exact relationship prevents a valid-looking
+	// journal from referring to an unrelated database on startup recovery.
+	candidatePrefix := j.TargetDatabase + "_restore_"
+	retainedPrefix := j.TargetDatabase + "_before_restore_"
+	if !strings.HasPrefix(j.CandidateDatabase, candidatePrefix) ||
+		!strings.HasPrefix(j.RetainedDatabase, retainedPrefix) {
+		return errors.New("PostgreSQL restore journal auxiliary database names do not match target")
+	}
+	candidateSuffix := strings.TrimPrefix(j.CandidateDatabase, candidatePrefix)
+	retainedSuffix := strings.TrimPrefix(j.RetainedDatabase, retainedPrefix)
+	if len(candidateSuffix) != 16 || candidateSuffix != retainedSuffix {
+		return errors.New("PostgreSQL restore journal auxiliary database suffixes do not match")
+	}
+	for _, ch := range candidateSuffix {
+		if ch < '0' || ch > '9' {
+			if ch < 'a' || ch > 'f' {
+				return errors.New("PostgreSQL restore journal auxiliary database suffix is invalid")
+			}
+		}
+	}
 	if _, ok := postgresRestoreJournalStages[j.Stage]; !ok {
 		return fmt.Errorf("invalid PostgreSQL restore journal stage %q", j.Stage)
 	}

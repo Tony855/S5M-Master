@@ -85,6 +85,47 @@ func TestPostgresRestoreJournalRejectsSymlink(t *testing.T) {
 	}
 }
 
+func TestPostgresRestoreJournalRejectsUnrelatedAuxiliaryDatabaseNames(t *testing.T) {
+	tests := []struct {
+		name string
+		mutate func(*postgresRestoreJournal)
+	}{
+		{
+			name: "candidate uses another target prefix",
+			mutate: func(j *postgresRestoreJournal) {
+				j.CandidateDatabase = "other_restore_0123456789abcdef"
+			},
+		},
+		{
+			name: "retained database uses another suffix",
+			mutate: func(j *postgresRestoreJournal) {
+				j.RetainedDatabase = "s5m_master_before_restore_fedcba9876543210"
+			},
+		},
+		{
+			name: "suffix is not hexadecimal",
+			mutate: func(j *postgresRestoreJournal) {
+				j.CandidateDatabase = "s5m_master_restore_0123456789abcdeg"
+			},
+		},
+		{
+			name: "suffix has unexpected length",
+			mutate: func(j *postgresRestoreJournal) {
+				j.RetainedDatabase = "s5m_master_before_restore_0123456789abcdef00"
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			journal := validPostgresRestoreJournal()
+			tt.mutate(&journal)
+			if err := journal.validate(); err == nil {
+				t.Fatal("unrelated auxiliary database name accepted")
+			}
+		})
+	}
+}
+
 func TestPostgresRestoreJournalRejectsDuplicateDatabaseNames(t *testing.T) {
 	journal := validPostgresRestoreJournal()
 	journal.CandidateDatabase = journal.TargetDatabase
