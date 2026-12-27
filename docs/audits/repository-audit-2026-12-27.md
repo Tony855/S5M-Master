@@ -191,6 +191,21 @@ Agent 中有若干固定命令调用使用 `exec.Command` 而非 `exec.CommandCo
 
 **代码证据：** `agent/main.go` 中 `refreshCentralRouteExclusions`、`refreshAndApplyCentralRouteExclusions`、`mergeConfigWithCentralURLLocked`、`runAgentRouteRefreshLoop`、`runAgentWebSocketSession`。
 
+
+### 3.14 CI 验证覆盖边界（验证缺口，不是产品代码缺陷）
+
+核对当前所有相关工作流后确认：
+
+- `.github/workflows/installer-validation.yml` 已执行 Server 完整 Go 测试、`go vet ./...`、原生二进制构建、PostgreSQL 17 集成路径、安装脚本/ShellCheck、前端 JavaScript 语法检查和 Agent Runtime 测试。
+- Agent Standard 与 RouterOS 镜像验证由 `s5m-agent-image.yml` 提供。
+- 当前工作流中未发现 `go test -race`；WebSocket、Agent session、Apply 锁、撤权与数据库恢复有大量并发路径，因此缺少 race detector 是验证覆盖缺口，不能等同于已发现数据竞争。
+- `.github/workflows/s5m-server-image.yml` 仅有 `workflow_dispatch`，要求提供版本参数；PR 不会自动构建 S5M-Server 的 linux/amd64 + linux/arm64 镜像。Installer Validation 会构建原生 Server 二进制，但不能替代 Docker 多架构镜像构建验证。
+- `server-source-release.yml` 只由 `s5m-server-v* ` tag 触发，属于发布工作流；`source-archive-validation.yml` 仅在 source.zip 或其验证器变更时触发，不是每次 PR 的通用门禁。
+
+**本次验证状态：** PR #674 的必需五项检查仍按统一审计门禁执行；Server 多架构镜像没有自动 PR 检查路径，race detector 也没有进入当前必需门禁。没有发布镜像或 Release。
+
+**后续处理：** 完成当前代码缺陷修复批次后，评估为 Server 镜像增加 publish=false 的 PR 构建验证，并为并发关键包增加可控耗时的 race 测试。若新增检查，应明确标为额外验证，不改变既定五项必需门禁，除非用户确认调整。
+
 ## 4. Mihomo/DNS 策略核验基线
 
 当前 main 的两个 Agent 默认模板均满足：
@@ -235,6 +250,7 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 | ID | 项目 | 当前判断 | 后续动作 |
 |---|---|---|---|
 | AUDIT-CI-001 | PR #674 仅触发文档验证 | 已确认的验证覆盖缺口；已调整工作流路径过滤 | 以本 PR 最新 head 验证五项必要 CI |
+| AUDIT-CI-002 | Server 多架构镜像工作流仅手动触发，PR 门禁不构建 Server Docker 镜像；并发关键包未运行 race detector | 验证覆盖缺口，非已确认产品缺陷 | 评估 publish=false 的 PR 镜像构建和针对性 race 测试；当前五项必需门禁保持不变 |
 | AUDIT-AUTH-001 | Native 安装器在空密码时写入公开固定管理员密码，且没有服务端强制首次改密；已有用户环境密码缺失时可能生成错误恢复凭据 | P0，已确认，未修复；现有测试反而固定断言该密码 | 本 PR 内修复凭据生成、首次改密服务端门禁和已有用户恢复语义，并补端到端回归测试 |
 | AUDIT-DB-002 | PostgreSQL 恢复流程丢弃部分回滚错误，个别分支可能在恢复失败时仍报告“已回滚并保留原数据库” | P1，已确认，未修复；现有测试未覆盖完整回滚故障注入与响应准确性 | 统一聚合回滚阶段结果，保留 API fail-closed，并补 PostgreSQL 故障注入测试 |
 | AUDIT-UX-002 | 已知 Agent 注册 HTTP 403 仍暴露绑定密钥排障细节 | 已确认并已修复，待 CI | 精确文案及敏感细节禁止项回归测试已加入 |
