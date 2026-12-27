@@ -1638,3 +1638,34 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - PR #674 head `508a3ca68769033077a1b2a7ec7ae2566d93752e` 的 Documentation validation、Agent Standard/RouterOS image build、Agent Runtime、Native Installer、PostgreSQL 17 test runner 均通过。
 - Release version gate、offline archive、image stage/promote、GitHub Release jobs 在 PR 事件下 skipped，属于预期，不代表发布。
 - 本节为代码结构审计与实施切片定义；尚未新增 Repository 代码，未切换 API，未执行批量 Apply，未部署或操作真实设备。
+
+
+### 15.14.19 Batch D：首个 Template Profile PostgreSQL Repository 切片（2026-12-27）
+
+新增实现文件：
+- `server/internal/persistence/postgres/template_profiles.go`
+- `server/internal/app/template_profiles_postgres_test.go`
+
+本切片实现：
+- Profile 列表、按 ID 读取、创建、元数据更新、草稿保存。
+- 独立 profile 发布不可变版本；在事务中锁定 profile 行、递增版本号、写入 SHA-256 和版本记录，再更新 current_version。
+- 按 profile 读取不可变版本列表。
+- 删除历史版本前检查是否为当前版本及是否仍有设备绑定；检查与删除处于同一事务。
+- 删除 profile 时拒绝 default，锁定 profile 行，在同一事务内检查设备绑定、删除历史版本和 profile。
+- 新增 PostgreSQL 集成测试：并发发布版本号唯一且连续、草稿/读取、当前版本保护、default 删除保护、绑定中的版本/profile 删除保护、解除绑定后删除。
+- 并发发布采用 PostgreSQL 默认 READ COMMITTED 事务并显式 `SELECT ... FOR UPDATE` 锁定 profile 行；避免 SERIALIZABLE 下并发发布因可重试序列化冲突而令管理员批量操作出现非必要失败。
+
+边界与未完成项：
+- 该 Repository 尚未接入 Store 或 HTTP handlers；旧全局模板 API 仍在使用旧 settings/旧版本表。
+- 尚未实现设备绑定 Repository 方法、profile API、平台兼容设备筛选和批量 Apply。
+- Apply/rollback 尚未接入 Apply V2；本切片没有改变现有设备配置，不会向 Agent 推送配置。
+- PostgreSQL 集成测试需要 CI 提供 `S5M_TEST_DATABASE_URL` 和 `S5M_TEST_APP_DATABASE_URL`；本地未声称已执行通过。
+
+#### 提交与 CI 状态
+
+- Repository 初始实现：`06942f4d74b719e8b2e72bdfce78ed71f8dcc1f3`
+- 并发锁定修正：`de73670bce05ffd240dfd9b8a91d9ea4dc0c5648`
+- 生命周期集成测试：`d757ec9c2362dc9222fc23df05099527e8878c4a`
+- 绑定删除保护测试：`68c819efb265014df6eb5df5ad8e29ebd35a00d7`
+- 前一 head `991251bbd0b9dc689c753e770b494b9c03858516` 的 Documentation validation、Agent Standard/RouterOS image jobs、Agent Runtime、PostgreSQL 17 runner 已通过；Native Installer job 当时仍运行中。
+- 新 head `68c819efb265014df6eb5df5ad8e29ebd35a00d7` 的 CI 已触发，尚未取得完成结果。本节记录实现提交，不将代码提交等同于测试通过。
