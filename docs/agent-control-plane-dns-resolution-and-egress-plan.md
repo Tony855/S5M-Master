@@ -1343,3 +1343,13 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 相关实现提交：`6350e5ba28b1cc4a0e5c0a0dfe15422eb6ff99c1`、`e823da52d54a2e2a5a9eb88228f3963d33dec40b`；测试提交：`1feac2f8caf32071dd1ff6e0d539cde5f364ffa7`、`e0c0d594cdf4dfad3ef74bf3586f9ded88e54134`、`7b4d811994e6ca1c962c149775513b32631e6361`。
 
 当前 Batch C 仍需在最新 head SHA 上重新运行 Go/Node 测试及五项必需 PR CI；在这些检查完成前不得标记 Batch C 完成。
+
+
+#### 15.13.8 Bootstrap 直连规则的默认项清理与确定性顺序
+
+- 动态规则生成按 Master Bootstrap DNS 输入顺序输出，避免 map 遍历造成 YAML 顺序不稳定。
+- 当 Master Bootstrap 池不再包含默认的 `223.5.5.5` 或 `223.6.6.6` 时，移除模板遗留的对应 `IP-CIDR,DIRECT,no-resolve` 规则；当前池中的地址重新生成 IPv4/IPv6 直连规则。
+- 默认池未变化时保留已有规则，不重复插入。
+- 单元测试现覆盖：自定义 IPv4/IPv6 地址替换旧默认例外、按输入顺序输出，以及默认地址规则去重。
+- 本逻辑仅处理项目内置的两个历史默认 Bootstrap 例外；不声称清理任意管理员手工添加的其他 DIRECT IP 规则。若后续发现设备自定义 YAML 中存在非 Bootstrap 的 DIRECT IP 规则，应按具体证据单独审计。
+- 最新实现/测试提交：`df2410bada2d77f7b84d846ed7d16b838663a0ad`、`774674b44dc17bc3a86a5b25e17bf84c9a9a52f9`、`470790aecc761eeef54330aa18739d8ff0729bfa`。
