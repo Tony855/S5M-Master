@@ -136,6 +136,7 @@ func (a *App) Router(static fs.FS) http.Handler {
 		"POST /api/v1/mihomo/templates/{templateID}/publish":                a.handlePublishMihomoTemplateProfile,
 		"GET /api/v1/mihomo/templates/{templateID}/versions":                a.handleListMihomoTemplateProfileVersions,
 		"POST /api/v1/mihomo/templates/{templateID}/apply":                  a.handleApplyMihomoTemplateProfile,
+		"POST /api/v1/mihomo/templates/{templateID}/apply-batch":             a.handleApplyMihomoTemplateProfileBatch,
 		"DELETE /api/v1/mihomo/templates/{templateID}/versions/{version}":   a.handleDeleteMihomoTemplateProfileVersion,
 		"GET /api/v1/mihomo/template":              a.handleGetMihomoTemplate,
 		"PUT /api/v1/mihomo/template":              a.handleSaveMihomoTemplateDraft,

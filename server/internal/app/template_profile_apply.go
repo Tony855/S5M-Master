@@ -190,6 +190,112 @@ func (a *App) handleApplyMihomoTemplateProfile(w http.ResponseWriter, r *http.Re
 }
 
 
+
+// handleApplyMihomoTemplateProfileBatch applies one immutable Profile version to
+// an administrator-selected set of devices. Each device uses the existing
+// single-device Apply V2 use case and commits independently: a failure on one
+// device is reported without rolling back successful devices or skipping later
+// selections. The endpoint never discovers or adds devices implicitly.
+func (a *App) handleApplyMihomoTemplateProfileBatch(w http.ResponseWriter, r *http.Request) {
+	templateID, ok := templateProfileID(r)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "模板 ID 格式无效")
+		return
+	}
+	var in struct {
+		MachineCodes []string `json:"machine_codes"`
+		Version      int      `json:"version"`
+		Confirm      bool     `json:"confirm"`
+	}
+	if err := decodeLimited(r, 64<<10, "64 KiB", &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "批量模板 Apply 请求 JSON 无效或超过 64 KiB")
+		return
+	}
+	if in.Version < 1 {
+		writeErr(w, http.StatusBadRequest, "必须指定有效的模板版本")
+		return
+	}
+	if !in.Confirm {
+		writeErr(w, http.StatusBadRequest, "必须明确确认覆盖所选设备配置")
+		return
+	}
+	if len(in.MachineCodes) == 0 || len(in.MachineCodes) > 100 {
+		writeErr(w, http.StatusBadRequest, "每次必须明确选择 1 至 100 台设备")
+		return
+	}
+	seen := make(map[string]struct{}, len(in.MachineCodes))
+	machineCodes := make([]string, 0, len(in.MachineCodes))
+	for _, raw := range in.MachineCodes {
+		code := strings.TrimSpace(raw)
+		if code == "" {
+			writeErr(w, http.StatusBadRequest, "所选设备机器码不能为空")
+			return
+		}
+		if _, exists := seen[code]; exists {
+			writeErr(w, http.StatusBadRequest, "所选设备包含重复机器码")
+			return
+		}
+		seen[code] = struct{}{}
+		machineCodes = append(machineCodes, code)
+	}
+
+	profiles := a.store.TemplateProfiles()
+	if _, err := profiles.Get(r.Context(), templateID); err != nil {
+		writeTemplateProfileError(w, err)
+		return
+	}
+	versions, err := profiles.ListVersions(r.Context(), templateID)
+	if err != nil {
+		writeTemplateProfileError(w, err)
+		return
+	}
+	versionExists := false
+	for _, item := range versions {
+		if item.Version == in.Version {
+			versionExists = true
+			break
+		}
+	}
+	if !versionExists {
+		writeErr(w, http.StatusNotFound, "指定的模板版本不存在")
+		return
+	}
+
+	results := make([]map[string]any, 0, len(machineCodes))
+	succeeded, failed := 0, 0
+	for _, code := range machineCodes {
+		snapshot, applyErr := a.applyMihomoTemplateProfile(r.Context(), templateID, code, in.Version)
+		if applyErr != nil {
+			failed++
+			results = append(results, map[string]any{
+				"machine_code": code,
+				"status":       "failed",
+				"error":        applyErr.Error(),
+			})
+			continue
+		}
+		succeeded++
+		results = append(results, map[string]any{
+			"machine_code":     code,
+			"status":           "accepted",
+			"request_id":       snapshot.RequestID,
+			"generation":       snapshot.Generation,
+			"template_id":      templateID,
+			"template_version": in.Version,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"template_id":      templateID,
+		"template_version": in.Version,
+		"selected_count":   len(machineCodes),
+		"succeeded_count":  succeeded,
+		"failed_count":     failed,
+		"results":          results,
+		"message":          "批量 Apply 已逐设备处理；成功项已创建独立 Apply V2 Generation，失败项未影响其他设备",
+	})
+}
+
+
 // templateRollbackResult describes the new Apply V2 generation created by a
 // rollback. The historical row remains available; the pre-rollback state is
 // appended as a new history entry in the same transaction.
