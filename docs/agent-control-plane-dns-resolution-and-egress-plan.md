@@ -1336,7 +1336,7 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 继续检查 Bootstrap DNS 运行路径后，发现仅统一 `default-nameserver` 和 `proxy-server-nameserver` 字段还不够：自定义 Bootstrap IP 也必须有对应的直连路由例外，不能依赖普通流量的 `MATCH` 规则或代理组处理。
 
 已补充：
-- `ApplyWithDNSSettings` 解析当前 Master Bootstrap DNS IP 池，并在最终候选 `rules` 最前面补齐每个 IPv4 的 `IP-CIDR,<ip>/32,DIRECT,no-resolve`，以及每个 IPv6 的 `IP-CIDR6,<ip>/128,DIRECT,no-resolve`。
+- `ApplyWithDNSSettings` 解析当前 Master Bootstrap DNS IP 池，并在最终候选 `rules` 中紧随唯一 `DOMAIN-SUFFIX,v2net.cc,DIRECT` 规则之后、普通路由规则之前，补齐每个 IPv4 的 `IP-CIDR,<ip>/32,DIRECT,no-resolve`，以及每个 IPv6 的 `IP-CIDR6,<ip>/128,DIRECT,no-resolve`。
 - 已存在完全相同的直连规则不会重复插入；默认模板原有两个 Bootstrap 例外因此不会产生重复规则。
 - 新增单元测试覆盖自定义 IPv4/IPv6 Bootstrap IP 的动态直连规则和重复规则去重。
 - 该逻辑仍属于静态配置生成与单元测试；真实 Mihomo Core 对自定义 IPv6 Bootstrap 路由的运行行为属于用户跳过的 Batch B，未作通过声明。
@@ -1347,7 +1347,7 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 
 #### 15.13.8 Bootstrap 直连规则的默认项清理与确定性顺序
 
-- 动态规则生成按 Master Bootstrap DNS 输入顺序输出，所有当前受管 Bootstrap 直连规则统一重建到 rules 最前面，避免混合默认/自定义地址时顺序漂移或重复。
+- 动态规则生成按 Master Bootstrap DNS 输入顺序输出，所有当前受管 Bootstrap 直连规则统一重建到 v2net DIRECT 后、普通路由规则前，避免混合默认/自定义地址时顺序漂移或重复。
 - 当 Master Bootstrap 池不再包含默认的 `223.5.5.5` 或 `223.6.6.6` 时，移除模板遗留的对应 `IP-CIDR,DIRECT,no-resolve` 规则；当前池中的地址重新生成 IPv4/IPv6 直连规则。
 - 默认池未变化时保留已有规则，不重复插入。
 - 单元测试现覆盖：自定义 IPv4/IPv6 地址替换旧默认例外、按输入顺序输出，以及默认地址规则去重。
@@ -1357,7 +1357,16 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 
 #### 15.13.9 Bootstrap 规则混合地址顺序回归
 
-- 进一步修正混合地址场景：当当前 Bootstrap 池同时包含一个默认 IP、一个自定义 IPv4 和一个自定义 IPv6 时，所有受管规则都从 Master 输入顺序重建到 rules 最前面；旧的第二个默认 IP 例外被移除。
+- 进一步修正混合地址场景：当当前 Bootstrap 池同时包含一个默认 IP、一个自定义 IPv4 和一个自定义 IPv6 时，所有受管规则都从 Master 输入顺序重建到唯一 v2net DIRECT 规则之后；旧的第二个默认 IP 例外被移除。
 - 这样既保证了默认项去重，也避免“保留的默认规则留在原位置、自定义规则被插到前面”导致顺序和配置展示不一致。
 - 单元测试已扩展为混合默认/自定义 IPv4/IPv6 顺序用例。
 - 最新代码与测试提交：`a33aef88f2f989223cfa44e255007ade0b9ead00`、`cccf1870d502a7e7068635a04d3833a8f0ba7783`。
+
+
+#### 15.13.10 保留 v2net 唯一 DIRECT 域名规则的优先级
+
+- Bootstrap IP 直连例外不能覆盖或打乱项目要求的唯一 v2net 域名 DIRECT 规则。
+- `ensureBootstrapDirectRules` 现在将 Bootstrap IP 规则插入唯一 `DOMAIN-SUFFIX,v2net.cc,DIRECT` 之后、普通路由规则之前；若输入没有该规则，Bootstrap 例外才放在列表最前。
+- 新增测试确认最终顺序为 v2net suffix、Master Bootstrap IPv4/IPv6 例外、普通 MATCH 规则。
+- 候选最终的 `NormalizeAgentProxyConfig` 仍会再次规范化并确保 v2net suffix 是第一条规则。
+- 最新提交：实现 `a68648614ccaff97bfeb1cfb0e66e5b42be9b5b5`；测试 `d5e927fc1e528a6a9ec32abb7d143456808c0b8b`。
