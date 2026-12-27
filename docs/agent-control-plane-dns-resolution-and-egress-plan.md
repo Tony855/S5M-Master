@@ -1856,3 +1856,16 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 下一步：先取得修复后 CI 的完整结果并修复失败；随后实现 rollback V2（恢复 YAML、template identity、历史记录和 Generation 同事务），再统一 WebSocket RPC/前端 Profile REST 调用，并补并发 Apply、撤权、能力变化、配置冲突、事务失败和失败恢复测试。
 - 本批未合并到 main，未部署或发布镜像，未触碰真实 Agent。PR #674 仍保持 Open/Draft，base=main；本批 dev 提交未自动并入该 PR。
 
+
+### 15.14.35 Batch D：D1 Server CI 通过与 D2 Rollback V2 事务审计（2026-12-27）
+
+- dev 当前 head：34c0c0cb857c8a518f87b5ede37ad4165345c54d。针对该精确 head 的 Server CI run 52084867542 已完成，job `PostgreSQL 17 tests, vet, and build` 结论为 `success`：完整 PostgreSQL 17 测试、`go vet ./...`、Server build 三个步骤全部 success。D1 的 Server CI 门槛由此通过；这不等同于 PR #674 的五项全仓 CI 门禁通过。
+- PR #674 当前仍为 Open/Draft，base=`main`，head=`plan/agent-control-plane-dns-isolation`，head SHA=`a89c25fef2d264b093e698eec55b135bedf4858d`。该 PR head 与 `dev` 当前 head 不同；它继续作为方案/审计入口，不把 `dev` 的 CI 成功误报为 PR #674 head 的检查结果，不更改 PR base、不合并。
+- D2 对 `server/internal/app/template.go: handleRollbackNodeTemplate` 的只读审计确认：当前回滚使用非 SERIALIZABLE 事务，读取最近一条 `node_template_history`，调用 `invalidatePendingAgentApplyTx` 终止旧快照，再恢复 YAML 和模板绑定；它没有创建新的 Apply V2 Generation，也没有在事务内检查历史模板不可变版本是否仍存在或复核历史 Profile 的 platform_scope。该路径因此不能满足统一 Apply V2 生命周期要求。
+- 历史身份约束：`00019_mihomo_template_profiles.sql` 将 `template_id` 作为 Profile 外键；`00020_template_history_profile_identity.sql` 为历史记录增加 `previous_template_id` 外键并将旧 template 来源归属 default。历史记录没有对 `previous_template_version` 建立不可变版本外键；版本删除流程主要检查当前设备 binding。因此 Rollback V2 必须显式锁定并验证历史 Profile/version，不能仅凭 history 中的 ID/version 恢复绑定。
+- 来源语义必须区分：`source=template` 时，要求 `previous_template_id` 与 `previous_template_version` 对应的 Profile 和 immutable version 均存在，并校验平台范围与当前可信 runtime capability；`source=independent` 时不得虚构或恢复 Profile 绑定，恢复后应保持 independent provenance。
+- 现有 `template_rollback_test.go` 的基础 fixture 只写入 dedicated credential 和普通历史 YAML（例如 `previous-yaml`），没有建立已注册 Agent identity、authorization revision、可信 runtime capability、有效模板版本及设备 Mihomo Secret；这些旧 handler 测试不能直接证明 Apply V2 rollback 正确。需要将成功路径和并发/撤权/能力变化测试迁移到隔离 PostgreSQL fixture，并保留错误路径的 fail-closed 检查。
+- D2 实施顺序：先新增 Repository 事务原语，在调用方 SERIALIZABLE Tx 内锁定当前 node config/history/绑定；template 来源锁定 Profile/version 并校验；写入回滚前配置历史；CAS 更新恢复后的候选 YAML；按来源写回 template 或 independent binding；与 `PrepareAgentApplySnapshotWithFenceTx` 在同一事务创建新 Generation；仅在一次 commit 成功后返回。失败统一 rollback，不允许留下孤立 Generation、YAML 或 binding。候选构建应复用当前无副作用的 managed base builder，并重用当前 policy review gate、authorization revision、runtime capability 新鲜度与设备 Secret 约束。
+- 必测：template/independent 两类成功回滚；历史 Profile/version 缺失；平台不匹配；授权撤销/策略复核拒绝；runtime capability 变化或过期；配置摘要 fence 冲突；并发回滚；事务中途失败/commit 失败；旧 pending generation 的终止和新 generation 的 pending/locked 恢复。不得将旧 `invalidatePendingAgentApplyTx` 当作新 Generation 的替代。
+- 本节仅完成 D2 代码路径、schema 和现有测试 fixture 的审计与实施边界确认；D2 业务代码尚未修改或提交。下一步按上述原子事务方案实现 Repository + App use-case + PostgreSQL 集成测试，再接 D3 RPC/REST/前端批量应用。
+- 本轮没有合并到 main、没有发布镜像、没有部署或触碰真实 Agent。
