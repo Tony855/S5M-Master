@@ -3,8 +3,10 @@ package app
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/url"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -159,6 +161,118 @@ func TestPostgresRestoreRecoveryReconcilesCrashBoundaryCatalogStates(t *testing.
 			if err := inspectPendingPostgresRestoreJournal(ctx, fixture.cfg); err != nil { t.Fatalf("second startup after recovery: %v", err) }
 		})
 	}
+}
+
+
+func TestPostgresRestoreRecoverySurvivesSubprocessCrashAtPersistedStages(t *testing.T) {
+	cases := []struct {
+		stage string
+		wantCandidate bool
+		wantRetained bool
+	}{
+		{stage: "prepared", wantCandidate: true},
+		{stage: "original_connections_disabled", wantCandidate: true},
+		{stage: "original_renamed", wantCandidate: true},
+		{stage: "security_state_merged", wantCandidate: true},
+		{stage: "candidate_promoted", wantCandidate: true},
+		{stage: "store_reopened", wantRetained: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.stage, func(t *testing.T) {
+			fixture := newRestoreRecoveryFixture(t, "prepared", "target_and_candidate")
+			if err := os.Remove(postgresRestoreJournalPath(fixture.cfg.BackupDir)); err != nil {
+				t.Fatalf("remove parent-process journal before crash helper: %v", err)
+			}
+			journalJSON, err := json.Marshal(fixture.journal)
+			if err != nil { t.Fatalf("marshal crash-helper journal: %v", err) }
+			cmd := exec.Command(os.Args[0], "-test.run=^TestPostgresRestoreRecoveryCrashHelper$")
+			cmd.Env = append(os.Environ(),
+				"S5M_RESTORE_CRASH_HELPER=1",
+				"S5M_RESTORE_CRASH_STAGE="+tc.stage,
+				"S5M_RESTORE_CRASH_BACKUP_DIR="+fixture.cfg.BackupDir,
+				"S5M_RESTORE_CRASH_ADMIN_URL="+fixture.cfg.DatabaseAdminURL,
+				"S5M_RESTORE_CRASH_APP_URL="+fixture.cfg.DatabaseURL,
+				"S5M_RESTORE_CRASH_JOURNAL="+string(journalJSON),
+			)
+			output, childErr := cmd.CombinedOutput()
+			exitErr, ok := childErr.(*exec.ExitError)
+			if !ok || exitErr.ExitCode() != 73 {
+				t.Fatalf("crash helper exit=%v, want deliberate process exit 73; output=%s", childErr, output)
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if err := inspectPendingPostgresRestoreJournal(ctx, fixture.cfg); err != nil {
+				t.Fatalf("reconcile PostgreSQL catalog after child process exit: %v", err)
+			}
+			if !fixture.exists(t, fixture.journal.TargetDatabase) { t.Fatal("recovery did not leave the application target database") }
+			if got := fixture.exists(t, fixture.journal.CandidateDatabase); got != tc.wantCandidate {
+				t.Fatalf("candidate exists=%t, want %t after %s restart", got, tc.wantCandidate, tc.stage)
+			}
+			if got := fixture.exists(t, fixture.journal.RetainedDatabase); got != tc.wantRetained {
+				t.Fatalf("retained exists=%t, want %t after %s restart", got, tc.wantRetained, tc.stage)
+			}
+			if !fixture.allowConnections(t, fixture.journal.TargetDatabase) {
+				t.Fatal("recovered target database does not allow connections")
+			}
+			journal, err := readPostgresRestoreJournal(fixture.cfg.BackupDir)
+			if err != nil || journal != nil { t.Fatalf("journal after process-restart recovery=%#v err=%v; want removed", journal, err) }
+		})
+	}
+}
+
+// TestPostgresRestoreRecoveryCrashHelper is run only as a child process by the
+// PG17 integration test above. os.Exit deliberately bypasses Go test cleanup so
+// the parent verifies the durable journal and PostgreSQL catalog after a real
+// process boundary, not merely after returning from a helper function.
+func TestPostgresRestoreRecoveryCrashHelper(t *testing.T) {
+	if os.Getenv("S5M_RESTORE_CRASH_HELPER") != "1" { return }
+	var journal postgresRestoreJournal
+	if err := json.Unmarshal([]byte(os.Getenv("S5M_RESTORE_CRASH_JOURNAL")), &journal); err != nil { t.Fatalf("decode crash-helper journal: %v", err) }
+	backupDir := os.Getenv("S5M_RESTORE_CRASH_BACKUP_DIR")
+	adminURL := os.Getenv("S5M_RESTORE_CRASH_ADMIN_URL")
+	appURL := os.Getenv("S5M_RESTORE_CRASH_APP_URL")
+	stage := os.Getenv("S5M_RESTORE_CRASH_STAGE")
+	admin, err := sql.Open("pgx", adminURL)
+	if err != nil { t.Fatalf("open crash-helper maintenance database: %v", err) }
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := admin.PingContext(ctx); err != nil { t.Fatalf("ping crash-helper maintenance database: %v", err) }
+	persist := func(next string) {
+		t.Helper()
+		journal.Stage = next
+		journal.UpdatedAt = time.Now().UTC()
+		if err := writePostgresRestoreJournal(backupDir, journal); err != nil { t.Fatalf("persist %s journal: %v", next, err) }
+	}
+	execSQL := func(statement string) {
+		t.Helper()
+		if _, err := admin.ExecContext(ctx, statement); err != nil { t.Fatalf("execute simulated restore phase %q: %v", statement, err) }
+	}
+	target := pgx.Identifier{journal.TargetDatabase}.Sanitize()
+	candidate := pgx.Identifier{journal.CandidateDatabase}.Sanitize()
+	retained := pgx.Identifier{journal.RetainedDatabase}.Sanitize()
+
+	persist("prepared")
+	if stage == "prepared" { _ = admin.Close(); os.Exit(73) }
+	execSQL("ALTER DATABASE " + target + " WITH ALLOW_CONNECTIONS false")
+	persist("original_connections_disabled")
+	if stage == "original_connections_disabled" { _ = admin.Close(); os.Exit(73) }
+	execSQL("ALTER DATABASE " + target + " RENAME TO " + retained)
+	persist("original_renamed")
+	if stage == "original_renamed" { _ = admin.Close(); os.Exit(73) }
+	persist("security_state_merged")
+	if stage == "security_state_merged" { _ = admin.Close(); os.Exit(73) }
+	execSQL("ALTER DATABASE " + candidate + " RENAME TO " + target)
+	execSQL("ALTER DATABASE " + target + " WITH ALLOW_CONNECTIONS true")
+	persist("candidate_promoted")
+	if stage == "candidate_promoted" { _ = admin.Close(); os.Exit(73) }
+	probe, err := sql.Open("pgx", appURL)
+	if err != nil { t.Fatalf("open promoted target as application user: %v", err) }
+	if err := probe.PingContext(ctx); err != nil { t.Fatalf("ping promoted target as application user: %v", err) }
+	_ = probe.Close()
+	persist("store_reopened")
+	if stage == "store_reopened" { _ = admin.Close(); os.Exit(73) }
+	t.Fatalf("unsupported crash stage %q", stage)
 }
 
 func TestPostgresRestoreRecoveryKeepsAmbiguousCatalogFailClosed(t *testing.T) {
