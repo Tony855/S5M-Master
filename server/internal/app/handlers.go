@@ -102,7 +102,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, decodeErrorStatus(err), "参数错误")
 		return
 	}
-	u, err := a.store.UserByUsername(in.Username)
+	u, err := a.store.UserByUsernameContext(r.Context(), in.Username)
 	if err != nil || u == nil || !u.Enabled {
 		// Perform the same bcrypt work for unknown/disabled accounts to reduce
 		// username-enumeration timing differences.

@@ -227,6 +227,65 @@ Agent 中有若干固定命令调用使用 `exec.Command` 而非 `exec.CommandCo
 
 **代码证据：** `server/web/app.js` 的 `sendBrowserWSControl`、`server/internal/app/agent_websocket.go` 的 `browserEventsRPCTimeout` 与 `runBrowserRPCWorker`。
 
+
+### 3.16 JWT 解析器存在可达的内存放大漏洞（P1，已修复于本 PR，待 CI）
+
+依赖与调用链核对确认：
+
+- `server/go.mod` 原先固定 `github.com/golang-jwt/jwt/v5 v5.2.1`。
+- `server/internal/app/auth.go` 对每个受保护 HTTP 请求直接解析客户端提供的 `Authorization: Bearer ...`，在数据库查询和用户鉴权前执行 `jwt.Parse`。
+- HTTP Server 将 `MaxHeaderBytes` 设置为 1 MiB；原认证中间件没有独立 JWT 长度上限，且认证路由没有登录速率限制。
+- CVE-2025-30204 影响 JWT parser 的未验证解析路径，攻击者可通过构造很长的 token 造成额外内存分配。此调用路径由外部请求头直接触发，属于可达风险。
+
+**本 PR 修复：**
+- 将 JWT 升级到已包含修复的 `v5.3.1`，同步更新 go.sum。
+- 在调用解析器前增加 8 KiB token 长度上限，超限直接返回 401。
+- 增加超长 Bearer token 回归测试，验证请求不会进入认证后的 handler。
+- 后续以最终 PR head 的 Go 测试和依赖扫描结果确认。
+
+**代码证据：** `server/go.mod`、`server/go.sum`、`server/internal/app/auth.go`、`server/internal/app/router_test.go`。
+
+### 3.17 认证与健康检查数据库查询未绑定请求取消（P2，已修复于本 PR，待 CI）
+
+确认 `Store.UserByUsername()` 是对 `UserByUsernameContext(context.Background(), ...)` 的包装；原 `auth` 中间件和 `handleLogin` 均使用无请求 context 的方法，健康检查也使用无 context 的 `Ping()`。
+
+当客户端断开或请求超时、PostgreSQL 响应迟缓时，这些查询可能继续占用连接池资源，放大管理后台请求排队。
+
+**本 PR 修复：**
+- 认证中间件和登录处理改用 `UserByUsernameContext(r.Context(), ...)`。
+- 健康检查改用 2 秒 request-scoped `PingContext`。
+- 保留已有密码更新等路径的 request context 语义。
+
+**代码证据：** `server/internal/app/auth.go`、`server/internal/app/handlers.go`、`server/internal/app/router.go`、`server/internal/app/store.go`。
+
+### 3.18 管理员凭据初始化通过 psql 命令行参数传递数据库 URL（P2，已确认，未修复）
+
+新 `admin-credentials.sh` 为判断是否存在用户，调用 `psql "$database_url"`。安装器的 `S5M_DATABASE_URL` 是带数据库认证信息的连接 URI，因此完整 URI（可能含数据库密码）会出现在 psql 进程 argv 中；Linux 默认进程列表可能向同机非特权用户暴露命令行参数。
+
+**修复要求：**
+- 不将带密码的数据库 URI 作为进程参数传递。
+- 改用权限为 0600 的临时 PGPASSFILE，或使用安全的 libpq 环境配置；命令行只保留不含密码的连接参数。
+- 增加测试，确保执行 psql 时 argv 不包含数据库密码，并在成功/失败/信号退出时清理临时凭据文件。
+
+**代码证据：** `scripts/lib/admin-credentials.sh`、`scripts/server-installer/30-runtime.sh`。
+
+### 3.19 依赖层安全与工具链升级边界（部分已确认，需 govulncheck）
+
+- `golang-jwt/jwt/v5 v5.2.1` 的可达风险已按 AUDIT-DEP-001 修复到 v5.3.1。
+- `pgx/v5 v5.7.2` 低于多个公告列出的修复版本；但其中部分受影响符号属于 PostgreSQL server-side protocol decoder，而本项目通过 pgx stdlib 作为客户端访问本机 PostgreSQL，尚不能仅凭版本号认定漏洞可达。另一个 SQL 注入公告要求启用非默认 simple protocol；当前代码未发现该配置。必须用 `govulncheck` 调用图确认，不应夸大为已验证远程利用。
+- `golang.org/x/text v0.21.0` 是间接依赖，存在后续公告，但受影响符号是否由当前调用图触达仍需 govulncheck 证明。
+- `golang.org/x/crypto v0.31.0` 的部分公告涉及 SSH 等包；当前业务主要直接使用 bcrypt，需按符号可达性判断。
+- `gopkg.in/yaml.v3 v3.0.1` 仍是旧模块路径；建议评估迁移到官方维护的 `go.yaml.in/yaml/v3`，作为维护性升级，不将其误报为已确认 CVE。
+- pgx v5.9.2 的 go.mod 要求 Go 1.25；当前 Server 模块声明 Go 1.22，CI/Docker 构建链使用 Go 1.23，原生安装器使用发行版默认 `golang-go` 且设置 `GOTOOLCHAIN=local`。Debian 13 默认仓库提供 Go 1.24 系列，Ubuntu 24.04 的默认 `golang-go` 仍是 1.22；即使 Ubuntu 24.04/26.04 提供版本化 Go 1.25 包，也必须由安装器显式选择。若升级 pgx 至 5.9.2，必须同时更新 Dockerfile、CI、源码发布和 Debian 13/Ubuntu 24.04/26.04 原生工具链安装，不能只改 go.mod。
+
+**后续验证：** 在最终 PR 中增加 `govulncheck`，按可达调用图区分可利用漏洞和仅受影响版本；完成工具链兼容性矩阵后再决定 pgx/x/text 的升级批次。
+
+### 3.20 Agent 默认配置一致性测试的失败原因及修复
+
+PR #674 先前 Agent Runtime CI 失败于 `TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline`。逐字节比较确认，标准 Agent 默认配置与 Master testdata fixture 的唯一差异是第一行注释；DNS、Fake-IP、nameserver-policy、路由和 TUN 配置完全一致。
+
+已在提交 `dbdde7627572de3c3142f2990b3f73dfda7a6ea5` 将 Master fixture 注释对齐到标准 Agent 默认配置，未删除断言、未放宽测试、未修改任何 DNS 语义。需以该提交及后续最新 head 的 Agent Runtime CI 重新验证。
+
 ## 4. Mihomo/DNS 策略核验基线
 
 当前 main 的两个 Agent 默认模板均满足：
@@ -299,6 +358,6 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 
 ## 8. 本阶段结论
 
-第一轮确认了当前 main 的 CI 基线通过，并初步核对了 Agent 控制面网络、WebSocket 资源边界、PostgreSQL 迁移/恢复和 DNS 默认模板。第二轮沿 Native 安装器到登录认证链路确认 AUDIT-AUTH-001：空密码会回落到公开固定管理员密码，且没有服务端强制首次改密门禁；沿 PostgreSQL 恢复失败路径确认 AUDIT-DB-002：部分回滚错误被丢弃，可能误报回滚成功；沿 Agent Mihomo 配置路径确认 AUDIT-PROC-001：无超时的配置校验子进程可能长期占用全局 Apply 锁，路由刷新 goroutine 也未被完整回收。三项均尚未修复；全仓逐模块审计仍未完成，当前 CI 通过不能解释为安全验收。
+第一轮确认了当前 main 的 CI 基线通过，并初步核对了 Agent 控制面网络、WebSocket 资源边界、PostgreSQL 迁移/恢复和 DNS 默认模板。第二轮沿 Native 安装器到登录认证链路确认 AUDIT-AUTH-001：空密码会回落到公开固定管理员密码，且没有服务端强制首次改密门禁；沿 PostgreSQL 恢复失败路径确认 AUDIT-DB-002：部分回滚错误被丢弃，可能误报回滚成功；沿 Agent Mihomo 配置路径确认 AUDIT-PROC-001：无超时的配置校验子进程可能长期占用全局 Apply 锁，路由刷新 goroutine 也未被完整回收。三项均尚未修复；同时确认 JWT v5.2.1 的超长 token 内存放大路径可由未认证 Authorization header 触发，已在本 PR 升级 JWT 并增加 8 KiB 限制；认证/登录/健康检查的数据库调用也改为请求取消感知。另发现管理员凭据 helper 将带密码数据库 URI 放入 psql argv，以及 pgx/x-text 依赖公告的可达性和 Go 1.25 工具链兼容问题，仍待处理。全仓逐模块审计仍未完成，当前 CI 通过不能解释为安全验收。
 
 本报告是持续更新的审计台账，不是最终验收报告。

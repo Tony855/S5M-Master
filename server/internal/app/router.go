@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -88,8 +89,10 @@ func (a *App) ensureAdmin() error {
 	return a.store.CreateUser(a.cfg.AdminUser, string(h), "admin")
 }
 
-func (a *App) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	if err := a.store.db.Ping(); err != nil {
+func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := a.store.db.PingContext(ctx); err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "error", "database": "unavailable"})
 		return
 	}

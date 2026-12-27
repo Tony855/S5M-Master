@@ -13,6 +13,9 @@ type ctxKey string
 
 const userKey ctxKey = "user"
 
+// maxBearerTokenBytes bounds untrusted JWT parsing before invoking the parser.
+const maxBearerTokenBytes = 8 << 10
+
 func (a *App) signToken(u *User) (string, error) {
 	claims := jwt.MapClaims{
 		"sub":  u.ID,
@@ -32,7 +35,12 @@ func (a *App) auth(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
-		t, err := jwt.Parse(strings.TrimPrefix(h, "Bearer "), func(t *jwt.Token) (any, error) {
+		token := strings.TrimPrefix(h, "Bearer ")
+		if len(token) == 0 || len(token) > maxBearerTokenBytes {
+			writeErr(w, http.StatusUnauthorized, "登录凭证无效")
+			return
+		}
+		t, err := jwt.Parse(token, func(t *jwt.Token) (any, error) {
 			return a.jwtKey, nil
 		}, jwt.WithValidMethods([]string{"HS256"}))
 		if err != nil || t == nil || !t.Valid {
@@ -55,7 +63,7 @@ func (a *App) auth(next http.HandlerFunc) http.HandlerFunc {
 		// Every request checks the current account and authentication version.
 		// Tokens minted before the version claim was introduced are intentionally
 		// rejected, forcing one-time reauthentication after this security migration.
-		u, err := a.store.UserByUsername(username)
+		u, err := a.store.UserByUsernameContext(r.Context(), username)
 		if err != nil || u == nil || !u.Enabled {
 			writeErr(w, http.StatusUnauthorized, "账号不存在或已禁用，请重新登录")
 			return

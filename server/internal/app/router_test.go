@@ -609,3 +609,25 @@ func TestRestoredDatabaseInvalidatesOldSessionsAndPendingCommands(t *testing.T) 
 		t.Fatalf("pre-restore JWT returned HTTP %d, want %d", response.Code, http.StatusUnauthorized)
 	}
 }
+
+
+func TestAuthRejectsOversizedBearerTokenBeforeParsing(t *testing.T) {
+	app := &App{jwtKey: []byte("test-signing-key")}
+	called := false
+	handler := app.auth(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	req.Header.Set("Authorization", "Bearer "+strings.Repeat("x", maxBearerTokenBytes+1))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("oversized bearer token returned HTTP %d, want %d", response.Code, http.StatusUnauthorized)
+	}
+	if called {
+		t.Fatal("oversized bearer token reached the authenticated handler")
+	}
+}
