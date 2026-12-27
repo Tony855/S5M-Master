@@ -715,3 +715,23 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 | `.agent-detail-sections` | — | L355 base {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px}<br>L374 @media(max-width:1100px) {grid-template-columns:repeat(2,minmax(0,1fr))}<br>L385 @media(max-width:760px) {grid-template-columns:minmax(0,1fr)} |
 
 **校正后：35 + 200 + 1 = 236 个重复 selector 项，三张索引表覆盖完整。**
+
+
+## 第八轮集中批次：本轮验证状态与环境阻塞记录（2026-12-27）
+
+- 最新台帐提交：`2696b14ea5eb8a6cade75f7a9cba63e0c2557911`；文件 Blob：`ad6114c9086210debf1610292feacd0969e1e6a1`。
+- 最新静态 CSS 基线未变化：`app.css` `6bd71576c40ff657e427b19a464921a11a21c8df`；`admin-theme.css` `1c01a07d8ad0a90e205d4002de80ff093d751606`。索引集合校验为 236 行、236 个唯一 selector，无漏项。
+- 跨样式表 exact selector 交集 110 项；其中 87 项至少有一个同名属性声明值不同。该 87 项是静态差异候选，不等同于浏览器最终冲突；需按媒体条件、specificity、important、theme scope 和实际 DOM 裁定。
+- Installer Validation run `52113538787` 已结束，三个 Job（Agent runtime、PostgreSQL 17 test runner、native Server installer）全部 success。该运行对应较早提交 `f1a01d9f9b33948b49da54bb54f709ee347668f6`，不能代替本轮最新 docs SHA 的验证。
+- 最新台帐提交触发的 Installer Validation run `52114242589` 当前为 pending，尚未返回 Job 列表/结论。跟进时应以该 run 最终状态为准。
+- 已尝试读取连接浏览器标签，但当前会话缺少 originating browser context（需在已连接扩展的浏览器上下文中打开 ChatGPT）；因此没有可用的管理后台登录态页面，无法采集 computed style、首屏网络瀑布图、Performance trace 或多视口实测。该项记为环境阻塞，不记为完成。
+- dev 相对 main：ahead 15、behind 1；与 main 的文件差异仍只有两个台帐文档：`docs/ADMIN_UI_REFACTOR_CN.md` 与 `docs/agent-control-plane-dns-resolution-and-egress-plan.md`。本轮未触碰产品代码，未合并 main。
+
+### 最新剩余工作排序
+1. P0：取得连接浏览器上下文和管理后台测试登录态，执行多视口、滚动、computed-style、网络瀑布图与 Performance trace。
+2. P1：对 87 个跨样式表属性差异候选做媒体区间/specificity/important/theme scope 逐项裁定；当前矩阵是候选索引，不是最终冲突清单。
+3. P1：用户明确授权后，按统一批次实施表现层 CSS/HTML 调整；当前不得修改产品代码。
+4. P1：跟进 run `52114242589`，并确保后续产品代码改动在同一 head SHA 上完成完整 CI 与浏览器回归。
+5. P2：执行 30/100/500/1000 台设备规模的前端事件与列表渲染容量测试。
+
+**状态：静态 selector 全量索引与跨文件属性差异候选已完成；浏览器实测被浏览器上下文缺失阻塞，产品代码实现仍等待明确授权。**
