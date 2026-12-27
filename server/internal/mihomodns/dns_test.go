@@ -377,7 +377,7 @@ rules:
 		t.Fatalf("Bootstrap DNS direct rules missing: %#v", doc["rules"])
 	}
 	if rules[0] != "IP-CIDR,1.1.1.1/32,DIRECT,no-resolve" ||
-		rules[1] != "IP-CIDR,2606:4700:4700::1111/128,DIRECT,no-resolve" ||
+		rules[1] != "IP-CIDR6,2606:4700:4700::1111/128,DIRECT,no-resolve" ||
 		rules[2] != "MATCH,PROXY" {
 		t.Fatalf("Bootstrap DNS route rules = %#v", rules)
 	}
