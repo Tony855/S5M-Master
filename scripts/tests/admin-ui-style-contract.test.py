@@ -124,7 +124,13 @@ assert '.system-log-viewer:focus-visible' in css, "system log viewer needs a vis
 
 
 # Reduced-motion and workspace sizing contracts remain explicit.
-assert len(re.findall(r"@media\s*\(prefers-reduced-motion:\s*reduce\)", css)) == 1, "reduced-motion rules should be consolidated"
+assert len(re.findall(r"@media\s*\(prefers-reduced-motion:\s*reduce\)", css)) == 1, "app reduced-motion rules should remain consolidated"
+assert len(re.findall(r"@media\s*\(prefers-reduced-motion:\s*reduce\)", theme_css)) == 1, "theme reduced-motion rules should be consolidated"
+for selector in (".config-network-grid", ".config-network-card-heading", ".config-network-card-hint", ".dns-resolver-grid", ".dns-settings-label", ".dns-settings-actions"):
+    assert selector in css, f"extracted static layout class is missing: {selector}"
+assert 'style="margin:0;padding:14px;background:var(--panel,rgba(127,127,127,.06));"' not in html, "repeated network-card layout must not remain inline"
+assert 'style="display:flex;justify-content:space-between;align-items:center;gap:12px;"' not in html, "repeated network-card heading layout must not remain inline"
+assert 'style="display:block;font-weight:600;margin-bottom:8px;"' not in html, "DNS field labels must use the shared class"
 assert "animation-duration: .01ms !important" in css and "transition-duration: .01ms !important" in css, "global reduced-motion overrides must remain intact"
 assert "agent-workspace-grid" in theme_css and "agent-device-table-wrap" in theme_css, "Agent workspace layout and bounded table wrapper styles must remain present"
 assert "agent-detail-sections" in theme_css and "agent-history-table-wrap" in theme_css, "Agent detail and history layout styles must remain present"
