@@ -585,6 +585,87 @@
 
       </div>
 
+      <div v-if="page === 'templates'" class="mihomo-template-workspace">
+        <section class="card-panel">
+          <div class="card-title">
+            <span>Mihomo 模板管理</span>
+            <el-button size="small" @click="loadMihomoTemplate" :loading="templateLoading">刷新模板与节点状态</el-button>
+          </div>
+          <p class="import-note">模板发布只创建新的版本，不会自动覆盖节点。需要更新节点时，请在下方明确选择目标节点和模板版本后单独应用。Master 只执行 YAML 结构与 S5M 安全策略校验，Mihomo 内核由 Agent 在应用配置时独立校验。</p>
+          <div v-if="templateLoadError" class="empty-state error-state" role="alert">
+            {{ templateLoadError }}
+            <div style="margin-top:10px"><el-button size="small" type="primary" @click="loadMihomoTemplate" :loading="templateLoading">重试读取</el-button></div>
+          </div>
+          <div v-else-if="templateLoading && !templateDraftYaml" class="empty-state" role="status">正在读取模板版本和节点状态…</div>
+          <template v-else>
+            <div class="template-summary-grid">
+              <div><span class="section-hint">当前发布版本</span><strong>{{ templateCurrentVersion > 0 ? 'v' + templateCurrentVersion : '尚未发布' }}</strong></div>
+              <div><span class="section-hint">历史版本数量</span><strong>{{ templateVersions.length }}</strong></div>
+              <div><span class="section-hint">已授权节点</span><strong>{{ templateNodes.length }}</strong></div>
+            </div>
+            <div class="subsection-heading"><span>模板草稿</span><span class="section-hint">{{ templateDraftYaml === templateSavedYaml ? '草稿与服务器保存内容一致' : '存在未保存修改' }}</span></div>
+            <el-input class="mihomo-template-editor" aria-label="Mihomo 模板 YAML" v-model="templateDraftYaml" type="textarea" :rows="26" resize="vertical" spellcheck="false" />
+            <div v-if="templateValidation" class="template-validation-result" :class="templateValidation.ok ? 'is-success' : 'is-error'" role="status">
+              {{ templateValidation.message }}
+            </div>
+            <div class="template-publish-controls">
+              <el-input v-model="templatePublishNote" maxlength="200" show-word-limit clearable placeholder="版本说明（可选）" aria-label="模板版本说明" />
+              <div class="template-action-row">
+                <el-button @click="validateMihomoTemplateDraft" :loading="templateBusy" :disabled="!templateDraftYaml.trim()">校验模板</el-button>
+                <el-button @click="saveMihomoTemplateDraft" :loading="templateBusy" :disabled="!templateDraftYaml.trim()">保存草稿</el-button>
+                <el-button type="primary" @click="publishMihomoTemplate" :loading="templateBusy" :disabled="!templateDraftYaml.trim()">校验并发布新版本</el-button>
+              </div>
+            </div>
+          </template>
+        </section>
+
+        <section class="card-panel">
+          <div class="card-title">模板版本</div>
+          <div v-if="!templateVersions.length" class="empty-state">尚无已发布模板版本。保存并发布草稿后，版本会显示在此处。</div>
+          <div v-else class="template-version-list">
+            <article v-for="version in templateVersions" :key="version.version" class="template-version-row">
+              <div class="template-version-main">
+                <strong>v{{ version.version }} <el-tag v-if="version.version === templateCurrentVersion" size="small" type="success">当前版本</el-tag></strong>
+                <span>{{ version.note || '未填写版本说明' }}</span>
+                <code>SHA-256：{{ version.sha256 }}</code>
+                <small>{{ version.created_at }}</small>
+              </div>
+              <div class="template-version-actions">
+                <el-button size="small" type="primary" plain :disabled="templateBusy || !templateSelectedNode" @click="applyMihomoTemplateToNode(version.version)">应用到所选节点</el-button>
+                <el-button size="small" type="danger" plain :disabled="templateBusy || version.version === templateCurrentVersion" @click="deleteMihomoTemplateVersion(version.version)">删除历史版本</el-button>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section class="card-panel">
+          <div class="card-title">节点模板状态与恢复</div>
+          <div class="template-node-toolbar">
+            <el-select v-model="templateSelectedNode" filterable clearable placeholder="选择已授权 Agent 节点" aria-label="模板操作目标节点">
+              <el-option v-for="node in templateNodes" :key="node.machine_code" :label="machineCodeOptionLabel(node.machine_code)" :value="node.machine_code" />
+            </el-select>
+            <el-button type="warning" plain :disabled="templateBusy || !templateSelectedNode" @click="rollbackMihomoNodeTemplate">恢复最近一次配置备份</el-button>
+          </div>
+          <div v-if="!templateNodes.length" class="empty-state">当前没有已授权的 Agent 节点。</div>
+          <div v-else class="template-node-list">
+            <div v-for="node in templateNodes" :key="node.machine_code" class="template-node-row" :class="{ 'is-selected': templateSelectedNode === node.machine_code }">
+              <button type="button" class="template-node-select" @click="templateSelectedNode = node.machine_code" :aria-pressed="templateSelectedNode === node.machine_code">
+                <strong>{{ machineCodeOptionLabel(node.machine_code) }}</strong>
+                <code>{{ node.machine_code }}</code>
+              </button>
+              <div class="template-node-meta">
+                <el-tag size="small" :type="node.status === 'current' ? 'success' : (node.status === 'drifted' ? 'danger' : (node.status === 'outdated' ? 'warning' : 'info'))">
+                  {{ node.status === 'current' ? '当前版本' : (node.status === 'outdated' ? '版本落后' : (node.status === 'drifted' ? '配置已偏离' : (node.status === 'independent' ? '独立配置' : '未纳入模板管理'))) }}
+                </el-tag>
+                <span>绑定版本：{{ node.template_version > 0 ? 'v' + node.template_version : '—' }}</span>
+                <span>最新版本：{{ node.latest_version > 0 ? 'v' + node.latest_version : '—' }}</span>
+              </div>
+            </div>
+          </div>
+          <p class="section-hint">应用模板会覆盖所选节点当前 YAML，并由后端事务备份原配置；Agent 在线时在后续同步阶段获取配置。恢复操作会还原最近一次模板应用前的配置。删除仍被节点绑定的历史版本会被服务器拒绝。</p>
+        </section>
+      </div>
+
       <div v-if="page === 'system'">
         <div class="card-panel">
           <div class="card-title">
