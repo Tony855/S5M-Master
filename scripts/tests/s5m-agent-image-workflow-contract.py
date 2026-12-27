@@ -8,7 +8,8 @@ routeros = Path("agent/Dockerfile.routeros").read_text(encoding="utf-8")
 downloader = Path("scripts/lib/https-allowlist-download.py").read_text(encoding="utf-8")
 
 assert "workflow_dispatch:" in workflow
-assert "push:" in workflow and "branches: [dev]" in workflow
+assert "pull_request:" in workflow and "workflow_dispatch:" in workflow
+assert "push:" not in workflow, "Agent image validation must not run on ordinary dev pushes"
 assert "scripts/tests/s5m-agent-image-workflow-contract.py" in workflow
 assert "name: Validate S5M-Agent source, lifecycle, and host-isolation contracts" in workflow
 assert "go test ./..." in workflow and "go vet ./..." in workflow
