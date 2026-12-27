@@ -1402,6 +1402,14 @@ func (a *App) validatePendingAgentApplyGeneration(ctx context.Context, machineCo
 	if err != nil {
 		return fmt.Errorf("读取 Agent 生命周期状态失败: %w", err)
 	}
+	lastSeen, parseErr := strconv.ParseInt(strings.TrimSpace(settings["agent_lastseen_"+machineCode]), 10, 64)
+	if parseErr != nil || lastSeen <= 0 {
+		return fmt.Errorf("Agent 最近认证心跳时间缺失或无效，拒绝下发 pending Apply")
+	}
+	heartbeatAge := time.Since(time.Unix(lastSeen, 0))
+	if heartbeatAge > 90*time.Second || heartbeatAge < -30*time.Second {
+		return fmt.Errorf("Agent 生命周期报告已过期或时间异常，拒绝下发 pending Apply")
+	}
 	status, err := decodeAgentRuntimeCapabilitySnapshot(settings["agent_status_"+machineCode])
 	if err != nil {
 		return fmt.Errorf("Agent 生命周期状态不可用，拒绝下发 pending Apply: %w", err)
