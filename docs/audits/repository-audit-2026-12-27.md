@@ -706,3 +706,28 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 当前剩余工作仍为 B WebSocket 生命周期/资源隔离与 race 压力验证、C PostgreSQL restore 全阶段故障注入与中断恢复、D 真实后台性能基线、E 全仓依赖/工具链/多架构/race 审计。
 - 下一步应先等待 52139066989 与 52139067026 对 be4e6f6 的结果，再对 B/C 设计可测的完整测试 seam 并按完整批次实现；本轮不以审计记录代替代码修复。
 - 仅限 Tony855/S5M-Master 的 dev；不合并 main、不部署、不发布、不操作真实 Agent。
+
+
+### 3.43 WebSocket 只读 RPC goroutine 准入上限修复（代码已提交，CI 验收中）
+
+**本轮实际代码变更：**
+- 代码提交：`dcfb3cfa093469dbcb0163fe5c8510942484030c`（`fix(websocket): bound read RPC goroutine admission`）。
+- 修改 `server/internal/app/agent_websocket.go`：只读 RPC 在创建 goroutine 前先取得每连接读许可；此前许可在 goroutine 内获取，快速请求突发可能先创建大量等待许可的 goroutine。现在每连接最多只有 `browserEventsRPCReadsPerConnection` 个已准入的只读执行 goroutine，其余请求留在有界 RPC 队列/worker 等待，仍受原请求 deadline 约束。
+- 修改 `server/internal/app/agent_websocket_concurrency_test.go`：新增 `TestBrowserRPCReadAdmissionBoundsGoroutinesPerConnection`，覆盖四个许可占满时第五个读取任务不得启动、释放一个许可后等待任务才可启动、最大活动读取数不超过上限，以及取消后全局槽位释放。
+- 该改动不改变写操作屏障：写操作仍等待此前已准入的读取任务结束；没有采用超时后强行释放正在执行的 handler 槽位的危险做法。
+- 这是 B 批次的一项局部修复，不代表永久阻塞 handler 隔离、全局资源熔断、服务 shutdown 或 WebSocket 全生命周期问题已关闭。
+
+**CI 验收：**
+- 代码提交 `dcfb3cfa` 自动触发 S5M-Server CI run `52139772840`（queued，PostgreSQL 17 tests/vet/build job queued）。
+- Installer Validation run `52139772875`（pending，尚未创建 jobs）。
+- 上述运行尚未成功完成；本批次目前只能标记为“代码已提交、等待 CI”，不得标记验收通过。
+- 后续必须以包含本节的最新 dev SHA 对应 CI 结果为准，不跨 SHA 借用成功结论。
+
+**剩余总工作状态：**
+1. A 首次登录强制改密：已完成并由同 SHA Server CI、Installer Validation 验收通过；不重复处理。
+2. B WebSocket：本节只关闭“每连接只读 RPC goroutine 准入不受限”这一具体风险；仍需处理永久阻塞 handler 的全局资源隔离/拒绝策略、连接与 worker 生命周期、shutdown 收敛、超时/断连 race 与压力测试。
+3. C PostgreSQL restore：全阶段故障注入、数据库切换失败组合、进程中断恢复和 PG17 失败路径验证仍未完成。
+4. D 管理后台真实性能：真实请求瀑布、API/WS 延迟、慢 SQL、首屏和移动端渲染基线仍未完成。
+5. E 全仓质量：依赖安全、工具链、多架构、Race 和剩余模块审计仍未完成。
+
+**执行边界：**仅限 `Tony855/S5M-Master` 的 `dev`；不合并 main、不部署、不发布镜像/Release、不操作真实 Agent。当前不提供无统一工作量依据的总体百分比。

@@ -2,16 +2,16 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-
-	"github.com/gorilla/websocket"
-	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 func TestAgentWSCommandLocksArePerMachine(t *testing.T) {
