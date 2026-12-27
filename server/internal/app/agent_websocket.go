@@ -51,6 +51,9 @@ type browserRPCJob struct {
 	requestID string
 	rpcType   string
 	readOnly  bool
+	ctx       context.Context
+	cancel    context.CancelFunc
+	enqueuedAt time.Time
 	run       func(context.Context)
 }
 
@@ -581,17 +584,29 @@ func (a *App) runBrowserHTTPHandler(client *browserEventClient, requestID string
 // enqueueBrowserRPC places work on a bounded per-connection queue. A single
 // worker preserves request order for each browser while the read loop remains
 // free to process Ping/Pong and subsequent messages.
+func newBrowserRPCJob(parent context.Context, requestID, rpcType string, timeout time.Duration, fn func(context.Context)) browserRPCJob {
+	jobCtx, cancel := context.WithTimeout(parent, timeout)
+	return browserRPCJob{
+		requestID: requestID, rpcType: rpcType, readOnly: isBrowserRPCReadOnly(rpcType),
+		ctx: jobCtx, cancel: cancel, enqueuedAt: time.Now(), run: fn,
+	}
+}
+
 func (a *App) enqueueBrowserRPC(client *browserEventClient, requestID, rpcType string, fn func(context.Context)) {
 	ctx := client.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	job := browserRPCJob{requestID: requestID, rpcType: rpcType, readOnly: isBrowserRPCReadOnly(rpcType), run: fn}
+	// The deadline starts when the message enters the queue, not when a worker
+	// eventually obtains a global RPC slot. Queue and ordering-barrier waits count.
+	job := newBrowserRPCJob(ctx, requestID, rpcType, browserEventsRPCTimeout, fn)
 	select {
 	case <-ctx.Done():
+		job.cancel()
 		return
 	case client.rpcQueue <- job:
 	default:
+		job.cancel()
 		_ = client.writeJSON(map[string]any{
 			"type": "request.result", "request_id": requestID, "ok": false,
 			"error": "实时请求队列已满，请稍后重试",
@@ -621,22 +636,44 @@ func (a *App) runBrowserRPCWorker(client *browserEventClient, slots chan struct{
 	readSlots := make(chan struct{}, browserEventsRPCReadsPerConnection)
 	var activeReads sync.WaitGroup
 
+	finishExpired := func(job browserRPCJob) {
+		expired := job.ctx != nil && errors.Is(job.ctx.Err(), context.DeadlineExceeded)
+		if job.cancel != nil {
+			job.cancel()
+		}
+		if expired && ctx.Err() == nil {
+			_ = client.writeJSON(map[string]any{
+				"type": "request.result", "request_id": job.requestID, "ok": false,
+				"error": "实时请求超过服务器处理时限，操作结果尚未确认；请刷新状态后再决定是否重试",
+			})
+		}
+	}
+
 	run := func(job browserRPCJob) {
+		defer func() {
+			if job.cancel != nil {
+				job.cancel()
+			}
+		}()
 		select {
-		case <-ctx.Done():
+		case <-job.ctx.Done():
+			finishExpired(job)
 			return
 		case slots <- struct{}{}:
 		}
 		defer func() { <-slots }()
-		if ctx.Err() != nil {
+		if job.ctx.Err() != nil {
+			finishExpired(job)
 			return
 		}
 		started := time.Now()
-		rpcCtx, cancelRPC := context.WithTimeout(ctx, browserEventsRPCTimeout)
-		job.run(rpcCtx)
-		cancelRPC()
+		job.run(job.ctx)
+		if errors.Is(job.ctx.Err(), context.DeadlineExceeded) {
+			finishExpired(job)
+		}
 		if elapsed := time.Since(started); elapsed >= 2*time.Second {
-			fmt.Printf("browser_ws: slow rpc user=%q type=%q request_id=%q duration_ms=%d queue_depth=%d\n", client.username, job.rpcType, job.requestID, elapsed.Milliseconds(), len(client.rpcQueue))
+			fmt.Printf("browser_ws: slow rpc user=%q type=%q request_id=%q duration_ms=%d queue_depth=%d total_ms=%d\n",
+				client.username, job.rpcType, job.requestID, elapsed.Milliseconds(), len(client.rpcQueue), time.Since(job.enqueuedAt).Milliseconds())
 		}
 	}
 
@@ -645,12 +682,16 @@ func (a *App) runBrowserRPCWorker(client *browserEventClient, slots chan struct{
 		case <-ctx.Done():
 			return
 		case job := <-client.rpcQueue:
+			if job.ctx == nil {
+				job = newBrowserRPCJob(ctx, job.requestID, job.rpcType, browserEventsRPCTimeout, job.run)
+			}
 			if job.readOnly {
 				activeReads.Add(1)
 				go func(job browserRPCJob) {
 					defer activeReads.Done()
 					select {
-					case <-ctx.Done():
+					case <-job.ctx.Done():
+						finishExpired(job)
 						return
 					case readSlots <- struct{}{}:
 					}
@@ -660,9 +701,8 @@ func (a *App) runBrowserRPCWorker(client *browserEventClient, slots chan struct{
 				continue
 			}
 
-			// A write waits for all earlier reads; the worker does not dequeue
-			// later reads until this write has completed. This preserves FIFO
-			// write ordering and prevents reads from crossing a write boundary.
+			// A write waits for all earlier reads; the job deadline covers this
+			// ordering barrier as well as the global slot wait and handler execution.
 			readsDone := make(chan struct{})
 			go func() {
 				activeReads.Wait()
@@ -670,14 +710,19 @@ func (a *App) runBrowserRPCWorker(client *browserEventClient, slots chan struct{
 			}()
 			select {
 			case <-ctx.Done():
+				if job.cancel != nil {
+					job.cancel()
+				}
 				return
+			case <-job.ctx.Done():
+				finishExpired(job)
+				continue
 			case <-readsDone:
 			}
 			run(job)
 		}
 	}
 }
-
 func browserRPCContext(ctx context.Context, user any, client *browserEventClient) context.Context {
 	ctx = context.WithValue(ctx, userKey, user)
 	return context.WithValue(ctx, browserEventClientContextKey{}, client)
