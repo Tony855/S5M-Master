@@ -88,6 +88,17 @@ Agent 中有若干固定命令调用使用 `exec.Command` 而非 `exec.CommandCo
 - 回归测试提交：`104463af13ec94f0639894de0a6953399b4f5f3b`
 - 结果：代码和测试已提交到本 PR；等待本 PR 最新 head 的 Agent Runtime 及完整 CI 结果。
 
+
+### 3.7 Agent 部署脚本仍保留旧 SmartDNS 镜像/配置迁移（已确认，已清理）
+
+全仓搜索发现两个部署入口仍保留历史兼容逻辑：
+- `scripts/deploy-agent.sh` 仍读取 `/etc/default/s5m-agent-smartdns` 并迁移旧配置文件。
+- `scripts/deploy-agent.sh` 与 `scripts/deploy-s5m-agent.sh` 仍接受 `s5m-agent-smartdns` / `s5m-agent-no-smartdns` 镜像名称并自动改写为统一镜像。
+- 两个部署契约测试还在要求保留上述迁移逻辑。
+- Agent 默认 YAML 注释和 MMDB 初始化注释仍出现 SmartDNS 字样；通用 Mihomo fallback 测试夹具也错误地使用 `SMARTDNS-PROXY` 作为组名。
+
+这些与“无需旧设备迁移、删除 SmartDNS 遗留命名和迁移逻辑”的边界冲突。本 PR 已删除旧配置/镜像迁移分支，更新部署契约测试，清理 Agent 默认配置及初始化注释，并将 fallback 测试组名改为通用名称。历史数据库迁移文件不删除，避免破坏 PostgreSQL 不可变迁移历史；Master 端用于丢弃旧遥测字段的安全过滤也不属于 Agent 镜像运行依赖。
+
 ## 4. Mihomo/DNS 策略核验基线
 
 当前 main 的两个 Agent 默认模板均满足：
@@ -133,6 +144,7 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 |---|---|---|---|
 | AUDIT-CI-001 | PR #674 仅触发文档验证 | 已确认的验证覆盖缺口；已调整工作流路径过滤 | 以本 PR 最新 head 验证五项必要 CI |
 | AUDIT-UX-002 | 已知 Agent 注册 HTTP 403 仍暴露绑定密钥排障细节 | 已确认并已修复，待 CI | 精确文案及敏感细节禁止项回归测试已加入 |
+| AUDIT-SMARTDNS-001 | 部署脚本保留旧镜像/旧配置迁移，Agent 模板注释和测试夹具保留旧名称 | 已确认并已清理，待 CI | 删除无迁移需求的兼容分支并更新部署契约测试 |
 | AUDIT-ARCH-001 | Agent 主入口文件过大 | 维护性风险，非已确认缺陷 | 评估是否影响审计/测试，不做无必要重构 |
 | AUDIT-PROC-001 | 多处固定外部命令使用 exec.Command | 待核查风险 | 逐条确认命令最长耗时、输入来源和取消边界 |
 | AUDIT-WS-001 | 长连接和慢 RPC 交互 | 需要更深入审计 | 检查读写协程、事件队列、锁顺序、断线清理和重连 |

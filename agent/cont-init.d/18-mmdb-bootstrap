@@ -206,9 +206,9 @@ else
   MIHOMO_BIN="${MIHOMO_BIN:-/usr/local/bin/mihomo}"
 fi
 [ -x "$MIHOMO_BIN" ] || fail bootstrap_failed mihomo_executable_missing "$EXPECTED_SHA256"
-# Validate the exact persisted config against the candidate MMDB before s6
-# starts Mihomo or SmartDNS. If validation fails, keep the candidate and failure
-# status in place; do not restore a previous database or marker.
+# Validate the exact persisted config against the candidate MMDB before s6 starts
+# Mihomo. If validation fails, keep the candidate and failure status in place;
+# do not restore a previous database or marker.
 if ! "$MIHOMO_BIN" -t -d "$MIHOMO_HOME" -f "$MIHOMO_HOME/config.yaml"; then
   fail mihomo_validation_failed mihomo_rejected_config_or_mmdb "$EXPECTED_SHA256"
 fi
