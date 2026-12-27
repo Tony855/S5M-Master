@@ -334,9 +334,6 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			body, _ := json.Marshal(map[string]string{"old": message.PasswordOld, "new": message.PasswordNew})
 			req := httptest.NewRequest(http.MethodPut, "/api/v1/auth/password", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
-			ctx := context.WithValue(req.Context(), userKey, u)
-			ctx = context.WithValue(ctx, browserEventClientContextKey{}, client)
-			req = req.WithContext(ctx)
 			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handlePassword, req)
 			// Deliver the password-change result before closing the initiating
 			// WebSocket. Its old JWT is already invalid and the browser logs out.
@@ -361,13 +358,11 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			body, _ := json.Marshal(map[string]string{"machine_code": message.MachineCode, "remark": message.Remark})
 			req := httptest.NewRequest(http.MethodPut, "/api/v1/agents/remark", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
-			req = req.WithContext(context.WithValue(req.Context(), userKey, u))
 			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleUpdateAgentRemark, req)
 		case "agent.binding.generate":
 			body, _ := json.Marshal(map[string]string{"machine_code": message.MachineCode})
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/generate", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
-			req = req.WithContext(context.WithValue(req.Context(), userKey, u))
 			a.runBrowserHTTPHandlerWithContext(rpcCtx, u, client, message.RequestID, a.handleGenerateAgentToken, req)
 		case "agent.binding.revoke":
 			code := strings.TrimSpace(message.MachineCode)
