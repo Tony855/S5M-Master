@@ -716,24 +716,17 @@ func (a *App) handleBulkBindProxies(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
-	total, enabled, err := a.store.CountProxiesContext(r.Context())
+	snapshot, err := a.store.GetDashboardOverviewSnapshotContext(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "读取代理概览失败")
+		writeErr(w, http.StatusInternalServerError, "读取仪表盘概览失败")
 		return
 	}
 
 	// Dashboard telemetry comes exclusively from remote Agent nodes.
-	remoteNodes := make([]map[string]any, 0)
-	registeredCodes, registeredErr := a.store.ListRegisteredAgentMachineCodesContext(r.Context())
-	if registeredErr != nil {
-		writeErr(w, http.StatusInternalServerError, "读取 Agent 注册状态失败")
-		return
-	}
-	settings, settingsErr := a.store.GetAgentSettingsContext(r.Context())
-	if settingsErr != nil {
-		writeErr(w, http.StatusInternalServerError, "读取 Agent 概览设置失败")
-		return
-	}
+	remoteNodes := make([]map[string]any, 0, len(snapshot.RegisteredAgentCodes))
+	registeredCodes := snapshot.RegisteredAgentCodes
+	settings := snapshot.AgentSettings
+	total, enabled := snapshot.ProxyTotal, snapshot.ProxyEnabled
 	now := time.Now()
 	for key := range settings {
 		if !strings.HasPrefix(key, "agent_machine_") {
