@@ -1449,3 +1449,13 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - [ ] 明确授权后的产品代码集中实施及最终回归。
 
 **本轮结论：CI 仍是当前最明显的进度阻塞。旧基线 `85f66588` 已 3/3 全绿；`45c32bcc` 的两个 Job 本轮复核仍停留在 Go tests 和 PostgreSQL 17 测试步骤；最新 HEAD `e3a402f` 的 run `52118082005` 仍 pending 且无 Job 明细。浏览器实测、规模性能基线和产品代码实施仍未完成。当前没有足够证据给出整体完成百分比；本轮未改产品代码。**
+
+
+
+### 第二十三轮状态补充更正（2026-12-27）
+
+对 run `52117832691` 的 Job steps 单独复核后，发现上一节的“仍停留在测试步骤”表述不够准确：
+- Native Server installer 的 `Go tests` step 已 completed/success。
+- PostgreSQL 17 runner 的 `Run the production-default local PostgreSQL 17 test path` step 已 completed/success。
+- 但 Jobs API 与 workflow run API 仍将这两个 Job/run 标记为 `in_progress`，因此 Job 尚未整体结束；应记录为“核心测试步骤通过，Job 收尾未完成”，不能标记该 run 3/3 success。
+- 最新 HEAD `e3a402f` 的 run `52118082005` 仍为 pending、Jobs 列表为空。本次台帐提交会产生新的文档 HEAD，需按新 SHA 单独等待 CI，不能借用父提交的状态。
