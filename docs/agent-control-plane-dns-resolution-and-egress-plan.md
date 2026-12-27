@@ -2347,3 +2347,55 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 当前分支 HEAD：dev `b330a9694918ff82b368bf658cea4c1b87bf63b7`；main `798c3b169d0bbc998e13256cf2abef7283b4cb1f`。
 - 本次台账复核期间，dev HEAD `b330a9694918ff82b368bf658cea4c1b87bf63b7` 触发 Installer Validation run `52112263563`，查询时仍为 in_progress，Agent runtime、native Server installer、local PostgreSQL 17 test runner 三个 jobs 均在运行；不得提前记为成功。前一中间 SHA `dd64086a3eb83827b455129f8b4be0836b996e4c` 的 run `52112204583` 已 cancelled，不作为验收结果。
 - 本节只纠正 PR/分支状态和记录 CI 排队状态；未修改业务代码、未推送镜像、未发布 Release、未部署 Agent、未触碰真实设备。
+
+
+### 15.15.8 全仓详细审查与 CI 结果补充登记（2026-12-27）
+
+- 本节将本轮针对 `Tony855/S5M-Master` 的仓库级代码审查、CI 复核及尚未解决的质量门禁缺口追加到 dev 正式台账。记录前 dev HEAD 为 `c5a8d22743fc7f902b42ce723ddf87cb215caae5`；main HEAD 为 `798c3b169d0bbc998e13256cf2abef7283b4cb1f`。本次仅更新本台账，不修改业务代码、不创建 PR、不合并 main、不发布镜像、不部署或重启 Agent。
+
+#### A. 本轮 CI 实际结果（已完成，保留 SHA 边界）
+
+- dev 提交 `3ead20c5e148c6e799fd2c99986fc038002690dc` 上五条工作流均已由 GitHub Actions API 复核为 completed/success：
+  - S5M-Agent image validation：run `52108729282`。
+  - Mihomo DNS Core integration：run `52108729114`。
+  - S5M-Server CI：run `52108729193`。
+  - Installer Validation：run `52108729100`。
+  - Documentation validation：run `52108729250`。
+- main 提交 `798c3b169d0bbc998e13256cf2abef7283b4cb1f` 的合并后 Installer Validation：run `52109300668`，completed/success；Agent runtime、native Server installer、local PostgreSQL 17 runner 三个 Job 均 success，Go tests 与 Agent list handler benchmarks 步骤均 success。
+- 上述结果不是同一 SHA 的六项检查：五项对应 dev SHA `3ead20c...`，一项对应 main SHA `798c3b...`。不得合并表述为“同一提交六项 CI 全通过”，也不得将其外推为当前 dev HEAD `c5a8d227...` 已完成全量 CI。当前 dev HEAD 的完整 CI 状态须按该 SHA 的实际工作流记录另行确认。
+- S5M-Server Image workflow 目前为手动触发工作流；本轮未执行 Server Docker 多架构镜像构建。Server Source Release 依赖正式 Tag，未触发；Source Archive Validation 受文件路径触发条件限制，本轮未触发。未发布 GHCR、未创建 Release。
+
+#### B. 新增/补充待处理问题
+
+| ID | 优先级 | 问题与证据 | 状态 / 后续要求 |
+|---|---|---|---|
+| AUDIT-GOV-003 | P1 | GitHub Branch API 对 dev 与 main 均返回 `protected=false`。直接读取 branch protection endpoint 返回 403（当前连接无权读取），因此无法核实 required status checks、审批规则及具体 ruleset。 | 待管理员权限下核验并配置。不能仅凭本次 403 推断具体保护规则不存在；应先读取 repository rulesets / branch protection，再明确必要检查与合并门禁。 |
+| AUDIT-ID-002 | P2 | `server/internal/app/handlers.go` 的 `handleGenerateAgentToken` 注释仍称新节点使用 11 位十六进制机器码；当前 Agent `readSystemMachineID()` 返回 16 位，fallback 也返回 16 位。Master 输入校验仍允许 1–64 位字母数字/下划线/连字符，未显式区分新生成的 16 位格式与历史绑定机器码。另 `agent/main_test.go` 的 `TestNormalizeMachineID` 对返回值人为截断至 11 位，导致该测试没有直接验证 16 位规范。 | 已确认规则/测试表达不一致，待修复。先梳理新设备创建、旧设备绑定和 Token 轮换完整调用链；保留既有旧机器码绑定，不静默改变身份。统一注释、输入边界与测试，明确验证新设备 16 位小写十六进制，同时覆盖历史机器码兼容。 |
+| AUDIT-PERF-002 | P2 | Agent 列表完整 handler 基准包含 settings、注册身份、节点 YAML、hash 计算和 JSON 序列化。已有基准记录（Linux amd64 / Intel Xeon Platinum 8573C）：100 台 1.92 ms/op、468,916 B/op；500 台 6.60 ms/op、2,646,868 B/op；1,000 台 14.21 ms/op、5,713,879 B/op。该结果是基准数据，不等同于生产 PostgreSQL 实际响应时间。 | 待性能专项分析。检查逐设备重复读取、数据库往返次数、YAML/hash 重复计算、序列化及前端重复刷新；先建立查询数/耗时/内存基线，再决定最小化优化，不增加新功能。 |
+| AUDIT-CI-003 | P2 | 当前 Server CI 与 Installer Validation 有完整 Go tests、vet、build 和 PostgreSQL 17 验证，但工作流未执行 `go test -race`；WebSocket、Agent session、Apply 锁、授权撤销和数据库恢复包含并发路径。 | 验证覆盖缺口，不代表已发现数据竞争。评估对并发关键包增加可控范围 race detector job；记录运行时长和 flaky 风险。 |
+| AUDIT-CI-004 | P2 | `.github/workflows/s5m-server-image.yml` 目前为 workflow_dispatch 手动触发；常规 PR/dev CI 未自动执行 S5M-Server linux/amd64 + linux/arm64 镜像构建。原生 Server build 不能替代 Docker 多架构镜像构建。 | 验证覆盖缺口。评估增加 PR/dev 的 `push=false` 多架构构建验证；发布仍须保持独立、显式授权，不允许普通 CI 推送 GHCR。 |
+| AUDIT-SEC-002 | P2 | 当前 CI 未建立统一的 govulncheck / SAST 依赖可达性检查门禁；既有依赖审计中 pgx、x/text、x/crypto 等需结合实际调用图判断，不能仅按版本号认定漏洞可利用。 | 待依赖安全专项。引入 govulncheck 或等效工具，按可达符号核实并分类；不得夸大不可达公告，不在本批直接升级依赖或改变 Go 工具链。 |
+| AUDIT-CI-005 | P3 | 本轮 GitHub Actions 日志出现 Node.js 20 action runtime 弃用警告。 | 维护性事项。逐个核对触发警告的 action 及官方兼容版本，升级前验证 pinned SHA、输入输出与工作流行为；不进行无差别批量替换。 |
+
+#### C. 本轮 SmartDNS 搜索结果纠正（不新增为代码缺陷）
+
+- 对当前 dev 的 `scripts/deploy-agent.sh`、`scripts/deploy-s5m-agent.sh`、`agent/cont-init.d/18-mmdb-bootstrap` 逐文件检索，均未发现 `smartdns` / `no-smartdns` 残留；因此此前口头审查中“这两个部署脚本仍保留旧镜像名称/迁移变量”和“18-mmdb-bootstrap 仍有 SmartDNS 字样”的判断不成立，撤销该问题结论。
+- 全仓搜索仍会命中历史迁移 SQL、旧协议移除记录、历史架构/审计文档、丢弃旧 Agent heartbeat 字段的兼容清理代码，以及明确禁止 SmartDNS 回归的负向测试。这些命中不能等同于 Agent runtime 依赖，不以“全仓字符串必须为零”作为验收条件。
+- 后续 SmartDNS 审查仅针对生产运行路径、镜像内容、服务/健康检查、部署入口和有效配置；历史迁移证据及负向断言按其用途保留。不得为了消除字符串而删除必要的历史迁移或防回归测试。
+
+#### D. 分支保护核验边界
+
+- Branch API 的 `protected=false` 是本轮直接读取到的字段；branch protection 详情接口返回 403，故 required checks 与 ruleset 详情尚未取得。该问题列为待管理员权限复核，不把权限错误写成“已证明没有规则”。
+- 本节不自动修改仓库设置，不变更分支保护，不改变 PR/合并策略；须先取得可读的规则配置和用户确认的门禁范围。
+
+#### E. 执行顺序与验收规则
+
+1. 先核验当前 dev HEAD 的工作流实际状态，确保每个结论绑定明确 SHA；docs-only 台账提交触发的工作流也必须单独标明，不得用旧 SHA 结果替代。
+2. 批量修正机器码注释与测试表达，保留旧绑定身份兼容；对 Agent 列表先做查询与刷新路径分析，不凭基准数据直接重写架构。
+3. 评估 race detector、Server 多架构 publish=false 构建及 govulncheck/SAST 的最小 CI 增量；不得让验证工作流意外发布镜像或创建 Release。
+4. 取得权限后复核 branch protection/rulesets；在明确门禁要求前不擅自修改仓库设置。
+5. 所有代码修复集中提交到 dev；对最终同一业务 SHA 运行相关 CI，失败按真实日志修复并重跑。验证通过后再依用户明确指示处理后续合并。
+6. 不重复审计已关闭项目，不堆叠新功能，不合并 main、不推送镜像、不发布、不部署、不重启或操作真实 Agent。
+
+- 本节登记状态：新增待处理项 7 项（含 1 项仓库门禁权限复核、1 项身份规则一致性、1 项性能专项、3 项 CI/安全验证缺口、1 项 Action 运行时维护）；SmartDNS 旧部署脚本残留说法已纠正，不计入待处理数量。
+- 本轮台账更新前 dev HEAD：`c5a8d22743fc7f902b42ce723ddf87cb215caae5`。本节只记录审查发现与执行要求，不代表任何待处理项已修复或验证通过。
