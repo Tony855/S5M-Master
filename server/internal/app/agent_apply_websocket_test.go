@@ -977,6 +977,15 @@ func TestPendingAgentApplyGenerationMustNotRegressLifecycle(t *testing.T) {
 	}
 
 	if err := app.store.UpdateSettings(map[string]string{
+		"agent_status_" + machineCode: status("managed", 6, 6, 5, 5),
+	}); err != nil {
+		t.Fatalf("persist inconsistent Managed lifecycle status: %v", err)
+	}
+	if err := app.validatePendingAgentApplyGeneration(context.Background(), machineCode, pending); err == nil {
+		t.Fatal("Master pending generation was allowed despite an incompletely activated Managed lifecycle")
+	}
+
+	if err := app.store.UpdateSettings(map[string]string{
 		"agent_status_" + machineCode: status("managed_pending", 7, 6, 6, 6),
 	}); err != nil {
 		t.Fatalf("persist pending Agent lifecycle status: %v", err)
