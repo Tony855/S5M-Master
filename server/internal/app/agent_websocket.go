@@ -894,9 +894,33 @@ func closeAgentWebSocket(conn *websocket.Conn, reason string) {
 }
 
 type agentWSConnection struct {
-	conn        *websocket.Conn
-	cancel      context.CancelFunc
-	machineCode string
+	conn         *websocket.Conn
+	cancel       context.CancelFunc
+	machineCode  string
+	backgroundWG sync.WaitGroup
+}
+
+func runAgentWSPingLoop(ctx context.Context, conn *websocket.Conn, machineCode string, interval time.Duration) {
+	if interval <= 0 {
+		return
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			// Gorilla permits WriteControl concurrently with the session's data
+			// writer. A bounded Ping keeps half-open Agent sessions detectable
+			// without serializing heartbeat/config traffic behind a data write.
+			if err := conn.WriteControl(websocket.PingMessage, []byte("s5m-agent"), time.Now().Add(5*time.Second)); err != nil {
+				fmt.Printf("agent_ws: ping failed machine_code=%q: %s\\n", machineCode, safeAgentWebSocketError("发送心跳探测", err))
+				_ = conn.Close()
+				return
+			}
+		}
+	}
 }
 
 type agentWSMessage = agent.WebSocketMessage
@@ -1073,6 +1097,10 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	a.agentWSMu.Unlock()
 	defer func() {
 		cancelSession()
+		// Closing the socket interrupts any in-flight bounded control write;
+		// join the session-owned Ping loop before unregistering the session.
+		_ = conn.Close()
+		session.backgroundWG.Wait()
 		a.agentWSMu.Lock()
 		delete(a.agentWSPending, session)
 		if a.agentWSConnections[machineCode] == session {
@@ -1143,6 +1171,11 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		return
 	}
+	session.backgroundWG.Add(1)
+	go func() {
+		defer session.backgroundWG.Done()
+		runAgentWSPingLoop(sessionCtx, conn, machineCode, 30*time.Second)
+	}()
 
 	for {
 		messageType, payload, readErr := conn.ReadMessage()
