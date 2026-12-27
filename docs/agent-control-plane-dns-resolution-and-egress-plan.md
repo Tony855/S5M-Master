@@ -2023,3 +2023,14 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 本轮检查 deferred COMMIT failure 测试实现：使用 `DEFERRABLE INITIALLY DEFERRED` constraint trigger，在 History 写入后于事务提交阶段抛错，并验证 YAML、History、Generation、Binding 均恢复原状。该测试已在中间 SHA 日志中执行并显示预期注入错误，但仍须以最终 SHA 全量 CI 结果为准。
 - 台账更新仅改文档，不触发 Server CI 的 dev push path；没有追加业务代码提交。D2 继续保持进行中，D3 不提前启动。PR #674、main、镜像与真实设备边界均未改变。
 
+
+
+
+### 15.14.50 Batch D2：Rollback V2 最终竞态 CI 通过、D2 关闭与 D3 启动（2026-12-27）
+
+- 最终 Rollback V2 竞态修正代码 SHA `e79eeebaca7d36fb8e571ee48f78d9e16bdb61bc` 对应 Server CI run `52094902003` 已完成，结论为 `success`。唯一 job `161083191638` 的 PostgreSQL 17 完整测试套件、`go vet ./...`、S5M-Server build 全部成功。
+- 最终 SHA 包含候选生成后 runtime capability 变化竞态与 authorization revision 变化竞态两项专门测试；均要求 HTTP 409，并检查 YAML、History、Generation、Binding 不发生部分写入。该结果连同此前已通过的配置写入失败、Binding 写入失败、deferred commit failure、并发单赢家、policy review gate、stale capability、pending Failure Receipt 测试，关闭 D2 的代码与测试工作。
+- Failure Receipt 不可变/幂等、迟到回执拒绝、ACK 后重启进入 Locked 并恢复的测试已在仓库存在；本批未重复实现。D2 的结论仅代表 Rollback V2 当前服务端测试范围已通过 Server CI，不代表 Agent 真实设备验收或 Mihomo Core 实测。
+- D3 已进入实施阶段。现状复核：Profile CRUD、Draft/Publish/Version REST API 和单设备 Profile Apply V2 handler 已存在；但管理页面仍调用旧 Browser WebSocket RPC（`mihomo.template.*`），旧 Apply 每次只选择一台设备。下一批集中处理 Profile-aware REST 接线、管理员显式多设备选择、批量 API 的逐设备独立事务与结果汇总，并补 PostgreSQL 集成测试；禁止自动向全部设备推送。
+- 最新被测业务代码 SHA：`e79eeebaca7d36fb8e571ee48f78d9e16bdb61bc`；该 SHA 的 Server CI 已通过。当前 dev HEAD（含本台账更新前）为 `1efa421e9e3d2c29aff2859baa85ff2e34320f15`。
+- PR #674 仍保持 Open/Draft，base=`main`、head=`plan/agent-control-plane-dns-isolation`；未更改 PR base/head，未合并 main，未发布镜像、未部署或触碰真实 Agent。
