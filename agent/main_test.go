@@ -3435,3 +3435,58 @@ func TestRouterOSRouteNormalizationDoesNotResolveControllerForDisabledTUN(t *tes
 		t.Fatalf("RouterOS route journal = %#v, want empty", got)
 	}
 }
+
+
+func TestMihomoConfigValidationHonorsContextCancellation(t *testing.T) {
+	original := runMihomoBinaryCommandContext
+	runMihomoBinaryCommandContext = func(ctx context.Context, _ string, _ ...string) ([]byte, error) {
+		<-ctx.Done()
+		return []byte("validation cancelled"), ctx.Err()
+	}
+	defer func() { runMihomoBinaryCommandContext = original }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	_, err := validateMihomoConfigWithContext(ctx, "/bin/false", "/tmp/candidate.yaml")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("validation error = %v, want context deadline exceeded", err)
+	}
+}
+
+func TestMihomoConfigApplyLockWaitCanBeCancelled(t *testing.T) {
+	mihomoConfigApplyMu.Lock()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := lockMihomoConfigApply(ctx)
+		done <- err
+	}()
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("lock wait error = %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Mihomo config lock wait did not honor cancellation")
+	}
+	mihomoConfigApplyMu.Unlock()
+}
+
+func TestAgentRouteRefreshLoopExitsWhenSessionContextIsCancelled(t *testing.T) {
+	mihomoConfigApplyMu.Lock()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runAgentRouteRefreshLoop(ctx, "https://controller.invalid", time.Hour)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("route refresh goroutine did not exit after session cancellation while waiting for the config lock")
+	}
+	mihomoConfigApplyMu.Unlock()
+}
