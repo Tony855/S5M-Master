@@ -617,56 +617,116 @@ func TestPostgresRestoreRollbackAttemptsEveryFailedCompensationCombination(t *te
 	}
 }
 
-func TestPostgresRestoreStartupKeepsIntermediateCatalogStatesFailClosed(t *testing.T) {
+
+func createRestoreCatalogDatabase(t *testing.T, ctx context.Context, admin *sql.DB, appURLRaw, name, marker string, allowConnections bool) {
+	t.Helper()
+	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" OWNER "+pgx.Identifier{mustRestoreAppUsername(t, appURLRaw)}.Sanitize()); err != nil {
+		t.Fatalf("create database %s: %v", name, err)
+	}
+	databaseURL, err := postgresDatabaseURL(appURLRaw, name)
+	if err != nil { t.Fatalf("build URL for database %s: %v", name, err) }
+	db, err := sql.Open("pgx", databaseURL)
+	if err != nil { t.Fatalf("open database %s: %v", name, err) }
+	if err := db.PingContext(ctx); err != nil { _ = db.Close(); t.Fatalf("ping database %s: %v", name, err) }
+	if _, err := db.ExecContext(ctx, "CREATE TABLE restore_catalog_marker(value text NOT NULL)"); err != nil {
+		_ = db.Close()
+		t.Fatalf("create marker table in %s: %v", name, err)
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO restore_catalog_marker(value) VALUES($1)", marker); err != nil {
+		_ = db.Close()
+		t.Fatalf("insert marker in %s: %v", name, err)
+	}
+	if err := db.Close(); err != nil { t.Fatalf("close database %s: %v", name, err) }
+	if !allowConnections {
+		if _, err := admin.ExecContext(ctx, "ALTER DATABASE "+pgx.Identifier{name}.Sanitize()+" WITH ALLOW_CONNECTIONS false"); err != nil {
+			t.Fatalf("disable connections for %s: %v", name, err)
+		}
+	}
+}
+
+func mustRestoreAppUsername(t *testing.T, raw string) string {
+	t.Helper()
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.User == nil { t.Fatalf("invalid app database URL: %v", err) }
+	return parsed.User.Username()
+}
+
+func readRestoreCatalogMarker(t *testing.T, ctx context.Context, appURLRaw, name string) string {
+	t.Helper()
+	databaseURL, err := postgresDatabaseURL(appURLRaw, name)
+	if err != nil { t.Fatalf("build URL for database %s: %v", name, err) }
+	db, err := sql.Open("pgx", databaseURL)
+	if err != nil { t.Fatalf("open database %s: %v", name, err) }
+	defer db.Close()
+	var marker string
+	if err := db.QueryRowContext(ctx, "SELECT value FROM restore_catalog_marker").Scan(&marker); err != nil {
+		t.Fatalf("read marker from database %s: %v", name, err)
+	}
+	return marker
+}
+
+func TestPostgresRestoreStartupRecoversUnambiguousCatalogStates(t *testing.T) {
 	adminURL := strings.TrimSpace(os.Getenv("S5M_TEST_DATABASE_URL"))
 	appURLRaw := strings.TrimSpace(os.Getenv("S5M_TEST_APP_DATABASE_URL"))
 	if adminURL == "" || appURLRaw == "" {
 		t.Skip("PostgreSQL restore startup test requires S5M_TEST_DATABASE_URL and S5M_TEST_APP_DATABASE_URL")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	admin, err := sql.Open("pgx", adminURL)
 	if err != nil { t.Fatalf("open maintenance database: %v", err) }
 	defer admin.Close()
-	appURL, err := url.Parse(appURLRaw)
-	if err != nil || appURL.User == nil { t.Fatalf("invalid app database URL: %v", err) }
-	owner := appURL.User.Username()
+	if err := admin.PingContext(ctx); err != nil { t.Fatalf("ping maintenance database: %v", err) }
+	owner := mustRestoreAppUsername(t, appURLRaw)
 
-	for _, scenario := range []struct {
+	tests := []struct {
 		name string
 		stage string
+		targetMarker string
 		targetExists bool
 		targetAllows bool
 		candidateExists bool
 		retainedExists bool
+		wantTargetMarker string
+		wantCandidateMarker string
+		wantRetainedMarker string
 	}{
-		{name: "original connections disabled", stage: "original_connections_disabled", targetExists: true, targetAllows: false, candidateExists: true},
-		{name: "original renamed", stage: "original_renamed", candidateExists: true, retainedExists: true},
-		{name: "candidate promoted before store reopen", stage: "candidate_promoted", targetExists: true, targetAllows: true, retainedExists: true},
-	} {
+		{name: "prepared", stage: "prepared", targetMarker: "original", targetExists: true, targetAllows: true, candidateExists: true, wantTargetMarker: "original", wantCandidateMarker: "candidate"},
+		{name: "original connections disabled", stage: "original_connections_disabled", targetMarker: "original", targetExists: true, targetAllows: false, candidateExists: true, wantTargetMarker: "original", wantCandidateMarker: "candidate"},
+		{name: "original renamed", stage: "original_renamed", candidateExists: true, retainedExists: true, wantTargetMarker: "original", wantCandidateMarker: "candidate"},
+		{name: "security state merged", stage: "security_state_merged", candidateExists: true, retainedExists: true, wantTargetMarker: "original", wantCandidateMarker: "candidate"},
+		{name: "candidate promoted", stage: "candidate_promoted", targetMarker: "candidate", targetExists: true, targetAllows: true, retainedExists: true, wantTargetMarker: "original", wantCandidateMarker: "candidate"},
+		{name: "store reopened", stage: "store_reopened", targetMarker: "candidate", targetExists: true, targetAllows: true, retainedExists: true, wantTargetMarker: "candidate", wantRetainedMarker: "original"},
+		{name: "rollback interrupted after original restored", stage: "candidate_promoted", targetMarker: "original", targetExists: true, targetAllows: true, candidateExists: true, wantTargetMarker: "original", wantCandidateMarker: "candidate"},
+	}
+	for _, scenario := range tests {
 		t.Run(scenario.name, func(t *testing.T) {
 			suffix := randomHex(8)
 			target := "s5m_crash_" + suffix
 			candidate := target + "_restore_" + suffix
 			retained := target + "_before_restore_" + suffix
 			created := make([]string, 0, 3)
-			for name, exists := range map[string]bool{target: scenario.targetExists, candidate: scenario.candidateExists, retained: scenario.retainedExists} {
-				if !exists { continue }
-				if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" OWNER "+pgx.Identifier{owner}.Sanitize()); err != nil {
-					t.Fatalf("create %s: %v", name, err)
-				}
-				created = append(created, name)
+			if scenario.targetExists {
+				marker := scenario.targetMarker
+				if marker == "" { marker = "original" }
+				createRestoreCatalogDatabase(t, ctx, admin, appURLRaw, target, marker, scenario.targetAllows)
+				created = append(created, target)
+			}
+			if scenario.candidateExists {
+				createRestoreCatalogDatabase(t, ctx, admin, appURLRaw, candidate, "candidate", true)
+				created = append(created, candidate)
+			}
+			if scenario.retainedExists {
+				createRestoreCatalogDatabase(t, ctx, admin, appURLRaw, retained, "original", true)
+				created = append(created, retained)
 			}
 			t.Cleanup(func() {
-					for _, name := range created {
-						_, _ = admin.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)")
-					}
-				})
-			if scenario.targetExists && !scenario.targetAllows {
-				if _, err := admin.ExecContext(ctx, "ALTER DATABASE "+pgx.Identifier{target}.Sanitize()+" WITH ALLOW_CONNECTIONS false"); err != nil {
-					t.Fatalf("disable target database connections: %v", err)
+				cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cleanupCancel()
+				for _, name := range created {
+					_, _ = admin.ExecContext(cleanupCtx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)")
 				}
-			}
+			})
 			journal := postgresRestoreJournal{
 				Version: postgresRestoreJournalVersion, TargetDatabase: target, AppUsername: owner,
 				CandidateDatabase: candidate, RetainedDatabase: retained,
@@ -677,22 +737,77 @@ func TestPostgresRestoreStartupKeepsIntermediateCatalogStatesFailClosed(t *testi
 			configuredURL, err := postgresDatabaseURL(appURLRaw, target)
 			if err != nil { t.Fatalf("build target URL: %v", err) }
 			cfg := Config{DatabaseURL: configuredURL, DatabaseAdminURL: adminURL, BackupDir: backupDir}
-			if err := inspectPendingPostgresRestoreJournal(ctx, cfg); err == nil {
-				t.Fatal("intermediate catalog state unexpectedly allowed startup")
+			if err := inspectPendingPostgresRestoreJournal(ctx, cfg); err != nil {
+				t.Fatalf("startup recovery for stage %s failed: %v", scenario.stage, err)
 			}
-			for name, wantExists := range map[string]bool{target: scenario.targetExists, candidate: scenario.candidateExists, retained: scenario.retainedExists} {
-				var exists bool
-				if err := admin.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname=$1)", name).Scan(&exists); err != nil {
-					t.Fatalf("inspect database %s: %v", name, err)
-				}
-				if exists != wantExists { t.Fatalf("database %s exists=%t, want %t", name, exists, wantExists) }
+			if journal, err := readPostgresRestoreJournal(backupDir); err != nil || journal != nil {
+				t.Fatalf("journal after recovery = %#v, err=%v", journal, err)
 			}
-			if _, err := readPostgresRestoreJournal(backupDir); err != nil {
-				t.Fatalf("ambiguous recovery journal must be preserved: %v", err)
-			} else if journal, _ := readPostgresRestoreJournal(backupDir); journal == nil {
-				t.Fatal("ambiguous recovery journal was removed")
+			if got := readRestoreCatalogMarker(t, ctx, appURLRaw, target); got != scenario.wantTargetMarker {
+				t.Fatalf("target database marker=%q, want %q", got, scenario.wantTargetMarker)
 			}
+			var exists bool
+			if err := admin.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname=$1)", candidate).Scan(&exists); err != nil { t.Fatal(err) }
+			if exists != scenario.candidateExists || (scenario.wantCandidateMarker != "" && readRestoreCatalogMarker(t, ctx, appURLRaw, candidate) != scenario.wantCandidateMarker) {
+				t.Fatalf("candidate database exists=%t, want %t", exists, scenario.candidateExists)
+			}
+			if err := admin.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname=$1)", retained).Scan(&exists); err != nil { t.Fatal(err) }
+			if exists != scenario.retainedExists || (scenario.wantRetainedMarker != "" && readRestoreCatalogMarker(t, ctx, appURLRaw, retained) != scenario.wantRetainedMarker) {
+				t.Fatalf("retained database exists=%t, want %t", exists, scenario.retainedExists)
+			}
+			var targetAllows bool
+			if err := admin.QueryRowContext(ctx, "SELECT datallowconn FROM pg_database WHERE datname=$1", target).Scan(&targetAllows); err != nil { t.Fatal(err) }
+			if !targetAllows { t.Fatal("recovered target database still disallows connections") }
 		})
 	}
 }
 
+func TestPostgresRestoreStartupKeepsAmbiguousCatalogStatesFailClosed(t *testing.T) {
+	adminURL := strings.TrimSpace(os.Getenv("S5M_TEST_DATABASE_URL"))
+	appURLRaw := strings.TrimSpace(os.Getenv("S5M_TEST_APP_DATABASE_URL"))
+	if adminURL == "" || appURLRaw == "" {
+		t.Skip("PostgreSQL restore startup test requires S5M_TEST_DATABASE_URL and S5M_TEST_APP_DATABASE_URL")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	admin, err := sql.Open("pgx", adminURL)
+	if err != nil { t.Fatalf("open maintenance database: %v", err) }
+	defer admin.Close()
+	owner := mustRestoreAppUsername(t, appURLRaw)
+	suffix := randomHex(8)
+	target := "s5m_ambiguous_" + suffix
+	candidate := target + "_restore_" + suffix
+	retained := target + "_before_restore_" + suffix
+	created := []string{target, candidate, retained}
+	createRestoreCatalogDatabase(t, ctx, admin, appURLRaw, target, "target", true)
+	createRestoreCatalogDatabase(t, ctx, admin, appURLRaw, candidate, "candidate", true)
+	createRestoreCatalogDatabase(t, ctx, admin, appURLRaw, retained, "retained", true)
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cleanupCancel()
+		for _, name := range created {
+			_, _ = admin.ExecContext(cleanupCtx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)")
+		}
+	})
+	backupDir := t.TempDir()
+	journal := postgresRestoreJournal{
+		Version: postgresRestoreJournalVersion, TargetDatabase: target, AppUsername: owner,
+		CandidateDatabase: candidate, RetainedDatabase: retained,
+		Stage: "original_renamed", UpdatedAt: time.Now().UTC(),
+	}
+	if err := writePostgresRestoreJournal(backupDir, journal); err != nil { t.Fatal(err) }
+	configuredURL, err := postgresDatabaseURL(appURLRaw, target)
+	if err != nil { t.Fatal(err) }
+	cfg := Config{DatabaseURL: configuredURL, DatabaseAdminURL: adminURL, BackupDir: backupDir}
+	if err := inspectPendingPostgresRestoreJournal(ctx, cfg); err == nil {
+		t.Fatal("ambiguous catalog state unexpectedly allowed startup")
+	}
+	if _, err := readPostgresRestoreJournal(backupDir); err != nil {
+		t.Fatalf("ambiguous journal must be preserved: %v", err)
+	}
+	for name, want := range map[string]string{target: "target", candidate: "candidate", retained: "retained"} {
+		if got := readRestoreCatalogMarker(t, ctx, appURLRaw, name); got != want {
+			t.Fatalf("ambiguous catalog database %s marker=%q, want %q", name, got, want)
+		}
+	}
+}
