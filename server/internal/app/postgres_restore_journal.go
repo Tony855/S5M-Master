@@ -185,12 +185,34 @@ func inspectPendingPostgresRestoreJournal(ctx context.Context, cfg Config) error
 			return fmt.Errorf("恢复记录涉及的数据库 %q 所有者与应用数据库用户不一致；拒绝启动并保留所有数据库", name)
 		}
 	}
+	// The online restore writes store_reopened only after the promoted target
+	// has been successfully opened by the application role. If that exact
+	// catalog shape survives a process crash, the operation is complete: keep
+	// the retained database untouched and remove only the stale journal.
+	if isCompletedPostgresRestoreCatalogState(*journal, states) {
+		if err := removePostgresRestoreJournal(cfg.BackupDir); err != nil {
+			return fmt.Errorf("恢复数据库已完成，但清理完成态 journal 失败；拒绝启动: %w", err)
+		}
+		return nil
+	}
 	return fmt.Errorf(
 		"检测到未完成的 PostgreSQL 恢复（阶段 %s）；目录核验：目标库=%s，候选库=%s，保留库=%s。自动恢复尚未启用；拒绝启动并保留所有数据库",
 		journal.Stage, describeRestoreDatabaseState(states, journal.TargetDatabase),
 		describeRestoreDatabaseState(states, journal.CandidateDatabase),
 		describeRestoreDatabaseState(states, journal.RetainedDatabase),
 	)
+}
+
+
+func isCompletedPostgresRestoreCatalogState(journal postgresRestoreJournal, states map[string]postgresRestoreDatabaseState) bool {
+	if journal.Stage != "store_reopened" {
+		return false
+	}
+	target, targetExists := states[journal.TargetDatabase]
+	retained, retainedExists := states[journal.RetainedDatabase]
+	_, candidateExists := states[journal.CandidateDatabase]
+	return targetExists && target.owner == journal.AppUsername && target.allowConnections &&
+		retainedExists && retained.owner == journal.AppUsername && !candidateExists
 }
 
 type pqTextArray []string

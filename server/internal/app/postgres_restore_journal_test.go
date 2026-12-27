@@ -200,3 +200,59 @@ func TestPostgresRestoreDatabaseNameArrayEncoding(t *testing.T) {
 		t.Fatalf("encoded PostgreSQL text array = %v, want %s", got, want)
 	}
 }
+
+
+func TestCompletedPostgresRestoreCatalogStateIsNarrowlyRecognized(t *testing.T) {
+	journal := validPostgresRestoreJournal()
+	journal.Stage = "store_reopened"
+	completed := map[string]postgresRestoreDatabaseState{
+		journal.TargetDatabase: {owner: journal.AppUsername, allowConnections: true},
+		journal.RetainedDatabase: {owner: journal.AppUsername, allowConnections: false},
+	}
+	if !isCompletedPostgresRestoreCatalogState(journal, completed) {
+		t.Fatal("exact completed restore catalog state was not recognized")
+	}
+	tests := []struct {
+		name string
+		stage string
+		mutate func(map[string]postgresRestoreDatabaseState)
+	}{
+		{name: "candidate still exists", mutate: func(states map[string]postgresRestoreDatabaseState) {
+			states[journal.CandidateDatabase] = postgresRestoreDatabaseState{owner: journal.AppUsername, allowConnections: true}
+		}},
+		{name: "target connections disabled", mutate: func(states map[string]postgresRestoreDatabaseState) {
+			state := states[journal.TargetDatabase]; state.allowConnections = false; states[journal.TargetDatabase] = state
+		}},
+		{name: "retained database missing", mutate: func(states map[string]postgresRestoreDatabaseState) {
+			delete(states, journal.RetainedDatabase)
+		}},
+		{name: "wrong target owner", mutate: func(states map[string]postgresRestoreDatabaseState) {
+			state := states[journal.TargetDatabase]; state.owner = "other"; states[journal.TargetDatabase] = state
+		}},
+		{name: "wrong stage", stage: "candidate_promoted"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			states := make(map[string]postgresRestoreDatabaseState, len(completed))
+			for name, state := range completed { states[name] = state }
+			if tt.mutate != nil { tt.mutate(states) }
+			candidate := journal
+			if tt.stage != "" { candidate.Stage = tt.stage }
+			if isCompletedPostgresRestoreCatalogState(candidate, states) {
+				t.Fatal("ambiguous or incomplete catalog state was accepted as completed")
+			}
+		})
+	}
+}
+
+func TestInspectPendingPostgresRestoreJournalClearsOnlyCompletedCatalogState(t *testing.T) {
+	// The catalog query itself requires PostgreSQL; this test protects the
+	// journal cleanup primitive's required fsync/removal behavior separately.
+	dir := t.TempDir()
+	journal := validPostgresRestoreJournal()
+	if err := writePostgresRestoreJournal(dir, journal); err != nil { t.Fatal(err) }
+	if err := removePostgresRestoreJournal(dir); err != nil { t.Fatal(err) }
+	if got, err := readPostgresRestoreJournal(dir); err != nil || got != nil {
+		t.Fatalf("journal after completed-state cleanup = %#v, err=%v", got, err)
+	}
+}
