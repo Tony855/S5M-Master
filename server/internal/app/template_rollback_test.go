@@ -289,3 +289,45 @@ func TestRollbackNodeTemplateRejectsDeletedHistoricalProfileVersion(t *testing.T
 		t.Fatalf("missing historical version created %d Apply generations", generations)
 	}
 }
+
+
+func TestRollbackNodeTemplateRejectsUnresolvedApplyWithoutMutation(t *testing.T) {
+	a, cleanup := newTemplateRollbackTestApp(t)
+	defer cleanup()
+	if _, err := a.store.db.Exec(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES('node-a',E'mixed-port: 7890\\n',CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatalf("seed current config: %v", err)
+	}
+	if _, err := a.store.db.Exec(`
+		INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,previous_template_id,created_at)
+		VALUES('node-a',E'mixed-port: 7892\\n',0,'independent',NULL,CURRENT_TIMESTAMP)
+	`); err != nil {
+		t.Fatalf("seed independent history: %v", err)
+	}
+	if _, err := a.store.PrepareAgentApplySnapshot(context.Background(), "node-a", "preexisting-pending", "mixed-port: 7890\\n"); err != nil {
+		t.Fatalf("seed unresolved Apply generation: %v", err)
+	}
+	rec := callRollbackNodeTemplate(a)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("rollback status=%d, want 409 while Apply is unresolved; body=%s", rec.Code, rec.Body.String())
+	}
+	var current string
+	if err := a.store.db.QueryRow("SELECT yaml_text FROM node_configs WHERE machine_code='node-a'").Scan(&current); err != nil {
+		t.Fatalf("read current config: %v", err)
+	}
+	if current != "mixed-port: 7890\\n" {
+		t.Fatalf("current config mutated while Apply was unresolved: %q", current)
+	}
+	var historyCount, generationCount int
+	if err := a.store.db.QueryRow("SELECT COUNT(*) FROM node_template_history WHERE machine_code='node-a'").Scan(&historyCount); err != nil {
+		t.Fatalf("count rollback history: %v", err)
+	}
+	if err := a.store.db.QueryRow(`
+		SELECT COUNT(*) FROM agent_apply_transactions
+		WHERE agent_id=(SELECT agent_id FROM agent_identities WHERE machine_code='node-a')
+	`).Scan(&generationCount); err != nil {
+		t.Fatalf("count Apply generations: %v", err)
+	}
+	if historyCount != 1 || generationCount != 1 {
+		t.Fatalf("failed rollback changed durable state: history=%d generations=%d, want 1/1", historyCount, generationCount)
+	}
+}
