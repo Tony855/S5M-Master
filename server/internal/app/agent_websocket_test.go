@@ -75,6 +75,19 @@ func websocketTestApp(t *testing.T) (*App, string, string) {
 	return app, code, token
 }
 
+
+// clearAgentHeartbeatFixture removes the lifecycle seed for tests whose
+// contract is that a rejected heartbeat must leave an initially empty status.
+func clearAgentHeartbeatFixture(t *testing.T, app *App, machineCode string) {
+	t.Helper()
+	if err := app.store.UpdateSettings(map[string]string{
+		"agent_status_" + machineCode: "",
+		"agent_lastseen_" + machineCode: "",
+	}); err != nil {
+		t.Fatalf("clear Agent heartbeat fixture: %v", err)
+	}
+}
+
 // floatMap converts JSON-number-like test payloads to float64 values, matching
 // encoding/json's decoding behavior on the server.
 func floatMap(in map[string]any) map[string]any {
@@ -214,6 +227,7 @@ func TestAgentWebSocketAcceptsHeartbeatAndPersistsStatus(t *testing.T) {
 
 func TestAgentWebSocketSupersededConnectionCannotOverwriteStatus(t *testing.T) {
 	app, code, token := websocketTestApp(t)
+	clearAgentHeartbeatFixture(t, app, code)
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
 	defer server.Close()
 
@@ -347,6 +361,7 @@ func TestAgentWebSocketGenerationDoesNotResetAfterDisconnect(t *testing.T) {
 
 func TestHTTPAgentHeartbeatRejectsInvalidTelemetry(t *testing.T) {
 	app, code, token := websocketTestApp(t)
+	clearAgentHeartbeatFixture(t, app, code)
 	status := map[string]any{
 		"mihomo_version": "v1.19.3",
 		"mihomo_healthy": true,
@@ -617,6 +632,7 @@ func TestValidateAgentWSStatusRejectsInvalidValues(t *testing.T) {
 
 func TestAgentWebSocketDoesNotPersistInvalidStatus(t *testing.T) {
 	app, code, token := websocketTestApp(t)
+	clearAgentHeartbeatFixture(t, app, code)
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
 	defer server.Close()
 
@@ -664,6 +680,7 @@ func TestAgentWebSocketDoesNotPersistInvalidStatus(t *testing.T) {
 
 func TestHTTPAgentHeartbeatRejectsMissingRequiredFields(t *testing.T) {
 	app, code, token := websocketTestApp(t)
+	clearAgentHeartbeatFixture(t, app, code)
 	body := strings.NewReader(`{"mihomo_version":"v1.19.3","mihomo_healthy":true}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/heartbeat", body)
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -1776,6 +1793,7 @@ func TestDecodeAgentWSMessageRejectsAmbiguousJSONMembers(t *testing.T) {
 
 func TestAgentWebSocketRejectsDuplicateHeartbeatMembersBeforePersistence(t *testing.T) {
 	app, code, token := websocketTestApp(t)
+	clearAgentHeartbeatFixture(t, app, code)
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
 	defer server.Close()
 
@@ -1810,6 +1828,7 @@ func TestAgentWebSocketRejectsDuplicateHeartbeatMembersBeforePersistence(t *test
 
 func TestHTTPAgentHeartbeatRejectsDuplicateMembersBeforePersistence(t *testing.T) {
 	app, code, token := websocketTestApp(t)
+	clearAgentHeartbeatFixture(t, app, code)
 	payload := `{"mihomo_version":"v1.19.3","mihomo_healthy":true,"mihomo_healthy":false,"upload_total":12,"download_total":34,"upload_speed":1,"download_speed":2,"connections":3,"config_sha256":"","last_error":""}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/heartbeat", strings.NewReader(payload))
 	req.Header.Set("Authorization", "Bearer "+token)
