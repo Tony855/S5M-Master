@@ -1,6 +1,9 @@
 package app
 
 import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -104,6 +107,96 @@ func ensureNoPendingPostgresRestoreJournal(backupDir string) error {
 		)
 	}
 	return nil
+}
+
+type postgresRestoreDatabaseState struct {
+	owner string
+	allowConnections bool
+}
+
+// inspectPendingPostgresRestoreJournal checks a pending operation against the
+// PostgreSQL catalog under the same advisory lock used by online restore.
+// It intentionally never renames or drops a database: ambiguous crash states
+// remain fail-closed until a separately tested recovery rule exists.
+func inspectPendingPostgresRestoreJournal(ctx context.Context, cfg Config) error {
+	journal, err := readPostgresRestoreJournal(cfg.BackupDir)
+	if err != nil {
+		return fmt.Errorf("读取 PostgreSQL 恢复记录失败，拒绝启动: %w", err)
+	}
+	if journal == nil { return nil }
+	targetName, appUser, targetURL, err := postgresURLParts(cfg.DatabaseURL)
+	if err != nil { return fmt.Errorf("恢复记录存在，但主数据库连接配置无效，拒绝启动: %w", err) }
+	if targetName != journal.TargetDatabase || appUser != journal.AppUsername {
+		return fmt.Errorf("恢复记录目标数据库或应用用户与当前配置不一致，拒绝启动并保留所有数据库")
+	}
+	if strings.TrimSpace(cfg.DatabaseAdminURL) == "" {
+		return fmt.Errorf("检测到未完成的 PostgreSQL 恢复记录，但未配置 S5M_DATABASE_ADMIN_URL；拒绝启动")
+	}
+	adminName, _, adminURL, err := postgresURLParts(cfg.DatabaseAdminURL)
+	if err != nil || !strings.EqualFold(targetURL.Host, adminURL.Host) || adminName == targetName {
+		return fmt.Errorf("恢复记录存在，但维护数据库 URL 未指向同一实例上的独立维护数据库；拒绝启动")
+	}
+	admin, err := sql.Open("pgx", cfg.DatabaseAdminURL)
+	if err != nil { return fmt.Errorf("打开 PostgreSQL 维护连接失败，拒绝启动: %w", err) }
+	defer admin.Close()
+	if err := admin.PingContext(ctx); err != nil {
+		return fmt.Errorf("PostgreSQL 维护数据库不可用，拒绝启动: %w", err)
+	}
+	lockConn, release, err := acquirePostgresRestoreLock(ctx, admin, targetName)
+	if err != nil {
+		return fmt.Errorf("无法取得 PostgreSQL 恢复互斥锁（可能仍有恢复进程运行），拒绝启动: %w", err)
+	}
+	defer release()
+	rows, err := lockConn.QueryContext(ctx, `
+		SELECT d.datname, r.rolname, d.datallowconn
+		FROM pg_database d JOIN pg_roles r ON r.oid = d.datdba
+		WHERE d.datname = ANY($1)
+	`, pqTextArray{journal.TargetDatabase, journal.CandidateDatabase, journal.RetainedDatabase})
+	if err != nil { return fmt.Errorf("核验 PostgreSQL 恢复数据库目录失败，拒绝启动: %w", err) }
+	states := make(map[string]postgresRestoreDatabaseState, 3)
+	for rows.Next() {
+		var name, owner string
+		var allow bool
+		if err := rows.Scan(&name, &owner, &allow); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("读取 PostgreSQL 恢复数据库目录失败，拒绝启动: %w", err)
+		}
+		states[name] = postgresRestoreDatabaseState{owner: owner, allowConnections: allow}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("遍历 PostgreSQL 恢复数据库目录失败，拒绝启动: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("关闭 PostgreSQL 恢复数据库目录结果失败，拒绝启动: %w", err)
+	}
+	for _, name := range []string{journal.TargetDatabase, journal.CandidateDatabase, journal.RetainedDatabase} {
+		if state, ok := states[name]; ok && state.owner != appUser {
+			return fmt.Errorf("恢复记录涉及的数据库 %q 所有者与应用数据库用户不一致；拒绝启动并保留所有数据库", name)
+		}
+	}
+	return fmt.Errorf(
+		"检测到未完成的 PostgreSQL 恢复（阶段 %s）；目录核验：目标库=%s，候选库=%s，保留库=%s。自动恢复尚未启用；拒绝启动并保留所有数据库",
+		journal.Stage, describeRestoreDatabaseState(states, journal.TargetDatabase),
+		describeRestoreDatabaseState(states, journal.CandidateDatabase),
+		describeRestoreDatabaseState(states, journal.RetainedDatabase),
+	)
+}
+
+type pqTextArray []string
+
+func (a pqTextArray) Value() (driver.Value, error) {
+	values := make([]string, len(a))
+	for i, value := range a {
+		values[i] = "\"" + strings.ReplaceAll(strings.ReplaceAll(value, "\\", "\\\\"), "\"", "\\\"") + "\""
+	}
+	return "{" + strings.Join(values, ",") + "}", nil
+}
+
+func describeRestoreDatabaseState(states map[string]postgresRestoreDatabaseState, name string) string {
+	state, ok := states[name]
+	if !ok { return name + ":不存在" }
+	return fmt.Sprintf("%s:存在(owner=%s,allow_connections=%t)", name, state.owner, state.allowConnections)
 }
 
 func postgresRestoreJournalPath(backupDir string) string {

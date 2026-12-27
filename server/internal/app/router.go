@@ -54,7 +54,9 @@ type App struct {
 }
 
 func New(cfg Config) (*App, error) {
-	if err := ensureNoPendingPostgresRestoreJournal(cfg.BackupDir); err != nil {
+	restoreCheckCtx, restoreCheckCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer restoreCheckCancel()
+	if err := inspectPendingPostgresRestoreJournal(restoreCheckCtx, cfg); err != nil {
 		return nil, err
 	}
 	st, err := OpenStore(cfg.DatabaseURL)

@@ -1,7 +1,9 @@
 package app
 
 import (
+	"context"
 	"os"
+	"strings"
 	"path/filepath"
 	"testing"
 	"time"
@@ -154,5 +156,37 @@ func TestEnsureNoPendingPostgresRestoreJournalFailsClosed(t *testing.T) {
 	}
 	if err := ensureNoPendingPostgresRestoreJournal(dir); err == nil {
 		t.Fatal("corrupt restore journal must prevent startup")
+	}
+}
+
+func TestInspectPendingPostgresRestoreJournalFailsClosedWithoutMaintenanceURL(t *testing.T) {
+	dir := t.TempDir()
+	cfg := Config{
+		DatabaseURL: "postgres://s5m_app:secret@127.0.0.1:5432/s5m_master",
+		BackupDir: dir,
+	}
+	if err := inspectPendingPostgresRestoreJournal(context.Background(), cfg); err != nil {
+		t.Fatalf("startup without a pending journal should not require maintenance URL: %v", err)
+	}
+	if err := writePostgresRestoreJournal(dir, validPostgresRestoreJournal()); err != nil {
+		t.Fatal(err)
+	}
+	if err := inspectPendingPostgresRestoreJournal(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "S5M_DATABASE_ADMIN_URL") {
+		t.Fatalf("pending journal without maintenance URL error = %v, want fail-closed maintenance URL error", err)
+	}
+}
+
+func TestInspectPendingPostgresRestoreJournalRejectsConfiguredIdentityMismatch(t *testing.T) {
+	dir := t.TempDir()
+	if err := writePostgresRestoreJournal(dir, validPostgresRestoreJournal()); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{
+		DatabaseURL: "postgres://other_app:secret@127.0.0.1:5432/other_database",
+		DatabaseAdminURL: "postgres://postgres:secret@127.0.0.1:5432/postgres",
+		BackupDir: dir,
+	}
+	if err := inspectPendingPostgresRestoreJournal(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "不一致") {
+		t.Fatalf("identity mismatch error = %v, want fail-closed identity mismatch", err)
 	}
 }
