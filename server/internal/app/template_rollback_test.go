@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -330,5 +331,142 @@ func TestRollbackNodeTemplateRejectsUnresolvedApplyWithoutMutation(t *testing.T)
 	}
 	if historyCount != 1 || generationCount != 1 {
 		t.Fatalf("failed rollback changed durable state: history=%d generations=%d, want 1/1", historyCount, generationCount)
+	}
+}
+
+
+// TestRollbackNodeTemplateConcurrentRequestsCreateOnlyOnePendingGeneration
+// verifies that concurrent rollback requests cannot consume the same history
+// snapshot twice before the first Apply V2 generation is resolved.
+func TestRollbackNodeTemplateConcurrentRequestsCreateOnlyOnePendingGeneration(t *testing.T) {
+	a, cleanup := newTemplateRollbackTestApp(t)
+	defer cleanup()
+	seedTemplateRollback(t, a, true)
+
+	const attempts = 2
+	start := make(chan struct{})
+	responses := make([]*httptest.ResponseRecorder, attempts)
+	var wg sync.WaitGroup
+	for i := 0; i < attempts; i++ {
+		wg.Add(1)
+		go func(index int) {
+			defer wg.Done()
+			<-start
+			responses[index] = callRollbackNodeTemplate(a)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	successes := 0
+	for i, response := range responses {
+		if response == nil {
+			t.Fatalf("rollback request %d returned no response", i)
+		}
+		if response.Code == http.StatusOK {
+			successes++
+			continue
+		}
+		if response.Code != http.StatusConflict {
+			t.Errorf("rollback request %d status=%d, want 200 or 409; body=%s", i, response.Code, response.Body.String())
+		}
+	}
+	if successes != 1 {
+		t.Fatalf("successful concurrent rollbacks=%d, want exactly one", successes)
+	}
+
+	var generations, historyCount int
+	if err := a.store.db.QueryRow(`
+		SELECT COUNT(*) FROM agent_apply_transactions
+		WHERE agent_id=(SELECT agent_id FROM agent_identities WHERE machine_code='node-a')
+	`).Scan(&generations); err != nil {
+		t.Fatalf("count rollback generations: %v", err)
+	}
+	if err := a.store.db.QueryRow(`
+		SELECT COUNT(*) FROM node_template_history WHERE machine_code='node-a'
+	`).Scan(&historyCount); err != nil {
+		t.Fatalf("count rollback history: %v", err)
+	}
+	if generations != 1 || historyCount != 2 {
+		t.Fatalf("concurrent rollback left generations/history=%d/%d, want 1/2", generations, historyCount)
+	}
+	var yaml string
+	if err := a.store.db.QueryRow(`SELECT yaml_text FROM node_configs WHERE machine_code='node-a'`).Scan(&yaml); err != nil {
+		t.Fatalf("read final config: %v", err)
+	}
+	if !strings.Contains(yaml, "log-level: debug") {
+		t.Fatalf("successful rollback candidate was not persisted: %q", yaml)
+	}
+}
+
+// TestRollbackNodeTemplateRejectsPolicyReviewWithoutMutation ensures the
+// explicit policy-review gate blocks rollback before creating any durable state.
+func TestRollbackNodeTemplateRejectsPolicyReviewWithoutMutation(t *testing.T) {
+	a, cleanup := newTemplateRollbackTestApp(t)
+	defer cleanup()
+	seedTemplateRollback(t, a, true)
+	if err := a.store.SetAgentPolicyReview("node-a", "管理员需要复核来源策略"); err != nil {
+		t.Fatalf("set policy review gate: %v", err)
+	}
+
+	rec := callRollbackNodeTemplate(a)
+	if rec.Code == http.StatusOK {
+		t.Fatalf("rollback succeeded while policy review was required: %s", rec.Body.String())
+	}
+	var yaml string
+	if err := a.store.db.QueryRow(`SELECT yaml_text FROM node_configs WHERE machine_code='node-a'`).Scan(&yaml); err != nil {
+		t.Fatalf("read current config: %v", err)
+	}
+	var generations, historyCount int
+	if err := a.store.db.QueryRow(`
+		SELECT COUNT(*) FROM agent_apply_transactions
+		WHERE agent_id=(SELECT agent_id FROM agent_identities WHERE machine_code='node-a')
+	`).Scan(&generations); err != nil {
+		t.Fatalf("count rollback generations: %v", err)
+	}
+	if err := a.store.db.QueryRow(`
+		SELECT COUNT(*) FROM node_template_history WHERE machine_code='node-a'
+	`).Scan(&historyCount); err != nil {
+		t.Fatalf("count rollback history: %v", err)
+	}
+	if yaml != "current-yaml" || generations != 0 || historyCount != 1 {
+		t.Fatalf("policy-review rejection mutated state: yaml=%q generations=%d history=%d", yaml, generations, historyCount)
+	}
+}
+
+// TestRollbackNodeTemplateRejectsStaleRuntimeCapabilityWithoutMutation verifies
+// that stale runtime capability reports cannot authorize a rollback candidate.
+func TestRollbackNodeTemplateRejectsStaleRuntimeCapabilityWithoutMutation(t *testing.T) {
+	a, cleanup := newTemplateRollbackTestApp(t)
+	defer cleanup()
+	seedTemplateRollback(t, a, true)
+
+	staleStatus := fmt.Sprintf(`{"agent_lifecycle_state_known":true,"agent_lifecycle_mode":"bootstrap_direct","agent_lifecycle_generation":0,"agent_lifecycle_applied_generation":0,"agent_lifecycle_acknowledged_generation":0,"agent_lifecycle_activated_generation":0,"agent_failed_apply_generation":0,"agent_failed_apply_receipt_pending":false,"runtime_platform":"linux_container","tun_supported":true,"received_at":%d}`, time.Now().Add(-2*time.Minute).Unix())
+	if err := a.store.UpdateSettings(map[string]string{"agent_status_node-a": staleStatus}); err != nil {
+		t.Fatalf("set stale runtime capability snapshot: %v", err)
+	}
+
+	rec := callRollbackNodeTemplate(a)
+	if rec.Code == http.StatusOK {
+		t.Fatalf("rollback succeeded with stale runtime capability: %s", rec.Body.String())
+	}
+	var yaml string
+	if err := a.store.db.QueryRow(`SELECT yaml_text FROM node_configs WHERE machine_code='node-a'`).Scan(&yaml); err != nil {
+		t.Fatalf("read current config: %v", err)
+	}
+	var generations, historyCount int
+	if err := a.store.db.QueryRow(`
+		SELECT COUNT(*) FROM agent_apply_transactions
+		WHERE agent_id=(SELECT agent_id FROM agent_identities WHERE machine_code='node-a')
+	`).Scan(&generations); err != nil {
+		t.Fatalf("count rollback generations: %v", err)
+	}
+	if err := a.store.db.QueryRow(`
+		SELECT COUNT(*) FROM node_template_history WHERE machine_code='node-a'
+	`).Scan(&historyCount); err != nil {
+		t.Fatalf("count rollback history: %v", err)
+	}
+	if yaml != "current-yaml" || generations != 0 || historyCount != 1 {
+		t.Fatalf("stale-capability rejection mutated state: yaml=%q generations=%d history=%d", yaml, generations, historyCount)
 	}
 }
