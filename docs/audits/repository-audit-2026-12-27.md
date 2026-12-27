@@ -1433,3 +1433,9 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 静态契约新增零静态 inline style 断言及登录/代理/模板区域桌面与移动端布局断言；只有新 head 全部 CI 成功后再记验收状态。
 
 - 批次 4 的静态内联样式零计数断言在提交复核时发现正则转义多了一层，已更正为匹配真实 HTML `style="` 属性的 `\sstyle` 模式；以更正后的最新 head 运行 CI，不引用更早 head 的结果。
+
+
+### 批次 4 CI 发现与修正（2026-12-28）
+
+- 当前 head 的 Installer Validation 暴露旧契约断言仍要求完整 class 属性值等于 `node-config-load-state`；HTML 已正确将该 class 与 `empty-state` / `error-state` 合并为同一个 class 属性，因此属于测试断言过时，不是页面缺少样式类。
+- 已将 `node-config-load-state` 与 `node-config-spaced` 的计数检查改为按 class token 计数，保留“两个状态容器、两个说明区”的数量约束；将在修正后的新 head 重跑完整 CI。
