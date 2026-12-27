@@ -1086,7 +1086,7 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 ### 3.67 PostgreSQL restore 启动恢复状态机（保留全部数据库）
 
 **实现：**
-- 提交 `d389e2e1fbc9c2d6e30b66e3f5b96c7d` 至 `0149509b14e90f0ad669c927c7d062d3ec3f6c78`：启动前持有与在线恢复相同的 advisory lock，重新读取 journal 并核对数据库 owner，再按 catalog 形态执行窄范围恢复。
+- 提交 `5228bcc97dfdc27d11c7d4290e3744acb6d95dae` 至 `0149509b14e90f0ad669c927c7d062d3ec3f6c78`：启动前持有与在线恢复相同的 advisory lock，重新读取 journal 并核对数据库 owner，再按 catalog 形态执行窄范围恢复。
 - `prepared` / `original_connections_disabled`：目标库仍存在、候选库存在、保留库不存在；保留目标库，必要时重新允许连接，候选库保留供检查。
 - `original_renamed` / `security_state_merged`：目标库不存在、候选库和保留库存在；确认保留库无活动连接后，将原库改回目标名并重新允许连接，候选库保留。
 - `candidate_promoted` 且 Store 尚未确认重开：目标库和保留库存在、候选名不存在；先隔离目标库和保留库，确认无活动连接，将未确认候选库移回候选名，再把保留原库恢复为目标库。
