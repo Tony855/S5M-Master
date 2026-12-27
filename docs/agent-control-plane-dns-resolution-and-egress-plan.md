@@ -1766,3 +1766,16 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
   - `89a907503943b0dd6d12a9f20a45bf457eb27f93`：修正测试 YAML 换行 fixture。
 - 最新代码 head 为 `89a907503943b0dd6d12a9f20a45bf457eb27f93`；上述修复尚未由该最新 head CI 验证。必须重新执行五项必需 PR 检查后才能标记通过。
 - 管理后台仍使用旧 `mihomo.template.*` WebSocket RPC，尚未接入 Profile REST API；Apply/rollback/status 尚未全部迁移到 Profile identity 和 Apply V2；平台筛选、批量选择、逐设备 Apply 结果仍未实现。Batch D 仍未完成。
+
+
+### 15.14.27 Batch D：Profile Apply / rollback 与 Apply V2 生命周期差距复核（2026-12-27）
+
+- 当前 PR head：`e218fa5e755661e677776c0fe84f543d67906e93`。该 head 的五项必需 PR 检查均已完成成功：Agent Runtime、Native Server Installer、PostgreSQL 17、Agent Standard 镜像、Agent RouterOS 镜像；Documentation validation 也成功。Stage/Promote/Release 按预期 skipped，没有发布镜像。
+- 复核 `server/internal/app/template.go`：旧 `handleApplyMihomoTemplate` 仍从全局 `mihomo_template_versions` 读取版本，写入 `node_configs` 与 `node_template_bindings`，绑定身份固定为 `default`。它会调用 `invalidatePendingAgentApplyTx` 使既有 pending Apply 失效，但没有创建新的 Apply V2 Generation，也没有创建可由 Agent WebSocket 下发的 pending Apply snapshot。
+- 复核 `handleRollbackNodeTemplate`：仍直接从 `node_template_history` 读取 YAML 并更新 `node_configs` / binding；同样只失效 pending snapshot，没有创建新的 Apply V2 Generation。其成功响应称已恢复配置，但 Agent 下一次普通请求不会因此得到新的批准配置。
+- Agent WebSocket 的配置请求路径只下发 `PendingAgentApplySnapshot`；没有 pending snapshot 时，最多回放已终结 receipt / 当前 active snapshot，否则返回 `config.not_approved` / `apply_required`。因此旧模板 Apply/rollback 的数据库写入与 Agent 实际激活生命周期脱节，属于已由代码路径确认的阻断问题，不是单纯缺少 UI。
+- 复核 `server/web/app.js`：模板页面仍通过旧 `mihomo.template.get/nodes.get/save/publish/apply/rollback/delete` Browser WebSocket RPC；Apply 每次只传一个 `machine_code`，尚未使用新 Profile REST API，也没有多模板选择、平台兼容筛选、管理员手动多设备选择和逐设备结果汇总。
+- 新 Profile REST API 目前覆盖 Profile CRUD、草稿、发布和版本管理；尚无 Profile-aware Apply/rollback/status 路由。现有 Profile Apply 缺口不能通过仅将 UI 改成调用 REST API 解决，必须先完成服务端 Apply V2 事务设计和测试。
+- 下一批实施顺序：先抽取可复用的 Apply V2 snapshot/generation 创建事务入口，确保 policy review gate、Generation fence、ACK、Activation、failed receipt、Locked/fail-closed 与普通配置 Apply 共用一致生命周期；再实现 Profile-aware 单设备 Apply 与 rollback，并为每台设备独立校验/快照/结果；随后补平台兼容筛选和管理员显式选择的批量编排；最后将管理端 UI 从旧 RPC 切换到 Profile REST API，并增加真实 router/admin-auth 测试。
+- 批量操作必须逐设备独立事务/失败结果，一个设备失败不得污染其他设备；不得自动推送全部设备。未完成 Apply V2 之前，不得把旧直接写库 handler 包装成批量 Apply。
+- 本节为静态代码审计与执行顺序记录，本轮没有修改业务代码；PR 保持 Draft/Open，未部署、未发布镜像、未触碰真实 Agent 设备。下一步开始审计并抽取 Apply V2 创建事务入口，先补服务端集成测试，再迁移 Profile Apply/rollback。
