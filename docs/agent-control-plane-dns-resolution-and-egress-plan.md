@@ -1745,3 +1745,24 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 新增 API 生命周期回归测试，覆盖默认 Profile 保留、Profile 创建/列表/元数据更新、草稿保存、连续发布版本、历史版本删除及 Profile 删除。
 - 现有单模板兼容 API、旧全局模板状态 API 和单设备 Apply/rollback 仍保留，尚未切换到 Profile-aware 批量 Apply；此提交不能标记 Batch D 完成。
 - 仍需在后续批次接入 Profile-aware Apply / rollback / status、平台兼容筛选、批量设备选择和逐设备结果，并统一走 Apply V2 Generation/ACK/Activation/receipt/Locked 生命周期。必须由最新 head PostgreSQL 17 与 Native Installer CI 验证本 API 测试。
+
+### 15.14.26 Batch D/E：Profile 发布并发保护与当前 head 验证记录（2026-12-27）
+
+- 修复编译错误后的 head `b25a46adef772e93982a375f3b1900536cf9aca2`，其 PR 工作流全部完成成功：
+  - Documentation validation；
+  - Installer Validation 中 Agent Runtime、PostgreSQL 17、Native Server Installer；
+  - Agent image workflow 中 Standard 与 RouterOS 构建验证。
+- Agent 镜像工作流的 Stage、Promote、Release 等发布任务均按预期跳过；没有发布镜像。
+- Native Server Installer 的 Web JavaScript 语法检查、Server build、Go tests 和 Agent list handler benchmarks 均完成成功。
+- 以上结果只证明 `b25a46a` 这个 head 的 CI；后续提交必须重新验证，不能沿用该结果。
+- 并发审计确认：Profile publish handler 先读取草稿并校验，再调用 Repository 发布；进程内 `configPublishMu` 无法覆盖多实例之间的草稿并发更新。原 Repository 发布事务只锁 profile 行并使用 handler 传入的旧 YAML，没有核对数据库当前草稿，存在发布未被本次校验的旧草稿的竞态。
+- 修复：新增 `PublishDraft`。事务内 `SELECT ... FOR UPDATE` 同时读取当前版本与数据库草稿，并与 handler 已校验的草稿逐字比较；不一致时返回 `ErrTemplateDraftChanged`，HTTP 映射为 409 Conflict。草稿匹配后，在同一事务写入不可变版本、SHA-256 并递增 current_version。数据库行锁覆盖多实例并发，不依赖进程内 mutex。
+- 原通用 `Publish` 保留给 Repository 并发版本号测试及内部调用；HTTP Profile publish 已切换为 `PublishDraft`。
+- 新增 PostgreSQL 集成回归测试：读取已校验草稿后并发替换数据库草稿，再尝试发布旧草稿，必须返回 `ErrTemplateDraftChanged`。
+- 本次修复提交：
+  - `8196b5af5aae9fcc814d26214a3a6656bc921334`：Repository 增加事务内草稿一致性保护；
+  - `7037609dfa01c3fb89ab3dd6cdc964f10f84f49f`：HTTP handler 改用 PublishDraft 并将草稿冲突映射为 409；
+  - `afd4c3685452e9f2703e8c0c0111e3bffcf32b2b`：增加 PostgreSQL stale-draft 测试；
+  - `89a907503943b0dd6d12a9f20a45bf457eb27f93`：修正测试 YAML 换行 fixture。
+- 最新代码 head 为 `89a907503943b0dd6d12a9f20a45bf457eb27f93`；上述修复尚未由该最新 head CI 验证。必须重新执行五项必需 PR 检查后才能标记通过。
+- 管理后台仍使用旧 `mihomo.template.*` WebSocket RPC，尚未接入 Profile REST API；Apply/rollback/status 尚未全部迁移到 Profile identity 和 Apply V2；平台筛选、批量选择、逐设备 Apply 结果仍未实现。Batch D 仍未完成。
