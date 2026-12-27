@@ -1843,3 +1843,16 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 代码提交：`372e7961c38f4b15a77f64d621a5019f7142ae12`；集成测试提交：`695b6069b501a56c959e7756247965cead35270f`。最新 head CI 尚待完成，不能标记测试已通过。
 - 该原语仍未接入 HTTP handler，也未与 Apply Generation primitive 组成实际 Profile Apply use-case；没有任何 Profile Apply 已发送到 Agent。下一步实现 App 层 use-case：候选生成前读取批准 YAML、policy review gate、authorization revision 和可信 capability；候选生成后开启 SERIALIZABLE Tx，`GetVersionTx` 复核版本与平台范围，调用 `PrepareAgentApplySnapshotWithFenceTx`（以旧批准 YAML digest 为 fence），再调用 `ApplyConfigTx`，最后一次 commit。使用稳定唯一 request_id；不允许旧 handler 先写配置再另行创建 Generation。
 - 本轮未合并、未部署、未发布镜像、未触碰真实 Agent。
+
+
+### 15.14.34 Batch D：Profile Apply V2 App 用例接入与 Server CI 建立（2026-12-27）
+
+- 新增 `server/internal/app/template_profile_apply.go`，实现统一 Profile Apply V2 App 用例：按顺序检查模板/不可变版本、设备策略复核门禁、已批准 YAML、授权 revision、可信 runtime capability；使用现有 `buildMihomoTemplateCandidateForRuntimeContext` 生成设备专属候选。
+- 候选生成后开启 PostgreSQL SERIALIZABLE 事务，通过 `GetVersionTx` 锁定 Profile 并复核平台范围与版本 SHA；再次复核 runtime capability JSON 未变化；同一事务内调用 `PrepareAgentApplySnapshotWithFenceTx`（以旧已批准 YAML digest 和授权 revision 为 fence），再调用 `ApplyConfigTx` 保存历史、候选 YAML 与 template_id/version/source/config_sha256，最后一次 commit。任何失败由调用方 rollback，不会单独留下 Generation 或配置绑定。
+- 旧默认模板 HTTP/WebSocket Apply 入口已改为委托同一 App 用例（template_id=default），新增 `POST /api/v1/mihomo/templates/{templateID}/apply`，返回 request_id 与 Generation。前端旧 RPC 仍可通过默认模板入口工作；多 Profile 前端管理和 WebSocket RPC 清理尚未完成。
+- 修正旧接口缺失模板版本时的错误语义：保留 404，不应先因设备授权/运行时检查而返回冲突。对应提交：`224fedc5e488bd516862ee52d1b828b896e78d50`、`ef27f1515266ea0e4b7a1cc55e92217a1079c177`。
+- 新增 `.github/workflows/server-ci.yml`：在 dev push 与相关 PR 上使用 PostgreSQL 17 一次性服务，执行完整 `run-postgres-tests.sh`、`go vet ./...` 和 Server build。首次执行发现脚本没有可执行权限，CI 命令已修正为显式 `bash scripts/lib/run-postgres-tests.sh`。对应 CI 基础设施提交：`8e41c9ecf568a8db312f0f09c59c7c7a16fc184d`、`ef3ec69d3776060fa14c08adcf17573d0dd9961f`。
+- 验证状态：run `52084446537` 因脚本权限调用方式失败；run `52084567767` 是修复前的旧 workflow 版本，同样未进入 Go 测试；修复后的 run `52084610996` 当前仍在执行，尚未取得 PostgreSQL 17 测试、go vet 或构建结果。不能将本批标记为验证通过。
+- 下一步：先取得修复后 CI 的完整结果并修复失败；随后实现 rollback V2（恢复 YAML、template identity、历史记录和 Generation 同事务），再统一 WebSocket RPC/前端 Profile REST 调用，并补并发 Apply、撤权、能力变化、配置冲突、事务失败和失败恢复测试。
+- 本批未合并到 main，未部署或发布镜像，未触碰真实 Agent。PR #674 仍保持 Open/Draft，base=main；本批 dev 提交未自动并入该 PR。
+
