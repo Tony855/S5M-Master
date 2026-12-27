@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   mihomo-dns-core:
-    name: Validate real Mihomo v1.19.31 DNS behavior
+    name: Validate real Mihomo v1.19.35 DNS behavior
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
