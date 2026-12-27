@@ -1653,3 +1653,14 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - S5M-Server CI 的失败不是前端 UI：PostgreSQL 17 集成测试 `TestPostgresRestoreRecoverySurvivesSubprocessCrashAtPersistedStages/candidate_promoted` 在模拟子进程崩溃后立即检测到旧数据库有一个活动连接，恢复逻辑按 fail-closed 设计拒绝继续。未放宽生产恢复代码的活动连接保护。为测试夹具关闭 marker DB 空闲连接，并在子进程退出后增加最多 5 秒的测试夹具连接排空等待；若仍有连接，测试明确失败，不会终止或忽略活动会话。修复提交：`cc7c0722a653cd9c347ed0ace69787525aa900f3`、`2b990122b39d94588e08651065f86c4c2baaba3d`。该修复尚待 PostgreSQL 17 CI 重新验证，不能提前视为通过。
 - 本批复核未发现代理批量操作或模板管理现有桌面/移动端 CSS 必须改写的视觉缺陷，因此没有为了制造 CSS 变更而改变布局值；本批主要补齐两页缺失的真实浏览器计算样式验收。所有探针仍使用 mock API/WS，不代表真实后台 API/SQL/WebSocket 性能已验收。
 - 本批最终台帐提交后，必须对最新 head 重新运行 Admin Browser Acceptance、Installer Validation、S5M-Server CI 及其余 PR 工作流。Batch 24 的成功结果不得替代新 head 的验收。真实后台加载慢和生产 WebSocket 稳定性仍是独立未关闭事项。
+
+
+### 批量整改批次 26（2026-12-28，修复代理批量操作栏失败 CI，桌面/移动端级联分离）
+
+- 以 PR #691 实际最新 head \`fda475c03af80ccd37c252e5fe44264f9bd92b23\` 为基准重新核对 CI，而不是沿用前一轮口头报告中的旧 head。Admin Browser Acceptance #227 失败：https://github.com/Tony855/S5M-Master/actions/runs/52189301025；Installer Validation #3777 失败：https://github.com/Tony855/S5M-Master/actions/runs/52189301046。
+- Admin Browser Acceptance 失败日志确认四主题下 desktop 1440 与 tablet 768 的代理批量操作 Agent 选择器计算最小宽度均未达到 260px。根因是基础规则 \`.proxy-bulk-agent-select{min-width:260px}\` 被更高特异性的通用 \`.docker-controls .el-select{min-width:0}\` 覆盖；这是实际 CSS 级联缺陷，不是浏览器断言错误。已将桌面规则限定为 \`.proxy-bulk-controls .proxy-bulk-agent-select{min-width:260px}\`，提高到与覆盖规则相同特异性并依靠后置顺序生效；移动断点同步使用同一组件作用域，继续明确 \`width:100%;min-width:0\`，不让桌面 260px 最小宽度泄漏到手机/窄屏。CSS 修复提交：\`8beeca19f6106883307aff123e383fe89be96adf\`。
+- Installer Validation 失败日志确认静态契约测试第 196 行用连续字符串匹配 CSS 选择器组，但真实 CSS 在逗号后换行，测试没有允许合法空白。此项是测试匹配器缺陷，不是移动端样式缺失。已改用允许空格/换行的正则匹配，并修正正则自身的反斜线转义。测试提交：\`c015752e999462394f712b9d4adaf99d635e934c\`、\`487307b0435789952d5031fc0913004ce7bbdf72\`。
+- 移动端仍保留原有 \`.docker-controls\` 在 max-width:760px 下的纵向堆叠与按钮/选择器全宽规则；主题层继续负责 proxy bulk controls 的移动端 stretch 与内边距。此次不把移动端布局规则扩散到桌面，不改 Vue 数据绑定、批量操作行为、四套主题配色或其他页面。
+- 本批修复后的静态契约与 Chromium 浏览器验收尚待最新 head CI 重新执行；不能将旧 head 失败或此前其他工作流成功结果当成本批验收通过。若新 head 浏览器验收继续失败，必须读取新日志再修复，不能降低 260px 桌面可读宽度或移动端全宽断言。
+- S5M-Server CI 的 PostgreSQL 17 测试此前在 Batch 25 已完成测试夹具连接清理修复，当前 head 的 S5M-Server CI 仍需确认最终状态；Installer Validation 的本轮失败发生在 CSS contract 步骤，后续安装器契约、ShellCheck、Go tests 等步骤被跳过，需以修复后的完整 CI 重新验证。
+- 真实后台加载慢、生产 API/SQL/WebSocket/反向代理链路性能仍未关闭；隔离 Chromium mock API/WS 测试仅验证前端响应式布局与交互，不构成生产性能结论。
