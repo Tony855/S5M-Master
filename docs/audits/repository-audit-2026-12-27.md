@@ -739,3 +739,11 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 验证每个补偿阶段恰好执行一次；任一补偿失败时不允许 reopen Store；返回错误必须保留每个注入失败的可识别错误。
 - 该测试补强的是既有 `rollbackPostgresRestore` helper 的失败组合验证，没有重复实现 helper，也没有宣称覆盖完整 restore handler 的每个数据库阶段。
 - 仍未关闭的 C 项：restore 主流程阶段注入、PostgreSQL 17 下数据库 rename/ALLOW_CONNECTIONS/活动连接/Store 状态的逐阶段验证，以及进程中断恢复。
+
+
+### 3.45 WebSocket 准入测试首次 CI 失败定位与测试收敛修正（重跑验收中）
+
+- dcfb3cfa 对应 Server CI run 52139772840 的 PostgreSQL 17 全量测试失败，唯一新增测试失败点为 TestBrowserRPCReadAdmissionBoundsGoroutinesPerConnection：worker 收到 context cancel 后先退出，而已准入 handler goroutine 在释放全局槽位前仍有短暂异步收敛时间。
+- 这是测试将 worker 退出误当成全部子任务退出的时序断言问题；日志显示全局槽位在断言瞬间为 3。不能据此认定生产槽位永久泄漏，也不能忽略该生命周期差异。
+- 已修正测试：worker 退出后等待已准入 handler 完成 deferred slot release，设置 1 秒上限；仍会在槽位不能收敛时明确失败。
+- 该修正只调整测试等待条件，不改变生产代码。最新 SHA 的 Server CI / Installer Validation 仍须重新通过，方可验收 B 本批次。

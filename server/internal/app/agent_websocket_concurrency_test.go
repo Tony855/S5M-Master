@@ -512,7 +512,14 @@ func TestBrowserRPCReadAdmissionBoundsGoroutinesPerConnection(t *testing.T) {
 	if got := maximum.Load(); got > browserEventsRPCReadsPerConnection {
 		t.Fatalf("maximum concurrent read handlers=%d, want at most %d", got, browserEventsRPCReadsPerConnection)
 	}
+	// Worker cancellation is prompt; admitted handler goroutines may finish
+	// just after the worker returns. Wait for their deferred slot release rather
+	// than treating worker exit itself as proof that every child has drained.
+	drainDeadline := time.Now().Add(time.Second)
+	for len(slots) != 0 && time.Now().Before(drainDeadline) {
+		time.Sleep(time.Millisecond)
+	}
 	if got := len(slots); got != 0 {
-		t.Fatalf("global RPC slots retained after all admitted handlers exited: %d", got)
+		t.Fatalf("global RPC slots retained after admitted handlers drained: %d", got)
 	}
 }
