@@ -1937,3 +1937,12 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 下一批 D2 不重复通用 Apply 的撤权/ACK 测试；重点针对 Rollback V2 增加授权 revision 在候选生成与 snapshot fence 之间变化时拒绝且无持久化副作用、runtime status 在候选生成与事务复核之间变化时拒绝且无副作用。随后补事务中途错误和提交失败时 YAML/history/binding/Generation 原子性，以及 Failure Receipt 清除后可恢复和 Locked 生命周期测试。
 - 当前 `dev` 代码 SHA 为 `84ecdb07b8adce0d8f6ff2984055065499cb040f`；台账更新独立提交，不应将台账提交误记为上述 CI 的被测代码 SHA。PR #674 仍 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`。本轮未合并 main、未改 PR #674 base/head、未发布镜像、未部署或触碰真实 Agent。
 - D2 尚未关闭，D3 尚未启动；DNS/Core/真实设备验收边界不变。
+
+### 15.14.42 Batch D2：事务原子性故障注入与运行能力变化竞态测试（2026-12-27）
+
+- 前批 `84ecdb07b8adce0d8f6ff2984055065499cb040f` 对应 Server CI run `52089057347` 已成功，PostgreSQL 17 全量测试、`go vet ./...`、Server build 全部通过。
+- 新增两项 PostgreSQL 故障注入测试，代码提交 `dbcd5bf286767dad3569836486a4fd13155d0fe9`：配置写入失败及模板绑定写入失败时，验证配置、历史、Generation、绑定不会留下部分写入。
+- 新增 Rollback V2 runtime capability 竞态测试，代码提交 `6b73e8200f004ddfb0bcacd853d375b196b0c777`：在 Apply Generation 插入事务内通过 PostgreSQL trigger 改变 Agent runtime status，要求事务复核发现候选生成后快照变化并拒绝回滚，且 YAML、history、Generation 无部分写入。
+- 上述新增测试尚未取得 CI 结果；最新精确代码 SHA `6b73e8200f004ddfb0bcacd853d375b196b0c777` 对应 Server CI 必须完整通过 PostgreSQL 17、go vet、build 后才能记为验证通过。
+- 授权 revision/撤权竞态、数据库 commit failure、Failure Receipt 清除后恢复及 Locked 生命周期仍为 D2 剩余专项。
+- 最新代码只在 dev；未合并 main、未改 PR #674 base/head、未发布镜像、未部署或触碰真实 Agent。
