@@ -589,7 +589,7 @@
         <section class="card-panel">
           <div class="card-title">
             <span>Mihomo 模板管理</span>
-            <el-button size="small" @click="loadMihomoTemplate" :loading="templateLoading">刷新模板与节点状态</el-button>
+            <el-button size="small" @click="loadMihomoTemplate" :loading="templateLoading" :disabled="templateBusy">刷新模板与节点状态</el-button>
           </div>
           <p class="import-note">模板发布只创建新的版本，不会自动覆盖节点。需要更新节点时，请在下方明确选择目标节点和模板版本后单独应用。Master 只执行 YAML 结构与 S5M 安全策略校验，Mihomo 内核由 Agent 在应用配置时独立校验。</p>
           <div v-if="templateLoadError" class="empty-state error-state" role="alert">
