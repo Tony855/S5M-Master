@@ -251,10 +251,14 @@ console.log('PASS dashboard telemetry freshness regression tests');
 
 const staleTimer = source.match(/const startStaleStatusTimer = \(\) => \{[\s\S]*?\n    \};/);
 assert.ok(staleTimer, 'Agent stale-status timer must exist');
-assert.match(staleTimer[0], /!isAgentHeartbeatOnline\(item\.last_seen, now\)/,
-  'Agent list timeout must use the canonical heartbeat freshness rule');
-assert.match(staleTimer[0], /!isAgentHeartbeatOnline\(node\.last_seen, now\)/,
-  'dashboard overview timeout must use the same canonical heartbeat freshness rule');
+assert.match(source, /const expireStaleAgentEntries = \\(entries, now, onExpired\\) => \\{/,
+  'Agent-list timeout must use the canonical single-pass expiry helper');
+assert.match(staleTimer[0], /expireStaleAgentEntries\\(currentEntries, now,/,
+  'five-second timer must delegate Agent-list expiry to the single-pass helper');
+assert.match(staleTimer[0], /if \\(updatedEntries !== currentEntries\\) \\{[\\s\\S]*agentEntries\\.value = updatedEntries/,
+  'five-second timer must publish the Agent list only when an entry expires');
+assert.match(staleTimer[0], /!isAgentHeartbeatOnline\\(node\\.last_seen, now\\)/,
+  'dashboard overview timeout must use the canonical heartbeat freshness rule');
 assert.match(source, /const online = isAgentHeartbeatOnline\(last, now\)/,
   'initial Agent list status must use the canonical heartbeat freshness rule');
 assert.match(staleTimer[0], /let statusChanged = false;/,
