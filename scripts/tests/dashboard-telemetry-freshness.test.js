@@ -147,7 +147,7 @@ const remoteExpiryContext = {
   isAgentHeartbeatOnline: (lastSeen, current) => Number(lastSeen) > 0 && current - Number(lastSeen) <= 90,
   isTelemetryFresh: node => node.telemetryFresh === true
 };
-vm.runInNewContext(remoteExpiryHelper[0] + '\\nthis.expireStaleRemoteNodes = expireStaleRemoteNodes;', remoteExpiryContext);
+vm.runInNewContext(remoteExpiryHelper[0] + '\nthis.expireStaleRemoteNodes = expireStaleRemoteNodes;', remoteExpiryContext);
 const expireRemoteNodes = remoteExpiryContext.expireStaleRemoteNodes;
 const remoteStable = [
   { machine_code: 'a', online: true, healthy: true, last_seen: 995, telemetryFresh: true, connections: 3 },
