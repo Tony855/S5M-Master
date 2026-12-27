@@ -1561,3 +1561,13 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - CSS 修复提交：`5d745698c11d63c20166bdd53e00ba61014ec8f5`。
 - 此修复使后加载主题层与既有 Chromium 分端 computed-style 契约一致；但新提交的 CI 尚未返回，不能标记浏览器验收通过。需要在新 head 检查 Admin Browser Acceptance，并确认其余 PR 工作流完成。
 - 后续 CSS 审计必须同时读取 app.css 与 admin-theme.css 的加载顺序及最终 computed style；不能仅凭单文件内的“后置声明”认定有效值。桌面/平板与手机/窄屏分别验收，四主题继续全覆盖。
+
+
+### 批量整改批次 17（2026-12-28，移动端导航 CSS 重复规则收敛与分端验收）
+
+- 跨文件复核 `app.css` 与 `admin-theme.css` 后，定位到 `app.css` 中移动端 `.aside .el-menu` 有两处声明横向 flex/滚动布局：早期规则设置 display、overflow-x、gap、padding、scrollbar-width；后续专用 Mobile navigation 规则再次声明 row nowrap、宽度约束、overflow、gap 和 padding，后者实际覆盖早期 padding 等重复属性。
+- 本批删除早期移动端导航重复规则，保留唯一专用 Mobile navigation 规则作为权威布局；将 `scrollbar-width: thin` 合并到该规则，保持原有移动端单行横向滚动、触控导航顺序及滚动体验。桌面/平板基础导航规则不变。
+- CSS 整理提交：`39a8c779e3752d25bcf8b5e76e4761f0df5e8a10`。
+- Chromium 浏览器测试增加桌面/平板与移动端分别断言：移动端必须为 flex row、nowrap、overflow-x auto、thin scrollbar，且导航容器不得超出视口；桌面/平板不得继承移动端横向滚动。覆盖既有四主题与 1440/768/390/320 视口矩阵。测试提交：`8a657a09dacd922d4955319b29c8889ce84a278e`。
+- 静态 CSS contract 增加旧重复规则缺失断言，并保护唯一权威移动端规则的 nowrap 与 scrollbar 设置。测试提交：`a3ebb001cb661e66b02425921965455c165d3a8d`。
+- 本批尚待最新 head CI 验证；Chromium mock API/WS 测试仍不能替代真实设备验收。真实后台加载慢、后端慢请求/慢 SQL 与 WebSocket 生产链路测量仍未关闭。
