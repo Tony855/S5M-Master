@@ -79,7 +79,7 @@
     .desktop-table{display:none!important}.proxy-mobile-card{display:block}.mihomo-body{align-items:flex-start;flex-direction:column}.mihomo-version{font-size:18px}
     .el-dialog{width:calc(100vw - 24px)!important;margin:12px auto!important}.el-dialog__body{padding:16px}.el-dialog__header{padding:18px 16px 12px}.el-dialog__footer{padding:12px 16px 16px}
   }
-  @media(max-width:380px){.grid-cards{grid-template-columns:1fr}.login-card{padding:28px 22px}}
+  @media(max-width:380px){.grid-cards{grid-template-columns:1fr}}
 
   /* Theme tokens are defined once at the top of this file. */
   body{background:linear-gradient(135deg,#f4f7fc 0%,#eef3fa 100%)}
