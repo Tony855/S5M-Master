@@ -270,6 +270,26 @@ function rpcData(type) {
               viewport.name + '/' + theme + '/' + item.key + ': body horizontal overflow ' + state.bodyWidth + ' > ' + state.viewportWidth);
             assert.ok(state.stylesheets.some(url => url.endsWith('/app.css')), 'app.css did not load');
             assert.ok(state.stylesheets.some(url => url.endsWith('/admin-theme.css')), 'admin-theme.css did not load');
+            if (item.key === 'system') {
+              const backupLayout = await page.locator('.backup-actions').evaluate(element => {
+                const button = element.querySelector('.el-button');
+                const buttonRect = button.getBoundingClientRect();
+                const containerRect = element.getBoundingClientRect();
+                return {
+                  display: getComputedStyle(element).display,
+                  buttonMinHeight: getComputedStyle(button).minHeight,
+                  buttonWidth: buttonRect.width,
+                  containerWidth: containerRect.width
+                };
+              });
+              if (viewport.width <= 600) {
+                assert.equal(backupLayout.display, 'grid', viewport.name + '/' + theme + ': backup actions must stack on mobile');
+                assert.equal(backupLayout.buttonMinHeight, '42px', viewport.name + '/' + theme + ': mobile backup buttons need a 42px minimum touch height');
+                assert.ok(Math.abs(backupLayout.buttonWidth - backupLayout.containerWidth) <= 1, viewport.name + '/' + theme + ': mobile backup buttons must fill the available row width');
+              } else {
+                assert.equal(backupLayout.display, 'flex', viewport.name + '/' + theme + ': desktop/tablet backup actions must retain the horizontal layout');
+              }
+            }
 
             await page.screenshot({
               path: path.join(artifactDir, viewport.name + '-' + theme + '-' + item.key + '.png'),
