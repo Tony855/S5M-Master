@@ -1035,3 +1035,9 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 连接级只读准入仍先于 handler goroutine 创建，避免高峰期产生无界等待 goroutine。
 - 提交 `6f31ec2e8c5ef5988bbe6f7bee6df3762a57ab26`：新增跨连接回归测试，模拟全局只读池耗尽，验证写操作仍能通过独立保留池执行。
 - 这不是对永久忽略 context 的 handler 的强制终止；若写池自身全部被永久阻塞，写操作仍会有界拒绝/超时，资源保持有界，不释放仍在执行的 handler 槽位以破坏写顺序。
+
+
+### 3.62 RPC 读写隔离测试的 worker 退出收敛
+
+- 提交 `4b1f7a6b7adc2c2576e67dacac79e82f25e7a085`：读池饱和/写池保留容量测试现在显式等待两个 worker 在取消后退出，避免测试本身遗留后台 goroutine。
+- 测试同时确认写操作完成后取消连接，读操作取消后释放合成占用的读槽；两个 worker 均须在 1 秒内退出。
