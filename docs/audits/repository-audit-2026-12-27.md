@@ -342,7 +342,7 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 | AUDIT-ARCH-001 | Agent 主入口文件过大 | 维护性风险，非已确认缺陷 | 评估是否影响审计/测试，不做无必要重构 |
 | AUDIT-PROC-001 | Agent Mihomo 动态路由与配置 Apply 使用无超时的校验子进程，并持有全局配置锁；路由刷新 goroutine 未在会话退出时等待结束 | P1，已确认并已修复，待 CI | 验证 45 秒子进程 deadline、90 秒可取消锁等待、断线清理和重连不累积 goroutine |
 | AUDIT-WS-001 | 长连接和慢 RPC 交互 | 需要更深入审计 | 检查读写协程、事件队列、锁顺序、断线清理和重连 |
-| AUDIT-WS-002 | Browser RPC deadline 与取消语义 | 首批已修复：入队即启动 30 秒 job deadline，覆盖队列/读屏障/slot/执行；客户端等待调整为 36 秒；增加全局 slot 等待超时后不执行写副作用测试。其余断线、执行中 handler 取消、幂等竞态仍待补测与 CI | 继续补齐取消/幂等测试，以最新 SHA CI 结果销项 |
+| AUDIT-WS-002 | Browser RPC deadline 与取消语义 | 入队 deadline、36 秒客户端等待、过期写任务不执行及迟到 handler 响应抑制均已提交；slot 等待与迟到响应测试已加入。断线、执行中 handler 取消和幂等竞态仍待补测/CI | 补齐取消/幂等测试，以最新 SHA CI 结果销项 |
 | AUDIT-DB-001 | 数据库恢复事务/锁/清理 | 需要更深入审计 | 覆盖每个失败分支及并发恢复测试 |
 | AUDIT-UI-001 | 后台页面加载性能 | 六页面/主题/视口隔离浏览器验收已通过；真实性能基线仍未完成，缺少真实 Server 请求瀑布、首屏 API/WS RPC 数量与耗时、DOM/计算和慢查询测量 | 做不触碰生产的本地/CI 受控性能测量，定位后再批量优化 |
 | AUDIT-DNS-001 | 控制面与数据面 DNS/出口 | 静态路径已核对，现场未验收 | 保留运行时验收为未授权事项，不宣称生产故障已解决 |
@@ -508,3 +508,13 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 含新增 slot deadline 测试的 SHA `b131a33`：Installer Validation run `52132314917` in_progress（Agent runtime、PostgreSQL 17、native installer 三个 jobs 均已启动）；S5M-Server CI run `52132314962` pending。后续 `8823f27` 为台帐文档提交，不能将 `b131a33` 的 CI 结果直接标记为最新 HEAD 完整通过。
 - 前一基线 Installer Validation run `52131372660`（SHA `c3aa1df`）的三个 jobs 均 success；它只证明该旧 SHA 的安装器/PG/Agent 测试通过。
 - 当前不合并 main、不部署、不发布镜像、不创建 Release、不操作真实 Agent。
+
+### 3.32 Browser RPC 超时后迟到响应竞态修复（已提交，最新 CI 待验证）
+
+- 复核 3.30 首批实现后发现：如果 handler 内部调用不能及时响应 context cancellation 的下游操作，handler 可能在 job deadline 之后才返回；旧响应封装会照常写回业务结果，而 worker 随后又写一条 timeout/unknown-outcome 结果，造成同一个 request_id 收到两条结果。
+- 已在 `runBrowserHTTPHandler` 的统一响应出口检查 `req.Context().Err()`；请求已取消或超时则抑制迟到响应，由 worker 在 deadline 场景统一发送唯一的“操作结果尚未确认”响应；连接断开时不再尝试发送已无接收方的结果。
+- 新增 `TestBrowserRPCLateHandlerResponseIsSuppressed`：传入已取消请求 context，执行会正常写入 200 JSON 的 handler，断言 handler 被调用但 WebSocket 不收到迟到 `request.result`。
+- 修复提交 `81fa346edd71b5fdb5f39187aeabe937bce87745`；回归测试提交 `576104dc260ba018a97ff38e31fc66bf889e18e3`。最新 dev HEAD 为 `576104dc260ba018a97ff38e31fc66bf889e18e3`，其 S5M-Server CI run `52132919179` 与 Installer Validation run `52132919160` 均 pending；此前 `81fa346` 对应 run 已被后续提交取消，不得视为通过。
+- 相关前置验证：`b131a33` 的 Installer Validation run `52132314917` 已完成 success（Agent runtime、PostgreSQL 17、native installer 三个 job 全部通过）；同 SHA 的 Server CI run `52132314962` 仍 in_progress。`83043bb` 的 Server CI run `52132255993` 已 success，但不包含后续测试与迟到响应修复。
+- 当前限制：仍需补充 WebSocket 断线后执行中 handler 的取消测试、前序读取屏障过期测试，以及非幂等写操作的重试/结果查询语义测试。不能仅凭本次测试宣称所有超时竞态已解决。
+- 未部署、未发布镜像、未操作真实 Agent、未合并 main。
