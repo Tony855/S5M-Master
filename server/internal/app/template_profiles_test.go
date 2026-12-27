@@ -2,14 +2,14 @@ package app
 
 import (
 	"context"
-
-	postgresstore "s5m-server/internal/persistence/postgres"
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	postgresstore "s5m-server/internal/persistence/postgres"
+
 )
 
 func callTemplateProfileHandler(t *testing.T, handler http.HandlerFunc, method, path, body, templateID string) *httptest.ResponseRecorder {
