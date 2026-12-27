@@ -1448,7 +1448,7 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 #### 15.14.4 本轮范围与下一步
 
 - 本轮只读审计确认了数据模型、模板字段、Secret 覆盖、单设备 UI 和 Apply V2 生命周期缺口；未修改业务代码。
-- 下一步先完成字段级公共模板白名单/托管字段矩阵和模板身份/平台兼容键设计，再统一修改 schema、API、候选合成、模板 UI 和 Apply V2 入口；不要先做局部 UI 或只把单设备按钮改成多选。
+- 字段矩阵已记录于 15.14.5，模板身份/平台兼容模型和批量 Apply 状态契约已记录于 15.14.6–15.14.7。下一步统一修改 schema、API、候选合成、模板 UI 和 Apply V2 入口；不要先做局部 UI 或只把单设备按钮改成多选。
 - 回归必须覆盖多模板版本隔离、设备模板绑定、独立配置排除、平台兼容、模板 Secret 拒绝、跨设备 Secret 隔离、动态代理/CIDR/DNS 不被模板覆盖、批量部分失败隔离、每设备 Generation/ACK/Activation 和模板回滚新 Generation。
 - Batch D 当前状态：“审计发现已记录，字段矩阵与模板身份方案待完成；尚未开始业务代码实现”。PR #674 保持 Open/Draft。
 
@@ -1483,3 +1483,29 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - allow-lan、external-controller、v2net 规则、DNS fail-closed 和代理出口安全规则应视为系统强制不变量，而不是可编辑模板项。
 - nameserver-policy 的匹配键与 resolver endpoint 应拆开治理。当前 Batch C 保留已有 policy 并追加 #PROXY，但公共模板若继续保存 endpoint，就仍存在 DNS 上游多处来源；本项列为模板字段矩阵的最后一个待定设计点。
 - 多模板身份建议采用管理员可维护的稳定 profile_key/template_id，另带 platform_scope（Linux、RouterOS 或兼容集合）；不预设用户尚未给出的具体应用名称。这样可以让不同 Agent 应用配置拥有独立模板，又不把“应用类型”和“运行平台”混成一个字段。
+
+
+#### 15.14.6 多模板身份、版本和设备绑定模型
+
+基于本轮字段矩阵，采用“模板身份由管理员维护、平台兼容范围独立声明”的模型，不在代码中预设尚未确认的应用名称：
+
+1. 模板身份使用稳定且唯一的 profile_key/template_id；另存 display_name 和 platform_scope。profile_key 代表一类 Agent 应用配置模板，platform_scope 独立表达 linux_container、routeros_container 或 any。一个应用配置可以有多个平台模板，不把应用类别与运行平台混为一谈。
+2. 每个模板身份拥有独立 draft、current_version 和不可变版本序列；版本唯一键为 (template_id, version)。模板列表、版本列表、发布、回滚和删除都必须限定 template_id。
+3. 每台设备的 node_template_bindings 保存唯一 template_id + template_version + source。source=template 时绑定一个模板版本；source=independent 时不绑定默认模板，也不参加模板批量应用。设备的运行平台从已认证、未过期的 runtime capability snapshot 读取；未知平台不得套用平台专属模板。
+4. 数据库迁移保留现有单模板数据：旧全局草稿、current_version 和历史版本映射为 profile_key=default；已有 source=template 的设备绑定映射到 default；node_configs、历史 YAML 和设备 Secret 不在迁移时清空或覆盖。
+5. 新增/改造的模板 API 必须显式携带 template_id；节点状态返回 template_id、version、platform、source 和兼容性。模板 apply API 接收 machine_codes 数组，但后端仍按设备分别构建和提交，逐台返回结果。
+6. 模板绑定设备的最终候选以绑定的不可变模板版本为公共配置来源，再合并 Master 动态配置和设备专属参数；独立配置设备继续使用其独立 YAML，不读取任何默认模板。管理员对模板绑定设备执行完整 YAML 手动编辑时，应明确切换为 independent，避免“模板继承”和“独立配置”两套来源混杂。
+
+#### 15.14.7 手动批量 Apply 的事务与状态契约
+
+- 模板发布仅新增版本，不创建任何 Agent Apply snapshot。
+- 管理员明确选择目标设备并确认后，Master 对每台设备独立执行：读取授权/平台/模板绑定状态 → 校验 profile_key 与 platform_scope → 合成公共模板 + Master 动态配置 + 设备 Secret → 最终 YAML/安全/平台校验 → 保存本设备已批准配置和模板绑定 → 创建带授权 revision 与候选摘要 fence 的 Apply V2 snapshot。
+- 保存批准配置与创建 snapshot 必须有明确的失败补偿/事务边界；若 snapshot 创建失败，不得把设备显示为“已应用”，必须保留 fail-closed review gate 并在该设备结果中标记失败。不得留下可被普通 config.request 自动下发的裸 node_configs。
+- 每台设备使用独立 request_id 和 Generation；批次汇总不替代单设备状态。结果至少区分 candidate_failed、snapshot_failed、pending_ack、acked_pending_activation、activated、activation_failed/locked。
+- 一个设备失败不得撤销其他设备已创建的 snapshot；相同设备已有未完成 Apply 时按既有 Apply 状态机拒绝或按明确的终态规则处理，不能静默覆盖 pending generation。
+- 模板回滚读取该设备最近一次历史来源/模板身份/版本，重新合成候选并创建新的 Apply V2 Generation；不得仅恢复数据库 YAML 并使旧 pending 失效。
+
+#### 15.14.8 当前待确认边界
+
+- nameserver-policy 的匹配键可以属于模板公共 DNS 策略，但 resolver endpoint 不宜分散在不同模板。推荐将 policy resolver endpoint 与普通 nameserver 一样纳入 Master DNS 策略；在实现前应核对现有业务是否依赖每设备自定义 nameserver-policy，避免无意删除显式策略。
+- 本轮未开始 schema/API/UI/Apply V2 业务实现。下一阶段按 15.14.5–15.14.7 的矩阵和模型统一实施，并在新 head 运行完整回归及五项必需 CI。
