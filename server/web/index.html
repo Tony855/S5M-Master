@@ -642,7 +642,7 @@
           <div class="card-title">节点模板状态与恢复</div>
           <div class="template-node-toolbar">
             <el-select v-model="templateSelectedNode" filterable clearable placeholder="选择已授权 Agent 节点" aria-label="模板操作目标节点">
-              <el-option v-for="node in templateNodes" :key="node.machine_code" :label="machineCodeOptionLabel(node.machine_code)" :value="node.machine_code" />
+              <el-option v-for="node in templateNodes" :key="node.machine_code" :label="node.machine_code" :value="node.machine_code" />
             </el-select>
             <el-button type="warning" plain :disabled="templateBusy || !templateSelectedNode" @click="rollbackMihomoNodeTemplate">恢复最近一次配置备份</el-button>
           </div>
@@ -650,7 +650,7 @@
           <div v-else class="template-node-list">
             <div v-for="node in templateNodes" :key="node.machine_code" class="template-node-row" :class="{ 'is-selected': templateSelectedNode === node.machine_code }">
               <button type="button" class="template-node-select" @click="templateSelectedNode = node.machine_code" :aria-pressed="templateSelectedNode === node.machine_code">
-                <strong>{{ machineCodeOptionLabel(node.machine_code) }}</strong>
+                <strong>{{ node.machine_code }}</strong>
                 <code>{{ node.machine_code }}</code>
               </button>
               <div class="template-node-meta">
