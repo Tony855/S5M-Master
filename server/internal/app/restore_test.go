@@ -688,16 +688,18 @@ func TestPostgresRestoreStartupRecoversUnambiguousCatalogStates(t *testing.T) {
 		candidateExists bool
 		retainedExists bool
 		wantTargetMarker string
+		wantCandidateExists bool
+		wantRetainedExists bool
 		wantCandidateMarker string
 		wantRetainedMarker string
 	}{
-		{name: "prepared", stage: "prepared", targetMarker: "original", targetExists: true, targetAllows: true, candidateExists: true, wantTargetMarker: "original", wantCandidateMarker: "candidate"},
-		{name: "original connections disabled", stage: "original_connections_disabled", targetMarker: "original", targetExists: true, targetAllows: false, candidateExists: true, wantTargetMarker: "original", wantCandidateMarker: "candidate"},
-		{name: "original renamed", stage: "original_renamed", candidateExists: true, retainedExists: true, wantTargetMarker: "original", wantCandidateMarker: "candidate"},
-		{name: "security state merged", stage: "security_state_merged", candidateExists: true, retainedExists: true, wantTargetMarker: "original", wantCandidateMarker: "candidate"},
-		{name: "candidate promoted", stage: "candidate_promoted", targetMarker: "candidate", targetExists: true, targetAllows: true, retainedExists: true, wantTargetMarker: "original", wantCandidateMarker: "candidate"},
-		{name: "store reopened", stage: "store_reopened", targetMarker: "candidate", targetExists: true, targetAllows: true, retainedExists: true, wantTargetMarker: "candidate", wantRetainedMarker: "original"},
-		{name: "rollback interrupted after original restored", stage: "candidate_promoted", targetMarker: "original", targetExists: true, targetAllows: true, candidateExists: true, wantTargetMarker: "original", wantCandidateMarker: "candidate"},
+		{name: "prepared", stage: "prepared", targetMarker: "original", targetExists: true, targetAllows: true, candidateExists: true, wantTargetMarker: "original", wantCandidateExists: true, wantCandidateMarker: "candidate"},
+		{name: "original connections disabled", stage: "original_connections_disabled", targetMarker: "original", targetExists: true, targetAllows: false, candidateExists: true, wantTargetMarker: "original", wantCandidateExists: true, wantCandidateMarker: "candidate"},
+		{name: "original renamed", stage: "original_renamed", candidateExists: true, retainedExists: true, wantTargetMarker: "original", wantCandidateExists: true, wantCandidateMarker: "candidate"},
+		{name: "security state merged", stage: "security_state_merged", candidateExists: true, retainedExists: true, wantTargetMarker: "original", wantCandidateExists: true, wantCandidateMarker: "candidate"},
+		{name: "candidate promoted", stage: "candidate_promoted", targetMarker: "candidate", targetExists: true, targetAllows: true, retainedExists: true, wantTargetMarker: "original", wantCandidateExists: true, wantCandidateMarker: "candidate"},
+		{name: "store reopened", stage: "store_reopened", targetMarker: "candidate", targetExists: true, targetAllows: true, retainedExists: true, wantTargetMarker: "candidate", wantRetainedExists: true, wantRetainedMarker: "original"},
+		{name: "rollback interrupted after original restored", stage: "candidate_promoted", targetMarker: "original", targetExists: true, targetAllows: true, candidateExists: true, wantTargetMarker: "original", wantCandidateExists: true, wantCandidateMarker: "candidate"},
 	}
 	for _, scenario := range tests {
 		t.Run(scenario.name, func(t *testing.T) {
@@ -748,11 +750,11 @@ func TestPostgresRestoreStartupRecoversUnambiguousCatalogStates(t *testing.T) {
 			}
 			var exists bool
 			if err := admin.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname=$1)", candidate).Scan(&exists); err != nil { t.Fatal(err) }
-			if exists != scenario.candidateExists || (scenario.wantCandidateMarker != "" && readRestoreCatalogMarker(t, ctx, appURLRaw, candidate) != scenario.wantCandidateMarker) {
+			if exists != scenario.wantCandidateExists || (scenario.wantCandidateMarker != "" && readRestoreCatalogMarker(t, ctx, appURLRaw, candidate) != scenario.wantCandidateMarker) {
 				t.Fatalf("candidate database exists=%t, want %t", exists, scenario.candidateExists)
 			}
 			if err := admin.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname=$1)", retained).Scan(&exists); err != nil { t.Fatal(err) }
-			if exists != scenario.retainedExists || (scenario.wantRetainedMarker != "" && readRestoreCatalogMarker(t, ctx, appURLRaw, retained) != scenario.wantRetainedMarker) {
+			if exists != scenario.wantRetainedExists || (scenario.wantRetainedMarker != "" && readRestoreCatalogMarker(t, ctx, appURLRaw, retained) != scenario.wantRetainedMarker) {
 				t.Fatalf("retained database exists=%t, want %t", exists, scenario.retainedExists)
 			}
 			var targetAllows bool
