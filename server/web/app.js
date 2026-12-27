@@ -1291,12 +1291,13 @@ createApp({
     };
 
     const validateMihomoTemplateDraft = async () => {
-      if (!String(templateDraftYaml.value || '').trim()) return showMsg('模板 YAML 不能为空', 'warning');
+      const yaml = String(templateDraftYaml.value || '');
+      if (!yaml.trim()) return showMsg('模板 YAML 不能为空', 'warning');
       if (templateBusy.value) return;
       templateBusy.value = true;
       templateValidation.value = null;
       try {
-        const result = await sendBrowserWSControl({ type: 'mihomo.template.validate', yaml: templateDraftYaml.value });
+        const result = await sendBrowserWSControl({ type: 'mihomo.template.validate', yaml });
         const data = result.data || result;
         if (result.ok === false || data.ok === false) throw new Error(result.error || data.error || '模板校验失败');
         templateValidation.value = { ok: true, message: data.message || 'YAML 结构及 S5M 安全策略校验通过' };
@@ -1310,14 +1311,15 @@ createApp({
     };
 
     const saveMihomoTemplateDraft = async () => {
-      if (!String(templateDraftYaml.value || '').trim()) return showMsg('模板 YAML 不能为空', 'warning');
+      const yaml = String(templateDraftYaml.value || '');
+      if (!yaml.trim()) return showMsg('模板 YAML 不能为空', 'warning');
       if (templateBusy.value) return;
       templateBusy.value = true;
       try {
-        const result = await sendBrowserWSControl({ type: 'mihomo.template.save', yaml: templateDraftYaml.value });
+        const result = await sendBrowserWSControl({ type: 'mihomo.template.save', yaml });
         const data = result.data || result;
         if (result.ok === false || data.ok === false) throw new Error(result.error || data.error || data.message || '保存模板草稿失败');
-        templateSavedYaml.value = templateDraftYaml.value;
+        templateSavedYaml.value = yaml;
         templateValidation.value = null;
         showMsg(data.message || '模板草稿已保存；尚未发布，也不会覆盖任何节点', 'success');
         await loadMihomoTemplate();
@@ -1329,7 +1331,8 @@ createApp({
     };
 
     const publishMihomoTemplate = async () => {
-      if (!String(templateDraftYaml.value || '').trim()) return showMsg('模板 YAML 不能为空', 'warning');
+      const yaml = String(templateDraftYaml.value || '');
+      if (!yaml.trim()) return showMsg('模板 YAML 不能为空', 'warning');
       if (templateBusy.value) return;
       try {
         await ElementPlus.ElMessageBox.confirm(
@@ -1340,16 +1343,16 @@ createApp({
       } catch (_) { return; }
       templateBusy.value = true;
       try {
-        const validation = await sendBrowserWSControl({ type: 'mihomo.template.validate', yaml: templateDraftYaml.value });
+        const validation = await sendBrowserWSControl({ type: 'mihomo.template.validate', yaml });
         const validationData = validation.data || validation;
         if (validation.ok === false || validationData.ok === false) throw new Error(validation.error || validationData.error || '模板校验失败');
-        const saved = await sendBrowserWSControl({ type: 'mihomo.template.save', yaml: templateDraftYaml.value });
+        const saved = await sendBrowserWSControl({ type: 'mihomo.template.save', yaml });
         const savedData = saved.data || saved;
         if (saved.ok === false || savedData.ok === false) throw new Error(saved.error || savedData.error || savedData.message || '保存模板草稿失败');
         const result = await sendBrowserWSControl({ type: 'mihomo.template.publish', note: templatePublishNote.value });
         const data = result.data || result;
         if (result.ok === false || data.ok === false) throw new Error(result.error || data.error || data.message || '发布模板失败');
-        templateSavedYaml.value = templateDraftYaml.value;
+        templateSavedYaml.value = yaml;
         templateValidation.value = { ok: true, message: '模板校验通过' };
         showMsg(data.message || ('模板 v' + data.version + ' 已发布'), 'success');
         await loadMihomoTemplate();
