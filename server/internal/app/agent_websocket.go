@@ -24,7 +24,8 @@ import (
 const (
 	agentWSMaxMessageBytes         = 16 << 10
 	browserEventsMaxMessageBytes   = 4 << 20
-	agentWSHeartbeatTTL    = 10 * time.Minute
+	agentWSPingInterval    = 30 * time.Second
+	agentWSHeartbeatTTL    = 2 * time.Minute
 	agentWSMaxVersionBytes = 128
 	agentWSMaxErrorBytes   = 2048
 	browserEventsRPCTimeout     = 30 * time.Second
@@ -1174,7 +1175,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	session.backgroundWG.Add(1)
 	go func() {
 		defer session.backgroundWG.Done()
-		runAgentWSPingLoop(sessionCtx, conn, machineCode, 30*time.Second)
+		runAgentWSPingLoop(sessionCtx, conn, machineCode, agentWSPingInterval)
 	}()
 
 	for {

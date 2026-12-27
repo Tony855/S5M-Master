@@ -10,6 +10,15 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+func TestAgentWebSocketHeartbeatWindowBoundsStaleSessions(t *testing.T) {
+	if agentWSPingInterval != 30*time.Second {
+		t.Fatalf("Agent WebSocket ping interval=%s, want 30s", agentWSPingInterval)
+	}
+	if agentWSHeartbeatTTL < 4*agentWSPingInterval || agentWSHeartbeatTTL > 5*agentWSPingInterval {
+		t.Fatalf("Agent WebSocket heartbeat TTL=%s, want 4–5 ping intervals", agentWSHeartbeatTTL)
+	}
+}
+
 func TestAgentWebSocketPingLoopSendsPingAndStopsOnCancellation(t *testing.T) {
 	pingReceived := make(chan struct{}, 1)
 	serverConnReady := make(chan *websocket.Conn, 1)
