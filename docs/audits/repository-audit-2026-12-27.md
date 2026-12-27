@@ -1485,3 +1485,11 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 手机/窄屏仍单独断言 display=grid、按钮至少 42px 高、操作控件完整保留且首个按钮填满容器可用内容宽度。桌面/平板与手机的布局验收不再共享一个弱断言。
 - 本批仅增加浏览器测试，不更改 CSS 和 Vue 交互；视口/主题矩阵、横向溢出检测、页面错误与资源请求检测继续执行。
 - 浏览器测试提交：168a2f1cc16a4b1e5b2f282f70e19e7f9a9c3828。等待最新 head CI 复验。
+
+
+### 批量整改批次 10（2026-12-28，CSS 选择器组内部重复项清理）
+
+- UI-CSS-02：扫描发现 app.css 两个逗号分隔的 selector list 各自重复包含一个完全相同的选择器：.node-yaml-editor textarea，以及 .instance-identity-top。删除重复 token，保留每个 selector list 的其他成员、声明块和源顺序。
+- 该修改不改变桌面/平板/手机断点、选择器匹配范围（重复 token 原本不会扩大匹配范围）、主题覆盖或任何声明值。
+- CSS contract 增加反向断言，防止这两个 selector list 再次出现重复项。
+- CSS 提交：3d400837f79291ae9668decba9a8deada33fe1ad；测试提交：0d12594c382bec0af574e4b17629cc28ecd45dcd。等待最新 CI 验证。
