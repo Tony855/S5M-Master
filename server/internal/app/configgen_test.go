@@ -1711,8 +1711,7 @@ tun:
   enable: true
 dns:
   enable: false
-  nameserver:
-    - https://resolver.example/dns-query
+  nameserver: [rcode://refused]
   nameserver-policy:
     geosite:cn:
       - https://cn-resolver.example/dns-query
