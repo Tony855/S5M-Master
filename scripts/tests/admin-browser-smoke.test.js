@@ -45,6 +45,7 @@ function rpcData(type) {
   const failures = [];
   let checkedPages = 0;
   let checkedCombos = 0;
+  const performanceMetrics = [];
 
   try {
     for (const viewport of viewports) {
@@ -191,9 +192,22 @@ function rpcData(type) {
 
 
         try {
+          const navigationStartedAt = Date.now();
           await page.goto(baseURL + '?theme=' + theme, { waitUntil: 'networkidle' });
           await page.locator('.login-wrap').waitFor({ state: 'visible' });
           await page.getByText('欢迎登录', { exact: true }).waitFor();
+          const navigationMetrics = await page.evaluate(() => {
+            const navigation = performance.getEntriesByType('navigation')[0];
+            const resources = performance.getEntriesByType('resource');
+            const assets = resources.filter(entry => /\\.(?:js|css)(?:$|\\?)/i.test(new URL(entry.name).pathname));
+            return {
+              domContentLoadedMs: navigation ? Math.round(navigation.domContentLoadedEventEnd - navigation.startTime) : null,
+              loadEventMs: navigation ? Math.round(navigation.loadEventEnd - navigation.startTime) : null,
+              assetCount: assets.length,
+              javascriptBytes: assets.filter(entry => /\\.js$/i.test(new URL(entry.name).pathname)).reduce((sum, entry) => sum + entry.encodedBodySize, 0),
+              stylesheetBytes: assets.filter(entry => /\\.css$/i.test(new URL(entry.name).pathname)).reduce((sum, entry) => sum + entry.encodedBodySize, 0)
+            };
+          });
           await page.locator('input[placeholder="账号 (默认 admin)"]').fill('admin');
           await page.locator('input[placeholder="密码"]').fill('intentionally-invalid');
           await page.getByRole('button', { name: /登\s*录/ }).click();
@@ -207,6 +221,13 @@ function rpcData(type) {
           } catch (error) {
             throw new Error('WebSocket connection did not reach connected state; routeMatched=' + websocketRouteMatched + '; sockets=' + JSON.stringify(websocketDiagnostics) + '; realtimeText=' + JSON.stringify(await page.locator('body').innerText().catch(() => '')) + '; cause=' + error.message);
           }
+
+          performanceMetrics.push({
+            viewport: viewport.name,
+            theme,
+            navigation: navigationMetrics,
+            dashboardReadyMs: Date.now() - navigationStartedAt
+          });
 
           for (const item of pages) {
             await page.getByRole('menuitem', { name: item.title }).click();
@@ -265,6 +286,12 @@ function rpcData(type) {
     assert.deepEqual(failures, [], 'browser acceptance failures:\n' + failures.join('\n\n'));
     assert.equal(checkedCombos, viewports.length * themes.length, 'not all viewport/theme combinations completed');
     assert.equal(checkedPages, viewports.length * themes.length * pages.length, 'not all business pages were checked');
+    const performanceReport = {
+      measurement: 'Chromium static-admin smoke with API and WebSocket routes mocked; not a production network latency measurement',
+      combinations: performanceMetrics
+    };
+    fs.writeFileSync(path.join(artifactDir, 'performance-metrics.json'), JSON.stringify(performanceReport, null, 2) + '\\n');
+    console.log('ADMIN_BROWSER_PERFORMANCE ' + JSON.stringify(performanceReport));
     console.log('PASS Chromium admin acceptance: ' + checkedPages + ' page states (' + pages.length + ' pages × ' + themes.length + ' themes × ' + viewports.length + ' viewports), isolated login 401/success, ticket + WebSocket RPC, no horizontal overflow, no page errors');
   } finally {
     await browser.close();
