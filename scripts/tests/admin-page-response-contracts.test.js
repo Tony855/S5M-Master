@@ -146,6 +146,12 @@ for (const rpcType of [
 }
 assert.match(source, /const loadMihomoTemplate = async \(\) => \{/,
   'template page must load draft, published versions and node bindings');
+assert.match(source, /const preserveLocalDraft = templateDraftYaml\.value !== templateSavedYaml\.value/,
+  'refreshing template metadata must detect local unsaved YAML edits');
+assert.match(source, /if \(!preserveLocalDraft\) templateDraftYaml\.value = templateData\.draft_yaml/,
+  'refreshing versions and node status must not discard unsaved local YAML edits');
+assert.match(html, /@click="loadMihomoTemplate"[^>]*:disabled="templateBusy"/,
+  'manual template refresh must not overlap template lifecycle writes');
 assert.match(source, /Array\.isArray\(templateData\.versions\)[\s\S]*Array\.isArray\(nodesData\.nodes\)/,
   'template page must validate the shape of both API snapshots');
 assert.match(source, /const publishMihomoTemplate = async \(\) => \{[\s\S]*mihomo\.template\.validate[\s\S]*mihomo\.template\.save[\s\S]*mihomo\.template\.publish/,
