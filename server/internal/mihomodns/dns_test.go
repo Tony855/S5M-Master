@@ -367,6 +367,7 @@ rules:
   - DOMAIN-SUFFIX,v2net.cc,DIRECT
   - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve
   - IP-CIDR,223.6.6.6/32,DIRECT,no-resolve
+  - DOMAIN-SUFFIX,v2net.cc,DIRECT
   - MATCH,PROXY
 `
 	bootstrap, err := ParseBootstrapResolvers("tls://223.5.5.5\ntls://1.1.1.1\ntls://[2606:4700:4700::1111]:853")
@@ -376,14 +377,15 @@ rules:
 	var doc map[string]any
 	if err := yaml.Unmarshal([]byte(got), &doc); err != nil { t.Fatal(err) }
 	rules, ok := doc["rules"].([]any)
-	if !ok || len(rules) != 5 {
+	if !ok || len(rules) != 6 {
 		t.Fatalf("Bootstrap DNS direct rules missing: %#v", doc["rules"])
 	}
 	if rules[0] != "DOMAIN-SUFFIX,v2net.cc,DIRECT" ||
 		rules[1] != "IP-CIDR,223.5.5.5/32,DIRECT,no-resolve" ||
 		rules[2] != "IP-CIDR,1.1.1.1/32,DIRECT,no-resolve" ||
 		rules[3] != "IP-CIDR6,2606:4700:4700::1111/128,DIRECT,no-resolve" ||
-		rules[4] != "MATCH,PROXY" {
+		rules[4] != "DOMAIN-SUFFIX,v2net.cc,DIRECT" ||
+		rules[5] != "MATCH,PROXY" {
 		t.Fatalf("Bootstrap DNS route rules = %#v", rules)
 	}
 }
