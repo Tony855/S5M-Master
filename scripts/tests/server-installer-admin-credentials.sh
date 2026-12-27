@@ -11,6 +11,14 @@ export PATH="$TMP/bin:$PATH"
 cat >"$TMP/bin/psql" <<'PSQL'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ -n "${S5M_TEST_PSQL_TRACE:-}" ]]; then
+  printf '%s\\n' "$*" >>"$S5M_TEST_PSQL_TRACE"
+  if [[ -n "${PGPASSFILE:-}" ]]; then
+    [[ "$(stat -c '%a' "$PGPASSFILE")" == "600" ]]
+    printf '%s\\n' "$PGPASSFILE" >>"$S5M_TEST_PGPASS_PATH_TRACE"
+    cat "$PGPASSFILE" >>"$S5M_TEST_PGPASS_TRACE"
+  fi
+fi
 if [[ "${S5M_TEST_PSQL_FAIL:-0}" == "1" ]]; then
   exit 2
 fi
@@ -63,6 +71,15 @@ PY
 }
 
 # Fresh database: an empty password produces a 256-bit random bootstrap secret.
+# The connection password must be absent from psql argv and present only in a
+# mode-0600 PGPASSFILE that is removed as soon as the helper returns.
+export S5M_TEST_PSQL_TRACE="$TMP/psql-argv.log"
+export S5M_TEST_PGPASS_TRACE="$TMP/pgpass-content.log"
+export S5M_TEST_PGPASS_PATH_TRACE="$TMP/pgpass-paths.log"
+: >"$S5M_TEST_PSQL_TRACE"
+: >"$S5M_TEST_PGPASS_TRACE"
+: >"$S5M_TEST_PGPASS_PATH_TRACE"
+DB_URL='postgresql://test%40user:secret%3Awith%5Cchars@db.example:5433/s5m_test?sslmode=disable'
 ENV_FILE="$TMP/fresh.env"
 CREDENTIALS="$TMP/fresh-credentials.txt"
 cat >"$ENV_FILE" <<'EOF'
@@ -71,7 +88,13 @@ S5M_ADMIN_PASSWORD=
 EOF
 chmod 0600 "$ENV_FILE"
 export S5M_TEST_USERS_TABLE=false S5M_TEST_ADMIN_EXISTS=false
-ensure_admin_credentials "$ENV_FILE" "$CREDENTIALS" "postgresql://test/test"
+ensure_admin_credentials "$ENV_FILE" "$CREDENTIALS" "$DB_URL"
+! grep -Fq 'secret' "$S5M_TEST_PSQL_TRACE"
+grep -Fq 'postgresql://test%40user@db.example:5433/s5m_test?sslmode=disable' "$S5M_TEST_PSQL_TRACE"
+grep -Fq 'db.example:5433:s5m_test:test@user:secret\\:with\\\\chars' "$S5M_TEST_PGPASS_TRACE"
+while IFS= read -r pgpass_path; do
+  [[ ! -e "$pgpass_path" ]]
+done <"$S5M_TEST_PGPASS_PATH_TRACE"
 password="$(sed -n 's/^S5M_ADMIN_PASSWORD=//p' "$ENV_FILE" | tail -n1)"
 [[ "$password" =~ ^[0-9a-f]{64}$ ]]
 grep -Fxq '用户名: admin' "$CREDENTIALS"
