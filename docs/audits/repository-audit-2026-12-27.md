@@ -206,6 +206,26 @@ Agent 中有若干固定命令调用使用 `exec.Command` 而非 `exec.CommandCo
 
 **后续处理：** 完成当前代码缺陷修复批次后，评估为 Server 镜像增加 publish=false 的 PR 构建验证，并为并发关键包增加可控耗时的 race 测试。若新增检查，应明确标为额外验证，不改变既定五项必需门禁，除非用户确认调整。
 
+
+### 3.15 Browser WebSocket 前后端 RPC 超时不一致，客户端超时不会取消服务端任务（P2，已确认，影响待量化）
+
+核对 `server/web/app.js` 与 `server/internal/app/agent_websocket.go`：
+
+- 浏览器 `sendBrowserWSControl()` 在 15 秒后删除本地 pending request 并 reject Promise。
+- Server `runBrowserRPCWorker()` 对同一 RPC 设置 30 秒 context deadline。
+- 客户端本地超时只清理 `browserWSRequests` 项，不向 Server 发送取消请求；浏览器 WebSocket 本身保持连接时，服务端 RPC 仍可能继续运行至 30 秒或完成。
+- 超时文案要求用户刷新状态并确认任务是否已排队，说明调用方已经考虑结果不确定，但所有 RPC 使用同一客户端超时；慢写操作可能在 UI 已报超时后继续提交。
+
+**影响：** 管理员可能看到超时提示后重复点击，导致重复写请求或重复排队；即使最终状态可恢复，也会增加后台负载并造成操作结果不确定。当前没有证据证明所有写操作都会重复产生副作用，因此先列为 P2，不扩大为数据损坏结论。
+
+**修复/验证要求：**
+- 明确读请求、可重试写请求和不可重试写请求的超时契约；客户端等待时间不得短于服务端允许执行时间，或由服务端在客户端取消后立即停止对应 job。
+- 对写操作引入/核实幂等键，重复 request_id 不得重复执行副作用。
+- 对客户端超时、断线、服务端超时和完成响应竞态增加浏览器/Server 协议测试。
+- 慢操作需要明确返回“仍在处理/结果待确认”，不得将本地 Promise 超时描述成服务端操作失败。
+
+**代码证据：** `server/web/app.js` 的 `sendBrowserWSControl`、`server/internal/app/agent_websocket.go` 的 `browserEventsRPCTimeout` 与 `runBrowserRPCWorker`。
+
 ## 4. Mihomo/DNS 策略核验基线
 
 当前 main 的两个 Agent 默认模板均满足：
@@ -260,6 +280,7 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 | AUDIT-ARCH-001 | Agent 主入口文件过大 | 维护性风险，非已确认缺陷 | 评估是否影响审计/测试，不做无必要重构 |
 | AUDIT-PROC-001 | Agent Mihomo 动态路由与配置 Apply 使用无超时的校验子进程，并持有全局配置锁；路由刷新 goroutine 未在会话退出时等待结束 | P1，已确认，未修复 | 为关键子进程和锁等待增加 deadline/cancel，等待 goroutine 退出并补挂起/重连测试 |
 | AUDIT-WS-001 | 长连接和慢 RPC 交互 | 需要更深入审计 | 检查读写协程、事件队列、锁顺序、断线清理和重连 |
+| AUDIT-WS-002 | Browser RPC 客户端 15 秒超时、服务端 30 秒超时；客户端超时不取消服务端 job | P2，已确认协议超时不一致，副作用范围待量化 | 对齐超时/取消语义并验证写操作幂等性和超时竞态 |
 | AUDIT-DB-001 | 数据库恢复事务/锁/清理 | 需要更深入审计 | 覆盖每个失败分支及并发恢复测试 |
 | AUDIT-UI-001 | 后台页面加载性能 | 尚未完成 | 追踪启动请求、WS RPC 数量、DOM/计算开销和慢接口 |
 | AUDIT-DNS-001 | 控制面与数据面 DNS/出口 | 静态路径已核对，现场未验收 | 保留运行时验收为未授权事项，不宣称生产故障已解决 |
