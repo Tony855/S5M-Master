@@ -200,7 +200,7 @@ func reconcilePendingPostgresRestoreCatalog(
 	states map[string]postgresRestoreDatabaseState,
 ) error {
 	target, targetExists := states[journal.TargetDatabase]
-	_, candidateExists := states[journal.CandidateDatabase]
+	candidate, candidateExists := states[journal.CandidateDatabase]
 	_, retainedExists := states[journal.RetainedDatabase]
 
 	activeConnections := func(database string) (int, error) {
@@ -271,6 +271,9 @@ func reconcilePendingPostgresRestoreCatalog(
 		if !target.allowConnections {
 			if err := enable(journal.TargetDatabase); err != nil { return err }
 		}
+		if !candidate.allowConnections {
+			if err := enable(journal.CandidateDatabase); err != nil { return err }
+		}
 		return verifyTargetAndRemoveJournal()
 	}
 
@@ -288,6 +291,9 @@ func reconcilePendingPostgresRestoreCatalog(
 		if err := ensureNoActive(journal.RetainedDatabase); err != nil { return err }
 		if err := rename(journal.RetainedDatabase, journal.TargetDatabase); err != nil { return err }
 		if err := enable(journal.TargetDatabase); err != nil { return err }
+		if !candidate.allowConnections {
+			if err := enable(journal.CandidateDatabase); err != nil { return err }
+		}
 		return verifyTargetAndRemoveJournal()
 	}
 
