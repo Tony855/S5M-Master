@@ -3,7 +3,6 @@ package app
 import (
 	"bytes"
 	"context"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/pem"
@@ -58,7 +57,7 @@ func TestMihomoDNSCoreIntegration(t *testing.T) {
 		defer socks.Close()
 
 		dnsPort := freePort(t, "udp")
-		proxyPort := freePort(t, "tcp")
+		proxyPort := socks.Addr().(*net.TCPAddr).Port
 		raw, err := buildConfigFromProxiesWithMode([]Proxy{{
 			Name: "test-egress", Type: "socks5", Server: "127.0.0.1",
 			Port: proxyPort, Enabled: true,
@@ -432,6 +431,3 @@ func startObservedSOCKS5(t *testing.T) (net.Listener, <-chan string) {
 	return listener, requests
 }
 
-// Keep the CA parser linked in this test file so CI fails at compile time if
-// the test certificate setup stops using the standard x509 trust primitives.
-var _ = x509.NewCertPool
