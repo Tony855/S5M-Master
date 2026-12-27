@@ -49,7 +49,7 @@ dns:
         - tls://223.5.5.5
         - tls://223.6.6.6
     nameserver:
-__DNS_NAMESERVERS__
+        - rcode://refused
     nameserver-policy:
         'geosite:cn':
             - https://dns.alidns.com/dns-query
@@ -174,9 +174,13 @@ func (a *App) BuildConfigForMachineContext(ctx context.Context, machineCode stri
 	if err != nil {
 		return "", fmt.Errorf("主控端 Bootstrap DNS 配置无效: %w", err)
 	}
-	yml, err = mihomodns.ApplyWithBootstrap(yml, hasProxy, strings.TrimSpace(machineCode) != "", bootstrapResolvers)
+	ordinaryResolvers, err := mihomodns.ParseDefaultNameserverResolvers(settings["mihomo_dns_nameservers"])
 	if err != nil {
-		return "", fmt.Errorf("应用 Mihomo 原生 DNS 策略失败: %w", err)
+		return "", fmt.Errorf("主控端普通 DNS 加密上游配置无效: %w", err)
+	}
+	yml, err = mihomodns.ApplyWithDNSSettings(yml, hasProxy, strings.TrimSpace(machineCode) != "", bootstrapResolvers, ordinaryResolvers)
+	if err != nil {
+		return "", fmt.Errorf("应用主控端 Mihomo DNS 策略失败: %w", err)
 	}
 	return yml, nil
 }
@@ -281,11 +285,13 @@ func (a *App) buildNodeConfigCandidateContext(ctx context.Context, machineCode s
 	if err != nil { return "", nil, fmt.Errorf("读取 Mihomo DNS 设置失败: %w", err) }
 	bootstrapResolvers, err := mihomodns.ParseBootstrapResolvers(settings["bootstrap_dns"])
 	if err != nil { return "", nil, fmt.Errorf("主控端 Bootstrap DNS 配置无效: %w", err) }
+	ordinaryResolvers, err := mihomodns.ParseDefaultNameserverResolvers(settings["mihomo_dns_nameservers"])
+	if err != nil { return "", nil, fmt.Errorf("主控端普通 DNS 加密上游配置无效: %w", err) }
 	var candidateDoc map[string]any
 	if err := yaml.Unmarshal([]byte(generated), &candidateDoc); err != nil { return "", nil, fmt.Errorf("解析合并后的节点候选失败: %w", err) }
 	proxyAvailable := false
 	if proxies, ok := candidateDoc["proxies"].([]any); ok { proxyAvailable = len(proxies) > 0 }
-	generated, err = mihomodns.ApplyWithBootstrap(generated, proxyAvailable, true, bootstrapResolvers)
+	generated, err = mihomodns.ApplyWithDNSSettings(generated, proxyAvailable, true, bootstrapResolvers, ordinaryResolvers)
 	if err != nil { return "", nil, fmt.Errorf("合并后重新应用 Mihomo DNS 策略失败: %w", err) }
 	generated, err = normalizeAgentProxyConfig(generated)
 	if err != nil { return "", nil, fmt.Errorf("校正节点候选配置失败: %w", err) }
@@ -635,17 +641,7 @@ func buildConfigFromProxiesWithMode(proxies []Proxy, machineCode, secret, routin
 	out = strings.Replace(out, "__PROXIES__", proxiesYAML, 1)
 	out = strings.Replace(out, "__PROXY_GROUPS__", proxyGroupsYAML, 1)
 	out = strings.Replace(out, "__RULES__", rulesYAML, 1)
-	// Ordinary public DoH upstreams are only enabled when an eligible PROXY
-	// egress exists. Keep first-boot/no-proxy configs fail-closed.
-	dnsNameserversYAML := "        - rcode://refused"
-	if len(outs) > 0 {
-		dnsNameserversYAML = strings.Join([]string{
-			"        - https://cloudflare-dns.com/dns-query",
-			"        - https://dns.google/dns-query",
-			"        - https://dns.quad9.net/dns-query",
-		}, "\n")
-	}
-	out = strings.Replace(out, "__DNS_NAMESERVERS__", dnsNameserversYAML, 1)
+	// Ordinary DNS upstreams are injected from Master settings after the node YAML merge.
 	return out, nil
 }
 
