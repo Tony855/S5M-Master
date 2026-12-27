@@ -2305,3 +2305,18 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 该问题属于升级版本时遗漏同步的测试断言及注释，不是 Mihomo v1.19.35 的 DNS/TUN 功能回归，也不是下载校验失败。现将 `server/internal/app/mihomo_dns_integration_test.go` 中版本断言与测试说明统一改为 v1.19.35；不修改生产 DNS 逻辑、不删除子测试、不放宽任何 DNS/TUN/PROXY 断言。
 - 修复提交后必须针对新的 PR head SHA 重新执行专项 Core DNS/TUN、Agent runtime、标准版与 RouterOS 镜像构建、Installer Validation、Server CI 和文档验证。旧 SHA 上的成功结果不得替代新 SHA 验收；如新一轮再次失败，只依据日志修复真实失败点。
 - PR #689 仍以 `dev` 为目标；待所有必需 CI 对最终同一 head SHA 全部通过后再合并。未合并 main、未推送镜像、未创建 Release、未部署 Agent、未操作真实设备。
+
+
+
+### 15.15.5 Mihomo v1.19.35 同一 SHA 全量 CI 通过并合并 dev（2026-12-27）
+
+- 最终验收 SHA：`fef6360b83c84207c8facd6f9591f9c794f11914`。以下五条 PR workflow 均针对该同一 SHA completed/success：
+  - Mihomo DNS Core integration：run `52107687578`，真实 Mihomo v1.19.35 五项 DNS/Core/TUN 子测试全部通过。
+  - S5M-Agent image validation：run `52107687577`，Agent source/lifecycle/Host Isolation contracts、标准版 AMD64/ARM64 构建、RouterOS AMD64/ARM64 构建全部通过；发布/推送相关 jobs 按 PR 事件正常 skipped。
+  - S5M-Server CI：run `52107687531`，PostgreSQL 17 全量测试、go vet、管理后台 JS syntax/contract checks、Server build 全部通过。
+  - Installer Validation：run `52107687544`，native Server installer、local PostgreSQL 17 runner、Agent runtime 三个 jobs 全部通过。
+  - Documentation validation：run `52107687672`，文档链接检查通过。
+- 首轮 v1.19.35 Core workflow 失败仅因测试版本断言仍为 v1.19.31；已在 `fef6360...` 修正为 v1.19.35，未修改生产 DNS 逻辑、未删除或放宽集成测试。最终同一 SHA 五条 workflow 全部成功。
+- PR #689 已于 2026-12-27 成功 squash 合并至 `dev`，合并提交 `4e4a528403980158bf7cf2dd810a3c671a761a5a`；合并后 GitHub PR 与 Branch API 均确认 merged=true 且 dev HEAD 等于该合并提交。
+- 合并后自动触发的 dev push workflows：Agent image validation run `52108240020`、Installer Validation run `52108240011`、S5M-Server CI run `52108240085`。本节更新时三条均 queued，必须继续跟进到 completed；不得用 PR CI 替代合并后 dev push CI。
+- 本次仅完成代码合并和 CI 镜像构建验证；不推送 GHCR、不创建 Release、不部署 Agent、不重启服务、不操作真实设备。未合并 main。
