@@ -187,57 +187,76 @@ func (r *TemplateProfileRepository) ListVersions(ctx context.Context, templateID
 }
 
 
- // Bind writes a template-sourced device binding while holding the profile row
- // lock. Delete/DeleteVersion take the same lock, so a binding cannot appear
- // after their in-transaction usage check.
- func (r *TemplateProfileRepository) Bind(ctx context.Context, machineCode, templateID string, version int, configSHA256 string) error {
-  tx, err := r.db.BeginTx(ctx, nil)
-  if err != nil { return fmt.Errorf("启动模板设备绑定事务失败: %w", err) }
-  defer tx.Rollback()
-  if err := r.BindTx(ctx, tx, machineCode, templateID, version, configSHA256); err != nil { return err }
-  if err := tx.Commit(); err != nil { return fmt.Errorf("提交模板设备绑定事务失败: %w", err) }
-  return nil
- }
+// Bind writes a template-sourced device binding while holding the profile row
+// lock. Delete/DeleteVersion take the same lock, so a binding cannot appear
+// after their in-transaction usage check.
+func (r *TemplateProfileRepository) Bind(ctx context.Context, machineCode, templateID string, version int, configSHA256 string) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("启动模板设备绑定事务失败: %w", err)
+	}
+	defer tx.Rollback()
+	if err := r.BindTx(ctx, tx, machineCode, templateID, version, configSHA256); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("提交模板设备绑定事务失败: %w", err)
+	}
+	return nil
+}
 
- // BindTx is the transaction-aware form used when node config and binding
- // must be committed atomically by a higher-level Apply operation.
- func (r *TemplateProfileRepository) BindTx(ctx context.Context, tx *sql.Tx, machineCode, templateID string, version int, configSHA256 string) error {
-  machineCode, templateID, configSHA256 = strings.TrimSpace(machineCode), strings.TrimSpace(templateID), strings.TrimSpace(configSHA256)
-  if machineCode == "" || len(machineCode) > 64 { return fmt.Errorf("Agent machine_code 无效") }
-  if templateID == "" || version < 1 { return fmt.Errorf("模板 ID 或版本号无效") }
-  decodedHash, err := hex.DecodeString(configSHA256)
-  if err != nil || len(decodedHash) != sha256.Size || configSHA256 != strings.ToLower(configSHA256) {
-   return fmt.Errorf("节点配置 SHA-256 无效")
-  }
-  var lockedID string
-  if err := tx.QueryRowContext(ctx, `
-   SELECT template_id FROM mihomo_template_profiles WHERE template_id=$1 FOR UPDATE
-  `, templateID).Scan(&lockedID); err != nil {
-   if errors.Is(err, sql.ErrNoRows) { return ErrTemplateProfileNotFound }
-   return fmt.Errorf("锁定 Mihomo 模板失败: %w", err)
-  }
-  var exists bool
-  if err := tx.QueryRowContext(ctx, `
-   SELECT EXISTS(SELECT 1 FROM mihomo_template_profile_versions WHERE template_id=$1 AND version=$2)
-  `, templateID, version).Scan(&exists); err != nil {
-   return fmt.Errorf("检查模板版本失败: %w", err)
-  }
-  if !exists { return ErrTemplateVersionNotFound }
-  if _, err := tx.ExecContext(ctx, `
-   INSERT INTO node_template_bindings
-    (machine_code, template_id, template_version, config_sha256, source, updated_at)
-   VALUES ($1,$2,$3,$4,'template',CURRENT_TIMESTAMP)
-   ON CONFLICT(machine_code) DO UPDATE SET
-    template_id=EXCLUDED.template_id,
-    template_version=EXCLUDED.template_version,
-    config_sha256=EXCLUDED.config_sha256,
-    source='template',
-    updated_at=EXCLUDED.updated_at
-  `, machineCode, templateID, version, configSHA256); err != nil {
-   return fmt.Errorf("保存模板设备绑定失败: %w", err)
-  }
-  return nil
- }
+// BindTx is the transaction-aware form used when node config and binding
+// must be committed atomically by a higher-level Apply operation.
+func (r *TemplateProfileRepository) BindTx(ctx context.Context, tx *sql.Tx, machineCode, templateID string, version int, configSHA256 string) error {
+	machineCode = strings.TrimSpace(machineCode)
+	templateID = strings.TrimSpace(templateID)
+	configSHA256 = strings.TrimSpace(configSHA256)
+	if machineCode == "" || len(machineCode) > 64 {
+		return fmt.Errorf("Agent machine_code 无效")
+	}
+	if templateID == "" || version < 1 {
+		return fmt.Errorf("模板 ID 或版本号无效")
+	}
+	decodedHash, err := hex.DecodeString(configSHA256)
+	if err != nil || len(decodedHash) != sha256.Size || configSHA256 != strings.ToLower(configSHA256) {
+		return fmt.Errorf("节点配置 SHA-256 无效")
+	}
+	var lockedID string
+	if err := tx.QueryRowContext(ctx, `
+		SELECT template_id FROM mihomo_template_profiles WHERE template_id=$1 FOR UPDATE
+	`, templateID).Scan(&lockedID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrTemplateProfileNotFound
+		}
+		return fmt.Errorf("锁定 Mihomo 模板失败: %w", err)
+	}
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM mihomo_template_profile_versions
+			WHERE template_id=$1 AND version=$2
+		)
+	`, templateID, version).Scan(&exists); err != nil {
+		return fmt.Errorf("检查模板版本失败: %w", err)
+	}
+	if !exists {
+		return ErrTemplateVersionNotFound
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO node_template_bindings
+			(machine_code, template_id, template_version, config_sha256, source, updated_at)
+		VALUES ($1,$2,$3,$4,'template',CURRENT_TIMESTAMP)
+		ON CONFLICT(machine_code) DO UPDATE SET
+			template_id=EXCLUDED.template_id,
+			template_version=EXCLUDED.template_version,
+			config_sha256=EXCLUDED.config_sha256,
+			source='template',
+			updated_at=EXCLUDED.updated_at
+	`, machineCode, templateID, version, configSHA256); err != nil {
+		return fmt.Errorf("保存模板设备绑定失败: %w", err)
+	}
+	return nil
+}
 
 func (r *TemplateProfileRepository) DeleteVersion(ctx context.Context, templateID string, version int) error {
 	templateID = strings.TrimSpace(templateID)

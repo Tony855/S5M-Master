@@ -97,35 +97,53 @@ func TestPostgresTemplateProfileRepositoryLifecycleAndConcurrentPublish(t *testi
 // TestPostgresTemplateProfileBindingSerializesWithDeletion verifies that
 // binding and historical-version deletion serialize on the same profile row.
 func TestPostgresTemplateProfileBindingSerializesWithDeletion(t *testing.T) {
- if os.Getenv("S5M_TEST_DATABASE_URL") == "" || os.Getenv("S5M_TEST_APP_DATABASE_URL") == "" {
-  t.Skip("template profile binding race test requires isolated PostgreSQL test credentials")
- }
- store, err := openTestStore(t, t.TempDir())
- if err != nil { t.Fatalf("open isolated PostgreSQL store: %v", err) }
- ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
- defer cancel()
- repo := store.TemplateProfiles()
- if err := repo.Create(ctx, postgresstore.TemplateProfile{TemplateID:"profile-binding-race",DisplayName:"绑定并发测试",PlatformScope:"any"}); err != nil {
-  t.Fatalf("create profile: %v", err)
- }
- if _, err := repo.Publish(ctx,"profile-binding-race","mixed-port: 7890\n","v1"); err != nil { t.Fatalf("publish v1: %v",err) }
- if _, err := repo.Publish(ctx,"profile-binding-race","mixed-port: 7891\n","v2"); err != nil { t.Fatalf("publish v2: %v",err) }
- configHash := fmt.Sprintf("%x",sha256.Sum256([]byte("device config")))
- start := make(chan struct{})
- bindDone := make(chan error,1)
- deleteDone := make(chan error,1)
- go func(){ <-start; bindDone <- repo.Bind(ctx,"profile-binding-race-agent","profile-binding-race",1,configHash) }()
- go func(){ <-start; deleteDone <- repo.DeleteVersion(ctx,"profile-binding-race",1) }()
- close(start)
- bindErr, deleteErr := <-bindDone, <-deleteDone
- switch {
- case bindErr == nil && errors.Is(deleteErr,postgresstore.ErrTemplateVersionInUse):
-  if _,err := store.db.ExecContext(ctx,"DELETE FROM node_template_bindings WHERE machine_code=?","profile-binding-race-agent"); err != nil { t.Fatalf("remove binding fixture: %v",err) }
- case errors.Is(bindErr,postgresstore.ErrTemplateVersionNotFound) && deleteErr == nil:
-  // Deletion acquired the profile lock first; the later binding correctly
-  // observed that the historical version no longer exists.
- default:
-  t.Fatalf("unexpected bind/delete race result: bind=%v delete=%v",bindErr,deleteErr)
- }
- if err := repo.Delete(ctx,"profile-binding-race"); err != nil { t.Fatalf("delete unbound profile: %v",err) }
+	if os.Getenv("S5M_TEST_DATABASE_URL") == "" || os.Getenv("S5M_TEST_APP_DATABASE_URL") == "" {
+		t.Skip("template profile binding race test requires isolated PostgreSQL test credentials")
+	}
+	store, err := openTestStore(t, t.TempDir())
+	if err != nil {
+		t.Fatalf("open isolated PostgreSQL store: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	repo := store.TemplateProfiles()
+	if err := repo.Create(ctx, postgresstore.TemplateProfile{
+		TemplateID: "profile-binding-race", DisplayName: "绑定并发测试", PlatformScope: "any",
+	}); err != nil {
+		t.Fatalf("create profile: %v", err)
+	}
+	if _, err := repo.Publish(ctx, "profile-binding-race", "mixed-port: 7890\\n", "v1"); err != nil {
+		t.Fatalf("publish v1: %v", err)
+	}
+	if _, err := repo.Publish(ctx, "profile-binding-race", "mixed-port: 7891\\n", "v2"); err != nil {
+		t.Fatalf("publish v2: %v", err)
+	}
+	configHash := fmt.Sprintf("%x", sha256.Sum256([]byte("device config")))
+	start := make(chan struct{})
+	bindDone := make(chan error, 1)
+	deleteDone := make(chan error, 1)
+	go func() {
+		<-start
+		bindDone <- repo.Bind(ctx, "profile-binding-race-agent", "profile-binding-race", 1, configHash)
+	}()
+	go func() {
+		<-start
+		deleteDone <- repo.DeleteVersion(ctx, "profile-binding-race", 1)
+	}()
+	close(start)
+	bindErr, deleteErr := <-bindDone, <-deleteDone
+	switch {
+	case bindErr == nil && errors.Is(deleteErr, postgresstore.ErrTemplateVersionInUse):
+		if _, err := store.db.ExecContext(ctx, "DELETE FROM node_template_bindings WHERE machine_code=?", "profile-binding-race-agent"); err != nil {
+			t.Fatalf("remove binding fixture: %v", err)
+		}
+	case errors.Is(bindErr, postgresstore.ErrTemplateVersionNotFound) && deleteErr == nil:
+		// Deletion acquired the profile lock first; the later binding correctly
+		// observed that the historical version no longer exists.
+	default:
+		t.Fatalf("unexpected bind/delete race result: bind=%v delete=%v", bindErr, deleteErr)
+	}
+	if err := repo.Delete(ctx, "profile-binding-race"); err != nil {
+		t.Fatalf("delete unbound profile: %v", err)
+	}
 }

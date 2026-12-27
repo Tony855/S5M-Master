@@ -1686,3 +1686,6 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 该锁与 Delete / DeleteVersion 使用相同 profile 行锁；绑定与删除的事务顺序因此可串行化：先绑定则删除看到绑定并拒绝，先删除则绑定发现 profile/version 不存在并拒绝。
 - 新增 PostgreSQL 集成测试覆盖 Store 入口、绑定与历史版本删除的并发竞争、解除绑定后的 profile 清理。测试依赖 CI 的隔离 PostgreSQL 凭据；必须以最新 head 的 PostgreSQL 17 Job 结果确认，不把测试代码提交视为测试已通过。
 - 本切片没有切换旧全局模板 handlers，没有将旧 Apply/rollback 接入新绑定方法，也没有开放批量 Apply；下一步需把 profile-aware 读写 API 与现有绑定写入点统一迁移，再进入 Apply V2。
+
+
+- 格式与最终并发断言修订：26e7c5deb69e4f84723aecf722bf075b6e8e3992 的绑定切片在 CI 启动前完成 gofmt 风格整理，并将测试改为真正并发启动 Bind 与 DeleteVersion；断言只允许两种串行化结果（绑定先成功且删除返回 ErrTemplateVersionInUse，或删除先成功且绑定返回 ErrTemplateVersionNotFound）。最终代码以紧随其后的修订提交为准。
