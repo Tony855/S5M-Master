@@ -1006,3 +1006,16 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - C：中间阶段子进程中断/重启测试；在无歧义恢复规则与 PG17 验证完成前继续 fail-closed。
 - D：真实浏览器 API/WS 瀑布、慢 SQL、首屏 JS/DOM 和移动/桌面性能实测。
 - E：依赖漏洞/可达性、工具链兼容、多架构构建及全仓剩余模块审计。
+
+
+### 3.59 Agent WebSocket 升级后待准入连接纳入取消生命周期
+
+- 提交 `8733bece4e8aeed42c0545361acb7523ca955df6`：Agent WebSocket 在 Upgrade 成功后立即登记到 pending-session 集合，再等待 per-Agent command lock；pending 阶段也使用独立 session context。
+- 服务 shutdown、数据库恢复关闭 WebSocket 时同时取消 active 与 pending 会话，避免“已 Upgrade、尚未取得命令锁/写入 active map”的连接漏出统一关闭流程。
+- Agent 授权撤销会按 machine code 取消并关闭对应 pending 会话；新连接成功替换旧连接时取消旧 active 会话。
+- 会话进入 active map 时在同一 agentWSMu 临界区内从 pending 集合移除，避免关闭/注册竞态；handler defer 统一取消 context 并清理 pending/active 注册。
+- 将既有生命周期测试改为验证 pending session 也会被 CloseWebSockets 取消。
+- 此项只保证 Master 主动触发的关闭/撤销/替换能覆盖 pending 会话；普通网络断线发生在同步阻塞处理期间，仍不能保证即时感知。忽略 context 的外部调用仍不可被 Go 安全强杀。
+
+**验证状态：**
+- 最新代码提交后尚待 Server CI、Race、Installer Validation 与 Browser Acceptance 对同一最终 SHA 完成；本轮没有本地 Go/PG17 执行结果。
