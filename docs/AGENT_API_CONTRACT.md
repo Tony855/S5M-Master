@@ -18,6 +18,7 @@ This document records the currently implemented controller/Agent contract and di
 - The server validates the Agent bearer token at handshake and revalidates authorization for each message. A newer connection supersedes an older connection for the same machine code.
 - The Agent UI reports the control plane as connected only after the Master has accepted, persisted, and acknowledged the first authenticated WebSocket heartbeat. A successful WebSocket upgrade or `welcome` frame alone is a pending connection, not an online state.
 - Application messages are versioned JSON envelopes with request/command IDs. The server stores command results before clearing pending work; duplicate ACKs for the same completed command are idempotent.
+- Telemetry frames are one-way stream messages and do not receive per-frame responses. Invalid telemetry is logged and discarded; it must never enqueue an unsolicited `error` frame that could be consumed as the response to a later heartbeat, config, or command exchange.
 - HTTP Mihomo API requests to `127.0.0.1:8088` are local core operations, not Agent-to-controller transport. Never expose that local API beyond loopback.
 
 
