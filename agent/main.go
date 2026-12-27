@@ -868,6 +868,12 @@ func commitRouteConfig(path string, candidate []byte, write func(string, []byte,
 }
 
 func refreshCentralRouteExclusions(centralURL string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), mihomoConfigApplyLockTimeout)
+	defer cancel()
+	return refreshCentralRouteExclusionsContext(ctx, centralURL)
+}
+
+func refreshCentralRouteExclusionsContext(ctx context.Context, centralURL string) (bool, error) {
 	path := mihomoConfigPath()
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -902,11 +908,9 @@ func refreshCentralRouteExclusions(centralURL string) (bool, error) {
 	if err := validationFile.Close(); err != nil {
 		return false, err
 	}
-	validationOutput, validationErr := exec.Command(
-		mihomoBinaryPath(), "-t", "-d", mihomoHome(), "-f", validationPath,
-	).CombinedOutput()
+	validationOutput, validationErr := validateMihomoConfigWithContext(ctx, mihomoBinaryPath(), validationPath)
 	if validationErr != nil {
-		return false, fmt.Errorf("主控直连排除配置未通过 Mihomo 校验: %s", safeMihomoValidationDiagnostic(validationOutput))
+		return false, fmt.Errorf("主控直连排除配置未通过 Mihomo 校验: %s: %w", safeMihomoValidationDiagnostic(validationOutput), validationErr)
 	}
 	tmp, err := os.CreateTemp(mihomoHome(), ".mihomo-route-*")
 	if err != nil {
@@ -946,9 +950,45 @@ func refreshCentralRouteExclusions(centralURL string) (bool, error) {
 // session and must never race a controller config apply or rollback.
 var mihomoConfigApplyMu sync.Mutex
 
+const mihomoConfigApplyLockTimeout = 90 * time.Second
+const mihomoConfigValidationTimeout = 45 * time.Second
+
+func lockMihomoConfigApply(ctx context.Context) (func(), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	lockCtx, cancel := context.WithTimeout(ctx, mihomoConfigApplyLockTimeout)
+	defer cancel()
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if mihomoConfigApplyMu.TryLock() {
+			if err := lockCtx.Err(); err != nil {
+				mihomoConfigApplyMu.Unlock()
+				return nil, err
+			}
+			return mihomoConfigApplyMu.Unlock, nil
+		}
+		select {
+		case <-lockCtx.Done():
+			return nil, lockCtx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
 func refreshAndApplyCentralRouteExclusions(centralURL string) error {
-	mihomoConfigApplyMu.Lock()
-	defer mihomoConfigApplyMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), mihomoConfigApplyLockTimeout)
+	defer cancel()
+	return refreshAndApplyCentralRouteExclusionsContext(ctx, centralURL)
+}
+
+func refreshAndApplyCentralRouteExclusionsContext(ctx context.Context, centralURL string) error {
+	unlock, err := lockMihomoConfigApply(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	// Route reconciliation must not invalidate a durable Apply request while
 	// its Master ACK is pending. Apply reservation uses the same mutex.
@@ -960,7 +1000,7 @@ func refreshAndApplyCentralRouteExclusions(centralURL string) error {
 		return nil
 	}
 
-	changed, err := refreshCentralRouteExclusions(centralURL)
+	changed, err := refreshCentralRouteExclusionsContext(ctx, centralURL)
 	if err != nil {
 		if changed {
 			return failStopRouteRefresh(fmt.Errorf("动态主控路由候选配置已写入，但状态记录提交失败: %w", err), lockAgentRuntimeLifecycle)
@@ -981,9 +1021,18 @@ func mergeConfig(agentYml []byte) (bool, error) {
 }
 
 func mergeConfigWithCentralURL(agentYml []byte, centralURL string) (bool, error) {
-	mihomoConfigApplyMu.Lock()
-	defer mihomoConfigApplyMu.Unlock()
-	return mergeConfigWithCentralURLLocked(agentYml, centralURL)
+	ctx, cancel := context.WithTimeout(context.Background(), mihomoConfigApplyLockTimeout)
+	defer cancel()
+	return mergeConfigWithCentralURLContext(ctx, agentYml, centralURL)
+}
+
+func mergeConfigWithCentralURLContext(ctx context.Context, agentYml []byte, centralURL string) (bool, error) {
+	unlock, err := lockMihomoConfigApply(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	return mergeConfigWithCentralURLLockedContext(ctx, agentYml, centralURL)
 }
 
 // mergeConfigWithCentralURLLocked applies the controller configuration while
@@ -991,6 +1040,12 @@ func mergeConfigWithCentralURL(agentYml []byte, centralURL string) (bool, error)
 // original serialization contract; coordinated transactions acquire both
 // configuration locks first and call this lock-held variant directly.
 func mergeConfigWithCentralURLLocked(agentYml []byte, centralURL string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), mihomoConfigValidationTimeout)
+	defer cancel()
+	return mergeConfigWithCentralURLLockedContext(ctx, agentYml, centralURL)
+}
+
+func mergeConfigWithCentralURLLockedContext(ctx context.Context, agentYml []byte, centralURL string) (bool, error) {
 	mainPath := mihomoConfigPath()
 	nextCfg, err := validateMihomoConfigYAML(agentYml)
 	if err != nil {
@@ -1048,7 +1103,7 @@ func mergeConfigWithCentralURLLocked(agentYml []byte, centralURL string) (bool, 
 	if err := atomicWriteFile(tmpPath, newNorm, 0600); err != nil {
 		return false, err
 	}
-	validationOutput, validationErr := exec.Command(mihomoBinaryPath(), "-t", "-d", mihomoHome(), "-f", tmpPath).CombinedOutput()
+	validationOutput, validationErr := validateMihomoConfigWithContext(ctx, mihomoBinaryPath(), tmpPath)
 	if validationErr != nil {
 		// Do not retry with GeoIP filtering disabled: that would validate a
 		// different policy from the one being committed and can hide a broken
@@ -1056,7 +1111,7 @@ func mergeConfigWithCentralURLLocked(agentYml []byte, centralURL string) (bool, 
 		// validation failures until the independent, integrity-checked MMDB
 		// bootstrap is available.
 		_ = os.Remove(tmpPath)
-		return false, fmt.Errorf("新配置未通过 Mihomo 校验：%s", safeMihomoValidationDiagnostic(validationOutput))
+		return false, fmt.Errorf("新配置未通过 Mihomo 校验：%s: %w", safeMihomoValidationDiagnostic(validationOutput), validationErr)
 	}
 	if err := atomicWriteFile(mainPath, newNorm, 0600); err != nil {
 		_ = os.Remove(tmpPath)
@@ -2249,13 +2304,13 @@ func updateMihomoKernel(cmd agentCommand) (result string, retErr error) {
 		return "", err
 	}
 	stage = "binary-self-test"
-	if _, err := exec.Command(newPath, "-v").CombinedOutput(); err != nil {
-		return "", fmt.Errorf("新内核自检失败（已隐藏底层路径详情）")
+	if _, err := runMihomoBinaryCommandWithTimeout(context.Background(), newPath, 10*time.Second, "-v"); err != nil {
+		return "", fmt.Errorf("新内核自检失败（已隐藏底层路径详情）: %w", err)
 	}
 	stage = "config-validation"
-	if _, err := exec.Command(newPath, "-t", "-d", mihomoHome(), "-f", configPath).CombinedOutput(); err != nil {
-		fmt.Printf("mihomo_update: failed command_id=%q stage=config-validation error=%q\n", cmd.ID, safeMihomoValidationDiagnostic([]byte(err.Error())))
-		return "", fmt.Errorf("新内核未通过当前配置校验（已隐藏底层路径详情）")
+	if output, err := validateMihomoConfigWithContext(context.Background(), newPath, configPath); err != nil {
+		fmt.Printf("mihomo_update: failed command_id=%q stage=config-validation error=%q\\n", cmd.ID, safeMihomoValidationDiagnostic(output))
+		return "", fmt.Errorf("新内核未通过当前配置校验（已隐藏底层路径详情）: %w", err)
 	}
 	fmt.Printf("mihomo_update: config validated command_id=%q\n", cmd.ID)
 	configData, err := os.ReadFile(configPath)
@@ -2345,9 +2400,32 @@ func restartMihomo(secret string) error {
 
 // validateMihomoConfigOnDisk runs Mihomo's own parser against the staged file
 // while the supervised data-plane process is stopped.
+var runMihomoBinaryCommandContext = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+	return exec.CommandContext(ctx, binary, args...).CombinedOutput()
+}
+
+func runMihomoBinaryCommandWithTimeout(ctx context.Context, binary string, timeout time.Duration, args ...string) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	commandCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	output, err := runMihomoBinaryCommandContext(commandCtx, binary, args...)
+	if commandCtx.Err() != nil {
+		return output, commandCtx.Err()
+	}
+	return output, err
+}
+
+func validateMihomoConfigWithContext(ctx context.Context, binary, configPath string) ([]byte, error) {
+	return runMihomoBinaryCommandWithTimeout(ctx, binary, mihomoConfigValidationTimeout, "-t", "-d", mihomoHome(), "-f", configPath)
+}
+
 func validateMihomoConfigOnDisk() error {
-	output, err := exec.Command(mihomoBinaryPath(), "-t", "-d", mihomoHome(), "-f", mihomoConfigPath()).CombinedOutput()
-	if err != nil { return fmt.Errorf("Mihomo 离线校验失败: %s", safeMihomoValidationDiagnostic(output)) }
+	output, err := validateMihomoConfigWithContext(context.Background(), mihomoBinaryPath(), mihomoConfigPath())
+	if err != nil {
+		return fmt.Errorf("Mihomo 离线校验失败: %s: %w", safeMihomoValidationDiagnostic(output), err)
+	}
 	return nil
 }
 
@@ -2831,14 +2909,23 @@ func runAgentRouteRefreshLoop(ctx context.Context, centralURL string, interval t
 		interval = 30 * time.Second
 	}
 	refresh := func() {
-		if err := refreshAndApplyCentralRouteExclusions(centralURL); err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := refreshAndApplyCentralRouteExclusionsContext(ctx, centralURL); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
 			setAgentRouteSyncError("主控直连路由更新失败: " + err.Error())
-			fmt.Printf("刷新主控直连排除地址失败: %s\n", safeMihomoValidationDiagnostic([]byte(err.Error())))
+			fmt.Printf("刷新主控直连排除地址失败: %s\\n", safeMihomoValidationDiagnostic([]byte(err.Error())))
 			return
 		}
 		setAgentRouteSyncError("")
 	}
 	refresh()
+	if ctx.Err() != nil {
+		return
+	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -2926,8 +3013,16 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 	// telemetry write has returned. Otherwise a reconnect teardown could
 	// delete the lock while a writer is waiting on it, allowing a second
 	// mutex to be created for the same live connection.
-	defer stopAndWaitAgentTelemetryPublisher(stopTelemetry, telemetryDone)
-	go runAgentRouteRefreshLoop(telemetryCtx, cfg.CentralURL, heartbeatInterval)
+	routeRefreshDone := make(chan struct{})
+	go func() {
+		defer close(routeRefreshDone)
+		runAgentRouteRefreshLoop(telemetryCtx, cfg.CentralURL, heartbeatInterval)
+	}()
+	defer func() {
+		stopTelemetry()
+		<-telemetryDone
+		<-routeRefreshDone
+	}()
 
 	for {
 		// 1. Status/heartbeat is WebSocket-only.
