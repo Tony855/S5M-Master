@@ -986,3 +986,23 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 断言启动检查仅清理完成态 journal，保留库仍存在，原正式库仍可用；该路径复用既有 PostgreSQL 17 集成测试环境（`S5M_TEST_DATABASE_URL` 与 `S5M_TEST_APP_DATABASE_URL`）。
 - 本测试只覆盖完成态 journal 清理窗口，不覆盖中间阶段进程中断，也不授权自动重命名/删除任何数据库。
 - 补充代码提交：`426d926e3bc28c2fe94492c0f4bca0754abad7fc`。后续台帐文档提交不改变测试逻辑；必须等待最终最新 SHA 的 Server CI 与 Installer Validation。
+
+
+### 3.58 PostgreSQL 中间恢复状态 fail-closed 集成测试与 Race CI 扩展
+
+**代码与 CI 变更：**
+- 提交 `d5fc89772d44934d5e54bcc2e81eca3159d8d077`：新增 PG17 集成测试，分别模拟 `original_connections_disabled`、`original_renamed`、`candidate_promoted` 三种中间目录状态。
+- 测试断言启动检查必须拒绝这些中间状态，目标/候选/保留数据库的存在状态保持不变，未完成 journal 保留；不会将“候选已提升但 Store 尚未确认重开”误判为完成。
+- 提交 `1a58462a284d72fa02878a7c60e1d37b82ace221`：Server CI 新增完整 PostgreSQL 17 Go 测试套件的 `go test -race -p 1 ./...` 步骤，覆盖同一测试服务下的并发访问与数据竞争检测。
+- Race CI 提交之后新增了中间状态集成测试；最终必须以包含该测试的最新 SHA 对应 CI 结果为准。
+
+**边界：**
+- 目前只允许对已验证的 `store_reopened` 完成态清理 journal；所有中间阶段仍 fail-closed。
+- 真实进程强制终止/重启矩阵尚未完成；不能将目录状态模拟测试称为完整子进程 crash/restart 验收。
+- Race 检测是新增 CI 验证，不代表真实管理后台性能基线已经完成。
+
+**当前未关闭事项：**
+- B：永久忽略 context 的浏览器 RPC handler 全局资源耗尽防护、Agent 普通网络断线与慢操作交互、全连接生命周期压力/soak。
+- C：中间阶段子进程中断/重启测试；在无歧义恢复规则与 PG17 验证完成前继续 fail-closed。
+- D：真实浏览器 API/WS 瀑布、慢 SQL、首屏 JS/DOM 和移动/桌面性能实测。
+- E：依赖漏洞/可达性、工具链兼容、多架构构建及全仓剩余模块审计。
