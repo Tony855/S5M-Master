@@ -45,7 +45,11 @@ func ParseDefaultNameserverResolvers(raw string) ([]string, error) {
 			return nil, fmt.Errorf("普通 DNS 上游[%d] 地址无效", i)
 		}
 		u, err := url.Parse(endpoint)
-		if err != nil || u == nil || (u.Scheme != "https" && u.Scheme != "tls" && u.Scheme != "quic") ||
+		if err != nil || u == nil {
+			return nil, fmt.Errorf("普通 DNS 上游[%d] 地址无效", i)
+		}
+		u.Scheme = strings.ToLower(u.Scheme)
+		if (u.Scheme != "https" && u.Scheme != "tls" && u.Scheme != "quic") ||
 			u.Host == "" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.Opaque != "" {
 			return nil, fmt.Errorf("普通 DNS 上游[%d] 必须是有效的 DoH/DoT/DoQ 加密地址，不能包含凭据或出口片段", i)
 		}
