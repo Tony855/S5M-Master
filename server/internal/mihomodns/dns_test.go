@@ -358,3 +358,46 @@ proxy-groups: []
 		t.Fatalf("no-proxy config leaked resolver endpoints:\n%s", got)
 	}
 }
+
+
+func TestApplyWithDNSSettingsAddsDirectRulesForConfiguredBootstrapIPs(t *testing.T) {
+	input := `dns:
+  nameserver: [rcode://refused]
+rules:
+  - MATCH,PROXY
+`
+	bootstrap, err := ParseBootstrapResolvers("tls://1.1.1.1
+tls://[2606:4700:4700::1111]:853")
+	if err != nil { t.Fatal(err) }
+	got, err := ApplyWithDNSSettings(input, true, true, bootstrap, DefaultNameserverResolvers())
+	if err != nil { t.Fatal(err) }
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(got), &doc); err != nil { t.Fatal(err) }
+	rules, ok := doc["rules"].([]any)
+	if !ok || len(rules) != 3 {
+		t.Fatalf("Bootstrap DNS direct rules missing: %#v", doc["rules"])
+	}
+	if rules[0] != "IP-CIDR,1.1.1.1/32,DIRECT,no-resolve" ||
+		rules[1] != "IP-CIDR,2606:4700:4700::1111/128,DIRECT,no-resolve" ||
+		rules[2] != "MATCH,PROXY" {
+		t.Fatalf("Bootstrap DNS route rules = %#v", rules)
+	}
+}
+
+func TestApplyWithDNSSettingsDoesNotDuplicateExistingBootstrapDirectRules(t *testing.T) {
+	input := `dns:
+  nameserver: [rcode://refused]
+rules:
+  - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve
+  - IP-CIDR,223.6.6.6/32,DIRECT,no-resolve
+  - MATCH,PROXY
+`
+	got, err := ApplyWithDNSSettings(input, true, true, DefaultBootstrapResolvers(), DefaultNameserverResolvers())
+	if err != nil { t.Fatal(err) }
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(got), &doc); err != nil { t.Fatal(err) }
+	rules := doc["rules"].([]any)
+	if len(rules) != 3 {
+		t.Fatalf("existing Bootstrap DNS rules were duplicated: %#v", rules)
+	}
+}
