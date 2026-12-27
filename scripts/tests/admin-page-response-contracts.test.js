@@ -134,7 +134,7 @@ const templateRoutes = [
   'POST /api/v1/mihomo/template/apply', 'POST /api/v1/mihomo/template/rollback'
 ];
 for (const route of templateRoutes) {
-  assert.ok(router.includes("'" + route + "'"), 'template API route must remain mounted: ' + route);
+  assert.ok(router.includes('"' + route + '"'), 'template API route must remain mounted: ' + route);
 }
 for (const rpcType of [
   'mihomo.template.get', 'mihomo.template.nodes.get', 'mihomo.template.validate',
