@@ -128,38 +128,51 @@ assert.match(source, /if \(page\.value === 'templates'\) loadMihomoTemplate\(\)/
   'reconnecting the browser WebSocket while on the template page must refresh its snapshots');
 
 const templateRoutes = [
-  'GET /api/v1/mihomo/template', 'PUT /api/v1/mihomo/template',
-  'POST /api/v1/mihomo/template/validate', 'POST /api/v1/mihomo/template/publish',
-  'DELETE /api/v1/mihomo/template/{version}', 'GET /api/v1/mihomo/template/nodes',
-  'POST /api/v1/mihomo/template/apply', 'POST /api/v1/mihomo/template/rollback'
+  'GET /api/v1/mihomo/templates',
+  'POST /api/v1/mihomo/templates',
+  'GET /api/v1/mihomo/templates/{templateID}',
+  'PUT /api/v1/mihomo/templates/{templateID}',
+  'PUT /api/v1/mihomo/templates/{templateID}/draft',
+  'POST /api/v1/mihomo/templates/{templateID}/publish',
+  'GET /api/v1/mihomo/templates/{templateID}/versions',
+  'GET /api/v1/mihomo/templates/{templateID}/nodes',
+  'POST /api/v1/mihomo/templates/{templateID}/apply-batch',
+  'DELETE /api/v1/mihomo/templates/{templateID}/versions/{version}',
+  'POST /api/v1/nodes/{code}/template/rollback'
 ];
 for (const route of templateRoutes) {
-  assert.ok(router.includes('"' + route + '"'), 'template API route must remain mounted: ' + route);
+  assert.ok(router.includes('"' + route + '"'), 'Profile REST route must remain mounted: ' + route);
 }
-for (const rpcType of [
-  'mihomo.template.get', 'mihomo.template.nodes.get', 'mihomo.template.validate',
-  'mihomo.template.save', 'mihomo.template.publish', 'mihomo.template.apply',
-  'mihomo.template.rollback', 'mihomo.template.delete'
-]) {
-  assert.ok(source.includes("type: '" + rpcType + "'"), 'template UI must call existing RPC ' + rpcType);
-  assert.ok(browserWS.includes('case "' + rpcType + '"'), 'browser WebSocket must dispatch existing template RPC ' + rpcType);
-}
-assert.match(source, /const loadMihomoTemplate = async \(\) => \{/,
+assert.doesNotMatch(source, /mihomo\\.template\\.(?:get|nodes\\.get|validate|save|publish|apply|rollback|delete)/,
+  'the template page must not call the retired Browser WebSocket template RPCs');
+assert.match(source, /const api = async function|async function api|async function api\\(/,
+  'template REST requests must use the authenticated API helper');
+assert.match(source, /const loadMihomoTemplate = async \\(\\) => \\{/,
   'template page must load draft, published versions and node bindings');
-assert.match(source, /const preserveLocalDraft = templateDraftYaml\.value !== templateSavedYaml\.value/,
-  'refreshing template metadata must detect local unsaved YAML edits');
-assert.match(source, /if \(!preserveLocalDraft\) templateDraftYaml\.value = templateData\.draft_yaml/,
-  'refreshing versions and node status must not discard unsaved local YAML edits');
+assert.match(source, /loadedTemplateID\\.value === selectedTemplateID\\.value && templateDraftYaml\\.value !== templateSavedYaml\\.value/,
+  'only the same selected template may preserve its unsaved local draft');
+assert.match(source, /api\\('\\/api\\/v1\\/mihomo\\/templates'\\)/,
+  'template list must be loaded from the Profile REST collection');
+assert.match(source, /encodedID \\+ '\\/versions'/,
+  'published versions must be loaded from the selected Profile REST resource');
+assert.match(source, /encodedID \\+ '\\/nodes'/,
+  'node bindings and runtime platforms must be loaded from the selected Profile REST resource');
+assert.match(source, /typeof profile\\.draft_yaml !== 'string' \\|\\| !Array\\.isArray\\(versions\\.versions\\) \\|\\| !Array\\.isArray\\(nodes\\.nodes\\)/,
+  'template profile, version and node REST responses must be shape-validated');
+assert.match(source, /templateProfiles\\.value = listData\\.templates/,
+  'the template selector must use the server-authoritative Profile list');
+assert.match(source, /runtime_platform === profile\\.platform_scope/,
+  'platform-scoped templates must filter nodes by the Profile nodes REST runtime platform');
+assert.match(source, /const publishMihomoTemplate = async \\(\\) => \\{[\\s\\S]*?\\/api\\/v1\\/mihomo\\/template\\/validate[\\s\\S]*?\\/draft[\\s\\S]*?\\/publish/,
+  'publishing must validate and save the exact draft before creating a new immutable version');
+assert.match(source, /const applyMihomoTemplateToNode = async \\(version\\) => \\{[\\s\\S]*?ElementPlus\\.ElMessageBox\\.confirm[\\s\\S]*?\\/apply-batch[\\s\\S]*?machine_codes: codes[\\s\\S]*?confirm: true/,
+  'batch Apply must require explicit confirmation and submit only the explicitly selected devices');
+assert.match(source, /templateBatchResults\\.value = Array\\.isArray\\(data\\.results\\) \\? data\\.results : \\[\\]/,
+  'the UI must retain the per-device batch Apply result list');
+assert.match(source, /const rollbackMihomoNodeTemplate = async \\(\\) => \\{[\\s\\S]*?ElementPlus\\.ElMessageBox\\.confirm[\\s\\S]*?\\/api\\/v1\\/nodes\\/['"] \\+ encodeURIComponent\\(code\\) \\+ '\\/template\\/rollback'/,
+  'rollback must require confirmation and use the node-scoped REST endpoint');
 assert.match(html, /@click="loadMihomoTemplate"[^>]*:disabled="templateBusy"/,
   'manual template refresh must not overlap template lifecycle writes');
-assert.match(source, /Array\.isArray\(templateData\.versions\)[\s\S]*Array\.isArray\(nodesData\.nodes\)/,
-  'template page must validate the shape of both API snapshots');
-assert.match(source, /const publishMihomoTemplate = async \(\) => \{[\s\S]*mihomo\.template\.validate[\s\S]*mihomo\.template\.save[\s\S]*mihomo\.template\.publish/,
-  'publishing must validate and save the exact draft before creating a version');
-assert.match(source, /const applyMihomoTemplateToNode = async \(version\) => \{[\s\S]*?ElementPlus\.ElMessageBox\.confirm/,
-  'template application must require explicit confirmation before replacing a node config');
-assert.match(source, /const rollbackMihomoNodeTemplate = async \(\) => \{[\s\S]*ElementPlus\.ElMessageBox\.confirm/,
-  'node template rollback must require explicit confirmation');
 assert.match(html, /page === 'templates'[\s\S]*Mihomo 模板管理[\s\S]*templateDraftYaml/,
   'template page must expose the YAML editor');
 assert.match(html, /validateMihomoTemplateDraft[\s\S]*saveMihomoTemplateDraft[\s\S]*publishMihomoTemplate/,

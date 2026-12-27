@@ -68,6 +68,20 @@ jobs:
         working-directory: server
         run: go vet ./...
 
+      - name: Set up Node.js for admin UI checks
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      - name: Check admin UI JavaScript syntax
+        run: node --check server/web/app.js
+
+      - name: Run admin UI contract tests
+        run: |
+          node scripts/tests/admin-page-response-contracts.test.js
+          node scripts/tests/admin-instance-proxy-mode-feedback.test.js
+          python3 scripts/tests/admin-ui-style-contract.test.py
+
       - name: Build S5M-Server
         working-directory: server
         env:
