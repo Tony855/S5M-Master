@@ -1664,3 +1664,14 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 本批修复后的静态契约与 Chromium 浏览器验收尚待最新 head CI 重新执行；不能将旧 head 失败或此前其他工作流成功结果当成本批验收通过。若新 head 浏览器验收继续失败，必须读取新日志再修复，不能降低 260px 桌面可读宽度或移动端全宽断言。
 - S5M-Server CI 的 PostgreSQL 17 测试此前在 Batch 25 已完成测试夹具连接清理修复，当前 head 的 S5M-Server CI 仍需确认最终状态；Installer Validation 的本轮失败发生在 CSS contract 步骤，后续安装器契约、ShellCheck、Go tests 等步骤被跳过，需以修复后的完整 CI 重新验证。
 - 真实后台加载慢、生产 API/SQL/WebSocket/反向代理链路性能仍未关闭；隔离 Chromium mock API/WS 测试仅验证前端响应式布局与交互，不构成生产性能结论。
+
+
+### 批量整改批次 27（2026-12-28，模板管理响应式契约与失败 CI 修复）
+
+- Batch 26 最新 head \`bd8a6469590d4035264f98defb4ad3ea064f292d\` 的 Admin Browser Acceptance 成功：https://github.com/Tony855/S5M-Master/actions/runs/52189813284；Installer Validation 失败：https://github.com/Tony855/S5M-Master/actions/runs/52189813234。失败日志定位到 \`scripts/tests/admin-ui-style-contract.test.py\` 的模板移动端主操作区断言。
+- 追查 \`server/web/app.css\` 后确认模板管理实际样式正确：桌面/平板 \`.template-action-row\` 为 flex 横向排列；\`@media(max-width:680px)\` 下为单列 grid，按钮全宽且最小高度 40px。失败原因是静态测试要求 CSS 规则精确等于 \`grid-template-columns:minmax(0,1fr)\`，但真实规则还包含合法的 \`gap:8px\`，导致误报；未发现需要改动视觉 CSS 的依据。
+- 修正静态契约为结构化正则，只要求移动端 action row 是单列 grid，不因附加合法声明（如 gap）失败；同时检查正则转义，避免 Python raw string 再次过度转义。提交：\`7a80bf111204996952eed433069cf0039a474718\`、\`9b0d1f094eabe85865060db0cabb919570e5225e\`。
+- 扩展 Chromium 浏览器验收：移动端/窄屏不只检查按钮可见，还检查模板主操作按钮宽度填满各自行；桌面/平板检查按钮保持 intrinsic width，不被拉伸为全宽。继续覆盖四主题和既有视口集合。提交：\`1d2db170fc383cba7577fff4d617f398d777b0ca\`。
+- 本批 CSS 未作无依据变更：桌面 flex 与移动单列 grid 已正确；新增验收把实际布局约束明确锁定。后续以最终台帐提交对应的新 HEAD CI 为准，当前所有本批相关 CI 仍待重新执行，不能预先标记通过。
+- Batch 26 最新 head 的 PostgreSQL 17 测试与 Agent runtime 子工作流已通过；S5M-Server CI 主工作流仍在运行，Multi-Architecture 仍在运行。详见 https://github.com/Tony855/S5M-Master/actions/runs/52189813297 和 https://github.com/Tony855/S5M-Master/actions/runs/52189813250。上述旧 head 状态不替代 Batch 27 最新 head 的重新验证。
+- 真实后台加载慢及生产 API/SQL/WebSocket/反向代理性能问题仍未关闭；本批浏览器测试为前端响应式验收，不构成生产性能结论。
