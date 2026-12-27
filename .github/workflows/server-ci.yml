@@ -66,6 +66,12 @@ jobs:
       - name: Run complete PostgreSQL 17 test suite
         run: bash scripts/lib/run-postgres-tests.sh "$GITHUB_WORKSPACE/server" 1 1 50
 
+      - name: Run complete PostgreSQL 17 test suite with the Go race detector
+        working-directory: server
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -p 1 ./...
+
       - name: Run go vet
         working-directory: server
         run: go vet ./...
