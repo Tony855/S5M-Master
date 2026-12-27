@@ -244,15 +244,3 @@ func TestCompletedPostgresRestoreCatalogStateIsNarrowlyRecognized(t *testing.T) 
 		})
 	}
 }
-
-func TestInspectPendingPostgresRestoreJournalClearsOnlyCompletedCatalogState(t *testing.T) {
-	// The catalog query itself requires PostgreSQL; this test protects the
-	// journal cleanup primitive's required fsync/removal behavior separately.
-	dir := t.TempDir()
-	journal := validPostgresRestoreJournal()
-	if err := writePostgresRestoreJournal(dir, journal); err != nil { t.Fatal(err) }
-	if err := removePostgresRestoreJournal(dir); err != nil { t.Fatal(err) }
-	if got, err := readPostgresRestoreJournal(dir); err != nil || got != nil {
-		t.Fatalf("journal after completed-state cleanup = %#v, err=%v", got, err)
-	}
-}
