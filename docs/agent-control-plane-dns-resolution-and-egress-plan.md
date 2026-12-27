@@ -2159,3 +2159,12 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 保留的关键词命中属于明确的负向测试断言、DNS 清理注释和 WebSocket 历史 telemetry 字段剔除逻辑，不会启动 SmartDNS。历史清理文档与 `00010_remove_master_smartdns_settings.sql` 仍必须保留。
 - 本项关闭的是生产 Go 源码与 Agent runtime/deploy 关键路径的定向扫描；迁移历史/文档中的 SmartDNS 记录是有意保留的历史证据，不纳入运行时残留。
 - 同 SHA `b8b9bf7...` 的 Server CI run `52100935387` 在本条记录时仍执行 PostgreSQL 17 全量测试；待其 PostgreSQL、Vet、前端检查、Build 全部通过后，才可关闭本批 Server 回归门槛。
+
+
+### 15.14.65 Batch E：WebSocket 稳定性回归覆盖复核（2026-12-27）
+
+- 复核现有自动化测试，不重复实现已有覆盖。浏览器 WebSocket 测试已覆盖：慢 RPC/数据库查询期间读循环仍能响应 Ping/Pong、并发只读 RPC、写请求作为并发读取屏障、断线时取消正在执行的 RPC 并丢弃排队任务、连接槽位上限、长连接多轮 heartbeat/Ping-Pong。
+- Agent WebSocket 测试已覆盖：心跳与状态持久化、旧连接被新连接取代、连接 generation 单调性、授权撤销后立即关闭、命令投递与 ACK、Master 重启/断线后的命令 ID 恢复。
+- Agent 命令锁测试已覆盖：同设备串行、不同设备并行、取消等待、锁条目回收、500 设备压力/突发锁测试；断线期间数据库等待超时后释放设备锁。
+- 上述测试均属于 Server PostgreSQL 全量测试套件，最终 SHA `b8b9bf7...` 对应 Server CI run `52100935387` 正在执行。当前只能确认测试覆盖存在，需等该 run 完整通过；真实浏览器跨网络长连接与反向代理超时/断线恢复实测仍未执行。
+- 未发现需要新增 WebSocket 功能或重复增加测试的证据；本批不堆叠新功能，继续优先完成现有全量 CI 和剩余实际交互验收。
