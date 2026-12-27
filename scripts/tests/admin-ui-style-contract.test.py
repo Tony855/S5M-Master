@@ -217,6 +217,18 @@ assert '.backup-actions>label.el-button:focus-within' in css, "restore picker la
 assert 'class="proxy-table-region" role="region" aria-label="代理节点列表" tabindex="0"' in html, "desktop proxy table needs a named keyboard-scrollable region"
 assert 'class="proxy-mobile-card" role="group" :aria-label="\'代理 \' + item.name"' in html, "mobile proxy cards need a named group role"
 assert '.proxy-table-region:focus-visible' in css, "desktop proxy table region needs a visible focus indicator"
+# The late-loaded theme owns proxy-card presentation; app.css keeps only the desktop hide state and shared row typography.
+assert '.proxy-mobile-card{display:none}' in css, "base proxy card rule must only own its desktop hidden state"
+assert '.proxy-mobile-row{font-size:13px}' in css, "base proxy row must retain shared typography without obsolete flex layout"
+assert '.proxy-mobile-card{display:none;background:' not in css, "base proxy card must not duplicate theme-owned presentation"
+assert '.proxy-mobile-row{display:flex;gap:10px;margin-bottom:9px;font-size:13px}' not in css, "obsolete flex-row spacing must not leak into mobile grid rows"
+assert '.proxy-mobile-label{color:var(--sub);width:78px;flex-shrink:0}' not in css, "obsolete fixed label width must not conflict with the mobile grid"
+assert '.proxy-mobile-value{color:var(--text);overflow-wrap:anywhere;flex:1}' not in css, "obsolete flex value sizing must not conflict with the mobile grid"
+assert '.proxy-mobile-card{margin:10px 0;padding:14px;border:1px solid var(--theme-border,var(--border))' in theme_css, "theme layer must own proxy card presentation"
+assert '.proxy-mobile-row{display:grid;grid-template-columns:minmax(88px, .38fr) minmax(0,1fr);gap:12px;padding:7px 0' in theme_css, "theme layer must own proxy row grid layout"
+assert '.proxy-mobile-label{color:var(--theme-sub,var(--sub));font-size:12px}' in theme_css, "theme layer must own mobile proxy label typography"
+assert '.proxy-mobile-value{min-width:0;color:var(--theme-text,var(--text));font-size:13px;overflow-wrap:anywhere}' in theme_css, "theme layer must own shrinkable mobile proxy values"
+
 
 # Static HTML attribute integrity: Vue :class bindings are allowed, duplicate plain class attributes are not.
 for tag in re.findall(r"<[^>]+>", html, re.DOTALL):
