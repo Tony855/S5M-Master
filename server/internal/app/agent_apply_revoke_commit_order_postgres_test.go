@@ -119,6 +119,26 @@ func TestPostgresAgentApplyAndRevokeCommitOrdersFailClosed(t *testing.T) {
 		if err := store.ReplaceProxyAgentBindingsBatchContext(ctx, []int64{proxy.ID}, []string{machine}); err != nil {
 			t.Fatal(err)
 		}
+		// Seed a prior acknowledged revoke that this Apply is allowed to clear.
+		// The concurrent proxy revocation below creates a newer pending event.
+		var agentID string
+		if err := store.db.QueryRowContext(ctx, "SELECT agent_id::text FROM agent_identities WHERE machine_code=?", machine).Scan(&agentID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.db.ExecContext(ctx, "UPDATE agent_identities SET authorization_revision=3 WHERE agent_id=?::uuid", agentID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.db.ExecContext(ctx, "INSERT INTO agent_authorization_revocation_state(agent_id,revoke_epoch) VALUES(?::uuid,1)", agentID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.db.ExecContext(ctx, `
+			INSERT INTO agent_authorization_revocation_outbox(
+				agent_id,machine_code,event_type,revoke_epoch,authorization_revision,
+				revoked_proxy_ids,delivery_state,acknowledged_at
+			) VALUES(?::uuid,?,'authorization_revoked',1,2,?::jsonb,'acknowledged',CURRENT_TIMESTAMP)
+		`, agentID, machine, fmt.Sprintf("[%d]", proxy.ID)); err != nil {
+			t.Fatal(err)
+		}
 		snapshot, err := store.PrepareAgentApplySnapshot(ctx, machine, "simultaneous-apply-revoke-request", "mixed-port: 7890\n")
 		if err != nil {
 			t.Fatal(err)
