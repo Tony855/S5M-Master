@@ -604,12 +604,12 @@
               <div><span class="section-hint">已授权节点</span><strong>{{ templateNodes.length }}</strong></div>
             </div>
             <div class="subsection-heading"><span>模板草稿</span><span class="section-hint">{{ templateDraftYaml === templateSavedYaml ? '草稿与服务器保存内容一致' : '存在未保存修改' }}</span></div>
-            <el-input class="mihomo-template-editor" aria-label="Mihomo 模板 YAML" v-model="templateDraftYaml" type="textarea" :rows="26" resize="vertical" spellcheck="false" />
+            <el-input class="mihomo-template-editor" aria-label="Mihomo 模板 YAML" v-model="templateDraftYaml" type="textarea" :rows="26" resize="vertical" spellcheck="false" :disabled="templateBusy || templateLoading" />
             <div v-if="templateValidation" class="template-validation-result" :class="templateValidation.ok ? 'is-success' : 'is-error'" role="status">
               {{ templateValidation.message }}
             </div>
             <div class="template-publish-controls">
-              <el-input v-model="templatePublishNote" maxlength="200" show-word-limit clearable placeholder="版本说明（可选）" aria-label="模板版本说明" />
+              <el-input v-model="templatePublishNote" :disabled="templateBusy" maxlength="200" show-word-limit clearable placeholder="版本说明（可选）" aria-label="模板版本说明" />
               <div class="template-action-row">
                 <el-button @click="validateMihomoTemplateDraft" :loading="templateBusy" :disabled="!templateDraftYaml.trim()">校验模板</el-button>
                 <el-button @click="saveMihomoTemplateDraft" :loading="templateBusy" :disabled="!templateDraftYaml.trim()">保存草稿</el-button>
@@ -641,7 +641,7 @@
         <section class="card-panel">
           <div class="card-title">节点模板状态与恢复</div>
           <div class="template-node-toolbar">
-            <el-select v-model="templateSelectedNode" filterable clearable placeholder="选择已授权 Agent 节点" aria-label="模板操作目标节点">
+            <el-select v-model="templateSelectedNode" :disabled="templateBusy" filterable clearable placeholder="选择已授权 Agent 节点" aria-label="模板操作目标节点">
               <el-option v-for="node in templateNodes" :key="node.machine_code" :label="node.machine_code" :value="node.machine_code" />
             </el-select>
             <el-button type="warning" plain :disabled="templateBusy || !templateSelectedNode" @click="rollbackMihomoNodeTemplate">恢复最近一次配置备份</el-button>
