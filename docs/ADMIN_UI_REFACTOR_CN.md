@@ -1508,3 +1508,62 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - [ ] 明确授权后的产品代码集中实施及最终回归。
 
 **本轮结论：上一轮阻塞 CI 已全部收敛为 3/3 success；最新 HEAD 的全量 Installer Validation 已排队并开始初始化，Server installer 与 PostgreSQL 17 Job 已启动，Agent Runtime 仍排队。CI 阻塞有所解除，但最新 SHA 尚未通过。剩余主要工作为最新 CI、浏览器实测、规模性能基线及等待明确授权的产品代码实施。**
+
+
+
+## 第二十五轮集中批次：Agent 实时事件查找性能修复（2026-12-27）
+
+### 已实施的产品代码修复
+
+针对此前架构审计中“实时事件按机器码反复线性扫描 Agent 全量列表”的高设备数性能风险，本轮已在 `server/web/app.js` 实施：
+
+- 新增基于当前 Agent 列表数组身份的 `WeakMap` 索引缓存，并按机器码建立索引。
+- 新增 `findAgentEntryIndex(machineCode)`，用于复用当前快照的机器码索引。
+- 将 Agent 心跳状态事件、遥测事件、命令结果/排队事件中的三处 `agentEntries.value.findIndex(...)` 替换为缓存索引查询。
+- 缓存以数组对象身份为边界：服务端列表快照、离线超时映射、授权撤销等路径替换数组后会自然建立新缓存；事件更新通过相同数组的原位行替换，机器码索引保持有效。
+- 不改变事件排序、状态时间戳、遥测节流、revision 防旧快照覆盖、WebSocket 请求/重连协议或 UI 展示行为。
+- 本轮仅优化 Agent 列表索引；overview 的 remote_nodes 数组更新路径仍存在独立线性查找，尚未改动，避免扩大本次变更范围。
+
+### 回归契约
+
+- 在 `scripts/tests/admin-page-response-contracts.test.js` 增加静态契约：
+  - 必须存在 WeakMap 快照索引缓存和查找函数。
+  - 三类高频事件必须调用统一缓存查找。
+  - 禁止上述事件路径恢复为直接对 Agent 全量数组执行线性 `findIndex`。
+- 已回读 GitHub 文件确认：
+  - `server/web/app.js`：Blob `4b472d7df13d31ae8c99986c29610a754bc000fa`。
+  - `scripts/tests/admin-page-response-contracts.test.js`：Blob `15e10ce840062a4cb57499b7449ff58829c9e287`。
+  - 三处事件查找均已替换，旧模式匹配数为 0。
+- 本轮还没有本地执行完整 Node/Python 测试或浏览器性能采样；必须等待 CI 结果，不能将静态回读当成测试通过，也不能声称已经测得性能提升百分比。
+
+### 提交与 CI
+
+- 产品代码提交：`9df21ab4268247b9cf60a4a538fef2f6cb491552`。
+- 测试契约提交、当前 dev HEAD：`a9e518150a7dbed7a1c8f290912311ab8734f469`。
+- 精确匹配当前 HEAD 的 CI：
+  - Installer Validation run `52118677267`：pending，尚未产生 Job 明细。
+  - S5M-Server CI run `52118677261`：pending，尚未产生 Job 明细。
+- 较早文档 SHA `5ed426a` 的 Installer Validation run `52118305466`：本轮复核时 Agent Runtime 与 PostgreSQL 17 runner 已 success，Native Server installer 仍在 Agent list handler benchmarks；此结果不代表本轮代码 SHA 已通过。
+- 当前 dev 与 main compare：ahead 37、behind 1；差异文件为两份台帐文档及本轮两份代码/测试文件。未合并 main、未发布、未部署或重启服务。
+
+### 剩余工作更新
+
+1. **P0 本轮代码 CI**：等待 `a9e5181` 精确 SHA 的 Installer Validation 与 S5M-Server CI；若失败，按具体失败步骤集中修复。
+2. **P1 overview 索引路径**：继续评估 `remote_nodes` 的心跳/遥测查找，但需先核对所有数组替换路径，确保缓存失效正确后再改。
+3. **P1 浏览器验证与性能实测**：浏览器上下文和后台测试登录态仍未恢复；尚未完成六页面/四主题/多视口、DOM/computed style、Performance trace，以及 30/100/500/1000 设备负载采样。
+4. **P1 CSS 级联裁定**：既有 87 项候选仍未取得真实 DOM/computed-style 证据，不据静态计数直接删规则。
+5. **P2 后续修复**：按架构风险分批处理，优先修复有代码证据且能写出回归契约的问题；不把尚未证实的 CSS 候选当作缺陷。
+
+### 状态清单
+
+- [x] 用户已明确要求依据台帐继续修复代码。
+- [x] Agent 心跳、遥测、命令事件三处全量列表线性查找已替换为快照索引缓存。
+- [x] 新增对应静态回归契约。
+- [x] 回读确认代码与测试文件、Blob SHA、当前分支提交。
+- [ ] 当前代码 HEAD `a9e5181` 的 Installer Validation 完成并通过。
+- [ ] 当前代码 HEAD `a9e5181` 的 S5M-Server CI 完成并通过。
+- [ ] overview remote_nodes 查找路径的安全索引优化评估。
+- [ ] 浏览器运行时与多设备规模性能基线。
+- [ ] CSS 87 项候选最终级联裁定及经证据支持的批量修复。
+
+**本轮结论：已首次从台帐跟踪阶段转入实际产品代码修复，完成 Agent 高频事件查找的快照索引优化，并加入回归契约。当前精确 SHA 的两条 CI 尚处 pending；没有本地完整测试或浏览器性能数据，因此暂不宣称修复验证通过或量化性能收益。**
