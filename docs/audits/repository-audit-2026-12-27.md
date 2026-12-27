@@ -363,3 +363,22 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 第一轮确认了当前 main 的 CI 基线通过，并初步核对了 Agent 控制面网络、WebSocket 资源边界、PostgreSQL 迁移/恢复和 DNS 默认模板。第二轮沿 Native 安装器到登录认证链路确认 AUDIT-AUTH-001：空密码会回落到公开固定管理员密码，且没有服务端强制首次改密门禁；沿 PostgreSQL 恢复失败路径确认 AUDIT-DB-002：部分回滚错误被丢弃，可能误报回滚成功；沿 Agent Mihomo 配置路径确认 AUDIT-PROC-001：无超时的配置校验子进程可能长期占用全局 Apply 锁，路由刷新 goroutine 也未被完整回收。三项均尚未修复；同时确认 JWT v5.2.1 的超长 token 内存放大路径可由未认证 Authorization header 触发，已在本 PR 升级 JWT 并增加 8 KiB 限制；认证/登录/健康检查的数据库调用也改为请求取消感知。另发现管理员凭据 helper 将带密码数据库 URI 放入 psql argv，以及 pgx/x-text 依赖公告的可达性和 Go 1.25 工具链兼容问题，仍待处理。全仓逐模块审计仍未完成，当前 CI 通过不能解释为安全验收。
 
 本报告是持续更新的审计台账，不是最终验收报告。
+
+
+### 3.21 管理后台浏览器验收覆盖扩展（已提交，最新 CI 待验证）
+
+为处理管理后台首屏慢、主题/响应式差异及页面初始化回归风险，新增独立 Chromium 验收工作流与隔离测试夹具：
+
+- 工作流：`.github/workflows/admin-browser-acceptance.yml`，Ubuntu 24.04、Node 22、Playwright 1.56.1、Chromium；测试静态 `server/web`，不连接生产 API/数据库/Agent。
+- 页面覆盖：系统概览、代理管理、节点设备管理、配置管理、Mihomo 模板、系统运维。
+- 组合覆盖：桌面/平板/手机三个视口 × light/dark/soft/ocean 四主题 × 六页面，目标 72 个页面状态。
+- 隔离流程：模拟登录 401 和成功登录、ticket REST、浏览器 WebSocket RPC；检查页面标题、主题属性、CSS 文件加载、横向溢出、页面错误和请求失败，并保存截图。
+- 该套件验证的是页面壳、页面导航和模拟 API/RPC 接口契约，不是完整业务 E2E，也不测真实数据库、真实 Agent 或生产网络。
+
+**运行记录：**
+- 首次登录页 smoke：提交 `fad1aaf9868eb8e2d5be49dbfe83613dd5ee2cfd`，run [52125795640](https://github.com/Tony855/S5M-Master/actions/runs/52125795640) success；只覆盖登录页，不能视为六页面验收。
+- 六页面测试中间提交 `23a734145eb3b5d75fceebfadbb51f5f2cc676d8`：浏览器 run [52127206500](https://github.com/Tony855/S5M-Master/actions/runs/52127206500) failure；Server CI run [52127206409](https://github.com/Tony855/S5M-Master/actions/runs/52127206409) success。失败日志显示 12 个视口/主题组合均在等待“实时通道已连接”时超时，六个页面检查未能开始。
+- 后续提交 `04fa4c22629fdf825392a750e012944e7038792b`：浏览器 run [52127229890](https://github.com/Tony855/S5M-Master/actions/runs/52127229890) 已完成并失败，日志仍显示相同 WebSocket 等待超时；Server CI run [52127229928](https://github.com/Tony855/S5M-Master/actions/runs/52127229928) 在最近一次查询时仍未完成。
+- 针对 URL 拦截匹配，将 WebSocket route matcher 从正则改为 Playwright URL glob；修复提交 `cfc31acaed9140979f060184e2d4634ab5c3747f`。该 SHA 的浏览器 run [52127714907](https://github.com/Tony855/S5M-Master/actions/runs/52127714907) 已启动，正在安装 Chromium；Server CI run [52127715025](https://github.com/Tony855/S5M-Master/actions/runs/52127715025) 最近一次查询仍为 pending。尚无该 SHA 的通过证据。
+
+**当前判断：** 浏览器验收基础设施和测试脚本已提交；六页面验收仍未通过。下一步以 `cfc31ac` 最新 head 的真实 CI 结果为准；若仍失败，读取新日志定位 WebSocket handler、ticket/认证或消息协议的具体差异，不再仅靠猜测调整 matcher。不得将旧 SHA 成功结果套用于新 SHA，不得将 mock 浏览器测试描述为真实 Agent/生产验收。
