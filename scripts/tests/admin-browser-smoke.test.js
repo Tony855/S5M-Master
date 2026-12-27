@@ -526,6 +526,8 @@ function rpcData(type) {
                   rowDirection: rowStyle.flexDirection,
                   rowGap: rowStyle.gap,
                   selectWidth: selectStyle.width,
+                  selectRectWidth: select.getBoundingClientRect().width,
+                  rowContentWidth: row.clientWidth - parseFloat(rowStyle.paddingLeft) - parseFloat(rowStyle.paddingRight),
                   selectMinWidth: selectStyle.minWidth,
                   selectDisplay: selectStyle.display,
                   selectTextAlign: selectStyle.textAlign
@@ -536,8 +538,8 @@ function rpcData(type) {
               if (viewport.width <= 680) {
                 assert.equal(templateNodeLayout.rowDirection, 'column',
                   viewport.name + '/' + theme + ': template node cards must stack on mobile');
-                assert.equal(templateNodeLayout.selectWidth, '100%',
-                  viewport.name + '/' + theme + ': mobile template node selector must fill the card width');
+                assert.ok(Math.abs(templateNodeLayout.selectRectWidth - templateNodeLayout.rowContentWidth) <= 1,
+                  viewport.name + '/' + theme + ': mobile template node selector must fill the card content width');
                 assert.equal(templateNodeLayout.selectMinWidth, '0px',
                   viewport.name + '/' + theme + ': mobile template selector must release the desktop minimum width');
                 assert.equal(templateNodeLayout.selectDisplay, 'grid',
