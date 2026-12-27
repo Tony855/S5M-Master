@@ -2210,49 +2210,48 @@ func updateMihomoKernel(cmd agentCommand) (result string, retErr error) {
 	// After an Agent crash between rename and restart/health-check, reconcile the
 	// runtime version before acknowledging the retried command.
 	stage = "check-current-version"
-	fmt.Printf("mihomo_update: checking current version command_id=%q\n", cmd.ID)
+	fmt.Printf("mihomo_update: checking current version command_id=%q\\n", cmd.ID)
 	if output, err := runMihomoBinaryCommandWithTimeout(context.Background(), binaryPath, 10*time.Second, "-v"); err == nil {
-	versionPattern := regexp.MustCompile(`\bv` + regexp.QuoteMeta(strings.TrimPrefix(cmd.Version, "v")) + `\b`)
-	if versionPattern.Match(output) {
-		configData, readErr := os.ReadFile(configPath)
-		if readErr != nil {
-			return "", fmt.Errorf("读取 Mihomo 配置以恢复升级状态失败: %w", readErr)
+		versionPattern := regexp.MustCompile(`\\bv` + regexp.QuoteMeta(strings.TrimPrefix(cmd.Version, "v")) + `\\b`)
+		if versionPattern.Match(output) {
+			configData, readErr := os.ReadFile(configPath)
+			if readErr != nil {
+				return "", fmt.Errorf("读取 Mihomo 配置以恢复升级状态失败: %w", readErr)
+			}
+			var config map[string]any
+			if parseErr := yaml.Unmarshal(configData, &config); parseErr != nil {
+				return "", fmt.Errorf("解析 Mihomo 配置以恢复升级状态失败: %w", parseErr)
+			}
+			secret, _ := config["secret"].(string)
+			if strings.TrimSpace(secret) == "" {
+				return "", fmt.Errorf("当前配置没有 Mihomo API secret，拒绝确认升级成功")
+			}
+			stage = "recover-runtime-version"
+			expectedVersion := strings.TrimPrefix(cmd.Version, "v")
+			recoveryErr := ensureMihomoRuntimeVersion(
+				func() error { return waitForMihomoVersion(secret, expectedVersion, 0) },
+				func() error { return restartMihomo(secret) },
+				func() error { return waitForMihomoVersion(secret, expectedVersion, 30*time.Second) },
+			)
+			if recoveryErr != nil {
+				return "", fmt.Errorf("磁盘内核已是目标版本，但运行态恢复/验证失败: %w", recoveryErr)
+			}
+			fmt.Printf("mihomo_update: recovered command_id=%q reason=runtime-version-verified duration_ms=%d\\n", cmd.ID, time.Since(started).Milliseconds())
+			return "Mihomo 磁盘和运行态均已确认目标版本 " + cmd.Version + "，升级重试已恢复", nil
 		}
-		var config map[string]any
-		if parseErr := yaml.Unmarshal(configData, &config); parseErr != nil {
-			return "", fmt.Errorf("解析 Mihomo 配置以恢复升级状态失败: %w", parseErr)
-		}
-		secret, _ := config["secret"].(string)
-		if strings.TrimSpace(secret) == "" {
-			return "", fmt.Errorf("当前配置没有 Mihomo API secret，拒绝确认升级成功")
-		}
-		stage = "recover-runtime-version"
-		expectedVersion := strings.TrimPrefix(cmd.Version, "v")
-		recoveryErr := ensureMihomoRuntimeVersion(
-			func() error { return waitForMihomoVersion(secret, expectedVersion, 0) },
-			func() error { return restartMihomo(secret) },
-			func() error { return waitForMihomoVersion(secret, expectedVersion, 30*time.Second) },
-		)
-		if recoveryErr != nil {
-			return "", fmt.Errorf("磁盘内核已是目标版本，但运行态恢复/验证失败: %w", recoveryErr)
-		}
-		fmt.Printf("mihomo_update: recovered command_id=%q reason=runtime-version-verified duration_ms=%d\n", cmd.ID, time.Since(started).Milliseconds())
-		return "Mihomo 磁盘和运行态均已确认目标版本 " + cmd.Version + "，升级重试已恢复", nil
-	}
+	} else if errors.Is(err, context.DeadlineExceeded) {
+		return "", fmt.Errorf("读取当前 Mihomo 版本超时，拒绝继续升级")
 	}
 	asset := ""
 	switch runtime.GOARCH {
 	case "amd64":
-	asset = "mihomo-linux-amd64-compatible-" + cmd.Version + ".gz"
+		asset = "mihomo-linux-amd64-compatible-" + cmd.Version + ".gz"
 	case "arm64":
-	asset = "mihomo-linux-arm64-" + cmd.Version + ".gz"
+		asset = "mihomo-linux-arm64-" + cmd.Version + ".gz"
 	default:
-	return "", fmt.Errorf("当前架构 %s 暂不支持自动更新", runtime.GOARCH)
+		return "", fmt.Errorf("当前架构 %s 暂不支持自动更新", runtime.GOARCH)
 	}
 	url := "https://github.com/MetaCubeX/mihomo/releases/download/" + cmd.Version + "/" + asset
-	} else if errors.Is(err, context.DeadlineExceeded) {
-		return "", fmt.Errorf("读取当前 Mihomo 版本超时，拒绝继续升级")
-	}
 	stage = "download"
 	fmt.Printf("mihomo_update: downloading command_id=%q asset=%q\n", cmd.ID, asset)
 	request, err := http.NewRequest(http.MethodGet, url, nil)
