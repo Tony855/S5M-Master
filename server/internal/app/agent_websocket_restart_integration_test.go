@@ -26,7 +26,7 @@ func TestAgentCommandSurvivesMasterRestartAndWebSocketDisconnect(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "master-restart.db")
 	jwtKey := []byte("restart-ws-test-signing-key")
 
-	store, err := OpenStore(dbPath)
+	store, err := openTestStore(t, dbPath)
 	if err != nil {
 		t.Fatalf("open initial store: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestAgentCommandSurvivesMasterRestartAndWebSocketDisconnect(t *testing.T) {
 
 	openServer := func(t *testing.T) (*App, *httptest.Server, *websocket.Conn) {
 		t.Helper()
-		restartedStore, openErr := OpenStore(dbPath)
+		restartedStore, openErr := openTestStore(t, dbPath)
 		if openErr != nil {
 			t.Fatalf("reopen Master store: %v", openErr)
 		}
