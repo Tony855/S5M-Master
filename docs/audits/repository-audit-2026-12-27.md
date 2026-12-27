@@ -558,3 +558,33 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 当前代码中安装器会生成随机初始密码这一点不能替代用户明确要求的首次登录强制改密；不能以“密码随机”或“用户可以主动改密”为由关闭本项。
 - 本次最新前置代码 SHA `f9bfbe09614b4b01a944547e8e871b6e842b8d75` 的 Installer Validation run `52135023863` 已全部成功（原生安装器、PostgreSQL 17 测试、Agent Runtime 三个 jobs success）；同 SHA 的 Agent 构建验证 run `52135023871` success；断线取消测试代码 SHA `a6cd2819baa304cdb918967156013b3402fcc85f` 的 S5M-Server CI run `52135000538` 和 Installer Validation run `52135000691` 均 success。以上仅验证对应旧 SHA，不包含本条文档更新，也不代表首次改密功能已实现。
 - 本条仅记录复核结论与用户确认的存量账号策略；没有改变业务代码、没有部署、没有发布镜像、没有合并 main。
+
+
+### 3.37 统一批量跟进状态校正（2026-12-27）
+
+**当前基线与 CI：**
+- 当前 dev HEAD：`8178c8e6f0b8223612edf9dc500fed5c2e12ed85`。
+- Installer Validation run `52135942036` 已完成，原生安装器、Agent Runtime、PostgreSQL 17 三个 job 全部 success。
+- Agent 构建验证 run `52135942059` 已完成，Agent 源码/生命周期/host-isolation、Standard Image、RouterOS Image 三个验证 job 全部 success。
+- 镜像 Stage、Promote、Release 与离线归档任务均 skipped；没有发布镜像或 Release。
+- 上述结果只验证当前 HEAD 的既有代码，不代表本台帐中尚未实现的功能已经完成。
+
+**存量管理员首次改密策略纠正：**
+- 用户已明确确认：仅新初始化的管理员首次登录必须修改密码；本功能上线前已存在的管理员账号不得被统一标记为强制改密。
+- 因此 3.36 中“仍需明确存量策略”的描述作废。迁移必须使用 `NOT NULL DEFAULT false` 保持所有既有用户原状；仅新初始化管理员创建路径显式设置 `must_change_password=true`。不得在迁移中批量更新存量管理员。
+- P1 首次登录改密功能仍未实现。必须在同一完整批次中处理 schema/domain/store、初始化管理员、受限登录会话、REST middleware、WebSocket Ticket、既有 WebSocket RPC、前端强制改密流程和集成回归测试；密码更新、清除标志与 auth_version 递增必须原子完成。
+- 现有密码修改流程通过 Browser WebSocket RPC 调用 REST handler，因此不能只保护登录后的 HTTP 路由；已建立的 WebSocket 连接在每次 RPC 执行前也必须重新验证首次改密状态。
+
+**当前剩余工作分组（不重复已完成项）：**
+1. P1 首次登录改密全链路实现及绕过测试。
+2. WebSocket 剩余生命周期：永久阻塞 handler 资源隔离/熔断、服务 shutdown、前序读取屏障过期、非幂等写请求结果确认与重试语义、竞态/race 覆盖。
+3. PostgreSQL restore 完整流程逐阶段故障注入、数据库重命名/连接切换失败组合、进程重启恢复和 PostgreSQL 17 端到端验证；保留已有 rollback helper，不重复实现。
+4. 管理后台真实浏览器性能基线：首屏请求瀑布、API/RPC 次数和延迟、慢 SQL、DOM/JS 渲染、移动端指标。既有 72 状态 mock 浏览器验收不等同真实后端性能验收。
+5. 依赖可达漏洞、Go 工具链兼容性、多架构构建、并发/race 和剩余模块级审计。
+6. 对每个完整代码批次，以最终同一 SHA 的测试与 CI 结果验收；不跨 SHA 借用成功结果。
+
+**执行约束：**
+- 仅限 `Tony855/S5M-Master` 的 `dev` 分支；不主动合并 main。
+- 不部署、不发布镜像/Release、不操作真实 Agent。
+- 当前 dev 相对 main：ahead 115 / behind 1，状态 diverged；PR 0。
+- 本节为台帐与状态纠正，不代表以上业务缺陷已修复。
