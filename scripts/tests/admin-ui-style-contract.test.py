@@ -123,6 +123,16 @@ assert '@media(max-width:600px)' in css and '.backup-actions{display:grid!import
 assert '.system-log-viewer:focus-visible' in css, "system log viewer needs a visible keyboard focus state"
 
 
+# Repeated static inline styles are represented by shared semantic classes.
+assert html.count('class="admin-retry-action"') == 5, "retry action spacing should use one shared class"
+assert html.count('class="proxy-field-full-width"') == 4, "proxy editor full-width controls should use a shared class"
+assert html.count('class="node-config-load-state"') == 2, "node config loading/error states should use a shared class"
+assert html.count('class="node-config-spaced"') == 2, "node config explanatory sections should use a shared class"
+assert ".admin-retry-action{margin-top:10px}" in css, "shared retry spacing class is missing"
+assert ".proxy-field-full-width{width:100%}" in css, "shared proxy control width class is missing"
+assert ".node-config-load-state{margin:10px 0}" in css, "shared node config state spacing class is missing"
+assert ".node-config-spaced{margin-top:10px}" in css, "shared node config spacing class is missing"
+
 # Reduced-motion and workspace sizing contracts remain explicit.
 assert len(re.findall(r"@media\s*\(prefers-reduced-motion:\s*reduce\)", css)) == 1, "app reduced-motion rules should remain consolidated"
 assert len(re.findall(r"@media\s*\(prefers-reduced-motion:\s*reduce\)", theme_css)) == 1, "theme reduced-motion rules should be consolidated"
