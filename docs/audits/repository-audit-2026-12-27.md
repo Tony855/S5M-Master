@@ -1172,3 +1172,12 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 发布边界：Agent 镜像 PR 工作流仍只执行验证与 no-push 构建；正式发布仍仅保留 workflow_dispatch 显式入口，并继续由既有发布保护检查限制正式发布分支。S5M-Server 镜像仍由手动 workflow_dispatch 控制；Server source release 仍仅由 `s5m-server-v*` 标签触发。
 - 预期效果：普通 dev 提交不再单独启动上述 push 工作流；PR synchronize 事件负责执行匹配路径的验证，减少重复执行。未取消已启动的历史运行；当前 GitHub 连接没有取消 workflow run 的写入接口。
 - 验证状态：工作流 YAML 触发段已回读检查；需以本次最新 SHA 对应的 PR workflow runs 作为最终验证证据。未合并 main、未部署、未发布镜像。
+
+
+## 3.72 Server CI 依赖整理门禁失败及修复（2026-12-28）
+
+- 验证依据：工作流 [S5M-Server CI](https://github.com/Tony855/S5M-Master/actions/runs/52162691177) 在 `go mod tidy -diff` 阶段失败，后续 PostgreSQL 17 全量测试、Race、govulncheck、vet、管理端检查和构建均被跳过。该运行不能计为 Server CI 通过。
+- 根因：CI 的 Go 1.27.5 工具链重新整理模块图时，发现 `server/go.mod` 保留了不再需要的间接依赖 `golang.org/x/net v0.56.0`、`golang.org/x/sys v0.47.0`、`golang.org/x/term v0.45.0`；`server/go.sum` 也保留相应旧校验记录、`golang.org/x/crypto v0.31.0/go.mod` 和 `golang.org/x/text v0.40.0` 旧记录。
+- 修复：提交 `b7908c4e80020605fb3170bb68e136c071aab5ce` 从 go.mod 移除上述三项过期间接依赖；提交 `83fe315a05098e8ecd714fa52874dc4d3571699a` 清理对应旧 go.sum 记录。没有删除 `go mod tidy -diff` 门禁，没有更改直接依赖版本，也没有跳过安全检查。
+- 验证状态：修复已提交到 dev，等待最新 SHA 的 Server CI 重新执行。当前环境无法直接在本地联网执行 Go 模块下载，因此以 GitHub Actions 中的 Go 1.27.5 `go mod tidy -diff` 结果作为最终一致性验证；未通过之前不标记完成。
+- 安全边界：PR #691 保持 Draft；不合并 main、不部署、不发布镜像。
