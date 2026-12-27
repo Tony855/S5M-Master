@@ -725,7 +725,7 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - Installer Validation run `52113538787` 已结束，三个 Job（Agent runtime、PostgreSQL 17 test runner、native Server installer）全部 success。该运行对应较早提交 `f1a01d9f9b33948b49da54bb54f709ee347668f6`，不能代替本轮最新 docs SHA 的验证。
 - 选择器完整性校正提交 `2696b14ea5eb8a6cade75f7a9cba63e0c2557911` 对应的 Installer Validation run `52114242589` 当前为 pending，尚未返回 Job 列表/结论；随后仅更新台帐的 `9fa0eab` 未发现对应新 Workflow。跟进时应以 `52114242589` 最终状态为准。
 - 已尝试读取连接浏览器标签，但当前会话缺少 originating browser context（需在已连接扩展的浏览器上下文中打开 ChatGPT）；因此没有可用的管理后台登录态页面，无法采集 computed style、首屏网络瀑布图、Performance trace 或多视口实测。该项记为环境阻塞，不记为完成。
-- dev 相对 main：ahead 16、behind 1；与 main 的文件差异仍只有两个台帐文档：`docs/ADMIN_UI_REFACTOR_CN.md` 与 `docs/agent-control-plane-dns-resolution-and-egress-plan.md`。本轮未触碰产品代码，未合并 main。
+- dev 与 main 当前仍为分叉状态；与 main 的文件差异仍只有两个台帐文档：`docs/ADMIN_UI_REFACTOR_CN.md` 与 `docs/agent-control-plane-dns-resolution-and-egress-plan.md`。本轮未触碰产品代码，未合并 main。
 
 ### 最新剩余工作排序
 1. P0：取得连接浏览器上下文和管理后台测试登录态，执行多视口、滚动、computed-style、网络瀑布图与 Performance trace。
