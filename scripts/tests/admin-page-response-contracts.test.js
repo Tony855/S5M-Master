@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const source = fs.readFileSync('server/web/app.js', 'utf8');
 const html = fs.readFileSync('server/web/index.html', 'utf8');
 const css = fs.readFileSync('server/web/admin-theme.css', 'utf8');
+const appCss = fs.readFileSync('server/web/app.css', 'utf8');
 
 const browserSocketStart = source.indexOf('socket.onmessage = (event) => {');
 const browserSocketEnd = source.indexOf('\n        };', browserSocketStart);
@@ -137,7 +138,7 @@ assert.match(source, /Array\.isArray\(templateData\.versions\).*Array\.isArray\(
   'template page must validate the shape of both API snapshots');
 assert.match(source, /const publishMihomoTemplate = async \(\) => \{[\s\S]*mihomo\.template\.validate[\s\S]*mihomo\.template\.save[\s\S]*mihomo\.template\.publish/,
   'publishing must validate and save the exact draft before creating a version');
-assert.match(source, /const applyMihomoTemplateToNode = async \(version\) => \{[\s\S]*window|ElementPlus\.ElMessageBox\.confirm/,
+assert.match(source, /const applyMihomoTemplateToNode = async \(version\) => \{[\s\S]*?ElementPlus\.ElMessageBox\.confirm/,
   'template application must require explicit confirmation before replacing a node config');
 assert.match(source, /const rollbackMihomoNodeTemplate = async \(\) => \{[\s\S]*ElementPlus\.ElMessageBox\.confirm/,
   'node template rollback must require explicit confirmation');
@@ -149,7 +150,7 @@ assert.match(html, /templateVersions[\s\S]*applyMihomoTemplateToNode[\s\S]*delet
   'published template versions must expose apply and protected delete actions');
 assert.match(html, /templateNodes[\s\S]*rollbackMihomoNodeTemplate/,
   'node template status must expose explicit rollback');
-assert.match(css, /\.mihomo-template-workspace[\s\S]*@media\(max-width:680px\)/,
+assert.match(appCss, /\.mihomo-template-workspace[\s\S]*@media\(max-width:680px\)/,
   'template management layout must include a mobile responsive layout');
 
 console.log('PASS admin page response contract regression tests');
