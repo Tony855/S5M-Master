@@ -1575,3 +1575,17 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 已修正 `server/internal/app/postgres_db_test.go`：期望迁移数更新为 19；并发迁移测试新增对 `mihomo_template_profiles`、`mihomo_template_profile_versions` 两张表及 `node_template_bindings.template_id` 列的存在性断言，避免只改数量却漏测新迁移结构。
 - 修复提交：`0b4f225e5aabdfd5966c57d539c596c83cc9778d`。本修复尚未通过新 head CI 验证；等待相同新 head 的 PostgreSQL 17 与 Native Installer 检查结果。日志中 `node_template_bindings` / `node_configs` 不存在的记录来自 fail-closed 测试夹具主动删除表后的预期路径，未出现独立 `--- FAIL` 断言，当前不作为额外失败根因。
 - Batch B 仍按用户决定跳过；真实 Mihomo Core DNS 集成行为未验证。没有发布镜像、部署或对真实 Agent 执行 Apply。
+
+
+### 15.14.16 Batch D 多模板 API 接线与 Apply 生命周期复审（2026-12-27）
+
+- 复核分支 `plan/agent-control-plane-dns-isolation` 的当前源码：迁移 `00019_mihomo_template_profiles.sql` 已建立 profile 与 profile-version 表，并把旧 template 来源绑定映射到 `default`；但应用层尚未切换到新模型。
+- `server/internal/app/template.go` 的读取、保存草稿、发布、删除版本仍读写全局 settings（`mihomo_template_draft`、`mihomo_template_current_version`）及旧表 `mihomo_template_versions`；节点状态、版本删除检查、Apply 和 rollback 仍按全局 version 查询，没有按 `template_id` 隔离版本号。
+- `server/internal/app/router.go` 目前只注册旧的单模板 GET/PUT/validate/publish/delete/nodes/apply/rollback 路由；尚无 profile 列表/创建/更新/删除、按 profile 读写 draft/publish、兼容设备筛选或批量 Apply API。
+- 当前 Apply handler 仍只接受单个 `machine_code`，读取旧全局版本表；事务中失效旧 pending snapshot、直接写入 `node_configs` 和 `node_template_bindings`，提交后返回 Agent 下次拉取。没有创建 Apply V2 Generation，也没有经过 ACK、Activation、failed receipt、Locked 状态和失败补偿的完整生命周期。rollback 同样直接写回节点配置并失效 pending snapshot。
+- 新增的 `node_template_bindings.template_id` 尚未被上述状态查询、应用、回滚、删除保护逻辑使用；因此当前 profile 表只是 additive schema，不能宣称多模板 API/运行功能已上线。
+- `handleApplyMihomoTemplate` 目前只检查模板包含 `tun` 与 `dns`，没有基于经过认证且未过期的 Agent runtime capability snapshot 校验 `platform_scope`，也未证明未知平台 fail-closed。RouterOS 的 TUN 禁用边界仍需在 profile 候选构建与 Apply 校验中强制落实。
+- `ValidateTemplateSecurity` 仍允许模板携带 `dns.nameserver-policy` 的 resolver endpoint；这与“匹配键可作为模板公共策略、resolver endpoint 由 Master DNS policy 管理”的目标尚未收敛。需先审计现有保存 YAML / candidate pipeline 对 nameserver-policy 的保留依赖，再定义字段 allowlist 与迁移策略。
+- 本轮只完成源码复审和台账记录，没有新增业务代码提交、没有发布镜像或部署、没有对真实 Agent 执行 Apply。
+- 同一 head `7ba80cc6f67674ed53dfc7422d03626bb955d27d` 的 Documentation validation、Agent image workflow、Installer Validation 均已完成并成功；Installer Validation 下 PostgreSQL 17、Native Server Installer、Agent Runtime 三个 jobs 全部 success。该结果只证明当前已提交代码通过这些 workflow，不代表 Batch D 完成。
+- 下一步顺序：先定义 profile API/数据访问边界与字段 allowlist；再实现 profile CRUD、独立 draft/publish/version 与 template_id binding；随后实现设备平台兼容筛选和逐设备结果的批量 Apply；最后将每设备候选接入 Apply V2 Generation/ACK/Activation/失败补偿，并补齐旧接口兼容和迁移回归测试。Batch B 仍按用户决定跳过，Batch F 真实设备验收仍需单独授权。
