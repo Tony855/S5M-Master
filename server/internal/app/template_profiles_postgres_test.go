@@ -63,7 +63,7 @@ func TestPostgresTemplateProfileRepositoryLifecycleAndConcurrentPublish(t *testi
 		if len(version.SHA256) != 64 { t.Fatalf("version %d has invalid SHA-256 %q", version.Version, version.SHA256) }
 	}
 
-	if _, err := store.db.ExecContext(ctx, "INSERT INTO node_template_bindings (machine_code, template_version, config_sha256, source, updated_at, template_id) VALUES ($1,1,$2,$3,CURRENT_TIMESTAMP,$4)", "profile-repository-test-agent", "test-hash", "template", "profile-concurrency"); err != nil {
+	if _, err := store.db.ExecContext(ctx, "INSERT INTO node_template_bindings (machine_code, template_version, config_sha256, source, updated_at, template_id) VALUES (?,1,?,?,CURRENT_TIMESTAMP,?)", "profile-repository-test-agent", "test-hash", "template", "profile-concurrency"); err != nil {
 		t.Fatalf("create template binding fixture: %v", err)
 	}
 	if err := repo.DeleteVersion(ctx, "profile-concurrency", 1); !errors.Is(err, postgresstore.ErrTemplateVersionInUse) {
@@ -78,7 +78,7 @@ func TestPostgresTemplateProfileRepositoryLifecycleAndConcurrentPublish(t *testi
 	if err := repo.Delete(ctx, "default"); !errors.Is(err, postgresstore.ErrTemplateProfileDefault) {
 		t.Fatalf("deleting default profile error=%v, want ErrTemplateProfileDefault", err)
 	}
-	if _, err := store.db.ExecContext(ctx, "DELETE FROM node_template_bindings WHERE machine_code=$1", "profile-repository-test-agent"); err != nil {
+	if _, err := store.db.ExecContext(ctx, "DELETE FROM node_template_bindings WHERE machine_code=?", "profile-repository-test-agent"); err != nil {
 		t.Fatalf("remove template binding fixture: %v", err)
 	}
 	if err := repo.DeleteVersion(ctx, "profile-concurrency", 1); err != nil {
