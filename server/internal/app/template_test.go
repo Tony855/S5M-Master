@@ -113,15 +113,7 @@ func TestGetMihomoTemplateReturnsStarterWithoutPersistingIt(t *testing.T) {
 	rec := httptest.NewRecorder()
 	a.handleGetMihomoTemplate(rec, httptest.NewRequest(http.MethodGet, "/api/v1/mihomo/template", nil))
 	if rec.Code != http.StatusOK {
-		var currentDatabase, currentSchema, currentBinding string
-		var currentMigrations, currentPID int
-		diagnosticErr := a.store.db.QueryRow(`
-			SELECT current_database(), current_schema(),
-			       COALESCE(to_regclass('public.node_template_bindings')::text, '<missing>'),
-			       (SELECT COUNT(*) FROM schema_migrations), pg_backend_pid()
-		`).Scan(&currentDatabase, &currentSchema, &currentBinding, &currentMigrations, &currentPID)
-		t.Fatalf("status = %d, want 200; body=%s; db=%s schema=%s binding=%s migrations=%d backend_pid=%d diagnostic_err=%v",
-			rec.Code, rec.Body.String(), currentDatabase, currentSchema, currentBinding, currentMigrations, currentPID, diagnosticErr)
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 	}
 	var response struct {
 		DraftYAML      string                 `json:"draft_yaml"`
@@ -373,7 +365,15 @@ func TestGetNodeTemplateStatusLoadsNodeConfigsInOneBatch(t *testing.T) {
 	rec := httptest.NewRecorder()
 	a.handleGetNodeTemplateStatus(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+		var currentDatabase, currentSchema, currentBinding string
+		var currentMigrations, currentPID int
+		diagnosticErr := a.store.db.QueryRow(`
+			SELECT current_database(), current_schema(),
+			       COALESCE(to_regclass('public.node_template_bindings')::text, '<missing>'),
+			       (SELECT COUNT(*) FROM schema_migrations), pg_backend_pid()
+		`).Scan(&currentDatabase, &currentSchema, &currentBinding, &currentMigrations, &currentPID)
+		t.Fatalf("status = %d, want 200; body=%s; db=%s schema=%s binding=%s migrations=%d backend_pid=%d diagnostic_err=%v",
+			rec.Code, rec.Body.String(), currentDatabase, currentSchema, currentBinding, currentMigrations, currentPID, diagnosticErr)
 	}
 	var payload struct {
 		Nodes []struct {
