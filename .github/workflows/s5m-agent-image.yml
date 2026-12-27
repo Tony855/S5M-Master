@@ -1,10 +1,38 @@
 name: Build and publish S5M-Agent image
 
 on:
+  push:
+    branches: [dev]
+    paths:
+      - "agent/**"
+      - "docs/audits/**"
+      - "docs/architecture/linux-docker-agent-host-isolation.md"
+      - "scripts/deploy-agent.sh"
+      - "scripts/deploy-s5m-agent.sh"
+      - "scripts/lib/*host-isolation*"
+      - "scripts/systemd/*host-isolation*"
+      - "scripts/tests/agent-upgrade-doc-safety.sh"
+      - "scripts/tests/agent-web-bind-contract.py"
+      - "scripts/tests/s5m-agent-image-workflow-contract.py"
+      - "scripts/tests/test_s5m_agent_interactive_bootstrap.py"
+      - "scripts/tests/test_s5m_agent_host_isolation_*.py"
+      - "scripts/tests/test_linux_docker_host_isolation.py"
+      - ".github/workflows/s5m-agent-image.yml"
   pull_request:
     paths:
       - "agent/**"
+      - "docs/audits/**"
       - "server/internal/app/configgen.go"
+      - "scripts/deploy-agent.sh"
+      - "scripts/deploy-s5m-agent.sh"
+      - "scripts/lib/*host-isolation*"
+      - "scripts/systemd/*host-isolation*"
+      - "scripts/tests/agent-upgrade-doc-safety.sh"
+      - "scripts/tests/agent-web-bind-contract.py"
+      - "scripts/tests/s5m-agent-image-workflow-contract.py"
+      - "scripts/tests/test_s5m_agent_interactive_bootstrap.py"
+      - "scripts/tests/test_s5m_agent_host_isolation_*.py"
+      - "scripts/tests/test_linux_docker_host_isolation.py"
       - ".github/workflows/s5m-agent-image.yml"
   workflow_dispatch:
     inputs:
@@ -22,11 +50,52 @@ permissions:
   contents: read
 
 concurrency:
-  group: s5m-agent-image-${{ github.event.pull_request.number || inputs.version }}
+  group: s5m-agent-image-${{ github.event.pull_request.number || inputs.version || github.ref }}
   cancel-in-progress: false
 
 jobs:
+  validate:
+    name: Validate S5M-Agent source, lifecycle, and host-isolation contracts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout S5M-Master source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.22.x"
+          cache-dependency-path: agent/go.sum
+
+      - name: Run Agent Go tests
+        working-directory: agent
+        run: |
+          go mod download
+          go test ./...
+
+      - name: Run Agent go vet
+        working-directory: agent
+        run: go vet ./...
+
+      - name: Run Agent initialization safety tests
+        run: sh agent/tests/mihomo-init-safety.sh
+
+      - name: Run Agent deployment, upgrade, and Host Isolation contracts
+        run: |
+          bash -n scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh
+          sh -n agent/healthcheck.sh agent/healthcheck-routeros.sh agent/cont-init.d/10-mihomo-config agent/routeros/cont-init.d/10-mihomo-config
+          bash scripts/tests/agent-upgrade-doc-safety.sh
+          python3 scripts/tests/agent-web-bind-contract.py
+          python3 scripts/tests/s5m-agent-image-workflow-contract.py
+          python3 scripts/tests/test_s5m_agent_interactive_bootstrap.py
+          python3 scripts/tests/test_s5m_agent_host_isolation_deploy_contract.py
+          python3 -m unittest scripts/tests/test_s5m_agent_host_isolation_deploy.py
+          python3 -m unittest scripts/tests/test_s5m_agent_host_isolation_installer.py
+          python3 -m unittest scripts/tests/test_s5m_agent_host_isolation_executor.py
+          python3 -m unittest scripts/tests/test_linux_docker_host_isolation.py
+
   build:
+    needs: validate
     name: Validate S5M-Agent ${{ matrix.variant }} image
     runs-on: ubuntu-latest
     strategy:

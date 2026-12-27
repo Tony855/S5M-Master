@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -18,6 +19,8 @@ import (
 type App struct {
 	cfg    Config
 	store  *Store
+	// afterRollbackCandidateBuilt is a deterministic concurrency-test seam; nil in production.
+	afterRollbackCandidateBuilt func(context.Context, string) error
 	hostIsolationMu sync.Mutex
 	jwtKey []byte
 	loginLimiter loginAttemptLimiter
@@ -71,9 +74,12 @@ func (a *App) ensureAdmin() error {
 	if n > 0 {
 		return nil
 	}
-	pass := strings.TrimSpace(a.cfg.AdminPass)
-	if pass == "" {
+	pass := a.cfg.AdminPass
+	if strings.TrimSpace(pass) == "" {
 		return fmt.Errorf("首次启动必须设置 S5M_ADMIN_PASSWORD；拒绝使用默认管理员密码")
+	}
+	if policyError := validateNewPassword(pass); policyError != "" {
+		return fmt.Errorf("首次管理员密码不符合安全要求: %s", policyError)
 	}
 	if strings.TrimSpace(a.cfg.AdminUser) == "" {
 		return fmt.Errorf("首次启动必须设置有效的 S5M_ADMIN_USER")
@@ -85,8 +91,10 @@ func (a *App) ensureAdmin() error {
 	return a.store.CreateUser(a.cfg.AdminUser, string(h), "admin")
 }
 
-func (a *App) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	if err := a.store.db.Ping(); err != nil {
+func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := a.store.db.PingContext(ctx); err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "error", "database": "unavailable"})
 		return
 	}
@@ -119,6 +127,19 @@ func (a *App) Router(static fs.FS) http.Handler {
 		"PUT /api/v1/auth/password":                a.handlePassword,
 		"GET /api/v1/settings":                     a.handleGetSettings,
 		"PUT /api/v1/agents/remark":               a.handleUpdateAgentRemark,
+		"GET /api/v1/mihomo/templates":                                      a.handleListMihomoTemplateProfiles,
+		"POST /api/v1/mihomo/templates":                                     a.handleCreateMihomoTemplateProfile,
+		"GET /api/v1/mihomo/templates/{templateID}":                         a.handleGetMihomoTemplateProfile,
+		"PUT /api/v1/mihomo/templates/{templateID}":                         a.handleUpdateMihomoTemplateProfile,
+		"DELETE /api/v1/mihomo/templates/{templateID}":                      a.handleDeleteMihomoTemplateProfile,
+		"PUT /api/v1/mihomo/templates/{templateID}/draft":                   a.handleSaveMihomoTemplateProfileDraft,
+		"POST /api/v1/mihomo/templates/{templateID}/publish":                a.handlePublishMihomoTemplateProfile,
+		"GET /api/v1/mihomo/templates/{templateID}/versions":                a.handleListMihomoTemplateProfileVersions,
+		"GET /api/v1/mihomo/templates/{templateID}/nodes":                   a.handleGetMihomoTemplateProfileNodes,
+		"POST /api/v1/mihomo/templates/{templateID}/apply":                  a.handleApplyMihomoTemplateProfile,
+		"POST /api/v1/mihomo/templates/{templateID}/apply-batch":             a.handleApplyMihomoTemplateProfileBatch,
+		"POST /api/v1/nodes/{code}/template/rollback":                          a.handleRollbackMihomoTemplateProfile,
+		"DELETE /api/v1/mihomo/templates/{templateID}/versions/{version}":   a.handleDeleteMihomoTemplateProfileVersion,
 		"GET /api/v1/mihomo/template":              a.handleGetMihomoTemplate,
 		"PUT /api/v1/mihomo/template":              a.handleSaveMihomoTemplateDraft,
 		"POST /api/v1/mihomo/template/validate":    a.handleValidateMihomoTemplate,

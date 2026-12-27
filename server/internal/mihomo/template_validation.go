@@ -53,6 +53,9 @@ func ValidateTemplateYAML(yml string) error {
 // Runtime packet-level egress enforcement remains a separate requirement.
 
 func ValidateTemplateSecurity(cfg map[string]any) error {
+	if _, exists := cfg["secret"]; exists {
+		return fmt.Errorf("公共模板不允许包含设备 Secret；Secret 由 Master 按设备独立注入")
+	}
 	if allowLAN, exists := cfg["allow-lan"]; !exists || allowLAN != false {
 		return fmt.Errorf("安全模板必须设置 allow-lan: false")
 	}

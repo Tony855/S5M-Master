@@ -1,12 +1,13 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"syscall"
 	"path/filepath"
+	"syscall"
 )
 
 const transactionSnapshotMaxBytes = 4 << 20
@@ -176,8 +177,11 @@ func applyAgentConfigTransactionWithOptions(mihomoYAML []byte, centralURL string
   if err != nil { return fmt.Errorf("RouterOS Agent 拒绝不兼容的 Mihomo 配置: %w", err) }
   mihomoYAML = normalized
  }
- mihomoConfigApplyMu.Lock()
- defer mihomoConfigApplyMu.Unlock()
+	unlockConfig, lockErr := lockMihomoConfigApply(context.Background())
+	if lockErr != nil {
+		return fmt.Errorf("等待 Mihomo 配置事务锁失败: %w", lockErr)
+	}
+	defer unlockConfig()
 
  mihomoPath := mihomoConfigPath()
  managedPath := managedRouteCIDRsPath()

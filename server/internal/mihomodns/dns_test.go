@@ -254,3 +254,156 @@ proxy-groups:
 		if len(values) != 2 || values[0] != "tls://1.1.1.1" || values[1] != "tls://[2606:4700:4700::1111]" { t.Fatalf("%s did not use Master-managed pool: %#v", key, values) }
 	}
 }
+
+
+func TestParseDefaultNameserverResolversDefaultsAndValidatesEncryptedEndpoints(t *testing.T) {
+	got, err := ParseDefaultNameserverResolvers("")
+	if err != nil { t.Fatal(err) }
+	if strings.Join(got, ",") != strings.Join(DefaultNameserverResolvers(), ",") {
+		t.Fatalf("default ordinary resolver pool = %#v", got)
+	}
+	got, err = ParseDefaultNameserverResolvers("https://resolver.example/dns-query\ntls://dot.example:853\nquic://doq.example:853\nhttps://resolver.example/dns-query")
+	if err != nil { t.Fatal(err) }
+	if len(got) != 3 || got[0] != "https://resolver.example/dns-query" || got[1] != "tls://dot.example:853" || got[2] != "quic://doq.example:853" {
+		t.Fatalf("canonical ordinary resolver pool = %#v", got)
+	}
+}
+
+func TestParseDefaultNameserverResolversRejectsPlaintextAndUnsafeEndpoints(t *testing.T) {
+	cases := []string{
+		"8.8.8.8",
+		"udp://resolver.example",
+		"https://",
+		"https://user:pass@resolver.example/dns-query",
+		"https://resolver.example/dns-query#DIRECT",
+		"tls://dot.example/path",
+		"quic://doq.example?mode=fast",
+		"https://resolver.example:99999/dns-query",
+		strings.Join([]string{
+			"https://a.example/dns-query", "https://b.example/dns-query",
+			"https://c.example/dns-query", "https://d.example/dns-query",
+			"https://e.example/dns-query", "https://f.example/dns-query",
+			"https://g.example/dns-query", "https://h.example/dns-query",
+			"https://i.example/dns-query",
+		}, "\n"),
+	}
+	for _, raw := range cases {
+		if _, err := ParseDefaultNameserverResolvers(raw); err == nil {
+			t.Errorf("unsafe or invalid ordinary resolver pool accepted: %q", raw)
+		}
+	}
+}
+
+func TestApplyWithDNSSettingsOverridesSavedDefaultAndKeepsExplicitPolicy(t *testing.T) {
+	input := `dns:
+  enable: true
+  nameserver:
+    - rcode://refused
+  nameserver-policy:
+    geosite:cn:
+      - https://cn-resolver.example/dns-query
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [node-a]
+`
+	bootstrap, err := ParseBootstrapResolvers("tls://1.1.1.1\ntls://9.9.9.9")
+	if err != nil { t.Fatal(err) }
+	ordinary, err := ParseDefaultNameserverResolvers("https://new-resolver.example/dns-query\ntls://new-dot.example:853")
+	if err != nil { t.Fatal(err) }
+	got, err := ApplyWithDNSSettings(input, true, true, bootstrap, ordinary)
+	if err != nil { t.Fatal(err) }
+	dns := decodeDNS(t, got)
+	servers := dns["nameserver"].([]any)
+	want := []any{
+		"https://new-resolver.example/dns-query#PROXY",
+		"tls://new-dot.example:853#PROXY",
+	}
+	if len(servers) != len(want) || servers[0] != want[0] || servers[1] != want[1] {
+		t.Fatalf("Master defaults did not replace saved refusal sentinel: got=%#v want=%#v", servers, want)
+	}
+	policy := dns["nameserver-policy"].(map[string]any)
+	cn := policy["geosite:cn"].([]any)
+	if len(cn) != 1 || cn[0] != "https://cn-resolver.example/dns-query#PROXY" {
+		t.Fatalf("explicit nameserver-policy was not preserved and routed: %#v", cn)
+	}
+	for _, key := range []string{"default-nameserver", "proxy-server-nameserver"} {
+		values := dns[key].([]any)
+		if len(values) != 2 || values[0] != "tls://1.1.1.1" || values[1] != "tls://9.9.9.9" {
+			t.Fatalf("%s did not use Master Bootstrap pool: %#v", key, values)
+		}
+	}
+}
+
+func TestApplyWithDNSSettingsFailsClosedWithoutProxy(t *testing.T) {
+	input := `dns:
+  nameserver: [https://old-resolver.example/dns-query]
+  nameserver-policy:
+    geosite:cn: [https://cn-resolver.example/dns-query]
+proxy-groups: []
+`
+	bootstrap := DefaultBootstrapResolvers()
+	ordinary := DefaultNameserverResolvers()
+	got, err := ApplyWithDNSSettings(input, false, true, bootstrap, ordinary)
+	if err != nil { t.Fatal(err) }
+	dns := decodeDNS(t, got)
+	servers := dns["nameserver"].([]any)
+	if len(servers) != 1 || servers[0] != "rcode://refused" {
+		t.Fatalf("no-proxy ordinary DNS must refuse: %#v", servers)
+	}
+	if _, ok := dns["nameserver-policy"]; ok {
+		t.Fatalf("no-proxy config retained DNS policy: %#v", dns["nameserver-policy"])
+	}
+	if strings.Contains(got, "old-resolver.example") || strings.Contains(got, "cn-resolver.example") {
+		t.Fatalf("no-proxy config leaked resolver endpoints:\n%s", got)
+	}
+}
+
+
+func TestApplyWithDNSSettingsAddsDirectRulesForConfiguredBootstrapIPs(t *testing.T) {
+	input := `dns:
+  nameserver: [rcode://refused]
+rules:
+  - DOMAIN-SUFFIX,v2net.cc,DIRECT
+  - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve
+  - IP-CIDR,223.6.6.6/32,DIRECT,no-resolve
+  - DOMAIN-SUFFIX,v2net.cc,DIRECT
+  - MATCH,PROXY
+`
+	bootstrap, err := ParseBootstrapResolvers("tls://223.5.5.5\ntls://1.1.1.1\ntls://[2606:4700:4700::1111]:853")
+	if err != nil { t.Fatal(err) }
+	got, err := ApplyWithDNSSettings(input, true, true, bootstrap, DefaultNameserverResolvers())
+	if err != nil { t.Fatal(err) }
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(got), &doc); err != nil { t.Fatal(err) }
+	rules, ok := doc["rules"].([]any)
+	if !ok || len(rules) != 6 {
+		t.Fatalf("Bootstrap DNS direct rules missing: %#v", doc["rules"])
+	}
+	if rules[0] != "DOMAIN-SUFFIX,v2net.cc,DIRECT" ||
+		rules[1] != "IP-CIDR,223.5.5.5/32,DIRECT,no-resolve" ||
+		rules[2] != "IP-CIDR,1.1.1.1/32,DIRECT,no-resolve" ||
+		rules[3] != "IP-CIDR6,2606:4700:4700::1111/128,DIRECT,no-resolve" ||
+		rules[4] != "DOMAIN-SUFFIX,v2net.cc,DIRECT" ||
+		rules[5] != "MATCH,PROXY" {
+		t.Fatalf("Bootstrap DNS route rules = %#v", rules)
+	}
+}
+
+func TestApplyWithDNSSettingsDoesNotDuplicateExistingBootstrapDirectRules(t *testing.T) {
+	input := `dns:
+  nameserver: [rcode://refused]
+rules:
+  - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve
+  - IP-CIDR,223.6.6.6/32,DIRECT,no-resolve
+  - MATCH,PROXY
+`
+	got, err := ApplyWithDNSSettings(input, true, true, DefaultBootstrapResolvers(), DefaultNameserverResolvers())
+	if err != nil { t.Fatal(err) }
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(got), &doc); err != nil { t.Fatal(err) }
+	rules := doc["rules"].([]any)
+	if len(rules) != 3 {
+		t.Fatalf("existing Bootstrap DNS rules were duplicated: %#v", rules)
+	}
+}

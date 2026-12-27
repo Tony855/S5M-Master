@@ -102,7 +102,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, decodeErrorStatus(err), "参数错误")
 		return
 	}
-	u, err := a.store.UserByUsername(in.Username)
+	u, err := a.store.UserByUsernameContext(r.Context(), in.Username)
 	if err != nil || u == nil || !u.Enabled {
 		// Perform the same bcrypt work for unknown/disabled accounts to reduce
 		// username-enumeration timing differences.
@@ -218,6 +218,13 @@ func (a *App) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 			publicSettings[key] = value
 		}
 	}
+	// Expose effective defaults so the admin UI never duplicates DNS provider constants.
+	if strings.TrimSpace(publicSettings["bootstrap_dns"]) == "" {
+		publicSettings["bootstrap_dns"] = strings.Join(mihomodns.DefaultBootstrapResolvers(), "\n")
+	}
+	if strings.TrimSpace(publicSettings["mihomo_dns_nameservers"]) == "" {
+		publicSettings["mihomo_dns_nameservers"] = strings.Join(mihomodns.DefaultNameserverResolvers(), "\n")
+	}
 	writeJSON(w, http.StatusOK, publicSettings)
 }
 
@@ -245,6 +252,11 @@ func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		resolvers, err := mihomodns.ParseBootstrapResolvers(raw)
 		if err != nil { writeErr(w, http.StatusBadRequest, err.Error()); return }
 		in["bootstrap_dns"] = strings.Join(resolvers, "\n")
+	}
+	if raw, ok := in["mihomo_dns_nameservers"]; ok {
+		resolvers, err := mihomodns.ParseDefaultNameserverResolvers(raw)
+		if err != nil { writeErr(w, http.StatusBadRequest, err.Error()); return }
+		in["mihomo_dns_nameservers"] = strings.Join(resolvers, "\n")
 	}
 	if mode, ok := in["proxy_routing_mode"]; ok {
 		switch strings.TrimSpace(mode) {
@@ -1477,7 +1489,6 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 	}
 	type AgentInfo struct {
 		Authorized            bool              `json:"authorized"`
-		Registered            bool              `json:"registered"`
 		TokenConfigured       bool              `json:"token_configured"`
 		Remark                string            `json:"remark"`
 		LastSeen              int64             `json:"last_seen"`
@@ -1538,7 +1549,7 @@ func (a *App) handleGetAgents(w http.ResponseWriter, r *http.Request) {
 		}
 		registered := registeredCodes[code]
 		info := AgentInfo{
-			Authorized: registered, Registered: registered, TokenConfigured: true,
+			Authorized: registered, TokenConfigured: true,
 			Remark: settings["agent_remark_"+code],
 			LastSeen: lastSeen, LastConfigRequestedAt: lastConfigRequestedAt, ServerTime: time.Now().Unix(), Status: status,
 			CommandResult: commandResult, PendingCommand: pendingCommand,

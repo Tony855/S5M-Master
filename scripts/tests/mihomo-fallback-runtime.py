@@ -180,7 +180,7 @@ proxies:
     server: 127.0.0.1
     port: {node_b}
 proxy-groups:
-  - name: SMARTDNS-PROXY
+  - name: S5M-TEST-PROXY
     type: fallback
     proxies:
       - node-a
@@ -193,7 +193,7 @@ proxy-groups:
     lazy: false
     expected-status: 204
 rules:
-  - MATCH,SMARTDNS-PROXY
+  - MATCH,S5M-TEST-PROXY
 """
         Path(temp, "config.yaml").write_text(config, encoding="utf-8")
         command = [
@@ -277,7 +277,7 @@ proxies:
     server: 127.0.0.1
     port: {node_b}
 proxy-groups:
-  - name: SMARTDNS-PROXY
+  - name: S5M-TEST-PROXY
     type: url-test
     proxies: [node-a, node-b]
     url: http://mihomo-health-check.invalid/generate_204
@@ -287,7 +287,7 @@ proxy-groups:
     lazy: false
     expected-status: 204
 rules:
-  - MATCH,SMARTDNS-PROXY
+  - MATCH,S5M-TEST-PROXY
 """
         Path(temp, "config.yaml").write_text(config, encoding="utf-8")
         name = NAME + "-url-test"

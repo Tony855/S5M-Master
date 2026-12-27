@@ -170,8 +170,10 @@ assert.match(heartbeatBranch[0], /if \(receivedAt < latestKnownHeartbeat\) retur
   'older heartbeat events must not overwrite newer per-Agent state');
 assert.match(heartbeatBranch[0], /Math\.max\([\s\S]*currentEntry[\s\S]*currentOverviewNode/,
   'heartbeat ordering compares both the Agent list and dashboard overview timestamps');
-assert.match(heartbeatBranch[0], /authorized: true,[\s\S]*registered: true,[\s\S]*tokenConfigured: true/,
-  'an authenticated live heartbeat must promote the in-memory registration state');
+assert.match(heartbeatBranch[0], /authorized: true,[\s\S]*tokenConfigured: true/,
+  'an authenticated live heartbeat must promote the in-memory authorization state');
+assert.doesNotMatch(heartbeatBranch[0], /\\bregistered:/,
+  'the browser state must not expose a separate registration status');
 const heartbeatAckAt = websocketSource.indexOf('"type": "heartbeat.ack"');
 const browserStatusEventAt = websocketSource.indexOf('"type": "agent.status.updated"');
 assert.ok(heartbeatAckAt >= 0 && browserStatusEventAt > heartbeatAckAt,
@@ -282,8 +284,8 @@ assert.match(socketOpenBranch[0], /if \(page\.value === 'proxies'\) \{ loadProxi
   'proxy reconnect must reload both proxy and Agent data');
 assert.match(socketOpenBranch[0], /if \(page\.value === 'config'\) loadAgentsData\(\)/,
   'configuration reconnect must reload its Agent selector data');
-assert.match(socketOpenBranch[0], /if \(page\.value === 'system'\) loadSystemLogs\(\)/,
-  'system reconnect must reload logs only when that page is active');
+assert.match(socketOpenBranch[0], /if \(page\.value === 'system'\) \{ loadSystemLogs\(\); loadDnsSettings\(\); \}/,
+  'system reconnect must reload logs and Master DNS settings only when that page is active');
 assert.doesNotMatch(source, /fetch\('\/api\/v1\/auth\/me'/,
   'startup must not duplicate the authenticated WebSocket ticket session check');
 

@@ -1,56 +1,170 @@
 #!/usr/bin/env bash
-set -Eeuo pipefail
+set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-HELPER="$ROOT/scripts/lib/admin-credentials.sh"
+source "$ROOT/scripts/lib/admin-credentials.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+mkdir -p "$TMP/bin"
+export PATH="$TMP/bin:$PATH"
 
-bash -n "$HELPER"
-source "$HELPER"
+cat >"$TMP/bin/psql" <<'PSQL'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "${S5M_TEST_PSQL_FAIL:-0}" == "1" ]]; then
+  exit 2
+fi
+sql=""
+while (($#)); do
+  if [[ "$1" == "-c" ]]; then
+    sql="$2"
+    shift 2
+  else
+    shift
+  fi
+done
+case "$sql" in
+  *to_regclass*) printf '%s\n' "${S5M_TEST_USERS_TABLE:-false}" ;;
+  *EXISTS*) printf '%s\n' "${S5M_TEST_ADMIN_EXISTS:-false}" ;;
+  *) exit 3 ;;
+esac
+PSQL
+chmod 0755 "$TMP/bin/psql"
+
+cat >"$TMP/bin/openssl" <<'OPENSSL'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$*" == "rand -hex 32" ]]; then
+  printf '%064d\n' 0
+  exit 0
+fi
+exit 2
+OPENSSL
+chmod 0755 "$TMP/bin/openssl"
 
 set_env_value() {
   local key="$1" value="$2"
-  if grep -qE "^$key=" "$ENV_FILE"; then
-    sed -i "s#^$key=.*#$key=$value#" "$ENV_FILE"
-  else
-    printf '%s=%s\n' "$key" "$value" >>"$ENV_FILE"
-  fi
+  python3 - "$ENV_FILE" "$key" "$value" <<'PY'
+import pathlib, sys
+path, key, value = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+lines = path.read_text(encoding="utf-8").splitlines()
+updated, written = [], False
+for line in lines:
+    if line.startswith(key + "="):
+        if not written:
+            updated.append(key + "=" + value)
+            written = True
+    else:
+        updated.append(line)
+if not written:
+    updated.append(key + "=" + value)
+path.write_text("\n".join(updated) + "\n", encoding="utf-8")
+PY
 }
 
-# Legacy environment with an empty password must receive a new secret once.
-ENV_FILE="$TMP/legacy.env"
-CREDENTIALS="$TMP/credentials.txt"
+# Fresh database: an empty password produces a 256-bit random bootstrap secret.
+ENV_FILE="$TMP/fresh.env"
+CREDENTIALS="$TMP/fresh-credentials.txt"
 cat >"$ENV_FILE" <<'EOF'
 S5M_ADMIN_USER=admin
 S5M_ADMIN_PASSWORD=
 EOF
 chmod 0600 "$ENV_FILE"
-ensure_admin_credentials "$ENV_FILE" "$CREDENTIALS"
+export S5M_TEST_USERS_TABLE=false S5M_TEST_ADMIN_EXISTS=false
+ensure_admin_credentials "$ENV_FILE" "$CREDENTIALS" "postgresql://test/test"
 password="$(sed -n 's/^S5M_ADMIN_PASSWORD=//p' "$ENV_FILE" | tail -n1)"
-[[ "$password" == "Hcd@1008610086" ]]
+[[ "$password" =~ ^[0-9a-f]{64}$ ]]
 grep -Fxq '用户名: admin' "$CREDENTIALS"
 grep -Fxq "密码: $password" "$CREDENTIALS"
+grep -Fq '首次安装管理员初始凭据' "$CREDENTIALS"
 [[ "$(stat -c '%a' "$CREDENTIALS")" == "600" ]]
 [[ "$(stat -c '%a' "$ENV_FILE")" == "600" ]]
+cp "$CREDENTIALS" "$TMP/credentials-before-upgrade.txt"
 
-# Re-running the installer must preserve the existing admin password.
-ensure_admin_credentials "$ENV_FILE" "$CREDENTIALS"
-password_after="$(sed -n 's/^S5M_ADMIN_PASSWORD=//p' "$ENV_FILE" | tail -n1)"
-[[ "$password_after" == "$password" ]]
-grep -Fxq "密码: $password" "$CREDENTIALS"
+# Existing users: preserve the database as source of truth and do not rewrite
+# an initial-credential file that may be stale after a password change.
+export S5M_TEST_USERS_TABLE=true S5M_TEST_ADMIN_EXISTS=true
+ensure_admin_credentials "$ENV_FILE" "$CREDENTIALS" "postgresql://test/test"
+cmp -s "$TMP/credentials-before-upgrade.txt" "$CREDENTIALS"
+[[ "$(sed -n 's/^S5M_ADMIN_PASSWORD=//p' "$ENV_FILE" | tail -n1)" == "$password" ]]
 
-# A missing credential file is reconstructed from the existing environment,
-# without rotating the password or changing a custom administrator username.
-ENV_FILE="$TMP/custom.env"
-CREDENTIALS="$TMP/recovered.txt"
+# Existing database with an empty environment password: do not create a
+# misleading recovery file or synthesize a password that is not in the DB.
+ENV_FILE="$TMP/existing-empty.env"
+CREDENTIALS="$TMP/existing-empty-credentials.txt"
+cat >"$ENV_FILE" <<'EOF'
+S5M_ADMIN_USER=admin
+S5M_ADMIN_PASSWORD=
+EOF
+chmod 0600 "$ENV_FILE"
+ensure_admin_credentials "$ENV_FILE" "$CREDENTIALS" "postgresql://test/test"
+[[ -z "$(sed -n 's/^S5M_ADMIN_PASSWORD=//p' "$ENV_FILE" | tail -n1)" ]]
+[[ ! -e "$CREDENTIALS" ]]
+
+# Existing database with a stale environment value: never rewrite the recovery file.
+ENV_FILE="$TMP/existing-stale.env"
+CREDENTIALS="$TMP/existing-stale-credentials.txt"
 cat >"$ENV_FILE" <<'EOF'
 S5M_ADMIN_USER=operator
-S5M_ADMIN_PASSWORD=existing-secret-unchanged
+S5M_ADMIN_PASSWORD=stale-initial-secret
 EOF
-ensure_admin_credentials "$ENV_FILE" "$CREDENTIALS"
-grep -Fxq '用户名: operator' "$CREDENTIALS"
-grep -Fxq '密码: existing-secret-unchanged' "$CREDENTIALS"
-[[ "$(stat -c '%a' "$CREDENTIALS")" == "600" ]]
+printf 'initial credentials may be stale\n' >"$CREDENTIALS"
+before="$(sha256sum "$CREDENTIALS")"
+ensure_admin_credentials "$ENV_FILE" "$CREDENTIALS" "postgresql://test/test"
+[[ "$(sed -n 's/^S5M_ADMIN_PASSWORD=//p' "$ENV_FILE" | tail -n1)" == "stale-initial-secret" ]]
+[[ "$(sha256sum "$CREDENTIALS")" == "$before" ]]
 
-echo "Server installer admin credential generation and recovery tests passed."
+# A database with a users table but no users is a bootstrap case.
+ENV_FILE="$TMP/empty-users.env"
+CREDENTIALS="$TMP/empty-users-credentials.txt"
+cat >"$ENV_FILE" <<'EOF'
+S5M_ADMIN_USER=admin
+S5M_ADMIN_PASSWORD=
+EOF
+export S5M_TEST_USERS_TABLE=true S5M_TEST_ADMIN_EXISTS=false
+ensure_admin_credentials "$ENV_FILE" "$CREDENTIALS" "postgresql://test/test"
+[[ "$(sed -n 's/^S5M_ADMIN_PASSWORD=//p' "$ENV_FILE" | tail -n1)" =~ ^[0-9a-f]{64}$ ]]
+
+# Database uncertainty must fail closed without modifying credentials.
+ENV_FILE="$TMP/unknown.env"
+CREDENTIALS="$TMP/unknown-credentials.txt"
+cat >"$ENV_FILE" <<'EOF'
+S5M_ADMIN_USER=admin
+S5M_ADMIN_PASSWORD=
+EOF
+export S5M_TEST_PSQL_FAIL=1
+if ensure_admin_credentials "$ENV_FILE" "$CREDENTIALS" "postgresql://test/test"; then
+  echo "expected database inspection failure" >&2
+  exit 1
+fi
+[[ -z "$(sed -n 's/^S5M_ADMIN_PASSWORD=//p' "$ENV_FILE" | tail -n1)" ]]
+[[ ! -e "$CREDENTIALS" ]]
+unset S5M_TEST_PSQL_FAIL
+
+# Explicit operator-supplied passwords are preserved exactly, including shell
+# metacharacters when quoted in the environment file.
+ENV_FILE="$TMP/explicit.env"
+CREDENTIALS="$TMP/explicit-credentials.txt"
+cat >"$ENV_FILE" <<'EOF'
+S5M_ADMIN_USER=operator
+S5M_ADMIN_PASSWORD='Strong "password" $with # symbols'
+EOF
+export S5M_TEST_USERS_TABLE=false S5M_TEST_ADMIN_EXISTS=false
+ensure_admin_credentials "$ENV_FILE" "$CREDENTIALS" "postgresql://test/test"
+grep -Fxq '用户名: operator' "$CREDENTIALS"
+grep -Fxq '密码: Strong "password" $with # symbols' "$CREDENTIALS"
+
+# Weak explicit passwords are rejected rather than silently accepted.
+ENV_FILE="$TMP/weak.env"
+CREDENTIALS="$TMP/weak-credentials.txt"
+cat >"$ENV_FILE" <<'EOF'
+S5M_ADMIN_USER=admin
+S5M_ADMIN_PASSWORD=short
+EOF
+if ensure_admin_credentials "$ENV_FILE" "$CREDENTIALS" "postgresql://test/test"; then
+  echo "expected weak explicit password to be rejected" >&2
+  exit 1
+fi
+[[ ! -e "$CREDENTIALS" ]]
+
+echo "Server installer admin credential bootstrap and upgrade safety tests passed."

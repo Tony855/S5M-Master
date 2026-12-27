@@ -38,11 +38,12 @@ assert 's5m-agent-ingress' not in one_shot + manager
 assert '_INGRESS' not in manager
 assert 'DNS ingress' not in manager and 'ingress provisioning' not in manager
 assert '6055' not in one_shot + manager and '6053' not in one_shot + manager
-assert 'LEGACY_CONFIG_FILE' in one_shot
-assert 's5m-agent-(smartdns|no-smartdns)' in one_shot and 's5m-agent-(smartdns|no-smartdns)' in manager
+assert 'LEGACY_CONFIG_FILE' not in one_shot
+assert 'LEGACY_IMAGE_MIGRATED' not in one_shot + manager
+assert 's5m-agent-(smartdns|no-smartdns)' not in one_shot + manager
 assert 'ghcr.io/tony855/s5m-agent-routeros' in manager and 's5m-agent-routeros' in helper
 assert 's5m_export_agent_image' in manager
 assert 'smartdns' not in helper.lower()
-print('Canonical Agent deployment ownership and compatibility migration verified.')
+print('Canonical Agent deployment ownership verified.')
 PY
 for script in scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/agent-image-export.sh; do bash -n "$script"; done

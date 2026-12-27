@@ -133,17 +133,51 @@ func (r *AgentApplyRepository) PrepareAgentApplySnapshotWithFence(ctx context.Co
 }
 
 func (r *AgentApplyRepository) prepareAgentApplySnapshot(ctx context.Context, machineCode, requestID, policyYAML string, expectedRevision *int64, expectedDraftSHA256 string) (*domain.AgentApplySnapshot, error) {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		return nil, fmt.Errorf("启动 Agent Apply 快照事务失败: %w", err)
+	}
+	defer tx.Rollback()
+	snapshot, err := r.prepareAgentApplySnapshotTx(ctx, tx, machineCode, requestID, policyYAML, expectedRevision, expectedDraftSHA256)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("提交 Agent Apply 快照事务失败: %w", err)
+	}
+	return snapshot, nil
+}
+
+// PrepareAgentApplySnapshotWithFenceTx persists an immutable Apply generation
+// inside the caller's transaction. The caller owns commit/rollback and may
+// combine this operation with the corresponding node config and template binding
+// updates so no partial Profile Apply can become visible.
+func (r *AgentApplyRepository) PrepareAgentApplySnapshotWithFenceTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	machineCode, requestID, policyYAML string,
+	expectedRevision int64,
+	expectedDraftSHA256 string,
+) (*domain.AgentApplySnapshot, error) {
+	if tx == nil {
+		return nil, fmt.Errorf("Agent Apply transaction is required")
+	}
+	return r.prepareAgentApplySnapshotTx(ctx, tx, machineCode, requestID, policyYAML, &expectedRevision, expectedDraftSHA256)
+}
+
+func (r *AgentApplyRepository) prepareAgentApplySnapshotTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	machineCode, requestID, policyYAML string,
+	expectedRevision *int64,
+	expectedDraftSHA256 string,
+) (*domain.AgentApplySnapshot, error) {
 	machineCode = strings.TrimSpace(machineCode)
 	requestID = strings.TrimSpace(requestID)
 	if machineCode == "" || requestID == "" || len(requestID) > 128 || strings.TrimSpace(policyYAML) == "" {
 		return nil, fmt.Errorf("Agent Apply 快照字段无效")
 	}
 	policyHash := applyprotocol.Digest(policyYAML)
-	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
-	if err != nil {
-		return nil, fmt.Errorf("启动 Agent Apply 快照事务失败: %w", err)
-	}
-	defer tx.Rollback()
 	// Apply is a privileged operation, not an identity-allocation path.
 	// Lock the dedicated credential first (the same order used by grant and
 	// credential-revocation transactions), then require completed registration
@@ -228,6 +262,7 @@ func (r *AgentApplyRepository) prepareAgentApplySnapshot(ctx context.Context, ma
 			return nil, fmt.Errorf("节点策略在 Apply 候选生成期间被标记为待复核；拒绝创建快照")
 		}
 	}
+	var err error
 	var lifecycle *agentLifecycleReport
 	if expectedDraftSHA256 != "" {
 		lifecycle, err = readAgentLifecycleReportTx(ctx, tx, machineCode)
@@ -259,9 +294,6 @@ func (r *AgentApplyRepository) prepareAgentApplySnapshot(ctx context.Context, ma
 			return nil, fmt.Errorf("Agent 存在未完成 Apply generation=%d request_id=%q；拒绝被新请求覆盖", existing.Generation, existing.RequestID)
 		}
 		existing.AgentID = agentID
-		if err := tx.Commit(); err != nil {
-			return nil, fmt.Errorf("提交 Agent Apply 恢复事务失败: %w", err)
-		}
 		return &existing, nil
 	}
 	if err != sql.ErrNoRows {
@@ -284,9 +316,6 @@ func (r *AgentApplyRepository) prepareAgentApplySnapshot(ctx context.Context, ma
 		) VALUES($1::uuid,$2,$3,$4,$5,'pending',$6)
 	`, agentID, generation, requestID, policyYAML, policyHash, authorizationRevision); err != nil {
 		return nil, fmt.Errorf("持久化 Agent 不可变 Apply 快照失败: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("提交 Agent Apply 快照失败: %w", err)
 	}
 	return &domain.AgentApplySnapshot{AgentID: agentID, Generation: generation, RequestID: requestID, YAML: policyYAML, SHA256: policyHash, State: "pending"}, nil
 }

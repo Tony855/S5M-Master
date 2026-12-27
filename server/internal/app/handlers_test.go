@@ -18,6 +18,8 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"gopkg.in/yaml.v3"
+
+	"s5m-server/internal/mihomodns"
 )
 
 func TestAgentListingDistinguishesPreallocatedTokenFromRegisteredAgent(t *testing.T) {
@@ -67,8 +69,11 @@ func TestAgentListingDistinguishesPreallocatedTokenFromRegisteredAgent(t *testin
 	}
 
 	pending := listAgents()[code]
-	if pending["token_configured"] != true || pending["registered"] != false || pending["authorized"] != false {
-		t.Fatalf("preallocated token was reported as registered/authorized: %#v", pending)
+	if pending["token_configured"] != true || pending["authorized"] != false {
+		t.Fatalf("preallocated token was reported as unauthorized incorrectly: %#v", pending)
+	}
+	if _, exists := pending["registered"]; exists {
+		t.Fatalf("Agent list API must not expose a separate registration status: %#v", pending)
 	}
 	if total := listOverview()["agent_total"]; total != float64(0) {
 		t.Fatalf("overview agent_total for preallocated-only Agent = %v, want 0", total)
@@ -78,8 +83,11 @@ func TestAgentListingDistinguishesPreallocatedTokenFromRegisteredAgent(t *testin
 		t.Fatalf("complete dedicated-token registration: %v", err)
 	}
 	registered := listAgents()[code]
-	if registered["token_configured"] != true || registered["registered"] != true || registered["authorized"] != true {
-		t.Fatalf("completed Agent registration was not reported: %#v", registered)
+	if registered["token_configured"] != true || registered["authorized"] != true {
+		t.Fatalf("completed Agent authorization was not reported: %#v", registered)
+	}
+	if _, exists := registered["registered"]; exists {
+		t.Fatalf("Agent list API must not expose a separate registration status: %#v", registered)
 	}
 	if total := listOverview()["agent_total"]; total != float64(1) {
 		t.Fatalf("overview agent_total after registration = %v, want 1", total)
@@ -1540,7 +1548,7 @@ func TestGetNodeConfigRemovesExplicitProxyListeners(t *testing.T) {
 	if normalized["allow-lan"] != false || normalized["bind-address"] != "127.0.0.1" || normalized["external-controller"] != "127.0.0.1:8088" {
 		t.Fatalf("Agent listener security normalization failed: %s", response.YAML)
 	}
-	if !strings.Contains(response.YAML, "secret: keep-this-secret") || strings.Contains(response.YAML, "authentication:") ||
+	if !strings.Contains(response.YAML, "secret:") || strings.Contains(response.YAML, "secret: keep-this-secret") || strings.Contains(response.YAML, "authentication:") ||
 		!strings.Contains(response.YAML, "enable: false") ||
 		!strings.Contains(response.YAML, "enable: true") {
 		t.Fatalf("normalization did not preserve node-specific settings: %s", response.YAML)
@@ -2063,8 +2071,18 @@ dns:
 			if _, exists := dns["fallback"]; exists { t.Fatalf("custom fallback bypassed managed DNS policy: %#v", dns["fallback"]) }
 			if withProxy {
 				servers, ok := dns["nameserver"].([]any)
-				if !ok || len(servers) != 1 || servers[0] != "https://custom-resolver.example/dns-query#PROXY" {
-					t.Fatalf("custom encrypted nameserver not routed through PROXY: %#v", dns["nameserver"])
+				wantServers := []any{
+					"https://cloudflare-dns.com/dns-query#PROXY",
+					"https://dns.google/dns-query#PROXY",
+					"https://dns.quad9.net/dns-query#PROXY",
+				}
+				if !ok || len(servers) != len(wantServers) {
+					t.Fatalf("Master default encrypted nameservers must replace saved device values and route through PROXY: %#v", dns["nameserver"])
+				}
+				for i := range wantServers {
+					if servers[i] != wantServers[i] {
+						t.Fatalf("Master default encrypted nameservers = %#v, want %#v", servers, wantServers)
+					}
 				}
 				policy, ok := dns["nameserver-policy"].(map[string]any)
 				if !ok { t.Fatalf("custom CN policy missing: %#v", dns["nameserver-policy"]) }
@@ -2241,5 +2259,52 @@ func TestDedicatedAgentConfigCodesOnlyIncludesVisibleAgents(t *testing.T) {
 	}
 	if len(got) != 2 || !seen["pending"] || !seen["registered"] {
 		t.Fatalf("dedicatedAgentConfigCodes() = %#v, want only pending and registered Agents", got)
+	}
+}
+
+
+func TestMasterDNSSettingsAPIValidatesAndReturnsEffectiveDefaults(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "master-dns-settings.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	app := &App{store: store}
+
+	get := httptest.NewRecorder()
+	app.handleGetSettings(get, httptest.NewRequest(http.MethodGet, "/api/v1/settings", nil))
+	if get.Code != http.StatusOK { t.Fatalf("GET settings status=%d body=%s", get.Code, get.Body.String()) }
+	var effective map[string]string
+	if err := json.Unmarshal(get.Body.Bytes(), &effective); err != nil { t.Fatalf("decode settings: %v", err) }
+	if effective["bootstrap_dns"] != strings.Join(mihomodns.DefaultBootstrapResolvers(), "\n") {
+		t.Fatalf("effective Bootstrap DNS default = %q", effective["bootstrap_dns"])
+	}
+	if effective["mihomo_dns_nameservers"] != strings.Join(mihomodns.DefaultNameserverResolvers(), "\n") {
+		t.Fatalf("effective ordinary DNS default = %q", effective["mihomo_dns_nameservers"])
+	}
+
+	invalid := httptest.NewRecorder()
+	app.handleUpdateSettings(invalid, httptest.NewRequest(http.MethodPut, "/api/v1/settings",
+		strings.NewReader("{\"mihomo_dns_nameservers\":\"8.8.8.8\"}")))
+	if invalid.Code != http.StatusBadRequest {
+		t.Fatalf("plaintext ordinary DNS update status=%d body=%s", invalid.Code, invalid.Body.String())
+	}
+	settings, err := store.GetSettings()
+	if err != nil { t.Fatal(err) }
+	if _, exists := settings["mihomo_dns_nameservers"]; exists {
+		t.Fatalf("invalid ordinary DNS setting was persisted: %#v", settings)
+	}
+
+	valid := httptest.NewRecorder()
+	app.handleUpdateSettings(valid, httptest.NewRequest(http.MethodPut, "/api/v1/settings",
+		strings.NewReader("{\"bootstrap_dns\":\"tls://1.1.1.1\",\"mihomo_dns_nameservers\":\"https://resolver.example/dns-query\\n tls://dot.example:853\"}")))
+	if valid.Code != http.StatusOK {
+		t.Fatalf("valid Master DNS update status=%d body=%s", valid.Code, valid.Body.String())
+	}
+	settings, err = store.GetSettings()
+	if err != nil { t.Fatal(err) }
+	if settings["bootstrap_dns"] != "tls://1.1.1.1" {
+		t.Fatalf("Bootstrap DNS was not canonicalized: %q", settings["bootstrap_dns"])
+	}
+	if settings["mihomo_dns_nameservers"] != "https://resolver.example/dns-query\ntls://dot.example:853" {
+		t.Fatalf("ordinary DNS pool was not canonicalized: %q", settings["mihomo_dns_nameservers"])
 	}
 }

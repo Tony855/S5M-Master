@@ -1,0 +1,365 @@
+# Tony855/S5M-Master 仓库级代码审计与 CI 验证记录
+
+> 状态：进行中；第一轮静态审计与 CI 基线核验，不是最终审计结论。
+> 审计基准：main `01a23f0be40f8fc7456359247573827062843dea`。
+> 唯一跟踪 PR：[#674](https://github.com/Tony855/S5M-Master/pull/674)。
+> 范围：仅本仓库；不包括生产部署、镜像发布或真实设备验收。
+
+## 1. 执行约束
+
+本 PR 统一承载仓库整体架构、依赖层、调用链、安全、并发、资源生命周期、数据一致性、部署脚本、管理后台、Agent Runtime、PostgreSQL、Mihomo/DNS 和 CI/CD 的审计、修复与验证。
+
+- 只修复有代码证据或测试证据支持的问题；不堆叠新功能。
+- 不重复审计已合并且没有新失败证据的工作。
+- 所有修复和回归测试进入本 PR；不拆分子 PR。
+- 五项必需 CI 必须在最终同一 head SHA 上全部成功：Agent runtime、Native Server installer、PostgreSQL 17、Agent standard image、Agent RouterOS image。
+- Stage/Promote 允许 skipped；不发布镜像、不创建 Release。
+- 不等待或核验 main push 的三个 job 作为 PR 合并门禁。
+- 不部署生产、不修改生产配置、不重启 Agent、不执行现场验收。
+
+## 2. 仓库结构基线
+
+main 基准提交的 Git tree 返回 413 个 tree entry，其中：
+- Go 源文件约 174 个（含测试），Go 测试文件 101 个。
+- JavaScript/TypeScript 文件 10 个，YAML/YML 文件 12 个。
+- GitHub Actions 工作流 6 个。
+
+主要模块：
+- `agent/`：独立 Agent Runtime、配置事务、授权撤销、生命周期、遥测、RouterOS 与镜像构建。
+- `server/`：Go 控制面、API/WebSocket、PostgreSQL、Mihomo 配置生成/校验、管理后台。
+- `scripts/`：原生安装、部署、升级、备份恢复辅助及测试。
+- `docs/`：部署手册、API/Apply 契约和架构记录。
+- `.github/workflows/`：安装器/服务端验证、Agent 镜像、源归档和文档验证。
+
+## 3. 第一轮静态审计观察
+
+### 3.1 Agent 控制面网络路径
+
+已读取 main 中 Agent 控制面网络实现：
+- Linux 标准 Agent 的 socket dialer 使用 `SO_BINDTODEVICE` 绑定 `eth0`；loopback 目标跳过绑定。
+- 控制面 DNS resolver 使用同一 socket dialer。
+- 控制面 HTTP transport 设置 `Proxy: nil`，WebSocket dialer 同样不继承环境代理。
+- TLS 使用 Go 默认验证路径；已检查的控制面 client 代码没有关闭证书校验的配置。
+- RouterOS 使用自身 resolver 路径，不直接复用 Linux `eth0` 绑定实现。
+
+静态结构与“控制面绕过 Mihomo TUN、数据面仍由 Mihomo 管理”的设计一致。**这不是实际数据包路径证明**；DNS hijack、TCP/TLS/HTTP/WebSocket 出口和普通代理流量仍需运行环境证据，本 PR 不会擅自部署以获取该证据。
+
+### 3.2 WebSocket 与后台实时通道
+
+已读取 Server Agent WebSocket、Browser WebSocket 和前端仪表盘主要路径：
+- Agent WS 消息大小限制 16 KiB；Browser events WS 消息限制 4 MiB。
+- Browser WebSocket 连接上限 128；全局 RPC slot 上限 32；每连接并发只读 RPC 上限 4；RPC timeout 30 秒。
+- Agent WS 使用读超时和 Pong 延期；写路径设置 write deadline。
+- 浏览器请求使用 request_id 关联响应，客户端超时 15 秒，断线时拒绝未完成请求；重连采用指数退避并带抖动。
+- Dashboard 快照加载具备并发请求合并和状态 revision，防止旧快照覆盖新事件。
+
+初步判断：存在明确的资源上限、超时和断线处理机制。后续仍须检查事件队列满载行为、关闭/重连竞态、慢 RPC 与 Ping/Pong 交互，以及 UI 页面初始化是否存在重复拉取或串行阻塞。
+
+### 3.3 PostgreSQL 与恢复
+
+已读取 PostgreSQL 打开/迁移与恢复入口：
+- PostgreSQL 是唯一受支持数据库。
+- 连接池 MaxOpenConns=25、MaxIdleConns=5，并配置连接最大生命周期和空闲时间。
+- 迁移使用 2 分钟上下文、advisory lock、迁移版本唯一性检查和已应用 SQL checksum 校验。
+- 数据库启动后校验产品身份。
+- 恢复流程限制上传文件大小、先恢复到隔离数据库，再进行结构验证；恢复入口要求独立维护数据库并使用恢复锁。
+
+初步判断：关键安全边界已有实现。后续需逐条核对事务提交/回滚、锁释放、恢复失败后的 API fail-closed、临时库清理以及并发恢复行为。
+
+### 3.4 Server HTTP 生命周期
+
+`server/main.go` 配置 ReadHeaderTimeout=10 秒、IdleTimeout=90 秒、MaxHeaderBytes=1 MiB，并在退出时执行 30 秒优雅关闭。未设置全局 ReadTimeout/WriteTimeout；考虑到同一服务承载长连接 WebSocket，这不能直接判定为缺陷，但必须核对普通 HTTP handler 的 body 上限、请求上下文、外部命令 deadline 和响应体限制。
+
+### 3.5 维护性风险（非已确认功能缺陷）
+
+`agent/main.go` 当前约 147 KB，承载控制面网络、WebSocket、配置事务、Mihomo 管理、升级和状态采集等多类逻辑。文件过大增加审计和回归定位成本，但不能仅凭文件大小认定运行缺陷。本轮优先审计真实调用链和竞态，不进行无必要的大规模重构。
+
+Agent 中有若干固定命令调用使用 `exec.Command` 而非 `exec.CommandContext`。部分调用是短生命周期的本地 Mihomo/s6/ip/ss 操作，部分带有命令自身的等待超时；必须逐个确认可能阻塞的调用是否有外层 deadline。当前仅列为待核查风险，不直接判定为缺陷。
+
+
+### 3.6 Agent 注册 HTTP 403 文案缺陷（已修复，待 CI 验证）
+
+复核已合并 PR #679 的实际 diff 后发现：未知 403 原因已改为“原因暂时无法确认”，但已知“机器码或专属 Token 不匹配”分支仍向 Agent 本地页面显示专属注册密钥、机器码和全局 Token 排障细节，与该 PR 的目标及用户既定文案要求不一致。
+
+本 PR 已修复：
+- 将已知 403 凭证不匹配提示统一为“设备尚未授权，请联系管理员完成设备授权后重试。”
+- 增加回归断言，要求精确匹配该提示，并禁止输出 Token、机器码、专属注册密钥和全局 Token 等内部绑定细节。
+- 修复提交：`a55d01c279c7eeab3932711e6de36641b91c6231`
+- 回归测试提交：`104463af13ec94f0639894de0a6953399b4f5f3b`
+- 结果：代码和测试已提交到本 PR；等待本 PR 最新 head 的 Agent Runtime 及完整 CI 结果。
+
+
+### 3.7 Agent 部署脚本仍保留旧 SmartDNS 镜像/配置迁移（已确认，已清理）
+
+全仓搜索发现两个部署入口仍保留历史兼容逻辑：
+- `scripts/deploy-agent.sh` 仍读取 `/etc/default/s5m-agent-smartdns` 并迁移旧配置文件。
+- `scripts/deploy-agent.sh` 与 `scripts/deploy-s5m-agent.sh` 仍接受 `s5m-agent-smartdns` / `s5m-agent-no-smartdns` 镜像名称并自动改写为统一镜像。
+- 两个部署契约测试还在要求保留上述迁移逻辑。
+- Agent 默认 YAML 注释和 MMDB 初始化注释仍出现 SmartDNS 字样；通用 Mihomo fallback 测试夹具也错误地使用 `SMARTDNS-PROXY` 作为组名。
+
+这些与“无需旧设备迁移、删除 SmartDNS 遗留命名和迁移逻辑”的边界冲突。本 PR 已删除旧配置/镜像迁移分支，更新部署契约测试，清理 Agent 默认配置及初始化注释，并将 fallback 测试组名改为通用名称。部署脚本/契约测试清理提交：`69a2f127d13706231d47291df9a2e623bd95be7d`；Agent 镜像配置和初始化注释清理提交：`4d07de6169df097df876855dfa1ff3c9de40fd17`。 随后的 PR CI 在部署契约测试中捕获到 Web-bind 条件语句缺少 `then`（`scripts/deploy-s5m-agent.sh:490`）；已在提交 `bf1325d95d3e0bd94ed5b10a14884741f19f36b3` 修复。该失败不被计为通过，最终 head 必须重新完整运行。Agent Dockerfile 的 runtime stage 只复制编译后的二进制、默认配置、健康检查、初始化和 s6 服务文件，不复制 Go 测试源码或部署脚本；已检查的运行时复制目标不再含 SmartDNS 字样。历史数据库迁移文件不删除，避免破坏 PostgreSQL 不可变迁移历史；Master 端用于丢弃旧遥测字段的安全过滤也不属于 Agent 镜像运行依赖。
+
+
+### 3.8 管理后台 Agent 列表性能基线（已测量，仍需浏览器端实测）
+
+当前 main 的 Native Server Installer CI 已执行 `BenchmarkAgentListHandler`，包含 settings 读取、注册身份读取、节点 YAML 读取、hash 计算和 JSON 序列化。基准结果（Linux amd64 / Intel Xeon Platinum 8573C）：
+- 100 Agents：1.92 ms/op，468,916 B/op。
+- 500 Agents：6.60 ms/op，2,646,868 B/op。
+- 1,000 Agents：14.21 ms/op，5,713,879 B/op。
+- Benchmark PASS。
+
+这说明在 CI 基准机上，服务端 Agent 列表 handler 的 1,000 节点处理约 14 ms，暂未显示明显的服务端计算瓶颈；但它不包含真实浏览器 DOM 渲染、移动设备性能、反向代理 RTT、实际 PostgreSQL 数据分布和 WebSocket 慢 RPC。不能据此宣称用户报告的页面加载慢已解决。后续应将浏览器初始化请求数、首屏数据时间、WebSocket 首次连接/首个快照耗时和真实设备渲染纳入独立测量。
+
+
+### 3.9 Agent 列表 API 仍暴露独立 registered 字段（已确认，已修复，待 CI）
+
+用户此前明确要求取消单独的“注册状态”，只保留“授权状态”，连接状态继续独立显示，并要求后端 API 与页面保持一致。复核发现 `handleGetAgents` 仍返回重复的 `registered` 字段，前端还将它复制进 Agent 状态对象；现有页面虽未直接渲染该字段，但 API 契约仍泄露了已经取消的状态维度。
+
+本 PR 已删除响应结构中的 `registered` 字段及前端状态副本，并更新后端 API 回归测试，要求无论设备尚未授权还是已授权，响应均不包含 `registered`。数据库内部的 `registered_at` 仍保留作为授权证明，不将内部身份注册证据等同于独立用户可见状态。
+
+### 3.10 代理授权选择器仍展示未授权设备并使用“已注册”措辞（已确认，已修复，待 CI）
+
+进一步核对发现：`handleGetAgents` 会返回已分配专属 Token 但尚未完成授权的设备；前端 `availableMachineCodes` 原先没有按 `authorized === true` 过滤，导致待授权设备也会出现在代理授权下拉框中，而后端保存时会拒绝它们。同时，选择器文案仍使用“已注册 Agent”，与仅展示授权状态的约定不一致。
+
+本 PR 已将选择器数据源限制为已授权设备，将文案统一为“已授权 Agent”，并将缺失设备的提示改为“设备信息暂不可用”；新增代理管理状态契约测试，防止待授权设备再次进入可选列表。
+
+
+### 3.11 Native 安装器管理员凭据使用公开固定默认密码（P0，已确认，正在修复）
+
+沿安装器到登录认证完整追踪后，确认存在可直接利用的管理员凭据风险：
+
+1. `scripts/server-installer/30-runtime.sh` 在安装和升级路径调用 `ensure_admin_credentials`。
+2. `scripts/lib/admin-credentials.sh` 在 `S5M_ADMIN_PASSWORD` 为空时写入仓库内公开固定值，并将同一密码写入 root-only 恢复文件。
+3. `server/internal/app/config.go` 将该环境变量加载为 `AdminPass`；首次数据库初始化时，`App.ensureAdmin()` 将其 bcrypt 哈希写入管理员账户。
+4. `handleLogin` 只校验密码并签发正常 JWT；用户表和 `User` 结构没有首次改密标志，登录响应也没有要求强制改密的状态。密码修改接口要求先完成普通登录，因此不能弥补首次登录风险。
+5. `scripts/tests/server-installer-admin-credentials.sh` 明确断言新安装密码必须等于上述固定值；CI 因此会把这一不安全行为验证为预期行为。
+
+**影响：** 对使用默认安装凭据且管理端可被访问的新安装实例，任何知道公开仓库内容的人都能尝试使用相同管理员密码登录。将密码文件设置为 0600 并不能使仓库内公开的固定密码成为秘密。
+
+另有升级一致性问题：若已有数据库用户，但环境文件中的管理员密码为空，安装器 helper 会把固定值写入环境文件和 root 恢复文件；应用启动时 `ensureAdmin()` 因数据库已有用户而直接返回，不会同步修改数据库密码。因此恢复文件可能显示一个并非当前有效的密码。
+
+**本 PR 修复方案：**
+- 删除公开固定密码；仅在数据库没有任何用户时生成 256 位密码学安全随机密码，或保留操作者显式设置的强密码。
+- 复用现有密码策略（至少 12 个字符、最多 72 个 UTF-8 字节）校验首次管理员密码；首次凭据仅写入权限为 0600 的 root-only 文件。
+- 安装器先通过目标数据库确认 users 表和用户数量；已有用户时完全保留数据库认证状态，不生成密码、不改写环境密码、不重建恢复文件。
+- 数据库不可访问或无法判断是否已有用户时 fail closed，拒绝生成/覆盖凭据。
+- 不额外引入新的强制改密状态字段：首次密码是 256 位随机秘密或操作者显式提供的密码，现有密码修改 API 已执行强密码策略。凭据文件明确标记为首次安装凭据，修改密码后即失效。
+- 对已部署且仍在使用旧公开默认密码的实例，仍需在生产管理后台手动轮换密码；本 PR 不修改生产环境。
+
+**代码证据：** `scripts/lib/admin-credentials.sh`、`scripts/server-installer/30-runtime.sh`、`server/internal/app/config.go`、`server/internal/app/router.go`、`server/internal/app/handlers.go`、`server/internal/domain/user.go`、`server/migrations/00001_initial_schema.sql`、`scripts/tests/server-installer-admin-credentials.sh`。当前 main CI 日志显示该凭据测试通过，但它通过的原因正是测试固定默认密码，不能视为安全验证。
+
+
+### 3.12 PostgreSQL 恢复回滚错误被调用方丢弃，部分响应可能误报回滚成功（P1，已确认，未修复）
+
+审查 `server/internal/app/postgres_backup.go` 的数据库切换与恢复分支，确认：
+
+- 恢复窗口中发生错误后，多个分支通过 `_ = recoverDatabase(...)` 调用原库重命名或重新启用连接的恢复语句，直接丢弃返回错误。
+- `recoverDatabase` 虽会在单条 SQL 恢复失败时调用 `markStoreRestoreFailed`，保持 `storeRestoreInProgress` 门禁关闭并写入服务端日志，但调用方没有统一收集所有恢复阶段的失败原因。
+- 安全状态合并失败分支在两次恢复 SQL 后仍固定返回“合并线上 Agent 安全状态失败；已回滚并保留原数据库”。如果原数据库重命名或重新启用失败，这条响应就是不准确的。
+- 其他失败分支也可能只返回“已取消恢复”或“已尝试回滚”，没有把数据库名称、连接可用性和连接池重建的实际结果汇总给管理员。
+- `restore_test.go` 覆盖正常隔离恢复、线上用户凭据合并、旧命令/Apply 清理、授权关系恢复和旧库保留；`store_lifecycle_test.go` 覆盖恢复失败后 API gate 保持关闭。但未发现对上述连续回滚 SQL 失败、错误聚合和 HTTP 响应准确性的完整故障注入覆盖。
+
+**安全边界：** 当前 `storeRestoreFailed` 的 fail-closed 设计应保留。此问题不是要求在回滚失败时开放 API，而是要求准确记录和报告恢复结果，避免把部分失败伪报为已恢复。
+
+**修复要求（本 PR 内批量处理）：**
+- 为恢复操作引入统一 rollback result，分别记录原库重命名、连接重新启用、连接池重建、临时库清理各阶段结果。
+- 不再使用忽略错误的 `_ = recoverDatabase(...)`；所有失败均进入结构化错误汇总和服务端日志。
+- 只有确认原库名称和连接状态均恢复、Store 连接池可用时，才能向管理员报告“已回滚并恢复服务”。
+- 回滚不完整时明确返回“回滚未完成，API 已保持关闭”，附上失败阶段和保留数据库名称；不得泄露连接密码或 DSN。
+- 增加 PostgreSQL 故障注入测试，覆盖重命名失败、ALLOW_CONNECTIONS 恢复失败、Store reopen 失败、连续多步失败及 API gate 保持关闭。
+
+**代码证据：** `server/internal/app/postgres_backup.go`、`server/internal/app/store_lifecycle.go`、`server/internal/app/restore_test.go`、`server/internal/app/store_lifecycle_test.go`。
+
+
+### 3.13 Agent Mihomo 配置校验子进程无超时，可能永久占用配置事务锁（P1，已确认，已修复，待 CI）
+
+复核 Agent 控制面动态路由刷新与配置 Apply 的共用锁后，确认存在可导致配置控制面永久阻塞的生命周期风险：
+
+- `refreshAndApplyCentralRouteExclusions()` 先获取全局 `mihomoConfigApplyMu`，再执行动态主控路由刷新。
+- `refreshCentralRouteExclusions()` 在第一个关键路径使用 `exec.Command(mihomoBinaryPath(), "-t", ...).CombinedOutput()` 校验临时配置，没有 `CommandContext` 或外层超时。
+- `mergeConfigWithCentralURLLocked()` 在同一配置互斥锁保护下再次通过无超时的 `exec.Command(..., "-t", ...).CombinedOutput()` 校验主控配置。
+- `runAgentRouteRefreshLoop(ctx,...)` 虽然接收可取消 context，但同步调用不接收该 context；只有刷新函数返回后才检查 `ctx.Done()`。WebSocket 会话退出时只等待 telemetry publisher，没有等待该路由刷新 goroutine 退出。
+- 因此 Mihomo 校验进程若卡住，动态路由刷新会一直持有 `mihomoConfigApplyMu`，后续配置 Apply/回滚也无法获得该锁；连接断开后路由 goroutine 仍可能滞留，快速重连可能累积等待同一锁的 goroutine。
+
+**影响：** 这是配置控制面的活性/资源生命周期风险，不是普通 DNS 超时。正常 DNS lookup 有 5 秒 context，但该上限并不覆盖后续 Mihomo 子进程校验和锁等待。
+
+**修复要求（本 PR 内批量处理）：**
+- 为 Mihomo 配置校验、版本自检等可能阻塞的外部命令统一增加明确的最长运行时间，并使用 `exec.CommandContext`。
+- 将配置互斥锁改为支持 context 取消的获取方式，或为等待锁设置明确 deadline；会话取消后不得继续执行陈旧刷新任务。
+- 路由刷新 goroutine 必须在 WebSocket 会话结束时可取消并被等待退出；不得遗留后台任务。
+- 区分命令超时、context 取消和校验失败，超时后不得提交候选配置或提前更新配置 hash；沿用现有 fail-closed/Locked 语义。
+- 增加测试：模拟永不返回的 Mihomo 校验命令、等待锁期间取消、WebSocket 断线清理、重连不累积 goroutine，以及 Apply/回滚在超时后仍可取得配置锁。
+
+**修复内容：** 将全局配置锁等待改为可取消的 `TryLock` 轮询；配置锁等待最多 90 秒并尊重会话取消；Mihomo `-t` 校验统一使用 `exec.CommandContext`，最长 45 秒；新内核 `-v` 自检限制为 10 秒；动态路由刷新将会话 context 传入锁等待和校验过程；WebSocket 会话退出时取消并等待路由刷新 goroutine 与遥测 goroutine 全部结束。新增锁取消、校验超时和路由刷新退出回归测试。
+
+**代码证据：** `agent/main.go` 中 `refreshCentralRouteExclusionsContext`、`refreshAndApplyCentralRouteExclusionsContext`、`mergeConfigWithCentralURLLockedContext`、`validateMihomoConfigWithContext`、`runAgentRouteRefreshLoop`、`runAgentWebSocketSession`。
+
+
+### 3.14 CI 验证覆盖边界（验证缺口，不是产品代码缺陷）
+
+核对当前所有相关工作流后确认：
+
+- `.github/workflows/installer-validation.yml` 已执行 Server 完整 Go 测试、`go vet ./...`、原生二进制构建、PostgreSQL 17 集成路径、安装脚本/ShellCheck、前端 JavaScript 语法检查和 Agent Runtime 测试。
+- Agent Standard 与 RouterOS 镜像验证由 `s5m-agent-image.yml` 提供。
+- 当前工作流中未发现 `go test -race`；WebSocket、Agent session、Apply 锁、撤权与数据库恢复有大量并发路径，因此缺少 race detector 是验证覆盖缺口，不能等同于已发现数据竞争。
+- `.github/workflows/s5m-server-image.yml` 仅有 `workflow_dispatch`，要求提供版本参数；PR 不会自动构建 S5M-Server 的 linux/amd64 + linux/arm64 镜像。Installer Validation 会构建原生 Server 二进制，但不能替代 Docker 多架构镜像构建验证。
+- `server-source-release.yml` 只由 `s5m-server-v* ` tag 触发，属于发布工作流；`source-archive-validation.yml` 仅在 source.zip 或其验证器变更时触发，不是每次 PR 的通用门禁。
+
+**本次验证状态：** PR #674 的必需五项检查仍按统一审计门禁执行；Server 多架构镜像没有自动 PR 检查路径，race detector 也没有进入当前必需门禁。没有发布镜像或 Release。
+
+**后续处理：** 完成当前代码缺陷修复批次后，评估为 Server 镜像增加 publish=false 的 PR 构建验证，并为并发关键包增加可控耗时的 race 测试。若新增检查，应明确标为额外验证，不改变既定五项必需门禁，除非用户确认调整。
+
+
+### 3.15 Browser WebSocket 前后端 RPC 超时不一致，客户端超时不会取消服务端任务（P2，已确认，影响待量化）
+
+核对 `server/web/app.js` 与 `server/internal/app/agent_websocket.go`：
+
+- 浏览器 `sendBrowserWSControl()` 在 15 秒后删除本地 pending request 并 reject Promise。
+- Server `runBrowserRPCWorker()` 对同一 RPC 设置 30 秒 context deadline。
+- 客户端本地超时只清理 `browserWSRequests` 项，不向 Server 发送取消请求；浏览器 WebSocket 本身保持连接时，服务端 RPC 仍可能继续运行至 30 秒或完成。
+- 超时文案要求用户刷新状态并确认任务是否已排队，说明调用方已经考虑结果不确定，但所有 RPC 使用同一客户端超时；慢写操作可能在 UI 已报超时后继续提交。
+
+**影响：** 管理员可能看到超时提示后重复点击，导致重复写请求或重复排队；即使最终状态可恢复，也会增加后台负载并造成操作结果不确定。当前没有证据证明所有写操作都会重复产生副作用，因此先列为 P2，不扩大为数据损坏结论。
+
+**修复/验证要求：**
+- 明确读请求、可重试写请求和不可重试写请求的超时契约；客户端等待时间不得短于服务端允许执行时间，或由服务端在客户端取消后立即停止对应 job。
+- 对写操作引入/核实幂等键，重复 request_id 不得重复执行副作用。
+- 对客户端超时、断线、服务端超时和完成响应竞态增加浏览器/Server 协议测试。
+- 慢操作需要明确返回“仍在处理/结果待确认”，不得将本地 Promise 超时描述成服务端操作失败。
+
+**代码证据：** `server/web/app.js` 的 `sendBrowserWSControl`、`server/internal/app/agent_websocket.go` 的 `browserEventsRPCTimeout` 与 `runBrowserRPCWorker`。
+
+
+### 3.16 JWT 解析器存在可达的内存放大漏洞（P1，已修复于本 PR，待 CI）
+
+依赖与调用链核对确认：
+
+- `server/go.mod` 原先固定 `github.com/golang-jwt/jwt/v5 v5.2.1`。
+- `server/internal/app/auth.go` 对每个受保护 HTTP 请求直接解析客户端提供的 `Authorization: Bearer ...`，在数据库查询和用户鉴权前执行 `jwt.Parse`。
+- HTTP Server 将 `MaxHeaderBytes` 设置为 1 MiB；原认证中间件没有独立 JWT 长度上限，且认证路由没有登录速率限制。
+- CVE-2025-30204 影响 JWT parser 的未验证解析路径，攻击者可通过构造很长的 token 造成额外内存分配。此调用路径由外部请求头直接触发，属于可达风险。
+
+**本 PR 修复：**
+- 将 JWT 升级到已包含修复的 `v5.3.1`，同步更新 go.sum。
+- 在调用解析器前增加 8 KiB token 长度上限，超限直接返回 401。
+- 增加超长 Bearer token 回归测试，验证请求不会进入认证后的 handler。
+- 后续以最终 PR head 的 Go 测试和依赖扫描结果确认。
+
+**代码证据：** `server/go.mod`、`server/go.sum`、`server/internal/app/auth.go`、`server/internal/app/router_test.go`。
+
+### 3.17 认证与健康检查数据库查询未绑定请求取消（P2，已修复于本 PR，待 CI）
+
+确认 `Store.UserByUsername()` 是对 `UserByUsernameContext(context.Background(), ...)` 的包装；原 `auth` 中间件和 `handleLogin` 均使用无请求 context 的方法，健康检查也使用无 context 的 `Ping()`。
+
+当客户端断开或请求超时、PostgreSQL 响应迟缓时，这些查询可能继续占用连接池资源，放大管理后台请求排队。
+
+**本 PR 修复：**
+- 认证中间件和登录处理改用 `UserByUsernameContext(r.Context(), ...)`。
+- 健康检查改用 2 秒 request-scoped `PingContext`。
+- 保留已有密码更新等路径的 request context 语义。
+
+**代码证据：** `server/internal/app/auth.go`、`server/internal/app/handlers.go`、`server/internal/app/router.go`、`server/internal/app/store.go`。
+
+### 3.18 管理员凭据初始化通过 psql 命令行参数传递数据库 URL（P2，已确认，未修复）
+
+新 `admin-credentials.sh` 为判断是否存在用户，调用 `psql "$database_url"`。安装器的 `S5M_DATABASE_URL` 是带数据库认证信息的连接 URI，因此完整 URI（可能含数据库密码）会出现在 psql 进程 argv 中；Linux 默认进程列表可能向同机非特权用户暴露命令行参数。
+
+**修复要求：**
+- 不将带密码的数据库 URI 作为进程参数传递。
+- 改用权限为 0600 的临时 PGPASSFILE，或使用安全的 libpq 环境配置；命令行只保留不含密码的连接参数。
+- 增加测试，确保执行 psql 时 argv 不包含数据库密码，并在成功/失败/信号退出时清理临时凭据文件。
+
+**代码证据：** `scripts/lib/admin-credentials.sh`、`scripts/server-installer/30-runtime.sh`。
+
+### 3.19 依赖层安全与工具链升级边界（部分已确认，需 govulncheck）
+
+- `golang-jwt/jwt/v5 v5.2.1` 的可达风险已按 AUDIT-DEP-001 修复到 v5.3.1。
+- `pgx/v5 v5.7.2` 低于多个公告列出的修复版本；但其中部分受影响符号属于 PostgreSQL server-side protocol decoder，而本项目通过 pgx stdlib 作为客户端访问本机 PostgreSQL，尚不能仅凭版本号认定漏洞可达。另一个 SQL 注入公告要求启用非默认 simple protocol；当前代码未发现该配置。必须用 `govulncheck` 调用图确认，不应夸大为已验证远程利用。
+- `golang.org/x/text v0.21.0` 是间接依赖，存在后续公告，但受影响符号是否由当前调用图触达仍需 govulncheck 证明。
+- `golang.org/x/crypto v0.31.0` 的部分公告涉及 SSH 等包；当前业务主要直接使用 bcrypt，需按符号可达性判断。
+- `gopkg.in/yaml.v3 v3.0.1` 仍是旧模块路径；建议评估迁移到官方维护的 `go.yaml.in/yaml/v3`，作为维护性升级，不将其误报为已确认 CVE。
+- pgx v5.9.2 的 go.mod 要求 Go 1.25；当前 Server 模块声明 Go 1.22，CI/Docker 构建链使用 Go 1.23，原生安装器使用发行版默认 `golang-go` 且设置 `GOTOOLCHAIN=local`。Debian 13 默认仓库提供 Go 1.24 系列，Ubuntu 24.04 的默认 `golang-go` 仍是 1.22；即使 Ubuntu 24.04/26.04 提供版本化 Go 1.25 包，也必须由安装器显式选择。若升级 pgx 至 5.9.2，必须同时更新 Dockerfile、CI、源码发布和 Debian 13/Ubuntu 24.04/26.04 原生工具链安装，不能只改 go.mod。
+
+**后续验证：** 在最终 PR 中增加 `govulncheck`，按可达调用图区分可利用漏洞和仅受影响版本；完成工具链兼容性矩阵后再决定 pgx/x/text 的升级批次。
+
+### 3.20 Agent 默认配置一致性测试的失败原因及修复
+
+PR #674 先前 Agent Runtime CI 失败于 `TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline`。逐字节比较确认，标准 Agent 默认配置与 Master testdata fixture 的唯一差异是第一行注释；DNS、Fake-IP、nameserver-policy、路由和 TUN 配置完全一致。
+
+已在提交 `dbdde7627572de3c3142f2990b3f73dfda7a6ea5` 将 Master fixture 注释对齐到标准 Agent 默认配置，未删除断言、未放宽测试、未修改任何 DNS 语义。需以该提交及后续最新 head 的 Agent Runtime CI 重新验证。
+
+## 4. Mihomo/DNS 策略核验基线
+
+当前 main 的两个 Agent 默认模板均满足：
+- Fake-IP filter 的 v2net 项只保留 `+.v2net.cc`。
+- v2net DIRECT 路由只保留 `DOMAIN-SUFFIX,v2net.cc,DIRECT`。
+- RouterOS 默认 TUN 关闭。
+- Agent DNS 在没有授权代理出口时保持 `rcode://refused` 的 fail-closed 行为。
+- 不将 SmartDNS 作为运行依赖。
+
+后续继续审查 Master 归一化、模板读写、配置生成、Agent 启动前归一化、Apply V2、回滚与失败收据是否在所有路径保持一致。测试夹具中的旧字符串必须区分为负向测试数据，不能误报为运行配置残留。
+
+## 5. 已核实 CI 基线（不能替代本 PR 最终检查）
+
+### 5.1 当前 main
+
+- Commit：`01a23f0be40f8fc7456359247573827062843dea`
+- Installer Validation run：[#52043931630](https://github.com/Tony855/S5M-Master/actions/runs/52043931630)
+- 结果：completed / success。
+- 成功 Job：Validate local PostgreSQL 17 test runner、Validate S5M-Agent runtime、Validate native S5M-Server installer。
+
+Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck、PostgreSQL 17 测试路径、嵌入式 JavaScript 语法、Go tests、Agent list handler benchmarks 等步骤，全部成功。
+
+### 5.2 PR #687 的 Agent 镜像构建验证
+
+- PR #687 最终 head：`20be36e2c1047737544a4d040d60255cb46bb24c`
+- Agent image run：[#52043057894](https://github.com/Tony855/S5M-Master/actions/runs/52043057894)
+- Standard image build validation：success。
+- RouterOS image build validation：success。
+- Stage/Promote、Release 创建按非发布模式 skipped。
+
+这是已合并 PR 的历史验证证据，不等于 PR #674 最新 head 的检查结果。
+
+### 5.3 PR #674 原始 head
+
+- 原 head：`c821a5b05cca9b7a2d13e9bbf383df0d32e56da4`。
+- 仅触发 Documentation validation，结果 success。
+- 没有触发 Agent runtime、Native Server installer、PostgreSQL 17 或两个 Agent image build jobs。
+- 因此原 PR head 不具备完整验证证据，不能宣称全仓 CI 已通过。
+
+## 6. 第一轮问题清单
+
+| ID | 项目 | 当前判断 | 后续动作 |
+|---|---|---|---|
+| AUDIT-CI-001 | PR #674 仅触发文档验证 | 已确认的验证覆盖缺口；已调整工作流路径过滤 | 以本 PR 最新 head 验证五项必要 CI |
+| AUDIT-CI-002 | Server 多架构镜像工作流仅手动触发，PR 门禁不构建 Server Docker 镜像；并发关键包未运行 race detector | 验证覆盖缺口，非已确认产品缺陷 | 评估 publish=false 的 PR 镜像构建和针对性 race 测试；当前五项必需门禁保持不变 |
+| AUDIT-AUTH-001 | Native 安装器在空密码时写入公开固定管理员密码，且已有用户环境密码缺失时可能生成错误恢复凭据 | P0，已在 PR 分支移除固定值；随机初始化、现有数据库保护已实现，凭据测试首次失败原因是测试环境变量未清理，已修正并待最终 CI | 验证随机凭据、升级保留、数据库状态不确定时 fail closed 和初始密码策略 |
+| AUDIT-DB-002 | PostgreSQL 恢复流程丢弃部分回滚错误，个别分支可能在恢复失败时仍报告“已回滚并保留原数据库” | P1，已确认，未修复；现有测试未覆盖完整回滚故障注入与响应准确性 | 统一聚合回滚阶段结果，保留 API fail-closed，并补 PostgreSQL 故障注入测试 |
+| AUDIT-UX-002 | 已知 Agent 注册 HTTP 403 仍暴露绑定密钥排障细节 | 已确认并已修复，待 CI | 精确文案及敏感细节禁止项回归测试已加入 |
+| AUDIT-SMARTDNS-001 | 部署脚本保留旧镜像/旧配置迁移，Agent 模板注释和测试夹具保留旧名称 | 已确认并已清理，待 CI | 删除无迁移需求的兼容分支并更新部署契约测试 |
+| AUDIT-STATUS-001 | Agent 列表 API 和前端状态对象仍保留独立 registered 字段 | 已确认并已修复，待 CI | 后端响应和前端状态对象只保留 authorized |
+| AUDIT-STATUS-002 | 代理授权选择器展示未授权设备，且仍使用“已注册”措辞 | 已确认并已修复，待 CI | 仅列出 authorized=true 的设备并统一文案 |
+| AUDIT-ARCH-001 | Agent 主入口文件过大 | 维护性风险，非已确认缺陷 | 评估是否影响审计/测试，不做无必要重构 |
+| AUDIT-PROC-001 | Agent Mihomo 动态路由与配置 Apply 使用无超时的校验子进程，并持有全局配置锁；路由刷新 goroutine 未在会话退出时等待结束 | P1，已确认并已修复，待 CI | 验证 45 秒子进程 deadline、90 秒可取消锁等待、断线清理和重连不累积 goroutine |
+| AUDIT-WS-001 | 长连接和慢 RPC 交互 | 需要更深入审计 | 检查读写协程、事件队列、锁顺序、断线清理和重连 |
+| AUDIT-WS-002 | Browser RPC 客户端 15 秒超时、服务端 30 秒超时；客户端超时不取消服务端 job | P2，已确认协议超时不一致，副作用范围待量化 | 对齐超时/取消语义并验证写操作幂等性和超时竞态 |
+| AUDIT-DB-001 | 数据库恢复事务/锁/清理 | 需要更深入审计 | 覆盖每个失败分支及并发恢复测试 |
+| AUDIT-UI-001 | 后台页面加载性能 | 尚未完成 | 追踪启动请求、WS RPC 数量、DOM/计算开销和慢接口 |
+| AUDIT-DNS-001 | 控制面与数据面 DNS/出口 | 静态路径已核对，现场未验收 | 保留运行时验收为未授权事项，不宣称生产故障已解决 |
+
+## 7. 后续审计与验证阶段
+
+1. 完成 Server API、授权、Agent 注册/生命周期、Apply V2、撤销 outbox/ACK、PostgreSQL 事务和恢复流程审计。
+2. 完成 WebSocket 生命周期、锁顺序、慢 RPC、事件队列、重连、浏览器后台初始化和性能审计。
+3. 完成 Agent 配置事务、崩溃恢复、升级、s6 服务边界、RouterOS、DNS 和控制面 socket 路径审计。
+4. 完成 Mihomo 模板/配置生成/归一化/校验链审计，核对用户已锁定的 DNS 和路由约束。
+5. 完成安装、升级、回滚、备份恢复、镜像和工作流审计。
+6. 对每个确认缺陷在本 PR 中批量修复并补回归测试。
+7. 在本 PR 最终 head SHA 上验证五项必需 CI 全部 success；缺失、pending、unreadable 或 failure 均不算通过。
+8. 更新本文件的发现、修复提交、测试和 CI run 证据；保持 PR #674 Draft/Open，等待用户明确验收。
+
+## 8. 本阶段结论
+
+第一轮确认了当前 main 的 CI 基线通过，并初步核对了 Agent 控制面网络、WebSocket 资源边界、PostgreSQL 迁移/恢复和 DNS 默认模板。第二轮沿 Native 安装器到登录认证链路确认 AUDIT-AUTH-001：空密码会回落到公开固定管理员密码，且没有服务端强制首次改密门禁；沿 PostgreSQL 恢复失败路径确认 AUDIT-DB-002：部分回滚错误被丢弃，可能误报回滚成功；沿 Agent Mihomo 配置路径确认 AUDIT-PROC-001：无超时的配置校验子进程可能长期占用全局 Apply 锁，路由刷新 goroutine 也未被完整回收。三项均尚未修复；同时确认 JWT v5.2.1 的超长 token 内存放大路径可由未认证 Authorization header 触发，已在本 PR 升级 JWT 并增加 8 KiB 限制；认证/登录/健康检查的数据库调用也改为请求取消感知。另发现管理员凭据 helper 将带密码数据库 URI 放入 psql argv，以及 pgx/x-text 依赖公告的可达性和 Go 1.25 工具链兼容问题，仍待处理。全仓逐模块审计仍未完成，当前 CI 通过不能解释为安全验收。
+
+本报告是持续更新的审计台账，不是最终验收报告。

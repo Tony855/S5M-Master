@@ -96,10 +96,10 @@ set_env_value S5M_DATABASE_URL "$S5M_DATABASE_URL"
 set_env_value S5M_DATABASE_ADMIN_URL "$S5M_DATABASE_ADMIN_URL"
 chmod 0600 "$ENV_FILE"
 
-# Generate a first-install password if absent, and keep the root-only recovery
-# file synchronized on upgrades without rotating an existing password.
+# Bootstrap credentials only for a database without users. Existing databases
+# keep their authentication state and initial credential files are never rewritten.
 source "$ROOT/scripts/lib/admin-credentials.sh"
-ensure_admin_credentials "$ENV_FILE" "/root/S5M-Server-credentials.txt"
+ensure_admin_credentials "$ENV_FILE" "/root/S5M-Server-credentials.txt" "$S5M_DATABASE_URL"
 
 # 主控只部署控制平面；现存历史配置保留，不在升级时改写。
 

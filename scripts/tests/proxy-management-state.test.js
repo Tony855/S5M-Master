@@ -38,3 +38,10 @@ assert.match(html, /@click="deleteProxy\(item\)" :disabled="Boolean\(proxyLoadEr
   'mobile delete action must be disabled while proxy data is stale');
 
 console.log('PASS proxy management state regression tests');
+
+assert.match(app, /const availableMachineCodes = computed\(\(\) => Array\.from\(new Set\([\s\S]*?agentEntries\.value\.filter\(agent => agent\.authorized === true\)/,
+  'proxy authorization selector must include only authorized Agent devices');
+assert.match(html, /placeholder="选择一个或多个已授权 Agent；留空表示不授权"/,
+  'proxy authorization selector must describe the authorization state, not registration state');
+assert.doesNotMatch(html, /已注册 Agent/,
+  'proxy authorization UI must not expose a separate registration label');

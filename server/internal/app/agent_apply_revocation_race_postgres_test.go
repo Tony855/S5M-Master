@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"sync"
 	"testing"
@@ -224,6 +225,62 @@ func TestPostgresAgentApplySnapshotFencesExactApprovedDraft(t *testing.T) {
 			t.Fatalf("stale draft rejection allocated %d Apply generations", count)
 		}
 	})
+
+	t.Run("caller transaction controls snapshot durability", func(t *testing.T) {
+		machineCode, revision := prepare("tx-rollback", reviewedDraft)
+		tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+		if err != nil {
+			t.Fatalf("begin caller-owned Apply transaction: %v", err)
+		}
+		if _, err := store.PrepareAgentApplySnapshotWithFenceTx(
+			ctx, tx, machineCode, "tx-rollback-request", candidate,
+			revision, digestAgentApplyPayload(reviewedDraft),
+		); err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("prepare snapshot inside caller transaction: %v", err)
+		}
+		if err := tx.Rollback(); err != nil {
+			t.Fatalf("rollback caller-owned transaction: %v", err)
+		}
+		var count int
+		if err := store.db.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM agent_apply_transactions t JOIN agent_identities i ON i.agent_id=t.agent_id WHERE i.machine_code=?",
+			machineCode).Scan(&count); err != nil {
+			t.Fatalf("count rolled-back Apply generations: %v", err)
+		}
+		if count != 0 {
+			t.Fatalf("rolled-back transaction left %d durable Apply generations", count)
+		}
+
+		machineCode, revision = prepare("tx-commit", reviewedDraft)
+		tx, err = store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+		if err != nil {
+			t.Fatalf("begin committed caller-owned Apply transaction: %v", err)
+		}
+		snapshot, err := store.PrepareAgentApplySnapshotWithFenceTx(
+			ctx, tx, machineCode, "tx-commit-request", candidate,
+			revision, digestAgentApplyPayload(reviewedDraft),
+		)
+		if err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("prepare committed snapshot inside caller transaction: %v", err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatalf("commit caller-owned Apply transaction: %v", err)
+		}
+		if snapshot == nil || snapshot.Generation == 0 {
+			t.Fatalf("committed caller transaction returned invalid snapshot: %+v", snapshot)
+		}
+		if err := store.db.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM agent_apply_transactions t JOIN agent_identities i ON i.agent_id=t.agent_id WHERE i.machine_code=?",
+			machineCode).Scan(&count); err != nil {
+			t.Fatalf("count committed Apply generations: %v", err)
+		}
+		if count != 1 {
+			t.Fatalf("committed transaction persisted %d Apply generations, want 1", count)
+		}
+	})
+
 }
 
 

@@ -15,6 +15,62 @@ import (
 // explicitly routed through the managed PROXY group; bootstrap resolvers stay
 // separate and are used only to resolve proxy/controller endpoint hostnames.
 var defaultBootstrapResolvers = []string{"tls://223.5.5.5", "tls://223.6.6.6"}
+var defaultNameserverResolvers = []string{
+	"https://cloudflare-dns.com/dns-query",
+	"https://dns.google/dns-query",
+	"https://dns.quad9.net/dns-query",
+}
+
+// DefaultBootstrapResolvers returns a copy of the built-in literal-IP DoT bootstrap pool.
+func DefaultBootstrapResolvers() []string { return append([]string(nil), defaultBootstrapResolvers...) }
+
+// DefaultNameserverResolvers returns a copy of the Master-managed encrypted client DNS pool.
+func DefaultNameserverResolvers() []string { return append([]string(nil), defaultNameserverResolvers...) }
+
+// ParseDefaultNameserverResolvers validates Master-managed DoH/DoT/DoQ endpoints.
+// Values are newline/comma/semicolon separated; proxy routing is applied later by ApplyWithDNSSettings.
+func ParseDefaultNameserverResolvers(raw string) ([]string, error) {
+	parts := strings.FieldsFunc(raw, func(r rune) bool { return r == '\n' || r == '\r' || r == ',' || r == ';' })
+	if len(parts) == 0 && strings.TrimSpace(raw) == "" {
+		return DefaultNameserverResolvers(), nil
+	}
+	if len(parts) == 0 || len(parts) > 8 {
+		return nil, fmt.Errorf("普通 DNS 加密上游必须配置 1 到 8 个地址")
+	}
+	out := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	for i, part := range parts {
+		endpoint := strings.TrimSpace(part)
+		if endpoint == "" || strings.ContainsAny(endpoint, " \t") {
+			return nil, fmt.Errorf("普通 DNS 上游[%d] 地址无效", i)
+		}
+		u, err := url.Parse(endpoint)
+		if err != nil || u == nil {
+			return nil, fmt.Errorf("普通 DNS 上游[%d] 地址无效", i)
+		}
+		u.Scheme = strings.ToLower(u.Scheme)
+		if (u.Scheme != "https" && u.Scheme != "tls" && u.Scheme != "quic") ||
+			u.Host == "" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.Opaque != "" {
+			return nil, fmt.Errorf("普通 DNS 上游[%d] 必须是有效的 DoH/DoT/DoQ 加密地址，不能包含凭据或出口片段", i)
+		}
+		if (u.Scheme == "tls" || u.Scheme == "quic") && (u.Path != "" || u.RawQuery != "") {
+			return nil, fmt.Errorf("普通 DNS 上游[%d] 的 DoT/DoQ 地址不能包含路径或查询参数", i)
+		}
+		if port := u.Port(); port != "" {
+			n, err := strconv.Atoi(port)
+			if err != nil || n < 1 || n > 65535 {
+				return nil, fmt.Errorf("普通 DNS 上游[%d] 端口无效", i)
+			}
+		}
+		canonical := u.String()
+		key := strings.ToLower(u.Scheme + "://" + u.Host) + u.EscapedPath() + "?" + u.RawQuery
+		if _, ok := seen[key]; ok { continue }
+		seen[key] = struct{}{}
+		out = append(out, canonical)
+	}
+	if len(out) == 0 { return nil, fmt.Errorf("普通 DNS 加密上游至少需要一个唯一地址") }
+	return out, nil
+}
 
 // ParseBootstrapResolvers validates the Master-managed DoT bootstrap pool.
 // Values are newline/comma/semicolon separated literal IP endpoints.
@@ -52,6 +108,109 @@ func ParseBootstrapResolvers(raw string) ([]string, error) {
 // Apply retains the default pool for callers without a Master settings snapshot.
 func Apply(yml string, proxyAvailable, failClosedWithoutProxy bool) (string, error) {
 	return ApplyWithBootstrap(yml, proxyAvailable, failClosedWithoutProxy, defaultBootstrapResolvers)
+}
+
+func ensureBootstrapDirectRules(root *yaml.Node, bootstrapResolvers []string) error {
+	rules := mappingValue(root, "rules")
+	if rules == nil {
+		rules = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+		setMappingValue(root, "rules", rules)
+	}
+	if rules.Kind != yaml.SequenceNode {
+		return fmt.Errorf("Mihomo 配置 rules 必须是数组")
+	}
+	desired := make(map[string]struct{}, len(bootstrapResolvers))
+	desiredRules := make([]string, 0, len(bootstrapResolvers))
+	for _, endpoint := range bootstrapResolvers {
+		u, err := url.Parse(endpoint)
+		if err != nil || u == nil {
+			return fmt.Errorf("Bootstrap DNS 地址无效，无法生成直连路由规则")
+		}
+		ip := net.ParseIP(u.Hostname())
+		if ip == nil {
+			return fmt.Errorf("Bootstrap DNS 必须使用字面 IP，无法生成直连路由规则")
+		}
+		bits := 128
+		ruleType := "IP-CIDR6"
+		if ipv4 := ip.To4(); ipv4 != nil {
+			ip = ipv4
+			bits = 32
+			ruleType = "IP-CIDR"
+		}
+		rule := fmt.Sprintf("%s,%s/%d,DIRECT,no-resolve", ruleType, ip.String(), bits)
+		if _, exists := desired[rule]; !exists {
+			desired[rule] = struct{}{}
+			desiredRules = append(desiredRules, rule)
+		}
+	}
+	// The starter template contains the built-in Bootstrap IP exceptions.
+	// Drop either default exception when the Master pool no longer contains it.
+	retiredDefaults := map[string]struct{}{
+		"IP-CIDR,223.5.5.5/32,DIRECT,no-resolve": {},
+		"IP-CIDR,223.6.6.6/32,DIRECT,no-resolve": {},
+	}
+	filtered := make([]*yaml.Node, 0, len(rules.Content))
+	for _, item := range rules.Content {
+		value := ""
+		if item != nil && item.Kind == yaml.ScalarNode {
+			value = strings.TrimSpace(item.Value)
+		}
+		// Rebuild every currently managed Bootstrap rule at the top in the
+		// exact Master input order; this also removes stale built-in defaults.
+		if _, managed := desired[value]; managed {
+			continue
+		}
+		if _, retired := retiredDefaults[value]; retired {
+			continue
+		}
+		filtered = append(filtered, item)
+	}
+	prepend := make([]*yaml.Node, 0, len(desiredRules))
+	for _, rule := range desiredRules {
+		prepend = append(prepend, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: rule})
+	}
+	// Keep the canonical v2net DIRECT suffix rule first; Bootstrap exceptions
+	// follow it and still precede all ordinary routing rules.
+	ordered := make([]*yaml.Node, 0, len(prepend)+len(filtered))
+	inserted := false
+	for _, item := range filtered {
+		ordered = append(ordered, item)
+		if !inserted && item != nil && item.Kind == yaml.ScalarNode &&
+			strings.EqualFold(strings.TrimSpace(item.Value), "DOMAIN-SUFFIX,v2net.cc,DIRECT") {
+			ordered = append(ordered, prepend...)
+			inserted = true
+		}
+	}
+	if !inserted {
+		ordered = append(prepend, ordered...)
+	}
+	rules.Content = ordered
+	return nil
+}
+
+// ApplyWithDNSSettings makes the Master default encrypted resolver pool authoritative
+// after any per-node YAML merge. Explicit nameserver-policy entries remain intact and are
+// independently routed through PROXY by ApplyWithBootstrap.
+func ApplyWithDNSSettings(yml string, proxyAvailable, failClosedWithoutProxy bool, bootstrapResolvers, ordinaryResolvers []string) (string, error) {
+	validated, err := ParseDefaultNameserverResolvers(strings.Join(ordinaryResolvers, "\n"))
+	if err != nil { return "", err }
+	validatedBootstrap, err := ParseBootstrapResolvers(strings.Join(bootstrapResolvers, "\n"))
+	if err != nil { return "", err }
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(yml), &doc); err != nil { return "", fmt.Errorf("解析 Mihomo DNS 配置失败: %w", err) }
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode { return "", fmt.Errorf("Mihomo 配置根节点必须是对象") }
+	root := doc.Content[0]
+	dns := mappingValue(root, "dns")
+	if dns == nil {
+		dns = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		setMappingValue(root, "dns", dns)
+	}
+	if dns.Kind != yaml.MappingNode { return "", fmt.Errorf("Mihomo 配置 dns 必须是对象") }
+	setMappingValue(dns, "nameserver", stringSequence(validated...))
+	if err := ensureBootstrapDirectRules(root, validatedBootstrap); err != nil { return "", err }
+	prepared, err := yaml.Marshal(&doc)
+	if err != nil { return "", fmt.Errorf("序列化主控 DNS 默认上游失败: %w", err) }
+	return ApplyWithBootstrap(string(prepared), proxyAvailable, failClosedWithoutProxy, validatedBootstrap)
 }
 
 func ApplyWithBootstrap(yml string, proxyAvailable, failClosedWithoutProxy bool, bootstrapResolvers []string) (string, error) {

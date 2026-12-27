@@ -79,4 +79,10 @@ assert "rm -rf \"$CERTBOT_" not in rollback
 assert 'cat > "$NGINX_SITE"' in https
 assert "ssl_certificate /etc/letsencrypt/live/$S5M_DOMAIN/fullchain.pem;" in https
 assert "ssl_certificate_key /etc/letsencrypt/live/$S5M_DOMAIN/privkey.pem;" in https
+# Both generated upstream blocks (initial HTTP and final HTTPS) must retain
+# HTTP/1.1 WebSocket upgrade forwarding and a long idle-read timeout.
+assert https.count("proxy_http_version 1.1;") == 2
+assert https.count(r"proxy_set_header Upgrade \$http_upgrade;") == 2
+assert https.count('proxy_set_header Connection "upgrade";') == 2
+assert https.count("proxy_read_timeout 3600s;") == 2
 print("Isolated ACME webroot and Certbot/Nginx rollback contract verified.")

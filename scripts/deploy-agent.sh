@@ -2,7 +2,6 @@
 set -Eeuo pipefail
 
 CONFIG_FILE="${CONFIG_FILE:-/etc/default/s5m-agent}"
-LEGACY_CONFIG_FILE="${LEGACY_CONFIG_FILE:-/etc/default/s5m-agent-smartdns}"
 
 
 
@@ -141,13 +140,6 @@ validate_data_dir_path() {
 [[ "${EUID}" -eq 0 ]] || die "请使用 root 运行。"
 command -v docker >/dev/null 2>&1 || die "未检测到 Docker，请先安装并启动 Docker。"
 
-if [[ ! -e "$CONFIG_FILE" && ( -e "$LEGACY_CONFIG_FILE" || -L "$LEGACY_CONFIG_FILE" ) ]]; then
-  [[ -f "$LEGACY_CONFIG_FILE" && ! -L "$LEGACY_CONFIG_FILE" ]] || die "旧配置路径不是安全的普通文件：$LEGACY_CONFIG_FILE"
-  install -d -m 0755 "$(dirname "$CONFIG_FILE")"
-  install -m 0600 -- "$LEGACY_CONFIG_FILE" "$CONFIG_FILE" || die "无法迁移旧 Agent 配置文件。"
-  log "已迁移旧配置文件：$LEGACY_CONFIG_FILE -> $CONFIG_FILE"
-fi
-
 if [[ -L "$CONFIG_FILE" ]]; then
   die "配置文件不能是符号链接：$CONFIG_FILE"
 fi
@@ -180,13 +172,6 @@ chmod 600 "$CONFIG_FILE"
 
 # shellcheck disable=SC1090
 source "$CONFIG_FILE"
-LEGACY_IMAGE_MIGRATED=0
-if [[ "$IMAGE" =~ ^ghcr\.io/tony855/s5m-agent-(smartdns|no-smartdns):([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})$ ]]; then
-  legacy_tag="${BASH_REMATCH[2]#v}"
-  IMAGE="ghcr.io/tony855/s5m-agent:${legacy_tag}"
-  LEGACY_IMAGE_MIGRATED=1
-  log "已将旧 Agent 镜像引用迁移到统一镜像：$IMAGE"
-fi
 # shellcheck disable=SC1091
 # Shared OCI identity checks for both supported Agent deployment entry points.
 # This intentionally accepts only the two canonical GHCR packages from this repo.

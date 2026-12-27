@@ -456,3 +456,68 @@ func TestPostgresRestoreSwapsValidatedDatabaseAndInvalidatesRestoredSecurityStat
 		t.Fatalf("new active database pool is not usable after restore: %v", err)
 	}
 }
+
+
+func TestPostgresRestoreRollbackAggregatesFailuresAndKeepsStoreClosed(t *testing.T) {
+	injected := errors.New("injected database rename failure")
+	calls := 0
+	reopened := false
+	err := rollbackPostgresRestore(
+		func(stage, statement string) error {
+			calls++
+			if stage == "restore original database name" {
+				return injected
+			}
+			return nil
+		},
+		func() error {
+			reopened = true
+			return nil
+		},
+		postgresRestoreRecoveryStep{stage: "restore original database name", statement: "rename backup"},
+		postgresRestoreRecoveryStep{stage: "re-enable original database", statement: "allow connections"},
+	)
+	if !errors.Is(err, injected) {
+		t.Fatalf("rollback error=%v, want injected recovery failure", err)
+	}
+	if calls != 2 {
+		t.Fatalf("recovery steps called %d times, want both compensations attempted", calls)
+	}
+	if reopened {
+		t.Fatal("runtime Store must not reopen after any failed database recovery step")
+	}
+}
+
+func TestPostgresRestoreRollbackReopensOnlyAfterAllStepsSucceed(t *testing.T) {
+	calls := 0
+	reopened := false
+	err := rollbackPostgresRestore(
+		func(stage, statement string) error {
+			calls++
+			return nil
+		},
+		func() error {
+			reopened = true
+			return nil
+		},
+		postgresRestoreRecoveryStep{stage: "restore original database name", statement: "rename backup"},
+		postgresRestoreRecoveryStep{stage: "re-enable original database", statement: "allow connections"},
+	)
+	if err != nil {
+		t.Fatalf("rollback error=%v, want success", err)
+	}
+	if calls != 2 || !reopened {
+		t.Fatalf("recovery calls=%d reopened=%t, want two steps and Store reopen", calls, reopened)
+	}
+}
+
+func TestPostgresRestoreRollbackReportsStoreReopenFailure(t *testing.T) {
+	injected := errors.New("injected Store reopen failure")
+	err := rollbackPostgresRestore(
+		func(stage, statement string) error { return nil },
+		func() error { return injected },
+	)
+	if !errors.Is(err, injected) {
+		t.Fatalf("rollback error=%v, want Store reopen failure", err)
+	}
+}

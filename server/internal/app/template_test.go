@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -247,6 +248,7 @@ func TestValidateMihomoTemplateRejectsUnsafeDNSAndRoutes(t *testing.T) {
 		{name: "hostname bootstrap", yaml: strings.Replace(defaultMihomoTemplate, "tls://223.5.5.5", "tls://dns.alidns.com", 1)},
 		{name: "duplicate DNS key", yaml: strings.Replace(defaultMihomoTemplate, "  enable: true", "  enable: true\n  enable: false", 1)},
 		{name: "LAN exposure", yaml: strings.Replace(defaultMihomoTemplate, "allow-lan: false", "allow-lan: true", 1)},
+		{name: "device secret in public template", yaml: strings.Replace(defaultMihomoTemplate, "allow-lan: false", "allow-lan: false\nsecret: shared-template-secret", 1)},
 		{name: "public DNS listener", yaml: strings.Replace(defaultMihomoTemplate, "127.0.0.1:5353", "0.0.0.0:5353", 1)},
 		{name: "public controller listener", yaml: strings.Replace(defaultMihomoTemplate, "127.0.0.1:8088", "0.0.0.0:8088", 1)},
 	}
@@ -325,6 +327,16 @@ func TestValidateMihomoTemplateAllowsProxyGroupsWithoutDirect(t *testing.T) {
 func TestGetNodeTemplateStatusLoadsNodeConfigsInOneBatch(t *testing.T) {
 	a, cleanup := newTemplateRollbackTestApp(t)
 	defer cleanup()
+	var databaseName, schemaName, bindingRelation string
+	var migrationCount, backendPID int
+	if err := a.store.db.QueryRow(`
+		SELECT current_database(), current_schema(),
+		       COALESCE(to_regclass('public.node_template_bindings')::text, '<missing>'),
+		       (SELECT COUNT(*) FROM schema_migrations), pg_backend_pid()
+	`).Scan(&databaseName, &schemaName, &bindingRelation, &migrationCount, &backendPID); err != nil {
+		t.Fatalf("read template status test database diagnostics: %v", err)
+	}
+	fmt.Printf("S5M_TEMPLATE_DB_DIAG test=%s database=%s schema=%s binding=%s migrations=%d backend_pid=%d\n", t.Name(), databaseName, schemaName, bindingRelation, migrationCount, backendPID)
 	if _, err := a.store.db.Exec(`
 		INSERT INTO settings(key,value) VALUES
 			('mihomo_template_current_version','2'),
@@ -353,11 +365,20 @@ func TestGetNodeTemplateStatusLoadsNodeConfigsInOneBatch(t *testing.T) {
 	rec := httptest.NewRecorder()
 	a.handleGetNodeTemplateStatus(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+		var currentDatabase, currentSchema, currentBinding string
+		var currentMigrations, currentPID int
+		diagnosticErr := a.store.db.QueryRow(`
+			SELECT current_database(), current_schema(),
+			       COALESCE(to_regclass('public.node_template_bindings')::text, '<missing>'),
+			       (SELECT COUNT(*) FROM schema_migrations), pg_backend_pid()
+		`).Scan(&currentDatabase, &currentSchema, &currentBinding, &currentMigrations, &currentPID)
+		t.Fatalf("status = %d, want 200; body=%s; db=%s schema=%s binding=%s migrations=%d backend_pid=%d diagnostic_err=%v",
+			rec.Code, rec.Body.String(), currentDatabase, currentSchema, currentBinding, currentMigrations, currentPID, diagnosticErr)
 	}
 	var payload struct {
 		Nodes []struct {
 			MachineCode string `json:"machine_code"`
+			TemplateID  string `json:"template_id"`
 			Status      string `json:"status"`
 		} `json:"nodes"`
 	}
@@ -369,6 +390,9 @@ func TestGetNodeTemplateStatusLoadsNodeConfigsInOneBatch(t *testing.T) {
 	}
 	if payload.Nodes[0].MachineCode != "node-a" || payload.Nodes[0].Status != "current" {
 		t.Fatalf("node-a status = %+v, want current", payload.Nodes[0])
+	}
+	if payload.Nodes[0].TemplateID != "" || payload.Nodes[1].TemplateID != "" {
+		t.Fatalf("legacy bindings without template identity must decode as empty template IDs: %+v", payload.Nodes)
 	}
 	if payload.Nodes[1].MachineCode != "node-b" || payload.Nodes[1].Status != "drifted" {
 		t.Fatalf("node-b status = %+v, want drifted", payload.Nodes[1])

@@ -215,14 +215,6 @@ for ((port_i=0; port_i<${#PORT_MAP[@]}; port_i++)); do
   fi
 done
 
-# Migrate historical Agent image package names to the single canonical package.
-LEGACY_IMAGE_MIGRATED="false"
-if [[ "$IMAGE" =~ ^ghcr\.io/tony855/s5m-agent-(smartdns|no-smartdns):([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})$ ]]; then
-  legacy_tag="${BASH_REMATCH[2]#v}"
-  IMAGE="ghcr.io/tony855/s5m-agent:${legacy_tag}"
-  LEGACY_IMAGE_MIGRATED="true"
-  printf "[S5M-Agent][WARN] 已迁移旧 Agent 镜像名称：%s\n" "$IMAGE" >&2
-fi
 s5m_validate_image_identity() {
   local image_ref="${1:-}" metadata source revision
   case "$image_ref" in
@@ -492,9 +484,8 @@ save_config() {
   log "配置已安全保存到 ${CONFIG_FILE}"
 }
 
-# Persist image-name and Web-bind migrations atomically so the next menu run
-# retains the same public Web binding without changing other port settings.
-if [[ "${LEGACY_IMAGE_MIGRATED}" == "true" || "${WEB_BIND_MIGRATED}" == "true" ]]; then
+# Persist the Web-bind migration atomically so the next menu run retains the same public Web binding.
+if [[ "${WEB_BIND_MIGRATED}" == "true" ]]; then
   save_config
 fi
 

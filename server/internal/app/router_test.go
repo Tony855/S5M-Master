@@ -34,9 +34,24 @@ func TestEnsureAdminRequiresExplicitPassword(t *testing.T) {
 		t.Fatalf("unexpected administrator account created without a password: %d", count)
 	}
 
+	a.cfg.AdminPass = "short"
+	if err := a.ensureAdmin(); err == nil {
+		t.Fatal("expected a weak initial administrator password to be rejected")
+	}
+	count, err = store.CountUsers()
+	if err != nil || count != 0 {
+		t.Fatalf("weak password created an administrator: count=%d err=%v", count, err)
+	}
+
 	a.cfg.AdminPass = "test-only-strong-password"
 	if err := a.ensureAdmin(); err != nil {
 		t.Fatalf("ensureAdmin with configured password: %v", err)
+	}
+	// On upgrade, an existing database user remains authoritative even when
+	// S5M_ADMIN_PASSWORD is absent from the installer environment.
+	a.cfg.AdminPass = ""
+	if err := a.ensureAdmin(); err != nil {
+		t.Fatalf("ensureAdmin must preserve existing database credentials: %v", err)
 	}
 	count, err = store.CountUsers()
 	if err != nil {
@@ -592,5 +607,27 @@ func TestRestoredDatabaseInvalidatesOldSessionsAndPendingCommands(t *testing.T) 
 	handler.ServeHTTP(response, req)
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("pre-restore JWT returned HTTP %d, want %d", response.Code, http.StatusUnauthorized)
+	}
+}
+
+
+func TestAuthRejectsOversizedBearerTokenBeforeParsing(t *testing.T) {
+	app := &App{jwtKey: []byte("test-signing-key")}
+	called := false
+	handler := app.auth(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	req.Header.Set("Authorization", "Bearer "+strings.Repeat("x", maxBearerTokenBytes+1))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("oversized bearer token returned HTTP %d, want %d", response.Code, http.StatusUnauthorized)
+	}
+	if called {
+		t.Fatal("oversized bearer token reached the authenticated handler")
 	}
 }

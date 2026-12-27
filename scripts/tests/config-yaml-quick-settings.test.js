@@ -2,43 +2,32 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const vm = require('node:vm');
 
 const source = fs.readFileSync('server/web/app.js', 'utf8');
-const parser = source.match(/const parseYamlFlowSequence = value => \{[\s\S]*?\n    \};/);
-const comment = source.match(/const yamlInlineCommentIndex = line => \{[\s\S]*?\n    \};/);
-assert.ok(parser, 'flow sequence parser must exist');
-assert.ok(comment, 'YAML inline comment scanner must exist');
+const html = fs.readFileSync('server/web/index.html', 'utf8');
 
-const context = {};
-vm.runInNewContext(parser[0] + '\nthis.parseYamlFlowSequence = parseYamlFlowSequence;\n' +
-  comment[0] + '\nthis.yamlInlineCommentIndex = yamlInlineCommentIndex;', context);
-const parse = context.parseYamlFlowSequence;
-const commentAt = context.yamlInlineCommentIndex;
+assert.doesNotMatch(source, /configDnsNameservers|defaultConfigDnsNameservers/,
+  'ordinary DNS upstreams must not be maintained as per-device quick settings');
+assert.doesNotMatch(html, /v-model="configDnsNameservers"/,
+  'node YAML editor must not expose a duplicate ordinary DNS default pool');
+assert.match(source, /const loadDnsSettings = async \(\) => \{[\s\S]*settings\.get[\s\S]*mihomo_dns_nameservers/,
+  'Master DNS settings must be loaded from the authenticated settings API');
+assert.match(source, /const saveDnsSettings = async \(\) => \{[\s\S]*api\('\/api\/v1\/settings'[\s\S]*mihomo_dns_nameservers/,
+  'Master DNS settings must be saved through the validated settings API');
+assert.match(html, /主控 DNS 策略/,
+  'system page must expose the Master DNS policy section');
+assert.match(html, /v-model="dnsDefaultResolversText"/,
+  'system page must expose the Master ordinary encrypted resolver pool');
+assert.match(html, /v-model="dnsBootstrapResolversText"/,
+  'system page must expose the separate Bootstrap DNS pool');
+assert.match(html, /不会自动覆盖设备配置或自动 Apply/,
+  'Master DNS edits must explain the manual review and Apply boundary');
 
-assert.deepEqual(Array.from(parse('[1.1.1.1, 8.8.8.8]')), ['1.1.1.1', '8.8.8.8']);
-assert.deepEqual(Array.from(parse('[1.1.1.1, "https://dns.example/dns-query", \'tls://dns.example\']')),
-  ['1.1.1.1', 'https://dns.example/dns-query', 'tls://dns.example']);
-assert.deepEqual(Array.from(parse("['dns#one', 'dns''two']")), ['dns#one', "dns'two"]);
-assert.deepEqual(Array.from(parse('[]')), []);
-assert.equal(parse('nameserver: 1.1.1.1'), null);
-assert.throws(() => parse('[1.1.1.1, {bad: value}]'), /不支持嵌套结构/);
-assert.throws(() => parse('["unterminated]'), /未闭合引号/);
-const commentLine = '  nameserver: ["https://dns.example/#path"] # keep this';
-assert.equal(commentAt(commentLine), commentLine.lastIndexOf('#'));
-assert.equal(commentAt('nameserver: [dns#fragment]'), -1);
+const quickSettings = source.match(/const applyConfigQuickSettings = \(\) => \{[\s\S]*?\n    \};/);
+assert.ok(quickSettings, 'per-node TUN/DNS enable quick settings must remain available');
+assert.match(quickSettings[0], /setYamlScalar\(yaml, 'dns', 'enable'/,
+  'per-node DNS module toggle must remain');
+assert.doesNotMatch(quickSettings[0], /nameserver/,
+  'per-node quick settings must not write the Master-managed ordinary resolver pool');
 
-
-const defaultsBlock = source.match(/const defaultConfigDnsNameservers = \[[\s\S]*?\];/);
-assert.ok(defaultsBlock, 'DNS quick settings must expose the three default encrypted upstreams');
-const defaultsContext = {};
-vm.runInNewContext(defaultsBlock[0] + '\nthis.defaults = defaultConfigDnsNameservers;', defaultsContext);
-assert.deepEqual(Array.from(defaultsContext.defaults), [
-  'https://cloudflare-dns.com/dns-query',
-  'https://dns.google/dns-query',
-  'https://dns.quad9.net/dns-query'
-]);
-assert.match(source, /values\.length === 1 && values\[0\] === 'rcode:\/\/refused'/,
-  'legacy fail-closed nameserver should show the editable default upstream pool');
-
-console.log('PASS config YAML quick settings regression tests');
+console.log('PASS Master DNS settings and per-node quick settings regression tests');

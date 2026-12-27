@@ -2,17 +2,43 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/hex"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
 	"s5m-server/internal/mihomodns"
 )
 
+
+func TestMergeManagedProxySectionsKeepsGeneratedPerDeviceSecret(t *testing.T) {
+	custom := `secret: shared-template-secret
+mode: rule
+`
+	generated := `secret: device-specific-secret
+mode: rule
+proxies: []
+proxy-groups: []
+rules:
+  - MATCH,REJECT
+`
+	got, err := mergeManagedProxySections(custom, generated)
+	if err != nil {
+		t.Fatalf("mergeManagedProxySections: %v", err)
+	}
+	var config map[string]any
+	if err := yaml.Unmarshal([]byte(got), &config); err != nil {
+		t.Fatalf("decode merged YAML: %v", err)
+	}
+	if config["secret"] != "device-specific-secret" {
+		t.Fatalf("merged Secret = %#v, want the generated per-device Secret", config["secret"])
+	}
+}
 
 func TestMergeManagedProxySectionsRejectsUnmanagedProxyProviderInventory(t *testing.T) {
 	generated := `mode: rule
@@ -151,6 +177,13 @@ rules:
 	var config map[string]any
 	if err := yaml.Unmarshal([]byte(got), &config); err != nil {
 		t.Fatalf("decode Apply YAML: %v", err)
+	}
+	deviceSecret, err := app.getOrCreateMihomoSecret("agent_mihomo_secret_" + machineCode)
+	if err != nil {
+		t.Fatalf("read generated device Secret: %v", err)
+	}
+	if config["secret"] != deviceSecret {
+		t.Fatalf("Apply Secret = %#v, want per-device Secret", config["secret"])
 	}
 	proxies, ok := config["proxies"].([]any)
 	if !ok || len(proxies) != 1 {
@@ -1026,10 +1059,12 @@ func TestBuildConfigRoutesConfiguredDoHThroughProxy(t *testing.T) {
 		Name: "proxy-a", Mode: "proxy", Type: "socks5",
 		Server: "192.0.2.10", Port: 1080, MachineCode: "", Enabled: true,
 	}}
-	got, err := buildConfigFromProxies(proxies, "", "test-secret")
+	generated, err := buildConfigFromProxies(proxies, "", "test-secret")
 	if err != nil {
 		t.Fatalf("buildConfigFromProxies() error = %v", err)
 	}
+	got, err := mihomodns.ApplyWithDNSSettings(generated, true, true, mihomodns.DefaultBootstrapResolvers(), mihomodns.DefaultNameserverResolvers())
+	if err != nil { t.Fatalf("ApplyWithDNSSettings: %v", err) }
 	for _, want := range []string{
 		"listen: 127.0.0.1:5353",
 		"fake-ip-range: 198.18.0.1/16",
@@ -1057,10 +1092,12 @@ func TestBuildConfigRoutesConfiguredDoHThroughProxy(t *testing.T) {
 }
 
 func TestBuildConfigWithoutProxyKeepsDNSBootstrapValid(t *testing.T) {
-	got, err := buildConfigFromProxies(nil, "", "test-secret")
+	generated, err := buildConfigFromProxies(nil, "", "test-secret")
 	if err != nil {
 		t.Fatalf("buildConfigFromProxies() error = %v", err)
 	}
+	got, err := mihomodns.ApplyWithDNSSettings(generated, false, true, mihomodns.DefaultBootstrapResolvers(), mihomodns.DefaultNameserverResolvers())
+	if err != nil { t.Fatalf("ApplyWithDNSSettings without proxy: %v", err) }
 	for _, want := range []string{"listen: 127.0.0.1:5353", "nameserver:", "rcode://refused", "tls://223.5.5.5", "tls://223.6.6.6", "DOMAIN-SUFFIX,v2net.cc,DIRECT"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("default DNS configuration missing %q:\n%s", want, got)
@@ -1087,12 +1124,10 @@ func TestBuildConfigIncludesTUNDNSDefaults(t *testing.T) {
 		"'*.local'",
 		"'geosite:private'",
 		"'+.v2net.cc'",
-		"default-nameserver:",
-		"proxy-server-nameserver:",
+		"default-nameserver: []",
+		"proxy-server-nameserver: []",
 		"dns-hijack:",
 		"ipv6: true",
-		"tls://223.5.5.5",
-		"tls://223.6.6.6",
 		"rcode://refused",
 	} {
 		if !strings.Contains(got, want) {
@@ -1100,6 +1135,7 @@ func TestBuildConfigIncludesTUNDNSDefaults(t *testing.T) {
 		}
 	}
 	if strings.Contains(got, "fallback:") || strings.Contains(got, "fallback-filter:") ||
+		strings.Contains(got, "tls://223.5.5.5") || strings.Contains(got, "tls://223.6.6.6") ||
 		strings.Contains(got, "dns.cloudflare.com/dns-query") || strings.Contains(got, "dns.google/dns-query") {
 		t.Fatalf("generated DNS config must not advertise unsupported fallback resolvers:\n%s", got)
 	}
@@ -1701,6 +1737,7 @@ func TestBuildNodeConfigCandidateReappliesManagedDNSAfterNodeYAMLMerge(t *testin
 			"agent_machine_node-dns": "agent-token",
 			"agent_mihomo_secret_node-dns": "node-secret",
 			"bootstrap_dns": "tls://1.1.1.1\ntls://9.9.9.9",
+			"mihomo_dns_nameservers": "https://master-dns.example/dns-query\ntls://master-dot.example:853",
 		}); err != nil { t.Fatalf("UpdateSettings: %v", err) }
 		custom := `mode: rule
 secret: keep-node-secret
@@ -1708,8 +1745,7 @@ tun:
   enable: true
 dns:
   enable: false
-  nameserver:
-    - https://resolver.example/dns-query
+  nameserver: [rcode://refused]
   nameserver-policy:
     geosite:cn:
       - https://cn-resolver.example/dns-query
@@ -1741,8 +1777,8 @@ rules:
 			}
 		}
 		servers := dns["nameserver"].([]any)
-		if len(servers) != 1 || servers[0] != "https://resolver.example/dns-query#PROXY" {
-			t.Fatalf("managed ordinary DNS upstream not routed through PROXY: %#v", servers)
+		if len(servers) != 2 || servers[0] != "https://master-dns.example/dns-query#PROXY" || servers[1] != "tls://master-dot.example:853#PROXY" {
+			t.Fatalf("Master-managed ordinary DNS upstreams not applied after saved YAML merge: %#v", servers)
 		}
 		policy := dns["nameserver-policy"].(map[string]any)
 		cn := policy["geosite:cn"].([]any)
@@ -1819,16 +1855,11 @@ func TestGeneratedConfigUsesDefaultProxyDoHResolvers(t *testing.T) {
 	if !ok {
 		t.Fatalf("generated DNS section missing: %#v", before["dns"])
 	}
-	want := []any{
-		"https://cloudflare-dns.com/dns-query",
-		"https://dns.google/dns-query",
-		"https://dns.quad9.net/dns-query",
-	}
-	if got, ok := dns["nameserver"].([]any); !ok || !reflect.DeepEqual(got, want) {
-		t.Fatalf("generated default nameserver pool = %#v, want %#v", dns["nameserver"], want)
+	if got, ok := dns["nameserver"].([]any); !ok || !reflect.DeepEqual(got, []any{"rcode://refused"}) {
+		t.Fatalf("raw generator must remain fail-closed until Master DNS settings are applied: %#v", dns["nameserver"])
 	}
 
-	applied, err := mihomodns.Apply(generated, true, true)
+	applied, err := mihomodns.ApplyWithDNSSettings(generated, true, true, mihomodns.DefaultBootstrapResolvers(), mihomodns.DefaultNameserverResolvers())
 	if err != nil {
 		t.Fatalf("mihomodns.Apply: %v", err)
 	}
@@ -1898,5 +1929,121 @@ func TestBuildConfigSingleIPDoesNotAddWholePoolReservedExceptions(t *testing.T) 
 	if strings.Contains(got, "SRC-IP-CIDR,192.168.0.1/32,DIRECT") ||
 		strings.Contains(got, "SRC-IP-CIDR,192.168.0.255/32,DIRECT") {
 		t.Fatalf("single-IP allocation must not emit whole-pool exceptions:\\n%s", got)
+	}
+}
+
+
+func TestMihomoTemplateCandidateUsesManagedDeviceAndDNSLayers(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "template-candidate-managed-layers.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	const code = "node-template-candidate"
+	if err := store.UpdateSettings(map[string]string{
+		"agent_machine_" + code: "dedicated-agent-token",
+		"agent_mihomo_secret_" + code: "device-only-secret",
+	}); err != nil { t.Fatalf("UpdateSettings: %v", err) }
+
+	template := `secret: template-must-not-own-secret
+mode: global
+tun:
+  enable: true
+dns:
+  enable: false
+  nameserver: [https://template-resolver.example/dns-query]
+proxies: []
+proxy-groups: []
+rules:
+  - MATCH,REJECT
+`
+	candidate, err := (&App{store: store}).buildMihomoTemplateCandidateContext(context.Background(), code, template)
+	if err != nil { t.Fatalf("buildMihomoTemplateCandidateContext: %v", err) }
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(candidate), &doc); err != nil { t.Fatalf("decode candidate: %v", err) }
+	if got := doc["secret"]; got != "device-only-secret" {
+		t.Fatalf("candidate secret = %#v, want per-device secret", got)
+	}
+	if got := doc["mode"]; got != "rule" {
+		t.Fatalf("candidate mode = %#v, want Master-managed rule mode", got)
+	}
+	tun, ok := doc["tun"].(map[string]any)
+	if !ok || tun["enable"] != true {
+		t.Fatalf("template platform tun block was not preserved: %#v", doc["tun"])
+	}
+	dns, ok := doc["dns"].(map[string]any)
+	if !ok || dns["enable"] != true {
+		t.Fatalf("Master DNS policy did not override template DNS toggle: %#v", doc["dns"])
+	}
+	servers, ok := dns["nameserver"].([]any)
+	if !ok || len(servers) != 1 || servers[0] != "rcode://refused" {
+		t.Fatalf("candidate without authorized proxies must fail closed: %#v", dns["nameserver"])
+	}
+	if strings.Contains(candidate, "template-resolver.example") {
+		t.Fatalf("template resolver bypassed Master DNS policy:\n%s", candidate)
+	}
+}
+
+
+func TestMihomoTemplateCandidateRequiresFreshCompatibleRuntimePlatform(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "template-runtime-platform.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	const code = "node-template-runtime"
+	if err := store.UpdateSettings(map[string]string{
+		"agent_machine_" + code: "dedicated-agent-token",
+		"agent_mihomo_secret_" + code: "device-only-secret",
+	}); err != nil { t.Fatalf("UpdateSettings: %v", err) }
+
+	template := `mode: rule
+tun:
+  enable: true
+  auto-route: true
+  stack: system
+dns:
+  enable: true
+proxies: []
+proxy-groups: []
+rules:
+  - MATCH,REJECT
+`
+	for _, tc := range []struct {
+		name, platform, scope string
+		tunSupported bool
+		age time.Duration
+		wantTUN bool
+		wantErr bool
+	}{
+		{name: "linux compatible", platform: "linux_container", scope: "linux_container", tunSupported: true, wantTUN: true},
+		{name: "routeros compatible", platform: "routeros_container", scope: "routeros_container", tunSupported: false, wantTUN: false},
+		{name: "platform mismatch", platform: "routeros_container", scope: "linux_container", tunSupported: false, wantErr: true},
+		{name: "unknown platform", platform: "unknown", scope: "any", tunSupported: false, wantErr: true},
+		{name: "stale capability", platform: "linux_container", scope: "any", tunSupported: true, age: 2 * time.Minute, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, err := json.Marshal(map[string]any{
+				"runtime_platform": tc.platform,
+				"tun_supported": tc.tunSupported,
+				"received_at": time.Now().Add(-tc.age).Unix(),
+			})
+			if err != nil { t.Fatalf("marshal runtime status: %v", err) }
+			candidate, err := (&App{store: store}).buildMihomoTemplateCandidateForRuntimeContext(
+				context.Background(), code, template, tc.scope, string(status),
+			)
+			if tc.wantErr {
+				if err == nil { t.Fatalf("expected platform rejection, candidate=%s", candidate) }
+				return
+			}
+			if err != nil { t.Fatalf("build runtime-compatible candidate: %v", err) }
+			var doc map[string]any
+			if err := yaml.Unmarshal([]byte(candidate), &doc); err != nil { t.Fatalf("decode candidate: %v", err) }
+			tun, ok := doc["tun"].(map[string]any)
+			if !ok || tun["enable"] != tc.wantTUN {
+				t.Fatalf("candidate TUN = %#v, want enable=%v", doc["tun"], tc.wantTUN)
+			}
+			if tc.platform == "routeros_container" {
+				if _, exists := tun["auto-route"]; exists {
+					t.Fatalf("RouterOS candidate retained Linux auto-route: %#v", tun)
+				}
+			}
+		})
 	}
 }

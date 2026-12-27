@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -279,8 +280,11 @@ func validateAgentUnchangedConfigForLifecycle(generation uint64, policyDigest st
 }
 
 func beginAgentManagedPolicyApplySerialized(generation uint64, requestID, policyDigest string) error {
- mihomoConfigApplyMu.Lock()
- defer mihomoConfigApplyMu.Unlock()
+ unlockConfig, lockErr := lockMihomoConfigApply(context.Background())
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlockConfig()
  return beginAgentManagedPolicyApply(generation, requestID, policyDigest)
 }
 

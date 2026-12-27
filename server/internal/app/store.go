@@ -21,6 +21,12 @@ var ErrAgentCommandPending = errors.New("pending command already exists")
 
 type Store struct{ db *postgresDB }
 
+// TemplateProfiles exposes the single PostgreSQL repository for profile
+// lifecycle and binding operations. Handlers should not issue profile-table SQL.
+func (s *Store) TemplateProfiles() *postgresstore.TemplateProfileRepository {
+	return postgresstore.NewTemplateProfileRepository(s.db.DB)
+}
+
 type User = domain.User
 type Instance = domain.Instance
 type Proxy = domain.Proxy
@@ -1320,7 +1326,7 @@ func (s *Store) SaveApprovedNodeConfigContext(ctx context.Context, machineCode, 
 	if _, err := tx.Exec(`INSERT INTO node_template_bindings
 		(machine_code,template_version,config_sha256,source,updated_at)
 		VALUES(?,0,?,'independent',?)
-		ON CONFLICT(machine_code) DO UPDATE SET template_version=0,
+		ON CONFLICT(machine_code) DO UPDATE SET template_id=NULL,template_version=0,
 		config_sha256=EXCLUDED.config_sha256,source='independent',updated_at=EXCLUDED.updated_at`,
 		code, configSHA256, now); err != nil {
 		return fmt.Errorf("更新节点独立配置来源记录失败: %w", err)
@@ -1537,6 +1543,21 @@ func (s *Store) PrepareAgentApplySnapshotAtRevision(ctx context.Context, machine
 // PrepareAgentApplySnapshotWithFence binds the candidate to the saved draft and authorization revision.
 func (s *Store) PrepareAgentApplySnapshotWithFence(ctx context.Context, machineCode, requestID, policyYAML string, expectedRevision int64, expectedDraftSHA256 string) (*AgentApplySnapshot, error) {
     return postgresstore.NewAgentApplyRepository(s.db.DB).PrepareAgentApplySnapshotWithFence(ctx, machineCode, requestID, policyYAML, expectedRevision, expectedDraftSHA256)
+}
+
+// PrepareAgentApplySnapshotWithFenceTx creates the immutable generation inside
+// a caller-owned transaction. Use this when config YAML, template provenance,
+// and the Apply generation must commit or roll back together.
+func (s *Store) PrepareAgentApplySnapshotWithFenceTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	machineCode, requestID, policyYAML string,
+	expectedRevision int64,
+	expectedDraftSHA256 string,
+) (*AgentApplySnapshot, error) {
+	return postgresstore.NewAgentApplyRepository(s.db.DB).PrepareAgentApplySnapshotWithFenceTx(
+		ctx, tx, machineCode, requestID, policyYAML, expectedRevision, expectedDraftSHA256,
+	)
 }
 
 // LatestAcknowledgedAgentApplySnapshot returns the latest durably activated policy.
