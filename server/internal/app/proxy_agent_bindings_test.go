@@ -7,7 +7,7 @@ import (
 )
 
 func TestProxyAgentBindingsReplaceAtomicallyAndRevokeHistory(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-agent-bindings.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "proxy-agent-bindings.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -131,7 +131,7 @@ func grantProxyToAgentForTest(t *testing.T, store *Store, machineCode string, pr
 
 
 func TestReplaceProxyAgentBindingsBatchIsAtomicAcrossProxies(t *testing.T) {
- store,err:=OpenStore(filepath.Join(t.TempDir(),"proxy-agent-batch.db"))
+ store,err:=openTestStore(t, filepath.Join(t.TempDir(),"proxy-agent-batch.db"))
  if err!=nil { t.Fatalf("OpenStore: %v",err) }
  defer store.db.Close()
  proxies:=[]*Proxy{
@@ -178,7 +178,7 @@ func TestNormalizeProxyAgentCodesRejectsGlobalAndDuplicates(t *testing.T) {
 }
 
 func TestListProxiesWithAgentBindingsUsesOnlyActiveExplicitGrants(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-agent-list.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "proxy-agent-list.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 	legacy := &Proxy{Name:"legacy-global",Type:"socks5",Server:"127.0.0.1",Port:1080,SourceCIDR:"0.0.0.0/0",MachineCode:"__GLOBAL__",Extra:map[string]any{},Enabled:true}
@@ -203,7 +203,7 @@ func TestListProxiesWithAgentBindingsUsesOnlyActiveExplicitGrants(t *testing.T) 
 
 
 func TestProxyAgentGrantRequiresCompletedRegistration(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-agent-registration.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "proxy-agent-registration.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -296,7 +296,7 @@ func TestProxyAgentGrantRequiresCompletedRegistration(t *testing.T) {
 
 
 func TestAgentApplyWaitsForActivatedReceiptBeforeNextGeneration(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "agent-apply-activation-gate.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "agent-apply-activation-gate.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 	const code = "activation-gate-agent"
@@ -329,7 +329,7 @@ func TestAgentApplyWaitsForActivatedReceiptBeforeNextGeneration(t *testing.T) {
 
 
 func TestMigrationRetiresLegacyProxyMachineCodeWithoutDroppingExplicitGrants(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-machine-code-retirement.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "proxy-machine-code-retirement.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -376,7 +376,7 @@ func TestMigrationRetiresLegacyProxyMachineCodeWithoutDroppingExplicitGrants(t *
 }
 
 func TestNoopProxyAgentBindingReplacementPreservesPendingApply(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-agent-noop-apply.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "proxy-agent-noop-apply.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
