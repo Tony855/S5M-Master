@@ -175,7 +175,7 @@ func ensureBootstrapDirectRules(root *yaml.Node, bootstrapResolvers []string) er
 	inserted := false
 	for _, item := range filtered {
 		ordered = append(ordered, item)
-		if item != nil && item.Kind == yaml.ScalarNode &&
+		if !inserted && item != nil && item.Kind == yaml.ScalarNode &&
 			strings.EqualFold(strings.TrimSpace(item.Value), "DOMAIN-SUFFIX,v2net.cc,DIRECT") {
 			ordered = append(ordered, prepend...)
 			inserted = true
