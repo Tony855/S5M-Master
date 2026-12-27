@@ -1779,3 +1779,16 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 下一批实施顺序：先抽取可复用的 Apply V2 snapshot/generation 创建事务入口，确保 policy review gate、Generation fence、ACK、Activation、failed receipt、Locked/fail-closed 与普通配置 Apply 共用一致生命周期；再实现 Profile-aware 单设备 Apply 与 rollback，并为每台设备独立校验/快照/结果；随后补平台兼容筛选和管理员显式选择的批量编排；最后将管理端 UI 从旧 RPC 切换到 Profile REST API，并增加真实 router/admin-auth 测试。
 - 批量操作必须逐设备独立事务/失败结果，一个设备失败不得污染其他设备；不得自动推送全部设备。未完成 Apply V2 之前，不得把旧直接写库 handler 包装成批量 Apply。
 - 本节为静态代码审计与执行顺序记录，本轮没有修改业务代码；PR 保持 Draft/Open，未部署、未发布镜像、未触碰真实 Agent 设备。下一步开始审计并抽取 Apply V2 创建事务入口，先补服务端集成测试，再迁移 Profile Apply/rollback。
+
+### 15.14.28 Batch D：统一 Apply V2 入口与 Profile 配置持久化边界审计（2026-12-27）
+
+- 最新审计基线仍为 PR #674 head `691c8205f7310d0bec4add97fcb3d2299c2037dc`。该 head 的 Documentation validation 已通过；Installer Validation 和 Agent image workflow 在本次查询时仍运行中，不能把它们记为通过。
+- 已确认现有统一入口位于 `server/internal/agent/apply_service.go`：`ApplyService.CreateApprovedSnapshot` 先读取 Agent authorization revision，再调用只读 candidate builder，最后通过 `PrepareAgentApplySnapshotWithFence` 创建快照；Repository 在 serializable transaction 内复核授权 revision、saved draft SHA256、策略复核标记、稳定 Agent identity、注册状态、撤权清除 outbox 和现有 pending transaction。此入口是后续 Profile Apply 应复用的唯一 generation 创建路径，不应另造第二套 generation 分配器。
+- App 层唯一显式入口为 `App.createAgentApplySnapshot`，在调用 ApplyService 前持有 `policyMutationMu`；Browser RPC `node.config.apply` 另持有每设备 WebSocket command lock，生成 request ID 后调用该入口。Agent WebSocket 仅下发持久化 pending snapshot，ACK 和 Activation 分别通过 Store/Repository 的精确 request ID + generation + digest 校验。
+- 发现必须处理的持久化语义：`Store.SaveApprovedNodeConfigContext` 会在同一事务中失效旧 pending snapshot、写入 `node_configs`、清除 policy review gate，并将 `node_template_bindings` 强制改为 `source='independent'`、`template_id=NULL`。因此不能直接用它保存 Profile 派生 YAML，否则会丢失模板来源身份；也不能先调用它再声称 Profile Apply 已完成。
+- 旧 `handleApplyMihomoTemplate` 与 `handleRollbackNodeTemplate` 仍直接写 `node_configs` / binding 并调用 `invalidatePendingAgentApplyTx`，没有创建新 generation；该失效动作会把旧 pending / acknowledged-awaiting-activation transaction 终结为 failed，但不会为新 YAML 建立可下发的新 pending snapshot。
+- 设计约束：Profile Apply 必须在持久化事务中同时完成：(a) 锁定并验证 profile/version 与设备平台兼容性；(b) 保存最终、经 Master 动态策略和 Agent runtime capability 合成的节点 YAML；(c) 保存 `template_id + template_version + source=template + config_sha256` 绑定；(d) 创建新的 Apply V2 generation/snapshot。上述动作应共享一个 PostgreSQL transaction / 同一稳定 Agent identity 锁顺序，避免配置已保存但 generation 未创建，或 generation 已创建但模板绑定未更新的半完成状态。
+- 不能简单在旧 handler commit 后调用现有 `createAgentApplySnapshot`：这会形成两个事务；第二步失败时数据库已换成新 YAML/绑定但没有新 pending generation。也不能在生成候选前清理 review gate；必须保留现有 review gate、authorization revision、draft digest 和 lifecycle heartbeat fence。
+- 建议下一步将 Repository 的快照创建拆为可复用的 transaction-scoped primitive（接收调用方已开启的 `*sql.Tx`，内部执行现有身份/授权/生命周期/Generation 检查和插入），并保留当前公开方法作为开启 serializable transaction 的包装。再由 Profile Apply repository use-case 在同一事务内更新 node config、template binding 和 Apply snapshot。需要明确事务锁顺序与现有撤权、SaveApprovedNodeConfig、profile delete/bind 路径一致，并补 PostgreSQL 17 并发/故障回滚测试。
+- Profile rollback 不能直接恢复历史 YAML 后结束；它应先读取并校验历史 YAML 与 profile identity，再以相同的 transaction-scoped Apply V2 primitive 创建新 generation，回滚历史记录也要在同一事务中写入。
+- 本轮只完成静态审计和方案入账，没有改业务代码、没有部署或触碰真实 Agent。下一步实施顺序：抽取 transaction-scoped Apply V2 primitive → 先给普通显式 Apply 保持行为不变的回归测试 → 新增 Profile Apply/rollback 原子事务 → 增加失败注入、并发和 generation fence PostgreSQL 测试 → 再接入批量 API/UI。
