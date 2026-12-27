@@ -49,7 +49,7 @@ func ValidateTemplateYAML(yml string) error {
 
 // ValidateTemplateSecurity enforces the template's DNS and catch-all
 // egress contract. It intentionally rejects implicit DIRECT fallback: a
-// template may allow only the two documented encrypted DoT bootstrap IPs.
+// template may allow only the v2net suffix route and two encrypted DoT bootstrap IPs.
 // Runtime packet-level egress enforcement remains a separate requirement.
 
 func ValidateTemplateSecurity(cfg map[string]any) error {
