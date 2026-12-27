@@ -1158,3 +1158,54 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - [ ] 明确授权后的产品代码统一重构与最终回归。
 
 **本轮结论：最新 dev SHA 已有精确匹配 CI，但仍处 pending；旧 SHA 的 CI 仍有两个 Job 未结束。浏览器验证因当前浏览器上下文不可用而无法执行。本轮只更新台帐，没有修改产品代码。整体完成百分比继续不作虚报。**
+
+
+## 第十八轮集中批次：历史 CI 收敛与最新 HEAD 验证启动（2026-12-27）
+
+### 本轮核验结果
+
+- 当前 `dev` HEAD：`68fd04302cb0b06f58a0e2d494237e0098258f83`，与本轮核验的分支头一致。
+- 上轮 run `52116304353`（SHA `9f773daab1bd88dcfb9fadabe2cb3c067d7dfd28`）三个 Job 已全部完成并成功：
+  - Native S5M-Server installer：success。
+  - S5M-Agent runtime：success。
+  - PostgreSQL 17 test runner：success。
+- 当前 HEAD `68fd043` 已触发精确匹配的 Installer Validation run `52117072410`。本轮检查时三个 Job 均已启动，尚未整体完成：
+  - PostgreSQL 17 test runner：生产默认本地 PostgreSQL 17 测试步骤仍在执行。
+  - Native S5M-Server installer：容器初始化、ShellCheck、安装器契约及前置检查已通过；数据库测试角色创建步骤仍在执行，Go tests 和后续步骤尚未开始。
+  - S5M-Agent runtime：入口、Mihomo 初始化、RouterOS 卷初始化、无 SmartDNS 入口检查、s6 生命周期检查已通过；Agent unit tests 正在执行。
+- run `52116877895` 对应上一 SHA `75452ef`，本轮 Jobs 查询仍为空；不把该运行算作通过，也不将其结果转移到当前 SHA。
+- 当前 SHA 的最终 CI 结论必须等待 run `52117072410` 三个 Job 全部完成后再判定。
+
+### 分支差异复核
+
+- `main` HEAD：`798c3b169d0bbc998e13256cf2abef7283b4cb1f`。
+- `dev` 相对 `main`：ahead 27、behind 1，状态 diverged。
+- 当前比较结果中的差异文件仍只有两份跟进文档：
+  - `docs/ADMIN_UI_REFACTOR_CN.md`
+  - `docs/agent-control-plane-dns-resolution-and-egress-plan.md`
+- 本轮未合并 main；没有产品代码差异被提交。
+
+### 剩余工作与批量执行顺序
+
+1. **P0 当前 SHA CI**：跟踪 `52117072410`，三个 Job 全部结束后逐项核对结果；若失败，按失败日志归因，不以历史 SHA 结果替代。
+2. **P1 浏览器运行时验收**：当前仍缺有效的连接浏览器上下文与后台测试登录态；恢复后集中完成六页面、四主题、桌面/平板/手机视口、DOM/computed style、滚动与 Performance trace。未取得浏览器证据前不宣称视觉或性能验收通过。
+3. **P1 CSS 级联裁定**：已有 236 项重复 selector 索引、110 项跨文件交集、87 项属性差异候选及媒体/重要性初筛；不重复统计，待浏览器证据可用后按风险批量裁定。
+4. **P1 设备规模性能基线**：30/100/500/1000 台设备的事件更新、列表渲染、CPU/内存和 WebSocket 稳定性仍无实测数据。
+5. **P2 产品代码实施**：继续遵守用户此前明确的授权边界。当前仅获准预览与审计，尚未获准修改仓库产品代码；因此 HTML/CSS/JS、后端业务代码和测试代码均未改动。
+
+### 当前状态清单
+
+- [x] 六页面、四主题设计方向及预览方案确认。
+- [x] 首轮页面初始化、按需数据加载、请求合并和 WebSocket 生命周期静态审计。
+- [x] CSS 重复 selector、跨文件交集、属性差异及初步媒体/重要性筛查。
+- [x] 10 个疑似遗留类名静态仓库搜索；未据此擅自删除 CSS。
+- [x] run `52116304353`（SHA `9f773da`）三个 Job 全部 success。
+- [x] 当前 HEAD `68fd043` 的精确匹配 CI run `52117072410` 已启动。
+- [ ] run `52117072410` 三个 Job 全部完成并通过。
+- [ ] 六页面、四主题、桌面/平板/手机真实浏览器验收。
+- [ ] 10 个候选类名运行时 DOM/class/computed-style 裁定。
+- [ ] 87 项差异候选完整级联裁定。
+- [ ] 30/100/500/1000 台设备性能实测。
+- [ ] 获得明确授权后的产品代码集中实施及同 SHA 完整回归。
+
+**本轮结论：上一轮遗留的 `9f773da` CI 已收敛为 3/3 全绿；当前最新 `68fd043` 的 CI 已实际启动且三项均在执行，不能提前报绿。分支比较确认差异仍仅为两份台帐文档。产品代码未修改、未合并 main、未发布或部署。整体完成率仍不以静态审计或文档轮次虚报。**
