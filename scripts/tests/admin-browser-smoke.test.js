@@ -574,6 +574,95 @@ function rpcData(type) {
               }
             }
 
+            if (item.key === 'instances') {
+              const deviceLayout = await page.evaluate(() => {
+                const root = document.createElement('section');
+                root.className = 'agent-workspace';
+                const toolbar = document.createElement('div');
+                toolbar.className = 'agent-workspace-toolbar';
+                const heading = document.createElement('div');
+                heading.className = 'agent-workspace-heading';
+                heading.innerHTML = '<div><h2>Agent 设备管理</h2><p>设备授权、连接和配置状态</p></div><button class="el-button">刷新设备</button>';
+                const filters = document.createElement('div');
+                filters.className = 'agent-workspace-filters';
+                filters.innerHTML = '<input class="el-input"><select class="el-select"><option>全部状态</option></select><span class="agent-workspace-count">共 2 台</span>';
+                toolbar.append(heading, filters);
+                const grid = document.createElement('div');
+                grid.className = 'agent-workspace-grid';
+                const list = document.createElement('section');
+                list.className = 'agent-list-panel';
+                const tableWrap = document.createElement('div');
+                tableWrap.className = 'agent-device-table-wrap';
+                const table = document.createElement('table');
+                table.className = 'agent-device-table';
+                table.innerHTML = '<thead><tr><th>设备名称</th><th>机器码</th><th>授权状态</th><th>连接状态</th><th>配置状态</th></tr></thead><tbody><tr><td>设备</td><td>1234567890123456</td><td>已授权</td><td>在线</td><td>已同步</td></tr></tbody>';
+                tableWrap.append(table);
+                list.append(tableWrap);
+                const detail = document.createElement('section');
+                detail.className = 'agent-detail-panel';
+                const sections = document.createElement('div');
+                sections.className = 'agent-detail-sections';
+                sections.innerHTML = '<section class="agent-detail-block"><h4>设备信息</h4></section><section class="agent-detail-block"><h4>授权详情</h4></section>';
+                const actions = document.createElement('div');
+                actions.className = 'agent-detail-actions';
+                actions.innerHTML = '<button class="el-button">关联代理</button><button class="el-button">打开独立配置</button><button class="el-button">设置设备名称</button><button class="el-button">撤销授权</button>';
+                detail.append(sections, actions);
+                grid.append(list, detail);
+                const history = document.createElement('section');
+                history.className = 'agent-history-panel';
+                const historyWrap = document.createElement('div');
+                historyWrap.className = 'agent-history-table-wrap';
+                const historyTable = document.createElement('table');
+                historyTable.className = 'agent-history-table';
+                historyTable.innerHTML = '<thead><tr><th>时间</th><th>设备</th><th>事件</th><th>结果</th></tr></thead>';
+                historyWrap.append(historyTable);
+                history.append(historyWrap);
+                root.append(toolbar, grid, history);
+                document.body.append(root);
+                const style = selector => getComputedStyle(root.querySelector(selector));
+                const result = {
+                  gridColumns: style('.agent-workspace-grid').gridTemplateColumns.trim().split(/\\s+/).length,
+                  filtersDisplay: style('.agent-workspace-filters').display,
+                  detailColumns: style('.agent-detail-sections').gridTemplateColumns.trim().split(/\\s+/).length,
+                  actionsDisplay: style('.agent-detail-actions').display,
+                  tableMinWidth: style('.agent-device-table').minWidth,
+                  tableWrapClientWidth: tableWrap.clientWidth,
+                  tableWrapScrollWidth: tableWrap.scrollWidth,
+                  tableWrapRight: tableWrap.getBoundingClientRect().right,
+                  historyMinWidth: style('.agent-history-table').minWidth,
+                  historyWrapClientWidth: historyWrap.clientWidth,
+                  historyWrapScrollWidth: historyWrap.scrollWidth,
+                  historyWrapRight: historyWrap.getBoundingClientRect().right,
+                  filterInputWidth: filters.querySelector('input').getBoundingClientRect().width,
+                  filterSelectWidth: filters.querySelector('select').getBoundingClientRect().width
+                };
+                root.remove();
+                return result;
+              });
+              if (viewport.width <= 760) {
+                assert.equal(deviceLayout.gridColumns, 1, viewport.name + '/' + theme + ': device list and detail must stack on mobile');
+                assert.equal(deviceLayout.filtersDisplay, 'grid', viewport.name + '/' + theme + ': device filters must use a mobile grid');
+                assert.equal(deviceLayout.detailColumns, 1, viewport.name + '/' + theme + ': device detail sections must stack on mobile');
+                assert.equal(deviceLayout.actionsDisplay, 'grid', viewport.name + '/' + theme + ': device actions must use a mobile grid');
+                assert.equal(deviceLayout.tableMinWidth, '660px', viewport.name + '/' + theme + ': mobile device table must preserve readable columns inside its scroll region');
+                assert.equal(deviceLayout.historyMinWidth, '560px', viewport.name + '/' + theme + ': mobile history table must preserve readable columns inside its scroll region');
+                assert.ok(deviceLayout.tableWrapScrollWidth > deviceLayout.tableWrapClientWidth, viewport.name + '/' + theme + ': device table must scroll inside its bounded wrapper');
+                assert.ok(deviceLayout.historyWrapScrollWidth > deviceLayout.historyWrapClientWidth, viewport.name + '/' + theme + ': history table must scroll inside its bounded wrapper');
+                assert.ok(deviceLayout.tableWrapRight <= viewport.width + 1 && deviceLayout.historyWrapRight <= viewport.width + 1,
+                  viewport.name + '/' + theme + ': mobile table wrappers must remain inside the viewport');
+                assert.ok(deviceLayout.filterInputWidth > 0 && deviceLayout.filterSelectWidth > 0,
+                  viewport.name + '/' + theme + ': mobile device filters must remain visible');
+              } else {
+                assert.equal(deviceLayout.gridColumns, viewport.width > 1100 ? 2 : 1,
+                  viewport.name + '/' + theme + ': desktop device workspace columns must follow the wide/tablet breakpoint');
+                assert.equal(deviceLayout.filtersDisplay, 'flex', viewport.name + '/' + theme + ': desktop/tablet device filters must remain horizontal');
+                assert.equal(deviceLayout.detailColumns, 2, viewport.name + '/' + theme + ': desktop/tablet device detail sections must retain two columns');
+                assert.equal(deviceLayout.actionsDisplay, 'flex', viewport.name + '/' + theme + ': desktop/tablet device actions must remain a wrapping row');
+                assert.equal(deviceLayout.tableMinWidth, '0px', viewport.name + '/' + theme + ': desktop device table must not inherit the mobile minimum width');
+                assert.equal(deviceLayout.historyMinWidth, '0px', viewport.name + '/' + theme + ': desktop history table must not inherit the mobile minimum width');
+              }
+            }
+
             if (item.key === 'templates') {
               const templateNodeLayout = await page.evaluate(() => {
                 const row = document.createElement('div');
@@ -622,6 +711,34 @@ function rpcData(type) {
             }
 
             if (item.key === 'system') {
+              const logLayout = await page.locator('.system-log-viewer').evaluate(element => {
+                const style = getComputedStyle(element);
+                const rect = element.getBoundingClientRect();
+                return {
+                  maxHeight: parseFloat(style.maxHeight),
+                  minHeight: parseFloat(style.minHeight),
+                  overflowY: style.overflowY,
+                  whiteSpace: style.whiteSpace,
+                  overflowWrap: style.overflowWrap,
+                  width: rect.width,
+                  right: rect.right
+                };
+              });
+              assert.equal(logLayout.overflowY, 'auto', viewport.name + '/' + theme + ': system log viewer must remain independently scrollable');
+              assert.equal(logLayout.whiteSpace, 'pre-wrap', viewport.name + '/' + theme + ': system logs must preserve line breaks and wrap long lines');
+              assert.equal(logLayout.overflowWrap, 'anywhere', viewport.name + '/' + theme + ': long log tokens must wrap without page overflow');
+              assert.ok(logLayout.width > 0 && logLayout.right <= viewport.width + 1,
+                viewport.name + '/' + theme + ': system log viewer must remain within the viewport');
+              if (viewport.width <= 600) {
+                assert.equal(logLayout.minHeight, 160, viewport.name + '/' + theme + ': mobile system log viewer must retain a 160px minimum height');
+                assert.ok(logLayout.maxHeight <= viewport.height * 0.46,
+                  viewport.name + '/' + theme + ': mobile system log viewer must stay within 45dvh');
+              } else {
+                assert.equal(logLayout.minHeight, 180, viewport.name + '/' + theme + ': desktop/tablet system log viewer must retain a 180px minimum height');
+                assert.ok(logLayout.maxHeight <= viewport.height * 0.56,
+                  viewport.name + '/' + theme + ': desktop/tablet system log viewer must stay within 55vh');
+              }
+
               const backupLayout = await page.locator('.backup-actions').evaluate(element => {
                 const button = element.querySelector('.el-button');
                 const buttonRect = button.getBoundingClientRect();
