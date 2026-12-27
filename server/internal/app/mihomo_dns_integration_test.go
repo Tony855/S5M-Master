@@ -186,6 +186,9 @@ func TestMihomoDNSCoreIntegration(t *testing.T) {
 		// pipeline makes its managed ordinary resolver authoritative.
 		dns["nameserver"] = []any{"rcode://refused"}
 		dns["nameserver-policy"] = map[string]any{"geosite:cn": []any{policyDoH.URL + "/dns-query"}}
+		// Use redir-host in this subtest so the DNS packet returns the real
+		// resolver answer instead of a synthetic Fake-IP mapping.
+		dns["enhanced-mode"] = "redir-host"
 		seed, err := yaml.Marshal(config)
 		if err != nil { t.Fatal(err) }
 		candidate, err := mihomodns.ApplyWithDNSSettings(string(seed), true, true,
