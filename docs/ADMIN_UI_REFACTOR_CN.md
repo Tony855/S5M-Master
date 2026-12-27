@@ -657,3 +657,50 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - [ ] 用户明确授权后统一实施表现层调整并执行同 SHA CI。
 
 **状态：静态级联风险矩阵已完成第一轮；最终层叠与性能验收仍待浏览器证据。**
+
+
+## 第七轮补充：跨文件级联矩阵完整性与高优先级冲突摘要
+
+- 重新按当前 dev 原始文件复核：app.css 6bd71576c40ff657e427b19a464921a11a21c8df、admin-theme.css 1c01a07d8ad0a90e205d4002de80ff093d751606；同名 selector 110 项，其中 87 项至少存在一个同名属性的不同声明值。全表冲突项均已在本轮静态分析中计数；下表记录差异属性最多的前 30 项供优先处理。
+- Specificity 列为简单选择器的初步静态估算；复杂 :is/:not/:has、嵌套函数、伪元素、CSS nesting、级联层等需浏览器/标准解析器复核，不能把估算分数当最终裁决。
+
+| Selector | 初步 specificity | 差异属性（app 值 → theme 值） | app 行 / theme 行 |
+|---|---:|---|---|
+| `.top-bar` | 0,1,0 | min-height: 54px / 42px / 64px / 56px → 54px<br>gap: 12px / 16px → 8px<br>margin: 0 0 26px → 0 0 28px<br>padding: 0 0 16px / 12px 16px / 10px 12px / 10px 14px / 8px 10px → 8px 12px 8px 16px / 7px 9px 7px 12px<br>margin-bottom: 18px / 25px / 16px / 22px → 20px<br>background: rgba(255,255,255,.72) / rgba(255,255,255,.88) → #fff<br>border: 1px solid rgba(228,233,242,.9) / 1px solid rgba(224,231,241,.95) → 1px solid var(--border)<br>border-radius: 14px / 11px / 16px / 13px → 12px / 10px<br>box-shadow: 0 4px 18px rgba(16,24,40,.025) / 0 6px 22px rgba(16,24,40,.035) → none<br>backdrop-filter: blur(10px) / blur(12px) → none | 20,76,93,107,229,262 / 12,35,69 |
+| `.group-tab` | 0,1,0 | min-height: 40px / 42px → 36px / 34px / 32px<br>padding: 7px 13px / 8px 12px → 7px 12px / 6px 9px<br>border-radius: 8px → 8px / 9px<br>background: #f1f5f9 → #f4f6fa / var(--theme-muted,#f8f9fc)<br>color: #475569 → #65738a / var(--theme-sub,var(--sub))<br>font-size: 12px → 12px / 11px<br>font-weight: 650 → 600<br>border: 1px solid transparent → 1px solid var(--theme-border,var(--border))<br>transition: background .16s,border-color .16s,color .16s → background .16s ease,border-color .16s ease,color .16s ease / none!important | 50,1166 / 31,78,104,160 |
+| `.instance-row` | 0,1,0 | padding: 15px / 17px / 14px / 18px / 19px / 13px / 11px → 17px 18px / 14px<br>background: #f8faff / #fff / linear-gradient(160deg, var(--surface, #fff) 0%, var(--surface-soft, #fbfcff) 100%) → #fff / var(--theme-surface,#fff)<br>border-color: #e3eaf5 → var(--border)<br>display: flex → grid<br>gap: 11px → 18px / 13px<br>border: 1px solid #e5eaf3 / 1px solid var(--border, #e5eaf2) → 1px solid var(--theme-border,var(--border))<br>border-radius: 15px / 12px → 12px / 13px<br>box-shadow: 0 4px 14px rgba(31,53,88,.035) / 0 3px 12px rgba(16, 24, 40, .035) / 0 2px 8px rgba(16,24,40,.025) → none / var(--theme-shadow,none)<br>transition: transform .16s,border-color .16s,box-shadow .16s / border-color .18s ease, box-shadow .18s ease, transform .18s ease / none → none!important | 133,242,265,862,960,970,989,1044,1130,1212 / 25,114,145,150,160 |
+| `.aside` | 0,1,0 | width: 244px!important / 218px!important / 100%!important / 100% !important → 236px!important / 100%!important / 218px!important<br>flex: 0 0 244px / 0 0 auto → 0 0 236px / 0 0 auto!important / 0 0 218px<br>background: #101827 / linear-gradient(180deg,#101a2d 0%,#172744 100%) → #fff<br>color: #fff → var(--text)<br>border-right: 1px solid #1f2937 / 0 / 1px solid #263653 → 1px solid var(--border)<br>z-index: 2 → 3<br>border-bottom: 1px solid #273449 / 1px solid #263653 → 1px solid var(--border)<br>box-shadow: 8px 0 28px rgba(16,24,40,.04) / 0 8px 24px rgba(16,24,40,.08) → none | 12,69,71,86,107,217,675 / 4,35,318 |
+| `.aside .el-menu-item` | 0,2,0 | height: 46px / 42px → 44px / 40px<br>line-height: 46px / 42px → 44px / 40px<br>margin: 3px 0 / 0 → 3px 0<br>border-radius: 9px / 8px → 9px<br>color: #aab6c9 → #66748a<br>font-weight: 550 → 600<br>padding: 0 13px!important → 0 13px!important / 0 11px!important<br>transition: background .18s ease,color .18s ease,transform .18s ease → background .15s,color .15s / none!important | 16,74,89 / 8,35,37 |
+| `.logo` | 0,1,0 | padding: 26px 22px 23px / 13px 16px / 13px 16px 10px → 24px 22px 22px / 12px 15px 9px<br>font-size: 19px / 16px / 20px → inherit<br>letter-spacing: -.5px / -.7px → 0<br>color: #fff → var(--text)<br>border-bottom: 1px solid rgba(255,255,255,.09) / 0 → 1px solid var(--border) | 13,72,87,107 / 5,35 |
+| `.stat-card` | 0,1,0 | background: var(--surface) → #fff<br>border-radius: var(--radius) / 13px → 13px<br>box-shadow: var(--shadow) / 0 8px 26px rgba(20,35,65,.045) → var(--shadow)<br>padding: 20px 21px / 15px / 22px / 14px 13px → 19px 20px / 14px<br>transition: transform .18s ease,box-shadow .18s ease → border-color .16s,box-shadow .16s / none!important | 23,24,77,94,95,645 / 20,35,37 |
+| `.card-panel` | 0,1,0 | background: var(--surface) → #fff<br>border-radius: var(--radius) → 13px<br>box-shadow: var(--shadow) / 0 8px 26px rgba(20,35,65,.045) → var(--shadow)<br>padding: 22px / 15px / 24px / 13px → 21px / 15px<br>margin-bottom: 20px / 14px → 18px | 23,28,78,94,100,107,157,219,282,332 / 20,23,35,37 |
+| `.admin-avatar` | 0,1,0 | width: 34px / 30px / 36px / 32px → 32px<br>height: 34px / 30px / 36px / 32px → 32px<br>border-radius: 10px / 8px / 11px / 9px → 9px<br>background: linear-gradient(145deg,#6ca5ff,#356df3) → #eaf0fc<br>color: white → #315fce | 233,234,236,264 / 15 |
+| `.login-card` | 0,1,0 | background: rgba(255,255,255,.94) / rgba(255,255,255,.97) → #fff<br>border: 1px solid rgba(255,255,255,.8) / 1px solid rgba(255,255,255,.75) → 1px solid #e7ebf2<br>border-radius: 22px / 24px / 20px → 18px<br>box-shadow: 0 24px 70px rgba(15,23,42,.12) / 0 28px 90px rgba(0,0,0,.25) → 0 14px 44px rgba(25,42,75,.08) | 8,82,111,145 / 33 |
+| `.card-title` | 0,1,0 | margin-bottom: 20px / 15px → 17px<br>padding-bottom: 15px / 12px → 13px<br>border-bottom: 1px solid var(--border) → 1px solid #edf0f5<br>font-size: 16px / 15px → 14px | 29,78,101,222 / 23 |
+| `.status-badge` | 0,1,0 | font-size: 11px → 10px<br>padding: 3px 9px / 5px 10px → 4px 8px<br>border-radius: 999px → 6px<br>margin-left: 4px → 0 | 32,246 / 24 |
+| `.el-button--primary` | 0,1,0 | --el-button-bg-color: var(--brand) → #315fce<br>--el-button-border-color: var(--brand) → #315fce<br>--el-button-hover-bg-color: var(--brand-strong) → #244cae<br>--el-button-hover-border-color: var(--brand-strong) → #244cae | 41,103 / 26 |
+| `.el-table th.el-table__cell` | 0,2,1 | color: #64748b → #78869b<br>font-size: 12px → 11px<br>font-weight: 750 → 700<br>padding: 12px 0 → 11px 0 | 46,47,104 / 30 |
+| `.proxy-mobile-card` | 0,1,0 | background: var(--surface) → var(--theme-surface,#fff)<br>border: 1px solid var(--border) → 1px solid var(--theme-border,var(--border))<br>padding: 16px / 14px → 14px<br>box-shadow: var(--shadow) → var(--theme-shadow,none) | 54,79,1160,1167 / 89 |
+| `.admin-menu-trigger` | 0,1,0 | padding: 4px 7px 4px 4px / 3px 5px 3px 3px → 4px<br>border: 1px solid #e4e9f2 → 0<br>border-radius: 12px / 10px → 10px<br>background: #fff → #f6f8fb | 232,234,264 / 14 |
+| `.agent-code` | 0,1,0 | color: var(--brand) → var(--theme-text,var(--text))<br>font-size: 13px → 14px<br>letter-spacing: .1px → .01em | 6,37,168,245 / 117 |
+| `.aside .el-menu-item:hover` | 0,3,0 | background: #1d293b → #f5f7fb<br>color: #fff → #24334d<br>transform: translateX(2px) → none | 17,90 / 9 |
+| `.aside .el-menu-item.is-active` | 0,3,0 | background: #243b60 / linear-gradient(90deg,rgba(67,122,245,.28),rgba(67,122,245,.10)) → #edf3ff<br>color: #fff → #2e5bc2<br>box-shadow: inset 3px 0 #60a5fa / inset 0 -2px #60a5fa / inset 3px 0 #6ea5ff → none | 18,75,91 / 10 |
+| `.stat-card:hover` | 0,2,0 | transform: translateY(-2px) → none<br>box-shadow: 0 12px 30px rgba(15,23,42,.07) / 0 13px 32px rgba(20,35,65,.07) → 0 5px 16px rgba(24,39,75,.045)<br>border-color: #d6e2f7 → #dce4f1 | 25,97 / 21 |
+| `.stat-title` | 0,1,0 | color: var(--sub) → #8290a4<br>font-size: 12px / 11px → 11px<br>margin-bottom: 14px / 10px / 8px → 12px | 26,77,98,646 / 21 |
+| `.stat-value` | 0,1,0 | font-size: clamp(23px,2vw,30px) / 22px / clamp(19px,5.6vw,24px) → 27px / 22px<br>font-weight: 800 → 750<br>letter-spacing: -.7px / -1px / -.6px → -.8px | 27,77,99,647 / 22,35 |
+| `.el-table` | 0,1,0 | --el-table-header-bg-color: #f8fafc → #f7f9fc<br>--el-table-row-hover-bg-color: #f8fbff → #f8faff<br>--el-table-border-color: var(--border) → #edf0f5 | 45 / 30 |
+| `.group-tab.active` | 0,2,0 | background: var(--brand-soft) → #edf3ff / var(--theme-brand-soft,#edf3ff)<br>color: var(--brand-strong) → #315fce / var(--theme-brand,#315fce)<br>border-color: #bfdbfe → #dce7fb / transparent | 51 / 31,80 |
+| `.node-config-section` | 0,1,0 | border: 1px solid var(--border) → 1px solid var(--theme-border,var(--border))<br>border-radius: 12px → 11px<br>background: var(--surface) → var(--theme-surface,#fff) | 61 / 133 |
+| `.node-config-section>summary small` | 0,1,2 | color: var(--sub) → var(--theme-sub,var(--sub))<br>font-size: 12px → 11px<br>font-weight: 450 → 400 | 66 / 138,156 |
+| `.topbar-dot` | 0,1,0 | width: 8px → 7px<br>height: 8px → 7px<br>box-shadow: 0 0 0 3px rgba(152,162,179,.16) → none | 231 / 13 |
+| `.instance-row:hover` | 0,2,0 | transform: translateY(-2px) / translateY(-1px) / none → none<br>border-color: #c6d7fa / #cbd7e8 → #d6e0ef<br>box-shadow: 0 12px 24px rgba(31,53,88,.075) / 0 9px 24px rgba(16, 24, 40, .075) / 0 5px 14px rgba(16,24,40,.05) → 0 4px 14px rgba(24,39,75,.04) | 243,872,971,1045,1131 / 25 |
+| `.stat-total` | 0,1,0 | font-size: .58em / .62em → 17px<br>font-weight: 650 → 600<br>color: #98a2b3 → #a0aabc | 633,648 / 22 |
+| `.dashboard-metric-heading` | 0,1,0 | margin: 0 0 10px → 0 0 11px<br>color: #475467 → #78869b<br>font-size: 12px → 11px | 1143,1150 / 19 |
+
+### 当前审计结论
+- 两文件加载顺序是 app.css 在前、admin-theme.css 在后；但 87 个同名属性差异项不能直接视为 87 个实际冲突：需要按 specificity、!important、媒体条件是否重叠、状态/主题 scope 和 DOM 是否存在逐项裁定。
+- 静态 class token 检查仅作为 DOM 线索，不把未在 HTML/JS 中直接出现的 token 判为死 CSS；Vue 动态 class、组件内部 DOM 和条件渲染都可能导致简单文本搜索漏报。
+- 目前优先风险仍为：滚动链（body/#app/.layout/.main）、侧栏尺寸和导航状态、登录页主题、设备卡片和操作按钮、Element Plus 表格/弹层主题。真实 computed-style 尚未取得。
+- 本轮仅增加静态级联风险台帐，没有改产品代码。
+
+**状态：重复选择器全量静态索引和跨样式表同名属性差异矩阵已形成；真实 DOM 命中、最终 computed style、浏览器性能和六页面验收仍待完成。**
