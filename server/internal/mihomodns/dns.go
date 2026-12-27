@@ -120,6 +120,7 @@ func ensureBootstrapDirectRules(root *yaml.Node, bootstrapResolvers []string) er
 		return fmt.Errorf("Mihomo 配置 rules 必须是数组")
 	}
 	desired := make(map[string]struct{}, len(bootstrapResolvers))
+	desiredRules := make([]string, 0, len(bootstrapResolvers))
 	for _, endpoint := range bootstrapResolvers {
 		u, err := url.Parse(endpoint)
 		if err != nil || u == nil {
@@ -136,7 +137,11 @@ func ensureBootstrapDirectRules(root *yaml.Node, bootstrapResolvers []string) er
 			bits = 32
 			ruleType = "IP-CIDR"
 		}
-		desired[fmt.Sprintf("%s,%s/%d,DIRECT,no-resolve", ruleType, ip.String(), bits)] = struct{}{}
+		rule := fmt.Sprintf("%s,%s/%d,DIRECT,no-resolve", ruleType, ip.String(), bits)
+		if _, exists := desired[rule]; !exists {
+			desired[rule] = struct{}{}
+			desiredRules = append(desiredRules, rule)
+		}
 	}
 	// The starter template contains the built-in Bootstrap IP exceptions.
 	// Drop either default exception when the Master pool no longer contains it.
@@ -162,7 +167,7 @@ func ensureBootstrapDirectRules(root *yaml.Node, bootstrapResolvers []string) er
 		}
 	}
 	var prepend []*yaml.Node
-	for rule := range desired {
+	for _, rule := range desiredRules {
 		if _, ok := existing[rule]; ok {
 			continue
 		}
