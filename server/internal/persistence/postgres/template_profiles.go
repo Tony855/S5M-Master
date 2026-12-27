@@ -69,6 +69,51 @@ func (r *TemplateProfileRepository) List(ctx context.Context) ([]TemplateProfile
 	return profiles, nil
 }
 
+// GetVersionTx locks the profile row before reading an immutable version.
+// Callers can keep this lock until their Apply transaction commits, preventing
+// concurrent profile metadata changes or version deletion from racing an Apply.
+func (r *TemplateProfileRepository) GetVersionTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	templateID string,
+	version int,
+) (*TemplateProfile, *TemplateProfileVersion, error) {
+	templateID = strings.TrimSpace(templateID)
+	if tx == nil || templateID == "" || version < 1 {
+		return nil, nil, fmt.Errorf("模板事务、ID 或版本号无效")
+	}
+	var profile TemplateProfile
+	if err := tx.QueryRowContext(ctx, `
+		SELECT template_id, display_name, platform_scope, draft_yaml,
+		       current_version, created_at, updated_at
+		FROM mihomo_template_profiles
+		WHERE template_id=$1
+		FOR UPDATE
+	`, templateID).Scan(
+		&profile.TemplateID, &profile.DisplayName, &profile.PlatformScope,
+		&profile.DraftYAML, &profile.CurrentVersion, &profile.CreatedAt, &profile.UpdatedAt,
+	); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, ErrTemplateProfileNotFound
+		}
+		return nil, nil, fmt.Errorf("锁定 Mihomo 模板失败: %w", err)
+	}
+	var item TemplateProfileVersion
+	if err := tx.QueryRowContext(ctx, `
+		SELECT template_id, version, yaml_text, sha256, note, created_at
+		FROM mihomo_template_profile_versions
+		WHERE template_id=$1 AND version=$2
+	`, templateID, version).Scan(
+		&item.TemplateID, &item.Version, &item.YAML, &item.SHA256, &item.Note, &item.CreatedAt,
+	); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, ErrTemplateVersionNotFound
+		}
+		return nil, nil, fmt.Errorf("读取 Mihomo 模板不可变版本失败: %w", err)
+	}
+	return &profile, &item, nil
+}
+
 func (r *TemplateProfileRepository) Get(ctx context.Context, templateID string) (*TemplateProfile, error) {
 	templateID = strings.TrimSpace(templateID)
 	if templateID == "" { return nil, fmt.Errorf("模板 ID 不能为空") }
