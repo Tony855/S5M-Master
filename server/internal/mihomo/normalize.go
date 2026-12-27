@@ -230,7 +230,29 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 		}
 	}
 	setScalar(dns, "fake-ip-filter-mode", "blacklist", "!!str")
-	for _, pattern := range []string{"*.lan", "*.local", "geosite:private", "v2net.cc", "*.v2net.cc", "+.v2net.cc", "bind.v2net.cc"} {
+	// Canonicalize the entire v2net.cc Fake-IP exception family. Keep only
+	// the Mihomo wildcard form required by the control-plane hostname.
+	normalizedFilter := make([]*yaml.Node, 0, len(filter.Content)+1)
+	hasV2NetException := false
+	for _, item := range filter.Content {
+		if item.Kind == yaml.ScalarNode {
+			value := strings.ToLower(strings.TrimSpace(item.Value))
+			base := strings.TrimPrefix(strings.TrimPrefix(value, "*."), "+.")
+			if base == "v2net.cc" || strings.HasSuffix(base, ".v2net.cc") {
+				if value == "+.v2net.cc" && !hasV2NetException {
+					normalizedFilter = append(normalizedFilter, item)
+					hasV2NetException = true
+				}
+				continue
+			}
+		}
+		normalizedFilter = append(normalizedFilter, item)
+	}
+	if !hasV2NetException {
+		normalizedFilter = append(normalizedFilter, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "+.v2net.cc"})
+	}
+	filter.Content = normalizedFilter
+	for _, pattern := range []string{"*.lan", "*.local", "geosite:private"} {
 		found := false
 		for _, item := range filter.Content {
 			if item.Value == pattern {
