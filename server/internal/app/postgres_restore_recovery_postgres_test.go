@@ -172,15 +172,16 @@ func TestPostgresRestoreRecoveryReconcilesCrashBoundaryCatalogStates(t *testing.
 		stage string
 		shape string
 		wantTarget, wantCandidate, wantRetained bool
+		wantTargetMarker, wantCandidateMarker, wantRetainedMarker string
 	}{
-		{stage: "prepared", shape: "target_and_candidate", wantTarget: true, wantCandidate: true},
-		{stage: "original_connections_disabled", shape: "target_and_candidate", wantTarget: true, wantCandidate: true},
-		{stage: "original_renamed", shape: "candidate_and_retained", wantTarget: true, wantCandidate: true},
-		{stage: "security_state_merged", shape: "candidate_and_retained", wantTarget: true, wantCandidate: true},
-		{stage: "candidate_promoted", shape: "promoted_target_and_retained", wantTarget: true, wantCandidate: true},
-		{stage: "rollback_started", shape: "candidate_and_retained", wantTarget: true, wantCandidate: true},
-		{stage: "rollback_started", shape: "target_and_candidate", wantTarget: true, wantCandidate: true},
-		{stage: "store_reopened", shape: "completed_target_and_retained", wantTarget: true, wantRetained: true},
+		{stage: "prepared", shape: "target_and_candidate", wantTarget: true, wantCandidate: true, wantTargetMarker: "original-target", wantCandidateMarker: "restored-candidate"},
+		{stage: "original_connections_disabled", shape: "target_and_candidate", wantTarget: true, wantCandidate: true, wantTargetMarker: "original-target", wantCandidateMarker: "restored-candidate"},
+		{stage: "original_renamed", shape: "candidate_and_retained", wantTarget: true, wantCandidate: true, wantTargetMarker: "original-retained", wantCandidateMarker: "restored-candidate"},
+		{stage: "security_state_merged", shape: "candidate_and_retained", wantTarget: true, wantCandidate: true, wantTargetMarker: "original-retained", wantCandidateMarker: "restored-candidate"},
+		{stage: "candidate_promoted", shape: "promoted_target_and_retained", wantTarget: true, wantCandidate: true, wantTargetMarker: "original-retained", wantCandidateMarker: "restored-candidate"},
+		{stage: "rollback_started", shape: "candidate_and_retained", wantTarget: true, wantCandidate: true, wantTargetMarker: "original-retained", wantCandidateMarker: "restored-candidate"},
+		{stage: "rollback_started", shape: "target_and_candidate", wantTarget: true, wantCandidate: true, wantTargetMarker: "original-target", wantCandidateMarker: "restored-candidate"},
+		{stage: "store_reopened", shape: "completed_target_and_retained", wantTarget: true, wantRetained: true, wantTargetMarker: "promoted-candidate", wantRetainedMarker: "original-retained"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.stage, func(t *testing.T) {
@@ -196,6 +197,19 @@ func TestPostgresRestoreRecoveryReconcilesCrashBoundaryCatalogStates(t *testing.
 			journal, err := readPostgresRestoreJournal(fixture.cfg.BackupDir)
 			if err != nil || journal != nil { t.Fatalf("journal after successful reconciliation=%#v err=%v; want removed", journal, err) }
 			if !fixture.allowConnections(t, fixture.journal.TargetDatabase) { t.Fatal("recovered target database still rejects connections") }
+			if got := fixture.marker(t, fixture.journal.TargetDatabase); got != tc.wantTargetMarker {
+				t.Fatalf("target data marker=%q, want %q", got, tc.wantTargetMarker)
+			}
+			if tc.wantCandidate {
+				if got := fixture.marker(t, fixture.journal.CandidateDatabase); got != tc.wantCandidateMarker {
+					t.Fatalf("candidate data marker=%q, want %q", got, tc.wantCandidateMarker)
+				}
+			}
+			if tc.wantRetained {
+				if got := fixture.marker(t, fixture.journal.RetainedDatabase); got != tc.wantRetainedMarker {
+					t.Fatalf("retained data marker=%q, want %q", got, tc.wantRetainedMarker)
+				}
+			}
 			// A second startup after the successful reconciliation must be a no-op.
 			if err := inspectPendingPostgresRestoreJournal(ctx, fixture.cfg); err != nil { t.Fatalf("second startup after recovery: %v", err) }
 		})
@@ -208,13 +222,14 @@ func TestPostgresRestoreRecoverySurvivesSubprocessCrashAtPersistedStages(t *test
 		stage string
 		wantCandidate bool
 		wantRetained bool
+		wantTargetMarker, wantCandidateMarker, wantRetainedMarker string
 	}{
-		{stage: "prepared", wantCandidate: true},
-		{stage: "original_connections_disabled", wantCandidate: true},
-		{stage: "original_renamed", wantCandidate: true},
-		{stage: "security_state_merged", wantCandidate: true},
-		{stage: "candidate_promoted", wantCandidate: true},
-		{stage: "store_reopened", wantRetained: true},
+		{stage: "prepared", wantCandidate: true, wantTargetMarker: "original-target", wantCandidateMarker: "restored-candidate"},
+		{stage: "original_connections_disabled", wantCandidate: true, wantTargetMarker: "original-target", wantCandidateMarker: "restored-candidate"},
+		{stage: "original_renamed", wantCandidate: true, wantTargetMarker: "original-target", wantCandidateMarker: "restored-candidate"},
+		{stage: "security_state_merged", wantCandidate: true, wantTargetMarker: "original-target", wantCandidateMarker: "restored-candidate"},
+		{stage: "candidate_promoted", wantCandidate: true, wantTargetMarker: "original-target", wantCandidateMarker: "restored-candidate"},
+		{stage: "store_reopened", wantRetained: true, wantTargetMarker: "restored-candidate", wantRetainedMarker: "original-target"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.stage, func(t *testing.T) {
@@ -253,6 +268,19 @@ func TestPostgresRestoreRecoverySurvivesSubprocessCrashAtPersistedStages(t *test
 			}
 			if !fixture.allowConnections(t, fixture.journal.TargetDatabase) {
 				t.Fatal("recovered target database does not allow connections")
+			}
+			if got := fixture.marker(t, fixture.journal.TargetDatabase); got != tc.wantTargetMarker {
+				t.Fatalf("target data marker=%q, want %q after %s restart", got, tc.wantTargetMarker, tc.stage)
+			}
+			if tc.wantCandidate {
+				if got := fixture.marker(t, fixture.journal.CandidateDatabase); got != tc.wantCandidateMarker {
+					t.Fatalf("candidate data marker=%q, want %q after %s restart", got, tc.wantCandidateMarker, tc.stage)
+				}
+			}
+			if tc.wantRetained {
+				if got := fixture.marker(t, fixture.journal.RetainedDatabase); got != tc.wantRetainedMarker {
+					t.Fatalf("retained data marker=%q, want %q after %s restart", got, tc.wantRetainedMarker, tc.stage)
+				}
 			}
 			journal, err := readPostgresRestoreJournal(fixture.cfg.BackupDir)
 			if err != nil || journal != nil { t.Fatalf("journal after process-restart recovery=%#v err=%v; want removed", journal, err) }
@@ -305,6 +333,7 @@ func TestPostgresRestoreRecoveryCrashHelper(t *testing.T) {
 	execSQL("ALTER DATABASE " + target + " WITH ALLOW_CONNECTIONS true")
 	persist("candidate_promoted")
 	if stage == "candidate_promoted" { _ = admin.Close(); os.Exit(73) }
+	execSQL("ALTER DATABASE " + retained + " WITH ALLOW_CONNECTIONS true")
 	probe, err := sql.Open("pgx", appURL)
 	if err != nil { t.Fatalf("open promoted target as application user: %v", err) }
 	if err := probe.PingContext(ctx); err != nil { t.Fatalf("ping promoted target as application user: %v", err) }
@@ -339,6 +368,16 @@ func TestPostgresRestoreRecoveryKeepsAmbiguousCatalogFailClosed(t *testing.T) {
 			}
 			if got := fixture.exists(t, fixture.journal.RetainedDatabase); got != tc.wantRetained {
 				t.Fatalf("retained exists=%t, want %t; recovery must preserve ambiguous catalog", got, tc.wantRetained)
+			}
+			if tc.wantTarget {
+				if got := fixture.marker(t, fixture.journal.TargetDatabase); got != "original-target" {
+					t.Fatalf("ambiguous target marker changed to %q", got)
+				}
+			}
+			if tc.wantCandidate {
+				if got := fixture.marker(t, fixture.journal.CandidateDatabase); got != "restored-candidate" {
+					t.Fatalf("ambiguous candidate marker changed to %q", got)
+				}
 			}
 			journal, readErr := readPostgresRestoreJournal(fixture.cfg.BackupDir)
 			if readErr != nil || journal == nil {
