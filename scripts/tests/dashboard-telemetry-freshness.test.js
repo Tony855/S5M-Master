@@ -284,8 +284,8 @@ assert.match(socketOpenBranch[0], /if \(page\.value === 'proxies'\) \{ loadProxi
   'proxy reconnect must reload both proxy and Agent data');
 assert.match(socketOpenBranch[0], /if \(page\.value === 'config'\) loadAgentsData\(\)/,
   'configuration reconnect must reload its Agent selector data');
-assert.match(socketOpenBranch[0], /if \(page\.value === 'system'\) loadSystemLogs\(\)/,
-  'system reconnect must reload logs only when that page is active');
+assert.match(socketOpenBranch[0], /if \(page\.value === 'system'\) \{ loadSystemLogs\(\); loadDnsSettings\(\); \}/,
+  'system reconnect must reload logs and Master DNS settings only when that page is active');
 assert.doesNotMatch(source, /fetch\('\/api\/v1\/auth\/me'/,
   'startup must not duplicate the authenticated WebSocket ticket session check');
 
