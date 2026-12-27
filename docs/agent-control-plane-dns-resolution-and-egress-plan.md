@@ -1928,3 +1928,12 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 当前测试覆盖进度：并发单赢家、policy review gate、stale capability、pending failure receipt 均已有专门测试；授权 revision/撤权竞争在 Rollback V2 handler/use-case 层、候选生成与事务复核之间的 runtime capability 变化竞态、事务中途错误与 commit failure 原子回滚、Failure Receipt 清除后的恢复及 Locked 状态生命周期仍待专项覆盖。通用 Apply 撤权竞争测试不能代替 Rollback V2 自身覆盖。
 - 只有本轮 CI 通过且剩余关键竞态/事务/receipt 生命周期测试补齐后，才可关闭 D2 并进入 D3。当前不推进 D3 实现，不以测试数量替代覆盖质量。
 - 本轮仅在 dev 更新测试和台账；未合并 main、未修改 PR #674 的 base/head、未发布镜像、未部署或触碰真实 Agent。
+
+### 15.14.41 Batch D2：Failure Receipt pending 门禁专项测试 CI 通过及下一批验证边界（2026-12-27）
+
+- 更正并收敛 15.14.40 当时的排队状态：代码提交 `84ecdb07b8adce0d8f6ff2984055065499cb040f` 对应 Server CI run `52089057347` 已完成，结论 `success`。PostgreSQL 17 完整测试套件、`go vet ./...`、S5M-Server build 均成功；job `161063229917` 的全部步骤完成。此前 `queued` 是当时的中间状态，不是最终结论。
+- 因此当前已通过 CI 的 Rollback V2 专项测试包括：并发回滚单赢家、策略复核门禁拒绝且无部分写入、stale runtime capability 拒绝且无部分写入、pending Failure Receipt 时拒绝回滚且无部分写入。上述结论仅对应精确代码 SHA `84ecdb07b8adce0d8f6ff2984055065499cb040f`。
+- 本轮复核 `template_profile_apply.go`：Rollback V2 先读取授权 revision 和 runtime status，构建候选后进入 SERIALIZABLE 事务；事务中复核模板版本、锁定 runtime status 并比较快照、调用 `PrepareAgentApplySnapshotWithFenceTx`，再锁定历史行、核对当前 YAML 与 binding，最后在同一事务写入 history/config/binding 并提交。该路径已有多层 fence，但仍需 Rollback V2 专项竞态测试证明，不以代码存在代替测试证据。
+- 下一批 D2 不重复通用 Apply 的撤权/ACK 测试；重点针对 Rollback V2 增加授权 revision 在候选生成与 snapshot fence 之间变化时拒绝且无持久化副作用、runtime status 在候选生成与事务复核之间变化时拒绝且无副作用。随后补事务中途错误和提交失败时 YAML/history/binding/Generation 原子性，以及 Failure Receipt 清除后可恢复和 Locked 生命周期测试。
+- 当前 `dev` 代码 SHA 为 `84ecdb07b8adce0d8f6ff2984055065499cb040f`；台账更新独立提交，不应将台账提交误记为上述 CI 的被测代码 SHA。PR #674 仍 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`。本轮未合并 main、未改 PR #674 base/head、未发布镜像、未部署或触碰真实 Agent。
+- D2 尚未关闭，D3 尚未启动；DNS/Core/真实设备验收边界不变。
