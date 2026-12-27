@@ -193,7 +193,7 @@ assert ".proxy-bulk-agent-select{min-width:260px}" in css, "desktop proxy Agent 
 assert ".proxy-bulk-controls{align-items:stretch" in theme_css, "mobile proxy bulk controls must stretch their children"
 assert re.search(r"\.docker-controls\s*\{\s*display:flex;\s*flex-direction:column;\s*align-items:stretch;\s*gap:10px", css), "mobile docker/proxy bulk controls must stack vertically"
 assert ".proxy-bulk-agent-select{width:100%;min-width:0}" in css, "mobile proxy Agent selector must release desktop width constraints"
-assert re.search(r"\\.docker-controls\\s+\\.el-select\\s*,\\s*\\.docker-controls\\s+\\.el-button\\s*\\{", css), "mobile bulk controls must size selectors and buttons to the available row"
+assert re.search(r"\.docker-controls\s+\.el-select\s*,\s*\.docker-controls\s+\.el-button\s*\{", css), "mobile bulk controls must size selectors and buttons to the available row"
 
 # Template workspace: three summary columns and separate desktop/mobile action layouts.
 assert ".template-summary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))" in css, "desktop template summary must retain three metric columns"
