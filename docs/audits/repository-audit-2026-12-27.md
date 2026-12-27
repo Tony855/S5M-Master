@@ -169,6 +169,28 @@ Agent 中有若干固定命令调用使用 `exec.Command` 而非 `exec.CommandCo
 
 **代码证据：** `server/internal/app/postgres_backup.go`、`server/internal/app/store_lifecycle.go`、`server/internal/app/restore_test.go`、`server/internal/app/store_lifecycle_test.go`。
 
+
+### 3.13 Agent Mihomo 配置校验子进程无超时，可能永久占用配置事务锁（P1，已确认，未修复）
+
+复核 Agent 控制面动态路由刷新与配置 Apply 的共用锁后，确认存在可导致配置控制面永久阻塞的生命周期风险：
+
+- `refreshAndApplyCentralRouteExclusions()` 先获取全局 `mihomoConfigApplyMu`，再执行动态主控路由刷新。
+- `refreshCentralRouteExclusions()` 在第一个关键路径使用 `exec.Command(mihomoBinaryPath(), "-t", ...).CombinedOutput()` 校验临时配置，没有 `CommandContext` 或外层超时。
+- `mergeConfigWithCentralURLLocked()` 在同一配置互斥锁保护下再次通过无超时的 `exec.Command(..., "-t", ...).CombinedOutput()` 校验主控配置。
+- `runAgentRouteRefreshLoop(ctx,...)` 虽然接收可取消 context，但同步调用不接收该 context；只有刷新函数返回后才检查 `ctx.Done()`。WebSocket 会话退出时只等待 telemetry publisher，没有等待该路由刷新 goroutine 退出。
+- 因此 Mihomo 校验进程若卡住，动态路由刷新会一直持有 `mihomoConfigApplyMu`，后续配置 Apply/回滚也无法获得该锁；连接断开后路由 goroutine 仍可能滞留，快速重连可能累积等待同一锁的 goroutine。
+
+**影响：** 这是配置控制面的活性/资源生命周期风险，不是普通 DNS 超时。正常 DNS lookup 有 5 秒 context，但该上限并不覆盖后续 Mihomo 子进程校验和锁等待。
+
+**修复要求（本 PR 内批量处理）：**
+- 为 Mihomo 配置校验、版本自检等可能阻塞的外部命令统一增加明确的最长运行时间，并使用 `exec.CommandContext`。
+- 将配置互斥锁改为支持 context 取消的获取方式，或为等待锁设置明确 deadline；会话取消后不得继续执行陈旧刷新任务。
+- 路由刷新 goroutine 必须在 WebSocket 会话结束时可取消并被等待退出；不得遗留后台任务。
+- 区分命令超时、context 取消和校验失败，超时后不得提交候选配置或提前更新配置 hash；沿用现有 fail-closed/Locked 语义。
+- 增加测试：模拟永不返回的 Mihomo 校验命令、等待锁期间取消、WebSocket 断线清理、重连不累积 goroutine，以及 Apply/回滚在超时后仍可取得配置锁。
+
+**代码证据：** `agent/main.go` 中 `refreshCentralRouteExclusions`、`refreshAndApplyCentralRouteExclusions`、`mergeConfigWithCentralURLLocked`、`runAgentRouteRefreshLoop`、`runAgentWebSocketSession`。
+
 ## 4. Mihomo/DNS 策略核验基线
 
 当前 main 的两个 Agent 默认模板均满足：
@@ -220,7 +242,7 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 | AUDIT-STATUS-001 | Agent 列表 API 和前端状态对象仍保留独立 registered 字段 | 已确认并已修复，待 CI | 后端响应和前端状态对象只保留 authorized |
 | AUDIT-STATUS-002 | 代理授权选择器展示未授权设备，且仍使用“已注册”措辞 | 已确认并已修复，待 CI | 仅列出 authorized=true 的设备并统一文案 |
 | AUDIT-ARCH-001 | Agent 主入口文件过大 | 维护性风险，非已确认缺陷 | 评估是否影响审计/测试，不做无必要重构 |
-| AUDIT-PROC-001 | 多处固定外部命令使用 exec.Command | 待核查风险 | 逐条确认命令最长耗时、输入来源和取消边界 |
+| AUDIT-PROC-001 | Agent Mihomo 动态路由与配置 Apply 使用无超时的校验子进程，并持有全局配置锁；路由刷新 goroutine 未在会话退出时等待结束 | P1，已确认，未修复 | 为关键子进程和锁等待增加 deadline/cancel，等待 goroutine 退出并补挂起/重连测试 |
 | AUDIT-WS-001 | 长连接和慢 RPC 交互 | 需要更深入审计 | 检查读写协程、事件队列、锁顺序、断线清理和重连 |
 | AUDIT-DB-001 | 数据库恢复事务/锁/清理 | 需要更深入审计 | 覆盖每个失败分支及并发恢复测试 |
 | AUDIT-UI-001 | 后台页面加载性能 | 尚未完成 | 追踪启动请求、WS RPC 数量、DOM/计算开销和慢接口 |
@@ -239,6 +261,6 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 
 ## 8. 本阶段结论
 
-第一轮确认了当前 main 的 CI 基线通过，并初步核对了 Agent 控制面网络、WebSocket 资源边界、PostgreSQL 迁移/恢复和 DNS 默认模板。第二轮沿 Native 安装器到登录认证链路确认 AUDIT-AUTH-001：空密码会回落到公开固定管理员密码，且没有服务端强制首次改密门禁；沿 PostgreSQL 恢复失败路径确认 AUDIT-DB-002：部分回滚错误被丢弃，可能误报回滚成功。两项均尚未修复；全仓逐模块审计仍未完成，当前 CI 通过不能解释为安全验收。
+第一轮确认了当前 main 的 CI 基线通过，并初步核对了 Agent 控制面网络、WebSocket 资源边界、PostgreSQL 迁移/恢复和 DNS 默认模板。第二轮沿 Native 安装器到登录认证链路确认 AUDIT-AUTH-001：空密码会回落到公开固定管理员密码，且没有服务端强制首次改密门禁；沿 PostgreSQL 恢复失败路径确认 AUDIT-DB-002：部分回滚错误被丢弃，可能误报回滚成功；沿 Agent Mihomo 配置路径确认 AUDIT-PROC-001：无超时的配置校验子进程可能长期占用全局 Apply 锁，路由刷新 goroutine 也未被完整回收。三项均尚未修复；全仓逐模块审计仍未完成，当前 CI 通过不能解释为安全验收。
 
 本报告是持续更新的审计台账，不是最终验收报告。
