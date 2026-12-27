@@ -147,10 +147,20 @@ func inspectPendingPostgresRestoreJournal(ctx context.Context, cfg Config) error
 		return fmt.Errorf("无法取得 PostgreSQL 恢复互斥锁（可能仍有恢复进程运行），拒绝启动: %w", err)
 	}
 	defer release()
+	// Re-read only after obtaining the lock. A restore may have completed and
+	// removed its journal between the first read and lock acquisition.
+	journal, err = readPostgresRestoreJournal(cfg.BackupDir)
+	if err != nil {
+		return fmt.Errorf("取得恢复锁后重新读取 PostgreSQL 恢复记录失败，拒绝启动: %w", err)
+	}
+	if journal == nil { return nil }
+	if journal.TargetDatabase != targetName || journal.AppUsername != appUser {
+		return fmt.Errorf("取得恢复锁后发现恢复记录身份已变化，拒绝启动")
+	}
 	rows, err := lockConn.QueryContext(ctx, `
 		SELECT d.datname, r.rolname, d.datallowconn
 		FROM pg_database d JOIN pg_roles r ON r.oid = d.datdba
-		WHERE d.datname = ANY($1)
+		WHERE d.datname = ANY($1::text[])
 	`, pqTextArray{journal.TargetDatabase, journal.CandidateDatabase, journal.RetainedDatabase})
 	if err != nil { return fmt.Errorf("核验 PostgreSQL 恢复数据库目录失败，拒绝启动: %w", err) }
 	states := make(map[string]postgresRestoreDatabaseState, 3)
