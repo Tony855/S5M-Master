@@ -1,12 +1,14 @@
 package app
 
 import (
-	"net/http"
+	"context"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newTemplateRollbackTestApp(t *testing.T) (*App, func()) {
@@ -20,6 +22,31 @@ func newTemplateRollbackTestApp(t *testing.T) (*App, func()) {
 		store.db.Close()
 		t.Fatalf("seed credentials: %v", err)
 	}
+	status := fmt.Sprintf(`{"agent_lifecycle_state_known":true,"agent_lifecycle_mode":"bootstrap_direct","agent_lifecycle_generation":0,"agent_lifecycle_applied_generation":0,"agent_lifecycle_acknowledged_generation":0,"agent_lifecycle_activated_generation":0,"agent_failed_apply_generation":0,"agent_failed_apply_receipt_pending":false,"runtime_platform":"linux_container","tun_supported":true,"received_at":%d}`, time.Now().Unix())
+	if err := store.UpdateSettings(map[string]string{
+		"agent_status_node-a": status,
+		"agent_mihomo_secret_node-a": "rollback-test-mihomo-secret",
+	}); err != nil {
+		store.db.Close()
+		t.Fatalf("seed Agent runtime capability and Mihomo secret: %v", err)
+	}
+	if _, err := store.EnsureAgentIdentity(context.Background(), "node-a"); err != nil {
+		store.db.Close()
+		t.Fatalf("create Agent identity: %v", err)
+	}
+	if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code='node-a'"); err != nil {
+		store.db.Close()
+		t.Fatalf("mark Agent registered: %v", err)
+	}
+	versionYAML := "mixed-port: 7891\\n"
+	if _, err := store.db.Exec(`
+		INSERT INTO mihomo_template_profile_versions(template_id,version,yaml_text,sha256,note,created_at)
+		VALUES('default',7,$1,$2,'rollback fixture',CURRENT_TIMESTAMP)
+		ON CONFLICT(template_id,version) DO NOTHING
+	`, versionYAML, hashConfig(versionYAML)); err != nil {
+		store.db.Close()
+		t.Fatalf("seed immutable default template version: %v", err)
+	}
 	return a, func() { _ = store.db.Close() }
 }
 
@@ -30,7 +57,7 @@ func seedTemplateRollback(t *testing.T, a *App, withCurrent bool) {
 			t.Fatalf("seed current config: %v", err)
 		}
 	}
-	if _, err := a.store.db.Exec(`INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,previous_template_id,created_at) VALUES('node-a','previous-yaml',7,'template','default',CURRENT_TIMESTAMP)`); err != nil {
+	if _, err := a.store.db.Exec(`INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,previous_template_id,created_at) VALUES('node-a','mixed-port: 7891\\n',7,'template','default',CURRENT_TIMESTAMP)`); err != nil {
 		t.Fatalf("seed history: %v", err)
 	}
 }
@@ -56,8 +83,8 @@ func TestRollbackNodeTemplateRestoresConfigAndAllowsMissingBinding(t *testing.T)
 	if err := a.store.db.QueryRow(`SELECT yaml_text FROM node_configs WHERE machine_code='node-a'`).Scan(&yaml); err != nil {
 		t.Fatalf("read restored config: %v", err)
 	}
-	if yaml != "previous-yaml" {
-		t.Fatalf("yaml = %q, want previous-yaml", yaml)
+	if !strings.Contains(yaml, "mixed-port: 7891") {
+		t.Fatalf("restored candidate does not preserve historical template base: %q", yaml)
 	}
 	var templateID, source string
 	var version int
@@ -121,8 +148,8 @@ func TestRollbackNodeTemplateFailsClosedOnBindingReadError(t *testing.T) {
 	}()
 
 	rec := callRollbackNodeTemplate(a)
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want 500; body=%s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409; body=%s", rec.Code, rec.Body.String())
 	}
 	var yaml string
 	if err := a.store.db.QueryRow(`SELECT yaml_text FROM node_configs WHERE machine_code='node-a'`).Scan(&yaml); err != nil {
@@ -185,5 +212,80 @@ func TestApplyMihomoTemplateRejectsDeletedVersionWithoutMutation(t *testing.T) {
 	}
 	if bindings != 0 {
 		t.Fatalf("unexpected binding created: %d", bindings)
+	}
+}
+
+
+func TestRollbackNodeTemplatePreservesIndependentSource(t *testing.T) {
+	a, cleanup := newTemplateRollbackTestApp(t)
+	defer cleanup()
+	if _, err := a.store.db.Exec(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES('node-a','mixed-port: 7890\\n',CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatalf("seed current config: %v", err)
+	}
+	if _, err := a.store.db.Exec(`
+		INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,previous_template_id,created_at)
+		VALUES('node-a','mixed-port: 7892\\n',0,'independent',NULL,CURRENT_TIMESTAMP)
+	`); err != nil {
+		t.Fatalf("seed independent history: %v", err)
+	}
+	rec := callRollbackNodeTemplate(a)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rollback status=%d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var source string
+	var templateID *string
+	var version int
+	if err := a.store.db.QueryRow(`
+		SELECT source, template_id, template_version FROM node_template_bindings WHERE machine_code='node-a'
+	`).Scan(&source, &templateID, &version); err != nil {
+		t.Fatalf("read restored independent binding: %v", err)
+	}
+	if source != "independent" || templateID != nil || version != 0 {
+		t.Fatalf("restored binding=(%q,%v,%d), want independent/null/0", source, templateID, version)
+	}
+	var generations int
+	if err := a.store.db.QueryRow(`
+		SELECT COUNT(*) FROM agent_apply_transactions
+		WHERE agent_id=(SELECT agent_id FROM agent_identities WHERE machine_code='node-a')
+	`).Scan(&generations); err != nil {
+		t.Fatalf("count rollback Apply generations: %v", err)
+	}
+	if generations != 1 {
+		t.Fatalf("rollback generations=%d, want 1", generations)
+	}
+}
+
+func TestRollbackNodeTemplateRejectsDeletedHistoricalProfileVersion(t *testing.T) {
+	a, cleanup := newTemplateRollbackTestApp(t)
+	defer cleanup()
+	if _, err := a.store.db.Exec(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES('node-a','mixed-port: 7890\\n',CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatalf("seed current config: %v", err)
+	}
+	if _, err := a.store.db.Exec(`
+		INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,previous_template_id,created_at)
+		VALUES('node-a','mixed-port: 7892\\n',999,'template','default',CURRENT_TIMESTAMP)
+	`); err != nil {
+		t.Fatalf("seed missing-version history: %v", err)
+	}
+	rec := callRollbackNodeTemplate(a)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("rollback status=%d, want 404; body=%s", rec.Code, rec.Body.String())
+	}
+	var current string
+	if err := a.store.db.QueryRow("SELECT yaml_text FROM node_configs WHERE machine_code='node-a'").Scan(&current); err != nil {
+		t.Fatalf("read current config: %v", err)
+	}
+	if current != "mixed-port: 7890\\n" {
+		t.Fatalf("current config mutated after missing historical version: %q", current)
+	}
+	var generations int
+	if err := a.store.db.QueryRow(`
+		SELECT COUNT(*) FROM agent_apply_transactions
+		WHERE agent_id=(SELECT agent_id FROM agent_identities WHERE machine_code='node-a')
+	`).Scan(&generations); err != nil {
+		t.Fatalf("count Apply generations: %v", err)
+	}
+	if generations != 0 {
+		t.Fatalf("missing historical version created %d Apply generations", generations)
 	}
 }
