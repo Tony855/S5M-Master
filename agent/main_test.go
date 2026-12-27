@@ -1939,7 +1939,7 @@ func TestSetCentralRouteExclusionsKeepsCurrentManagedCIDRWithoutChange(t *testin
 			"respect-rules": true,
 			"proxy-server-nameserver": []interface{}{"tls://223.5.5.5", "tls://223.6.6.6"},
 			"fake-ip-filter-mode": "blacklist",
-			"fake-ip-filter": []interface{}{"*.v2net.cc"},
+			"fake-ip-filter": []interface{}{"+.v2net.cc"},
 		},
 		"rules": []interface{}{
 			"DOMAIN-SUFFIX,v2net.cc,DIRECT",
@@ -2071,7 +2071,7 @@ func TestEnsureV2NetDNSBootstrapNormalizesFakeIPFilterAndPolicy(t *testing.T) {
 	if !ok {
 		t.Fatalf("fake-ip-filter is not an array: %#v", dns["fake-ip-filter"])
 	}
-	wantFilter := []interface{}{"*.lan", "*.v2net.cc", "geosite:private"}
+	wantFilter := []interface{}{"*.lan", "+.v2net.cc", "geosite:private"}
 	if fmt.Sprint(filter) != fmt.Sprint(wantFilter) {
 		t.Fatalf("unexpected Fake-IP filter: got %#v want %#v", filter, wantFilter)
 	}
@@ -2129,12 +2129,13 @@ func TestEnsureV2NetDNSBootstrapPreservesExistingDataPlaneDNSPolicy(t *testing.T
 	}
 	dns := cfg["dns"].(map[string]interface{})
 	filter := dns["fake-ip-filter"].([]interface{})
-	if !testContainsStringValue(filter, "*.v2net.cc") {
-		t.Fatalf("v2net wildcard exclusion missing: %#v", filter)
+	if !testContainsStringValue(filter, "+.v2net.cc") {
+		t.Fatalf("canonical v2net Fake-IP exception missing: %#v", filter)
 	}
-	if testContainsStringValue(filter, "v2net.cc") || testContainsStringValue(filter, "+.v2net.cc") ||
-		testContainsStringValue(filter, "bind.v2net.cc") {
-		t.Fatalf("legacy v2net Fake-IP entries survived: %#v", filter)
+	for _, unwanted := range []string{"v2net.cc", "*.v2net.cc", "bind.v2net.cc", "api.v2net.cc"} {
+		if testContainsStringValue(filter, unwanted) {
+			t.Fatalf("legacy v2net Fake-IP entry %q survived: %#v", unwanted, filter)
+		}
 	}
 }
 func TestSetCentralRouteExclusionsInstallsDNSBootstrapBeforeLookup(t *testing.T) {
