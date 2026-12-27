@@ -970,7 +970,7 @@ No production deployment, image publication, container restart, host firewall/ro
 
 | 配置内容 | 唯一职责来源 | 默认模板 |
 |---|---|---|
-| mode、log-level、ipv6、find-process-mode、profile | 公共运行模板 | 是 |
+| log-level、find-process-mode、ipv6、profile | 公共运行模板 | 是 |\n| mode / routing mode | Master 按设备的代理模式设置 | 否 |\n| allow-lan、external-controller loopback、安全 catch-all | 系统强制安全不变量 | 不允许模板覆盖 |
 | DNS enable/listen/Fake-IP 模式与地址池 | 公共模板并保留平台差异 | 是 |
 | Fake-IP v2net 排除项 | 系统统一归一化 | 不允许模板覆盖 |
 | v2net DIRECT 路由规则 | Master/Agent 统一归一化 | 不允许模板重复定义 |
@@ -1451,3 +1451,35 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 下一步先完成字段级公共模板白名单/托管字段矩阵和模板身份/平台兼容键设计，再统一修改 schema、API、候选合成、模板 UI 和 Apply V2 入口；不要先做局部 UI 或只把单设备按钮改成多选。
 - 回归必须覆盖多模板版本隔离、设备模板绑定、独立配置排除、平台兼容、模板 Secret 拒绝、跨设备 Secret 隔离、动态代理/CIDR/DNS 不被模板覆盖、批量部分失败隔离、每设备 Generation/ACK/Activation 和模板回滚新 Generation。
 - Batch D 当前状态：“审计发现已记录，字段矩阵与模板身份方案待完成；尚未开始业务代码实现”。PR #674 保持 Open/Draft。
+
+
+#### 15.14.5 公共模板字段级审计矩阵
+
+本矩阵依据 configgen.go、template.go、template_validation.go、Linux/RouterOS agent/default-config*.yaml 及 runtime capability 代码归纳。
+
+| 字段/配置组 | 归属 | 是否进入公共模板 | 处理要求 |
+|---|---|---:|---|
+| log-level、find-process-mode、ipv6 | 公共运行参数 | 是 | 按模板身份/应用配置类型维护 |
+| profile.store-selected/store-fake-ip | 公共运行参数 | 是 | 默认模板可维护 |
+| mode | Master 按设备代理模式 | 否 | 由 machine_proxy_settings 和 Master 生成逻辑决定，不能被模板覆盖 |
+| allow-lan: false | 安全不变量 | 否 | 校验器强制，不允许模板放宽 |
+| external-controller | Agent 本地管理接口安全不变量 | 否 | 固定 loopback，Secret 单独注入 |
+| secret | 每设备独立 Secret | 否 | 每设备从 agent_mihomo_secret_<machine_code> 取得，最终合成强制覆盖 |
+| proxies、proxy-groups | Master 授权代理动态层 | 否 | 根据设备代理授权生成，模板不得声明 |
+| rules 中 v2net、Bootstrap、SRC-IP-CIDR、代理出口和 MATCH 终结规则 | Master/系统动态层 | 否 | 统一生成并固定优先级 |
+| 经审计的公共自定义路由规则 | 模板公共策略 | 可选 | 若保留，建议使用独立 custom_rules 字段；不能让模板覆盖系统/Master 管理规则 |
+| DNS enable/ipv6/listen/enhanced-mode/fake-ip-range/fake-ip-range6/fake-ip-filter-mode | 公共 DNS 运行参数 | 是 | 可按应用模板维护；平台差异需校验 |
+| DNS fake-ip-filter 中非 v2net 的本地/私有域名项 | 公共 DNS 策略 | 是 | 可作为公共模板列表；禁止重复/宽泛 v2net 项 |
+| DNS fake-ip-filter 的 +.v2net.cc | 系统强制不变量 | 否 | 统一归一化为唯一项，模板不得增删或替换 |
+| DNS default-nameserver/proxy-server-nameserver | Master Bootstrap DNS | 否 | 仅从 bootstrap_dns 注入 |
+| DNS nameserver 默认池 | Master 普通 DNS 设置 | 否 | 从 mihomo_dns_nameservers 注入；有代理 #PROXY，无代理 REFUSED |
+| DNS nameserver-policy 匹配键 | DNS 策略结构 | 待定 | 需决定是否作为模板公共策略；若保留，resolver endpoint 不应散落在多个模板中 |
+| DNS nameserver-policy resolver endpoint | DNS 上游 | 否（建议） | 应由 Master DNS 策略统一维护并应用 #PROXY，避免模板私自引入上游 |
+| tun | 平台运行能力 | 仅平台模板 | Linux 模板可启用 TUN/route/DNS hijack；RouterOS 模板必须 TUN-off 且不得带 Linux 专属接管参数 |
+| Agent 控制面 socket/resolver 路径 | Agent Runtime | 否 | 不由 Mihomo 公共模板控制 |
+
+**审计结论：**
+- 当前 baseTemplate 里的 mode 会被 Master 按设备路由模式覆盖，因此 15.2 的旧字段分类已修正；mode 不应作为公共模板字段。
+- allow-lan、external-controller、v2net 规则、DNS fail-closed 和代理出口安全规则应视为系统强制不变量，而不是可编辑模板项。
+- nameserver-policy 的匹配键与 resolver endpoint 应拆开治理。当前 Batch C 保留已有 policy 并追加 #PROXY，但公共模板若继续保存 endpoint，就仍存在 DNS 上游多处来源；本项列为模板字段矩阵的最后一个待定设计点。
+- 多模板身份建议采用管理员可维护的稳定 profile_key/template_id，另带 platform_scope（Linux、RouterOS 或兼容集合）；不预设用户尚未给出的具体应用名称。这样可以让不同 Agent 应用配置拥有独立模板，又不把“应用类型”和“运行平台”混成一个字段。
