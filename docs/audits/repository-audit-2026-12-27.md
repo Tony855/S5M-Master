@@ -1041,3 +1041,11 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 
 - 提交 `4b1f7a6b7adc2c2576e67dacac79e82f25e7a085`：读池饱和/写池保留容量测试现在显式等待两个 worker 在取消后退出，避免测试本身遗留后台 goroutine。
 - 测试同时确认写操作完成后取消连接，读操作取消后释放合成占用的读槽；两个 worker 均须在 1 秒内退出。
+
+
+### 3.63 Race 检查暴露的 Apply/撤权并发测试前置条件修正
+
+- Race Detector 的完整 PostgreSQL 测试首次运行未报告 Go data race，而是暴露 `TestPostgresAgentApplyAndRevokeCommitOrdersFailClosed/simultaneous-activation-and-proxy-revocation` 的断言前置条件缺失：该用例要求 activation 成功时存在一张待清除票据，但原 fixture 没有任何先前已确认的 revoke 事件，因此 activation 正确地不会凭空创建 clear ticket。
+- 提交 `a4cb1d8000aa39c64217c34a5a90a7eaa82646a8` / `55f9c10526b5c5de33f479f57d32123a7f3443bf`：为并发场景补入一个旧的 acknowledged revoke event、对应 epoch，并将 Agent 当前授权版本设为高于该旧事件；随后再并发执行 Apply Activated 与新的代理撤权。
+- 修正后两条分支语义明确：activation 先提交时必须保留旧事件的 pending clear ticket，同时新 revoke 保持 pending；revoke 先提交时 Apply 必须失败且不得生成 stale clear ticket。
+- 这次失败归因于测试 fixture 不完整，不据此声称生产逻辑无问题；必须重新运行 PG17 普通测试与 Race Detector 验证修正后的两个分支。
