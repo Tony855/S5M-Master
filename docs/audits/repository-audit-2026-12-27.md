@@ -1550,3 +1550,14 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - CSS 修复提交：`721588a694312d3801223bd2e9618f30bd614da9`。
 - 静态回归契约新增针对后加载主题 CSS 的桌面 64px、移动端 56px 断言，防止主题层再次覆盖基础分端值。测试提交：`85a8f464a2ad477f01e40076f3f2ba7020a9fbd5`。
 - 本批仅修复并锁定顶部栏分端尺寸；须以最新 head 的 Chromium Browser Acceptance 和完整 PR CI 结果验收，未通过前不标记关闭。真实设备和真实后端性能验收仍未完成。
+
+
+
+### 批量整改批次 16（2026-12-28，修复主题层覆盖的桌面/移动端 Logo 间距）
+
+- 复核 PR #691 head `6719f5ae5717335caf0ffa43c44c06cea836a07c` 的 Admin Browser Acceptance 日志，确认批次 14 的 dashboard 样式断言失败并非测试随机波动：四套主题在桌面/平板均计算为 logo 顶部 padding 24px（契约要求 28px）；手机/窄屏均计算为 12px 15px 9px（契约要求 13px 16px 10px）。
+- 根因：后加载的 `admin-theme.css` 主题基础规则覆盖 `app.css` 的桌面 Logo 顶部间距；同一主题文件的 max-width:760px 规则又覆盖移动端 Logo padding。此前批次 14 对 app.css 的声明做死规则判断时，未将后加载主题层的实际级联纳入最终值核验，故批次 14 对 Logo 最终值的记录不准确。
+- 已在 `admin-theme.css` 修正：桌面/平板 Logo padding 改为 `28px 22px 22px`；手机/窄屏改为 `13px 16px 10px`。不改动断点、Logo 尺寸、导航、Vue 绑定或其他主题变量。
+- CSS 修复提交：`5d745698c11d63c20166bdd53e00ba61014ec8f5`。
+- 此修复使后加载主题层与既有 Chromium 分端 computed-style 契约一致；但新提交的 CI 尚未返回，不能标记浏览器验收通过。需要在新 head 检查 Admin Browser Acceptance，并确认其余 PR 工作流完成。
+- 后续 CSS 审计必须同时读取 app.css 与 admin-theme.css 的加载顺序及最终 computed style；不能仅凭单文件内的“后置声明”认定有效值。桌面/平板与手机/窄屏分别验收，四主题继续全覆盖。
