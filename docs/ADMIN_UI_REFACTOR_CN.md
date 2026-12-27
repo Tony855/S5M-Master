@@ -1304,3 +1304,49 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - [ ] 明确授权后的产品代码批量实施和最终回归。
 
 **本轮结论：上一 SHA `68fd043` 的三 Job CI 已全部成功，当前 HEAD `85f66588` 的精确匹配 CI 已启动且三个 Job 均在执行。静态审计阶段已收敛；项目剩余关键路径是当前 CI、浏览器实测、规模性能基线，以及等待明确授权的产品代码实施。未虚报整体完成率，未修改产品代码。**
+
+
+## 第二十一轮集中批次：Agent Runtime 收敛与最新 HEAD CI 排队跟踪（2026-12-27）
+
+### 本轮 CI 复核
+
+- 当前 `dev` HEAD：`161c2e6757dc33ee80a39768968c456cdfd26840`；其父提交为 `85f66588aadf2b18e95a19bade61bb9956a74a25`，本轮 HEAD 仍是台帐文档提交。
+- 基线 run `52117427152`（SHA `85f66588`）复核结果：
+  - `Validate S5M-Agent runtime`：success。
+  - `Validate native S5M-Server installer`：in_progress，当前步骤仍为 Go tests；未见失败步骤。
+  - `Validate local PostgreSQL 17 test runner`：in_progress，当前步骤为 production-default local PostgreSQL 17 test path；未见失败步骤。
+  - 因两个 Job 尚未结束，该 run 整体不能标记成功。
+- 当前 HEAD `161c2e6` 的精确匹配 push run 为 `52117558872`，workflow `Installer Validation`，状态 `pending`；Jobs API 当前返回空列表。不能据此推断任务成功或失败。
+- 之前 SHA `68fd043` 的三 Job 全部成功结论仍只适用于该 SHA，不转移到后续提交。
+
+### 本轮分支与变更范围
+
+- `main` HEAD：`798c3b169d0bbc998e13256cf2abef7283b4cb1f`。
+- `dev` 相对 `main`：ahead 30、behind 1，状态 diverged。
+- compare 结果仍只有两份文档有差异：本台帐 `docs/ADMIN_UI_REFACTOR_CN.md` 与 `docs/agent-control-plane-dns-resolution-and-egress-plan.md`。
+- 本轮仅更新本台帐；未修改产品代码、测试代码或 CSS，未合并 main、未发布、未部署、未重启服务。
+
+### 剩余工作合并清单
+
+1. **P0 CI 收敛**：先等 `52117427152` 的 Server installer 与 PostgreSQL 17 Job 完成，再等 `52117558872` 产生 Jobs 并核对三项结论。以精确 SHA 为单位记录，不跨提交借用成功状态。
+2. **P1 浏览器运行时验收**：恢复已连接的浏览器上下文和后台测试登录态后，集中完成六页面、四主题、桌面/平板/手机视口、DOM/class/computed-style、横向溢出、网络瀑布与 Performance trace。当前没有真实浏览器验收证据。
+3. **P1 CSS 最终裁定**：沿用既有 10 个候选类名和 87 项属性差异候选，不重复静态搜索；基于实际 DOM、完整媒体条件和 computed style 批量判断，不按静态重复数量直接删除规则。
+4. **P1 规模性能基线**：30/100/500/1000 台设备的列表更新、事件处理、CPU/内存与 WebSocket 指标仍无实测结果；需要可用的测试环境和可复现数据集。
+5. **P2 产品代码实施**：继续遵守“未经明确同意不要修改仓库代码”的既有边界。当前没有新的产品代码修改授权，因此不改 HTML/CSS/JS、后端业务代码或测试代码；获得明确授权后再合并为少数大批次实施并同 SHA 回归。
+
+### 状态清单
+
+- [x] 六页面、四主题预览方案确认。
+- [x] 页面初始化、按需加载、请求合并和 WebSocket 生命周期静态架构审计。
+- [x] CSS 重复 selector、跨文件交集、87 项属性差异及媒体/重要性初筛。
+- [x] 10 个候选 CSS 类名静态仓库搜索；未擅自删除。
+- [x] run `52117072410`（SHA `68fd043`）三 Job success。
+- [x] run `52117427152`（SHA `85f66588`）Agent Runtime Job success。
+- [ ] run `52117427152` 的 Native Server installer 与 PostgreSQL 17 两个 Job 完成。
+- [ ] 当前 HEAD `161c2e6` 的 run `52117558872` 产生 Jobs 并完成 3/3 success。
+- [ ] 六页面、四主题、多视口浏览器验收与 10 个候选类名运行时裁定。
+- [ ] 87 项 CSS 差异候选完整级联裁定。
+- [ ] 30/100/500/1000 台设备性能基线。
+- [ ] 明确授权后的产品代码集中实施及最终回归。
+
+**本轮结论：Agent Runtime 已从上一轮的执行中收敛为成功；Server installer 与 PostgreSQL 17 仍在执行，最新 HEAD 的精确匹配 CI 仍 pending。静态审计已收敛，剩余关键路径是 CI 收敛、浏览器实测、规模性能基线，以及等待明确授权的产品代码实施。不得给出未经实测的整体完成百分比。**
