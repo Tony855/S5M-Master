@@ -14,7 +14,7 @@ import (
 )
 
 func TestAgentMachineCredentialReadsDedicatedAndLegacyToken(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "agent-credential-lookup.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "agent-credential-lookup.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 	if err := store.UpdateSettings(map[string]string{
@@ -39,7 +39,7 @@ func TestAgentMachineCredentialReadsDedicatedAndLegacyToken(t *testing.T) {
 
 
 func TestAgentMachineCredentialContextCancelsDatabasePoolWait(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "agent-credential-context-cancel.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "agent-credential-context-cancel.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestAgentMachineCredentialContextCancelsDatabasePoolWait(t *testing.T) {
 
 func TestSaveNodeConfigIfEmptyPreservesExistingYAML(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "node-config-test.db")
-	store, err := OpenStore(dbPath)
+	store, err := openTestStore(t, dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -136,7 +136,7 @@ func TestSaveNodeConfigIfEmptyPreservesExistingYAML(t *testing.T) {
 }
 
 func TestSaveNodeConfigsRollsBackWholeBatchOnFailure(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "atomic-node-config-test.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "atomic-node-config-test.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -175,7 +175,7 @@ func TestSaveNodeConfigsRollsBackWholeBatchOnFailure(t *testing.T) {
 }
 
 func TestSaveNodeConfigsRejectsBlankMachineCode(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "blank-machine-config-test.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "blank-machine-config-test.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -187,7 +187,7 @@ func TestSaveNodeConfigsRejectsBlankMachineCode(t *testing.T) {
 }
 
 func TestDeleteAgentBindingRemovesLiveTemplateBindingAndAgentSettings(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "delete-agent-binding.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "delete-agent-binding.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -241,7 +241,7 @@ func TestDeleteAgentBindingRemovesLiveTemplateBindingAndAgentSettings(t *testing
 }
 
 func TestCreateSettingIfAbsentDoesNotOverwritePendingCommand(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "atomic-setting-test.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "atomic-setting-test.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -268,7 +268,7 @@ func TestCreateSettingIfAbsentDoesNotOverwritePendingCommand(t *testing.T) {
 }
 
 func TestGetSettingsReturnsAllStoredValues(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "get-settings-test.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "get-settings-test.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -293,7 +293,7 @@ func TestGetSettingsReturnsAllStoredValues(t *testing.T) {
 }
 
 func TestFreshStoreDoesNotCreateLegacyAgentTasksTable(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "fresh-store.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "fresh-store.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -309,7 +309,7 @@ func TestFreshStoreDoesNotCreateLegacyAgentTasksTable(t *testing.T) {
 }
 
 func TestSaveNodeConfigIfUnchangedRejectsStaleSnapshot(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-cas.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "node-config-cas.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -339,7 +339,7 @@ func TestSaveNodeConfigIfUnchangedRejectsStaleSnapshot(t *testing.T) {
 }
 
 func TestSaveNodeConfigIfUnchangedCanInitializeMissingNode(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-cas-init.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "node-config-cas-init.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -359,7 +359,7 @@ func TestSaveNodeConfigIfUnchangedCanInitializeMissingNode(t *testing.T) {
 }
 
 func TestSaveNodeConfigsIfUnchangedRejectsConcurrentManualEditAndRollsBackBatch(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-batch-cas.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "node-config-batch-cas.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 
@@ -389,7 +389,7 @@ func TestSaveNodeConfigsIfUnchangedRejectsConcurrentManualEditAndRollsBackBatch(
 }
 
 func TestSaveNodeConfigsIfUnchangedInitializesMissingRowsAndRejectsRacingInsert(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "node-config-batch-cas-init.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "node-config-batch-cas-init.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 
@@ -411,7 +411,7 @@ func TestSaveNodeConfigsIfUnchangedInitializesMissingRowsAndRejectsRacingInsert(
 
 
 func TestInitializeSettingsRepairsBlankAgentTokenWithoutOverwritingExistingToken(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "agent-token-migration.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "agent-token-migration.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 
@@ -434,7 +434,7 @@ func TestInitializeSettingsRepairsBlankAgentTokenWithoutOverwritingExistingToken
 }
 
 func TestProxyReadsRejectCorruptExtensionJSON(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "corrupt-proxy-extra.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "corrupt-proxy-extra.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -454,7 +454,7 @@ func TestProxyReadsRejectCorruptExtensionJSON(t *testing.T) {
 }
 
 func TestCreateProxyRejectsUnserializableExtensionConfig(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "proxy-json-marshal.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "proxy-json-marshal.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -482,7 +482,7 @@ func TestCreateProxyRejectsUnserializableExtensionConfig(t *testing.T) {
 
 
 func TestStoreMutationsReturnNoRowsForMissingRecords(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "missing-row-mutations.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "missing-row-mutations.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -504,7 +504,7 @@ func TestStoreMutationsReturnNoRowsForMissingRecords(t *testing.T) {
 }
 
 func TestGlobalConfigVersionSchemaRemoved(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "global-config-schema.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "global-config-schema.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 
@@ -520,7 +520,7 @@ func TestGlobalConfigVersionSchemaRemoved(t *testing.T) {
 }
 
 func TestDeleteAgentBindingRejectsMissingCredential(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "missing-agent-binding.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "missing-agent-binding.db"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -562,7 +562,7 @@ func TestDeleteAgentBindingRejectsMissingCredential(t *testing.T) {
 
 
 func TestQueueAuthorizedAgentCommandSerializesConcurrentSameNodeCommands(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "same-node-command-race.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "same-node-command-race.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 	if err := store.UpdateSettings(map[string]string{
@@ -608,7 +608,7 @@ func TestQueueAuthorizedAgentCommandSerializesConcurrentSameNodeCommands(t *test
 }
 
 func TestQueueAuthorizedAgentCommandScalesAcross500Nodes(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "500-node-command-queue.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "500-node-command-queue.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 	seed := map[string]string{"agent_token": "global-token"}
@@ -651,7 +651,7 @@ func TestQueueAuthorizedAgentCommandScalesAcross500Nodes(t *testing.T) {
 }
 
 func TestQueueAuthorizedAgentCommandCannotSurviveConcurrentBindingRevocation(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "revoke-command-race.db"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "revoke-command-race.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 	if err := store.UpdateSettings(map[string]string{
@@ -690,7 +690,7 @@ func TestQueueAuthorizedAgentCommandCannotSurviveConcurrentBindingRevocation(t *
 }
 
 func TestPostgresMigrationRunnerIsIdempotent(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "migration.schema"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "migration.schema"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -709,7 +709,7 @@ func TestPostgresMigrationRunnerIsIdempotent(t *testing.T) {
 }
 
 func TestActivateAgentApplyRequiresExactAcknowledgedSnapshotAndIsIdempotent(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "agent-activation-receipt-test"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "agent-activation-receipt-test"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 
@@ -765,7 +765,7 @@ func TestActivateAgentApplyRequiresExactAcknowledgedSnapshotAndIsIdempotent(t *t
 
 func TestOpenStoreRejectsFilesystemDatabasePath(t *testing.T) {
 	t.Setenv("S5M_TEST_DATABASE_URL", "")
-	_, err := OpenStore(filepath.Join(t.TempDir(), "legacy-path"))
+	_, err := openTestStore(t, filepath.Join(t.TempDir(), "legacy-path"))
 	if err == nil {
 		t.Fatal("OpenStore accepted a filesystem database path; PostgreSQL URL is required")
 	}
@@ -777,10 +777,10 @@ func TestOpenStoreRejectsFilesystemDatabasePath(t *testing.T) {
 func TestOpenStoreUsesIndependentPostgresTestDatabases(t *testing.T) {
 	firstPath := filepath.Join(t.TempDir(), "first-fixture")
 	secondPath := filepath.Join(t.TempDir(), "second-fixture")
-	first, err := OpenStore(firstPath)
+	first, err := openTestStore(t, firstPath)
 	if err != nil { t.Fatalf("open first test store: %v", err) }
 	defer first.db.Close()
-	second, err := OpenStore(secondPath)
+	second, err := openTestStore(t, secondPath)
 	if err != nil { t.Fatalf("open second test store: %v", err) }
 	defer second.db.Close()
 
@@ -794,7 +794,7 @@ func TestOpenStoreUsesIndependentPostgresTestDatabases(t *testing.T) {
 
 
 func TestValidateProductIdentityRejectsForeignDatabase(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "product-identity-test"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "product-identity-test"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 
@@ -810,7 +810,7 @@ func TestValidateProductIdentityRejectsForeignDatabase(t *testing.T) {
 }
 
 func TestMigrateRejectsChangedAppliedMigrationChecksum(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "migration-checksum-test"))
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "migration-checksum-test"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
 
