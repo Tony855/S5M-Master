@@ -1503,3 +1503,13 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - `UI-VISUAL-09`：Chromium smoke 新增配置管理页真实 computed-style 断言。桌面/平板（宽度大于 600px）验证节点选择器为 flex、工具栏垂直居中、操作区为 flex 且按钮不拉伸整行；手机/窄屏（宽度不大于 600px）验证节点选择器为 grid、工具栏按钮纵向拉伸且至少 40px、操作区为单列 grid、按钮至少 42px 并填满可用内容宽度。覆盖既有四主题与 1440/768/390/320 视口矩阵。浏览器测试提交：`090c7a368b1210f9346260e3b058e1bcb43edded`。
 - 静态 CSS contract 同步增加节点配置工具栏重复声明数量与属性唯一性检查，防止移动端 `min-height:40px` 再次被重复声明。测试提交：`b02e636980daaaaf6e289b49105debb10e3f1221`。
 - 本批仍不将 CSS 整改与 WebSocket 测试失败混为一谈；真实后端/真实设备视觉回归未完成。上述新提交必须以最终 head 的完整 CI 结果验收。
+
+
+### 批量整改批次 12（2026-12-28，登录页分端验收与移动端主内容区级联清理）
+
+- `UI-CSS-02`：对 `app.css` 与 `admin-theme.css` 的重复选择器重新按媒体查询上下文扫描。确认大量重复选择器属于基础结构与后续视觉层、主题状态覆盖或同一断点的分阶段属性补充；没有证据证明可安全合并的，不机械合并、不移动声明顺序。逗号分隔选择器列表未发现新的内部重复 token。
+- `UI-CSS-02`：确认 `@media(max-width:760px)` 下早期 `.main{padding:16px 12px 28px}` 和后续 `.main{padding-top:14px}` 均被更靠后的同断点 `.main{width:100%;padding:14px 12px calc(28px + env(safe-area-inset-bottom));...}` 的 padding shorthand 完全覆盖；删除两条无效声明，保留最后的 safe-area 规则。只清理手机/窄屏规则，不修改桌面/平板主容器样式。CSS 提交：`d796008e1a13e28086238ebc1fc3cfbfe59af84f`。
+- 静态 CSS contract 增加权威移动端 safe-area padding 存在性及两条被遮蔽声明不存在的断言，防止死规则回流。测试提交：`8712333940543883a8e23758f13cdb47a8f56a4d`。
+- `UI-VISUAL-09`：Chromium smoke 在登录后端交互之前读取登录卡片真实 computed style 和 bounding box。桌面/平板（>760px）验证 40px 卡片垂直内边距、54px 标志和 27px 标题；普通手机（381–760px）验证 26px/22px 内边距、54px 标志和 24px 标题；窄屏手机（≤380px）验证 28px/22px 内边距、46px 标志和 22px 标题，并检查卡片不溢出视口。继续覆盖四主题与 1440/768/390/320 视口。浏览器测试提交：`04d1ee3cc5984d1a7887bffb8330618fe7e79a81`。
+- 同步增加登录页分端静态 CSS 契约，保护桌面、普通手机、窄屏手机三个断点。测试提交：`d21bf8dd1315330415b5008351893dea6d215978`。
+- 本批需等待最终 head 完整 CI；Chromium mock API/WS 测试通过不等同真实生产网络、真实设备或实际管理员登录验收。
