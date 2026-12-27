@@ -401,6 +401,17 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	}
+	rollbackWithJournal := func(recoverStep func(string, string) error, reopenStore func() error, steps ...postgresRestoreRecoveryStep) error {
+		journalErr := updateRestoreJournal("rollback_started")
+		if journalErr != nil {
+			slog.Error("failed to persist PostgreSQL restore rollback stage; startup recovery will remain fail-closed if rollback is interrupted", "error", journalErr)
+		}
+		rollbackErr := rollbackWithJournal(recoverStep, reopenStore, steps...)
+		if rollbackErr != nil && journalErr != nil {
+			return errors.Join(fmt.Errorf("persist rollback stage: %w", journalErr), rollbackErr)
+		}
+		return rollbackErr
+	}
 	respondAfterRollback := func(status int, message string, rollbackErr error) {
 		if rollbackErr == nil {
 			if journalErr := removePostgresRestoreJournal(a.cfg.BackupDir); journalErr != nil {
@@ -418,17 +429,17 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 
 	// Stop accepting connections before checking for other server processes.
 	if err := a.store.db.Close(); err != nil {
-		rollbackErr := rollbackPostgresRestore(recoverDatabase, reopenStore)
+		rollbackErr := rollbackWithJournal(recoverDatabase, reopenStore)
 		respondAfterRollback(http.StatusInternalServerError, "关闭当前数据库连接池失败", rollbackErr)
 		return
 	}
 	if _, err := restoreConn.ExecContext(ctx, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS false"); err != nil {
-		rollbackErr := rollbackPostgresRestore(recoverDatabase, reopenStore)
+		rollbackErr := rollbackWithJournal(recoverDatabase, reopenStore)
 		respondAfterRollback(http.StatusInternalServerError, "无法进入数据库维护窗口", rollbackErr)
 		return
 	}
 	if err := updateRestoreJournal("original_connections_disabled"); err != nil {
-		rollbackErr := rollbackPostgresRestore(recoverDatabase, reopenStore,
+		rollbackErr := rollbackWithJournal(recoverDatabase, reopenStore,
 			postgresRestoreRecoveryStep{stage: "re-enable original database after journal failure", statement: "ALTER DATABASE " + qTarget + " WITH ALLOW_CONNECTIONS true"},
 		)
 		respondAfterRollback(http.StatusServiceUnavailable, "持久化数据库恢复阶段失败；已取消恢复", rollbackErr)
@@ -437,14 +448,14 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 
 	var active int
 	if err := restoreConn.QueryRowContext(ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE datname=$1 AND pid<>pg_backend_pid()", targetName).Scan(&active); err != nil || active != 0 {
-		rollbackErr := rollbackPostgresRestore(recoverDatabase, reopenStore,
+		rollbackErr := rollbackWithJournal(recoverDatabase, reopenStore,
 			postgresRestoreRecoveryStep{stage: "re-enable original database after aborted restore", statement: "ALTER DATABASE " + qTarget + " WITH ALLOW_CONNECTIONS true"},
 		)
 		respondAfterRollback(http.StatusConflict, "检测到其他主控进程仍连接数据库；已取消恢复，请先停止其他主控实例", rollbackErr)
 		return
 	}
 	if _, err := restoreConn.ExecContext(ctx, "ALTER DATABASE "+qTarget+" RENAME TO "+qBackup); err != nil {
-		rollbackErr := rollbackPostgresRestore(recoverDatabase, reopenStore,
+		rollbackErr := rollbackWithJournal(recoverDatabase, reopenStore,
 			postgresRestoreRecoveryStep{stage: "re-enable original database after aborted restore", statement: "ALTER DATABASE " + qTarget + " WITH ALLOW_CONNECTIONS true"},
 		)
 		respondAfterRollback(http.StatusInternalServerError, "保留恢复前数据库失败", rollbackErr)
@@ -452,7 +463,7 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := updateRestoreJournal("original_renamed"); err != nil {
-		rollbackErr := rollbackPostgresRestore(recoverDatabase, reopenStore,
+		rollbackErr := rollbackWithJournal(recoverDatabase, reopenStore,
 			postgresRestoreRecoveryStep{stage: "restore original database name after journal failure", statement: "ALTER DATABASE " + qBackup + " RENAME TO " + qTarget},
 			postgresRestoreRecoveryStep{stage: "re-enable original database after journal failure", statement: "ALTER DATABASE " + qTarget + " WITH ALLOW_CONNECTIONS true"},
 		)
@@ -463,7 +474,7 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	// that retained database and merge its latest Agent security snapshot into
 	// the still-isolated candidate before the candidate can become production.
 	if _, err := restoreConn.ExecContext(ctx, "ALTER DATABASE "+qBackup+" WITH ALLOW_CONNECTIONS true"); err != nil {
-		rollbackErr := rollbackPostgresRestore(recoverDatabase, reopenStore,
+		rollbackErr := rollbackWithJournal(recoverDatabase, reopenStore,
 			postgresRestoreRecoveryStep{stage: "restore original database name", statement: "ALTER DATABASE " + qBackup + " RENAME TO " + qTarget},
 			postgresRestoreRecoveryStep{stage: "re-enable original database after aborted restore", statement: "ALTER DATABASE " + qTarget + " WITH ALLOW_CONNECTIONS true"},
 		)
@@ -472,7 +483,7 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	backupURL, err := postgresDatabaseURL(a.cfg.DatabaseURL, backupName)
 	if err != nil {
-		rollbackErr := rollbackPostgresRestore(recoverDatabase, reopenStore,
+		rollbackErr := rollbackWithJournal(recoverDatabase, reopenStore,
 			postgresRestoreRecoveryStep{stage: "restore original database name", statement: "ALTER DATABASE " + qBackup + " RENAME TO " + qTarget},
 			postgresRestoreRecoveryStep{stage: "re-enable original database after aborted restore", statement: "ALTER DATABASE " + qTarget + " WITH ALLOW_CONNECTIONS true"},
 		)
@@ -485,7 +496,7 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		if liveSecurityDB != nil { _ = liveSecurityDB.Close() }
-		rollbackErr := rollbackPostgresRestore(recoverDatabase, reopenStore,
+		rollbackErr := rollbackWithJournal(recoverDatabase, reopenStore,
 			postgresRestoreRecoveryStep{stage: "restore original database name", statement: "ALTER DATABASE " + qBackup + " RENAME TO " + qTarget},
 			postgresRestoreRecoveryStep{stage: "re-enable original database after aborted restore", statement: "ALTER DATABASE " + qTarget + " WITH ALLOW_CONNECTIONS true"},
 		)
@@ -514,7 +525,7 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	if mergeOpenErr != nil {
 		slog.Error("PostgreSQL restore live Agent security merge failed", "error", mergeOpenErr)
-		rollbackErr := rollbackPostgresRestore(recoverDatabase, reopenStore,
+		rollbackErr := rollbackWithJournal(recoverDatabase, reopenStore,
 			postgresRestoreRecoveryStep{stage: "restore original database name", statement: "ALTER DATABASE " + qBackup + " RENAME TO " + qTarget},
 			postgresRestoreRecoveryStep{stage: "re-enable original database after aborted restore", statement: "ALTER DATABASE " + qTarget + " WITH ALLOW_CONNECTIONS true"},
 		)
@@ -523,7 +534,7 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := updateRestoreJournal("security_state_merged"); err != nil {
-		rollbackErr := rollbackPostgresRestore(recoverDatabase, reopenStore,
+		rollbackErr := rollbackWithJournal(recoverDatabase, reopenStore,
 			postgresRestoreRecoveryStep{stage: "restore original database name after journal failure", statement: "ALTER DATABASE " + qBackup + " RENAME TO " + qTarget},
 			postgresRestoreRecoveryStep{stage: "re-enable original database after journal failure", statement: "ALTER DATABASE " + qTarget + " WITH ALLOW_CONNECTIONS true"},
 		)
@@ -531,7 +542,7 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := restoreConn.ExecContext(ctx, "ALTER DATABASE "+qTemp+" RENAME TO "+qTarget); err != nil {
-		rollbackErr := rollbackPostgresRestore(recoverDatabase, reopenStore,
+		rollbackErr := rollbackWithJournal(recoverDatabase, reopenStore,
 			postgresRestoreRecoveryStep{stage: "restore original database name", statement: "ALTER DATABASE " + qBackup + " RENAME TO " + qTarget},
 			postgresRestoreRecoveryStep{stage: "re-enable original database after aborted restore", statement: "ALTER DATABASE " + qTarget + " WITH ALLOW_CONNECTIONS true"},
 		)
@@ -540,7 +551,7 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	tempCreated = false
 	if err := updateRestoreJournal("candidate_promoted"); err != nil {
-		rollbackErr := rollbackPostgresRestore(recoverDatabase, reopenStore,
+		rollbackErr := rollbackWithJournal(recoverDatabase, reopenStore,
 			postgresRestoreRecoveryStep{stage: "move candidate aside after journal failure", statement: "ALTER DATABASE " + qTarget + " RENAME TO " + qTemp},
 			postgresRestoreRecoveryStep{stage: "restore original database name after journal failure", statement: "ALTER DATABASE " + qBackup + " RENAME TO " + qTarget},
 			postgresRestoreRecoveryStep{stage: "re-enable original database after journal failure", statement: "ALTER DATABASE " + qTarget + " WITH ALLOW_CONNECTIONS true"},
@@ -564,7 +575,7 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 			}
 			return recoveryErr
 		}
-		rollbackErr := rollbackPostgresRestore(recoverRejectedCandidate, reopenStore,
+		rollbackErr := rollbackWithJournal(recoverRejectedCandidate, reopenStore,
 			postgresRestoreRecoveryStep{stage: "move rejected restored database aside", statement: "ALTER DATABASE " + qTarget + " RENAME TO " + qTemp},
 			postgresRestoreRecoveryStep{stage: "restore pre-restore database name", statement: "ALTER DATABASE " + qBackup + " RENAME TO " + qTarget},
 			postgresRestoreRecoveryStep{stage: "re-enable pre-restore database", statement: "ALTER DATABASE " + qTarget + " WITH ALLOW_CONNECTIONS true"},
