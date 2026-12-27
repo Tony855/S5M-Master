@@ -850,3 +850,52 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - [ ] 用户明确授权后才进行产品代码批量整理及回归验证。
 
 **状态：静态级联胜出条件已进一步收敛；真实 DOM、浏览器性能和产品实现仍未完成。**
+
+
+## 第十二轮集中批次：遗留 CSS 候选引用核验与数量口径纠正（2026-12-27）
+
+### 本轮核验范围
+
+再次读取以下当前 `dev` 文件，并核对 Blob SHA：
+
+- `server/web/index.html`：`0be1dda7437bf796c15633b0a669f5cf614f28b2`
+- `server/web/app.js`：`9e24cc1eba224a2b06b546bffff0e24b239a42aa`
+- `server/web/app.css`：`6bd71576c40ff657e427b19b464921a11a21c8df`
+- `server/web/admin-theme.css`：`1c01a07d8ad0a90e205d4002de80ff093d751606`
+- `scripts/tests/admin-ui-style-contract.test.py`：`8f1ce956f4396e6ee9e855e7c743aae876951a11`
+- `scripts/tests/admin-page-response-contracts.test.js`：`55ef13ae248d512cb7949cc93a95dfff69e1c3ec`
+
+### 数量口径纠正
+
+第十一轮中的“15 个项目自定义类名”表述不够准确。本轮按**唯一自定义类名**重新核对后，当前确认是：
+
+- **10 个唯一项目自定义类名**：`agent-code`、`agent-item`、`instance-row`、`instance-actions`、`instance-panel`、`instance-summary-secondary`、`instance-identity-top`、`instance-statuses`、`instance-host-label`、`instance-host-system`。
+- 这些类名共出现在 **17 种差异 selector 形式**中（例如 hover、后代选择器是不同 selector 形式，但不增加唯一类名数量）。
+- 在当前 `index.html`、`app.js`、两份现有管理后台静态测试文件中，均未找到以上 10 个类名的字面引用。
+- 两份 CSS 文件仍存在这些选择器及对应声明。
+
+### 结论边界
+
+这组证据比单纯只检查 HTML/JS 更强，说明它们是**高优先级疑似遗留 CSS 候选**；但仍不能宣称已确认死 CSS：仓库其他脚本/模板、运行时动态 HTML、组件输出和浏览器运行时 class 仍可能引用它们。当前没有执行 CSS 删除，也没有修改产品代码。
+
+下一步若要正式清理，需先全仓源码引用检索和浏览器运行时 DOM 覆盖验证；通过后再按一批删除，并跑样式契约、页面响应契约及完整 CI。
+
+### 最新 CI 与分支状态
+
+- 本轮台帐提交前的最新 HEAD 为 `9a1214aa7f28a7645c4039d5f5f4225efde2bd0d`。
+- 对应 Installer Validation run：`52115073547`，head SHA 精确匹配该提交。
+- 本次复核时 run 状态为 `pending`，尚无 jobs 返回；不能判定通过或失败。
+- `dev` 相对 `main`：ahead 21、behind 1；差异仍仅为两份台帐文档。
+- 当前仍未修改产品代码、未合并 main、未发布或部署。
+
+### 本轮完成项
+
+- [x] 重新核对 10 个自定义类名在 HTML、JS 和现有两份管理后台测试中的字面引用。
+- [x] 将唯一类名数与 selector 形式数分开记录，纠正上一轮数量口径。
+- [x] 明确标记为高优先级疑似遗留候选，不误判为已确认死 CSS。
+- [ ] 全仓动态/静态引用检索。
+- [ ] 浏览器运行时 DOM 覆盖验证。
+- [ ] 获得授权后批量清理及测试。
+- [ ] 最新 SHA 对应 CI 完成并核验所有 job。
+
+**状态：遗留 CSS 候选已从 15 个模糊计数收敛为 10 个唯一自定义类名、17 种 selector 形式；清理决定仍等待全仓与浏览器证据。**
