@@ -280,17 +280,23 @@ function rpcData(type) {
                   - parseFloat(containerStyle.paddingRight);
                 return {
                   display: containerStyle.display,
+                  flexWrap: containerStyle.flexWrap,
                   buttonMinHeight: getComputedStyle(button).minHeight,
                   buttonWidth: buttonRect.width,
-                  availableWidth
+                  availableWidth,
+                  actionCount: element.querySelectorAll(':scope > .el-button').length
                 };
               });
               if (viewport.width <= 600) {
                 assert.equal(backupLayout.display, 'grid', viewport.name + '/' + theme + ': backup actions must stack on mobile');
                 assert.equal(backupLayout.buttonMinHeight, '42px', viewport.name + '/' + theme + ': mobile backup buttons need a 42px minimum touch height');
+                assert.ok(backupLayout.actionCount >= 2, viewport.name + '/' + theme + ': mobile backup actions must keep all controls');
                 assert.ok(Math.abs(backupLayout.buttonWidth - backupLayout.availableWidth) <= 1, viewport.name + '/' + theme + ': mobile backup buttons must fill the available row width');
               } else {
                 assert.equal(backupLayout.display, 'flex', viewport.name + '/' + theme + ': desktop/tablet backup actions must retain the horizontal layout');
+                assert.equal(backupLayout.flexWrap, 'wrap', viewport.name + '/' + theme + ': desktop/tablet backup actions must allow wrapping');
+                assert.ok(backupLayout.actionCount >= 2, viewport.name + '/' + theme + ': desktop/tablet backup actions must keep all controls');
+                assert.ok(backupLayout.buttonWidth < backupLayout.availableWidth - 1, viewport.name + '/' + theme + ': desktop/tablet backup buttons must retain intrinsic horizontal sizing');
               }
             }
 
