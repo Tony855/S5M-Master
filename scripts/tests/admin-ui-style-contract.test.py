@@ -56,6 +56,8 @@ assert ".aside{width:100%!important;min-width:0;flex:0 0 auto!important" in them
 assert ".main{width:100%;min-width:0;flex:1 1 auto}" in theme_css, "mobile theme must keep the main content full width"
 
 # Desktop and mobile dashboard shell sizing must be owned by the final cascade rules.
+assert ".top-bar{min-height:64px;margin:0 0 28px" in theme_css, "late-loaded desktop theme must not shrink the dashboard top bar below 64px"
+assert ".top-bar{min-height:56px;margin-bottom:16px" in theme_css, "late-loaded mobile theme must retain the 56px dashboard top bar"
 assert '.top-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:64px' in css, "desktop dashboard top bar must retain its 64px minimum height"
 assert '.stat-card{position:relative;overflow:hidden;padding:22px;}' in css, "desktop dashboard cards must retain 22px padding"
 assert '.logo{font-size:20px;letter-spacing:-.7px;padding-top:28px}' in css, "desktop logo top spacing must remain explicit"
