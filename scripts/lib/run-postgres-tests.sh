@@ -112,7 +112,7 @@ if [[ ! -d /var/lib/postgresql ]]; then
 fi
 # Refuse to create a temporary cluster when the target filesystem lacks
 # a conservative space/inode reserve. The guard runs before mktemp/initdb.
-RUNNER_DIR="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")" && pwd)"
+RUNNER_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 python3 "$RUNNER_DIR/postgres-test-capacity.py" /var/lib/postgresql
 
 TEST_ROOT="$(mktemp -d /var/lib/postgresql/s5m-installer-test.XXXXXX)"
