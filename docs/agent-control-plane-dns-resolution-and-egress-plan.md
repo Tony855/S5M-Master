@@ -2070,3 +2070,12 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 已修正 Profile nodes handler 的 Go 源码反引号和 import 顺序；同一批新增的 Profile nodes PostgreSQL 测试文件也发现相同转义问题，已一并修正。未改变模板策略校验、设备筛选或 Apply V2 事务语义。
 - 前端设备筛选改为使用 Profile nodes REST 响应中的 `runtime_platform`，不依赖管理页面是否已加载 Agent 列表；批量 Apply 结果在刷新模板/节点状态后保留，不再被刷新流程清空。
 - 当前待验证修正后的 SHA 对应完整 Server CI；前端静态语法与浏览器交互回归仍需补齐。旧失败 SHA 不作为最终验收依据。
+
+
+### 15.14.55 Batch D3：模板回滚 REST 化与草稿跨模板隔离（2026-12-27）
+
+- 新增 `POST /api/v1/nodes/{code}/template/rollback`，直接调用既有原子 Rollback V2 use-case；设备标识来自路由参数，必须显式 `confirm=true`。模板管理页的回滚操作已迁移 REST，页面不再调用旧 `mihomo.template.*` Browser WebSocket RPC。
+- 修正切换模板时未保存草稿可能串到另一个模板的问题：只有当前选择仍是上次加载的同一模板时才保留本地未保存内容；切换模板会加载目标模板自己的草稿。
+- 新增 REST 回滚 handler 测试，复用 PostgreSQL 回滚 fixture，验证响应包含 Apply V2 Generation。
+- 当前最终业务 SHA 待本批 GitHub Actions 完整 CI 验证；此前首轮 REST 提交的 Go 反引号转义失败属于已修正的中间 SHA，不作为最终结论。
+- 前端当前已覆盖模板列表/详情/版本/节点状态/创建/校验/保存/发布/删除/批量 Apply/回滚的 REST 调用。仍需对浏览器实际交互、移动端布局与页面切换/刷新竞态做最终回归。

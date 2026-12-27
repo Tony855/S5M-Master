@@ -747,3 +747,23 @@ func TestRollbackNodeTemplateRollsBackAllStateWhenCommitFails(t *testing.T) {
 			yaml, historyCount, generationCount, bindingCount)
 	}
 }
+
+
+
+func TestRollbackMihomoTemplateProfileRESTHandler(t *testing.T) {
+	a, cleanup := newTemplateRollbackTestApp(t)
+	defer cleanup()
+	seedTemplateRollback(t, a, true)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/node-a/template/rollback", strings.NewReader(`{"confirm":true}`))
+	req.SetPathValue("code", "node-a")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	a.handleRollbackMihomoTemplateProfile(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"generation":`) {
+		t.Fatalf("REST rollback response missing Apply V2 Generation: %s", rec.Body.String())
+	}
+}

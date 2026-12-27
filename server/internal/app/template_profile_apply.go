@@ -652,3 +652,39 @@ func (a *App) handleRollbackNodeTemplate(w http.ResponseWriter, r *http.Request)
 		"generation": result.Snapshot.Generation,
 	})
 }
+
+
+// handleRollbackMihomoTemplateProfile exposes Rollback V2 through the REST API.
+// The device code is taken from the route, and rollback still uses the existing
+// atomic per-device use case and explicit confirmation contract.
+func (a *App) handleRollbackMihomoTemplateProfile(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.PathValue("code"))
+	var in struct { Confirm bool `json:"confirm"` }
+	if err := decodeLimited(r, 16<<10, "16 KiB", &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "回滚请求 JSON 无效")
+		return
+	}
+	if code == "" || !in.Confirm {
+		writeErr(w, http.StatusBadRequest, "必须选择设备并明确确认恢复")
+		return
+	}
+	result, err := a.rollbackMihomoTemplateProfile(r.Context(), code)
+	if err != nil {
+		switch {
+		case errors.Is(err, errTemplateRollbackHistoryNotFound),
+			errors.Is(err, errTemplateRollbackConfigNotFound),
+			errors.Is(err, postgresstore.ErrTemplateProfileNotFound),
+			errors.Is(err, postgresstore.ErrTemplateVersionNotFound):
+			writeErr(w, http.StatusNotFound, err.Error())
+		default:
+			writeErr(w, http.StatusConflict, err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"message": "已生成回滚 Apply V2 配置快照；Agent 将按 Generation 生命周期拉取、确认并激活配置",
+		"machine_code": code, "source": result.Source, "template_id": result.TemplateID,
+		"template_version": result.Version, "history_id": result.HistoryID,
+		"request_id": result.Snapshot.RequestID, "generation": result.Snapshot.Generation,
+	})
+}

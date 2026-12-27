@@ -354,6 +354,7 @@ createApp({
 
     const templateProfiles = ref([]);
     const selectedTemplateID = ref('default');
+    const loadedTemplateID = ref('');
     const templateCreateID = ref('');
     const templateCreateName = ref('');
     const templateCreatePlatform = ref('any');
@@ -1318,7 +1319,7 @@ createApp({
     });
     const loadMihomoTemplate = async () => {
       const generation = ++templateLoadGeneration;
-      const preserveLocalDraft = templateDraftYaml.value !== templateSavedYaml.value;
+      const preserveLocalDraft = loadedTemplateID.value === selectedTemplateID.value && templateDraftYaml.value !== templateSavedYaml.value;
       templateLoading.value = true;
       templateLoadError.value = '';
       try {
@@ -1353,6 +1354,7 @@ createApp({
         }
         if (!preserveLocalDraft) templateDraftYaml.value = profile.draft_yaml;
         templateSavedYaml.value = profile.draft_yaml;
+        loadedTemplateID.value = id;
         templateCurrentVersion.value = Math.max(0, Number(profile.current_version) || 0);
         templateVersions.value = versions.versions;
         templateNodes.value = nodes.nodes;
@@ -1545,9 +1547,12 @@ createApp({
       } catch (_) { return; }
       templateBusy.value = true;
       try {
-        const result = await sendBrowserWSControl({ type: 'mihomo.template.rollback', machine_code: code, confirm: true });
-        const data = result.data || result;
-        if (result.ok === false || data.ok === false) throw new Error(result.error || data.error || data.message || '恢复节点配置失败');
+        const response = await api('/api/v1/nodes/' + encodeURIComponent(code) + '/template/rollback', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ confirm: true })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || '恢复节点配置失败');
         showMsg(data.message || ('节点 ' + code + ' 的最近一次配置备份已恢复'), 'success');
         await loadMihomoTemplate();
       } catch (error) {
