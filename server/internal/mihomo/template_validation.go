@@ -70,6 +70,26 @@ func ValidateTemplateSecurity(cfg map[string]any) error {
 	if respect, ok := dns["respect-rules"].(bool); !ok || !respect {
 		return fmt.Errorf("dns.respect-rules 必须为 true，防止 DNS 上游绕过代理规则")
 	}
+	rawFakeIPFilter, ok := dns["fake-ip-filter"].([]any)
+	if !ok {
+		return fmt.Errorf("dns.fake-ip-filter 必须是数组，并包含唯一的 +.v2net.cc 例外")
+	}
+	hasCanonicalV2NetFilter := false
+	for i, raw := range rawFakeIPFilter {
+		pattern, ok := raw.(string)
+		if !ok {
+			return fmt.Errorf("dns.fake-ip-filter[%d] 必须是字符串", i)
+		}
+		if isV2NetDomainPattern(pattern) {
+			if strings.TrimSpace(pattern) != "+.v2net.cc" || hasCanonicalV2NetFilter {
+				return fmt.Errorf("dns.fake-ip-filter 中 v2net.cc 域名族只能保留一个 +.v2net.cc")
+			}
+			hasCanonicalV2NetFilter = true
+		}
+	}
+	if !hasCanonicalV2NetFilter {
+		return fmt.Errorf("dns.fake-ip-filter 必须包含 +.v2net.cc 控制端域名例外")
+	}
 	listen, ok := dns["listen"].(string)
 	if !ok {
 		return fmt.Errorf("dns.listen 必须显式设置为 loopback 地址")
