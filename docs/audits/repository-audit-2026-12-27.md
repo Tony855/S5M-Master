@@ -389,3 +389,14 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - Agent Runtime run [52113123565](https://github.com/Tony855/S5M-Master/actions/runs/52113123565) 的失败 Job Validate S5M-Agent runtime 中，Server/Installer 与 PostgreSQL runner 均通过；失败集中在 Exercise standard and RouterOS s6 Mihomo service lifecycle。日志首个错误是 s6-svwait 无法读取 supervise/status；后续 getcwd 和 stub 文件缺失是测试 trap 清理临时目录后的次生错误。测试夹具增加对 supervise/status 的有界等待和 supervisor 退出诊断；未修改 Agent 生产服务脚本。
 - Browser Acceptance 的旧日志只表明登录后未进入 connected 状态，不能确认是 URL 匹配、ticket、握手还是前端事件处理。测试夹具增加 WebSocket route 是否命中、浏览器 WebSocket open/close、收发帧、错误和当前 UI 状态诊断；不绕过 connected 断言、不放宽页面检查。
 - 本批变更只增强诊断并消除已确认的 s6 status 初始化竞态，必须以新提交的 Browser Acceptance 与 Agent Runtime CI 结果确认；不得将其标记为产品缺陷修复或验收通过。
+
+
+### 3.23 Browser Acceptance WebSocket mock 路由未命中（测试夹具缺陷，已修复，待新 SHA CI）
+
+- Browser Acceptance run `52128780040` 的 Chromium 日志显示，12 个 viewport/theme 组合均停在登录后的实时通道连接断言，六个业务页面尚未开始验收。
+- 新增诊断给出了明确证据：`routeMatched=false`；浏览器尝试连接 `/api/v1/events/ws?ticket=...`，每次握手均收到静态 Python HTTP server 的 `404`；WebSocket 未 open、未发送/接收任何帧。HTTP 登录和 ticket mock 已成功，页面已进入后台，界面持续显示“实时通道重连中”。
+- 根因定位在测试脚本的 Playwright WebSocket URL glob：`**/api/v1/events/ws?ticket=*` 将查询分隔符与 glob 的 `?` 通配语义混用，导致 route handler 未匹配，连接落到只托管静态资源的 Python server 并返回 404。这是浏览器验收 mock 路由问题；当前日志不能据此判定真实 Server WebSocket handler 或生产实时通道有故障。
+- 已在 `scripts/tests/admin-browser-smoke.test.js` 将 matcher 改为 endpoint 前缀 `**/api/v1/events/ws*`，并在 handler 内额外断言 URL pathname 精确为 `/api/v1/events/ws` 且 ticket 查询参数非空；保留原有 connected 状态断言、六页面、四主题、三视口和无横向溢出检查，没有跳过或放宽验收。
+- 修复提交：`7adfd32202d731d1aff95579122dfc6e1e748d32`。该提交触发 Browser Acceptance run `52129397652` 与 S5M-Server CI run `52129397794`；本次台帐更新时两者均为 in_progress，尚不能标记通过。
+- 先前基线结果：Agent Runtime run `52128773954` success；Agent standard/RouterOS image build validation run `52128773934` success（Stage/Promote/Release 均 skipped）；Server/PostgreSQL 17 run `52128780063` success。新修复 SHA 仍须等待其对应 CI，不得复用旧 SHA 结果。
+- 未修改生产 WebSocket 实现，未部署、未发布镜像、未创建 Release、未操作真实 Agent。
