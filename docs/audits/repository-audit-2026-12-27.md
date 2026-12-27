@@ -1181,3 +1181,32 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 修复：提交 `b7908c4e80020605fb3170bb68e136c071aab5ce` 从 go.mod 移除上述三项过期间接依赖；提交 `83fe315a05098e8ecd714fa52874dc4d3571699a` 清理对应旧 go.sum 记录。没有删除 `go mod tidy -diff` 门禁，没有更改直接依赖版本，也没有跳过安全检查。
 - 验证状态：修复已提交到 dev，等待最新 SHA 的 Server CI 重新执行。当前环境无法直接在本地联网执行 Go 模块下载，因此以 GitHub Actions 中的 Go 1.27.5 `go mod tidy -diff` 结果作为最终一致性验证；未通过之前不标记完成。
 - 安全边界：PR #691 保持 Draft；不合并 main、不部署、不发布镜像。
+
+
+## 3.73 台帐执行跟进与剩余工作重新盘点（2026-12-28）
+
+### 本轮已完成
+
+1. **Server CI 依赖整理失败已针对性修复**：最新失败日志定位为 `go mod tidy -diff` 发现过期间接依赖和旧校验记录；已在 `b7908c4e80020605fb3170bb68e136c071aab5ce`、`83fe315a05098e8ecd714fa52874dc4d3571699a` 修正 `server/go.mod` 与 `server/go.sum`。未移除 tidy 门禁。
+2. **进一步收敛 Agent 镜像验证触发**：检查发现审计台帐的 `docs/audits/**` 路径会无关地启动 Agent 镜像构建验证；提交 `e5b5aeab29a263ee4159f492cb753748205b781a` 从 Agent image PR paths 中移除该路径。Agent 源码、部署脚本、Host Isolation 合约和 Agent 配置生成相关代码仍保留触发验证。
+3. **最新工作流触发规则回读**：PR #691 仍由 pull_request 工作流验证；Server source archive 和 Documentation validation 已在修复依赖的 SHA `8b80fdcbf5a59d14300cb538a1d4cfaf6cc2959a` 上通过，见 [Source Archive Validation](https://github.com/Tony855/S5M-Master/actions/runs/52162877423) 与 [Documentation validation](https://github.com/Tony855/S5M-Master/actions/runs/52162877470)。
+
+### 当前验证边界
+
+- SHA `8b80fdc` 的 Server CI [仍在排队](https://github.com/Tony855/S5M-Master/actions/runs/52162877515)，尚未执行 tidy 修复验证；Installer Validation [正在运行](https://github.com/Tony855/S5M-Master/actions/runs/52162877357)，Agent Runtime、原生安装器和 PG17 runner 均已启动，尚无最终结论。
+- Admin Browser Acceptance [等待执行](https://github.com/Tony855/S5M-Master/actions/runs/52162877429)，Mihomo DNS Core [等待执行](https://github.com/Tony855/S5M-Master/actions/runs/52162877424)，S5M-Server 多架构构建 [等待执行](https://github.com/Tony855/S5M-Master/actions/runs/52162877414)。Agent image validation [当前待执行](https://github.com/Tony855/S5M-Master/actions/runs/52162877410) 是旧触发规则产生的运行；已从最新工作流中排除 audit-only docs，后续不应再因台帐文档改动触发。
+- 上述 SHA 后又有 Agent workflow 触发条件修订提交 `e5b5aeab29a263ee4159f492cb753748205b781a`；该最新 SHA 的匹配 PR 工作流结果仍需查询并验收。不得把 `8b80fdc` 的结果直接视为最终 SHA 的全量通过。
+
+### 台帐剩余工作审计（以 3.1–3.72 为范围）
+
+| 工作域 | 当前状态 | 仍需完成的工作 | 下一步顺序 |
+|---|---|---|---|
+| A 首次登录强制改密 | 已完成 | 仅处理新回归；存量管理员保持不被批量强制改密 | 不重复审计 |
+| B WebSocket 稳定性 | 部分完成 | 永久忽略 context 的 handler 资源隔离策略；Agent 普通网络断线与慢操作交互；全连接生命周期压力/soak、Race 和 shutdown 收敛验证 | 等当前 Server CI 后，补全生命周期压力和资源边界测试 |
+| C PostgreSQL 恢复 | 部分完成 | 已有 journal、启动前 advisory lock/catalog 核验及 fail-closed；仍需真实 PG17 子进程在每个持久化阶段退出/重启的完整矩阵、恢复失败阶段注入、Agent 授权状态一致性验证；任何未证明无歧义的状态继续 fail-closed | B 之后优先完成真实子进程中断矩阵，不放宽数据库保护 |
+| D 管理后台性能 | 未完成整体验收 | 现有 API handler 合成基准和 mock 浏览器 72 状态验收，不等于真实服务性能；缺真实 API/WS 请求瀑布、首屏 JS/DOM、慢 SQL、移动/桌面性能与修复前后对比 | 在隔离 CI/本地真实 Server 环境采集，之后再批量优化 |
+| E 全仓质量 | 未完成整体验收 | 最新 SHA 全量 Server CI、Race、govulncheck、Installer、DNS Core、多架构与剩余模块审计仍未全部完成；目前只有部分旧 SHA 单项结果 | 先完成当前 PR SHA 验证，再对未覆盖模块做分层审计 |
+
+**本次不报整体百分比**：台帐没有统一工作量估算，按工作域的“已完成/部分完成/未完成”标记更准确。当前未发现需要回滚的产品代码；本轮新增的阻塞是模块 tidy 门禁，已提交修复，待 CI 证实。
+
+**边界**：仅 `Tony855/S5M-Master` 的 `dev` 与现有 PR #691；PR 保持 Draft，不合并 main，不部署、不发布镜像、不操作真实 Agent。
