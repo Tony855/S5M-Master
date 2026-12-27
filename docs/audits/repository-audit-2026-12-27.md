@@ -1218,3 +1218,46 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 修复：提交 `6bb22554c73bb88232720a13f4346b4125be0c31` 删除上述四条过期 go.mod 校验记录，并将 testify v1.11.1 的两条校验记录移动到 Go tidy 要求的位置。未更改依赖版本、未降低验证门禁。
 - 验证状态：该精确修复尚未取得最新 SHA 的 `go mod tidy -diff` 结果；必须等待新 SHA Server CI。此前 `52162877515` 明确失败，不能计为通过。
 - 后续状态：当前 PR head 仍会因为每次提交触发 pull_request 工作流而产生新一轮验证；所有结果只按同一最终 SHA 汇总。
+
+
+## 3.75 PR #691 最新 CI 故障修复与全量改动重复代码审查（2026-12-28）
+
+### 最新 CI 故障定位与修复
+
+1. **Server Go module tidy**：
+   - 最新失败证据：[S5M-Server CI](https://github.com/Tony855/S5M-Master/actions/runs/52163131068)。失败发生在 `go mod tidy -diff`，PostgreSQL 17 全量测试、Race、govulncheck、vet、前端检查和 Server build 均被跳过。
+   - 日志给出的精确差异：`server/go.mod` 仍声明不再需要的间接依赖 `golang.org/x/net v0.56.0`、`golang.org/x/sys v0.47.0`、`golang.org/x/term v0.45.0`；`server/go.sum` 仍残留上述三个模块的旧 `/go.mod` 校验行。
+   - 修复提交：`05d7f2832fa43a2777aacdb75b81bcefb45e74b6` 删除三项过期间接依赖；`a8ea26559fa3d11d6ff2bc9eb798820982d4a085` 删除对应三条旧校验行。保留 `go mod tidy -diff` 门禁，没有跳过或放宽检查。
+
+2. **Agent 镜像工作流契约测试**：
+   - 最新失败证据：[S5M-Agent image validation](https://github.com/Tony855/S5M-Master/actions/runs/52163131067)。Agent Go tests、go vet、初始化安全测试均通过；部署/升级/Host Isolation 合约步骤失败。
+   - 根因：工作流已按要求移除普通 `push: branches: [dev]` 触发，但 `scripts/tests/s5m-agent-image-workflow-contract.py` 仍断言必须存在该 push 触发，测试契约与新工作流策略相反。
+   - 修复提交：`34e4c4f5499253fc71e59b5fb93feafc483f6eb7` 将断言调整为要求 `pull_request` 和 `workflow_dispatch`，并明确禁止普通 push 触发。Agent 验证和受控发布入口均保留。
+
+### PR #691 重复代码审查
+
+- 审查范围：PR 相对 `main` 的完整变更清单；当前 54 个变更文件，覆盖 Go 服务端、Agent 测试、管理后台 JavaScript、工作流、安装脚本、测试和审计文档。对 25 个 Go 文件中的 433 个函数定义，以及管理端/测试 JavaScript 中 128 个函数定义进行了重复函数体与重复名称比对。
+- 结果：**未发现完全相同的重复函数体，也未发现跨文件重复函数名**。未发现重复的源码文件或重复实现的独立功能模块。
+- 已确认并修复一处真实冗余：`agent_websocket.go` 的密码修改、Agent 备注更新、Agent Token 生成三个分支，先手动向 request context 注入管理员与 WebSocket client，随后又调用 `runBrowserHTTPHandlerWithContext` 再次注入相同上下文。提交 `625c12f679025937ee6f4db63c665fe03dfe7aa2` 删除了三处多余的 context wrapping；统一由共享 helper 注入，取消重复代码，不改变 handler、鉴权主体或请求语义。
+- 经检查保留的相似实现并非重复：
+  - `runBrowserRPCWorker` 是旧测试调用入口，委托给 `runBrowserRPCWorkerWithSlots`，本身没有复制 worker 逻辑；现有异步 RPC 测试仍使用该入口，因此暂不删除兼容包装。
+  - `expireStaleAgentEntries` 与 `expireStaleRemoteNodes` 都采用单次遍历和 copy-on-write，但分别处理 Agent 列表与 Dashboard 远端节点，字段、状态副作用不同；强行泛型化会增加回调/分支复杂度。
+  - `withRemoteNodeCounts` 用于常规实时状态更新；`expireStaleRemoteNodes` 在过期扫描同一遍历中同步计算在线数和健康数，避免再扫描一次全量节点。保留两条不同热路径。
+  - PostgreSQL restore journal 单元测试与真实 PostgreSQL 17 恢复/崩溃集成测试、Agent list 与 Dashboard overview 两个 benchmark 覆盖不同层次或 handler，不是重复测试。
+- 本次没有为了“减少行数”合并职责不同的代码，也没有删除仍被测试或生产路径使用的包装函数。
+
+### 最新 SHA 验证状态
+
+- 上述修复后最新源代码提交为 `625c12f679025937ee6f4db63c665fe03dfe7aa2`；PR #691 仍为 Draft，base 为 `main`，head 为 `dev`。
+- 最新 SHA 的新一轮 Actions 已触发，尚未完成：
+  - [S5M-Server CI](https://github.com/Tony855/S5M-Master/actions/runs/52163504220)
+  - [S5M-Agent image validation](https://github.com/Tony855/S5M-Master/actions/runs/52163504228)
+  - [Installer Validation](https://github.com/Tony855/S5M-Master/actions/runs/52163504249)
+  - [Mihomo DNS Core](https://github.com/Tony855/S5M-Master/actions/runs/52163504227)
+  - [S5M-Server multi-architecture image validation](https://github.com/Tony855/S5M-Master/actions/runs/52163504223)
+  - [Admin Browser Acceptance](https://github.com/Tony855/S5M-Master/actions/runs/52163504216)
+  - [Documentation validation](https://github.com/Tony855/S5M-Master/actions/runs/52163504222)
+  - [Source archive validation](https://github.com/Tony855/S5M-Master/actions/runs/52163504224)
+- 在最新 SHA 的 Server CI 与 Agent image validation 完成前，不将上述两处修复标记为 CI 已验证通过；也不把前一 SHA 的失败结果移作最新 SHA 结论。
+
+**边界**：只修改 `Tony855/S5M-Master` 的 `dev` 与现有 PR #691；保持 Draft，不合并 main，不部署、不发布镜像、不操作真实 Agent。
