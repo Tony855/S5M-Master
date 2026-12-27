@@ -39,7 +39,7 @@ func newTemplateRollbackTestApp(t *testing.T) (*App, func()) {
 		store.db.Close()
 		t.Fatalf("mark Agent registered: %v", err)
 	}
-	versionYAML := "mixed-port: 7891\n"
+	versionYAML := "log-level: debug\n"
 	if _, err := store.db.Exec(`
 		INSERT INTO mihomo_template_profile_versions(template_id,version,yaml_text,sha256,note,created_at)
 		VALUES('default',7,$1,$2,'rollback fixture',CURRENT_TIMESTAMP)
@@ -58,7 +58,7 @@ func seedTemplateRollback(t *testing.T, a *App, withCurrent bool) {
 			t.Fatalf("seed current config: %v", err)
 		}
 	}
-	if _, err := a.store.db.Exec(`INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,previous_template_id,created_at) VALUES('node-a',E'mixed-port: 7891\n',7,'template','default',CURRENT_TIMESTAMP)`); err != nil {
+	if _, err := a.store.db.Exec(`INSERT INTO node_template_history(machine_code,previous_yaml,previous_template_version,previous_source,previous_template_id,created_at) VALUES('node-a',E'log-level: debug\n',7,'template','default',CURRENT_TIMESTAMP)`); err != nil {
 		t.Fatalf("seed history: %v", err)
 	}
 }
@@ -84,7 +84,7 @@ func TestRollbackNodeTemplateRestoresConfigAndAllowsMissingBinding(t *testing.T)
 	if err := a.store.db.QueryRow(`SELECT yaml_text FROM node_configs WHERE machine_code='node-a'`).Scan(&yaml); err != nil {
 		t.Fatalf("read restored config: %v", err)
 	}
-	if !strings.Contains(yaml, "mixed-port: 7891") {
+	if !strings.Contains(yaml, "log-level: debug") {
 		t.Fatalf("restored candidate does not preserve historical template base: %q", yaml)
 	}
 	var templateID, source string
