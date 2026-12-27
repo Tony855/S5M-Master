@@ -621,9 +621,9 @@ function rpcData(type) {
                 document.body.append(root);
                 const style = selector => getComputedStyle(root.querySelector(selector));
                 const result = {
-                  gridColumns: style('.agent-workspace-grid').gridTemplateColumns.trim().split(/\\s+/).length,
+                  gridColumns: style('.agent-workspace-grid').gridTemplateColumns.trim().split(' ').length,
                   filtersDisplay: style('.agent-workspace-filters').display,
-                  detailColumns: style('.agent-detail-sections').gridTemplateColumns.trim().split(/\\s+/).length,
+                  detailColumns: style('.agent-detail-sections').gridTemplateColumns.trim().split(' ').length,
                   actionsDisplay: style('.agent-detail-actions').display,
                   tableMinWidth: style('.agent-device-table').minWidth,
                   tableWrapClientWidth: tableWrap.clientWidth,
