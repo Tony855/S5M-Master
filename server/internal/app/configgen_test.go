@@ -265,6 +265,11 @@ proxies:
 		}
 		if !found { t.Errorf("fake-ip-filter missing %q: %#v", want, filters) }
 	}
+	for _, unwanted := range []string{"v2net.cc", "*.v2net.cc", "bind.v2net.cc"} {
+		for _, item := range filters {
+			if item == unwanted { t.Fatalf("generated fake-ip-filter retained obsolete entry %q: %#v", unwanted, filters) }
+		}
+	}
 	if config["ipv6"] != true {
 		t.Errorf("ipv6 = %#v, want true for dual-stack TUN routing", config["ipv6"])
 	}
