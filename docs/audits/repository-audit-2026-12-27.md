@@ -1629,3 +1629,15 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 静态 CSS contract 锁定桌面横向布局及移动端 `max-width:600px` 断点覆盖，防止手机样式泄漏到桌面。静态测试提交：`94bda805e4fe8a0b23c565c05b5d9bf725ffc219`、`6ba73f853935520f9623cd7e127e7aef0b3fe4c1`。
 - 本批未改动业务逻辑和视觉值：审计未发现配置管理相关样式需要更改，主要缺口是自动化验收不足。必须以本批最终 head 的 Admin Browser Acceptance 和静态契约 CI 作为验收结果。
 - 真实后台加载慢问题仍未解决；当前浏览器测试 mock API/WS，不能代替真实 API/SQL/WebSocket/反向代理性能测量。
+
+
+### 批量整改批次 24（2026-12-28，节点设备管理与系统运维桌面/移动端专项验收）
+
+- 先复核 Batch 23 最新 head `72c305a9b8128d21cc3ecbaa2d7cb31280a21fb0` 的完整 PR CI：Source Archive、Multi-Architecture、Mihomo DNS Core、Admin Browser Acceptance、Documentation、Agent Image 共 6 项成功；S5M-Server CI 与 Installer Validation 失败。失败原因定位到静态 CSS contract 第 143 行的移动断点正则多转义一层，导致正确的 `@media(max-width:600px)` 规则无法匹配；S5M-Server CI 的 Go 全量测试、Race、govulncheck、vet 和 JS 语法检查均成功，失败发生在 admin UI contract 步骤；Installer Validation 也在同一 CSS contract 步骤失败，后续步骤因此被跳过。不能把这两个失败记为通过。
+- 修复静态契约正则转义，并保留对配置管理移动端断点作用域的检查。修复提交：`5ec3be48d1a227e5cca7b7544116260009607faa`。
+- 节点设备管理 CSS 复核：桌面宽屏使用列表/详情双列，平板（不大于 1100px）切换单列，手机（不大于 760px）进一步将筛选控件、详情卡片和操作按钮调整为移动布局；移动设备表格保留 660px、历史表格保留 560px 的可读宽度，并通过各自横向滚动容器承载。发现表格滚动容器缺少显式 `min-width:0`，为避免网格/窄屏内容最小宽度撑破父级，补入该约束；不改变表格数据、业务交互、桌面双列和移动端横向表格滚动行为。CSS 提交：`4357ff3380e65e85bd721136e94ef8cd6a94b0e2`。
+- 节点设备管理 Chromium 探针增加桌面/平板/手机/窄屏的实际 computed-style 与几何检查：桌面宽屏双列、平板单列、桌面/平板筛选横排与详情双列；移动端筛选网格、详情单列、操作双列网格、表格内部横向滚动、容器边界不越屏。测试覆盖四主题与 1440/768/390/320 视口。浏览器测试提交：`2f6bb865c364bb295dd56b7dedf12e127070d892`；修正 grid track 测量方式提交：`301fc986f78b694ff7bfc89d13a02b7d46590b83`。
+- 系统运维 Chromium 探针新增日志窗口检查：桌面/平板保留 55vh 上限与 180px 最小高度；手机/窄屏保留 45dvh 上限与 160px 最小高度；各端均检查独立滚动、保留换行、长日志 token 自动折行和视口内宽度。既有备份/恢复按钮桌面横排、手机单列与触控高度检查继续保留。浏览器测试同上提交。
+- 静态 CSS contract 增加节点设备管理桌面/平板/移动端布局与日志窗口分端尺寸约束。静态测试提交：`4b313302067ff7264eec1408d1eec0bfeb49f713`；其中移动断点 regex 转义修正提交：`5ec3be48d1a227e5cca7b7544116260009607faa`。
+- 本批没有发现足以证明必须改写节点设备管理或系统运维整体视觉布局的其他 CSS 缺陷；未机械合并主题、状态和断点规则。当前浏览器验收仍通过隔离的 mock API/WS 页面执行，能验证前端样式和基础交互，不代表真实生产 API、SQL、WebSocket、反向代理和移动设备性能已验证。后台实际加载慢仍列为未关闭事项。
+- 本批修复与测试提交已推送到 `dev`；最终验收必须以本批最后一笔台帐提交对应的 head SHA 上重新运行的 Admin Browser Acceptance、Installer Validation、S5M-Server CI 及其余 PR 工作流为准。此前 Batch 23 的 6 项成功结果只用于定位，不替代本批新 head 验收。
