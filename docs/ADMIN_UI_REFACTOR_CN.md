@@ -547,3 +547,113 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - [ ] 用户明确授权后执行六页面表现层统一实现及同 SHA CI/浏览器回归。
 
 **状态：重复 selector 项的静态逐规则索引已补齐；实际层叠、性能根因、视觉验收和产品代码实现仍未完成。**
+
+
+## 第七轮集中批次：跨样式表同名选择器与属性覆盖风险矩阵（静态审计，2026-12-27）
+
+### 代码基线
+- `app.css` 6bd71576c40ff657e427b19a464921a11a21c8df；`admin-theme.css` 1c01a07d8ad0a90e205d4002de80ff093d751606；`index.html` 0be1dda7437bf796c15633b0a669f5cf614f28b2；`app.js` 9e24cc1eba224a2b06b546bffff0e24b239a42aa。
+- 两份样式表精确同名 selector 项交集：110；存在跨文件同属性不同声明值的 selector：87；静态统计 `!important` 声明 79 条。
+- CSS 加载顺序由 HTML 确认：Element Plus → `app.css` → `admin-theme.css`。因此在相同 origin、layer、specificity 且媒体条件同时成立时，后加载规则通常胜出；但 `!important`、specificity、cascade layer、inline style、媒体条件与自定义属性会改变结果。
+
+### 跨文件属性值不同的同名 selector（前 80 项）
+| Selector | Specificity (a,b,c) | 属性冲突 / app 行号 / theme 行号 |
+|---|---:|---|
+| `body` | 0,0,1 | background: app=var(--bg) / linear-gradient(135deg,#f4f7fc 0%,#eef3fa 100%); theme=var(--bg) / 3,4,85,160,162,278,438 / 3 |
+| `.agent-code` | 0,1,0 | color: app=var(--brand); theme=var(--theme-text,var(--text))<br>font-size: app=13px; theme=14px<br>letter-spacing: app=.1px; theme=.01em / 6,37,168,245 / 117 |
+| `.login-wrap` | 0,1,0 | background: app=radial-gradient(ellipse at 15% 10%,#dbeafe 0,transparent 42%),radial-gradient(ellipse at 90% 90%,#e0e7ff 0,transparent 40%),var(--bg) / radial-gradient(ellipse at 15% 10%,rgba(96,165,250,.30),transparent 38%),radial-gradient(ellipse at 90% 88%,rgba(129,140,248,.24),transparent 38%),linear-gradient(145deg,#101a2d,#172744 55%,#1c3154); theme=radial-gradient(ellipse at 15% 10%,rgba(49,95,206,.08),transparent 38%),linear-gradient(145deg,#f5f7fb,#edf1f8) / 7,110 / 33 |
+| `.login-card` | 0,1,0 | background: app=rgba(255,255,255,.94) / rgba(255,255,255,.97); theme=#fff<br>border: app=1px solid rgba(255,255,255,.8) / 1px solid rgba(255,255,255,.75); theme=1px solid #e7ebf2<br>border-radius: app=22px / 24px / 20px; theme=18px<br>box-shadow: app=0 24px 70px rgba(15,23,42,.12) / 0 28px 90px rgba(0,0,0,.25); theme=0 14px 44px rgba(25,42,75,.08) / 8,82,111,145 / 33 |
+| `.aside` | 0,1,0 | width: app=244px!important / 218px!important / 100%!important / 100% !important; theme=236px!important / 100%!important / 218px!important; important=7<br>flex: app=0 0 244px / 0 0 auto; theme=0 0 236px / 0 0 auto!important / 0 0 218px; important=1<br>background: app=#101827 / linear-gradient(180deg,#101a2d 0%,#172744 100%); theme=#fff<br>color: app=#fff; theme=var(--text)<br>border-right: app=1px solid #1f2937 / 0 / 1px solid #263653; theme=1px solid var(--border)<br>z-index: app=2; theme=3<br>border-bottom: app=1px solid #273449 / 1px solid #263653; theme=1px solid var(--border)<br>box-shadow: app=8px 0 28px rgba(16,24,40,.04) / 0 8px 24px rgba(16,24,40,.08); theme=none / 12,69,71,86,107,217,675 / 4,35,318 |
+| `.logo` | 0,1,0 | padding: app=26px 22px 23px / 13px 16px / 13px 16px 10px; theme=24px 22px 22px / 12px 15px 9px<br>font-size: app=19px / 16px / 20px; theme=inherit<br>letter-spacing: app=-.5px / -.7px; theme=0<br>color: app=#fff; theme=var(--text)<br>border-bottom: app=1px solid rgba(255,255,255,.09) / 0; theme=1px solid var(--border) / 13,72,87,107 / 5,35 |
+| `.logo:after` | 0,2,0 | content: app="CONTROL CENTER"; theme=none<br>display: app=block / none; theme=none / 14,72 / 5 |
+| `.aside .el-menu` | 0,2,0 | padding: app=14px 10px / 0 8px 8px / 0 10px 10px; theme=18px 12px / 0 8px 8px<br>gap: app=4px; theme=3px / 15,73,682 / 8,35 |
+| `.aside .el-menu-item` | 0,2,0 | height: app=46px / 42px; theme=44px / 40px<br>line-height: app=46px / 42px; theme=44px / 40px<br>margin: app=3px 0 / 0; theme=3px 0<br>border-radius: app=9px / 8px; theme=9px<br>color: app=#aab6c9; theme=#66748a<br>font-weight: app=550; theme=600<br>padding: app=0 13px!important; theme=0 13px!important / 0 11px!important; important=3<br>transition: app=background .18s ease,color .18s ease,transform .18s ease; theme=background .15s,color .15s / none!important; important=1 / 16,74,89 / 8,35,37 |
+| `.aside .el-menu-item:hover` | 0,3,0 | background: app=#1d293b; theme=#f5f7fb<br>color: app=#fff; theme=#24334d<br>transform: app=translateX(2px); theme=none / 17,90 / 9 |
+| `.aside .el-menu-item.is-active` | 0,3,0 | background: app=#243b60 / linear-gradient(90deg,rgba(67,122,245,.28),rgba(67,122,245,.10)); theme=#edf3ff<br>color: app=#fff; theme=#2e5bc2<br>box-shadow: app=inset 3px 0 #60a5fa / inset 0 -2px #60a5fa / inset 3px 0 #6ea5ff; theme=none / 18,75,91 / 10 |
+| `.main` | 0,1,0 | flex: app=1; theme=1 1 auto<br>padding: app=26px clamp(16px,3vw,38px) / 16px 12px 28px / 14px 12px calc(28px + env(safe-area-inset-bottom)); theme=25px clamp(18px,3vw,42px) 42px / 14px 13px 28px / 19,76,92,107,164,218,282,323,449 / 12,35,35 |
+| `.top-bar` | 0,1,0 | min-height: app=54px / 42px / 64px / 56px; theme=54px<br>gap: app=12px / 16px; theme=8px<br>margin: app=0 0 26px; theme=0 0 28px<br>padding: app=0 0 16px / 12px 16px / 10px 12px / 10px 14px / 8px 10px; theme=8px 12px 8px 16px / 7px 9px 7px 12px<br>margin-bottom: app=18px / 25px / 16px / 22px; theme=20px<br>background: app=rgba(255,255,255,.72) / rgba(255,255,255,.88); theme=#fff<br>border: app=1px solid rgba(228,233,242,.9) / 1px solid rgba(224,231,241,.95); theme=1px solid var(--border)<br>border-radius: app=14px / 11px / 16px / 13px; theme=12px / 10px<br>box-shadow: app=0 4px 18px rgba(16,24,40,.025) / 0 6px 22px rgba(16,24,40,.035); theme=none<br>backdrop-filter: app=blur(10px) / blur(12px); theme=none / 20,76,93,107,229,262 / 12,35,69 |
+| `.top-bar span` | 0,1,1 | color: app=#475569!important; theme=inherit!important; important=2 / 21 / 13 |
+| `.stat-card` | 0,1,0 | background: app=var(--surface); theme=#fff<br>border-radius: app=var(--radius) / 13px; theme=13px<br>box-shadow: app=var(--shadow) / 0 8px 26px rgba(20,35,65,.045); theme=var(--shadow)<br>padding: app=20px 21px / 15px / 22px / 14px 13px; theme=19px 20px / 14px<br>transition: app=transform .18s ease,box-shadow .18s ease; theme=border-color .16s,box-shadow .16s / none!important; important=1 / 23,24,77,94,95,645 / 20,20,35,37 |
+| `.card-panel` | 0,1,0 | background: app=var(--surface); theme=#fff<br>border-radius: app=var(--radius); theme=13px<br>box-shadow: app=var(--shadow) / 0 8px 26px rgba(20,35,65,.045); theme=var(--shadow)<br>padding: app=22px / 15px / 24px / 13px; theme=21px / 15px<br>margin-bottom: app=20px / 14px; theme=18px / 23,28,78,94,100,107,157,219,282,332 / 20,23,35,37 |
+| `.stat-card:hover` | 0,2,0 | transform: app=translateY(-2px); theme=none<br>box-shadow: app=0 12px 30px rgba(15,23,42,.07) / 0 13px 32px rgba(20,35,65,.07); theme=0 5px 16px rgba(24,39,75,.045)<br>border-color: app=#d6e2f7; theme=#dce4f1 / 25,97 / 21 |
+| `.stat-title` | 0,1,0 | color: app=var(--sub); theme=#8290a4<br>font-size: app=12px / 11px; theme=11px<br>margin-bottom: app=14px / 10px / 8px; theme=12px / 26,77,98,646 / 21 |
+| `.stat-value` | 0,1,0 | font-size: app=clamp(23px,2vw,30px) / 22px / clamp(19px,5.6vw,24px); theme=27px / 22px<br>font-weight: app=800; theme=750<br>letter-spacing: app=-.7px / -1px / -.6px; theme=-.8px / 27,77,99,647 / 22,35 |
+| `.card-title` | 0,1,0 | margin-bottom: app=20px / 15px; theme=17px<br>padding-bottom: app=15px / 12px; theme=13px<br>border-bottom: app=1px solid var(--border); theme=1px solid #edf0f5<br>font-size: app=16px / 15px; theme=14px / 29,78,101,222 / 23 |
+| `.status-badge` | 0,1,0 | font-size: app=11px; theme=10px<br>padding: app=3px 9px / 5px 10px; theme=4px 8px<br>border-radius: app=999px; theme=6px<br>margin-left: app=4px; theme=0 / 32,246 / 24 |
+| `.status-online` | 0,1,0 | background: app=#dcfce7; theme=#eaf7f1<br>color: app=#166534; theme=#187b57 / 33 / 24 |
+| `.status-offline` | 0,1,0 | background: app=#fee2e2; theme=#fff0f0<br>color: app=#991b1b; theme=#bd4d55 / 33 / 24 |
+| `.agent-item` | 0,1,0 | background: app=var(--surface-muted); theme=#fff / 34 / 25 |
+| `.agent-item:hover` | 0,2,0 | border-color: app=#bfdbfe; theme=#d6e0ef / 35 / 25 |
+| `.el-button` | 0,1,0 | transition: app=background .16s,border-color .16s,transform .16s; theme=none!important; important=1 / 39,102 / 26,37 |
+| `.el-button--primary` | 0,1,0 | --el-button-bg-color: app=var(--brand); theme=#315fce<br>--el-button-border-color: app=var(--brand); theme=#315fce<br>--el-button-hover-bg-color: app=var(--brand-strong); theme=#244cae<br>--el-button-hover-border-color: app=var(--brand-strong); theme=#244cae / 41,103 / 26 |
+| `.el-input__wrapper` | 0,1,0 | box-shadow: app=0 0 0 1px #dbe3ee inset!important; theme=0 0 0 1px #e1e6ef inset!important; important=2<br>border-radius: app=9px!important; theme=8px!important; important=2 / 42 / 28 |
+| `.el-textarea__inner` | 0,1,0 | box-shadow: app=0 0 0 1px #dbe3ee inset!important; theme=0 0 0 1px #e1e6ef inset!important; important=2<br>border-radius: app=9px!important; theme=8px!important; important=2 / 42 / 28 |
+| `.el-select__wrapper` | 0,1,0 | box-shadow: app=0 0 0 1px #dbe3ee inset!important; theme=0 0 0 1px #e1e6ef inset!important; important=2<br>border-radius: app=9px!important; theme=8px!important; important=2 / 42 / 28 |
+| `.el-input__wrapper.is-focus` | 0,2,0 | box-shadow: app=0 0 0 1px var(--brand) inset!important; theme=0 0 0 1px #7596dc inset!important; important=2 / 43 / 28 |
+| `.el-textarea__inner:focus` | 0,2,0 | box-shadow: app=0 0 0 1px var(--brand) inset!important; theme=0 0 0 1px #7596dc inset!important; important=2 / 43 / 28 |
+| `.el-select__wrapper.is-focused` | 0,2,0 | box-shadow: app=0 0 0 1px var(--brand) inset!important; theme=0 0 0 1px #7596dc inset!important; important=2 / 43 / 28 |
+| `.el-dialog` | 0,1,0 | border-radius: app=16px; theme=14px<br>box-shadow: app=0 24px 80px rgba(16,24,40,.18); theme=0 18px 55px rgba(20,35,65,.14) / 44,80,106,371 / 29 |
+| `.el-dialog__header` | 0,1,0 | padding: app=22px 24px 14px / 18px 16px 12px; theme=20px 22px 13px / 44,80 / 29 |
+| `.el-dialog__body` | 0,1,0 | padding: app=22px 24px / 16px; theme=20px 22px / 44,80 / 29 |
+| `.el-dialog__footer` | 0,1,0 | padding: app=14px 24px 22px / 12px 16px 16px; theme=13px 22px 19px / 44,80 / 29 |
+| `.el-table` | 0,1,0 | --el-table-header-bg-color: app=#f8fafc; theme=#f7f9fc<br>--el-table-row-hover-bg-color: app=#f8fbff; theme=#f8faff<br>--el-table-border-color: app=var(--border); theme=#edf0f5 / 45 / 30 |
+| `.el-table th.el-table__cell` | 0,2,1 | color: app=#64748b; theme=#78869b<br>font-size: app=12px; theme=11px<br>font-weight: app=750; theme=700<br>padding: app=12px 0; theme=11px 0 / 46,47,104 / 30,30 |
+| `.el-table td.el-table__cell` | 0,2,1 | padding: app=12px 0; theme=11px 0 / 47 / 30 |
+| `.group-tabs` | 0,1,0 | gap: app=8px / 7px; theme=7px / 6px<br>padding: app=2px 1px 12px; theme=4px 0 / 49,1156,1165 / 77,103 |
+| `.group-tab` | 0,1,0 | min-height: app=40px / 42px; theme=36px / 34px / 32px<br>padding: app=7px 13px / 8px 12px; theme=7px 12px / 6px 9px<br>border-radius: app=8px; theme=8px / 9px<br>background: app=#f1f5f9; theme=#f4f6fa / var(--theme-muted,#f8f9fc)<br>color: app=#475569; theme=#65738a / var(--theme-sub,var(--sub))<br>font-size: app=12px; theme=12px / 11px<br>font-weight: app=650; theme=600<br>border: app=1px solid transparent; theme=1px solid var(--theme-border,var(--border))<br>transition: app=background .16s,border-color .16s,color .16s; theme=background .16s ease,border-color .16s ease,color .16s ease / none!important; important=1 / 50,1166 / 31,78,104,160 |
+| `.group-tab.active` | 0,2,0 | background: app=var(--brand-soft); theme=#edf3ff / var(--theme-brand-soft,#edf3ff)<br>color: app=var(--brand-strong); theme=#315fce / var(--theme-brand,#315fce)<br>border-color: app=#bfdbfe; theme=#dce7fb / transparent / 51 / 31,80 |
+| `.machine-tag` | 0,1,0 | background: app=#eef2ff; theme=#f0f3fa<br>color: app=#4338ca; theme=#52658a / 53 / 31 |
+| `.proxy-mobile-card` | 0,1,0 | background: app=var(--surface); theme=var(--theme-surface,#fff)<br>border: app=1px solid var(--border); theme=1px solid var(--theme-border,var(--border))<br>padding: app=16px / 14px; theme=14px<br>box-shadow: app=var(--shadow); theme=var(--theme-shadow,none) / 54,79,1160,1167 / 89 |
+| `.proxy-mobile-row` | 0,1,0 | display: app=flex; theme=grid<br>gap: app=10px / 8px; theme=12px / 55,1161,1168 / 90 |
+| `.proxy-mobile-label` | 0,1,0 | color: app=var(--sub); theme=var(--theme-sub,var(--sub)) / 55,1169 / 92 |
+| `.proxy-mobile-value` | 0,1,0 | color: app=var(--text); theme=var(--theme-text,var(--text)) / 55,1162 / 93 |
+| `.proxy-mobile-actions` | 0,1,0 | margin-top: app=14px; theme=12px / 55 / 94 |
+| `.import-note` | 0,1,0 | background: app=#eff6ff; theme=#f4f7fd<br>color: app=#1e40af; theme=#536783 / 57 / 31 |
+| `.node-config-section` | 0,1,0 | border: app=1px solid var(--border); theme=1px solid var(--theme-border,var(--border))<br>border-radius: app=12px; theme=11px<br>background: app=var(--surface); theme=var(--theme-surface,#fff) / 61 / 133 |
+| `.node-config-section>summary` | 0,1,1 | align-items: app=center; theme=center / flex-start<br>padding: app=14px 16px; theme=13px 15px / 62 / 134,155 |
+| `.node-config-section>summary:after` | 0,2,1 | color: app=var(--sub); theme=var(--theme-brand,#315fce) / 64 / 136 |
+| `.node-config-section>summary small` | 0,1,2 | color: app=var(--sub); theme=var(--theme-sub,var(--sub))<br>font-size: app=12px; theme=11px<br>font-weight: app=450; theme=400 / 66 / 138,156 |
+| `.node-config-section-body` | 0,1,0 | padding: app=0 16px 16px; theme=0 14px 14px / 67 / 139 |
+| `.logo:before` | 0,2,0 | content: app="S5"; theme=none<br>display: app=inline-grid; theme=none / 88,107 / 5 |
+| `.card-panel:hover` | 0,2,0 | border-color: app=#d6e2f7; theme=#dce4f1<br>box-shadow: app=0 13px 32px rgba(20,35,65,.07); theme=0 5px 16px rgba(24,39,75,.045) / 97 / 21 |
+| `.login-mark` | 0,1,0 | background: app=linear-gradient(145deg,#70a7ff,#356df3); theme=#315fce<br>box-shadow: app=0 10px 22px rgba(53,109,243,.28); theme=none / 113,157 / 33 |
+| `.empty-state` | 0,1,0 | color: app=var(--sub); theme=#8793a6<br>background: app=#f8fafc; theme=#fafbfd / 131 / 31 |
+| `.instance-list` | 0,1,0 | gap: app=12px / 14px / 16px; theme=12px / 132,151,166,241,282,856 / 113 |
+| `.instance-row` | 0,1,0 | padding: app=15px / 17px / 14px / 18px / 19px / 13px / 11px; theme=17px 18px / 14px<br>background: app=#f8faff / #fff / linear-gradient(160deg, var(--surface, #fff) 0%, var(--surface-soft, #fbfcff) 100%); theme=#fff / var(--theme-surface,#fff)<br>border-color: app=#e3eaf5; theme=var(--border)<br>display: app=flex; theme=grid<br>gap: app=11px; theme=18px / 13px<br>border: app=1px solid #e5eaf3 / 1px solid var(--border, #e5eaf2); theme=1px solid var(--theme-border,var(--border))<br>border-radius: app=15px / 12px; theme=12px / 13px<br>box-shadow: app=0 4px 14px rgba(31,53,88,.035) / 0 3px 12px rgba(16, 24, 40, .035) / 0 2px 8px rgba(16,24,40,.025); theme=none / var(--theme-shadow,none)<br>transition: app=transform .16s,border-color .16s,box-shadow .16s / border-color .18s ease, box-shadow .18s ease, transform .18s ease / none; theme=none!important; important=1 / 133,242,265,862,960,970,989,1044,1130,1212 / 25,114,145,150,160 |
+| `.instance-actions` | 0,1,0 | gap: app=7px / 8px; theme=7px<br>grid-template-columns: app=minmax(0,1fr) auto / minmax(0,1fr) minmax(0,1fr); theme=repeat(2,minmax(0,1fr)) / 136,248,265,1213,1217,1229 / 127,146,152 |
+| `.instance-actions .el-button` | 0,2,0 | min-height: app=34px / 40px; theme=34px<br>width: app=100%; theme=100% / auto / 154,249,1221,1230 / 128,147,153 |
+| `.remote-mihomo-table-wrap` | 0,1,0 | border-radius: app=10px / 12px; theme=10px<br>border-color: app=#e6ebf3; theme=var(--border) / 221,270,639 / 32 |
+| `.topbar-status` | 0,1,0 | color: app=#667085; theme=#718096<br>font-size: app=12px / 11px; theme=12px / 230,263 / 13 |
+| `.topbar-dot` | 0,1,0 | width: app=8px; theme=7px<br>height: app=8px; theme=7px<br>box-shadow: app=0 0 0 3px rgba(152,162,179,.16); theme=none / 231 / 13 |
+| `.admin-menu-trigger` | 0,1,0 | padding: app=4px 7px 4px 4px / 3px 5px 3px 3px; theme=4px<br>border: app=1px solid #e4e9f2; theme=0<br>border-radius: app=12px / 10px; theme=10px<br>background: app=#fff; theme=#f6f8fb / 232,234,264 / 14 |
+| `.admin-avatar` | 0,1,0 | width: app=34px / 30px / 36px / 32px; theme=32px<br>height: app=34px / 30px / 36px / 32px; theme=32px<br>border-radius: app=10px / 8px / 11px / 9px; theme=9px<br>background: app=linear-gradient(145deg,#6ca5ff,#356df3); theme=#eaf0fc<br>color: app=white; theme=#315fce / 233,234,236,264 / 15 |
+| `.admin-chevron` | 0,1,0 | font-size: app=12px / 14px; theme=12px / 233,237 / 15 |
+| `.admin-menu-trigger:hover` | 0,2,0 | box-shadow: app=0 0 0 3px rgba(53,109,243,.10); theme=0 0 0 3px rgba(49,95,206,.09) / 235 / 14 |
+| `.admin-menu-trigger:focus-visible` | 0,2,0 | box-shadow: app=0 0 0 3px rgba(53,109,243,.10); theme=0 0 0 3px rgba(49,95,206,.09) / 235 / 14 |
+| `.instance-row:hover` | 0,2,0 | transform: app=translateY(-2px) / translateY(-1px) / none; theme=none<br>border-color: app=#c6d7fa / #cbd7e8; theme=#d6e0ef<br>box-shadow: app=0 12px 24px rgba(31,53,88,.075) / 0 9px 24px rgba(16, 24, 40, .075) / 0 5px 14px rgba(16,24,40,.05); theme=0 4px 14px rgba(24,39,75,.04) / 243,872,971,1045,1131 / 25 |
+| `.remote-mihomo-table th` | 0,1,1 | background: app=#f7f9fd / #f7f9fc; theme=#f7f9fc<br>color: app=var(--sub) / #667085; theme=#8290a4 / 270,270,640 / 32 |
+| `.remote-mihomo-table tbody tr:hover` | 0,2,2 | background: app=#f8fbff; theme=#fafbfe / 270 / 32 |
+| `.instance-panel .subsection-heading` | 0,2,0 | gap: app=8px; theme=12px / 350,845 / 110 |
+| `.instance-panel .docker-controls .el-select` | 0,3,0 | max-width: app=100%; theme=none / 357 / 154 |
+| `.stat-total` | 0,1,0 | font-size: app=.58em / .62em; theme=17px<br>font-weight: app=650; theme=600<br>color: app=#98a2b3; theme=#a0aabc / 633,648 / 22 |
+| `.instance-summary-secondary` | 0,1,0 | display: app=flex; theme=grid<br>gap: app=6px 14px / 4px; theme=9px 14px / 749,757,784,1217 / 122,151 |
+| `.instance-summary-error` | 0,1,0 | color: app=#b91c1c; theme=#b45359 / 766,1217 / 129 |
+| `.instance-panel .docker-controls` | 0,2,0 | display: app=grid; theme=flex<br>gap: app=12px / 9px; theme=10px / 850,1039 / 111 |
+
+### DOM 静态证据边界
+- 对 110 个跨文件同名 selector，按 class token 在 `index.html` 和 `app.js` 中是否出现做了静态线索检查。该方法只能说明 token 文本存在，不能证明元素在目标页面实际渲染，也无法覆盖 Element Plus 组件内部 DOM、拼接 class、条件分支或运行时状态。
+- 真实命中与 computed style 仍必须通过浏览器检查；静态 token 匹配不能代替 DOM 检查。
+
+### 本轮结论
+- 同名 selector 的属性差异已建立优先核查矩阵；不能简单按“后加载”删除 app.css 旧规则。需先判断两个规则的媒体查询是否交集、选择器 specificity 是否一致、属性是否同名、变量是否在主题根节点正确继承。
+- P0 后续核查仍是 `.main/.layout/html/body/#app` 的视口滚动链；P1 是设备列表/卡片和操作区的断点交集；P1 主题层是侧栏、顶部栏、卡片、Element Plus 弹层/表格的语义变量覆盖。
+- 没有可用浏览器会话和性能 trace，不能把加载慢归因于某一条 CSS 或 WebSocket；本轮没有修改 CSS/HTML/JS。
+
+### 状态
+- [x] 236 个重复 selector 静态索引。
+- [x] 跨样式表同名 selector 及属性值差异矩阵。
+- [ ] specificity 的复杂伪类/嵌套函数精确解析及媒体条件区间交集自动判定。
+- [ ] 浏览器 computed-style / DOM 命中 / Performance trace / 网络瀑布图 / 设备规模实测。
+- [ ] 用户明确授权后统一实施表现层调整并执行同 SHA CI。
+
+**状态：静态级联风险矩阵已完成第一轮；最终层叠与性能验收仍待浏览器证据。**
