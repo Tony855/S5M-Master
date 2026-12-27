@@ -1545,6 +1545,21 @@ func (s *Store) PrepareAgentApplySnapshotWithFence(ctx context.Context, machineC
     return postgresstore.NewAgentApplyRepository(s.db.DB).PrepareAgentApplySnapshotWithFence(ctx, machineCode, requestID, policyYAML, expectedRevision, expectedDraftSHA256)
 }
 
+// PrepareAgentApplySnapshotWithFenceTx creates the immutable generation inside
+// a caller-owned transaction. Use this when config YAML, template provenance,
+// and the Apply generation must commit or roll back together.
+func (s *Store) PrepareAgentApplySnapshotWithFenceTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	machineCode, requestID, policyYAML string,
+	expectedRevision int64,
+	expectedDraftSHA256 string,
+) (*AgentApplySnapshot, error) {
+	return postgresstore.NewAgentApplyRepository(s.db.DB).PrepareAgentApplySnapshotWithFenceTx(
+		ctx, tx, machineCode, requestID, policyYAML, expectedRevision, expectedDraftSHA256,
+	)
+}
+
 // LatestAcknowledgedAgentApplySnapshot returns the latest durably activated policy.
 func (s *Store) LatestAcknowledgedAgentApplySnapshot(ctx context.Context, machineCode string) (*AgentApplySnapshot, error) {
     return postgresstore.NewAgentApplyRepository(s.db.DB).LatestAcknowledgedAgentApplySnapshot(ctx, machineCode)
