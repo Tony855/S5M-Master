@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -992,5 +993,35 @@ func TestPendingAgentApplyGenerationMustNotRegressLifecycle(t *testing.T) {
 	}
 	if err := app.validatePendingAgentApplyGeneration(context.Background(), machineCode, pending); err != nil {
 		t.Fatalf("exact pending generation should be resumable: %v", err)
+	}
+
+	// A matching lifecycle payload is not sufficient when its authenticated
+	// heartbeat is stale: pending redelivery must use the same freshness fence
+	// as creation of a new explicit Apply snapshot.
+	if err := app.store.UpdateSettings(map[string]string{
+		"agent_lastseen_" + machineCode: strconv.FormatInt(time.Now().Add(-91*time.Second).Unix(), 10),
+	}); err != nil {
+		t.Fatalf("persist stale Agent heartbeat: %v", err)
+	}
+	if err := app.validatePendingAgentApplyGeneration(context.Background(), machineCode, pending); err == nil {
+		t.Fatal("pending Apply was allowed with an expired Agent heartbeat")
+	}
+
+	if err := app.store.UpdateSettings(map[string]string{
+		"agent_lastseen_" + machineCode: strconv.FormatInt(time.Now().Add(31*time.Second).Unix(), 10),
+	}); err != nil {
+		t.Fatalf("persist future Agent heartbeat: %v", err)
+	}
+	if err := app.validatePendingAgentApplyGeneration(context.Background(), machineCode, pending); err == nil {
+		t.Fatal("pending Apply was allowed with an implausibly future Agent heartbeat")
+	}
+
+	if err := app.store.UpdateSettings(map[string]string{
+		"agent_lastseen_" + machineCode: "",
+	}); err != nil {
+		t.Fatalf("clear Agent heartbeat timestamp: %v", err)
+	}
+	if err := app.validatePendingAgentApplyGeneration(context.Background(), machineCode, pending); err == nil {
+		t.Fatal("pending Apply was allowed without an authenticated heartbeat timestamp")
 	}
 }
