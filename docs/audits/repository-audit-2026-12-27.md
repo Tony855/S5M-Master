@@ -1609,3 +1609,13 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 静态 CSS contract 锁定基础选择器唯一宽度职责、删除后置重复规则，并保护移动端覆盖和卡片纵向布局。静态测试提交：6b12aec477d25ae3202baa32aff919919cf59dc1。
 - 额外检查确认 app.css/admin-theme.css 的其他同名规则多处属于主题态、交互态或断点覆盖；本批未做机械合并，避免破坏桌面/手机级联。未改动 Vue 数据逻辑、API 或模板业务行为。
 - 本批最新 head 的 Admin Browser Acceptance、静态契约与全量 PR CI 尚待运行结果；不得引用前一批 CI 代替本批验收。后台真实 API/SQL/WebSocket 加载性能仍未测量，本批不宣称解决。
+
+
+### 批量整改批次 22（2026-12-28，修正模板节点选择器移动端宽度验收方式）
+
+- 复核批次 21 最新 head `310bb7a44704204d68d3a93238ab7a8a6660ab67` 的 Admin Browser Acceptance 日志，发现失败集中在四主题的 390px/320px 视口：浏览器 `getComputedStyle().width` 返回实际计算像素值（362px/292px），而测试错误地与声明值字符串 `100%` 比较。该失败是断言方法错误，不能据此判定 CSS 未铺满。
+- 检查 `app.css` 真实级联：桌面/平板基础选择器保留 `min-width:220px`；移动端 `max-width:760px` 覆盖 `width:100%;min-width:0`；模板节点卡片在 `max-width:680px` 纵向堆叠。未发现需要改动的 CSS 视觉值，因此不为制造 CSS 提交而改写正确样式。
+- 修正 Chromium 探针：增加节点按钮的实际 bounding-box 宽度和卡片内容区宽度，手机/窄屏以两者相差不超过 1px 验证全宽；保留桌面/平板横向卡片、220px 最小宽度，以及手机/窄屏纵向堆叠、min-width=0、grid 显示和左对齐断言。浏览器测试提交：`7fadf8ee0ea8eea71f4d94c30054553f51ce01d0`。
+- 静态 CSS contract 增加移动端 `max-width:760px` 作用域断言，防止全宽覆盖规则意外泄漏到桌面/平板。测试提交：`1d3f3addab21a574daf63f5d3f460e26287f46ef`。
+- 本批修复后必须以最新 head 的 Admin Browser Acceptance 和全量 PR CI 为准；批次 21 Admin Browser Acceptance 失败链接： https://github.com/Tony855/S5M-Master/actions/runs/52182797615 。不能将批次 21 其他成功工作流当成本批验收结果。
+- 本批没有解决真实后台加载慢问题。现有 Chromium 环境仍 mock API/WS；生产 API 延迟、慢 SQL、WebSocket 生命周期/并发及反向代理超时仍需真实后端测量。
