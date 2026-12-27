@@ -69,6 +69,11 @@ assert '<button type="button" class="group-tab' in html, "proxy group filters mu
 assert 'aria-label="代理节点列表"' in html, "desktop proxy table needs an accessible label"
 assert 'role="region" aria-label="已选代理批量操作"' in html, "bulk proxy actions need a region label"
 assert re.search(r"\.group-tab\s*\{[^}]*min-height:\s*40px", css), "proxy filter tabs need a usable touch target"
+assert ".group-tab{min-height:40px;padding:7px 12px" in theme_css, "theme desktop/tablet proxy filters must retain 40px minimum height"
+assert ".group-tab{min-height:40px;padding:6px 9px" in theme_css, "theme mobile proxy filters must retain 40px minimum height"
+for obsolete in (".group-tab{min-height:36px", ".group-tab{min-height:34px", ".group-tab{min-height:32px"):
+    assert obsolete not in theme_css, f"theme stylesheet must not shrink proxy filter touch targets: {obsolete}"
+assert ".group-tab{min-height:36px;border-radius:8px;background:#f4f6fa;color:#65738a}" not in theme_css, "shadowed legacy proxy filter base rule must be removed"
 
 
 # Proxy editor and import dialogs retain their bindings while exposing responsive structure.
