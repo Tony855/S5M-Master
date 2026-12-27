@@ -1049,3 +1049,9 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 提交 `a4cb1d8000aa39c64217c34a5a90a7eaa82646a8` / `55f9c10526b5c5de33f479f57d32123a7f3443bf`：为并发场景补入一个旧的 acknowledged revoke event、对应 epoch，并将 Agent 当前授权版本设为高于该旧事件；随后再并发执行 Apply Activated 与新的代理撤权。
 - 修正后两条分支语义明确：activation 先提交时必须保留旧事件的 pending clear ticket，同时新 revoke 保持 pending；revoke 先提交时 Apply 必须失败且不得生成 stale clear ticket。
 - 这次失败归因于测试 fixture 不完整，不据此声称生产逻辑无问题；必须重新运行 PG17 普通测试与 Race Detector 验证修正后的两个分支。
+
+
+### 3.64 并发撤权用例总数断言同步到真实历史事件
+
+- 提交 `db69798265b102e96e88e8159781cbaea4c5af16`：加入先前已确认 revoke event 后，最终 outbox 应有 2 条事件（1 条旧 acknowledged + 1 条新 pending），待处理数仍为 1；修正原来仍按“只有一条事件”断言的旧计数。
+- 该修正只调整测试期望，保留对新撤权事件必须 pending、旧 clear ticket 不得丢失的断言。
