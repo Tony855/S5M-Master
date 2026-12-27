@@ -1154,3 +1154,11 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 外部技术依据：Docker Moby 在相同的 `unexpected expr: *ast.KeyValueExpr` 故障上升级 govulncheck 到 v1.9.0，并确认新版本可完成分析（参考 https://upd.dev/docker/moby/compare/v27.0.0-rc.2...master ）。
 - 验证边界：本提交只修复工作流版本；必须等待 `dae4ff7` 对应的 S5M-Server CI 完整执行，并确认 govulncheck、Race、vet、管理端检查及 Server build 全部完成。旧 SHA 的成功结果不替代本次验证。
 - 本次只更新 dev 工作流和台帐；PR #691 继续保持 Draft，不合并 main，不部署、不发布、不操作真实 Agent。
+
+## 3.70 Mihomo DNS Core CI：补齐 x/crypto v0.54.0 校验和（2026-12-28）
+
+- 依据：PR #691 在提交 `eb6d2c96b59c45d285d13598fd865ea088183b4a` 的 Mihomo DNS Core 集成测试失败；日志明确指出 `server/internal/app` 导入 `golang.org/x/crypto/bcrypt` 时，`server/go.sum` 缺少 `golang.org/x/crypto v0.54.0` 的模块内容校验和。
+- 根因：`server/go.mod` 已将 `golang.org/x/crypto` 固定为 `v0.54.0`，但 `server/go.sum` 仅保留旧版 `v0.31.0` 校验记录，导致干净 CI 环境无法完成测试依赖校验。
+- 修复：为 `server/go.sum` 补齐 `v0.54.0` 模块及 go.mod 两条官方校验和；未调整依赖版本、未跳过测试、未放宽校验。
+- 代码提交：`10be4c528217dbf2dc17f4dabe4a14647411f038`。
+- 验证边界：修复已提交到 `dev`，等待该提交对应的 Mihomo DNS Core 与 S5M-Server CI 重新执行；在新一轮结果完成前，不标记验证通过。
