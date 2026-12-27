@@ -421,8 +421,15 @@ func TestBrowserRPCDisconnectCancelsHandlerAndQueuedWrites(t *testing.T) {
 	if got := queuedWriteExecutions.Load(); got != 0 {
 		t.Fatalf("queued write executed %d times after disconnect; want 0", got)
 	}
+	// Worker shutdown is separate from the handler goroutine's deferred
+	// global-slot release. Wait for the slot to drain instead of assuming that
+	// observing handler cancellation means the goroutine has fully returned.
+	drainDeadline := time.Now().Add(time.Second)
+	for len(slots) != 0 && time.Now().Before(drainDeadline) {
+		time.Sleep(time.Millisecond)
+	}
 	if got := len(slots); got != 0 {
-		t.Fatalf("global RPC slots retained after cooperative handler exit: %d", got)
+		t.Fatalf("global RPC slots retained after cooperative handler drained: %d", got)
 	}
 }
 
