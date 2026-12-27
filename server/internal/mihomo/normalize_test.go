@@ -21,13 +21,13 @@ func TestNormalizeAgentProxyConfigRespectsDisabledIPv6(t *testing.T) {
 }
 
 func TestNormalizeAgentProxyConfigCanonicalizesV2NetFakeIPFilter(t *testing.T) {
-	input := "dns:\n  enable: true\n  fake-ip-filter:\n    - v2net.cc\n    - '*.v2net.cc'\n    - '+.v2net.cc'\n    - bind.v2net.cc\n    - '*.lan'\nproxies: []\nrules: []\n"
+	input := "dns:\n  enable: true\n  fake-ip-filter:\n    - v2net.cc\n    - '*.v2net.cc'\n    - '+.v2net.cc'\n    - '+.v2net.cc'\n    - bind.v2net.cc\n    - api.v2net.cc\n    - '*.lan'\nproxies: []\nrules: []\n"
 	got, err := NormalizeAgentProxyConfig(input)
 	if err != nil { t.Fatalf("normalize v2net Fake-IP filter: %v", err) }
-	for _, unwanted := range []string{"    - v2net.cc", "    - '*.v2net.cc'", "    - bind.v2net.cc"} {
+	for _, unwanted := range []string{"    - v2net.cc", "    - '*.v2net.cc'", "    - bind.v2net.cc", "    - api.v2net.cc"} {
 		if strings.Contains(got, unwanted) { t.Fatalf("obsolete Fake-IP entry survived (%s):\\n%s", unwanted, got) }
 	}
-	if !strings.Contains(got, "    - +.v2net.cc") { t.Fatalf("canonical +.v2net.cc exception missing:\\n%s", got) }
+	if strings.Count(got, "    - +.v2net.cc") != 1 { t.Fatalf("canonical +.v2net.cc exception must appear exactly once:\\n%s", got) }
 	twice, err := NormalizeAgentProxyConfig(got)
 	if err != nil { t.Fatalf("normalize canonical config again: %v", err) }
 	if got != twice { t.Fatalf("v2net Fake-IP normalization is not idempotent:\\n%s", twice) }
