@@ -878,3 +878,23 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 本提交实现的是“恢复过程阶段留痕 + 重启拒绝误启动”，不是自动数据库恢复。未完成 journal 需要人工核验；当前尚未通过 PostgreSQL catalog 交叉验证后自动还原数据库名。
 - PG17 子进程中断测试尚未实现；本提交不得标记为完整 crash recovery。
 - 必须由本提交 SHA 的 Server CI 与 Installer Validation 验证后再确认代码可合并；不合并 main、不部署、不发布。
+
+
+### 3.52 PostgreSQL restore journal 数据库名称绑定校验（代码已提交，CI 待触发）
+
+**代码变更：**
+- journal 校验不再只要求目标库、候选库、保留库三者名称互不相同。
+- 候选库必须严格匹配 `<target>_restore_<suffix>`，保留库必须严格匹配 `<target>_before_restore_<suffix>`。
+- 两个辅助库必须使用同一个 16 位小写十六进制随机后缀；拒绝指向其他目标库、其他恢复任务或格式异常的数据库名称。
+- 新增回归测试，覆盖目标前缀不匹配、候选/保留库后缀不一致、非十六进制字符和后缀长度异常。
+- 代码提交：`59f49b0f8a5351a0603ad6b5e16415b07b711cfb`。
+
+**验证状态：**
+- 本执行环境无法运行仓库 Go/PG17 测试；不得将代码提交等同于测试通过。
+- 当前提交的 S5M-Server CI 和 Installer Validation 尚未返回可确认的运行结果，待工作流触发后按同 SHA 验收。
+- 这项校验只是缩小 journal 可引用数据库集合，不等于数据库 catalog 身份核验或启动自动恢复。
+
+**剩余边界：**
+- 仍需实现启动时通过独立维护连接获取与在线恢复一致的 advisory lock。
+- 仍需读取 `pg_database` 核验数据库 owner、名称、`datallowconn`，对无歧义状态做安全恢复。
+- 仍需 PostgreSQL 17 子进程中断/重启集成测试覆盖每个数据库改名边界。
