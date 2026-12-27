@@ -1547,3 +1547,12 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 已将模板 profile 迁移调整为 `00019_mihomo_template_profiles.sql`；当前已有历史迁移最高为 `00018`。未修改任何已存在历史迁移。
 - 已移除错误命名的新增 `00014_mihomo_template_profiles.sql`，并将本台账此前对模板迁移路径的引用全部更正为 `00019`。
 - 本修正尚待同一最新 head 的迁移唯一性检查、PostgreSQL 17 全量测试、旧模板数据升级兼容测试及五项 PR CI 验证；未通过前不得合并。
+
+
+15.14.13 迁移版本冲突修正后的测试基线（2026-12-27）
+
+- 迁移目录复核确认历史版本为 `00001` 至 `00018`，其中 `00014_retire_legacy_proxy_machine_code.sql` 已经存在；模板 profile migration 已顺延至 `00019`。
+- `TestPostgresMigrationRunnerIsIdempotent` 原先断言应用迁移数为 18；加入第 19 个迁移后同步调整为 19，避免旧断言造成 PostgreSQL 测试必然失败。
+- 初始化路径：安装脚本先执行 `00001_initial_schema.sql` 建立规范基础 Schema；Go Server 启动时从二进制内嵌迁移目录按文件名顺序应用其余未执行迁移，并以 `schema_migrations` 记录版本与 SHA-256。`00010` 是历史功能迁移，不是全新安装的固定初始化版本。
+- 最新代码提交：`c4895eb9da0d70147862bdf24fe0a042cb49d92a`。该 head 的 PR CI 已重新排队，尚未完成；旧 head 的检查结果不作为新 head 通过依据。
+- 仍需补充并验证从旧版本数据升级的模板迁移兼容测试，尤其覆盖旧全局 draft/current/version、template 来源绑定和 independent 来源绑定；未完成前 Batch D 不得标记完成或合并。
