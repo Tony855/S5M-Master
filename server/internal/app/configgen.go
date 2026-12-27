@@ -286,6 +286,59 @@ func (a *App) buildMihomoTemplateCandidateContext(ctx context.Context, machineCo
 	return a.buildNodeConfigCandidateFromBaseContext(ctx, machineCode, templateYAML)
 }
 
+// buildMihomoTemplateCandidateForRuntimeContext builds a Profile candidate
+// only for an explicitly reported, fresh platform capability snapshot. It
+// requires the per-device Secret to exist already, keeping candidate preview
+// from creating or mutating device credentials.
+func (a *App) buildMihomoTemplateCandidateForRuntimeContext(
+	ctx context.Context,
+	machineCode, templateYAML, platformScope string,
+	runtimeStatus map[string]any,
+) (string, error) {
+	machineCode = strings.TrimSpace(machineCode)
+	if machineCode == "" {
+		return "", fmt.Errorf("Agent machine_code 不能为空")
+	}
+	platform, ok := runtimeStatus["runtime_platform"].(string)
+	if !ok || (platform != "linux_container" && platform != "routeros_container") {
+		return "", fmt.Errorf("Agent 尚未提供可信的平台能力快照，拒绝应用模板")
+	}
+	tunSupported, ok := runtimeStatus["tun_supported"].(bool)
+	if !ok || (platform == "linux_container" && !tunSupported) ||
+		(platform == "routeros_container" && tunSupported) {
+		return "", fmt.Errorf("Agent 平台与 TUN 能力报告不一致，拒绝应用模板")
+	}
+	switch strings.TrimSpace(platformScope) {
+	case "any":
+	case "linux_container":
+		if platform != "linux_container" {
+			return "", fmt.Errorf("模板仅兼容 Linux Agent，当前设备平台为 %s", platform)
+		}
+	case "routeros_container":
+		if platform != "routeros_container" {
+			return "", fmt.Errorf("模板仅兼容 RouterOS Agent，当前设备平台为 %s", platform)
+		}
+	default:
+		return "", fmt.Errorf("模板平台范围无效")
+	}
+	settings, err := a.store.GetSettingsContext(ctx)
+	if err != nil {
+		return "", fmt.Errorf("读取 Agent 专属配置密钥失败: %w", err)
+	}
+	if strings.TrimSpace(settings["agent_mihomo_secret_"+machineCode]) == "" {
+		return "", fmt.Errorf("Agent 尚无已保存的设备专属 Mihomo Secret，拒绝在候选生成期间创建凭据")
+	}
+	candidate, err := a.buildMihomoTemplateCandidateContext(ctx, machineCode, templateYAML)
+	if err != nil {
+		return "", err
+	}
+	candidate, err = applyAgentRuntimeCapabilities(candidate, runtimeStatus)
+	if err != nil {
+		return "", err
+	}
+	return candidate, nil
+}
+
 // buildNodeConfigCandidateFromBaseContext merges a caller-provided public
 // configuration layer with Master-owned per-device policy and reapplies the
 // managed DNS/fail-closed contract. It performs no database writes.
