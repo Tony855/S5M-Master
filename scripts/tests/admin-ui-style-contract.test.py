@@ -249,7 +249,7 @@ assert '.template-node-select{display:grid;gap:4px;min-width:220px;padding:0;bor
 assert css.count(".template-node-select{display:grid;gap:4px;min-width:220px;padding:0;border:0;background:transparent;color:var(--text);text-align:left;cursor:pointer}") == 1, "template node selector base layout must own the desktop minimum width"
 assert '.template-node-select{min-width:220px}' not in css, "redundant later desktop template selector width override must be removed"
 assert css.count(".template-node-select{width:100%;min-width:0}") == 1, "mobile template selector full-width override must have one declaration"
-assert re.search(r"@media\\(max-width:760px\\)\\{[^}]*\\.template-node-select\\{width:100%;min-width:0\\}", css), "template selector full-width override must remain scoped to the mobile breakpoint"
+assert re.search(r"@media\(max-width:760px\)\{[^}]*\.template-node-select\{width:100%;min-width:0\}", css), "template selector full-width override must remain scoped to the mobile breakpoint"
 assert "@media(max-width:680px)" in css and ".template-version-row,.template-node-row{align-items:stretch;flex-direction:column;gap:10px}" in css, "mobile template cards must stack their node content"
 
 assert 'class="system-log-viewer"' in html and 'max-height:55vh' in css
