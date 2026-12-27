@@ -160,7 +160,14 @@ function rpcData(type) {
         });
 
         let websocketRouteMatched = false;
-        page.routeWebSocket('**/api/v1/events/ws?ticket=*', socket => {
+        // Match the WebSocket endpoint path and its query string as one URL. A
+        // literal `?ticket=` glob is ambiguous because `?` is a glob wildcard;
+        // matching the endpoint prefix avoids falling through to the static
+        // Python server (which correctly returns 404 for an unhandled upgrade).
+        page.routeWebSocket('**/api/v1/events/ws*', socket => {
+          const websocketURL = new URL(socket.url());
+          assert.equal(websocketURL.pathname, '/api/v1/events/ws', 'unexpected WebSocket endpoint');
+          assert.ok(websocketURL.searchParams.get('ticket'), 'WebSocket ticket query parameter is required');
           websocketRouteMatched = true;
           socket.send(JSON.stringify({ type: 'connected', at: Math.floor(Date.now() / 1000) }));
           socket.onMessage(message => {
