@@ -40,10 +40,7 @@ dns:
     fake-ip-filter:
         - '*.lan'
         - '*.local'
-        - 'v2net.cc'
-        - '*.v2net.cc'
         - '+.v2net.cc'
-        - 'bind.v2net.cc'
         - 'geosite:private'
     default-nameserver:
         - tls://223.5.5.5
@@ -496,7 +493,8 @@ func buildConfigFromProxiesWithMode(proxies []Proxy, machineCode, secret, routin
 	}
 
 	// The complete v2net.cc domain family is intentionally routed DIRECT.
-	// Keep the exact controller hostname rule as an additional bootstrap guarantee.
+	// Its suffix rule already covers bind.v2net.cc, so do not emit a duplicate
+	// exact-host rule for controllers inside that domain family.
 	rules := []string{}
 	if strings.TrimSpace(controllerHost) == "" {
 		controllerHost = "bind.v2net.cc"
@@ -509,11 +507,13 @@ func buildConfigFromProxiesWithMode(proxies []Proxy, machineCode, secret, routin
 			}
 			rules = append(rules, fmt.Sprintf("IP-CIDR,%s/%d,DIRECT,no-resolve", ip.String(), bits))
 		} else {
-			rules = append(rules, fmt.Sprintf("DOMAIN,%s,DIRECT", controllerHost))
+			host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(controllerHost)), ".")
+			isV2NetDomain := host == "v2net.cc" || strings.HasSuffix(host, ".v2net.cc")
+			if !isV2NetDomain {
+				rules = append(rules, fmt.Sprintf("DOMAIN,%s,DIRECT", controllerHost))
+			}
 		}
 	}
-	// The full v2net.cc domain family intentionally uses DIRECT, after the
-	// exact controller rule to match Agent runtime normalization.
 	rules = append(rules, "DOMAIN-SUFFIX,v2net.cc,DIRECT")
 
 	// Mihomo's own DoH bootstrap uses independent literal-IP DNS.
@@ -652,7 +652,7 @@ func buildConfigFromProxiesWithMode(proxies []Proxy, machineCode, secret, routin
 // mergeManagedProxySections keeps the Agent's per-node YAML settings but refreshes
 // proxies/rules from the authoritative proxy database before node Apply.
 // mergeManagedRuleValues keeps operator rules ahead of the generated terminal MATCH.
-// The exact controller bypass and generated safety rules remain first.
+// Generated controller bypasses and safety rules remain ahead of operator rules.
 // Operator-provided MATCH rules are ignored so they cannot shadow the final policy.
 func mergeManagedRuleValues(customValue, generatedValue any) ([]any, error) {
 	generated, ok := generatedValue.([]any)

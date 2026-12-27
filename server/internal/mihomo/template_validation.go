@@ -49,7 +49,7 @@ func ValidateTemplateYAML(yml string) error {
 
 // ValidateTemplateSecurity enforces the template's DNS and catch-all
 // egress contract. It intentionally rejects implicit DIRECT fallback: a
-// template may allow only the two documented encrypted DoT bootstrap IPs.
+// template may allow only the v2net suffix route and two encrypted DoT bootstrap IPs.
 // Runtime packet-level egress enforcement remains a separate requirement.
 
 func ValidateTemplateSecurity(cfg map[string]any) error {
@@ -69,6 +69,26 @@ func ValidateTemplateSecurity(cfg map[string]any) error {
 	}
 	if respect, ok := dns["respect-rules"].(bool); !ok || !respect {
 		return fmt.Errorf("dns.respect-rules 必须为 true，防止 DNS 上游绕过代理规则")
+	}
+	rawFakeIPFilter, ok := dns["fake-ip-filter"].([]any)
+	if !ok {
+		return fmt.Errorf("dns.fake-ip-filter 必须是数组，并包含唯一的 +.v2net.cc 例外")
+	}
+	hasCanonicalV2NetFilter := false
+	for i, raw := range rawFakeIPFilter {
+		pattern, ok := raw.(string)
+		if !ok {
+			return fmt.Errorf("dns.fake-ip-filter[%d] 必须是字符串", i)
+		}
+		if isV2NetDomainPattern(pattern) {
+			if strings.TrimSpace(pattern) != "+.v2net.cc" || hasCanonicalV2NetFilter {
+				return fmt.Errorf("dns.fake-ip-filter 中 v2net.cc 域名族只能保留一个 +.v2net.cc")
+			}
+			hasCanonicalV2NetFilter = true
+		}
+	}
+	if !hasCanonicalV2NetFilter {
+		return fmt.Errorf("dns.fake-ip-filter 必须包含 +.v2net.cc 控制端域名例外")
 	}
 	listen, ok := dns["listen"].(string)
 	if !ok {
@@ -160,10 +180,11 @@ func ValidateTemplateSecurity(cfg map[string]any) error {
 			allowedBootstrap := len(parts) == 4 && strings.EqualFold(strings.TrimSpace(parts[0]), "IP-CIDR") &&
 				(strings.TrimSpace(parts[1]) == "223.5.5.5/32" || strings.TrimSpace(parts[1]) == "223.6.6.6/32") &&
 				strings.EqualFold(strings.TrimSpace(parts[3]), "no-resolve")
-			allowedController := len(parts) == 3 && strings.EqualFold(strings.TrimSpace(parts[0]), "DOMAIN") &&
-				strings.EqualFold(strings.TrimSpace(parts[1]), "bind.v2net.cc")
-			if !allowedBootstrap && !allowedController {
-				return fmt.Errorf("rules[%d] 存在未授权 DIRECT；仅允许精确控制端域名和指定 DoT bootstrap IP 例外", i)
+			allowedControllerDomainFamily := len(parts) == 3 &&
+				strings.EqualFold(strings.TrimSpace(parts[0]), "DOMAIN-SUFFIX") &&
+				strings.EqualFold(strings.TrimSpace(parts[1]), "v2net.cc")
+			if !allowedBootstrap && !allowedControllerDomainFamily {
+				return fmt.Errorf("rules[%d] 存在未授权 DIRECT；仅允许 v2net.cc 域名后缀和指定 DoT bootstrap IP 例外", i)
 			}
 		}
 	}

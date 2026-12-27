@@ -689,20 +689,20 @@ func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...stri
 		}
 	}
 	normalizedFilter := make([]interface{}, 0, len(fakeIPFilter)+1)
-	hasV2NetWildcard := false
+	hasV2NetException := false
 	for _, raw := range fakeIPFilter {
 		value, ok := raw.(string)
 		if ok && isV2NetDomainPattern(value) {
-			if strings.EqualFold(strings.TrimSpace(value), "*.v2net.cc") && !hasV2NetWildcard {
-				normalizedFilter = append(normalizedFilter, "*.v2net.cc")
-				hasV2NetWildcard = true
+			if strings.EqualFold(strings.TrimSpace(value), "+.v2net.cc") && !hasV2NetException {
+				normalizedFilter = append(normalizedFilter, "+.v2net.cc")
+				hasV2NetException = true
 			}
 			continue
 		}
 		normalizedFilter = append(normalizedFilter, raw)
 	}
-	if !hasV2NetWildcard {
-		normalizedFilter = append(normalizedFilter, "*.v2net.cc")
+	if !hasV2NetException {
+		normalizedFilter = append(normalizedFilter, "+.v2net.cc")
 	}
 	if fmt.Sprint(normalizedFilter) != fmt.Sprint(fakeIPFilter) {
 		changed = true

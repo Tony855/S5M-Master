@@ -122,6 +122,13 @@ func NormalizeAgentProxyConfig(yml string) (string, error) {
 	return "", fmt.Errorf("Agent Mihomo 配置归一化未能在 8 次内收敛")
 }
 
+func isV2NetDomainPattern(raw string) bool {
+	host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(raw)), ".")
+	host = strings.TrimPrefix(host, "+.")
+	host = strings.TrimPrefix(host, "*.")
+	return host == "v2net.cc" || strings.HasSuffix(host, ".v2net.cc")
+}
+
 // normalizeAgentProxyConfigOnce performs one policy-normalization pass.
 func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 	var doc yaml.Node
@@ -230,7 +237,25 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 		}
 	}
 	setScalar(dns, "fake-ip-filter-mode", "blacklist", "!!str")
-	for _, pattern := range []string{"*.lan", "*.local", "geosite:private", "v2net.cc", "*.v2net.cc", "+.v2net.cc", "bind.v2net.cc"} {
+	// Canonicalize the entire v2net.cc Fake-IP exception family. Keep only
+	// the Mihomo wildcard form required by the control-plane hostname.
+	normalizedFilter := make([]*yaml.Node, 0, len(filter.Content)+1)
+	hasV2NetException := false
+	for _, item := range filter.Content {
+		if item.Kind == yaml.ScalarNode && isV2NetDomainPattern(item.Value) {
+			if strings.EqualFold(strings.TrimSpace(item.Value), "+.v2net.cc") && !hasV2NetException {
+				normalizedFilter = append(normalizedFilter, item)
+				hasV2NetException = true
+			}
+			continue
+		}
+		normalizedFilter = append(normalizedFilter, item)
+	}
+	if !hasV2NetException {
+		normalizedFilter = append(normalizedFilter, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "+.v2net.cc"})
+	}
+	filter.Content = normalizedFilter
+	for _, pattern := range []string{"*.lan", "*.local", "geosite:private"} {
 		found := false
 		for _, item := range filter.Content {
 			if item.Value == pattern {
@@ -242,6 +267,32 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 			filter.Content = append(filter.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: pattern})
 		}
 	}
+
+	// Canonicalize the v2net controller bypass rule as one suffix rule. The
+	// suffix covers bind.v2net.cc and every other controller subdomain.
+	rules := mappingValue(root, "rules")
+	if rules != nil && rules.Kind != yaml.SequenceNode {
+		return "", fmt.Errorf("Agent Mihomo rules 必须是数组")
+	}
+	if rules == nil {
+		rules = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "rules"}, rules)
+	}
+	normalizedRules := make([]*yaml.Node, 0, len(rules.Content)+1)
+	for _, item := range rules.Content {
+		if item != nil && item.Kind == yaml.ScalarNode && item.Tag == "!!str" {
+			parts := strings.Split(item.Value, ",")
+			if len(parts) >= 3 &&
+				(strings.EqualFold(strings.TrimSpace(parts[0]), "DOMAIN") || strings.EqualFold(strings.TrimSpace(parts[0]), "DOMAIN-SUFFIX")) &&
+				strings.EqualFold(strings.TrimSpace(parts[2]), "DIRECT") &&
+				isV2NetDomainPattern(parts[1]) {
+				continue
+			}
+		}
+		normalizedRules = append(normalizedRules, item)
+	}
+	suffixRule := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "DOMAIN-SUFFIX,v2net.cc,DIRECT"}
+	rules.Content = append([]*yaml.Node{suffixRule}, normalizedRules...)
 
 	// Resolve DoH endpoint hostnames through explicit bootstrap DNS servers.
 	defaultDNS := mappingValue(dns, "default-nameserver")

@@ -84,13 +84,13 @@ func TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline(t *testing.T) {
 
  fakeIPFilter, ok := standardDNS["fake-ip-filter"].([]any)
  if !ok { t.Fatalf("fake-ip-filter is not a sequence: %#v", standardDNS["fake-ip-filter"]) }
- hasWildcardFilter := false
+ hasCanonicalFilter := false
  for _, item := range fakeIPFilter {
-  if item == "*.v2net.cc" { hasWildcardFilter = true }
-  if item == "v2net.cc" || item == "+.v2net.cc" || item == "bind.v2net.cc" { t.Fatalf("legacy v2net Fake-IP entry remains: %#v", fakeIPFilter) }
+  if item == "+.v2net.cc" { hasCanonicalFilter = true }
+  if item == "v2net.cc" || item == "*.v2net.cc" || item == "bind.v2net.cc" { t.Fatalf("obsolete v2net Fake-IP entry remains: %#v", fakeIPFilter) }
  }
- if !hasWildcardFilter {
-  t.Fatal("*.v2net.cc must be the only v2net Fake-IP exclusion")
+ if !hasCanonicalFilter {
+  t.Fatal("+.v2net.cc must be the only v2net Fake-IP exclusion")
  }
 
  standardTUN, ok := standard["tun"].(map[string]any)

@@ -14,6 +14,7 @@ createApp({
       { key: 'proxies', label: '代理管理', icon: ElementPlusIconsVue.Connection },
       { key: 'instances', label: '节点设备管理', icon: ElementPlusIconsVue.Monitor },
       { key: 'config', label: '配置管理', icon: ElementPlusIconsVue.Setting },
+      { key: 'templates', label: 'Mihomo 模板', icon: ElementPlusIconsVue.Document },
       { key: 'system', label: '系统运维', icon: ElementPlusIconsVue.Cpu }
     ];
     const pageTitle = computed(() => (navItems.find(item => item.key === page.value) || navItems[0]).label);
@@ -351,6 +352,19 @@ createApp({
     const loadingSystemLogs = ref(false);
     let systemLogsReloadQueued = false;
     const restoringBackup = ref(false);
+
+    const templateDraftYaml = ref('');
+    const templateSavedYaml = ref('');
+    const templateCurrentVersion = ref(0);
+    const templateVersions = ref([]);
+    const templateNodes = ref([]);
+    const templateSelectedNode = ref('');
+    const templatePublishNote = ref('');
+    const templateLoading = ref(false);
+    const templateBusy = ref(false);
+    const templateLoadError = ref('');
+    const templateValidation = ref(null);
+    let templateLoadGeneration = 0;
 
     const proxyDialog = ref(false);
     const proxyForm = reactive({ id: 0, name: '', type: 'socks5', server: '', port: 1080, machine_codes: [], enabled: true, username: '', password: '', extra_json: '{}' });
@@ -842,6 +856,7 @@ createApp({
           if (page.value === 'proxies') { loadProxies(); loadAgentsData(); }
           if (page.value === 'instances') { loadAgentsData(); loadProxies(); }
           if (page.value === 'config') loadAgentsData();
+          if (page.value === 'templates') loadMihomoTemplate();
           if (page.value === 'system') loadSystemLogs();
         };
         socket.onmessage = (event) => {
@@ -1158,7 +1173,7 @@ createApp({
       loggingIn.value = false;
     };
 
-    const PAGES = ['dashboard','proxies','instances','config','system'];
+    const PAGES = ['dashboard','proxies','instances','config','templates','system'];
     const switchPage = (v) => {
       if (!PAGES.includes(v)) v = 'dashboard';
       page.value = v;
@@ -1169,6 +1184,7 @@ createApp({
       if (v === 'proxies') { loadProxies(); loadAgentsData(); }
       if (v === 'instances') { loadAgentsData(); loadProxies(); }
       if (v === 'config') loadAgentsData();
+      if (v === 'templates') loadMihomoTemplate();
       if (v === 'system') loadSystemLogs();
     };
 
@@ -1236,6 +1252,197 @@ createApp({
           systemLogsReloadQueued = false;
           Promise.resolve().then(() => loadSystemLogs());
         }
+      }
+    };
+
+    const loadMihomoTemplate = async () => {
+      const generation = ++templateLoadGeneration;
+      const preserveLocalDraft = templateDraftYaml.value !== templateSavedYaml.value;
+      templateLoading.value = true;
+      templateLoadError.value = '';
+      try {
+        const [templateResult, nodesResult] = await Promise.all([
+          sendBrowserWSControl({ type: 'mihomo.template.get' }),
+          sendBrowserWSControl({ type: 'mihomo.template.nodes.get' })
+        ]);
+        const templateData = templateResult.data || templateResult;
+        const nodesData = nodesResult.data || nodesResult;
+        if (!templateData || typeof templateData.draft_yaml !== 'string' ||
+            !Array.isArray(templateData.versions) || !nodesData || !Array.isArray(nodesData.nodes)) {
+          throw new Error('服务器返回的模板或节点状态格式无效');
+        }
+        if (generation !== templateLoadGeneration) return;
+        if (!preserveLocalDraft) templateDraftYaml.value = templateData.draft_yaml;
+        templateSavedYaml.value = templateData.draft_yaml;
+        templateCurrentVersion.value = Math.max(0, Number(templateData.current_version) || 0);
+        templateVersions.value = templateData.versions;
+        templateNodes.value = nodesData.nodes;
+        if (!templateNodes.value.some(node => node.machine_code === templateSelectedNode.value)) {
+          templateSelectedNode.value = templateNodes.value.length ? templateNodes.value[0].machine_code : '';
+        }
+        templateValidation.value = null;
+      } catch (error) {
+        if (generation === templateLoadGeneration) {
+          templateLoadError.value = error.message || '读取 Mihomo 模板失败';
+          showMsg(templateLoadError.value, 'error');
+        }
+      } finally {
+        if (generation === templateLoadGeneration) templateLoading.value = false;
+      }
+    };
+
+    const validateMihomoTemplateDraft = async () => {
+      const yaml = String(templateDraftYaml.value || '');
+      if (!yaml.trim()) return showMsg('模板 YAML 不能为空', 'warning');
+      if (templateBusy.value) return;
+      templateBusy.value = true;
+      templateValidation.value = null;
+      try {
+        const result = await sendBrowserWSControl({ type: 'mihomo.template.validate', yaml });
+        const data = result.data || result;
+        if (result.ok === false || data.ok === false) throw new Error(result.error || data.error || '模板校验失败');
+        templateValidation.value = { ok: true, message: data.message || 'YAML 结构及 S5M 安全策略校验通过' };
+        showMsg(templateValidation.value.message, 'success');
+      } catch (error) {
+        templateValidation.value = { ok: false, message: error.message || '模板校验失败' };
+        showMsg(templateValidation.value.message, 'error');
+      } finally {
+        templateBusy.value = false;
+      }
+    };
+
+    const saveMihomoTemplateDraft = async () => {
+      const yaml = String(templateDraftYaml.value || '');
+      if (!yaml.trim()) return showMsg('模板 YAML 不能为空', 'warning');
+      if (templateBusy.value) return;
+      templateBusy.value = true;
+      try {
+        const result = await sendBrowserWSControl({ type: 'mihomo.template.save', yaml });
+        const data = result.data || result;
+        if (result.ok === false || data.ok === false) throw new Error(result.error || data.error || data.message || '保存模板草稿失败');
+        templateSavedYaml.value = yaml;
+        templateValidation.value = null;
+        showMsg(data.message || '模板草稿已保存；尚未发布，也不会覆盖任何节点', 'success');
+        await loadMihomoTemplate();
+      } catch (error) {
+        showMsg(error.message || '保存模板草稿失败', 'error');
+      } finally {
+        templateBusy.value = false;
+      }
+    };
+
+    const publishMihomoTemplate = async () => {
+      const yaml = String(templateDraftYaml.value || '');
+      if (!yaml.trim()) return showMsg('模板 YAML 不能为空', 'warning');
+      if (templateBusy.value) return;
+      try {
+        await ElementPlus.ElMessageBox.confirm(
+          '发布会创建新的模板版本，但不会自动覆盖任何 Agent 节点。后续仍需逐台选择节点并明确应用。',
+          '确认发布模板',
+          { type: 'warning', confirmButtonText: '确认发布', cancelButtonText: '取消' }
+        );
+      } catch (_) { return; }
+      templateBusy.value = true;
+      try {
+        const validation = await sendBrowserWSControl({ type: 'mihomo.template.validate', yaml });
+        const validationData = validation.data || validation;
+        if (validation.ok === false || validationData.ok === false) throw new Error(validation.error || validationData.error || '模板校验失败');
+        const saved = await sendBrowserWSControl({ type: 'mihomo.template.save', yaml });
+        const savedData = saved.data || saved;
+        if (saved.ok === false || savedData.ok === false) throw new Error(saved.error || savedData.error || savedData.message || '保存模板草稿失败');
+        const result = await sendBrowserWSControl({ type: 'mihomo.template.publish', note: templatePublishNote.value });
+        const data = result.data || result;
+        if (result.ok === false || data.ok === false) throw new Error(result.error || data.error || data.message || '发布模板失败');
+        templateSavedYaml.value = yaml;
+        templateValidation.value = { ok: true, message: '模板校验通过' };
+        showMsg(data.message || ('模板 v' + data.version + ' 已发布'), 'success');
+        await loadMihomoTemplate();
+      } catch (error) {
+        showMsg(error.message || '发布模板失败', 'error');
+      } finally {
+        templateBusy.value = false;
+      }
+    };
+
+    const applyMihomoTemplateToNode = async (version) => {
+      const code = String(templateSelectedNode.value || '').trim();
+      const targetVersion = Number(version);
+      if (!code) return showMsg('请先选择已授权的 Agent 节点', 'warning');
+      if (!Number.isInteger(targetVersion) || targetVersion < 1) return showMsg('请选择有效的模板版本', 'warning');
+      if (templateBusy.value) return;
+      try {
+        await ElementPlus.ElMessageBox.confirm(
+          '即将使用模板 v' + targetVersion + ' 覆盖节点 ' + code + ' 的当前配置。原配置会备份，Agent 将在后续同步中获取新配置。',
+          '确认应用模板',
+          { type: 'warning', confirmButtonText: '确认应用', cancelButtonText: '取消' }
+        );
+      } catch (_) { return; }
+      templateBusy.value = true;
+      try {
+        const result = await sendBrowserWSControl({
+          type: 'mihomo.template.apply', machine_code: code,
+          template_version: targetVersion, confirm: true
+        });
+        const data = result.data || result;
+        if (result.ok === false || data.ok === false) throw new Error(result.error || data.error || data.message || '应用模板失败');
+        showMsg(data.message || ('模板 v' + targetVersion + ' 已提交给节点 ' + code), 'success');
+        await loadMihomoTemplate();
+      } catch (error) {
+        showMsg(error.message || '应用模板失败', 'error');
+      } finally {
+        templateBusy.value = false;
+      }
+    };
+
+    const rollbackMihomoNodeTemplate = async () => {
+      const code = String(templateSelectedNode.value || '').trim();
+      if (!code) return showMsg('请先选择需要恢复的 Agent 节点', 'warning');
+      if (templateBusy.value) return;
+      try {
+        await ElementPlus.ElMessageBox.confirm(
+          '将恢复节点 ' + code + ' 最近一次模板应用前的配置；当前配置会先备份。此操作会更新节点配置。',
+          '确认恢复节点配置',
+          { type: 'warning', confirmButtonText: '确认恢复', cancelButtonText: '取消' }
+        );
+      } catch (_) { return; }
+      templateBusy.value = true;
+      try {
+        const result = await sendBrowserWSControl({ type: 'mihomo.template.rollback', machine_code: code, confirm: true });
+        const data = result.data || result;
+        if (result.ok === false || data.ok === false) throw new Error(result.error || data.error || data.message || '恢复节点配置失败');
+        showMsg(data.message || ('节点 ' + code + ' 的最近一次配置备份已恢复'), 'success');
+        await loadMihomoTemplate();
+      } catch (error) {
+        showMsg(error.message || '恢复节点配置失败', 'error');
+      } finally {
+        templateBusy.value = false;
+      }
+    };
+
+    const deleteMihomoTemplateVersion = async (version) => {
+      const targetVersion = Number(version);
+      if (!Number.isInteger(targetVersion) || targetVersion < 1) return;
+      if (targetVersion === templateCurrentVersion.value) return showMsg('不能删除当前发布版本；请先发布新版本', 'warning');
+      if (templateBusy.value) return;
+      try {
+        await ElementPlus.ElMessageBox.confirm(
+          '确定删除历史模板版本 v' + targetVersion + '？仍被节点绑定的版本无法删除。',
+          '确认删除模板版本',
+          { type: 'warning', confirmButtonText: '删除版本', cancelButtonText: '取消' }
+        );
+      } catch (_) { return; }
+      templateBusy.value = true;
+      try {
+        const result = await sendBrowserWSControl({ type: 'mihomo.template.delete', version: String(targetVersion) });
+        if (result.ok === false) throw new Error(result.error || '删除模板版本失败');
+        showMsg(result.message || ('模板历史版本 v' + targetVersion + ' 已删除'), 'success');
+        await loadMihomoTemplate();
+      } catch (error) {
+        const bound = Array.isArray(error.bound_nodes) && error.bound_nodes.length
+          ? '；仍绑定节点：' + error.bound_nodes.join('、') : '';
+        showMsg((error.message || '删除模板版本失败') + bound, 'error');
+      } finally {
+        templateBusy.value = false;
       }
     };
 
@@ -2691,6 +2898,10 @@ createApp({
       openAgentKernelUpdate, loadAgentKernelUpdateInfo, queueAgentKernelUpdate,
       hostIsolationDialog, hostIsolationMachineCode, hostIsolationLoading, hostIsolationSaving, hostIsolationRetrying, hostIsolationError, hostIsolationState, hostIsolationInput, hostIsolationAudit, hostIsolationParsed, openAgentHostIsolation, saveAgentHostIsolation, retryAgentHostIsolation,
       systemLogs, loadingSystemLogs, restoringBackup, loadSystemLogs, downloadBackup, restoreBackup,
+      templateDraftYaml, templateSavedYaml, templateCurrentVersion, templateVersions, templateNodes, templateSelectedNode,
+      templatePublishNote, templateLoading, templateBusy, templateLoadError, templateValidation,
+      loadMihomoTemplate, validateMihomoTemplateDraft, saveMihomoTemplateDraft, publishMihomoTemplate,
+      applyMihomoTemplateToNode, rollbackMihomoNodeTemplate, deleteMihomoTemplateVersion,
       proxyDialog, proxyForm, savingProxy,
       machineProxyModes, savingMachineProxyMode, saveMachineProxyMode,
       showImport, importTab, importText, importing, importMachineCodes, selectedProxyIds, proxyTableRef, selectedProxyIdSet, allFilteredProxiesSelected, toggleSelectAllFilteredProxies, bulkMachineCodes, bulkProxyBusy, onProxySelectionChange, toggleMobileProxySelection, bulkDeleteProxies, bulkBindProxies,

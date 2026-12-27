@@ -1,16 +1,12 @@
 package app
 
 import (
-	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,10 +42,7 @@ dns:
   fake-ip-filter:
     - "*.lan"
     - "*.local"
-    - "v2net.cc"
-    - "*.v2net.cc"
     - "+.v2net.cc"
-    - "bind.v2net.cc"
     - "geosite:private"
   default-nameserver:
     - tls://223.5.5.5
@@ -67,8 +60,8 @@ dns:
 proxies: []
 proxy-groups: []
 rules:
-  # Keep only the exact controller endpoint and encrypted DoT bootstrap direct.
-  - DOMAIN,bind.v2net.cc,DIRECT
+  # Keep the complete controller domain family and encrypted DoT bootstrap direct.
+  - DOMAIN-SUFFIX,v2net.cc,DIRECT
   - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve
   - IP-CIDR,223.6.6.6/32,DIRECT,no-resolve
   - MATCH,REJECT
@@ -131,8 +124,8 @@ func hashConfig(yml string) string {
 }
 
 func (a *App) handleGetMihomoTemplate(w http.ResponseWriter, r *http.Request) {
-	draft, err := a.store.GetSettingContext(r.Context(),"mihomo_template_draft")
-	if err != nil {
+	draft, err := a.store.GetSettingContext(r.Context(), "mihomo_template_draft")
+	if err != nil && err != sql.ErrNoRows {
 		writeErr(w, http.StatusInternalServerError, "读取模板草稿失败")
 		return
 	}
@@ -707,8 +700,10 @@ func (a *App) handleRollbackNodeTemplate(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, 200, map[string]any{"message": "已恢复节点最近一次配置备份；恢复前配置也已备份，可再次恢复", "machine_code": code, "template_version": previousVersion, "history_id": historyID})
 }
 
-// handleValidateMihomoTemplate validates YAML structure first, then asks the
-// installed Mihomo binary to parse the candidate without restarting the service.
+// handleValidateMihomoTemplate validates the YAML structure and S5M's
+// fail-closed DNS/routing contract. The Master is control-plane only and must
+// never depend on a local Mihomo executable; the Agent validates runtime
+// configuration when it applies the approved snapshot.
 func (a *App) handleValidateMihomoTemplate(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		YAML string `json:"yaml"`
@@ -721,56 +716,8 @@ func (a *App) handleValidateMihomoTemplate(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-
-	const binaryPath = "/opt/mihomo/mihomo"
-	info, err := os.Stat(binaryPath)
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&0111 == 0 {
-		writeErr(w, http.StatusServiceUnavailable, "未找到可执行的主控 Mihomo 内核，无法进行真实内核校验；当前仅完成 YAML 基础校验")
-		return
-	}
-	file, err := os.CreateTemp("", "s5m-mihomo-validate-*.yaml")
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "创建临时校验文件失败")
-		return
-	}
-	path := filepath.Clean(file.Name())
-	defer os.Remove(path)
-	if _, err := file.WriteString(in.YAML); err != nil {
-		_ = file.Close()
-		writeErr(w, http.StatusInternalServerError, "写入临时校验文件失败")
-		return
-	}
-	if err := file.Close(); err != nil {
-		writeErr(w, http.StatusInternalServerError, "关闭临时校验文件失败")
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, binaryPath, "-t", "-f", path)
-	output, runErr := cmd.CombinedOutput()
-	if ctx.Err() == context.DeadlineExceeded {
-		writeErr(w, http.StatusGatewayTimeout, "Mihomo 配置校验超过 10 秒，已终止校验进程")
-		return
-	}
-	if runErr != nil {
-		detail := strings.TrimSpace(string(output))
-		if len(detail) > 3000 {
-			detail = detail[:3000]
-		}
-		if detail == "" {
-			detail = runErr.Error()
-		}
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error":        "Mihomo 内核拒绝此配置",
-			"detail":       detail,
-			"validated_by": "local-mihomo-binary",
-		})
-		return
-	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"message":      "Mihomo 内核配置校验通过；未重启或修改正在运行的服务",
-		"validated_by": "local-mihomo-binary",
-		"output":       strings.TrimSpace(string(output)),
+		"message": "YAML 结构及 S5M 安全策略校验通过；Mihomo 内核将在 Agent 应用配置时独立校验。",
+		"validated_by": "s5m-master-policy",
 	})
 }

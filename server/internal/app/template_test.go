@@ -1,10 +1,11 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
-	"strings"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -38,6 +39,7 @@ func TestDefaultMihomoTemplateIsUsableStarter(t *testing.T) {
 		t.Fatalf("default Mihomo template should be valid YAML: %v", err)
 	}
 	for _, want := range []string{
+		"+.v2net.cc",
 		"allow-lan: false",
 		"external-controller: 127.0.0.1:8088",
 		"listen: 127.0.0.1:5353",
@@ -47,11 +49,36 @@ func TestDefaultMihomoTemplateIsUsableStarter(t *testing.T) {
 		"https://dns.alidns.com/dns-query",
 		"https://doh.pub/dns-query",
 		"MATCH,REJECT",
-		"DOMAIN,bind.v2net.cc,DIRECT",
+		"DOMAIN-SUFFIX,v2net.cc,DIRECT",
 	} {
 		if !strings.Contains(defaultMihomoTemplate, want) {
 			t.Errorf("default template missing %q", want)
 		}
+	}
+	for _, unwanted := range []string{`    - "v2net.cc"`, `    - "*.v2net.cc"`, `    - "bind.v2net.cc"`} {
+		if strings.Contains(defaultMihomoTemplate, unwanted) {
+			t.Fatalf("default template contains obsolete Fake-IP exception %q", unwanted)
+		}
+	}
+	fakeFilterStart := strings.Index(defaultMihomoTemplate, "  fake-ip-filter:\n")
+	if fakeFilterStart < 0 {
+		t.Fatal("default template fake-ip-filter section is missing")
+	}
+	fakeFilterEnd := strings.Index(defaultMihomoTemplate[fakeFilterStart:], "  default-nameserver:")
+	if fakeFilterEnd < 0 {
+		t.Fatal("default template default-nameserver section is missing")
+	}
+	fakeFilter := defaultMihomoTemplate[fakeFilterStart : fakeFilterStart+fakeFilterEnd]
+	if !strings.Contains(fakeFilter, `    - "+.v2net.cc"`) {
+		t.Fatal("default template must retain +.v2net.cc as its only v2net Fake-IP exception")
+	}
+	for _, obsolete := range []string{`    - "v2net.cc"`, `    - "*.v2net.cc"`, `    - "bind.v2net.cc"`} {
+		if strings.Contains(fakeFilter, obsolete) {
+			t.Fatalf("default template contains obsolete v2net Fake-IP entry %q", obsolete)
+		}
+	}
+	if strings.Contains(defaultMihomoTemplate, "DOMAIN,bind.v2net.cc,DIRECT") {
+		t.Fatal("default template must not duplicate the v2net.cc suffix DIRECT rule with an exact controller rule")
 	}
 	if strings.Contains(defaultMihomoTemplate, "127.0.0.1:6053") || strings.Contains(defaultMihomoTemplate, "MATCH,DIRECT") {
 		t.Fatal("starter template must not depend on SmartDNS or use a DIRECT catch-all")
@@ -79,6 +106,50 @@ func TestDefaultMihomoTemplateIsUsableStarter(t *testing.T) {
 	}
 }
 
+func TestGetMihomoTemplateReturnsStarterWithoutPersistingIt(t *testing.T) {
+	a, cleanup := newTemplateRollbackTestApp(t)
+	defer cleanup()
+	rec := httptest.NewRecorder()
+	a.handleGetMihomoTemplate(rec, httptest.NewRequest(http.MethodGet, "/api/v1/mihomo/template", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var response struct {
+		DraftYAML      string                 `json:"draft_yaml"`
+		Versions       []mihomoTemplateVersion `json:"versions"`
+		CurrentVersion int                    `json:"current_version"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode template response: %v", err)
+	}
+	if response.DraftYAML != defaultMihomoTemplate || len(response.Versions) != 0 || response.CurrentVersion != 0 {
+		t.Fatalf("unexpected initial template response: %#v", response)
+	}
+	if _, err := a.store.GetSettingContext(context.Background(), "mihomo_template_draft"); err == nil {
+		t.Fatal("reading the starter template must not persist a draft")
+	}
+}
+
+func TestSaveMihomoTemplateDraftPersistsOnlyAfterExplicitSave(t *testing.T) {
+	a, cleanup := newTemplateRollbackTestApp(t)
+	defer cleanup()
+	body, err := json.Marshal(map[string]string{"yaml": defaultMihomoTemplate})
+	if err != nil {
+		t.Fatalf("marshal template: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/mihomo/template", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	a.handleSaveMihomoTemplateDraft(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	stored, err := a.store.GetSettingContext(context.Background(), "mihomo_template_draft")
+	if err != nil || stored != defaultMihomoTemplate {
+		t.Fatalf("saved draft = %q, err=%v", stored, err)
+	}
+}
+
 func TestHashConfigIsStable(t *testing.T) {
 	yaml := "mixed-port: 7890\nmode: rule\n"
 	if got, want := hashConfig(yaml), hashConfig(yaml); got != want {
@@ -89,6 +160,41 @@ func TestHashConfigIsStable(t *testing.T) {
 	}
 }
 
+
+func TestValidateMihomoTemplateDoesNotRequireMasterBinary(t *testing.T) {
+	a := &App{}
+	body, err := json.Marshal(map[string]string{"yaml": defaultMihomoTemplate})
+	if err != nil { t.Fatalf("marshal template: %v", err) }
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/mihomo/template/validate", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	a.handleValidateMihomoTemplate(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 without a local Mihomo binary; body=%s", rec.Code, rec.Body.String())
+	}
+	var response map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode validation response: %v", err)
+	}
+	if response["validated_by"] != "s5m-master-policy" {
+		t.Fatalf("validated_by = %#v, want s5m-master-policy", response["validated_by"])
+	}
+	if _, exists := response["output"]; exists {
+		t.Fatal("Master policy validation must not claim Mihomo kernel output")
+	}
+}
+
+func TestValidateMihomoTemplateRejectsInvalidPolicyWithoutBinary(t *testing.T) {
+	body, err := json.Marshal(map[string]string{"yaml": strings.Replace(defaultMihomoTemplate, "MATCH,REJECT", "MATCH,DIRECT", 1)})
+	if err != nil { t.Fatalf("marshal template: %v", err) }
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/mihomo/template/validate", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	(&App{}).handleValidateMihomoTemplate(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400; body=%s", rec.Code, rec.Body.String())
+	}
+}
 
 func TestPublishMihomoTemplateRejectsMalformedJSON(t *testing.T) {
 	a, cleanup := newTemplateRollbackTestApp(t)
