@@ -1369,7 +1369,7 @@ html, body, #app {
 .template-version-main>small,.template-version-main>code{color:var(--sub);font-size:11px}
 .template-node-toolbar{margin-bottom:12px}
 .template-node-toolbar>.el-select{flex:1 1 260px;min-width:0;max-width:100%}
-.template-node-select{display:grid;gap:4px;min-width:0;padding:0;border:0;background:transparent;color:var(--text);text-align:left;cursor:pointer}
+.template-node-select{display:grid;gap:4px;min-width:220px;padding:0;border:0;background:transparent;color:var(--text);text-align:left;cursor:pointer}
 .template-node-select strong,.template-node-select code{overflow-wrap:anywhere}
 .template-node-select code{color:var(--sub);font-size:11px}
 .template-node-row.is-selected{border-color:var(--el-color-primary);box-shadow:0 0 0 1px var(--el-color-primary) inset}
@@ -1417,7 +1417,6 @@ html, body, #app {
 .node-config-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:16px}
 .node-config-action-button{flex:1 1 180px;min-width:0}
 .template-selector-toolbar{margin:12px 0}
-.template-node-select{min-width:220px}
 .template-create-section{margin-bottom:14px}
 .template-create-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
 .system-log-viewer{max-height:55vh;min-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#101828;color:#e5edf8;padding:14px;border-radius:10px;font-size:12px}
