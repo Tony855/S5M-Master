@@ -85,6 +85,44 @@ func TestDefaultMihomoTemplateIsUsableStarter(t *testing.T) {
 	}
 }
 
+func TestGetMihomoTemplateReturnsStarterWithoutPersistingIt(t *testing.T) {
+	a, cleanup := newTemplateRollbackTestApp(t)
+	defer cleanup()
+	rec := httptest.NewRecorder()
+	a.handleGetMihomoTemplate(rec, httptest.NewRequest(http.MethodGet, "/api/v1/mihomo/template", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var response struct {
+		DraftYAML string `json:"draft_yaml"`
+		Versions []mihomoTemplateVersion `json:"versions"`
+		CurrentVersion int `json:"current_version"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil { t.Fatalf("decode template response: %v", err) }
+	if response.DraftYAML != defaultMihomoTemplate || len(response.Versions) != 0 || response.CurrentVersion != 0 {
+		t.Fatalf("unexpected initial template response: %#v", response)
+	}
+	if _, err := a.store.GetSettingContext(context.Background(), "mihomo_template_draft"); err == nil {
+		t.Fatal("reading the starter template must not persist a draft")
+	}
+}
+
+func TestSaveMihomoTemplateDraftPersistsOnlyAfterExplicitSave(t *testing.T) {
+	a, cleanup := newTemplateRollbackTestApp(t)
+	defer cleanup()
+	body, err := json.Marshal(map[string]string{"yaml": defaultMihomoTemplate})
+	if err != nil { t.Fatalf("marshal template: %v", err) }
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/mihomo/template", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	a.handleSaveMihomoTemplateDraft(rec, req)
+	if rec.Code != http.StatusOK { t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String()) }
+	stored, err := a.store.GetSettingContext(context.Background(), "mihomo_template_draft")
+	if err != nil || stored != defaultMihomoTemplate {
+		t.Fatalf("saved draft = %q, err=%v", stored, err)
+	}
+}
+
 func TestHashConfigIsStable(t *testing.T) {
 	yaml := "mixed-port: 7890\nmode: rule\n"
 	if got, want := hashConfig(yaml), hashConfig(yaml); got != want {
