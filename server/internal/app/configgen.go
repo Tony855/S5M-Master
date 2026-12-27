@@ -292,12 +292,15 @@ func (a *App) buildMihomoTemplateCandidateContext(ctx context.Context, machineCo
 // from creating or mutating device credentials.
 func (a *App) buildMihomoTemplateCandidateForRuntimeContext(
 	ctx context.Context,
-	machineCode, templateYAML, platformScope string,
-	runtimeStatus map[string]any,
+	machineCode, templateYAML, platformScope, runtimeStatusJSON string,
 ) (string, error) {
 	machineCode = strings.TrimSpace(machineCode)
 	if machineCode == "" {
 		return "", fmt.Errorf("Agent machine_code 不能为空")
+	}
+	runtimeStatus, err := decodeAgentRuntimeCapabilitySnapshot(runtimeStatusJSON)
+	if err != nil {
+		return "", fmt.Errorf("Agent 运行能力快照无效或已过期，拒绝应用模板: %w", err)
 	}
 	platform, ok := runtimeStatus["runtime_platform"].(string)
 	if !ok || (platform != "linux_container" && platform != "routeros_container") {
