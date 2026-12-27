@@ -527,3 +527,13 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 新增 `TestBrowserRPCDeadlineReportsWhileHandlerIsStillRunning`：故意让 handler 忽略 context 并阻塞，断言 deadline 到达时客户端先收到 unknown-outcome；释放 handler 后断言只收到一条结果，且 handler 只执行一次。
 - 本次代码、测试和台帐在同一提交批次中更新；必须以新 SHA 的 S5M-Server CI 与 Installer Validation 结果验证。若下游调用永久不返回，worker 仍会保留该 slot/顺序屏障，不会错误地并发执行后续写操作；这属于有意的 fail-safe 行为，后续仍需检查服务级 shutdown 与 goroutine 生命周期。
 - 不部署、不发布镜像、不操作真实 Agent、不合并 main。
+
+
+### 3.34 Browser RPC deadline 重复超时响应修复（CI 失败定位后已提交，最新 SHA 待验证）
+
+- 最新 SHA `542d57f` 的 S5M-Server CI 与 Installer Validation 均失败。读取两条失败 job 的原始日志，确认两者是同一个 Go 回归测试失败：`TestBrowserRPCDeadlineReportsWhileHandlerIsStillRunning`。不是 PostgreSQL 服务启动、安装器 shell 或 Agent Runtime 的失败。
+- 根因：worker 在 handler 仍运行时首次发送 deadline/unknown-outcome；handler 退出后 worker 再次调用 `finishExpired`，由于该函数没有每个 job 的一次性发送保护，同一 `request_id` 又发送第二条 timeout 响应。测试准确捕获了重复响应。
+- 为每个 `browserRPCJob` 增加共享的 `sync.Once` 超时响应门闩。job 在创建时初始化；所有 job 副本共享同一个门闩，保证 worker、读取 slot 等路径最多发送一次超时结果。保留 handler 真正退出前不释放全局 slot/顺序屏障的 fail-safe 约束。
+- 本修复仅针对日志中已证实的失败根因；必须以本提交新 SHA 的 S5M-Server CI 和 Installer Validation 重新验证。未将旧 SHA 的任何成功结果挪作本次验证。
+- 本轮 `542d57f` 的 Agent Runtime、标准镜像和 RouterOS 镜像验证 job 已成功；发布/暂存/晋级/Release 全部 skipped，未发布镜像。
+- 不部署、不操作真实 Agent、不合并 main。

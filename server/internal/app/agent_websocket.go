@@ -53,6 +53,7 @@ type browserRPCJob struct {
 	readOnly  bool
 	ctx       context.Context
 	cancel    context.CancelFunc
+	deadlineResponseOnce *sync.Once
 	enqueuedAt time.Time
 	run       func(context.Context)
 }
@@ -597,7 +598,7 @@ func newBrowserRPCJob(parent context.Context, requestID, rpcType string, timeout
 	jobCtx, cancel := context.WithTimeout(parent, timeout)
 	return browserRPCJob{
 		requestID: requestID, rpcType: rpcType, readOnly: isBrowserRPCReadOnly(rpcType),
-		ctx: jobCtx, cancel: cancel, enqueuedAt: time.Now(), run: fn,
+		ctx: jobCtx, cancel: cancel, deadlineResponseOnce: &sync.Once{}, enqueuedAt: time.Now(), run: fn,
 	}
 }
 
@@ -651,10 +652,21 @@ func (a *App) runBrowserRPCWorker(client *browserEventClient, slots chan struct{
 			job.cancel()
 		}
 		if expired && ctx.Err() == nil {
-			_ = client.writeJSON(map[string]any{
-				"type": "request.result", "request_id": job.requestID, "ok": false,
-				"error": "实时请求超过服务器处理时限，操作结果尚未确认；请刷新状态后再决定是否重试",
-			})
+			send := func() {
+				_ = client.writeJSON(map[string]any{
+					"type": "request.result", "request_id": job.requestID, "ok": false,
+					"error": "实时请求超过服务器处理时限，操作结果尚未确认；请刷新状态后再决定是否重试",
+				})
+			}
+			// finishExpired can be reached by both the worker and a read-slot
+			// waiter. A running handler may also return after the worker has
+			// already reported its deadline. Share one guard across job copies
+			// so exactly one timeout result is emitted for this request_id.
+			if job.deadlineResponseOnce != nil {
+				job.deadlineResponseOnce.Do(send)
+			} else {
+				send()
+			}
 		}
 	}
 
