@@ -54,6 +54,9 @@ type App struct {
 }
 
 func New(cfg Config) (*App, error) {
+	if err := ensureNoPendingPostgresRestoreJournal(cfg.BackupDir); err != nil {
+		return nil, err
+	}
 	st, err := OpenStore(cfg.DatabaseURL)
 	if err != nil {
 		return nil, err

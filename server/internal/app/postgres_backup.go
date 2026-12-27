@@ -375,6 +375,25 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer releaseStoreAccess()
+
+	restoreJournal := postgresRestoreJournal{
+		Version: postgresRestoreJournalVersion,
+		TargetDatabase: targetName,
+		AppUsername: appUser,
+		CandidateDatabase: tempName,
+		RetainedDatabase: backupName,
+		Stage: "prepared",
+		UpdatedAt: time.Now().UTC(),
+	}
+	if err := writePostgresRestoreJournal(a.cfg.BackupDir, restoreJournal); err != nil {
+		writeErr(w, http.StatusServiceUnavailable, "无法持久化数据库恢复状态；已取消恢复")
+		return
+	}
+	updateRestoreJournal := func(stage string) error {
+		restoreJournal.Stage = stage
+		restoreJournal.UpdatedAt = time.Now().UTC()
+		return writePostgresRestoreJournal(a.cfg.BackupDir, restoreJournal)
+	}
 	recoverDatabase := func(stage, statement string) error {
 		if _, err := execPostgresRestoreRecovery(restoreConn, statement); err != nil {
 			a.markStoreRestoreFailed(stage, err)
@@ -383,10 +402,15 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		return nil
 	}
 	respondAfterRollback := func(status int, message string, rollbackErr error) {
+		if rollbackErr == nil {
+			if journalErr := removePostgresRestoreJournal(a.cfg.BackupDir); journalErr != nil {
+				rollbackErr = fmt.Errorf("remove PostgreSQL restore journal after rollback: %w", journalErr)
+			}
+		}
 		if rollbackErr != nil {
 			a.markStoreRestoreFailed("PostgreSQL restore rollback incomplete", rollbackErr)
 			slog.Error("PostgreSQL restore rollback incomplete", "error", rollbackErr)
-			writeErr(w, http.StatusServiceUnavailable, "PostgreSQL 数据库恢复失败，且回滚未能完整完成；主控 API 已保持 fail-closed，请人工检查数据库")
+			writeErr(w, http.StatusServiceUnavailable, "PostgreSQL 数据库恢复失败，且回滚或恢复记录清理未能完整完成；主控 API 已保持 fail-closed，请人工检查数据库")
 			return
 		}
 		writeErr(w, status, message)
@@ -401,6 +425,20 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	if _, err := restoreConn.ExecContext(ctx, "ALTER DATABASE "+qTarget+" WITH ALLOW_CONNECTIONS false"); err != nil {
 		rollbackErr := rollbackPostgresRestore(recoverDatabase, reopenStore)
 		respondAfterRollback(http.StatusInternalServerError, "无法进入数据库维护窗口", rollbackErr)
+		return
+	}
+	if err := updateRestoreJournal("original_connections_disabled"); err != nil {
+		rollbackErr := rollbackPostgresRestore(recoverDatabase, reopenStore,
+			postgresRestoreRecoveryStep{stage: "re-enable original database after journal failure", statement: "ALTER DATABASE " + qTarget + " WITH ALLOW_CONNECTIONS true"},
+		)
+		respondAfterRollback(http.StatusServiceUnavailable, "持久化数据库恢复阶段失败；已取消恢复", rollbackErr)
+		return
+	}
+	if err := updateRestoreJournal("original_connections_disabled"); err != nil {
+		rollbackErr := rollbackPostgresRestore(recoverDatabase, reopenStore,
+			postgresRestoreRecoveryStep{stage: "re-enable original database after journal failure", statement: "ALTER DATABASE " + qTarget + " WITH ALLOW_CONNECTIONS true"},
+		)
+		respondAfterRollback(http.StatusServiceUnavailable, "持久化数据库恢复阶段失败；已取消恢复", rollbackErr)
 		return
 	}
 	var active int
@@ -419,6 +457,14 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := updateRestoreJournal("original_renamed"); err != nil {
+		rollbackErr := rollbackPostgresRestore(recoverDatabase, reopenStore,
+			postgresRestoreRecoveryStep{stage: "restore original database name after journal failure", statement: "ALTER DATABASE " + qBackup + " RENAME TO " + qTarget},
+			postgresRestoreRecoveryStep{stage: "re-enable original database after journal failure", statement: "ALTER DATABASE " + qTarget + " WITH ALLOW_CONNECTIONS true"},
+		)
+		respondAfterRollback(http.StatusServiceUnavailable, "持久化数据库恢复阶段失败；已取消恢复", rollbackErr)
+		return
+	}
 	// The old live database is now isolated under backupName. Re-enable only
 	// that retained database and merge its latest Agent security snapshot into
 	// the still-isolated candidate before the candidate can become production.
@@ -482,6 +528,14 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := updateRestoreJournal("security_state_merged"); err != nil {
+		rollbackErr := rollbackPostgresRestore(recoverDatabase, reopenStore,
+			postgresRestoreRecoveryStep{stage: "restore original database name after journal failure", statement: "ALTER DATABASE " + qBackup + " RENAME TO " + qTarget},
+			postgresRestoreRecoveryStep{stage: "re-enable original database after journal failure", statement: "ALTER DATABASE " + qTarget + " WITH ALLOW_CONNECTIONS true"},
+		)
+		respondAfterRollback(http.StatusServiceUnavailable, "持久化数据库恢复阶段失败；已取消恢复", rollbackErr)
+		return
+	}
 	if _, err := restoreConn.ExecContext(ctx, "ALTER DATABASE "+qTemp+" RENAME TO "+qTarget); err != nil {
 		rollbackErr := rollbackPostgresRestore(recoverDatabase, reopenStore,
 			postgresRestoreRecoveryStep{stage: "restore original database name", statement: "ALTER DATABASE " + qBackup + " RENAME TO " + qTarget},
@@ -491,6 +545,15 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tempCreated = false
+	if err := updateRestoreJournal("candidate_promoted"); err != nil {
+		rollbackErr := rollbackPostgresRestore(recoverDatabase, reopenStore,
+			postgresRestoreRecoveryStep{stage: "move candidate aside after journal failure", statement: "ALTER DATABASE " + qTarget + " RENAME TO " + qTemp},
+			postgresRestoreRecoveryStep{stage: "restore original database name after journal failure", statement: "ALTER DATABASE " + qBackup + " RENAME TO " + qTarget},
+			postgresRestoreRecoveryStep{stage: "re-enable original database after journal failure", statement: "ALTER DATABASE " + qTarget + " WITH ALLOW_CONNECTIONS true"},
+		)
+		respondAfterRollback(http.StatusServiceUnavailable, "持久化数据库恢复阶段失败；已尝试恢复原数据库", rollbackErr)
+		return
+	}
 	backupEnableWarning := ""
 	if _, backupEnableErr := execPostgresRestoreRecovery(restoreConn, "ALTER DATABASE "+qBackup+" WITH ALLOW_CONNECTIONS true"); backupEnableErr != nil {
 		slog.Error("PostgreSQL restore succeeded but retained backup database could not be re-enabled", "error", backupEnableErr)
@@ -516,6 +579,16 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.store = restored
+	if err := updateRestoreJournal("store_reopened"); err != nil {
+		a.markStoreRestoreFailed("persist PostgreSQL restore completion stage", err)
+		writeErr(w, http.StatusServiceUnavailable, "恢复数据库已切换并打开，但无法持久化完成状态；主控 API 已保持关闭，请人工检查恢复记录")
+		return
+	}
+	if err := removePostgresRestoreJournal(a.cfg.BackupDir); err != nil {
+		a.markStoreRestoreFailed("remove completed PostgreSQL restore journal", err)
+		writeErr(w, http.StatusServiceUnavailable, "恢复数据库已打开，但无法清理恢复记录；主控 API 已保持关闭，请人工检查")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{
 		"message": "PostgreSQL 数据库恢复成功；恢复前数据库已保留，可在确认后由管理员清理" + backupEnableWarning,
 		"backup_database": backupName,

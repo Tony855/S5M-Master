@@ -864,3 +864,17 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - **当前边界：**本提交只建立持久化格式和文件 I/O 原语，尚未把阶段写入嵌入 handleRestoreBackup，也尚未在 app.New 的 OpenStore 前执行启动恢复。因此不能宣称已具备 crash recovery；后续必须完成数据库状态分类、同 advisory lock 下的启动协调、主流程阶段推进和 PG17 子进程中断测试后才能关闭 C 项。
 
 **CI 验收：**本提交的 S5M-Server CI 与 Installer Validation 尚待触发并通过；此前 SHA 的 CI 不作为本提交验收结果。
+
+### 3.51 PostgreSQL 恢复主流程阶段持久化与启动 fail-closed（代码已提交，CI 待验证）
+
+**代码变更：**
+- `handleRestoreBackup` 在关闭 Store/修改数据库连接状态前，先持久化 `prepared` journal；随后在原库连接禁用、原库改名、安全状态合并、候选库提升、Store 重开等阶段推进记录。
+- 正常回滚完成后才删除 journal；回滚不完整或 journal 清理失败时保留记录并保持 Store/API fail-closed。
+- 成功路径在候选库切换、Store 成功打开并写入 `store_reopened` 后清理 journal；若阶段持久化或清理失败，则关闭 API gate 并提示人工检查。
+- `app.New` 在 `OpenStore` 之前检查 journal。存在未完成记录或 journal 损坏时拒绝启动，避免将数据库切换中间态作为正式数据库打开。
+- 新增启动 fail-closed 测试，覆盖无 journal 可启动、存在 journal 拒绝启动、损坏 journal 拒绝启动。
+
+**安全边界：**
+- 本提交实现的是“恢复过程阶段留痕 + 重启拒绝误启动”，不是自动数据库恢复。未完成 journal 需要人工核验；当前尚未通过 PostgreSQL catalog 交叉验证后自动还原数据库名。
+- PG17 子进程中断测试尚未实现；本提交不得标记为完整 crash recovery。
+- 必须由本提交 SHA 的 Server CI 与 Installer Validation 验证后再确认代码可合并；不合并 main、不部署、不发布。

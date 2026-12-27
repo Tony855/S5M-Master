@@ -92,3 +92,26 @@ func TestPostgresRestoreJournalRejectsDuplicateDatabaseNames(t *testing.T) {
 		t.Fatal("duplicate database names accepted")
 	}
 }
+
+func TestEnsureNoPendingPostgresRestoreJournalFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	if err := ensureNoPendingPostgresRestoreJournal(dir); err != nil {
+		t.Fatalf("empty journal directory should permit startup: %v", err)
+	}
+	journal := validPostgresRestoreJournal()
+	if err := writePostgresRestoreJournal(dir, journal); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureNoPendingPostgresRestoreJournal(dir); err == nil {
+		t.Fatal("pending restore journal must prevent startup")
+	}
+	if err := removePostgresRestoreJournal(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(postgresRestoreJournalPath(dir), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureNoPendingPostgresRestoreJournal(dir); err == nil {
+		t.Fatal("corrupt restore journal must prevent startup")
+	}
+}
