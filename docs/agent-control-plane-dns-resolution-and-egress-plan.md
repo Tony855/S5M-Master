@@ -2062,3 +2062,11 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 前端新增模板选择和创建入口；按 `any/linux_container/routeros_container` 平台范围筛选已授权设备；支持全选/清空/逐台勾选，并显示批量 Apply 每台设备的 accepted/failed、Generation、request ID 或错误原因。仍需管理员明确二次确认，不会自动向未选设备推送。
 - 本批尚待完成：Profile-scoped nodes API PostgreSQL 集成测试、前端静态/交互回归；模板回滚目前仍沿用旧 WebSocket RPC，需评估并迁移到 Profile REST API；随后完整 Server CI。
 - 本轮只改 dev；PR #674 仍保持 Open/Draft，未合并 main、未发布镜像、未部署或触碰真实 Agent。
+
+
+### 15.14.54 Batch D3：REST 页面首轮 CI 语法错误归因与测试修正（2026-12-27）
+
+- D3 REST 页面批量提交 SHA `2f1e6c359a7618d4babdf1c865410f9e079b1c8a` 对应 run `52097420563` 失败，失败发生在 Go 编译阶段，原因是通过批量源码写入时 Go struct tag/raw string 的反引号被多余反斜杠转义；不是运行时逻辑或数据库测试失败。
+- 已修正 Profile nodes handler 的 Go 源码反引号和 import 顺序；同一批新增的 Profile nodes PostgreSQL 测试文件也发现相同转义问题，已一并修正。未改变模板策略校验、设备筛选或 Apply V2 事务语义。
+- 前端设备筛选改为使用 Profile nodes REST 响应中的 `runtime_platform`，不依赖管理页面是否已加载 Agent 列表；批量 Apply 结果在刷新模板/节点状态后保留，不再被刷新流程清空。
+- 当前待验证修正后的 SHA 对应完整 Server CI；前端静态语法与浏览器交互回归仍需补齐。旧失败 SHA 不作为最终验收依据。
