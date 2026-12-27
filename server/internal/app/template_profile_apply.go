@@ -286,6 +286,9 @@ func (a *App) rollbackMihomoTemplateProfile(ctx context.Context, machineCode str
 	case "independent":
 		// Independent history must remain independent; do not infer a Profile
 		// from a version number or silently bind it to the default Profile.
+		if historyTemplateID != "" || historyVersion != 0 {
+			return nil, fmt.Errorf("独立配置历史包含模板绑定字段，拒绝恢复")
+		}
 		previousTemplateID = ""
 		previousVersion = 0
 	default:
