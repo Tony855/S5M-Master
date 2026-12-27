@@ -150,10 +150,17 @@ func TestGetMihomoTemplateProfileNodesIncludesRuntimePlatform(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 		t.Fatalf("decode nodes response: %v", err)
 	}
-	if response.TemplateID != "default" || len(response.Nodes) != 1 ||
-		response.Nodes[0].MachineCode != "router-node" ||
-		response.Nodes[0].RuntimePlatform != "routeros_container" {
+	if response.TemplateID != "default" || len(response.Nodes) != 2 {
 		t.Fatalf("unexpected profile nodes response: %+v", response)
+	}
+	foundRouterNode := false
+	for _, node := range response.Nodes {
+		if node.MachineCode == "router-node" {
+			foundRouterNode = node.RuntimePlatform == "routeros_container"
+		}
+	}
+	if !foundRouterNode {
+		t.Fatalf("RouterOS runtime platform missing from profile nodes response: %+v", response.Nodes)
 	}
 }
 

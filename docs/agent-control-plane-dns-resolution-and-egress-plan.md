@@ -2079,3 +2079,10 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 新增 REST 回滚 handler 测试，复用 PostgreSQL 回滚 fixture，验证响应包含 Apply V2 Generation。
 - 当前最终业务 SHA 待本批 GitHub Actions 完整 CI 验证；此前首轮 REST 提交的 Go 反引号转义失败属于已修正的中间 SHA，不作为最终结论。
 - 前端当前已覆盖模板列表/详情/版本/节点状态/创建/校验/保存/发布/删除/批量 Apply/回滚的 REST 调用。仍需对浏览器实际交互、移动端布局与页面切换/刷新竞态做最终回归。
+
+
+### 15.14.56 Batch D3：Profile 节点列表测试夹具基线修正（2026-12-27）
+
+- Profile nodes API 首轮集成测试失败的原因已定位：公共 `newTemplateRollbackTestApp` fixture 默认创建 `node-a`，新测试又增加 `router-node`，所以接口正确返回两台设备，而测试错误地只预期一台。
+- 已修正断言：验证列表含两台设备，并通过机器码定位 `router-node`，核验其 `runtime_platform=routeros_container`；不更改生产接口或过滤行为。
+- REST 回滚入口及前端草稿隔离改造已包含在当前 dev HEAD；最终验收以本次修正后的 SHA 完整 CI 为准。
