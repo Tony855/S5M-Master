@@ -270,7 +270,12 @@ func reconcilePendingPostgresRestoreCatalog(
 			journal.Stage == "rollback_started") {
 		if err := ensureNoActive(journal.RetainedDatabase); err != nil { return err }
 		if err := disable(journal.RetainedDatabase); err != nil { return err }
-		if err := ensureNoActive(journal.RetainedDatabase); err != nil { return err }
+		if err := ensureNoActive(journal.RetainedDatabase); err != nil {
+			if enableErr := enable(journal.RetainedDatabase); enableErr != nil {
+				return fmt.Errorf("保留库仍有活动连接: %w；重新启用保留库失败: %v", err, enableErr)
+			}
+			return err
+		}
 		if err := rename(journal.RetainedDatabase, journal.TargetDatabase); err != nil { return err }
 		if err := enable(journal.TargetDatabase); err != nil { return err }
 		if !candidate.allowConnections {
