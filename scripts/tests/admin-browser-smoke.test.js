@@ -384,11 +384,15 @@ function rpcData(type) {
                 const topbar = document.querySelector('.top-bar');
                 const logo = document.querySelector('.logo');
                 const metric = document.querySelector('.stat-card');
+                const panel = document.querySelector('.card-panel');
                 const value = document.querySelector('.stat-value');
                 const topbarStyle = getComputedStyle(topbar);
                 const logoStyle = getComputedStyle(logo);
                 const metricStyle = getComputedStyle(metric);
+                const panelStyle = getComputedStyle(panel);
                 return {
+                  panelPaddingTop: panelStyle.paddingTop,
+                  panelPaddingLeft: panelStyle.paddingLeft,
                   topbarMinHeight: topbarStyle.minHeight,
                   topbarMarginBottom: topbarStyle.marginBottom,
                   logoPaddingTop: logoStyle.paddingTop,
@@ -400,6 +404,10 @@ function rpcData(type) {
                 };
               });
               if (viewport.width <= 760) {
+                assert.equal(dashboardShell.panelPaddingTop, '15px',
+                  viewport.name + '/' + theme + ': mobile content panels must retain 15px padding');
+                assert.equal(dashboardShell.panelPaddingLeft, '15px',
+                  viewport.name + '/' + theme + ': mobile content panels must retain 15px horizontal padding');
                 assert.equal(dashboardShell.topbarMinHeight, '56px',
                   viewport.name + '/' + theme + ': mobile dashboard top bar must retain 56px minimum height');
                 assert.equal(dashboardShell.topbarMarginBottom, '16px',
@@ -415,6 +423,10 @@ function rpcData(type) {
                 assert.ok(dashboardShell.metricValueFontSize >= 19 && dashboardShell.metricValueFontSize <= 24,
                   viewport.name + '/' + theme + ': mobile dashboard metric values must stay within the responsive font range');
               } else {
+                assert.equal(dashboardShell.panelPaddingTop, '21px',
+                  viewport.name + '/' + theme + ': desktop/tablet content panels must retain 21px padding');
+                assert.equal(dashboardShell.panelPaddingLeft, '21px',
+                  viewport.name + '/' + theme + ': desktop/tablet content panels must retain 21px horizontal padding');
                 assert.equal(dashboardShell.topbarMinHeight, '64px',
                   viewport.name + '/' + theme + ': desktop/tablet dashboard top bar must retain 64px minimum height');
                 assert.equal(dashboardShell.logoPaddingTop, '28px',
