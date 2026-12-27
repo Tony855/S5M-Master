@@ -49,7 +49,7 @@ func TestDefaultMihomoTemplateIsUsableStarter(t *testing.T) {
 		"https://dns.alidns.com/dns-query",
 		"https://doh.pub/dns-query",
 		"MATCH,REJECT",
-		"DOMAIN,bind.v2net.cc,DIRECT",
+		"DOMAIN-SUFFIX,v2net.cc,DIRECT",
 	} {
 		if !strings.Contains(defaultMihomoTemplate, want) {
 			t.Errorf("default template missing %q", want)
@@ -76,6 +76,9 @@ func TestDefaultMihomoTemplateIsUsableStarter(t *testing.T) {
 		if strings.Contains(fakeFilter, obsolete) {
 			t.Fatalf("default template contains obsolete v2net Fake-IP entry %q", obsolete)
 		}
+	}
+	if strings.Contains(defaultMihomoTemplate, "DOMAIN,bind.v2net.cc,DIRECT") {
+		t.Fatal("default template must not duplicate the v2net.cc suffix DIRECT rule with an exact controller rule")
 	}
 	if strings.Contains(defaultMihomoTemplate, "127.0.0.1:6053") || strings.Contains(defaultMihomoTemplate, "MATCH,DIRECT") {
 		t.Fatal("starter template must not depend on SmartDNS or use a DIRECT catch-all")
