@@ -125,6 +125,14 @@ print(urlunsplit(parsed._replace(netloc=netloc)))
   fi
   users_table_exists="${database_state_lines[0]}"
   admin_exists="${database_state_lines[1]}"
+  case "$users_table_exists:$admin_exists" in
+    true:true|true:false|false:false)
+      ;;
+    *)
+      echo "❌ 数据库返回了相互矛盾或无法识别的用户状态；拒绝生成或覆盖凭据。" >&2
+      return 1
+      ;;
+  esac
   case "$admin_exists" in
     true)
       echo "ℹ️ 数据库已存在用户，保留现有数据库认证状态；跳过初始密码生成和恢复文件覆盖。"
