@@ -1054,13 +1054,13 @@ rules:
 
 #### Batch C — 统一 DNS 配置来源与生成逻辑
 
-- [ ] 将普通 DNS 默认加密上游纳入 Master DNS 设置的明确策略和校验。
-- [ ] 有有效代理时生成默认 nameserver 的 #PROXY 加密上游；保留显式 nameserver-policy 优先策略。
-- [ ] 无有效代理时保持 nameserver=[rcode://refused]，移除所有绕过策略的 fallback/policy。
-- [ ] 将 Bootstrap DNS 运行时来源统一为 Master bootstrap_dns；清理无意义的重复硬编码来源。
-- [ ] 保留 Agent 首启 Bootstrap DNS fallback，并明确只在首启阶段使用。
-- [ ] 确保 v2net Fake-IP 与 DIRECT 规则严格符合唯一规则，不生成 v2net 专属 nameserver-policy。
-- [ ] 统一 Linux/RouterOS 平台校验，防止不兼容 TUN 参数跨平台写入。
+- [x] 将普通 DNS 默认加密上游纳入 Master DNS 设置的明确策略和校验。
+- [x] 有有效代理时生成默认 nameserver 的 #PROXY 加密上游；保留显式 nameserver-policy 优先策略。
+- [x] 无有效代理时保持 nameserver=[rcode://refused]，移除所有绕过策略的 fallback/policy。
+- [x] 将 Bootstrap DNS 运行时来源统一为 Master bootstrap_dns；清理无意义的重复硬编码来源。
+- [x] 保留 Agent 首启 Bootstrap DNS fallback，并明确只在首启阶段使用。
+- [x] 确保 v2net Fake-IP 与 DIRECT 规则严格符合唯一规则，不生成 v2net 专属 nameserver-policy。
+- [x] 复核 Linux/RouterOS runtime capability 约束；RouterOS 交付前强制关闭 TUN 及 Linux 专属路由/DNS hijack 字段，Agent runtime CI 通过。
 
 #### Batch D — 默认模板与设备配置架构收敛
 
@@ -1076,9 +1076,9 @@ rules:
 #### Batch E — 全面回归与 CI
 
 - [ ] 单元测试覆盖 DNS 默认值、上游策略、Bootstrap 注入、代理可用/不可用、Fake-IP、v2net DIRECT、平台差异。
-- [ ] Mihomo Core 集成测试覆盖真实解析、PROXY 出口、拒绝路径及 DNS hijack 行为。
+- [跳过] Mihomo Core 集成测试覆盖真实解析、PROXY 出口、拒绝路径及 DNS hijack 行为；按用户决定不运行，风险见 15.12。
 - [ ] 配置管理测试覆盖模板选择、独立配置、批量应用、单设备失败隔离、回滚和 Apply 状态机。
-- [ ] 运行相关 Go tests、Agent runtime tests、Server tests、配置生成/模板测试和仓库要求的完整 CI。
+- [ ] 运行 Batch D 完成后的相关 Go tests、Agent runtime tests、Server tests、配置生成/模板测试和仓库要求的完整 CI。
 - [ ] 每次验证绑定最新 PR head SHA；不得用旧 SHA 的通过结果替代。
 - [ ] 五项必需 CI 必须全部 success：Agent runtime、Native Server installer、PostgreSQL 17、Agent standard image、Agent RouterOS image。Stage/Promote 可 skipped；不等待 main push 的三个 jobs。
 - [ ] 进行 SmartDNS 残留、旧 DNS 端口、重复默认值、违规域名规则及不兼容平台参数扫描。
@@ -1192,13 +1192,13 @@ Batch B 已建立真实 Core 集成测试入口并接入 PR CI；测试结果仍
 | 历史控制面隔离实现 | 已合并 | #675/#682/#687 已合并；代码与 CI 不等于现场验收完成 |
 | v2net 唯一规则 | 已完成源码核对 | 仅 +.v2net.cc 与 DOMAIN-SUFFIX,v2net.cc,DIRECT |
 | bind.v2net.cc 普通 DNS 行为 | 风险为条件性 | 有代理的新生成配置含默认 DoH；无代理或设备 YAML 保留拒绝哨兵时仍可能拒绝，Batch B 实测 |
-| Bootstrap DNS 来源 | Batch A 静态调用链已完成 | Master 设置经 API/DB 注入；缺少管理后台控件；Batch C 收敛重复默认值 |
-| 普通 DNS 默认加密上游策略 | 静态来源已定位 | 当前三条 DoH 硬编码在生成器/编辑器；服务选择与策略治理待 Batch B/C |
+| Bootstrap DNS 来源 | Batch C 已收敛并通过 CI | Master `bootstrap_dns` 通过系统页/API/DB 注入；默认值统一，动态 IPv4/IPv6 直连规则由候选生成 |
+| 普通 DNS 默认加密上游策略 | Batch C 已收敛并通过 CI | Master `mihomo_dns_nameservers` 统一维护；有代理时经 `#PROXY`，无代理拒绝解析 |
 | 默认模板/设备配置架构收敛 | 方案已明确，未实现 | 等待 Batch D |
-| Mihomo Core DNS 集成测试 | 已接入 PR CI，结果待定 | 覆盖真实 DoH、SOCKS5 #PROXY、Fake-IP 排除及无代理 REFUSED；geosite policy、保存拒绝哨兵、有 TUN 测试仍待补 |
+| Mihomo Core DNS 集成测试 | 用户决定跳过 | 不运行真实 Core 集成测试；具体未验证风险见 15.12，不计入当前 CI 门禁 |
 | 生产/真实设备验收 | 未授权、未执行 | 必须另获明确授权 |
 
-Batch A 静态调用链审计已完成。Batch B 已新增固定 Mihomo Core v1.19.31 的真实 DNS 集成测试和 PR CI job；测试结果仍待最新 head SHA 的 Actions 结论。当前不宣称客户端 bind.v2net.cc 解析已恢复。
+Batch A 静态调用链审计已完成。Batch B 的临时真实 Core 测试 harness 已按用户决定删除，Batch B 保持“跳过/未验证风险接受”。Batch C 的静态实现、Go/Node 回归和最新 head SHA CI 已通过；不据此宣称真实 Mihomo Core 或现场 DNS 解析行为已验证。
 
 ### 15.11 Batch B 首轮 CI 失败定位与修复（2026-12-27）
 
@@ -1262,8 +1262,8 @@ server/internal/app/mihomo_dns_integration_test.go 在 yaml.Marshal 后，变量
 
 - Batch A：静态调用链审计，已完成。
 - Batch B：用户决定跳过，未验证风险接受。
-- Batch C：已完成首轮调用链审计并提交统一 DNS 设置实现；当前等待对应单元测试和最新 head SHA 的 CI 验证，未标记完成。
-- Batch D/E/F：保持原顺序；Batch E 的常规单元测试和五项必需 PR CI 仍然执行。Batch B 专用真实 Core 集成 job 不再是门禁。
+- Batch C：代码与静态审计已完成；Go/Node 回归、PostgreSQL 17、Agent runtime、Native installer、standard/RouterOS 镜像及文档检查均在同一 head SHA `d5db11c19a75e3db8c23fb2abbb51abf59efd218` 通过。真实 Mihomo Core 测试仍按用户决定跳过。
+- Batch D：进入模板/设备配置架构审计；Batch E：仍需在后续最终 head 完成残留扫描和全量回归。五项必需 PR CI 不跳过；Batch B 专用真实 Core 集成 job 不再是门禁。
 
 PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C、Batch D、Batch E 的常规测试与五项 CI，也不改变未经授权不得发布、部署、重启 Agent 或进行真实设备验收的限制。
 
@@ -1386,3 +1386,68 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 后续 `NormalizeAgentProxyConfig` 仍负责将 v2net suffix 规范为唯一第一条规则。
 - 新增重复 v2net 输入测试，验证 Bootstrap IPv4/IPv6 规则不会被重复复制。
 - 修复提交：`d1632086158d226532c538b5c1ab6002e7def70b`；测试提交：`1cdefe5945b03aff7f27af04cdac0b736a0e2ca2`。
+
+
+### 15.14 Batch D 默认模板与设备配置架构审计（2026-12-27）
+
+本轮只完成只读审计和问题/方案记录；尚未修改模板业务代码，也没有对任何 Agent 设备应用配置。
+
+#### 15.14.1 当前实现确认
+
+审计基线：治理分支 head `d5db11c19a75e3db8c23fb2abbb51abf59efd218`。
+
+1. **当前只有一个全局模板族，不支持多个应用模板。**
+   - 草稿存储在全局 settings 键 `mihomo_template_draft`，当前发布版本存储在 `mihomo_template_current_version`。
+   - `mihomo_template_versions` 以单一 `version` 为主键，没有 `template_id/profile_key/application_type/platform`。
+   - `node_template_bindings` 以 `machine_code` 为主键，仅保存 `template_version/source/config_sha256`，没有模板身份和应用类型。
+   - 当前 UI 只有一个模板草稿/版本列表和一个 `templateSelectedNode`；应用请求一次只携带一个 `machine_code`，没有多设备批量选择。
+
+2. **Starter template 混入不属于公共模板的动态配置。**
+   - `defaultMihomoTemplate` 包含 `secret` 占位值、Bootstrap `default-nameserver/proxy-server-nameserver`、Bootstrap IP DIRECT 规则、`geosite:cn` DNS 上游、`proxies/proxy-groups` 空数组，以及固定 `tun.enable: true`。
+   - 这些字段与 15.2 唯一来源表冲突：Secret 应每设备生成；代理/代理组由 Master 授权动态生成；Bootstrap/普通 DNS 上游由 Master DNS 设置管理；TUN 参数按运行平台适配。
+   - `ValidateTemplateSecurity` 将 Bootstrap DIRECT 例外限制为固定的 223.5.5.5/223.6.6.6；自定义 Bootstrap IP 的真实规则由 Batch C 候选阶段动态生成，模板校验层却仍保留旧默认 IP 假设。
+   - `nameserver-policy.geosite:cn` 上游仍写在模板中，候选阶段虽会追加 `#PROXY`，其来源仍是模板而非 Master DNS 设置。
+
+3. **模板 Secret 会覆盖设备独立 Secret。**
+   - `BuildConfigForMachineContext` 为每台设备读取/生成 `agent_mihomo_secret_<machine_code>`。
+   - `buildNodeConfigCandidateContext` 将已保存节点 YAML 作为 custom YAML 合并到生成配置。
+   - `mergeManagedProxySections` 强制替换 `mode/proxies/proxy-groups/rules` 等托管区块，但不强制恢复生成配置中的 `secret`；模板中的 Secret 会保留并覆盖设备 Secret。当前 starter placeholder 若被应用，多个设备可能得到同一 Secret。
+   - 模板校验只在 Secret 存在时要求非空；模板应用 handler 还要求模板必须含非空 Secret，与“模板不保存 Secret、Secret 按设备隔离”矛盾。
+
+4. **模板应用和回滚没有直接进入 Apply V2。**
+   - `handleApplyMihomoTemplate` 在数据库事务中写入完整模板 YAML 和 `node_template_bindings`，并调用 `invalidatePendingAgentApplyTx`；没有调用 `createAgentApplySnapshot`、`PrepareAgentApplySnapshotWithFence` 或 Apply Service 创建新 Generation。
+   - `handleRollbackNodeTemplate` 同样直接恢复 `node_configs` 并使旧 pending snapshot 失效，没有创建新的 Apply snapshot。
+   - Agent WebSocket 的 `sendAgentWSConfig` 只发送 pending Apply snapshot；无 pending 时返回 `config.not_approved/apply_required`，普通 `config.request` 不会从 `node_configs` 自动创建 Generation。
+   - 因此模板页面“Agent 将在下一次拉取时获取配置”的提示与 Apply V2 实际下发契约不一致。模板应用可能只改变数据库节点 YAML，并使旧 pending Apply 失效；它本身不保证设备收到新配置。
+   - 模板应用 handler 没有清除设备策略复核门禁；若节点已有 pending review，后续 `buildAgentApplyYAML` 会拒绝创建快照。
+
+5. **当前模板是整份 YAML 覆盖，不是字段级公共模板合成。**
+   - 模板应用把规范化后的完整 YAML 写入 `node_configs`；后续候选再将该 YAML 与 Master 生成的代理、代理组、规则及 DNS 策略合并。
+   - 当前没有明确公共字段白名单/托管字段黑名单，也没有按 `template_id + application_type + platform` 做兼容性校验。
+   - RouterOS TUN-off 目前由 Apply 交付阶段的 runtime capability 处理；这不等于模板本身已按平台分类。
+
+#### 15.14.2 必须修正的问题
+
+- [ ] 支持多个独立模板身份，不能继续用单一全局草稿和全局版本号代表所有 Agent 应用。
+- [ ] 每台 Agent 明确绑定一个模板身份及版本，或明确选择独立配置；独立配置设备不得进入默认模板批量应用集合。
+- [ ] 公共模板禁止保存 Secret、代理出口、代理组、设备授权、来源 CIDR、Bootstrap DNS、普通 DNS 上游和 Master 生成的控制面规则。
+- [ ] 模板合成必须保留每设备 Secret；最终候选托管动态字段由 Master 生成值覆盖，不能由模板反向覆盖。
+- [ ] 模板应用、普通配置保存、模板回滚统一复用 Apply V2 候选生成、校验、快照、Generation、ACK、Activation、失败回执和 Locked/fail-closed 生命周期。
+- [ ] 模板更新仅允许管理员手动选择目标设备后批量应用，不得发布即自动推送。
+- [ ] 批量处理按设备独立生成和提交；某设备失败不污染其他设备，逐台记录失败原因与 Apply 状态。
+- [ ] 模板应用成功提示区分“候选已生成/快照已创建/Agent 已 ACK/已 Activated”，不得把数据库写入成功描述为设备已收到配置。
+
+#### 15.14.3 收敛方案（实施前结构约束）
+
+1. **模板身份与版本**：增加稳定模板身份键（如 `template_id` 或 `profile_key`），版本在模板身份范围内唯一；每个模板身份有独立 draft/current_version。模板身份表达 Agent 应用配置类型，并明确平台兼容范围；不得仅靠 YAML 的 `tun.enable` 猜平台。
+2. **字段职责与合成顺序**：公共模板仅提供经审计的公共运行参数；Master 动态层负责每设备代理清单、PROXY 组、来源 CIDR、v2net/Bootstrap 规则、DNS 上游和出口策略；设备层负责每设备 Secret、运行平台能力和本地参数。合成顺序固定为公共模板片段 → Master 动态配置 → 设备专属参数/运行能力 → 最终安全归一化与校验。Master/设备托管字段始终覆盖模板。
+3. **独立配置**：独立配置不继承任何默认模板，但仍须经过 Master 授权代理、DNS fail-closed 和设备运行能力约束；“独立”不代表绕过安全托管层。
+4. **手动批量 Apply**：发布模板只创建不可变版本，不触碰设备。管理员选择同一模板身份兼容的设备；独立配置设备自动排除，平台不兼容设备禁选并显示原因。每台设备独立构建候选、校验并创建 Apply V2 snapshot；分别产生 Generation 和结果。单设备失败不撤销其他设备已创建的快照。回滚也创建新的候选和 Apply Generation。
+5. **Secret 与模板安全**：模板保存/发布/校验时拒绝 `secret` 字段；最终合成阶段无条件使用 `agent_mihomo_secret_<machine_code>`。模板校验器只允许公共字段，禁止 `proxies`、`proxy-groups`、Master 管理的规则子集、DNS resolver 字段及设备身份字段。
+
+#### 15.14.4 本轮范围与下一步
+
+- 本轮只读审计确认了数据模型、模板字段、Secret 覆盖、单设备 UI 和 Apply V2 生命周期缺口；未修改业务代码。
+- 下一步先完成字段级公共模板白名单/托管字段矩阵和模板身份/平台兼容键设计，再统一修改 schema、API、候选合成、模板 UI 和 Apply V2 入口；不要先做局部 UI 或只把单设备按钮改成多选。
+- 回归必须覆盖多模板版本隔离、设备模板绑定、独立配置排除、平台兼容、模板 Secret 拒绝、跨设备 Secret 隔离、动态代理/CIDR/DNS 不被模板覆盖、批量部分失败隔离、每设备 Generation/ACK/Activation 和模板回滚新 Generation。
+- Batch D 当前状态：“审计发现已记录，字段矩阵与模板身份方案待完成；尚未开始业务代码实现”。PR #674 保持 Open/Draft。
