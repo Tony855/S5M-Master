@@ -124,8 +124,8 @@ func hashConfig(yml string) string {
 }
 
 func (a *App) handleGetMihomoTemplate(w http.ResponseWriter, r *http.Request) {
-	draft, err := a.store.GetSettingContext(r.Context(),"mihomo_template_draft")
-	if err != nil {
+	draft, err := a.store.GetSettingContext(r.Context(), "mihomo_template_draft")
+	if err != nil && err != sql.ErrNoRows {
 		writeErr(w, http.StatusInternalServerError, "读取模板草稿失败")
 		return
 	}
