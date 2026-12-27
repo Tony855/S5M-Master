@@ -1556,3 +1556,14 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 初始化路径：安装脚本先执行 `00001_initial_schema.sql` 建立规范基础 Schema；Go Server 启动时从二进制内嵌迁移目录按文件名顺序应用其余未执行迁移，并以 `schema_migrations` 记录版本与 SHA-256。`00010` 是历史功能迁移，不是全新安装的固定初始化版本。
 - 最新代码提交：`c4895eb9da0d70147862bdf24fe0a042cb49d92a`。该 head 的 PR CI 已重新排队，尚未完成；旧 head 的检查结果不作为新 head 通过依据。
 - 仍需补充并验证从旧版本数据升级的模板迁移兼容测试，尤其覆盖旧全局 draft/current/version、template 来源绑定和 independent 来源绑定；未完成前 Batch D 不得标记完成或合并。
+
+
+15.14.14 SmartDNS 历史迁移与运行时残留边界复核（2026-12-27）
+
+- `00010_remove_master_smartdns_settings.sql` 是前向清理迁移：删除旧 settings 中的 SmartDNS 配置、待执行命令和旧状态快照字段。它不是当前功能入口或运行时依赖，必须保留，供旧数据库升级；全新数据库顺序执行时该清理操作为空操作。
+- 历史迁移 `00002` / `00004` 曾创建 V1 Apply 的 SmartDNS 摘要字段；`00012_remove_legacy_v1_apply_columns.sql` 已在 V1 事务终结后删除这些字段。历史迁移不可删除或改写，否则全新安装重放迁移链会失败。
+- `00010`、`00012` 属于已退役功能的历史升级/清理记录；不能把“迁移文件包含旧字段名”误判为当前仍运行 SmartDNS。
+- 本轮源码检查确认 Agent 部署脚本 `scripts/deploy-s5m-agent.sh`、`scripts/deploy-agent.sh` 已无 SmartDNS / no-SmartDNS 字符串；Agent 容器启动脚本也无 SmartDNS 引用。Master 的 `sanitizeAgentStatusDiagnostics` 仍丢弃旧 Agent 心跳可能带来的 SmartDNS 遥测字段，属于输入兼容清理，不启动或管理服务；相关测试验证旧字段被丢弃。
+- PostgreSQL 备份代码中一条过时的 `Agent-SmartDNS` 产品注释已改为通用产品数据库描述（提交 `04b2eb62bc3b63e08e464fdde1fbfd8965315693`）。
+- 历史基线文档 `SMARTDNS-REMOVAL-BASELINE-INVENTORY.md` 明确标注为实施前历史盘点，不代表当前实现；保留其审计证据价值。
+- 当前结论：没有证据表明 `00010` 对应 SmartDNS 运行时仍存在；历史迁移保留是正确做法。后续残留扫描应区分历史迁移/历史审计、旧输入字段兼容、当前运行时代码三类，不得为追求全文无字符串而破坏数据库升级链。
