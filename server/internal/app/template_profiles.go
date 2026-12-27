@@ -25,7 +25,8 @@ func writeTemplateProfileError(w http.ResponseWriter, err error) {
 	case errors.Is(err, postgresstore.ErrTemplateProfileDefault),
 		errors.Is(err, postgresstore.ErrTemplateProfileInUse),
 		errors.Is(err, postgresstore.ErrTemplateVersionInUse),
-		errors.Is(err, postgresstore.ErrTemplateVersionCurrent):
+		errors.Is(err, postgresstore.ErrTemplateVersionCurrent),
+		errors.Is(err, postgresstore.ErrTemplateDraftChanged):
 		writeErr(w, http.StatusConflict, err.Error())
 	case strings.Contains(strings.ToLower(err.Error()), "duplicate key"):
 		writeErr(w, http.StatusConflict, "模板 ID 已存在")
@@ -203,7 +204,7 @@ func (a *App) handlePublishMihomoTemplateProfile(w http.ResponseWriter, r *http.
 		writeErr(w, http.StatusBadRequest, "请先保存有效模板草稿: "+err.Error())
 		return
 	}
-	version, err := a.store.TemplateProfiles().Publish(r.Context(), id, item.DraftYAML, in.Note)
+	version, err := a.store.TemplateProfiles().PublishDraft(r.Context(), id, item.DraftYAML, in.Note)
 	if err != nil {
 		writeTemplateProfileError(w, err)
 		return
