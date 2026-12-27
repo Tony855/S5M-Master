@@ -110,7 +110,7 @@ func Apply(yml string, proxyAvailable, failClosedWithoutProxy bool) (string, err
 // after any per-node YAML merge. Explicit nameserver-policy entries remain intact and are
 // independently routed through PROXY by ApplyWithBootstrap.
 func ApplyWithDNSSettings(yml string, proxyAvailable, failClosedWithoutProxy bool, bootstrapResolvers, ordinaryResolvers []string) (string, error) {
-	validated, err := ParseDefaultNameserverResolvers(strings.Join(ordinaryResolvers, "\\n"))
+	validated, err := ParseDefaultNameserverResolvers(strings.Join(ordinaryResolvers, "\n"))
 	if err != nil { return "", err }
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(yml), &doc); err != nil { return "", fmt.Errorf("解析 Mihomo DNS 配置失败: %w", err) }
