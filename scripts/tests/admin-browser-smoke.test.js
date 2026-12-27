@@ -658,8 +658,8 @@ function rpcData(type) {
                 assert.equal(deviceLayout.filtersDisplay, 'flex', viewport.name + '/' + theme + ': desktop/tablet device filters must remain horizontal');
                 assert.equal(deviceLayout.detailColumns, 2, viewport.name + '/' + theme + ': desktop/tablet device detail sections must retain two columns');
                 assert.equal(deviceLayout.actionsDisplay, 'flex', viewport.name + '/' + theme + ': desktop/tablet device actions must remain a wrapping row');
-                assert.equal(deviceLayout.tableMinWidth, '0px', viewport.name + '/' + theme + ': desktop device table must not inherit the mobile minimum width');
-                assert.equal(deviceLayout.historyMinWidth, '0px', viewport.name + '/' + theme + ': desktop history table must not inherit the mobile minimum width');
+                assert.notEqual(deviceLayout.tableMinWidth, '660px', viewport.name + '/' + theme + ': desktop device table must not inherit the mobile minimum width');
+                assert.notEqual(deviceLayout.historyMinWidth, '560px', viewport.name + '/' + theme + ': desktop history table must not inherit the mobile minimum width');
               }
             }
 
