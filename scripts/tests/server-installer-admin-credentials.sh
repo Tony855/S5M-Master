@@ -139,7 +139,7 @@ if ensure_admin_credentials "$ENV_FILE" "$CREDENTIALS" "postgresql://test/test";
 fi
 [[ -z "$(sed -n 's/^S5M_ADMIN_PASSWORD=//p' "$ENV_FILE" | tail -n1)" ]]
 [[ ! -e "$CREDENTIALS" ]]
-
+unset S5M_TEST_PSQL_FAIL
 
 # Explicit operator-supplied passwords are preserved exactly, including shell
 # metacharacters when quoted in the environment file.
