@@ -1032,15 +1032,15 @@ rules:
 
 ### 15.6 分批执行计划（按顺序，不跳步）
 
-#### Batch A — 基线与完整调用链审计（当前进行）
+#### Batch A — 基线与完整调用链审计（静态调用链已完成；Core 行为转 Batch B）
 
-- [x] 以当前 main 为准复核 Mihomo DNS 生成、ApplyWithBootstrap、默认模板及 v2net 规则。
-- [x] 将 bind.v2net.cc 普通 DNS 上游缺口和初步方案写入 #674。
-- [ ] 固定当前 main SHA，追踪 Master DNS 设置 UI/API/存储/校验到配置生成的完整调用链。
-- [ ] 追踪普通 nameserver 默认值与 nameserver-policy 的来源、覆盖顺序、无代理/有代理分支。
-- [ ] 查明 Mihomo Core 实际版本、DNS policy 匹配顺序、fake-ip-filter 命中后的真实查询行为及 rcode://refused 语义。
-- [ ] 审计 Linux/RouterOS 模板、启动默认配置、Master 生成配置之间的最终优先级。
-- [ ] 形成字段级唯一来源表和缺陷清单；本批只读，不修改代码。
+- [x] 以当前 main SHA `01a23f0be40f8fc7456359247573827062843dea` 为准复核 Mihomo DNS 生成、ApplyWithBootstrap、默认模板及 v2net 规则。
+- [x] 将 bind.v2net.cc 普通 DNS 上游缺口和初步方案写入 #674；本次进一步修正其适用条件，详见 15.9。
+- [x] 完成 Master DNS 设置 UI/API/存储/校验到配置生成的完整静态调用链审计；确认 `bootstrap_dns` 有管理员 API，但当前管理后台没有对应设置控件。
+- [x] 追踪普通 nameserver 默认值与 nameserver-policy 的来源、覆盖顺序、无代理/有代理分支及设备 YAML 合并后的二次归一化。
+- [x] 确认 Agent 镜像锁定 Mihomo Core `v1.19.31`（Linux 与 RouterOS Dockerfile）；DNS policy 匹配、Fake-IP 排除后的实际查询和 `rcode://refused` 运行语义留给 Batch B 用该版本实测。
+- [x] 对照 Linux/RouterOS 首启模板、Master 生成配置、设备已保存 YAML 和 Apply 候选重建的优先级。
+- [x] 形成字段级唯一来源表和静态缺陷清单；本批只读，未修改业务代码。
 
 #### Batch B — 固定版本 Mihomo DNS 集成验证
 
@@ -1107,17 +1107,56 @@ rules:
 - 不增加 SmartDNS，不引入新的 DNS 守护进程，不使用明文 DNS，不允许无代理 DNS DIRECT fallback，不放宽 Mihomo MATCH,REJECT。
 - PR #674 必须保持 Draft/Open；全部台账任务、测试、CI、残留检查、运行时验收和用户明确验收完成前不得关闭或合并。
 
+### 15.9 Batch A 静态调用链审计结果（2026-12-27）
+
+本节以当前 main SHA `01a23f0be40f8fc7456359247573827062843dea` 为静态审计基线。相关源码均来自该 main。Batch A 只读完成；未修改业务代码、未运行 CI、未部署或操作真实设备。
+
+#### 15.9.1 字段级唯一来源与调用链
+
+| 配置项 | 当前唯一/实际来源 | 调用与覆盖路径 | 审计结论 |
+|---|---|---|---|
+| Bootstrap DNS | PostgreSQL `settings` 表中的 `bootstrap_dns` 键 | 管理员 `PUT /api/v1/settings` → `handleUpdateSettings` → `ParseBootstrapResolvers` 校验/规范化 → `Store.UpdateSettings`；生成配置时 `GetSettingsContext` → `ParseBootstrapResolvers` → `ApplyWithBootstrap` | API 可读写且要求管理员权限；当前 Web 管理后台没有 `bootstrap_dns` 控件，无法从现有 UI 管理此字段 |
+| Bootstrap 空值默认 | `server/internal/mihomodns/dns.go` 的 `defaultBootstrapResolvers` | 设置为空时 `ParseBootstrapResolvers` 返回 `tls://223.5.5.5`、`tls://223.6.6.6` | 集中 fallback；不是普通客户端 DNS 上游 |
+| Master 普通 nameserver 默认 | `server/internal/app/configgen.go` 的 `buildConfigFromProxiesWithMode` | 有已启用且被设备授权的代理出口时写入 Cloudflare/Google/Quad9 三个 DoH；无出口时写入 `rcode://refused` | 目前硬编码在生成器中，不是 Master 可配置策略 |
+| nameserver-policy | Master 生成基础配置中的 `geosite:cn` → Ali DoH / DNSPod DoH | `mihomodns.ApplyWithBootstrap` 有代理时追加 `#PROXY`；无代理时删除 policy；v2net 专属 policy 被过滤 | 与普通 nameserver 分开；没有 v2net 专属 DNS policy |
+| 最终 Bootstrap 字段 | Master `bootstrap_dns` 经过 `ParseBootstrapResolvers` 的结果 | 覆盖最终配置的 `default-nameserver` 和 `proxy-server-nameserver` | 两字段由同一 Master 设置注入，但职责仍不同 |
+| 已保存设备 YAML | 每台设备 `node_configs.yaml_text` | `buildNodeConfigCandidateContext` 先合并设备 YAML 与当前授权代理生成结果，再重新执行 `ApplyWithBootstrap` 和 Agent 配置归一化；Apply 快照也使用此候选构建路径 | 设备 YAML 不会绕过最终受管 DNS 归一化；自定义 DNS 字段仍会参与候选合并 |
+| 首启 Agent DNS | `agent/default-config.yaml` 与 `agent/default-config-routeros.yaml` | 未获批前使用镜像内首启配置；获批后的 Master Apply 候选替换其受管运行配置 | 首启 fallback 与 Master 运行时设置是两个阶段，不应合并成一个来源 |
+| 管理后台 DNS 快捷设置 | `server/web/app.js` 与 `server/web/index.html` | 每台设备 YAML 编辑器的快捷设置；默认列表另行硬编码 Cloudflare/Google/Quad9 | 这是设备 YAML 编辑器，不是 Master 全局 DNS 设置；JS 默认值与后端生成器重复 |
+
+#### 15.9.2 实际普通 DNS 分支（纠正此前过度概括）
+
+1. **有可用代理出口的新生成配置：** `buildConfigFromProxiesWithMode` 生成三条默认 DoH；`ApplyWithBootstrap` 将普通 nameserver 和 geosite:cn policy 的加密上游追加 `#PROXY`。
+2. **无可用代理出口：** 普通 nameserver 固定为 `rcode://refused`，nameserver-policy 被删除，fallback/fallback-filter 被删除；不会自动 DIRECT 或明文回退。
+3. **已有设备 YAML 明确保存 `rcode://refused`：** `ApplyWithBootstrap` 将其视为显式拒绝哨兵，即使当前有代理也继续保留拒绝；这会使未命中其他 policy 的域名无法使用默认 DoH。
+4. 因此，不能笼统声称 Master 所有生成配置的普通 nameserver 都是 `rcode://refused`。Agent 首启模板/无代理配置是拒绝默认；有授权代理的新生成 Master 配置则有三条 DoH。bind.v2net.cc 的静态风险主要出现在无代理，或设备已保存 YAML 仍带拒绝哨兵的场景。是否按 Mihomo 实际行为命中默认 nameserver，必须在 Batch B 实测。
+5. `fake-ip-filter` 排除 `+.v2net.cc` 只决定不返回 Fake-IP；它不创建 DNS 上游。唯一 `DOMAIN-SUFFIX,v2net.cc,DIRECT` 是流量路由规则，不负责 DNS 查询。
+
+#### 15.9.3 已确认的静态缺口
+
+- `bootstrap_dns` 有后端 API、校验和数据库存储，但 `server/web/app.js` / `server/web/index.html` 没有对应 UI 字段；管理员无法通过当前管理页面维护 Master Bootstrap DNS。
+- 普通默认 DoH 上游在 `configgen.go` 与设备配置编辑器 `app.js` 分别硬编码三条地址；没有统一 Master DNS 策略字段或统一校验来源。前端回归测试还明确锁定了这三条值。
+- 当设备 YAML 中 `nameserver` 是 `rcode://refused` 时，前端快捷设置读取逻辑会把拒绝哨兵显示成三条 DoH 默认值；这是 UI 展示值与 YAML 实际值不一致。用户点击“应用基础设置到 YAML 草稿”后才会写入编辑器，后端 Apply 候选随后仍会执行受管 DNS 归一化。
+- `configgen.go` 基础模板仍写有 223.5.5.5/223.6.6.6，但最终 Master 配置随后由 `ApplyWithBootstrap` 覆盖；这份基础模板值不是运行时权威来源，属于重复/易误读来源。
+- 已有测试覆盖生成器有代理/无代理的字符串输出、DNS policy 的 #PROXY 追加、拒绝哨兵保留及 UI 默认列表；尚无固定 Mihomo Core 的真实 DNS 查询行为集成验证。
+
+#### 15.9.4 Mihomo Core 固定版本与 Batch B 边界
+
+- `agent/Dockerfile` 与 `agent/Dockerfile.routeros` 均固定 `MIHOMO_VERSION=v1.19.31`，并按架构校验下载资产 SHA-256。Batch B 必须使用 v1.19.31，不能用本机任意新版替代。
+- Batch B 需实测：Fake-IP 排除后是否按真实域名查询；未命中 geosite:cn 的域名是否使用普通 nameserver；普通 DoH 的 `#PROXY` 是否真实走代理；`rcode://refused` 的最终行为；Linux TUN DNS hijack 与 RouterOS TUN-off 差异。
+- 本次未改动任何业务代码；未触发 CI 或运行时部署。
+
 ### 15.8 当前进度快照
 
 | 阶段 | 状态 | 说明 |
 |---|---|---|
 | 历史控制面隔离实现 | 已合并 | #675/#682/#687 已合并；代码与 CI 不等于现场验收完成 |
 | v2net 唯一规则 | 已完成源码核对 | 仅 +.v2net.cc 与 DOMAIN-SUFFIX,v2net.cc,DIRECT |
-| bind.v2net.cc 普通 DNS 缺口 | 已确认静态配置风险 | 需要固定版本 Mihomo Core 集成验证 |
-| Bootstrap DNS 来源 | 已定位主要重复点 | Master 设置为生成配置运行时来源；需完成全调用链审计 |
-| 普通 DNS 默认加密上游策略 | 待审计/设计验证 | 不得擅自选定未经验证的默认服务 |
+| bind.v2net.cc 普通 DNS 行为 | 风险为条件性 | 有代理的新生成配置含默认 DoH；无代理或设备 YAML 保留拒绝哨兵时仍可能拒绝，Batch B 实测 |
+| Bootstrap DNS 来源 | Batch A 静态调用链已完成 | Master 设置经 API/DB 注入；缺少管理后台控件；Batch C 收敛重复默认值 |
+| 普通 DNS 默认加密上游策略 | 静态来源已定位 | 当前三条 DoH 硬编码在生成器/编辑器；服务选择与策略治理待 Batch B/C |
 | 默认模板/设备配置架构收敛 | 方案已明确，未实现 | 等待 Batch D |
 | 自动化集成与完整 CI | 未开始本轮新增工作 | 按 Batch B-E 顺序执行 |
 | 生产/真实设备验收 | 未授权、未执行 | 必须另获明确授权 |
 
-当前不宣称本轮 DNS 缺口已修复，也不宣称客户端 bind.v2net.cc 解析已恢复。下一执行步骤固定为 Batch A 剩余的 Master DNS 设置完整调用链审计，随后进行 Batch B 固定版本 Mihomo Core 集成验证。
+Batch A 静态调用链审计已完成；本轮未修改业务代码、未运行 CI。当前不宣称客户端 bind.v2net.cc 解析已恢复。下一步固定为 Batch B：使用锁定的 Mihomo Core v1.19.31 做真实 DNS 行为集成验证。
