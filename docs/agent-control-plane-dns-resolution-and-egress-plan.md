@@ -1691,3 +1691,21 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 格式与最终并发断言修订：26e7c5deb69e4f84723aecf722bf075b6e8e3992 的绑定切片在 CI 启动前完成 gofmt 风格整理，并将测试改为真正并发启动 Bind 与 DeleteVersion；断言只允许两种串行化结果（绑定先成功且删除返回 ErrTemplateVersionInUse，或删除先成功且绑定返回 ErrTemplateVersionNotFound）。最终代码以紧随其后的修订提交为准。
 
 - 测试数据修正：并发测试的 YAML fixture 使用 Go 字符串换行转义，避免把反斜杠字符写入 YAML 标量；修正后的最终 head 仍需重新跑完整 PR CI。
+
+
+### 15.14.21 Batch D：现有模板绑定写入路径审计（2026-12-27）
+
+对当前旧模板 API、Store 配置保存和 Agent 撤权路径进行定向检索，确认新 Profile Repository 尚未成为所有业务写入的唯一入口。以下事项列为下一批必须处理的代码缺口，不得把本次 Repository/BindTx 提交描述为已经完成 API 切换：
+
+1. `handleApplyMihomoTemplate` 仍从旧全局表 `mihomo_template_versions` 读取模板，并直接写 `node_template_bindings`；没有写入新列 `template_id`，也没有调用 `TemplateProfiles().BindTx`。当前 Apply 仍是旧的 node_configs + pending snapshot invalidation 路径，不是 Apply V2 Generation/ACK/Activation 完整生命周期。
+2. `handleRollbackNodeTemplate` 恢复历史配置时直接 upsert `node_template_bindings`，没有恢复 `template_id`。回滚的 `previous_source='template'` 必须同时恢复对应模板身份；独立配置必须将模板身份清空。
+3. `handleDeleteMihomoTemplateVersion` 按 `template_version` 全局扫描绑定，没有按 `template_id` 限定；引入多模板后，同版本号的其他模板设备可能被错误阻止删除，孤儿绑定清理也可能误删其他模板的绑定。删除操作必须改为指定 `template_id` 并使用 Repository 的 profile 行锁和版本绑定检查。
+4. `SaveApprovedNodeConfigContext` 将绑定改为 `source='independent'`、`template_version=0`，但 UPDATE 分支没有清空新增的 `template_id`，独立配置可能残留旧模板身份。必须在迁移到新列的测试环境中补充回归断言。
+5. `handlePublishMihomoTemplate`、`handleGetNodeTemplateStatus` 仍只读写旧全局 draft/current-version/settings 和旧版本表；多模板 CRUD/status API 尚未接通新 Profile Repository。
+6. `DeleteAgentBindingContext` 删除整条设备绑定记录，当前语义可保留；后续设备重注册与历史审计需确认不会复用旧模板身份。
+
+下一批串行处理顺序：
+- 先统一 Store 层绑定读写 API，保证 template / independent / untracked 的转换均原子更新 `template_id`、版本、来源和配置哈希；
+- 再迁移 Apply、rollback、独立配置保存和设备撤权相关写入，增加模板身份保留/清除测试；
+- 再迁移 publish、delete、status 和 draft API 到 profile-aware Repository，并补充跨模板同版本号删除隔离测试；
+- 最后将模板应用/回滚接入 Apply V2 完整生命周期，之后才实现管理员批量设备选择和逐设备结果。
