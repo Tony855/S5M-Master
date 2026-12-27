@@ -188,13 +188,7 @@ func (f *restoreRecoveryFixture) waitForNoFixtureConnections(t *testing.T) {
 		}
 		select {
 		case <-ctx.Done():
-			var details string
-			_ = f.admin.QueryRowContext(context.Background(), `
-				SELECT COALESCE(string_agg(datname || ':' || COALESCE(application_name,'') || ':' || COALESCE(state,''), ', '), '')
-				FROM pg_stat_activity
-				WHERE datname = ANY($1::text[]) AND pid <> pg_backend_pid()
-			`, pqTextArray(f.names)).Scan(&details)
-			t.Fatalf("fixture database connections did not drain after child process exit (active=%d, sessions=%s)", active, details)
+			t.Fatalf("fixture database connections did not drain after child process exit (active=%d)", active)
 		case <-ticker.C:
 		}
 	}
@@ -219,7 +213,6 @@ func TestPostgresRestoreRecoveryReconcilesCrashBoundaryCatalogStates(t *testing.
 	for _, tc := range cases {
 		t.Run(tc.stage, func(t *testing.T) {
 			fixture := newRestoreRecoveryFixture(t, tc.stage, tc.shape)
-			fixture.waitForNoFixtureConnections(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			if err := inspectPendingPostgresRestoreJournal(ctx, fixture.cfg); err != nil {
@@ -287,6 +280,7 @@ func TestPostgresRestoreRecoverySurvivesSubprocessCrashAtPersistedStages(t *test
 			if !ok || exitErr.ExitCode() != 73 {
 				t.Fatalf("crash helper exit=%v, want deliberate process exit 73; output=%s", childErr, output)
 			}
+			fixture.waitForNoFixtureConnections(t)
 
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
