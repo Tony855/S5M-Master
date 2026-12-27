@@ -1580,3 +1580,13 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - CSS 修复提交：`12468c184cbb0cd485ca3bff5ff756f05a119d8f`。
 - 静态 CSS contract 增加后加载主题 CSS 的唯一声明与旧覆盖声明缺失断言，保护桌面/平板和手机/窄屏最终 padding。测试提交：`c889b681f05f79c834c39e95f3f15c9d920a7aac`。
 - 本批尚未由新 head Chromium Browser Acceptance 验收；旧 head 的 Browser Acceptance #186 失败链接为 https://github.com/Tony855/S5M-Master/actions/runs/52180553344 。修复提交后必须以新 head 完整 CI 为准。真实后端加载性能、生产网络与真实设备视觉验收仍未完成。
+
+### 批量整改批次 19（2026-12-28，清理登录页与内容面板被遮蔽的基础样式，增加分端验收）
+
+- 对 app.css 重复选择器及最终加载顺序进行复核，确认登录页早期基础样式已被同文件后续 refined login 组件完整覆盖：旧 .login-card 的宽度、padding、背景、边框、圆角和阴影均被后置声明覆盖；旧 .login-title 的字号、字重、字距和 margin 被后置规则覆盖，仅 text-align:left 仍有独立作用；旧 .login-title:after 伪元素内容被后置 content:none 禁用。
+- 清理旧登录页死样式：删除早期整条 .login-card 声明和被禁用的 .login-title:after；将早期标题规则收敛为仅保留有效的 text-align:left。保留 refined login 桌面/平板、普通手机和窄屏手机尺寸及后续主题覆盖。CSS 提交：210ec0c2b6aa564577fe5071af2cbe7c2005485e。
+- 同时确认早期 .card-panel{padding:22px;margin-bottom:20px} 的 padding 被同文件后续桌面 padding:24px 覆盖，随后再由后加载 admin-theme.css 分端覆盖为桌面/平板 21px、手机/窄屏 15px。删除无效的基础 padding，只保留仍有效的 margin-bottom:20px；不改最终布局。此项与登录页 CSS 一并提交。
+- UI-VISUAL-09：Chromium dashboard smoke 新增真实 computed-style 检查：桌面/平板内容面板上下/左右 padding 均为 21px；手机/窄屏上下/左右均为 15px。继续覆盖四套主题及 1440/768/390/320 视口，不降低既有验收预期。浏览器测试提交：b96aa02b0f68d01028f830e1a344372dba300483。
+- 静态 CSS contract 增加旧登录卡片、标题字号、伪元素声明缺失检查，以及内容面板有效 margin 与分端 padding 声明检查，防止被覆盖的旧规则回流。测试提交：18926f4fcd0f08416d6742aa7bd30551c527ed8b。
+- 批次 18 的 Admin Browser Acceptance #189 已通过：https://github.com/Tony855/S5M-Master/actions/runs/52180979336 。该结果验证批次 18，不代表本批新增的内容面板断言已通过。本批最新 head 必须重新执行浏览器验收和完整 CI。
+- 本批仍未解决真实后端管理员页面加载慢；mock API/WS 的浏览器验收不能替代生产 API、SQL、WebSocket 并发和真实设备性能测量。
