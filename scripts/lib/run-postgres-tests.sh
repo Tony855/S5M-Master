@@ -90,7 +90,7 @@ for binary in initdb pg_ctl postgres; do
     exit 1
   fi
 done
-for binary in bash python3 runuser openssl psql go mktemp chown chmod install rm id grep env; do
+for binary in bash python3 runuser openssl psql go mktemp chown chmod install rm id grep env dirname; do
   require_command "$binary"
 done
 if [[ "$(id -u)" -ne 0 ]]; then
@@ -110,17 +110,10 @@ if [[ ! -d /var/lib/postgresql ]]; then
   echo "❌ PostgreSQL 数据目录不存在，无法创建隔离测试集群。" >&2
   exit 1
 fi
-# Record the actual filesystem capacity before creating the temporary cluster.
-python3 - /var/lib/postgresql <<'PY'
-import os
-import sys
-
-path = sys.argv[1]
-stat = os.statvfs(path)
-free_bytes = stat.f_bavail * stat.f_frsize
-free_inodes = stat.f_favail
-print(f"ℹ️ PostgreSQL 测试目录文件系统预检基线：path={path} available_bytes={free_bytes} available_inodes={free_inodes}")
-PY
+# Refuse to create a temporary cluster when the target filesystem lacks
+# a conservative space/inode reserve. The guard runs before mktemp/initdb.
+RUNNER_DIR="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")" && pwd)"
+python3 "$RUNNER_DIR/postgres-test-capacity.py" /var/lib/postgresql
 
 TEST_ROOT="$(mktemp -d /var/lib/postgresql/s5m-installer-test.XXXXXX)"
 PGDATA="$TEST_ROOT/data"
