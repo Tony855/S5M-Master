@@ -11,72 +11,240 @@ const viewports = [
   { name: 'mobile', width: 390, height: 844 }
 ];
 const themes = ['light', 'dark', 'soft', 'ocean'];
+const pages = [
+  { key: 'dashboard', title: '系统概览', rpc: ['monitor.overview.get'] },
+  { key: 'proxies', title: '代理管理', rpc: ['proxies.list.get', 'agents.list.get'] },
+  { key: 'instances', title: '节点设备管理', rpc: ['agents.list.get', 'proxies.list.get'] },
+  { key: 'config', title: '配置管理', rpc: ['agents.list.get'] },
+  { key: 'templates', title: 'Mihomo 模板', rest: ['/api/v1/mihomo/templates'] },
+  { key: 'system', title: '系统运维', rpc: ['system.logs.get', 'settings.get'] }
+];
+
+function rpcData(type) {
+  switch (type) {
+    case 'monitor.overview.get':
+      return { server_time: Math.floor(Date.now() / 1000), remote_nodes: [], remote_node_total: 0 };
+    case 'agents.list.get':
+      return {};
+    case 'proxies.list.get':
+      return [];
+    case 'settings.get':
+      return { bootstrap_dns: '', mihomo_dns_nameservers: '' };
+    case 'system.logs.get':
+      return { logs: '' };
+    case 'node.config.get':
+      return { config_yaml: '', candidate_sha256: '', needs_review: false };
+    default:
+      return {};
+  }
+}
 
 (async () => {
   fs.mkdirSync(artifactDir, { recursive: true });
   const browser = await chromium.launch({ headless: true });
-  const page = await browser.newPage();
-  await page.addInitScript(() => {
-    const theme = new URL(window.location.href).searchParams.get('theme');
-    if (['light', 'dark', 'soft', 'ocean'].includes(theme)) {
-      localStorage.setItem('s5m_admin_theme', theme);
-    }
-  });
-  const pageErrors = [];
-  const failedRequests = [];
-  page.on('pageerror', error => pageErrors.push(error.message));
-  page.on('requestfailed', request => failedRequests.push({
-    url: request.url(),
-    error: request.failure()?.errorText || 'request failed'
-  }));
+  const failures = [];
+  let checkedPages = 0;
+  let checkedCombos = 0;
 
   try {
-    await page.route('**/api/v1/auth/login', route => route.fulfill({
-      status: 401,
-      contentType: 'application/json',
-      body: JSON.stringify({ error: '浏览器验收模拟凭据无效' })
-    }));
-
     for (const viewport of viewports) {
-      await page.setViewportSize({ width: viewport.width, height: viewport.height });
       for (const theme of themes) {
-        await page.goto(`${baseURL}?theme=${theme}`, { waitUntil: 'networkidle' });
-        await page.locator('.login-wrap').waitFor({ state: 'visible' });
-        await page.getByText('欢迎登录', { exact: true }).waitFor();
-        await page.locator('input[placeholder="账号 (默认 admin)"]').waitFor({ state: 'visible' });
-        await page.locator('input[placeholder="密码"]').waitFor({ state: 'visible' });
-
-        const state = await page.evaluate(() => ({
-          theme: document.documentElement.getAttribute('data-s5m-theme'),
-          viewportWidth: window.innerWidth,
-          documentWidth: document.documentElement.scrollWidth,
-          bodyWidth: document.body.scrollWidth,
-          title: document.title,
-          stylesheets: Array.from(document.styleSheets).map(sheet => sheet.href).filter(Boolean)
-        }));
-        assert.equal(state.theme, theme, `theme did not initialize: ${theme}`);
-        assert.ok(state.documentWidth <= state.viewportWidth,
-          `${viewport.name}/${theme}: document horizontal overflow ${state.documentWidth} > ${state.viewportWidth}`);
-        assert.ok(state.bodyWidth <= state.viewportWidth,
-          `${viewport.name}/${theme}: body horizontal overflow ${state.bodyWidth} > ${state.viewportWidth}`);
-        assert.ok(state.stylesheets.some(url => url.endsWith('/app.css')), 'app.css did not load');
-        assert.ok(state.stylesheets.some(url => url.endsWith('/admin-theme.css')), 'admin-theme.css did not load');
-        await page.screenshot({
-          path: path.join(artifactDir, `${viewport.name}-${theme}.png`),
-          fullPage: true
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height }
         });
+        const page = await context.newPage();
+        const pageErrors = [];
+        const failedRequests = [];
+        const rpcSeen = new Set();
+        const restSeen = new Set();
+
+        page.on('pageerror', error => pageErrors.push(error.message));
+        page.on('requestfailed', request => failedRequests.push({
+          url: request.url(),
+          error: request.failure()?.errorText || 'request failed'
+        }));
+
+        await page.addInitScript(selectedTheme => {
+          localStorage.setItem('s5m_admin_theme', selectedTheme);
+        }, theme);
+
+        await page.route('**/api/v1/**', async route => {
+          const request = route.request();
+          const url = new URL(request.url());
+          const pathname = url.pathname;
+          const method = request.method();
+
+          if (pathname === '/api/v1/auth/login' && method === 'POST') {
+            const body = request.postDataJSON();
+            if (body.password === 'intentionally-invalid') {
+              await route.fulfill({
+                status: 401,
+                contentType: 'application/json',
+                body: JSON.stringify({ error: '浏览器验收模拟凭据无效' })
+              });
+              return;
+            }
+            await route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ token: 'isolated-browser-test-token', user: { username: 'admin' } })
+            });
+            return;
+          }
+
+          if (pathname === '/api/v1/events/ticket' && method === 'POST') {
+            await route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ ticket: 'a'.repeat(64) })
+            });
+            return;
+          }
+
+          if (pathname === '/api/v1/mihomo/templates' && method === 'GET') {
+            restSeen.add(pathname);
+            await route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ templates: [{ template_id: 'default', display_name: '默认模板', platform_scope: 'any' }] })
+            });
+            return;
+          }
+
+          if (pathname === '/api/v1/mihomo/templates/default' && method === 'GET') {
+            restSeen.add(pathname);
+            await route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ template_id: 'default', draft_yaml: '', current_version: 0, platform_scope: 'any' })
+            });
+            return;
+          }
+
+          if (pathname === '/api/v1/mihomo/templates/default/versions' && method === 'GET') {
+            restSeen.add(pathname);
+            await route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ versions: [] })
+            });
+            return;
+          }
+
+          if (pathname === '/api/v1/mihomo/templates/default/nodes' && method === 'GET') {
+            restSeen.add(pathname);
+            await route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ nodes: [] })
+            });
+            return;
+          }
+
+          restSeen.add(pathname);
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({})
+          });
+        });
+
+        page.routeWebSocket(/\/api\/v1\/events\/ws\?ticket=/, socket => {
+          socket.send(JSON.stringify({ type: 'connected', at: Math.floor(Date.now() / 1000) }));
+          socket.onMessage(message => {
+            let request;
+            try {
+              request = JSON.parse(String(message));
+            } catch (_) {
+              return;
+            }
+            if (!request || typeof request.type !== 'string' || typeof request.request_id !== 'string') return;
+            rpcSeen.add(request.type);
+            socket.send(JSON.stringify({
+              type: 'request.result',
+              request_id: request.request_id,
+              ok: true,
+              data: rpcData(request.type)
+            }));
+          });
+        });
+
+        try {
+          await page.goto(baseURL + '?theme=' + theme, { waitUntil: 'networkidle' });
+          await page.locator('.login-wrap').waitFor({ state: 'visible' });
+          await page.getByText('欢迎登录', { exact: true }).waitFor();
+          await page.locator('input[placeholder="账号 (默认 admin)"]').fill('admin');
+          await page.locator('input[placeholder="密码"]').fill('intentionally-invalid');
+          await page.getByRole('button', { name: /登\s*录/ }).click();
+          await page.getByText('浏览器验收模拟凭据无效', { exact: true }).waitFor({ timeout: 5000 });
+
+          await page.locator('input[placeholder="密码"]').fill('isolated-success');
+          await page.getByRole('button', { name: /登\s*录/ }).click();
+          await page.locator('.layout').waitFor({ state: 'visible' });
+          await page.getByText('实时通道已连接', { exact: true }).waitFor({ timeout: 10000 });
+
+          for (const item of pages) {
+            await page.getByRole('menuitem', { name: item.title }).click();
+            await page.locator('.page-heading h1').getByText(item.title, { exact: true }).waitFor();
+
+            if (item.rpc) {
+              await page.waitForFunction(expected => {
+                const seen = window.__s5mBrowserAcceptanceRPCs || [];
+                return expected.every(type => seen.includes(type));
+              }, item.rpc, { timeout: 1000 }).catch(() => {});
+              for (const rpc of item.rpc) {
+                await page.waitForTimeout(50);
+                assert.ok(rpcSeen.has(rpc), viewport.name + '/' + theme + '/' + item.key + ': missing WebSocket RPC ' + rpc);
+              }
+            }
+            if (item.rest) {
+              await page.waitForFunction(expected => expected.every(path => {
+                return performance.getEntriesByType('resource').some(entry => new URL(entry.name).pathname === path);
+              }), item.rest, { timeout: 5000 });
+              for (const endpoint of item.rest) {
+                assert.ok(restSeen.has(endpoint), viewport.name + '/' + theme + '/' + item.key + ': missing REST request ' + endpoint);
+              }
+            }
+
+            const state = await page.evaluate(() => ({
+              theme: document.documentElement.getAttribute('data-s5m-theme'),
+              viewportWidth: window.innerWidth,
+              documentWidth: document.documentElement.scrollWidth,
+              bodyWidth: document.body.scrollWidth,
+              pageTitle: document.querySelector('.page-heading h1')?.textContent?.trim() || '',
+              stylesheets: Array.from(document.styleSheets).map(sheet => sheet.href).filter(Boolean)
+            }));
+            assert.equal(state.theme, theme, viewport.name + '/' + theme + '/' + item.key + ': theme mismatch');
+            assert.equal(state.pageTitle, item.title, viewport.name + '/' + theme + '/' + item.key + ': page title mismatch');
+            assert.ok(state.documentWidth <= state.viewportWidth,
+              viewport.name + '/' + theme + '/' + item.key + ': document horizontal overflow ' + state.documentWidth + ' > ' + state.viewportWidth);
+            assert.ok(state.bodyWidth <= state.viewportWidth,
+              viewport.name + '/' + theme + '/' + item.key + ': body horizontal overflow ' + state.bodyWidth + ' > ' + state.viewportWidth);
+            assert.ok(state.stylesheets.some(url => url.endsWith('/app.css')), 'app.css did not load');
+            assert.ok(state.stylesheets.some(url => url.endsWith('/admin-theme.css')), 'admin-theme.css did not load');
+
+            await page.screenshot({
+              path: path.join(artifactDir, viewport.name + '-' + theme + '-' + item.key + '.png'),
+              fullPage: true
+            });
+            checkedPages++;
+          }
+
+          assert.deepEqual(pageErrors, [], viewport.name + '/' + theme + ': uncaught browser errors: ' + pageErrors.join('; '));
+          assert.deepEqual(failedRequests, [], viewport.name + '/' + theme + ': failed browser requests: ' + JSON.stringify(failedRequests));
+          checkedCombos++;
+        } catch (error) {
+          failures.push(viewport.name + '/' + theme + ': ' + (error.stack || error.message));
+        } finally {
+          await context.close();
+        }
       }
     }
 
-    await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.goto(`${baseURL}?theme=light`, { waitUntil: 'networkidle' });
-    await page.locator('input[placeholder="密码"]').fill('intentionally-invalid');
-    await page.getByRole('button', { name: /登\s*录/ }).click();
-    await page.getByText('浏览器验收模拟凭据无效', { exact: true }).waitFor({ timeout: 5000 });
-
-    assert.deepEqual(pageErrors, [], `uncaught browser errors: ${pageErrors.join('; ')}`);
-    assert.deepEqual(failedRequests, [], `failed browser requests: ${JSON.stringify(failedRequests)}`);
-    console.log(`PASS Chromium admin login-shell acceptance: ${viewports.length} viewports × ${themes.length} themes, login error interaction, no horizontal overflow, no page errors`);
+    assert.deepEqual(failures, [], 'browser acceptance failures:\n' + failures.join('\n\n'));
+    assert.equal(checkedCombos, viewports.length * themes.length, 'not all viewport/theme combinations completed');
+    assert.equal(checkedPages, viewports.length * themes.length * pages.length, 'not all business pages were checked');
+    console.log('PASS Chromium admin acceptance: ' + checkedPages + ' page states (' + pages.length + ' pages × ' + themes.length + ' themes × ' + viewports.length + ' viewports), isolated login 401/success, ticket + WebSocket RPC, no horizontal overflow, no page errors');
   } finally {
     await browser.close();
   }
