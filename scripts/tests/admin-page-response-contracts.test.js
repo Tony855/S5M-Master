@@ -112,6 +112,46 @@ assert.match(html, /白名单为空时网络隔离保持关闭/,
 assert.match(html, /rotateAgentSubscriptionToken\(selectedAgent\.code\)/, 'the selected device detail must retain subscription token rotation');
 assert.match(html, /saveMachineProxyMode\(selectedAgent\.code\)/, 'the selected device detail must retain per-device proxy mode controls');
 
+
+const templateNavigation = source.match(/const navItems = \[[\s\S]*?\];/);
+assert.ok(templateNavigation, 'admin navigation must exist');
+assert.match(templateNavigation[0], /key: 'templates'.*Mihomo 模板/,
+  'Mihomo template management must be reachable from the admin navigation');
+assert.match(source, /const PAGES = \[[^\]]*'templates'/,
+  'template page must be included in the allowed page routes');
+assert.match(source, /if \(v === 'templates'\) loadMihomoTemplate\(\)/,
+  'opening the template page must load the authoritative template and node snapshots');
+assert.match(source, /if \(page\.value === 'templates'\) loadMihomoTemplate\(\)/,
+  'reconnecting the browser WebSocket while on the template page must refresh its snapshots');
+
+for (const rpcType of [
+  'mihomo.template.get', 'mihomo.template.nodes.get', 'mihomo.template.validate',
+  'mihomo.template.save', 'mihomo.template.publish', 'mihomo.template.apply',
+  'mihomo.template.rollback', 'mihomo.template.delete'
+]) {
+  assert.ok(source.includes("type: '" + rpcType + "'"), 'template UI must call existing RPC ' + rpcType);
+}
+assert.match(source, /const loadMihomoTemplate = async \(\) => \{/,
+  'template page must load draft, published versions and node bindings');
+assert.match(source, /Array\.isArray\(templateData\.versions\).*Array\.isArray\(nodesData\.nodes\)/,
+  'template page must validate the shape of both API snapshots');
+assert.match(source, /const publishMihomoTemplate = async \(\) => \{[\s\S]*mihomo\.template\.validate[\s\S]*mihomo\.template\.save[\s\S]*mihomo\.template\.publish/,
+  'publishing must validate and save the exact draft before creating a version');
+assert.match(source, /const applyMihomoTemplateToNode = async \(version\) => \{[\s\S]*window|ElementPlus\.ElMessageBox\.confirm/,
+  'template application must require explicit confirmation before replacing a node config');
+assert.match(source, /const rollbackMihomoNodeTemplate = async \(\) => \{[\s\S]*ElementPlus\.ElMessageBox\.confirm/,
+  'node template rollback must require explicit confirmation');
+assert.match(html, /page === 'templates'[\s\S]*Mihomo 模板管理[\s\S]*templateDraftYaml/,
+  'template page must expose the YAML editor');
+assert.match(html, /validateMihomoTemplateDraft[\s\S]*saveMihomoTemplateDraft[\s\S]*publishMihomoTemplate/,
+  'template page must expose validate, save and publish actions');
+assert.match(html, /templateVersions[\s\S]*applyMihomoTemplateToNode[\s\S]*deleteMihomoTemplateVersion/,
+  'published template versions must expose apply and protected delete actions');
+assert.match(html, /templateNodes[\s\S]*rollbackMihomoNodeTemplate/,
+  'node template status must expose explicit rollback');
+assert.match(css, /\.mihomo-template-workspace[\s\S]*@media\(max-width:680px\)/,
+  'template management layout must include a mobile responsive layout');
+
 console.log('PASS admin page response contract regression tests');
 
 const desktopProxyLayout = html.match(/<div v-if="!isCompactViewport" class="proxy-table-region"[^>]*>/);
