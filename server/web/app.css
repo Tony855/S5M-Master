@@ -1389,3 +1389,13 @@ html, body, #app {
   .template-node-toolbar>.el-select{width:100%}
   .template-node-toolbar>.el-button{width:100%;min-height:40px}
 }
+
+
+/* Static layout classes extracted from repeated admin template inline styles. */
+.config-network-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin:12px 0}
+.config-network-grid>.config-network-card{margin:0;padding:14px}
+.config-network-card-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.config-network-card-hint{margin:8px 0 0}
+.dns-resolver-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:12px}
+.dns-settings-label{display:block;font-weight:600;margin-bottom:8px}
+.dns-settings-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
