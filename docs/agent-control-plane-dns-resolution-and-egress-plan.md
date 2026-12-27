@@ -1199,3 +1199,42 @@ Batch B 已建立真实 Core 集成测试入口并接入 PR CI；测试结果仍
 | 生产/真实设备验收 | 未授权、未执行 | 必须另获明确授权 |
 
 Batch A 静态调用链审计已完成。Batch B 已新增固定 Mihomo Core v1.19.31 的真实 DNS 集成测试和 PR CI job；测试结果仍待最新 head SHA 的 Actions 结论。当前不宣称客户端 bind.v2net.cc 解析已恢复。
+
+### 15.11 Batch B 首轮 CI 失败定位与修复（2026-12-27）
+
+#### 首轮 CI 结果（治理分支提交 a562 前的测试版本）
+
+首轮工作流对应 PR merge commit `7cdad1d2b682ec7656b493d49780982d0f6b2fc2`，其 head commit 为当时的测试提交 `f1a85a7a602d86c90fddc458b9134d942b196cb5`。检查结果：
+
+| Workflow / Job | 结果 | 证据与结论 |
+|---|---|---|
+| Documentation validation | success | 文档入口链接检查通过 |
+| Validate Mihomo DNS Core integration | failure | Go 编译错误，未运行真实 Mihomo DNS 查询 |
+| Installer Validation — PostgreSQL 17 runner | failure | PostgreSQL 17 临时集群启动、角色和数据库创建成功；完整 Go 测试因同一 Go 编译错误失败 |
+| Installer Validation — Agent runtime | success | Agent shell、Mihomo 生命周期、RouterOS 初始化及 SmartDNS 残留断言通过 |
+| Installer Validation — Native Server installer | failure | 内嵌 Go tests 阶段因同一 Go 编译错误失败；前置 Shell、安装器契约及多数脚本检查通过 |
+| Build and publish S5M-Agent image | success | standard 与 RouterOS 两个架构镜像构建验证成功；发布/Stage/Promote/Release 步骤均 skipped，未发布镜像 |
+
+#### 根因
+
+server/internal/app/mihomo_dns_integration_test.go 在 yaml.Marshal 后，变量 candidate 的类型为 []byte。随后代码将 mihomodns.ApplyWithBootstrap(...) 返回的 string 赋回 candidate，并继续把该变量传给 strings.Contains 和接收 string 的 runMihomoDNSAndAssert，造成编译错误：
+
+- cannot use ApplyWithBootstrap return value (string) as []byte
+- cannot use candidate ([]byte) as string in strings.Contains
+- cannot use candidate ([]byte) as string in runMihomoDNSAndAssert
+
+这三个报错解释了 Mihomo 集成 job 与两个 Go 测试入口的失败。现有证据不支持将其归因于 PostgreSQL 服务或安装器运行逻辑；PostgreSQL 17 测试集群本身启动成功。
+
+#### 已实施修复
+
+- 将 ApplyWithBootstrap 的返回值接收到独立的 candidateText string 变量。
+- 后续 strings.Contains 与真实 Mihomo 启动断言统一使用 candidateText。
+- 修复提交：a562c728ba5998923d42011d8e940c814b6f0d7c。
+- 本次只修复集成测试的编译类型，不改业务 DNS 生成逻辑、PostgreSQL、安装器、镜像或生产配置。
+
+#### 当前状态与下一步
+
+- 修复提交后的 Mihomo Core 集成、Installer Validation、文档校验和镜像构建必须在新 head SHA 上重新执行；旧 SHA 的失败或通过结果都不能替代新 SHA 证据。
+- 目前尚未取得修复后 CI 结果，因此不能标记该修复通过，也不能宣告 Batch B 完成。
+- 新一轮 CI 通过编译后，继续补充保存的 rcode://refused 哨兵在有代理时的真实 Core 行为、geosite:cn policy 优先级/代理出口，以及 Linux TUN DNS hijack 配置接受性测试。
+- PR #674 继续保持 Open / Draft；未合并、未发布镜像、未部署、未重启 Agent。
