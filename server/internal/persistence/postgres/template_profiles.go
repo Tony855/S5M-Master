@@ -362,6 +362,97 @@ func (r *TemplateProfileRepository) BindTx(ctx context.Context, tx *sql.Tx, mach
 	return nil
 }
 
+// ApplyConfigTx records the previous config, replaces the approved YAML, and
+// binds the device to the exact immutable Profile version in the caller's
+// transaction. The caller must create the Apply V2 snapshot in this same
+// transaction before invoking this method.
+func (r *TemplateProfileRepository) ApplyConfigTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	machineCode, templateID string,
+	version int,
+	expectedYAML, candidateYAML string,
+) error {
+	machineCode = strings.TrimSpace(machineCode)
+	templateID = strings.TrimSpace(templateID)
+	if tx == nil || machineCode == "" || templateID == "" || version < 1 ||
+		strings.TrimSpace(expectedYAML) == "" || strings.TrimSpace(candidateYAML) == "" {
+		return fmt.Errorf("模板 Apply 事务参数无效")
+	}
+	var currentYAML string
+	if err := tx.QueryRowContext(ctx, `
+		SELECT yaml_text FROM node_configs WHERE machine_code=$1 FOR UPDATE
+	`, machineCode).Scan(&currentYAML); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("Agent 尚无管理员批准的节点配置，拒绝覆盖")
+		}
+		return fmt.Errorf("锁定 Agent 当前配置失败: %w", err)
+	}
+	if currentYAML != expectedYAML {
+		return fmt.Errorf("Agent 已批准配置在模板 Apply 期间发生变化；请重新加载后再试")
+	}
+	var previousVersion int
+	var previousSource, previousTemplateID string
+	if err := tx.QueryRowContext(ctx, `
+		SELECT template_version, source, COALESCE(template_id,'')
+		FROM node_template_bindings WHERE machine_code=$1 FOR UPDATE
+	`, machineCode).Scan(&previousVersion, &previousSource, &previousTemplateID); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("锁定 Agent 当前模板绑定失败: %w", err)
+		}
+		previousSource = "independent"
+		previousVersion = 0
+		previousTemplateID = ""
+	}
+	if strings.TrimSpace(previousSource) == "" {
+		previousSource = "independent"
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO node_template_history(
+			machine_code, previous_yaml, previous_template_version,
+			previous_source, previous_template_id, created_at
+		) VALUES($1,$2,$3,$4,$5,CURRENT_TIMESTAMP)
+	`, machineCode, currentYAML, previousVersion, previousSource,
+		nullableTemplateIDForProfile(previousSource, previousTemplateID)); err != nil {
+		return fmt.Errorf("保存 Agent 原配置历史失败: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM node_template_history
+		WHERE machine_code=$1 AND id NOT IN (
+			SELECT id FROM node_template_history WHERE machine_code=$1
+			ORDER BY id DESC LIMIT 20
+		)
+	`, machineCode); err != nil {
+		return fmt.Errorf("清理 Agent 旧配置历史失败: %w", err)
+	}
+	result, err := tx.ExecContext(ctx, `
+		UPDATE node_configs SET yaml_text=$1, updated_at=CURRENT_TIMESTAMP
+		WHERE machine_code=$2 AND yaml_text=$3
+	`, candidateYAML, machineCode, expectedYAML)
+	if err != nil {
+		return fmt.Errorf("保存 Agent 模板候选配置失败: %w", err)
+	}
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("确认 Agent 模板候选配置写入结果失败: %w", err)
+	}
+	if updated != 1 {
+		return fmt.Errorf("Agent 已批准配置在模板 Apply 期间发生变化；已取消本次操作")
+	}
+	digest := sha256.Sum256([]byte(candidateYAML))
+	if err := r.BindTx(ctx, tx, machineCode, templateID, version, hex.EncodeToString(digest[:])); err != nil {
+		return fmt.Errorf("保存 Agent 模板绑定失败: %w", err)
+	}
+	return nil
+}
+
+func nullableTemplateIDForProfile(source, templateID string) any {
+	if strings.TrimSpace(source) != "template" || strings.TrimSpace(templateID) == "" {
+		return nil
+	}
+	return strings.TrimSpace(templateID)
+}
+
 func (r *TemplateProfileRepository) DeleteVersion(ctx context.Context, templateID string, version int) error {
 	templateID = strings.TrimSpace(templateID)
 	if templateID == "" || version < 1 { return fmt.Errorf("模板 ID 或版本号无效") }
