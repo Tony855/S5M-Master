@@ -99,14 +99,14 @@ func TestMihomoDNSCoreIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		candidate, err = mihomodns.ApplyWithBootstrap(string(candidate), true, true, []string{"tls://223.5.5.5"})
+		candidateText, err := mihomodns.ApplyWithBootstrap(string(candidate), true, true, []string{"tls://223.5.5.5"})
 		if err != nil {
 			t.Fatalf("apply managed DNS policy: %v", err)
 		}
-		if !strings.Contains(candidate, doh.URL+"/dns-query#PROXY") {
-			t.Fatalf("generated default DoH upstream was not routed through PROXY:\n%s", candidate)
+		if !strings.Contains(candidateText, doh.URL+"/dns-query#PROXY") {
+			t.Fatalf("generated default DoH upstream was not routed through PROXY:\n%s", candidateText)
 		}
-		runMihomoDNSAndAssert(t, binary, candidate, dnsPort, func(response []byte) {
+		runMihomoDNSAndAssert(t, binary, candidateText, dnsPort, func(response []byte) {
 			got := parseDNSAAnswer(t, response)
 			if got != "203.0.113.42" {
 				t.Fatalf("bind.v2net.cc answer = %s, want real DoH answer 203.0.113.42 (not Fake-IP)", got)
