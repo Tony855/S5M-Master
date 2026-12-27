@@ -2247,3 +2247,16 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 当前阶段转为最终结项复核：核对 `dev` 最新 HEAD、台账章节、关键 CI 结果与 PR #674 状态；不重新审计已关闭内容，不增加新功能，不部署、不发布、不触碰真实 Agent。
 - 跳过上述两项后，按本项目已约定的验收范围，剩余环境实测不再构成未完成工作；最终结项状态以本节复核结果为准。真实 Agent 设备验收仍未获授权，不在本次跳过范围内，也不执行。
 - PR #674 继续 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`；不合并 main、不修改 PR base/head、不发布镜像、不部署 Agent。
+
+
+### 15.15 Batch B 重新开启：固定 Mihomo Core DNS 集成验证（2026-12-27）
+
+- 用户最新明确指示恢复并完成此前跳过的 Batch B；该新指示取代 15.12 中“本阶段跳过、不继续执行”的当前执行授权，但 15.12 历史记录保留，不改写为当时未曾跳过。
+- 验收范围恢复为固定 Mihomo Core v1.19.31：Fake-IP 排除后的真实 DNS 查询；Master 默认加密 DoH 的 #PROXY 出口；无有效代理时 REFUSED 且无上游请求；保存 YAML 中的 rcode://refused 在当前 Master DNS 合成流程中的实际覆盖行为；geosite:cn policy 匹配优先级与实际代理出口；Linux TUN DNS-hijack 与 RouterOS TUN-off 配置由真实 Core 校验。
+- 已从跳过前的历史提交恢复真实 Core 测试、SHA-256 校验下载脚本和独立 PR workflow；在 dev HEAD 2d84e63ffbdf20a097b4d293ddf230517b088d8f 上建立分支 fix/restore-mihomo-dns-core-batch-b-20261227，并创建目标为 dev 的 Draft PR #688。没有改动 main，PR #674 不作为本批合并目标。
+- 恢复后首轮 Core CI run 52104768110 失败：旧 harness 仍断言 buildConfigFromProxiesWithMode() 直接返回三条 Master DoH 默认值；Batch C 已把 Master DNS 权威合成放在 ApplyWithDNSSettings()，因此实际生成器基线返回 rcode://refused，属于过时测试断言，不是生产代码故障。已据此将真实 Core 测试改为调用当前 ApplyWithDNSSettings() 路径。
+- 当前测试已增加：无代理 REFUSED 且受控 DoH 端点请求数为零；已保存 rcode://refused 经 Master DNS 合成后被当前 Master 默认 DoH 上游替换；真实 geosite:cn policy 与普通默认 nameserver 分别使用不同本地 DoH 回答，并分别核对可观测 SOCKS5 目标；Linux/RouterOS 默认配置由真实 Core -t 校验。
+- geosite.dat 测试资产 SHA-256 固定为 1539862baf6ba6116a7021f47cc1966da4df3f8422f38fb7d17791e81b7a2cd6；Mihomo Core 资产继续固定 v1.19.31 与原 Dockerfile SHA-256。下载脚本对两个资产均执行哈希校验。
+- 最新代码提交 cb50f9146534fec0785fe195e5c808d3b6f5af5b 已触发 Mihomo DNS Core run 52104978560、Installer Validation run 52104978553、Server CI run 52104978605；记录本节时均尚未完成，不能宣称通过。后续以 PR 最新同一 head SHA 检查结果为准。
+- 当前 TUN 验收明确区分：真实 Core 对 Linux tun.enable=true 与 dns-hijack 配置的接受性，以及 RouterOS tun.enable=false 的接受性已纳入 Core -t；这不等于在真实宿主机上验证了 TUN 实际流量劫持路径。若后续 CI runner 无法安全建立 TUN 设备，实际宿主机 TUN 流量仍单独标为未验证，不以 -t 冒充。
+- 本批不发布镜像、不创建 Release、不部署、不重启 Agent、不操作真实设备。所有 Batch B 验证完成并在最终同一 head SHA 通过后，再按用户后续指示合并入 dev。
