@@ -564,6 +564,15 @@ func (a *App) runBrowserHTTPHandler(client *browserEventClient, requestID string
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		payload = map[string]any{"error": "服务器返回了无效 JSON"}
 	}
+	// A handler may return after its deadline (for example, after an
+	// uninterruptible downstream call). In that case the worker owns the
+	// single timeout/unknown-outcome response; never race it with a late
+	// success or failure response carrying the same request_id.
+	if req.Context().Err() != nil {
+		fmt.Printf("browser_ws: suppress late rpc response user=%q request_id=%q path=%q context_err=%v\n",
+			client.username, requestID, req.URL.Path, req.Context().Err())
+		return
+	}
 	reply := map[string]any{"type": "request.result", "request_id": requestID, "ok": rec.Code >= 200 && rec.Code < 300}
 	if rec.Code >= 200 && rec.Code < 300 {
 		reply["data"] = payload
