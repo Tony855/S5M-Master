@@ -294,8 +294,10 @@ assert.equal((source.match(/findOverviewRemoteNodeIndex\((?:overviewNodes|remote
   'heartbeat and telemetry events must share the cached dashboard lookup');
 assert.doesNotMatch(source, /(?:overviewNodes|remoteNodes)\.findIndex\(node => String\(node\.machine_code \|\| ''\) === code\)/,
   'high-frequency dashboard events must not linearly scan remote_nodes');
-assert.match(source, /const currentEntries = agentEntries\.value;[\s\S]*let updatedEntries = null;[\s\S]*if \(updatedEntries === null\) updatedEntries = currentEntries\.slice\(\);[\s\S]*if \(updatedEntries !== null\) \{\s*agentEntries\.value = updatedEntries;/,
-  'the heartbeat expiry timer must update the Agent list in one pass and preserve its array when no row expires');
+assert.match(source, /const expireStaleAgentEntries = \(entries, now, onExpired\) => \{[\s\S]*let updatedEntries = null;[\s\S]*for \(let index = 0; index < entries\.length; index\+\+\)/,
+  'Agent heartbeat expiry must be implemented by a single-pass helper');
+assert.match(source, /const currentEntries = agentEntries\.value;[\s\S]*const updatedEntries = expireStaleAgentEntries\(currentEntries, now,/,
+  'the heartbeat expiry timer must delegate to the helper and preserve the current array when no row expires');
 assert.doesNotMatch(source, /agentEntries\.value\.some\(item => item\.online && !isAgentHeartbeatOnline[\s\S]{0,600}agentEntries\.value\.forEach\([\s\S]{0,600}agentEntries\.value = agentEntries\.value\.map/,
   'the heartbeat expiry timer must not scan the Agent list three times per tick');
 assert.ok(agentWorkspace[0].includes('aria-pressed="selectedAgentCode === item.code"'),
