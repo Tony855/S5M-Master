@@ -616,3 +616,27 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 当前实现将受限状态持久化在数据库并由后端每请求检查；浏览器本地标志仅用于恢复 UI，不作为权限判断依据。
 - 需在 CI 完成后继续核对完整真实 REST/WS 登录流程和存量数据库升级兼容性；若测试暴露边界缺陷，不得仅凭静态检查宣布关闭 P1。
 - 本轮未合并 main、未部署、未发布镜像/Release、未操作真实 Agent。
+
+
+### 3.39 首次登录强制改密 CI 失败定位与回归修正（修复已提交，重跑验收中）
+
+**失败定位：**
+- `b4e1d390` 的 Server CI 和 `1fddc027` 的 Server CI / Installer Validation 均在 PostgreSQL 17 测试中失败。
+- 失败不是认证业务逻辑断言，也不是编译错误；具体失败点为 `server/internal/app/postgres_db_test.go:101` 的并发迁移测试仍断言 migration 数量必须为 20。
+- 本轮新增 migration `00021_admin_first_login_password_change.sql` 后，实际迁移数量为 21；`store_test.go` 已更新为 21，但并发迁移测试遗漏同步更新，导致三个 CI 入口重复失败。
+
+**已提交修复：**
+- Commit: `272dda93d4282006bbc2876f8045be367c5f00db`
+- 修改 `server/internal/app/postgres_db_test.go`，将并发迁移测试预期数量由 20 更新为 21。
+- 未修改生产业务代码；本次仅修正新增 migration 后遗漏的测试基线。
+- 最新代码验证：S5M-Server CI run `52138298885`；Installer Validation run `52138298860`。本台帐更新时两个工作流均在运行，尚未取得最终结论。
+- 只有两个工作流全部成功，才可关闭本批次；失败则继续依据最新失败日志修复。
+
+**当前总进度（按问题域而非虚构百分比）：**
+- A 首次登录强制改密：实现已提交；浏览器验收成功；数据库迁移计数回归修复已提交，等待 Server CI / Installer Validation 最终通过。
+- B 浏览器 WebSocket 稳定性：历史 deadline、队列等待、迟到响应抑制、断线取消等修复已合入 dev；永久阻塞 handler 资源隔离、shutdown 生命周期、重连/幂等边界和更全面 race 验证仍未关闭。
+- C PostgreSQL 恢复：rollback helper 与部分失败路径测试已完成；完整恢复链路阶段性故障注入、PG17 恢复流程验证仍需继续。
+- D 管理后台性能：72 状态浏览器 mock 验收已有记录；真实 API/WS 请求瀑布、SQL 慢查询、首屏渲染与移动端性能基线仍未完成。
+- E 全仓库质量：依赖安全、工具链兼容、多架构、race 和剩余模块完整审计仍未完成。
+- 当前不能提供可信总体百分比：剩余工作没有统一估算工时或可比工作量定义；按上述五个问题域跟踪，不把未验收代码计入完成。
+- 仍遵守仅在 `dev` 工作，不合并 main，不部署，不发布，不操作真实 Agent。
