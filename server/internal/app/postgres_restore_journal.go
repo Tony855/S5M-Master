@@ -248,6 +248,13 @@ func reconcilePendingPostgresRestoreCatalog(
 		}
 		return nil
 	}
+	disable := func(database string) error {
+		statement := "ALTER DATABASE " + pgx.Identifier{database}.Sanitize() + " WITH ALLOW_CONNECTIONS false"
+		if _, err := conn.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("隔离数据库 %q 连接失败；保留 journal: %w", database, err)
+		}
+		return nil
+	}
 
 	// store_reopened is persisted only after OpenStore succeeded. Preserve the
 	// promoted target and retained backup; remove only the completed journal.
@@ -277,6 +284,8 @@ func reconcilePendingPostgresRestoreCatalog(
 			journal.Stage == "candidate_promoted" ||
 			journal.Stage == "rollback_started") {
 		if err := ensureNoActive(journal.RetainedDatabase); err != nil { return err }
+		if err := disable(journal.RetainedDatabase); err != nil { return err }
+		if err := ensureNoActive(journal.RetainedDatabase); err != nil { return err }
 		if err := rename(journal.RetainedDatabase, journal.TargetDatabase); err != nil { return err }
 		if err := enable(journal.TargetDatabase); err != nil { return err }
 		return verifyTargetAndRemoveJournal()
@@ -290,17 +299,25 @@ func reconcilePendingPostgresRestoreCatalog(
 		targetExists && !candidateExists && retainedExists {
 		if err := ensureNoActive(journal.TargetDatabase); err != nil { return err }
 		if err := ensureNoActive(journal.RetainedDatabase); err != nil { return err }
-		if _, err := conn.ExecContext(ctx, "ALTER DATABASE "+pgx.Identifier{journal.TargetDatabase}.Sanitize()+" WITH ALLOW_CONNECTIONS false"); err != nil {
-			return fmt.Errorf("隔离尚未确认重开的候选数据库失败；拒绝自动恢复: %w", err)
-		}
+		if err := disable(journal.TargetDatabase); err != nil { return err }
 		if err := ensureNoActive(journal.TargetDatabase); err != nil {
 			if enableErr := enable(journal.TargetDatabase); enableErr != nil {
 				return fmt.Errorf("候选数据库仍有活动连接: %w；重新启用数据库失败: %v", err, enableErr)
 			}
 			return err
 		}
+		if err := disable(journal.RetainedDatabase); err != nil {
+			_ = enable(journal.TargetDatabase)
+			return err
+		}
+		if err := ensureNoActive(journal.RetainedDatabase); err != nil {
+			_ = enable(journal.TargetDatabase)
+			_ = enable(journal.RetainedDatabase)
+			return err
+		}
 		if err := rename(journal.TargetDatabase, journal.CandidateDatabase); err != nil {
 			_ = enable(journal.TargetDatabase)
+			_ = enable(journal.RetainedDatabase)
 			return err
 		}
 		if err := rename(journal.RetainedDatabase, journal.TargetDatabase); err != nil {
