@@ -483,7 +483,13 @@ jobs:
 
       - name: Run Agent list handler benchmarks
         working-directory: server
-        run: go test ./internal/app -run '^
+        run: go test ./internal/app -run '^$' -bench '^BenchmarkAgentListHandler$' -benchmem -count=1
+
+      - name: Run dashboard overview handler benchmarks
+        working-directory: server
+        run: go test ./internal/app -run '^$' -bench '^BenchmarkDashboardOverviewHandler$' -benchmem -count=1
+
+  validate-local-postgres17-runner:
     name: Validate local PostgreSQL 17 test runner
     runs-on: ubuntu-latest
     container:
