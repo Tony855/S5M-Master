@@ -1097,3 +1097,49 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 新增实际 PostgreSQL catalog 集成矩阵，覆盖 prepared、原库连接关闭、原库已重命名、security state 已合并、candidate promoted、store reopened、回滚中断后原库已恢复，以及三库同时存在的歧义状态。
 - 新增活动连接保护测试，验证候选库仍有活动连接时拒绝重命名并保留 journal/数据库。
 - 测试代码已提交；当前最新 SHA 的 Server CI、Race、Installer Validation 尚待完成。尚未做真实子进程 `os.Exit`/重启矩阵，因此当前结论是“PG17 目录状态恢复矩阵已覆盖”，不是“真实进程崩溃注入全部阶段已验收”。
+
+
+### 3.68 2026-12-28 汇总收口批次：Agent WebSocket、PostgreSQL 恢复、后台概览性能与 Go 工具链
+
+本节继续归档在唯一汇总 PR #691 中；没有新增 PR、没有合并 main、没有部署或发布。
+
+#### 本批代码与安全边界
+
+1. **Agent WebSocket 生命周期**
+   - 服务端会话启动 30 秒 Ping 循环；后台 Ping、事件写入协程由会话 WaitGroup 跟踪，断连/服务关闭时取消上下文、关闭连接并等待协程退出。
+   - 心跳读取窗口保留 5 分钟，兼容长时间内核更新；测试固定 30 秒 Ping 与 10 个 Ping 周期的窗口关系。
+   - Agent 客户端原有重连退避为 2 秒起步、指数增长至 60 秒，并加入最高 50% 随机抖动；稳定运行至少 2 分钟后重置退避。控制面仍只使用持久 WebSocket，不回退到 HTTP 传输状态、配置或命令。
+
+2. **PostgreSQL 备份恢复**
+   - 恢复补偿前先持久化 `rollback_started` 阶段；若阶段写入失败，记录错误并继续当前进程内的补偿，补偿也失败时保持 fail-closed。
+   - 启动恢复只接受可证明身份的数据库目录组合；`candidate_promoted` 阶段出现“目标库与候选库同时存在、原库保留库缺失”的目录形态时拒绝自动推断，不重命名、不删除、不覆盖数据库。
+   - PG17 测试覆盖恢复阶段矩阵、子进程在六个已持久化阶段退出后的重启恢复，以及数据库内容标记在恢复/回滚中的保留情况。所有测试库清理由测试 fixture 执行；生产恢复逻辑不主动删除数据库。
+
+3. **管理后台概览性能**
+   - 新增概览快照查询，将代理总数/启用数、Agent 必需设置、已注册设备身份合并为一次数据库往返。
+   - 增加 Agent 列表和概览接口基准。CI SQLite 测试库、GitHub AMD EPYC runner 的结果：
+     - Agent 列表：30/100/500/1000 台分别约 0.72/1.50/5.50/11.47 ms/op。
+     - 概览接口：30/100/500 台（另含 1000 个代理）分别约 0.88/2.44/13.07 ms/op。
+   - 以上为合成基准，不代表生产数据库或用户网络实测。浏览器测试静态服务对 API/WebSocket 使用 mock；72 个页面状态（6 页面 × 4 主题 × 3 视口）全部通过，dashboard-ready 约 0.74–0.80 秒。静态测试服务不启用生产 SPA gzip，故该时间和资源字节数不能当作线上网络延迟。
+
+4. **Go 工具链与依赖**
+   - Server 模块、Docker builder、安装器和相关工作流统一固定 Go 1.27.5；安装器下载官方归档后校验 SHA-256，安装路径为独立版本目录并验证重复安装幂等性。
+   - pgx 升级至 5.9.2，x/text 升级至 0.41.0，x/sync 升级至 0.22.0；CI 的 `go mod tidy -diff` 已通过。
+   - amd64 Go 归档 checksum 与重复安装校验通过；Server linux/amd64、linux/arm64 镜像构建验证通过，未推送镜像。
+
+#### 当前提交与 CI 证据
+
+当前代码提交基线：`0de7311ad43f0b1000ec78097337c1b1813b95ba`。该提交上已确认：
+
+- [S5M-Server CI #52160863204](https://github.com/Tony855/S5M-Master/actions/runs/52160863204)：普通 PostgreSQL 17 全量测试通过；Race 测试运行中，govulncheck、vet、管理端检查和 Server build 尚待执行。
+- [Installer Validation #52160863216](https://github.com/Tony855/S5M-Master/actions/runs/52160863216)：通过，包含 PG17 本地测试路径、原生安装器、Agent runtime、Agent 列表与概览性能基准。
+- [Admin Browser Acceptance #52160863186](https://github.com/Tony855/S5M-Master/actions/runs/52160863186)：通过，72 个页面状态全部通过。
+- [Mihomo DNS Core integration #52160863174](https://github.com/Tony855/S5M-Master/actions/runs/52160863174)：通过。
+- [S5M-Server source archive #52160863214](https://github.com/Tony855/S5M-Master/actions/runs/52160863214)：通过。
+- [Documentation validation #52160863160](https://github.com/Tony855/S5M-Master/actions/runs/52160863160)：通过。
+- [S5M-Agent image validation #52160863238](https://github.com/Tony855/S5M-Master/actions/runs/52160863238)：验证通过；PR 场景下发布、离线归档和 Release 步骤均跳过。
+- [S5M-Server multi-architecture image validation #52160856252](https://github.com/Tony855/S5M-Master/actions/runs/52160856252)：linux/amd64 与 linux/arm64 构建通过，明确 no-push。
+
+上一轮 PG17 测试暴露的心跳窗口、回滚阶段持久化和测试数据标记预期问题已在当前提交修正；不得将上一轮失败的 CI 结果计为通过。当前仍以 Race、govulncheck、vet 和最终 Server build 全部通过作为 Server CI 收口条件。
+
+PR #691 继续保持 Draft；未合并 main、未部署、未发布。
