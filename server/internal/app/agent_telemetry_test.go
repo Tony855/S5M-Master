@@ -198,3 +198,44 @@ func TestAgentWebSocketPersistsThrottledTelemetrySnapshot(t *testing.T) {
 	}
 	t.Fatal("telemetry snapshot was not persisted")
 }
+
+
+func TestAgentWebSocketInvalidTelemetryDoesNotConsumeNextControlResponse(t *testing.T) {
+	app, _, token := websocketTestApp(t)
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil { t.Fatalf("dial Agent WebSocket: %v", err) }
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil { t.Fatalf("read welcome: %v", err) }
+	if welcome["type"] != "welcome" { t.Fatalf("unexpected welcome: %#v", welcome) }
+
+	invalidTelemetry := validAgentTelemetry()
+	invalidTelemetry["upload_speed"] = float64(-1)
+	if err := conn.WriteJSON(map[string]any{"type": "telemetry", "status": invalidTelemetry}); err != nil {
+		t.Fatalf("send invalid telemetry: %v", err)
+	}
+
+	heartbeatStatus := map[string]any{
+		"mihomo_version": "v1.19.3", "mihomo_healthy": true,
+		"upload_total": float64(10), "download_total": float64(20),
+		"upload_speed": float64(1), "download_speed": float64(2),
+		"connections": float64(3), "config_sha256": "", "last_error": "",
+	}
+	if err := conn.WriteJSON(map[string]any{"type": "heartbeat", "id": "hb-after-invalid-telemetry", "status": heartbeatStatus}); err != nil {
+		t.Fatalf("send heartbeat after invalid telemetry: %v", err)
+	}
+	var response map[string]any
+	if err := conn.ReadJSON(&response); err != nil {
+		t.Fatalf("read heartbeat ACK after invalid telemetry: %v", err)
+	}
+	if response["type"] != "heartbeat.ack" || response["id"] != "hb-after-invalid-telemetry" || response["ok"] != true {
+		t.Fatalf("invalid telemetry polluted the next control response: %#v", response)
+	}
+}
