@@ -89,8 +89,8 @@ func TestAgentWebSocketDisconnectDuringDatabaseWaitReleasesAgentLock(t *testing.
 func TestCloseWebSocketsCancelsAgentSessionContext(t *testing.T) {
 	app := &App{}
 	ctx, cancel := context.WithCancel(context.Background())
-	app.agentWSConnections = map[string]*agentWSConnection{
-		"agent-test": {cancel: cancel},
+	app.agentWSPending = map[*agentWSConnection]struct{}{
+		{cancel: cancel, machineCode: "agent-test"}: {},
 	}
 	app.CloseWebSockets("test shutdown")
 	select {

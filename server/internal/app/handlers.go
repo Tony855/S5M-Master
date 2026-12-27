@@ -1444,6 +1444,13 @@ func (a *App) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 		delete(a.agentWSConnections, code)
 		revokedSession = session
 	}
+	revokedPending := make([]*agentWSConnection, 0)
+	for session := range a.agentWSPending {
+		if session != nil && session.machineCode == code {
+			delete(a.agentWSPending, session)
+			revokedPending = append(revokedPending, session)
+		}
+	}
 	// Sequence state belongs to the binding, not only to a live socket.
 	// Always clear it on revocation, including when the Agent is offline.
 	delete(a.agentTelemetrySeq, code)
@@ -1451,6 +1458,10 @@ func (a *App) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 	if revokedSession != nil {
 		if revokedSession.cancel != nil { revokedSession.cancel() }
 		if revokedSession.conn != nil { closeAgentWebSocket(revokedSession.conn, "Agent authorization revoked") }
+	}
+	for _, session := range revokedPending {
+		if session.cancel != nil { session.cancel() }
+		if session.conn != nil { closeAgentWebSocket(session.conn, "Agent authorization revoked") }
 	}
 
 	// Publish only after revocation is committed and the Agent heartbeat lock is released.

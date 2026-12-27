@@ -877,8 +877,9 @@ func closeAgentWebSocket(conn *websocket.Conn, reason string) {
 }
 
 type agentWSConnection struct {
-	conn   *websocket.Conn
-	cancel context.CancelFunc
+	conn        *websocket.Conn
+	cancel      context.CancelFunc
+	machineCode string
 }
 
 type agentWSMessage = agent.WebSocketMessage
@@ -1043,11 +1044,31 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.Close()
 
+	// Track upgraded sockets before they wait for the per-Agent command lock.
+	// Shutdown and revocation must be able to cancel these pending sessions too.
+	sessionCtx, cancelSession := context.WithCancel(r.Context())
+	session := &agentWSConnection{conn: conn, cancel: cancelSession, machineCode: machineCode}
+	a.agentWSMu.Lock()
+	if a.agentWSPending == nil {
+		a.agentWSPending = make(map[*agentWSConnection]struct{})
+	}
+	a.agentWSPending[session] = struct{}{}
+	a.agentWSMu.Unlock()
+	defer func() {
+		cancelSession()
+		a.agentWSMu.Lock()
+		delete(a.agentWSPending, session)
+		if a.agentWSConnections[machineCode] == session {
+			delete(a.agentWSConnections, machineCode)
+		}
+		a.agentWSMu.Unlock()
+	}()
+
 	// Serialize session replacement with per-Agent command delivery/ACK. Without
 	// this fence, a new socket could supersede the old generation after the old
 	// socket passed its generation check but before it sent a command or persisted
 	// an ACK. Keep lock ordering consistent: command lock, then agentWSMu.
-	unlockCommand, lockErr := a.lockAgentWSCommandContext(r.Context(), machineCode)
+	unlockCommand, lockErr := a.lockAgentWSCommandContext(sessionCtx, machineCode)
 	if lockErr != nil { closeAgentWebSocket(conn, "Agent connection cancelled while waiting for command lock"); return }
 
 	// The credential may have been revoked after the initial JWT check but
@@ -1057,13 +1078,12 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	// for every frame.
 	// The per-Agent lock fences revocation and replacement while this
 	// credential lookup runs. Keep PostgreSQL reads outside the global session mutex.
-	currentCode, authErr := a.agentMachineFromRequestContext(r.Context(), r)
+	currentCode, authErr := a.agentMachineFromRequestContext(sessionCtx, r)
 	if authErr != nil || currentCode != machineCode {
 		unlockCommand()
 		closeAgentWebSocket(conn, "Agent binding is no longer authorized")
 		return
 	}
-	sessionCtx, cancelSession := context.WithCancel(r.Context())
 	a.agentWSMu.Lock()
 
 	// A newly authenticated connection supersedes any older connection for the
@@ -1083,7 +1103,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	if previous := a.agentWSConnections[machineCode]; previous != nil {
 		previousSession = previous
 	}
-	session := &agentWSConnection{conn: conn, cancel: cancelSession}
+	delete(a.agentWSPending, session)
 	a.agentWSConnections[machineCode] = session
 	a.agentWSMu.Unlock()
 	if previousSession != nil {
@@ -1091,14 +1111,6 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 		if previousSession.conn != nil { closeAgentWebSocket(previousSession.conn, "Agent connection superseded") }
 	}
 	unlockCommand()
-	defer cancelSession()
-	defer func() {
-		a.agentWSMu.Lock()
-		if a.agentWSConnections[machineCode] == session {
-			delete(a.agentWSConnections, machineCode)
-		}
-		a.agentWSMu.Unlock()
-	}()
 	// Keep the generation counter after disconnect to prevent an ABA reuse.
 
 	conn.SetReadLimit(agentWSMaxMessageBytes)

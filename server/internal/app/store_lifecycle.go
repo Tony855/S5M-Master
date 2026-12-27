@@ -77,6 +77,11 @@ func (a *App) closeActiveWebSockets(reason string) {
 			agentConnections = append(agentConnections, session)
 		}
 	}
+	for session := range a.agentWSPending {
+		if session != nil {
+			agentConnections = append(agentConnections, session)
+		}
+	}
 	a.agentWSMu.Unlock()
 	for _, session := range agentConnections {
 		if session.cancel != nil { session.cancel() }
