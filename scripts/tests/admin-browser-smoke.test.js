@@ -347,6 +347,57 @@ function rpcData(type) {
             }
 
 
+
+            if (item.key === 'dashboard') {
+              const dashboardShell = await page.evaluate(() => {
+                const topbar = document.querySelector('.top-bar');
+                const logo = document.querySelector('.logo');
+                const metric = document.querySelector('.stat-card');
+                const value = document.querySelector('.stat-value');
+                const topbarStyle = getComputedStyle(topbar);
+                const logoStyle = getComputedStyle(logo);
+                const metricStyle = getComputedStyle(metric);
+                return {
+                  topbarMinHeight: topbarStyle.minHeight,
+                  topbarMarginBottom: topbarStyle.marginBottom,
+                  logoPaddingTop: logoStyle.paddingTop,
+                  logoPaddingLeft: logoStyle.paddingLeft,
+                  logoPaddingBottom: logoStyle.paddingBottom,
+                  metricPaddingTop: metricStyle.paddingTop,
+                  metricPaddingLeft: metricStyle.paddingLeft,
+                  metricValueFontSize: parseFloat(getComputedStyle(value).fontSize)
+                };
+              });
+              if (viewport.width <= 760) {
+                assert.equal(dashboardShell.topbarMinHeight, '56px',
+                  viewport.name + '/' + theme + ': mobile dashboard top bar must retain 56px minimum height');
+                assert.equal(dashboardShell.topbarMarginBottom, '16px',
+                  viewport.name + '/' + theme + ': mobile dashboard top bar spacing must remain 16px');
+                assert.deepEqual(
+                  [dashboardShell.logoPaddingTop, dashboardShell.logoPaddingLeft, dashboardShell.logoPaddingBottom],
+                  ['13px', '16px', '10px'],
+                  viewport.name + '/' + theme + ': mobile logo spacing must use its authoritative padding');
+                assert.equal(dashboardShell.metricPaddingTop, '14px',
+                  viewport.name + '/' + theme + ': mobile dashboard cards must retain 14px vertical padding');
+                assert.equal(dashboardShell.metricPaddingLeft, '13px',
+                  viewport.name + '/' + theme + ': mobile dashboard cards must retain 13px horizontal padding');
+                assert.ok(dashboardShell.metricValueFontSize >= 19 && dashboardShell.metricValueFontSize <= 24,
+                  viewport.name + '/' + theme + ': mobile dashboard metric values must stay within the responsive font range');
+              } else {
+                assert.equal(dashboardShell.topbarMinHeight, '64px',
+                  viewport.name + '/' + theme + ': desktop/tablet dashboard top bar must retain 64px minimum height');
+                assert.equal(dashboardShell.logoPaddingTop, '28px',
+                  viewport.name + '/' + theme + ': desktop/tablet logo must retain its top spacing');
+                assert.equal(dashboardShell.metricPaddingTop, '22px',
+                  viewport.name + '/' + theme + ': desktop/tablet dashboard cards must retain 22px padding');
+                assert.equal(dashboardShell.metricPaddingLeft, '22px',
+                  viewport.name + '/' + theme + ': desktop/tablet dashboard cards must retain 22px horizontal padding');
+                assert.ok(dashboardShell.metricValueFontSize >= 23 && dashboardShell.metricValueFontSize <= 30,
+                  viewport.name + '/' + theme + ': desktop/tablet dashboard metric values must stay within the responsive font range');
+              }
+            }
+
+
             if (item.key === 'proxies') {
               const groupTabLayout = await page.locator('.group-tab').first().evaluate(element => ({
                 minHeight: getComputedStyle(element).minHeight,
