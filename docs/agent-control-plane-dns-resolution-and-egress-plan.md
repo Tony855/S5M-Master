@@ -1919,3 +1919,12 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 新 CI：Server CI run `52088547670`，验证 SHA `e7598b74e36f879fb748f3b5a794c9b0c508a812`，当前 queued，尚无通过结论。必须等待此 SHA 的 PostgreSQL 17 tests、go vet、build 全部完成；若失败，按日志修正并重新验证。
 - 上一轮 Server CI run `52087966936` 仅验证 `d4fb9314166a1af122fd69a3eb34d4944660214b`，不能代替本批测试的 CI。
 - D2 仍未完成，不推进 D3 的实现批次。PR #674 保持 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`；不合并 main、不改 PR base、不发布镜像、不部署或触碰真实 Agent。
+
+### 15.14.40 Batch D2：Rollback V2 前批 CI 通过与 Failure Receipt 门禁专项测试（2026-12-27）
+
+- 前批回滚并发、策略复核门禁、过期 runtime capability 三项测试提交 `e7598b74e36f879fb748f3b5a794c9b0c508a812` 已由 Server CI run `52088547670` 完整验证，结论 `success`。PostgreSQL 17 完整测试、`go vet ./...`、S5M-Server build 全部通过。该结果只覆盖该精确代码 SHA。
+- 本批新增 `TestRollbackNodeTemplateRejectsPendingFailureReceiptWithoutMutation`，构造 Agent 已报告失败 Apply 且 Failure Receipt 仍 pending 的状态，要求 Rollback V2 拒绝继续回滚，并验证 node_configs YAML、node_template_history、agent_apply_transactions Generation 不发生部分写入。
+- 新测试代码提交：`84ecdb07b8adce0d8f6ff2984055065499cb040f`。对应 Server CI run `52089057347`，当前状态 `queued`；尚不能标记通过。必须等待 PostgreSQL 17 tests、go vet、build 三步完成。
+- 当前测试覆盖进度：并发单赢家、policy review gate、stale capability、pending failure receipt 均已有专门测试；授权 revision/撤权竞争在 Rollback V2 handler/use-case 层、候选生成与事务复核之间的 runtime capability 变化竞态、事务中途错误与 commit failure 原子回滚、Failure Receipt 清除后的恢复及 Locked 状态生命周期仍待专项覆盖。通用 Apply 撤权竞争测试不能代替 Rollback V2 自身覆盖。
+- 只有本轮 CI 通过且剩余关键竞态/事务/receipt 生命周期测试补齐后，才可关闭 D2 并进入 D3。当前不推进 D3 实现，不以测试数量替代覆盖质量。
+- 本轮仅在 dev 更新测试和台账；未合并 main、未修改 PR #674 的 base/head、未发布镜像、未部署或触碰真实 Agent。
