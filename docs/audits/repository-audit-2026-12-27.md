@@ -692,3 +692,17 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - A 已验收关闭，不重复审计。
 - 不给出无工作量依据的总体百分比。B/C 目前是代码已部分加固但关键失败路径未验收；D/E 尚未完成。
 - 仅限 dev；不合并 main、不部署、不发布、不操作真实 Agent。
+
+
+### 3.42 本轮 CI 队列状态校正与后续执行基线（2026-12-27 UTC）
+
+- 本轮二次走查没有修改业务代码；当前台帐提交前代码 HEAD 为 be4e6f6abbef6e79c4a0c1ab3876270cab2377c1。
+- Agent 构建验证 run 52138855901 已完成 success：Agent 源码/生命周期/Host Isolation、Standard Image、RouterOS Image 三个验证 job 均成功；Stage/Promote/Release/离线归档均 skipped，未发布。
+- 同一 SHA 的 Installer Validation run 52138855864 最终为 cancelled，且没有启动 jobs。不能记作通过，也没有证据表明其业务测试失败。
+- 台帐提交 be4e6f6abbef6e79c4a0c1ab3876270cab2377c1 后，新 SHA 自动触发：
+  - Installer Validation run 52139066989：pending，尚未创建 jobs。
+  - Agent 构建验证 run 52139067026：in_progress；源码/生命周期/Host Isolation job success，Standard Image 与 RouterOS Image jobs 仍运行；发布相关 jobs 未执行。
+- A 首次登录强制改密的业务代码验收仍基于 272dda93 同 SHA 的 Server CI 与 Installer Validation 双 success；不受上述文档提交后 Installer Validation 取消影响。
+- 当前剩余工作仍为 B WebSocket 生命周期/资源隔离与 race 压力验证、C PostgreSQL restore 全阶段故障注入与中断恢复、D 真实后台性能基线、E 全仓依赖/工具链/多架构/race 审计。
+- 下一步应先等待 52139066989 与 52139067026 对 be4e6f6 的结果，再对 B/C 设计可测的完整测试 seam 并按完整批次实现；本轮不以审计记录代替代码修复。
+- 仅限 Tony855/S5M-Master 的 dev；不合并 main、不部署、不发布、不操作真实 Agent。
