@@ -269,3 +269,9 @@ assert '.proxy-import-button{margin-right:0}' in css
 assert "template-batch-results" in html and '.template-batch-results{margin-top:14px}' in css
 assert '.template-batch-results{margin-top:10px}' in css
 assert len(re.findall(r'\sstyle="', html)) == 0, "all static inline styles should be extracted from the admin template"
+
+# Late-loaded theme CSS must preserve dashboard card padding at desktop/tablet and mobile breakpoints.
+assert theme_css.count(".stat-card{padding:22px}") == 1, "theme desktop/tablet dashboard cards must retain 22px padding"
+assert theme_css.count(".stat-card{padding:14px 13px}") == 1, "theme mobile dashboard cards must retain 14px vertical and 13px horizontal padding"
+assert ".stat-card{padding:19px 20px}" not in theme_css, "shadowed desktop theme dashboard padding must not override the app layout"
+assert ".stat-card{padding:14px}" not in theme_css, "shadowed mobile theme dashboard padding must not override the app layout"
