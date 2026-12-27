@@ -2071,8 +2071,13 @@ dns:
 			if _, exists := dns["fallback"]; exists { t.Fatalf("custom fallback bypassed managed DNS policy: %#v", dns["fallback"]) }
 			if withProxy {
 				servers, ok := dns["nameserver"].([]any)
-				if !ok || len(servers) != 1 || servers[0] != "https://custom-resolver.example/dns-query#PROXY" {
-					t.Fatalf("custom encrypted nameserver not routed through PROXY: %#v", dns["nameserver"])
+				wantServers := []any{
+					"https://cloudflare-dns.com/dns-query#PROXY",
+					"https://dns.google/dns-query#PROXY",
+					"https://dns.quad9.net/dns-query#PROXY",
+				}
+				if !ok || !reflect.DeepEqual(servers, wantServers) {
+					t.Fatalf("Master default encrypted nameservers must replace saved device values and route through PROXY: %#v", dns["nameserver"])
 				}
 				policy, ok := dns["nameserver-policy"].(map[string]any)
 				if !ok { t.Fatalf("custom CN policy missing: %#v", dns["nameserver-policy"]) }
