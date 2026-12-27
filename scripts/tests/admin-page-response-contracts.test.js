@@ -288,6 +288,12 @@ assert.equal((source.match(/findAgentEntryIndex\(code\)/g) || []).length, 3,
   'heartbeat, telemetry and command events must share the cached Agent lookup');
 assert.doesNotMatch(source, /agentEntries\.value\.findIndex\(item => item\.code === code\)/,
   'high-frequency Agent events must not linearly scan the full device list');
+assert.match(source, /const overviewRemoteNodeIndexes = new WeakMap\(\);[\s\S]*const findOverviewRemoteNodeIndex = \(nodes, machineCode\) => \{[\s\S]*overviewRemoteNodeIndexes\.get\(nodes\)/,
+  'dashboard remote-node lookups must use an array-identity index cache');
+assert.equal((source.match(/findOverviewRemoteNodeIndex\((?:overviewNodes|remoteNodes), code\)/g) || []).length, 2,
+  'heartbeat and telemetry events must share the cached dashboard lookup');
+assert.doesNotMatch(source, /(?:overviewNodes|remoteNodes)\.findIndex\(node => String\(node\.machine_code \|\| ''\) === code\)/,
+  'high-frequency dashboard events must not linearly scan remote_nodes');
 assert.ok(agentWorkspace[0].includes('aria-pressed="selectedAgentCode === item.code"'),
   'device selection must be keyboard-operable through a semantic button');
 assert.ok(agentWorkspace[0].includes("selectedAgent.telemetryStale ? '数据已过期'"),
