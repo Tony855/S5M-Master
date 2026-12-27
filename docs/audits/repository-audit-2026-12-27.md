@@ -400,3 +400,13 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 修复提交：`7adfd32202d731d1aff95579122dfc6e1e748d32`。该提交触发 Browser Acceptance run `52129397652` 与 S5M-Server CI run `52129397794`；本次台帐更新时两者均为 in_progress，尚不能标记通过。
 - 先前基线结果：Agent Runtime run `52128773954` success；Agent standard/RouterOS image build validation run `52128773934` success（Stage/Promote/Release 均 skipped）；Server/PostgreSQL 17 run `52128780063` success。新修复 SHA 仍须等待其对应 CI，不得复用旧 SHA 结果。
 - 未修改生产 WebSocket 实现，未部署、未发布镜像、未创建 Release、未操作真实 Agent。
+
+
+### 3.24 管理员凭据初始化将数据库密码暴露在 psql argv（P2，已修复，待最新 SHA CI）
+
+- 沿 `scripts/server-installer/30-runtime.sh` 到 `scripts/lib/admin-credentials.sh` 追踪确认：安装器把 `S5M_DATABASE_URL` 传给凭据初始化函数；原实现将完整 PostgreSQL URI 直接作为 `psql "$database_url"` 参数执行。URI 含密码时，密码会进入 psql 进程参数列表，可能被同机具备进程信息读取权限的用户通过进程列表或 `/proc` 观察到。
+- 该问题不等于远程未认证漏洞；风险边界是同机进程信息可见性，但属于不必要的凭据暴露。此前 3.18 已登记，现完成代码修复。
+- 修复方案：在隔离子 shell 中解析 PostgreSQL URI；把 percent-decoded 密码写入随机临时 `PGPASSFILE`，文件权限设为 0600；传给 `psql` 的 URI 去除密码但保留用户名、主机、端口、数据库和连接查询参数；通过 EXIT trap 在成功、查询失败或子 shell 退出时删除临时密码文件。解析失败或无法确认数据库状态时继续 fail closed。
+- 回归测试增强：使用带 percent-encoded 用户名、密码特殊字符、非默认端口及 sslmode 查询参数的连接 URI；检查 psql argv 不含密码、参数 URI 已去除密码、PGPASSFILE 权限为 0600、pgpass 转义内容正确，并检查 helper 返回后临时文件已清理。既有数据库状态判断、随机初始管理员密码、升级保留和失败 fail-closed 测试保持不变。
+- 代码提交：helper `60e4edd048931a1b7356bc78bfbbab731709c57e`；回归测试最终提交 `37e7daecd96216ef6883622b81491b9cc9a697dc`。中间提交 `0e79768` 与 `b2fde74` 是实现/测试的分步提交，不作为最终验收 SHA。
+- 最新提交触发 S5M-Server CI run `52129689993` 和 Installer Validation run `52129690031`；本次台帐更新时两者仍 pending，不能标记通过。此前 run `52129656010` / `52129655983` 对应较早中间 SHA，不能替代最终提交验证。
