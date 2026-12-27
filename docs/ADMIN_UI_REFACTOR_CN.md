@@ -1877,3 +1877,40 @@ server/web/index.html 的样式加载顺序已复核为：Element Plus CSS → a
 - S5M-Server CI run `52122661185` 针对产品代码 SHA `791cb5d5` 仍在执行 PostgreSQL 17 完整测试；不能用测试修正提交或台帐提交替代该产品代码 SHA 的 Server CI 结果。
 
 **修正结论：本轮 CI 发现的是新增测试期望值错误，已按原有业务语义修正；完整复验仍待最新 Installer Validation 和 S5M-Server CI 完成。**
+
+
+## 第三十轮集中批量跟进：Dashboard 单遍优化 CI 闭环（2026-12-27）
+
+### 精确 SHA 验证结果
+
+本轮核验对象为 `dev` 精确提交 `c030cf64caa2210d22179c2c8a9fc6e81d6f5216`，对应两条工作流均已结束，全部 Job 成功：
+
+- Installer Validation run `52123056472`：**completed / success**。
+  - `Validate S5M-Agent runtime`：success；Agent shell entrypoints、Mihomo 初始化安全、RouterOS 持久卷初始化、无 SmartDNS 入口、s6 生命周期及 Agent 单元测试全部通过。
+  - `Validate native S5M-Server installer`：success；Bash syntax、安装器契约、Host Isolation 测试、下载器与发布契约、ShellCheck、回滚测试、嵌入式 JS 语法、Server source tests/build、Go tests、Agent list handler benchmarks 全部通过。
+  - `Validate local PostgreSQL 17 test runner`：success；生产默认 PostgreSQL 17 本地测试路径通过。
+- S5M-Server CI run `52123056444`：**completed / success**。
+  - 完整 PostgreSQL 17 测试套件、`go vet`、管理后台 JS 语法检查、管理后台契约测试和 S5M-Server build 全部通过。
+- 两条工作流均绑定上述同一精确 SHA；没有用旧 SHA 的 CI 结果替代本轮验证。
+
+### 第二十九轮代码修复的验证结论
+
+- Dashboard 的 `expireStaleRemoteNodes(nodes, now)` 单遍过期处理与聚合计数修改，及其 VM 运行时测试和管理后台契约测试，已通过该 SHA 对应的完整 Installer Validation 与 S5M-Server CI。
+- 测试确认：无变化时保留原数组引用；心跳过期与遥测过期维持不同状态语义；遥测过期仅清理实时连接数/流量，不擅自把设备改为离线或改变既有健康状态；旧快照不被原位修改。
+- 本轮没有修改 WebSocket 生命周期、API、授权状态或服务端事件语义。
+
+### 剩余工作包与验收边界
+
+1. **P1 CSS 运行时级联裁定**：静态差异候选仍需在真实浏览器中按 DOM、主题、媒体条件和 source order 检查 computed style；未取得浏览器证据前不继续机械删除或移动规则。
+2. **P1 管理后台首屏性能实测**：需要真实登录浏览器会话，分别测量静态资源、ticket、WebSocket 握手、首个页面 RPC、Vue 首次渲染；当前没有可引用的 Performance trace 或网络瀑布数据。
+3. **P1 六页面 × 四主题 × 多视口回归**：系统概览、节点设备管理、代理管理、配置管理、Mihomo 模板、系统运维，分别覆盖桌面、平板、手机及交互/焦点/弹窗/表格/横向溢出。
+4. **P1 规模性能测试**：30/100/500/1000 台设备负载下采集 CPU、内存、事件处理、列表渲染、事件循环延迟和 WebSocket 稳定性；目前未执行，不宣称通过。
+5. **P2 后续代码修复**：继续按台帐顺序批量处理可由源码和自动化测试复现的问题；不重复已合入的索引缓存、心跳单遍和 Dashboard 单遍优化，不添加无证据缓存或新功能。
+
+### 当前执行边界
+
+- 继续只在 `Tony855/S5M-Master` 的 `dev` 分支工作；`main` 不合并。
+- 本轮仅更新台帐，不发布镜像、不部署、不重启真实服务。
+- CI 已闭环；浏览器实测与设备规模测试仍需对应真实运行环境，不能以静态测试或 CI 成功代替。
+
+**本轮结论：`c030cf64` 的 Installer Validation（三个 Job）和 S5M-Server CI（完整测试、vet、前端契约、构建）全部通过；第二十九轮 Dashboard 单遍优化验证闭环。剩余重点转为真实浏览器级联/性能/视觉验收与设备规模测试。**
