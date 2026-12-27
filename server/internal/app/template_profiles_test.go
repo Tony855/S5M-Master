@@ -77,7 +77,7 @@ func TestMihomoTemplateProfileHTTPHandlersLifecycle(t *testing.T) {
 	deletedVersionRequest := httptest.NewRequest(http.MethodDelete, "/api/v1/mihomo/templates/"+id+"/versions/1", nil)
 	deletedVersionRequest.SetPathValue("templateID", id)
 	deletedVersionRequest.SetPathValue("version", "1")
-	deletedVersion = httptest.NewRecorder()
+	deletedVersion := httptest.NewRecorder()
 	a.handleDeleteMihomoTemplateProfileVersion(deletedVersion, deletedVersionRequest)
 	if deletedVersion.Code != http.StatusOK {
 		t.Fatalf("delete historical version status=%d body=%s", deletedVersion.Code, deletedVersion.Body.String())
