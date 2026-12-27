@@ -1524,5 +1524,7 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - UI-CSS-02 / UI-VISUAL-09：静态 CSS contract 增加窄屏登录卡片 28px padding 与窄屏标志/标题规则的联合断言，避免未来只保留标志缩小、却让卡片内边距被普通移动端规则覆盖。测试提交：b11ee5429f51155eb055077c0ceb7b5ac6625b8e。
 - UI-VISUAL-09：Chromium smoke 进一步增加桌面/平板登录卡片水平 padding=40px 的 computed-style 断言，与既有垂直 padding=40px、普通手机 26px/22px、窄屏 28px/22px 检查分端执行；不改变样式本身。浏览器测试提交：f9c010e4ae5f20f07e5096dc0cc6f5b1a5e89256。
 - Chromium smoke 已有真实 computed-style 断言覆盖四套主题与 1440/768/390/320 视口；此次修复保留 320px 断言为 28px，不通过降低测试预期掩盖 CSS 级联缺陷。
+- 继续清理同一缺陷留下的死规则：删除早期 max-width:380px 媒体查询中已被后置规则覆盖的 .login-card padding 声明，只保留后置窄屏权威声明；不影响同一媒体查询内的 .grid-cards 单列布局。CSS 清理提交：cadc20154479cdd098f235a78b16b5b2d1739665。
+- 静态 contract 再增加 padding 声明唯一性及早期死规则缺失断言，防止重复声明回流。测试提交：608a0439841350c971aa6dcbd21075433d944e0a。
 - 本批提交后的全量 PR CI 尚待运行；必须以最终最新 head 的 Admin Browser Acceptance 与其余工作流结果为准。此前 head 204d1bf46df4a99e689426541d0f0894b0d3fcfd 的 Admin Browser Acceptance 失败，其他 7 项成功；旧 head 结果不作为新提交的验收结果。
 - 真实后端、真实设备及管理员登录性能仍未验收；此修复仅关闭窄屏登录样式级联缺陷，不宣称解决后台加载慢问题。
