@@ -747,3 +747,41 @@ Native Server Installer Job 已执行 Bash 语法与安装器契约、ShellCheck
 - 这是测试将 worker 退出误当成全部子任务退出的时序断言问题；日志显示全局槽位在断言瞬间为 3。不能据此认定生产槽位永久泄漏，也不能忽略该生命周期差异。
 - 已修正测试：worker 退出后等待已准入 handler 完成 deferred slot release，设置 1 秒上限；仍会在槽位不能收敛时明确失败。
 - 该修正只调整测试等待条件，不改变生产代码。最新 SHA 的 Server CI / Installer Validation 仍须重新通过，方可验收 B 本批次。
+
+
+### 3.46 WebSocket 准入断连回归验收与下一批统一执行基线（2026-12-27 UTC）
+
+**最新分支与提交：**
+- 当前基线：`e50275605591935078049f5f31cb2d26a52fad9e`（`dev`）。
+- 本轮新增核验确认：`TestBrowserRPCDisconnectCancelsReadsWaitingForAdmission` 已包含在该 SHA，覆盖浏览器断开时只读 RPC 正等待每连接准入许可的取消路径；等待任务不得在断连后执行，已准入任务退出后全局 RPC slot 必须释放。
+- 该测试不改变生产代码，不代表永久忽略 context 的 handler 已得到强制终止能力；Go 不支持安全强杀 goroutine。
+
+**本 SHA CI 最终状态（同 SHA）：**
+- [S5M-Server CI #112](https://github.com/Tony855/S5M-Master/actions/runs/52141123022)：completed / success。PostgreSQL 17 tests、vet、build job 成功。
+- [Installer Validation #3478](https://github.com/Tony855/S5M-Master/actions/runs/52141123017)：completed / success。PostgreSQL 17 local test runner、native Server installer、Agent runtime 三个 job 成功。
+- 两个工作流均针对 `e50275605591935078049f5f31cb2d26a52fad9e`，不跨 SHA 借用结果。
+- 本 SHA 未发现独立 Agent Image Build Validation workflow run；不得把历史镜像构建结果记作本 SHA 的验证。没有部署、镜像发布或 Release。
+
+**B WebSocket 当前状态：**
+- 已验证的代码能力包括 RPC deadline 覆盖队列/准入等待、读写顺序屏障、迟到响应抑制、执行中超时即时反馈、断连取消、每连接只读 goroutine 准入上限，以及断连发生在准入等待期间的回归覆盖。
+- 仍未关闭：永久阻塞且忽略 context 的 handler 对全局 RPC 容量的耗尽风险；连接/worker/event writer/ping loop 的统一退出等待；Server shutdown drain；慢 handler 与后续写屏障的 race/压力/长时间 soak。不能用超时后提前释放 slot 的方式破坏写入顺序。
+
+**C PostgreSQL restore 下一批统一处理范围：**
+- 已完成：rollback helper 错误聚合、所有补偿失败组合测试、恢复失败时保持 Store/API fail-closed 的既有保护，以及 PostgreSQL 17 成功恢复路径。
+- 本批下一步不再重复 helper 单元测试，集中补齐 restore 主流程的阶段故障注入：隔离库创建、pg_restore、候选 Store/migration 校验、安全状态清理、Store gate/连接池关闭、原库禁用连接、活动连接检查、原库改名、线上安全状态合并、候选库切换、旧库重新启用、Store reopen。
+- 每个注入点必须检查最终数据库名称、ALLOW_CONNECTIONS、候选/保留库是否存在、Store 是否重新打开，以及失败时 API gate 是否保持关闭；HTTP 响应不得在回滚不完整时声称“已恢复”。
+- 单独评估进程在数据库改名窗口突然退出的恢复边界。只有实现了持久化阶段标记和可验证的启动恢复逻辑后，才可声称支持自动 crash recovery；在此之前明确记录为未支持/需人工恢复，不擅自删除任何候选库或保留库。
+- 实施前继续读取 restore handler、Store lifecycle 和 PG17 测试夹具，优先复用可注入数据库操作边界；不引入泛化框架，不改动无关功能。
+
+**D/E 仍余工作：**
+- D：真实浏览器请求瀑布、首个 WebSocket 快照耗时、慢 SQL、JS/DOM 首屏和移动设备性能；现有 mock 验收及 CI benchmark 不能替代真实浏览器实测。
+- E：依赖可达漏洞扫描、Go 工具链兼容、多架构构建、关键并发路径 race/压力测试，以及剩余模块的完整审计。
+
+**总进度状态（按问题域，不虚构百分比）：**
+- A 首次登录改密：已完成；新建管理员首次登录强制改密，存量管理员不被统一强制改密；同 SHA 浏览器验收、Server CI、Installer Validation 已通过。关闭，不重复审计。
+- B WebSocket：部分完成；准入与断连路径已由本 SHA CI 验证，生命周期/永久阻塞 handler/shutdown/race soak 未完成。
+- C PostgreSQL restore：部分完成；rollback helper 与失败组合测试已通过本 SHA Server/Installer CI，但主流程阶段故障注入及进程中断恢复未完成。
+- D 管理后台性能：未完成真实性能验收。
+- E 全仓质量：未完成。
+- 当前不提供总体百分比：没有统一工作量估算，且 B–E 剩余工作不可直接按测试数量折算。
+- 执行边界继续保持：仅 `Tony855/S5M-Master` 的 `dev`；不合并 main、不部署、不发布、不操作真实 Agent。
