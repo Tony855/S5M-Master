@@ -1906,3 +1906,16 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 下一批按这些缺口集中补测试，先复用现有 PostgreSQL race/transaction fixture 与注入点，避免重复建设通用 Apply 测试；每个拒绝路径均检查 YAML、history、binding 和 Generation 不发生部分写入。测试覆盖与 Server CI 全部通过后，才将 D2 标记完成并推进 D3。
 - 最新已验证代码提交为 `d4fb9314166a1af122fd69a3eb34d4944660214b`；该 run 验证的是测试修正代码。台账当前 dev 提交及后续新增代码须各自以精确 SHA 对应 CI 结果为准。
 - PR #674 仍保持 Open/Draft，base=`main`，head=`plan/agent-control-plane-dns-isolation`；dev 的 Server CI 成功不作为该 PR head 的 CI 证据。未更改 PR base、未合并 main、未发布镜像、未部署或触碰真实 Agent。
+
+
+
+### 15.14.39 Batch D2：回滚并发、策略复核门禁与运行能力过期专项测试（2026-12-27）
+
+- 在 `server/internal/app/template_rollback_test.go` 新增三个 Rollback V2 专项回归测试，提交 `e7598b74e36f879fb748f3b5a794c9b0c508a812`：
+  1. `TestRollbackNodeTemplateConcurrentRequestsCreateOnlyOnePendingGeneration`：并发提交两次回滚，要求只有一次成功，另一次因未完成 Apply 被拒绝，并核对 Generation=1、History=2、配置内容一致。
+  2. `TestRollbackNodeTemplateRejectsPolicyReviewWithoutMutation`：策略复核门禁开启时拒绝回滚，核对当前 YAML、History、Generation 无部分写入。
+  3. `TestRollbackNodeTemplateRejectsStaleRuntimeCapabilityWithoutMutation`：运行能力快照过期时拒绝回滚，核对 YAML、History、Generation 不变。
+- 本批没有修改生产回滚逻辑；只新增针对现有 fail-closed 行为的测试。授权 revision 变化/撤权竞争、候选生成与事务复核之间的 runtime snapshot 变化、事务中途/commit 故障注入、Failure Receipt/Pending/Locked 恢复专项测试仍未完成。
+- 新 CI：Server CI run `52088547670`，验证 SHA `e7598b74e36f879fb748f3b5a794c9b0c508a812`，当前 queued，尚无通过结论。必须等待此 SHA 的 PostgreSQL 17 tests、go vet、build 全部完成；若失败，按日志修正并重新验证。
+- 上一轮 Server CI run `52087966936` 仅验证 `d4fb9314166a1af122fd69a3eb34d4944660214b`，不能代替本批测试的 CI。
+- D2 仍未完成，不推进 D3 的实现批次。PR #674 保持 Open/Draft、base=`main`、head=`plan/agent-control-plane-dns-isolation`；不合并 main、不改 PR base、不发布镜像、不部署或触碰真实 Agent。
