@@ -298,7 +298,8 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 		}
 		normalizedRules = append(normalizedRules, item)
 	}
-	rules.Content = append([]*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: "DOMAIN-SUFFIX,v2net.cc,DIRECT"}}, normalizedRules...)
+	suffixRule := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "DOMAIN-SUFFIX,v2net.cc,DIRECT"}
+	rules.Content = append([]*yaml.Node{suffixRule}, normalizedRules...)
 
 	// Resolve DoH endpoint hostnames through explicit bootstrap DNS servers.
 	defaultDNS := mappingValue(dns, "default-nameserver")
