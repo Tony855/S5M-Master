@@ -2483,3 +2483,22 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 同一 SHA 的 PostgreSQL 17 全量测试、Race、govulncheck、go vet、Go 模块检查和 JS 语法检查均已通过；失败发生在后续 admin UI contract test。Installer Validation 中 Agent Runtime、PostgreSQL 17 test runner、installer shell/rollback contracts 通过；S5M-Server CI 的 Go 构建因前置 Node 契约失败而跳过。
 - 验收要求：在新提交 SHA 上完整运行 8 项 PR workflow；重点确认 dashboard telemetry freshness、admin websocket transport、RPC、Browser Acceptance 和完整 PostgreSQL 17 Race 均成功。当前不以本次正则修复本身宣称测试通过。
 - 不改变 WebSocket 协议、命令状态更新行为、页面事件分发、transport 生命周期或生产 JS。
+
+### 批次 58 实施记录（2026-12-28，WebSocket transport 抽离后的管理端契约测试归属修正）
+
+#### CI 失败证据
+- PR #691 head `865fc59dcf4635aac03759acd947ad9ff3b172c7` 的 Installer Validation 失败：[run 52271755355](https://github.com/Tony855/S5M-Master/actions/runs/52271755355)。
+- Agent runtime、PostgreSQL 17 test runner、安装器 shell/rollback 契约均通过；失败发生在 Node 管理端契约测试 `scripts/tests/admin-page-response-contracts.test.js:19`，断言为 `browser WebSocket message handler must exist`。
+- 根因：批次 55 已将底层 `socket.onmessage` 生命周期绑定移入 `server/web/admin-ws-transport.js`，业务事件处理仍由 `server/web/app.js` 的 `onMessage(event)` 负责。旧测试仍从 app.js 搜索 `socket.onmessage`，测试归属没有随模块边界更新；不是 WebSocket 运行逻辑缺失。
+
+#### 修正
+- 测试改为从 app.js 提取业务 `onMessage(event)`，继续断言 envelope 只解析一次并复用为 message。
+- 新增对 `admin-ws-transport.js` 的断言，验证当前 socket 的 message callback 被转发给业务 handler。
+- 未更改 WebSocket transport、业务消息协议、事件解析、RPC 或页面行为。
+- 修复提交：`ac3204df9a031fb4c9a91305ee67650d5ab34857`。
+- 本提交已触发 PR #691 新一轮验证；当前最终验收必须以包含本批台帐更新的最新 dev HEAD 为准，完整 8 项 PR workflow 全部成功后才能关闭代码/CI 项。
+
+#### 验收边界
+- 本批属于测试契约与模块归属同步修正，不得将旧 SHA 的失败结果标记为通过。
+- 真实 Staging 页面性能测量、公网反向代理 WebSocket soak、真实生产数据库负载仍是外部环境阻塞；浏览器 mock 和 CI benchmark 不替代。
+- PR #691 保持 Draft/Open；不合并、不部署、不发布。
