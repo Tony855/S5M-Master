@@ -197,3 +197,45 @@ func TestBrowserWebSocketDoesNotHoldStoreLeaseForConnectionLifetime(t *testing.T
 		t.Fatal("browser WebSocket handler did not exit")
 	}
 }
+
+
+func TestBrowserSessionRevocationCancelsRPCContextBeforeSocketClose(t *testing.T) {
+	serverRead := make(chan error, 1)
+	upgrader := websocket.Upgrader{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			serverRead <- err
+			return
+		}
+		defer conn.Close()
+		_, _, err = conn.ReadMessage()
+		serverRead <- err
+	}))
+	defer server.Close()
+
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatalf("dial test WebSocket: %v", err)
+	}
+	defer conn.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	client := &browserEventClient{ctx: ctx, cancel: cancel, conn: conn, username: "admin"}
+	app := &App{browserWSClients: map[*browserEventClient]struct{}{client: {}}}
+
+	app.revokeBrowserEventSessions("admin")
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("browser RPC context was not cancelled during session revocation")
+	}
+	select {
+	case err := <-serverRead:
+		if err == nil {
+			t.Fatal("server-side WebSocket read unexpectedly succeeded after session revocation")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("browser WebSocket remained open after session revocation")
+	}
+}
