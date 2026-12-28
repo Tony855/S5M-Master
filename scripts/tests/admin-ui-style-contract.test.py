@@ -62,7 +62,7 @@ assert ".aside .el-menu{display:flex;overflow-x:auto;gap:4px;padding:0 8px 8px" 
 assert "flex-flow: row nowrap;" in css and "scrollbar-width: thin;" in css, "the authoritative mobile navigation rule must retain single-row scrolling and compact scrollbar"
 
 # The late-loaded theme stylesheet must not restore a fixed desktop sidebar on phones.
-assert "@media(max-width:760px){.layout{width:100%;min-width:0;flex-direction:column}" in theme_css, "mobile theme must preserve the stacked application shell"
+assert re.search(r"@media\(max-width:760px\)\{[^}]*\.layout\{width:100%;min-width:0;flex-direction:column\}", theme_css), "mobile theme must preserve the stacked application shell"
 assert ".aside{width:100%!important;min-width:0;flex:0 0 auto!important" in theme_css, "mobile theme must let the sidebar span the viewport instead of retaining its desktop width"
 assert ".main{width:100%;min-width:0;flex:1 1 auto}" in theme_css, "mobile theme must keep the main content full width"
 
