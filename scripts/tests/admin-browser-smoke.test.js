@@ -392,7 +392,7 @@ function rpcData(type) {
                   if (!popper) return false;
                   const style = getComputedStyle(popper);
                   const scaleY = style.transform === 'none' ? 1 : new DOMMatrixReadOnly(style.transform).m22;
-                  return Number(style.opacity) >= 0.999 && Math.abs(scaleY - 1) < 0.001;
+                  return Number(style.opacity) >= 0.999999 && Math.abs(scaleY - 1) < 0.00001;
                 });
                 const optionDetails = await optionItems.evaluateAll(items => items.map(item => ({
                   innerText: item.innerText || '',
