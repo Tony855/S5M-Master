@@ -255,7 +255,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 	a.storeAccessMu.RUnlock()
 	// If restore began while the handshake lease was held, close this newly
 	// registered client: the restore's earlier client snapshot may not include it.
-	if a.storeRestoreInProgress.Load() {
+	if a.storeRestoreInProgress.Load() || a.webSocketsClosing.Load() {
 		cancelClient()
 		_ = conn.Close()
 		<-browserEventsConnectionSlots
@@ -664,7 +664,7 @@ func (a *App) enqueueBrowserRPC(client *browserEventClient, requestID, rpcType s
 	leasedRun := func(jobCtx context.Context) {
 		a.storeAccessMu.RLock()
 		defer a.storeAccessMu.RUnlock()
-		if a.storeRestoreInProgress.Load() || jobCtx.Err() != nil {
+		if a.storeRestoreInProgress.Load() || a.webSocketsClosing.Load() || jobCtx.Err() != nil {
 			return
 		}
 		fn(jobCtx)
@@ -1169,7 +1169,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	// Restore can raise its gate and snapshot active/pending sessions just
 	// before this upgraded socket is registered. Recheck after registration:
 	// either this check observes the gate, or restore's snapshot sees us.
-	if a.storeRestoreInProgress.Load() {
+	if a.storeRestoreInProgress.Load() || a.webSocketsClosing.Load() {
 		cancelSession()
 		closeAgentWebSocket(conn, "Master PostgreSQL restore in progress")
 		return
