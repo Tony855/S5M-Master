@@ -24,7 +24,7 @@
       <div class="logo"><span class="logo-mark">S</span><span class="logo-copy"><strong>S5M</strong><small>CONTROL CENTER</small></span></div>
       <el-menu :default-active="page" aria-label="后台主导航" @select="switchPage">
         <el-menu-item v-for="item in navItems" :key="item.key" :index="item.key">
-          <el-icon><component :is="item.icon" /></el-icon><span>{{ item.label }}</span>
+          <el-icon><component :is="item.icon"></component></el-icon><span>{{ item.label }}</span>
         </el-menu-item>
       </el-menu>
       <div class="aside-footer"><span class="aside-footer-dot"></span><span>控制面板</span><small>ADMIN</small></div>
@@ -56,9 +56,9 @@
       </header>
       <el-dialog v-model="pwdDialog" :title="mustChangePassword ? '首次登录：请修改管理员密码' : '修改管理员密码'" width="min(460px, 94vw)" :close-on-click-modal="false" :close-on-press-escape="!mustChangePassword" :show-close="!mustChangePassword" @closed="resetPwdForm">
         <el-form label-position="top" @submit.prevent="changeAdminPassword">
-          <el-form-item label="当前密码" required><el-input v-model="pwdForm.old" type="password" autocomplete="current-password" show-password placeholder="请输入当前密码" /></el-form-item>
-          <el-form-item label="新密码" required><el-input v-model="pwdForm.new" type="password" autocomplete="new-password" show-password placeholder="至少 12 个字符，最多 72 个 UTF-8 字节" /></el-form-item>
-          <el-form-item label="确认新密码" required><el-input v-model="pwdForm.confirm" type="password" autocomplete="new-password" show-password placeholder="再次输入新密码" /></el-form-item>
+          <el-form-item label="当前密码" required><el-input v-model="pwdForm.old" type="password" autocomplete="current-password" show-password placeholder="请输入当前密码"></el-input></el-form-item>
+          <el-form-item label="新密码" required><el-input v-model="pwdForm.new" type="password" autocomplete="new-password" show-password placeholder="至少 12 个字符，最多 72 个 UTF-8 字节"></el-input></el-form-item>
+          <el-form-item label="确认新密码" required><el-input v-model="pwdForm.confirm" type="password" autocomplete="new-password" show-password placeholder="再次输入新密码"></el-input></el-form-item>
           <p class="password-hint">{{ mustChangePassword ? '为保护管理账户，首次登录必须完成密码修改后才能进入管理后台。' : '密码更新成功后，所有旧登录凭证将失效，需要使用新密码重新登录。' }}</p>
         </el-form>
         <template #footer><el-button v-if="!mustChangePassword" @click="pwdDialog=false">取消</el-button><el-button type="primary" :loading="pwdSaving" @click="changeAdminPassword">保存新密码</el-button></template>
@@ -99,7 +99,7 @@
           <el-alert v-if="hostIsolationState.generation > 0 && hostIsolationState.sync_status !== 'applied'" type="warning" :closable="false" show-icon :title="hostIsolationState.enabled ? '白名单尚未收到 Agent 的宿主机验证确认。' : '关闭操作尚未收到 Agent 的清理确认；隔离仍不能视为已关闭。'" />
           <div class="host-isolation-editor">
             <div class="subsection-heading"><span>可信来源 IP / CIDR</span><span class="section-hint">每行一条；支持 IPv4、IPv6 混合粘贴</span></div>
-            <el-input v-model="hostIsolationInput" type="textarea" :rows="11" resize="vertical" placeholder="例如：&#10;192.0.2.10&#10;198.51.100.0/24&#10;2001:db8::10/128" />
+            <el-input v-model="hostIsolationInput" type="textarea" :rows="11" resize="vertical" placeholder="例如：&#10;192.0.2.10&#10;198.51.100.0/24&#10;2001:db8::10/128"></el-input>
             <div class="host-isolation-preview">
               <span>IPv4：<strong>{{ hostIsolationParsed.ipv4.length }}</strong></span>
               <span>IPv6：<strong>{{ hostIsolationParsed.ipv6.length }}</strong></span>
@@ -355,18 +355,18 @@
         <section class="agent-workspace-toolbar card-panel">
           <div class="agent-workspace-heading">
             <div><div class="page-eyebrow">DEVICE MANAGEMENT</div><h2>Agent 设备管理</h2><p>集中查看设备授权、连接和配置状态，并跟踪最近的状态变化与操作结果。</p></div>
-            <el-button type="primary" :loading="agentLoading || agentRefreshing" :disabled="agentLoading || agentRefreshing" @click="loadAgentsData"><el-icon><Refresh /></el-icon>刷新设备</el-button>
+            <el-button type="primary" :loading="agentLoading || agentRefreshing" :disabled="agentLoading || agentRefreshing" @click="loadAgentsData"><el-icon><Refresh ></Refresh></el-icon>刷新设备</el-button>
           </div>
           <div class="agent-workspace-filters">
             <el-input v-model="agentSearch" clearable placeholder="搜索设备名称或机器码" aria-label="搜索 Agent 设备">
-              <template #prefix><el-icon><Search /></el-icon></template>
+              <template #prefix><el-icon><Search ></Search></el-icon></template>
             </el-input>
             <el-select v-model="agentStatusFilter" aria-label="筛选设备状态" placeholder="全部状态">
-              <el-option label="全部设备" value="all" />
-              <el-option label="在线设备" value="online" />
-              <el-option label="离线设备" value="offline" />
-              <el-option label="已授权" value="authorized" />
-              <el-option label="未授权或待授权" value="unauthorized" />
+              <el-option label="全部设备" value="all"></el-option>
+              <el-option label="在线设备" value="online"></el-option>
+              <el-option label="离线设备" value="offline"></el-option>
+              <el-option label="已授权" value="authorized"></el-option>
+              <el-option label="未授权或待授权" value="unauthorized"></el-option>
             </el-select>
             <span class="agent-workspace-count">共 {{ agentEntries.length }} 台 · 匹配 {{ filteredAgentEntries.length }} 台</span>
           </div>
@@ -425,8 +425,8 @@
                     </div>
                     <div v-else class="agent-detail-muted">该设备尚未配置来源 IP 地址池。</div>
                     <div class="agent-source-pool-create">
-                      <el-input v-model="sourcePoolDraft.name" placeholder="地址池名称，例如：办公网" maxlength="48" aria-label="地址池名称" />
-                      <el-input v-model="sourcePoolDraft.cidr" placeholder="IPv4 CIDR，例如：192.168.10.0/24" aria-label="IPv4 CIDR" />
+                      <el-input v-model="sourcePoolDraft.name" placeholder="地址池名称，例如：办公网" maxlength="48" aria-label="地址池名称"></el-input>
+                      <el-input v-model="sourcePoolDraft.cidr" placeholder="IPv4 CIDR，例如：192.168.10.0/24" aria-label="IPv4 CIDR"></el-input>
                       <small class="agent-detail-muted">单 IP 自动分配会跳过网络地址、广播地址，以及末段为 .1 或 .255 的地址。</small>
                       <el-button type="primary" :loading="sourcePoolBusy[selectedAgent.code]" :disabled="sourcePoolBusy[selectedAgent.code]" @click="createAgentSourcePool(selectedAgent.code)">添加地址池</el-button>
                     </div>
@@ -444,8 +444,8 @@
                             <el-option v-for="pool in agentSourceRouting[selectedAgent.code].pools.filter(pool => pool.enabled)" :key="pool.id" :label="pool.name + ' · ' + pool.cidr" :value="pool.id" />
                           </el-select>
                           <el-select :model-value="sourceProxyAssignment(selectedAgent.code, item.proxy_id).mode" aria-label="地址分配模式" @change="setSourceProxyMode(selectedAgent.code, item.proxy_id, $event)">
-                            <el-option label="单 IP 自动分配 /32" value="single" />
-                            <el-option label="独占整段地址池" value="pool" />
+                            <el-option label="单 IP 自动分配 /32" value="single"></el-option>
+                            <el-option label="独占整段地址池" value="pool"></el-option>
                           </el-select>
                         </template>
                       </div>
@@ -477,11 +477,11 @@
               <div class="agent-proxy-mode-panel">
                 <div><strong>设备代理模式</strong><span>仅影响当前设备，不改变其他设备的路由设置。</span></div>
                 <el-select v-model="machineProxyModes[selectedAgent.code]" :disabled="machineProxyModeLoading[selectedAgent.code] || Boolean(machineProxyModeLoadErrors[selectedAgent.code])" aria-label="当前设备代理模式" popper-class="agent-proxy-mode-popper" :teleported="true">
-                  <el-option label="规则模式（未命中规则拒绝）" value="rule" />
-                  <el-option label="分流模式（未匹配流量直连）" value="split" />
-                  <el-option label="全局模式（全部走代理）" value="global" />
-                  <el-option label="回国模式" value="return" />
-                  <el-option label="游戏模式" value="game" />
+                  <el-option label="规则模式（未命中规则拒绝）" value="rule"></el-option>
+                  <el-option label="分流模式（未匹配流量直连）" value="split"></el-option>
+                  <el-option label="全局模式（全部走代理）" value="global"></el-option>
+                  <el-option label="回国模式" value="return"></el-option>
+                  <el-option label="游戏模式" value="game"></el-option>
                 </el-select>
                 <el-button size="small" type="primary" :loading="savingMachineProxyMode[selectedAgent.code]" :disabled="machineProxyModeLoading[selectedAgent.code] || Boolean(machineProxyModeLoadErrors[selectedAgent.code])" @click="saveMachineProxyMode(selectedAgent.code)">保存模式</el-button>
                 <span v-if="machineProxyModeLoadErrors[selectedAgent.code]" class="agent-detail-error">读取代理模式失败：{{ machineProxyModeLoadErrors[selectedAgent.code] }} <el-button size="small" @click="loadMachineProxyModes([{ code: selectedAgent.code }])">重新读取</el-button></span>
@@ -489,7 +489,7 @@
               </div>
               <p class="agent-subscription-note">订阅链接仅包含此设备当前获准使用的代理；重新生成后，旧链接将立即失效。</p>
             </template>
-            <div v-else class="agent-detail-empty"><el-icon><Monitor /></el-icon><strong>请选择一台设备</strong><span>设备详情将在此处显示。</span></div>
+            <div v-else class="agent-detail-empty"><el-icon><Monitor ></Monitor></el-icon><strong>请选择一台设备</strong><span>设备详情将在此处显示。</span></div>
           </section>
         </div>
 
@@ -529,21 +529,21 @@
             <div class="card-panel config-network-card">
               <div class="config-network-card-heading">
                 <strong>TUN 透明代理</strong>
-                <el-switch v-model="configTunEnabled" @change="applyConfigQuickSettings" :disabled="!selectedConfigNode" />
+                <el-switch v-model="configTunEnabled" @change="applyConfigQuickSettings" :disabled="!selectedConfigNode"></el-switch>
               </div>
               <p class="section-hint config-network-card-hint">控制当前节点 Mihomo TUN 接口。RouterOS 容器默认保持关闭，除非设备能力已单独验证。</p>
             </div>
             <div class="card-panel config-network-card">
               <div class="config-network-card-heading">
                 <strong>IPv6 支持</strong>
-                <el-switch v-model="configIpv6Enabled" @change="applyConfigQuickSettings" :disabled="!selectedConfigNode" />
+                <el-switch v-model="configIpv6Enabled" @change="applyConfigQuickSettings" :disabled="!selectedConfigNode"></el-switch>
               </div>
               <p class="section-hint config-network-card-hint">控制当前 Agent 的 Mihomo IPv6 与 DNS AAAA/Fake-IP IPv6。关闭不会禁用宿主机内核 IPv6；保存配置后仍需单独应用。</p>
             </div>
             <div class="card-panel config-network-card">
               <div class="config-network-card-heading">
                 <strong>DNS 接管</strong>
-                <el-switch v-model="configDnsEnabled" @change="applyConfigQuickSettings" :disabled="!selectedConfigNode" />
+                <el-switch v-model="configDnsEnabled" @change="applyConfigQuickSettings" :disabled="!selectedConfigNode"></el-switch>
               </div>
               <p class="section-hint config-network-card-hint">仅控制当前节点 Mihomo DNS 模块开关。普通 DNS 默认加密上游由“Mihomo 模板 → 主控 DNS 策略”统一管理。</p>
             </div>
@@ -557,7 +557,7 @@
                 节点配置读取失败：{{ configLoadError }}
                 <div class="admin-retry-action"><el-button size="small" type="primary" @click="loadNodeConfig" :loading="configLoading">重试读取</el-button></div>
               </div>
-              <el-input class="node-yaml-editor" aria-label="当前节点完整 Mihomo YAML 配置" v-model="configYaml" @input="syncConfigQuickSettingsFromYaml" type="textarea" :rows="24" :disabled="!selectedConfigNode || configLoading" placeholder="选择节点后自动加载其专属 Mihomo YAML..." />
+              <el-input class="node-yaml-editor" aria-label="当前节点完整 Mihomo YAML 配置" v-model="configYaml" @input="syncConfigQuickSettingsFromYaml" type="textarea" :rows="24" :disabled="!selectedConfigNode || configLoading" placeholder="选择节点后自动加载其专属 Mihomo YAML..."></el-input>
             </div>
           </details>
           <div class="node-config-actions" role="group" aria-label="节点配置保存与策略复核操作">
@@ -589,12 +589,12 @@
           <div class="dns-resolver-grid">
             <div>
               <label class="dns-settings-label" for="master-dns-upstreams">普通 DNS 默认加密上游</label>
-              <el-input id="master-dns-upstreams" v-model="dnsDefaultResolversText" type="textarea" :rows="5" :disabled="dnsSettingsLoading || dnsSettingsSaving" placeholder="每行一个 DoH / DoT / DoQ 地址" />
+              <el-input id="master-dns-upstreams" v-model="dnsDefaultResolversText" type="textarea" :rows="5" :disabled="dnsSettingsLoading || dnsSettingsSaving" placeholder="每行一个 DoH / DoT / DoQ 地址"></el-input>
               <p class="section-hint">每行一个 DoH、DoT 或 DoQ 地址，最多 8 个。存在有效代理出口时统一追加 #PROXY；没有可用代理时，普通 DNS 继续返回 REFUSED。</p>
             </div>
             <div>
               <label class="dns-settings-label" for="master-bootstrap-dns">Bootstrap DNS（DoT 字面 IP）</label>
-              <el-input id="master-bootstrap-dns" v-model="dnsBootstrapResolversText" type="textarea" :rows="5" :disabled="dnsSettingsLoading || dnsSettingsSaving" placeholder="每行一个 tls:// IPv4 或 IPv6 字面 IP 地址" />
+              <el-input id="master-bootstrap-dns" v-model="dnsBootstrapResolversText" type="textarea" :rows="5" :disabled="dnsSettingsLoading || dnsSettingsSaving" placeholder="每行一个 tls:// IPv4 或 IPv6 字面 IP 地址"></el-input>
               <p class="section-hint">仅用于解析代理服务器和加密 DNS 上游的域名，必须填写 tls:// 字面 IP；最多 4 个，不承担普通客户端 DNS 查询。</p>
             </div>
           </div>
@@ -610,19 +610,19 @@
           </div>
           <div class="template-node-toolbar template-selector-toolbar">
             <el-select v-model="selectedTemplateID" filterable placeholder="选择模板" aria-label="选择 Mihomo 模板" class="template-node-select" :disabled="templateBusy" @change="loadMihomoTemplate">
-              <el-option v-for="profile in templateProfiles" :key="profile.template_id" :label="profile.display_name + '（' + profile.template_id + '）'" :value="profile.template_id" />
+              <el-option v-for="profile in templateProfiles" :key="profile.template_id" :label="profile.display_name + '（' + profile.template_id + '）'" :value="profile.template_id"></el-option>
             </el-select>
             <span class="section-hint">平台范围：{{ (templateProfiles.find(item => item.template_id === selectedTemplateID) || {}).platform_scope || '—' }}</span>
           </div>
           <details class="node-config-section template-create-section">
             <summary><span>创建模板</span><small>独立模板 ID、名称和平台范围</small></summary>
             <div class="node-config-section-body template-create-grid">
-              <el-input v-model="templateCreateID" maxlength="64" placeholder="模板 ID，例如 linux-standard" aria-label="新模板 ID" />
-              <el-input v-model="templateCreateName" maxlength="128" placeholder="模板显示名称" aria-label="新模板名称" />
+              <el-input v-model="templateCreateID" maxlength="64" placeholder="模板 ID，例如 linux-standard" aria-label="新模板 ID"></el-input>
+              <el-input v-model="templateCreateName" maxlength="128" placeholder="模板显示名称" aria-label="新模板名称"></el-input>
               <el-select v-model="templateCreatePlatform" aria-label="新模板平台范围">
-                <el-option label="所有平台" value="any" />
-                <el-option label="Linux Container" value="linux_container" />
-                <el-option label="RouterOS Container" value="routeros_container" />
+                <el-option label="所有平台" value="any"></el-option>
+                <el-option label="Linux Container" value="linux_container"></el-option>
+                <el-option label="RouterOS Container" value="routeros_container"></el-option>
               </el-select>
               <el-button type="primary" :loading="templateCreating" :disabled="templateCreating || templateBusy" @click="createMihomoTemplateProfile">创建模板</el-button>
             </div>
@@ -640,12 +640,12 @@
               <div><span class="section-hint">已授权节点</span><strong>{{ templateNodes.length }}</strong></div>
             </div>
             <div class="subsection-heading"><span>模板草稿</span><span class="section-hint">{{ templateDraftYaml === templateSavedYaml ? '草稿与服务器保存内容一致' : '存在未保存修改' }}</span></div>
-            <el-input class="mihomo-template-editor" aria-label="Mihomo 模板 YAML" v-model="templateDraftYaml" type="textarea" :rows="26" resize="vertical" spellcheck="false" :disabled="templateBusy || templateLoading" />
+            <el-input class="mihomo-template-editor" aria-label="Mihomo 模板 YAML" v-model="templateDraftYaml" type="textarea" :rows="26" resize="vertical" spellcheck="false" :disabled="templateBusy || templateLoading"></el-input>
             <div v-if="templateValidation" class="template-validation-result" :class="templateValidation.ok ? 'is-success' : 'is-error'" role="status">
               {{ templateValidation.message }}
             </div>
             <div class="template-publish-controls">
-              <el-input v-model="templatePublishNote" :disabled="templateBusy" maxlength="200" show-word-limit clearable placeholder="版本说明（可选）" aria-label="模板版本说明" />
+              <el-input v-model="templatePublishNote" :disabled="templateBusy" maxlength="200" show-word-limit clearable placeholder="版本说明（可选）" aria-label="模板版本说明"></el-input>
               <div class="template-action-row">
                 <el-button @click="validateMihomoTemplateDraft" :loading="templateBusy" :disabled="!templateDraftYaml.trim()">校验模板</el-button>
                 <el-button @click="saveMihomoTemplateDraft" :loading="templateBusy" :disabled="!templateDraftYaml.trim()">保存草稿</el-button>
