@@ -1775,3 +1775,10 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 工作流只从 GitHub Environment `staging` 读取以下 Secrets：`ADMIN_E2E_BASE_URL`、`ADMIN_E2E_USERNAME`、`ADMIN_E2E_CURRENT_PASSWORD`、`ADMIN_E2E_ROTATED_PASSWORD`。URL 必须为 HTTPS，明确拒绝生产主机 `bind.v2net.cc`；用户名和密码不进入仓库，脚本不输出密码。截图与诊断 JSON 上传为 7 天 artifact。
 - 由于验收会真实轮换管理员密码，每次执行后 `ADMIN_E2E_CURRENT_PASSWORD` 必须同步更新为上一轮的 `ADMIN_E2E_ROTATED_PASSWORD`，并为下一轮配置新的 `ADMIN_E2E_ROTATED_PASSWORD`；或在专用 Staging 中重置测试数据库/管理员初始凭据。必须确保该 Staging 使用独立测试数据库，不能指向生产。
 - 本工作流和测试脚本已提交：`6360542588b8415fbe0c0c559274e7e1ad3f44a0`、`d7113367f9ffe09395a97ec9ee9df32c0e9f1c74`。当前仅完成代码落地，尚未配置 Staging Environment/Secrets，也未执行真实登录验收；不得报告真实浏览器登录已经通过。仍需对最新 dev HEAD 执行常规 PR CI，并在配置 Staging 后手动触发本工作流。
+
+
+#### 真实登录验收安全加固补充
+
+- 复核首次登录工作流后，增加强制的 `ADMIN_E2E_ALLOWED_HOST` 环境 Secret；工作流 URL 主机名必须与该精确白名单匹配，浏览器导航后再次核对最终主机名，并继续拒绝生产域名。仅检查非生产域名不足以防止误指向其他生产别名，因此改为显式主机 allowlist。
+- Staging 环境需再配置 `ADMIN_E2E_ALLOWED_HOST`，值为 `ADMIN_E2E_BASE_URL` 的主机名（不含协议和路径）。环境保护审批建议开启。
+- 加固提交：`9db633f78b893211a61ae6a1635c4ea0ac11a6b5`、`a650f77d9e8d4b8a1c9f53690dd037c375653216`。这只是防误连保护，不替代专用 Staging 数据库和人工环境审批。
