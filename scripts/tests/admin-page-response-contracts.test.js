@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 
 const source = fs.readFileSync('server/web/app.js', 'utf8');
+const websocketTransportSource = fs.readFileSync('server/web/admin-ws-transport.js', 'utf8');
 const telemetrySource = fs.readFileSync('server/web/admin-telemetry.js', 'utf8');
 const html = fs.readFileSync('server/web/index.html', 'utf8');
 const css = fs.readFileSync('server/web/admin-theme.css', 'utf8');
@@ -11,16 +12,14 @@ const appCss = fs.readFileSync('server/web/app.css', 'utf8');
 const router = fs.readFileSync('server/internal/app/router.go', 'utf8');
 const browserWS = fs.readFileSync('server/internal/app/agent_websocket.go', 'utf8');
 
-const browserSocketStart = source.indexOf('socket.onmessage = (event) => {');
-const browserSocketEnd = source.indexOf('\n        };', browserSocketStart);
-const browserSocketHandler = browserSocketStart >= 0 && browserSocketEnd > browserSocketStart
-  ? source.slice(browserSocketStart, browserSocketEnd)
-  : '';
-assert.ok(browserSocketHandler, 'browser WebSocket message handler must exist');
-assert.match(browserSocketHandler, /const message = envelope;/,
+const browserSocketHandler = source.match(/const onMessage = \\(event\\) => \\{[\\s\\S]*?\\n    \\};/);
+assert.ok(browserSocketHandler, 'browser WebSocket business message handler must exist');
+assert.match(browserSocketHandler[0], /const message = envelope;/,
   'the already-decoded WebSocket envelope must be reused as the event message');
-assert.equal((browserSocketHandler.match(/JSON\.parse\(event\.data\)/g) || []).length, 1,
+assert.equal((browserSocketHandler[0].match(/JSON\\.parse\\(event\\.data\\)/g) || []).length, 1,
   'each WebSocket event payload must be JSON-decoded exactly once');
+assert.match(websocketTransportSource, /nextSocket\\.onmessage = event => \\{[\\s\\S]*?handlers\\.message\\(event\\)/,
+  'the isolated WebSocket transport must forward each current socket message to the business handler');
 
 const overview = source.match(/const loadOverview = async \(\) => \{[\s\S]*?\n    \};/);
 assert.ok(overview, 'dashboard overview loader must exist');
