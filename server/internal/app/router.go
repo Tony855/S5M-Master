@@ -50,6 +50,8 @@ type App struct {
 	storeRestoreInProgress atomic.Bool
 	// storeRestoreFailed keeps the API gate closed when rollback cannot restore a usable live Store.
 	storeRestoreFailed atomic.Bool
+	// webSocketsClosing prevents an upgraded socket from escaping a shutdown snapshot.
+	webSocketsClosing atomic.Bool
 	restoreRequestMu sync.Mutex
 }
 
