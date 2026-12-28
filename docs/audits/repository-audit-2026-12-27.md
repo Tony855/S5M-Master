@@ -2757,3 +2757,15 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 相关台帐先记录审计方案，随后记录实际实施和验证状态。
 - 最新源码 head `d08c0174b7b344139cb91974a8cc13415d847b28` 尚无可见的 push/pull_request workflow run；没有新 CI 证据，不将 fixture 修复宣称为已通过。此前 7/8 成功与旧 SHA Browser Acceptance 失败均不能替代最新 SHA 完整验收。
 - 下一步：对最终 head 运行 Browser Acceptance 和完整 8 项 PR workflow；若失败读取 job logs 并继续按根因修复。PR 保持 Draft/Open，不部署、不发布。
+
+
+## 2026-12-29 — 批次 99：浏览器验收代理模式标签与来源路由 fixture 复核
+
+- 基线 HEAD：55b89b6cc02c268c455a60cc3b63c598fbf49df4；完整 8 项结果 7 成功、1 失败：[Admin Browser Acceptance #453](https://github.com/Tony855/S5M-Master/actions/runs/52357881836)。
+- 失败在五个代理模式选项的中文标签断言，五个选项数量断言已通过；28 组视口/主题均出现，页面 ready/WS connected，无 pageerror 与 failed request。当前证据不足以认定生产模板/CSS 缺陷。
+- 已核对生产模板 server/web/index.html 中确有五个 el-option，分别对应 rule/split/global/return/game。按批次 99 方案增强浏览器测试：采集可见 option 的 innerText/textContent/data-value/outerHTML 摘要，执行 NFKC 与空白规范化后验证五个标签；保留原五种标签断言、选项数、可见性和行高验收。
+- 同一诊断发现设备页显示“服务器返回的来源地址池数据格式无效”。追踪 admin-agents.js 的真实 GET /api/v1/nodes/{code}/source-routing，并核对 source_cidr_view.go 的 API 返回合同为 {machine_code, revision, pools:[], proxies:[]}。旧 Browser mock 通用 fallback 返回 {}，导致测试设备出现不必要的错误提示。
+- 已在 Browser smoke mock 中新增按 machine code 匹配的 source-routing GET fixture，返回准确合同形状，并加入 endpoint 被实例页实际请求的覆盖断言；没有改生产校验/后端接口，也没有填造地址池或代理分配数据。
+- 相关提交：批次 99 方案记录 8f912c4af31f91b27559bc2743f103941d70bdf0；代理选项诊断 451716c60fb39e865a4b902f04a0be02631c8e26；source-routing fixture 9140075048831021f9a0ac5965487f2b7c3494c5；路径匹配修正 d94a17bde1a6d5ebb5c42d547522249ccaede5b3；fixture 覆盖断言 3997eb30b2e13186c41b2d78566e12edd084f5dd。
+- 新 SHA 3997eb30b2e13186c41b2d78566e12edd084f5dd 的完整 8 项 workflow 已启动；Browser Acceptance、Installer、Server CI、Agent Image、Mihomo DNS、Multi-Arch、Source Archive、Documentation 均已出现运行记录。当前 Source Archive 与 Documentation 已成功，其余仍需等结论；不得把本批标记为通过。
+- 约束：Browser smoke 是 mock API/WS 客户端验收；真实 Staging 性能、生产 DB 负载和公网 WS soak 仍未执行。PR #691 保持 Draft/Open/未合并，不部署、不发布、不操作真实 Agent。
