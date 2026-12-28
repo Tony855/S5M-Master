@@ -2599,3 +2599,10 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 增加 malformed response 用例，验证缺失/错误设备模式不会写入状态，错误会落到对应设备，finally 必须释放 loading 和批次 admission lock。
 - 新测试加入 Installer Validation 的 path filter 与 Node 测试步骤；测试直接提取并执行 app.js 中真实 loader 函数，使用 deferred Promise 控制请求顺序，不使用 mock 复刻生产算法。
 - 验收要求：Node loader concurrency test、原有 proxy-management-state/admin page contracts、Browser Acceptance 与完整 8 项 PR CI 在最新同一 SHA 成功。
+
+
+#### 批次 60/61 补充：Mihomo 模板加载器并发与草稿保护
+- 同一真实 `loadMihomoTemplate` 函数增加 deferred-promise 测试：并发刷新共享同一个 in-flight promise；在旧列表请求期间触发刷新后只执行一次 queued follow-up；旧 generation 不得继续发出 profile/versions/nodes 请求。
+- follow-up 加载保留 profile、versions、nodes 三类必要并行请求；测试明确验证并行端点集合，避免把合理并行误判为重复。
+- 验证同一模板的未保存本地草稿不被刷新覆盖，但服务器已保存草稿、版本、节点列表仍同步；平台范围变化会清理不符合范围的已选设备。
+- 本测试仅验证加载器现有保护行为，不改变生产模板请求和编辑语义。
