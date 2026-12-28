@@ -1042,3 +1042,77 @@ func TestBrowserRPCReadSaturationDoesNotStarveWritesAcrossClients(t *testing.T) 
 	}
 }
 
+
+
+func TestBrowserRPCStoreLeaseOutlivesDispatcherOnDisconnect(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	client := &browserEventClient{ctx: ctx, cancel: cancel, rpcQueue: make(chan browserRPCJob, 8)}
+	app := &App{}
+	handlerStarted := make(chan struct{})
+	releaseHandler := make(chan struct{})
+	handlerReturned := make(chan struct{})
+	queuedWriteRan := make(chan struct{}, 1)
+
+	app.enqueueBrowserRPC(client, "active-read", "monitor.overview.get", func(context.Context) {
+		close(handlerStarted)
+		<-releaseHandler // Simulate a downstream handler that returns after cancellation.
+		close(handlerReturned)
+	})
+	app.enqueueBrowserRPC(client, "queued-write", "proxy.save", func(context.Context) {
+		queuedWriteRan <- struct{}{}
+	})
+
+	dispatcherDone := make(chan struct{})
+	go func() {
+		app.runBrowserRPCWorkerWithSlots(client, make(chan struct{}, 2), make(chan struct{}, 1))
+		close(dispatcherDone)
+	}()
+	select {
+	case <-handlerStarted:
+	case <-time.After(time.Second):
+		cancel()
+		t.Fatal("active browser RPC did not acquire its Store lease")
+	}
+
+	// Restore closes the socket and raises the gate while the RPC handler is
+	// still executing. Its dispatcher may exit, but its Store read lease must
+	// remain held until the actual handler returns.
+	app.storeRestoreInProgress.Store(true)
+	cancel()
+	select {
+	case <-dispatcherDone:
+	case <-time.After(time.Second):
+		close(releaseHandler)
+		t.Fatal("browser RPC dispatcher did not stop after disconnect")
+	}
+
+	storeLockAcquired := make(chan struct{})
+	go func() {
+		app.storeAccessMu.Lock()
+		close(storeLockAcquired)
+		app.storeAccessMu.Unlock()
+	}()
+	select {
+	case <-storeLockAcquired:
+		close(releaseHandler)
+		t.Fatal("restore acquired the exclusive Store lock while an RPC handler was still using the Store")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(releaseHandler)
+	select {
+	case <-handlerReturned:
+	case <-time.After(time.Second):
+		t.Fatal("active RPC handler did not return after its downstream operation completed")
+	}
+	select {
+	case <-storeLockAcquired:
+	case <-time.After(time.Second):
+		t.Fatal("restore did not acquire the Store lock after the active RPC released its lease")
+	}
+	select {
+	case <-queuedWriteRan:
+		t.Fatal("queued state-changing RPC ran after disconnect")
+	default:
+	}
+}
