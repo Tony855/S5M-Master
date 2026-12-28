@@ -2205,3 +2205,7 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 
 #### 状态
 - 方案已入台帐，待按此方案实施；本节本身不代表代码已修改或测试通过。
+
+
+#### 批次 51 方案实现前的接口边界澄清
+为避免重复遍历 Agent map 或将服务端时钟副作用放进纯函数，最终接口调整为：`loadAgentsData` 原样保留 `firstAgent/server_time` 提取与 `syncServerClock`；新模块 `project(data, now, helpers)` 只返回排序后的 `entries`。这比让纯函数重复扫描并返回未使用的 serverTime 更符合单一职责。其他字段、依赖注入和验收标准不变。
