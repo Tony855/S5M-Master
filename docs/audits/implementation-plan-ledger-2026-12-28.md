@@ -942,3 +942,8 @@
 - dashboard freshness 与 realtime 测试现已通过；admin-page-response-contracts 随后暴露一条迁移后未更新的静态断言，仍期待 Agent 后台刷新失败分支直接调用 console.warn。
 - admin-agents.js 已通过 consoleRef 显式注入控制台依赖，测试现改为断言 consoleRef.warn；Host Isolation confirm 等 windowRef 注入断言已保持正确。
 - 该项为模块边界测试同步，不改 Agent 列表失败保留现有数据的生产行为。
+
+
+#### 批次 96 回归测试修正（代理管理响应式状态归属）
+- admin-page-response-contracts 在 Agent consoleRef 断言后续还覆盖代理管理响应式布局；其中 watch(isCompactViewport) 与 selectedProxyIdSet 已由 admin-proxies.js 持有，静态断言仍错误地从 app.js 查找。
+- 将两项断言的读取源改为已有 proxyModuleSource，保留断点监听、移动端选择恢复和 Set 选中查询的行为验证；不修改生产逻辑。
