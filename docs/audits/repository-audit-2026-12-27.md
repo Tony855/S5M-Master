@@ -1911,3 +1911,15 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - PR #691 当前仍为 Draft/open、未合并；GitHub 元数据为 base `main`、head `dev`，head SHA 与上述 CI 一致。尝试把 base 设为 `dev` 会与 head 分支同名，GitHub 不允许 PR 的 base/head 相同，因此保持当前 base，不进行强制变更。未合并、未部署、未发布。
 - 本轮 CI 成功仅关闭该精确 HEAD 的自动化验证门槛；不代表真实生产 WebSocket 长时间 soak、真实 Staging 登录与后台性能瀑布、Nginx/数据库线上负载验收已完成。
 - 仍待继续的重点：真实网络/反向代理 WebSocket soak；真实 Staging 管理后台加载测量（需非生产 Staging 地址和临时测试账号，凭据应通过 GitHub Actions secrets 注入，不在聊天中传递）；PostgreSQL restore 的网络中断/连接排空超时和 Catalog 查询权限异常故障注入；剩余模块分层审计与台帐未关闭项复核。
+
+
+
+### 批量整改批次 40（2026-12-28，Staging 环境不可用时的验证边界与 PostgreSQL 17 CI 复核）
+
+- 用户明确表示无法提供真实 Staging 地址和临时测试账号。因此本轮不触发 `admin-real-login-acceptance.yml`，不尝试生产域名、不请求或收集聊天密码，也不把本地 mock UI 测试解释为真实登录、真实 API/SQL 性能或真实 WebSocket 网络验收。
+- 真实后台加载性能测量及反向代理链路 soak 继续标记为“外部环境阻塞”，不作为当前代码批次的验收门槛，也不据此臆测或修改性能参数。后续可在具备隔离 Staging 时通过 GitHub Environment secrets 与人工审批执行。
+- 重新核验精确 dev HEAD `fb546c60e0c694f2f1fbd3463a25597d3d1792b5` 的 8 项 PR 工作流，全部 completed/success；其中 S5M-Server CI 的 `PostgreSQL 17 tests, vet, and build` job completed/success 且无失败步骤。链接：https://github.com/Tony855/S5M-Master/actions/runs/52215251493。其余工作流链接见批次 39 之后的本轮跟进记录。
+- 复核 PostgreSQL 恢复代码，确认当前真实 PG17 集成测试已经覆盖持久化阶段子进程崩溃、`rollback_started` 恢复、真实维护角色权限不足导致的补偿 SQL 失败、数据库标记/所有权/连接状态核验与恢复幂等；补偿编排单测覆盖逐步骤失败和 Store reopen 失败。不得将这些覆盖误报为尚未实现。
+- 仍待补充的 PostgreSQL 故障注入边界为：连接排空期间超时/中断、Catalog 查询与结果遍历阶段的权限/连接错误，以及恢复执行期间维护连接意外断开后的 journal 保留与再次启动恢复。新增测试前必须明确注入层和断言，避免用普通 SQL 权限测试替代网络故障。
+- 本轮只更新审计台帐，没有更改产品代码。台帐提交后会产生新的 dev HEAD；批次 39/本批所引用的 CI 成功只适用于 SHA `fb546c60e0c694f2f1fbd3463a25597d3d1792b5`，台帐提交产生新 SHA 后必须重新跑完整 PR CI。
+- PR #691 保持 Draft/open，未合并、未部署、未发布。
