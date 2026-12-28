@@ -1864,3 +1864,14 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 仍未覆盖/需进一步确认：`rollback_started` 阶段的独立子进程崩溃注入；回滚补偿步骤逐项失败的故障注入矩阵；恢复过程遭遇数据库权限、连接排空超时、catalog 状态异常时的 fail-closed 与重试幂等性。不得因六阶段测试通过而将全部 PostgreSQL crash recovery 风险关闭。
 - WebSocket 代码复核确认当前浏览器连接有 128 连接准入上限、独立 read/write 全局 RPC slot（24/8）、每连接 read permit（4）、有界 RPC/event 队列、90 秒读超时与 Ping/Pong、5 秒写超时；这些限制可界定并发资源上限，但永久忽略 context 的 handler 仍可能占用有限全局 slot，真实网络长时间 soak 与代理链路验收仍未完成。当前 worker 的 handler 结束等待和断连资源回收还需针对“永不返回 handler”补充定向测试，不能把普通 context-aware DB cancellation 测试扩大解释为所有下游操作都可取消。
 - 本轮仅审计与纠正台帐，没有更改产品代码。PR #691 继续 Draft/open，不合并、不部署。
+
+
+### 批量整改批次 38（2026-12-28，永久阻塞 WebSocket handler 资源隔离与 PostgreSQL rollback_started 崩溃注入）
+
+- WebSocket 定向测试新增 TestBrowserRPCNeverReturningHandlersStayBoundedAndDisconnectConverges：以两个忽略 context、等待显式释放的 handler 填满测试用全局 read slot，验证其占用严格受 slot 容量限制；连接取消后 RPC dispatcher 和连接自有后台循环退出，连接清理等待不会被 handler 的完成状态绑定；排队请求不会在断连后启动；读池饱和时另一客户端仍可使用独立 write slot；释放测试 handler 后 read slot 可恢复，另一客户端的待读请求可继续执行。
+- 该测试明确验证的是有限资源隔离，不是强制终止 goroutine。Go 无法安全杀死忽略 context 的 handler；这类 handler 在真正返回前仍占用其 read slot，这是防止无界 goroutine 扩张的必要代价。真实浏览器网络 soak、Nginx 反向代理链路和生产 handler 行为仍需独立验收。
+- PostgreSQL 17 子进程崩溃矩阵新增 rollback_started：子进程先完成候选库提升并持久化 candidate_promoted，随后只持久化 rollback_started 就执行 os.Exit(73)，确保恢复测试覆盖“回滚意图已落盘、补偿 SQL 尚未开始”的真实进程中断边界。父进程复用现有 catalog/journal 恢复断言，检查原库恢复为 target、被拒绝候选库保留在 candidate 名称、journal 清理及数据标记正确。
+- 本批只新增定向测试，没有改变生产 WebSocket 或 PostgreSQL 恢复逻辑。上述测试修改已提交到 dev，仍需以最新 HEAD 运行 Go 定向测试、PostgreSQL 17 integration、Race 和完整 PR CI；在 CI 通过前不将其标为验证完成。
+- 回滚补偿 SQL 每一步失败、维护账号权限不足、连接排空超时和 Catalog 查询异常的故障注入矩阵仍未关闭；需继续按 fail-closed、journal 保留、重试幂等与不丢失原库数据逐项补齐。
+- 管理后台真实慢加载测量仍未执行：当前 Admin Browser artifact 是本地静态 UI + mock API/WS，只能作为前端布局/交互基线。真实登录 Staging 的 Navigation/Network waterfall、API payload/latency、WebSocket 心跳与慢 RPC、PostgreSQL SQL/连接池等待、Nginx upstream timing 尚需可访问的 Staging 地址与测试账号/授权；在获得这些条件前不据此修改性能代码，也不宣称生产性能验收完成。
+- PR #691 继续 Draft/open，不合并、不部署、不发布。
