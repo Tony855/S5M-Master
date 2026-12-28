@@ -337,6 +337,12 @@ assert not attribute_parser.duplicates, (
     f"duplicate HTML/Vue attributes found: {attribute_parser.duplicates[:10]}"
 )
 
+# Secondary text tokens must satisfy WCAG AA for normal-size text on both theme surface families.
+assert "--theme-sub:#657287" in theme_css
+assert "--theme-sub:#9aa9bd" in theme_css
+assert "--theme-sub:#657168" in theme_css
+assert "--theme-sub:#5a748a" in theme_css
+
 # Source-routing helper copy must use the semantic text token, never the muted surface token.
 assert ".agent-source-pool-row small{color:var(--theme-sub,var(--sub))}" in theme_css
 assert ".agent-source-routing-preview>p{color:var(--theme-sub,var(--sub));font-size:12px}" in theme_css
