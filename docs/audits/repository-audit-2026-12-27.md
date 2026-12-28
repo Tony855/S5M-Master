@@ -1746,3 +1746,11 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 扩展 Chromium 浏览器验收：在节点设备管理页对 light/dark/soft/ocean 四主题及 desktop 1440、tablet 768、mobile 390、narrow-mobile 320 四种视口，读取浏览器最终 computed color，并与同主题 `--theme-sub` 的实际计算颜色比较；这项检查验证最终级联结果，不只检查 CSS 源码。测试提交：`916be5e48096a9191f453719d340b56df5f263d5`、`5780b718efac138af85ac935b8bbd23bf6e91248`。
 - 本批 CSS 与验收代码均已提交到 `dev`；必须以本批最后的台帐提交所对应的新 HEAD 重新执行完整 PR CI。此前 `adf1bc4` 的 8/8 成功只验证上一批，不能替代本批验证。
 - 本批属于 Agent 设备管理页视觉可读性与主题 token 修复；桌面/平板/手机布局断点保持独立。真实生产后台加载慢、API/慢 SQL/WebSocket/反向代理性能仍未关闭，mock 浏览器验收不能代替生产链路性能测试。
+
+### 批量整改批次 34（2026-12-28，四主题辅助文字 WCAG AA 对比度修复）
+
+- 对四套主题的 `--theme-sub` 做实际 WCAG 对比度计算，发现 light/soft/ocean 在 surface 与 muted 背景上的普通文字对比度均低于 4.5:1（原值分别约 3.79/3.99、3.32/3.53、3.66/3.91）；dark 主题约 5.66:1，原值保留。
+- 修正 `server/web/admin-theme.css` 的三个浅色主题次级文字色：light `#657287`、soft `#657168`、ocean `#5a748a`；dark 保持 `#9aa9bd`。该调整统一改善辅助文字，不改变桌面、平板、手机布局尺寸或断点。CSS 提交：`ea22a6e23167e9f1de1713e4e6d7c4ed5463be1b`。
+- 增加静态主题 token 契约，并扩展 Chromium 验收：在每个视口与主题组合的系统概览页，读取实际 CSS 变量并计算 `--theme-sub` 对 `--theme-surface` 和 `--theme-muted` 的对比度，要求均不低于 4.5:1。测试提交：`c958a0201388c0849ed13f96d46f5f008daadfb9`、`a1aa3dd48c837deee3b667a04646137d18f55271`。
+- 当前修复尚需以本批最终台帐 HEAD 完整执行 PR CI；上一批 `3eade4d` 的 8/8 通过不构成本批验证。
+- 后端性能方向继续保留：Agent 列表接口当前实现包含 settings、registered identity、node YAML 三次顺序查询，并对响应节点逐一解析状态 JSON、计算配置 SHA-256；是否构成生产瓶颈还需真实 PostgreSQL 指标和端到端测量。不能仅凭测试库 benchmark 推断线上延迟。本轮未改变接口返回契约或查询策略。
