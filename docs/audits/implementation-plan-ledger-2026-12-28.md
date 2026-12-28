@@ -383,3 +383,31 @@
 - 已有 CI 在 PostgreSQL 17 全量与 Race 上通过；本次只更新台帐后会产生新文档 HEAD，仍需在新 HEAD 上重跑 8 项 PR CI。
 - 下一阶段优先项：建立可重复的四主题 × 桌面/平板/手机 computed-style 基线后，按组件受控整理 CSS；真实 Staging 页面耗时、生产 PostgreSQL 负载、公网反代 WebSocket soak 继续作为外部验收。
 - PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
+
+
+### 批次 73 — 管理后台多视口/多主题视觉基线与 CI 性能指标复核（2026-12-28）
+
+#### 证据来源
+- 代码与验收脚本 HEAD：`5bc36c0c81146e1b0ae24825af299d15aa961765`。
+- GitHub Actions：Admin Browser Acceptance run `52290753213`，job `Chromium admin UI smoke acceptance` completed/success；截图与诊断 artifact：`admin-browser-acceptance`（96 张 PNG + 1 份 performance-metrics.json + HTTP log）。
+- 验收脚本：`scripts/tests/admin-browser-smoke.test.js`；视口 1440×1000（desktop）、768×1024（tablet）、390×844（mobile）、320×740（narrow-mobile）；主题 light/dark/soft/ocean；页面 dashboard、proxies、instances、config、templates、system。
+
+#### 视觉与布局基线
+- 已取得完整 4 视口 × 4 主题 × 6 页面 = 96 张截图，覆盖四主题及桌面、平板、手机、窄屏手机。
+- Playwright 验收同时检查页面错误/请求失败、主题 token、重复 DOM ID、文档/Body 水平溢出、导航布局、Agent 设备操作按钮触控尺寸与列数、节点配置工具栏布局、仪表盘间距/字体、代理批量控件、主题辅助文本 WCAG AA 对比度等。
+- 代表性截图复核：桌面 light dashboard 正常呈现；320px narrow-mobile 的实例详情、代理卡片、配置页面保持单列/可滚动导航与内容容器内滚动表格，没有观察到页面级横向溢出。窄屏导航横向滚动属于脚本明确要求的设计行为，不作为缺陷。
+- 该 artifact 可作为后续 CSS 级联受控整理的视觉回归起点；它不是逐元素完整 computed-style dump，也不是生产数据密度的真实视觉验收。后续 CSS 改动必须重新生成同一矩阵并比较截图/关键 computed-style 断言。
+
+#### 浏览器合成环境性能基线（非生产延迟）
+- 指标文件明确说明：Chromium static-admin smoke，API 与 WebSocket 路由均为 mock，不是生产网络延迟测量。
+- 16 个 viewport × theme 组合的 DOMContentLoaded / load event：272–315ms，平均约 284.8ms。
+- Dashboard ready：800–856ms，平均约 817.2ms。
+- 每个组合 12 个资源；JavaScript 资源合计 1,522,735 bytes；stylesheet 资源合计 435,731 bytes。
+- 这些数据仅作为同一 runner、同一静态 fixture 的相对回归基线；不得将其解释为真实 Staging 用户的页面加载时间。真实 Staging 的 TTFB、API/WS 建连、数据量、后端耗时和浏览器设备性能仍需单独测量。
+
+#### 批次结论
+- 首次取得完整截图矩阵后，CSS 整理的前置视觉证据已具备；但目前仍没有历史版本逐像素差异或完整 computed-style 快照，因此本批不贸然重排/合并 CSS。
+- 后续可以按组件选取重复规则簇，逐个建立关键 computed-style 断言、改动后重跑 96 截图矩阵，确认没有主题/断点回归，再处理下一簇。
+- 本批没有修改生产 HTML/CSS/JS；只记录已存在的 CI artifact 与量化基线。
+- 本批对应的前一审计 HEAD `5bc36c0c81146e1b0ae24825af299d15aa961765` 的 8 项 PR workflow 均 completed/success。当前 PR 不执行发布动作；Agent image workflow 的发布/归档步骤在 PR 事件下按设计 skipped，仅执行源代码、生命周期与两种镜像验证。
+- PR #691 仍 Draft/Open、未合并；不部署、不发布、不操作真实 Agent。

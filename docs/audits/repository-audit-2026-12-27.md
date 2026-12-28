@@ -2716,3 +2716,13 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - PostgreSQL restore journal 与恢复集成测试覆盖原子 journal、安全文件验证、catalog query/scan/iteration/close 故障、补偿错误聚合、Store reopen 失败、请求取消、各持久化阶段恢复、子进程退出/重启、二次启动幂等、权限拒绝、catalog 歧义和活动连接 fail-closed。
 - 本次静态复核未发现新的确定性生产缺陷；没有为制造代码差异而修改恢复逻辑。真实磁盘/文件系统故障、生产维护连接网络中断、生产数据库高并发负载仍不能由现有 CI 代替。
 - 台帐将 Agent list loader 从当前待办中关闭，保留 CSS computed-style 基线和外部环境验收为后续事项。
+
+
+### 批次 73 — 后台视觉矩阵与合成性能基线（2026-12-28）
+
+- 复核 Admin Browser Acceptance run `52290753213` 的 artifact：96 张 PNG，覆盖 4 视口（1440×1000、768×1024、390×844、320×740）× 4 主题（light/dark/soft/ocean）× 6 页面（dashboard/proxies/instances/config/templates/system）。
+- Playwright 合同检查页面级水平溢出、重复 DOM ID、主题 token、辅助文本对比度、移动导航、Agent 设备操作按钮尺寸/布局、节点配置工具栏及仪表盘关键间距。
+- 320px 窄屏截图复核中，实例详情、代理卡片与配置页面保持单列；导航水平滚动为预期设计。截图矩阵作为后续 CSS 级联整理的视觉回归起点，但不是完整 computed-style dump，也不是生产数据密度的真实验收。
+- CI 指标明确来自静态 Chromium fixture，API/WS 均为 mock：DOMContentLoaded 272–315ms（平均 284.8ms），dashboard ready 800–856ms（平均 817.2ms）；每个组合 12 个资源，JS 1,522,735 bytes、CSS 435,731 bytes。该数据仅可用于同 runner 合成回归比较，不能代表真实 Staging 页面速度。
+- 本批没有修改生产 HTML/CSS/JS；CSS 仍需按组件逐簇整改，每簇改动后重跑 96 截图矩阵和关键 computed-style 断言。真实 Staging TTFB、API/WS 与生产数据性能仍待外部测量。
+- 对应 HEAD `5bc36c0c81146e1b0ae24825af299d15aa961765` 的 8 项 PR workflow 均 completed/success；PR 事件下 Agent image 发布/归档步骤按设计 skipped，没有执行发布。
