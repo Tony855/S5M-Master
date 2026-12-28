@@ -50,7 +50,7 @@ jobs:
           cat /tmp/s5m-admin-http.log
           exit 1
 
-      - name: Run Chromium responsive and interaction acceptance
+      - name: Run Chromium no-auth UI, responsive and interaction acceptance
         env:
           NODE_PATH: /tmp/s5m-playwright/node_modules
           PLAYWRIGHT_BROWSERS_PATH: /tmp/s5m-playwright-browsers
