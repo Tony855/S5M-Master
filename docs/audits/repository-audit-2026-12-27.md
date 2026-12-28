@@ -1828,3 +1828,12 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - `408a4616` 的浏览器验收继续失败：模板版本操作按钮 CSS 实际计算高度为 42px，测试仍错误地要求恰好 38px。该项在四主题 × 390/320px 全部复现。测试改为验证触控高度至少 40px，不降低 CSS 实际高度。
 - 同一 SHA 的 Mihomo DNS Core 集成工作流在下载固定版本 Mihomo 与 geosite 数据后立即以退出码 1 结束，日志没有 Go 测试输出。集成脚本使用 `sha256sum --check --status` 静默校验，因此当前证据指向下载资产摘要校验阶段，但尚未确认具体是哪一个固定摘要不匹配。将校验输出改为可见模式，以便下一轮 CI 明确显示实际失败文件与摘要；在取得可信上游校验值前，不擅自更新固定 SHA，也不绕过完整性校验。
 - 需要在最新 HEAD 重跑浏览器与 DNS 集成 CI；只有浏览器布局和 DNS 完整性/真实 Mihomo 行为均通过，才可将这两项标为完成。
+
+
+### 批量整改补充（2026-12-28，Mihomo DNS geosite 摘要过期根因确认与修复）
+
+- 对最新 SHA `9b9dead4f023ba4a27a68945c84aa4cffa0471c2` 的 DNS CI 失败日志逐行核对：Mihomo v1.19.35 压缩包下载及固定 SHA256 校验通过（日志显示 `mihomo.gz: OK`）；geosite.dat 下载成功后，脚本立即退出，Go 集成测试尚未启动。
+- 复核 `scripts/tests/mihomo-dns-core-integration.sh` 发现 geosite 校验仍使用固定旧值 `1539862b...` 且带 `--status` 静默模式。GitHub Release API 当前 `latest` 资产元数据显示 geosite.dat SHA256 为 `a483b587fb5662dbe383b0c96af7284e43992bc6d2aefff322e4005993bb51bc`，证明固定摘要已过期；这不是 Mihomo DNS 行为测试失败。
+- 修复方案：下载与当前 geosite.dat 同一 Release 发布的 `geosite.dat.sha256sum`，在临时目录内用 `sha256sum --check` 校验，保留清晰的 OK/mismatch 输出；不移除校验、不硬编码每日变化的摘要。该方式验证资产与上游配套 checksum 一致，但 checksum 与数据来自同一发布源，不等同于独立签名验证。
+- 修复代码和本台帐已在本批提交；必须以新 HEAD 重跑 DNS 集成测试，并确认真实 Mihomo DNS Go 测试实际执行且通过。此前 DNS CI 失败记录保留，不回写为成功。
+- 同一 HEAD 的其他 CI：浏览器验收、文档、源码归档、Agent 镜像、安装器和多架构镜像已通过；S5M-Server PostgreSQL 17 tests/vet/build job 已通过，仍需确认 workflow run 最终状态。PR #691 继续 Draft/open，不合并、不部署。

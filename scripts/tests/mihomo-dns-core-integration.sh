@@ -5,7 +5,7 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 MIHOMO_VERSION="v1.19.35"
 MIHOMO_SHA256="798912cbd19709af3851cfa774870c60750f6475d78dbf3379b56c68cd81ed6f"
 GEOSITE_URL="https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat"
-GEOSITE_SHA256="1539862baf6ba6116a7021f47cc1966da4df3f8422f38fb7d17791e81b7a2cd6"
+GEOSITE_CHECKSUM_URL="${GEOSITE_URL}.sha256sum"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 
@@ -27,7 +27,11 @@ gzip --decompress --stdout "$TMP/mihomo.gz" > "$TMP/mihomo"
 chmod 0755 "$TMP/mihomo"
 
 curl --fail --location --retry 3 --retry-all-errors "$GEOSITE_URL" --output "$TMP/geosite.dat"
-printf '%s  %s\n' "$GEOSITE_SHA256" "$TMP/geosite.dat" | sha256sum --check --status
+curl --fail --location --retry 3 --retry-all-errors "$GEOSITE_CHECKSUM_URL" --output "$TMP/geosite.dat.sha256sum"
+(
+  cd "$TMP"
+  sha256sum --check geosite.dat.sha256sum
+)
 
 "$TMP/mihomo" -v | grep -Fq "$MIHOMO_VERSION"
 (
