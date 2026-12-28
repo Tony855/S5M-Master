@@ -21,14 +21,46 @@ const pages = [
   { key: 'system', title: '系统运维', rpc: ['system.logs.get', 'settings.get'] }
 ];
 
+const fixtureMachineCode = 'A1B2C3D4E5F60708';
+const fixtureNowSeconds = () => Math.floor(Date.now() / 1000);
+
 function rpcData(type) {
   switch (type) {
     case 'monitor.overview.get':
-      return { server_time: Math.floor(Date.now() / 1000), remote_nodes: [], remote_node_total: 0 };
-    case 'agents.list.get':
-      return {};
+      return { server_time: fixtureNowSeconds(), remote_nodes: [], remote_node_total: 0 };
+    case 'agents.list.get': {
+      const now = fixtureNowSeconds();
+      return {
+        [fixtureMachineCode]: {
+          remark: '浏览器验收设备',
+          authorized: true,
+          token_configured: true,
+          last_seen: now,
+          server_time: now,
+          _enabled: true,
+          status: {
+            received_at: now,
+            hostname: 'acceptance-agent',
+            os: 'linux',
+            arch: 'amd64',
+            runtime_platform: 'linux_container',
+            tun_supported: true,
+            mihomo_process_running: true,
+            mihomo_api_healthy: true,
+            mihomo_version: '1.19.0',
+            _available: true,
+            _control_supported: true,
+            _running: true,
+            _enabled: true
+          }
+        }
+      };
+    }
     case 'proxies.list.get':
-      return [];
+      return [
+        { id: 101, name: '验收代理 A', type: 'socks5', server: '192.0.2.10', port: 1080, enabled: true, machine_codes: [fixtureMachineCode] },
+        { id: 102, name: '验收代理 B', type: 'http', server: '192.0.2.11', port: 8080, enabled: true, machine_codes: [fixtureMachineCode] }
+      ];
     case 'settings.get':
       return { bootstrap_dns: '', mihomo_dns_nameservers: '' };
     case 'system.logs.get':
@@ -246,6 +278,37 @@ function rpcData(type) {
               themeSurface: getComputedStyle(document.documentElement).getPropertyValue('--theme-surface').trim(),
               stylesheets: Array.from(document.styleSheets).map(sheet => sheet.href).filter(Boolean)
             }));
+            if (item.key === 'instances') {
+              const detailActions = await page.locator('.agent-detail-actions').evaluate(root => {
+                const style = getComputedStyle(root);
+                return {
+                  display: style.display,
+                  columns: style.gridTemplateColumns,
+                  buttons: Array.from(root.querySelectorAll(':scope > .el-button')).map(button => {
+                    const box = button.getBoundingClientRect();
+                    return { width: box.width, height: box.height, text: button.innerText.trim() };
+                  })
+                };
+              });
+              assert.ok(detailActions.buttons.length >= 5,
+                viewport.name + '/' + theme + ': fixture Agent detail must render real device action buttons');
+              if (viewport.width <= 600) {
+                assert.equal(detailActions.display, 'grid',
+                  viewport.name + '/' + theme + ': mobile device actions must use grid alignment');
+                const expectedColumns = viewport.width <= 380 ? 1 : 2;
+                assert.equal(detailActions.columns.split(' ').length, expectedColumns,
+                  viewport.name + '/' + theme + ': device action column count must match the mobile breakpoint');
+                const widths = detailActions.buttons.map(button => button.width);
+                assert.ok(widths.every(width => width > 0 && Math.abs(width - widths[0]) <= 1),
+                  viewport.name + '/' + theme + ': device action buttons must have equal widths');
+                assert.ok(detailActions.buttons.every(button => button.height >= 42),
+                  viewport.name + '/' + theme + ': device action buttons must have at least 42px touch height');
+              } else {
+                assert.equal(detailActions.display, 'flex',
+                  viewport.name + '/' + theme + ': desktop/tablet device actions must retain horizontal flex layout');
+              }
+            }
+
             if (item.key === 'dashboard') {
               const contrast = await page.evaluate(() => {
                 const root = getComputedStyle(document.documentElement);
@@ -466,13 +529,19 @@ function rpcData(type) {
                 root.remove();
                 return result;
               });
-              if (viewport.width <= 760) {
-                assert.equal(bulkControlsLayout.display, 'flex', viewport.name + '/' + theme + ': mobile proxy bulk controls must retain flex container for vertical stacking');
-                assert.equal(bulkControlsLayout.direction, 'column', viewport.name + '/' + theme + ': mobile proxy bulk controls must stack vertically');
+              if (viewport.width <= 600) {
+                assert.equal(bulkControlsLayout.display, 'grid', viewport.name + '/' + theme + ': mobile proxy bulk controls must use the aligned grid');
                 assert.equal(bulkControlsLayout.selectMinWidth, '0px', viewport.name + '/' + theme + ': mobile bulk Agent selector must release desktop minimum width');
-                for (const [label, width] of [['hint', bulkControlsLayout.hintWidth], ['selector', bulkControlsLayout.selectWidth], ['assign', bulkControlsLayout.assignWidth], ['clear', bulkControlsLayout.clearWidth]]) {
+                const expectedButtonWidth = viewport.width <= 380
+                  ? bulkControlsLayout.contentWidth
+                  : (bulkControlsLayout.contentWidth - 8) / 2;
+                for (const [label, width] of [['hint', bulkControlsLayout.hintWidth], ['selector', bulkControlsLayout.selectWidth]]) {
                   assert.ok(width > 0 && Math.abs(width - bulkControlsLayout.contentWidth) <= 1,
-                    viewport.name + '/' + theme + ': mobile proxy bulk ' + label + ' must fill its own row');
+                    viewport.name + '/' + theme + ': mobile proxy bulk ' + label + ' must span the full row');
+                }
+                for (const [label, width] of [['assign', bulkControlsLayout.assignWidth], ['clear', bulkControlsLayout.clearWidth]]) {
+                  assert.ok(width > 0 && Math.abs(width - expectedButtonWidth) <= 1,
+                    viewport.name + '/' + theme + ': mobile proxy bulk ' + label + ' must align to the ' + (viewport.width <= 380 ? 'single-column' : 'two-column') + ' grid');
                 }
               } else {
                 assert.equal(bulkControlsLayout.display, 'flex', viewport.name + '/' + theme + ': desktop proxy bulk controls must remain horizontal flex');
@@ -492,8 +561,47 @@ function rpcData(type) {
                 viewport.name + '/' + theme + ': proxy group filters must retain 40px touch targets after theme styles load');
               assert.ok(groupTabLayout.height >= 40,
                 viewport.name + '/' + theme + ': proxy group filter rendered height must be at least 40px');
-              assert.equal(groupTabLayout.flexWrap, 'wrap',
-                viewport.name + '/' + theme + ': proxy group filters must wrap instead of overflowing narrow viewports');
+              if (viewport.width <= 600) {
+                assert.equal(groupTabLayout.flexWrap, 'nowrap',
+                  viewport.name + '/' + theme + ': mobile proxy group filters must remain in one horizontal scroll row');
+              } else {
+                assert.equal(groupTabLayout.flexWrap, 'wrap',
+                  viewport.name + '/' + theme + ': desktop/tablet proxy group filters must wrap when needed');
+              }
+
+              if (viewport.width <= 600) {
+                await page.locator('.proxy-mobile-card .el-checkbox').first().click();
+                const liveBulk = page.locator('.proxy-bulk-controls');
+                await liveBulk.waitFor({ state: 'visible', timeout: 3000 });
+                const liveGeometry = await liveBulk.evaluate(root => {
+                  const rect = element => {
+                    const box = element.getBoundingClientRect();
+                    return { width: box.width, height: box.height };
+                  };
+                  const buttons = Array.from(root.querySelectorAll(':scope > .el-button')).map(rect);
+                  return {
+                    hint: rect(root.querySelector(':scope > .section-hint')),
+                    selector: rect(root.querySelector(':scope > .el-select')),
+                    buttons,
+                    contentWidth: root.clientWidth - parseFloat(getComputedStyle(root).paddingLeft) - parseFloat(getComputedStyle(root).paddingRight)
+                  };
+                });
+                assert.equal(liveGeometry.buttons.length, 3,
+                  viewport.name + '/' + theme + ': real selected-proxy bulk actions must render all three buttons');
+                assert.ok(Math.abs(liveGeometry.hint.width - liveGeometry.contentWidth) <= 1,
+                  viewport.name + '/' + theme + ': live bulk selection summary must align to the content edges');
+                assert.ok(Math.abs(liveGeometry.selector.width - liveGeometry.contentWidth) <= 1,
+                  viewport.name + '/' + theme + ': live bulk Agent selector must align to the content edges');
+                const expectedLiveButtonWidth = viewport.width <= 380
+                  ? liveGeometry.contentWidth
+                  : (liveGeometry.contentWidth - 16) / 2;
+                for (const [index, button] of liveGeometry.buttons.entries()) {
+                  assert.ok(Math.abs(button.width - expectedLiveButtonWidth) <= 1,
+                    viewport.name + '/' + theme + ': live bulk action ' + index + ' has inconsistent width');
+                  assert.ok(button.height >= 42,
+                    viewport.name + '/' + theme + ': live bulk action ' + index + ' must have at least 42px touch height');
+                }
+              }
 
               const proxyCardLayout = await page.evaluate(() => {
                 const card = document.createElement('div');
