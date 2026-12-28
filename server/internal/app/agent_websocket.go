@@ -180,6 +180,10 @@ func (a *App) revokeBrowserEventSessionsExcept(username string, except *browserE
 	a.browserWSMu.Unlock()
 
 	for _, client := range clients {
+		// Cancel queued and in-flight RPC contexts before closing the transport.
+		if client.cancel != nil {
+			client.cancel()
+		}
 		client.mu.Lock()
 		_ = client.conn.WriteControl(
 			websocket.CloseMessage,
