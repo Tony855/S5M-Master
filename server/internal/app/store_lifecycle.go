@@ -118,12 +118,14 @@ func (a *App) closeActiveWebSockets(reason string) {
 // CloseWebSockets terminates hijacked WebSocket connections before HTTP shutdown.
 // net/http does not include hijacked connections in Server.Shutdown.
 func (a *App) CloseWebSockets(reason string) {
+	a.webSocketsClosing.Store(true)
 	a.closeActiveWebSockets(reason)
 }
 
 // Close stops long-lived WebSockets, waits for active Store users, and closes
 // the PostgreSQL pool. It is intended for process shutdown after HTTP Shutdown.
 func (a *App) Close() error {
+	a.webSocketsClosing.Store(true)
 	a.closeActiveWebSockets("Master is shutting down")
 	a.storeAccessMu.Lock()
 	defer a.storeAccessMu.Unlock()
