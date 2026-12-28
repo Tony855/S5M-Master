@@ -337,6 +337,12 @@ assert not attribute_parser.duplicates, (
     f"duplicate HTML/Vue attributes found: {attribute_parser.duplicates[:10]}"
 )
 
+# Source-routing helper copy must use the semantic text token, never the muted surface token.
+assert ".agent-source-pool-row small{color:var(--theme-sub,var(--sub))}" in theme_css
+assert ".agent-source-routing-preview>p{color:var(--theme-sub,var(--sub));font-size:12px}" in theme_css
+assert ".agent-source-pool-row small{color:var(--theme-muted" not in theme_css
+assert ".agent-source-routing-preview>p{color:var(--theme-muted" not in theme_css
+
 print("Admin UI stylesheet contract: PASS")
 
 
