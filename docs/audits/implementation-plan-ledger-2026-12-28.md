@@ -1065,3 +1065,13 @@
 - 新增历史台帐记录提交 ae20127fd49365cefd7016992b407d73dd8e5814。该文档提交使 3997eb30 对应的 CI 运行被新 head 取代并取消；不能将取消运行作为验证结果。
 - 当前批次 99 代码变更已完成，验收尚未完成。必须在最新最终 SHA 上重新运行完整 8 项 PR workflow；特别读取 Browser Acceptance 新诊断输出，若仍失败则按实际 optionDetails 修正 selector/渲染契约，禁止仅放宽断言。
 - PR #691 保持 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 99 根因扩展：浏览器原生 HTML parser 对 Vue 自闭合组件的误解析（2026-12-29）
+
+- 最新 Browser Acceptance #460 仍失败；诊断输出已经证明不是五种标签文案缺失，而是实际 DOM 树结构损坏：五个 el-option 被浏览器解析为互相嵌套的 li；每个 option 的 innerText/textContent 都变成最后一个“游戏模式”。
+- 根因：server/web/index.html 是浏览器直接解析的 in-DOM Vue template。HTML parser 会忽略普通自定义元素的 self-closing flag；因此 el-option、el-input、el-switch、component、Refresh/Search/Monitor 等使用 `<tag ... />` 的写法不会按 Vue SFC 的方式自闭合，后续节点会被错误嵌套。此问题可影响表单、下拉框、图标和其后续页面 DOM，不是 CSS 或 API 缺陷。
+- 审计扫描发现 index.html 共 37 个自闭合标签：component 1、el-input 13、native input 1、Refresh 1、Search 1、el-option 16、Monitor 1、el-switch 3。native HTML input 是 void element，保持原样；其余 36 个 Vue/Element Plus 组件必须改为显式开始/结束标签。
+- 实施方案：1) 将 36 个 Vue 组件自闭合标签改为显式闭合，保持属性、顺序、slot、v-if/v-for、model 与事件完全不变；2) 增加静态 HTML-template contract test，禁止 index.html 中出现自闭合的 Vue/Element Plus 组件标签，同时允许原生 void input；3) Browser Acceptance 保留五种代理模式标签/数量/可见性/行高验收，并增加 DOM sibling/parent 结构断言，确保五个 option 为同一 select 下的五个兄弟节点；4) 保留来源路由准确 fixture 与无格式错误断言；5) 运行 Node template contract、Browser 168 状态矩阵与完整 8 项 PR workflow。
+- 保护：不改任何业务文案、选项值、API/WS 契约、状态模型或 CSS；不删减断言、不使用浏览器测试专用模板，不用测试 mock 掩盖真实模板结构。
+- PR #691 仍 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。
