@@ -180,6 +180,22 @@ function rpcData(type) {
             return;
           }
 
+          const sourceRoutingMatch = pathname.match(/^\\/api\\/v1\\/nodes\\/([^/]+)\\/source-routing$/);
+          if (sourceRoutingMatch && method === 'GET') {
+            restSeen.add('/api/v1/nodes/:code/source-routing');
+            await route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({
+                machine_code: decodeURIComponent(sourceRoutingMatch[1]),
+                revision: 0,
+                pools: [],
+                proxies: []
+              })
+            });
+            return;
+          }
+
           if (pathname === '/api/v1/mihomo/templates' && method === 'GET') {
             restSeen.add(pathname);
             await route.fulfill({
