@@ -13,6 +13,33 @@ css = CSS_PATH.read_text(encoding="utf-8")
 theme_css = THEME_CSS_PATH.read_text(encoding="utf-8")
 html = HTML_PATH.read_text(encoding="utf-8")
 
+def extract_css_blocks(source: str, prefix: str) -> list[str]:
+    """Return complete balanced CSS blocks beginning with a selector or at-rule prefix."""
+    blocks = []
+    offset = 0
+    while True:
+        start = source.find(prefix, offset)
+        if start < 0:
+            break
+        opening = source.find("{", start + len(prefix))
+        if opening < 0:
+            break
+        depth = 1
+        cursor = opening + 1
+        while cursor < len(source) and depth:
+            if source[cursor] == "{":
+                depth += 1
+            elif source[cursor] == "}":
+                depth -= 1
+            cursor += 1
+        if depth == 0:
+            blocks.append(source[opening + 1:cursor - 1])
+            offset = cursor
+        else:
+            break
+    return blocks
+
+
 # Theme tokens must have one authoritative declaration, not late overrides.
 assert len(re.findall(r"(?m)^\s*:root\s*\{", css)) == 0, "base design tokens must not be duplicated in app.css"
 assert len(re.findall(r"(?m)^\s*:root\s*\{", theme_css)) == 1, "admin-theme.css must own the single base design-token block"
@@ -62,7 +89,7 @@ assert ".aside .el-menu{display:flex;overflow-x:auto;gap:4px;padding:0 8px 8px" 
 assert "flex-flow: row nowrap;" in css and "scrollbar-width: thin;" in css, "the authoritative mobile navigation rule must retain single-row scrolling and compact scrollbar"
 
 # The late-loaded theme stylesheet must not restore a fixed desktop sidebar on phones.
-assert re.search(r"@media\(max-width:760px\)\{[^}]*\.layout\{width:100%;min-width:0;flex-direction:column\}", theme_css), "mobile theme must preserve the stacked application shell"
+assert any(re.search(r"\.layout\{width:100%;min-width:0;flex-direction:column\}", block) for block in extract_css_blocks(theme_css, "@media(max-width:760px)")), "mobile theme must preserve the stacked application shell"
 assert ".aside{width:100%!important;min-width:0;flex:0 0 auto!important" in theme_css, "mobile theme must let the sidebar span the viewport instead of retaining its desktop width"
 assert ".main{width:100%;min-width:0;flex:1 1 auto}" in theme_css, "mobile theme must keep the main content full width"
 
