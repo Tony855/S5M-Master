@@ -392,9 +392,18 @@ function rpcData(type) {
                   textContent: item.textContent || '',
                   dataValue: item.getAttribute('data-value') || '',
                   ariaLabel: item.getAttribute('aria-label') || '',
+                  parentTag: item.parentElement?.tagName || '',
+                  parentId: item.parentElement?.id || '',
                   html: item.outerHTML.slice(0, 500)
                 })));
-                const normalizeOptionText = value => String(value || '').normalize('NFKC').replace(/\\s+/g, '');
+                const optionStructure = await optionItems.evaluateAll(items => ({
+                  count: items.length,
+                  sameParent: items.length === 5 && items.every(item => item.parentElement === items[0].parentElement),
+                  parentTag: items[0]?.parentElement?.tagName || ''
+                }));
+                assert.deepEqual(optionStructure, { count: 5, sameParent: true, parentTag: 'UL' },
+                  viewport.name + '/' + theme + ': five proxy mode options must be sibling list items; actual=' + JSON.stringify(optionDetails));
+                const normalizeOptionText = value => String(value || '').normalize('NFKC').replace(/\s+/g, '');
                 const optionLabels = optionDetails.map(item => normalizeOptionText(item.innerText || item.textContent));
                 assert.equal(optionLabels.length, 5,
                   viewport.name + '/' + theme + ': all five device proxy modes must be rendered in the dropdown; actual=' + JSON.stringify(optionDetails));
