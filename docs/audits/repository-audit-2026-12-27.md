@@ -2512,8 +2512,8 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 ### 批次 66 — 全仓库变更集重新审计与跨生命周期缺陷修复（2026-12-28）
 
 #### 审计基准与范围
-- 本轮重新审计基准：fb4d02e3fa00707426984b8ca6fc42b9d46aae8a；审计对象为 PR #691 的完整 70 个变更文件，并沿调用链复核受影响的未变更代码。
-- 变更集规模：70 files；涵盖 11 个 GitHub Actions workflow、安装器/凭据脚本、Go 后端/数据库恢复、Agent 与 Browser WebSocket、管理后台 HTML/JS/CSS、测试和文档。
+- 本轮重新审计基准：fb4d02e3fa00707426984b8ca6fc42b9d46aae8a；最终审计对象为 PR #691 的完整 71 个变更文件（含后续 loader 并发回归测试），并沿调用链复核受影响的未变更代码。
+- 变更集规模：71 files；涵盖 11 个 GitHub Actions workflow、安装器/凭据脚本、Go 后端/数据库恢复、Agent 与 Browser WebSocket、管理后台 HTML/JS/CSS、测试和文档。
 - 重点复核：server/internal/app/agent_websocket.go、store_lifecycle.go、router.go、postgres_backup.go、postgres_restore_journal.go、auth.go、handlers.go、store.go、server/main.go、scripts/lib/admin-credentials.sh、scripts/lib/go-toolchain.sh、server/web/app.js 及抽离模块。
 - 本轮不是只复查历史问题列表；所有历史“已完成”项仍须以当前 HEAD CI 复核，未发现回归时不重复实施。
 
@@ -2555,31 +2555,34 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - PostgreSQL restore：journal 原子写入与 fsync、启动前 Catalog 校验、advisory lock、活动连接 fail-closed、owner 校验、未知 catalog 状态保留数据库、回滚错误汇总及安全状态合并均有实现；批次 53 的 query/scan/iteration/close fault injection 不重复实现。
 - Dashboard snapshot SQL：只读取 overview 所需 settings 和 registered identities；agent_machine_ 的 LIKE 下划线采用显式 ESCAPE，关联 machine code 从正确偏移提取；监控字段由 BuildRemoteNode 消费。
 - Admin UI：已复核 HTML 静态属性唯一性、Vue 绑定保留、app.css/admin-theme.css 的分层职责、主题和断点覆盖；现有 style contract 与 Browser Acceptance 继续作为自动验证，不以 selector 数量机械判断重复。
-- Loader：Agent list 的 revision/queued refresh、proxy mode active/queued/generation、template loader promise/generation/dirty draft 保护已复核；本轮未发现足以支持扩大重构的确定性新缺陷，批次 60/61 仍需按计划补齐针对性 deferred-promise 测试。
+- Loader：已复核 Agent list revision/queued refresh、proxy mode active/queued/generation、template loader promise/generation/dirty draft 保护。批次 60/61 新增 deferred-promise 测试覆盖 proxy mode 去重/排队/失败清理，以及 Mihomo template 单飞/queued refresh/草稿保留/平台节点过滤；Agent list loader 自身仍缺少同等 deferred-promise 回归测试，列为后续补项。
 - 安装器 Go toolchain：固定版本与 amd64/arm64 SHA-256、marker/version 校验、GOTOOLCHAIN=local、失败回滚测试已有覆盖。
 - 工作流：仓库当前共有 11 个 workflow，其中 8 个 PR 验证工作流；另外有 Server image 发布、Server source release 和真实 Staging 登录/改密工作流。10 个 workflow 使用 cancel-in-progress: true；admin-real-login-acceptance.yml 保持 false 是有意安全例外，因为它会真实轮换 Staging 管理员密码，取消中途执行可能留下已变更但未完成验证的凭据状态。该手动流程未在本轮触发。
-- 数据库名称边界：restore 临时库/保留库名称由目标库名拼接固定前缀和 16 位随机后缀；PostgreSQL identifier 上限 63 bytes。当前 journal 校验限制单个名称 63 bytes，但 restore handler 尚未在创建候选库前明确校验目标库名长度；目标库名超过 31 ASCII bytes 时，辅助名称可能超过 PostgreSQL 限制，恢复会在 journal 写入前失败并清理候选库，不会进入原库重命名阶段。列为 P2：批次 63 增加明确 preflight/边界测试，不能让失败延后到恢复阶段。
+- 数据库名称边界：批次 63 已新增 validatePostgresRestoreTargetName，在维护连接、恢复锁及候选库创建前检查目标名；31-byte 边界通过，32-byte、非法字符和空名称拒绝。最长派生保留库名不会超过 PostgreSQL 63-byte identifier 限制；不截断或改写用户数据库名。
 - PR 基准状态：PR #691 当前 head branch 为 dev、base 为 main。既有用户要求是以 dev 为目标分支；但当前 head 本身也是 dev，直接将 base 改成 dev 会变成 head/base 同分支、失去 PR diff。此为分支结构冲突，不能擅自改 base、创建新 PR 或合并；保留 Draft/Open，等待用户决定是否调整 head 分支结构。
 - 外部环境阻塞：真实 Staging 后台耗时、真实生产数据库负载、公网反向代理 WebSocket soak 未执行；mock Browser Acceptance 和 CI benchmark 不替代真实环境。
 
+
 #### 最新代码与 CI 状态
-- 本批代码/测试最新候选 HEAD：1bf25c45124c71fdab4df0982e0375097cc3d373。
-- 该 SHA 已触发完整 8 项 PR workflow；当前均 queued/pending，不能提前标记成功：
-  - [S5M-Server CI](https://github.com/Tony855/S5M-Master/actions/runs/52275746496)
-  - [Installer Validation](https://github.com/Tony855/S5M-Master/actions/runs/52275746543)
-  - [Admin Browser Acceptance](https://github.com/Tony855/S5M-Master/actions/runs/52275746528)
-  - [S5M-Server Multi-Architecture Image Validation](https://github.com/Tony855/S5M-Master/actions/runs/52275746506)
-  - [Build and publish S5M-Agent image](https://github.com/Tony855/S5M-Master/actions/runs/52275746524)
-  - [Validate Mihomo DNS Core integration](https://github.com/Tony855/S5M-Master/actions/runs/52275746597)
-  - [Validate S5M-Server source archive](https://github.com/Tony855/S5M-Master/actions/runs/52275746479)
-  - [Documentation validation](https://github.com/Tony855/S5M-Master/actions/runs/52275746467)
-- 之前 SHA 的运行因后续提交被取消，不得计入最终成功数。
-- PR #691 保持 Draft/Open；不合并、不部署、不发布。
+- 最终审计/验证 HEAD：d2a7b4ba169ad96745060dc5dd3e19119d542828。
+- PR #691：552 commits、71 changed files；head branch dev，base main，Draft/Open/未合并。
+- 该 SHA 的完整 8 项 PR workflow 全部 completed/success；所有 run 的 head_sha 与本节 SHA 一致：
+  - [S5M-Server CI（PostgreSQL 17 全量、Race、govulncheck、vet、Node contracts、build）](https://github.com/Tony855/S5M-Master/actions/runs/52278100404)
+  - [Installer Validation](https://github.com/Tony855/S5M-Master/actions/runs/52278100375)
+  - [Admin Browser Acceptance](https://github.com/Tony855/S5M-Master/actions/runs/52278100390)
+  - [S5M-Server Multi-Architecture Image Validation（no push）](https://github.com/Tony855/S5M-Master/actions/runs/52278100496)
+  - [Build and validate S5M-Agent image（PR build only）](https://github.com/Tony855/S5M-Master/actions/runs/52278100383)
+  - [Validate Mihomo DNS Core integration](https://github.com/Tony855/S5M-Master/actions/runs/52278100423)
+  - [Validate S5M-Server source archive](https://github.com/Tony855/S5M-Master/actions/runs/52278100360)
+  - [Documentation validation](https://github.com/Tony855/S5M-Master/actions/runs/52278100615)
+- S5M-Agent workflow 的 release/publish/promote steps 在 PR 事件中按条件 skipped；没有发布镜像或创建 Release。
+- 早期 SHA 的 cancelled runs 均不计入本次通过数；最终 8 项以 d2a7 SHA 结果为准。
 
 #### 本批结论
-- 66-A、66-B、66-C 已完成代码与测试实施，等待最新 HEAD CI 验证。
-- 本轮完整变更集审计已发现并修正三个确定问题族；不把“CI pending”写成“已通过”。
-- 批次 60–65 的剩余审计和外部环境验证继续按统一执行计划推进。
+- 66-A 至 66-E 均已完成代码与回归测试实施；最终 HEAD d2a7 的完整 8 项 PR CI 全部成功。
+- 批次 60/61 已增加 proxy mode 与 Mihomo template deferred-promise 测试；Agent list loader 的同类测试及批次 62 页面加载链路审计仍列为后续工作。
+- 批次 63 数据库标识符 preflight 已实施并通过最新全量测试。
+- 批次 64 的静态 UI/主题契约与 Browser Acceptance 已通过；真实 Staging 页面性能仍为外部环境阻塞。
 
 
 ### 批次 63 实施记录（2026-12-28，PostgreSQL 恢复数据库标识符预检）
@@ -2606,3 +2609,30 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - follow-up 加载保留 profile、versions、nodes 三类必要并行请求；测试明确验证并行端点集合，避免把合理并行误判为重复。
 - 验证同一模板的未保存本地草稿不被刷新覆盖，但服务器已保存草稿、版本、节点列表仍同步；平台范围变化会清理不符合范围的已选设备。
 - 本测试仅验证加载器现有保护行为，不改变生产模板请求和编辑语义。
+
+
+### 批次 66 最终复核补充（2026-12-28）
+
+#### 新确认问题 66-D：Browser ticket 在 Store lease 等待期间过期仍可能被接受
+- 根因：ticket 初始检查使用 Store lease 获取前捕获的时间；restore/close writer 可能使握手等待，ticket 在等待期间过期，但原流程没有在 Upgrade 前重新校验。
+- 修复：在完成 Store lease、用户/AuthVersion 核验及连接 slot 获取后，紧邻 WebSocket Upgrade 再次使用当前时间检查 ExpiresAt；过期则释放 slot、session mutex 与 Store lease，并返回 401。
+- 新增测试：TestBrowserWebSocketRejectsTicketThatExpiresWhileWaitingForStoreLease。
+- 关键提交：f35ccf048bc49d55787061eb8a85f9ca565ab3d7、285ac5f9e26e463584866dbd3239be0cf81c09f4、9910ee49c376e1765413b909d01dd0debdd57113。
+
+#### 新确认问题 66-E：密码轮换与 Browser ticket 握手注册存在会话撤销竞态
+- 根因：握手可能先读取旧 AuthVersion，随后密码轮换完成并扫描当前连接注册表；如果握手在扫描之后才注册，旧凭据会建立一个漏过撤销快照的实时会话。
+- 修复：新增 browserWSSessionMu，串行化 ticket 用户/AuthVersion 核验、Upgrade 与 client registry 插入，并与密码轮换的 session revoke、restore/shutdown close snapshot 共用同一 admission mutex；browserWSMu 仅保护活动 client map，避免长时间阻塞事件广播。
+- 密码轮换撤销时先 cancel browser client context，再关闭 socket，使 queued/in-flight RPC 尽快收到取消；实际 handler 仍持有独立 Store lease，直到真实退出。
+- 新增测试：TestBrowserWebSocketSessionRevocationCannotMissConcurrentHandshake、TestBrowserSessionRevocationCancelsRPCContextBeforeSocketClose。
+- 关键提交：0e756c23178ede019b214eb53cb866f898f771ee、698a5a62375f09fc409779c42ed067bbaa55a9f4、9f38ccafe556e4fd236450a33c4989ffa875375b、f4036bc70d688ca0b9dc02a2c6e2db1ad8b6940f、bb5022b61e15db24f268be4134ed7813062d42e9、0c9b4f661fa5b89783015189bf0e34153b67cd97、64a9d4902d47ed06c7b5c23687e3836b5244121b。
+
+#### 批次 60/61 与 63 的最新实施核对
+- 批次 60/61：新增 scripts/tests/admin-loader-concurrency.test.js，使用 deferred promises 执行 app.js 真实 loader；覆盖 proxy mode 重复/重叠批次、queued 状态、失败清理，以及 Mihomo template 单飞刷新、queued follow-up、profile/versions/nodes 并行、未保存草稿保护和 platform scope 节点过滤。提交：6e572758a429ef4d98512ea41c48f21e8342c070、d2a7b4ba169ad96745060dc5dd3e19119d542828。
+- 批次 63：restore target database name preflight 与 31/32-byte 边界测试已实施。提交：32031daf86d069567173cacbf58db0441960571b。
+- Agent list loader 的 deferred-promise 状态机测试仍未补齐；不得将 proxy/template 两类测试扩大表述为全部页面 loader 覆盖。
+
+#### 最终验收
+- 最终 HEAD d2a7b4ba169ad96745060dc5dd3e19119d542828 的 8 项 PR workflow 全部成功，链接见上一节。
+- PR #691 继续 Draft/Open；不合并、不部署、不发布。
+- 真实 Staging 页面加载耗时、真实生产数据库负载、公网反向代理 WebSocket soak 和真实登录改密 workflow 均未执行；这些仍是外部环境验收，不得标记 CI 通过。
+- PR head=dev、base=main 与既有“base 应为 dev”的要求存在结构冲突；由于 head/base 同为 dev 会使 PR diff 消失，本轮未擅自改 base、创建新 PR 或合并。

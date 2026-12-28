@@ -223,12 +223,16 @@
 
 ## 6. 当前状态
 
-- 批次 55–58：实施与测试契约修正已记录；不重复实施，回归以最新 SHA CI 为准。
-- 批次 66：完整 70 文件变更集重新审计，发现并实施 Browser RPC Store lease、Agent WS restore/shutdown 注册竞态、管理员密码 argv 泄露三组修复；等待最新 SHA 完整 8 项 CI。
-- 批次 59：初步审计已完成，详细方案已记录，待按本台帐实施。
-- 批次 60–65：方案级审计规划已记录；实施前须复核当时源码，源码变化则先更新审计。
-- 真实 Staging 性能、公网反向代理 WebSocket soak、真实生产数据库负载：外部环境阻塞，未验证。
-- PR #691：Draft/open/not merged；不合并、不部署、不发布。
+- 批次 55–58：历史实施与契约修正已记录；不重复实施，最终回归以 d2a7 HEAD 的 8 项 CI 为准。
+- 批次 59：Browser/Agent WebSocket 与 PostgreSQL Store 生命周期问题已修复；包括 RPC scoped Store lease、Agent Upgrade restore/shutdown 注册竞态、Browser ticket 过期复核及密码轮换会话撤销竞态。最终 CI 通过。
+- 批次 60/61：proxy mode 与 Mihomo template loader 已增加 deferred-promise 并发/迟到响应/草稿保护测试并纳入 Installer Validation；Agent list loader 自身仍缺同类 deferred-promise 测试，列为部分完成。
+- 批次 62：管理后台页面加载链路、重复请求和真实性能预算的完整审计仍待执行；不能以 loader 单测或 CI benchmark 替代 Staging 实测。
+- 批次 63：PostgreSQL restore target name preflight 与 31/32-byte 边界测试已实施；最新 PostgreSQL 17 全量与 Race 通过。
+- 批次 64：HTML/CSS、主题和断点静态契约已审查；Admin Browser Acceptance 通过。真实 Staging 页面耗时仍为外部环境阻塞。
+- 批次 65：最终 8 项 PR workflow 在同一 HEAD d2a7b4ba169ad96745060dc5dd3e19119d542828 全部成功。
+- 批次 66：71 文件变更集完整复审，66-A 至 66-E 已实施并通过最终 CI。
+- PR #691：Draft/open/not merged；不合并、不部署、不发布。当前 head=dev、base=main 与既有 base=dev 要求冲突，保留待用户决策。
+- 外部环境阻塞：真实 Staging 后台耗时、真实生产数据库负载、公网反向代理 WebSocket soak、真实登录改密 workflow 未执行。
 
 ## 7. 台帐变更规则
 
@@ -239,15 +243,15 @@
 
 ### 8.1 审计基线
 - 重新审计起点：fb4d02e3fa00707426984b8ca6fc42b9d46aae8a。
-- PR #691：70 个变更文件；本轮覆盖所有变更域并追踪受影响的调用链，不仅按历史台帐复核。
+- 最终 PR #691 变更集：71 个文件、552 commits；本轮覆盖所有变更域并追踪受影响的未变更调用链。
 - 涉及：11 个 workflows、安装器和凭据脚本、Go 后端、PostgreSQL restore journal、Agent/Browser WebSocket、管理后台 HTML/JS/CSS、测试和文档。
-- 实施代码候选 SHA：1bf25c45124c71fdab4df0982e0375097cc3d373；审计台帐追加提交：051e09541f3669dd6447ac30a73c15f73c8c888c。随后更新本计划会产生新 HEAD，必须以最终最新 SHA 重新核验 8 项 CI。
+- 最终代码与审计基准 SHA：d2a7b4ba169ad96745060dc5dd3e19119d542828；该 SHA 的完整 8 项 PR workflow 全部成功。更新本计划/审计台帐后会产生新 HEAD，必须对新的最终文档 HEAD 再核验 8 项 CI。
 
 ### 8.2 已确认并已实施的问题
 1. Browser WebSocket 外层 Store gate 生命周期与并发 RPC handler 生命周期脱节。改为短握手 lease + 每个 RPC 独立 Store RLock；restore/Close 等待真实 Store 使用者释放 lease。新增 Browser RPC lease disconnect 测试和 WebSocket 不持有全生命周期 Store lock 测试。
 2. Agent WebSocket Upgrade 与 restore/shutdown session snapshot 存在注册竞态。pending registry 注册后再次检查 restore/shutdown admission；CloseWebSockets/Close 先关闭 websocket admission，再关闭现存连接；Browser handshake/RPC admission 也检查 shutdown 标志。新增 restore 和 shutdown 注册竞态测试。
 3. 初始管理员密码曾作为 Python argv 参数传递。改为 stdin pipe；凭据测试增加 argv canary。
-4. 以上三组代码已实施，但当前尚未取得最终最新 HEAD 的完整 CI 成功结果；不得提前标记验收通过。
+4. 以上三组问题已实施；另补充 66-D ticket 过期复核和 66-E 密码轮换/会话撤销竞态修复。最终 HEAD 的 8 项 PR workflow 全部成功。
 
 ### 8.3 复核通过的审计域
 - 首次管理员改密只针对新初始化管理员；存量用户默认字段为 false。
@@ -257,16 +261,26 @@
 - Dashboard snapshot SQL 的设置键范围、LIKE ESCAPE、machine-code 提取和 monitoring projection。
 - Admin HTML 属性、Vue 绑定、CSS 分层/主题/断点覆盖；loader 的 revision、generation、dirty draft 与排队刷新边界。
 - 固定 Go 工具链版本与 checksum、安装器 credential bootstrap/upgrade safety。
-- 未发现依据足以对已完成的 Agent snapshot、RPC manager、CSS 批次或模板 loader 进行机械重构；批次 60/61 继续补齐专门的并发/迟到响应测试。
+- 未发现依据足以对已完成的 Agent snapshot、RPC manager 或 CSS 批次进行机械重构。批次 60/61 已补 proxy mode 与 template loader 的 deferred-promise 测试；Agent list loader 仍需独立测试。
 
 ### 8.4 新增待办与安全例外
-- P2：PostgreSQL restore 的临时/保留数据库名称附加固定前缀和 16 位随机后缀；PostgreSQL identifier 上限为 63 bytes。目标数据库名超过 31 ASCII bytes 时，辅助名称可能超过限制，恢复会在 journal 持久化前失败并清理候选库，不会重命名原库。批次 63 增加明确 preflight 与边界测试。
+- PostgreSQL restore 数据库名称边界已由批次 63 关闭：恢复入口在连接维护数据库和创建候选库前执行 target-name preflight；31-byte 接受、32-byte/非法/空名称拒绝，辅助 identifier 不会超出 PostgreSQL 63-byte 上限。
 - Workflow 当前总数 11；8 个 PR workflow 是最终 CI 门禁。10 个 workflow 使用 cancel-in-progress=true。真实 Staging 登录/改密 workflow 是有意例外：cancel-in-progress=false，避免中途取消破坏性密码轮换。该 workflow 未触发。
 - PR base 冲突：当前 PR head=dev、base=main；既有目标要求 base=dev，但 head/base 相同会使 PR diff 消失。不得自动调整，列为需单独决策的分支结构问题。
 - 真实 Staging 页面耗时、生产数据库负载、公网反代 WebSocket soak 未执行，继续标记外部环境阻塞。
 
 ### 8.5 批次 66 验收
-- 目标测试：Browser RPC Store lease disconnect、Browser WS scoped Store lease、Agent WS restore/shutdown registration race、installer admin credential argv canary。
-- 必须由同一个最新 dev HEAD 的完整 8 项 PR workflow 全部成功。
-- 旧 SHA 取消的 run 不计入通过数。
+- 最终 HEAD：d2a7b4ba169ad96745060dc5dd3e19119d542828。
+- 同一 SHA 的完整 8 项 PR workflow 全部 completed/success：
+  - [S5M-Server CI（PostgreSQL 17 全量、Race、govulncheck、vet、Node contracts、build）](https://github.com/Tony855/S5M-Master/actions/runs/52278100404)
+  - [Installer Validation](https://github.com/Tony855/S5M-Master/actions/runs/52278100375)
+  - [Admin Browser Acceptance](https://github.com/Tony855/S5M-Master/actions/runs/52278100390)
+  - [S5M-Server Multi-Architecture Image Validation](https://github.com/Tony855/S5M-Master/actions/runs/52278100496)
+  - [Build and validate S5M-Agent image](https://github.com/Tony855/S5M-Master/actions/runs/52278100383)
+  - [Validate Mihomo DNS Core integration](https://github.com/Tony855/S5M-Master/actions/runs/52278100423)
+  - [Validate S5M-Server source archive](https://github.com/Tony855/S5M-Master/actions/runs/52278100360)
+  - [Documentation validation](https://github.com/Tony855/S5M-Master/actions/runs/52278100615)
+- Installer Validation 包含 Node admin loader deferred-promise tests、管理员凭据 argv canary、Go tests、Agent runtime、PostgreSQL runner 与 handler benchmarks。
+- S5M-Server CI 包含 PostgreSQL 17 完整测试、Go Race、govulncheck、go vet、Admin UI contract 与 S5M-Server build。
 - PR #691 保持 Draft/Open；不合并、不部署、不发布。
+- 文档更新提交会产生新 HEAD；最终还需对该文档 HEAD 运行 8 项 CI，避免只验证文档更新前的 SHA。
