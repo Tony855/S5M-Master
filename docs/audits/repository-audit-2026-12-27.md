@@ -1726,3 +1726,14 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 当前 head `ca8a05d9feb3de904e8ca49c580c48ba41debdce` 尚未完成新一轮 CI；此前 `d593e775` 的 6 项成功不等于此修复版本通过。新 CI 必须重新验证 Admin Browser Acceptance、S5M-Server CI 和 Installer Validation。
 - CI 详情链接：Admin Browser Acceptance https://github.com/Tony855/S5M-Master/actions/runs/52193445900；S5M-Server CI https://github.com/Tony855/S5M-Master/actions/runs/52193446014；Installer Validation https://github.com/Tony855/S5M-Master/actions/runs/52193446065。
 - PostgreSQL 日志中 `node_template_bindings` / `node_configs` 不存在及 rollback 注入错误出现在完整测试并发运行的隔离测试上下文；本轮 job 的 Go tests、Race、govulncheck、vet 步骤均成功，实际失败步骤是后续 admin UI contract，不将这些预期隔离/故障注入日志误报为 Go 测试失败。
+
+
+### 批量整改批次 32（2026-12-28，CSS 媒体查询结构解析与重复规则核查）
+
+- 在 `d593e775` 失败的移动端 shell 断言经第一轮修正后，`ca8a05d` 仍失败：正则表达式使用 `[^}]*`，遇到媒体块内先出现的 `.admin-avatar{...}` 就提前终止，无法跨过嵌套 CSS 规则检查后面的 `.layout`。这是第二次确认的测试解析缺陷，不是页面样式回归。
+- 修复提交 `99e3f0014d2f40c3e3568ffb778dc91bbaadd174`：在 Python 样式契约测试中新增按大括号深度提取完整 CSS 块的 `extract_css_blocks()`，在完整的 `@media(max-width:760px)` 内容中查找 `.layout` 规则。避免以脆弱正则截断嵌套媒体查询/选择器内容；原有移动端侧栏、主内容宽度、头像尺寸等断言继续保留。
+- 对当前 `app.css` 与 `admin-theme.css` 做完整 CSS 块扫描：未发现同一媒体上下文中 selector 与完整声明体完全重复的规则；未发现单个选择器块中同一属性重复声明（除 `app.css` 的移动端 `.layout` 两条连续 `min-height:100dvh; min-height:100svh`）。后者是动态视口高度兼容回退，必须保留，不能当作无效重复删除。
+- 已核查的桌面/平板/手机布局仍有明确分界：桌面导航不继承手机横向滚动；760px 以下导航单行横向滚动；代理管理桌面/平板使用表格，紧凑视口使用卡片；节点设备卡片在 980px 与 760px 断点分别切换双列和单列。已有浏览器验收覆盖 1440/768/390/320 四视口、四主题及六个管理页面，并对节点配置、代理筛选/卡片、导航、仪表盘分别执行计算样式断言。
+- `ca8a05d` 对应 CI 再次在 Installer Validation 与 S5M-Server CI 的 admin stylesheet contract 阶段失败，失败行仍为媒体块结构断言；该 head 的其余已完成检查不能代表修复后的代码通过。当前最新 head 为 `99e3f0014d2f40c3e3568ffb778dc91bbaadd174`，必须等待其新 CI 完整结束。
+- 最新验证链接：Admin Browser Acceptance https://github.com/Tony855/S5M-Master/actions/runs/52194511260；Installer Validation https://github.com/Tony855/S5M-Master/actions/runs/52194511259；S5M-Server CI https://github.com/Tony855/S5M-Master/actions/runs/52194511277；Multi-Architecture https://github.com/Tony855/S5M-Master/actions/runs/52194511264；S5M-Agent Image https://github.com/Tony855/S5M-Master/actions/runs/52194511251；Mihomo DNS Core https://github.com/Tony855/S5M-Master/actions/runs/52194511252；Source Archive https://github.com/Tony855/S5M-Master/actions/runs/52194511253；Documentation https://github.com/Tony855/S5M-Master/actions/runs/52194511254。
+- 不以“CSS 选择器出现多次”直接判定重复；按主题覆盖、组件状态、媒体断点和加载顺序核对后才删除。生产环境后台首屏慢、真实 API/SQL/WebSocket 与反向代理性能仍未解决。
