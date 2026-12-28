@@ -2590,3 +2590,12 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 新增边界测试：31 字节通过、32 字节拒绝、含连字符拒绝、空名称拒绝。保留 journal 既有 63-byte 验证及恢复 fail-closed 语义。
 - 本批只改变恢复入口的输入预检与对应单元测试；不更改 PostgreSQL 连接门禁、advisory lock、journal 阶段、数据库重命名顺序或回滚逻辑。
 - 验收要求：新 HEAD 的 S5M-Server CI PostgreSQL 17 全量与 Race、Installer Validation 及完整 8 项 PR workflow 全部成功。CI 未完成前不标记验收通过。
+
+
+### 批次 60/61 实施补充（2026-12-28，管理后台异步加载器并发回归）
+
+- 在现有代理模式批量加载器基础上增加 deferred-promise 行为测试，不改生产加载逻辑。
+- 覆盖同批重复设备去重、活动批次中重复调用合并、只将新设备加入单一 queued batch、排队期间 loading 状态保持、活动请求释放后自动执行下一批、成功后逐设备写入与清理状态。
+- 增加 malformed response 用例，验证缺失/错误设备模式不会写入状态，错误会落到对应设备，finally 必须释放 loading 和批次 admission lock。
+- 新测试加入 Installer Validation 的 path filter 与 Node 测试步骤；测试直接提取并执行 app.js 中真实 loader 函数，使用 deferred Promise 控制请求顺序，不使用 mock 复刻生产算法。
+- 验收要求：Node loader concurrency test、原有 proxy-management-state/admin page contracts、Browser Acceptance 与完整 8 项 PR CI 在最新同一 SHA 成功。
