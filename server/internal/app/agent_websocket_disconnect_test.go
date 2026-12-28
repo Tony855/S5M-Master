@@ -184,3 +184,39 @@ func TestAgentWebSocketClosesUpgradeRegisteredDuringRestore(t *testing.T) {
 	defer app.agentWSMu.Unlock()
 	t.Fatalf("restore-racing Agent session was not cleaned up: pending=%d active=%d", len(app.agentWSPending), len(app.agentWSConnections))
 }
+
+
+func TestAgentWebSocketClosesUpgradeRegisteredDuringShutdown(t *testing.T) {
+	app, _, token := websocketTestApp(t)
+	// Model a shutdown signal arriving after the router admitted the request
+	// but before the upgraded connection enters the pending-session registry.
+	app.webSocketsClosing.Store(true)
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, response, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), header)
+	if err != nil {
+		t.Fatalf("upgrade racing shutdown: response=%v err=%v", response, err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, _, err := conn.ReadMessage(); err == nil {
+		t.Fatal("Agent WebSocket remained open after shutdown admission was closed")
+	}
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		app.agentWSMu.Lock()
+		pending, active := len(app.agentWSPending), len(app.agentWSConnections)
+		app.agentWSMu.Unlock()
+		if pending == 0 && active == 0 {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	app.agentWSMu.Lock()
+	defer app.agentWSMu.Unlock()
+	t.Fatalf("shutdown-racing Agent session was not cleaned up: pending=%d active=%d", len(app.agentWSPending), len(app.agentWSConnections))
+}
