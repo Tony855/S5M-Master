@@ -222,13 +222,19 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusServiceUnavailable, "主控端正在切换 PostgreSQL 数据库，请稍后重试")
 		return
 	}
+	// Serialize ticket revalidation and registry insertion with password/session
+	// revocation. Otherwise a password change could snapshot the client registry
+	// after this lookup but before the new client is inserted.
+	a.browserWSMu.Lock()
 	u, err := a.store.UserByUsernameContext(r.Context(), issued.Username)
 	if err != nil || u == nil || !u.Enabled || u.Role != "admin" || u.AuthVersion != issued.AuthVersion || u.MustChangePassword {
+		a.browserWSMu.Unlock()
 		a.storeAccessMu.RUnlock()
 		writeErr(w, http.StatusUnauthorized, "管理员账户或实时通道授权已失效，请重新登录")
 		return
 	}
 	if !tryAcquireBrowserEventsConnectionSlot(browserEventsConnectionSlots) {
+		a.browserWSMu.Unlock()
 		a.storeAccessMu.RUnlock()
 		writeErr(w, http.StatusServiceUnavailable, "实时通道连接数已达上限，请稍后重试")
 		return
@@ -237,6 +243,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 	// user/session lookup. Revalidate immediately before upgrading the socket.
 	if !issued.ExpiresAt.After(time.Now()) {
 		<-browserEventsConnectionSlots
+		a.browserWSMu.Unlock()
 		a.storeAccessMu.RUnlock()
 		writeErr(w, http.StatusUnauthorized, "实时通道授权无效或已过期")
 		return
@@ -244,6 +251,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 	conn, err := browserEventsUpgrader.Upgrade(w, r, nil)
 	if err != nil {
 		<-browserEventsConnectionSlots
+		a.browserWSMu.Unlock()
 		a.storeAccessMu.RUnlock()
 		return
 	}
@@ -254,7 +262,6 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		ctx: clientCtx, cancel: cancelClient, rpcQueue: make(chan browserRPCJob, 8),
 		eventQueue: make(chan map[string]any, 64),
 	}
-	a.browserWSMu.Lock()
 	if a.browserWSClients == nil {
 		a.browserWSClients = make(map[*browserEventClient]struct{})
 	}
