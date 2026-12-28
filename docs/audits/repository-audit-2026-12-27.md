@@ -1944,3 +1944,43 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 本批未对 HTML 结构做大规模重排；server/web/index.html 是当前实际入口，先完成其 stylesheet 引入顺序与模板结构核对。进一步 HTML/DOM 重复节点与页面脚本依赖顺序仍须结合 Chromium 验收和 JS 调用点逐页复核，不能仅靠 CSS 静态扫描关闭。
 - CSS 清理提交：ff51f708c02cb223c1c8dad50c27118ecb352b7f。该提交尚未由最终最新 HEAD 的 CI 验证；此前 HEAD 的浏览器验收不能替代。
 - PR #691 保持 Draft/open，未合并、未部署、未发布。
+
+
+### 批量审计批次 43（2026-12-28，管理后台 HTML / JS 分层与重复调用审计）
+
+审计对象：`server/web/index.html`、`server/web/app.js`，以当前 `dev` HEAD `2a2a284a67525a13f21eb7b56d81e56a9bdf3b9a` 为基线。此批先完成结构和调用链审计，不进行大规模拆组件/拆模块，以免把审计和架构重构混在一起。
+
+#### 结构与分层现状
+
+- `index.html` 约 69.7 KB / 748 行；一个根 Vue 模板容纳登录页、后台导航、六个页面区块、五个全局对话框及设备详情。页面视图没有拆成独立 Vue 组件或模板文件。
+- `app.js` 约 156.8 KB / 3,031 行；单个 `createApp({ setup() { ... } })` 承担状态、HTTP API、WebSocket 生命周期、事件处理、数据加载、业务操作和页面展示状态。静态扫描约 128 个箭头函数、6 个 `watch`、一个 `onMounted` / `onUnmounted` 生命周期对。模块边界不足，改动影响面和回归成本偏大。
+- `index.html` 使用 4 个 `defer` 脚本，顺序为 Vue → Element Plus → 图标库 → app.js；当前依赖执行顺序正确。样式顺序为 Element Plus → app.css → admin-theme.css，主题覆盖位于通用样式之后。
+- 模板静态绑定扫描：94 个事件绑定、43 个 v-model；扫描到的事件处理函数均能在 setup 返回对象中找到，v-model 根状态均能解析到返回对象或模板局部变量，没有发现明显的模板调用缺失。
+- setup 返回对象包含约 213 个 shorthand 字段；`machineProxyModes` 被重复列出一次。JavaScript 对象后项覆盖前项，当前运行值相同，不构成双重执行，但属于应清理的维护性重复声明。
+- HTML 静态 ID 未发现重复项。Vue 动态组件、插槽和 Element Plus 模板使简单标签栈扫描不能作为 DOM 嵌套有效性判据；需以 Chromium 实际 DOM/控制台检查为准。
+
+#### 已核实的数据加载/重复调用问题
+
+1. **P1：设备代理模式批量请求会重复排队。** `loadMachineProxyModes` 在已有请求进行中时，将传入的所有机器码无条件加入 `machineProxyModesQueuedCodes`；即使机器码已经属于 `machineProxyModesActiveCodes`，也会在当前请求完成后再发起一轮重复请求。该函数由 `loadAgentsData` 在设备管理页加载成功后触发，也可由详情页重试按钮触发。应只将当前活动请求未覆盖的机器码加入队列。
+2. **P1：模板读取没有 in-flight 合并。** `loadMihomoTemplate` 每次调用会执行模板列表请求，再并行执行详情、版本、设备状态三个请求；函数虽有 generation 检查，但没有 loading/queued 合并。页面重连、页面切换或保存/发布/Apply 后的刷新发生重叠时，会重复发送整组请求。并且模板列表响应会在 generation 检查之前写入 `templateProfiles` 并可能改变 `selectedTemplateID`，旧请求因此仍可能先污染部分当前状态。应增加请求合并/排队，并把响应状态写入统一放到 generation 校验之后。
+3. **P2：设备详情切换会在非设备管理页读取来源路由。** `watch(selectedAgentCode)` 无条件调用 `loadAgentSourceRouting(code)`；`loadAgentsData` 同时用于代理页、配置页和设备页，并会在列表无当前选择时自动设置 `selectedAgentCode`。因此从代理页/配置页首次加载设备列表时，也会触发当前不可见的 `/source-routing` 请求。应将此读取限定到设备详情实际需要的页面，进入设备页时再补齐当前选中设备的数据。
+4. **P2：来源路由读取没有同设备 in-flight 去重。** `loadAgentSourceRouting` 使用 generation 防止旧响应覆盖新响应，但并发触发时仍会发出多个相同设备的 HTTP 请求；手动重读与设备选择变化/操作后刷新重叠时可能发生。应按 machine_code 合并相同在途请求，必要时保留一次后续刷新。
+5. **P3：setup 返回对象重复导出 `machineProxyModes`。** 删除重复字段即可，不改变状态对象本身。
+
+#### 已确认的正确保护，避免误报
+
+- `loadOverview`、`loadSystemLogs`、`loadAgentsData`、`loadProxies` 均已有在途请求保护和/或一次后续刷新合并；不能将其简单判为重复调用。
+- `loadAgentConfigDetail` 对同一设备的加载中状态有保护，并用 generation 防止旧响应覆盖。
+- WebSocket 登录初始化路径：登录成功先调用 `switchPage('dashboard')`，此时通道未连接会提前返回；通道 `onopen` 再按当前页加载快照。初始路径本身不是两次 dashboard 请求。
+- WebSocket 重连只按当前活动页重新同步数据；页面切换只在实时通道已连接时加载。主列表加载器的 in-flight 保护可吸收页面切换与重连边界上的部分并发触发。
+- `agent.binding.revoked/updated` 事件确实需要刷新授权列表；列表加载器会合并在途刷新，不应删除事件后的权威同步。
+- `loadMihomoTemplate` 内的三个详情请求分别读取 profile、versions、nodes，属于必要并行数据源，不属于彼此重复。
+
+#### 整改顺序建议
+
+- 第一组：修复设备代理模式 active/queued 集合逻辑、清除重复导出字段。
+- 第二组：给模板加载增加同一模板的请求合并和安全 generation 提交，确保旧请求不能先改写列表/选择状态。
+- 第三组：来源路由加载按页面可见性触发，并增加按设备的在途请求合并。
+- 第四组：后续再按领域拆分 Vue 组件/模块（WebSocket transport、Agent inventory、proxy management、config/template/system），每组拆分保持行为不变并配套 Chromium 验收；不要在未建立模块边界前一次性重写 3,000 行 setup。
+
+本批是源代码静态结构与调用链审计，不等同于真实登录后的 API 请求计数、数据库查询量或后台加载性能验收。当前无可用真实 Staging，不能声称已测得真实页面加载耗时。PR #691 继续保持 Draft/open，不合并、不部署、不发布。
