@@ -718,6 +718,24 @@ function rpcData(type) {
               }
             }
 
+              const sourceRoutingTextColors = await page.evaluate(() => {
+                const root = document.createElement('section');
+                root.innerHTML = '<div class="agent-source-pool-row"><div><small>来源地址池辅助说明</small></div></div><div class="agent-source-routing-preview"><p>来源地址分流预览说明</p></div>';
+                const expected = document.createElement('span');
+                expected.style.color = 'var(--theme-sub)';
+                root.append(expected);
+                document.body.append(root);
+                const expectedColor = getComputedStyle(expected).color;
+                const poolHintColor = getComputedStyle(root.querySelector('.agent-source-pool-row small')).color;
+                const routingHintColor = getComputedStyle(root.querySelector('.agent-source-routing-preview p')).color;
+                root.remove();
+                return { expectedColor, poolHintColor, routingHintColor };
+              });
+              assert.equal(sourceRoutingTextColors.poolHintColor, sourceRoutingTextColors.expectedColor,
+                viewport.name + '/' + theme + ': source-pool helper text must use the semantic secondary text color');
+              assert.equal(sourceRoutingTextColors.routingHintColor, sourceRoutingTextColors.expectedColor,
+                viewport.name + '/' + theme + ': source-routing preview text must use the semantic secondary text color');
+
             if (item.key === 'templates') {
               const templateWorkspaceLayout = await page.evaluate(() => {
                 const root = document.createElement('section');
