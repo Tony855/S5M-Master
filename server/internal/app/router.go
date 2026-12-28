@@ -38,6 +38,8 @@ type App struct {
 	agentTelemetryLogAt     map[string]time.Time
 	browserWSMu        sync.Mutex
 	browserWSClients   map[*browserEventClient]struct{}
+	// afterBrowserWSTicketValidated is a deterministic concurrency-test seam.
+	afterBrowserWSTicketValidated func()
 	browserTicketMu    sync.Mutex
 	browserTickets     map[string]browserWSTicket
 	configPublishMu    contextMutex
