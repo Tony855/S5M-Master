@@ -90,6 +90,8 @@ jobs:
           node --check server/web/admin-config.js
           node --check server/web/admin-node-config.js
           node --check server/web/admin-proxies.js
+          node --check server/web/admin-templates.js
+          node --check server/web/admin-system.js
           node --check server/web/app.js
 
       - name: Run admin UI contract tests
@@ -98,6 +100,8 @@ jobs:
           node scripts/tests/proxy-management-state.test.js
           node scripts/tests/proxy-import-parser.test.js
           node scripts/tests/admin-node-config.test.js
+          node scripts/tests/admin-templates.test.js
+          node scripts/tests/admin-system.test.js
           node scripts/tests/config-yaml-quick-settings.test.js
           node scripts/tests/admin-page-response-contracts.test.js
           node scripts/tests/admin-instance-proxy-mode-feedback.test.js

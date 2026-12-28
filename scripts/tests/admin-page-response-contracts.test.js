@@ -7,6 +7,8 @@ const source = fs.readFileSync('server/web/app.js', 'utf8');
 const websocketTransportSource = fs.readFileSync('server/web/admin-ws-transport.js', 'utf8');
 const adminCoreSource = fs.readFileSync('server/web/admin-core.js', 'utf8');
 const proxyModuleSource = fs.readFileSync('server/web/admin-proxies.js', 'utf8');
+const templateModuleSource = fs.readFileSync('server/web/admin-templates.js', 'utf8');
+const systemModuleSource = fs.readFileSync('server/web/admin-system.js', 'utf8');
 const telemetrySource = fs.readFileSync('server/web/admin-telemetry.js', 'utf8');
 const html = fs.readFileSync('server/web/index.html', 'utf8');
 const css = fs.readFileSync('server/web/admin-theme.css', 'utf8');
@@ -59,7 +61,7 @@ assert.match(agents[0], /if \(!hasExistingData\) \{[\s\S]*agentLoadError\.value/
 assert.match(agents[0], /else \{\s*console\.warn\('静默刷新实例失败，保留现有列表'/,
   'a failed background refresh must preserve the last known Agent list');
 
-const logs = source.match(/const loadSystemLogs = async \(\) => \{[\s\S]*?\n    \};/);
+const logs = systemModuleSource.match(/const loadSystemLogs = async \(\) => \{[\s\S]*?\n    \};/);
 assert.ok(logs, 'system log loader must exist');
 assert.match(logs[0], /if \(loadingSystemLogs\.value\) \{[\s\S]*systemLogsReloadQueued = true;[\s\S]*return;/,
   'concurrent system log loads must coalesce into one follow-up request');
@@ -163,31 +165,31 @@ assert.match(source, /const adminApi = createApiClient\([\s\S]*getToken: \(\) =>
   'the app must inject its single token state, logout callback and browser fetch into the API client');
 assert.match(source, /const \{ authHeaders, api \} = adminApi/,
   'the existing page handlers must consume the shared authenticated API client');
-assert.ok(source.includes('const templateEligibleNodes = computed(() =>'),
+assert.ok(templateModuleSource.includes('const templateEligibleNodes = computed(() =>'),
   'template page must derive eligible nodes from the selected template platform scope');
-assert.ok(source.includes('const preserveLocalDraft = loadedTemplateID.value === selectedTemplateID.value && templateDraftYaml.value !== templateSavedYaml.value'),
+assert.ok(templateModuleSource.includes('const preserveLocalDraft = loadedTemplateID.value === selectedTemplateID.value && templateDraftYaml.value !== templateSavedYaml.value'),
   'only the same selected template may preserve its unsaved local draft');
-assert.ok(source.includes("api('/api/v1/mihomo/templates')"),
+assert.ok(templateModuleSource.includes("api('/api/v1/mihomo/templates')"),
   'template list must be loaded from the Profile REST collection');
-assert.ok(source.includes("api('/api/v1/mihomo/templates/' + encodedID + '/versions')"),
+assert.ok(templateModuleSource.includes("api('/api/v1/mihomo/templates/' + encodedID + '/versions')"),
   'published versions must be loaded from the selected Profile REST resource');
-assert.ok(source.includes("api('/api/v1/mihomo/templates/' + encodedID + '/nodes')"),
+assert.ok(templateModuleSource.includes("api('/api/v1/mihomo/templates/' + encodedID + '/nodes')"),
   'node bindings and runtime platforms must be loaded from the selected Profile REST resource');
-assert.ok(source.includes("typeof profile.draft_yaml !== 'string' || !Array.isArray(versions.versions) || !Array.isArray(nodes.nodes)"),
+assert.ok(templateModuleSource.includes("typeof profile.draft_yaml !== 'string' || !Array.isArray(versions.versions) || !Array.isArray(nodes.nodes)"),
   'template profile, version and node REST responses must be shape-validated');
-assert.ok(source.includes('node.runtime_platform === scope'),
+assert.ok(templateModuleSource.includes('node.runtime_platform === scope'),
   'platform-scoped templates must filter nodes by the Profile nodes REST runtime platform');
-const publishStart = source.indexOf('const publishMihomoTemplate = async () => {');
-const publishEnd = source.indexOf('const toggleTemplateNodeSelection', publishStart);
-const publishHandler = source.slice(publishStart, publishEnd);
+const publishStart = templateModuleSource.indexOf('const publishMihomoTemplate = async () => {');
+const publishEnd = templateModuleSource.indexOf('const toggleTemplateNodeSelection', publishStart);
+const publishHandler = templateModuleSource.slice(publishStart, publishEnd);
 assert.ok(publishStart >= 0 && publishEnd > publishStart, 'template publish handler must exist');
 assert.ok(publishHandler.indexOf('/api/v1/mihomo/template/validate') >= 0
   && publishHandler.indexOf('/draft') > publishHandler.indexOf('/api/v1/mihomo/template/validate')
   && publishHandler.indexOf('/publish') > publishHandler.indexOf('/draft'),
   'publishing must validate and save the exact draft before creating a new immutable version');
-const applyStart = source.indexOf('const applyMihomoTemplateToNode = async (version) => {');
-const applyEnd = source.indexOf('const rollbackMihomoNodeTemplate', applyStart);
-const applyHandler = source.slice(applyStart, applyEnd);
+const applyStart = templateModuleSource.indexOf('const applyMihomoTemplateToNode = async (version) => {');
+const applyEnd = templateModuleSource.indexOf('const rollbackMihomoNodeTemplate', applyStart);
+const applyHandler = templateModuleSource.slice(applyStart, applyEnd);
 assert.ok(applyStart >= 0 && applyEnd > applyStart, 'batch Apply handler must exist');
 assert.ok(applyHandler.includes('ElementPlus.ElMessageBox.confirm')
   && applyHandler.includes('/apply-batch')
@@ -196,9 +198,9 @@ assert.ok(applyHandler.includes('ElementPlus.ElMessageBox.confirm')
   'batch Apply must require explicit confirmation and submit only explicitly selected devices');
 assert.ok(applyHandler.includes('templateBatchResults.value = Array.isArray(data.results) ? data.results : []'),
   'the UI must retain the per-device batch Apply result list');
-const rollbackStart = source.indexOf('const rollbackMihomoNodeTemplate = async () => {');
-const rollbackEnd = source.indexOf('const deleteMihomoTemplateVersion', rollbackStart);
-const rollbackHandler = source.slice(rollbackStart, rollbackEnd);
+const rollbackStart = templateModuleSource.indexOf('const rollbackMihomoNodeTemplate = async () => {');
+const rollbackEnd = templateModuleSource.indexOf('const deleteMihomoTemplateVersion', rollbackStart);
+const rollbackHandler = templateModuleSource.slice(rollbackStart, rollbackEnd);
 assert.ok(rollbackStart >= 0 && rollbackEnd > rollbackStart, 'template rollback handler must exist');
 assert.ok(rollbackHandler.includes('ElementPlus.ElMessageBox.confirm')
   && rollbackHandler.includes("'/api/v1/nodes/' + encodeURIComponent(code) + '/template/rollback'")
