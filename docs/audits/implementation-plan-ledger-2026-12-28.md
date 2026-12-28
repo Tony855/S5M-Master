@@ -953,3 +953,46 @@
 - CI 显示 admin-page-response-contracts 已通过；随后 admin-loader-concurrency.test.js 仍从 app.js 正则提取 loadMachineProxyModes/loadAgentsData/loadMihomoTemplate/loadDnsSettings，违反模块拆分后直接加载模块 API 的测试策略。
 - 重写 loader concurrency 测试：直接 vm 加载 admin-agents.js/admin-templates.js 并实例化 createAgents/createTemplates；验证代理模式批量请求合并、重复设备去重、排队状态和失败释放，以及 Master DNS 请求断线后 queued refresh 不丢失。
 - Agent list revision fencing/coalescing 与 Mihomo template single-flight/draft preservation 已分别由 admin-agents.test.js 与 admin-templates.test.js 直接测试模块工厂，本文件不再重复通过 app.js 抽取函数体。
+
+
+#### 批次 98 审计记录（Admin Browser Acceptance 工作流耗时与失败路径）
+
+**审计基线**
+- 分支 dev，代码 HEAD `0ff7616e89b9e3dcb3f96187c10c84e6662b0591`；工作流 `.github/workflows/admin-browser-acceptance.yml`，脚本 `scripts/tests/admin-browser-smoke.test.js`。
+- PR run #443：`52329982742`（https://github.com/Tony855/S5M-Master/actions/runs/52329982742），head_sha 与审计 HEAD 一致；Job `161846437274`，约 15 分钟（15:50:12 至 16:05:13 UTC），结论 failure。
+- 同一 HEAD 其他 7 项 PR workflows completed/success；Browser Acceptance 是本轮唯一失败项。
+
+**已确认的耗时根因**
+1. 测试矩阵为 7 个 viewport × 4 个 theme = 28 个组合，嵌套循环串行执行。
+2. 每个组合创建独立 browser context、注册 API/WS mock、导航并等待应用 shell。
+3. `.layout` 的 `waitFor({ state: 'visible' })` 使用 Playwright 默认 30 秒 timeout；本次 28 个组合均在此处超时，测试阶段约 14 分钟。共同启动条件已失败，后续组合重复等待，没有增加有效覆盖。
+4. `page.goto(..., { waitUntil: 'networkidle' })` 在应用 shell 等待之前增加网络空闲门槛；需评估改为 DOMContentLoaded 后显式等待 app ready 与 WS connected。
+5. workflow 每次执行 npm 安装 Playwright，再执行 `playwright install --with-deps chromium`；日志显示 apt 更新/安装并下载约 104 MiB Chromium/browser 资源。当前没有 npm/Playwright browser cache。
+6. 脚本虽收集 pageerror/requestfailed，但 shell 等待失败时没有把诊断即时输出；当前日志不能证明 `.layout` 不出现的具体 JS 根因。失败 artifact 仅 2.6 KiB，未提供有效截图/性能指标。
+7. 20 分钟 Job timeout 与 28×30 秒串行失败等待不匹配；一个共同启动故障即可消耗大部分时限。
+8. 常规工作流是本地静态服务 + mock REST/WS；独立 real-login workflow 才连 staging。两者职责清晰，不应将真实登录凭据引入 PR smoke。
+
+**当前不能下的结论**
+- 不能仅凭日志断定 Vue/Element Plus 未加载、token fixture 失效或某模块抛错；必须补充 console/pageerror、关键资源 HTTP 状态、Vue mount/token state 与页面文本诊断。
+- 不能将 mock Browser Acceptance 称为真实后端 E2E 或真实 Staging 性能。
+
+**后续统一整改方案（先诊断再优化，不降低验收覆盖）**
+1. 首个 viewport/theme 作为启动探针：记录 document ready、app root、Vue mount、token fixture、关键 JS/CSS 请求状态、console/pageerror、页面文本和 WS route 命中；应用 shell 未就绪时快速失败并输出诊断，不再运行其余 27 个等价失败组合。
+2. 为导航、应用 shell、WebSocket ready、页面交互分别设置明确 timeout；区分启动失败与业务断言失败。
+3. 评估 DOMContentLoaded 替代 networkidle，但保留应用 shell 与 WS connected 明确等待，不以跳过就绪条件换取速度。
+4. 确认 fixtures 不跨组合污染后复用 browser；每个 viewport/theme 仍使用隔离 context/storage，保留 28 个组合与全部六页交互/布局断言。
+5. 缓存 Playwright npm 包与浏览器目录，键包含 Ubuntu runner、Playwright 精确版本和浏览器 revision；缓存未命中才下载。评估 hosted image 系统依赖后避免每次无条件 apt 更新/升级，不得忽略真实缺失依赖。
+6. 截图、失败诊断 JSON、performance metrics、HTTP server log 均纳入 artifact；启动探针失败也上传诊断。
+7. 负向验证一个启动条件故障：只发生一次短时失败，输出具体资源/console 线索，不重复执行 27 轮；正常路径仍覆盖 28 组合和六页。
+8. 本地/CI 分段计时正常与故障路径；提交后对最新 HEAD 执行完整 8 项 PR workflows。实测前不承诺具体秒数。
+
+**保护条件**
+- 不删减 7 个视口、4 个主题、6 个页面、页面交互、布局、主题 token、overflow、重复 ID、Agent 操作和 WS RPC 检查。
+- 不降低断言、不以固定 sleep 代替 ready condition、不吞掉 pageerror/requestfailed。
+- 不把 staging login 引入 PR 自动触发的 mock workflow；不请求或暴露真实 staging 密码。
+- 不改产品 HTML/CSS/JS 业务行为，除非诊断证明存在实际缺陷并另行记录根因。
+- 所有改动继续在 PR #691 / dev；保持 Draft/Open，不合并、不部署、不发布。
+
+**验收状态**
+- 当前完成工作流/脚本审计和方案记录；源码与 workflow 尚未修改。
+- Browser Acceptance #443 failure，其他 7 项 success；不得将该 SHA 标记为完整 CI 全绿。
