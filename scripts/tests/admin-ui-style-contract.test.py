@@ -337,6 +337,30 @@ assert not attribute_parser.duplicates, (
     f"duplicate HTML/Vue attributes found: {attribute_parser.duplicates[:10]}"
 )
 
+class SelfClosingComponentParser(HTMLParser):
+    """Detect custom/Vue components written with HTML-invalid self-closing syntax."""
+    VOID_ELEMENTS = {
+        "area", "base", "br", "col", "embed", "hr", "img", "input",
+        "link", "meta", "param", "source", "track", "wbr",
+    }
+
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.invalid_self_closing = []
+
+    def handle_startendtag(self, tag, attrs):
+        normalized = tag.lower()
+        if normalized not in self.VOID_ELEMENTS:
+            self.invalid_self_closing.append(normalized)
+
+
+self_closing_parser = SelfClosingComponentParser()
+self_closing_parser.feed(html)
+assert not self_closing_parser.invalid_self_closing, (
+    "in-DOM Vue template must use explicit closing tags for all non-void elements; "
+    f"found self-closing custom/components: {self_closing_parser.invalid_self_closing[:20]}"
+)
+
 # Secondary text tokens must satisfy WCAG AA for normal-size text on both theme surface families.
 assert "--theme-sub:#657287" in theme_css
 assert "--theme-sub:#c0ccdd" in theme_css
