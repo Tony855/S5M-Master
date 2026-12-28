@@ -307,7 +307,7 @@ assert.match(staleTimer[0], /if \(updatedEntries !== currentEntries\) \{[\s\S]*a
   'stale timer must avoid reactive list replacement when no Agent expires');
 assert.match(staleTimer[0], /expireStaleRemoteNodes\(current\.remote_nodes, now\)/,
   'dashboard overview expiry must use the single-pass expiry and aggregate helper');
-assert.match(source, /const online = isAgentHeartbeatOnline\(last, now\)/,
+assert.match(agentSnapshotSource, /const online = helpers\.isAgentHeartbeatOnline\(last, now\)/,
   'initial Agent list status must use the canonical heartbeat freshness rule');
 assert.match(staleTimer[0], /let statusChanged = false;/,
   'stale timer tracks whether it mutates Agent status');

@@ -2321,3 +2321,6 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 根因：该静态契约仍从 `app.js` 查找 `updated_at: formatAgentTimestamp(last)`，但批次 51 已按台帐将该投影迁入 `admin-agent-snapshot.js`，调用形式也改为显式依赖 `helpers.formatAgentTimestamp(last)`。这是遗漏的测试模块归属断言，不是页面运行逻辑失败。
 - 修正：测试显式读取新模块，并把该断言改为验证新模块的投影实现；其余 loader 请求调度、revision、状态提交断言继续针对 `app.js`，不放宽行为契约。
 - 首轮 CI 中代理导入测试、代理管理状态测试、JS 三模块语法检查均成功；失败只发生在上述静态断言。该 SHA 的其他仍在运行 workflow 不能替代新 SHA 的全量验收。
+
+
+- 批次 51 同一测试文件的第二处旧归属断言也已定位：`initial Agent list status must use the canonical heartbeat freshness rule` 仍从 app.js/遥测拼接源码查找原内联语句。现已改为直接检查 `admin-agent-snapshot.js` 中通过注入 helper 调用规范心跳判断；遥测 helper 自身的 90 秒/时钟偏移边界测试仍留在 `admin-telemetry.js` 相关契约中。
