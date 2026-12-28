@@ -2042,3 +2042,13 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 已同步测试读取 `admin-telemetry.js`，并只将遥测 helper 所属位置的断言改为检查新模块。其余 `source` 仍只指向 `app.js`，避免改变其他依赖 setup 返回对象、生命周期或模板控制器边界的断言。
 - 本次只修改契约测试，不放宽断言、不修改生产逻辑。
 - 新 HEAD 的完整 8 项 PR CI 必须重新执行并逐项核对精确 SHA；本次测试同步尚未验证通过。PR #691 保持 Draft/open，不合并、不部署、不发布。
+
+
+### 批量整改批次 48（2026-12-28，修正遥测模块迁移后的剩余静态契约断言）
+
+- 对精确 HEAD `7863a733d7e51eb51289cb50759f842cb9bb72d0` 的 CI 失败日志进行定位：Installer Validation 的 native server installer job 与 S5M-Server CI 的 PostgreSQL 17 job，均在运行 admin-page-response-contracts.test.js 时因同一条静态断言失败；Go PostgreSQL 17 全量测试、Race、govulncheck、go vet、JS 语法检查均已通过。
+- 失败断言仍从 `app.js` 的 `source` 查找 `expireStaleRemoteNodes` 实现；批次 46 已将该 helper 与同组遥测 helper 一并迁入 `admin-telemetry.js`，所以断言检查了错误的文件。实际主应用仍在 stale timer 中调用该 helper，并消费其 `online` / `mihomoHealthy` 聚合结果。
+- 已将实现归属断言改为检查 `telemetrySource`；调用点和状态提交断言仍检查 `app.js` 的 `source`，不放宽行为契约、不修改生产代码。
+- 本次只修正测试文件 `scripts/tests/admin-page-response-contracts.test.js`，没有新增功能或改变页面行为。新提交后的精确 HEAD 必须重新执行完整 8 项 PR CI；旧 HEAD 的 6 项成功与 2 项失败不能作为新 HEAD 验收结论。
+- 这次失败是批次 46 模块迁移后遗漏的一处静态测试位置断言，与批次 47 已修正的另一处 helper 所属断言属于同一类测试同步问题；后续审查同类契约时需按“实现模块归属”与“主应用调用点”分别验证，避免误把模块化当作生产逻辑缺失。
+- PR #691 保持 Draft/open；未合并、未部署、未发布。真实 Staging 管理后台加载性能与公网反向代理 WebSocket soak 仍为外部环境阻塞。

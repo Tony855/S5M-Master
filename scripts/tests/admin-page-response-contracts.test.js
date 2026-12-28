@@ -297,7 +297,7 @@ assert.doesNotMatch(source, /(?:overviewNodes|remoteNodes)\.findIndex\(node => S
   'high-frequency dashboard events must not linearly scan remote_nodes');
 assert.match(source, /const expireStaleAgentEntries = \(entries, now, onExpired\) => \{[\s\S]*let updatedEntries = null;[\s\S]*for \(let index = 0; index < entries\.length; index\+\+\)/,
   'Agent heartbeat expiry must be implemented by a single-pass helper');
-assert.ok(source.includes('const expireStaleRemoteNodes = (nodes, now) => {'),
+assert.ok(telemetrySource.includes('const expireStaleRemoteNodes = (nodes, now) => {'),
   'dashboard expiry and online/healthy aggregates must be calculated in one pass');
 assert.ok(source.includes('const expiry = expireStaleRemoteNodes(current.remote_nodes, now);') &&
   source.includes('agent_online: expiry.online') && source.includes('mihomo_healthy: expiry.mihomoHealthy'),
