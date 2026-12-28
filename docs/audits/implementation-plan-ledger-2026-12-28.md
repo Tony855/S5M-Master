@@ -225,11 +225,11 @@
 
 - 批次 55–58：历史实施与契约修正已记录；不重复实施，最终回归以 d2a7 HEAD 的 8 项 CI 为准。
 - 批次 59：Browser/Agent WebSocket 与 PostgreSQL Store 生命周期问题已修复；包括 RPC scoped Store lease、Agent Upgrade restore/shutdown 注册竞态、Browser ticket 过期复核及密码轮换会话撤销竞态。最终 CI 通过。
-- 批次 60/61：proxy mode 与 Mihomo template loader 已增加 deferred-promise 并发/迟到响应/草稿保护测试并纳入 Installer Validation；Agent list loader 自身仍缺同类 deferred-promise 测试，列为部分完成。
-- 批次 62：管理后台页面加载链路、重复请求和真实性能预算的完整审计仍待执行；不能以 loader 单测或 CI benchmark 替代 Staging 实测。
+- 批次 60/61/68：proxy mode、Mihomo template 与 Agent list loader 均已增加 deferred-promise 并发/陈旧响应/草稿保护回归测试；测试直接执行 app.js 真实 loader，已纳入 Installer Validation。
+- 批次 62/70：已完成页面→触发器→API/WS RPC→refs 的静态加载链路审计；确认各页面必要请求并行、重连只刷新当前页，未发现需要机械重构的重复请求或请求瀑布。修复 DNS 设置 loader 并发刷新被静默丢弃的问题；真实 Staging 页面耗时仍未测。
 - 批次 63：PostgreSQL restore target name preflight 与 31/32-byte 边界测试已实施；最新 PostgreSQL 17 全量与 Race 通过。
 - 批次 64：HTML/CSS、主题和断点静态契约已审查；Admin Browser Acceptance 通过。真实 Staging 页面耗时仍为外部环境阻塞。
-- 批次 65：最终 8 项 PR workflow 在同一 HEAD d2a7b4ba169ad96745060dc5dd3e19119d542828 全部成功。
+- 批次 65：历史代码 HEAD d2a7b4ba169ad96745060dc5dd3e19119d542828 的 8 项 PR workflow 全部成功；后续最新代码 HEAD 91e6beffaf5188ed00e1e94d7b0a43bff183b3bb 的 8 项 PR workflow 也全部 completed/success，详见批次 70。
 - 批次 66：71 文件变更集完整复审，66-A 至 66-E 已实施并通过最终 CI。
 - PR #691：Draft/open/not merged；不合并、不部署、不发布。当前 head=dev、base=main 与既有 base=dev 要求冲突，保留待用户决策。
 - 外部环境阻塞：真实 Staging 后台耗时、真实生产数据库负载、公网反向代理 WebSocket soak、真实登录改密 workflow 未执行。
@@ -284,3 +284,46 @@
 - S5M-Server CI 包含 PostgreSQL 17 完整测试、Go Race、govulncheck、go vet、Admin UI contract 与 S5M-Server build。
 - PR #691 保持 Draft/Open；不合并、不部署、不发布。
 - 文档更新提交会产生新 HEAD；最终还需对该文档 HEAD 运行 8 项 CI，避免只验证文档更新前的 SHA。
+
+
+### 批次 70 — 管理后台页面加载链路审计与 DNS 设置刷新补强（2026-12-28）
+
+#### 审计基线与页面请求图
+- 审计基线：PR #691 dev 分支，管理端入口 `server/web/app.js`（约 2,598 行）；本批未进行机械拆分。
+- Dashboard：`onOpen` → `loadOverview` → Browser WS `monitor.overview.get`；心跳/telemetry 直接更新局部状态，未知节点的 overview resync 合并为单次请求；5 秒 stale timer 仅在状态实际过期时替换数组。
+- Proxies：`loadProxies`（WS `proxies.list.get`）与 `loadAgentsData`（WS `agents.list.get`）并行；代理列表加载中的刷新合并为一个 follow-up。
+- Instances：Agent 列表与代理列表并行；选中设备的来源路由通过 HTTP 单独加载并按 machine code 合并请求；批量 proxy mode 是次要数据，不阻塞 Agent 首屏列表。
+- Config：Agent 列表提供设备选项；选中设备后通过 WS `node.config.get` 读取配置；generation 与 machine code 双重检查阻止旧设备响应覆盖当前配置。
+- Templates：先取模板列表，再根据选中模板并行读取 profile、versions、nodes；保留单飞、queued refresh、generation 和 dirty draft 保护，不将三项必要详情请求串行化。
+- System：日志与 DNS 设置通过两个独立 WS RPC 并行加载；日志已有 queued refresh。
+- 连接生命周期：`switchPage` 仅在实时通道已连接时直接加载；断线期间只更新当前页状态，重新连接后 `onOpen` 仅加载当时活动页。Dashboard 不再拉取完整 Agent 列表。
+- 已复核 overview、system logs、proxy list、Agent list、source routing、proxy modes、template loader 的请求合并、状态释放与 stale response fencing；未发现依据足以进行无差别并发或组件重构的性能问题。
+
+#### 新确认问题与修复
+- DNS 设置 loader 原先在 `dnsSettingsLoading.value` 为 true 时直接 return。若用户快速切换页面或 WebSocket 重连在旧 settings RPC 完成前发生，新一轮权威刷新会被丢弃，旧请求随后失败/完成后也没有自动补刷，可能使页面保留过期 DNS 设置。
+- 新增 `dnsSettingsReloadQueued`：并发刷新只排队一次；当前请求无论成功或因断连失败，在 finally 释放 loading 后都会执行一次新的 `settings.get`。
+- 新增 deferred-promise 回归测试：模拟旧 WebSocket 请求因重连被取消，验证新请求自动执行、最终 DNS 字段更新、loading/queued/error 状态清零。
+- 涉及文件：`server/web/app.js`、`scripts/tests/admin-loader-concurrency.test.js`。
+- PostgreSQL 恢复测试诊断补充：`server/internal/app/restore_test.go` 为 fixture 与启动 probe 设置独立 `application_name`，并在恢复测试失败后输出活动 session 的 PID/user/app/client/state。该诊断只在测试失败时执行；不修改生产活动连接门禁、不终止连接、不放宽 fail-closed。
+- 明确不做：不新增页面/API/功能；不改变 WebSocket 协议；不将 profile/versions/nodes 串行化；不以静态审计代替真实 Staging 测量。
+
+#### 本批验证结果
+- 最新代码验证 SHA：`91e6beffaf5188ed00e1e94d7b0a43bff183b3bb`。
+- 同一 SHA 的完整 8 项 PR workflow 全部 completed/success：
+  - [S5M-Server CI（PostgreSQL 17 全量、Race、govulncheck、vet、Node contracts、build）](https://github.com/Tony855/S5M-Master/actions/runs/52284030956)
+  - [Installer Validation](https://github.com/Tony855/S5M-Master/actions/runs/52284030980)
+  - [Admin Browser Acceptance](https://github.com/Tony855/S5M-Master/actions/runs/52284030952)
+  - [S5M-Server Multi-Architecture Image Validation（no push）](https://github.com/Tony855/S5M-Master/actions/runs/52284030924)
+  - [Build and validate S5M-Agent image（PR build only）](https://github.com/Tony855/S5M-Master/actions/runs/52284031069)
+  - [Validate Mihomo DNS Core integration](https://github.com/Tony855/S5M-Master/actions/runs/52284031456)
+  - [Validate S5M-Server source archive](https://github.com/Tony855/S5M-Master/actions/runs/52284030947)
+  - [Documentation validation](https://github.com/Tony855/S5M-Master/actions/runs/52284030938)
+- PostgreSQL 17 全量测试、Go Race、govulncheck、go vet、Admin UI contracts、Server build 均成功；Installer Validation 的 Go tests、Node loader tests、Agent runtime 与 local PostgreSQL runner 均成功。
+- Batch 67 在 SHA `8692e7200bba3e76b5c38ff51ff69c3434464722` 的 Installer Validation 曾因 restore fixture 仍有 1 个活动连接而失败；未改生产门禁。补充会话诊断后，SHA `91e6...` 的 Installer Validation 与 Server PostgreSQL 17 全量/Race 均通过。
+- Agent image 工作流仅执行 PR 构建/验证；publish/promote/release/offline archive 步骤 skipped，未发布镜像或 Release。
+- 真实 Staging 页面加载耗时、生产数据库负载、公网反向代理 WebSocket soak、真实登录改密流程仍未执行，均为外部环境验收，不属于 CI 通过项。
+
+#### PR 与执行边界
+- PR #691：head `dev` / `91e6beffaf5188ed00e1e94d7b0a43bff183b3bb`，base `main`，563 commits、71 files，Draft/Open/未合并。
+- 不合并、不部署、不发布、不操作真实 Agent。
+- head 与 base 的分支结构冲突仍待单独决策；不擅自将 base 改为 dev（会与 head 同名而失去 diff），不创建新 PR。
