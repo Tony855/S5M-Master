@@ -12,7 +12,7 @@
 4. 批次 41–58 已记录完成的事项不重复实施；只有新证据证明回归或尚有明确未覆盖边界时才重新打开。
 5. 最终验收必须由**同一个最新 dev HEAD** 的完整 8 项 PR workflow 全部成功构成。旧 SHA 的成功、部分 job 成功、被取消的重跑均不能替代。
 6. CI 失败必须读取失败 job 日志、定位根因、修复后产生新 SHA 并重跑完整 8 项；不得删断言、放宽 fail-closed、跳过 Race 或掩盖失败。
-7. PR #691 保持 Draft/open/not merged。当前 head 为 dev，base 仍为 main；不再尝试 head/base 相同的 dev→dev。
+7. PR #691 保持 Draft/open/not merged。当前 head 为 dev、base 为 main；历史用户要求 base 改为 dev，但 head/base 同为 dev 会失去 PR diff。此结构冲突必须单独解决，不得擅自改 base、创建新 PR 或合并。
 8. 每次 CI 报告必须附可点击 run 链接、workflow 名称、结论及精确 SHA。Admin Browser Acceptance 使用 mock API/WebSocket，只能称客户端/UI smoke，不得称真实后端 E2E。
 9. 不要求用户提供真实 Staging 地址、临时账号或密码。真实 Staging 性能、生产数据库负载、公网反向代理 WebSocket soak 未执行时必须标为外部环境阻塞。
 10. CSS 重复 selector 不可机械删除；需核对 specificity、source order、theme、media query、computed style。动态 Vue/Element Plus 模板不使用简单标签栈判断错误嵌套。
@@ -223,7 +223,8 @@
 
 ## 6. 当前状态
 
-- 批次 55–58：实施与测试契约修正已记录；当前最新 SHA 仍须完成完整 8 项 CI。
+- 批次 55–58：实施与测试契约修正已记录；不重复实施，回归以最新 SHA CI 为准。
+- 批次 66：完整 70 文件变更集重新审计，发现并实施 Browser RPC Store lease、Agent WS restore/shutdown 注册竞态、管理员密码 argv 泄露三组修复；等待最新 SHA 完整 8 项 CI。
 - 批次 59：初步审计已完成，详细方案已记录，待按本台帐实施。
 - 批次 60–65：方案级审计规划已记录；实施前须复核当时源码，源码变化则先更新审计。
 - 真实 Staging 性能、公网反向代理 WebSocket soak、真实生产数据库负载：外部环境阻塞，未验证。
@@ -232,3 +233,40 @@
 ## 7. 台帐变更规则
 
 本文件是后续工作顺序、范围与验收门槛的主依据；`repository-audit-2026-12-27.md` 是详细历史证据台帐。源码与本台帐不一致时，先补审计和方案修订，再执行。用户明确调整范围时，先记录变更再实施。未经明确要求，不扩展到其他仓库、不改独立 S5M-Server 仓库、不推翻已确认架构决策。
+
+
+## 8. 2026-12-28 全仓库变更集重新审计（批次 66）
+
+### 8.1 审计基线
+- 重新审计起点：fb4d02e3fa00707426984b8ca6fc42b9d46aae8a。
+- PR #691：70 个变更文件；本轮覆盖所有变更域并追踪受影响的调用链，不仅按历史台帐复核。
+- 涉及：11 个 workflows、安装器和凭据脚本、Go 后端、PostgreSQL restore journal、Agent/Browser WebSocket、管理后台 HTML/JS/CSS、测试和文档。
+- 实施代码候选 SHA：1bf25c45124c71fdab4df0982e0375097cc3d373；审计台帐追加提交：051e09541f3669dd6447ac30a73c15f73c8c888c。随后更新本计划会产生新 HEAD，必须以最终最新 SHA 重新核验 8 项 CI。
+
+### 8.2 已确认并已实施的问题
+1. Browser WebSocket 外层 Store gate 生命周期与并发 RPC handler 生命周期脱节。改为短握手 lease + 每个 RPC 独立 Store RLock；restore/Close 等待真实 Store 使用者释放 lease。新增 Browser RPC lease disconnect 测试和 WebSocket 不持有全生命周期 Store lock 测试。
+2. Agent WebSocket Upgrade 与 restore/shutdown session snapshot 存在注册竞态。pending registry 注册后再次检查 restore/shutdown admission；CloseWebSockets/Close 先关闭 websocket admission，再关闭现存连接；Browser handshake/RPC admission 也检查 shutdown 标志。新增 restore 和 shutdown 注册竞态测试。
+3. 初始管理员密码曾作为 Python argv 参数传递。改为 stdin pipe；凭据测试增加 argv canary。
+4. 以上三组代码已实施，但当前尚未取得最终最新 HEAD 的完整 CI 成功结果；不得提前标记验收通过。
+
+### 8.3 复核通过的审计域
+- 首次管理员改密只针对新初始化管理员；存量用户默认字段为 false。
+- JWT HS256、长度限制、AuthVersion、数据库角色检查、Bearer ticket 单次使用和 Origin 校验。
+- Agent WebSocket 消息限制、重复 JSON member 拒绝、generation fencing、写 deadline、Ping/Pong、错误诊断脱敏和 pending/active registry 清理。
+- PostgreSQL journal 原子持久化、Catalog fail-closed、advisory lock、owner 检查、活动连接检查、恢复安全状态合并与 rollback 错误汇总。
+- Dashboard snapshot SQL 的设置键范围、LIKE ESCAPE、machine-code 提取和 monitoring projection。
+- Admin HTML 属性、Vue 绑定、CSS 分层/主题/断点覆盖；loader 的 revision、generation、dirty draft 与排队刷新边界。
+- 固定 Go 工具链版本与 checksum、安装器 credential bootstrap/upgrade safety。
+- 未发现依据足以对已完成的 Agent snapshot、RPC manager、CSS 批次或模板 loader 进行机械重构；批次 60/61 继续补齐专门的并发/迟到响应测试。
+
+### 8.4 新增待办与安全例外
+- P2：PostgreSQL restore 的临时/保留数据库名称附加固定前缀和 16 位随机后缀；PostgreSQL identifier 上限为 63 bytes。目标数据库名超过 31 ASCII bytes 时，辅助名称可能超过限制，恢复会在 journal 持久化前失败并清理候选库，不会重命名原库。批次 63 增加明确 preflight 与边界测试。
+- Workflow 当前总数 11；8 个 PR workflow 是最终 CI 门禁。10 个 workflow 使用 cancel-in-progress=true。真实 Staging 登录/改密 workflow 是有意例外：cancel-in-progress=false，避免中途取消破坏性密码轮换。该 workflow 未触发。
+- PR base 冲突：当前 PR head=dev、base=main；既有目标要求 base=dev，但 head/base 相同会使 PR diff 消失。不得自动调整，列为需单独决策的分支结构问题。
+- 真实 Staging 页面耗时、生产数据库负载、公网反代 WebSocket soak 未执行，继续标记外部环境阻塞。
+
+### 8.5 批次 66 验收
+- 目标测试：Browser RPC Store lease disconnect、Browser WS scoped Store lease、Agent WS restore/shutdown registration race、installer admin credential argv canary。
+- 必须由同一个最新 dev HEAD 的完整 8 项 PR workflow 全部成功。
+- 旧 SHA 取消的 run 不计入通过数。
+- PR #691 保持 Draft/Open；不合并、不部署、不发布。
