@@ -332,12 +332,14 @@ function rpcData(type) {
               }
             }
             if (item.rest) {
-              await page.waitForFunction(expected => expected.every(path => {
-                return performance.getEntriesByType('resource').some(entry => new URL(entry.name).pathname === path);
-              }), item.rest, { timeout: 5000 });
-              for (const endpoint of item.rest) {
-                assert.ok(restSeen.has(endpoint), viewport.name + '/' + theme + '/' + item.key + ': missing REST request ' + endpoint);
+              const restDeadline = Date.now() + 5000;
+              let missingRestEndpoints = item.rest.filter(endpoint => !restSeen.has(endpoint));
+              while (missingRestEndpoints.length > 0 && Date.now() < restDeadline) {
+                await page.waitForTimeout(25);
+                missingRestEndpoints = item.rest.filter(endpoint => !restSeen.has(endpoint));
               }
+              assert.deepEqual(missingRestEndpoints, [],
+                viewport.name + '/' + theme + '/' + item.key + ': missing REST requests ' + missingRestEndpoints.join(', '));
             }
             if (item.key === 'templates') {
               const dnsCard = page.locator('.mihomo-template-workspace > .card-panel').filter({ hasText: '主控 DNS 策略' });
