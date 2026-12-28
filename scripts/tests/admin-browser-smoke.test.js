@@ -387,6 +387,13 @@ function rpcData(type) {
                 await proxyModeSelect.click();
                 const optionItems = page.locator('.agent-proxy-mode-popper:visible .el-select-dropdown__item');
                 await optionItems.first().waitFor({ state: 'visible' });
+                await page.waitForFunction(() => {
+                  const popper = document.querySelector('.agent-proxy-mode-popper');
+                  if (!popper) return false;
+                  const style = getComputedStyle(popper);
+                  const scaleY = style.transform === 'none' ? 1 : new DOMMatrixReadOnly(style.transform).m22;
+                  return Number(style.opacity) >= 0.999 && Math.abs(scaleY - 1) < 0.001;
+                });
                 const optionDetails = await optionItems.evaluateAll(items => items.map(item => ({
                   innerText: item.innerText || '',
                   textContent: item.textContent || '',
