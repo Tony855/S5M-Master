@@ -904,3 +904,9 @@
 - 修正登录成功后 stale-status timer 的调用入口，改为通过 adminRealtime.startStaleStatusTimer 注入调用，避免原函数移出 app.js 后留下未定义引用。
 - 本批不改变 REST API、Browser WS message type/payload、认证错误语义、首次登录改密策略、主题选项、导航顺序、页面加载行为或 Agent 状态 revision fencing。
 - 已在工具隔离运行环境验证 admin-core、admin-agents、admin-node-config、admin-realtime 四组独立 Node 回归脚本通过；完整 server/installer/browser workflows 仍须在最终提交 HEAD 上执行并以 GitHub Actions 结果为准。
+
+
+#### 批次 90 回归测试修正（跨 VM Realm 的对象比较）
+- 最终 CI 首轮暴露 admin-realtime.test.js 在 Node VM 中对 JSON.parse 产生的跨 Realm 对象使用 deepStrictEqual，导致原型不同而误报；这不是业务事件处理失败。
+- 将 request.result 测试改为逐字段断言 request_id/type/ok/data.accepted，仍验证 RPC 事件正确转交，不再依赖跨 Realm 对象原型相同。
+- 修正后需在新提交重新运行 server-ci、installer-validation 与 Chromium acceptance；其他 admin-core、node-config、Agent、templates、system 测试在同一轮 installer 日志中均已先行通过。

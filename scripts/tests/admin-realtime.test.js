@@ -31,7 +31,11 @@ const realtime=sandbox.window.S5MAdminRealtime.createRealtime({
 (async()=>{
  const request={type:'request.result',request_id:'req-1',ok:true,data:{accepted:true}};
  realtime.onMessage({data:JSON.stringify(request)});
- assert.deepEqual(resolved,[request],'request.result envelopes must resolve the existing browser RPC request');
+ assert.equal(resolved.length,1,'request.result envelopes must resolve the existing browser RPC request');
+ assert.equal(resolved[0].request_id,request.request_id);
+ assert.equal(resolved[0].type,request.type);
+ assert.equal(resolved[0].ok,true);
+ assert.equal(resolved[0].data.accepted,true);
  realtime.onMessage({data:'not-json'});
  assert.equal(resolved.length,1,'malformed frames must be ignored safely');
 
