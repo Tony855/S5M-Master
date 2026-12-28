@@ -1933,3 +1933,14 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 代码提交：`d90cf2e8892227112b1b66a36fe9ed590848007b`；测试提交：`7146bcb73291b63c5be41074ec28f14be7aa4faa`。当前 dev HEAD 为 `7146bcb73291b63c5be41074ec28f14be7aa4faa`。本批改动尚未由该 HEAD 的 CI 验证；此前 `d2cbdea5012b1b236f9822026353d21a86ce784f` 的 8/8 成功不能替代新 HEAD 验证。
 - 本批仍未声称完成 PostgreSQL 维护连接网络中断、连接排空超时或 Catalog 查询/结果遍历异常注入；这些需要独立、可控的故障注入机制。真实 Staging 页面性能和公网反向代理 soak 仍为外部环境阻塞。
 - PR #691 保持 Draft/open，未合并、未部署、未发布。
+
+
+### 批量整改批次 42（2026-12-28，管理员后台 CSS 重复级联审计与无效规则清理）
+
+- 检查 server/web/index.html 的样式加载顺序，确认 vendor/element-plus.css → app.css → admin-theme.css；主题样式在通用样式之后加载，相关覆盖不能仅按同名 selector 判定为重复缺陷。
+- 对 app.css 与 admin-theme.css 做规则块/属性级静态扫描并抽样核对源代码。发现多个同名规则是后续主题、页面细节或断点覆盖（例如四主题色彩覆盖、移动端控件几何、Agent 设备卡片后续视觉强化），其 source order 与 specificity 具有实际作用；没有按 selector 名称机械合并。
+- 确认 app.css 中 .instance-row .instance-main 的旧 Flex 布局块（原约 874 行）被同一文件后续 Grid 布局块（原约 1000 行）完全覆盖：display、对齐、间距、margin 等声明均不再参与 computed style。已删除这段无效旧规则，保留后续 Grid 规则和对应移动端断点，不改变实际布局。
+- admin-theme.css 中 dark login-wrap 的背景与文字颜色分别在不同位置声明，属于互补属性；dark default button 的变量与实际背景/边框声明也分别承担 Element Plus 变量和最终主题覆盖，不认定为可删除重复项。app.css 中 .instance-row、.proxy-bulk-controls 等多处同名块含有未被覆盖的补充属性，暂不合并。
+- 本批未对 HTML 结构做大规模重排；server/web/index.html 是当前实际入口，先完成其 stylesheet 引入顺序与模板结构核对。进一步 HTML/DOM 重复节点与页面脚本依赖顺序仍须结合 Chromium 验收和 JS 调用点逐页复核，不能仅靠 CSS 静态扫描关闭。
+- CSS 清理提交：ff51f708c02cb223c1c8dad50c27118ecb352b7f。该提交尚未由最终最新 HEAD 的 CI 验证；此前 HEAD 的浏览器验收不能替代。
+- PR #691 保持 Draft/open，未合并、未部署、未发布。
