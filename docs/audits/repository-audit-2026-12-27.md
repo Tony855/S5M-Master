@@ -1854,3 +1854,13 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 检查 Admin Browser artifact（artifact `18015952885`）：包含 96 张 PNG 与 `performance-metrics.json`。静态 mock 页面记录 JS 资源约 1.52 MB、CSS 约 436 KB，Dashboard ready 约 0.79–0.92 秒；API 与 WebSocket 由 Playwright mock，数据只能作为静态前端测试基线，不能作为生产加载性能、真实网络或真实 WebSocket soak 结论。
 - PR #691 仍为 Draft/open，base `main`、head `dev`，未合并、未部署、未发布。
 - 后续仍按本台帐未关闭工作域推进：B WebSocket 真实网络/长期 soak、永久忽略 context 的 handler 资源隔离和连接关闭收敛；C PostgreSQL 17 真实子进程各持久化阶段 crash/restart 与故障注入矩阵；D 真实后台 API/SQL/浏览器瀑布和反向代理性能；E 未覆盖模块的分层审计。当前 8/8 CI 不代表这些真实环境项目已完成。
+
+
+### 批量整改批次 37（2026-12-28，PostgreSQL 17 子进程崩溃测试现状复核与台帐纠偏）
+
+- 复核当前 `dev` 的 `server/internal/app/postgres_restore_recovery_postgres_test.go`，确认已存在真实子进程 `os.Exit(73)` 崩溃注入测试 `TestPostgresRestoreRecoverySurvivesSubprocessCrashAtPersistedStages`，不是仅模拟目录状态。测试分别覆盖 journal 的 `prepared`、`original_connections_disabled`、`original_renamed`、`security_state_merged`、`candidate_promoted`、`store_reopened` 六个持久化阶段；父进程等待子进程退出、确认数据库连接排空，再执行 catalog/journal 恢复并核验目标/候选/保留数据库的数据标记与连接状态。
+- 本轮 Server CI 的 PostgreSQL 17 job 明确配置 `S5M_TEST_DATABASE_URL`、`S5M_TEST_APP_DATABASE_URL` 和 disposable database 标记，测试所需环境变量具备；该 job 的 PostgreSQL 全量测试、Race 均通过：https://github.com/Tony855/S5M-Master/actions/runs/52211642064。
+- 更正此前台帐中“真实子进程退出/重启测试尚未实现”的过时表述：六个主要持久化阶段的子进程崩溃恢复测试已落地并纳入当前 Server CI。此前记录保留作为历史状态，不删除历史审计轨迹。
+- 仍未覆盖/需进一步确认：`rollback_started` 阶段的独立子进程崩溃注入；回滚补偿步骤逐项失败的故障注入矩阵；恢复过程遭遇数据库权限、连接排空超时、catalog 状态异常时的 fail-closed 与重试幂等性。不得因六阶段测试通过而将全部 PostgreSQL crash recovery 风险关闭。
+- WebSocket 代码复核确认当前浏览器连接有 128 连接准入上限、独立 read/write 全局 RPC slot（24/8）、每连接 read permit（4）、有界 RPC/event 队列、90 秒读超时与 Ping/Pong、5 秒写超时；这些限制可界定并发资源上限，但永久忽略 context 的 handler 仍可能占用有限全局 slot，真实网络长时间 soak 与代理链路验收仍未完成。当前 worker 的 handler 结束等待和断连资源回收还需针对“永不返回 handler”补充定向测试，不能把普通 context-aware DB cancellation 测试扩大解释为所有下游操作都可取消。
+- 本轮仅审计与纠正台帐，没有更改产品代码。PR #691 继续 Draft/open，不合并、不部署。
