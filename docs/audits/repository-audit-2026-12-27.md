@@ -2683,3 +2683,15 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 新增 `TestBrowserEventsWebSocketConnectionLimitAndCleanup`，真实建立配置上限 128 个 Browser WebSocket 连接，验证第 129 个有效 ticket 被 HTTP 503 拒绝；关闭客户端后等待所有 registry 条目和全局连接 slot 归零。
 - 测试通过真实 HTTP/WebSocket Upgrade、ticket 校验与连接注册路径，不使用 mock handler。
 - 验收要求：Go 全量/Race、Installer Validation、Admin Browser Acceptance 和完整 8 项 PR CI 在新 HEAD 全部成功。
+
+
+### 批次 70 — 管理后台加载链路与 DNS 设置刷新竞态（2026-12-28）
+
+- 对 `server/web/app.js` 页面入口、WebSocket `onOpen`、`switchPage`、watchers、heartbeat/telemetry 事件、HTTP API 与 WS RPC 调用进行页面级追踪。
+- 形成 Dashboard / Proxies / Instances / Config / Templates / System 六个视图的加载图，核实 Dashboard 只取 overview、不拉全量 Agent 列表；Proxies/Instances 的 Agent 与 Proxy 数据并行；Templates 的 profile/versions/nodes 并行；System 的 logs 与 settings 并行。
+- 核实页面断线时不发起无效刷新，重连后只刷新当前活动页；Agent list、proxy list、overview、logs、template、source routing、proxy mode 的队列/单飞/陈旧响应保护按各自职责工作。
+- 新发现 DNS settings loader 在已有请求时直接 return，会丢弃重连或快速切页触发的刷新。修复为单次 queued follow-up，并新增 deferred-promise 测试覆盖旧 WS 请求被取消后新 settings.get 成功回填及状态清理。
+- 修改：`server/web/app.js`、`scripts/tests/admin-loader-concurrency.test.js`。
+- PostgreSQL restore test fixture 增加 fixture/startup application_name 标识，并在测试失败时输出活动连接诊断；仅改善测试诊断，不改生产恢复门禁。
+- 本批最新代码 SHA `91e6beffaf5188ed00e1e94d7b0a43bff183b3bb` 的 8 项 PR workflow 全部通过；完整 CI 链接见执行计划台帐批次 70。
+- 真实 Staging 性能测量仍未执行；静态请求图、单测与 CI 不等于真实环境性能验收。
