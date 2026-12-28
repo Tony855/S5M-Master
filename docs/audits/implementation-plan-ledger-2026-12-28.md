@@ -924,3 +924,9 @@
 - 最新 Installer Validation 已通过 admin-core、node-config、Agent、templates、system、realtime 等独立测试；dashboard telemetry 测试暴露一条遗留静态断言仍在 app+telemetry 拼接文本中查找 buildMachineProxyCounts，未切换到已承载该 helper 的 admin-core.js。
 - 将代理计数 helper 的提取源改为 coreModuleSource，并按 admin-core 当前 `const buildMachineProxyCounts = items =>` 签名断言；代理数量单次遍历/去重行为测试保持不变。
 - 这是测试模块归属更新，不改变代理计数生产逻辑；修正后需重新执行 server-ci、installer-validation 和浏览器验收。
+
+
+#### 批次 93 回归测试修正（Master DNS 页面归属）
+- 最新 Installer Validation 的 admin-core、node-config、Agent、templates、system、realtime、dashboard telemetry 等测试均已通过，随后 dashboard freshness 测试中的旧断言失败：它仍要求 system 页面重连时加载 Master DNS。
+- 按已确认的页面归属（Master DNS 策略位于 Mihomo 模板页面），更新断言为 system 页面只刷新系统日志，templates 页面刷新模板和 DNS 设置；生产代码行为保持不变。
+- 该修正仅同步回归测试与已实施的页面职责，不恢复 DNS 设置到系统运维页面。
