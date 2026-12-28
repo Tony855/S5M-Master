@@ -1737,3 +1737,12 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - `ca8a05d` 对应 CI 再次在 Installer Validation 与 S5M-Server CI 的 admin stylesheet contract 阶段失败，失败行仍为媒体块结构断言；该 head 的其余已完成检查不能代表修复后的代码通过。当前最新 head 为 `99e3f0014d2f40c3e3568ffb778dc91bbaadd174`，必须等待其新 CI 完整结束。
 - 最新验证链接：Admin Browser Acceptance https://github.com/Tony855/S5M-Master/actions/runs/52194511260；Installer Validation https://github.com/Tony855/S5M-Master/actions/runs/52194511259；S5M-Server CI https://github.com/Tony855/S5M-Master/actions/runs/52194511277；Multi-Architecture https://github.com/Tony855/S5M-Master/actions/runs/52194511264；S5M-Agent Image https://github.com/Tony855/S5M-Master/actions/runs/52194511251；Mihomo DNS Core https://github.com/Tony855/S5M-Master/actions/runs/52194511252；Source Archive https://github.com/Tony855/S5M-Master/actions/runs/52194511253；Documentation https://github.com/Tony855/S5M-Master/actions/runs/52194511254。
 - 不以“CSS 选择器出现多次”直接判定重复；按主题覆盖、组件状态、媒体断点和加载顺序核对后才删除。生产环境后台首屏慢、真实 API/SQL/WebSocket 与反向代理性能仍未解决。
+
+### 批量整改批次 33（2026-12-28，Agent 来源地址分流辅助文本主题对比度修正）
+
+- 对照 `admin-theme.css` 四套主题 token 与 Agent 设备管理页实际样式，发现 `.agent-source-pool-row small` 和 `.agent-source-routing-preview>p` 错把 `--theme-muted`（表面/背景色 token）用作前景文字色。浅色主题下可能形成过浅的辅助文字；深色主题下也不能保证辅助文本与背景有稳定对比度。这是实际主题语义错误，不是单纯重复声明。
+- 修复 `server/web/admin-theme.css`：两处辅助文字统一改用 `--theme-sub`，保留原有字号、间距、布局与移动端断点；不改变来源地址池创建区桌面三列、手机单列，也不改变来源代理分配桌面三列、手机单列及操作按钮双列布局。CSS 提交：`4120763bf44088ddbf279f3fa15e98d6ba4c9ed4`。
+- 增加 `admin-ui-style-contract.test.py` 静态契约，禁止这两处文字再次使用 `--theme-muted`，并锁定 `--theme-sub` 语义文字 token。提交：`0ad38d0c69b8bac9866a91493249821624409231`。
+- 扩展 Chromium 浏览器验收：在节点设备管理页对 light/dark/soft/ocean 四主题及 desktop 1440、tablet 768、mobile 390、narrow-mobile 320 四种视口，读取浏览器最终 computed color，并与同主题 `--theme-sub` 的实际计算颜色比较；这项检查验证最终级联结果，不只检查 CSS 源码。测试提交：`916be5e48096a9191f453719d340b56df5f263d5`、`5780b718efac138af85ac935b8bbd23bf6e91248`。
+- 本批 CSS 与验收代码均已提交到 `dev`；必须以本批最后的台帐提交所对应的新 HEAD 重新执行完整 PR CI。此前 `adf1bc4` 的 8/8 成功只验证上一批，不能替代本批验证。
+- 本批属于 Agent 设备管理页视觉可读性与主题 token 修复；桌面/平板/手机布局断点保持独立。真实生产后台加载慢、API/慢 SQL/WebSocket/反向代理性能仍未关闭，mock 浏览器验收不能代替生产链路性能测试。
