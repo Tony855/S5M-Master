@@ -341,7 +341,7 @@ assert not attribute_parser.duplicates, (
 assert "--theme-sub:#657287" in theme_css
 assert "--theme-sub:#9aa9bd" in theme_css
 assert "--theme-sub:#657168" in theme_css
-assert "--theme-sub:#5a748a" in theme_css
+assert "--theme-sub:#587188" in theme_css
 
 # Source-routing helper copy must use the semantic text token, never the muted surface token.
 assert ".agent-source-pool-row small{color:var(--theme-sub,var(--sub))}" in theme_css
