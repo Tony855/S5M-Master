@@ -1153,3 +1153,35 @@
   - https://github.com/Tony855/S5M-Master/actions/runs/52364110516
 - 台帐更新会产生新 HEAD；因此本 SHA 的运行仅作为本批诊断证据，不能替代最新台帐 HEAD 的完整 8 项 CI。必须在包含本批台帐的最终 HEAD 上重新跑齐 8 项并核对每个 run 的 head SHA。
 - PR #691 继续 Draft/Open，不合并、不部署、不发布、不操作真实 Agent。真实 Staging 页面性能、生产 PostgreSQL 负载、公网 WebSocket soak 与人工 Staging 登录/改密验收仍未执行。
+
+
+### 批次 101 — app.js 模块化收敛复核与最终组合根边界确认（2026-12-29）
+
+#### 审计基线
+- 仓库：`Tony855/S5M-Master`；工作分支：`dev`；审计文件以本次提交前 dev HEAD 为准。
+- `server/web/app.js` 当前 371 行、约 21.7 KB；静态识别 17 个局部箭头函数/回调，Vue 状态创建收敛为 6 个 `ref`、3 个 `computed`，无 `reactive` 或 `watch` 留在组合根。
+- 页面域已由 `admin-config.js`、`admin-node-config.js`、`admin-agents.js`、`admin-proxies.js`、`admin-templates.js`、`admin-system.js` 承担；实时业务协调由 `admin-realtime.js` 承担；WebSocket RPC/transport 分层独立；telemetry、Agent snapshot、proxy import 继续由纯逻辑/专用模块承接。
+- `index.html` 的 defer 顺序先加载依赖模块，再加载 `admin-core.js`、各页面域与 `admin-realtime.js`，最后加载 `app.js`；未发现脚本顺序倒置。
+
+#### 复核结论
+- 当前 `app.js` 已由最初约 2,610 行/130 KB 收敛至 371 行/21.7 KB，减少约 85.8% 行数与 83.3% 字符量。当前主体是模块工厂实例化、跨域依赖显式注入、导航/生命周期编排及模板公开绑定，符合批次 80 的轻量组合根目标。
+- 剩余 root-owned 逻辑包括：全局认证/API 客户端装配、WebSocket ticket/socket 启动编排、页面导航与懒加载调度、dashboard 汇总计算、服务端时钟偏移、视口状态、通用消息/复制与少量模板 view-model。它们属于跨域组合职责；继续机械抽离会增加反向回调、工厂依赖或循环引用，当前没有足够证据要求再拆成一个新模块。
+- 各 domain 模块使用显式 `createXxx(deps)` 工厂；浏览器对象/计时器/console 等环境能力通过 `windowRef`、`consoleRef`、`fetchImpl`、`setTimeoutFn`、`setIntervalRef` 等依赖或可替换默认值提供。当前静态复核未发现模块通过 `window.S5MAdmin...` 反向读取其他域模块，未发现新增的模块级跨域全局引用。
+- 本批不再拆分 `app.js`，不改变 API/WS 契约、状态所有权、页面懒加载、认证和 fail-closed 行为；避免为追求更小文件而制造更多依赖边。
+- 本批为架构复核与台帐收口，无生产代码变更。
+
+#### 最新 SHA 的 CI 证据（记录时）
+- 代码验收 SHA：`95f5660fb59467efeb6490e4e75246dd4b36d02f`。
+- Admin Browser Acceptance 已通过：[52365534304](https://github.com/Tony855/S5M-Master/actions/runs/52365534304)。
+- Installer Validation 已通过：[52365534274](https://github.com/Tony855/S5M-Master/actions/runs/52365534274)。
+- Documentation validation、S5M-Agent image、Mihomo DNS Core、Server source archive 已通过：
+  - [Documentation](https://github.com/Tony855/S5M-Master/actions/runs/52365534263)
+  - [S5M-Agent image](https://github.com/Tony855/S5M-Master/actions/runs/52365534265)
+  - [Mihomo DNS Core](https://github.com/Tony855/S5M-Master/actions/runs/52365534267)
+  - [Server source archive](https://github.com/Tony855/S5M-Master/actions/runs/52365534439)
+- S5M-Server CI 与多架构镜像验证仍在运行：[Server CI](https://github.com/Tony855/S5M-Master/actions/runs/52365534285)、[Multi-Architecture](https://github.com/Tony855/S5M-Master/actions/runs/52365534254)。因此本批不标记为完整 CI 通过；台帐提交产生新 HEAD 后，仍须核对新 SHA 对应的全部 workflow。
+
+#### PR 元数据阻塞
+- GitHub 当前返回 PR #691 为 Draft/Open，head=`dev`、base=`main`。按既定要求尝试将 base 改为 `dev`，GitHub 拒绝：head 与 base 将是同一分支，提示 “There are no new commits between base branch 'dev' and head branch 'dev'”。
+- 因 PR #691 的 head 本身就是 `dev`，不能仅修改 base 来实现 `dev → dev`；现有 PR API 也不支持原地替换 head 分支。本批未擅自关闭/重建 PR、未创建第二个 PR、未改动分支指针。当前 PR base 与用户既定的 dev 目标不一致，需作为单独的流程阻塞处理。
+- PR 保持 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。真实 Staging 登录/首次改密、生产 PostgreSQL 负载和公网 WebSocket soak 仍未执行。
