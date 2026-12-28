@@ -2580,3 +2580,13 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 66-A、66-B、66-C 已完成代码与测试实施，等待最新 HEAD CI 验证。
 - 本轮完整变更集审计已发现并修正三个确定问题族；不把“CI pending”写成“已通过”。
 - 批次 60–65 的剩余审计和外部环境验证继续按统一执行计划推进。
+
+
+### 批次 63 实施记录（2026-12-28，PostgreSQL 恢复数据库标识符预检）
+
+- 审计确认：在线恢复由目标库名派生 `<target>_restore_<16 hex>` 与 `<target>_before_restore_<16 hex>`；PostgreSQL 标识符上限为 63 bytes。保留库后缀较长，目标库名达到 32 个 ASCII 字节时，辅助名称会超过限制。
+- 原流程在 `pg_restore --list`、维护连接、恢复锁等前置步骤后才派生辅助库名；名称过长会在 CREATE DATABASE 或 journal 校验阶段失败，错误较晚且不够明确。
+- 新增 `validatePostgresRestoreTargetName`：在进入维护数据库连接与恢复锁之前验证目标名安全字符集，并预检最长派生名称不超过 63 bytes；最大可恢复目标名为 31 个 ASCII 字节。不会截断、哈希改名或静默转换既有数据库名。
+- 新增边界测试：31 字节通过、32 字节拒绝、含连字符拒绝、空名称拒绝。保留 journal 既有 63-byte 验证及恢复 fail-closed 语义。
+- 本批只改变恢复入口的输入预检与对应单元测试；不更改 PostgreSQL 连接门禁、advisory lock、journal 阶段、数据库重命名顺序或回滚逻辑。
+- 验收要求：新 HEAD 的 S5M-Server CI PostgreSQL 17 全量与 Race、Installer Validation 及完整 8 项 PR workflow 全部成功。CI 未完成前不标记验收通过。

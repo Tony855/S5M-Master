@@ -129,6 +129,27 @@ func TestPostgresRestoreJournalRejectsUnrelatedAuxiliaryDatabaseNames(t *testing
 	}
 }
 
+func TestValidatePostgresRestoreTargetName(t *testing.T) {
+	tests := []struct {
+		name    string
+		target  string
+		wantErr bool
+	}{
+		{name: "31 byte target fits retained name", target: strings.Repeat("a", 31)},
+		{name: "32 byte target exceeds retained name", target: strings.Repeat("a", 32), wantErr: true},
+		{name: "unsafe punctuation", target: "s5m-master", wantErr: true},
+		{name: "empty target", target: "", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validatePostgresRestoreTargetName(tt.target)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("validatePostgresRestoreTargetName(%q) error = %v, wantErr %v", tt.target, err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestPostgresRestoreJournalRejectsDuplicateDatabaseNames(t *testing.T) {
 	journal := validPostgresRestoreJournal()
 	journal.CandidateDatabase = journal.TargetDatabase

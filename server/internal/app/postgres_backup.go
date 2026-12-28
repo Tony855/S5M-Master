@@ -277,6 +277,10 @@ func (a *App) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "主数据库连接配置无效")
 		return
 	}
+	if err := validatePostgresRestoreTargetName(targetName); err != nil {
+		writeErr(w, http.StatusBadRequest, "主数据库名称不符合 PostgreSQL 恢复命名限制（仅允许字母、数字、下划线，且长度不超过 31 字节）")
+		return
+	}
 	adminName, _, adminURL, err := postgresURLParts(a.cfg.DatabaseAdminURL)
 	if err != nil || !strings.EqualFold(targetURL.Host, adminURL.Host) || adminName == targetName {
 		writeErr(w, http.StatusInternalServerError, "维护数据库 URL 必须连接同一 PostgreSQL 实例上的独立维护数据库")

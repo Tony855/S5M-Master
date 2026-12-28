@@ -23,6 +23,20 @@ const maxPostgresRestoreJournalSize = 64 << 10
 
 var postgresRestoreDatabaseNamePattern = regexp.MustCompile("^[A-Za-z0-9_]{1,63}$")
 
+// Restore staging names append the longest suffix, "_before_restore_" plus
+// 16 hexadecimal characters, to the configured target database name. Validate
+// the derived identifiers before creating any database or writing a journal.
+func validatePostgresRestoreTargetName(target string) error {
+	if !postgresRestoreDatabaseNamePattern.MatchString(target) {
+		return errors.New("PostgreSQL restore target database name is not a safe identifier")
+	}
+	const retainedSuffixLength = len("_before_restore_") + 16
+	if len(target)+retainedSuffixLength > 63 {
+		return fmt.Errorf("PostgreSQL restore target database name is too long: auxiliary name would exceed 63 bytes")
+	}
+	return nil
+}
+
 type postgresRestoreJournal struct {
 	Version           int       `json:"version"`
 	TargetDatabase    string    `json:"target_database"`
