@@ -1837,3 +1837,20 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 修复方案：下载与当前 geosite.dat 同一 Release 发布的 `geosite.dat.sha256sum`，在临时目录内用 `sha256sum --check` 校验，保留清晰的 OK/mismatch 输出；不移除校验、不硬编码每日变化的摘要。该方式验证资产与上游配套 checksum 一致，但 checksum 与数据来自同一发布源，不等同于独立签名验证。
 - 修复代码和本台帐已在本批提交；必须以新 HEAD 重跑 DNS 集成测试，并确认真实 Mihomo DNS Go 测试实际执行且通过。此前 DNS CI 失败记录保留，不回写为成功。
 - 同一 HEAD 的其他 CI：浏览器验收、文档、源码归档、Agent 镜像、安装器和多架构镜像已通过；S5M-Server PostgreSQL 17 tests/vet/build job 已通过，仍需确认 workflow run 最终状态。PR #691 继续 Draft/open，不合并、不部署。
+
+
+### 批量整改批次 36（2026-12-28，geosite 校验修复后的完整 PR CI 验收）
+
+- 对精确 HEAD `0f3c925b6d5a49abed4c39008660fa1e760a47c1` 重新核对本轮 8 项 PR 工作流，全部完成且成功：
+  - Mihomo DNS Core（真实 Mihomo v1.19.35 DNS 集成）：https://github.com/Tony855/S5M-Master/actions/runs/52211642058；job 内 checksum 下载/校验、完整 Go 集成测试均成功。
+  - Admin Browser Acceptance：https://github.com/Tony855/S5M-Master/actions/runs/52211642048；Chromium no-auth UI 验收成功，上传 96 张截图和诊断数据，覆盖四主题 × 六页面 × 桌面/平板/手机/窄屏。
+  - S5M-Server CI：https://github.com/Tony855/S5M-Master/actions/runs/52211642064；PostgreSQL 17 全量测试、Race、govulncheck、go vet、管理端 JS 语法、管理端契约测试和 Server build 全部成功。
+  - Installer Validation：https://github.com/Tony855/S5M-Master/actions/runs/52211642043。
+  - Multi-Architecture Image：https://github.com/Tony855/S5M-Master/actions/runs/52211642011。
+  - S5M-Agent Image：https://github.com/Tony855/S5M-Master/actions/runs/52211641991。
+  - Documentation validation：https://github.com/Tony855/S5M-Master/actions/runs/52211642020。
+  - Source Archive validation：https://github.com/Tony855/S5M-Master/actions/runs/52211641997。
+- 八项工作流均报告相同 head SHA `0f3c925b6d5a49abed4c39008660fa1e760a47c1`，该 HEAD 的自动化 PR CI 验收为 8/8 成功。该结论只覆盖上述自动化工作流，不扩大为生产环境验收。
+- 检查 Admin Browser artifact（artifact `18015952885`）：包含 96 张 PNG 与 `performance-metrics.json`。静态 mock 页面记录 JS 资源约 1.52 MB、CSS 约 436 KB，Dashboard ready 约 0.79–0.92 秒；API 与 WebSocket 由 Playwright mock，数据只能作为静态前端测试基线，不能作为生产加载性能、真实网络或真实 WebSocket soak 结论。
+- PR #691 仍为 Draft/open，base `main`、head `dev`，未合并、未部署、未发布。
+- 后续仍按本台帐未关闭工作域推进：B WebSocket 真实网络/长期 soak、永久忽略 context 的 handler 资源隔离和连接关闭收敛；C PostgreSQL 17 真实子进程各持久化阶段 crash/restart 与故障注入矩阵；D 真实后台 API/SQL/浏览器瀑布和反向代理性能；E 未覆盖模块的分层审计。当前 8/8 CI 不代表这些真实环境项目已完成。
