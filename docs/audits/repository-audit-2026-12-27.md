@@ -2330,3 +2330,6 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 
 
 - 批次 51 fixture 的 telemetry helper stub 原先只模拟 updatedAt/stale/connections，未模拟真实 `normalizeTelemetryFields` 会返回的 `telemetrySampledAt`，导致投影透传断言得到 undefined。已补齐 stub 字段；生产遥测归一化实现未修改。
+
+
+- 批次 51 时间格式化调用计数修正：生产原逻辑对每条 Agent 记录都会调用一次 heartbeat 时间格式化 helper（包括 last_seen=0，由 helper 返回空字符串），仅在遥测 receive timestamp 为正数时额外格式化遥测时间。fixture 预期应为 5 条 heartbeat 调用 + 1 条遥测调用，共 6 次；已修正计数及说明，不改变生产代码。

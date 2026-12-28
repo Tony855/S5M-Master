@@ -504,8 +504,8 @@ assert.equal(JSON.stringify(result), originalResult, 'projection must not mutate
 assert.equal(projectionCalls.heartbeat, 5);
 assert.equal(projectionCalls.telemetry, 5);
 assert.equal(projectionCalls.version, 5);
-assert.equal(projectionCalls.timestamp, 5,
-  'timestamp formatting must be called only for positive heartbeat and telemetry timestamps');
+assert.equal(projectionCalls.timestamp, 6,
+  'heartbeat timestamp formatting runs for every row, while telemetry formatting runs only for positive receive timestamps');
 const emptyProjection = snapshotWindow.S5MAdminAgentSnapshot.project({}, 1000, projectionHelpers);
 assert.equal(emptyProjection.length, 0, 'empty Agent maps must produce an empty snapshot');
 assert.throws(() => snapshotWindow.S5MAdminAgentSnapshot.project([], 1000, projectionHelpers),
