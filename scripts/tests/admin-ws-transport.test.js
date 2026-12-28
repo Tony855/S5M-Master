@@ -41,4 +41,48 @@ transport.stop();
 assert.equal(timers.size, 0, 'stop clears every timer');
 assert.equal(nextSocket.onmessage, null, 'stop detaches stale socket handlers');
 assert.equal(disconnects, 2);
+// Ticket timeout aborts the request controller; stop also clears the deadline.
+transport.resume();
+const ticketGeneration = transport.beginAttempt();
+const pendingTicket = transport.beginTicket(ticketGeneration);
+const ticketDeadline = [...timers.entries()].find(([,v]) => v.ms === 10000)[0];
+fire(ticketDeadline);
+assert.equal(pendingTicket.signal.aborted, true, 'ticket deadline aborts fetch');
+transport.stop();
+assert.equal(timers.size, 0);
+
+// A socket that never opens is closed at the connect deadline and schedules one retry.
+transport.resume();
+const connectGeneration = transport.beginAttempt();
+const stalledSocket = { readyState: 0, closeCount: 0, close() { this.closeCount++; if (this.onclose) this.onclose(); } };
+transport.attachSocket(connectGeneration, stalledSocket, { close: () => closed++ });
+const openDeadline = [...timers.entries()].find(([,v]) => v.ms === 10000)[0];
+fire(openDeadline);
+assert.equal(stalledSocket.closeCount, 1);
+assert.equal(transport.getSocket(), null);
+const retryDeadline = [...timers.entries()].find(([,v]) => v.ms === 1000)[0];
+assert.ok(retryDeadline, 'first reconnect delay uses the one-second base');
+transport.stop();
+
+// Late callbacks from an old generation cannot mutate a replacement socket.
+transport.resume();
+const oldGeneration = transport.beginAttempt();
+const oldSocket = { readyState: 1, close() { if (this.onclose) this.onclose(); } };
+let staleMessages = 0;
+transport.attachSocket(oldGeneration, oldSocket, { message: () => staleMessages++ });
+oldSocket.onopen();
+const staleMessage = oldSocket.onmessage;
+const staleClose = oldSocket.onclose;
+staleClose();
+const pendingRetry = [...timers.keys()][0];
+fire(pendingRetry);
+const replacementGeneration = transport.beginAttempt();
+const replacementSocket = { readyState: 0, close() { if (this.onclose) this.onclose(); } };
+transport.attachSocket(replacementGeneration, replacementSocket, {});
+staleMessage({});
+staleClose();
+assert.equal(staleMessages, 0);
+assert.equal(transport.getSocket(), replacementSocket);
+transport.stop();
+assert.equal(timers.size, 0);
 console.log('admin websocket transport lifecycle tests passed');
