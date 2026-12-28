@@ -222,14 +222,6 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusServiceUnavailable, "主控端正在切换 PostgreSQL 数据库，请稍后重试")
 		return
 	}
-	// The ticket may have expired while this handshake waited behind a Store
-	// restore/close writer. Validate against the current clock after acquiring
-	// the lease, not only against the timestamp captured before the wait.
-	if !issued.ExpiresAt.After(time.Now()) {
-		a.storeAccessMu.RUnlock()
-		writeErr(w, http.StatusUnauthorized, "实时通道授权无效或已过期")
-		return
-	}
 	u, err := a.store.UserByUsernameContext(r.Context(), issued.Username)
 	if err != nil || u == nil || !u.Enabled || u.Role != "admin" || u.AuthVersion != issued.AuthVersion || u.MustChangePassword {
 		a.storeAccessMu.RUnlock()
@@ -239,6 +231,14 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 	if !tryAcquireBrowserEventsConnectionSlot(browserEventsConnectionSlots) {
 		a.storeAccessMu.RUnlock()
 		writeErr(w, http.StatusServiceUnavailable, "实时通道连接数已达上限，请稍后重试")
+		return
+	}
+	// The ticket may expire while waiting for a Store lease or during the
+	// user/session lookup. Revalidate immediately before upgrading the socket.
+	if !issued.ExpiresAt.After(time.Now()) {
+		<-browserEventsConnectionSlots
+		a.storeAccessMu.RUnlock()
+		writeErr(w, http.StatusUnauthorized, "实时通道授权无效或已过期")
 		return
 	}
 	conn, err := browserEventsUpgrader.Upgrade(w, r, nil)
