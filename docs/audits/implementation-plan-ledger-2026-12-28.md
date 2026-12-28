@@ -1,0 +1,234 @@
+# S5M-Master 统一批量整改执行台帐（2026-12-28）
+
+> **本台帐是后续审计、整改、测试和验收的执行主计划。** 用户明确要求：详细方案记录到新台帐，后续一律按台帐方案执行，并采用一次统一批量处理。
+>
+> 范围仅限 `Tony855/S5M-Master`。全部工作继续在 `dev` 分支、现有 PR #691 中完成；不新开 PR，不合并、不部署、不发布。
+
+## 0. 强制执行规则
+
+1. 每批必须先审计当前代码、调用关系、状态转换、测试和 CI 证据；再形成具体方案并写入本台帐；之后才允许实施。不得先改后补审计。
+2. 按依赖顺序一次集中批量推进已列工作，不要每做一个小模块就停下来询问或汇报。只有真实阻塞才暂停相关依赖链。
+3. 只修复已确认缺陷、已确认的测试空白或可证实的维护风险；不堆新功能、不为缩短文件而机械拆分、不扩大到其他仓库。
+4. 批次 41–58 已记录完成的事项不重复实施；只有新证据证明回归或尚有明确未覆盖边界时才重新打开。
+5. 最终验收必须由**同一个最新 dev HEAD** 的完整 8 项 PR workflow 全部成功构成。旧 SHA 的成功、部分 job 成功、被取消的重跑均不能替代。
+6. CI 失败必须读取失败 job 日志、定位根因、修复后产生新 SHA 并重跑完整 8 项；不得删断言、放宽 fail-closed、跳过 Race 或掩盖失败。
+7. PR #691 保持 Draft/open/not merged。当前 head 为 dev，base 仍为 main；不再尝试 head/base 相同的 dev→dev。
+8. 每次 CI 报告必须附可点击 run 链接、workflow 名称、结论及精确 SHA。Admin Browser Acceptance 使用 mock API/WebSocket，只能称客户端/UI smoke，不得称真实后端 E2E。
+9. 不要求用户提供真实 Staging 地址、临时账号或密码。真实 Staging 性能、生产数据库负载、公网反向代理 WebSocket soak 未执行时必须标为外部环境阻塞。
+10. CSS 重复 selector 不可机械删除；需核对 specificity、source order、theme、media query、computed style。动态 Vue/Element Plus 模板不使用简单标签栈判断错误嵌套。
+11. 每批实施后更新本台帐与原审计历史 `docs/audits/repository-audit-2026-12-27.md`，记录方案、实际改动、测试、CI 和剩余风险。实际源码若与方案不符，先补审计/修订台帐再执行。
+
+## 1. 当前基线与状态
+
+- 计划基线 SHA：`bff7278976f22530f12e5bd2e55d6aa0b2a0d61a`。
+- 分支：`dev`；PR #691：[链接](https://github.com/Tony855/S5M-Master/pull/691)。
+- PR head 与基线 SHA 一致；PR open、Draft、未合并。
+- 当前 `server/web/app.js` 约 2,598 行；`server/web/admin-ws-transport.js` 约 99 行；`scripts/tests/admin-ws-transport.test.js` 约 89 行。行数仅用于定位，不是优化目标。
+- 此基线的 8 项 CI 在台帐写入前仍有运行中的任务；目前可见 2 项成功、6 项进行中（具体 run 均须按 SHA 复核）：
+  - [Installer Validation](https://github.com/Tony855/S5M-Master/actions/runs/52272859388)
+  - [Admin Browser Acceptance](https://github.com/Tony855/S5M-Master/actions/runs/52272859461)
+  - [S5M-Server Multi-Architecture Image Validation](https://github.com/Tony855/S5M-Master/actions/runs/52272859391)
+  - [Validate S5M-Server source archive](https://github.com/Tony855/S5M-Master/actions/runs/52272859428)（当时 success）
+  - [S5M-Server CI](https://github.com/Tony855/S5M-Master/actions/runs/52272859355)
+  - [Build and publish S5M-Agent image](https://github.com/Tony855/S5M-Master/actions/runs/52272859394)
+  - [Documentation validation](https://github.com/Tony855/S5M-Master/actions/runs/52272859389)（当时 success）
+  - [Validate Mihomo DNS Core integration](https://github.com/Tony855/S5M-Master/actions/runs/52272859426)
+- 本台帐提交将产生新 HEAD；以上状态仅作审计快照，**不能作为新 HEAD 的最终验收**。新 HEAD 必须重新确认完整 8 项。
+
+## 2. 已完成范围（不重复做）
+
+- 批次 41：PostgreSQL restore journal 补偿错误汇总与 fail-closed。
+- 批次 42：CSS 级联重复规则审计与安全清理。
+- 批次 43：HTML/JS 页面逻辑及重复调用审计。
+- 批次 44：设备代理模式请求去重、模板加载合并/generation、来源路由读取与同设备请求去重、setup 导出字段清理。
+- 批次 45：设备页 WebSocket 重连契约测试修复。
+- 批次 49–50：代理导入 JSON parser 模块化、公开 API 测试及安装器资源检查。
+- 批次 51：Agent snapshot 纯投影模块化。
+- 批次 52：浏览器 WebSocket RPC request manager 抽离。
+- 批次 53：PostgreSQL restore Catalog query/scan/iteration/close 故障注入。
+- 批次 54：Agent WebSocket session pointer fencing 与 registry reclamation。
+- 批次 55：浏览器 WebSocket transport 生命周期模块化。
+- 批次 56：PostgreSQL restore 测试 fixture idle connection 清理。
+- 批次 57–58：transport 模块边界调整后的静态契约测试归属修正。
+- Agent 后端 WebSocket 已有连接上限、全局读写 slots、每连接 read slots、有界队列、Ping/Pong、读超时、读写隔离和断连取消；不重复重做。
+- 以上“已实施”不代表免除最新 HEAD 全套 CI。
+
+## 3. 审计结论与风险分类
+
+### P0 — WebSocket transport 与调用者边界尚需完整闭环
+
+当前审计事实：
+- `admin-ws-transport.js` 管理 generation、ticket AbortController/deadline、socket attach、CONNECTING deadline、稳定计时、退避和 stop。
+- ticket HTTP 请求、ticket URL/参数、WebSocket URL 构造和 `new WebSocket(...)` 仍由 `app.js` 的 `connectBrowserEvents` 负责；当前模块不是完整的 ticket/socket IO adapter。
+- 业务事件 dispatch、页面快照恢复、telemetry epoch 清理和 RPC pending reject 仍由 app.js/RPC manager 负责，这是需要保留的业务边界。
+- 当前单测覆盖单飞、ticket deadline abort、socket open/message/close、连接 deadline、稳定计时、首轮退避、stop 清理、旧 generation 回调隔离；ticket fetch reject/late resolve、stop 与请求竞态、socket constructor throw、retry jitter 边界等仍需补齐可控测试。
+- 当前证据是模块边界与生命周期测试覆盖风险，不代表线上已经发生重复 socket、timer 泄漏或断线故障。
+
+### P1 — Agent list 与 proxy mode loader 状态协调
+
+- `loadAgentsData` 仍负责请求互斥、刷新排队、binding/status revision、快照投影调用、错误回退和 Vue refs 提交。
+- Agent snapshot 纯 projection 已在批次 51 抽离，不得重复迁移。
+- `loadMachineProxyModes` 负责 code 去重、active/queued 集合、generation、批量 API、数据校验、错误归集和排队补刷。
+- 目前无证据证明批量语义错误；需审计调用入口、过期响应、队列合并、页面切换和状态清理。优先加可控测试，不搬走整个 loader。
+
+### P1 — Mihomo template loader 并发与草稿保护
+
+- 已有 in-flight promise 合并、一次后续刷新排队、generation 检查和本地草稿保护。
+- profile、versions、nodes 三个详情请求是不同必要数据源，不能误报为重复请求或无依据地串行化。
+- 需测试快速切换模板、旧 generation 迟到、部分详情失败、刷新排队、dirty draft 保留及 loading/error/promise 清理。
+
+### P1 — PostgreSQL restore 剩余故障注入
+
+批次 53 已覆盖 Catalog query/scan/iteration/close；仍需核查：
+- 连接排空期间 timeout/cancel/interruption；
+- 维护连接中断时 journal 保留；
+- 进程中断后第二次启动的安全、幂等恢复；
+- 恢复过程中的 catalog/目标库状态竞态。
+测试必须使用可控故障注入；不得 revoke PUBLIC 系统 catalog 权限，不得降低活动连接门禁，不得忽略 catalog 查询错误。
+
+### P2 — 后台页面加载性能与 HTML/CSS 响应式复核
+
+- app.js 仍是约 2,598 行主入口；之前已修正部分重复请求与 stale response，不做无差别重构。
+- 必须先建立页面→触发器→API/WS RPC→状态 refs→渲染依赖图，再确认是否有重复请求、串行阻塞、过期提交或整表重绘热点。
+- mock/CI benchmark 不代表真实 Staging 响应时间。
+- 四主题（经典浅色默认、深色专业、柔和灰白、蓝色科技）和桌面/平板/手机/窄屏均须考虑；仅审查实际变更影响面。
+
+## 4. 后续批次详细方案（按顺序执行）
+
+### 批次 59 — WebSocket transport 生命周期与跨模块竞态闭环（最高优先级）
+
+**审计/实施步骤**
+1. 追踪 `connectBrowserEvents`、`stopBrowserEvents`、transport、RPC manager 的完整时序和所有失败分支。
+2. 明确 ticket controller owner、timeout abort 后 promise rejection、stop 时 fetch cancel、ticket late resolve、socket constructor 同步 throw、CONNECTING timeout、error/close 连续触发语义。
+3. 审计 `resume/beginAttempt/beginTicket/finishTicket/attachSocket/fail/stop` 状态机，检查连接中、ticket pending、socket attached、stopped 等状态组合是否能被重复进入。
+4. 对照批次 55 原方案评估是否将 ticket fetch/socket factory 注入 transport；只有能实质减少竞态且不增加耦合时才移动 IO。否则保留“transport 管生命周期、app 管 IO”并写清接口契约。
+5. 扩充 fake timers/socket/AbortController 测试：ticket reject/late resolve、stop during ticket fetch、重复 start/stop、constructor throw、open deadline、error-close 顺序、旧 socket open/message/close、稳定连接重置 retry attempt、jitter 上下界、token 消失、stop 后所有 timer 清零。
+6. 静态契约测试按真实职责分层：socket handlers 属于 transport；业务事件分派留在 app.js；RPC 结算属于 RPC manager。
+7. 如调整加载顺序，更新 index.html defer、Installer Validation paths、语法与测试命令。
+
+**必须保持**
+- ticket deadline 10 秒；socket CONNECTING deadline 10 秒；稳定 30 秒后 retry attempt reset。
+- 退避基数 1/2/4/8/16/30 秒、0.8–1.2 jitter、30 秒上限。
+- generation 与 socket identity 双重 fencing；stop abort ticket、清全部 timer、detach 当前 socket handlers、reject pending RPC。
+- 不改变 WebSocket URL/query、API、事件名/payload、request_id、页面快照范围和写操作未知结果提示。
+
+**验收**
+- 生命周期状态转换有可控测试覆盖；不存在 stop 后残留 timer/ticket/socket callback。
+- Browser Acceptance 通过；完整 8 项 PR CI 同一 SHA 全绿。
+- mock 验收不得写成真实后端 soak。
+
+### 批次 60 — Agent list 与 proxy mode loader 状态机验证
+
+**审计/实施步骤**
+1. 追踪页面进入、手动刷新、heartbeat、binding revoke、WS reconnect、设备增删改的所有 `loadAgentsData` 入口。
+2. 画清 loading/refreshing/reloadQueued/bindingRevision/statusRevision 状态转换，验证 finally 总能释放锁并执行必要 follow-up。
+3. 用 deferred promises 验证 heartbeat/revoke 插入请求期间时，旧 snapshot 不覆盖新事件。
+4. 审计 proxy mode active/queued code 合并、generation 过期保护、部分数据错误、API 失败、设备列表变化时的 loading/error 清理。
+5. 仅抽离无 Vue 依赖的纯 helper；没有清晰边界就保留 app.js，不机械拆分。
+6. 测试并发刷新、事件插入、旧响应、批次追加、失败后补刷和空列表，不增加真实 API 请求。
+
+**不变契约**
+- 不重复迁移 batch 51 snapshot projection。
+- 保留批量 API、去重、generation 和现有 UI 状态字段。
+- 首屏 Agent 列表不能等待次要 proxy mode 请求完成。
+
+**验收**
+- loader/proxy-mode 测试、静态契约、Browser Acceptance、完整 8 项 CI 同 SHA 通过。
+
+### 批次 61 — Mihomo template loader 并发与草稿一致性
+
+**审计/实施步骤**
+1. 追踪 `loadMihomoTemplate` 的全部入口、模板切换、创建、保存、发布和回滚后的调用顺序。
+2. 用 deferred promises 模拟列表慢响应、详情乱序、部分失败、刷新排队、快速切换 ID 和 dirty draft。
+3. 验证旧 generation 不提交 profile/versions/nodes/selected-node 状态；未保存草稿不被刷新覆盖。
+4. 验证 loading/error/promise/queued 在成功、失败、循环补刷后归零。
+5. 只有确认缺陷才改生产代码；不把三个详情请求串行化，不新增后端 API。
+
+**验收**
+- 模板 loader 并发/草稿保护测试通过；完整 8 项 CI 同 SHA 全绿。
+
+### 批次 62 — 管理后台页面加载链路与重复请求审计
+
+**审计/实施步骤**
+1. 建立 dashboard、proxies、instances、config、templates、运维页面的页面→触发器→API/WS RPC→refs→渲染依赖图。
+2. 统计请求数量、调用入口、依赖关系、重复触发、是否可延迟；区分必须并行的请求和可延后请求。
+3. 检查 in-flight 去重是否错误跨页共享、锁是否可能不释放、页面离开后旧响应是否写入。
+4. 检查大列表重复映射/深拷贝/排序过滤、心跳触发整表重绘等热点；仅修复有证据的热点。
+5. 用本地 fixture/benchmark 记录优化前后数据；不得把 CI benchmark 说成生产耗时。
+6. Staging 不可用时将真实性能测量保留为外部阻塞，不向用户索要地址或密码。
+
+**不变契约**
+- 不新增功能，不改变 API/页面数据语义。
+- 保留五大导航、四主题和响应式视觉模板。
+
+**验收**
+- 有可复现的前后对比测试/benchmark；功能测试及完整 8 项 CI 同 SHA 通过；真实 Staging 未测则明确未测。
+
+### 批次 63 — PostgreSQL restore 剩余故障注入与重启恢复
+
+**审计/实施步骤**
+1. 对照批次 41/53 代码与测试列出已覆盖/未覆盖路径，避免重复。
+2. 为连接排空 timeout/cancel/interruption 增加可控注入，验证 journal 保留与 fail-closed。
+3. 为维护连接断开设计注入 seam，验证不会错误清理 journal、开放服务或将未知状态当成功。
+4. 模拟进程中断和第二次启动，验证 journal 恢复幂等、安全续做。
+5. catalog 与活动连接错误必须 fail-closed；不修改 CI 数据库全局权限、不忽略 pg_stat_activity 错误。
+6. PostgreSQL 17 全量测试和 Race；fixture 若残留连接，诊断 PID/application_name，不绕过门禁。
+
+**验收**
+- PostgreSQL 17 全量测试、Race、go vet 和完整 Server CI 同 SHA 成功；journal 在失败/重启路径符合 fail-closed 约定。
+
+### 批次 64 — HTML/CSS 与多视口回归（仅限本轮改动影响面）
+
+**审计/实施步骤**
+1. 检查受影响 HTML 的静态 ID、标签闭合、Vue 条件/循环结构和组件层级。
+2. 检查相关 CSS selector 的来源、顺序、specificity、主题覆盖、媒体查询和 computed-style 预期。
+3. 在桌面、平板、手机、窄屏检查导航、表格/卡片、弹窗、滚动容器、长文本和控件。
+4. 四主题分别检查颜色、边框、阴影、禁用/错误/成功状态；经典浅色为默认。
+5. 只修复可证明的布局/级联问题，不删除承担主题或断点覆盖的声明。
+
+**验收**
+- Admin Browser Acceptance mock UI/responsive/interaction 通过；受影响区域代码复核通过；完整 8 项 CI 同 SHA 全绿。
+
+### 批次 65 — 最终总回归与审计结案
+
+1. 复核 55–64 批所有实施、失败、回滚点和剩余风险。
+2. 对最终最新 SHA 运行完整 8 项 PR workflow，逐项核对 run.head_sha。
+3. 核实 PR #691 仍 Draft/open/not merged，无 merge/deploy/release/image promotion。
+4. 汇总 Go tests/Race/vet、Node tests、Installer Validation、Browser Acceptance、Mihomo DNS、source archive、documentation、multi-arch build 的准确覆盖范围。
+5. 明确列出真实 Staging 管理后台耗时、真实 DB 生产负载、公网反代 WebSocket soak 等外部验收；未访问不得标通过。
+6. 更新本台帐和原审计台帐，按“已完成 / CI 通过 / 外部阻塞 / 未开始”归档。
+
+## 5. 执行依赖、停止条件与记录格式
+
+**顺序：** 59 → 60 → 61 → 62 → 63 → 64 → 65。批次 63 可独立准备，但其 CI 与最终总回归必须纳入同一最终验收链。
+
+- 59 是管理端控制通道优先级最高项；其状态机测试未闭环前，不扩大页面请求并发改动。
+- 60/61 分别审计和验证，不合并成一次大重构。
+- 62 必须在 60/61 稳定后执行，避免把状态竞态误判为性能问题。
+- 64 只覆盖实际变更影响面。
+- 普通 CI 失败不是外部阻塞，必须定位修复；真实环境缺失、第三方服务不可用或安全门禁无法满足才可标阻塞。
+- 新发现问题先追加子批次与验收标准，再实施，不得静默扩大范围。
+
+**每批必须记录：**
+- 批次编号/日期/审计 HEAD；
+- 涉及文件与函数；
+- 调用链、状态机、日志、测试等审计证据；
+- 已确认缺陷/测试缺口/维护风险/外部阻塞分类；
+- 根因（假设须标注待验证）；
+- 实施范围与明确不做事项；
+- 测试设计和覆盖边界；
+- CI run 链接与精确 SHA；
+- 结果（通过/失败待修/外部阻塞/未开始）；
+- 剩余风险与回滚方式。
+
+## 6. 当前状态
+
+- 批次 55–58：实施与测试契约修正已记录；当前最新 SHA 仍须完成完整 8 项 CI。
+- 批次 59：初步审计已完成，详细方案已记录，待按本台帐实施。
+- 批次 60–65：方案级审计规划已记录；实施前须复核当时源码，源码变化则先更新审计。
+- 真实 Staging 性能、公网反向代理 WebSocket soak、真实生产数据库负载：外部环境阻塞，未验证。
+- PR #691：Draft/open/not merged；不合并、不部署、不发布。
+
+## 7. 台帐变更规则
+
+本文件是后续工作顺序、范围与验收门槛的主依据；`repository-audit-2026-12-27.md` 是详细历史证据台帐。源码与本台帐不一致时，先补审计和方案修订，再执行。用户明确调整范围时，先记录变更再实施。未经明确要求，不扩展到其他仓库、不改独立 S5M-Server 仓库、不推翻已确认架构决策。
