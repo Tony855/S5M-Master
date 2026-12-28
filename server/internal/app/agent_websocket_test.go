@@ -311,7 +311,7 @@ func TestAgentWebSocketSupersededConnectionCannotOverwriteStatus(t *testing.T) {
 	}
 }
 
-func TestAgentWebSocketGenerationDoesNotResetAfterDisconnect(t *testing.T) {
+func TestAgentWebSocketStaleConnectionCannotMutateAfterReconnect(t *testing.T) {
 	app, _, token := websocketTestApp(t)
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
 	defer server.Close()
@@ -406,7 +406,6 @@ func TestAgentWebSocketHeartbeatRecoversAfterControllerStateReset(t *testing.T) 
 	// Simulate a controller restart: persisted settings survive, but in-memory
 	// connection generations and heartbeat ordering timestamps do not.
 	app.agentHeartbeatAt = nil
-	app.agentWSGeneration = nil
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
 	defer server.Close()
 
@@ -475,7 +474,6 @@ func TestHTTPAgentHeartbeatAcceptsAfterControllerStateReset(t *testing.T) {
 	// A controller restart clears in-memory heartbeat ordering state while the
 	// persisted node status remains. The first valid heartbeat must recover it.
 	app.agentHeartbeatAt = nil
-	app.agentWSGeneration = nil
 	status := map[string]any{
 		"mihomo_version": "v1.19.3",
 		"mihomo_healthy": true,
@@ -1614,11 +1612,11 @@ func TestAgentWebSocketRegistrationWaitsForInFlightCommand(t *testing.T) {
 		t.Fatal("replacement WebSocket did not wait on the in-flight per-Agent command lock")
 	}
 	app.agentWSMu.Lock()
-	generation := app.agentWSGeneration[code]
+	originalSession := app.agentWSConnections[code]
 	app.agentWSMu.Unlock()
-	if generation != 1 {
+	if originalSession == nil {
 		unlockCommand()
-		t.Fatalf("generation advanced while command operation was locked: got %d want 1", generation)
+		t.Fatal("original Agent session disappeared while replacement waited for the per-Agent command lock")
 	}
 
 	unlockCommand()
@@ -1634,10 +1632,10 @@ func TestAgentWebSocketRegistrationWaitsForInFlightCommand(t *testing.T) {
 	_ = newConn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	if err := newConn.ReadJSON(&welcome); err != nil { t.Fatalf("read replacement welcome: %v", err) }
 	app.agentWSMu.Lock()
-	generation = app.agentWSGeneration[code]
+	replacementSession := app.agentWSConnections[code]
 	app.agentWSMu.Unlock()
-	if generation != 2 {
-		t.Fatalf("replacement generation = %d, want 2", generation)
+	if replacementSession == nil || replacementSession == originalSession {
+		t.Fatal("replacement connection did not install a distinct current session identity")
 	}
 }
 
@@ -2225,5 +2223,54 @@ func TestBrowserEventsWebSocketRejectsForcedPasswordChange(t *testing.T) {
 	a.handleBrowserEventsWebSocket(response, request)
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("forced-change WebSocket ticket returned HTTP %d, want %d", response.Code, http.StatusUnauthorized)
+	}
+}
+
+
+func TestAgentWebSocketSessionRegistryReclaimsDisconnectedSessions(t *testing.T) {
+	app, code, token := websocketTestApp(t)
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	for attempt := 0; attempt < 32; attempt++ {
+		conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+		if err != nil {
+			t.Fatalf("dial Agent session %d: %v", attempt+1, err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		var welcome map[string]any
+		if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
+			_ = conn.Close()
+			t.Fatalf("read Agent session %d welcome: payload=%#v err=%v", attempt+1, welcome, err)
+		}
+		app.agentWSMu.Lock()
+		session := app.agentWSConnections[code]
+		app.agentWSMu.Unlock()
+		if session == nil {
+			_ = conn.Close()
+			t.Fatalf("session %d was not registered", attempt+1)
+		}
+		_ = conn.Close()
+
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			app.agentWSMu.Lock()
+			_, active := app.agentWSConnections[code]
+			pending := len(app.agentWSPending)
+			app.agentWSMu.Unlock()
+			if !active && pending == 0 {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		app.agentWSMu.Lock()
+		_, active := app.agentWSConnections[code]
+		pending := len(app.agentWSPending)
+		app.agentWSMu.Unlock()
+		if active || pending != 0 {
+			t.Fatalf("session %d was not reclaimed: active=%v pending=%d", attempt+1, active, pending)
+		}
 	}
 }

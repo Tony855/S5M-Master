@@ -2333,3 +2333,36 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 
 
 - 批次 51 时间格式化调用计数修正：生产原逻辑对每条 Agent 记录都会调用一次 heartbeat 时间格式化 helper（包括 last_seen=0，由 helper 返回空字符串），仅在遥测 receive timestamp 为正数时额外格式化遥测时间。fixture 预期应为 5 条 heartbeat 调用 + 1 条遥测调用，共 6 次；已修正计数及说明，不改变生产代码。
+
+### 批次 54 方案与实施记录（2026-12-28，Agent WebSocket 会话代际状态生命周期与无界缓存）
+
+#### 审计证据
+- 审计基准：319a1cda88c022001abc79f20e65f27e75397fde。
+- App 原持有 `agentWSGeneration map[string]uint64`；每次 WebSocket 注册递增，断连时不回收；绑定撤销时再次递增并保留键。历史唯一 machine_code 越多，进程级 map 越大。
+- 同一流程已持有唯一的 `*agentWSConnection`，并由 `agentWSConnections[machineCode]` 记录当前会话。会话退出时仅当 map 指针仍等于自身才删除；撤销会移除当前指针并取消/关闭活动和 pending session。
+- 遥测路径原先同时检查 generation 与 session pointer；控制请求和心跳路径仅检查 generation；撤销通过 generation++ 使旧会话失效。所有位置均可统一使用 session pointer 作为 fencing token。
+- per-Agent command lock 已串行化连接替换、撤销、心跳、遥测和命令/ACK；本批不改变锁顺序。
+- 心跳/遥测时间缓存及序号在撤销时已有清理，本批不改。
+
+#### 根因与整改方案
+1. 移除按历史 machine_code 永久增长的 generation map。
+2. 所有会话有效性判断统一要求 `a.agentWSConnections[machineCode] == session`；不相等即视为断开、撤销或被替换。
+3. 保留 session pointer 注册、pending session、per-Agent command lock、撤销取消/关闭及 defer 清理顺序。
+4. 将 generation 数值断言改为 session pointer 身份断言；保留旧连接/撤销/reconnect race 测试。
+5. 增加 32 轮连接、断开测试，验证活动会话和 pending 注册均被回收。
+6. 不改变 WebSocket 消息协议、JWT 校验、授权语义、心跳/遥测持久化、事件顺序、超时、Ping/Pong 或客户端行为。
+7. 在 PR #691 的 dev 分支集中提交，并对最终 SHA 运行相关 Go tests、Race、PostgreSQL 17 与完整 CI。
+
+#### 实施记录（待 CI）
+- 已从 App、连接注册、撤销和所有旧会话校验路径移除 `agentWSGeneration`。
+- 遥测、控制请求、心跳均改为比较当前活动 session pointer 与当前 handler 的 session。
+- 断连 defer 仍只在指针相等时删除 map 项，防止旧连接退出时误删新连接。
+- 测试将原 generation 单调递增断言改为替换 session 指针身份断言；旧连接拒绝测试改名以反映真实契约。
+- 新增 32 次连接/断开回归，检查活动连接和 pending session 均被回收。
+- 本批未改变 API/Agent 消息协议及授权、锁、超时、Ping/Pong 行为；未将其标记为通过，等待提交后的 Go/Race/PostgreSQL/完整 CI。
+
+#### 验收
+- 生产代码不再包含 `agentWSGeneration`。
+- 所有 Agent WebSocket 帧在状态变更前均检查当前 session pointer。
+- 连接替换、撤销、断连竞态及 32 轮回收测试通过；Go Race 与 PostgreSQL 17 CI 通过。
+- PR #691 维持 Draft/Open，不合并、不部署、不发布。

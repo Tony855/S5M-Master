@@ -1419,12 +1419,8 @@ func (a *App) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.agentWSMu.Lock()
-	if a.agentWSGeneration == nil {
-		a.agentWSGeneration = make(map[string]uint64)
-	}
-	// Force any existing WebSocket connection to fail its generation check
-	// before it can persist another heartbeat.
-	a.agentWSGeneration[code]++
+	// Removing the active session pointer is the revocation fence: every
+	// in-flight frame must still own the current session before mutating state.
 	delete(a.agentHeartbeatAt, code)
 	// Telemetry timestamps are per-Agent caches too; unlike the generation
 	// counter, they have no ABA/revocation role and must be reclaimed on delete.

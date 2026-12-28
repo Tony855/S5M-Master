@@ -1154,11 +1154,6 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	// A newly authenticated connection supersedes any older connection for the
 	// same Agent. Older sockets may still be blocked in ReadJSON, so every
 	// heartbeat must verify its generation before it can mutate persisted state.
-	if a.agentWSGeneration == nil {
-		a.agentWSGeneration = make(map[string]uint64)
-	}
-	a.agentWSGeneration[machineCode]++
-	generation := a.agentWSGeneration[machineCode]
 	if a.agentWSConnections == nil {
 		a.agentWSConnections = make(map[string]*agentWSConnection)
 	}
@@ -1249,7 +1244,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			unlockNode, lockErr := a.lockAgentWSCommandContext(sessionCtx, machineCode)
 			if lockErr != nil { return }
 			a.agentWSMu.Lock()
-			if a.agentWSGeneration[machineCode] != generation || a.agentWSConnections[machineCode] != session {
+			if a.agentWSConnections[machineCode] != session {
 				a.agentWSMu.Unlock()
 				unlockNode()
 				return
@@ -1336,7 +1331,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			unlockNode, lockErr := a.lockAgentWSCommandContext(sessionCtx, machineCode)
 			if lockErr != nil { return }
 			a.agentWSMu.Lock()
-			stale := a.agentWSGeneration[machineCode] != generation
+			stale := a.agentWSConnections[machineCode] != session
 			a.agentWSMu.Unlock()
 			if stale {
 				unlockNode()
@@ -1457,7 +1452,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 		// This avoids blocking unrelated Agents on a PostgreSQL read.
 		authorizedCode, authErr := a.agentMachineFromRequestContext(sessionCtx, r)
 		a.agentWSMu.Lock()
-		if a.agentWSGeneration[machineCode] != generation {
+		if a.agentWSConnections[machineCode] != session {
 			a.agentWSMu.Unlock()
 			unlockNode()
 			_ = writeAgentWSJSON(conn, machineCode, map[string]string{

@@ -26,7 +26,6 @@ type App struct {
 	loginLimiter loginAttemptLimiter
 
 	agentWSMu          sync.Mutex
-	agentWSGeneration  map[string]uint64
 	agentWSConnections map[string]*agentWSConnection
 	agentWSPending map[*agentWSConnection]struct{}
 	agentTelemetrySeq map[string]uint64
