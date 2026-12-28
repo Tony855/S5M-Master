@@ -183,7 +183,7 @@ const flushMicrotasks = async () => {
 
 
   {
-    const agentLoader = source.match(/const loadAgentsData = async \(\) => \{[\\s\\S]*?\\n    \};/);
+    const agentLoader = source.match(/const loadAgentsData = async \(\) => \{[\s\S]*?\n    \};/);
     assert.ok(agentLoader, 'Agent list loader must exist');
     const requests = [];
     const ref = value => ({ value });
@@ -222,7 +222,7 @@ const flushMicrotasks = async () => {
       String
     };
     const agentContext = vm.createContext(state);
-    vm.runInContext(agentLoader[0] + '\\nthis.loadAgentsData = loadAgentsData;', agentContext);
+    vm.runInContext(agentLoader[0] + '\nthis.loadAgentsData = loadAgentsData;', agentContext);
     const flush = async () => {
       for (let i = 0; i < 10; i++) await new Promise(resolve => setImmediate(resolve));
     };
