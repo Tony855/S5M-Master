@@ -590,3 +590,28 @@
 - 每一批均需先核对当前 HEAD 与依赖图，按明确的 createXxx(deps) 工厂和单一状态所有者迁移；同步更新 index.html 脚本加载顺序及模块测试，不做机械搬迁。
 - 不得改变现有业务语义、API/WS 契约、页面懒加载、认证与 fail-closed 行为；不得引入循环依赖、重复状态源、重复监听或未清理 timer。
 - 按用户已确认的统一批量工作方式连续推进，完成对应代码、台帐、测试和 CI 后集中汇报；遇到真实阻塞才暂停。所有工作仅限 Tony855/S5M-Master 现有 PR #691 / dev 工作流，不另开 PR，不合并、不部署、不发布、不操作真实 Agent。
+
+
+### 批次 81 — app.js 第一阶段纯逻辑模块抽离（2026-12-28）
+
+#### 当前 HEAD 审计与依赖边界
+- 本批基线 HEAD：`5e5f851623cca5cbacae356375dcfa5161bc8cc7`；PR #691 仍为 Draft/Open，工作分支为 `dev`。
+- `server/web/app.js` 为 2,610 行、约 130 KB；当前静态脚本顺序为 Vue、Element Plus、图标、telemetry、proxy-import、agent-snapshot、WS-RPC、WS-transport、app.js。
+- 已确认以下四个函数不读取 Vue refs、DOM、网络、token 或页面闭包状态：`normalizeMihomoVersion`、`fmtBytes`、`fmtSpeed`、`buildMachineProxyCounts`。它们是当前可独立测试的纯逻辑边界。
+- `buildMachineProxyCounts` 的语义是：对每个代理记录内部的 machine_codes 去重后计数；同一设备可被不同代理分别计数；返回无原型字典以避免特殊键污染。格式化函数必须保持现有单位、精度、前缀归一化及负速率钳制行为。
+- 当前 `admin-loader-concurrency.test.js` 的正则提取仍覆盖尚未迁移的页面 loader；本批不移动这些 loader，因此不改动其测试目标。新增模块测试直接加载模块公开工厂，不通过正则提取 app.js 代码。
+- HTML 采用 defer 脚本，无 bundler；新模块必须在 app.js 之前加载。CI 的 server-ci 与 installer-validation 都有显式 JS syntax/test 列表，必须同步更新，避免新增文件未进入验证门禁。
+
+#### 本批实施方案
+1. 新增 `server/web/admin-core.js`，使用独立 `S5MAdminCore.createCore()` 工厂导出上述四个纯函数；模块不读取未声明全局依赖，不创建 Vue 状态，不持有业务状态。
+2. `app.js` 在创建 Vue 应用前实例化 core，在 setup 中显式解构使用；删除原地重复实现，保留模板公开绑定名称与全部调用点。
+3. 在 `index.html` 中将 `admin-core.js` 放在 `app.js` 前，其他脚本顺序不变。
+4. 新增 `scripts/tests/admin-core.test.js`，直接加载模块并覆盖版本前缀、字节/速率边界、负值、空值、代理设备码去重与跨代理计数。
+5. 将模块语法检查和测试分别纳入 server-ci、installer-validation；把新增源码与测试加入 installer-validation paths 过滤。
+6. 以当前 HEAD 为父提交，采用 expected_sha 更新 dev；随后对新 HEAD 运行本地可执行检查及完整 PR 8 项 CI，CI 未全部完成前不标记通过。
+
+#### 本批保护条件
+- 不迁移任何 API、WS、Vue ref、页面 loader 或事件监听；不改变 API/WS 契约、格式化文案、模板绑定或导航。
+- 不新增 bundler、ES module 或运行时依赖；不改变无 bundler 的全局脚本架构。
+- 后续代理/模板/Agent 模块仍按批次 80 顺序逐步推进；本批不以“减少行数”为理由机械移动函数。
+- PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
