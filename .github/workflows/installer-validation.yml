@@ -69,6 +69,8 @@ on:
       - "scripts/tests/admin-page-response-contracts.test.js"
       - "server/web/admin-proxy-import.js"
       - "server/web/admin-agent-snapshot.js"
+      - "server/web/admin-ws-rpc.js"
+      - "scripts/tests/admin-websocket-rpc.test.js"
       - "server/web/app.js"
       - "server/web/index.html"
       - "server/web/admin-theme.css"
@@ -379,10 +381,12 @@ jobs:
         run: |
           node --check server/web/admin-proxy-import.js
           node --check server/web/admin-agent-snapshot.js
+          node --check server/web/admin-ws-rpc.js
           node --check server/web/app.js
           node scripts/tests/proxy-import-parser.test.js
           node scripts/tests/proxy-management-state.test.js
           node scripts/tests/dashboard-telemetry-freshness.test.js
+          node scripts/tests/admin-websocket-rpc.test.js
           node scripts/tests/admin-page-response-contracts.test.js
           node scripts/tests/config-yaml-quick-settings.test.js
           node scripts/tests/admin-instance-proxy-mode-feedback.test.js

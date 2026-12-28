@@ -88,8 +88,16 @@ createApp({
     let browserEventsStableTimer = null;
     let browserEventsTicketController = null;
     let browserEventsConnectTimer = null;
+    const browserWSRPC = window.S5MAdminWSRPC.createRequestManager({
+      getSocket: () => browserEventsSocket,
+      isConnected: () => realtimeStatus.value === 'connected',
+      openState: WebSocket.OPEN,
+      createRequestId: () => (window.crypto && typeof window.crypto.randomUUID === 'function')
+        ? window.crypto.randomUUID()
+        : String(Date.now()) + '-' + Math.random().toString(16).slice(2),
+      timeoutMs: 36000
+    });
     let staleStatusTimer = null;
-    const browserWSRequests = new Map();
     const telemetryLastRenderAt = new Map();
     const telemetryLastReceivedAt = new Map();
     const telemetryLastSeq = new Map();
@@ -657,39 +665,7 @@ createApp({
       catch (e) { return 'HTTP ' + res.status; }
     }
 
-    const sendBrowserWSControl = (payload) => new Promise((resolve, reject) => {
-      const socket = browserEventsSocket;
-      if (!socket || socket.readyState !== WebSocket.OPEN || realtimeStatus.value !== 'connected') {
-        reject(new Error('实时通道未连接；请等待 WebSocket 恢复后重试'));
-        return;
-      }
-      const requestId = (window.crypto && typeof window.crypto.randomUUID === 'function')
-        ? window.crypto.randomUUID()
-        : String(Date.now()) + '-' + Math.random().toString(16).slice(2);
-      const timeout = setTimeout(() => {
-        browserWSRequests.delete(requestId);
-        reject(new Error('实时操作等待超时，请刷新节点状态后确认任务是否已排队'));
-      // Server deadline starts at enqueue and includes queue/slot waits (30s).
-      // Leave room for the bounded response write before declaring the result unknown.
-      }, 36000);
-      browserWSRequests.set(requestId, {
-        resolve: (value) => { clearTimeout(timeout); resolve(value); },
-        reject: (error) => { clearTimeout(timeout); reject(error); }
-      });
-      try { socket.send(JSON.stringify({ ...payload, request_id: requestId })); }
-      catch (error) {
-        clearTimeout(timeout);
-        browserWSRequests.delete(requestId);
-        reject(new Error('发送实时操作失败：' + (error.message || 'WebSocket 已断开')));
-      }
-    });
-
-    const rejectPendingBrowserWSRequests = (message) => {
-      for (const [requestId, pending] of browserWSRequests.entries()) {
-        browserWSRequests.delete(requestId);
-        pending.reject(new Error(message));
-      }
-    };
+    const sendBrowserWSControl = (payload) => browserWSRPC.send(payload);
 
     const scheduleBrowserEventsReconnect = () => {
       if (browserEventsStopped || !token.value || browserEventsRetryTimer !== null) return;
@@ -719,7 +695,7 @@ createApp({
       realtimeStatus.value = 'disconnected';
       if (browserEventsRetryTimer !== null) clearTimeout(browserEventsRetryTimer);
       browserEventsRetryTimer = null;
-      rejectPendingBrowserWSRequests('实时通道已断开，请重新连接后重试');
+      browserWSRPC.rejectAll('实时通道已断开，请重新连接后重试');
       if (browserEventsSocket) {
         const socket = browserEventsSocket;
         browserEventsSocket = null;
@@ -890,16 +866,7 @@ createApp({
           let envelope;
           try { envelope = JSON.parse(event.data); } catch (_) { return; }
           if (envelope.type === 'request.result' && envelope.request_id) {
-            const pending = browserWSRequests.get(envelope.request_id);
-            if (pending) {
-              browserWSRequests.delete(envelope.request_id);
-              if (envelope.ok) pending.resolve(envelope);
-              else {
-                const error = new Error(envelope.error || '实时操作失败');
-                if (Array.isArray(envelope.bound_nodes)) error.bound_nodes = envelope.bound_nodes;
-                pending.reject(error);
-              }
-            }
+            browserWSRPC.resolve(envelope);
             return;
           }
           // The envelope is the event message too; reuse the parsed object.
@@ -1115,7 +1082,7 @@ createApp({
             // Fail pending requests immediately instead of making each caller wait
             // for its 15-second timeout. The server may have completed a write
             // before the reply was lost, so callers must treat the outcome as unknown.
-            rejectPendingBrowserWSRequests('实时通道已断开，操作结果未确认；请刷新状态后再决定是否重试');
+            browserWSRPC.rejectAll('实时通道已断开，操作结果未确认；请刷新状态后再决定是否重试');
           }
           if (!wasCurrentSocket || browserEventsStopped || !token.value) return;
           if (browserEventsStableTimer !== null) clearTimeout(browserEventsStableTimer);
