@@ -242,6 +242,8 @@ createApp({
     const agentSourceRoutingLoading = reactive({});
     const agentSourceRoutingErrors = reactive({});
     const agentSourceRoutingGenerations = new Map();
+    const agentSourceRoutingRequestsActive = new Set();
+    const agentSourceRoutingRequestsQueued = new Set();
     const sourcePoolDraft = reactive({ name: '', cidr: '' });
     const sourcePoolBusy = reactive({});
     const sourceRoutingDrafts = reactive({});
@@ -308,7 +310,7 @@ createApp({
     watch(selectedAgentCode, code => {
       sourcePoolDraft.name = '';
       sourcePoolDraft.cidr = '';
-      if (code) loadAgentSourceRouting(code);
+      if (page.value === 'instances' && code) loadAgentSourceRouting(code);
     });
     const visibleAgentEntries = computed(() => filteredAgentEntries.value.slice(0, visibleAgentCount.value));
     const showMoreAgentEntries = () => {
@@ -443,6 +445,8 @@ createApp({
     const templateLoadError = ref('');
     const templateValidation = ref(null);
     let templateLoadGeneration = 0;
+    let templateLoadPromise = null;
+    let templateLoadQueued = false;
 
     const proxyDialog = ref(false);
     const proxyForm = reactive({ id: 0, name: '', type: 'socks5', server: '', port: 1080, machine_codes: [], enabled: true, username: '', password: '', extra_json: '{}' });
@@ -565,6 +569,11 @@ createApp({
     const loadAgentSourceRouting = async (code) => {
       const machineCode = String(code || '').trim();
       if (!machineCode) return;
+      if (agentSourceRoutingRequestsActive.has(machineCode)) {
+        agentSourceRoutingRequestsQueued.add(machineCode);
+        return;
+      }
+      agentSourceRoutingRequestsActive.add(machineCode);
       const generation = (agentSourceRoutingGenerations.get(machineCode) || 0) + 1;
       agentSourceRoutingGenerations.set(machineCode, generation);
       agentSourceRoutingLoading[machineCode] = true;
@@ -588,6 +597,10 @@ createApp({
         }
       } finally {
         if (agentSourceRoutingGenerations.get(machineCode) === generation) agentSourceRoutingLoading[machineCode] = false;
+        agentSourceRoutingRequestsActive.delete(machineCode);
+        if (agentSourceRoutingRequestsQueued.delete(machineCode)) {
+          Promise.resolve().then(() => loadAgentSourceRouting(machineCode));
+        }
       }
     };
     const sourcePoolAllocationCount = (code, poolID) => {
@@ -943,7 +956,11 @@ createApp({
           // read and delays useful first-screen work on every reconnect.
           if (page.value === 'dashboard') loadOverview();
           if (page.value === 'proxies') { loadProxies(); loadAgentsData(); }
-          if (page.value === 'instances') { loadAgentsData(); loadProxies(); }
+          if (page.value === 'instances') {
+            loadAgentsData();
+            loadProxies();
+            if (selectedAgentCode.value) loadAgentSourceRouting(selectedAgentCode.value);
+          }
           if (page.value === 'config') loadAgentsData();
           if (page.value === 'templates') loadMihomoTemplate();
           if (page.value === 'system') { loadSystemLogs(); loadDnsSettings(); }
@@ -1294,7 +1311,11 @@ createApp({
       if (realtimeStatus.value !== 'connected') return;
       if (v === 'dashboard') loadOverview();
       if (v === 'proxies') { loadProxies(); loadAgentsData(); }
-      if (v === 'instances') { loadAgentsData(); loadProxies(); }
+      if (v === 'instances') {
+        loadAgentsData();
+        loadProxies();
+        if (selectedAgentCode.value) loadAgentSourceRouting(selectedAgentCode.value);
+      }
       if (v === 'config') loadAgentsData();
       if (v === 'templates') loadMihomoTemplate();
       if (v === 'system') { loadSystemLogs(); loadDnsSettings(); }
@@ -1422,61 +1443,75 @@ createApp({
         scope === 'any' || node.runtime_platform === scope
       );
     });
-    const loadMihomoTemplate = async () => {
-      const generation = ++templateLoadGeneration;
-      const preserveLocalDraft = loadedTemplateID.value === selectedTemplateID.value && templateDraftYaml.value !== templateSavedYaml.value;
-      templateLoading.value = true;
-      templateLoadError.value = '';
-      try {
-        const listResponse = await api('/api/v1/mihomo/templates');
-        const listData = await listResponse.json().catch(() => ({}));
-        if (!listResponse.ok) throw new Error(listData.error || listData.message || '读取模板列表失败');
-        if (!listData || !Array.isArray(listData.templates)) throw new Error('服务器返回的模板列表格式无效');
-        templateProfiles.value = listData.templates;
-        if (!templateProfiles.value.some(item => item.template_id === selectedTemplateID.value)) {
-          selectedTemplateID.value = templateProfiles.value.some(item => item.template_id === 'default')
-            ? 'default' : (templateProfiles.value[0]?.template_id || '');
-        }
-        const id = String(selectedTemplateID.value || '').trim();
-        if (!id) throw new Error('当前没有可管理的模板');
-        const encodedID = encodeURIComponent(id);
-        const [profileResponse, versionsResponse, nodesResponse] = await Promise.all([
-          api('/api/v1/mihomo/templates/' + encodedID),
-          api('/api/v1/mihomo/templates/' + encodedID + '/versions'),
-          api('/api/v1/mihomo/templates/' + encodedID + '/nodes')
-        ]);
-        const [profile, versions, nodes] = await Promise.all([
-          profileResponse.json().catch(() => ({})),
-          versionsResponse.json().catch(() => ({})),
-          nodesResponse.json().catch(() => ({}))
-        ]);
-        if (!profileResponse.ok) throw new Error(profile.error || profile.message || '读取模板详情失败');
-        if (!versionsResponse.ok) throw new Error(versions.error || versions.message || '读取模板版本失败');
-        if (!nodesResponse.ok) throw new Error(nodes.error || nodes.message || '读取模板节点状态失败');
-        if (generation !== templateLoadGeneration) return;
-        if (typeof profile.draft_yaml !== 'string' || !Array.isArray(versions.versions) || !Array.isArray(nodes.nodes)) {
-          throw new Error('服务器返回的模板详情、版本或设备状态格式无效');
-        }
-        if (!preserveLocalDraft) templateDraftYaml.value = profile.draft_yaml;
-        templateSavedYaml.value = profile.draft_yaml;
-        loadedTemplateID.value = id;
-        templateCurrentVersion.value = Math.max(0, Number(profile.current_version) || 0);
-        templateVersions.value = versions.versions;
-        templateNodes.value = nodes.nodes;
-        const eligible = new Set(templateNodes.value.filter(node =>
-          profile.platform_scope === 'any' || node.runtime_platform === profile.platform_scope
-        ).map(node => node.machine_code));
-        templateSelectedNodeCodes.value = templateSelectedNodeCodes.value.filter(code => eligible.has(code));
-        templateSelectedNode.value = templateSelectedNodeCodes.value[0] || '';
-        templateValidation.value = null;
-      } catch (error) {
-        if (generation === templateLoadGeneration) {
-          templateLoadError.value = error.message || '读取 Mihomo 模板失败';
-          showMsg(templateLoadError.value, 'error');
-        }
-      } finally {
-        if (generation === templateLoadGeneration) templateLoading.value = false;
+    const loadMihomoTemplate = () => {
+      if (templateLoadPromise) {
+        templateLoadQueued = true;
+        templateLoadGeneration += 1;
+        return templateLoadPromise;
       }
+      templateLoadPromise = (async () => {
+        do {
+          templateLoadQueued = false;
+          const generation = ++templateLoadGeneration;
+          const preserveLocalDraft = loadedTemplateID.value === selectedTemplateID.value && templateDraftYaml.value !== templateSavedYaml.value;
+          templateLoading.value = true;
+          templateLoadError.value = '';
+          try {
+            const listResponse = await api('/api/v1/mihomo/templates');
+            const listData = await listResponse.json().catch(() => ({}));
+            if (!listResponse.ok) throw new Error(listData.error || listData.message || '读取模板列表失败');
+            if (!listData || !Array.isArray(listData.templates)) throw new Error('服务器返回的模板列表格式无效');
+            if (generation !== templateLoadGeneration) continue;
+            templateProfiles.value = listData.templates;
+            if (!templateProfiles.value.some(item => item.template_id === selectedTemplateID.value)) {
+              selectedTemplateID.value = templateProfiles.value.some(item => item.template_id === 'default')
+                ? 'default' : (templateProfiles.value[0]?.template_id || '');
+            }
+            const id = String(selectedTemplateID.value || '').trim();
+            if (!id) throw new Error('当前没有可管理的模板');
+            const encodedID = encodeURIComponent(id);
+            const [profileResponse, versionsResponse, nodesResponse] = await Promise.all([
+              api('/api/v1/mihomo/templates/' + encodedID),
+              api('/api/v1/mihomo/templates/' + encodedID + '/versions'),
+              api('/api/v1/mihomo/templates/' + encodedID + '/nodes')
+            ]);
+            const [profile, versions, nodes] = await Promise.all([
+              profileResponse.json().catch(() => ({})),
+              versionsResponse.json().catch(() => ({})),
+              nodesResponse.json().catch(() => ({}))
+            ]);
+            if (!profileResponse.ok) throw new Error(profile.error || profile.message || '读取模板详情失败');
+            if (!versionsResponse.ok) throw new Error(versions.error || versions.message || '读取模板版本失败');
+            if (!nodesResponse.ok) throw new Error(nodes.error || nodes.message || '读取模板节点状态失败');
+            if (generation !== templateLoadGeneration) continue;
+            if (typeof profile.draft_yaml !== 'string' || !Array.isArray(versions.versions) || !Array.isArray(nodes.nodes)) {
+              throw new Error('服务器返回的模板详情、版本或设备状态格式无效');
+            }
+            if (!preserveLocalDraft) templateDraftYaml.value = profile.draft_yaml;
+            templateSavedYaml.value = profile.draft_yaml;
+            loadedTemplateID.value = id;
+            templateCurrentVersion.value = Math.max(0, Number(profile.current_version) || 0);
+            templateVersions.value = versions.versions;
+            templateNodes.value = nodes.nodes;
+            const eligible = new Set(templateNodes.value.filter(node =>
+              profile.platform_scope === 'any' || node.runtime_platform === profile.platform_scope
+            ).map(node => node.machine_code));
+            templateSelectedNodeCodes.value = templateSelectedNodeCodes.value.filter(code => eligible.has(code));
+            templateSelectedNode.value = templateSelectedNodeCodes.value[0] || '';
+            templateValidation.value = null;
+          } catch (error) {
+            if (generation === templateLoadGeneration) {
+              templateLoadError.value = error.message || '读取 Mihomo 模板失败';
+              showMsg(templateLoadError.value, 'error');
+            }
+          }
+        } while (templateLoadQueued);
+      })().finally(() => {
+        templateLoading.value = false;
+        templateLoadPromise = null;
+        if (templateLoadQueued) void loadMihomoTemplate();
+      });
+      return templateLoadPromise;
     };
 
     const createMihomoTemplateProfile = async () => {
@@ -2384,11 +2419,10 @@ createApp({
       if (!codes.length) return;
       if (machineProxyModesRequestActive) {
         codes.forEach(code => {
+          if (machineProxyModesActiveCodes.has(code) || machineProxyModesQueuedCodes.has(code)) return;
           machineProxyModesQueuedCodes.add(code);
-          if (!machineProxyModesActiveCodes.has(code)) {
-            machineProxyModeLoading[code] = true;
-            delete machineProxyModeLoadErrors[code];
-          }
+          machineProxyModeLoading[code] = true;
+          delete machineProxyModeLoadErrors[code];
         });
         return;
       }
@@ -3018,7 +3052,7 @@ createApp({
       loadMihomoTemplate, validateMihomoTemplateDraft, saveMihomoTemplateDraft, publishMihomoTemplate,
       applyMihomoTemplateToNode, rollbackMihomoNodeTemplate, deleteMihomoTemplateVersion,
       proxyDialog, proxyForm, savingProxy,
-      machineProxyModes, savingMachineProxyMode, saveMachineProxyMode,
+      savingMachineProxyMode, saveMachineProxyMode,
       showImport, importTab, importText, importing, importMachineCodes, selectedProxyIds, proxyTableRef, selectedProxyIdSet, allFilteredProxiesSelected, toggleSelectAllFilteredProxies, bulkMachineCodes, bulkProxyBusy, onProxySelectionChange, toggleMobileProxySelection, bulkDeleteProxies, bulkBindProxies,
       switchPage, doLogin, logout, loadOverview,
       loadProxies, openCreateProxy, openEditProxy, saveProxy, deleteProxy, importProxies, handleFileUpload,
