@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Static contract tests for the S5M admin UI stylesheet baseline."""
+from html.parser import HTMLParser
 from pathlib import Path
 import re
 
@@ -278,6 +279,31 @@ assert '.proxy-mobile-value{min-width:0;color:var(--theme-text,var(--text));font
 for tag in re.findall(r"<[^>]+>", html, re.DOTALL):
     static_class_attrs = re.findall(r"(?<![:\w-])class\s*=", tag)
     assert len(static_class_attrs) <= 1, f"duplicate static class attributes in tag: {tag[:240]}"
+
+
+class DuplicateAttributeParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.duplicates = []
+
+    def _check_attributes(self, tag, attrs):
+        names = [name.lower() for name, _ in attrs]
+        repeated = sorted({name for name in names if names.count(name) > 1})
+        if repeated:
+            self.duplicates.append((tag, repeated))
+
+    def handle_starttag(self, tag, attrs):
+        self._check_attributes(tag, attrs)
+
+    def handle_startendtag(self, tag, attrs):
+        self._check_attributes(tag, attrs)
+
+
+attribute_parser = DuplicateAttributeParser()
+attribute_parser.feed(html)
+assert not attribute_parser.duplicates, (
+    f"duplicate HTML/Vue attributes found: {attribute_parser.duplicates[:10]}"
+)
 
 print("Admin UI stylesheet contract: PASS")
 
