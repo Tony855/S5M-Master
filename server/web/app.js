@@ -1,10 +1,10 @@
 const { createApp, ref, reactive, onMounted, onUnmounted, computed, watch, nextTick } = Vue;
-const adminCore = window.S5MAdminCore.createCore();
+const adminCore = window.S5MAdminCore.createCore({ windowRef: window });
 const adminConfig = window.S5MAdminConfig.createConfig();
 
 createApp({
   setup() {
-    const { normalizeMihomoVersion, fmtBytes, fmtSpeed, buildMachineProxyCounts } = adminCore;
+    const { safeStorage, createApiClient, normalizeMihomoVersion, fmtBytes, fmtSpeed, buildMachineProxyCounts } = adminCore;
     const { yamlIndent, yamlSectionBounds, assertUniqueYamlSections, yamlChildIndent, findYamlChild, setYamlScalar, readYamlScalar, readYamlRootScalar, setYamlRootScalar } = adminConfig;
     const page = ref('dashboard');
     const isCompactViewport = ref(typeof window !== 'undefined' && window.innerWidth <= 760);
@@ -28,19 +28,6 @@ createApp({
       { key: 'soft', label: '柔和灰白' },
       { key: 'ocean', label: '蓝色科技' }
     ];
-    // Browser storage can be disabled or blocked (private mode / strict privacy settings).
-    // Keep the console usable for the current tab when persistence is unavailable.
-    const safeStorage = {
-      get(key) {
-        try { return window.localStorage.getItem(key) || ''; } catch (_) { return ''; }
-      },
-      set(key, value) {
-        try { window.localStorage.setItem(key, String(value)); return true; } catch (_) { return false; }
-      },
-      remove(key) {
-        try { window.localStorage.removeItem(key); } catch (_) {}
-      }
-    };
     const storedTheme = safeStorage.get('s5m_admin_theme');
     const theme = ref(['light', 'dark', 'soft', 'ocean'].includes(storedTheme) ? storedTheme : 'light');
     const currentThemeLabel = computed(() => (themeOptions.find(item => item.key === theme.value) || themeOptions[0]).label);
@@ -53,6 +40,12 @@ createApp({
       safeStorage.set('s5m_admin_theme', value);
     }, { immediate: true });
     const token = ref(safeStorage.get('s5m_next_token'));
+    const adminApi = createApiClient({
+      getToken: () => token.value,
+      onUnauthorized: () => logout(),
+      fetchImpl: (path, opts) => window.fetch(path, opts)
+    });
+    const { authHeaders, api } = adminApi;
     const loginUser = ref('admin');
     const loginPass = ref('');
     const loggingIn = ref(false);
@@ -455,16 +448,7 @@ createApp({
 
     // Pure formatting and normalization helpers are owned by admin-core.js.
 
-    const authHeaders = (extra) => Object.assign({ 'Authorization': 'Bearer ' + token.value }, extra || {});
     const showMsg = (msg, type) => { ElementPlus.ElMessage({ message: msg, type: type || 'info', duration: 3000 }); };
-
-    async function api(path, opts) {
-      opts = opts || {};
-      opts.headers = authHeaders(opts.headers || {});
-      const res = await fetch(path, opts);
-      if (res.status === 401) { logout(); throw new Error('登录已失效'); }
-      return res;
-    }
 
     const loadAgentSourceRouting = async (code) => {
       const machineCode = String(code || '').trim();

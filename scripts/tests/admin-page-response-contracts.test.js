@@ -5,6 +5,7 @@ const fs = require('node:fs');
 
 const source = fs.readFileSync('server/web/app.js', 'utf8');
 const websocketTransportSource = fs.readFileSync('server/web/admin-ws-transport.js', 'utf8');
+const adminCoreSource = fs.readFileSync('server/web/admin-core.js', 'utf8');
 const telemetrySource = fs.readFileSync('server/web/admin-telemetry.js', 'utf8');
 const html = fs.readFileSync('server/web/index.html', 'utf8');
 const css = fs.readFileSync('server/web/admin-theme.css', 'utf8');
@@ -151,8 +152,16 @@ for (const retiredRPC of [
   assert.ok(!source.includes("type: '" + retiredRPC + "'"),
     'template UI must not issue retired Browser WebSocket RPC ' + retiredRPC);
 }
-assert.ok(source.includes('async function api(path, opts)'),
-  'template REST requests must use the authenticated API helper');
+assert.match(adminCoreSource, /async function api\(path, opts\)/,
+  'the core module must own the authenticated API helper');
+assert.match(adminCoreSource, /opts\.headers = authHeaders\(opts\.headers \|\| \{\}\)/,
+  'the API client must preserve authenticated header injection');
+assert.match(adminCoreSource, /if \(res\.status === 401\)[\s\S]*onUnauthorized\(\)[\s\S]*throw new Error\('登录已失效'\)/,
+  'HTTP 401 must invoke the injected logout callback and reject the request');
+assert.match(source, /const adminApi = createApiClient\([\s\S]*getToken: \(\) => token\.value[\s\S]*onUnauthorized: \(\) => logout\(\)[\s\S]*fetchImpl: \(path, opts\) => window\.fetch\(path, opts\)/,
+  'the app must inject its single token state, logout callback and browser fetch into the API client');
+assert.match(source, /const \{ authHeaders, api \} = adminApi/,
+  'the existing page handlers must consume the shared authenticated API client');
 assert.ok(source.includes('const templateEligibleNodes = computed(() =>'),
   'template page must derive eligible nodes from the selected template platform scope');
 assert.ok(source.includes('const preserveLocalDraft = loadedTemplateID.value === selectedTemplateID.value && templateDraftYaml.value !== templateSavedYaml.value'),

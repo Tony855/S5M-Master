@@ -685,3 +685,12 @@
 - 不重复创建 token 状态；API client 只通过 getToken 读取根 setup 的唯一 token ref。
 - 不允许模块自行注册事件或 timer；core 仍为无生命周期副作用的依赖工厂。
 - PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 83 实施记录（Admin Core 存储与认证 API）
+- 已将 safeStorage 移入 admin-core 工厂，并通过 `windowRef` 注入；浏览器禁用/阻止 localStorage 时仍返回空值、写入失败标记或安全忽略删除。
+- 新增 `createApiClient({ getToken, onUnauthorized, fetchImpl })`，集中提供 authHeaders 与 api；app.js 注入唯一 token ref、原 logout callback 和 window.fetch adapter。
+- app.js 内联 safeStorage、authHeaders、api 实现已移除；备份下载和订阅 token 的特殊直接 fetch 流程继续使用共享 authHeaders，登录/密码更新等独立流程未被合并。
+- admin-core.test.js 已扩展存储可用/不可用、header 合并顺序、opts.headers 原位更新、200 Response 原样返回、401 logout+拒绝、fetch rejection 传播测试。
+- admin-page-response-contracts.test.js 已将原来要求 app.js 内存在 api 函数的静态断言迁移为 core 所有权与 app 依赖注入合同。
+- 本记录写入时 Node 执行与新 HEAD 完整 CI 尚待验证，不提前标记通过。
