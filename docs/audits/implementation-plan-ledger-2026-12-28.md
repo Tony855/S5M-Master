@@ -1009,3 +1009,27 @@
 
 - 批次 98 CI 首轮真实浏览器诊断确认根因：Vue setup 抛出 `ReferenceError: loadOverview is not defined`（`server/web/app.js` 约第 288 行），导致 `#app` 未挂载、`.layout` 不存在；页面无 pageerror，但 console error 已捕获。原因是批次 89 已将 loadOverview 实现迁入 `admin-realtime.js` 工厂内部，app composition root 仍把旧的自由变量 `loadOverview` 当作依赖传入；该工厂本身并不接收该参数。已确认应删除该过期注入属性，保留 `adminRealtime.loadOverview()` 的唯一调用入口与工厂内部单飞/revision fencing 逻辑。
 - 批次 98 第二轮浏览器运行确认 Vue setup 已成功挂载并建立 WS；随后暴露 `admin-realtime.js` 内部仍调用未定义的 `adminRealtime.getAgentStatusRevision()`（事件处理与快照加载均在工厂内部）。该工厂已注入唯一 revision clock `revisions`，因此内部读取必须改用 `revisions.getStatusRevision()`，避免工厂反向引用组合根变量；保持 revision fencing 语义不变。
+
+### 批次 75 — Admin Browser Acceptance 代理模式 API fixture 合同修复（2026-12-29）
+
+#### 审计 HEAD 与证据
+- 审计代码 HEAD：`48ca4e83642d11dc12536fb0292919bf7972e29c`；PR merge-checkout SHA：`7d587ec607243ca4b33d3b0e3dc0a89e6369c418`。
+- [Admin Browser Acceptance 失败运行](https://github.com/Tony855/S5M-Master/actions/runs/52334730817)，失败 job：Chromium admin UI smoke acceptance。
+- 失败发生在 `scripts/tests/admin-browser-smoke.test.js:361`：点击设备代理模式下拉框后，等待 `.agent-proxy-mode-popper .el-select-dropdown__item` 超时；四主题及全部视口重复出现。
+- 诊断 artifact 显示页面本身已 ready、无 pageerror、无 failed request；但设备代理模式区域显示“读取代理模式失败：服务器返回的代理模式数据格式无效或缺少设备模式”。
+- `server/web/admin-agents.js` 的真实 loader 调用 `GET /api/v1/nodes/proxy-modes`，并要求响应是对象且每个请求机器码对应字符串模式。
+- `server/internal/app/handlers_test.go` 的后端合同测试明确：未设置模式的设备返回安全默认值 `rule`；显式配置的设备返回已配置模式。
+- Browser smoke 的 `page.route('**/api/v1/**')` 仅为 ticket、模板等接口提供专用响应，通用 fallback 返回 `{}`；遗漏了代理模式 GET endpoint。这是测试 fixture 与真实 API 合同不一致，不是已证实的生产 UI 缺陷。
+
+#### 实施方案
+1. 在 Browser smoke REST route 中为 `GET /api/v1/nodes/proxy-modes` 添加明确 fixture 响应：`{ [fixtureMachineCode]: 'rule' }`，使用后端测试确认的默认模式。
+2. 保留五种代理模式选项数量、标签、可见性和触控高度全部断言；不跳过交互，不延长超时掩盖问题。
+3. 增加/调整 fixture 合同断言，确保该请求被记录为已处理 REST endpoint，避免再次落入通用空对象 fallback。
+4. 运行 Browser smoke 与相关 Node/Installer 测试；提交后重新执行完整 8 项 PR workflow，并按最终 SHA 核对全部 run.head_sha。
+5. 只修改测试 fixture/测试断言所需范围，不改生产 API、业务状态或 UI。
+
+#### 验收边界
+- 必须验证下拉框真实渲染五种模式，并通过全部视口/主题矩阵。
+- Browser Acceptance 仍是静态页面 + mock API/WebSocket 的客户端验收，不得称为真实后端 E2E。
+- 本批修复完成及 CI 通过前，整批最终验收保持未通过。
+- PR #691 保持 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。
