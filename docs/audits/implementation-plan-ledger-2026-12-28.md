@@ -453,3 +453,19 @@
 - 本批代码提交后，必须在该精确 HEAD 上运行 Admin Browser Acceptance 与完整 PR CI；只有 completed/success 才计为通过。
 - 浏览器测试使用隔离 fixture 与 mock API/WebSocket，不代表真实 Staging 验收。
 - PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
+
+### 批次 76 — Agent 设备授权凭据卡片位置纠正（2026-12-28）
+
+#### 问题与根因
+- 用户反馈“设备授权凭据生成卡片”出现在设备管理页面底部，要求放在页面最顶部。
+- 静态检查确认 `server/web/index.html` 将 `.agent-token-inline` 放在设备列表/详情及设备状态历史之后，因此这是明确的 HTML 区块顺序问题，不是 CSS 排序或浏览器缓存问题。
+
+#### 修复
+- 将设备授权凭据卡片移动为 `page === 'instances'` 工作区的第一个子区块，位于页面工具栏、设备列表/详情和状态历史之前。
+- 保留原有机器码输入、Token 生成、复制行为、Vue 状态绑定及样式类，不改变授权 API 或凭据生成逻辑。
+- 扩展 Admin Browser Acceptance：在全部 7 种视口与 4 种主题下，断言授权凭据卡片可见、是设备管理工作区第一个子元素，并且位于工具栏和状态历史之前。
+
+#### 验收边界
+- 本批修改仅涉及管理后台 HTML、浏览器布局验收脚本和本台帐。
+- 必须在新提交的精确 HEAD 上完成 Admin Browser Acceptance 与完整 PR CI；pending/in-progress 不计通过。
+- PR #691 继续 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。

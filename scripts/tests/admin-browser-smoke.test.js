@@ -322,6 +322,20 @@ function rpcData(type) {
               stylesheets: Array.from(document.styleSheets).map(sheet => sheet.href).filter(Boolean)
             }));
             if (item.key === 'instances') {
+              const tokenCardPosition = await page.evaluate(() => {
+                const token = document.querySelector('.agent-token-inline');
+                const toolbar = document.querySelector('.agent-workspace-toolbar');
+                const workspace = document.querySelector('.agent-workspace');
+                const history = document.querySelector('.agent-history-panel');
+                return {
+                  tokenVisible: Boolean(token && token.getBoundingClientRect().width > 0),
+                  tokenIsFirst: Boolean(token && workspace && workspace.firstElementChild === token),
+                  tokenBeforeToolbar: Boolean(token && toolbar && (token.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING)),
+                  tokenBeforeHistory: Boolean(token && history && (token.compareDocumentPosition(history) & Node.DOCUMENT_POSITION_FOLLOWING))
+                };
+              });
+              assert.deepEqual(tokenCardPosition, { tokenVisible: true, tokenIsFirst: true, tokenBeforeToolbar: true, tokenBeforeHistory: true },
+                viewport.name + '/' + theme + ': device authorization token card must be the first section at the top of the instances page');
               const detailActions = await page.locator('.agent-detail-actions').evaluate(root => {
                 const style = getComputedStyle(root);
                 return {
