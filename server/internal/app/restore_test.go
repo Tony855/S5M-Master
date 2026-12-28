@@ -670,7 +670,12 @@ func createRestoreCatalogDatabase(t *testing.T, ctx context.Context, admin *sql.
 	}
 	databaseURL, err := postgresDatabaseURL(appURLRaw, name)
 	if err != nil { t.Fatalf("build URL for database %s: %v", name, err) }
-	db, err := sql.Open("pgx", databaseURL)
+	fixtureURL, err := url.Parse(databaseURL)
+	if err != nil { t.Fatalf("parse fixture URL for database %s: %v", name, err) }
+	fixtureQuery := fixtureURL.Query()
+	fixtureQuery.Set("application_name", "s5m-restore-fixture")
+	fixtureURL.RawQuery = fixtureQuery.Encode()
+	db, err := sql.Open("pgx", fixtureURL.String())
 	if err != nil { t.Fatalf("open database %s: %v", name, err) }
 	// These fixture databases are opened only for setup. Disable idle pooling so
 	// no helper-owned session can race the recovery code's active-connection gate.
@@ -784,7 +789,12 @@ func TestPostgresRestoreStartupRecoversUnambiguousCatalogStates(t *testing.T) {
 			if err := writePostgresRestoreJournal(backupDir, journal); err != nil { t.Fatalf("write restore journal: %v", err) }
 			configuredURL, err := postgresDatabaseURL(appURLRaw, target)
 			if err != nil { t.Fatalf("build target URL: %v", err) }
-			cfg := Config{DatabaseURL: configuredURL, DatabaseAdminURL: adminURL, BackupDir: backupDir}
+			startupURL, err := url.Parse(configuredURL)
+			if err != nil { t.Fatalf("parse startup target URL: %v", err) }
+			startupQuery := startupURL.Query()
+			startupQuery.Set("application_name", "s5m-restore-startup")
+			startupURL.RawQuery = startupQuery.Encode()
+			cfg := Config{DatabaseURL: startupURL.String(), DatabaseAdminURL: adminURL, BackupDir: backupDir}
 			if err := inspectPendingPostgresRestoreJournal(ctx, cfg); err != nil {
 				var active int
 				var sessions string
