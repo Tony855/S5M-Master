@@ -272,6 +272,10 @@ func TestBrowserRPCNeverReturningHandlersStayBoundedAndDisconnectConverges(t *te
 			handlersReturned <- struct{}{}
 		})
 	}
+	sameClientWriteRan := make(chan struct{}, 1)
+	stuckApp.enqueueBrowserRPC(stuckClient, "write-behind-stuck-reads", "proxy.save", func(context.Context) {
+		sameClientWriteRan <- struct{}{}
+	})
 	stuckWorkerDone := make(chan struct{})
 	go func() {
 		stuckApp.runBrowserRPCWorkerWithSlots(stuckClient, readGlobalSlots, writeGlobalSlots)
@@ -313,6 +317,12 @@ func TestBrowserRPCNeverReturningHandlersStayBoundedAndDisconnectConverges(t *te
 	case <-time.After(time.Second):
 		close(releaseHandlers)
 		t.Fatal("connection-owned background loop did not exit after disconnect")
+	}
+	select {
+	case <-sameClientWriteRan:
+		close(releaseHandlers)
+		t.Fatal("write RPC ran before its earlier permanently blocked reads completed")
+	default:
 	}
 	backgroundWaited := make(chan struct{})
 	go func() {
