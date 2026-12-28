@@ -2665,3 +2665,21 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 覆盖多个重叠刷新合并为单一 follow-up、授权撤销 revision 变化时丢弃旧列表并重新拉取、心跳状态 revision 变化时丢弃旧状态、静默刷新失败保留已有列表，以及 loading/refreshing/queued 状态释放。
 - 新测试继续放在既有 `scripts/tests/admin-loader-concurrency.test.js`，沿用 Installer Validation 已配置的 Node 测试入口；不新增 workflow、不拆 PR。
 - 验收：最新 HEAD 必须通过该 Node 测试、Installer Validation、Admin Browser Acceptance 和完整 8 项 PR CI。此测试覆盖真实 loader 函数，但仍不替代真实浏览器/后端网络瀑布与 Staging 性能测量。
+
+
+### 批次 69 — Browser WebSocket RPC dispatcher 生命周期与连接上限回归（2026-12-28）
+
+#### 审计发现
+- Browser WebSocket 断开清理路径会取消 client context、关闭 socket 并等待 `backgroundWG`，但生产 RPC dispatcher 之前由裸 `go` 启动，没有登记到连接自己的 WaitGroup。
+- dispatcher 正常会因 client context 取消而退出，但清理路径无法显式 join 它；这与代码注释中“等待连接拥有的后台循环退出”不一致，也留下了连接槽释放与 dispatcher 生命周期未被同一屏障覆盖的问题。
+- 注意：read-only RPC handler goroutine 在 worker 内独立运行；其全局 slot 和 Store lease 会保持到真实 handler 返回。context-ignoring handler 不能被 Go 强杀，不能声称本修复解决了该类永久阻塞。
+
+#### 修正
+- 将生产 Browser RPC dispatcher 改为通过 `client.startBackground` 启动，加入连接的 `backgroundWG`。
+- 连接清理仍先 cancel、关闭 socket，再等待后台 writer、Ping loop 与 RPC dispatcher 退出，最后释放 connection slot 并从 active registry 移除。
+- 不改变读写 worker 并发上限、队列长度、RPC deadline、Store lease、请求顺序或协议。
+
+#### 回归测试
+- 新增 `TestBrowserEventsWebSocketConnectionLimitAndCleanup`，真实建立配置上限 128 个 Browser WebSocket 连接，验证第 129 个有效 ticket 被 HTTP 503 拒绝；关闭客户端后等待所有 registry 条目和全局连接 slot 归零。
+- 测试通过真实 HTTP/WebSocket Upgrade、ticket 校验与连接注册路径，不使用 mock handler。
+- 验收要求：Go 全量/Race、Installer Validation、Admin Browser Acceptance 和完整 8 项 PR CI 在新 HEAD 全部成功。

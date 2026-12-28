@@ -1507,6 +1507,89 @@ func TestBrowserEventsWebSocketAcceptsLargeMessageAndStaysConnected(t *testing.T
 	}
 }
 
+
+func TestBrowserEventsWebSocketConnectionLimitAndCleanup(t *testing.T) {
+	if got := len(browserEventsConnectionSlots); got != 0 {
+		t.Fatalf("browser connection slots before test = %d, want 0", got)
+	}
+	app, _, _ := websocketTestApp(t)
+	const connections = browserEventsMaxConnections
+	for i := 0; i < connections+1; i++ {
+		username := fmt.Sprintf("browser-cap-admin-%03d", i)
+		if err := app.store.CreateUser(username, "test-hash", "admin"); err != nil {
+			t.Fatalf("create browser user %d: %v", i, err)
+		}
+		user, err := app.store.UserByUsername(username)
+		if err != nil || user == nil {
+			t.Fatalf("load browser user %d: user=%#v err=%v", i, user, err)
+		}
+		ticket := fmt.Sprintf("%064x", i+1)
+		if app.browserTickets == nil {
+			app.browserTickets = make(map[string]browserWSTicket)
+		}
+		app.browserTickets[ticket] = browserWSTicket{
+			Username: username, AuthVersion: user.AuthVersion, ExpiresAt: time.Now().Add(time.Minute),
+		}
+	}
+	server := httptest.NewServer(http.HandlerFunc(app.handleBrowserEventsWebSocket))
+	defer server.Close()
+	origin := "http" + server.URL[len("http"):]
+	header := http.Header{"Origin": []string{origin}}
+	clients := make([]*websocket.Conn, 0, connections)
+	for i := 0; i < connections; i++ {
+		ticket := fmt.Sprintf("%064x", i+1)
+		conn, response, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):]+"/?ticket="+ticket, header)
+		if err != nil {
+			for _, established := range clients { _ = established.Close() }
+			t.Fatalf("dial browser connection %d/%d: err=%v response=%v", i+1, connections, err, response)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		var connected map[string]any
+		if err := conn.ReadJSON(&connected); err != nil || connected["type"] != "connected" {
+			_ = conn.Close()
+			for _, established := range clients { _ = established.Close() }
+			t.Fatalf("read connected frame for client %d: frame=%#v err=%v", i, connected, err)
+		}
+		clients = append(clients, conn)
+	}
+	if got := len(browserEventsConnectionSlots); got != connections {
+		t.Fatalf("active browser connection slots = %d, want %d", got, connections)
+	}
+	app.browserWSMu.Lock()
+	activeClients := len(app.browserWSClients)
+	app.browserWSMu.Unlock()
+	if activeClients != connections {
+		t.Fatalf("registered browser clients = %d, want %d", activeClients, connections)
+	}
+
+	// The next valid ticket must be rejected by the global admission cap.
+	extraTicket := fmt.Sprintf("%064x", connections+1)
+	extraConn, response, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):]+"/?ticket="+extraTicket, header)
+	if err == nil {
+		_ = extraConn.Close()
+		t.Fatal("browser connection beyond the configured cap was accepted")
+	}
+	if response == nil || response.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("connection-cap response = %v, want HTTP 503; dial error=%v", response, err)
+	}
+
+	for _, conn := range clients { _ = conn.Close() }
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		app.browserWSMu.Lock()
+		activeClients = len(app.browserWSClients)
+		app.browserWSMu.Unlock()
+		if activeClients == 0 && len(browserEventsConnectionSlots) == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	app.browserWSMu.Lock()
+	activeClients = len(app.browserWSClients)
+	app.browserWSMu.Unlock()
+	t.Fatalf("browser connections did not fully clean up: clients=%d slots=%d", activeClients, len(browserEventsConnectionSlots))
+}
+
 func TestShouldLogAgentTelemetryRateLimitsPerNode(t *testing.T) {
 	base := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
 	if !shouldLogAgentTelemetry(base, time.Time{}, time.Minute) {

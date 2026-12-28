@@ -297,7 +297,9 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	pingDone := make(chan struct{})
-	go a.runBrowserRPCWorkerWithSlots(client, browserEventsReadRPCSlots, browserEventsWriteRPCSlots)
+	client.startBackground(func() {
+		a.runBrowserRPCWorkerWithSlots(client, browserEventsReadRPCSlots, browserEventsWriteRPCSlots)
+	})
 	defer func() {
 		// Stop producers first, then close the socket to interrupt any bounded
 		// in-flight write. Join the connection-owned loops before releasing its
