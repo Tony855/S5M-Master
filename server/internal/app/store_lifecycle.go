@@ -94,11 +94,13 @@ func (a *App) closeActiveWebSockets(reason string) {
 	}
 
 	browserClients := make([]*browserEventClient, 0)
+	a.browserWSSessionMu.Lock()
 	a.browserWSMu.Lock()
 	for client := range a.browserWSClients {
 		browserClients = append(browserClients, client)
 	}
 	a.browserWSMu.Unlock()
+	a.browserWSSessionMu.Unlock()
 	for _, client := range browserClients {
 		if client == nil {
 			continue
