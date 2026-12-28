@@ -1984,3 +1984,19 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 第四组：后续再按领域拆分 Vue 组件/模块（WebSocket transport、Agent inventory、proxy management、config/template/system），每组拆分保持行为不变并配套 Chromium 验收；不要在未建立模块边界前一次性重写 3,000 行 setup。
 
 本批是源代码静态结构与调用链审计，不等同于真实登录后的 API 请求计数、数据库查询量或后台加载性能验收。当前无可用真实 Staging，不能声称已测得真实页面加载耗时。PR #691 继续保持 Draft/open，不合并、不部署、不发布。
+
+### 批量整改批次 44（2026-12-28，管理后台数据加载并发与重复请求修复）
+
+基于批次 43 的五项问题，在 server/web/app.js 集中实施以下整改：
+
+1. **P1 设备代理模式重复排队：已修复。** loadMachineProxyModes 在批量请求进行中，只把不属于当前 active batch 且尚未进入 queued set 的机器码加入后续队列；当前批次已覆盖的机器码不再重复排队。排队集合仍保持去重，未改变 /api/v1/nodes/proxy-modes 的批量接口契约。
+2. **P1 Mihomo 模板读取并发：已修复。** loadMihomoTemplate 增加单一 in-flight promise 和一次后续刷新合并；重叠调用不再同时发起多组列表/详情/版本/节点请求。后续刷新请求会使当前 generation 失效；模板列表响应在写入 templateProfiles 或调整 selectedTemplateID 前先校验 generation，详情/版本/节点响应在提交任何详情状态前再次校验。旧请求不能先写入部分新状态；多个刷新请求合并为当前请求结束后的一轮刷新。
+3. **P2 非设备页来源路由误读：已修复。** watch(selectedAgentCode) 仅在 page === 'instances' 时读取来源路由；切入设备管理页和 WebSocket 在设备管理页重连时，仍会为当前选中设备补齐来源路由数据。代理页/配置页因 loadAgentsData 自动选择设备而不再触发隐藏的 /source-routing 请求。
+4. **P2 同设备来源路由重复读取：已修复。** 增加按 machine_code 维度的 active/queued 集合；同一设备读取在途时只保留一次后续刷新，不并发发送相同请求。不同设备仍可独立读取，不做全局串行化。
+5. **P3 setup 重复导出：已修复。** 从 setup 返回对象中删除重复的 machineProxyModes 字段，保留唯一导出和原有响应式状态。
+
+代码提交：8a7fd14019cdcbf39b5d618f707572502e9b31ad。本批仅修改 server/web/app.js；没有新增功能、没有引入依赖，也没有进行大规模组件拆分。批次 43 中的五项具体缺陷均已落地修改，但当前还不能标记为“验证通过”：需对本次精确 HEAD 执行 JavaScript 语法检查、Chromium UI smoke 与完整 PR CI，并检查新运行日志。若 workflow 使用模拟 API/WebSocket，其结果仅证明静态 UI/交互回归，不代表真实后端端到端验收。
+
+后续模块化仍属于独立的结构性工作：当前 index.html 根模板和 app.js 单一 setup 的职责集中问题尚未通过本批解决；不应将并发缺陷修复误报为完成模块拆分。真实 Staging 页面加载性能、真实 API/SQL 请求量和公网反向代理 WebSocket soak 仍因无可用 Staging 环境而外部阻塞。
+
+PR #691 保持 Draft/open；未合并、未部署、未发布。
