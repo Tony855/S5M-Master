@@ -2366,3 +2366,37 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 所有 Agent WebSocket 帧在状态变更前均检查当前 session pointer。
 - 连接替换、撤销、断连竞态及 32 轮回收测试通过；Go Race 与 PostgreSQL 17 CI 通过。
 - PR #691 维持 Draft/Open，不合并、不部署、不发布。
+
+
+## 6. 批次 51–54 精确 SHA 验证结果（2026-12-28）
+
+### 已验证代码基线
+- 代码 HEAD：`bd00f5a710856f14ce8c7e735468368d1f085b06`。
+- PR #691 head 与该 SHA 完全一致；PR 仍 Draft/open/not merged。
+- 该 SHA 对应的 8 项 PR workflow 全部 completed/success，未使用其他 SHA 的旧结果代替：
+  - [Installer Validation](https://github.com/Tony855/S5M-Master/actions/runs/52241575939)
+  - [S5M-Server Multi-Architecture Image Validation](https://github.com/Tony855/S5M-Master/actions/runs/52241575888)
+  - [Validate Mihomo DNS Core integration](https://github.com/Tony855/S5M-Master/actions/runs/52241575886)
+  - [Admin Browser Acceptance](https://github.com/Tony855/S5M-Master/actions/runs/52241575883)
+  - [S5M-Server CI](https://github.com/Tony855/S5M-Master/actions/runs/52241575882)
+  - [Validate S5M-Server source archive](https://github.com/Tony855/S5M-Master/actions/runs/52241575881)
+  - [Documentation validation](https://github.com/Tony855/S5M-Master/actions/runs/52241575871)
+  - [Build and publish S5M-Agent image](https://github.com/Tony855/S5M-Master/actions/runs/52241575866)
+
+### 通过范围
+- Installer Validation：原生安装器、Agent Runtime、PostgreSQL 17 test runner、前端模块语法与契约测试、Go tests 和后台 handler benchmarks 均成功。
+- S5M-Server CI：PostgreSQL 17 全量测试、Race、govulncheck、go vet、管理端契约/语法和 Server build 均成功。
+- Admin Browser Acceptance：Chromium 无登录态 UI、响应式和交互 smoke 成功；其测试环境使用隔离静态后台/模拟 API，不等于真实后端 E2E。
+- Server 多架构镜像：amd64/arm64 构建验证成功，未 push。
+- Agent 镜像工作流：标准与 RouterOS 两个变体构建验证成功；stage/promote/release/offline archive 发布步骤按 PR 安全边界 skipped，未发布镜像或 Release。
+- 其余 Mihomo DNS、source archive、文档校验全部成功。
+
+### 批次结论
+- 批次 51 Agent snapshot 纯投影：**验证通过**。
+- 批次 52 Browser WebSocket RPC request manager：**验证通过**。
+- 批次 53 PostgreSQL restore Catalog query/scan/iteration/close fault injection：**验证通过**。
+- 批次 54 Agent WebSocket session pointer fencing 与 registry reclamation：**验证通过**。
+- 真实 Staging 管理后台加载耗时、真实数据库生产负载和公网反向代理 WebSocket soak 仍未执行，继续列为外部环境阻塞；模拟浏览器验收不替代这些验证。
+
+### 台帐更新后的验证规则
+本节是对已通过代码 SHA 的结果归档。该台帐提交本身会生成新的文档 HEAD；新 HEAD 的完整 8 项 PR CI 仍须重新核验，只有其全部成功后才作为当前最终 HEAD 验收结论。该台帐提交不包含生产代码变化。
