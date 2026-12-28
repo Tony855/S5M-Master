@@ -211,18 +211,32 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusUnauthorized, "实时通道授权无效或已过期")
 		return
 	}
+
+	// WebSocket handlers outlive the HTTP request that upgraded them. Do not
+	// hold the Store read lock for the whole socket lifetime: each RPC acquires
+	// its own Store lease below. Keep this short handshake lease until the new
+	// client is registered so restore cannot miss a connection racing startup.
+	a.storeAccessMu.RLock()
+	if a.storeRestoreInProgress.Load() {
+		a.storeAccessMu.RUnlock()
+		writeErr(w, http.StatusServiceUnavailable, "主控端正在切换 PostgreSQL 数据库，请稍后重试")
+		return
+	}
 	u, err := a.store.UserByUsernameContext(r.Context(), issued.Username)
 	if err != nil || u == nil || !u.Enabled || u.Role != "admin" || u.AuthVersion != issued.AuthVersion || u.MustChangePassword {
+		a.storeAccessMu.RUnlock()
 		writeErr(w, http.StatusUnauthorized, "管理员账户或实时通道授权已失效，请重新登录")
 		return
 	}
 	if !tryAcquireBrowserEventsConnectionSlot(browserEventsConnectionSlots) {
+		a.storeAccessMu.RUnlock()
 		writeErr(w, http.StatusServiceUnavailable, "实时通道连接数已达上限，请稍后重试")
 		return
 	}
 	conn, err := browserEventsUpgrader.Upgrade(w, r, nil)
 	if err != nil {
 		<-browserEventsConnectionSlots
+		a.storeAccessMu.RUnlock()
 		return
 	}
 	connectedAt := time.Now()
@@ -238,6 +252,18 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 	}
 	a.browserWSClients[client] = struct{}{}
 	a.browserWSMu.Unlock()
+	a.storeAccessMu.RUnlock()
+	// If restore began while the handshake lease was held, close this newly
+	// registered client: the restore's earlier client snapshot may not include it.
+	if a.storeRestoreInProgress.Load() {
+		cancelClient()
+		_ = conn.Close()
+		<-browserEventsConnectionSlots
+		a.browserWSMu.Lock()
+		delete(a.browserWSClients, client)
+		a.browserWSMu.Unlock()
+		return
+	}
 	pingDone := make(chan struct{})
 	go a.runBrowserRPCWorkerWithSlots(client, browserEventsReadRPCSlots, browserEventsWriteRPCSlots)
 	defer func() {
@@ -632,7 +658,18 @@ func (a *App) enqueueBrowserRPC(client *browserEventClient, requestID, rpcType s
 	}
 	// The deadline starts when the message enters the queue, not when a worker
 	// eventually obtains a global RPC slot. Queue and ordering-barrier waits count.
-	job := newBrowserRPCJob(ctx, requestID, rpcType, browserEventsRPCTimeout, fn)
+	// The upgraded WebSocket itself does not hold Store access. Lease the
+	// Store for each RPC so restore waits for handlers already using it, while
+	// queued/cancelled work cannot touch a pool after the restore completes.
+	leasedRun := func(jobCtx context.Context) {
+		a.storeAccessMu.RLock()
+		defer a.storeAccessMu.RUnlock()
+		if a.storeRestoreInProgress.Load() || jobCtx.Err() != nil {
+			return
+		}
+		fn(jobCtx)
+	}
+	job := newBrowserRPCJob(ctx, requestID, rpcType, browserEventsRPCTimeout, leasedRun)
 	select {
 	case <-ctx.Done():
 		job.cancel()
