@@ -2780,3 +2780,16 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 最新代码/测试提交：6a01e14（36 个组件标签闭合）；4888916、caacc79（静态模板合同测试）；cdf91c0（option 同级结构断言）；be2bd3d（选项几何诊断）。最新实施台帐提交 897c5546df5dfb20c0476a693ea0dd593cb141d7。
 - 以上变更需在包含最新台帐的最终 SHA 上重新运行完整 8 项 PR workflow；上一轮运行因后续提交被取消或 Browser Acceptance 失败，不得标记通过。
 - PR #691 继续 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。真实 Staging 页面耗时、生产 DB 负载、公网 WebSocket soak 仍是外部验收项。
+
+
+### 批次 99 补充实施记录：in-DOM Vue 组件闭合与代理下拉触控尺寸（2026-12-29）
+
+- 已修正 `server/web/index.html`：36 个 Vue/Element Plus 非 void 自定义组件改为显式结束标签；仅保留原生 void `input` 自闭合。
+- 已在 `scripts/tests/admin-page-response-contracts.test.js` 加入静态回归合同，防止 in-DOM Vue template 再出现非 void 自闭合组件，并核对设备代理模式五个 option 的闭合结构和值顺序。Server CI 已执行该 Node 测试。
+- 增加 HTMLParser 非 void 自闭合扫描作为额外静态防线；保留原生 void 元素例外。
+- Browser smoke 对五个代理模式选项继续执行数量、标签、同级结构、可见性与触控尺寸检查；失败诊断扩展为 computed min-height/height/padding/display/visibility/width，不以放宽断言替代修复。
+- 已对代理模式 popper 选项设置明确高度约束：桌面至少 38px，移动端至少 42px，并覆盖 Element Plus 默认固定高度。
+- 提交：CSS `ec642dd52620580d4fd86759e71d189158a7d4bc`；HTMLParser guard `fed91247263fe953fdaeb1ec773ba3d0fc65a8e9`；Node 正则修正 `20c5f4f8b8dc146eb5772e26afc2f32d0dcc24af`。
+- 最新代码验收 SHA `20c5f4f8b8dc146eb5772e26afc2f32d0dcc24af` 的完整 8 项 CI 已启动；Source Archive 成功，其余仍在运行/排队。Browser Acceptance 尚未结束，不提前认定通过。
+- 仍需同一 SHA 完整 8 项全绿，且 Browser 28 视口/主题组合通过；若仍失败，必须根据 option geometry 诊断继续修复。
+- 不合并、不部署、不发布、不操作真实 Agent；真实 Staging、生产数据库负载和公网 WebSocket soak 仍未执行。
