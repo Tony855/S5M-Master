@@ -28,16 +28,18 @@ jobs:
       - name: Validate staging secrets without printing values
         env:
           ADMIN_E2E_BASE_URL: ${{ secrets.ADMIN_E2E_BASE_URL }}
+          ADMIN_E2E_ALLOWED_HOST: ${{ secrets.ADMIN_E2E_ALLOWED_HOST }}
           ADMIN_E2E_USERNAME: ${{ secrets.ADMIN_E2E_USERNAME }}
           ADMIN_E2E_CURRENT_PASSWORD: ${{ secrets.ADMIN_E2E_CURRENT_PASSWORD }}
           ADMIN_E2E_ROTATED_PASSWORD: ${{ secrets.ADMIN_E2E_ROTATED_PASSWORD }}
         run: |
           set -eu
           test -n "$ADMIN_E2E_BASE_URL" || { echo "::error::Missing staging secret ADMIN_E2E_BASE_URL"; exit 1; }
+          test -n "$ADMIN_E2E_ALLOWED_HOST" || { echo "::error::Missing staging secret ADMIN_E2E_ALLOWED_HOST"; exit 1; }
           test -n "$ADMIN_E2E_USERNAME" || { echo "::error::Missing staging secret ADMIN_E2E_USERNAME"; exit 1; }
           test -n "$ADMIN_E2E_CURRENT_PASSWORD" || { echo "::error::Missing staging secret ADMIN_E2E_CURRENT_PASSWORD"; exit 1; }
           test -n "$ADMIN_E2E_ROTATED_PASSWORD" || { echo "::error::Missing staging secret ADMIN_E2E_ROTATED_PASSWORD"; exit 1; }
-          node -e 'const u=new URL(process.env.ADMIN_E2E_BASE_URL); if(u.protocol!=="https:") throw new Error("Staging URL must use HTTPS"); if(u.hostname==="bind.v2net.cc") throw new Error("Production hostname is not allowed for destructive password-rotation acceptance");'
+          node -e 'const u=new URL(process.env.ADMIN_E2E_BASE_URL); if(u.protocol!=="https:") throw new Error("Staging URL must use HTTPS"); if(u.hostname!==process.env.ADMIN_E2E_ALLOWED_HOST) throw new Error("Staging URL hostname does not match the explicitly allowed host"); if(u.hostname==="bind.v2net.cc") throw new Error("Production hostname is not allowed for destructive password-rotation acceptance");'
           if [ "${#ADMIN_E2E_ROTATED_PASSWORD}" -lt 12 ]; then
             echo "::error::Rotated staging password must contain at least 12 characters"
             exit 1
@@ -56,6 +58,7 @@ jobs:
           NODE_PATH: /tmp/s5m-playwright/node_modules
           PLAYWRIGHT_BROWSERS_PATH: /tmp/s5m-playwright-browsers
           ADMIN_E2E_BASE_URL: ${{ secrets.ADMIN_E2E_BASE_URL }}
+          ADMIN_E2E_ALLOWED_HOST: ${{ secrets.ADMIN_E2E_ALLOWED_HOST }}
           ADMIN_E2E_USERNAME: ${{ secrets.ADMIN_E2E_USERNAME }}
           ADMIN_E2E_CURRENT_PASSWORD: ${{ secrets.ADMIN_E2E_CURRENT_PASSWORD }}
           ADMIN_E2E_ROTATED_PASSWORD: ${{ secrets.ADMIN_E2E_ROTATED_PASSWORD }}
