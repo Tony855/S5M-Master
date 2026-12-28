@@ -180,7 +180,7 @@ function rpcData(type) {
             return;
           }
 
-          const sourceRoutingMatch = pathname.match(/^\\/api\\/v1\\/nodes\\/([^/]+)\\/source-routing$/);
+          const sourceRoutingMatch = pathname.match(/^\/api\/v1\/nodes\/([^/]+)\/source-routing$/);
           if (sourceRoutingMatch && method === 'GET') {
             restSeen.add('/api/v1/nodes/:code/source-routing');
             await route.fulfill({
