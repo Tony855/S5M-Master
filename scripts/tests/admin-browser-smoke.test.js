@@ -310,7 +310,7 @@ function rpcData(type) {
                   document.body.append(probe);
                   const computed = getComputedStyle(probe).color;
                   probe.remove();
-                  const match = computed.match(/[\\d.]+/g) || [];
+                  const match = computed.match(/[\d.]+/g) || [];
                   return match.slice(0, 3).map(Number).map(channel => {
                     const normalized = channel / 255;
                     return normalized <= 0.04045 ? normalized / 12.92 : Math.pow((normalized + 0.055) / 1.055, 2.4);
