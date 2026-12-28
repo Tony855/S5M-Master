@@ -170,6 +170,7 @@ func (a *App) revokeBrowserEventSessions(username string) {
 // connection alive long enough to deliver its correlated success response. The
 // caller closes that connection immediately after the response is written.
 func (a *App) revokeBrowserEventSessionsExcept(username string, except *browserEventClient) {
+	a.browserWSSessionMu.Lock()
 	a.browserWSMu.Lock()
 	clients := make([]*browserEventClient, 0, len(a.browserWSClients))
 	for client := range a.browserWSClients {
@@ -178,6 +179,7 @@ func (a *App) revokeBrowserEventSessionsExcept(username string, except *browserE
 		}
 	}
 	a.browserWSMu.Unlock()
+	a.browserWSSessionMu.Unlock()
 
 	for _, client := range clients {
 		// Cancel queued and in-flight RPC contexts before closing the transport.
