@@ -76,8 +76,10 @@ on:
       - "scripts/tests/admin-core.test.js"
       - "server/web/admin-node-config.js"
       - "server/web/admin-agents.js"
+      - "server/web/admin-realtime.js"
       - "scripts/tests/admin-node-config.test.js"
       - "scripts/tests/admin-agents.test.js"
+      - "scripts/tests/admin-realtime.test.js"
       - "server/web/admin-templates.js"
       - "server/web/admin-system.js"
       - "scripts/tests/admin-templates.test.js"
@@ -403,6 +405,7 @@ jobs:
           node --check server/web/admin-proxies.js
           node --check server/web/admin-templates.js
           node --check server/web/admin-system.js
+          node --check server/web/admin-realtime.js
           node --check server/web/admin-proxy-import.js
           node --check server/web/admin-agent-snapshot.js
           node --check server/web/admin-ws-rpc.js
@@ -413,6 +416,7 @@ jobs:
           node scripts/tests/admin-agents.test.js
           node scripts/tests/admin-templates.test.js
           node scripts/tests/admin-system.test.js
+          node scripts/tests/admin-realtime.test.js
           node scripts/tests/config-yaml-quick-settings.test.js
           node scripts/tests/proxy-import-parser.test.js
           node scripts/tests/proxy-management-state.test.js

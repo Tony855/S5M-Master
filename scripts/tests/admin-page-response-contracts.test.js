@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 
 const source = fs.readFileSync('server/web/app.js', 'utf8');
+const realtimeModuleSource = fs.readFileSync('server/web/admin-realtime.js', 'utf8');
 const websocketTransportSource = fs.readFileSync('server/web/admin-ws-transport.js', 'utf8');
 const adminCoreSource = fs.readFileSync('server/web/admin-core.js', 'utf8');
 const proxyModuleSource = fs.readFileSync('server/web/admin-proxies.js', 'utf8');
@@ -17,7 +18,7 @@ const appCss = fs.readFileSync('server/web/app.css', 'utf8');
 const router = fs.readFileSync('server/internal/app/router.go', 'utf8');
 const browserWS = fs.readFileSync('server/internal/app/agent_websocket.go', 'utf8');
 
-const browserSocketHandler = source.match(/const onMessage = \(event\) => \{[\s\S]*?\n    \};/);
+const browserSocketHandler = realtimeModuleSource.match(/const onMessage = \(event\) => \{[\s\S]*?\n    \};/);
 assert.ok(browserSocketHandler, 'browser WebSocket business message handler must exist');
 assert.match(browserSocketHandler[0], /const message = envelope;/,
   'the already-decoded WebSocket envelope must be reused as the event message');
@@ -26,9 +27,9 @@ assert.equal((browserSocketHandler[0].match(/JSON\.parse\(event\.data\)/g) || []
 assert.match(websocketTransportSource, /nextSocket\.onmessage = event => \{[\s\S]*?handlers\.message\(event\)/,
   'the isolated WebSocket transport must forward each current socket message to the business handler');
 
-const overview = source.match(/const loadOverview = async \(\) => \{[\s\S]*?\n    \};/);
+const overview = realtimeModuleSource.match(/const loadOverview = async \(\) => \{[\s\S]*?\n    \};/);
 assert.ok(overview, 'dashboard overview loader must exist');
-assert.match(source, /let overviewReloadQueued = false;/,
+assert.match(realtimeModuleSource, /let overviewReloadQueued = false;/,
   'dashboard refreshes must have a single-flight follow-up flag');
 assert.match(overview[0], /if \(loadingOverview\.value\) \{[\s\S]*overviewReloadQueued = true;[\s\S]*return;/,
   'concurrent overview refreshes must coalesce rather than overlap or disappear');
@@ -72,7 +73,7 @@ assert.match(logs[0], /typeof data\.logs !== 'string'/,
   'missing or malformed logs must be a read failure, not an empty log result');
 assert.match(logs[0], /systemLogs\.value = data\.logs/);
 
-const password = source.match(/const changeAdminPassword = async \(\) => \{[\s\S]*?\n    \};/);
+const password = adminCoreSource.match(/const changeAdminPassword = async \(\) => \{[\s\S]*?\n    \};/);
 assert.ok(password, 'password change handler must exist');
 assert.match(password[0], /result\.ok !== true/,
   'password change must require an explicit successful WebSocket result');
@@ -127,9 +128,9 @@ assert.match(templateNavigation[0], /key: 'templates'.*Mihomo 模板/,
   'Mihomo template management must be reachable from the admin navigation');
 assert.match(source, /const PAGES = \[[^\]]*'templates'/,
   'template page must be included in the allowed page routes');
-assert.match(source, /if \(v === 'templates'\) loadMihomoTemplate\(\)/,
+assert.match(source, /if \(v === 'templates'\) \{[^}]*loadMihomoTemplate\(\)[^}]*loadDnsSettings\(\)[^}]*\}/,
   'opening the template page must load the authoritative template and node snapshots');
-assert.match(source, /if \(page\.value === 'templates'\) loadMihomoTemplate\(\)/,
+assert.match(realtimeModuleSource, /if \(page\.value === 'templates'\) \{[^}]*loadMihomoTemplate\(\)[^}]*loadDnsSettings\(\)[^}]*\}/,
   'reconnecting the browser WebSocket while on the template page must refresh its snapshots');
 
 const templateRoutes = [
@@ -156,6 +157,22 @@ for (const retiredRPC of [
   assert.ok(!source.includes("type: '" + retiredRPC + "'"),
     'template UI must not issue retired Browser WebSocket RPC ' + retiredRPC);
 }
+assert.match(adminCoreSource, /const createSessionState = \(\{ ref, reactive \}\)/,
+  'admin core must own the single persistent authentication state set');
+assert.match(source, /adminCore\.createSessionState\(/,
+  'the Vue entrypoint must consume the single session state from admin core');
+assert.doesNotMatch(source, /const token = ref\(safeStorage\.get\('s5m_next_token'\)\)/,
+  'the Vue entrypoint must not duplicate session token ownership');
+assert.doesNotMatch(source, /const doLogin = async \(\) => \{/,
+  'login actions must remain in admin core rather than the Vue entrypoint');
+assert.match(adminCoreSource, /const createNavigation = \(\{ ref, computed, watch, documentRef = windowRef\.document, navItems \}\)/,
+  'admin core must own theme state and navigation metadata');
+assert.match(adminCoreSource, /const createSessionActions = \(\{[\s\S]*?const logout = \(\) => \{[\s\S]*storage\.remove\('s5m_next_token'\)/,
+  'admin core must own login, password and logout session actions');
+assert.match(source, /adminCore\.createNavigation\(/,
+  'the Vue entrypoint must compose its navigation through admin core');
+assert.match(source, /adminCore\.createSessionActions\(/,
+  'the Vue entrypoint must compose its authentication actions through admin core');
 assert.match(adminCoreSource, /async function api\(path, opts\)/,
   'the core module must own the authenticated API helper');
 assert.match(adminCoreSource, /opts\.headers = authHeaders\(opts\.headers \|\| \{\}\)/,
@@ -279,7 +296,7 @@ assert.ok(agentModuleSource.includes('const agentMihomoStatus = (item) => {'),
   'Mihomo status must distinguish unknown from explicitly stopped or unhealthy');
 assert.ok(source.slice(source.lastIndexOf('return {')).includes('agentMihomoStatus'),
   'the Mihomo status formatter must be exposed to the Vue device-detail template');
-assert.ok(source.includes('invalidateAgentConfigDetail(message.machine_code)'),
+assert.ok(realtimeModuleSource.includes('invalidateAgentConfigDetail(message.machine_code)'),
   'binding changes must invalidate cached per-device configuration status');
 assert.ok(agentModuleSource.includes('loadedAt: Date.now()'),
   'configuration detail must record when the server state was last read');
@@ -291,32 +308,32 @@ assert.match(agentModuleSource, /const loadAgentConfigDetail = async \(code\) =>
   'configuration status must be read from the authoritative node configuration endpoint');
 assert.match(agentModuleSource, /needsReview: data\.needs_review === true/,
   'configuration review state must only be displayed when the server explicitly reports it');
-assert.ok(source.includes('appendAgentCommandHistory(code, queued, commandID'),
+assert.ok(realtimeModuleSource.includes('appendAgentCommandHistory(code, queued, commandID'),
   'command events must be recorded even when the device is not in the loaded list');
-assert.ok(source.includes('telemetryUpdatedAtLabel: telemetryUpdatedAt'),
+assert.ok(realtimeModuleSource.includes('telemetryUpdatedAtLabel: telemetryUpdatedAt'),
   'telemetry events must not overwrite the last authenticated heartbeat time');
 assert.match(agentModuleSource, /const agentEntryIndexes = new WeakMap\(\);[\s\S]*const findAgentEntryIndex = \(machineCode\) => \{[\s\S]*agentEntryIndexes\.get\(entries\)/,
   'live Agent event lookups must use an array-identity index cache');
-assert.equal((source.match(/findAgentEntryIndex\(code\)/g) || []).length, 3,
+assert.equal((realtimeModuleSource.match(/findAgentEntryIndex\(code\)/g) || []).length, 3,
   'heartbeat, telemetry and command events must share the cached Agent lookup');
-assert.doesNotMatch(source, /agentEntries\.value\.findIndex\(item => item\.code === code\)/,
+assert.doesNotMatch(realtimeModuleSource, /agentEntries\.value\.findIndex\(item => item\.code === code\)/,
   'high-frequency Agent events must not linearly scan the full device list');
-assert.match(source, /const overviewRemoteNodeIndexes = new WeakMap\(\);[\s\S]*const findOverviewRemoteNodeIndex = \(nodes, machineCode\) => \{[\s\S]*overviewRemoteNodeIndexes\.get\(nodes\)/,
+assert.match(realtimeModuleSource, /const overviewRemoteNodeIndexes = new WeakMap\(\);[\s\S]*const findOverviewRemoteNodeIndex = \(nodes, machineCode\) => \{[\s\S]*overviewRemoteNodeIndexes\.get\(nodes\)/,
   'dashboard remote-node lookups must use an array-identity index cache');
-assert.equal((source.match(/findOverviewRemoteNodeIndex\((?:overviewNodes|remoteNodes), code\)/g) || []).length, 2,
+assert.equal((realtimeModuleSource.match(/findOverviewRemoteNodeIndex\((?:overviewNodes|remoteNodes), code\)/g) || []).length, 2,
   'heartbeat and telemetry events must share the cached dashboard lookup');
-assert.doesNotMatch(source, /(?:overviewNodes|remoteNodes)\.findIndex\(node => String\(node\.machine_code \|\| ''\) === code\)/,
+assert.doesNotMatch(realtimeModuleSource, /(?:overviewNodes|remoteNodes)\.findIndex\(node => String\(node\.machine_code \|\| ''\) === code\)/,
   'high-frequency dashboard events must not linearly scan remote_nodes');
-assert.match(source, /const expireStaleAgentEntries = \(entries, now, onExpired\) => \{[\s\S]*let updatedEntries = null;[\s\S]*for \(let index = 0; index < entries\.length; index\+\+\)/,
+assert.match(realtimeModuleSource, /const expireStaleAgentEntries = \(entries, now, onExpired\) => \{[\s\S]*let updatedEntries = null;[\s\S]*for \(let index = 0; index < entries\.length; index\+\+\)/,
   'Agent heartbeat expiry must be implemented by a single-pass helper');
 assert.ok(telemetrySource.includes('const expireStaleRemoteNodes = (nodes, now) => {'),
   'dashboard expiry and online/healthy aggregates must be calculated in one pass');
-assert.ok(source.includes('const expiry = expireStaleRemoteNodes(current.remote_nodes, now);') &&
-  source.includes('agent_online: expiry.online') && source.includes('mihomo_healthy: expiry.mihomoHealthy'),
+assert.ok(realtimeModuleSource.includes('const expiry = expireStaleRemoteNodes(current.remote_nodes, now);') &&
+  realtimeModuleSource.includes('agent_online: expiry.online') && realtimeModuleSource.includes('mihomo_healthy: expiry.mihomoHealthy'),
   'dashboard stale timer must publish the combined expiry and aggregate result');
-assert.match(source, /const currentEntries = agentEntries\.value;[\s\S]*const updatedEntries = expireStaleAgentEntries\(currentEntries, now,/,
+assert.match(realtimeModuleSource, /const currentEntries = agentEntries\.value;[\s\S]*const updatedEntries = expireStaleAgentEntries\(currentEntries, now,/,
   'the heartbeat expiry timer must delegate to the helper and preserve the current array when no row expires');
-assert.doesNotMatch(source, /agentEntries\.value\.some\(item => item\.online && !isAgentHeartbeatOnline[\s\S]{0,600}agentEntries\.value\.forEach\([\s\S]{0,600}agentEntries\.value = agentEntries\.value\.map/,
+assert.doesNotMatch(realtimeModuleSource, /agentEntries\.value\.some\(item => item\.online && !isAgentHeartbeatOnline[\s\S]{0,600}agentEntries\.value\.forEach\([\s\S]{0,600}agentEntries\.value = agentEntries\.value\.map/,
   'the heartbeat expiry timer must not scan the Agent list three times per tick');
 assert.ok(agentWorkspace[0].includes('aria-pressed="selectedAgentCode === item.code"'),
   'device selection must be keyboard-operable through a semantic button');

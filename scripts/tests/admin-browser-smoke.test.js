@@ -351,7 +351,7 @@ function rpcData(type) {
               const proxyModeSelect = page.locator('.agent-proxy-mode-panel .el-select');
               if (await proxyModeSelect.count()) {
                 await proxyModeSelect.click();
-                const optionItems = page.locator('.agent-proxy-mode-popper .el-select-dropdown__item');
+                const optionItems = page.locator('.agent-proxy-mode-popper:visible .el-select-dropdown__item');
                 await optionItems.first().waitFor({ state: 'visible' });
                 const optionLabels = await optionItems.allTextContents();
                 assert.equal(optionLabels.length, 5,
@@ -425,6 +425,11 @@ function rpcData(type) {
                   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
                 };
                 const sub = root.getPropertyValue('--theme-sub').trim();
+                const subProbe = document.createElement('span');
+                subProbe.style.color = sub;
+                document.body.append(subProbe);
+                const subComputed = getComputedStyle(subProbe).color;
+                subProbe.remove();
                 const background = root.getPropertyValue('--theme-bg').trim();
                 const surface = root.getPropertyValue('--theme-surface').trim();
                 const muted = root.getPropertyValue('--theme-muted').trim();
@@ -464,7 +469,7 @@ function rpcData(type) {
                   background: ratio(sub, background),
                   surface: ratio(sub, surface),
                   muted: ratio(sub, muted),
-                  sub,
+                  sub: subComputed,
                   legacyGray
                 };
               });

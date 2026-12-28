@@ -882,3 +882,25 @@
 - admin-instance-proxy-mode-feedback.test.js 与 admin-page-response-contracts.test.js 已将 Agent handler 所有权断言切换到 admin-agents.js；dashboard-telemetry-freshness.test.js 的页面调用点与实时 revision 断言仍保留在 app.js。
 - server-ci/installer-validation 已增加 Agent 模块语法检查和测试；installer-validation paths 已包含新模块和测试。
 - 本记录写入时 Agent 模块测试与完整 CI 尚待验证，不提前标记通过。
+
+
+#### 批次 88 实施记录（WebSocket 实时业务协调层拆分）
+- 新增 server/web/admin-realtime.js，使用 S5MAdminRealtime.createRealtime(deps) 独立管理 WebSocket 业务事件分发、request.result RPC 回传、绑定/心跳/遥测/命令事件合并、Overview 状态更新、陈旧心跳过期、重连页面数据同步和实时 revision 版本。
+- app.js 不再承载 onMessage/onOpen/onClose、Agent/Overview 实时事件合并、telemetry sequence/throttle map、stale heartbeat timer 与 overview remote-node 索引；保留 WebSocket transport/RPC 连接建立、ticket 获取、socket attach、页面导航和 Overview snapshot loader。
+- agentBindingRevision 与 agentStatusRevision 由实时模块单一持有；Agent 模块通过 getter 注入读取 revision，Overview loader 通过 getter 做旧快照 fencing，避免状态复制。
+- 实时模块依赖显式注入唯一 agentEntries、overview、selectedAgentCode、Agent handlers、页面加载函数、时钟/telemetry helpers 与 browserWSRPC；不重复创建 Agent/Overview 状态，不更改 API/WS 消息类型和 payload。
+- index.html 在 admin-system.js 后、app.js 前加载 admin-realtime.js；server-ci/installer-validation 增加实时模块语法检查和独立回归测试。
+- dashboard-telemetry-freshness 与 admin-page-response-contracts 测试改为按模块职责读取实时协调代码；admin-node-config.test.js 的局部变量由 module 改名，避免 Node 22/24 CommonJS wrapper 标识符冲突导致文件被重新识别为 ESM。
+- Browser acceptance 修正颜色断言：将 CSS token 先通过浏览器 computed style 规范化后比较；代理模式下拉测试仅定位当前可见 popper，避免被历史隐藏的 teleported popper 节点误命中。真实可见性/选项数量/行高仍保持严格验收。
+- 本批源码、测试与 workflow 更新后必须在新 HEAD 重新执行相关 Node tests、Chromium browser acceptance 与完整 PR workflows；未完成前不标记通过。
+
+
+#### 批次 89 实施记录（Overview 与 app core 收敛）
+- 将 monitor.overview.get 单飞刷新、旧快照 revision fencing、错误状态和排队后续刷新迁入 admin-realtime.js；实时模块现在统一拥有 Browser WS 业务事件、Overview 快照加载、重连页面同步、Agent 状态/遥测/命令合并与陈旧心跳计时器。
+- admin-core.js 新增 createSessionState/createSessionActions/createNavigation：统一创建 token、用户名、登录输入、首次改密标记和密码对话框状态；统一处理登录、IME Enter 防误提交、首次登录改密、普通密码 WebSocket 修改、登出和 401 清理；统一创建页面导航状态、页面标题、四主题状态及持久化。
+- app.js 只负责组合 admin-core 与各业务模块、注入依赖、连接 Browser WS ticket/transport、页面切换/数据刷新编排、Vue 生命周期与最终模板绑定；不再直接持有 auth/session refs、login/password/logout handlers、theme watcher、Overview snapshot loader 或 WS 业务事件 dispatcher。
+- app.js 当前 370 行，相比批次 80 的 2,610 行审计基线减少 2,240 行（约 85.8%）；保留的代码主要是组合根与页面绑定，不通过机械搬移拆分业务状态。
+- admin-core.test.js 增加持久化 session 恢复、首次登录改密对话框、主题状态持久化、导航标题、IME Enter 防提交、登录成功后的页面/实时连接启动、密码修改后退出旧会话测试；admin-page-response-contracts.test.js 同步检查 app/core/realtime 的职责归属。
+- 修正登录成功后 stale-status timer 的调用入口，改为通过 adminRealtime.startStaleStatusTimer 注入调用，避免原函数移出 app.js 后留下未定义引用。
+- 本批不改变 REST API、Browser WS message type/payload、认证错误语义、首次登录改密策略、主题选项、导航顺序、页面加载行为或 Agent 状态 revision fencing。
+- 已在工具隔离运行环境验证 admin-core、admin-agents、admin-node-config、admin-realtime 四组独立 Node 回归脚本通过；完整 server/installer/browser workflows 仍须在最终提交 HEAD 上执行并以 GitHub Actions 结果为准。

@@ -47,6 +47,7 @@ assert.equal(counts.constructor, 1, 'constructor remains a normal count key');
 assert.equal(Object.getPrototypeOf(counts), null, 'the count map must remain prototype-free');
 
 
+
 const storageValues = new Map();
 const storageCore = sandbox.window.S5MAdminCore.createCore({
   windowRef: { localStorage: {
@@ -60,6 +61,43 @@ assert.equal(storageCore.safeStorage.set('persisted', 42), true);
 assert.equal(storageCore.safeStorage.get('persisted'), '42');
 storageCore.safeStorage.remove('persisted');
 assert.equal(storageCore.safeStorage.get('persisted'), '');
+
+storageCore.safeStorage.set('s5m_next_token', 'persisted-session-token');
+storageCore.safeStorage.set('s5m_next_user', 'persisted-operator');
+storageCore.safeStorage.set('s5m_must_change_password', '1');
+const persistedSessionState = storageCore.createSessionState({
+  ref: value => ({ value }),
+  reactive: value => value
+});
+assert.equal(persistedSessionState.token.value, 'persisted-session-token');
+assert.equal(persistedSessionState.currentUser.value, 'persisted-operator');
+assert.equal(persistedSessionState.mustChangePassword.value, true);
+assert.equal(persistedSessionState.pwdDialog.value, true,
+  'a persisted first-login password-change requirement must reopen the password dialog');
+const navigationWrites = [];
+const navigationWatchers = [];
+const navigation = storageCore.createNavigation({
+  ref: value => ({ value }),
+  computed: getter => ({ get value() { return getter(); } }),
+  watch: (source, callback, options) => {
+    navigationWatchers.push({ source, callback });
+    if (options && options.immediate) callback(source.value);
+  },
+  documentRef: { documentElement: { setAttribute: (name, value) => navigationWrites.push([name, value]) } },
+  navItems: [{ key: 'dashboard', label: '系统概览' }, { key: 'instances', label: '节点设备管理' }]
+});
+assert.equal(navigation.page.value, 'dashboard');
+assert.equal(navigation.pageTitle.value, '系统概览');
+assert.equal(navigation.currentThemeLabel.value, '经典浅色');
+assert.deepEqual(navigationWrites[0], ['data-s5m-theme', 'light']);
+navigation.setTheme('dark');
+navigationWatchers[0].callback(navigation.theme.value);
+assert.equal(navigation.currentThemeLabel.value, '深色专业');
+assert.deepEqual(navigationWrites[1], ['data-s5m-theme', 'dark']);
+assert.equal(storageCore.safeStorage.get('s5m_admin_theme'), 'dark');
+navigation.setTheme('unknown');
+assert.equal(navigation.theme.value, 'dark', 'unknown theme keys must not replace the active theme');
+
 
 const blockedWindow = {};
 Object.defineProperty(blockedWindow, 'localStorage', { get() { throw new Error('storage blocked'); } });
@@ -104,6 +142,56 @@ assert.doesNotThrow(() => blockedCore.safeStorage.remove('token'));
   });
   await assert.rejects(failingClient.api('/api/v1/protected'), /network failure/,
     'fetch rejection must propagate to the original caller');
+
+  const sessionValues = new Map();
+  const sessionMessages = [], sessionCalls = [];
+  const sessionState = {
+    token: { value: '' }, loginUser: { value: 'admin' }, loginPass: { value: 'initial-password' },
+    loggingIn: { value: false }, currentUser: { value: '' }, mustChangePassword: { value: false },
+    pwdDialog: { value: false }, pwdSaving: { value: false },
+    pwdForm: { old: '', new: '', confirm: '' }
+  };
+  let loginFetches = 0, sessionLogoutCalls = 0;
+  const sessionActions = core.createSessionActions({
+    ...sessionState,
+    storage: { set: (key, value) => { sessionValues.set(key, value); return true; }, remove: key => sessionValues.delete(key) },
+    showMsg: (...args) => sessionMessages.push(args),
+    sendBrowserWSControl: async payload => { sessionCalls.push(payload); return { ok: true, data: { ok: true } }; },
+    windowRef: {
+      TextEncoder: class { encode(value) { return new Uint8Array(String(value).length); } },
+      fetch: async (path, options) => {
+        loginFetches++;
+        return { ok: true, status: 200, json: async () => ({ token: 'session-token', user: { username: 'operator', must_change_password: false } }) };
+      }
+    },
+    stopBrowserEvents: () => { sessionLogoutCalls++; },
+    switchPage: page => sessionCalls.push({ page }),
+    startStaleStatusTimer: () => sessionCalls.push({ timer: true }),
+    connectBrowserEvents: () => sessionCalls.push({ connect: true })
+  });
+  await sessionActions.handleLoginEnter({ isComposing: true, keyCode: 229 });
+  assert.equal(loginFetches, 0, 'IME composition Enter must not submit the login form');
+  await sessionActions.doLogin();
+  assert.equal(sessionState.token.value, 'session-token');
+  assert.equal(sessionState.currentUser.value, 'operator');
+  assert.equal(sessionState.loginPass.value, '');
+  assert.equal(sessionState.loggingIn.value, false);
+  assert.equal(sessionValues.get('s5m_next_token'), 'session-token');
+  assert.equal(sessionValues.get('s5m_next_user'), 'operator');
+  assert.ok(sessionCalls.some(item => item.page === 'dashboard'));
+  assert.ok(sessionCalls.some(item => item.timer));
+  assert.ok(sessionCalls.some(item => item.connect));
+
+  sessionState.pwdForm.old = 'current-password';
+  sessionState.pwdForm.new = 'a-long-new-password';
+  sessionState.pwdForm.confirm = 'a-long-new-password';
+  await sessionActions.changeAdminPassword();
+  assert.equal(sessionLogoutCalls, 1, 'a confirmed password change must terminate the old session');
+  assert.equal(sessionState.pwdDialog.value, false);
+  assert.equal(sessionState.pwdSaving.value, false);
+  assert.ok(sessionCalls.some(item => item.type === 'auth.password.change'));
+  assert.ok(sessionMessages.some(item => item[0] === '密码已更新，请使用新密码重新登录'));
+
   console.log('PASS admin core pure helper, storage and API client tests');
 })().catch(error => {
   console.error(error);
