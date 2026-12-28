@@ -2507,3 +2507,76 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 对初次测试同步提交后的源码再次逐行复核，发现 matcher 转义需要按 JavaScript 正则字面量语法保留单层转义；已在提交 `a4608d108a05df0a415c30f7ec1e1229c10ead3a` 修正，并确认测试现在分别定位 app.js 的 `onMessage(event)`、校验 envelope 单次 JSON 解析，以及 transport 的 `nextSocket.onmessage` 向 `handlers.message(event)` 转发。
 - 该提交是批次 58 的最终测试代码版本；此前 `ac3204df9a031fb4c9a91305ee67650d5ab34857` 只作为首次模块归属调整的历史提交，不单独作为最终验证版本。
 - `a4608d108a05df0a415c30f7ec1e1229c10ead3a` 的 8 项 PR workflow 已全部触发；其中 Source Archive 与 Documentation 已 success，其他工作流正在运行。最终验收需继续以本次台帐更新产生的最新 HEAD 重新核验完整 8 项 CI。
+
+
+### 批次 66 — 全仓库变更集重新审计与跨生命周期缺陷修复（2026-12-28）
+
+#### 审计基准与范围
+- 本轮重新审计基准：fb4d02e3fa00707426984b8ca6fc42b9d46aae8a；审计对象为 PR #691 的完整 70 个变更文件，并沿调用链复核受影响的未变更代码。
+- 变更集规模：70 files；涵盖 11 个 GitHub Actions workflow、安装器/凭据脚本、Go 后端/数据库恢复、Agent 与 Browser WebSocket、管理后台 HTML/JS/CSS、测试和文档。
+- 重点复核：server/internal/app/agent_websocket.go、store_lifecycle.go、router.go、postgres_backup.go、postgres_restore_journal.go、auth.go、handlers.go、store.go、server/main.go、scripts/lib/admin-credentials.sh、scripts/lib/go-toolchain.sh、server/web/app.js 及抽离模块。
+- 本轮不是只复查历史问题列表；所有历史“已完成”项仍须以当前 HEAD CI 复核，未发现回归时不重复实施。
+
+#### 新确认问题 66-A：Browser WebSocket RPC 与 PostgreSQL Store restore 的访问锁生命周期脱节
+- 根因：/api/v1/events/ws 原先由 withStoreAccessGate 持有整个升级连接生命周期的 storeAccessMu.RLock；RPC dispatcher 将只读 RPC handler 放到独立 goroutine，外层 WebSocket handler 退出时只等待 event writer/Ping，不等待所有 RPC handler。
+- 断连/restore 竞态：beginStoreRestore 取消连接并关闭 socket 后，WebSocket handler 可能释放外层 RLock，而仍在执行的 RPC handler 尚未完成数据库访问；restore 随后可能取得独占锁并关闭/替换 Store pool。
+- 影响：存在 RPC handler 与 PostgreSQL pool swap/close 并发的 Store 生命周期竞态。不能把 context cancel 等同于 handler 已退出。
+- 修复：
+  1. /api/v1/events/ws 不再持有整个长连接的 Store gate。
+  2. ticket 身份核验、Upgrade 和 client registry 注册使用短握手 Store lease；注册后重新检查 restore 状态，覆盖“restore 的连接快照先于新连接注册”的窗口。
+  3. enqueueBrowserRPC 包装所有 RPC handler，在执行完整 session revalidation 与业务 handler 期间持有独立 storeAccessMu.RLock；取得锁后再次检查 restore gate 和 job context。已排队但被取消的 RPC 不会在恢复后触碰 Store。
+  4. restore/Close 获取独占 Store lock 时，等待仍在实际使用 Store 的 RPC lease 释放；不依赖 dispatcher goroutine 已退出。
+- 修复提交：def8921ba595c06bee21240f2dd8c0fb020c62f4、6f684b762c90a4f33fd8f9c51f8446482eabcb7c、f5486306925d9f6f062a7ddf16004371d5259d6e、4ff58b48c6f10219e21a5f18878d744ed0af93b8、71498e433d4d8ffaea5a08129176c013ea0b6565、bbfd708a8d7f1ae913ee08570ee35fc9eaa92e42。
+- 新增测试：TestBrowserRPCStoreLeaseOutlivesDispatcherOnDisconnect、TestBrowserWebSocketDoesNotHoldStoreLeaseForConnectionLifetime。测试明确区分 dispatcher 已退出与真实 handler 仍持有 Store lease 的状态。
+
+#### 新确认问题 66-B：Agent WebSocket 升级与 restore/shutdown 会话快照竞态
+- 根因：Agent WebSocket handler 在 HTTP Store gate 的共享锁下执行；restore/shutdown 先扫描 active/pending registry，再等待独占 Store lock。若扫描先于 Upgrade 后的 pending-session 注册，连接可能未进入快照，却继续阻塞在 ReadMessage，使 restore/shutdown 等待该 handler。
+- 修复：
+  - Agent session 插入 pending registry 后，立即再次检查 storeRestoreInProgress 与 webSocketsClosing。
+  - 如果 restore/shutdown 已开始，立即取消 session context、关闭 socket 并执行 registry 清理。
+  - 若 gate 在该检查之后才升起，则连接已进入 pending/active registry，后续关闭快照能够命中它。
+  - CloseWebSockets 和 Close 先置位 webSocketsClosing，再扫描并关闭所有连接；Browser ticket handshake、RPC admission 和 Agent pending-registration 均检查对应关闭状态。
+  - restore 使用内部 closeActiveWebSockets，不置位永久 shutdown 标记；恢复成功后服务仍可接受新连接。
+- 修复提交：9b0082dde1ba67461742fc5d59b4cfb241c4caaa、7f349bac5ba453b0a2dd1e88785ada2813d9993f、73ead741e0ffe048f6e816921d10b947200c54ce、3967317f232e3d7c37b6779e4aa6d41858e52aea、931d0ecc9daca57fcb7edc88ea4c805119127659、5182293495559a99a66045e9bf2df202c2495efb、1bf25c45124c71fdab4df0982e0375097cc3d373。
+- 新增测试：TestAgentWebSocketClosesUpgradeRegisteredDuringRestore、TestAgentWebSocketClosesUpgradeRegisteredDuringShutdown。原有 Agent pending-session、disconnect、Ping、supersede 与 shutdown 测试继续保留。
+
+#### 新确认问题 66-C：初始管理员密码进入 Python argv
+- 根因：scripts/lib/admin-credentials.sh 使用 python3 - "$admin_pass" 校验初始密码，密码作为子进程 argv 可被同权限进程的进程参数检查读取。
+- 修复：密码校验改为经 stdin pipe 输入 Python，不再作为 argv 传递；数据库 URI 密码仍使用短生命周期 PGPASSFILE，不回退到命令行参数。
+- 修复提交：090015a6565bec26312d96984d5701e40a4f3fac。
+- 新增测试：scripts/tests/server-installer-admin-credentials.sh 增加 Python argv canary wrapper，验证显式初始管理员密码不会出现在 Python 子进程 argv。
+- 该测试仍需由最新 Installer Validation 确认通过。
+
+#### 其他审计结果
+- 管理员首次登录：migration 默认值保持存量账户 must_change_password=false；仅新初始化管理员置位；密码更新增加 auth_version 并撤销旧会话。未发现存量账户被批量强制改密的代码路径。
+- JWT：只接受 HS256，限制 token 长度；每个请求从数据库重新核对账户启用状态和 auth_version；管理员权限以数据库角色为准。
+- Browser ticket：随机 256-bit、短时、单次使用；浏览器 Origin 与 Host 校验；连接数有界；事件队列有界。
+- Agent WebSocket：消息大小限制、duplicate JSON member 拒绝、会话 generation fencing、写超时、Ping/Pong、错误诊断脱敏及 pending/active registry 清理均有对应实现/测试。
+- PostgreSQL restore：journal 原子写入与 fsync、启动前 Catalog 校验、advisory lock、活动连接 fail-closed、owner 校验、未知 catalog 状态保留数据库、回滚错误汇总及安全状态合并均有实现；批次 53 的 query/scan/iteration/close fault injection 不重复实现。
+- Dashboard snapshot SQL：只读取 overview 所需 settings 和 registered identities；agent_machine_ 的 LIKE 下划线采用显式 ESCAPE，关联 machine code 从正确偏移提取；监控字段由 BuildRemoteNode 消费。
+- Admin UI：已复核 HTML 静态属性唯一性、Vue 绑定保留、app.css/admin-theme.css 的分层职责、主题和断点覆盖；现有 style contract 与 Browser Acceptance 继续作为自动验证，不以 selector 数量机械判断重复。
+- Loader：Agent list 的 revision/queued refresh、proxy mode active/queued/generation、template loader promise/generation/dirty draft 保护已复核；本轮未发现足以支持扩大重构的确定性新缺陷，批次 60/61 仍需按计划补齐针对性 deferred-promise 测试。
+- 安装器 Go toolchain：固定版本与 amd64/arm64 SHA-256、marker/version 校验、GOTOOLCHAIN=local、失败回滚测试已有覆盖。
+- 工作流：仓库当前共有 11 个 workflow，其中 8 个 PR 验证工作流；另外有 Server image 发布、Server source release 和真实 Staging 登录/改密工作流。10 个 workflow 使用 cancel-in-progress: true；admin-real-login-acceptance.yml 保持 false 是有意安全例外，因为它会真实轮换 Staging 管理员密码，取消中途执行可能留下已变更但未完成验证的凭据状态。该手动流程未在本轮触发。
+- 数据库名称边界：restore 临时库/保留库名称由目标库名拼接固定前缀和 16 位随机后缀；PostgreSQL identifier 上限 63 bytes。当前 journal 校验限制单个名称 63 bytes，但 restore handler 尚未在创建候选库前明确校验目标库名长度；目标库名超过 31 ASCII bytes 时，辅助名称可能超过 PostgreSQL 限制，恢复会在 journal 写入前失败并清理候选库，不会进入原库重命名阶段。列为 P2：批次 63 增加明确 preflight/边界测试，不能让失败延后到恢复阶段。
+- PR 基准状态：PR #691 当前 head branch 为 dev、base 为 main。既有用户要求是以 dev 为目标分支；但当前 head 本身也是 dev，直接将 base 改成 dev 会变成 head/base 同分支、失去 PR diff。此为分支结构冲突，不能擅自改 base、创建新 PR 或合并；保留 Draft/Open，等待用户决定是否调整 head 分支结构。
+- 外部环境阻塞：真实 Staging 后台耗时、真实生产数据库负载、公网反向代理 WebSocket soak 未执行；mock Browser Acceptance 和 CI benchmark 不替代真实环境。
+
+#### 最新代码与 CI 状态
+- 本批代码/测试最新候选 HEAD：1bf25c45124c71fdab4df0982e0375097cc3d373。
+- 该 SHA 已触发完整 8 项 PR workflow；当前均 queued/pending，不能提前标记成功：
+  - [S5M-Server CI](https://github.com/Tony855/S5M-Master/actions/runs/52275746496)
+  - [Installer Validation](https://github.com/Tony855/S5M-Master/actions/runs/52275746543)
+  - [Admin Browser Acceptance](https://github.com/Tony855/S5M-Master/actions/runs/52275746528)
+  - [S5M-Server Multi-Architecture Image Validation](https://github.com/Tony855/S5M-Master/actions/runs/52275746506)
+  - [Build and publish S5M-Agent image](https://github.com/Tony855/S5M-Master/actions/runs/52275746524)
+  - [Validate Mihomo DNS Core integration](https://github.com/Tony855/S5M-Master/actions/runs/52275746597)
+  - [Validate S5M-Server source archive](https://github.com/Tony855/S5M-Master/actions/runs/52275746479)
+  - [Documentation validation](https://github.com/Tony855/S5M-Master/actions/runs/52275746467)
+- 之前 SHA 的运行因后续提交被取消，不得计入最终成功数。
+- PR #691 保持 Draft/Open；不合并、不部署、不发布。
+
+#### 本批结论
+- 66-A、66-B、66-C 已完成代码与测试实施，等待最新 HEAD CI 验证。
+- 本轮完整变更集审计已发现并修正三个确定问题族；不把“CI pending”写成“已通过”。
+- 批次 60–65 的剩余审计和外部环境验证继续按统一执行计划推进。
