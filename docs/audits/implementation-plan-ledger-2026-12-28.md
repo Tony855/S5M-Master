@@ -509,3 +509,8 @@
 - 不将 Master 全局 DNS 策略改成每模板独立配置；本次仅调整管理入口归属，避免不同模板平台范围造成策略语义不一致。
 - PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
 - 新 HEAD 的 Admin Browser Acceptance 与完整 8 项 PR CI 全部 completed/success 后才可标记通过。
+
+
+#### 批次 78 测试脚本复核补充
+- 复核浏览器脚本时发现新增的页面归属断言应放在逐页面导航循环内，而非页面循环外；已将断言移入对应页面导航/REST 请求验收范围，避免引用循环变量前置使用。
+- 本修正属于验收脚本结构校正，需以新 HEAD 重新运行 Admin Browser Acceptance。

@@ -282,18 +282,6 @@ function rpcData(type) {
               viewport.name + '/' + theme + ': desktop primary navigation must not overflow horizontally');
           }
 
-          if (item.key === 'templates') {
-            const dnsCard = page.locator('.mihomo-template-workspace > .card-panel').filter({ hasText: '主控 DNS 策略' });
-            assert.equal(await dnsCard.count(), 1,
-              viewport.name + '/' + theme + ': master DNS policy must be present on the Mihomo templates page');
-            assert.equal(await page.locator('.mihomo-template-workspace > .card-panel').first().locator('.card-title').innerText().then(text => text.includes('主控 DNS 策略')), true,
-              viewport.name + '/' + theme + ': master DNS policy must be the first section on the Mihomo templates page');
-          }
-          if (item.key === 'system') {
-            assert.equal(await page.locator('body').innerText().then(text => text.includes('主控 DNS 策略')), false,
-              viewport.name + '/' + theme + ': master DNS policy must not remain under system operations');
-          }
-
           performanceMetrics.push({
             viewport: viewport.name,
             theme,
@@ -318,6 +306,18 @@ function rpcData(type) {
               for (const endpoint of item.rest) {
                 assert.ok(restSeen.has(endpoint), viewport.name + '/' + theme + '/' + item.key + ': missing REST request ' + endpoint);
               }
+            }
+            if (item.key === 'templates') {
+              const dnsCard = page.locator('.mihomo-template-workspace > .card-panel').filter({ hasText: '主控 DNS 策略' });
+              assert.equal(await dnsCard.count(), 1,
+                viewport.name + '/' + theme + ': master DNS policy must be present on the Mihomo templates page');
+              const firstCardTitle = await page.locator('.mihomo-template-workspace > .card-panel').first().locator('.card-title').innerText();
+              assert.ok(firstCardTitle.includes('主控 DNS 策略'),
+                viewport.name + '/' + theme + ': master DNS policy must be the first section on the Mihomo templates page');
+            }
+            if (item.key === 'system') {
+              assert.equal(await page.locator('body').innerText().then(text => text.includes('主控 DNS 策略')), false,
+                viewport.name + '/' + theme + ': master DNS policy must not remain under system operations');
             }
 
             const state = await page.evaluate(() => ({
