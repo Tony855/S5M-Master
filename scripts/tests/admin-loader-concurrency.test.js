@@ -283,6 +283,59 @@ const flushMicrotasks = async () => {
     assert.equal(agentContext.agentRefreshing.value, false);
   }
 
+
+  {
+    const requests = [];
+    const ref = value => ({ value });
+    const state = {
+      dnsSettingsLoading: ref(false),
+      dnsSettingsLoadError: ref(''),
+      dnsBootstrapResolversText: ref('old-bootstrap'),
+      dnsDefaultResolversText: ref('old-upstream'),
+      dnsSettingsLoadGeneration: 0,
+      dnsSettingsReloadQueued: false,
+      sendBrowserWSControl: () => {
+        const request = deferred();
+        requests.push(request);
+        return request.promise;
+      },
+      showMsg() {},
+      console: { warn() {}, error() {} },
+      Promise,
+      Object,
+      Array,
+      String,
+      Number
+    };
+    const dnsLoader = source.match(/const loadDnsSettings = async \\(\\) => \\{[\\s\\S]*?\\n    \\};/);
+    assert.ok(dnsLoader, 'DNS settings loader must exist');
+    const dnsContext = vm.createContext(state);
+    vm.runInContext(dnsLoader[0] + '\\nthis.loadDnsSettings = loadDnsSettings;', dnsContext);
+
+    const first = dnsContext.loadDnsSettings();
+    assert.equal(requests.length, 1);
+    dnsContext.loadDnsSettings();
+    assert.equal(dnsContext.dnsSettingsReloadQueued, true,
+      'a refresh arriving during an in-flight DNS read must be queued');
+
+    requests[0].reject(new Error('old WebSocket request cancelled during reconnect'));
+    await first;
+    await flushMicrotasks();
+    assert.equal(requests.length, 2,
+      'the queued DNS refresh must run after the disconnected request settles');
+
+    requests[1].resolve({ data: {
+      bootstrap_dns: 'https://bootstrap.example/dns-query',
+      mihomo_dns_nameservers: 'https://upstream.example/dns-query'
+    }});
+    await flushMicrotasks();
+    assert.equal(dnsContext.dnsBootstrapResolversText.value, 'https://bootstrap.example/dns-query');
+    assert.equal(dnsContext.dnsDefaultResolversText.value, 'https://upstream.example/dns-query');
+    assert.equal(dnsContext.dnsSettingsLoading.value, false);
+    assert.equal(dnsContext.dnsSettingsReloadQueued, false);
+    assert.equal(dnsContext.dnsSettingsLoadError.value, '');
+  }
+
   console.log('PASS admin loader concurrency deferred-promise regression tests');
 })().catch(error => {
   console.error(error);
