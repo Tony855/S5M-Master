@@ -369,15 +369,20 @@ function rpcData(type) {
                 await proxyModeSelect.click();
                 const optionItems = page.locator('.agent-proxy-mode-popper:visible .el-select-dropdown__item');
                 await optionItems.first().waitFor({ state: 'visible' });
-                const optionLabels = await optionItems.allTextContents();
+                const optionDetails = await optionItems.evaluateAll(items => items.map(item => ({
+                  innerText: item.innerText || '',
+                  textContent: item.textContent || '',
+                  dataValue: item.getAttribute('data-value') || '',
+                  ariaLabel: item.getAttribute('aria-label') || '',
+                  html: item.outerHTML.slice(0, 500)
+                })));
+                const normalizeOptionText = value => String(value || '').normalize('NFKC').replace(/\\s+/g, '');
+                const optionLabels = optionDetails.map(item => normalizeOptionText(item.innerText || item.textContent));
                 assert.equal(optionLabels.length, 5,
-                  viewport.name + '/' + theme + ': all five device proxy modes must be rendered in the dropdown');
-                assert.ok(optionLabels.some(label => label.includes('规则模式')) &&
-                  optionLabels.some(label => label.includes('分流模式')) &&
-                  optionLabels.some(label => label.includes('全局模式')) &&
-                  optionLabels.some(label => label.includes('回国模式')) &&
-                  optionLabels.some(label => label.includes('游戏模式')),
-                  viewport.name + '/' + theme + ': device proxy mode dropdown labels are incomplete');
+                  viewport.name + '/' + theme + ': all five device proxy modes must be rendered in the dropdown; actual=' + JSON.stringify(optionDetails));
+                const expectedLabels = ['规则模式', '分流模式', '全局模式', '回国模式', '游戏模式'];
+                assert.ok(expectedLabels.every(label => optionLabels.some(actual => actual.includes(label))),
+                  viewport.name + '/' + theme + ': device proxy mode dropdown labels are incomplete; actual=' + JSON.stringify(optionDetails));
                 const optionGeometry = await optionItems.evaluateAll(items => items.map(item => {
                   const rect = item.getBoundingClientRect();
                   const style = getComputedStyle(item);
