@@ -1878,3 +1878,8 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 
 
 - 批次 38 后续补充：在 postgres_restore_journal_test.go 增加 rollbackPostgresRestore 的逐补偿步骤故障注入单元矩阵，分别令原库重命名、重新启用原库、候选库重命名步骤失败，验证后续补偿仍按顺序尝试、错误被聚合且不会提前重开运行时 Store；另覆盖补偿全部成功但 Store reopen 失败时错误仍向上传播。此为恢复编排函数级故障注入，不替代真实 PostgreSQL 权限不足、SQL 执行失败和 Catalog 查询失败的集成测试；这些仍列为未完成。
+
+
+- 批次 38 CI 复核补充：精确 HEAD 52c3706539013380e135bb9ab02fa61b8abf0412 的 S5M-Server CI 与 Installer Validation 均失败，根因定位到新增 WebSocket 测试在断连场景下将“已被 dispatcher 取出、正在等待全局 slot 的请求”与“仍留在队列中的请求”混为一谈，测试断言不稳定/不符合队列语义；日志定位为 browser_websocket_async_test.go:340。PostgreSQL 17 测试已执行至完整测试阶段，当前失败同样由该 WebSocket 测试导致；尚未观察到新增 rollback_started crash case 或 rollback compensation unit matrix 的独立失败。Admin Browser、DNS Core、Documentation、Multi-Architecture、Source Archive、Agent Image 在该 SHA 均成功。
+- 已修正测试边界：永久阻塞 handler 资源隔离仍单独验证；排队请求断连行为改为独立的“请求仍在 queue、连接 context 已取消、dispatcher 启动后必须立即退出且 handler 不得运行”测试，避免将已分派请求误称为 queued。修复提交 c3938f72dd24a01eee3db599575fdf042c865f43；必须在新 HEAD 重新执行完整 PR CI，之前 5/8 或 6/8 的结果均不能作为最终通过。
+- PR #691 的 base 目标应保持 dev；本轮发现 GitHub PR 元数据显示 base 仍为 main，需将 PR base 调整回 dev 并核验，不改变 head 分支和 Draft/open 状态。
