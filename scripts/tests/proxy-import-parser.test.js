@@ -17,8 +17,10 @@ vm.runInNewContext(moduleSource, sandbox);
 const parseJSON = sandbox.window.S5MAdminProxyImport.parseJSON;
 assert.equal(typeof parseJSON, 'function', 'proxy import module must expose its JSON parser');
 const appSource = fs.readFileSync('server/web/app.js', 'utf8');
-assert.match(appSource, /window\\.S5MAdminProxyImport\\.parseJSON\\(content\\)/,
+assert.ok(appSource.includes('window.S5MAdminProxyImport.parseJSON(content)'),
   'file upload UI must delegate JSON conversion to the extracted parser');
+assert.ok(appSource.includes("parsed.links.join('\\n')"),
+  'parsed proxy links must be joined with actual newline characters');
 
 const config = {
   outbounds: [

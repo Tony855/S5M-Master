@@ -1920,7 +1920,7 @@ createApp({
         if (file.name.toLowerCase().endsWith('.json')) {
           try {
             const parsed = window.S5MAdminProxyImport.parseJSON(content);
-            importText.value = parsed.links.join('\\n');
+            importText.value = parsed.links.join('\n');
             if (parsed.format === 'v2rayn') {
               showMsg(`识别到 V2RayN/V2Ray 配置，成功解析 ${parsed.links.length} 个出站节点`, 'success');
             } else {
