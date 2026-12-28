@@ -294,6 +294,8 @@ function rpcData(type) {
               documentWidth: document.documentElement.scrollWidth,
               bodyWidth: document.body.scrollWidth,
               pageTitle: document.querySelector('.page-heading h1')?.textContent?.trim() || '',
+              adminMenuLabel: document.querySelector('.admin-menu-trigger')?.getAttribute('aria-label') || '',
+              adminAvatarWidth: document.querySelector('.admin-avatar') ? getComputedStyle(document.querySelector('.admin-avatar')).width : '',
               duplicateIds: Array.from(document.querySelectorAll('[id]')).map(element => element.id).filter((id, index, ids) => ids.indexOf(id) !== index),
               themeBackground: getComputedStyle(document.documentElement).getPropertyValue('--theme-bg').trim(),
               themeSurface: getComputedStyle(document.documentElement).getPropertyValue('--theme-surface').trim(),
@@ -301,6 +303,9 @@ function rpcData(type) {
             }));
             assert.equal(state.theme, theme, viewport.name + '/' + theme + '/' + item.key + ': theme mismatch');
             assert.equal(state.pageTitle, item.title, viewport.name + '/' + theme + '/' + item.key + ': page title mismatch');
+            assert.equal(state.adminMenuLabel, '管理员菜单', viewport.name + '/' + theme + '/' + item.key + ': administrator menu must remain accessible');
+            assert.equal(state.adminAvatarWidth, viewport.width <= 760 ? '32px' : '36px',
+              viewport.name + '/' + theme + '/' + item.key + ': administrator avatar must use the correct desktop/mobile dimensions');
             assert.deepEqual(state.duplicateIds, [], viewport.name + '/' + theme + '/' + item.key + ': duplicate DOM ids');
             assert.ok(state.themeBackground && state.themeSurface, viewport.name + '/' + theme + '/' + item.key + ': theme design tokens did not resolve');
             assert.ok(state.documentWidth <= state.viewportWidth,
