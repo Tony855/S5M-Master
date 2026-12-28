@@ -16,9 +16,9 @@ const browserSocketHandler = source.match(/const onMessage = \(event\) => \{[\s\
 assert.ok(browserSocketHandler, 'browser WebSocket business message handler must exist');
 assert.match(browserSocketHandler[0], /const message = envelope;/,
   'the already-decoded WebSocket envelope must be reused as the event message');
-assert.match(websocketTransportSource, /nextSocket\.onmessage = event => \{[\s\S]*?handlers\.message\(event\)/,
+assert.equal((browserSocketHandler[0].match(/JSON\.parse\(event\.data\)/g) || []).length, 1,
   'each WebSocket event payload must be JSON-decoded exactly once');
-assert.match(websocketTransportSource, /nextSocket\.onmessage = event => \{[\s\\S]*?handlers\.message\(event\)/,
+assert.match(websocketTransportSource, /nextSocket\.onmessage = event => \{[\s\S]*?handlers\.message\(event\)/,
   'the isolated WebSocket transport must forward each current socket message to the business handler');
 
 const overview = source.match(/const loadOverview = async \(\) => \{[\s\S]*?\n    \};/);
