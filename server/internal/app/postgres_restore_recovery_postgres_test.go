@@ -256,6 +256,7 @@ func TestPostgresRestoreRecoverySurvivesSubprocessCrashAtPersistedStages(t *test
 		{stage: "original_renamed", wantCandidate: true, wantTargetMarker: "original-target", wantCandidateMarker: "restored-candidate"},
 		{stage: "security_state_merged", wantCandidate: true, wantTargetMarker: "original-target", wantCandidateMarker: "restored-candidate"},
 		{stage: "candidate_promoted", wantCandidate: true, wantTargetMarker: "original-target", wantCandidateMarker: "restored-candidate"},
+		{stage: "rollback_started", wantCandidate: true, wantTargetMarker: "original-target", wantCandidateMarker: "restored-candidate"},
 		{stage: "store_reopened", wantRetained: true, wantTargetMarker: "restored-candidate", wantRetainedMarker: "original-target"},
 	}
 	for _, tc := range cases {
@@ -361,6 +362,14 @@ func TestPostgresRestoreRecoveryCrashHelper(t *testing.T) {
 	execSQL("ALTER DATABASE " + target + " WITH ALLOW_CONNECTIONS true")
 	persist("candidate_promoted")
 	if stage == "candidate_promoted" { _ = admin.Close(); os.Exit(73) }
+	if stage == "rollback_started" {
+		// Simulate a process crash after rollback intent is durable but before
+		// any compensating rename has run. Startup must restore the retained
+		// original and preserve the rejected candidate under its own name.
+		persist("rollback_started")
+		_ = admin.Close()
+		os.Exit(73)
+	}
 	execSQL("ALTER DATABASE " + retained + " WITH ALLOW_CONNECTIONS true")
 	probe, err := sql.Open("pgx", appURL)
 	if err != nil { t.Fatalf("open promoted target as application user: %v", err) }
