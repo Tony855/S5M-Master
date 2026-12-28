@@ -363,7 +363,6 @@ assert.doesNotMatch(socketOpenBranch[0], /if \(page\.value === 'system'\)[^\n]*l
   'Master DNS settings must not be reloaded from the system page after moving to Mihomo templates');
 assert.match(socketOpenBranch[0], /if \(page\.value === 'templates'\) \{ loadMihomoTemplate\(\); loadDnsSettings\(\); \}/,
   'template reconnect must reload both template and Master DNS settings');
-  'system reconnect must reload logs and Master DNS settings only when that page is active');
 assert.doesNotMatch(source, /fetch\('\/api\/v1\/auth\/me'/,
   'startup must not duplicate the authenticated WebSocket ticket session check');
 

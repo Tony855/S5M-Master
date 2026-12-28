@@ -930,3 +930,9 @@
 - 最新 Installer Validation 的 admin-core、node-config、Agent、templates、system、realtime、dashboard telemetry 等测试均已通过，随后 dashboard freshness 测试中的旧断言失败：它仍要求 system 页面重连时加载 Master DNS。
 - 按已确认的页面归属（Master DNS 策略位于 Mihomo 模板页面），更新断言为 system 页面只刷新系统日志，templates 页面刷新模板和 DNS 设置；生产代码行为保持不变。
 - 该修正仅同步回归测试与已实施的页面职责，不恢复 DNS 设置到系统运维页面。
+
+
+#### 批次 94 测试语法清理（删除旧 system/DNS 断言残行）
+- 批次 93 替换 dashboard reconnect 断言时，旧断言的第二行消息文本未随首行一并删除，造成重复孤立字符串并使测试文件语法错误。
+- 已删除唯一残留的旧断言消息行；保留 system 页面仅刷新日志、templates 页面刷新模板与 Master DNS 的两组新断言。已对测试源码执行 JavaScript 语法解析。
+- 该提交仅修复测试文件语法，不修改生产代码。
