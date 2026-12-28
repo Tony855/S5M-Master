@@ -290,3 +290,25 @@ func TestCompletedPostgresRestoreCatalogStateIsNarrowlyRecognized(t *testing.T) 
 		})
 	}
 }
+
+
+func TestReenablePostgresRestoreDatabasesAttemptsAllAndAggregatesFailures(t *testing.T) {
+	var attempted []string
+	wantFailures := map[string]bool{"target": true, "retained": true}
+	err := reenablePostgresRestoreDatabases(func(database string) error {
+		attempted = append(attempted, database)
+		if wantFailures[database] {
+			return errors.New("injected re-enable failure for " + database)
+		}
+		return nil
+	}, "target", "retained", "candidate")
+	if len(attempted) != 3 || attempted[0] != "target" || attempted[1] != "retained" || attempted[2] != "candidate" {
+		t.Fatalf("attempted databases=%v, want target, retained, candidate in order", attempted)
+	}
+	if err == nil || !strings.Contains(err.Error(), "target") || !strings.Contains(err.Error(), "retained") {
+		t.Fatalf("compensation error=%v, want both target and retained failures", err)
+	}
+	if strings.Contains(err.Error(), "candidate") {
+		t.Fatalf("compensation error unexpectedly reports successful candidate re-enable: %v", err)
+	}
+}
