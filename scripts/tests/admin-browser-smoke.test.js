@@ -388,7 +388,15 @@ function rpcData(type) {
                 const optionItems = page.locator('.agent-proxy-mode-popper:visible .el-select-dropdown__item');
                 await optionItems.first().waitFor({ state: 'visible' });
                 await page.waitForFunction(() => {
-                  const popper = document.querySelector('.agent-proxy-mode-popper');
+                  const popper = [...document.querySelectorAll('.agent-proxy-mode-popper')].find(candidate => {
+                    const candidateStyle = getComputedStyle(candidate);
+                    const rect = candidate.getBoundingClientRect();
+                    return candidateStyle.display !== 'none'
+                      && candidateStyle.visibility !== 'hidden'
+                      && Number(candidateStyle.opacity) > 0.5
+                      && rect.width > 0
+                      && rect.height > 0;
+                  });
                   if (!popper) return false;
                   const style = getComputedStyle(popper);
                   const scaleY = style.transform === 'none' ? 1 : new DOMMatrixReadOnly(style.transform).m22;
