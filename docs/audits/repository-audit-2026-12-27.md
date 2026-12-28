@@ -2170,3 +2170,38 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 下一动作固定为：先核验台帐提交后的 HEAD 和 PR #691 状态，再对该精确 SHA 获取/核对完整 8 项 CI；如有失败，先按日志修复并重新运行。通过后，按顺序细化 Agent 快照纯函数审计方案并实施。
 - 真实 Staging 页面性能、真实数据库负载分布及公网反向代理 WebSocket 长时间 soak 仍为外部环境阻塞；模拟 API/WebSocket 的浏览器测试不得替代这些验收。
 - PR #691 继续保持 Draft/open、未合并；本方案不授权部署、发布或合并。
+
+
+### 批量整改批次 51 方案（2026-12-28，Agent 列表快照投影纯函数抽离）
+
+#### 审计基准与证据
+- 审计 HEAD：`9782cadfe2d05b45e9e1d028d22a282c23f2021c`。
+- 代码：`server/web/app.js` 的 `loadAgentsData`。该函数同时负责 WS 请求、响应结构校验、服务端时钟同步、Agent 字段投影、遥测归一化、在线状态/运行诊断计算、排序、revision fencing、Vue 状态提交和后续代理模式加载。
+- 现有请求调度保护已存在：`agentLoading/agentRefreshing` 单飞、`agentListReloadQueued` 合并后续刷新、`agentBindingRevision/agentStatusRevision` 防止旧快照覆盖更新的授权/心跳事件、静默刷新失败保留现有列表。以上控制流程必须留在 `app.js`，不得随纯函数迁移。
+- 现有遥测纯函数已在 `server/web/admin-telemetry.js`，由主应用通过服务端时钟函数注入；该模块不持有 Vue refs。
+- Agent 列表投影循环约 90 行，直接混合服务端原始字段读取、状态判断、诊断中文文案、遥测字段展开、时间格式化和排序；属于可独立测试的纯数据转换边界。
+- 页面当前依赖投影后的字段名和语义，包括授权/Token 状态、心跳在线状态、Mihomo 进程/API 健康状态、能力字段、运行诊断、时间标签、命令状态；这些字段是内部前端数据契约，必须逐字段保持。
+
+#### 根因/影响判断
+- 这是维护性和可测试性问题，不是已确认的运行故障；当前列表请求调度与 revision 保护有效。
+- 因投影逻辑嵌在 async loader 内，测试难以直接用 fixture 覆盖字段缺失、异常类型、未来时间、运行诊断分支、稳定排序及输入不变性；任何局部修改都需要通过较大 loader 间接验证。
+- 若把请求、时钟更新、Vue refs 或队列状态一并迁出，会扩大模块耦合并破坏并发保护，因此本批只抽离纯投影。
+
+#### 批准的实施方案
+1. 新增 `server/web/admin-agent-snapshot.js`，暴露冻结 API `window.S5MAdminAgentSnapshot.project(data, now, helpers)`。
+2. 函数只接收已通过对象形状校验的 Agent map、显式秒级 `now` 和依赖函数 `isAgentHeartbeatOnline`、`normalizeTelemetryFields`、`normalizeMihomoVersion`、`formatAgentTimestamp`；不读取 Date、window 业务状态、Vue 或网络。
+3. 返回 `{ serverTime, entries }`。`serverTime` 保留原实现“按对象迭代顺序取第一个有效 server_time”的行为；entries 保留全部当前字段、中文诊断分支和按 `last_seen` 降序排序规则。
+4. `loadAgentsData` 继续负责请求/响应校验、服务端时钟同步、调用纯投影、revision 比较、Vue refs 提交、选中设备修正、设备页代理模式异步加载、错误处理和队列释放。禁止迁移这些副作用。
+5. 在 `index.html` 中于 `app.js` 前加载新模块；在 Installer Validation 的 path filter、JS 语法检查和测试命令中纳入新模块及回归测试。
+6. 为投影函数增加 fixture 测试：空列表、缺失/null status、字符串/布尔字段边界、在线/离线诊断、Mihomo 进程/API 故障、能力/开关字段、遥测新鲜度委托、无效/缺失时间戳、时间标签、命令对象保留、稳定排序、serverTime 选取、输入对象不变性和重复调用确定性。
+7. 明确不变契约：不改 API/WS payload、页面字段名/文案、授权状态、连接状态、遥测新鲜度定义、revision fencing、请求单飞/queued 语义、代理模式请求时序和 UI 行为。
+
+#### 验收标准
+- 新模块无副作用，不访问全局时钟，不修改输入对象；所有依赖通过参数注入。
+- 现有 `loadAgentsData` 静态契约继续通过，且明确保留 in-flight/queued/revision/error handling。
+- fixture 测试覆盖全部关键字段和诊断分支；JS syntax、Installer Validation、完整 8 项 PR CI 均在同一最终 HEAD 成功。
+- Admin Browser Acceptance 仅作为模拟 API/WebSocket 下的页面回归，不得标为真实后端 E2E。
+- 未完成 CI 前状态为“已实施待验证”；失败需修正并对新 HEAD 重跑，不得沿用旧 SHA 结果。
+
+#### 状态
+- 方案已入台帐，待按此方案实施；本节本身不代表代码已修改或测试通过。
