@@ -2502,3 +2502,8 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 本批属于测试契约与模块归属同步修正，不得将旧 SHA 的失败结果标记为通过。
 - 真实 Staging 页面性能测量、公网反向代理 WebSocket soak、真实生产数据库负载仍是外部环境阻塞；浏览器 mock 和 CI benchmark 不替代。
 - PR #691 保持 Draft/Open；不合并、不部署、不发布。
+
+#### 批次 58 测试断言复核补充（最终代码修正）
+- 对初次测试同步提交后的源码再次逐行复核，发现 matcher 转义需要按 JavaScript 正则字面量语法保留单层转义；已在提交 `a4608d108a05df0a415c30f7ec1e1229c10ead3a` 修正，并确认测试现在分别定位 app.js 的 `onMessage(event)`、校验 envelope 单次 JSON 解析，以及 transport 的 `nextSocket.onmessage` 向 `handlers.message(event)` 转发。
+- 该提交是批次 58 的最终测试代码版本；此前 `ac3204df9a031fb4c9a91305ee67650d5ab34857` 只作为首次模块归属调整的历史提交，不单独作为最终验证版本。
+- `a4608d108a05df0a415c30f7ec1e1229c10ead3a` 的 8 项 PR workflow 已全部触发；其中 Source Archive 与 Documentation 已 success，其他工作流正在运行。最终验收需继续以本次台帐更新产生的最新 HEAD 重新核验完整 8 项 CI。
