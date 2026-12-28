@@ -2695,3 +2695,15 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - PostgreSQL restore test fixture 增加 fixture/startup application_name 标识，并在测试失败时输出活动连接诊断；仅改善测试诊断，不改生产恢复门禁。
 - 本批最新代码 SHA `91e6beffaf5188ed00e1e94d7b0a43bff183b3bb` 的 8 项 PR workflow 全部通过；完整 CI 链接见执行计划台帐批次 70。
 - 真实 Staging 性能测量仍未执行；静态请求图、单测与 CI 不等于真实环境性能验收。
+
+
+### 批次 71 — 管理后台 HTML/CSS 全量静态结构与级联审计（2026-12-28）
+
+- 审计 `server/web/index.html`、`server/web/app.css`、`server/web/admin-theme.css`。HTML 静态 ID 7 个无重复，9 个外部脚本引用均唯一，无 inline style 属性，script 标签及 Vue moustache 边界平衡。
+- app.css 约 67,422 字符、695 个规则；admin-theme.css 约 40,559 字符、368 个规则；两份 CSS 大括号均平衡。
+- 识别 light/dark/soft/ocean 四主题；媒体查询分别 42/16；`!important` 分别 59/19。
+- app.css 存在 78 组同 selector、同媒体 scope 的重复声明位置，其中 44 组有属性重叠；admin-theme.css 有 4 组重复 selector，但属性互不重叠。未发现完整重复且内容完全相同的规则块。
+- 同一规则块内仅发现移动断点 `.layout` 的 `min-height:100dvh` 与 `min-height:100svh` 连续声明；后者覆盖前者，暂按可能的 viewport fallback 保留，待确认地址栏动态视口预期。
+- 重复 selector 主要属于历史追加式视觉/响应式覆盖；直接合并会改变 CSS 源顺序和 computed style，未在缺乏真实截图/快照基线时进行机械重排。
+- 结论：HTML 静态结构检查通过；CSS 存在可维护性债务，但没有足够证据将其判定为可直接删除的冗余规则。后续受控整理必须先建立四主题与桌面/平板/手机 computed-style 快照，再按组件分批合并。
+- 本批仅更新审计记录，不修改页面代码；自动化 Browser Acceptance 不是实际 Staging 或真实设备视觉验收。

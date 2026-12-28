@@ -327,3 +327,33 @@
 - PR #691：head `dev` / `91e6beffaf5188ed00e1e94d7b0a43bff183b3bb`，base `main`，563 commits、71 files，Draft/Open/未合并。
 - 不合并、不部署、不发布、不操作真实 Agent。
 - head 与 base 的分支结构冲突仍待单独决策；不擅自将 base 改为 dev（会与 head 同名而失去 diff），不创建新 PR。
+
+
+### 批次 71 — 管理后台 HTML/CSS 全量静态结构与级联审计（2026-12-28）
+
+#### 审计范围与方法
+- 审计分支：`dev`；审计 HEAD：`a70a001682c7505aabf2a5aac4aaefc8d056e74d`。
+- 文件：`server/web/index.html`、`server/web/app.css`、`server/web/admin-theme.css`；同步检查脚本引用顺序和四主题标记。
+- HTML：约 69,983 字符；静态 ID 7 个且无重复；9 个外部 script src 均唯一；无 inline style 属性；script 开闭数量一致；Vue moustache `{{ }}` 数量平衡。
+- CSS：`app.css` 约 67,422 字符、695 个顶层规则；`admin-theme.css` 约 40,559 字符、368 个顶层规则。两文件大括号均平衡。
+- 四个主题标记均存在：light、dark、soft、ocean。
+- app.css 42 个媒体查询、admin-theme.css 16 个；`!important` 分别 59/19 处。该计数是审计线索，不单独证明错误。
+
+#### 重复声明与级联结果
+- 按 selector + 所属 @media scope 统计：app.css 有 78 组重复 selector，admin-theme.css 有 4 组。
+- 未发现同一 scope 内完整重复且内容完全相同的 CSS rule block。
+- app.css 中 44 组重复 selector 存在属性重叠，主要是基础样式与后续视觉/响应式覆盖；多数不是完全重复规则，而是级联覆盖、组件补充或断点覆盖。
+- admin-theme.css 的 4 组重复 selector 属性没有重叠，属于将同一主题组件的不同属性分段声明。
+- 发现一个同一规则块内的重复属性：移动断点下 `.layout` 依次声明 `min-height:100dvh` 和 `min-height:100svh`。后者在支持两者的浏览器中覆盖前者；当前写法可能是兼容性回退序列，不直接删除，需结合地址栏动态视口设计确认。
+- 发现多个历史追加式组件规则（尤其 instance-row、instance-actions、top-bar、aside、card-panel），同一 selector 分散在多个位置。不能只按 selector 合并：合并后可能改变它与中间规则的源顺序，从而改变 specificity 相同情况下的最终 computed style。
+- HTML 没有发现重复静态 ID、重复脚本引入或 inline style 膨胀；CSS 结构没有发现括号不平衡或完整重复 rule block。
+
+#### 处理结论
+- 本批没有机械删除 CSS 声明或重排规则。静态重复 selector 不等于无效重复；未取得桌面/移动、四主题 computed-style 基线前，批量移动规则会有改变布局的风险。
+- 当前已通过的 Admin Browser Acceptance 只能作为自动化 UI/响应式契约证据，不代表真实设备截图或真实 Staging 视觉验收。
+- 后续若执行 CSS 整理，应按组件和断点分组，先固定四主题及桌面/平板/手机 computed-style 快照，再逐组件合并，逐步移除被证明不可达的旧声明；不得全文件 regex 去重。
+- 本批结果：静态结构审计通过；发现 CSS 级联维护债务，列为受控整理项，不将其误报为运行故障。
+
+#### 本批验证边界
+- 最新已验证文档 HEAD `a70a001682c7505aabf2a5aac4aaefc8d056e74d` 的 8 项 PR workflow 全部 completed/success。
+- 静态审计没有修改 HTML/CSS/JS 代码，因此无需声称产生新的代码验证结果；本台帐更新后产生的新文档 HEAD 仍需跑完整 8 项 PR CI。
