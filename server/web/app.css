@@ -257,7 +257,7 @@
   @media(max-width:760px){
     .top-bar{min-height:56px;padding:8px 10px;margin-bottom:16px;border-radius:13px}
     .topbar-status{font-size:11px;gap:7px}
-    .admin-menu-trigger{gap:7px;padding-right:7px}
+    .admin-menu-trigger{gap:7px;padding-right:7px}.admin-avatar{width:32px;height:32px;border-radius:9px}
     .instance-row{padding:14px}.instance-actions{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
     .docker-controls{padding:10px}.docker-controls .el-select{min-width:0;width:100%}
   }
