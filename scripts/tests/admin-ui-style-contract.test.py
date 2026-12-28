@@ -30,6 +30,9 @@ assert len(re.findall(r"(?m)^\s*\.admin-avatar\s*\{", css)) == 1, "administrator
 assert re.search(r"@media\(max-width:760px\)[\s\S]*?\.admin-avatar\{width:32px;height:32px;border-radius:9px\}", css), "mobile administrator avatar must retain its compact 32px dimensions"
 assert re.search(r"(?m)^\.admin-avatar\{width:36px;height:36px;", theme_css), "late-loaded desktop theme must restore the 36px administrator avatar"
 assert re.search(r"@media\(max-width:760px\)\{\.admin-avatar\{width:32px;height:32px;border-radius:9px\}", theme_css), "late-loaded mobile theme must retain the compact 32px administrator avatar"
+assert theme_css.count(".instance-summary-secondary{") == 1, "device summary grid must not redeclare the unchanged two-column mobile layout"
+assert ".instance-actions .el-button{min-height:34px}" in theme_css, "mobile device actions must retain their 34px minimum height"
+assert ".instance-actions .el-button{width:100%;min-height:34px}" not in theme_css, "mobile device actions must not redundantly redeclare the base full width"
 assert "@media (prefers-reduced-motion: reduce)" in css, "reduced-motion support is missing"
 
 # Verify the served HTML still loads the stylesheet and application bundle.
