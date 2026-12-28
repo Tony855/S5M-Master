@@ -411,3 +411,26 @@
 - 本批没有修改生产 HTML/CSS/JS；只记录已存在的 CI artifact 与量化基线。
 - 本批对应的前一审计 HEAD `5bc36c0c81146e1b0ae24825af299d15aa961765` 的 8 项 PR workflow 均 completed/success。当前 PR 不执行发布动作；Agent image workflow 的发布/归档步骤在 PR 事件下按设计 skipped，仅执行源代码、生命周期与两种镜像验证。
 - PR #691 仍 Draft/Open、未合并；不部署、不发布、不操作真实 Agent。
+
+
+
+### 批次 74 — 桌面端主导航断点与可见性专项验收（2026-12-28）
+
+#### 审计依据
+- 基线 HEAD：`f7d199edf53acf8a3c2a63ec91e6f65aaf0630aa`。
+- 审计文件：`server/web/index.html`、`server/web/app.js`、`server/web/app.css`、`server/web/admin-theme.css` 与 `scripts/tests/admin-browser-smoke.test.js`。
+- HTML 使用单一 `navItems` 列表渲染主菜单；六个页面 key 均在 `PAGES` 白名单中，静态源码未发现桌面端导航入口过滤条件。
+- 侧栏几何尺寸由两份样式表共同参与：`app.css` 初始宽度 244px、窄桌面覆盖 218px；后加载的 `admin-theme.css` 将常规桌面宽度覆盖为 236px，并在 761–1100px 区间设为 218px。该级联结果依赖文件顺序，尚无理由在缺少 computed-style 证据时机械删除规则。
+- 菜单颜色、悬停、选中和间距也存在跨文件重复定义；这是维护风险，不等同于已确认的桌面显示故障。
+
+#### 本批方案与实施
+- 扩展现有 Admin Browser Acceptance 视口矩阵，新增 1920px、1280px、1024px 桌面宽度，保留 1440px、768px 与手机视口。
+- 在四主题、全部视口下直接读取真实 DOM 主导航：检查侧栏与菜单可见、六个入口名称及顺序完整、每个入口边界位于侧栏内部。
+- 在桌面断点断言侧栏宽度：大于 1100px 为 236px，761–1100px 为 218px；同时检查桌面菜单没有意外水平溢出。
+- 本批只增强现有浏览器验收脚本与台帐，不重排生产 CSS、不更改导航文案/页面路由、不增加新页面。CSS 受控整理须待本轮浏览器证据确认后另行逐簇实施。
+
+#### 验收边界
+- 视口矩阵扩大为 7 个宽度 × 4 主题 × 6 页面，即 168 个页面状态；其中新增桌面宽度用于覆盖宽屏、常规桌面与窄桌面。
+- Admin Browser Acceptance 仍使用隔离 fixture 和 mock API/WebSocket，只能证明前端 DOM/CSS 合同，不代表真实 Staging 或真实用户设备验收。
+- 新提交 HEAD 的完整 8 项 PR workflow 必须全部 completed/success 后才可标记 CI 验收通过；pending/in-progress/skipped/cancelled 不计成功。
+- PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。

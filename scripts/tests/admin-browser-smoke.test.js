@@ -6,7 +6,10 @@ const { chromium } = require('playwright');
 const baseURL = process.env.ADMIN_BASE_URL || 'http://127.0.0.1:4173/';
 const artifactDir = process.env.ADMIN_BROWSER_ARTIFACT_DIR || path.join(process.cwd(), 'artifacts', 'admin-browser');
 const viewports = [
+  { name: 'desktop-wide', width: 1920, height: 1080 },
   { name: 'desktop', width: 1440, height: 1000 },
+  { name: 'desktop-compact', width: 1280, height: 900 },
+  { name: 'desktop-narrow', width: 1024, height: 900 },
   { name: 'tablet', width: 768, height: 1024 },
   { name: 'mobile', width: 390, height: 844 },
   { name: 'narrow-mobile', width: 320, height: 740 }
@@ -237,6 +240,45 @@ function rpcData(type) {
             await page.getByText('实时通道已连接', { exact: true }).waitFor({ timeout: 10000 });
           } catch (error) {
             throw new Error('WebSocket connection did not reach connected state; routeMatched=' + websocketRouteMatched + '; sockets=' + JSON.stringify(websocketDiagnostics) + '; realtimeText=' + JSON.stringify(await page.locator('body').innerText().catch(() => '')) + '; cause=' + error.message);
+          }
+
+          const primaryNavigation = await page.locator('.aside').evaluate(sidebar => {
+            const menu = sidebar.querySelector('.el-menu');
+            const items = Array.from(menu?.querySelectorAll(':scope > .el-menu-item') || []);
+            const sidebarRect = sidebar.getBoundingClientRect();
+            return {
+              sidebarWidth: Math.round(sidebarRect.width),
+              sidebarVisible: sidebarRect.width > 0 && sidebarRect.height > 0,
+              menuVisible: Boolean(menu && menu.getBoundingClientRect().width > 0),
+              menuClientWidth: menu?.clientWidth || 0,
+              menuScrollWidth: menu?.scrollWidth || 0,
+              labels: items.map(item => item.innerText.trim()),
+              itemRects: items.map(item => {
+                const rect = item.getBoundingClientRect();
+                return { width: rect.width, left: rect.left, right: rect.right };
+              }),
+              sidebarLeft: sidebarRect.left,
+              sidebarRight: sidebarRect.right
+            };
+          });
+          assert.equal(primaryNavigation.sidebarVisible, true,
+            viewport.name + '/' + theme + ': primary navigation sidebar must remain visible');
+          assert.equal(primaryNavigation.menuVisible, true,
+            viewport.name + '/' + theme + ': primary navigation menu must remain visible');
+          assert.deepEqual(primaryNavigation.labels,
+            ['系统概览', '代理管理', '节点设备管理', '配置管理', 'Mihomo 模板', '系统运维'],
+            viewport.name + '/' + theme + ': all six primary navigation entries must remain present and ordered');
+          assert.ok(primaryNavigation.itemRects.every(rect =>
+            rect.width > 0 &&
+            rect.left >= primaryNavigation.sidebarLeft - 1 &&
+            rect.right <= primaryNavigation.sidebarRight + 1),
+          viewport.name + '/' + theme + ': primary navigation entries must fit inside the sidebar');
+          if (viewport.width > 760) {
+            const expectedSidebarWidth = viewport.width > 1100 ? 236 : 218;
+            assert.equal(primaryNavigation.sidebarWidth, expectedSidebarWidth,
+              viewport.name + '/' + theme + ': desktop sidebar width must follow the declared breakpoint');
+            assert.ok(primaryNavigation.menuScrollWidth <= primaryNavigation.menuClientWidth + 1,
+              viewport.name + '/' + theme + ': desktop primary navigation must not overflow horizontally');
           }
 
           performanceMetrics.push({

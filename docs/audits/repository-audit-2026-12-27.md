@@ -2726,3 +2726,11 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - CI 指标明确来自静态 Chromium fixture，API/WS 均为 mock：DOMContentLoaded 272–315ms（平均 284.8ms），dashboard ready 800–856ms（平均 817.2ms）；每个组合 12 个资源，JS 1,522,735 bytes、CSS 435,731 bytes。该数据仅可用于同 runner 合成回归比较，不能代表真实 Staging 页面速度。
 - 本批没有修改生产 HTML/CSS/JS；CSS 仍需按组件逐簇整改，每簇改动后重跑 96 截图矩阵和关键 computed-style 断言。真实 Staging TTFB、API/WS 与生产数据性能仍待外部测量。
 - 对应 HEAD `5bc36c0c81146e1b0ae24825af299d15aa961765` 的 8 项 PR workflow 均 completed/success；PR 事件下 Agent image 发布/归档步骤按设计 skipped，没有执行发布。
+
+
+### 批次 74 — 桌面端主导航专项审计与浏览器合同增强（2026-12-28）
+- 对照 dev HEAD `f7d199edf53acf8a3c2a63ec91e6f65aaf0630aa` 检查主导航 HTML、navItems/PAGES、侧栏基础样式和主题覆盖。六个主导航入口均存在且路由 key 对应；没有发现桌面端按权限或断点删除入口的静态条件。
+- 发现侧栏宽度与菜单视觉属性由 `app.css`、`admin-theme.css` 多处级联定义：常规桌面最终宽度 236px，761–1100px 最终宽度 218px。该行为依赖后加载主题样式覆盖基础样式；未在缺少实测快照时机械删除/合并 CSS。
+- 扩展 `scripts/tests/admin-browser-smoke.test.js`：新增 1920、1280、1024px 视口；所有视口/主题均断言六个导航入口名称和顺序、菜单/侧栏可见、入口矩形位于侧栏内；桌面另断言 236/218px 断点宽度及无横向溢出。
+- 本批不修改生产 HTML/CSS/JS，不改变导航信息架构；浏览器验收使用 mock API/WS，不能替代真实 Staging 验收。
+- 本批新 HEAD 的 8 项 PR workflow 尚待重新执行与确认；未完成前不得宣称 CI 通过。PR #691 保持 Draft/Open，不合并、不部署、不发布。
