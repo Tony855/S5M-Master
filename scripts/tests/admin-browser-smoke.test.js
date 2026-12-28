@@ -425,8 +425,12 @@ function rpcData(type) {
                     visible: rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none'
                   };
                 }));
-                assert.ok(optionGeometry.every(item => item.visible && item.height >= (viewport.width <= 600 ? 42 : 38)),
-                  viewport.name + '/' + theme + ': device proxy mode options must remain visible and meet minimum row height; actual=' + JSON.stringify(optionGeometry));
+                const expectedOptionMinHeight = viewport.width <= 600 ? 42 : 38;
+                assert.ok(optionGeometry.every(item =>
+                  item.visible
+                  && item.height >= expectedOptionMinHeight
+                  && Number.parseFloat(item.minHeight) >= expectedOptionMinHeight
+                ), viewport.name + '/' + theme + ': device proxy mode options must remain visible and enforce the minimum computed row height; actual=' + JSON.stringify(optionGeometry));
                 await page.keyboard.press('Escape');
               }
               const detailActions = await page.locator('.agent-detail-actions').evaluate(root => {
