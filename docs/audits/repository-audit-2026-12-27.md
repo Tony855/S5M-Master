@@ -1889,3 +1889,6 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 
 
 - 批次 38 PostgreSQL 真实权限故障注入扩展：在 PostgreSQL 17 integration suite 增加 `TestPostgresRestoreRollbackPermissionFailuresKeepStoreClosedAndDatabasesIntact`，创建无目标库所有权的临时维护角色，实际执行回滚补偿 ALTER DATABASE 语句，验证数据库拒绝操作时错误被聚合、运行时 Store reopen 回调不执行、目标/保留库均存在且连接状态未被改变、恢复 journal 保留。该测试覆盖真实 SQL 权限边界；尚未覆盖网络中断/连接排空超时注入和 catalog 查询权限失败。提交：4a12ebc1ad96b51bbc24b48fe0f65917b4607328。须由最新 PostgreSQL 17 CI 验证。
+
+
+- 批次 38 WebSocket 实现层新增修复：进一步追踪永久阻塞 read handler 后发现，写 RPC 的顺序屏障通过临时 goroutine 执行 `activeReads.Wait()`；当连接在读 handler 永不返回时断开，worker 虽可退出，但这个 Wait goroutine 会一直滞留。已将该 WaitGroup 等待器改为受互斥锁保护的活动读计数和可关闭 `readsDrained` channel，写 RPC 直接 select 该 channel 与连接取消，不再为 WaitGroup.Wait 额外创建 goroutine。测试增加同一连接“阻塞 read 后排队 write”的断连路径，确认写请求不越过 read barrier。代码提交：1af51b7dfa886d68cc602f4c0a27952259019907；测试提交：45fb79e5f4d22b3284d96d985d60f680fd6dddcb。该实现修改须以最新 Go Race/PG17 CI 验证，不能仅凭静态审查关闭风险。
