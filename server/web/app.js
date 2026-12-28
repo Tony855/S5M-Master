@@ -79,17 +79,15 @@ createApp({
       return totals;
     });
     const realtimeStatus = ref('disconnected');
-    let browserEventsSocket = null;
-    let browserEventsRetryTimer = null;
-    let browserEventsStopped = false;
-    let browserEventsConnecting = false;
-    let browserEventsGeneration = 0;
-    let browserEventsRetryAttempt = 0;
-    let browserEventsStableTimer = null;
-    let browserEventsTicketController = null;
-    let browserEventsConnectTimer = null;
-    const browserWSRPC = window.S5MAdminWSRPC.createRequestManager({
-      getSocket: () => browserEventsSocket,
+    let browserWSRPC = null;
+    const browserWSTransport = window.S5MAdminWSTransport.createTransport({
+      getToken: () => Boolean(token.value),
+      onStatus: status => { realtimeStatus.value = status; },
+      onDisconnect: () => browserWSRPC.rejectAll('实时通道已断开，请重新连接后重试'),
+      onRetry: () => connectBrowserEvents()
+    });
+    browserWSRPC = window.S5MAdminWSRPC.createRequestManager({
+      getSocket: () => browserWSTransport.getSocket(),
       isConnected: () => realtimeStatus.value === 'connected',
       openState: WebSocket.OPEN,
       createRequestId: () => (window.crypto && typeof window.crypto.randomUUID === 'function')
@@ -667,41 +665,8 @@ createApp({
 
     const sendBrowserWSControl = (payload) => browserWSRPC.send(payload);
 
-    const scheduleBrowserEventsReconnect = () => {
-      if (browserEventsStopped || !token.value || browserEventsRetryTimer !== null) return;
-      browserEventsRetryAttempt += 1;
-      const exponent = Math.min(browserEventsRetryAttempt - 1, 5);
-      const baseDelay = Math.min(30000, 1000 * Math.pow(2, exponent));
-      const delay = Math.min(30000, Math.floor(baseDelay * (0.8 + Math.random() * 0.4)));
-      browserEventsRetryTimer = setTimeout(() => {
-        browserEventsRetryTimer = null;
-        connectBrowserEvents();
-      }, delay);
-    };
-
     const stopBrowserEvents = () => {
-      browserEventsStopped = true;
-      browserEventsRetryAttempt = 0;
-      if (browserEventsStableTimer !== null) clearTimeout(browserEventsStableTimer);
-      browserEventsStableTimer = null;
-      if (browserEventsTicketController !== null) {
-        browserEventsTicketController.abort();
-        browserEventsTicketController = null;
-      }
-      if (browserEventsConnectTimer !== null) clearTimeout(browserEventsConnectTimer);
-      browserEventsConnectTimer = null;
-      browserEventsConnecting = false;
-      browserEventsGeneration++;
-      realtimeStatus.value = 'disconnected';
-      if (browserEventsRetryTimer !== null) clearTimeout(browserEventsRetryTimer);
-      browserEventsRetryTimer = null;
-      browserWSRPC.rejectAll('实时通道已断开，请重新连接后重试');
-      if (browserEventsSocket) {
-        const socket = browserEventsSocket;
-        browserEventsSocket = null;
-        socket.onclose = null;
-        try { socket.close(); } catch (_) {}
-      }
+      browserWSTransport.stop();
     };
 
     const updateDashboardAgentStatus = (code, status, lastSeen, nodeIndex) => {
@@ -796,313 +761,271 @@ createApp({
       }, 5000);
     };
 
+    const onOpen = () => {
+
+        // A reconnect establishes a new event-stream epoch. Drop per-Agent
+        // server timestamp watermarks so a server clock correction/restart
+        // cannot make every new telemetry sample look older than the old socket.
+        telemetryLastReceivedAt.clear();
+        telemetryLastSeq.clear();
+        telemetryLastRenderAt.clear();
+        // Resync only the data required by the active page. Loading the full
+        // Agent inventory on the dashboard duplicates a large settings/config
+        // read and delays useful first-screen work on every reconnect.
+        if (page.value === 'dashboard') loadOverview();
+        if (page.value === 'proxies') { loadProxies(); loadAgentsData(); }
+        if (page.value === 'instances') {
+          loadAgentsData();
+          loadProxies();
+          if (selectedAgentCode.value) loadAgentSourceRouting(selectedAgentCode.value);
+        }
+        if (page.value === 'config') loadAgentsData();
+        if (page.value === 'templates') loadMihomoTemplate();
+        if (page.value === 'system') { loadSystemLogs(); loadDnsSettings(); }
+    };
+    const onMessage = (event) => {
+
+        // Resolve browser-originated control requests on the same primary WebSocket.
+        let envelope;
+        try { envelope = JSON.parse(event.data); } catch (_) { return; }
+        if (envelope.type === 'request.result' && envelope.request_id) {
+          browserWSRPC.resolve(envelope);
+          return;
+        }
+        // The envelope is the event message too; reuse the parsed object.
+        // Parsing the same WebSocket payload twice adds avoidable work on
+        // high-frequency Agent status/telemetry streams.
+        const message = envelope;
+        if (message.type === 'agent.binding.revoked' && message.machine_code) {
+          const revokedCode = String(message.machine_code);
+          appendAgentSessionHistory(revokedCode, '授权已撤销', '服务器已撤销该设备的授权。');
+          if (selectedAgentCode.value === revokedCode) selectedAgentCode.value = '';
+          // Invalidate snapshots already in flight: an older agents.list.get
+          // response must never resurrect a binding removed by this event.
+          agentBindingRevision++;
+          telemetryLastRenderAt.delete(revokedCode);
+          telemetryLastReceivedAt.delete(revokedCode);
+          telemetryLastSeq.delete(revokedCode);
+          invalidateAgentConfigDetail(revokedCode);
+          agentEntries.value = agentEntries.value.filter(item => item.code !== revokedCode);
+          loadAgentsData();
+          return;
+        }
+        if (message.type === 'agent.binding.updated') {
+          invalidateAgentConfigDetail(message.machine_code);
+          appendAgentSessionHistory(message.machine_code, '授权信息已更新', '服务器收到设备绑定或重新绑定事件。');
+          // A registration/rebind event must invalidate older list snapshots
+          // just like revocation; otherwise the newly authorized node can
+          // remain absent until another manual refresh or reconnect.
+          agentBindingRevision++;
+          loadAgentsData();
+          return;
+        }
+        if (message.type === 'agent.status.updated' && message.machine_code) {
+          const code = String(message.machine_code);
+          const status = message.status && typeof message.status === 'object' ? message.status : {};
+          syncServerClock(message.server_time);
+          const receivedAt = Number(message.last_seen) || Math.floor(serverNowSeconds());
+          // Resolve each collection index once and reuse it for both ordering
+          // checks and state mutation; high-frequency heartbeats must not rescan
+          // the same Agent and overview arrays in downstream helpers.
+          const agentIndex = findAgentEntryIndex(code);
+          const overviewNodes = Array.isArray(overview.value.remote_nodes) ? overview.value.remote_nodes : [];
+          const overviewIndex = findOverviewRemoteNodeIndex(overviewNodes, code);
+          const currentEntry = agentIndex >= 0 ? agentEntries.value[agentIndex] : null;
+          const currentOverviewNode = overviewIndex >= 0 ? overviewNodes[overviewIndex] : null;
+          const latestKnownHeartbeat = Math.max(
+            Number(currentEntry && currentEntry.last_seen) || 0,
+            Number(currentOverviewNode && currentOverviewNode.last_seen) || 0
+          );
+          // WebSocket delivery can be delayed or reordered. Never let an older
+          // authenticated heartbeat move this Agent's liveness backwards.
+          if (receivedAt < latestKnownHeartbeat) return;
+          if (currentEntry && !currentEntry.online) appendAgentSessionHistory(code, '连接状态已恢复', '设备已重新连接服务器。', receivedAt * 1000);
+          agentStatusRevision++;
+          // Live telemetry is authoritative per Agent; dashboard totals are
+          // derived from all remote_nodes rather than whichever Agent reported last.
+          updateDashboardAgentStatus(code, status, receivedAt, overviewIndex);
+          if (agentIndex >= 0) {
+            const previous = agentEntries.value[agentIndex];
+            const updated = {
+              ...previous,
+              // An authenticated, persisted Agent heartbeat can only arrive
+              // after successful dedicated-token registration.
+              authorized: true,
+              tokenConfigured: true,
+              online: true,
+              last_seen: receivedAt,
+              hostname: String(status.hostname || previous.hostname || ''),
+              os: String(status.os || previous.os || ''),
+              arch: String(status.arch || previous.arch || ''),
+              runtimePlatformReported: typeof status.runtime_platform === 'string' && status.runtime_platform.trim() !== '',
+              runtimePlatform: String(status.runtime_platform || previous.runtimePlatform || ''),
+              tunSupportedReported: typeof status.tun_supported === 'boolean',
+              tunSupported: typeof status.tun_supported === 'boolean' ? status.tun_supported : previous.tunSupported,
+              mihomoProcessReported: typeof status.mihomo_process_running === 'boolean' ? true : previous.mihomoProcessReported === true,
+              mihomoRunning: typeof status.mihomo_process_running === 'boolean' ? status.mihomo_process_running : previous.mihomoRunning === true,
+              mihomoApiReported: (typeof status.mihomo_api_healthy === 'boolean' || typeof status.mihomo_healthy === 'boolean') ? true : previous.mihomoApiReported === true,
+              mihomoApiHealthy: (typeof status.mihomo_api_healthy === 'boolean' || typeof status.mihomo_healthy === 'boolean')
+                ? (status.mihomo_api_healthy === true || status.mihomo_healthy === true)
+                : previous.mihomoApiHealthy === true,
+              mihomoVersion: normalizeMihomoVersion(status.mihomo_version || previous.mihomoVersion),
+              // Heartbeats carry the Agent's cached telemetry snapshot, but do not
+              // have the server receive timestamp required to establish freshness.
+              // Only agent.telemetry.updated may advance these displayed metrics.
+              runtimeReported: true,
+              lastError: typeof status.last_error === 'string' ? status.last_error : String(previous.lastError || ''),
+              runtimeMessage: (typeof status.mihomo_process_running === 'boolean' && status.mihomo_process_running === false)
+                ? String(status.last_error || 'Agent 已明确报告 Mihomo 进程未运行')
+                : ((typeof status.mihomo_api_healthy === 'boolean' || typeof status.mihomo_healthy === 'boolean')
+                  ? ((status.mihomo_api_healthy === true || status.mihomo_healthy === true) ? '' : String(status.last_error || 'Mihomo API 健康检查未通过'))
+                  : String(status.last_error || previous.lastError || '')),
+              updated_at: formatAgentTimestamp(receivedAt)
+            };
+            agentEntries.value.splice(agentIndex, 1, updated);
+          }
+        } else if (message.type === 'agent.telemetry.updated' && message.machine_code) {
+          const code = String(message.machine_code);
+          const status = message.status && typeof message.status === 'object' ? message.status : {};
+          const receivedAt = Number(message.received_at_ms);
+          // The server receive timestamp is part of the telemetry event contract.
+          // Do not substitute the browser clock: that can disguise malformed
+          // events and poison per-Agent ordering when the clocks differ.
+          if (!Number.isFinite(receivedAt) || receivedAt <= 0) return;
+          const eventSeq = Number(message.event_seq);
+          if (!Number.isSafeInteger(eventSeq) || eventSeq <= 0) return;
+          const lastEventSeq = telemetryLastSeq.get(code) || 0;
+          if (eventSeq <= lastEventSeq) return;
+          // Advance the ordering watermark before render throttling. A newer
+          // event may be intentionally skipped for UI performance; older events
+          // arriving later must still be rejected rather than rolling metrics back.
+          telemetryLastSeq.set(code, eventSeq);
+          // Throttle rendering with the browser's local clock, independent of
+          // server wall-clock corrections.
+          const renderedAt = Date.now();
+          if (renderedAt - (telemetryLastRenderAt.get(code) || 0) < 450) return;
+          telemetryLastReceivedAt.set(code, receivedAt);
+          telemetryLastRenderAt.set(code, renderedAt);
+          const remoteNodes = Array.isArray(overview.value.remote_nodes) ? overview.value.remote_nodes : [];
+          const remoteIndex = findOverviewRemoteNodeIndex(remoteNodes, code);
+          const index = findAgentEntryIndex(code);
+          // Normalize once and reuse the same timestamp/metrics for both views.
+          const telemetryFields = normalizeTelemetryFields(status, receivedAt);
+          const telemetryUpdatedAt = formatAgentTimestamp(Math.floor(receivedAt / 1000));
+          if (remoteIndex >= 0 || index >= 0) {
+            // Invalidate any in-flight Agent list snapshot even when this
+            // telemetry event only updates agentEntries (not overview).
+            agentStatusRevision++;
+          }
+          if (remoteIndex >= 0) {
+            const previousNode = remoteNodes[remoteIndex];
+            const updatedRemoteNodes = remoteNodes.slice();
+            updatedRemoteNodes.splice(remoteIndex, 1, {
+              ...previousNode,
+              // Telemetry refreshes the displayed last-report time, but never
+              // changes Agent liveness or the authenticated heartbeat timestamp.
+              ...telemetryFields,
+              telemetryUpdatedAtLabel: telemetryUpdatedAt
+            });
+            overview.value = { ...overview.value, remote_nodes: updatedRemoteNodes };
+          } else if (!overviewResyncRequested) {
+            // A telemetry frame can race the first overview snapshot after reconnect.
+            // Coalesce unknown-node resyncs instead of issuing a request every 450ms.
+            overviewResyncRequested = true;
+            loadOverview().finally(() => { overviewResyncRequested = false; });
+          }
+          if (index >= 0) {
+            const previous = agentEntries.value[index];
+            agentEntries.value.splice(index, 1, {
+              ...previous,
+              ...telemetryFields,
+              telemetryUpdatedAtLabel: telemetryUpdatedAt
+            });
+          }
+        } else if ((message.type === 'agent.command.updated' || message.type === 'agent.command.queued') && message.machine_code) {
+          const code = String(message.machine_code);
+          // Command events also mutate fields returned by agents.list.get.
+          // Invalidate snapshots already in flight so they cannot erase a
+          // newer queued/success/failed result from the live event stream.
+          agentStatusRevision++;
+          const index = findAgentEntryIndex(code);
+          const queued = message.type === 'agent.command.queued';
+          const commandID = String(message.command_id || '');
+          const eventAtMs = Number(message.at_ms) || (Number(message.at) > 0 ? Number(message.at) * 1000 : Date.now());
+          const eventCommandStatus = queued ? 'queued' : String(message.status || 'unknown');
+          appendAgentCommandHistory(code, queued, commandID, String(message.command_type || ''), eventCommandStatus,
+            queued ? '等待设备执行' : String(message.message || eventCommandStatus), eventAtMs);
+          if (index >= 0) {
+            const previous = agentEntries.value[index];
+            const previousAtMs = Number(previous.lastCommandAtMs)
+              || (Number(previous.lastCommandAt) > 0 ? Number(previous.lastCommandAt) * 1000 : 0);
+            // Command events may be delayed or reordered. Keep the newest
+            // server event, and never let a duplicate queued event downgrade
+            // the terminal result for the same command ID.
+            if (eventAtMs < previousAtMs ||
+                (queued && commandID && commandID === String(previous.lastCommandId || '')
+                  && previous.lastCommandStatus && previous.lastCommandStatus !== 'queued')) return;
+            const pending = previous.pendingCommand && typeof previous.pendingCommand === 'object'
+              ? previous.pendingCommand : null;
+            const pendingID = String(pending && pending.id || '');
+            const matchesPending = Boolean(pending && (!commandID || !pendingID || pendingID === commandID));
+            const commandType = String(message.command_type || (pending && pending.type) || '');
+            const commandStatus = queued ? 'queued' : String(message.status || 'unknown');
+            const pendingCommand = queued
+              ? { ...(pending || {}), id: commandID || pendingID, type: commandType || (pending && pending.type) || '', ...(typeof message.enabled === 'boolean' ? { enabled: message.enabled } : {}), ...(typeof message.version === 'string' && message.version.trim() ? { version: message.version.trim() } : {}) }
+              : (matchesPending ? null : pending);
+            const commandResult = queued ? previous.commandResult : (matchesPending ? {
+              type: commandType,
+              status: commandStatus,
+              message: String(message.message || ''),
+              commandId: commandID,
+              updated_at: Math.floor(eventAtMs / 1000)
+            } : previous.commandResult);
+            agentEntries.value.splice(index, 1, {
+              ...previous,
+              pendingCommand,
+              commandResult,
+              lastCommandId: commandID || previous.lastCommandId || '',
+              lastCommandStatus: commandStatus,
+              lastCommandMessage: queued ? ('命令已排队' + (message.version ? '：' + message.version : '')) : String(message.message || ''),
+              lastCommandAt: Math.floor(eventAtMs / 1000),
+              lastCommandAtMs: eventAtMs
+            });
+          }
+        }
+    };
+    const onClose = () => {
+      browserWSRPC.rejectAll('实时通道已断开，操作结果未确认；请刷新状态后再决定是否重试');
+    };
+
     const connectBrowserEvents = async () => {
-      if (!token.value || browserEventsSocket || browserEventsStopped || browserEventsConnecting) return;
-      browserEventsConnecting = true;
-      const generation = ++browserEventsGeneration;
-      realtimeStatus.value = 'connecting';
+      browserWSTransport.resume();
+      const generation = browserWSTransport.beginAttempt();
+      if (generation === null) return;
       try {
-        const ticketController = new AbortController();
-        browserEventsTicketController = ticketController;
-        const ticketTimeout = setTimeout(() => ticketController.abort(), 10000);
+        const ticket = browserWSTransport.beginTicket(generation);
         let res;
         try {
-          res = await api('/api/v1/events/ticket', { method: 'POST', signal: ticketController.signal });
+          res = await api('/api/v1/events/ticket', { method: 'POST', signal: ticket.signal });
         } finally {
-          clearTimeout(ticketTimeout);
-          if (browserEventsTicketController === ticketController) browserEventsTicketController = null;
+          browserWSTransport.finishTicket(ticket);
         }
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.ticket) throw new Error(data.error || '获取实时通道授权失败');
-        if (generation !== browserEventsGeneration || browserEventsStopped || !token.value) return;
-        browserEventsConnecting = false;
+        if (!browserWSTransport.isCurrent(generation)) return;
         const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const socket = new WebSocket(scheme + '//' + window.location.host + '/api/v1/events/ws?ticket=' + encodeURIComponent(data.ticket));
-        browserEventsSocket = socket;
-        browserEventsConnectTimer = setTimeout(() => {
-          browserEventsConnectTimer = null;
-          if (generation === browserEventsGeneration && browserEventsSocket === socket && socket.readyState === WebSocket.CONNECTING) {
-            try { socket.close(); } catch (_) {}
-          }
-        }, 10000);
-        socket.onopen = () => {
-          if (generation !== browserEventsGeneration || browserEventsStopped || !token.value || browserEventsSocket !== socket) {
-            try { socket.close(); } catch (_) {}
-            return;
-          }
-          if (browserEventsConnectTimer !== null) clearTimeout(browserEventsConnectTimer);
-          browserEventsConnectTimer = null;
-          realtimeStatus.value = 'connected';
-          if (browserEventsStableTimer !== null) clearTimeout(browserEventsStableTimer);
-          browserEventsStableTimer = setTimeout(() => {
-            browserEventsStableTimer = null;
-            browserEventsRetryAttempt = 0;
-          }, 30000);
-          if (browserEventsRetryTimer !== null) clearTimeout(browserEventsRetryTimer);
-          browserEventsRetryTimer = null;
-          // A reconnect establishes a new event-stream epoch. Drop per-Agent
-          // server timestamp watermarks so a server clock correction/restart
-          // cannot make every new telemetry sample look older than the old socket.
-          telemetryLastReceivedAt.clear();
-          telemetryLastSeq.clear();
-          telemetryLastRenderAt.clear();
-          // Resync only the data required by the active page. Loading the full
-          // Agent inventory on the dashboard duplicates a large settings/config
-          // read and delays useful first-screen work on every reconnect.
-          if (page.value === 'dashboard') loadOverview();
-          if (page.value === 'proxies') { loadProxies(); loadAgentsData(); }
-          if (page.value === 'instances') {
-            loadAgentsData();
-            loadProxies();
-            if (selectedAgentCode.value) loadAgentSourceRouting(selectedAgentCode.value);
-          }
-          if (page.value === 'config') loadAgentsData();
-          if (page.value === 'templates') loadMihomoTemplate();
-          if (page.value === 'system') { loadSystemLogs(); loadDnsSettings(); }
-        };
-        socket.onmessage = (event) => {
-          if (generation !== browserEventsGeneration || browserEventsStopped || !token.value || browserEventsSocket !== socket) return;
-          // Resolve browser-originated control requests on the same primary WebSocket.
-          let envelope;
-          try { envelope = JSON.parse(event.data); } catch (_) { return; }
-          if (envelope.type === 'request.result' && envelope.request_id) {
-            browserWSRPC.resolve(envelope);
-            return;
-          }
-          // The envelope is the event message too; reuse the parsed object.
-          // Parsing the same WebSocket payload twice adds avoidable work on
-          // high-frequency Agent status/telemetry streams.
-          const message = envelope;
-          if (message.type === 'agent.binding.revoked' && message.machine_code) {
-            const revokedCode = String(message.machine_code);
-            appendAgentSessionHistory(revokedCode, '授权已撤销', '服务器已撤销该设备的授权。');
-            if (selectedAgentCode.value === revokedCode) selectedAgentCode.value = '';
-            // Invalidate snapshots already in flight: an older agents.list.get
-            // response must never resurrect a binding removed by this event.
-            agentBindingRevision++;
-            telemetryLastRenderAt.delete(revokedCode);
-            telemetryLastReceivedAt.delete(revokedCode);
-            telemetryLastSeq.delete(revokedCode);
-            invalidateAgentConfigDetail(revokedCode);
-            agentEntries.value = agentEntries.value.filter(item => item.code !== revokedCode);
-            loadAgentsData();
-            return;
-          }
-          if (message.type === 'agent.binding.updated') {
-            invalidateAgentConfigDetail(message.machine_code);
-            appendAgentSessionHistory(message.machine_code, '授权信息已更新', '服务器收到设备绑定或重新绑定事件。');
-            // A registration/rebind event must invalidate older list snapshots
-            // just like revocation; otherwise the newly authorized node can
-            // remain absent until another manual refresh or reconnect.
-            agentBindingRevision++;
-            loadAgentsData();
-            return;
-          }
-          if (message.type === 'agent.status.updated' && message.machine_code) {
-            const code = String(message.machine_code);
-            const status = message.status && typeof message.status === 'object' ? message.status : {};
-            syncServerClock(message.server_time);
-            const receivedAt = Number(message.last_seen) || Math.floor(serverNowSeconds());
-            // Resolve each collection index once and reuse it for both ordering
-            // checks and state mutation; high-frequency heartbeats must not rescan
-            // the same Agent and overview arrays in downstream helpers.
-            const agentIndex = findAgentEntryIndex(code);
-            const overviewNodes = Array.isArray(overview.value.remote_nodes) ? overview.value.remote_nodes : [];
-            const overviewIndex = findOverviewRemoteNodeIndex(overviewNodes, code);
-            const currentEntry = agentIndex >= 0 ? agentEntries.value[agentIndex] : null;
-            const currentOverviewNode = overviewIndex >= 0 ? overviewNodes[overviewIndex] : null;
-            const latestKnownHeartbeat = Math.max(
-              Number(currentEntry && currentEntry.last_seen) || 0,
-              Number(currentOverviewNode && currentOverviewNode.last_seen) || 0
-            );
-            // WebSocket delivery can be delayed or reordered. Never let an older
-            // authenticated heartbeat move this Agent's liveness backwards.
-            if (receivedAt < latestKnownHeartbeat) return;
-            if (currentEntry && !currentEntry.online) appendAgentSessionHistory(code, '连接状态已恢复', '设备已重新连接服务器。', receivedAt * 1000);
-            agentStatusRevision++;
-            // Live telemetry is authoritative per Agent; dashboard totals are
-            // derived from all remote_nodes rather than whichever Agent reported last.
-            updateDashboardAgentStatus(code, status, receivedAt, overviewIndex);
-            if (agentIndex >= 0) {
-              const previous = agentEntries.value[agentIndex];
-              const updated = {
-                ...previous,
-                // An authenticated, persisted Agent heartbeat can only arrive
-                // after successful dedicated-token registration.
-                authorized: true,
-                tokenConfigured: true,
-                online: true,
-                last_seen: receivedAt,
-                hostname: String(status.hostname || previous.hostname || ''),
-                os: String(status.os || previous.os || ''),
-                arch: String(status.arch || previous.arch || ''),
-                runtimePlatformReported: typeof status.runtime_platform === 'string' && status.runtime_platform.trim() !== '',
-                runtimePlatform: String(status.runtime_platform || previous.runtimePlatform || ''),
-                tunSupportedReported: typeof status.tun_supported === 'boolean',
-                tunSupported: typeof status.tun_supported === 'boolean' ? status.tun_supported : previous.tunSupported,
-                mihomoProcessReported: typeof status.mihomo_process_running === 'boolean' ? true : previous.mihomoProcessReported === true,
-                mihomoRunning: typeof status.mihomo_process_running === 'boolean' ? status.mihomo_process_running : previous.mihomoRunning === true,
-                mihomoApiReported: (typeof status.mihomo_api_healthy === 'boolean' || typeof status.mihomo_healthy === 'boolean') ? true : previous.mihomoApiReported === true,
-                mihomoApiHealthy: (typeof status.mihomo_api_healthy === 'boolean' || typeof status.mihomo_healthy === 'boolean')
-                  ? (status.mihomo_api_healthy === true || status.mihomo_healthy === true)
-                  : previous.mihomoApiHealthy === true,
-                mihomoVersion: normalizeMihomoVersion(status.mihomo_version || previous.mihomoVersion),
-                // Heartbeats carry the Agent's cached telemetry snapshot, but do not
-                // have the server receive timestamp required to establish freshness.
-                // Only agent.telemetry.updated may advance these displayed metrics.
-                runtimeReported: true,
-                lastError: typeof status.last_error === 'string' ? status.last_error : String(previous.lastError || ''),
-                runtimeMessage: (typeof status.mihomo_process_running === 'boolean' && status.mihomo_process_running === false)
-                  ? String(status.last_error || 'Agent 已明确报告 Mihomo 进程未运行')
-                  : ((typeof status.mihomo_api_healthy === 'boolean' || typeof status.mihomo_healthy === 'boolean')
-                    ? ((status.mihomo_api_healthy === true || status.mihomo_healthy === true) ? '' : String(status.last_error || 'Mihomo API 健康检查未通过'))
-                    : String(status.last_error || previous.lastError || '')),
-                updated_at: formatAgentTimestamp(receivedAt)
-              };
-              agentEntries.value.splice(agentIndex, 1, updated);
-            }
-          } else if (message.type === 'agent.telemetry.updated' && message.machine_code) {
-            const code = String(message.machine_code);
-            const status = message.status && typeof message.status === 'object' ? message.status : {};
-            const receivedAt = Number(message.received_at_ms);
-            // The server receive timestamp is part of the telemetry event contract.
-            // Do not substitute the browser clock: that can disguise malformed
-            // events and poison per-Agent ordering when the clocks differ.
-            if (!Number.isFinite(receivedAt) || receivedAt <= 0) return;
-            const eventSeq = Number(message.event_seq);
-            if (!Number.isSafeInteger(eventSeq) || eventSeq <= 0) return;
-            const lastEventSeq = telemetryLastSeq.get(code) || 0;
-            if (eventSeq <= lastEventSeq) return;
-            // Advance the ordering watermark before render throttling. A newer
-            // event may be intentionally skipped for UI performance; older events
-            // arriving later must still be rejected rather than rolling metrics back.
-            telemetryLastSeq.set(code, eventSeq);
-            // Throttle rendering with the browser's local clock, independent of
-            // server wall-clock corrections.
-            const renderedAt = Date.now();
-            if (renderedAt - (telemetryLastRenderAt.get(code) || 0) < 450) return;
-            telemetryLastReceivedAt.set(code, receivedAt);
-            telemetryLastRenderAt.set(code, renderedAt);
-            const remoteNodes = Array.isArray(overview.value.remote_nodes) ? overview.value.remote_nodes : [];
-            const remoteIndex = findOverviewRemoteNodeIndex(remoteNodes, code);
-            const index = findAgentEntryIndex(code);
-            // Normalize once and reuse the same timestamp/metrics for both views.
-            const telemetryFields = normalizeTelemetryFields(status, receivedAt);
-            const telemetryUpdatedAt = formatAgentTimestamp(Math.floor(receivedAt / 1000));
-            if (remoteIndex >= 0 || index >= 0) {
-              // Invalidate any in-flight Agent list snapshot even when this
-              // telemetry event only updates agentEntries (not overview).
-              agentStatusRevision++;
-            }
-            if (remoteIndex >= 0) {
-              const previousNode = remoteNodes[remoteIndex];
-              const updatedRemoteNodes = remoteNodes.slice();
-              updatedRemoteNodes.splice(remoteIndex, 1, {
-                ...previousNode,
-                // Telemetry refreshes the displayed last-report time, but never
-                // changes Agent liveness or the authenticated heartbeat timestamp.
-                ...telemetryFields,
-                telemetryUpdatedAtLabel: telemetryUpdatedAt
-              });
-              overview.value = { ...overview.value, remote_nodes: updatedRemoteNodes };
-            } else if (!overviewResyncRequested) {
-              // A telemetry frame can race the first overview snapshot after reconnect.
-              // Coalesce unknown-node resyncs instead of issuing a request every 450ms.
-              overviewResyncRequested = true;
-              loadOverview().finally(() => { overviewResyncRequested = false; });
-            }
-            if (index >= 0) {
-              const previous = agentEntries.value[index];
-              agentEntries.value.splice(index, 1, {
-                ...previous,
-                ...telemetryFields,
-                telemetryUpdatedAtLabel: telemetryUpdatedAt
-              });
-            }
-          } else if ((message.type === 'agent.command.updated' || message.type === 'agent.command.queued') && message.machine_code) {
-            const code = String(message.machine_code);
-            // Command events also mutate fields returned by agents.list.get.
-            // Invalidate snapshots already in flight so they cannot erase a
-            // newer queued/success/failed result from the live event stream.
-            agentStatusRevision++;
-            const index = findAgentEntryIndex(code);
-            const queued = message.type === 'agent.command.queued';
-            const commandID = String(message.command_id || '');
-            const eventAtMs = Number(message.at_ms) || (Number(message.at) > 0 ? Number(message.at) * 1000 : Date.now());
-            const eventCommandStatus = queued ? 'queued' : String(message.status || 'unknown');
-            appendAgentCommandHistory(code, queued, commandID, String(message.command_type || ''), eventCommandStatus,
-              queued ? '等待设备执行' : String(message.message || eventCommandStatus), eventAtMs);
-            if (index >= 0) {
-              const previous = agentEntries.value[index];
-              const previousAtMs = Number(previous.lastCommandAtMs)
-                || (Number(previous.lastCommandAt) > 0 ? Number(previous.lastCommandAt) * 1000 : 0);
-              // Command events may be delayed or reordered. Keep the newest
-              // server event, and never let a duplicate queued event downgrade
-              // the terminal result for the same command ID.
-              if (eventAtMs < previousAtMs ||
-                  (queued && commandID && commandID === String(previous.lastCommandId || '')
-                    && previous.lastCommandStatus && previous.lastCommandStatus !== 'queued')) return;
-              const pending = previous.pendingCommand && typeof previous.pendingCommand === 'object'
-                ? previous.pendingCommand : null;
-              const pendingID = String(pending && pending.id || '');
-              const matchesPending = Boolean(pending && (!commandID || !pendingID || pendingID === commandID));
-              const commandType = String(message.command_type || (pending && pending.type) || '');
-              const commandStatus = queued ? 'queued' : String(message.status || 'unknown');
-              const pendingCommand = queued
-                ? { ...(pending || {}), id: commandID || pendingID, type: commandType || (pending && pending.type) || '', ...(typeof message.enabled === 'boolean' ? { enabled: message.enabled } : {}), ...(typeof message.version === 'string' && message.version.trim() ? { version: message.version.trim() } : {}) }
-                : (matchesPending ? null : pending);
-              const commandResult = queued ? previous.commandResult : (matchesPending ? {
-                type: commandType,
-                status: commandStatus,
-                message: String(message.message || ''),
-                commandId: commandID,
-                updated_at: Math.floor(eventAtMs / 1000)
-              } : previous.commandResult);
-              agentEntries.value.splice(index, 1, {
-                ...previous,
-                pendingCommand,
-                commandResult,
-                lastCommandId: commandID || previous.lastCommandId || '',
-                lastCommandStatus: commandStatus,
-                lastCommandMessage: queued ? ('命令已排队' + (message.version ? '：' + message.version : '')) : String(message.message || ''),
-                lastCommandAt: Math.floor(eventAtMs / 1000),
-                lastCommandAtMs: eventAtMs
-              });
-            }
-          }
-        };
-        socket.onerror = () => { try { socket.close(); } catch (_) {} };
-        socket.onclose = () => {
-          if (generation !== browserEventsGeneration) return;
-          if (browserEventsConnectTimer !== null) clearTimeout(browserEventsConnectTimer);
-          browserEventsConnectTimer = null;
-          const wasCurrentSocket = browserEventsSocket === socket;
-          if (wasCurrentSocket) {
-            browserEventsSocket = null;
-            // Fail pending requests immediately instead of making each caller wait
-            // for its 15-second timeout. The server may have completed a write
-            // before the reply was lost, so callers must treat the outcome as unknown.
-            browserWSRPC.rejectAll('实时通道已断开，操作结果未确认；请刷新状态后再决定是否重试');
-          }
-          if (!wasCurrentSocket || browserEventsStopped || !token.value) return;
-          if (browserEventsStableTimer !== null) clearTimeout(browserEventsStableTimer);
-          browserEventsStableTimer = null;
-          realtimeStatus.value = 'reconnecting';
-          scheduleBrowserEventsReconnect();
-        };
+        browserWSTransport.attachSocket(generation, socket, {
+          open: onOpen,
+          message: onMessage,
+          close: onClose
+        });
       } catch (e) {
-        if (generation !== browserEventsGeneration) return;
-        browserEventsConnecting = false;
-        if (browserEventsStopped || !token.value) {
-          realtimeStatus.value = 'disconnected';
-          return;
-        }
-        realtimeStatus.value = 'reconnecting';
-        if (!browserEventsStopped && token.value) {
-          scheduleBrowserEventsReconnect();
-        }
+        if (!browserWSTransport.isCurrent(generation)) return;
+        browserWSTransport.fail(generation);
       }
     };
+
 
     const logout = () => {
       stopBrowserEvents();
@@ -1181,7 +1104,7 @@ createApp({
             loginPass.value = '';
             showMsg('首次登录需要先修改管理员密码', 'warning');
           } else {
-            loginPass.value = ''; browserEventsStopped = false; switchPage('dashboard'); startStaleStatusTimer(); connectBrowserEvents();
+            loginPass.value = ''; switchPage('dashboard'); startStaleStatusTimer(); connectBrowserEvents();
           }
         } else { showMsg(data.error || data.message || '账号或密码错误', 'error'); }
       } catch (e) { showMsg('网络错误', 'error'); }
