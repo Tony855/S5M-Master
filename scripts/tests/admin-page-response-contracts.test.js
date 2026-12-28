@@ -18,6 +18,10 @@ const appCss = fs.readFileSync('server/web/app.css', 'utf8');
 const router = fs.readFileSync('server/internal/app/router.go', 'utf8');
 const browserWS = fs.readFileSync('server/internal/app/agent_websocket.go', 'utf8');
 
+const selfClosingVueComponents = html.match(/<(?:el-[a-z][\\w-]*|component|[A-Z][\\w-]*)\\b[^>]*\\/>/g) || [];
+assert.deepEqual(selfClosingVueComponents, [],
+  'in-DOM Vue templates must explicitly close custom components; the browser HTML parser ignores self-closing syntax on non-void tags');
+
 const browserSocketHandler = realtimeModuleSource.match(/const onMessage = \(event\) => \{[\s\S]*?\n    \};/);
 assert.ok(browserSocketHandler, 'browser WebSocket business message handler must exist');
 assert.match(browserSocketHandler[0], /const message = envelope;/,
