@@ -1754,3 +1754,5 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 增加静态主题 token 契约，并扩展 Chromium 验收：在每个视口与主题组合的系统概览页，读取实际 CSS 变量并计算 `--theme-sub` 对 `--theme-surface` 和 `--theme-muted` 的对比度，要求均不低于 4.5:1。测试提交：`c958a0201388c0849ed13f96d46f5f008daadfb9`、`a1aa3dd48c837deee3b667a04646137d18f55271`。
 - 当前修复尚需以本批最终台帐 HEAD 完整执行 PR CI；上一批 `3eade4d` 的 8/8 通过不构成本批验证。
 - 后端性能方向继续保留：Agent 列表接口当前实现包含 settings、registered identity、node YAML 三次顺序查询，并对响应节点逐一解析状态 JSON、计算配置 SHA-256；是否构成生产瓶颈还需真实 PostgreSQL 指标和端到端测量。不能仅凭测试库 benchmark 推断线上延迟。本轮未改变接口返回契约或查询策略。
+
+- 批次 34 测试实现复核时发现：CSS 自定义属性读取到的是十六进制文本，不能直接按 RGB 数字解析。已修正 Chromium 对比度探针：先将 token 值应用到临时元素，再读取浏览器归一化后的 computed `rgb(...)`，再计算 WCAG 对比度。前一轮启动的 CI 因该测试修正提交而被取消/重跑；不得将其视为失败或通过，必须以新 HEAD 重验。修正提交：`05f9c35594e3d2bf97126ee3c957842bbc1ae04d`。
