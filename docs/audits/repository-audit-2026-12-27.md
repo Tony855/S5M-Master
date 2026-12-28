@@ -1875,3 +1875,6 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 回滚补偿 SQL 每一步失败、维护账号权限不足、连接排空超时和 Catalog 查询异常的故障注入矩阵仍未关闭；需继续按 fail-closed、journal 保留、重试幂等与不丢失原库数据逐项补齐。
 - 管理后台真实慢加载测量仍未执行：当前 Admin Browser artifact 是本地静态 UI + mock API/WS，只能作为前端布局/交互基线。真实登录 Staging 的 Navigation/Network waterfall、API payload/latency、WebSocket 心跳与慢 RPC、PostgreSQL SQL/连接池等待、Nginx upstream timing 尚需可访问的 Staging 地址与测试账号/授权；在获得这些条件前不据此修改性能代码，也不宣称生产性能验收完成。
 - PR #691 继续 Draft/open，不合并、不部署、不发布。
+
+
+- 批次 38 后续补充：在 postgres_restore_journal_test.go 增加 rollbackPostgresRestore 的逐补偿步骤故障注入单元矩阵，分别令原库重命名、重新启用原库、候选库重命名步骤失败，验证后续补偿仍按顺序尝试、错误被聚合且不会提前重开运行时 Store；另覆盖补偿全部成功但 Store reopen 失败时错误仍向上传播。此为恢复编排函数级故障注入，不替代真实 PostgreSQL 权限不足、SQL 执行失败和 Catalog 查询失败的集成测试；这些仍列为未完成。
