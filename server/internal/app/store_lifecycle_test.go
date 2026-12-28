@@ -175,10 +175,12 @@ func TestBrowserWebSocketDoesNotHoldStoreLeaseForConnectionLifetime(t *testing.T
 	}
 
 	storeLockAcquired := make(chan struct{})
+	storeLockReleased := make(chan struct{})
 	go func() {
 		app.storeAccessMu.Lock()
 		close(storeLockAcquired)
 		app.storeAccessMu.Unlock()
+		close(storeLockReleased)
 	}()
 	select {
 	case <-storeLockAcquired:
@@ -187,6 +189,7 @@ func TestBrowserWebSocketDoesNotHoldStoreLeaseForConnectionLifetime(t *testing.T
 		close(release)
 		t.Fatal("long-lived browser WebSocket retained the Store read lock")
 	}
+	<-storeLockReleased
 	close(release)
 	select {
 	case <-done:
