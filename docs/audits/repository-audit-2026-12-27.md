@@ -1923,3 +1923,13 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 仍待补充的 PostgreSQL 故障注入边界为：连接排空期间超时/中断、Catalog 查询与结果遍历阶段的权限/连接错误，以及恢复执行期间维护连接意外断开后的 journal 保留与再次启动恢复。新增测试前必须明确注入层和断言，避免用普通 SQL 权限测试替代网络故障。
 - 本轮只更新审计台帐，没有更改产品代码。台帐提交后会产生新的 dev HEAD；批次 39/本批所引用的 CI 成功只适用于 SHA `fb546c60e0c694f2f1fbd3463a25597d3d1792b5`，台帐提交产生新 SHA 后必须重新跑完整 PR CI。
 - PR #691 保持 Draft/open，未合并、未部署、未发布。
+
+
+### 批量整改批次 41（2026-12-28，PostgreSQL 恢复补偿错误不可丢弃）
+
+- 在继续复核 `reconcilePendingPostgresRestoreCatalog` 时发现：候选库提升后的回滚路径有三处 best-effort 补偿调用直接丢弃重新启用数据库连接的错误（保留库隔离失败、保留库活动连接复核失败、候选库重命名失败）。主错误虽然会保留 journal 并阻止启动，但管理员诊断信息会漏掉补偿失败；更重要的是，无法从错误结果确认原库/候选库连接状态是否已恢复。
+- 已新增 `reenablePostgresRestoreDatabases`，在每个失败分支按顺序尝试所有必要的重新启用操作，并通过 `errors.Join` 汇总主操作与补偿操作错误。未改变自动恢复策略：任何补偿未完成仍 fail-closed，journal 保留，不删除数据库，也不重开 Store。
+- 新增单元测试 `TestReenablePostgresRestoreDatabasesAttemptsAllAndAggregatesFailures`，验证多个连接恢复动作全部尝试、错误聚合包含每个失败数据库，且不把成功步骤误报为失败。
+- 代码提交：`d90cf2e8892227112b1b66a36fe9ed590848007b`；测试提交：`7146bcb73291b63c5be41074ec28f14be7aa4faa`。当前 dev HEAD 为 `7146bcb73291b63c5be41074ec28f14be7aa4faa`。本批改动尚未由该 HEAD 的 CI 验证；此前 `d2cbdea5012b1b236f9822026353d21a86ce784f` 的 8/8 成功不能替代新 HEAD 验证。
+- 本批仍未声称完成 PostgreSQL 维护连接网络中断、连接排空超时或 Catalog 查询/结果遍历异常注入；这些需要独立、可控的故障注入机制。真实 Staging 页面性能和公网反向代理 soak 仍为外部环境阻塞。
+- PR #691 保持 Draft/open，未合并、未部署、未发布。
