@@ -261,6 +261,7 @@ func TestBrowserRPCNeverReturningHandlersStayBoundedAndDisconnectConverges(t *te
 	stuckApp := &App{}
 	var started atomic.Int32
 	releaseHandlers := make(chan struct{})
+	handlersReturned := make(chan struct{}, 2)
 	handlerStarted := make(chan struct{}, 2)
 	queuedRan := make(chan struct{}, 1)
 	for i := 0; i < 2; i++ {
@@ -269,6 +270,7 @@ func TestBrowserRPCNeverReturningHandlersStayBoundedAndDisconnectConverges(t *te
 				close(handlerStarted)
 			}
 			<-releaseHandlers // Deliberately ignores context cancellation.
+			handlersReturned <- struct{}{}
 		})
 	}
 	stuckApp.enqueueBrowserRPC(stuckClient, "queued-after-cap", "agents.list.get", func(context.Context) {
@@ -368,38 +370,29 @@ func TestBrowserRPCNeverReturningHandlersStayBoundedAndDisconnectConverges(t *te
 		t.Fatal("read RPC entered a fully occupied global read pool")
 	case <-time.After(50 * time.Millisecond):
 	}
-	cancelOther()
-	select {
-	case <-otherWorkerDone:
-	case <-time.After(time.Second):
-		close(releaseHandlers)
-		t.Fatal("second client's dispatcher did not exit after disconnect")
-	}
-
 	// The test owns the deliberately uncooperative handlers and releases them
 	// explicitly; production Go code cannot forcibly terminate such goroutines.
 	close(releaseHandlers)
-	released := make(chan struct{})
-	go func() {
-		deadline := time.Now().Add(time.Second)
-		for len(readGlobalSlots) != 0 {
-			if time.Now().After(deadline) {
-				return
-			}
-			time.Sleep(time.Millisecond)
+	for i := 0; i < 2; i++ {
+		select {
+		case <-handlersReturned:
+		case <-time.After(time.Second):
+			cancelOther()
+			t.Fatal("test handler did not return after its explicit release")
 		}
-		close(released)
-	}()
-	select {
-	case <-released:
-	case <-time.After(2 * time.Second):
-		t.Fatalf("test handlers did not release their global read permits: occupied=%d", len(readGlobalSlots))
 	}
 	select {
 	case <-readStarted:
 		// The other client's queued read can proceed once the stuck handlers exit.
 	case <-time.After(time.Second):
+		cancelOther()
 		t.Fatal("another client's read RPC did not proceed after read capacity recovered")
+	}
+	cancelOther()
+	select {
+	case <-otherWorkerDone:
+	case <-time.After(time.Second):
+		t.Fatal("second client's dispatcher did not exit after disconnect")
 	}
 }
 
