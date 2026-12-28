@@ -170,6 +170,16 @@ function rpcData(type) {
             return;
           }
 
+          if (pathname === '/api/v1/nodes/proxy-modes' && method === 'GET') {
+            restSeen.add(pathname);
+            await route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ [fixtureMachineCode]: 'rule' })
+            });
+            return;
+          }
+
           if (pathname === '/api/v1/mihomo/templates' && method === 'GET') {
             restSeen.add(pathname);
             await route.fulfill({
