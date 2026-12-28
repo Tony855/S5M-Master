@@ -339,7 +339,7 @@ assert not attribute_parser.duplicates, (
 
 # Secondary text tokens must satisfy WCAG AA for normal-size text on both theme surface families.
 assert "--theme-sub:#657287" in theme_css
-assert "--theme-sub:#9aa9bd" in theme_css
+assert "--theme-sub:#c0ccdd" in theme_css
 assert "--theme-sub:#657168" in theme_css
 assert "--theme-sub:#587188" in theme_css
 

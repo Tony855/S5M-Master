@@ -736,3 +736,8 @@
 - admin-page-response-contracts.test.js 与 proxy-import-parser.test.js 的模块所有权断言已迁移至 admin-proxies.js；dashboard 页面/重连中的 loadProxies 调用仍留在 app.js。
 - server-ci 与 installer-validation 已纳入模块语法检查/代理管理测试；installer-validation paths 已纳入新模块和测试。
 - 本记录写入时 Node 执行与新 HEAD 完整 CI 尚待验证，不提前标记通过。
+
+
+### CI 修复记录 — 深色主题次级文字 token 合同同步（2026-12-28）
+- 最新 Installer Validation 在 admin-ui-style-contract.test.py 第 342 行失败：测试仍要求深色主题 --theme-sub:#9aa9bd，而 dev 当前 admin-theme.css 已使用 --theme-sub:#c0ccdd。
+- 已核对深色 surface #1b2535 上的 WCAG 对比度：旧值约 6.45:1，新值约 9.48:1；现有 CSS 的新值对比度更高。本修复只更新过期测试期望值，不回退 CSS、不降低可读性，也不改变主题视觉实现。
