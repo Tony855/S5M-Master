@@ -217,7 +217,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 	// its own Store lease below. Keep this short handshake lease until the new
 	// client is registered so restore cannot miss a connection racing startup.
 	a.storeAccessMu.RLock()
-	if a.storeRestoreInProgress.Load() {
+	if a.storeRestoreInProgress.Load() || a.webSocketsClosing.Load() {
 		a.storeAccessMu.RUnlock()
 		writeErr(w, http.StatusServiceUnavailable, "主控端正在切换 PostgreSQL 数据库，请稍后重试")
 		return
