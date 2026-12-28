@@ -64,6 +64,17 @@
       return counts;
     };
 
+    const createRevisionClock = () => {
+      let bindingRevision = 0;
+      let statusRevision = 0;
+      return Object.freeze({
+        getBindingRevision: () => bindingRevision,
+        getStatusRevision: () => statusRevision,
+        bumpBindingRevision: () => ++bindingRevision,
+        bumpStatusRevision: () => ++statusRevision
+      });
+    };
+
     const createSessionState = ({ ref, reactive }) => {
       const token = ref(safeStorage.get('s5m_next_token'));
       const loginUser = ref('admin');
@@ -198,6 +209,7 @@
 
     return Object.freeze({
       safeStorage,
+      createRevisionClock,
       createSessionState,
       createNavigation,
       createSessionActions,

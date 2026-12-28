@@ -10,8 +10,10 @@ const overview={value:{remote_nodes:[{machine_code:'node-A',online:true,last_see
 const selectedAgentCode={value:'node-A'},page={value:'instances'};
 const calls=[],history=[],invalidated=[],resolved=[],rejected=[],clock=[];
 let timerCallback=null,clearedTimer=null;
+let bindingRevision=0,statusRevision=0;
+const revisions={getBindingRevision:()=>bindingRevision,getStatusRevision:()=>statusRevision,bumpBindingRevision:()=>++bindingRevision,bumpStatusRevision:()=>++statusRevision};
 const realtime=sandbox.window.S5MAdminRealtime.createRealtime({
- browserWSRPC:{resolve:value=>resolved.push(value),rejectAll:value=>rejected.push(value)},consoleRef:{warn(){},error(){}},
+ browserWSRPC:{resolve:value=>resolved.push(value),rejectAll:value=>rejected.push(value)},revisions,consoleRef:{warn(){},error(){}},
  page,overview,agentEntries:entries,selectedAgentCode,
  findAgentEntryIndex:code=>entries.value.findIndex(item=>item.code===code),
  appendAgentSessionHistory:(...args)=>history.push(args),

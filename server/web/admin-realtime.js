@@ -1,7 +1,7 @@
 (function (root) {
   'use strict';
   const createRealtime = ({
-    browserWSRPC, sendBrowserWSControl, loadingOverview, overviewLoadError,
+    browserWSRPC, sendBrowserWSControl, loadingOverview, overviewLoadError, revisions,
     page, overview, agentEntries, selectedAgentCode,
     findAgentEntryIndex, appendAgentSessionHistory, appendAgentCommandHistory,
     invalidateAgentConfigDetail, loadAgentsData, loadProxies,
@@ -11,8 +11,6 @@
     withRemoteNodeCounts, expireStaleRemoteNodes, consoleRef = console,
     setIntervalRef = setInterval, clearIntervalRef = clearInterval
   }) => {
-    let agentBindingRevision = 0;
-    let agentStatusRevision = 0;
     let overviewReloadQueued = false;
     let staleStatusTimer = null;
     const telemetryLastRenderAt = new Map();
@@ -122,7 +120,7 @@
         }
         // A timeout mutation is newer than any list/overview request already in
         // flight. Invalidate both snapshots so they cannot resurrect stale online state.
-        if (statusChanged) agentStatusRevision++;
+        if (statusChanged) revisions.bumpStatusRevision();
       }, 5000);
     };
 
@@ -209,7 +207,7 @@
           if (selectedAgentCode.value === revokedCode) selectedAgentCode.value = '';
           // Invalidate snapshots already in flight: an older agents.list.get
           // response must never resurrect a binding removed by this event.
-          agentBindingRevision++;
+          revisions.bumpBindingRevision();
           telemetryLastRenderAt.delete(revokedCode);
           telemetryLastReceivedAt.delete(revokedCode);
           telemetryLastSeq.delete(revokedCode);
@@ -224,7 +222,7 @@
           // A registration/rebind event must invalidate older list snapshots
           // just like revocation; otherwise the newly authorized node can
           // remain absent until another manual refresh or reconnect.
-          agentBindingRevision++;
+          revisions.bumpBindingRevision();
           loadAgentsData();
           return;
         }
@@ -249,7 +247,7 @@
           // authenticated heartbeat move this Agent's liveness backwards.
           if (receivedAt < latestKnownHeartbeat) return;
           if (currentEntry && !currentEntry.online) appendAgentSessionHistory(code, '连接状态已恢复', '设备已重新连接服务器。', receivedAt * 1000);
-          agentStatusRevision++;
+          revisions.bumpStatusRevision();
           // Live telemetry is authoritative per Agent; dashboard totals are
           // derived from all remote_nodes rather than whichever Agent reported last.
           updateDashboardAgentStatus(code, status, receivedAt, overviewIndex);
@@ -322,7 +320,7 @@
           if (remoteIndex >= 0 || index >= 0) {
             // Invalidate any in-flight Agent list snapshot even when this
             // telemetry event only updates agentEntries (not overview).
-            agentStatusRevision++;
+            revisions.bumpStatusRevision();
           }
           if (remoteIndex >= 0) {
             const previousNode = remoteNodes[remoteIndex];
@@ -354,7 +352,7 @@
           // Command events also mutate fields returned by agents.list.get.
           // Invalidate snapshots already in flight so they cannot erase a
           // newer queued/success/failed result from the live event stream.
-          agentStatusRevision++;
+          revisions.bumpStatusRevision();
           const index = findAgentEntryIndex(code);
           const queued = message.type === 'agent.command.queued';
           const commandID = String(message.command_id || '');
@@ -412,8 +410,8 @@
     };
     return Object.freeze({
       loadOverview, onOpen, onMessage, onClose, startStaleStatusTimer, stopStaleStatusTimer,
-      getAgentBindingRevision: () => agentBindingRevision,
-      getAgentStatusRevision: () => agentStatusRevision
+      getAgentBindingRevision: revisions.getBindingRevision,
+      getAgentStatusRevision: revisions.getStatusRevision
     });
   };
   root.S5MAdminRealtime = Object.freeze({ createRealtime });

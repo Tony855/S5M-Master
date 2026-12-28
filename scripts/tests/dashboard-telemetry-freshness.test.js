@@ -261,11 +261,11 @@ assert.match(telemetryBranch[0], /const telemetryFields = normalizeTelemetryFiel
   'only timestamped telemetry events may update live Agent-list metrics');
 assert.equal(telemetryBranch[0].split('normalizeTelemetryFields(status, receivedAt)').length - 1, 1,
   'each telemetry event must normalize metrics only once for both views');
-assert.match(telemetryBranch[0], /if \(remoteIndex >= 0 \|\| index >= 0\)[\s\S]*agentStatusRevision\+\+/,
+assert.match(telemetryBranch[0], /if \(remoteIndex >= 0 \|\| index >= 0\)[\s\S]*revisions\.bumpStatusRevision\(\)/,
   'telemetry that updates only the Agent list must invalidate an in-flight list snapshot');
 const commandBranch = source.match(/else if \(\(message\.type === 'agent\.command\.updated'[\s\S]*?(?=\n    \};)/);
 assert.ok(commandBranch, 'command event handler must exist');
-assert.match(commandBranch[0], /agentStatusRevision\+\+/,
+assert.match(commandBranch[0], /revisions\.bumpStatusRevision\(\)/,
   'queued/completed command events must invalidate an in-flight Agent list snapshot');
 assert.equal(commandBranch[0].includes("const matchesPending = Boolean(pending && (!commandID || !pendingID || pendingID === commandID));"), true,
   'a terminal command event must match the exact pending command before clearing it');
@@ -316,7 +316,7 @@ assert.match(staleTimer[0], /let statusChanged = false;/,
   'stale timer tracks whether it mutates Agent status');
 assert.match(staleTimer[0], /if \(expiry\.changed\) \{[\s\S]*statusChanged = true;[\s\S]*agent_online: expiry\.online[\s\S]*mihomo_healthy: expiry\.mihomoHealthy/,
   'overview expiry must update status and aggregate counters from the same pass');
-assert.match(staleTimer[0], /if \(statusChanged\) agentStatusRevision\+\+/,
+assert.match(staleTimer[0], /if \(statusChanged\) revisions\.bumpStatusRevision\(\)/,
   'timeout mutations must invalidate in-flight Agent-list and overview snapshots');
 
 

@@ -157,6 +157,14 @@ for (const retiredRPC of [
   assert.ok(!source.includes("type: '" + retiredRPC + "'"),
     'template UI must not issue retired Browser WebSocket RPC ' + retiredRPC);
 }
+assert.match(adminCoreSource, /const createRevisionClock = \(\) => \{/,
+  'admin core must provide one shared monotonic revision clock for Agent and realtime coordination');
+assert.match(source, /const agentRevisions = adminCore\.createRevisionClock\(\)/,
+  'the composition root must instantiate one revision owner for Agent list fencing');
+assert.match(realtimeModuleSource, /revisions\.bumpBindingRevision\(\)[\s\S]*revisions\.bumpStatusRevision\(\)/,
+  'realtime events must advance the shared revision clock rather than own a parallel counter');
+assert.doesNotMatch(source, /getAgentBindingRevision: \(\) => adminRealtime/,
+  'Agent and realtime factories must not form a deferred construction cycle');
 assert.match(adminCoreSource, /const createSessionState = \(\{ ref, reactive \}\)/,
   'admin core must own the single persistent authentication state set');
 assert.match(source, /adminCore\.createSessionState\(/,

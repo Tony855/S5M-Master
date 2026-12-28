@@ -99,13 +99,14 @@ createApp({
       loadNodeConfig, saveNodeConfig, applyNodeConfig, retryNodeConfigSync
     } = adminNodeConfig;
 
+    const agentRevisions = adminCore.createRevisionClock();
     const adminAgents = adminAgentsFactory({
       ref, reactive, computed, watch, api,
       sendBrowserWSControl: payload => sendBrowserWSControl(payload),
       showMsg, ElementPlus, windowRef: window, adminAgentSnapshot: window.S5MAdminAgentSnapshot,
       page,
-      getAgentBindingRevision: () => adminRealtime.getAgentBindingRevision(),
-      getAgentStatusRevision: () => adminRealtime.getAgentStatusRevision(),
+      getAgentBindingRevision: agentRevisions.getBindingRevision,
+      getAgentStatusRevision: agentRevisions.getStatusRevision,
       syncServerClock: value => syncServerClock(value),
       serverNowSeconds: () => serverNowSeconds(),
       isAgentHeartbeatOnline: (lastSeen, now) => isAgentHeartbeatOnline(lastSeen, now),
@@ -281,7 +282,7 @@ createApp({
       if (value > 0) serverClockOffsetMs = value * 1000 - Date.now();
     };
     adminRealtime = window.S5MAdminRealtime.createRealtime({
-      browserWSRPC, sendBrowserWSControl: payload => sendBrowserWSControl(payload), loadingOverview, overviewLoadError,
+      browserWSRPC, sendBrowserWSControl: payload => sendBrowserWSControl(payload), loadingOverview, overviewLoadError, revisions: agentRevisions,
       page, overview, agentEntries, selectedAgentCode,
       findAgentEntryIndex, appendAgentSessionHistory, appendAgentCommandHistory,
       invalidateAgentConfigDetail, loadAgentsData, loadOverview, loadProxies,

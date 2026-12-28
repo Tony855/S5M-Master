@@ -910,3 +910,11 @@
 - 最终 CI 首轮暴露 admin-realtime.test.js 在 Node VM 中对 JSON.parse 产生的跨 Realm 对象使用 deepStrictEqual，导致原型不同而误报；这不是业务事件处理失败。
 - 将 request.result 测试改为逐字段断言 request_id/type/ok/data.accepted，仍验证 RPC 事件正确转交，不再依赖跨 Realm 对象原型相同。
 - 修正后需在新提交重新运行 server-ci、installer-validation 与 Chromium acceptance；其他 admin-core、node-config、Agent、templates、system 测试在同一轮 installer 日志中均已先行通过。
+
+
+#### 批次 91 架构收敛修正（消除 Agent/Realtime 工厂构造循环）
+- 复核依赖图后发现 Agent 工厂曾通过闭包读取尚待创建的 adminRealtime revision getter，而实时工厂又注入 Agent handlers；虽无脚本导入循环，但形成延迟构造依赖环，不符合台帐中的无循环要求。
+- 将 Agent binding/status revision 的唯一所有权收敛到 admin-core.createRevisionClock()；app 组合根创建单一 revision clock，并分别注入 Agent 模块 getter 与 realtime 模块 clock API。
+- realtime 模块只调用 bump/get，不再声明自己的 revision counters；Agent 模块不再引用 adminRealtime；实时模块与 Agent 模块的依赖方向因此成为 app composition root 的两条单向注入边。
+- 增加 revision clock 单调递增测试，并在 admin-page-response-contracts 中断言不存在 Agent -> adminRealtime 延迟构造引用。
+- 新增回归需随新 HEAD 重跑；不改变 revision fencing 的原有语义和计数时机。

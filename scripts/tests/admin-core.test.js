@@ -74,6 +74,15 @@ assert.equal(persistedSessionState.currentUser.value, 'persisted-operator');
 assert.equal(persistedSessionState.mustChangePassword.value, true);
 assert.equal(persistedSessionState.pwdDialog.value, true,
   'a persisted first-login password-change requirement must reopen the password dialog');
+const revisionClock = storageCore.createRevisionClock();
+assert.equal(revisionClock.getBindingRevision(), 0);
+assert.equal(revisionClock.getStatusRevision(), 0);
+assert.equal(revisionClock.bumpBindingRevision(), 1);
+assert.equal(revisionClock.bumpStatusRevision(), 1);
+assert.equal(revisionClock.bumpStatusRevision(), 2);
+assert.equal(revisionClock.getBindingRevision(), 1);
+assert.equal(revisionClock.getStatusRevision(), 2);
+
 const navigationWrites = [];
 const navigationWatchers = [];
 const navigation = storageCore.createNavigation({
