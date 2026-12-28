@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const source = fs.readFileSync('server/web/app.js', 'utf8');
 const websocketTransportSource = fs.readFileSync('server/web/admin-ws-transport.js', 'utf8');
 const adminCoreSource = fs.readFileSync('server/web/admin-core.js', 'utf8');
+const proxyModuleSource = fs.readFileSync('server/web/admin-proxies.js', 'utf8');
 const telemetrySource = fs.readFileSync('server/web/admin-telemetry.js', 'utf8');
 const html = fs.readFileSync('server/web/index.html', 'utf8');
 const css = fs.readFileSync('server/web/admin-theme.css', 'utf8');
@@ -238,7 +239,7 @@ assert.match(html, /v-if="isCompactViewport && overview\.remote_nodes && overvie
 
 assert.match(source, /const selectedProxyIdSet = computed\(\(\) => new Set\(selectedProxyIds\.value\.map\(Number\)\)\)/,
   'proxy selection lookups must use a Set rather than repeated linear includes scans');
-assert.match(source, /filteredProxies\.value\.every\(row => selectedProxyIdSet\.value\.has\(Number\(row\.id\)\)\)/,
+assert.match(proxyModuleSource, /filteredProxies\.value\.every\(row => selectedProxyIdSet\.value\.has\(Number\(row\.id\)\)\)/,
   'select-all state must use constant-time membership checks');
 assert.match(html, /selectedProxyIdSet\.has\(Number\(item\.id\)\)/,
   'mobile proxy cards must use constant-time selection membership checks');

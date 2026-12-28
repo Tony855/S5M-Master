@@ -726,3 +726,13 @@
 - 保留删除后端已提交但节点同步失败时的提示与重新加载行为；保留导入的 TypeError 未知结果提示和重复项去重语义。
 - 不把 Agent 代理模式或 N:M 授权数据模型迁移到此模块；不改变后端 API/WS 契约、页面文案、布局或导航。
 - PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 84 实施记录（代理管理域拆分）
+- 已新增 server/web/admin-proxies.js，使用 S5MAdminProxies.createProxies(deps) 工厂，集中代理列表、加载队列、分组筛选、编辑表单、桌面/移动选择、批量操作和导入 UI 状态/handler。
+- app.js 仅注入共享 api、WS RPC、消息提示、parseErr、Element Plus、window、Agent 列表与视口状态；保留导航/页面初始化/WS 重连调用点和跨页打开设备代理分组的协调函数。
+- index.html 已在 app.js 前加载 admin-proxies.js；原 admin-proxy-import.js parser 仍由模块复用，不重复实现 JSON 转换。
+- proxy-management-state.test.js 已改为直接加载模块 factory 并使用 deferred promises 测试刷新单飞/排队、无效响应保留旧快照、选中 ID 清理、分组回退、桌面/移动选择同步；保留 UI fail-closed 合同。
+- admin-page-response-contracts.test.js 与 proxy-import-parser.test.js 的模块所有权断言已迁移至 admin-proxies.js；dashboard 页面/重连中的 loadProxies 调用仍留在 app.js。
+- server-ci 与 installer-validation 已纳入模块语法检查/代理管理测试；installer-validation paths 已纳入新模块和测试。
+- 本记录写入时 Node 执行与新 HEAD 完整 CI 尚待验证，不提前标记通过。

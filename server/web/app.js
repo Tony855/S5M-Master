@@ -1,6 +1,7 @@
 const { createApp, ref, reactive, onMounted, onUnmounted, computed, watch, nextTick } = Vue;
 const adminCore = window.S5MAdminCore.createCore({ windowRef: window });
 const adminConfig = window.S5MAdminConfig.createConfig();
+const adminProxiesFactory = window.S5MAdminProxies.createProxies;
 
 createApp({
   setup() {
@@ -99,12 +100,7 @@ createApp({
     let overviewTimer = null;
     let overviewReloadQueued = false;
     let agentListReloadQueued = false;
-    let proxyReloadQueued = false;
     let overviewResyncRequested = false;
-    const proxies = ref([]);
-    const loadingProxies = ref(false);
-    const proxyLoadError = ref('');
-
     const newMachineCode = ref('');
     const generatedToken = ref('');
     const generating = ref(false);
@@ -371,9 +367,6 @@ createApp({
     let templateLoadPromise = null;
     let templateLoadQueued = false;
 
-    const proxyDialog = ref(false);
-    const proxyForm = reactive({ id: 0, name: '', type: 'socks5', server: '', port: 1080, machine_codes: [], enabled: true, username: '', password: '', extra_json: '{}' });
-    const savingProxy = ref(false);
     const machineProxyModes = reactive({});
     const savingMachineProxyMode = reactive({});
     const machineProxyModeLoadErrors = reactive({});
@@ -383,28 +376,6 @@ createApp({
     const machineProxyModesActiveCodes = new Set();
     const machineProxyModesQueuedCodes = new Set();
 
-    const showImport = ref(false);
-    const importTab = ref('text');
-    const importText = ref('');
-    const importing = ref(false);
-    const importMachineCodes = ref([]);
-    const selectedProxyIds = ref([]);
-    const selectedProxyIdSet = computed(() => new Set(selectedProxyIds.value.map(Number)));
-    const proxyTableRef = ref(null);
-    const allFilteredProxiesSelected = computed(() => filteredProxies.value.length > 0 && filteredProxies.value.every(row => selectedProxyIdSet.value.has(Number(row.id))));
-    const bulkMachineCodes = ref([]);
-    const bulkProxyBusy = ref(false);
-
-    // ======== 分组管理逻辑 ========
-    const activeGroup = ref('ALL');
-    
-    // Proxy authorization is sourced only from explicit N:M binding data.
-    const availableMachineCodes = computed(() => Array.from(new Set(
-      agentEntries.value.filter(agent => agent.authorized === true).map(agent => String(agent.code || '').trim()).filter(Boolean)
-    )).sort());
-    const proxyGroupCodes = computed(() => Array.from(new Set(
-      proxies.value.flatMap(proxy => Array.isArray(proxy.machine_codes) ? proxy.machine_codes : []).map(code => String(code || '').trim()).filter(Boolean)
-    )).sort());
     const agentEntryByCode = computed(() => {
       const map = {};
       agentEntries.value.forEach(item => { if (item && item.code) map[item.code] = item; });
@@ -420,35 +391,38 @@ createApp({
       if (!item) return '未找到已授权的节点实例';
       return (item.online ? '在线' : '离线') + (item.hostname ? ' · ' + item.hostname : '');
     };
-    // Build the reverse binding index once per proxy-list change. Instance cards
-    // call this accessor more than once per row, so scanning every proxy during
-    // each render would otherwise multiply work by instances × proxies.
-    const machineProxyCounts = computed(() => buildMachineProxyCounts(proxies.value));
-    const getMachineProxyCount = (code) => machineProxyCounts.value[String(code || '').trim()] || 0;
-    // Do not infer whether a dedicated YAML exists from the proxy count.
-    // The node-config GET endpoint may initialize a default YAML on first access.
     const nodeConfigState = () => '可在配置管理中查看/编辑';
-    const openProxiesForMachine = (code) => {
-      activeGroup.value = code;
-      switchPage('proxies');
-    };
     const openNodeConfigForMachine = (code) => {
       switchPage('config');
       selectedConfigNode.value = code;
     };
 
-    const filteredProxies = computed(() => {
-      if (activeGroup.value === 'ALL') return proxies.value;
-      if (activeGroup.value === 'UNBOUND') return proxies.value.filter(p => !(Array.isArray(p.machine_codes) && p.machine_codes.length));
-      return proxies.value.filter(p => (Array.isArray(p.machine_codes) ? p.machine_codes : []).some(code => String(code || '').trim() === String(activeGroup.value || '').trim()));
-    });
-
-    const getUnboundCount = () => proxies.value.filter(p => !(Array.isArray(p.machine_codes) && p.machine_codes.length)).length;
-    // =============================
 
     // Pure formatting and normalization helpers are owned by admin-core.js.
 
     const showMsg = (msg, type) => { ElementPlus.ElMessage({ message: msg, type: type || 'info', duration: 3000 }); };
+    const adminProxies = adminProxiesFactory({
+      ref, reactive, computed, watch, nextTick, api,
+      sendBrowserWSControl: payload => sendBrowserWSControl(payload),
+      showMsg, parseErr, ElementPlus, windowRef: window, agentEntries, isCompactViewport,
+      consoleRef: console
+    });
+    const {
+      proxies, loadingProxies, proxyLoadError, proxyDialog, proxyForm, savingProxy,
+      showImport, importTab, importText, importing, importMachineCodes,
+      selectedProxyIds, selectedProxyIdSet, proxyTableRef, allFilteredProxiesSelected,
+      bulkMachineCodes, bulkProxyBusy, activeGroup, availableMachineCodes, proxyGroupCodes,
+      filteredProxies, getUnboundCount, loadProxies, openCreateProxy, openEditProxy, saveProxy,
+      onProxySelectionChange, toggleSelectAllFilteredProxies, toggleMobileProxySelection,
+      bulkDeleteProxies, bulkBindProxies, deleteProxy, handleFileUpload, importProxies
+    } = adminProxies;
+    const machineProxyCounts = computed(() => buildMachineProxyCounts(proxies.value));
+    const getMachineProxyCount = code => machineProxyCounts.value[String(code || '').trim()] || 0;
+    const openProxiesForMachine = code => {
+      activeGroup.value = code;
+      switchPage('proxies');
+    };
+
 
     const loadAgentSourceRouting = async (code) => {
       const machineCode = String(code || '').trim();
@@ -1566,271 +1540,7 @@ createApp({
       }
     };
 
-    const loadProxies = async () => {
-      if (loadingProxies.value) {
-        proxyReloadQueued = true;
-        return;
-      }
-      loadingProxies.value = true;
-      proxyLoadError.value = '';
-      try {
-        const result = await sendBrowserWSControl({ type: 'proxies.list.get' });
-        if (!Array.isArray(result.data)) throw new Error('服务器返回的代理列表格式无效');
-        proxies.value = result.data;
-        const availableProxyIds = new Set(proxies.value.map(item => Number(item && item.id)).filter(id => Number.isInteger(id) && id > 0));
-        selectedProxyIds.value = selectedProxyIds.value.filter(id => availableProxyIds.has(Number(id)));
-        syncDesktopProxySelection();
-      } catch (e) {
-        proxyLoadError.value = e.message || '读取代理列表失败';
-        console.warn('读取代理列表失败', e);
-      } finally {
-        loadingProxies.value = false;
-        // 删除分组最后一个代理后回到“全部”；Agent 注册记录不会被删除。
-        if (activeGroup.value !== 'ALL' && activeGroup.value !== 'UNBOUND' &&
-            !proxies.value.some(p => (Array.isArray(p.machine_codes) ? p.machine_codes : []).includes(activeGroup.value))) activeGroup.value = 'ALL';
-        if (proxyReloadQueued) {
-          proxyReloadQueued = false;
-          Promise.resolve().then(() => loadProxies());
-        }
-      }
-    };
-
-    const openCreateProxy = () => {
-      Object.assign(proxyForm, { id: 0, name: '', type: 'socks5', server: '', port: 1080, machine_codes: [], enabled: true, username: '', password: '', extra_json: '{}' });
-      // 如果当前正在看某个机器的分组，默认绑定该机器
-      if (activeGroup.value !== 'ALL' && activeGroup.value !== 'UNBOUND') {
-        proxyForm.machine_codes = [activeGroup.value];
-      }
-      proxyDialog.value = true;
-    };
-
-    const openEditProxy = (row) => {
-      const extra = row.extra && typeof row.extra === 'object' && !Array.isArray(row.extra) ? row.extra : {};
-      Object.assign(proxyForm, {
-        id: row.id || 0, name: row.name || row.proxy_name || '',
-        type: row.type || row.proxy_type || 'socks5',
-        server: row.server || '', port: row.port || 1080, machine_codes: Array.isArray(row.machine_codes) ? row.machine_codes.slice() : [],
-        enabled: row.enabled === true || row.enabled === 1,
-        username: extra.username || '', password: extra.password || '',
-        extra_json: JSON.stringify(extra, null, 2)
-      });
-      proxyDialog.value = true;
-    };
-
-    const saveProxy = async () => {
-      if (!proxyForm.name || !proxyForm.server || !proxyForm.port) return showMsg('请填写名称/服务器/端口', 'warning');
-      savingProxy.value = true;
-      try {
-        const isEdit = proxyForm.id > 0;
-        const url = isEdit ? ('/api/v1/proxies/' + proxyForm.id) : '/api/v1/proxies';
-        let extra;
-        try {
-          extra = JSON.parse(proxyForm.extra_json || '{}');
-        } catch (_) {
-          showMsg('高级参数 JSON 格式无效，请检查后再保存', 'warning');
-          savingProxy.value = false;
-          return;
-        }
-        if (!extra || typeof extra !== 'object' || Array.isArray(extra)) {
-          showMsg('高级参数必须是 JSON 对象，例如 {"uuid":"..."}', 'warning');
-          savingProxy.value = false;
-          return;
-        }
-        // Non-empty credential fields override JSON; empty inputs never silently erase
-        // existing credentials while editing unrelated properties.
-        if (proxyForm.username) extra.username = proxyForm.username;
-        if (proxyForm.password) extra.password = proxyForm.password;
-
-        await sendBrowserWSControl({
-          type: 'proxy.save',
-          proxy_id: isEdit ? String(proxyForm.id) : '',
-          proxy: {
-            name: proxyForm.name, type: proxyForm.type, server: proxyForm.server, port: proxyForm.port,
-            agent_machine_codes: Array.isArray(proxyForm.machine_codes) ? proxyForm.machine_codes : [],
-            enabled: Boolean(proxyForm.enabled), extra: extra
-          }
-        });
-        proxyDialog.value = false;
-        await loadProxies();
-        showMsg('保存成功', 'success');
-      } catch (e) {
-        const message = e.message || '网络错误';
-        // Proxy persistence may succeed even when downstream node sync fails.
-        if (message.includes('同步失败') || message.includes('已保存') || message.includes('已更新')) {
-          proxyDialog.value = false;
-          await loadProxies();
-          showMsg('代理数据已保存，但节点策略复核检查失败：' + message + '。请打开对应节点配置，复核并显式保存后再 Apply。', 'warning');
-        } else {
-          showMsg(message, 'error');
-        }
-      }
-      savingProxy.value = false;
-    };
-
-    const visibleProxyIds = () => new Set(filteredProxies.value.map(row => Number(row.id)).filter(id => Number.isInteger(id) && id > 0));
-    const onProxySelectionChange = (rows) => {
-      const visibleIds = visibleProxyIds();
-      const next = new Set(selectedProxyIds.value.filter(id => !visibleIds.has(Number(id))));
-      (rows || []).forEach(row => {
-        const id = Number(row.id);
-        if (Number.isInteger(id) && id > 0) next.add(id);
-      });
-      selectedProxyIds.value = Array.from(next);
-    };
-    const syncDesktopProxySelection = () => {
-      nextTick(() => {
-        const table = proxyTableRef.value;
-        if (!table) return;
-        table.clearSelection();
-        const selected = new Set(selectedProxyIds.value.map(Number));
-        filteredProxies.value.forEach(row => {
-          if (selected.has(Number(row.id))) table.toggleRowSelection(row, true);
-        });
-      });
-    };
-    // The desktop table and mobile cards are alternative render trees. Restore
-    // the canonical selected-ID state when the desktop table is mounted again.
-    watch(isCompactViewport, compact => {
-      if (!compact) syncDesktopProxySelection();
-    });
-
-    const toggleSelectAllFilteredProxies = () => {
-      const visibleIds = visibleProxyIds();
-      const next = new Set(selectedProxyIds.value);
-      const shouldSelect = !allFilteredProxiesSelected.value;
-      visibleIds.forEach(id => shouldSelect ? next.add(id) : next.delete(id));
-      selectedProxyIds.value = Array.from(next);
-      syncDesktopProxySelection();
-    };
-    const toggleMobileProxySelection = (id, checked) => {
-      const next = new Set(selectedProxyIds.value);
-      if (checked) next.add(Number(id)); else next.delete(Number(id));
-      selectedProxyIds.value = Array.from(next);
-      syncDesktopProxySelection();
-    };
-    const bulkDeleteProxies = async () => {
-      const ids = selectedProxyIds.value.slice();
-      if (!ids.length || bulkProxyBusy.value) return;
-      if (proxyLoadError.value) return showMsg('代理列表读取失败，请先重新加载并确认当前数据。', 'warning');
-      try { await ElementPlus.ElMessageBox.confirm('确定批量删除已选择的 ' + ids.length + ' 个代理？删除后会从关联实例配置中同步移除。', '确认批量删除', { type: 'warning', confirmButtonText: '删除 ' + ids.length + ' 个', cancelButtonText: '取消' }); }
-      catch (_) { return; }
-      bulkProxyBusy.value = true;
-      try {
-        const response = await api('/api/v1/proxies/bulk-delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
-        if (!response.ok) throw new Error(await parseErr(response));
-        const data = await response.json();
-        selectedProxyIds.value = [];
-        await loadProxies();
-        showMsg(data.message || ('已删除 ' + (data.deleted || ids.length) + ' 个代理'), 'success');
-      } catch (e) {
-        const message = e.message || '批量删除失败';
-        if (message.includes('已批量删除')) { selectedProxyIds.value = []; await loadProxies(); showMsg(message + '，请在配置管理重试同步。', 'warning'); }
-        else showMsg(message, 'error');
-      } finally { bulkProxyBusy.value = false; }
-    };
-    const bulkBindProxies = async () => {
-      const ids = selectedProxyIds.value.slice();
-      const machineCodes = Array.isArray(bulkMachineCodes.value) ? bulkMachineCodes.value.slice() : [];
-      if (!ids.length) return showMsg('请先选择代理', 'warning');
-      if (!machineCodes.length) return showMsg('请至少选择一个授权 Agent；如需撤销全部授权，请使用单个代理编辑功能', 'warning');
-      if (bulkProxyBusy.value) return;
-      if (proxyLoadError.value) return showMsg('代理列表读取失败，请先重新加载并确认当前数据。', 'warning');
-      bulkProxyBusy.value = true;
-      try {
-        const response = await api('/api/v1/proxies/bulk-bind', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, agent_machine_codes: machineCodes }) });
-        if (!response.ok) throw new Error(await parseErr(response));
-        const data = await response.json();
-        selectedProxyIds.value = [];
-        await loadProxies();
-        showMsg(data.message || ('已将 ' + ids.length + ' 个代理授权给 ' + machineCodes.join(', ')), 'success');
-      } catch (e) {
-        const message = e.message || '批量关联失败';
-        if (message.includes('已关联')) { selectedProxyIds.value = []; await loadProxies(); showMsg(message + '，请在配置管理重试同步。', 'warning'); }
-        else showMsg(message, 'error');
-      } finally { bulkProxyBusy.value = false; }
-    };
-
-    const deleteProxy = async (row) => {
-      if (!row.id) return showMsg('该节点无 id，无法删除', 'warning');
-      if (!confirm('确定删除节点 "' + (row.name || row.proxy_name || row.id) + '" ？')) return;
-      try {
-        await sendBrowserWSControl({ type: 'proxy.delete', proxy_id: String(row.id) });
-        // Reflect the committed deletion immediately, then reload the authoritative list.
-        proxies.value = proxies.value.filter(p => String(p.id) !== String(row.id));
-        await loadProxies();
-        showMsg('已删除', 'success');
-      } catch (e) {
-        const message = e.message || '删除失败';
-        // The backend may commit the delete before reporting a node-sync failure.
-        if (message.includes('代理已删除')) {
-          proxies.value = proxies.value.filter(p => String(p.id) !== String(row.id));
-          await loadProxies();
-          showMsg(message + '。请进入配置管理点击“立即重试同步所有节点”。', 'warning');
-          return;
-        }
-        showMsg(message, 'error');
-      }
-    };
-
-    const handleFileUpload = (e) => {
-      const file = e.target.files[0]; if (!file) return;
-      const reader = new FileReader();
-      reader.onload = (evt) => {
-        const content = evt.target.result;
-        if (file.name.toLowerCase().endsWith('.json')) {
-          try {
-            const parsed = window.S5MAdminProxyImport.parseJSON(content);
-            importText.value = parsed.links.join('\n');
-            if (parsed.format === 'v2rayn') {
-              showMsg(`识别到 V2RayN/V2Ray 配置，成功解析 ${parsed.links.length} 个出站节点`, 'success');
-            } else {
-              showMsg(`成功解析 ${parsed.links.length} 条节点；导入时将按协议链接格式提交`, 'success');
-            }
-          } catch (err) { showMsg('JSON 解析失败：' + err.message, 'error'); importText.value = ''; }
-        } else {
-          importText.value = content; showMsg('文件读取成功，请点击导入', 'success');
-        }
-      };
-      reader.readAsText(file);
-    };
-
-    const importProxies = async () => {
-      const content = String(importText.value || '').trim();
-      if (!content) return showMsg('请输入或上传代理链接', 'warning');
-      if (importing.value) return;
-      importing.value = true;
-      try {
-        // Large imports use authenticated HTTP rather than the realtime WebSocket.
-        // This keeps the browser event loop free while the server validates and syncs
-        // a large batch, and avoids the short WebSocket RPC timeout.
-        const response = await api('/api/v1/proxies/import', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ content, agent_machine_codes: importMachineCodes.value || [] })
-        });
-        if (!response.ok) throw new Error(await parseErr(response));
-        const data = await response.json();
-        const success = Number(data.success) || 0;
-        const fail = Number(data.fail) || 0;
-        if (data.sync_failed) {
-          showMsg(`代理导入已完成：成功 ${success} 条，失败 ${fail} 条。${data.message || ''}。请进入配置管理点击“立即重试同步所有节点”。`, 'warning');
-        } else if (success === 0) {
-          showMsg(data.message || '没有成功导入节点，请检查格式和服务端日志', 'warning');
-        } else if (fail > 0) {
-          showMsg(`导入完成：成功 ${success} 条，跳过重复 ${Number(data.skipped) || 0} 条，失败 ${fail} 条。${data.message || ''}`, 'warning');
-        } else if (Number(data.skipped) > 0) {
-          showMsg(`导入完成：新增 ${success} 条，跳过已存在的相同节点 ${Number(data.skipped)} 条`, 'success');
-        } else {
-          showMsg(`导入成功 ${success} 条`, 'success');
-        }
-        await loadProxies();
-        if (success > 0) showImport.value = false;
-      } catch (e) {
-        showMsg((e && e.name === 'TypeError') ? '导入请求连接中断，结果暂时无法确认。请先刷新代理列表；再次导入时系统会跳过已存在的相同节点。' : (e.message || '导入失败'), 'error');
-      } finally {
-        importing.value = false;
-      }
-    };
+    // Proxy CRUD, filtering, selection and import handlers are owned by admin-proxies.js.
 
     const agentRefreshing = ref(false);
     let agentBindingRevision = 0;

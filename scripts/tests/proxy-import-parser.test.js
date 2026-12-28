@@ -16,14 +16,15 @@ const sandbox = {
 vm.runInNewContext(moduleSource, sandbox);
 const parseJSON = sandbox.window.S5MAdminProxyImport.parseJSON;
 assert.equal(typeof parseJSON, 'function', 'proxy import module must expose its JSON parser');
-const appSource = fs.readFileSync('server/web/app.js', 'utf8');
+const proxyModuleSource = fs.readFileSync('server/web/admin-proxies.js', 'utf8');
 const htmlSource = fs.readFileSync('server/web/index.html', 'utf8');
-assert.ok(appSource.includes('window.S5MAdminProxyImport.parseJSON(content)'),
+assert.ok(proxyModuleSource.includes('windowRef.S5MAdminProxyImport.parseJSON(content)'),
   'file upload UI must delegate JSON conversion to the extracted parser');
-assert.ok(appSource.includes("parsed.links.join('\\n')"),
+assert.ok(proxyModuleSource.includes("parsed.links.join('\\n')"),
   'parsed proxy links must be joined with actual newline characters');
-assert.ok(htmlSource.indexOf('/admin-proxy-import.js') < htmlSource.indexOf('/app.js'),
-  'proxy import parser must load before the Vue application');
+assert.ok(htmlSource.indexOf('/admin-proxy-import.js') < htmlSource.indexOf('/admin-proxies.js')
+  && htmlSource.indexOf('/admin-proxies.js') < htmlSource.indexOf('/app.js'),
+  'proxy import parser and proxy domain must load before the Vue application');
 
 const config = {
   outbounds: [
