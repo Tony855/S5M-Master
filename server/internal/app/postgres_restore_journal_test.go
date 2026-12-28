@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -165,6 +166,74 @@ func TestInspectPendingPostgresRestoreJournalRejectsConfiguredIdentityMismatch(t
 	}
 	if err := inspectPendingPostgresRestoreJournal(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "不一致") {
 		t.Fatalf("identity mismatch error = %v, want fail-closed identity mismatch", err)
+	}
+}
+
+func TestRollbackPostgresRestoreAttemptsEveryCompensationAndNeverReopensOnFailure(t *testing.T) {
+	steps := []postgresRestoreRecoveryStep{
+		{stage: "restore original database name", statement: "rename retained to target"},
+		{stage: "re-enable original database", statement: "enable target"},
+		{stage: "restore candidate name", statement: "rename target to candidate"},
+	}
+	for _, failedStage := range []string{
+		"restore original database name",
+		"re-enable original database",
+		"restore candidate name",
+	} {
+		t.Run(failedStage, func(t *testing.T) {
+			var attempted []string
+			reopened := false
+			err := rollbackPostgresRestore(
+				func(stage, statement string) error {
+					attempted = append(attempted, stage)
+					if stage == failedStage {
+						return errors.New("injected compensation failure")
+					}
+					return nil
+				},
+				func() error {
+					reopened = true
+					return nil
+				},
+				steps...,
+			)
+			if err == nil || !strings.Contains(err.Error(), failedStage) {
+				t.Fatalf("rollback error=%v, want aggregated failure for %q", err, failedStage)
+			}
+			if len(attempted) != len(steps) {
+				t.Fatalf("attempted %v compensations, want all %d", attempted, len(steps))
+			}
+			for i := range steps {
+				if attempted[i] != steps[i].stage {
+					t.Fatalf("compensation order=%v, want %q at index %d", attempted, steps[i].stage, i)
+				}
+			}
+			if reopened {
+				t.Fatal("runtime Store reopened after an incomplete compensation sequence")
+			}
+		})
+	}
+}
+
+func TestRollbackPostgresRestorePropagatesStoreReopenFailure(t *testing.T) {
+	attempted := 0
+	reopened := false
+	err := rollbackPostgresRestore(
+		func(string, string) error {
+			attempted++
+			return nil
+		},
+		func() error {
+			reopened = true
+			return errors.New("injected Store reopen failure")
+		},
+		postgresRestoreRecoveryStep{stage: "restore original database", statement: "restore"},
+	)
+	if err == nil || !strings.Contains(err.Error(), "reopen PostgreSQL Store after rollback") {
+		t.Fatalf("rollback error=%v, want Store reopen failure", err)
+	}
+	if attempted != 1 || !reopened {
+		t.Fatalf("compensation attempts=%d reopened=%t, want 1 and true", attempted, reopened)
 	}
 }
 
