@@ -20,8 +20,8 @@ const pages = [
   { key: 'proxies', title: '代理管理', rpc: ['proxies.list.get', 'agents.list.get'] },
   { key: 'instances', title: '节点设备管理', rpc: ['agents.list.get', 'proxies.list.get'] },
   { key: 'config', title: '配置管理', rpc: ['agents.list.get'] },
-  { key: 'templates', title: 'Mihomo 模板', rest: ['/api/v1/mihomo/templates'] },
-  { key: 'system', title: '系统运维', rpc: ['system.logs.get', 'settings.get'] }
+  { key: 'templates', title: 'Mihomo 模板', rest: ['/api/v1/mihomo/templates', '/api/v1/settings'] },
+  { key: 'system', title: '系统运维', rpc: ['system.logs.get'] }
 ];
 
 const fixtureMachineCode = 'A1B2C3D4E5F60708';
@@ -280,6 +280,18 @@ function rpcData(type) {
               viewport.name + '/' + theme + ': desktop sidebar width must follow the declared breakpoint');
             assert.ok(primaryNavigation.menuScrollWidth <= primaryNavigation.menuClientWidth + 1,
               viewport.name + '/' + theme + ': desktop primary navigation must not overflow horizontally');
+          }
+
+          if (item.key === 'templates') {
+            const dnsCard = page.locator('.mihomo-template-workspace > .card-panel').filter({ hasText: '主控 DNS 策略' });
+            assert.equal(await dnsCard.count(), 1,
+              viewport.name + '/' + theme + ': master DNS policy must be present on the Mihomo templates page');
+            assert.equal(await page.locator('.mihomo-template-workspace > .card-panel').first().locator('.card-title').innerText().then(text => text.includes('主控 DNS 策略')), true,
+              viewport.name + '/' + theme + ': master DNS policy must be the first section on the Mihomo templates page');
+          }
+          if (item.key === 'system') {
+            assert.equal(await page.locator('body').innerText().then(text => text.includes('主控 DNS 策略')), false,
+              viewport.name + '/' + theme + ': master DNS policy must not remain under system operations');
           }
 
           performanceMetrics.push({

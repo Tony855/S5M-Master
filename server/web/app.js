@@ -781,8 +781,8 @@ createApp({
           if (selectedAgentCode.value) loadAgentSourceRouting(selectedAgentCode.value);
         }
         if (page.value === 'config') loadAgentsData();
-        if (page.value === 'templates') loadMihomoTemplate();
-        if (page.value === 'system') { loadSystemLogs(); loadDnsSettings(); }
+        if (page.value === 'templates') { loadMihomoTemplate(); loadDnsSettings(); }
+        if (page.value === 'system') loadSystemLogs();
     };
     const onMessage = (event) => {
 
@@ -1127,8 +1127,8 @@ createApp({
         if (selectedAgentCode.value) loadAgentSourceRouting(selectedAgentCode.value);
       }
       if (v === 'config') loadAgentsData();
-      if (v === 'templates') loadMihomoTemplate();
-      if (v === 'system') { loadSystemLogs(); loadDnsSettings(); }
+      if (v === 'templates') { loadMihomoTemplate(); loadDnsSettings(); }
+      if (v === 'system') loadSystemLogs();
     };
 
     const loadOverview = async () => {
