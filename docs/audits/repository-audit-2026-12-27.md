@@ -2314,3 +2314,10 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 
 
 - WebSocket RPC 测试夹具复核：fake timer 现在在触发回调时同步移除自身，模拟浏览器一次性定时器语义；避免把“已触发的计时器仍留在测试 Map”误判为生产 pending 清理缺陷。
+
+
+### 批次 51 首轮 CI 失败定位与修正（2026-12-28）
+- 最终候选 SHA `82d24f248d8da60bd266a8e40f1cea19109f73b5` 的 Installer Validation 在 `dashboard-telemetry-freshness.test.js:274` 失败。
+- 根因：该静态契约仍从 `app.js` 查找 `updated_at: formatAgentTimestamp(last)`，但批次 51 已按台帐将该投影迁入 `admin-agent-snapshot.js`，调用形式也改为显式依赖 `helpers.formatAgentTimestamp(last)`。这是遗漏的测试模块归属断言，不是页面运行逻辑失败。
+- 修正：测试显式读取新模块，并把该断言改为验证新模块的投影实现；其余 loader 请求调度、revision、状态提交断言继续针对 `app.js`，不放宽行为契约。
+- 首轮 CI 中代理导入测试、代理管理状态测试、JS 三模块语法检查均成功；失败只发生在上述静态断言。该 SHA 的其他仍在运行 workflow 不能替代新 SHA 的全量验收。

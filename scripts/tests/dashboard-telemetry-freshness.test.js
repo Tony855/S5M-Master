@@ -6,6 +6,7 @@ const vm = require('node:vm');
 
 const appSource = fs.readFileSync('server/web/app.js', 'utf8');
 const telemetrySource = fs.readFileSync('server/web/admin-telemetry.js', 'utf8');
+const agentSnapshotSource = fs.readFileSync('server/web/admin-agent-snapshot.js', 'utf8');
 const source = appSource + '\n' + telemetrySource;
 const agentMarkup = fs.readFileSync('agent/index.html', 'utf8');
 assert.match(agentMarkup, /授权状态[\s\S]*id="authorizationStatus"/,
@@ -271,8 +272,8 @@ assert.equal(telemetryBranch[0].includes('online: true'), false, 'telemetry must
 assert.equal(telemetryBranch[0].includes('last_seen:'), false, 'telemetry must never advance heartbeat last_seen');
 assert.equal(telemetryBranch[0].includes('telemetryUpdatedAtLabel: telemetryUpdatedAt'), true,
   'telemetry refreshes the last-report time without overwriting the authenticated heartbeat time');
-assert.equal(source.includes('updated_at: formatAgentTimestamp(last)'), true,
-  'initial Agent list uses authenticated heartbeat time for last report');
+assert.equal(agentSnapshotSource.includes('updated_at: helpers.formatAgentTimestamp(last)'), true,
+  'initial Agent list projection uses authenticated heartbeat time for last report');
 assert.equal(source.includes('updated_at: formatAgentTimestamp(receivedAt)'), true,
   'live heartbeat uses server heartbeat receive time');
 assert.equal(source.includes('const telemetryUpdatedAt = formatAgentTimestamp(Math.floor(receivedAt / 1000))'), true,
@@ -413,7 +414,6 @@ assert.equal(heartbeatBranch[0].includes('loadAgentsData()'), false,
 
 
 // Agent inventory snapshot projection is a pure, dependency-injected transformation.
-const agentSnapshotSource = fs.readFileSync('server/web/admin-agent-snapshot.js', 'utf8');
 const snapshotWindow = {};
 vm.runInNewContext(agentSnapshotSource, { window: snapshotWindow });
 assert.equal(typeof snapshotWindow.S5MAdminAgentSnapshot.project, 'function',
