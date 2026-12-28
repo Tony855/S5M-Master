@@ -1100,3 +1100,12 @@
 - 最新验收基准 SHA：`20c5f4f8b8dc146eb5772e26afc2f32d0dcc24af`。该 SHA 的完整 8 项 PR workflow 已启动；Source Archive 已成功，其余仍运行中或排队中，尚未取得 Browser Acceptance 结果。不得沿用旧 SHA 的 CI 结果。
 - 验收仍要求：五个选项为五个同级 li；标签、值、可见性、桌面 38px/移动 42px 最小高度全部通过 7 视口 × 4 主题矩阵；同一最终 SHA 的完整 8 项 CI 全部成功。
 - PR #691 保持 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。真实 Staging 性能、生产 DB 负载、公网 WebSocket soak 仍为外部验收。
+
+
+#### 批次 99 行高验收根因补充：Element Plus 下拉弹层过渡动画
+
+- 在 SHA 20c5f4f8b8dc146eb5772e26afc2f32d0dcc24af 的 Browser Acceptance artifact 中，option DOM/五种标签/同级结构均已通过；失败仅剩行高断言。
+- 实际几何诊断显示 option CSS computedHeight/minHeight 为 38px，但 getBoundingClientRect.height 在动画过程中为 8.8–22.9px；display:flex、visibility:visible、width 正常。不同主题/视口的矩形高度随采样时刻变化。
+- 已核对 vendor/element-plus.css：.el-zoom-in-top-enter-active 对 popper 使用 transform scaleY(1) 过渡，enter-from 使用 scaleY(0)。测试仅等待首个 option visible，早于 popper transform transition 完成，因此测量到缩放中的 rect；不是生产 CSS 最小高度失效。
+- 实施：在测量五项 option geometry 前，以浏览器可观察状态等待当前 .agent-proxy-mode-popper opacity 达到 1 且 transform 的 Y scale 回到 1（或 transform none）；不得使用固定 sleep。之后仍严格检查每项实际 rect.height：桌面 >=38px、viewport <=600px >=42px。
+- 生产 CSS 保持不变；不降低触控尺寸要求。失败日志中的几何诊断保留，以便未来真实 CSS 回归可见。
