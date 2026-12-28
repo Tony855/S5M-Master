@@ -2734,3 +2734,16 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 扩展 `scripts/tests/admin-browser-smoke.test.js`：新增 1920、1280、1024px 视口；所有视口/主题均断言六个导航入口名称和顺序、菜单/侧栏可见及入口具有有效布局尺寸；桌面端另断言入口矩形位于侧栏内、236/218px 断点宽度及无横向溢出，手机端不错误限制预期的横向滚动。
 - 本批不修改生产 HTML/CSS/JS，不改变导航信息架构；浏览器验收使用 mock API/WS，不能替代真实 Staging 验收。
 - 本批新 HEAD 的 8 项 PR workflow 尚待重新执行与确认；未完成前不得宣称 CI 通过。PR #691 保持 Draft/Open，不合并、不部署、不发布。
+
+
+## 2026-12-29 — 批次 75：Admin Browser Acceptance 失败根因审计
+
+- 目标：只修复现有 PR #691 的浏览器验收 fixture 合同，不更改生产行为。
+- 审计源代码 HEAD：`48ca4e83642d11dc12536fb0292919bf7972e29c`；对应 PR merge-checkout：`7d587ec607243ca4b33d3b0e3dc0a89e6369c418`。
+- 失败 run：[Admin Browser Acceptance #447](https://github.com/Tony855/S5M-Master/actions/runs/52334730817)。日志表明页面 ready、无浏览器 pageerror、无请求失败；交互断言在设备代理模式下拉选项处超时。
+- 根因：测试脚本的通用 REST fallback 返回空对象，未单独模拟 `GET /api/v1/nodes/proxy-modes`。真实前端 loader 要求响应对象包含每台设备机器码对应的字符串模式；后端合同测试确认未配置模式的安全默认值为 `rule`。fixture 返回 `{}` 导致 UI 按预期进入错误/禁用状态，后续选择器自然无法打开。
+- 分类：测试夹具/API 合同遗漏；目前没有证据证明生产接口或生产 UI 存在此故障。
+- 方案：为该 GET endpoint 添加与后端合同一致的设备模式映射，保留五种模式的完整 UI 交互/可见性/高度断言，并确保 endpoint 被 REST fixture 显式处理。禁止删除断言、跳过交互或单纯放宽超时。
+- 验收：Browser smoke + Installer/Node 相关测试 + 最新 SHA 完整 8 项 PR workflow 全部通过。Browser smoke 仍是 mock API/WS 客户端验收，不替代真实 Staging。
+- 外部边界：真实 Staging 页面性能、生产数据库负载、公网 WebSocket soak 仍未执行。
+- PR #691 继续 Draft/Open/not merged；不部署、不发布、不操作 Agent。
