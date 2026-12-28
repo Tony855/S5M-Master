@@ -2657,3 +2657,11 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 新增 fixture 排空测试辅助函数，并在创建每个恢复目录数据库后执行。
 - 必须在新 HEAD 上通过 PostgreSQL 17 全量测试、Race 和完整 8 项 PR CI；本批提交本身不等于 CI 已通过。
 - PR #691 保持 Draft/Open；不合并、不部署、不发布。
+
+
+### 批次 68 — Agent 列表加载器并发与陈旧快照回归测试（2026-12-28）
+
+- 补齐批次 66 标记的 Agent list loader deferred-promise 测试缺口；直接从 `server/web/app.js` 提取并执行真实 `loadAgentsData` 函数，不复制实现算法。
+- 覆盖多个重叠刷新合并为单一 follow-up、授权撤销 revision 变化时丢弃旧列表并重新拉取、心跳状态 revision 变化时丢弃旧状态、静默刷新失败保留已有列表，以及 loading/refreshing/queued 状态释放。
+- 新测试继续放在既有 `scripts/tests/admin-loader-concurrency.test.js`，沿用 Installer Validation 已配置的 Node 测试入口；不新增 workflow、不拆 PR。
+- 验收：最新 HEAD 必须通过该 Node 测试、Installer Validation、Admin Browser Acceptance 和完整 8 项 PR CI。此测试覆盖真实 loader 函数，但仍不替代真实浏览器/后端网络瀑布与 Staging 性能测量。
