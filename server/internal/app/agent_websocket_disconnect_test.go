@@ -147,3 +147,40 @@ func TestCloseWebSocketsCancelsPendingAgentSessionWaitingForCommandLock(t *testi
 	if err != nil { t.Fatalf("cancelled pending session retained per-Agent command lock: %v", err) }
 	unlockAgain()
 }
+
+
+func TestAgentWebSocketClosesUpgradeRegisteredDuringRestore(t *testing.T) {
+	app, _, token := websocketTestApp(t)
+	// The router's initial gate check has already passed in the race being
+	// modeled. Restore raises its flag after that check but before the upgraded
+	// socket is inserted into the pending-session registry.
+	app.storeRestoreInProgress.Store(true)
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, response, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), header)
+	if err != nil {
+		t.Fatalf("upgrade racing restore: response=%v err=%v", response, err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, _, err := conn.ReadMessage(); err == nil {
+		t.Fatal("Agent WebSocket remained open after the restore gate was raised during registration")
+	}
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		app.agentWSMu.Lock()
+		pending, active := len(app.agentWSPending), len(app.agentWSConnections)
+		app.agentWSMu.Unlock()
+		if pending == 0 && active == 0 {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	app.agentWSMu.Lock()
+	defer app.agentWSMu.Unlock()
+	t.Fatalf("restore-racing Agent session was not cleaned up: pending=%d active=%d", len(app.agentWSPending), len(app.agentWSConnections))
+}
