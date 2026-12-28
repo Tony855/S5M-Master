@@ -694,3 +694,35 @@
 - admin-core.test.js 已扩展存储可用/不可用、header 合并顺序、opts.headers 原位更新、200 Response 原样返回、401 logout+拒绝、fetch rejection 传播测试。
 - admin-page-response-contracts.test.js 已将原来要求 app.js 内存在 api 函数的静态断言迁移为 core 所有权与 app 依赖注入合同。
 - 本记录写入时 Node 执行与新 HEAD 完整 CI 尚待验证，不提前标记通过。
+
+
+### 批次 84 — 代理管理域独立模块化审计与方案（2026-12-28）
+
+#### 当前状态与边界审计
+- 本批基线 HEAD：c410717f1c202ef77dd823a1d9670e816a8a5a50。
+- 代理管理状态/逻辑仍散布在 app.js：代理列表/加载状态、分组筛选、编辑表单、批量选择、批量授权/删除、导入表单和文件处理；代理 CRUD/导入函数与多组 ref/reactive/computed 混合在根 setup。
+- 当前明确的代理域函数：loadProxies、openCreateProxy、openEditProxy、saveProxy、onProxySelectionChange、syncDesktopProxySelection、toggleSelectAllFilteredProxies、toggleMobileProxySelection、bulkDeleteProxies、bulkBindProxies、deleteProxy、handleFileUpload、importProxies。
+- 当前代理域状态：proxies/loadingProxies/proxyLoadError/proxyReloadQueued、proxyDialog/proxyForm/savingProxy、导入状态、已选代理 ID、桌面表格 ref、批量授权目标与 busy 状态、activeGroup；筛选/选择/可授权设备集合由 computed 派生。
+- machineProxyModes、设备模式读取/保存、Agent 设备状态/授权与来源路由不属于代理 CRUD 域，仍留在 Agent 域；agentEntryByCode、设备标签文案与设备详情仍由 app/Agent 域持有。
+- 代理管理模块需要复用现有 admin-core authenticated API client、Browser WebSocket RPC、Element Plus confirm、admin-proxy-import JSON parser；不得重复实现认证、API、WS、JSON parser。
+- 代理页面桌面表格与移动卡片共享 selectedProxyIds canonical state；切换视口时 watch 必须继续同步 Element Plus table selection。过滤分组下的选择、加载失败时禁用写操作、代理删除可能先提交再返回同步失败、批量导入结果未知提示等语义必须原样保留。
+- 已发现受影响测试：proxy-management-state.test.js 目前从 app.js 正则提取 loadProxies；admin-page-response-contracts.test.js 断言 filteredProxies/selectedProxyIdSet；proxy-import-parser.test.js 断言上传入口委托 JSON parser；dashboard-telemetry-freshness.test.js 只检查页面/重连分支仍调用 loadProxies（调用点留在 app.js，不应迁移）。
+
+#### 本批实施方案
+1. 新增 server/web/admin-proxies.js，使用 S5MAdminProxies.createProxies(deps) 工厂接收 Vue primitives、api、sendBrowserWSControl、showMsg、parseErr、ElementPlus、windowRef、agentEntries、isCompactViewport 与 console；由模块单一持有代理域 refs/computed/watch 和上述操作函数。
+2. app.js 在 setup 中实例化代理模块，显式注入共享 API/WS/提示依赖及唯一 Agent 数据引用；从模块返回值解构模板绑定，不复制 token/API/代理列表/选择状态。
+3. 将 app.js 中代理状态、分组筛选、代理列表加载/CRUD/批量操作/导入 UI handler 移出；保留页面导航、页面/WS 重连的 loadProxies() 调用、设备标签 helper、Agent 模式状态和设备详情逻辑。
+4. machineProxyCounts 与设备页面的代理计数仍可在 app.js 基于模块返回的 proxies 计算；openProxiesForMachine 保留 app.js 作为跨页协调器，设置模块的 activeGroup 后切换页面。
+5. 更新 index.html defer 顺序：admin-proxy-import 与 admin-core/admin-config 依赖先加载，admin-proxies 在 app.js 前加载。
+6. 重写 proxy-management-state.test.js：直接加载模块公开 factory，使用 deferred promises 覆盖并发刷新合并、malformed response 保留现有列表/错误、选中 ID 清理、桌面选择同步；保留页面按钮禁用和分组授权静态合同。
+7. 更新 admin-page-response-contracts.test.js 与 proxy-import-parser.test.js，让断言指向 admin-proxies 模块实际所有权；保留 dashboard-telemetry-freshness.test.js 对 app.js 页面/重连调用入口的检查。
+8. server-ci 与 installer-validation 同步新增模块语法检查/测试，installer-validation paths 纳入新增文件；对最新 HEAD 运行模块测试、页面合同、浏览器验收和完整 8 项 PR CI。
+
+#### 不变业务契约
+- 代理列表仍通过 Browser WebSocket proxies.list.get 获取；新增/编辑/删除仍使用现有 WS RPC 及 payload；批量删除/绑定/导入仍使用既有 REST 路径与 JSON body。
+- 保留 proxyReloadQueued 单飞+一次 follow-up、返回数据 shape 校验、成功刷新时清除已不存在的选中 ID、桌面 table 与移动 card selection 同步。
+- 保留分组 ALL/UNBOUND/单设备过滤；删除分组最后一个代理后回到 ALL。
+- 保留批量写入在 proxyLoadError 时 fail-closed；批量授权仍要求至少一个已授权 Agent；不改变单个编辑中空凭据不覆盖既有 JSON credential 的语义。
+- 保留删除后端已提交但节点同步失败时的提示与重新加载行为；保留导入的 TypeError 未知结果提示和重复项去重语义。
+- 不把 Agent 代理模式或 N:M 授权数据模型迁移到此模块；不改变后端 API/WS 契约、页面文案、布局或导航。
+- PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
