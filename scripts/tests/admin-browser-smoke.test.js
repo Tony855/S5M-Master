@@ -20,7 +20,17 @@ const pages = [
   { key: 'proxies', title: '代理管理', rpc: ['proxies.list.get', 'agents.list.get'] },
   { key: 'instances', title: '节点设备管理', rpc: ['agents.list.get', 'proxies.list.get'] },
   { key: 'config', title: '配置管理', rpc: ['agents.list.get'] },
-  { key: 'templates', title: 'Mihomo 模板', rest: ['/api/v1/mihomo/templates', '/api/v1/settings'] },
+  {
+    key: 'templates',
+    title: 'Mihomo 模板',
+    rpc: ['settings.get'],
+    rest: [
+      '/api/v1/mihomo/templates',
+      '/api/v1/mihomo/templates/default',
+      '/api/v1/mihomo/templates/default/versions',
+      '/api/v1/mihomo/templates/default/nodes'
+    ]
+  },
   { key: 'system', title: '系统运维', rpc: ['system.logs.get'] }
 ];
 
