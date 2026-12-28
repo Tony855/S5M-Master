@@ -1185,3 +1185,125 @@
 - GitHub 当前返回 PR #691 为 Draft/Open，head=`dev`、base=`main`。按既定要求尝试将 base 改为 `dev`，GitHub 拒绝：head 与 base 将是同一分支，提示 “There are no new commits between base branch 'dev' and head branch 'dev'”。
 - 因 PR #691 的 head 本身就是 `dev`，不能仅修改 base 来实现 `dev → dev`；现有 PR API 也不支持原地替换 head 分支。本批未擅自关闭/重建 PR、未创建第二个 PR、未改动分支指针。当前 PR base 与用户既定的 dev 目标不一致，需作为单独的流程阻塞处理。
 - PR 保持 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。真实 Staging 登录/首次改密、生产 PostgreSQL 负载和公网 WebSocket soak 仍未执行。
+
+
+### 批次 102 — 后端 P0/P1 大文件职责、调用关系、状态所有权与事务边界审计（2026-12-29）
+
+#### 审计范围与基线
+
+- 仓库：`Tony855/S5M-Master`；审计分支：`dev`；本记录基于读取时的 dev 文件内容。
+- PR #691：Draft/Open/未合并；head=`dev`，base=`main`。因 head 与期望 base 同为 `dev` 会形成无差异 PR，GitHub 当前不允许将其改成 dev→dev；本批不关闭/重建 PR、不创建新 PR、不改分支指针，也不擅自修改 base。
+- 本批只做结构审计和拆分台账，不修改生产代码、不变更 API/WS/数据库 schema、不部署、不发布、不操作真实 Agent。
+- 文件规模：`store.go` 2,199 行 / 87,041 bytes；`handlers.go` 1,859 行 / 67,439 bytes；`agent_websocket.go` 2,021 行 / 84,566 bytes；`configgen.go` 1,142 行 / 40,566 bytes。对应读取时 blob SHA：store `e2af37b585f8fda22c0b6c900b3528049bd29563`、handlers `946c72299a079d4cdc337634ddd87d08dd87fa56`、Agent WS `44583602b9137aac4b42bb3800cfdaf3ac0f573e`、configgen `3415b6efa9a9fe0a1835a8c761084c931a389ef7`。
+- 已确认现有边界：`internal/persistence/postgres/agent_apply.go` 已独立承载 Apply V2 核心事务；`proxy_agent_bindings.go`、`source_cidr_routing.go`、`host_isolation_handlers.go`、`agent_websocket_revocation.go`、`postgres_restore_journal.go` 已有独立实现。不得把这些已有职责重复搬入新模块。
+
+#### 1. Store 数据访问层：职责与事务审计
+
+- `Store` 当前是 `app` 包的数据访问门面，内部持有 `*postgresDB`；业务 handler、WebSocket 与配置生成均通过 `a.store` 访问数据。Store 同时包含通用设置、Dashboard 查询、用户/密码、实例、代理 CRUD、Agent 授权/命令、Host Isolation 状态、节点配置、代理绑定等 SQL 实现，职责边界过宽。
+- 可识别的职责簇：
+  - 初始化与迁移：`OpenStore`、`validateProductIdentity`、`migrate`、`initializeSettings`。
+  - 系统设置与 Dashboard：`GetSetting(s)`、`UpdateSettings`、`GetDashboardOverviewSnapshotContext`、Agent settings / node YAML 批量读取。
+  - 用户认证数据：用户计数、创建初始管理员、按用户名读取、密码条件更新。
+  - 实例与代理主数据：Instance CRUD、Proxy CRUD、机器代理模式。
+  - Agent 命令与 Host Isolation：授权命令入队、Host Isolation desired-state/retry/audit、命令 ACK 与配置回执。
+  - Agent / 节点配置：设备身份、注册设备列表、NodeConfig 读写、审批配置、批量条件更新。
+  - 代理授权绑定：代理与设备关联、删除代理时撤销授权及关联清理。
+  - Apply V2：Store 中的 Apply 方法主要是 `postgresstore.NewAgentApplyRepository(s.db.DB)` 的薄包装；真正的事务和状态转换已在 `internal/persistence/postgres/agent_apply.go`。不得再次复制 SQL 或拆出第二套状态机。
+- 事务与锁边界：
+  - Store 中存在多组 `BeginTxx` / `FOR UPDATE` / `Commit` 事务，覆盖 Host Isolation desired state、命令 ACK、代理删除/撤销、Agent 绑定删除、NodeConfig 审批与条件保存、批量代理绑定等。拆文件不得改变事务的开始/提交范围、锁定行顺序、回滚语义或上下文传播。
+  - Apply V2 Repository 使用 `sql.LevelSerializable`、稳定 Agent identity 行锁及 generation/request fence；ACK、Activation、Interrupted failure receipt 共享同一持久化状态机。该边界保持在 PostgreSQL Repository，Store 只保留兼容门面，除非后续证明调用者可安全迁移且测试覆盖完整。
+  - `source_cidr_routing.go` 和 `proxy_agent_bindings.go` 已各自拥有独立事务实现；与 `store.go` 中旧/内部代理绑定事务 helper 存在潜在重叠。实施前逐条比较行为、调用点和锁顺序，确认是否为共享底层 helper 或历史重复实现；禁止直接删除或合并。
+- 推荐文件拆分（先在同一个 `app` package 内移动定义，不新建 package）：
+  - `store_settings.go`：设置、Dashboard 快照和 Agent settings 查询。
+  - `store_users.go`：用户、管理员、密码数据访问。
+  - `store_instances.go`：实例和机器代理模式。
+  - `store_proxies.go`：代理 CRUD 与删除授权事务；先核对现有绑定模块，避免重复。
+  - `store_agents.go`：Agent identity、授权、命令队列、ACK、Host Isolation 持久化。
+  - `store_node_config.go`：NodeConfig 查询、保存、审批和批量更新。
+  - Apply V2 facade 暂不独立复制；可留在 `store_agent_apply.go` 作为薄适配文件，明确实际实现归属 PostgreSQL Repository。
+- 独立 package 的前置条件：先定义 Store 接口/Repository contract、消除跨文件私有类型耦合，并验证不引入循环依赖；本轮不授权直接把 app Store 拆成多个 package。
+
+#### 2. HTTP handlers：接入适配职责审计
+
+- `handlers.go` 将认证/密码、系统设置、实例、代理、Dashboard、日志、Agent 注册/配置/心跳/命令/删除/Token、节点配置审批等 HTTP 入口放在同一文件。
+- 建议按 HTTP 资源边界移动到同 package 文件：
+  - `handlers_auth.go`：登录辅助、当前用户、密码更新、浏览器事件 ticket。
+  - `handlers_settings.go`：系统设置读写。
+  - `handlers_instances.go`：实例和机器代理模式。
+  - `handlers_proxies.go`：代理 CRUD、批量删除/绑定、导入与输入校验。
+  - `handlers_overview.go`：Dashboard、日志及远端状态汇总。
+  - `handlers_agents.go`：注册、设备列表/备注/删除、Token。
+  - `handlers_agent_runtime.go`：Agent config、Mihomo 更新信息/队列、命令、ACK、heartbeat。
+  - `handlers_node_config.go`：节点配置获取、保存、重试同步。
+- 已独立的 `host_isolation_handlers.go`、`source_cidr_routing_handlers.go`、`source_cidr_pool_handlers.go` 保持原边界，不迁回通用 handlers。
+- 发现 `validateExistingProxyIDsContext` 在 Handler 层直接访问 `a.store.db.QueryContext`。这是 HTTP 层绕过 Store 门面的数据访问耦合；后续应评估移入 Store/Repository，并保持 ID 去重、空输入、上下文、错误码与事务行为一致。
+- Handler 拆分只移动 HTTP 适配与资源校验，不把业务状态机塞进 Handler，不改变路由注册、JSON 字段、状态码、ETag、认证中间件或错误文案合同。
+
+#### 3. WebSocket：连接生命周期、调度和协议状态机审计
+
+- 当前 `agent_websocket.go` 同时包含 Browser Events WS、浏览器 RPC 队列/Worker、事件广播/写协程、Agent WS、Agent 消息验证、Agent Apply 配置发送与 ACK、命令锁/ACK；文件混合两种客户端协议和不同生命周期。
+- 推荐同 package 拆分：
+  - `browser_websocket.go`：浏览器 ticket/session、连接升级、会话撤销、ping/close。
+  - `browser_rpc.go`：RPC job、入队、读写并发槽、Worker、超时与 context 注入。
+  - `browser_events.go`：事件队列、单写协程、广播和 overflow 处理。
+  - `agent_websocket.go`：Agent 握手、连接生命周期、消息读取/分派、心跳与连接清理。
+  - `agent_websocket_protocol.go`：消息 JSON 规范化、重复 key 拒绝、status/telemetry 校验、错误脱敏。
+  - `agent_websocket_apply.go`：生成候选配置、Apply snapshot、generation fence、配置发送、ACK、Activation 和中断失败收据。
+  - `agent_websocket_commands.go`：命令发送、命令 ACK、按设备命令锁。
+- 当前 `handleAgentWebSocket` 是重点拆分对象，但必须先把读取循环、写入协程、ping、断开清理、session/background WaitGroup 和消息分派画成生命周期图，再移动代码。
+- 状态所有权/并发不变量：
+  - Browser WS 与 Agent WS 连接状态分开管理；Browser 的 RPC worker、事件 writer 与 Agent 的连接 writer 不得共享不兼容的队列。
+  - WebSocket 每条连接的写入必须维持单写者约束；关闭连接前停止/等待后台协程，不能产生 send-on-closed、重复 close 或 goroutine 泄漏。
+  - RPC read/write global slots、deadline/cancel、队列背压与只读分类保持原语义。
+  - Agent Apply generation、request ID、policy lock、ACK、Activation 和 failed receipt 的唯一持久化所有者仍是 Apply Repository；WS 层只做协议编排。
+  - Agent 命令锁与策略锁不可因拆分改变获取顺序；保留 context-aware lock、撤销/重连竞态保护。
+  - `router.go` 的 App struct 当前集中声明 host isolation、Agent WS、Agent command、Browser session/ticket、config publish、policy mutation、Store access、restore request 等锁。它们是跨模块共享同步原语的所有权入口；不得在新文件重复创建同名或语义相同的锁。拆分时为每把锁补充 owner、保护状态、获取顺序和释放责任注释。
+- 已存在的 `agent_websocket_revocation.go` 继续作为撤销子域，不重复拆分或复制逻辑。
+
+#### 4. ConfigGen：配置生成与应用协调审计
+
+- `configgen.go` 当前包含配置构建入口、设备配置同步、模板候选配置、Mihomo secret、代理 YAML 生成、managed rules/proxy-groups 合并、悬空代理引用清理、数据库代理清单校验和目录 fsync。
+- 建议同 package 拆分：
+  - `configgen.go`：公共入口与薄编排。
+  - `configgen_candidate.go`：设备基础配置、模板候选生成与运行时模板候选。
+  - `configgen_sync.go`：授权设备配置标记 pending、批量同步和保存。
+  - `configgen_proxy_yaml.go`：代理序列化与代理/组/路由 YAML 构造。
+  - `configgen_merge.go`：托管与自定义 sections 合并、dangling references 修剪。
+  - `configgen_validation.go`：唯一 YAML key、数据库代理库存及候选配置校验。
+- 纯 YAML 变换函数可评估迁入已有 `internal/mihomo`，但必须先核对该 package 当前职责、输入输出类型和依赖方向；不得让 mihomo package 反向依赖 app/domain，也不得在 app 与 mihomo 维护两份规则合并实现。
+- 配置生成、保存草稿、审批、Apply snapshot 创建、Agent ACK/Activation 是不同阶段；拆分不得把“生成成功”误作“已审批/已激活”，不得改变 fail-closed、master hash、generation、ETag 或原子写入语义。
+
+#### 5. PostgreSQL backup / restore：P1 边界
+
+- `postgres_backup.go` 当前混合恢复上下文/锁、URL 与 CLI 参数安全处理、CLI 执行、备份下载 HTTP handler、恢复上传/恢复协调 HTTP handler。
+- `postgres_restore_journal.go` 已独立承担 Journal 校验、pending journal 检查、数据库目录状态读取与恢复目录 reconcile；不要再次拆出平行 Journal。
+- 候选拆分：`postgres_backup_handler.go`（下载备份 HTTP 适配）、`postgres_restore_handler.go`（上传恢复 HTTP 适配）、`postgres_backup_executor.go`（安全 CLI/URL/执行器）、`postgres_restore_coordinator.go`（恢复步骤编排与锁）。是否拆成独立文件取决于完整调用图与测试 fixture，优先保持恢复步骤原子边界。
+- 恢复的关键安全合同：恢复期间 Store 连接池替换、restore lock、journal 持久化、失败回滚、重新打开 Store；若回滚或重新打开失败，API gate 必须 fail-closed。任何拆分都必须覆盖取消/中断、部分恢复、journal 重启恢复、连接池替换与 gate 状态。
+- 现有恢复相关测试较多，先补函数调用/步骤状态图，不因文件行数而改变恢复算法。
+
+#### 6. 依赖调用关系（当前可确认的主链）
+
+- HTTP：Router / middleware → resource Handler → `App` service/helper → `Store` facade → `postgresDB` / `internal/persistence/postgres` repositories。
+- Agent WS：WebSocket handshake/read-dispatch → protocol validation → config/command orchestration → Store facade；Apply V2 持久化委托 `AgentApplyRepository`；Agent 回执回到 Repository，再由 WS 生命周期继续发送下一阶段消息。
+- Browser WS：ticket/session → browser event connection → RPC queue/worker → HTTP Handler（带用户/context）→ event queue/writer；事件广播与单写协程属于 Browser WS 子系统。
+- Config：配置生成入口 → settings/proxy/template/source-routing inputs → candidate YAML build/normalize/merge/validate → NodeConfig draft/save/approval → Apply snapshot/WS delivery；不得把 candidate generation 与 activation 合并。
+- Proxy mutation：HTTP Handler → policy mutation lock → Store/代理绑定事务 → authorization revocation/outbox/Agent command queue；必须按现有测试确认锁与 DB row lock 顺序。
+- Restore：restore Handler → restore lock / CLI executor / Journal coordinator → Store pool swap/reopen → API fail-closed gate；该链不能被普通 Store 文件拆分切断。
+
+#### 7. 后续统一整改顺序与验收门槛
+
+1. 先补齐函数级调用图与 App 锁所有权表，重点覆盖 Store 事务 helper、代理绑定重复边界、Agent WS read/write 生命周期、Apply V2 委托链和 Restore 步骤状态机。
+2. 第一批只移动 `store.go`、`handlers.go` 中无行为变化的函数到同 package 文件；不改接口、不改 SQL、不改锁、不改事务。
+3. 第二批拆 Browser WS 与 Agent WS 文件，先按生命周期边界移动，再逐个运行既有并发/断线/重连/soak 测试。
+4. 第三批拆 ConfigGen，纯函数优先，逐段保持 golden/config integration tests。
+5. 第四批按恢复调用图拆分 backup/restore HTTP 适配与 executor；Journal/rollback/gate 逻辑不做算法重写。
+6. 每批都要验证 Go 全量测试、Race、PostgreSQL integration、现有专项回归；前端相关批次另跑 Browser Acceptance。最终在包含全部代码和台账的同一最新 SHA 上运行完整 8 项 PR workflow，并提供每个 CI run 的可点击链接。
+7. 不将“文件拆开”作为验收结果；必须同时提供旧→新函数映射、调用方向、状态 owner、事务边界、测试覆盖与无行为变化证据。
+
+#### 本批结论与未完成项
+
+- P0 拆分候选已确认：`store.go`、`handlers.go`、`agent_websocket.go`、`configgen.go`。优先在同 package 内拆文件，不先做 package 级重构。
+- P1 候选：`postgres_backup.go`；`postgres_restore_journal.go` 已是独立边界，不重复拆。
+- 已有独立模块（代理绑定、来源 CIDR、Host Isolation、Agent WS 撤销、Apply V2 Repository）不重复审计/搬迁，只核对交界处调用和事务。
+- 本批为结构审计和台账记录；尚未生成逐函数完整调用图/锁顺序图，也未实施文件移动。不得宣称拆分完成或 CI 通过。
+- PR #691 仍 Draft/Open/未合并；head=`dev`、base=`main` 的目标分支问题仍是流程阻塞，未擅自关闭或重建 PR；不部署、不发布、不操作真实 Agent。
