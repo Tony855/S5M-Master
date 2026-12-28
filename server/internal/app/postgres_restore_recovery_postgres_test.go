@@ -380,6 +380,82 @@ func TestPostgresRestoreRecoveryCrashHelper(t *testing.T) {
 	t.Fatalf("unsupported crash stage %q", stage)
 }
 
+func TestPostgresRestoreRollbackPermissionFailuresKeepStoreClosedAndDatabasesIntact(t *testing.T) {
+	fixture := newRestoreRecoveryFixture(t, "candidate_promoted", "promoted_target_and_retained")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	adminURL, err := url.Parse(fixture.adminURL)
+	if err != nil {
+		t.Fatalf("parse maintenance URL: %v", err)
+	}
+	maintenanceDB := strings.TrimPrefix(adminURL.Path, "/")
+	role := "s5m_restore_denied_" + randomHex(4)
+	password := "test-only-" + randomHex(8)
+	roleIdent := pgx.Identifier{role}.Sanitize()
+	if _, err := fixture.admin.ExecContext(ctx, "CREATE ROLE "+roleIdent+" LOGIN PASSWORD '"+password+"'"); err != nil {
+		t.Fatalf("create restricted recovery role: %v", err)
+	}
+	defer func() {
+		_, _ = fixture.admin.ExecContext(context.Background(), "DROP ROLE IF EXISTS "+roleIdent)
+	}()
+	if _, err := fixture.admin.ExecContext(ctx, "GRANT CONNECT ON DATABASE "+pgx.Identifier{maintenanceDB}.Sanitize()+" TO "+roleIdent); err != nil {
+		t.Fatalf("grant maintenance database connect: %v", err)
+	}
+
+	restrictedURL := *adminURL
+	restrictedURL.User = url.UserPassword(role, password)
+	restrictedDB, err := sql.Open("pgx", restrictedURL.String())
+	if err != nil {
+		t.Fatalf("open restricted maintenance connection: %v", err)
+	}
+	defer restrictedDB.Close()
+	conn, err := restrictedDB.Conn(ctx)
+	if err != nil {
+		t.Fatalf("acquire restricted maintenance connection: %v", err)
+	}
+	defer conn.Close()
+
+	steps := []postgresRestoreRecoveryStep{
+		{
+			stage: "disable target database",
+			statement: "ALTER DATABASE " + pgx.Identifier{fixture.journal.TargetDatabase}.Sanitize() + " WITH ALLOW_CONNECTIONS false",
+		},
+		{
+			stage: "rename retained database",
+			statement: "ALTER DATABASE " + pgx.Identifier{fixture.journal.RetainedDatabase}.Sanitize() + " RENAME TO " + pgx.Identifier{fixture.journal.TargetDatabase + "_denied"}.Sanitize(),
+		},
+	}
+	reopened := false
+	err = rollbackPostgresRestore(
+		func(stage, statement string) error {
+			_, execErr := execPostgresRestoreRecovery(conn, statement)
+			return execErr
+		},
+		func() error {
+			reopened = true
+			return nil
+		},
+		steps...,
+	)
+	if err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("rollback error=%v, want PostgreSQL permission-denied failures", err)
+	}
+	if reopened {
+		t.Fatal("runtime Store reopened after PostgreSQL rejected recovery statements")
+	}
+	if !fixture.exists(t, fixture.journal.TargetDatabase) || !fixture.exists(t, fixture.journal.RetainedDatabase) {
+		t.Fatal("restricted rollback altered or removed a protected database")
+	}
+	if !fixture.allowConnections(t, fixture.journal.TargetDatabase) {
+		t.Fatal("restricted rollback disabled connections on the production target")
+	}
+	journal, readErr := readPostgresRestoreJournal(fixture.cfg.BackupDir)
+	if readErr != nil || journal == nil {
+		t.Fatalf("journal after permission-denied rollback=%#v err=%v; want preserved journal", journal, readErr)
+	}
+}
+
 func TestPostgresRestoreRecoveryKeepsAmbiguousCatalogFailClosed(t *testing.T) {
 	cases := []struct {
 		name, stage, shape string
