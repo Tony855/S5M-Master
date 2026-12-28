@@ -1758,3 +1758,11 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 批次 34 测试实现复核时发现：CSS 自定义属性读取到的是十六进制文本，不能直接按 RGB 数字解析。已修正 Chromium 对比度探针：先将 token 值应用到临时元素，再读取浏览器归一化后的 computed `rgb(...)`，再计算 WCAG 对比度。前一轮启动的 CI 因该测试修正提交而被取消/重跑；不得将其视为失败或通过，必须以新 HEAD 重验。修正提交：`05f9c35594e3d2bf97126ee3c957842bbc1ae04d`。
 
 - 扩展对比度目标范围时又发现 ocean 次级文字对 `--theme-bg` 背景为 4.40:1，虽对 surface/muted 达标但仍低于 4.5:1；已将 ocean token 从 `#5a748a` 微调为 `#587188`，对 bg/surface/muted 分别约 4.58/5.08/4.75:1。浏览器验收现在同时检查 `--theme-bg`、`--theme-surface`、`--theme-muted` 三类背景。相关提交：`7e8ef827cb9e56cd41f1a65886062a9ac0737f7d`、`7eeae39e564bc69ac4aaf911f394f0eab572d48f`、`a08924993969ef005fbe9b616e639bc4eab50686`。
+
+
+### 批量整改批次 35（2026-12-28，主题对比度 Chromium 探针正则转义修复）
+
+- Batch 34 最终 head `80646764c90d62570194933f1ad1f10a5e4bfe77` 的完整 CI 为 7/8 成功；唯一失败为 Admin Browser Acceptance：https://github.com/Tony855/S5M-Master/actions/runs/52200645399。S5M-Server CI、Installer Validation、多架构镜像、S5M-Agent 镜像、Mihomo DNS Core、Source Archive、Documentation 均通过。对应链接：S5M-Server CI https://github.com/Tony855/S5M-Master/actions/runs/52200645270；Installer Validation https://github.com/Tony855/S5M-Master/actions/runs/52200645214；Multi-Architecture https://github.com/Tony855/S5M-Master/actions/runs/52200645230；S5M-Agent Image https://github.com/Tony855/S5M-Master/actions/runs/52200645265；Mihomo DNS Core https://github.com/Tony855/S5M-Master/actions/runs/52200645390；Source Archive https://github.com/Tony855/S5M-Master/actions/runs/52200645222；Documentation https://github.com/Tony855/S5M-Master/actions/runs/52200645238。
+- 浏览器日志显示四主题 × 四视口的对比度计算全部返回 NaN。定位到 `scripts/tests/admin-browser-smoke.test.js` 的 RGB 解析正则写成 `/[\\\\d.]+/g`（正则字符类匹配反斜杠和字母 d，而不是数字），所以没有提取 rgb() 通道；这是测试实现错误，不代表实际页面颜色全部不合格。
+- 已修正为 `/[\\d.]+/g`，保留浏览器 computed RGB 归一化和 WCAG 计算逻辑，未改动任何 CSS 颜色或桌面/移动端布局。提交：`1862ee68e38aa0ac0c5846c7b8645caba31a62ff`。
+- 本批最终代码必须以新 HEAD 重新运行完整 PR CI，重点确认 Admin Browser Acceptance 四主题 × 四视口的对比度结果为有效数值并全部达到 4.5:1；Batch 34 的 7 项成功不能替代新 HEAD 验证。
