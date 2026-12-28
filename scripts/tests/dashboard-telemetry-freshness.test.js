@@ -337,7 +337,7 @@ assert.match(revokedBindingBranch[0], /telemetryLastRenderAt\.delete\(revokedCod
   'revoking an Agent binding must clear its render throttle state');
 assert.match(revokedBindingBranch[0], /telemetryLastReceivedAt\.delete\(revokedCode\)/,
   'revoking an Agent binding must clear its server timestamp watermark');
-const socketOpenBranch = source.match(/socket\.onopen = \(\) => \{[\s\S]*?\n          \};/);
+const socketOpenBranch = source.match(/socket\\.onopen = \\(\\) => \\{[\\s\\S]*?\\n[ \\t]*\\};/);
 assert.ok(socketOpenBranch, 'WebSocket reconnect handler must exist');
 assert.match(socketOpenBranch[0], /telemetryLastReceivedAt\.clear\(\)/,
   'a new WebSocket event-stream epoch must reset per-Agent server timestamp watermarks');

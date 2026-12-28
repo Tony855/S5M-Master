@@ -2074,3 +2074,11 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 解析模块依赖浏览器提供的 URLSearchParams、btoa 与标准 URI 编码函数；Node 测试通过 VM 注入等价标准环境，不引入 npm 依赖。
 - 新提交后的精确 HEAD 必须重新运行完整 8 项 CI；Admin Browser Acceptance 仍不能替代真实后端 E2E。
 - PR #691 保持 Draft/open；不合并、不部署、不发布。真实 Staging 性能与公网 WebSocket soak 仍为外部环境阻塞。
+
+### 批量整改批次 50（2026-12-28，修正 WebSocket 重连测试的缩进耦合）
+
+- 批次 49 新 HEAD `503695e5b5ae2df8786ad2734ee77f8473f9500b` 的 Installer Validation 在执行 JS 契约测试时失败；`admin-proxy-import.js` 与 `app.js` 的 `node --check`、代理导入解析测试、代理管理状态测试及遥测 freshness 测试均已通过。
+- 失败定位在 `scripts/tests/dashboard-telemetry-freshness.test.js`：WebSocket `socket.onopen` 回调提取正则将结束行缩进硬编码为 10 个空格，但生产源码实际结束行为 8 个空格，导致提取结果为空。回调中的重连 epoch 清理和按页面恢复快照逻辑均仍存在。
+- 将回调提取正则改为允许结束行空白缩进，不改变回调内部的任何断言，不放宽对水位清理、仪表盘刷新、设备/代理/配置/模板/系统页重连行为的检查。
+- 本次为测试契约的格式鲁棒性修正，不修改生产 WebSocket 代码；新 HEAD 必须重新运行全部 8 项 CI。之前 SHA 的成功项和失败项均不能替代新 HEAD 验收。
+- PR #691 保持 Draft/open；不合并、不部署、不发布。
