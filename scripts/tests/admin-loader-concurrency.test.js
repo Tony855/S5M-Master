@@ -307,10 +307,10 @@ const flushMicrotasks = async () => {
       String,
       Number
     };
-    const dnsLoader = source.match(/const loadDnsSettings = async \\(\\) => \\{[\\s\\S]*?\\n    \\};/);
+    const dnsLoader = source.match(/const loadDnsSettings = async \\(\) => \\{[\\s\\S]*?\n    \\};/);
     assert.ok(dnsLoader, 'DNS settings loader must exist');
     const dnsContext = vm.createContext(state);
-    vm.runInContext(dnsLoader[0] + '\\nthis.loadDnsSettings = loadDnsSettings;', dnsContext);
+    vm.runInContext(dnsLoader[0] + '\nthis.loadDnsSettings = loadDnsSettings;', dnsContext);
 
     const first = dnsContext.loadDnsSettings();
     assert.equal(requests.length, 1);
