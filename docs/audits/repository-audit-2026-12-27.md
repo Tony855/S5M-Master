@@ -2324,3 +2324,6 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 
 
 - 批次 51 同一测试文件的第二处旧归属断言也已定位：`initial Agent list status must use the canonical heartbeat freshness rule` 仍从 app.js/遥测拼接源码查找原内联语句。现已改为直接检查 `admin-agent-snapshot.js` 中通过注入 helper 调用规范心跳判断；遥测 helper 自身的 90 秒/时钟偏移边界测试仍留在 `admin-telemetry.js` 相关契约中。
+
+
+- 批次 51 fixture 排序断言复核：CI 显示投影结果正确按 last_seen 降序排列，实际前两项为 last_seen=999/998，fixture 中 node-new 只有 995，却被错误期望排在第一。已将 node-new fixture 时间改为 1000，并同步时间标签断言；未修改生产排序逻辑。

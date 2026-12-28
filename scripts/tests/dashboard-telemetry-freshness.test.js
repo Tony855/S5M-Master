@@ -443,7 +443,7 @@ const command = { id: 'cmd-1', status: 'queued' };
 const result = {
   'node-old': { last_seen: 800, authorized: false, token_configured: false, status: { hostname: 'old-host', received_at: 1 } },
   'node-new': {
-    last_seen: 995, remark: 'primary', authorized: true, token_configured: true, _enabled: true,
+    last_seen: 1000, remark: 'primary', authorized: true, token_configured: true, _enabled: true,
     pending_command: command, command_result: { id: 'cmd-0', status: 'success' },
     status: {
       received_at: 900, hostname: 'host-a', os: 'linux', arch: 'amd64', mihomo_version: ' v1.2 ',
@@ -489,7 +489,7 @@ assert.equal(newest.Version, 'runtime-2');
 assert.equal(newest.ConfigHash, 'abc');
 assert.equal(newest.telemetryUpdatedAt, 700000);
 assert.equal(newest.telemetrySampledAt, 699000);
-assert.equal(newest.updated_at, 'ts:995');
+assert.equal(newest.updated_at, 'ts:1000');
 assert.equal(newest.telemetryUpdatedAtLabel, 'ts:700');
 assert.equal(newest.pendingCommand, command);
 assert.equal(newest.commandResult.status, 'success');
