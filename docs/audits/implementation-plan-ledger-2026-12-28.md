@@ -781,3 +781,34 @@
 - config-yaml-quick-settings.test.js 的快捷设置断言已迁移至新模块，Master DNS 设置仍由原应用层合同验证。
 - server-ci 与 installer-validation 已纳入新模块语法检查和测试，installer-validation paths 已纳入新增源码/测试。
 - 本记录写入时 Node 本地执行与新 HEAD 完整 CI 尚待验证，不提前标记通过。
+
+
+### 批次 86 — Mihomo 模板/Master DNS 与系统运维域模块化审计方案（2026-12-28）
+
+#### 当前审计
+- 本批基线 HEAD：463a1283ca3c501208f089e5e67ffc045bd77c57。
+- app.js 中 Mihomo 模板域包含模板 Profile 列表、选中模板、创建表单、未保存草稿保护、版本/节点快照、平台范围筛选、批量设备选择、模板验证/保存/发布/批量 Apply/回滚/历史版本删除等状态和 handler，约 280 行。
+- Master DNS bootstrap/default resolver 设置已在模板页，使用 settings.get Browser WS 读取、/api/v1/settings REST PUT 保存；必须随模板页一起归属 admin-templates 模块，不能放回配置页。
+- 模板加载具有 templateLoadPromise 单飞与 queued follow-up、generation fencing；同一模板有未保存草稿时 refresh 不得覆盖；模板 Profile/versions/nodes 响应必须 shape validate；平台范围根据 nodes REST runtime_platform 过滤。
+- 发布流程必须先确认，再 validate、保存精确 draft、最后 publish；批量 Apply/节点回滚/历史版本删除均有明确确认，必须保留逐设备结果、当前版本禁止删除、设备仍绑定版本的后端错误原样展示。
+- 系统运维域包含 system.logs.get 单飞+queued refresh、日志数据格式校验、数据库备份下载和数据库恢复确认/文件大小上限/重新登录；downloadBackup 与 restoreBackup 的特殊 401/文件/DOM 处理不能被简单合并成普通 api 调用。
+- 受影响测试：admin-page-response-contracts.test.js 静态检查 system log loader 与模板 handlers；dashboard-telemetry-freshness.test.js 检查 app 的 page/open/reconnect 入口仍调用 loadSystemLogs/loadDnsSettings/loadMihomoTemplate；这些调用入口必须留在 app.js。
+
+#### 实施方案
+1. 新增 server/web/admin-templates.js，使用 S5MAdminTemplates.createTemplates(deps) 接收 ref/computed、api、sendBrowserWSControl、showMsg、ElementPlus；模块单一持有模板与 Master DNS 状态、generation、load locks、所有模板/DNS handlers。
+2. 新增 server/web/admin-system.js，使用 S5MAdminSystem.createSystem(deps) 接收 ref、sendBrowserWSControl、api、authHeaders、logout、showMsg、ElementPlus、windowRef；模块持有 system logs 与 backup/restore 状态和 handlers。
+3. app.js 在 setup 中实例化两个模块，显式注入现有共享服务并解构模板绑定；页面导航、onOpen、WS reconnect 的调用入口留在 app.js。
+4. 从 app.js 移除模板/Master DNS/系统日志/备份恢复状态与 handler；不移动 kernel update、Host Isolation、Agent 设备管理、Agent 模式或主应用生命周期。
+5. index.html 在 app.js 前加载 admin-templates.js 与 admin-system.js。
+6. 新增 admin-templates.test.js 覆盖 template load 单飞/排队、draft preservation、platform filtering、REST response shape、validate-save-publish 顺序、batch apply/rollback confirmation、current-version delete guard、Master DNS settings read/write。
+7. 新增 admin-system.test.js 覆盖 system log single-flight/queued refresh/malformed response、backup fetch/401 handling、restore file size/confirmation/FormData/logout。
+8. 更新 admin-page-response-contracts.test.js 将模板与日志代码所有权断言改为读取新模块；保留 app.js 导航、page route 和 reconnect 调用断言；CI path/syntax/test gates 同步新增模块和测试。
+9. 对最新 HEAD 执行所有新增 Node 测试、页面合同、浏览器接受测试和完整 8 项 PR CI。
+
+#### 保护条件
+- 不改变 Mihomo template REST routes/payload、Master DNS settings.get/settings PUT 字段、节点模板回滚、批量 Apply、版本删除行为。
+- 保留模板发布 validate -> draft save -> publish 顺序与用户确认；不自动将模板发布或草稿保存应用到 Agent。
+- 保留 template load promise/generation、unsaved draft preservation、profile/version/node shape checks 和 platform filtering。
+- 保留系统日志单飞刷新、数据库备份下载 401 logout、恢复 128 MiB 文件限制、确认、成功后 logout。
+- 不移动页面导航、WebSocket reconnect page routing、kernel update、Host Isolation 或 Agent 域状态。
+- PR #691 不合并、不部署、不发布、不操作真实 Agent。
