@@ -5,6 +5,7 @@ const { chromium } = require('playwright');
 
 const baseURL = process.env.ADMIN_E2E_BASE_URL;
 const username = process.env.ADMIN_E2E_USERNAME;
+const allowedHost = process.env.ADMIN_E2E_ALLOWED_HOST;
 const currentPassword = process.env.ADMIN_E2E_CURRENT_PASSWORD;
 const rotatedPassword = process.env.ADMIN_E2E_ROTATED_PASSWORD;
 const artifactDir = process.env.ADMIN_E2E_ARTIFACT_DIR || path.join(process.cwd(), 'artifacts', 'admin-real-login');
@@ -14,19 +15,22 @@ function required(value, name) {
   return value;
 }
 
-function validateTarget(value) {
+function validateTarget(value, expectedHost) {
   const url = new URL(value);
   assert.equal(url.protocol, 'https:', 'Real-login acceptance requires HTTPS');
   assert.notEqual(url.hostname, 'bind.v2net.cc', 'Production host is blocked for password-rotation acceptance');
+  assert.ok(expectedHost, 'ADMIN_E2E_ALLOWED_HOST is required');
+  assert.equal(url.hostname, expectedHost, 'Staging URL must exactly match the explicitly allowed hostname');
   return url;
 }
 
 (async () => {
   required(baseURL, 'ADMIN_E2E_BASE_URL');
   required(username, 'ADMIN_E2E_USERNAME');
+  required(allowedHost, 'ADMIN_E2E_ALLOWED_HOST');
   required(currentPassword, 'ADMIN_E2E_CURRENT_PASSWORD');
   required(rotatedPassword, 'ADMIN_E2E_ROTATED_PASSWORD');
-  validateTarget(baseURL);
+  validateTarget(baseURL, allowedHost);
   assert.ok(Array.from(rotatedPassword).length >= 12, 'Rotated password must contain at least 12 characters');
   assert.ok(Buffer.byteLength(rotatedPassword, 'utf8') <= 72, 'Rotated password must not exceed 72 UTF-8 bytes');
   assert.notEqual(currentPassword, rotatedPassword, 'Current and rotated passwords must differ');
@@ -45,6 +49,7 @@ function validateTarget(value) {
 
   try {
     await page.goto(baseURL, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    assert.equal(new URL(page.url()).hostname, allowedHost, 'Browser navigation must remain on the explicitly allowed staging hostname');
     await page.locator('.login-wrap').waitFor({ state: 'visible', timeout: 15000 });
     await page.locator('input[placeholder="账号 (默认 admin)"]').fill(username);
     await page.locator('input[placeholder="密码"]').fill(currentPassword);
