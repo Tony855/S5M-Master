@@ -634,11 +634,11 @@ html,body{background:var(--bg);color:var(--text)}.layout{background:var(--bg)}
   padding: 6px 0;
 }
 .agent-proxy-mode-popper .el-select-dropdown__item {
-  box-sizing: border-box;
+  box-sizing: border-box !important;
   display: flex;
   align-items: center;
-  min-height: 38px;
-  height: auto;
+  min-height: 38px !important;
+  height: auto !important;
   padding: 8px 14px;
   line-height: 1.45;
   white-space: normal;
@@ -647,5 +647,5 @@ html,body{background:var(--bg);color:var(--text)}.layout{background:var(--bg)}
 @media (max-width: 600px) {
   .agent-proxy-mode-popper.el-popper,
   .agent-proxy-mode-popper .el-select-dropdown { max-width: calc(100vw - 24px); }
-  .agent-proxy-mode-popper .el-select-dropdown__item { min-height: 42px; }
+  .agent-proxy-mode-popper .el-select-dropdown__item { min-height: 42px !important; }
 }
