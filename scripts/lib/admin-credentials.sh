@@ -165,12 +165,12 @@ print(urlunsplit(parsed._replace(netloc=netloc)))
     set_env_value S5M_ADMIN_PASSWORD "$admin_pass"
   fi
 
-  if ! python3 - "$admin_pass" <<'PY'
+  if ! printf '%s' "$admin_pass" | python3 -c '
 import sys
-password = sys.argv[1]
+password = sys.stdin.read()
 if len(password) < 12 or len(password.encode("utf-8")) > 72:
     raise SystemExit("initial administrator password must be at least 12 characters and at most 72 UTF-8 bytes")
-PY
+'
   then
     echo "❌ 首次管理员密码不符合安全要求：至少 12 个字符，且不超过 72 个 UTF-8 字节。" >&2
     return 1
