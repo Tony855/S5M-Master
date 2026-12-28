@@ -615,3 +615,12 @@
 - 不新增 bundler、ES module 或运行时依赖；不改变无 bundler 的全局脚本架构。
 - 后续代理/模板/Agent 模块仍按批次 80 顺序逐步推进；本批不以“减少行数”为理由机械移动函数。
 - PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 81 实施记录（源码拆分第一批）
+- 已新增 `server/web/admin-core.js`，以 `S5MAdminCore.createCore()` 导出四个无 Vue/DOM/API 依赖的纯函数：Mihomo 版本规范化、字节格式化、速率格式化、代理设备绑定计数。
+- `app.js` 已改为显式实例化 core 并从工厂结果解构函数；原四处本地实现已移除，模板暴露名及调用点不变。
+- `index.html` 在 app.js 前加载 admin-core.js；现有五个模块与 Vue/Element Plus 的顺序未调整。
+- 新增直接加载模块的 `admin-core.test.js`，覆盖版本前缀、单位边界、负值/无效数值、代理内去重、跨代理累计和特殊对象键。
+- server-ci 与 installer-validation 已纳入新模块语法检查及测试；installer-validation paths 过滤已纳入新增源码和测试。
+- 本记录写入时：源码已完成静态替换检查；Node 本地执行与新 HEAD CI 尚待验证，不提前标记通过。

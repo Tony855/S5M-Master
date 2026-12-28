@@ -1,7 +1,9 @@
 const { createApp, ref, reactive, onMounted, onUnmounted, computed, watch, nextTick } = Vue;
+const adminCore = window.S5MAdminCore.createCore();
 
 createApp({
   setup() {
+    const { normalizeMihomoVersion, fmtBytes, fmtSpeed, buildMachineProxyCounts } = adminCore;
     const page = ref('dashboard');
     const isCompactViewport = ref(typeof window !== 'undefined' && window.innerWidth <= 760);
     const updateCompactViewport = () => {
@@ -423,15 +425,6 @@ createApp({
       if (!item) return '未找到已授权的节点实例';
       return (item.online ? '在线' : '离线') + (item.hostname ? ' · ' + item.hostname : '');
     };
-    const buildMachineProxyCounts = (items) => {
-      const counts = Object.create(null);
-      (Array.isArray(items) ? items : []).forEach(proxy => {
-        const codes = new Set((Array.isArray(proxy && proxy.machine_codes) ? proxy.machine_codes : [])
-          .map(code => String(code || '').trim()).filter(Boolean));
-        codes.forEach(code => { counts[code] = (counts[code] || 0) + 1; });
-      });
-      return counts;
-    };
     // Build the reverse binding index once per proxy-list change. Instance cards
     // call this accessor more than once per row, so scanning every proxy during
     // each render would otherwise multiply work by instances × proxies.
@@ -458,28 +451,7 @@ createApp({
     const getUnboundCount = () => proxies.value.filter(p => !(Array.isArray(p.machine_codes) && p.machine_codes.length)).length;
     // =============================
 
-    // Normalize upstream Mihomo version strings before the UI adds its display prefix.
-    // Accept plain versions and repeated v/V prefixes without rendering vv1.19.33.
-    const normalizeMihomoVersion = (value) => {
-      return String(value || '').trim().replace(/^(?:v)+/i, '');
-    };
-
-    const fmtBytes = (n) => {
-      n = Number(n) || 0;
-      if (n < 1024) return n + ' B';
-      const units = ['KB','MB','GB','TB'];
-      let i = -1;
-      do { n /= 1024; i++; } while (n >= 1024 && i < units.length - 1);
-      return n.toFixed(2) + ' ' + units[i];
-    };
-
-    const fmtSpeed = (n) => {
-      n = Math.max(0, Number(n) || 0);
-      if (n < 1024) return n.toFixed(0) + ' B/s';
-      if (n < 1024 * 1024) return (n / 1024).toFixed(2) + ' KB/s';
-      if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(2) + ' MB/s';
-      return (n / (1024 * 1024 * 1024)).toFixed(2) + ' GB/s';
-    };
+    // Pure formatting and normalization helpers are owned by admin-core.js.
 
     const authHeaders = (extra) => Object.assign({ 'Authorization': 'Bearer ' + token.value }, extra || {});
     const showMsg = (msg, type) => { ElementPlus.ElMessage({ message: msg, type: type || 'info', duration: 3000 }); };

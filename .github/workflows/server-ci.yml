@@ -85,10 +85,13 @@ jobs:
           node-version: "22"
 
       - name: Check admin UI JavaScript syntax
-        run: node --check server/web/app.js
+        run: |
+          node --check server/web/admin-core.js
+          node --check server/web/app.js
 
       - name: Run admin UI contract tests
         run: |
+          node scripts/tests/admin-core.test.js
           node scripts/tests/admin-page-response-contracts.test.js
           node scripts/tests/admin-instance-proxy-mode-feedback.test.js
           python3 scripts/tests/admin-ui-style-contract.test.py
