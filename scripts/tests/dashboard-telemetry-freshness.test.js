@@ -410,3 +410,104 @@ assert.equal(telemetryBranch[0].includes('loadAgentsData()'), false,
 
 assert.equal(heartbeatBranch[0].includes('loadAgentsData()'), false,
   'heartbeat events must not trigger full Agent inventory reads when the dashboard inventory is not loaded');
+
+
+// Agent inventory snapshot projection is a pure, dependency-injected transformation.
+const agentSnapshotSource = fs.readFileSync('server/web/admin-agent-snapshot.js', 'utf8');
+const snapshotWindow = {};
+vm.runInNewContext(agentSnapshotSource, { window: snapshotWindow });
+assert.equal(typeof snapshotWindow.S5MAdminAgentSnapshot.project, 'function',
+  'Agent snapshot module must expose its projection API');
+const projectionCalls = { heartbeat: 0, telemetry: 0, version: 0, timestamp: 0 };
+const projectionHelpers = {
+  isAgentHeartbeatOnline(lastSeen, now) {
+    projectionCalls.heartbeat++;
+    const age = Number(now) - Number(lastSeen);
+    return Number(lastSeen) > 0 && age >= -30 && age <= 90;
+  },
+  normalizeTelemetryFields(status, receivedAt) {
+    projectionCalls.telemetry++;
+    return { telemetryUpdatedAt: Number(receivedAt) || 0, telemetryStale: status.telemetry_stale === true,
+      connections: Number(status.connections) || 0 };
+  },
+  normalizeMihomoVersion(value) {
+    projectionCalls.version++;
+    return String(value || '').trim();
+  },
+  formatAgentTimestamp(value) {
+    projectionCalls.timestamp++;
+    return Number(value) > 0 ? 'ts:' + Number(value) : '';
+  }
+};
+const command = { id: 'cmd-1', status: 'queued' };
+const result = {
+  'node-old': { last_seen: 800, authorized: false, token_configured: false, status: { hostname: 'old-host', received_at: 1 } },
+  'node-new': {
+    last_seen: 995, remark: 'primary', authorized: true, token_configured: true, _enabled: true,
+    pending_command: command, command_result: { id: 'cmd-0', status: 'success' },
+    status: {
+      received_at: 900, hostname: 'host-a', os: 'linux', arch: 'amd64', mihomo_version: ' v1.2 ',
+      telemetry_received_at_ms: 700000, telemetry_sampled_at_ms: 699000, connections: 7,
+      mihomo_process_running: true, mihomo_api_healthy: true, runtime_platform: 'linux/amd64',
+      tun_supported: true, _image_included: true, _available: true, _control_supported: true,
+      _running: true, _enabled: false, _domestic_listener: true, _dns_healthy: true,
+      _last_error: 'none', _version: 'runtime-2', _config_sha256: 'abc'
+    }
+  },
+  'node-process-failed': {
+    last_seen: 999, status: { received_at: 900, mihomo_process_running: false, last_error: 'process stopped' }
+  },
+  'node-api-failed': {
+    last_seen: 998, status: { received_at: 900, hostname: 'api-host', mihomo_api_healthy: false }
+  },
+  'node-no-status': { last_seen: 0, status: null }
+};
+const originalResult = JSON.stringify(result);
+const projected = snapshotWindow.S5MAdminAgentSnapshot.project(result, 1000, projectionHelpers);
+assert.deepEqual(projected.map(item => item.code), [
+  'node-new', 'node-process-failed', 'node-api-failed', 'node-old', 'node-no-status'
+], 'Agent snapshots must be sorted by last_seen descending');
+const newest = projected[0];
+assert.equal(newest.authorized, true);
+assert.equal(newest.tokenConfigured, true);
+assert.equal(newest.online, true);
+assert.equal(newest.hostname, 'host-a');
+assert.equal(newest.mihomoVersion, 'v1.2');
+assert.equal(newest.mihomoRunning, true);
+assert.equal(newest.mihomoApiHealthy, true);
+assert.equal(newest.runtimePlatformReported, true);
+assert.equal(newest.tunSupported, true);
+assert.equal(newest.ImageIncludedReported, true);
+assert.equal(newest.ImageIncluded, true);
+assert.equal(newest.CapabilityReported, true);
+assert.equal(newest.ControlSupported, true);
+assert.equal(newest.Running, true);
+assert.equal(newest.Enabled, true, 'top-level _enabled retains precedence over status._enabled');
+assert.equal(newest.DNSHealthy, true);
+assert.equal(newest.LastError, 'none');
+assert.equal(newest.Version, 'runtime-2');
+assert.equal(newest.ConfigHash, 'abc');
+assert.equal(newest.telemetryUpdatedAt, 700000);
+assert.equal(newest.telemetrySampledAt, 699000);
+assert.equal(newest.updated_at, 'ts:995');
+assert.equal(newest.telemetryUpdatedAtLabel, 'ts:700');
+assert.equal(newest.pendingCommand, command);
+assert.equal(newest.commandResult.status, 'success');
+assert.equal(projected[1].runtimeMessage, 'process stopped',
+  'Mihomo process failure must preserve the Agent-provided diagnostic');
+assert.equal(projected[2].runtimeMessage, 'Mihomo API 健康检查未通过',
+  'Mihomo API failure must have a distinct diagnostic');
+assert.equal(projected[3].online, false, 'expired heartbeat must be offline');
+assert.equal(projected[3].runtimeMessage, '运行状态已记录，但心跳已超时；请检查 Agent 进程和网络连接');
+assert.equal(projected[4].runtimeMessage, '尚无通信记录；请检查 Agent 是否启动、绑定 Token 和主控地址');
+assert.equal(JSON.stringify(result), originalResult, 'projection must not mutate the source Agent map');
+assert.equal(projectionCalls.heartbeat, 5);
+assert.equal(projectionCalls.telemetry, 5);
+assert.equal(projectionCalls.version, 5);
+assert.equal(projectionCalls.timestamp, 6,
+  'timestamp formatting must be called only for positive heartbeat and telemetry timestamps');
+const emptyProjection = snapshotWindow.S5MAdminAgentSnapshot.project({}, 1000, projectionHelpers);
+assert.deepEqual(emptyProjection, [], 'empty Agent maps must produce an empty snapshot');
+assert.throws(() => snapshotWindow.S5MAdminAgentSnapshot.project([], 1000, projectionHelpers),
+  /Agent snapshot data must be an object map/,
+  'invalid array payloads must be rejected at the pure module boundary');
