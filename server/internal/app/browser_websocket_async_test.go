@@ -1201,3 +1201,108 @@ func TestBrowserWebSocketRejectsTicketThatExpiresWhileWaitingForStoreLease(t *te
 		t.Fatal("expired-ticket handshake did not return")
 	}
 }
+
+
+func TestBrowserWebSocketSessionRevocationCannotMissConcurrentHandshake(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "browser-ws-revocation-race.db"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	t.Cleanup(func() { _ = store.db.Close() })
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte("test-admin-password"), bcrypt.DefaultCost)
+	if err != nil {
+		t.Fatalf("hash admin password: %v", err)
+	}
+	if err := store.CreateUser("admin", string(passwordHash), "admin"); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	user, err := store.UserByUsername("admin")
+	if err != nil || user == nil {
+		t.Fatalf("read admin user: user=%#v err=%v", user, err)
+	}
+
+	const ticket = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	validated := make(chan struct{})
+	releaseHandshake := make(chan struct{})
+	app := &App{
+		store: store,
+		browserTickets: map[string]browserWSTicket{
+			ticket: {Username: "admin", AuthVersion: user.AuthVersion, ExpiresAt: time.Now().Add(5 * time.Second)},
+		},
+		afterBrowserWSTicketValidated: func() {
+			close(validated)
+			<-releaseHandshake
+		},
+	}
+	server := httptest.NewServer(http.HandlerFunc(app.handleBrowserEventsWebSocket))
+	defer server.Close()
+
+	dialDone := make(chan struct {
+		conn *websocket.Conn
+		err  error
+	}, 1)
+	header := http.Header{"Origin": []string{"http://" + server.Listener.Addr().String()}}
+	go func() {
+		conn, _, err := websocket.DefaultDialer.Dial(
+			"ws"+strings.TrimPrefix(server.URL, "http")+"/?ticket="+ticket,
+			header,
+		)
+		dialDone <- struct {
+			conn *websocket.Conn
+			err  error
+		}{conn: conn, err: err}
+	}()
+
+	select {
+	case <-validated:
+	case <-time.After(2 * time.Second):
+		close(releaseHandshake)
+		t.Fatal("browser handshake did not reach the authenticated-but-unregistered state")
+	}
+
+	// Password rotation commits after ticket validation but before registry
+	// insertion. Its session-revocation snapshot must wait for the handshake
+	// registry lock and then close the just-registered stale session.
+	if _, err := store.db.Exec("UPDATE users SET auth_version = auth_version + 1 WHERE username = ?", "admin"); err != nil {
+		close(releaseHandshake)
+		t.Fatalf("advance administrator auth version: %v", err)
+	}
+	revocationDone := make(chan struct{})
+	go func() {
+		app.revokeBrowserEventSessionsExcept("admin", nil)
+		close(revocationDone)
+	}()
+	close(releaseHandshake)
+
+	var dial struct {
+		conn *websocket.Conn
+		err  error
+	}
+	select {
+	case dial = <-dialDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("browser handshake did not finish after session revocation")
+	}
+	if dial.conn != nil {
+		defer dial.conn.Close()
+	}
+	select {
+	case <-revocationDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("session revocation did not finish after the handshake registry insertion")
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		app.browserWSMu.Lock()
+		active := len(app.browserWSClients)
+		app.browserWSMu.Unlock()
+		if active == 0 {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	app.browserWSMu.Lock()
+	defer app.browserWSMu.Unlock()
+	t.Fatalf("revocation missed a concurrent stale browser session: active=%d dial_error=%v", len(app.browserWSClients), dial.err)
+}
