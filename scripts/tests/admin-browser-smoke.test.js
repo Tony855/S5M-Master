@@ -433,11 +433,16 @@ function rpcData(type) {
                   };
                 }));
                 const expectedOptionMinHeight = viewport.width <= 600 ? 42 : 38;
-                assert.ok(optionGeometry.every(item =>
-                  item.visible
-                  && item.height >= expectedOptionMinHeight
-                  && Number.parseFloat(item.minHeight) >= expectedOptionMinHeight
-                ), viewport.name + '/' + theme + ': device proxy mode options must remain visible and enforce the minimum computed row height; actual=' + JSON.stringify(optionGeometry));
+                assert.ok(optionGeometry.every(item => {
+                  const minHeight = Number.parseFloat(item.minHeight);
+                  const computedHeight = Number.parseFloat(item.computedHeight);
+                  return item.visible
+                    && Number.isFinite(minHeight)
+                    && minHeight >= expectedOptionMinHeight
+                    && Number.isFinite(computedHeight)
+                    && computedHeight >= expectedOptionMinHeight
+                    && Math.abs(item.height - computedHeight) <= 0.1;
+                }), viewport.name + '/' + theme + ': device proxy mode options must meet the CSS minimum row height after the transition; actual=' + JSON.stringify(optionGeometry));
                 await page.keyboard.press('Escape');
               }
               const detailActions = await page.locator('.agent-detail-actions').evaluate(root => {
