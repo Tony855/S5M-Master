@@ -22,6 +22,13 @@ const selfClosingVueComponents = html.match(/<(?:el-[a-z][\w-]*|component|[A-Z][
 assert.deepEqual(selfClosingVueComponents, [],
   'in-DOM Vue templates must explicitly close custom components; the browser HTML parser ignores self-closing syntax on non-void tags');
 
+const deviceProxyModeSelect = html.match(/<el-select[^>]*aria-label="当前设备代理模式"[^>]*>([\\s\\S]*?)<\\/el-select>/);
+assert.ok(deviceProxyModeSelect, 'device proxy mode select must exist');
+const deviceProxyModeValues = [...deviceProxyModeSelect[1].matchAll(/<el-option\\b[^>]*value="([^"]+)"[^>]*><\\/el-option>/g)]
+  .map(match => match[1]);
+assert.deepEqual(deviceProxyModeValues, ['rule', 'split', 'global', 'return', 'game'],
+  'device proxy mode options must remain five explicit sibling component declarations in the intended order');
+
 const browserSocketHandler = realtimeModuleSource.match(/const onMessage = \(event\) => \{[\s\S]*?\n    \};/);
 assert.ok(browserSocketHandler, 'browser WebSocket business message handler must exist');
 assert.match(browserSocketHandler[0], /const message = envelope;/,
