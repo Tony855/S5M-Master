@@ -2264,3 +2264,43 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 #### 验收
 - 每种注入故障都能返回明确阶段错误；Close 附加失败不覆盖主错误；不产生部分状态结果。
 - PostgreSQL 17 相关单测、集成测试、Race 和 S5M-Server CI 通过；最终完整 8 项 CI 同一 SHA 全绿。
+
+
+## 5. 统一批量整改进度记录（2026-12-28）
+
+### 批次 51 实施结果：Agent 列表快照投影纯函数
+- 方案已在批次 51 写入，并在实施前明确保留 `server_time` 提取/同步在主应用，避免纯函数重复遍历输入。
+- 已新增 `server/web/admin-agent-snapshot.js`；字段映射、运行诊断、能力/运行状态派生、时间标签和排序由纯函数完成，所有时间/遥测/Mihomo helper 通过参数注入。
+- `loadAgentsData` 继续管理 WS 请求、服务端时钟同步、revision fencing、Vue 状态提交、选中设备、代理模式异步读取、错误处理和刷新队列。
+- 已增加 fixture 测试覆盖排序、字段映射、运行状态/故障文案、时间格式化、命令对象、输入不变性、空 map 和非法数组。
+- 代码提交：`8673404e4991cf0e02033e74aa511426c16aa4e9`；测试/台帐断言修正提交：`3267575e08e40a3880031946b7a2b96f964da62f`。
+- 结果状态：**已实施，待最终 CI 验证**。当前没有声称测试通过。
+
+### 批次 52 实施结果：浏览器 WebSocket RPC 请求生命周期
+- 新增 `server/web/admin-ws-rpc.js`，将 pending request map、36 秒客户端 deadline、request_id、成功/失败结算、`bound_nodes` 附加错误字段、socket.send 异常清理和 reject-all 抽离为依赖注入 manager。
+- `app.js` 保留 transport 连接/关闭/重连、ticket、事件解析、业务事件分派和页面刷新；仅将 RPC send/resolve/reject 委托给 manager。
+- 保留 30 秒服务端 deadline 与 36 秒浏览器 deadline 的余量关系；未改变 WebSocket URL、ticket、事件名、页面同步、遥测序号和状态 revision。
+- 新增 `scripts/tests/admin-websocket-rpc.test.js`，覆盖未连接、成功响应、失败响应及 bound_nodes、客户端超时、socket.send 异常、多 pending reject-all 和未知 request_id。
+- 新模块已加入 `index.html` defer 顺序、Installer Validation path filter、JS syntax check 和测试执行。
+- 代码提交：`dbe57e1ffe432218595c76b335f1182ee529f61d`。
+- 结果状态：**已实施，待最终 CI 验证**。整个 `connectBrowserEvents` 仍不整体迁移；其业务事件分派与 Vue 状态高度耦合，后续只有在建立独立状态回调契约和测试后才考虑继续拆分。
+
+### 批次 53 实施结果：PostgreSQL 恢复 Catalog 读取故障注入
+- 新增窄接口 `postgresRestoreCatalogQueryer` / `postgresRestoreCatalogRows` 与生产 SQL adapter；SQL 内容、Catalog 字段、参数、advisory lock 和恢复状态判定保持不变。
+- 新增 `readPostgresRestoreDatabaseStates`，统一处理 Query、Scan、Rows.Err、Rows.Close；Scan/遍历错误与 Close 错误同时发生时使用 `errors.Join` 保留两类诊断，失败时不返回部分状态 map。
+- `inspectPendingPostgresRestoreJournal` 仅在完整读取成功后继续 owner 检查与 reconciliation；读取异常沿原 fail-closed 启动路径返回。
+- 新增 fake queryer/rows 测试，覆盖 Query 失败、Scan 失败、迭代失败、Close 失败、主错误与 Close 错误并发、context cancellation 和成功读取。
+- 没有 revoke/修改 PostgreSQL 系统 catalog 权限，没有改变数据库恢复顺序、journal 格式、数据库 rename/ALLOW_CONNECTIONS、活动连接检查或 API gate。
+- 代码提交：`49d5bc218fca829ff0086c3c6b41b57a14e4eba7`。
+- 结果状态：**已实施，待 PostgreSQL 17 集成测试及最终 CI 验证**。
+
+### 模板加载与 HTML/CSS 审计复核
+- 复核 `loadMihomoTemplate`：已有单一 in-flight promise、后续刷新合并、generation fencing；模板列表状态写入前有 generation 检查，详情/profile、versions、nodes 三个请求属于独立必要数据源并行，不判定为重复请求。本次没有新证据要求修改，不重复实现批次 44 已有保护。
+- 复核 HTML/CSS 自动化契约：四主题 token 权威文件、桌面/移动布局、窄屏 metric grid、移动导航滚动、桌面/移动管理员头像与 topbar 尺寸、减少动态效果和基础可访问性均有静态契约覆盖。批次 42/43 已完成的 CSS/HTML 清理不重复处理；本轮没有 CSS 改动。
+- 浏览器模拟验收仍不等同于真实设备/真实后端验收。
+
+### 当前批量提交与 CI 约束
+- 本节追加前 `dev` HEAD：`49d5bc218fca829ff0086c3c6b41b57a14e4eba7`。
+- 该 SHA 的 8 项 PR workflow 已触发；在本次记录提交前处于 queued/pending，不能作为最终验收结论。
+- 本台帐更新会产生新 HEAD，之后必须以新 HEAD 重新运行并核对完整 8 项 CI；任何失败先读取 job logs 并在同一 PR 批量修复。
+- PR #691 继续 Draft/open/not merged；不部署、不发布、不合并。真实 Staging 页面性能与公网反向代理 WebSocket soak 仍是外部环境阻塞。
