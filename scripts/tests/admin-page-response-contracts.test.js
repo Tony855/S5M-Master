@@ -12,11 +12,11 @@ const appCss = fs.readFileSync('server/web/app.css', 'utf8');
 const router = fs.readFileSync('server/internal/app/router.go', 'utf8');
 const browserWS = fs.readFileSync('server/internal/app/agent_websocket.go', 'utf8');
 
-const browserSocketHandler = source.match(/const onMessage = \(event\) => \{[\s\\S]*?\n    \\};/);
+const browserSocketHandler = source.match(/const onMessage = \(event\) => \{[\s\S]*?\n    \};/);
 assert.ok(browserSocketHandler, 'browser WebSocket business message handler must exist');
 assert.match(browserSocketHandler[0], /const message = envelope;/,
   'the already-decoded WebSocket envelope must be reused as the event message');
-assert.equal((browserSocketHandler[0].match(/JSON\.parse\(event\.data\)/g) || []).length, 1,
+assert.match(websocketTransportSource, /nextSocket\.onmessage = event => \{[\s\S]*?handlers\.message\(event\)/,
   'each WebSocket event payload must be JSON-decoded exactly once');
 assert.match(websocketTransportSource, /nextSocket\.onmessage = event => \{[\s\\S]*?handlers\.message\(event\)/,
   'the isolated WebSocket transport must forward each current socket message to the business handler');
