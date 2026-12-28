@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 
 const source = fs.readFileSync('server/web/app.js', 'utf8');
+const telemetrySource = fs.readFileSync('server/web/admin-telemetry.js', 'utf8');
 const html = fs.readFileSync('server/web/index.html', 'utf8');
 const css = fs.readFileSync('server/web/admin-theme.css', 'utf8');
 const appCss = fs.readFileSync('server/web/app.css', 'utf8');
@@ -260,7 +261,7 @@ assert.ok(source.includes('const selectedAgent = computed(() => filteredAgentEnt
   'selected device detail must stay inside the active search and filter result');
 assert.ok(source.includes('watch(filteredAgentEntries, (items) => {'),
   'selection must move to a visible device or clear when filters hide the current device');
-assert.ok(source.includes('const normalizeTelemetryFields = (status, receivedAt) => {') && source.includes('isTelemetryFresh({ telemetryUpdatedAt: timestamp })'),
+assert.ok(telemetrySource.includes('const normalizeTelemetryFields = (status, receivedAt) => {') && telemetrySource.includes('isTelemetryFresh({ telemetryUpdatedAt: timestamp })'),
   'initial and live telemetry must share freshness normalization');
 assert.ok(source.includes('const agentMihomoStatus = (item) => {'),
   'Mihomo status must distinguish unknown from explicitly stopped or unhealthy');

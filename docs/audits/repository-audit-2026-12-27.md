@@ -2032,3 +2032,13 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - Admin Browser Acceptance 即使成功，也仅表示其自动化浏览器验收范围；若使用模拟 API/WebSocket，不代表真实后端、数据库或公网反向代理端到端验收。
 - 真实 Staging 管理后台加载性能与公网 WebSocket 长时间 soak 仍因无可用隔离 Staging 环境而外部阻塞。
 - 本批不修改 API、WebSocket 协议、业务状态和页面行为；未新增功能。PR #691 保持 Draft/open，不合并、不部署、不发布。
+
+
+
+### 批量整改批次 47（2026-12-28，遥测模块拆分后的后台契约测试同步）
+
+- 对批次 46 新 HEAD 的 Installer Validation 失败 job 日志进行定位。ShellCheck、安装器 shell 语法、代理导入测试、代理管理状态测试和 `dashboard-telemetry-freshness.test.js` 均通过；失败发生在 `scripts/tests/admin-page-response-contracts.test.js:263`。
+- 根因是该测试将 `normalizeTelemetryFields` 与 `isTelemetryFresh` 的实现位置硬编码为 `server/web/app.js`。批次 46 已将这两个 helper 正确迁入 `server/web/admin-telemetry.js`，因此旧静态断言失效；并非运行时调用缺失或行为改变。
+- 已同步测试读取 `admin-telemetry.js`，并只将遥测 helper 所属位置的断言改为检查新模块。其余 `source` 仍只指向 `app.js`，避免改变其他依赖 setup 返回对象、生命周期或模板控制器边界的断言。
+- 本次只修改契约测试，不放宽断言、不修改生产逻辑。
+- 新 HEAD 的完整 8 项 PR CI 必须重新执行并逐项核对精确 SHA；本次测试同步尚未验证通过。PR #691 保持 Draft/open，不合并、不部署、不发布。
