@@ -1054,3 +1054,14 @@
 - 同批检查 Host Isolation 来源地址池错误是否来自 mock 缺少准确 API fixture；若确认是 mock 问题，只补 fixture，不改生产校验。
 - 诊断证实生产渲染缺陷才改 HTML/CSS/JS；不得删断言、放宽超时或隐藏失败。最终同一 SHA 完整 8 项 CI 全绿才验收。
 - PR #691 保持 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 99 实施记录（代理选项诊断与来源路由 mock 合同修复）
+
+- 已在 scripts/tests/admin-browser-smoke.test.js 增加代理模式下拉项诊断：采集当前可见 popper 每项 innerText/textContent/data-value/outerHTML 摘要；对文本执行 NFKC 与空白规范化后核对规则/分流/全局/回国/游戏五个标签。五项数量、可见性与最小行高断言仍保留。
+- 已核对真实 GET /api/v1/nodes/{code}/source-routing handler 返回 AgentSourceRoutingView，包含 machine_code、revision、pools、proxies。Browser smoke 原先将该接口落入通用 {} fallback，导致设备页错误显示“服务器返回的来源地址池数据格式无效”。
+- 已为 source-routing GET 增加精确 fixture：按 URL 提取设备机器码，返回 machine_code、revision:0、pools:[]、proxies:[]；并增加 endpoint 覆盖断言。未改生产 handler、数据校验、业务状态或实际分配逻辑。
+- 代码提交：451716c60fb39e865a4b902f04a0be02631c8e26（代理选项诊断）；9140075048831021f9a0ac5965487f2b7c3494c5（source-routing fixture）；d94a17bde1a6d5ebb5c42d547522249ccaede5b3（修正 URL matcher）；3997eb30b2e13186c41b2d78566e12edd084f5dd（fixture 覆盖断言）。批次 99 方案提交：8f912c4af31f91b27559bc2743f103941d70bdf0。
+- 新增历史台帐记录提交 ae20127fd49365cefd7016992b407d73dd8e5814。该文档提交使 3997eb30 对应的 CI 运行被新 head 取代并取消；不能将取消运行作为验证结果。
+- 当前批次 99 代码变更已完成，验收尚未完成。必须在最新最终 SHA 上重新运行完整 8 项 PR workflow；特别读取 Browser Acceptance 新诊断输出，若仍失败则按实际 optionDetails 修正 selector/渲染契约，禁止仅放宽断言。
+- PR #691 保持 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。
