@@ -11,8 +11,8 @@ createApp({
     };
     const navItems = [
       { key: 'dashboard', label: '系统概览', icon: ElementPlusIconsVue.DataBoard },
-      { key: 'proxies', label: '代理管理', icon: ElementPlusIconsVue.Connection },
       { key: 'instances', label: '节点设备管理', icon: ElementPlusIconsVue.Monitor },
+      { key: 'proxies', label: '代理管理', icon: ElementPlusIconsVue.Connection },
       { key: 'config', label: '配置管理', icon: ElementPlusIconsVue.Setting },
       { key: 'templates', label: 'Mihomo 模板', icon: ElementPlusIconsVue.Document },
       { key: 'system', label: '系统运维', icon: ElementPlusIconsVue.Cpu }

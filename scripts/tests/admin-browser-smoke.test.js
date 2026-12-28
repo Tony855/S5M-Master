@@ -266,7 +266,7 @@ function rpcData(type) {
           assert.equal(primaryNavigation.menuVisible, true,
             viewport.name + '/' + theme + ': primary navigation menu must remain visible');
           assert.deepEqual(primaryNavigation.labels,
-            ['系统概览', '代理管理', '节点设备管理', '配置管理', 'Mihomo 模板', '系统运维'],
+            ['系统概览', '节点设备管理', '代理管理', '配置管理', 'Mihomo 模板', '系统运维'],
             viewport.name + '/' + theme + ': all six primary navigation entries must remain present and ordered');
           assert.ok(primaryNavigation.itemRects.every(rect => rect.width > 0),
             viewport.name + '/' + theme + ': every primary navigation entry must have a measurable visible layout');
