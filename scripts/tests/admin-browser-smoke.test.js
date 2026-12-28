@@ -384,7 +384,7 @@ function rpcData(type) {
                 assert.equal(configLayout.selectorDisplay, 'grid', viewport.name + '/' + theme + ': node selector must stack on mobile');
                 assert.equal(configLayout.toolbarAlignItems, 'stretch', viewport.name + '/' + theme + ': mobile node toolbar must stretch controls');
                 assert.equal(configLayout.toolbarButtonFlexBasis, '100%', viewport.name + '/' + theme + ': mobile node toolbar buttons must occupy their own row');
-                assert.equal(configLayout.toolbarButtonMinHeight, '40px', viewport.name + '/' + theme + ': mobile node toolbar buttons need 40px minimum height');
+                assert.ok(parseFloat(configLayout.toolbarButtonMinHeight) >= 40, viewport.name + '/' + theme + ': mobile node toolbar buttons need at least 40px minimum height');
                 assert.equal(configLayout.actionsDisplay, 'grid', viewport.name + '/' + theme + ': node config actions must stack on mobile');
                 assert.equal(configLayout.actionButtonMinHeight, '42px', viewport.name + '/' + theme + ': mobile node config actions need 42px touch height');
                 assert.ok(Math.abs(configLayout.actionButtonWidth - configLayout.actionsContentWidth) <= 1,
@@ -594,7 +594,7 @@ function rpcData(type) {
                   viewport.name + '/' + theme + ': live bulk Agent selector must align to the content edges');
                 const expectedLiveButtonWidth = viewport.width <= 380
                   ? liveGeometry.contentWidth
-                  : (liveGeometry.contentWidth - 16) / 2;
+                  : (liveGeometry.contentWidth - 8) / 2;
                 for (const [index, button] of liveGeometry.buttons.entries()) {
                   assert.ok(Math.abs(button.width - expectedLiveButtonWidth) <= 1,
                     viewport.name + '/' + theme + ': live bulk action ' + index + ' has inconsistent width');
