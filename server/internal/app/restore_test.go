@@ -626,6 +626,43 @@ func TestPostgresRestoreRollbackAttemptsEveryFailedCompensationCombination(t *te
 }
 
 
+
+// waitForRestoreCatalogFixtureConnectionsToDrain ensures setup-only sessions
+// have actually left PostgreSQL before startup recovery tests the production
+// active-connection fail-closed gate. A timeout reports the owning backend
+// metadata; it never changes or bypasses the production gate.
+func waitForRestoreCatalogFixtureConnectionsToDrain(t *testing.T, ctx context.Context, admin *sql.DB, database string) {
+	t.Helper()
+	waitCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for {
+		var active int
+		var backends string
+		err := admin.QueryRowContext(waitCtx, `
+			SELECT COUNT(*),
+			       COALESCE(string_agg(
+				       format('pid=%s user=%s app=%s client=%s state=%s',
+				              pid, usename, COALESCE(application_name,''), COALESCE(client_addr::text,''), state),
+				       '; ' ORDER BY pid), '')
+			FROM pg_stat_activity
+			WHERE datname=$1 AND pid<>pg_backend_pid()
+		`, database).Scan(&active, &backends)
+		if err != nil {
+			t.Fatalf("inspect fixture sessions for database %s: %v", database, err)
+		}
+		if active == 0 {
+			return
+		}
+		timer := time.NewTimer(10 * time.Millisecond)
+		select {
+		case <-waitCtx.Done():
+			timer.Stop()
+			t.Fatalf("fixture database %s still has %d active session(s) after setup pool close: %s", database, active, backends)
+		case <-timer.C:
+		}
+	}
+}
+
 func createRestoreCatalogDatabase(t *testing.T, ctx context.Context, admin *sql.DB, appURLRaw, name, marker string, allowConnections bool) {
 	t.Helper()
 	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" OWNER "+pgx.Identifier{mustRestoreAppUsername(t, appURLRaw)}.Sanitize()); err != nil {
@@ -648,6 +685,7 @@ func createRestoreCatalogDatabase(t *testing.T, ctx context.Context, admin *sql.
 		t.Fatalf("insert marker in %s: %v", name, err)
 	}
 	if err := db.Close(); err != nil { t.Fatalf("close database %s: %v", name, err) }
+	waitForRestoreCatalogFixtureConnectionsToDrain(t, ctx, admin, name)
 	if !allowConnections {
 		if _, err := admin.ExecContext(ctx, "ALTER DATABASE "+pgx.Identifier{name}.Sanitize()+" WITH ALLOW_CONNECTIONS false"); err != nil {
 			t.Fatalf("disable connections for %s: %v", name, err)

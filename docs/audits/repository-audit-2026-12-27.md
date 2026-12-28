@@ -2636,3 +2636,24 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - PR #691 继续 Draft/Open；不合并、不部署、不发布。
 - 真实 Staging 页面加载耗时、真实生产数据库负载、公网反向代理 WebSocket soak 和真实登录改密 workflow 均未执行；这些仍是外部环境验收，不得标记 CI 通过。
 - PR head=dev、base=main 与既有“base 应为 dev”的要求存在结构冲突；由于 head/base 同为 dev 会使 PR diff 消失，本轮未擅自改 base、创建新 PR 或合并。
+
+
+### 批次 67 — PostgreSQL 恢复启动测试 fixture 活动连接排空诊断（2026-12-28）
+
+#### 最新 CI 证据
+- 基准 HEAD：`8692e7200bba3e76b5c38ff51ff69c3434464722`。
+- [Installer Validation](https://github.com/Tony855/S5M-Master/actions/runs/52279390621) 的 native S5M-Server installer job 在 PostgreSQL 17 Go tests 阶段失败。
+- 唯一失败用例：`TestPostgresRestoreStartupRecoversUnambiguousCatalogStates/rollback_interrupted_after_original_restored`；错误为目标数据库仍有 1 个活动连接，生产恢复逻辑按 fail-closed 正确拒绝自动恢复。
+- Agent runtime 与本地 PostgreSQL 17 runner 两个 job 通过；不能将整个 Installer Validation 计为通过。
+- 同 SHA 的 [S5M-Server CI](https://github.com/Tony855/S5M-Master/actions/runs/52279390606) 当时仍在运行，需继续确认。
+
+#### 修正策略
+- 不放宽生产 `pg_stat_activity` 活动连接门禁，不忽略 PID，不自动终止连接，也不把“仍有活动连接”改为可接受状态。
+- 在 PostgreSQL 启动恢复集成测试的 setup fixture 中，`db.Close()` 后显式轮询维护连接上的 `pg_stat_activity`，确认 setup-only 会话实际归零后才开始写 journal 并执行恢复。
+- 若 10 秒内仍有连接，测试失败并输出 PID、数据库用户、application_name、client_addr、state，便于确认真实连接来源；该等待逻辑只存在于测试 helper，不进入生产路径。
+- 该修正用于区分 fixture session 回收时序与真实外部活动连接。若诊断显示并非 fixture 连接，继续追查来源，不得屏蔽它。
+
+#### 验收
+- 新增 fixture 排空测试辅助函数，并在创建每个恢复目录数据库后执行。
+- 必须在新 HEAD 上通过 PostgreSQL 17 全量测试、Race 和完整 8 项 PR CI；本批提交本身不等于 CI 已通过。
+- PR #691 保持 Draft/Open；不合并、不部署、不发布。
