@@ -1185,6 +1185,8 @@ function rpcData(type) {
 
           assert.ok(restSeen.has('/api/v1/nodes/proxy-modes'),
             viewport.name + '/' + theme + ': device proxy-mode API fixture must be exercised by the instances page');
+          assert.ok(restSeen.has('/api/v1/nodes/:code/source-routing'),
+            viewport.name + '/' + theme + ': device source-routing API fixture must be exercised by the instances page');
           assert.deepEqual(pageErrors, [], viewport.name + '/' + theme + ': uncaught browser errors: ' + pageErrors.join('; '));
           assert.deepEqual(failedRequests, [], viewport.name + '/' + theme + ': failed browser requests: ' + JSON.stringify(failedRequests));
           checkedCombos++;
