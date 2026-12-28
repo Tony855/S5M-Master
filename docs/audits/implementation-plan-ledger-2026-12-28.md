@@ -649,3 +649,12 @@
 - 不把轻量 helper 宣称为通用 YAML parser；复杂/嵌套集合继续按现有保护边界处理。
 - 本批只抽离纯解析/文本变换逻辑，不移动 config refs、watch、API loader 或保存/Apply handlers。
 - PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 82 实施记录（节点 YAML 纯逻辑拆分）
+- 已新增 `server/web/admin-config.js`，以 `S5MAdminConfig.createConfig()` 导出 9 个纯 YAML 文本 helper；模块明确限定为现有轻量编辑器使用的结构/标量操作，不是通用 YAML parser。
+- `app.js` 显式实例化 config 工厂并解构 helper，原有 quick-settings 状态同步和 YAML 应用逻辑仍在 setup 中；未移动 refs、watch、API、保存/Apply handlers。
+- `index.html` 在 app.js 前加载 admin-config.js；原脚本其余顺序不变。
+- `config-yaml-quick-settings.test.js` 保留原 Master DNS/页面合同，新增直接加载模块的文本变换测试，覆盖缩进、读取/更新、注释保留、缺失子项/区块插入和重复区块拒绝。
+- server-ci 与 installer-validation 已纳入模块语法检查和测试；installer-validation paths 已纳入新模块与对应测试。
+- 本记录写入时本地 Node 校验与新 HEAD CI 尚待执行，不提前标记通过。

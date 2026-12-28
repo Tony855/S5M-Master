@@ -74,6 +74,8 @@ on:
       - "server/web/admin-ws-transport.js"
       - "server/web/admin-core.js"
       - "scripts/tests/admin-core.test.js"
+      - "server/web/admin-config.js"
+      - "scripts/tests/config-yaml-quick-settings.test.js"
       - "scripts/tests/admin-ws-transport.test.js"
       - "scripts/tests/admin-websocket-rpc.test.js"
       - "server/web/app.js"
@@ -385,12 +387,14 @@ jobs:
       - name: Check embedded web JavaScript syntax
         run: |
           node --check server/web/admin-core.js
+          node --check server/web/admin-config.js
           node --check server/web/admin-proxy-import.js
           node --check server/web/admin-agent-snapshot.js
           node --check server/web/admin-ws-rpc.js
           node --check server/web/admin-ws-transport.js
           node --check server/web/app.js
           node scripts/tests/admin-core.test.js
+          node scripts/tests/config-yaml-quick-settings.test.js
           node scripts/tests/proxy-import-parser.test.js
           node scripts/tests/proxy-management-state.test.js
           node scripts/tests/dashboard-telemetry-freshness.test.js
