@@ -348,6 +348,7 @@ createApp({
     const dnsSettingsSaving = ref(false);
     const dnsSettingsLoadError = ref('');
     let dnsSettingsLoadGeneration = 0;
+    let dnsSettingsReloadQueued = false;
 
     const templateProfiles = ref([]);
     const selectedTemplateID = ref('default');
@@ -1198,7 +1199,12 @@ createApp({
     };
 
     const loadDnsSettings = async () => {
-      if (dnsSettingsLoading.value) return;
+      if (dnsSettingsLoading.value) {
+        // A reconnect or explicit refresh during an in-flight settings read
+        // must not be dropped; retry once after the current request settles.
+        dnsSettingsReloadQueued = true;
+        return;
+      }
       const generation = ++dnsSettingsLoadGeneration;
       dnsSettingsLoading.value = true;
       dnsSettingsLoadError.value = '';
@@ -1218,7 +1224,13 @@ createApp({
           showMsg(dnsSettingsLoadError.value, 'error');
         }
       } finally {
-        if (generation === dnsSettingsLoadGeneration) dnsSettingsLoading.value = false;
+        if (generation === dnsSettingsLoadGeneration) {
+          dnsSettingsLoading.value = false;
+          if (dnsSettingsReloadQueued) {
+            dnsSettingsReloadQueued = false;
+            void loadDnsSettings();
+          }
+        }
       }
     };
 
