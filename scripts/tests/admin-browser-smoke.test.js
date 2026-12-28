@@ -301,6 +301,34 @@ function rpcData(type) {
               themeSurface: getComputedStyle(document.documentElement).getPropertyValue('--theme-surface').trim(),
               stylesheets: Array.from(document.styleSheets).map(sheet => sheet.href).filter(Boolean)
             }));
+            if (item.key === 'dashboard') {
+              const contrast = await page.evaluate(() => {
+                const root = getComputedStyle(document.documentElement);
+                const parse = value => {
+                  const match = value.match(/[\\d.]+/g) || [];
+                  return match.slice(0, 3).map(Number).map(channel => {
+                    const normalized = channel / 255;
+                    return normalized <= 0.04045 ? normalized / 12.92 : Math.pow((normalized + 0.055) / 1.055, 2.4);
+                  });
+                };
+                const luminance = value => {
+                  const [r, g, b] = parse(value);
+                  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                };
+                const ratio = (a, b) => {
+                  const x = luminance(a), y = luminance(b);
+                  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+                };
+                const sub = root.getPropertyValue('--theme-sub').trim();
+                const surface = root.getPropertyValue('--theme-surface').trim();
+                const muted = root.getPropertyValue('--theme-muted').trim();
+                return { surface: ratio(sub, surface), muted: ratio(sub, muted) };
+              });
+              assert.ok(contrast.surface >= 4.5,
+                viewport.name + '/' + theme + ': secondary text must reach WCAG AA 4.5:1 on theme surfaces; got ' + contrast.surface.toFixed(2));
+              assert.ok(contrast.muted >= 4.5,
+                viewport.name + '/' + theme + ': secondary text must reach WCAG AA 4.5:1 on muted surfaces; got ' + contrast.muted.toFixed(2));
+            }
             assert.equal(state.theme, theme, viewport.name + '/' + theme + '/' + item.key + ': theme mismatch');
             assert.equal(state.pageTitle, item.title, viewport.name + '/' + theme + '/' + item.key + ': page title mismatch');
             assert.equal(state.adminMenuLabel, '管理员菜单', viewport.name + '/' + theme + '/' + item.key + ': administrator menu must remain accessible');
