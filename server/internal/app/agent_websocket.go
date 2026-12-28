@@ -275,6 +275,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		ctx: clientCtx, cancel: cancelClient, rpcQueue: make(chan browserRPCJob, 8),
 		eventQueue: make(chan map[string]any, 64),
 	}
+	a.browserWSMu.Lock()
 	if a.browserWSClients == nil {
 		a.browserWSClients = make(map[*browserEventClient]struct{})
 	}
