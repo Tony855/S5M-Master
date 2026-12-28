@@ -2311,3 +2311,6 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 若资源目录不完整，安装器可能完成部署但管理后台因 defer 脚本 404 而缺少关键模块。该问题属于部署前置校验缺口。
 - 已将四个 admin 模块统一加入 `scripts/server-installer/00-preflight.sh` 资源完整性检查；不改变复制/嵌入方式或运行逻辑。
 - 此项加入批量整改同一 PR，必须由 Installer Validation 和最终完整 CI 验证；未通过前不标记完成。
+
+
+- WebSocket RPC 测试夹具复核：fake timer 现在在触发回调时同步移除自身，模拟浏览器一次性定时器语义；避免把“已触发的计时器仍留在测试 Map”误判为生产 pending 清理缺陷。

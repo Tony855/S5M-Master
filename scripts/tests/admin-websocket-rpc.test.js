@@ -31,7 +31,10 @@ function fixture() {
     timeoutMs: 36000,
     setTimeoutFn: callback => {
       const id = ++timerSequence;
-      timers.set(id, callback);
+      timers.set(id, () => {
+        timers.delete(id);
+        callback();
+      });
       return id;
     },
     clearTimeoutFn: id => {
