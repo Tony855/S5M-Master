@@ -2793,3 +2793,14 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 最新代码验收 SHA `20c5f4f8b8dc146eb5772e26afc2f32d0dcc24af` 的完整 8 项 CI 已启动；Source Archive 成功，其余仍在运行/排队。Browser Acceptance 尚未结束，不提前认定通过。
 - 仍需同一 SHA 完整 8 项全绿，且 Browser 28 视口/主题组合通过；若仍失败，必须根据 option geometry 诊断继续修复。
 - 不合并、不部署、不发布、不操作真实 Agent；真实 Staging、生产数据库负载和公网 WebSocket soak 仍未执行。
+
+
+### 批次 99 最终实施补记（2026-12-29）
+
+- 完整核对 index.html 后发现首轮扫描遗漏 3 个属性值包含 `>` 的自闭合组件：页面标题动态 component、Host Isolation el-alert、来源地址池动态 el-option。已补为显式闭合。合计 39 个 Vue/Element Plus 组件显式闭合，唯一保留的自闭合标签为原生 input。完整 quote-aware 扫描确认无剩余 Vue 自闭合标签。
+- 静态合同测试使用 quote-aware tag matcher，避免属性值中的 `>` 造成漏报；并锁定设备代理模式五个 option 值与顺序。
+- Browser Acceptance 证据：五个 option 标签/同级 DOM/来源路由 fixture 均已正确；剩余行高失败来自 Element Plus el-zoom-in-top 的 scaleY 进入动画，测量时 bounding rect 尚未稳定。测试已改为等待 popper opacity 和 DOMMatrix Y scale 达到完成态，再按桌面 38px、手机 42px 严格验证；无固定 sleep、无阈值下调、无生产 CSS 改动。
+- CSS 静态审计：app.css 657 条规则、67 组重复 selector；admin-theme.css 361 条规则、12 组重复 selector；未发现相邻且声明完全相同的规则块。重复 selector 大多是级联层叠覆盖，不能据此删除；需先建立完整 computed-style/视觉基线后按组件和断点受控整理。
+- 最终实现提交与记录：0e9350ca17850f1e53fe6de820d5fea6e7d564f9（补齐遗漏组件）；04b11b01bcc31373098f75db3e7e87d860a56855（quote-aware 静态测试）；dbbe3d2ece301ec0cb22c171e956856fff392d9e（动画稳定测量）；台帐实施记录提交 7eb0b94a15095885e475703b04a928263ece88bc。
+- 新台帐 HEAD 改变后，之前 SHA 的 8 项 workflow 结果不作为最终验收。需对最新 HEAD 重新执行完整 8 项 PR workflows，并确认每个 run 的 head SHA 对齐。
+- PR #691 保持 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。真实 Staging 页面耗时、生产 DB 负载、公网 WebSocket soak 未执行，继续列为外部验收项。
