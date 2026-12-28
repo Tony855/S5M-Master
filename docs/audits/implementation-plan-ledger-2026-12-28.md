@@ -947,3 +947,9 @@
 #### 批次 96 回归测试修正（代理管理响应式状态归属）
 - admin-page-response-contracts 在 Agent consoleRef 断言后续还覆盖代理管理响应式布局；其中 watch(isCompactViewport) 与 selectedProxyIdSet 已由 admin-proxies.js 持有，静态断言仍错误地从 app.js 查找。
 - 将两项断言的读取源改为已有 proxyModuleSource，保留断点监听、移动端选择恢复和 Set 选中查询的行为验证；不修改生产逻辑。
+
+
+#### 批次 97 回归测试重构（loader concurrency 直接测试模块 API）
+- CI 显示 admin-page-response-contracts 已通过；随后 admin-loader-concurrency.test.js 仍从 app.js 正则提取 loadMachineProxyModes/loadAgentsData/loadMihomoTemplate/loadDnsSettings，违反模块拆分后直接加载模块 API 的测试策略。
+- 重写 loader concurrency 测试：直接 vm 加载 admin-agents.js/admin-templates.js 并实例化 createAgents/createTemplates；验证代理模式批量请求合并、重复设备去重、排队状态和失败释放，以及 Master DNS 请求断线后 queued refresh 不丢失。
+- Agent list revision fencing/coalescing 与 Mihomo template single-flight/draft preservation 已分别由 admin-agents.test.js 与 admin-templates.test.js 直接测试模块工厂，本文件不再重复通过 app.js 抽取函数体。
