@@ -1886,3 +1886,6 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 
 
 - 批次 38 测试修正的二次自审：发现排队请求的测试 job context 也必须派生自连接 context；否则即使 client 已断连，dispatcher 若同时选中队列分支，仍可能运行一个独立 Background context 的 job。已将 queued job context 改为 queuedCtx，使其与连接取消绑定，提交 2b69b83aa02cf34b899a576f9866c9a9b11f693e。此修正尚待最新 SHA CI 验证。
+
+
+- 批次 38 PostgreSQL 真实权限故障注入扩展：在 PostgreSQL 17 integration suite 增加 `TestPostgresRestoreRollbackPermissionFailuresKeepStoreClosedAndDatabasesIntact`，创建无目标库所有权的临时维护角色，实际执行回滚补偿 ALTER DATABASE 语句，验证数据库拒绝操作时错误被聚合、运行时 Store reopen 回调不执行、目标/保留库均存在且连接状态未被改变、恢复 journal 保留。该测试覆盖真实 SQL 权限边界；尚未覆盖网络中断/连接排空超时注入和 catalog 查询权限失败。提交：4a12ebc1ad96b51bbc24b48fe0f65917b4607328。须由最新 PostgreSQL 17 CI 验证。
