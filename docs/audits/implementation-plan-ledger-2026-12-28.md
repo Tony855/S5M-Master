@@ -1008,3 +1008,4 @@
 
 
 - 批次 98 CI 首轮真实浏览器诊断确认根因：Vue setup 抛出 `ReferenceError: loadOverview is not defined`（`server/web/app.js` 约第 288 行），导致 `#app` 未挂载、`.layout` 不存在；页面无 pageerror，但 console error 已捕获。原因是批次 89 已将 loadOverview 实现迁入 `admin-realtime.js` 工厂内部，app composition root 仍把旧的自由变量 `loadOverview` 当作依赖传入；该工厂本身并不接收该参数。已确认应删除该过期注入属性，保留 `adminRealtime.loadOverview()` 的唯一调用入口与工厂内部单飞/revision fencing 逻辑。
+- 批次 98 第二轮浏览器运行确认 Vue setup 已成功挂载并建立 WS；随后暴露 `admin-realtime.js` 内部仍调用未定义的 `adminRealtime.getAgentStatusRevision()`（事件处理与快照加载均在工厂内部）。该工厂已注入唯一 revision clock `revisions`，因此内部读取必须改用 `revisions.getStatusRevision()`，避免工厂反向引用组合根变量；保持 revision fencing 语义不变。

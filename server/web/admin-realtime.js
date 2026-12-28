@@ -135,7 +135,7 @@
         overviewReloadQueued = true;
         return;
       }
-      const statusRevision = adminRealtime.getAgentStatusRevision();
+      const statusRevision = revisions.getStatusRevision();
       loadingOverview.value = true;
       overviewLoadError.value = '';
       try {
@@ -148,7 +148,7 @@
           throw new Error('服务器返回的节点概览格式无效');
         }
         syncServerClock(snapshot.server_time);
-        if (statusRevision === adminRealtime.getAgentStatusRevision()) {
+        if (statusRevision === revisions.getStatusRevision()) {
           overview.value = snapshot;
         } else {
           // A live status event superseded this snapshot. Fetch a fresh snapshot
