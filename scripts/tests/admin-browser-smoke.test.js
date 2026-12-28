@@ -413,10 +413,20 @@ function rpcData(type) {
                 const optionGeometry = await optionItems.evaluateAll(items => items.map(item => {
                   const rect = item.getBoundingClientRect();
                   const style = getComputedStyle(item);
-                  return { height: rect.height, visible: rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none' };
+                  return {
+                    height: rect.height,
+                    minHeight: style.minHeight,
+                    computedHeight: style.height,
+                    paddingTop: style.paddingTop,
+                    paddingBottom: style.paddingBottom,
+                    display: style.display,
+                    visibility: style.visibility,
+                    width: rect.width,
+                    visible: rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none'
+                  };
                 }));
                 assert.ok(optionGeometry.every(item => item.visible && item.height >= (viewport.width <= 600 ? 42 : 38)),
-                  viewport.name + '/' + theme + ': device proxy mode options must remain visible and meet minimum row height');
+                  viewport.name + '/' + theme + ': device proxy mode options must remain visible and meet minimum row height; actual=' + JSON.stringify(optionGeometry));
                 await page.keyboard.press('Escape');
               }
               const detailActions = await page.locator('.agent-detail-actions').evaluate(root => {
