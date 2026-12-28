@@ -1892,3 +1892,22 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 
 
 - 批次 38 WebSocket 实现层新增修复：进一步追踪永久阻塞 read handler 后发现，写 RPC 的顺序屏障通过临时 goroutine 执行 `activeReads.Wait()`；当连接在读 handler 永不返回时断开，worker 虽可退出，但这个 Wait goroutine 会一直滞留。已将该 WaitGroup 等待器改为受互斥锁保护的活动读计数和可关闭 `readsDrained` channel，写 RPC 直接 select 该 channel 与连接取消，不再为 WaitGroup.Wait 额外创建 goroutine。测试增加同一连接“阻塞 read 后排队 write”的断连路径，确认写请求不越过 read barrier。代码提交：1af51b7dfa886d68cc602f4c0a27952259019907；测试提交：45fb79e5f4d22b3284d96d985d60f680fd6dddcb。该实现修改须以最新 Go Race/PG17 CI 验证，不能仅凭静态审查关闭风险。
+
+
+
+### 批量整改批次 39（2026-12-28，最新 HEAD 全量 PR CI 验收与状态核验）
+
+- 对精确 dev HEAD `1017a91f2b9facb797b9933d77c0434a1bddd297` 核验本轮 8 项自动化工作流，全部完成且成功：
+  - S5M-Server CI（PostgreSQL 17 tests、vet、build）：https://github.com/Tony855/S5M-Master/actions/runs/52214165054
+  - Admin Browser Acceptance（Chromium UI smoke）：https://github.com/Tony855/S5M-Master/actions/runs/52214165078
+  - Multi-Architecture Image Validation：https://github.com/Tony855/S5M-Master/actions/runs/52214165076
+  - S5M-Agent Image：https://github.com/Tony855/S5M-Master/actions/runs/52214165061
+  - Mihomo DNS Core（真实 Mihomo v1.19.35 DNS behavior）：https://github.com/Tony855/S5M-Master/actions/runs/52214165123
+  - Installer Validation（本地 PostgreSQL 17 runner、native installer、Agent runtime）：https://github.com/Tony855/S5M-Master/actions/runs/52214165149
+  - Documentation validation：https://github.com/Tony855/S5M-Master/actions/runs/52214165074
+  - Source Archive validation：https://github.com/Tony855/S5M-Master/actions/runs/52214165062
+- 已逐项核对 run 的 `head_sha`，八项均为 `1017a91f2b9facb797b9933d77c0434a1bddd297`；关键 job（PostgreSQL 17、Chromium、真实 Mihomo DNS、多架构构建、Agent source/runtime、安装器）均为 completed/success，没有失败步骤。
+- S5M-Agent Image workflow 中发布、镜像晋级和 GitHub Release 等步骤按 PR 验证场景显示 skipped；因此本次只证明验证构建通过，不代表已发布镜像或创建 Release。
+- PR #691 当前仍为 Draft/open、未合并；GitHub 元数据为 base `main`、head `dev`，head SHA 与上述 CI 一致。尝试把 base 设为 `dev` 会与 head 分支同名，GitHub 不允许 PR 的 base/head 相同，因此保持当前 base，不进行强制变更。未合并、未部署、未发布。
+- 本轮 CI 成功仅关闭该精确 HEAD 的自动化验证门槛；不代表真实生产 WebSocket 长时间 soak、真实 Staging 登录与后台性能瀑布、Nginx/数据库线上负载验收已完成。
+- 仍待继续的重点：真实网络/反向代理 WebSocket soak；真实 Staging 管理后台加载测量（需非生产 Staging 地址和临时测试账号，凭据应通过 GitHub Actions secrets 注入，不在聊天中传递）；PostgreSQL restore 的网络中断/连接排空超时和 Catalog 查询权限异常故障注入；剩余模块分层审计与台帐未关闭项复核。
