@@ -2008,3 +2008,27 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 已将断言改为检查设备页重连分支内依次包含 Agent 列表、代理列表及当前选中设备来源路由刷新；没有放宽其他页面的重连契约，也没有改变生产代码。
 - 测试修正提交：`329978f967f5dd67f476fca9427d342ce77636d8`。该提交尚未完成 CI；必须对新精确 HEAD 重新运行 8 项工作流。旧 SHA `eedc09a9bf3977d3a792309cb5a8aae8627b84a2` 的 Installer Validation 失败结果和其他 7 项成功结果均不能替代新 HEAD 的验收。
 - PR #691 保持 Draft/open，未合并、未部署、未发布。
+
+
+
+### 批量整改批次 46（2026-12-28，管理后台遥测职责模块化）
+
+#### 结构拆分
+- 将 `server/web/app.js` 中的遥测新鲜度判断、Agent 心跳在线判断、Agent 时间格式化、遥测字段归一化、远端节点计数和过期节点处理抽离至独立文件 `server/web/admin-telemetry.js`。
+- 新模块通过 `window.S5MAdminTelemetry.create(serverNowMilliseconds)` 暴露工厂，并由主应用注入 `serverNowMilliseconds`。服务端时钟偏移仍由主应用维护，模块不读取或复制服务器时间状态。
+- `server/web/index.html` 在 `app.js` 前加载遥测模块；现有 Vue、Element Plus、图标库依赖顺序保持不变。新文件位于现有 `server/web` 静态资源目录，不新增依赖或构建步骤。
+- `app.js` 删除原地实现并在服务端时钟函数定义后解构模块函数。调用点和参数保持原样，模块仅负责纯计算/字段归一化，不承担 API、WebSocket、Vue 状态或副作用。
+- `scripts/tests/dashboard-telemetry-freshness.test.js` 改为同时读取主应用与新模块，并调整计数 helper 的边界断言，继续验证原有遥测 freshness、heartbeat、归一化、过期处理和单次遍历契约。
+
+#### 变更文件
+- `server/web/admin-telemetry.js`（新增）
+- `server/web/app.js`
+- `server/web/index.html`
+- `scripts/tests/dashboard-telemetry-freshness.test.js`
+
+#### 验证边界
+- 已确认静态文件目录包含新模块，HTML 脚本加载顺序为 `admin-telemetry.js` 在前、`app.js` 在后。
+- 新 HEAD `3a360aaad9065cce3d8e09d848c50da92c77becc` 的 8 项 PR CI 已触发；本记录提交将产生新的 HEAD，必须以记录提交后的精确 HEAD 重新核验全部 8 项工作流。当前不得将本次模块拆分标记为 CI 验证通过。
+- Admin Browser Acceptance 即使成功，也仅表示其自动化浏览器验收范围；若使用模拟 API/WebSocket，不代表真实后端、数据库或公网反向代理端到端验收。
+- 真实 Staging 管理后台加载性能与公网 WebSocket 长时间 soak 仍因无可用隔离 Staging 环境而外部阻塞。
+- 本批不修改 API、WebSocket 协议、业务状态和页面行为；未新增功能。PR #691 保持 Draft/open，不合并、不部署、不发布。
