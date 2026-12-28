@@ -624,3 +624,28 @@
 - 新增直接加载模块的 `admin-core.test.js`，覆盖版本前缀、单位边界、负值/无效数值、代理内去重、跨代理累计和特殊对象键。
 - server-ci 与 installer-validation 已纳入新模块语法检查及测试；installer-validation paths 过滤已纳入新增源码和测试。
 - 本记录写入时：源码已完成静态替换检查；Node 本地执行与新 HEAD CI 尚待验证，不提前标记通过。
+
+
+### 批次 82 — 节点 YAML 快捷设置纯解析逻辑抽离审计与方案（2026-12-28）
+
+#### 当前代码审计
+- 本批基线 HEAD：`c245eeb6f77e63075dbd9f2ad303b23fdc425372`。
+- `app.js` 第 2249–2337 行包含 9 个 YAML 结构/标量 helper：`yamlIndent`、`yamlSectionBounds`、`assertUniqueYamlSections`、`yamlChildIndent`、`findYamlChild`、`setYamlScalar`、`readYamlScalar`、`readYamlRootScalar`、`setYamlRootScalar`。
+- 这 9 个函数只接收字符串/数组/键名/值，不读取 Vue ref、API、DOM、存储或页面闭包状态，属于可独立测试的纯解析与文本变换逻辑；调用者 `syncConfigQuickSettingsFromYaml`、`applyConfigQuickSettings` 仍需要 Vue 状态与提示函数，暂时留在 app.js。
+- 轻量编辑器只处理指定顶层区块及简单 scalar，不是通用 YAML parser；注释、缩进、重复顶层区块报错和 IPv6 fake-ip-range6 条件逻辑必须保持原样，不得替换成通用解析库或扩大可编辑 YAML 语法。
+- `config-yaml-quick-settings.test.js` 当前检查应用层仍使用 helper 的语义，但尚未直接覆盖 helper 的文本变换边界；模块化时应保留现有应用层合同并增加直接模块测试。
+- `index.html` 使用 defer 全局脚本；server-ci 与 installer-validation 对 JS 文件/测试有显式命令和路径过滤，必须同步纳入新模块。
+
+#### 本批方案
+1. 新增 `server/web/admin-config.js`，通过 `S5MAdminConfig.createConfig()` 暴露上述 9 个纯函数；不创建 Vue 状态，不处理网络/API，不接管页面配置状态。
+2. app.js 在 setup 中显式解构 config helper；删除原地重复实现；保持 `syncConfigQuickSettingsFromYaml` 和 `applyConfigQuickSettings` 的逻辑与模板绑定不变。
+3. index.html 在 app.js 前加载 admin-config.js；脚本顺序为 core/config 与其他依赖模块在 app.js 之前，不引入 ES module 或 bundler。
+4. 扩展 `config-yaml-quick-settings.test.js`，直接加载 admin-config.js 并测试 section/root scalar 的读取、更新、插入、注释保留、缩进、缺失区块与重复区块拒绝；保留现有 Master DNS 与页面应用层断言。
+5. server-ci、installer-validation 的语法检查、测试命令和 installer-validation paths 均纳入 admin-config.js。
+6. 对修改后的 app.js、admin-config.js、HTML 和 YAML helper 测试进行本地 Node 校验；新 HEAD 自动触发完整 8 项 PR CI，最终只认最新 HEAD 的完整结果。
+
+#### 保护条件
+- 不修改 YAML 业务语义、DNS/TUN/IPv6 快捷设置、fake-ip-range6 值、错误提示、API/WS、保存/Apply 流程或 Master DNS 策略。
+- 不把轻量 helper 宣称为通用 YAML parser；复杂/嵌套集合继续按现有保护边界处理。
+- 本批只抽离纯解析/文本变换逻辑，不移动 config refs、watch、API loader 或保存/Apply handlers。
+- PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
