@@ -20,6 +20,8 @@ jobs:
     name: Chromium admin UI smoke acceptance
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /tmp/s5m-playwright-browsers
     steps:
       - name: Checkout exact source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -29,13 +31,17 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Cache Playwright browser binaries
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.2.3
+        with:
+          path: /tmp/s5m-playwright-browsers
+          key: ubuntu-24.04-playwright-1.56.1-chromium-v1
+
       - name: Install pinned Playwright
         run: npm install --prefix /tmp/s5m-playwright --no-save --no-audit --no-fund playwright@1.56.1
 
-      - name: Install Chromium and system dependencies
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: /tmp/s5m-playwright-browsers
-        run: /tmp/s5m-playwright/node_modules/.bin/playwright install --with-deps chromium
+      - name: Install Chromium browser (cached)
+        run: /tmp/s5m-playwright/node_modules/.bin/playwright install chromium
 
       - name: Start isolated static admin UI
         run: |

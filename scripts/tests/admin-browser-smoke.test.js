@@ -84,13 +84,16 @@ function rpcData(type) {
   const performanceMetrics = [];
 
   try {
-    for (const viewport of viewports) {
+    viewportTheme: for (const viewport of viewports) {
       for (const theme of themes) {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height }
         });
         const pageErrors = [];
+        const consoleMessages = [];
+        const failedResponses = [];
         const failedRequests = [];
+        let appReady = false;
         const rpcSeen = new Set();
         const restSeen = new Set();
         const websocketDiagnostics = [];
@@ -126,6 +129,8 @@ function rpcData(type) {
         const page = await context.newPage();
 
         page.on('pageerror', error => pageErrors.push(error.message));
+        page.on('console', message => { if (message.type() === 'error' || message.type() === 'warning') consoleMessages.push({ type: message.type(), text: message.text().slice(0, 1000) }); });
+        page.on('response', response => { if (response.status() >= 400) failedResponses.push({ url: response.url(), status: response.status() }); });
         page.on('requestfailed', request => failedRequests.push({
           url: request.url(),
           error: request.failure()?.errorText || 'request failed'
@@ -217,10 +222,10 @@ function rpcData(type) {
 
         try {
           const navigationStartedAt = Date.now();
-          await page.goto(baseURL + '?theme=' + theme, { waitUntil: 'networkidle' });
+          await page.goto(baseURL + '?theme=' + theme, { waitUntil: 'domcontentloaded', timeout: 15000 });
           // The no-auth UI suite starts from the isolated token fixture and
           // verifies the authenticated application shell directly.
-          await page.locator('.layout').waitFor({ state: 'visible' });
+          await page.locator('.layout').waitFor({ state: 'visible', timeout: 10000 });
           const navigationMetrics = await page.evaluate(() => {
             const navigation = performance.getEntriesByType('navigation')[0];
             const resources = performance.getEntriesByType('resource');
@@ -242,6 +247,7 @@ function rpcData(type) {
             throw new Error('WebSocket connection did not reach connected state; routeMatched=' + websocketRouteMatched + '; sockets=' + JSON.stringify(websocketDiagnostics) + '; realtimeText=' + JSON.stringify(await page.locator('body').innerText().catch(() => '')) + '; cause=' + error.message);
           }
 
+          appReady = true;
           const primaryNavigation = await page.locator('.aside').evaluate(sidebar => {
             const menu = sidebar.querySelector('.el-menu');
             const items = Array.from(menu?.querySelectorAll(':scope > .el-menu-item') || []);
@@ -1150,7 +1156,16 @@ function rpcData(type) {
           assert.deepEqual(failedRequests, [], viewport.name + '/' + theme + ': failed browser requests: ' + JSON.stringify(failedRequests));
           checkedCombos++;
         } catch (error) {
+          const diagnostic = { viewport: viewport.name, theme, appReady, url: page.url(),
+            title: await page.title().catch(() => ''),
+            bodyText: await page.locator('body').innerText().catch(() => ''),
+            documentState: await page.evaluate(() => ({ readyState: document.readyState, appRootPresent: Boolean(document.querySelector('#app')), appRootText: document.querySelector('#app')?.innerText?.slice(0, 3000) || '', layoutPresent: Boolean(document.querySelector('.layout')), scripts: Array.from(document.scripts).map(item => item.src), stylesheets: Array.from(document.styleSheets).map(item => item.href).filter(Boolean) })).catch(e => ({ evaluationError: e.message })),
+            pageErrors, consoleMessages, failedRequests, failedResponses, websocketRouteMatched, websocketDiagnostics, error: error.stack || error.message };
+          fs.writeFileSync(path.join(artifactDir, 'startup-diagnostic-' + viewport.name + '-' + theme + '.json'), JSON.stringify(diagnostic, null, 2) + '\n');
+          await page.screenshot({ path: path.join(artifactDir, 'startup-failure-' + viewport.name + '-' + theme + '.png'), fullPage: true }).catch(() => {});
+          console.error('ADMIN_BROWSER_FAILURE_DIAGNOSTIC ' + JSON.stringify(diagnostic));
           failures.push(viewport.name + '/' + theme + ': ' + (error.stack || error.message));
+          if (!appReady) break viewportTheme;
         } finally {
           await context.close();
         }

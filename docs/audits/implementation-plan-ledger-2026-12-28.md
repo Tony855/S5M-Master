@@ -996,3 +996,12 @@
 **验收状态**
 - 当前完成工作流/脚本审计和方案记录；源码与 workflow 尚未修改。
 - Browser Acceptance #443 failure，其他 7 项 success；不得将该 SHA 标记为完整 CI 全绿。
+
+
+#### 批次 98 实施记录（Admin Browser Acceptance 快速失败、诊断与缓存）
+- Playwright 浏览器目录固定为 `/tmp/s5m-playwright-browsers`，新增 actions/cache 缓存；缓存键绑定 Ubuntu 24.04、Playwright 1.56.1 与 Chromium 缓存版本。浏览器安装改为 `install chromium`，避免每次运行 `--with-deps` 触发 apt 更新/安装；缓存未命中仍正常下载浏览器。
+- 页面导航由 `networkidle` 改为 `domcontentloaded`，保留显式应用 `.layout` 和 WebSocket connected 等待；导航超时 15 秒、应用 shell 超时 10 秒。
+- 新增 console warning/error、HTTP 4xx/5xx、pageerror、requestfailed、app root/layout、页面文本、脚本/样式资源与 WS mock 命中诊断；启动失败输出 JSON 与截图 artifact。
+- 首个 viewport/theme 在应用 shell 或 WS 初始化阶段失败时，立即停止其余 27 个等价组合；app shell 与 WS 就绪后，仍执行原有全部 28 组合及六页验收。
+- 保留 7 视口、4 主题、6 页面、交互、布局/overflow、主题 token、重复 ID、Agent 操作与 WS RPC 断言；不改产品 HTML/CSS/JS，不连接真实 Staging。
+- 本次提交完成代码/workflow 整改；正常路径覆盖、故障路径快速退出、浏览器缓存命中和耗时改善仍须以该提交 CI 实测为准。
