@@ -25,9 +25,8 @@ for token in (
 # Keyboard focus and reduced-motion preferences are global contracts.
 assert ":focus-visible" in css, "keyboard focus indicator is missing"
 assert ".admin-user-text" not in css and "admin-user-text" not in html, "unused administrator text markup/styles must not leave contradictory hidden/visible declarations"
-assert len(re.findall(r"(?m)^\\s*\\.admin-avatar\\s*\\{", css)) == 1, "administrator avatar must have one authoritative desktop base rule"
-assert len(re.findall(r"(?m)^\\s*\\.admin-avatar\\s*\\{", css)) == 1, "administrator avatar base rule must not be duplicated"
-assert re.search(r"@media\\(max-width:760px\\)[\\s\\S]*?\\.admin-avatar\\{width:32px;height:32px;border-radius:9px\\}", css), "mobile administrator avatar must retain its compact 32px dimensions"
+assert len(re.findall(r"(?m)^\s*\.admin-avatar\s*\{", css)) == 1, "administrator avatar must have one authoritative desktop base rule"
+assert re.search(r"@media\(max-width:760px\)[\s\S]*?\.admin-avatar\{width:32px;height:32px;border-radius:9px\}", css), "mobile administrator avatar must retain its compact 32px dimensions"
 assert "@media (prefers-reduced-motion: reduce)" in css, "reduced-motion support is missing"
 
 # Verify the served HTML still loads the stylesheet and application bundle.
