@@ -60,7 +60,7 @@ assert.match(agents[0], /const data = result\.data/);
 assert.match(agents[0], /!data \|\| typeof data !== 'object' \|\| Array\.isArray\(data\)/,
   'malformed Agent list responses must not be treated as an empty list');
 assert.match(agents[0], /if \(!hasExistingData\) \{[\s\S]*agentLoadError\.value/);
-assert.match(agents[0], /else \{\s*console\.warn\('静默刷新实例失败，保留现有列表'/,
+assert.match(agents[0], /else \{\s*consoleRef\.warn\('静默刷新实例失败，保留现有列表'/,
   'a failed background refresh must preserve the last known Agent list');
 
 const logs = systemModuleSource.match(/const loadSystemLogs = async \(\) => \{[\s\S]*?\n    \};/);

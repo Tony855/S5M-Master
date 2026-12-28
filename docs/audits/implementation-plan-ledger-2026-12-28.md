@@ -936,3 +936,9 @@
 - 批次 93 替换 dashboard reconnect 断言时，旧断言的第二行消息文本未随首行一并删除，造成重复孤立字符串并使测试文件语法错误。
 - 已删除唯一残留的旧断言消息行；保留 system 页面仅刷新日志、templates 页面刷新模板与 Master DNS 的两组新断言。已对测试源码执行 JavaScript 语法解析。
 - 该提交仅修复测试文件语法，不修改生产代码。
+
+
+#### 批次 95 回归测试修正（Agent 模块浏览器依赖注入断言）
+- dashboard freshness 与 realtime 测试现已通过；admin-page-response-contracts 随后暴露一条迁移后未更新的静态断言，仍期待 Agent 后台刷新失败分支直接调用 console.warn。
+- admin-agents.js 已通过 consoleRef 显式注入控制台依赖，测试现改为断言 consoleRef.warn；Host Isolation confirm 等 windowRef 注入断言已保持正确。
+- 该项为模块边界测试同步，不改 Agent 列表失败保留现有数据的生产行为。
