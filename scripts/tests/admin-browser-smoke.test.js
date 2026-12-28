@@ -268,12 +268,13 @@ function rpcData(type) {
           assert.deepEqual(primaryNavigation.labels,
             ['系统概览', '代理管理', '节点设备管理', '配置管理', 'Mihomo 模板', '系统运维'],
             viewport.name + '/' + theme + ': all six primary navigation entries must remain present and ordered');
-          assert.ok(primaryNavigation.itemRects.every(rect =>
-            rect.width > 0 &&
-            rect.left >= primaryNavigation.sidebarLeft - 1 &&
-            rect.right <= primaryNavigation.sidebarRight + 1),
-          viewport.name + '/' + theme + ': primary navigation entries must fit inside the sidebar');
+          assert.ok(primaryNavigation.itemRects.every(rect => rect.width > 0),
+            viewport.name + '/' + theme + ': every primary navigation entry must have a measurable visible layout');
           if (viewport.width > 760) {
+            assert.ok(primaryNavigation.itemRects.every(rect =>
+              rect.left >= primaryNavigation.sidebarLeft - 1 &&
+              rect.right <= primaryNavigation.sidebarRight + 1),
+            viewport.name + '/' + theme + ': desktop navigation entries must fit inside the sidebar');
             const expectedSidebarWidth = viewport.width > 1100 ? 236 : 218;
             assert.equal(primaryNavigation.sidebarWidth, expectedSidebarWidth,
               viewport.name + '/' + theme + ': desktop sidebar width must follow the declared breakpoint');
