@@ -2747,3 +2747,13 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 验收：Browser smoke + Installer/Node 相关测试 + 最新 SHA 完整 8 项 PR workflow 全部通过。Browser smoke 仍是 mock API/WS 客户端验收，不替代真实 Staging。
 - 外部边界：真实 Staging 页面性能、生产数据库负载、公网 WebSocket soak 仍未执行。
 - PR #691 继续 Draft/Open/not merged；不部署、不发布、不操作 Agent。
+
+
+### 批次 75 实施结果（2026-12-29）
+
+- 已修改 `scripts/tests/admin-browser-smoke.test.js`，为 `GET /api/v1/nodes/proxy-modes` 提供真实合同形状的映射响应 `{ [fixtureMachineCode]: 'rule' }`。
+- 增加视口/主题循环结束断言，确保实例页确实触发该 endpoint；避免 fixture 静默落入返回 `{}` 的通用 fallback。
+- 修改提交：`d818bf0937c56a59f53fada1626673a91f9c54b9`、`d08c0174b7b344139cb91974a8cc13415d847b28`。生产业务代码未修改，五种代理模式的原验收断言保持完整。
+- 相关台帐先记录审计方案，随后记录实际实施和验证状态。
+- 最新源码 head `d08c0174b7b344139cb91974a8cc13415d847b28` 尚无可见的 push/pull_request workflow run；没有新 CI 证据，不将 fixture 修复宣称为已通过。此前 7/8 成功与旧 SHA Browser Acceptance 失败均不能替代最新 SHA 完整验收。
+- 下一步：对最终 head 运行 Browser Acceptance 和完整 8 项 PR workflow；若失败读取 job logs 并继续按根因修复。PR 保持 Draft/Open，不部署、不发布。
