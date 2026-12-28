@@ -336,6 +336,29 @@ function rpcData(type) {
               });
               assert.deepEqual(tokenCardPosition, { tokenVisible: true, tokenIsFirst: true, tokenBeforeToolbar: true, tokenBeforeHistory: true },
                 viewport.name + '/' + theme + ': device authorization token card must be the first section at the top of the instances page');
+              const proxyModeSelect = page.locator('.agent-proxy-mode-panel .el-select');
+              if (await proxyModeSelect.count()) {
+                await proxyModeSelect.click();
+                const optionItems = page.locator('.agent-proxy-mode-popper .el-select-dropdown__item');
+                await optionItems.first().waitFor({ state: 'visible' });
+                const optionLabels = await optionItems.allTextContents();
+                assert.equal(optionLabels.length, 5,
+                  viewport.name + '/' + theme + ': all five device proxy modes must be rendered in the dropdown');
+                assert.ok(optionLabels.some(label => label.includes('规则模式')) &&
+                  optionLabels.some(label => label.includes('分流模式')) &&
+                  optionLabels.some(label => label.includes('全局模式')) &&
+                  optionLabels.some(label => label.includes('回国模式')) &&
+                  optionLabels.some(label => label.includes('游戏模式')),
+                  viewport.name + '/' + theme + ': device proxy mode dropdown labels are incomplete');
+                const optionGeometry = await optionItems.evaluateAll(items => items.map(item => {
+                  const rect = item.getBoundingClientRect();
+                  const style = getComputedStyle(item);
+                  return { height: rect.height, visible: rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none' };
+                }));
+                assert.ok(optionGeometry.every(item => item.visible && item.height >= (viewport.width <= 600 ? 42 : 38)),
+                  viewport.name + '/' + theme + ': device proxy mode options must remain visible and meet minimum row height');
+                await page.keyboard.press('Escape');
+              }
               const detailActions = await page.locator('.agent-detail-actions').evaluate(root => {
                 const style = getComputedStyle(root);
                 return {

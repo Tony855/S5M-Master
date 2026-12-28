@@ -469,3 +469,21 @@
 - 本批修改仅涉及管理后台 HTML、浏览器布局验收脚本和本台帐。
 - 必须在新提交的精确 HEAD 上完成 Admin Browser Acceptance 与完整 PR CI；pending/in-progress 不计通过。
 - PR #691 继续 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
+
+
+### 批次 77 — 设备代理模式下拉显示与 Mihomo 新模板默认内容修复（2026-12-28）
+
+#### 问题与根因
+- 设备代理模式 HTML 已包含 rule、split、global、return、game 五个选项；但原生 select 未指定独立 Popper 类，无法对该弹层的宽度、选项行高、滚动边界进行组件级约束。用户实际页面只看见“游戏模式”，需要把五项真实弹层渲染纳入浏览器验收。
+- Mihomo 模板创建界面发送 `draft_yaml: ""`；后端创建处理器原样持久化空字符串。新建模板因此打开时 YAML 编辑器为空，虽然内置 default profile 和服务端 starter 常量包含完整安全默认配置。
+
+#### 修复
+- 设备代理模式选择器显式启用 teleported Popper 并设置专属 `agent-proxy-mode-popper` 类；为弹层和列表设置视口约束、可滚动最大高度、选项最小行高和换行规则，避免被设备详情容器或窄屏裁切。
+- 新建模板提交空白草稿时，后端自动使用 `defaultMihomoTemplate` 作为初始草稿；非空草稿仍执行完整模板安全校验。用户后续编辑/保存空 YAML 仍被拒绝，不改变已有模板草稿、已发布版本或节点配置。
+- 生命周期测试改为模拟 UI 的空白创建请求，并断言新模板读取结果包含 DNS、空代理列表、空代理组和 fail-closed 规则。
+- Admin Browser Acceptance 在全部视口和主题下实际展开设备代理模式菜单，断言五个标签均可见且选项行高符合断点要求。
+
+#### 安全与兼容边界
+- 不改五种代理模式的后端语义，不改 Mihomo DNS 上游、fake-ip-filter、路由规则、TUN 平台差异或模板 Apply/发布流程。
+- 仅对新建且初始 YAML 为空的模板进行安全 starter 初始化；既有空草稿不自动覆盖，避免破坏用户有意留空的草稿或现有数据。
+- PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。新 HEAD 完成 Go 测试、Admin Browser Acceptance 和完整 PR CI 后再报告验收通过。

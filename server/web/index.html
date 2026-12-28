@@ -476,7 +476,7 @@
               </div>
               <div class="agent-proxy-mode-panel">
                 <div><strong>设备代理模式</strong><span>仅影响当前设备，不改变其他设备的路由设置。</span></div>
-                <el-select v-model="machineProxyModes[selectedAgent.code]" :disabled="machineProxyModeLoading[selectedAgent.code] || Boolean(machineProxyModeLoadErrors[selectedAgent.code])" aria-label="当前设备代理模式">
+                <el-select v-model="machineProxyModes[selectedAgent.code]" :disabled="machineProxyModeLoading[selectedAgent.code] || Boolean(machineProxyModeLoadErrors[selectedAgent.code])" aria-label="当前设备代理模式" popper-class="agent-proxy-mode-popper" :teleported="true">
                   <el-option label="规则模式（未命中规则拒绝）" value="rule" />
                   <el-option label="分流模式（未匹配流量直连）" value="split" />
                   <el-option label="全局模式（全部走代理）" value="global" />
