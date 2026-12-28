@@ -1126,3 +1126,30 @@
 
 - SHA 04b11b0 的 Browser Acceptance artifact 证明动画完成后 CSS computed height/min-height 分别准确为桌面 38px、手机 42px，visibility/display/width 均正常；getBoundingClientRect 读数分别约 37.974px/41.971px，差异仅 0.026–0.029 CSS px。
 - 这是浏览器布局/设备像素换算的浮点误差，不是实际尺寸不足。实施测试时同时验证 computed height >= 对应阈值，且稳定后的 rect 与 computed height 差值 <=0.1px；禁止把 0.1px 容差用作降低 CSS min-height，也不得修改生产 CSS。
+
+
+### 批次 100 — Admin Browser Acceptance 弹层稳定性与 REST fixture 观测修正（2026-12-29）
+
+#### 审计与根因
+- 继续追踪批次 99 的 Browser Acceptance 失败，不降低五种代理模式选项数量/标签/值/同级 DOM/可见性/尺寸断言。
+- 发现页面切换后 Element Plus 可能保留多个同 class 的历史 popper；原测试用 querySelector 取第一个节点，可能命中隐藏旧弹层。修正为从全部候选中选择当前可见且有实际几何尺寸的弹层，并等待其 opacity/transform 达到稳定态后验收选项几何。
+- 另发现测试等待 REST 请求时依赖 performance Resource Timing 条目；Playwright route mock 请求不保证按该路径留下可供断言的资源记录。改为以 fixture route 实际观察到的请求集合为准，在有限 deadline 内等待请求命中，并对缺失 endpoint 明确失败。未增加固定 sleep、未放宽超时、未跳过接口覆盖断言。
+
+#### 实施
+- scripts/tests/admin-browser-smoke.test.js：改为识别当前可见 popper，要求五个选项都存在且布局高度稳定；桌面 38px、手机 42px 门槛与 0.1px 浮点误差校准保持不变。
+- 同文件 REST fixture 验收改为轮询 route handler 实际记录的 endpoint 命中情况，移除对 Resource Timing 的错误依赖。
+- 相关提交：1369ce5f4fa0332a89dfba0e63e7e0162f463845（稳定可见弹层/选项几何）；61cd7dacd09e1317eb3ea472c276b24710c36aea（REST fixture 请求观测）。
+- 未修改生产 API、Vue 模板、CSS、业务状态或 WebSocket 契约；未删除或降低 Browser Acceptance 断言。
+
+#### CI 状态与验收边界
+- 上述最终代码 SHA 61cd7dacd09e1317eb3ea472c276b24710c36aea 的 8 项 PR workflow 已启动：Source Archive、Documentation Validation、Mihomo DNS Core Integration、S5M-Agent image source/lifecycle contracts 已成功；Admin Browser Acceptance、Installer Validation、Multi-Architecture Image Validation、S5M-Server CI 当时仍运行中。运行链接：
+  - https://github.com/Tony855/S5M-Master/actions/runs/52364110543
+  - https://github.com/Tony855/S5M-Master/actions/runs/52364110506
+  - https://github.com/Tony855/S5M-Master/actions/runs/52364110510
+  - https://github.com/Tony855/S5M-Master/actions/runs/52364110512
+  - https://github.com/Tony855/S5M-Master/actions/runs/52364110597
+  - https://github.com/Tony855/S5M-Master/actions/runs/52364110491
+  - https://github.com/Tony855/S5M-Master/actions/runs/52364110630
+  - https://github.com/Tony855/S5M-Master/actions/runs/52364110516
+- 台帐更新会产生新 HEAD；因此本 SHA 的运行仅作为本批诊断证据，不能替代最新台帐 HEAD 的完整 8 项 CI。必须在包含本批台帐的最终 HEAD 上重新跑齐 8 项并核对每个 run 的 head SHA。
+- PR #691 继续 Draft/Open，不合并、不部署、不发布、不操作真实 Agent。真实 Staging 页面性能、生产 PostgreSQL 负载、公网 WebSocket soak 与人工 Staging 登录/改密验收仍未执行。
