@@ -31,7 +31,8 @@ const retry = [...timers.keys()][0]; fire(retry); assert.equal(retries, 1);
 transport.stop(); assert.equal(disconnects, 1); assert.equal(timers.size, 0);
 assert.equal(transport.getSocket(), null);
 
-// A stale socket cannot deliver messages or close a replacement session.
+// A new explicit start after stop opens a fresh generation; stop detaches its callbacks.
+transport.resume();
 const nextGeneration = transport.beginAttempt();
 const nextSocket = { readyState: 0, close() { if (this.onclose) this.onclose(); } };
 let nextMessages = 0;
