@@ -335,7 +335,7 @@ func TestBrowserRPCNeverReturningHandlersStayBoundedAndDisconnectConverges(t *te
 	queuedCtx, cancelQueued := context.WithCancel(context.Background())
 	queuedClient := &browserEventClient{ctx: queuedCtx, rpcQueue: make(chan browserRPCJob, 1)}
 	queuedRan := make(chan struct{}, 1)
-	queuedJob := newBrowserRPCJob(context.Background(), "queued-before-disconnect", "agents.list.get", time.Minute, func(context.Context) {
+	queuedJob := newBrowserRPCJob(queuedCtx, "queued-before-disconnect", "agents.list.get", time.Minute, func(context.Context) {
 		queuedRan <- struct{}{}
 	})
 	queuedClient.rpcQueue <- queuedJob
