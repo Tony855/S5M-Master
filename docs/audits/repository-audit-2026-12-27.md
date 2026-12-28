@@ -2052,3 +2052,25 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 本次只修正测试文件 `scripts/tests/admin-page-response-contracts.test.js`，没有新增功能或改变页面行为。新提交后的精确 HEAD 必须重新执行完整 8 项 PR CI；旧 HEAD 的 6 项成功与 2 项失败不能作为新 HEAD 验收结论。
 - 这次失败是批次 46 模块迁移后遗漏的一处静态测试位置断言，与批次 47 已修正的另一处 helper 所属断言属于同一类测试同步问题；后续审查同类契约时需按“实现模块归属”与“主应用调用点”分别验证，避免误把模块化当作生产逻辑缺失。
 - PR #691 保持 Draft/open；未合并、未部署、未发布。真实 Staging 管理后台加载性能与公网反向代理 WebSocket soak 仍为外部环境阻塞。
+
+### 批量整改批次 49（2026-12-28，代理导入 JSON 解析职责模块化）
+
+#### 审计依据
+- `server/web/app.js` 中代理导入解析逻辑原先连续占据约 230 行，混合递归节点数组发现、V2RayN outbounds 转换、旧版 V2RayN servers 兼容、通用节点对象转换与文件上传 UI。
+- `scripts/tests/proxy-import-parser.test.js` 原先通过字符串边界从 app.js 截取 `v2rayNOutboundLinks` 函数，再使用 VM 执行；测试直接依赖生产实现的源码位置，模块职责与测试入口耦合。
+- 文件读取、Vue 状态、导入提示与文件选择器属于 UI 生命周期，不应随纯解析逻辑迁出。
+- Go 使用 `//go:embed web` 嵌入整个 web 目录；HTML 使用 defer 顺序加载脚本。新模块须在 app.js 前加载，并纳入安装器前端资源预检和 Installer Validation 触发路径。
+
+#### 实施内容
+- 新增 `server/web/admin-proxy-import.js`，通过 `window.S5MAdminProxyImport.parseJSON(content)` 暴露纯 JSON 解析入口。
+- 迁移递归代理数组发现、V2RayN outbounds 转换、旧版 servers[] 兼容及通用节点转换；返回 `{ links, format }`，格式标识为 `v2rayn` 或 `generic`。
+- `app.js` 仅保留 FileReader、导入文本状态、成功/失败提示和文件选择 UI；JSON 转换统一委托给解析模块。
+- `index.html` 在 `app.js` 前加载新模块；保持 Vue、Element Plus、图标库和遥测模块既有顺序。
+- 代理解析测试改为加载模块公开 API，不再从 app.js 抽取源码；补充嵌套通用节点、IPv6 host、SOCKS 凭据、直接 URI 和无效 JSON/无节点数据断言。
+- 安装器前端资源预检新增该模块；Installer Validation 路径过滤及 JS 语法检查覆盖新文件。
+
+#### 风险与边界
+- 本批不改变代理导入 REST API、导入请求 payload、协议支持范围和重复节点处理；不改变 UI 文案的成功/失败语义。
+- 解析模块依赖浏览器提供的 URLSearchParams、btoa 与标准 URI 编码函数；Node 测试通过 VM 注入等价标准环境，不引入 npm 依赖。
+- 新提交后的精确 HEAD 必须重新运行完整 8 项 CI；Admin Browser Acceptance 仍不能替代真实后端 E2E。
+- PR #691 保持 Draft/open；不合并、不部署、不发布。真实 Staging 性能与公网 WebSocket soak 仍为外部环境阻塞。

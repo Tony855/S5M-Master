@@ -67,6 +67,9 @@ on:
       - "scripts/tests/proxy-management-state.test.js"
       - "scripts/tests/dashboard-telemetry-freshness.test.js"
       - "scripts/tests/admin-page-response-contracts.test.js"
+      - "server/web/admin-proxy-import.js"
+      - "server/web/app.js"
+      - "server/web/index.html"
       - "server/web/admin-theme.css"
       - "scripts/tests/admin-ui-style-contract.test.py"
       - ".github/workflows/installer-validation.yml"
@@ -373,6 +376,7 @@ jobs:
       # Keep dashboard telemetry regression coverage in the installer validation gate.
       - name: Check embedded web JavaScript syntax
         run: |
+          node --check server/web/admin-proxy-import.js
           node --check server/web/app.js
           node scripts/tests/proxy-import-parser.test.js
           node scripts/tests/proxy-management-state.test.js
