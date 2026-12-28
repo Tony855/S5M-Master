@@ -2452,3 +2452,24 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 审计测试 fixture：`createRestoreCatalogDatabase` 使用 `database/sql` 创建表和 marker，随后关闭 DB；默认 idle pool 会使测试 fixture 自身的连接回收时序参与恢复门禁检查。
 - 低风险修正：仅在测试 helper 的短生命周期 DB 上设置 `SetMaxIdleConns(0)`，确保每条 fixture 连接在语句结束后不留在 idle pool；不改变生产连接池、不放宽 `pg_stat_activity` 检查、不降低 fail-closed 门槛。
 - 验收：PostgreSQL 17 全量测试与 Race 测试必须在同一 SHA 成功；重复执行恢复启动用例，确认 store_reopened 不再受 fixture idle connection 干扰。若仍失败，补充连接 PID/application_name 诊断，不允许屏蔽活动连接检查。
+
+
+### 批量整改批次 55/56 实施状态补充（2026-12-28）
+
+**批次 55 已完成代码实施，等待最终 HEAD CI：**
+- transport 初始实现提交：`4865d627cf7908e4e4e960fca1270bce76c1bafc`。
+- 测试 fixture 与 stop/restart 测试修订提交：`30fae5b2a9421501cb39e0b88e5c8cf0a1180255`、`7cb83393999e079dea79eb763d07f9ec664f2fd5`。
+- 生命周期测试扩展提交：`fa065ca3890dd92af972d77d6226f828f94820fc`。
+- transport 现在拥有 socket/generation、ticket abort deadline、连接 deadline、稳定计时、退避 timer 和 stop 清理；业务层只提供页面 onOpen/onMessage/onClose callbacks。RPC manager 从 transport 获取当前 socket。
+- 单元测试覆盖重复 start 单飞、ticket deadline abort、socket open/message/close、连接 deadline、稳定 30 秒计时、首轮 1 秒重连、旧 generation 的迟到 message/close、stop 清理 timer 和 handlers、stop 后重新 start。
+- 本批没有更改 WebSocket 后端协议、RPC request_id、业务事件字段、页面快照加载范围或写操作未知结果语义。
+
+**批次 56 已完成低风险 fixture 修正，等待 PostgreSQL Race 验证：**
+- `restore_test.go` 的 `createRestoreCatalogDatabase` helper 对 setup-only 数据库连接池设置 `SetMaxIdleConns(0)`，避免 fixture 自己保留 idle session 干扰生产逻辑的活动连接 fail-closed 检查。
+- 不改变生产连接池，不放宽活动连接门禁，不忽略 `pg_stat_activity` 查询错误。
+- 根因仍按“Race 下 fixture 连接回收时序与活动连接检查交叠”处理；只有新 SHA Race 成功才关闭该问题。若重现，必须继续增加 PID/application_name 诊断，不得放宽检查。
+
+**本补充记录的验证边界：**
+- 早先 SHA `30fae5b2a9421501cb39e0b88e5c8cf0a1180255` 的工作流在后续提交时被取消或未完成；不能作为最终验收。
+- 当前代码提交 `fa065ca3890dd92af972d77d6226f828f94820fc` 已触发 8 项工作流，但随后本台帐还会有最终记录提交；因此最终验收必须以包含本补充记录的最新 dev HEAD 重新触发的 8 项 CI 为准。
+- 目前没有任何依据可宣称批次 55/56 已通过最终 CI，也没有进行真实公网 WebSocket soak 或 Staging 性能验收。
