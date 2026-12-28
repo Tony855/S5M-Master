@@ -1033,3 +1033,13 @@
 - Browser Acceptance 仍是静态页面 + mock API/WebSocket 的客户端验收，不得称为真实后端 E2E。
 - 本批修复完成及 CI 通过前，整批最终验收保持未通过。
 - PR #691 保持 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 75 实施记录（2026-12-29）
+- 已按上述方案更新 `scripts/tests/admin-browser-smoke.test.js`：显式模拟 `GET /api/v1/nodes/proxy-modes`，返回 fixture 设备的安全默认模式 `rule`；同时在每个视口/主题矩阵结束前断言该 endpoint 确实被实例页面请求，防止回退到通用空对象 fixture。
+- 生产文件 `server/web/admin-agents.js`、后端 handler/API、页面模板与 CSS 均未修改；五种模式的下拉选项断言未删除或放宽。
+- 相关提交：fixture 合同修复 `d818bf0937c56a59f53fada1626673a91f9c54b9`；fixture 请求覆盖断言 `d08c0174b7b344139cb91974a8cc13415d847b28`。
+- 两份台帐已先记录审计结论与实施方案，再提交测试修复。
+- 最新 PR head：`d08c0174b7b344139cb91974a8cc13415d847b28`。截至本次检查，GitHub 未返回该 SHA 的 pull_request/push workflow run；因此本批本地/CI 测试结果尚无新证据，**不能标记通过**。需在该最终 SHA 上执行 Browser Acceptance 与完整 8 项 PR workflow。
+- 上一 SHA `48ca4e83642d11dc12536fb0292919bf7972e29c` 的 7/8 成功不能替代本 SHA 验收；Browser Acceptance 失败 run 为 [52334730817](https://github.com/Tony855/S5M-Master/actions/runs/52334730817)。
+- PR #691 保持 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。真实 Staging 性能与公网验收仍未执行。
