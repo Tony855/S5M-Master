@@ -260,7 +260,7 @@ assert.equal(telemetryBranch[0].split('normalizeTelemetryFields(status, received
   'each telemetry event must normalize metrics only once for both views');
 assert.match(telemetryBranch[0], /if \(remoteIndex >= 0 \|\| index >= 0\)[\s\S]*agentStatusRevision\+\+/,
   'telemetry that updates only the Agent list must invalidate an in-flight list snapshot');
-const commandBranch = source.match(/else if \(\(message\.type === 'agent\.command\.updated'[\s\S]*?(?=\n        \};)/);
+const commandBranch = source.match(/else if \(\(message\.type === 'agent\.command\.updated'[\s\S]*?(?=\n    \};)/);
 assert.ok(commandBranch, 'command event handler must exist');
 assert.match(commandBranch[0], /agentStatusRevision\+\+/,
   'queued/completed command events must invalidate an in-flight Agent list snapshot');

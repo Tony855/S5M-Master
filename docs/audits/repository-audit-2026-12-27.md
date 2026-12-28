@@ -2473,3 +2473,13 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 早先 SHA `30fae5b2a9421501cb39e0b88e5c8cf0a1180255` 的工作流在后续提交时被取消或未完成；不能作为最终验收。
 - 当前代码提交 `fa065ca3890dd92af972d77d6226f828f94820fc` 已触发 8 项工作流，但随后本台帐还会有最终记录提交；因此最终验收必须以包含本补充记录的最新 dev HEAD 重新触发的 8 项 CI 为准。
 - 目前没有任何依据可宣称批次 55/56 已通过最终 CI，也没有进行真实公网 WebSocket soak 或 Staging 性能验收。
+
+
+### 批次 57 实施记录（2026-12-28，WebSocket 命令事件静态契约边界修正）
+
+- 最终候选 SHA `60b37f4e507af4be7fe2b2c06c38a5c045191e29` 的 Installer Validation 与 S5M-Server CI 均在管理端 Node 契约测试处失败；两者共同失败点为 `scripts/tests/dashboard-telemetry-freshness.test.js` 的 `command event handler must exist`。
+- 根因已核对生产源码：`onMessage` 中命令事件分支仍在 `server/web/app.js`，事件处理没有迁入 transport；但此前测试正则的结束边界要求 `onMessage` 结束标记前有 8 个空格，实际闭包为 4 个空格，导致正则返回 null。属于静态测试边界与源码缩进不一致，不是命令事件运行逻辑缺失。
+- 修正仅将命令分支提取正则的结束边界改为匹配实际 `onMessage` 闭包缩进；保留后续所有命令状态顺序、pending command 精确匹配、revision 失效和终态结果断言，不放宽业务断言。
+- 同一 SHA 的 PostgreSQL 17 全量测试、Race、govulncheck、go vet、Go 模块检查和 JS 语法检查均已通过；失败发生在后续 admin UI contract test。Installer Validation 中 Agent Runtime、PostgreSQL 17 test runner、installer shell/rollback contracts 通过；S5M-Server CI 的 Go 构建因前置 Node 契约失败而跳过。
+- 验收要求：在新提交 SHA 上完整运行 8 项 PR workflow；重点确认 dashboard telemetry freshness、admin websocket transport、RPC、Browser Acceptance 和完整 PostgreSQL 17 Race 均成功。当前不以本次正则修复本身宣称测试通过。
+- 不改变 WebSocket 协议、命令状态更新行为、页面事件分发、transport 生命周期或生产 JS。
