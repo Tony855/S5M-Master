@@ -2769,3 +2769,14 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 相关提交：批次 99 方案记录 8f912c4af31f91b27559bc2743f103941d70bdf0；代理选项诊断 451716c60fb39e865a4b902f04a0be02631c8e26；source-routing fixture 9140075048831021f9a0ac5965487f2b7c3494c5；路径匹配修正 d94a17bde1a6d5ebb5c42d547522249ccaede5b3；fixture 覆盖断言 3997eb30b2e13186c41b2d78566e12edd084f5dd。
 - 新 SHA 3997eb30b2e13186c41b2d78566e12edd084f5dd 的完整 8 项 workflow 已启动；Browser Acceptance、Installer、Server CI、Agent Image、Mihomo DNS、Multi-Arch、Source Archive、Documentation 均已出现运行记录。当前 Source Archive 与 Documentation 已成功，其余仍需等结论；不得把本批标记为通过。
 - 约束：Browser smoke 是 mock API/WS 客户端验收；真实 Staging 性能、生产 DB 负载和公网 WS soak 仍未执行。PR #691 保持 Draft/Open/未合并，不部署、不发布、不操作真实 Agent。
+
+
+### 批次 99 实施与二次验收记录（2026-12-29）
+
+- 浏览器真实 DOM 诊断确认 in-DOM Vue template 中的自闭合自定义组件被 HTML parser 错误嵌套。已修复 index.html 的 36 个 Vue/Element Plus 组件标签为显式闭合；唯一剩余的自闭合标签是原生 void input。静态合同测试已加入，防止自闭合 Vue 组件回归。
+- Browser Acceptance #460 的最新诊断确认五个代理模式 option 标签全部正确、结构为同一 UL 下的兄弟节点；来源路由 GET fixture 返回后端真实结构 {machine_code,revision,pools,proxies}，设备页不再出现“来源地址池数据格式无效”。
+- 同一轮 Browser Acceptance 随后在选项最小行高/可见性断言失败。原失败日志没有输出每项几何值；已新增 height/minHeight/computedHeight/padding/display/visibility/width 诊断，不降低桌面 38px、手机 42px 最小行高要求。
+- CSS 结构审计：app.css 解析到 657 个规则、67 组重复 selector；admin-theme.css 361 个规则、12 组重复 selector；没有相邻且完全相同的重复规则块。重复 selector 多为后续主题/断点/组件样式覆盖，不能按 selector 名称机械合并。当前没有证据支持直接删除规则；按既定方案需先建立 computed-style/截图基线，再逐簇整理。
+- 最新代码/测试提交：6a01e14（36 个组件标签闭合）；4888916、caacc79（静态模板合同测试）；cdf91c0（option 同级结构断言）；be2bd3d（选项几何诊断）。最新实施台帐提交 897c5546df5dfb20c0476a693ea0dd593cb141d7。
+- 以上变更需在包含最新台帐的最终 SHA 上重新运行完整 8 项 PR workflow；上一轮运行因后续提交被取消或 Browser Acceptance 失败，不得标记通过。
+- PR #691 继续 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。真实 Staging 页面耗时、生产 DB 负载、公网 WebSocket soak 仍是外部验收项。
