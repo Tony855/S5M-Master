@@ -11,9 +11,10 @@ import (
 
 var errStoreRestoreInProgress = errors.New("PostgreSQL restore is already in progress")
 
-// withStoreAccessGate keeps the Store pointer stable for every in-flight API
-// request and WebSocket handler. The restore endpoint is serialized separately
-// before authentication and enters the exclusive gate only at the pool switch.
+// withStoreAccessGate keeps the Store pointer stable for each in-flight API
+// request and long-lived Agent WebSocket. Browser WebSockets use short handshake
+// and per-RPC leases so an upgraded socket cannot hide RPC work from restore.
+// The restore endpoint is serialized separately before authentication.
 func (a *App) withStoreAccessGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api/v1/events/ws" {
