@@ -16,7 +16,11 @@ var errStoreRestoreInProgress = errors.New("PostgreSQL restore is already in pro
 // before authentication and enters the exclusive gate only at the pool switch.
 func (a *App) withStoreAccessGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/api/") {
+		if !strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api/v1/events/ws" {
+			// Browser WebSockets acquire a short Store lease during the ticket
+			// handshake and a separate lease for every RPC. Holding this gate for
+			// the entire upgraded connection would hide in-flight RPC goroutines
+			// from restore's exclusive Store switch.
 			next.ServeHTTP(w, r)
 			return
 		}
