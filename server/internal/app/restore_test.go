@@ -786,7 +786,19 @@ func TestPostgresRestoreStartupRecoversUnambiguousCatalogStates(t *testing.T) {
 			if err != nil { t.Fatalf("build target URL: %v", err) }
 			cfg := Config{DatabaseURL: configuredURL, DatabaseAdminURL: adminURL, BackupDir: backupDir}
 			if err := inspectPendingPostgresRestoreJournal(ctx, cfg); err != nil {
-				t.Fatalf("startup recovery for stage %s failed: %v", scenario.stage, err)
+				var active int
+				var sessions string
+				diagnosticErr := admin.QueryRowContext(ctx, `
+					SELECT COUNT(*),
+					       COALESCE(string_agg(
+					       format('pid=%s user=%s app=%s client=%s state=%s',
+					              pid, usename, COALESCE(application_name,''), COALESCE(client_addr::text,''), state),
+					       '; ' ORDER BY pid), '')
+					FROM pg_stat_activity
+					WHERE datname=$1 AND pid<>pg_backend_pid()
+				`, target).Scan(&active, &sessions)
+				t.Fatalf("startup recovery for stage %s failed: %v; post-failure active sessions=%d [%s] diagnostic_error=%v",
+					scenario.stage, err, active, sessions, diagnosticErr)
 			}
 			if journal, err := readPostgresRestoreJournal(backupDir); err != nil || journal != nil {
 				t.Fatalf("journal after recovery = %#v, err=%v", journal, err)
