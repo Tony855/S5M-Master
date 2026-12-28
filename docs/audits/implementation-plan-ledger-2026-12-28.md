@@ -870,3 +870,15 @@
 - 保留 machine proxy mode 仅允许 global/split/rule/return/game，加载失败时禁止保存；保留 Mihomo update 官方版本/SHA-256 双校验和确认。
 - 不迁移实时 WS event dispatch/overview telemetry merge；不改页面布局、文案、API/WS 契约或引入新功能。
 - PR #691 不合并、不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 87 实施记录（Agent 设备管理域拆分）
+- 已新增 server/web/admin-agents.js，采用 S5MAdminAgents.createAgents(deps)，集中管理 Agent 列表、设备配置详情、session history、来源 CIDR 地址池/代理分配、机器代理模式、Host Isolation、Mihomo 内核更新、Token/备注/订阅 Token 等状态和 handlers。
+- app.js 的 Agent 业务状态与 handler 已移出；app 仅保留实时 WS 事件分发、overview/telemetry 合并、revision counters、导航和生命周期协调。Agent 模块通过 getter 使用 app 的 agentBindingRevision/agentStatusRevision，未复制 revision 状态。
+- 初始化顺序调整为 node-config -> agents -> proxies；代理模块复用 Agent 模块唯一 agentEntries，删除设备时通过注入的 node-config refs 清理当前设备配置。
+- admin-agents.js 使用显式依赖注入，fetch/URL/confirm/console 等浏览器依赖通过 windowRef/consoleRef 提供；Browser WS RPC transport 与 stopBrowserEvents 仍由 app 管理。
+- index.html 已在 admin-node-config.js 后、admin-proxies.js 前加载 admin-agents.js。
+- 新增 admin-agents.test.js 覆盖 Agent list revision fencing、Host Isolation 多 IPv4/IPv6 地址与重复/无效项、空白名单 fail-closed、expected_generation、来源路由、代理模式读取失败禁止保存、Mihomo SHA-256 校验、Token 生成与设备删除配置清理。
+- admin-instance-proxy-mode-feedback.test.js 与 admin-page-response-contracts.test.js 已将 Agent handler 所有权断言切换到 admin-agents.js；dashboard-telemetry-freshness.test.js 的页面调用点与实时 revision 断言仍保留在 app.js。
+- server-ci/installer-validation 已增加 Agent 模块语法检查和测试；installer-validation paths 已包含新模块和测试。
+- 本记录写入时 Agent 模块测试与完整 CI 尚待验证，不提前标记通过。

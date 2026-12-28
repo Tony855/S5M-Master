@@ -89,6 +89,7 @@ jobs:
           node --check server/web/admin-core.js
           node --check server/web/admin-config.js
           node --check server/web/admin-node-config.js
+          node --check server/web/admin-agents.js
           node --check server/web/admin-proxies.js
           node --check server/web/admin-templates.js
           node --check server/web/admin-system.js
@@ -100,6 +101,7 @@ jobs:
           node scripts/tests/proxy-management-state.test.js
           node scripts/tests/proxy-import-parser.test.js
           node scripts/tests/admin-node-config.test.js
+          node scripts/tests/admin-agents.test.js
           node scripts/tests/admin-templates.test.js
           node scripts/tests/admin-system.test.js
           node scripts/tests/config-yaml-quick-settings.test.js

@@ -75,7 +75,9 @@ on:
       - "server/web/admin-core.js"
       - "scripts/tests/admin-core.test.js"
       - "server/web/admin-node-config.js"
+      - "server/web/admin-agents.js"
       - "scripts/tests/admin-node-config.test.js"
+      - "scripts/tests/admin-agents.test.js"
       - "server/web/admin-templates.js"
       - "server/web/admin-system.js"
       - "scripts/tests/admin-templates.test.js"
@@ -397,6 +399,7 @@ jobs:
           node --check server/web/admin-core.js
           node --check server/web/admin-config.js
           node --check server/web/admin-node-config.js
+          node --check server/web/admin-agents.js
           node --check server/web/admin-proxies.js
           node --check server/web/admin-templates.js
           node --check server/web/admin-system.js
@@ -407,6 +410,7 @@ jobs:
           node --check server/web/app.js
           node scripts/tests/admin-core.test.js
           node scripts/tests/admin-node-config.test.js
+          node scripts/tests/admin-agents.test.js
           node scripts/tests/admin-templates.test.js
           node scripts/tests/admin-system.test.js
           node scripts/tests/config-yaml-quick-settings.test.js

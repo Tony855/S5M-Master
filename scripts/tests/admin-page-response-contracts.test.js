@@ -9,6 +9,7 @@ const adminCoreSource = fs.readFileSync('server/web/admin-core.js', 'utf8');
 const proxyModuleSource = fs.readFileSync('server/web/admin-proxies.js', 'utf8');
 const templateModuleSource = fs.readFileSync('server/web/admin-templates.js', 'utf8');
 const systemModuleSource = fs.readFileSync('server/web/admin-system.js', 'utf8');
+const agentModuleSource = fs.readFileSync('server/web/admin-agents.js', 'utf8');
 const telemetrySource = fs.readFileSync('server/web/admin-telemetry.js', 'utf8');
 const html = fs.readFileSync('server/web/index.html', 'utf8');
 const css = fs.readFileSync('server/web/admin-theme.css', 'utf8');
@@ -42,9 +43,9 @@ assert.match(overview[0], /remote_nodes.*!Array\.isArray\(snapshot\.remote_nodes
   'a malformed remote-node collection must not replace the dashboard snapshot');
 assert.match(overview[0], /overviewLoadError\.value = e\.message/);
 
-const agents = source.match(/const loadAgentsData = async \(\) => \{[\s\S]*?\n    \};/);
+const agents = agentModuleSource.match(/const loadAgentsData = async \(\) => \{[\s\S]*?\n    \};/);
 assert.ok(agents, 'Agent list loader must exist');
-assert.match(source, /let agentListReloadQueued = false;/,
+assert.match(agentModuleSource, /let agentListReloadQueued = false;/,
   'concurrent Agent list refreshes must retain one follow-up request');
 assert.match(agents[0], /if \(agentLoading\.value \|\| agentRefreshing\.value\) \{[\s\S]*agentListReloadQueued = true;[\s\S]*return;/,
   'a refresh arriving during an active Agent list request must be queued');
@@ -77,32 +78,32 @@ assert.match(password[0], /result\.ok !== true/,
   'password change must require an explicit successful WebSocket result');
 assert.match(password[0], /服务器未确认密码修改成功/);
 
-const token = source.match(/const generateAgentToken = async \(\) => \{[\s\S]*?\n    \};/);
+const token = agentModuleSource.match(/const generateAgentToken = async \(\) => \{[\s\S]*?\n    \};/);
 assert.ok(token, 'Agent token generation handler must exist');
 assert.match(token[0], /typeof data\.token !== 'string' \|\| !data\.token\.trim\(\)/,
   'token generation must reject missing or malformed token values');
 assert.match(token[0], /finally \{ generating\.value = false; \}/,
   'token generation busy state must always be released');
 
-const hostIsolationOpen = source.match(/const openAgentHostIsolation = async \(code\) => \{[\s\S]*?\n    \};/);
+const hostIsolationOpen = agentModuleSource.match(/const openAgentHostIsolation = async \(code\) => \{[\s\S]*?\n    \};/);
 assert.ok(hostIsolationOpen, 'Host Isolation dialog loader must exist');
 assert.match(hostIsolationOpen[0], /host-isolation\/audit\?limit=30/,
   'Host Isolation dialog must load the durable per-Agent audit history');
 assert.match(hostIsolationOpen[0], /hostIsolationState\.value = stateData/,
   'Host Isolation desired state must be rendered from the API response');
 
-const hostIsolationSave = source.match(/const saveAgentHostIsolation = async \(enabled = true\) => \{[\s\S]*?\n    \};/);
+const hostIsolationSave = agentModuleSource.match(/const saveAgentHostIsolation = async \(enabled = true\) => \{[\s\S]*?\n    \};/);
 assert.ok(hostIsolationSave, 'Host Isolation save handler must exist');
 assert.match(hostIsolationSave[0], /expected_generation:/,
   'Host Isolation writes must carry optimistic generation fencing');
 assert.match(hostIsolationSave[0], /enabled,/,
   'The UI must submit the explicit enable/disable value');
-assert.match(hostIsolationSave[0], /window\.confirm/,
+assert.match(hostIsolationSave[0], /windowRef\.confirm/,
   'Disabling Host Isolation must require explicit administrator confirmation');
 assert.match(hostIsolationSave[0], /parsed\.ipv4\.length === 0 && parsed\.ipv6\.length === 0/,
   'The UI must refuse to enable Host Isolation with an empty allowlist');
 
-const hostIsolationRetry = source.match(/const retryAgentHostIsolation = async \(\) => \{[\s\S]*?\n    \};/);
+const hostIsolationRetry = agentModuleSource.match(/const retryAgentHostIsolation = async \(\) => \{[\s\S]*?\n    \};/);
 assert.ok(hostIsolationRetry, 'Host Isolation retry handler must exist');
 assert.match(hostIsolationRetry[0], /host-isolation\/retry/,
   'The retry button must call the explicit retry endpoint');
@@ -246,7 +247,7 @@ assert.match(proxyModuleSource, /filteredProxies\.value\.every\(row => selectedP
 assert.match(html, /selectedProxyIdSet\.has\(Number\(item\.id\)\)/,
   'mobile proxy cards must use constant-time selection membership checks');
 
-const machineProxyModes = source.match(/const loadMachineProxyModes = async \(items\) => \{[\s\S]*?\n    \};/);
+const machineProxyModes = agentModuleSource.match(/const loadMachineProxyModes = async \(items\) => \{[\s\S]*?\n    \};/);
 assert.ok(machineProxyModes, 'machine proxy mode loader must exist');
 assert.match(machineProxyModes[0], /if \(machineProxyModesRequestActive\) \{[\s\S]*machineProxyModesQueuedCodes\.add\(code\)/,
   'overlapping proxy-mode batches must be coalesced instead of issuing duplicate requests');
@@ -268,33 +269,33 @@ assert.match(agentWorkspace[0], /设备信息[\s\S]*授权详情[\s\S]*连接详
   'the selected device detail must separate device, authorization, connection and configuration');
 assert.match(agentWorkspace[0], /设备状态历史及操作结果[\s\S]*agentSessionHistory/,
   'the bottom workspace must show session status history and operation results');
-assert.ok(source.includes('const selectedAgent = computed(() => filteredAgentEntries.value.find'),
+assert.ok(agentModuleSource.includes('const selectedAgent = computed(() => filteredAgentEntries.value.find'),
   'selected device detail must stay inside the active search and filter result');
-assert.ok(source.includes('watch(filteredAgentEntries, (items) => {'),
+assert.ok(agentModuleSource.includes('watch(filteredAgentEntries, (items) => {'),
   'selection must move to a visible device or clear when filters hide the current device');
 assert.ok(telemetrySource.includes('const normalizeTelemetryFields = (status, receivedAt) => {') && telemetrySource.includes('isTelemetryFresh({ telemetryUpdatedAt: timestamp })'),
   'initial and live telemetry must share freshness normalization');
-assert.ok(source.includes('const agentMihomoStatus = (item) => {'),
+assert.ok(agentModuleSource.includes('const agentMihomoStatus = (item) => {'),
   'Mihomo status must distinguish unknown from explicitly stopped or unhealthy');
 assert.ok(source.slice(source.lastIndexOf('return {')).includes('agentMihomoStatus'),
   'the Mihomo status formatter must be exposed to the Vue device-detail template');
 assert.ok(source.includes('invalidateAgentConfigDetail(message.machine_code)'),
   'binding changes must invalidate cached per-device configuration status');
-assert.ok(source.includes('loadedAt: Date.now()'),
+assert.ok(agentModuleSource.includes('loadedAt: Date.now()'),
   'configuration detail must record when the server state was last read');
 assert.ok(agentWorkspace[0].includes('重新读取配置状态'),
   'configuration detail must allow an explicit refresh after a successful read');
-assert.match(source, /const visibleAgentEntries = computed\(\(\) => filteredAgentEntries\.value\.slice\(0, visibleAgentCount\.value\)\)/,
+assert.match(agentModuleSource, /const visibleAgentEntries = computed\(\(\) => filteredAgentEntries\.value\.slice\(0, visibleAgentCount\.value\)\)/,
   'the device table must retain bounded initial rendering');
-assert.match(source, /const loadAgentConfigDetail = async \(code\) => \{[\s\S]*node\.config\.get/,
+assert.match(agentModuleSource, /const loadAgentConfigDetail = async \(code\) => \{[\s\S]*node\.config\.get/,
   'configuration status must be read from the authoritative node configuration endpoint');
-assert.match(source, /needsReview: data\.needs_review === true/,
+assert.match(agentModuleSource, /needsReview: data\.needs_review === true/,
   'configuration review state must only be displayed when the server explicitly reports it');
 assert.ok(source.includes('appendAgentCommandHistory(code, queued, commandID'),
   'command events must be recorded even when the device is not in the loaded list');
 assert.ok(source.includes('telemetryUpdatedAtLabel: telemetryUpdatedAt'),
   'telemetry events must not overwrite the last authenticated heartbeat time');
-assert.match(source, /const agentEntryIndexes = new WeakMap\(\);[\s\S]*const findAgentEntryIndex = \(machineCode\) => \{[\s\S]*agentEntryIndexes\.get\(entries\)/,
+assert.match(agentModuleSource, /const agentEntryIndexes = new WeakMap\(\);[\s\S]*const findAgentEntryIndex = \(machineCode\) => \{[\s\S]*agentEntryIndexes\.get\(entries\)/,
   'live Agent event lookups must use an array-identity index cache');
 assert.equal((source.match(/findAgentEntryIndex\(code\)/g) || []).length, 3,
   'heartbeat, telemetry and command events must share the cached Agent lookup');
