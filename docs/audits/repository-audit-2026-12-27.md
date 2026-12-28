@@ -1697,3 +1697,13 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - Chromium 浏览器验收新增管理员菜单可访问名称与头像实际计算宽度检查：桌面/平板 36px，手机/窄屏 32px；继续按四主题和现有视口矩阵执行。浏览器测试提交：`7b5dd1f171c15479539291500d32de7f81235ebd`。
 - 当前批次 CSS/测试改动已提交，尚待本批最终台帐提交对应的新 HEAD CI。不能将 Batch 28 的 8 项成功结果当成本批验收结果。其他页面仍存在重复选择器和同上下文声明覆盖；后续须逐组结合 HTML 使用点、计算样式和主题/断点作用域审查，避免批量删除有意覆盖。
 - 真实后台加载慢、生产 API/慢 SQL/WebSocket/反向代理性能仍未关闭；mock API/WS 浏览器验收不构成生产性能证明。PR #691 继续保持 Draft，不合并、不部署。
+
+
+### 批量整改批次 29 补充（2026-12-28，管理员头像级联回归修正）
+
+- Batch 29 最终 head `e927878e8a853b8dd8e4c935c7164795c722b1bd` 的 8 项 CI 中，7 项成功、Admin Browser Acceptance 失败。浏览器日志明确显示桌面 1440px 与平板 768px、四套主题下管理员头像 computed width 均为 32px，而验收要求桌面/平板 36px；失败不是移动端尺寸问题。失败工作流：https://github.com/Tony855/S5M-Master/actions/runs/52192385149。其余成功工作流：Installer Validation https://github.com/Tony855/S5M-Master/actions/runs/52192385143；S5M-Server CI https://github.com/Tony855/S5M-Master/actions/runs/52192385145；Multi-Architecture https://github.com/Tony855/S5M-Master/actions/runs/52192385204；Source Archive https://github.com/Tony855/S5M-Master/actions/runs/52192385132；S5M-Agent Image https://github.com/Tony855/S5M-Master/actions/runs/52192385123；Mihomo DNS Core https://github.com/Tony855/S5M-Master/actions/runs/52192385160；Documentation https://github.com/Tony855/S5M-Master/actions/runs/52192385117。
+- 根因：HTML 按 `app.css` 后加载 `admin-theme.css`；后加载主题文件的桌面基础规则仍显式写为 32px，覆盖了 app.css 的 36px。此前台帐所述“桌面头像继续 36px”只描述 app.css 单文件规则，不符合实际最终级联结果；现已按浏览器实测纠正。
+- CSS 修复提交 `90fcd8a23e8248249eb8e6773d5c2b9036515a5b`：主题文件桌面/平板头像明确设为 36×36px；max-width:760px 断点内明确设为 32×32px，移动触控触发器规则保持不变。
+- 静态 CSS contract 提交 `cb1baac3f5fccd086690f38bf60d02835d0560e7`：新增针对最终加载主题文件的桌面 36px 和移动 32px 断点断言，避免只检查 app.css 而漏掉后加载样式表的级联覆盖。
+- 当前最新代码 head 为 `cb1baac3f5fccd086690f38bf60d02835d0560e7`；该 head 的完整 CI 尚待执行/确认。不得把前一 head 的 7 项成功视为修复后代码已通过。浏览器验收仍须覆盖四主题 × 1440/768/390/320 视口，并验证实际 computed styles。
+- 此次修复明确区分桌面/平板 36px 与手机/窄屏 32px，不把移动规则扩散至桌面；其他管理页面的 HTML/CSS 重复声明和真实生产加载慢问题仍在后续审计范围。
