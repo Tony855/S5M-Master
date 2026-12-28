@@ -17,10 +17,13 @@ vm.runInNewContext(moduleSource, sandbox);
 const parseJSON = sandbox.window.S5MAdminProxyImport.parseJSON;
 assert.equal(typeof parseJSON, 'function', 'proxy import module must expose its JSON parser');
 const appSource = fs.readFileSync('server/web/app.js', 'utf8');
+const htmlSource = fs.readFileSync('server/web/index.html', 'utf8');
 assert.ok(appSource.includes('window.S5MAdminProxyImport.parseJSON(content)'),
   'file upload UI must delegate JSON conversion to the extracted parser');
 assert.ok(appSource.includes("parsed.links.join('\\n')"),
   'parsed proxy links must be joined with actual newline characters');
+assert.ok(htmlSource.indexOf('/admin-proxy-import.js') < htmlSource.indexOf('/app.js'),
+  'proxy import parser must load before the Vue application');
 
 const config = {
   outbounds: [
@@ -134,7 +137,8 @@ assert.equal(genericParsed.links.length, 3, 'nested generic proxy arrays must pr
 assert.ok(genericParsed.links[0].startsWith('vless://generic-uuid@[2001:db8::10]:443?'));
 assert.ok(genericParsed.links[1].startsWith('socks5://user%20name:p%40ss@socks.example.test:1080#'));
 assert.equal(genericParsed.links[2], 'trojan://secret@node.example.test:443?security=tls#Direct%20URI');
-assert.throws(() => parseJSON('{invalid json'), SyntaxError);
+assert.throws(() => parseJSON('{invalid json'), error => error && error.name === 'SyntaxError',
+  'invalid JSON must be rejected even when the parser runs in a separate VM realm');
 assert.throws(() => parseJSON(JSON.stringify({ unrelated: [{ value: 1 }] })), /找不到包含 server\/address 的节点数组/);
 
 console.log('Proxy import parser tests passed.');
