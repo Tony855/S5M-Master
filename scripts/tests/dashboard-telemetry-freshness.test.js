@@ -345,8 +345,8 @@ assert.match(socketOpenBranch[0], /if \(page\.value === 'dashboard'\) loadOvervi
   'dashboard reconnect must load its own overview snapshot');
 assert.doesNotMatch(socketOpenBranch[0], /loadAgentsData\(\);\s*loadOverview\(\);/,
   'dashboard reconnect must not unconditionally load the full Agent inventory');
-assert.match(socketOpenBranch[0], /if \(page\.value === 'instances'\) \{ loadAgentsData\(\); loadProxies\(\); \}/,
-  'instance reconnect must reload both Agent and proxy data');
+assert.match(socketOpenBranch[0], /if \(page\.value === 'instances'\) \{[\s\S]*?loadAgentsData\(\);[\s\S]*?loadProxies\(\);[\s\S]*?if \(selectedAgentCode\.value\) loadAgentSourceRouting\(selectedAgentCode\.value\);[\s\S]*?\}/,
+  'instance reconnect must reload Agent, proxy, and selected-device source-routing data');
 assert.match(socketOpenBranch[0], /if \(page\.value === 'proxies'\) \{ loadProxies\(\); loadAgentsData\(\); \}/,
   'proxy reconnect must reload both proxy and Agent data');
 assert.match(socketOpenBranch[0], /if \(page\.value === 'config'\) loadAgentsData\(\)/,
