@@ -434,3 +434,22 @@
 - Admin Browser Acceptance 仍使用隔离 fixture 和 mock API/WebSocket，只能证明前端 DOM/CSS 合同，不代表真实 Staging 或真实用户设备验收。
 - 新提交 HEAD 的完整 8 项 PR workflow 必须全部 completed/success 后才可标记 CI 验收通过；pending/in-progress/skipped/cancelled 不计成功。
 - PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
+
+
+### 批次 75 — 深色专业主题灰色文字可读性修复（2026-12-28）
+
+#### 问题与根因
+- 用户反馈深色专业主题中的灰色字体难以辨认。
+- 复核发现深色主题的 `--theme-sub` 为 `#9aa9bd`，而页面仍有部分旧组件直接声明浅色主题灰色值，未消费语义主题变量；既有浏览器对比度测试只校验 `--theme-sub` 与三类背景的对比度，因此不能发现硬编码灰色文字的漏网项。
+- 已确认的遗留组件包括仪表盘分组标题、卡片说明、远程 Mihomo 表头、远程节点元数据、Docker 移动视图辅助文字及统计总量文字。
+
+#### 修复
+- 将深色主题次级文字 token 提高至 `#c0ccdd`，保持正文主文字、背景和主题结构不变。
+- 为上述遗留灰色文字组件增加深色主题覆盖，统一使用 `var(--theme-sub)`；不改变成功、警告、错误等状态色。
+- 扩展 Admin Browser Acceptance：除验证次级文字 token 在背景、卡片和弱化表面上达到 WCAG AA 4.5:1 外，增加遗留灰色组件的 computed-style 断言，防止后续重新引入硬编码浅色主题灰值。
+- 仅修改深色主题样式、浏览器验收脚本与本台帐；不改业务逻辑、API、导航和其他三种主题。
+
+#### 验收边界
+- 本批代码提交后，必须在该精确 HEAD 上运行 Admin Browser Acceptance 与完整 PR CI；只有 completed/success 才计为通过。
+- 浏览器测试使用隔离 fixture 与 mock API/WebSocket，不代表真实 Staging 验收。
+- PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。

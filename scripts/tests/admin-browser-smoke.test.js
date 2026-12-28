@@ -379,10 +379,44 @@ function rpcData(type) {
                 const background = root.getPropertyValue('--theme-bg').trim();
                 const surface = root.getPropertyValue('--theme-surface').trim();
                 const muted = root.getPropertyValue('--theme-muted').trim();
+                const legacyGraySelectors = [
+                  '.dashboard-metric-heading',
+                  '.card-title small',
+                  '.remote-mihomo-table th',
+                  '.remote-node-card-name small',
+                  '.remote-node-metrics small',
+                  '.remote-node-updated',
+                  '.docker-mobile-name small',
+                  '.docker-mobile-field span',
+                  '.stat-total'
+                ];
+                const legacyGray = legacyGraySelectors.map(selector => {
+                  const probe = document.createElement('span');
+                  probe.className = selector === '.stat-total' ? 'stat-total' : '';
+                  if (selector.includes(' ')) {
+                    const [parentClass, childTag] = selector.slice(1).split(' ');
+                    const parent = document.createElement('div');
+                    parent.className = parentClass;
+                    const child = document.createElement(childTag);
+                    parent.append(child);
+                    probe.remove();
+                    document.body.append(parent);
+                    const color = getComputedStyle(child).color;
+                    parent.remove();
+                    return {selector, color};
+                  }
+                  probe.className = selector.slice(1);
+                  document.body.append(probe);
+                  const color = getComputedStyle(probe).color;
+                  probe.remove();
+                  return {selector, color};
+                });
                 return {
                   background: ratio(sub, background),
                   surface: ratio(sub, surface),
-                  muted: ratio(sub, muted)
+                  muted: ratio(sub, muted),
+                  sub,
+                  legacyGray
                 };
               });
               assert.ok(contrast.background >= 4.5,
@@ -391,6 +425,12 @@ function rpcData(type) {
                 viewport.name + '/' + theme + ': secondary text must reach WCAG AA 4.5:1 on theme surfaces; got ' + contrast.surface.toFixed(2));
               assert.ok(contrast.muted >= 4.5,
                 viewport.name + '/' + theme + ': secondary text must reach WCAG AA 4.5:1 on muted surfaces; got ' + contrast.muted.toFixed(2));
+              if (theme === 'dark') {
+                for (const item of contrast.legacyGray) {
+                  assert.equal(item.color, contrast.sub,
+                    viewport.name + '/' + theme + ': legacy gray text ' + item.selector + ' must use the accessible semantic secondary token; got ' + item.color);
+                }
+              }
             }
             assert.equal(state.theme, theme, viewport.name + '/' + theme + '/' + item.key + ': theme mismatch');
             assert.equal(state.pageTitle, item.title, viewport.name + '/' + theme + '/' + item.key + ': page title mismatch');

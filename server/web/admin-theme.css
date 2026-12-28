@@ -39,7 +39,7 @@ html,body{background:var(--bg);color:var(--text)}.layout{background:var(--bg)}
 
 /* Theme variants — shared semantic tokens and component surfaces. */
 :root,[data-s5m-theme="light"]{color-scheme:light;--theme-bg:#f5f7fb;--theme-surface:#fff;--theme-muted:#f8f9fc;--theme-text:#172033;--theme-sub:#657287;--theme-border:#e7ebf2;--theme-brand:#315fce;--theme-brand-soft:#edf3ff;--theme-shadow:0 2px 10px rgba(24,39,75,.035)}
-[data-s5m-theme="dark"]{color-scheme:dark;--theme-bg:#111827;--theme-surface:#1b2535;--theme-muted:#222f42;--theme-text:#e7edf7;--theme-sub:#9aa9bd;--theme-border:#344257;--theme-brand:#82aaff;--theme-brand-soft:#263b5d;--theme-shadow:0 3px 14px rgba(0,0,0,.18)}
+[data-s5m-theme="dark"]{color-scheme:dark;--theme-bg:#111827;--theme-surface:#1b2535;--theme-muted:#222f42;--theme-text:#e7edf7;--theme-sub:#c0ccdd;--theme-border:#344257;--theme-brand:#82aaff;--theme-brand-soft:#263b5d;--theme-shadow:0 3px 14px rgba(0,0,0,.18)}
 [data-s5m-theme="soft"]{color-scheme:light;--theme-bg:#f1f2ef;--theme-surface:#fbfcf9;--theme-muted:#f4f5f1;--theme-text:#29332f;--theme-sub:#657168;--theme-border:#e2e7e0;--theme-brand:#527d68;--theme-brand-soft:#e8f1eb;--theme-shadow:0 2px 10px rgba(42,62,49,.035)}
 [data-s5m-theme="ocean"]{color-scheme:light;--theme-bg:#edf4fa;--theme-surface:#fff;--theme-muted:#f3f8fc;--theme-text:#142c43;--theme-sub:#587188;--theme-border:#dce8f1;--theme-brand:#087eaa;--theme-brand-soft:#e1f3fa;--theme-shadow:0 3px 12px rgba(14,72,102,.06)}
 [data-s5m-theme] body,[data-s5m-theme] .layout{background:var(--theme-bg);color:var(--theme-text)}
@@ -604,4 +604,18 @@ html,body{background:var(--bg);color:var(--text)}.layout{background:var(--bg)}
   .proxy-bulk-controls > .el-select {
     grid-column: auto;
   }
+}
+
+
+/* Dark theme readability: override legacy light-theme gray labels with the semantic high-contrast token. */
+[data-s5m-theme="dark"] .dashboard-metric-heading,
+[data-s5m-theme="dark"] .card-title small,
+[data-s5m-theme="dark"] .remote-mihomo-table th,
+[data-s5m-theme="dark"] .remote-node-card-name small,
+[data-s5m-theme="dark"] .remote-node-metrics small,
+[data-s5m-theme="dark"] .remote-node-updated,
+[data-s5m-theme="dark"] .docker-mobile-name small,
+[data-s5m-theme="dark"] .docker-mobile-field span,
+[data-s5m-theme="dark"] .stat-total {
+  color:var(--theme-sub);
 }
