@@ -152,3 +152,45 @@ func TestCloseWebSocketsCancelsBrowserRPCContextsAndClosesSocket(t *testing.T) {
 		t.Fatal("browser WebSocket connection remained open after shutdown")
 	}
 }
+
+
+func TestBrowserWebSocketDoesNotHoldStoreLeaseForConnectionLifetime(t *testing.T) {
+	app := &App{}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	handler := app.withStoreAccessGate(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		close(entered)
+		<-release // Model the lifetime of an upgraded browser WebSocket.
+	}))
+
+	done := make(chan struct{})
+	go func() {
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/events/ws", nil))
+		close(done)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("browser WebSocket handler did not start")
+	}
+
+	storeLockAcquired := make(chan struct{})
+	go func() {
+		app.storeAccessMu.Lock()
+		close(storeLockAcquired)
+		app.storeAccessMu.Unlock()
+	}()
+	select {
+	case <-storeLockAcquired:
+		// Restore can take the exclusive gate; each RPC separately owns a lease.
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("long-lived browser WebSocket retained the Store read lock")
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("browser WebSocket handler did not exit")
+	}
+}
