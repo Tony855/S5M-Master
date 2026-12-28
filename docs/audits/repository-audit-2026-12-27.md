@@ -1766,3 +1766,12 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 浏览器日志显示四主题 × 四视口的对比度计算全部返回 NaN。定位到 `scripts/tests/admin-browser-smoke.test.js` 的 RGB 解析正则写成 `/[\\\\d.]+/g`（正则字符类匹配反斜杠和字母 d，而不是数字），所以没有提取 rgb() 通道；这是测试实现错误，不代表实际页面颜色全部不合格。
 - 已修正为 `/[\\d.]+/g`，保留浏览器 computed RGB 归一化和 WCAG 计算逻辑，未改动任何 CSS 颜色或桌面/移动端布局。提交：`1862ee68e38aa0ac0c5846c7b8645caba31a62ff`。
 - 本批最终代码必须以新 HEAD 重新运行完整 PR CI，重点确认 Admin Browser Acceptance 四主题 × 四视口的对比度结果为有效数值并全部达到 4.5:1；Batch 34 的 7 项成功不能替代新 HEAD 验证。
+
+
+### 批量整改补充（2026-12-28，真实 Staging 管理员首次登录与改密浏览器验收）
+
+- 根据确认的验收方案，新增独立的手动 GitHub Actions 工作流 `.github/workflows/admin-real-login-acceptance.yml`，仅在显式 workflow_dispatch 时运行，并绑定 GitHub Environment `staging`，可由环境保护规则要求人工审批。该工作流不连接生产账号，不与普通 PR mock 浏览器验收混为一项。
+- 新增 `scripts/tests/admin-real-login-acceptance.test.js`，使用真实 Chromium 和 Staging API 验证：初始管理员凭据登录、服务端返回首次改密标记、强制改密对话框不可绕过、提交新密码、旧密码返回 401、新密码登录成功且 must_change_password 清除、实时 WebSocket 建连，以及系统概览/代理管理/节点设备管理/配置管理/Mihomo 模板/系统运维六个页面可访问。
+- 工作流只从 GitHub Environment `staging` 读取以下 Secrets：`ADMIN_E2E_BASE_URL`、`ADMIN_E2E_USERNAME`、`ADMIN_E2E_CURRENT_PASSWORD`、`ADMIN_E2E_ROTATED_PASSWORD`。URL 必须为 HTTPS，明确拒绝生产主机 `bind.v2net.cc`；用户名和密码不进入仓库，脚本不输出密码。截图与诊断 JSON 上传为 7 天 artifact。
+- 由于验收会真实轮换管理员密码，每次执行后 `ADMIN_E2E_CURRENT_PASSWORD` 必须同步更新为上一轮的 `ADMIN_E2E_ROTATED_PASSWORD`，并为下一轮配置新的 `ADMIN_E2E_ROTATED_PASSWORD`；或在专用 Staging 中重置测试数据库/管理员初始凭据。必须确保该 Staging 使用独立测试数据库，不能指向生产。
+- 本工作流和测试脚本已提交：`6360542588b8415fbe0c0c559274e7e1ad3f44a0`、`d7113367f9ffe09395a97ec9ee9df32c0e9f1c74`。当前仅完成代码落地，尚未配置 Staging Environment/Secrets，也未执行真实登录验收；不得报告真实浏览器登录已经通过。仍需对最新 dev HEAD 执行常规 PR CI，并在配置 Staging 后手动触发本工作流。
