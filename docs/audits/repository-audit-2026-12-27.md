@@ -2000,3 +2000,11 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 后续模块化仍属于独立的结构性工作：当前 index.html 根模板和 app.js 单一 setup 的职责集中问题尚未通过本批解决；不应将并发缺陷修复误报为完成模块拆分。真实 Staging 页面加载性能、真实 API/SQL 请求量和公网反向代理 WebSocket soak 仍因无可用 Staging 环境而外部阻塞。
 
 PR #691 保持 Draft/open；未合并、未部署、未发布。
+
+### 批量整改批次 45（2026-12-28，修正设备页 WebSocket 重连契约测试）
+
+- 批次 44 后的精确 HEAD `eedc09a9bf3977d3a792309cb5a8aae8627b84a2` 已完成 8 项 CI：7 项成功，唯一失败为 Installer Validation。失败 job 的 PostgreSQL 17 runner、Agent runtime、ShellCheck、installer rollback 等步骤均成功；失败发生在 `dashboard-telemetry-freshness.test.js` 的静态契约断言，而非 app.js 语法解析。
+- 失败断言仍要求设备页 WebSocket 重连代码必须是单行 `if (...) { loadAgentsData(); loadProxies(); }`，与批次 44 合理增加的选中设备来源路由刷新语句不兼容。实际运行代码仍加载 Agent 与 proxy 数据，并额外刷新选中设备来源路由；属于测试断言过时，不是产品逻辑缺失。
+- 已将断言改为检查设备页重连分支内依次包含 Agent 列表、代理列表及当前选中设备来源路由刷新；没有放宽其他页面的重连契约，也没有改变生产代码。
+- 测试修正提交：`329978f967f5dd67f476fca9427d342ce77636d8`。该提交尚未完成 CI；必须对新精确 HEAD 重新运行 8 项工作流。旧 SHA `eedc09a9bf3977d3a792309cb5a8aae8627b84a2` 的 Installer Validation 失败结果和其他 7 项成功结果均不能替代新 HEAD 的验收。
+- PR #691 保持 Draft/open，未合并、未部署、未发布。
