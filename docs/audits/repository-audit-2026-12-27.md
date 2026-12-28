@@ -2219,3 +2219,48 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - `scripts/tests/dashboard-telemetry-freshness.test.js` 增加投影 fixture，覆盖排序、字段映射、在线/离线、Mihomo 进程/API 故障文案、时间格式化、命令状态、输入不变性、空数据和非法数组输入。
 - 变更文件：`server/web/admin-agent-snapshot.js`、`server/web/app.js`、`server/web/index.html`、`scripts/tests/dashboard-telemetry-freshness.test.js`、`.github/workflows/installer-validation.yml`。
 - 代码提交：`8673404e4991cf0e02033e74aa511426c16aa4e9`。当前仅完成代码静态编辑；测试计数与跨 VM 数组比较的断言修正已准备并将与台帐状态同步提交。未将本批标记为通过，须以最终提交 SHA 运行完整 8 项 CI。
+
+
+### 批量整改批次 52 方案（2026-12-28，浏览器 WebSocket RPC 请求生命周期抽离）
+
+#### 审计证据
+- 审计 HEAD：`3267575e08e40a3880031946b7a2b96f964da62f`。
+- `server/web/app.js` 的 `connectBrowserEvents` 约 20 KB，混合 ticket 获取、WebSocket transport 生命周期、重连/稳定计时器、request.result 处理、Agent 业务事件分派和按页面刷新。
+- 同一文件中 RPC 请求管理实际只有一个独立 Map 和四个边界：发送请求并设置 36 秒客户端截止、请求 ID 关联、响应成功/失败结算、断线/退出时拒绝全部 pending。
+- 当前 `sendBrowserWSControl` 与 `socket.onmessage` 的 `request.result` 分支都直接操作 `browserWSRequests`；stop/close 路径调用统一 reject helper。其他业务事件不依赖 pending map。
+- 服务端 RPC deadline 30 秒，浏览器端 36 秒，额外留出服务端写回余量；该时序必须保持。
+- 不重做服务端已存在的连接上限、全局读写 slots、每连接读 slots、有界队列、read barrier、断连 context 取消和 Ping/Pong 机制。
+
+#### 方案与边界
+1. 新增 `server/web/admin-ws-rpc.js`，提供依赖注入的 `createRequestManager`，只管理 pending request map、request_id、客户端超时、socket send、成功/失败 response settle 和 reject-all。
+2. 通过依赖注入传入 `getSocket`、`isConnected`、WebSocket OPEN 状态、request ID factory、setTimeout/clearTimeout 和超时毫秒数；模块不读取 Vue refs、window.location、token、业务页面状态或网络。
+3. `app.js` 只保留 transport 和业务事件处理；发送控制命令委托给 manager，收到 `request.result` 委托 resolve，socket close/logout 委托 rejectAll。
+4. 必须保留 36 秒客户端 deadline、原错误中文文案、`bound_nodes` 错误附加字段、断线“结果未确认”提示、未知 request_id 忽略行为，以及 socket.send 同步异常的清理语义。
+5. 不迁移整个 `connectBrowserEvents`，不改事件名称、WebSocket URL、ticket 认证、重连退避、页面快照刷新、遥测序号和状态 revision。
+6. 增加独立 Node VM 测试：未连接拒绝、正常发送/成功响应、服务端失败及 bound_nodes、客户端超时、socket.send 抛错、断线/退出 reject-all、多 pending 同时清理、未知响应不影响其他请求。
+7. 新脚本加入 HTML defer 加载顺序、Installer Validation paths、node --check 和测试命令。
+
+#### 验收
+- manager 无业务副作用，所有时间/ID/socket 能力注入；所有 pending 请求在成功、失败、超时、发送异常和断线关闭路径均有确定结算。
+- 现有 WS 业务事件处理、重连/页面刷新契约测试继续通过。
+- 完整 8 项 PR CI 在最终同一 SHA 成功；模拟浏览器测试不替代真实反代 soak。
+
+### 批量整改批次 53 方案（2026-12-28，PostgreSQL 恢复 Catalog 读取故障注入）
+
+#### 审计证据与现有覆盖
+- 审计对象：`server/internal/app/postgres_restore_journal.go` 的 `inspectPendingPostgresRestoreJournal` 和 `reconcilePendingPostgresRestoreCatalog`；相关测试：`postgres_restore_journal_test.go`、`postgres_restore_recovery_postgres_test.go`、`restore_test.go`、`store_lifecycle_test.go`。
+- 已有测试已覆盖 journal 原子写入/权限/损坏拒绝、身份不匹配、恢复锁、明确与歧义 Catalog 状态、子进程在持久化阶段崩溃后恢复、回滚权限失败、活动连接阻止重命名、API gate 在恢复失败时持续关闭。上述场景不重复造轮子。
+- 尚未发现针对 Catalog 查询层的可控错误注入：`QueryContext` 失败、`Rows.Scan` 失败、`Rows.Err` 迭代失败和 `Rows.Close` 失败。当前实现对 Scan/Rows.Err 路径会尝试 Close，但忽略 Close 自身错误，诊断信息可能不完整。
+- 当前查询固定使用 `*sql.Conn`，直接单测这些数据库驱动错误不便；禁止通过 revoke 系统 catalog 权限污染 CI PostgreSQL。
+
+#### 方案与边界
+1. 为恢复数据库 Catalog 列表读取增加窄接口：只抽象 Query/Rows 的读取边界，不抽象或重写整个数据库恢复流程。
+2. 用标准 SQL adapter 包装 `*sql.Conn.QueryContext` 和 `*sql.Rows`；生产 SQL、查询字段、参数及锁连接保持不变。
+3. 抽出 `readPostgresRestoreDatabaseStates` 负责查询、Scan、遍历错误、Close 和状态 map；所有失败返回 fail-closed 错误，Scan/Rows.Err 与 Close 同时失败时使用 `errors.Join` 保留两类诊断。
+4. 通过 fake queryer/rows 注入 Query、Scan、Next/Err、Close 错误；验证失败不返回部分状态，不进入 Catalog reconciliation，journal 文件不被删除。
+5. 不改 Catalog 状态识别规则、数据库 rename/ALLOW_CONNECTIONS 操作顺序、活动连接判断、恢复 journal 格式和 API gate；不在测试中修改系统 catalog 权限。
+6. 对现有 PostgreSQL 17 集成测试继续运行原有 crash/restart/permission/active-session 矩阵。
+
+#### 验收
+- 每种注入故障都能返回明确阶段错误；Close 附加失败不覆盖主错误；不产生部分状态结果。
+- PostgreSQL 17 相关单测、集成测试、Race 和 S5M-Server CI 通过；最终完整 8 项 CI 同一 SHA 全绿。
