@@ -741,3 +741,32 @@
 ### CI 修复记录 — 深色主题次级文字 token 合同同步（2026-12-28）
 - 最新 Installer Validation 在 admin-ui-style-contract.test.py 第 342 行失败：测试仍要求深色主题 --theme-sub:#9aa9bd，而 dev 当前 admin-theme.css 已使用 --theme-sub:#c0ccdd。
 - 已核对深色 surface #1b2535 上的 WCAG 对比度：旧值约 6.45:1，新值约 9.48:1；现有 CSS 的新值对比度更高。本修复只更新过期测试期望值，不回退 CSS、不降低可读性，也不改变主题视觉实现。
+
+
+### 批次 85 — 节点配置页面域模块化审计与方案（2026-12-28）
+
+#### 当前审计
+- 本批基线 HEAD：e4a1fb515cf4d997b3edad01c4af1c087dc63a07。
+- 节点 YAML 页面仍在 app.js 中持有 selectedConfigNode、configYaml、savedConfigYaml、candidateConfigSHA256、configLoading/configLoadError、TUN/DNS/IPv6 快捷开关、saving/applying/retrying 状态和 nodeConfigLoadGeneration。
+- 同一配置域函数包括 syncConfigQuickSettingsFromYaml、applyConfigQuickSettings、loadNodeConfig、saveNodeConfig、applyNodeConfig、retryNodeConfigSync；全部属于节点 YAML 读取/草稿保存/显式 Apply/同步重试流程。
+- 所有读写目前通过 sendBrowserWSControl，依赖 admin-config.js 的轻量 YAML helper；不需要重复 API client、token、storage、WS transport 或 JSON/YAML parser。
+- selectedConfigNode 由设备详情/跨页跳转选择，Agent 删除流程会清理 selectedConfigNode/configYaml；因此模块必须返回唯一状态引用供根 app 协调，不可在 app 与模块各自创建副本。
+- selectedConfigNode watcher 会清空草稿/候选摘要并触发 loadNodeConfig；loadNodeConfig 使用 generation 与当前机器码双重 fencing，防止切换节点后旧响应覆盖新节点；保存操作又校验回读内容、编辑器是否变化、needs_review 和 candidate SHA-256。
+- Apply 仅在 YAML 与 savedConfigYaml 完全一致时允许；保存与 Apply 是两个独立动作，不能自动 Apply。409 过期候选必须清空保存标记与摘要。retryNodeConfigSync 也必须保留独立忙状态与错误处理。
+- 现有 config-yaml-quick-settings.test.js 仍从 app.js 提取 applyConfigQuickSettings；模块化时必须改为直接加载 admin-node-config 工厂，并保留 Master DNS 设置仍位于 Mihomo 模板页的静态合同。
+
+#### 本批实施方案
+1. 新增 server/web/admin-node-config.js，使用 S5MAdminNodeConfig.createNodeConfig(deps) 接收 ref、watch、sendBrowserWSControl、showMsg 和 admin-config.js helper；模块持有节点 YAML 页面状态、watcher、快捷设置与读取/保存/Apply/重试 handlers。
+2. app.js 在 setup 中创建该模块并解构唯一状态/handlers；openNodeConfigForMachine 与 Agent 删除时清理选中节点仍由 app.js 做跨域协调。
+3. 从 app.js 删除节点配置状态、selectedConfigNode watcher 和上述六个配置 handler；不移动 Agent 详情 config status cache、来源路由或 Master DNS settings。
+4. index.html 在 admin-config.js 后、app.js 前加载 admin-node-config.js。
+5. 新增 admin-node-config.test.js，直接加载工厂并覆盖节点切换 generation fencing、quick settings YAML 变换、读取失败清空/提示、保存回读校验、409 stale candidate fail-closed、Apply 未保存拦截及显式重试状态。
+6. 更新 config-yaml-quick-settings.test.js：原 applyConfigQuickSettings 正则断言迁移至 admin-node-config.js；保留 Master DNS 不属于 per-node quick settings 的既有合同。
+7. server-ci 与 installer-validation 纳入新模块语法检查、测试及路径过滤；以最终最新 HEAD 运行 Node 合同测试、浏览器验收和完整 PR CI。
+
+#### 保护条件
+- 不改变 node.config.get/save/apply 与 nodes.config-sync.retry WebSocket 消息类型、字段、顺序、响应校验或提示文案。
+- 保留 generation fencing、selected machine code 双校验、保存后回读 YAML、编辑期间内容变化提示、needs_review 处理和 SHA-256 校验。
+- 保留 IPv6 默认 true、TUN/DNS quick settings、fake-ip-range6 写入/移除条件及轻量 YAML helper 的重复区块拒绝。
+- Apply 必须仍要求 YAML 已保存且与 savedConfigYaml 完全一致；不得把保存动作自动升级为 Apply。
+- PR #691 不合并、不部署、不发布、不操作真实 Agent。
