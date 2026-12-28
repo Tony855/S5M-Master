@@ -658,3 +658,30 @@
 - `config-yaml-quick-settings.test.js` 保留原 Master DNS/页面合同，新增直接加载模块的文本变换测试，覆盖缩进、读取/更新、注释保留、缺失子项/区块插入和重复区块拒绝。
 - server-ci 与 installer-validation 已纳入模块语法检查和测试；installer-validation paths 已纳入新模块与对应测试。
 - 本记录写入时本地 Node 校验与新 HEAD CI 尚待执行，不提前标记通过。
+
+
+### 批次 83 — Admin Core 存储与认证 API 客户端边界审计/方案（2026-12-28）
+
+#### 当前审计
+- 本批基线 HEAD：`f489f58bce7f5ecfa309ec0327f64d0e6835dab6`。
+- app.js 仍在 setup 内定义 `safeStorage`（12 处使用）、`authHeaders`（4 处使用）和 `api(path, opts)`；它们分别负责受限浏览器存储容错、Bearer header 生成、统一 fetch 与 401 logout。
+- `safeStorage` 不依赖 Vue，只依赖一个可注入的 window/storage owner；可移入 core 模块。
+- `authHeaders` 由备份下载、订阅 token 操作和 API helper 共享；`api` 在 401 时必须执行原 logout 并抛出“登录已失效”，不能吞掉错误或返回未授权响应。
+- API helper 当前会原位更新传入 opts.headers，默认 Authorization 可被调用者传入的同名 header 覆盖；迁移必须保留该行为、fetch 错误传播和原始 Response 返回值。
+- app.js 有直接 fetch 的登录、密码更新、备份下载、订阅 token 操作；这些请求语义并不完全相同。本批只抽离共用 authHeaders 与通用 api helper，不把它们全部强制改为同一个 API 路径，以免改变 401 文案或响应处理。
+- `admin-page-response-contracts.test.js` 当前用静态断言要求 `async function api(path, opts)` 留在 app.js；抽离时必须把该合同迁移为检查 admin-core 模块及其 app 注入关系，不能简单删除断言。
+
+#### 实施方案
+1. 扩展 `admin-core.js` 的 `createCore({ windowRef })` 工厂：安全存储通过注入的 windowRef 访问；新增 `createApiClient({ getToken, onUnauthorized, fetchImpl })`，返回 `authHeaders` 与 `api`。
+2. app.js 继续创建唯一 core 实例，使用 `window` 作为 windowRef；从 core 取得 safeStorage；token ref 创建后注入 getter、原 logout callback 与 window.fetch adapter 创建 API client。
+3. 移除 app.js 内联 safeStorage/authHeaders/api 实现，保留主题、登录、logout、各页面业务调用者及直接 fetch 的特殊流程。
+4. 扩展 admin-core.test.js：测试 localStorage 正常读写/删除、访问被禁用时的安全回退、Bearer header 与自定义 header、普通响应返回、401 logout+拒绝、fetch rejection 传播。
+5. 更新 admin-page-response-contracts.test.js：改为验证 API client 在 core 模块、app 注入 token/logout/fetch 的明确边界；继续验证页面所有 REST 调用使用该 authenticated api helper。
+6. 运行 core、页面合同、相关 Node 测试和全量 PR workflow；仅以最终最新 HEAD 的完整 8 项 CI 结果作为最终验收。
+
+#### 保护条件
+- 保持 401 必须 logout 并拒绝、Authorization header 覆盖顺序、opts.headers 原位合并、fetch rejection 传播和 Response 原样返回。
+- 不改登录/首次改密/普通改密/备份下载/订阅 token 的独立请求语义，不改密码策略与持久化 key。
+- 不重复创建 token 状态；API client 只通过 getToken 读取根 setup 的唯一 token ref。
+- 不允许模块自行注册事件或 timer；core 仍为无生命周期副作用的依赖工厂。
+- PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
