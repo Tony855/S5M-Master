@@ -2400,3 +2400,41 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 
 ### 台帐更新后的验证规则
 本节是对已通过代码 SHA 的结果归档。该台帐提交本身会生成新的文档 HEAD；新 HEAD 的完整 8 项 PR CI 仍须重新核验，只有其全部成功后才作为当前最终 HEAD 验收结论。该台帐提交不包含生产代码变化。
+
+
+### 批量整改批次 55 方案（2026-12-28，浏览器 WebSocket transport 生命周期隔离与回归覆盖）
+
+#### 审计基准与证据
+- 审计 HEAD：`27066b2ec315a886e9fe1b2c6e429abb9d6d315c`。
+- 对象：`server/web/app.js` 中 `scheduleBrowserEventsReconnect`、`stopBrowserEvents`、`connectBrowserEvents`，以及 `server/web/admin-ws-rpc.js` 的 RPC manager。
+- 当前 `connectBrowserEvents` 同时拥有 ticket fetch/AbortController/10 秒超时、generation fencing、WebSocket 构造、连接建立超时、稳定连接计时、指数退避与抖动、socket open/message/error/close 生命周期；业务事件分派和按页面快照恢复也内嵌在 socket callbacks 中。
+- RPC pending map 已在批次 52 独立抽离，本批不重复处理 RPC 结算逻辑。
+- 现有 `scripts/tests/admin-websocket-rpc.test.js` 只覆盖 RPC 请求管理；`scripts/tests/admin-browser-smoke.test.js` 通过 Playwright mock ticket 与 WebSocket，只验证正常连接、页面 RPC 和 UI 状态。现有 `dashboard-telemetry-freshness.test.js` 对 onopen 快照恢复主要做静态源码断言。
+- 未发现当前代码中可直接确认的连接生命周期功能缺陷；确认的是 transport 与业务事件高度耦合、生命周期竞态缺少独立可控测试，属于 P0 通道稳定性的验证/维护风险，不能把缺少测试表述为已发生断线故障。
+
+#### 根因与影响
+- transport 状态（socket、ticket controller、连接/稳定/重连 timer、stopped/connecting、generation、retry attempt）由多个闭包变量共同维护，生命周期状态转换分散在 3 个函数和多个 socket callback。
+- 现有 UI mock 只覆盖成功连接路径，无法独立、确定地触发 ticket 请求超时/取消、stop 与 ticket 迟到完成竞态、socket open 超时、旧 socket callback、close 后退避、稳定连接后 retry reset、重复 start/stop。
+- 这会使后续修改难以通过单元测试证明“旧连接不污染新连接、退出不残留 timer/请求、重连不重复创建 socket”等关键约束；不据此推断生产中已经发生内存泄漏或重复连接。
+
+#### 整改方案与不变契约
+1. 新增窄模块 `server/web/admin-ws-transport.js`，只管理 ticket 获取、WebSocket 创建、连接 generation、socket identity fencing、连接/稳定/重连 timer、退避和 stop 生命周期。
+2. 所有外部能力通过依赖注入：token availability、ticket fetch、socket factory、URL builder、AbortController factory、timer API、random source、状态回调和 socket open/message/close 回调；模块不得读取 Vue refs、DOM、localStorage、页面业务状态或直接发起未注入网络请求。
+3. `app.js` 保留业务层：onopen 按当前页面刷新快照、清理 telemetry epoch 水位；onmessage 保留事件名/payload 业务分派；onclose/stop 继续调用现有 RPC manager 的 rejectAll，明确写操作结果未知语义。
+4. 保留 ticket 10 秒 deadline、socket CONNECTING 10 秒 deadline、30 秒稳定连接后重置 retry attempt、指数退避 1/2/4/8/16/30 秒并保持现有 0.8–1.2 jitter、generation fencing、WebSocket URL/query、事件名、request_id、页面刷新顺序及 36 秒客户端 RPC deadline。
+5. `start()` 在有效 token 存在时允许从 stop 状态恢复；重复 start 不创建并行 ticket/socket；stop 必须递增 epoch、abort ticket、清除所有 timer、reject pending RPC、清除当前 socket handlers 后关闭 socket。
+6. 业务 event dispatch 与 page refresh coordinator 暂不继续抽离：它们直接依赖大量 Vue refs、页面状态和请求协调器，当前缺少足够窄的无副作用接口；本批只通过 callback 保持其位置和行为，不进行机械拆分。
+7. 新增 Node VM 单元测试，使用 fake timers/AbortController/socket 覆盖：重复 start 单飞、ticket timeout/rejection、stop during ticket fetch、ticket late resolve 被 epoch 丢弃、socket open timeout、open 成功清理连接 timer、稳定 30 秒重置退避、close 触发一次退避、退避 jitter 边界、stop 清理 retry/stable/connect timer、旧 socket 的迟到 open/message/close 不改变新会话、socket factory 同步抛错后可重连。
+8. 将新模块加入 `index.html` defer 顺序、Installer Validation path filter、JS syntax check 和 Node 测试命令。Browser Acceptance 保留作为集成 smoke，不把 mock 验收描述为真实后端 soak。
+
+#### 验收门槛
+- 新模块不含业务 refs/DOM/网络全局依赖；transport 状态转换有确定的单元测试覆盖。
+- 所有 socket callback 必须通过 epoch 与 socket identity 双重 fencing。
+- stop 后无遗留 timer、ticket controller、pending RPC；重连期间最多一个 ticket 请求或 socket。
+- 相关 JS 测试、Browser Acceptance、完整 8 项 PR CI 在最终同一 SHA 全部成功。
+- 不改变后端 WebSocket 协议、API、事件名、页面刷新语义或 RPC 未知结果提示；真实公网反向代理 soak 仍为外部环境验收，不以模拟测试替代。
+
+#### 同期 CI 阻塞记录
+- 本审计基准 SHA `27066b2ec315a886e9fe1b2c6e429abb9d6d315c` 的 8 项 PR workflow：7 项成功，S5M-Server CI 首次执行失败。
+- 失败 job：`PostgreSQL 17 tests, vet, and build` 的 Race 阶段；失败测试为 `TestPostgresRestoreStartupRecoversUnambiguousCatalogStates/store_reopened`，错误为目标数据库仍有 1 个活动连接。非 Race 的 PostgreSQL 17 全量测试通过。
+- 已对该失败 job 发起同 SHA 重跑（run [52242585717](https://github.com/Tony855/S5M-Master/actions/runs/52242585717)，attempt 2）；截至本方案记录时仍在运行。重跑结果待确认；若可重复失败，先单独审计测试 fixture 的数据库连接 drain/cleanup 时序并修复，再继续 transport 实施。不得因其属于测试而跳过 Race 门禁。
