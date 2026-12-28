@@ -13,6 +13,7 @@ const yaml = configSandbox.window.S5MAdminConfig.createConfig();
 
 const source = fs.readFileSync('server/web/app.js', 'utf8');
 const html = fs.readFileSync('server/web/index.html', 'utf8');
+const nodeConfigSource = fs.readFileSync('server/web/admin-node-config.js', 'utf8');
 
 
 assert.equal(yaml.yamlIndent('    enable: true'), 4);
@@ -68,7 +69,7 @@ assert.match(html, /v-model="dnsBootstrapResolversText"/,
 assert.match(html, /不会自动覆盖设备配置或自动 Apply/,
   'Master DNS edits must explain the manual review and Apply boundary');
 
-const quickSettings = source.match(/const applyConfigQuickSettings = \(\) => \{[\s\S]*?\n    \};/);
+const quickSettings = nodeConfigSource.match(/const applyConfigQuickSettings = \(\) => \{[\s\S]*?\n    \};/);
 assert.ok(quickSettings, 'per-node TUN/DNS enable quick settings must remain available');
 assert.match(quickSettings[0], /setYamlScalar\(yaml, 'dns', 'enable'/,
   'per-node DNS module toggle must remain');

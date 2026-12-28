@@ -770,3 +770,14 @@
 - 保留 IPv6 默认 true、TUN/DNS quick settings、fake-ip-range6 写入/移除条件及轻量 YAML helper 的重复区块拒绝。
 - Apply 必须仍要求 YAML 已保存且与 savedConfigYaml 完全一致；不得把保存动作自动升级为 Apply。
 - PR #691 不合并、不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 85 实施记录（节点配置页面域拆分）
+- 已新增 server/web/admin-node-config.js，使用 S5MAdminNodeConfig.createNodeConfig(deps) 接管节点 YAML 状态、选中节点 watcher、TUN/DNS/IPv6 快捷设置、候选读取、草稿保存、显式 Apply 与同步重试。
+- app.js 通过共享 sendBrowserWSControl、showMsg 与 admin-config.js YAML helper 注入；Agent 删除清理与跨页选择仍使用模块返回的唯一 selectedConfigNode/configYaml 状态。
+- app.js 原节点配置六个 handler 与状态块已移除；保留 Master DNS 策略、Agent 配置状态快照、来源路由和跨页协调函数。
+- index.html 已在 admin-config.js 后、app.js 前加载 admin-node-config.js。
+- 新增 admin-node-config.test.js，直接加载工厂并覆盖节点响应 generation fencing、快捷设置、IPv6 fake-ip-range6 删除、409 stale candidate fail-closed、未保存 YAML 禁止 Apply、显式 Apply 和同步重试。
+- config-yaml-quick-settings.test.js 的快捷设置断言已迁移至新模块，Master DNS 设置仍由原应用层合同验证。
+- server-ci 与 installer-validation 已纳入新模块语法检查和测试，installer-validation paths 已纳入新增源码/测试。
+- 本记录写入时 Node 本地执行与新 HEAD 完整 CI 尚待验证，不提前标记通过。
