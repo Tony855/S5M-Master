@@ -380,6 +380,8 @@ function rpcData(type) {
               });
               assert.deepEqual(tokenCardPosition, { tokenVisible: true, tokenIsFirst: true, tokenBeforeToolbar: true, tokenBeforeHistory: true },
                 viewport.name + '/' + theme + ': device authorization token card must be the first section at the top of the instances page');
+              assert.equal(await page.locator('body').innerText().then(text => text.includes('服务器返回的来源地址池数据格式无效')), false,
+                viewport.name + '/' + theme + ': source-routing mock must satisfy the server response contract');
               const proxyModeSelect = page.locator('.agent-proxy-mode-panel .el-select');
               if (await proxyModeSelect.count()) {
                 await proxyModeSelect.click();
