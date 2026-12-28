@@ -233,6 +233,9 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusUnauthorized, "管理员账户或实时通道授权已失效，请重新登录")
 		return
 	}
+	if a.afterBrowserWSTicketValidated != nil {
+		a.afterBrowserWSTicketValidated()
+	}
 	if !tryAcquireBrowserEventsConnectionSlot(browserEventsConnectionSlots) {
 		a.browserWSMu.Unlock()
 		a.storeAccessMu.RUnlock()
