@@ -1685,3 +1685,15 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 静态契约现改为按花括号深度提取完整的 max-width:760px CSS 媒体查询块，再在块内验证模板选择器全宽规则；同时继续要求基础桌面规则唯一保留 220px、移动规则只声明一次，避免通过放宽断言掩盖真实级联回归。提交：`5bbc8f13fe998097f0f1f919690984b29f365caf`；随后修正 Python 正则字面量转义：`882c71aa61bad2145a024822a36096654cde6607`。
 - 分端职责保持不变：桌面/平板选择器最小宽度 220px、模板节点卡片横向布局；手机/窄屏选择器 100% 宽且 min-width 为 0、节点卡片纵向堆叠。Batch 27 的四主题 × 1440/768/390/320 Chromium computed-style/几何验收继续保留，本批没有为了修复测试而改变移动或桌面视觉行为。
 - 本批代码测试修复已提交；最新 head 的 Installer Validation、S5M-Server CI、Admin Browser Acceptance 与其余工作流必须重新运行，尚未验收通过。真实后台慢加载、生产 API/慢 SQL/WebSocket/反向代理性能仍未关闭；mock API/WS 浏览器验收不能证明生产性能问题已解决。
+
+
+### 批量整改批次 29（2026-12-28，管理员菜单 HTML/CSS 冗余清理及桌面/移动端验收）
+
+- Batch 28 最新 head `3223dc4cc7686204a241892809765a21639ecc0d` 的 8 项 PR 工作流全部成功：Admin Browser Acceptance https://github.com/Tony855/S5M-Master/actions/runs/52191261696；Installer Validation https://github.com/Tony855/S5M-Master/actions/runs/52191261666；S5M-Server CI https://github.com/Tony855/S5M-Master/actions/runs/52191261668；Multi-Architecture https://github.com/Tony855/S5M-Master/actions/runs/52191261667；Source Archive https://github.com/Tony855/S5M-Master/actions/runs/52191261674；S5M-Agent Image https://github.com/Tony855/S5M-Master/actions/runs/52191261670；Mihomo DNS Core https://github.com/Tony855/S5M-Master/actions/runs/52191261780；Documentation https://github.com/Tony855/S5M-Master/actions/runs/52191261663。
+- 本轮对 `server/web/index.html` 做了标签属性重复扫描：当前文件 1,634 个标签，未发现同一标签重复属性；此前静态契约对重复静态 class 属性的检查继续保留。该结论仅限本次扫描的 HTML 文件，不代表所有动态 Vue 运行时 DOM 均已穷尽。
+- 对 `server/web/app.css` 和 `server/web/admin-theme.css` 做选择器重复与声明冲突盘点。大量同名规则属于主题/状态/断点的有意分层，不能按字符串重复直接合并；本轮锁定管理员菜单区一组明确失效/无用规则：HTML 管理员菜单实际只渲染头像和下拉箭头，没有 `.admin-user-text` 节点；CSS 却先后声明该不存在元素隐藏和显示，且旧头像 34px/30px、箭头字号/边距声明被后续规则覆盖，属于遗留无效样式。
+- 清理 `server/web/app.css` 中未被 HTML 使用的 `.admin-user-text` 规则、被后续同特异性规则覆盖的头像/箭头旧尺寸，以及被后续 32px 移动头像规则覆盖的旧 30px 声明。保留管理员菜单触发器的移动端触控区域与圆角规则；桌面头像继续 36px，移动端头像继续 32px，不改变菜单可访问名称或下拉行为。CSS 提交：`3eecde95d04657056dbec366a77aa4b281787ef0`、`73c731a0d73341921b9455fab0b6c46707267432`。
+- 静态 CSS contract 增加约束：不允许重新引入未使用的 `.admin-user-text` 样式；头像桌面基础规则只保留一个权威声明；移动断点继续显式声明 32px 头像尺寸。测试提交：`43710e6f63752e6436045d5897ada092bf8631db`、`a5e70723d874765296969ac6e91a5bb6c1b67c16`。
+- Chromium 浏览器验收新增管理员菜单可访问名称与头像实际计算宽度检查：桌面/平板 36px，手机/窄屏 32px；继续按四主题和现有视口矩阵执行。浏览器测试提交：`7b5dd1f171c15479539291500d32de7f81235ebd`。
+- 当前批次 CSS/测试改动已提交，尚待本批最终台帐提交对应的新 HEAD CI。不能将 Batch 28 的 8 项成功结果当成本批验收结果。其他页面仍存在重复选择器和同上下文声明覆盖；后续须逐组结合 HTML 使用点、计算样式和主题/断点作用域审查，避免批量删除有意覆盖。
+- 真实后台加载慢、生产 API/慢 SQL/WebSocket/反向代理性能仍未关闭；mock API/WS 浏览器验收不构成生产性能证明。PR #691 继续保持 Draft，不合并、不部署。
