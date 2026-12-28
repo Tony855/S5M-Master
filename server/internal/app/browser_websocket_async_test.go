@@ -252,6 +252,157 @@ func TestBrowserRPCWorkerCancelsActiveAndDropsQueuedWorkOnDisconnect(t *testing.
 	}
 }
 
+func TestBrowserRPCNeverReturningHandlersStayBoundedAndDisconnectConverges(t *testing.T) {
+	readGlobalSlots := make(chan struct{}, 2)
+	writeGlobalSlots := make(chan struct{}, 1)
+
+	stuckCtx, cancelStuck := context.WithCancel(context.Background())
+	stuckClient := &browserEventClient{ctx: stuckCtx, rpcQueue: make(chan browserRPCJob, 8)}
+	stuckApp := &App{}
+	var started atomic.Int32
+	releaseHandlers := make(chan struct{})
+	handlerStarted := make(chan struct{}, 2)
+	queuedRan := make(chan struct{}, 1)
+	for i := 0; i < 2; i++ {
+		stuckApp.enqueueBrowserRPC(stuckClient, "stuck-"+string(rune('1'+i)), "monitor.overview.get", func(context.Context) {
+			if started.Add(1) == 2 {
+				close(handlerStarted)
+			}
+			<-releaseHandlers // Deliberately ignores context cancellation.
+		})
+	}
+	stuckApp.enqueueBrowserRPC(stuckClient, "queued-after-cap", "agents.list.get", func(context.Context) {
+		queuedRan <- struct{}{}
+	})
+	stuckWorkerDone := make(chan struct{})
+	go func() {
+		stuckApp.runBrowserRPCWorkerWithSlots(stuckClient, readGlobalSlots, writeGlobalSlots)
+		close(stuckWorkerDone)
+	}()
+	select {
+	case <-handlerStarted:
+	case <-time.After(time.Second):
+		cancelStuck()
+		close(releaseHandlers)
+		t.Fatal("the two admitted handlers did not start")
+	}
+	deadline := time.Now().Add(time.Second)
+	for len(readGlobalSlots) != cap(readGlobalSlots) {
+		if time.Now().After(deadline) {
+			cancelStuck()
+			close(releaseHandlers)
+			t.Fatalf("global read pool occupancy=%d, want bounded capacity %d", len(readGlobalSlots), cap(readGlobalSlots))
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	// Connection-owned loops must stop promptly even though the handlers above
+	// deliberately refuse to observe cancellation.
+	backgroundExited := make(chan struct{})
+	stuckClient.startBackground(func() {
+		<-stuckCtx.Done()
+		close(backgroundExited)
+	})
+	cancelStuck()
+	select {
+	case <-stuckWorkerDone:
+	case <-time.After(time.Second):
+		close(releaseHandlers)
+		t.Fatal("RPC dispatcher did not exit after disconnect")
+	}
+	select {
+	case <-backgroundExited:
+	case <-time.After(time.Second):
+		close(releaseHandlers)
+		t.Fatal("connection-owned background loop did not exit after disconnect")
+	}
+	backgroundWaited := make(chan struct{})
+	go func() {
+		stuckClient.backgroundWG.Wait()
+		close(backgroundWaited)
+	}()
+	select {
+	case <-backgroundWaited:
+	case <-time.After(time.Second):
+		close(releaseHandlers)
+		t.Fatal("connection cleanup would be blocked by its own background loops")
+	}
+
+	if got := len(readGlobalSlots); got != 2 {
+		close(releaseHandlers)
+		t.Fatalf("uncooperative handlers released or exceeded their permits: occupied=%d, want exactly 2", got)
+	}
+	select {
+	case <-queuedRan:
+		close(releaseHandlers)
+		t.Fatal("queued RPC ran after its owning connection disconnected")
+	default:
+	}
+
+	// A saturated read pool must not consume the independent write capacity.
+	otherCtx, cancelOther := context.WithCancel(context.Background())
+	otherClient := &browserEventClient{ctx: otherCtx, rpcQueue: make(chan browserRPCJob, 8)}
+	otherApp := &App{}
+	writeStarted := make(chan struct{})
+	readStarted := make(chan struct{})
+	otherApp.enqueueBrowserRPC(otherClient, "other-write", "proxy.save", func(context.Context) {
+		close(writeStarted)
+	})
+	otherApp.enqueueBrowserRPC(otherClient, "other-read", "settings.get", func(context.Context) {
+		close(readStarted)
+	})
+	otherWorkerDone := make(chan struct{})
+	go func() {
+		otherApp.runBrowserRPCWorkerWithSlots(otherClient, readGlobalSlots, writeGlobalSlots)
+		close(otherWorkerDone)
+	}()
+	select {
+	case <-writeStarted:
+	case <-time.After(time.Second):
+		cancelOther()
+		close(releaseHandlers)
+		t.Fatal("another client's write RPC was starved by permanently blocked read handlers")
+	}
+	select {
+	case <-readStarted:
+		t.Fatal("read RPC entered a fully occupied global read pool")
+	case <-time.After(50 * time.Millisecond):
+	}
+	cancelOther()
+	select {
+	case <-otherWorkerDone:
+	case <-time.After(time.Second):
+		close(releaseHandlers)
+		t.Fatal("second client's dispatcher did not exit after disconnect")
+	}
+
+	// The test owns the deliberately uncooperative handlers and releases them
+	// explicitly; production Go code cannot forcibly terminate such goroutines.
+	close(releaseHandlers)
+	released := make(chan struct{})
+	go func() {
+		deadline := time.Now().Add(time.Second)
+		for len(readGlobalSlots) != 0 {
+			if time.Now().After(deadline) {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+		close(released)
+	}()
+	select {
+	case <-released:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("test handlers did not release their global read permits: occupied=%d", len(readGlobalSlots))
+	}
+	select {
+	case <-readStarted:
+		// The other client's queued read can proceed once the stuck handlers exit.
+	case <-time.After(time.Second):
+		t.Fatal("another client's read RPC did not proceed after read capacity recovered")
+	}
+}
+
 func TestBrowserWebSocketConnectionSlotsAreBounded(t *testing.T) {
 	slots := make(chan struct{}, 2)
 	if !tryAcquireBrowserEventsConnectionSlot(slots) {
