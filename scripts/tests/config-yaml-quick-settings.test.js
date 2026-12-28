@@ -14,6 +14,7 @@ const yaml = configSandbox.window.S5MAdminConfig.createConfig();
 const source = fs.readFileSync('server/web/app.js', 'utf8');
 const html = fs.readFileSync('server/web/index.html', 'utf8');
 const nodeConfigSource = fs.readFileSync('server/web/admin-node-config.js', 'utf8');
+const templateSource = fs.readFileSync('server/web/admin-templates.js', 'utf8');
 
 
 assert.equal(yaml.yamlIndent('    enable: true'), 4);
@@ -26,7 +27,7 @@ const yamlDocument = [
   '    - https://dns.example/dns-query',
   'tun:',
   '  enable: false'
-].join('\\n');
+].join('\n');
 assert.equal(yaml.readYamlScalar(yamlDocument, 'dns', 'enable'), 'true');
 assert.equal(yaml.readYamlRootScalar(yamlDocument, 'ipv6'), 'true');
 const changedDns = yaml.setYamlScalar(yamlDocument, 'dns', 'enable', 'false');
@@ -34,18 +35,18 @@ assert.match(changedDns, /  enable: false # keep this comment/,
   'updating a child scalar must preserve indentation and its inline comment');
 assert.equal(yaml.readYamlScalar(changedDns, 'dns', 'enable'), 'false');
 const addedDnsScalar = yaml.setYamlScalar(yamlDocument, 'dns', 'ipv6', 'true');
-assert.match(addedDnsScalar, /dns:\\n  ipv6: true\\n  enable: true/,
+assert.match(addedDnsScalar, /dns:\n  ipv6: true\n  enable: true/,
   'a missing child scalar must be inserted at the existing child indentation');
 const addedSection = yaml.setYamlScalar('mixed-port: 7890', 'tun', 'enable', 'true');
-assert.match(addedSection, /mixed-port: 7890\\n\\ntun:\\n  enable: true/,
+assert.match(addedSection, /mixed-port: 7890\n\ntun:\n  enable: true/,
   'a missing section must be appended without joining the previous root scalar');
 const changedRoot = yaml.setYamlRootScalar(yamlDocument, 'ipv6', 'false');
 assert.match(changedRoot, /^ipv6: false # root comment/m,
   'updating a root scalar must preserve its inline comment');
 assert.equal(yaml.readYamlRootScalar(changedRoot, 'ipv6'), 'false');
 const addedRoot = yaml.setYamlRootScalar('mixed-port: 7890', 'ipv6', 'true');
-assert.match(addedRoot, /^ipv6: true\\nmixed-port: 7890/);
-assert.equal(yaml.readYamlScalar('dns:\\n  enable: "true" # quoted', 'dns', 'enable'), 'true');
+assert.match(addedRoot, /^ipv6: true\nmixed-port: 7890/);
+assert.equal(yaml.readYamlScalar('dns:\n  enable: "true" # quoted', 'dns', 'enable'), 'true');
 assert.throws(
   () => yaml.assertUniqueYamlSections(['tun:', '  enable: true', 'tun:'], ['tun']),
   /YAML 存在重复的顶层 tun 配置块/,
@@ -56,9 +57,9 @@ assert.doesNotMatch(source, /configDnsNameservers|defaultConfigDnsNameservers/,
   'ordinary DNS upstreams must not be maintained as per-device quick settings');
 assert.doesNotMatch(html, /v-model="configDnsNameservers"/,
   'node YAML editor must not expose a duplicate ordinary DNS default pool');
-assert.match(source, /const loadDnsSettings = async \(\) => \{[\s\S]*settings\.get[\s\S]*mihomo_dns_nameservers/,
+assert.match(templateSource, /const loadDnsSettings = async \(\) => \{[\s\S]*settings\.get[\s\S]*mihomo_dns_nameservers/,
   'Master DNS settings must be loaded from the authenticated settings API');
-assert.match(source, /const saveDnsSettings = async \(\) => \{[\s\S]*api\('\/api\/v1\/settings'[\s\S]*mihomo_dns_nameservers/,
+assert.match(templateSource, /const saveDnsSettings = async \(\) => \{[\s\S]*api\('\/api\/v1\/settings'[\s\S]*mihomo_dns_nameservers/,
   'Master DNS settings must be saved through the validated settings API');
 assert.match(html, /主控 DNS 策略/,
   'system page must expose the Master DNS policy section');

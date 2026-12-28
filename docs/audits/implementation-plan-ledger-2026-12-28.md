@@ -824,3 +824,16 @@
 - 新增 admin-system.test.js 覆盖 system log 排队刷新/异常响应保留、备份下载/401 logout、恢复文件大小限制/确认/FormData/logout。
 - admin-page-response-contracts.test.js 的模块所有权断言已迁移至模板/系统模块；导航、PAGES 和 reconnect 入口仍检查 app.js。
 - server-ci 与 installer-validation 已纳入新模块语法检查、测试与 installer paths；本记录写入时新 HEAD CI 尚待执行，不提前标记通过。
+
+
+#### 批次 86 实施记录（模板、Master DNS 与系统运维域拆分）
+- 已新增 server/web/admin-templates.js，使用 S5MAdminTemplates.createTemplates(deps) 接管 Mihomo 模板 Profile/版本/节点快照、草稿、发布、批量 Apply、回滚、历史版本删除，以及模板页 Master DNS settings 读写。
+- 已新增 server/web/admin-system.js，使用 S5MAdminSystem.createSystem(deps) 接管 system.logs.get 单飞刷新、数据库备份下载与数据库恢复确认/文件限制/重新登录。
+- app.js 通过共享 api、authHeaders、logout、Browser WS、showMsg、Element Plus 与 windowRef 注入；页面导航、页面切换和 WS reconnect 的刷新调用点仍保留在 app.js。
+- app.js 中模板、Master DNS、system logs、backup/restore 的状态和 handlers 已移除；kernel update、Host Isolation、Agent 与主应用生命周期保持原位。
+- index.html 已在 app.js 前加载 admin-templates.js 与 admin-system.js；app.js 当前为 1,579 行，相比批次 80 审计基线减少 1,031 行。
+- 新增 admin-templates.test.js 覆盖模板加载单飞/排队、草稿保护、平台过滤、发布 validate→draft→publish 顺序、批量 Apply、回滚、当前版本删除保护和 Master DNS 设置。
+- 新增 admin-system.test.js 覆盖 system log 排队刷新/异常响应保留、备份下载/401 logout、恢复文件大小限制/确认/FormData/logout。
+- admin-page-response-contracts.test.js 的模块所有权断言已迁移至模板/系统模块；导航、PAGES 和 reconnect 入口仍检查 app.js。
+- 已核对 server-ci 与 installer-validation 现有 gates 已包含模板/系统模块的语法检查和测试，installer-validation paths 也已包含对应源码/测试；本批不重复改动 workflow。
+- 本记录写入时 Node 本地测试与最新 HEAD 完整 CI 尚待验证，不提前标记通过。

@@ -41,7 +41,7 @@ const module = sandbox.window.S5MAdminNodeConfig.createNodeConfig({
   module.applyConfigQuickSettings();
   assert.match(module.configYaml.value, /^ipv6: false/m);
   assert.match(module.configYaml.value, /tun:\n  enable: true/);
-  assert.match(module.configYaml.value, /dns:\n  enable: true/);
+  assert.match(module.configYaml.value, /dns:\n  ipv6: false\n  enable: true/);
   assert.doesNotMatch(module.configYaml.value, /fake-ip-range6/,
     'disabling IPv6 must remove the DNS fake-ip-range6 child');
   assert.ok(messages.some(x => x[0].includes('快捷设置已更新 YAML')));
