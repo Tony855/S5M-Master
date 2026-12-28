@@ -1005,3 +1005,6 @@
 - 首个 viewport/theme 在应用 shell 或 WS 初始化阶段失败时，立即停止其余 27 个等价组合；app shell 与 WS 就绪后，仍执行原有全部 28 组合及六页验收。
 - 保留 7 视口、4 主题、6 页面、交互、布局/overflow、主题 token、重复 ID、Agent 操作与 WS RPC 断言；不改产品 HTML/CSS/JS，不连接真实 Staging。
 - 本次提交完成代码/workflow 整改；正常路径覆盖、故障路径快速退出、浏览器缓存命中和耗时改善仍须以该提交 CI 实测为准。
+
+
+- 批次 98 CI 首轮真实浏览器诊断确认根因：Vue setup 抛出 `ReferenceError: loadOverview is not defined`（`server/web/app.js` 约第 288 行），导致 `#app` 未挂载、`.layout` 不存在；页面无 pageerror，但 console error 已捕获。原因是批次 89 已将 loadOverview 实现迁入 `admin-realtime.js` 工厂内部，app composition root 仍把旧的自由变量 `loadOverview` 当作依赖传入；该工厂本身并不接收该参数。已确认应删除该过期注入属性，保留 `adminRealtime.loadOverview()` 的唯一调用入口与工厂内部单飞/revision fencing 逻辑。

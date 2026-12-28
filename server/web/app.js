@@ -285,7 +285,7 @@ createApp({
       browserWSRPC, sendBrowserWSControl: payload => sendBrowserWSControl(payload), loadingOverview, overviewLoadError, revisions: agentRevisions,
       page, overview, agentEntries, selectedAgentCode,
       findAgentEntryIndex, appendAgentSessionHistory, appendAgentCommandHistory,
-      invalidateAgentConfigDetail, loadAgentsData, loadOverview, loadProxies,
+      invalidateAgentConfigDetail, loadAgentsData, loadProxies,
       loadAgentSourceRouting, loadMihomoTemplate, loadDnsSettings, loadSystemLogs,
       syncServerClock, serverNowSeconds, isAgentHeartbeatOnline,
       normalizeTelemetryFields, normalizeMihomoVersion, formatAgentTimestamp,
