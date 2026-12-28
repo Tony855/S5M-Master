@@ -303,17 +303,21 @@ func reconcilePendingPostgresRestoreCatalog(
 			return err
 		}
 		if err := disable(journal.RetainedDatabase); err != nil {
-			_ = enable(journal.TargetDatabase)
+			if compensationErr := reenablePostgresRestoreDatabases(enable, journal.TargetDatabase); compensationErr != nil {
+				return fmt.Errorf("隔离保留数据库失败，且恢复候选数据库连接状态时发生错误: %w", errors.Join(err, compensationErr))
+			}
 			return err
 		}
 		if err := ensureNoActive(journal.RetainedDatabase); err != nil {
-			_ = enable(journal.TargetDatabase)
-			_ = enable(journal.RetainedDatabase)
+			if compensationErr := reenablePostgresRestoreDatabases(enable, journal.TargetDatabase, journal.RetainedDatabase); compensationErr != nil {
+				return fmt.Errorf("保留数据库活动连接检查失败，且恢复数据库连接状态时发生错误: %w", errors.Join(err, compensationErr))
+			}
 			return err
 		}
 		if err := rename(journal.TargetDatabase, journal.CandidateDatabase); err != nil {
-			_ = enable(journal.TargetDatabase)
-			_ = enable(journal.RetainedDatabase)
+			if compensationErr := reenablePostgresRestoreDatabases(enable, journal.TargetDatabase, journal.RetainedDatabase); compensationErr != nil {
+				return fmt.Errorf("候选数据库回退重命名失败，且恢复数据库连接状态时发生错误: %w", errors.Join(err, compensationErr))
+			}
 			return err
 		}
 		if err := enable(journal.CandidateDatabase); err != nil { return err }
@@ -332,6 +336,19 @@ func reconcilePendingPostgresRestoreCatalog(
 	)
 }
 
+
+// reenablePostgresRestoreDatabases attempts every best-effort compensation and
+// returns all failures so callers never hide a second failure behind the primary
+// catalog transition error.
+func reenablePostgresRestoreDatabases(enable func(string) error, databases ...string) error {
+	var failures []error
+	for _, database := range databases {
+		if err := enable(database); err != nil {
+			failures = append(failures, fmt.Errorf("重新启用数据库 %q 失败: %w", database, err))
+		}
+	}
+	return errors.Join(failures...)
+}
 
 func isCompletedPostgresRestoreCatalogState(journal postgresRestoreJournal, states map[string]postgresRestoreDatabaseState) bool {
 	if journal.Stage != "store_reopened" {
