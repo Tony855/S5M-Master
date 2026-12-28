@@ -187,7 +187,7 @@ assert.equal(remoteExpiryHelper[0].includes('withRemoteNodeCounts'), false,
   'dashboard expiry must not trigger a second full-list aggregate pass');
 
 const countHelperStart = source.indexOf('const withRemoteNodeCounts = (current, nodes) => {');
-const countHelperEnd = source.indexOf('// Aggregate only remote Agent Mihomo telemetry', countHelperStart);
+const countHelperEnd = source.indexOf('const expireStaleRemoteNodes =', countHelperStart);
 assert.ok(countHelperStart >= 0 && countHelperEnd > countHelperStart, 'remote node counters helper must exist');
 const countHelperSource = source.slice(countHelperStart, countHelperEnd);
 assert.equal(countHelperSource.includes('.filter('), false,
