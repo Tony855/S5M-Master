@@ -1756,3 +1756,5 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 后端性能方向继续保留：Agent 列表接口当前实现包含 settings、registered identity、node YAML 三次顺序查询，并对响应节点逐一解析状态 JSON、计算配置 SHA-256；是否构成生产瓶颈还需真实 PostgreSQL 指标和端到端测量。不能仅凭测试库 benchmark 推断线上延迟。本轮未改变接口返回契约或查询策略。
 
 - 批次 34 测试实现复核时发现：CSS 自定义属性读取到的是十六进制文本，不能直接按 RGB 数字解析。已修正 Chromium 对比度探针：先将 token 值应用到临时元素，再读取浏览器归一化后的 computed `rgb(...)`，再计算 WCAG 对比度。前一轮启动的 CI 因该测试修正提交而被取消/重跑；不得将其视为失败或通过，必须以新 HEAD 重验。修正提交：`05f9c35594e3d2bf97126ee3c957842bbc1ae04d`。
+
+- 扩展对比度目标范围时又发现 ocean 次级文字对 `--theme-bg` 背景为 4.40:1，虽对 surface/muted 达标但仍低于 4.5:1；已将 ocean token 从 `#5a748a` 微调为 `#587188`，对 bg/surface/muted 分别约 4.58/5.08/4.75:1。浏览器验收现在同时检查 `--theme-bg`、`--theme-surface`、`--theme-muted` 三类背景。相关提交：`7e8ef827cb9e56cd41f1a65886062a9ac0737f7d`、`7eeae39e564bc69ac4aaf911f394f0eab572d48f`、`a08924993969ef005fbe9b616e639bc4eab50686`。
