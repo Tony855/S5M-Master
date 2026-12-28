@@ -299,7 +299,7 @@ if systemctl is-active --quiet s5m-next 2>/dev/null || [[ -x /opt/s5m-next/bin/s
 fi
 
 # 检查前端资源是否完整
-for f in web/index.html web/app.js web/admin-proxy-import.js web/vendor/vue.global.prod.js web/vendor/element-plus.full.js web/vendor/element-plus.css; do
+for f in web/index.html web/app.js web/admin-telemetry.js web/admin-proxy-import.js web/admin-agent-snapshot.js web/admin-ws-rpc.js web/vendor/vue.global.prod.js web/vendor/element-plus.full.js web/vendor/element-plus.css; do
   if [[ ! -s "$SRC/$f" ]]; then echo "❌ 缺少前端资源: $SRC/$f" >&2; exit 1; fi
 done
 

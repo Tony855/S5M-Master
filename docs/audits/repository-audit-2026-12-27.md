@@ -2304,3 +2304,10 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 该 SHA 的 8 项 PR workflow 已触发；在本次记录提交前处于 queued/pending，不能作为最终验收结论。
 - 本台帐更新会产生新 HEAD，之后必须以新 HEAD 重新运行并核对完整 8 项 CI；任何失败先读取 job logs 并在同一 PR 批量修复。
 - PR #691 继续 Draft/open/not merged；不部署、不发布、不合并。真实 Staging 页面性能与公网反向代理 WebSocket soak 仍是外部环境阻塞。
+
+
+### 批次 51/52 安装器资源预检补充（2026-12-28）
+- 在集成复核中发现安装器前端资源预检清单只列出 `admin-proxy-import.js`，没有显式核验已存在的 `admin-telemetry.js` 以及本轮新增的 `admin-agent-snapshot.js`、`admin-ws-rpc.js`。
+- 若资源目录不完整，安装器可能完成部署但管理后台因 defer 脚本 404 而缺少关键模块。该问题属于部署前置校验缺口。
+- 已将四个 admin 模块统一加入 `scripts/server-installer/00-preflight.sh` 资源完整性检查；不改变复制/嵌入方式或运行逻辑。
+- 此项加入批量整改同一 PR，必须由 Installer Validation 和最终完整 CI 验证；未通过前不标记完成。
