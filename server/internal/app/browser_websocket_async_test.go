@@ -263,7 +263,6 @@ func TestBrowserRPCNeverReturningHandlersStayBoundedAndDisconnectConverges(t *te
 	releaseHandlers := make(chan struct{})
 	handlersReturned := make(chan struct{}, 2)
 	handlerStarted := make(chan struct{}, 2)
-	queuedRan := make(chan struct{}, 1)
 	for i := 0; i < 2; i++ {
 		stuckApp.enqueueBrowserRPC(stuckClient, "stuck-"+string(rune('1'+i)), "monitor.overview.get", func(context.Context) {
 			if started.Add(1) == 2 {
@@ -273,9 +272,6 @@ func TestBrowserRPCNeverReturningHandlersStayBoundedAndDisconnectConverges(t *te
 			handlersReturned <- struct{}{}
 		})
 	}
-	stuckApp.enqueueBrowserRPC(stuckClient, "queued-after-cap", "agents.list.get", func(context.Context) {
-		queuedRan <- struct{}{}
-	})
 	stuckWorkerDone := make(chan struct{})
 	go func() {
 		stuckApp.runBrowserRPCWorkerWithSlots(stuckClient, readGlobalSlots, writeGlobalSlots)
@@ -334,10 +330,32 @@ func TestBrowserRPCNeverReturningHandlersStayBoundedAndDisconnectConverges(t *te
 		close(releaseHandlers)
 		t.Fatalf("uncooperative handlers released or exceeded their permits: occupied=%d, want exactly 2", got)
 	}
+	// A request still sitting in the per-connection queue must not start
+	// after disconnect, even if its context was created before cancellation.
+	queuedCtx, cancelQueued := context.WithCancel(context.Background())
+	queuedClient := &browserEventClient{ctx: queuedCtx, rpcQueue: make(chan browserRPCJob, 1)}
+	queuedRan := make(chan struct{}, 1)
+	queuedJob := newBrowserRPCJob(context.Background(), "queued-before-disconnect", "agents.list.get", time.Minute, func(context.Context) {
+		queuedRan <- struct{}{}
+	})
+	queuedClient.rpcQueue <- queuedJob
+	cancelQueued()
+	queuedWorkerDone := make(chan struct{})
+	go func() {
+		otherApp := &App{}
+		otherApp.runBrowserRPCWorkerWithSlots(queuedClient, readGlobalSlots, writeGlobalSlots)
+		close(queuedWorkerDone)
+	}()
+	select {
+	case <-queuedWorkerDone:
+	case <-time.After(time.Second):
+		close(releaseHandlers)
+		t.Fatal("queued client's dispatcher did not exit after disconnect")
+	}
 	select {
 	case <-queuedRan:
 		close(releaseHandlers)
-		t.Fatal("queued RPC ran after its owning connection disconnected")
+		t.Fatal("queued RPC started after its owning connection disconnected")
 	default:
 	}
 
