@@ -918,3 +918,9 @@
 - realtime 模块只调用 bump/get，不再声明自己的 revision counters；Agent 模块不再引用 adminRealtime；实时模块与 Agent 模块的依赖方向因此成为 app composition root 的两条单向注入边。
 - 增加 revision clock 单调递增测试，并在 admin-page-response-contracts 中断言不存在 Agent -> adminRealtime 延迟构造引用。
 - 新增回归需随新 HEAD 重跑；不改变 revision fencing 的原有语义和计数时机。
+
+
+#### 批次 92 回归测试修正（代理计数 helper 归属已迁入 core）
+- 最新 Installer Validation 已通过 admin-core、node-config、Agent、templates、system、realtime 等独立测试；dashboard telemetry 测试暴露一条遗留静态断言仍在 app+telemetry 拼接文本中查找 buildMachineProxyCounts，未切换到已承载该 helper 的 admin-core.js。
+- 将代理计数 helper 的提取源改为 coreModuleSource，并按 admin-core 当前 `const buildMachineProxyCounts = items =>` 签名断言；代理数量单次遍历/去重行为测试保持不变。
+- 这是测试模块归属更新，不改变代理计数生产逻辑；修正后需重新执行 server-ci、installer-validation 和浏览器验收。

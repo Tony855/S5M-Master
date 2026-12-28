@@ -202,7 +202,7 @@ assert.equal(countHelperSource.includes('for (const node of nodes)'), true,
 assert.doesNotMatch(source, /const getMachineCount =/);
 assert.doesNotMatch(source, /const proxyCountForMachine =/);
 assert.match(source, /getMachineProxyCount/);
-const proxyCountHelper = source.match(/const buildMachineProxyCounts = \(items\) => \{[\s\S]*?\n    \};/);
+const proxyCountHelper = coreModuleSource.match(/const buildMachineProxyCounts = items => \{[\s\S]*?\n    \};/);
 assert.ok(proxyCountHelper, 'instance proxy counts must use a shared reverse index');
 vm.runInNewContext(proxyCountHelper[0] + '\nthis.buildMachineProxyCounts = buildMachineProxyCounts;', context);
 const buildProxyCounts = context.buildMachineProxyCounts;
