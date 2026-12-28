@@ -2707,3 +2707,12 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 重复 selector 主要属于历史追加式视觉/响应式覆盖；直接合并会改变 CSS 源顺序和 computed style，未在缺乏真实截图/快照基线时进行机械重排。
 - 结论：HTML 静态结构检查通过；CSS 存在可维护性债务，但没有足够证据将其判定为可直接删除的冗余规则。后续受控整理必须先建立四主题与桌面/平板/手机 computed-style 快照，再按组件分批合并。
 - 本批仅更新审计记录，不修改页面代码；自动化 Browser Acceptance 不是实际 Staging 或真实设备视觉验收。
+
+
+### 批次 72 — 复核纠正与 PostgreSQL restore 故障边界结论（2026-12-28）
+
+- 对照当前 dev HEAD `b6e60c7f04f25dfbcd6b9cd8e40306a4ac2ebabe` 复核后，批次 68 已补齐 Agent list loader deferred-promise 测试；历史批次 66/67 中“仍缺少 Agent list loader 测试”的表述属于当时状态，不能作为当前未完成项。
+- `scripts/tests/admin-loader-concurrency.test.js` 直接提取真实 `loadAgentsData`，覆盖刷新排队、授权撤销与状态 revision fencing、陈旧响应丢弃、静默失败保留旧数据及状态释放。
+- PostgreSQL restore journal 与恢复集成测试覆盖原子 journal、安全文件验证、catalog query/scan/iteration/close 故障、补偿错误聚合、Store reopen 失败、请求取消、各持久化阶段恢复、子进程退出/重启、二次启动幂等、权限拒绝、catalog 歧义和活动连接 fail-closed。
+- 本次静态复核未发现新的确定性生产缺陷；没有为制造代码差异而修改恢复逻辑。真实磁盘/文件系统故障、生产维护连接网络中断、生产数据库高并发负载仍不能由现有 CI 代替。
+- 台帐将 Agent list loader 从当前待办中关闭，保留 CSS computed-style 基线和外部环境验收为后续事项。

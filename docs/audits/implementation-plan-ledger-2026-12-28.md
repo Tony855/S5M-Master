@@ -357,3 +357,29 @@
 #### 本批验证边界
 - 最新已验证文档 HEAD `a70a001682c7505aabf2a5aac4aaefc8d056e74d` 的 8 项 PR workflow 全部 completed/success。
 - 静态审计没有修改 HTML/CSS/JS 代码，因此无需声称产生新的代码验证结果；本台帐更新后产生的新文档 HEAD 仍需跑完整 8 项 PR CI。
+
+
+### 批次 72 — Agent 列表加载器与 PostgreSQL 恢复故障边界复核（2026-12-28）
+
+#### 审计基线
+- 审计 HEAD：`b6e60c7f04f25dfbcd6b9cd8e40306a4ac2ebabe`。
+- 复核 `server/web/app.js` 的 `loadAgentsData`、`scripts/tests/admin-loader-concurrency.test.js`，以及 `postgres_restore_journal.go`、`postgres_restore_journal_test.go`、`postgres_restore_recovery_postgres_test.go`、`restore_test.go`。
+
+#### Agent list loader 缺口状态纠正
+- 历史批次 66/67 曾记录 Agent list loader deferred-promise 测试未完成；后续批次 68 已补齐，不能继续将历史状态当作当前待办。
+- 当前测试直接从 `server/web/app.js` 提取并执行真实 `loadAgentsData`，覆盖并发刷新合并为单次 follow-up、授权撤销 revision fencing、heartbeat/status revision fencing、旧快照丢弃、静默刷新失败保留已有列表，以及 loading/refreshing/queued 状态释放。
+- 当前测试文件 SHA：`8dc264f9eacfb4504ca571b18291aa237274a849`；生产 `app.js` SHA：`0c666fb1a03216ec3b86b66e9358664962d88673`。
+- 结论：批次 68 已关闭 Agent list loader deferred-promise 缺口；仍不替代真实浏览器网络瀑布、真实后端压力或 Staging 页面加载耗时测量。
+
+#### PostgreSQL restore 故障与恢复边界复核
+- Journal 单元测试覆盖原子 round-trip/权限、损坏或不安全文件拒绝、symlink 拒绝、辅助数据库名绑定、目标名称边界、数据库名重复、缺少维护 URL、身份不匹配、rollback 补偿失败聚合、Store reopen 失败、catalog query/scan/iteration/close 失败和 context 在 catalog query 前取消。
+- PostgreSQL 17 集成测试覆盖各持久化阶段的 catalog 重建、独立子进程真实退出后的重启恢复、二次启动幂等、权限不足时保留 journal/数据库并保持 Store closed、catalog 不明确时 fail-closed、目标/保留库存在活动连接时拒绝改名。
+- Online restore 测试另覆盖请求取消后恢复上下文独立继续、同一目标 restore 锁串行化、rollback 多阶段补偿错误组合，以及启动恢复的原始/候选库状态。
+- 恢复代码对 journal 重新读取、身份绑定、同实例独立维护数据库、advisory lock、catalog 读取错误、owner 检查、活动连接检查均保持 fail-closed；本轮未发现可据静态代码证据确认的新生产缺陷。
+- 仍需谨慎区分的边界：真实生产 PostgreSQL 高并发负载、真实磁盘/文件系统故障注入和生产维护连接网络中断；CI 子进程退出与 SQL 权限注入不能等同于真实主机掉电或生产环境故障演练。
+
+#### 本批结论与执行范围
+- 本批属于复核和历史状态纠正，没有发现足以支持修改生产恢复逻辑的确定性缺陷；不为制造代码变更而修改生产代码。
+- 已有 CI 在 PostgreSQL 17 全量与 Race 上通过；本次只更新台帐后会产生新文档 HEAD，仍需在新 HEAD 上重跑 8 项 PR CI。
+- 下一阶段优先项：建立可重复的四主题 × 桌面/平板/手机 computed-style 基线后，按组件受控整理 CSS；真实 Staging 页面耗时、生产 PostgreSQL 负载、公网反代 WebSocket soak 继续作为外部验收。
+- PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
