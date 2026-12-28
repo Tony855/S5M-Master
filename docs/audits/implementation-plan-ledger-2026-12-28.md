@@ -837,3 +837,36 @@
 - admin-page-response-contracts.test.js 的模块所有权断言已迁移至模板/系统模块；导航、PAGES 和 reconnect 入口仍检查 app.js。
 - 已核对 server-ci 与 installer-validation 现有 gates 已包含模板/系统模块的语法检查和测试，installer-validation paths 也已包含对应源码/测试；本批不重复改动 workflow。
 - 本记录写入时 Node 本地测试与最新 HEAD 完整 CI 尚待验证，不提前标记通过。
+
+
+### 批次 87 — Agent 设备管理域独立模块化审计与方案（2026-12-28）
+
+#### 当前审计
+- 本批基线 HEAD：da9f4c766e9f686b495bdebec49d01b25055e86b。
+- app.js 仍包含 Agent 设备列表/搜索/状态筛选/渐进渲染、设备选择、配置状态快照、来源 CIDR 地址池与代理分配预览/保存、代理模式读取/保存、Host Isolation 白名单/审计/重试、Mihomo 内核更新、Token 生成/撤销、设备备注、订阅 Token 轮换等完整设备管理域。
+- Agent 状态还包括 agentEntries、加载/刷新状态、selectedAgentCode、agentConfigDetails、agentSourceRouting、sourceRoutingDrafts/previews、machineProxyModes、Host Isolation、kernel update、agentSessionHistory 与 subscriptionTokenBusy 等。
+- loadAgentsData 依赖 AgentSnapshot.project、服务器时钟/heartbeat/telemetry normalizers，并使用 agentBindingRevision 与 agentStatusRevision 做并发旧快照保护；这些 revision 由 app 的 WebSocket 事件处理递增，故模块必须通过 getter 注入，不得复制 revision 状态。
+- app 的实时事件合并函数 updateDashboardAgentStatus、expireStaleAgentEntries、overview snapshot merge 与 WebSocket event dispatch 属于 realtime 域，当前批次不迁移；它们继续使用 Agent 模块返回的唯一 agentEntries/session-history 引用。
+- 代理管理模块依赖 agentEntries 生成已授权设备选项；必须先实例化 Agent 模块，再把唯一 agentEntries 引用注入 admin-proxies，不得另建 Agent 列表。
+- deleteAgent 会清理 node-config 模块的 selectedConfigNode/configYaml；必须注入现有引用或清理 callback，不能直接依赖 app 全局或建立第二份配置状态。
+- rotateAgentSubscriptionToken 使用独立 fetch、authHeaders、401 logout、URL 构造与 safeCopy；不得改成普通 API helper 而改变提示/复制流程。Host Isolation 空白名单拒绝、多个 IPv4/IPv6 地址解析、generation fencing、audit read、expected_generation 与禁用确认都必须保持。
+- 受影响测试：admin-page-response-contracts.test.js 检查 Agent snapshot、Host Isolation、loadAgentsData、代理模式 loader；admin-instance-proxy-mode-feedback.test.js 通过正则从 app.js 提取 loadMachineProxyModes；dashboard-telemetry-freshness.test.js 检查 app.js 的页面/重连调用点与实时事件 revision（这些调用点和实时 revision 留在 app.js）。
+
+#### 本批实施方案
+1. 新增 server/web/admin-agents.js，使用 S5MAdminAgents.createAgents(deps) 工厂，接收 Vue primitives、api、Browser WS RPC、showMsg、Element Plus、windowRef、AgentSnapshot、server clock/heartbeat/telemetry helpers、page、revision getters、node-config refs 和 safeCopy callback。
+2. Agent 模块单一持有 agentEntries、设备列表/筛选/选择、设备配置详情、session history、source routing/CIDR pools、machine proxy modes、Host Isolation、Mihomo kernel update、Token/remark/subscription token 状态及 handlers。
+3. app.js 仅保留 realtime event/status/overview merge、revision counters、agentEntryIndex cache、导航与生命周期协调；createAgents 在 createNodeConfig 后实例化，createProxies 在 createAgents 后实例化。
+4. 从 app.js 删除 Agent 状态、selectedAgent watcher、配置详情 loader、source routing handlers、loadAgentsData、代理模式/Host Isolation/kernel update/Token/remark/delete/subscription handlers；保留页面/重连的 loadAgentsData/loadAgentSourceRouting 调用点。
+5. index.html 在 admin-node-config.js 后、admin-proxies.js 前加载 admin-agents.js。
+6. 新增 admin-agents.test.js 覆盖 loadAgentsData revision fencing、Agent list snapshot shape、代理模式单飞/排队/失败 fail-closed、source routing generation、Host Isolation IPv4/IPv6 多行解析与空白拒绝、expected_generation、内核更新 SHA-256 校验、Token/撤销与配置状态清理。
+7. 更新 admin-instance-proxy-mode-feedback.test.js 与 admin-page-response-contracts.test.js，让模块所有权断言直接读取 admin-agents.js；保留 dashboard-telemetry-freshness.test.js 对 app.js 实时 revision 与页面调用入口的检查。
+8. server-ci/installer-validation 增加模块语法检查、Agent 测试和 installer path；执行所有 Agent 相关 Node 测试、页面合同、浏览器验收与完整 8 项 PR CI。
+
+#### 保护条件
+- 不改变 Agent API/WS message types、payload、revision fencing、设备状态文案、token 生成/撤销、订阅 token 401 logout、备注长度/确认文案。
+- 保留 AgentSnapshot projection、heartbeat online/offline 计算、telemetry normalizers、Agent 列表静默刷新失败时保留旧数据。
+- 保留来源 CIDR 按设备归属、代理选择/地址池分配预览与 revision 校验、保存后复读；不改变代理出口数据模型。
+- 保留 Host Isolation 多行 IPv4/IPv6/CIDR 解析、重复项提示、无效行定位、空 allowlist 保持隔离关闭、enabled false 二次确认、audit 与 retry。
+- 保留 machine proxy mode 仅允许 global/split/rule/return/game，加载失败时禁止保存；保留 Mihomo update 官方版本/SHA-256 双校验和确认。
+- 不迁移实时 WS event dispatch/overview telemetry merge；不改页面布局、文案、API/WS 契约或引入新功能。
+- PR #691 不合并、不部署、不发布、不操作真实 Agent。
