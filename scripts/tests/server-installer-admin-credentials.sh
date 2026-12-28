@@ -7,6 +7,19 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin"
 export PATH="$TMP/bin:$PATH"
+export S5M_TEST_REAL_PYTHON3="$(command -v python3)"
+export S5M_TEST_PYTHON_ARGV_TRACE="$TMP/python-argv-leaks.log"
+cat >"$TMP/bin/python3" <<'PYTHON'
+#!/usr/bin/env bash
+set -euo pipefail
+for argument in "$@"; do
+  if [[ "$argument" == "${S5M_TEST_ADMIN_PASSWORD_CANARY:-}" && -n "${S5M_TEST_ADMIN_PASSWORD_CANARY:-}" ]]; then
+    printf '%s\\n' "administrator password appeared in Python argv" >>"$S5M_TEST_PYTHON_ARGV_TRACE"
+  fi
+done
+exec "$S5M_TEST_REAL_PYTHON3" "$@"
+PYTHON
+chmod 0755 "$TMP/bin/python3"
 
 cat >"$TMP/bin/psql" <<'PSQL'
 #!/usr/bin/env bash
@@ -208,5 +221,23 @@ if ensure_admin_credentials "$ENV_FILE" "$CREDENTIALS" "postgresql://test/test";
   exit 1
 fi
 [[ ! -e "$CREDENTIALS" ]]
+
+# Explicit administrator passwords must never be passed in a child process argv.
+ENV_FILE="$TMP/argv-canary.env"
+CREDENTIALS="$TMP/argv-canary-credentials.txt"
+S5M_TEST_ADMIN_PASSWORD_CANARY="argv-canary-admin-password-2026"
+export S5M_TEST_ADMIN_PASSWORD_CANARY
+cat >"$ENV_FILE" <<EOF
+S5M_ADMIN_USER=admin
+S5M_ADMIN_PASSWORD=$S5M_TEST_ADMIN_PASSWORD_CANARY
+EOF
+export S5M_TEST_USERS_TABLE=false S5M_TEST_ADMIN_EXISTS=false
+ensure_admin_credentials "$ENV_FILE" "$CREDENTIALS" "postgresql://test/test"
+if [[ -s "$S5M_TEST_PYTHON_ARGV_TRACE" ]]; then
+  cat "$S5M_TEST_PYTHON_ARGV_TRACE" >&2
+  echo "administrator password was exposed in a Python process argv" >&2
+  exit 1
+fi
+unset S5M_TEST_ADMIN_PASSWORD_CANARY
 
 echo "Server installer admin credential bootstrap and upgrade safety tests passed."
