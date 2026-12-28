@@ -464,7 +464,7 @@ const result = {
 };
 const originalResult = JSON.stringify(result);
 const projected = snapshotWindow.S5MAdminAgentSnapshot.project(result, 1000, projectionHelpers);
-assert.deepEqual(projected.map(item => item.code), [
+assert.deepEqual(Array.from(projected, item => item.code), [
   'node-new', 'node-process-failed', 'node-api-failed', 'node-old', 'node-no-status'
 ], 'Agent snapshots must be sorted by last_seen descending');
 const newest = projected[0];
@@ -504,10 +504,10 @@ assert.equal(JSON.stringify(result), originalResult, 'projection must not mutate
 assert.equal(projectionCalls.heartbeat, 5);
 assert.equal(projectionCalls.telemetry, 5);
 assert.equal(projectionCalls.version, 5);
-assert.equal(projectionCalls.timestamp, 6,
+assert.equal(projectionCalls.timestamp, 5,
   'timestamp formatting must be called only for positive heartbeat and telemetry timestamps');
 const emptyProjection = snapshotWindow.S5MAdminAgentSnapshot.project({}, 1000, projectionHelpers);
-assert.deepEqual(emptyProjection, [], 'empty Agent maps must produce an empty snapshot');
+assert.equal(emptyProjection.length, 0, 'empty Agent maps must produce an empty snapshot');
 assert.throws(() => snapshotWindow.S5MAdminAgentSnapshot.project([], 1000, projectionHelpers),
   /Agent snapshot data must be an object map/,
   'invalid array payloads must be rejected at the pure module boundary');

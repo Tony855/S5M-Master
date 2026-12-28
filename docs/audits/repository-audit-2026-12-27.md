@@ -2209,3 +2209,13 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 
 #### 批次 51 方案实现前的接口边界澄清
 为避免重复遍历 Agent map 或将服务端时钟副作用放进纯函数，最终接口调整为：`loadAgentsData` 原样保留 `firstAgent/server_time` 提取与 `syncServerClock`；新模块 `project(data, now, helpers)` 只返回排序后的 `entries`。这比让纯函数重复扫描并返回未使用的 serverTime 更符合单一职责。其他字段、依赖注入和验收标准不变。
+
+
+#### 批次 51 实施记录（待验证）
+
+- 新增 `server/web/admin-agent-snapshot.js`，通过 `window.S5MAdminAgentSnapshot.project(data, now, helpers)` 将 Agent 原始列表投影为页面快照；依赖在线判断、遥测归一化、Mihomo 版本归一化和时间格式化均由调用方显式注入。
+- `server/web/app.js` 保留请求、响应校验、server_time 同步、revision fencing、Vue refs 提交、选中设备处理、代理模式异步加载、错误处理和 queued refresh；仅将字段映射/诊断计算/排序委托给新模块。
+- `server/web/index.html` 在主应用前加载新模块；Installer Validation 已纳入路径触发和 `node --check`。
+- `scripts/tests/dashboard-telemetry-freshness.test.js` 增加投影 fixture，覆盖排序、字段映射、在线/离线、Mihomo 进程/API 故障文案、时间格式化、命令状态、输入不变性、空数据和非法数组输入。
+- 变更文件：`server/web/admin-agent-snapshot.js`、`server/web/app.js`、`server/web/index.html`、`scripts/tests/dashboard-telemetry-freshness.test.js`、`.github/workflows/installer-validation.yml`。
+- 代码提交：`8673404e4991cf0e02033e74aa511426c16aa4e9`。当前仅完成代码静态编辑；测试计数与跨 VM 数组比较的断言修正已准备并将与台帐状态同步提交。未将本批标记为通过，须以最终提交 SHA 运行完整 8 项 CI。
