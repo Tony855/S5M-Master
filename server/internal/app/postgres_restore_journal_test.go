@@ -312,3 +312,147 @@ func TestReenablePostgresRestoreDatabasesAttemptsAllAndAggregatesFailures(t *tes
 		t.Fatalf("compensation error unexpectedly reports successful candidate re-enable: %v", err)
 	}
 }
+
+// fakePostgresRestoreCatalogRows injects database/sql driver iteration failures
+// without changing permissions on PostgreSQL system catalogs.
+type fakePostgresRestoreCatalogRow struct {
+	name string
+	owner string
+	allow bool
+}
+
+type fakePostgresRestoreCatalogRows struct {
+	values []fakePostgresRestoreCatalogRow
+	index int
+	current fakePostgresRestoreCatalogRow
+	scanErr error
+	iterationErr error
+	closeErr error
+	closed bool
+}
+
+func (r *fakePostgresRestoreCatalogRows) Next() bool {
+	if r.index >= len(r.values) {
+		return false
+	}
+	r.current = r.values[r.index]
+	r.index++
+	return true
+}
+
+func (r *fakePostgresRestoreCatalogRows) Scan(dest ...any) error {
+	if r.scanErr != nil {
+		return r.scanErr
+	}
+	if len(dest) != 3 {
+		return errors.New("unexpected catalog scan destination count")
+	}
+	name, nameOK := dest[0].(*string)
+	owner, ownerOK := dest[1].(*string)
+	allow, allowOK := dest[2].(*bool)
+	if !nameOK || !ownerOK || !allowOK {
+		return errors.New("unexpected catalog scan destination types")
+	}
+	*name = r.current.name
+	*owner = r.current.owner
+	*allow = r.current.allow
+	return nil
+}
+
+func (r *fakePostgresRestoreCatalogRows) Err() error { return r.iterationErr }
+
+func (r *fakePostgresRestoreCatalogRows) Close() error {
+	r.closed = true
+	return r.closeErr
+}
+
+type fakePostgresRestoreCatalogQueryer struct {
+	rows postgresRestoreCatalogRows
+	err error
+	called bool
+	names []string
+}
+
+func (q *fakePostgresRestoreCatalogQueryer) QueryRestoreCatalog(ctx context.Context, names []string) (postgresRestoreCatalogRows, error) {
+	q.called = true
+	q.names = append([]string(nil), names...)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return q.rows, q.err
+}
+
+func TestReadPostgresRestoreDatabaseStatesAggregatesCatalogFailures(t *testing.T) {
+	queryFailure := errors.New("injected catalog query failure")
+	scanFailure := errors.New("injected catalog scan failure")
+	iterationFailure := errors.New("injected catalog iteration failure")
+	closeFailure := errors.New("injected catalog close failure")
+	names := []string{"target", "candidate", "retained"}
+
+	t.Run("query failure", func(t *testing.T) {
+		queryer := &fakePostgresRestoreCatalogQueryer{err: queryFailure}
+		states, err := readPostgresRestoreDatabaseStates(context.Background(), queryer, names)
+		if !errors.Is(err, queryFailure) || states != nil || !queryer.called {
+			t.Fatalf("states=%v err=%v called=%t; want nil states and query error", states, err, queryer.called)
+		}
+	})
+
+	t.Run("scan and close failures", func(t *testing.T) {
+		rows := &fakePostgresRestoreCatalogRows{values: []fakePostgresRestoreCatalogRow{{name: "target", owner: "app", allow: true}}, scanErr: scanFailure, closeErr: closeFailure}
+		queryer := &fakePostgresRestoreCatalogQueryer{rows: rows}
+		states, err := readPostgresRestoreDatabaseStates(context.Background(), queryer, names)
+		if !errors.Is(err, scanFailure) || !errors.Is(err, closeFailure) || states != nil || !rows.closed {
+			t.Fatalf("states=%v err=%v closed=%t; want both errors, nil states and closed rows", states, err, rows.closed)
+		}
+	})
+
+	t.Run("iteration and close failures", func(t *testing.T) {
+		rows := &fakePostgresRestoreCatalogRows{
+			values: []fakePostgresRestoreCatalogRow{{name: "target", owner: "app", allow: true}},
+			iterationErr: iterationFailure, closeErr: closeFailure,
+		}
+		queryer := &fakePostgresRestoreCatalogQueryer{rows: rows}
+		states, err := readPostgresRestoreDatabaseStates(context.Background(), queryer, names)
+		if !errors.Is(err, iterationFailure) || !errors.Is(err, closeFailure) || states != nil || !rows.closed {
+			t.Fatalf("states=%v err=%v closed=%t; want both errors, nil states and closed rows", states, err, rows.closed)
+		}
+	})
+
+	t.Run("close failure after successful iteration", func(t *testing.T) {
+		rows := &fakePostgresRestoreCatalogRows{closeErr: closeFailure}
+		queryer := &fakePostgresRestoreCatalogQueryer{rows: rows}
+		states, err := readPostgresRestoreDatabaseStates(context.Background(), queryer, names)
+		if !errors.Is(err, closeFailure) || states != nil || !rows.closed {
+			t.Fatalf("states=%v err=%v closed=%t; want close error and nil states", states, err, rows.closed)
+		}
+	})
+
+	t.Run("context cancellation before query", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		queryer := &fakePostgresRestoreCatalogQueryer{rows: &fakePostgresRestoreCatalogRows{}}
+		states, err := readPostgresRestoreDatabaseStates(ctx, queryer, names)
+		if !errors.Is(err, context.Canceled) || states != nil {
+			t.Fatalf("states=%v err=%v; want context cancellation and nil states", states, err)
+		}
+	})
+
+	t.Run("successful full scan", func(t *testing.T) {
+		rows := &fakePostgresRestoreCatalogRows{values: []fakePostgresRestoreCatalogRow{
+			{name: "target", owner: "app", allow: true},
+			{name: "candidate", owner: "app", allow: false},
+		}}
+		queryer := &fakePostgresRestoreCatalogQueryer{rows: rows}
+		states, err := readPostgresRestoreDatabaseStates(context.Background(), queryer, names)
+		if err != nil || !rows.closed || len(states) != 2 {
+			t.Fatalf("states=%v err=%v closed=%t; want two states and clean close", states, err, rows.closed)
+		}
+		if states["target"].owner != "app" || !states["target"].allowConnections ||
+			states["candidate"].owner != "app" || states["candidate"].allowConnections {
+			t.Fatalf("unexpected catalog states: %#v", states)
+		}
+		if len(queryer.names) != 3 || queryer.names[0] != "target" || queryer.names[2] != "retained" {
+			t.Fatalf("catalog names=%v, want requested database order", queryer.names)
+		}
+	})
+}
