@@ -880,7 +880,7 @@ function rpcData(type) {
                 assert.equal(templateWorkspaceLayout.actionDisplay, 'grid', viewport.name + '/' + theme + ': mobile template actions must stack in a single column');
                 assert.equal(templateWorkspaceLayout.versionDirection, 'column', viewport.name + '/' + theme + ': mobile template version rows must stack');
                 assert.equal(templateWorkspaceLayout.versionActionsDisplay, 'grid', viewport.name + '/' + theme + ': mobile version actions must use a grid');
-                assert.equal(templateWorkspaceLayout.versionActionButtonMinHeight, '38px', viewport.name + '/' + theme + ': mobile version actions must retain touch height');
+                assert.ok(parseFloat(templateWorkspaceLayout.versionActionButtonMinHeight) >= 40, viewport.name + '/' + theme + ': mobile version actions must be at least 40px high');
                 assert.ok(templateWorkspaceLayout.actionButtonWidths.every(width => width > 0),
                   viewport.name + '/' + theme + ': mobile template action buttons must remain visible');
                 assert.ok(templateWorkspaceLayout.actionContentWidth > 0 && templateWorkspaceLayout.actionButtonWidths.every(width => Math.abs(width - templateWorkspaceLayout.actionContentWidth) <= 1),

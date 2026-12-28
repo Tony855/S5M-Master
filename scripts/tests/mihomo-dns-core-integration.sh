@@ -22,7 +22,7 @@ esac
 curl --fail --location --retry 3 --retry-all-errors \
   "https://github.com/MetaCubeX/mihomo/releases/download/${MIHOMO_VERSION}/${ASSET}" \
   --output "$TMP/mihomo.gz"
-printf '%s  %s\n' "$MIHOMO_SHA256" "$TMP/mihomo.gz" | sha256sum --check --status
+printf '%s  %s\n' "$MIHOMO_SHA256" "$TMP/mihomo.gz" | sha256sum --check
 gzip --decompress --stdout "$TMP/mihomo.gz" > "$TMP/mihomo"
 chmod 0755 "$TMP/mihomo"
 
