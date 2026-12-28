@@ -1716,3 +1716,13 @@ PR #691 继续保持 Draft；未合并 main、未部署、未发布。
 - 静态契约提交 `998ce7138ca6015c7c4a31289b1b513e56a4fb5c`：锁定设备摘要 grid 只有一个权威声明、移动端按钮保留 34px 高度且不重复声明基础全宽行为。此处测试只锁定已确认的重复，不阻止未来确实需要的断点差异。
 - 本批及头像级联修复当前需要以最新 head 的 Admin Browser Acceptance、Installer Validation 和 S5M-Server CI 验证；此前 Batch 29 head 的 Admin Browser Acceptance 已因主题层覆盖头像尺寸失败，不能以旧结果代替新 head 验收。PR #691 保持 Draft/open，不合并、不部署。
 - 其他页面重复规则仍需逐个结合 HTML 实际使用点、CSS 特异性、来源顺序、媒体查询与 computed style 判断；当前扫描结果中的大量重复选择器是有效的主题/状态/断点覆盖，不作为删除目标。生产后台加载慢和真实 API/SQL/WebSocket/反向代理性能问题仍未关闭。
+
+
+### 批量整改批次 31（2026-12-28，移动端样式契约顺序误判修复）
+
+- Batch 30 head `d593e7753ceebbf1a380910960356ab89c776e5d` 的 CI：6/8 成功；Admin Browser Acceptance 已成功，桌面/平板/手机头像级联验收通过。失败项为 S5M-Server CI 与 Installer Validation，二者均在 `scripts/tests/admin-ui-style-contract.test.py` 第 65 行失败；其余 Go PostgreSQL 17 完整测试、Race、govulncheck、vet 均已成功，Agent runtime 检查成功。
+- 失败根因不是移动端布局损坏，而是静态断言要求 `@media(max-width:760px)` 内必须以 `.layout` 作为第一个规则；头像尺寸修复把 `.admin-avatar` 放在同一媒体块的前面，实际 `.layout`、`.aside`、`.main` 移动端规则仍完整存在。原测试把规则顺序错误当成结构契约。
+- 修复提交 `ca8a05d9feb3de904e8ca49c580c48ba41debdce`：改为在 760px 媒体块中独立匹配完整的 `.layout` 规则，不再依赖它必须位于媒体块首位；保留既有头像断言、侧栏全宽断言、主内容全宽断言。未放宽实际样式要求。
+- 当前 head `ca8a05d9feb3de904e8ca49c580c48ba41debdce` 尚未完成新一轮 CI；此前 `d593e775` 的 6 项成功不等于此修复版本通过。新 CI 必须重新验证 Admin Browser Acceptance、S5M-Server CI 和 Installer Validation。
+- CI 详情链接：Admin Browser Acceptance https://github.com/Tony855/S5M-Master/actions/runs/52193445900；S5M-Server CI https://github.com/Tony855/S5M-Master/actions/runs/52193446014；Installer Validation https://github.com/Tony855/S5M-Master/actions/runs/52193446065。
+- PostgreSQL 日志中 `node_template_bindings` / `node_configs` 不存在及 rollback 注入错误出现在完整测试并发运行的隔离测试上下文；本轮 job 的 Go tests、Race、govulncheck、vet 步骤均成功，实际失败步骤是后续 admin UI contract，不将这些预期隔离/故障注入日志误报为 Go 测试失败。
