@@ -674,7 +674,35 @@ func (a *App) runBrowserRPCWorkerWithSlots(client *browserEventClient, readGloba
 		ctx = context.Background()
 	}
 	readSlots := make(chan struct{}, browserEventsRPCReadsPerConnection)
-	var activeReads sync.WaitGroup
+	// Track the per-connection read barrier with a closeable channel rather
+	// than spawning a goroutine for WaitGroup.Wait on every write. A write
+	// waiting behind a permanently blocked read can then exit immediately on
+	// disconnect without leaving an orphaned waiter goroutine behind.
+	var readBarrierMu sync.Mutex
+	activeReadCount := 0
+	readsDrained := make(chan struct{})
+	close(readsDrained)
+	startRead := func() {
+		readBarrierMu.Lock()
+		if activeReadCount == 0 {
+			readsDrained = make(chan struct{})
+		}
+		activeReadCount++
+		readBarrierMu.Unlock()
+	}
+	finishRead := func() {
+		readBarrierMu.Lock()
+		activeReadCount--
+		if activeReadCount == 0 {
+			close(readsDrained)
+		}
+		readBarrierMu.Unlock()
+	}
+	currentReadsDrained := func() <-chan struct{} {
+		readBarrierMu.Lock()
+		defer readBarrierMu.Unlock()
+		return readsDrained
+	}
 
 	finishExpired := func(job browserRPCJob) {
 		expired := job.ctx != nil && errors.Is(job.ctx.Err(), context.DeadlineExceeded)
@@ -765,9 +793,9 @@ func (a *App) runBrowserRPCWorkerWithSlots(client *browserEventClient, readGloba
 					continue
 				case readSlots <- struct{}{}:
 				}
-				activeReads.Add(1)
+				startRead()
 				go func(job browserRPCJob) {
-					defer activeReads.Done()
+					defer finishRead()
 					defer func() { <-readSlots }()
 					run(job)
 				}(job)
@@ -776,11 +804,7 @@ func (a *App) runBrowserRPCWorkerWithSlots(client *browserEventClient, readGloba
 
 			// A write waits for all earlier reads; the job deadline covers this
 			// ordering barrier as well as the global slot wait and handler execution.
-			readsDone := make(chan struct{})
-			go func() {
-				activeReads.Wait()
-				close(readsDone)
-			}()
+			readsDone := currentReadsDrained()
 			select {
 			case <-ctx.Done():
 				if job.cancel != nil {
