@@ -2327,3 +2327,6 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 
 
 - 批次 51 fixture 排序断言复核：CI 显示投影结果正确按 last_seen 降序排列，实际前两项为 last_seen=999/998，fixture 中 node-new 只有 995，却被错误期望排在第一。已将 node-new fixture 时间改为 1000，并同步时间标签断言；未修改生产排序逻辑。
+
+
+- 批次 51 fixture 的 telemetry helper stub 原先只模拟 updatedAt/stale/connections，未模拟真实 `normalizeTelemetryFields` 会返回的 `telemetrySampledAt`，导致投影透传断言得到 undefined。已补齐 stub 字段；生产遥测归一化实现未修改。

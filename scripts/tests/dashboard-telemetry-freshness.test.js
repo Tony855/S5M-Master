@@ -427,8 +427,8 @@ const projectionHelpers = {
   },
   normalizeTelemetryFields(status, receivedAt) {
     projectionCalls.telemetry++;
-    return { telemetryUpdatedAt: Number(receivedAt) || 0, telemetryStale: status.telemetry_stale === true,
-      connections: Number(status.connections) || 0 };
+    return { telemetryUpdatedAt: Number(receivedAt) || 0, telemetrySampledAt: Number(status.telemetry_sampled_at_ms) || 0,
+      telemetryStale: status.telemetry_stale === true, connections: Number(status.connections) || 0 };
   },
   normalizeMihomoVersion(value) {
     projectionCalls.version++;
