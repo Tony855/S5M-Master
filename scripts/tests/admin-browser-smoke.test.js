@@ -325,10 +325,17 @@ function rpcData(type) {
                   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
                 };
                 const sub = root.getPropertyValue('--theme-sub').trim();
+                const background = root.getPropertyValue('--theme-bg').trim();
                 const surface = root.getPropertyValue('--theme-surface').trim();
                 const muted = root.getPropertyValue('--theme-muted').trim();
-                return { surface: ratio(sub, surface), muted: ratio(sub, muted) };
+                return {
+                  background: ratio(sub, background),
+                  surface: ratio(sub, surface),
+                  muted: ratio(sub, muted)
+                };
               });
+              assert.ok(contrast.background >= 4.5,
+                viewport.name + '/' + theme + ': secondary text must reach WCAG AA 4.5:1 on theme backgrounds; got ' + contrast.background.toFixed(2));
               assert.ok(contrast.surface >= 4.5,
                 viewport.name + '/' + theme + ': secondary text must reach WCAG AA 4.5:1 on theme surfaces; got ' + contrast.surface.toFixed(2));
               assert.ok(contrast.muted >= 4.5,
