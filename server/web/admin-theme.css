@@ -148,9 +148,8 @@ html,body{background:var(--bg);color:var(--text)}.layout{background:var(--bg)}
 }
 @media(max-width:760px){
  .instance-row{grid-template-columns:minmax(0,1fr);gap:13px;padding:14px}
- .instance-summary-secondary{grid-template-columns:repeat(2,minmax(0,1fr))}
  .instance-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
- .instance-actions .el-button{width:100%;min-height:34px}
+ .instance-actions .el-button{min-height:34px}
  .instance-panel .docker-controls .el-input,.instance-panel .docker-controls .el-select{width:100%;min-width:0;max-width:none}
  .node-config-section>summary{align-items:flex-start}
  .node-config-section>summary small{max-width:44%}
