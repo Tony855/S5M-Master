@@ -1043,3 +1043,14 @@
 - 最新 PR head：`d08c0174b7b344139cb91974a8cc13415d847b28`。截至本次检查，GitHub 未返回该 SHA 的 pull_request/push workflow run；因此本批本地/CI 测试结果尚无新证据，**不能标记通过**。需在该最终 SHA 上执行 Browser Acceptance 与完整 8 项 PR workflow。
 - 上一 SHA `48ca4e83642d11dc12536fb0292919bf7972e29c` 的 7/8 成功不能替代本 SHA 验收；Browser Acceptance 失败 run 为 [52334730817](https://github.com/Tony855/S5M-Master/actions/runs/52334730817)。
 - PR #691 保持 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。真实 Staging 性能与公网验收仍未执行。
+
+
+### 批次 99 — Browser Acceptance 代理模式选项标签失败复核（2026-12-29）
+
+- 验收基线：PR #691 HEAD `55b89b6cc02c268c455a60cc3b63c598fbf49df4`。完整 8 项 workflow 为 7 成功、1 失败；[Admin Browser Acceptance #453](https://github.com/Tony855/S5M-Master/actions/runs/52357881836) 失败，其余 Server CI、Installer、Agent Image、Mihomo DNS、Multi-Arch、Source Archive、Documentation 成功。
+- 失败点：`scripts/tests/admin-browser-smoke.test.js:375`。五个 option item 数量断言已通过，随后五个中文标签断言失败；28 个视口/主题组合重复失败。页面 ready、WS connected、无 pageerror/failed request。
+- `server/web/index.html` 明确声明 rule/规则模式、split/分流模式、global/全局模式、return/回国模式、game/游戏模式五个 el-option。现有日志尚不能确定是 Element Plus 渲染文本、popper 选择器命中或测试读取方式问题，禁止猜测为 CSS 故障。
+- 实施：为断言补充可见 popper 的 innerText/textContent/data-value/outerHTML 诊断；对文本做空白规范化；同时断言实际 option 的 data-value 集合严格等于 rule/split/global/return/game。保留标签、值、可见性、最小行高和 28 组合矩阵。
+- 同批检查 Host Isolation 来源地址池错误是否来自 mock 缺少准确 API fixture；若确认是 mock 问题，只补 fixture，不改生产校验。
+- 诊断证实生产渲染缺陷才改 HTML/CSS/JS；不得删断言、放宽超时或隐藏失败。最终同一 SHA 完整 8 项 CI 全绿才验收。
+- PR #691 保持 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。
