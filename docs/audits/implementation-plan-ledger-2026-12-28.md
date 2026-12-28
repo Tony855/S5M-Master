@@ -1075,3 +1075,15 @@
 - 实施方案：1) 将 36 个 Vue 组件自闭合标签改为显式闭合，保持属性、顺序、slot、v-if/v-for、model 与事件完全不变；2) 增加静态 HTML-template contract test，禁止 index.html 中出现自闭合的 Vue/Element Plus 组件标签，同时允许原生 void input；3) Browser Acceptance 保留五种代理模式标签/数量/可见性/行高验收，并增加 DOM sibling/parent 结构断言，确保五个 option 为同一 select 下的五个兄弟节点；4) 保留来源路由准确 fixture 与无格式错误断言；5) 运行 Node template contract、Browser 168 状态矩阵与完整 8 项 PR workflow。
 - 保护：不改任何业务文案、选项值、API/WS 契约、状态模型或 CSS；不删减断言、不使用浏览器测试专用模板，不用测试 mock 掩盖真实模板结构。
 - PR #691 仍 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 99 实施记录追加：修复 in-DOM Vue 自闭合标签（2026-12-29）
+
+- 已修复 server/web/index.html 中全部 36 个 Vue/Element Plus 自闭合组件：el-input 13、el-option 16、el-switch 3、component 1、Refresh/Search/Monitor 图标各 1，全部改为显式闭合；原生 HTML input（void element）保持自闭合。扫描确认剩余自闭合标签仅有原生 input，Vue 组件自闭合数为 0。
+- 根因在浏览器原生 HTML parser，而不是 Vue SFC 编译器：in-DOM 模板中的自定义元素 self-closing flag 被忽略，导致后续 option 被嵌套。修复后 Browser Acceptance 日志已确认五种模式中文标签全部正确、五个 li 处于同一个 UL 并列；设备 source-routing mock 也正确显示“该设备尚未配置来源 IP 地址池”，不再显示格式无效错误。
+- scripts/tests/admin-page-response-contracts.test.js 新增静态合同，禁止 index.html 出现自闭合 Vue/Element Plus 组件，防止回归。
+- scripts/tests/admin-browser-smoke.test.js 增加代理模式五个选项必须为同一 UL 下兄弟节点的结构断言；五种标签、数量、可见性和行高合同均保留。最新追加了行高失败时的 computed geometry 诊断（height/minHeight/computedHeight/padding/display/visibility/width），以便准确定位剩余断言。
+- 生产模板提交：6a01e14beb3aa890d19e10f3484cccaf8ae6275d；静态合同测试提交：4888916b3d1ffac1214dbbccbae369f859447f48、caacc79e178ab1178b4c31a3aaed5c12bd299023；Browser DOM sibling 断言：cdf91c010f6c1a8c438cbbbf07354caac4f7d2e1；行高诊断：be2bd3d1ca7bac3772a75461cc18d8a5e66991a5。
+- Browser Acceptance #460（SHA cdf91c0）已确认模板标签与 DOM sibling 问题修复，继续暴露行高/可见性合同失败；失败日志未包含几何值，故新增诊断后再跑。该轮其余 workflow 运行中时被新提交取代；不能作为完整验收。
+- 批次 99 尚未验收完成。必须在包含全部源码、测试与台帐的最终 SHA 上完成 Browser Acceptance 和完整 8 项 PR workflow；如行高仍失败，读取新增几何诊断后按真实 computed style 修复 CSS，不能降低阈值。
+- 不改 API/WS、业务状态、标签文案或 CSS（尚未有证据证明 CSS 值错误）；不部署、不发布、不操作真实 Agent。
