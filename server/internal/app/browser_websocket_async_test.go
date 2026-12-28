@@ -1116,3 +1116,88 @@ func TestBrowserRPCStoreLeaseOutlivesDispatcherOnDisconnect(t *testing.T) {
 	default:
 	}
 }
+
+
+func TestBrowserWebSocketRejectsTicketThatExpiresWhileWaitingForStoreLease(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "browser-ws-ticket-expiry.db"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	t.Cleanup(func() { _ = store.db.Close() })
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte("test-admin-password"), bcrypt.DefaultCost)
+	if err != nil {
+		t.Fatalf("hash admin password: %v", err)
+	}
+	if err := store.CreateUser("admin", string(passwordHash), "admin"); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	user, err := store.UserByUsername("admin")
+	if err != nil || user == nil {
+		t.Fatalf("read admin user: user=%#v err=%v", user, err)
+	}
+
+	const ticket = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	expiresAt := time.Now().Add(250 * time.Millisecond)
+	app := &App{
+		store: store,
+		browserTickets: map[string]browserWSTicket{
+			ticket: {Username: "admin", AuthVersion: user.AuthVersion, ExpiresAt: expiresAt},
+		},
+	}
+	server := httptest.NewServer(http.HandlerFunc(app.handleBrowserEventsWebSocket))
+	defer server.Close()
+
+	app.storeAccessMu.Lock()
+	type dialResult struct {
+		conn     *websocket.Conn
+		response *http.Response
+		err      error
+	}
+	dialDone := make(chan dialResult, 1)
+	header := http.Header{"Origin": []string{"http://" + server.Listener.Addr().String()}}
+	go func() {
+		conn, response, err := websocket.DefaultDialer.Dial(
+			"ws"+strings.TrimPrefix(server.URL, "http")+"/?ticket="+ticket,
+			header,
+		)
+		dialDone <- dialResult{conn: conn, response: response, err: err}
+	}()
+
+	// Wait until the handler consumes the ticket, proving its first expiry
+	// check happened before the Store lease became available.
+	deadline := time.Now().Add(time.Second)
+	for {
+		app.browserTicketMu.Lock()
+		_, exists := app.browserTickets[ticket]
+		app.browserTicketMu.Unlock()
+		if !exists {
+			break
+		}
+		if time.Now().After(deadline) {
+			app.storeAccessMu.Unlock()
+			t.Fatal("WebSocket handler did not consume its one-time ticket")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !time.Now().Before(expiresAt) {
+		app.storeAccessMu.Unlock()
+		t.Fatal("ticket expired before the handler reached the Store lease")
+	}
+	time.Sleep(time.Until(expiresAt) + 10*time.Millisecond)
+	app.storeAccessMu.Unlock()
+
+	select {
+	case result := <-dialDone:
+		if result.conn != nil {
+			_ = result.conn.Close()
+		}
+		if result.err == nil {
+			t.Fatal("WebSocket accepted a ticket that expired while waiting for the Store lease")
+		}
+		if result.response == nil || result.response.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("expired ticket response=%v err=%v, want HTTP 401", result.response, result.err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expired-ticket handshake did not return")
+	}
+}
