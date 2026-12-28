@@ -1087,3 +1087,16 @@
 - Browser Acceptance #460（SHA cdf91c0）已确认模板标签与 DOM sibling 问题修复，继续暴露行高/可见性合同失败；失败日志未包含几何值，故新增诊断后再跑。该轮其余 workflow 运行中时被新提交取代；不能作为完整验收。
 - 批次 99 尚未验收完成。必须在包含全部源码、测试与台帐的最终 SHA 上完成 Browser Acceptance 和完整 8 项 PR workflow；如行高仍失败，读取新增几何诊断后按真实 computed style 修复 CSS，不能降低阈值。
 - 不改 API/WS、业务状态、标签文案或 CSS（尚未有证据证明 CSS 值错误）；不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 99 实施补充：HTML 模板结构与代理模式触控尺寸（2026-12-29）
+
+- 已将 `server/web/index.html` 中 36 个非 void Vue/Element Plus 组件的自闭合写法改为显式闭合；保留唯一原生 void `input` 自闭合。当前最终模板扫描只剩 `<input />`，没有自闭合 Vue 组件。
+- `scripts/tests/admin-page-response-contracts.test.js` 已增加静态合同：禁止 `el-*`、`component` 与大写图标组件自闭合，并检查设备代理模式 select 内的五个 option 必须按 `rule/split/global/return/game` 顺序显式闭合。该 Node 合同已列入 Server CI 的 admin UI contract test 步骤。
+- 同时增加 Python HTMLParser 非 void 自闭合检测，作为更宽泛的模板静态保护；原生 void input 仍允许自闭合。
+- Browser Acceptance 保留五个选项数量、标签、同级 DOM 结构、可见性和最小行高断言，并增加每项 computed height/min-height/padding/display/visibility/width 诊断，不降低验收门槛。
+- 根据 Browser Acceptance #460 后续测量，代理模式 popper 的选项最小高度规则显式设置 `height:auto!important`、桌面 `min-height:38px!important`、移动端 `min-height:42px!important`，避免 Element Plus 默认固定高度覆盖触控尺寸。
+- 本轮相关提交：`ec642dd52620580d4fd86759e71d189158a7d4bc`（触控尺寸 CSS）；`fed91247263fe953fdaeb1ec773ba3d0fc65a8e9`（HTMLParser 静态 guard）；`20c5f4f8b8dc146eb5772e26afc2f32d0dcc24af`（修正 Node 合同正则转义）。
+- 最新验收基准 SHA：`20c5f4f8b8dc146eb5772e26afc2f32d0dcc24af`。该 SHA 的完整 8 项 PR workflow 已启动；Source Archive 已成功，其余仍运行中或排队中，尚未取得 Browser Acceptance 结果。不得沿用旧 SHA 的 CI 结果。
+- 验收仍要求：五个选项为五个同级 li；标签、值、可见性、桌面 38px/移动 42px 最小高度全部通过 7 视口 × 4 主题矩阵；同一最终 SHA 的完整 8 项 CI 全部成功。
+- PR #691 保持 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。真实 Staging 性能、生产 DB 负载、公网 WebSocket soak 仍为外部验收。
