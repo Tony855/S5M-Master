@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const appSource = fs.readFileSync('server/web/app.js', 'utf8');
 const telemetrySource = fs.readFileSync('server/web/admin-telemetry.js', 'utf8');
-const source = appSource + '\\n' + telemetrySource;
+const source = appSource + '\n' + telemetrySource;
 const agentMarkup = fs.readFileSync('agent/index.html', 'utf8');
 assert.match(agentMarkup, /授权状态[\s\S]*id="authorizationStatus"/,
   'Agent UI must expose one authorization status');
