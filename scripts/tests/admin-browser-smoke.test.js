@@ -387,21 +387,33 @@ function rpcData(type) {
                 await proxyModeSelect.click();
                 const optionItems = page.locator('.agent-proxy-mode-popper:visible .el-select-dropdown__item');
                 await optionItems.first().waitFor({ state: 'visible' });
-                await page.waitForFunction(() => {
-                  const popper = [...document.querySelectorAll('.agent-proxy-mode-popper')].find(candidate => {
-                    const candidateStyle = getComputedStyle(candidate);
-                    const rect = candidate.getBoundingClientRect();
-                    return candidateStyle.display !== 'none'
-                      && candidateStyle.visibility !== 'hidden'
-                      && Number(candidateStyle.opacity) > 0.5
-                      && rect.width > 0
-                      && rect.height > 0;
+                const expectedOptionMinHeight = viewport.width <= 600 ? 42 : 38;
+                await page.waitForFunction(expectedHeight => {
+                  return [...document.querySelectorAll('.agent-proxy-mode-popper')].some(popper => {
+                    const popperStyle = getComputedStyle(popper);
+                    const popperRect = popper.getBoundingClientRect();
+                    const items = [...popper.querySelectorAll('.el-select-dropdown__item')];
+                    if (popperStyle.display === 'none'
+                      || popperStyle.visibility === 'hidden'
+                      || Number(popperStyle.opacity) < 0.999
+                      || popperRect.width <= 0
+                      || items.length !== 5) return false;
+                    return items.every(item => {
+                      const style = getComputedStyle(item);
+                      const rect = item.getBoundingClientRect();
+                      const minHeight = Number.parseFloat(style.minHeight);
+                      const computedHeight = Number.parseFloat(style.height);
+                      return style.display !== 'none'
+                        && style.visibility !== 'hidden'
+                        && rect.width > 0
+                        && Number.isFinite(minHeight)
+                        && minHeight >= expectedHeight
+                        && Number.isFinite(computedHeight)
+                        && computedHeight >= expectedHeight
+                        && Math.abs(rect.height - computedHeight) <= 0.1;
+                    });
                   });
-                  if (!popper) return false;
-                  const style = getComputedStyle(popper);
-                  const scaleY = style.transform === 'none' ? 1 : new DOMMatrixReadOnly(style.transform).m22;
-                  return Number(style.opacity) >= 0.999999 && Math.abs(scaleY - 1) < 0.00001;
-                });
+                }, expectedOptionMinHeight);
                 const optionDetails = await optionItems.evaluateAll(items => items.map(item => ({
                   innerText: item.innerText || '',
                   textContent: item.textContent || '',
@@ -440,7 +452,6 @@ function rpcData(type) {
                     visible: rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none'
                   };
                 }));
-                const expectedOptionMinHeight = viewport.width <= 600 ? 42 : 38;
                 assert.ok(optionGeometry.every(item => {
                   const minHeight = Number.parseFloat(item.minHeight);
                   const computedHeight = Number.parseFloat(item.computedHeight);
