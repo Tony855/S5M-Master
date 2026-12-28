@@ -718,6 +718,7 @@ function rpcData(type) {
               }
             }
 
+            if (item.key === 'instances') {
               const sourceRoutingTextColors = await page.evaluate(() => {
                 const root = document.createElement('section');
                 root.innerHTML = '<div class="agent-source-pool-row"><div><small>来源地址池辅助说明</small></div></div><div class="agent-source-routing-preview"><p>来源地址分流预览说明</p></div>';
@@ -735,6 +736,7 @@ function rpcData(type) {
                 viewport.name + '/' + theme + ': source-pool helper text must use the semantic secondary text color');
               assert.equal(sourceRoutingTextColors.routingHintColor, sourceRoutingTextColors.expectedColor,
                 viewport.name + '/' + theme + ': source-routing preview text must use the semantic secondary text color');
+            }
 
             if (item.key === 'templates') {
               const templateWorkspaceLayout = await page.evaluate(() => {
