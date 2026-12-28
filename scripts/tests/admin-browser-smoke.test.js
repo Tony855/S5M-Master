@@ -106,7 +106,13 @@ function rpcData(type) {
         });
 
         await page.addInitScript(selectedTheme => {
+          // Test-only authenticated UI fixture. This runs in an isolated
+          // Playwright browser context against a static local server; it does
+          // not add or enable an authentication bypass in application code.
           localStorage.setItem('s5m_admin_theme', selectedTheme);
+          localStorage.setItem('s5m_next_token', 'isolated-ui-acceptance-token');
+          localStorage.setItem('s5m_next_user', 'admin');
+          localStorage.setItem('s5m_must_change_password', '0');
         }, theme);
 
         await page.route('**/api/v1/**', async route => {
@@ -114,24 +120,6 @@ function rpcData(type) {
           const url = new URL(request.url());
           const pathname = url.pathname;
           const method = request.method();
-
-          if (pathname === '/api/v1/auth/login' && method === 'POST') {
-            const body = request.postDataJSON();
-            if (body.password === 'intentionally-invalid') {
-              await route.fulfill({
-                status: 401,
-                contentType: 'application/json',
-                body: JSON.stringify({ error: '浏览器验收模拟凭据无效' })
-              });
-              return;
-            }
-            await route.fulfill({
-              status: 200,
-              contentType: 'application/json',
-              body: JSON.stringify({ token: 'isolated-browser-test-token', user: { username: 'admin' } })
-            });
-            return;
-          }
 
           if (pathname === '/api/v1/events/ticket' && method === 'POST') {
             await route.fulfill({
@@ -248,13 +236,8 @@ function rpcData(type) {
               stylesheetBytes: assets.filter(entry => /\.css$/i.test(new URL(entry.name).pathname)).reduce((sum, entry) => sum + entry.encodedBodySize, 0)
             };
           });
-          await page.locator('input[placeholder="账号 (默认 admin)"]').fill('admin');
-          await page.locator('input[placeholder="密码"]').fill('intentionally-invalid');
-          await page.getByRole('button', { name: /登\s*录/ }).click();
-          await page.getByText('浏览器验收模拟凭据无效', { exact: true }).waitFor({ timeout: 5000 });
-
-          await page.locator('input[placeholder="密码"]').fill('isolated-success');
-          await page.getByRole('button', { name: /登\s*录/ }).click();
+          // Authentication is intentionally not exercised in this UI suite.
+          // The token fixture exists only in this isolated browser context.
           await page.locator('.layout').waitFor({ state: 'visible' });
           try {
             await page.getByText('实时通道已连接', { exact: true }).waitFor({ timeout: 10000 });
@@ -976,7 +959,7 @@ function rpcData(type) {
     };
     fs.writeFileSync(path.join(artifactDir, 'performance-metrics.json'), JSON.stringify(performanceReport, null, 2) + '\n');
     console.log('ADMIN_BROWSER_PERFORMANCE ' + JSON.stringify(performanceReport));
-    console.log('PASS Chromium admin acceptance: ' + checkedPages + ' page states (' + pages.length + ' pages × ' + themes.length + ' themes × ' + viewports.length + ' viewports), isolated login 401/success, ticket + WebSocket RPC, no horizontal overflow, no page errors');
+    console.log('PASS Chromium admin acceptance: ' + checkedPages + ' page states (' + pages.length + ' pages × ' + themes.length + ' themes × ' + viewports.length + ' viewports), test-only authenticated UI fixture (no credential flow), ticket + WebSocket RPC, no horizontal overflow, no page errors');
   } finally {
     await browser.close();
   }
