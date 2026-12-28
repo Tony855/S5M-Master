@@ -397,6 +397,7 @@ func TestPostgresRestoreRollbackPermissionFailuresKeepStoreClosedAndDatabasesInt
 		t.Fatalf("create restricted recovery role: %v", err)
 	}
 	defer func() {
+		_, _ = fixture.admin.ExecContext(context.Background(), "REVOKE CONNECT ON DATABASE "+pgx.Identifier{maintenanceDB}.Sanitize()+" FROM "+roleIdent)
 		_, _ = fixture.admin.ExecContext(context.Background(), "DROP ROLE IF EXISTS "+roleIdent)
 	}()
 	if _, err := fixture.admin.ExecContext(ctx, "GRANT CONNECT ON DATABASE "+pgx.Identifier{maintenanceDB}.Sanitize()+" TO "+roleIdent); err != nil {
@@ -438,8 +439,8 @@ func TestPostgresRestoreRollbackPermissionFailuresKeepStoreClosedAndDatabasesInt
 		},
 		steps...,
 	)
-	if err == nil || !strings.Contains(err.Error(), "permission denied") {
-		t.Fatalf("rollback error=%v, want PostgreSQL permission-denied failures", err)
+	if err == nil || !strings.Contains(err.Error(), "must be owner") {
+		t.Fatalf("rollback error=%v, want PostgreSQL ownership failures", err)
 	}
 	if reopened {
 		t.Fatal("runtime Store reopened after PostgreSQL rejected recovery statements")
