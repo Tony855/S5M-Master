@@ -871,13 +871,6 @@ html, body, #app {
   box-shadow: 0 9px 24px rgba(16, 24, 40, .075);
   transform: translateY(-1px);
 }
-.instance-row .instance-main {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-
-}
 .instance-row .agent-code {
   min-width: 0;
   font-size: 15px;
