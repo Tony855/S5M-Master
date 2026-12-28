@@ -27,6 +27,7 @@
       resume() { stopped = false; },
       beginAttempt() {
         if (!getToken() || socket || stopped || connecting) return null;
+        clearRetry();
         connecting = true; generation += 1; onStatus('connecting'); return generation;
       },
       beginTicket(value) {

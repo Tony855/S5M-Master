@@ -2438,3 +2438,17 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 本审计基准 SHA `27066b2ec315a886e9fe1b2c6e429abb9d6d315c` 的 8 项 PR workflow：7 项成功，S5M-Server CI 首次执行失败。
 - 失败 job：`PostgreSQL 17 tests, vet, and build` 的 Race 阶段；失败测试为 `TestPostgresRestoreStartupRecoversUnambiguousCatalogStates/store_reopened`，错误为目标数据库仍有 1 个活动连接。非 Race 的 PostgreSQL 17 全量测试通过。
 - 已对该失败 job 发起同 SHA 重跑（run [52242585717](https://github.com/Tony855/S5M-Master/actions/runs/52242585717)，attempt 2）；截至本方案记录时仍在运行。重跑结果待确认；若可重复失败，先单独审计测试 fixture 的数据库连接 drain/cleanup 时序并修复，再继续 transport 实施。不得因其属于测试而跳过 Race 门禁。
+
+
+### 批量整改批次 55 实施记录（2026-12-28）
+- 新增 `server/web/admin-ws-transport.js`，将连接 generation、ticket AbortController/10 秒 deadline、socket identity fencing、CONNECTING 10 秒 deadline、稳定 30 秒重置、指数退避与 jitter、stop 清理集中到独立模块。
+- `app.js` 保留页面数据恢复、遥测 epoch 清理、Agent 业务事件分派及 RPC 结果处理；通过 callbacks 接入 transport。RPC manager 的 socket 来源改为 transport 当前 socket。
+- 新模块由 `index.html` defer 加载；Installer Validation 增加路径触发、JS syntax check 和 Node 生命周期测试。
+- 新增 `scripts/tests/admin-ws-transport.test.js`，覆盖重复连接单飞、ticket controller、socket open/message/close、连接 deadline 清理、稳定计时、重连调度和 stop 资源清理。
+- 代码提交后必须以完整 CI 验证；若语法或测试失败，先修正再继续。真实浏览器后端 E2E 与公网 WS soak 仍不由此模拟测试替代。
+
+### 批量整改批次 56 方案（PostgreSQL 恢复测试 fixture 连接清理竞态）
+- 证据：`TestPostgresRestoreStartupRecoversUnambiguousCatalogStates/store_reopened` 在 Race 阶段失败，`ensureNoActive(target)` 报目标库有 1 个活动连接；非 Race PostgreSQL 全量测试通过。重跑 job 被取消，未能提供第二次结果。
+- 审计测试 fixture：`createRestoreCatalogDatabase` 使用 `database/sql` 创建表和 marker，随后关闭 DB；默认 idle pool 会使测试 fixture 自身的连接回收时序参与恢复门禁检查。
+- 低风险修正：仅在测试 helper 的短生命周期 DB 上设置 `SetMaxIdleConns(0)`，确保每条 fixture 连接在语句结束后不留在 idle pool；不改变生产连接池、不放宽 `pg_stat_activity` 检查、不降低 fail-closed 门槛。
+- 验收：PostgreSQL 17 全量测试与 Race 测试必须在同一 SHA 成功；重复执行恢复启动用例，确认 store_reopened 不再受 fixture idle connection 干扰。若仍失败，补充连接 PID/application_name 诊断，不允许屏蔽活动连接检查。

@@ -635,6 +635,9 @@ func createRestoreCatalogDatabase(t *testing.T, ctx context.Context, admin *sql.
 	if err != nil { t.Fatalf("build URL for database %s: %v", name, err) }
 	db, err := sql.Open("pgx", databaseURL)
 	if err != nil { t.Fatalf("open database %s: %v", name, err) }
+	// These fixture databases are opened only for setup. Disable idle pooling so
+	// no helper-owned session can race the recovery code's active-connection gate.
+	db.SetMaxIdleConns(0)
 	if err := db.PingContext(ctx); err != nil { _ = db.Close(); t.Fatalf("ping database %s: %v", name, err) }
 	if _, err := db.ExecContext(ctx, "CREATE TABLE restore_catalog_marker(value text NOT NULL)"); err != nil {
 		_ = db.Close()
