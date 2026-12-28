@@ -1109,3 +1109,14 @@
 - 已核对 vendor/element-plus.css：.el-zoom-in-top-enter-active 对 popper 使用 transform scaleY(1) 过渡，enter-from 使用 scaleY(0)。测试仅等待首个 option visible，早于 popper transform transition 完成，因此测量到缩放中的 rect；不是生产 CSS 最小高度失效。
 - 实施：在测量五项 option geometry 前，以浏览器可观察状态等待当前 .agent-proxy-mode-popper opacity 达到 1 且 transform 的 Y scale 回到 1（或 transform none）；不得使用固定 sleep。之后仍严格检查每项实际 rect.height：桌面 >=38px、viewport <=600px >=42px。
 - 生产 CSS 保持不变；不降低触控尺寸要求。失败日志中的几何诊断保留，以便未来真实 CSS 回归可见。
+
+
+#### 批次 99 最终实施记录补充：完整模板自闭合扫描与动画稳定测量（2026-12-29）
+
+- 复核发现首轮简单正则扫描漏掉了属性值中含 `>` 的三个自闭合 Vue 组件（页面标题动态 component、Host Isolation el-alert、来源地址池动态 el-option）。已追加显式闭合；合计修复 39 个 Vue/Element Plus 组件标签，保留 1 个原生 HTML input void tag。最新完整扫描确认 Vue 自闭合标签为 0。
+- 新增的静态门禁已改为 quote-aware 标签匹配，能够正确跳过引号属性中的 `>`，不再重复首轮扫描漏报。另增加当前设备代理模式五个 el-option value 的精确顺序合同：rule/split/global/return/game。
+- 浏览器行高问题已证实为 Element Plus el-zoom-in-top transition：CSS computed min-height/height 正确，getBoundingClientRect 在 scaleY 过渡期间暂时缩小。Browser smoke 现在等待 popper opacity>=0.999 且 DOMMatrixReadOnly.m22 接近 1（或 transform none）后才测量，使用事件/状态条件而非固定 sleep；仍保持桌面 38px、手机 42px 的真实 rect 高度要求。生产 CSS 未修改。
+- 补充提交：剩余组件闭合 0e9350ca17850f1e53fe6de820d5fea6e7d564f9；quote-aware 静态扫描 04b11b01bcc31373098f75db3e7e87d860a56855；动画完成后测量 dbbe3d2ece301ec0cb22c171e956856fff392d9e。批次 99 根因与方案追加记录 af9dd5d53c8f2eeded087751e31c6390c00090c0。
+- CSS 静态审计结果：app.css 657 rules / 67 repeated selector groups；admin-theme.css 361 rules / 12 repeated selector groups；没有相邻且完全相同的重复规则块。重复 selector 属于基础样式与后续组件/主题/断点覆盖的混合级联，当前无证据支持机械删除；保留 CSS，等待 computed-style/视觉基线后逐簇整理。
+- 当前 Browser/8 项 CI 在文档补充提交前运行于 SHA 04b11b0；本次台帐更新会产生新最终 SHA，旧 SHA 的运行不作为最终验收。最新 SHA 必须完整 8/8 成功，Browser Acceptance 必须完成 7 viewport × 4 themes × 6 pages 的矩阵。
+- PR #691 保持 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。真实 Staging 性能、生产 PostgreSQL 负载、公网 WebSocket soak 仍为外部验收项。
