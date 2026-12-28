@@ -426,3 +426,182 @@ html,body{background:var(--bg);color:var(--text)}.layout{background:var(--bg)}
 
 /* Keep all theme-specific motion reductions in one predictable cascade layer. */
 @media(prefers-reduced-motion:reduce){.aside .el-menu-item,.stat-card,.card-panel,.el-button{transition:none!important}.group-tab,.instance-row{transition:none!important}.agent-device-table tbody tr{transition:none}}
+
+
+/* Mobile action alignment pass: normalize button geometry and every multi-action group. */
+@media (max-width: 600px) {
+  .el-button {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    min-height: 40px;
+    line-height: 1.35;
+    white-space: normal;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+
+  .card-title:has(> div > .el-button) {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .card-title > div:has(> .el-button) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+  }
+  .card-title > div:has(> .el-button) > .el-button {
+    width: 100%;
+    min-width: 0;
+    min-height: 40px;
+    margin: 0;
+    padding: 8px 7px;
+  }
+
+  .proxy-bulk-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+    gap: 8px;
+  }
+  .proxy-bulk-controls > .section-hint,
+  .proxy-bulk-controls > .el-select {
+    grid-column: 1 / -1;
+    width: 100%;
+    min-width: 0;
+  }
+  .proxy-bulk-controls > .el-button {
+    width: 100%;
+    min-width: 0;
+    min-height: 42px;
+    margin: 0;
+    padding: 8px 7px;
+  }
+
+  .group-tabs {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 4px 2px 10px;
+    scrollbar-width: thin;
+    scroll-snap-type: x proximity;
+  }
+  .group-tab {
+    flex: 0 0 auto;
+    min-height: 40px;
+    scroll-snap-align: start;
+    white-space: nowrap;
+  }
+
+  .agent-detail-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+    gap: 8px;
+  }
+  .agent-detail-actions > .el-button {
+    width: 100%;
+    min-width: 0;
+    min-height: 42px;
+    margin: 0;
+    padding: 8px 7px;
+  }
+  .agent-source-routing-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+    gap: 8px;
+  }
+  .agent-source-routing-actions > .el-button {
+    width: 100%;
+    min-width: 0;
+    min-height: 42px;
+    margin: 0;
+    padding: 8px 6px;
+  }
+
+  .dns-settings-actions,
+  .node-config-toolbar,
+  .node-config-actions,
+  .template-action-row,
+  .template-version-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+  }
+  .dns-settings-actions > .el-button,
+  .node-config-toolbar > .el-button,
+  .node-config-actions > .el-button,
+  .template-action-row > .el-button,
+  .template-version-actions > .el-button {
+    width: 100%;
+    min-width: 0;
+    min-height: 42px;
+    margin: 0;
+    justify-self: stretch;
+  }
+
+  .page-heading {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .page-heading > .el-button {
+    width: 100%;
+    min-height: 42px;
+    margin: 0;
+  }
+
+  .el-dialog__footer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 12px 16px 16px;
+  }
+  .el-dialog__footer > .el-button {
+    width: 100%;
+    min-width: 0;
+    min-height: 42px;
+    margin: 0;
+  }
+  .proxy-mobile-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+    gap: 8px;
+  }
+  .proxy-mobile-actions > .el-button {
+    width: 100%;
+    min-width: 0;
+    min-height: 42px;
+    margin: 0;
+  }
+}
+
+@media (max-width: 380px) {
+  .agent-detail-actions,
+  .agent-source-routing-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .card-title > div:has(> .el-button) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .proxy-bulk-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .proxy-bulk-controls > .section-hint,
+  .proxy-bulk-controls > .el-select {
+    grid-column: auto;
+  }
+}
