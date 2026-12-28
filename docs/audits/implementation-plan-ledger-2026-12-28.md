@@ -1120,3 +1120,9 @@
 - CSS 静态审计结果：app.css 657 rules / 67 repeated selector groups；admin-theme.css 361 rules / 12 repeated selector groups；没有相邻且完全相同的重复规则块。重复 selector 属于基础样式与后续组件/主题/断点覆盖的混合级联，当前无证据支持机械删除；保留 CSS，等待 computed-style/视觉基线后逐簇整理。
 - 当前 Browser/8 项 CI 在文档补充提交前运行于 SHA 04b11b0；本次台帐更新会产生新最终 SHA，旧 SHA 的运行不作为最终验收。最新 SHA 必须完整 8/8 成功，Browser Acceptance 必须完成 7 viewport × 4 themes × 6 pages 的矩阵。
 - PR #691 保持 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。真实 Staging 性能、生产 PostgreSQL 负载、公网 WebSocket soak 仍为外部验收项。
+
+
+#### 批次 99 行高验收最终校准：CSS 像素浮点误差
+
+- SHA 04b11b0 的 Browser Acceptance artifact 证明动画完成后 CSS computed height/min-height 分别准确为桌面 38px、手机 42px，visibility/display/width 均正常；getBoundingClientRect 读数分别约 37.974px/41.971px，差异仅 0.026–0.029 CSS px。
+- 这是浏览器布局/设备像素换算的浮点误差，不是实际尺寸不足。实施测试时同时验证 computed height >= 对应阈值，且稳定后的 rect 与 computed height 差值 <=0.1px；禁止把 0.1px 容差用作降低 CSS min-height，也不得修改生产 CSS。
