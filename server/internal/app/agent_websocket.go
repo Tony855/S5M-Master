@@ -1166,6 +1166,15 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 		a.agentWSMu.Unlock()
 	}()
 
+	// Restore can raise its gate and snapshot active/pending sessions just
+	// before this upgraded socket is registered. Recheck after registration:
+	// either this check observes the gate, or restore's snapshot sees us.
+	if a.storeRestoreInProgress.Load() {
+		cancelSession()
+		closeAgentWebSocket(conn, "Master PostgreSQL restore in progress")
+		return
+	}
+
 	// Serialize session replacement with per-Agent command delivery/ACK. Without
 	// this fence, a new socket could supersede the old generation after the old
 	// socket passed its generation check but before it sent a command or persisted
