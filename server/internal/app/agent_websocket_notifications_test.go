@@ -47,7 +47,7 @@ func TestAgentWebSocketConfigAvailableAfterHeartbeatAndOnReconnect(t *testing.T)
 		}
 		return conn
 	}
-	sendHeartbeat := func(conn *websocket.Conn, id string) map[string]any {
+	sendHeartbeat := func(conn *websocket.Conn, id string) (map[string]any, map[string]any) {
 		t.Helper()
 		status := map[string]any{
 			"mihomo_version":"v1.19.33", "mihomo_healthy":true,
@@ -58,20 +58,21 @@ func TestAgentWebSocketConfigAvailableAfterHeartbeatAndOnReconnect(t *testing.T)
 		if err := conn.WriteJSON(map[string]any{"type":"heartbeat","id":id,"status":status}); err != nil {
 			t.Fatalf("send first heartbeat: %v", err)
 		}
+		var earlyHint map[string]any
 		for {
 			var message map[string]any
 			if err := conn.ReadJSON(&message); err != nil { t.Fatalf("read heartbeat exchange: %v", err) }
 			if message["type"] == "heartbeat.ack" && message["id"] == id && message["ok"] == true {
-				return message
+				return message, earlyHint
 			}
 			if message["type"] == "error" {
 				t.Fatalf("Master rejected first heartbeat: %#v", message)
 			}
-			// A reconnect may deliver config.available immediately after the
-			// heartbeat is persisted and before its ACK reaches this test client.
-			if message["type"] != "config.available" {
-				t.Fatalf("unexpected frame during heartbeat exchange: %#v", message)
+			if message["type"] == "config.available" {
+				earlyHint = message
+				continue
 			}
+			t.Fatalf("unexpected frame during heartbeat exchange: %#v", message)
 		}
 	}
 	readHint := func(conn *websocket.Conn) map[string]any {
@@ -94,7 +95,8 @@ func TestAgentWebSocketConfigAvailableAfterHeartbeatAndOnReconnect(t *testing.T)
 		t.Fatalf("received a frame before first heartbeat persistence: %#v", early)
 	}
 	_ = first.SetReadDeadline(time.Now().Add(3*time.Second))
-	sendHeartbeat(first, "notify-hb-1")
+	_, firstHint := sendHeartbeat(first, "notify-hb-1")
+	if firstHint != nil { first.Close(); t.Fatalf("unexpected hint before Apply snapshot creation: %#v", firstHint) }
 	snapshot, err := app.createAgentApplySnapshot(context.Background(), machineCode, "notify-online-apply")
 	if err != nil { first.Close(); t.Fatalf("create immutable Apply snapshot: %v", err) }
 	app.signalAgentWSConfigAvailable(machineCode)
@@ -106,8 +108,8 @@ func TestAgentWebSocketConfigAvailableAfterHeartbeatAndOnReconnect(t *testing.T)
 	first.Close()
 
 	second := dial()
-	sendHeartbeat(second, "notify-hb-2")
-	reconnectHint := readHint(second)
+	_, reconnectHint := sendHeartbeat(second, "notify-hb-2")
+	if reconnectHint == nil { reconnectHint = readHint(second) }
 	if reconnectHint["request_id"] != snapshot.RequestID || reconnectHint["config_generation"] != float64(snapshot.Generation) || reconnectHint["sha256"] != snapshot.SHA256 {
 		second.Close()
 		t.Fatalf("reconnect notification does not reconcile the pending snapshot: hint=%#v snapshot=%+v", reconnectHint, snapshot)
