@@ -815,3 +815,12 @@ prune dangling proxy/group/rule references
 - 两者分别归属浏览器实时通道入口和系统运维日志，不混入代理/Agent业务Handler。
 - 保持ticket随机字节数、hex编码、管理员校验、锁范围、过期时点与日志读取错误响应不变。
 - 未运行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.21 Agent Apply immutable snapshot Store facade 拆分（统一批次）
+
+- 基线 HEAD：`9fd7342e91720e20b18ccc04c07cd643a2308526`。
+- 新增 `server/internal/app/store_agent_apply.go`，迁移Apply payload digest辅助函数及不可变快照的准备、revision/fence校验、事务内准备、已确认快照读取、ACK、Activate、重启恢复失败记录、pending快照与request ID查询等Store facade。
+- 保持所有调用仍委托同一个 `postgresstore.NewAgentApplyRepository`；不改变快照generation、授权revision、draft SHA fence、事务由调用方持有时的提交边界、ACK/Activate状态机与失败回执语义。
+- `AgentApplySnapshot` 类型别名继续保留在Store公共类型区，未改变外部类型身份。
+- 未执行gofmt、编译、单元测试、Race或Vet。

@@ -789,25 +789,7 @@ func (s *Store) DeleteAgentBindingContext(ctx context.Context, machineCode strin
 // key used only to resolve the authenticated credential.
 
 
-func digestAgentApplyPayload(value string) string { return applyprotocol.Digest(value) }
 
-// EnsureAgentIdentity returns the durable UUID bound to an authenticated
-// machine_code. The UUID is generated once and survives credential rotation.
-func (s *Store) EnsureAgentIdentity(ctx context.Context, machineCode string) (string, error) {
-	machineCode = strings.TrimSpace(machineCode)
-	if machineCode == "" { return "", fmt.Errorf("Agent machine_code 不能为空") }
-	if _, err := s.db.ExecContext(ctx, `
-		INSERT INTO agent_identities(machine_code) VALUES($1)
-		ON CONFLICT(machine_code) DO NOTHING
-	`, machineCode); err != nil {
-		return "", fmt.Errorf("创建 Agent 稳定身份失败: %w", err)
-	}
-	var agentID string
-	if err := s.db.QueryRowContext(ctx, `SELECT agent_id::text FROM agent_identities WHERE machine_code=$1`, machineCode).Scan(&agentID); err != nil {
-		return "", fmt.Errorf("读取 Agent 稳定身份失败: %w", err)
-	}
-	return agentID, nil
-}
 
 // AgentAuthorizationRevision returns the registered Agent's current authorization revision.
 
@@ -844,64 +826,36 @@ func (s *Store) AgentAuthorizationRevision(ctx context.Context, machineCode stri
 }
 
 // PrepareAgentApplySnapshot allocates one immutable generation for an Agent.
-func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requestID, policyYAML string) (*AgentApplySnapshot, error) {
-    return postgresstore.NewAgentApplyRepository(s.db.DB).PrepareAgentApplySnapshot(ctx, machineCode, requestID, policyYAML)
-}
+
 
 // PrepareAgentApplySnapshotAtRevision rejects a candidate if authorization inputs changed.
-func (s *Store) PrepareAgentApplySnapshotAtRevision(ctx context.Context, machineCode, requestID, policyYAML string, expectedRevision int64) (*AgentApplySnapshot, error) {
-    return postgresstore.NewAgentApplyRepository(s.db.DB).PrepareAgentApplySnapshotAtRevision(ctx, machineCode, requestID, policyYAML, expectedRevision)
-}
+
 
 // PrepareAgentApplySnapshotWithFence binds the candidate to the saved draft and authorization revision.
-func (s *Store) PrepareAgentApplySnapshotWithFence(ctx context.Context, machineCode, requestID, policyYAML string, expectedRevision int64, expectedDraftSHA256 string) (*AgentApplySnapshot, error) {
-    return postgresstore.NewAgentApplyRepository(s.db.DB).PrepareAgentApplySnapshotWithFence(ctx, machineCode, requestID, policyYAML, expectedRevision, expectedDraftSHA256)
-}
+
 
 // PrepareAgentApplySnapshotWithFenceTx creates the immutable generation inside
 // a caller-owned transaction. Use this when config YAML, template provenance,
 // and the Apply generation must commit or roll back together.
-func (s *Store) PrepareAgentApplySnapshotWithFenceTx(
-	ctx context.Context,
-	tx *sql.Tx,
-	machineCode, requestID, policyYAML string,
-	expectedRevision int64,
-	expectedDraftSHA256 string,
-) (*AgentApplySnapshot, error) {
-	return postgresstore.NewAgentApplyRepository(s.db.DB).PrepareAgentApplySnapshotWithFenceTx(
-		ctx, tx, machineCode, requestID, policyYAML, expectedRevision, expectedDraftSHA256,
-	)
-}
+
 
 // LatestAcknowledgedAgentApplySnapshot returns the latest durably activated policy.
-func (s *Store) LatestAcknowledgedAgentApplySnapshot(ctx context.Context, machineCode string) (*AgentApplySnapshot, error) {
-    return postgresstore.NewAgentApplyRepository(s.db.DB).LatestAcknowledgedAgentApplySnapshot(ctx, machineCode)
-}
+
 
 // AckAgentApply records the exact immutable Apply receipt.
-func (s *Store) AckAgentApply(ctx context.Context, machineCode, requestID string, generation uint64, applyState, appliedHash, rollbackState, message string) error {
-    return postgresstore.NewAgentApplyRepository(s.db.DB).AckAgentApply(ctx, machineCode, requestID, generation, applyState, appliedHash, rollbackState, message)
-}
+
 
 // ActivateAgentApply records the post-readiness activation receipt.
-func (s *Store) ActivateAgentApply(ctx context.Context, machineCode, requestID string, generation uint64, appliedHash string) error {
-    return postgresstore.NewAgentApplyRepository(s.db.DB).ActivateAgentApply(ctx, machineCode, requestID, generation, appliedHash)
-}
+
 
 // RecordInterruptedAgentApplyFailure persists a restart-recovered terminal receipt.
-func (s *Store) RecordInterruptedAgentApplyFailure(ctx context.Context, machineCode, requestID string, generation uint64, policyHash, appliedHash, rollbackState, message string) (string, error) {
-    return postgresstore.NewAgentApplyRepository(s.db.DB).RecordInterruptedAgentApplyFailure(ctx, machineCode, requestID, generation, policyHash, appliedHash, rollbackState, message)
-}
+
 
 // PendingAgentApplySnapshot returns the sole unresolved immutable transaction.
-func (s *Store) PendingAgentApplySnapshot(ctx context.Context, machineCode string) (*AgentApplySnapshot, error) {
-    return postgresstore.NewAgentApplyRepository(s.db.DB).PendingAgentApplySnapshot(ctx, machineCode)
-}
+
 
 // AgentApplyTransactionByRequestID retrieves one Agent-scoped transaction receipt.
-func (s *Store) AgentApplyTransactionByRequestID(ctx context.Context, machineCode, requestID string) (*AgentApplySnapshot, error) {
-    return postgresstore.NewAgentApplyRepository(s.db.DB).AgentApplyTransactionByRequestID(ctx, machineCode, requestID)
-}
+
 
 const agentPolicyReviewSettingPrefix = "agent_policy_review_"
 
