@@ -692,3 +692,13 @@ prune dangling proxy/group/rule references
 - `initializeSettings` 保留在 `store.go`，因为它属于Store启动初始化路径，不混入运行期设置Repository。
 - 本次仅进行职责文件拆分；没有改变设置数据模型或调用方。
 - 代码提交后必须核验新旧函数映射、文件树累计完整性；当前环境没有执行gofmt/Go测试的证据，不能提前标记测试通过。精确HEAD的CI结果另行记录。
+
+
+### 6.8 Handlers 设置与实例 HTTP 适配层拆分（统一批次）
+
+- 基线 HEAD：`b71962ec705b93134d4a5f52223e49264dd107bd`。
+- 新增 `server/internal/app/handlers_settings.go`：迁移 `isInternalSettingKey`、`handleGetSettings`、`handleUpdateSettings`。
+- 新增 `server/internal/app/handlers_instances.go`：迁移 `handleListInstances`、`validateInstance`、`handleCreateInstance`、`handleDeleteInstance`。
+- 两个文件仍属于 `package app`；只移动函数，不改路由注册、中间件、请求/响应JSON、状态码、错误消息、DNS解析器验证、策略变更锁、设置变更复核门禁或Store调用顺序。
+- 设置处理仍先过滤内部凭据，再验证DNS与代理模式，计算实际变更，建立待复核门禁，保存设置并触发既有同步；实例处理仍保留URL校验与原有冲突/不存在状态码。
+- 本批尚未运行gofmt、Go编译、单元测试、Race或Vet；后续必须在精确HEAD的CI中确认。纯文件迁移不等于已经通过行为回归验证。
