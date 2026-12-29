@@ -1,0 +1,594 @@
+# S5M-Master App 层四大核心文件拆分与优化台账
+
+> 本文档是 `server/internal/app/store.go`、`handlers.go`、`agent_websocket.go`、`configgen.go` 后续拆分、重构、测试和验收的唯一专项基准。后续实施必须按本文档更新函数映射、依赖边界、状态所有权、锁/事务不变量和测试证据；不得以单纯减少行数作为完成标准。
+
+## 0. 基线、范围和工作约束
+
+- 仓库：`Tony855/S5M-Master`
+- 审计分支：`dev`
+- 本次审计 HEAD：`bbf4f4f36e07196cf5d945f2ff2e27fcd9df1954`
+- 现有 PR：[#691](https://github.com/Tony855/S5M-Master/pull/691)，当前 Draft/Open，head=`dev`，base=`main`，未合并。
+- 本次仅创建专项拆分台账；未修改任何生产代码、SQL、数据库结构、路由、API、WebSocket协议或配置行为。
+- 不新开 PR，不合并到 main，不部署、不发布镜像。
+- 本次四个源文件的审计基线：
+
+| 文件 | 行数 | 字节 | Git blob |
+|---|---:|---:|---|
+| `server/internal/app/store.go` | 2,199 | 87,041 | `e2af37b585f8fda22c0b6c900b3528049bd29563` |
+| `server/internal/app/handlers.go` | 1,859 | 67,439 | `946c72299a079d4cdc337634ddd87d08dd87fa56` |
+| `server/internal/app/agent_websocket.go` | 2,021 | 84,566 | `44583602b9137aac4b42bb3800cfdaf3ac0f573e` |
+| `server/internal/app/configgen.go` | 1,142 | 40,566 | `3415b6efa9a9fe0a1835a8c761084c931a389ef7` |
+
+### 0.1 必须遵守的既有架构事实
+
+1. `app.js` 已完成模块化收敛（既有批次 101），不在本台账重复审计或重做。
+2. Store 中 Apply V2 方法已委托 `internal/persistence/postgres/agent_apply.go`。该 PostgreSQL Repository 是 Apply V2 事务和状态机的唯一所有者；app Store 仅保留兼容门面。
+3. `proxy_agent_bindings.go`、`source_cidr_*.go`、`host_isolation_handlers.go`、`agent_websocket_revocation.go`、`postgres_restore_journal.go` 等已经存在的职责模块必须先复用和核对，不得再建同义模块。
+4. 所有拆分优先保持在 `internal/app` 同一 Go package 内，先按职责移动函数，不因文件过大就创建新 package 或引入接口层。
+5. 先纯移动、后算法收敛；不得在移动函数的同一批次顺便改变 SQL、HTTP合同、WebSocket协议、状态机或配置生成结果。
+
+---
+
+## 1. 总体目标结构与调用方向
+
+### 1.1 目标文件布局
+
+```text
+server/internal/app/
+  store.go                         # Store类型、构造、迁移和公共门面
+  store_settings.go                # 设置读写、凭据读取
+  store_dashboard.go               # Dashboard聚合快照和统计
+  store_users.go                   # 用户/管理员/密码
+  store_instances.go               # Instance与机器代理模式
+  store_proxies.go                 # Proxy CRUD、代理删除事务
+  store_agents.go                  # Agent身份、凭据、策略复核
+  store_agent_commands.go          # 命令队列与ACK
+  store_agent_host_isolation.go    # Host Isolation期望状态/重试/审计
+  store_node_config.go             # NodeConfig读写、审批、批量乐观更新
+  store_agent_apply.go             # Apply V2薄门面，实际逻辑仍在postgres包
+  store_restore_security.go        # 恢复后的安全状态失效事务
+
+  handlers.go                      # HTTP公共响应/解码工具及少量公共适配
+  handlers_auth.go                 # 登录、当前用户、密码、Browser ticket
+  handlers_settings.go             # 系统设置读写
+  handlers_instances.go            # 实例与机器代理模式
+  handlers_proxies.go              # 代理CRUD、批量绑定/删除
+  handlers_proxy_import.go         # 代理导入解析、去重、导入HTTP入口
+  handlers_overview.go             # 总览、远程Agent统计、日志
+  handlers_agents.go               # Agent注册、查询、备注、Token、删除
+  handlers_agent_runtime.go        # Agent配置、Mihomo更新信息/命令、心跳、命令ACK
+  handlers_node_config.go          # 节点配置获取/保存/重试同步
+
+  browser_websocket.go             # Browser WS ticket/session/连接生命周期
+  browser_rpc.go                   # Browser RPC job、队列、worker、超时/并发槽
+  browser_events.go                # Browser事件队列、发布、单写者
+  agent_websocket.go               # Agent WS握手、会话注册/替换、read-dispatch主循环
+  agent_websocket_protocol.go      # Agent消息解码、字段/状态校验、诊断脱敏、通用写入
+  agent_websocket_apply.go         # Apply YAML构建、snapshot、配置发送、ACK/Activation
+  agent_websocket_commands.go      # per-Agent命令锁、命令发送和ACK
+  agent_websocket_revocation.go    # 复用现有撤权协议模块，不重复创建
+
+  configgen.go                     # 配置生成公共入口和薄编排
+  configgen_candidate.go            # Agent/模板/运行能力候选构建
+  configgen_sync.go                 # 授权设备候选复核和pending标记
+  configgen_proxy_yaml.go           # 代理清单投影、Mihomo代理/rule/proxy-group生成
+  configgen_merge.go                # operator YAML与托管代理段合并、悬空引用清理
+  configgen_validation.go           # YAML结构、唯一键、数据库代理清单校验
+  configgen_persist.go              # 若确有持久化编排再建立；纯目录fsync helper可独立归入持久化文件
+```
+
+上述是目标候选文件，不要求一次创建全部文件。若某个文件职责不足以形成清晰边界，应合并相邻职责，不为凑文件数而拆分。所有新文件继续使用 `package app`。
+
+### 1.2 允许的依赖方向
+
+```text
+HTTP Router / Middleware
+        |
+        v
+HTTP Handler (request/response适配、鉴权后的参数验证)
+        |
+        +------> App orchestration / policy coordination
+        |                    |
+        |                    +------> Config candidate/build/merge
+        |                    |
+        |                    +------> Store facade
+        |                                  |
+        |                                  +--> postgresDB adapter
+        |                                  +--> domain/repository
+        |                                  +--> postgres AgentApplyRepository
+        |
+        +------> Browser WS / Agent WS transport
+                              |
+                              +--> protocol validation
+                              +--> command / Apply orchestration
+                              +--> Store facade
+```
+
+- Handler 不得反向依赖具体 SQL 实现。
+- WebSocket transport 负责会话和协议，不得自行成为 Apply 状态机或授权数据的持久化所有者。
+- Config generator 的纯 YAML 函数不得依赖 HTTP handler、WebSocket 或 Store 具体实现。
+- Store facade 不得依赖 handler/transport。
+- 同 package 文件间允许调用，但业务依赖方向仍须按上述规则；不得通过新增全局变量或包级可变状态隐藏依赖。
+
+---
+
+## 2. Store 专项拆分方案（P0）
+
+审计基线和代理绑定重复实现的详细结论同时见综合台账批次 102、103；本节将其固化为四文件统一实施基准。
+
+### 2.1 函数归属映射
+
+| 当前行段/函数簇 | 目标文件 | 处理要求 |
+|---|---|---|
+| 20–87：`Store`、类型别名、`TemplateProfiles`、`OpenStore`、产品身份校验、迁移、初始化 | `store.go` | 保留构造与门面；不要移入 App 的 `store_lifecycle.go` |
+| 89–148、216–279、556–606、2107–2129：设置、Agent settings、credential、设置创建/更新、Context查询 | `store_settings.go` | 先移动；普通/Context查询重复在单独批次统一 |
+| 149–215：`DashboardOverviewSnapshot`、`GetDashboardOverviewSnapshotContext` | `store_dashboard.go` | 聚合快照字段与SQL一次性移动，不改统计语义 |
+| 734–797：用户计数、管理员初始化、用户查询、密码更新 | `store_users.go` | 保持唯一管理员、启用状态、密码比较更新行为 |
+| 798–893：Instance CRUD、机器代理模式 | `store_instances.go` | 保留机器模式默认值和兼容语义 |
+| 894–1172：Proxy CRUD、单/批量删除、撤权事务 | `store_proxies.go` | 事务和锁顺序不可拆；绑定内部算法暂不在此阶段重写 |
+| 1173–1318：设置删除、Agent credential删除、identity撤销、绑定/授权/运行时清理 | `store_agents.go` 或 `store_agent_revocation.go` | 同一删除事务完整移动；优先评估现有撤权模块 |
+| 281–455、470–498、607–732：命令入队、Host Isolation状态/重试/审计、ACK | `store_agent_commands.go`、`store_agent_host_isolation.go` | 分开移动；ACK跨表原子性不变 |
+| 499–554：`InvalidateRestoredSecurityState` | `store_restore_security.go` | 单独标记恢复调用链，不混入普通设置写入 |
+| 1319–1553：NodeConfig读取、审批保存、乐观更新、批量保存 | `store_node_config.go` | YAML、审批、Apply失效必须保持原事务 |
+| 1554–1667：Agent identity与Apply V2方法 | `store_agents.go`、`store_agent_apply.go` | Apply方法只能是postgres Repository薄委托 |
+| 1668–1815：策略复核、策略状态事务、`invalidatePendingAgentApplyTx` | `store_agents.go` / `store_node_config.go` | helper归属按真实调用者确定；事务内调用不改变 |
+| 1816–2100：绑定规范化、`replaceProxyAgentBindingsTx`、带绑定创建/更新代理 | 先留在现有绑定边界，后续收敛 | 与 `proxy_agent_bindings.go` 做行为矩阵后才提取共享事务原语 |
+| 2107–2199：Context查询 | 对应领域文件 | 不保留重复SQL实现 |
+
+### 2.2 必须优先处理的重复实现
+
+目前 `store.go` 中单代理 `replaceProxyAgentBindingsTx` 与现有 `proxy_agent_bindings.go` 的批量授权替换有重叠的业务算法。
+
+**不得**在纯移动批次中删除其中任何一个，也不得将批量替换改为逐条独立提交。
+
+先建立并通过以下行为矩阵：
+
+- 单代理授权新增、撤销、无变化。
+- 多代理批量新增、撤销、混合变更、全部无变化。
+- 未注册 Agent、缺失专属凭据、Agent 删除并发。
+- Proxy 删除与绑定替换并发。
+- Apply snapshot 与授权撤权并发。
+- 撤权 outbox 的每 Agent 聚合代理 ID 完整性。
+- no-op 不推进 authorization revision、不使 pending Apply 失效。
+
+通过 PostgreSQL 真实并发测试后，才提取共享的事务内部原语；单代理、批量入口继续保留各自输入校验和事务语义。
+
+### 2.3 Store 事务、锁和状态不变量
+
+- Agent命令入队：凭据、稳定身份、pending command唯一性检查和命令写入保持同事务。
+- Host Isolation：desired state、generation/digest、命令、审计写入保持同事务；retry不得拆成多次提交。
+- Command ACK：pending command ID、旧/重复ACK判定、配置/Host Isolation回执和结果状态保持原子提交。
+- Proxy删除/授权：维持既有顺序 Proxy rows → Agent credentials → stable Agent identities → binding rows → revision/outbox；不反向取锁。
+- Agent删除：凭据撤销、稳定identity、授权快照、revision/epoch/outbox、active binding、Apply失效和运行时设置清理保持同事务。
+- NodeConfig：配置内容、审批标记、Apply失效和模板来源更新保持既有事务边界；批量乐观更新保持全有或全无。
+- `invalidatePendingAgentApplyTx` 继续在调用者事务中执行，不独立提交。
+- Apply V2的generation/request fence、ACK、Activation、failed receipt和lifecycle watermark只由 `internal/persistence/postgres/agent_apply.go` 管理。
+- SQL继续通过 `postgresDB`/`postgresTx` 参数重绑定适配器执行，不绕开 `bindPostgres`。
+
+### 2.4 Context API收敛（独立批次）
+
+已存在普通方法和Context方法并行SQL的包括：
+
+- `GetSetting` / `GetSettingContext`
+- `GetAgentSettings` / `GetAgentSettingsContext`
+- `ListNodeConfigYAML` / `ListNodeConfigYAMLContext`
+- `ListProxies` / `ListProxiesContext`
+- `ListRegisteredAgentMachineCodes` / `ListRegisteredAgentMachineCodesContext`
+- `GetNodeConfig` / `GetNodeConfigContext`
+
+目标是普通入口委托Context实现，确保SQL只有一个来源。但必须保留空值、排序、错误包装和返回结构。
+
+缺少Context入口的写操作需逐个检查调用者；不得批量把 `context.Background()` 替换成HTTP request context，因为这会改变取消语义。先增加Context入口，再逐个迁移调用者，旧方法保留兼容委托。
+
+---
+
+## 3. HTTP Handlers 专项拆分方案（P0）
+
+### 3.1 当前函数簇与目标文件
+
+| 当前行段/函数 | 目标文件 | 责任边界 |
+|---|---|---|
+| 34–58：`writeJSON`、`writeErr`、`decodeLimited`、`decode`、`decodeErrorStatus`及请求体限制常量 | `handlers.go` 或现有 `httpapi`公共包 | 只保留真正跨handler共用的HTTP适配工具；不要重复造JSON/解码工具 |
+| 59–85：`handleCreateBrowserEventsTicket` | `handlers_auth.go` | Browser ticket创建与认证会话边界；ticket实际消费仍在Browser WS生命周期 |
+| 86–194：登录、当前用户、密码验证/修改、密码规则 | `handlers_auth.go` | 登录限速、bcrypt时序保护、auth version/session撤销不变 |
+| 195–301：内部设置过滤、设置查询/更新 | `handlers_settings.go` | policyMutation锁、设置验证、复核门禁和候选同步顺序不变 |
+| 302–413：Instance CRUD、机器代理模式 | `handlers_instances.go` | 参数校验和路由/模式语义不变 |
+| 414–717：Proxy list/create/update/delete/bulk bind/bulk delete、ID校验 | `handlers_proxies.go` | policyMutation锁、授权校验、门禁、Store事务、候选同步顺序不变 |
+| 423–437：代理导入解析/类型规范化/指纹/去重适配 | `handlers_proxy_import.go` 或现有proxyimport包 | 纯解析能力已委托 `proxyimport`；仅保留必要兼容包装 |
+| 718–787：Overview统计、日志、远程Agent状态统计、release asset类型 | `handlers_overview.go` | Dashboard API字段合同与前端保持一致 |
+| 788–867：`handleImportProxies` | `handlers_proxy_import.go` | 导入请求体限制、去重、批量创建、策略门禁及部分成功响应不变 |
+| 868–954：注册输入验证、常量时间secret比较、`handleAgentRegister` | `handlers_agents.go` | 注册限速、token分配/撤销互斥、完成注册后发布状态不变 |
+| 955–1067：`handleAgentConfig`、machine code请求解析 | `handlers_agent_runtime.go` | Agent配置下发、JWT身份、Context校验及ETag不变 |
+| 1068–1307：Mihomo更新信息、更新命令、Agent command/ACK | `handlers_agent_runtime.go` | 命令授权、pending状态、ACK幂等和事件发布不变 |
+| 1308–1387：`handleAgentHeartbeat` | `handlers_agent_runtime.go` | telemetry校验、持久化节流、连接代次和事件合同不变 |
+| 1388–1465：`handleDeleteAgent` | `handlers_agents.go` | Token/registration/WS撤销、Store撤权、事件发布顺序不变 |
+| 1466–1698：Agent配置辅助筛选、`AgentInfo`、Agent列表、备注、Token生成 | `handlers_agents.go` | AgentInfo JSON字段、排序、状态来源、专属Token语义不变 |
+| 1699–1859：NodeConfig读取、保存、重试同步、ETag匹配 | `handlers_node_config.go` | 409/ETag、候选摘要、审批、Apply门禁、错误码与响应体合同不变 |
+
+### 3.2 Handler层职责边界
+
+Handler只负责：
+- HTTP method/path参数和请求体解析。
+- 用户/Agent身份与授权适配（认证主体仍由现有middleware/auth负责）。
+- 请求字段格式、范围和业务输入校验。
+- 调用App编排/Store接口。
+- 将既有错误映射为既有HTTP状态码、JSON字段和中文错误信息。
+
+Handler不负责：
+- 直接拼SQL或访问 `a.store.db`。
+- 自己实现跨表事务。
+- 复制Apply V2状态机。
+- 复制配置生成/合并算法。
+- 自行管理WebSocket连接、事件队列或后台goroutine。
+
+### 3.3 已发现的边界问题
+
+- `validateExistingProxyIDsContext`（当前约571行起）直接访问 `a.store.db.QueryContext`，绕过Store门面。后续应移入Store的批量代理ID校验方法，Handler只调用门面。需要保留1–500数量限制、重复/非正ID拒绝、缺失ID的 `sql.ErrNoRows` 映射和错误包装。
+- Settings、Proxy、MachineProxyMode等修改入口使用 `policyMutationMu`。移动文件不得更换锁实例、缩短临界区或漏掉解锁。
+- 代理变更目前存在“先建立Agent策略复核门禁，再修改共享输入，再重新同步候选”的fail-closed流程。不能将门禁挪到写入之后，也不能因为拆分将多个步骤误认为一个可回滚事务；当前跨步骤失败语义必须保持。
+- 注册和删除Agent必须保留与token分配/撤销的互斥关系。
+- NodeConfig保存必须保留候选摘要/ETag/409冲突语义，冲突时不得改变YAML、审批门禁或Apply状态。
+- Browser ticket创建与Browser WS ticket消费不能拆散其签发、过期和一次性消费合同。
+
+### 3.4 既有独立Handler文件，不得重复拆分
+
+继续复用：
+- `host_isolation_handlers.go`
+- `source_cidr_handlers.go`
+- `source_cidr_routing_handlers.go`
+- `source_cidr_pool_handlers.go`
+- `template_profiles.go`
+- `template_profile_apply.go`
+- 其他已经独立的专门业务Handler。
+
+Router注册、middleware顺序、认证边界、Store access gate、恢复fail-closed gate不属于本次handler文件移动范围；只有在移动后编译/路由测试要求时才更新引用，不得重新设计路由。
+
+---
+
+## 4. Agent 与 Browser WebSocket 专项拆分方案（P0）
+
+### 4.1 首要原则：这是两个协议生命周期，不是一个WebSocket模块
+
+当前 `agent_websocket.go` 同时承载Browser管理端WebSocket和Agent控制通道。必须先按协议和生命周期分离，再拆各自的职责文件。不能只按行数切段。
+
+### 4.2 Browser WebSocket目标拆分
+
+| 当前行段/函数簇 | 目标文件 | 职责 |
+|---|---|---|
+| 45–198：ticket、RPC job、client结构、ping、连接槽、upgrader、session revoke | `browser_websocket.go` | ticket/session/连接资源生命周期；复用现有认证状态 |
+| 200–628：`handleBrowserEventsWebSocket` | `browser_websocket.go` | 握手、ticket消费、origin检查、连接登记、关闭清理；保留主循环与连接生命周期完整 |
+| 629–905：JSON写入、HTTP handler执行、RPC job创建/入队、worker、RPC context | `browser_rpc.go` | RPC并发槽、读写分类、请求超时、取消、队列背压、HTTP handler dispatch |
+| 906–974：事件入队、事件writer、发布 | `browser_events.go` | 事件缓冲、单写者、队列溢出关闭并要求客户端重连拉取权威快照 |
+| `revokeBrowserEventSessions*` | `browser_websocket.go` | session revoke保留在连接生命周期模块；密码修改的except连接语义不变 |
+
+Browser WS不变量：
+- 连接ticket校验和一次性消费行为不变；Origin必须仍与Host匹配且仅允许HTTP/HTTPS。
+- 每连接RPC队列与事件队列的容量、全局read/write/connection slot限制不变。
+- RPC read-only/write分类、每任务deadline、request_id关联和cancel传播不变。
+- 写RPC与读RPC的全局并发限制不可合并为一个无差别池。
+- 事件队列溢出时必须关闭连接并让客户端重新获取权威快照；不得静默丢事件后继续运行。
+- 连接关闭必须取消排队和执行中RPC，等待后台worker/ping/writer退出；不能send-on-closed、重复释放slot或泄漏goroutine。
+- Browser WS的Store lease必须继续按ticket握手和每个RPC分别获取；不得把整个升级连接一直持有Store read lock，否则PostgreSQL restore可能等待无限期。
+
+### 4.3 Agent WebSocket目标拆分
+
+| 当前行段/函数簇 | 目标文件 | 职责 |
+|---|---|---|
+| 975–1016：连接关闭、`agentWSConnection`、ping loop | `agent_websocket.go` | Agent session资源和连接代次生命周期 |
+| 1017–1159：消息别名/JSON解码、duplicate成员拒绝、状态/telemetry校验、命令ID、脱敏、安全错误、通用写入 | `agent_websocket_protocol.go` | 纯协议解析、字段校验和诊断净化；不持有会话状态 |
+| 1162–1609：`handleAgentWebSocket` | `agent_websocket.go` | 认证升级、pending session登记、restore gate复查、per-Agent锁、会话替换、read loop和dispatch；先保持整体函数，只有形成清晰生命周期helper后才进一步拆 |
+| 1610–1741：Apply YAML、snapshot创建、generation验证 | `agent_websocket_apply.go` | Apply orchestration调用；持久化仍交Store/Apply Repository |
+| 1742–1875：配置发送和发送前验证/锁定 | `agent_websocket_apply.go` | 配置帧协议、request/generation fence、策略变更并发保护 |
+| 1876–1922：Apply ACK、Activation ACK | `agent_websocket_apply.go` | ACK/Activation适配；不实现数据库状态机 |
+| 1923–2020：per-Agent command lock、命令发送/ACK | `agent_websocket_commands.go` | 同一Agent命令串行、不同Agent并行、ACK匹配 |
+
+### 4.4 现有撤权模块复用
+
+`agent_websocket_revocation.go` 已经承载：
+- 撤权消息类型判定。
+- 撤权通知发送。
+- 撤权清理ACK。
+- 撤权确认ACK。
+
+它必须继续独立存在。新建 `agent_websocket_revocation_*.go` 同义实现属于重复拆分，禁止。
+
+### 4.5 App状态和锁的唯一所有权
+
+以下字段均定义在 `router.go` 的 `App` 上。拆文件不意味着重新创建锁；锁仍只有一个实例，不能改成每模块各持一把同义锁。
+
+| App字段 | 保护的状态/职责 | 拆分约束 |
+|---|---|---|
+| `agentWSMu` | Agent活动/待处理连接、telemetry序列和关联状态 | 连接表与pending表唯一owner；锁内不得执行可能阻塞的网络关闭或数据库IO |
+| `agentWSCommandMu`、`agentWSCommandLocks` | 每Agent命令锁表 | 只允许一个per-Agent锁注册表；保持command lock → agentWSMu的既有顺序 |
+| `browserWSSessionMu` | Browser session撤销/认证生命周期协调 | 与 `browserWSMu` 的获取顺序保持不变 |
+| `browserWSMu`、`browserWSClients` | Browser WS client集合 | 集合的唯一owner；快照后再执行网络关闭 |
+| `browserTicketMu`、`browserTickets` | Browser ticket状态 | 保持ticket清理、过期和消费互斥 |
+| `policyMutationMu` | 共享策略输入修改与Apply snapshot的互斥 | Handler移动后仍使用同一个锁；不得在模块内创建新锁 |
+| `configPublishMu` | 配置发布并发协调 | 继续由现有App持有；明确所有调用者和获取顺序，不在configgen中复制 |
+| `storeAccessMu`、`storeRestoreInProgress`、`storeRestoreFailed` | Store访问租约与restore切换fail-closed | 继续由store lifecycle/restore协调逻辑唯一管理；WS拆分不得绕过 |
+| `webSocketsClosing` | 关闭期间阻止升级连接逃逸 | Browser/Agent连接登记均须保留检查 |
+| `restoreRequestMu` | restore请求串行化 | 不迁移到WS模块 |
+
+Agent WS关键生命周期顺序：
+1. 从请求认证机器码。
+2. Upgrade成功。
+3. 立即登记pending session，使shutdown/restore/revocation能取消等待中的连接。
+4. 检查restore/shutdown gate。
+5. 获取per-Agent command lock。
+6. 在锁保护下重新验证credential，避免JWT验证与Upgrade之间发生撤权竞态。
+7. 按既有顺序更新活动连接代次；旧连接先取消，再在全局锁外关闭。
+8. 释放command lock后开始read loop和ping后台任务。
+9. 退出时cancel session、关闭socket、等待session后台任务、再清理pending/active表。
+10. 每帧写状态前验证当前连接generation，旧连接不得覆盖新连接状态。
+
+必须保持：
+- 单连接唯一session generation；断线后generation watermark不回退，避免ABA。
+- 每Agent命令顺序；不能让不同Agent共用一把全局慢锁。
+- Ping只用WriteControl；数据帧写入仍遵守当前连接写入约束和deadline。
+- 关闭socket必须打断阻塞读写；后台goroutine WaitGroup Add/Wait时序合法。
+- 认证复验、restore gate、revocation和connection replacement的竞态保护不变。
+- telemetry先校验再持久化；脱敏必须在日志、数据库状态和Browser event可见之前执行。
+- Apply generation/request/policy fence和ACK/Activation流程不改变。
+
+---
+
+## 5. ConfigGen 专项拆分方案（P0）
+
+### 5.1 当前职责簇与目标文件
+
+| 当前行段/函数簇 | 目标文件 | 责任边界 |
+|---|---|---|
+| 21–94：`baseTemplate`、`proxyOut`、YAML唯一键校验、Agent proxy config规范化、indent | `configgen_validation.go` 或 `configgen_proxy_yaml.go` | 纯函数先拆；模板常量保留在生成模块或独立模板文件 |
+| 95–184：`BuildConfigForMachine*` | `configgen.go` | 对外公共入口和薄编排；不再承载大段YAML拼装 |
+| 185–223：Mihomo secret读取/创建、authorized configs pending入口 | secret归 `configgen.go`薄编排或 `store_settings.go`调用；pending归 `configgen_sync.go` | secret是持久化协调，不是纯YAML；不得在纯生成函数内隐式创建凭据 |
+| 224–439：授权节点候选同步、节点候选构建、模板候选、runtime capability candidate | `configgen_sync.go`、`configgen_candidate.go` | 区分纯candidate build与需要写入review gate的同步编排 |
+| 440–475：routing mode normalization、controller host解析 | `configgen_proxy_yaml.go` | 纯输入规范化函数；保留旧mode映射 |
+| 476–751：代理投影、代理校验、proxy/group/rule/DNS生成 | `configgen_proxy_yaml.go` | 纯函数优先；只接受已经授权的代理清单和设备策略输入 |
+| 752–999：managed rules/groups合并、dangling references清理 | `configgen_merge.go` | 纯YAML section merge算法，不访问Store/App |
+| 1000–1104：完整节点YAML合并编排 | `configgen_merge.go` | 保留secret/mode/proxies/rules/groups的权威优先级及fail-closed替换 |
+| 1105–1131：数据库代理清单约束校验 | `configgen_validation.go` | 禁止YAML自带proxy-providers和越权动态成员 |
+| 1132–1142：`syncConfigDirectory` | `configgen_persist.go` 或现有配置持久化模块 | 只保留真实存在的目录fsync用途；不得虚构配置文件保存层 |
+
+### 5.2 目标生成流水线
+
+```text
+BuildConfigForMachineContext
+        |
+        v
+读取授权代理清单 / Agent来源CIDR / Settings / routing mode
+        |
+        v
+获取或读取设备专属Mihomo Secret
+        |
+        v
+纯代理投影与输入校验
+        |
+        v
+生成 proxies / proxy-groups / rules / managed DNS
+        |
+        v
+normalizeAgentProxyConfig
+        |
+        v
+(如有operator或template base YAML)
+validate unique YAML keys + database inventory
+        |
+        v
+merge managed secret/mode/proxies/groups/rules
+        |
+        v
+prune dangling proxy/group/rule references
+        |
+        v
+重新应用Master DNS与fail-closed约束
+        |
+        v
+最终YAML结构校验并返回候选
+```
+
+候选生成与持久化审批必须分离：
+- Build/candidate函数不应保存NodeConfig、不应自动批准、不应自动Apply。
+- `syncAuthorizedNodeConfigsContext` 是有状态编排：先设置pending review fail-closed gate，再按稳定排序生成候选，最后更新review状态。
+- 模板候选必须验证运行能力快照、platform scope和已存在的设备专属Secret；候选预览不得偷偷创建新设备凭据。
+- 模板Profile apply/rollback已经有 `template_profile_apply.go`，不得复制模板版本事务或回滚算法到configgen。
+- Apply snapshot创建和发送仍由现有Apply链路负责。
+
+### 5.3 生成结果必须严格保持的规则
+
+- 代理出口只能来自Master数据库授权清单；不能从用户YAML的proxy-provider引入额外出口。
+- Agent只使用显式 `proxy_agent_bindings` 授权关系；legacy `proxies.machine_code` 不得成为隐式授权来源。
+- 代理记录只定义出口；机器路由模式以 `machine_proxy_settings` 为唯一来源。
+- 代理名校验、重复名称、保留策略名、逗号/控制字符、协议类型、地址和端口验证不变。
+- 代理YAML不得使用隐藏策略覆盖的YAML merge alias；重复mapping key必须拒绝。
+- PROXY group成员必须来自生成的授权代理或合法自定义group；无可用代理时不生成空PROXY group。
+- 删除代理后必须清除悬空引用；空静态group和无效策略目标必须保持REJECT/fail-closed，不得回退DIRECT。
+- generated secret、mode、proxies、managed groups/rules优先级不变；自定义规则顺序和最终唯一MATCH规则不变。
+- 当前控制器域名 `v2net.cc` 规则约束保持：域名族仅保留一条 `DOMAIN-SUFFIX,v2net.cc,DIRECT`；不得再生成冗余的 `DOMAIN,bind.v2net.cc,DIRECT`。
+- fake-ip-filter中v2net域名族按既有约束只保留 `+.v2net.cc`。
+- Mihomo DNS仍由 `internal/mihomo/dns` 相关实现负责；configgen调用该模块，不复制DNS provider解析、Bootstrap和普通加密上游逻辑。
+- Source CIDR路由仍由现有 `source_cidr_routing.go` 等模块提供设备级数据；configgen只消费经过授权和校验的结果。
+- 整段来源CIDR、地址池分配、保留地址规则不在configgen中另写一套实现。
+- Mihomo配置输出必须保持Linux与RouterOS共用的兼容YAML约束。
+
+### 5.4 internal/mihomo边界评估
+
+可以考虑把纯YAML/纯Mihomo领域规则放入现有 `internal/mihomo`，但必须满足：
+- 不反向依赖 `internal/app`。
+- 不直接访问Store/数据库/App状态。
+- 输入输出类型尽可能独立于app领域对象。
+- 不复制现有DNS、runtime capability或proxy validation算法。
+- 只有当逻辑确属可复用Mihomo领域规则时才迁移；否则先在app package内拆文件。
+- 跨包迁移需单独列出导出API和调用方，不与第一轮纯移动混在一起。
+
+---
+
+## 6. 四大文件的统一依赖/状态所有权矩阵
+
+| 领域状态/能力 | 唯一所有者 | 其他模块允许的行为 |
+|---|---|---|
+| 用户/Agent凭据与业务数据 | Store/PostgreSQL Repository | Handler/WS读取和调用Store，不直接SQL |
+| Apply V2 generation、ACK、Activation、receipt | `internal/persistence/postgres/agent_apply.go` | Store薄门面、WS协议适配和编排 |
+| Agent活动/待处理WS session | `App.agentWSMu`及连接表 | Agent WS生命周期模块维护 |
+| per-Agent command serialization | `App.agentWSCommandMu`及锁表 | 命令/WS模块使用同一把锁注册表 |
+| Browser ticket/session/client集合 | App Browser ticket/session字段 | Browser WS模块维护 |
+| Browser RPC任务/事件队列 | 每个 `browserEventClient` | RPC worker / event writer消费，不复制队列 |
+| policy input mutation fence | `App.policyMutationMu` | Handler和Apply orchestration共享 |
+| config publish coordination | `App.configPublishMu` | 发布调用方共享，不在configgen另建锁 |
+| Store restore lease/gate | `store_lifecycle.go` + App restore字段 | Handler/WS遵守门禁，不自行切换Store |
+| Agent策略候选YAML | ConfigGen纯构建流水线 | Handler/WS调用并传递候选，不自行拼YAML |
+| NodeConfig审批/保存状态 | Store NodeConfig事务 | Handler负责HTTP合同，ConfigGen负责候选 |
+| Agent撤权协议与outbox | 现有撤权Store/WS模块 | 复用现有实现，不另建同义状态 |
+
+---
+
+## 7. 统一实施顺序（后续以此台账推进）
+
+### 阶段 0：实施前冻结与映射
+- 每次开始前重新确认 `dev` HEAD和四个文件blob；若已变化，先将新增差异归类，不覆盖新提交。
+- 记录每个函数的原始签名、调用者、目标文件和已有测试。
+- 为App锁建立完整获取/释放顺序图；对WS建立连接状态转换和goroutine所有权图。
+- 为Store事务建立函数 → SQL表 → 锁 → commit/rollback矩阵。
+- 为ConfigGen建立纯函数调用图和生成结果golden样本。
+- 本阶段不改生产逻辑。
+
+### 阶段 1：Store低风险纯移动
+- 先移动users、instances、dashboard、settings纯查询/写入函数。
+- 保持签名、SQL、错误、参数、Context和返回值不变。
+- 不处理代理绑定算法去重，不改变Context语义。
+
+### 阶段 2：Handlers纯移动
+- 按auth/settings/instances/proxies/import/overview/agents/runtime/node_config移动。
+- 仅修正包内引用或重复helper，不更改Router路径、中间件、JSON字段、状态码、ETag、错误消息。
+- 将Handler直连 `a.store.db` 的ID校验收敛到Store门面，作为有单独测试的边界修复，不夹带SQL行为变化。
+
+### 阶段 3：NodeConfig/Agent/命令/Host Isolation Store移动
+- 先按完整事务整体移动。
+- 保持credential、identity、binding和Apply锁顺序。
+- 运行ACK、撤权、Host Isolation、NodeConfig和Apply专项测试。
+
+### 阶段 4：Browser WebSocket拆分
+- 先拆RPC队列/worker和事件队列/writer，再拆连接生命周期。
+- 连接关闭、取消、WaitGroup和slot释放顺序必须通过并发、断线和soak测试。
+
+### 阶段 5：Agent WebSocket拆分
+- 先协议纯函数，再Apply和commands，最后评估主handler内部生命周期helper。
+- 保持generation fence、per-Agent锁、credential复验、restore gate、单连接写入和ACK语义。
+- 现有revocation模块只复用。
+
+### 阶段 6：ConfigGen纯函数拆分
+- 先拆YAML validation、proxy YAML build、managed merge。
+- 再拆candidate builder和sync orchestration。
+- 最后评估internal/mihomo跨包迁移；若无明显收益，不做跨包迁移。
+- 用golden测试证明生成结果无意外差异。
+
+### 阶段 7：重复算法与Context API专项收敛
+- 代理绑定单/批量共享事务内部原语。
+- Store普通/Context SQL统一。
+- Handler直连Store DB全面清理。
+- 这些是行为变更风险高于纯移动的独立批次，必须单独提交测试证据，但仍在既有PR #691范围内完成，不拆新PR。
+
+---
+
+## 8. 测试与验收矩阵
+
+### 8.1 通用门槛
+- `gofmt`检查。
+- `go test ./...`。
+- `go vet ./...`。
+- Go race检测。
+- 变更包的定向测试。
+- 真实PostgreSQL集成测试；不能用SQLite替代行锁/死锁/事务隔离验证。
+- 所有因环境变量缺失而Skip的PostgreSQL测试必须单列，不能写成通过。
+- 每次阶段性提交必须记录SHA、测试命令、通过/失败/Skip及日志证据。
+
+### 8.2 Store
+- `store_test.go`
+- `store_agent_ack_regression_test.go`
+- `store_lifecycle_test.go`
+- `proxy_agent_bindings_test.go`
+- `proxy_agent_bindings_postgres_test.go`
+- `agent_apply_transaction_test.go`
+- `agent_apply_revocation_race_postgres_test.go`
+- `agent_apply_ack_revocation_lock_order_postgres_test.go`
+- `agent_activation_revocation_lock_order_postgres_test.go`
+- Host Isolation audit/command atomic tests
+- NodeConfig批量回滚、stale snapshot、racing insert、审批和Apply失效测试
+
+### 8.3 Handlers
+- `handlers_test.go`
+- `router_test.go`
+- `agent_auth_regression_test.go`
+- `agent_registration_regression_test.go`
+- `agent_registration_e2e_test.go`
+- `http_agent_command_ack_regression_test.go`
+- `host_isolation_handlers_test.go)
+- `source_cidr_*` handler tests
+- `template_profiles_test.go`及template apply/rollback tests
+- 覆盖认证、CSRF/Origin、请求体限制、状态码、错误消息、JSON字段、ETag/If-None-Match、409冲突。
+
+### 8.4 WebSocket
+- `agent_websocket_test.go`
+- `agent_websocket_concurrency_test.go`
+- `agent_websocket_disconnect_test.go`
+- `agent_websocket_lock_context_test.go`
+- `agent_websocket_ping_test.go`
+- `agent_websocket_restart_integration_test.go`
+- `agent_websocket_soak_test.go`
+- `agent_apply_websocket_test.go`
+- `browser_websocket_async_test.go)
+- `agent_websocket_revocation_test.go`
+- `agent_websocket_revocation_reconnect_postgres_test.go)
+- 覆盖慢客户端、队列满、RPC deadline/cancel、断线重连、旧session覆盖、新旧ACK竞态、shutdown/restore期间升级、WaitGroup泄漏和goroutine泄漏。
+
+### 8.5 ConfigGen
+- `configgen_test.go`
+- `mihomo_dns_integration_test.go)
+- 现有Source CIDR routing、proxy binding、template candidate/apply tests
+- 对关键配置建立golden样本：空代理、单代理、多代理、不同routing mode、来源CIDR、模板YAML、无PROXY group、悬空引用、重复YAML key、proxy-provider注入、DNS覆盖。
+- 比较生成结果的语义结构；对稳定序列化输出再比较字节级差异。
+- 保留最终唯一MATCH、fail-closed REJECT、managed DNS、设备专属secret和授权代理清单。
+
+### 8.6 最终CI
+- 在包含所有源码、测试和本台账更新的最终HEAD上运行PR #691完整workflow。
+- 每项CI必须提供可点击GitHub Actions链接；没有运行链接时明确说明未运行，不得写通过。
+- PR继续Draft/Open，除非用户明确授权变更；不部署、不发布。
+
+---
+
+## 9. 完成定义（Definition of Done）
+
+四个文件拆分只有同时满足以下条件才算完成：
+
+1. 每个原函数都有旧文件/旧签名 → 新文件/新签名映射，无遗漏、无重复实现。
+2. 依赖方向清晰，没有新增循环依赖、隐藏全局状态或重复锁。
+3. 每一份可变状态只有一个明确owner。
+4. Store事务范围、SQL顺序、锁顺序、回滚语义未改变；若有必要改变，必须作为单独设计变更说明并有专项测试。
+5. HTTP API、WebSocket协议、错误码、JSON字段、ETag、认证和fail-closed合同无意外变化。
+6. ConfigGen关键golden输出和策略不变量通过。
+7. 全量测试、Race、Vet和所需PostgreSQL集成测试完成；Skip明确列出。
+8. 最终PR workflow全部结果有链接。
+9. 台账记录每个阶段的提交SHA、改动文件、函数迁移清单、测试命令与结果、剩余风险。
+10. 不以行数下降、文件数量增加或编译通过单独作为验收。
+
+---
+
+## 10. 当前执行状态
+
+| 项目 | 状态 |
+|---|---|
+| 四个源文件基线核对 | 已完成 |
+| Store专项函数/事务审计 | 已有综合批次102/103；纳入本台账 |
+| Handlers函数职责拆分规划 | 本台账已制定 |
+| Browser/Agent WebSocket生命周期与状态owner规划 | 本台账已制定 |
+| ConfigGen候选/纯生成/合并/校验边界规划 | 本台账已制定 |
+| 生产代码拆分 | 尚未开始 |
+| 本次新增生产行为 | 无 |
+| 本次CI | 未运行（仅新增审计文档） |
+
+### 后续台账维护规则
+
+- 后续优化必须先读取本文件，不重复从零审计四个源文件。
+- 每次实施前核对最新HEAD；台账中的行号仅是本次基线参考，后续以函数名和签名为准。
+- 每阶段完成后，在对应章节追加“实施记录”：提交SHA、函数迁移映射、实际调用方向、事务/锁验证、测试结果和未完成项。
+- 发现与本台账冲突的新事实时，先更新本台账并说明依据，再实施；不允许静默改变既定架构。
+- 已经移动并验证的函数不重复移动；已完成的测试不重复无差别执行，除非后续变更影响其覆盖范围。
