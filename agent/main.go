@@ -5,7 +5,6 @@ import (
 	"errors"
 	"compress/gzip"
 	"context"
-	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
