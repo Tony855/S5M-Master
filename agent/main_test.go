@@ -2415,11 +2415,14 @@ func TestSafeAgentRegistrationFailureDiagnostics(t *testing.T) {
 
 func readRegistrationPageSource(t *testing.T) []byte {
 	t.Helper()
-	page := readRegistrationPageSource(t)
-	for _, path := range []string{"assets/registration.css", "assets/registration.js"} {
-		asset, err := os.ReadFile(path)
+	page, err := os.ReadFile("index.html")
+	if err != nil {
+		t.Fatalf("read registration page: %v", err)
+	}
+	for _, assetPath := range []string{"assets/registration.css", "assets/registration.js"} {
+		asset, err := os.ReadFile(assetPath)
 		if err != nil {
-			t.Fatalf("read registration asset %s: %v", path, err)
+			t.Fatalf("read registration asset %s: %v", assetPath, err)
 		}
 		page = append(page, '\n')
 		page = append(page, asset...)
