@@ -1270,3 +1270,74 @@ prune dangling proxy/group/rule references
 - 在 Installer 静态合同修复之后，针对该代码提交及最新台帐 HEAD 查询 PR workflow runs / combined status，GitHub Actions 接口未返回新的运行记录或状态；因此没有可确认的修复后 CI 结果。
 - 修复前失败/取消的运行仍仅作诊断证据，不作为最终代码验证。待通过 PR #691 的新一次 synchronize/workflow run 完成 Server Go + PostgreSQL 17 + Race + vet、Installer、Browser Acceptance 和多架构构建后，才可结项。
 - 本批所有变更继续位于 `dev` / PR #691；未新建 PR、未合并、未部署、未发布镜像。
+
+
+### 6.66 Agent 遥测接口端到端链路审计（2026-12-29）
+
+#### 审计范围与调用链
+
+本批只审计现有遥测接口链路，不改变生产协议或业务行为；范围限定在当前仓库的 Agent、Server、Monitoring、Browser RPC 与管理后台：
+
+1. **Agent 采集：** `agent/telemetry.go` 每 500ms 轮询 Mihomo loopback API `127.0.0.1:8088/connections`，使用当前 Mihomo 配置中的 Bearer secret；HTTP client 超时 2 秒。以累计上传/下载计数器和单调采样间隔计算速率；采样失败保留最近成功的数值和采样时间，并设置诊断信息。
+2. **Agent 发布：** 同文件每 1 秒经当前已认证的 `GET /api/v1/agent/ws` 会话发送 `type=telemetry` 单向帧。Telemetry 与 heartbeat/config/command 共用一条 WebSocket，但写入经同连接写锁串行化；Telemetry 不等待逐帧 ACK。发布器拥有 poller 生命周期，退出时 cancel 并 join。
+3. **Server 接收：** `server/internal/app/agent_websocket_session.go` 在已认证会话的读循环中识别 telemetry；Server WebSocket 入站帧限制 16 KiB，先做重复 JSON member 检查、结构/数值验证和诊断脱敏。非法 Telemetry 仅记录并丢弃，不发未经请求的 error 帧。
+4. **身份与并发：** 每帧使用当前已注册的 session 指针作为会话代次边界，并通过 per-Agent command lock 与撤权/连接替换/heartbeat 状态写入串行化；不为每个高频 Telemetry frame 单独查凭据数据库。撤权时清理 per-Agent sequence、persist/log timestamp 缓存并关闭会话。
+5. **Server 持久化与事件：** 有效帧生成 Server receive timestamp 和 per-Agent event sequence；状态快照最多每 5 秒写回现有 `agent_status_<code>`，遥测接收日志最多每分钟一次；Browser event `agent.telemetry.updated` 则按有效帧发布，携带 `machine_code`、`event_seq`、`received_at_ms` 和状态字段。
+6. **查询投影：** `GET /api/v1/agents` 返回完整 Agent 状态快照；`GET /api/v1/monitor/overview` 经 `internal/monitoring.BuildRemoteNode` 投影仪表盘所需遥测字段。前端实际通过 Browser WebSocket RPC 读取这两个管理端快照。
+7. **管理后台实时更新：** `server/web/admin-realtime.js` 校验 Server receive timestamp 和 event sequence，按 450ms 限制渲染频率，并将同一归一化结果写入 Agent 设备列表与 Dashboard remote node；heartbeat 事件只更新连接/运行状态，不用缓存指标覆盖实时遥测。撤权、重连、快照并发和旧事件顺序均有对应状态处理。
+
+#### 已核实的数据与状态合同
+
+- 采样间隔 500ms、Telemetry 发布间隔 1 秒；前端渲染节流 450ms；Server 持久化节流 5 秒；日志节流 1 分钟。
+- Agent 本地采样 stale 阈值为 3 × 500ms；管理后台新鲜度窗口为 15 秒。Agent heartbeat 在线窗口为 90 秒，另允许 30 秒未来时钟偏差；两者是不同状态，不得互相替代。
+- 前端新鲜度只信任 Server 生成的 `telemetry_received_at_ms` / 事件 `received_at_ms`，不使用 Agent wall clock 的 `telemetry_sampled_at_ms` 作为在线/新鲜度依据；Agent stale 标志优先。遥测过期时当前连接数和速率归零，累计流量保留。
+- Telemetry 校验覆盖五项数值字段（速率、累计计数、连接数）的有限非负数及整数约束、诊断字符串长度、可选 stale 标志和采样时间戳；heartbeat 有独立必需字段和生命周期/撤权 fence 校验。
+- `agent.telemetry.updated` 不改变 heartbeat `last_seen`、不单独把 Agent 标记在线；heartbeat ACK 在 Browser event fan-out 前发送。Browser event 队列溢出会关闭慢客户端，要求重新获取权威快照，不静默丢弃后继续维持连接。
+- Dashboard 的 `healthy` 是 Agent 报告的 Mihomo API probe 结果，不等于代理线路或上游可达性；Telemetry stale 不会把仍然 heartbeat-online 的 Agent 错误标记为离线。
+
+#### 本批发现与风险分级
+
+**P1 — 遥测持久化与 WebSocket 控制消息共用同步读循环（架构性能风险，待专项整改方案）**
+
+- 当前 Server 在处理某一 Telemetry frame 时，读循环会持有该 Agent 的 per-Agent command lock，执行 `GetSettingsContext` + `UpdateSettingsContext` 的同步读改写；数据库操作有 10 秒 Context 上限。
+- 该锁不是全局锁，因此不会因单个 Agent 的遥测持久化直接串行阻塞其他 Agent；但同一 Agent 的后续 heartbeat、配置请求、命令请求和 ACK 必须等待当前持久化结束，Browser telemetry event 也在持久化尝试后才发布。
+- 数据库慢或暂时不可用时，单个 Agent 的控制消息处理和遥测事件时效可能受到影响。现有 5 秒节流限制了写频率，但没有消除读循环耦合。
+- **本批不直接改为异步写入。** 后续方案必须设计有界、按 Agent 合并的 latest-snapshot 队列，明确 session/revocation fence、写入顺序、关闭时 drain/join、数据库失败重试与事件发布时序；不得引入无界 goroutine/队列，也不得让旧 session 覆盖新 session 的状态。
+
+**P2 — Mihomo `/connections` 成功响应缺少字段完整性验证（已确认的数据正确性缺口）**
+
+- `agent/telemetry.go` 当前将响应直接 Decode 到含 `[]json.RawMessage` 和两个 `uint64` 的结构体；语法合法但缺少 `connections`、`uploadTotal` 或 `downloadTotal` 的 JSON 对象（例如 `{}`）会被 Go JSON decoder 以零值填充。
+- 当前代码随后会把该响应当作成功样本，更新 `SampledAt`、将错误字段清空并发布零连接/零累计计数，可能把 API schema 异常显示成真实零流量，而不是保留旧样本并标记 stale/error。
+- 后续应使用可区分“字段缺失”和“字段值为零”的解析结构，验证 `connections` 数组及两个累计计数器存在且类型正确；同时增加单一 JSON 值/尾随数据校验与响应体上限边界测试。合法的零值仍须接受。
+- 本批只记录缺口，未改变 Agent 采样行为。
+
+**P2 — HTTP Heartbeat 旧 Handler 与当前单 WebSocket 合同不一致（未暴露路由的遗留代码）**
+
+- 当前 `router.go` 未注册 `POST /api/v1/agent/heartbeat`；正式 `docs/AGENT_API_CONTRACT.md` 明确 Agent runtime 只使用持久 WebSocket，不允许 HTTP heartbeat fallback。
+- `handleAgentHeartbeat` 及相应 HTTP heartbeat 测试仍保留在源码中，但它不是当前 Router 的可访问 API 路由；不构成当前公开接口暴露。
+- 后续应将这段旧 Handler/测试标记为历史兼容测试或清理掉，并同步整理错误/重复测试，避免维护者误以为 HTTP heartbeat 是受支持接口。清理前须检查是否还有非 Router 内部调用，不得重新挂载该路由。
+
+**P3 — 前端保留未读取的 telemetry timestamp Map（低风险清理项）**
+
+- `admin-realtime.js` 中 `telemetryLastReceivedAt` 目前只在声明、WebSocket 重连清空、Agent 撤权删除和事件到达时写入，没有读取点；实际旧事件排序由 `telemetryLastSeq` 完成。
+- 对应测试仍断言该 Map 的清理动作。后续若清理，应同时删除无效状态和过时静态断言，保留 sequence watermark 与 render throttle 的覆盖，不改变事件顺序行为。
+
+**P3 — WebSocket 遥测注释与真实发送周期不一致**
+
+- `agent/telemetry.go` 的测试和常量确认实际发布周期为 1 秒；`agent_websocket_session.go` 有注释仍称每 200ms 收到 Telemetry frame。应在后续低风险清理中修正注释，避免将 200ms 误当成协议频率。
+
+#### 已有回归测试覆盖盘点（仅代码审阅，非本批运行结果）
+
+- Agent 端 `agent/telemetry_test.go` 已有 14 项测试，覆盖共享快照、500ms/1s 周期、WebSocket 发布、计数速率/计数器 reset、错误时保留旧样本、stale 阈值、Mihomo secret 重试/校验、heartbeat 与 telemetry schema 一致、写失败关闭会话、publisher/poller 退出 join。
+- Server 端 `server/internal/app/agent_telemetry_test.go` 覆盖字段校验、敏感诊断脱敏、HTTP heartbeat 历史 Handler、遥测节流持久化和非法 Telemetry 不污染后续 heartbeat ACK。
+- `server/internal/app/agent_websocket_test.go` 还覆盖会话替换、撤权、sequence 清理、高频 Telemetry burst、每 Agent 日志节流、数据库等待上限和 session registry 清理。
+- `server/internal/monitoring/agent_overview_test.go` 覆盖 remote node 投影、旧健康字段兼容、received-at fallback、遥测 stale 与 heartbeat 在线边界。
+- `scripts/tests/dashboard-telemetry-freshness.test.js` 覆盖 15 秒 freshness、未来/缺失 timestamp、heartbeat 不冒充 telemetry、Agent stale、事件排序、节流、双视图同步、旧快照防覆盖和 stale 清零。
+- 本节列出的是已存在测试，不表示本次执行了 Go test、Race、Node contract 或 CI；所有测试仍须在最新 HEAD 的实际运行结果中确认。
+
+#### 结论与后续顺序
+
+- 遥测主链路的单向协议、身份/撤权边界、heartbeat 与 telemetry 分离、Server 时间戳新鲜度、前端双视图投影总体一致；本次未发现未授权遥测写入、未经请求 ACK、heartbeat 被遥测事件冒充或 Agent 诊断明文直接进入 UI 的确定性问题。
+- 已确认的首要数据缺口是 Mihomo `/connections` 响应缺字段时被当作零值成功样本；优先补解析校验与单测。
+- 随后设计 Server 遥测持久化与控制读循环解耦；最后清理未注册的 HTTP heartbeat 遗留代码、无读取 Map 与错误周期注释。
+- 当前只完成审计和本台账更新；未修改生产代码、API 路由、WebSocket 协议、数据库结构或管理后台行为。继续沿用 PR #691 / dev；不新开 PR、不合并、不部署、不发布、不操作真实 Agent。
