@@ -1341,3 +1341,44 @@ prune dangling proxy/group/rule references
 - 已确认的首要数据缺口是 Mihomo `/connections` 响应缺字段时被当作零值成功样本；优先补解析校验与单测。
 - 随后设计 Server 遥测持久化与控制读循环解耦；最后清理未注册的 HTTP heartbeat 遗留代码、无读取 Map 与错误周期注释。
 - 当前只完成审计和本台账更新；未修改生产代码、API 路由、WebSocket 协议、数据库结构或管理后台行为。继续沿用 PR #691 / dev；不新开 PR、不合并、不部署、不发布、不操作真实 Agent。
+
+
+### 6.67 Agent 遥测链路统一批量修复（2026-12-29）
+
+#### Agent Mihomo 响应解析修复
+
+- agent/telemetry.go 新增 decodeMihomoConnectionsPayload，先验证顶层 JSON 对象，再要求 connections 为数组、uploadTotal / downloadTotal 两个累计计数器均存在且类型可解码为非负 uint64。
+- 合法的空数组与零计数器继续接受；缺字段、null、错误类型、小数、负数、uint64 溢出、非对象 JSON、尾随第二个 JSON 值均拒绝。
+- /connections 响应体读取上限固定为 4 MiB；超过上限或读取/解析失败会重置速率基准、保留最后一次成功的指标和 SampledAt，并记录错误，不刷新成功采样时间、不把缺失字段伪装为真实零流量。
+- agent/telemetry_test.go 增加完整字段合同表驱动测试，覆盖合法零值和各类不完整/畸形响应。
+
+#### Server 遥测持久化从 WebSocket 读循环解耦
+
+- 新增 server/internal/app/agent_telemetry_persistence.go，将持久化拆成 session-owned worker、单槽有界队列、最新快照合并、上下文可取消的 per-Agent persistence lock 和持久化函数。
+- Agent WebSocket session 创建固定容量 1 的 Telemetry 队列，并将持久化 worker 加入 session backgroundWG；连接结束时 cancel、关闭 socket 并 join worker，避免遗留 goroutine。
+- WebSocket 读循环只负责验证、分配 Server receive timestamp、递增 per-Agent event sequence、更新原有 5 秒持久化节流/1 分钟日志节流、将最新快照入队和即时发布 Browser event；不再在读循环内执行 GetSettingsContext / UpdateSettingsContext。
+- 队列容量固定为 1；队列满时丢弃旧待处理快照并保留最新快照，不创建无界队列或每帧 goroutine。实时 Browser event 不等待数据库持久化。
+- worker 在获取 per-Agent persistence lock 后再次核对 session pointer 和 event sequence；已被新事件取代的排队快照不写入，已撤权/被新连接替代的 session 不得持久化。
+- 新 persistence lock 与 command lock 分离：遥测 worker 不获取 command lock，因此慢数据库写入不再占住 WebSocket reader 的 per-Agent command lock。该 lock 仍串行化 heartbeat 状态写入、遥测快照、session replacement 和 binding revoke/delete，防止两类状态读改写互相覆盖，也防止旧 session 在撤权或换代后提交写入。
+- handlers_agents.go 的 Agent 删除路径在提交撤权前取得 persistence fence；WebSocket session replacement 在切换当前 session pointer 前取得同一 fence；WebSocket heartbeat 在保存 status/last-seen 时也取得 fence。锁等待可随 request/session context 取消，锁引用计数归零时回收 per-Agent lock 项。
+- 保持原 5 秒持久化节流、1 分钟日志节流、每帧 Browser event、heartbeat ACK 先于 Browser fan-out、session/revocation fence、数据库 10 秒写入上限与现有持久化字段合同不变。
+
+#### HTTP Heartbeat 遗留实现与前端无效状态清理
+
+- 移除 handlers_agent_runtime.go 中未注册路由的 handleAgentHeartbeat HTTP fallback Handler；正式 Router 和 docs/AGENT_API_CONTRACT.md 仍只支持持久 WebSocket heartbeat，不增加 HTTP fallback。
+- 删除仅用于该旧 HTTP heartbeat Handler 的单测、并发测试和两个 HTTP heartbeat benchmark 文件；保留 WebSocket heartbeat、遥测校验、撤权与状态持久化覆盖。
+- 从 admin-realtime.js 删除从未读取的 telemetryLastReceivedAt Map 及其 reconnect/revocation/event 写入；保留 telemetryLastSeq 的事件顺序水位和 telemetryLastRenderAt 的 450ms 渲染节流。同步删除只针对无效 Map 的静态断言。
+- 读循环内旧注释所称“200ms Telemetry frame”随持久化逻辑迁移一并移除；协议实际发布周期仍为 Agent 每 1 秒。
+
+#### 新增回归测试
+
+- Agent 端解析测试：完整字段、合法空数组/零值、缺字段、null、错误类型、小数、负数、溢出、非对象与尾随 JSON。
+- Server 端新增：单槽队列连续入队时最终保留最新快照；persistence lock 支持 context cancellation，释放后可再次获取且引用归零回收；持有 per-Agent command lock 时遥测持久化仍可独立完成；已被替代的旧 session 不得写入遥测状态。
+- 既有 WebSocket 节流持久化测试继续验证实际存储字段；需以最新 HEAD 的 Go test / Race / PostgreSQL 17 CI 结果确认，不把测试代码新增视为已运行通过。
+
+#### 验证状态与边界
+
+- 本批生产代码和测试已提交到 dev，仍沿用 PR #691；未创建新 PR、未更改 Router 对外 API、未改变 WebSocket 消息协议或数据库 schema。
+- 当前代码提交 e1ab516f5e779a64f6e190fac707d4f8dcfc1766 已触发 Installer Validation、S5M-Server CI、Admin Browser Acceptance、Documentation Validation、Source Archive、Mihomo DNS Core Integration 等 PR workflow；查询时仍处于 queued/pending，不能计为成功。
+- 台帐更新会产生新的最终 HEAD；应以台帐提交后的最新 PR head 重新检查 workflow，只有最终 SHA 上 Server Go/PostgreSQL 17/Race/vet、Installer、Browser Acceptance 和其他适用 workflow 全部完成，才可给出验证结论。
+- 未部署、未发布镜像、未操作真实 Agent；PR #691 保持 Draft/Open。
