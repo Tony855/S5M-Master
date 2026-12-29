@@ -2,7 +2,6 @@ package main
 
 import (
 	cryptorand "crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"net/http"
