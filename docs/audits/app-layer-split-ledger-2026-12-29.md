@@ -702,3 +702,12 @@ prune dangling proxy/group/rule references
 - 两个文件仍属于 `package app`；只移动函数，不改路由注册、中间件、请求/响应JSON、状态码、错误消息、DNS解析器验证、策略变更锁、设置变更复核门禁或Store调用顺序。
 - 设置处理仍先过滤内部凭据，再验证DNS与代理模式，计算实际变更，建立待复核门禁，保存设置并触发既有同步；实例处理仍保留URL校验与原有冲突/不存在状态码。
 - 本批尚未运行gofmt、Go编译、单元测试、Race或Vet；后续必须在精确HEAD的CI中确认。纯文件迁移不等于已经通过行为回归验证。
+
+
+### 6.9 Handlers 登录与密码管理拆分（统一批次）
+
+- 基线 HEAD：`b2ba511045e906c15e67343a920651593e87e902`。
+- 新增 `server/internal/app/handlers_auth.go`，迁移 `handleLogin`、`handleMe`、`validateNewPassword`、`handlePassword` 及密码策略常量 `minimumPasswordRunes`、`maximumPasswordBytes`。
+- 保持登录限流、bcrypt等时序保护、Token签发、密码长度/字节限制、Context-aware用户读取与密码更新、并发密码修改冲突处理，以及浏览器实时会话撤销顺序不变。
+- `handleCreateBrowserEventsTicket` 未迁移，因为其属于Browser WebSocket ticket生命周期，不与登录/密码管理混放。
+- 本批仅做同package文件迁移；未改变认证中间件、JWT合同或用户存储实现。gofmt、Go测试、Race、Vet尚未在本环境执行，等待精确HEAD CI结果。
