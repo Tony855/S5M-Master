@@ -642,3 +642,14 @@ prune dangling proxy/group/rule references
 - 保持原函数签名和同 package 调用方式；不改变代理路由模式映射、YAML序列化方式、缩进结果或Mihomo代理配置规范化实现。
 - 本次不移动 `controllerHostFromSettings`（涉及环境变量优先级）和 `buildConfigFromProxiesWithMode`（承载代理投影、来源CIDR、DNS及fail-closed策略），避免在无本地测试环境时将策略核心与纯辅助函数混合移动。
 - 本批仅通过GitHub文件对象创建与分支更新完成；尚未运行gofmt、Go编译、单元测试、Race、Vet或PostgreSQL集成测试。CI workflow run查询尚无证据时不得标记通过。
+
+
+### 6.4 ConfigGen 第二组纯辅助函数提取（已复核提交树）
+
+- 实施提交：`86d35956971dda4f1a7612ceeaafad84cc2d5383`
+- 新文件：`server/internal/app/configgen_helpers.go`
+- 从 `configgen.go` 原样移动：`normalizeProxyRoutingMode`、`marshalProxiesWithoutAliases`、`indent`、`normalizeAgentProxyConfig`。
+- 保持原函数签名和同 package 调用方式；不改变代理路由模式映射、YAML序列化方式、缩进结果或Mihomo代理配置规范化实现。
+- 不移动涉及环境变量优先级的 `controllerHostFromSettings`，也不移动承载代理投影、来源CIDR、DNS及fail-closed策略的 `buildConfigFromProxiesWithMode`。
+- 代码提交树已复核，确保新文件与此前第一批 `configgen_merge.go` 同时存在。此前一次台账更新使用了较早的tree作为基底，造成第二批文件未保留；已在本提交中修正并重新核对，当前提交树是完整累计状态。
+- 本批尚未运行gofmt、Go编译、单元测试、Race、Vet或PostgreSQL集成测试；CI尚无运行结果，不得标记通过。
