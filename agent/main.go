@@ -26,12 +26,6 @@ import (
 )
 
 // 结构体定义
-type Config struct {
-	CentralURL string `json:"central_url"`
-	Token      string `json:"token"`
-	AgentID    string `json:"agent_id,omitempty"`
-	MachineCode string `json:"machine_code,omitempty"`
-}
 
 // Mihomo 配置目录统一由 MIHOMO_HOME 控制，默认使用持久化挂载目录 /data。
 
@@ -159,128 +153,17 @@ type Config struct {
 // A nil hook has no observable effect on production callers.
 
 
-func mergeConfig(agentYml []byte) (bool, error) {
-	return mergeConfigWithCentralURL(agentYml, "")
-}
 
-func mergeConfigWithCentralURL(agentYml []byte, centralURL string) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), mihomoConfigApplyLockTimeout)
-	defer cancel()
-	return mergeConfigWithCentralURLContext(ctx, agentYml, centralURL)
-}
 
-func mergeConfigWithCentralURLContext(ctx context.Context, agentYml []byte, centralURL string) (bool, error) {
-	unlock, err := lockMihomoConfigApply(ctx)
-	if err != nil {
-		return false, err
-	}
-	defer unlock()
-	return mergeConfigWithCentralURLLockedContext(ctx, agentYml, centralURL)
-}
 
 // mergeConfigWithCentralURLLocked applies the controller configuration while
 // the caller holds mihomoConfigApplyMu. The public wrapper above preserves the
 // original serialization contract; coordinated transactions acquire both
 // configuration locks first and call this lock-held variant directly.
-func mergeConfigWithCentralURLLocked(agentYml []byte, centralURL string) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), mihomoConfigValidationTimeout)
-	defer cancel()
-	return mergeConfigWithCentralURLLockedContext(ctx, agentYml, centralURL)
-}
 
-func mergeConfigWithCentralURLLockedContext(ctx context.Context, agentYml []byte, centralURL string) (bool, error) {
-	mainPath := mihomoConfigPath()
-	nextCfg, err := validateMihomoConfigYAML(agentYml)
-	if err != nil {
-		return false, err
-	}
-	oldData, err := os.ReadFile(mainPath)
-	if err != nil {
-		return false, fmt.Errorf("读取本地 Mihomo 配置失败")
-	}
-	var oldCfg map[string]interface{}
-	if err := yaml.Unmarshal(oldData, &oldCfg); err != nil {
-		return false, fmt.Errorf("本地 Mihomo YAML 无效: %w", err)
-	}
-
-	// Mihomo's external-controller authentication is established at core startup.
-	// A normal /configs reload must not rotate the API secret behind the Agent's
-	// back: keep the currently configured secret stable across controller updates.
-	if err := preserveMihomoSecret(oldCfg, nextCfg); err != nil {
-		return false, err
-	}
-	var managedCentralCIDRs []string
-	if strings.TrimSpace(centralURL) != "" {
-		var routeErr error
-		managedCentralCIDRs, _, routeErr = setCentralRouteExclusions(nextCfg, centralURL)
-		if routeErr != nil {
-			return false, fmt.Errorf("更新主控直连路由排除地址失败，拒绝应用配置: %w", routeErr)
-		}
-
-	}
-
-	oldNorm, err := yaml.Marshal(oldCfg)
-	if err != nil {
-		return false, err
-	}
-	newNorm, err := yaml.Marshal(nextCfg)
-	if err != nil {
-		return false, err
-	}
-	if string(oldNorm) == string(newNorm) {
-		// A matching runtime YAML may still need a reload after an interrupted
-		// apply. The caller owns the transaction lifecycle; this merge layer
-		// never creates a previous-config restore point.
-		needsApply := controllerConfigNeedsApply(agentYml)
-		if strings.TrimSpace(centralURL) != "" && len(managedCentralCIDRs) > 0 {
-			if err := writeManagedRouteCIDRs(managedCentralCIDRs); err != nil {
-				return false, fmt.Errorf("保存动态主控地址记录失败: %w", err)
-			}
-		}
-		// The controller hash is committed only after Mihomo reload succeeds.
-		return needsApply, nil
-	}
-	tmpPath := mainPath + ".tmp"
-	// Write the normalized configuration so the preserved local secret is
-	// actually persisted; writing agentYml here would undo the protection above.
-	if err := atomicWriteFile(tmpPath, newNorm, 0600); err != nil {
-		return false, err
-	}
-	validationOutput, validationErr := validateMihomoConfigWithContext(ctx, mihomoBinaryPath(), tmpPath)
-	if validationErr != nil {
-		// Do not retry with GeoIP filtering disabled: that would validate a
-		// different policy from the one being committed and can hide a broken
-		// MMDB bootstrap path. GeoIP initialization failures remain explicit
-		// validation failures until the independent, integrity-checked MMDB
-		// bootstrap is available.
-		_ = os.Remove(tmpPath)
-		return false, fmt.Errorf("新配置未通过 Mihomo 校验：%s: %w", safeMihomoValidationDiagnostic(validationOutput), safeMihomoValidationError(validationErr))
-	}
-	if err := atomicWriteFile(mainPath, newNorm, 0600); err != nil {
-		_ = os.Remove(tmpPath)
-		return false, err
-	}
-	_ = os.Remove(tmpPath)
-	if strings.TrimSpace(centralURL) != "" {
-		if len(managedCentralCIDRs) > 0 {
-			if err := writeManagedRouteCIDRs(managedCentralCIDRs); err != nil {
-				return false, fmt.Errorf("保存动态主控地址记录失败，候选 Mihomo 配置已写入，交由上层事务处理: %w", err)
-			}
-		}
-		// The controller hash is committed only after Mihomo reload succeeds.
-		// Keeping the old hash on reload failure makes the Agent retry the desired YAML.
-	}
-	return true, nil
-}
 
 // persistControllerConfigAfterReload keeps the desired-config hash aligned with
 // the runtime config: never commit the controller hash before reload succeeds.
-func persistControllerConfigAfterReload(config []byte, reload func() error, persist func([]byte) error) error {
-	if err := reload(); err != nil {
-		return err
-	}
-	return persist(config)
-}
 
 
 
@@ -338,10 +221,6 @@ func persistControllerConfigAfterReload(config []byte, reload func() error, pers
 // or it may already have applied the new one despite a lost/ambiguous response.
 
 
-var mihomoSpeedMu sync.Mutex
-var mihomoSpeedLastTime time.Time
-var mihomoSpeedLastUpload uint64
-var mihomoSpeedLastDownload uint64
 
 
 
@@ -350,175 +229,11 @@ var mihomoSpeedLastDownload uint64
 // reportHeartbeat sends runtime telemetry exclusively over WebSocket.
 // HTTP is intentionally not used as a fallback: a failed session is retried by the
 // Agent reconnect loop so the controller has one authoritative runtime channel.
-func reportHeartbeat(cfg Config, status map[string]any) error {
-	return reportHeartbeatWebSocket(cfg, status)
-}
 
 // fetchAgentConfigWebSocket fetches this machine's configuration without HTTP polling.
 // A config hash allows the controller to avoid retransmitting unchanged YAML.
-func fetchAgentConfigWebSocket(cfg Config, localHash string) ([]byte, bool, error) {
-	base, err := url.Parse(strings.TrimRight(cfg.CentralURL, "/"))
-	if err != nil || base.Host == "" {
-		return nil, false, fmt.Errorf("主控地址无效")
-	}
-	switch strings.ToLower(base.Scheme) {
-	case "http":
-		base.Scheme = "ws"
-	case "https":
-		base.Scheme = "wss"
-	default:
-		return nil, false, fmt.Errorf("主控地址协议不支持")
-	}
-	base.Path = strings.TrimRight(base.Path, "/") + "/api/v1/agent/ws"
-	base.RawPath = ""
-	header := http.Header{}
-	header.Set("Authorization", "Bearer "+cfg.Token)
-	conn, response, err := newAgentWebSocketDialer().Dial(base.String(), header)
-	if err != nil {
-		if response != nil {
-			return nil, false, fmt.Errorf("WebSocket 握手失败：HTTP %d：%w", response.StatusCode, err)
-		}
-		return nil, false, fmt.Errorf("WebSocket 连接失败：%w", err)
-	}
-	defer conn.Close()
-	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
-	_ = conn.SetWriteDeadline(time.Now().Add(8 * time.Second))
-	var welcome struct {
-		Type string `json:"type"`
-	}
-	if err := conn.ReadJSON(&welcome); err != nil {
-		return nil, false, fmt.Errorf("读取 WebSocket 欢迎消息失败：%w", err)
-	}
-	if welcome.Type != "welcome" {
-		return nil, false, fmt.Errorf("WebSocket 欢迎消息类型无效")
-	}
-	requestID := fmt.Sprintf("cfg-%d", time.Now().UnixNano())
-	if err := conn.WriteJSON(map[string]string{"type": "config.request", "id": requestID, "config_sha256": localHash}); err != nil {
-		return nil, false, fmt.Errorf("发送配置请求失败：%w", err)
-	}
-	var result struct {
-		Type    string `json:"type"`
-		ID      string `json:"id"`
-		SHA256  string `json:"sha256"`
-		YAML    string `json:"yaml"`
-		Message string `json:"message"`
-	}
-	if err := conn.ReadJSON(&result); err != nil {
-		return nil, false, fmt.Errorf("读取 WebSocket 配置响应失败：%w", err)
-	}
-	if result.ID != requestID {
-		return nil, false, fmt.Errorf("WebSocket 配置响应 ID 不匹配")
-	}
-	switch result.Type {
-	case "config.unchanged":
-		return nil, true, nil
-	case "config.sync":
-		if strings.TrimSpace(result.YAML) == "" {
-			return nil, false, fmt.Errorf("服务器返回空配置")
-		}
-		sum := sha256.Sum256([]byte(result.YAML))
-		if result.SHA256 != hex.EncodeToString(sum[:]) {
-			return nil, false, fmt.Errorf("服务器配置 SHA-256 校验失败")
-		}
-		return []byte(result.YAML), false, nil
-	case "error":
-		return nil, false, fmt.Errorf("服务器拒绝配置请求：%s", result.Message)
-	default:
-		return nil, false, fmt.Errorf("未知的 WebSocket 配置响应类型: %s", result.Type)
-	}
-}
 
-func reportHeartbeatWebSocket(cfg Config, status map[string]any) error {
-	base, err := url.Parse(strings.TrimRight(cfg.CentralURL, "/"))
-	if err != nil || base.Host == "" {
-		return fmt.Errorf("主控地址无效")
-	}
-	switch strings.ToLower(base.Scheme) {
-	case "http":
-		base.Scheme = "ws"
-	case "https":
-		base.Scheme = "wss"
-	default:
-		return fmt.Errorf("主控地址协议不支持")
-	}
-	base.Path = strings.TrimRight(base.Path, "/") + "/api/v1/agent/ws"
-	base.RawPath = ""
-	header := http.Header{}
-	header.Set("Authorization", "Bearer "+cfg.Token)
-	dialer := newAgentWebSocketDialer()
-	conn, response, err := dialer.Dial(base.String(), header)
-	if err != nil {
-		if response != nil {
-			if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
-				// A rejected credential can mean rotation or a stale binding. Keep
-				// the local binding, but the caller must lock the data plane.
-				return &agentCredentialRejectedError{statusCode: response.StatusCode}
-			}
-			return fmt.Errorf("WebSocket 握手失败：HTTP %d：%w", response.StatusCode, err)
-		}
-		return fmt.Errorf("WebSocket 连接失败：%w", err)
-	}
-	defer conn.Close()
-	if err := conn.SetReadDeadline(time.Now().Add(8 * time.Second)); err != nil {
-		return err
-	}
-	if err := conn.SetWriteDeadline(time.Now().Add(8 * time.Second)); err != nil {
-		return err
-	}
-	var welcome struct {
-		Type string `json:"type"`
-	}
-	if err := conn.ReadJSON(&welcome); err != nil {
-		return fmt.Errorf("读取 WebSocket 欢迎消息失败：%w", err)
-	}
-	if welcome.Type != "welcome" {
-		return fmt.Errorf("WebSocket 欢迎消息类型无效")
-	}
-	heartbeatID := fmt.Sprintf("hb-%d", time.Now().UnixNano())
-	if err := conn.WriteJSON(map[string]any{
-		"type":   "heartbeat",
-		"id":     heartbeatID,
-		"status": status,
-	}); err != nil {
-		return fmt.Errorf("发送 WebSocket 心跳失败：%w", err)
-	}
-	var ack struct {
-		Type string `json:"type"`
-		ID   string `json:"id"`
-		OK   bool   `json:"ok"`
-	}
-	if err := conn.ReadJSON(&ack); err != nil {
-		return fmt.Errorf("读取 WebSocket 心跳确认失败：%w", err)
-	}
-	if ack.Type != "heartbeat.ack" || ack.ID != heartbeatID || !ack.OK {
-		return fmt.Errorf("服务器心跳确认无效")
-	}
-	return nil
-}
 
-func reportHeartbeatHTTP(cfg Config, status map[string]any) error {
-	body, err := json.Marshal(status)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequest(http.MethodPost, strings.TrimRight(cfg.CentralURL, "/")+"/api/v1/agent/heartbeat", strings.NewReader(string(body)))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+cfg.Token)
-	client := newAgentHTTPClient(10 * time.Second)
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return fmt.Errorf("服务器心跳返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
-	}
-	return nil
-}
 
 
 
@@ -548,7 +263,6 @@ func reportHeartbeatHTTP(cfg Config, status map[string]any) error {
 
 // newMihomoRestartRequest builds the documented Mihomo restart request.
 
-var mihomoServiceControlMu sync.Mutex
 
 // restartMihomo asks s6-supervise to restart the Mihomo data-plane process.
 // The Agent service is an independent prerequisite of Mihomo, so this operation
@@ -556,9 +270,6 @@ var mihomoServiceControlMu sync.Mutex
 
 // validateMihomoConfigOnDisk runs Mihomo's own parser against the staged file
 // while the supervised data-plane process is stopped.
-var runMihomoBinaryCommandContext = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
-	return exec.CommandContext(ctx, binary, args...).CombinedOutput()
-}
 
 
 
@@ -588,7 +299,6 @@ var runMihomoBinaryCommandContext = func(ctx context.Context, binary string, arg
 
 
 
-var machineIDPersistenceMu sync.Mutex
 
 // loadOrCreateMachineID prefers /etc/machine-id. If unavailable, it generates
 // a random ID and persists it under /data, which survives container recreation
@@ -601,205 +311,43 @@ var machineIDPersistenceMu sync.Mutex
 // probeControllerHTTP is deliberately limited to controller reachability.
 // A received HTTP response proves network reachability; application data is never
 // read from this endpoint and no HTTP fallback is used for Agent status/config/commands.
-func probeControllerHTTP(cfg Config) error {
-	base, err := url.Parse(strings.TrimRight(cfg.CentralURL, "/"))
-	if err != nil || base.Host == "" {
-		return fmt.Errorf("主控地址无效")
-	}
-	base.Path = strings.TrimRight(base.Path, "/") + "/api/v1/health"
-	base.RawPath = ""
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base.String(), nil)
-	if err != nil {
-		return err
-	}
-	resp, err := newAgentHTTPClient(5 * time.Second).Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
-	// Even a 4xx/5xx response proves that the controller host is reachable.
-	return nil
-}
 
-func nextReconnectDelay(current time.Duration) time.Duration {
-	if current < 2*time.Second {
-		return 2 * time.Second
-	}
-	current *= 2
-	if current > 60*time.Second {
-		return 60 * time.Second
-	}
-	return current
-}
 
 // reconnectDelayWithJitter spreads reconnect attempts across Agents after a
 // controller outage. The returned delay is in [base, base+50% of base).
-func reconnectDelayWithJitter(current time.Duration) time.Duration {
-	base := current
-	if base < 2*time.Second {
-		base = 2 * time.Second
-	}
-	if base > 60*time.Second {
-		base = 60 * time.Second
-	}
-	jitterMax := int64(base / 2)
-	if jitterMax <= 0 {
-		return base
-	}
-	return base + time.Duration(mathrand.Int63n(jitterMax))
-}
 
 // runAgentWebSocketSession owns one persistent connection for all Agent control-plane
 // traffic. Every request/response is correlated by ID, and the existing safe config
 // apply/rollback and idempotent kernel-upgrade paths are reused.
 // applyAgentControlError exposes the most recent config-apply failure in the next
 // heartbeat, while preserving any independent Mihomo health diagnostic.
-func lockAgentBind() func() {
-	agentBindMu.Lock()
-	return agentBindMu.Unlock
-}
 
 // tryLockAgentBind rejects overlapping public registration attempts instead of
 // queuing unbounded handler goroutines behind a slow upstream registration.
-func tryLockAgentBind() (func(), bool) {
-	if !agentBindMu.TryLock() {
-		return nil, false
-	}
-	return agentBindMu.Unlock, true
-}
 
-func newAgentHTTPServer(handler http.Handler) *http.Server {
-	return &http.Server{
-		Addr:              "0.0.0.0:80",
-		Handler:           handler,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      20 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		MaxHeaderBytes:    16 << 10,
-	}
-}
 
 // Track the single active control-plane socket so a successful rebind can
 // terminate the old authenticated session immediately. The reconnect loop then
 // rereads agent.json and authenticates with the newly committed token.
-var agentActiveWSMu sync.Mutex
-var agentActiveWSConn *websocket.Conn
-var agentBindingGeneration atomic.Uint64
 
-func setAgentActiveWebSocket(conn *websocket.Conn, expectedGeneration uint64) bool {
-	agentActiveWSMu.Lock()
-	defer agentActiveWSMu.Unlock()
-	if agentBindingGeneration.Load() != expectedGeneration {
-		return false
-	}
-	agentActiveWSConn = conn
-	// A newly dialed socket is not connected until its first heartbeat is
-	// acknowledged by the Master. Never carry a previous session's state over.
-	agentConnected.Store(false)
-	return true
-}
 
-func markAgentWebSocketConnected(conn *websocket.Conn, expectedGeneration uint64) bool {
-	agentActiveWSMu.Lock()
-	defer agentActiveWSMu.Unlock()
-	if agentActiveWSConn != conn || agentBindingGeneration.Load() != expectedGeneration {
-		return false
-	}
-	agentConnected.Store(true)
-	agentAuthorizationConfirmed.Store(true)
-	return true
-}
 
-func clearAgentActiveWebSocket(conn *websocket.Conn) {
-	agentActiveWSMu.Lock()
-	if agentActiveWSConn == conn {
-		agentActiveWSConn = nil
-		agentConnected.Store(false)
-	}
-	agentActiveWSMu.Unlock()
-}
 
-func closeAgentWebSocketForRebind(conn *websocket.Conn) {
-	if conn == nil {
-		return
-	}
-	_ = conn.WriteControl(websocket.CloseMessage,
-		websocket.FormatCloseMessage(websocket.CloseNormalClosure, "Agent credentials rebound"),
-		time.Now().Add(time.Second))
-	_ = conn.Close()
-}
 
-func closeAgentActiveWebSocketForRebind() {
-	agentActiveWSMu.Lock()
-	conn := agentActiveWSConn
-	agentActiveWSConn = nil
-	agentConnected.Store(false)
-	agentActiveWSMu.Unlock()
-	closeAgentWebSocketForRebind(conn)
-}
 
 // markAgentBindingCommitted serializes the generation change and stale status
 // reset with connection-failure publication. A late failure from the old
 // session can therefore never overwrite the new binding's connecting state.
-func markAgentBindingCommitted() {
-	agentActiveWSMu.Lock()
-	agentBindingGeneration.Add(1)
-	conn := agentActiveWSConn
-	agentActiveWSConn = nil
-	agentConnected.Store(false)
-	agentConnectionFailed.Store(false)
-	agentAuthorizationConfirmed.Store(false)
-	agentActiveWSMu.Unlock()
-	closeAgentWebSocketForRebind(conn)
-}
 
-func markAgentConnectionFailed(expectedGeneration uint64) bool {
-	agentActiveWSMu.Lock()
-	defer agentActiveWSMu.Unlock()
-	if agentBindingGeneration.Load() != expectedGeneration {
-		return false
-	}
-	agentConnectionFailed.Store(true)
-	return true
-}
 
 // runAgentConnectionAttempt treats the HTTP health probe as diagnostic only.
 // A transient health endpoint failure must not prevent the authoritative
 // authenticated WebSocket handshake from being attempted.
-func runAgentConnectionAttempt(cfg Config, generation uint64, probe func(Config) error, session func(Config, uint64) error) (bool, error) {
-	if agentBindingGeneration.Load() != generation {
-		return false, nil
-	}
-	sessionErr := session(cfg, generation)
-	// A rebind may invalidate the session while its handshake is in flight.
-	// Do not let that stale attempt publish an error for the newly saved binding.
-	if agentBindingGeneration.Load() != generation {
-		return false, nil
-	}
-	if sessionErr != nil && !isAgentAuthorizationRevoked(sessionErr) {
-		// Probe only after the authenticated WebSocket attempt has failed. This
-		// preserves HTTP diagnostics without delaying or gating control-plane recovery.
-		if probeErr := probe(cfg); probeErr != nil {
-			fmt.Printf("主控 HTTP 连通性探测失败（仅诊断）: %s\n", safeMihomoValidationDiagnostic([]byte(probeErr.Error())))
-		}
-	}
-	return true, sessionErr
-}
 
 
-var agentConnected atomic.Bool
-var agentConnectionFailed atomic.Bool
 // agentAuthorizationConfirmed records the last successful server-authenticated,
 // persisted heartbeat. Transient socket loss must not downgrade authorization.
-var agentAuthorizationConfirmed atomic.Bool
 
-type agentCredentialRejectedError struct {
-	statusCode int
-}
 
 func (e *agentCredentialRejectedError) Error() string {
 	if e == nil {
@@ -808,43 +356,12 @@ func (e *agentCredentialRejectedError) Error() string {
 	return fmt.Sprintf("Agent credentials rejected by controller: WebSocket handshake HTTP %d", e.statusCode)
 }
 
-func isAgentCredentialRejected(err error) bool {
-	var rejected *agentCredentialRejectedError
-	return errors.As(err, &rejected)
-}
 
 // lockAgentAfterCredentialRejection prevents stale data-plane traffic from
 // continuing under a credential the Master no longer accepts. Keep the local
 // binding/Fence for explicit recovery; never interpret this as a revocation ACK.
-func lockAgentAfterCredentialRejection(stop func() error) error {
-	agentAuthorizationConfirmed.Store(false)
-	state, stateErr := readAgentRuntimeLifecycleState()
-	var lockErr error
-	if stateErr != nil || state.Mode != agentRuntimeLocked {
-		lockErr = lockAgentRuntimeLifecycle("Master rejected Agent credentials; data plane remains Locked until authorization is restored and a higher-generation policy is activated")
-	}
-	var stopErr error
-	if stop != nil {
-		stopErr = stop()
-	}
-	return errors.Join(lockErr, stopErr)
-}
 
-func isAgentAuthorizationRevoked(err error) bool {
-	return err != nil && strings.Contains(strings.ToLower(err.Error()), "agent authorization revoked")
-}
 
-func clearRevokedAgentBinding() error {
-	unlock := lockAgentBind()
-	defer unlock()
-	agentBindingGeneration.Add(1)
-	closeAgentActiveWebSocketForRebind()
-	err := os.Remove(filepath.Join(mihomoHome(), "agent.json"))
-	if err != nil && !os.IsNotExist(err) { return fmt.Errorf("清除已撤销的本地绑定凭证失败: %w", err) }
-	agentConnectionFailed.Store(false)
-	agentAuthorizationConfirmed.Store(false)
-	return nil
-}
 
 // supportLink is a public, non-secret contact/help destination shown on the
 // device registration page. Configuration is supplied as JSON in the Agent env.
