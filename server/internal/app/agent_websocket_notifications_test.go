@@ -177,6 +177,9 @@ func TestAgentWSConfigNotificationLoopRechecksPendingSnapshotAfterRetryInterval(
 	close(ready)
 	session := &agentWSConnection{conn: conn, machineCode: machineCode, configWake: make(chan struct{}, 1), heartbeatReady: ready}
 	app.agentWSMu.Lock()
+	if app.agentWSConnections == nil {
+		app.agentWSConnections = make(map[string]*agentWSConnection)
+	}
 	app.agentWSConnections[machineCode] = session
 	app.agentWSMu.Unlock()
 
