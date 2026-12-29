@@ -45,7 +45,7 @@ func (a *App) runAgentWSConfigNotificationLoop(ctx context.Context, session *age
 		case <-session.heartbeatReady:
 		}
 		if err := a.sendAgentWSConfigAvailable(ctx, session); err != nil && ctx.Err() == nil {
-			fmt.Printf("agent_ws: config notification deferred machine_code=%q: %s\\n",
+			fmt.Printf("agent_ws: config notification deferred machine_code=%q: %s\n",
 				session.machineCode, safeAgentWebSocketError("检查待应用配置通知", err))
 		}
 	}
