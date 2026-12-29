@@ -653,3 +653,20 @@ prune dangling proxy/group/rule references
 - 不移动涉及环境变量优先级的 `controllerHostFromSettings`，也不移动承载代理投影、来源CIDR、DNS及fail-closed策略的 `buildConfigFromProxiesWithMode`。
 - 代码提交树已复核，确保新文件与此前第一批 `configgen_merge.go` 同时存在。此前一次台账更新使用了较早的tree作为基底，造成第二批文件未保留；已在本提交中修正并重新核对，当前提交树是完整累计状态。
 - 本批尚未运行gofmt、Go编译、单元测试、Race、Vet或PostgreSQL集成测试；CI尚无运行结果，不得标记通过。
+
+
+### 6.5 Store 低风险职责拆分
+
+- 实施提交：`fb4dfd5ebc72ccf583fbf55bda5c4c7b1728be12`
+- 新增文件：
+  - `server/internal/app/store_users.go`
+  - `server/internal/app/store_instances.go`
+  - `server/internal/app/store_dashboard.go`
+- 函数迁移映射：
+  - users：`CountUsers`、`CountEnabledAdmins`、`CreateUser`、`CreateInitialAdmin`、`UserByUsername`、`UserByUsernameContext`、`UpdatePassword`、`UpdatePasswordContext`。
+  - instances：`ListInstances`、`CreateInstance`、`DeleteInstance`。
+  - dashboard：`GetDashboardOverviewSnapshotContext`。
+- 三个新文件继续处于 `package app`，只移动原有Store方法；没有更改SQL文本、参数、排序、错误返回、事务边界或Context委托行为。
+- `CreateInitialAdmin` 的首次管理员改密标记和存量管理员不受影响的既有策略保持原样。
+- 本批没有触碰代理绑定、Agent授权、Apply事务、Host Isolation、NodeConfig或恢复安全相关代码。
+- 目前仅完成源码文件对象提交与GitHub文件结构变更；尚未执行Go格式化、编译、单元测试、Race、Vet及PostgreSQL集成测试。不能据此宣称行为等价已由测试证明。
