@@ -1234,3 +1234,12 @@ prune dangling proxy/group/rule references
 - 删除仅含 `package app`、没有任何声明的 `browser_websocket.go` 与 `handlers.go` 空占位文件；实际实现仍由现有职责文件提供。未删除任何生产函数或测试。
 - `server/web/browser_websocket`、Agent WebSocket 生命周期及协议合同保持不变。需在最新 HEAD 重新执行 Go tests、Race、vet、PostgreSQL 17、Installer、Browser Acceptance 和完整 PR CI。
 - 未部署、未发布；PR #691 保持 Draft/Open。
+
+
+### 6.62 PostgreSQL Restore Catalog / Recovery 二次边界拆分
+
+- 在 6.60 的基础上进一步将 catalog 访问层独立为 `postgres_restore_catalog.go`：包含数据库状态类型、可注入的 catalog rows/queryer 接口、SQL catalog adapter、目录结果读取/错误关闭处理、完成态识别、PostgreSQL text-array driver 编码及状态描述。
+- `postgres_restore_recovery.go` 现在只保留启动恢复入口、catalog 状态机协调、数据库连接/重命名/启停补偿和 fail-closed 歧义处理。
+- 三个文件职责分别为 journal 持久化与验证、catalog 访问与状态表达、恢复编排与状态迁移；测试仍使用原 package 内类型和函数，不改变可见 API。
+- 不改变 PostgreSQL SQL、advisory lock、连接排空校验、状态阶段判定、补偿顺序、journal fsync/rename 或数据库保留策略。既有单元与 PostgreSQL 17 故障/重启测试继续覆盖这些行为。
+- 当前仅完成文件职责拆分和格式清理；未执行本地 Go/PostgreSQL 测试，CI 状态以最新 HEAD 的实际 Actions 结果为准。
