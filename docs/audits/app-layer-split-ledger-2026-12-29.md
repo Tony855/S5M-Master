@@ -1027,3 +1027,10 @@ prune dangling proxy/group/rule references
 - `store_proxies.go` 保留代理CRUD、批量删除/撤权、代理列表与Dashboard计数。
 - 保持设备模式与代理出口实体分离；保持machineCodes nil表示更新时不触碰授权、非nil空切片表示清空授权；保持授权替换的锁顺序、版本递增、撤权outbox及Apply失效事务。
 - 未运行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.44 Proxy Store 拆分后 import 收敛
+
+- 基线 HEAD：`2f7473b7c98657e35f9080cb544ea02d9aa6988c`。
+- 移除 `store_proxies.go` 随代理路由模式/绑定方法迁移后不再使用的strings与time imports。
+- 未改变代理CRUD与撤权事务逻辑。
