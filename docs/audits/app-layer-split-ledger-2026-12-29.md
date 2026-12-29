@@ -955,3 +955,12 @@ prune dangling proxy/group/rule references
 - 保持共享策略输入变更时先写fail-closed复核门禁，再重算候选，最后原子更新复核状态；失败时门禁保持关闭。
 - DNS bootstrap/ordinary resolver解析、Master DNS重新应用、代理配置归一化及候选SHA计算合同不变。
 - 未运行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.36 ConfigGen Mihomo配置渲染与文件同步辅助层拆分
+
+- 基线 HEAD：`48812e4d2cc80304e7057922f54abcb616548918`。
+- 新增 `configgen_render.go`，迁移proxyOut渲染类型、控制器主机地址归一化、代理/分组/规则YAML渲染、设备SourceCIDR路由生成及配置目录fsync辅助函数。
+- 保持代理授权/启用筛选、端点映射与重复CIDR拒绝、reserved pool分配约束、设备SRC-IP-CIDR规则、五种routing mode的MATCH/fail-closed规则、v2net.cc单一suffix DIRECT规则和DNS bootstrap规则顺序不变。
+- 仅移动渲染函数和文件系统辅助函数；BuildConfigForMachineContext主流程仍留在configgen.go。
+- 未运行gofmt、编译、单元测试、Race或Vet。
