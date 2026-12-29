@@ -53,7 +53,7 @@ func TestAgentWebSocketConfigAvailableAfterHeartbeatAndOnReconnect(t *testing.T)
 			"mihomo_version":"v1.19.33", "mihomo_healthy":true,
 			"upload_total":float64(12), "download_total":float64(34),
 			"upload_speed":float64(1), "download_speed":float64(2),
-			"connections":float64(3), "config_sha256":strings.Repeat("a",64),
+			"connections":float64(3), "config_sha256":strings.Repeat("a",64), "last_error":"",
 		}
 		if err := conn.WriteJSON(map[string]any{"type":"heartbeat","id":id,"status":status}); err != nil {
 			t.Fatalf("send first heartbeat: %v", err)
