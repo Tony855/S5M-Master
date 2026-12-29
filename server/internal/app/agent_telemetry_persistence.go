@@ -12,7 +12,6 @@ import (
 type agentTelemetryPersistRequest struct {
 	status     map[string]any
 	receivedAt time.Time
-	eventSeq   uint64
 }
 
 type agentTelemetryPersistenceLock struct {
@@ -97,16 +96,46 @@ func (a *App) runAgentTelemetryPersistence(ctx context.Context, session *agentWS
 	if session == nil || session.telemetryQueue == nil {
 		return
 	}
+	var pending *agentTelemetryPersistRequest
 	for {
-		select {
-		case <-ctx.Done():
-			return
-		case request := <-session.telemetryQueue:
-			if ctx.Err() != nil {
+		if pending == nil {
+			select {
+			case <-ctx.Done():
 				return
+			case request := <-session.telemetryQueue:
+				pending = &request
 			}
-			a.persistAgentTelemetrySnapshot(ctx, session, request)
 		}
+
+		a.agentWSMu.Lock()
+		lastPersistAt := a.agentTelemetryPersistAt[session.machineCode]
+		a.agentWSMu.Unlock()
+		wait := 5*time.Second - time.Since(lastPersistAt)
+		if !lastPersistAt.IsZero() && wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				if !timer.Stop() {
+					<-timer.C
+				}
+				return
+			case request := <-session.telemetryQueue:
+				if !timer.Stop() {
+					select { case <-timer.C: default: }
+				}
+				// Replace a stale pending snapshot while the throttle window runs.
+				pending = &request
+				continue
+			case <-timer.C:
+			}
+		}
+
+		request := *pending
+		pending = nil
+		if ctx.Err() != nil {
+			return
+		}
+		a.persistAgentTelemetrySnapshot(ctx, session, request)
 	}
 }
 
@@ -129,11 +158,17 @@ func (a *App) persistAgentTelemetrySnapshot(parent context.Context, session *age
 	// after either transition commits.
 	a.agentWSMu.Lock()
 	active := a.agentWSConnections[session.machineCode] == session
-	latestSeq := a.agentTelemetrySeq[session.machineCode]
-	a.agentWSMu.Unlock()
-	if !active || (request.eventSeq > 0 && latestSeq != request.eventSeq) {
+	if !active {
+		a.agentWSMu.Unlock()
 		return
 	}
+	if a.agentTelemetryPersistAt == nil {
+		a.agentTelemetryPersistAt = make(map[string]time.Time)
+	}
+	// Throttle failed attempts too, so a database outage cannot create a
+	// tight retry loop. The next queued snapshot is retained until this window.
+	a.agentTelemetryPersistAt[session.machineCode] = time.Now()
+	a.agentWSMu.Unlock()
 
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
