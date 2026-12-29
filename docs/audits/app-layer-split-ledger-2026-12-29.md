@@ -934,3 +934,13 @@ prune dangling proxy/group/rule references
 - 保持锁引用计数与清理条件、取消等待者不占用锁、同一Agent严格串行且不同Agent互不阻塞、锁释放once保护、10秒数据库操作Context、命令JSON与ACK状态验证/诊断脱敏/配置数据上限不变。
 - WebSocket生命周期主循环只保留连接与消息分派，不改变命令协议。
 - 未运行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.34 Agent WebSocket 会话入口与帧循环拆分
+
+- 基线 HEAD：`09b9bc456aca2addafd1c17a2bca2fffbf3eaae0`。
+- 新增 `agent_websocket_session.go`，将完整 `handleAgentWebSocket` 握手后会话管理与消息帧分派循环从传输基础文件迁出。
+- 原 `agent_websocket.go` 仅保留Agent WS upgrader、连接结构、close/ping/write等底层传输原语。
+- 保持pending session先登记、per-Agent命令锁、凭据二次验证、session replacement fence、心跳持久化与ACK顺序、全局session mutex只保护内存状态、取消/关闭/WaitGroup join及事件发布顺序不变。
+- 消息分派仍调用拆分后的Apply、Command、Revocation模块，不改变任何协议类型/响应合同。
+- 未运行gofmt、编译、单元测试、Race或Vet。
