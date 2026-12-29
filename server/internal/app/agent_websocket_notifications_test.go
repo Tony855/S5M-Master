@@ -28,7 +28,7 @@ func TestSignalAgentWSConfigAvailableCoalescesPerCurrentSession(t *testing.T) {
 
 func TestAgentWebSocketConfigAvailableAfterHeartbeatAndOnReconnect(t *testing.T) {
 	app, machineCode, token := websocketTestApp(t)
-	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\\n"); err != nil {
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\n"); err != nil {
 		t.Fatalf("save approved Agent config: %v", err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
