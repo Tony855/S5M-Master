@@ -409,7 +409,21 @@
               <div class="agent-detail-sections">
                 <section class="agent-detail-block"><h4>设备信息</h4><dl><div><dt>设备名称</dt><dd>{{ selectedAgent.remark || '未设置' }}</dd></div><div><dt>主机名</dt><dd>{{ selectedAgent.hostname || '未上报' }}</dd></div><div><dt>操作系统</dt><dd>{{ selectedAgent.os || '未知' }}{{ selectedAgent.arch ? ' / ' + selectedAgent.arch : '' }}</dd></div><div><dt>运行环境</dt><dd>{{ selectedAgent.runtimePlatformReported ? (selectedAgent.runtimePlatform === 'routeros_container' ? 'RouterOS Container' : (selectedAgent.runtimePlatform === 'linux_container' ? 'Linux Container' : selectedAgent.runtimePlatform)) : '未上报' }}</dd></div><div><dt>最后心跳</dt><dd>{{ selectedAgent.updated_at || '暂无记录' }}</dd></div><div><dt>最后遥测</dt><dd>{{ selectedAgent.telemetryUpdatedAtLabel || '暂无记录' }}</dd></div></dl></section>
                 <section class="agent-detail-block"><h4>授权详情</h4><dl><div><dt>授权状态</dt><dd>{{ selectedAgent.authorized ? '已授权' : (selectedAgent.tokenConfigured ? '待授权' : '未授权') }}</dd></div><div><dt>授权说明</dt><dd>{{ selectedAgent.authorized ? '设备已通过服务器授权。' : (selectedAgent.tokenConfigured ? '设备专属凭据已配置，尚未完成授权注册。' : '设备尚未配置专属授权凭据。') }}</dd></div></dl></section>
-                <section class="agent-detail-block"><h4>连接详情</h4><dl><div><dt>连接状态</dt><dd>{{ selectedAgent.online ? '在线' : '离线' }}</dd></div><div><dt>遥测状态</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? '数据有效' : '暂无数据') }}</dd></div><div><dt>活动连接</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? selectedAgent.connections : '暂无数据') }}</dd></div><div><dt>实时上传</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? fmtSpeed(selectedAgent.uploadSpeed || 0) : '暂无数据') }}</dd></div><div><dt>实时下载</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? fmtSpeed(selectedAgent.downloadSpeed || 0) : '暂无数据') }}</dd></div><div><dt>Mihomo 状态</dt><dd>{{ agentMihomoStatus(selectedAgent) }}</dd></div><div v-if="selectedAgent.runtimeMessage || selectedAgent.lastError"><dt>运行诊断</dt><dd>{{ selectedAgent.lastError || selectedAgent.runtimeMessage }}</dd></div></dl></section>
+                <section class="agent-detail-block">
+                  <h4>连接详情</h4>
+                  <dl>
+                    <div><dt>连接状态</dt><dd>{{ selectedAgent.online ? '在线' : '离线' }}</dd></div>
+                    <div><dt>遥测状态</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? '数据有效' : '暂无数据') }}</dd></div>
+                    <div><dt>活动连接</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? selectedAgent.connections : '暂无数据') }}</dd></div>
+                    <div><dt>实时上传</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? fmtSpeed(selectedAgent.uploadSpeed || 0) : '暂无数据') }}</dd></div>
+                    <div><dt>实时下载</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? fmtSpeed(selectedAgent.downloadSpeed || 0) : '暂无数据') }}</dd></div>
+                    <div v-if="selectedAgent.telemetryStale && !selectedAgent.telemetryError"><dt>遥测说明</dt><dd>{{ selectedAgent.telemetryUpdatedAt ? '超过 15 秒未收到新的有效遥测数据。' : '尚未收到有效遥测样本。' }}</dd></div>
+                    <div v-if="selectedAgent.trafficError"><dt>流量采集诊断</dt><dd>{{ selectedAgent.trafficError }}</dd></div>
+                    <div v-if="selectedAgent.connectionsError"><dt>连接采集诊断</dt><dd>{{ selectedAgent.connectionsError }}</dd></div>
+                    <div><dt>Mihomo 状态</dt><dd>{{ agentMihomoStatus(selectedAgent) }}</dd></div>
+                    <div v-if="selectedAgent.runtimeMessage || selectedAgent.lastError"><dt>运行诊断</dt><dd>{{ selectedAgent.lastError || selectedAgent.runtimeMessage }}</dd></div>
+                  </dl>
+                </section>
                 <section class="agent-detail-block agent-source-pools-block">
                   <h4>IP/CIDR 地址池</h4>
                   <p class="agent-detail-muted">每台设备可配置多个互不重叠的 IPv4 地址池。自动分配会跳过网络地址、广播地址以及末段为 .1 和 .255 的地址；Master 不会自动修改终端 IP。</p>
