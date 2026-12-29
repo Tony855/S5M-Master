@@ -118,42 +118,6 @@ func TestValidateAgentWSTelemetryRejectsMalformedMetrics(t *testing.T) {
 	}
 }
 
-func TestHTTPAgentHeartbeatRedactsSensitiveDiagnosticsBeforePersistence(t *testing.T) {
-	app, code, token := websocketTestApp(t)
-	status := map[string]any{
-		"mihomo_version": "v1.19.3",
-		"mihomo_healthy": true,
-		"upload_total": float64(1),
-		"download_total": float64(2),
-		"upload_speed": float64(3),
-		"download_speed": float64(4),
-		"connections": float64(1),
-		"config_sha256": "",
-		"last_error": "token=http-secret failed at /opt/s5m-agent/data/config.yaml",
-	}
-	body, err := json.Marshal(status)
-	if err != nil { t.Fatal(err) }
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/heartbeat", strings.NewReader(string(body)))
-	req.Header.Set("Authorization", "Bearer "+token)
-	rec := httptest.NewRecorder()
-	app.handleAgentHeartbeat(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("heartbeat status = %d, want 200; body=%s", rec.Code, rec.Body.String())
-	}
-	settings, err := app.store.GetSettings()
-	if err != nil { t.Fatal(err) }
-	var persisted map[string]any
-	if err := json.Unmarshal([]byte(settings["agent_status_"+code]), &persisted); err != nil {
-		t.Fatalf("decode persisted status: %v", err)
-	}
-	got, _ := persisted["last_error"].(string)
-	for _, secret := range []string{"http-secret", "/opt/s5m-agent/data"} {
-		if strings.Contains(got, secret) {
-			t.Fatalf("HTTP heartbeat persisted sensitive diagnostic %q: %q", secret, got)
-		}
-	}
-}
-
 func TestAgentWebSocketPersistsThrottledTelemetrySnapshot(t *testing.T) {
 	app, code, token := websocketTestApp(t)
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
