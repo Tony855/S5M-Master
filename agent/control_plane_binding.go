@@ -178,3 +178,9 @@ func clearRevokedAgentBinding() error {
 	return nil
 }
 
+func (e *agentCredentialRejectedError) Error() string {
+	if e == nil {
+		return "Agent credentials rejected by controller"
+	}
+	return fmt.Sprintf("Agent credentials rejected by controller: WebSocket handshake HTTP %d", e.statusCode)
+}
