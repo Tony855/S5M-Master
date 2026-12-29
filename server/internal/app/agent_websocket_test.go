@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -2127,5 +2128,63 @@ func TestAgentWebSocketSessionRegistryReclaimsDisconnectedSessions(t *testing.T)
 		if active || pending != 0 {
 			t.Fatalf("session %d was not reclaimed: active=%v pending=%d", attempt+1, active, pending)
 		}
+	}
+}
+
+
+func TestAgentWebSocketJSONWritesAreSerialized(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := agentWSUpgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+
+		const writers = 24
+		var wg sync.WaitGroup
+		errs := make(chan error, writers)
+		for i := 0; i < writers; i++ {
+			wg.Add(1)
+			go func(id int) {
+				defer wg.Done()
+				errs <- writeAgentWSJSON(conn, "ws-write-lock-test", map[string]any{
+					"type": "test.concurrent", "id": id,
+				})
+			}(i)
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			if err != nil {
+				return
+			}
+		}
+	}))
+	defer server.Close()
+
+	url := "ws" + strings.TrimPrefix(server.URL, "http")
+	client, _, err := websocket.DefaultDialer.Dial(url, nil)
+	if err != nil {
+		t.Fatalf("dial websocket test server: %v", err)
+	}
+	defer client.Close()
+	_ = client.SetReadDeadline(time.Now().Add(5 * time.Second))
+
+	seen := make(map[int]bool)
+	for i := 0; i < 24; i++ {
+		var message struct {
+			Type string `json:"type"`
+			ID   int    `json:"id"`
+		}
+		if err := client.ReadJSON(&message); err != nil {
+			t.Fatalf("read concurrent frame %d: %v", i, err)
+		}
+		if message.Type != "test.concurrent" || message.ID < 0 || message.ID >= 24 {
+			t.Fatalf("unexpected concurrent frame: %#v", message)
+		}
+		if seen[message.ID] {
+			t.Fatalf("duplicate concurrent frame id %d", message.ID)
+		}
+		seen[message.ID] = true
 	}
 }

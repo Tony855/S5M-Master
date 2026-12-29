@@ -72,6 +72,21 @@ func runAgentWSPingLoop(ctx context.Context, conn *websocket.Conn, machineCode s
 	}
 }
 
+// agentServerWSWriteLocks serializes data frames per socket. Gorilla WebSocket
+// permits one concurrent writer; Ping/Close control frames remain on WriteControl.
+var agentServerWSWriteLocks sync.Map
+
+func lockAgentServerWSWrite(conn *websocket.Conn) func() {
+	value, _ := agentServerWSWriteLocks.LoadOrStore(conn, &sync.Mutex{})
+	mutex := value.(*sync.Mutex)
+	mutex.Lock()
+	return mutex.Unlock
+}
+
+func forgetAgentServerWSWriteLock(conn *websocket.Conn) {
+	agentServerWSWriteLocks.Delete(conn)
+}
+
 // writeAgentWSJSON applies a bounded write deadline to every server-to-Agent
 // frame. A slow or half-open peer must not stall command/config handling
 // indefinitely or make the control channel appear unresponsive.
@@ -87,6 +102,8 @@ func writeAgentWSJSON(conn *websocket.Conn, machineCode string, payload any) err
 			messageType = value
 		}
 	}
+	unlock := lockAgentServerWSWrite(conn)
+	defer unlock()
 	if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		fmt.Printf("agent_ws: set write deadline failed machine_code=%q message_type=%q: %s\n", machineCode, messageType, safeAgentWebSocketError("设置写入超时", err))
 		return err

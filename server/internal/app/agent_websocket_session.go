@@ -45,6 +45,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 		// join the session-owned Ping and telemetry persistence workers before unregistering the session.
 		_ = conn.Close()
 		session.backgroundWG.Wait()
+		forgetAgentServerWSWriteLock(conn)
 		a.agentWSMu.Lock()
 		delete(a.agentWSPending, session)
 		if a.agentWSConnections[machineCode] == session {
