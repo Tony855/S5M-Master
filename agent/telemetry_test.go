@@ -400,11 +400,18 @@ func TestDecodeMihomoConnectionsPayloadRequiresCompleteFields(t *testing.T) {
 			if err != nil {
 				t.Fatalf("decode failed: %v", err)
 			}
-			if got.UploadTotal != 0 && got.UploadTotal != 123 {
-				t.Fatalf("unexpected upload counter: %d", got.UploadTotal)
+			wantUpload, wantDownload := uint64(0), uint64(0)
+			switch tc.name {
+			case "valid populated snapshot":
+				wantUpload, wantDownload = 123, 456
+			case "valid null connections snapshot":
+				wantUpload, wantDownload = 1, 2
 			}
-			if got.DownloadTotal != 0 && got.DownloadTotal != 456 {
-				t.Fatalf("unexpected download counter: %d", got.DownloadTotal)
+			if got.UploadTotal != wantUpload {
+				t.Fatalf("upload counter = %d, want %d", got.UploadTotal, wantUpload)
+			}
+			if got.DownloadTotal != wantDownload {
+				t.Fatalf("download counter = %d, want %d", got.DownloadTotal, wantDownload)
 			}
 			if (tc.name == "valid empty snapshot" || tc.name == "valid null connections snapshot") && got.Connections == nil {
 				t.Fatal("valid empty connection snapshot must normalize to a non-nil empty slice")
