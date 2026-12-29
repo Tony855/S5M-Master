@@ -2839,8 +2839,21 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 复核批次 63 的已有覆盖：持久化 journal、catalog query/scan/iteration/close 故障、恢复阶段进程崩溃、重启后幂等恢复、活动连接拒绝、权限失败与回滚失败 fail-closed。
 - 发现缺口：请求取消单测没有在“已取得 restore advisory lock 且已读取 catalog”后取消；现有子进程 crash tests 也没有真实终止 maintenance backend。
 - 旧的重复启动状态矩阵测试已由提交 `d6bc212a413fe0279d5053bec0ca8c55fc3483e5` 移除，原因是它与专用 crash-boundary recovery suite 重复，且在 Race CI 中因短暂活动连接造成不稳定失败。当前提交 `3f5ca9c3f14b85dc4a8c1e7f97eba50a9828f962` 恢复共享 fixture helper，供仍保留的 ambiguous/active-connection tests 使用；没有恢复旧测试。
-- 本批增加两个真实 PostgreSQL 故障测试：恢复 catalog 快照后取消 context；恢复 catalog 快照后使用 `pg_terminate_backend` 终止维护连接。两者都检查错误返回、journal 原样保留、target/candidate/retained 目录和数据标记不变；生产恢复代码不变。
+- 本批增加三个真实 PostgreSQL 故障测试：恢复 catalog 快照后取消 context；恢复 catalog 快照后使用 `pg_terminate_backend` 终止维护连接；读取快照后模拟外部管理员重命名目标库，验证陈旧快照被拒绝。三者均检查错误返回、journal 保留和数据库目录/数据标记不被错误改写；生产恢复代码不变。
 - 基线 CI：[Main Branch Validation #52634530742](https://github.com/Tony855/S5M-Master/actions/runs/52634530742)，HEAD `3f5ca9c3f14b85dc4a8c1e7f97eba50a9828f962`，3/3 jobs 成功。该结果是本批测试加入前的基线，不替代新 HEAD CI。
 - 浏览器六页面、四主题、七视口（168 个页面/主题/视口组合）最近一次成功证据为 [Admin Browser Acceptance #52632731198](https://github.com/Tony855/S5M-Master/actions/runs/52632731198)，HEAD `3543ef6b3796626ebacb6ca502c42f548fbaff25`；安装器最近一次成功证据为 [Installer Validation #52632731100](https://github.com/Tony855/S5M-Master/actions/runs/52632731100)，同为旧 SHA。均不冒充新 HEAD 验收。
 - 真实 Staging 首屏耗时、真实生产 PostgreSQL 负载、公网反向代理 WebSocket soak 未执行，继续标记外部环境阻塞。
 - 本批未合并 PR、未部署、未发布镜像、未执行真实安装/升级或 Agent 操作。
+
+
+### 批次 101 CI 诊断与测试夹具修正
+- 首轮新增测试的 CI [Main Branch Validation #52635746181](https://github.com/Tony855/S5M-Master/actions/runs/52635746181) 失败在 PostgreSQL 全量测试；Agent Race/Build 与 Admin JS/样式合同均成功。
+- 失败一：恢复 context 与 advisory-lock connection 共用，取消后连接被 database/sql 标记为 bad connection，测试却错误地只接受 `context.Canceled`。现改为独立 `lockCtx` 和 `recoveryCtx`，验证恢复取消时 fail-closed。
+- 失败二：retained 数据库本来就禁止连接，测试直接连接读取数据标记被 PostgreSQL 正确拒绝。现增加仅用于断言的临时连接开关，读取后 defer 恢复 `ALLOW_CONNECTIONS=false`；生产恢复逻辑与门禁不变。
+- 另增加陈旧 catalog 快照测试：读取状态后由外部管理员重命名目标库，恢复协调器必须返回错误并保留 journal，不得误认旧快照为权威状态。
+
+
+### 批次 101 第二轮 CI 诊断
+- [Main Branch Validation #52636666384](https://github.com/Tony855/S5M-Master/actions/runs/52636666384)：Agent 与 Admin jobs 成功；Master PostgreSQL job 仅剩陈旧快照测试的 retained marker 读取路径失败。
+- 取消测试与真实 maintenance backend 终止测试均已通过。失败原因是陈旧快照测试仍直接连接一个按场景禁连的 retained 数据库；已将该读取改为临时开放、读取后恢复禁连的专用测试辅助函数。
+- 这仍是测试夹具访问方式问题，不是恢复协调器对陈旧 catalog 的误操作；生产状态机不改。
