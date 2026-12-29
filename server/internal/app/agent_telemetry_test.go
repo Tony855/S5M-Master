@@ -293,15 +293,21 @@ func TestAgentTelemetryPersistenceRejectsSupersededSession(t *testing.T) {
 	app.agentWSConnections = map[string]*agentWSConnection{code: currentSession}
 	app.agentWSMu.Unlock()
 
+	before, err := app.store.GetSettings()
+	if err != nil {
+		t.Fatalf("read initial settings: %v", err)
+	}
+	initialStatus := before["agent_status_"+code]
+
 	app.persistAgentTelemetrySnapshot(context.Background(), oldSession, agentTelemetryPersistRequest{
 		status: map[string]any{"upload_speed": float64(999)},
 		receivedAt: time.Now(),
 	})
-	settings, err := app.store.GetSettings()
+	after, err := app.store.GetSettings()
 	if err != nil {
 		t.Fatalf("read persisted settings: %v", err)
 	}
-	if settings["agent_status_"+code] != "" {
-		t.Fatalf("superseded session persisted telemetry: %q", settings["agent_status_"+code])
+	if after["agent_status_"+code] != initialStatus {
+		t.Fatalf("superseded session changed persisted telemetry: before=%q after=%q", initialStatus, after["agent_status_"+code])
 	}
 }
