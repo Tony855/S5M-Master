@@ -2831,3 +2831,16 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
   - https://github.com/Tony855/S5M-Master/actions/runs/52364110516
 - 台帐更新会产生新 HEAD；因此本 SHA 的运行仅作为本批诊断证据，不能替代最新台帐 HEAD 的完整 8 项 CI。必须在包含本批台帐的最终 HEAD 上重新跑齐 8 项并核对每个 run 的 head SHA。
 - PR #691 继续 Draft/Open，不合并、不部署、不发布、不操作真实 Agent。真实 Staging 页面性能、生产 PostgreSQL 负载、公网 WebSocket soak 与人工 Staging 登录/改密验收仍未执行。
+
+
+## 2026-12-30 — 批次 101：PostgreSQL restore 取消与维护连接中断验证
+
+- 审计基线：`3f5ca9c3f14b85dc4a8c1e7f97eba50a9828f962`（main）。本轮范围仍仅限 `Tony855/S5M-Master`。
+- 复核批次 63 的已有覆盖：持久化 journal、catalog query/scan/iteration/close 故障、恢复阶段进程崩溃、重启后幂等恢复、活动连接拒绝、权限失败与回滚失败 fail-closed。
+- 发现缺口：请求取消单测没有在“已取得 restore advisory lock 且已读取 catalog”后取消；现有子进程 crash tests 也没有真实终止 maintenance backend。
+- 旧的重复启动状态矩阵测试已由提交 `d6bc212a413fe0279d5053bec0ca8c55fc3483e5` 移除，原因是它与专用 crash-boundary recovery suite 重复，且在 Race CI 中因短暂活动连接造成不稳定失败。当前提交 `3f5ca9c3f14b85dc4a8c1e7f97eba50a9828f962` 恢复共享 fixture helper，供仍保留的 ambiguous/active-connection tests 使用；没有恢复旧测试。
+- 本批增加两个真实 PostgreSQL 故障测试：恢复 catalog 快照后取消 context；恢复 catalog 快照后使用 `pg_terminate_backend` 终止维护连接。两者都检查错误返回、journal 原样保留、target/candidate/retained 目录和数据标记不变；生产恢复代码不变。
+- 基线 CI：[Main Branch Validation #52634530742](https://github.com/Tony855/S5M-Master/actions/runs/52634530742)，HEAD `3f5ca9c3f14b85dc4a8c1e7f97eba50a9828f962`，3/3 jobs 成功。该结果是本批测试加入前的基线，不替代新 HEAD CI。
+- 浏览器六页面、四主题、七视口（168 个页面/主题/视口组合）最近一次成功证据为 [Admin Browser Acceptance #52632731198](https://github.com/Tony855/S5M-Master/actions/runs/52632731198)，HEAD `3543ef6b3796626ebacb6ca502c42f548fbaff25`；安装器最近一次成功证据为 [Installer Validation #52632731100](https://github.com/Tony855/S5M-Master/actions/runs/52632731100)，同为旧 SHA。均不冒充新 HEAD 验收。
+- 真实 Staging 首屏耗时、真实生产 PostgreSQL 负载、公网反向代理 WebSocket soak 未执行，继续标记外部环境阻塞。
+- 本批未合并 PR、未部署、未发布镜像、未执行真实安装/升级或 Agent 操作。
