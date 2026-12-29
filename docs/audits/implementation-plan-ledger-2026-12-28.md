@@ -1534,10 +1534,11 @@
 2. 在 `candidate_promoted` 目录状态下先取得与生产相同的 advisory lock，并读取 catalog 快照。
 3. 取消 recovery context 后直接调用恢复协调器，断言恢复立即 fail-closed，journal 原样保留，target/candidate/retained 的存在状态、allow_connections 和数据标记均不变化。
 4. 另一个测试在 catalog 快照读取后，通过 `pg_terminate_backend` 真实终止 maintenance backend，再调用恢复协调器；断言连接错误不会被当作成功，journal 与数据库目录均保持原样。
-5. 不注入生产代码开关、不跳过 Race、不降低超时或活动连接门禁；现有子进程 crash、第二次启动幂等、活动连接和 catalog 故障测试继续保留。
+5. 在读取 catalog 快照后模拟外部数据库重命名，验证陈旧快照不能驱动错误恢复或清理 journal。
+6. 不注入生产代码开关、不跳过 Race、不降低超时或活动连接门禁；现有子进程 crash、第二次启动幂等、活动连接和 catalog 故障测试继续保留。
 
 ### 实施与验收
-- 新增 `assertPromotedRestoreFixtureUnchanged`、`TestPostgresRestoreRecoveryCancellationPreservesJournalAndCatalog`、`TestPostgresRestoreRecoveryMaintenanceConnectionLossPreservesJournalAndCatalog`，仅扩充 `server/internal/app/postgres_restore_recovery_postgres_test.go`。
+- 新增 `assertPromotedRestoreFixtureUnchanged`、`TestPostgresRestoreRecoveryCancellationPreservesJournalAndCatalog`、`TestPostgresRestoreRecoveryMaintenanceConnectionLossPreservesJournalAndCatalog`、`TestPostgresRestoreRecoveryRejectsStaleCatalogSnapshot`，仅扩充 `server/internal/app/postgres_restore_recovery_postgres_test.go`。
 - 代码与台帐同批提交；新 HEAD 的 PostgreSQL 17 全量测试、Race、go vet、Server CI 与 Main Branch Validation 未完成前，不标记本批通过。
 - 不改变恢复生产逻辑、数据库 schema、安装脚本、HTTP/API；不部署、不发布、不操作真实 Agent。
 - 真实 Staging 安装升级/回滚、生产数据库负载仍属外部验收，不由 CI fixture 代替。

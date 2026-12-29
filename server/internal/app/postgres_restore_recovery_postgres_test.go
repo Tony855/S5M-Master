@@ -675,3 +675,69 @@ func TestPostgresRestoreRecoveryMaintenanceConnectionLossPreservesJournalAndCata
 	}
 	assertPromotedRestoreFixtureUnchanged(t, fixture)
 }
+
+
+func TestPostgresRestoreRecoveryRejectsStaleCatalogSnapshot(t *testing.T) {
+	fixture := newRestoreRecoveryFixture(t, "candidate_promoted", "promoted_target_and_retained")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	conn, release, err := acquirePostgresRestoreLock(ctx, fixture.admin, fixture.journal.TargetDatabase)
+	if err != nil {
+		t.Fatalf("acquire restore recovery lock: %v", err)
+	}
+	defer release()
+
+	states, err := readPostgresRestoreDatabaseStates(ctx, postgresRestoreSQLCatalogQueryer{conn: conn}, fixture.names)
+	if err != nil {
+		t.Fatalf("read catalog before external state change: %v", err)
+	}
+
+	// Simulate an out-of-band administrator changing the catalog after the
+	// recovery snapshot was read. The recovery coordinator must not treat the
+	// stale snapshot as authority to rename or clear the journal.
+	if _, err := fixture.admin.ExecContext(ctx,
+		"ALTER DATABASE "+pgx.Identifier{fixture.journal.TargetDatabase}.Sanitize()+
+			" RENAME TO "+pgx.Identifier{fixture.journal.CandidateDatabase}.Sanitize()); err != nil {
+		t.Fatalf("simulate external catalog rename after snapshot: %v", err)
+	}
+
+	err = reconcilePendingPostgresRestoreCatalog(ctx, conn, fixture.cfg, fixture.journal, states)
+	if err == nil {
+		t.Fatal("recovery unexpectedly accepted a stale catalog snapshot after an external rename")
+	}
+	if fixture.exists(t, fixture.journal.TargetDatabase) {
+		t.Fatal("stale-snapshot recovery unexpectedly recreated or retained the old target name")
+	}
+	if !fixture.exists(t, fixture.journal.CandidateDatabase) {
+		t.Fatal("external rename target disappeared after stale-snapshot recovery")
+	}
+	if !fixture.exists(t, fixture.journal.RetainedDatabase) {
+		t.Fatal("retained original database disappeared after stale-snapshot recovery")
+	}
+	if !fixture.allowConnections(t, fixture.journal.CandidateDatabase) {
+		t.Fatal("candidate database connection state changed after stale-snapshot rejection")
+	}
+	if fixture.allowConnections(t, fixture.journal.RetainedDatabase) {
+		t.Fatal("retained database connection state changed after stale-snapshot rejection")
+	}
+	if got := fixture.marker(t, fixture.journal.CandidateDatabase); got != "promoted-candidate" {
+		t.Fatalf("candidate marker=%q, want promoted-candidate", got)
+	}
+	if got := fixture.marker(t, fixture.journal.RetainedDatabase); got != "original-retained" {
+		t.Fatalf("retained marker=%q, want original-retained", got)
+	}
+	journal, err := readPostgresRestoreJournal(fixture.cfg.BackupDir)
+	if err != nil || journal == nil {
+		t.Fatalf("journal after stale-snapshot rejection=%#v err=%v; want preserved journal", journal, err)
+	}
+	if journal.Version != fixture.journal.Version ||
+		journal.TargetDatabase != fixture.journal.TargetDatabase ||
+		journal.AppUsername != fixture.journal.AppUsername ||
+		journal.CandidateDatabase != fixture.journal.CandidateDatabase ||
+		journal.RetainedDatabase != fixture.journal.RetainedDatabase ||
+		journal.Stage != fixture.journal.Stage ||
+		!journal.UpdatedAt.Equal(fixture.journal.UpdatedAt) {
+		t.Fatalf("journal after stale-snapshot rejection=%#v; want unchanged journal %#v", journal, fixture.journal)
+	}
+}
