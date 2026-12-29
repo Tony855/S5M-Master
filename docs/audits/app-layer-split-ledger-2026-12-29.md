@@ -1225,3 +1225,12 @@ prune dangling proxy/group/rule references
 - 按职责重新整理文件级 imports；不改任何函数签名、SQL、advisory lock 获取/释放顺序、数据库连接生命周期、catalog 状态判定、数据库重命名/连接启停、journal 持久化顺序或错误语义。
 - 既有 `postgres_restore_journal_test.go`、PostgreSQL 17 恢复故障/重启测试保持原位；没有删减测试，也没有改变恢复状态机。此提交仅为文件职责归位，仍需在新 HEAD 执行 Server Go tests、PostgreSQL 17、Race、vet、Installer、Browser Acceptance 和完整 PR CI。
 - 未执行真实数据库恢复、未部署、未发布；PR #691 保持 Draft/Open。
+
+
+### 6.61 Server WebSocket 与空占位文件清理
+
+- 清理 `server/internal/app/agent_websocket.go` 中函数迁移后遗留的空白区和指向已迁出函数的孤立注释；保留当前文件实际拥有的 Agent WebSocket upgrader、连接状态类型、关闭、Ping 与有界 JSON 写入实现。
+- 修正 Ping 失败日志格式字符串中的双重转义，使日志按预期换行；不改变 Ping 周期、deadline、连接关闭方式、Origin 校验或 WebSocket 帧行为。
+- 删除仅含 `package app`、没有任何声明的 `browser_websocket.go` 与 `handlers.go` 空占位文件；实际实现仍由现有职责文件提供。未删除任何生产函数或测试。
+- `server/web/browser_websocket`、Agent WebSocket 生命周期及协议合同保持不变。需在最新 HEAD 重新执行 Go tests、Race、vet、PostgreSQL 17、Installer、Browser Acceptance 和完整 PR CI。
+- 未部署、未发布；PR #691 保持 Draft/Open。
