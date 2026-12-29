@@ -42,11 +42,12 @@ func closeAgentWebSocket(conn *websocket.Conn, reason string) {
 }
 
 type agentWSConnection struct {
-	conn         *websocket.Conn
-	cancel       context.CancelFunc
-	machineCode  string
+	conn *websocket.Conn
+	cancel context.CancelFunc
+	machineCode string
 	backgroundWG sync.WaitGroup
 	telemetryQueue chan agentTelemetryPersistRequest
+	configWake chan struct{}
 }
 
 func runAgentWSPingLoop(ctx context.Context, conn *websocket.Conn, machineCode string, interval time.Duration) {

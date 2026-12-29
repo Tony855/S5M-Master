@@ -32,7 +32,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	// Track upgraded sockets before they wait for the per-Agent command lock.
 	// Shutdown and revocation must be able to cancel these pending sessions too.
 	sessionCtx, cancelSession := context.WithCancel(r.Context())
-	session := &agentWSConnection{conn: conn, cancel: cancelSession, machineCode: machineCode, telemetryQueue: make(chan agentTelemetryPersistRequest, 1)}
+	session := &agentWSConnection{conn: conn, cancel: cancelSession, machineCode: machineCode, telemetryQueue: make(chan agentTelemetryPersistRequest, 1), configWake: make(chan struct{}, 1)}
 	a.agentWSMu.Lock()
 	if a.agentWSPending == nil {
 		a.agentWSPending = make(map[*agentWSConnection]struct{})
@@ -138,6 +138,13 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 		defer session.backgroundWG.Done()
 		a.runAgentTelemetryPersistence(sessionCtx, session)
 	}()
+	session.backgroundWG.Add(1)
+	go func() {
+		defer session.backgroundWG.Done()
+		a.runAgentWSConfigNotificationLoop(sessionCtx, session)
+	}()
+	// Reconcile durable pending Apply state on every authenticated reconnect.
+	a.signalAgentWSConfigAvailable(machineCode)
 
 	for {
 		messageType, payload, readErr := conn.ReadMessage()
