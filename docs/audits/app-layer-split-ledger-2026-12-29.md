@@ -805,3 +805,13 @@ prune dangling proxy/group/rule references
 - 保持1 MiB请求体限制、导入内容解析失败原因、全局授权拒绝、Agent授权校验、重复节点过滤、写入失败重试命名、复核门禁先行、同步失败标记与原JSON响应字段不变。
 - 代理导入仍使用既有 `internal/proxy` 实现，不复制协议解析逻辑。
 - 未运行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.20 Browser WebSocket ticket 与系统日志 Handler 拆分（统一批次）
+
+- 基线 HEAD：`2eca810cceca62d1c80aeaba13d0977e6e523a75`。
+- 新增 `handlers_browser_ticket.go`：迁移一次性Browser WebSocket ticket生成、过期清理和30秒有效期处理。
+- 新增 `handlers_system_logs.go`：迁移systemd日志读取、权限故障提示与日志输出规范化。
+- 两者分别归属浏览器实时通道入口和系统运维日志，不混入代理/Agent业务Handler。
+- 保持ticket随机字节数、hex编码、管理员校验、锁范围、过期时点与日志读取错误响应不变。
+- 未运行gofmt、编译、单元测试、Race或Vet。
