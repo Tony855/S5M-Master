@@ -129,3 +129,31 @@ func TestAgentWSReadMuxStopJoinsReaderAndUnregistersConnection(t *testing.T) {
 		t.Fatal("stopped reader mux remained registered for the connection")
 	}
 }
+
+func TestAgentWSReadMuxRejectsAmbiguousOrUnknownConfigAvailableHint(t *testing.T) {
+	cases := []struct { name, payload string }{
+		{name: "duplicate type key", payload: `{"type":"config.available","type":"config.available","request_id":"apply-1","config_generation":7,"sha256":"0000000000000000000000000000000000000000000000000000000000000000"}`},
+		{name: "unknown field", payload: `{"type":"config.available","request_id":"apply-1","config_generation":7,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","unexpected":true}`},
+		{name: "trailing JSON value", payload: `{"type":"config.available","request_id":"apply-1","config_generation":7,"sha256":"0000000000000000000000000000000000000000000000000000000000000000"} {}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := (&websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}).Upgrade(w, r, nil)
+				if err != nil { return }
+				defer conn.Close()
+				_ = conn.WriteMessage(websocket.TextMessage, []byte(tc.payload))
+			}))
+			defer server.Close()
+			url := "ws" + server.URL[len("http"): ]
+			conn, _, err := websocket.DefaultDialer.Dial(url, nil)
+			if err != nil { t.Fatal(err) }
+			mux := startAgentWSReadMux(conn)
+			defer stopAgentWSReadMux(conn, mux)
+			var response struct { Type string `json:"type"` }
+			if err := readAgentWSJSONStrict(conn, &response, 2*time.Second); err == nil {
+				t.Fatal("ambiguous or unknown config.available frame must fail closed")
+			}
+		})
+	}
+}

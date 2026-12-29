@@ -2417,3 +2417,13 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - CI #52583295039 在 PostgreSQL 17 全量测试的编译阶段发现 `agent_websocket_notifications_test.go` 将只返回 `error` 的 `sendAgentWSConfigAvailable` 误按两个返回值接收。
 - 已将调用修正为单个 `notifyErr` 接收；生产代码和通知协议不变。
 - 该 CI 的 Agent 与 Admin jobs 均通过；Master job 因上述测试编译错误失败。修正后必须以新提交 SHA 重新运行完整三组 CI，不得复用旧 SHA 结果。
+
+
+### 15.18 A+ 主 WebSocket 异步通知帧严格解析补强（2026-12-30）
+
+- 对 Agent 单 Reader mux 与既有严格 JSON 解码器进行逐路径审查，发现 `config.available` 异步提示帧此前先用宽松的 `json.Unmarshal` 直接解析完整结构，绕过了主 WebSocket 其他响应帧使用的重复 JSON key、未知字段、消息大小及单 JSON 值校验。
+- 该提示只用于唤醒 Agent，配置内容仍必须从 Master 持久化 Pending Apply snapshot 拉取；因此该问题不构成绕过配置授权或直接应用任意 YAML 的路径，但属于协议输入校验不一致，可能让歧义/扩展字段帧被接受为有效提示。
+- 本批修复：先只读取消息类型 discriminator；确认是 `config.available` 后，再统一调用 `decodeAgentWSJSONStrict`，执行重复 key、未知字段、3 MiB 上限及 trailing JSON 检查。原有 generation、request ID、SHA-256 格式校验、通知合并队列、单 Reader 结构与持久化 snapshot 权威来源保持不变。
+- 新增回归用例覆盖重复 `type` key、未知字段、尾随第二个 JSON 值；现有合法通知合并、无效 generation/digest、响应队列溢出和 Reader 生命周期测试保留。
+- 本节代码修复提交后，必须以最终提交 SHA 重新运行 main-branch-validation 的 Master PostgreSQL 17 全量测试、Race、govulncheck、Vet、Build，以及 Agent Race/Build 与 Admin 合约测试；在最终同 SHA 的全部 jobs 完成前不得标记验收通过。
+- 本批未改变通知协议字段，不发送 YAML，不修改配置授权/Apply 生命周期语义；未发布镜像、未创建 Release、未部署或重启 Agent、未操作真实设备。

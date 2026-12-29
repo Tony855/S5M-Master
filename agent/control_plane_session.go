@@ -722,13 +722,26 @@ func (m *agentWSReadMux) readLoop(conn *websocket.Conn) {
 			return
 		}
 		if messageType == websocket.TextMessage {
-			var hint struct {
+			// Inspect only the discriminator first. Once this is a config.available
+			// frame, apply the same duplicate-key, unknown-field, size, and single-
+			// JSON-value checks as every other strict control-plane response.
+			var discriminator struct {
 				Type string `json:"type"`
-				RequestID string `json:"request_id"`
-				Generation uint64 `json:"config_generation"`
-				SHA256 string `json:"sha256"`
 			}
-			if json.Unmarshal(payload, &hint) == nil && hint.Type == "config.available" {
+			if json.Unmarshal(payload, &discriminator) == nil && discriminator.Type == "config.available" {
+				var hint struct {
+					Type string `json:"type"`
+					RequestID string `json:"request_id"`
+					Generation uint64 `json:"config_generation"`
+					SHA256 string `json:"sha256"`
+				}
+				if err := decodeAgentWSJSONStrict(payload, &hint); err != nil {
+					select {
+					case m.responses <- agentWSInboundFrame{err: fmt.Errorf("Master config.available hint is not strict JSON: %w", err)}:
+					case <-m.stop:
+					}
+					return
+				}
 				digest, digestErr := hex.DecodeString(strings.TrimSpace(hint.SHA256))
 				if hint.Generation == 0 || strings.TrimSpace(hint.RequestID) == "" || len(digest) != 32 || digestErr != nil {
 					select {
