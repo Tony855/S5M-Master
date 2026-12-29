@@ -925,3 +925,12 @@ prune dangling proxy/group/rule references
 - 保持普通config.request只读、不创建generation；仅显式Apply入口创建不可变快照；pending/active回执按原顺序处理；Interrupted Apply失败回执先于普通配置下发恢复；策略复核门禁和generation fence不变。
 - 保持Apply ACK与Activated receipt分开持久化，Activated成功后才发布agent.config.updated事件；所有数据库请求仍使用原Context超时与事务接口。
 - 未运行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.33 Agent WebSocket per-node命令锁、命令投递与ACK拆分
+
+- 基线 HEAD：`ff8737faa5b739ac99e10f772e643d109c2ba3b1`。
+- 新增 `agent_websocket_commands.go`，迁移per-Agent命令锁类型及Context-aware锁获取/释放、pending命令投递、命令ACK持久化与浏览器事件发布。
+- 保持锁引用计数与清理条件、取消等待者不占用锁、同一Agent严格串行且不同Agent互不阻塞、锁释放once保护、10秒数据库操作Context、命令JSON与ACK状态验证/诊断脱敏/配置数据上限不变。
+- WebSocket生命周期主循环只保留连接与消息分派，不改变命令协议。
+- 未运行gofmt、编译、单元测试、Race或Vet。
