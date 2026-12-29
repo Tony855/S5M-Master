@@ -220,7 +220,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			if shouldPersist {
 				enqueueAgentTelemetryPersistence(session, agentTelemetryPersistRequest{
-					status: telemetry, receivedAt: receivedAt,
+					status: telemetry, receivedAt: receivedAt, eventSeq: telemetryEventSeq,
 				})
 			}
 			a.publishBrowserEvent(map[string]any{"type": "agent.telemetry.updated", "machine_code": machineCode, "event_seq": telemetryEventSeq, "received_at_ms": receivedAt.UnixMilli(), "status": telemetry})
