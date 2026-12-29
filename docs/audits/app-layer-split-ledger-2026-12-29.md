@@ -796,3 +796,12 @@ prune dangling proxy/group/rule references
 - 保持候选重新生成与SHA-256防陈旧保存、授权校验、管理员显式批准、完整Mihomo YAML结构校验、代理配置归一化、保存ApprovedNodeConfig事务以及Apply必须单独显式触发的合同不变。
 - GET仍仅在已批准配置与候选不一致时建立策略复核门禁；不会自动覆盖已批准配置或自动Apply。
 - 未运行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.19 代理文本导入解析与导入 Handler 拆分（统一批次）
+
+- 基线 HEAD：`9f6d77abed2c106c96f404f2d496222d877ffe54`。
+- 新增 `server/internal/app/handlers_proxy_import.go`，迁移代理格式适配辅助函数、解析/指纹/重复过滤函数及 `handleImportProxies`。
+- 保持1 MiB请求体限制、导入内容解析失败原因、全局授权拒绝、Agent授权校验、重复节点过滤、写入失败重试命名、复核门禁先行、同步失败标记与原JSON响应字段不变。
+- 代理导入仍使用既有 `internal/proxy` 实现，不复制协议解析逻辑。
+- 未运行gofmt、编译、单元测试、Race或Vet。
