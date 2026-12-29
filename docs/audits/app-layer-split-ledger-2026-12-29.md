@@ -1107,3 +1107,6 @@ prune dangling proxy/group/rule references
 - 新增代理ID校验测试，覆盖有效集合、重复ID、非正ID、缺失ID与取消Context；未改变代理删除/授权事务、策略复核门禁或提交顺序。
 - 新增/修改文件：`store_settings.go`、`store_node_config.go`、`store_proxies.go`、`store_agent_identity.go`、`handlers_proxy_bulk.go`、`proxy_bulk_test.go`、`store_test.go`。
 - 当前提交完成后，必须以新HEAD CI验证格式、编译、Store/Handler回归与PostgreSQL测试；未完成前不标记通过。
+
+
+- 6.52 编译反馈修正：首轮 CI 发现单代理更新/删除入口仍调用旧的 App 校验方法（位于 `handlers_proxies.go`，而非批量Handler文件）。已将两处调用一并改为 `Store.ValidateExistingProxyIDsContext(r.Context(), ...)`，覆盖单代理与批量代理的全部四个调用点；后续以修复后的新HEAD重新执行完整PR workflow。

@@ -123,7 +123,7 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, msg)
 		return
 	}
-	if err := a.validateExistingProxyIDs([]int64{id}); err != nil {
+	if err := a.store.ValidateExistingProxyIDsContext(r.Context(), []int64{id}); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, err.Error())
 		} else {
@@ -171,7 +171,7 @@ func (a *App) handleDeleteProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "代理 ID 无效")
 		return
 	}
-	if err := a.validateExistingProxyIDsContext(r.Context(), []int64{id}); err != nil {
+	if err := a.store.ValidateExistingProxyIDsContext(r.Context(), []int64{id}); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, err.Error())
 		} else {
