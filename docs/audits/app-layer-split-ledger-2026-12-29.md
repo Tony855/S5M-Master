@@ -1051,3 +1051,11 @@ prune dangling proxy/group/rule references
 - 基线 HEAD：`30c08da25e4cfcc527acecfc67e5f135c0cddfaf`。
 - 移除 `handlers_proxies.go` 因设备路由模式与批量接口迁出而不再使用的context/fmt imports。
 - 不改单代理CRUD逻辑。
+
+
+### 6.47 Store Proxy Repository 最后一个残留import清理
+
+- 基线 HEAD：`2ed8d8e5b5eb590d32f52894fd7ecc320e7b6b9a`。
+- 删除代理绑定助手迁出后 `store_proxies.go` 唯一残留且未使用的internal/proxy import。
+- S5M-Server CI上一轮已将其作为当前唯一编译错误报告；其他此前拆分依赖错误未再出现。
+- 等待新HEAD完成完整Go测试、Race、Vet与构建。
