@@ -1601,3 +1601,55 @@
 - 本条台账提交后，A+ 尚未进入生产代码实施；不得将本批标记为已实现。
 - 分支流程：只在 dev 实施；完成并在最终 dev SHA 通过完整 CI 后，创建 dev→main PR；PR 检查通过后合并 main。不得直接把未经验证的 dev HEAD 合并到 main。
 - 不部署、不发布镜像、不操作真实 Agent。
+
+
+
+## 批次 108 — A+ 协议迁移边界与消息所有权二次审计（2026-12-29）
+
+### 108.1 审计基线与执行状态
+
+- 仓库：`Tony855/S5M-Master`；分支：`dev`；审计 HEAD：`a7901609a8fab1b8a499becf9676f8ee106ef494`。
+- 台帐文件当前 blob：`46a2561dfb6d3a1c0bd7d11776b664a6ae0c38c1`。
+- 本轮确认该 HEAD 的 GitHub Actions push runs 为空，commit combined status 也没有状态项；因此没有可引用的本批 CI 成功证据。
+- 本批仅补充协议迁移边界审计与实施顺序；没有修改 Agent/Master 生产代码，没有运行 Go/Node/PostgreSQL 测试，也没有创建 PR 或合并。
+
+### 108.2 Agent 端消息所有权补充审计
+
+- `runAgentWebSocketSession` 建立主控制连接后，直接读取 welcome；进入会话后主循环通过同步读函数依次等待 heartbeat ACK、配置响应及后续业务响应。
+- 同一主控制连接还被独立 telemetry publisher 和 controller-route refresh goroutine 使用；telemetry 是单向消息，但共享该连接的写锁。连接 teardown 必须先 cancel 并 join 这两个 goroutine，之后才能释放连接写锁注册。
+- `processAgentCommandWebSocket` 另行建立独立 WebSocket，独立读取 welcome、command deliver、command ACK 确认；它不是主控制连接上的同一读者。迁移时不能把所有 WebSocket 机械合并为一个全局 dispatcher，必须以“每个连接一个 reader owner”为边界。
+- `readAgentWSJSON` / `readAgentWSJSONStrict` 是连接读操作的共享入口；调用者分布在主控制会话、命令流程和授权撤权流程。实施前必须逐个确认连接生命周期和调用时序，禁止保留隐藏的直接 `ReadJSON/ReadMessage` 与新 reader pump 并存。
+- 首次 welcome 读取也必须由该连接 reader owner 管理，或明确作为 reader pump 启动前的唯一同步读取阶段；两者不能同时读。
+- 写入侧现有 `lockAgentWSWrite` 是 per-connection 协调基础。新增 dispatcher 不得创建第二把互不知情的写锁；连接取消后必须 join reader、writer/telemetry、route refresh，再清理连接级注册。
+
+### 108.3 Master 端消息所有权补充审计
+
+- `handleAgentWebSocket` 在认证与 session replacement 后，由单一 handler loop 调用 `conn.ReadMessage` 并解析消息类型；telemetry、heartbeat、config、command、revocation 等均在此入口分流。
+- telemetry 是单向输入；Master 对 telemetry 校验失败不会向 Agent 发送 unsolicited error，避免污染 Agent 当前同步等待的响应。这证明异步帧必须明确区分事件与 request/response，不能把所有错误都当作可任意回写的消息。
+- Master 已有 session cancel、旧 session 替换关闭、后台 Ping/telemetry worker join 及 per-Agent command lock。配置通知必须加入现有 session 生命周期和锁顺序，不得在第二套 registry 中维护影子连接状态。
+- Browser Apply 的 `createAgentApplySnapshot` 成功后目前只返回 request result；该点是未来通知 signal 的唯一合法触发边界。快照创建失败不得发通知；通知失败不得回滚已提交快照或伪造 Apply 失败。
+
+### 108.4 实施顺序修订（对批次 107 阶段 A/B/C 的细化）
+
+1. **连接级 reader owner 与 envelope 类型定义**：先为 Agent 主控制连接实现单一 reader owner；welcome 阶段、同步响应、异步 event 各自定义明确的连接生命周期。为独立 command WebSocket 保留独立 reader owner，不共享跨连接 channel。
+2. **请求关联与路由**：明确 heartbeat ID、config request ID、command ID、revocation request ID 的匹配规则。只有匹配当前 pending request 的响应才可结算；未知、重复、过期或错类型响应按协议错误处理，不得被后续请求误消费。
+3. **事件队列与容量策略**：config.available 使用独立、有界、可合并的事件通道；同一 machine/generation 的重复唤醒可合并。队列满时不能静默丢弃唯一事实，必须依靠 pending snapshot 重连/周期对账恢复；事件只携带唤醒元数据。
+4. **取消与关闭**：reader 阻塞必须由关闭 socket 解除；所有 waiter 收到确定错误；关闭后拒绝新请求；旧 binding generation 的事件不可唤醒新绑定。goroutine 必须全部 join 后再清理连接注册。
+5. **Master session signal**：在 `agentWSConnection` 上加入独立 config signal；单一 handler/writer 路径消费 signal 并发送事件，避免后台 goroutine 与同步响应 writer 争用 Gorilla data write。Ping/Pong 仍走 control frame 路径。
+6. **快照提交与唤醒**：Browser Apply 只在 immutable snapshot 持久化成功后 signal 当前 session；连接不存在/取消/发送失败时保留 pending snapshot。重连认证并完成可信 heartbeat 后执行数据库对账，再补发当前有效 pending generation。
+7. **配置请求仍以数据库为权威**：Agent 收到通知后发起带 generation/request ID 的 config.request；Master 从 PostgreSQL 读取 pending snapshot，并继续执行 policy review、authorization/session fence、generation/lifecycle、digest 校验。通知 payload 不作为配置授权凭据。
+8. **状态投影最后实施**：Online/Degraded/Offline/Unknown 只使用服务端可验证的连接与心跳事实；telemetry freshness、Apply Activated 和 Mihomo readiness 独立展示。保留 30 秒 Ping、5 分钟 read TTL、90 秒 Apply heartbeat freshness 的不同语义，除非独立测量证明需要调整。
+
+### 108.5 新增必须覆盖的回归矩阵
+
+- Agent：welcome 与 reader pump 启动边界；heartbeat ACK 与 config.available 交错；config response 与 command/revocation response 错类型；重复/未知 ID；事件队列满/合并；关闭唤醒所有 waiter；旧 binding generation 事件；telemetry 写入与事件并发；route refresh 退出 join；独立 command WebSocket 不受主连接 dispatcher 影响。
+- Master：Apply commit 后 signal；commit 失败不 signal；无在线 session；signal 与 session superseded 竞态；通知写失败保留 snapshot；重连先认证再补通知；多次 Apply 只交付数据库最新有效快照；撤权/策略变更使旧 snapshot 不可交付；telemetry 输入期间配置事件不阻塞 heartbeat。
+- 并发验证：Agent 与 Server 分别执行 race；PostgreSQL 17 验证 pending snapshot、策略锁和撤权锁的事务边界；禁止用 mock-only 结果替代数据库并发测试。
+- 验收仍遵循批次 107.5：Go tests/Race/Vet、PostgreSQL 17、Node contracts、Installer Validation、Admin Browser Acceptance、完整 8 项 PR workflow 必须指向同一最终 SHA 并全部成功。
+
+### 108.6 当前结论
+
+- 已进一步明确：A+ 的核心不是“增加一个消息类型”，而是每连接单读者所有权、响应关联、事件唤醒、session 生命周期和持久化恢复之间的完整闭环。
+- 生产代码实施仍未开始；测试、CI、dev→main PR 与 main 合并均未完成。
+- 下一批必须先完成 Agent 主连接 reader owner 的最小垂直切片及其测试，再接 Master signal；在 Agent 能正确接收/分流事件前，Master 不得发送 config.available。
+- 不部署、不发布镜像、不操作真实 Agent。
