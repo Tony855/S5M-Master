@@ -150,3 +150,92 @@ func TestAgentWebSocketConfigAvailableAfterHeartbeatAndOnReconnect(t *testing.T)
 	}
 	second.Close()
 }
+
+
+func TestAgentWSConfigNotificationLoopRechecksPendingSnapshotAfterRetryInterval(t *testing.T) {
+	app, machineCode, _ := websocketTestApp(t)
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\n"); err != nil {
+		t.Fatalf("save approved Agent config: %v", err)
+	}
+	snapshot, err := app.createAgentApplySnapshot(context.Background(), machineCode, "notify-periodic-retry")
+	if err != nil { t.Fatalf("create immutable Apply snapshot: %v", err) }
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, upgradeErr := (&websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}).Upgrade(w, r, nil)
+		if upgradeErr != nil { return }
+		defer conn.Close()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	wsURL := "ws" + server.URL[len("http"):]
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil { t.Fatalf("dial notification test socket: %v", err) }
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+
+	ready := make(chan struct{})
+	close(ready)
+	session := &agentWSConnection{conn: conn, machineCode: machineCode, configWake: make(chan struct{}, 1), heartbeatReady: ready}
+	app.agentWSMu.Lock()
+	app.agentWSConnections[machineCode] = session
+	app.agentWSMu.Unlock()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runAgentWSConfigNotificationLoopWithInterval(ctx, session, 25*time.Millisecond)
+	}()
+	defer func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(time.Second): t.Fatal("notification retry worker did not stop")
+		}
+	}()
+
+	session.configWake <- struct{}{}
+	for i := 0; i < 2; i++ {
+		var hint struct {
+			Type string `json:"type"`
+			RequestID string `json:"request_id"`
+			Generation uint64 `json:"config_generation"`
+			SHA256 string `json:"sha256"`
+		}
+		if err := conn.ReadJSON(&hint); err != nil { t.Fatalf("read notification %d: %v", i+1, err) }
+		if hint.Type != "config.available" || hint.RequestID != snapshot.RequestID ||
+			hint.Generation != snapshot.Generation || hint.SHA256 != snapshot.SHA256 {
+			t.Fatalf("retry notification %d does not match durable snapshot: %#v", i+1, hint)
+		}
+	}
+}
+
+func TestAgentWSConfigNotificationRejectsSupersededSession(t *testing.T) {
+	app, machineCode, _ := websocketTestApp(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, upgradeErr := (&websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}).Upgrade(w, r, nil)
+		if upgradeErr != nil { return }
+		defer conn.Close()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	wsURL := "ws" + server.URL[len("http"):]
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil { t.Fatalf("dial stale-session test socket: %v", err) }
+	defer conn.Close()
+
+	stale := &agentWSConnection{conn: conn, machineCode: machineCode}
+	current := &agentWSConnection{machineCode: machineCode}
+	app.agentWSMu.Lock()
+	app.agentWSConnections[machineCode] = current
+	app.agentWSMu.Unlock()
+
+	err = app.sendAgentWSConfigAvailable(context.Background(), stale)
+	if err == nil || !strings.Contains(err.Error(), "superseded") {
+		t.Fatalf("stale session should be fenced before notification, got %v", err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+	if _, _, readErr := conn.ReadMessage(); readErr == nil {
+		t.Fatal("superseded session unexpectedly received a notification")
+	}
+}

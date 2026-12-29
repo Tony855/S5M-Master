@@ -21,13 +21,18 @@ func (a *App) signalAgentWSConfigAvailable(machineCode string) {
 }
 
 func (a *App) runAgentWSConfigNotificationLoop(ctx context.Context, session *agentWSConnection) {
+	runAgentWSConfigNotificationLoopWithInterval(ctx, session, 30*time.Second)
+}
+
+func runAgentWSConfigNotificationLoopWithInterval(ctx context.Context, session *agentWSConnection, retryInterval time.Duration) {
 	if session == nil || session.configWake == nil {
 		return
 	}
 	// A wake-up can coincide with a transient database/lock failure. Keep the
 	// durable pending snapshot recoverable while this socket remains connected,
 	// even when the original in-memory wake-up has already been consumed.
-	retryTicker := time.NewTicker(30 * time.Second)
+	if retryInterval <= 0 { retryInterval = 30 * time.Second }
+	retryTicker := time.NewTicker(retryInterval)
 	defer retryTicker.Stop()
 	for {
 		select {
