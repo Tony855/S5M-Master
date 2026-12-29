@@ -1160,3 +1160,14 @@ prune dangling proxy/group/rule references
 - 现有测试分布已覆盖 lifecycle、授权撤销、配置事务/崩溃恢复、命令Journal、telemetry、RouterOS、healthcheck等；拆分时测试应随职责迁移或保持可发现，不能删减或以纯编译替代行为回归。新增模块直接单测，并对标准Linux与RouterOS执行完整Agent测试及镜像构建验证。
 - 风险排序：P0 先拆 `main.go` 中启动/注册Handler和纯网络工具等低耦合职责；P1 再拆配置/路由与运行状态/升级；P1/P2 最后处理长生命周期WebSocket会话和页面静态资源，因其跨越状态机、并发、镜像打包与HTTP缓存合同。
 - 本节仅记录审计结论和候选架构，**未修改Agent业务代码、未拆文件、未运行新的Agent CI、未发布镜像、未部署或触碰真实设备**。实施时沿用当前PR #691/dev批量处理流程，并在每批完成后执行相关测试与完整CI验证。
+
+### 6.56 Agent 设备端第一批职责迁移：控制面网络、设备身份与HTTP Handler
+
+- 基于 6.55 审计结论，在现有 `agent/` 同一 `package main` 内完成第一批低耦合文件拆分；不引入新Go package，不改变运行时依赖注入方式。
+- 新增 `agent/control_plane_network.go`：迁出主控 DNS resolver、控制面 socket/interface binding、HTTP/WebSocket dialer、注册 HTTP client、主控URL规范化/校验及安全注册失败文案；保留 RouterOS resolver 分支、Linux eth0绑定策略、禁止环境代理、注册请求不跟随重定向等原有行为。测试覆盖用的 interface override 与 socket setter 一并迁移，仍为同一包级状态。
+- 新增 `agent/identity.go`：迁出机器码归一化、持久化/回退机器码、系统机器ID读取、机器码创建、主机名读取及两个只读HTTP Handler。
+- 新增 `agent/http_handlers.go`：迁出设备注册页 no-cache Handler、Agent配置/连接/授权状态查询、支持链接类型与URL校验、支持链接配置加载及API Handler。
+- `agent/main.go` 从约4,105行降至约3,600行（本批约减少505行）；启动入口和绑定注册闭包暂留待后续单独提取，避免在首次移动时同时改变锁范围与凭证提交顺序。
+- 本批只移动既有函数/类型并调整文件级imports；不改变JSON字段、HTTP状态码、路由、绑定请求大小限制、绑定互斥锁、凭证原子落盘、binding generation、WebSocket切换时序或授权状态语义。
+- 已知测试文件继续保留原位置；下一步必须验证 Agent Linux 与 RouterOS 编译/测试、Race及镜像构建。代码移动不代表测试通过；当前尚未取得本批HEAD的CI运行结果。
+- 本批未拆分 Mihomo配置/路由、运行时/内核升级、WebSocket会话及页面CSS/JS资源；这些继续按依赖顺序在后续批次处理。未部署、未发布镜像。
