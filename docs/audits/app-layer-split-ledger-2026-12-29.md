@@ -861,3 +861,13 @@ prune dangling proxy/group/rule references
 - 同步修正 `store_agent_apply.go` 的导入：`EnsureAgentIdentity` 在此前Apply facade文件迁移时随相邻代码块一并迁入，该函数依赖 `fmt` 与 `strings`；本次补齐对应import，避免遗留未解析标识符。
 - 保持注册证明读取、绑定撤销事务、授权版本/revoke epoch递增、outbox持久化、pending Apply失效及注册状态清理原子性不变。
 - 本次是源文件级静态整理；尚未通过Go编译或测试确认。
+
+
+### 6.27 Restore安全状态失效与Apply授权revision facade归位
+
+- 基线 HEAD：`0896a8265bb0e02fe80e69ae978e011dfde6ca76`。
+- 新增 `server/internal/app/store_restore_security.go`，迁移恢复数据库上线前的旧会话/凭据/命令/授权/未完成Apply安全失效事务。
+- 将 `AgentAuthorizationRevision` facade 放入 `store_agent_apply.go`，与Apply快照revision/fence读写方法归属一致。
+- 清理 `store.go` 已不再使用的applyprotocol import；该文件保留数据库生命周期、Store类型别名、启动初始化和剩余跨领域授权绑定核心。
+- Restore失效事务SQL、顺序、错误与提交边界均未改写。
+- 未运行gofmt、编译、单元测试、Race或Vet。

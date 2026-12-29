@@ -30,6 +30,10 @@ func (s *Store) EnsureAgentIdentity(ctx context.Context, machineCode string) (st
 	return agentID, nil
 }
 
+func (s *Store) AgentAuthorizationRevision(ctx context.Context, machineCode string) (int64, error) {
+    return postgresstore.NewAgentApplyRepository(s.db.DB).AgentAuthorizationRevision(ctx, machineCode)
+}
+
 func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requestID, policyYAML string) (*AgentApplySnapshot, error) {
     return postgresstore.NewAgentApplyRepository(s.db.DB).PrepareAgentApplySnapshot(ctx, machineCode, requestID, policyYAML)
 }
