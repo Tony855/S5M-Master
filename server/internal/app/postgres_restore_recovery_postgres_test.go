@@ -146,10 +146,30 @@ func (f *restoreRecoveryFixture) marker(t *testing.T, name string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+
+	restoreConnections := !f.allowConnections(t, name)
+	quotedName := pgx.Identifier{name}.Sanitize()
+	if restoreConnections {
+		if _, err := f.admin.ExecContext(ctx, "ALTER DATABASE "+quotedName+" WITH ALLOW_CONNECTIONS true"); err != nil {
+			t.Fatalf("temporarily enable marker database %s: %v", name, err)
+		}
+		defer func() {
+			restoreCtx, restoreCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer restoreCancel()
+			if _, err := f.admin.ExecContext(restoreCtx, "ALTER DATABASE "+quotedName+" WITH ALLOW_CONNECTIONS false"); err != nil {
+				t.Errorf("restore marker database %s connection state: %v", name, err)
+			}
+		}()
+	}
+
 	databaseURL, err := postgresDatabaseURL(f.adminURL, name)
-	if err != nil { t.Fatalf("build marker URL for %s: %v", name, err) }
+	if err != nil {
+		t.Fatalf("build marker URL for %s: %v", name, err)
+	}
 	db, err := sql.Open("pgx", databaseURL)
-	if err != nil { t.Fatalf("open marker database %s: %v", name, err) }
+	if err != nil {
+		t.Fatalf("open marker database %s: %v", name, err)
+	}
 	defer db.Close()
 	var marker string
 	if err := db.QueryRowContext(ctx, "SELECT value FROM s5m_restore_recovery_marker").Scan(&marker); err != nil {
@@ -611,10 +631,12 @@ func assertPromotedRestoreFixtureUnchanged(t *testing.T, fixture *restoreRecover
 
 func TestPostgresRestoreRecoveryCancellationPreservesJournalAndCatalog(t *testing.T) {
 	fixture := newRestoreRecoveryFixture(t, "candidate_promoted", "promoted_target_and_retained")
+	lockCtx, lockCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer lockCancel()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	conn, release, err := acquirePostgresRestoreLock(ctx, fixture.admin, fixture.journal.TargetDatabase)
+	conn, release, err := acquirePostgresRestoreLock(lockCtx, fixture.admin, fixture.journal.TargetDatabase)
 	if err != nil {
 		t.Fatalf("acquire restore recovery lock: %v", err)
 	}
@@ -627,8 +649,8 @@ func TestPostgresRestoreRecoveryCancellationPreservesJournalAndCatalog(t *testin
 	cancel()
 
 	err = reconcilePendingPostgresRestoreCatalog(ctx, conn, fixture.cfg, fixture.journal, states)
-	if err == nil || !strings.Contains(err.Error(), context.Canceled.Error()) {
-		t.Fatalf("recovery error=%v, want cancellation to abort recovery", err)
+	if err == nil || ctx.Err() != context.Canceled {
+		t.Fatalf("recovery error=%v context error=%v; want cancellation to abort recovery", err, ctx.Err())
 	}
 	assertPromotedRestoreFixtureUnchanged(t, fixture)
 }
