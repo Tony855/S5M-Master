@@ -1557,15 +1557,28 @@
 - 修正该测试读取路径，保持 retained 数据库禁连状态在断言前后不变；不修改生产恢复逻辑。
 
 
-### 批次 107 最终验收结果（2026-12-30）
-- 最终代码与测试提交：[`42870dadad775ca233d62549a2350567abed0d73`](https://github.com/Tony855/S5M-Master/commit/42870dadad775ca233d62549a2350567abed0d73)。
-- [Main Branch Validation #52637314533](https://github.com/Tony855/S5M-Master/actions/runs/52637314533) 在该 SHA 上 3/3 jobs 全部成功：
-  - Master PostgreSQL 17：完整测试、Race、govulncheck、go vet、S5M-Server build。
-  - Agent：unit tests、Race、build。
-  - Admin：JavaScript syntax、contract tests、stylesheet contract。
-- 三项新增恢复故障用例全部随 PostgreSQL 17 全量测试通过：请求取消、maintenance backend 断连、陈旧 catalog 快照。
-- 本批没有修改生产恢复状态机、安装脚本、数据库 schema 或 API；修复范围为恢复流程故障注入测试及台帐。
-- 批次 107 的自动化验收完成。真实 Staging 安装/升级/回滚、生产数据库负载、公网 WebSocket soak 仍需外部环境验证，未标记完成。
+## 批次 107 — PostgreSQL restore 取消与维护连接中断故障注入（2026-12-30）
+
+### 审计基线与现状
+- 审计 HEAD：`3f5ca9c3f14b85dc4a8c1e7f97eba50a9828f962`，执行分支：`main`。
+- 批次 63 已覆盖 catalog 查询/扫描/迭代/关闭错误、持久化阶段崩溃恢复、第二次启动幂等、活动数据库连接 fail-closed、权限拒绝和回滚失败时 Store 保持关闭。
+- 复核发现 `TestPostgresRestoreRecoveryContextSurvivesRequestCancellation` 只证明请求取消后独立 recovery context 仍可用；尚未直接验证恢复已经取得 advisory lock、读取 catalog 后再收到取消的行为。
+- 现有子进程 crash tests 覆盖进程退出，不等价于 PostgreSQL maintenance backend 在恢复过程中被断开；缺少该断连边界下 journal 与数据库目录保持不变的直接回归。
+- 旧的 `TestPostgresRestoreStartupRecoversUnambiguousCatalogStates` 已在 `d6bc212a413fe0279d5053bec0ca8c55fc3483e5` 删除：其状态矩阵与 `TestPostgresRestoreRecoveryReconcilesCrashBoundaryCatalogStates` 重复，且旧 fixture 在 Race CI 中出现瞬时活动连接误报。新测试保留在专用 recovery fixture 中；不得恢复旧重复测试，也不得放宽生产活动连接门禁。
+- 基线 Main Branch Validation：[#52634530742](https://github.com/Tony855/S5M-Master/actions/runs/52634530742)，HEAD `3f5ca9c3f14b85dc4a8c1e7f97eba50a9828f962`，三个 Job 全部成功（Master PostgreSQL 17/Race/Vuln/Vet/Build、Agent Race/Build、Admin JS/样式合同）。
+
+### 本批方案
+1. 使用现有 `restoreRecoveryFixture` 和真实 PostgreSQL 17，不修改生产恢复状态机。
+2. 在 `candidate_promoted` 目录状态下先取得与生产相同的 advisory lock，并读取 catalog 快照。
+3. 取消 recovery context 后直接调用恢复协调器，断言恢复立即 fail-closed，journal 原样保留，target/candidate/retained 的存在状态、allow_connections 和数据标记均不变化。
+4. 另一个测试在 catalog 快照读取后，通过 `pg_terminate_backend` 真实终止 maintenance backend，再调用恢复协调器；断言连接错误不会被当作成功，journal 与数据库目录均保持原样。
+5. 不注入生产代码开关、不跳过 Race、不降低超时或活动连接门禁；现有子进程 crash、第二次启动幂等、活动连接和 catalog 故障测试继续保留。
+
+### 实施与验收
+- 新增 `assertPromotedRestoreFixtureUnchanged`、`TestPostgresRestoreRecoveryCancellationPreservesJournalAndCatalog`、`TestPostgresRestoreRecoveryMaintenanceConnectionLossPreservesJournalAndCatalog`，仅扩充 `server/internal/app/postgres_restore_recovery_postgres_test.go`。
+- 代码与台帐同批提交；新 HEAD 的 PostgreSQL 17 全量测试、Race、go vet、Server CI 与 Main Branch Validation 未完成前，不标记本批通过。
+- 不改变恢复生产逻辑、数据库 schema、安装脚本、HTTP/API；不部署、不发布、不操作真实 Agent。
+- 真实 Staging 安装升级/回滚、生产数据库负载仍属外部验收，不由 CI fixture 代替。
 
 
 ## 批次 107 — Agent A+ 持久在线与 Master 事件驱动配置交付审计（2026-12-29）
@@ -1781,6 +1794,16 @@
 - A+ 方案的本次同步包含现有 reader/mux 与通知相关实现及测试；不得将分支同步误报为整个 A+ 方案所有后续状态投影/运行验证工作均已完成。后续仍以最新台帐和代码证据为准。
 - 本批未发布 Agent/Server 镜像、未创建 Release、未部署或重启服务、未操作真实 Agent。
 
+
+### 批次 107 最终验收结果（2026-12-30）
+- 最终代码与测试提交：[`42870dadad775ca233d62549a2350567abed0d73`](https://github.com/Tony855/S5M-Master/commit/42870dadad775ca233d62549a2350567abed0d73)。
+- [Main Branch Validation #52637314533](https://github.com/Tony855/S5M-Master/actions/runs/52637314533) 在该 SHA 上 3/3 jobs 全部成功：
+  - Master PostgreSQL 17：完整测试、Race、govulncheck、go vet、S5M-Server build。
+  - Agent：unit tests、Race、build。
+  - Admin：JavaScript syntax、contract tests、stylesheet contract。
+- 三项新增恢复故障用例全部随 PostgreSQL 17 全量测试通过：请求取消、maintenance backend 断连、陈旧 catalog 快照。
+- 本批没有修改生产恢复状态机、安装脚本、数据库 schema 或 API；修复范围为恢复流程故障注入测试及台帐。
+- 批次 107 的自动化验收完成。真实 Staging 安装/升级/回滚、生产数据库负载、公网 WebSocket soak 仍需外部环境验证，未标记完成。
 
 ## 批次 111 — main 恢复测试后续提交与台帐收敛（2026-12-30）
 
