@@ -184,7 +184,7 @@ func TestAgentWSConfigNotificationLoopRechecksPendingSnapshotAfterRetryInterval(
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		runAgentWSConfigNotificationLoopWithInterval(ctx, session, 25*time.Millisecond)
+		app.runAgentWSConfigNotificationLoopWithInterval(ctx, session, 25*time.Millisecond)
 	}()
 	defer func() {
 		cancel()
