@@ -2010,6 +2010,30 @@ func TestAgentWebSocketProcessesHighFrequencyTelemetryBurst(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
+	// Persistence is asynchronous now. Keep the session alive until the worker
+	// has committed one coherent snapshot; closing first would correctly cancel
+	// any queued-but-not-yet-started best-effort write.
+	persistDeadline := time.Now().Add(3 * time.Second)
+	for {
+		settings, readErr := app.store.GetSettings()
+		if readErr != nil {
+			conn.Close()
+			server.Close()
+			t.Fatalf("read persisted Agent status while waiting for telemetry worker: %v", readErr)
+		}
+		var snapshot map[string]any
+		_ = json.Unmarshal([]byte(settings["agent_status_"+code]), &snapshot)
+		if _, ok := snapshot["upload_speed"]; ok {
+			break
+		}
+		if time.Now().After(persistDeadline) {
+			conn.Close()
+			server.Close()
+			t.Fatal("telemetry persistence worker did not commit a snapshot before timeout")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
 	_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "test complete"), time.Now().Add(time.Second))
 	_ = conn.Close()
 	server.Close()
