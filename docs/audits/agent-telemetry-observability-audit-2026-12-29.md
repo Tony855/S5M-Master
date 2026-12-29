@@ -49,3 +49,13 @@
 - Admin Browser Acceptance
 
 未完成以上验证前，不得标记为通过，也不得据此宣称已查明某台实际设备的运行时根因。
+
+## 现场故障反馈与兼容性修复（2026-12-29）
+
+- 现场 Master 连接详情报告 `/connections` 解析失败：`response field connections must be an array`；Agent 仍在线，Mihomo `/version` 健康检查正常。
+- 源码核对确认 Agent 只有一个 `/connections` 轮询器，同时读取活动连接列表和累计上传/下载计数；`recordMihomoTelemetryError` 会把同一错误写入 `traffic_error` 与 `connections_error`。两个页面诊断相同不代表两条独立请求失败。
+- 旧解析器拒绝 `connections: null`。当 Mihomo 将空连接集合序列化为 JSON null 时，会导致每次轮询都失败，进而使全部遥测字段过期。由于现场未提供原始响应体，本修复将其作为需兼容的合法空集合表示，而不把它断言为已现场证实的具体响应。
+- 修复策略：仅将 `connections: null` 归一化为空数组；缺少 `connections` 字段仍拒绝，非数组且非 null 的类型仍拒绝；`uploadTotal` 和 `downloadTotal` 仍必须存在且可解码为非负 uint64。解析失败继续保留最后成功样本，不刷新采样时间。
+- 新增回归用例覆盖 `connections: null` 正常归一化为空 slice；原有对象类型、缺字段、计数器非法、尾随 JSON 等拒绝用例保留。
+- 该改动只修复 Agent 响应解析兼容性，不调整心跳在线窗口、遥测 freshness 阈值、Mihomo 健康判定或 Master UI；未部署、未重启真实 Agent、未发布镜像。
+- CI 验证必须以本次修复 PR 的最新 HEAD 为准；尚未通过前不得标记完成。
