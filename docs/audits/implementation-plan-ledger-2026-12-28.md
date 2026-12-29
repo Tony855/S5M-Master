@@ -1517,3 +1517,87 @@
 #### 验证边界
 - 已完成代码提交与回归测试用例新增；尚未据此声称测试或 CI 已通过。需在最新 dev HEAD 检查 Server Go/PostgreSQL 17、Race/Vet、Installer Validation 与 Admin Browser Acceptance 的实际结果。
 - 继续沿用 PR #691 / dev；不新开 PR、不合并 main、不部署、不发布、不操作真实 Agent。
+
+
+
+## 批次 107 — Agent A+ 持久在线与 Master 事件驱动配置交付审计（2026-12-29）
+
+### 107.1 审计基线与分支事实
+
+- 审计仓库：`Tony855/S5M-Master`；审计分支：`dev`。
+- 审计 HEAD：`6166415bfa53e27ae2e78c134cf4c17bbe384c29`。
+- 当前 `main` HEAD：`00ac1ed263e66f17a3fb9c0e7ceaa506ad1c729e`；`dev` 已包含该 main 提交，两个分支当前文件树一致。
+- 历史 PR #691 已于 2026-12-29 合并到 main（merge commit `d7241afcc1fb06cbf5153d43baaab44cd2fa6f4d`），不能继续作为本批待合并 PR。当前 A+ 变更必须先提交到 dev，再创建新的 dev→main PR，CI 通过后合并。
+- 本批只进行代码/协议审计和方案入帐；本条记录本身不代表 A+ 已实施或已通过测试。
+
+### 107.2 当前调用链与已确认事实
+
+**Agent 侧**
+- `agent/control_plane_reconnect.go:runAgentControlPlaneLoop`：Agent 主动建立 WSS；认证/连接失败后指数退避并带随机抖动重连；HTTP health probe 仅诊断，不承载配置、命令或心跳回退。
+- `agent/control_plane_session.go:runAgentWebSocketSession`：读取 welcome 后，启动独立 telemetry publisher 和 controller-route refresh goroutine；主协程仍按顺序执行 heartbeat → 等待 heartbeat.ack → config.request → 等待配置响应 → Apply/ACK/Activated → 命令/撤权相关交换。
+- Agent 心跳成功确认后才标记连接已连接；配置请求仍由 Agent 在每轮会话主循环主动发起。收到 `config.not_approved` 不会关闭控制连接，但没有 Master 主动事件消费器。
+- 当前读写结构是同步 request/response，不是通用异步消息分发器。直接增加 Master 异步帧而不先改造 Agent 单读者/消息分派，会造成 welcome/heartbeat/config/command 的响应错位风险。
+
+**Master 侧**
+- `server/internal/app/agent_websocket_session.go:handleAgentWebSocket`：认证后注册当前 session；同一 Agent 新连接会替换旧 session；旧 session 关闭；每个 heartbeat 和业务请求都做 session-generation/current-session fencing 与授权复核。
+- `agentWSConnection` 当前有连接取消、machine_code、后台 worker waitgroup 和独立 telemetry queue；没有 config-available 通知队列/唤醒机制。
+- `server/internal/app/agent_websocket.go`：服务端每 30 秒 Ping；Pong/read deadline 使用 5 分钟 TTL。Agent welcome 的 heartbeat interval 为 30 秒。
+- `handleAgentWebSocket` 当前将 heartbeat 状态持久化到 `agent_lastseen_<machine_code>` / `agent_status_<machine_code>`，持久化成功后才返回 `heartbeat.ack`。
+- `server/internal/app/agent_websocket_apply.go:sendAgentWSConfig`：仅在收到 Agent `config.request` 后读取 pending immutable snapshot，并做 policy review、generation/lifecycle、request ID 和摘要校验，再返回 `config.sync` / `config.unchanged` / `config.not_approved`。
+- 管理员 Apply 通过 Browser WebSocket RPC 调用 `createAgentApplySnapshot`；快照已持久化，但目前没有在快照提交后主动唤醒对应 Agent session 的配置通知链路。
+- Pending Apply snapshot 本身已是持久化的权威事实来源；可用它实现离线/重启后的恢复对账，不应仅依赖内存事件队列，也不必在没有明确收益前引入重复的 outbox 数据表。
+
+### 107.3 已确认缺口与风险分级
+
+1. **P1 — 配置交付仍是周期性 Agent pull。** 每轮会话均主动发送 `config.request`；Master 不会在管理员 Apply 提交后立即发送 `config.available`。这与已批准的 A+ 目标不符。
+2. **P1 — 协议缺少异步消息分发。** Agent 主循环使用单一同步读者等待特定响应；直接添加异步通知可能被错误解析为 heartbeat/config/command ACK。必须先建立每连接唯一读者、按消息 ID/类型分发响应，以及安全的单写者机制。
+3. **P1 — Apply 事件没有连接级唤醒。** Master session registry 仅管理连接/遥测，没有 per-session config notification signal；Apply snapshot 创建成功后没有即时通知活动 session。
+4. **P1 — 恢复对账需要成为明确连接生命周期步骤。** 新连接/重连后必须主动检查数据库中最新 pending snapshot，而不能假设断线期间的内存通知仍存在；通知重复必须幂等。
+5. **P1 — 在线判断存在两个时间窗口。** WebSocket Ping/Pong read TTL 为 5 分钟；Apply 下发前另要求 Master 最近心跳不超过 90 秒（允许 -30 秒时钟偏差）。这两个窗口服务于不同目的，但目前没有统一状态模型解释其差异。不得直接把其中一个阈值机械改成另一个。
+6. **P2 — 在线状态与业务健康必须分开。** Ping/Pong、持久化 heartbeat、telemetry freshness、配置 Activated、Mihomo readiness 各自表达不同事实；UI 不得用一个 Online 字段替代全部状态。
+7. **P2 — 会话替换与关闭路径已有较强 fencing。** 新 session 替换旧 session、旧连接关闭、heartbeat/request 检查当前 session；本批不应另建第二套 session generation 或破坏既有 lock ordering。
+8. **P2 — 遥测已经使用独立 publisher/持久化 worker。** 配置通知不得复用 telemetry queue，也不得让 telemetry DB 写入阻塞心跳/控制消息。
+9. **P2 — 命令与撤权目前通过同一持久连接但各自有协议/持久化处理。** A+ 必须保持命令 ACK、授权撤权 lease/ACK、Apply ACK/Activated 彼此独立，不可把 config.available 当成通用 command。
+
+### 107.4 A+ 目标实现顺序
+
+**阶段 A：协议读写基础（先完成，不改变业务语义）**
+- Agent 每条连接建立唯一读者和有界消息分发器；welcome、heartbeat ACK、config response、command response、authorization revocation response 按 type/id 路由。
+- 保留每连接单写者/写锁，所有业务写入和 telemetry 写入串行安全；Ping/Pong control frame 继续使用 Gorilla 允许的并发控制写路径。
+- 对未知消息、重复/错序响应、超大帧、超时、连接关闭和旧 binding generation 建立明确处理规则。
+- 保留现有同步事务语义、错误脱敏、超时、fail-closed 与 Apply V2 状态机。
+
+**阶段 B：持久化快照驱动通知**
+- 管理员显式 Apply 创建 immutable snapshot 并成功提交后，按 machine identity 查找当前 session，发送轻量 `config.available`（request ID、generation、SHA-256；不携带 YAML）。
+- 通知仅用于唤醒，不作为授权或配置数据事实来源；Agent 收到后仍发送带目标 generation/request ID 的 `config.request`。
+- Master 再次从 PostgreSQL 读取 pending snapshot，并重新验证 session identity、授权 revision、policy review、generation fence 和摘要后才交付 YAML。
+- 同一 generation 的重复通知幂等；并发 Apply/撤权/配置变更必须由既有 policy mutation lock、per-Agent command lock 和 PostgreSQL Apply Repository fence 处理。
+
+**阶段 C：离线/重启/竞态恢复**
+- Apply 快照持久化后若 Agent 离线，保留 pending snapshot；不要求内存通知存活。
+- Agent 新连接注册并完成首个可信 heartbeat 后，Master 查询最新 pending snapshot；存在则立即发 `config.available`。
+- 通知发送失败/连接关闭时不删除快照、不推进 ACK/Activated、不标记 Apply 失败；重连后重新对账。
+- Agent 收到过期 generation 通知时不直接应用；必须重新请求，Master 返回数据库当前有效快照或明确拒绝。
+- 测试覆盖 Apply 与断线同时发生、通知与 session 替换竞态、Master 重启、Agent 重启、重复通知、授权撤销与 Apply 并发。
+
+**阶段 D：在线状态与后台投影**
+- 明确 Online / Degraded / Offline / Unknown 计算所需事实来源：当前认证 session、最近服务端 heartbeat、Ping/Pong/read deadline、Master 心跳处理/数据库健康。
+- telemetry freshness、Apply state、Activated generation、Mihomo readiness 单独投影，不反向覆盖连接状态。
+- Master 自身不可可靠判断时返回 Unknown，不批量把 Agent 标记 Offline；旧 session 的 close 事件不得覆盖新 session 状态。
+- 心跳 TTL、在线租约和 Apply freshness threshold 先依据代码/负载/测试确定，再决定是否调整；保留服务端收到时间，不信任 Agent 本地时钟。
+
+### 107.5 测试与 CI 验收门槛
+
+- Agent：消息分发单测、并发 reader/writer、响应错序/未知帧、config.available 唤醒、重复通知、断线重连对账、旧 binding/session fencing、race。
+- Master：Apply snapshot commit 后即时通知、离线不丢通知、重连补通知、通知写失败、session superseded、Apply/撤权并发、pending snapshot 仍为唯一权威数据来源。
+- PostgreSQL 17：确认 pending snapshot 持久化、事务提交/失败边界、撤权和策略变更使旧 pending snapshot 失效；不得用 SQLite 替代 PostgreSQL 并发/锁测试。
+- 全量：Agent Go tests/Race/Vet；Server PostgreSQL 17 full tests/Race/Vet/govulncheck；Node contracts；Installer Validation；Admin Browser Acceptance；8 项 PR workflow 全部在同一最终 SHA completed/success。
+- 真实公网反代长连接 soak、Staging 登录/页面与设备真实在线恢复属于外部验收，未执行不得计为 CI 通过。
+
+### 107.6 当前批次状态
+
+- 代码审计：已完成首轮调用链审查；需在实施阶段补齐完整 Agent session 消息时序、所有写入点、Browser Apply commit 后调用点、状态投影和所有现有测试矩阵。
+- 已确认生产代码缺口：Master 事件通知、Agent 异步消息分发、持久化 pending snapshot 的重连对账流程。
+- 本条台账提交后，A+ 尚未进入生产代码实施；不得将本批标记为已实现。
+- 分支流程：只在 dev 实施；完成并在最终 dev SHA 通过完整 CI 后，创建 dev→main PR；PR 检查通过后合并 main。不得直接把未经验证的 dev HEAD 合并到 main。
+- 不部署、不发布镜像、不操作真实 Agent。
