@@ -54,6 +54,11 @@ func TestAgentWebSocketConfigAvailableAfterHeartbeatAndOnReconnect(t *testing.T)
 			"upload_total":float64(12), "download_total":float64(34),
 			"upload_speed":float64(1), "download_speed":float64(2),
 			"connections":float64(3), "config_sha256":strings.Repeat("a",64), "last_error":"",
+			"agent_lifecycle_state_known":true, "agent_lifecycle_mode":"bootstrap_direct",
+			"agent_lifecycle_generation":uint64(0), "agent_lifecycle_applied_generation":uint64(0),
+			"agent_lifecycle_acknowledged_generation":uint64(0), "agent_lifecycle_activated_generation":uint64(0),
+			"agent_failed_apply_generation":uint64(0), "agent_failed_apply_receipt_pending":false,
+			"runtime_platform":"linux_container", "tun_supported":true,
 		}
 		if err := conn.WriteJSON(map[string]any{"type":"heartbeat","id":id,"status":status}); err != nil {
 			t.Fatalf("send first heartbeat: %v", err)
