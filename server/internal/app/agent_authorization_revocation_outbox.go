@@ -382,6 +382,10 @@ func (s *Store) ReleaseAgentAuthorizationRevocationLease(ctx context.Context, ev
 }
 
 func enqueueProxyGrantRevocation(tx *postgresTx, agentID string, authorizationRevision int64, proxyIDs []int64) error {
+	return enqueueProxyGrantRevocationWithMessage(tx, agentID, authorizationRevision, proxyIDs, "Proxy authorization revoked; pending Apply invalidated")
+}
+
+func enqueueProxyGrantRevocationWithMessage(tx *postgresTx, agentID string, authorizationRevision int64, proxyIDs []int64, resultMessage string) error {
 	if len(proxyIDs) == 0 { return nil }
 	sort.Slice(proxyIDs, func(i, j int) bool { return proxyIDs[i] < proxyIDs[j] })
 	proxyIDs = compactProxyIDs(proxyIDs)
@@ -399,27 +403,21 @@ func enqueueProxyGrantRevocation(tx *postgresTx, agentID string, authorizationRe
 		   SET revoke_epoch=agent_authorization_revocation_state.revoke_epoch+1,
 		       updated_at=CURRENT_TIMESTAMP
 		RETURNING revoke_epoch
-	`, agentID).Scan(&revokeEpoch); err != nil {
-		return fmt.Errorf("递增撤权 epoch 失败: %w", err)
-	}
+	`, agentID).Scan(&revokeEpoch); err != nil { return fmt.Errorf("递增撤权 epoch 失败: %w", err) }
 	if _, err := tx.Exec(`
 		INSERT INTO agent_authorization_revocation_outbox
 		    (agent_id,machine_code,event_type,revoke_epoch,authorization_revision,revoked_proxy_ids)
 		VALUES(?::uuid,?,'authorization_revoked',?,?,?::jsonb)
-	`, agentID, machineCode, revokeEpoch, authorizationRevision, string(payload)); err != nil {
-		return fmt.Errorf("写入撤权 outbox 失败: %w", err)
-	}
+	`, agentID, machineCode, revokeEpoch, authorizationRevision, string(payload)); err != nil { return fmt.Errorf("写入撤权 outbox 失败: %w", err) }
 	if _, err := tx.Exec(`
 		UPDATE agent_apply_transactions
 		   SET apply_state='failed',
-		       result_message='Proxy authorization revoked; pending Apply invalidated',
+		       result_message=?,
 		       rollback_state='authorization_revoked',
 		       updated_at=CURRENT_TIMESTAMP
 		 WHERE agent_id=?::uuid
 		   AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))
-	`, agentID); err != nil {
-		return fmt.Errorf("使旧 Apply 失效失败: %w", err)
-	}
+	`, resultMessage, agentID); err != nil { return fmt.Errorf("使旧 Apply 失效失败: %w", err) }
 	return nil
 }
 
