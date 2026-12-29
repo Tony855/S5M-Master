@@ -1071,6 +1071,39 @@ function rpcData(type) {
                 viewport.name + '/' + theme + ': source-pool helper text must use the semantic secondary text color');
               assert.equal(sourceRoutingTextColors.routingHintColor, sourceRoutingTextColors.expectedColor,
                 viewport.name + '/' + theme + ': source-routing preview text must use the semantic secondary text color');
+
+              const sourcePoolForm = page.locator('.agent-source-pool-create');
+              assert.equal(await sourcePoolForm.count(), 1,
+                viewport.name + '/' + theme + ': device address-pool creation form must render exactly once');
+              const sourcePoolFormLayout = await sourcePoolForm.evaluate(root => {
+                const name = root.querySelector('[aria-label="地址池名称"]');
+                const cidr = root.querySelector('[aria-label="IPv4 CIDR"]');
+                const hint = root.querySelector('.agent-source-pool-create-hint');
+                const actions = root.querySelector('.agent-source-pool-create-actions');
+                const button = root.querySelector('.agent-source-pool-create-button');
+                const rect = element => {
+                  const box = element.getBoundingClientRect();
+                  return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width, height: box.height };
+                };
+                return { name: rect(name), cidr: rect(cidr), hint: rect(hint), actions: rect(actions), button: rect(button), form: rect(root) };
+              });
+              for (const [field, rect] of Object.entries(sourcePoolFormLayout)) {
+                assert.ok(rect.width > 0 && rect.height > 0,
+                  viewport.name + '/' + theme + ': address-pool ' + field + ' must have a visible layout box');
+              }
+              assert.ok(sourcePoolFormLayout.name.right <= sourcePoolFormLayout.cidr.left + 1
+                || sourcePoolFormLayout.name.bottom <= sourcePoolFormLayout.cidr.top + 1,
+                viewport.name + '/' + theme + ': address-pool text inputs must not overlap');
+              assert.ok(sourcePoolFormLayout.hint.top >= Math.max(sourcePoolFormLayout.name.bottom, sourcePoolFormLayout.cidr.bottom) - 1,
+                viewport.name + '/' + theme + ': address-pool helper text must be placed below both inputs');
+              assert.ok(sourcePoolFormLayout.button.top >= sourcePoolFormLayout.hint.bottom - 1,
+                viewport.name + '/' + theme + ': add-pool button must be placed below helper text');
+              assert.ok(sourcePoolFormLayout.button.right <= sourcePoolFormLayout.form.right + 1,
+                viewport.name + '/' + theme + ': add-pool button must stay inside the form');
+              if (viewport.width <= 760) {
+                assert.ok(Math.abs(sourcePoolFormLayout.button.width - sourcePoolFormLayout.form.width) <= 1,
+                  viewport.name + '/' + theme + ': mobile add-pool button must fill the form width');
+              }
             }
 
             if (item.key === 'templates') {
