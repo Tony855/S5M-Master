@@ -1566,3 +1566,22 @@
 - 三项新增恢复故障用例全部随 PostgreSQL 17 全量测试通过：请求取消、maintenance backend 断连、陈旧 catalog 快照。
 - 本批没有修改生产恢复状态机、安装脚本、数据库 schema 或 API；修复范围为恢复流程故障注入测试及台帐。
 - 批次 107 的自动化验收完成。真实 Staging 安装/升级/回滚、生产数据库负载、公网 WebSocket soak 仍需外部环境验证，未标记完成。
+
+
+## 批次 108 — Native 安装器回滚服务停止门禁运行时测试（2026-12-30）
+
+### 审计发现
+- 复核 `scripts/server-installer/20-transaction.sh`：回滚前通过 `_rollback_stop_service` 查询 systemd ActiveState；仅在 `inactive/failed` 或成功停止并再次确认已停止时，才允许恢复 Server 二进制和 PostgreSQL 数据库。
+- 既有 `scripts/tests/server-installer-rollback-errors.py` 主要以静态源码合同断言检查该门禁存在；未实际执行该 helper，也没有验证 stop 失败、状态查询失败或停止后状态仍为 active 时必须 fail-closed。
+- 这是回滚安全关键路径的动态测试覆盖缺口；本轮未发现足以支持修改生产回滚逻辑的缺陷，不通过放宽门禁来消除测试失败。
+
+### 实施
+- 新增 `scripts/tests/server-installer-rollback-stop-guard.sh`：从生产 `20-transaction.sh` 提取原样 helper，在隔离 PATH 下以 mock systemctl 执行真实 Bash 函数。
+- 覆盖 7 种状态：inactive、failed、active 成功停止并复查、stop 命令失败、stop 返回成功但服务仍 active、activating 状态不明确、ActiveState 查询失败。
+- 对每种状态断言返回码、stop 调用次数及回滚错误记录数量；不触碰 CI runner 的真实 systemd 服务，不修改 PostgreSQL 数据。
+- 将测试纳入 Installer Validation 的 Bash 语法检查、执行步骤及 paths 过滤，避免后续改动漏跑。
+
+### 验收边界
+- 只新增回滚服务停止门禁动态测试和 CI 接线，并更新实施台帐/审计证据；不改生产安装器逻辑、PostgreSQL schema、HTTP/API 或 Agent。
+- 需在 PR 对应最终 HEAD 上通过 Installer Validation、Server CI 与适用的 Main Branch Validation 后，才标记自动化验收完成。
+- 不部署、不执行真实安装/升级、不触碰生产主机或真实 Agent。
