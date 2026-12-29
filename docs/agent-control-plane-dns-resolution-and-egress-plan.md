@@ -2410,3 +2410,10 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 在本节新增的 PostgreSQL 瞬时故障回归测试中，先创建真实 Pending Apply snapshot，再在首次通知查询期间临时重命名 `agent_apply_transactions` 表以注入确定性的读取失败，立即恢复表名；随后验证同一在线 Session 的周期重试再次读取原持久化 snapshot 并成功发送相同 request ID、generation 与 SHA-256。测试清理必须恢复原表名；隔离数据库仍由 `openTestStore` 自动销毁。
 - CI 边界：`52582709811` 针对提交 `0fb3338d9cd3613333d54c427e6f68140ff1b40b` 运行时，Agent 与 Admin jobs 已通过，Master PostgreSQL 17 全量测试仍在运行；不得把该 run 记为全绿。下一提交触发的新 CI 必须在最终同一 SHA 上验证 Master PostgreSQL 17、Race、govulncheck、Vet、Build、Agent 与 Admin 全部通过。
 - 未发布镜像、未创建 Release、未部署或重启 Agent、未操作真实设备。
+
+
+### 15.17 PostgreSQL 瞬时故障测试编译修正（2026-12-30）
+
+- CI #52583295039 在 PostgreSQL 17 全量测试的编译阶段发现 `agent_websocket_notifications_test.go` 将只返回 `error` 的 `sendAgentWSConfigAvailable` 误按两个返回值接收。
+- 已将调用修正为单个 `notifyErr` 接收；生产代码和通知协议不变。
+- 该 CI 的 Agent 与 Admin jobs 均通过；Master job 因上述测试编译错误失败。修正后必须以新提交 SHA 重新运行完整三组 CI，不得复用旧 SHA 结果。

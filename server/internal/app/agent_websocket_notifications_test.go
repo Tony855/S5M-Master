@@ -205,7 +205,7 @@ func TestAgentWSConfigNotificationLoopRecoversAfterTransientDatabaseFailure(t *t
 			if _, err := app.store.db.Exec("ALTER TABLE agent_apply_transactions RENAME TO agent_apply_transactions_notification_fault"); err != nil {
 				return err
 			}
-			_, notifyErr := app.sendAgentWSConfigAvailable(notifyCtx, current)
+			notifyErr := app.sendAgentWSConfigAvailable(notifyCtx, current)
 			_, restoreErr := app.store.db.Exec("ALTER TABLE agent_apply_transactions_notification_fault RENAME TO agent_apply_transactions")
 			if restoreErr != nil {
 				return restoreErr
