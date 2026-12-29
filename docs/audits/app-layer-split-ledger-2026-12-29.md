@@ -768,3 +768,13 @@ prune dangling proxy/group/rule references
 - 保持架构映射、官方Release来源与URL约束、响应大小上限、SHA-256计算、版本标签校验、管理员权限、命令排队与冲突/授权错误映射不变。
 - 仅拆分Mihomo更新HTTP职责；未改变Agent命令存储或运行时更新协议。
 - 未执行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.16 Agent 命令拉取、ACK 与心跳 HTTP Handler 拆分（统一批次）
+
+- 基线 HEAD：`2c6d5abbd7f9eaf7a55a160ee01d366645cdc680`。
+- 新增 `server/internal/app/handlers_agent_runtime.go`，迁移 `handleAgentCommand`、`handleAgentCommandAck`、`handleAgentHeartbeat`。
+- 保持Bearer鉴权与 per-Agent command lock、撤权后二次鉴权、命令ACK去重/匹配冲突处理、诊断信息脱敏、重复JSON成员拒绝、心跳体积限制、状态校验、时间戳新旧比较与数据库持久化顺序不变。
+- 保持全局Agent WebSocket session mutex只保护内存状态，不在其持有期间执行数据库写入。
+- 仅移动HTTP处理器；WebSocket帧协议与会话生命周期暂不改动。
+- 未执行gofmt、编译、单元测试、Race或Vet。
