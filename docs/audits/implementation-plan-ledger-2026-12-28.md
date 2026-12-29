@@ -1566,3 +1566,25 @@
 - 三项新增恢复故障用例全部随 PostgreSQL 17 全量测试通过：请求取消、maintenance backend 断连、陈旧 catalog 快照。
 - 本批没有修改生产恢复状态机、安装脚本、数据库 schema 或 API；修复范围为恢复流程故障注入测试及台帐。
 - 批次 107 的自动化验收完成。真实 Staging 安装/升级/回滚、生产数据库负载、公网 WebSocket soak 仍需外部环境验证，未标记完成。
+
+
+## 批次 108 — 原生安装器 Certbot 续期并发隔离（2026-12-30）
+
+### 审计发现
+- 审计基线：main `f167bc6c2404ea51da753463cabe2958d6090271`。
+- 首次 HTTPS 安装会快照 Certbot domain lineage、archive、renewal conf、共享 TLS assets 与 deploy hook；失败时恢复这些资源。
+- 但在首次 HTTPS 安装的证书资源被修改/回滚期间，原有 `certbot.timer` 未提前暂停。定时续期可能与证书目录快照、Certbot 手动签发或失败回滚并发，造成恢复文件与续期写入竞争。
+- 已有 rollback 会恢复 timer 的 enabled/active 状态；本批补上修改证书前的 quiescence barrier，不改变现有 timer 最终状态语义。
+
+### 本批整改
+1. 新增 `scripts/lib/certbot-renewal-guard.sh`：先停止 `certbot.timer`，确认 timer 已停止，再读取 `certbot.service` ActiveState；等待正在运行的任务自然结束，默认最多 120 秒。
+2. 不对运行中的 Certbot service 执行 kill/stop；无法暂停 timer、状态未知或续期任务超时均 fail-closed，进入既有 rollback。
+3. 仅在首次 HTTPS 配置且存在 HTTPS 资源快照时执行 guard；已有 HTTPS 复用路径不改变 Certbot timer。
+4. guard 在 rollback trap 已安装后、任何 PostgreSQL 角色/数据库创建前执行；失败时由既有 rollback 恢复安装前 timer enabled/active 状态。
+5. 新增可执行 shell 测试，mock systemctl/sleep 覆盖：正在运行的续期自然完成、timer 停止失败、timer 停止后仍 active、续期服务超时、无效等待参数。
+6. 扩展 Certbot 回滚静态合同测试，并将新 helper/test 纳入 Installer Validation workflow 与 ShellCheck。
+
+### 边界与后续风险
+- 不修改 PostgreSQL 数据恢复算法、Nginx 虚拟主机生成、证书内容、Certbot account、API/schema；不触碰真实主机。
+- SIGKILL/断电导致 shell trap 无法执行的跨进程安装恢复仍未由本批解决；当前备份保留和人工恢复边界必须继续单独审计，不能声称支持自动崩溃恢复。
+- 需在最终包含代码、测试和台帐的 SHA 上通过 Installer Validation、Main Branch Validation；若主分支推送触发的工作流未包含完整 Installer Validation，应额外触发/验证对应 workflow。

@@ -24,6 +24,8 @@ on:
       - "scripts/install.sh"
       - "scripts/install-server.sh"
       - "scripts/server-installer/**"
+      - "scripts/lib/certbot-renewal-guard.sh"
+      - "scripts/tests/server-installer-certbot-renewal-guard.sh"
       - "scripts/lib/pgdg-keyring.sh"
       - "scripts/lib/postgres-command-paths.sh"
       - "scripts/lib/apt-bootstrap.sh"
@@ -129,7 +131,7 @@ jobs:
 
       - name: Check Bash syntax
         run: |
-          bash -n scripts/install.sh scripts/lib/go-toolchain.sh scripts/lib/postgres-command-paths.sh scripts/lib/installer-lock.sh scripts/tests/server-installer-lock.sh scripts/lib/pgdg-keyring.sh scripts/lib/apt-bootstrap.sh scripts/tests/apt-bootstrap-sources.sh scripts/lib/pgdg-state.sh scripts/tests/pgdg-state-rollback.sh scripts/lib/run-postgres-tests.sh scripts/tests/pgdg-keyring-permissions.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh scripts/tests/agent-upgrade-doc-safety.sh
+          bash -n scripts/install.sh scripts/lib/go-toolchain.sh scripts/lib/postgres-command-paths.sh scripts/lib/installer-lock.sh scripts/lib/certbot-renewal-guard.sh scripts/tests/server-installer-certbot-renewal-guard.sh scripts/tests/server-installer-lock.sh scripts/lib/pgdg-keyring.sh scripts/lib/apt-bootstrap.sh scripts/tests/apt-bootstrap-sources.sh scripts/lib/pgdg-state.sh scripts/tests/pgdg-state-rollback.sh scripts/lib/run-postgres-tests.sh scripts/tests/pgdg-keyring-permissions.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh scripts/tests/agent-upgrade-doc-safety.sh
           for script in scripts/install-server.sh scripts/server-installer/*.sh; do bash -n "$script"; done
           bash scripts/tests/pgdg-keyring-permissions.sh
           bash scripts/tests/apt-bootstrap-sources.sh
@@ -391,6 +393,8 @@ jobs:
         run: python3 scripts/tests/server-installer-pre-snapshot-rollback.py
       - name: Test legacy environment ordering and PostgreSQL credential preservation
         run: python3 scripts/tests/server-installer-postgres-credentials.py
+      - name: Test Certbot renewal quiescence guard
+        run: bash scripts/tests/server-installer-certbot-renewal-guard.sh
       - name: Test Certbot lineage and TLS asset rollback
         run: python3 scripts/tests/server-installer-certbot-rollback.py
       - name: Test installer rollback failure aggregation
