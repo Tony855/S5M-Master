@@ -29,6 +29,10 @@ type App struct {
 	agentWSConnections map[string]*agentWSConnection
 	agentWSPending map[*agentWSConnection]struct{}
 	agentTelemetrySeq map[string]uint64
+	// Per-Agent telemetry persistence locks serialize heartbeat/telemetry status writes
+	// without holding the command lock during background telemetry database I/O.
+	agentTelemetryPersistenceMu sync.Mutex
+	agentTelemetryPersistenceLocks map[string]*agentTelemetryPersistenceLock
 	// Per-Agent command locks preserve ordering within a node without serializing
 	// unrelated nodes behind one slow command or ACK.
 	agentWSCommandMu    sync.Mutex
