@@ -494,3 +494,11 @@ assert "[data-s5m-theme] .remote-node-metrics strong" in theme_css, "mobile remo
 assert "[data-s5m-theme] .docker-mobile-field span" in theme_css, "mobile container card labels must use semantic secondary text"
 assert "[data-s5m-theme] .docker-table-wrap .el-table th.el-table__cell" in theme_css, "container table headers must use the theme-muted surface"
 assert "[data-s5m-theme] .remote-mihomo-table td" in theme_css, "remote Mihomo table cells must use theme surface and text tokens"
+
+
+# The administrator account dropdown is teleported; it needs an explicit theme class.
+assert ':popper-class="\'admin-account-menu-popper admin-account-menu-popper--\' + theme"' in html, "administrator account dropdown must carry its active theme outside the app subtree"
+for theme_name in ("light", "dark", "soft", "ocean"):
+    assert f".admin-account-menu-popper--{theme_name}" in theme_css, f"account dropdown theme is missing: {theme_name}"
+assert ".admin-account-menu-popper .el-dropdown-menu__item:not(.is-disabled):hover" in theme_css, "account dropdown hover text and surface must use paired theme tokens"
+assert ".admin-account-menu-popper .el-dropdown-menu__item.is-divided" in theme_css, "account dropdown divider must follow theme border color"
