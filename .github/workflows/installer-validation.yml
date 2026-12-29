@@ -35,6 +35,7 @@ on:
       - "scripts/tests/server-installer-admin-credentials.sh"
       - "scripts/tests/server-installer-certbot-rollback.py"
       - "scripts/tests/server-installer-rollback-errors.py"
+      - "scripts/tests/server-installer-rollback-stop-guard.sh"
       - "scripts/lib/mihomo-release.py"
       - "scripts/lib/run-postgres-tests.sh"
       - "scripts/lib/go-toolchain.sh"
@@ -129,12 +130,13 @@ jobs:
 
       - name: Check Bash syntax
         run: |
-          bash -n scripts/install.sh scripts/lib/go-toolchain.sh scripts/lib/postgres-command-paths.sh scripts/lib/installer-lock.sh scripts/tests/server-installer-lock.sh scripts/lib/pgdg-keyring.sh scripts/lib/apt-bootstrap.sh scripts/tests/apt-bootstrap-sources.sh scripts/lib/pgdg-state.sh scripts/tests/pgdg-state-rollback.sh scripts/lib/run-postgres-tests.sh scripts/tests/pgdg-keyring-permissions.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh scripts/tests/agent-upgrade-doc-safety.sh
+          bash -n scripts/install.sh scripts/lib/go-toolchain.sh scripts/lib/postgres-command-paths.sh scripts/lib/installer-lock.sh scripts/tests/server-installer-lock.sh scripts/tests/server-installer-rollback-stop-guard.sh scripts/lib/pgdg-keyring.sh scripts/lib/apt-bootstrap.sh scripts/tests/apt-bootstrap-sources.sh scripts/lib/pgdg-state.sh scripts/tests/pgdg-state-rollback.sh scripts/lib/run-postgres-tests.sh scripts/tests/pgdg-keyring-permissions.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh scripts/tests/agent-upgrade-doc-safety.sh
           for script in scripts/install-server.sh scripts/server-installer/*.sh; do bash -n "$script"; done
           bash scripts/tests/pgdg-keyring-permissions.sh
           bash scripts/tests/apt-bootstrap-sources.sh
           bash scripts/tests/pgdg-state-rollback.sh
           bash scripts/tests/server-installer-lock.sh
+          bash scripts/tests/server-installer-rollback-stop-guard.sh
           bash -n
           python3 - <<'PY'
           from pathlib import Path

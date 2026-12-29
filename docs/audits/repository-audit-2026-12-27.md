@@ -2865,3 +2865,13 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 请求取消、维护连接被终止、陈旧 catalog 快照三项恢复故障注入测试通过；生产恢复逻辑未改。
 - 本批仅增加测试和更新审计台帐，不触碰真实安装主机，不部署、不发布、不操作 Agent。
 - 外部 Staging 安装升级/回滚与生产压力测试继续列为未完成验收项。
+
+
+## 2026-12-30 — 批次 102：Native 安装器回滚服务停止门禁动态覆盖
+
+- 审计基线：`f167bc6c2404ea51da753463cabe2958d6090271`（main）。检查 `20-transaction.sh` 的回滚停止门禁及 `server-installer-rollback-errors.py` 既有测试。
+- 已确认生产回滚代码先读取 systemd ActiveState；状态为 `inactive/failed` 才视为已停止，状态为 `active` 必须执行 stop 并再次确认，查询失败/状态不明确/停止失败/停止后仍 active 均不得恢复二进制与数据库。
+- 缺口：既有测试只静态检查源码字符串，没有运行该 helper 覆盖上述失败边界。
+- 新增隔离运行测试 `scripts/tests/server-installer-rollback-stop-guard.sh`，提取生产 helper 原文并以 mock systemctl 执行 7 个状态分支；断言函数退出码、stop 调用次数和错误记录数。测试不会调用真实 systemd，不修改 PostgreSQL 或宿主服务。
+- 将测试纳入 `.github/workflows/installer-validation.yml` 的 paths、Bash syntax 和实际执行步骤。
+- 本轮不修改生产安装器逻辑；待最终 PR HEAD 的 Installer Validation、Server CI 和 Main Branch Validation 全部完成后再确认验收。真实 Debian/Ubuntu 首装、升级、失败回滚仍属于外部 Staging 验收，不由 mock 测试替代。
