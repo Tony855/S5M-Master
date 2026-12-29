@@ -1125,3 +1125,17 @@ prune dangling proxy/group/rule references
 - 仅移动既有函数并收敛一个完全重复的普通/Context查询入口；不改锁顺序、授权校验、revision/epoch、Outbox、pending Apply失效、事务提交或策略复核门禁。
 - 已核对相关静态脚本未硬编码旧源文件路径；既有单代理/批量/撤权Outbox/PostgreSQL并发测试保持原位并继续作为回归覆盖。
 - 本批需要在新HEAD执行完整8项PR CI，尤其验证PostgreSQL 17授权事务、race、Installer及双架构构建。
+
+
+### 6.54 HTTP请求Context贯通与Store缺失Context入口补齐
+
+- 基线 HEAD：`96ecb9f774842c25bba6048dd159e04076e9f8c1`。
+- 对照全部17个生产Handler文件与Store现有Context方法，按真实请求调用点迁移，不批量改写没有Context入口的API：
+  - Settings读取/更新、Agent命令读取/ACK、Agent心跳/last-seen更新、Agent配置请求状态写入。
+  - Proxy创建/更新的Agent授权校验、策略pending门禁、候选同步；批量代理删除。
+  - Machine Proxy Mode读取/更新及其策略pending/同步。
+  - Instance列表/创建/删除。
+- 为缺少Context入口的Store操作补齐可取消实现，并保留旧方法作为 `context.Background()` 兼容包装：Instance CRUD、Machine Proxy Mode列表/设置、Agent命令ACK、批量代理删除。
+- 不改HTTP状态码、JSON字段、授权校验、策略门禁先后顺序、事务/锁顺序；取消发生在写入后续步骤时继续保留既有pending fail-closed状态，不自动回滚已提交的前序事务。
+- 新增取消Context回归测试，覆盖新增Store入口和批量代理删除不发生部分写入。
+- 本批仅收敛请求取消传播和重复入口；不新增产品功能。需在新HEAD验证PostgreSQL 17、Race、Installer、Browser Acceptance和双架构构建。

@@ -10,7 +10,7 @@ import (
 )
 
 func (a *App) handleListInstances(w http.ResponseWriter, r *http.Request) {
-	list, err := a.store.ListInstances()
+	list, err := a.store.ListInstancesContext(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取实例列表失败")
 		return
@@ -54,7 +54,7 @@ func (a *App) handleCreateInstance(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, msg)
 		return
 	}
-	if err := a.store.CreateInstance(&in); err != nil {
+	if err := a.store.CreateInstanceContext(r.Context(), &in); err != nil {
 		writeErr(w, 409, err.Error())
 		return
 	}
@@ -69,7 +69,7 @@ func (a *App) handleDeleteInstance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := a.store.DeleteInstance(id); err != nil {
+	if err := a.store.DeleteInstanceContext(r.Context(), id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, "实例不存在")
 			return

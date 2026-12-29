@@ -30,7 +30,7 @@ func (a *App) handleAgentCommand(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "Agent 授权已失效")
 		return
 	}
-	settings, err := a.store.GetSettings()
+	settings, err := a.store.GetSettingsContext(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取 Agent 命令失败")
 		return
@@ -86,7 +86,7 @@ func (a *App) handleAgentCommandAck(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "Agent 授权已失效")
 		return
 	}
-	duplicate, matched, err := a.store.AckAgentCommand(code, in.ID, in.Status, in.Message, time.Now().Unix())
+	duplicate, matched, err := a.store.AckAgentCommandContext(r.Context(), code, in.ID, in.Status, in.Message, time.Now().Unix())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "原子保存命令结果失败")
 		return
@@ -168,7 +168,7 @@ func (a *App) handleAgentHeartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.agentWSMu.Unlock()
-	if err := a.store.UpdateSettings(map[string]string{
+	if err := a.store.UpdateSettingsContext(r.Context(), map[string]string{
 		"agent_lastseen_" + code: strconv.FormatInt(receivedAt.Unix(), 10),
 		"agent_status_" + code:   string(payload),
 	}); err != nil {

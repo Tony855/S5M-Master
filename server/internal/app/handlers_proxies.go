@@ -63,17 +63,17 @@ func (a *App) handleCreateProxy(w http.ResponseWriter, r *http.Request) {
 	if p.Extra == nil {
 		p.Extra = map[string]any{}
 	}
-	if err := a.store.ValidateProxyAgentCodes(codes); err != nil {
+	if err := a.store.ValidateProxyAgentCodesContext(r.Context(), codes); err != nil {
 		writeErr(w, http.StatusBadRequest, "Agent 授权列表无效: "+err.Error())
 		return
 	}
-	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
+	if err := a.markAuthorizedNodeConfigsPendingContext(r.Context()); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
 	if err := a.store.CreateProxyWithAgentBindingsContext(r.Context(), &p, codes); err != nil {
 		writeErr(w, 409, err.Error())
 		return
 	}
 	p.MachineCodes = append([]string(nil), codes...)
-	if err := a.syncAuthorizedNodeConfigs(); err != nil {
+	if err := a.syncAuthorizedNodeConfigsContext(r.Context()); err != nil {
 		writeErr(w, http.StatusInternalServerError, "代理已保存，但策略复核标记失败: "+err.Error())
 		return
 	}
@@ -135,12 +135,12 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 		p.Extra = map[string]any{}
 	}
 	if codes != nil {
-		if err := a.store.ValidateProxyAgentCodes(*codes); err != nil {
+		if err := a.store.ValidateProxyAgentCodesContext(r.Context(), *codes); err != nil {
 			writeErr(w, http.StatusBadRequest, "Agent 授权列表无效: "+err.Error())
 			return
 		}
 	}
-	if err := a.markAuthorizedNodeConfigsPending(); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
+	if err := a.markAuthorizedNodeConfigsPendingContext(r.Context()); err != nil { writeErr(w, http.StatusInternalServerError, "代理变更前无法建立 Agent 策略复核门禁: "+err.Error()); return }
 	if err := a.store.UpdateProxyWithOptionalAgentBindingsContext(r.Context(), &p, codes); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, "代理不存在")
@@ -149,7 +149,7 @@ func (a *App) handleUpdateProxy(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if err := a.syncAuthorizedNodeConfigs(); err != nil {
+	if err := a.syncAuthorizedNodeConfigsContext(r.Context()); err != nil {
 		writeErr(w, http.StatusInternalServerError, "代理已更新，但策略复核标记失败: "+err.Error())
 		return
 	}

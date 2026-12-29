@@ -81,7 +81,7 @@ func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	current, err := a.store.GetSettings()
+	current, err := a.store.GetSettingsContext(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取当前设置失败")
 		return
@@ -97,17 +97,17 @@ func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in = changed
-	if err := a.markAuthorizedNodeConfigsPending(); err != nil {
+	if err := a.markAuthorizedNodeConfigsPendingContext(r.Context()); err != nil {
 		writeErr(w, http.StatusInternalServerError, "设置变更前无法建立 Agent 策略复核门禁: "+err.Error())
 		return
 	}
-	if err := a.store.UpdateSettings(in); err != nil {
+	if err := a.store.UpdateSettingsContext(r.Context(), in); err != nil {
 		writeErr(w, http.StatusInternalServerError, "设置保存失败")
 		return
 	}
 	// Shared settings may change each Agent's generated candidate. Mark affected
 	// approved policies for administrator review; never overwrite or auto-Apply them.
-	if err := a.syncAuthorizedNodeConfigs(); err != nil {
+	if err := a.syncAuthorizedNodeConfigsContext(r.Context()); err != nil {
 		writeErr(w, http.StatusInternalServerError, "设置已保存，但 Agent 策略复核标记失败: "+err.Error())
 		return
 	}

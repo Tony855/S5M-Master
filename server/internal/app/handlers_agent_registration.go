@@ -131,7 +131,7 @@ func (a *App) handleAgentConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := fmt.Sprintf("%d", time.Now().Unix())
-	if err := a.store.UpdateSettings(map[string]string{
+	if err := a.store.UpdateSettingsContext(r.Context(), map[string]string{
 		"agent_lastseen_" + machineCode: now,
 	}); err != nil {
 		writeErr(w, http.StatusInternalServerError, "更新设备心跳失败")
