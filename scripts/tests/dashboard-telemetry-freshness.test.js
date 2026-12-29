@@ -53,7 +53,7 @@ assert.match(source, /telemetryUpdatedAt: timestamp/,
   'normalized telemetry must retain the server receive timestamp without substituting heartbeat time');
 assert.doesNotMatch(source, /telemetryUpdatedAt: Number\(lastSeen\)/,
   'heartbeat last_seen must never be copied into telemetry freshness');
-assert.match(source, /!isTelemetryFresh\(node\)/,
+assert.match(source, /if \(updated\.online === true && !isTelemetryFresh\(updated\)/,
   'stale timer must expire live telemetry while heartbeat remains online');
 
 const expireEntriesHelper = source.match(/const expireStaleAgentEntries = \(entries, now, onExpired\) => \{[\s\S]*?\n    \};/);
