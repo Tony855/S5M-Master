@@ -68,18 +68,18 @@ func (s *Store) SaveApprovedNodeConfigContext(ctx context.Context, machineCode, 
 		return err
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	if _, err := tx.Exec(`INSERT INTO node_configs(machine_code,yaml_text,updated_at)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO node_configs(machine_code,yaml_text,updated_at)
 		VALUES(?,?,?) ON CONFLICT(machine_code) DO UPDATE
 		SET yaml_text=excluded.yaml_text,updated_at=excluded.updated_at`,
 		code, yamlText, now); err != nil {
 		return fmt.Errorf("保存节点配置失败: %w", err)
 	}
-	if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?, '')
+	if _, err := tx.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?, '')
 		ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`,
 		agentPolicyReviewSettingPrefix+code); err != nil {
 		return fmt.Errorf("清除 Agent 策略复核标记失败: %w", err)
 	}
-	if _, err := tx.Exec(`INSERT INTO node_template_bindings
+	if _, err := tx.ExecContext(ctx, `INSERT INTO node_template_bindings
 		(machine_code,template_version,config_sha256,source,updated_at)
 		VALUES(?,0,?,'independent',?)
 		ON CONFLICT(machine_code) DO UPDATE SET template_id=NULL,template_version=0,
@@ -106,7 +106,7 @@ func (s *Store) SaveNodeConfigIfUnchangedContext(ctx context.Context, machineCod
 	if err := invalidatePendingAgentApplyTx(tx, machineCode); err != nil {
 		return false, err
 	}
-	result, err := tx.Exec(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?)
+	result, err := tx.ExecContext(ctx, `INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?)
 		ON CONFLICT(machine_code) DO UPDATE SET yaml_text=excluded.yaml_text, updated_at=excluded.updated_at
 		WHERE node_configs.yaml_text=?`,
 		machineCode, yamlText, time.Now().Format(time.RFC3339), expectedYAML)
