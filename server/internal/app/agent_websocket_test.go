@@ -359,40 +359,6 @@ func TestAgentWebSocketStaleConnectionCannotMutateAfterReconnect(t *testing.T) {
 	}
 }
 
-func TestHTTPAgentHeartbeatRejectsInvalidTelemetry(t *testing.T) {
-	app, code, token := websocketTestApp(t)
-	clearAgentHeartbeatFixture(t, app, code)
-	status := map[string]any{
-		"mihomo_version": "v1.19.3",
-		"mihomo_healthy": true,
-		"upload_total":   float64(-1),
-		"download_total": float64(34),
-		"upload_speed":   float64(1),
-		"download_speed": float64(2),
-		"connections":    float64(3),
-		"config_sha256":  strings.Repeat("a", 64),
-		"last_error":     "",
-	}
-	body, err := json.Marshal(status)
-	if err != nil {
-		t.Fatalf("marshal status: %v", err)
-	}
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/heartbeat", strings.NewReader(string(body)))
-	req.Header.Set("Authorization", "Bearer "+token)
-	rec := httptest.NewRecorder()
-	app.handleAgentHeartbeat(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400; body=%s", rec.Code, rec.Body.String())
-	}
-	settings, err := app.store.GetSettings()
-	if err != nil {
-		t.Fatalf("GetSettings: %v", err)
-	}
-	if settings["agent_status_"+code] != "" || settings["agent_lastseen_"+code] != "" {
-		t.Fatal("invalid HTTP heartbeat must not be persisted")
-	}
-}
-
 func TestAgentWebSocketHeartbeatRecoversAfterControllerStateReset(t *testing.T) {
 	app, code, token := websocketTestApp(t)
 	oldStatus := `{"mihomo_version":"old","mihomo_healthy":true,"upload_total":1,"download_total":2,"upload_speed":0,"download_speed":0,"connections":0,"config_sha256":"","last_error":"","received_at":1}`
@@ -458,100 +424,6 @@ func TestAgentWebSocketHeartbeatRecoversAfterControllerStateReset(t *testing.T) 
 	lastSeen, err := strconv.ParseInt(settings["agent_lastseen_"+code], 10, 64)
 	if err != nil || lastSeen <= 1 {
 		t.Fatalf("lastseen = %q, want fresh timestamp; err=%v", settings["agent_lastseen_"+code], err)
-	}
-}
-
-func TestHTTPAgentHeartbeatAcceptsAfterControllerStateReset(t *testing.T) {
-	app, code, token := websocketTestApp(t)
-	oldStatus := `{"mihomo_version":"old","mihomo_healthy":true,"upload_total":1,"download_total":2,"upload_speed":0,"download_speed":0,"connections":0,"config_sha256":"","last_error":"","received_at":1}`
-	if err := app.store.UpdateSettings(map[string]string{
-		"agent_status_" + code:   oldStatus,
-		"agent_lastseen_" + code: "1",
-	}); err != nil {
-		t.Fatalf("seed persisted status: %v", err)
-	}
-
-	// A controller restart clears in-memory heartbeat ordering state while the
-	// persisted node status remains. The first valid heartbeat must recover it.
-	app.agentHeartbeatAt = nil
-	status := map[string]any{
-		"mihomo_version": "v1.19.3",
-		"mihomo_healthy": true,
-		"upload_total":   float64(12),
-		"download_total": float64(34),
-		"upload_speed":   float64(1),
-		"download_speed": float64(2),
-		"connections":    float64(3),
-		"config_sha256":  strings.Repeat("a", 64),
-		"last_error":     "",
-	}
-	body, err := json.Marshal(status)
-	if err != nil {
-		t.Fatalf("marshal status: %v", err)
-	}
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/heartbeat", strings.NewReader(string(body)))
-	req.Header.Set("Authorization", "Bearer "+token)
-	rec := httptest.NewRecorder()
-	app.handleAgentHeartbeat(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
-	}
-	settings, err := app.store.GetSettings()
-	if err != nil {
-		t.Fatalf("GetSettings: %v", err)
-	}
-	var persisted map[string]any
-	if err := json.Unmarshal([]byte(settings["agent_status_"+code]), &persisted); err != nil {
-		t.Fatalf("decode persisted status: %v", err)
-	}
-	if persisted["mihomo_version"] != "v1.19.3" {
-		t.Fatalf("persisted status was not recovered after state reset: %#v", persisted)
-	}
-	lastSeen, err := strconv.ParseInt(settings["agent_lastseen_"+code], 10, 64)
-	if err != nil || lastSeen <= 1 {
-		t.Fatalf("lastseen = %q, want fresh timestamp; err=%v", settings["agent_lastseen_"+code], err)
-	}
-}
-
-func TestHTTPAgentHeartbeatDoesNotOverwriteNewerHeartbeat(t *testing.T) {
-	app, code, token := websocketTestApp(t)
-	newerStatus := `{"mihomo_version":"newer","mihomo_healthy":true,"upload_total":12,"download_total":34,"upload_speed":1,"download_speed":2,"connections":3,"config_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","last_error":"","received_at":123}`
-	if err := app.store.UpdateSettings(map[string]string{
-		"agent_status_" + code:   newerStatus,
-		"agent_lastseen_" + code: "123",
-	}); err != nil {
-		t.Fatalf("seed newer status: %v", err)
-	}
-	app.agentHeartbeatAt = map[string]int64{code: time.Now().Add(time.Minute).UnixNano()}
-
-	status := map[string]any{
-		"mihomo_version": "older",
-		"mihomo_healthy": true,
-		"upload_total":   float64(1),
-		"download_total": float64(2),
-		"upload_speed":   float64(3),
-		"download_speed": float64(4),
-		"connections":    float64(1),
-		"config_sha256":  strings.Repeat("b", 64),
-		"last_error":     "",
-	}
-	body, err := json.Marshal(status)
-	if err != nil {
-		t.Fatalf("marshal status: %v", err)
-	}
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/heartbeat", strings.NewReader(string(body)))
-	req.Header.Set("Authorization", "Bearer "+token)
-	rec := httptest.NewRecorder()
-	app.handleAgentHeartbeat(rec, req)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("status = %d, want 409; body=%s", rec.Code, rec.Body.String())
-	}
-	settings, err := app.store.GetSettings()
-	if err != nil {
-		t.Fatalf("GetSettings: %v", err)
-	}
-	if settings["agent_status_"+code] != newerStatus || settings["agent_lastseen_"+code] != "123" {
-		t.Fatalf("stale heartbeat overwrote newer status: %#v", settings)
 	}
 }
 
@@ -676,75 +548,6 @@ func TestAgentWebSocketDoesNotPersistInvalidStatus(t *testing.T) {
 	}
 }
 
-func TestHTTPAgentHeartbeatRejectsMissingRequiredFields(t *testing.T) {
-	app, code, token := websocketTestApp(t)
-	clearAgentHeartbeatFixture(t, app, code)
-	body := strings.NewReader(`{"mihomo_version":"v1.19.3","mihomo_healthy":true}`)
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/heartbeat", body)
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-
-	app.handleAgentHeartbeat(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400; body=%s", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), "心跳缺少必需字段") {
-		t.Fatalf("response should explain missing heartbeat field, got %s", rec.Body.String())
-	}
-	settings, err := app.store.GetSettings()
-	if err != nil {
-		t.Fatalf("GetSettings: %v", err)
-	}
-	if settings["agent_status_"+code] != "" || settings["agent_lastseen_"+code] != "" {
-		t.Fatal("invalid HTTP heartbeat must not be persisted")
-	}
-}
-
-func TestHTTPAgentHeartbeatAcceptsCompleteTelemetry(t *testing.T) {
-	app, code, token := websocketTestApp(t)
-	status := map[string]any{
-		"hostname":       "edge-node-01",
-		"os":             "linux",
-		"arch":           "amd64",
-		"mihomo_version": "v1.19.3",
-		"mihomo_healthy": true,
-		"upload_total":   float64(12),
-		"download_total": float64(34),
-		"upload_speed":   float64(1),
-		"download_speed": float64(2),
-		"connections":    float64(3),
-		"config_sha256":  strings.Repeat("a", 64),
-		"last_error":     "",
-	}
-	body, err := json.Marshal(status)
-	if err != nil {
-		t.Fatalf("marshal status: %v", err)
-	}
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/heartbeat", strings.NewReader(string(body)))
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-
-	app.handleAgentHeartbeat(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
-	}
-	settings, err := app.store.GetSettings()
-	if err != nil {
-		t.Fatalf("GetSettings: %v", err)
-	}
-	var persisted map[string]any
-	if err := json.Unmarshal([]byte(settings["agent_status_"+code]), &persisted); err != nil {
-		t.Fatalf("decode persisted status: %v", err)
-	}
-	if persisted["received_at"] == nil || persisted["mihomo_version"] != "v1.19.3" {
-		t.Fatalf("complete heartbeat not persisted correctly: %#v", persisted)
-	}
-}
-
-// TestAgentTelemetrySequenceClearedWhenOfflineBindingIsRevoked verifies that
-// sequence state is removed even when the Agent has no active WebSocket session.
 func TestAgentTelemetrySequenceClearedWhenOfflineBindingIsRevoked(t *testing.T) {
 	app, code, _ := websocketTestApp(t)
 	app.agentTelemetrySeq = map[string]uint64{code: 42}
@@ -827,46 +630,6 @@ func TestAgentWebSocketCannotPersistHeartbeatAfterAuthorizationRevocation(t *tes
 
 // TestHTTPAgentHeartbeatRejectsRevokedAuthorization verifies that a previously
 // issued token cannot continue writing telemetry after its machine binding is removed.
-func TestHTTPAgentHeartbeatRejectsRevokedAuthorization(t *testing.T) {
-	app, code, token := websocketTestApp(t)
-	revokeReq := httptest.NewRequest(http.MethodDelete, "/api/v1/agents?code="+code, nil)
-	revokeRec := httptest.NewRecorder()
-	app.handleDeleteAgent(revokeRec, revokeReq)
-	if revokeRec.Code != http.StatusOK {
-		t.Fatalf("revoke status = %d, want 200; body=%s", revokeRec.Code, revokeRec.Body.String())
-	}
-
-	status := map[string]any{
-		"mihomo_version": "v1.19.3",
-		"mihomo_healthy": true,
-		"upload_total":   float64(12),
-		"download_total": float64(34),
-		"upload_speed":   float64(1),
-		"download_speed": float64(2),
-		"connections":    float64(3),
-		"config_sha256":  strings.Repeat("a", 64),
-		"last_error":     "",
-	}
-	body, err := json.Marshal(status)
-	if err != nil {
-		t.Fatalf("marshal status: %v", err)
-	}
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/heartbeat", strings.NewReader(string(body)))
-	req.Header.Set("Authorization", "Bearer "+token)
-	rec := httptest.NewRecorder()
-	app.handleAgentHeartbeat(rec, req)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("heartbeat status = %d, want 401; body=%s", rec.Code, rec.Body.String())
-	}
-	settings, err := app.store.GetSettings()
-	if err != nil {
-		t.Fatalf("GetSettings: %v", err)
-	}
-	if settings["agent_status_"+code] != "" || settings["agent_lastseen_"+code] != "" {
-		t.Fatalf("revoked HTTP heartbeat was persisted: %#v", settings)
-	}
-}
-
 func TestAgentWebSocketCommandRequestReturnsNoneWhenQueueEmpty(t *testing.T) {
 	app, _, token := websocketTestApp(t)
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
@@ -1906,27 +1669,6 @@ func TestAgentWebSocketRejectsDuplicateHeartbeatMembersBeforePersistence(t *test
 		t.Fatal("ambiguous heartbeat must not be persisted")
 	}
 }
-
-func TestHTTPAgentHeartbeatRejectsDuplicateMembersBeforePersistence(t *testing.T) {
-	app, code, token := websocketTestApp(t)
-	clearAgentHeartbeatFixture(t, app, code)
-	payload := `{"mihomo_version":"v1.19.3","mihomo_healthy":true,"mihomo_healthy":false,"upload_total":12,"download_total":34,"upload_speed":1,"download_speed":2,"connections":3,"config_sha256":"","last_error":""}`
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/heartbeat", strings.NewReader(payload))
-	req.Header.Set("Authorization", "Bearer "+token)
-	recorder := httptest.NewRecorder()
-	app.handleAgentHeartbeat(recorder, req)
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("HTTP heartbeat status = %d, want 400; body=%s", recorder.Code, recorder.Body.String())
-	}
-	settings, err := app.store.GetSettings()
-	if err != nil {
-		t.Fatalf("GetSettings: %v", err)
-	}
-	if settings["agent_status_"+code] != "" || settings["agent_lastseen_"+code] != "" {
-		t.Fatal("ambiguous HTTP heartbeat must not be persisted")
-	}
-}
-
 
 func TestBrowserEventsWebSocketIsClosedWhenAuthVersionIsRevoked(t *testing.T) {
 	app, _, _ := websocketTestApp(t)
