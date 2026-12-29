@@ -681,3 +681,14 @@ prune dangling proxy/group/rule references
 - `writeErr` 的日志记录与错误响应行为保持原样；请求体限制常量和解码错误状态映射保持原样。
 - 本批没有移动具体业务Handler、直接数据库访问或Agent/WebSocket生命周期逻辑。
 - 本批尚未运行gofmt、Go编译、单元测试、Race、Vet或PostgreSQL集成测试；需在最终可运行CI中验证。
+
+
+### 6.7 Store settings职责拆分（统一批次）
+
+- 基线 HEAD：`d33625e00faaf2c019df517a1966f6920b3b0c6f`。
+- 新文件：`server/internal/app/store_settings.go`。
+- 从 `store.go` 原样移动：`GetSetting`、`GetSettingContext`、`GetSettings`、`GetSettingsContext`、`GetAgentSettings`、`GetAgentSettingsContext`、`AgentMachineCredential`、`AgentMachineCredentialContext`、`CreateSettingIfAbsent`、`CreateSettingIfAbsentContext`、`UpdateSettings`、`UpdateSettingsContext`、`DeleteSettings`。
+- 保持同一 `package app`、原函数签名与SQL；不改变设置键筛选范围、Agent凭据读取、Context取消语义、更新排序优先级、事务提交/回滚边界或错误返回。
+- `initializeSettings` 保留在 `store.go`，因为它属于Store启动初始化路径，不混入运行期设置Repository。
+- 本次仅进行职责文件拆分；没有改变设置数据模型或调用方。
+- 代码提交后必须核验新旧函数映射、文件树累计完整性；当前环境没有执行gofmt/Go测试的证据，不能提前标记测试通过。精确HEAD的CI结果另行记录。
