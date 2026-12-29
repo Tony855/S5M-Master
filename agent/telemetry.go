@@ -163,7 +163,8 @@ func decodeMihomoConnectionsPayload(data []byte) (mihomoConnectionsPayload, erro
 	}
 
 	connectionsRaw, ok := fields["connections"]
-	if !ok || len(connectionsRaw) == 0 || connectionsRaw[0] != '[' {
+	connectionsJSON := strings.TrimSpace(string(connectionsRaw))
+	if !ok || len(connectionsJSON) == 0 || connectionsJSON[0] != '[' {
 		return mihomoConnectionsPayload{}, fmt.Errorf("response field connections must be an array")
 	}
 	uploadRaw, ok := fields["uploadTotal"]
