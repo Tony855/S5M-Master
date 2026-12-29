@@ -1356,12 +1356,12 @@ prune dangling proxy/group/rule references
 
 - 新增 server/internal/app/agent_telemetry_persistence.go，将持久化拆成 session-owned worker、单槽有界队列、最新快照合并、上下文可取消的 per-Agent persistence lock 和持久化函数。
 - Agent WebSocket session 创建固定容量 1 的 Telemetry 队列，并将持久化 worker 加入 session backgroundWG；连接结束时 cancel、关闭 socket 并 join worker，避免遗留 goroutine。
-- WebSocket 读循环只负责验证、分配 Server receive timestamp、递增 per-Agent event sequence、更新原有 5 秒持久化节流/1 分钟日志节流、将最新快照入队和即时发布 Browser event；不再在读循环内执行 GetSettingsContext / UpdateSettingsContext。
+- WebSocket 读循环只负责验证、分配 Server receive timestamp、递增 per-Agent event sequence、更新 1 分钟日志节流、将每个有效帧写入单槽最新快照队列并即时发布 Browser event；不再在读循环内执行 GetSettingsContext / UpdateSettingsContext，也不再执行 5 秒持久化节流判断。
 - 队列容量固定为 1；队列满时丢弃旧待处理快照并保留最新快照，不创建无界队列或每帧 goroutine。实时 Browser event 不等待数据库持久化。
-- worker 在获取 per-Agent persistence lock 后再次核对 session pointer 和 event sequence；已被新事件取代的排队快照不写入，已撤权/被新连接替代的 session 不得持久化。
+- worker 在获取 per-Agent persistence lock 后核对 session pointer；队列中尚未处理的旧快照会被新快照替换。5 秒持久化节流在 worker 内执行，窗口内持续到达的事件只更新 pending 最新快照，窗口到期后写入最新待处理快照。event sequence 只用于 Browser event 的前端顺序水位，不作为数据库写入 fence；已撤权/被新连接替代的 session 仍不得持久化。
 - 新 persistence lock 与 command lock 分离：遥测 worker 不获取 command lock，因此慢数据库写入不再占住 WebSocket reader 的 per-Agent command lock。该 lock 仍串行化 heartbeat 状态写入、遥测快照、session replacement 和 binding revoke/delete，防止两类状态读改写互相覆盖，也防止旧 session 在撤权或换代后提交写入。
 - handlers_agents.go 的 Agent 删除路径在提交撤权前取得 persistence fence；WebSocket session replacement 在切换当前 session pointer 前取得同一 fence；WebSocket heartbeat 在保存 status/last-seen 时也取得 fence。锁等待可随 request/session context 取消，锁引用计数归零时回收 per-Agent lock 项。
-- 保持原 5 秒持久化节流、1 分钟日志节流、每帧 Browser event、heartbeat ACK 先于 Browser fan-out、session/revocation fence、数据库 10 秒写入上限与现有持久化字段合同不变。
+- 保持原 5 秒持久化节流（移至 worker）、1 分钟日志节流、每帧 Browser event、heartbeat ACK 先于 Browser fan-out、session/revocation fence、数据库 10 秒写入上限与现有持久化字段合同不变。
 
 #### HTTP Heartbeat 遗留实现与前端无效状态清理
 
@@ -1379,6 +1379,35 @@ prune dangling proxy/group/rule references
 #### 验证状态与边界
 
 - 本批生产代码和测试已提交到 dev，仍沿用 PR #691；未创建新 PR、未更改 Router 对外 API、未改变 WebSocket 消息协议或数据库 schema。
-- 当前代码提交 e1ab516f5e779a64f6e190fac707d4f8dcfc1766 已触发 Installer Validation、S5M-Server CI、Admin Browser Acceptance、Documentation Validation、Source Archive、Mihomo DNS Core Integration 等 PR workflow；查询时仍处于 queued/pending，不能计为成功。
+- 代码最终验证基准 SHA 为 8db9b4f4305185d37b7c549becf10b9918729f97；该 SHA 的完整 8 项 PR workflow 已全部 completed/success，逐项结果与链接见批次 6.68。
 - 台帐更新会产生新的最终 HEAD；应以台帐提交后的最新 PR head 重新检查 workflow，只有最终 SHA 上 Server Go/PostgreSQL 17/Race/vet、Installer、Browser Acceptance 和其他适用 workflow 全部完成，才可给出验证结论。
 - 未部署、未发布镜像、未操作真实 Agent；PR #691 保持 Draft/Open。
+
+
+### 6.68 遥测批次最终回归修正与 CI 验证结果（2026-12-29）
+
+#### CI 反馈闭环
+- 第一轮代码编译检查发现 agent_websocket_session.go 的 strings import 在遥测逻辑迁移后已无使用；已移除，修复提交 ef54dc8ae98c3b49733b779f91bb9a3bc7f52fca。
+- 随后高频 Telemetry burst 回归测试暴露两个测试/实现时序问题：一是首个排队请求在 Worker 获得调度前可能被 burst 后续帧合并替换；二是旧会话测试把 websocketTestApp 预置的 status JSON 当成空值预期。前者将 5 秒节流移到后台 Worker，每个有效帧都更新容量为 1 的 latest-snapshot queue；Worker 在节流窗口内持续合并，只在窗口到期时写入最新 pending snapshot。后者改为比较持久化前后的原始 status，验证旧 session 不会改变既有状态。
+- 高速 burst 集成测试现在等待异步 Worker 实际提交快照，并验证速率、累计上传/下载计数来自同一帧范围；不再要求异步队列必须保留调度前的第一帧。
+- 最新代码修复提交 8db9b4f4305185d37b7c549becf10b9918729f97；该 SHA 的 8 项 PR workflow 全部成功：
+  - [S5M-Server CI #52447710247](https://github.com/Tony855/S5M-Master/actions/runs/52447710247)：PostgreSQL 17 全量测试、Go Race、govulncheck、go vet、Admin JS syntax/contracts、Server build 全部成功。
+  - [Installer Validation #52447710291](https://github.com/Tony855/S5M-Master/actions/runs/52447710291)：原生安装器、Agent runtime、PostgreSQL 17 local runner、Go tests 和 Agent/Overview benchmarks 全部成功。
+  - [S5M-Server Multi-Architecture Image Validation #52447710233](https://github.com/Tony855/S5M-Master/actions/runs/52447710233)：AMD64/ARM64 build 成功，Buildx no-push 验证。
+  - [Admin Browser Acceptance #52447710269](https://github.com/Tony855/S5M-Master/actions/runs/52447710269)：Chromium 管理后台验收成功。
+  - [S5M-Agent Image Validation #52447710248](https://github.com/Tony855/S5M-Master/actions/runs/52447710248)：Agent source/lifecycle/host-isolation、standard、RouterOS AMD64/ARM64 验证成功；release version check、stage、promote、offline archive、GitHub Release 均 skipped，未发布。
+  - [Source Archive #52447710196](https://github.com/Tony855/S5M-Master/actions/runs/52447710196)：成功。
+  - [Documentation Validation #52447710207](https://github.com/Tony855/S5M-Master/actions/runs/52447710207)：成功。
+  - [Mihomo DNS Core Integration #52447710228](https://github.com/Tony855/S5M-Master/actions/runs/52447710228)：成功。
+
+#### 最终行为边界
+- 遥测读循环不做数据库 I/O；容量 1 的 per-session queue 持续保留最新待处理快照，worker 内执行 5 秒写入节流和 per-Agent persistence fence。
+- Browser telemetry event 仍按每个有效帧发布，event sequence 仍供前端排序；数据库持久化节流不会抑制实时 Browser event。
+- Worker 退出随 session cancel 并 join；heartbeat 状态写入、session replacement 和 Agent revoke/delete 与遥测数据库写入共用独立 persistence lock；命令请求不获取此 lock。
+- 5 秒节流只在 worker 内控制持久化；单槽队列满时只替换 pending snapshot，不产生无界队列或 per-frame goroutine。
+- 本批不增加 HTTP heartbeat 路由、不改变 WebSocket 协议、不改数据库 schema；不部署、不发布、不操作真实 Agent。
+
+#### 台帐更新后的验证边界
+- 本节记录的 8/8 成功结果对应代码 SHA 8db9b4f4305185d37b7c549becf10b9918729f97。
+- 当前台帐提交会产生新的文档 HEAD；文档 HEAD 触发的后续 CI 需单独检查，不把代码 SHA 的 8/8 结果冒充为新文档 SHA 的验证结果。
+- PR #691 保持 Draft/Open，未合并；所有改动继续留在 dev 与现有 PR。
