@@ -410,7 +410,7 @@ html,body{background:var(--bg);color:var(--text)}.layout{background:var(--bg)}
 .agent-source-pool-list,.agent-source-pool-assignments{display:grid;gap:8px;margin-top:10px}
 .agent-source-pool-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px;border:1px solid var(--theme-border,var(--border));border-radius:8px;min-width:0}
 .agent-source-pool-row>div{display:grid;gap:4px;min-width:0}
-.agent-source-pool-row code{overflow-wrap:anywhere}
+.agent-source-pool-row code{font-size:12px;font-weight:400;line-height:1.45;overflow-wrap:anywhere}
 .agent-source-pool-row small{color:var(--theme-sub,var(--sub))}
 .agent-source-pool-create{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);align-items:start;gap:10px;margin-top:12px;min-width:0}
 .agent-source-pool-create>.el-input{width:100%;min-width:0}
