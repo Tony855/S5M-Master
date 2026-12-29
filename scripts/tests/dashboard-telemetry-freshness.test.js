@@ -27,6 +27,8 @@ assert.match(instanceStatusMarkup[0], /连接状态[\s\S]*item\.connectionState 
   'Master device list must distinguish online, offline and unknown connection states');
 assert.match(instanceStatusMarkup[0], /el-option label="状态未知" value="unknown"/,
   'Agent status filters must expose unknown separately from offline');
+assert.match(instanceMarkup, /remote-node-statuses[\s\S]*node\.connection_state === 'unknown'[\s\S]*'状态未知'/,
+  'mobile remote-node cards must show unknown connection state instead of stale online/offline values');
 assert.doesNotMatch(instanceStatusMarkup[0], /item\.registered|已注册|Agent 在线|Agent 离线/,
   'Master device workspace must not expose a separate registration status or duplicate connection badges');
 assert.doesNotMatch(source, /smartdns/i, 'Master UI must not expose retired SmartDNS functionality');
