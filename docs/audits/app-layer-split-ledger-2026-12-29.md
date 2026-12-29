@@ -871,3 +871,12 @@ prune dangling proxy/group/rule references
 - 清理 `store.go` 已不再使用的applyprotocol import；该文件保留数据库生命周期、Store类型别名、启动初始化和剩余跨领域授权绑定核心。
 - Restore失效事务SQL、顺序、错误与提交边界均未改写。
 - 未运行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.28 Store跨域事务助手归位与主Store依赖收敛
+
+- 基线 HEAD：`bb0c861e1573df07b73bcdfce65604fcff9f7351`。
+- 将 `invalidatePendingAgentApplyTx` 移入 `store_agent_apply.go`，与pending Apply失效/快照状态职责相邻；将 `normalizeProxyAgentCodes`、`replaceProxyAgentBindingsTx` 移入 `store_proxies.go`，与代理授权关系事务归属一致。
+- 保持NodeConfig替换、审批保存和策略复核流程调用同一pending Apply失效助手；代理授权替换继续保留凭据→稳定身份→binding的锁顺序、授权版本/revoke epoch/outbox及pending Apply失效。
+- 从 `store.go` 清除随助手迁移而不再使用的database/sql、encoding/json、sort和internal/proxy imports。
+- 未执行gofmt、编译、单元测试、Race或Vet。
