@@ -117,6 +117,8 @@ assert.equal(staleFields.downloadSpeed, 0);
 assert.equal(staleFields.uploadTotal, 5000, 'stale telemetry retains cumulative totals');
 assert.equal(staleFields.telemetryStale, true);
 assert.equal(staleFields.telemetryError, 'timeout');
+assert.equal(staleFields.trafficError, 'timeout', 'traffic collection diagnostics must remain separately available');
+assert.equal(staleFields.connectionsError, '', 'connection collection diagnostics must remain separately available');
 const expiredFields = normalizeTelemetry({
   connections: 9, upload_speed: 120, download_speed: 240,
   telemetry_stale: false
