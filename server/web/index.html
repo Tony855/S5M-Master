@@ -427,8 +427,10 @@
                     <div class="agent-source-pool-create">
                       <el-input v-model="sourcePoolDraft.name" placeholder="地址池名称，例如：办公网" maxlength="48" aria-label="地址池名称"></el-input>
                       <el-input v-model="sourcePoolDraft.cidr" placeholder="IPv4 CIDR，例如：192.168.10.0/24" aria-label="IPv4 CIDR"></el-input>
-                      <small class="agent-detail-muted">单 IP 自动分配会跳过网络地址、广播地址，以及末段为 .1 或 .255 的地址。</small>
-                      <el-button type="primary" :loading="sourcePoolBusy[selectedAgent.code]" :disabled="sourcePoolBusy[selectedAgent.code]" @click="createAgentSourcePool(selectedAgent.code)">添加地址池</el-button>
+                      <small class="agent-detail-muted agent-source-pool-create-hint">单 IP 自动分配会跳过网络地址、广播地址，以及末段为 .1 或 .255 的地址。</small>
+                      <div class="agent-source-pool-create-actions">
+                        <el-button type="primary" class="agent-source-pool-create-button" :loading="sourcePoolBusy[selectedAgent.code]" :disabled="sourcePoolBusy[selectedAgent.code]" @click="createAgentSourcePool(selectedAgent.code)">添加地址池</el-button>
+                      </div>
                     </div>
                     <div v-if="agentSourceRouting[selectedAgent.code]" class="agent-source-pool-assignments">
                       <strong>设备代理关联与分配</strong>
