@@ -11,12 +11,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
 
-	"s5m-server/internal/agent"
 )
 
 func (c *browserEventClient) startBackground(run func()) {

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"s5m-server/internal/proxy"
 	"context"
 	"database/sql"
 	"encoding/json"

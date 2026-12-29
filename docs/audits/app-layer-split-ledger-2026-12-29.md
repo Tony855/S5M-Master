@@ -1009,3 +1009,11 @@ prune dangling proxy/group/rule references
 - 为Browser事件writer补充context import；为Agent Apply模块补充其候选状态解析所需的agent与strconv imports。
 - 这些缺失由S5M-Server CI真实编译反馈定位；本次仅恢复原模块声明与依赖，不改变并发限额、Origin校验、Apply协议或状态机。
 - 等待新HEAD重新编译验证。
+
+
+### 6.42 第二轮CI编译反馈依赖修复
+
+- 基线 HEAD：`a875fe99d1728bece931814a0e89c441132356a6`。
+- 按S5M-Server CI日志修复四个拆分文件的依赖：`configgen_merge.go`补回internal/mihomo import；`store_agent_policy.go`补回sort；`store_proxies.go`补回internal/proxy；`browser_websocket_session.go`移除未使用sync和internal/agent imports。
+- 上一轮Agent Apply缺失的agent/strconv与Browser events的context依赖已不再出现在本次CI错误清单中。
+- 本次仅修复编译依赖，不改变函数逻辑、状态机、锁和事务。
