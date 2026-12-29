@@ -1588,3 +1588,10 @@
 - 不修改 PostgreSQL 数据恢复算法、Nginx 虚拟主机生成、证书内容、Certbot account、API/schema；不触碰真实主机。
 - SIGKILL/断电导致 shell trap 无法执行的跨进程安装恢复仍未由本批解决；当前备份保留和人工恢复边界必须继续单独审计，不能声称支持自动崩溃恢复。
 - 需在最终包含代码、测试和台帐的 SHA 上通过 Installer Validation、Main Branch Validation；若主分支推送触发的工作流未包含完整 Installer Validation，应额外触发/验证对应 workflow。
+
+
+### 批次 108 CI 触发补强
+- Installer Validation 原先只由 pull_request path filter 或 workflow_dispatch 触发；直接推送 main 的安装器修复不会自动运行该工作流。
+- 增加 main push path filter，覆盖原生安装入口/阶段、Certbot guard、PGDG/APT/Go/PostgreSQL runner、安装器专项测试、工作流自身和两份审计台帐。
+- 将 Certbot guard helper 与 mock 测试纳入 ShellCheck；新增 guard shell test 也在 Bash syntax 检查阶段检查。
+- 该触发配置通过下一次 main 台帐提交触发 Installer Validation，要求其 head SHA 对齐最终台帐 SHA；本次主分支验证与 Installer Validation 的最终结果分别记录。

@@ -2875,3 +2875,9 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 新增 mock systemd shell 测试覆盖自然完成、停止失败、timer 未停止、服务超时、非法 timeout；扩展 Certbot rollback 静态合同并纳入 Installer Validation。
 - 本批未修改 PostgreSQL restore 算法、Nginx 模板、API/schema；未操作真实主机或签发证书。
 - 未解决项：SIGKILL/断电无法触发 shell trap 的跨进程恢复仍需单独设计和验证；不得将本批误报为具备自动 crash recovery。
+
+
+### 批次 102 CI 触发补强
+- Installer Validation 原先仅在 pull_request path match 或 workflow_dispatch 时运行，直接推送 main 的安装器改动不会触发该专项验证。
+- 新增 main push path filter，覆盖安装入口/阶段、Certbot guard、PGDG/APT/Go/PostgreSQL runner、安装器专项测试、workflow 和审计台帐；新增 helper/test 纳入 ShellCheck 与 Bash syntax 检查。
+- 以本批后续台帐提交触发 Installer Validation，并核对其 run head SHA 与最终台帐 SHA 一致。

@@ -97,6 +97,23 @@ on:
       - "server/web/admin-theme.css"
       - "scripts/tests/admin-ui-style-contract.test.py"
       - ".github/workflows/installer-validation.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "scripts/install.sh"
+      - "scripts/install-server.sh"
+      - "scripts/server-installer/**"
+      - "scripts/lib/certbot-renewal-guard.sh"
+      - "scripts/lib/pgdg-*.sh"
+      - "scripts/lib/apt-bootstrap.sh"
+      - "scripts/lib/go-toolchain.sh"
+      - "scripts/lib/run-postgres-tests.sh"
+      - "scripts/tests/server-installer-*"
+      - "scripts/tests/pgdg-*.sh"
+      - ".github/workflows/installer-validation.yml"
+      - "docs/audits/implementation-plan-ledger-2026-12-28.md"
+      - "docs/audits/repository-audit-2026-12-27.md"
   workflow_dispatch:
 
 permissions:
@@ -375,7 +392,7 @@ jobs:
         run: bash scripts/tests/server-installer-admin-credentials.sh
 
       - name: Run ShellCheck errors
-        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/go-toolchain.sh scripts/lib/admin-credentials.sh scripts/lib/installer-lock.sh scripts/lib/postgres-command-paths.sh scripts/lib/pgdg-state.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh
+        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/go-toolchain.sh scripts/lib/admin-credentials.sh scripts/lib/installer-lock.sh scripts/lib/certbot-renewal-guard.sh scripts/tests/server-installer-certbot-renewal-guard.sh scripts/lib/postgres-command-paths.sh scripts/lib/pgdg-state.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh
 
       - name: Verify immutable GitHub Action references
         run: bash scripts/tests/verify-workflow-action-pins.sh
