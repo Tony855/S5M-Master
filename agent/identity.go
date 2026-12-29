@@ -219,3 +219,5 @@ func machineIDHandler(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"machine_id": id})
 }
 
+
+var machineIDPersistenceMu sync.Mutex
