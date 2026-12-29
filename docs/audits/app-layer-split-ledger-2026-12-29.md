@@ -787,3 +787,12 @@ prune dangling proxy/group/rule references
 - 保持删除时Token锁→per-Agent命令锁→数据库撤权→session mutex内摘除会话→锁外关闭连接/发布事件的顺序；不改变在线心跳缓存清理和撤权事件时序。
 - 保持设备列表仅展示专属Token、registered_at授权证明、配置YAML哈希、状态/命令结果字段；Token生成仍为原子仅创建不覆盖、回读验证后才返回明文。
 - 未运行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.18 NodeConfig 管理与策略候选复核 Handler 拆分（统一批次）
+
+- 基线 HEAD：`22b6ddfd953ce9881c8d9aebe0da68db96d2d38c`。
+- 新增 `server/internal/app/handlers_node_config.go`，迁移 `handleGetNodeConfig`、`handleSaveNodeConfig`、`handleRetryNodeConfigSync`。
+- 保持候选重新生成与SHA-256防陈旧保存、授权校验、管理员显式批准、完整Mihomo YAML结构校验、代理配置归一化、保存ApprovedNodeConfig事务以及Apply必须单独显式触发的合同不变。
+- GET仍仅在已批准配置与候选不一致时建立策略复核门禁；不会自动覆盖已批准配置或自动Apply。
+- 未运行gofmt、编译、单元测试、Race或Vet。
