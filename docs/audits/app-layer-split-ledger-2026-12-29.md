@@ -880,3 +880,13 @@ prune dangling proxy/group/rule references
 - 保持NodeConfig替换、审批保存和策略复核流程调用同一pending Apply失效助手；代理授权替换继续保留凭据→稳定身份→binding的锁顺序、授权版本/revoke epoch/outbox及pending Apply失效。
 - 从 `store.go` 清除随助手迁移而不再使用的database/sql、encoding/json、sort和internal/proxy imports。
 - 未执行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.29 Store根文件收敛为类型与公共错误定义
+
+- 基线 HEAD：`aab0dc51674c7adeb85c5d1f8fb332c3f8e561b4`。
+- 新增 `store_database.go`，集中数据库打开、产品身份校验、迁移、启动Agent注册密钥初始化及TemplateProfiles repository入口。
+- 将 `DashboardOverviewSnapshot` 类型移动至已有 `store_dashboard.go`，与其唯一读取实现同文件。
+- 将 `store.go` 收敛为Store结构、领域类型别名和共享命令冲突错误定义，清除拆分后残留的旧注释与空白区域。
+- 数据库初始化顺序、错误包装、随机Token生成与TemplateProfiles构造逻辑保持原样。
+- 未运行gofmt、编译、单元测试、Race或Vet。

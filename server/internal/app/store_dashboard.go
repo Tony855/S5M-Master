@@ -1,5 +1,12 @@
 package app
 
+type DashboardOverviewSnapshot struct {
+	ProxyTotal          int
+	ProxyEnabled        int
+	AgentSettings       map[string]string
+	RegisteredAgentCodes map[string]bool
+}
+
 import (
 	"context"
 	"database/sql"
