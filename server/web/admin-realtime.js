@@ -14,7 +14,6 @@
     let overviewReloadQueued = false;
     let staleStatusTimer = null;
     const telemetryLastRenderAt = new Map();
-    const telemetryLastReceivedAt = new Map();
     const telemetryLastSeq = new Map();
     let overviewResyncRequested = false;
     const overviewRemoteNodeIndexes = new WeakMap();
@@ -171,7 +170,6 @@
         // A reconnect establishes a new event-stream epoch. Drop per-Agent
         // server timestamp watermarks so a server clock correction/restart
         // cannot make every new telemetry sample look older than the old socket.
-        telemetryLastReceivedAt.clear();
         telemetryLastSeq.clear();
         telemetryLastRenderAt.clear();
         // Resync only the data required by the active page. Loading the full
@@ -209,7 +207,6 @@
           // response must never resurrect a binding removed by this event.
           revisions.bumpBindingRevision();
           telemetryLastRenderAt.delete(revokedCode);
-          telemetryLastReceivedAt.delete(revokedCode);
           telemetryLastSeq.delete(revokedCode);
           invalidateAgentConfigDetail(revokedCode);
           agentEntries.value = agentEntries.value.filter(item => item.code !== revokedCode);
@@ -309,7 +306,6 @@
           // server wall-clock corrections.
           const renderedAt = Date.now();
           if (renderedAt - (telemetryLastRenderAt.get(code) || 0) < 450) return;
-          telemetryLastReceivedAt.set(code, receivedAt);
           telemetryLastRenderAt.set(code, renderedAt);
           const remoteNodes = Array.isArray(overview.value.remote_nodes) ? overview.value.remote_nodes : [];
           const remoteIndex = findOverviewRemoteNodeIndex(remoteNodes, code);
