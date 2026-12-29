@@ -1171,3 +1171,23 @@ prune dangling proxy/group/rule references
 - 本批只移动既有函数/类型并调整文件级imports；不改变JSON字段、HTTP状态码、路由、绑定请求大小限制、绑定互斥锁、凭证原子落盘、binding generation、WebSocket切换时序或授权状态语义。
 - 已知测试文件继续保留原位置；下一步必须验证 Agent Linux 与 RouterOS 编译/测试、Race及镜像构建。代码移动不代表测试通过；当前尚未取得本批HEAD的CI运行结果。
 - 本批未拆分 Mihomo配置/路由、运行时/内核升级、WebSocket会话及页面CSS/JS资源；这些继续按依赖顺序在后续批次处理。未部署、未发布镜像。
+
+### 6.57 Agent 设备端第二批统一模块迁移：Mihomo、控制面与启动入口
+
+- 在 6.56 基础上继续完成 Agent 主程序职责迁移，仍限定同一 `package main`，不引入新的包边界，不改变现有进程拓扑。
+- 新增/拆分模块：
+  - `config.go`：Agent绑定配置类型。
+  - `mihomo_config_files.go`、`mihomo_config_apply.go`：Mihomo路径、YAML安全校验、secret保护、配置hash、原子持久化及配置应用编排。
+  - `mihomo_routes.go`：主控DNS地址解析、托管路由CIDR journal、v2net域名直连/DNS bootstrap、配置路由排除刷新与应用锁。
+  - `mihomo_runtime_rules.go`、`mihomo_status.go`、`mihomo_runtime.go`、`mihomo_upgrade.go`：运行规则/provider回读校验、设备心跳状态快照、Mihomo进程启停/就绪/版本核验、内核下载/校验/原子安装/健康验证。
+  - `control_plane_commands.go`、`control_plane_session.go`、`control_plane_connection.go`、`control_plane_binding.go`、`control_plane_reconnect.go`、`control_plane_compat.go`：命令协议与执行、单条认证WebSocket会话、控制面探测/重连退避、绑定generation/活动连接/凭证拒绝状态、兼容性辅助方法。
+  - `http_server.go`、`registration_handler.go`、`http_handlers.go`、`identity.go`：HTTP路由与服务启动、具名绑定Handler、设备状态/支持链接Handler、机器码与主机名。
+  - `control_plane_network.go`：第一批迁出的控制面DNS、socket绑定、HTTP/WebSocket dialer和注册URL校验。
+- `main.go` 已收敛至约50行，仅保留预服务命令处理、数据面启动校验、配置事务崩溃恢复、监控/HTTP服务启动和控制面循环装配；注册绑定闭包改为具名 `agentBindHandler`，HTTP server仅负责路由装配。
+- 原 `main.go` 约4,105行，本批迁移后约50行；共新增职责文件19个。已有 `runtime_lifecycle.go`、`config_transaction*.go`、`authorization_revocation_*.go`、`command_journal.go`、`telemetry.go`、`routeros_config.go` 等既有模块继续保留，没有重建同职责副本。
+- 迁移只做函数/类型/包级状态归位。包级状态与测试注入变量随其所有权迁移；不复制mutex/atomic、没有新增第二份状态。绑定锁、generation、活动WebSocket连接、telemetry写锁和Mihomo配置Apply锁继续保持单实例。
+- 明确保留：单条持久WebSocket控制面、HTTP不回退承载状态/配置/命令、注册凭证原子fsync+rename后再generation切换、旧连接失败不能污染新绑定、凭证拒绝锁定数据面、授权撤销清理绑定、Apply V2双阶段回执和Failed receipt、事务恢复、Mihomo route bootstrap/排除规则、RouterOS resolver差异、内核下载重试/redirect allowlist/SHA-256/自检/配置验证/运行态健康检查。
+- 本批将原注册Handler闭包提取为具名函数，但未改变请求体8 KiB限制、上游注册请求、响应状态/错误文案、凭证落盘权限0600或绑定锁覆盖的远端注册+本地提交范围。
+- 本批未拆 `agent/index.html` 的内联CSS/JS；页面资源拆分留待镜像COPY、静态资源路径、no-cache响应和页面合同一起验证，避免只改HTML而导致镜像运行时404。
+- **验证状态：** 文件与函数迁移已提交到 `dev`；本次尚未获得最终HEAD的完整CI结果，不宣称Go编译、Race、RouterOS构建或镜像构建通过。需以本节之后的最新HEAD执行Agent合同/测试、Linux与RouterOS双架构构建及PR全套workflow。
+- 未发布镜像、未部署、未触碰真实设备；PR #691仍保持Draft/Open。
