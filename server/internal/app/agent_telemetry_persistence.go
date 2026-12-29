@@ -12,6 +12,7 @@ import (
 type agentTelemetryPersistRequest struct {
 	status     map[string]any
 	receivedAt time.Time
+	eventSeq   uint64
 }
 
 type agentTelemetryPersistenceLock struct {
@@ -128,8 +129,9 @@ func (a *App) persistAgentTelemetrySnapshot(parent context.Context, session *age
 	// after either transition commits.
 	a.agentWSMu.Lock()
 	active := a.agentWSConnections[session.machineCode] == session
+	latestSeq := a.agentTelemetrySeq[session.machineCode]
 	a.agentWSMu.Unlock()
-	if !active {
+	if !active || (request.eventSeq > 0 && latestSeq != request.eventSeq) {
 		return
 	}
 
