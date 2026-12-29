@@ -181,3 +181,8 @@ func collectMihomoStatus() map[string]any {
 	return status
 }
 
+
+var mihomoSpeedMu sync.Mutex
+var mihomoSpeedLastTime time.Time
+var mihomoSpeedLastUpload uint64
+var mihomoSpeedLastDownload uint64
