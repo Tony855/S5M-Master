@@ -10,6 +10,7 @@ import (
 )
 
 // PostgreSQL catalog access and typed database-state inspection helpers.
+// Catalog reads stay side-effect-free; database mutations belong to the recovery coordinator.
 type postgresRestoreDatabaseState struct {
 	owner            string
 	allowConnections bool
