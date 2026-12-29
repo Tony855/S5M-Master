@@ -730,3 +730,13 @@ prune dangling proxy/group/rule references
 - 保持同package与原SQL/参数/返回值；不改变审批保存时 Apply 失效、模板来源记录、策略复核标记清理、乐观并发比较、批量事务全成全败、排序写入及请求Context取消语义。
 - 仅移动类型与存储适配方法；Agent Apply快照持久化包装、注册身份和策略复核状态仍在原位置，避免把不同事务生命周期混为一组。
 - 本批尚未执行gofmt、编译、单元测试、Race或Vet；需在精确HEAD CI中验证。
+
+
+### 6.12 Store Proxy 与设备路由模式 Repository 拆分（统一批次）
+
+- 基线 HEAD：`db55f08c869f0f3410f9b37c1338e67ea8415678`。
+- 新增 `server/internal/app/store_proxies.go`，迁移代理CRUD、代理批量删除撤权事务、代理与Agent授权绑定事务、代理列表Context读取、Dashboard代理计数，以及设备独立路由模式读写。
+- 迁移方法：`ListMachineProxyModes`、`GetMachineProxyMode`、`GetMachineProxyModeContext`、`SetMachineProxyMode`、`ListProxies`、`ListProxiesContext`、`GetProxy`、`CreateProxy`、`UpdateProxy`、`DeleteProxy`、`DeleteProxyContext`、`DeleteProxies`、`deleteProxiesWithRevocation`、`deleteProxiesWithRevocationContext`、`CreateProxyWithAgentBindings`、`CreateProxyWithAgentBindingsContext`、`UpdateProxyWithOptionalAgentBindings`、`UpdateProxyWithOptionalAgentBindingsContext`、`CountProxiesContext`。
+- 保持原SQL、Context、排序、锁顺序（代理行→专属凭据→稳定Agent身份→授权绑定）、撤权 outbox 与授权版本递增的同事务提交边界；保留 nil 与空切片在代理更新时“保持授权”与“清空授权”的区别。
+- 设备路由模式仍独立于代理授权，默认rule及现有可用模式校验不变。
+- 本批仅文件职责迁移；未运行gofmt、Go编译、单元测试、Race或Vet。
