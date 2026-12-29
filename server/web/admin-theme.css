@@ -653,3 +653,63 @@ html,body{background:var(--bg);color:var(--text)}.layout{background:var(--bg)}
   .agent-proxy-mode-popper .el-select-dropdown { max-width: calc(100vw - 24px); }
   .agent-proxy-mode-popper .el-select-dropdown__item { min-height: 42px !important; }
 }
+
+
+/* Dark-theme card contrast: replace legacy light-only surfaces and fixed text colors. */
+[data-s5m-theme] .instance-panel,
+[data-s5m-theme] .docker-mobile-card,
+[data-s5m-theme] .remote-node-card,
+[data-s5m-theme] .docker-table-wrap,
+[data-s5m-theme] .remote-mihomo-table-wrap,
+[data-s5m-theme] .docker-bulk-toolbar {
+  background:var(--theme-surface);
+  color:var(--theme-text);
+  border-color:var(--theme-border);
+}
+[data-s5m-theme] .docker-controls {
+  background:var(--theme-muted);
+  border-color:var(--theme-border);
+  color:var(--theme-text);
+}
+[data-s5m-theme] .docker-status {
+  background:var(--theme-brand-soft);
+  border-color:var(--theme-border);
+  color:var(--theme-brand);
+}
+[data-s5m-theme] .docker-mobile-card-head,
+[data-s5m-theme] .docker-mobile-actions,
+[data-s5m-theme] .remote-node-statuses {
+  border-color:var(--theme-border);
+}
+[data-s5m-theme] .docker-mobile-name strong,
+[data-s5m-theme] .docker-mobile-field strong,
+[data-s5m-theme] .remote-node-card-name strong,
+[data-s5m-theme] .remote-node-metrics strong,
+[data-s5m-theme] .dashboard-section-title strong {
+  color:var(--theme-text);
+}
+[data-s5m-theme] .docker-mobile-name small,
+[data-s5m-theme] .docker-mobile-field span,
+[data-s5m-theme] .remote-node-card-name small,
+[data-s5m-theme] .remote-node-version,
+[data-s5m-theme] .remote-node-metrics small,
+[data-s5m-theme] .remote-node-updated,
+[data-s5m-theme] .docker-bulk-copy span,
+[data-s5m-theme] .dashboard-section-title small {
+  color:var(--theme-sub);
+}
+[data-s5m-theme] .docker-table-wrap .el-table th.el-table__cell,
+[data-s5m-theme] .remote-mihomo-table th {
+  background:var(--theme-muted)!important;
+  color:var(--theme-sub);
+  border-color:var(--theme-border);
+}
+[data-s5m-theme] .docker-table-wrap .el-table td.el-table__cell,
+[data-s5m-theme] .remote-mihomo-table td {
+  background:var(--theme-surface);
+  color:var(--theme-text);
+  border-color:var(--theme-border);
+}
+[data-s5m-theme] .remote-mihomo-table tbody tr:hover {
+  background:var(--theme-muted);
+}
