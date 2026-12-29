@@ -1519,6 +1519,29 @@
 - 继续沿用 PR #691 / dev；不新开 PR、不合并 main、不部署、不发布、不操作真实 Agent。
 
 
+## 批次 107 — PostgreSQL restore 取消与维护连接中断故障注入（2026-12-30）
+
+### 审计基线与现状
+- 审计 HEAD：`3f5ca9c3f14b85dc4a8c1e7f97eba50a9828f962`，执行分支：`main`。
+- 批次 63 已覆盖 catalog 查询/扫描/迭代/关闭错误、持久化阶段崩溃恢复、第二次启动幂等、活动数据库连接 fail-closed、权限拒绝和回滚失败时 Store 保持关闭。
+- 复核发现 `TestPostgresRestoreRecoveryContextSurvivesRequestCancellation` 只证明请求取消后独立 recovery context 仍可用；尚未直接验证恢复已经取得 advisory lock、读取 catalog 后再收到取消的行为。
+- 现有子进程 crash tests 覆盖进程退出，不等价于 PostgreSQL maintenance backend 在恢复过程中被断开；缺少该断连边界下 journal 与数据库目录保持不变的直接回归。
+- 旧的 `TestPostgresRestoreStartupRecoversUnambiguousCatalogStates` 已在 `d6bc212a413fe0279d5053bec0ca8c55fc3483e5` 删除：其状态矩阵与 `TestPostgresRestoreRecoveryReconcilesCrashBoundaryCatalogStates` 重复，且旧 fixture 在 Race CI 中出现瞬时活动连接误报。新测试保留在专用 recovery fixture 中；不得恢复旧重复测试，也不得放宽生产活动连接门禁。
+- 基线 Main Branch Validation：[#52634530742](https://github.com/Tony855/S5M-Master/actions/runs/52634530742)，HEAD `3f5ca9c3f14b85dc4a8c1e7f97eba50a9828f962`，三个 Job 全部成功（Master PostgreSQL 17/Race/Vuln/Vet/Build、Agent Race/Build、Admin JS/样式合同）。
+
+### 本批方案
+1. 使用现有 `restoreRecoveryFixture` 和真实 PostgreSQL 17，不修改生产恢复状态机。
+2. 在 `candidate_promoted` 目录状态下先取得与生产相同的 advisory lock，并读取 catalog 快照。
+3. 取消 recovery context 后直接调用恢复协调器，断言恢复立即 fail-closed，journal 原样保留，target/candidate/retained 的存在状态、allow_connections 和数据标记均不变化。
+4. 另一个测试在 catalog 快照读取后，通过 `pg_terminate_backend` 真实终止 maintenance backend，再调用恢复协调器；断言连接错误不会被当作成功，journal 与数据库目录均保持原样。
+5. 不注入生产代码开关、不跳过 Race、不降低超时或活动连接门禁；现有子进程 crash、第二次启动幂等、活动连接和 catalog 故障测试继续保留。
+
+### 实施与验收
+- 新增 `assertPromotedRestoreFixtureUnchanged`、`TestPostgresRestoreRecoveryCancellationPreservesJournalAndCatalog`、`TestPostgresRestoreRecoveryMaintenanceConnectionLossPreservesJournalAndCatalog`，仅扩充 `server/internal/app/postgres_restore_recovery_postgres_test.go`。
+- 代码与台帐同批提交；新 HEAD 的 PostgreSQL 17 全量测试、Race、go vet、Server CI 与 Main Branch Validation 未完成前，不标记本批通过。
+- 不改变恢复生产逻辑、数据库 schema、安装脚本、HTTP/API；不部署、不发布、不操作真实 Agent。
+- 真实 Staging 安装升级/回滚、生产数据库负载仍属外部验收，不由 CI fixture 代替。
+
 
 ## 批次 107 — Agent A+ 持久在线与 Master 事件驱动配置交付审计（2026-12-29）
 
