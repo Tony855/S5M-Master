@@ -6,26 +6,42 @@ import (
 )
 
 func (s *Store) CountUsers() (int, error) {
+	return s.CountUsersContext(context.Background())
+}
+
+func (s *Store) CountUsersContext(ctx context.Context) (int, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
 	return n, err
 }
 
 func (s *Store) CountEnabledAdmins() (int, error) {
+	return s.CountEnabledAdminsContext(context.Background())
+}
+
+func (s *Store) CountEnabledAdminsContext(ctx context.Context) (int, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM users
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users
 		WHERE role='admin' AND enabled=TRUE
 			AND trim(username) <> '' AND trim(password_hash) <> ''`).Scan(&n)
 	return n, err
 }
 
 func (s *Store) CreateUser(username, hash, role string) error {
-	_, err := s.db.Exec(`INSERT INTO users(username,password_hash,role) VALUES(?,?,?)`, username, hash, role)
+	return s.CreateUserContext(context.Background(), username, hash, role)
+}
+
+func (s *Store) CreateUserContext(ctx context.Context, username, hash, role string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO users(username,password_hash,role) VALUES(?,?,?)`, username, hash, role)
 	return err
 }
 
 func (s *Store) CreateInitialAdmin(username, hash string) error {
-	_, err := s.db.Exec(`INSERT INTO users(username,password_hash,role,must_change_password) VALUES(?,?,'admin',TRUE)`, username, hash)
+	return s.CreateInitialAdminContext(context.Background(), username, hash)
+}
+
+func (s *Store) CreateInitialAdminContext(ctx context.Context, username, hash string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO users(username,password_hash,role,must_change_password) VALUES(?,?,'admin',TRUE)`, username, hash)
 	return err
 }
 
