@@ -1044,3 +1044,10 @@ prune dangling proxy/group/rule references
 - `handlers_proxies.go` 保留单代理列表/创建/更新/删除与代理字段校验。
 - 保持管理员授权、策略复核门禁先行、代理授权nil/empty语义、请求体限制、原错误码和同步触发顺序不变。
 - 未运行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.46 Proxy Handler 拆分后 import 清理
+
+- 基线 HEAD：`30c08da25e4cfcc527acecfc67e5f135c0cddfaf`。
+- 移除 `handlers_proxies.go` 因设备路由模式与批量接口迁出而不再使用的context/fmt imports。
+- 不改单代理CRUD逻辑。
