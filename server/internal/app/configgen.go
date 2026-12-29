@@ -209,221 +209,38 @@ func (a *App) getOrCreateMihomoSecretContext(ctx context.Context, key string) (s
 // markAuthorizedNodeConfigsPending persists the Apply gate before a shared
 // policy input is changed. If the subsequent mutation fails, the gate remains
 // closed until an administrator retries policy review.
-func (a *App) markAuthorizedNodeConfigsPending() error {
-	return a.markAuthorizedNodeConfigsPendingContext(context.Background())
-}
+
 
 // markAuthorizedNodeConfigsPendingContext persists the fail-closed Apply gate
 // while honoring cancellation from the initiating request.
-func (a *App) markAuthorizedNodeConfigsPendingContext(ctx context.Context) error {
-	settings, err := a.store.GetSettingsContext(ctx)
-	if err != nil {
-		return fmt.Errorf("读取机器授权失败: %w", err)
-	}
-	const prefix = "agent_machine_"
-	pending := make(map[string]string)
-	for key, token := range settings {
-		if !strings.HasPrefix(key, prefix) || strings.TrimSpace(token) == "" {
-			continue
-		}
-		code := strings.TrimSpace(strings.TrimPrefix(key, prefix))
-		if code == "" {
-			continue
-		}
-		pending[code] = "代理授权或路由输入已变化；候选配置正在复核，复核完成前禁止 Apply"
-	}
-	if len(pending) == 0 {
-		return nil
-	}
-	if err := a.store.SetAgentPolicyReviewsContext(ctx, pending); err != nil {
-		return fmt.Errorf("预先设置 Agent 策略 fail-closed 复核标记并失效旧 Apply 失败: %w", err)
-	}
-	return nil
-}
+
 
 // syncAuthorizedNodeConfigs recomputes per-Agent candidates and marks missing or
 // changed policies for administrator review. It never writes node YAML or auto-Applys.
-func (a *App) syncAuthorizedNodeConfigs() error {
-	return a.syncAuthorizedNodeConfigsContext(context.Background())
-}
+
 
 // buildNodeConfigCandidateContext builds the current complete managed candidate without changing approval state or persisting YAML.
-func (a *App) buildNodeConfigCandidateContext(ctx context.Context, machineCode string) (string, *NodeConfig, error) {
-	existing, err := a.store.GetNodeConfigContext(ctx, machineCode)
-	if err != nil {
-		return "", nil, fmt.Errorf("读取独立节点配置失败: %w", err)
-	}
-	baseYAML := ""
-	if existing != nil {
-		baseYAML = existing.YAML
-	}
-	candidate, err := a.buildNodeConfigCandidateFromBaseContext(ctx, machineCode, baseYAML)
-	if err != nil {
-		return "", nil, err
-	}
-	return candidate, existing, nil
-}
+
 
 // buildMihomoTemplateCandidateContext builds a Profile candidate without
 // persisting it. The immutable Profile YAML is the public base layer; Master
 // generated device policy, credentials, routing and DNS remain authoritative.
-func (a *App) buildMihomoTemplateCandidateContext(ctx context.Context, machineCode, templateYAML string) (string, error) {
-	if strings.TrimSpace(templateYAML) == "" {
-		return "", fmt.Errorf("Mihomo 模板版本内容为空")
-	}
-	return a.buildNodeConfigCandidateFromBaseContext(ctx, machineCode, templateYAML)
-}
+
 
 // buildMihomoTemplateCandidateForRuntimeContext builds a Profile candidate
 // only for an explicitly reported, fresh platform capability snapshot. It
 // requires the per-device Secret to exist already, keeping candidate preview
 // from creating or mutating device credentials.
-func (a *App) buildMihomoTemplateCandidateForRuntimeContext(
-	ctx context.Context,
-	machineCode, templateYAML, platformScope, runtimeStatusJSON string,
-) (string, error) {
-	machineCode = strings.TrimSpace(machineCode)
-	if machineCode == "" {
-		return "", fmt.Errorf("Agent machine_code 不能为空")
-	}
-	runtimeStatus, err := decodeAgentRuntimeCapabilitySnapshot(runtimeStatusJSON)
-	if err != nil {
-		return "", fmt.Errorf("Agent 运行能力快照无效或已过期，拒绝应用模板: %w", err)
-	}
-	platform, ok := runtimeStatus["runtime_platform"].(string)
-	if !ok || (platform != "linux_container" && platform != "routeros_container") {
-		return "", fmt.Errorf("Agent 尚未提供可信的平台能力快照，拒绝应用模板")
-	}
-	tunSupported, ok := runtimeStatus["tun_supported"].(bool)
-	if !ok || (platform == "linux_container" && !tunSupported) ||
-		(platform == "routeros_container" && tunSupported) {
-		return "", fmt.Errorf("Agent 平台与 TUN 能力报告不一致，拒绝应用模板")
-	}
-	switch strings.TrimSpace(platformScope) {
-	case "any":
-	case "linux_container":
-		if platform != "linux_container" {
-			return "", fmt.Errorf("模板仅兼容 Linux Agent，当前设备平台为 %s", platform)
-		}
-	case "routeros_container":
-		if platform != "routeros_container" {
-			return "", fmt.Errorf("模板仅兼容 RouterOS Agent，当前设备平台为 %s", platform)
-		}
-	default:
-		return "", fmt.Errorf("模板平台范围无效")
-	}
-	settings, err := a.store.GetSettingsContext(ctx)
-	if err != nil {
-		return "", fmt.Errorf("读取 Agent 专属配置密钥失败: %w", err)
-	}
-	if strings.TrimSpace(settings["agent_mihomo_secret_"+machineCode]) == "" {
-		return "", fmt.Errorf("Agent 尚无已保存的设备专属 Mihomo Secret，拒绝在候选生成期间创建凭据")
-	}
-	candidate, err := a.buildMihomoTemplateCandidateContext(ctx, machineCode, templateYAML)
-	if err != nil {
-		return "", err
-	}
-	candidate, err = applyAgentRuntimeCapabilities(candidate, runtimeStatus)
-	if err != nil {
-		return "", err
-	}
-	return candidate, nil
-}
+
 
 // buildNodeConfigCandidateFromBaseContext merges a caller-provided public
 // configuration layer with Master-owned per-device policy and reapplies the
 // managed DNS/fail-closed contract. It performs no database writes.
-func (a *App) buildNodeConfigCandidateFromBaseContext(ctx context.Context, machineCode, baseYAML string) (string, error) {
-	generated, err := a.BuildConfigForMachineContext(ctx, machineCode)
-	if err != nil {
-		return "", fmt.Errorf("生成 Agent 策略失败: %w", err)
-	}
-	if strings.TrimSpace(baseYAML) != "" {
-		// Keep every candidate path on the same validated merge pipeline:
-		// reject duplicate YAML keys, preserve public settings, and prune stale
-		// proxy/group/rule references before managed DNS is reapplied.
-		generated, err = mergeManagedProxySections(baseYAML, generated)
-		if err != nil {
-			return "", fmt.Errorf("合并配置公共层失败: %w", err)
-		}
-	}
-	// Re-apply the Master DNS policy after merging public YAML. The generated
-	// baseline was already normalized, but a caller-provided layer may carry a
-	// DNS block and must not bypass managed egress.
-	settings, err := a.store.GetSettingsContext(ctx)
-	if err != nil {
-		return "", fmt.Errorf("读取 Mihomo DNS 设置失败: %w", err)
-	}
-	bootstrapResolvers, err := mihomodns.ParseBootstrapResolvers(settings["bootstrap_dns"])
-	if err != nil {
-		return "", fmt.Errorf("主控端 Bootstrap DNS 配置无效: %w", err)
-	}
-	ordinaryResolvers, err := mihomodns.ParseDefaultNameserverResolvers(settings["mihomo_dns_nameservers"])
-	if err != nil {
-		return "", fmt.Errorf("主控端普通 DNS 加密上游配置无效: %w", err)
-	}
-	var candidateDoc map[string]any
-	if err := yaml.Unmarshal([]byte(generated), &candidateDoc); err != nil {
-		return "", fmt.Errorf("解析合并后的节点候选失败: %w", err)
-	}
-	proxyAvailable := false
-	if proxies, ok := candidateDoc["proxies"].([]any); ok {
-		proxyAvailable = len(proxies) > 0
-	}
-	generated, err = mihomodns.ApplyWithDNSSettings(generated, proxyAvailable, true, bootstrapResolvers, ordinaryResolvers)
-	if err != nil {
-		return "", fmt.Errorf("合并后重新应用 Mihomo DNS 策略失败: %w", err)
-	}
-	generated, err = normalizeAgentProxyConfig(generated)
-	if err != nil {
-		return "", fmt.Errorf("校正节点候选配置失败: %w", err)
-	}
-	var doc map[string]any
-	if err := yaml.Unmarshal([]byte(generated), &doc); err != nil {
-		return "", fmt.Errorf("节点候选 YAML 校验失败: %w", err)
-	}
-	if len(doc) == 0 {
-		return "", fmt.Errorf("节点候选 YAML 内容为空")
-	}
-	return generated, nil
-}
+
 
 // syncAuthorizedNodeConfigsContext recomputes candidates and updates review gates atomically.
 
-func (a *App) syncAuthorizedNodeConfigsContext(ctx context.Context) error {
-	settings, err := a.store.GetSettingsContext(ctx)
-	if err != nil { return fmt.Errorf("读取机器授权失败: %w", err) }
-	const prefix = "agent_machine_"
-	reviewUpdates, pendingReview := make(map[string]string), make(map[string]string)
-	machineCodes := make([]string, 0)
-	for key, token := range settings {
-		if !strings.HasPrefix(key, prefix) || strings.TrimSpace(token) == "" { continue }
-		code := strings.TrimSpace(strings.TrimPrefix(key, prefix))
-		if code == "" { continue }
-		machineCodes = append(machineCodes, code)
-		pendingReview[code] = "代理授权或路由输入已变化；候选配置正在复核，复核完成前禁止 Apply"
-	}
-	if len(pendingReview) > 0 {
-		if err := a.store.SetAgentPolicyReviewsContext(ctx, pendingReview); err != nil { return fmt.Errorf("预先设置 Agent 策略 fail-closed 复核标记失败: %w", err) }
-	}
-	sort.Strings(machineCodes)
-	for _, code := range machineCodes {
-		candidate, existing, err := a.buildNodeConfigCandidateContext(ctx, code)
-		if err != nil { return fmt.Errorf("为机器 %s 生成配置失败: %w", code, err) }
-		switch {
-		case existing == nil || strings.TrimSpace(existing.YAML) == "":
-			reviewUpdates[code] = "尚无管理员批准的 Agent YAML；请复核初始策略并显式保存后再 Apply"
-		case strings.TrimSpace(candidate) != strings.TrimSpace(existing.YAML):
-			reviewUpdates[code] = "代理授权或路由输入已变化；请复核并显式保存该 Agent 的完整 YAML 后再 Apply"
-		default:
-			reviewUpdates[code] = ""
-		}
-	}
-	if len(reviewUpdates) > 0 {
-		if err := a.store.SetAgentPolicyReviewsContext(ctx, reviewUpdates); err != nil { return fmt.Errorf("原子更新 Agent 策略复核状态失败: %w", err) }
-	}
-	return nil
-}
+
 
 
 

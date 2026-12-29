@@ -944,3 +944,14 @@ prune dangling proxy/group/rule references
 - 保持pending session先登记、per-Agent命令锁、凭据二次验证、session replacement fence、心跳持久化与ACK顺序、全局session mutex只保护内存状态、取消/关闭/WaitGroup join及事件发布顺序不变。
 - 消息分派仍调用拆分后的Apply、Command、Revocation模块，不改变任何协议类型/响应合同。
 - 未运行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.35 ConfigGen 候选生成与策略复核编排拆分
+
+- 基线 HEAD：`0bc44b2a90fbfbca6136eb3095b0928a6464a52f`。
+- 新增 `configgen_candidate.go`：迁移节点候选构建、Profile模板候选构建、运行能力约束候选与公共层合并/DNS fail-closed归一化流程。
+- 新增 `configgen_policy.go`：迁移授权设备策略复核门禁建立、候选重算与批量复核状态更新编排。
+- 保持候选生成不写入节点YAML、不自动Apply；Profile候选只接受可信新鲜运行能力快照且不得在预览时创建设备Secret。
+- 保持共享策略输入变更时先写fail-closed复核门禁，再重算候选，最后原子更新复核状态；失败时门禁保持关闭。
+- DNS bootstrap/ordinary resolver解析、Master DNS重新应用、代理配置归一化及候选SHA计算合同不变。
+- 未运行gofmt、编译、单元测试、Race或Vet。
