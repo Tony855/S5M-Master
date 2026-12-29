@@ -61,7 +61,7 @@ print("Independent S5M-Agent image workflow contract verified.")
 # Dev publication is a separate, manually dispatched path. It must derive its
 # base from the latest S5M-Agent release and never touch stable/latest tags.
 assert "workflow_dispatch:" in dev_workflow
-dev_trigger_block = dev_workflow.split("on:", 1)[1].split("\\npermissions:", 1)[0]
+dev_trigger_block = dev_workflow.split("permissions:", 1)[0]
 assert not any(line.strip() == "push:" for line in dev_trigger_block.splitlines()), "dev image publication must not run on ordinary pushes"
 assert "refs/heads/main" in dev_workflow and "ref: dev" in dev_workflow
 assert "releases?per_page=100" in dev_workflow and "s5m-agent-" in dev_workflow
