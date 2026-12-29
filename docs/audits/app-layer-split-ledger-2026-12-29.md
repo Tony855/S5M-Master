@@ -1262,3 +1262,11 @@ prune dangling proxy/group/rule references
   - 同一轮的 Documentation Validation、Source Archive、Mihomo DNS Core Integration 成功；这些结果不替代 Server Go/Race/Installer 验证。
 - 已修复 Installer Validation 的过时文件路径假设：从读取单一空占位文件改为扫描所有实际 `handlers*.go` 模块并保持原 Mihomo 旧功能移除断言。
 - 修正后的最新 HEAD 尚未返回新的 workflow run 或 combined status；因此本批当前状态为**代码与台帐已提交，CI 待重新取得有效结果**。不得将已取消或修复前失败的 run 标记为最新代码通过。
+
+
+### 6.65 本批收尾与 CI 触发状态
+
+- 最后一次代码提交 `b61d393e6c6b426ebee70e516c272bbffa5b3cb7` 仅补充 catalog 模块的只读职责注释，不改变运行逻辑。
+- 在 Installer 静态合同修复之后，针对该代码提交及最新台帐 HEAD 查询 PR workflow runs / combined status，GitHub Actions 接口未返回新的运行记录或状态；因此没有可确认的修复后 CI 结果。
+- 修复前失败/取消的运行仍仅作诊断证据，不作为最终代码验证。待通过 PR #691 的新一次 synchronize/workflow run 完成 Server Go + PostgreSQL 17 + Race + vet、Installer、Browser Acceptance 和多架构构建后，才可结项。
+- 本批所有变更继续位于 `dev` / PR #691；未新建 PR、未合并、未部署、未发布镜像。
