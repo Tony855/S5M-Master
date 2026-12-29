@@ -33,9 +33,12 @@ func decodeAgentWSMessage(data []byte) (agentWSMessage, error) {
 }
 
 func validateAgentWSStatus(status map[string]any) error {
-
+	return agent.ValidateHeartbeatStatus(status)
+}
 
 func validateAgentWSTelemetry(status map[string]any) error {
+	return agent.ValidateTelemetry(status)
+}
 
 
 func newAgentCommandID() (string, error) {

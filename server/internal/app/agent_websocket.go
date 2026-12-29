@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,7 +13,6 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"s5m-server/internal/agent"
 )
 
 const (
@@ -78,20 +76,6 @@ func runAgentWSPingLoop(ctx context.Context, conn *websocket.Conn, machineCode s
 }
 
 
-// rejectDuplicateAgentJSONMembers rejects ambiguous object members before
- // encoding/json can collapse duplicates or case-fold struct field names.
-
-
-
-// validateAgentWSStatus rejects malformed telemetry before it reaches persistent
-// node status. JSON numbers decode as float64, so integer counters are bounded
-// to the exact-integer range supported by float64.
-	return agent.ValidateHeartbeatStatus(status)
-}
-
-	return agent.ValidateTelemetry(status)
-}
-
 
 
 
@@ -124,16 +108,6 @@ func writeAgentWSJSON(conn *websocket.Conn, machineCode string, payload any) err
 	return nil
 }
 
-
-
-// sanitizeAgentStatusDiagnostics prevents Agent-provided error details from
-// leaking credentials or local paths into persisted status, logs, and browser events.
-
-
-
-
-// shouldLogAgentTelemetry rate-limits successful receive diagnostics per Agent.
-// It is independent from persistence throttling and never affects telemetry delivery.
 
 
 func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {

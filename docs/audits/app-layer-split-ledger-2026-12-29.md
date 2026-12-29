@@ -913,3 +913,6 @@ prune dangling proxy/group/rule references
 
 
 - 6.31 实施校正：Mihomo队列方法加入既有Handler文件时，首次写入位置落入import块；随后立即修正为import块闭合后的顶层方法声明。以该修复提交为当前有效版本，未将错误中间提交视为完成。
+
+
+- 6.31 编译前静态复核发现协议提取脚本曾将两个多行校验函数仅取出签名行，导致函数体残留在原文件；本次将完整函数体补入 `agent_websocket_protocol.go`，并清除 `agent_websocket.go` 中对应残留代码和已无引用的imports。该修复是本批有效基线。
