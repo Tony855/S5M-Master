@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -201,5 +202,106 @@ func TestAgentWebSocketInvalidTelemetryDoesNotConsumeNextControlResponse(t *test
 	}
 	if response["type"] != "heartbeat.ack" || response["id"] != "hb-after-invalid-telemetry" || response["ok"] != true {
 		t.Fatalf("invalid telemetry polluted the next control response: %#v", response)
+	}
+}
+
+
+func TestAgentTelemetryPersistenceQueueCoalescesToLatestSnapshot(t *testing.T) {
+	session := &agentWSConnection{telemetryQueue: make(chan agentTelemetryPersistRequest, 1)}
+	first := agentTelemetryPersistRequest{status: map[string]any{"upload_speed": float64(1)}, receivedAt: time.Unix(1, 0)}
+	latest := agentTelemetryPersistRequest{status: map[string]any{"upload_speed": float64(3)}, receivedAt: time.Unix(3, 0)}
+	enqueueAgentTelemetryPersistence(session, first)
+	enqueueAgentTelemetryPersistence(session, agentTelemetryPersistRequest{status: map[string]any{"upload_speed": float64(2)}, receivedAt: time.Unix(2, 0)})
+	enqueueAgentTelemetryPersistence(session, latest)
+
+	got := <-session.telemetryQueue
+	if got.status["upload_speed"] != float64(3) || !got.receivedAt.Equal(latest.receivedAt) {
+		t.Fatalf("queued snapshot = %+v, want latest snapshot %+v", got, latest)
+	}
+	if len(session.telemetryQueue) != 0 {
+		t.Fatalf("queue retained %d stale snapshots, want a single coalesced item", len(session.telemetryQueue))
+	}
+}
+
+func TestAgentTelemetryPersistenceLockHonorsCancellationAndReleases(t *testing.T) {
+	app := &App{}
+	unlock, err := app.lockAgentTelemetryPersistenceContext(context.Background(), "node-lock")
+	if err != nil {
+		t.Fatalf("acquire first persistence lock: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if _, err := app.lockAgentTelemetryPersistenceContext(ctx, "node-lock"); err == nil {
+		t.Fatal("second persistence lock unexpectedly acquired while held")
+	}
+	unlock()
+	unlockAgain, err := app.lockAgentTelemetryPersistenceContext(context.Background(), "node-lock")
+	if err != nil {
+		t.Fatalf("persistence lock was not released: %v", err)
+	}
+	unlockAgain()
+	if len(app.agentTelemetryPersistenceLocks) != 0 {
+		t.Fatalf("idle persistence lock entries leaked: %d", len(app.agentTelemetryPersistenceLocks))
+	}
+}
+
+func TestAgentTelemetryPersistenceDoesNotHoldCommandLock(t *testing.T) {
+	app, code, _ := websocketTestApp(t)
+	session := &agentWSConnection{machineCode: code}
+	app.agentWSMu.Lock()
+	app.agentWSConnections = map[string]*agentWSConnection{code: session}
+	app.agentWSMu.Unlock()
+
+	unlockCommand, err := app.lockAgentWSCommandContext(context.Background(), code)
+	if err != nil {
+		t.Fatalf("acquire command lock: %v", err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		app.persistAgentTelemetrySnapshot(context.Background(), session, agentTelemetryPersistRequest{
+			status: map[string]any{"upload_speed": float64(321), "connections": float64(4)},
+			receivedAt: time.Now(),
+		})
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		unlockCommand()
+		t.Fatal("telemetry persistence waited on the per-Agent command lock")
+	}
+	unlockCommand()
+
+	settings, err := app.store.GetSettings()
+	if err != nil {
+		t.Fatalf("read persisted settings: %v", err)
+	}
+	var saved map[string]any
+	if err := json.Unmarshal([]byte(settings["agent_status_"+code]), &saved); err != nil {
+		t.Fatalf("decode persisted telemetry snapshot: %v", err)
+	}
+	if saved["upload_speed"] != float64(321) || saved["connections"] != float64(4) {
+		t.Fatalf("persisted telemetry = %#v, want latest metrics", saved)
+	}
+}
+
+func TestAgentTelemetryPersistenceRejectsSupersededSession(t *testing.T) {
+	app, code, _ := websocketTestApp(t)
+	oldSession := &agentWSConnection{machineCode: code}
+	currentSession := &agentWSConnection{machineCode: code}
+	app.agentWSMu.Lock()
+	app.agentWSConnections = map[string]*agentWSConnection{code: currentSession}
+	app.agentWSMu.Unlock()
+
+	app.persistAgentTelemetrySnapshot(context.Background(), oldSession, agentTelemetryPersistRequest{
+		status: map[string]any{"upload_speed": float64(999)},
+		receivedAt: time.Now(),
+	})
+	settings, err := app.store.GetSettings()
+	if err != nil {
+		t.Fatalf("read persisted settings: %v", err)
+	}
+	if settings["agent_status_"+code] != "" {
+		t.Fatalf("superseded session persisted telemetry: %q", settings["agent_status_"+code])
 	}
 }
