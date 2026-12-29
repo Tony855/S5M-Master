@@ -21,10 +21,10 @@ func (a *App) signalAgentWSConfigAvailable(machineCode string) {
 }
 
 func (a *App) runAgentWSConfigNotificationLoop(ctx context.Context, session *agentWSConnection) {
-	runAgentWSConfigNotificationLoopWithInterval(ctx, session, 30*time.Second)
+	a.runAgentWSConfigNotificationLoopWithInterval(ctx, session, 30*time.Second)
 }
 
-func runAgentWSConfigNotificationLoopWithInterval(ctx context.Context, session *agentWSConnection, retryInterval time.Duration) {
+func (a *App) runAgentWSConfigNotificationLoopWithInterval(ctx context.Context, session *agentWSConnection, retryInterval time.Duration) {
 	if session == nil || session.configWake == nil {
 		return
 	}
