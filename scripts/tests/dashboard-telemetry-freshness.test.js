@@ -78,7 +78,10 @@ assert.match(source, /if \(eventAtMs < previousAtMs[\s\S]*previous\.lastCommandS
   'older command events and duplicate queued events must not downgrade a terminal command result');
 assert.match(source, /lastCommandAtMs: eventAtMs/,
   'dashboard retains millisecond server event ordering metadata');
-const websocketSource = fs.readFileSync('server/internal/app/agent_websocket.go', 'utf8');
+const websocketSource = [
+  fs.readFileSync('server/internal/app/agent_websocket_session.go', 'utf8'),
+  fs.readFileSync('server/internal/app/agent_websocket_commands.go', 'utf8')
+].join('\n');
 assert.match(websocketSource, /"type": "agent\.command\.queued"[^\r\n]*"at_ms": now\.UnixMilli\(\)/,
   'queued command events must include millisecond server timestamps');
 assert.match(websocketSource, /"type": "agent\.command\.updated"[^\r\n]*"at_ms": now\.UnixMilli\(\)/,
@@ -249,7 +252,7 @@ const heartbeatAckAt = websocketSource.indexOf('"type": "heartbeat.ack"');
 const browserStatusEventAt = websocketSource.indexOf('"type": "agent.status.updated"');
 assert.ok(heartbeatAckAt >= 0 && browserStatusEventAt > heartbeatAckAt,
   'Agent heartbeat ACK must be written before browser event fan-out');
-const handlersSource = fs.readFileSync('server/internal/app/handlers.go', 'utf8');
+const handlersSource = fs.readFileSync('server/internal/app/handlers_agent_registration.go', 'utf8');
 const registerHandler = handlersSource.match(/func \(a \*App\) handleAgentRegister[\s\S]*?\n}\n/);
 assert.ok(registerHandler, 'Agent registration handler must exist');
 assert.match(registerHandler[0], /CompleteAgentRegistration[\s\S]*writeJSON\(w, 200[\s\S]*agent\.binding\.updated/,

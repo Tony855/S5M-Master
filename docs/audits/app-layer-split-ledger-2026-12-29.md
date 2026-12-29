@@ -1075,3 +1075,11 @@ prune dangling proxy/group/rule references
 - 复核发现Installer Validation检查的 `agent.mihomo.update-info` 与 `agent.mihomo.update` 是Browser WS控制面消息，随Browser WS拆分后位于 `browser_websocket_session.go`，而非Agent WS会话文件。
 - 将静态合同测试的读取路径从 `agent_websocket_session.go` 修正为 `browser_websocket_session.go`；继续验证旧控制器本地Mihomo管理消息已移除、Agent Mihomo更新管理消息仍存在。
 - 仅更新测试取证路径，不改变运行时代码。
+
+
+### 6.50 Dashboard Telemetry合同测试跟随Agent模块迁移
+
+- 基线 HEAD：`a9ce1a6c4bb6600b7049026b48d66fdf5f11c9a9`。
+- 将 `dashboard-telemetry-freshness.test.js` 的Agent WebSocket合同取证源改为会话模块与命令模块合并内容，继续验证heartbeat ACK先于浏览器事件、queued/updated命令事件带毫秒时间戳。
+- 将Agent注册Handler取证源从空的聚合入口 `handlers.go` 改为 `handlers_agent_registration.go`，继续验证注册持久化完成后才发布授权事件。
+- 仅更新静态测试读取路径，不改运行时代码和测试断言。
