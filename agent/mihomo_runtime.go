@@ -167,3 +167,9 @@ func waitForMihomoVersion(secret, expected string, timeout time.Duration) error 
 	return fmt.Errorf("Mihomo 在 %s 内未通过版本健康检查: %w", timeout, lastErr)
 }
 
+
+var mihomoServiceControlMu sync.Mutex
+
+var runMihomoBinaryCommandContext = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+	return exec.CommandContext(ctx, binary, args...).CombinedOutput()
+}
