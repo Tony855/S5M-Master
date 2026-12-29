@@ -37,7 +37,7 @@
           <button type="button" class="theme-menu-trigger" aria-label="切换界面主题"><span aria-hidden="true">◐</span><span>{{ currentThemeLabel }}</span><span class="admin-chevron">▾</span></button>
           <template #dropdown><el-dropdown-menu><el-dropdown-item v-for="item in themeOptions" :key="item.key" :command="item.key"><span class="theme-option"><i class="theme-swatch" :class="'theme-swatch--' + item.key"></i>{{ item.label }}<span v-if="theme === item.key" class="theme-check" aria-label="当前主题">✓</span></span></el-dropdown-item></el-dropdown-menu></template>
         </el-dropdown>
-        <el-dropdown trigger="click" @command="handleUserMenu">
+        <el-dropdown trigger="click" @command="handleUserMenu" :popper-class="'admin-account-menu-popper admin-account-menu-popper--' + theme">
           <button type="button" class="admin-menu-trigger" aria-label="管理员菜单">
             <span class="admin-avatar" :title="(currentUser || 'admin') + ' · 账户菜单'">{{ (currentUser || 'A').slice(0,1).toUpperCase() }}</span>
             <span class="admin-chevron">▾</span>

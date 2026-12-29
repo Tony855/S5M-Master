@@ -1449,3 +1449,54 @@
 - 代码与新增取消测试已提交到 `dev`，继续沿用 PR #691。
 - 必须以本批台账提交后的最新 HEAD 检查 Go 全量测试、Race、PostgreSQL 17、go vet、Installer、Browser Acceptance 及适用的完整 PR workflows；CI 完成前不标记通过。
 - 本批未合并 PR、未部署、未发布镜像、未操作真实 Agent。
+
+
+## 批次 80 — 四主题卡片表面与文字对比度修复（2026-12-29）
+
+### 审计发现
+- app.css 中仍有多处旧版浅色固定样式：实例面板、Docker 移动卡片、远端节点移动卡片、Docker/远端 Mihomo 表格容器、Docker 批量工具栏及表格表头。
+- admin-theme.css 已将通用卡片映射到主题变量，但上述组件未全部纳入主题覆盖；深色主题下容器继承浅色主题文字变量（浅色文字），同时背景仍可能保持 #fff 或浅色渐变，造成低对比度/白字白底。
+- 另有卡片内部标题、指标值、辅助说明和表格表头使用固定颜色，无法随主题切换。
+
+### 实施方案
+- 不改业务逻辑、API、数据结构或组件结构；不全局反转文字颜色。
+- 在 admin-theme.css 的主题层为受影响的卡片/表格/工具栏统一使用 --theme-surface、--theme-muted、--theme-text、--theme-sub、--theme-border、--theme-brand。
+- 主文字、辅助文字、表格表头、悬停态分别使用语义 token；保留状态徽标自身的成功/警告/错误语义颜色。
+- 增加样式合同测试，防止旧版浅色固定背景再次覆盖主题变量。
+
+### 本批范围与验证
+- 变更文件：server/web/admin-theme.css、scripts/tests/admin-ui-style-contract.test.py、本台帐。
+- 仅追加主题覆盖和静态合同断言；不修改 app.css 现有布局与组件行为。
+- 待执行 Python 样式合同测试、完整相关 CI 和真实浏览器四主题/桌面移动视口验收；未完成前不得宣称视觉验收通过。
+- 本批未合并、未部署、未发布。
+
+
+### 补充审计：管理员账户菜单（2026-12-29）
+- 用户补充指出账户菜单同样存在深色主题对比度问题。
+- 管理员账户菜单使用 Element Plus Dropdown，弹层会 Teleport 到应用节点之外；仅依赖应用内部 `[data-s5m-theme]` 后代选择器不够稳健，无法保证弹层始终继承主题上下文。
+- 已在账户 Dropdown 上按当前 `theme` 绑定独立 popper class，并为经典浅色、深色专业、柔和灰白、蓝色科技四种主题定义菜单表面、文字、边框、悬停和分隔线颜色；不改账户菜单命令、密码修改或退出登录行为。
+- 已增加 HTML/CSS 样式合同断言；仍需等待 PR #696 全部 CI 和浏览器验收完成。
+
+
+## 批次 106 — Agent WebSocket config.unchanged 生命周期校验修复（2026-12-29）
+
+### 根因与影响
+- Master 在 Agent 已持有最新激活配置且 SHA-256 相同时，合法返回 `config.unchanged`，其 `config_generation` 必然等于 Agent 当前已激活 generation。
+- Agent WebSocket 会话此前在按响应类型分派前，对所有非 fatal 响应统一调用 `validateAgentConfigGenerationForLifecycle`。Managed 状态要求新 generation 严格大于已激活 generation，因此把合法 unchanged 响应误判为重放并断开 WebSocket。
+- 生命周期模块已经具备 `validateAgentUnchangedConfigForLifecycle`，但校验顺序使专用分支无法正常到达。该故障发生在配置健康检查通过之后的协议响应校验阶段，不是 Mihomo YAML 健康检查失败。
+
+### 修复
+- 新增 `validateAgentConfigResponseForLifecycle`，按 WebSocket 响应类型选择生命周期规则：
+  - `config.unchanged`：generation、Applied/Acknowledged/Activated generation、当前 Managed 状态及 SHA-256/LastKnownGood 必须与本地持久化激活快照完全一致。
+  - 其他响应（包括 `config.sync` 与事务收据响应）：继续走原有严格 generation 校验，Pending 仅允许精确事务恢复，Managed 不接受小于或等于当前 generation 的新 Apply，Locked 仍要求失败收据确认与显式更高 generation 恢复。
+- WebSocket 会话在响应分派前调用新的响应类型路由校验；删除 unchanged 分支的重复校验，保留成功后清除同步错误并发送 unchanged ACK 的既有行为。
+- 不重置 generation、不放宽新策略版本条件、不改变 Master/WebSocket 消息合同、不绕过 Pending/Locked/fail-closed 状态机。
+
+### 回归测试
+- 新增 Managed generation 2 的响应类型路由测试：精确相同 generation+digest 的 `config.unchanged` 被接受；错误 digest 和旧 generation 被拒绝；相同 generation 的 `config.sync` 仍被拒绝；严格更高 generation 的 `config.sync` 仍被接受。
+- 验收命令：Agent 全量 Go 测试、Go Race、go vet；随后运行 PR 对应完整 CI workflow。CI 必须以包含代码、测试和本台账的最终 HEAD 为准，逐项记录可点击链接；未完成前不标记通过。
+
+### 边界与状态
+- 仅涉及 Agent WebSocket 响应生命周期校验、生命周期单测和本开发台账；不修改 Server、数据库、配置生成、Mihomo 运行参数或生产部署。
+- 分支：`fix/agent-config-unchanged-generation`，目标：`dev`。不合并到 `main`，不部署、不发布镜像、不操作真实 Agent。
+- 当前为代码准备阶段；测试与 CI 结果待实际执行。
