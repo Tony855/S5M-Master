@@ -592,3 +592,39 @@ prune dangling proxy/group/rule references
 - 每阶段完成后，在对应章节追加“实施记录”：提交SHA、函数迁移映射、实际调用方向、事务/锁验证、测试结果和未完成项。
 - 发现与本台账冲突的新事实时，先更新本台账并说明依据，再实施；不允许静默改变既定架构。
 - 已经移动并验证的函数不重复移动；已完成的测试不重复无差别执行，除非后续变更影响其覆盖范围。
+
+
+## 6. 首轮拆分实施记录（2026-12-29）
+
+### 6.1 ConfigGen 纯合并/校验函数提取
+
+- 实施提交：`346c51b3f56d6d69fe8d2a48ee30e334036da4b6`
+- 变更范围：仅在 `server/internal/app` 同一 Go package 内移动函数；未改变函数签名、调用点、SQL、API、WebSocket、配置生成算法或业务状态。
+- 新文件：`server/internal/app/configgen_merge.go`
+- 从 `configgen.go` 移出的函数：
+  - `validateUniqueYAMLMappingKeys`
+  - `mergeManagedRuleValues`
+  - `mergeManagedProxyGroupValues`
+  - `pruneDanglingProxyReferences`
+  - `mergeManagedProxySections`
+  - `validateDatabaseManagedProxyInventory`
+- 新文件显式依赖：`fmt`、`strings`、`gopkg.in/yaml.v3`；保持同 package 访问，不引入新抽象或跨 package 依赖。
+- 目的：把 YAML 唯一键检查、代理/规则合并、悬空引用清理和数据库代理清单校验集中到单一职责文件；ConfigGen 主文件保留候选生成与上层编排。
+- 本次未移动 `syncAuthorizedNodeConfigsContext`、候选生成、secret创建或 `syncConfigDirectory`，避免把有状态编排与纯函数混在一起。
+- 本次仅做函数原样提取，没有调整规则优先级、PROXY缺失时的REJECT策略、proxy-provider拒绝策略、最终MATCH唯一性、DNS注入时序或模板合并语义。
+
+### 6.2 首轮验证状态
+
+- GitHub branch `dev` 已更新至实施提交。
+- 通过GitHub文件读取复核：原文件与新文件均存在；6个函数均已从原文件移出，新文件包含提取内容。
+- 当前提交的 `push` 与 `pull_request` workflow run 查询均未返回运行记录。**CI尚未运行/尚无结果，不得标记通过。**
+- 本执行环境无法解析 `github.com`，本地 `git clone` 失败，因此本轮没有运行 `gofmt`、`go test ./...`、`go test -race ./...`、`go vet ./...` 或 PostgreSQL 集成测试。此限制必须在最终验收时保留，直到由可运行的CI提供证据。
+- 本轮只完成ConfigGen第一组纯函数文件拆分；Store、Handlers、Browser/Agent WebSocket尚未实施拆分。不得将整个四文件拆分标记为完成。
+
+### 6.3 下一批执行顺序
+
+1. 在有可运行Go工具链/CI的环境中，先验证本次提交的编译与全量测试；若发现格式或编译问题，优先修复本批。
+2. 继续ConfigGen剩余纯投影/格式化函数的拆分，先保持原样移动，再做独立行为优化。
+3. Store按台账第2节从低风险查询/用户/实例/设置分组开始；事务与锁敏感函数单独成组。
+4. Handlers按台账第3节拆分HTTP适配层；WebSocket按台账第4节拆分协议纯函数、RPC/事件队列，再评估生命周期。
+5. 每批在本节追加真实提交SHA、文件映射和验证结果；任何未执行的测试必须明确标记。
