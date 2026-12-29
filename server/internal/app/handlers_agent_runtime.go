@@ -2,9 +2,7 @@ package app
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -100,83 +98,4 @@ func (a *App) handleAgentCommandAck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
-func (a *App) handleAgentHeartbeat(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, (16<<10)+1))
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, "心跳 JSON 格式错误")
-		return
-	}
-	if len(body) > 16<<10 {
-		writeErr(w, http.StatusRequestEntityTooLarge, "心跳 JSON 超过 16 KiB 限制")
-		return
-	}
-	if err := rejectDuplicateAgentJSONMembers(body); err != nil {
-		writeErr(w, http.StatusBadRequest, "心跳 JSON 包含重复或非规范字段")
-		return
-	}
-	var in map[string]any
-	if err := json.Unmarshal(body, &in); err != nil || in == nil {
-		writeErr(w, http.StatusBadRequest, "心跳 JSON 格式错误")
-		return
-	}
-	if err := validateAgentWSStatus(in); err != nil {
-		writeErr(w, http.StatusBadRequest, "心跳数据无效: "+err.Error())
-		return
-	}
-	// HTTP is a fallback transport too; never persist or expose raw Agent diagnostics.
-	sanitizeAgentStatusDiagnostics(in)
-	code, authErr := a.agentMachineFromRequest(r)
-	if authErr != nil {
-		status := http.StatusUnauthorized
-		if strings.HasPrefix(authErr.Error(), "读取 Agent 授权失败:") {
-			status = http.StatusInternalServerError
-		}
-		writeErr(w, status, authErr.Error())
-		return
-	}
-	receivedAt := time.Now()
-	in["received_at"] = receivedAt.Unix()
-	payload, err := json.Marshal(in)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, "心跳字段无法序列化")
-		return
-	}
-	// Serialize the fallback heartbeat with WebSocket heartbeats and revocation
-	// for this node. Credential reads and PostgreSQL writes must not hold agentWSMu,
-	// which protects every Agent's in-memory session state.
-	unlockNode, lockErr := a.lockAgentWSCommandContext(r.Context(), code)
-	if lockErr != nil {
-		if r.Context().Err() != nil { return }
-		writeErr(w, http.StatusRequestTimeout, "等待 Agent 命令锁超时")
-		return
-	}
-	defer unlockNode()
-	currentCode, currentAuthErr := a.agentMachineFromRequest(r)
-	if currentAuthErr != nil || currentCode != code {
-		writeErr(w, http.StatusUnauthorized, "Agent 授权已失效")
-		return
-	}
-	a.agentWSMu.Lock()
-	if a.agentHeartbeatAt == nil {
-		a.agentHeartbeatAt = make(map[string]int64)
-	}
-	if receivedAt.UnixNano() < a.agentHeartbeatAt[code] {
-		a.agentWSMu.Unlock()
-		writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "message": "已忽略较旧的 Agent 心跳"})
-		return
-	}
-	a.agentWSMu.Unlock()
-	if err := a.store.UpdateSettingsContext(r.Context(), map[string]string{
-		"agent_lastseen_" + code: strconv.FormatInt(receivedAt.Unix(), 10),
-		"agent_status_" + code:   string(payload),
-	}); err != nil {
-		writeErr(w, http.StatusInternalServerError, "保存心跳数据失败")
-		return
-	}
-	a.agentWSMu.Lock()
-	a.agentHeartbeatAt[code] = receivedAt.UnixNano()
-	a.agentWSMu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "received_at": time.Now().Unix()})
 }
