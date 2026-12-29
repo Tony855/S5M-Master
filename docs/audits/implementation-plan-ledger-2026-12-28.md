@@ -1500,3 +1500,20 @@
 - 仅涉及 Agent WebSocket 响应生命周期校验、生命周期单测和本开发台账；不修改 Server、数据库、配置生成、Mihomo 运行参数或生产部署。
 - 分支：`fix/agent-config-unchanged-generation`，目标：`dev`。不合并到 `main`，不部署、不发布镜像、不操作真实 Agent。
 - 当前为代码准备阶段；测试与 CI 结果待实际执行。
+
+
+### 6.70 代理列表空数据响应格式修复（2026-12-29）
+
+#### 故障与根因
+- 管理后台代理模块通过 Browser WebSocket RPC 调用 `proxies.list.get`，并按协议要求将 `request.result.data` 作为代理数组读取。
+- Server 的 `handleListProxies` 将 Store 返回的切片直接 JSON 编码；当数据库没有代理记录时，`ListProxiesContext` 返回 nil slice，JSON 编码结果为 `null`，而非数组 `[]`。
+- Browser WebSocket RPC 正确把 HTTP 成功响应体放入 `data`，因此前端严格数组校验触发“服务器返回的代理列表格式无效”。这是空代理库存时的 API 响应合同缺陷，不是代理记录损坏，也不是 WebSocket envelope 层级错误。
+
+#### 修复
+- `handleListProxies` 在序列化前将 nil 切片规范化为空的非 nil `[]Proxy{}`，保证空集合稳定返回 JSON `[]`；非空列表及 Agent 授权字段保持原样。
+- 新增 `TestHandleListProxiesReturnsEmptyArrayWhenInventoryIsEmpty`，验证空库存时 HTTP 200 且响应体严格为 `[]`。
+- 变更提交：`f78c6a6ca65966a600b24b57f5f7cdf22828627a`（API 修复）；`d3190ee3615f53892da7ee6cf32dbb4f7e9f7579`（回归测试）。
+
+#### 验证边界
+- 已完成代码提交与回归测试用例新增；尚未据此声称测试或 CI 已通过。需在最新 dev HEAD 检查 Server Go/PostgreSQL 17、Race/Vet、Installer Validation 与 Admin Browser Acceptance 的实际结果。
+- 继续沿用 PR #691 / dev；不新开 PR、不合并 main、不部署、不发布、不操作真实 Agent。

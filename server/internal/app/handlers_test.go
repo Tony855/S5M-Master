@@ -2308,3 +2308,15 @@ func TestMasterDNSSettingsAPIValidatesAndReturnsEffectiveDefaults(t *testing.T) 
 		t.Fatalf("ordinary DNS pool was not canonicalized: %q", settings["mihomo_dns_nameservers"])
 	}
 }
+
+
+func TestHandleListProxiesReturnsEmptyArrayWhenInventoryIsEmpty(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "empty-proxy-list.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	app := &App{store: store}
+	rec := httptest.NewRecorder()
+	app.handleListProxies(rec, httptest.NewRequest(http.MethodGet, "/api/v1/proxies", nil))
+	if rec.Code != http.StatusOK { t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String()) }
+	if got := strings.TrimSpace(rec.Body.String()); got != "[]" { t.Fatalf("empty proxy list JSON = %q, want []", got) }
+}

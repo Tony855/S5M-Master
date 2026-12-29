@@ -22,6 +22,12 @@ func (a *App) handleListProxies(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "读取代理列表及 Agent 授权失败")
 		return
 	}
+	// Keep the collection response contract stable: an empty proxy inventory
+	// is JSON [] rather than null, so browser clients can always treat data as
+	// an array without special-casing an empty database.
+	if list == nil {
+		list = make([]Proxy, 0)
+	}
 	writeJSON(w, http.StatusOK, list)
 }
 
