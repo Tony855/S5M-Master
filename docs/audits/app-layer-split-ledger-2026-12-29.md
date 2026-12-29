@@ -833,3 +833,13 @@ prune dangling proxy/group/rule references
 - 保持空原因清除门禁、非空原因建立门禁、批量更新排序与事务原子性，以及设置门禁与 unresolved Apply snapshot terminalization 同事务提交的 fail-closed 语义。
 - 未改变调用方、设置键命名或复核原因文案。
 - 未执行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.23 Agent Host Isolation Desired State、Retry 与审计 Store 拆分（统一批次）
+
+- 基线 HEAD：`f3ca5a95707219a34865b882bed9cb9ea5b6d0bb`。
+- 新增 `server/internal/app/store_agent_host_isolation.go`，迁移主机隔离审计类型、期望状态保存、失败策略重试排队与审计记录查询。
+- 保持每个写操作在单一事务中完成：锁定专属凭据并核验全局Token隔离、校验Generation递增与SHA-256、核验命令payload和策略快照一致、写入desired state/命令/outbox审计记录后一次性提交。
+- Retry仍要求当前期望状态与失败回执的Generation/digest完全匹配；禁止对已变化策略重试。
+- 不改变审计查询排序、limit默认值、before/after JSONB快照及原错误语义。
+- 未运行gofmt、编译、单元测试、Race或Vet。
