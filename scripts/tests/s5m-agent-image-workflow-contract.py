@@ -68,7 +68,7 @@ assert "releases?per_page=100" in dev_workflow and "s5m-agent-" in dev_workflow
 assert "GITHUB_RUN_NUMBER" in dev_workflow and "GITHUB_RUN_ATTEMPT" in dev_workflow
 assert "git rev-parse --short=7 HEAD" in dev_workflow
 assert "-dev." in dev_workflow
-assert "candidate-${{ github.run_id }}-${{ github.run_attempt }}" in dev_workflow
+assert "candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" in dev_workflow
 assert "needs: [prepare, build]" in dev_workflow
 assert "Refuse to publish a stale dev commit" in dev_workflow
 assert "ghcr.io/tony855/s5m-agent-routeros" in dev_workflow
