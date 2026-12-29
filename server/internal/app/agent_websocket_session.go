@@ -196,32 +196,24 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			a.agentTelemetrySeq[machineCode]++
 			telemetryEventSeq := a.agentTelemetrySeq[machineCode]
-			if a.agentTelemetryPersistAt == nil {
-				a.agentTelemetryPersistAt = make(map[string]time.Time)
-			}
 			if a.agentTelemetryLogAt == nil {
 				a.agentTelemetryLogAt = make(map[string]time.Time)
 			}
-			shouldPersist := receivedAt.Sub(a.agentTelemetryPersistAt[machineCode]) >= 5*time.Second
 			shouldLog := shouldLogAgentTelemetry(receivedAt, a.agentTelemetryLogAt[machineCode], time.Minute)
 			if shouldLog {
 				a.agentTelemetryLogAt[machineCode] = receivedAt
-			}
-			if shouldPersist {
-				// Throttle failed attempts too; one queued request represents the
-				// newest snapshot and the queue capacity is fixed at one.
-				a.agentTelemetryPersistAt[machineCode] = receivedAt
 			}
 			a.agentWSMu.Unlock()
 			if shouldLog {
 				fmt.Printf("agent_ws: telemetry received machine_code=%q upload_speed=%v download_speed=%v upload_total=%v download_total=%v connections=%v stale=%v traffic_error=%q connections_error=%q\n",
 					machineCode, telemetry["upload_speed"], telemetry["download_speed"], telemetry["upload_total"], telemetry["download_total"], telemetry["connections"], telemetry["telemetry_stale"], telemetry["traffic_error"], telemetry["connections_error"])
 			}
-			if shouldPersist {
-				enqueueAgentTelemetryPersistence(session, agentTelemetryPersistRequest{
-					status: telemetry, receivedAt: receivedAt, eventSeq: telemetryEventSeq,
-				})
-			}
+			// Every accepted frame replaces the pending one-slot snapshot. The
+			// background worker applies the five-second persistence throttle and
+			// writes the newest available sample without blocking this reader.
+			enqueueAgentTelemetryPersistence(session, agentTelemetryPersistRequest{
+				status: telemetry, receivedAt: receivedAt,
+			})
 			a.publishBrowserEvent(map[string]any{"type": "agent.telemetry.updated", "machine_code": machineCode, "event_seq": telemetryEventSeq, "received_at_ms": receivedAt.UnixMilli(), "status": telemetry})
 			_ = conn.SetReadDeadline(time.Now().Add(agentWSHeartbeatTTL))
 			continue
