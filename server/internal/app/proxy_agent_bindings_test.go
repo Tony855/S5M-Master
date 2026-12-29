@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 )
@@ -372,6 +373,89 @@ func TestMigrationRetiresLegacyProxyMachineCodeWithoutDroppingExplicitGrants(t *
 	ids, err := store.ListActiveProxyIDsForAgent(machineCode)
 	if err != nil || len(ids) != 1 || ids[0] != proxy.ID {
 		t.Fatalf("explicit grant was not preserved: ids=%v err=%v", ids, err)
+	}
+}
+
+func TestCreateAndUpdateProxyWithOptionalAgentBindingsUseSharedReplacement(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "proxy-agent-create-update.db"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.db.Close()
+
+	for _, code := range []string{"create-update-agent-a", "create-update-agent-b"} {
+		if err := store.UpdateSettings(map[string]string{"agent_machine_" + code: "dedicated-token-" + code}); err != nil {
+			t.Fatalf("seed credential %s: %v", code, err)
+		}
+		if _, err := store.EnsureAgentIdentity(context.Background(), code); err != nil {
+			t.Fatalf("EnsureAgentIdentity %s: %v", code, err)
+		}
+		if _, err := store.db.Exec("UPDATE agent_identities SET registered_at=CURRENT_TIMESTAMP WHERE machine_code=?", code); err != nil {
+			t.Fatalf("mark Agent %s registered: %v", code, err)
+		}
+	}
+
+	p := &Proxy{Name: "create-update-binding", Type: "socks5", Server: "127.0.0.1", Port: 1080, SourceCIDR: "0.0.0.0/0", Extra: map[string]any{}, Enabled: true}
+	if err := store.CreateProxyWithAgentBindings(p, []string{"create-update-agent-a"}); err != nil {
+		t.Fatalf("CreateProxyWithAgentBindings: %v", err)
+	}
+	active, err := store.ListActiveProxyIDsForAgent("create-update-agent-a")
+	if err != nil || len(active) != 1 || active[0] != p.ID {
+		t.Fatalf("created grant for Agent A=%v err=%v", active, err)
+	}
+	if _, err := store.PrepareAgentApplySnapshot(context.Background(), "create-update-agent-a", "create-update-single-revoke", "mixed-port: 7890\n"); err != nil {
+		t.Fatalf("prepare pending Apply before single revoke: %v", err)
+	}
+
+	var before int64
+	if err := store.db.QueryRow("SELECT authorization_revision FROM agent_identities WHERE machine_code=?", "create-update-agent-a").Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	p.Name = "create-update-binding-preserve"
+	if err := store.UpdateProxyWithOptionalAgentBindings(p, nil); err != nil {
+		t.Fatalf("update with nil bindings: %v", err)
+	}
+	active, err = store.ListActiveProxyIDsForAgent("create-update-agent-a")
+	if err != nil || len(active) != 1 || active[0] != p.ID {
+		t.Fatalf("nil update changed existing grant: %v err=%v", active, err)
+	}
+	var after int64
+	if err := store.db.QueryRow("SELECT authorization_revision FROM agent_identities WHERE machine_code=?", "create-update-agent-a").Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if after != before {
+		t.Fatalf("nil update changed revision: before=%d after=%d", before, after)
+	}
+
+	selected := []string{"create-update-agent-b"}
+	if err := store.UpdateProxyWithOptionalAgentBindings(p, &selected); err != nil {
+		t.Fatalf("update with replacement bindings: %v", err)
+	}
+	active, err = store.ListActiveProxyIDsForAgent("create-update-agent-a")
+	if err != nil || len(active) != 0 {
+		t.Fatalf("Agent A grant remained active: %v err=%v", active, err)
+	}
+	active, err = store.ListActiveProxyIDsForAgent("create-update-agent-b")
+	if err != nil || len(active) != 1 || active[0] != p.ID {
+		t.Fatalf("Agent B replacement grant=%v err=%v", active, err)
+	}
+
+	var payload, resultMessage string
+	if err := store.db.QueryRow(`
+		SELECT o.revoked_proxy_ids::text, COALESCE(a.result_message, '')
+		  FROM agent_authorization_revocation_outbox o
+		  JOIN agent_identities i ON i.agent_id=o.agent_id
+		  LEFT JOIN agent_apply_transactions a ON a.agent_id=i.agent_id
+		 WHERE i.machine_code=?
+		 ORDER BY o.created_at DESC LIMIT 1
+	`, "create-update-agent-a").Scan(&payload, &resultMessage); err != nil {
+		t.Fatalf("read single revoke event: %v", err)
+	}
+	if payload != fmt.Sprintf("[%d]", p.ID) {
+		t.Fatalf("single revoke payload=%s want [%d]", payload, p.ID)
+	}
+	if resultMessage != "Agent proxy grant removed; pending Apply invalidated" {
+		t.Fatalf("single revoke Apply result message=%q", resultMessage)
 	}
 }
 
