@@ -1704,3 +1704,31 @@
 - Agent 阶段通过后再集中实施 Master session config signal、Apply commit 唤醒、重连 Pending Snapshot 对账和 PostgreSQL 17 并发测试。
 - 之后再做在线状态投影；保留 30 秒 Ping、5 分钟 read TTL、90 秒 Apply heartbeat freshness 的既有不同语义，除非有独立测量与测试证明调整必要。
 - 所有代码和测试先落在 `dev`；最终同一 dev SHA 的完整 CI 成功后才创建 dev→main PR 并合并。
+
+
+## 批次 110 — main 已验证变更同步至 dev 与双分支收敛记录（2026-12-30）
+
+### 110.1 同步范围
+
+- PR [#702](https://github.com/Tony855/S5M-Master/pull/702) 已以 merge commit 合并：main → dev。
+- 合并提交：`46547e95bc048111c0d213ae347042e407f5f0ba`。
+- 合并前 PR head：`3f5ca9c3f14b85dc4a8c1e7f97eba50a9828f962`；base dev 合并前 HEAD：`4bddc0024358abbc135ee68c6c82e6ab7537bc1d`。
+- 本次同步保留 dev 原有台帐批次 107–109，并纳入 main 上已完成的 Agent 主 WebSocket reader/mux、Master 配置通知、管理后台与遥测等已审查变更；没有 squash 或重写两侧提交历史。
+
+### 110.2 最终提交验证
+
+以下 workflow 均针对 PR 最终 head `3f5ca9c3f14b85dc4a8c1e7f97eba50a9828f962` 完成，所有执行中的 Job 最终为 success：
+- [S5M-Server CI](https://github.com/Tony855/S5M-Master/actions/runs/52634537861)：PostgreSQL 17 测试、vet、build。
+- [Main Branch Validation](https://github.com/Tony855/S5M-Master/actions/runs/52634530742)：Master PostgreSQL 17 / race / vet / build、Admin JS syntax/contracts、Agent unit/race/build。
+- [Installer Validation](https://github.com/Tony855/S5M-Master/actions/runs/52634537823)：PostgreSQL 17 test runner、native Server installer、Agent runtime。
+- [Admin Browser Acceptance](https://github.com/Tony855/S5M-Master/actions/runs/52634537842)：Chromium 管理后台验收。
+- [Multi-arch validation](https://github.com/Tony855/S5M-Master/actions/runs/52634537907)：AMD64/ARM64 no-push 构建。
+- [Agent image workflow](https://github.com/Tony855/S5M-Master/actions/runs/52634537886)：Agent source/lifecycle/host-isolation、standard 与 RouterOS image validation；stage/promote/archive/Release 步骤 skipped，未发布。
+- [Mihomo DNS integration](https://github.com/Tony855/S5M-Master/actions/runs/52634537817)：成功。
+- [Documentation validation](https://github.com/Tony855/S5M-Master/actions/runs/52634537874)：成功。
+
+### 110.3 当前边界与后续
+
+- PR #702 已合并到 dev；这不等于 main 与 dev 已完全一致，仍需把 dev-only 台帐提交通过 PR 同步回 main，并在完成后双向 compare。
+- A+ 方案的本次同步包含现有 reader/mux 与通知相关实现及测试；不得将分支同步误报为整个 A+ 方案所有后续状态投影/运行验证工作均已完成。后续仍以最新台帐和代码证据为准。
+- 本批未发布 Agent/Server 镜像、未创建 Release、未部署或重启服务、未操作真实 Agent。
