@@ -290,3 +290,40 @@ func TestPendingAndLockedLifecycleRejectMihomoServiceStart(t *testing.T) {
 		t.Fatal("Agent lifecycle watchdog must reject a live data plane while Locked")
 	}
 }
+
+
+func TestAgentConfigResponseLifecycleUsesExactUnchangedGenerationAndDigest(t *testing.T) {
+	t.Setenv("MIHOMO_HOME", t.TempDir())
+	if err := initializeAgentRuntimeLifecycleState(); err != nil {
+		t.Fatal(err)
+	}
+	digest := testRuntimeDigest('b')
+	if err := beginAgentManagedPolicyApply(2, "unchanged-generation-2", digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := markAgentManagedPolicyApplied(2, "unchanged-generation-2", digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := acknowledgeAgentManagedPolicy(2, "unchanged-generation-2", digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := activateAgentManagedPolicy(2, "unchanged-generation-2", digest); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := validateAgentConfigResponseForLifecycle("config.unchanged", 2, digest); err != nil {
+		t.Fatalf("exact active unchanged response must be accepted: %v", err)
+	}
+	if err := validateAgentConfigResponseForLifecycle("config.unchanged", 2, testRuntimeDigest('c')); err == nil {
+		t.Fatal("unchanged response with a different digest must be rejected")
+	}
+	if err := validateAgentConfigResponseForLifecycle("config.unchanged", 1, digest); err == nil {
+		t.Fatal("unchanged response with an older generation must be rejected")
+	}
+	if err := validateAgentConfigResponseForLifecycle("config.sync", 2, digest); err == nil {
+		t.Fatal("new config.sync must still reject a generation equal to the activated generation")
+	}
+	if err := validateAgentConfigResponseForLifecycle("config.sync", 3, testRuntimeDigest('d')); err != nil {
+		t.Fatalf("strictly higher config.sync generation should remain accepted: %v", err)
+	}
+}
