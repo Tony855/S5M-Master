@@ -379,7 +379,7 @@ func TestDecodeMihomoConnectionsPayloadRequiresCompleteFields(t *testing.T) {
 		{name: "missing connections", body: `{"uploadTotal":1,"downloadTotal":2}`, wantErr: true},
 		{name: "missing upload counter", body: `{"connections":[],"downloadTotal":2}`, wantErr: true},
 		{name: "missing download counter", body: `{"connections":[],"uploadTotal":1}`, wantErr: true},
-		{name: "null connections", body: `{"connections":null,"uploadTotal":1,"downloadTotal":2}`, wantErr: true},
+		{name: "valid null connections snapshot", body: `{"connections":null,"uploadTotal":1,"downloadTotal":2}`},
 		{name: "null upload counter", body: `{"connections":[],"uploadTotal":null,"downloadTotal":2}`, wantErr: true},
 		{name: "fractional upload counter", body: `{"connections":[],"uploadTotal":1.5,"downloadTotal":2}`, wantErr: true},
 		{name: "negative download counter", body: `{"connections":[],"uploadTotal":1,"downloadTotal":-1}`, wantErr: true},
@@ -406,8 +406,8 @@ func TestDecodeMihomoConnectionsPayloadRequiresCompleteFields(t *testing.T) {
 			if got.DownloadTotal != 0 && got.DownloadTotal != 456 {
 				t.Fatalf("unexpected download counter: %d", got.DownloadTotal)
 			}
-			if tc.name == "valid empty snapshot" && got.Connections == nil {
-				t.Fatal("valid empty connection array must remain a non-nil empty slice")
+			if (tc.name == "valid empty snapshot" || tc.name == "valid null connections snapshot") && got.Connections == nil {
+				t.Fatal("valid empty connection snapshot must normalize to a non-nil empty slice")
 			}
 			if tc.name == "valid populated snapshot" && len(got.Connections) != 1 {
 				t.Fatalf("connection count = %d, want 1", len(got.Connections))
