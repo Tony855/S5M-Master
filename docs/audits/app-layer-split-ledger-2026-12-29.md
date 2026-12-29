@@ -1059,3 +1059,11 @@ prune dangling proxy/group/rule references
 - 删除代理绑定助手迁出后 `store_proxies.go` 唯一残留且未使用的internal/proxy import。
 - S5M-Server CI上一轮已将其作为当前唯一编译错误报告；其他此前拆分依赖错误未再出现。
 - 等待新HEAD完成完整Go测试、Race、Vet与构建。
+
+
+### 6.48 Installer架构合同测试跟随Agent WS会话模块迁移
+
+- 基线 HEAD：`7da276afd9309f27fc783f591e7e220e66025896`。
+- Installer Validation的静态合同检查原先直接从 `agent_websocket.go` 读取Agent消息分派；该消息分派现已完整迁入 `agent_websocket_session.go`。
+- 将测试读取路径同步到新的会话模块，继续验证mihomo update-info/update协议分派仍存在，并继续断言旧控制器本地Mihomo接口不存在。
+- 该修复只更新测试取证文件路径，不改变运行时代码。

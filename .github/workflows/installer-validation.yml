@@ -255,7 +255,7 @@ jobs:
           assert "/etc/systemd/system/mihomo.service" not in transaction and "mihomo-active" not in transaction
           # Controller-local Mihomo management is removed; Agent-side management remains.
           router = Path("server/internal/app/router.go").read_text(encoding="utf-8")
-          websocket = Path("server/internal/app/agent_websocket.go").read_text(encoding="utf-8")
+          websocket = Path("server/internal/app/agent_websocket_session.go").read_text(encoding="utf-8")
           config = Path("server/internal/app/config.go").read_text(encoding="utf-8")
           compose = Path("server/docker-compose.yml").read_text(encoding="utf-8")
           assert "handleMihomoStatus" not in handlers
