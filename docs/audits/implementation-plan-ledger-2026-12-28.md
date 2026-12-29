@@ -1426,3 +1426,26 @@
 ### 验收边界
 - 不更改 HTTP/API、前端、数据库 schema、WebSocket 协议、Apply Repository 状态机或部署行为。
 - 最新 HEAD CI 未完成前不将本批标记为通过；PR #691 继续 Draft/Open，不合并、不部署、不发布、不操作真实 Agent。
+
+
+## 批次 105 — Store Context API 覆盖收敛（2026-12-29）
+
+### 实施范围
+在保持现有无 Context 方法签名兼容的前提下，为此前仍直接使用无上下文数据库调用的 Store 操作补充 Context 入口；所有旧入口改为委托对应 Context 方法，默认仍使用 `context.Background()`，本批不擅自把调用方切换到 request context。
+
+- `store_users.go`：新增 `CountUsersContext`、`CountEnabledAdminsContext`、`CreateUserContext`、`CreateInitialAdminContext`；旧方法委托新方法。
+- `store_settings.go`：新增 `DeleteSettingsContext`；事务通过 `BeginTxx(ctx)` 创建，删除语句使用 `ExecContext`。
+- `store_node_config.go`：新增 `SaveNodeConfigContext`、`SaveNodeConfigsContext`、`SaveNodeConfigsIfUnchangedContext`、`SaveNodeConfigIfEmptyContext`。批量保存仍在单个事务中按 machine_code 排序，全量失败回滚；乐观批量保存仍逐行比较旧 YAML，任一冲突回滚整批；单节点显式保存仍与 pending Apply 失效保持同一事务。
+- `store_proxies.go`：新增 `GetProxyContext`、`CreateProxyContext`、`UpdateProxyContext`；SQL 查询/写入使用 Context API，JSON 序列化、MachineCode 清空、Mode 默认值、RowsAffected 与错误语义保持不变。
+- 新增 `store_context_api_test.go`：使用已取消的 Context 验证新增读写入口返回取消错误，覆盖用户计数/创建、初始管理员创建、设置删除、NodeConfig 单条/批量/乐观批量/空配置初始化及代理读取/创建/更新。
+
+### 调用者与兼容策略
+- 已盘点旧 API 的主要同步调用边界：初始化/启动路径（管理员用户计数与创建）、恢复校验路径（启用管理员计数）、HTTP 管理后台代理与 NodeConfig Handler，以及配置生成/测试 fixture。
+- 本批只建立可取消的 Store API 与旧入口委托，不批量改写上层调用者；后续按 request 生命周期逐个迁移 Handler/同步服务调用，后台任务继续显式使用其自身生命周期 Context。
+- 实例 CRUD 已在此前拆分中提供 Context 方法，无需重复改动。
+- 不改变 API/JSON、SQL 业务条件、代理授权、Apply V2 状态机、NodeConfig 审批/失效语义、数据库 schema 或事务原子性。
+
+### 验收状态
+- 代码与新增取消测试已提交到 `dev`，继续沿用 PR #691。
+- 必须以本批台账提交后的最新 HEAD 检查 Go 全量测试、Race、PostgreSQL 17、go vet、Installer、Browser Acceptance 及适用的完整 PR workflows；CI 完成前不标记通过。
+- 本批未合并 PR、未部署、未发布镜像、未操作真实 Agent。
