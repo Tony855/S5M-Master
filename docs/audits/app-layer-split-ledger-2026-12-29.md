@@ -843,3 +843,12 @@ prune dangling proxy/group/rule references
 - Retry仍要求当前期望状态与失败回执的Generation/digest完全匹配；禁止对已变化策略重试。
 - 不改变审计查询排序、limit默认值、before/after JSONB快照及原错误语义。
 - 未运行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.24 Agent Command 排队与 ACK Store 拆分（统一批次）
+
+- 基线 HEAD：`42bdf5335269497c815bd7cff963c887822cf7aa`。
+- 新增 `server/internal/app/store_agent_commands.go`，迁移授权校验后排队命令、HTTP/WS兼容ACK入口、pending/result命令匹配、Host Isolation ACK证据校验与命令结果持久化方法及字段读取辅助函数。
+- 保持命令插入与专属凭据撤销共享行锁、全局Token隔离、pending command唯一占用、ACK必须匹配当前pending ID、替换命令优先于旧结果duplicate、Host Isolation成功ACK必须携带匹配generation/digest/verified/scope证据、期望策略版本核验及审计写入的原事务边界。
+- 不改变命令JSON结构、ACK响应三元组或错误语义。
+- 未执行gofmt、编译、单元测试、Race或Vet。
