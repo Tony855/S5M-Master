@@ -241,7 +241,7 @@ jobs:
           assert "docker compose" not in installer.lower()
           assert "docker-compose" not in installer.lower()
 
-          handlers = "\\n".join(path.read_text(encoding="utf-8") for path in Path("server/internal/app").glob("handlers*.go"))
+          handlers = "\n".join(path.read_text(encoding="utf-8") for path in Path("server/internal/app").glob("handlers*.go"))
           # Native Server is a control plane; Mihomo remains on remote Agent nodes.
           runtime = Path("scripts/server-installer/30-runtime.sh").read_text(encoding="utf-8")
           assert "go mod tidy" not in runtime, "production installer must use committed go.mod/go.sum"
