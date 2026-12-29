@@ -890,3 +890,13 @@ prune dangling proxy/group/rule references
 - 将 `store.go` 收敛为Store结构、领域类型别名和共享命令冲突错误定义，清除拆分后残留的旧注释与空白区域。
 - 数据库初始化顺序、错误包装、随机Token生成与TemplateProfiles构造逻辑保持原样。
 - 未运行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.30 Browser WebSocket RPC、事件队列与连接生命周期拆分
+
+- 基线 HEAD：`e282ee834d96f1e641ce8d50fb216d844e10f21d`。
+- 新增 `server/internal/app/browser_websocket.go`，迁移Browser WS ticket/client/RPC job/control message类型、连接接入与认证会话撤销、RPC队列/worker、HTTP handler适配、事件队列与writer、ping loop及browser event发布实现。
+- Browser WS专属常量（消息上限、RPC超时、每连接只读并发槽位）随模块迁移；Agent WS常量与专属upgrader留在 `agent_websocket.go`。
+- 保持RPC读写分类、全局/每连接并发槽位、request context取消、超时响应、event queue溢出断连、认证版本校验、ticket消费与WebSocket关闭/WaitGroup生命周期原样。
+- 仅按协议/连接域移动代码，不改变RPC路由映射或前端消息协议。
+- 未运行gofmt、编译、单元测试、Race或Vet。
