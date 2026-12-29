@@ -26,10 +26,14 @@ func (s *Store) ListProxies() ([]Proxy, error) {
 }
 
 func (s *Store) GetProxy(id int64) (*Proxy, error) {
+	return s.GetProxyContext(context.Background(), id)
+}
+
+func (s *Store) GetProxyContext(ctx context.Context, id int64) (*Proxy, error) {
 	var p Proxy
 	var extra string
 	var en bool
-	err := s.db.QueryRow(`SELECT id,name,mode,type,server,port,machine_code,config_json,enabled FROM proxies WHERE id=?`, id).
+	err := s.db.QueryRowContext(ctx, `SELECT id,name,mode,type,server,port,machine_code,config_json,enabled FROM proxies WHERE id=?`, id).
 		Scan(&p.ID, &p.Name, &p.Mode, &p.Type, &p.Server, &p.Port, &p.MachineCode, &extra, &en)
 	if err != nil {
 		return nil, err
@@ -46,6 +50,10 @@ func (s *Store) GetProxy(id int64) (*Proxy, error) {
 }
 
 func (s *Store) CreateProxy(p *Proxy) error {
+	return s.CreateProxyContext(context.Background(), p)
+}
+
+func (s *Store) CreateProxyContext(ctx context.Context, p *Proxy) error {
 	// Authorization is stored exclusively in proxy_agent_bindings.
 	p.MachineCode = ""
 	p.Mode = "rule"
@@ -53,7 +61,7 @@ func (s *Store) CreateProxy(p *Proxy) error {
 	if err != nil {
 		return fmt.Errorf("序列化代理扩展配置失败: %w", err)
 	}
-	err = s.db.QueryRow(`INSERT INTO proxies(name,mode,type,server,port,machine_code,config_json,enabled) VALUES(?,?,?,?,?,?,?,?) RETURNING id`, p.Name, p.Mode, p.Type, p.Server, p.Port, p.MachineCode, string(extra), p.Enabled).Scan(&p.ID)
+	err = s.db.QueryRowContext(ctx, `INSERT INTO proxies(name,mode,type,server,port,machine_code,config_json,enabled) VALUES(?,?,?,?,?,?,?,?) RETURNING id`, p.Name, p.Mode, p.Type, p.Server, p.Port, p.MachineCode, string(extra), p.Enabled).Scan(&p.ID)
 	if err != nil {
 		return err
 	}
@@ -61,13 +69,17 @@ func (s *Store) CreateProxy(p *Proxy) error {
 }
 
 func (s *Store) UpdateProxy(p *Proxy) error {
+	return s.UpdateProxyContext(context.Background(), p)
+}
+
+func (s *Store) UpdateProxyContext(ctx context.Context, p *Proxy) error {
 	// Never reintroduce the retired single-machine/global selector.
 	p.MachineCode = ""
 	extra, err := json.Marshal(p.Extra)
 	if err != nil {
 		return fmt.Errorf("序列化代理配置失败: %w", err)
 	}
-	result, err := s.db.Exec(`UPDATE proxies SET name=?,type=?,server=?,port=?,machine_code=?,config_json=?,enabled=? WHERE id=?`, p.Name, p.Type, p.Server, p.Port, p.MachineCode, string(extra), p.Enabled, p.ID)
+	result, err := s.db.ExecContext(ctx, `UPDATE proxies SET name=?,type=?,server=?,port=?,machine_code=?,config_json=?,enabled=? WHERE id=?`, p.Name, p.Type, p.Server, p.Port, p.MachineCode, string(extra), p.Enabled, p.ID)
 	if err != nil {
 		return err
 	}
