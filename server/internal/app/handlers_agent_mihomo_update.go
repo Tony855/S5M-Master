@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+)
+
 func (a *App) queueAgentMihomoUpdate(machineCode, version, sha256sum string) error {
 	return a.queueAgentMihomoUpdateContext(context.Background(), machineCode, version, sha256sum)
 }
@@ -43,8 +45,6 @@ func (a *App) queueAgentMihomoUpdateContext(ctx context.Context, machineCode, ve
 	a.publishBrowserEvent(map[string]any{"type": "agent.command.queued", "machine_code": machineCode, "command_id": command["id"], "command_type": command["type"], "version": version, "at": now.Unix(), "at_ms": now.UnixMilli()})
 	return nil
 }
-
-)
 
 type mihomoReleaseAsset struct {
 	Name               string `json:"name"`

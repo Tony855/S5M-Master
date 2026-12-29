@@ -910,3 +910,6 @@ prune dangling proxy/group/rule references
 - 保持Agent消息JSON合同、字段校验、诊断脱敏规则、命令ID字节数/编码、Mihomo版本与SHA格式验证、授权命令队列调用及浏览器事件发布不变。
 - 从Agent WS生命周期文件移除已迁移的rand/hex/url imports。
 - 未运行gofmt、编译、单元测试、Race或Vet。
+
+
+- 6.31 实施校正：Mihomo队列方法加入既有Handler文件时，首次写入位置落入import块；随后立即修正为import块闭合后的顶层方法声明。以该修复提交为当前有效版本，未将错误中间提交视为完成。
