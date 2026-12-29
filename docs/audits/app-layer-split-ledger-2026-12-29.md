@@ -964,3 +964,13 @@ prune dangling proxy/group/rule references
 - 保持代理授权/启用筛选、端点映射与重复CIDR拒绝、reserved pool分配约束、设备SRC-IP-CIDR规则、五种routing mode的MATCH/fail-closed规则、v2net.cc单一suffix DIRECT规则和DNS bootstrap规则顺序不变。
 - 仅移动渲染函数和文件系统辅助函数；BuildConfigForMachineContext主流程仍留在configgen.go。
 - 未运行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.37 ConfigGen 主入口与设备Secret生命周期拆分及残留清理
+
+- 基线 HEAD：`8e5061e8efdb3f2a8d527bdcc0e7b7ee82414845`。
+- 新增 `configgen_secrets.go`，迁移控制器/Agent Mihomo Secret的Context-aware读取、随机创建、并发CreateSettingIfAbsent与回读确认。
+- `configgen.go` 收敛为baseTemplate与BuildConfigForMachine入口/Context主流程。
+- 清理此前纯移动后残留的旧函数注释与无关import，减少主文件的历史噪声。
+- 保持32字节随机Secret、hex编码、并发只创建不覆盖、失败后回读唯一已保存值、DNS bootstrap/ordinary resolver注入及设备授权SourceCIDR读取顺序不变。
+- 未运行gofmt、编译、单元测试、Race或Vet。
