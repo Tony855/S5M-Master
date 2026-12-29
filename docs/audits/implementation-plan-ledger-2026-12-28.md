@@ -1555,3 +1555,14 @@
 - [Main Branch Validation #52636666384](https://github.com/Tony855/S5M-Master/actions/runs/52636666384)：Agent Race/Build 与 Admin JS/样式合同通过；Master PostgreSQL 全量测试只剩陈旧快照测试的断言读取失败。
 - 取消场景与 maintenance backend 真实断连场景均已通过。剩余失败发生在陈旧快照测试读取 retained 数据标记时，遗漏调用临时开放连接的测试辅助函数；PostgreSQL 正确拒绝了对 `ALLOW_CONNECTIONS=false` 数据库的直接连接。
 - 修正该测试读取路径，保持 retained 数据库禁连状态在断言前后不变；不修改生产恢复逻辑。
+
+
+### 批次 107 最终验收结果（2026-12-30）
+- 最终代码与测试提交：[`42870dadad775ca233d62549a2350567abed0d73`](https://github.com/Tony855/S5M-Master/commit/42870dadad775ca233d62549a2350567abed0d73)。
+- [Main Branch Validation #52637314533](https://github.com/Tony855/S5M-Master/actions/runs/52637314533) 在该 SHA 上 3/3 jobs 全部成功：
+  - Master PostgreSQL 17：完整测试、Race、govulncheck、go vet、S5M-Server build。
+  - Agent：unit tests、Race、build。
+  - Admin：JavaScript syntax、contract tests、stylesheet contract。
+- 三项新增恢复故障用例全部随 PostgreSQL 17 全量测试通过：请求取消、maintenance backend 断连、陈旧 catalog 快照。
+- 本批没有修改生产恢复状态机、安装脚本、数据库 schema 或 API；修复范围为恢复流程故障注入测试及台帐。
+- 批次 107 的自动化验收完成。真实 Staging 安装/升级/回滚、生产数据库负载、公网 WebSocket soak 仍需外部环境验证，未标记完成。
