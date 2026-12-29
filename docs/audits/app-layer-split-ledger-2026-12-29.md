@@ -824,3 +824,12 @@ prune dangling proxy/group/rule references
 - 保持所有调用仍委托同一个 `postgresstore.NewAgentApplyRepository`；不改变快照generation、授权revision、draft SHA fence、事务由调用方持有时的提交边界、ACK/Activate状态机与失败回执语义。
 - `AgentApplySnapshot` 类型别名继续保留在Store公共类型区，未改变外部类型身份。
 - 未执行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.22 Agent 策略复核门禁 Store 拆分（统一批次）
+
+- 基线 HEAD：`0ee6e9dbf0b7eb285c4d3318cd2ecad54e8e843d`。
+- 新增 `server/internal/app/store_agent_policy.go`，迁移策略复核设置键前缀、单Agent/批量复核标记读取与写入方法。
+- 保持空原因清除门禁、非空原因建立门禁、批量更新排序与事务原子性，以及设置门禁与 unresolved Apply snapshot terminalization 同事务提交的 fail-closed 语义。
+- 未改变调用方、设置键命名或复核原因文案。
+- 未执行gofmt、编译、单元测试、Race或Vet。
