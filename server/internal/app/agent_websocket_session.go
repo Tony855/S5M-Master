@@ -33,7 +33,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	// Track upgraded sockets before they wait for the per-Agent command lock.
 	// Shutdown and revocation must be able to cancel these pending sessions too.
 	sessionCtx, cancelSession := context.WithCancel(r.Context())
-	session := &agentWSConnection{conn: conn, cancel: cancelSession, machineCode: machineCode}
+	session := &agentWSConnection{conn: conn, cancel: cancelSession, machineCode: machineCode, telemetryQueue: make(chan agentTelemetryPersistRequest, 1)}
 	a.agentWSMu.Lock()
 	if a.agentWSPending == nil {
 		a.agentWSPending = make(map[*agentWSConnection]struct{})
@@ -43,7 +43,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		cancelSession()
 		// Closing the socket interrupts any in-flight bounded control write;
-		// join the session-owned Ping loop before unregistering the session.
+		// join the session-owned Ping and telemetry persistence workers before unregistering the session.
 		_ = conn.Close()
 		session.backgroundWG.Wait()
 		a.agentWSMu.Lock()
@@ -77,8 +77,15 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	// for every frame.
 	// The per-Agent lock fences revocation and replacement while this
 	// credential lookup runs. Keep PostgreSQL reads outside the global session mutex.
+	unlockTelemetry, telemetryLockErr := a.lockAgentTelemetryPersistenceContext(sessionCtx, machineCode)
+	if telemetryLockErr != nil {
+		unlockCommand()
+		closeAgentWebSocket(conn, "Agent connection cancelled while waiting for telemetry persistence")
+		return
+	}
 	currentCode, authErr := a.agentMachineFromRequestContext(sessionCtx, r)
 	if authErr != nil || currentCode != machineCode {
+		unlockTelemetry()
 		unlockCommand()
 		closeAgentWebSocket(conn, "Agent binding is no longer authorized")
 		return
@@ -100,6 +107,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	delete(a.agentWSPending, session)
 	a.agentWSConnections[machineCode] = session
 	a.agentWSMu.Unlock()
+	unlockTelemetry()
 	if previousSession != nil {
 		if previousSession.cancel != nil { previousSession.cancel() }
 		if previousSession.conn != nil { closeAgentWebSocket(previousSession.conn, "Agent connection superseded") }
@@ -124,6 +132,11 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer session.backgroundWG.Done()
 		runAgentWSPingLoop(sessionCtx, conn, machineCode, agentWSPingInterval)
+	}()
+	session.backgroundWG.Add(1)
+	go func() {
+		defer session.backgroundWG.Done()
+		a.runAgentTelemetryPersistence(sessionCtx, session)
 	}()
 
 	for {
@@ -171,16 +184,12 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			if sampledAt, ok := msg.Status["telemetry_sampled_at_ms"]; ok {
 				telemetry["telemetry_sampled_at_ms"] = sampledAt
 			}
-			// Serialize persisted state changes per Agent, not globally. Revocation
-			// and session replacement take the same per-Agent lock before agentWSMu.
-			// This keeps a node's heartbeat/telemetry snapshots ordered while allowing
-			// unrelated nodes to proceed during PostgreSQL I/O.
-			unlockNode, lockErr := a.lockAgentWSCommandContext(sessionCtx, machineCode)
-			if lockErr != nil { return }
+			// Sequence and throttle bookkeeping are in-memory only. The bounded
+			// session-owned worker persists a coalesced latest snapshot outside the
+			// WebSocket read loop; Browser events are published immediately.
 			a.agentWSMu.Lock()
 			if a.agentWSConnections[machineCode] != session {
 				a.agentWSMu.Unlock()
-				unlockNode()
 				return
 			}
 			if a.agentTelemetrySeq == nil {
@@ -188,11 +197,6 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			a.agentTelemetrySeq[machineCode]++
 			telemetryEventSeq := a.agentTelemetrySeq[machineCode]
-			// The socket was authenticated at upgrade. Its generation/session
-			// identity is the revocation fence; do not hit the credential store
-			// for every 200ms telemetry frame. Heartbeats still revalidate tokens.
-			// Keep the latest snapshot in the existing status record at most once
-			// every 5 seconds.
 			if a.agentTelemetryPersistAt == nil {
 				a.agentTelemetryPersistAt = make(map[string]time.Time)
 			}
@@ -205,8 +209,8 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 				a.agentTelemetryLogAt[machineCode] = receivedAt
 			}
 			if shouldPersist {
-				// Throttle failed persistence attempts too; a database outage must
-				// not turn every 200ms frame into another database read/write.
+				// Throttle failed attempts too; one queued request represents the
+				// newest snapshot and the queue capacity is fixed at one.
 				a.agentTelemetryPersistAt[machineCode] = receivedAt
 			}
 			a.agentWSMu.Unlock()
@@ -215,39 +219,10 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 					machineCode, telemetry["upload_speed"], telemetry["download_speed"], telemetry["upload_total"], telemetry["download_total"], telemetry["connections"], telemetry["telemetry_stale"], telemetry["traffic_error"], telemetry["connections_error"])
 			}
 			if shouldPersist {
-				// Bound both the snapshot read and write: this per-Agent lock also
-				// fences revocation and session replacement.
-				func() {
-					persistCtx, cancel := context.WithTimeout(sessionCtx, 10*time.Second)
-					defer cancel()
-					settings, settingsErr := a.store.GetSettingsContext(persistCtx)
-					if settingsErr != nil {
-						fmt.Printf("agent_ws: telemetry snapshot read failed machine_code=%q: %s\n", machineCode, safeAgentWebSocketError("读取统计快照", settingsErr))
-						return
-					}
-					var saved map[string]any
-					raw := strings.TrimSpace(settings["agent_status_"+machineCode])
-					if raw != "" {
-						if unmarshalErr := json.Unmarshal([]byte(raw), &saved); unmarshalErr != nil {
-							fmt.Printf("agent_ws: telemetry snapshot decode failed machine_code=%q: %s\n", machineCode, safeAgentWebSocketError("解析已有统计快照", unmarshalErr))
-						}
-					}
-					if saved == nil {
-						saved = make(map[string]any)
-					}
-					for key, value := range telemetry { saved[key] = value }
-					// Persist server receive time separately from the Agent's sample clock
-					// so dashboard freshness is not affected by remote clock skew.
-					saved["telemetry_received_at_ms"] = receivedAt.UnixMilli()
-					payload, marshalErr := json.Marshal(saved)
-					if marshalErr != nil {
-						fmt.Printf("agent_ws: telemetry snapshot encode failed machine_code=%q: %s\n", machineCode, safeAgentWebSocketError("序列化统计快照", marshalErr))
-					} else if updateErr := a.store.UpdateSettingsContext(persistCtx, map[string]string{"agent_status_"+machineCode: string(payload)}); updateErr != nil {
-						fmt.Printf("agent_ws: telemetry snapshot persistence failed machine_code=%q: %s\n", machineCode, safeAgentWebSocketError("保存统计快照", updateErr))
-					}
-				}()
+				enqueueAgentTelemetryPersistence(session, agentTelemetryPersistRequest{
+					status: telemetry, receivedAt: receivedAt,
+				})
 			}
-			unlockNode()
 			a.publishBrowserEvent(map[string]any{"type": "agent.telemetry.updated", "machine_code": machineCode, "event_seq": telemetryEventSeq, "received_at_ms": receivedAt.UnixMilli(), "status": telemetry})
 			_ = conn.SetReadDeadline(time.Now().Add(agentWSHeartbeatTTL))
 			continue
@@ -422,12 +397,18 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		a.agentWSMu.Unlock()
+		unlockTelemetry, telemetryLockErr := a.lockAgentTelemetryPersistenceContext(sessionCtx, machineCode)
+		if telemetryLockErr != nil {
+			unlockNode()
+			return
+		}
 		persistCtx, cancelPersist := context.WithTimeout(sessionCtx, 10*time.Second)
 		persistErr := a.store.UpdateSettingsContext(persistCtx, map[string]string{
 			"agent_lastseen_" + machineCode: now,
 			"agent_status_" + machineCode:   string(payload),
 		})
 		cancelPersist()
+		unlockTelemetry()
 		if persistErr != nil {
 			unlockNode()
 			_ = writeAgentWSJSON(conn, machineCode, map[string]string{
