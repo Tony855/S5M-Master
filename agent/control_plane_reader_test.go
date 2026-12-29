@@ -133,6 +133,7 @@ func TestAgentWSReadMuxStopJoinsReaderAndUnregistersConnection(t *testing.T) {
 func TestAgentWSReadMuxRejectsAmbiguousOrUnknownConfigAvailableHint(t *testing.T) {
 	cases := []struct { name, payload string }{
 		{name: "duplicate type key", payload: `{"type":"config.available","type":"config.available","request_id":"apply-1","config_generation":7,"sha256":"0000000000000000000000000000000000000000000000000000000000000000"}`},
+		{name: "duplicate discriminator disguising another response", payload: `{"type":"config.available","type":"heartbeat.ack","id":"hb-1","ok":true,"request_id":"apply-1","config_generation":7,"sha256":"0000000000000000000000000000000000000000000000000000000000000000"}`},
 		{name: "unknown field", payload: `{"type":"config.available","request_id":"apply-1","config_generation":7,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","unexpected":true}`},
 		{name: "trailing JSON value", payload: `{"type":"config.available","request_id":"apply-1","config_generation":7,"sha256":"0000000000000000000000000000000000000000000000000000000000000000"} {}`},
 	}

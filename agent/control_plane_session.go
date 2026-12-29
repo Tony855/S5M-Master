@@ -722,9 +722,19 @@ func (m *agentWSReadMux) readLoop(conn *websocket.Conn) {
 			return
 		}
 		if messageType == websocket.TextMessage {
+			// Reject ambiguous JSON on every text frame before routing by type.
+			// Otherwise a duplicate discriminator could disguise a config hint as
+			// a synchronous response consumed by a less-strict legacy reader.
+			if err := rejectDuplicateJSONKeys(payload); err != nil {
+				select {
+				case m.responses <- agentWSInboundFrame{err: fmt.Errorf("Master WebSocket frame contains duplicate or invalid JSON members: %w", err)}:
+				case <-m.stop:
+				}
+				return
+			}
 			// Inspect only the discriminator first. Once this is a config.available
-			// frame, apply the same duplicate-key, unknown-field, size, and single-
-			// JSON-value checks as every other strict control-plane response.
+			// frame, apply the same unknown-field, size, and single-JSON-value checks
+			// as every other strict control-plane response.
 			var discriminator struct {
 				Type string `json:"type"`
 			}
