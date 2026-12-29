@@ -25,7 +25,6 @@ func TestSignalAgentWSConfigAvailableCoalescesPerCurrentSession(t *testing.T) {
 	}
 }
 
-
 func TestAgentWSConfigNotificationLoopStopsWhenSessionCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	session := &agentWSConnection{
@@ -111,8 +110,6 @@ func TestAgentWebSocketConfigAvailableAfterHeartbeatAndOnReconnect(t *testing.T)
 	}
 
 	first := dial()
-	// A prior session's fresh last-seen timestamp must not mark this replacement
-	// socket ready before its own first heartbeat has been persisted.
 	app.agentWSMu.Lock()
 	firstSession := app.agentWSConnections[machineCode]
 	app.agentWSMu.Unlock()
@@ -150,7 +147,6 @@ func TestAgentWebSocketConfigAvailableAfterHeartbeatAndOnReconnect(t *testing.T)
 	}
 	second.Close()
 }
-
 
 func TestAgentWSConfigNotificationLoopRechecksPendingSnapshotAfterRetryInterval(t *testing.T) {
 	app, machineCode, _ := websocketTestApp(t)
@@ -230,6 +226,9 @@ func TestAgentWSConfigNotificationRejectsSupersededSession(t *testing.T) {
 	stale := &agentWSConnection{conn: conn, machineCode: machineCode}
 	current := &agentWSConnection{machineCode: machineCode}
 	app.agentWSMu.Lock()
+	if app.agentWSConnections == nil {
+		app.agentWSConnections = make(map[string]*agentWSConnection)
+	}
 	app.agentWSConnections[machineCode] = current
 	app.agentWSMu.Unlock()
 
