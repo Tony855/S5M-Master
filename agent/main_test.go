@@ -2416,22 +2416,19 @@ func TestSafeAgentRegistrationFailureDiagnostics(t *testing.T) {
 func readRegistrationPageSource(t *testing.T) []byte {
 	t.Helper()
 	page := readRegistrationPageSource(t)
-		for _, path := range []string{"assets/registration.css", "assets/registration.js"} {
+	for _, path := range []string{"assets/registration.css", "assets/registration.js"} {
 		asset, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatalf("read registration asset %s: %v", path, err)
 		}
-		page = append(page, '\\n')
+		page = append(page, '\n')
 		page = append(page, asset...)
 	}
 	return page
 }
 
 func TestRegistrationPageAllowsAllSafeControllerDiagnostics(t *testing.T) {
-	page, err := os.ReadFile("index.html")
-	if err != nil {
-		t.Fatalf("read registration page: %v", err)
-	}
+	page := readRegistrationPageSource(t)
 	// safeAgentRegistrationFailure returns controlled, non-secret messages.
 	// Keep all controller-originated diagnostics visible instead of rewriting
 	// machine-code, initialization, or missing-endpoint errors as network timeouts.
@@ -2445,7 +2442,7 @@ func TestRegistrationPageAllowsAllSafeControllerDiagnostics(t *testing.T) {
 }
 
 func TestRegistrationPageIgnoresStaleBindingStatusResponses(t *testing.T) {
-	page, err := os.ReadFile("index.html")
+	page := readRegistrationPageSource(t)
 		content := string(page)
 	for _, required := range []string{"let bindingStatusRevision = 0;", "const requestRevision = bindingStatusRevision;", "if (requestRevision !== bindingStatusRevision) return;", "bindingStatusRefreshQueued = true;", "bindingStatusRevision++;"} {
 		if !strings.Contains(content, required) { t.Fatalf("registration page missing stale-response guard %q", required) }
@@ -2453,10 +2450,7 @@ func TestRegistrationPageIgnoresStaleBindingStatusResponses(t *testing.T) {
 }
 
 func TestRegistrationPageShowsConnectingImmediatelyAfterBind(t *testing.T) {
-	page, err := os.ReadFile("index.html")
-	if err != nil {
-		t.Fatalf("read registration page: %v", err)
-	}
+	page := readRegistrationPageSource(t)
 	if !strings.Contains(string(page), "setStatus('', '绑定信息已保存，正在等待服务器确认。')") {
 		t.Fatal("successful local bind must show that credentials were saved while awaiting server confirmation")
 	}
