@@ -1,6 +1,7 @@
 package main
 
 import (
+	"sync"
 	cryptorand "crypto/rand"
 	"encoding/hex"
 	"fmt"
