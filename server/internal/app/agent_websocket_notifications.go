@@ -29,8 +29,16 @@ func (a *App) runAgentWSConfigNotificationLoop(ctx context.Context, session *age
 		case <-ctx.Done():
 			return
 		case <-session.configWake:
+			// Do not notify until this exact authenticated session has persisted
+			// its first heartbeat; stale last-seen data from a prior socket is not
+			// evidence that the replacement session is ready.
+			select {
+			case <-ctx.Done():
+				return
+			case <-session.heartbeatReady:
+			}
 			if err := a.sendAgentWSConfigAvailable(ctx, session); err != nil && ctx.Err() == nil {
-				fmt.Printf("agent_ws: config notification skipped machine_code=%q: %s\\n",
+				fmt.Printf("agent_ws: config notification skipped machine_code=%q: %s\n",
 					session.machineCode, safeAgentWebSocketError("检查待应用配置通知", err))
 			}
 		}

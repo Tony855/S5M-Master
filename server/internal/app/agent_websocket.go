@@ -48,6 +48,8 @@ type agentWSConnection struct {
 	backgroundWG sync.WaitGroup
 	telemetryQueue chan agentTelemetryPersistRequest
 	configWake chan struct{}
+	heartbeatReady chan struct{}
+	heartbeatReadyOnce sync.Once
 }
 
 func runAgentWSPingLoop(ctx context.Context, conn *websocket.Conn, machineCode string, interval time.Duration) {

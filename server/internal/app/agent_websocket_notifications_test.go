@@ -1,6 +1,15 @@
 package app
 
-import "testing"
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
 
 func TestSignalAgentWSConfigAvailableCoalescesPerCurrentSession(t *testing.T) {
 	current := &agentWSConnection{configWake: make(chan struct{}, 1)}
@@ -14,4 +23,94 @@ func TestSignalAgentWSConfigAvailableCoalescesPerCurrentSession(t *testing.T) {
 	if got := len(current.configWake); got != 1 {
 		t.Fatalf("unknown Agent signal changed current session queue; got %d", got)
 	}
+}
+
+
+func TestAgentWebSocketConfigAvailableAfterHeartbeatAndOnReconnect(t *testing.T) {
+	app, machineCode, token := websocketTestApp(t)
+	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\\n"); err != nil {
+		t.Fatalf("save approved Agent config: %v", err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+	dial := func() *websocket.Conn {
+		t.Helper()
+		header := http.Header{}
+		header.Set("Authorization", "Bearer "+token)
+		conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+		if err != nil { t.Fatalf("dial Agent control socket: %v", err) }
+		_ = conn.SetReadDeadline(time.Now().Add(3*time.Second))
+		var welcome map[string]any
+		if err := conn.ReadJSON(&welcome); err != nil || welcome["type"] != "welcome" {
+			conn.Close()
+			t.Fatalf("read Agent welcome: %#v err=%v", welcome, err)
+		}
+		return conn
+	}
+	sendHeartbeat := func(conn *websocket.Conn, id string) map[string]any {
+		t.Helper()
+		status := map[string]any{
+			"mihomo_version":"v1.19.33", "mihomo_healthy":true,
+			"upload_total":float64(12), "download_total":float64(34),
+			"upload_speed":float64(1), "download_speed":float64(2),
+			"connections":float64(3), "config_sha256":strings.Repeat("a",64),
+		}
+		if err := conn.WriteJSON(map[string]any{"type":"heartbeat","id":id,"status":status}); err != nil {
+			t.Fatalf("send first heartbeat: %v", err)
+		}
+		for {
+			var message map[string]any
+			if err := conn.ReadJSON(&message); err != nil { t.Fatalf("read heartbeat exchange: %v", err) }
+			if message["type"] == "heartbeat.ack" && message["id"] == id && message["ok"] == true {
+				return message
+			}
+			if message["type"] == "error" {
+				t.Fatalf("Master rejected first heartbeat: %#v", message)
+			}
+			// A reconnect may deliver config.available immediately after the
+			// heartbeat is persisted and before its ACK reaches this test client.
+			if message["type"] != "config.available" {
+				t.Fatalf("unexpected frame during heartbeat exchange: %#v", message)
+			}
+		}
+	}
+	readHint := func(conn *websocket.Conn) map[string]any {
+		t.Helper()
+		var hint map[string]any
+		if err := conn.ReadJSON(&hint); err != nil { t.Fatalf("read config.available hint: %v", err) }
+		if hint["type"] != "config.available" || hint["yaml"] != nil {
+			t.Fatalf("notification must be a lightweight hint without YAML: %#v", hint)
+		}
+		return hint
+	}
+
+	first := dial()
+	// A prior session's fresh last-seen timestamp must not trigger a notification
+	// before this socket has persisted its own first heartbeat.
+	_ = first.SetReadDeadline(time.Now().Add(100*time.Millisecond))
+	var early map[string]any
+	if err := first.ReadJSON(&early); err == nil {
+		first.Close()
+		t.Fatalf("received a frame before first heartbeat persistence: %#v", early)
+	}
+	_ = first.SetReadDeadline(time.Now().Add(3*time.Second))
+	sendHeartbeat(first, "notify-hb-1")
+	snapshot, err := app.createAgentApplySnapshot(context.Background(), machineCode, "notify-online-apply")
+	if err != nil { first.Close(); t.Fatalf("create immutable Apply snapshot: %v", err) }
+	app.signalAgentWSConfigAvailable(machineCode)
+	hint := readHint(first)
+	if hint["request_id"] != snapshot.RequestID || hint["config_generation"] != float64(snapshot.Generation) || hint["sha256"] != snapshot.SHA256 {
+		first.Close()
+		t.Fatalf("online notification does not match persisted snapshot: hint=%#v snapshot=%+v", hint, snapshot)
+	}
+	first.Close()
+
+	second := dial()
+	sendHeartbeat(second, "notify-hb-2")
+	reconnectHint := readHint(second)
+	if reconnectHint["request_id"] != snapshot.RequestID || reconnectHint["config_generation"] != float64(snapshot.Generation) || reconnectHint["sha256"] != snapshot.SHA256 {
+		second.Close()
+		t.Fatalf("reconnect notification does not reconcile the pending snapshot: hint=%#v snapshot=%+v", reconnectHint, snapshot)
+	}
+	second.Close()
 }
