@@ -974,3 +974,10 @@ prune dangling proxy/group/rule references
 - 清理此前纯移动后残留的旧函数注释与无关import，减少主文件的历史噪声。
 - 保持32字节随机Secret、hex编码、并发只创建不覆盖、失败后回读唯一已保存值、DNS bootstrap/ordinary resolver注入及设备授权SourceCIDR读取顺序不变。
 - 未运行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.38 Handler拆分后导入依赖静态清理
+
+- 基线 HEAD：`b05828c8b942b979665ca4b6c9daddec9b9a84e7`。
+- 静态检查本轮拆分文件的import引用，清理 `handlers_agent_runtime.go` 未使用的errors import及 `handlers_agents.go` 未使用的context import。
+- 未改变任何业务代码或处理顺序；该静态检查不替代Go编译。
