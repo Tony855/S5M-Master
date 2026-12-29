@@ -852,3 +852,12 @@ prune dangling proxy/group/rule references
 - 保持命令插入与专属凭据撤销共享行锁、全局Token隔离、pending command唯一占用、ACK必须匹配当前pending ID、替换命令优先于旧结果duplicate、Host Isolation成功ACK必须携带匹配generation/digest/verified/scope证据、期望策略版本核验及审计写入的原事务边界。
 - 不改变命令JSON结构、ACK响应三元组或错误语义。
 - 未执行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.26 Agent 注册身份列表与绑定撤销 Store 拆分（统一批次）
+
+- 基线 HEAD：`a0b268a8e1ffa9bf54ebe028919d369e68b28f9d`。
+- 新增 `server/internal/app/store_agent_identity.go`，迁移 `ListRegisteredAgentMachineCodes`、Context版本及 `DeleteAgentBinding`/Context版本。
+- 同步修正 `store_agent_apply.go` 的导入：`EnsureAgentIdentity` 在此前Apply facade文件迁移时随相邻代码块一并迁入，该函数依赖 `fmt` 与 `strings`；本次补齐对应import，避免遗留未解析标识符。
+- 保持注册证明读取、绑定撤销事务、授权版本/revoke epoch递增、outbox持久化、pending Apply失效及注册状态清理原子性不变。
+- 本次是源文件级静态整理；尚未通过Go编译或测试确认。
