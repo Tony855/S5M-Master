@@ -11,7 +11,7 @@ import (
 
 // PostgreSQL catalog access and typed database-state inspection helpers.
 type postgresRestoreDatabaseState struct {
-	owner string
+	owner            string
 	allowConnections bool
 }
 
