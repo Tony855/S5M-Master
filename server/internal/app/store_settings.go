@@ -127,13 +127,17 @@ func (s *Store) UpdateSettingsContext(ctx context.Context, updates map[string]st
 }
 
 func (s *Store) DeleteSettings(keys []string) error {
-	tx, err := s.db.Beginx()
+	return s.DeleteSettingsContext(context.Background(), keys)
+}
+
+func (s *Store) DeleteSettingsContext(ctx context.Context, keys []string) error {
+	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	for _, k := range keys {
-		if _, err := tx.Exec("DELETE FROM settings WHERE key=?", k); err != nil {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM settings WHERE key=?", k); err != nil {
 			return err
 		}
 	}
