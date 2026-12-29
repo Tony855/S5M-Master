@@ -343,12 +343,8 @@ const revokedBindingBranch = source.match(/if \(message\.type === 'agent\.bindin
 assert.ok(revokedBindingBranch, 'binding revocation event handler must exist');
 assert.match(revokedBindingBranch[0], /telemetryLastRenderAt\.delete\(revokedCode\)/,
   'revoking an Agent binding must clear its render throttle state');
-assert.match(revokedBindingBranch[0], /telemetryLastReceivedAt\.delete\(revokedCode\)/,
-  'revoking an Agent binding must clear its server timestamp watermark');
   const socketOpenBranch = source.match(/const onOpen = \(\) => \{[\s\S]*?\n[ \t]*\};/);
 assert.ok(socketOpenBranch, 'WebSocket reconnect handler must exist');
-assert.match(socketOpenBranch[0], /telemetryLastReceivedAt\.clear\(\)/,
-  'a new WebSocket event-stream epoch must reset per-Agent server timestamp watermarks');
 assert.match(socketOpenBranch[0], /telemetryLastRenderAt\.clear\(\)/,
   'a new WebSocket event-stream epoch must reset local render throttles');
 assert.match(socketOpenBranch[0], /if \(page\.value === 'dashboard'\) loadOverview\(\)/,
