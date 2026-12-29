@@ -282,127 +282,20 @@ func persistControllerConfigAfterReload(config []byte, reload func() error, pers
 	return persist(config)
 }
 
-type mihomoRuntimeRule struct {
-	Type    string `json:"type"`
-	Payload string `json:"payload"`
-	Proxy   string `json:"proxy"`
-	Extra   struct {
-		Disabled bool `json:"disabled"`
-	} `json:"extra"`
-}
 
-func expectedMihomoRules(config []byte) ([]mihomoRuntimeRule, error) {
-	var parsed map[string]interface{}
-	if err := yaml.Unmarshal(config, &parsed); err != nil {
-		return nil, fmt.Errorf("解析待验证 Mihomo 配置失败: %w", err)
-	}
-	raw, ok := parsed["rules"].([]interface{})
-	if !ok || len(raw) == 0 {
-		return nil, fmt.Errorf("待验证 Mihomo 配置缺少非空 rules")
-	}
-	rules := make([]mihomoRuntimeRule, 0, len(raw))
-	for i, item := range raw {
-		line, ok := item.(string)
-		if !ok {
-			return nil, fmt.Errorf("待验证规则第 %d 项不是字符串", i)
-		}
-		parts := strings.Split(line, ",")
-		if len(parts) < 2 {
-			return nil, fmt.Errorf("待验证规则第 %d 项格式无效", i)
-		}
-		// Mihomo accepts no-resolve as a trailing IP-CIDR option after
-		// the policy target. It is not the target proxy itself.
-		end := len(parts)
-		if end > 2 && strings.EqualFold(strings.TrimSpace(parts[end-1]), "no-resolve") {
-			end--
-		}
-		if end < 2 {
-			return nil, fmt.Errorf("待验证规则第 %d 项缺少目标策略", i)
-		}
-		rule := mihomoRuntimeRule{
-			Type:    strings.TrimSpace(parts[0]),
-			Proxy:   strings.TrimSpace(parts[end-1]),
-			Payload: strings.TrimSpace(strings.Join(parts[1:end-1], ",")),
-		}
-		if rule.Type == "" || rule.Proxy == "" {
-			return nil, fmt.Errorf("待验证规则第 %d 项缺少类型或目标策略", i)
-		}
-		rules = append(rules, rule)
-	}
-	return rules, nil
-}
 
 // normalizeMihomoRuleType makes YAML and Mihomo API rule names comparable.
-func normalizeMihomoRuleType(value string) string {
-	value = strings.TrimSpace(value)
-	value = strings.NewReplacer("-", "", "_", "", " ", "").Replace(value)
-	return strings.ToLower(value)
-}
 
 // mihomoRulePayloadEqual applies case-insensitive comparison only where the
 // rule grammar defines the payload as case-insensitive. GEOIP country codes are
 // case-insensitive (for example CN and cn); domain matching, regexes, file
 // paths, and other rule payloads retain their existing exact comparison.
-func mihomoRulePayloadEqual(ruleType, expected, actual string) bool {
-	expected = strings.TrimSpace(expected)
-	actual = strings.TrimSpace(actual)
-	if normalizeMihomoRuleType(ruleType) == "geoip" {
-		return strings.EqualFold(expected, actual)
-	}
-	return expected == actual
-}
 
-func compareMihomoRuntimeRules(expected, actual []mihomoRuntimeRule) error {
-	if len(expected) != len(actual) {
-		return fmt.Errorf("Mihomo 生效规则数量不匹配: 期望 %d，实际 %d", len(expected), len(actual))
-	}
-	for i := range expected {
-		want, got := expected[i], actual[i]
-		// Mihomo keeps disabled rules in GET /rules. Their presence alone does
-		// not mean they participate in routing, so a disabled managed rule must
-		// fail the runtime-policy verification.
-		if got.Extra.Disabled {
-			return fmt.Errorf("Mihomo 第 %d 条规则已在运行时禁用: %s,%s,%s", i, got.Type, got.Payload, got.Proxy)
-		}
-		if normalizeMihomoRuleType(want.Type) != normalizeMihomoRuleType(got.Type) ||
-			!mihomoRulePayloadEqual(want.Type, want.Payload, got.Payload) ||
-			strings.TrimSpace(want.Proxy) != strings.TrimSpace(got.Proxy) {
-			return fmt.Errorf("Mihomo 第 %d 条生效规则不匹配: 期望 %s,%s,%s；实际 %s,%s,%s",
-				i, want.Type, want.Payload, want.Proxy, got.Type, got.Payload, got.Proxy)
-		}
-	}
-	return nil
-}
 
-func expectedMihomoRuleProviderNames(config []byte) ([]string, error) {
-	var parsed map[string]interface{}
-	if err := yaml.Unmarshal(config, &parsed); err != nil {
-		return nil, fmt.Errorf("解析待验证 Mihomo 配置失败: %w", err)
-	}
-	raw, exists := parsed["rule-providers"]
-	if !exists {
-		return nil, nil
-	}
-	providers, ok := raw.(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("待验证 Mihomo 配置中的 rule-providers 必须是映射")
-	}
-	names := make([]string, 0, len(providers))
-	for name, value := range providers {
-		if strings.TrimSpace(name) == "" {
-			return nil, fmt.Errorf("待验证 Mihomo 配置包含空规则集名称")
-		}
-		if _, ok := value.(map[string]interface{}); !ok {
-			return nil, fmt.Errorf("待验证 Mihomo 规则集 %q 配置必须是映射", name)
-		}
-		names = append(names, name)
-	}
-	return names, nil
-}
 
 // expectedMihomoRuleProviderReferences returns the provider names used by
 // RULE-SET entries in the candidate routing rules.
-func expectedMihomoRuleProviderReferences(config []byte) (map[string]struct{}, error) {
+, error) {
 	var parsed map[string]interface{}
 	if err := yaml.Unmarshal(config, &parsed); err != nil {
 		return nil, fmt.Errorf("解析待验证 Mihomo 配置失败: %w", err)
@@ -438,365 +331,21 @@ func expectedMihomoRuleProviderReferences(config []byte) (map[string]struct{}, e
 // present and initialized in Mihomo's live provider registry. Mihomo exposes
 // ruleCount in provider metadata; a referenced provider with no loaded rules
 // cannot satisfy the managed routing policy. This does not infer freshness.
-func verifyMihomoRuntimeRuleProviders(client *http.Client, controllerURL, secret string, config []byte) error {
-	expected, err := expectedMihomoRuleProviderNames(config)
-	if err != nil {
-		return err
-	}
-	if len(expected) == 0 {
-		return nil
-	}
-	references, err := expectedMihomoRuleProviderReferences(config)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequest(http.MethodGet, strings.TrimRight(controllerURL, "/")+"/providers/rules", nil)
-	if err != nil {
-		return fmt.Errorf("创建 Mihomo 规则集读取请求失败: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+secret)
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("读取 Mihomo 当前规则集失败: %w", err)
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		return fmt.Errorf("读取 Mihomo 规则集响应失败: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("读取 Mihomo 规则集返回 HTTP %d", resp.StatusCode)
-	}
-	var payload struct {
-		Providers map[string]json.RawMessage `json:"providers"`
-	}
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return fmt.Errorf("解析 Mihomo 规则集响应失败: %w", err)
-	}
-	if payload.Providers == nil {
-		return fmt.Errorf("Mihomo 规则集响应缺少 providers 映射")
-	}
-	for _, name := range expected {
-		rawProvider, ok := payload.Providers[name]
-		if !ok {
-			return fmt.Errorf("Mihomo 运行时缺少配置中的规则集 %q", name)
-		}
-		var provider struct {
-			Name      string `json:"name"`
-			Type      string `json:"type"`
-			RuleCount *int   `json:"ruleCount"`
-		}
-		if err := json.Unmarshal(rawProvider, &provider); err != nil {
-			return fmt.Errorf("Mihomo 运行时规则集 %q 元数据必须是 JSON 对象: %w", name, err)
-		}
-		if provider.Name != name || provider.Type != "Rule" || provider.RuleCount == nil || *provider.RuleCount < 0 {
-			return fmt.Errorf("Mihomo 运行时规则集 %q 元数据缺少匹配的 name、Rule 类型或有效 ruleCount", name)
-		}
-		if _, referenced := references[name]; referenced && *provider.RuleCount == 0 {
-			return fmt.Errorf("Mihomo 运行时规则集 %q 已登记但没有已加载规则，拒绝确认配置生效", name)
-		}
-	}
-	return nil
-}
 
-func verifyMihomoRuntimeRules(client *http.Client, controllerURL, secret string, config []byte) error {
-	expected, err := expectedMihomoRules(config)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequest(http.MethodGet, strings.TrimRight(controllerURL, "/")+"/rules", nil)
-	if err != nil {
-		return fmt.Errorf("创建 Mihomo 规则读取请求失败: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+secret)
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("读取 Mihomo 当前生效规则失败: %w", err)
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		return fmt.Errorf("读取 Mihomo 规则响应失败: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("读取 Mihomo 生效规则返回 HTTP %d", resp.StatusCode)
-	}
-	var payload struct {
-		Rules []mihomoRuntimeRule `json:"rules"`
-	}
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return fmt.Errorf("解析 Mihomo 生效规则响应失败: %w", err)
-	}
-	if payload.Rules == nil {
-		return fmt.Errorf("Mihomo 生效规则响应缺少 rules 数组")
-	}
-	if err := compareMihomoRuntimeRules(expected, payload.Rules); err != nil {
-		return err
-	}
-	return verifyMihomoRuntimeRuleProviders(client, controllerURL, secret, config)
-}
 
 // mihomoSecretCandidates returns unique secrets in previous-then-current order.
 // During a config transition, the running core may still accept the old secret,
 // or it may already have applied the new one despite a lost/ambiguous response.
-func mihomoSecretCandidates(configPath string) ([]string, error) {
-	seen := make(map[string]struct{}, 2)
-	secrets := make([]string, 0, 2)
-	for _, path := range []string{configPath + ".previous", configPath} {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		var candidate map[string]interface{}
-		if err := yaml.Unmarshal(data, &candidate); err != nil {
-			continue
-		}
-		value, ok := candidate["secret"].(string)
-		secret := strings.TrimSpace(value)
-		if !ok || secret == "" {
-			continue
-		}
-		if _, exists := seen[secret]; exists {
-			continue
-		}
-		seen[secret] = struct{}{}
-		secrets = append(secrets, secret)
-	}
-	if len(secrets) == 0 {
-		return nil, fmt.Errorf("当前 Mihomo 配置和备份均没有有效 secret")
-	}
-	return secrets, nil
-}
 
-func reloadMihomo() error {
-	configPath := mihomoConfigPath()
-	configData, err := os.ReadFile(configPath)
-	if err != nil {
-		return fmt.Errorf("读取待重载 Mihomo 配置失败: %w", err)
-	}
-	secrets, err := mihomoSecretCandidates(configPath)
-	if err != nil {
-		return fmt.Errorf("无法确定 Mihomo API 鉴权密钥: %w", err)
-	}
-
-	client := &http.Client{Timeout: 10 * time.Second}
-	var lastUnauthorized string
-	for _, secret := range secrets {
-		reloadBody := strings.NewReader(
-			fmt.Sprintf(`{"path": %q}`, configPath),
-		)
-		reloadReq, err := http.NewRequest(
-			http.MethodPut,
-			"http://127.0.0.1:8088/configs?force=true",
-			reloadBody,
-		)
-		if err != nil {
-			return fmt.Errorf("创建 Mihomo 重载请求失败: %w", err)
-		}
-		reloadReq.Header.Set("Content-Type", "application/json")
-		reloadReq.Header.Set("Authorization", "Bearer "+secret)
-
-		reloadResp, err := client.Do(reloadReq)
-		if err != nil {
-			return fmt.Errorf("请求 Mihomo 重载失败: %w", err)
-		}
-		responseBody, _ := io.ReadAll(io.LimitReader(reloadResp.Body, 4096))
-		statusCode := reloadResp.StatusCode
-		_ = reloadResp.Body.Close()
-
-		if statusCode == http.StatusOK || statusCode == http.StatusNoContent {
-			if err := verifyMihomoRuntimeRules(client, "http://127.0.0.1:8088", secret, configData); err != nil {
-				return fmt.Errorf("Mihomo 已接受重载请求，但运行规则回读校验失败: %w", err)
-			}
-			return nil
-		}
-		if statusCode == http.StatusUnauthorized {
-			lastUnauthorized = strings.TrimSpace(string(responseBody))
-			continue
-		}
-		return fmt.Errorf(
-			"Mihomo 重载返回 HTTP %d: %s",
-			statusCode,
-			strings.TrimSpace(string(responseBody)),
-		)
-	}
-	if lastUnauthorized == "" {
-		lastUnauthorized = http.StatusText(http.StatusUnauthorized)
-	}
-	return fmt.Errorf("Mihomo 重载鉴权失败：已尝试旧配置和当前配置的有效密钥，最后返回 HTTP 401: %s", lastUnauthorized)
-}
 
 var mihomoSpeedMu sync.Mutex
 var mihomoSpeedLastTime time.Time
 var mihomoSpeedLastUpload uint64
 var mihomoSpeedLastDownload uint64
 
-func trafficCounter(value any) (uint64, bool) {
-	n, ok := value.(float64)
-	if !ok || n < 0 || n > 1.8e19 {
-		return 0, false
-	}
-	return uint64(n), true
-}
 
-func calculateMihomoSpeeds(upload, download uint64, now time.Time) (uint64, uint64) {
-	mihomoSpeedMu.Lock()
-	defer mihomoSpeedMu.Unlock()
-	var upSpeed, downSpeed uint64
-	if !mihomoSpeedLastTime.IsZero() {
-		seconds := now.Sub(mihomoSpeedLastTime).Seconds()
-		if seconds > 0 {
-			if upload >= mihomoSpeedLastUpload {
-				upSpeed = uint64(float64(upload-mihomoSpeedLastUpload) / seconds)
-			}
-			if download >= mihomoSpeedLastDownload {
-				downSpeed = uint64(float64(download-mihomoSpeedLastDownload) / seconds)
-			}
-		}
-	}
-	mihomoSpeedLastTime = now
-	mihomoSpeedLastUpload = upload
-	mihomoSpeedLastDownload = download
-	return upSpeed, downSpeed
-}
 
-func agentRuntimeCapabilities() (string, bool) {
-	if isRouterOSRuntime() {
-		return "routeros_container", false
-	}
-	return "linux_container", true
-}
 
-func collectMihomoStatus() map[string]any {
-	runtimePlatform, tunSupported := agentRuntimeCapabilities()
-	status := map[string]any{
-		"arch": runtime.GOARCH, "os": runtime.GOOS,
-		"runtime_platform": runtimePlatform,
-		"tun_supported": tunSupported,
-		"hostname": "", "mihomo_version": "", "mihomo_healthy": false,
-		"mihomo_process_running": false, "mihomo_api_healthy": false,
-		"upload_total": int64(0), "download_total": int64(0),
-		"upload_speed": float64(0), "download_speed": float64(0),
-		"connections": 0, "config_sha256": "", "runtime_config_sha256": "", "last_error": "",
-		"mihomo_runtime_rules_verified": false,
-		"agent_lifecycle_state_known": false,
-		"agent_lifecycle_mode": "unknown",
-		"agent_lifecycle_generation": uint64(0),
-		"agent_lifecycle_applied_generation": uint64(0),
-		"agent_lifecycle_acknowledged_generation": uint64(0),
-		"agent_lifecycle_activated_generation": uint64(0),
-		"agent_failed_apply_generation": uint64(0),
-		"agent_failed_apply_receipt_pending": false,
-		"agent_revocation_fence_known": false,
-		"agent_revocation_fence_active": false,
-		"agent_revocation_active_epoch": uint64(0),
-		"agent_revocation_clear_watermark_epoch": uint64(0),
-	}
-	if lifecycle, lifecycleErr := readAgentRuntimeLifecycleState(); lifecycleErr == nil {
-		status["agent_lifecycle_state_known"] = true
-		status["agent_lifecycle_mode"] = string(lifecycle.Mode)
-		status["agent_lifecycle_generation"] = lifecycle.Generation
-		status["agent_lifecycle_applied_generation"] = lifecycle.AppliedGeneration
-		status["agent_lifecycle_acknowledged_generation"] = lifecycle.AcknowledgedGeneration
-		status["agent_lifecycle_activated_generation"] = lifecycle.ActivatedGeneration
-		status["agent_failed_apply_generation"] = lifecycle.FailedApplyGeneration
-		status["agent_failed_apply_receipt_pending"] = lifecycle.FailedApplyReceiptPending
-	}
-	if fence, fenceErr := readAuthorizationRevocationFenceV2State(); fenceErr == nil {
-		status["agent_revocation_fence_known"] = true
-		status["agent_revocation_fence_active"] = fence.ActiveFence != nil
-		status["agent_revocation_clear_watermark_epoch"] = fence.ClearWatermark.RevokeEpoch
-		if fence.ActiveFence != nil {
-			status["agent_revocation_active_epoch"] = fence.ActiveFence.RevokeEpoch
-		}
-	}
-	status["mihomo_process_running"] = exec.Command("pidof", "mihomo").Run() == nil
-	// Preserve the last known telemetry even when the config file or Mihomo
-	// version endpoint is temporarily unavailable.
-	applyMihomoTelemetrySnapshot(status, agentMihomoTelemetry.snapshot(), time.Now())
-	if hostname, err := agentHostname(); err == nil {
-		status["hostname"] = hostname
-	}
-	configPath := mihomoConfigPath()
-	data, err := os.ReadFile(configPath)
-	if err != nil {
-		status["last_error"] = "读取配置失败: " + err.Error()
-		return status
-	}
-	hashData, hashErr := configHashSource()
-	if hashErr != nil {
-		hashData = data
-	}
-	status["config_sha256"] = controllerConfigHash(hashData)
-	status["runtime_config_sha256"] = controllerConfigHash(data)
-	var cfg map[string]interface{}
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		status["last_error"] = "解析配置失败: " + err.Error()
-		return status
-	}
-	secret, err := mihomoAPISecretFromConfig(cfg)
-	if err != nil {
-		status["last_error"] = err.Error()
-		return status
-	}
-	client := &http.Client{Timeout: 3 * time.Second}
-	get := func(path string) (map[string]any, error) {
-		req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:8088"+path, nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Authorization", "Bearer "+secret)
-		resp, err := client.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
-		}
-		var result map[string]any
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil {
-			return nil, err
-		}
-		return result, nil
-	}
-	version, err := get("/version")
-	if err != nil {
-		status["last_error"] = "读取 Mihomo 版本失败: " + err.Error()
-		return status
-	}
-	versionText, ok := version["version"].(string)
-	if !ok || strings.TrimSpace(versionText) == "" {
-		status["last_error"] = "读取 Mihomo 版本失败: /version 响应缺少有效 version 字段"
-		return status
-	}
-	status["mihomo_version"] = versionText
-	status["mihomo_healthy"] = true // Backward-compatible alias for API health.
-	status["mihomo_api_healthy"] = true
-	// /version proves API reachability only. Independently compare the live
-	// Mihomo rule table with the current runtime YAML before reporting this
-	// narrower runtime-policy verification signal.
-	if err := verifyMihomoRuntimeRules(client, "http://127.0.0.1:8088", secret, data); err != nil {
-		status["last_error"] = "Mihomo 运行规则回读校验失败: " + err.Error()
-		return status
-	}
-	// The rules API read is asynchronous. Re-read the on-disk file afterwards
-	// and refuse to attest a snapshot that changed during the verification window.
-	latestConfig, readErr := os.ReadFile(configPath)
-	if readErr != nil {
-		status["last_error"] = "规则回读后重新读取配置失败: " + readErr.Error()
-		return status
-	}
-	if string(latestConfig) != string(data) {
-		status["last_error"] = "规则回读期间 Mihomo 配置文件发生变化，拒绝确认运行规则"
-		return status
-	}
-	status["runtime_config_sha256"] = controllerConfigHash(latestConfig)
-	status["mihomo_runtime_rules_verified"] = true
-	// The dedicated telemetry poller is the sole owner of /connections;
-	// the heartbeat reuses its cached sample instead of issuing a duplicate request.
-	return status
-}
 
 // reportHeartbeat sends runtime telemetry exclusively over WebSocket.
 // HTTP is intentionally not used as a fallback: a failed session is retried by the
@@ -1011,165 +560,23 @@ var runMihomoBinaryCommandContext = func(ctx context.Context, binary string, arg
 	return exec.CommandContext(ctx, binary, args...).CombinedOutput()
 }
 
-func runMihomoBinaryCommandWithTimeout(ctx context.Context, binary string, timeout time.Duration, args ...string) ([]byte, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	commandCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	output, err := runMihomoBinaryCommandContext(commandCtx, binary, args...)
-	if commandCtx.Err() != nil {
-		return output, commandCtx.Err()
-	}
-	return output, err
-}
 
-func validateMihomoConfigWithContext(ctx context.Context, binary, configPath string) ([]byte, error) {
-	return runMihomoBinaryCommandWithTimeout(ctx, binary, mihomoConfigValidationTimeout, "-t", "-d", mihomoHome(), "-f", configPath)
-}
 
-func safeMihomoValidationError(err error) error {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("Mihomo 配置校验超时: %w", context.DeadlineExceeded)
-	}
-	if errors.Is(err, context.Canceled) {
-		return fmt.Errorf("Mihomo 配置校验已取消: %w", context.Canceled)
-	}
-	return fmt.Errorf("Mihomo 配置校验失败")
-}
 
-func validateMihomoConfigOnDisk() error {
-	output, err := validateMihomoConfigWithContext(context.Background(), mihomoBinaryPath(), mihomoConfigPath())
-	if err != nil {
-		return fmt.Errorf("Mihomo 离线校验失败: %s: %w", safeMihomoValidationDiagnostic(output), safeMihomoValidationError(err))
-	}
-	return nil
-}
 
 // stopMihomoDataPlane stops only Mihomo; the Agent control channel stays alive.
-func stopMihomoDataPlane() error {
-	mihomoServiceControlMu.Lock()
-	defer mihomoServiceControlMu.Unlock()
-	return stopMihomoDataPlaneLocked()
-}
 
-func stopMihomoDataPlaneLocked() error {
-	output, err := exec.Command("s6-svc", "-d", "/run/service/mihomo").CombinedOutput()
-	if err != nil { return fmt.Errorf("请求停止 Mihomo 服务失败: %v: %s", err, strings.TrimSpace(string(output))) }
-	output, err = exec.Command("s6-svwait", "-D", "-t", "30000", "/run/service/mihomo").CombinedOutput()
-	if err != nil { return fmt.Errorf("等待 Mihomo 服务完全停止失败: %v: %s", err, strings.TrimSpace(string(output))) }
-	return nil
-}
 
 // startMihomoDataPlane is called only after durable Master ACK authorizes activation.
-func startMihomoDataPlane(expectedDigest string) error {
-	mihomoServiceControlMu.Lock()
-	defer mihomoServiceControlMu.Unlock()
-	controllerData, err := os.ReadFile(controllerConfigPath())
-	if err != nil { return fmt.Errorf("读取已提交的主控配置摘要失败: %w", err) }
-	if controllerConfigHash(controllerData) != expectedDigest { return fmt.Errorf("待激活主控配置摘要与 Master ACK 不一致，拒绝启动 Mihomo") }
-	output, err := exec.Command("s6-svc", "-u", "/run/service/mihomo").CombinedOutput()
-	if err != nil { return fmt.Errorf("请求启动 Mihomo 服务失败: %v: %s", err, strings.TrimSpace(string(output))) }
-	output, err = exec.Command("s6-svwait", "-u", "-t", "30000", "/run/service/mihomo").CombinedOutput()
-	if err != nil { return fmt.Errorf("等待 Mihomo 服务启动失败: %v: %s", err, strings.TrimSpace(string(output))) }
-	return waitForMihomoRuntimeReady(45 * time.Second)
-}
 
 // monitorAgentDataPlaneLifecycle keeps the policy decision in the Agent process.
 // s6 remains the only process supervisor: an invalid lifecycle/Fence state asks
 // s6 to stop Mihomo, without managing or signaling a child process directly.
-func monitorAgentDataPlaneLifecycle() {
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
-	lastFailure := ""
-	for range ticker.C {
-		mihomoServiceControlMu.Lock()
-		if err := exec.Command("s6-svok", "/run/service/mihomo").Run(); err != nil {
-			mihomoServiceControlMu.Unlock()
-			continue // s6 has not created this service's supervise endpoint yet.
-		}
-		if guardErr := validateAgentDataPlaneLive(); guardErr != nil {
-			stopErr := stopMihomoDataPlaneLocked()
-			message := guardErr.Error()
-			if stopErr != nil {
-				message += "; s6 stop failed: " + stopErr.Error()
-			}
-			if message != lastFailure {
-				fmt.Printf("Agent lifecycle watchdog blocked Mihomo: %s\n", safeMihomoValidationDiagnostic([]byte(message)))
-				lastFailure = message
-			}
-		} else {
-			lastFailure = ""
-		}
-		mihomoServiceControlMu.Unlock()
-	}
-}
 
 // waitForMihomoRuntimeReady checks the live rules API against the exact candidate.
-func waitForMihomoRuntimeReady(timeout time.Duration) error {
-	configData, err := os.ReadFile(mihomoConfigPath())
-	if err != nil { return fmt.Errorf("读取候选 Mihomo 配置进行激活检查失败: %w", err) }
-	secrets, err := mihomoSecretCandidates(mihomoConfigPath())
-	if err != nil { return err }
-	client := &http.Client{Timeout: 3 * time.Second}
-	deadline := time.Now().Add(timeout)
-	var lastErr error
-	for {
-		for _, secret := range secrets {
-			if err := verifyMihomoRuntimeRules(client, "http://127.0.0.1:8088", secret, configData); err == nil { return nil } else { lastErr = err }
-		}
-		if !time.Now().Before(deadline) { break }
-		time.Sleep(500 * time.Millisecond)
-	}
-	if lastErr == nil { lastErr = fmt.Errorf("Mihomo rules API did not become ready") }
-	return fmt.Errorf("Mihomo activation readiness failed within %s: %w", timeout, lastErr)
-}
 
-func mihomoVersionMatches(actual, expected string) bool {
-	actual = strings.TrimPrefix(strings.TrimSpace(actual), "v")
-	expected = strings.TrimPrefix(strings.TrimSpace(expected), "v")
-	return actual != "" && expected != "" && actual == expected
-}
 
 // waitForMihomoVersion waits until the API responds with the expected running version.
-func waitForMihomoVersion(secret, expected string, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
-	client := &http.Client{Timeout: 3 * time.Second}
-	var lastErr error
-	for {
-		req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:8088/version", nil)
-		if err == nil {
-			req.Header.Set("Authorization", "Bearer "+secret)
-			resp, requestErr := client.Do(req)
-			if requestErr != nil {
-				lastErr = requestErr
-			} else {
-				var payload map[string]any
-				decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 16<<10)).Decode(&payload)
-				resp.Body.Close()
-				version, _ := payload["version"].(string)
-				if resp.StatusCode >= 200 && resp.StatusCode < 300 && decodeErr == nil && mihomoVersionMatches(version, expected) {
-					return nil
-				}
-				if decodeErr != nil {
-					lastErr = decodeErr
-				} else {
-					lastErr = fmt.Errorf("Mihomo API 返回 HTTP %d，版本为 %q，期望 %q", resp.StatusCode, version, expected)
-				}
-			}
-		} else {
-			lastErr = err
-		}
-		if time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(time.Second)
-	}
-	if lastErr == nil {
-		return fmt.Errorf("Mihomo 在 %s 内未通过版本健康检查", timeout)
-	}
-	return fmt.Errorf("Mihomo 在 %s 内未通过版本健康检查: %w", timeout, lastErr)
-}
 
 // syncDirectoryForFile makes directory-entry changes durable after rename/remove.
 
