@@ -1067,3 +1067,11 @@ prune dangling proxy/group/rule references
 - Installer Validation的静态合同检查原先直接从 `agent_websocket.go` 读取Agent消息分派；该消息分派现已完整迁入 `agent_websocket_session.go`。
 - 将测试读取路径同步到新的会话模块，继续验证mihomo update-info/update协议分派仍存在，并继续断言旧控制器本地Mihomo接口不存在。
 - 该修复只更新测试取证文件路径，不改变运行时代码。
+
+
+### 6.49 Installer合同测试定位到Browser WS控制消息模块
+
+- 基线 HEAD：`a1f8112a2858a64295ac7bff9b6a50245aadd75e`。
+- 复核发现Installer Validation检查的 `agent.mihomo.update-info` 与 `agent.mihomo.update` 是Browser WS控制面消息，随Browser WS拆分后位于 `browser_websocket_session.go`，而非Agent WS会话文件。
+- 将静态合同测试的读取路径从 `agent_websocket_session.go` 修正为 `browser_websocket_session.go`；继续验证旧控制器本地Mihomo管理消息已移除、Agent Mihomo更新管理消息仍存在。
+- 仅更新测试取证路径，不改变运行时代码。
