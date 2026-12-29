@@ -1322,7 +1322,7 @@
 
 | 当前行段 | 当前职责/函数簇 | 建议目标文件 | 风险 |
 |---|---|---|---|
-| 20–87 | Store 类型、模型别名、OpenStore、身份校验、迁移、初始化 | `store.go`（门面/构造）+ `store_lifecycle.go`（仅在确认无冲突后收敛） | 中 |
+| 20–87 | Store 类型、模型别名、OpenStore、身份校验、迁移、初始化 | 保留在 `store.go` 作为 Store 门面/构造入口；不移入现有 `store_lifecycle.go`（该文件属于 App restore gate/WebSocket 生命周期） | 低 |
 | 89–279、2107–2155 | 设置读写、Agent settings、Dashboard 快照、节点 YAML 批量读取、代理统计 | `store_settings.go`、`store_dashboard.go` | 低至中 |
 | 281–455、470–498、607–732 | Agent 命令入队、Host Isolation desired-state/retry/audit、命令 ACK | `store_agent_commands.go`、`store_agent_host_isolation.go` | 高 |
 | 499–554 | 恢复后安全状态失效 | `store_restore_security.go` 或 `store_agents.go` 中单独标注的恢复事务 | 高 |
