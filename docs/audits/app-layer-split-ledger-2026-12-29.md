@@ -720,3 +720,13 @@ prune dangling proxy/group/rule references
 - 保持Dashboard snapshot读取、注册Agent过滤、remote telemetry构建、所有JSON字段/别名、计数来源和时间戳语义不变；计数仍委托既有 `internal/monitoring`。
 - 未触碰Store查询、Agent状态计算规则、前端响应合同或WebSocket事件。
 - 本批为同package职责迁移；gofmt、Go测试、Race、Vet尚未在本环境执行，必须以精确HEAD CI结果验证。
+
+
+### 6.11 Store NodeConfig repository 拆分（统一批次）
+
+- 基线 HEAD：`3844e151014852e6a1e4a4be71383d376c7320de`。
+- 新增 `server/internal/app/store_node_config.go`，迁移 `NodeConfig` 类型及节点配置查询、单节点保存、审批保存、乐观并发写入、批量原子写入、空配置初始化与 Context-aware 查询方法。
+- 具体方法：`ListNodeConfigYAML`、`ListNodeConfigYAMLContext`、`GetNodeConfig`、`GetNodeConfigContext`、`SaveNodeConfig`、`SaveApprovedNodeConfig`、`SaveApprovedNodeConfigContext`、`SaveNodeConfigIfUnchanged`、`SaveNodeConfigIfUnchangedContext`、`SaveNodeConfigs`、`SaveNodeConfigsIfUnchanged`、`SaveNodeConfigIfEmpty`。
+- 保持同package与原SQL/参数/返回值；不改变审批保存时 Apply 失效、模板来源记录、策略复核标记清理、乐观并发比较、批量事务全成全败、排序写入及请求Context取消语义。
+- 仅移动类型与存储适配方法；Agent Apply快照持久化包装、注册身份和策略复核状态仍在原位置，避免把不同事务生命周期混为一组。
+- 本批尚未执行gofmt、编译、单元测试、Race或Vet；需在精确HEAD CI中验证。
