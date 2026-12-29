@@ -2438,3 +2438,13 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 本轮没有发现需要改变现有 WebSocket 连接拓扑的代码缺陷，因此不新增第二条连接、不改变协议字段、不修改会话认证或锁顺序。此前“当前实现与独立命令/撤权 WebSocket 架构约束冲突”的阶段性判断撤销，以本节对实际代码和测试的核对为准。
 - CI 状态纠正：主分支提交 `249ac6d18d8b40ca421efabda3715280de44cfb9` 的 Main Branch Validation run `52630204440` 已 completed/success，Agent、Admin、Master PostgreSQL 17/Race/Vet/Build 三个 Job 全部通过。该结论只适用于该 SHA；后续提交必须按各自 SHA 单独验收。
 - 本轮仅追加架构审计结论与更正记录；未发布镜像、未创建 Release、未部署或重启 Agent、未操作真实设备。
+
+
+### 15.20 main → dev 同步后的 A+ 实现与验证状态（2026-12-30）
+
+- PR [#702](https://github.com/Tony855/S5M-Master/pull/702) 已合并至 dev，merge commit：`46547e95bc048111c0d213ae347042e407f5f0ba`。本次合并纳入 main 上已验证的 Agent 主 WebSocket 单 Reader/mux、config.available 异步提示分流、Master 持久化 Pending Apply snapshot 通知重试，以及相关回归测试；同时保留 dev 的批次 107–109 台帐历史。
+- PR 最终 head `3f5ca9c3f14b85dc4a8c1e7f97eba50a9828f962` 的 8 组适用 workflow 均已完成并成功：Server CI、Main Branch Validation、Installer Validation、Admin Browser Acceptance、Multi-arch no-push validation、Agent image validation、Mihomo DNS integration、Documentation validation。逐项 Actions 链接及 job 范围见 implementation-plan-ledger-2026-12-28.md 批次 110.2。
+- 本次 CI 的 Agent image workflow 中镜像发布、promote、offline archive 与 GitHub Release 步骤均 skipped；没有发布产物。
+- 该同步只记录已合并代码与对应 SHA 的验证，不将其扩大解释为全部 A+ 后续事项结束。后续工作仍须依据本文件前述验收边界执行，尤其保留 Pending Apply snapshot 数据库权威、session fencing、重连对账及状态投影的独立验证要求。
+- 下一步：将 dev 的台帐提交通过 merge commit PR 同步回 main；等待该 PR 最新 merge ref 的适用 CI 成功后再合并，并用 main...dev 双向 compare 确认 ahead/behind 均为 0。
+- 未部署、未重启、未操作真实 Agent。
