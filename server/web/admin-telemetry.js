@@ -33,6 +33,8 @@
         downloadSpeed: stale ? 0 : Math.max(0, Number(status.download_speed) || 0),
         uploadTotal: Math.max(0, Number(status.upload_total) || 0),
         downloadTotal: Math.max(0, Number(status.download_total) || 0),
+        trafficError: String(status.traffic_error || ''),
+        connectionsError: String(status.connections_error || ''),
         telemetryError: [status.traffic_error, status.connections_error].filter(Boolean).join('；'),
         telemetryStale: stale,
         telemetrySampledAt: Number(status.telemetry_sampled_at_ms) > 0 ? Number(status.telemetry_sampled_at_ms) : 0,
