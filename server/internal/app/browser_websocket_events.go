@@ -1,6 +1,9 @@
 package app
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+)
 
 func enqueueBrowserEvent(client *browserEventClient, event map[string]any) (accepted, overflow bool) {
 	if client == nil || client.eventQueue == nil {

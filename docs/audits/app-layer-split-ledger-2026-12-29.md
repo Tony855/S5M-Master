@@ -1000,3 +1000,12 @@ prune dangling proxy/group/rule references
 - 修复 `store_dashboard.go` 中 `DashboardOverviewSnapshot` 类型声明误置于import块之前的问题，将类型声明移至import块之后、查询实现之前。
 - 该问题由 `S5M-Server CI` 的Go编译步骤实际捕获；此次只调整Go文件声明顺序，不改类型字段或查询逻辑。
 - 修复后等待最新HEAD CI复验；不把原失败运行标记为通过。
+
+
+### 6.41 WebSocket拆分缺失共享资源声明与import修复
+
+- 基线 HEAD：`90ef1de99928f6157d25dbdf4572f01bd17cb25b`。
+- 补回Browser WS拆分时遗漏的连接并发上限、读写RPC全局槽位、连接槽位及Origin校验upgrader声明，统一归入 `browser_websocket_types.go`。
+- 为Browser事件writer补充context import；为Agent Apply模块补充其候选状态解析所需的agent与strconv imports。
+- 这些缺失由S5M-Server CI真实编译反馈定位；本次仅恢复原模块声明与依赖，不改变并发限额、Origin校验、Apply协议或状态机。
+- 等待新HEAD重新编译验证。

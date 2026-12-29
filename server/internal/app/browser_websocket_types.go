@@ -3,6 +3,9 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -69,4 +72,31 @@ type browserControlMessage struct {
 }
 
 type browserEventClientContextKey struct{}
+
+const browserEventsMaxConnections = 128
+
+const (
+	browserEventsReadRPCSlotLimit = 24
+	browserEventsWriteRPCSlotLimit = 8
+)
+
+var (
+	browserEventsReadRPCSlots = make(chan struct{}, browserEventsReadRPCSlotLimit)
+	browserEventsWriteRPCSlots = make(chan struct{}, browserEventsWriteRPCSlotLimit)
+	browserEventsConnectionSlots = make(chan struct{}, browserEventsMaxConnections)
+)
+
+var browserEventsUpgrader = websocket.Upgrader{
+	ReadBufferSize:  1024,
+	WriteBufferSize: 4096,
+	CheckOrigin: func(r *http.Request) bool {
+		origin := strings.TrimSpace(r.Header.Get("Origin"))
+		if origin == "" {
+			return false
+		}
+		parsed, err := url.Parse(origin)
+		return err == nil && parsed.Host != "" && strings.EqualFold(parsed.Host, r.Host) &&
+			(parsed.Scheme == "https" || parsed.Scheme == "http")
+	},
+}
 

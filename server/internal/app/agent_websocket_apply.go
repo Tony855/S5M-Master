@@ -3,10 +3,13 @@ package app
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"s5m-server/internal/agent"
 )
 
 func (a *App) buildAgentApplyYAML(ctx context.Context, machineCode string) (string, string, error) {
