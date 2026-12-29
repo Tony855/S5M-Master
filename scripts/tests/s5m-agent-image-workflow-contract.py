@@ -64,7 +64,7 @@ assert "workflow_dispatch:" in dev_workflow
 dev_trigger_block = dev_workflow.split("on:", 1)[1].split("\\npermissions:", 1)[0]
 assert not any(line.strip() == "push:" for line in dev_trigger_block.splitlines()), "dev image publication must not run on ordinary pushes"
 assert "refs/heads/main" in dev_workflow and "ref: dev" in dev_workflow
-assert "releases/latest" in dev_workflow
+assert "releases?per_page=100" in dev_workflow and "s5m-agent-" in dev_workflow
 assert "GITHUB_RUN_NUMBER" in dev_workflow and "GITHUB_RUN_ATTEMPT" in dev_workflow
 assert "git rev-parse --short=7 HEAD" in dev_workflow
 assert "-dev." in dev_workflow
