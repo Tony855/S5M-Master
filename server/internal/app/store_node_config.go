@@ -27,7 +27,11 @@ func (s *Store) GetNodeConfig(machineCode string) (*NodeConfig, error) {
 }
 
 func (s *Store) SaveNodeConfig(machineCode, yamlText string) error {
-	tx, err := s.db.Beginx()
+	return s.SaveNodeConfigContext(context.Background(), machineCode, yamlText)
+}
+
+func (s *Store) SaveNodeConfigContext(ctx context.Context, machineCode, yamlText string) error {
+	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -37,7 +41,7 @@ func (s *Store) SaveNodeConfig(machineCode, yamlText string) error {
 	if err := invalidatePendingAgentApplyTx(tx, machineCode); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?) ON CONFLICT(machine_code) DO UPDATE SET yaml_text=excluded.yaml_text, updated_at=excluded.updated_at`, machineCode, yamlText, time.Now().Format(time.RFC3339)); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?) ON CONFLICT(machine_code) DO UPDATE SET yaml_text=excluded.yaml_text, updated_at=excluded.updated_at`, machineCode, yamlText, time.Now().Format(time.RFC3339)); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -123,6 +127,10 @@ func (s *Store) SaveNodeConfigIfUnchangedContext(ctx context.Context, machineCod
 }
 
 func (s *Store) SaveNodeConfigs(configs map[string]string) error {
+	return s.SaveNodeConfigsContext(context.Background(), configs)
+}
+
+func (s *Store) SaveNodeConfigsContext(ctx context.Context, configs map[string]string) error {
 	if len(configs) == 0 {
 		return nil
 	}
@@ -135,20 +143,16 @@ func (s *Store) SaveNodeConfigs(configs map[string]string) error {
 	}
 	sort.Strings(keys)
 
-	tx, err := s.db.Beginx()
+	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 
-	stmt, err := tx.Prepare(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?) ON CONFLICT(machine_code) DO UPDATE SET yaml_text=excluded.yaml_text, updated_at=excluded.updated_at`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
+	const query = `INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?) ON CONFLICT(machine_code) DO UPDATE SET yaml_text=excluded.yaml_text, updated_at=excluded.updated_at`
 	now := time.Now().Format(time.RFC3339)
 	for _, machineCode := range keys {
-		if _, err := stmt.Exec(machineCode, configs[machineCode], now); err != nil {
+		if _, err := tx.ExecContext(ctx, query, machineCode, configs[machineCode], now); err != nil {
 			return fmt.Errorf("保存机器 %s 的配置失败: %w", machineCode, err)
 		}
 	}
@@ -159,6 +163,10 @@ func (s *Store) SaveNodeConfigs(configs map[string]string) error {
 }
 
 func (s *Store) SaveNodeConfigsIfUnchanged(expected, configs map[string]string) error {
+	return s.SaveNodeConfigsIfUnchangedContext(context.Background(), expected, configs)
+}
+
+func (s *Store) SaveNodeConfigsIfUnchangedContext(ctx context.Context, expected, configs map[string]string) error {
 	if len(configs) != len(expected) {
 		return fmt.Errorf("节点配置快照与候选数量不一致")
 	}
@@ -176,17 +184,15 @@ func (s *Store) SaveNodeConfigsIfUnchanged(expected, configs map[string]string) 
 		keys = append(keys, machineCode)
 	}
 	sort.Strings(keys)
-	tx, err := s.db.Beginx()
+	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil { return err }
 	defer tx.Rollback()
-	stmt, err := tx.Prepare(`INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?)
+	const query = `INSERT INTO node_configs(machine_code,yaml_text,updated_at) VALUES(?,?,?)
 		ON CONFLICT(machine_code) DO UPDATE SET yaml_text=excluded.yaml_text,updated_at=excluded.updated_at
-		WHERE node_configs.yaml_text=?`)
-	if err != nil { return err }
-	defer stmt.Close()
+		WHERE node_configs.yaml_text=?`
 	now := time.Now().Format(time.RFC3339)
 	for _, machineCode := range keys {
-		result, err := stmt.Exec(machineCode, configs[machineCode], now, expected[machineCode])
+		result, err := tx.ExecContext(ctx, query, machineCode, configs[machineCode], now, expected[machineCode])
 		if err != nil { return fmt.Errorf("刷新机器 %s 的配置失败: %w", machineCode, err) }
 		affected, err := result.RowsAffected()
 		if err != nil { return err }
@@ -198,7 +204,11 @@ func (s *Store) SaveNodeConfigsIfUnchanged(expected, configs map[string]string) 
 }
 
 func (s *Store) SaveNodeConfigIfEmpty(machineCode, yamlText string) error {
-	_, err := s.db.Exec(`INSERT INTO node_configs(machine_code,yaml_text,updated_at)
+	return s.SaveNodeConfigIfEmptyContext(context.Background(), machineCode, yamlText)
+}
+
+func (s *Store) SaveNodeConfigIfEmptyContext(ctx context.Context, machineCode, yamlText string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO node_configs(machine_code,yaml_text,updated_at)
                 VALUES(?,?,?)
                 ON CONFLICT(machine_code) DO UPDATE SET
                         yaml_text=excluded.yaml_text,
