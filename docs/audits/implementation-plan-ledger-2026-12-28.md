@@ -1307,3 +1307,101 @@
 - 已有独立模块（代理绑定、来源 CIDR、Host Isolation、Agent WS 撤销、Apply V2 Repository）不重复审计/搬迁，只核对交界处调用和事务。
 - 本批为结构审计和台账记录；尚未生成逐函数完整调用图/锁顺序图，也未实施文件移动。不得宣称拆分完成或 CI 通过。
 - PR #691 仍 Draft/Open/未合并；head=`dev`、base=`main` 的目标分支问题仍是流程阻塞，未擅自关闭或重建 PR；不部署、不发布、不操作真实 Agent。
+
+
+## 批次 103 — `store.go` 函数级职责、重复实现与事务边界审计（2026-12-29）
+
+### 审计基线与范围
+
+- 仓库：`Tony855/S5M-Master`；分支：`dev`；代码 HEAD：`26e3c403c2db013fa354a35b017af821e1f7f59c`。
+- 文件：`server/internal/app/store.go`；2,199 行、约 87 KB、约 100 个函数/类型声明；Blob SHA：`e2af37b585f8fda22c0b6c900b3528049bd29563`。
+- 同步核对：`postgres_db.go`、`proxy_agent_bindings.go`、`internal/persistence/postgres/agent_apply.go`、Store 与代理绑定/Apply 并发测试。
+- 本批仅审计和规划；未修改生产代码、SQL、数据库结构、接口或运行行为。
+
+### 1. 函数职责清单与目标文件
+
+| 当前行段 | 当前职责/函数簇 | 建议目标文件 | 风险 |
+|---|---|---|---|
+| 20–87 | Store 类型、模型别名、OpenStore、身份校验、迁移、初始化 | `store.go`（门面/构造）+ `store_lifecycle.go`（仅在确认无冲突后收敛） | 中 |
+| 89–279、2107–2155 | 设置读写、Agent settings、Dashboard 快照、节点 YAML 批量读取、代理统计 | `store_settings.go`、`store_dashboard.go` | 低至中 |
+| 281–455、470–498、607–732 | Agent 命令入队、Host Isolation desired-state/retry/audit、命令 ACK | `store_agent_commands.go`、`store_agent_host_isolation.go` | 高 |
+| 499–554 | 恢复后安全状态失效 | `store_restore_security.go` 或 `store_agents.go` 中单独标注的恢复事务 | 高 |
+| 734–796 | 用户计数、用户创建、初始管理员、用户读取、密码更新 | `store_users.go` | 低 |
+| 798–893 | Instance CRUD、机器代理模式 | `store_instances.go` | 低 |
+| 894–1172 | Proxy CRUD、代理删除与撤权事务 | `store_proxies.go` | 高 |
+| 1173–1318 | 设置删除、Agent credential 删除/身份撤销/绑定清理 | `store_agents.go` 或 `store_agent_revocation.go` | 高 |
+| 1319–1553 | NodeConfig 读写、审批、乐观更新、批量同步 | `store_node_config.go` | 高 |
+| 1554–1815 | Agent identity、Apply Repository 门面、策略复核、Apply 失效 helper | `store_agents.go` + `store_agent_apply.go`（仅薄门面） | 高 |
+| 1816–2100 | 代理绑定规范化、单代理绑定事务 helper、带绑定创建/更新代理 | 不直接新建第二套绑定模块；先与 `proxy_agent_bindings.go` 收敛边界 | 高 |
+| 2107–2199 | Context-aware 查询方法 | 按设置、代理、Agent、NodeConfig 归属移动 | 低 |
+
+说明：以上按同一 `app` package 内移动函数规划；不在本阶段新建 package，不改变 Store 公共方法签名。
+
+### 2. 已确认的重复实现与边界问题
+
+1. **代理绑定存在两套重叠实现（重点 P0/P1）**
+   - `store.go` 的 `replaceProxyAgentBindingsTx`（约 1820–2040 行）服务于 `CreateProxyWithAgentBindingsContext` 与 `UpdateProxyWithOptionalAgentBindingsContext`。
+   - `proxy_agent_bindings.go` 的 `ReplaceProxyAgentBindingsBatchContext`（约 77–295 行）处理一个或多个代理的批量授权替换。
+   - 两者都执行：读取旧授权、按 machine_code 排序锁 credential、锁稳定 Agent identity、重读并锁 binding rows、识别 no-op、写入撤权历史、更新 authorization_revision、失效旧 Apply；但单代理和多代理批量的事件聚合粒度、输入/错误语义与事务入口不同。
+   - **结论：这是重复业务算法，不是简单重复文本。** 不得直接删除任一实现。先建立行为矩阵（单代理新增/删除/不变、批量跨代理新增/删除/混合、未注册 Agent、缺失 credential、并发 Agent 删除、Apply 并发），再决定提取共享的事务内部原语；批量方法仍须一次事务原子提交，撤权 outbox 每 Agent 的 revoked proxy IDs 必须完整。
+2. `GetSetting` 与 `GetSettingContext`、`GetAgentSettings` 与 Context 版、`ListNodeConfigYAML` 与 Context 版、`ListProxies` 与 Context 版、`ListRegisteredAgentMachineCodes` 与 Context 版、`GetNodeConfig` 与 Context 版存在并行 SQL 实现。优先让无 Context 入口委托 Context 实现，避免查询逻辑分叉；保持返回值、排序、空值和错误行为。
+3. Context 覆盖不统一：部分写操作仍只有无 Context 版本（例如设置删除、用户/实例 CRUD、NodeConfig 批量保存、部分代理 CRUD）；另一些有 Context 入口。此项与纯文件移动分开，不能在“无行为变化拆文件”批次里顺便改变调用取消语义。后续单独盘点调用者并补 Context API/测试。
+4. `InvalidateRestoredSecurityState` 是恢复后安全状态清理事务，不应随普通设置 CRUD 机械移动；必须与 restore coordinator、Store pool swap 和 fail-closed gate 的调用链一起核对。
+5. `invalidatePendingAgentApplyTx` 是 NodeConfig 替换事务的共享 helper；调用者必须继续把 Apply 失效与 YAML/审批来源更新放在同一个事务内。不得移入 Apply Repository 并产生第二套 Apply 状态更新。
+6. Apply V2 Store 方法（authorization revision、Prepare snapshot、ACK、Activation、interrupted failure、pending/latest snapshot 查询）均为 `NewAgentApplyRepository(s.db.DB)` 薄委托。实际事务/状态机唯一所有者仍为 `internal/persistence/postgres/agent_apply.go`；保留 Store 门面兼容调用者，不复制 SQL。
+7. `postgres_db.go` 的 `postgresDB`/`postgresTx` 负责 SQL 参数重绑定。移动时必须保留通过该适配器执行 SQL 的路径；不可把 `postgresTx` 改成裸 `sql.Tx` 或绕开参数绑定。
+
+### 3. 必须保持的事务与锁不变量
+
+- Agent command enqueue：Agent credential 与稳定身份的锁定、pending command 唯一性检查和命令写入必须保持在同一事务。
+- Host Isolation desired state/retry：设备身份、generation/digest、desired-state、命令记录和审计写入的原子性保持；不得拆成先保存状态、后单独入队。
+- Command ACK：当前 pending command、command ID、配置/Host Isolation 回执和结果状态保持原子提交；重复 ACK 与旧 ACK 的判定不变。
+- Proxy delete：先按 ID 排序锁定代理行，再发现受影响 Agent，按 machine_code 排序锁 credential 与稳定身份，再锁 binding rows；授权 revision、outbox 与代理删除同一事务提交。
+- Agent binding delete：credential 删除、订阅凭据撤销、稳定 identity 锁、授权快照、revision/epoch/outbox、active binding 撤销、Apply 失效、注册状态清理、运行时设置与模板绑定清理同一事务提交。
+- NodeConfig：Apply 失效与配置 YAML 写入/审批标记/模板来源变更保持同事务；批量更新继续全有或全无；乐观写继续比较调用者读取的旧 YAML，任一冲突回滚整批。
+- Agent policy review：按稳定 machine_code 顺序锁 credential 与 identity；非空复核原因触发 pending Apply 失效，复核标记写入与失效保持同一事务。
+- 代理授权：统一维持代理行 → credential → stable identity → binding row 的既有锁顺序；Agent 删除仍维持 credential → identity → binding 的协调顺序。不得引入反向锁顺序。
+- Apply V2：generation/request fence、serializable 事务、ACK/Activation/failed receipt 与生命周期 watermark 继续只由 PostgreSQL Apply Repository 管理。
+
+### 4. 推荐实施批次（仅同 package 文件移动）
+
+**阶段 A：低风险纯移动**
+- 先拆 `store_users.go`、`store_instances.go`、`store_dashboard.go`。
+- 设置读写移动到 `store_settings.go`；暂不顺手统一 Context API。
+- 逐函数保持签名、SQL 文本、参数、返回和错误包装不变。
+
+**阶段 B：NodeConfig 与 Agent 身份**
+- 整体移动 NodeConfig 函数和 `invalidatePendingAgentApplyTx` 到 `store_node_config.go`。
+- 将 identity、policy review 与 credential lifecycle 移到 `store_agents.go`；Apply 薄委托集中到 `store_agent_apply.go`。
+- 不改变任何事务起止点、锁顺序和 Apply invalidation 条件。
+
+**阶段 C：命令与 Host Isolation**
+- 分别移动 command queue/ACK、Host Isolation desired-state/retry/audit。
+- 单独运行 ACK 旧消息/重复消息、并发命令、撤权竞态和 Host Isolation generation/retry 测试。
+
+**阶段 D：代理主数据与绑定算法收敛**
+- 先移动 Proxy CRUD/删除事务到 `store_proxies.go`，绑定算法仍留在原处。
+- 对照 `proxy_agent_bindings.go` 做行为矩阵；通过 PostgreSQL 并发测试后，才提取共享内部事务原语。
+- 保持 Create/Update proxy 与 grant 变更同事务，批量替换保持全有或全无，no-op 不推进 revision、不失效 pending Apply。
+
+**阶段 E：Context API 收敛（独立变更）**
+- 为仍缺 Context 入口的写操作逐个识别调用者、请求生命周期和异步任务边界。
+- 先新增 Context 方法，再让兼容旧入口委托；不一次性把 Background 换成 request context，以免取消行为发生非预期变化。
+
+### 5. 测试与验收矩阵
+
+- 基础：`go test ./...`、`go vet ./...`、Go race。
+- Store 行为：`store_test.go`、`store_agent_ack_regression_test.go`、`store_lifecycle_test.go`。
+- 代理授权：`proxy_agent_bindings_test.go`、`proxy_agent_bindings_postgres_test.go`，覆盖 no-op、单/批量授权、撤权历史、并发替换、撤权与重新注册。
+- Apply：`agent_apply_transaction_test.go`、`agent_apply_revocation_race_postgres_test.go`、`agent_apply_ack_revocation_lock_order_postgres_test.go`、`agent_activation_revocation_lock_order_postgres_test.go`。
+- Host Isolation/命令：对应 Host Isolation handler/store tests、command ACK regression/atomic tests、并发 command tests。
+- NodeConfig：现有批量回滚、stale snapshot、racing insert、审批与 Apply invalidation 测试；补齐“配置写入失败时 Apply invalidation 一并回滚”的断言。
+- PostgreSQL 真实锁测试不得用 SQLite 替代；环境变量缺失导致 Skip 时，报告必须明确列出，不算 PostgreSQL 集成通过。
+- 最终提供旧函数 → 新文件映射、调用者未变证据、SQL/事务/锁顺序差异为零的检查结果；在最终代码 HEAD 上运行完整 PR workflow，逐项附可点击 CI 链接。
+
+### 本批结论
+
+- `store.go` 可以拆成同 package 多文件，但不应整体搬进一个新的 Repository package。
+- 最大的结构性风险不是文件行数，而是单代理绑定 helper 与批量绑定实现之间存在重复业务算法，以及多个跨域事务与 Apply/撤权状态耦合。
+- 推荐先做纯移动，再做绑定算法统一和 Context API 收敛；这两项必须独立测试、独立验收。
+- 本批仍为审计与方案，不代表已开始或完成生产代码拆分。
