@@ -670,3 +670,14 @@ prune dangling proxy/group/rule references
 - `CreateInitialAdmin` 的首次管理员改密标记和存量管理员不受影响的既有策略保持原样。
 - 本批没有触碰代理绑定、Agent授权、Apply事务、Host Isolation、NodeConfig或恢复安全相关代码。
 - 目前仅完成源码文件对象提交与GitHub文件结构变更；尚未执行Go格式化、编译、单元测试、Race、Vet及PostgreSQL集成测试。不能据此宣称行为等价已由测试证明。
+
+
+### 6.6 Handlers 公共HTTP适配工具拆分
+
+- 实施提交：`0adf1d7fd1298e54236b3307b6d09cca5e2b278a`
+- 新文件：`server/internal/app/handlers_common.go`
+- 从 `handlers.go` 移动：`writeJSON`、`writeErr`、`decodeLimited`、`decode`、`decodeErrorStatus`，以及共享的 `maxJSONRequestBody`、`errRequestBodyTooLarge` 声明。
+- 所有函数/变量保持原名称和签名，继续由同一 `package app` 共享；内部仍委托 `internal/httpapi`，没有新增HTTP实现或改变响应合同。
+- `writeErr` 的日志记录与错误响应行为保持原样；请求体限制常量和解码错误状态映射保持原样。
+- 本批没有移动具体业务Handler、直接数据库访问或Agent/WebSocket生命周期逻辑。
+- 本批尚未运行gofmt、Go编译、单元测试、Race、Vet或PostgreSQL集成测试；需在最终可运行CI中验证。
