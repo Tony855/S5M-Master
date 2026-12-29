@@ -2427,3 +2427,14 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 新增回归用例覆盖重复 `type` key、未知字段、尾随第二个 JSON 值；现有合法通知合并、无效 generation/digest、响应队列溢出和 Reader 生命周期测试保留。
 - 本节代码修复提交后，必须以最终提交 SHA 重新运行 main-branch-validation 的 Master PostgreSQL 17 全量测试、Race、govulncheck、Vet、Build，以及 Agent Race/Build 与 Admin 合约测试；在最终同 SHA 的全部 jobs 完成前不得标记验收通过。
 - 本批未改变通知协议字段，不发送 YAML，不修改配置授权/Apply 生命周期语义；未发布镜像、未创建 Release、未部署或重启 Agent、未操作真实设备。
+
+### 15.19 A+ 主 WebSocket 单 Reader 与命令 / 撤权消息职责边界复核（2026-12-30）
+
+- 本轮复核纠正此前阶段性报告中的表述：当前命令与授权撤权不是独立 WebSocket 连接，也没有单独的 WebSocket Reader；Agent 通过唯一认证长连接 `/api/v1/agent/ws` 执行心跳、配置、命令和撤权请求/响应。Master 由 `handleAgentWebSocket` 的单一 `ReadMessage` 循环按消息类型分派，并在同一连接上返回对应响应。
+- Agent 在 Welcome 完成后启动唯一 `agentWSReadMux` Reader。该 Reader 只把异步 `config.available` 提示分流到独立合并队列；心跳、配置、命令和撤权等同步请求响应均保留在有界、有序的 `responses` 队列，由当前串行控制循环消费。命令和撤权流程没有另起 Reader，也没有绕过该响应队列直接并发读取 socket。
+- 因此，“命令 / 撤权通道不得注册到主连接异步 Reader mux”的架构约束，应准确解释为：不得为这些同步请求/响应再创建并行 Reader 或异步竞争读取；不能误解为必须新增独立 WebSocket 连接。当前实现符合单 Reader 原则，`config.available` 是唯一独立异步提示类型。
+- Master 的命令 / Apply / 撤权数据库操作继续通过 per-Agent 锁和现有 Session generation fencing 串行化；会话替换与撤权复核在锁保护下执行。JSON 写入使用连接级写锁；Ping 使用 WebSocket 控制帧路径。不得在没有明确协议迁移设计和兼容测试前拆成多条连接。
+- 现有回归覆盖包括：Agent Reader 对 `config.available` 与同步响应的分流、通知合并、响应队列溢出 fail-closed、Reader 生命周期清理；Master 命令/撤权消息类型识别；PostgreSQL 撤权租约、事件投递、clear ACK 重连重放、旧撤权事件未清空时阻止 Fence 清理，以及 Apply snapshot 与撤权 clear ACK 并发测试。
+- 本轮没有发现需要改变现有 WebSocket 连接拓扑的代码缺陷，因此不新增第二条连接、不改变协议字段、不修改会话认证或锁顺序。此前“当前实现与独立命令/撤权 WebSocket 架构约束冲突”的阶段性判断撤销，以本节对实际代码和测试的核对为准。
+- CI 状态纠正：主分支提交 `249ac6d18d8b40ca421efabda3715280de44cfb9` 的 Main Branch Validation run `52630204440` 已 completed/success，Agent、Admin、Master PostgreSQL 17/Race/Vet/Build 三个 Job 全部通过。该结论只适用于该 SHA；后续提交必须按各自 SHA 单独验收。
+- 本轮仅追加架构审计结论与更正记录；未发布镜像、未创建 Release、未部署或重启 Agent、未操作真实设备。
