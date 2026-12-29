@@ -369,6 +369,7 @@ assert "--theme-sub:#587188" in theme_css
 
 # Source-routing helper copy must use the semantic text token, never the muted surface token.
 assert ".agent-source-pool-row small{color:var(--theme-sub,var(--sub))}" in theme_css
+assert ".agent-source-pool-row code{font-size:12px;font-weight:400;line-height:1.45;overflow-wrap:anywhere}" in theme_css, "source pool reserved and assigned CIDR text must use compact, normal-weight typography"
 assert ".agent-source-routing-preview>p{color:var(--theme-sub,var(--sub));font-size:12px}" in theme_css
 assert ".agent-source-pool-row small{color:var(--theme-muted" not in theme_css
 assert ".agent-source-routing-preview>p{color:var(--theme-muted" not in theme_css
