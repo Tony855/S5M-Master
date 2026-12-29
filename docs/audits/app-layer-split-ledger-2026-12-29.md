@@ -916,3 +916,12 @@ prune dangling proxy/group/rule references
 
 
 - 6.31 编译前静态复核发现协议提取脚本曾将两个多行校验函数仅取出签名行，导致函数体残留在原文件；本次将完整函数体补入 `agent_websocket_protocol.go`，并清除 `agent_websocket.go` 中对应残留代码和已无引用的imports。该修复是本批有效基线。
+
+
+### 6.32 Agent WebSocket Apply 构建、下发与双阶段回执拆分
+
+- 基线 HEAD：`a447a02a97b4dc06128fe68a84f7c760e8ad80b5`。
+- 新增 `agent_websocket_apply.go`，迁移Apply YAML候选构建、快照创建、pending generation与Agent生命周期一致性校验、pending/active配置下发、Apply ACK及Activated二阶段回执方法。
+- 保持普通config.request只读、不创建generation；仅显式Apply入口创建不可变快照；pending/active回执按原顺序处理；Interrupted Apply失败回执先于普通配置下发恢复；策略复核门禁和generation fence不变。
+- 保持Apply ACK与Activated receipt分开持久化，Activated成功后才发布agent.config.updated事件；所有数据库请求仍使用原Context超时与事务接口。
+- 未运行gofmt、编译、单元测试、Race或Vet。
