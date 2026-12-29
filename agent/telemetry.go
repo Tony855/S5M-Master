@@ -164,8 +164,16 @@ func decodeMihomoConnectionsPayload(data []byte) (mihomoConnectionsPayload, erro
 
 	connectionsRaw, ok := fields["connections"]
 	connectionsJSON := strings.TrimSpace(string(connectionsRaw))
-	if !ok || len(connectionsJSON) == 0 || connectionsJSON[0] != '[' {
-		return mihomoConnectionsPayload{}, fmt.Errorf("response field connections must be an array")
+	if !ok || len(connectionsJSON) == 0 {
+		return mihomoConnectionsPayload{}, fmt.Errorf("response field connections is required")
+	}
+	// Mihomo may serialize an empty connection registry as JSON null.
+	// Normalize only that representation to an empty array; malformed object,
+	// scalar, and other non-array values must still fail closed.
+	if connectionsJSON == "null" {
+		connectionsRaw = json.RawMessage("[]")
+	} else if connectionsJSON[0] != '[' {
+		return mihomoConnectionsPayload{}, fmt.Errorf("response field connections must be an array or null")
 	}
 	uploadRaw, ok := fields["uploadTotal"]
 	if !ok || len(uploadRaw) == 0 || strings.TrimSpace(string(uploadRaw)) == "null" {
