@@ -26,7 +26,7 @@ const realtime=sandbox.window.S5MAdminRealtime.createRealtime({
  isAgentHeartbeatOnline:(lastSeen,now)=>Number(lastSeen)>0&&now-Number(lastSeen)<=90,
  normalizeTelemetryFields:(status,receivedAt)=>({connections:Number(status.connections)||0,uploadSpeed:Number(status.upload_speed)||0,downloadSpeed:Number(status.download_speed)||0,telemetryUpdatedAt:receivedAt}),
  normalizeMihomoVersion:value=>String(value||''),formatAgentTimestamp:value=>'t'+value,
- withRemoteNodeCounts:(current,nodes)=>({...current,remote_nodes:nodes,agent_online:nodes.filter(x=>x.online).length,remote_online:nodes.filter(x=>x.online).length,mihomo_healthy:nodes.filter(x=>x.healthy).length,remote_mihomo_healthy:nodes.filter(x=>x.healthy).length}),
+ withRemoteNodeCounts:(current,nodes)=>({...current,remote_nodes:nodes,agent_online:nodes.filter(x=>x.online&&x.connection_state!=='unknown').length,remote_online:nodes.filter(x=>x.online&&x.connection_state!=='unknown').length,mihomo_healthy:nodes.filter(x=>x.healthy&&x.connection_state!=='unknown').length,remote_mihomo_healthy:nodes.filter(x=>x.healthy&&x.connection_state!=='unknown').length}),
  expireStaleRemoteNodes:(nodes,now)=>({changed:true,nodes:nodes.map(item=>({...item,online:false,connection_state:'offline',healthy:false,mihomo_api_online:false})),online:0,mihomoHealthy:0}),
  setIntervalRef:callback=>{timerCallback=callback;return 77;},clearIntervalRef:id=>{clearedTimer=id;}
 });

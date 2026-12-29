@@ -157,6 +157,12 @@ assert.equal(counted.agent_online, 2);
 assert.equal(counted.remote_online, 2);
 assert.equal(counted.mihomo_healthy, 1);
 assert.equal(counted.remote_mihomo_healthy, 1);
+const countedWithUnknown = withCounts({}, [
+  { online: true, healthy: true, connection_state: 'online' },
+  { online: true, healthy: true, connection_state: 'unknown' }
+]);
+assert.equal(countedWithUnknown.agent_online, 1, 'unknown Agent states are excluded from confirmed online aggregates');
+assert.equal(countedWithUnknown.mihomo_healthy, 1, 'unknown Agent states are excluded from confirmed Mihomo aggregates');
 
 const remoteExpiryHelper = source.match(/const expireStaleRemoteNodes = \(nodes, now\) => \{[\s\S]*?\n    \};/);
 assert.ok(remoteExpiryHelper, 'dashboard expiry and aggregate counters must share a single-pass helper');

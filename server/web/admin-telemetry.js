@@ -47,7 +47,7 @@
       let online = 0;
       let mihomoHealthy = 0;
       for (const node of nodes) {
-        if (node.online !== true) continue;
+        if (node.connection_state === 'unknown' || node.online !== true) continue;
         online++;
         if (node.healthy === true) mihomoHealthy++;
       }
