@@ -628,3 +628,17 @@ prune dangling proxy/group/rule references
 3. Store按台账第2节从低风险查询/用户/实例/设置分组开始；事务与锁敏感函数单独成组。
 4. Handlers按台账第3节拆分HTTP适配层；WebSocket按台账第4节拆分协议纯函数、RPC/事件队列，再评估生命周期。
 5. 每批在本节追加真实提交SHA、文件映射和验证结果；任何未执行的测试必须明确标记。
+
+
+### 6.4 ConfigGen 第二组纯辅助函数提取
+
+- 实施提交：`3c588ed2b9d33acb27fba83b96765e06d8ed6139`
+- 新文件：`server/internal/app/configgen_helpers.go`
+- 从 `configgen.go` 原样移动：
+  - `normalizeProxyRoutingMode`
+  - `marshalProxiesWithoutAliases`
+  - `indent`
+  - `normalizeAgentProxyConfig`
+- 保持原函数签名和同 package 调用方式；不改变代理路由模式映射、YAML序列化方式、缩进结果或Mihomo代理配置规范化实现。
+- 本次不移动 `controllerHostFromSettings`（涉及环境变量优先级）和 `buildConfigFromProxiesWithMode`（承载代理投影、来源CIDR、DNS及fail-closed策略），避免在无本地测试环境时将策略核心与纯辅助函数混合移动。
+- 本批仅通过GitHub文件对象创建与分支更新完成；尚未运行gofmt、Go编译、单元测试、Race、Vet或PostgreSQL集成测试。CI workflow run查询尚无证据时不得标记通过。

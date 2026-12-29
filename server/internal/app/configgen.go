@@ -75,10 +75,18 @@ type proxyOut struct {
 // decoders may choose a different duplicate value than mappingValue (first-wins).
 // That discrepancy is unsafe for policy-controlled keys such as dns, tun and
 // proxy-groups, so reject duplicates recursively before mutating the tree.
+func normalizeAgentProxyConfig(yml string) (string, error) {
+    return mihomo.NormalizeAgentProxyConfig(yml)
+}
 
 
-
-
+func indent(s, prefix string) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	for i, l := range lines {
+		lines[i] = prefix + l
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
 
 func (a *App) BuildConfigForMachine(machineCode string) (string, error) {
 	return a.BuildConfigForMachineContext(context.Background(), machineCode)
@@ -425,7 +433,18 @@ func (a *App) syncAuthorizedNodeConfigsContext(ctx context.Context) error {
 	return nil
 }
 
-
+func normalizeProxyRoutingMode(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "global", "split", "rule", "return", "game":
+		return strings.ToLower(strings.TrimSpace(raw))
+	case "proxy":
+		return "return"
+	case "china":
+		return "split"
+	default:
+		return "rule"
+	}
+}
 
 func controllerHostFromSettings(settings map[string]string) string {
 	candidates := []string{settings["central_url"], settings["public_url"], settings["server_url"], settings["agent_central_url"]}
@@ -450,7 +469,9 @@ func controllerHostFromSettings(settings map[string]string) string {
 // validators reject YAML merge keys because they can hide policy overrides;
 // repeating identical transport fields keeps generated YAML portable to both
 // Linux and RouterOS without changing the effective proxy configuration.
-
+func marshalProxiesWithoutAliases(proxies []proxyOut) ([]byte, error) {
+	return yaml.Marshal(proxies)
+}
 
 func buildConfigFromProxies(proxies []Proxy, machineCode, secret string) (string, error) {
 	return buildConfigFromProxiesWithMode(proxies, machineCode, secret, "rule", "")
