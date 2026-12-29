@@ -35,7 +35,17 @@ func mihomoConfigPath() string {
 	return mihomoHome() + "/config.yaml"
 }
 
-func preserveMihomoSecret(current, incoming map[string]interface{}
+func preserveMihomoSecret(current, incoming map[string]interface{}) error {
+	secret, ok := current["secret"].(string)
+	secret = strings.TrimSpace(secret)
+	if !ok || secret == "" {
+		return fmt.Errorf("本地 Mihomo 配置缺少有效 secret，拒绝热更新以避免 API 鉴权失联")
+	}
+	incoming["secret"] = secret
+	return nil
+}
+
+
 func safeMihomoValidationDiagnostic(output []byte) string {
 	message := strings.TrimSpace(string(output))
 	if message == "" {
@@ -56,7 +66,38 @@ func safeMihomoValidationDiagnostic(output []byte) string {
 	return message
 }
 
-func validateMihomoConfigYAML(data []byte) (map[string]interface{}
+func validateMihomoConfigYAML(data []byte) (map[string]interface{}, error) {
+	if len(data) == 0 || len(data) > 2*1024*1024 {
+		return nil, fmt.Errorf("服务器配置为空或超过 2 MiB")
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("服务器 Mihomo YAML 无效: %w", err)
+	}
+	if err := validateAgentYAMLMappingKeys(&doc); err != nil {
+		return nil, fmt.Errorf("服务器 Mihomo YAML 存在歧义: %w", err)
+	}
+	var cfg map[string]interface{}
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		return nil, fmt.Errorf("服务器 Mihomo YAML 无效: %w", err)
+	}
+	if len(cfg) == 0 {
+		return nil, fmt.Errorf("服务器 Mihomo 配置为空")
+	}
+	secret, ok := cfg["secret"].(string)
+	if !ok || strings.TrimSpace(secret) == "" {
+		return nil, fmt.Errorf("服务器配置缺少有效的 Mihomo secret，拒绝覆盖本地配置")
+	}
+	if _, ok := cfg["tun"].(map[string]interface{}); !ok {
+		return nil, fmt.Errorf("服务器配置缺少有效的 tun 配置块")
+	}
+	if _, ok := cfg["dns"].(map[string]interface{}); !ok {
+		return nil, fmt.Errorf("服务器配置缺少有效的 dns 配置块")
+	}
+	return cfg, nil
+}
+
+
 func controllerConfigPath() string {
 	return filepath.Join(mihomoHome(), "controller-config.yaml")
 }
