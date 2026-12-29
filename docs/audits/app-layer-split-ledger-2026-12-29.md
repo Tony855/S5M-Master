@@ -740,3 +740,13 @@ prune dangling proxy/group/rule references
 - 保持原SQL、Context、排序、锁顺序（代理行→专属凭据→稳定Agent身份→授权绑定）、撤权 outbox 与授权版本递增的同事务提交边界；保留 nil 与空切片在代理更新时“保持授权”与“清空授权”的区别。
 - 设备路由模式仍独立于代理授权，默认rule及现有可用模式校验不变。
 - 本批仅文件职责迁移；未运行gofmt、Go编译、单元测试、Race或Vet。
+
+
+### 6.13 Proxy 管理 HTTP Handler 拆分（统一批次）
+
+- 基线 HEAD：`02779cf15d641dcf2da162fe34617127e22f8d45`。
+- 新增 `server/internal/app/handlers_proxies.go`，迁移设备路由模式读取/更新、代理列表/创建/更新/删除、批量删除/批量授权，以及代理输入与ID集合校验。
+- 迁移方法：`handleListMachineProxyModes`、`handleGetMachineProxyMode`、`handleSetMachineProxyMode`、`handleListProxies`、`validateProxy`、`handleCreateProxy`、`handleUpdateProxy`、`validateExistingProxyIDs`、`validateExistingProxyIDsContext`、`handleDeleteProxy`、`handleBulkDeleteProxies`、`handleBulkBindProxies`。
+- 保持原路由绑定、中间件、请求JSON字段兼容、全局机器码拒绝、授权列表nil/empty语义、策略变更锁、先建立复核门禁再变更授权/代理、失败状态码及原有同步调用顺序不变。
+- 代理导入解析辅助函数与导入端点暂留原文件，避免把文本导入解析职责混入代理CRUD HTTP适配层。
+- 本批仅同package文件迁移；尚未执行gofmt、编译、单元测试、Race或Vet。
