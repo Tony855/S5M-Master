@@ -571,7 +571,7 @@ func TestPostgresRestoreRecoveryRefusesActiveDatabaseConnections(t *testing.T) {
 				if got := fixture.marker(t, fixture.journal.TargetDatabase); got != "original-target" {
 					t.Fatalf("active target marker changed to %q", got)
 				}
-			} else if got := fixture.marker(t, fixture.journal.RetainedDatabase); got != "original-retained" {
+			} else if got := readRestoreRecoveryMarkerPreservingAllowConnections(t, fixture, fixture.journal.RetainedDatabase); got != "original-retained" {
 				t.Fatalf("active retained marker changed to %q", got)
 			}
 		})
@@ -579,6 +579,29 @@ func TestPostgresRestoreRecoveryRefusesActiveDatabaseConnections(t *testing.T) {
 }
 
 
+
+
+func readRestoreRecoveryMarkerPreservingAllowConnections(t *testing.T, fixture *restoreRecoveryFixture, database string) string {
+	t.Helper()
+	if fixture.allowConnections(t, database) {
+		return fixture.marker(t, database)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := fixture.admin.ExecContext(ctx,
+		"ALTER DATABASE "+pgx.Identifier{database}.Sanitize()+" WITH ALLOW_CONNECTIONS true"); err != nil {
+		t.Fatalf("temporarily enable marker database %s: %v", database, err)
+	}
+	defer func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanupCancel()
+		if _, err := fixture.admin.ExecContext(cleanupCtx,
+			"ALTER DATABASE "+pgx.Identifier{database}.Sanitize()+" WITH ALLOW_CONNECTIONS false"); err != nil {
+			t.Errorf("restore disabled connection state for marker database %s: %v", database, err)
+		}
+	}()
+	return fixture.marker(t, database)
+}
 
 func assertPromotedRestoreFixtureUnchanged(t *testing.T, fixture *restoreRecoveryFixture) {
 	t.Helper()
@@ -600,7 +623,7 @@ func assertPromotedRestoreFixtureUnchanged(t *testing.T, fixture *restoreRecover
 	if got := fixture.marker(t, fixture.journal.TargetDatabase); got != "promoted-candidate" {
 		t.Fatalf("promoted target marker=%q, want promoted-candidate", got)
 	}
-	if got := fixture.marker(t, fixture.journal.RetainedDatabase); got != "original-retained" {
+	if got := readRestoreRecoveryMarkerPreservingAllowConnections(t, fixture, fixture.journal.RetainedDatabase); got != "original-retained" {
 		t.Fatalf("retained original marker=%q, want original-retained", got)
 	}
 	journal, err := readPostgresRestoreJournal(fixture.cfg.BackupDir)
@@ -619,25 +642,27 @@ func assertPromotedRestoreFixtureUnchanged(t *testing.T, fixture *restoreRecover
 }
 
 func TestPostgresRestoreRecoveryCancellationPreservesJournalAndCatalog(t *testing.T) {
+	lockCtx, cancelLock := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancelLock()
+	recoveryCtx, cancelRecovery := context.WithCancel(context.Background())
+	defer cancelRecovery()
 	fixture := newRestoreRecoveryFixture(t, "candidate_promoted", "promoted_target_and_retained")
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
 
-	conn, release, err := acquirePostgresRestoreLock(ctx, fixture.admin, fixture.journal.TargetDatabase)
+	conn, release, err := acquirePostgresRestoreLock(lockCtx, fixture.admin, fixture.journal.TargetDatabase)
 	if err != nil {
 		t.Fatalf("acquire restore recovery lock: %v", err)
 	}
 	defer release()
 
-	states, err := readPostgresRestoreDatabaseStates(ctx, postgresRestoreSQLCatalogQueryer{conn: conn}, fixture.names)
+	states, err := readPostgresRestoreDatabaseStates(lockCtx, postgresRestoreSQLCatalogQueryer{conn: conn}, fixture.names)
 	if err != nil {
 		t.Fatalf("read catalog before cancellation: %v", err)
 	}
-	cancel()
+	cancelRecovery()
 
-	err = reconcilePendingPostgresRestoreCatalog(ctx, conn, fixture.cfg, fixture.journal, states)
-	if err == nil || !strings.Contains(err.Error(), context.Canceled.Error()) {
-		t.Fatalf("recovery error=%v, want cancellation to abort recovery", err)
+	err = reconcilePendingPostgresRestoreCatalog(recoveryCtx, conn, fixture.cfg, fixture.journal, states)
+	if err == nil || !strings.Contains(err.Error(), "拒绝自动恢复") {
+		t.Fatalf("recovery error=%v, want cancellation to abort recovery fail-closed", err)
 	}
 	assertPromotedRestoreFixtureUnchanged(t, fixture)
 }

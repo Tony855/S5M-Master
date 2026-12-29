@@ -2844,3 +2844,10 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 浏览器六页面、四主题、七视口（168 个页面/主题/视口组合）最近一次成功证据为 [Admin Browser Acceptance #52632731198](https://github.com/Tony855/S5M-Master/actions/runs/52632731198)，HEAD `3543ef6b3796626ebacb6ca502c42f548fbaff25`；安装器最近一次成功证据为 [Installer Validation #52632731100](https://github.com/Tony855/S5M-Master/actions/runs/52632731100)，同为旧 SHA。均不冒充新 HEAD 验收。
 - 真实 Staging 首屏耗时、真实生产 PostgreSQL 负载、公网反向代理 WebSocket soak 未执行，继续标记外部环境阻塞。
 - 本批未合并 PR、未部署、未发布镜像、未执行真实安装/升级或 Agent 操作。
+
+
+### 批次 101 CI 诊断与测试夹具修正
+- 首轮新增测试的 CI [Main Branch Validation #52635746181](https://github.com/Tony855/S5M-Master/actions/runs/52635746181) 失败在 PostgreSQL 全量测试；Agent Race/Build 与 Admin JS/样式合同均成功。
+- 失败一：恢复 context 与 advisory-lock connection 共用，取消后连接被 database/sql 标记为 bad connection，测试却错误地只接受 `context.Canceled`。现改为独立 `lockCtx` 和 `recoveryCtx`，验证恢复取消时 fail-closed。
+- 失败二：retained 数据库本来就禁止连接，测试直接连接读取数据标记被 PostgreSQL 正确拒绝。现增加仅用于断言的临时连接开关，读取后 defer 恢复 `ALLOW_CONNECTIONS=false`；生产恢复逻辑与门禁不变。
+- 另增加陈旧 catalog 快照测试：读取状态后由外部管理员重命名目标库，恢复协调器必须返回错误并保留 journal，不得误认旧快照为权威状态。

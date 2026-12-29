@@ -1542,3 +1542,10 @@
 - 代码与台帐同批提交；新 HEAD 的 PostgreSQL 17 全量测试、Race、go vet、Server CI 与 Main Branch Validation 未完成前，不标记本批通过。
 - 不改变恢复生产逻辑、数据库 schema、安装脚本、HTTP/API；不部署、不发布、不操作真实 Agent。
 - 真实 Staging 安装升级/回滚、生产数据库负载仍属外部验收，不由 CI fixture 代替。
+
+
+### 批次 107 CI 诊断补记
+- 首轮新测试运行 [Main Branch Validation #52635746181](https://github.com/Tony855/S5M-Master/actions/runs/52635746181) 在 Master PostgreSQL 全量测试阶段失败，Agent 与 Admin 两个 job 成功。
+- 失败原因均在测试夹具：取消 recovery context 同时影响了持锁连接，pgx/database/sql 返回 `driver: bad connection`；maintenance-disconnect 用例尝试连接一个按场景正确设置为 `ALLOW_CONNECTIONS=false` 的 retained 数据库读取标记。
+- 修正：持锁/读取 catalog 使用独立 `lockCtx`，仅取消 `recoveryCtx`；新增 `readRestoreRecoveryMarkerPreservingAllowConnections`，仅在断言数据标记时短暂启用 retained 数据库连接，并用 defer 恢复原禁连状态。
+- 该失败没有证据表明生产恢复逻辑应放宽；不修改 `postgres_restore_recovery.go`，不改变活动连接门禁。
