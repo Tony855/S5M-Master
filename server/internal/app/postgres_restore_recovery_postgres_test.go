@@ -604,8 +604,17 @@ func assertPromotedRestoreFixtureUnchanged(t *testing.T, fixture *restoreRecover
 		t.Fatalf("retained original marker=%q, want original-retained", got)
 	}
 	journal, err := readPostgresRestoreJournal(fixture.cfg.BackupDir)
-	if err != nil || journal == nil || *journal != fixture.journal {
+	if err != nil || journal == nil {
 		t.Fatalf("journal after failed recovery=%#v err=%v; want the original durable journal", journal, err)
+	}
+	if journal.Version != fixture.journal.Version ||
+		journal.TargetDatabase != fixture.journal.TargetDatabase ||
+		journal.AppUsername != fixture.journal.AppUsername ||
+		journal.CandidateDatabase != fixture.journal.CandidateDatabase ||
+		journal.RetainedDatabase != fixture.journal.RetainedDatabase ||
+		journal.Stage != fixture.journal.Stage ||
+		!journal.UpdatedAt.Equal(fixture.journal.UpdatedAt) {
+		t.Fatalf("journal after failed recovery=%#v; want unchanged journal %#v", journal, fixture.journal)
 	}
 }
 
