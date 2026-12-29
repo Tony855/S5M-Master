@@ -67,3 +67,65 @@ func TestAgentWSReadMuxRejectsInvalidConfigAvailableHint(t *testing.T) {
 		t.Fatal("invalid config.available hint should fail the session read")
 	}
 }
+
+
+func TestAgentWSReadMuxResponseQueueOverflowFailsClosed(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}).Upgrade(w, r, nil)
+		if err != nil { return }
+		defer conn.Close()
+		for i := 0; i < 17; i++ {
+			if err := conn.WriteJSON(map[string]any{"type":"heartbeat.ack","id":i,"ok":true}); err != nil { return }
+		}
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	url := "ws" + server.URL[len("http"):]
+	conn, _, err := websocket.DefaultDialer.Dial(url, nil)
+	if err != nil { t.Fatal(err) }
+	mux := startAgentWSReadMux(conn)
+	defer stopAgentWSReadMux(conn, mux)
+
+	// The bounded queue holds 16 response frames. The 17th frame must fail
+	// the reader explicitly instead of being silently dropped or blocking it.
+	for i := 0; i < 16; i++ {
+		var response struct {
+			Type string `json:"type"`
+			ID int `json:"id"`
+			OK bool `json:"ok"`
+		}
+		if err := readAgentWSJSONStrict(conn, &response, 2*time.Second); err != nil {
+			t.Fatalf("read queued response %d: %v", i, err)
+		}
+		if response.Type != "heartbeat.ack" || response.ID != i || !response.OK {
+			t.Fatalf("response order changed at %d: %#v", i, response)
+		}
+	}
+	var overflow struct { Type string `json:"type"` }
+	if err := readAgentWSJSONStrict(conn, &overflow, 2*time.Second); err == nil {
+		t.Fatal("response queue overflow must terminate the reader with an explicit error")
+	}
+}
+
+func TestAgentWSReadMuxStopJoinsReaderAndUnregistersConnection(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}).Upgrade(w, r, nil)
+		if err != nil { return }
+		defer conn.Close()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	url := "ws" + server.URL[len("http"):]
+	conn, _, err := websocket.DefaultDialer.Dial(url, nil)
+	if err != nil { t.Fatal(err) }
+	mux := startAgentWSReadMux(conn)
+	stopAgentWSReadMux(conn, mux)
+	select {
+	case <-mux.done:
+	default:
+		t.Fatal("stopAgentWSReadMux returned before the sole reader exited")
+	}
+	if _, ok := agentWSReadMuxes.Load(conn); ok {
+		t.Fatal("stopped reader mux remained registered for the connection")
+	}
+}
