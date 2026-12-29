@@ -1653,3 +1653,54 @@
 - 生产代码实施仍未开始；测试、CI、dev→main PR 与 main 合并均未完成。
 - 下一批必须先完成 Agent 主连接 reader owner 的最小垂直切片及其测试，再接 Master signal；在 Agent 能正确接收/分流事件前，Master 不得发送 config.available。
 - 不部署、不发布镜像、不操作真实 Agent。
+
+
+## 批次 109 — A+ Agent 主控制连接 reader-owner 迁移前代码定位复核（2026-12-29）
+
+### 109.1 审计范围与证据
+
+本批基于当前 `dev` 文件内容复核以下文件：
+- `agent/control_plane_session.go`
+- `agent/control_plane_reconnect.go`
+- `agent/control_plane_commands.go`
+- `agent/authorization_revocation_client_v2.go`
+- `server/internal/app/agent_websocket_session.go`
+- `server/internal/app/agent_websocket_apply.go`
+- `server/internal/app/browser_websocket_session.go`
+
+复核结果确认 A+ 异步事件分发仍未进入生产代码：
+- Agent 主控制连接仍直接 `conn.ReadJSON(&welcome)` 读取 welcome；后续 `readAgentWSJSON` 直接调用 `conn.ReadJSON`，`readAgentWSJSONStrict` 直接调用 `conn.ReadMessage`。
+- 主控制连接在 heartbeat ACK、配置响应、Apply ACK/Activated、command response 和 authorization revocation response 等阶段仍由同步调用方轮流读取。
+- `control_plane_commands.go` 与 `authorization_revocation_client_v2.go` 复用上述读取 helper；实施时必须先区分它们传入的连接是否为主控制连接，不能将独立 command WebSocket 或其他独立连接错误接入主连接 dispatcher。
+- 主控制连接仍由独立 telemetry publisher / route refresh goroutine 共享写入路径；关闭时的 cancel/join 顺序必须保留。
+- Master 的 `handleAgentWebSocket` 仍由单一 handler loop 直接 `conn.ReadMessage`；`agentWSConnection` 当前初始化 telemetryQueue，但没有 config notification signal。
+- Browser `node.config.apply` 仍在 `createAgentApplySnapshot` 成功后仅向 Browser 返回快照元数据；没有触发 Agent session notification。
+- `sendAgentWSConfig` 仍以 Agent 发来的 `config.request` 为入口，使用现有 policy mutation lock 与 pending snapshot 校验。
+
+### 109.2 本轮确认的精确实施边界
+
+1. 首个可实施垂直切片只覆盖 Agent **主控制连接**：welcome、heartbeat、config response、Apply ACK/Activated、同连接 command/revocation request-response 的读取所有权必须统一到一个 reader owner。
+2. 独立 command WebSocket 保持自己的 reader owner；不得跨连接共享接收 channel 或全局 dispatcher。
+3. 现有 `readAgentWSJSON*` 不能在新 dispatcher 启用后继续对同一连接直接读取。应明确连接注册/上下文传递方式，使调用方等待分发结果，而不是保留两套并发读路径。
+4. welcome 读取采用单一明确方案：要么 reader owner 从握手后即启动并负责 welcome，要么 welcome 作为 reader owner 启动前唯一同步读取；禁止双 reader。
+5. 每个待处理响应必须具备明确的 type 与 request ID 关联；对未知、重复、错类型、过期响应必须返回确定协议错误，不得被后续请求消费。
+6. config.available 使用与同步响应分离的有界事件通道；事件合并/队列满时依靠持久化 Pending Snapshot 对账恢复，不能把内存队列当作唯一事实来源。
+7. Master 端后续应让唯一 handler/writer 生命周期安全消费 config signal，避免新增后台 goroutine 与现有同步 JSON writer 竞争；Apply snapshot commit 失败绝不发 signal。
+8. 重连补通知必须在认证及可信 heartbeat 完成后执行；通知失败不删除 pending snapshot、不伪造 ACK/Activated。
+
+### 109.3 本批状态与验收限制
+
+- 二次代码定位审计：完成。
+- Agent dispatcher 生产代码：未修改。
+- Master config signal / Apply 唤醒 / 重连对账：未修改。
+- 本轮未运行 Go tests、Race、Vet、PostgreSQL 17、Node tests 或 GitHub Actions；不得将代码定位审计记为测试通过。
+- 本轮未创建 A+ 实施 PR，未合并 main，未部署或发布镜像。
+- 当前连接器能够读取/提交 GitHub 文件，但当前会话没有可用的仓库检出与命令执行环境；因此无法对跨端并发协议重构执行本地编译、Race 和数据库验证。未经这些验证不应提交生产代码或创建声称可合并的 PR。
+
+### 109.4 下一批执行要求
+
+- 必须在具备仓库检出及命令执行能力的环境中，按 109.2 的边界实施 Agent 主控制连接 reader-owner 最小垂直切片，并同步新增 dispatcher 单测、旧 helper 调用点迁移测试、连接关闭/取消/race 测试。
+- 在 Agent 单读者分发器完整通过测试前，Master 不得发送 config.available。
+- Agent 阶段通过后再集中实施 Master session config signal、Apply commit 唤醒、重连 Pending Snapshot 对账和 PostgreSQL 17 并发测试。
+- 之后再做在线状态投影；保留 30 秒 Ping、5 分钟 read TTL、90 秒 Apply heartbeat freshness 的既有不同语义，除非有独立测量与测试证明调整必要。
+- 所有代码和测试先落在 `dev`；最终同一 dev SHA 的完整 CI 成功后才创建 dev→main PR 并合并。
