@@ -1405,3 +1405,24 @@
 - 最大的结构性风险不是文件行数，而是单代理绑定 helper 与批量绑定实现之间存在重复业务算法，以及多个跨域事务与 Apply/撤权状态耦合。
 - 推荐先做纯移动，再做绑定算法统一和 Context API 收敛；这两项必须独立测试、独立验收。
 - 本批仍为审计与方案，不代表已开始或完成生产代码拆分。
+
+
+## 批次 104 — Proxy-Agent 授权替换事务原语收敛（2026-12-29）
+
+### 实施范围
+- 将单代理替换与多代理批量替换收敛为同一事务原语 replaceProxyAgentBindingsTx(ctx, tx, proxyIDs, normalizedCodes, revokeResultMessage)。
+- CreateProxyWithAgentBindingsContext、UpdateProxyWithOptionalAgentBindingsContext 和 ReplaceProxyAgentBindingsBatchContext 共用代理行、凭据、稳定身份、授权边行锁定顺序；代理 ID 统一排序并拒绝重复/无效值。
+- 统一旧授权集合发现、凭据/身份验证、锁定后重读、no-op 判断、授权边替换、按 Agent 聚合 revision 更新、撤权 Outbox 和 pending Apply 失效；批量请求仍在单个 PostgreSQL 事务内全有或全无。
+- 撤权事件复用 enqueueProxyGrantRevocationWithMessage；保留单代理原有 Apply result_message，批量替换与代理删除继续使用默认文案。新增 grant 仍只递增 authorization_revision 并失效 pending Apply，不创建 revoke epoch/outbox。
+- 保留 UpdateProxyWithOptionalAgentBindings 的 nil 语义：nil 仅更新代理资料、不触碰授权；非 nil（包括空 slice）表示执行完整授权替换。
+
+### 行为合同与测试
+- 保留代理行 → credential → stable identity → active binding row 锁顺序；Agent 删除仍由 credential → identity → binding 协调路径串行化。
+- 单代理撤权每 Agent 一个 outbox 事件；批量撤权按 Agent 聚合全部被撤销 proxy IDs，升序去重；每次有效集合变更每 Agent 只递增一次 revision。
+- no-op 不推进 revision、不创建 outbox、不失效 pending Apply；未注册 Agent、缺失凭据、重复/非法 machine code、无效/重复 proxy ID 继续拒绝。
+- 新增 CreateProxyWithAgentBindings 和 UpdateProxyWithOptionalAgentBindings nil/非 nil 语义测试；保留既有原子性/no-op 测试、PostgreSQL 并发、撤权重注册、outbox 聚合与 proxy deletion tests。
+- 最新 HEAD 必须验证 PostgreSQL 17 全量测试、Race、授权相关 PostgreSQL integration tests、Installer、Browser Acceptance 和完整 8 项 PR workflow。PostgreSQL 环境缺失导致 Skip 时必须明确列出，不计为集成通过。
+
+### 验收边界
+- 不更改 HTTP/API、前端、数据库 schema、WebSocket 协议、Apply Repository 状态机或部署行为。
+- 最新 HEAD CI 未完成前不将本批标记为通过；PR #691 继续 Draft/Open，不合并、不部署、不发布、不操作真实 Agent。
