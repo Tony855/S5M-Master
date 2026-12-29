@@ -992,3 +992,11 @@ prune dangling proxy/group/rule references
 - 新增 `browser_websocket_events.go`：事件入队、单连接writer和全局事件fan-out。
 - 保持ticket消费、AuthVersion校验、每连接/全局RPC并发限制、请求超时与取消、慢客户端队列溢出断连、事件写入单writer和WaitGroup join顺序不变。
 - 未运行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.40 Dashboard Store 类型声明位置编译修复
+
+- 基线 HEAD：`a2a4317fb74eef1540086bd5ba45234ba6751a70`。
+- 修复 `store_dashboard.go` 中 `DashboardOverviewSnapshot` 类型声明误置于import块之前的问题，将类型声明移至import块之后、查询实现之前。
+- 该问题由 `S5M-Server CI` 的Go编译步骤实际捕获；此次只调整Go文件声明顺序，不改类型字段或查询逻辑。
+- 修复后等待最新HEAD CI复验；不把原失败运行标记为通过。

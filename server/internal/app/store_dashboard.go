@@ -1,11 +1,5 @@
 package app
 
-type DashboardOverviewSnapshot struct {
-	ProxyTotal          int
-	ProxyEnabled        int
-	AgentSettings       map[string]string
-	RegisteredAgentCodes map[string]bool
-}
 
 import (
 	"context"
@@ -13,6 +7,14 @@ import (
 	"fmt"
 	"strings"
 )
+
+type DashboardOverviewSnapshot struct {
+	ProxyTotal          int
+	ProxyEnabled        int
+	AgentSettings       map[string]string
+	RegisteredAgentCodes map[string]bool
+}
+
 
 func (s *Store) GetDashboardOverviewSnapshotContext(ctx context.Context) (*DashboardOverviewSnapshot, error) {
 	rows, err := s.db.QueryContext(ctx, `
