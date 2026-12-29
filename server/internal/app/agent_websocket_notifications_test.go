@@ -86,16 +86,25 @@ func TestAgentWebSocketConfigAvailableAfterHeartbeatAndOnReconnect(t *testing.T)
 	}
 
 	first := dial()
-	// A prior session's fresh last-seen timestamp must not trigger a notification
-	// before this socket has persisted its own first heartbeat.
-	_ = first.SetReadDeadline(time.Now().Add(100*time.Millisecond))
-	var early map[string]any
-	if err := first.ReadJSON(&early); err == nil {
+	// A prior session's fresh last-seen timestamp must not mark this replacement
+	// socket ready before its own first heartbeat has been persisted.
+	app.agentWSMu.Lock()
+	firstSession := app.agentWSConnections[machineCode]
+	app.agentWSMu.Unlock()
+	if firstSession == nil { first.Close(); t.Fatal("authenticated Agent session was not registered") }
+	select {
+	case <-firstSession.heartbeatReady:
 		first.Close()
-		t.Fatalf("received a frame before first heartbeat persistence: %#v", early)
+		t.Fatal("replacement session became ready before its first heartbeat")
+	default:
 	}
-	_ = first.SetReadDeadline(time.Now().Add(3*time.Second))
 	_, firstHint := sendHeartbeat(first, "notify-hb-1")
+	select {
+	case <-firstSession.heartbeatReady:
+	case <-time.After(time.Second):
+		first.Close()
+		t.Fatal("session was not marked ready after durable heartbeat")
+	}
 	if firstHint != nil { first.Close(); t.Fatalf("unexpected hint before Apply snapshot creation: %#v", firstHint) }
 	snapshot, err := app.createAgentApplySnapshot(context.Background(), machineCode, "notify-online-apply")
 	if err != nil { first.Close(); t.Fatalf("create immutable Apply snapshot: %v", err) }
