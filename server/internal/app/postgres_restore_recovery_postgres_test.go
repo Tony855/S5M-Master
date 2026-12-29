@@ -146,30 +146,10 @@ func (f *restoreRecoveryFixture) marker(t *testing.T, name string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-
-	restoreConnections := !f.allowConnections(t, name)
-	quotedName := pgx.Identifier{name}.Sanitize()
-	if restoreConnections {
-		if _, err := f.admin.ExecContext(ctx, "ALTER DATABASE "+quotedName+" WITH ALLOW_CONNECTIONS true"); err != nil {
-			t.Fatalf("temporarily enable marker database %s: %v", name, err)
-		}
-		defer func() {
-			restoreCtx, restoreCancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer restoreCancel()
-			if _, err := f.admin.ExecContext(restoreCtx, "ALTER DATABASE "+quotedName+" WITH ALLOW_CONNECTIONS false"); err != nil {
-				t.Errorf("restore marker database %s connection state: %v", name, err)
-			}
-		}()
-	}
-
 	databaseURL, err := postgresDatabaseURL(f.adminURL, name)
-	if err != nil {
-		t.Fatalf("build marker URL for %s: %v", name, err)
-	}
+	if err != nil { t.Fatalf("build marker URL for %s: %v", name, err) }
 	db, err := sql.Open("pgx", databaseURL)
-	if err != nil {
-		t.Fatalf("open marker database %s: %v", name, err)
-	}
+	if err != nil { t.Fatalf("open marker database %s: %v", name, err) }
 	defer db.Close()
 	var marker string
 	if err := db.QueryRowContext(ctx, "SELECT value FROM s5m_restore_recovery_marker").Scan(&marker); err != nil {
@@ -591,7 +571,7 @@ func TestPostgresRestoreRecoveryRefusesActiveDatabaseConnections(t *testing.T) {
 				if got := fixture.marker(t, fixture.journal.TargetDatabase); got != "original-target" {
 					t.Fatalf("active target marker changed to %q", got)
 				}
-			} else if got := fixture.marker(t, fixture.journal.RetainedDatabase); got != "original-retained" {
+			} else if got := readRestoreRecoveryMarkerPreservingAllowConnections(t, fixture, fixture.journal.RetainedDatabase); got != "original-retained" {
 				t.Fatalf("active retained marker changed to %q", got)
 			}
 		})
@@ -599,6 +579,29 @@ func TestPostgresRestoreRecoveryRefusesActiveDatabaseConnections(t *testing.T) {
 }
 
 
+
+
+func readRestoreRecoveryMarkerPreservingAllowConnections(t *testing.T, fixture *restoreRecoveryFixture, database string) string {
+	t.Helper()
+	if fixture.allowConnections(t, database) {
+		return fixture.marker(t, database)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := fixture.admin.ExecContext(ctx,
+		"ALTER DATABASE "+pgx.Identifier{database}.Sanitize()+" WITH ALLOW_CONNECTIONS true"); err != nil {
+		t.Fatalf("temporarily enable marker database %s: %v", database, err)
+	}
+	defer func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanupCancel()
+		if _, err := fixture.admin.ExecContext(cleanupCtx,
+			"ALTER DATABASE "+pgx.Identifier{database}.Sanitize()+" WITH ALLOW_CONNECTIONS false"); err != nil {
+			t.Errorf("restore disabled connection state for marker database %s: %v", database, err)
+		}
+	}()
+	return fixture.marker(t, database)
+}
 
 func assertPromotedRestoreFixtureUnchanged(t *testing.T, fixture *restoreRecoveryFixture) {
 	t.Helper()
@@ -620,21 +623,30 @@ func assertPromotedRestoreFixtureUnchanged(t *testing.T, fixture *restoreRecover
 	if got := fixture.marker(t, fixture.journal.TargetDatabase); got != "promoted-candidate" {
 		t.Fatalf("promoted target marker=%q, want promoted-candidate", got)
 	}
-	if got := fixture.marker(t, fixture.journal.RetainedDatabase); got != "original-retained" {
+	if got := readRestoreRecoveryMarkerPreservingAllowConnections(t, fixture, fixture.journal.RetainedDatabase); got != "original-retained" {
 		t.Fatalf("retained original marker=%q, want original-retained", got)
 	}
 	journal, err := readPostgresRestoreJournal(fixture.cfg.BackupDir)
-	if err != nil || journal == nil || *journal != fixture.journal {
+	if err != nil || journal == nil {
 		t.Fatalf("journal after failed recovery=%#v err=%v; want the original durable journal", journal, err)
+	}
+	if journal.Version != fixture.journal.Version ||
+		journal.TargetDatabase != fixture.journal.TargetDatabase ||
+		journal.AppUsername != fixture.journal.AppUsername ||
+		journal.CandidateDatabase != fixture.journal.CandidateDatabase ||
+		journal.RetainedDatabase != fixture.journal.RetainedDatabase ||
+		journal.Stage != fixture.journal.Stage ||
+		!journal.UpdatedAt.Equal(fixture.journal.UpdatedAt) {
+		t.Fatalf("journal after failed recovery=%#v; want unchanged journal %#v", journal, fixture.journal)
 	}
 }
 
 func TestPostgresRestoreRecoveryCancellationPreservesJournalAndCatalog(t *testing.T) {
+	lockCtx, cancelLock := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancelLock()
+	recoveryCtx, cancelRecovery := context.WithCancel(context.Background())
+	defer cancelRecovery()
 	fixture := newRestoreRecoveryFixture(t, "candidate_promoted", "promoted_target_and_retained")
-	lockCtx, lockCancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer lockCancel()
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
 
 	conn, release, err := acquirePostgresRestoreLock(lockCtx, fixture.admin, fixture.journal.TargetDatabase)
 	if err != nil {
@@ -642,15 +654,15 @@ func TestPostgresRestoreRecoveryCancellationPreservesJournalAndCatalog(t *testin
 	}
 	defer release()
 
-	states, err := readPostgresRestoreDatabaseStates(ctx, postgresRestoreSQLCatalogQueryer{conn: conn}, fixture.names)
+	states, err := readPostgresRestoreDatabaseStates(lockCtx, postgresRestoreSQLCatalogQueryer{conn: conn}, fixture.names)
 	if err != nil {
 		t.Fatalf("read catalog before cancellation: %v", err)
 	}
-	cancel()
+	cancelRecovery()
 
-	err = reconcilePendingPostgresRestoreCatalog(ctx, conn, fixture.cfg, fixture.journal, states)
-	if err == nil || ctx.Err() != context.Canceled {
-		t.Fatalf("recovery error=%v context error=%v; want cancellation to abort recovery", err, ctx.Err())
+	err = reconcilePendingPostgresRestoreCatalog(recoveryCtx, conn, fixture.cfg, fixture.journal, states)
+	if err == nil || !strings.Contains(err.Error(), "拒绝自动恢复") {
+		t.Fatalf("recovery error=%v, want cancellation to abort recovery fail-closed", err)
 	}
 	assertPromotedRestoreFixtureUnchanged(t, fixture)
 }
@@ -687,4 +699,70 @@ func TestPostgresRestoreRecoveryMaintenanceConnectionLossPreservesJournalAndCata
 		t.Fatal("recovery unexpectedly continued after its maintenance connection was terminated")
 	}
 	assertPromotedRestoreFixtureUnchanged(t, fixture)
+}
+
+
+func TestPostgresRestoreRecoveryRejectsStaleCatalogSnapshot(t *testing.T) {
+	fixture := newRestoreRecoveryFixture(t, "candidate_promoted", "promoted_target_and_retained")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	conn, release, err := acquirePostgresRestoreLock(ctx, fixture.admin, fixture.journal.TargetDatabase)
+	if err != nil {
+		t.Fatalf("acquire restore recovery lock: %v", err)
+	}
+	defer release()
+
+	states, err := readPostgresRestoreDatabaseStates(ctx, postgresRestoreSQLCatalogQueryer{conn: conn}, fixture.names)
+	if err != nil {
+		t.Fatalf("read catalog before external state change: %v", err)
+	}
+
+	// Simulate an out-of-band administrator changing the catalog after the
+	// recovery snapshot was read. The recovery coordinator must not treat the
+	// stale snapshot as authority to rename or clear the journal.
+	if _, err := fixture.admin.ExecContext(ctx,
+		"ALTER DATABASE "+pgx.Identifier{fixture.journal.TargetDatabase}.Sanitize()+
+			" RENAME TO "+pgx.Identifier{fixture.journal.CandidateDatabase}.Sanitize()); err != nil {
+		t.Fatalf("simulate external catalog rename after snapshot: %v", err)
+	}
+
+	err = reconcilePendingPostgresRestoreCatalog(ctx, conn, fixture.cfg, fixture.journal, states)
+	if err == nil {
+		t.Fatal("recovery unexpectedly accepted a stale catalog snapshot after an external rename")
+	}
+	if fixture.exists(t, fixture.journal.TargetDatabase) {
+		t.Fatal("stale-snapshot recovery unexpectedly recreated or retained the old target name")
+	}
+	if !fixture.exists(t, fixture.journal.CandidateDatabase) {
+		t.Fatal("external rename target disappeared after stale-snapshot recovery")
+	}
+	if !fixture.exists(t, fixture.journal.RetainedDatabase) {
+		t.Fatal("retained original database disappeared after stale-snapshot recovery")
+	}
+	if !fixture.allowConnections(t, fixture.journal.CandidateDatabase) {
+		t.Fatal("candidate database connection state changed after stale-snapshot rejection")
+	}
+	if fixture.allowConnections(t, fixture.journal.RetainedDatabase) {
+		t.Fatal("retained database connection state changed after stale-snapshot rejection")
+	}
+	if got := fixture.marker(t, fixture.journal.CandidateDatabase); got != "promoted-candidate" {
+		t.Fatalf("candidate marker=%q, want promoted-candidate", got)
+	}
+	if got := readRestoreRecoveryMarkerPreservingAllowConnections(t, fixture, fixture.journal.RetainedDatabase); got != "original-retained" {
+		t.Fatalf("retained marker=%q, want original-retained", got)
+	}
+	journal, err := readPostgresRestoreJournal(fixture.cfg.BackupDir)
+	if err != nil || journal == nil {
+		t.Fatalf("journal after stale-snapshot rejection=%#v err=%v; want preserved journal", journal, err)
+	}
+	if journal.Version != fixture.journal.Version ||
+		journal.TargetDatabase != fixture.journal.TargetDatabase ||
+		journal.AppUsername != fixture.journal.AppUsername ||
+		journal.CandidateDatabase != fixture.journal.CandidateDatabase ||
+		journal.RetainedDatabase != fixture.journal.RetainedDatabase ||
+		journal.Stage != fixture.journal.Stage ||
+		!journal.UpdatedAt.Equal(fixture.journal.UpdatedAt) {
+		t.Fatalf("journal after stale-snapshot rejection=%#v; want unchanged journal %#v", journal, fixture.journal)
+	}
 }
