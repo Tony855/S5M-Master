@@ -332,7 +332,9 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			// policy state, not a reason to close the authenticated control socket.
 			fmt.Printf("agent: config not approved code=%q: %s\n", configResponse.Code, configResponse.Message)
 		} else {
-		if err := validateAgentConfigGenerationForLifecycle(configResponse.ConfigGeneration); err != nil {
+		if err := validateAgentConfigResponseForLifecycle(
+			configResponse.Type, configResponse.ConfigGeneration, configResponse.SHA256,
+		); err != nil {
 			return recordAgentConfigSyncFailure(err)
 		}
 
@@ -447,9 +449,8 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			}
 			if err := finalizeAgentConfigTransaction(); err != nil { return recordAgentConfigSyncFailure(fmt.Errorf("主控失败收据已确认，但事务证据清理失败: %w", err)) }
 		case "config.unchanged":
-			if err := validateAgentUnchangedConfigForLifecycle(configResponse.ConfigGeneration, configResponse.SHA256); err != nil {
-				return recordAgentConfigSyncFailure(err)
-			}
+			// The response was already checked against the exact durable active
+			// generation and digest before dispatch; it is not a new Apply.
 			clearAgentConfigSyncError()
 			if err := sendConfigACK("unchanged", configResponse.SHA256, "none", "本地配置摘要与主控期望一致"); err != nil {
 				return recordAgentConfigSyncFailure(err)

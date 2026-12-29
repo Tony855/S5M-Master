@@ -1476,3 +1476,27 @@
 - 管理员账户菜单使用 Element Plus Dropdown，弹层会 Teleport 到应用节点之外；仅依赖应用内部 `[data-s5m-theme]` 后代选择器不够稳健，无法保证弹层始终继承主题上下文。
 - 已在账户 Dropdown 上按当前 `theme` 绑定独立 popper class，并为经典浅色、深色专业、柔和灰白、蓝色科技四种主题定义菜单表面、文字、边框、悬停和分隔线颜色；不改账户菜单命令、密码修改或退出登录行为。
 - 已增加 HTML/CSS 样式合同断言；仍需等待 PR #696 全部 CI 和浏览器验收完成。
+
+
+## 批次 106 — Agent WebSocket config.unchanged 生命周期校验修复（2026-12-29）
+
+### 根因与影响
+- Master 在 Agent 已持有最新激活配置且 SHA-256 相同时，合法返回 `config.unchanged`，其 `config_generation` 必然等于 Agent 当前已激活 generation。
+- Agent WebSocket 会话此前在按响应类型分派前，对所有非 fatal 响应统一调用 `validateAgentConfigGenerationForLifecycle`。Managed 状态要求新 generation 严格大于已激活 generation，因此把合法 unchanged 响应误判为重放并断开 WebSocket。
+- 生命周期模块已经具备 `validateAgentUnchangedConfigForLifecycle`，但校验顺序使专用分支无法正常到达。该故障发生在配置健康检查通过之后的协议响应校验阶段，不是 Mihomo YAML 健康检查失败。
+
+### 修复
+- 新增 `validateAgentConfigResponseForLifecycle`，按 WebSocket 响应类型选择生命周期规则：
+  - `config.unchanged`：generation、Applied/Acknowledged/Activated generation、当前 Managed 状态及 SHA-256/LastKnownGood 必须与本地持久化激活快照完全一致。
+  - 其他响应（包括 `config.sync` 与事务收据响应）：继续走原有严格 generation 校验，Pending 仅允许精确事务恢复，Managed 不接受小于或等于当前 generation 的新 Apply，Locked 仍要求失败收据确认与显式更高 generation 恢复。
+- WebSocket 会话在响应分派前调用新的响应类型路由校验；删除 unchanged 分支的重复校验，保留成功后清除同步错误并发送 unchanged ACK 的既有行为。
+- 不重置 generation、不放宽新策略版本条件、不改变 Master/WebSocket 消息合同、不绕过 Pending/Locked/fail-closed 状态机。
+
+### 回归测试
+- 新增 Managed generation 2 的响应类型路由测试：精确相同 generation+digest 的 `config.unchanged` 被接受；错误 digest 和旧 generation 被拒绝；相同 generation 的 `config.sync` 仍被拒绝；严格更高 generation 的 `config.sync` 仍被接受。
+- 验收命令：Agent 全量 Go 测试、Go Race、go vet；随后运行 PR 对应完整 CI workflow。CI 必须以包含代码、测试和本台账的最终 HEAD 为准，逐项记录可点击链接；未完成前不标记通过。
+
+### 边界与状态
+- 仅涉及 Agent WebSocket 响应生命周期校验、生命周期单测和本开发台账；不修改 Server、数据库、配置生成、Mihomo 运行参数或生产部署。
+- 分支：`fix/agent-config-unchanged-generation`，目标：`dev`。不合并到 `main`，不部署、不发布镜像、不操作真实 Agent。
+- 当前为代码准备阶段；测试与 CI 结果待实际执行。

@@ -263,6 +263,17 @@ func validateAgentConfigGenerationForLifecycle(generation uint64) error {
 	return nil
 }
 
+// validateAgentConfigResponseForLifecycle applies response-specific generation
+// rules. A config.unchanged response confirms the already activated snapshot and
+// must match its durable generation and digest exactly; all other response types
+// retain the strict new-generation / pending-transaction fence.
+func validateAgentConfigResponseForLifecycle(responseType string, generation uint64, policyDigest string) error {
+	if responseType == "config.unchanged" {
+		return validateAgentUnchangedConfigForLifecycle(generation, policyDigest)
+	}
+	return validateAgentConfigGenerationForLifecycle(generation)
+}
+
 // validateAgentUnchangedConfigForLifecycle prevents an unchanged response from
 // acknowledging a controller snapshot that is not the Agent's durably activated
 // Managed generation. Generation zero is not accepted by the V2 lifecycle.
