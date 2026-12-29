@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
 )
 
 // Mihomo process lifecycle, readiness and runtime version checks.
