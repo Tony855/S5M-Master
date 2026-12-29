@@ -40,6 +40,7 @@ func TestStoreContextAPIsHonorCancellation(t *testing.T) {
 	assertCancelled("SaveNodeConfigContext", store.SaveNodeConfigContext(ctx, "cancelled-node", "mode: rule\n"))
 	assertCancelled("SaveNodeConfigsContext", store.SaveNodeConfigsContext(ctx, map[string]string{"cancelled-node": "mode: rule\n"}))
 	assertCancelled("SaveNodeConfigsIfUnchangedContext", store.SaveNodeConfigsIfUnchangedContext(
+		ctx,
 		map[string]string{"cancelled-node": ""},
 		map[string]string{"cancelled-node": "mode: rule\n"},
 	))
