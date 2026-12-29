@@ -627,9 +627,98 @@ func TestPostgresRestoreRollbackAttemptsEveryFailedCompensationCombination(t *te
 
 
 
-// Startup catalog recovery coverage lives in postgres_restore_recovery_postgres_test.go.
-// That suite exercises the same persisted states with an isolated fixture and
-// explicit connection-drain checks, including subprocess crash recovery.
+// waitForRestoreCatalogFixtureConnectionsToDrain ensures setup-only sessions
+// have actually left PostgreSQL before startup recovery tests the production
+// active-connection fail-closed gate. A timeout reports the owning backend
+// metadata; it never changes or bypasses the production gate.
+func waitForRestoreCatalogFixtureConnectionsToDrain(t *testing.T, ctx context.Context, admin *sql.DB, database string) {
+	t.Helper()
+	waitCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for {
+		var active int
+		var backends string
+		err := admin.QueryRowContext(waitCtx, `
+			SELECT COUNT(*),
+			       COALESCE(string_agg(
+				       format('pid=%s user=%s app=%s client=%s state=%s',
+				              pid, usename, COALESCE(application_name,''), COALESCE(client_addr::text,''), state),
+				       '; ' ORDER BY pid), '')
+			FROM pg_stat_activity
+			WHERE datname=$1 AND pid<>pg_backend_pid()
+		`, database).Scan(&active, &backends)
+		if err != nil {
+			t.Fatalf("inspect fixture sessions for database %s: %v", database, err)
+		}
+		if active == 0 {
+			return
+		}
+		timer := time.NewTimer(10 * time.Millisecond)
+		select {
+		case <-waitCtx.Done():
+			timer.Stop()
+			t.Fatalf("fixture database %s still has %d active session(s) after setup pool close: %s", database, active, backends)
+		case <-timer.C:
+		}
+	}
+}
+
+func createRestoreCatalogDatabase(t *testing.T, ctx context.Context, admin *sql.DB, appURLRaw, name, marker string, allowConnections bool) {
+	t.Helper()
+	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" OWNER "+pgx.Identifier{mustRestoreAppUsername(t, appURLRaw)}.Sanitize()); err != nil {
+		t.Fatalf("create database %s: %v", name, err)
+	}
+	databaseURL, err := postgresDatabaseURL(appURLRaw, name)
+	if err != nil { t.Fatalf("build URL for database %s: %v", name, err) }
+	fixtureURL, err := url.Parse(databaseURL)
+	if err != nil { t.Fatalf("parse fixture URL for database %s: %v", name, err) }
+	fixtureQuery := fixtureURL.Query()
+	fixtureQuery.Set("application_name", "s5m-restore-fixture")
+	fixtureURL.RawQuery = fixtureQuery.Encode()
+	db, err := sql.Open("pgx", fixtureURL.String())
+	if err != nil { t.Fatalf("open database %s: %v", name, err) }
+	// These fixture databases are opened only for setup. Disable idle pooling so
+	// no helper-owned session can race the recovery code's active-connection gate.
+	db.SetMaxIdleConns(0)
+	if err := db.PingContext(ctx); err != nil { _ = db.Close(); t.Fatalf("ping database %s: %v", name, err) }
+	if _, err := db.ExecContext(ctx, "CREATE TABLE restore_catalog_marker(value text NOT NULL)"); err != nil {
+		_ = db.Close()
+		t.Fatalf("create marker table in %s: %v", name, err)
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO restore_catalog_marker(value) VALUES($1)", marker); err != nil {
+		_ = db.Close()
+		t.Fatalf("insert marker in %s: %v", name, err)
+	}
+	if err := db.Close(); err != nil { t.Fatalf("close database %s: %v", name, err) }
+	waitForRestoreCatalogFixtureConnectionsToDrain(t, ctx, admin, name)
+	if !allowConnections {
+		if _, err := admin.ExecContext(ctx, "ALTER DATABASE "+pgx.Identifier{name}.Sanitize()+" WITH ALLOW_CONNECTIONS false"); err != nil {
+			t.Fatalf("disable connections for %s: %v", name, err)
+		}
+	}
+}
+
+func mustRestoreAppUsername(t *testing.T, raw string) string {
+	t.Helper()
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.User == nil { t.Fatalf("invalid app database URL: %v", err) }
+	return parsed.User.Username()
+}
+
+func readRestoreCatalogMarker(t *testing.T, ctx context.Context, appURLRaw, name string) string {
+	t.Helper()
+	databaseURL, err := postgresDatabaseURL(appURLRaw, name)
+	if err != nil { t.Fatalf("build URL for database %s: %v", name, err) }
+	db, err := sql.Open("pgx", databaseURL)
+	if err != nil { t.Fatalf("open database %s: %v", name, err) }
+	defer db.Close()
+	var marker string
+	if err := db.QueryRowContext(ctx, "SELECT value FROM restore_catalog_marker").Scan(&marker); err != nil {
+		t.Fatalf("read marker from database %s: %v", name, err)
+	}
+	return marker
+}
+
 
 func TestPostgresRestoreStartupKeepsAmbiguousCatalogStatesFailClosed(t *testing.T) {
 	adminURL := strings.TrimSpace(os.Getenv("S5M_TEST_DATABASE_URL"))
