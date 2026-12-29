@@ -116,7 +116,10 @@ func (a *App) runAgentTelemetryPersistence(ctx context.Context, session *agentWS
 			select {
 			case <-ctx.Done():
 				if !timer.Stop() {
-					<-timer.C
+					select {
+					case <-timer.C:
+					default:
+					}
 				}
 				return
 			case request := <-session.telemetryQueue:
