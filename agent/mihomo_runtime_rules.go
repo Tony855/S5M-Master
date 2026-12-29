@@ -126,7 +126,39 @@ func expectedMihomoRuleProviderNames(config []byte) ([]string, error) {
 	return names, nil
 }
 
-func expectedMihomoRuleProviderReferences(config []byte) (map[string]struct{}
+func expectedMihomoRuleProviderReferences(config []byte) (map[string]struct{}, error) {
+	var parsed map[string]interface{}
+	if err := yaml.Unmarshal(config, &parsed); err != nil {
+		return nil, fmt.Errorf("解析待验证 Mihomo 配置失败: %w", err)
+	}
+	references := make(map[string]struct{})
+	raw, exists := parsed["rules"]
+	if !exists {
+		return references, nil
+	}
+	rules, ok := raw.([]interface{})
+	if !ok {
+		return nil, fmt.Errorf("待验证 Mihomo 配置中的 rules 必须是数组")
+	}
+	for i, item := range rules {
+		line, ok := item.(string)
+		if !ok {
+			return nil, fmt.Errorf("待验证规则第 %d 项不是字符串", i)
+		}
+		parts := strings.Split(line, ",")
+		if len(parts) < 2 || !strings.EqualFold(strings.TrimSpace(parts[0]), "RULE-SET") {
+			continue
+		}
+		name := strings.TrimSpace(parts[1])
+		if name == "" {
+			return nil, fmt.Errorf("待验证规则第 %d 项缺少规则集名称", i)
+		}
+		references[name] = struct{}{}
+	}
+	return references, nil
+}
+
+
 func verifyMihomoRuntimeRuleProviders(client *http.Client, controllerURL, secret string, config []byte) error {
 	expected, err := expectedMihomoRuleProviderNames(config)
 	if err != nil {
