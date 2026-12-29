@@ -1017,3 +1017,13 @@ prune dangling proxy/group/rule references
 - 按S5M-Server CI日志修复四个拆分文件的依赖：`configgen_merge.go`补回internal/mihomo import；`store_agent_policy.go`补回sort；`store_proxies.go`补回internal/proxy；`browser_websocket_session.go`移除未使用sync和internal/agent imports。
 - 上一轮Agent Apply缺失的agent/strconv与Browser events的context依赖已不再出现在本次CI错误清单中。
 - 本次仅修复编译依赖，不改变函数逻辑、状态机、锁和事务。
+
+
+### 6.43 Store Proxy Repository 二级拆分
+
+- 基线 HEAD：`007b4b387cab0e852f430c81a659828444c96dd2`。
+- 将设备级代理路由模式读写独立至 `store_machine_proxy_mode.go`。
+- 将代理与Agent授权绑定的规范化、事务替换、创建及可选更新语义独立至 `store_proxy_agent_bindings.go`。
+- `store_proxies.go` 保留代理CRUD、批量删除/撤权、代理列表与Dashboard计数。
+- 保持设备模式与代理出口实体分离；保持machineCodes nil表示更新时不触碰授权、非nil空切片表示清空授权；保持授权替换的锁顺序、版本递增、撤权outbox及Apply失效事务。
+- 未运行gofmt、编译、单元测试、Race或Vet。
