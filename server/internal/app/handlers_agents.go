@@ -39,6 +39,15 @@ func (a *App) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unlockCommand()
+	// Drain any in-flight telemetry snapshot before committing revocation. The
+	// same fence is used by the telemetry worker and heartbeat status writer.
+	unlockTelemetry, telemetryLockErr := a.lockAgentTelemetryPersistenceContext(r.Context(), code)
+	if telemetryLockErr != nil {
+		if r.Context().Err() != nil { return }
+		writeErr(w, http.StatusRequestTimeout, "等待 Agent 遥测持久化锁超时")
+		return
+	}
+	defer unlockTelemetry()
 	// The per-node lock fences concurrent heartbeats, commands, ACKs and
 	// reconnects. Keep the global session mutex free while PostgreSQL revokes the
 	// credential and removes its associated records.
