@@ -1206,3 +1206,13 @@ prune dangling proxy/group/rule references
 - **当前验证状态：** 资源文件、HTML引用、双镜像COPY及测试代码已提交；最终HEAD完整Agent Go test/vet、Linux/RouterOS镜像构建和全套8项PR CI仍待完成。不得将中间版本的CI失败/取消标记为最终结果，也不得提前宣称通过。
 - 至此Agent代码模块化主批次已完成文件归位；下一阶段以最终CI失败反馈做集中修复，之后仅保留真实设备/环境验收，不继续无目标地切碎模块。
 - 未发布镜像、未部署、未触碰真实设备；PR #691继续Draft/Open。
+
+### 6.59 Agent 模块化批次 CI 结果记录
+
+- 本批代码验证基准 SHA：`63dc32f4fcd2c8c35aa80bf79bb6151e4dd35ba9`。
+- Agent 专项 workflow #52442523813：**成功**。Agent Go tests、go vet、Mihomo initialization safety、部署/升级/Host Isolation contracts 均成功；标准 Agent AMD64/ARM64 和 RouterOS Agent AMD64/ARM64 镜像构建均成功。
+- 发布边界：该 workflow 的 release guard、stage、promote、offline archive、GitHub Release 作业全部 skipped；镜像构建为 `push: false`，未发布、未推广、未创建Release。
+- Installer Validation #52442523797 中的 Agent runtime job 已成功；其余 Server installer/本地PostgreSQL作业在记录时仍在执行。
+- 同一代码SHA的完整PR workflow状态（记录时）：成功5项（Agent image validation、Admin Browser Acceptance、Documentation Validation、Source Archive、Mihomo DNS Core）；仍在执行3项（S5M-Server CI、Installer Validation、S5M-Server Multi-Architecture Image Validation）。仍在执行的项目不计为成功。
+- 本节是验证结果的文档记录，不修改生产代码；后续若再修改Agent源码，必须重新运行Agent tests/vet/contracts及标准/RouterOS双架构构建。
+- PR #691 保持Draft/Open，未合并；不部署、不发布、不操作真实Agent。
