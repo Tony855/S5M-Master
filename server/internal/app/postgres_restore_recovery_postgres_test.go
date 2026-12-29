@@ -749,7 +749,7 @@ func TestPostgresRestoreRecoveryRejectsStaleCatalogSnapshot(t *testing.T) {
 	if got := fixture.marker(t, fixture.journal.CandidateDatabase); got != "promoted-candidate" {
 		t.Fatalf("candidate marker=%q, want promoted-candidate", got)
 	}
-	if got := fixture.marker(t, fixture.journal.RetainedDatabase); got != "original-retained" {
+	if got := readRestoreRecoveryMarkerPreservingAllowConnections(t, fixture, fixture.journal.RetainedDatabase); got != "original-retained" {
 		t.Fatalf("retained marker=%q, want original-retained", got)
 	}
 	journal, err := readPostgresRestoreJournal(fixture.cfg.BackupDir)

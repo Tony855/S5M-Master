@@ -2851,3 +2851,9 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 失败一：恢复 context 与 advisory-lock connection 共用，取消后连接被 database/sql 标记为 bad connection，测试却错误地只接受 `context.Canceled`。现改为独立 `lockCtx` 和 `recoveryCtx`，验证恢复取消时 fail-closed。
 - 失败二：retained 数据库本来就禁止连接，测试直接连接读取数据标记被 PostgreSQL 正确拒绝。现增加仅用于断言的临时连接开关，读取后 defer 恢复 `ALLOW_CONNECTIONS=false`；生产恢复逻辑与门禁不变。
 - 另增加陈旧 catalog 快照测试：读取状态后由外部管理员重命名目标库，恢复协调器必须返回错误并保留 journal，不得误认旧快照为权威状态。
+
+
+### 批次 101 第二轮 CI 诊断
+- [Main Branch Validation #52636666384](https://github.com/Tony855/S5M-Master/actions/runs/52636666384)：Agent 与 Admin jobs 成功；Master PostgreSQL job 仅剩陈旧快照测试的 retained marker 读取路径失败。
+- 取消测试与真实 maintenance backend 终止测试均已通过。失败原因是陈旧快照测试仍直接连接一个按场景禁连的 retained 数据库；已将该读取改为临时开放、读取后恢复禁连的专用测试辅助函数。
+- 这仍是测试夹具访问方式问题，不是恢复协调器对陈旧 catalog 的误操作；生产状态机不改。

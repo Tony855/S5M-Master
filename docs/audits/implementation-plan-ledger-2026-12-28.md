@@ -1549,3 +1549,9 @@
 - 失败原因均在测试夹具：取消 recovery context 同时影响了持锁连接，pgx/database/sql 返回 `driver: bad connection`；maintenance-disconnect 用例尝试连接一个按场景正确设置为 `ALLOW_CONNECTIONS=false` 的 retained 数据库读取标记。
 - 修正：持锁/读取 catalog 使用独立 `lockCtx`，仅取消 `recoveryCtx`；新增 `readRestoreRecoveryMarkerPreservingAllowConnections`，仅在断言数据标记时短暂启用 retained 数据库连接，并用 defer 恢复原禁连状态。
 - 该失败没有证据表明生产恢复逻辑应放宽；不修改 `postgres_restore_recovery.go`，不改变活动连接门禁。
+
+
+### 批次 107 第二轮 CI 诊断补记
+- [Main Branch Validation #52636666384](https://github.com/Tony855/S5M-Master/actions/runs/52636666384)：Agent Race/Build 与 Admin JS/样式合同通过；Master PostgreSQL 全量测试只剩陈旧快照测试的断言读取失败。
+- 取消场景与 maintenance backend 真实断连场景均已通过。剩余失败发生在陈旧快照测试读取 retained 数据标记时，遗漏调用临时开放连接的测试辅助函数；PostgreSQL 正确拒绝了对 `ALLOW_CONNECTIONS=false` 数据库的直接连接。
+- 修正该测试读取路径，保持 retained 数据库禁连状态在断言前后不变；不修改生产恢复逻辑。
