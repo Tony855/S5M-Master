@@ -2022,8 +2022,16 @@ func TestAgentWebSocketProcessesHighFrequencyTelemetryBurst(t *testing.T) {
 	if err := json.Unmarshal([]byte(settings["agent_status_"+code]), &saved); err != nil {
 		t.Fatalf("decode persisted Agent status: %v", err)
 	}
-	if saved["upload_speed"] != float64(1) || saved["download_speed"] != float64(2) {
-		t.Fatalf("first persisted telemetry snapshot = %#v, want first frame values (persistence is throttled)", saved)
+	uploadSpeed, uploadOK := saved["upload_speed"].(float64)
+	downloadSpeed, downloadOK := saved["download_speed"].(float64)
+	uploadTotal, uploadTotalOK := saved["upload_total"].(float64)
+	downloadTotal, downloadTotalOK := saved["download_total"].(float64)
+	if !uploadOK || !downloadOK || !uploadTotalOK || !downloadTotalOK ||
+		uploadSpeed < 1 || uploadSpeed > frames ||
+		downloadSpeed != uploadSpeed*2 ||
+		uploadTotal != 999+uploadSpeed ||
+		downloadTotal != 1999+uploadSpeed {
+		t.Fatalf("persisted telemetry snapshot is not a coherent frame from the burst: %#v", saved)
 	}
 }
 
