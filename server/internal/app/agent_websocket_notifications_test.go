@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -152,6 +153,16 @@ func TestAgentWSConfigNotificationLoopRechecksPendingSnapshotAfterRetryInterval(
 	app, machineCode, _ := websocketTestApp(t)
 	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\n"); err != nil {
 		t.Fatalf("save approved Agent config: %v", err)
+	}
+	// The notification path deliberately requires a recent durable heartbeat
+	// and a complete lifecycle snapshot. Model those persisted heartbeat fields
+	// explicitly instead of relying only on the in-memory heartbeatReady gate.
+	receivedAt := time.Now().Unix()
+	if err := app.store.UpdateSettings(map[string]string{
+		"agent_lastseen_" + machineCode: strconv.FormatInt(receivedAt, 10),
+		"agent_status_" + machineCode: `{"agent_lifecycle_state_known":true,"agent_lifecycle_mode":"bootstrap_direct","agent_lifecycle_generation":0,"agent_lifecycle_applied_generation":0,"agent_lifecycle_acknowledged_generation":0,"agent_lifecycle_activated_generation":0,"agent_failed_apply_generation":0,"agent_failed_apply_receipt_pending":false,"runtime_platform":"linux_container","tun_supported":true}`,
+	}); err != nil {
+		t.Fatalf("persist authenticated heartbeat lifecycle snapshot: %v", err)
 	}
 	snapshot, err := app.createAgentApplySnapshot(context.Background(), machineCode, "notify-periodic-retry")
 	if err != nil { t.Fatalf("create immutable Apply snapshot: %v", err) }
