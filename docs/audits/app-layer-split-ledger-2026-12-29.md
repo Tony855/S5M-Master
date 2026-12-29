@@ -750,3 +750,12 @@ prune dangling proxy/group/rule references
 - 保持原路由绑定、中间件、请求JSON字段兼容、全局机器码拒绝、授权列表nil/empty语义、策略变更锁、先建立复核门禁再变更授权/代理、失败状态码及原有同步调用顺序不变。
 - 代理导入解析辅助函数与导入端点暂留原文件，避免把文本导入解析职责混入代理CRUD HTTP适配层。
 - 本批仅同package文件迁移；尚未执行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.14 Agent 注册、配置下发与身份认证 Handler 拆分（统一批次）
+
+- 基线 HEAD：`e071780d28f86f73efb111a235e674c86130be90`。
+- 新增 `server/internal/app/handlers_agent_registration.go`，迁移注册输入验证、恒时凭据比较、Agent注册端点、配置下发端点、Bearer身份与专属凭据二次验证、ETag条件请求辅助函数及凭据读取故障哨兵。
+- 保持注册限流、Token分配/撤销共享锁、注册持久化后再签发JWT、专属Token与全局Token隔离、请求Context超时、Agent配置读取串行锁、撤权后二次鉴权、配置乐观并发保存、ETag/304响应与原始YAML字节语义不变。
+- `agentMachineFromRequest` 保持原方法名与调用契约，供其他Agent处理器继续复用。
+- 本批仅同package文件迁移；未运行gofmt、Go编译、单元测试、Race或Vet。
