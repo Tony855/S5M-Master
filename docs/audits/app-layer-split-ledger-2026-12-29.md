@@ -759,3 +759,12 @@ prune dangling proxy/group/rule references
 - 保持注册限流、Token分配/撤销共享锁、注册持久化后再签发JWT、专属Token与全局Token隔离、请求Context超时、Agent配置读取串行锁、撤权后二次鉴权、配置乐观并发保存、ETag/304响应与原始YAML字节语义不变。
 - `agentMachineFromRequest` 保持原方法名与调用契约，供其他Agent处理器继续复用。
 - 本批仅同package文件迁移；未运行gofmt、Go编译、单元测试、Race或Vet。
+
+
+### 6.15 Agent Mihomo 更新信息与命令排队 Handler 拆分（统一批次）
+
+- 基线 HEAD：`18c5d3163e8afde2985778d0e589df8b8969e4e3`。
+- 新增 `server/internal/app/handlers_agent_mihomo_update.go`，迁移 `mihomoReleaseAsset`、`handleAgentMihomoUpdateInfo`、`handleQueueMihomoUpdate`。
+- 保持架构映射、官方Release来源与URL约束、响应大小上限、SHA-256计算、版本标签校验、管理员权限、命令排队与冲突/授权错误映射不变。
+- 仅拆分Mihomo更新HTTP职责；未改变Agent命令存储或运行时更新协议。
+- 未执行gofmt、编译、单元测试、Race或Vet。
