@@ -1110,3 +1110,18 @@ prune dangling proxy/group/rule references
 
 
 - 6.52 编译反馈修正：首轮 CI 发现单代理更新/删除入口仍调用旧的 App 校验方法（位于 `handlers_proxies.go`，而非批量Handler文件）。已将两处调用一并改为 `Store.ValidateExistingProxyIDsContext(r.Context(), ...)`，覆盖单代理与批量代理的全部四个调用点；后续以修复后的新HEAD重新执行完整PR workflow。
+
+
+### 6.53 Proxy-Agent Binding 查询、校验与批量事务模块分离
+
+- 基线 HEAD：`239c11aaa56e66d0cf2e2484c3171f99fdef4d31`。
+- 将原 `proxy_agent_bindings.go` 按职责拆分：
+  - `proxy_agent_bindings.go`：授权边模型、单代理授权历史查询、带授权代理列表查询。
+  - `store_proxy_agent_bindings_batch.go`：单入口兼容包装与多代理批量替换事务。
+  - `store_proxy_agent_bindings_queries.go`：授权集合一致性预检、Agent活动代理ID读取、授权代理过滤。
+  - `store_proxy_agent_bindings_validation.go`：Agent机器码/凭据/注册状态校验。
+- 原非Context `ListProxiesWithAgentBindings` 改为委托Context实现，避免重复查询逻辑；其他API和SQL行为不变。
+- 明确不合并 `replaceProxyAgentBindingsTx` 与 `ReplaceProxyAgentBindingsBatchContext`：前者属于单代理Create/Update事务，后者需要跨代理统一锁定、按Agent聚合撤权代理ID并生成批量Outbox；二者锁范围和撤权聚合语义不同，不能为去重而合并。
+- 仅移动既有函数并收敛一个完全重复的普通/Context查询入口；不改锁顺序、授权校验、revision/epoch、Outbox、pending Apply失效、事务提交或策略复核门禁。
+- 已核对相关静态脚本未硬编码旧源文件路径；既有单代理/批量/撤权Outbox/PostgreSQL并发测试保持原位并继续作为回归覆盖。
+- 本批需要在新HEAD执行完整8项PR CI，尤其验证PostgreSQL 17授权事务、race、Installer及双架构构建。
