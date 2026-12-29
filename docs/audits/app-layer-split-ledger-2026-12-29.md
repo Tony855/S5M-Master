@@ -711,3 +711,12 @@ prune dangling proxy/group/rule references
 - 保持登录限流、bcrypt等时序保护、Token签发、密码长度/字节限制、Context-aware用户读取与密码更新、并发密码修改冲突处理，以及浏览器实时会话撤销顺序不变。
 - `handleCreateBrowserEventsTicket` 未迁移，因为其属于Browser WebSocket ticket生命周期，不与登录/密码管理混放。
 - 本批仅做同package文件迁移；未改变认证中间件、JWT合同或用户存储实现。gofmt、Go测试、Race、Vet尚未在本环境执行，等待精确HEAD CI结果。
+
+
+### 6.10 Dashboard Overview Handler 拆分（统一批次）
+
+- 基线 HEAD：`9bbf5476275cbf5d214e5065ce33316dd28362ea`。
+- 新增 `server/internal/app/handlers_overview.go`，迁移 `handleOverview`、`countRemoteAgentOnline`、`countRemoteMihomoHealthy`。
+- 保持Dashboard snapshot读取、注册Agent过滤、remote telemetry构建、所有JSON字段/别名、计数来源和时间戳语义不变；计数仍委托既有 `internal/monitoring`。
+- 未触碰Store查询、Agent状态计算规则、前端响应合同或WebSocket事件。
+- 本批为同package职责迁移；gofmt、Go测试、Race、Vet尚未在本环境执行，必须以精确HEAD CI结果验证。
