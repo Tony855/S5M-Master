@@ -154,6 +154,11 @@ func TestAgentWebSocketConfigAvailableAfterHeartbeatAndOnReconnect(t *testing.T)
 
 func TestAgentWSConfigNotificationLoopRechecksPendingSnapshotAfterRetryInterval(t *testing.T) {
 	app, machineCode, _ := websocketTestApp(t)
+	app.agentWSMu.Lock()
+	if app.agentWSConnections == nil {
+		app.agentWSConnections = make(map[string]*agentWSConnection)
+	}
+	app.agentWSMu.Unlock()
 	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\n"); err != nil {
 		t.Fatalf("save approved Agent config: %v", err)
 	}
@@ -212,6 +217,11 @@ func TestAgentWSConfigNotificationLoopRechecksPendingSnapshotAfterRetryInterval(
 
 func TestAgentWSConfigNotificationRejectsSupersededSession(t *testing.T) {
 	app, machineCode, _ := websocketTestApp(t)
+	app.agentWSMu.Lock()
+	if app.agentWSConnections == nil {
+		app.agentWSConnections = make(map[string]*agentWSConnection)
+	}
+	app.agentWSMu.Unlock()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, upgradeErr := (&websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}).Upgrade(w, r, nil)
 		if upgradeErr != nil { return }
