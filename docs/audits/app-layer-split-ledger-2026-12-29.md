@@ -1243,3 +1243,11 @@ prune dangling proxy/group/rule references
 - 三个文件职责分别为 journal 持久化与验证、catalog 访问与状态表达、恢复编排与状态迁移；测试仍使用原 package 内类型和函数，不改变可见 API。
 - 不改变 PostgreSQL SQL、advisory lock、连接排空校验、状态阶段判定、补偿顺序、journal fsync/rename 或数据库保留策略。既有单元与 PostgreSQL 17 故障/重启测试继续覆盖这些行为。
 - 当前仅完成文件职责拆分和格式清理；未执行本地 Go/PostgreSQL 测试，CI 状态以最新 HEAD 的实际 Actions 结果为准。
+
+
+### 6.63 拆分后 CI 静态合同同步修正
+
+- 最新 Installer Validation 暴露一个旧静态合同仍直接读取已清理的空 `server/internal/app/handlers.go` 占位文件，导致 `FileNotFoundError`；失败发生在安装器源码静态断言准备阶段，并非 Go 编译、PostgreSQL 恢复逻辑或真实安装步骤失败。
+- 已将该合同改为聚合读取 `server/internal/app/handlers*.go` 的实际 Handler 模块，再统一断言旧控制器本地 Mihomo Handler 不存在；原有安全断言保持不变，没有降低覆盖范围。
+- Handler 模块聚合使用真实换行分隔；不恢复空占位文件，不修改生产 Handler/API。
+- 此合同修复后必须重新执行 Installer Validation 和完整 PR CI；失败的旧 run 不计为新 HEAD 的验证结果。
