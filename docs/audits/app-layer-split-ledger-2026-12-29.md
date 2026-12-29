@@ -1034,3 +1034,13 @@ prune dangling proxy/group/rule references
 - 基线 HEAD：`2f7473b7c98657e35f9080cb544ea02d9aa6988c`。
 - 移除 `store_proxies.go` 随代理路由模式/绑定方法迁移后不再使用的strings与time imports。
 - 未改变代理CRUD与撤权事务逻辑。
+
+
+### 6.45 Proxy HTTP Handler 二级拆分
+
+- 基线 HEAD：`d0d661b19f11fd42c7b8114b6bef580489a022ca`。
+- 新增 `handlers_machine_proxy_mode.go`，迁移设备级代理路由模式读取/更新接口。
+- 新增 `handlers_proxy_bulk.go`，迁移代理ID集合校验、批量删除与批量Agent授权接口。
+- `handlers_proxies.go` 保留单代理列表/创建/更新/删除与代理字段校验。
+- 保持管理员授权、策略复核门禁先行、代理授权nil/empty语义、请求体限制、原错误码和同步触发顺序不变。
+- 未运行gofmt、编译、单元测试、Race或Vet。
