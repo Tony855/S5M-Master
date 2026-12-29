@@ -1191,3 +1191,18 @@ prune dangling proxy/group/rule references
 - 本批未拆 `agent/index.html` 的内联CSS/JS；页面资源拆分留待镜像COPY、静态资源路径、no-cache响应和页面合同一起验证，避免只改HTML而导致镜像运行时404。
 - **验证状态：** 文件与函数迁移已提交到 `dev`；本次尚未获得最终HEAD的完整CI结果，不宣称Go编译、Race、RouterOS构建或镜像构建通过。需以本节之后的最新HEAD执行Agent合同/测试、Linux与RouterOS双架构构建及PR全套workflow。
 - 未发布镜像、未部署、未触碰真实设备；PR #691仍保持Draft/Open。
+
+### 6.58 Agent 设备注册页静态资源拆分与服务合同
+
+- 将 `agent/index.html` 中原内联 CSS/JavaScript 分别迁移到：
+  - `agent/assets/registration.css`
+  - `agent/assets/registration.js`
+- HTML 改为引用 `/assets/registration.css` 与 defer 加载的 `/assets/registration.js`；CSS/JS 内容保持原有实现，不改变页面DOM、状态轮询、绑定请求、错误提示或交互逻辑。
+- `agent/http_server.go` 增加独立静态资源 Handler，限制 GET/HEAD，保留 no-store/no-cache 响应头；注册页自身原有 no-cache 行为不变。
+- 标准 Agent 与 RouterOS 两份 Dockerfile 均显式复制 `agent/assets/` 到 `/app/assets/`，避免镜像运行时静态资源缺失。
+- `agent/main_test.go` 页面源码合同改为同时读取HTML/CSS/JS；新增外部资源引用、文件存在性、静态资源HTTP返回和缓存策略测试。
+- 本次拆分覆盖页面的CSS/JS资源层；没有改动页面业务逻辑，没有改变静态资源路径之外的API/HTTP合同。
+- 中间CI反馈已用于修复Go文件迁移中的函数签名边界和包级依赖导入；最新代码提交 `fb9d2e1f9a7e69e7a0875d76aeed0237c8ceeb4a` 后又补充了配置模块fmt依赖，随后加入资源Handler与页面合同测试。最终台帐提交后必须以最终HEAD重新执行完整PR workflow。
+- **当前验证状态：** 资源文件、HTML引用、双镜像COPY及测试代码已提交；最终HEAD完整Agent Go test/vet、Linux/RouterOS镜像构建和全套8项PR CI仍待完成。不得将中间版本的CI失败/取消标记为最终结果，也不得提前宣称通过。
+- 至此Agent代码模块化主批次已完成文件归位；下一阶段以最终CI失败反馈做集中修复，之后仅保留真实设备/环境验收，不继续无目标地切碎模块。
+- 未发布镜像、未部署、未触碰真实设备；PR #691继续Draft/Open。
