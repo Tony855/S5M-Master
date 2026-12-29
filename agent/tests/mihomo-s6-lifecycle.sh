@@ -84,6 +84,23 @@ run_service_case() {
   SERVICE_DIR="$TMP/$name/service"
   MIHOMO_HOME="$TMP/$name/data" S5M_TEST_STATE="$TMP/$name/state" S5M_TEST_EVENTS="$TMP/$name/events" S5M_TEST_MIHOMO_PID="$TMP/$name/mihomo.pid" s6-supervise "$SERVICE_DIR" &
   SUPERVISOR_PID=$!
+  # s6-supervise creates supervise/status asynchronously. s6-svwait treats
+  # a missing status file as fatal, so wait for the control directory before
+  # asking s6 to wait for the service state.
+  attempt=0
+  while [ ! -e "$SERVICE_DIR/supervise/status" ]; do
+    if ! kill -0 "$SUPERVISOR_PID" 2>/dev/null; then
+      echo "$name s6-supervise exited before creating supervise/status" >&2
+      return 1
+    fi
+    if [ "$attempt" -ge 100 ]; then
+      echo "$name s6-supervise did not create supervise/status" >&2
+      find "$SERVICE_DIR" -maxdepth 2 -print >&2 2>/dev/null || true
+      return 1
+    fi
+    sleep 0.1
+    attempt=$((attempt + 1))
+  done
   s6-svwait -u -t 10000 "$SERVICE_DIR"
   sleep 2
   if grep -q '^start$' "$TMP/$name/events"; then

@@ -113,6 +113,7 @@ COPY --from=agent-builder /out/mmdb-verify-target /usr/local/bin/mmdb-verify
 COPY --from=mihomo-fetch /usr/local/bin/mihomo /usr/local/bin/mihomo
 COPY --from=mmdb-fetch /out/Country.mmdb /app/Country.mmdb
 COPY agent/index.html /app/index.html
+COPY agent/assets/ /app/assets/
 COPY agent/healthcheck.sh /healthcheck.sh
 COPY agent/default-config.yaml /app/default-config.yaml
 COPY agent/cont-init.d/ /etc/cont-init.d/

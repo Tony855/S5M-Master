@@ -1,0 +1,225 @@
+package main
+
+import (
+	"encoding/json"
+	"sync"
+	cryptorand "crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Stable device identity helpers and their read-only HTTP endpoints.
+func normalizeMachineID(data []byte) string {
+	id := strings.ToLower(strings.TrimSpace(string(data)))
+	if len(id) < 11 || len(id) > 32 {
+		return ""
+	}
+	for _, ch := range id {
+		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) {
+			return ""
+		}
+	}
+	if strings.Trim(id, "0") == "" {
+		return ""
+	}
+	return id
+}
+
+func machineIDPath() string {
+	return filepath.Join(mihomoHome(), "machine-id")
+}
+
+func validStoredFallbackMachineID(data []byte) string {
+	id := strings.ToLower(strings.TrimSpace(string(data)))
+	if len(id) != 32 {
+		return ""
+	}
+	for _, ch := range id {
+		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) {
+			return ""
+		}
+	}
+	if strings.Trim(id, "0") == "" {
+		return ""
+	}
+	return id
+}
+
+func readSystemMachineID(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	id := normalizeMachineID(data)
+	if len(id) < 16 {
+		return "", fmt.Errorf("系统机器标识文件长度不足 16 位或格式无效")
+	}
+	return id[:16], nil
+}
+
+func loadOrCreateMachineID(systemPath, storagePath string) (string, error) {
+	// Startup registration, the machine-id endpoint, and the public bind
+	// handler can race. Serialize fallback creation so every caller observes
+	// the same persisted identity rather than returning competing random IDs.
+	machineIDPersistenceMu.Lock()
+	defer machineIDPersistenceMu.Unlock()
+
+	if id, err := readSystemMachineID(systemPath); err == nil {
+		return id, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(storagePath), 0700); err != nil {
+		return "", fmt.Errorf("创建机器标识持久化目录失败")
+	}
+	if data, err := readTransactionFileNoFollow(storagePath, 128); err == nil {
+		if id := validStoredFallbackMachineID(data); id != "" {
+			// Also complete a directory sync after a prior startup may have
+			// observed the file following an interrupted durability commit.
+			if err := syncDirectoryForFile(storagePath); err != nil {
+				return "", fmt.Errorf("同步备用机器标识目录失败: %w", err)
+			}
+			return id[:16], nil
+		}
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("读取备用机器标识失败: %w", err)
+	}
+	randomID := make([]byte, 16)
+	if _, err := cryptorand.Read(randomID); err != nil {
+		return "", fmt.Errorf("生成备用机器标识失败: %w", err)
+	}
+	fullID := hex.EncodeToString(randomID)
+	tmp, err := os.CreateTemp(filepath.Dir(storagePath), ".machine-id-*")
+	if err != nil {
+		return "", fmt.Errorf("创建机器标识临时文件失败")
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if err := tmp.Chmod(0600); err != nil {
+		_ = tmp.Close()
+		return "", fmt.Errorf("设置机器标识文件权限失败")
+	}
+	if _, err := tmp.WriteString(fullID + "\n"); err != nil {
+		_ = tmp.Close()
+		return "", fmt.Errorf("写入备用机器标识失败: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return "", fmt.Errorf("同步备用机器标识失败: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return "", fmt.Errorf("关闭机器标识临时文件失败: %w", err)
+	}
+	if err := os.Rename(tmpPath, storagePath); err != nil {
+		if data, readErr := readTransactionFileNoFollow(storagePath, 128); readErr == nil {
+			if id := validStoredFallbackMachineID(data); id != "" {
+				if syncErr := syncDirectoryForFile(storagePath); syncErr == nil {
+					return id[:16], nil
+				}
+			}
+		}
+		return "", fmt.Errorf("持久化备用机器标识失败: %w", err)
+	}
+	if err := syncDirectoryForFile(storagePath); err != nil {
+		return "", fmt.Errorf("同步备用机器标识目录失败: %w", err)
+	}
+	return fullID[:16], nil
+}
+
+func getMachineID() (string, error) {
+	// A bound Agent must retain the exact identity that its dedicated Master
+	// credential was issued for. New/unbound Agents use the 16-character ID.
+	configPath := filepath.Join(mihomoHome(), "agent.json")
+	if data, err := os.ReadFile(configPath); err == nil {
+		var cfg Config
+		if err := json.Unmarshal(data, &cfg); err != nil {
+			return "", fmt.Errorf("读取现有 Agent 绑定配置失败: %w", err)
+		}
+		if strings.TrimSpace(cfg.Token) != "" {
+			if stored := normalizeMachineID([]byte(cfg.MachineCode)); stored != "" {
+				if len(stored) != 11 && len(stored) != 16 {
+					return "", fmt.Errorf("现有绑定机器码长度无效，拒绝更改已绑定设备身份")
+				}
+				return stored, nil
+			}
+			// Older releases did not persist MachineCode in agent.json. Preserve
+			// their historical 11-character identity before upgrading the format.
+			legacyID, idErr := readSystemMachineID("/etc/machine-id")
+			if idErr != nil {
+				legacyID, idErr = loadOrCreateMachineID("/etc/machine-id", machineIDPath())
+			}
+			if idErr != nil || len(legacyID) < 11 {
+				return "", fmt.Errorf("无法恢复旧版 Agent 绑定机器码")
+			}
+			cfg.MachineCode = legacyID[:11]
+			updated, marshalErr := json.Marshal(cfg)
+			if marshalErr != nil {
+				return "", fmt.Errorf("序列化旧版 Agent 绑定身份失败")
+			}
+			if writeErr := atomicWriteFile(configPath, updated, 0600); writeErr != nil {
+				return "", fmt.Errorf("持久化旧版 Agent 绑定身份失败: %w", writeErr)
+			}
+			return cfg.MachineCode, nil
+		}
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("读取 Agent 绑定配置失败: %w", err)
+	}
+	return loadOrCreateMachineID("/etc/machine-id", machineIDPath())
+}
+
+func agentHostname() (string, error) {
+	// Docker containers normally have their own hostname (often the container ID).
+	// Deployments should pass the host OS hostname via S5M_HOSTNAME.
+	if hostname := strings.TrimSpace(os.Getenv("S5M_HOSTNAME")); hostname != "" {
+		return hostname, nil
+	}
+	hostname, err := os.Hostname()
+	if err != nil {
+		return "", err
+	}
+	hostname = strings.TrimSpace(hostname)
+	if hostname == "" {
+		return "", fmt.Errorf("hostname is empty")
+	}
+	return hostname, nil
+}
+
+func hostnameHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "仅允许 GET", http.StatusMethodNotAllowed)
+		return
+	}
+	hostname, err := agentHostname()
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if err != nil {
+		http.Error(w, "无法读取主机名", http.StatusInternalServerError)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]string{"hostname": hostname})
+}
+
+func machineIDHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "仅允许 GET", http.StatusMethodNotAllowed)
+		return
+	}
+	id, err := getMachineID()
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"error": "无法生成或读取机器标识: " + err.Error(),
+		})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]string{"machine_id": id})
+}
+
+
+var machineIDPersistenceMu sync.Mutex

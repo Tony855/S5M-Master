@@ -1,12 +1,16 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 func TestStoreRestoreGateRemainsClosedWhenRecoveryFails(t *testing.T) {
@@ -104,5 +108,134 @@ func TestStoreRestoreGateWaitsForInflightAPIAndRejectsNewRequests(t *testing.T) 
 	gated.ServeHTTP(afterRecorder, httptest.NewRequest(http.MethodGet, "/api/v1/proxies", nil))
 	if afterRecorder.Code != http.StatusOK {
 		t.Fatalf("API request after restore release status=%d, want %d", afterRecorder.Code, http.StatusOK)
+	}
+}
+
+
+func TestCloseWebSocketsCancelsBrowserRPCContextsAndClosesSocket(t *testing.T) {
+	serverRead := make(chan error, 1)
+	upgrader := websocket.Upgrader{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			serverRead <- err
+			return
+		}
+		defer conn.Close()
+		_, _, err = conn.ReadMessage()
+		serverRead <- err
+	}))
+	defer server.Close()
+
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatalf("dial test WebSocket: %v", err)
+	}
+	defer conn.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	client := &browserEventClient{ctx: ctx, cancel: cancel, conn: conn}
+	app := &App{browserWSClients: map[*browserEventClient]struct{}{client: {}}}
+
+	app.CloseWebSockets("test shutdown")
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("browser RPC context was not canceled during WebSocket shutdown")
+	}
+	select {
+	case err := <-serverRead:
+		if err == nil {
+			t.Fatal("server-side WebSocket read unexpectedly succeeded after shutdown")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("browser WebSocket connection remained open after shutdown")
+	}
+}
+
+
+func TestBrowserWebSocketDoesNotHoldStoreLeaseForConnectionLifetime(t *testing.T) {
+	app := &App{}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	handler := app.withStoreAccessGate(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		close(entered)
+		<-release // Model the lifetime of an upgraded browser WebSocket.
+	}))
+
+	done := make(chan struct{})
+	go func() {
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/events/ws", nil))
+		close(done)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("browser WebSocket handler did not start")
+	}
+
+	storeLockAcquired := make(chan struct{})
+	storeLockReleased := make(chan struct{})
+	go func() {
+		app.storeAccessMu.Lock()
+		close(storeLockAcquired)
+		app.storeAccessMu.Unlock()
+		close(storeLockReleased)
+	}()
+	select {
+	case <-storeLockAcquired:
+		// Restore can take the exclusive gate; each RPC separately owns a lease.
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("long-lived browser WebSocket retained the Store read lock")
+	}
+	<-storeLockReleased
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("browser WebSocket handler did not exit")
+	}
+}
+
+
+func TestBrowserSessionRevocationCancelsRPCContextBeforeSocketClose(t *testing.T) {
+	serverRead := make(chan error, 1)
+	upgrader := websocket.Upgrader{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			serverRead <- err
+			return
+		}
+		defer conn.Close()
+		_, _, err = conn.ReadMessage()
+		serverRead <- err
+	}))
+	defer server.Close()
+
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatalf("dial test WebSocket: %v", err)
+	}
+	defer conn.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	client := &browserEventClient{ctx: ctx, cancel: cancel, conn: conn, username: "admin"}
+	app := &App{browserWSClients: map[*browserEventClient]struct{}{client: {}}}
+
+	app.revokeBrowserEventSessions("admin")
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("browser RPC context was not cancelled during session revocation")
+	}
+	select {
+	case err := <-serverRead:
+		if err == nil {
+			t.Fatal("server-side WebSocket read unexpectedly succeeded after session revocation")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("browser WebSocket remained open after session revocation")
 	}
 }

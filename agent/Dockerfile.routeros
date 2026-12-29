@@ -110,6 +110,7 @@ COPY --from=agent-builder /out/mmdb-verify-target /usr/local/bin/mmdb-verify
 COPY --from=mihomo-fetch /out/mihomo /usr/local/bin/mihomo.initial
 COPY --from=mmdb-fetch /out/Country.mmdb /app/Country.mmdb
 COPY agent/index.html /app/index.html
+COPY agent/assets/ /app/assets/
 COPY agent/healthcheck-routeros.sh /healthcheck.sh
 COPY agent/default-config-routeros.yaml /app/default-config.yaml
 COPY agent/routeros/cont-init.d/ /etc/cont-init.d/

@@ -1,47 +1,74 @@
 'use strict';
-
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-
-const app = fs.readFileSync('server/web/app.js', 'utf8');
+const vm = require('node:vm');
+const moduleSource = fs.readFileSync('server/web/admin-proxies.js', 'utf8');
 const html = fs.readFileSync('server/web/index.html', 'utf8');
-const loader = app.match(/const loadProxies = async \(\) => \{[\s\S]*?\n    \};/);
-assert.ok(loader, 'proxy list loader must exist');
-assert.match(app, /let proxyReloadQueued = false;/,
-  'proxy refresh queue state must be initialized');
-assert.match(loader[0], /if \(loadingProxies\.value\) \{\s*proxyReloadQueued = true;\s*return;\s*\}/,
-  'overlapping proxy list requests must be coalesced');
-assert.match(loader[0], /if \(proxyReloadQueued\) \{\s*proxyReloadQueued = false;\s*Promise\.resolve\(\)\.then\(\(\) => loadProxies\(\)\);\s*\}/,
-  'a refresh requested during an active load must run once after it completes');
-assert.match(loader[0], /if \(!Array\.isArray\(result\.data\)\) throw new Error\('服务器返回的代理列表格式无效'\)/,
-  'malformed proxy list responses must be treated as load failures');
-assert.match(loader[0], /selectedProxyIds\.value = selectedProxyIds\.value\.filter\(id => availableProxyIds\.has\(Number\(id\)\)\)/,
-  'successful refresh must discard selections for deleted proxies');
-assert.match(loader[0], /syncDesktopProxySelection\(\)/,
-  'successful refresh must synchronize desktop selection state');
-assert.doesNotMatch(loader[0], /proxies\.value = Array\.isArray\(result\.data\) \? result\.data : \[\]/,
-  'invalid response shapes must not silently appear as an empty proxy list');
-assert.match(app, /if \(proxyLoadError\.value\) return showMsg\('代理列表读取失败，请先重新加载并确认当前数据。', 'warning'\)/,
-  'bulk operations must be blocked while proxy list state is uncertain');
-assert.match(html, /:disabled="!bulkMachineCodes\.length \|\| Boolean\(proxyLoadError\)"/,
-  'bulk authorization button must be disabled on list load failure');
-assert.match(html, /@click="bulkDeleteProxies" :disabled="Boolean\(proxyLoadError\)"/,
-  'bulk deletion button must be disabled on list load failure');
-
-assert.match(html, /@click="openEditProxy\(scope\.row\)" :disabled="Boolean\(proxyLoadError\)"/,
-  'desktop edit action must be disabled while proxy data is stale');
-assert.match(html, /@click="deleteProxy\(scope\.row\)" :disabled="Boolean\(proxyLoadError\)"/,
-  'desktop delete action must be disabled while proxy data is stale');
-assert.match(html, /@click="openEditProxy\(item\)" :disabled="Boolean\(proxyLoadError\)"/,
-  'mobile edit action must be disabled while proxy data is stale');
-assert.match(html, /@click="deleteProxy\(item\)" :disabled="Boolean\(proxyLoadError\)"/,
-  'mobile delete action must be disabled while proxy data is stale');
-
-console.log('PASS proxy management state regression tests');
-
-assert.match(app, /const availableMachineCodes = computed\(\(\) => Array\.from\(new Set\([\s\S]*?agentEntries\.value\.filter\(agent => agent\.authorized === true\)/,
-  'proxy authorization selector must include only authorized Agent devices');
-assert.match(html, /placeholder="选择一个或多个已授权 Agent；留空表示不授权"/,
-  'proxy authorization selector must describe the authorization state, not registration state');
-assert.doesNotMatch(html, /已注册 Agent/,
-  'proxy authorization UI must not expose a separate registration label');
+const sandbox = { window: {} };
+vm.runInNewContext(moduleSource, sandbox, { filename: 'admin-proxies.js' });
+assert.equal(typeof sandbox.window.S5MAdminProxies.createProxies, 'function');
+const deferred = () => { let resolve, reject; const promise = new Promise((res, rej) => { resolve = res; reject = rej; }); return { promise, resolve, reject }; };
+const flushMicrotasks = async () => { for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve)); };
+const requests = [], messages = [], tableCalls = [], watchers = [];
+const ref = value => ({ value });
+const computed = getter => Object.defineProperty({}, 'value', { get: getter });
+const proxyModule = sandbox.window.S5MAdminProxies.createProxies({
+  ref, reactive: value => value, computed,
+  watch: (source, callback) => watchers.push(callback),
+  nextTick: callback => callback(),
+  api: async path => ({ ok: true, status: 200, json: async () => ({ message: path }) }),
+  sendBrowserWSControl: () => { const request = deferred(); requests.push(request); return request.promise; },
+  showMsg: (...args) => messages.push(args),
+  parseErr: async response => 'HTTP ' + response.status,
+  ElementPlus: { ElMessageBox: { confirm: async () => true } },
+  windowRef: { confirm: () => true, FileReader: class {}, S5MAdminProxyImport: { parseJSON: () => ({ links: [], format: 'generic' }) }, console: { warn() {} } },
+  agentEntries: ref([{ code: 'A', authorized: true }, { code: 'B', authorized: false }, { code: 'C', authorized: true }]),
+  isCompactViewport: ref(false), consoleRef: { warn() {} }
+});
+(async () => {
+  assert.deepEqual(Array.from(proxyModule.availableMachineCodes.value), ['A', 'C']);
+  proxyModule.selectedProxyIds.value = [1, 99];
+  proxyModule.activeGroup.value = 'A';
+  const first = proxyModule.loadProxies();
+  await proxyModule.loadProxies();
+  assert.equal(requests.length, 1, 'overlapping proxy refreshes must coalesce');
+  requests[0].resolve({ data: [{ id: 1, machine_codes: ['A'] }, { id: 2, machine_codes: ['B'] }] });
+  await first;
+  await flushMicrotasks();
+  assert.equal(requests.length, 2, 'a queued refresh must run once after the active request');
+  assert.deepEqual(Array.from(proxyModule.selectedProxyIds.value), [1]);
+  assert.equal(proxyModule.activeGroup.value, 'A');
+  requests[1].resolve({ data: [{ id: 2, machine_codes: ['B'] }] });
+  await flushMicrotasks();
+  assert.equal(proxyModule.activeGroup.value, 'ALL');
+  const beforeInvalid = proxyModule.proxies.value;
+  const invalid = proxyModule.loadProxies();
+  requests[2].resolve({ data: { malformed: true } });
+  await invalid;
+  assert.match(proxyModule.proxyLoadError.value, /代理列表格式无效/);
+  assert.equal(proxyModule.proxies.value, beforeInvalid, 'malformed data must preserve the last usable snapshot');
+  assert.equal(proxyModule.loadingProxies.value, false);
+  const table = { clearSelection() { tableCalls.push('clear'); }, toggleRowSelection(row, selected) { tableCalls.push([row.id, selected]); } };
+  proxyModule.proxyTableRef.value = table;
+  proxyModule.selectedProxyIds.value = [2];
+  watchers[0](false);
+  assert.deepEqual(tableCalls, ['clear', [2, true]]);
+  proxyModule.toggleMobileProxySelection(3, true);
+  assert.deepEqual(Array.from(proxyModule.selectedProxyIds.value), [2, 3]);
+  proxyModule.selectedProxyIds.value = [];
+  proxyModule.toggleSelectAllFilteredProxies();
+  assert.deepEqual(Array.from(proxyModule.selectedProxyIds.value), [2]);
+  console.log('PASS proxy management domain regression tests');
+})().catch(error => { console.error(error); process.exitCode = 1; });
+assert.match(moduleSource, /if \(loadingProxies\.value\) \{[\s\S]*proxyReloadQueued = true/);
+assert.match(moduleSource, /if \(proxyReloadQueued\) \{[\s\S]*proxyReloadQueued = false[\s\S]*loadProxies\(\)/);
+assert.match(moduleSource, /if \(!Array\.isArray\(result\.data\)\) throw new Error\('服务器返回的代理列表格式无效'\)/);
+assert.match(moduleSource, /if \(proxyLoadError\.value\) return showMsg\('代理列表读取失败，请先重新加载并确认当前数据。', 'warning'\)/);
+assert.match(html, /:disabled="!bulkMachineCodes\.length \|\| Boolean\(proxyLoadError\)"/);
+assert.match(html, /@click="bulkDeleteProxies" :disabled="Boolean\(proxyLoadError\)"/);
+assert.match(html, /@click="openEditProxy\(scope\.row\)" :disabled="Boolean\(proxyLoadError\)"/);
+assert.match(html, /@click="deleteProxy\(scope\.row\)" :disabled="Boolean\(proxyLoadError\)"/);
+assert.match(html, /@click="openEditProxy\(item\)" :disabled="Boolean\(proxyLoadError\)"/);
+assert.match(html, /@click="deleteProxy\(item\)" :disabled="Boolean\(proxyLoadError\)"/);
+assert.match(html, /placeholder="选择一个或多个已授权 Agent；留空表示不授权"/);
+assert.doesNotMatch(html, /已注册 Agent/);

@@ -1,0 +1,75 @@
+'use strict';
+const assert=require('node:assert/strict');const fs=require('node:fs');const vm=require('node:vm');
+const sandbox={window:{}};vm.runInNewContext(fs.readFileSync('server/web/admin-agents.js','utf8'),sandbox,{filename:'admin-agents.js'});
+assert.equal(typeof sandbox.window.S5MAdminAgents.createAgents,'function');
+const apiCalls=[],wsCalls=[],messages=[],confirmations=[];let statusRevision=0,bindingRevision=0,projectQueue=[];
+let proxyModeResponse={A:'rule',B:'game'};let hostState={generation:7,enabled:true,policy:{trusted_sources:{ipv4:['192.0.2.1'],ipv6:['2001:db8::1/64']}}};
+const response=data=>({ok:true,status:200,json:async()=>data});
+const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise};};
+const flush=async()=>{for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));};
+let listQueue=[];
+const api=async(path,options={})=>{
+ apiCalls.push({path,options});
+ if(path==='/api/v1/nodes/proxy-modes')return response(proxyModeResponse);
+ if(path.endsWith('/source-routing'))return response({pools:[{id:1,name:'LAN',cidr:'192.168.1.0/24',enabled:true}],proxies:[{proxy_id:11,selected:true,pool_id:1,allocation_mode:'single'}]});
+ if(path.includes('/host-isolation/audit'))return response({items:[{event:'enabled'}]});
+ if(path.endsWith('/host-isolation')&&options.method==='PUT'){hostState={...hostState,enabled:true};return response({message:'saved'});}
+ if(path.endsWith('/host-isolation'))return response(hostState);
+ if(path.endsWith('/host-isolation/retry'))return response({message:'retry queued'});
+ if(path.endsWith('/proxy-mode'))return response({message:'mode saved'});
+ return response({message:'ok'});
+};
+const win={confirm:()=>true,fetch:async()=>({ok:true,status:200,json:async()=>({token:'subscription-token'})}),URL:class{constructor(path){this.path=path;this.searchParams={set(){}}}toString(){return this.path;}},location:{href:'https://master.example/'},console:{warn(){},error(){}}};
+const selectedConfigNode={value:''},configYaml={value:''},pageRef={value:'dashboard'};
+const agents=sandbox.window.S5MAdminAgents.createAgents({
+ ref:value=>({value}),reactive:value=>value,computed:getter=>Object.defineProperty({},'value',{get:getter}),watch(){},
+ api,sendBrowserWSControl:async payload=>{wsCalls.push(payload);if(payload.type==='agents.list.get'){const item=listQueue.shift();return item?(item.promise||item):{data:{A:{server_time:1000}}};}if(payload.type==='agent.binding.generate')return {data:{token:'generated-token'}};if(payload.type==='agent.binding.revoke')return {message:'revoked'};if(payload.type==='agent.mihomo.update')return {message:'update queued'};return {data:{ok:true,message:'done'}};},
+ showMsg:(...args)=>messages.push(args),ElementPlus:{ElMessageBox:{confirm:async(...args)=>{confirmations.push(args);},prompt:async()=>({value:'remark'})}},
+ windowRef:win,adminAgentSnapshot:{project:()=>projectQueue.length?projectQueue.shift():[{code:'A',authorized:true,online:true}]},page:pageRef,
+ getAgentBindingRevision:()=>bindingRevision,getAgentStatusRevision:()=>statusRevision,
+ syncServerClock(){},serverNowSeconds:()=>1000,isAgentHeartbeatOnline:()=>true,normalizeTelemetryFields:x=>x,
+ normalizeMihomoVersion:x=>x,formatAgentTimestamp:x=>String(x),
+ selectedConfigNode,configYaml,safeCopy:async()=>true,authHeaders:()=>({Authorization:'Bearer x'}),logout(){},consoleRef:win.console
+});
+(async()=>{
+ agents.agentEntries.value=[{code:'keep'}];
+ const one=deferred(),two=deferred();listQueue=[one,two];projectQueue=[[{code:'stale'}],[{code:'fresh'}]];
+ const first=agents.loadAgentsData();statusRevision=1;
+ one.resolve({data:{A:{server_time:1000}}});await first;await flush();
+ assert.deepEqual(Array.from(agents.agentEntries.value).map(x=>x.code),['keep'],'stale list must not overwrite a newer live status');
+ assert.equal(wsCalls.filter(x=>x.type==='agents.list.get').length,2,'status revision changes must schedule one fresh list');
+ two.resolve({data:{A:{server_time:1000}}});await flush();
+ assert.deepEqual(Array.from(agents.agentEntries.value).map(x=>x.code),['fresh']);
+
+ agents.hostIsolationInput.value='192.0.2.1\n198.51.100.0/24\n2001:db8::1/64\n2001:db8:1::/48\n192.0.2.1\nbad';
+ assert.deepEqual(Array.from(agents.hostIsolationParsed.value.ipv4),['192.0.2.1','198.51.100.0/24']);
+ assert.deepEqual(Array.from(agents.hostIsolationParsed.value.ipv6),['2001:db8::1/64','2001:db8:1::/48']);
+ assert.deepEqual(Array.from(agents.hostIsolationParsed.value.duplicates),['192.0.2.1']);
+ assert.equal(agents.hostIsolationParsed.value.invalid[0].line,6);
+ agents.hostIsolationMachineCode.value='A';agents.hostIsolationState.value={generation:7,enabled:true,policy:{}};
+ agents.hostIsolationInput.value='';const beforeEmpty=apiCalls.length;await agents.saveAgentHostIsolation(true);
+ assert.equal(apiCalls.length,beforeEmpty,'empty allowlist must never be sent to enable Host Isolation');
+ assert.match(agents.hostIsolationError.value,/白名单为空时保持网络隔离关闭/);
+ agents.hostIsolationInput.value='10.0.0.1\n2001:db8::5/64';await agents.saveAgentHostIsolation(true);
+ const put=apiCalls.find(x=>x.path.endsWith('/host-isolation')&&x.options.method==='PUT');
+ const body=JSON.parse(put.options.body);assert.equal(body.expected_generation,7);assert.deepEqual(body.policy.trusted_sources.ipv4,['10.0.0.1']);assert.deepEqual(body.policy.trusted_sources.ipv6,['2001:db8::5/64']);
+
+ await agents.loadAgentSourceRouting('A');assert.equal(agents.sourceRoutingDrafts.A[0].proxy_id,11);
+ proxyModeResponse={A:'rule',B:'game'};await agents.loadMachineProxyModes([{code:'A'},{code:'B'}]);
+ assert.equal(agents.machineProxyModes.A,'rule');assert.equal(agents.machineProxyModes.B,'game');
+ proxyModeResponse={A:'rule'};await agents.loadMachineProxyModes([{code:'A'},{code:'B'}]);
+ assert.ok(agents.machineProxyModeLoadErrors.A);
+ const beforeBlocked=apiCalls.length;await agents.saveMachineProxyMode('A');assert.equal(apiCalls.length,beforeBlocked,'mode save must be blocked while source mode load is uncertain');
+ delete agents.machineProxyModeLoadErrors.A;agents.machineProxyModes.A='rule';await agents.saveMachineProxyMode('A');
+ assert.ok(apiCalls.some(x=>x.path.endsWith('/proxy-mode')&&x.options.method==='PUT'));
+
+ agents.kernelUpdateMachineCode.value='A';agents.kernelUpdateInfo.value={arch:'x86_64',current_version:'v1.0.0'};
+ agents.kernelUpdateVersion.value='v1.2.3';agents.kernelUpdateSHA256.value='a'.repeat(64);
+ await agents.queueAgentKernelUpdate();assert.ok(wsCalls.some(x=>x.type==='agent.mihomo.update'&&x.sha256==='a'.repeat(64)));
+ const updatesBefore=wsCalls.filter(x=>x.type==='agent.mihomo.update').length;agents.kernelUpdateSHA256.value='bad';await agents.queueAgentKernelUpdate();
+ assert.equal(wsCalls.filter(x=>x.type==='agent.mihomo.update').length,updatesBefore,'invalid SHA-256 must block kernel update queueing');
+
+ agents.newMachineCode.value='NEW';await agents.generateAgentToken();assert.equal(agents.generatedToken.value,'generated-token');assert.equal(agents.newMachineCode.value,'');
+ selectedConfigNode.value='A';configYaml.value='old yaml';await agents.deleteAgent('A');assert.equal(selectedConfigNode.value,'');assert.equal(configYaml.value,'');
+ console.log('PASS Agent management module regression tests');
+})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -7,13 +7,10 @@ on:
       - "scripts/validate-source-archive.py"
       - "scripts/tests/test-source-archive-validation.py"
       - ".github/workflows/source-archive-validation.yml"
-  push:
-    branches: [main]
-    paths:
-      - "source.zip"
-      - "scripts/validate-source-archive.py"
-      - "scripts/tests/test-source-archive-validation.py"
-      - ".github/workflows/source-archive-validation.yml"
+
+concurrency:
+  group: source-archive-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -29,7 +26,7 @@ jobs:
         if: hashFiles('source.zip') != ''
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.23.x"
+          go-version: "1.27.5"
           cache: false
       - name: Validate and build bundled server archive when present
         if: hashFiles('source.zip') != ''

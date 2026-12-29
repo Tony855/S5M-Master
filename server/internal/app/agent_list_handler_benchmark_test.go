@@ -15,7 +15,7 @@ import (
 // registered-identity lookup, node YAML retrieval and JSON serialization.
 // Fixture creation and database migrations are excluded from the timed region.
 func BenchmarkAgentListHandler(b *testing.B) {
-	for _, fleetSize := range []int{100, 500, 1000} {
+	for _, fleetSize := range []int{30, 100, 500, 1000} {
 		b.Run(fmt.Sprintf("agents_%d", fleetSize), func(b *testing.B) {
 			store, err := openTestStore(b, filepath.Join(b.TempDir(), "agent-list-benchmark.db"))
 			if err != nil {

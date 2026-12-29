@@ -142,6 +142,53 @@ func recordMihomoTelemetryError(state *mihomoTelemetryState, message string) {
 	})
 }
 
+const maxMihomoConnectionsResponseBytes = 4 << 20
+
+type mihomoConnectionsPayload struct {
+	Connections   []json.RawMessage
+	UploadTotal   uint64
+	DownloadTotal uint64
+}
+
+// decodeMihomoConnectionsPayload distinguishes a valid zero counter/empty
+// connection list from a missing or malformed API field. A partial response
+// must never refresh the sample timestamp or erase the last known-good sample.
+func decodeMihomoConnectionsPayload(data []byte) (mihomoConnectionsPayload, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return mihomoConnectionsPayload{}, fmt.Errorf("invalid JSON object: %w", err)
+	}
+	if fields == nil {
+		return mihomoConnectionsPayload{}, fmt.Errorf("response must be a JSON object")
+	}
+
+	connectionsRaw, ok := fields["connections"]
+	connectionsJSON := strings.TrimSpace(string(connectionsRaw))
+	if !ok || len(connectionsJSON) == 0 || connectionsJSON[0] != '[' {
+		return mihomoConnectionsPayload{}, fmt.Errorf("response field connections must be an array")
+	}
+	uploadRaw, ok := fields["uploadTotal"]
+	if !ok || len(uploadRaw) == 0 || strings.TrimSpace(string(uploadRaw)) == "null" {
+		return mihomoConnectionsPayload{}, fmt.Errorf("response field uploadTotal is required")
+	}
+	downloadRaw, ok := fields["downloadTotal"]
+	if !ok || len(downloadRaw) == 0 || strings.TrimSpace(string(downloadRaw)) == "null" {
+		return mihomoConnectionsPayload{}, fmt.Errorf("response field downloadTotal is required")
+	}
+
+	var payload mihomoConnectionsPayload
+	if err := json.Unmarshal(connectionsRaw, &payload.Connections); err != nil {
+		return mihomoConnectionsPayload{}, fmt.Errorf("response field connections is invalid: %w", err)
+	}
+	if err := json.Unmarshal(uploadRaw, &payload.UploadTotal); err != nil {
+		return mihomoConnectionsPayload{}, fmt.Errorf("response field uploadTotal is invalid: %w", err)
+	}
+	if err := json.Unmarshal(downloadRaw, &payload.DownloadTotal); err != nil {
+		return mihomoConnectionsPayload{}, fmt.Errorf("response field downloadTotal is invalid: %w", err)
+	}
+	return payload, nil
+}
+
 func pollMihomoConnections(ctx context.Context, state *mihomoTelemetryState) {
 	ticker := time.NewTicker(defaultConnectionsInterval)
 	defer ticker.Stop()
@@ -190,14 +237,21 @@ func pollMihomoConnections(ctx context.Context, state *mihomoTelemetryState) {
 			recordMihomoTelemetryError(state, fmt.Sprintf("Mihomo /connections 返回 HTTP %d", resp.StatusCode))
 			return
 		}
-		var payload struct {
-			Connections   []json.RawMessage `json:"connections"`
-			UploadTotal   uint64            `json:"uploadTotal"`
-			DownloadTotal uint64            `json:"downloadTotal"`
-		}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, (4<<20)+1)).Decode(&payload); err != nil {
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxMihomoConnectionsResponseBytes+1))
+		if readErr != nil {
 			previousAt = time.Time{}
-			recordMihomoTelemetryError(state, "解析 Mihomo /connections 失败: "+err.Error())
+			recordMihomoTelemetryError(state, "读取 Mihomo /connections 响应失败: "+readErr.Error())
+			return
+		}
+		if len(body) > maxMihomoConnectionsResponseBytes {
+			previousAt = time.Time{}
+			recordMihomoTelemetryError(state, "Mihomo /connections 响应超过大小限制")
+			return
+		}
+		payload, decodeErr := decodeMihomoConnectionsPayload(body)
+		if decodeErr != nil {
+			previousAt = time.Time{}
+			recordMihomoTelemetryError(state, "解析 Mihomo /connections 失败: "+decodeErr.Error())
 			return
 		}
 

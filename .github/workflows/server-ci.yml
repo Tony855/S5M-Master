@@ -9,21 +9,12 @@ on:
       - "scripts/lib/run-postgres-tests.sh"
       - "scripts/tests/**"
       - ".github/workflows/server-ci.yml"
-  push:
-    branches:
-      - dev
-    paths:
-      - "server/**"
-      - "scripts/lib/run-postgres-tests.sh"
-      - "scripts/tests/**"
-      - ".github/workflows/server-ci.yml"
-
 permissions:
   contents: read
 
 concurrency:
   group: s5m-server-ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   server:
@@ -56,15 +47,33 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.23.x"
+          go-version: "1.27.5"
           cache-dependency-path: server/go.sum
 
       - name: Download Go modules
         working-directory: server
         run: go mod download
 
+      - name: Verify Go module files are tidy
+        working-directory: server
+        run: go mod tidy -diff
+
       - name: Run complete PostgreSQL 17 test suite
         run: bash scripts/lib/run-postgres-tests.sh "$GITHUB_WORKSPACE/server" 1 1 50
+
+      - name: Run complete PostgreSQL 17 test suite with the Go race detector
+        working-directory: server
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -p 1 ./...
+
+      - name: Run govulncheck on reachable Go code
+        working-directory: server
+        env:
+          GOTOOLCHAIN: local
+        # v1.1.4 bundles golang.org/x/tools v0.29.0 and panics on Go 1.27 AST.
+        # Keep the scanner pinned, but use a release with updated go/packages/SSA.
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
 
       - name: Run go vet
         working-directory: server
@@ -76,10 +85,28 @@ jobs:
           node-version: "22"
 
       - name: Check admin UI JavaScript syntax
-        run: node --check server/web/app.js
+        run: |
+          node --check server/web/admin-core.js
+          node --check server/web/admin-config.js
+          node --check server/web/admin-node-config.js
+          node --check server/web/admin-agents.js
+          node --check server/web/admin-proxies.js
+          node --check server/web/admin-templates.js
+          node --check server/web/admin-system.js
+          node --check server/web/admin-realtime.js
+          node --check server/web/app.js
 
       - name: Run admin UI contract tests
         run: |
+          node scripts/tests/admin-core.test.js
+          node scripts/tests/proxy-management-state.test.js
+          node scripts/tests/proxy-import-parser.test.js
+          node scripts/tests/admin-node-config.test.js
+          node scripts/tests/admin-agents.test.js
+          node scripts/tests/admin-templates.test.js
+          node scripts/tests/admin-system.test.js
+          node scripts/tests/admin-realtime.test.js
+          node scripts/tests/config-yaml-quick-settings.test.js
           node scripts/tests/admin-page-response-contracts.test.js
           node scripts/tests/admin-instance-proxy-mode-feedback.test.js
           python3 scripts/tests/admin-ui-style-contract.test.py

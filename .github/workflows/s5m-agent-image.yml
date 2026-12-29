@@ -1,27 +1,9 @@
 name: Build and publish S5M-Agent image
 
 on:
-  push:
-    branches: [dev]
-    paths:
-      - "agent/**"
-      - "docs/audits/**"
-      - "docs/architecture/linux-docker-agent-host-isolation.md"
-      - "scripts/deploy-agent.sh"
-      - "scripts/deploy-s5m-agent.sh"
-      - "scripts/lib/*host-isolation*"
-      - "scripts/systemd/*host-isolation*"
-      - "scripts/tests/agent-upgrade-doc-safety.sh"
-      - "scripts/tests/agent-web-bind-contract.py"
-      - "scripts/tests/s5m-agent-image-workflow-contract.py"
-      - "scripts/tests/test_s5m_agent_interactive_bootstrap.py"
-      - "scripts/tests/test_s5m_agent_host_isolation_*.py"
-      - "scripts/tests/test_linux_docker_host_isolation.py"
-      - ".github/workflows/s5m-agent-image.yml"
   pull_request:
     paths:
       - "agent/**"
-      - "docs/audits/**"
       - "server/internal/app/configgen.go"
       - "scripts/deploy-agent.sh"
       - "scripts/deploy-s5m-agent.sh"
@@ -51,7 +33,7 @@ permissions:
 
 concurrency:
   group: s5m-agent-image-${{ github.event.pull_request.number || inputs.version || github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   validate:

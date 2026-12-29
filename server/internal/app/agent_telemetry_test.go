@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -118,42 +119,6 @@ func TestValidateAgentWSTelemetryRejectsMalformedMetrics(t *testing.T) {
 	}
 }
 
-func TestHTTPAgentHeartbeatRedactsSensitiveDiagnosticsBeforePersistence(t *testing.T) {
-	app, code, token := websocketTestApp(t)
-	status := map[string]any{
-		"mihomo_version": "v1.19.3",
-		"mihomo_healthy": true,
-		"upload_total": float64(1),
-		"download_total": float64(2),
-		"upload_speed": float64(3),
-		"download_speed": float64(4),
-		"connections": float64(1),
-		"config_sha256": "",
-		"last_error": "token=http-secret failed at /opt/s5m-agent/data/config.yaml",
-	}
-	body, err := json.Marshal(status)
-	if err != nil { t.Fatal(err) }
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/heartbeat", strings.NewReader(string(body)))
-	req.Header.Set("Authorization", "Bearer "+token)
-	rec := httptest.NewRecorder()
-	app.handleAgentHeartbeat(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("heartbeat status = %d, want 200; body=%s", rec.Code, rec.Body.String())
-	}
-	settings, err := app.store.GetSettings()
-	if err != nil { t.Fatal(err) }
-	var persisted map[string]any
-	if err := json.Unmarshal([]byte(settings["agent_status_"+code]), &persisted); err != nil {
-		t.Fatalf("decode persisted status: %v", err)
-	}
-	got, _ := persisted["last_error"].(string)
-	for _, secret := range []string{"http-secret", "/opt/s5m-agent/data"} {
-		if strings.Contains(got, secret) {
-			t.Fatalf("HTTP heartbeat persisted sensitive diagnostic %q: %q", secret, got)
-		}
-	}
-}
-
 func TestAgentWebSocketPersistsThrottledTelemetrySnapshot(t *testing.T) {
 	app, code, token := websocketTestApp(t)
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
@@ -237,5 +202,112 @@ func TestAgentWebSocketInvalidTelemetryDoesNotConsumeNextControlResponse(t *test
 	}
 	if response["type"] != "heartbeat.ack" || response["id"] != "hb-after-invalid-telemetry" || response["ok"] != true {
 		t.Fatalf("invalid telemetry polluted the next control response: %#v", response)
+	}
+}
+
+
+func TestAgentTelemetryPersistenceQueueCoalescesToLatestSnapshot(t *testing.T) {
+	session := &agentWSConnection{telemetryQueue: make(chan agentTelemetryPersistRequest, 1)}
+	first := agentTelemetryPersistRequest{status: map[string]any{"upload_speed": float64(1)}, receivedAt: time.Unix(1, 0)}
+	latest := agentTelemetryPersistRequest{status: map[string]any{"upload_speed": float64(3)}, receivedAt: time.Unix(3, 0)}
+	enqueueAgentTelemetryPersistence(session, first)
+	enqueueAgentTelemetryPersistence(session, agentTelemetryPersistRequest{status: map[string]any{"upload_speed": float64(2)}, receivedAt: time.Unix(2, 0)})
+	enqueueAgentTelemetryPersistence(session, latest)
+
+	got := <-session.telemetryQueue
+	if got.status["upload_speed"] != float64(3) || !got.receivedAt.Equal(latest.receivedAt) {
+		t.Fatalf("queued snapshot = %+v, want latest snapshot %+v", got, latest)
+	}
+	if len(session.telemetryQueue) != 0 {
+		t.Fatalf("queue retained %d stale snapshots, want a single coalesced item", len(session.telemetryQueue))
+	}
+}
+
+func TestAgentTelemetryPersistenceLockHonorsCancellationAndReleases(t *testing.T) {
+	app := &App{}
+	unlock, err := app.lockAgentTelemetryPersistenceContext(context.Background(), "node-lock")
+	if err != nil {
+		t.Fatalf("acquire first persistence lock: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if _, err := app.lockAgentTelemetryPersistenceContext(ctx, "node-lock"); err == nil {
+		t.Fatal("second persistence lock unexpectedly acquired while held")
+	}
+	unlock()
+	unlockAgain, err := app.lockAgentTelemetryPersistenceContext(context.Background(), "node-lock")
+	if err != nil {
+		t.Fatalf("persistence lock was not released: %v", err)
+	}
+	unlockAgain()
+	if len(app.agentTelemetryPersistenceLocks) != 0 {
+		t.Fatalf("idle persistence lock entries leaked: %d", len(app.agentTelemetryPersistenceLocks))
+	}
+}
+
+func TestAgentTelemetryPersistenceDoesNotHoldCommandLock(t *testing.T) {
+	app, code, _ := websocketTestApp(t)
+	session := &agentWSConnection{machineCode: code}
+	app.agentWSMu.Lock()
+	app.agentWSConnections = map[string]*agentWSConnection{code: session}
+	app.agentWSMu.Unlock()
+
+	unlockCommand, err := app.lockAgentWSCommandContext(context.Background(), code)
+	if err != nil {
+		t.Fatalf("acquire command lock: %v", err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		app.persistAgentTelemetrySnapshot(context.Background(), session, agentTelemetryPersistRequest{
+			status: map[string]any{"upload_speed": float64(321), "connections": float64(4)},
+			receivedAt: time.Now(),
+		})
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		unlockCommand()
+		t.Fatal("telemetry persistence waited on the per-Agent command lock")
+	}
+	unlockCommand()
+
+	settings, err := app.store.GetSettings()
+	if err != nil {
+		t.Fatalf("read persisted settings: %v", err)
+	}
+	var saved map[string]any
+	if err := json.Unmarshal([]byte(settings["agent_status_"+code]), &saved); err != nil {
+		t.Fatalf("decode persisted telemetry snapshot: %v", err)
+	}
+	if saved["upload_speed"] != float64(321) || saved["connections"] != float64(4) {
+		t.Fatalf("persisted telemetry = %#v, want latest metrics", saved)
+	}
+}
+
+func TestAgentTelemetryPersistenceRejectsSupersededSession(t *testing.T) {
+	app, code, _ := websocketTestApp(t)
+	oldSession := &agentWSConnection{machineCode: code}
+	currentSession := &agentWSConnection{machineCode: code}
+	app.agentWSMu.Lock()
+	app.agentWSConnections = map[string]*agentWSConnection{code: currentSession}
+	app.agentWSMu.Unlock()
+
+	before, err := app.store.GetSettings()
+	if err != nil {
+		t.Fatalf("read initial settings: %v", err)
+	}
+	initialStatus := before["agent_status_"+code]
+
+	app.persistAgentTelemetrySnapshot(context.Background(), oldSession, agentTelemetryPersistRequest{
+		status: map[string]any{"upload_speed": float64(999)},
+		receivedAt: time.Now(),
+	})
+	after, err := app.store.GetSettings()
+	if err != nil {
+		t.Fatalf("read persisted settings: %v", err)
+	}
+	if after["agent_status_"+code] != initialStatus {
+		t.Fatalf("superseded session changed persisted telemetry: before=%q after=%q", initialStatus, after["agent_status_"+code])
 	}
 }

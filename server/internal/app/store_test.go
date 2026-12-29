@@ -703,8 +703,8 @@ func TestPostgresMigrationRunnerIsIdempotent(t *testing.T) {
 	if err := store.db.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil {
 		t.Fatalf("count applied migrations: %v", err)
 	}
-	if applied != 20 {
-		t.Fatalf("applied migration count=%d, want 20", applied)
+	if applied != 21 {
+		t.Fatalf("applied migration count=%d, want 21", applied)
 	}
 }
 
@@ -823,3 +823,87 @@ func TestMigrateRejectsChangedAppliedMigrationChecksum(t *testing.T) {
 }
 
 
+
+func TestUpdatePasswordClearsForcedChangeAndIncrementsAuthVersion(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "password-change-atomic.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+	if err := store.CreateInitialAdmin("first-admin", "old-hash"); err != nil { t.Fatalf("create initial admin: %v", err) }
+	before, err := store.UserByUsername("first-admin")
+	if err != nil { t.Fatalf("read before update: %v", err) }
+	if !before.MustChangePassword { t.Fatal("fixture must require password change") }
+	if err := store.UpdatePassword(before.ID, before.PasswordHash, "new-hash"); err != nil { t.Fatalf("update password: %v", err) }
+	after, err := store.UserByUsername("first-admin")
+	if err != nil { t.Fatalf("read after update: %v", err) }
+	if after.MustChangePassword { t.Fatal("password update did not clear forced-change flag") }
+	if after.AuthVersion != before.AuthVersion+1 { t.Fatalf("auth version=%d, want %d", after.AuthVersion, before.AuthVersion+1) }
+	if after.PasswordHash != "new-hash" { t.Fatal("password hash was not replaced") }
+}
+
+
+func TestGetAgentSettingsAndContextShareTheSameProjection(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "agent-settings-projection.db"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.db.Close()
+
+	if err := store.UpdateSettings(map[string]string{
+		"agent_machine_node-a": "dedicated-token",
+		"agent_remark_node-a":  "边缘节点 A",
+		"agent_status_node-a":  "online",
+		"unrelated_setting":    "excluded",
+	}); err != nil {
+		t.Fatalf("seed Agent settings: %v", err)
+	}
+	ordinary, err := store.GetAgentSettings()
+	if err != nil {
+		t.Fatalf("GetAgentSettings: %v", err)
+	}
+	withContext, err := store.GetAgentSettingsContext(context.Background())
+	if err != nil {
+		t.Fatalf("GetAgentSettingsContext: %v", err)
+	}
+	if len(ordinary) != len(withContext) {
+		t.Fatalf("ordinary projection has %d entries, Context projection has %d", len(ordinary), len(withContext))
+	}
+	for key, want := range withContext {
+		if got := ordinary[key]; got != want {
+			t.Errorf("ordinary[%q] = %q, Context value = %q", key, got, want)
+		}
+	}
+	if ordinary["agent_remark_node-a"] != "边缘节点 A" {
+		t.Fatalf("Agent remark missing from ordinary projection: %#v", ordinary)
+	}
+	if _, ok := ordinary["unrelated_setting"]; ok {
+		t.Fatalf("unrelated setting leaked into Agent projection: %#v", ordinary)
+	}
+}
+
+
+func TestNewContextStoreEntrypointsHonorCancellation(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "context-entrypoints.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := store.ListInstancesContext(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("ListInstancesContext error = %v, want context.Canceled", err)
+	}
+	if err := store.CreateInstanceContext(ctx, &Instance{Name: "cancelled"}); !errors.Is(err, context.Canceled) {
+		t.Errorf("CreateInstanceContext error = %v, want context.Canceled", err)
+	}
+	if err := store.DeleteInstanceContext(ctx, 1); !errors.Is(err, context.Canceled) {
+		t.Errorf("DeleteInstanceContext error = %v, want context.Canceled", err)
+	}
+	if _, err := store.ListMachineProxyModesContext(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("ListMachineProxyModesContext error = %v, want context.Canceled", err)
+	}
+	if err := store.SetMachineProxyModeContext(ctx, "node-context", "rule"); !errors.Is(err, context.Canceled) {
+		t.Errorf("SetMachineProxyModeContext error = %v, want context.Canceled", err)
+	}
+	if _, _, err := store.AckAgentCommandContext(ctx, "node-context", "command", "success", "", time.Now().Unix()); !errors.Is(err, context.Canceled) {
+		t.Errorf("AckAgentCommandContext error = %v, want context.Canceled", err)
+	}
+}

@@ -2413,11 +2413,64 @@ func TestSafeAgentRegistrationFailureDiagnostics(t *testing.T) {
 	}
 }
 
-func TestRegistrationPageAllowsAllSafeControllerDiagnostics(t *testing.T) {
+func readRegistrationPageSource(t *testing.T) []byte {
+	t.Helper()
 	page, err := os.ReadFile("index.html")
 	if err != nil {
 		t.Fatalf("read registration page: %v", err)
 	}
+	for _, assetPath := range []string{"assets/registration.css", "assets/registration.js"} {
+		asset, err := os.ReadFile(assetPath)
+		if err != nil {
+			t.Fatalf("read registration asset %s: %v", assetPath, err)
+		}
+		page = append(page, '\n')
+		page = append(page, asset...)
+	}
+	return page
+}
+
+func TestRegistrationPageUsesExternalAssets(t *testing.T) {
+	page, err := os.ReadFile("index.html")
+	if err != nil {
+		t.Fatalf("read registration page: %v", err)
+	}
+	for _, required := range []string{
+		`<link rel="stylesheet" href="/assets/registration.css">`,
+		`<script defer src="/assets/registration.js"></script>`,
+	} {
+		if !strings.Contains(string(page), required) {
+			t.Fatalf("registration page missing external asset reference %q", required)
+		}
+	}
+	for _, assetPath := range []string{"assets/registration.css", "assets/registration.js"} {
+		info, err := os.Stat(assetPath)
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			t.Fatalf("registration asset %s is missing or empty: info=%v err=%v", assetPath, info, err)
+		}
+	}
+}
+
+func TestAgentAssetsAreServedWithoutCaching(t *testing.T) {
+	handler := newAgentAssetsHandler("assets")
+	for _, assetPath := range []string{"/assets/registration.css", "/assets/registration.js"} {
+		req := httptest.NewRequest(http.MethodGet, assetPath, nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want %d", assetPath, rec.Code, http.StatusOK)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store, no-cache, must-revalidate, max-age=0" {
+			t.Fatalf("GET %s Cache-Control = %q", assetPath, got)
+		}
+		if rec.Body.Len() == 0 {
+			t.Fatalf("GET %s returned an empty body", assetPath)
+		}
+	}
+}
+
+func TestRegistrationPageAllowsAllSafeControllerDiagnostics(t *testing.T) {
+	page := readRegistrationPageSource(t)
 	// safeAgentRegistrationFailure returns controlled, non-secret messages.
 	// Keep all controller-originated diagnostics visible instead of rewriting
 	// machine-code, initialization, or missing-endpoint errors as network timeouts.
@@ -2431,19 +2484,15 @@ func TestRegistrationPageAllowsAllSafeControllerDiagnostics(t *testing.T) {
 }
 
 func TestRegistrationPageIgnoresStaleBindingStatusResponses(t *testing.T) {
-	page, err := os.ReadFile("index.html")
-	if err != nil { t.Fatalf("read registration page: %v", err) }
-	content := string(page)
+	page := readRegistrationPageSource(t)
+		content := string(page)
 	for _, required := range []string{"let bindingStatusRevision = 0;", "const requestRevision = bindingStatusRevision;", "if (requestRevision !== bindingStatusRevision) return;", "bindingStatusRefreshQueued = true;", "bindingStatusRevision++;"} {
 		if !strings.Contains(content, required) { t.Fatalf("registration page missing stale-response guard %q", required) }
 	}
 }
 
 func TestRegistrationPageShowsConnectingImmediatelyAfterBind(t *testing.T) {
-	page, err := os.ReadFile("index.html")
-	if err != nil {
-		t.Fatalf("read registration page: %v", err)
-	}
+	page := readRegistrationPageSource(t)
 	if !strings.Contains(string(page), "setStatus('', '绑定信息已保存，正在等待服务器确认。')") {
 		t.Fatal("successful local bind must show that credentials were saved while awaiting server confirmation")
 	}

@@ -74,6 +74,11 @@ func (a *App) auth(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
+		if u.MustChangePassword && !(r.Method == http.MethodPut && r.URL.Path == "/api/v1/auth/password") {
+			writeErr(w, http.StatusForbidden, "首次登录必须先修改管理员密码")
+			return
+		}
+
 		ctx := context.WithValue(r.Context(), userKey, u)
 		next(w, r.WithContext(ctx))
 	}

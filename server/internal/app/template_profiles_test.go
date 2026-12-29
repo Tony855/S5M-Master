@@ -31,13 +31,22 @@ func TestMihomoTemplateProfileHTTPHandlersLifecycle(t *testing.T) {
 		"template_id": id,
 		"display_name": "Linux 标准模板",
 		"platform_scope": "linux_container",
-		"draft_yaml": defaultMihomoTemplate,
+		"draft_yaml": "",
 	})
 	if err != nil { t.Fatalf("marshal create request: %v", err) }
 	created := callTemplateProfileHandler(t, a.handleCreateMihomoTemplateProfile, http.MethodPost,
 		"/api/v1/mihomo/templates", string(createBody), "")
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create status=%d, want %d; body=%s", created.Code, http.StatusCreated, created.Body.String())
+	}
+	createdProfile := callTemplateProfileHandler(t, a.handleGetMihomoTemplateProfile, http.MethodGet,
+		"/api/v1/mihomo/templates/"+id, "", id)
+	if createdProfile.Code != http.StatusOK ||
+		!strings.Contains(createdProfile.Body.String(), "nameserver:") ||
+		!strings.Contains(createdProfile.Body.String(), "proxies: []") ||
+		!strings.Contains(createdProfile.Body.String(), "proxy-groups: []") ||
+		!strings.Contains(createdProfile.Body.String(), "MATCH,REJECT") {
+		t.Fatalf("new profile should be initialized with the fail-closed starter template; status=%d body=%s", createdProfile.Code, createdProfile.Body.String())
 	}
 
 	listed := callTemplateProfileHandler(t, a.handleListMihomoTemplateProfiles, http.MethodGet,

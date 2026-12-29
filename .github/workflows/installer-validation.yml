@@ -3,81 +3,9 @@ name: Installer Validation
 
 concurrency:
   group: installer-validation-ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 on:
-  push:
-    branches: [main, dev]
-    paths:
-      - "docs/DEPLOYMENT_GUIDE_CN.md"
-      - "docs/INSTALL_DEPLOY_RUNBOOK_CN.md"
-      - "docs/AGENT-DEPLOYMENT.md"
-      - "docs/ADMIN_UI_REFACTOR_CN.md"
-      - ".github/workflows/server-source-release.yml"
-      - ".github/workflows/s5m-server-image.yml"
-      - ".github/workflows/s5m-agent-image.yml"
-      - "scripts/tests/s5m-server-image-workflow-contract.py"
-      - "scripts/tests/server-source-release-contract.py"
-      - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
-      - "scripts/tests/agent-upgrade-doc-safety.sh"
-      - "scripts/tests/agent-web-bind-contract.py"
-      - "scripts/install.sh"
-      - "scripts/install-server.sh"
-      - "scripts/server-installer/**"
-      - "scripts/tests/server-installer-certbot-rollback.py"
-      - "scripts/lib/pgdg-keyring.sh"
-      - "scripts/lib/postgres-command-paths.sh"
-      - "scripts/lib/apt-bootstrap.sh"
-      - "scripts/tests/apt-bootstrap-sources.sh"
-      - "scripts/lib/pgdg-state.sh"
-      - "scripts/tests/pgdg-state-rollback.sh"
-      - "scripts/lib/installer-lock.sh"
-      - "scripts/tests/server-installer-lock.sh"
-      - "scripts/tests/pgdg-keyring-permissions.sh"
-      - "scripts/lib/admin-credentials.sh"
-      - "scripts/tests/server-installer-admin-credentials.sh"
-      - "scripts/lib/mihomo-release.py"
-      - "scripts/lib/run-postgres-tests.sh"
-      - "scripts/tests/postgres-test-runner-guard.py"
-      - "scripts/tests/test_mihomo_release.py"
-      - "scripts/lib/https-allowlist-download.py"
-      - "scripts/lib/test_https_allowlist_download.py"
-      - "scripts/deploy-agent.sh"
-      - "scripts/deploy-s5m-agent.sh"
-      - "scripts/tests/test_s5m_agent_interactive_bootstrap.py"
-      - "docs/architecture/linux-docker-agent-host-isolation.md"
-      - "scripts/lib/linux-docker-host-isolation.py"
-      - "scripts/lib/s5m-agent-host-isolation-deploy.py"
-      - "scripts/lib/install-s5m-agent-host-isolation.py"
-      - "scripts/lib/s5m-agent-host-isolation-runtime.sh"
-      - "scripts/systemd/s5m-agent-host-isolation-executor.service"
-      - "scripts/tests/test_s5m_agent_host_isolation_deploy.py"
-      - "scripts/tests/test_s5m_agent_host_isolation_installer.py"
-      - "scripts/tests/test_s5m_agent_host_isolation_executor.py"
-      - "scripts/tests/test_s5m_agent_host_isolation_deploy_contract.py"
-      - "scripts/tests/test_linux_docker_host_isolation.py"
-      - "server/docker-compose.yml"
-      - "docs/AGENT-DEPLOYMENT.md"
-      - "README.md"
-      - "docs/audits/**"
-      - "scripts/tests/compose-image-overrides.sh"
-      - "scripts/tests/server-installer-db-metadata.sh"
-      - "scripts/tests/server-installer-pre-snapshot-rollback.py"
-      - "scripts/tests/server-installer-postgres-credentials.py"
-      - "scripts/tests/server-installer-certbot-rollback.py"
-      - "scripts/tests/server-installer-rollback-errors.py"
-      - "scripts/tests/verify-workflow-action-pins.sh"
-      - "server/**"
-      - "agent/**"
-      - "scripts/tests/proxy-import-parser.test.js"
-      - "scripts/tests/proxy-management-state.test.js"
-      - "scripts/tests/dashboard-telemetry-freshness.test.js"
-      - "scripts/tests/admin-page-response-contracts.test.js"
-      - "server/web/app.css"
-      - "server/web/admin-theme.css"
-      - "server/web/index.html"
-      - "scripts/tests/admin-ui-style-contract.test.py"
-      - ".github/workflows/installer-validation.yml"
   pull_request:
     paths:
       - "docs/DEPLOYMENT_GUIDE_CN.md"
@@ -109,6 +37,8 @@ on:
       - "scripts/tests/server-installer-rollback-errors.py"
       - "scripts/lib/mihomo-release.py"
       - "scripts/lib/run-postgres-tests.sh"
+      - "scripts/lib/go-toolchain.sh"
+      - "scripts/tests/go-toolchain-contract.py"
       - "scripts/tests/postgres-test-runner-guard.py"
       - "scripts/tests/test_mihomo_release.py"
       - "scripts/tests/test_mihomo_update_lock.py"
@@ -131,18 +61,38 @@ on:
       - "server/docker-compose.yml"
       - "docs/AGENT-DEPLOYMENT.md"
       - "README.md"
-      - "docs/audits/**"
       - "scripts/tests/compose-image-overrides.sh"
       - "scripts/tests/verify-workflow-action-pins.sh"
-      - "server/**"
-      - "agent/**"
       - "scripts/tests/proxy-import-parser.test.js"
       - "scripts/tests/proxy-management-state.test.js"
       - "scripts/tests/dashboard-telemetry-freshness.test.js"
       - "scripts/tests/admin-page-response-contracts.test.js"
-      - "server/web/app.css"
-      - "server/web/admin-theme.css"
+      - "scripts/tests/admin-loader-concurrency.test.js"
+      - "server/web/admin-proxy-import.js"
+      - "server/web/admin-agent-snapshot.js"
+      - "server/web/admin-ws-rpc.js"
+      - "server/web/admin-ws-transport.js"
+      - "server/web/admin-core.js"
+      - "scripts/tests/admin-core.test.js"
+      - "server/web/admin-node-config.js"
+      - "server/web/admin-agents.js"
+      - "server/web/admin-realtime.js"
+      - "scripts/tests/admin-node-config.test.js"
+      - "scripts/tests/admin-agents.test.js"
+      - "scripts/tests/admin-realtime.test.js"
+      - "server/web/admin-templates.js"
+      - "server/web/admin-system.js"
+      - "scripts/tests/admin-templates.test.js"
+      - "scripts/tests/admin-system.test.js"
+      - "server/web/admin-proxies.js"
+      - "scripts/tests/proxy-management-state.test.js"
+      - "server/web/admin-config.js"
+      - "scripts/tests/config-yaml-quick-settings.test.js"
+      - "scripts/tests/admin-ws-transport.test.js"
+      - "scripts/tests/admin-websocket-rpc.test.js"
+      - "server/web/app.js"
       - "server/web/index.html"
+      - "server/web/admin-theme.css"
       - "scripts/tests/admin-ui-style-contract.test.py"
       - ".github/workflows/installer-validation.yml"
   workflow_dispatch:
@@ -179,7 +129,7 @@ jobs:
 
       - name: Check Bash syntax
         run: |
-          bash -n scripts/install.sh scripts/lib/postgres-command-paths.sh scripts/lib/installer-lock.sh scripts/tests/server-installer-lock.sh scripts/lib/pgdg-keyring.sh scripts/lib/apt-bootstrap.sh scripts/tests/apt-bootstrap-sources.sh scripts/lib/pgdg-state.sh scripts/tests/pgdg-state-rollback.sh scripts/lib/run-postgres-tests.sh scripts/tests/pgdg-keyring-permissions.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh scripts/tests/agent-upgrade-doc-safety.sh
+          bash -n scripts/install.sh scripts/lib/go-toolchain.sh scripts/lib/postgres-command-paths.sh scripts/lib/installer-lock.sh scripts/tests/server-installer-lock.sh scripts/lib/pgdg-keyring.sh scripts/lib/apt-bootstrap.sh scripts/tests/apt-bootstrap-sources.sh scripts/lib/pgdg-state.sh scripts/tests/pgdg-state-rollback.sh scripts/lib/run-postgres-tests.sh scripts/tests/pgdg-keyring-permissions.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh scripts/tests/agent-upgrade-doc-safety.sh
           for script in scripts/install-server.sh scripts/server-installer/*.sh; do bash -n "$script"; done
           bash scripts/tests/pgdg-keyring-permissions.sh
           bash scripts/tests/apt-bootstrap-sources.sh
@@ -212,6 +162,12 @@ jobs:
             declare -p TEST_PORT
             printf "PostgreSQL test cluster port: 127.0.0.1:%s\\n" "$TEST_PORT"
           '
+      - name: Verify pinned Go toolchain installation contract
+        run: python3 scripts/tests/go-toolchain-contract.py
+
+      - name: Verify pinned Go archive checksums and installer idempotence
+        run: sudo bash -Eeuo pipefail -c 'source scripts/lib/go-toolchain.sh; s5m_install_go_toolchain; s5m_install_go_toolchain'
+
       - name: Verify admin UI stylesheet contract
         run: python3 scripts/tests/admin-ui-style-contract.test.py
 
@@ -285,7 +241,7 @@ jobs:
           assert "docker compose" not in installer.lower()
           assert "docker-compose" not in installer.lower()
 
-          handlers = Path("server/internal/app/handlers.go").read_text(encoding="utf-8")
+          handlers = "\n".join(path.read_text(encoding="utf-8") for path in Path("server/internal/app").glob("handlers*.go"))
           # Native Server is a control plane; Mihomo remains on remote Agent nodes.
           runtime = Path("scripts/server-installer/30-runtime.sh").read_text(encoding="utf-8")
           assert "go mod tidy" not in runtime, "production installer must use committed go.mod/go.sum"
@@ -299,7 +255,7 @@ jobs:
           assert "/etc/systemd/system/mihomo.service" not in transaction and "mihomo-active" not in transaction
           # Controller-local Mihomo management is removed; Agent-side management remains.
           router = Path("server/internal/app/router.go").read_text(encoding="utf-8")
-          websocket = Path("server/internal/app/agent_websocket.go").read_text(encoding="utf-8")
+          websocket = Path("server/internal/app/browser_websocket_session.go").read_text(encoding="utf-8")
           config = Path("server/internal/app/config.go").read_text(encoding="utf-8")
           compose = Path("server/docker-compose.yml").read_text(encoding="utf-8")
           assert "handleMihomoStatus" not in handlers
@@ -417,7 +373,7 @@ jobs:
         run: bash scripts/tests/server-installer-admin-credentials.sh
 
       - name: Run ShellCheck errors
-        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/admin-credentials.sh scripts/lib/installer-lock.sh scripts/lib/postgres-command-paths.sh scripts/lib/pgdg-state.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh
+        run: shellcheck --severity=error scripts/install.sh scripts/install-server.sh scripts/lib/run-postgres-tests.sh scripts/lib/go-toolchain.sh scripts/lib/admin-credentials.sh scripts/lib/installer-lock.sh scripts/lib/postgres-command-paths.sh scripts/lib/pgdg-state.sh scripts/server-installer/*.sh scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh
 
       - name: Verify immutable GitHub Action references
         run: bash scripts/tests/verify-workflow-action-pins.sh
@@ -442,18 +398,40 @@ jobs:
       # Keep dashboard telemetry regression coverage in the installer validation gate.
       - name: Check embedded web JavaScript syntax
         run: |
+          node --check server/web/admin-core.js
+          node --check server/web/admin-config.js
+          node --check server/web/admin-node-config.js
+          node --check server/web/admin-agents.js
+          node --check server/web/admin-proxies.js
+          node --check server/web/admin-templates.js
+          node --check server/web/admin-system.js
+          node --check server/web/admin-realtime.js
+          node --check server/web/admin-proxy-import.js
+          node --check server/web/admin-agent-snapshot.js
+          node --check server/web/admin-ws-rpc.js
+          node --check server/web/admin-ws-transport.js
           node --check server/web/app.js
+          node scripts/tests/admin-core.test.js
+          node scripts/tests/admin-node-config.test.js
+          node scripts/tests/admin-agents.test.js
+          node scripts/tests/admin-templates.test.js
+          node scripts/tests/admin-system.test.js
+          node scripts/tests/admin-realtime.test.js
+          node scripts/tests/config-yaml-quick-settings.test.js
           node scripts/tests/proxy-import-parser.test.js
           node scripts/tests/proxy-management-state.test.js
           node scripts/tests/dashboard-telemetry-freshness.test.js
+          node scripts/tests/admin-websocket-rpc.test.js
+          node scripts/tests/admin-ws-transport.test.js
           node scripts/tests/admin-page-response-contracts.test.js
           node scripts/tests/config-yaml-quick-settings.test.js
           node scripts/tests/admin-instance-proxy-mode-feedback.test.js
+          node scripts/tests/admin-loader-concurrency.test.js
 
       - name: Test and build bundled S5M-Server source
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.23.x"
+          go-version: "1.27.5"
           cache-dependency-path: server/go.sum
 
       - name: Create least-privilege PostgreSQL test role
@@ -477,6 +455,9 @@ jobs:
       - name: Run Agent list handler benchmarks
         working-directory: server
         run: go test ./internal/app -run '^$' -bench '^BenchmarkAgentListHandler$' -benchmem -count=1
+      - name: Run dashboard overview handler benchmarks
+        working-directory: server
+        run: go test ./internal/app -run '^$' -bench '^BenchmarkDashboardOverviewHandler$' -benchmem -count=1
 
   validate-local-postgres17-runner:
     name: Validate local PostgreSQL 17 test runner
@@ -497,7 +478,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.23.x"
+          go-version: "1.27.5"
           cache-dependency-path: server/go.sum
 
       - name: Verify PostgreSQL 17 isolated-cluster prerequisites

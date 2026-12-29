@@ -252,6 +252,178 @@ func TestBrowserRPCWorkerCancelsActiveAndDropsQueuedWorkOnDisconnect(t *testing.
 	}
 }
 
+func TestBrowserRPCNeverReturningHandlersStayBoundedAndDisconnectConverges(t *testing.T) {
+	readGlobalSlots := make(chan struct{}, 2)
+	writeGlobalSlots := make(chan struct{}, 1)
+
+	stuckCtx, cancelStuck := context.WithCancel(context.Background())
+	stuckClient := &browserEventClient{ctx: stuckCtx, rpcQueue: make(chan browserRPCJob, 8)}
+	stuckApp := &App{}
+	var started atomic.Int32
+	releaseHandlers := make(chan struct{})
+	handlersReturned := make(chan struct{}, 2)
+	handlerStarted := make(chan struct{}, 2)
+	for i := 0; i < 2; i++ {
+		stuckApp.enqueueBrowserRPC(stuckClient, "stuck-"+string(rune('1'+i)), "monitor.overview.get", func(context.Context) {
+			if started.Add(1) == 2 {
+				close(handlerStarted)
+			}
+			<-releaseHandlers // Deliberately ignores context cancellation.
+			handlersReturned <- struct{}{}
+		})
+	}
+	sameClientWriteRan := make(chan struct{}, 1)
+	stuckApp.enqueueBrowserRPC(stuckClient, "write-behind-stuck-reads", "proxy.save", func(context.Context) {
+		sameClientWriteRan <- struct{}{}
+	})
+	stuckWorkerDone := make(chan struct{})
+	go func() {
+		stuckApp.runBrowserRPCWorkerWithSlots(stuckClient, readGlobalSlots, writeGlobalSlots)
+		close(stuckWorkerDone)
+	}()
+	select {
+	case <-handlerStarted:
+	case <-time.After(time.Second):
+		cancelStuck()
+		close(releaseHandlers)
+		t.Fatal("the two admitted handlers did not start")
+	}
+	deadline := time.Now().Add(time.Second)
+	for len(readGlobalSlots) != cap(readGlobalSlots) {
+		if time.Now().After(deadline) {
+			cancelStuck()
+			close(releaseHandlers)
+			t.Fatalf("global read pool occupancy=%d, want bounded capacity %d", len(readGlobalSlots), cap(readGlobalSlots))
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	// Connection-owned loops must stop promptly even though the handlers above
+	// deliberately refuse to observe cancellation.
+	backgroundExited := make(chan struct{})
+	stuckClient.startBackground(func() {
+		<-stuckCtx.Done()
+		close(backgroundExited)
+	})
+	cancelStuck()
+	select {
+	case <-stuckWorkerDone:
+	case <-time.After(time.Second):
+		close(releaseHandlers)
+		t.Fatal("RPC dispatcher did not exit after disconnect")
+	}
+	select {
+	case <-backgroundExited:
+	case <-time.After(time.Second):
+		close(releaseHandlers)
+		t.Fatal("connection-owned background loop did not exit after disconnect")
+	}
+	select {
+	case <-sameClientWriteRan:
+		close(releaseHandlers)
+		t.Fatal("write RPC ran before its earlier permanently blocked reads completed")
+	default:
+	}
+	backgroundWaited := make(chan struct{})
+	go func() {
+		stuckClient.backgroundWG.Wait()
+		close(backgroundWaited)
+	}()
+	select {
+	case <-backgroundWaited:
+	case <-time.After(time.Second):
+		close(releaseHandlers)
+		t.Fatal("connection cleanup would be blocked by its own background loops")
+	}
+
+	if got := len(readGlobalSlots); got != 2 {
+		close(releaseHandlers)
+		t.Fatalf("uncooperative handlers released or exceeded their permits: occupied=%d, want exactly 2", got)
+	}
+	// A request still sitting in the per-connection queue must not start
+	// after disconnect, even if its context was created before cancellation.
+	queuedCtx, cancelQueued := context.WithCancel(context.Background())
+	queuedClient := &browserEventClient{ctx: queuedCtx, rpcQueue: make(chan browserRPCJob, 1)}
+	queuedRan := make(chan struct{}, 1)
+	queuedJob := newBrowserRPCJob(queuedCtx, "queued-before-disconnect", "agents.list.get", time.Minute, func(context.Context) {
+		queuedRan <- struct{}{}
+	})
+	queuedClient.rpcQueue <- queuedJob
+	cancelQueued()
+	queuedWorkerDone := make(chan struct{})
+	go func() {
+		otherApp := &App{}
+		otherApp.runBrowserRPCWorkerWithSlots(queuedClient, readGlobalSlots, writeGlobalSlots)
+		close(queuedWorkerDone)
+	}()
+	select {
+	case <-queuedWorkerDone:
+	case <-time.After(time.Second):
+		close(releaseHandlers)
+		t.Fatal("queued client's dispatcher did not exit after disconnect")
+	}
+	select {
+	case <-queuedRan:
+		close(releaseHandlers)
+		t.Fatal("queued RPC started after its owning connection disconnected")
+	default:
+	}
+
+	// A saturated read pool must not consume the independent write capacity.
+	otherCtx, cancelOther := context.WithCancel(context.Background())
+	otherClient := &browserEventClient{ctx: otherCtx, rpcQueue: make(chan browserRPCJob, 8)}
+	otherApp := &App{}
+	writeStarted := make(chan struct{})
+	readStarted := make(chan struct{})
+	otherApp.enqueueBrowserRPC(otherClient, "other-write", "proxy.save", func(context.Context) {
+		close(writeStarted)
+	})
+	otherApp.enqueueBrowserRPC(otherClient, "other-read", "settings.get", func(context.Context) {
+		close(readStarted)
+	})
+	otherWorkerDone := make(chan struct{})
+	go func() {
+		otherApp.runBrowserRPCWorkerWithSlots(otherClient, readGlobalSlots, writeGlobalSlots)
+		close(otherWorkerDone)
+	}()
+	select {
+	case <-writeStarted:
+	case <-time.After(time.Second):
+		cancelOther()
+		close(releaseHandlers)
+		t.Fatal("another client's write RPC was starved by permanently blocked read handlers")
+	}
+	select {
+	case <-readStarted:
+		t.Fatal("read RPC entered a fully occupied global read pool")
+	case <-time.After(50 * time.Millisecond):
+	}
+	// The test owns the deliberately uncooperative handlers and releases them
+	// explicitly; production Go code cannot forcibly terminate such goroutines.
+	close(releaseHandlers)
+	for i := 0; i < 2; i++ {
+		select {
+		case <-handlersReturned:
+		case <-time.After(time.Second):
+			cancelOther()
+			t.Fatal("test handler did not return after its explicit release")
+		}
+	}
+	select {
+	case <-readStarted:
+		// The other client's queued read can proceed once the stuck handlers exit.
+	case <-time.After(time.Second):
+		cancelOther()
+		t.Fatal("another client's read RPC did not proceed after read capacity recovered")
+	}
+	cancelOther()
+	select {
+	case <-otherWorkerDone:
+	case <-time.After(time.Second):
+		t.Fatal("second client's dispatcher did not exit after disconnect")
+	}
+}
+
 func TestBrowserWebSocketConnectionSlotsAreBounded(t *testing.T) {
 	slots := make(chan struct{}, 2)
 	if !tryAcquireBrowserEventsConnectionSlot(slots) {
@@ -779,4 +951,358 @@ func TestRetryNodeConfigSyncUsesRequestContext(t *testing.T) {
 	if !errors.Is(baseCtx.Err(), context.Canceled) {
 		t.Fatalf("request context was not cancelled during the context-aware sync: %v", baseCtx.Err())
 	}
+}
+
+
+// Disconnect cleanup must join the connection-owned event and heartbeat loops
+// before the connection admission slot can be reused.
+func TestBrowserEventBackgroundLoopsExitOnDisconnect(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	client := &browserEventClient{
+		ctx: ctx,
+		rpcQueue: make(chan browserRPCJob, 1),
+		eventQueue: make(chan map[string]any, 1),
+	}
+	stopPing := make(chan struct{})
+	client.startBackground(func() { (&App{}).runBrowserEventWriter(client) })
+	client.startBackground(func() { runBrowserPingLoop(client, stopPing) })
+
+	cancel()
+	close(stopPing)
+
+	waited := make(chan struct{})
+	go func() {
+		client.backgroundWG.Wait()
+		close(waited)
+	}()
+	select {
+	case <-waited:
+	case <-time.After(time.Second):
+		t.Fatal("connection-owned WebSocket background loops did not exit after disconnect")
+	}
+}
+
+func TestBrowserRPCReadSaturationDoesNotStarveWritesAcrossClients(t *testing.T) {
+	readSlots := make(chan struct{}, 1)
+	writeSlots := make(chan struct{}, 1)
+	readSlots <- struct{}{} // Simulate every shared read permit being occupied.
+	readCtx, cancelRead := context.WithCancel(context.Background())
+	defer cancelRead()
+	writeCtx, cancelWrite := context.WithCancel(context.Background())
+	defer cancelWrite()
+	readClient := &browserEventClient{ctx: readCtx, rpcQueue: make(chan browserRPCJob, 2)}
+	writeClient := &browserEventClient{ctx: writeCtx, rpcQueue: make(chan browserRPCJob, 2)}
+	app := &App{}
+	readStarted := make(chan struct{}, 1)
+	writeStarted := make(chan struct{}, 1)
+
+	app.enqueueBrowserRPC(readClient, "blocked-read", "monitor.overview.get", func(context.Context) {
+		readStarted <- struct{}{}
+	})
+	readWorkerDone := make(chan struct{})
+	go func() {
+		defer close(readWorkerDone)
+		app.runBrowserRPCWorkerWithSlots(readClient, readSlots, writeSlots)
+	}()
+	select {
+	case <-readStarted:
+		t.Fatal("read handler started despite the shared read pool being saturated")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	app.enqueueBrowserRPC(writeClient, "reserved-write", "proxy.save", func(context.Context) {
+		writeStarted <- struct{}{}
+	})
+	writeWorkerDone := make(chan struct{})
+	go func() {
+		defer close(writeWorkerDone)
+		app.runBrowserRPCWorkerWithSlots(writeClient, readSlots, writeSlots)
+	}()
+	select {
+	case <-writeStarted:
+		// The reserved write pool remains available while reads are saturated.
+	case <-time.After(time.Second):
+		t.Fatal("write RPC was starved by saturation of the read-only pool")
+	}
+	select {
+	case <-readStarted:
+		t.Fatal("blocked read unexpectedly ran without a read permit")
+	default:
+	}
+
+	cancelRead()
+	<-readSlots // Release the synthetic occupied read permit.
+	cancelWrite()
+	for name, done := range map[string]<-chan struct{}{"read": readWorkerDone, "write": writeWorkerDone} {
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatalf("%s RPC worker did not exit after client cancellation", name)
+		}
+	}
+}
+
+
+
+func TestBrowserRPCStoreLeaseOutlivesDispatcherOnDisconnect(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	client := &browserEventClient{ctx: ctx, cancel: cancel, rpcQueue: make(chan browserRPCJob, 8)}
+	app := &App{}
+	handlerStarted := make(chan struct{})
+	releaseHandler := make(chan struct{})
+	handlerReturned := make(chan struct{})
+	queuedWriteRan := make(chan struct{}, 1)
+
+	app.enqueueBrowserRPC(client, "active-read", "monitor.overview.get", func(context.Context) {
+		close(handlerStarted)
+		<-releaseHandler // Simulate a downstream handler that returns after cancellation.
+		close(handlerReturned)
+	})
+	app.enqueueBrowserRPC(client, "queued-write", "proxy.save", func(context.Context) {
+		queuedWriteRan <- struct{}{}
+	})
+
+	dispatcherDone := make(chan struct{})
+	go func() {
+		app.runBrowserRPCWorkerWithSlots(client, make(chan struct{}, 2), make(chan struct{}, 1))
+		close(dispatcherDone)
+	}()
+	select {
+	case <-handlerStarted:
+	case <-time.After(time.Second):
+		cancel()
+		t.Fatal("active browser RPC did not acquire its Store lease")
+	}
+
+	// Restore closes the socket and raises the gate while the RPC handler is
+	// still executing. Its dispatcher may exit, but its Store read lease must
+	// remain held until the actual handler returns.
+	app.storeRestoreInProgress.Store(true)
+	cancel()
+	select {
+	case <-dispatcherDone:
+	case <-time.After(time.Second):
+		close(releaseHandler)
+		t.Fatal("browser RPC dispatcher did not stop after disconnect")
+	}
+
+	storeLockAcquired := make(chan struct{})
+	go func() {
+		app.storeAccessMu.Lock()
+		close(storeLockAcquired)
+		app.storeAccessMu.Unlock()
+	}()
+	select {
+	case <-storeLockAcquired:
+		close(releaseHandler)
+		t.Fatal("restore acquired the exclusive Store lock while an RPC handler was still using the Store")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(releaseHandler)
+	select {
+	case <-handlerReturned:
+	case <-time.After(time.Second):
+		t.Fatal("active RPC handler did not return after its downstream operation completed")
+	}
+	select {
+	case <-storeLockAcquired:
+	case <-time.After(time.Second):
+		t.Fatal("restore did not acquire the Store lock after the active RPC released its lease")
+	}
+	select {
+	case <-queuedWriteRan:
+		t.Fatal("queued state-changing RPC ran after disconnect")
+	default:
+	}
+}
+
+
+func TestBrowserWebSocketRejectsTicketThatExpiresWhileWaitingForStoreLease(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "browser-ws-ticket-expiry.db"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	t.Cleanup(func() { _ = store.db.Close() })
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte("test-admin-password"), bcrypt.DefaultCost)
+	if err != nil {
+		t.Fatalf("hash admin password: %v", err)
+	}
+	if err := store.CreateUser("admin", string(passwordHash), "admin"); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	user, err := store.UserByUsername("admin")
+	if err != nil || user == nil {
+		t.Fatalf("read admin user: user=%#v err=%v", user, err)
+	}
+
+	const ticket = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	expiresAt := time.Now().Add(250 * time.Millisecond)
+	app := &App{
+		store: store,
+		browserTickets: map[string]browserWSTicket{
+			ticket: {Username: "admin", AuthVersion: user.AuthVersion, ExpiresAt: expiresAt},
+		},
+	}
+	server := httptest.NewServer(http.HandlerFunc(app.handleBrowserEventsWebSocket))
+	defer server.Close()
+
+	app.storeAccessMu.Lock()
+	type dialResult struct {
+		conn     *websocket.Conn
+		response *http.Response
+		err      error
+	}
+	dialDone := make(chan dialResult, 1)
+	header := http.Header{"Origin": []string{"http://" + server.Listener.Addr().String()}}
+	go func() {
+		conn, response, err := websocket.DefaultDialer.Dial(
+			"ws"+strings.TrimPrefix(server.URL, "http")+"/?ticket="+ticket,
+			header,
+		)
+		dialDone <- dialResult{conn: conn, response: response, err: err}
+	}()
+
+	// Wait until the handler consumes the ticket, proving its first expiry
+	// check happened before the Store lease became available.
+	deadline := time.Now().Add(time.Second)
+	for {
+		app.browserTicketMu.Lock()
+		_, exists := app.browserTickets[ticket]
+		app.browserTicketMu.Unlock()
+		if !exists {
+			break
+		}
+		if time.Now().After(deadline) {
+			app.storeAccessMu.Unlock()
+			t.Fatal("WebSocket handler did not consume its one-time ticket")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !time.Now().Before(expiresAt) {
+		app.storeAccessMu.Unlock()
+		t.Fatal("ticket expired before the handler reached the Store lease")
+	}
+	time.Sleep(time.Until(expiresAt) + 10*time.Millisecond)
+	app.storeAccessMu.Unlock()
+
+	select {
+	case result := <-dialDone:
+		if result.conn != nil {
+			_ = result.conn.Close()
+		}
+		if result.err == nil {
+			t.Fatal("WebSocket accepted a ticket that expired while waiting for the Store lease")
+		}
+		if result.response == nil || result.response.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("expired ticket response=%v err=%v, want HTTP 401", result.response, result.err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expired-ticket handshake did not return")
+	}
+}
+
+
+func TestBrowserWebSocketSessionRevocationCannotMissConcurrentHandshake(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "browser-ws-revocation-race.db"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	t.Cleanup(func() { _ = store.db.Close() })
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte("test-admin-password"), bcrypt.DefaultCost)
+	if err != nil {
+		t.Fatalf("hash admin password: %v", err)
+	}
+	if err := store.CreateUser("admin", string(passwordHash), "admin"); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	user, err := store.UserByUsername("admin")
+	if err != nil || user == nil {
+		t.Fatalf("read admin user: user=%#v err=%v", user, err)
+	}
+
+	const ticket = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	validated := make(chan struct{})
+	releaseHandshake := make(chan struct{})
+	app := &App{
+		store: store,
+		browserTickets: map[string]browserWSTicket{
+			ticket: {Username: "admin", AuthVersion: user.AuthVersion, ExpiresAt: time.Now().Add(5 * time.Second)},
+		},
+		afterBrowserWSTicketValidated: func() {
+			close(validated)
+			<-releaseHandshake
+		},
+	}
+	server := httptest.NewServer(http.HandlerFunc(app.handleBrowserEventsWebSocket))
+	defer server.Close()
+
+	dialDone := make(chan struct {
+		conn *websocket.Conn
+		err  error
+	}, 1)
+	header := http.Header{"Origin": []string{"http://" + server.Listener.Addr().String()}}
+	go func() {
+		conn, _, err := websocket.DefaultDialer.Dial(
+			"ws"+strings.TrimPrefix(server.URL, "http")+"/?ticket="+ticket,
+			header,
+		)
+		dialDone <- struct {
+			conn *websocket.Conn
+			err  error
+		}{conn: conn, err: err}
+	}()
+
+	select {
+	case <-validated:
+	case <-time.After(2 * time.Second):
+		close(releaseHandshake)
+		t.Fatal("browser handshake did not reach the authenticated-but-unregistered state")
+	}
+
+	// Password rotation commits after ticket validation but before registry
+	// insertion. Its session-revocation snapshot must wait for the handshake
+	// registry lock and then close the just-registered stale session.
+	if _, err := store.db.Exec("UPDATE users SET auth_version = auth_version + 1 WHERE username = ?", "admin"); err != nil {
+		close(releaseHandshake)
+		t.Fatalf("advance administrator auth version: %v", err)
+	}
+	revocationDone := make(chan struct{})
+	go func() {
+		app.revokeBrowserEventSessionsExcept("admin", nil)
+		close(revocationDone)
+	}()
+	close(releaseHandshake)
+
+	var dial struct {
+		conn *websocket.Conn
+		err  error
+	}
+	select {
+	case dial = <-dialDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("browser handshake did not finish after session revocation")
+	}
+	if dial.conn != nil {
+		defer dial.conn.Close()
+	}
+	select {
+	case <-revocationDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("session revocation did not finish after the handshake registry insertion")
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		app.browserWSMu.Lock()
+		active := len(app.browserWSClients)
+		app.browserWSMu.Unlock()
+		if active == 0 {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	app.browserWSMu.Lock()
+	defer app.browserWSMu.Unlock()
+	t.Fatalf("revocation missed a concurrent stale browser session: active=%d dial_error=%v", len(app.browserWSClients), dial.err)
 }

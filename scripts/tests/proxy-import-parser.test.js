@@ -5,18 +5,26 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const source = fs.readFileSync('server/web/app.js', 'utf8');
-assert.ok(source.includes("v2rayLinks.join('\\n')"), 'V2RayN links must be joined with actual newline characters, not literal backslash-n text');
-const start = source.indexOf('const v2rayNOutboundLinks = (root) => {');
-const end = source.indexOf('const handleFileUpload = (e) => {', start);
-assert(start >= 0 && end > start, 'V2RayN import converter must exist');
-const converterSource = source.slice(start, end);
-const convert = vm.runInNewContext(converterSource + String.fromCharCode(10) + 'v2rayNOutboundLinks;', {
+const moduleSource = fs.readFileSync('server/web/admin-proxy-import.js', 'utf8');
+const sandbox = {
+  window: {},
   URLSearchParams,
   btoa: globalThis.btoa,
   unescape,
   encodeURIComponent
-});
+};
+vm.runInNewContext(moduleSource, sandbox);
+const parseJSON = sandbox.window.S5MAdminProxyImport.parseJSON;
+assert.equal(typeof parseJSON, 'function', 'proxy import module must expose its JSON parser');
+const proxyModuleSource = fs.readFileSync('server/web/admin-proxies.js', 'utf8');
+const htmlSource = fs.readFileSync('server/web/index.html', 'utf8');
+assert.ok(proxyModuleSource.includes('windowRef.S5MAdminProxyImport.parseJSON(content)'),
+  'file upload UI must delegate JSON conversion to the extracted parser');
+assert.ok(proxyModuleSource.includes("parsed.links.join('\\n')"),
+  'parsed proxy links must be joined with actual newline characters');
+assert.ok(htmlSource.indexOf('/admin-proxy-import.js') < htmlSource.indexOf('/admin-proxies.js')
+  && htmlSource.indexOf('/admin-proxies.js') < htmlSource.indexOf('/app.js'),
+  'proxy import parser and proxy domain must load before the Vue application');
 
 const config = {
   outbounds: [
@@ -60,7 +68,9 @@ const config = {
   ]
 };
 
-const links = convert(config);
+const parsed = parseJSON(JSON.stringify(config));
+assert.equal(parsed.format, 'v2rayn');
+const links = parsed.links;
 assert.equal(links.length, 5, 'all supported outbound protocols should be converted');
 assert.ok(links[0].startsWith('vless://vless-uuid@edge.example.test:443?'));
 assert.match(links[0], /security=reality/);
@@ -101,7 +111,9 @@ const legacyConfig = {
     remarks: `Mihomo-IPv6-${24580 + index}`
   }))
 };
-const legacyLinks = convert(legacyConfig);
+const legacyParsed = parseJSON(JSON.stringify(legacyConfig));
+assert.equal(legacyParsed.format, 'v2rayn');
+const legacyLinks = legacyParsed.links;
 assert.equal(legacyLinks.length, 80, 'legacy v2rayN servers JSON must convert all 80 VMess nodes');
 const legacyFirst = JSON.parse(Buffer.from(legacyLinks[0].slice('vmess://'.length), 'base64').toString('utf8'));
 assert.equal(legacyFirst.add, '109.176.19.70');
@@ -110,4 +122,24 @@ assert.equal(legacyFirst.id, 'legacy-vmess-uuid');
 assert.equal(legacyFirst.net, 'ws');
 assert.equal(legacyFirst.path, '/ws');
 assert.equal(legacyFirst.ps, 'Mihomo-IPv6-24580');
-console.log('V2RayN outbound JSON import conversion tests passed.');
+
+const genericParsed = parseJSON(JSON.stringify({
+  groups: [{
+    protocol: 'vless',
+    proxies: [
+      { name: 'IPv6 VLESS', type: 'vless', server: '2001:db8::10', port: 443, uuid: 'generic-uuid', network: 'ws', tls: true, sni: 'edge.example.test', path: '/vless', requestHost: 'cdn.example.test' },
+      { name: 'SOCKS auth', type: 'socks', server: 'socks.example.test', port: 1080, username: 'user name', password: 'p@ss' },
+      { name: 'Direct URI', uri: 'trojan://secret@node.example.test:443?security=tls' }
+    ]
+  }]
+}));
+assert.equal(genericParsed.format, 'generic');
+assert.equal(genericParsed.links.length, 3, 'nested generic proxy arrays must preserve all supported entries');
+assert.ok(genericParsed.links[0].startsWith('vless://generic-uuid@[2001:db8::10]:443?'));
+assert.ok(genericParsed.links[1].startsWith('socks5://user%20name:p%40ss@socks.example.test:1080#'));
+assert.equal(genericParsed.links[2], 'trojan://secret@node.example.test:443?security=tls#Direct%20URI');
+assert.throws(() => parseJSON('{invalid json'), error => error && error.name === 'SyntaxError',
+  'invalid JSON must be rejected even when the parser runs in a separate VM realm');
+assert.throws(() => parseJSON(JSON.stringify({ unrelated: [{ value: 1 }] })), /找不到包含 server\/address 的节点数组/);
+
+console.log('Proxy import parser tests passed.');

@@ -195,11 +195,14 @@ func (a *App) handleCreateMihomoTemplateProfile(w http.ResponseWriter, r *http.R
 		writeErr(w, http.StatusBadRequest, "模板平台范围无效")
 		return
 	}
-	if strings.TrimSpace(in.DraftYAML) != "" {
-		if err := validateMihomoTemplate(in.DraftYAML); err != nil {
-			writeErr(w, http.StatusBadRequest, "模板 YAML 无效: "+err.Error())
-			return
-		}
+	if strings.TrimSpace(in.DraftYAML) == "" {
+		// A newly created profile must start from the same fail-closed baseline
+		// as the built-in default profile, rather than opening as an empty editor.
+		in.DraftYAML = defaultMihomoTemplate
+	}
+	if err := validateMihomoTemplate(in.DraftYAML); err != nil {
+		writeErr(w, http.StatusBadRequest, "模板 YAML 无效: "+err.Error())
+		return
 	}
 	err := a.store.TemplateProfiles().Create(r.Context(), postgresstore.TemplateProfile{
 		TemplateID: in.TemplateID, DisplayName: in.DisplayName,

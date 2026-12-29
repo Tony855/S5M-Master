@@ -18,7 +18,7 @@ permissions:
 
 concurrency:
   group: s5m-server-image-${{ inputs.version }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:

@@ -26,9 +26,13 @@ type App struct {
 	loginLimiter loginAttemptLimiter
 
 	agentWSMu          sync.Mutex
-	agentWSGeneration  map[string]uint64
 	agentWSConnections map[string]*agentWSConnection
+	agentWSPending map[*agentWSConnection]struct{}
 	agentTelemetrySeq map[string]uint64
+	// Per-Agent telemetry persistence locks serialize heartbeat/telemetry status writes
+	// without holding the command lock during background telemetry database I/O.
+	agentTelemetryPersistenceMu sync.Mutex
+	agentTelemetryPersistenceLocks map[string]*agentTelemetryPersistenceLock
 	// Per-Agent command locks preserve ordering within a node without serializing
 	// unrelated nodes behind one slow command or ACK.
 	agentWSCommandMu    sync.Mutex
@@ -36,8 +40,11 @@ type App struct {
 	agentHeartbeatAt   map[string]int64
 	agentTelemetryPersistAt map[string]time.Time
 	agentTelemetryLogAt     map[string]time.Time
+	browserWSSessionMu sync.Mutex
 	browserWSMu        sync.Mutex
 	browserWSClients   map[*browserEventClient]struct{}
+	// afterBrowserWSTicketValidated is a deterministic concurrency-test seam.
+	afterBrowserWSTicketValidated func()
 	browserTicketMu    sync.Mutex
 	browserTickets     map[string]browserWSTicket
 	configPublishMu    contextMutex
@@ -50,10 +57,17 @@ type App struct {
 	storeRestoreInProgress atomic.Bool
 	// storeRestoreFailed keeps the API gate closed when rollback cannot restore a usable live Store.
 	storeRestoreFailed atomic.Bool
+	// webSocketsClosing prevents an upgraded socket from escaping a shutdown snapshot.
+	webSocketsClosing atomic.Bool
 	restoreRequestMu sync.Mutex
 }
 
 func New(cfg Config) (*App, error) {
+	restoreCheckCtx, restoreCheckCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer restoreCheckCancel()
+	if err := inspectPendingPostgresRestoreJournal(restoreCheckCtx, cfg); err != nil {
+		return nil, err
+	}
 	st, err := OpenStore(cfg.DatabaseURL)
 	if err != nil {
 		return nil, err
@@ -88,7 +102,7 @@ func (a *App) ensureAdmin() error {
 	if err != nil {
 		return fmt.Errorf("生成管理员密码哈希失败: %w", err)
 	}
-	return a.store.CreateUser(a.cfg.AdminUser, string(h), "admin")
+	return a.store.CreateInitialAdmin(a.cfg.AdminUser, string(h))
 }
 
 func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {

@@ -1,0 +1,1451 @@
+# S5M-Master 统一批量整改执行台帐（2026-12-28）
+
+> **本台帐是后续审计、整改、测试和验收的执行主计划。** 用户明确要求：详细方案记录到新台帐，后续一律按台帐方案执行，并采用一次统一批量处理。
+>
+> 范围仅限 `Tony855/S5M-Master`。全部工作继续在 `dev` 分支、现有 PR #691 中完成；不新开 PR，不合并、不部署、不发布。
+
+## 0. 强制执行规则
+
+1. 每批必须先审计当前代码、调用关系、状态转换、测试和 CI 证据；再形成具体方案并写入本台帐；之后才允许实施。不得先改后补审计。
+2. 按依赖顺序一次集中批量推进已列工作，不要每做一个小模块就停下来询问或汇报。只有真实阻塞才暂停相关依赖链。
+3. 只修复已确认缺陷、已确认的测试空白或可证实的维护风险；不堆新功能、不为缩短文件而机械拆分、不扩大到其他仓库。
+4. 批次 41–58 已记录完成的事项不重复实施；只有新证据证明回归或尚有明确未覆盖边界时才重新打开。
+5. 最终验收必须由**同一个最新 dev HEAD** 的完整 8 项 PR workflow 全部成功构成。旧 SHA 的成功、部分 job 成功、被取消的重跑均不能替代。
+6. CI 失败必须读取失败 job 日志、定位根因、修复后产生新 SHA 并重跑完整 8 项；不得删断言、放宽 fail-closed、跳过 Race 或掩盖失败。
+7. PR #691 保持 Draft/open/not merged。当前 head 为 dev、base 为 main；历史用户要求 base 改为 dev，但 head/base 同为 dev 会失去 PR diff。此结构冲突必须单独解决，不得擅自改 base、创建新 PR 或合并。
+8. 每次 CI 报告必须附可点击 run 链接、workflow 名称、结论及精确 SHA。Admin Browser Acceptance 使用 mock API/WebSocket，只能称客户端/UI smoke，不得称真实后端 E2E。
+9. 不要求用户提供真实 Staging 地址、临时账号或密码。真实 Staging 性能、生产数据库负载、公网反向代理 WebSocket soak 未执行时必须标为外部环境阻塞。
+10. CSS 重复 selector 不可机械删除；需核对 specificity、source order、theme、media query、computed style。动态 Vue/Element Plus 模板不使用简单标签栈判断错误嵌套。
+11. 每批实施后更新本台帐与原审计历史 `docs/audits/repository-audit-2026-12-27.md`，记录方案、实际改动、测试、CI 和剩余风险。实际源码若与方案不符，先补审计/修订台帐再执行。
+
+## 1. 当前基线与状态
+
+- 计划基线 SHA：`bff7278976f22530f12e5bd2e55d6aa0b2a0d61a`。
+- 分支：`dev`；PR #691：[链接](https://github.com/Tony855/S5M-Master/pull/691)。
+- PR head 与基线 SHA 一致；PR open、Draft、未合并。
+- 当前 `server/web/app.js` 约 2,598 行；`server/web/admin-ws-transport.js` 约 99 行；`scripts/tests/admin-ws-transport.test.js` 约 89 行。行数仅用于定位，不是优化目标。
+- 此基线的 8 项 CI 在台帐写入前仍有运行中的任务；目前可见 2 项成功、6 项进行中（具体 run 均须按 SHA 复核）：
+  - [Installer Validation](https://github.com/Tony855/S5M-Master/actions/runs/52272859388)
+  - [Admin Browser Acceptance](https://github.com/Tony855/S5M-Master/actions/runs/52272859461)
+  - [S5M-Server Multi-Architecture Image Validation](https://github.com/Tony855/S5M-Master/actions/runs/52272859391)
+  - [Validate S5M-Server source archive](https://github.com/Tony855/S5M-Master/actions/runs/52272859428)（当时 success）
+  - [S5M-Server CI](https://github.com/Tony855/S5M-Master/actions/runs/52272859355)
+  - [Build and publish S5M-Agent image](https://github.com/Tony855/S5M-Master/actions/runs/52272859394)
+  - [Documentation validation](https://github.com/Tony855/S5M-Master/actions/runs/52272859389)（当时 success）
+  - [Validate Mihomo DNS Core integration](https://github.com/Tony855/S5M-Master/actions/runs/52272859426)
+- 本台帐提交将产生新 HEAD；以上状态仅作审计快照，**不能作为新 HEAD 的最终验收**。新 HEAD 必须重新确认完整 8 项。
+
+## 2. 已完成范围（不重复做）
+
+- 批次 41：PostgreSQL restore journal 补偿错误汇总与 fail-closed。
+- 批次 42：CSS 级联重复规则审计与安全清理。
+- 批次 43：HTML/JS 页面逻辑及重复调用审计。
+- 批次 44：设备代理模式请求去重、模板加载合并/generation、来源路由读取与同设备请求去重、setup 导出字段清理。
+- 批次 45：设备页 WebSocket 重连契约测试修复。
+- 批次 49–50：代理导入 JSON parser 模块化、公开 API 测试及安装器资源检查。
+- 批次 51：Agent snapshot 纯投影模块化。
+- 批次 52：浏览器 WebSocket RPC request manager 抽离。
+- 批次 53：PostgreSQL restore Catalog query/scan/iteration/close 故障注入。
+- 批次 54：Agent WebSocket session pointer fencing 与 registry reclamation。
+- 批次 55：浏览器 WebSocket transport 生命周期模块化。
+- 批次 56：PostgreSQL restore 测试 fixture idle connection 清理。
+- 批次 57–58：transport 模块边界调整后的静态契约测试归属修正。
+- Agent 后端 WebSocket 已有连接上限、全局读写 slots、每连接 read slots、有界队列、Ping/Pong、读超时、读写隔离和断连取消；不重复重做。
+- 以上“已实施”不代表免除最新 HEAD 全套 CI。
+
+## 3. 审计结论与风险分类
+
+### P0 — WebSocket transport 与调用者边界尚需完整闭环
+
+当前审计事实：
+- `admin-ws-transport.js` 管理 generation、ticket AbortController/deadline、socket attach、CONNECTING deadline、稳定计时、退避和 stop。
+- ticket HTTP 请求、ticket URL/参数、WebSocket URL 构造和 `new WebSocket(...)` 仍由 `app.js` 的 `connectBrowserEvents` 负责；当前模块不是完整的 ticket/socket IO adapter。
+- 业务事件 dispatch、页面快照恢复、telemetry epoch 清理和 RPC pending reject 仍由 app.js/RPC manager 负责，这是需要保留的业务边界。
+- 当前单测覆盖单飞、ticket deadline abort、socket open/message/close、连接 deadline、稳定计时、首轮退避、stop 清理、旧 generation 回调隔离；ticket fetch reject/late resolve、stop 与请求竞态、socket constructor throw、retry jitter 边界等仍需补齐可控测试。
+- 当前证据是模块边界与生命周期测试覆盖风险，不代表线上已经发生重复 socket、timer 泄漏或断线故障。
+
+### P1 — Agent list 与 proxy mode loader 状态协调
+
+- `loadAgentsData` 仍负责请求互斥、刷新排队、binding/status revision、快照投影调用、错误回退和 Vue refs 提交。
+- Agent snapshot 纯 projection 已在批次 51 抽离，不得重复迁移。
+- `loadMachineProxyModes` 负责 code 去重、active/queued 集合、generation、批量 API、数据校验、错误归集和排队补刷。
+- 目前无证据证明批量语义错误；需审计调用入口、过期响应、队列合并、页面切换和状态清理。优先加可控测试，不搬走整个 loader。
+
+### P1 — Mihomo template loader 并发与草稿保护
+
+- 已有 in-flight promise 合并、一次后续刷新排队、generation 检查和本地草稿保护。
+- profile、versions、nodes 三个详情请求是不同必要数据源，不能误报为重复请求或无依据地串行化。
+- 需测试快速切换模板、旧 generation 迟到、部分详情失败、刷新排队、dirty draft 保留及 loading/error/promise 清理。
+
+### P1 — PostgreSQL restore 剩余故障注入
+
+批次 53 已覆盖 Catalog query/scan/iteration/close；仍需核查：
+- 连接排空期间 timeout/cancel/interruption；
+- 维护连接中断时 journal 保留；
+- 进程中断后第二次启动的安全、幂等恢复；
+- 恢复过程中的 catalog/目标库状态竞态。
+测试必须使用可控故障注入；不得 revoke PUBLIC 系统 catalog 权限，不得降低活动连接门禁，不得忽略 catalog 查询错误。
+
+### P2 — 后台页面加载性能与 HTML/CSS 响应式复核
+
+- app.js 仍是约 2,598 行主入口；之前已修正部分重复请求与 stale response，不做无差别重构。
+- 必须先建立页面→触发器→API/WS RPC→状态 refs→渲染依赖图，再确认是否有重复请求、串行阻塞、过期提交或整表重绘热点。
+- mock/CI benchmark 不代表真实 Staging 响应时间。
+- 四主题（经典浅色默认、深色专业、柔和灰白、蓝色科技）和桌面/平板/手机/窄屏均须考虑；仅审查实际变更影响面。
+
+## 4. 后续批次详细方案（按顺序执行）
+
+### 批次 59 — WebSocket transport 生命周期与跨模块竞态闭环（最高优先级）
+
+**审计/实施步骤**
+1. 追踪 `connectBrowserEvents`、`stopBrowserEvents`、transport、RPC manager 的完整时序和所有失败分支。
+2. 明确 ticket controller owner、timeout abort 后 promise rejection、stop 时 fetch cancel、ticket late resolve、socket constructor 同步 throw、CONNECTING timeout、error/close 连续触发语义。
+3. 审计 `resume/beginAttempt/beginTicket/finishTicket/attachSocket/fail/stop` 状态机，检查连接中、ticket pending、socket attached、stopped 等状态组合是否能被重复进入。
+4. 对照批次 55 原方案评估是否将 ticket fetch/socket factory 注入 transport；只有能实质减少竞态且不增加耦合时才移动 IO。否则保留“transport 管生命周期、app 管 IO”并写清接口契约。
+5. 扩充 fake timers/socket/AbortController 测试：ticket reject/late resolve、stop during ticket fetch、重复 start/stop、constructor throw、open deadline、error-close 顺序、旧 socket open/message/close、稳定连接重置 retry attempt、jitter 上下界、token 消失、stop 后所有 timer 清零。
+6. 静态契约测试按真实职责分层：socket handlers 属于 transport；业务事件分派留在 app.js；RPC 结算属于 RPC manager。
+7. 如调整加载顺序，更新 index.html defer、Installer Validation paths、语法与测试命令。
+
+**必须保持**
+- ticket deadline 10 秒；socket CONNECTING deadline 10 秒；稳定 30 秒后 retry attempt reset。
+- 退避基数 1/2/4/8/16/30 秒、0.8–1.2 jitter、30 秒上限。
+- generation 与 socket identity 双重 fencing；stop abort ticket、清全部 timer、detach 当前 socket handlers、reject pending RPC。
+- 不改变 WebSocket URL/query、API、事件名/payload、request_id、页面快照范围和写操作未知结果提示。
+
+**验收**
+- 生命周期状态转换有可控测试覆盖；不存在 stop 后残留 timer/ticket/socket callback。
+- Browser Acceptance 通过；完整 8 项 PR CI 同一 SHA 全绿。
+- mock 验收不得写成真实后端 soak。
+
+### 批次 60 — Agent list 与 proxy mode loader 状态机验证
+
+**审计/实施步骤**
+1. 追踪页面进入、手动刷新、heartbeat、binding revoke、WS reconnect、设备增删改的所有 `loadAgentsData` 入口。
+2. 画清 loading/refreshing/reloadQueued/bindingRevision/statusRevision 状态转换，验证 finally 总能释放锁并执行必要 follow-up。
+3. 用 deferred promises 验证 heartbeat/revoke 插入请求期间时，旧 snapshot 不覆盖新事件。
+4. 审计 proxy mode active/queued code 合并、generation 过期保护、部分数据错误、API 失败、设备列表变化时的 loading/error 清理。
+5. 仅抽离无 Vue 依赖的纯 helper；没有清晰边界就保留 app.js，不机械拆分。
+6. 测试并发刷新、事件插入、旧响应、批次追加、失败后补刷和空列表，不增加真实 API 请求。
+
+**不变契约**
+- 不重复迁移 batch 51 snapshot projection。
+- 保留批量 API、去重、generation 和现有 UI 状态字段。
+- 首屏 Agent 列表不能等待次要 proxy mode 请求完成。
+
+**验收**
+- loader/proxy-mode 测试、静态契约、Browser Acceptance、完整 8 项 CI 同 SHA 通过。
+
+### 批次 61 — Mihomo template loader 并发与草稿一致性
+
+**审计/实施步骤**
+1. 追踪 `loadMihomoTemplate` 的全部入口、模板切换、创建、保存、发布和回滚后的调用顺序。
+2. 用 deferred promises 模拟列表慢响应、详情乱序、部分失败、刷新排队、快速切换 ID 和 dirty draft。
+3. 验证旧 generation 不提交 profile/versions/nodes/selected-node 状态；未保存草稿不被刷新覆盖。
+4. 验证 loading/error/promise/queued 在成功、失败、循环补刷后归零。
+5. 只有确认缺陷才改生产代码；不把三个详情请求串行化，不新增后端 API。
+
+**验收**
+- 模板 loader 并发/草稿保护测试通过；完整 8 项 CI 同 SHA 全绿。
+
+### 批次 62 — 管理后台页面加载链路与重复请求审计
+
+**审计/实施步骤**
+1. 建立 dashboard、proxies、instances、config、templates、运维页面的页面→触发器→API/WS RPC→refs→渲染依赖图。
+2. 统计请求数量、调用入口、依赖关系、重复触发、是否可延迟；区分必须并行的请求和可延后请求。
+3. 检查 in-flight 去重是否错误跨页共享、锁是否可能不释放、页面离开后旧响应是否写入。
+4. 检查大列表重复映射/深拷贝/排序过滤、心跳触发整表重绘等热点；仅修复有证据的热点。
+5. 用本地 fixture/benchmark 记录优化前后数据；不得把 CI benchmark 说成生产耗时。
+6. Staging 不可用时将真实性能测量保留为外部阻塞，不向用户索要地址或密码。
+
+**不变契约**
+- 不新增功能，不改变 API/页面数据语义。
+- 保留五大导航、四主题和响应式视觉模板。
+
+**验收**
+- 有可复现的前后对比测试/benchmark；功能测试及完整 8 项 CI 同 SHA 通过；真实 Staging 未测则明确未测。
+
+### 批次 63 — PostgreSQL restore 剩余故障注入与重启恢复
+
+**审计/实施步骤**
+1. 对照批次 41/53 代码与测试列出已覆盖/未覆盖路径，避免重复。
+2. 为连接排空 timeout/cancel/interruption 增加可控注入，验证 journal 保留与 fail-closed。
+3. 为维护连接断开设计注入 seam，验证不会错误清理 journal、开放服务或将未知状态当成功。
+4. 模拟进程中断和第二次启动，验证 journal 恢复幂等、安全续做。
+5. catalog 与活动连接错误必须 fail-closed；不修改 CI 数据库全局权限、不忽略 pg_stat_activity 错误。
+6. PostgreSQL 17 全量测试和 Race；fixture 若残留连接，诊断 PID/application_name，不绕过门禁。
+
+**验收**
+- PostgreSQL 17 全量测试、Race、go vet 和完整 Server CI 同 SHA 成功；journal 在失败/重启路径符合 fail-closed 约定。
+
+### 批次 64 — HTML/CSS 与多视口回归（仅限本轮改动影响面）
+
+**审计/实施步骤**
+1. 检查受影响 HTML 的静态 ID、标签闭合、Vue 条件/循环结构和组件层级。
+2. 检查相关 CSS selector 的来源、顺序、specificity、主题覆盖、媒体查询和 computed-style 预期。
+3. 在桌面、平板、手机、窄屏检查导航、表格/卡片、弹窗、滚动容器、长文本和控件。
+4. 四主题分别检查颜色、边框、阴影、禁用/错误/成功状态；经典浅色为默认。
+5. 只修复可证明的布局/级联问题，不删除承担主题或断点覆盖的声明。
+
+**验收**
+- Admin Browser Acceptance mock UI/responsive/interaction 通过；受影响区域代码复核通过；完整 8 项 CI 同 SHA 全绿。
+
+### 批次 65 — 最终总回归与审计结案
+
+1. 复核 55–64 批所有实施、失败、回滚点和剩余风险。
+2. 对最终最新 SHA 运行完整 8 项 PR workflow，逐项核对 run.head_sha。
+3. 核实 PR #691 仍 Draft/open/not merged，无 merge/deploy/release/image promotion。
+4. 汇总 Go tests/Race/vet、Node tests、Installer Validation、Browser Acceptance、Mihomo DNS、source archive、documentation、multi-arch build 的准确覆盖范围。
+5. 明确列出真实 Staging 管理后台耗时、真实 DB 生产负载、公网反代 WebSocket soak 等外部验收；未访问不得标通过。
+6. 更新本台帐和原审计台帐，按“已完成 / CI 通过 / 外部阻塞 / 未开始”归档。
+
+## 5. 执行依赖、停止条件与记录格式
+
+**顺序：** 59 → 60 → 61 → 62 → 63 → 64 → 65。批次 63 可独立准备，但其 CI 与最终总回归必须纳入同一最终验收链。
+
+- 59 是管理端控制通道优先级最高项；其状态机测试未闭环前，不扩大页面请求并发改动。
+- 60/61 分别审计和验证，不合并成一次大重构。
+- 62 必须在 60/61 稳定后执行，避免把状态竞态误判为性能问题。
+- 64 只覆盖实际变更影响面。
+- 普通 CI 失败不是外部阻塞，必须定位修复；真实环境缺失、第三方服务不可用或安全门禁无法满足才可标阻塞。
+- 新发现问题先追加子批次与验收标准，再实施，不得静默扩大范围。
+
+**每批必须记录：**
+- 批次编号/日期/审计 HEAD；
+- 涉及文件与函数；
+- 调用链、状态机、日志、测试等审计证据；
+- 已确认缺陷/测试缺口/维护风险/外部阻塞分类；
+- 根因（假设须标注待验证）；
+- 实施范围与明确不做事项；
+- 测试设计和覆盖边界；
+- CI run 链接与精确 SHA；
+- 结果（通过/失败待修/外部阻塞/未开始）；
+- 剩余风险与回滚方式。
+
+## 6. 当前状态
+
+- 批次 55–58：历史实施与契约修正已记录；不重复实施，最终回归以 d2a7 HEAD 的 8 项 CI 为准。
+- 批次 59：Browser/Agent WebSocket 与 PostgreSQL Store 生命周期问题已修复；包括 RPC scoped Store lease、Agent Upgrade restore/shutdown 注册竞态、Browser ticket 过期复核及密码轮换会话撤销竞态。最终 CI 通过。
+- 批次 60/61/68：proxy mode、Mihomo template 与 Agent list loader 均已增加 deferred-promise 并发/陈旧响应/草稿保护回归测试；测试直接执行 app.js 真实 loader，已纳入 Installer Validation。
+- 批次 62/70：已完成页面→触发器→API/WS RPC→refs 的静态加载链路审计；确认各页面必要请求并行、重连只刷新当前页，未发现需要机械重构的重复请求或请求瀑布。修复 DNS 设置 loader 并发刷新被静默丢弃的问题；真实 Staging 页面耗时仍未测。
+- 批次 63：PostgreSQL restore target name preflight 与 31/32-byte 边界测试已实施；最新 PostgreSQL 17 全量与 Race 通过。
+- 批次 64：HTML/CSS、主题和断点静态契约已审查；Admin Browser Acceptance 通过。真实 Staging 页面耗时仍为外部环境阻塞。
+- 批次 65：历史代码 HEAD d2a7b4ba169ad96745060dc5dd3e19119d542828 的 8 项 PR workflow 全部成功；后续最新代码 HEAD 91e6beffaf5188ed00e1e94d7b0a43bff183b3bb 的 8 项 PR workflow 也全部 completed/success，详见批次 70。
+- 批次 66：71 文件变更集完整复审，66-A 至 66-E 已实施并通过最终 CI。
+- PR #691：Draft/open/not merged；不合并、不部署、不发布。当前 head=dev、base=main 与既有 base=dev 要求冲突，保留待用户决策。
+- 外部环境阻塞：真实 Staging 后台耗时、真实生产数据库负载、公网反向代理 WebSocket soak、真实登录改密 workflow 未执行。
+
+## 7. 台帐变更规则
+
+本文件是后续工作顺序、范围与验收门槛的主依据；`repository-audit-2026-12-27.md` 是详细历史证据台帐。源码与本台帐不一致时，先补审计和方案修订，再执行。用户明确调整范围时，先记录变更再实施。未经明确要求，不扩展到其他仓库、不改独立 S5M-Server 仓库、不推翻已确认架构决策。
+
+
+## 8. 2026-12-28 全仓库变更集重新审计（批次 66）
+
+### 8.1 审计基线
+- 重新审计起点：fb4d02e3fa00707426984b8ca6fc42b9d46aae8a。
+- 最终 PR #691 变更集：71 个文件、552 commits；本轮覆盖所有变更域并追踪受影响的未变更调用链。
+- 涉及：11 个 workflows、安装器和凭据脚本、Go 后端、PostgreSQL restore journal、Agent/Browser WebSocket、管理后台 HTML/JS/CSS、测试和文档。
+- 最终代码与审计基准 SHA：d2a7b4ba169ad96745060dc5dd3e19119d542828；该 SHA 的完整 8 项 PR workflow 全部成功。更新本计划/审计台帐后会产生新 HEAD，必须对新的最终文档 HEAD 再核验 8 项 CI。
+
+### 8.2 已确认并已实施的问题
+1. Browser WebSocket 外层 Store gate 生命周期与并发 RPC handler 生命周期脱节。改为短握手 lease + 每个 RPC 独立 Store RLock；restore/Close 等待真实 Store 使用者释放 lease。新增 Browser RPC lease disconnect 测试和 WebSocket 不持有全生命周期 Store lock 测试。
+2. Agent WebSocket Upgrade 与 restore/shutdown session snapshot 存在注册竞态。pending registry 注册后再次检查 restore/shutdown admission；CloseWebSockets/Close 先关闭 websocket admission，再关闭现存连接；Browser handshake/RPC admission 也检查 shutdown 标志。新增 restore 和 shutdown 注册竞态测试。
+3. 初始管理员密码曾作为 Python argv 参数传递。改为 stdin pipe；凭据测试增加 argv canary。
+4. 以上三组问题已实施；另补充 66-D ticket 过期复核和 66-E 密码轮换/会话撤销竞态修复。最终 HEAD 的 8 项 PR workflow 全部成功。
+
+### 8.3 复核通过的审计域
+- 首次管理员改密只针对新初始化管理员；存量用户默认字段为 false。
+- JWT HS256、长度限制、AuthVersion、数据库角色检查、Bearer ticket 单次使用和 Origin 校验。
+- Agent WebSocket 消息限制、重复 JSON member 拒绝、generation fencing、写 deadline、Ping/Pong、错误诊断脱敏和 pending/active registry 清理。
+- PostgreSQL journal 原子持久化、Catalog fail-closed、advisory lock、owner 检查、活动连接检查、恢复安全状态合并与 rollback 错误汇总。
+- Dashboard snapshot SQL 的设置键范围、LIKE ESCAPE、machine-code 提取和 monitoring projection。
+- Admin HTML 属性、Vue 绑定、CSS 分层/主题/断点覆盖；loader 的 revision、generation、dirty draft 与排队刷新边界。
+- 固定 Go 工具链版本与 checksum、安装器 credential bootstrap/upgrade safety。
+- 未发现依据足以对已完成的 Agent snapshot、RPC manager 或 CSS 批次进行机械重构。批次 60/61 已补 proxy mode 与 template loader 的 deferred-promise 测试；Agent list loader 仍需独立测试。
+
+### 8.4 新增待办与安全例外
+- PostgreSQL restore 数据库名称边界已由批次 63 关闭：恢复入口在连接维护数据库和创建候选库前执行 target-name preflight；31-byte 接受、32-byte/非法/空名称拒绝，辅助 identifier 不会超出 PostgreSQL 63-byte 上限。
+- Workflow 当前总数 11；8 个 PR workflow 是最终 CI 门禁。10 个 workflow 使用 cancel-in-progress=true。真实 Staging 登录/改密 workflow 是有意例外：cancel-in-progress=false，避免中途取消破坏性密码轮换。该 workflow 未触发。
+- PR base 冲突：当前 PR head=dev、base=main；既有目标要求 base=dev，但 head/base 相同会使 PR diff 消失。不得自动调整，列为需单独决策的分支结构问题。
+- 真实 Staging 页面耗时、生产数据库负载、公网反代 WebSocket soak 未执行，继续标记外部环境阻塞。
+
+### 8.5 批次 66 验收
+- 最终 HEAD：d2a7b4ba169ad96745060dc5dd3e19119d542828。
+- 同一 SHA 的完整 8 项 PR workflow 全部 completed/success：
+  - [S5M-Server CI（PostgreSQL 17 全量、Race、govulncheck、vet、Node contracts、build）](https://github.com/Tony855/S5M-Master/actions/runs/52278100404)
+  - [Installer Validation](https://github.com/Tony855/S5M-Master/actions/runs/52278100375)
+  - [Admin Browser Acceptance](https://github.com/Tony855/S5M-Master/actions/runs/52278100390)
+  - [S5M-Server Multi-Architecture Image Validation](https://github.com/Tony855/S5M-Master/actions/runs/52278100496)
+  - [Build and validate S5M-Agent image](https://github.com/Tony855/S5M-Master/actions/runs/52278100383)
+  - [Validate Mihomo DNS Core integration](https://github.com/Tony855/S5M-Master/actions/runs/52278100423)
+  - [Validate S5M-Server source archive](https://github.com/Tony855/S5M-Master/actions/runs/52278100360)
+  - [Documentation validation](https://github.com/Tony855/S5M-Master/actions/runs/52278100615)
+- Installer Validation 包含 Node admin loader deferred-promise tests、管理员凭据 argv canary、Go tests、Agent runtime、PostgreSQL runner 与 handler benchmarks。
+- S5M-Server CI 包含 PostgreSQL 17 完整测试、Go Race、govulncheck、go vet、Admin UI contract 与 S5M-Server build。
+- PR #691 保持 Draft/Open；不合并、不部署、不发布。
+- 文档更新提交会产生新 HEAD；最终还需对该文档 HEAD 运行 8 项 CI，避免只验证文档更新前的 SHA。
+
+
+### 批次 70 — 管理后台页面加载链路审计与 DNS 设置刷新补强（2026-12-28）
+
+#### 审计基线与页面请求图
+- 审计基线：PR #691 dev 分支，管理端入口 `server/web/app.js`（约 2,598 行）；本批未进行机械拆分。
+- Dashboard：`onOpen` → `loadOverview` → Browser WS `monitor.overview.get`；心跳/telemetry 直接更新局部状态，未知节点的 overview resync 合并为单次请求；5 秒 stale timer 仅在状态实际过期时替换数组。
+- Proxies：`loadProxies`（WS `proxies.list.get`）与 `loadAgentsData`（WS `agents.list.get`）并行；代理列表加载中的刷新合并为一个 follow-up。
+- Instances：Agent 列表与代理列表并行；选中设备的来源路由通过 HTTP 单独加载并按 machine code 合并请求；批量 proxy mode 是次要数据，不阻塞 Agent 首屏列表。
+- Config：Agent 列表提供设备选项；选中设备后通过 WS `node.config.get` 读取配置；generation 与 machine code 双重检查阻止旧设备响应覆盖当前配置。
+- Templates：先取模板列表，再根据选中模板并行读取 profile、versions、nodes；保留单飞、queued refresh、generation 和 dirty draft 保护，不将三项必要详情请求串行化。
+- System：日志与 DNS 设置通过两个独立 WS RPC 并行加载；日志已有 queued refresh。
+- 连接生命周期：`switchPage` 仅在实时通道已连接时直接加载；断线期间只更新当前页状态，重新连接后 `onOpen` 仅加载当时活动页。Dashboard 不再拉取完整 Agent 列表。
+- 已复核 overview、system logs、proxy list、Agent list、source routing、proxy modes、template loader 的请求合并、状态释放与 stale response fencing；未发现依据足以进行无差别并发或组件重构的性能问题。
+
+#### 新确认问题与修复
+- DNS 设置 loader 原先在 `dnsSettingsLoading.value` 为 true 时直接 return。若用户快速切换页面或 WebSocket 重连在旧 settings RPC 完成前发生，新一轮权威刷新会被丢弃，旧请求随后失败/完成后也没有自动补刷，可能使页面保留过期 DNS 设置。
+- 新增 `dnsSettingsReloadQueued`：并发刷新只排队一次；当前请求无论成功或因断连失败，在 finally 释放 loading 后都会执行一次新的 `settings.get`。
+- 新增 deferred-promise 回归测试：模拟旧 WebSocket 请求因重连被取消，验证新请求自动执行、最终 DNS 字段更新、loading/queued/error 状态清零。
+- 涉及文件：`server/web/app.js`、`scripts/tests/admin-loader-concurrency.test.js`。
+- PostgreSQL 恢复测试诊断补充：`server/internal/app/restore_test.go` 为 fixture 与启动 probe 设置独立 `application_name`，并在恢复测试失败后输出活动 session 的 PID/user/app/client/state。该诊断只在测试失败时执行；不修改生产活动连接门禁、不终止连接、不放宽 fail-closed。
+- 明确不做：不新增页面/API/功能；不改变 WebSocket 协议；不将 profile/versions/nodes 串行化；不以静态审计代替真实 Staging 测量。
+
+#### 本批验证结果
+- 最新代码验证 SHA：`91e6beffaf5188ed00e1e94d7b0a43bff183b3bb`。
+- 同一 SHA 的完整 8 项 PR workflow 全部 completed/success：
+  - [S5M-Server CI（PostgreSQL 17 全量、Race、govulncheck、vet、Node contracts、build）](https://github.com/Tony855/S5M-Master/actions/runs/52284030956)
+  - [Installer Validation](https://github.com/Tony855/S5M-Master/actions/runs/52284030980)
+  - [Admin Browser Acceptance](https://github.com/Tony855/S5M-Master/actions/runs/52284030952)
+  - [S5M-Server Multi-Architecture Image Validation（no push）](https://github.com/Tony855/S5M-Master/actions/runs/52284030924)
+  - [Build and validate S5M-Agent image（PR build only）](https://github.com/Tony855/S5M-Master/actions/runs/52284031069)
+  - [Validate Mihomo DNS Core integration](https://github.com/Tony855/S5M-Master/actions/runs/52284031456)
+  - [Validate S5M-Server source archive](https://github.com/Tony855/S5M-Master/actions/runs/52284030947)
+  - [Documentation validation](https://github.com/Tony855/S5M-Master/actions/runs/52284030938)
+- PostgreSQL 17 全量测试、Go Race、govulncheck、go vet、Admin UI contracts、Server build 均成功；Installer Validation 的 Go tests、Node loader tests、Agent runtime 与 local PostgreSQL runner 均成功。
+- Batch 67 在 SHA `8692e7200bba3e76b5c38ff51ff69c3434464722` 的 Installer Validation 曾因 restore fixture 仍有 1 个活动连接而失败；未改生产门禁。补充会话诊断后，SHA `91e6...` 的 Installer Validation 与 Server PostgreSQL 17 全量/Race 均通过。
+- Agent image 工作流仅执行 PR 构建/验证；publish/promote/release/offline archive 步骤 skipped，未发布镜像或 Release。
+- 真实 Staging 页面加载耗时、生产数据库负载、公网反向代理 WebSocket soak、真实登录改密流程仍未执行，均为外部环境验收，不属于 CI 通过项。
+
+#### PR 与执行边界
+- PR #691：head `dev` / `91e6beffaf5188ed00e1e94d7b0a43bff183b3bb`，base `main`，563 commits、71 files，Draft/Open/未合并。
+- 不合并、不部署、不发布、不操作真实 Agent。
+- head 与 base 的分支结构冲突仍待单独决策；不擅自将 base 改为 dev（会与 head 同名而失去 diff），不创建新 PR。
+
+
+### 批次 71 — 管理后台 HTML/CSS 全量静态结构与级联审计（2026-12-28）
+
+#### 审计范围与方法
+- 审计分支：`dev`；审计 HEAD：`a70a001682c7505aabf2a5aac4aaefc8d056e74d`。
+- 文件：`server/web/index.html`、`server/web/app.css`、`server/web/admin-theme.css`；同步检查脚本引用顺序和四主题标记。
+- HTML：约 69,983 字符；静态 ID 7 个且无重复；9 个外部 script src 均唯一；无 inline style 属性；script 开闭数量一致；Vue moustache `{{ }}` 数量平衡。
+- CSS：`app.css` 约 67,422 字符、695 个顶层规则；`admin-theme.css` 约 40,559 字符、368 个顶层规则。两文件大括号均平衡。
+- 四个主题标记均存在：light、dark、soft、ocean。
+- app.css 42 个媒体查询、admin-theme.css 16 个；`!important` 分别 59/19 处。该计数是审计线索，不单独证明错误。
+
+#### 重复声明与级联结果
+- 按 selector + 所属 @media scope 统计：app.css 有 78 组重复 selector，admin-theme.css 有 4 组。
+- 未发现同一 scope 内完整重复且内容完全相同的 CSS rule block。
+- app.css 中 44 组重复 selector 存在属性重叠，主要是基础样式与后续视觉/响应式覆盖；多数不是完全重复规则，而是级联覆盖、组件补充或断点覆盖。
+- admin-theme.css 的 4 组重复 selector 属性没有重叠，属于将同一主题组件的不同属性分段声明。
+- 发现一个同一规则块内的重复属性：移动断点下 `.layout` 依次声明 `min-height:100dvh` 和 `min-height:100svh`。后者在支持两者的浏览器中覆盖前者；当前写法可能是兼容性回退序列，不直接删除，需结合地址栏动态视口设计确认。
+- 发现多个历史追加式组件规则（尤其 instance-row、instance-actions、top-bar、aside、card-panel），同一 selector 分散在多个位置。不能只按 selector 合并：合并后可能改变它与中间规则的源顺序，从而改变 specificity 相同情况下的最终 computed style。
+- HTML 没有发现重复静态 ID、重复脚本引入或 inline style 膨胀；CSS 结构没有发现括号不平衡或完整重复 rule block。
+
+#### 处理结论
+- 本批没有机械删除 CSS 声明或重排规则。静态重复 selector 不等于无效重复；未取得桌面/移动、四主题 computed-style 基线前，批量移动规则会有改变布局的风险。
+- 当前已通过的 Admin Browser Acceptance 只能作为自动化 UI/响应式契约证据，不代表真实设备截图或真实 Staging 视觉验收。
+- 后续若执行 CSS 整理，应按组件和断点分组，先固定四主题及桌面/平板/手机 computed-style 快照，再逐组件合并，逐步移除被证明不可达的旧声明；不得全文件 regex 去重。
+- 本批结果：静态结构审计通过；发现 CSS 级联维护债务，列为受控整理项，不将其误报为运行故障。
+
+#### 本批验证边界
+- 最新已验证文档 HEAD `a70a001682c7505aabf2a5aac4aaefc8d056e74d` 的 8 项 PR workflow 全部 completed/success。
+- 静态审计没有修改 HTML/CSS/JS 代码，因此无需声称产生新的代码验证结果；本台帐更新后产生的新文档 HEAD 仍需跑完整 8 项 PR CI。
+
+
+### 批次 72 — Agent 列表加载器与 PostgreSQL 恢复故障边界复核（2026-12-28）
+
+#### 审计基线
+- 审计 HEAD：`b6e60c7f04f25dfbcd6b9cd8e40306a4ac2ebabe`。
+- 复核 `server/web/app.js` 的 `loadAgentsData`、`scripts/tests/admin-loader-concurrency.test.js`，以及 `postgres_restore_journal.go`、`postgres_restore_journal_test.go`、`postgres_restore_recovery_postgres_test.go`、`restore_test.go`。
+
+#### Agent list loader 缺口状态纠正
+- 历史批次 66/67 曾记录 Agent list loader deferred-promise 测试未完成；后续批次 68 已补齐，不能继续将历史状态当作当前待办。
+- 当前测试直接从 `server/web/app.js` 提取并执行真实 `loadAgentsData`，覆盖并发刷新合并为单次 follow-up、授权撤销 revision fencing、heartbeat/status revision fencing、旧快照丢弃、静默刷新失败保留已有列表，以及 loading/refreshing/queued 状态释放。
+- 当前测试文件 SHA：`8dc264f9eacfb4504ca571b18291aa237274a849`；生产 `app.js` SHA：`0c666fb1a03216ec3b86b66e9358664962d88673`。
+- 结论：批次 68 已关闭 Agent list loader deferred-promise 缺口；仍不替代真实浏览器网络瀑布、真实后端压力或 Staging 页面加载耗时测量。
+
+#### PostgreSQL restore 故障与恢复边界复核
+- Journal 单元测试覆盖原子 round-trip/权限、损坏或不安全文件拒绝、symlink 拒绝、辅助数据库名绑定、目标名称边界、数据库名重复、缺少维护 URL、身份不匹配、rollback 补偿失败聚合、Store reopen 失败、catalog query/scan/iteration/close 失败和 context 在 catalog query 前取消。
+- PostgreSQL 17 集成测试覆盖各持久化阶段的 catalog 重建、独立子进程真实退出后的重启恢复、二次启动幂等、权限不足时保留 journal/数据库并保持 Store closed、catalog 不明确时 fail-closed、目标/保留库存在活动连接时拒绝改名。
+- Online restore 测试另覆盖请求取消后恢复上下文独立继续、同一目标 restore 锁串行化、rollback 多阶段补偿错误组合，以及启动恢复的原始/候选库状态。
+- 恢复代码对 journal 重新读取、身份绑定、同实例独立维护数据库、advisory lock、catalog 读取错误、owner 检查、活动连接检查均保持 fail-closed；本轮未发现可据静态代码证据确认的新生产缺陷。
+- 仍需谨慎区分的边界：真实生产 PostgreSQL 高并发负载、真实磁盘/文件系统故障注入和生产维护连接网络中断；CI 子进程退出与 SQL 权限注入不能等同于真实主机掉电或生产环境故障演练。
+
+#### 本批结论与执行范围
+- 本批属于复核和历史状态纠正，没有发现足以支持修改生产恢复逻辑的确定性缺陷；不为制造代码变更而修改生产代码。
+- 已有 CI 在 PostgreSQL 17 全量与 Race 上通过；本次只更新台帐后会产生新文档 HEAD，仍需在新 HEAD 上重跑 8 项 PR CI。
+- 下一阶段优先项：建立可重复的四主题 × 桌面/平板/手机 computed-style 基线后，按组件受控整理 CSS；真实 Staging 页面耗时、生产 PostgreSQL 负载、公网反代 WebSocket soak 继续作为外部验收。
+- PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
+
+
+### 批次 73 — 管理后台多视口/多主题视觉基线与 CI 性能指标复核（2026-12-28）
+
+#### 证据来源
+- 代码与验收脚本 HEAD：`5bc36c0c81146e1b0ae24825af299d15aa961765`。
+- GitHub Actions：Admin Browser Acceptance run `52290753213`，job `Chromium admin UI smoke acceptance` completed/success；截图与诊断 artifact：`admin-browser-acceptance`（96 张 PNG + 1 份 performance-metrics.json + HTTP log）。
+- 验收脚本：`scripts/tests/admin-browser-smoke.test.js`；视口 1440×1000（desktop）、768×1024（tablet）、390×844（mobile）、320×740（narrow-mobile）；主题 light/dark/soft/ocean；页面 dashboard、proxies、instances、config、templates、system。
+
+#### 视觉与布局基线
+- 已取得完整 4 视口 × 4 主题 × 6 页面 = 96 张截图，覆盖四主题及桌面、平板、手机、窄屏手机。
+- Playwright 验收同时检查页面错误/请求失败、主题 token、重复 DOM ID、文档/Body 水平溢出、导航布局、Agent 设备操作按钮触控尺寸与列数、节点配置工具栏布局、仪表盘间距/字体、代理批量控件、主题辅助文本 WCAG AA 对比度等。
+- 代表性截图复核：桌面 light dashboard 正常呈现；320px narrow-mobile 的实例详情、代理卡片、配置页面保持单列/可滚动导航与内容容器内滚动表格，没有观察到页面级横向溢出。窄屏导航横向滚动属于脚本明确要求的设计行为，不作为缺陷。
+- 该 artifact 可作为后续 CSS 级联受控整理的视觉回归起点；它不是逐元素完整 computed-style dump，也不是生产数据密度的真实视觉验收。后续 CSS 改动必须重新生成同一矩阵并比较截图/关键 computed-style 断言。
+
+#### 浏览器合成环境性能基线（非生产延迟）
+- 指标文件明确说明：Chromium static-admin smoke，API 与 WebSocket 路由均为 mock，不是生产网络延迟测量。
+- 16 个 viewport × theme 组合的 DOMContentLoaded / load event：272–315ms，平均约 284.8ms。
+- Dashboard ready：800–856ms，平均约 817.2ms。
+- 每个组合 12 个资源；JavaScript 资源合计 1,522,735 bytes；stylesheet 资源合计 435,731 bytes。
+- 这些数据仅作为同一 runner、同一静态 fixture 的相对回归基线；不得将其解释为真实 Staging 用户的页面加载时间。真实 Staging 的 TTFB、API/WS 建连、数据量、后端耗时和浏览器设备性能仍需单独测量。
+
+#### 批次结论
+- 首次取得完整截图矩阵后，CSS 整理的前置视觉证据已具备；但目前仍没有历史版本逐像素差异或完整 computed-style 快照，因此本批不贸然重排/合并 CSS。
+- 后续可以按组件选取重复规则簇，逐个建立关键 computed-style 断言、改动后重跑 96 截图矩阵，确认没有主题/断点回归，再处理下一簇。
+- 本批没有修改生产 HTML/CSS/JS；只记录已存在的 CI artifact 与量化基线。
+- 本批对应的前一审计 HEAD `5bc36c0c81146e1b0ae24825af299d15aa961765` 的 8 项 PR workflow 均 completed/success。当前 PR 不执行发布动作；Agent image workflow 的发布/归档步骤在 PR 事件下按设计 skipped，仅执行源代码、生命周期与两种镜像验证。
+- PR #691 仍 Draft/Open、未合并；不部署、不发布、不操作真实 Agent。
+
+
+
+### 批次 74 — 桌面端主导航断点与可见性专项验收（2026-12-28）
+
+#### 审计依据
+- 基线 HEAD：`f7d199edf53acf8a3c2a63ec91e6f65aaf0630aa`。
+- 审计文件：`server/web/index.html`、`server/web/app.js`、`server/web/app.css`、`server/web/admin-theme.css` 与 `scripts/tests/admin-browser-smoke.test.js`。
+- HTML 使用单一 `navItems` 列表渲染主菜单；六个页面 key 均在 `PAGES` 白名单中，静态源码未发现桌面端导航入口过滤条件。
+- 侧栏几何尺寸由两份样式表共同参与：`app.css` 初始宽度 244px、窄桌面覆盖 218px；后加载的 `admin-theme.css` 将常规桌面宽度覆盖为 236px，并在 761–1100px 区间设为 218px。该级联结果依赖文件顺序，尚无理由在缺少 computed-style 证据时机械删除规则。
+- 菜单颜色、悬停、选中和间距也存在跨文件重复定义；这是维护风险，不等同于已确认的桌面显示故障。
+
+#### 本批方案与实施
+- 扩展现有 Admin Browser Acceptance 视口矩阵，新增 1920px、1280px、1024px 桌面宽度，保留 1440px、768px 与手机视口。
+- 在四主题、全部视口下直接读取真实 DOM 主导航：检查侧栏与菜单可见、六个入口名称及顺序完整；桌面端另检查每个入口边界位于侧栏内部，手机端保留横向滚动行为。
+- 在桌面断点断言侧栏宽度：大于 1100px 为 236px，761–1100px 为 218px；同时检查桌面菜单没有意外水平溢出。
+- 本批只增强现有浏览器验收脚本与台帐，不重排生产 CSS、不更改导航文案/页面路由、不增加新页面。CSS 受控整理须待本轮浏览器证据确认后另行逐簇实施。
+
+#### 验收边界
+- 视口矩阵扩大为 7 个宽度 × 4 主题 × 6 页面，即 168 个页面状态；其中新增桌面宽度用于覆盖宽屏、常规桌面与窄桌面。
+- Admin Browser Acceptance 仍使用隔离 fixture 和 mock API/WebSocket，只能证明前端 DOM/CSS 合同，不代表真实 Staging 或真实用户设备验收。
+- 新提交 HEAD 的完整 8 项 PR workflow 必须全部 completed/success 后才可标记 CI 验收通过；pending/in-progress/skipped/cancelled 不计成功。
+- PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
+
+
+### 批次 75 — 深色专业主题灰色文字可读性修复（2026-12-28）
+
+#### 问题与根因
+- 用户反馈深色专业主题中的灰色字体难以辨认。
+- 复核发现深色主题的 `--theme-sub` 为 `#9aa9bd`，而页面仍有部分旧组件直接声明浅色主题灰色值，未消费语义主题变量；既有浏览器对比度测试只校验 `--theme-sub` 与三类背景的对比度，因此不能发现硬编码灰色文字的漏网项。
+- 已确认的遗留组件包括仪表盘分组标题、卡片说明、远程 Mihomo 表头、远程节点元数据、Docker 移动视图辅助文字及统计总量文字。
+
+#### 修复
+- 将深色主题次级文字 token 提高至 `#c0ccdd`，保持正文主文字、背景和主题结构不变。
+- 为上述遗留灰色文字组件增加深色主题覆盖，统一使用 `var(--theme-sub)`；不改变成功、警告、错误等状态色。
+- 扩展 Admin Browser Acceptance：除验证次级文字 token 在背景、卡片和弱化表面上达到 WCAG AA 4.5:1 外，增加遗留灰色组件的 computed-style 断言，防止后续重新引入硬编码浅色主题灰值。
+- 仅修改深色主题样式、浏览器验收脚本与本台帐；不改业务逻辑、API、导航和其他三种主题。
+
+#### 验收边界
+- 本批代码提交后，必须在该精确 HEAD 上运行 Admin Browser Acceptance 与完整 PR CI；只有 completed/success 才计为通过。
+- 浏览器测试使用隔离 fixture 与 mock API/WebSocket，不代表真实 Staging 验收。
+- PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
+
+### 批次 76 — Agent 设备授权凭据卡片位置纠正（2026-12-28）
+
+#### 问题与根因
+- 用户反馈“设备授权凭据生成卡片”出现在设备管理页面底部，要求放在页面最顶部。
+- 静态检查确认 `server/web/index.html` 将 `.agent-token-inline` 放在设备列表/详情及设备状态历史之后，因此这是明确的 HTML 区块顺序问题，不是 CSS 排序或浏览器缓存问题。
+
+#### 修复
+- 将设备授权凭据卡片移动为 `page === 'instances'` 工作区的第一个子区块，位于页面工具栏、设备列表/详情和状态历史之前。
+- 保留原有机器码输入、Token 生成、复制行为、Vue 状态绑定及样式类，不改变授权 API 或凭据生成逻辑。
+- 扩展 Admin Browser Acceptance：在全部 7 种视口与 4 种主题下，断言授权凭据卡片可见、是设备管理工作区第一个子元素，并且位于工具栏和状态历史之前。
+
+#### 验收边界
+- 本批修改仅涉及管理后台 HTML、浏览器布局验收脚本和本台帐。
+- 必须在新提交的精确 HEAD 上完成 Admin Browser Acceptance 与完整 PR CI；pending/in-progress 不计通过。
+- PR #691 继续 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
+
+
+### 批次 77 — 设备代理模式下拉显示与 Mihomo 新模板默认内容修复（2026-12-28）
+
+#### 问题与根因
+- 设备代理模式 HTML 已包含 rule、split、global、return、game 五个选项；但原生 select 未指定独立 Popper 类，无法对该弹层的宽度、选项行高、滚动边界进行组件级约束。用户实际页面只看见“游戏模式”，需要把五项真实弹层渲染纳入浏览器验收。
+- Mihomo 模板创建界面发送 `draft_yaml: ""`；后端创建处理器原样持久化空字符串。新建模板因此打开时 YAML 编辑器为空，虽然内置 default profile 和服务端 starter 常量包含完整安全默认配置。
+
+#### 修复
+- 设备代理模式选择器显式启用 teleported Popper 并设置专属 `agent-proxy-mode-popper` 类；为弹层和列表设置视口约束、可滚动最大高度、选项最小行高和换行规则，避免被设备详情容器或窄屏裁切。
+- 新建模板提交空白草稿时，后端自动使用 `defaultMihomoTemplate` 作为初始草稿；非空草稿仍执行完整模板安全校验。用户后续编辑/保存空 YAML 仍被拒绝，不改变已有模板草稿、已发布版本或节点配置。
+- 生命周期测试改为模拟 UI 的空白创建请求，并断言新模板读取结果包含 DNS、空代理列表、空代理组和 fail-closed 规则。
+- Admin Browser Acceptance 在全部视口和主题下实际展开设备代理模式菜单，断言五个标签均可见且选项行高符合断点要求。
+
+#### 安全与兼容边界
+- 不改五种代理模式的后端语义，不改 Mihomo DNS 上游、fake-ip-filter、路由规则、TUN 平台差异或模板 Apply/发布流程。
+- 仅对新建且初始 YAML 为空的模板进行安全 starter 初始化；既有空草稿不自动覆盖，避免破坏用户有意留空的草稿或现有数据。
+- PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。新 HEAD 完成 Go 测试、Admin Browser Acceptance 和完整 PR CI 后再报告验收通过。
+
+
+### 批次 78 — 主控 DNS 策略归位与主导航顺序验收（2026-12-28）
+
+#### 用户反馈与结构复核
+- 用户指出主控 DNS 策略被放入“系统运维”不符合配置语义，建议归入 Mihomo 模板；同时要求“代理管理”排在“节点设备管理”之前。
+- 复核确认主控 DNS 设置由 Master 统一维护，并注入所有 Agent 候选 Mihomo 配置的默认 DNS 上游；它不是主机运维/日志/数据库恢复功能，因此 UI 归入 Mihomo 模板更符合配置职责。
+- 当前导航数据源 `navItems` 已经按“系统概览 → 代理管理 → 节点设备管理 → 配置管理 → Mihomo 模板 → 系统运维”排列，代理管理已在节点设备管理之前。浏览器验收已有全视口/全主题完整顺序断言，继续保留。
+
+#### 实施
+- 将“主控 DNS 策略”卡片从系统运维页面移动到 Mihomo 模板页面顶部，置于模板管理/编辑区之前。
+- 保留原有设置 API、表单字段、保存/刷新行为、输入约束及安全语义；仍为 Master 级全局默认 DNS 策略，适用于所有 Agent 候选配置，不伪装成某个单独模板私有 DNS 值。
+- 页面首次打开、实时通道重连后的 active-page 初始化以及手动切换至 Mihomo 模板页面时，统一加载主控 DNS 设置；系统运维页面仅加载系统日志和运维功能。
+- 更新节点独立配置说明中的入口路径。
+- 扩展 Admin Browser Acceptance：断言主控 DNS 卡片仅出现在 Mihomo 模板页且位于第一个区块；系统运维页不再出现该卡片；模板页测试 fixture 增加 settings API 响应。
+- 代理管理在节点设备管理之前的顺序已由现有浏览器测试断言覆盖，本批不重复改写导航数组。
+
+#### 边界
+- 不改 DNS resolver 默认值、Bootstrap DNS 规则、fake-IP 过滤、路由规则、代理出口策略、模板 YAML 结构、节点绑定及 Apply 流程。
+- 不将 Master 全局 DNS 策略改成每模板独立配置；本次仅调整管理入口归属，避免不同模板平台范围造成策略语义不一致。
+- PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
+- 新 HEAD 的 Admin Browser Acceptance 与完整 8 项 PR CI 全部 completed/success 后才可标记通过。
+
+
+#### 批次 78 测试脚本复核补充
+- 复核浏览器脚本时发现新增的页面归属断言应放在逐页面导航循环内，而非页面循环外；已将断言移入对应页面导航/REST 请求验收范围，避免引用循环变量前置使用。
+- 本修正属于验收脚本结构校正，需以新 HEAD 重新运行 Admin Browser Acceptance。
+
+### 批次 79 — 主导航顺序按用户确认调整（2026-12-28）
+
+#### 最终确认顺序
+用户明确指定管理后台主导航顺序为：
+1. 系统概览
+2. 节点设备管理
+3. 代理管理
+4. 配置管理
+5. Mihomo 模板
+6. 系统运维
+
+#### 实施
+- 将唯一导航数据源 `server/web/app.js` 中的节点设备管理移至代理管理之前。
+- 同步更新 Admin Browser Acceptance 的六项完整顺序断言，继续覆盖全部视口和四种主题。
+- 不更改页面 key、路由、权限、数据加载、页面内容和代理/设备业务逻辑；DNS 策略仍位于 Mihomo 模板页面顶部。
+
+#### 验收边界
+- 以本批新 HEAD 运行 Admin Browser Acceptance 和完整 PR CI；全部 completed/success 才算通过。
+- PR #691 继续 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
+
+
+### 批次 80 — 管理后台 app.js 职责边界与模块拆分可行性审计（2026-12-28）
+
+#### 审计基线与静态规模
+- 审计仓库：`Tony855/S5M-Master`；分支：`dev`；审计 HEAD：`e71d82e53f49d405c5bd7f0556e4dcf316a04ac5`。
+- 文件：`server/web/app.js`，当前 2,610 行、约 130,322 字符；静态识别 119 个局部箭头函数/函数声明。
+- Vue setup 中约 99 次 `ref()`、19 次 `reactive()`、15 次 `computed()`、6 次 `watch()`；另有 31 处内部 `api()` 调用、5 处直接 `fetch()` 调用（包括 API helper 本身/相关调用点的静态计数口径），7 类 WebSocket 消息类型分支。
+- `setup()` 同时拥有全部页面状态、API helper、页面切换/懒加载、WebSocket 生命周期与事件分派、实时遥测合并、Agent 设备操作、代理 CRUD/批量绑定、Mihomo 模板/DNS、节点 YAML 编辑与快捷设置、系统运维和生命周期清理。
+
+#### 已有模块化边界
+- HTML 已按 defer 顺序加载 `admin-telemetry.js`、`admin-proxy-import.js`、`admin-agent-snapshot.js`、`admin-ws-rpc.js`、`admin-ws-transport.js`，这些模块已分别承接遥测计算、代理订阅/导入解析、Agent 快照投影、WebSocket RPC 与传输生命周期。
+- 这些模块使用显式 window 全局工厂/对象接口，适配当前无 bundler 的 Vue Global + Element Plus 静态页面；因此新增模块必须遵循相同依赖顺序、显式参数注入与独立测试方式，不能直接假设可使用 ES module import/export。
+- 现有 `admin-loader-concurrency.test.js` 等测试通过读取并用正则从 `app.js` 提取函数体再在 VM 中执行。直接移动函数会使测试失效或测试到旧代码片段；拆分时必须把测试改为直接加载模块导出并测试公开行为，禁止只修改正则使测试表面通过。
+
+#### 确认的架构问题
+- `app.js` 已超过 130 KB/2,600 行，职责跨度大；页面状态与操作函数集中在单一 `setup()`，模块之间通过闭包变量隐式耦合，修改某个页面功能需要在大型文件中定位其状态、操作、加载入口及 return 暴露项。
+- WebSocket 传输/RPC 已拆出，但业务事件分派、连接重同步、遥测状态更新仍留在 `app.js`；这使传输层与 Agent/Overview/Proxy 页面状态的业务协调集中在同一文件。
+- 页面级数据加载已经按活动页面分发，不能把当前文件体积直接解释为浏览器运行时一定慢；拆分的主要收益是职责隔离、可测试性、降低回归半径和维护成本，不应承诺拆文件本身会明显降低网络加载时间。
+- 约 99 个 Vue ref 和多个跨页面共享状态存在真实共享关系。若仅按函数名/页面标签机械搬迁，容易造成闭包引用丢失、重复状态源、重复事件监听、循环依赖或 Vue 生命周期钩子注册时机改变。
+
+#### 拆分结论与目标边界
+- 结论：**需要继续拆分，但采用按职责的渐进式独立模块，不进行一次性全量重写。**
+- 建议目标边界：
+  1. `admin-core.js`：认证会话、统一 API/错误处理、主题/导航、通用消息与安全存储；
+  2. `admin-realtime.js`：WebSocket 业务事件分派、活动页面重同步、状态/遥测事件协调（复用现有 transport/RPC，不重复实现）；
+  3. `admin-agents.js`：设备列表快照、授权凭据、设备详情、设备来源地址池、主机隔离、内核更新、设备代理模式；
+  4. `admin-proxies.js`：代理 CRUD、筛选/选择、批量绑定/删除、导入入口（复用现有 proxy-import 模块）；
+  5. `admin-config.js`：节点独立 YAML、快捷设置、保存/Apply/重试同步；
+  6. `admin-templates.js`：Mihomo 模板、版本、批量应用/恢复与 Master DNS 策略；
+  7. `admin-system.js`：日志、数据库备份/恢复。
+- Vue 组件的唯一状态所有者仍应是根应用 setup 或显式创建的 domain controller；模块通过 `createXxx(deps)` 工厂接收明确依赖并返回状态/方法，不允许新模块直接读写未声明的 window 全局变量，也不允许多个模块各自复制 token、API、loading 或选中项状态。
+- 保留 `app.js` 作为轻量应用组合入口：创建共享依赖、实例化各 domain 模块、注册生命周期/导航，并将公开绑定交给模板；避免将整个 setup 再包装成一个同样庞大的单体工厂。
+
+#### 实施顺序与保护条件
+- 第一阶段先抽离无 Vue 状态或纯计算/解析逻辑，并把测试从正则提取迁移为直接加载模块；第二阶段抽离代理与模板等页面域；第三阶段抽离 Agent 业务域；最后拆分实时事件协调与认证/应用核心。
+- 每阶段都要检查 index.html defer 顺序、模块工厂依赖图无环、同一状态只有一个所有者、事件监听和 timer 在卸载/登出时成对清理。
+- 建立 app.js 公开模板绑定清单、API 路径清单、WebSocket 消息类型清单、导航/页面初始化矩阵；迁移前后逐项比对，避免漏掉模板引用或页面初始化。
+- 保留并扩展当前 loader 并发、陈旧响应 fencing、WS 重连/断开、ticket 过期、实时状态重同步、页面切换懒加载、认证失效登出和四主题/七视口浏览器验收。
+- 本批仅完成审计和方案入帐，没有修改生产 JS/HTML，也没有宣称 app.js 已拆分或性能已提升。
+
+#### 相关导航顺序确认
+- 当前唯一导航数据源与用户最新要求一致：系统概览 → 节点设备管理 → 代理管理 → 配置管理 → Mihomo 模板 → 系统运维；本批不改导航顺序。
+
+#### 验收边界
+- 后续模块化必须留在现有 PR #691 和 `dev` 分支，先完成依赖图与批次方案，再分批实施并更新台帐。
+- 只有在最新提交 SHA 上完成对应单元/契约测试、Admin Browser Acceptance 和完整 PR CI 后，才可报告通过；旧 SHA 的 CI 不得复用。
+- PR #691 继续 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
+
+
+### 批次 80 补充执行约束 — app.js 后续模块化优化
+- 用户已确认：后续代码优化必须以本批 app.js 模块化审计方案为执行基准，不得只停留在建议或重新设计方案。
+- 执行时按依赖顺序推进：依赖/纯逻辑与测试基础 → 代理、模板、配置、系统运维域 → Agent 设备域 → 实时事件协调 → 核心入口收敛。
+- 每一批均需先核对当前 HEAD 与依赖图，按明确的 createXxx(deps) 工厂和单一状态所有者迁移；同步更新 index.html 脚本加载顺序及模块测试，不做机械搬迁。
+- 不得改变现有业务语义、API/WS 契约、页面懒加载、认证与 fail-closed 行为；不得引入循环依赖、重复状态源、重复监听或未清理 timer。
+- 按用户已确认的统一批量工作方式连续推进，完成对应代码、台帐、测试和 CI 后集中汇报；遇到真实阻塞才暂停。所有工作仅限 Tony855/S5M-Master 现有 PR #691 / dev 工作流，不另开 PR，不合并、不部署、不发布、不操作真实 Agent。
+
+
+### 批次 81 — app.js 第一阶段纯逻辑模块抽离（2026-12-28）
+
+#### 当前 HEAD 审计与依赖边界
+- 本批基线 HEAD：`5e5f851623cca5cbacae356375dcfa5161bc8cc7`；PR #691 仍为 Draft/Open，工作分支为 `dev`。
+- `server/web/app.js` 为 2,610 行、约 130 KB；当前静态脚本顺序为 Vue、Element Plus、图标、telemetry、proxy-import、agent-snapshot、WS-RPC、WS-transport、app.js。
+- 已确认以下四个函数不读取 Vue refs、DOM、网络、token 或页面闭包状态：`normalizeMihomoVersion`、`fmtBytes`、`fmtSpeed`、`buildMachineProxyCounts`。它们是当前可独立测试的纯逻辑边界。
+- `buildMachineProxyCounts` 的语义是：对每个代理记录内部的 machine_codes 去重后计数；同一设备可被不同代理分别计数；返回无原型字典以避免特殊键污染。格式化函数必须保持现有单位、精度、前缀归一化及负速率钳制行为。
+- 当前 `admin-loader-concurrency.test.js` 的正则提取仍覆盖尚未迁移的页面 loader；本批不移动这些 loader，因此不改动其测试目标。新增模块测试直接加载模块公开工厂，不通过正则提取 app.js 代码。
+- HTML 采用 defer 脚本，无 bundler；新模块必须在 app.js 之前加载。CI 的 server-ci 与 installer-validation 都有显式 JS syntax/test 列表，必须同步更新，避免新增文件未进入验证门禁。
+
+#### 本批实施方案
+1. 新增 `server/web/admin-core.js`，使用独立 `S5MAdminCore.createCore()` 工厂导出上述四个纯函数；模块不读取未声明全局依赖，不创建 Vue 状态，不持有业务状态。
+2. `app.js` 在创建 Vue 应用前实例化 core，在 setup 中显式解构使用；删除原地重复实现，保留模板公开绑定名称与全部调用点。
+3. 在 `index.html` 中将 `admin-core.js` 放在 `app.js` 前，其他脚本顺序不变。
+4. 新增 `scripts/tests/admin-core.test.js`，直接加载模块并覆盖版本前缀、字节/速率边界、负值、空值、代理设备码去重与跨代理计数。
+5. 将模块语法检查和测试分别纳入 server-ci、installer-validation；把新增源码与测试加入 installer-validation paths 过滤。
+6. 以当前 HEAD 为父提交，采用 expected_sha 更新 dev；随后对新 HEAD 运行本地可执行检查及完整 PR 8 项 CI，CI 未全部完成前不标记通过。
+
+#### 本批保护条件
+- 不迁移任何 API、WS、Vue ref、页面 loader 或事件监听；不改变 API/WS 契约、格式化文案、模板绑定或导航。
+- 不新增 bundler、ES module 或运行时依赖；不改变无 bundler 的全局脚本架构。
+- 后续代理/模板/Agent 模块仍按批次 80 顺序逐步推进；本批不以“减少行数”为理由机械移动函数。
+- PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 81 实施记录（源码拆分第一批）
+- 已新增 `server/web/admin-core.js`，以 `S5MAdminCore.createCore()` 导出四个无 Vue/DOM/API 依赖的纯函数：Mihomo 版本规范化、字节格式化、速率格式化、代理设备绑定计数。
+- `app.js` 已改为显式实例化 core 并从工厂结果解构函数；原四处本地实现已移除，模板暴露名及调用点不变。
+- `index.html` 在 app.js 前加载 admin-core.js；现有五个模块与 Vue/Element Plus 的顺序未调整。
+- 新增直接加载模块的 `admin-core.test.js`，覆盖版本前缀、单位边界、负值/无效数值、代理内去重、跨代理累计和特殊对象键。
+- server-ci 与 installer-validation 已纳入新模块语法检查及测试；installer-validation paths 过滤已纳入新增源码和测试。
+- 本记录写入时：源码已完成静态替换检查；Node 本地执行与新 HEAD CI 尚待验证，不提前标记通过。
+
+
+### 批次 82 — 节点 YAML 快捷设置纯解析逻辑抽离审计与方案（2026-12-28）
+
+#### 当前代码审计
+- 本批基线 HEAD：`c245eeb6f77e63075dbd9f2ad303b23fdc425372`。
+- `app.js` 第 2249–2337 行包含 9 个 YAML 结构/标量 helper：`yamlIndent`、`yamlSectionBounds`、`assertUniqueYamlSections`、`yamlChildIndent`、`findYamlChild`、`setYamlScalar`、`readYamlScalar`、`readYamlRootScalar`、`setYamlRootScalar`。
+- 这 9 个函数只接收字符串/数组/键名/值，不读取 Vue ref、API、DOM、存储或页面闭包状态，属于可独立测试的纯解析与文本变换逻辑；调用者 `syncConfigQuickSettingsFromYaml`、`applyConfigQuickSettings` 仍需要 Vue 状态与提示函数，暂时留在 app.js。
+- 轻量编辑器只处理指定顶层区块及简单 scalar，不是通用 YAML parser；注释、缩进、重复顶层区块报错和 IPv6 fake-ip-range6 条件逻辑必须保持原样，不得替换成通用解析库或扩大可编辑 YAML 语法。
+- `config-yaml-quick-settings.test.js` 当前检查应用层仍使用 helper 的语义，但尚未直接覆盖 helper 的文本变换边界；模块化时应保留现有应用层合同并增加直接模块测试。
+- `index.html` 使用 defer 全局脚本；server-ci 与 installer-validation 对 JS 文件/测试有显式命令和路径过滤，必须同步纳入新模块。
+
+#### 本批方案
+1. 新增 `server/web/admin-config.js`，通过 `S5MAdminConfig.createConfig()` 暴露上述 9 个纯函数；不创建 Vue 状态，不处理网络/API，不接管页面配置状态。
+2. app.js 在 setup 中显式解构 config helper；删除原地重复实现；保持 `syncConfigQuickSettingsFromYaml` 和 `applyConfigQuickSettings` 的逻辑与模板绑定不变。
+3. index.html 在 app.js 前加载 admin-config.js；脚本顺序为 core/config 与其他依赖模块在 app.js 之前，不引入 ES module 或 bundler。
+4. 扩展 `config-yaml-quick-settings.test.js`，直接加载 admin-config.js 并测试 section/root scalar 的读取、更新、插入、注释保留、缩进、缺失区块与重复区块拒绝；保留现有 Master DNS 与页面应用层断言。
+5. server-ci、installer-validation 的语法检查、测试命令和 installer-validation paths 均纳入 admin-config.js。
+6. 对修改后的 app.js、admin-config.js、HTML 和 YAML helper 测试进行本地 Node 校验；新 HEAD 自动触发完整 8 项 PR CI，最终只认最新 HEAD 的完整结果。
+
+#### 保护条件
+- 不修改 YAML 业务语义、DNS/TUN/IPv6 快捷设置、fake-ip-range6 值、错误提示、API/WS、保存/Apply 流程或 Master DNS 策略。
+- 不把轻量 helper 宣称为通用 YAML parser；复杂/嵌套集合继续按现有保护边界处理。
+- 本批只抽离纯解析/文本变换逻辑，不移动 config refs、watch、API loader 或保存/Apply handlers。
+- PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 82 实施记录（节点 YAML 纯逻辑拆分）
+- 已新增 `server/web/admin-config.js`，以 `S5MAdminConfig.createConfig()` 导出 9 个纯 YAML 文本 helper；模块明确限定为现有轻量编辑器使用的结构/标量操作，不是通用 YAML parser。
+- `app.js` 显式实例化 config 工厂并解构 helper，原有 quick-settings 状态同步和 YAML 应用逻辑仍在 setup 中；未移动 refs、watch、API、保存/Apply handlers。
+- `index.html` 在 app.js 前加载 admin-config.js；原脚本其余顺序不变。
+- `config-yaml-quick-settings.test.js` 保留原 Master DNS/页面合同，新增直接加载模块的文本变换测试，覆盖缩进、读取/更新、注释保留、缺失子项/区块插入和重复区块拒绝。
+- server-ci 与 installer-validation 已纳入模块语法检查和测试；installer-validation paths 已纳入新模块与对应测试。
+- 本记录写入时本地 Node 校验与新 HEAD CI 尚待执行，不提前标记通过。
+
+
+### 批次 83 — Admin Core 存储与认证 API 客户端边界审计/方案（2026-12-28）
+
+#### 当前审计
+- 本批基线 HEAD：`f489f58bce7f5ecfa309ec0327f64d0e6835dab6`。
+- app.js 仍在 setup 内定义 `safeStorage`（12 处使用）、`authHeaders`（4 处使用）和 `api(path, opts)`；它们分别负责受限浏览器存储容错、Bearer header 生成、统一 fetch 与 401 logout。
+- `safeStorage` 不依赖 Vue，只依赖一个可注入的 window/storage owner；可移入 core 模块。
+- `authHeaders` 由备份下载、订阅 token 操作和 API helper 共享；`api` 在 401 时必须执行原 logout 并抛出“登录已失效”，不能吞掉错误或返回未授权响应。
+- API helper 当前会原位更新传入 opts.headers，默认 Authorization 可被调用者传入的同名 header 覆盖；迁移必须保留该行为、fetch 错误传播和原始 Response 返回值。
+- app.js 有直接 fetch 的登录、密码更新、备份下载、订阅 token 操作；这些请求语义并不完全相同。本批只抽离共用 authHeaders 与通用 api helper，不把它们全部强制改为同一个 API 路径，以免改变 401 文案或响应处理。
+- `admin-page-response-contracts.test.js` 当前用静态断言要求 `async function api(path, opts)` 留在 app.js；抽离时必须把该合同迁移为检查 admin-core 模块及其 app 注入关系，不能简单删除断言。
+
+#### 实施方案
+1. 扩展 `admin-core.js` 的 `createCore({ windowRef })` 工厂：安全存储通过注入的 windowRef 访问；新增 `createApiClient({ getToken, onUnauthorized, fetchImpl })`，返回 `authHeaders` 与 `api`。
+2. app.js 继续创建唯一 core 实例，使用 `window` 作为 windowRef；从 core 取得 safeStorage；token ref 创建后注入 getter、原 logout callback 与 window.fetch adapter 创建 API client。
+3. 移除 app.js 内联 safeStorage/authHeaders/api 实现，保留主题、登录、logout、各页面业务调用者及直接 fetch 的特殊流程。
+4. 扩展 admin-core.test.js：测试 localStorage 正常读写/删除、访问被禁用时的安全回退、Bearer header 与自定义 header、普通响应返回、401 logout+拒绝、fetch rejection 传播。
+5. 更新 admin-page-response-contracts.test.js：改为验证 API client 在 core 模块、app 注入 token/logout/fetch 的明确边界；继续验证页面所有 REST 调用使用该 authenticated api helper。
+6. 运行 core、页面合同、相关 Node 测试和全量 PR workflow；仅以最终最新 HEAD 的完整 8 项 CI 结果作为最终验收。
+
+#### 保护条件
+- 保持 401 必须 logout 并拒绝、Authorization header 覆盖顺序、opts.headers 原位合并、fetch rejection 传播和 Response 原样返回。
+- 不改登录/首次改密/普通改密/备份下载/订阅 token 的独立请求语义，不改密码策略与持久化 key。
+- 不重复创建 token 状态；API client 只通过 getToken 读取根 setup 的唯一 token ref。
+- 不允许模块自行注册事件或 timer；core 仍为无生命周期副作用的依赖工厂。
+- PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 83 实施记录（Admin Core 存储与认证 API）
+- 已将 safeStorage 移入 admin-core 工厂，并通过 `windowRef` 注入；浏览器禁用/阻止 localStorage 时仍返回空值、写入失败标记或安全忽略删除。
+- 新增 `createApiClient({ getToken, onUnauthorized, fetchImpl })`，集中提供 authHeaders 与 api；app.js 注入唯一 token ref、原 logout callback 和 window.fetch adapter。
+- app.js 内联 safeStorage、authHeaders、api 实现已移除；备份下载和订阅 token 的特殊直接 fetch 流程继续使用共享 authHeaders，登录/密码更新等独立流程未被合并。
+- admin-core.test.js 已扩展存储可用/不可用、header 合并顺序、opts.headers 原位更新、200 Response 原样返回、401 logout+拒绝、fetch rejection 传播测试。
+- admin-page-response-contracts.test.js 已将原来要求 app.js 内存在 api 函数的静态断言迁移为 core 所有权与 app 依赖注入合同。
+- 本记录写入时 Node 执行与新 HEAD 完整 CI 尚待验证，不提前标记通过。
+
+
+### 批次 84 — 代理管理域独立模块化审计与方案（2026-12-28）
+
+#### 当前状态与边界审计
+- 本批基线 HEAD：c410717f1c202ef77dd823a1d9670e816a8a5a50。
+- 代理管理状态/逻辑仍散布在 app.js：代理列表/加载状态、分组筛选、编辑表单、批量选择、批量授权/删除、导入表单和文件处理；代理 CRUD/导入函数与多组 ref/reactive/computed 混合在根 setup。
+- 当前明确的代理域函数：loadProxies、openCreateProxy、openEditProxy、saveProxy、onProxySelectionChange、syncDesktopProxySelection、toggleSelectAllFilteredProxies、toggleMobileProxySelection、bulkDeleteProxies、bulkBindProxies、deleteProxy、handleFileUpload、importProxies。
+- 当前代理域状态：proxies/loadingProxies/proxyLoadError/proxyReloadQueued、proxyDialog/proxyForm/savingProxy、导入状态、已选代理 ID、桌面表格 ref、批量授权目标与 busy 状态、activeGroup；筛选/选择/可授权设备集合由 computed 派生。
+- machineProxyModes、设备模式读取/保存、Agent 设备状态/授权与来源路由不属于代理 CRUD 域，仍留在 Agent 域；agentEntryByCode、设备标签文案与设备详情仍由 app/Agent 域持有。
+- 代理管理模块需要复用现有 admin-core authenticated API client、Browser WebSocket RPC、Element Plus confirm、admin-proxy-import JSON parser；不得重复实现认证、API、WS、JSON parser。
+- 代理页面桌面表格与移动卡片共享 selectedProxyIds canonical state；切换视口时 watch 必须继续同步 Element Plus table selection。过滤分组下的选择、加载失败时禁用写操作、代理删除可能先提交再返回同步失败、批量导入结果未知提示等语义必须原样保留。
+- 已发现受影响测试：proxy-management-state.test.js 目前从 app.js 正则提取 loadProxies；admin-page-response-contracts.test.js 断言 filteredProxies/selectedProxyIdSet；proxy-import-parser.test.js 断言上传入口委托 JSON parser；dashboard-telemetry-freshness.test.js 只检查页面/重连分支仍调用 loadProxies（调用点留在 app.js，不应迁移）。
+
+#### 本批实施方案
+1. 新增 server/web/admin-proxies.js，使用 S5MAdminProxies.createProxies(deps) 工厂接收 Vue primitives、api、sendBrowserWSControl、showMsg、parseErr、ElementPlus、windowRef、agentEntries、isCompactViewport 与 console；由模块单一持有代理域 refs/computed/watch 和上述操作函数。
+2. app.js 在 setup 中实例化代理模块，显式注入共享 API/WS/提示依赖及唯一 Agent 数据引用；从模块返回值解构模板绑定，不复制 token/API/代理列表/选择状态。
+3. 将 app.js 中代理状态、分组筛选、代理列表加载/CRUD/批量操作/导入 UI handler 移出；保留页面导航、页面/WS 重连的 loadProxies() 调用、设备标签 helper、Agent 模式状态和设备详情逻辑。
+4. machineProxyCounts 与设备页面的代理计数仍可在 app.js 基于模块返回的 proxies 计算；openProxiesForMachine 保留 app.js 作为跨页协调器，设置模块的 activeGroup 后切换页面。
+5. 更新 index.html defer 顺序：admin-proxy-import 与 admin-core/admin-config 依赖先加载，admin-proxies 在 app.js 前加载。
+6. 重写 proxy-management-state.test.js：直接加载模块公开 factory，使用 deferred promises 覆盖并发刷新合并、malformed response 保留现有列表/错误、选中 ID 清理、桌面选择同步；保留页面按钮禁用和分组授权静态合同。
+7. 更新 admin-page-response-contracts.test.js 与 proxy-import-parser.test.js，让断言指向 admin-proxies 模块实际所有权；保留 dashboard-telemetry-freshness.test.js 对 app.js 页面/重连调用入口的检查。
+8. server-ci 与 installer-validation 同步新增模块语法检查/测试，installer-validation paths 纳入新增文件；对最新 HEAD 运行模块测试、页面合同、浏览器验收和完整 8 项 PR CI。
+
+#### 不变业务契约
+- 代理列表仍通过 Browser WebSocket proxies.list.get 获取；新增/编辑/删除仍使用现有 WS RPC 及 payload；批量删除/绑定/导入仍使用既有 REST 路径与 JSON body。
+- 保留 proxyReloadQueued 单飞+一次 follow-up、返回数据 shape 校验、成功刷新时清除已不存在的选中 ID、桌面 table 与移动 card selection 同步。
+- 保留分组 ALL/UNBOUND/单设备过滤；删除分组最后一个代理后回到 ALL。
+- 保留批量写入在 proxyLoadError 时 fail-closed；批量授权仍要求至少一个已授权 Agent；不改变单个编辑中空凭据不覆盖既有 JSON credential 的语义。
+- 保留删除后端已提交但节点同步失败时的提示与重新加载行为；保留导入的 TypeError 未知结果提示和重复项去重语义。
+- 不把 Agent 代理模式或 N:M 授权数据模型迁移到此模块；不改变后端 API/WS 契约、页面文案、布局或导航。
+- PR #691 保持 Draft/Open；不合并、不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 84 实施记录（代理管理域拆分）
+- 已新增 server/web/admin-proxies.js，使用 S5MAdminProxies.createProxies(deps) 工厂，集中代理列表、加载队列、分组筛选、编辑表单、桌面/移动选择、批量操作和导入 UI 状态/handler。
+- app.js 仅注入共享 api、WS RPC、消息提示、parseErr、Element Plus、window、Agent 列表与视口状态；保留导航/页面初始化/WS 重连调用点和跨页打开设备代理分组的协调函数。
+- index.html 已在 app.js 前加载 admin-proxies.js；原 admin-proxy-import.js parser 仍由模块复用，不重复实现 JSON 转换。
+- proxy-management-state.test.js 已改为直接加载模块 factory 并使用 deferred promises 测试刷新单飞/排队、无效响应保留旧快照、选中 ID 清理、分组回退、桌面/移动选择同步；保留 UI fail-closed 合同。
+- admin-page-response-contracts.test.js 与 proxy-import-parser.test.js 的模块所有权断言已迁移至 admin-proxies.js；dashboard 页面/重连中的 loadProxies 调用仍留在 app.js。
+- server-ci 与 installer-validation 已纳入模块语法检查/代理管理测试；installer-validation paths 已纳入新模块和测试。
+- 本记录写入时 Node 执行与新 HEAD 完整 CI 尚待验证，不提前标记通过。
+
+
+### CI 修复记录 — 深色主题次级文字 token 合同同步（2026-12-28）
+- 最新 Installer Validation 在 admin-ui-style-contract.test.py 第 342 行失败：测试仍要求深色主题 --theme-sub:#9aa9bd，而 dev 当前 admin-theme.css 已使用 --theme-sub:#c0ccdd。
+- 已核对深色 surface #1b2535 上的 WCAG 对比度：旧值约 6.45:1，新值约 9.48:1；现有 CSS 的新值对比度更高。本修复只更新过期测试期望值，不回退 CSS、不降低可读性，也不改变主题视觉实现。
+
+
+### 批次 85 — 节点配置页面域模块化审计与方案（2026-12-28）
+
+#### 当前审计
+- 本批基线 HEAD：e4a1fb515cf4d997b3edad01c4af1c087dc63a07。
+- 节点 YAML 页面仍在 app.js 中持有 selectedConfigNode、configYaml、savedConfigYaml、candidateConfigSHA256、configLoading/configLoadError、TUN/DNS/IPv6 快捷开关、saving/applying/retrying 状态和 nodeConfigLoadGeneration。
+- 同一配置域函数包括 syncConfigQuickSettingsFromYaml、applyConfigQuickSettings、loadNodeConfig、saveNodeConfig、applyNodeConfig、retryNodeConfigSync；全部属于节点 YAML 读取/草稿保存/显式 Apply/同步重试流程。
+- 所有读写目前通过 sendBrowserWSControl，依赖 admin-config.js 的轻量 YAML helper；不需要重复 API client、token、storage、WS transport 或 JSON/YAML parser。
+- selectedConfigNode 由设备详情/跨页跳转选择，Agent 删除流程会清理 selectedConfigNode/configYaml；因此模块必须返回唯一状态引用供根 app 协调，不可在 app 与模块各自创建副本。
+- selectedConfigNode watcher 会清空草稿/候选摘要并触发 loadNodeConfig；loadNodeConfig 使用 generation 与当前机器码双重 fencing，防止切换节点后旧响应覆盖新节点；保存操作又校验回读内容、编辑器是否变化、needs_review 和 candidate SHA-256。
+- Apply 仅在 YAML 与 savedConfigYaml 完全一致时允许；保存与 Apply 是两个独立动作，不能自动 Apply。409 过期候选必须清空保存标记与摘要。retryNodeConfigSync 也必须保留独立忙状态与错误处理。
+- 现有 config-yaml-quick-settings.test.js 仍从 app.js 提取 applyConfigQuickSettings；模块化时必须改为直接加载 admin-node-config 工厂，并保留 Master DNS 设置仍位于 Mihomo 模板页的静态合同。
+
+#### 本批实施方案
+1. 新增 server/web/admin-node-config.js，使用 S5MAdminNodeConfig.createNodeConfig(deps) 接收 ref、watch、sendBrowserWSControl、showMsg 和 admin-config.js helper；模块持有节点 YAML 页面状态、watcher、快捷设置与读取/保存/Apply/重试 handlers。
+2. app.js 在 setup 中创建该模块并解构唯一状态/handlers；openNodeConfigForMachine 与 Agent 删除时清理选中节点仍由 app.js 做跨域协调。
+3. 从 app.js 删除节点配置状态、selectedConfigNode watcher 和上述六个配置 handler；不移动 Agent 详情 config status cache、来源路由或 Master DNS settings。
+4. index.html 在 admin-config.js 后、app.js 前加载 admin-node-config.js。
+5. 新增 admin-node-config.test.js，直接加载工厂并覆盖节点切换 generation fencing、quick settings YAML 变换、读取失败清空/提示、保存回读校验、409 stale candidate fail-closed、Apply 未保存拦截及显式重试状态。
+6. 更新 config-yaml-quick-settings.test.js：原 applyConfigQuickSettings 正则断言迁移至 admin-node-config.js；保留 Master DNS 不属于 per-node quick settings 的既有合同。
+7. server-ci 与 installer-validation 纳入新模块语法检查、测试及路径过滤；以最终最新 HEAD 运行 Node 合同测试、浏览器验收和完整 PR CI。
+
+#### 保护条件
+- 不改变 node.config.get/save/apply 与 nodes.config-sync.retry WebSocket 消息类型、字段、顺序、响应校验或提示文案。
+- 保留 generation fencing、selected machine code 双校验、保存后回读 YAML、编辑期间内容变化提示、needs_review 处理和 SHA-256 校验。
+- 保留 IPv6 默认 true、TUN/DNS quick settings、fake-ip-range6 写入/移除条件及轻量 YAML helper 的重复区块拒绝。
+- Apply 必须仍要求 YAML 已保存且与 savedConfigYaml 完全一致；不得把保存动作自动升级为 Apply。
+- PR #691 不合并、不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 85 实施记录（节点配置页面域拆分）
+- 已新增 server/web/admin-node-config.js，使用 S5MAdminNodeConfig.createNodeConfig(deps) 接管节点 YAML 状态、选中节点 watcher、TUN/DNS/IPv6 快捷设置、候选读取、草稿保存、显式 Apply 与同步重试。
+- app.js 通过共享 sendBrowserWSControl、showMsg 与 admin-config.js YAML helper 注入；Agent 删除清理与跨页选择仍使用模块返回的唯一 selectedConfigNode/configYaml 状态。
+- app.js 原节点配置六个 handler 与状态块已移除；保留 Master DNS 策略、Agent 配置状态快照、来源路由和跨页协调函数。
+- index.html 已在 admin-config.js 后、app.js 前加载 admin-node-config.js。
+- 新增 admin-node-config.test.js，直接加载工厂并覆盖节点响应 generation fencing、快捷设置、IPv6 fake-ip-range6 删除、409 stale candidate fail-closed、未保存 YAML 禁止 Apply、显式 Apply 和同步重试。
+- config-yaml-quick-settings.test.js 的快捷设置断言已迁移至新模块，Master DNS 设置仍由原应用层合同验证。
+- server-ci 与 installer-validation 已纳入新模块语法检查和测试，installer-validation paths 已纳入新增源码/测试。
+- 本记录写入时 Node 本地执行与新 HEAD 完整 CI 尚待验证，不提前标记通过。
+
+
+### 批次 86 — Mihomo 模板/Master DNS 与系统运维域模块化审计方案（2026-12-28）
+
+#### 当前审计
+- 本批基线 HEAD：463a1283ca3c501208f089e5e67ffc045bd77c57。
+- app.js 中 Mihomo 模板域包含模板 Profile 列表、选中模板、创建表单、未保存草稿保护、版本/节点快照、平台范围筛选、批量设备选择、模板验证/保存/发布/批量 Apply/回滚/历史版本删除等状态和 handler，约 280 行。
+- Master DNS bootstrap/default resolver 设置已在模板页，使用 settings.get Browser WS 读取、/api/v1/settings REST PUT 保存；必须随模板页一起归属 admin-templates 模块，不能放回配置页。
+- 模板加载具有 templateLoadPromise 单飞与 queued follow-up、generation fencing；同一模板有未保存草稿时 refresh 不得覆盖；模板 Profile/versions/nodes 响应必须 shape validate；平台范围根据 nodes REST runtime_platform 过滤。
+- 发布流程必须先确认，再 validate、保存精确 draft、最后 publish；批量 Apply/节点回滚/历史版本删除均有明确确认，必须保留逐设备结果、当前版本禁止删除、设备仍绑定版本的后端错误原样展示。
+- 系统运维域包含 system.logs.get 单飞+queued refresh、日志数据格式校验、数据库备份下载和数据库恢复确认/文件大小上限/重新登录；downloadBackup 与 restoreBackup 的特殊 401/文件/DOM 处理不能被简单合并成普通 api 调用。
+- 受影响测试：admin-page-response-contracts.test.js 静态检查 system log loader 与模板 handlers；dashboard-telemetry-freshness.test.js 检查 app 的 page/open/reconnect 入口仍调用 loadSystemLogs/loadDnsSettings/loadMihomoTemplate；这些调用入口必须留在 app.js。
+
+#### 实施方案
+1. 新增 server/web/admin-templates.js，使用 S5MAdminTemplates.createTemplates(deps) 接收 ref/computed、api、sendBrowserWSControl、showMsg、ElementPlus；模块单一持有模板与 Master DNS 状态、generation、load locks、所有模板/DNS handlers。
+2. 新增 server/web/admin-system.js，使用 S5MAdminSystem.createSystem(deps) 接收 ref、sendBrowserWSControl、api、authHeaders、logout、showMsg、ElementPlus、windowRef；模块持有 system logs 与 backup/restore 状态和 handlers。
+3. app.js 在 setup 中实例化两个模块，显式注入现有共享服务并解构模板绑定；页面导航、onOpen、WS reconnect 的调用入口留在 app.js。
+4. 从 app.js 移除模板/Master DNS/系统日志/备份恢复状态与 handler；不移动 kernel update、Host Isolation、Agent 设备管理、Agent 模式或主应用生命周期。
+5. index.html 在 app.js 前加载 admin-templates.js 与 admin-system.js。
+6. 新增 admin-templates.test.js 覆盖 template load 单飞/排队、draft preservation、platform filtering、REST response shape、validate-save-publish 顺序、batch apply/rollback confirmation、current-version delete guard、Master DNS settings read/write。
+7. 新增 admin-system.test.js 覆盖 system log single-flight/queued refresh/malformed response、backup fetch/401 handling、restore file size/confirmation/FormData/logout。
+8. 更新 admin-page-response-contracts.test.js 将模板与日志代码所有权断言改为读取新模块；保留 app.js 导航、page route 和 reconnect 调用断言；CI path/syntax/test gates 同步新增模块和测试。
+9. 对最新 HEAD 执行所有新增 Node 测试、页面合同、浏览器接受测试和完整 8 项 PR CI。
+
+#### 保护条件
+- 不改变 Mihomo template REST routes/payload、Master DNS settings.get/settings PUT 字段、节点模板回滚、批量 Apply、版本删除行为。
+- 保留模板发布 validate -> draft save -> publish 顺序与用户确认；不自动将模板发布或草稿保存应用到 Agent。
+- 保留 template load promise/generation、unsaved draft preservation、profile/version/node shape checks 和 platform filtering。
+- 保留系统日志单飞刷新、数据库备份下载 401 logout、恢复 128 MiB 文件限制、确认、成功后 logout。
+- 不移动页面导航、WebSocket reconnect page routing、kernel update、Host Isolation 或 Agent 域状态。
+- PR #691 不合并、不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 86 实施记录（模板、Master DNS 与系统运维域拆分）
+- 已新增 server/web/admin-templates.js，使用 S5MAdminTemplates.createTemplates(deps) 接管 Mihomo 模板 Profile/版本/节点快照、草稿、发布、批量 Apply、回滚、历史版本删除，以及模板页 Master DNS settings 读写。
+- 已新增 server/web/admin-system.js，使用 S5MAdminSystem.createSystem(deps) 接管 system.logs.get 单飞刷新、数据库备份下载与数据库恢复确认/文件限制/重新登录。
+- app.js 通过共享 api、authHeaders、logout、Browser WS、showMsg、Element Plus 与 windowRef 注入；页面导航、页面切换和 WS reconnect 的刷新调用点仍保留在 app.js。
+- app.js 中模板、Master DNS、system logs、backup/restore 的状态和 handlers 已移除；kernel update、Host Isolation、Agent 与主应用生命周期保持原位。
+- index.html 已在 app.js 前加载 admin-templates.js 与 admin-system.js。
+- 新增 admin-templates.test.js 覆盖模板加载单飞/排队、草稿保护、平台过滤、发布 validate→draft→publish 顺序、批量 Apply、回滚、当前版本删除保护和 Master DNS 设置。
+- 新增 admin-system.test.js 覆盖 system log 排队刷新/异常响应保留、备份下载/401 logout、恢复文件大小限制/确认/FormData/logout。
+- admin-page-response-contracts.test.js 的模块所有权断言已迁移至模板/系统模块；导航、PAGES 和 reconnect 入口仍检查 app.js。
+- server-ci 与 installer-validation 已纳入新模块语法检查、测试与 installer paths；本记录写入时新 HEAD CI 尚待执行，不提前标记通过。
+
+
+#### 批次 86 实施记录（模板、Master DNS 与系统运维域拆分）
+- 已新增 server/web/admin-templates.js，使用 S5MAdminTemplates.createTemplates(deps) 接管 Mihomo 模板 Profile/版本/节点快照、草稿、发布、批量 Apply、回滚、历史版本删除，以及模板页 Master DNS settings 读写。
+- 已新增 server/web/admin-system.js，使用 S5MAdminSystem.createSystem(deps) 接管 system.logs.get 单飞刷新、数据库备份下载与数据库恢复确认/文件限制/重新登录。
+- app.js 通过共享 api、authHeaders、logout、Browser WS、showMsg、Element Plus 与 windowRef 注入；页面导航、页面切换和 WS reconnect 的刷新调用点仍保留在 app.js。
+- app.js 中模板、Master DNS、system logs、backup/restore 的状态和 handlers 已移除；kernel update、Host Isolation、Agent 与主应用生命周期保持原位。
+- index.html 已在 app.js 前加载 admin-templates.js 与 admin-system.js；app.js 当前为 1,579 行，相比批次 80 审计基线减少 1,031 行。
+- 新增 admin-templates.test.js 覆盖模板加载单飞/排队、草稿保护、平台过滤、发布 validate→draft→publish 顺序、批量 Apply、回滚、当前版本删除保护和 Master DNS 设置。
+- 新增 admin-system.test.js 覆盖 system log 排队刷新/异常响应保留、备份下载/401 logout、恢复文件大小限制/确认/FormData/logout。
+- admin-page-response-contracts.test.js 的模块所有权断言已迁移至模板/系统模块；导航、PAGES 和 reconnect 入口仍检查 app.js。
+- 已核对 server-ci 与 installer-validation 现有 gates 已包含模板/系统模块的语法检查和测试，installer-validation paths 也已包含对应源码/测试；本批不重复改动 workflow。
+- 本记录写入时 Node 本地测试与最新 HEAD 完整 CI 尚待验证，不提前标记通过。
+
+
+### 批次 87 — Agent 设备管理域独立模块化审计与方案（2026-12-28）
+
+#### 当前审计
+- 本批基线 HEAD：da9f4c766e9f686b495bdebec49d01b25055e86b。
+- app.js 仍包含 Agent 设备列表/搜索/状态筛选/渐进渲染、设备选择、配置状态快照、来源 CIDR 地址池与代理分配预览/保存、代理模式读取/保存、Host Isolation 白名单/审计/重试、Mihomo 内核更新、Token 生成/撤销、设备备注、订阅 Token 轮换等完整设备管理域。
+- Agent 状态还包括 agentEntries、加载/刷新状态、selectedAgentCode、agentConfigDetails、agentSourceRouting、sourceRoutingDrafts/previews、machineProxyModes、Host Isolation、kernel update、agentSessionHistory 与 subscriptionTokenBusy 等。
+- loadAgentsData 依赖 AgentSnapshot.project、服务器时钟/heartbeat/telemetry normalizers，并使用 agentBindingRevision 与 agentStatusRevision 做并发旧快照保护；这些 revision 由 app 的 WebSocket 事件处理递增，故模块必须通过 getter 注入，不得复制 revision 状态。
+- app 的实时事件合并函数 updateDashboardAgentStatus、expireStaleAgentEntries、overview snapshot merge 与 WebSocket event dispatch 属于 realtime 域，当前批次不迁移；它们继续使用 Agent 模块返回的唯一 agentEntries/session-history 引用。
+- 代理管理模块依赖 agentEntries 生成已授权设备选项；必须先实例化 Agent 模块，再把唯一 agentEntries 引用注入 admin-proxies，不得另建 Agent 列表。
+- deleteAgent 会清理 node-config 模块的 selectedConfigNode/configYaml；必须注入现有引用或清理 callback，不能直接依赖 app 全局或建立第二份配置状态。
+- rotateAgentSubscriptionToken 使用独立 fetch、authHeaders、401 logout、URL 构造与 safeCopy；不得改成普通 API helper 而改变提示/复制流程。Host Isolation 空白名单拒绝、多个 IPv4/IPv6 地址解析、generation fencing、audit read、expected_generation 与禁用确认都必须保持。
+- 受影响测试：admin-page-response-contracts.test.js 检查 Agent snapshot、Host Isolation、loadAgentsData、代理模式 loader；admin-instance-proxy-mode-feedback.test.js 通过正则从 app.js 提取 loadMachineProxyModes；dashboard-telemetry-freshness.test.js 检查 app.js 的页面/重连调用点与实时事件 revision（这些调用点和实时 revision 留在 app.js）。
+
+#### 本批实施方案
+1. 新增 server/web/admin-agents.js，使用 S5MAdminAgents.createAgents(deps) 工厂，接收 Vue primitives、api、Browser WS RPC、showMsg、Element Plus、windowRef、AgentSnapshot、server clock/heartbeat/telemetry helpers、page、revision getters、node-config refs 和 safeCopy callback。
+2. Agent 模块单一持有 agentEntries、设备列表/筛选/选择、设备配置详情、session history、source routing/CIDR pools、machine proxy modes、Host Isolation、Mihomo kernel update、Token/remark/subscription token 状态及 handlers。
+3. app.js 仅保留 realtime event/status/overview merge、revision counters、agentEntryIndex cache、导航与生命周期协调；createAgents 在 createNodeConfig 后实例化，createProxies 在 createAgents 后实例化。
+4. 从 app.js 删除 Agent 状态、selectedAgent watcher、配置详情 loader、source routing handlers、loadAgentsData、代理模式/Host Isolation/kernel update/Token/remark/delete/subscription handlers；保留页面/重连的 loadAgentsData/loadAgentSourceRouting 调用点。
+5. index.html 在 admin-node-config.js 后、admin-proxies.js 前加载 admin-agents.js。
+6. 新增 admin-agents.test.js 覆盖 loadAgentsData revision fencing、Agent list snapshot shape、代理模式单飞/排队/失败 fail-closed、source routing generation、Host Isolation IPv4/IPv6 多行解析与空白拒绝、expected_generation、内核更新 SHA-256 校验、Token/撤销与配置状态清理。
+7. 更新 admin-instance-proxy-mode-feedback.test.js 与 admin-page-response-contracts.test.js，让模块所有权断言直接读取 admin-agents.js；保留 dashboard-telemetry-freshness.test.js 对 app.js 实时 revision 与页面调用入口的检查。
+8. server-ci/installer-validation 增加模块语法检查、Agent 测试和 installer path；执行所有 Agent 相关 Node 测试、页面合同、浏览器验收与完整 8 项 PR CI。
+
+#### 保护条件
+- 不改变 Agent API/WS message types、payload、revision fencing、设备状态文案、token 生成/撤销、订阅 token 401 logout、备注长度/确认文案。
+- 保留 AgentSnapshot projection、heartbeat online/offline 计算、telemetry normalizers、Agent 列表静默刷新失败时保留旧数据。
+- 保留来源 CIDR 按设备归属、代理选择/地址池分配预览与 revision 校验、保存后复读；不改变代理出口数据模型。
+- 保留 Host Isolation 多行 IPv4/IPv6/CIDR 解析、重复项提示、无效行定位、空 allowlist 保持隔离关闭、enabled false 二次确认、audit 与 retry。
+- 保留 machine proxy mode 仅允许 global/split/rule/return/game，加载失败时禁止保存；保留 Mihomo update 官方版本/SHA-256 双校验和确认。
+- 不迁移实时 WS event dispatch/overview telemetry merge；不改页面布局、文案、API/WS 契约或引入新功能。
+- PR #691 不合并、不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 87 实施记录（Agent 设备管理域拆分）
+- 已新增 server/web/admin-agents.js，采用 S5MAdminAgents.createAgents(deps)，集中管理 Agent 列表、设备配置详情、session history、来源 CIDR 地址池/代理分配、机器代理模式、Host Isolation、Mihomo 内核更新、Token/备注/订阅 Token 等状态和 handlers。
+- app.js 的 Agent 业务状态与 handler 已移出；app 仅保留实时 WS 事件分发、overview/telemetry 合并、revision counters、导航和生命周期协调。Agent 模块通过 getter 使用 app 的 agentBindingRevision/agentStatusRevision，未复制 revision 状态。
+- 初始化顺序调整为 node-config -> agents -> proxies；代理模块复用 Agent 模块唯一 agentEntries，删除设备时通过注入的 node-config refs 清理当前设备配置。
+- admin-agents.js 使用显式依赖注入，fetch/URL/confirm/console 等浏览器依赖通过 windowRef/consoleRef 提供；Browser WS RPC transport 与 stopBrowserEvents 仍由 app 管理。
+- index.html 已在 admin-node-config.js 后、admin-proxies.js 前加载 admin-agents.js。
+- 新增 admin-agents.test.js 覆盖 Agent list revision fencing、Host Isolation 多 IPv4/IPv6 地址与重复/无效项、空白名单 fail-closed、expected_generation、来源路由、代理模式读取失败禁止保存、Mihomo SHA-256 校验、Token 生成与设备删除配置清理。
+- admin-instance-proxy-mode-feedback.test.js 与 admin-page-response-contracts.test.js 已将 Agent handler 所有权断言切换到 admin-agents.js；dashboard-telemetry-freshness.test.js 的页面调用点与实时 revision 断言仍保留在 app.js。
+- server-ci/installer-validation 已增加 Agent 模块语法检查和测试；installer-validation paths 已包含新模块和测试。
+- 本记录写入时 Agent 模块测试与完整 CI 尚待验证，不提前标记通过。
+
+
+#### 批次 88 实施记录（WebSocket 实时业务协调层拆分）
+- 新增 server/web/admin-realtime.js，使用 S5MAdminRealtime.createRealtime(deps) 独立管理 WebSocket 业务事件分发、request.result RPC 回传、绑定/心跳/遥测/命令事件合并、Overview 状态更新、陈旧心跳过期、重连页面数据同步和实时 revision 版本。
+- app.js 不再承载 onMessage/onOpen/onClose、Agent/Overview 实时事件合并、telemetry sequence/throttle map、stale heartbeat timer 与 overview remote-node 索引；保留 WebSocket transport/RPC 连接建立、ticket 获取、socket attach、页面导航和 Overview snapshot loader。
+- agentBindingRevision 与 agentStatusRevision 由实时模块单一持有；Agent 模块通过 getter 注入读取 revision，Overview loader 通过 getter 做旧快照 fencing，避免状态复制。
+- 实时模块依赖显式注入唯一 agentEntries、overview、selectedAgentCode、Agent handlers、页面加载函数、时钟/telemetry helpers 与 browserWSRPC；不重复创建 Agent/Overview 状态，不更改 API/WS 消息类型和 payload。
+- index.html 在 admin-system.js 后、app.js 前加载 admin-realtime.js；server-ci/installer-validation 增加实时模块语法检查和独立回归测试。
+- dashboard-telemetry-freshness 与 admin-page-response-contracts 测试改为按模块职责读取实时协调代码；admin-node-config.test.js 的局部变量由 module 改名，避免 Node 22/24 CommonJS wrapper 标识符冲突导致文件被重新识别为 ESM。
+- Browser acceptance 修正颜色断言：将 CSS token 先通过浏览器 computed style 规范化后比较；代理模式下拉测试仅定位当前可见 popper，避免被历史隐藏的 teleported popper 节点误命中。真实可见性/选项数量/行高仍保持严格验收。
+- 本批源码、测试与 workflow 更新后必须在新 HEAD 重新执行相关 Node tests、Chromium browser acceptance 与完整 PR workflows；未完成前不标记通过。
+
+
+#### 批次 89 实施记录（Overview 与 app core 收敛）
+- 将 monitor.overview.get 单飞刷新、旧快照 revision fencing、错误状态和排队后续刷新迁入 admin-realtime.js；实时模块现在统一拥有 Browser WS 业务事件、Overview 快照加载、重连页面同步、Agent 状态/遥测/命令合并与陈旧心跳计时器。
+- admin-core.js 新增 createSessionState/createSessionActions/createNavigation：统一创建 token、用户名、登录输入、首次改密标记和密码对话框状态；统一处理登录、IME Enter 防误提交、首次登录改密、普通密码 WebSocket 修改、登出和 401 清理；统一创建页面导航状态、页面标题、四主题状态及持久化。
+- app.js 只负责组合 admin-core 与各业务模块、注入依赖、连接 Browser WS ticket/transport、页面切换/数据刷新编排、Vue 生命周期与最终模板绑定；不再直接持有 auth/session refs、login/password/logout handlers、theme watcher、Overview snapshot loader 或 WS 业务事件 dispatcher。
+- app.js 当前 370 行，相比批次 80 的 2,610 行审计基线减少 2,240 行（约 85.8%）；保留的代码主要是组合根与页面绑定，不通过机械搬移拆分业务状态。
+- admin-core.test.js 增加持久化 session 恢复、首次登录改密对话框、主题状态持久化、导航标题、IME Enter 防提交、登录成功后的页面/实时连接启动、密码修改后退出旧会话测试；admin-page-response-contracts.test.js 同步检查 app/core/realtime 的职责归属。
+- 修正登录成功后 stale-status timer 的调用入口，改为通过 adminRealtime.startStaleStatusTimer 注入调用，避免原函数移出 app.js 后留下未定义引用。
+- 本批不改变 REST API、Browser WS message type/payload、认证错误语义、首次登录改密策略、主题选项、导航顺序、页面加载行为或 Agent 状态 revision fencing。
+- 已在工具隔离运行环境验证 admin-core、admin-agents、admin-node-config、admin-realtime 四组独立 Node 回归脚本通过；完整 server/installer/browser workflows 仍须在最终提交 HEAD 上执行并以 GitHub Actions 结果为准。
+
+
+#### 批次 90 回归测试修正（跨 VM Realm 的对象比较）
+- 最终 CI 首轮暴露 admin-realtime.test.js 在 Node VM 中对 JSON.parse 产生的跨 Realm 对象使用 deepStrictEqual，导致原型不同而误报；这不是业务事件处理失败。
+- 将 request.result 测试改为逐字段断言 request_id/type/ok/data.accepted，仍验证 RPC 事件正确转交，不再依赖跨 Realm 对象原型相同。
+- 修正后需在新提交重新运行 server-ci、installer-validation 与 Chromium acceptance；其他 admin-core、node-config、Agent、templates、system 测试在同一轮 installer 日志中均已先行通过。
+
+
+#### 批次 91 架构收敛修正（消除 Agent/Realtime 工厂构造循环）
+- 复核依赖图后发现 Agent 工厂曾通过闭包读取尚待创建的 adminRealtime revision getter，而实时工厂又注入 Agent handlers；虽无脚本导入循环，但形成延迟构造依赖环，不符合台帐中的无循环要求。
+- 将 Agent binding/status revision 的唯一所有权收敛到 admin-core.createRevisionClock()；app 组合根创建单一 revision clock，并分别注入 Agent 模块 getter 与 realtime 模块 clock API。
+- realtime 模块只调用 bump/get，不再声明自己的 revision counters；Agent 模块不再引用 adminRealtime；实时模块与 Agent 模块的依赖方向因此成为 app composition root 的两条单向注入边。
+- 增加 revision clock 单调递增测试，并在 admin-page-response-contracts 中断言不存在 Agent -> adminRealtime 延迟构造引用。
+- 新增回归需随新 HEAD 重跑；不改变 revision fencing 的原有语义和计数时机。
+
+
+#### 批次 92 回归测试修正（代理计数 helper 归属已迁入 core）
+- 最新 Installer Validation 已通过 admin-core、node-config、Agent、templates、system、realtime 等独立测试；dashboard telemetry 测试暴露一条遗留静态断言仍在 app+telemetry 拼接文本中查找 buildMachineProxyCounts，未切换到已承载该 helper 的 admin-core.js。
+- 将代理计数 helper 的提取源改为 coreModuleSource，并按 admin-core 当前 `const buildMachineProxyCounts = items =>` 签名断言；代理数量单次遍历/去重行为测试保持不变。
+- 这是测试模块归属更新，不改变代理计数生产逻辑；修正后需重新执行 server-ci、installer-validation 和浏览器验收。
+
+
+#### 批次 93 回归测试修正（Master DNS 页面归属）
+- 最新 Installer Validation 的 admin-core、node-config、Agent、templates、system、realtime、dashboard telemetry 等测试均已通过，随后 dashboard freshness 测试中的旧断言失败：它仍要求 system 页面重连时加载 Master DNS。
+- 按已确认的页面归属（Master DNS 策略位于 Mihomo 模板页面），更新断言为 system 页面只刷新系统日志，templates 页面刷新模板和 DNS 设置；生产代码行为保持不变。
+- 该修正仅同步回归测试与已实施的页面职责，不恢复 DNS 设置到系统运维页面。
+
+
+#### 批次 94 测试语法清理（删除旧 system/DNS 断言残行）
+- 批次 93 替换 dashboard reconnect 断言时，旧断言的第二行消息文本未随首行一并删除，造成重复孤立字符串并使测试文件语法错误。
+- 已删除唯一残留的旧断言消息行；保留 system 页面仅刷新日志、templates 页面刷新模板与 Master DNS 的两组新断言。已对测试源码执行 JavaScript 语法解析。
+- 该提交仅修复测试文件语法，不修改生产代码。
+
+
+#### 批次 95 回归测试修正（Agent 模块浏览器依赖注入断言）
+- dashboard freshness 与 realtime 测试现已通过；admin-page-response-contracts 随后暴露一条迁移后未更新的静态断言，仍期待 Agent 后台刷新失败分支直接调用 console.warn。
+- admin-agents.js 已通过 consoleRef 显式注入控制台依赖，测试现改为断言 consoleRef.warn；Host Isolation confirm 等 windowRef 注入断言已保持正确。
+- 该项为模块边界测试同步，不改 Agent 列表失败保留现有数据的生产行为。
+
+
+#### 批次 96 回归测试修正（代理管理响应式状态归属）
+- admin-page-response-contracts 在 Agent consoleRef 断言后续还覆盖代理管理响应式布局；其中 watch(isCompactViewport) 与 selectedProxyIdSet 已由 admin-proxies.js 持有，静态断言仍错误地从 app.js 查找。
+- 将两项断言的读取源改为已有 proxyModuleSource，保留断点监听、移动端选择恢复和 Set 选中查询的行为验证；不修改生产逻辑。
+
+
+#### 批次 97 回归测试重构（loader concurrency 直接测试模块 API）
+- CI 显示 admin-page-response-contracts 已通过；随后 admin-loader-concurrency.test.js 仍从 app.js 正则提取 loadMachineProxyModes/loadAgentsData/loadMihomoTemplate/loadDnsSettings，违反模块拆分后直接加载模块 API 的测试策略。
+- 重写 loader concurrency 测试：直接 vm 加载 admin-agents.js/admin-templates.js 并实例化 createAgents/createTemplates；验证代理模式批量请求合并、重复设备去重、排队状态和失败释放，以及 Master DNS 请求断线后 queued refresh 不丢失。
+- Agent list revision fencing/coalescing 与 Mihomo template single-flight/draft preservation 已分别由 admin-agents.test.js 与 admin-templates.test.js 直接测试模块工厂，本文件不再重复通过 app.js 抽取函数体。
+
+
+#### 批次 98 审计记录（Admin Browser Acceptance 工作流耗时与失败路径）
+
+**审计基线**
+- 分支 dev，代码 HEAD `0ff7616e89b9e3dcb3f96187c10c84e6662b0591`；工作流 `.github/workflows/admin-browser-acceptance.yml`，脚本 `scripts/tests/admin-browser-smoke.test.js`。
+- PR run #443：`52329982742`（https://github.com/Tony855/S5M-Master/actions/runs/52329982742），head_sha 与审计 HEAD 一致；Job `161846437274`，约 15 分钟（15:50:12 至 16:05:13 UTC），结论 failure。
+- 同一 HEAD 其他 7 项 PR workflows completed/success；Browser Acceptance 是本轮唯一失败项。
+
+**已确认的耗时根因**
+1. 测试矩阵为 7 个 viewport × 4 个 theme = 28 个组合，嵌套循环串行执行。
+2. 每个组合创建独立 browser context、注册 API/WS mock、导航并等待应用 shell。
+3. `.layout` 的 `waitFor({ state: 'visible' })` 使用 Playwright 默认 30 秒 timeout；本次 28 个组合均在此处超时，测试阶段约 14 分钟。共同启动条件已失败，后续组合重复等待，没有增加有效覆盖。
+4. `page.goto(..., { waitUntil: 'networkidle' })` 在应用 shell 等待之前增加网络空闲门槛；需评估改为 DOMContentLoaded 后显式等待 app ready 与 WS connected。
+5. workflow 每次执行 npm 安装 Playwright，再执行 `playwright install --with-deps chromium`；日志显示 apt 更新/安装并下载约 104 MiB Chromium/browser 资源。当前没有 npm/Playwright browser cache。
+6. 脚本虽收集 pageerror/requestfailed，但 shell 等待失败时没有把诊断即时输出；当前日志不能证明 `.layout` 不出现的具体 JS 根因。失败 artifact 仅 2.6 KiB，未提供有效截图/性能指标。
+7. 20 分钟 Job timeout 与 28×30 秒串行失败等待不匹配；一个共同启动故障即可消耗大部分时限。
+8. 常规工作流是本地静态服务 + mock REST/WS；独立 real-login workflow 才连 staging。两者职责清晰，不应将真实登录凭据引入 PR smoke。
+
+**当前不能下的结论**
+- 不能仅凭日志断定 Vue/Element Plus 未加载、token fixture 失效或某模块抛错；必须补充 console/pageerror、关键资源 HTTP 状态、Vue mount/token state 与页面文本诊断。
+- 不能将 mock Browser Acceptance 称为真实后端 E2E 或真实 Staging 性能。
+
+**后续统一整改方案（先诊断再优化，不降低验收覆盖）**
+1. 首个 viewport/theme 作为启动探针：记录 document ready、app root、Vue mount、token fixture、关键 JS/CSS 请求状态、console/pageerror、页面文本和 WS route 命中；应用 shell 未就绪时快速失败并输出诊断，不再运行其余 27 个等价失败组合。
+2. 为导航、应用 shell、WebSocket ready、页面交互分别设置明确 timeout；区分启动失败与业务断言失败。
+3. 评估 DOMContentLoaded 替代 networkidle，但保留应用 shell 与 WS connected 明确等待，不以跳过就绪条件换取速度。
+4. 确认 fixtures 不跨组合污染后复用 browser；每个 viewport/theme 仍使用隔离 context/storage，保留 28 个组合与全部六页交互/布局断言。
+5. 缓存 Playwright npm 包与浏览器目录，键包含 Ubuntu runner、Playwright 精确版本和浏览器 revision；缓存未命中才下载。评估 hosted image 系统依赖后避免每次无条件 apt 更新/升级，不得忽略真实缺失依赖。
+6. 截图、失败诊断 JSON、performance metrics、HTTP server log 均纳入 artifact；启动探针失败也上传诊断。
+7. 负向验证一个启动条件故障：只发生一次短时失败，输出具体资源/console 线索，不重复执行 27 轮；正常路径仍覆盖 28 组合和六页。
+8. 本地/CI 分段计时正常与故障路径；提交后对最新 HEAD 执行完整 8 项 PR workflows。实测前不承诺具体秒数。
+
+**保护条件**
+- 不删减 7 个视口、4 个主题、6 个页面、页面交互、布局、主题 token、overflow、重复 ID、Agent 操作和 WS RPC 检查。
+- 不降低断言、不以固定 sleep 代替 ready condition、不吞掉 pageerror/requestfailed。
+- 不把 staging login 引入 PR 自动触发的 mock workflow；不请求或暴露真实 staging 密码。
+- 不改产品 HTML/CSS/JS 业务行为，除非诊断证明存在实际缺陷并另行记录根因。
+- 所有改动继续在 PR #691 / dev；保持 Draft/Open，不合并、不部署、不发布。
+
+**验收状态**
+- 当前完成工作流/脚本审计和方案记录；源码与 workflow 尚未修改。
+- Browser Acceptance #443 failure，其他 7 项 success；不得将该 SHA 标记为完整 CI 全绿。
+
+
+#### 批次 98 实施记录（Admin Browser Acceptance 快速失败、诊断与缓存）
+- Playwright 浏览器目录固定为 `/tmp/s5m-playwright-browsers`，新增 actions/cache 缓存；缓存键绑定 Ubuntu 24.04、Playwright 1.56.1 与 Chromium 缓存版本。浏览器安装改为 `install chromium`，避免每次运行 `--with-deps` 触发 apt 更新/安装；缓存未命中仍正常下载浏览器。
+- 页面导航由 `networkidle` 改为 `domcontentloaded`，保留显式应用 `.layout` 和 WebSocket connected 等待；导航超时 15 秒、应用 shell 超时 10 秒。
+- 新增 console warning/error、HTTP 4xx/5xx、pageerror、requestfailed、app root/layout、页面文本、脚本/样式资源与 WS mock 命中诊断；启动失败输出 JSON 与截图 artifact。
+- 首个 viewport/theme 在应用 shell 或 WS 初始化阶段失败时，立即停止其余 27 个等价组合；app shell 与 WS 就绪后，仍执行原有全部 28 组合及六页验收。
+- 保留 7 视口、4 主题、6 页面、交互、布局/overflow、主题 token、重复 ID、Agent 操作与 WS RPC 断言；不改产品 HTML/CSS/JS，不连接真实 Staging。
+- 本次提交完成代码/workflow 整改；正常路径覆盖、故障路径快速退出、浏览器缓存命中和耗时改善仍须以该提交 CI 实测为准。
+
+
+- 批次 98 CI 首轮真实浏览器诊断确认根因：Vue setup 抛出 `ReferenceError: loadOverview is not defined`（`server/web/app.js` 约第 288 行），导致 `#app` 未挂载、`.layout` 不存在；页面无 pageerror，但 console error 已捕获。原因是批次 89 已将 loadOverview 实现迁入 `admin-realtime.js` 工厂内部，app composition root 仍把旧的自由变量 `loadOverview` 当作依赖传入；该工厂本身并不接收该参数。已确认应删除该过期注入属性，保留 `adminRealtime.loadOverview()` 的唯一调用入口与工厂内部单飞/revision fencing 逻辑。
+- 批次 98 第二轮浏览器运行确认 Vue setup 已成功挂载并建立 WS；随后暴露 `admin-realtime.js` 内部仍调用未定义的 `adminRealtime.getAgentStatusRevision()`（事件处理与快照加载均在工厂内部）。该工厂已注入唯一 revision clock `revisions`，因此内部读取必须改用 `revisions.getStatusRevision()`，避免工厂反向引用组合根变量；保持 revision fencing 语义不变。
+
+### 批次 75 — Admin Browser Acceptance 代理模式 API fixture 合同修复（2026-12-29）
+
+#### 审计 HEAD 与证据
+- 审计代码 HEAD：`48ca4e83642d11dc12536fb0292919bf7972e29c`；PR merge-checkout SHA：`7d587ec607243ca4b33d3b0e3dc0a89e6369c418`。
+- [Admin Browser Acceptance 失败运行](https://github.com/Tony855/S5M-Master/actions/runs/52334730817)，失败 job：Chromium admin UI smoke acceptance。
+- 失败发生在 `scripts/tests/admin-browser-smoke.test.js:361`：点击设备代理模式下拉框后，等待 `.agent-proxy-mode-popper .el-select-dropdown__item` 超时；四主题及全部视口重复出现。
+- 诊断 artifact 显示页面本身已 ready、无 pageerror、无 failed request；但设备代理模式区域显示“读取代理模式失败：服务器返回的代理模式数据格式无效或缺少设备模式”。
+- `server/web/admin-agents.js` 的真实 loader 调用 `GET /api/v1/nodes/proxy-modes`，并要求响应是对象且每个请求机器码对应字符串模式。
+- `server/internal/app/handlers_test.go` 的后端合同测试明确：未设置模式的设备返回安全默认值 `rule`；显式配置的设备返回已配置模式。
+- Browser smoke 的 `page.route('**/api/v1/**')` 仅为 ticket、模板等接口提供专用响应，通用 fallback 返回 `{}`；遗漏了代理模式 GET endpoint。这是测试 fixture 与真实 API 合同不一致，不是已证实的生产 UI 缺陷。
+
+#### 实施方案
+1. 在 Browser smoke REST route 中为 `GET /api/v1/nodes/proxy-modes` 添加明确 fixture 响应：`{ [fixtureMachineCode]: 'rule' }`，使用后端测试确认的默认模式。
+2. 保留五种代理模式选项数量、标签、可见性和触控高度全部断言；不跳过交互，不延长超时掩盖问题。
+3. 增加/调整 fixture 合同断言，确保该请求被记录为已处理 REST endpoint，避免再次落入通用空对象 fallback。
+4. 运行 Browser smoke 与相关 Node/Installer 测试；提交后重新执行完整 8 项 PR workflow，并按最终 SHA 核对全部 run.head_sha。
+5. 只修改测试 fixture/测试断言所需范围，不改生产 API、业务状态或 UI。
+
+#### 验收边界
+- 必须验证下拉框真实渲染五种模式，并通过全部视口/主题矩阵。
+- Browser Acceptance 仍是静态页面 + mock API/WebSocket 的客户端验收，不得称为真实后端 E2E。
+- 本批修复完成及 CI 通过前，整批最终验收保持未通过。
+- PR #691 保持 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 75 实施记录（2026-12-29）
+- 已按上述方案更新 `scripts/tests/admin-browser-smoke.test.js`：显式模拟 `GET /api/v1/nodes/proxy-modes`，返回 fixture 设备的安全默认模式 `rule`；同时在每个视口/主题矩阵结束前断言该 endpoint 确实被实例页面请求，防止回退到通用空对象 fixture。
+- 生产文件 `server/web/admin-agents.js`、后端 handler/API、页面模板与 CSS 均未修改；五种模式的下拉选项断言未删除或放宽。
+- 相关提交：fixture 合同修复 `d818bf0937c56a59f53fada1626673a91f9c54b9`；fixture 请求覆盖断言 `d08c0174b7b344139cb91974a8cc13415d847b28`。
+- 两份台帐已先记录审计结论与实施方案，再提交测试修复。
+- 最新 PR head：`d08c0174b7b344139cb91974a8cc13415d847b28`。截至本次检查，GitHub 未返回该 SHA 的 pull_request/push workflow run；因此本批本地/CI 测试结果尚无新证据，**不能标记通过**。需在该最终 SHA 上执行 Browser Acceptance 与完整 8 项 PR workflow。
+- 上一 SHA `48ca4e83642d11dc12536fb0292919bf7972e29c` 的 7/8 成功不能替代本 SHA 验收；Browser Acceptance 失败 run 为 [52334730817](https://github.com/Tony855/S5M-Master/actions/runs/52334730817)。
+- PR #691 保持 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。真实 Staging 性能与公网验收仍未执行。
+
+
+### 批次 99 — Browser Acceptance 代理模式选项标签失败复核（2026-12-29）
+
+- 验收基线：PR #691 HEAD `55b89b6cc02c268c455a60cc3b63c598fbf49df4`。完整 8 项 workflow 为 7 成功、1 失败；[Admin Browser Acceptance #453](https://github.com/Tony855/S5M-Master/actions/runs/52357881836) 失败，其余 Server CI、Installer、Agent Image、Mihomo DNS、Multi-Arch、Source Archive、Documentation 成功。
+- 失败点：`scripts/tests/admin-browser-smoke.test.js:375`。五个 option item 数量断言已通过，随后五个中文标签断言失败；28 个视口/主题组合重复失败。页面 ready、WS connected、无 pageerror/failed request。
+- `server/web/index.html` 明确声明 rule/规则模式、split/分流模式、global/全局模式、return/回国模式、game/游戏模式五个 el-option。现有日志尚不能确定是 Element Plus 渲染文本、popper 选择器命中或测试读取方式问题，禁止猜测为 CSS 故障。
+- 实施：为断言补充可见 popper 的 innerText/textContent/data-value/outerHTML 诊断；对文本做空白规范化；同时断言实际 option 的 data-value 集合严格等于 rule/split/global/return/game。保留标签、值、可见性、最小行高和 28 组合矩阵。
+- 同批检查 Host Isolation 来源地址池错误是否来自 mock 缺少准确 API fixture；若确认是 mock 问题，只补 fixture，不改生产校验。
+- 诊断证实生产渲染缺陷才改 HTML/CSS/JS；不得删断言、放宽超时或隐藏失败。最终同一 SHA 完整 8 项 CI 全绿才验收。
+- PR #691 保持 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 99 实施记录（代理选项诊断与来源路由 mock 合同修复）
+
+- 已在 scripts/tests/admin-browser-smoke.test.js 增加代理模式下拉项诊断：采集当前可见 popper 每项 innerText/textContent/data-value/outerHTML 摘要；对文本执行 NFKC 与空白规范化后核对规则/分流/全局/回国/游戏五个标签。五项数量、可见性与最小行高断言仍保留。
+- 已核对真实 GET /api/v1/nodes/{code}/source-routing handler 返回 AgentSourceRoutingView，包含 machine_code、revision、pools、proxies。Browser smoke 原先将该接口落入通用 {} fallback，导致设备页错误显示“服务器返回的来源地址池数据格式无效”。
+- 已为 source-routing GET 增加精确 fixture：按 URL 提取设备机器码，返回 machine_code、revision:0、pools:[]、proxies:[]；并增加 endpoint 覆盖断言。未改生产 handler、数据校验、业务状态或实际分配逻辑。
+- 代码提交：451716c60fb39e865a4b902f04a0be02631c8e26（代理选项诊断）；9140075048831021f9a0ac5965487f2b7c3494c5（source-routing fixture）；d94a17bde1a6d5ebb5c42d547522249ccaede5b3（修正 URL matcher）；3997eb30b2e13186c41b2d78566e12edd084f5dd（fixture 覆盖断言）。批次 99 方案提交：8f912c4af31f91b27559bc2743f103941d70bdf0。
+- 新增历史台帐记录提交 ae20127fd49365cefd7016992b407d73dd8e5814。该文档提交使 3997eb30 对应的 CI 运行被新 head 取代并取消；不能将取消运行作为验证结果。
+- 当前批次 99 代码变更已完成，验收尚未完成。必须在最新最终 SHA 上重新运行完整 8 项 PR workflow；特别读取 Browser Acceptance 新诊断输出，若仍失败则按实际 optionDetails 修正 selector/渲染契约，禁止仅放宽断言。
+- PR #691 保持 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 99 根因扩展：浏览器原生 HTML parser 对 Vue 自闭合组件的误解析（2026-12-29）
+
+- 最新 Browser Acceptance #460 仍失败；诊断输出已经证明不是五种标签文案缺失，而是实际 DOM 树结构损坏：五个 el-option 被浏览器解析为互相嵌套的 li；每个 option 的 innerText/textContent 都变成最后一个“游戏模式”。
+- 根因：server/web/index.html 是浏览器直接解析的 in-DOM Vue template。HTML parser 会忽略普通自定义元素的 self-closing flag；因此 el-option、el-input、el-switch、component、Refresh/Search/Monitor 等使用 `<tag ... />` 的写法不会按 Vue SFC 的方式自闭合，后续节点会被错误嵌套。此问题可影响表单、下拉框、图标和其后续页面 DOM，不是 CSS 或 API 缺陷。
+- 审计扫描发现 index.html 共 37 个自闭合标签：component 1、el-input 13、native input 1、Refresh 1、Search 1、el-option 16、Monitor 1、el-switch 3。native HTML input 是 void element，保持原样；其余 36 个 Vue/Element Plus 组件必须改为显式开始/结束标签。
+- 实施方案：1) 将 36 个 Vue 组件自闭合标签改为显式闭合，保持属性、顺序、slot、v-if/v-for、model 与事件完全不变；2) 增加静态 HTML-template contract test，禁止 index.html 中出现自闭合的 Vue/Element Plus 组件标签，同时允许原生 void input；3) Browser Acceptance 保留五种代理模式标签/数量/可见性/行高验收，并增加 DOM sibling/parent 结构断言，确保五个 option 为同一 select 下的五个兄弟节点；4) 保留来源路由准确 fixture 与无格式错误断言；5) 运行 Node template contract、Browser 168 状态矩阵与完整 8 项 PR workflow。
+- 保护：不改任何业务文案、选项值、API/WS 契约、状态模型或 CSS；不删减断言、不使用浏览器测试专用模板，不用测试 mock 掩盖真实模板结构。
+- PR #691 仍 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 99 实施记录追加：修复 in-DOM Vue 自闭合标签（2026-12-29）
+
+- 已修复 server/web/index.html 中全部 36 个 Vue/Element Plus 自闭合组件：el-input 13、el-option 16、el-switch 3、component 1、Refresh/Search/Monitor 图标各 1，全部改为显式闭合；原生 HTML input（void element）保持自闭合。扫描确认剩余自闭合标签仅有原生 input，Vue 组件自闭合数为 0。
+- 根因在浏览器原生 HTML parser，而不是 Vue SFC 编译器：in-DOM 模板中的自定义元素 self-closing flag 被忽略，导致后续 option 被嵌套。修复后 Browser Acceptance 日志已确认五种模式中文标签全部正确、五个 li 处于同一个 UL 并列；设备 source-routing mock 也正确显示“该设备尚未配置来源 IP 地址池”，不再显示格式无效错误。
+- scripts/tests/admin-page-response-contracts.test.js 新增静态合同，禁止 index.html 出现自闭合 Vue/Element Plus 组件，防止回归。
+- scripts/tests/admin-browser-smoke.test.js 增加代理模式五个选项必须为同一 UL 下兄弟节点的结构断言；五种标签、数量、可见性和行高合同均保留。最新追加了行高失败时的 computed geometry 诊断（height/minHeight/computedHeight/padding/display/visibility/width），以便准确定位剩余断言。
+- 生产模板提交：6a01e14beb3aa890d19e10f3484cccaf8ae6275d；静态合同测试提交：4888916b3d1ffac1214dbbccbae369f859447f48、caacc79e178ab1178b4c31a3aaed5c12bd299023；Browser DOM sibling 断言：cdf91c010f6c1a8c438cbbbf07354caac4f7d2e1；行高诊断：be2bd3d1ca7bac3772a75461cc18d8a5e66991a5。
+- Browser Acceptance #460（SHA cdf91c0）已确认模板标签与 DOM sibling 问题修复，继续暴露行高/可见性合同失败；失败日志未包含几何值，故新增诊断后再跑。该轮其余 workflow 运行中时被新提交取代；不能作为完整验收。
+- 批次 99 尚未验收完成。必须在包含全部源码、测试与台帐的最终 SHA 上完成 Browser Acceptance 和完整 8 项 PR workflow；如行高仍失败，读取新增几何诊断后按真实 computed style 修复 CSS，不能降低阈值。
+- 不改 API/WS、业务状态、标签文案或 CSS（尚未有证据证明 CSS 值错误）；不部署、不发布、不操作真实 Agent。
+
+
+#### 批次 99 实施补充：HTML 模板结构与代理模式触控尺寸（2026-12-29）
+
+- 已将 `server/web/index.html` 中 36 个非 void Vue/Element Plus 组件的自闭合写法改为显式闭合；保留唯一原生 void `input` 自闭合。当前最终模板扫描只剩 `<input />`，没有自闭合 Vue 组件。
+- `scripts/tests/admin-page-response-contracts.test.js` 已增加静态合同：禁止 `el-*`、`component` 与大写图标组件自闭合，并检查设备代理模式 select 内的五个 option 必须按 `rule/split/global/return/game` 顺序显式闭合。该 Node 合同已列入 Server CI 的 admin UI contract test 步骤。
+- 同时增加 Python HTMLParser 非 void 自闭合检测，作为更宽泛的模板静态保护；原生 void input 仍允许自闭合。
+- Browser Acceptance 保留五个选项数量、标签、同级 DOM 结构、可见性和最小行高断言，并增加每项 computed height/min-height/padding/display/visibility/width 诊断，不降低验收门槛。
+- 根据 Browser Acceptance #460 后续测量，代理模式 popper 的选项最小高度规则显式设置 `height:auto!important`、桌面 `min-height:38px!important`、移动端 `min-height:42px!important`，避免 Element Plus 默认固定高度覆盖触控尺寸。
+- 本轮相关提交：`ec642dd52620580d4fd86759e71d189158a7d4bc`（触控尺寸 CSS）；`fed91247263fe953fdaeb1ec773ba3d0fc65a8e9`（HTMLParser 静态 guard）；`20c5f4f8b8dc146eb5772e26afc2f32d0dcc24af`（修正 Node 合同正则转义）。
+- 最新验收基准 SHA：`20c5f4f8b8dc146eb5772e26afc2f32d0dcc24af`。该 SHA 的完整 8 项 PR workflow 已启动；Source Archive 已成功，其余仍运行中或排队中，尚未取得 Browser Acceptance 结果。不得沿用旧 SHA 的 CI 结果。
+- 验收仍要求：五个选项为五个同级 li；标签、值、可见性、桌面 38px/移动 42px 最小高度全部通过 7 视口 × 4 主题矩阵；同一最终 SHA 的完整 8 项 CI 全部成功。
+- PR #691 保持 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。真实 Staging 性能、生产 DB 负载、公网 WebSocket soak 仍为外部验收。
+
+
+#### 批次 99 行高验收根因补充：Element Plus 下拉弹层过渡动画
+
+- 在 SHA 20c5f4f8b8dc146eb5772e26afc2f32d0dcc24af 的 Browser Acceptance artifact 中，option DOM/五种标签/同级结构均已通过；失败仅剩行高断言。
+- 实际几何诊断显示 option CSS computedHeight/minHeight 为 38px，但 getBoundingClientRect.height 在动画过程中为 8.8–22.9px；display:flex、visibility:visible、width 正常。不同主题/视口的矩形高度随采样时刻变化。
+- 已核对 vendor/element-plus.css：.el-zoom-in-top-enter-active 对 popper 使用 transform scaleY(1) 过渡，enter-from 使用 scaleY(0)。测试仅等待首个 option visible，早于 popper transform transition 完成，因此测量到缩放中的 rect；不是生产 CSS 最小高度失效。
+- 实施：在测量五项 option geometry 前，以浏览器可观察状态等待当前 .agent-proxy-mode-popper opacity 达到 1 且 transform 的 Y scale 回到 1（或 transform none）；不得使用固定 sleep。之后仍严格检查每项实际 rect.height：桌面 >=38px、viewport <=600px >=42px。
+- 生产 CSS 保持不变；不降低触控尺寸要求。失败日志中的几何诊断保留，以便未来真实 CSS 回归可见。
+
+
+#### 批次 99 最终实施记录补充：完整模板自闭合扫描与动画稳定测量（2026-12-29）
+
+- 复核发现首轮简单正则扫描漏掉了属性值中含 `>` 的三个自闭合 Vue 组件（页面标题动态 component、Host Isolation el-alert、来源地址池动态 el-option）。已追加显式闭合；合计修复 39 个 Vue/Element Plus 组件标签，保留 1 个原生 HTML input void tag。最新完整扫描确认 Vue 自闭合标签为 0。
+- 新增的静态门禁已改为 quote-aware 标签匹配，能够正确跳过引号属性中的 `>`，不再重复首轮扫描漏报。另增加当前设备代理模式五个 el-option value 的精确顺序合同：rule/split/global/return/game。
+- 浏览器行高问题已证实为 Element Plus el-zoom-in-top transition：CSS computed min-height/height 正确，getBoundingClientRect 在 scaleY 过渡期间暂时缩小。Browser smoke 现在等待 popper opacity>=0.999 且 DOMMatrixReadOnly.m22 接近 1（或 transform none）后才测量，使用事件/状态条件而非固定 sleep；仍保持桌面 38px、手机 42px 的真实 rect 高度要求。生产 CSS 未修改。
+- 补充提交：剩余组件闭合 0e9350ca17850f1e53fe6de820d5fea6e7d564f9；quote-aware 静态扫描 04b11b01bcc31373098f75db3e7e87d860a56855；动画完成后测量 dbbe3d2ece301ec0cb22c171e956856fff392d9e。批次 99 根因与方案追加记录 af9dd5d53c8f2eeded087751e31c6390c00090c0。
+- CSS 静态审计结果：app.css 657 rules / 67 repeated selector groups；admin-theme.css 361 rules / 12 repeated selector groups；没有相邻且完全相同的重复规则块。重复 selector 属于基础样式与后续组件/主题/断点覆盖的混合级联，当前无证据支持机械删除；保留 CSS，等待 computed-style/视觉基线后逐簇整理。
+- 当前 Browser/8 项 CI 在文档补充提交前运行于 SHA 04b11b0；本次台帐更新会产生新最终 SHA，旧 SHA 的运行不作为最终验收。最新 SHA 必须完整 8/8 成功，Browser Acceptance 必须完成 7 viewport × 4 themes × 6 pages 的矩阵。
+- PR #691 保持 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。真实 Staging 性能、生产 PostgreSQL 负载、公网 WebSocket soak 仍为外部验收项。
+
+
+#### 批次 99 行高验收最终校准：CSS 像素浮点误差
+
+- SHA 04b11b0 的 Browser Acceptance artifact 证明动画完成后 CSS computed height/min-height 分别准确为桌面 38px、手机 42px，visibility/display/width 均正常；getBoundingClientRect 读数分别约 37.974px/41.971px，差异仅 0.026–0.029 CSS px。
+- 这是浏览器布局/设备像素换算的浮点误差，不是实际尺寸不足。实施测试时同时验证 computed height >= 对应阈值，且稳定后的 rect 与 computed height 差值 <=0.1px；禁止把 0.1px 容差用作降低 CSS min-height，也不得修改生产 CSS。
+
+
+### 批次 100 — Admin Browser Acceptance 弹层稳定性与 REST fixture 观测修正（2026-12-29）
+
+#### 审计与根因
+- 继续追踪批次 99 的 Browser Acceptance 失败，不降低五种代理模式选项数量/标签/值/同级 DOM/可见性/尺寸断言。
+- 发现页面切换后 Element Plus 可能保留多个同 class 的历史 popper；原测试用 querySelector 取第一个节点，可能命中隐藏旧弹层。修正为从全部候选中选择当前可见且有实际几何尺寸的弹层，并等待其 opacity/transform 达到稳定态后验收选项几何。
+- 另发现测试等待 REST 请求时依赖 performance Resource Timing 条目；Playwright route mock 请求不保证按该路径留下可供断言的资源记录。改为以 fixture route 实际观察到的请求集合为准，在有限 deadline 内等待请求命中，并对缺失 endpoint 明确失败。未增加固定 sleep、未放宽超时、未跳过接口覆盖断言。
+
+#### 实施
+- scripts/tests/admin-browser-smoke.test.js：改为识别当前可见 popper，要求五个选项都存在且布局高度稳定；桌面 38px、手机 42px 门槛与 0.1px 浮点误差校准保持不变。
+- 同文件 REST fixture 验收改为轮询 route handler 实际记录的 endpoint 命中情况，移除对 Resource Timing 的错误依赖。
+- 相关提交：1369ce5f4fa0332a89dfba0e63e7e0162f463845（稳定可见弹层/选项几何）；61cd7dacd09e1317eb3ea472c276b24710c36aea（REST fixture 请求观测）。
+- 未修改生产 API、Vue 模板、CSS、业务状态或 WebSocket 契约；未删除或降低 Browser Acceptance 断言。
+
+#### CI 状态与验收边界
+- 上述最终代码 SHA 61cd7dacd09e1317eb3ea472c276b24710c36aea 的 8 项 PR workflow 已启动：Source Archive、Documentation Validation、Mihomo DNS Core Integration、S5M-Agent image source/lifecycle contracts 已成功；Admin Browser Acceptance、Installer Validation、Multi-Architecture Image Validation、S5M-Server CI 当时仍运行中。运行链接：
+  - https://github.com/Tony855/S5M-Master/actions/runs/52364110543
+  - https://github.com/Tony855/S5M-Master/actions/runs/52364110506
+  - https://github.com/Tony855/S5M-Master/actions/runs/52364110510
+  - https://github.com/Tony855/S5M-Master/actions/runs/52364110512
+  - https://github.com/Tony855/S5M-Master/actions/runs/52364110597
+  - https://github.com/Tony855/S5M-Master/actions/runs/52364110491
+  - https://github.com/Tony855/S5M-Master/actions/runs/52364110630
+  - https://github.com/Tony855/S5M-Master/actions/runs/52364110516
+- 台帐更新会产生新 HEAD；因此本 SHA 的运行仅作为本批诊断证据，不能替代最新台帐 HEAD 的完整 8 项 CI。必须在包含本批台帐的最终 HEAD 上重新跑齐 8 项并核对每个 run 的 head SHA。
+- PR #691 继续 Draft/Open，不合并、不部署、不发布、不操作真实 Agent。真实 Staging 页面性能、生产 PostgreSQL 负载、公网 WebSocket soak 与人工 Staging 登录/改密验收仍未执行。
+
+
+### 批次 101 — app.js 模块化收敛复核与最终组合根边界确认（2026-12-29）
+
+#### 审计基线
+- 仓库：`Tony855/S5M-Master`；工作分支：`dev`；审计文件以本次提交前 dev HEAD 为准。
+- `server/web/app.js` 当前 371 行、约 21.7 KB；静态识别 17 个局部箭头函数/回调，Vue 状态创建收敛为 6 个 `ref`、3 个 `computed`，无 `reactive` 或 `watch` 留在组合根。
+- 页面域已由 `admin-config.js`、`admin-node-config.js`、`admin-agents.js`、`admin-proxies.js`、`admin-templates.js`、`admin-system.js` 承担；实时业务协调由 `admin-realtime.js` 承担；WebSocket RPC/transport 分层独立；telemetry、Agent snapshot、proxy import 继续由纯逻辑/专用模块承接。
+- `index.html` 的 defer 顺序先加载依赖模块，再加载 `admin-core.js`、各页面域与 `admin-realtime.js`，最后加载 `app.js`；未发现脚本顺序倒置。
+
+#### 复核结论
+- 当前 `app.js` 已由最初约 2,610 行/130 KB 收敛至 371 行/21.7 KB，减少约 85.8% 行数与 83.3% 字符量。当前主体是模块工厂实例化、跨域依赖显式注入、导航/生命周期编排及模板公开绑定，符合批次 80 的轻量组合根目标。
+- 剩余 root-owned 逻辑包括：全局认证/API 客户端装配、WebSocket ticket/socket 启动编排、页面导航与懒加载调度、dashboard 汇总计算、服务端时钟偏移、视口状态、通用消息/复制与少量模板 view-model。它们属于跨域组合职责；继续机械抽离会增加反向回调、工厂依赖或循环引用，当前没有足够证据要求再拆成一个新模块。
+- 各 domain 模块使用显式 `createXxx(deps)` 工厂；浏览器对象/计时器/console 等环境能力通过 `windowRef`、`consoleRef`、`fetchImpl`、`setTimeoutFn`、`setIntervalRef` 等依赖或可替换默认值提供。当前静态复核未发现模块通过 `window.S5MAdmin...` 反向读取其他域模块，未发现新增的模块级跨域全局引用。
+- 本批不再拆分 `app.js`，不改变 API/WS 契约、状态所有权、页面懒加载、认证和 fail-closed 行为；避免为追求更小文件而制造更多依赖边。
+- 本批为架构复核与台帐收口，无生产代码变更。
+
+#### 最新 SHA 的 CI 证据（记录时）
+- 代码验收 SHA：`95f5660fb59467efeb6490e4e75246dd4b36d02f`。
+- Admin Browser Acceptance 已通过：[52365534304](https://github.com/Tony855/S5M-Master/actions/runs/52365534304)。
+- Installer Validation 已通过：[52365534274](https://github.com/Tony855/S5M-Master/actions/runs/52365534274)。
+- Documentation validation、S5M-Agent image、Mihomo DNS Core、Server source archive 已通过：
+  - [Documentation](https://github.com/Tony855/S5M-Master/actions/runs/52365534263)
+  - [S5M-Agent image](https://github.com/Tony855/S5M-Master/actions/runs/52365534265)
+  - [Mihomo DNS Core](https://github.com/Tony855/S5M-Master/actions/runs/52365534267)
+  - [Server source archive](https://github.com/Tony855/S5M-Master/actions/runs/52365534439)
+- S5M-Server CI 与多架构镜像验证仍在运行：[Server CI](https://github.com/Tony855/S5M-Master/actions/runs/52365534285)、[Multi-Architecture](https://github.com/Tony855/S5M-Master/actions/runs/52365534254)。因此本批不标记为完整 CI 通过；台帐提交产生新 HEAD 后，仍须核对新 SHA 对应的全部 workflow。
+
+#### PR 元数据阻塞
+- GitHub 当前返回 PR #691 为 Draft/Open，head=`dev`、base=`main`。按既定要求尝试将 base 改为 `dev`，GitHub 拒绝：head 与 base 将是同一分支，提示 “There are no new commits between base branch 'dev' and head branch 'dev'”。
+- 因 PR #691 的 head 本身就是 `dev`，不能仅修改 base 来实现 `dev → dev`；现有 PR API 也不支持原地替换 head 分支。本批未擅自关闭/重建 PR、未创建第二个 PR、未改动分支指针。当前 PR base 与用户既定的 dev 目标不一致，需作为单独的流程阻塞处理。
+- PR 保持 Draft/Open/未合并；不部署、不发布、不操作真实 Agent。真实 Staging 登录/首次改密、生产 PostgreSQL 负载和公网 WebSocket soak 仍未执行。
+
+
+### 批次 102 — 后端 P0/P1 大文件职责、调用关系、状态所有权与事务边界审计（2026-12-29）
+
+#### 审计范围与基线
+
+- 仓库：`Tony855/S5M-Master`；审计分支：`dev`；本记录基于读取时的 dev 文件内容。
+- PR #691：Draft/Open/未合并；head=`dev`，base=`main`。因 head 与期望 base 同为 `dev` 会形成无差异 PR，GitHub 当前不允许将其改成 dev→dev；本批不关闭/重建 PR、不创建新 PR、不改分支指针，也不擅自修改 base。
+- 本批只做结构审计和拆分台账，不修改生产代码、不变更 API/WS/数据库 schema、不部署、不发布、不操作真实 Agent。
+- 文件规模：`store.go` 2,199 行 / 87,041 bytes；`handlers.go` 1,859 行 / 67,439 bytes；`agent_websocket.go` 2,021 行 / 84,566 bytes；`configgen.go` 1,142 行 / 40,566 bytes。对应读取时 blob SHA：store `e2af37b585f8fda22c0b6c900b3528049bd29563`、handlers `946c72299a079d4cdc337634ddd87d08dd87fa56`、Agent WS `44583602b9137aac4b42bb3800cfdaf3ac0f573e`、configgen `3415b6efa9a9fe0a1835a8c761084c931a389ef7`。
+- 已确认现有边界：`internal/persistence/postgres/agent_apply.go` 已独立承载 Apply V2 核心事务；`proxy_agent_bindings.go`、`source_cidr_routing.go`、`host_isolation_handlers.go`、`agent_websocket_revocation.go`、`postgres_restore_journal.go` 已有独立实现。不得把这些已有职责重复搬入新模块。
+
+#### 1. Store 数据访问层：职责与事务审计
+
+- `Store` 当前是 `app` 包的数据访问门面，内部持有 `*postgresDB`；业务 handler、WebSocket 与配置生成均通过 `a.store` 访问数据。Store 同时包含通用设置、Dashboard 查询、用户/密码、实例、代理 CRUD、Agent 授权/命令、Host Isolation 状态、节点配置、代理绑定等 SQL 实现，职责边界过宽。
+- 可识别的职责簇：
+  - 初始化与迁移：`OpenStore`、`validateProductIdentity`、`migrate`、`initializeSettings`。
+  - 系统设置与 Dashboard：`GetSetting(s)`、`UpdateSettings`、`GetDashboardOverviewSnapshotContext`、Agent settings / node YAML 批量读取。
+  - 用户认证数据：用户计数、创建初始管理员、按用户名读取、密码条件更新。
+  - 实例与代理主数据：Instance CRUD、Proxy CRUD、机器代理模式。
+  - Agent 命令与 Host Isolation：授权命令入队、Host Isolation desired-state/retry/audit、命令 ACK 与配置回执。
+  - Agent / 节点配置：设备身份、注册设备列表、NodeConfig 读写、审批配置、批量条件更新。
+  - 代理授权绑定：代理与设备关联、删除代理时撤销授权及关联清理。
+  - Apply V2：Store 中的 Apply 方法主要是 `postgresstore.NewAgentApplyRepository(s.db.DB)` 的薄包装；真正的事务和状态转换已在 `internal/persistence/postgres/agent_apply.go`。不得再次复制 SQL 或拆出第二套状态机。
+- 事务与锁边界：
+  - Store 中存在多组 `BeginTxx` / `FOR UPDATE` / `Commit` 事务，覆盖 Host Isolation desired state、命令 ACK、代理删除/撤销、Agent 绑定删除、NodeConfig 审批与条件保存、批量代理绑定等。拆文件不得改变事务的开始/提交范围、锁定行顺序、回滚语义或上下文传播。
+  - Apply V2 Repository 使用 `sql.LevelSerializable`、稳定 Agent identity 行锁及 generation/request fence；ACK、Activation、Interrupted failure receipt 共享同一持久化状态机。该边界保持在 PostgreSQL Repository，Store 只保留兼容门面，除非后续证明调用者可安全迁移且测试覆盖完整。
+  - `source_cidr_routing.go` 和 `proxy_agent_bindings.go` 已各自拥有独立事务实现；与 `store.go` 中旧/内部代理绑定事务 helper 存在潜在重叠。实施前逐条比较行为、调用点和锁顺序，确认是否为共享底层 helper 或历史重复实现；禁止直接删除或合并。
+- 推荐文件拆分（先在同一个 `app` package 内移动定义，不新建 package）：
+  - `store_settings.go`：设置、Dashboard 快照和 Agent settings 查询。
+  - `store_users.go`：用户、管理员、密码数据访问。
+  - `store_instances.go`：实例和机器代理模式。
+  - `store_proxies.go`：代理 CRUD 与删除授权事务；先核对现有绑定模块，避免重复。
+  - `store_agents.go`：Agent identity、授权、命令队列、ACK、Host Isolation 持久化。
+  - `store_node_config.go`：NodeConfig 查询、保存、审批和批量更新。
+  - Apply V2 facade 暂不独立复制；可留在 `store_agent_apply.go` 作为薄适配文件，明确实际实现归属 PostgreSQL Repository。
+- 独立 package 的前置条件：先定义 Store 接口/Repository contract、消除跨文件私有类型耦合，并验证不引入循环依赖；本轮不授权直接把 app Store 拆成多个 package。
+
+#### 2. HTTP handlers：接入适配职责审计
+
+- `handlers.go` 将认证/密码、系统设置、实例、代理、Dashboard、日志、Agent 注册/配置/心跳/命令/删除/Token、节点配置审批等 HTTP 入口放在同一文件。
+- 建议按 HTTP 资源边界移动到同 package 文件：
+  - `handlers_auth.go`：登录辅助、当前用户、密码更新、浏览器事件 ticket。
+  - `handlers_settings.go`：系统设置读写。
+  - `handlers_instances.go`：实例和机器代理模式。
+  - `handlers_proxies.go`：代理 CRUD、批量删除/绑定、导入与输入校验。
+  - `handlers_overview.go`：Dashboard、日志及远端状态汇总。
+  - `handlers_agents.go`：注册、设备列表/备注/删除、Token。
+  - `handlers_agent_runtime.go`：Agent config、Mihomo 更新信息/队列、命令、ACK、heartbeat。
+  - `handlers_node_config.go`：节点配置获取、保存、重试同步。
+- 已独立的 `host_isolation_handlers.go`、`source_cidr_routing_handlers.go`、`source_cidr_pool_handlers.go` 保持原边界，不迁回通用 handlers。
+- 发现 `validateExistingProxyIDsContext` 在 Handler 层直接访问 `a.store.db.QueryContext`。这是 HTTP 层绕过 Store 门面的数据访问耦合；后续应评估移入 Store/Repository，并保持 ID 去重、空输入、上下文、错误码与事务行为一致。
+- Handler 拆分只移动 HTTP 适配与资源校验，不把业务状态机塞进 Handler，不改变路由注册、JSON 字段、状态码、ETag、认证中间件或错误文案合同。
+
+#### 3. WebSocket：连接生命周期、调度和协议状态机审计
+
+- 当前 `agent_websocket.go` 同时包含 Browser Events WS、浏览器 RPC 队列/Worker、事件广播/写协程、Agent WS、Agent 消息验证、Agent Apply 配置发送与 ACK、命令锁/ACK；文件混合两种客户端协议和不同生命周期。
+- 推荐同 package 拆分：
+  - `browser_websocket.go`：浏览器 ticket/session、连接升级、会话撤销、ping/close。
+  - `browser_rpc.go`：RPC job、入队、读写并发槽、Worker、超时与 context 注入。
+  - `browser_events.go`：事件队列、单写协程、广播和 overflow 处理。
+  - `agent_websocket.go`：Agent 握手、连接生命周期、消息读取/分派、心跳与连接清理。
+  - `agent_websocket_protocol.go`：消息 JSON 规范化、重复 key 拒绝、status/telemetry 校验、错误脱敏。
+  - `agent_websocket_apply.go`：生成候选配置、Apply snapshot、generation fence、配置发送、ACK、Activation 和中断失败收据。
+  - `agent_websocket_commands.go`：命令发送、命令 ACK、按设备命令锁。
+- 当前 `handleAgentWebSocket` 是重点拆分对象，但必须先把读取循环、写入协程、ping、断开清理、session/background WaitGroup 和消息分派画成生命周期图，再移动代码。
+- 状态所有权/并发不变量：
+  - Browser WS 与 Agent WS 连接状态分开管理；Browser 的 RPC worker、事件 writer 与 Agent 的连接 writer 不得共享不兼容的队列。
+  - WebSocket 每条连接的写入必须维持单写者约束；关闭连接前停止/等待后台协程，不能产生 send-on-closed、重复 close 或 goroutine 泄漏。
+  - RPC read/write global slots、deadline/cancel、队列背压与只读分类保持原语义。
+  - Agent Apply generation、request ID、policy lock、ACK、Activation 和 failed receipt 的唯一持久化所有者仍是 Apply Repository；WS 层只做协议编排。
+  - Agent 命令锁与策略锁不可因拆分改变获取顺序；保留 context-aware lock、撤销/重连竞态保护。
+  - `router.go` 的 App struct 当前集中声明 host isolation、Agent WS、Agent command、Browser session/ticket、config publish、policy mutation、Store access、restore request 等锁。它们是跨模块共享同步原语的所有权入口；不得在新文件重复创建同名或语义相同的锁。拆分时为每把锁补充 owner、保护状态、获取顺序和释放责任注释。
+- 已存在的 `agent_websocket_revocation.go` 继续作为撤销子域，不重复拆分或复制逻辑。
+
+#### 4. ConfigGen：配置生成与应用协调审计
+
+- `configgen.go` 当前包含配置构建入口、设备配置同步、模板候选配置、Mihomo secret、代理 YAML 生成、managed rules/proxy-groups 合并、悬空代理引用清理、数据库代理清单校验和目录 fsync。
+- 建议同 package 拆分：
+  - `configgen.go`：公共入口与薄编排。
+  - `configgen_candidate.go`：设备基础配置、模板候选生成与运行时模板候选。
+  - `configgen_sync.go`：授权设备配置标记 pending、批量同步和保存。
+  - `configgen_proxy_yaml.go`：代理序列化与代理/组/路由 YAML 构造。
+  - `configgen_merge.go`：托管与自定义 sections 合并、dangling references 修剪。
+  - `configgen_validation.go`：唯一 YAML key、数据库代理库存及候选配置校验。
+- 纯 YAML 变换函数可评估迁入已有 `internal/mihomo`，但必须先核对该 package 当前职责、输入输出类型和依赖方向；不得让 mihomo package 反向依赖 app/domain，也不得在 app 与 mihomo 维护两份规则合并实现。
+- 配置生成、保存草稿、审批、Apply snapshot 创建、Agent ACK/Activation 是不同阶段；拆分不得把“生成成功”误作“已审批/已激活”，不得改变 fail-closed、master hash、generation、ETag 或原子写入语义。
+
+#### 5. PostgreSQL backup / restore：P1 边界
+
+- `postgres_backup.go` 当前混合恢复上下文/锁、URL 与 CLI 参数安全处理、CLI 执行、备份下载 HTTP handler、恢复上传/恢复协调 HTTP handler。
+- `postgres_restore_journal.go` 已独立承担 Journal 校验、pending journal 检查、数据库目录状态读取与恢复目录 reconcile；不要再次拆出平行 Journal。
+- 候选拆分：`postgres_backup_handler.go`（下载备份 HTTP 适配）、`postgres_restore_handler.go`（上传恢复 HTTP 适配）、`postgres_backup_executor.go`（安全 CLI/URL/执行器）、`postgres_restore_coordinator.go`（恢复步骤编排与锁）。是否拆成独立文件取决于完整调用图与测试 fixture，优先保持恢复步骤原子边界。
+- 恢复的关键安全合同：恢复期间 Store 连接池替换、restore lock、journal 持久化、失败回滚、重新打开 Store；若回滚或重新打开失败，API gate 必须 fail-closed。任何拆分都必须覆盖取消/中断、部分恢复、journal 重启恢复、连接池替换与 gate 状态。
+- 现有恢复相关测试较多，先补函数调用/步骤状态图，不因文件行数而改变恢复算法。
+
+#### 6. 依赖调用关系（当前可确认的主链）
+
+- HTTP：Router / middleware → resource Handler → `App` service/helper → `Store` facade → `postgresDB` / `internal/persistence/postgres` repositories。
+- Agent WS：WebSocket handshake/read-dispatch → protocol validation → config/command orchestration → Store facade；Apply V2 持久化委托 `AgentApplyRepository`；Agent 回执回到 Repository，再由 WS 生命周期继续发送下一阶段消息。
+- Browser WS：ticket/session → browser event connection → RPC queue/worker → HTTP Handler（带用户/context）→ event queue/writer；事件广播与单写协程属于 Browser WS 子系统。
+- Config：配置生成入口 → settings/proxy/template/source-routing inputs → candidate YAML build/normalize/merge/validate → NodeConfig draft/save/approval → Apply snapshot/WS delivery；不得把 candidate generation 与 activation 合并。
+- Proxy mutation：HTTP Handler → policy mutation lock → Store/代理绑定事务 → authorization revocation/outbox/Agent command queue；必须按现有测试确认锁与 DB row lock 顺序。
+- Restore：restore Handler → restore lock / CLI executor / Journal coordinator → Store pool swap/reopen → API fail-closed gate；该链不能被普通 Store 文件拆分切断。
+
+#### 7. 后续统一整改顺序与验收门槛
+
+1. 先补齐函数级调用图与 App 锁所有权表，重点覆盖 Store 事务 helper、代理绑定重复边界、Agent WS read/write 生命周期、Apply V2 委托链和 Restore 步骤状态机。
+2. 第一批只移动 `store.go`、`handlers.go` 中无行为变化的函数到同 package 文件；不改接口、不改 SQL、不改锁、不改事务。
+3. 第二批拆 Browser WS 与 Agent WS 文件，先按生命周期边界移动，再逐个运行既有并发/断线/重连/soak 测试。
+4. 第三批拆 ConfigGen，纯函数优先，逐段保持 golden/config integration tests。
+5. 第四批按恢复调用图拆分 backup/restore HTTP 适配与 executor；Journal/rollback/gate 逻辑不做算法重写。
+6. 每批都要验证 Go 全量测试、Race、PostgreSQL integration、现有专项回归；前端相关批次另跑 Browser Acceptance。最终在包含全部代码和台账的同一最新 SHA 上运行完整 8 项 PR workflow，并提供每个 CI run 的可点击链接。
+7. 不将“文件拆开”作为验收结果；必须同时提供旧→新函数映射、调用方向、状态 owner、事务边界、测试覆盖与无行为变化证据。
+
+#### 本批结论与未完成项
+
+- P0 拆分候选已确认：`store.go`、`handlers.go`、`agent_websocket.go`、`configgen.go`。优先在同 package 内拆文件，不先做 package 级重构。
+- P1 候选：`postgres_backup.go`；`postgres_restore_journal.go` 已是独立边界，不重复拆。
+- 已有独立模块（代理绑定、来源 CIDR、Host Isolation、Agent WS 撤销、Apply V2 Repository）不重复审计/搬迁，只核对交界处调用和事务。
+- 本批为结构审计和台账记录；尚未生成逐函数完整调用图/锁顺序图，也未实施文件移动。不得宣称拆分完成或 CI 通过。
+- PR #691 仍 Draft/Open/未合并；head=`dev`、base=`main` 的目标分支问题仍是流程阻塞，未擅自关闭或重建 PR；不部署、不发布、不操作真实 Agent。
+
+
+## 批次 103 — `store.go` 函数级职责、重复实现与事务边界审计（2026-12-29）
+
+### 审计基线与范围
+
+- 仓库：`Tony855/S5M-Master`；分支：`dev`；代码 HEAD：`26e3c403c2db013fa354a35b017af821e1f7f59c`。
+- 文件：`server/internal/app/store.go`；2,199 行、约 87 KB、约 100 个函数/类型声明；Blob SHA：`e2af37b585f8fda22c0b6c900b3528049bd29563`。
+- 同步核对：`postgres_db.go`、`proxy_agent_bindings.go`、`internal/persistence/postgres/agent_apply.go`、Store 与代理绑定/Apply 并发测试。
+- 本批仅审计和规划；未修改生产代码、SQL、数据库结构、接口或运行行为。
+
+### 1. 函数职责清单与目标文件
+
+| 当前行段 | 当前职责/函数簇 | 建议目标文件 | 风险 |
+|---|---|---|---|
+| 20–87 | Store 类型、模型别名、OpenStore、身份校验、迁移、初始化 | 保留在 `store.go` 作为 Store 门面/构造入口；不移入现有 `store_lifecycle.go`（该文件属于 App restore gate/WebSocket 生命周期） | 低 |
+| 89–279、2107–2155 | 设置读写、Agent settings、Dashboard 快照、节点 YAML 批量读取、代理统计 | `store_settings.go`、`store_dashboard.go` | 低至中 |
+| 281–455、470–498、607–732 | Agent 命令入队、Host Isolation desired-state/retry/audit、命令 ACK | `store_agent_commands.go`、`store_agent_host_isolation.go` | 高 |
+| 499–554 | 恢复后安全状态失效 | `store_restore_security.go` 或 `store_agents.go` 中单独标注的恢复事务 | 高 |
+| 734–796 | 用户计数、用户创建、初始管理员、用户读取、密码更新 | `store_users.go` | 低 |
+| 798–893 | Instance CRUD、机器代理模式 | `store_instances.go` | 低 |
+| 894–1172 | Proxy CRUD、代理删除与撤权事务 | `store_proxies.go` | 高 |
+| 1173–1318 | 设置删除、Agent credential 删除/身份撤销/绑定清理 | `store_agents.go` 或 `store_agent_revocation.go` | 高 |
+| 1319–1553 | NodeConfig 读写、审批、乐观更新、批量同步 | `store_node_config.go` | 高 |
+| 1554–1815 | Agent identity、Apply Repository 门面、策略复核、Apply 失效 helper | `store_agents.go` + `store_agent_apply.go`（仅薄门面） | 高 |
+| 1816–2100 | 代理绑定规范化、单代理绑定事务 helper、带绑定创建/更新代理 | 不直接新建第二套绑定模块；先与 `proxy_agent_bindings.go` 收敛边界 | 高 |
+| 2107–2199 | Context-aware 查询方法 | 按设置、代理、Agent、NodeConfig 归属移动 | 低 |
+
+说明：以上按同一 `app` package 内移动函数规划；不在本阶段新建 package，不改变 Store 公共方法签名。
+
+### 2. 已确认的重复实现与边界问题
+
+1. **代理绑定存在两套重叠实现（重点 P0/P1）**
+   - `store.go` 的 `replaceProxyAgentBindingsTx`（约 1820–2040 行）服务于 `CreateProxyWithAgentBindingsContext` 与 `UpdateProxyWithOptionalAgentBindingsContext`。
+   - `proxy_agent_bindings.go` 的 `ReplaceProxyAgentBindingsBatchContext`（约 77–295 行）处理一个或多个代理的批量授权替换。
+   - 两者都执行：读取旧授权、按 machine_code 排序锁 credential、锁稳定 Agent identity、重读并锁 binding rows、识别 no-op、写入撤权历史、更新 authorization_revision、失效旧 Apply；但单代理和多代理批量的事件聚合粒度、输入/错误语义与事务入口不同。
+   - **结论：这是重复业务算法，不是简单重复文本。** 不得直接删除任一实现。先建立行为矩阵（单代理新增/删除/不变、批量跨代理新增/删除/混合、未注册 Agent、缺失 credential、并发 Agent 删除、Apply 并发），再决定提取共享的事务内部原语；批量方法仍须一次事务原子提交，撤权 outbox 每 Agent 的 revoked proxy IDs 必须完整。
+2. `GetSetting` 与 `GetSettingContext`、`GetAgentSettings` 与 Context 版、`ListNodeConfigYAML` 与 Context 版、`ListProxies` 与 Context 版、`ListRegisteredAgentMachineCodes` 与 Context 版、`GetNodeConfig` 与 Context 版存在并行 SQL 实现。优先让无 Context 入口委托 Context 实现，避免查询逻辑分叉；保持返回值、排序、空值和错误行为。
+3. Context 覆盖不统一：部分写操作仍只有无 Context 版本（例如设置删除、用户/实例 CRUD、NodeConfig 批量保存、部分代理 CRUD）；另一些有 Context 入口。此项与纯文件移动分开，不能在“无行为变化拆文件”批次里顺便改变调用取消语义。后续单独盘点调用者并补 Context API/测试。
+4. `InvalidateRestoredSecurityState` 是恢复后安全状态清理事务，不应随普通设置 CRUD 机械移动；必须与 restore coordinator、Store pool swap 和 fail-closed gate 的调用链一起核对。
+5. `invalidatePendingAgentApplyTx` 是 NodeConfig 替换事务的共享 helper；调用者必须继续把 Apply 失效与 YAML/审批来源更新放在同一个事务内。不得移入 Apply Repository 并产生第二套 Apply 状态更新。
+6. Apply V2 Store 方法（authorization revision、Prepare snapshot、ACK、Activation、interrupted failure、pending/latest snapshot 查询）均为 `NewAgentApplyRepository(s.db.DB)` 薄委托。实际事务/状态机唯一所有者仍为 `internal/persistence/postgres/agent_apply.go`；保留 Store 门面兼容调用者，不复制 SQL。
+7. `postgres_db.go` 的 `postgresDB`/`postgresTx` 负责 SQL 参数重绑定。移动时必须保留通过该适配器执行 SQL 的路径；不可把 `postgresTx` 改成裸 `sql.Tx` 或绕开参数绑定。
+
+### 3. 必须保持的事务与锁不变量
+
+- Agent command enqueue：Agent credential 与稳定身份的锁定、pending command 唯一性检查和命令写入必须保持在同一事务。
+- Host Isolation desired state/retry：设备身份、generation/digest、desired-state、命令记录和审计写入的原子性保持；不得拆成先保存状态、后单独入队。
+- Command ACK：当前 pending command、command ID、配置/Host Isolation 回执和结果状态保持原子提交；重复 ACK 与旧 ACK 的判定不变。
+- Proxy delete：先按 ID 排序锁定代理行，再发现受影响 Agent，按 machine_code 排序锁 credential 与稳定身份，再锁 binding rows；授权 revision、outbox 与代理删除同一事务提交。
+- Agent binding delete：credential 删除、订阅凭据撤销、稳定 identity 锁、授权快照、revision/epoch/outbox、active binding 撤销、Apply 失效、注册状态清理、运行时设置与模板绑定清理同一事务提交。
+- NodeConfig：Apply 失效与配置 YAML 写入/审批标记/模板来源变更保持同事务；批量更新继续全有或全无；乐观写继续比较调用者读取的旧 YAML，任一冲突回滚整批。
+- Agent policy review：按稳定 machine_code 顺序锁 credential 与 identity；非空复核原因触发 pending Apply 失效，复核标记写入与失效保持同一事务。
+- 代理授权：统一维持代理行 → credential → stable identity → binding row 的既有锁顺序；Agent 删除仍维持 credential → identity → binding 的协调顺序。不得引入反向锁顺序。
+- Apply V2：generation/request fence、serializable 事务、ACK/Activation/failed receipt 与生命周期 watermark 继续只由 PostgreSQL Apply Repository 管理。
+
+### 4. 推荐实施批次（仅同 package 文件移动）
+
+**阶段 A：低风险纯移动**
+- 先拆 `store_users.go`、`store_instances.go`、`store_dashboard.go`。
+- 设置读写移动到 `store_settings.go`；暂不顺手统一 Context API。
+- 逐函数保持签名、SQL 文本、参数、返回和错误包装不变。
+
+**阶段 B：NodeConfig 与 Agent 身份**
+- 整体移动 NodeConfig 函数和 `invalidatePendingAgentApplyTx` 到 `store_node_config.go`。
+- 将 identity、policy review 与 credential lifecycle 移到 `store_agents.go`；Apply 薄委托集中到 `store_agent_apply.go`。
+- 不改变任何事务起止点、锁顺序和 Apply invalidation 条件。
+
+**阶段 C：命令与 Host Isolation**
+- 分别移动 command queue/ACK、Host Isolation desired-state/retry/audit。
+- 单独运行 ACK 旧消息/重复消息、并发命令、撤权竞态和 Host Isolation generation/retry 测试。
+
+**阶段 D：代理主数据与绑定算法收敛**
+- 先移动 Proxy CRUD/删除事务到 `store_proxies.go`，绑定算法仍留在原处。
+- 对照 `proxy_agent_bindings.go` 做行为矩阵；通过 PostgreSQL 并发测试后，才提取共享内部事务原语。
+- 保持 Create/Update proxy 与 grant 变更同事务，批量替换保持全有或全无，no-op 不推进 revision、不失效 pending Apply。
+
+**阶段 E：Context API 收敛（独立变更）**
+- 为仍缺 Context 入口的写操作逐个识别调用者、请求生命周期和异步任务边界。
+- 先新增 Context 方法，再让兼容旧入口委托；不一次性把 Background 换成 request context，以免取消行为发生非预期变化。
+
+### 5. 测试与验收矩阵
+
+- 基础：`go test ./...`、`go vet ./...`、Go race。
+- Store 行为：`store_test.go`、`store_agent_ack_regression_test.go`、`store_lifecycle_test.go`。
+- 代理授权：`proxy_agent_bindings_test.go`、`proxy_agent_bindings_postgres_test.go`，覆盖 no-op、单/批量授权、撤权历史、并发替换、撤权与重新注册。
+- Apply：`agent_apply_transaction_test.go`、`agent_apply_revocation_race_postgres_test.go`、`agent_apply_ack_revocation_lock_order_postgres_test.go`、`agent_activation_revocation_lock_order_postgres_test.go`。
+- Host Isolation/命令：对应 Host Isolation handler/store tests、command ACK regression/atomic tests、并发 command tests。
+- NodeConfig：现有批量回滚、stale snapshot、racing insert、审批与 Apply invalidation 测试；补齐“配置写入失败时 Apply invalidation 一并回滚”的断言。
+- PostgreSQL 真实锁测试不得用 SQLite 替代；环境变量缺失导致 Skip 时，报告必须明确列出，不算 PostgreSQL 集成通过。
+- 最终提供旧函数 → 新文件映射、调用者未变证据、SQL/事务/锁顺序差异为零的检查结果；在最终代码 HEAD 上运行完整 PR workflow，逐项附可点击 CI 链接。
+
+### 本批结论
+
+- `store.go` 可以拆成同 package 多文件，但不应整体搬进一个新的 Repository package。
+- 最大的结构性风险不是文件行数，而是单代理绑定 helper 与批量绑定实现之间存在重复业务算法，以及多个跨域事务与 Apply/撤权状态耦合。
+- 推荐先做纯移动，再做绑定算法统一和 Context API 收敛；这两项必须独立测试、独立验收。
+- 本批仍为审计与方案，不代表已开始或完成生产代码拆分。
+
+
+## 批次 104 — Proxy-Agent 授权替换事务原语收敛（2026-12-29）
+
+### 实施范围
+- 将单代理替换与多代理批量替换收敛为同一事务原语 replaceProxyAgentBindingsTx(ctx, tx, proxyIDs, normalizedCodes, revokeResultMessage)。
+- CreateProxyWithAgentBindingsContext、UpdateProxyWithOptionalAgentBindingsContext 和 ReplaceProxyAgentBindingsBatchContext 共用代理行、凭据、稳定身份、授权边行锁定顺序；代理 ID 统一排序并拒绝重复/无效值。
+- 统一旧授权集合发现、凭据/身份验证、锁定后重读、no-op 判断、授权边替换、按 Agent 聚合 revision 更新、撤权 Outbox 和 pending Apply 失效；批量请求仍在单个 PostgreSQL 事务内全有或全无。
+- 撤权事件复用 enqueueProxyGrantRevocationWithMessage；保留单代理原有 Apply result_message，批量替换与代理删除继续使用默认文案。新增 grant 仍只递增 authorization_revision 并失效 pending Apply，不创建 revoke epoch/outbox。
+- 保留 UpdateProxyWithOptionalAgentBindings 的 nil 语义：nil 仅更新代理资料、不触碰授权；非 nil（包括空 slice）表示执行完整授权替换。
+
+### 行为合同与测试
+- 保留代理行 → credential → stable identity → active binding row 锁顺序；Agent 删除仍由 credential → identity → binding 协调路径串行化。
+- 单代理撤权每 Agent 一个 outbox 事件；批量撤权按 Agent 聚合全部被撤销 proxy IDs，升序去重；每次有效集合变更每 Agent 只递增一次 revision。
+- no-op 不推进 revision、不创建 outbox、不失效 pending Apply；未注册 Agent、缺失凭据、重复/非法 machine code、无效/重复 proxy ID 继续拒绝。
+- 新增 CreateProxyWithAgentBindings 和 UpdateProxyWithOptionalAgentBindings nil/非 nil 语义测试；保留既有原子性/no-op 测试、PostgreSQL 并发、撤权重注册、outbox 聚合与 proxy deletion tests。
+- 最新 HEAD 必须验证 PostgreSQL 17 全量测试、Race、授权相关 PostgreSQL integration tests、Installer、Browser Acceptance 和完整 8 项 PR workflow。PostgreSQL 环境缺失导致 Skip 时必须明确列出，不计为集成通过。
+
+### 验收边界
+- 不更改 HTTP/API、前端、数据库 schema、WebSocket 协议、Apply Repository 状态机或部署行为。
+- 最新 HEAD CI 未完成前不将本批标记为通过；PR #691 继续 Draft/Open，不合并、不部署、不发布、不操作真实 Agent。
+
+
+## 批次 105 — Store Context API 覆盖收敛（2026-12-29）
+
+### 实施范围
+在保持现有无 Context 方法签名兼容的前提下，为此前仍直接使用无上下文数据库调用的 Store 操作补充 Context 入口；所有旧入口改为委托对应 Context 方法，默认仍使用 `context.Background()`，本批不擅自把调用方切换到 request context。
+
+- `store_users.go`：新增 `CountUsersContext`、`CountEnabledAdminsContext`、`CreateUserContext`、`CreateInitialAdminContext`；旧方法委托新方法。
+- `store_settings.go`：新增 `DeleteSettingsContext`；事务通过 `BeginTxx(ctx)` 创建，删除语句使用 `ExecContext`。
+- `store_node_config.go`：新增 `SaveNodeConfigContext`、`SaveNodeConfigsContext`、`SaveNodeConfigsIfUnchangedContext`、`SaveNodeConfigIfEmptyContext`。批量保存仍在单个事务中按 machine_code 排序，全量失败回滚；乐观批量保存仍逐行比较旧 YAML，任一冲突回滚整批；单节点显式保存仍与 pending Apply 失效保持同一事务。
+- `store_proxies.go`：新增 `GetProxyContext`、`CreateProxyContext`、`UpdateProxyContext`；SQL 查询/写入使用 Context API，JSON 序列化、MachineCode 清空、Mode 默认值、RowsAffected 与错误语义保持不变。
+- 新增 `store_context_api_test.go`：使用已取消的 Context 验证新增读写入口返回取消错误，覆盖用户计数/创建、初始管理员创建、设置删除、NodeConfig 单条/批量/乐观批量/空配置初始化及代理读取/创建/更新。
+
+### 调用者与兼容策略
+- 已盘点旧 API 的主要同步调用边界：初始化/启动路径（管理员用户计数与创建）、恢复校验路径（启用管理员计数）、HTTP 管理后台代理与 NodeConfig Handler，以及配置生成/测试 fixture。
+- 本批只建立可取消的 Store API 与旧入口委托，不批量改写上层调用者；后续按 request 生命周期逐个迁移 Handler/同步服务调用，后台任务继续显式使用其自身生命周期 Context。
+- 实例 CRUD 已在此前拆分中提供 Context 方法，无需重复改动。
+- 不改变 API/JSON、SQL 业务条件、代理授权、Apply V2 状态机、NodeConfig 审批/失效语义、数据库 schema 或事务原子性。
+
+### 验收状态
+- 代码与新增取消测试已提交到 `dev`，继续沿用 PR #691。
+- 必须以本批台账提交后的最新 HEAD 检查 Go 全量测试、Race、PostgreSQL 17、go vet、Installer、Browser Acceptance 及适用的完整 PR workflows；CI 完成前不标记通过。
+- 本批未合并 PR、未部署、未发布镜像、未操作真实 Agent。

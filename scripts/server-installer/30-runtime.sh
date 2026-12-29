@@ -111,6 +111,11 @@ cp -a "$SRC/." "$BUILD_DIR/"
 # sources phases into one Bash process and enables strict nounset; positional
 # parameters cannot be invalidated by ambient variables or shell startup hooks.
 _s5m_build_server() {
+  local actual_go_version
+  actual_go_version="$(GOTOOLCHAIN=local go env GOVERSION 2>/dev/null)" || rollback_install "读取 Go 工具链版本失败"
+  if [[ "$actual_go_version" != "go1.27.5" ]]; then
+    rollback_install "Go 工具链版本不匹配（需要 go1.27.5，当前为 ${actual_go_version:-未知}）"
+  fi
   if [[ ! "$3" =~ ^[1-9][0-9]*$ || ! "$4" =~ ^[1-9][0-9]*$ || ! "$5" =~ ^[1-9][0-9]*$ ]]; then
     echo "❌ Go 资源参数必须为正整数（S5M_GO_PARALLELISM / S5M_GO_MAX_PROCS / S5M_GO_GC）。" >&2
     rollback_install "Go 资源参数无效"

@@ -366,3 +366,52 @@ func TestTelemetryPublisherWaitsForPollerExit(t *testing.T) {
 		t.Fatal("telemetry publisher did not return after its poller exited")
 	}
 }
+
+
+func TestDecodeMihomoConnectionsPayloadRequiresCompleteFields(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		wantErr bool
+	}{
+		{name: "valid empty snapshot", body: `{"connections":[],"uploadTotal":0,"downloadTotal":0}`},
+		{name: "valid populated snapshot", body: `{"connections":[{"id":"1"}],"uploadTotal":123,"downloadTotal":456}`},
+		{name: "missing connections", body: `{"uploadTotal":1,"downloadTotal":2}`, wantErr: true},
+		{name: "missing upload counter", body: `{"connections":[],"downloadTotal":2}`, wantErr: true},
+		{name: "missing download counter", body: `{"connections":[],"uploadTotal":1}`, wantErr: true},
+		{name: "null connections", body: `{"connections":null,"uploadTotal":1,"downloadTotal":2}`, wantErr: true},
+		{name: "null upload counter", body: `{"connections":[],"uploadTotal":null,"downloadTotal":2}`, wantErr: true},
+		{name: "fractional upload counter", body: `{"connections":[],"uploadTotal":1.5,"downloadTotal":2}`, wantErr: true},
+		{name: "negative download counter", body: `{"connections":[],"uploadTotal":1,"downloadTotal":-1}`, wantErr: true},
+		{name: "overflow upload counter", body: `{"connections":[],"uploadTotal":18446744073709551616,"downloadTotal":2}`, wantErr: true},
+		{name: "wrong connections type", body: `{"connections":{},"uploadTotal":1,"downloadTotal":2}`, wantErr: true},
+		{name: "non-object response", body: `[]`, wantErr: true},
+		{name: "trailing JSON value", body: `{"connections":[],"uploadTotal":1,"downloadTotal":2} {}`, wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := decodeMihomoConnectionsPayload([]byte(tc.body))
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("decode unexpectedly succeeded: %+v", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("decode failed: %v", err)
+			}
+			if got.UploadTotal != 0 && got.UploadTotal != 123 {
+				t.Fatalf("unexpected upload counter: %d", got.UploadTotal)
+			}
+			if got.DownloadTotal != 0 && got.DownloadTotal != 456 {
+				t.Fatalf("unexpected download counter: %d", got.DownloadTotal)
+			}
+			if tc.name == "valid empty snapshot" && got.Connections == nil {
+				t.Fatal("valid empty connection array must remain a non-nil empty slice")
+			}
+			if tc.name == "valid populated snapshot" && len(got.Connections) != 1 {
+				t.Fatalf("connection count = %d, want 1", len(got.Connections))
+			}
+		})
+	}
+}
