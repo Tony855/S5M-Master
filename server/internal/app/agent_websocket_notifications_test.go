@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -152,7 +153,7 @@ func TestAgentWebSocketConfigAvailableAfterHeartbeatAndOnReconnect(t *testing.T)
 }
 
 
-func TestAgentWSConfigNotificationLoopRechecksPendingSnapshotAfterRetryInterval(t *testing.T) {
+func TestAgentWSConfigNotificationLoopRecoversAfterTransientDatabaseFailure(t *testing.T) {
 	app, machineCode, _ := websocketTestApp(t)
 	app.agentWSMu.Lock()
 	if app.agentWSConnections == nil {
@@ -195,9 +196,30 @@ func TestAgentWSConfigNotificationLoopRechecksPendingSnapshotAfterRetryInterval(
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
+	attempts := make(chan int, 4)
+	attempt := 0
+	notify := func(notifyCtx context.Context, current *agentWSConnection) error {
+		attempt++
+		attempts <- attempt
+		if attempt == 1 {
+			if _, err := app.store.db.Exec("ALTER TABLE agent_apply_transactions RENAME TO agent_apply_transactions_notification_fault"); err != nil {
+				return err
+			}
+			_, notifyErr := app.sendAgentWSConfigAvailable(notifyCtx, current)
+			_, restoreErr := app.store.db.Exec("ALTER TABLE agent_apply_transactions_notification_fault RENAME TO agent_apply_transactions")
+			if restoreErr != nil {
+				return restoreErr
+			}
+			if notifyErr == nil {
+				return errors.New("expected transient PostgreSQL snapshot lookup failure")
+			}
+			return notifyErr
+		}
+		return app.sendAgentWSConfigAvailable(notifyCtx, current)
+	}
 	go func() {
 		defer close(done)
-		app.runAgentWSConfigNotificationLoopWithInterval(ctx, session, 25*time.Millisecond)
+		app.runAgentWSConfigNotificationLoopWithNotifier(ctx, session, 25*time.Millisecond, notify)
 	}()
 	defer func() {
 		cancel()
@@ -208,7 +230,17 @@ func TestAgentWSConfigNotificationLoopRechecksPendingSnapshotAfterRetryInterval(
 	}()
 
 	session.configWake <- struct{}{}
-	for i := 0; i < 2; i++ {
+	for want := 1; want <= 2; want++ {
+		select {
+		case got := <-attempts:
+			if got != want {
+				t.Fatalf("notification attempt = %d, want %d", got, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("notification attempt %d did not occur after transient database failure", want)
+		}
+	}
+	for i := 0; i < 1; i++ {
 		var hint struct {
 			Type string `json:"type"`
 			RequestID string `json:"request_id"`

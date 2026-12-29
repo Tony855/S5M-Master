@@ -2399,3 +2399,14 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 
 - 本节登记状态：新增待处理项 7 项（含 1 项仓库门禁权限复核、1 项身份规则一致性、1 项性能专项、3 项 CI/安全验证缺口、1 项 Action 运行时维护）；SmartDNS 旧部署脚本残留说法已纠正，不计入待处理数量。
 - 本轮台账更新前 dev HEAD：`c5a8d22743fc7f902b42ce723ddf87cb215caae5`。本节只记录审查发现与执行要求，不代表任何待处理项已修复或验证通过。
+
+
+### 15.16 Agent WebSocket 配置通知重试与 CI 回归修复（2026-12-30）
+
+- 本阶段继续按已确认的 A+ 架构推进，仅处理 Agent 主 WebSocket 配置通知可靠性与测试验证，不扩展其他功能。
+- `agent_websocket_notifications.go` 中保留持久化 Pending Apply snapshot 为唯一权威来源、轻量 `config.available` 通知与 30 秒周期重查。将通知操作抽成内部可注入函数入口，生产路径仍调用 `sendAgentWSConfigAvailable`；该 seam 仅用于对真实 PostgreSQL 瞬时故障进行可控测试，不改变协议或运行时调度。
+- CI #52563911348 在修复编译错误后，暴露 `TestAgentWSConfigNotificationLoopRechecksPendingSnapshotAfterRetryInterval` 的测试超时。根因是测试将 WebSocket 客户端连接误设为 Master session 的服务器连接，导致帧方向错误；旧 Session fencing 测试也有相同夹具问题，可能形成假阳性。
+- 提交 `0fb3338d9cd3613333d54c427e6f68140ff1b40b` 修复两个测试：分别捕获 Upgrade 后的服务器端 `websocket.Conn`，Master 使用服务端连接写帧，客户端连接接收并断言；并保留 map 初始化修复。
+- 在本节新增的 PostgreSQL 瞬时故障回归测试中，先创建真实 Pending Apply snapshot，再在首次通知查询期间临时重命名 `agent_apply_transactions` 表以注入确定性的读取失败，立即恢复表名；随后验证同一在线 Session 的周期重试再次读取原持久化 snapshot 并成功发送相同 request ID、generation 与 SHA-256。测试清理必须恢复原表名；隔离数据库仍由 `openTestStore` 自动销毁。
+- CI 边界：`52582709811` 针对提交 `0fb3338d9cd3613333d54c427e6f68140ff1b40b` 运行时，Agent 与 Admin jobs 已通过，Master PostgreSQL 17 全量测试仍在运行；不得把该 run 记为全绿。下一提交触发的新 CI 必须在最终同一 SHA 上验证 Master PostgreSQL 17、Race、govulncheck、Vet、Build、Agent 与 Admin 全部通过。
+- 未发布镜像、未创建 Release、未部署或重启 Agent、未操作真实设备。

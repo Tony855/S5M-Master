@@ -25,7 +25,13 @@ func (a *App) runAgentWSConfigNotificationLoop(ctx context.Context, session *age
 }
 
 func (a *App) runAgentWSConfigNotificationLoopWithInterval(ctx context.Context, session *agentWSConnection, retryInterval time.Duration) {
-	if session == nil || session.configWake == nil {
+	a.runAgentWSConfigNotificationLoopWithNotifier(ctx, session, retryInterval, a.sendAgentWSConfigAvailable)
+}
+
+// runAgentWSConfigNotificationLoopWithNotifier keeps retry scheduling independent
+// from the notification operation, allowing deterministic transient-failure tests.
+func (a *App) runAgentWSConfigNotificationLoopWithNotifier(ctx context.Context, session *agentWSConnection, retryInterval time.Duration, notify func(context.Context, *agentWSConnection) error) {
+	if session == nil || session.configWake == nil || notify == nil {
 		return
 	}
 	// A wake-up can coincide with a transient database/lock failure. Keep the
@@ -49,7 +55,7 @@ func (a *App) runAgentWSConfigNotificationLoopWithInterval(ctx context.Context, 
 			return
 		case <-session.heartbeatReady:
 		}
-		if err := a.sendAgentWSConfigAvailable(ctx, session); err != nil && ctx.Err() == nil {
+		if err := notify(ctx, session); err != nil && ctx.Err() == nil {
 			fmt.Printf("agent_ws: config notification deferred machine_code=%q: %s\n",
 				session.machineCode, safeAgentWebSocketError("检查待应用配置通知", err))
 		}
