@@ -578,3 +578,91 @@ func TestPostgresRestoreRecoveryRefusesActiveDatabaseConnections(t *testing.T) {
 	}
 }
 
+
+
+func assertPromotedRestoreFixtureUnchanged(t *testing.T, fixture *restoreRecoveryFixture) {
+	t.Helper()
+	if !fixture.exists(t, fixture.journal.TargetDatabase) {
+		t.Fatal("promoted target database disappeared after failed recovery")
+	}
+	if fixture.exists(t, fixture.journal.CandidateDatabase) {
+		t.Fatal("candidate database unexpectedly appeared after failed recovery")
+	}
+	if !fixture.exists(t, fixture.journal.RetainedDatabase) {
+		t.Fatal("retained original database disappeared after failed recovery")
+	}
+	if !fixture.allowConnections(t, fixture.journal.TargetDatabase) {
+		t.Fatal("promoted target connection state changed after failed recovery")
+	}
+	if fixture.allowConnections(t, fixture.journal.RetainedDatabase) {
+		t.Fatal("retained original connection state changed after failed recovery")
+	}
+	if got := fixture.marker(t, fixture.journal.TargetDatabase); got != "promoted-candidate" {
+		t.Fatalf("promoted target marker=%q, want promoted-candidate", got)
+	}
+	if got := fixture.marker(t, fixture.journal.RetainedDatabase); got != "original-retained" {
+		t.Fatalf("retained original marker=%q, want original-retained", got)
+	}
+	journal, err := readPostgresRestoreJournal(fixture.cfg.BackupDir)
+	if err != nil || journal == nil || *journal != fixture.journal {
+		t.Fatalf("journal after failed recovery=%#v err=%v; want the original durable journal", journal, err)
+	}
+}
+
+func TestPostgresRestoreRecoveryCancellationPreservesJournalAndCatalog(t *testing.T) {
+	fixture := newRestoreRecoveryFixture(t, "candidate_promoted", "promoted_target_and_retained")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	conn, release, err := acquirePostgresRestoreLock(ctx, fixture.admin, fixture.journal.TargetDatabase)
+	if err != nil {
+		t.Fatalf("acquire restore recovery lock: %v", err)
+	}
+	defer release()
+
+	states, err := readPostgresRestoreDatabaseStates(ctx, postgresRestoreSQLCatalogQueryer{conn: conn}, fixture.names)
+	if err != nil {
+		t.Fatalf("read catalog before cancellation: %v", err)
+	}
+	cancel()
+
+	err = reconcilePendingPostgresRestoreCatalog(ctx, conn, fixture.cfg, fixture.journal, states)
+	if err == nil || !strings.Contains(err.Error(), context.Canceled.Error()) {
+		t.Fatalf("recovery error=%v, want cancellation to abort recovery", err)
+	}
+	assertPromotedRestoreFixtureUnchanged(t, fixture)
+}
+
+func TestPostgresRestoreRecoveryMaintenanceConnectionLossPreservesJournalAndCatalog(t *testing.T) {
+	fixture := newRestoreRecoveryFixture(t, "candidate_promoted", "promoted_target_and_retained")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	conn, _, err := acquirePostgresRestoreLock(ctx, fixture.admin, fixture.journal.TargetDatabase)
+	if err != nil {
+		t.Fatalf("acquire restore recovery lock: %v", err)
+	}
+	defer conn.Close()
+
+	states, err := readPostgresRestoreDatabaseStates(ctx, postgresRestoreSQLCatalogQueryer{conn: conn}, fixture.names)
+	if err != nil {
+		t.Fatalf("read catalog before maintenance connection loss: %v", err)
+	}
+	var backendPID int
+	if err := conn.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&backendPID); err != nil {
+		t.Fatalf("read maintenance backend PID: %v", err)
+	}
+	var terminated bool
+	if err := fixture.admin.QueryRowContext(ctx, "SELECT pg_terminate_backend($1)", backendPID).Scan(&terminated); err != nil {
+		t.Fatalf("terminate maintenance backend: %v", err)
+	}
+	if !terminated {
+		t.Fatal("PostgreSQL did not terminate the recovery maintenance backend")
+	}
+
+	err = reconcilePendingPostgresRestoreCatalog(ctx, conn, fixture.cfg, fixture.journal, states)
+	if err == nil {
+		t.Fatal("recovery unexpectedly continued after its maintenance connection was terminated")
+	}
+	assertPromotedRestoreFixtureUnchanged(t, fixture)
+}
