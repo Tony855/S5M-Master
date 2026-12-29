@@ -1251,3 +1251,14 @@ prune dangling proxy/group/rule references
 - 已将该合同改为聚合读取 `server/internal/app/handlers*.go` 的实际 Handler 模块，再统一断言旧控制器本地 Mihomo Handler 不存在；原有安全断言保持不变，没有降低覆盖范围。
 - Handler 模块聚合使用真实换行分隔；不恢复空占位文件，不修改生产 Handler/API。
 - 此合同修复后必须重新执行 Installer Validation 和完整 PR CI；失败的旧 run 不计为新 HEAD 的验证结果。
+
+
+### 6.64 本批 CI 反馈与最终验证边界
+
+- 代码拆分后的 PR workflow run：
+  - [Installer Validation #52444194627](https://github.com/Tony855/S5M-Master/actions/runs/52444194627)：原生 Server installer 静态合同因读取已删除的空 `handlers.go` 而失败；Agent runtime 与本地 PostgreSQL runner 在后续提交触发并发取消后未完成。
+  - [S5M-Server CI #52444194637](https://github.com/Tony855/S5M-Master/actions/runs/52444194637)：PostgreSQL 17 全量测试步骤被取消，Race/vet/build 未执行完成，不计成功。
+  - [Admin Browser Acceptance #52444194695](https://github.com/Tony855/S5M-Master/actions/runs/52444194695) 与 [S5M-Server Multi-Architecture Image Validation #52444194701](https://github.com/Tony855/S5M-Master/actions/runs/52444194701)：因后续推送触发并发取消，未形成有效验收结论。
+  - 同一轮的 Documentation Validation、Source Archive、Mihomo DNS Core Integration 成功；这些结果不替代 Server Go/Race/Installer 验证。
+- 已修复 Installer Validation 的过时文件路径假设：从读取单一空占位文件改为扫描所有实际 `handlers*.go` 模块并保持原 Mihomo 旧功能移除断言。
+- 修正后的最新 HEAD 尚未返回新的 workflow run 或 combined status；因此本批当前状态为**代码与台帐已提交，CI 待重新取得有效结果**。不得将已取消或修复前失败的 run 标记为最新代码通过。
