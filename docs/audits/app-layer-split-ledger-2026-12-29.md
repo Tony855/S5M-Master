@@ -1139,3 +1139,24 @@ prune dangling proxy/group/rule references
 - 不改HTTP状态码、JSON字段、授权校验、策略门禁先后顺序、事务/锁顺序；取消发生在写入后续步骤时继续保留既有pending fail-closed状态，不自动回滚已提交的前序事务。
 - 新增取消Context回归测试，覆盖新增Store入口和批量代理删除不发生部分写入。
 - 本批仅收敛请求取消传播和重复入口；不新增产品功能。需在新HEAD验证PostgreSQL 17、Race、Installer、Browser Acceptance和双架构构建。
+
+### 6.55 Agent 设备端代码模块化可拆分性审计（审计记录，尚未实施）
+
+- 审计分支：`dev`；审计范围仅限 `Tony855/S5M-Master` 仓库中的 `agent/` 设备端源码，不涉及 Server 管理后台模块，也不触碰独立旧 Agent 仓库。
+- 文件基线：
+  - `agent/main.go`：约 4,105 行、150 KB，单文件同时包含控制面网络/DNS、主控地址规范化与注册HTTP客户端、Mihomo配置读写/校验/路由排除/规则核对、运行状态与心跳、Agent WebSocket配置同步与命令处理、Mihomo内核下载升级、数据面启停/就绪检查、机器码/主机名、重连、绑定撤权、设备HTTP API及 `main()` 启动编排。
+  - `agent/index.html`：约 17.6 KB；HTML、约 4.8 KB 内联CSS、约 10.4 KB 内联JavaScript集中在一个文件。页面脚本包含支持链接加载、主机名/机器码读取、绑定状态轮询、注册绑定、按钮状态和提示文案。
+- 已有拆分基础：Agent 目录已存在 `runtime_lifecycle.go`、`command_journal.go`、`config_transaction.go`、`config_transaction_recovery.go`、`pre_service_commands.go`、`authorization_revocation_*.go`、`telemetry.go`、`routeros_config.go`、`route_refresh_fail_stop.go` 等职责文件及相应测试。因此后续必须先盘点现有文件和函数归属，复用现有边界，不得重复创建同职责模块。
+- 结论：**可以拆分，且建议拆分；当前主要问题是 `agent/main.go` 仍然承担过多职责，以及设备页面资源内联。** Go 同一 `package main` 内可先做低风险函数/类型归位，不需要为了拆文件引入新包或改变运行时依赖。
+- 建议目标边界（候选，不代表已实施）：
+  1. `agent/control_plane_network.go`：主控DNS解析、接口绑定、HTTP/WebSocket dialer、URL规范化与注册HTTP客户端。
+  2. `agent/mihomo_config.go` / `agent/mihomo_routes.go`：YAML安全校验、配置原子写入入口、路由排除与Bootstrap规则维护；配置事务继续由现有 transaction 文件拥有。
+  3. `agent/mihomo_runtime.go` / `agent/mihomo_upgrade.go`：运行规则核验、状态采集、数据面启停/就绪、版本下载与升级；不得重复实现 s6 生命周期管理。
+  4. `agent/control_plane_session.go` / `agent/control_plane_commands.go`：WebSocket会话、心跳/配置同步、命令处理与ACK；先确认与现有撤权客户端、命令Journal的边界，避免拆散协议生命周期。
+  5. `agent/identity.go`、`agent/registration_handlers.go`、`agent/http_server.go`：机器码/主机名、注册与设备API、HTTP路由和服务启动。
+  6. `agent/index.html` 后续可拆为静态HTML、独立CSS、独立JS资源；需同步核对Docker镜像COPY/embed方式、缓存禁用合同、部署资源路径与页面回归测试，不能先改路径再补镜像。
+- `main.go` 中的 `main()` 仍包含预服务命令、事务恢复、数据面监控、HTTP路由注册、绑定处理闭包及WebSocket重连循环；后续应只保留启动装配，绑定处理应提取为具名Handler，连接循环按会话/重连职责归位。HTTP默认Mux与共享全局状态的所有权需先审计，禁止在拆分时创建第二份状态或替换锁/atomic实例。
+- 强制保护的不变量：单条持久Agent WebSocket控制通道（HTTP不得回退承载配置/命令/状态）；绑定凭证原子落盘后才切换连接代次；旧连接失败不得污染新绑定状态；授权撤销与凭证拒绝的处理区别；Apply V2 generation/request/digest、Applied/ACK/Activation/Activated及failed receipt；Locked/fail-closed、启动恢复、配置事务/journal；Mihomo与Agent的s6监督关系；RouterOS专属网络/路由行为；所有现有API JSON字段、HTTP状态码和错误码。
+- 现有测试分布已覆盖 lifecycle、授权撤销、配置事务/崩溃恢复、命令Journal、telemetry、RouterOS、healthcheck等；拆分时测试应随职责迁移或保持可发现，不能删减或以纯编译替代行为回归。新增模块直接单测，并对标准Linux与RouterOS执行完整Agent测试及镜像构建验证。
+- 风险排序：P0 先拆 `main.go` 中启动/注册Handler和纯网络工具等低耦合职责；P1 再拆配置/路由与运行状态/升级；P1/P2 最后处理长生命周期WebSocket会话和页面静态资源，因其跨越状态机、并发、镜像打包与HTTP缓存合同。
+- 本节仅记录审计结论和候选架构，**未修改Agent业务代码、未拆文件、未运行新的Agent CI、未发布镜像、未部署或触碰真实设备**。实施时沿用当前PR #691/dev批量处理流程，并在每批完成后执行相关测试与完整CI验证。
