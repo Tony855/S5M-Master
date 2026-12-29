@@ -26,6 +26,26 @@ func TestSignalAgentWSConfigAvailableCoalescesPerCurrentSession(t *testing.T) {
 }
 
 
+func TestAgentWSConfigNotificationLoopStopsWhenSessionCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	session := &agentWSConnection{
+		machineCode: "node-a",
+		configWake: make(chan struct{}, 1),
+		heartbeatReady: make(chan struct{}),
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		(&App{}).runAgentWSConfigNotificationLoop(ctx, session)
+	}()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("config notification worker did not stop after session cancellation")
+	}
+}
+
 func TestAgentWebSocketConfigAvailableAfterHeartbeatAndOnReconnect(t *testing.T) {
 	app, machineCode, token := websocketTestApp(t)
 	if err := app.store.SaveNodeConfig(machineCode, "mixed-port: 7890\n"); err != nil {

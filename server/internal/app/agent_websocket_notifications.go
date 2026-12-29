@@ -24,23 +24,29 @@ func (a *App) runAgentWSConfigNotificationLoop(ctx context.Context, session *age
 	if session == nil || session.configWake == nil {
 		return
 	}
+	// A wake-up can coincide with a transient database/lock failure. Keep the
+	// durable pending snapshot recoverable while this socket remains connected,
+	// even when the original in-memory wake-up has already been consumed.
+	retryTicker := time.NewTicker(30 * time.Second)
+	defer retryTicker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-session.configWake:
-			// Do not notify until this exact authenticated session has persisted
-			// its first heartbeat; stale last-seen data from a prior socket is not
-			// evidence that the replacement session is ready.
-			select {
-			case <-ctx.Done():
-				return
-			case <-session.heartbeatReady:
-			}
-			if err := a.sendAgentWSConfigAvailable(ctx, session); err != nil && ctx.Err() == nil {
-				fmt.Printf("agent_ws: config notification skipped machine_code=%q: %s\n",
-					session.machineCode, safeAgentWebSocketError("检查待应用配置通知", err))
-			}
+		case <-retryTicker.C:
+		}
+		// Do not notify until this exact authenticated session has persisted
+		// its first heartbeat; stale last-seen data from a prior socket is not
+		// evidence that the replacement session is ready.
+		select {
+		case <-ctx.Done():
+			return
+		case <-session.heartbeatReady:
+		}
+		if err := a.sendAgentWSConfigAvailable(ctx, session); err != nil && ctx.Err() == nil {
+			fmt.Printf("agent_ws: config notification deferred machine_code=%q: %s\\n",
+				session.machineCode, safeAgentWebSocketError("检查待应用配置通知", err))
 		}
 	}
 }
