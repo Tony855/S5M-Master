@@ -1449,3 +1449,23 @@
 - 代码与新增取消测试已提交到 `dev`，继续沿用 PR #691。
 - 必须以本批台账提交后的最新 HEAD 检查 Go 全量测试、Race、PostgreSQL 17、go vet、Installer、Browser Acceptance 及适用的完整 PR workflows；CI 完成前不标记通过。
 - 本批未合并 PR、未部署、未发布镜像、未操作真实 Agent。
+
+
+## 批次 80 — 四主题卡片表面与文字对比度修复（2026-12-29）
+
+### 审计发现
+- app.css 中仍有多处旧版浅色固定样式：实例面板、Docker 移动卡片、远端节点移动卡片、Docker/远端 Mihomo 表格容器、Docker 批量工具栏及表格表头。
+- admin-theme.css 已将通用卡片映射到主题变量，但上述组件未全部纳入主题覆盖；深色主题下容器继承浅色主题文字变量（浅色文字），同时背景仍可能保持 #fff 或浅色渐变，造成低对比度/白字白底。
+- 另有卡片内部标题、指标值、辅助说明和表格表头使用固定颜色，无法随主题切换。
+
+### 实施方案
+- 不改业务逻辑、API、数据结构或组件结构；不全局反转文字颜色。
+- 在 admin-theme.css 的主题层为受影响的卡片/表格/工具栏统一使用 --theme-surface、--theme-muted、--theme-text、--theme-sub、--theme-border、--theme-brand。
+- 主文字、辅助文字、表格表头、悬停态分别使用语义 token；保留状态徽标自身的成功/警告/错误语义颜色。
+- 增加样式合同测试，防止旧版浅色固定背景再次覆盖主题变量。
+
+### 本批范围与验证
+- 变更文件：server/web/admin-theme.css、scripts/tests/admin-ui-style-contract.test.py、本台帐。
+- 仅追加主题覆盖和静态合同断言；不修改 app.css 现有布局与组件行为。
+- 待执行 Python 样式合同测试、完整相关 CI 和真实浏览器四主题/桌面移动视口验收；未完成前不得宣称视觉验收通过。
+- 本批未合并、未部署、未发布。
