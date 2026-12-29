@@ -1793,3 +1793,37 @@
 - PR #702 已合并到 dev；这不等于 main 与 dev 已完全一致，仍需把 dev-only 台帐提交通过 PR 同步回 main，并在完成后双向 compare。
 - A+ 方案的本次同步包含现有 reader/mux 与通知相关实现及测试；不得将分支同步误报为整个 A+ 方案所有后续状态投影/运行验证工作均已完成。后续仍以最新台帐和代码证据为准。
 - 本批未发布 Agent/Server 镜像、未创建 Release、未部署或重启服务、未操作真实 Agent。
+
+
+### 批次 107 最终验收结果（2026-12-30）
+- 最终代码与测试提交：[`42870dadad775ca233d62549a2350567abed0d73`](https://github.com/Tony855/S5M-Master/commit/42870dadad775ca233d62549a2350567abed0d73)。
+- [Main Branch Validation #52637314533](https://github.com/Tony855/S5M-Master/actions/runs/52637314533) 在该 SHA 上 3/3 jobs 全部成功：
+  - Master PostgreSQL 17：完整测试、Race、govulncheck、go vet、S5M-Server build。
+  - Agent：unit tests、Race、build。
+  - Admin：JavaScript syntax、contract tests、stylesheet contract。
+- 三项新增恢复故障用例全部随 PostgreSQL 17 全量测试通过：请求取消、maintenance backend 断连、陈旧 catalog 快照。
+- 本批没有修改生产恢复状态机、安装脚本、数据库 schema 或 API；修复范围为恢复流程故障注入测试及台帐。
+- 批次 107 的自动化验收完成。真实 Staging 安装/升级/回滚、生产数据库负载、公网 WebSocket soak 仍需外部环境验证，未标记完成。
+
+## 批次 111 — main 恢复测试后续提交与台帐收敛（2026-12-30）
+
+### 111.1 main 后续提交已同步
+
+- PR [#706](https://github.com/Tony855/S5M-Master/pull/706) 已合并至 dev，merge commit：`21341d00422d43580eb1cc75e3fe2c584a64d14e`。
+- 本次 main 同步包含提交 `0a4dea41ad3e5a5008fda860c5d9ffd0a3280233`（journal 时间戳比较）、`d96136b333667f5b8f2132c1716ce33f80d31c2c`（拒绝过期 catalog snapshot）、`71e5e6024403f7b233a7882bf1caadf25eb11a81`（取消与数据库夹具隔离）、`42870dadad775ca233d62549a2350567abed0d73`（安全读取 retained marker）。main 最新提交 `f167bc6c2404ea51da753463cabe2958d6090271` 仅补充这些测试的最终验收台帐。
+- 采用双父 merge commit 保留 dev 与 main 历史；main 为第二父提交，dev 为第一父提交。dev 原有 A+ 批次 107–109、批次 110 与 15.20 节均保留。
+
+### 111.2 本轮验证结果
+
+- PR #706 最终 head `230ed5d93d628e260c7eb3b107d28a95f037c139` 的三个检查全部成功：
+  - [S5M-Server CI #52638237827](https://github.com/Tony855/S5M-Master/actions/runs/52638237827)：PostgreSQL 17 全量测试、Race、go vet、build。
+  - [Multi-arch no-push #52638237810](https://github.com/Tony855/S5M-Master/actions/runs/52638237810)：AMD64/ARM64 构建成功，未推送镜像。
+  - [Documentation Validation #52638237829](https://github.com/Tony855/S5M-Master/actions/runs/52638237829)：文档链接检查成功。
+- main 代码最终测试 SHA `42870dadad775ca233d62549a2350567abed0d73` 的 [Main Branch Validation #52637314533](https://github.com/Tony855/S5M-Master/actions/runs/52637314533) 三个 Job 全部成功：Master PostgreSQL 17 / Race / govulncheck / vet / build、Agent Race/Build、Admin JS/样式合同。
+- 本轮 CI 验证的是测试与文档构建；没有发布镜像或创建 Release。
+
+### 111.3 分支收敛状态
+
+- PR #702、#705、#706 均已合并到 dev；dev 已包含截至 main `f167bc6` 的提交与测试审计结果。
+- 本批之后仍需将 dev-only 台帐内容通过 merge commit PR 同步回 main，并在合并后双向比较分支。不得把单向合并或共同祖先存在误报为分支完全一致。
+- 不部署、不重启服务、不发布镜像、不操作真实 Agent。

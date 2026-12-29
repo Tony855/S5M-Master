@@ -2857,3 +2857,11 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - [Main Branch Validation #52636666384](https://github.com/Tony855/S5M-Master/actions/runs/52636666384)：Agent 与 Admin jobs 成功；Master PostgreSQL job 仅剩陈旧快照测试的 retained marker 读取路径失败。
 - 取消测试与真实 maintenance backend 终止测试均已通过。失败原因是陈旧快照测试仍直接连接一个按场景禁连的 retained 数据库；已将该读取改为临时开放、读取后恢复禁连的专用测试辅助函数。
 - 这仍是测试夹具访问方式问题，不是恢复协调器对陈旧 catalog 的误操作；生产状态机不改。
+
+
+### 批次 101 最终验收结果
+- 最终代码与测试提交：[`42870dadad775ca233d62549a2350567abed0d73`](https://github.com/Tony855/S5M-Master/commit/42870dadad775ca233d62549a2350567abed0d73)。
+- [Main Branch Validation #52637314533](https://github.com/Tony855/S5M-Master/actions/runs/52637314533) 在最终代码 SHA 上 3/3 jobs 全绿，包含 Master PostgreSQL 17 全量测试与 Race、govulncheck、vet、build，Agent Race/Build，以及 Admin JS/样式合同。
+- 请求取消、维护连接被终止、陈旧 catalog 快照三项恢复故障注入测试通过；生产恢复逻辑未改。
+- 本批仅增加测试和更新审计台帐，不触碰真实安装主机，不部署、不发布、不操作 Agent。
+- 外部 Staging 安装升级/回滚与生产压力测试继续列为未完成验收项。
