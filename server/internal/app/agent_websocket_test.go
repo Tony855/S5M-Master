@@ -628,8 +628,6 @@ func TestAgentWebSocketCannotPersistHeartbeatAfterAuthorizationRevocation(t *tes
 	}
 }
 
-// TestHTTPAgentHeartbeatRejectsRevokedAuthorization verifies that a previously
-// issued token cannot continue writing telemetry after its machine binding is removed.
 func TestAgentWebSocketCommandRequestReturnsNoneWhenQueueEmpty(t *testing.T) {
 	app, _, token := websocketTestApp(t)
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
