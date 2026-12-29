@@ -981,3 +981,14 @@ prune dangling proxy/group/rule references
 - 基线 HEAD：`b05828c8b942b979665ca4b6c9daddec9b9a84e7`。
 - 静态检查本轮拆分文件的import引用，清理 `handlers_agent_runtime.go` 未使用的errors import及 `handlers_agents.go` 未使用的context import。
 - 未改变任何业务代码或处理顺序；该静态检查不替代Go编译。
+
+
+### 6.39 Browser WebSocket 按连接、RPC与事件职责拆分
+
+- 基线 HEAD：`3a583bd69342c417c8b6c63adbce42d58a1ce752`。
+- `browser_websocket.go` 收敛为类型定义入口；具体ticket/client/RPC job/control message类型及Browser WS常量迁入 `browser_websocket_types.go`。
+- 新增 `browser_websocket_session.go`：连接接入、ticket与认证会话验证、并发连接槽、会话撤销、ping、底层JSON写入。
+- 新增 `browser_websocket_rpc.go`：HTTP handler适配、RPC job创建/入队、只读/写入分类、worker并发槽、RPC context与超时。
+- 新增 `browser_websocket_events.go`：事件入队、单连接writer和全局事件fan-out。
+- 保持ticket消费、AuthVersion校验、每连接/全局RPC并发限制、请求超时与取消、慢客户端队列溢出断连、事件写入单writer和WaitGroup join顺序不变。
+- 未运行gofmt、编译、单元测试、Race或Vet。
