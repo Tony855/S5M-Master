@@ -165,10 +165,12 @@ func TestAgentWSConfigNotificationLoopRechecksPendingSnapshotAfterRetryInterval(
 	snapshot, err := app.createAgentApplySnapshot(context.Background(), machineCode, "notify-periodic-retry")
 	if err != nil { t.Fatalf("create immutable Apply snapshot: %v", err) }
 
+	serverConnCh := make(chan *websocket.Conn, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, upgradeErr := (&websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}).Upgrade(w, r, nil)
+		serverConn, upgradeErr := (&websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}).Upgrade(w, r, nil)
 		if upgradeErr != nil { return }
-		defer conn.Close()
+		serverConnCh <- serverConn
+		defer serverConn.Close()
 		<-r.Context().Done()
 	}))
 	defer server.Close()
@@ -176,11 +178,17 @@ func TestAgentWSConfigNotificationLoopRechecksPendingSnapshotAfterRetryInterval(
 	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
 	if err != nil { t.Fatalf("dial notification test socket: %v", err) }
 	defer conn.Close()
-	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var serverConn *websocket.Conn
+	select {
+	case serverConn = <-serverConnCh:
+	case <-time.After(time.Second):
+		t.Fatal("notification test server did not expose its WebSocket connection")
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 
 	ready := make(chan struct{})
 	close(ready)
-	session := &agentWSConnection{conn: conn, machineCode: machineCode, configWake: make(chan struct{}, 1), heartbeatReady: ready}
+	session := &agentWSConnection{conn: serverConn, machineCode: machineCode, configWake: make(chan struct{}, 1), heartbeatReady: ready}
 	app.agentWSMu.Lock()
 	app.agentWSConnections[machineCode] = session
 	app.agentWSMu.Unlock()
@@ -222,10 +230,12 @@ func TestAgentWSConfigNotificationRejectsSupersededSession(t *testing.T) {
 		app.agentWSConnections = make(map[string]*agentWSConnection)
 	}
 	app.agentWSMu.Unlock()
+	serverConnCh := make(chan *websocket.Conn, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, upgradeErr := (&websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}).Upgrade(w, r, nil)
+		serverConn, upgradeErr := (&websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}).Upgrade(w, r, nil)
 		if upgradeErr != nil { return }
-		defer conn.Close()
+		serverConnCh <- serverConn
+		defer serverConn.Close()
 		<-r.Context().Done()
 	}))
 	defer server.Close()
@@ -233,8 +243,14 @@ func TestAgentWSConfigNotificationRejectsSupersededSession(t *testing.T) {
 	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
 	if err != nil { t.Fatalf("dial stale-session test socket: %v", err) }
 	defer conn.Close()
+	var serverConn *websocket.Conn
+	select {
+	case serverConn = <-serverConnCh:
+	case <-time.After(time.Second):
+		t.Fatal("stale-session test server did not expose its WebSocket connection")
+	}
 
-	stale := &agentWSConnection{conn: conn, machineCode: machineCode}
+	stale := &agentWSConnection{conn: serverConn, machineCode: machineCode}
 	current := &agentWSConnection{machineCode: machineCode}
 	app.agentWSMu.Lock()
 	app.agentWSConnections[machineCode] = current
