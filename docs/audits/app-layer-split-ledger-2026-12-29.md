@@ -1083,3 +1083,11 @@ prune dangling proxy/group/rule references
 - 将 `dashboard-telemetry-freshness.test.js` 的Agent WebSocket合同取证源改为会话模块与命令模块合并内容，继续验证heartbeat ACK先于浏览器事件、queued/updated命令事件带毫秒时间戳。
 - 将Agent注册Handler取证源从空的聚合入口 `handlers.go` 改为 `handlers_agent_registration.go`，继续验证注册持久化完成后才发布授权事件。
 - 仅更新静态测试读取路径，不改运行时代码和测试断言。
+
+
+### 6.51 Dashboard Telemetry合同测试覆盖Agent Mihomo命令队列模块
+
+- 基线 HEAD：`5d2b0b75501e5f93eab8c113cf476fe1fab5b946`。
+- 进一步按代码实际归属确认：queued命令事件由 `handlers_agent_mihomo_update.go` 发布，updated命令事件由 `agent_websocket_commands.go` 发布，heartbeat ACK/状态事件顺序位于 `agent_websocket_session.go`。
+- 将静态合同测试的组合源扩展为以上三个模块，继续验证queued/updated事件均携带毫秒服务器时间戳，以及heartbeat ACK先于浏览器状态事件。
+- 不改断言内容和运行时行为。

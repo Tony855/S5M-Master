@@ -80,7 +80,8 @@ assert.match(source, /lastCommandAtMs: eventAtMs/,
   'dashboard retains millisecond server event ordering metadata');
 const websocketSource = [
   fs.readFileSync('server/internal/app/agent_websocket_session.go', 'utf8'),
-  fs.readFileSync('server/internal/app/agent_websocket_commands.go', 'utf8')
+  fs.readFileSync('server/internal/app/agent_websocket_commands.go', 'utf8'),
+  fs.readFileSync('server/internal/app/handlers_agent_mihomo_update.go', 'utf8')
 ].join('\n');
 assert.match(websocketSource, /"type": "agent\.command\.queued"[^\r\n]*"at_ms": now\.UnixMilli\(\)/,
   'queued command events must include millisecond server timestamps');
