@@ -46,6 +46,7 @@ type agentWSConnection struct {
 	cancel       context.CancelFunc
 	machineCode  string
 	backgroundWG sync.WaitGroup
+	telemetryQueue chan agentTelemetryPersistRequest
 }
 
 func runAgentWSPingLoop(ctx context.Context, conn *websocket.Conn, machineCode string, interval time.Duration) {
