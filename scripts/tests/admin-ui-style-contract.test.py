@@ -476,3 +476,21 @@ assert '.card-panel{margin-bottom:20px}' in css, "base content-panel spacing mus
 assert '.card-panel{padding:22px;margin-bottom:20px}' not in css, "shadowed base content-panel padding must be removed"
 assert '.card-panel{padding:24px}' in css, "refined desktop content-panel padding must remain"
 assert '.card-panel{padding:15px}' in theme_css, "mobile theme content-panel padding must remain"
+
+
+# Legacy light-only card surfaces must resolve through semantic theme tokens.
+for selector in (
+    "[data-s5m-theme] .instance-panel,",
+    "[data-s5m-theme] .docker-mobile-card,",
+    "[data-s5m-theme] .remote-node-card,",
+    "[data-s5m-theme] .docker-table-wrap,",
+    "[data-s5m-theme] .remote-mihomo-table-wrap,",
+    "[data-s5m-theme] .docker-bulk-toolbar",
+):
+    assert selector in theme_css, f"theme-aware card surface override is missing: {selector}"
+assert "background:var(--theme-surface);" in theme_css[theme_css.index("/* Dark-theme card contrast:"):]
+assert "[data-s5m-theme] .docker-mobile-field strong" in theme_css, "mobile container card values must use semantic primary text"
+assert "[data-s5m-theme] .remote-node-metrics strong" in theme_css, "mobile remote-node metric values must use semantic primary text"
+assert "[data-s5m-theme] .docker-mobile-field span" in theme_css, "mobile container card labels must use semantic secondary text"
+assert "[data-s5m-theme] .docker-table-wrap .el-table th.el-table__cell" in theme_css, "container table headers must use the theme-muted surface"
+assert "[data-s5m-theme] .remote-mihomo-table td" in theme_css, "remote Mihomo table cells must use theme surface and text tokens"
