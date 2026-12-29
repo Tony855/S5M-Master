@@ -93,7 +93,11 @@ func (s *Store) DeleteProxyContext(ctx context.Context, id int64) error {
 }
 
 func (s *Store) DeleteProxies(ids []int64) error {
-	return s.deleteProxiesWithRevocation(ids, false)
+	return s.DeleteProxiesContext(context.Background(), ids)
+}
+
+func (s *Store) DeleteProxiesContext(ctx context.Context, ids []int64) error {
+	return s.deleteProxiesWithRevocationContext(ctx, ids, false)
 }
 
 func (s *Store) deleteProxiesWithRevocation(proxyIDs []int64, single bool) error {

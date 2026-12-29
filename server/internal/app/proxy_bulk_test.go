@@ -147,3 +147,20 @@ func TestValidateExistingProxyIDsContextPreservesValidationAndCancellation(t *te
 		t.Fatalf("cancelled validation error = %v, want context.Canceled", err)
 	}
 }
+
+
+func TestDeleteProxiesContextHonorsCancellation(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "proxy-bulk-delete-cancel.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+
+	id := seedBulkProxy(t, store, "proxy-delete-cancel")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := store.DeleteProxiesContext(ctx, []int64{id}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("DeleteProxiesContext error = %v, want context.Canceled", err)
+	}
+	if got, err := store.GetProxy(id); err != nil || got.Name != "proxy-delete-cancel" {
+		t.Fatalf("cancelled bulk delete changed proxy: got=%#v err=%v", got, err)
+	}
+}

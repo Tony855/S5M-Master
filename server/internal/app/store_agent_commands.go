@@ -48,7 +48,11 @@ func (s *Store) QueueAuthorizedAgentCommandContext(ctx context.Context, machineC
 }
 
 func (s *Store) AckAgentCommand(machineCode, commandID, status, message string, updatedAt int64) (bool, bool, error) {
-	return s.AckAgentCommandWithConfig(machineCode, commandID, status, message, "", updatedAt)
+	return s.AckAgentCommandContext(context.Background(), machineCode, commandID, status, message, updatedAt)
+}
+
+func (s *Store) AckAgentCommandContext(ctx context.Context, machineCode, commandID, status, message string, updatedAt int64) (bool, bool, error) {
+	return s.AckAgentCommandWithConfigContext(ctx, machineCode, commandID, status, message, "", updatedAt)
 }
 
 func (s *Store) AckAgentCommandWithConfig(machineCode, commandID, status, message, config string, updatedAt int64) (duplicate bool, matched bool, err error) {

@@ -9,7 +9,11 @@ import (
 )
 
 func (s *Store) ListMachineProxyModes() (map[string]string, error) {
-	rows, err := s.db.Query(`
+	return s.ListMachineProxyModesContext(context.Background())
+}
+
+func (s *Store) ListMachineProxyModesContext(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
 		SELECT substr(credentials.key, 15),
 		       COALESCE(machine_modes.routing_mode, 'rule')
 		  FROM settings AS credentials
@@ -45,11 +49,19 @@ func (s *Store) GetMachineProxyModeContext(ctx context.Context, machineCode stri
 }
 
 func (s *Store) SetMachineProxyMode(machineCode, mode string) error {
+	return s.SetMachineProxyModeContext(context.Background(), machineCode, mode)
+}
+
+func (s *Store) SetMachineProxyModeContext(ctx context.Context, machineCode, mode string) error {
 	machineCode = strings.TrimSpace(machineCode)
 	mode = strings.ToLower(strings.TrimSpace(mode))
 	if machineCode == "" || machineCode == "__GLOBAL__" { return fmt.Errorf("机器码无效") }
-	switch mode { case "global", "split", "rule", "return", "game": default: return fmt.Errorf("代理模式无效") }
-	_, err := s.db.Exec(`INSERT INTO machine_proxy_settings(machine_code,routing_mode,updated_at) VALUES(?,?,?)
+	switch mode {
+	case "global", "split", "rule", "return", "game":
+	default:
+		return fmt.Errorf("代理模式无效")
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO machine_proxy_settings(machine_code,routing_mode,updated_at) VALUES(?,?,?)
 		ON CONFLICT(machine_code) DO UPDATE SET routing_mode=excluded.routing_mode,updated_at=excluded.updated_at`, machineCode, mode, time.Now().Format(time.RFC3339))
 	return err
 }

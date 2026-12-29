@@ -879,3 +879,31 @@ func TestGetAgentSettingsAndContextShareTheSameProjection(t *testing.T) {
 		t.Fatalf("unrelated setting leaked into Agent projection: %#v", ordinary)
 	}
 }
+
+
+func TestNewContextStoreEntrypointsHonorCancellation(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "context-entrypoints.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := store.ListInstancesContext(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("ListInstancesContext error = %v, want context.Canceled", err)
+	}
+	if err := store.CreateInstanceContext(ctx, &Instance{Name: "cancelled"}); !errors.Is(err, context.Canceled) {
+		t.Errorf("CreateInstanceContext error = %v, want context.Canceled", err)
+	}
+	if err := store.DeleteInstanceContext(ctx, 1); !errors.Is(err, context.Canceled) {
+		t.Errorf("DeleteInstanceContext error = %v, want context.Canceled", err)
+	}
+	if _, err := store.ListMachineProxyModesContext(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("ListMachineProxyModesContext error = %v, want context.Canceled", err)
+	}
+	if err := store.SetMachineProxyModeContext(ctx, "node-context", "rule"); !errors.Is(err, context.Canceled) {
+		t.Errorf("SetMachineProxyModeContext error = %v, want context.Canceled", err)
+	}
+	if _, _, err := store.AckAgentCommandContext(ctx, "node-context", "command", "success", "", time.Now().Unix()); !errors.Is(err, context.Canceled) {
+		t.Errorf("AckAgentCommandContext error = %v, want context.Canceled", err)
+	}
+}
