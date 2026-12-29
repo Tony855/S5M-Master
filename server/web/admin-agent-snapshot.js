@@ -48,6 +48,7 @@
         tokenConfigured: item.token_configured === true,
         ...telemetryFields,
         online,
+        connectionState: online ? 'online' : 'offline',
         last_seen: last,
         hostname,
         os,

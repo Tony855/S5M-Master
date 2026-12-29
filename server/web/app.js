@@ -48,7 +48,7 @@ createApp({
       nodes.forEach(node => {
         totals.uploadTotal += Math.max(0, Number(node.uploadTotal) || 0);
         totals.downloadTotal += Math.max(0, Number(node.downloadTotal) || 0);
-        if (node.online === true && node.healthy === true && isTelemetryFresh(node, now)) {
+        if (node.connection_state !== 'unknown' && node.online === true && node.healthy === true && isTelemetryFresh(node, now)) {
           totals.up += Math.max(0, Number(node.uploadSpeed) || 0);
           totals.down += Math.max(0, Number(node.downloadSpeed) || 0);
           totals.conns += Math.max(0, Number(node.connections) || 0);
@@ -188,12 +188,16 @@ createApp({
     const machineCodeOptionLabel = (code) => {
       const item = agentEntryByCode.value[code];
       if (!item) return code + '（设备信息暂不可用）';
-      return code + (item.hostname ? ' · ' + item.hostname : '') + (item.online ? '（在线）' : '（离线）');
+      const state = item.connectionState || (item.online ? 'online' : 'offline');
+      const label = state === 'unknown' ? '状态未知' : (state === 'online' ? '在线' : '离线');
+      return code + (item.hostname ? ' · ' + item.hostname : '') + '（' + label + '）';
     };
     const machineCodeStatus = (code) => {
       const item = agentEntryByCode.value[code];
       if (!item) return '未找到已授权的节点实例';
-      return (item.online ? '在线' : '离线') + (item.hostname ? ' · ' + item.hostname : '');
+      const state = item.connectionState || (item.online ? 'online' : 'offline');
+      const label = state === 'unknown' ? '状态未知' : (state === 'online' ? '在线' : '离线');
+      return label + (item.hostname ? ' · ' + item.hostname : '');
     };
     const nodeConfigState = () => '可在配置管理中查看/编辑';
     const openNodeConfigForMachine = (code) => {
@@ -288,6 +292,7 @@ createApp({
       invalidateAgentConfigDetail, loadAgentsData, loadProxies,
       loadAgentSourceRouting, loadMihomoTemplate, loadDnsSettings, loadSystemLogs,
       syncServerClock, serverNowSeconds, isAgentHeartbeatOnline,
+      getRealtimeStatus: () => realtimeStatus.value,
       normalizeTelemetryFields, normalizeMihomoVersion, formatAgentTimestamp,
       withRemoteNodeCounts, expireStaleRemoteNodes, consoleRef: console
     });

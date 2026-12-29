@@ -8,7 +8,7 @@
     loadAgentSourceRouting, loadMihomoTemplate, loadDnsSettings, loadSystemLogs,
     syncServerClock, serverNowSeconds, isAgentHeartbeatOnline,
     normalizeTelemetryFields, normalizeMihomoVersion, formatAgentTimestamp,
-    withRemoteNodeCounts, expireStaleRemoteNodes, consoleRef = console,
+    withRemoteNodeCounts, expireStaleRemoteNodes, getRealtimeStatus = () => 'connected', consoleRef = console,
     setIntervalRef = setInterval, clearIntervalRef = clearInterval
   }) => {
     let overviewReloadQueued = false;
@@ -34,7 +34,10 @@
     const updateDashboardAgentStatus = (code, status, lastSeen, nodeIndex) => {
       const current = overview.value || {};
       const nodes = Array.isArray(current.remote_nodes) ? current.remote_nodes.slice() : [];
-      if (!Number.isInteger(nodeIndex) || nodeIndex < 0 || nodeIndex >= nodes.length) return;
+      if (!Number.isInteger(nodeIndex) || nodeIndex < 0 || nodeIndex >= nodes.length) {
+        overview.value = { ...current, master_connection_state: 'connected' };
+        return;
+      }
       const previous = nodes[nodeIndex] || {};
       const apiReported = typeof status.mihomo_api_healthy === 'boolean' || typeof status.mihomo_healthy === 'boolean';
       const processStopped = status.mihomo_process_running === false;
@@ -50,6 +53,7 @@
         ...previous,
         hostname: String(status.hostname || previous.hostname || ''),
         online: true,
+        connection_state: 'online',
         healthy,
         mihomo_api_online: healthy,
         mihomo_version: status.mihomo_version || previous.mihomo_version || '',
@@ -64,31 +68,71 @@
         updated_at: formatAgentTimestamp(lastSeen),
         last_error: String(status.last_error || '')
       });
-      overview.value = withRemoteNodeCounts(current, nodes);
+      overview.value = { ...withRemoteNodeCounts(current, nodes), master_connection_state: 'connected' };
     };
 
     const expireStaleAgentEntries = (entries, now, onExpired) => {
       let updatedEntries = null;
       for (let index = 0; index < entries.length; index++) {
         const item = entries[index];
-        if (item.online && !isAgentHeartbeatOnline(item.last_seen, now)) {
-          if (typeof onExpired === 'function') onExpired(item);
-          if (updatedEntries === null) updatedEntries = entries.slice();
-          updatedEntries[index] = {
-            ...item,
-            online: false,
-            mihomoRunning: false,
-            mihomoApiHealthy: false,
-            runtimeMessage: '运行状态已记录，但心跳已超时；当前 Mihomo 状态未知'
-          };
-        }
+        const previousState = item.connectionState || (item.online ? 'online' : 'offline');
+        const heartbeatOnline = isAgentHeartbeatOnline(item.last_seen, now);
+        const expired = item.online && !heartbeatOnline;
+        const reconcileUnknown = previousState === 'unknown';
+        if (!expired && !reconcileUnknown) continue;
+        const nextState = heartbeatOnline ? 'online' : 'offline';
+        if (item.online === heartbeatOnline && previousState === nextState) continue;
+        if (expired && typeof onExpired === 'function') onExpired(item);
+        if (updatedEntries === null) updatedEntries = entries.slice();
+        updatedEntries[index] = {
+          ...item,
+          online: heartbeatOnline,
+          connectionState: nextState,
+          mihomoRunning: heartbeatOnline ? item.mihomoRunning : false,
+          mihomoApiHealthy: heartbeatOnline ? item.mihomoApiHealthy : false,
+          runtimeMessage: heartbeatOnline ? String(item.runtimeMessage || '') : '运行状态已记录，但心跳已超时；当前 Mihomo 状态未知'
+        };
       }
       return updatedEntries || entries;
     };
 
+    const markAgentConnectionsUnknown = () => {
+      let changed = false;
+      const currentEntries = agentEntries.value;
+      let updatedEntries = null;
+      for (let index = 0; index < currentEntries.length; index++) {
+        const item = currentEntries[index];
+        if (!(Number(item.last_seen) > 0 || item.online === true) || item.connectionState === 'unknown') continue;
+        if (updatedEntries === null) updatedEntries = currentEntries.slice();
+        updatedEntries[index] = { ...item, connectionState: 'unknown' };
+      }
+      if (updatedEntries !== null) { agentEntries.value = updatedEntries; changed = true; }
+      const currentOverview = overview.value || {};
+      if (Array.isArray(currentOverview.remote_nodes)) {
+        let updatedNodes = null;
+        for (let index = 0; index < currentOverview.remote_nodes.length; index++) {
+          const node = currentOverview.remote_nodes[index];
+          if (!(Number(node.last_seen) > 0 || node.online === true) || node.connection_state === 'unknown') continue;
+          if (updatedNodes === null) updatedNodes = currentOverview.remote_nodes.slice();
+          updatedNodes[index] = { ...node, connection_state: 'unknown' };
+        }
+        if (updatedNodes !== null) {
+          overview.value = { ...currentOverview, remote_nodes: updatedNodes, master_connection_state: 'unknown' };
+          changed = true;
+        } else if (currentOverview.master_connection_state !== 'unknown') {
+          overview.value = { ...currentOverview, master_connection_state: 'unknown' };
+          changed = true;
+        }
+      } else if (currentOverview.master_connection_state !== 'unknown') {
+        overview.value = { ...currentOverview, master_connection_state: 'unknown' };
+        changed = true;
+      }
+      if (changed) revisions.bumpStatusRevision();
+    };
     const startStaleStatusTimer = () => {
       if (staleStatusTimer !== null) return;
       staleStatusTimer = setIntervalRef(() => {
+        if (getRealtimeStatus() !== 'connected') { markAgentConnectionsUnknown(); return; }
         const now = Math.floor(serverNowSeconds());
         let statusChanged = false;
         // Avoid replacing the Agent array on every five-second tick. A new
@@ -147,8 +191,11 @@
           throw new Error('服务器返回的节点概览格式无效');
         }
         syncServerClock(snapshot.server_time);
+        const remoteNodes = Array.isArray(snapshot.remote_nodes)
+          ? snapshot.remote_nodes.map(node => ({ ...node, connection_state: node.online === true ? 'online' : 'offline' }))
+          : snapshot.remote_nodes;
         if (statusRevision === revisions.getStatusRevision()) {
-          overview.value = snapshot;
+          overview.value = { ...snapshot, remote_nodes: remoteNodes, master_connection_state: 'connected' };
         } else {
           // A live status event superseded this snapshot. Fetch a fresh snapshot
           // after this request finishes so unrelated nodes/counts also resync.
@@ -243,7 +290,7 @@
           // WebSocket delivery can be delayed or reordered. Never let an older
           // authenticated heartbeat move this Agent's liveness backwards.
           if (receivedAt < latestKnownHeartbeat) return;
-          if (currentEntry && !currentEntry.online) appendAgentSessionHistory(code, '连接状态已恢复', '设备已重新连接服务器。', receivedAt * 1000);
+          if (currentEntry && (currentEntry.connectionState || (currentEntry.online ? 'online' : 'offline')) !== 'online') appendAgentSessionHistory(code, '连接状态已恢复', '设备已重新连接服务器。', receivedAt * 1000);
           revisions.bumpStatusRevision();
           // Live telemetry is authoritative per Agent; dashboard totals are
           // derived from all remote_nodes rather than whichever Agent reported last.
@@ -257,6 +304,7 @@
               authorized: true,
               tokenConfigured: true,
               online: true,
+              connectionState: 'online',
               last_seen: receivedAt,
               hostname: String(status.hostname || previous.hostname || ''),
               os: String(status.os || previous.os || ''),
@@ -397,6 +445,7 @@
     };
 
     const onClose = () => {
+      markAgentConnectionsUnknown();
       browserWSRPC.rejectAll('实时通道已断开，操作结果未确认；请刷新状态后再决定是否重试');
     };
     const stopStaleStatusTimer = () => {

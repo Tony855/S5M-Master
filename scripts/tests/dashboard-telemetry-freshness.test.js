@@ -23,8 +23,10 @@ const instanceStatusMarkup = instanceMarkup.match(/<div v-if="page === 'instance
 assert.ok(instanceStatusMarkup, 'Master Agent device workspace must exist');
 assert.match(instanceStatusMarkup[0], /授权状态[\s\S]*item\.authorized \? '已授权'/,
   'Master device list must display authorization state, not registration state');
-assert.match(instanceStatusMarkup[0], /连接状态[\s\S]*item\.online \? '在线' : '离线'/,
-  'Master device list must display connection state once with a concise label');
+assert.match(instanceStatusMarkup[0], /连接状态[\s\S]*item\.connectionState === 'unknown'[\s\S]*'状态未知'/,
+  'Master device list must distinguish online, offline and unknown connection states');
+assert.match(instanceStatusMarkup[0], /el-option label="状态未知" value="unknown"/,
+  'Agent status filters must expose unknown separately from offline');
 assert.doesNotMatch(instanceStatusMarkup[0], /item\.registered|已注册|Agent 在线|Agent 离线/,
   'Master device workspace must not expose a separate registration status or duplicate connection badges');
 assert.doesNotMatch(source, /smartdns/i, 'Master UI must not expose retired SmartDNS functionality');
@@ -71,6 +73,7 @@ assert.notEqual(expiredEntries, mixedEntries, 'expired rows publish a replacemen
 assert.deepEqual(expiredCodes, ['stale'], 'expiry callback runs only for stale online rows');
 assert.equal(expiredEntries[0], mixedEntries[0], 'fresh rows retain object identity');
 assert.equal(expiredEntries[1].online, false, 'expired rows transition offline');
+assert.equal(expiredEntries[1].connectionState, 'offline', 'confirmed heartbeat expiry records offline certainty');
 assert.equal(expiredEntries[1].mihomoRunning, false, 'expired rows do not retain a running Mihomo status');
 assert.equal(mixedEntries[1].online, true, 'expiry does not mutate the previous snapshot');
 
@@ -181,6 +184,7 @@ assert.equal(mixedExpiry.nodes[0], remoteMixed[0], 'fresh dashboard rows retain 
 assert.equal(mixedExpiry.nodes[1].online, false, 'heartbeat expiry marks the dashboard node offline');
 assert.equal(mixedExpiry.nodes[1].healthy, false, 'heartbeat expiry clears Mihomo health');
 assert.equal(mixedExpiry.nodes[1].mihomo_api_online, false, 'heartbeat expiry clears Mihomo API state');
+assert.equal(mixedExpiry.nodes[1].connection_state, 'offline', 'heartbeat expiry records confirmed offline certainty');
 assert.equal(mixedExpiry.nodes[2].telemetryStale, true, 'telemetry expiry is independent from heartbeat state');
 assert.equal(mixedExpiry.nodes[2].online, true, 'stale telemetry does not mark a live Agent offline');
 assert.equal(mixedExpiry.nodes[2].connections, 0, 'stale telemetry clears current connection count');
@@ -191,6 +195,14 @@ assert.equal(mixedExpiry.online, 2, 'post-expiry online aggregate excludes heart
 assert.equal(mixedExpiry.mihomoHealthy, 2, 'post-expiry healthy aggregate excludes heartbeat-stale nodes but retains healthy Agents with stale telemetry');
 assert.equal(remoteMixed[1].online, true, 'dashboard expiry does not mutate the prior snapshot');
 assert.equal(remoteMixed[2].connections, 5, 'telemetry expiry does not mutate the prior snapshot');
+const unknownRemote = [
+  { machine_code: 'master-unknown-fresh', online: true, connection_state: 'unknown', healthy: true, last_seen: 995, telemetryFresh: true },
+  { machine_code: 'master-unknown-stale', online: true, connection_state: 'unknown', healthy: true, last_seen: 800, telemetryFresh: true }
+];
+const reconciledUnknown = expireRemoteNodes(unknownRemote, 1000);
+assert.equal(reconciledUnknown.nodes[0].connection_state, 'online', 'fresh heartbeat restores online after Master realtime recovers');
+assert.equal(reconciledUnknown.nodes[1].connection_state, 'offline', 'stale heartbeat becomes offline only after Master realtime recovers');
+assert.equal(reconciledUnknown.nodes[1].online, false);
 assert.match(remoteExpiryHelper[0], /for \(let index = 0; index < nodes\.length; index\+\+\)/,
   'dashboard expiry and aggregate counters must use one indexed pass');
 assert.equal(remoteExpiryHelper[0].includes('withRemoteNodeCounts'), false,

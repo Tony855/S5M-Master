@@ -9,7 +9,7 @@ const entries={value:[{code:'node-A',online:true,last_seen:990},{code:'node-B',o
 const overview={value:{remote_nodes:[{machine_code:'node-A',online:true,last_seen:990},{machine_code:'node-B',online:false,last_seen:0}]}};
 const selectedAgentCode={value:'node-A'},page={value:'instances'};
 const calls=[],history=[],invalidated=[],resolved=[],rejected=[],clock=[];
-let timerCallback=null,clearedTimer=null;
+let timerCallback=null,clearedTimer=null,realtimeStatus='connected';
 let bindingRevision=0,statusRevision=0;
 const revisions={getBindingRevision:()=>bindingRevision,getStatusRevision:()=>statusRevision,bumpBindingRevision:()=>++bindingRevision,bumpStatusRevision:()=>++statusRevision};
 const realtime=sandbox.window.S5MAdminRealtime.createRealtime({
@@ -22,12 +22,12 @@ const realtime=sandbox.window.S5MAdminRealtime.createRealtime({
  loadAgentsData:()=>calls.push('agents'),loadOverview:()=>{calls.push('overview');return Promise.resolve();},
  loadProxies:()=>calls.push('proxies'),loadAgentSourceRouting:code=>calls.push('routing:'+code),
  loadMihomoTemplate:()=>calls.push('templates'),loadDnsSettings:()=>calls.push('dns'),loadSystemLogs:()=>calls.push('system'),
- syncServerClock:value=>clock.push(value),serverNowSeconds:()=>1000,
+ syncServerClock:value=>clock.push(value),serverNowSeconds:()=>1000,getRealtimeStatus:()=>realtimeStatus,
  isAgentHeartbeatOnline:(lastSeen,now)=>Number(lastSeen)>0&&now-Number(lastSeen)<=90,
  normalizeTelemetryFields:(status,receivedAt)=>({connections:Number(status.connections)||0,uploadSpeed:Number(status.upload_speed)||0,downloadSpeed:Number(status.download_speed)||0,telemetryUpdatedAt:receivedAt}),
  normalizeMihomoVersion:value=>String(value||''),formatAgentTimestamp:value=>'t'+value,
  withRemoteNodeCounts:(current,nodes)=>({...current,remote_nodes:nodes,agent_online:nodes.filter(x=>x.online).length,remote_online:nodes.filter(x=>x.online).length,mihomo_healthy:nodes.filter(x=>x.healthy).length,remote_mihomo_healthy:nodes.filter(x=>x.healthy).length}),
- expireStaleRemoteNodes:(nodes,now)=>({changed:true,nodes:nodes.map(item=>({...item,online:false,healthy:false,mihomo_api_online:false})),online:0,mihomoHealthy:0}),
+ expireStaleRemoteNodes:(nodes,now)=>({changed:true,nodes:nodes.map(item=>({...item,online:false,connection_state:'offline',healthy:false,mihomo_api_online:false})),online:0,mihomoHealthy:0}),
  setIntervalRef:callback=>{timerCallback=callback;return 77;},clearIntervalRef:id=>{clearedTimer=id;}
 });
 (async()=>{
@@ -97,11 +97,31 @@ const realtime=sandbox.window.S5MAdminRealtime.createRealtime({
  realtime.startStaleStatusTimer();assert.equal(typeof timerCallback,'function');
  const beforeExpiry=realtime.getAgentStatusRevision();timerCallback();
  assert.equal(entries.value[0].online,false,'stale heartbeat timer must mark expired Agent rows offline');
+ assert.equal(entries.value[0].connectionState,'offline','confirmed heartbeat expiry sets connection state offline');
  assert.equal(overview.value.remote_nodes[0].online,false,'stale heartbeat timer must expire dashboard rows');
+ assert.equal(overview.value.remote_nodes[0].connection_state,'offline','confirmed dashboard heartbeat expiry sets connection state offline');
  assert.equal(realtime.getAgentStatusRevision(),beforeExpiry+1);
  assert.ok(history.some(item=>item[0]==='expired'&&item[1]==='连接状态已变为离线'));
  realtime.stopStaleStatusTimer();assert.equal(clearedTimer,77);
 
- realtime.onClose();assert.equal(rejected.length,1,'socket close must reject pending browser RPCs');
+ entries.value=[{code:'master-unknown',online:true,connectionState:'online',last_seen:800}];
+ overview.value={remote_nodes:[{machine_code:'master-unknown',online:true,connection_state:'online',last_seen:800,healthy:true}],master_connection_state:'connected'};
+ realtimeStatus='reconnecting';
+ realtime.onClose();
+ assert.equal(entries.value[0].online,true,'Master realtime loss preserves last-known Agent liveness');
+ assert.equal(entries.value[0].connectionState,'unknown','Master realtime loss exposes connection certainty as unknown');
+ assert.equal(overview.value.remote_nodes[0].online,true,'Master realtime loss must not bulk-mark dashboard Agents offline');
+ assert.equal(overview.value.remote_nodes[0].connection_state,'unknown');
+ assert.equal(overview.value.master_connection_state,'unknown');
+ realtime.startStaleStatusTimer();
+ timerCallback();
+ assert.equal(entries.value[0].online,true,'heartbeat expiry is suspended while Master realtime is unavailable');
+ assert.equal(entries.value[0].connectionState,'unknown');
+ realtimeStatus='connected';
+ timerCallback();
+ assert.equal(entries.value[0].online,false,'stale heartbeat becomes offline only after Master realtime recovers');
+ assert.equal(entries.value[0].connectionState,'offline');
+ realtime.stopStaleStatusTimer();
+ assert.equal(rejected.length,1,'socket close must reject pending browser RPCs');
  console.log('PASS admin realtime event coordination regression tests');
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -61,12 +61,18 @@
       for (let index = 0; index < nodes.length; index++) {
         const node = nodes[index];
         let updated = node;
-        if (node.online === true && !isAgentHeartbeatOnline(node.last_seen, now)) {
-          updated = { ...node, online: false, healthy: false, mihomo_api_online: false, connections: 0, uploadSpeed: 0, downloadSpeed: 0 };
-        } else if (node.online === true && !isTelemetryFresh(node) &&
-            (node.telemetryStale !== true || Number(node.connections) !== 0 ||
-             Number(node.uploadSpeed) !== 0 || Number(node.downloadSpeed) !== 0)) {
-          updated = { ...node, telemetryStale: true, connections: 0, uploadSpeed: 0, downloadSpeed: 0 };
+        const heartbeatOnline = isAgentHeartbeatOnline(node.last_seen, now);
+        if (node.connection_state === 'unknown') {
+          updated = heartbeatOnline
+            ? { ...node, online: true, connection_state: 'online' }
+            : { ...node, online: false, connection_state: 'offline', healthy: false, mihomo_api_online: false, connections: 0, uploadSpeed: 0, downloadSpeed: 0 };
+        } else if (node.online === true && !heartbeatOnline) {
+          updated = { ...node, online: false, connection_state: 'offline', healthy: false, mihomo_api_online: false, connections: 0, uploadSpeed: 0, downloadSpeed: 0 };
+        }
+        if (updated.online === true && !isTelemetryFresh(updated) &&
+            (updated.telemetryStale !== true || Number(updated.connections) !== 0 ||
+             Number(updated.uploadSpeed) !== 0 || Number(updated.downloadSpeed) !== 0)) {
+          updated = { ...updated, telemetryStale: true, connections: 0, uploadSpeed: 0, downloadSpeed: 0 };
         }
         if (updated !== node) {
           if (updatedNodes === null) updatedNodes = nodes.slice();
