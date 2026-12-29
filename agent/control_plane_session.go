@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
@@ -163,6 +164,10 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 	if welcome.Type != "welcome" || welcome.Protocol != 1 {
 		return fmt.Errorf("WebSocket 协议版本或欢迎消息无效")
 	}
+	// One reader owns the authenticated socket after welcome. Asynchronous
+	// config.available hints are separated from synchronous request responses.
+	readMux := startAgentWSReadMux(conn)
+	defer stopAgentWSReadMux(conn, readMux)
 	heartbeatInterval := time.Duration(welcome.HeartbeatIntervalSec) * time.Second
 	if heartbeatInterval < 5*time.Second || heartbeatInterval > 60*time.Second {
 		heartbeatInterval = 30 * time.Second
@@ -656,8 +661,12 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 			return recordAgentConfigSyncFailure(fmt.Errorf("处理授权撤权事件失败: %w", err))
 		}
 
-		// Heartbeats on every cycle keep the socket alive; no HTTP status/config/command fallback.
-		time.Sleep(heartbeatInterval)
+		// A config.available hint bypasses the normal heartbeat interval. The
+		// durable snapshot remains authoritative; the next cycle still requests it.
+		select {
+		case <-readMux.configAvailable:
+		case <-time.After(heartbeatInterval):
+		}
 	}
 }
 
@@ -665,6 +674,139 @@ func runAgentWebSocketSession(cfg Config, bindingGeneration uint64) error {
 // bind requests must not interleave controller registrations and local token writes.
 var agentBindMu sync.Mutex
 
+
+// agentWSReadMux enforces one reader per authenticated control socket. Responses
+// stay ordered in a bounded queue while config.available is coalesced separately.
+type agentWSInboundFrame struct {
+	messageType int
+	payload []byte
+	err error
+}
+
+type agentWSReadMux struct {
+	responses chan agentWSInboundFrame
+	configAvailable chan struct{}
+	stop chan struct{}
+	done chan struct{}
+	stopOnce sync.Once
+}
+
+var agentWSReadMuxes sync.Map
+
+func startAgentWSReadMux(conn *websocket.Conn) *agentWSReadMux {
+	mux := &agentWSReadMux{
+		responses: make(chan agentWSInboundFrame, 16),
+		configAvailable: make(chan struct{}, 1),
+		stop: make(chan struct{}),
+		done: make(chan struct{}),
+	}
+	agentWSReadMuxes.Store(conn, mux)
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(5 * time.Minute))
+	})
+	go mux.readLoop(conn)
+	return mux
+}
+
+func (m *agentWSReadMux) readLoop(conn *websocket.Conn) {
+	defer close(m.done)
+	defer close(m.responses)
+	for {
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Minute))
+		messageType, payload, err := conn.ReadMessage()
+		if err != nil {
+			select {
+			case m.responses <- agentWSInboundFrame{err: err}:
+			case <-m.stop:
+			}
+			return
+		}
+		if messageType == websocket.TextMessage {
+			// Reject ambiguous JSON on every text frame before routing by type.
+			// Otherwise a duplicate discriminator could disguise a config hint as
+			// a synchronous response consumed by a less-strict legacy reader.
+			if err := rejectDuplicateJSONKeys(payload); err != nil {
+				select {
+				case m.responses <- agentWSInboundFrame{err: fmt.Errorf("Master WebSocket frame contains duplicate or invalid JSON members: %w", err)}:
+				case <-m.stop:
+				}
+				return
+			}
+			// Inspect only the discriminator first. Once this is a config.available
+			// frame, apply the same unknown-field, size, and single-JSON-value checks
+			// as every other strict control-plane response.
+			var discriminator struct {
+				Type string `json:"type"`
+			}
+			if json.Unmarshal(payload, &discriminator) == nil && discriminator.Type == "config.available" {
+				var hint struct {
+					Type string `json:"type"`
+					RequestID string `json:"request_id"`
+					Generation uint64 `json:"config_generation"`
+					SHA256 string `json:"sha256"`
+				}
+				if err := decodeAgentWSJSONStrict(payload, &hint); err != nil {
+					select {
+					case m.responses <- agentWSInboundFrame{err: fmt.Errorf("Master config.available hint is not strict JSON: %w", err)}:
+					case <-m.stop:
+					}
+					return
+				}
+				digest, digestErr := hex.DecodeString(strings.TrimSpace(hint.SHA256))
+				if hint.Generation == 0 || strings.TrimSpace(hint.RequestID) == "" || len(digest) != 32 || digestErr != nil {
+					select {
+					case m.responses <- agentWSInboundFrame{err: fmt.Errorf("Master config.available hint has invalid generation, request ID, or SHA-256")}:
+					case <-m.stop:
+					}
+					return
+				}
+				select {
+				case m.configAvailable <- struct{}{}:
+				default: // Coalesce duplicate hints; PostgreSQL remains authoritative.
+				}
+				continue
+			}
+		}
+		select {
+		case m.responses <- agentWSInboundFrame{messageType: messageType, payload: payload}:
+		case <-m.stop:
+			return
+		default:
+			select {
+			case m.responses <- agentWSInboundFrame{err: fmt.Errorf("Agent WebSocket response queue is full")}:
+			case <-m.stop:
+			}
+			return
+		}
+	}
+}
+
+func (m *agentWSReadMux) read(timeout time.Duration) (int, []byte, error) {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case frame, ok := <-m.responses:
+		if !ok {
+			return 0, nil, fmt.Errorf("Agent WebSocket reader stopped")
+		}
+		if frame.err != nil {
+			return 0, nil, frame.err
+		}
+		return frame.messageType, frame.payload, nil
+	case <-timer.C:
+		return 0, nil, fmt.Errorf("Agent WebSocket response timed out after %s", timeout)
+	case <-m.stop:
+		return 0, nil, fmt.Errorf("Agent WebSocket reader stopped")
+	}
+}
+
+func stopAgentWSReadMux(conn *websocket.Conn, mux *agentWSReadMux) {
+	if mux == nil { return }
+	agentWSReadMuxes.Delete(conn)
+	mux.stopOnce.Do(func() { close(mux.stop) })
+	_ = conn.Close() // Interrupt ReadMessage before joining the sole reader.
+	<-mux.done
+}
 
 // Strict WebSocket frame helpers preserve the existing protocol validation.
 func writeAgentWSJSON(conn *websocket.Conn, value any) error {
@@ -677,9 +819,15 @@ func writeAgentWSJSON(conn *websocket.Conn, value any) error {
 }
 
 func readAgentWSJSON(conn *websocket.Conn, target any, timeout time.Duration) error {
-	if err := conn.SetReadDeadline(time.Now().Add(timeout)); err != nil {
-		return err
+	if value, ok := agentWSReadMuxes.Load(conn); ok {
+		messageType, payload, err := value.(*agentWSReadMux).read(timeout)
+		if err != nil { return err }
+		if messageType != websocket.TextMessage && messageType != websocket.BinaryMessage {
+			return fmt.Errorf("unsupported Agent WebSocket response frame type %d", messageType)
+		}
+		return json.Unmarshal(payload, target)
 	}
+	if err := conn.SetReadDeadline(time.Now().Add(timeout)); err != nil { return err }
 	return conn.ReadJSON(target)
 }
 
@@ -706,16 +854,18 @@ func decodeAgentWSJSONStrict(data []byte, target any) error {
 }
 
 func readAgentWSJSONStrict(conn *websocket.Conn, target any, timeout time.Duration) error {
-	if err := conn.SetReadDeadline(time.Now().Add(timeout)); err != nil {
-		return err
+	if value, ok := agentWSReadMuxes.Load(conn); ok {
+		messageType, data, err := value.(*agentWSReadMux).read(timeout)
+		if err != nil { return err }
+		if messageType != websocket.TextMessage {
+			return fmt.Errorf("WebSocket instruction must use a text frame")
+		}
+		return decodeAgentWSJSONStrict(data, target)
 	}
+	if err := conn.SetReadDeadline(time.Now().Add(timeout)); err != nil { return err }
 	messageType, data, err := conn.ReadMessage()
-	if err != nil {
-		return err
-	}
-	if messageType != websocket.TextMessage {
-		return fmt.Errorf("WebSocket instruction must use a text frame")
-	}
+	if err != nil { return err }
+	if messageType != websocket.TextMessage { return fmt.Errorf("WebSocket instruction must use a text frame") }
 	return decodeAgentWSJSONStrict(data, target)
 }
 

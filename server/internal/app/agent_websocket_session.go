@@ -32,7 +32,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	// Track upgraded sockets before they wait for the per-Agent command lock.
 	// Shutdown and revocation must be able to cancel these pending sessions too.
 	sessionCtx, cancelSession := context.WithCancel(r.Context())
-	session := &agentWSConnection{conn: conn, cancel: cancelSession, machineCode: machineCode, telemetryQueue: make(chan agentTelemetryPersistRequest, 1)}
+	session := &agentWSConnection{conn: conn, cancel: cancelSession, machineCode: machineCode, telemetryQueue: make(chan agentTelemetryPersistRequest, 1), configWake: make(chan struct{}, 1), heartbeatReady: make(chan struct{})}
 	a.agentWSMu.Lock()
 	if a.agentWSPending == nil {
 		a.agentWSPending = make(map[*agentWSConnection]struct{})
@@ -45,6 +45,7 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 		// join the session-owned Ping and telemetry persistence workers before unregistering the session.
 		_ = conn.Close()
 		session.backgroundWG.Wait()
+		forgetAgentServerWSWriteLock(conn)
 		a.agentWSMu.Lock()
 		delete(a.agentWSPending, session)
 		if a.agentWSConnections[machineCode] == session {
@@ -137,6 +138,13 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 		defer session.backgroundWG.Done()
 		a.runAgentTelemetryPersistence(sessionCtx, session)
 	}()
+	session.backgroundWG.Add(1)
+	go func() {
+		defer session.backgroundWG.Done()
+		a.runAgentWSConfigNotificationLoop(sessionCtx, session)
+	}()
+	// Reconcile durable pending Apply state on every authenticated reconnect.
+	a.signalAgentWSConfigAvailable(machineCode)
 
 	for {
 		messageType, payload, readErr := conn.ReadMessage()
@@ -414,6 +422,9 @@ func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 		a.agentHeartbeatAt[machineCode] = receivedAt.UnixNano()
 		a.agentWSMu.Unlock()
 		unlockNode()
+		// Config notifications are gated on this session's first durably persisted
+		// heartbeat, never on a timestamp inherited from an earlier connection.
+		session.heartbeatReadyOnce.Do(func() { close(session.heartbeatReady) })
 		// A persisted heartbeat must be acknowledged before optional browser
 		// event fan-out. A slow admin WebSocket must never hold the Agent in
 		// "waiting for authenticated heartbeat" after the Master has accepted it.

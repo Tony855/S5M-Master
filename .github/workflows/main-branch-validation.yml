@@ -1,0 +1,132 @@
+name: Main Branch Validation
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main-validation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  master-postgres:
+    name: Master PostgreSQL 17, race, vet, and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: s5m_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d s5m_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE: "1"
+      S5M_TEST_DATABASE_IS_DISPOSABLE: "1"
+      S5M_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/s5m_test?sslmode=disable
+      S5M_TEST_APP_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/s5m_test?sslmode=disable
+    steps:
+      - name: Checkout exact main commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.27.5"
+          cache-dependency-path: server/go.sum
+      - name: Download and verify Go modules
+        working-directory: server
+        run: |
+          go mod download
+          go mod tidy -diff
+      - name: Run complete PostgreSQL 17 test suite
+        run: bash scripts/lib/run-postgres-tests.sh "$GITHUB_WORKSPACE/server" 1 1 50
+      - name: Run Go race detector
+        working-directory: server
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -p 1 ./...
+      - name: Run Go vulnerability scanner
+        working-directory: server
+        env:
+          GOTOOLCHAIN: local
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+      - name: Run go vet
+        working-directory: server
+        run: go vet ./...
+      - name: Build S5M-Server
+        working-directory: server
+        env:
+          CGO_ENABLED: "0"
+        run: go build -trimpath -ldflags="-s -w" -o /tmp/S5M-Server .
+
+  agent:
+    name: Agent unit tests, race, and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout exact main commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: agent/go.mod
+          cache: true
+          cache-dependency-path: agent/go.sum
+      - name: Run Agent unit tests
+        working-directory: agent
+        run: go test ./...
+      - name: Run Agent race detector
+        working-directory: agent
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race ./...
+      - name: Build Agent
+        working-directory: agent
+        env:
+          CGO_ENABLED: "0"
+        run: go build ./...
+
+  admin-contracts:
+    name: Admin JavaScript syntax and contract tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact main commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: Check admin JavaScript syntax
+        run: |
+          for file in server/web/*.js; do node --check "$file"; done
+      - name: Run admin contract tests
+        run: |
+          node scripts/tests/admin-core.test.js
+          node scripts/tests/proxy-management-state.test.js
+          node scripts/tests/proxy-import-parser.test.js
+          node scripts/tests/admin-node-config.test.js
+          node scripts/tests/admin-agents.test.js
+          node scripts/tests/admin-templates.test.js
+          node scripts/tests/admin-system.test.js
+          node scripts/tests/admin-realtime.test.js
+          node scripts/tests/config-yaml-quick-settings.test.js
+          node scripts/tests/admin-page-response-contracts.test.js
+          node scripts/tests/admin-instance-proxy-mode-feedback.test.js
+          node scripts/tests/admin-websocket-rpc.test.js
+          node scripts/tests/admin-ws-transport.test.js
+          node scripts/tests/admin-loader-concurrency.test.js
+      - name: Run admin stylesheet contract
+        run: python3 scripts/tests/admin-ui-style-contract.test.py

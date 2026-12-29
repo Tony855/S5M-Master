@@ -2399,3 +2399,42 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 
 - 本节登记状态：新增待处理项 7 项（含 1 项仓库门禁权限复核、1 项身份规则一致性、1 项性能专项、3 项 CI/安全验证缺口、1 项 Action 运行时维护）；SmartDNS 旧部署脚本残留说法已纠正，不计入待处理数量。
 - 本轮台账更新前 dev HEAD：`c5a8d22743fc7f902b42ce723ddf87cb215caae5`。本节只记录审查发现与执行要求，不代表任何待处理项已修复或验证通过。
+
+
+### 15.16 Agent WebSocket 配置通知重试与 CI 回归修复（2026-12-30）
+
+- 本阶段继续按已确认的 A+ 架构推进，仅处理 Agent 主 WebSocket 配置通知可靠性与测试验证，不扩展其他功能。
+- `agent_websocket_notifications.go` 中保留持久化 Pending Apply snapshot 为唯一权威来源、轻量 `config.available` 通知与 30 秒周期重查。将通知操作抽成内部可注入函数入口，生产路径仍调用 `sendAgentWSConfigAvailable`；该 seam 仅用于对真实 PostgreSQL 瞬时故障进行可控测试，不改变协议或运行时调度。
+- CI #52563911348 在修复编译错误后，暴露 `TestAgentWSConfigNotificationLoopRechecksPendingSnapshotAfterRetryInterval` 的测试超时。根因是测试将 WebSocket 客户端连接误设为 Master session 的服务器连接，导致帧方向错误；旧 Session fencing 测试也有相同夹具问题，可能形成假阳性。
+- 提交 `0fb3338d9cd3613333d54c427e6f68140ff1b40b` 修复两个测试：分别捕获 Upgrade 后的服务器端 `websocket.Conn`，Master 使用服务端连接写帧，客户端连接接收并断言；并保留 map 初始化修复。
+- 在本节新增的 PostgreSQL 瞬时故障回归测试中，先创建真实 Pending Apply snapshot，再在首次通知查询期间临时重命名 `agent_apply_transactions` 表以注入确定性的读取失败，立即恢复表名；随后验证同一在线 Session 的周期重试再次读取原持久化 snapshot 并成功发送相同 request ID、generation 与 SHA-256。测试清理必须恢复原表名；隔离数据库仍由 `openTestStore` 自动销毁。
+- CI 边界：`52582709811` 针对提交 `0fb3338d9cd3613333d54c427e6f68140ff1b40b` 运行时，Agent 与 Admin jobs 已通过，Master PostgreSQL 17 全量测试仍在运行；不得把该 run 记为全绿。下一提交触发的新 CI 必须在最终同一 SHA 上验证 Master PostgreSQL 17、Race、govulncheck、Vet、Build、Agent 与 Admin 全部通过。
+- 未发布镜像、未创建 Release、未部署或重启 Agent、未操作真实设备。
+
+
+### 15.17 PostgreSQL 瞬时故障测试编译修正（2026-12-30）
+
+- CI #52583295039 在 PostgreSQL 17 全量测试的编译阶段发现 `agent_websocket_notifications_test.go` 将只返回 `error` 的 `sendAgentWSConfigAvailable` 误按两个返回值接收。
+- 已将调用修正为单个 `notifyErr` 接收；生产代码和通知协议不变。
+- 该 CI 的 Agent 与 Admin jobs 均通过；Master job 因上述测试编译错误失败。修正后必须以新提交 SHA 重新运行完整三组 CI，不得复用旧 SHA 结果。
+
+
+### 15.18 A+ 主 WebSocket 异步通知帧严格解析补强（2026-12-30）
+
+- 对 Agent 单 Reader mux 与既有严格 JSON 解码器进行逐路径审查，发现 `config.available` 异步提示帧此前先用宽松的 `json.Unmarshal` 直接解析完整结构，绕过了主 WebSocket 其他响应帧使用的重复 JSON key、未知字段、消息大小及单 JSON 值校验。
+- 该提示只用于唤醒 Agent，配置内容仍必须从 Master 持久化 Pending Apply snapshot 拉取；因此该问题不构成绕过配置授权或直接应用任意 YAML 的路径，但属于协议输入校验不一致，可能让歧义/扩展字段帧被接受为有效提示。
+- 本批修复：所有文本帧在按 `type` 分流前先执行重复 JSON key 检查，防止重复 discriminator 将异步通知伪装成普通同步响应；确认是 `config.available` 后，再统一调用 `decodeAgentWSJSONStrict`，执行未知字段、3 MiB 上限及 trailing JSON 检查。原有 generation、request ID、SHA-256 格式校验、通知合并队列、单 Reader 结构与持久化 snapshot 权威来源保持不变。
+- 新增回归用例覆盖重复 `type` key、未知字段、尾随第二个 JSON 值；现有合法通知合并、无效 generation/digest、响应队列溢出和 Reader 生命周期测试保留。
+- 本节代码修复提交后，必须以最终提交 SHA 重新运行 main-branch-validation 的 Master PostgreSQL 17 全量测试、Race、govulncheck、Vet、Build，以及 Agent Race/Build 与 Admin 合约测试；在最终同 SHA 的全部 jobs 完成前不得标记验收通过。
+- 本批未改变通知协议字段，不发送 YAML，不修改配置授权/Apply 生命周期语义；未发布镜像、未创建 Release、未部署或重启 Agent、未操作真实设备。
+
+### 15.19 A+ 主 WebSocket 单 Reader 与命令 / 撤权消息职责边界复核（2026-12-30）
+
+- 本轮复核纠正此前阶段性报告中的表述：当前命令与授权撤权不是独立 WebSocket 连接，也没有单独的 WebSocket Reader；Agent 通过唯一认证长连接 `/api/v1/agent/ws` 执行心跳、配置、命令和撤权请求/响应。Master 由 `handleAgentWebSocket` 的单一 `ReadMessage` 循环按消息类型分派，并在同一连接上返回对应响应。
+- Agent 在 Welcome 完成后启动唯一 `agentWSReadMux` Reader。该 Reader 只把异步 `config.available` 提示分流到独立合并队列；心跳、配置、命令和撤权等同步请求响应均保留在有界、有序的 `responses` 队列，由当前串行控制循环消费。命令和撤权流程没有另起 Reader，也没有绕过该响应队列直接并发读取 socket。
+- 因此，“命令 / 撤权通道不得注册到主连接异步 Reader mux”的架构约束，应准确解释为：不得为这些同步请求/响应再创建并行 Reader 或异步竞争读取；不能误解为必须新增独立 WebSocket 连接。当前实现符合单 Reader 原则，`config.available` 是唯一独立异步提示类型。
+- Master 的命令 / Apply / 撤权数据库操作继续通过 per-Agent 锁和现有 Session generation fencing 串行化；会话替换与撤权复核在锁保护下执行。JSON 写入使用连接级写锁；Ping 使用 WebSocket 控制帧路径。不得在没有明确协议迁移设计和兼容测试前拆成多条连接。
+- 现有回归覆盖包括：Agent Reader 对 `config.available` 与同步响应的分流、通知合并、响应队列溢出 fail-closed、Reader 生命周期清理；Master 命令/撤权消息类型识别；PostgreSQL 撤权租约、事件投递、clear ACK 重连重放、旧撤权事件未清空时阻止 Fence 清理，以及 Apply snapshot 与撤权 clear ACK 并发测试。
+- 本轮没有发现需要改变现有 WebSocket 连接拓扑的代码缺陷，因此不新增第二条连接、不改变协议字段、不修改会话认证或锁顺序。此前“当前实现与独立命令/撤权 WebSocket 架构约束冲突”的阶段性判断撤销，以本节对实际代码和测试的核对为准。
+- CI 状态纠正：主分支提交 `249ac6d18d8b40ca421efabda3715280de44cfb9` 的 Main Branch Validation run `52630204440` 已 completed/success，Agent、Admin、Master PostgreSQL 17/Race/Vet/Build 三个 Job 全部通过。该结论只适用于该 SHA；后续提交必须按各自 SHA 单独验收。
+- 本轮仅追加架构审计结论与更正记录；未发布镜像、未创建 Release、未部署或重启 Agent、未操作真实设备。

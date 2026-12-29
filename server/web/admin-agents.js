@@ -139,7 +139,9 @@
       return detail.hasConfig ? { label: '已加载', className: 'is-good' } : { label: '未配置', className: 'is-muted' };
     };
     const agentMihomoStatus = (item) => {
-      if (!item || !item.online) return '设备离线，状态未知';
+      const connectionState = item && (item.connectionState || (item.online ? 'online' : 'offline'));
+      if (connectionState === 'unknown') return '主控实时通道断开，Mihomo 状态暂不可确认';
+      if (!item || connectionState !== 'online') return '设备离线，状态未知';
       if (item.mihomoProcessReported && item.mihomoRunning === false) return '进程未运行';
       if (item.mihomoProcessReported && item.mihomoRunning === true) {
         if (item.mihomoApiReported && item.mihomoApiHealthy) return '运行正常';
@@ -154,9 +156,11 @@
       const query = String(agentSearch.value || '').trim().toLowerCase();
       return agentEntries.value.filter(item => {
         const matchesQuery = !query || [item.code, item.remark, item.hostname, item.os, item.arch, item.runtimePlatform].some(value => String(value || '').toLowerCase().includes(query));
+        const connectionState = item.connectionState || (item.online ? 'online' : 'offline');
         const matchesStatus = agentStatusFilter.value === 'all'
-          || (agentStatusFilter.value === 'online' && item.online)
-          || (agentStatusFilter.value === 'offline' && !item.online)
+          || (agentStatusFilter.value === 'online' && connectionState === 'online')
+          || (agentStatusFilter.value === 'offline' && connectionState === 'offline')
+          || (agentStatusFilter.value === 'unknown' && connectionState === 'unknown')
           || (agentStatusFilter.value === 'authorized' && item.authorized)
           || (agentStatusFilter.value === 'unauthorized' && !item.authorized);
         return matchesQuery && matchesStatus;

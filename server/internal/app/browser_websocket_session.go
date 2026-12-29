@@ -451,6 +451,11 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 			snapshot, applyErr := a.createAgentApplySnapshot(ctx, code, requestID)
 			cancel()
 			unlockNode()
+			if applyErr == nil {
+				// The persisted immutable snapshot is authoritative; this signal is
+				// only a wake-up hint and is safe to coalesce or lose on disconnect.
+				a.signalAgentWSConfigAvailable(code)
+			}
 			if applyErr != nil {
 				_ = client.writeJSON(map[string]any{"type": "request.result", "request_id": message.RequestID, "ok": false, "error": applyErr.Error()})
 				return
@@ -461,7 +466,7 @@ func (a *App) handleBrowserEventsWebSocket(w http.ResponseWriter, r *http.Reques
 					"machine_code": code, "request_id": snapshot.RequestID,
 					"generation": snapshot.Generation, "sha256": snapshot.SHA256,
 					"state": snapshot.State,
-					"message": "已创建不可变 Apply 快照；Agent 在线时将按此 generation 拉取并回执。",
+					"message": "已创建不可变 Apply 快照；Agent 在线时将收到变更通知并按此 generation 拉取、应用和回执，断线后重连会自动对账。",
 				},
 			})
 		case "node.config.get":
