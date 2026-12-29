@@ -9,16 +9,15 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-
 )
 
 const (
-	agentWSMaxMessageBytes         = 16 << 10
-	agentWSPingInterval    = 30 * time.Second
-	agentWSHeartbeatTTL    = 5 * time.Minute
-	agentWSMaxVersionBytes = 128
-	agentWSMaxErrorBytes   = 2048
-	)
+	agentWSMaxMessageBytes  = 16 << 10
+	agentWSPingInterval     = 30 * time.Second
+	agentWSHeartbeatTTL     = 5 * time.Minute
+	agentWSMaxVersionBytes  = 128
+	agentWSMaxErrorBytes    = 2048
+)
 
 var agentWSUpgrader = websocket.Upgrader{
 	ReadBufferSize:  4096,
@@ -64,7 +63,7 @@ func runAgentWSPingLoop(ctx context.Context, conn *websocket.Conn, machineCode s
 			// writer. A bounded Ping keeps half-open Agent sessions detectable
 			// without serializing heartbeat/config traffic behind a data write.
 			if err := conn.WriteControl(websocket.PingMessage, []byte("s5m-agent"), time.Now().Add(5*time.Second)); err != nil {
-				fmt.Printf("agent_ws: ping failed machine_code=%q: %s\\n", machineCode, safeAgentWebSocketError("发送心跳探测", err))
+				fmt.Printf("agent_ws: ping failed machine_code=%q: %s\n", machineCode, safeAgentWebSocketError("发送心跳探测", err))
 				_ = conn.Close()
 				return
 			}
@@ -72,16 +71,9 @@ func runAgentWSPingLoop(ctx context.Context, conn *websocket.Conn, machineCode s
 	}
 }
 
-
-
-
-
-
-
-
 // writeAgentWSJSON applies a bounded write deadline to every server-to-Agent
-// frame. Without this, a slow or half-open peer can stall command/config handling
-// indefinitely and make the control channel appear unresponsive.
+// frame. A slow or half-open peer must not stall command/config handling
+// indefinitely or make the control channel appear unresponsive.
 func writeAgentWSJSON(conn *websocket.Conn, machineCode string, payload any) error {
 	messageType := "unknown"
 	switch message := payload.(type) {
@@ -104,59 +96,3 @@ func writeAgentWSJSON(conn *websocket.Conn, machineCode string, payload any) err
 	}
 	return nil
 }
-
-
-
-
-
-// sendAgentWSConfig returns only the configuration assigned to the authenticated machine.
-// buildAgentApplyYAML creates the exact per-Agent runtime candidate from the
-// administrator-saved draft and current authorization/runtime inputs. It never
-// persists a draft or creates an Apply generation.
-
-
-// createAgentApplySnapshot is the sole administrator-approved snapshot creation
-// path. The authorization revision is checked again under the identity lock in
-// PostgreSQL to close the candidate-generation/revocation race.
-
-// validatePendingAgentApplyGeneration prevents a durable but stale Master
-// snapshot from being redelivered after the Agent has already advanced its
-// local lifecycle. The immediately preceding authenticated heartbeat supplies
-// a fresh state report; unknown or stale reports fail closed.
-
-
-// sendAgentWSConfig is read-only with respect to Apply transactions. It can
-// redeliver one exact pending snapshot or report the already-active generation;
-// only the administrator Apply action may allocate a new generation.
-
-
-// ackAgentWSApply binds the receipt to the authenticated WebSocket machine identity.
-
-
-
-
-// ackAgentWSActivated records the second, post-readiness receipt against the
-// authenticated WebSocket identity and immutable transaction snapshot.
-
-
-
-
-// sendAgentWSCommand redelivers the persisted pending command until an ACK is stored.
-
-
-// lockAgentWSCommandContext preserves per-Agent command ordering while allowing
-// unrelated Agents to proceed. Waiters can abandon acquisition on cancellation.
-
-
-// lockAgentWSCommand is retained for context-free tests and lifecycle callers.
-
-
-
-
-
-
-// ackAgentWSCommand persists an ACK only for the currently pending command.
-// Duplicate ACKs are accepted only when the prior result has the same command ID.
-
-
-
