@@ -900,3 +900,13 @@ prune dangling proxy/group/rule references
 - 保持RPC读写分类、全局/每连接并发槽位、request context取消、超时响应、event queue溢出断连、认证版本校验、ticket消费与WebSocket关闭/WaitGroup生命周期原样。
 - 仅按协议/连接域移动代码，不改变RPC路由映射或前端消息协议。
 - 未运行gofmt、编译、单元测试、Race或Vet。
+
+
+### 6.31 Agent WebSocket 协议辅助层与 Mihomo 命令队列归位
+
+- 基线 HEAD：`a0c60a18b71800b8b43909b09526e623badaff71`。
+- 新增 `agent_websocket_protocol.go`，迁移Agent WebSocket消息类型别名、重复JSON成员/规范字段检查、消息解码、心跳/telemetry校验、命令ID生成、诊断脱敏、错误安全格式化及telemetry日志节流纯辅助函数。
+- 将 `queueAgentMihomoUpdate` 与Context版从WebSocket连接文件移入 `handlers_agent_mihomo_update.go`，与对应管理HTTP入口及命令排队流程归属一致。
+- 保持Agent消息JSON合同、字段校验、诊断脱敏规则、命令ID字节数/编码、Mihomo版本与SHA格式验证、授权命令队列调用及浏览器事件发布不变。
+- 从Agent WS生命周期文件移除已迁移的rand/hex/url imports。
+- 未运行gofmt、编译、单元测试、Race或Vet。

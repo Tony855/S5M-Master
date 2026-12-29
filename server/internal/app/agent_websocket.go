@@ -2,13 +2,10 @@ package app
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -80,75 +77,26 @@ func runAgentWSPingLoop(ctx context.Context, conn *websocket.Conn, machineCode s
 	}
 }
 
-type agentWSMessage = agent.WebSocketMessage
 
 // rejectDuplicateAgentJSONMembers rejects ambiguous object members before
  // encoding/json can collapse duplicates or case-fold struct field names.
-func rejectDuplicateAgentJSONMembers(data []byte) error { return agent.RejectDuplicateJSONMembers(data) }
-func isCanonicalAgentJSONMemberName(value string) bool { return agent.IsCanonicalJSONMemberName(value) }
 
-func decodeAgentWSMessage(data []byte) (agentWSMessage, error) {
-	var message agentWSMessage
-	if err := rejectDuplicateAgentJSONMembers(data); err != nil {
-		return message, err
-	}
-	if err := json.Unmarshal(data, &message); err != nil {
-		return message, err
-	}
-	return message, nil
-}
+
 
 // validateAgentWSStatus rejects malformed telemetry before it reaches persistent
 // node status. JSON numbers decode as float64, so integer counters are bounded
 // to the exact-integer range supported by float64.
-func validateAgentWSStatus(status map[string]any) error {
 	return agent.ValidateHeartbeatStatus(status)
 }
 
-func validateAgentWSTelemetry(status map[string]any) error {
 	return agent.ValidateTelemetry(status)
 }
 
-func newAgentCommandID() (string, error) {
-	var id [16]byte
-	if _, err := rand.Read(id[:]); err != nil {
-		return "", fmt.Errorf("生成 Agent 命令 ID 失败: %w", err)
-	}
-	return hex.EncodeToString(id[:]), nil
-}
 
-func (a *App) queueAgentMihomoUpdate(machineCode, version, sha256sum string) error {
-	return a.queueAgentMihomoUpdateContext(context.Background(), machineCode, version, sha256sum)
-}
 
-func (a *App) queueAgentMihomoUpdateContext(ctx context.Context, machineCode, version, sha256sum string) error {
-	machineCode = strings.TrimSpace(machineCode)
-	version = strings.TrimSpace(version)
-	sha256sum = strings.ToLower(strings.TrimSpace(sha256sum))
-	if !regexp.MustCompile("^[A-Za-z0-9_-]{1,64}$").MatchString(machineCode) ||
-		!regexp.MustCompile("^v[0-9]+\\.[0-9]+\\.[0-9]+$").MatchString(version) ||
-		!regexp.MustCompile("^[a-f0-9]{64}$").MatchString(sha256sum) {
-		return fmt.Errorf("机器码、版本号或 SHA-256 格式无效")
-	}
-	commandID, err := newAgentCommandID()
-	if err != nil {
-		return err
-	}
-	command := map[string]string{"id": commandID, "type": "update_mihomo", "version": version, "sha256": sha256sum}
-	payload, err := json.Marshal(command)
-	if err != nil {
-		return fmt.Errorf("生成内核更新命令失败")
-	}
-	if err := a.store.QueueAuthorizedAgentCommandContext(ctx, machineCode, string(payload)); err != nil {
-		if errors.Is(err, ErrAgentCommandPending) {
-			return fmt.Errorf("该 Agent 已有待执行命令，请等待完成后重试")
-		}
-		return fmt.Errorf("Agent 未授权或保存内核更新命令失败: %w", err)
-	}
-	now := time.Now()
-	a.publishBrowserEvent(map[string]any{"type": "agent.command.queued", "machine_code": machineCode, "command_id": command["id"], "command_type": command["type"], "version": version, "at": now.Unix(), "at_ms": now.UnixMilli()})
-	return nil
-}
+
+
+
 
 // writeAgentWSJSON applies a bounded write deadline to every server-to-Agent
 // frame. Without this, a slow or half-open peer can stall command/config handling
@@ -176,54 +124,17 @@ func writeAgentWSJSON(conn *websocket.Conn, machineCode string, payload any) err
 	return nil
 }
 
-func sanitizeAgentWebSocketText(value string) string {
-	detail := strings.TrimSpace(value)
-	// Handle both plain key=value diagnostics and JSON-like quoted fields.
-	detail = regexp.MustCompile(`(?i)(["']?(?:secret|token|password|api[_-]?key)["']?\s*[:=]\s*)("[^"\\]*(?:\\.[^"\\]*)*"|'[^'\\]*(?:\\.[^'\\]*)*'|[^"'[:space:],;}{]+)`).ReplaceAllString(detail, "$1\"[已隐藏]\"")
-	// Authorization headers commonly carry credentials without a token key.
-	detail = regexp.MustCompile(`(?i)(authorization\s*[:=]\s*bearer\s+)[A-Za-z0-9._~+/=-]+`).ReplaceAllString(detail, "$1[已隐藏]")
-	detail = regexp.MustCompile(`([A-Za-z]:)?[/\\\\][^[:space:]\\"']+`).ReplaceAllString(detail, "[路径已隐藏]")
-	detail = strings.Join(strings.Fields(detail), " ")
-	if len(detail) > 600 {
-		detail = detail[:600] + "…"
-	}
-	return detail
-}
+
 
 // sanitizeAgentStatusDiagnostics prevents Agent-provided error details from
 // leaking credentials or local paths into persisted status, logs, and browser events.
-func sanitizeAgentStatusDiagnostics(status map[string]any) {
-	// The Master no longer consumes or exposes Agent-side SmartDNS telemetry.
-	// Apply receipt fields belong to the Mihomo-only V2 transaction path.
-	for _, key := range []string{
-		"smartdns_image_included", "smartdns_available", "smartdns_control_supported",
-		"smartdns_enabled", "smartdns_running", "smartdns_domestic_listener",
-		"smartdns_dns_healthy", "smartdns_version", "smartdns_config_sha256",
-		"smartdns_last_error",
-	} {
-		delete(status, key)
-	}
 
-	for _, key := range []string{"last_error", "traffic_error", "connections_error"} {
-		if value, ok := status[key].(string); ok {
-			status[key] = sanitizeAgentWebSocketText(value)
-		}
-	}
-}
 
-func safeAgentWebSocketError(operation string, err error) string {
-	detail := "未知错误"
-	if err != nil && strings.TrimSpace(err.Error()) != "" {
-		detail = sanitizeAgentWebSocketText(err.Error())
-	}
-	return operation + "失败: " + detail
-}
+
 
 // shouldLogAgentTelemetry rate-limits successful receive diagnostics per Agent.
 // It is independent from persistence throttling and never affects telemetry delivery.
-func shouldLogAgentTelemetry(now, last time.Time, interval time.Duration) bool {
-	return interval > 0 && (last.IsZero() || now.Sub(last) >= interval)
-}
+
 
 func (a *App) handleAgentWebSocket(w http.ResponseWriter, r *http.Request) {
 	machineCode, err := a.agentMachineFromRequestContext(r.Context(), r)
