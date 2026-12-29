@@ -1091,3 +1091,19 @@ prune dangling proxy/group/rule references
 - 进一步按代码实际归属确认：queued命令事件由 `handlers_agent_mihomo_update.go` 发布，updated命令事件由 `agent_websocket_commands.go` 发布，heartbeat ACK/状态事件顺序位于 `agent_websocket_session.go`。
 - 将静态合同测试的组合源扩展为以上三个模块，继续验证queued/updated事件均携带毫秒服务器时间戳，以及heartbeat ACK先于浏览器状态事件。
 - 不改断言内容和运行时行为。
+
+
+### 6.52 Store Context API 单一查询源与代理ID校验下沉（统一批次）
+
+- 基线 HEAD：`8f7a7eb0cf319050576f6507e0f0235b193cf1f8`。
+- 普通Store入口统一委托Context实现，消除重复SQL：
+  - `GetSetting` → `GetSettingContext`
+  - `GetAgentSettings` → `GetAgentSettingsContext`
+  - `ListRegisteredAgentMachineCodes` → Context版本
+  - `ListNodeConfigYAML` / `GetNodeConfig` → Context版本
+  - `ListProxies` → Context版本
+- 对齐 `GetAgentSettings` 的历史投影差异：Context实现原本包含 `agent_remark_*`，普通实现遗漏该字段；现在普通入口统一使用Context投影，确保设备备注不会因调用入口不同而丢失。新增回归测试验证两种入口结果一致且不泄漏无关设置。
+- 将批量代理ID的长度、正数、重复项、存在性校验从HTTP Handler直接访问 `a.store.db` 下沉至 `Store.ValidateExistingProxyIDsContext`；两个批量Handler均传递请求Context，保留原错误文案、`sql.ErrNoRows` 缺失ID语义及404/400映射。
+- 新增代理ID校验测试，覆盖有效集合、重复ID、非正ID、缺失ID与取消Context；未改变代理删除/授权事务、策略复核门禁或提交顺序。
+- 新增/修改文件：`store_settings.go`、`store_node_config.go`、`store_proxies.go`、`store_agent_identity.go`、`handlers_proxy_bulk.go`、`proxy_bulk_test.go`、`store_test.go`。
+- 当前提交完成后，必须以新HEAD CI验证格式、编译、Store/Handler回归与PostgreSQL测试；未完成前不标记通过。

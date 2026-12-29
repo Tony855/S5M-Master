@@ -8,9 +8,7 @@ import (
 )
 
 func (s *Store) GetSetting(key string) (string, error) {
-	var value string
-	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
-	return value, err
+	return s.GetSettingContext(context.Background(), key)
 }
 
 func (s *Store) AgentMachineCredential(machineCode string) (machineToken, legacyToken string, err error) {
@@ -59,24 +57,7 @@ func (s *Store) GetSettingsContext(ctx context.Context) (map[string]string, erro
 }
 
 func (s *Store) GetAgentSettings() (map[string]string, error) {
-	rows, err := s.db.Query(`SELECT key, value FROM settings
-		WHERE key = 'agent_token'
-		   OR key LIKE 'agent_machine_%'
-		   OR key LIKE 'agent_lastseen_%'
-		   OR key LIKE 'agent_status_%'
-		   OR key LIKE 'agent_command_result_%'
-		   OR key LIKE 'agent_command_%'
-		   OR key LIKE 'agent_config_requested_at_%'`)
-	if err != nil { return nil, err }
-	defer rows.Close()
-	result := make(map[string]string)
-	for rows.Next() {
-		var key, value string
-		if err := rows.Scan(&key, &value); err != nil { return nil, fmt.Errorf("读取 Agent 设置失败: %w", err) }
-		result[key] = value
-	}
-	if err := rows.Err(); err != nil { return nil, fmt.Errorf("遍历 Agent 设置失败: %w", err) }
-	return result, nil
+	return s.GetAgentSettingsContext(context.Background())
 }
 
 func (s *Store) CreateSettingIfAbsent(key, value string) (bool, error) {

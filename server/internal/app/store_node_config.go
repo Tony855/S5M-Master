@@ -19,38 +19,11 @@ type NodeConfig struct {
 }
 
 func (s *Store) ListNodeConfigYAML(machineCodes []string) (map[string]string, error) {
-	result := make(map[string]string, len(machineCodes))
-	if len(machineCodes) == 0 { return result, nil }
-	placeholders := make([]string, len(machineCodes))
-	args := make([]any, len(machineCodes))
-	for i, code := range machineCodes { placeholders[i] = "?"; args[i] = code }
-	rows, err := s.db.Query(`SELECT machine_code, yaml_text FROM node_configs WHERE machine_code IN (`+strings.Join(placeholders, ",")+`)`, args...)
-	if err != nil { return nil, err }
-	defer rows.Close()
-	for rows.Next() {
-		var code, yamlText string
-		if err := rows.Scan(&code, &yamlText); err != nil { return nil, err }
-		result[code] = yamlText
-	}
-	if err := rows.Err(); err != nil { return nil, err }
-	return result, nil
+	return s.ListNodeConfigYAMLContext(context.Background(), machineCodes)
 }
 
 func (s *Store) GetNodeConfig(machineCode string) (*NodeConfig, error) {
-	c := &NodeConfig{}
-	err := s.db.QueryRow(
-		`SELECT machine_code, yaml_text, updated_at
-         FROM node_configs WHERE machine_code=?`,
-		machineCode,
-	).Scan(&c.MachineCode, &c.YAML, &c.UpdatedAt)
-
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return c, nil
+	return s.GetNodeConfigContext(context.Background(), machineCode)
 }
 
 func (s *Store) SaveNodeConfig(machineCode, yamlText string) error {

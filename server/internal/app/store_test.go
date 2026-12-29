@@ -839,3 +839,43 @@ func TestUpdatePasswordClearsForcedChangeAndIncrementsAuthVersion(t *testing.T) 
 	if after.AuthVersion != before.AuthVersion+1 { t.Fatalf("auth version=%d, want %d", after.AuthVersion, before.AuthVersion+1) }
 	if after.PasswordHash != "new-hash" { t.Fatal("password hash was not replaced") }
 }
+
+
+func TestGetAgentSettingsAndContextShareTheSameProjection(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "agent-settings-projection.db"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.db.Close()
+
+	if err := store.UpdateSettings(map[string]string{
+		"agent_machine_node-a": "dedicated-token",
+		"agent_remark_node-a":  "边缘节点 A",
+		"agent_status_node-a":  "online",
+		"unrelated_setting":    "excluded",
+	}); err != nil {
+		t.Fatalf("seed Agent settings: %v", err)
+	}
+	ordinary, err := store.GetAgentSettings()
+	if err != nil {
+		t.Fatalf("GetAgentSettings: %v", err)
+	}
+	withContext, err := store.GetAgentSettingsContext(context.Background())
+	if err != nil {
+		t.Fatalf("GetAgentSettingsContext: %v", err)
+	}
+	if len(ordinary) != len(withContext) {
+		t.Fatalf("ordinary projection has %d entries, Context projection has %d", len(ordinary), len(withContext))
+	}
+	for key, want := range withContext {
+		if got := ordinary[key]; got != want {
+			t.Errorf("ordinary[%q] = %q, Context value = %q", key, got, want)
+		}
+	}
+	if ordinary["agent_remark_node-a"] != "边缘节点 A" {
+		t.Fatalf("Agent remark missing from ordinary projection: %#v", ordinary)
+	}
+	if _, ok := ordinary["unrelated_setting"]; ok {
+		t.Fatalf("unrelated setting leaked into Agent projection: %#v", ordinary)
+	}
+}

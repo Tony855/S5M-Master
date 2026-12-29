@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 )
 
 
@@ -21,33 +22,7 @@ import (
 
 
 func (s *Store) ListProxies() ([]Proxy, error) {
-	rows, err := s.db.Query(`SELECT id,name,mode,type,server,port,machine_code,config_json,enabled FROM proxies ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Proxy
-	for rows.Next() {
-		var p Proxy
-		var extra string
-		var en bool
-		if err := rows.Scan(&p.ID, &p.Name, &p.Mode, &p.Type, &p.Server, &p.Port, &p.MachineCode, &extra, &en); err != nil {
-			return nil, err
-		}
-		p.Enabled = en
-		p.Extra = map[string]any{}
-		if err := json.Unmarshal([]byte(extra), &p.Extra); err != nil {
-			return nil, fmt.Errorf("解析代理 %d 的扩展配置失败: %w", p.ID, err)
-		}
-		if p.Extra == nil {
-			p.Extra = map[string]any{}
-		}
-		out = append(out, p)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("遍历代理记录失败: %w", err)
-	}
-	return out, nil
+	return s.ListProxiesContext(context.Background())
 }
 
 func (s *Store) GetProxy(id int64) (*Proxy, error) {
@@ -302,6 +277,49 @@ func (s *Store) deleteProxiesWithRevocationContext(ctx context.Context, proxyIDs
 
 
 
+
+func (s *Store) ValidateExistingProxyIDsContext(ctx context.Context, ids []int64) error {
+	if len(ids) == 0 || len(ids) > 500 {
+		return fmt.Errorf("请选择 1-500 个代理")
+	}
+	seen := make(map[int64]struct{}, len(ids))
+	placeholders := make([]string, len(ids))
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		if id <= 0 {
+			return fmt.Errorf("代理 ID 无效")
+		}
+		if _, exists := seen[id]; exists {
+			return fmt.Errorf("代理 ID %d 重复", id)
+		}
+		seen[id] = struct{}{}
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	query := "SELECT id FROM proxies WHERE id IN (" + strings.Join(placeholders, ",") + ")"
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("批量校验代理 ID 失败: %w", err)
+	}
+	defer rows.Close()
+	found := make(map[int64]struct{}, len(ids))
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return fmt.Errorf("读取代理 ID 校验结果失败: %w", err)
+		}
+		found[id] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("遍历代理 ID 校验结果失败: %w", err)
+	}
+	for _, id := range ids {
+		if _, ok := found[id]; !ok {
+			return fmt.Errorf("代理 ID %d 不存在: %w", id, sql.ErrNoRows)
+		}
+	}
+	return nil
+}
 
 func (s *Store) CountProxiesContext(ctx context.Context) (total, enabled int, err error) {
 	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE enabled) FROM proxies`).Scan(&total, &enabled)
