@@ -153,63 +153,7 @@ type DashboardOverviewSnapshot struct {
 	RegisteredAgentCodes map[string]bool
 }
 
-func (s *Store) GetDashboardOverviewSnapshotContext(ctx context.Context) (*DashboardOverviewSnapshot, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		WITH proxy_counts AS (
-			SELECT COUNT(*) AS total,
-			       COALESCE(SUM(CASE WHEN enabled THEN 1 ELSE 0 END), 0) AS enabled
-			FROM proxies
-		)
-		SELECT pc.total, pc.enabled, s.key, s.value,
-		       (ai.registered_at IS NOT NULL) AS registered
-		FROM proxy_counts pc
-		LEFT JOIN settings s ON (
-			s.key = 'agent_token'
-			OR s.key LIKE 'agent!_machine!_%' ESCAPE '!'
-			OR s.key LIKE 'agent!_lastseen!_%' ESCAPE '!'
-			OR s.key LIKE 'agent!_status!_%' ESCAPE '!'
-		)
-		LEFT JOIN agent_identities ai ON
-			ai.machine_code = SUBSTR(s.key, 15)
-			AND s.key LIKE 'agent!_machine!_%' ESCAPE '!'
-		ORDER BY s.key
-	`)
-	if err != nil {
-		return nil, fmt.Errorf("读取仪表盘数据失败: %w", err)
-	}
-	defer rows.Close()
 
-	snapshot := &DashboardOverviewSnapshot{
-		AgentSettings: make(map[string]string),
-		RegisteredAgentCodes: make(map[string]bool),
-	}
-	firstRow := true
-	for rows.Next() {
-		var total, enabled int
-		var key, value sql.NullString
-		var registered bool
-		if err := rows.Scan(&total, &enabled, &key, &value, &registered); err != nil {
-			return nil, fmt.Errorf("解析仪表盘数据失败: %w", err)
-		}
-		if firstRow {
-			snapshot.ProxyTotal = total
-			snapshot.ProxyEnabled = enabled
-			firstRow = false
-		}
-		if !key.Valid {
-			continue
-		}
-		snapshot.AgentSettings[key.String] = value.String
-		if registered && strings.HasPrefix(key.String, "agent_machine_") {
-			code := strings.TrimPrefix(key.String, "agent_machine_")
-			snapshot.RegisteredAgentCodes[code] = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("遍历仪表盘数据失败: %w", err)
-	}
-	return snapshot, nil
-}
 
 // GetAgentSettings reads only the settings consumed by Agent lists and dashboard telemetry.
 // Avoid scanning unrelated application settings on every admin-page refresh.
@@ -731,112 +675,35 @@ func (s *Store) AckAgentCommandWithConfigContext(ctx context.Context, machineCod
 	return false, false, nil
 }
 
-func (s *Store) CountUsers() (int, error) {
-	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n)
-	return n, err
-}
+
 
 // CountEnabledAdmins verifies that a restored database retains at least one
 // account that can pass the application's current admin authorization gate.
-func (s *Store) CountEnabledAdmins() (int, error) {
-	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM users
-		WHERE role='admin' AND enabled=TRUE
-			AND trim(username) <> '' AND trim(password_hash) <> ''`).Scan(&n)
-	return n, err
-}
 
-func (s *Store) CreateUser(username, hash, role string) error {
-	_, err := s.db.Exec(`INSERT INTO users(username,password_hash,role) VALUES(?,?,?)`, username, hash, role)
-	return err
-}
+
+
 
 // CreateInitialAdmin marks only the newly bootstrapped administrator for a
 // mandatory password change. Existing accounts are never changed by startup.
-func (s *Store) CreateInitialAdmin(username, hash string) error {
-	_, err := s.db.Exec(`INSERT INTO users(username,password_hash,role,must_change_password) VALUES(?,?,'admin',TRUE)`, username, hash)
-	return err
-}
 
-func (s *Store) UserByUsername(name string) (*User, error) {
-	return s.UserByUsernameContext(context.Background(), name)
-}
 
-func (s *Store) UserByUsernameContext(ctx context.Context, name string) (*User, error) {
-	u := &User{}
-	err := s.db.QueryRowContext(ctx, `SELECT id,username,password_hash,role,enabled,auth_version,must_change_password FROM users WHERE username=?`, name).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.Enabled, &u.AuthVersion, &u.MustChangePassword)
-	if err != nil {
-		return nil, err
-	}
-	return u, nil
-}
+
+
+
 
 // UpdatePassword atomically replaces the password only if the previously
 // verified hash is still current, and increments auth_version to revoke every
 // JWT issued before this change.
-func (s *Store) UpdatePassword(id int64, expectedHash, hash string) error {
-	return s.UpdatePasswordContext(context.Background(), id, expectedHash, hash)
-}
+
 
 // UpdatePasswordContext binds the credential update to the initiating request.
-func (s *Store) UpdatePasswordContext(ctx context.Context, id int64, expectedHash, hash string) error {
-	result, err := s.db.ExecContext(ctx, `UPDATE users SET password_hash=?, must_change_password=FALSE, auth_version=auth_version+1 WHERE id=? AND password_hash=?`, hash, id, expectedHash)
-	if err != nil {
-		return err
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected == 0 {
-		return sql.ErrNoRows
-	}
-	return nil
-}
 
-func (s *Store) ListInstances() ([]Instance, error) {
-	rows, err := s.db.Query(`SELECT id,name,machine_code,api_url FROM instances ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Instance
-	for rows.Next() {
-		var i Instance
-		if err := rows.Scan(&i.ID, &i.Name, &i.MachineCode, &i.APIURL); err != nil {
-			return nil, err
-		}
-		out = append(out, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("遍历实例记录失败: %w", err)
-	}
-	return out, nil
-}
 
-func (s *Store) CreateInstance(i *Instance) error {
-	err := s.db.QueryRow(`INSERT INTO instances(name,machine_code,api_url) VALUES(?,?,?) RETURNING id`, i.Name, i.MachineCode, i.APIURL).Scan(&i.ID)
-	if err != nil {
-		return err
-	}
-	return nil
-}
 
-func (s *Store) DeleteInstance(id int64) error {
-	result, err := s.db.Exec(`DELETE FROM instances WHERE id=?`, id)
-	if err != nil {
-		return err
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected == 0 {
-		return sql.ErrNoRows
-	}
-	return nil
-}
+
+
+
+
 
 // ListMachineProxyModes returns one routing mode for every Agent that is
 // visible in the admin device list. A device without an explicit setting uses
