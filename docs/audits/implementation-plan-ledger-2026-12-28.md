@@ -2004,3 +2004,8 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 117.3 本批边界
 - 只改管理后台配置状态投影、读取调度、模板按钮与对应测试/台帐；不改变后端 API、WebSocket 消息类型、配置审批、Apply 或 Agent 协议。
 - 不修改配置数据，不自动保存/Apply，不部署服务、不发布镜像、不操作真实 Agent。
+
+### 117.4 首轮 CI 反馈与合同测试修正
+- 首轮 [Branch Validation #52783574795](https://github.com/Tony855/S5M-Master/actions/runs/52783574795) 的 Admin 合同测试发现既有 `admin-page-response-contracts.test.js` 仍要求实例列表后仅存在单行 proxy-mode 延迟调用；本批将同一延迟任务扩展为 proxy-mode 与配置状态两项并行调度，因此该静态合同断言需要同步覆盖新增读取任务。
+- 这是测试合同与新调度结构不一致，不是配置读取回归；首轮 Admin Agent 管理模块回归测试自身已通过。已将合同断言更新为同时要求保留 proxy-mode 延迟加载并加入配置状态自动加载。
+- 首轮 Documentation validation 已成功；Branch Validation 其余 Master/Agent jobs 与 Chromium Admin Browser Acceptance 在首轮记录时仍运行，不能据此标记全量 CI 通过。最终结果以本轮修正后最新 dev SHA 的全部相关 workflow 为准。

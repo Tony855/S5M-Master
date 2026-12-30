@@ -65,8 +65,8 @@ assert.match(agents[0], /retryAfterRevocation \|\| retryAfterStatusEvent \|\| ag
   'queued refreshes must run after the active Agent list request releases its loading state');
 assert.doesNotMatch(agents[0], /await loadMachineProxyModes\(list\)/,
   'secondary proxy-mode loading must not block the Agent list first render');
-assert.match(agents[0], /Promise\.resolve\(\)\.then\(\(\) => loadMachineProxyModes\(list\)\)/,
-  'proxy-mode data must still load asynchronously after the Agent list snapshot is accepted');
+assert.match(agents[0], /Promise\.resolve\(\)\.then\(\(\) => \{[\s\S]*loadMachineProxyModes\(list\)[\s\S]*loadAgentConfigDetails\(list\)[\s\S]*\}\)/,
+  'proxy-mode and config detail data must load asynchronously after the Agent list snapshot is accepted');
 assert.match(agents[0], /const data = result\.data/);
 assert.match(agents[0], /!data \|\| typeof data !== 'object' \|\| Array\.isArray\(data\)/,
   'malformed Agent list responses must not be treated as an empty list');
