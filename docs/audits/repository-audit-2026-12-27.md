@@ -2881,3 +2881,33 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - Installer Validation 原先仅在 pull_request path match 或 workflow_dispatch 时运行，直接推送 main 的安装器改动不会触发该专项验证。
 - 新增 main push path filter，覆盖安装入口/阶段、Certbot guard、PGDG/APT/Go/PostgreSQL runner、安装器专项测试、workflow 和审计台帐；新增 helper/test 纳入 ShellCheck 与 Bash syntax 检查。
 - 以本批后续台帐提交触发 Installer Validation，并核对其 run head SHA 与最终台帐 SHA 一致。
+
+
+### 批次 114：Native Server Installer 跨进程崩溃恢复缺口（P1，已确认；架构设计完成，生产代码未修复）
+
+**审计证据**
+- `scripts/install-server.sh` 在获取 `installer-lock.sh` 锁后，按顺序 source 五个阶段；所有共享状态、ERR/EXIT trap 与回滚标记都依赖同一个 Bash 进程。
+- `scripts/server-installer/00-preflight.sh` 在应用事务快照建立前已经创建旧环境文件副本、写入 PGDG keyring/source、执行 apt update/install、安装 Go toolchain、enable/start PostgreSQL 17 main cluster；PGDG 状态快照位于 /tmp 临时目录，只由 EXIT trap 清理/恢复。
+- `scripts/server-installer/20-transaction.sh` 的备份目录在 /var/backups，但只在快照完成后才设置 ROLLBACK_READY 并注册 ERR/INT/TERM/HUP trap；备份路径没有独立持久化索引。
+- `scripts/server-installer/30-runtime.sh` 与 `40-https.sh` 会改写 env、数据库角色/库、二进制、systemd、Nginx、Certbot lineage 和 timer。
+- `scripts/server-installer/50-finalize.sh` 只在内存中设置 `S5M_INSTALL_COMMITTED=1`，没有 fsync + atomic rename 的持久化提交标志。
+- SIGKILL、断电、内核崩溃和重启不会执行 Shell trap；下一次安装也没有扫描未完成事务的启动门禁。
+
+**风险**
+- 旧安装快照可能随 /tmp 清理而丢失，而系统包/PG cluster/配置文件已经改变。
+- 新进程无法可靠定位应用备份，也无法区分提交完成与提交前崩溃。
+- 直接重新运行可能覆盖半完成的 env、数据库、二进制或 TLS 资源；盲目回滚又可能删除原本属于用户的数据库/证书。
+- 当前状态不支持“断电自动恢复”承诺。
+
+**修复设计**
+- 已新增 `docs/audits/native-installer-crash-recovery-design-2026-12-30.md`。
+- 从首次 preflight 副作用前创建 root-only 持久化事务目录；journal 原子写入并 fsync；所有阶段/操作记录 intent/result。
+- 启动时在 flock 后、任何副作用前扫描非终态事务；状态未知或快照不完整必须 fail-closed。
+- 将 preflight 快照、应用备份绑定到 transaction ID；快照校验完成后才能执行相应写操作。
+- 提取可跨进程调用的幂等恢复器；每步 inspect/apply/verify；数据库名称和隔离资源 ID 必须事先持久化，禁止因 marker 缺失就删除资源。
+- commit marker 必须在所有健康检查后持久化；APT 软件包不自动卸载。
+- 增加每个写操作边界 SIGKILL、重启恢复两次、备份损坏、DB 名称冲突、systemd/Nginx/Certbot 并发等故障注入测试。
+
+**当前状态**
+- <badge color="warning">生产代码尚未修复</badge> 架构设计已完成；journal foundation 与 fail-closed 启动门禁列为下一实施批次。
+- 不得把现有 shell trap 或本次设计文档描述为 crash recovery 已实现。

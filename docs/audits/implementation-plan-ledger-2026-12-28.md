@@ -1908,3 +1908,27 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 
 - main 与 dev 曾独立编号；已将重号的批次 107、108 标注为 main 侧/dev 侧，保留原始内容和验收结论，避免合并后误读为同一批次。
 - PR #712 已合并到 main；该批仅修正测试夹具同步点和台帐标题，不改变生产恢复行为，不部署、不发布、不操作真实 Agent。
+
+
+## 批次 114 — Native 安装器崩溃恢复架构审计与状态机设计（2026-12-30）
+
+### 114.1 审计发现
+- 审计基线：main `d7d19d605bb1399d136a3aa133cba26cd36864cc`。
+- 安装入口在 flock 后依次 source 00-preflight、20-transaction、30-runtime、40-https、50-finalize。
+- 00-preflight 已在 20-transaction 创建持久化应用备份前修改 PGDG keyring/source、安装 APT 依赖和 Go 工具链、启动 PostgreSQL cluster；其快照位于 `/tmp/INSTALL_TMP_DIR`，仅靠 EXIT trap 恢复。
+- 20-transaction 的 BACKUP 虽位于 /var/backups，但路径只存在于当前 Shell 变量；快照尚未完成时没有持久化事务索引。
+- 50-finalize 的提交标记 `S5M_INSTALL_COMMITTED=1` 仅在内存中，不存在持久化 commit marker。
+- 因而只在 20-transaction 增加 journal 无法覆盖完整事务；必须从 00-preflight 首次副作用之前开始持久化事务记录。
+
+### 114.2 设计决策
+- 新增独立设计文档 `docs/audits/native-installer-crash-recovery-design-2026-12-30.md`，定义持久化双阶段事务、状态机、存储布局、启动门禁、恢复不变量与故障注入矩阵。
+- 事务目录放在 `/var/lib/s5m-server-installer/transactions/<transaction-id>/`，快照不再依赖 /tmp。
+- 状态机：created → preflight_snapshotting → preflight_mutating → application_snapshotting → application_mutating → verifying → committed；异常/崩溃进入 recovery_required，恢复失败或状态不确定进入 manual_intervention_required。
+- APT/Go 软件包作为系统依赖单调副作用，不自动卸载；只恢复本安装器拥有且有完整原始快照的配置和服务状态。
+- PostgreSQL 资源操作必须持久化 intent、固定隔离数据库名，并在恢复时检查真实数据库 owner/name/allow_connections/连接状态；不能因 marker 缺失就 DROP 资源。
+- 先实现 journal foundation 和 fail-closed 启动门禁，再迁移 preflight/application 快照，最后提取幂等恢复器与 crash injection；不把第一阶段误报为完整自动恢复。
+
+### 114.3 本批边界
+- 本批完成架构审计与实施顺序设计，尚未修改安装器生产脚本，也未声称具备自动崩溃恢复。
+- 下一实施批次先实现持久化 journal foundation、启动门禁和状态迁移测试；在此之前，遇到 SIGKILL/断电留下的半成品仍需人工检查。
+- 不部署、不安装/升级真实 S5M-Server、不操作真实 PostgreSQL/Certbot/Nginx、不发布镜像或 Release。
