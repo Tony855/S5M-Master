@@ -2009,3 +2009,5 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 首轮 [Branch Validation #52783574795](https://github.com/Tony855/S5M-Master/actions/runs/52783574795) 的 Admin 合同测试发现既有 `admin-page-response-contracts.test.js` 仍要求实例列表后仅存在单行 proxy-mode 延迟调用；本批将同一延迟任务扩展为 proxy-mode 与配置状态两项并行调度，因此该静态合同断言需要同步覆盖新增读取任务。
 - 这是测试合同与新调度结构不一致，不是配置读取回归；首轮 Admin Agent 管理模块回归测试自身已通过。已将合同断言更新为同时要求保留 proxy-mode 延迟加载并加入配置状态自动加载。
 - 首轮 Documentation validation 已成功；Branch Validation 其余 Master/Agent jobs 与 Chromium Admin Browser Acceptance 在首轮记录时仍运行，不能据此标记全量 CI 通过。最终结果以本轮修正后最新 dev SHA 的全部相关 workflow 为准。
+
+- 自动读取回归用例进一步明确区分设备连接与配置数据来源：授权但离线的设备仍应成功读取主控保存配置；未授权设备不发起读取并显示“未授权”。

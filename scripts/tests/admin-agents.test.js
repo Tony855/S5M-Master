@@ -80,7 +80,7 @@ const agents=sandbox.window.S5MAdminAgents.createAgents({
  const configCalls=[];
  const originalSend=agents.loadAgentConfigDetail;
  // Drive the same scheduler through the public list refresh path.
- const configEntries=Array.from({length:8},(_,i)=>({code:'CFG'+i,authorized:i!==1,online:i!==1}));
+ const configEntries=Array.from({length:8},(_,i)=>({code:'CFG'+i,authorized:i!==2,online:i!==1}));
  agents.agentEntries.value=[];
  // The loader is stubbed at the transport boundary for deterministic concurrency checks.
  const configAgents=sandbox.window.S5MAdminAgents.createAgents({
@@ -104,7 +104,8 @@ const agents=sandbox.window.S5MAdminAgents.createAgents({
  assert.equal(configCalls.length,7,'all authorized first-page devices should be auto-read');
  assert.ok(maxConfigReads<=3,'configuration reads must obey the global concurrency cap');
  assert.equal(configAgents.agentConfigStatus('CFG0').label,'已加载');
- assert.equal(configAgents.agentConfigStatus('CFG1').label,'未授权','unauthorized devices must not be read');
+ assert.equal(configAgents.agentConfigStatus('CFG1').label,'已加载','offline Agents must still report server-stored config');
+ assert.equal(configAgents.agentConfigStatus('CFG2').label,'未授权','unauthorized devices must not be read');
  configAgents.invalidateAgentConfigDetail('CFG0');
  const duplicateA=configAgents.loadAgentConfigDetail('CFG0');
  const duplicateB=configAgents.loadAgentConfigDetail('CFG0');
