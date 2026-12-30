@@ -7,6 +7,12 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/lib/installer-lock.sh"
 s5m_acquire_installer_lock
 
+# Persist a transaction identity before the first preflight system mutation.
+# shellcheck source=lib/installer-transaction-journal.sh
+source "$ROOT/scripts/lib/installer-transaction-journal.sh"
+s5m_journal_begin
+s5m_journal_set_phase installer_running
+
 PHASE_DIR="$ROOT/scripts/server-installer"
 
 # The installer is an ordered set of sourceable phases. All phases execute in

@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # This phase runs only after service and HTTPS health checks have succeeded.
+# Persist commit before disarming rollback; an interrupted process is now distinguishable.
+s5m_journal_set_phase verifying
+s5m_journal_set_status committed
+S5M_INSTALL_COMMITTED=1
 # Final reporting must never turn a successful installation into a failure.
 ROLLBACK_READY=0
 trap - ERR INT TERM HUP
@@ -29,5 +33,4 @@ else
 fi
 
 # Keep the newly installed PGDG source/keyring only after every health check succeeds.
-S5M_INSTALL_COMMITTED=1
 unset _service_unit _service_port _health_file _domain

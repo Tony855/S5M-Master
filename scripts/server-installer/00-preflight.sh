@@ -156,29 +156,40 @@ s5m_restore_postgresql_cluster_state() {
 PG_CLUSTER_ENABLED_BEFORE="$(systemctl is-enabled "$PG_CLUSTER_UNIT" 2>/dev/null || true)"
 PG_CLUSTER_ACTIVE_BEFORE="$(systemctl is-active "$PG_CLUSTER_UNIT" 2>/dev/null || true)"
 PG_CLUSTER_STATE_CAPTURED=1
+_s5m_preflight_cleanup_failed=0
 _s5m_preflight_exit() {
   local exit_status=$?
   trap - EXIT
   if [[ "${S5M_INSTALL_COMMITTED:-0}" != "1" && "${LEGACY_ENV_MIGRATION_CREATED:-0}" == "1" ]]; then
     if ! rm -f -- "$ENV_FILE"; then
       echo "❌ 无法清理本次迁移创建的主控环境文件：$ENV_FILE" >&2
+      _s5m_preflight_cleanup_failed=1
       [[ "$exit_status" -ne 0 ]] || exit_status=1
     fi
   fi
   if [[ "${S5M_INSTALL_COMMITTED:-0}" != "1" && "${PG_CLUSTER_STATE_CAPTURED:-0}" == "1" ]]; then
     if ! s5m_restore_postgresql_cluster_state; then
       echo "❌ PostgreSQL 17 main cluster 服务状态未能恢复到安装前状态：$PG_CLUSTER_UNIT" >&2
+      _s5m_preflight_cleanup_failed=1
       [[ "$exit_status" -ne 0 ]] || exit_status=1
     fi
   fi
   if [[ "${S5M_INSTALL_COMMITTED:-0}" != "1" && "${PGDG_STATE_READY:-0}" == "1" ]]; then
     if ! s5m_restore_pgdg_state "$PGDG_STATE_DIR" "$PGDG_KEYRING_DIR" "$PGDG_KEYRING" "$PGDG_SOURCE_FILE"; then
       echo "❌ PGDG 源/keyring 回滚未能完整恢复；请检查安装输出并人工核对：$PGDG_KEYRING_DIR 与 $PGDG_SOURCE_FILE" >&2
+      _s5m_preflight_cleanup_failed=1
       [[ "$exit_status" -ne 0 ]] || exit_status=1
     fi
   fi
   rm -rf -- "$INSTALL_TMP_DIR" || true
   if [[ -n "${BOOTSTRAP_APT_SOURCE_DIR:-}" ]]; then rm -rf -- "$BOOTSTRAP_APT_SOURCE_DIR" || true; fi
+  if [[ "$(s5m_journal_get_status 2>/dev/null || true)" == "active" ]]; then
+    if [[ "$_s5m_preflight_cleanup_failed" == "1" ]]; then
+      s5m_journal_set_status manual_intervention_required || true
+    else
+      s5m_journal_set_status rolled_back || true
+    fi
+  fi
   exit "$exit_status"
 }
 trap _s5m_preflight_exit EXIT

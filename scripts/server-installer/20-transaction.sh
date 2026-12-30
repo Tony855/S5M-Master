@@ -341,18 +341,22 @@ rollback_install() {
     if printf '%s\\n' "${ROLLBACK_ERRORS[@]}" > "$error_tmp" &&
        mv -f -- "$error_tmp" "$BACKUP/rollback-errors.txt"; then
       echo "❌ 回滚未能完整恢复，共 ${#ROLLBACK_ERRORS[@]} 个关键步骤失败；详情保存在：$BACKUP/rollback-errors.txt" >&2
+      s5m_journal_set_status manual_intervention_required || true
     else
       rm -f -- "$error_tmp" 2>/dev/null || true
       echo "❌ 回滚存在 ${#ROLLBACK_ERRORS[@]} 个关键步骤失败，且错误报告写入失败；请检查备份目录：$BACKUP" >&2
+      s5m_journal_set_status manual_intervention_required || true
     fi
   else
     local complete_tmp="$BACKUP/.rollback-complete.tmp.$$"
     if : > "$complete_tmp" &&
        mv -f -- "$complete_tmp" "$BACKUP/rollback-complete"; then
       echo "✅ 文件与关键系统资源回滚步骤均已成功执行。" >&2
+      s5m_journal_set_status rolled_back || true
     else
       rm -f -- "$complete_tmp" 2>/dev/null || true
       echo "❌ 回滚步骤未报告失败，但 rollback-complete 标记写入失败；回滚状态无法确认：$BACKUP" >&2
+      s5m_journal_set_status manual_intervention_required || true
     fi
   fi
   echo "ℹ️ 安装前 PostgreSQL 备份保留在：$BACKUP/s5m.dump（若存在），供人工恢复使用。" >&2
