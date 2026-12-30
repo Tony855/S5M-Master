@@ -1886,3 +1886,25 @@
 - 增加 main push path filter，覆盖原生安装入口/阶段、Certbot guard、PGDG/APT/Go/PostgreSQL runner、安装器专项测试、工作流自身和两份审计台帐。
 - 将 Certbot guard helper 与 mock 测试纳入 ShellCheck；新增 guard shell test 也在 Bash syntax 检查阶段检查。
 - 该触发配置通过下一次 main 台帐提交触发 Installer Validation，要求其 head SHA 对齐最终台帐 SHA；本次主分支验证与 Installer Validation 的最终结果分别记录。
+
+## 批次 113 — PostgreSQL 恢复测试夹具连接排空与台帐编号澄清（2026-12-30）
+
+### 113.1 Race 偶发失败处理
+
+- 首轮 Installer Validation [#52644826781](https://github.com/Tony855/S5M-Master/actions/runs/52644826781) 的 native Server installer Job 发现 `TestPostgresRestoreRecoveryReconcilesCrashBoundaryCatalogStates/prepared` 偶发看到 1 个活动连接；生产逻辑按设计拒绝恢复，没有放宽活动连接 fail-closed 门禁。
+- 根因处理范围限定为测试夹具生命周期：fixture 创建阶段关闭 marker DB pool 后，测试立即启动恢复检查，缺少对 PostgreSQL 侧连接实际排空的同步点。
+- 在每个 crash-boundary 子测试启动恢复检查前，以及第二次启动幂等检查前，调用现有 `waitForNoFixtureConnections` 等待 fixture 数据库连接排空；超时仍明确失败，不跳过活动连接检查。
+- 未修改 `inspectPendingPostgresRestoreJournal`、恢复状态机、数据库连接门禁或生产配置。
+
+### 113.2 最终验证
+
+PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e5210391fcb827c44dcd6b9248c68e6f6bd` 全部检查成功：
+- [S5M-Server CI #52645642121](https://github.com/Tony855/S5M-Master/actions/runs/52645642121)：PostgreSQL 17 全量测试、Race、vet、build。
+- [Multi-arch no-push #52645642131](https://github.com/Tony855/S5M-Master/actions/runs/52645642131)：AMD64/ARM64 构建成功，未推送。
+- [Installer Validation #52645642188](https://github.com/Tony855/S5M-Master/actions/runs/52645642188)：local PostgreSQL 17 runner、native Server installer、Agent runtime 三个 Job 全部成功。
+- [Documentation Validation #52645642113](https://github.com/Tony855/S5M-Master/actions/runs/52645642113)：成功。
+
+### 113.3 台帐来源标识
+
+- main 与 dev 曾独立编号；已将重号的批次 107、108 标注为 main 侧/dev 侧，保留原始内容和验收结论，避免合并后误读为同一批次。
+- PR #712 已合并到 main；该批仅修正测试夹具同步点和台帐标题，不改变生产恢复行为，不部署、不发布、不操作真实 Agent。
