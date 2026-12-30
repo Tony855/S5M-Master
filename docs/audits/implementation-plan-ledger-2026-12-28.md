@@ -1557,6 +1557,244 @@
 - 修正该测试读取路径，保持 retained 数据库禁连状态在断言前后不变；不修改生产恢复逻辑。
 
 
+## 批次 107 — PostgreSQL restore 取消与维护连接中断故障注入（2026-12-30）
+
+### 审计基线与现状
+- 审计 HEAD：`3f5ca9c3f14b85dc4a8c1e7f97eba50a9828f962`，执行分支：`main`。
+- 批次 63 已覆盖 catalog 查询/扫描/迭代/关闭错误、持久化阶段崩溃恢复、第二次启动幂等、活动数据库连接 fail-closed、权限拒绝和回滚失败时 Store 保持关闭。
+- 复核发现 `TestPostgresRestoreRecoveryContextSurvivesRequestCancellation` 只证明请求取消后独立 recovery context 仍可用；尚未直接验证恢复已经取得 advisory lock、读取 catalog 后再收到取消的行为。
+- 现有子进程 crash tests 覆盖进程退出，不等价于 PostgreSQL maintenance backend 在恢复过程中被断开；缺少该断连边界下 journal 与数据库目录保持不变的直接回归。
+- 旧的 `TestPostgresRestoreStartupRecoversUnambiguousCatalogStates` 已在 `d6bc212a413fe0279d5053bec0ca8c55fc3483e5` 删除：其状态矩阵与 `TestPostgresRestoreRecoveryReconcilesCrashBoundaryCatalogStates` 重复，且旧 fixture 在 Race CI 中出现瞬时活动连接误报。新测试保留在专用 recovery fixture 中；不得恢复旧重复测试，也不得放宽生产活动连接门禁。
+- 基线 Main Branch Validation：[#52634530742](https://github.com/Tony855/S5M-Master/actions/runs/52634530742)，HEAD `3f5ca9c3f14b85dc4a8c1e7f97eba50a9828f962`，三个 Job 全部成功（Master PostgreSQL 17/Race/Vuln/Vet/Build、Agent Race/Build、Admin JS/样式合同）。
+
+### 本批方案
+1. 使用现有 `restoreRecoveryFixture` 和真实 PostgreSQL 17，不修改生产恢复状态机。
+2. 在 `candidate_promoted` 目录状态下先取得与生产相同的 advisory lock，并读取 catalog 快照。
+3. 取消 recovery context 后直接调用恢复协调器，断言恢复立即 fail-closed，journal 原样保留，target/candidate/retained 的存在状态、allow_connections 和数据标记均不变化。
+4. 另一个测试在 catalog 快照读取后，通过 `pg_terminate_backend` 真实终止 maintenance backend，再调用恢复协调器；断言连接错误不会被当作成功，journal 与数据库目录均保持原样。
+5. 不注入生产代码开关、不跳过 Race、不降低超时或活动连接门禁；现有子进程 crash、第二次启动幂等、活动连接和 catalog 故障测试继续保留。
+
+### 实施与验收
+- 新增 `assertPromotedRestoreFixtureUnchanged`、`TestPostgresRestoreRecoveryCancellationPreservesJournalAndCatalog`、`TestPostgresRestoreRecoveryMaintenanceConnectionLossPreservesJournalAndCatalog`，仅扩充 `server/internal/app/postgres_restore_recovery_postgres_test.go`。
+- 代码与台帐同批提交；新 HEAD 的 PostgreSQL 17 全量测试、Race、go vet、Server CI 与 Main Branch Validation 未完成前，不标记本批通过。
+- 不改变恢复生产逻辑、数据库 schema、安装脚本、HTTP/API；不部署、不发布、不操作真实 Agent。
+- 真实 Staging 安装升级/回滚、生产数据库负载仍属外部验收，不由 CI fixture 代替。
+
+
+## 批次 107 — Agent A+ 持久在线与 Master 事件驱动配置交付审计（2026-12-29）
+
+### 107.1 审计基线与分支事实
+
+- 审计仓库：`Tony855/S5M-Master`；审计分支：`dev`。
+- 审计 HEAD：`6166415bfa53e27ae2e78c134cf4c17bbe384c29`。
+- 当前 `main` HEAD：`00ac1ed263e66f17a3fb9c0e7ceaa506ad1c729e`；`dev` 已包含该 main 提交，两个分支当前文件树一致。
+- 历史 PR #691 已于 2026-12-29 合并到 main（merge commit `d7241afcc1fb06cbf5153d43baaab44cd2fa6f4d`），不能继续作为本批待合并 PR。当前 A+ 变更必须先提交到 dev，再创建新的 dev→main PR，CI 通过后合并。
+- 本批只进行代码/协议审计和方案入帐；本条记录本身不代表 A+ 已实施或已通过测试。
+
+### 107.2 当前调用链与已确认事实
+
+**Agent 侧**
+- `agent/control_plane_reconnect.go:runAgentControlPlaneLoop`：Agent 主动建立 WSS；认证/连接失败后指数退避并带随机抖动重连；HTTP health probe 仅诊断，不承载配置、命令或心跳回退。
+- `agent/control_plane_session.go:runAgentWebSocketSession`：读取 welcome 后，启动独立 telemetry publisher 和 controller-route refresh goroutine；主协程仍按顺序执行 heartbeat → 等待 heartbeat.ack → config.request → 等待配置响应 → Apply/ACK/Activated → 命令/撤权相关交换。
+- Agent 心跳成功确认后才标记连接已连接；配置请求仍由 Agent 在每轮会话主循环主动发起。收到 `config.not_approved` 不会关闭控制连接，但没有 Master 主动事件消费器。
+- 当前读写结构是同步 request/response，不是通用异步消息分发器。直接增加 Master 异步帧而不先改造 Agent 单读者/消息分派，会造成 welcome/heartbeat/config/command 的响应错位风险。
+
+**Master 侧**
+- `server/internal/app/agent_websocket_session.go:handleAgentWebSocket`：认证后注册当前 session；同一 Agent 新连接会替换旧 session；旧 session 关闭；每个 heartbeat 和业务请求都做 session-generation/current-session fencing 与授权复核。
+- `agentWSConnection` 当前有连接取消、machine_code、后台 worker waitgroup 和独立 telemetry queue；没有 config-available 通知队列/唤醒机制。
+- `server/internal/app/agent_websocket.go`：服务端每 30 秒 Ping；Pong/read deadline 使用 5 分钟 TTL。Agent welcome 的 heartbeat interval 为 30 秒。
+- `handleAgentWebSocket` 当前将 heartbeat 状态持久化到 `agent_lastseen_<machine_code>` / `agent_status_<machine_code>`，持久化成功后才返回 `heartbeat.ack`。
+- `server/internal/app/agent_websocket_apply.go:sendAgentWSConfig`：仅在收到 Agent `config.request` 后读取 pending immutable snapshot，并做 policy review、generation/lifecycle、request ID 和摘要校验，再返回 `config.sync` / `config.unchanged` / `config.not_approved`。
+- 管理员 Apply 通过 Browser WebSocket RPC 调用 `createAgentApplySnapshot`；快照已持久化，但目前没有在快照提交后主动唤醒对应 Agent session 的配置通知链路。
+- Pending Apply snapshot 本身已是持久化的权威事实来源；可用它实现离线/重启后的恢复对账，不应仅依赖内存事件队列，也不必在没有明确收益前引入重复的 outbox 数据表。
+
+### 107.3 已确认缺口与风险分级
+
+1. **P1 — 配置交付仍是周期性 Agent pull。** 每轮会话均主动发送 `config.request`；Master 不会在管理员 Apply 提交后立即发送 `config.available`。这与已批准的 A+ 目标不符。
+2. **P1 — 协议缺少异步消息分发。** Agent 主循环使用单一同步读者等待特定响应；直接添加异步通知可能被错误解析为 heartbeat/config/command ACK。必须先建立每连接唯一读者、按消息 ID/类型分发响应，以及安全的单写者机制。
+3. **P1 — Apply 事件没有连接级唤醒。** Master session registry 仅管理连接/遥测，没有 per-session config notification signal；Apply snapshot 创建成功后没有即时通知活动 session。
+4. **P1 — 恢复对账需要成为明确连接生命周期步骤。** 新连接/重连后必须主动检查数据库中最新 pending snapshot，而不能假设断线期间的内存通知仍存在；通知重复必须幂等。
+5. **P1 — 在线判断存在两个时间窗口。** WebSocket Ping/Pong read TTL 为 5 分钟；Apply 下发前另要求 Master 最近心跳不超过 90 秒（允许 -30 秒时钟偏差）。这两个窗口服务于不同目的，但目前没有统一状态模型解释其差异。不得直接把其中一个阈值机械改成另一个。
+6. **P2 — 在线状态与业务健康必须分开。** Ping/Pong、持久化 heartbeat、telemetry freshness、配置 Activated、Mihomo readiness 各自表达不同事实；UI 不得用一个 Online 字段替代全部状态。
+7. **P2 — 会话替换与关闭路径已有较强 fencing。** 新 session 替换旧 session、旧连接关闭、heartbeat/request 检查当前 session；本批不应另建第二套 session generation 或破坏既有 lock ordering。
+8. **P2 — 遥测已经使用独立 publisher/持久化 worker。** 配置通知不得复用 telemetry queue，也不得让 telemetry DB 写入阻塞心跳/控制消息。
+9. **P2 — 命令与撤权目前通过同一持久连接但各自有协议/持久化处理。** A+ 必须保持命令 ACK、授权撤权 lease/ACK、Apply ACK/Activated 彼此独立，不可把 config.available 当成通用 command。
+
+### 107.4 A+ 目标实现顺序
+
+**阶段 A：协议读写基础（先完成，不改变业务语义）**
+- Agent 每条连接建立唯一读者和有界消息分发器；welcome、heartbeat ACK、config response、command response、authorization revocation response 按 type/id 路由。
+- 保留每连接单写者/写锁，所有业务写入和 telemetry 写入串行安全；Ping/Pong control frame 继续使用 Gorilla 允许的并发控制写路径。
+- 对未知消息、重复/错序响应、超大帧、超时、连接关闭和旧 binding generation 建立明确处理规则。
+- 保留现有同步事务语义、错误脱敏、超时、fail-closed 与 Apply V2 状态机。
+
+**阶段 B：持久化快照驱动通知**
+- 管理员显式 Apply 创建 immutable snapshot 并成功提交后，按 machine identity 查找当前 session，发送轻量 `config.available`（request ID、generation、SHA-256；不携带 YAML）。
+- 通知仅用于唤醒，不作为授权或配置数据事实来源；Agent 收到后仍发送带目标 generation/request ID 的 `config.request`。
+- Master 再次从 PostgreSQL 读取 pending snapshot，并重新验证 session identity、授权 revision、policy review、generation fence 和摘要后才交付 YAML。
+- 同一 generation 的重复通知幂等；并发 Apply/撤权/配置变更必须由既有 policy mutation lock、per-Agent command lock 和 PostgreSQL Apply Repository fence 处理。
+
+**阶段 C：离线/重启/竞态恢复**
+- Apply 快照持久化后若 Agent 离线，保留 pending snapshot；不要求内存通知存活。
+- Agent 新连接注册并完成首个可信 heartbeat 后，Master 查询最新 pending snapshot；存在则立即发 `config.available`。
+- 通知发送失败/连接关闭时不删除快照、不推进 ACK/Activated、不标记 Apply 失败；重连后重新对账。
+- Agent 收到过期 generation 通知时不直接应用；必须重新请求，Master 返回数据库当前有效快照或明确拒绝。
+- 测试覆盖 Apply 与断线同时发生、通知与 session 替换竞态、Master 重启、Agent 重启、重复通知、授权撤销与 Apply 并发。
+
+**阶段 D：在线状态与后台投影**
+- 明确 Online / Degraded / Offline / Unknown 计算所需事实来源：当前认证 session、最近服务端 heartbeat、Ping/Pong/read deadline、Master 心跳处理/数据库健康。
+- telemetry freshness、Apply state、Activated generation、Mihomo readiness 单独投影，不反向覆盖连接状态。
+- Master 自身不可可靠判断时返回 Unknown，不批量把 Agent 标记 Offline；旧 session 的 close 事件不得覆盖新 session 状态。
+- 心跳 TTL、在线租约和 Apply freshness threshold 先依据代码/负载/测试确定，再决定是否调整；保留服务端收到时间，不信任 Agent 本地时钟。
+
+### 107.5 测试与 CI 验收门槛
+
+- Agent：消息分发单测、并发 reader/writer、响应错序/未知帧、config.available 唤醒、重复通知、断线重连对账、旧 binding/session fencing、race。
+- Master：Apply snapshot commit 后即时通知、离线不丢通知、重连补通知、通知写失败、session superseded、Apply/撤权并发、pending snapshot 仍为唯一权威数据来源。
+- PostgreSQL 17：确认 pending snapshot 持久化、事务提交/失败边界、撤权和策略变更使旧 pending snapshot 失效；不得用 SQLite 替代 PostgreSQL 并发/锁测试。
+- 全量：Agent Go tests/Race/Vet；Server PostgreSQL 17 full tests/Race/Vet/govulncheck；Node contracts；Installer Validation；Admin Browser Acceptance；8 项 PR workflow 全部在同一最终 SHA completed/success。
+- 真实公网反代长连接 soak、Staging 登录/页面与设备真实在线恢复属于外部验收，未执行不得计为 CI 通过。
+
+### 107.6 当前批次状态
+
+- 代码审计：已完成首轮调用链审查；需在实施阶段补齐完整 Agent session 消息时序、所有写入点、Browser Apply commit 后调用点、状态投影和所有现有测试矩阵。
+- 已确认生产代码缺口：Master 事件通知、Agent 异步消息分发、持久化 pending snapshot 的重连对账流程。
+- 本条台账提交后，A+ 尚未进入生产代码实施；不得将本批标记为已实现。
+- 分支流程：只在 dev 实施；完成并在最终 dev SHA 通过完整 CI 后，创建 dev→main PR；PR 检查通过后合并 main。不得直接把未经验证的 dev HEAD 合并到 main。
+- 不部署、不发布镜像、不操作真实 Agent。
+
+
+
+## 批次 108 — A+ 协议迁移边界与消息所有权二次审计（2026-12-29）
+
+### 108.1 审计基线与执行状态
+
+- 仓库：`Tony855/S5M-Master`；分支：`dev`；审计 HEAD：`a7901609a8fab1b8a499becf9676f8ee106ef494`。
+- 台帐文件当前 blob：`46a2561dfb6d3a1c0bd7d11776b664a6ae0c38c1`。
+- 本轮确认该 HEAD 的 GitHub Actions push runs 为空，commit combined status 也没有状态项；因此没有可引用的本批 CI 成功证据。
+- 本批仅补充协议迁移边界审计与实施顺序；没有修改 Agent/Master 生产代码，没有运行 Go/Node/PostgreSQL 测试，也没有创建 PR 或合并。
+
+### 108.2 Agent 端消息所有权补充审计
+
+- `runAgentWebSocketSession` 建立主控制连接后，直接读取 welcome；进入会话后主循环通过同步读函数依次等待 heartbeat ACK、配置响应及后续业务响应。
+- 同一主控制连接还被独立 telemetry publisher 和 controller-route refresh goroutine 使用；telemetry 是单向消息，但共享该连接的写锁。连接 teardown 必须先 cancel 并 join 这两个 goroutine，之后才能释放连接写锁注册。
+- `processAgentCommandWebSocket` 另行建立独立 WebSocket，独立读取 welcome、command deliver、command ACK 确认；它不是主控制连接上的同一读者。迁移时不能把所有 WebSocket 机械合并为一个全局 dispatcher，必须以“每个连接一个 reader owner”为边界。
+- `readAgentWSJSON` / `readAgentWSJSONStrict` 是连接读操作的共享入口；调用者分布在主控制会话、命令流程和授权撤权流程。实施前必须逐个确认连接生命周期和调用时序，禁止保留隐藏的直接 `ReadJSON/ReadMessage` 与新 reader pump 并存。
+- 首次 welcome 读取也必须由该连接 reader owner 管理，或明确作为 reader pump 启动前的唯一同步读取阶段；两者不能同时读。
+- 写入侧现有 `lockAgentWSWrite` 是 per-connection 协调基础。新增 dispatcher 不得创建第二把互不知情的写锁；连接取消后必须 join reader、writer/telemetry、route refresh，再清理连接级注册。
+
+### 108.3 Master 端消息所有权补充审计
+
+- `handleAgentWebSocket` 在认证与 session replacement 后，由单一 handler loop 调用 `conn.ReadMessage` 并解析消息类型；telemetry、heartbeat、config、command、revocation 等均在此入口分流。
+- telemetry 是单向输入；Master 对 telemetry 校验失败不会向 Agent 发送 unsolicited error，避免污染 Agent 当前同步等待的响应。这证明异步帧必须明确区分事件与 request/response，不能把所有错误都当作可任意回写的消息。
+- Master 已有 session cancel、旧 session 替换关闭、后台 Ping/telemetry worker join 及 per-Agent command lock。配置通知必须加入现有 session 生命周期和锁顺序，不得在第二套 registry 中维护影子连接状态。
+- Browser Apply 的 `createAgentApplySnapshot` 成功后目前只返回 request result；该点是未来通知 signal 的唯一合法触发边界。快照创建失败不得发通知；通知失败不得回滚已提交快照或伪造 Apply 失败。
+
+### 108.4 实施顺序修订（对批次 107 阶段 A/B/C 的细化）
+
+1. **连接级 reader owner 与 envelope 类型定义**：先为 Agent 主控制连接实现单一 reader owner；welcome 阶段、同步响应、异步 event 各自定义明确的连接生命周期。为独立 command WebSocket 保留独立 reader owner，不共享跨连接 channel。
+2. **请求关联与路由**：明确 heartbeat ID、config request ID、command ID、revocation request ID 的匹配规则。只有匹配当前 pending request 的响应才可结算；未知、重复、过期或错类型响应按协议错误处理，不得被后续请求误消费。
+3. **事件队列与容量策略**：config.available 使用独立、有界、可合并的事件通道；同一 machine/generation 的重复唤醒可合并。队列满时不能静默丢弃唯一事实，必须依靠 pending snapshot 重连/周期对账恢复；事件只携带唤醒元数据。
+4. **取消与关闭**：reader 阻塞必须由关闭 socket 解除；所有 waiter 收到确定错误；关闭后拒绝新请求；旧 binding generation 的事件不可唤醒新绑定。goroutine 必须全部 join 后再清理连接注册。
+5. **Master session signal**：在 `agentWSConnection` 上加入独立 config signal；单一 handler/writer 路径消费 signal 并发送事件，避免后台 goroutine 与同步响应 writer 争用 Gorilla data write。Ping/Pong 仍走 control frame 路径。
+6. **快照提交与唤醒**：Browser Apply 只在 immutable snapshot 持久化成功后 signal 当前 session；连接不存在/取消/发送失败时保留 pending snapshot。重连认证并完成可信 heartbeat 后执行数据库对账，再补发当前有效 pending generation。
+7. **配置请求仍以数据库为权威**：Agent 收到通知后发起带 generation/request ID 的 config.request；Master 从 PostgreSQL 读取 pending snapshot，并继续执行 policy review、authorization/session fence、generation/lifecycle、digest 校验。通知 payload 不作为配置授权凭据。
+8. **状态投影最后实施**：Online/Degraded/Offline/Unknown 只使用服务端可验证的连接与心跳事实；telemetry freshness、Apply Activated 和 Mihomo readiness 独立展示。保留 30 秒 Ping、5 分钟 read TTL、90 秒 Apply heartbeat freshness 的不同语义，除非独立测量证明需要调整。
+
+### 108.5 新增必须覆盖的回归矩阵
+
+- Agent：welcome 与 reader pump 启动边界；heartbeat ACK 与 config.available 交错；config response 与 command/revocation response 错类型；重复/未知 ID；事件队列满/合并；关闭唤醒所有 waiter；旧 binding generation 事件；telemetry 写入与事件并发；route refresh 退出 join；独立 command WebSocket 不受主连接 dispatcher 影响。
+- Master：Apply commit 后 signal；commit 失败不 signal；无在线 session；signal 与 session superseded 竞态；通知写失败保留 snapshot；重连先认证再补通知；多次 Apply 只交付数据库最新有效快照；撤权/策略变更使旧 snapshot 不可交付；telemetry 输入期间配置事件不阻塞 heartbeat。
+- 并发验证：Agent 与 Server 分别执行 race；PostgreSQL 17 验证 pending snapshot、策略锁和撤权锁的事务边界；禁止用 mock-only 结果替代数据库并发测试。
+- 验收仍遵循批次 107.5：Go tests/Race/Vet、PostgreSQL 17、Node contracts、Installer Validation、Admin Browser Acceptance、完整 8 项 PR workflow 必须指向同一最终 SHA 并全部成功。
+
+### 108.6 当前结论
+
+- 已进一步明确：A+ 的核心不是“增加一个消息类型”，而是每连接单读者所有权、响应关联、事件唤醒、session 生命周期和持久化恢复之间的完整闭环。
+- 生产代码实施仍未开始；测试、CI、dev→main PR 与 main 合并均未完成。
+- 下一批必须先完成 Agent 主连接 reader owner 的最小垂直切片及其测试，再接 Master signal；在 Agent 能正确接收/分流事件前，Master 不得发送 config.available。
+- 不部署、不发布镜像、不操作真实 Agent。
+
+
+## 批次 109 — A+ Agent 主控制连接 reader-owner 迁移前代码定位复核（2026-12-29）
+
+### 109.1 审计范围与证据
+
+本批基于当前 `dev` 文件内容复核以下文件：
+- `agent/control_plane_session.go`
+- `agent/control_plane_reconnect.go`
+- `agent/control_plane_commands.go`
+- `agent/authorization_revocation_client_v2.go`
+- `server/internal/app/agent_websocket_session.go`
+- `server/internal/app/agent_websocket_apply.go`
+- `server/internal/app/browser_websocket_session.go`
+
+复核结果确认 A+ 异步事件分发仍未进入生产代码：
+- Agent 主控制连接仍直接 `conn.ReadJSON(&welcome)` 读取 welcome；后续 `readAgentWSJSON` 直接调用 `conn.ReadJSON`，`readAgentWSJSONStrict` 直接调用 `conn.ReadMessage`。
+- 主控制连接在 heartbeat ACK、配置响应、Apply ACK/Activated、command response 和 authorization revocation response 等阶段仍由同步调用方轮流读取。
+- `control_plane_commands.go` 与 `authorization_revocation_client_v2.go` 复用上述读取 helper；实施时必须先区分它们传入的连接是否为主控制连接，不能将独立 command WebSocket 或其他独立连接错误接入主连接 dispatcher。
+- 主控制连接仍由独立 telemetry publisher / route refresh goroutine 共享写入路径；关闭时的 cancel/join 顺序必须保留。
+- Master 的 `handleAgentWebSocket` 仍由单一 handler loop 直接 `conn.ReadMessage`；`agentWSConnection` 当前初始化 telemetryQueue，但没有 config notification signal。
+- Browser `node.config.apply` 仍在 `createAgentApplySnapshot` 成功后仅向 Browser 返回快照元数据；没有触发 Agent session notification。
+- `sendAgentWSConfig` 仍以 Agent 发来的 `config.request` 为入口，使用现有 policy mutation lock 与 pending snapshot 校验。
+
+### 109.2 本轮确认的精确实施边界
+
+1. 首个可实施垂直切片只覆盖 Agent **主控制连接**：welcome、heartbeat、config response、Apply ACK/Activated、同连接 command/revocation request-response 的读取所有权必须统一到一个 reader owner。
+2. 独立 command WebSocket 保持自己的 reader owner；不得跨连接共享接收 channel 或全局 dispatcher。
+3. 现有 `readAgentWSJSON*` 不能在新 dispatcher 启用后继续对同一连接直接读取。应明确连接注册/上下文传递方式，使调用方等待分发结果，而不是保留两套并发读路径。
+4. welcome 读取采用单一明确方案：要么 reader owner 从握手后即启动并负责 welcome，要么 welcome 作为 reader owner 启动前唯一同步读取；禁止双 reader。
+5. 每个待处理响应必须具备明确的 type 与 request ID 关联；对未知、重复、错类型、过期响应必须返回确定协议错误，不得被后续请求消费。
+6. config.available 使用与同步响应分离的有界事件通道；事件合并/队列满时依靠持久化 Pending Snapshot 对账恢复，不能把内存队列当作唯一事实来源。
+7. Master 端后续应让唯一 handler/writer 生命周期安全消费 config signal，避免新增后台 goroutine 与现有同步 JSON writer 竞争；Apply snapshot commit 失败绝不发 signal。
+8. 重连补通知必须在认证及可信 heartbeat 完成后执行；通知失败不删除 pending snapshot、不伪造 ACK/Activated。
+
+### 109.3 本批状态与验收限制
+
+- 二次代码定位审计：完成。
+- Agent dispatcher 生产代码：未修改。
+- Master config signal / Apply 唤醒 / 重连对账：未修改。
+- 本轮未运行 Go tests、Race、Vet、PostgreSQL 17、Node tests 或 GitHub Actions；不得将代码定位审计记为测试通过。
+- 本轮未创建 A+ 实施 PR，未合并 main，未部署或发布镜像。
+- 当前连接器能够读取/提交 GitHub 文件，但当前会话没有可用的仓库检出与命令执行环境；因此无法对跨端并发协议重构执行本地编译、Race 和数据库验证。未经这些验证不应提交生产代码或创建声称可合并的 PR。
+
+### 109.4 下一批执行要求
+
+- 必须在具备仓库检出及命令执行能力的环境中，按 109.2 的边界实施 Agent 主控制连接 reader-owner 最小垂直切片，并同步新增 dispatcher 单测、旧 helper 调用点迁移测试、连接关闭/取消/race 测试。
+- 在 Agent 单读者分发器完整通过测试前，Master 不得发送 config.available。
+- Agent 阶段通过后再集中实施 Master session config signal、Apply commit 唤醒、重连 Pending Snapshot 对账和 PostgreSQL 17 并发测试。
+- 之后再做在线状态投影；保留 30 秒 Ping、5 分钟 read TTL、90 秒 Apply heartbeat freshness 的既有不同语义，除非有独立测量与测试证明调整必要。
+- 所有代码和测试先落在 `dev`；最终同一 dev SHA 的完整 CI 成功后才创建 dev→main PR 并合并。
+
+
+## 批次 110 — main 已验证变更同步至 dev 与双分支收敛记录（2026-12-30）
+
+### 110.1 同步范围
+
+- PR [#702](https://github.com/Tony855/S5M-Master/pull/702) 已以 merge commit 合并：main → dev。
+- 合并提交：`46547e95bc048111c0d213ae347042e407f5f0ba`。
+- 合并前 PR head：`3f5ca9c3f14b85dc4a8c1e7f97eba50a9828f962`；base dev 合并前 HEAD：`4bddc0024358abbc135ee68c6c82e6ab7537bc1d`。
+- 本次同步保留 dev 原有台帐批次 107–109，并纳入 main 上已完成的 Agent 主 WebSocket reader/mux、Master 配置通知、管理后台与遥测等已审查变更；没有 squash 或重写两侧提交历史。
+
+### 110.2 最终提交验证
+
+以下 workflow 均针对 PR 最终 head `3f5ca9c3f14b85dc4a8c1e7f97eba50a9828f962` 完成，所有执行中的 Job 最终为 success：
+- [S5M-Server CI](https://github.com/Tony855/S5M-Master/actions/runs/52634537861)：PostgreSQL 17 测试、vet、build。
+- [Main Branch Validation](https://github.com/Tony855/S5M-Master/actions/runs/52634530742)：Master PostgreSQL 17 / race / vet / build、Admin JS syntax/contracts、Agent unit/race/build。
+- [Installer Validation](https://github.com/Tony855/S5M-Master/actions/runs/52634537823)：PostgreSQL 17 test runner、native Server installer、Agent runtime。
+- [Admin Browser Acceptance](https://github.com/Tony855/S5M-Master/actions/runs/52634537842)：Chromium 管理后台验收。
+- [Multi-arch validation](https://github.com/Tony855/S5M-Master/actions/runs/52634537907)：AMD64/ARM64 no-push 构建。
+- [Agent image workflow](https://github.com/Tony855/S5M-Master/actions/runs/52634537886)：Agent source/lifecycle/host-isolation、standard 与 RouterOS image validation；stage/promote/archive/Release 步骤 skipped，未发布。
+- [Mihomo DNS integration](https://github.com/Tony855/S5M-Master/actions/runs/52634537817)：成功。
+- [Documentation validation](https://github.com/Tony855/S5M-Master/actions/runs/52634537874)：成功。
+
+### 110.3 当前边界与后续
+
+- PR #702 已合并到 dev；这不等于 main 与 dev 已完全一致，仍需把 dev-only 台帐提交通过 PR 同步回 main，并在完成后双向 compare。
+- A+ 方案的本次同步包含现有 reader/mux 与通知相关实现及测试；不得将分支同步误报为整个 A+ 方案所有后续状态投影/运行验证工作均已完成。后续仍以最新台帐和代码证据为准。
+- 本批未发布 Agent/Server 镜像、未创建 Release、未部署或重启服务、未操作真实 Agent。
+
+
 ### 批次 107 最终验收结果（2026-12-30）
 - 最终代码与测试提交：[`42870dadad775ca233d62549a2350567abed0d73`](https://github.com/Tony855/S5M-Master/commit/42870dadad775ca233d62549a2350567abed0d73)。
 - [Main Branch Validation #52637314533](https://github.com/Tony855/S5M-Master/actions/runs/52637314533) 在该 SHA 上 3/3 jobs 全部成功：
@@ -1567,31 +1805,25 @@
 - 本批没有修改生产恢复状态机、安装脚本、数据库 schema 或 API；修复范围为恢复流程故障注入测试及台帐。
 - 批次 107 的自动化验收完成。真实 Staging 安装/升级/回滚、生产数据库负载、公网 WebSocket soak 仍需外部环境验证，未标记完成。
 
+## 批次 111 — main 恢复测试后续提交与台帐收敛（2026-12-30）
 
-## 批次 108 — 原生安装器 Certbot 续期并发隔离（2026-12-30）
+### 111.1 main 后续提交已同步
 
-### 审计发现
-- 审计基线：main `f167bc6c2404ea51da753463cabe2958d6090271`。
-- 首次 HTTPS 安装会快照 Certbot domain lineage、archive、renewal conf、共享 TLS assets 与 deploy hook；失败时恢复这些资源。
-- 但在首次 HTTPS 安装的证书资源被修改/回滚期间，原有 `certbot.timer` 未提前暂停。定时续期可能与证书目录快照、Certbot 手动签发或失败回滚并发，造成恢复文件与续期写入竞争。
-- 已有 rollback 会恢复 timer 的 enabled/active 状态；本批补上修改证书前的 quiescence barrier，不改变现有 timer 最终状态语义。
+- PR [#706](https://github.com/Tony855/S5M-Master/pull/706) 已合并至 dev，merge commit：`21341d00422d43580eb1cc75e3fe2c584a64d14e`。
+- 本次 main 同步包含提交 `0a4dea41ad3e5a5008fda860c5d9ffd0a3280233`（journal 时间戳比较）、`d96136b333667f5b8f2132c1716ce33f80d31c2c`（拒绝过期 catalog snapshot）、`71e5e6024403f7b233a7882bf1caadf25eb11a81`（取消与数据库夹具隔离）、`42870dadad775ca233d62549a2350567abed0d73`（安全读取 retained marker）。main 最新提交 `f167bc6c2404ea51da753463cabe2958d6090271` 仅补充这些测试的最终验收台帐。
+- 采用双父 merge commit 保留 dev 与 main 历史；main 为第二父提交，dev 为第一父提交。dev 原有 A+ 批次 107–109、批次 110 与 15.20 节均保留。
 
-### 本批整改
-1. 新增 `scripts/lib/certbot-renewal-guard.sh`：先停止 `certbot.timer`，确认 timer 已停止，再读取 `certbot.service` ActiveState；等待正在运行的任务自然结束，默认最多 120 秒。
-2. 不对运行中的 Certbot service 执行 kill/stop；无法暂停 timer、状态未知或续期任务超时均 fail-closed，进入既有 rollback。
-3. 仅在首次 HTTPS 配置且存在 HTTPS 资源快照时执行 guard；已有 HTTPS 复用路径不改变 Certbot timer。
-4. guard 在 rollback trap 已安装后、任何 PostgreSQL 角色/数据库创建前执行；失败时由既有 rollback 恢复安装前 timer enabled/active 状态。
-5. 新增可执行 shell 测试，mock systemctl/sleep 覆盖：正在运行的续期自然完成、timer 停止失败、timer 停止后仍 active、续期服务超时、无效等待参数。
-6. 扩展 Certbot 回滚静态合同测试，并将新 helper/test 纳入 Installer Validation workflow 与 ShellCheck。
+### 111.2 本轮验证结果
 
-### 边界与后续风险
-- 不修改 PostgreSQL 数据恢复算法、Nginx 虚拟主机生成、证书内容、Certbot account、API/schema；不触碰真实主机。
-- SIGKILL/断电导致 shell trap 无法执行的跨进程安装恢复仍未由本批解决；当前备份保留和人工恢复边界必须继续单独审计，不能声称支持自动崩溃恢复。
-- 需在最终包含代码、测试和台帐的 SHA 上通过 Installer Validation、Main Branch Validation；若主分支推送触发的工作流未包含完整 Installer Validation，应额外触发/验证对应 workflow。
+- PR #706 最终 head `230ed5d93d628e260c7eb3b107d28a95f037c139` 的三个检查全部成功：
+  - [S5M-Server CI #52638237827](https://github.com/Tony855/S5M-Master/actions/runs/52638237827)：PostgreSQL 17 全量测试、Race、go vet、build。
+  - [Multi-arch no-push #52638237810](https://github.com/Tony855/S5M-Master/actions/runs/52638237810)：AMD64/ARM64 构建成功，未推送镜像。
+  - [Documentation Validation #52638237829](https://github.com/Tony855/S5M-Master/actions/runs/52638237829)：文档链接检查成功。
+- main 代码最终测试 SHA `42870dadad775ca233d62549a2350567abed0d73` 的 [Main Branch Validation #52637314533](https://github.com/Tony855/S5M-Master/actions/runs/52637314533) 三个 Job 全部成功：Master PostgreSQL 17 / Race / govulncheck / vet / build、Agent Race/Build、Admin JS/样式合同。
+- 本轮 CI 验证的是测试与文档构建；没有发布镜像或创建 Release。
 
+### 111.3 分支收敛状态
 
-### 批次 108 CI 触发补强
-- Installer Validation 原先只由 pull_request path filter 或 workflow_dispatch 触发；直接推送 main 的安装器修复不会自动运行该工作流。
-- 增加 main push path filter，覆盖原生安装入口/阶段、Certbot guard、PGDG/APT/Go/PostgreSQL runner、安装器专项测试、工作流自身和两份审计台帐。
-- 将 Certbot guard helper 与 mock 测试纳入 ShellCheck；新增 guard shell test 也在 Bash syntax 检查阶段检查。
-- 该触发配置通过下一次 main 台帐提交触发 Installer Validation，要求其 head SHA 对齐最终台帐 SHA；本次主分支验证与 Installer Validation 的最终结果分别记录。
+- PR #702、#705、#706 均已合并到 dev；dev 已包含截至 main `f167bc6` 的提交与测试审计结果。
+- 本批之后仍需将 dev-only 台帐内容通过 merge commit PR 同步回 main，并在合并后双向比较分支。不得把单向合并或共同祖先存在误报为分支完全一致。
+- 不部署、不重启服务、不发布镜像、不操作真实 Agent。
