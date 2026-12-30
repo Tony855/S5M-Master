@@ -1851,3 +1851,32 @@
 
 - PR #702、#705、#706、#708、#710 均已合并到 dev；main 当前 HEAD `0cbcadaadad8441c01eca9b73c45b38f0319cecf` 是 dev 的祖先。
 - 当前待办只剩将 dev-only 台帐内容经 PR 同步回 main，并在最终合并后双向 compare；不能以单向 ahead/behind 或 merge base 存在替代最终零差异验证。
+
+
+## 批次 108 — 原生安装器 Certbot 续期并发隔离（2026-12-30）
+
+### 审计发现
+- 审计基线：main `f167bc6c2404ea51da753463cabe2958d6090271`。
+- 首次 HTTPS 安装会快照 Certbot domain lineage、archive、renewal conf、共享 TLS assets 与 deploy hook；失败时恢复这些资源。
+- 但在首次 HTTPS 安装的证书资源被修改/回滚期间，原有 `certbot.timer` 未提前暂停。定时续期可能与证书目录快照、Certbot 手动签发或失败回滚并发，造成恢复文件与续期写入竞争。
+- 已有 rollback 会恢复 timer 的 enabled/active 状态；本批补上修改证书前的 quiescence barrier，不改变现有 timer 最终状态语义。
+
+### 本批整改
+1. 新增 `scripts/lib/certbot-renewal-guard.sh`：先停止 `certbot.timer`，确认 timer 已停止，再读取 `certbot.service` ActiveState；等待正在运行的任务自然结束，默认最多 120 秒。
+2. 不对运行中的 Certbot service 执行 kill/stop；无法暂停 timer、状态未知或续期任务超时均 fail-closed，进入既有 rollback。
+3. 仅在首次 HTTPS 配置且存在 HTTPS 资源快照时执行 guard；已有 HTTPS 复用路径不改变 Certbot timer。
+4. guard 在 rollback trap 已安装后、任何 PostgreSQL 角色/数据库创建前执行；失败时由既有 rollback 恢复安装前 timer enabled/active 状态。
+5. 新增可执行 shell 测试，mock systemctl/sleep 覆盖：正在运行的续期自然完成、timer 停止失败、timer 停止后仍 active、续期服务超时、无效等待参数。
+6. 扩展 Certbot 回滚静态合同测试，并将新 helper/test 纳入 Installer Validation workflow 与 ShellCheck。
+
+### 边界与后续风险
+- 不修改 PostgreSQL 数据恢复算法、Nginx 虚拟主机生成、证书内容、Certbot account、API/schema；不触碰真实主机。
+- SIGKILL/断电导致 shell trap 无法执行的跨进程安装恢复仍未由本批解决；当前备份保留和人工恢复边界必须继续单独审计，不能声称支持自动崩溃恢复。
+- 需在最终包含代码、测试和台帐的 SHA 上通过 Installer Validation、Main Branch Validation；若主分支推送触发的工作流未包含完整 Installer Validation，应额外触发/验证对应 workflow。
+
+
+### 批次 108 CI 触发补强
+- Installer Validation 原先只由 pull_request path filter 或 workflow_dispatch 触发；直接推送 main 的安装器修复不会自动运行该工作流。
+- 增加 main push path filter，覆盖原生安装入口/阶段、Certbot guard、PGDG/APT/Go/PostgreSQL runner、安装器专项测试、工作流自身和两份审计台帐。
+- 将 Certbot guard helper 与 mock 测试纳入 ShellCheck；新增 guard shell test 也在 Bash syntax 检查阶段检查。
+- 该触发配置通过下一次 main 台帐提交触发 Installer Validation，要求其 head SHA 对齐最终台帐 SHA；本次主分支验证与 Installer Validation 的最终结果分别记录。
