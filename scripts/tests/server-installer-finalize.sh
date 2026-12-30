@@ -17,6 +17,8 @@ PY
 output="$(
   bash -Eeuo pipefail -c '
     unset UNIT PORT INSTALL_TMP_DIR S5M_DOMAIN
+    s5m_journal_set_phase() { [[ "$1" == verifying ]]; }
+    s5m_journal_set_status() { [[ "$1" == committed ]]; }
     ROLLBACK_READY=1
     source "$1"
     [[ "$ROLLBACK_READY" == 0 ]]
@@ -31,7 +33,7 @@ grep -Fq '健康: 安装阶段已通过健康检查' <<<"$output"
 printf '{"status":"ok"}\n' >"$TMP/server-health.json"
 output="$(
   UNIT=custom-s5m PORT=8443 INSTALL_TMP_DIR="$TMP" S5M_DOMAIN=bind.example.test \
-    bash -Eeuo pipefail -c 'source "$1"' _ "$FINALIZE"
+    bash -Eeuo pipefail -c 's5m_journal_set_phase() { [[ "$1" == verifying ]]; }; s5m_journal_set_status() { [[ "$1" == committed ]]; }; source "$1"' _ "$FINALIZE"
 )"
 grep -Fq '服务: custom-s5m（端口 8443）' <<<"$output"
 grep -Fq '{"status":"ok"}' <<<"$output"
