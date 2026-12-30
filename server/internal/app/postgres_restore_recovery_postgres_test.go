@@ -213,6 +213,9 @@ func TestPostgresRestoreRecoveryReconcilesCrashBoundaryCatalogStates(t *testing.
 	for _, tc := range cases {
 		t.Run(tc.stage, func(t *testing.T) {
 			fixture := newRestoreRecoveryFixture(t, tc.stage, tc.shape)
+			// Fixture setup closes each marker DB pool; wait until PostgreSQL
+			// has observed all of those connections draining before recovery.
+			fixture.waitForNoFixtureConnections(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			if err := inspectPendingPostgresRestoreJournal(ctx, fixture.cfg); err != nil {
@@ -238,6 +241,7 @@ func TestPostgresRestoreRecoveryReconcilesCrashBoundaryCatalogStates(t *testing.
 				}
 			}
 			// A second startup after the successful reconciliation must be a no-op.
+			fixture.waitForNoFixtureConnections(t)
 			if err := inspectPendingPostgresRestoreJournal(ctx, fixture.cfg); err != nil { t.Fatalf("second startup after recovery: %v", err) }
 		})
 	}
