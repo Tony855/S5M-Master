@@ -384,6 +384,18 @@ trap 'on_install_signal INT 130' INT
 trap 'on_install_signal TERM 143' TERM
 trap 'on_install_signal HUP 129' HUP
 
+# Pause automatic renewal before touching Certbot lineage/TLS assets. The
+# original timer state is snapshotted above and restored by rollback_install.
+if [[ -f "$BACKUP/https-service-state-snapshot" ]]; then
+  # shellcheck source=../lib/certbot-renewal-guard.sh
+  source "$ROOT/scripts/lib/certbot-renewal-guard.sh"
+  if ! s5m_pause_certbot_renewal 120; then
+    rollback_install "无法安全暂停 Certbot 自动续期；未继续修改证书资源"
+    exit 1
+  fi
+fi
+
+
 # Create PostgreSQL resources only after the database snapshot and rollback
 # handlers are armed. Existing roles/passwords/database ownership are untouched.
 if [[ "$APP_ROLE_EXISTED_BEFORE_INSTALL" != "1" ]]; then
