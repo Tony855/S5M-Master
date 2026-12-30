@@ -1,6 +1,13 @@
 name: Admin Browser Acceptance
 
 on:
+  push:
+    branches:
+      - dev
+    paths:
+      - "server/web/**"
+      - "scripts/tests/admin-browser-smoke.test.js"
+      - ".github/workflows/admin-browser-acceptance.yml"
   pull_request:
     paths:
       - "server/web/**"

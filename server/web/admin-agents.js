@@ -51,6 +51,20 @@
     const agentConfigLoading = reactive({});
     const agentConfigErrors = reactive({});
     const agentConfigLoadGenerations = new Map();
+    const agentConfigInflight = new Map();
+    const agentConfigQueue = [];
+    const AGENT_CONFIG_MAX_CONCURRENCY = 3;
+    let agentConfigActive = 0;
+    const pumpAgentConfigQueue = () => {
+      while (agentConfigActive < AGENT_CONFIG_MAX_CONCURRENCY && agentConfigQueue.length) {
+        const job = agentConfigQueue.shift();
+        agentConfigActive++;
+        Promise.resolve().then(job.run).then(job.resolve, job.reject).finally(() => {
+          agentConfigActive--;
+          pumpAgentConfigQueue();
+        });
+      }
+    };
     const agentSourceRouting = reactive({});
     const agentSourceRoutingLoading = reactive({});
     const agentSourceRoutingErrors = reactive({});
@@ -131,6 +145,8 @@
     const clearAgentSessionHistory = () => { agentSessionHistory.value = []; };
     const agentConfigStatus = (code) => {
       const key = String(code || '').trim();
+      const entry = agentEntries.value.find(item => String(item && item.code || '').trim() === key);
+      if (entry && !entry.authorized) return { label: '未授权', className: 'is-muted' };
       if (!key || agentConfigLoading[key]) return { label: '读取中', className: 'is-pending' };
       if (agentConfigErrors[key]) return { label: '读取失败', className: 'is-error' };
       const detail = agentConfigDetails[key];
@@ -170,7 +186,11 @@
     watch(selectedAgentCode, code => {
       sourcePoolDraft.name = '';
       sourcePoolDraft.cidr = '';
-      if (page.value === 'instances' && code) loadAgentSourceRouting(code);
+      if (page.value === 'instances' && code) {
+        loadAgentSourceRouting(code);
+        const entry = agentEntries.value.find(item => String(item && item.code || '').trim() === String(code).trim());
+        if (entry && entry.authorized) loadAgentConfigDetail(code);
+      }
     });
     const visibleAgentEntries = computed(() => filteredAgentEntries.value.slice(0, visibleAgentCount.value));
     const showMoreAgentEntries = () => {
@@ -185,39 +205,83 @@
         selectedAgentCode.value = items.length ? items[0].code : '';
       }
     });
+    watch([visibleAgentCount, filteredAgentEntries], () => {
+      if (page.value === 'instances') {
+        loadAgentConfigDetails(filteredAgentEntries.value.slice(0, visibleAgentCount.value));
+      }
+    });
+    watch(page, pageName => {
+      if (pageName === 'instances') {
+        loadAgentConfigDetails(filteredAgentEntries.value.slice(0, visibleAgentCount.value));
+      }
+    });
     const invalidateAgentConfigDetail = (code) => {
       const key = String(code || '').trim();
       if (!key) return;
       agentConfigLoadGenerations.set(key, (agentConfigLoadGenerations.get(key) || 0) + 1);
+      agentConfigInflight.delete(key);
       agentConfigLoading[key] = false;
       delete agentConfigDetails[key];
       delete agentConfigErrors[key];
     };
-    const loadAgentConfigDetail = async (code) => {
+    const loadAgentConfigDetail = (code, options = {}) => {
       const key = String(code || '').trim();
-      if (!key || agentConfigLoading[key]) return;
+      if (!key) return Promise.resolve(null);
+      const current = agentConfigInflight.get(key);
+      if (current) return current;
+      if (!options.force && agentConfigDetails[key]) return Promise.resolve(agentConfigDetails[key]);
       const generation = (agentConfigLoadGenerations.get(key) || 0) + 1;
       agentConfigLoadGenerations.set(key, generation);
       agentConfigLoading[key] = true;
       delete agentConfigErrors[key];
-      try {
-        const result = await sendBrowserWSControl({ type: 'node.config.get', machine_code: key });
-        const data = result.data || result;
-        if (agentConfigLoadGenerations.get(key) !== generation) return;
-        agentConfigDetails[key] = {
-          needsReview: data.needs_review === true,
-          reviewReason: String(data.review_reason || ''),
-          candidateSHA: String(data.candidate_sha256 || ''),
-          hasConfig: typeof data.config_yaml === 'string' && data.config_yaml.trim().length > 0,
-          loadedAt: Date.now()
-        };
-      } catch (error) {
-        if (agentConfigLoadGenerations.get(key) === generation) {
-          agentConfigErrors[key] = error && error.message ? error.message : '读取设备配置状态失败。';
+      let resolveRequest;
+      let rejectRequest;
+      const request = new Promise((resolve, reject) => {
+        resolveRequest = resolve;
+        rejectRequest = reject;
+      });
+      const trackedRequest = request.finally(() => {
+        if (agentConfigInflight.get(key) === trackedRequest) agentConfigInflight.delete(key);
+      });
+      agentConfigInflight.set(key, trackedRequest);
+      agentConfigQueue.push({
+        resolve: resolveRequest,
+        reject: rejectRequest,
+        run: async () => {
+          if (agentConfigLoadGenerations.get(key) !== generation) return null;
+          try {
+            const result = await sendBrowserWSControl({ type: 'node.config.get', machine_code: key });
+            const data = result && result.data ? result.data : result;
+            if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('服务器返回的设备配置数据格式无效');
+            if (agentConfigLoadGenerations.get(key) !== generation) return null;
+            const detail = {
+              needsReview: data.needs_review === true,
+              reviewReason: String(data.review_reason || ''),
+              candidateSHA: String(data.candidate_sha256 || ''),
+              hasConfig: typeof data.config_yaml === 'string' && data.config_yaml.trim().length > 0,
+              loadedAt: Date.now()
+            };
+            agentConfigDetails[key] = detail;
+            delete agentConfigErrors[key];
+            return detail;
+          } catch (error) {
+            if (agentConfigLoadGenerations.get(key) === generation) {
+              agentConfigErrors[key] = error && error.message ? error.message : '读取设备配置状态失败。';
+            }
+            return null;
+          } finally {
+            if (agentConfigLoadGenerations.get(key) === generation) agentConfigLoading[key] = false;
+          }
         }
-      } finally {
-        if (agentConfigLoadGenerations.get(key) === generation) agentConfigLoading[key] = false;
-      }
+      });
+      pumpAgentConfigQueue();
+      return trackedRequest;
+    };
+    const loadAgentConfigDetails = (items) => {
+      const eligible = (Array.isArray(items) ? items : [])
+        .filter(item => item && item.authorized && item.code)
+        .slice(0, AGENT_LIST_INITIAL_RENDER_COUNT);
+      return Promise.all(eligible.map(item => loadAgentConfigDetail(item.code)));
     };
     const loadAgentSourceRouting = async (code) => {
       const machineCode = String(code || '').trim();
@@ -432,7 +496,10 @@
           }
           // Render the authoritative Agent list immediately. Proxy-mode data
           // is secondary and must not hold the first-render loading state open.
-          if (page.value === 'instances') Promise.resolve().then(() => loadMachineProxyModes(list));
+          if (page.value === 'instances') Promise.resolve().then(() => {
+            loadMachineProxyModes(list);
+            loadAgentConfigDetails(list);
+          });
         }
       } catch (e) {
         if (!hasExistingData) {
@@ -774,7 +841,7 @@
       agentSearch, agentStatusFilter, filteredAgentEntries, selectedAgentCode, selectedAgent,
       visibleAgentEntries, showMoreAgentEntries, selectAgentDevice, findAgentEntryIndex,
       agentConfigDetails, agentConfigLoading, agentConfigErrors, agentConfigStatus, agentMihomoStatus,
-      loadAgentConfigDetail, invalidateAgentConfigDetail,
+      loadAgentConfigDetail, loadAgentConfigDetails, invalidateAgentConfigDetail,
       agentSourceRouting, agentSourceRoutingLoading, agentSourceRoutingErrors, sourcePoolDraft, sourcePoolBusy,
       sourceRoutingDrafts, sourceRoutingPreviews, sourceRoutingBusy, loadAgentSourceRouting,
       sourcePoolAllocationCount, sourceProxyAssignment, isSourceProxySelected, invalidateSourceRoutingPreview,

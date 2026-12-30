@@ -65,8 +65,8 @@ assert.match(agents[0], /retryAfterRevocation \|\| retryAfterStatusEvent \|\| ag
   'queued refreshes must run after the active Agent list request releases its loading state');
 assert.doesNotMatch(agents[0], /await loadMachineProxyModes\(list\)/,
   'secondary proxy-mode loading must not block the Agent list first render');
-assert.match(agents[0], /Promise\.resolve\(\)\.then\(\(\) => loadMachineProxyModes\(list\)\)/,
-  'proxy-mode data must still load asynchronously after the Agent list snapshot is accepted');
+assert.match(agents[0], /Promise\.resolve\(\)\.then\(\(\) => \{[\s\S]*loadMachineProxyModes\(list\)[\s\S]*loadAgentConfigDetails\(list\)[\s\S]*\}\)/,
+  'proxy-mode and config detail data must load asynchronously after the Agent list snapshot is accepted');
 assert.match(agents[0], /const data = result\.data/);
 assert.match(agents[0], /!data \|\| typeof data !== 'object' \|\| Array\.isArray\(data\)/,
   'malformed Agent list responses must not be treated as an empty list');
@@ -323,8 +323,12 @@ assert.ok(agentWorkspace[0].includes('重新读取配置状态'),
   'configuration detail must allow an explicit refresh after a successful read');
 assert.match(agentModuleSource, /const visibleAgentEntries = computed\(\(\) => filteredAgentEntries\.value\.slice\(0, visibleAgentCount\.value\)\)/,
   'the device table must retain bounded initial rendering');
-assert.match(agentModuleSource, /const loadAgentConfigDetail = async \(code\) => \{[\s\S]*node\.config\.get/,
+assert.match(agentModuleSource, /const loadAgentConfigDetail = \(code, options = \{\}\) => \{[\s\S]*node\.config\.get/,
   'configuration status must be read from the authoritative node configuration endpoint');
+assert.match(agentModuleSource, /const loadAgentConfigDetails = \(items\) => \{/,
+  'visible authorized devices must be loaded through the bounded batch scheduler');
+assert.match(agentModuleSource, /AGENT_CONFIG_MAX_CONCURRENCY = 3/,
+  'configuration status reads must have a fixed concurrency ceiling');
 assert.match(agentModuleSource, /needsReview: data\.needs_review === true/,
   'configuration review state must only be displayed when the server explicitly reports it');
 assert.ok(realtimeModuleSource.includes('appendAgentCommandHistory(code, queued, commandID'),

@@ -1983,3 +1983,39 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - APT 安装的系统依赖仍按设计作为单调副作用，不自动卸载。
 - 现有 preflight EXIT trap 仍是同进程恢复路径；跨进程恢复器尚未实现。
 - 下一阶段需要把 application BACKUP 目录、数据库 dump 完整性、数据库隔离名称和资源操作 intent/result 绑定同一 transaction ID；之后才能实现可重复执行的 inspect/apply/verify 恢复器。
+
+
+## 批次 117 — Agent 设备配置状态自动读取与并发控制（2026-12-30）
+
+### 117.1 审计结论与数据来源
+- 基线：dev `04c6a88a8fce96409dca04f3ccd1244e1fb40fd0`。
+- `server/web/admin-agents.js` 的 `agentConfigStatus` 在 `agentConfigDetails[code]` 尚无缓存时直接显示“未读取”；原有 `loadAgentConfigDetail` 仅由设备详情中的手动按钮触发，因此首次进入设备管理页容易长期显示“未读取”。
+- `node.config.get` 经浏览器 WebSocket 转发到主控服务器的节点配置 HTTP handler，读取主控数据库中保存/生成的配置候选，并非向 Agent 实时读取本地配置文件。因此 Agent 离线不应被直接映射为“配置不可读取”；应将服务器 WebSocket/接口实际返回作为读取结果。
+- 配置读取只对已授权设备执行；未授权设备显示“未授权”，避免把权限拒绝误显示为“未配置”。
+
+### 117.2 本批实施方案
+1. 进入设备管理页并取得设备列表后，自动读取当前首屏最多 30 台已授权设备的配置状态；使用全局最多 3 个并发请求，避免设备较多时集中冲击 WebSocket/RPC。
+2. 选中设备时自动确保该设备配置状态已读取；与列表自动读取共享同一 machine code 的 in-flight Promise，避免重复请求。
+3. 已成功读取的结果缓存复用；提供强制重新读取选项，手动按钮明确绕过成功缓存。
+4. 继续保留 generation fencing；失效或被替代的请求不得覆盖新状态。错误结果独立显示，不得折叠为“未配置”。
+5. 设备离线不阻止读取服务器持久化配置；读取失败以真实请求错误呈现。未授权设备不发起配置读取。
+6. 补充模块回归测试，覆盖自动读取、重复请求合并、并发上限、失败与手动重读。
+
+### 117.3 本批边界
+- 只改管理后台配置状态投影、读取调度、模板按钮与对应测试/台帐；不改变后端 API、WebSocket 消息类型、配置审批、Apply 或 Agent 协议。
+- 不修改配置数据，不自动保存/Apply，不部署服务、不发布镜像、不操作真实 Agent。
+
+### 117.4 首轮 CI 反馈与合同测试修正
+- 首轮 [Branch Validation #52783574795](https://github.com/Tony855/S5M-Master/actions/runs/52783574795) 的 Admin 合同测试发现既有 `admin-page-response-contracts.test.js` 仍要求实例列表后仅存在单行 proxy-mode 延迟调用；本批将同一延迟任务扩展为 proxy-mode 与配置状态两项并行调度，因此该静态合同断言需要同步覆盖新增读取任务。
+- 这是测试合同与新调度结构不一致，不是配置读取回归；首轮 Admin Agent 管理模块回归测试自身已通过。已将合同断言更新为同时要求保留 proxy-mode 延迟加载并加入配置状态自动加载。
+- 首轮 Documentation validation 已成功；Branch Validation 其余 Master/Agent jobs 与 Chromium Admin Browser Acceptance 在首轮记录时仍运行，不能据此标记全量 CI 通过。最终结果以本轮修正后最新 dev SHA 的全部相关 workflow 为准。
+
+- 自动读取回归用例进一步明确区分设备连接与配置数据来源：授权但离线的设备仍应成功读取主控保存配置；未授权设备不发起读取并显示“未授权”。
+
+- 对分页与筛选补齐自动读取触发：设备列表扩大可见范围、筛选结果变化或切回设备管理页时，自动补齐当前可见已授权设备的配置状态；请求仍通过相同去重与 3 并发调度器。
+
+### 117.5 第二轮 CI 反馈与静态合同修正
+- 最新 Branch Validation 首轮 Admin 合同测试再次发现旧静态断言将 `loadAgentConfigDetail` 的函数签名固定为 `async (code)`；本批为实现跨页面共享 in-flight Promise 与全局并发队列，已改为返回受控 Promise 的 `(code, options = {})`，所以旧断言需要同步更新。
+- 已将合同调整为验证新签名仍请求 `node.config.get`，并新增检查批量调度器及 3 并发上限；不放宽实际行为断言。
+
+- 第三处旧合同位于 `admin-instance-proxy-mode-feedback.test.js`，同样固定要求单行 proxy-mode 延迟加载；已更新为验证 proxy-mode 与配置状态批量读取都保留在实例列表接受后的异步任务中。

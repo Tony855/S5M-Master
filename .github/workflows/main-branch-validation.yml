@@ -1,8 +1,9 @@
-name: Main Branch Validation
+name: Branch Validation
 
 on:
   push:
     branches:
+      - dev
       - main
   workflow_dispatch:
 
@@ -10,8 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: main-validation-${{ github.ref }}
-  cancel-in-progress: false
+  group: branch-validation-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   master-postgres:
@@ -38,7 +39,7 @@ jobs:
       S5M_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/s5m_test?sslmode=disable
       S5M_TEST_APP_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/s5m_test?sslmode=disable
     steps:
-      - name: Checkout exact main commit
+      - name: Checkout exact branch commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
