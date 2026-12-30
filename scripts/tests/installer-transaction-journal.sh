@@ -28,6 +28,8 @@ s5m_journal_begin >/dev/null
 second="$S5M_INSTALLER_TRANSACTION_DIR"
 s5m_journal_set_status committed
 s5m_journal_begin >/dev/null
+third="$S5M_INSTALLER_TRANSACTION_DIR"
+s5m_journal_set_status rolled_back
 
 mkdir -m 0700 "$S5M_INSTALLER_STATE_DIR/corrupt"
 if s5m_journal_begin 2>"$tmp/corrupt.log"; then
