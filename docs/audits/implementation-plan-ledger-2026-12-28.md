@@ -2017,3 +2017,5 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 117.5 第二轮 CI 反馈与静态合同修正
 - 最新 Branch Validation 首轮 Admin 合同测试再次发现旧静态断言将 `loadAgentConfigDetail` 的函数签名固定为 `async (code)`；本批为实现跨页面共享 in-flight Promise 与全局并发队列，已改为返回受控 Promise 的 `(code, options = {})`，所以旧断言需要同步更新。
 - 已将合同调整为验证新签名仍请求 `node.config.get`，并新增检查批量调度器及 3 并发上限；不放宽实际行为断言。
+
+- 第三处旧合同位于 `admin-instance-proxy-mode-feedback.test.js`，同样固定要求单行 proxy-mode 延迟加载；已更新为验证 proxy-mode 与配置状态批量读取都保留在实例列表接受后的异步任务中。

@@ -23,7 +23,7 @@ assert.match(agentModule, /machineProxyModeLoading\[machineCode\] \|\| machinePr
   'saving must be blocked while the mode is loading or failed');
 assert.match(html, /:disabled="machineProxyModeLoading\[selectedAgent\.code\] \|\| Boolean\(machineProxyModeLoadErrors\[selectedAgent\.code\]\)"/,
   'mode selector and save action must stay disabled until a valid value is loaded');
-assert.match(agentModule, /page\.value === 'instances'\) Promise\.resolve\(\)\.then\(\(\) => loadMachineProxyModes\(list\)\)/,
+assert.match(agentModule, /page\.value === 'instances'\) Promise\.resolve\(\)\.then\(\(\) => \{[\s\S]*loadMachineProxyModes\(list\)[\s\S]*loadAgentConfigDetails\(list\)[\s\S]*\}\)/,
   'proxy modes must load asynchronously only for the instances page, without blocking unrelated Agent list refreshes');
 assert.match(agentModule, /generation !== hostIsolationLoadGeneration \|\| hostIsolationMachineCode\.value !== machineCode/,
   'late host-isolation responses must not overwrite another Agent dialog');
