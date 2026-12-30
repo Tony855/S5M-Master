@@ -1827,3 +1827,27 @@
 - PR #702、#705、#706 均已合并到 dev；dev 已包含截至 main `f167bc6` 的提交与测试审计结果。
 - 本批之后仍需将 dev-only 台帐内容通过 merge commit PR 同步回 main，并在合并后双向比较分支。不得把单向合并或共同祖先存在误报为分支完全一致。
 - 不部署、不重启服务、不发布镜像、不操作真实 Agent。
+
+## 批次 112 — main 安装器加固同步与最终回同步准备（2026-12-30）
+
+### 112.1 main → dev 合并
+
+- PR [#710](https://github.com/Tony855/S5M-Master/pull/710) 已合并到 dev，merge commit：`5b95f33e7e308da4e15634f513829124a994fba5`。
+- 纳入 main 提交 `4feabb9c83bfe506d866dceae43cb7dc4ca4dc05`：首次 HTTPS 安装证书事务前暂停 Certbot timer，等待正在执行的续期自然结束；状态未知、timer 停止失败或超时均 fail-closed，进入既有 rollback，不强杀续期服务。
+- 纳入 main 提交 `0cbcadaadad8441c01eca9b73c45b38f0319cecf`：Installer Validation 增加 main push path filters，并将 Certbot guard helper/test 纳入 Bash syntax 与 ShellCheck。
+- 保留 dev 原有 A+ 批次 107–111、批次 110、15.20 节，以及 main 侧批次 108/102 的审计细节。
+
+### 112.2 最终 SHA 验证
+
+- PR #710 最终 head `d5a8ef1f4d687a116470b390d8983adc052468f0` 的适用检查全部成功：
+  - [Installer Validation #52641724040](https://github.com/Tony855/S5M-Master/actions/runs/52641724040)：PostgreSQL 17 local runner、native Server installer、Agent runtime 三个 Job 成功。
+  - [S5M-Server CI #52641723825](https://github.com/Tony855/S5M-Master/actions/runs/52641723825)：PostgreSQL 17 全量测试、Race、vet、build 成功。
+  - [Mihomo DNS integration #52641723870](https://github.com/Tony855/S5M-Master/actions/runs/52641723870)：成功。
+  - [Documentation Validation #52641723823](https://github.com/Tony855/S5M-Master/actions/runs/52641723823)：成功。
+- main 最新提交 `0cbcadaadad8441c01eca9b73c45b38f0319cecf` 的 [Main Branch Validation #52640920827](https://github.com/Tony855/S5M-Master/actions/runs/52640920827) 三个 Job 全部成功；[Installer Validation #52640920789](https://github.com/Tony855/S5M-Master/actions/runs/52640920789) 三个 Job 全部成功。
+- 本批只同步安装器代码/测试/工作流与审计台帐；没有部署、重启、发布镜像、创建 Release 或操作真实 Agent。
+
+### 112.3 分支回同步状态
+
+- PR #702、#705、#706、#708、#710 均已合并到 dev；main 当前 HEAD `0cbcadaadad8441c01eca9b73c45b38f0319cecf` 是 dev 的祖先。
+- 当前待办只剩将 dev-only 台帐内容经 PR 同步回 main，并在最终合并后双向 compare；不能以单向 ahead/behind 或 merge base 存在替代最终零差异验证。
