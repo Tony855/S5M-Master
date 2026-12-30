@@ -1932,3 +1932,31 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 本批完成架构审计与实施顺序设计，尚未修改安装器生产脚本，也未声称具备自动崩溃恢复。
 - 下一实施批次先实现持久化 journal foundation、启动门禁和状态迁移测试；在此之前，遇到 SIGKILL/断电留下的半成品仍需人工检查。
 - 不部署、不安装/升级真实 S5M-Server、不操作真实 PostgreSQL/Certbot/Nginx、不发布镜像或 Release。
+
+## 批次 115 — Native 安装器持久化事务日志与中断安装启动门禁（2026-12-30）
+
+### 115.1 实现内容
+- 新增 scripts/lib/installer-transaction-journal.sh，事务记录写入 /var/lib/s5m-server-installer/transactions/<transaction-id>/；目录 0700、记录文件 0600。
+- 记录写入采用同目录临时文件、文件 fsync、原子 rename、目录 fsync；不将事务日志放在 /tmp。
+- scripts/install-server.sh 在获取现有 flock 后、加载 preflight 阶段前创建事务 ID 和 active journal；扫描既有事务时，只有 committed / rolled_back 可放行。
+- 缺失/损坏状态、未知状态、活动事务、manual_intervention_required 或符号链接事务目录均 fail-closed；提示事务 ID 与证据路径，不删除旧事务或备份。
+- 安装阶段记录 installer_running、preflight_mutating、application_snapshotting、application_mutating、runtime_mutating、https_mutating、verifying。
+- 正常安装只有在现有服务/HTTPS 健康检查均通过后，才持久化 committed；回滚完整时记录 rolled_back，回滚失败或 preflight 资源恢复失败时记录 manual_intervention_required。
+- 新增 scripts/tests/installer-transaction-journal.sh，覆盖创建与权限、phase/status 更新、活动事务阻止重复安装、terminal 状态放行、损坏 journal 与人工介入状态阻止启动。
+- 更新独立 finalize nounset 测试，为 finalizer 注入 journal hooks；防止独立测试因未加载 journal helper 而误报失败。
+- Installer Validation 将新 helper/test 加入 Bash syntax、ShellCheck 与 main push/PR path filters。
+
+### 115.2 提交与验证
+- journal 接入与启动门禁：提交 30503b02e97bac4ebf1493a8e9d59d8f98490269。
+- 阶段状态记录：提交 6d517d417288e4b2e00600e30e15ff1f962ce578。
+- finalize 测试边界修正：提交 45fcf7ab6819bb925eb03b3dcecf206aef938327。
+- Installer Validation #52672433036：在 SHA 45fcf7a 上三个 Job 全部成功；覆盖本地 PostgreSQL 17 runner、原生安装器、Agent runtime。
+- Main Branch Validation #52672433062：Admin 与 Agent 两个 Job 已成功；Master PostgreSQL 17 / Race / vet / build 当时仍在运行，不计为完整通过。该 run 的 head 为代码 SHA 45fcf7a，不包含本次台帐提交，最终验收以台帐提交后的 SHA 重新运行结果为准。
+
+### 115.3 严格边界与剩余工作
+- 本批实现的是持久化事务身份、阶段标记和中断事务启动门禁；不是自动崩溃恢复。
+- journal 当前尚未绑定 preflight PGDG 快照与应用 BACKUP 目录，也没有持久化 PostgreSQL rename/隔离库操作意图；不能据此自动重放现有 rollback。
+- 发现未完成事务时会阻止下一次安装并保留证据；当前需要人工核查，尚无自动恢复命令。
+- 尚未覆盖真实主机断电、重启和每个写操作边界的 SIGKILL 恢复测试。
+- 下一批先把 PGDG/env/cluster 快照从 /tmp 迁入 transaction ID 目录，再把应用备份清单和数据库隔离名称持久化；之后才提取跨进程幂等恢复器。
+- 不部署、不运行真实安装、不操作生产 PostgreSQL/Nginx/Certbot，不发布镜像或 Release。

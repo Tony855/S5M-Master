@@ -125,3 +125,23 @@ created
 - 不自动卸载 APT 软件包或 Go 工具链；
 - 不在缺少可靠快照或数据库身份不明确时尝试“尽力恢复”。
 
+
+## 8. 第一阶段实现状态（批次 115，2026-12-30）
+
+已实现：
+- journal foundation，root-only 持久化目录与原子写入；
+- 安装入口在 preflight 前创建事务身份；
+- 安装阶段 phase 标记；
+- committed / rolled_back / manual_intervention_required 状态；
+- 未完成、损坏和人工介入事务的 fail-closed 启动门禁；
+- journal 创建、更新、状态阻断与 terminal 放行的回归测试；
+- finalize 独立 nounset 测试的 journal 依赖注入。
+
+尚未实现：
+- PGDG、旧 env、PostgreSQL cluster 原状态快照持久化；
+- application BACKUP 与 transaction ID 绑定、备份完整性清单；
+- PostgreSQL create/rename/connection-state 的持久化 intent/result；
+- 新进程可调用的 rollback/recovery engine；
+- 真正的 SIGKILL/重启后自动恢复测试。
+
+因此当前版本只能可靠识别并阻止覆盖未完成事务，不能自动恢复。实施顺序仍按第 5 节推进，不得跳过快照迁移直接启用自动回滚。

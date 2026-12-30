@@ -2911,3 +2911,24 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 **当前状态**
 - <badge color="warning">生产代码尚未修复</badge> 架构设计已完成；journal foundation 与 fail-closed 启动门禁列为下一实施批次。
 - 不得把现有 shell trap 或本次设计文档描述为 crash recovery 已实现。
+
+### 批次 115：Native Server Installer 持久化 journal 与 fail-closed 启动门禁（P1，第一阶段已实现；自动恢复未实现）
+
+**代码变更**
+- 新增 scripts/lib/installer-transaction-journal.sh，使用 /var/lib/s5m-server-installer/transactions/<transaction-id>/ 保存事务身份、phase、status 和时间戳。
+- journal 写入使用私有目录、0600 文件、临时文件 + fsync + rename + 目录 fsync。
+- install-server.sh 在 flock 后立即创建 journal；任何既有非终态、损坏或人工介入事务都会在 preflight 副作用前阻止新安装。
+- 各安装阶段写入 phase；成功健康检查后写入 committed；完整回滚写入 rolled_back；回滚或 preflight 状态恢复不完整时写入 manual_intervention_required。
+- 新增 journal helper regression tests；finalize standalone nounset test 增加 journal hook stub。
+
+**验证**
+- Installer Validation #52672433036：head 45fcf7ab6819bb925eb03b3dcecf206aef938327 的 3/3 Jobs 成功。
+- Main Branch Validation #52672433062：Admin、Agent Job 成功；Master PostgreSQL 17 / Race / vet / build 当时仍在运行，未计为完整通过。后续台帐提交会触发最终 SHA 的新验证。
+- 初始 finalize contract 失败已按测试边界修复；最新 Installer Validation 中 Bash syntax、journal test、finalize nounset、ShellCheck、安装器专项测试均成功。
+
+**剩余边界**
+- 当前只有持久化 journal、阶段标记和 fail-closed gate；未实现跨进程自动 rollback/resume。
+- preflight 的 PGDG 快照仍位于临时目录；应用 BACKUP 还未与 journal 绑定。
+- 未实现 PostgreSQL 数据库 rename/隔离名称的 intent/result 日志。
+- 未进行每个实际写操作边界的 SIGKILL/重启恢复验证；不得声称支持断电自动恢复。
+- 下一步：将 preflight 和 application snapshots 持久化绑定事务 ID，再提取可从新进程执行、逐步 inspect/apply/verify 的幂等恢复器。
