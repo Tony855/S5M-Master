@@ -1847,6 +1847,9 @@
 - main 最新提交 `0cbcadaadad8441c01eca9b73c45b38f0319cecf` 的 [Main Branch Validation #52640920827](https://github.com/Tony855/S5M-Master/actions/runs/52640920827) 三个 Job 全部成功；[Installer Validation #52640920789](https://github.com/Tony855/S5M-Master/actions/runs/52640920789) 三个 Job 全部成功。
 - 本批只同步安装器代码/测试/工作流与审计台帐；没有部署、重启、发布镜像、创建 Release 或操作真实 Agent。
 
+
+- CI path-filter 收尾：将两份审计台帐加入 Installer Validation 的 `pull_request.paths`，使 PR 中的安装器台帐/审计记录变更也触发原生安装器专项验证；与现有 main push path filter 保持一致。该 workflow 合同变更随最终 dev→main PR 一并验证。
+
 ### 112.3 分支回同步状态
 
 - PR #702、#705、#706、#708、#710 均已合并到 dev；main 当前 HEAD `0cbcadaadad8441c01eca9b73c45b38f0319cecf` 是 dev 的祖先。
