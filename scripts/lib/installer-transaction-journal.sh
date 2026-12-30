@@ -37,6 +37,14 @@ s5m_journal_set_status() {
   _s5m_journal_atomic_write "$S5M_INSTALLER_TRANSACTION_DIR/updated_at" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 
+s5m_journal_write_snapshot() {
+  local name="$1" value="$2" snapshot_dir
+  [[ "$name" =~ ^[a-z][a-z0-9_-]{0,63}$ ]] || { echo "Invalid installer snapshot name." >&2; return 2; }
+  snapshot_dir="$S5M_INSTALLER_TRANSACTION_DIR/preflight"
+  install -d -m 0700 "$snapshot_dir" || return 1
+  _s5m_journal_atomic_write "$snapshot_dir/$name" "$value"
+}
+
 s5m_journal_set_phase() {
   local phase="$1"
   [[ "$phase" =~ ^[a-z][a-z0-9_]{0,63}$ ]] || { echo "Invalid installer journal phase." >&2; return 2; }

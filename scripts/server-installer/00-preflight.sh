@@ -29,6 +29,8 @@ fi
 # 所有临时文件放入仅 root 可访问的私有目录，避免使用可预测的 /tmp 文件名。
 umask 077
 s5m_journal_set_phase preflight_mutating
+PREFLIGHT_STATE_DIR="$S5M_INSTALLER_TRANSACTION_DIR/preflight"
+install -d -m 0700 "$PREFLIGHT_STATE_DIR"
 
 # Resolve the legacy environment file before PostgreSQL is inspected or changed.
 # Keep the source file intact until the installation transaction has snapshotted it.
@@ -40,17 +42,35 @@ if [[ -L "$OLD_ENV_FILE" ]]; then
   echo "❌ 旧版主控环境文件不能是符号链接：$OLD_ENV_FILE" >&2
   exit 1
 fi
+if [[ -e "$ENV_FILE" && ( ! -f "$ENV_FILE" || ! -r "$ENV_FILE" ) ]]; then
+  echo "❌ 主控环境文件存在但不是可读取的普通文件：$ENV_FILE" >&2
+  exit 1
+fi
+if [[ -e "$OLD_ENV_FILE" && ( ! -f "$OLD_ENV_FILE" || ! -r "$OLD_ENV_FILE" ) ]]; then
+  echo "❌ 旧版主控环境文件存在但不是可读取的普通文件：$OLD_ENV_FILE" >&2
+  exit 1
+fi
+if [[ -e "$ENV_FILE" ]]; then
+  cp -a -- "$ENV_FILE" "$PREFLIGHT_STATE_DIR/master-env.before"
+  sync -f "$PREFLIGHT_STATE_DIR/master-env.before"
+  : > "$PREFLIGHT_STATE_DIR/master-env.present"
+else
+  : > "$PREFLIGHT_STATE_DIR/master-env.absent"
+fi
+if [[ -e "$OLD_ENV_FILE" ]]; then
+  cp -a -- "$OLD_ENV_FILE" "$PREFLIGHT_STATE_DIR/legacy-env.before"
+  sync -f "$PREFLIGHT_STATE_DIR/legacy-env.before"
+  : > "$PREFLIGHT_STATE_DIR/legacy-env.present"
+else
+  : > "$PREFLIGHT_STATE_DIR/legacy-env.absent"
+fi
+sync -f "$PREFLIGHT_STATE_DIR"
 if [[ ! -e "$ENV_FILE" && -f "$OLD_ENV_FILE" ]]; then
   install -D -o root -g root -m 0600 "$OLD_ENV_FILE" "$ENV_FILE"
   LEGACY_ENV_MIGRATION_CREATED=1
   export LEGACY_ENV_MIGRATION_CREATED
   echo "ℹ️ 已在数据库预检前读取并复制旧版主控配置；原文件保留到安装事务完成。"
 fi
-if [[ -e "$ENV_FILE" && ( ! -f "$ENV_FILE" || ! -r "$ENV_FILE" ) ]]; then
-  echo "❌ 主控环境文件存在但不是可读取的普通文件：$ENV_FILE" >&2
-  exit 1
-fi
-
 # Read values using the same quote/backslash rules used by systemd EnvironmentFile.
 # This preserves legacy passwords containing spaces, quotes, ampersands or backslashes.
 read_env_value() {
@@ -112,7 +132,7 @@ INSTALL_TMP_DIR="$(mktemp -d /tmp/s5m-server-install.XXXXXX)"
 PGDG_KEYRING_DIR="/usr/share/keyrings"
 PGDG_KEYRING="$PGDG_KEYRING_DIR/s5m-pgdg.gpg"
 PGDG_SOURCE_FILE="/etc/apt/sources.list.d/pgdg.sources"
-PGDG_STATE_DIR="$INSTALL_TMP_DIR/pgdg-state"
+PGDG_STATE_DIR="$PREFLIGHT_STATE_DIR/pgdg-state"
 PGDG_STATE_READY=0
 BOOTSTRAP_APT_SOURCE_DIR=""
 S5M_INSTALL_COMMITTED=0
@@ -157,6 +177,8 @@ s5m_restore_postgresql_cluster_state() {
 PG_CLUSTER_ENABLED_BEFORE="$(systemctl is-enabled "$PG_CLUSTER_UNIT" 2>/dev/null || true)"
 PG_CLUSTER_ACTIVE_BEFORE="$(systemctl is-active "$PG_CLUSTER_UNIT" 2>/dev/null || true)"
 PG_CLUSTER_STATE_CAPTURED=1
+s5m_journal_write_snapshot pg-cluster-enabled-before "$PG_CLUSTER_ENABLED_BEFORE"
+s5m_journal_write_snapshot pg-cluster-active-before "$PG_CLUSTER_ACTIVE_BEFORE"
 _s5m_preflight_cleanup_failed=0
 _s5m_preflight_exit() {
   local exit_status=$?
@@ -200,6 +222,7 @@ if ! s5m_snapshot_pgdg_state "$PGDG_STATE_DIR" "$PGDG_KEYRING_DIR" "$PGDG_KEYRIN
   exit 1
 fi
 PGDG_STATE_READY=1
+s5m_journal_write_snapshot preflight_snapshot_complete yes
 
 # curl 在 umask 077 下创建的文件默认为 0600，APT 的 _apt 用户无法读取。
 # Repair legacy permissions only after the original state is saved.

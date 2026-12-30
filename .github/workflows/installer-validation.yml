@@ -25,6 +25,7 @@ on:
       - "scripts/install-server.sh"
       - "scripts/lib/installer-transaction-journal.sh"
       - "scripts/tests/installer-transaction-journal.sh"
+      - "scripts/tests/server-installer-preflight-journal.py"
       - "docs/audits/native-installer-crash-recovery-design-2026-12-30.md"
       - "scripts/server-installer/**"
       - "scripts/lib/certbot-renewal-guard.sh"
@@ -110,6 +111,7 @@ on:
       - "scripts/install-server.sh"
       - "scripts/lib/installer-transaction-journal.sh"
       - "scripts/tests/installer-transaction-journal.sh"
+      - "scripts/tests/server-installer-preflight-journal.py"
       - "docs/audits/native-installer-crash-recovery-design-2026-12-30.md"
       - "scripts/server-installer/**"
       - "scripts/lib/certbot-renewal-guard.sh"
@@ -163,6 +165,7 @@ jobs:
           bash scripts/tests/pgdg-state-rollback.sh
           bash scripts/tests/server-installer-lock.sh
           bash scripts/tests/installer-transaction-journal.sh
+          python3 scripts/tests/server-installer-preflight-journal.py
           bash -n
           python3 - <<'PY'
           from pathlib import Path

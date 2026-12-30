@@ -39,6 +39,9 @@ s5m_snapshot_pgdg_state() {
   else
     : > "$snapshot_dir/keyring-dir.absent"
   fi
+
+  find "$snapshot_dir" -type f -exec sync -f {} \; || return 1
+  sync -f "$snapshot_dir"
 }
 
 _s5m_restore_pgdg_file() {
