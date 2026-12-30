@@ -1960,3 +1960,26 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 尚未覆盖真实主机断电、重启和每个写操作边界的 SIGKILL 恢复测试。
 - 下一批先把 PGDG/env/cluster 快照从 /tmp 迁入 transaction ID 目录，再把应用备份清单和数据库隔离名称持久化；之后才提取跨进程幂等恢复器。
 - 不部署、不运行真实安装、不操作生产 PostgreSQL/Nginx/Certbot，不发布镜像或 Release。
+
+## 批次 116 — Preflight 快照持久化并绑定 transaction ID（2026-12-30）
+
+### 116.1 实现内容
+- preflight 快照目录改为 /var/lib/s5m-server-installer/transactions/<transaction-id>/preflight，不再把 PGDG 快照放在 /tmp 临时目录。
+- 在旧环境迁移前，先分别快照当前 ENV_FILE 与旧 OLD_ENV_FILE；使用 present/absent 标记区分原始存在状态，并同步快照文件和目录。
+- PostgreSQL 17 main cluster 原始 is-enabled / is-active 状态写入持久化 preflight 快照。
+- PGDG keyring、source 与 keyring 目录元数据快照写入持久化 preflight/pgdg-state；快照文件完成后执行 sync，再记录 preflight_snapshot_complete。
+- journal helper 增加受限名称的 snapshot writer；快照名称不接受路径分隔符或任意文件路径。
+- 新增 scripts/tests/server-installer-preflight-journal.py，检查快照目录归属、legacy env 快照顺序、cluster/PGDG 快照标记与持久化同步顺序。
+- Installer Validation workflow 将静态合同测试纳入 Bash syntax/test 阶段；push/PR 路径覆盖新测试。
+
+### 116.2 提交与 CI
+- 代码提交：754b63a3a0de1b48d3a37ca2c92b725b293de702。
+- [Installer Validation #52674172860](https://github.com/Tony855/S5M-Master/actions/runs/52674172860)：针对代码 SHA 754b63a，正在执行；当前 Bash syntax、preflight snapshot contract、finalize nounset、ShellCheck 与既有安装器专项检查已通过，Go tests 与 PostgreSQL 17 runner 尚在运行。
+- [Main Branch Validation #52674168440](https://github.com/Tony855/S5M-Master/actions/runs/52674168440)：针对代码 SHA 754b63a，Admin Job 已通过，Master PostgreSQL 17 / Race / vet / build 与 Agent race/build 尚在运行。
+- 当前尚未将上述两个 workflow 标记为完整通过；最终以本台帐提交后触发的新 SHA 验证为准。
+
+### 116.3 边界与后续
+- 本批只持久化 preflight 证据，不执行自动恢复；未完成事务仍由启动门禁阻止覆盖。
+- APT 安装的系统依赖仍按设计作为单调副作用，不自动卸载。
+- 现有 preflight EXIT trap 仍是同进程恢复路径；跨进程恢复器尚未实现。
+- 下一阶段需要把 application BACKUP 目录、数据库 dump 完整性、数据库隔离名称和资源操作 intent/result 绑定同一 transaction ID；之后才能实现可重复执行的 inspect/apply/verify 恢复器。

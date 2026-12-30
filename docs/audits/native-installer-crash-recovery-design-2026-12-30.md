@@ -145,3 +145,21 @@ created
 - 真正的 SIGKILL/重启后自动恢复测试。
 
 因此当前版本只能可靠识别并阻止覆盖未完成事务，不能自动恢复。实施顺序仍按第 5 节推进，不得跳过快照迁移直接启用自动回滚。
+
+## 9. 第二阶段实现状态（批次 116，2026-12-30）
+
+已实现：
+- preflight 根快照目录位于 transaction ID 下的持久化存储；
+- 当前环境文件和 legacy 环境文件的原始文件/不存在状态快照；
+- PostgreSQL 17 main cluster 原始 enabled/active 状态快照；
+- PGDG keyring、source、keyring directory 元数据持久化快照；
+- PGDG 快照文件和目录同步后才写入 preflight_snapshot_complete；
+- 静态合同测试确保快照先于环境迁移和 PGDG 配置变更。
+
+尚未实现：
+- application BACKUP 与 transaction ID 绑定；
+- PostgreSQL 数据库 dump 校验、rename/隔离库 intent/result 日志；
+- 新进程可执行的 rollback/recovery engine；
+- 真正的主机重启后自动恢复与全阶段 SIGKILL 故障注入。
+
+当前仍然是证据持久化 + fail-closed gate，而不是自动恢复。APT 安装的软件包不自动卸载；任何状态不确定的事务继续阻止新安装。

@@ -2932,3 +2932,23 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 未实现 PostgreSQL 数据库 rename/隔离名称的 intent/result 日志。
 - 未进行每个实际写操作边界的 SIGKILL/重启恢复验证；不得声称支持断电自动恢复。
 - 下一步：将 preflight 和 application snapshots 持久化绑定事务 ID，再提取可从新进程执行、逐步 inspect/apply/verify 的幂等恢复器。
+
+### 批次 116：Preflight 快照迁移至持久化事务目录（P1，代码已提交；CI 运行中）
+
+**修复**
+- 将 PGDG 快照从 /tmp/s5m-server-install.* 迁至 /var/lib/s5m-server-installer/transactions/<transaction-id>/preflight/pgdg-state。
+- 在旧环境文件迁移前保存当前 ENV_FILE 与 OLD_ENV_FILE 的原始文件/不存在状态。
+- 保存 PostgreSQL 17 main cluster 原始 enabled/active 状态。
+- PGDG keyring/source 与目录元数据快照完成后同步文件系统，再写入 preflight_snapshot_complete。
+- 增加 journal snapshot writer 与静态合同测试，检查快照顺序、路径和持久化边界。
+
+**验证**
+- [Installer Validation #52674172860](https://github.com/Tony855/S5M-Master/actions/runs/52674172860)：代码 SHA 754b63a；Bash syntax、preflight 快照合同、finalize nounset、ShellCheck 和安装器专项测试已通过；Go tests 与 PostgreSQL 17 runner 尚在运行。
+- [Main Branch Validation #52674168440](https://github.com/Tony855/S5M-Master/actions/runs/52674168440)：Admin Job 通过；Master PostgreSQL 17 / Race / vet / build 与 Agent race/build 尚在运行。
+- CI 尚未完整结束，不作全绿声明。
+
+**剩余风险**
+- 没有跨进程自动恢复；当前中断事务仍会被 fail-closed gate 阻止。
+- application BACKUP 尚未与 transaction ID 绑定；PostgreSQL 变更 intent/result 尚未持久化。
+- 没有实际主机断电/重启或每个写操作边界的 SIGKILL 故障注入。
+- 后续必须先绑定应用快照与数据库隔离资源标识，再实现新进程幂等恢复器。
