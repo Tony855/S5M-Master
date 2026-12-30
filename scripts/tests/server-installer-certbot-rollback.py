@@ -37,6 +37,14 @@ assert 'CERTBOT_DEPLOY_HOOK="$CERTBOT_DEPLOY_HOOK_DIR/s5m-server-nginx-reload"' 
 assert 'install -o root -g root -m 0755 "$INSTALL_TMP_DIR/s5m-server-nginx-reload" "$CERTBOT_DEPLOY_HOOK"' in https
 assert "nginx -t" in https and "systemctl reload nginx" in https
 assert "set -Eeuo pipefail" in https
+guard = Path("scripts/lib/certbot-renewal-guard.sh").read_text(encoding="utf-8")
+assert 'source "$ROOT/scripts/lib/certbot-renewal-guard.sh"' in transaction
+assert 's5m_pause_certbot_renewal 120' in transaction
+assert transaction.index("ROLLBACK_READY=1") < transaction.index("s5m_pause_certbot_renewal 120") < transaction.index("CREATE ROLE")
+assert 'systemctl stop certbot.timer' in guard
+assert 'systemctl show --property=ActiveState --value certbot.service' in guard
+assert 'active|activating|deactivating' in guard
+assert '在 ' in guard and '秒内未结束' in guard
 assert "ACME_WEBROOT=\"/var/www/s5m-server-acme\"" in transaction
 assert 'CERTBOT_DEPLOY_HOOK_DIR="/etc/letsencrypt/renewal-hooks/deploy"' in transaction
 assert 'CERTBOT_DEPLOY_HOOK="$CERTBOT_DEPLOY_HOOK_DIR/s5m-server-nginx-reload"' in transaction

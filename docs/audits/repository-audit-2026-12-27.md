@@ -2865,3 +2865,19 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 请求取消、维护连接被终止、陈旧 catalog 快照三项恢复故障注入测试通过；生产恢复逻辑未改。
 - 本批仅增加测试和更新审计台帐，不触碰真实安装主机，不部署、不发布、不操作 Agent。
 - 外部 Staging 安装升级/回滚与生产压力测试继续列为未完成验收项。
+
+
+## 批次 102 — 原生安装器 Certbot 续期并发隔离
+
+- 在 main `f167bc6c2404ea51da753463cabe2958d6090271` 审计发现：首次 HTTPS 安装对 Certbot lineage/TLS 资产做快照与回滚，但未在修改前暂停 `certbot.timer`，自动续期可能与安装或回滚并发写入。
+- 新增续期隔离 helper：暂停 timer、确认 timer 不再 active、等待正在执行的 `certbot.service` 自然结束（120 秒上限）；不强杀续期任务，状态未知或超时则 fail-closed。
+- 只在首次 HTTPS 证书事务执行；guard 在 rollback trap 就绪后且在数据库角色/目录创建前运行。失败回滚沿用既有 timer enabled/active 快照恢复逻辑。
+- 新增 mock systemd shell 测试覆盖自然完成、停止失败、timer 未停止、服务超时、非法 timeout；扩展 Certbot rollback 静态合同并纳入 Installer Validation。
+- 本批未修改 PostgreSQL restore 算法、Nginx 模板、API/schema；未操作真实主机或签发证书。
+- 未解决项：SIGKILL/断电无法触发 shell trap 的跨进程恢复仍需单独设计和验证；不得将本批误报为具备自动 crash recovery。
+
+
+### 批次 102 CI 触发补强
+- Installer Validation 原先仅在 pull_request path match 或 workflow_dispatch 时运行，直接推送 main 的安装器改动不会触发该专项验证。
+- 新增 main push path filter，覆盖安装入口/阶段、Certbot guard、PGDG/APT/Go/PostgreSQL runner、安装器专项测试、workflow 和审计台帐；新增 helper/test 纳入 ShellCheck 与 Bash syntax 检查。
+- 以本批后续台帐提交触发 Installer Validation，并核对其 run head SHA 与最终台帐 SHA 一致。
