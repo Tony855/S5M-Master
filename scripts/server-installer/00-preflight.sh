@@ -183,13 +183,13 @@ _s5m_preflight_exit() {
   fi
   rm -rf -- "$INSTALL_TMP_DIR" || true
   if [[ -n "${BOOTSTRAP_APT_SOURCE_DIR:-}" ]]; then rm -rf -- "$BOOTSTRAP_APT_SOURCE_DIR" || true; fi
-  if [[ "$(s5m_journal_get_status 2>/dev/null || true)" == "active" ]]; then
-    if [[ "$_s5m_preflight_cleanup_failed" == "1" ]]; then
-      s5m_journal_set_status manual_intervention_required || true
-    else
-      s5m_journal_set_status rolled_back || true
-    fi
+  _journal_status="$(s5m_journal_get_status 2>/dev/null || true)"
+  if [[ "$_s5m_preflight_cleanup_failed" == "1" && ( "$_journal_status" == "active" || "$_journal_status" == "rolled_back" ) ]]; then
+    s5m_journal_set_status manual_intervention_required || true
+  elif [[ "$_journal_status" == "active" ]]; then
+    s5m_journal_set_status rolled_back || true
   fi
+  unset _journal_status
   exit "$exit_status"
 }
 trap _s5m_preflight_exit EXIT

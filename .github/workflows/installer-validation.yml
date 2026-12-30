@@ -108,6 +108,9 @@ on:
     paths:
       - "scripts/install.sh"
       - "scripts/install-server.sh"
+      - "scripts/lib/installer-transaction-journal.sh"
+      - "scripts/tests/installer-transaction-journal.sh"
+      - "docs/audits/native-installer-crash-recovery-design-2026-12-30.md"
       - "scripts/server-installer/**"
       - "scripts/lib/certbot-renewal-guard.sh"
       - "scripts/lib/pgdg-*.sh"
