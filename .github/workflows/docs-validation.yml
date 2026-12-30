@@ -1,6 +1,14 @@
 name: Documentation validation
 
 on:
+  push:
+    branches:
+      - dev
+    paths:
+      - "*.md"
+      - "docs/**"
+      - "scripts/tests/docs-index-links.py"
+      - ".github/workflows/docs-validation.yml"
   pull_request:
     paths:
       - "*.md"

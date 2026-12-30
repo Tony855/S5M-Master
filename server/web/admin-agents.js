@@ -209,6 +209,7 @@
       const key = String(code || '').trim();
       if (!key) return;
       agentConfigLoadGenerations.set(key, (agentConfigLoadGenerations.get(key) || 0) + 1);
+      agentConfigInflight.delete(key);
       agentConfigLoading[key] = false;
       delete agentConfigDetails[key];
       delete agentConfigErrors[key];
