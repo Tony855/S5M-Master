@@ -96,6 +96,8 @@ on:
       - "server/web/index.html"
       - "server/web/admin-theme.css"
       - "scripts/tests/admin-ui-style-contract.test.py"
+      - "docs/audits/implementation-plan-ledger-2026-12-28.md"
+      - "docs/audits/repository-audit-2026-12-27.md"
       - ".github/workflows/installer-validation.yml"
   push:
     branches:
