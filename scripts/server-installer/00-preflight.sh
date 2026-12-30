@@ -28,6 +28,7 @@ fi
 
 # 所有临时文件放入仅 root 可访问的私有目录，避免使用可预测的 /tmp 文件名。
 umask 077
+s5m_journal_set_phase preflight_mutating
 
 # Resolve the legacy environment file before PostgreSQL is inspected or changed.
 # Keep the source file intact until the installation transaction has snapshotted it.

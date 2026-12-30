@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # 首次配置 HTTPS：使用独立 webroot 完成 ACME HTTP-01 验证。
+s5m_journal_set_phase https_mutating
 # 不调用 Certbot Nginx 插件，避免插件解析/改写其他虚拟主机。
 if [[ -n "$S5M_DOMAIN" && "$HTTPS_ALREADY_CONFIGURED" -eq 0 ]]; then
   ACME_WEBROOT="/var/www/s5m-server-acme"

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 快照前只读取状态；此阶段不创建用户、目录或改写系统配置。
 # ===== 备份快照 =====
+s5m_journal_set_phase application_snapshotting
 STAMP="$(date +%Y%m%d-%H%M%S)"
 install -d -m 0755 /var/backups
 BACKUP="$(mktemp -d "/var/backups/s5m-server-install-${STAMP}.XXXXXX")"
@@ -387,6 +388,7 @@ trap on_install_error ERR
 trap 'on_install_signal INT 130' INT
 trap 'on_install_signal TERM 143' TERM
 trap 'on_install_signal HUP 129' HUP
+s5m_journal_set_phase application_mutating
 
 # Pause automatic renewal before touching Certbot lineage/TLS assets. The
 # original timer state is snapshotted above and restored by rollback_install.
