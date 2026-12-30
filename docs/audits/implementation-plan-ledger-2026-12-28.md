@@ -2011,3 +2011,5 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 首轮 Documentation validation 已成功；Branch Validation 其余 Master/Agent jobs 与 Chromium Admin Browser Acceptance 在首轮记录时仍运行，不能据此标记全量 CI 通过。最终结果以本轮修正后最新 dev SHA 的全部相关 workflow 为准。
 
 - 自动读取回归用例进一步明确区分设备连接与配置数据来源：授权但离线的设备仍应成功读取主控保存配置；未授权设备不发起读取并显示“未授权”。
+
+- 对分页与筛选补齐自动读取触发：设备列表扩大可见范围、筛选结果变化或切回设备管理页时，自动补齐当前可见已授权设备的配置状态；请求仍通过相同去重与 3 并发调度器。

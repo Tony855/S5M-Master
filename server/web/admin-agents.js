@@ -205,6 +205,16 @@
         selectedAgentCode.value = items.length ? items[0].code : '';
       }
     });
+    watch([visibleAgentCount, filteredAgentEntries], () => {
+      if (page.value === 'instances') {
+        loadAgentConfigDetails(filteredAgentEntries.value.slice(0, visibleAgentCount.value));
+      }
+    });
+    watch(page, pageName => {
+      if (pageName === 'instances') {
+        loadAgentConfigDetails(filteredAgentEntries.value.slice(0, visibleAgentCount.value));
+      }
+    });
     const invalidateAgentConfigDetail = (code) => {
       const key = String(code || '').trim();
       if (!key) return;
