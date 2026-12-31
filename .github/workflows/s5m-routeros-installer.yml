@@ -104,6 +104,8 @@ jobs:
           grep -Fq 'for attempt from=1 to=120' "$file"
           grep -Fq 'and healthy' "$file"
           grep -Fq 'and unhealthy' "$file"
+          grep -Fq 'stoppedChecks >= 5' "$file"
+          grep -Fq 'remained stopped for 10 seconds after start' "$file"
           grep -Fq ':rndstr from="abcdefghijklmnopqrstuvwxyz0123456789" length=8' "$file"
           grep -Fq 'Selected unique container root-dir:' "$file"
           grep -Fq 'container/config/set tmpdir=$previousTmpdir' "$file"
