@@ -76,6 +76,12 @@ jobs:
           grep -Fq '/container/start $containerId' "$file"
           grep -Fq 'Image pull/extraction did not finish within 10 minutes' "$file"
           grep -Fq 'did not reach running state' "$file"
+          grep -Fq 'Inspect /container/print detail and RouterOS container logs.' "$file"
+          grep -Fq 'Inspect logs with /log/print and filter for container events.' "$file"
+          if grep -Fq 'topics~' "$file"; then
+            echo "Avoid nested quoted RouterOS log filters in script strings"
+            exit 1
+          fi
           grep -Fq ':onerror installError in={' "$file"
           grep -Fq 'Container stop during rollback' "$file"
           grep -Fq '/container/mounts/remove $mountId' "$file"
