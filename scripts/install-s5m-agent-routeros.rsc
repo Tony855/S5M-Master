@@ -21,13 +21,16 @@
 # 32-bit arm is unsupported by the published image and is rejected.
 
 # ===== User-adjustable installation variables =====
-:local requiredVersion "7.25.3"                 ;# Set to "" to skip exact version pinning
+# Set requiredVersion to "" to skip exact RouterOS version pinning.
+:local requiredVersion "7.25.3"
 :local image "ghcr.io/tony855/s5m-agent-routeros:stable"
-:local storage "flash"                          ;# RouterOS built-in internal flash; no USB/disk1
+# RouterOS built-in internal flash; no USB/disk1 required.
+:local storage "flash"
 :local containerName "s5m-agent"
 :local bridgeName "br-s5m-agent"
 :local vethName "veth-s5m-agent"
-:local subnet "172.30.250.0/24"                 ;# Must not overlap existing LAN/VPN/container networks
+# Must not overlap existing LAN, VPN, or container networks.
+:local subnet "172.30.250.0/24"
 :local gateway "172.30.250.1"
 :local containerAddress "172.30.250.2/24"
 :local natComment "s5m-agent-routeros-nat"
