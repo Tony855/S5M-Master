@@ -2,6 +2,12 @@
 const assert=require('node:assert/strict');const fs=require('node:fs');const vm=require('node:vm');
 const sandbox={window:{}};vm.runInNewContext(fs.readFileSync('server/web/admin-agents.js','utf8'),sandbox,{filename:'admin-agents.js'});
 assert.equal(typeof sandbox.window.S5MAdminAgents.createAgents,'function');
+// Root Vue setup must expose every source-routing preview state consumed by index.html.
+const appSource=fs.readFileSync('server/web/app.js','utf8');
+const sourceRoutingTemplate=fs.readFileSync('server/web/index.html','utf8');
+assert.match(sourceRoutingTemplate,/sourceRoutingPreviewErrors\[selectedAgent\.code\]/);
+assert.match(appSource,/sourceRoutingDrafts, sourceRoutingPreviews, sourceRoutingPreviewErrors, sourceRoutingBusy,/);
+
 const apiCalls=[],wsCalls=[],messages=[],confirmations=[];let statusRevision=0,bindingRevision=0,projectQueue=[];
 let proxyModeResponse={A:'rule',B:'game'};let hostState={generation:7,enabled:true,policy:{trusted_sources:{ipv4:['192.0.2.1'],ipv6:['2001:db8::1/64']}}};
 const response=data=>({ok:true,status:200,json:async()=>data});
