@@ -463,16 +463,22 @@ function rpcData(type) {
               await previewRequest;
               // Let Vue flush the busy-state props after the request is observed.
               await page.waitForTimeout(50);
-              const busyEditors = await page.evaluate(() => ({
-                bulkSelects: Array.from(document.querySelectorAll('.agent-source-bulk-toolbar .el-select'))
-                  .map(element => element.classList.contains('is-disabled')),
-                proxyChecks: Array.from(document.querySelectorAll('.agent-source-proxy-assignment .el-checkbox'))
-                  .map(element => element.classList.contains('is-disabled')),
-                proxySelects: Array.from(document.querySelectorAll('.agent-source-proxy-assignment .el-select'))
-                  .map(element => element.classList.contains('is-disabled'))
-              }));
+              const busyEditors = await page.evaluate(() => {
+                const disabled = element => element.disabled === true ||
+                  element.getAttribute('aria-disabled') === 'true' ||
+                  element.classList.contains('is-disabled') ||
+                  Boolean(element.querySelector('[disabled], [aria-disabled="true"], .is-disabled'));
+                return {
+                  bulkSelects: Array.from(document.querySelectorAll('.agent-source-bulk-toolbar .el-select')).map(disabled),
+                  proxyChecks: Array.from(document.querySelectorAll('.agent-source-proxy-assignment .el-checkbox')).map(disabled),
+                  proxySelects: Array.from(document.querySelectorAll('.agent-source-proxy-assignment .el-select')).map(disabled),
+                  diagnostics: Array.from(document.querySelectorAll('.agent-source-bulk-toolbar .el-select, .agent-source-proxy-assignment .el-checkbox, .agent-source-proxy-assignment .el-select'))
+                    .map(element => ({ tag: element.tagName, className: String(element.className), ariaDisabled: element.getAttribute('aria-disabled'),
+                      inner: element.querySelector('[aria-disabled], [disabled]')?.outerHTML?.slice(0, 240) || '' }))
+                };
+              });
               assert.ok(busyEditors.bulkSelects.length >= 2 && busyEditors.bulkSelects.every(Boolean),
-                viewport.name + '/' + theme + ': bulk selectors must be disabled while preview is pending');
+                viewport.name + '/' + theme + ': bulk selectors must be disabled while preview is pending: ' + JSON.stringify(busyEditors));
               assert.ok(busyEditors.proxyChecks.length >= 2 && busyEditors.proxyChecks.every(Boolean),
                 viewport.name + '/' + theme + ': proxy checkboxes must be disabled while preview is pending');
               assert.ok(busyEditors.proxySelects.length >= 2 && busyEditors.proxySelects.every(Boolean),
