@@ -2967,7 +2967,7 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 现场：sqzaqceib2 Debian 13，先将标准版 Agent 2.4.2 完整重装成功并运行，再将镜像选择切换为 RouterOS 版 2.4.3，随后再次完整重装。
 - 第二次重装在备份阶段失败：tar 报 `data: file changed as we read it`。原因是脚本先对仍运行的旧容器数据目录执行归档，Agent/Mihomo 仍可能写入文件；不是镜像身份校验或 RouterOS 镜像拉取失败。
 - 安全行为正确：备份/权限/完整性检查失败后脚本拒绝删除数据目录，保留失败备份现场。日志显示失败发生在停止旧容器之前；旧容器并未因该备份错误而被删除。
-- 修复：在 Host Isolation 等部署前置检查完成后，先通过 `stop_container_checked` 确认旧容器停止，再生成完整重装归档；归档、权限或完整性验证失败时尝试重新启动旧容器，并明确报告数据目录未删除。只有备份验证成功后才删除旧容器并清空数据目录。
-- 新增部署契约检查：验证 prepare -> stop old container -> tar snapshot -> remove old container 的顺序，并检查备份失败路径重新启动旧容器。生产脚本提交 `b9b2750e15c662b206dab2d1ba9ea1e65195e26b`；契约测试提交 `f74d2a03ffe71867601b05378a4ddfcda897d58d`。
+- 修复：在 Host Isolation 等部署前置检查完成后，先读取旧容器原始运行状态，再通过 `stop_container_checked` 确认旧容器停止，随后生成完整重装归档；归档、权限或完整性验证失败时，仅当旧容器原本处于 running 才尝试重新启动，避免把原本 stopped 的容器意外启动。只有备份验证成功后才删除旧容器并清空数据目录。
+- 新增部署契约检查：验证 prepare -> 读取旧状态 -> stop old container -> tar snapshot -> remove old container 的顺序，并检查备份失败时只恢复原本运行的容器。生产脚本最终提交 `a1052c017d812af3df3439def90682d350d313d6`；契约测试最终提交 `568938718f450d4e7b90d5779aa7cf47e12a88b4`。
 - 用户现场遗留备份 `/opt/s5m-agent/data.backup.20261231T104505Z.848663.hqa94q.tar.gz` 未由助手访问或删除；应保留至确认归档内容可读取、所需数据已安全保全后再人工清理。本修复不需要用户再次运行完整重装来验证 tar 行为。
 - 本批仅在 dev 修改；不改 main、不触发正式镜像发布或 stable 晋级。CI 尚待最新提交完成验证；未在真实主机复测。
