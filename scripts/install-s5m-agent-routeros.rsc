@@ -280,7 +280,17 @@
 }
 /container/config/set tmpdir=$tmpPath
 
-# Dedicated bridge + VETH + outbound NAT.
+# Dedicated bridge + VETH + outbound NAT. Keep created resources on failure;
+# the installer does not automatically stop or remove them.
+/interface/bridge/add name=$bridgeName protocol-mode=none comment="S5M-Agent RouterOS bridge"
+/ip/address/add address=($gateway . "/" . $subnetPrefixNumber) interface=$bridgeName comment="S5M-Agent container gateway"
+/interface/veth/add name=$vethName address=$containerAddress gateway=$gateway comment="S5M-Agent container VETH"
+/interface/bridge/port/add bridge=$bridgeName interface=$vethName comment="S5M-Agent container bridge port"
+/ip/firewall/nat/add chain=srcnat action=masquerade src-address=$subnet comment=$natComment
+
+# Persist the Agent's /data volume across container upgrades and recreation.
+/container/mounts/add list=$mountList src=$dataPath dst="/data"
+
 
 # Persist the Agent's /data volume across container upgrades and recreation.
 
