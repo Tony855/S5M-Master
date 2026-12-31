@@ -17,7 +17,7 @@ RouterOS Agent 镜像、导入脚本、支持架构和容器网络适配均由�
 - 支持 RouterOS `x86_64`（OCI `linux/amd64`）和 `arm64`；不支持 32 位 `x86` / `arm`。
 - 脚本默认使用 `ghcr.io/tony855/s5m-agent-routeros:stable`，也可在脚本顶部将 `imageVersion` 改为已正式发布的数字版本（例如 `2.4.4`）进行固定版本安装。脚本只接受 `stable` 或数字 `X.Y.Z` 标签；指定版本必须已在 GHCR 发布。PR 或 dev 脚本更新不会自动发布或移动 stable。
 - 安装脚本默认选择 RouterOS 内置 `flash/`（若设备以 disk 项暴露）或内置根文件存储；不会自动选择 USB/`disk1`。MikroTik 推荐容器数据放在外接存储，但本部署明确按设备配置使用内置存储。
-- 默认容器网段为 `172.30.250.0/24`。执行前确认该网段未被 LAN、VPN、其他路由域或现有容器网络使用。
+- 默认容器网段为 `172.30.250.0/24`。脚本会扫描 RouterOS IPv4 interface addresses（含动态地址）和 IPv4 routes，并按 CIDR 前缀范围检查重叠；冲突时拒绝安装，不会覆盖现有网络。IPv6 路由不参与此 IPv4 容器网段判断。
 - 脚本拒绝覆盖同名容器、Bridge、VETH、挂载列表和 NAT 规则；不会递归删除目录、持久化数据或部分镜像层。
 
 ## 下载并导入
@@ -33,9 +33,9 @@ RouterOS Agent 镜像、导入脚本、支持架构和容器网络适配均由�
 
 ## 安装过程与成功判定
 
-脚本会依次检查 RouterOS 版本、架构、device-mode、存储空间、网段与同名资源；创建专用 Bridge/VETH/NAT 和 `/data` 持久化挂载；添加远程镜像容器；等待容器记录出现、镜像下载/解压结束；再启动容器并最多等待 240 秒，观察 running、healthy、starting、starting-with-healthcheck、unhealthy 与 stopped 状态；健康检查明确失败时提前回滚。安装期间临时设置的全局容器 tmpdir 会在镜像解压完成后恢复原值。
+脚本会依次检查 RouterOS 版本、架构、device-mode、存储路径、网段与同名资源；创建专用 Bridge/VETH/NAT 和 `/data` 持久化挂载；添加远程镜像容器；等待容器记录出现、镜像下载/解压结束；再启动容器并最多等待 240 秒，观察 running、healthy、starting、starting-with-healthcheck、unhealthy 与 stopped 状态；只有 healthy 才算启动检查通过，单独 running 会继续等待；健康检查明确失败时提前回滚。安装过程使用同一 RouterOS 用户作用域的全局锁避免并发安装；异常中断可能留下锁变量，按故障处理章节人工核查后清理。安装期间临时设置的全局容器 tmpdir 会在镜像解压完成后恢复原值。
 
-**只有终端最终明确输出 `Container status: running` 才能判定容器已通过 RouterOS 启动健康检查。** RouterOS healthcheck 的 `healthy` 只验证 Agent 控制面 API 可响应，不代表 Mihomo/DNS 数据面已就绪；设备未绑定时注册页面应保持可访问。Preflight 成功、镜像下载开始、出现轮询计数或容器记录存在，都不代表安装完成。
+**只有终端最终明确输出 `Container status: running` 才能判定容器已通过 RouterOS 启动健康检查（脚本内部必须先观察到 RouterOS `healthy` 标志）。** RouterOS healthcheck 的 `healthy` 只验证 Agent 控制面 API 可响应，不代表 Mihomo/DNS 数据面已就绪；设备未绑定时注册页面应保持可访问。Preflight 成功、镜像下载开始、出现轮询计数或容器记录存在，都不代表安装完成。
 
 ## Mihomo TUN 数据面边界
 
@@ -62,9 +62,9 @@ Agent Web 的容器地址为 `http://172.30.250.2/`。本脚本不发布 Mihomo 
 
 ## 故障处理与安全边界
 
-- 如果安装脚本仍在轮询，先让本次执行完成，不要重复导入。
+- 如果安装脚本仍在轮询，先让本次执行完成，不要重复导入。脚本用全局变量 `s5mAgentRouterOSInstallLock` 防止同一 RouterOS 用户并发执行；若脚本被强制中断且锁仍为 true，先确认没有安装任务正在运行，再执行 `:global s5mAgentRouterOSInstallLock false` 清除陈旧锁。不要在另一个安装任务运行时清锁。
 - 若提示容器记录不存在或生命周期状态均为 0，执行 `/container/print detail` 与 `/log/print`，保留完整输出；不要先删除容器 root-dir、`s5m-agent/data`、tmp 或镜像层。
-- 若出现下载/解压失败，检查 RouterOS DNS、默认路由、HTTPS 出站连通性、GHCR 可访问性及日志。不要通过关闭设备安全限制或放宽防火墙到全网来绕过问题。
+- 若出现下载/解压失败，检查 RouterOS DNS、默认路由、HTTPS 出站连通性、GHCR 可访问性及日志。容器出站还受现有 firewall filter forward 规则约束；脚本只创建源 NAT，不会擅自插入放宽转发策略的 filter accept 规则。请确认现有防火墙允许容器网段访问所需外网目标。不要通过关闭设备安全限制或放宽防火墙到全网来绕过问题。
 - 若提示 `root-dir already exists`，先检查是否有容器引用该目录及其内容；不得递归删除。只有确认它是空的、未被任何容器使用的遗留目录后，才可由管理员单独处理。
 - 每次安装为容器镜像 root-dir 生成独立随机目录名；失败时旧目录和部分镜像层会保留供诊断，但不会阻塞下一次尝试。长期失败可能留下未引用的镜像目录；清理前必须核实没有容器引用，且不得触碰 s5m-agent/data 持久化目录。
 - 脚本失败时仅尝试回滚本次执行捕获 ID 的网络对象、挂载和容器；持久化目录及部分镜像数据会保留供诊断。
