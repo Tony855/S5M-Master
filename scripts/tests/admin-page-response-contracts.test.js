@@ -364,8 +364,9 @@ assert.ok(agentWorkspace[0].includes("selectedAgent.telemetryStale ? '数据已�
   'expired telemetry must not be presented as live zero-valued traffic');
 assert.ok(agentWorkspace[0].includes('selectedAgent.trafficError') && agentWorkspace[0].includes('selectedAgent.connectionsError'),
   'Agent detail must expose separate traffic and connection collection diagnostics');
-assert.ok(agentWorkspace[0].includes('尚未收到有效遥测样本。') && agentWorkspace[0].includes('超过 15 秒未收到新的有效遥测数据。'),
-  'Agent detail must distinguish missing samples from expired server-received telemetry');
+assert.ok(agentWorkspace[0].includes('尚未收到有效遥测样本。') && agentWorkspace[0].includes('超过 15 秒未收到新的遥测帧。') &&
+  agentWorkspace[0].includes('Master 仍收到 Agent 遥测帧，但 Agent 最近一次 Mihomo 采样已过期。'),
+  'Agent detail must distinguish missing samples, expired server-received telemetry, and expired Agent samples');
 assert.ok(telemetrySource.includes("trafficError: String(status.traffic_error || '')") &&
   telemetrySource.includes("connectionsError: String(status.connections_error || '')"),
   'telemetry normalization must preserve each collection error independently');
