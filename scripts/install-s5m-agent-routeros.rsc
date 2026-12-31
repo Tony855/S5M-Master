@@ -266,8 +266,10 @@
     :set expectedMountSource ($storage . "/s5m-agent/data")
 }
 :if ([:len $existingMountId] > 0) do={
-    :if (([/container/mounts/get $existingMountId src] != $expectedMountSource) || ([/container/mounts/get $existingMountId dst] != "/data")) do={
-        :error ("Existing mount list " . $mountList . " does not exactly match expected /data path " . $expectedMountSource . "; refusing to modify it.")
+    :local actualMountSource [/container/mounts/get $existingMountId src]
+    :local normalizedMountSource ("/" . $expectedMountSource)
+    :if ((( $actualMountSource != $expectedMountSource) && ($actualMountSource != $normalizedMountSource)) || ([/container/mounts/get $existingMountId dst] != "/data")) do={
+        :error ("Existing mount list " . $mountList . " does not match expected /data path " . $expectedMountSource . "; refusing to modify it.")
     }
 }
 # RouterOS creates root-dir itself during /container/add. Retain stale image
