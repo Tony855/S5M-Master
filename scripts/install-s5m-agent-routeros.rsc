@@ -179,16 +179,40 @@
 :set containerId [/container/add name=$containerName remote-image=$image interface=$vethName root-dir=$rootPath mountlists=$mountList start-on-boot=yes logging=yes]
 :set containerCreated true
 
+# RouterOS may return from /container/add before the named row is visible to print.
+# Confirm the row exists first; never interpret four zero lifecycle counts as success.
+:local containerVisible false
+:for attempt from=1 to=12 do={
+    :local containerCount [/container/print count-only where name=$containerName]
+    :put ("Container registration check (" . $attempt . "/12): container=" . $containerCount)
+    :if ($containerCount > 0) do={
+        :set containerVisible true
+        :break
+    }
+    :delay 5s
+}
+:if (!$containerVisible) do={
+    :error "RouterOS did not expose the newly added container record within 60 seconds. Inspect /container/print detail and RouterOS logs; existing storage and image data were retained."
+}
+# Refresh the item ID from the confirmed RouterOS container record.
+:set containerId [/container/find where name=$containerName]
+:if ([:len $containerId] = 0) do={
+    :error "Container record disappeared after creation. Inspect /container/print detail before retrying."
+}
+
 # RouterOS 7.20+ exposes container lifecycle as flags, not a status property.
 # Wait until image download/extraction finishes and the container is stopped.
-:if ([:len $containerId] = 0) do={ :set containerId [/container/find where name=$containerName] }
 :local pullComplete false
 :for attempt from=1 to=60 do={
+    :local containerCount [/container/print count-only where name=$containerName]
     :local extractingCount [/container/print count-only where name=$containerName and extracting]
     :local stoppedCount [/container/print count-only where name=$containerName and stopped]
     :local runningCount [/container/print count-only where name=$containerName and running]
     :local failedCount [/container/print count-only where name=$containerName and failed]
-    :put ("Image pull/extraction check (" . $attempt . "/60): extracting=" . $extractingCount . "; stopped=" . $stoppedCount . "; running=" . $runningCount . "; failed=" . $failedCount)
+    :put ("Image pull/extraction check (" . $attempt . "/60): container=" . $containerCount . "; extracting=" . $extractingCount . "; stopped=" . $stoppedCount . "; running=" . $runningCount . "; failed=" . $failedCount)
+    :if ($containerCount = 0) do={
+        :error "Container record disappeared during image pull/extraction. Inspect /container/print detail and RouterOS logs."
+    }
     :if ($failedCount > 0) do={
         :error "RouterOS reports image download/extraction failure. Inspect /container/print detail and container logs."
     }
@@ -199,7 +223,7 @@
     :delay 10s
 }
 :if (!$pullComplete) do={
-    :error "Image pull/extraction did not finish within 10 minutes. Container and downloaded data were retained; inspect /container/print detail before retrying."
+    :error "Image pull/extraction did not finish within 10 minutes. No recognized extracting/stopped/running/failed flag was observed; inspect /container/print detail and RouterOS logs. Container and downloaded data were retained."
 }
 
 :local stoppedCount [/container/print count-only where name=$containerName and stopped]
