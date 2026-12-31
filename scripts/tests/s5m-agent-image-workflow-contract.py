@@ -140,3 +140,13 @@ assert "selected_digest" in stable_workflow
 assert "old_stable_digest" in stable_workflow
 assert "rollback_stable" in stable_workflow
 assert "Stable digest mismatch" in stable_workflow
+
+
+# RouterOS installer must accept RouterOS's native x86_64 architecture-name
+# while rejecting legacy 32-bit x86; the published image is AMD64/ARM64 only.
+routeros_installer = Path("scripts/install-s5m-agent-routeros.rsc").read_text(encoding="utf-8")
+assert '($architecture != "x86_64")' in routeros_installer
+assert '($architecture != "amd64")' in routeros_installer
+assert '($architecture != "arm64")' in routeros_installer
+assert '($architecture != "x86")' not in routeros_installer
+assert "32-bit x86 and arm are unsupported" in routeros_installer
