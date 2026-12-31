@@ -119,7 +119,7 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 	if status == nil || status["runtime_platform"] != "routeros_container" {
 		return yml, nil
 	}
-	if supported, ok := status["tun_supported"].(bool); !ok || supported {
+	if supported, ok := status["tun_supported"].(bool); !ok || !supported {
 		return "", fmt.Errorf("RouterOS Agent capability report is missing or inconsistent; refusing to send a TUN-enabled configuration")
 	}
 
