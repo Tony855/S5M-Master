@@ -219,7 +219,7 @@
     :delay 2s
 }
 :if (!$started) do={
-    :error "Container was created but did not reach running state within 60 seconds. Inspect /container/print detail and /log/print where topics~\\\\"container\\\\"."
+    :error "Container was created but did not reach running state within 60 seconds. Inspect /container/print detail and RouterOS container logs."
 }
 :set finalStatus "running"
 
@@ -248,7 +248,7 @@
 :put "Image: ghcr.io/tony855/s5m-agent-routeros:stable"
 :put ("Architecture: " . $architecture)
 :put ("Container status: " . $finalStatus)
-:put "Inspect logs: /log/print where topics~\\\"container\\\""
+:put "Inspect logs with /log/print and filter for container events."
 :put "Agent Web: http://172.30.250.2/"
 :put "Mihomo API is internal only: 127.0.0.1:8088 (inside container)"
 :local storageLabel "built-in root file store"
