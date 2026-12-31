@@ -170,7 +170,7 @@
 :put ("Selected storage root: " . $rootPath)
 :put "Note: MikroTik recommends external storage for containers; internal-flash capacity and endurance are device-dependent."
 
-:set containerId [/container/add name=$containerName remote-image=$image interface=$vethName root-dir=$rootPath mounts=$mountList start-on-boot=yes logging=yes]
+:set containerId [/container/add name=$containerName remote-image=$image interface=$vethName root-dir=$rootPath mountlists=$mountList start-on-boot=yes logging=yes]
 :set containerCreated true
 
 # Wait for RouterOS to finish pulling and extracting the image.
