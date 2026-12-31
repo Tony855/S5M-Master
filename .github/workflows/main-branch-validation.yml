@@ -88,6 +88,8 @@ jobs:
       - name: Run Agent unit tests
         working-directory: agent
         run: go test ./...
+      - name: Verify Agent stable and dev image publication contracts
+        run: python3 scripts/tests/s5m-agent-image-workflow-contract.py
       - name: Run Agent race detector
         working-directory: agent
         env:
