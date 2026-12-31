@@ -2739,3 +2739,12 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 为 subnet、gateway、containerAddress 增加转换类型校验；删除遗留硬编码 gateway `/24` 的重复预检查。
 - 增加 contract assertions，禁止回归到对 CIDR 字符串调用 `:toip`。
 - 依据：MikroTik RouterOS Scripting 文档的数据类型、`in` 运算、IP bitwise 运算与 `:parse` 命令说明。该检查仍需 RouterOS 7.25.3 真机执行确认。
+
+
+## 批次 146 — RouterOS CIDR 类型修复后的设备自测入口（2027-01-01）
+
+- 新增 `scripts/tests/routeros-cidr-selftest.rsc`，只执行 RouterOS IP 运算，不修改接口、路由、NAT、容器或文件。
+- 覆盖不同前缀嵌套、完全相同网段、相邻网段、不同网段及单主机包含关系。
+- RouterOS Installer workflow 将自测文件纳入 contract 验证和可下载 artifact；Agent image contract 同时验证自测用例和关键 ip-prefix 解析表达式。
+- 部署手册增加 RouterOS 7.25.3 实机运行命令。只有输出 PASS 才继续后续安装验证。
+- 该自测未在用户实机执行前，不宣称 RouterOS CIDR 运算已完成设备验收。
