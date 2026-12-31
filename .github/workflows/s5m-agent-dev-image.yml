@@ -158,9 +158,36 @@ jobs:
             org.opencontainers.image.version=${{ needs.prepare.outputs.dev_version }}
             org.opencontainers.image.revision=${{ needs.prepare.outputs.source_sha }}
 
-  promote:
+  runtime_smoke:
     if: ${{ github.event_name == 'workflow_dispatch' }}
     needs: [prepare, build]
+    name: Run RouterOS AMD64 managed-TUN smoke test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pull and run RouterOS candidate with only TUN device and NET_ADMIN
+        env:
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          IMAGE="ghcr.io/tony855/s5m-agent-routeros:$CANDIDATE"
+          docker pull --platform linux/amd64 "$IMAGE"
+          docker run --rm --platform linux/amd64 \\
+            --device /dev/net/tun --cap-add NET_ADMIN \\
+            --entrypoint /usr/local/bin/s5m-routeros-tun-smoke "$IMAGE"
+
+  promote:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    needs: [prepare, build, runtime_smoke]
     name: Promote and verify both dev image variants
     runs-on: ubuntu-latest
     permissions:
