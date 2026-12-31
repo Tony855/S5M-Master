@@ -213,7 +213,7 @@ assert ' :set finalStatus "running"' in routeros_lifecycle or ':set finalStatus 
 
 # RouterOS config/get requires the explicit value-name argument. The device
 # confirmed this syntax for tmpdir; reject positional-property regressions.
-assert routeros_installer.count("/container/config/get value-name=tmpdir") == 2
+assert routeros_installer.count("/container/config/get value-name=tmpdir") == 3
 assert "/container/config/get tmpdir" not in routeros_installer
 
 # Avoid nested escaped quotes in RouterOS user-facing script strings.
