@@ -2044,3 +2044,12 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 **验收**
 - 先执行遥测 freshness、Admin 页面响应契约、Agent/Master 遥测 Go 测试及 Race，再运行最新 dev HEAD 的完整 8 项 PR workflow。
 - CI run 链接、每个 workflow 结论和精确 HEAD 待 CI 产生后补记；未完成前状态为“实施中 / CI 待验证”。
+
+
+### 批次 71.2 — 遥测 freshness CI 验收记录（2026-12-31）
+
+- 验收 HEAD：`ca8201896cae152e98603359a83deb2185a40c62`（dev）。
+- [Branch Validation Run 52869291052](https://github.com/Tony855/S5M-Master/actions/runs/52869291052)：3/3 Jobs 成功。Admin JavaScript syntax、全部 Admin contract tests、stylesheet contract；Master PostgreSQL 17 完整测试、Race、govulncheck、vet、build；Agent unit tests、Race、build 均通过。
+- Admin Job 使用工作流中明确指定的 checkout 步骤；Run 元数据显示触发分支为 dev、head SHA 为上述提交。Master/Agent 测试覆盖该次 dev HEAD。
+- 结论：代码级 CI 验收通过；浏览器真实交互验收、Agent/Mihomo 故障注入与现场运行时根因确认仍未完成，不得将其标记为现场问题已解决。
+- 未部署、未重启 Agent、未发布镜像，未修改 main。
