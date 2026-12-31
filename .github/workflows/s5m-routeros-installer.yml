@@ -162,8 +162,25 @@ jobs:
             exit 1
           fi
           grep -Fq 'Storage directories and partial image data were retained' "$file"
-          grep -Fq 'A route already exists for ' "$file"
-          grep -Fq 'An interface already uses network ' "$file"
+          grep -Fq 'local cidrOverlaps do={' "$file"
+          grep -Fq 'firstNetworkHost in $secondRangePrefix' "$file"
+          grep -Fq 'secondNetworkHost in $firstRangePrefix' "$file"
+          grep -Fq 'foreach addressId in=[/ip/address/find]' "$file"
+          grep -Fq 'foreach routeId in=[/ip/route/find]' "$file"
+          grep -Fq 'overlaps existing route ' "$file"
+          grep -Fq 'overlaps existing interface address ' "$file"
+          grep -Fq 'Another S5M-Agent RouterOS installation is already running' "$file"
+          grep -Fq 'Recovered partially-created container record matching this install attempt' "$file"
+          grep -Fq 'partialRoot = $rootPath' "$file"
+          grep -Fq 'partialImage = $image' "$file"
+          grep -Fq 'partialInterface = $vethName' "$file"
+          grep -Fq 'Container process is running but its healthcheck has not passed' "$file"
+          if grep -Fq 'if (($runningCount > 0) || ($healthyCount > 0))' "$file"; then
+            echo "A running container alone must not pass startup healthcheck"
+            exit 1
+          fi
+          grep -Fq 'if ($healthyCount > 0)' "$file"
+          grep -Fq 'set s5mAgentRouterOSInstallLock false' "$file"
           if grep -Eiq 'usb1|disk1' "$file" && ! grep -Fq 'No USB/disk1 is used' "$file"; then
             echo "Installer must not select removable storage"
             exit 1
