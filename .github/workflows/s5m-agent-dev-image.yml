@@ -1,11 +1,25 @@
 name: Publish S5M-Agent dev images
 
 on:
-  pull_request:
+  push:
+    branches: [dev]
     paths:
+      - "agent/**"
+      - "server/internal/agent/**"
+      - "server/internal/app/agent_runtime_capabilities*"
       - ".github/workflows/s5m-agent-dev-image.yml"
       - "scripts/tests/s5m-agent-image-workflow-contract.py"
       - "docs/S5M_AGENT_BUILD_MATRIX_CN.md"
+      - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
+  pull_request:
+    paths:
+      - "agent/**"
+      - "server/internal/agent/**"
+      - "server/internal/app/agent_runtime_capabilities*"
+      - ".github/workflows/s5m-agent-dev-image.yml"
+      - "scripts/tests/s5m-agent-image-workflow-contract.py"
+      - "docs/S5M_AGENT_BUILD_MATRIX_CN.md"
+      - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
   workflow_dispatch:
 
 permissions:
