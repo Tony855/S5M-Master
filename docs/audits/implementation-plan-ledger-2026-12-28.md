@@ -2487,3 +2487,11 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 仅修改 `dev`；不修改 `main`，不合并、不部署、不发布镜像、不晋级 GHCR `stable`。
 - 需以本批最终 SHA 的 Agent installer/image contract 与 Branch Validation Actions 结果为准；CI 未完成前不宣称验证通过。
 - CI 通过后，用户重新下载脚本并在 RouterOS 实机导入；继续按实际失败阶段排查，不要求用户手动删除保留的数据目录。
+
+
+## 批次 133 — RouterOS 安装工作流契约同步（2026-12-31）
+
+- 审计批次 132 的首次 CI 日志发现，独立工作流 `.github/workflows/s5m-routeros-installer.yml` 仍保留过期架构断言：要求旧的 `x86` 字符串，而当前安装脚本正确支持 `x86_64` / `amd64` / `arm64` 并拒绝 32 位 x86。
+- 同一工作流原先只检查挂载定义存在，没有断言 `/container/add` 使用 RouterOS 正确参数 `mountlists=`，因此未能提前捕获本次实机参数错误。
+- 已同步工作流门禁：验证三种受支持架构、显式拒绝 32 位 x86；验证 `mountlists=$mountList`，并禁止 `mounts=$mountList`。
+- 本批只调整 dev 的 RouterOS installer workflow 和台帐，不修改 main，不发布/晋级 stable。需以本次最终 dev HEAD 的 Installer workflow、Branch Validation 与 Agent image contract 全部通过为准。
