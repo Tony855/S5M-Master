@@ -30,7 +30,7 @@ assert "agent/Dockerfile" in workflow
 assert "agent/Dockerfile.routeros" in workflow
 assert "linux/amd64,linux/arm64" in workflow
 assert "push: false" in workflow
-assert "push: true" in workflow
+assert "docker buildx build" in workflow and "--push" in workflow
 assert "bounded push retries" in workflow
 assert "for attempt in 1 2 3" in workflow
 assert "--provenance=false" in workflow
