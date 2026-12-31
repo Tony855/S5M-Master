@@ -23,9 +23,6 @@
     :if (([:typeof $firstIP] != "ip") || ([:typeof $secondIP] != "ip")) do={
         :return false
     }
-    :if (([:typeof $firstIP] != "ip") || ([:typeof $secondIP] != "ip")) do={
-        :return false
-    }
     :local firstMask (255.255.255.255 << (32 - $firstPrefix))
     :local secondMask (255.255.255.255 << (32 - $secondPrefix))
     :local firstNetwork ($firstIP & $firstMask)
