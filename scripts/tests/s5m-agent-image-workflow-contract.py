@@ -9,6 +9,12 @@ routeros = Path("agent/Dockerfile.routeros").read_text(encoding="utf-8")
 downloader = Path("scripts/lib/https-allowlist-download.py").read_text(encoding="utf-8")
 
 assert "pull_request:" in workflow and "workflow_dispatch:" in workflow
+assert "group: s5m-agent-official-release" in workflow
+assert "cancel-in-progress: false" in workflow
+assert "unique == [\\"amd64\\", \\"arm64\\"]" in workflow
+assert "Validate candidate manifests and promote immutable version tags" in workflow
+assert "Only after both version tags pass manifest checks" in workflow
+assert "latest" in workflow and "stable" in workflow
 trigger_block = workflow.split("on:", 1)[1].split("\npermissions:", 1)[0]
 assert not any(line.strip() == "push:" for line in trigger_block.splitlines()), "Agent image validation must not run on ordinary dev pushes"
 assert "scripts/tests/s5m-agent-image-workflow-contract.py" in workflow
