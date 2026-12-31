@@ -121,14 +121,26 @@ assert.equal(staleFields.uploadSpeed, 0);
 assert.equal(staleFields.downloadSpeed, 0);
 assert.equal(staleFields.uploadTotal, 5000, 'stale telemetry retains cumulative totals');
 assert.equal(staleFields.telemetryStale, true);
+assert.equal(staleFields.telemetrySampleStale, true, 'Agent sample freshness is tracked separately');
+assert.equal(staleFields.telemetryStreamStale, false, 'a recently received frame is not a stale transport');
 assert.equal(staleFields.telemetryError, 'timeout');
 assert.equal(staleFields.trafficError, 'timeout', 'traffic collection diagnostics must remain separately available');
 assert.equal(staleFields.connectionsError, '', 'connection collection diagnostics must remain separately available');
+const sourceStaleFields = normalizeTelemetry({
+  connections: 9, upload_speed: 120, download_speed: 240,
+  telemetry_stale: true, telemetry_sampled_at_ms: 1234,
+  traffic_error: '', connections_error: ''
+}, now);
+assert.equal(sourceStaleFields.telemetryStale, true);
+assert.equal(sourceStaleFields.telemetryStreamStale, false, 'freshly received stale frames must not be misreported as a transport outage');
+assert.equal(sourceStaleFields.telemetrySampleStale, true, 'Agent-side stale sampling must be visible independently');
 const expiredFields = normalizeTelemetry({
   connections: 9, upload_speed: 120, download_speed: 240,
   telemetry_stale: false
 }, now - 15001);
 assert.equal(expiredFields.telemetryStale, true, 'persisted telemetry older than the receive-time freshness window is stale');
+assert.equal(expiredFields.telemetryStreamStale, true, 'old server receive time identifies a stale telemetry stream');
+assert.equal(expiredFields.telemetrySampleStale, false, 'missing sample-stale flag does not imply an Agent sampling failure');
 assert.equal(expiredFields.connections, 0);
 assert.equal(expiredFields.uploadSpeed, 0);
 assert.equal(expiredFields.downloadSpeed, 0);
