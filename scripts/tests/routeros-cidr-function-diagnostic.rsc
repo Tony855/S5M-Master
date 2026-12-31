@@ -6,7 +6,10 @@
     :local firstText [:tostr $1]
     :local secondText [:tostr $2]
     :put ("FUNC firstText=" . $firstText . " secondText=" . $secondText)
-    :if (([:typeof [:find $firstText ":"]] != "nothing") || ([:typeof [:find $secondText ":"]] != "nothing")) do={
+    :local firstColon [:find $firstText ":"]
+    :local secondColon [:find $secondText ":"]
+    :put ("FUNC colon types=" . [:typeof $firstColon] . "," . [:typeof $secondColon])
+    :if (([:typeof $firstColon] != "nothing") || ([:typeof $secondColon] != "nothing")) do={
         :put "FUNC rejected IPv6"
         :return false
     }
