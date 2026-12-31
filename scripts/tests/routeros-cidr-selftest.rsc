@@ -5,12 +5,12 @@
 :local cidrOverlaps do={
     :local firstText [:tostr $1]
     :local secondText [:tostr $2]
-    :if (([:find $firstText ":"] != nil) || ([:find $secondText ":"] != nil)) do={
+    :if (([:typeof [:find $firstText ":"]] != "nil") || ([:typeof [:find $secondText ":"]] != "nil")) do={
         :return false
     }
     :local firstSlash [:find $firstText "/"]
     :local secondSlash [:find $secondText "/"]
-    :if (($firstSlash = nil) || ($secondSlash = nil)) do={
+    :if (([:typeof $firstSlash] = "nil") || ([:typeof $secondSlash] = "nil")) do={
         :return false
     }
     :local firstPrefix [:tonum [:pick $firstText ($firstSlash + 1) [:len $firstText]]]
@@ -58,5 +58,11 @@
 }
 :if ([$cidrOverlaps "192.168.1.0/24" "192.168.1.10/32"] != true) do={
     :error "FAIL: host inside /24 must overlap"
+}
+:if ([$cidrOverlaps "2001:db8::/32" "172.30.0.0/16"] != false) do={
+    :error "FAIL: IPv6 input must be rejected by the IPv4 overlap helper"
+}
+:if ([$cidrOverlaps "172.30.0.0" "172.31.0.0/16"] != false) do={
+    :error "FAIL: missing CIDR slash must be rejected"
 }
 :put "PASS: all S5M-Agent RouterOS IPv4 CIDR overlap self-tests passed."
