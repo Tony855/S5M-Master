@@ -152,12 +152,21 @@ func (s *Store) ReplaceAgentSourceRoutingContext(ctx context.Context, machineCod
 	if err != nil { return 0, fmt.Errorf("开始设备来源路由事务失败: %w", err) }
 	defer tx.Rollback()
 
-	agentID, err := lockRegisteredAgentTx(ctx, tx, machineCode)
-	if err != nil { return 0, err }
-	currentProxyIDs, err := queryCurrentAgentProxyIDsTx(ctx, tx, agentID)
+	// Keep the database lock order identical to proxy authorization writes:
+	// lock proxy rows in ascending ID order first, then lock the Agent identity.
+	// Authorization replacement takes the same proxy -> Agent order. Locking
+	// the identity first here would create an Agent -> proxy cycle and allow a
+	// PostgreSQL deadlock when allocation and grant revocation race.
+	var observedAgentID string
+	if err := tx.QueryRowContext(ctx,
+		"SELECT agent_id::text FROM agent_identities WHERE machine_code=? AND registered_at IS NOT NULL",
+		machineCode,
+	).Scan(&observedAgentID); err != nil {
+		if err == sql.ErrNoRows { return 0, fmt.Errorf("Agent 设备不存在或尚未完成注册") }
+		return 0, fmt.Errorf("读取 Agent 稳定身份失败: %w", err)
+	}
+	currentProxyIDs, err := queryCurrentAgentProxyIDsTx(ctx, tx, observedAgentID)
 	if err != nil { return 0, fmt.Errorf("读取设备当前代理授权失败: %w", err) }
-	currentSet := make(map[int64]bool, len(currentProxyIDs))
-	for _, id := range currentProxyIDs { currentSet[id] = true }
 	lockProxyIDs := mergeProxyIDs(currentProxyIDs, desiredProxyIDs)
 	for _, proxyID := range lockProxyIDs {
 		var found int64
@@ -166,6 +175,16 @@ func (s *Store) ReplaceAgentSourceRoutingContext(ctx context.Context, machineCod
 			return 0, fmt.Errorf("锁定代理 %d 失败: %w", proxyID, err)
 		}
 	}
+	// The identity lock is intentionally acquired only after all proxy locks.
+	// If authorization changed while the proxy locks were being acquired, the
+	// locked identity and the post-lock grant set checks below fail closed.
+	agentID, err := lockRegisteredAgentTx(ctx, tx, machineCode)
+	if err != nil { return 0, err }
+	if agentID != observedAgentID {
+		return 0, fmt.Errorf("Agent 稳定身份刚刚发生变化，请刷新后重试")
+	}
+	currentSet := make(map[int64]bool, len(currentProxyIDs))
+	for _, id := range currentProxyIDs { currentSet[id] = true }
 	for _, proxyID := range desiredProxyIDs {
 		if !currentSet[proxyID] { return 0, fmt.Errorf("代理 %d 尚未授权给当前设备，拒绝来源地址分配", proxyID) }
 	}
