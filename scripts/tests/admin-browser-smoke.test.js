@@ -190,6 +190,19 @@ function rpcData(type) {
             return;
           }
 
+          const sourceRoutingPreviewMatch = pathname.match(/^\/api\/v1\/nodes\/([^/]+)\/source-routing\/preview$/);
+          if (sourceRoutingPreviewMatch && method === 'POST') {
+            restSeen.add('/api/v1/nodes/:code/source-routing/preview');
+            // Hold the response briefly so the test can inspect editor locking.
+            await new Promise(resolve => setTimeout(resolve, 300));
+            await route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ revision: 0, allocations: [], added_proxy_ids: [], removed_proxy_ids: [], changed_proxy_ids: [] })
+            });
+            return;
+          }
+
           const sourceRoutingMatch = pathname.match(/^\/api\/v1\/nodes\/([^/]+)\/source-routing$/);
           if (sourceRoutingMatch && method === 'GET') {
             restSeen.add('/api/v1/nodes/:code/source-routing');
@@ -199,8 +212,11 @@ function rpcData(type) {
               body: JSON.stringify({
                 machine_code: decodeURIComponent(sourceRoutingMatch[1]),
                 revision: 0,
-                pools: [],
-                proxies: []
+                pools: [{ id: 1, name: 'LAN', cidr: '192.0.2.0/24', enabled: true, revision: 1 }],
+                proxies: [
+                  { proxy_id: 11, name: 'Proxy 11', enabled: true, mode: 'rule', selected: false },
+                  { proxy_id: 12, name: 'Proxy 12', enabled: true, mode: 'rule', selected: false }
+                ]
               })
             });
             return;
@@ -421,6 +437,60 @@ function rpcData(type) {
                 viewport.name + '/' + theme + ': device authorization token card must be the first section at the top of the instances page');
               assert.equal(await page.locator('body').innerText().then(text => text.includes('服务器返回的来源地址池数据格式无效')), false,
                 viewport.name + '/' + theme + ': source-routing mock must satisfy the server response contract');
+              const bulkToolbar = page.locator('.agent-source-bulk-toolbar');
+              await bulkToolbar.waitFor({ state: 'visible' });
+              const bulkLayout = await bulkToolbar.evaluate(element => {
+                const rect = element.getBoundingClientRect();
+                const style = getComputedStyle(element);
+                return { width: rect.width, right: rect.right, viewport: window.innerWidth, display: style.display,
+                  columns: style.gridTemplateColumns.split(' ').length,
+                  controls: [...element.querySelectorAll('.el-select, .el-button')].map(control => {
+                    const box = control.getBoundingClientRect();
+                    return { width: box.width, right: box.right, visible: box.width > 0 && box.height > 0 };
+                  }) };
+              });
+              assert.ok(bulkLayout.width > 0 && bulkLayout.right <= bulkLayout.viewport + 1,
+                viewport.name + '/' + theme + ': bulk proxy toolbar must fit inside the viewport');
+              assert.ok(bulkLayout.controls.length === 3 && bulkLayout.controls.every(control => control.visible && control.right <= bulkLayout.viewport + 1),
+                viewport.name + '/' + theme + ': bulk proxy controls must be visible and not overflow');
+
+              // Exercise the preview busy state and verify every editor is locked.
+              const firstProxyCheckbox = page.locator('.agent-source-proxy-assignment .el-checkbox').first();
+              await firstProxyCheckbox.click();
+              const previewRequest = page.waitForRequest(request =>
+                request.method() === 'POST' && request.url().includes('/source-routing/preview'));
+              await page.getByRole('button', { name: '预览分配结果' }).click();
+              await previewRequest;
+              // Let Vue flush the busy-state props after the request is observed.
+              await page.waitForTimeout(50);
+              const busyEditors = await page.evaluate(() => {
+                const disabled = element => element.disabled === true ||
+                  element.getAttribute('aria-disabled') === 'true' ||
+                  element.classList.contains('is-disabled') ||
+                  Boolean(element.querySelector('[disabled], [aria-disabled="true"], .is-disabled'));
+                return {
+                  bulkSelects: Array.from(document.querySelectorAll('.agent-source-bulk-toolbar .el-select')).map(disabled),
+                  proxyChecks: Array.from(document.querySelectorAll('.agent-source-proxy-assignment .el-checkbox')).map(disabled),
+                  proxySelects: Array.from(document.querySelectorAll('.agent-source-proxy-assignment .el-select')).map(disabled),
+                  diagnostics: Array.from(document.querySelectorAll('.agent-source-bulk-toolbar .el-select, .agent-source-proxy-assignment .el-checkbox, .agent-source-proxy-assignment .el-select'))
+                    .map(element => ({ tag: element.tagName, className: String(element.className), ariaDisabled: element.getAttribute('aria-disabled'),
+                      inner: element.querySelector('[aria-disabled], [disabled]')?.outerHTML?.slice(0, 240) || '' }))
+                };
+              });
+              assert.ok(busyEditors.bulkSelects.length >= 2 && busyEditors.bulkSelects.every(Boolean),
+                viewport.name + '/' + theme + ': bulk selectors must be disabled while preview is pending: ' + JSON.stringify(busyEditors));
+              assert.ok(busyEditors.proxyChecks.length >= 2 && busyEditors.proxyChecks.every(Boolean),
+                viewport.name + '/' + theme + ': proxy checkboxes must be disabled while preview is pending');
+              assert.ok(busyEditors.proxySelects.length >= 2 && busyEditors.proxySelects.every(Boolean),
+                viewport.name + '/' + theme + ': per-proxy selectors must be disabled while preview is pending');
+              await page.getByText('分配预览', { exact: true }).waitFor({ state: 'visible' });
+              if (viewport.width <= 760) {
+                assert.equal(bulkLayout.display, 'grid', viewport.name + '/' + theme + ': bulk proxy toolbar must use the mobile grid layout');
+                assert.equal(bulkLayout.columns, 1, viewport.name + '/' + theme + ': bulk proxy controls must stack on mobile');
+              } else {
+                assert.equal(bulkLayout.display, 'grid', viewport.name + '/' + theme + ': desktop bulk proxy toolbar must use grid layout');
+                assert.equal(bulkLayout.columns, 2, viewport.name + '/' + theme + ': desktop bulk proxy controls must use a two-column grid with full-width action');
+              }
               const proxyModeSelect = page.locator('.agent-proxy-mode-panel .el-select');
               if (await proxyModeSelect.count()) {
                 await proxyModeSelect.click();
