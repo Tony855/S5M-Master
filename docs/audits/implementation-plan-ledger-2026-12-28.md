@@ -2786,3 +2786,24 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 148.4 验收边界
 - 仅修改 dev；不修改 main，不合并、不安装、不修改 LAN、不发布镜像或晋级 stable。
 - 本批 CIDR 自测已由用户实机通过；部署手册修正仍需最终 dev HEAD 的 Documentation validation、RouterOS Installer 与 Branch Validation 结果确认。
+
+## 批次 149 — RouterOS 安装器回滚身份复核与网络依赖保护（2027-01-01）
+
+### 149.1 审计发现
+- 原回滚路径对 /container/add 返回的已捕获 ID 直接执行 stop/remove；在安装期间容器对象被外部修改、替换或记录变得不明确时，没有在破坏性操作前重新核验 root-dir、remote-image 与 interface 三元组。
+- 原网络资源回滚对 Bridge Port、VETH、网关地址和 Bridge 逐项尝试删除，但单个子对象删除失败后仍继续尝试删除其父级对象，缺少依赖链保护。
+
+### 149.2 修复
+- 回滚停止/删除容器前重新按名称读取唯一容器记录，并核验 root-dir、remote-image、interface 与本次安装参数完全一致；记录缺失、重复或属性变化时拒绝 stop/remove，并保留全部依赖资源。
+- 网络回滚按 Bridge Port → VETH → 网关地址 → Bridge 顺序执行；任一子对象删除失败时，不再尝试删除其父级对象，并输出明确保留原因。
+- Mount 与 NAT 清理失败分别输出保留对象诊断；不递归删除存储目录、/data、root-dir 或镜像层。
+- 扩展 Agent image contract 与 RouterOS Installer workflow 检查，覆盖实时容器身份复核、删除顺序和父级资源保护。
+
+### 149.3 尚未完成的验证
+- 代码已提交 dev，但当前尚无本批最终 HEAD 的 CI 成功证据；GitHub API 对本次提交查询暂未返回 workflow run。
+- RouterOS RSC 运行时语法及错误处理语义尚未在 RouterOS 7.25.3 真机验证；契约 grep 不等于执行验证。
+- 下一步需运行 Python image contract、RouterOS Installer workflow、Branch Validation 和 Documentation validation；如 CI 通过，再评估是否补充独立故障注入状态矩阵。
+
+### 149.4 验收边界
+- 仅修改 dev；不修改 main，不合并、不执行 RouterOS 安装、不修改 LAN、不发布镜像或晋级 stable。
+- 任何容器身份无法确认或依赖对象删除失败的情况均采取保留策略，不扩大回滚范围。
