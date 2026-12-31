@@ -78,6 +78,7 @@
     const sourceRoutingPreviews = reactive({});
     const sourceRoutingPreviewErrors = reactive({});
     const sourceRoutingBusy = reactive({});
+    const sourceRoutingDraftVersions = new Map();
     const agentSessionHistory = ref([]);
     let agentSessionHistorySequence = 0;
     const agentCommandHistoryKeys = new Set();
@@ -293,6 +294,7 @@
     const loadAgentSourceRouting = async (code) => {
       const machineCode = String(code || '').trim();
       if (!machineCode) return;
+      bumpSourceRoutingDraftVersion(machineCode);
       if (agentSourceRoutingRequestsActive.has(machineCode)) {
         agentSourceRoutingRequestsQueued.add(machineCode);
         return;
@@ -342,13 +344,18 @@
       return list.find(item => Number(item.proxy_id) === Number(proxyID)) || null;
     };
     const isSourceProxySelected = (code, proxyID) => Boolean(sourceProxyAssignment(code, proxyID));
-    const invalidateSourceRoutingPreview = (code) => {
-      const machineCode = String(code || '');
+    const bumpSourceRoutingDraftVersion = (code) => {
+      const machineCode = String(code || '').trim();
+      const next = (sourceRoutingDraftVersions.get(machineCode) || 0) + 1;
+      sourceRoutingDraftVersions.set(machineCode, next);
       delete sourceRoutingPreviews[machineCode];
       delete sourceRoutingPreviewErrors[machineCode];
+      return next;
     };
+    const invalidateSourceRoutingPreview = (code) => bumpSourceRoutingDraftVersion(code);
     const toggleSourceProxy = (code, proxyID, checked) => {
-      const machineCode = String(code || '');
+      const machineCode = String(code || '').trim();
+      if (sourceRoutingBusy[machineCode]) return;
       const list = sourceRoutingDrafts[machineCode] || (sourceRoutingDrafts[machineCode] = []);
       const index = list.findIndex(item => Number(item.proxy_id) === Number(proxyID));
       if (checked && index < 0) {
@@ -361,12 +368,16 @@
       invalidateSourceRoutingPreview(machineCode);
     };
     const setSourceProxyPool = (code, proxyID, poolID) => {
-      const item = sourceProxyAssignment(code, proxyID);
+      const machineCode = String(code || '').trim();
+      if (sourceRoutingBusy[machineCode]) return;
+      const item = sourceProxyAssignment(machineCode, proxyID);
       if (item) item.pool_id = Number(poolID) || 0;
       invalidateSourceRoutingPreview(code);
     };
     const setSourceProxyMode = (code, proxyID, mode) => {
-      const item = sourceProxyAssignment(code, proxyID);
+      const machineCode = String(code || '').trim();
+      if (sourceRoutingBusy[machineCode]) return;
+      const item = sourceProxyAssignment(machineCode, proxyID);
       if (item) item.mode = mode;
       invalidateSourceRoutingPreview(code);
     };
@@ -376,6 +387,7 @@
       const selected = sourceRoutingDrafts[machineCode] || [];
       const bulk = sourceRoutingBulkDrafts[machineCode];
       const view = agentSourceRouting[machineCode];
+      if (sourceRoutingBusy[machineCode]) return false;
       if (!machineCode || !view || !bulk || selected.length < 2) {
         showMsg('请至少勾选两个已授权代理节点后再批量设置', 'warning');
         return false;
@@ -401,6 +413,8 @@
       const view = agentSourceRouting[machineCode];
       if (!view || sourceRoutingBusy[machineCode]) return;
       sourceRoutingBusy[machineCode] = true;
+      const draftVersion = sourceRoutingDraftVersions.get(machineCode) || 0;
+      const expectedRevision = Number(view.revision);
       try {
         const assignments = (sourceRoutingDrafts[machineCode] || []).map(item => ({
           proxy_id: Number(item.proxy_id), pool_id: Number(item.pool_id), mode: item.mode
@@ -419,8 +433,14 @@
             (data.changed_proxy_ids != null && !Array.isArray(data.changed_proxy_ids))) {
           throw new Error('服务器返回的分配预览数据格式无效，请刷新设备数据后重试');
         }
+        const currentView = agentSourceRouting[machineCode];
+        if ((sourceRoutingDraftVersions.get(machineCode) || 0) !== draftVersion ||
+            !currentView || Number(currentView.revision) !== expectedRevision || Number(data.revision) !== expectedRevision) {
+          throw new Error('预览期间草稿或设备版本已变化，请重新预览');
+        }
         sourceRoutingPreviews[machineCode] = {
           revision: Number(data.revision),
+          draft_version: draftVersion,
           allocations: Array.isArray(data.allocations) ? data.allocations : [],
           added_proxy_ids: Array.isArray(data.added_proxy_ids) ? data.added_proxy_ids : [],
           removed_proxy_ids: Array.isArray(data.removed_proxy_ids) ? data.removed_proxy_ids : [],
@@ -446,6 +466,18 @@
           '确认保存设备代理分流',
           { type: 'warning', confirmButtonText: '确认保存', cancelButtonText: '取消' }
         );
+        const currentView = agentSourceRouting[machineCode];
+        const currentAssignments = (sourceRoutingDrafts[machineCode] || []).map(item => ({
+          proxy_id: Number(item.proxy_id), pool_id: Number(item.pool_id), mode: item.mode
+        }));
+        if (!currentView ||
+            (sourceRoutingDraftVersions.get(machineCode) || 0) !== Number(preview.draft_version) ||
+            Number(currentView.revision) !== Number(preview.revision) ||
+            JSON.stringify(currentAssignments) !== JSON.stringify(preview.assignments)) {
+          invalidateSourceRoutingPreview(machineCode);
+          showMsg('确认期间草稿或设备版本已变化，请重新预览后保存', 'warning');
+          return;
+        }
         sourceRoutingBusy[machineCode] = true;
         const response = await api('/api/v1/nodes/' + encodeURIComponent(machineCode) + '/source-routing', {
           method: 'PUT', headers: { 'Content-Type': 'application/json' },

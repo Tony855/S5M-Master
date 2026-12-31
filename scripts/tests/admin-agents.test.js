@@ -12,7 +12,7 @@ const rootSetupReturn=appSource.slice(appSource.lastIndexOf('    return {'));
 assert.match(rootSetupReturn,/sourceRoutingPreviewErrors,/,'root Vue setup return must expose the state consumed by index.html');
 assert.match(rootSetupReturn,/sourceRoutingBulkDrafts,/,'root Vue setup return must expose bulk assignment drafts');
 
-const apiCalls=[],wsCalls=[],messages=[],confirmations=[];let statusRevision=0,bindingRevision=0,projectQueue=[];
+const apiCalls=[],wsCalls=[],messages=[],confirmations=[];let statusRevision=0,bindingRevision=0,projectQueue=[];let sourcePreviewQueue=[],confirmationQueue=[];
 let proxyModeResponse={A:'rule',B:'game'};let hostState={generation:7,enabled:true,policy:{trusted_sources:{ipv4:['192.0.2.1'],ipv6:['2001:db8::1/64']}}};
 const response=data=>({ok:true,status:200,json:async()=>data});
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise};};
@@ -21,7 +21,7 @@ let listQueue=[];
 const api=async(path,options={})=>{
  apiCalls.push({path,options});
  if(path==='/api/v1/nodes/proxy-modes')return response(proxyModeResponse);
- if(path.endsWith('/source-routing/preview'))return response({revision:3,allocations:null,added_proxy_ids:null,removed_proxy_ids:null,changed_proxy_ids:null});
+ if(path.endsWith('/source-routing/preview')){const pending=sourcePreviewQueue.shift();return pending?pending.promise:response({revision:3,allocations:null,added_proxy_ids:null,removed_proxy_ids:null,changed_proxy_ids:null});}
  if(path.endsWith('/source-routing'))return response({revision:3,pools:[{id:1,name:'LAN',cidr:'192.168.1.0/24',enabled:true}],proxies:[{proxy_id:11,name:'Proxy 11',enabled:true,mode:'rule',selected:true,pool_id:1,allocation_mode:'single'},{proxy_id:12,name:'Proxy 12',enabled:true,mode:'rule',selected:false,pool_id:0,allocation_mode:''}]});
  if(path.includes('/host-isolation/audit'))return response({items:[{event:'enabled'}]});
  if(path.endsWith('/host-isolation')&&options.method==='PUT'){hostState={...hostState,enabled:true};return response({message:'saved'});}
@@ -35,7 +35,7 @@ const selectedConfigNode={value:''},configYaml={value:''},pageRef={value:'dashbo
 const agents=sandbox.window.S5MAdminAgents.createAgents({
  ref:value=>({value}),reactive:value=>value,computed:getter=>Object.defineProperty({},'value',{get:getter}),watch(source,callback){if(source===pageRef)pageWatchers.push(callback);},
  api,sendBrowserWSControl:async payload=>{wsCalls.push(payload);if(payload.type==='agents.list.get'){const item=listQueue.shift();return item?(item.promise||item):{data:{A:{server_time:1000}}};}if(payload.type==='agent.binding.generate')return {data:{token:'generated-token'}};if(payload.type==='agent.binding.revoke')return {message:'revoked'};if(payload.type==='agent.mihomo.update')return {message:'update queued'};return {data:{ok:true,message:'done'}};},
- showMsg:(...args)=>messages.push(args),ElementPlus:{ElMessageBox:{confirm:async(...args)=>{confirmations.push(args);},prompt:async()=>({value:'remark'})}},
+ showMsg:(...args)=>messages.push(args),ElementPlus:{ElMessageBox:{confirm:async(...args)=>{confirmations.push(args);const pending=confirmationQueue.shift();if(pending)return pending.promise;},prompt:async()=>({value:'remark'})}},
  windowRef:win,adminAgentSnapshot:{project:()=>projectQueue.length?projectQueue.shift():[{code:'A',authorized:true,online:true}]},page:pageRef,
  getAgentBindingRevision:()=>bindingRevision,getAgentStatusRevision:()=>statusRevision,
  syncServerClock(){},serverNowSeconds:()=>1000,isAgentHeartbeatOnline:()=>true,normalizeTelemetryFields:x=>x,
@@ -82,6 +82,33 @@ const agents=sandbox.window.S5MAdminAgents.createAgents({
  assert.deepEqual(Array.from(agents.sourceRoutingPreviews.A.removed_proxy_ids),[]);
  assert.deepEqual(Array.from(agents.sourceRoutingPreviews.A.changed_proxy_ids),[]);
  assert.equal(agents.sourceRoutingPreviewErrors.A,undefined);
+
+ // An older in-flight preview must not overwrite a newer local draft.
+ const stalePreviewGate=deferred();sourcePreviewQueue.push(stalePreviewGate);
+ const stalePreviewPromise=agents.previewAgentSourceRouting('A');
+ agents.setSourceProxyMode('A',12,'pool');
+ stalePreviewGate.resolve(response({revision:3,allocations:[],added_proxy_ids:[],removed_proxy_ids:[],changed_proxy_ids:[]}));
+ await stalePreviewPromise;
+ assert.equal(agents.sourceRoutingPreviews.A,undefined,'preview response for an obsolete draft must be discarded');
+ assert.match(agents.sourceRoutingPreviewErrors.A,/草稿或设备版本已变化/,'obsolete preview must request a fresh preview');
+
+ // Edits made while the confirmation dialog is open must invalidate the preview.
+ await agents.previewAgentSourceRouting('A');
+ const confirmGate=deferred();confirmationQueue.push(confirmGate);
+ const saveCountBeforeRace=apiCalls.filter(x=>x.path.endsWith('/source-routing')&&x.options.method==='PUT').length;
+ const saveRace=agents.saveAgentSourceRouting('A');await flush();
+ agents.setSourceProxyMode('A',12,'single');
+ confirmGate.resolve();await saveRace;
+ assert.equal(apiCalls.filter(x=>x.path.endsWith('/source-routing')&&x.options.method==='PUT').length,saveCountBeforeRace,
+   'save must not submit a preview after the draft changes during confirmation');
+ assert.equal(agents.sourceRoutingPreviews.A,undefined,'stale preview must be cleared after confirmation race');
+
+ // Method-level busy guards protect against changes even if a UI event slips through.
+ const modeBeforeBusy=agents.sourceProxyAssignment('A',12).mode;
+ agents.sourceRoutingBusy.A=true;agents.setSourceProxyMode('A',12,'pool');
+ assert.equal(agents.sourceProxyAssignment('A',12).mode,modeBeforeBusy,'single edits must be ignored while preview/save is busy');
+ agents.sourceRoutingBusy.A=false;
+
  const beforePageReturn=apiCalls.filter(x=>x.path.endsWith('/source-routing')).length;
  pageRef.value='proxies';
  pageRef.value='instances';
