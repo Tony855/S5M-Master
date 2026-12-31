@@ -1,6 +1,7 @@
 # S5M-Agent RouterOS stable installer
 # Target: MikroTik RouterOS 7.25.3, Container package enabled
-# Image: ghcr.io/tony855/s5m-agent-routeros:stable
+# Image: ghcr.io/tony855/s5m-agent-routeros:<imageVersion>
+# Default imageVersion is stable; set it to an already-published numeric X.Y.Z tag for a pinned install.
 # The stable tag is advanced only by the official main-branch release workflow.
 #
 # Network topology: dedicated bridge + VETH + source NAT.
@@ -25,7 +26,28 @@
 # ===== User-adjustable installation variables =====
 # Set requiredVersion to "" to skip exact RouterOS version pinning.
 :local requiredVersion "7.25.3"
+:local imageVersion "stable"
 :local image "ghcr.io/tony855/s5m-agent-routeros:stable"
+:if ($imageVersion != "stable") do={
+    :local firstDot [:find $imageVersion "."]
+    :if (($firstDot = nil) || ($firstDot = 0) || ($firstDot = ([:len $imageVersion] - 1))) do={
+        :error "Invalid imageVersion. Use stable or a published numeric X.Y.Z tag."
+    }
+    :local secondDot [:find $imageVersion "." ($firstDot + 1)]
+    :if (($secondDot = nil) || ($secondDot = ($firstDot + 1)) || ($secondDot = ([:len $imageVersion] - 1))) do={
+        :error "Invalid imageVersion. Use stable or a published numeric X.Y.Z tag."
+    }
+    :if ([:find $imageVersion "." ($secondDot + 1)] != nil) do={
+        :error "Invalid imageVersion. Use stable or a published numeric X.Y.Z tag."
+    }
+    :for i from=0 to=([:len $imageVersion] - 1) do={
+        :local ch [:pick $imageVersion $i ($i + 1)]
+        :if ([:find "0123456789." $ch] = nil) do={
+            :error "Invalid imageVersion. Use stable or a published numeric X.Y.Z tag."
+        }
+    }
+    :set image ("ghcr.io/tony855/s5m-agent-routeros:" . $imageVersion)
+}
 # "auto" = use flash/ disk when present; otherwise use the built-in root file store.
 # Never auto-select usb1, disk1, or any other removable disk.
 :local storage "auto"
@@ -300,7 +322,7 @@
     :error $installError
 }
 
-:put "Image: ghcr.io/tony855/s5m-agent-routeros:stable"
+:put ("Image: " . $image)
 :put ("Architecture: " . $architecture)
 :put ("Container status: " . $finalStatus)
 :put "Inspect logs with /log/print and filter for container events."
