@@ -2053,3 +2053,12 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - Admin Job 使用工作流中明确指定的 checkout 步骤；Run 元数据显示触发分支为 dev、head SHA 为上述提交。Master/Agent 测试覆盖该次 dev HEAD。
 - 结论：代码级 CI 验收通过；浏览器真实交互验收、Agent/Mihomo 故障注入与现场运行时根因确认仍未完成，不得将其标记为现场问题已解决。
 - 未部署、未重启 Agent、未发布镜像，未修改 main。
+
+
+### 批次 71.3 — 遥测故障恢复测试覆盖复核（2026-12-31）
+
+- 对 Agent、Master、Browser 现有测试逐项复核，确认已有采样 stale、缓存保留、secret loader helper、JSON 解码、WS 写失败关闭、Master 非法帧拒绝、telemetry 快照持久化、Browser sequence 去重及 realtime 断开状态保护。
+- 发现关键覆盖缺口：生产 `pollMihomoConnections` 闭包没有可注入 HTTP client / secret loader，现有测试未直接覆盖 401/403 secret 轮换、非 2xx、连接拒绝、timeout、超大响应和恢复采样；跨 Master→Browser 的拒收后恢复链路及 browser socket epoch 新帧隔离也未形成完整测试。
+- 现有 Chromium smoke 是 no-auth 静态 UI 响应式/交互验收，不等同真实登录后的 Agent 详情端到端验收；最近一次成功运行 SHA `14cfa0a`，本批最新 HEAD 未重新执行该 workflow。
+- 下一批在 `dev` 批量完成 Agent poller 可注入测试 seam、HTTP 故障矩阵、Master 拒收后恢复发布、Browser epoch 重置测试；必要时增加隔离登录 E2E fixture。生产默认仍使用回环 Mihomo API，不改变协议和 freshness 阈值。
+- 本次为审计与台帐记录，未改生产代码；未部署、未重启、未发布镜像、未修改 `main`。
