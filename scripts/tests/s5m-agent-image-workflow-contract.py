@@ -11,6 +11,7 @@ routeros_config = Path("agent/default-config-routeros.yaml").read_text(encoding=
 routeros_normalizer = Path("agent/routeros_config.go").read_text(encoding="utf-8")
 routeros_capability = Path("agent/mihomo_status.go").read_text(encoding="utf-8")
 server_capability = Path("server/internal/agent/runtime_capabilities.go").read_text(encoding="utf-8")
+routeros_tun_smoke = Path("agent/tests/routeros-tun-smoke.sh").read_text(encoding="utf-8")
 
 assert "pull_request:" in workflow and "workflow_dispatch:" in workflow
 assert "group: s5m-agent-official-release" in workflow
@@ -100,6 +101,16 @@ assert 'if supported, ok := status["tun_supported"].(bool); !ok || !supported {'
 assert "go test ./internal/agent ./internal/app" in dev_workflow
 assert "needs: contract" in dev_workflow and "needs: [prepare, contract]" in dev_workflow
 assert "branches: [dev]" in dev_workflow
+assert "name: Run RouterOS AMD64 managed-TUN smoke test" in dev_workflow
+assert "needs: [prepare, build, runtime_smoke]" in dev_workflow
+assert "--device /dev/net/tun --cap-add NET_ADMIN" in dev_workflow
+assert "s5m-routeros-tun-smoke" in routeros
+assert "s5m-routeros-tun-smoke" in routeros_tun_smoke
+assert 'device: $DEVICE' in routeros_tun_smoke
+assert 'stack: gvisor' in routeros_tun_smoke
+assert 'auto-route: false' in routeros_tun_smoke
+assert 'auto-redirect: false' in routeros_tun_smoke
+assert 'TUN device remained after Mihomo exit' in routeros_tun_smoke
 
 # Retry policy remains bounded and does not weaken artifact verification.
 assert "Retry-After" in downloader
