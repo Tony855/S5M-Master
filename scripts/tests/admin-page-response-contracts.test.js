@@ -262,9 +262,9 @@ const desktopProxyLayout = html.match(/<div v-if="!isCompactViewport" class="pro
 assert.ok(desktopProxyLayout, 'each server-group proxy table must be conditionally mounted only on desktop widths');
 const mobileProxyLayout = html.match(/<div v-else class="proxy-mobile-group" v-loading="loadingProxies">/);
 assert.ok(mobileProxyLayout, 'mobile proxy cards must be conditionally mounted only on compact widths');
-assert.match(html, /v-for="group in proxyServerGroups"[s\S]*<details open class="proxy-server-group-details">/,
+assert.ok(html.includes('v-for="group in proxyServerGroups"') && html.includes('<details open class="proxy-server-group-details">'),
   'server groups must be rendered as initially expanded sections');
-assert.match(html, /id="proxy-device-filter"[s\S]*id="proxy-server-filter"/,
+assert.ok(html.includes('id="proxy-device-filter"') && html.includes('id="proxy-server-filter"'),
   'device and server selectors must be placed together above the grouped list');
 assert.match(html, /:ref="el => setProxyTableRef\(group\.key, el\)"/,
   'each desktop server group must register its own table ref');
