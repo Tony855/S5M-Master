@@ -6,8 +6,11 @@ assert.equal(typeof sandbox.window.S5MAdminAgents.createAgents,'function');
 const appSource=fs.readFileSync('server/web/app.js','utf8');
 const sourceRoutingTemplate=fs.readFileSync('server/web/index.html','utf8');
 assert.match(sourceRoutingTemplate,/sourceRoutingPreviewErrors\[selectedAgent\.code\]/);
+assert.match(sourceRoutingTemplate,/agent-source-bulk-toolbar/,'device source routing UI must expose multi-proxy bulk controls');
+assert.match(sourceRoutingTemplate,/applySourceProxyBulkSettings\(selectedAgent\.code\)/,'bulk toolbar must invoke the bulk assignment action');
 const rootSetupReturn=appSource.slice(appSource.lastIndexOf('    return {'));
 assert.match(rootSetupReturn,/sourceRoutingPreviewErrors,/,'root Vue setup return must expose the state consumed by index.html');
+assert.match(rootSetupReturn,/sourceRoutingBulkDrafts,/,'root Vue setup return must expose bulk assignment drafts');
 
 const apiCalls=[],wsCalls=[],messages=[],confirmations=[];let statusRevision=0,bindingRevision=0,projectQueue=[];
 let proxyModeResponse={A:'rule',B:'game'};let hostState={generation:7,enabled:true,policy:{trusted_sources:{ipv4:['192.0.2.1'],ipv6:['2001:db8::1/64']}}};
@@ -19,7 +22,7 @@ const api=async(path,options={})=>{
  apiCalls.push({path,options});
  if(path==='/api/v1/nodes/proxy-modes')return response(proxyModeResponse);
  if(path.endsWith('/source-routing/preview'))return response({revision:3,allocations:null,added_proxy_ids:null,removed_proxy_ids:null,changed_proxy_ids:null});
- if(path.endsWith('/source-routing'))return response({revision:3,pools:[{id:1,name:'LAN',cidr:'192.168.1.0/24',enabled:true}],proxies:[{proxy_id:11,selected:true,pool_id:1,allocation_mode:'single'}]});
+ if(path.endsWith('/source-routing'))return response({revision:3,pools:[{id:1,name:'LAN',cidr:'192.168.1.0/24',enabled:true}],proxies:[{proxy_id:11,name:'Proxy 11',enabled:true,mode:'rule',selected:true,pool_id:1,allocation_mode:'single'},{proxy_id:12,name:'Proxy 12',enabled:true,mode:'rule',selected:false,pool_id:0,allocation_mode:''}]});
  if(path.includes('/host-isolation/audit'))return response({items:[{event:'enabled'}]});
  if(path.endsWith('/host-isolation')&&options.method==='PUT'){hostState={...hostState,enabled:true};return response({message:'saved'});}
  if(path.endsWith('/host-isolation'))return response(hostState);
@@ -63,6 +66,16 @@ const agents=sandbox.window.S5MAdminAgents.createAgents({
  const body=JSON.parse(put.options.body);assert.equal(body.expected_generation,7);assert.deepEqual(body.policy.trusted_sources.ipv4,['10.0.0.1']);assert.deepEqual(body.policy.trusted_sources.ipv6,['2001:db8::5/64']);
 
  await agents.loadAgentSourceRouting('A');assert.equal(agents.sourceRoutingDrafts.A[0].proxy_id,11);
+ agents.toggleSourceProxy('A',12,true);
+ assert.equal(agents.sourceRoutingSelectedCount('A'),2,'two proxy nodes should be selectable for batch configuration');
+ agents.sourceRoutingBulkDrafts.A.pool_id=1;agents.sourceRoutingBulkDrafts.A.mode='pool';
+ assert.equal(agents.applySourceProxyBulkSettings('A'),true,'bulk assignment should apply to the selected proxy nodes');
+ assert.deepEqual(Array.from(agents.sourceRoutingDrafts.A).map(item=>({proxy_id:item.proxy_id,pool_id:item.pool_id,mode:item.mode})),[
+   {proxy_id:11,pool_id:1,mode:'pool'},{proxy_id:12,pool_id:1,mode:'pool'}
+ ],'bulk settings must update only selected proxy assignment drafts');
+ agents.setSourceProxyMode('A',12,'single');
+ assert.equal(agents.sourceProxyAssignment('A',11).mode,'pool','single-proxy edit must leave other assignments unchanged');
+ assert.equal(agents.sourceProxyAssignment('A',12).mode,'single','single-proxy edit must remain available after bulk changes');
  await agents.previewAgentSourceRouting('A');
  assert.deepEqual(Array.from(agents.sourceRoutingPreviews.A.allocations),[],'null allocation arrays must normalize to empty arrays instead of breaking preview rendering');
  assert.deepEqual(Array.from(agents.sourceRoutingPreviews.A.added_proxy_ids),[]);
