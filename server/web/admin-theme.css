@@ -791,3 +791,22 @@ html,body{background:var(--bg);color:var(--text)}.layout{background:var(--bg)}
   max-width: 100%;
   overflow-wrap: anywhere;
 }
+
+/* Disabled primary actions stay legible instead of fading into a pale blue surface. */
+.agent-source-routing-actions > .el-button--primary.is-disabled,
+.agent-source-routing-actions > .el-button--primary.is-disabled:hover,
+.agent-source-bulk-toolbar > .agent-source-bulk-apply-button.is-disabled,
+.agent-source-bulk-toolbar > .agent-source-bulk-apply-button.is-disabled:hover {
+  --el-button-disabled-bg-color: #527bd2;
+  --el-button-disabled-border-color: #527bd2;
+  --el-button-disabled-text-color: #fff;
+  background-color: #527bd2 !important;
+  border-color: #527bd2 !important;
+  color: #fff !important;
+  opacity: .88;
+}
+.agent-source-routing-actions > .el-button--primary.is-disabled *,
+.agent-source-bulk-toolbar > .agent-source-bulk-apply-button.is-disabled * {
+  color: #fff !important;
+  -webkit-text-fill-color: #fff !important;
+}
