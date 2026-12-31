@@ -2013,7 +2013,7 @@ rules:
 		wantErr bool
 	}{
 		{name: "linux compatible", platform: "linux_container", scope: "linux_container", tunSupported: true, wantTUN: true},
-		{name: "routeros compatible", platform: "routeros_container", scope: "routeros_container", tunSupported: false, wantTUN: false},
+		{name: "routeros compatible", platform: "routeros_container", scope: "routeros_container", tunSupported: true, wantTUN: true},
 		{name: "platform mismatch", platform: "routeros_container", scope: "linux_container", tunSupported: false, wantErr: true},
 		{name: "unknown platform", platform: "unknown", scope: "any", tunSupported: false, wantErr: true},
 		{name: "stale capability", platform: "linux_container", scope: "any", tunSupported: true, age: 2 * time.Minute, wantErr: true},
