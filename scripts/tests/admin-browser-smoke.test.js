@@ -453,6 +453,16 @@ function rpcData(type) {
                 viewport.name + '/' + theme + ': bulk proxy toolbar must fit inside the viewport');
               assert.ok(bulkLayout.controls.length === 3 && bulkLayout.controls.every(control => control.visible && control.right <= bulkLayout.viewport + 1),
                 viewport.name + '/' + theme + ': bulk proxy controls must be visible and not overflow');
+              const bulkApplyLabel = await page.locator('.agent-source-bulk-apply-button .agent-source-bulk-apply-label').evaluate(element => {
+                const style = getComputedStyle(element);
+                const rect = element.getBoundingClientRect();
+                return { text: element.textContent.trim(), color: style.color, fontSize: style.fontSize,
+                  visible: rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && Number(style.opacity) > 0 };
+              });
+              assert.equal(bulkApplyLabel.text, '应用到已选代理',
+                viewport.name + '/' + theme + ': bulk apply button label must render');
+              assert.ok(bulkApplyLabel.visible && bulkApplyLabel.fontSize !== '0px' && bulkApplyLabel.color !== 'rgba(0, 0, 0, 0)',
+                viewport.name + '/' + theme + ': bulk apply button label must remain visibly styled');
 
               // Exercise the preview busy state and verify every editor is locked.
               const firstProxyCheckbox = page.locator('.agent-source-proxy-assignment .el-checkbox').first();
