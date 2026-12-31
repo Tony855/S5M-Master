@@ -2255,3 +2255,35 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 修正提交：`ec13196db8003ea8bccffa844a46a39c29de4dc8`。新增事务内生命周期设置读取路径，pending generation 校验复用 delivery transaction，避免第二次连接池借用；保留 Agent identity `FOR SHARE` 直到响应写出。
 - 回归测试仍由原有单连接 PostgreSQL WebSocket 测试覆盖；新提交 Branch Validation run `52893283897` 已触发，最终结果待定。
 - 本追加记录不将失败的首轮 CI 记为通过；Race/Vet/Build 需在修正提交对应的完整 CI 中确认。
+
+
+## 批次 123 — 代理管理设备/服务器双筛选与服务器分组展示（2026-12-31）
+
+### 123.1 用户确认的交互方案
+- 显示样式：方案 A，顶部双下拉框 + 服务器分组卡片。
+- 筛选器位置：节点设备与服务器分类均放在页面顶部。
+- 分组默认状态：全部服务器分组默认展开，可逐组折叠。
+- 桌面端保留表格，移动端保留代理信息卡片；两种布局使用相同筛选结果和服务器分组顺序。
+
+### 123.2 现有实现审计
+- 代理管理前端：`server/web/admin-proxies.js`；页面模板：`server/web/index.html`；根 Vue 状态桥接：`server/web/app.js`；主题样式：`server/web/admin-theme.css`。
+- 现有列表通过 Browser WebSocket RPC `proxies.list.get` 读取；新增/编辑/删除继续使用既有 WS RPC，批量删除/绑定/导入继续使用既有 REST API。
+- 当前代理列表字段包含 `id`、`name`、`type`、`server`、`port`、`enabled`、`machine_codes`、`extra`；其中 `machine_codes` 来自显式 active proxy-agent binding 关系投影。
+- 现有设备筛选为全部、未绑定、指定 machine_code；桌面表格与移动卡片共享筛选结果，批量选择以代理 ID 为唯一状态。
+- 当前数据模型和列表 API 没有独立的服务器分类字段或服务器分类表。为避免无依据扩展 schema/API，本批以现有 `proxy.server` 地址作为服务器分类值和分组键；同一服务器地址下不同端口的代理归为同组。空服务器地址归入“未设置服务器地址”组。
+- 节点设备候选项由代理列表中的有效授权 machine_code 与已授权 Agent 列表取交集；另保留“未绑定设备”选项，避免把未授权/未关联设备显示为代理归属设备。
+
+### 123.3 统一实施内容
+- 顶部增加“节点设备”和“服务器分类”两个下拉框，默认均为全部；组合过滤即时生效，不增加 API 请求。
+- 移除原机器码按钮组，保留全部/未绑定/指定设备的筛选语义。
+- 服务器分组由当前筛选结果动态构建；所有分组默认展开，可逐组折叠；标题显示服务器地址和代理数量。
+- 桌面端每个服务器分组使用独立表格，选择状态仍由全局代理 ID 集合维护；全选当前筛选结果和刷新后的选择恢复保持一致。
+- 移动端每个服务器分组显示原代理信息卡片；筛选栏纵向排列，分组标题和计数适配窄屏。
+- 删除最后一个代理、服务器地址变化或授权变化后，失效筛选自动回到“全部”。
+- 保留列表 RPC、HTTP API、请求单飞刷新、错误保护、导入/编辑/删除/授权 payload 和后端数据模型；不新增迁移、不改变 Agent/WebSocket 协议。
+
+### 123.4 回归与验收
+- 扩展 `scripts/tests/proxy-management-state.test.js`：覆盖设备+服务器组合筛选、服务器分组键、服务器选项动态生成、失效筛选自动重置、桌面/移动选择状态兼容，以及页面筛选器/默认展开分组模板契约。
+- 扩展 `scripts/tests/admin-browser-smoke.test.js`：在全部桌面/移动视口与四种主题检查双下拉框、分组数量和默认展开状态；桌面 light 组合额外执行服务器筛选及恢复全部的交互验收。
+- 完整 CI 需包含 Admin JS、Master Branch Validation、PostgreSQL 17、Go Race/Vet/Build、Agent runtime、Installer Validation、Chromium browser acceptance 和文档链接检查；以最终 SHA 对应 Actions 结果为准。
+- 代码修改仅在 `dev`；CI 通过后检查最终 diff 与运行链接。未经用户另行明确要求不合并 `main`，不部署、不重启服务、不发布镜像或 Release。

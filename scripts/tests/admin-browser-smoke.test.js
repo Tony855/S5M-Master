@@ -341,6 +341,30 @@ function rpcData(type) {
                 assert.ok(rpcSeen.has(rpc), viewport.name + '/' + theme + '/' + item.key + ': missing WebSocket RPC ' + rpc);
               }
             }
+            if (item.key === 'proxies') {
+              await page.locator('.proxy-filter-bar').waitFor({ state: 'visible' });
+              assert.equal(await page.locator('#proxy-device-filter').count(), 1,
+                viewport.name + '/' + theme + ': node-device selector must render once');
+              assert.equal(await page.locator('#proxy-server-filter').count(), 1,
+                viewport.name + '/' + theme + ': server-category selector must render once');
+              const groups = page.locator('.proxy-server-group-details');
+              assert.equal(await groups.count(), 2,
+                viewport.name + '/' + theme + ': proxies must be grouped by server address');
+              assert.deepEqual(await groups.evaluateAll(items => items.map(item => item.open)), [true, true],
+                viewport.name + '/' + theme + ': all server groups must start expanded');
+              assert.equal(await page.locator('.proxy-server-group-count').count(), 2,
+                viewport.name + '/' + theme + ': server group counts must render');
+              if (viewport.name === 'desktop' && theme === 'light') {
+                await page.locator('#proxy-server-filter').click();
+                await page.locator('.el-select-dropdown__item').filter({ hasText: '192.0.2.10' }).last().click();
+                await page.waitForFunction(() => document.querySelectorAll('.proxy-server-group-details').length === 1);
+                assert.equal(await page.locator('.proxy-server-group-title').innerText(), '192.0.2.10',
+                  'server selector must filter to the selected server group');
+                await page.locator('#proxy-server-filter').click();
+                await page.locator('.el-select-dropdown__item').filter({ hasText: '全部服务器' }).last().click();
+                await page.waitForFunction(() => document.querySelectorAll('.proxy-server-group-details').length === 2);
+              }
+            }
             if (item.rest) {
               const restDeadline = Date.now() + 5000;
               let missingRestEndpoints = item.rest.filter(endpoint => !restSeen.has(endpoint));

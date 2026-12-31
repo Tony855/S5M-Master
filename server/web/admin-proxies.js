@@ -24,19 +24,51 @@
     const allFilteredProxiesSelected = computed(() => filteredProxies.value.length > 0 && filteredProxies.value.every(row => selectedProxyIdSet.value.has(Number(row.id))));
     const bulkMachineCodes = ref([]);
     const bulkProxyBusy = ref(false);
+    // Device selector preserves ALL / UNBOUND / machine-code filtering semantics.
     const activeGroup = ref('ALL');
+    const activeServer = ref('ALL');
+    const unspecifiedServerKey = '__S5M_UNSPECIFIED_SERVER__';
     const availableMachineCodes = computed(() => Array.from(new Set(
       agentEntries.value.filter(agent => agent.authorized === true).map(agent => String(agent.code || '').trim()).filter(Boolean)
     )).sort());
     const proxyGroupCodes = computed(() => Array.from(new Set(
       proxies.value.flatMap(proxy => Array.isArray(proxy.machine_codes) ? proxy.machine_codes : []).map(code => String(code || '').trim()).filter(Boolean)
     )).sort());
-    const filteredProxies = computed(() => {
-      if (activeGroup.value === 'ALL') return proxies.value;
-      if (activeGroup.value === 'UNBOUND') return proxies.value.filter(p => !(Array.isArray(p.machine_codes) && p.machine_codes.length));
-      return proxies.value.filter(p => (Array.isArray(p.machine_codes) ? p.machine_codes : []).some(code => String(code || '').trim() === String(activeGroup.value || '').trim()));
+    const proxyDeviceCodes = computed(() => proxyGroupCodes.value.filter(code => availableMachineCodes.value.includes(code)));
+    // No independent server-category field exists in the current API/domain model.
+    // Use proxy.server as the category/group key without changing schema or API.
+    const proxyServerOptions = computed(() => {
+      const values = new Set(proxies.value.map(proxy => String(proxy.server || '').trim() || unspecifiedServerKey));
+      return Array.from(values).sort((a, b) => {
+        const left = a === unspecifiedServerKey ? '未设置服务器地址' : a;
+        const right = b === unspecifiedServerKey ? '未设置服务器地址' : b;
+        return left.localeCompare(right);
+      });
     });
-    const getUnboundCount = () => proxies.value.filter(p => !(Array.isArray(p.machine_codes) && p.machine_codes.length)).length;
+    const filteredProxies = computed(() => proxies.value.filter(proxy => {
+      const codes = Array.isArray(proxy.machine_codes) ? proxy.machine_codes : [];
+      if (activeGroup.value === 'UNBOUND' && codes.length) return false;
+      if (activeGroup.value !== 'ALL' && activeGroup.value !== 'UNBOUND' &&
+          !codes.some(code => String(code || '').trim() === String(activeGroup.value || '').trim())) return false;
+      const serverKey = String(proxy.server || '').trim() || unspecifiedServerKey;
+      return activeServer.value === 'ALL' || serverKey === activeServer.value;
+    }));
+    const proxyServerGroups = computed(() => {
+      const groups = new Map();
+      filteredProxies.value.forEach(proxy => {
+        const server = String(proxy.server || '').trim();
+        const key = server || unspecifiedServerKey;
+        if (!groups.has(key)) groups.set(key, { key, server, serverLabel: server || '未设置服务器地址', proxies: [] });
+        groups.get(key).proxies.push(proxy);
+      });
+      return Array.from(groups.values()).sort((a, b) => a.serverLabel.localeCompare(b.serverLabel));
+    });
+    const proxyTableRefs = new Map();
+    const setProxyTableRef = (key, instance) => {
+      if (instance) proxyTableRefs.set(key, instance);
+      else proxyTableRefs.delete(key);
+    };
+    const getUnboundCount = () => proxies.value.filter(proxy => !(Array.isArray(proxy.machine_codes) && proxy.machine_codes.length)).length;
     const loadProxies = async () => {
       if (loadingProxies.value) {
         proxyReloadQueued = true;
@@ -58,7 +90,8 @@
         loadingProxies.value = false;
         // 删除分组最后一个代理后回到“全部”；Agent 注册记录不会被删除。
         if (activeGroup.value !== 'ALL' && activeGroup.value !== 'UNBOUND' &&
-            !proxies.value.some(p => (Array.isArray(p.machine_codes) ? p.machine_codes : []).includes(activeGroup.value))) activeGroup.value = 'ALL';
+            !proxies.value.some(proxy => (Array.isArray(proxy.machine_codes) ? proxy.machine_codes : []).includes(activeGroup.value))) activeGroup.value = 'ALL';
+        if (activeServer.value !== 'ALL' && !proxyServerOptions.value.includes(activeServer.value)) activeServer.value = 'ALL';
         if (proxyReloadQueued) {
           proxyReloadQueued = false;
           Promise.resolve().then(() => loadProxies());
@@ -139,8 +172,11 @@
     };
 
     const visibleProxyIds = () => new Set(filteredProxies.value.map(row => Number(row.id)).filter(id => Number.isInteger(id) && id > 0));
-    const onProxySelectionChange = (rows) => {
-      const visibleIds = visibleProxyIds();
+    const onProxySelectionChange = (rows, serverKey) => {
+      const group = serverKey ? proxyServerGroups.value.find(item => item.key === serverKey) : null;
+      const visibleIds = group
+        ? new Set(group.proxies.map(row => Number(row.id)).filter(id => Number.isInteger(id) && id > 0))
+        : visibleProxyIds();
       const next = new Set(selectedProxyIds.value.filter(id => !visibleIds.has(Number(id))));
       (rows || []).forEach(row => {
         const id = Number(row.id);
@@ -150,10 +186,23 @@
     };
     const syncDesktopProxySelection = () => {
       nextTick(() => {
+        const selected = new Set(selectedProxyIds.value.map(Number));
+        const groups = proxyServerGroups.value;
+        if (proxyTableRefs.size) {
+          groups.forEach(group => {
+            const table = proxyTableRefs.get(group.key);
+            if (!table) return;
+            table.clearSelection();
+            group.proxies.forEach(row => {
+              if (selected.has(Number(row.id))) table.toggleRowSelection(row, true);
+            });
+          });
+          return;
+        }
+        // Compatibility fallback for existing single-table callers.
         const table = proxyTableRef.value;
         if (!table) return;
         table.clearSelection();
-        const selected = new Set(selectedProxyIds.value.map(Number));
         filteredProxies.value.forEach(row => {
           if (selected.has(Number(row.id))) table.toggleRowSelection(row, true);
         });
@@ -164,6 +213,7 @@
     watch(isCompactViewport, compact => {
       if (!compact) syncDesktopProxySelection();
     });
+    watch(() => [activeGroup.value, activeServer.value], () => syncDesktopProxySelection());
 
     const toggleSelectAllFilteredProxies = () => {
       const visibleIds = visibleProxyIds();
@@ -308,7 +358,8 @@
       proxies, loadingProxies, proxyLoadError, proxyDialog, proxyForm, savingProxy,
       showImport, importTab, importText, importing, importMachineCodes,
       selectedProxyIds, selectedProxyIdSet, proxyTableRef, allFilteredProxiesSelected,
-      bulkMachineCodes, bulkProxyBusy, activeGroup, availableMachineCodes, proxyGroupCodes,
+      bulkMachineCodes, bulkProxyBusy, activeGroup, activeServer, availableMachineCodes, proxyGroupCodes,
+      proxyDeviceCodes, proxyServerOptions, proxyServerGroups, setProxyTableRef,
       filteredProxies, getUnboundCount, loadProxies, openCreateProxy, openEditProxy, saveProxy,
       onProxySelectionChange, toggleSelectAllFilteredProxies, toggleMobileProxySelection,
       bulkDeleteProxies, bulkBindProxies, deleteProxy, handleFileUpload, importProxies
