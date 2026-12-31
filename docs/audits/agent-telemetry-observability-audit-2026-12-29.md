@@ -95,3 +95,25 @@
 - [Branch Validation Run 52869291052](https://github.com/Tony855/S5M-Master/actions/runs/52869291052)：Admin JavaScript syntax/contract/style、Master PostgreSQL 17 完整测试/Race/govulncheck/vet/build、Agent unit tests/Race/build，3 个 Job 全部成功。
 - 该结果仅证明当前 CI 覆盖范围内的自动化检查通过；不等同于真实设备现场根因确认，也不替代 Admin Browser Acceptance、真实 Agent 断线重连和 Mihomo API 故障注入验收。
 - 本轮未部署、未重启 Agent、未发布镜像，未修改 main。
+
+
+## 2026-12-31 自动化覆盖复核：剩余故障注入缺口
+
+### 已有自动化覆盖（源码复核）
+- Agent：覆盖最近一次成功样本保留、采样 freshness、API secret 缺失/延迟加载/缓存、`connections:null` 与非法 JSON 字段、Telemetry WebSocket 写失败关闭会话、publisher/poller 生命周期退出同步。
+- Master：覆盖合法 telemetry 接收与快照持久化、诊断字段脱敏、非法 telemetry 拒绝且不污染后续 heartbeat ACK、持久化队列合并最新快照、过期 session 不得覆盖当前 session。
+- Browser：覆盖 telemetry event 更新列表/总览、重复 sequence 拒绝、旧 heartbeat 不回滚状态、Master realtime 断开时状态标记 unknown、恢复连接后过期 heartbeat 再判离线。
+- Chromium workflow：提供独立静态 Admin UI 的 no-auth、响应式和交互 smoke；最近一次成功运行 SHA 为 `14cfa0a`，不是本批最新 HEAD。
+
+### 仍未覆盖 / 不能据此声称已验证
+- Agent `pollMihomoConnections` 生产轮询闭环没有可控 HTTP transport 注入点；现有用例主要测试解析器/状态 helper，未直接驱动真实 poll closure 验证 401/403 后 secret 重新读取、非 2xx、连接拒绝、慢请求 timeout、响应体超限、恢复后 sample timestamp 与速率基线重建。
+- Master 现有测试覆盖非法帧拒绝和正常持久化，但尚未形成完整的“拒收原因可观测 → 后续合法帧恢复发布 → browser 接收新 sequence”跨层故障恢复场景。
+- Browser 的实时协调测试覆盖普通 telemetry、重复 sequence 与 socket reopen 刷新，但尚未直接断言 socket epoch 重建后第一条新 telemetry 可应用、旧 epoch/旧 render timestamp 不能覆盖新 epoch。
+- Chromium smoke 是静态 UI no-auth 测试，不是登录后的真实 Agent 详情/遥测状态端到端测试；最近一次通过不代表本轮最新 SHA 已重新执行浏览器验收。
+
+### 下一批实施要求
+- 给 Agent poller 注入可替换的 HTTP client / secret loader / endpoint，生产默认仍固定回环 Mihomo API；使用 httptest 覆盖鉴权轮换、超时、连接错误、非法/超大响应与恢复路径，避免真实 Mihomo 依赖。
+- 在 Master 测试中构造拒收后合法帧恢复的可观测链路，并验证有效帧继续发布及持久化。
+- 扩展 Browser realtime 测试覆盖 socket epoch / telemetry sequence 重置和旧事件隔离。
+- 若需真实登录后的页面验收，必须提供隔离测试环境和测试凭据；不得把 no-auth 静态 smoke 误称为真实登录 E2E。
+- 上述缺口是测试覆盖缺口，不是已经确认的生产代码缺陷；在补齐前不应仅为测试而更改生产 freshness 阈值或 WebSocket 协议。
