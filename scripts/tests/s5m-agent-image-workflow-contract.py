@@ -182,3 +182,8 @@ assert "where name=$containerName and failed" in routeros_lifecycle
 assert "where name=$containerName and starting" in routeros_lifecycle
 assert "where name=$containerName and starting-with-healthcheck" in routeros_lifecycle
 assert ' :set finalStatus "running"' in routeros_lifecycle or ':set finalStatus "running"' in routeros_lifecycle
+
+# RouterOS config/get requires the explicit value-name argument. The device
+# confirmed this syntax for tmpdir; reject positional-property regressions.
+assert installer.count("/container/config/get value-name=tmpdir") == 2
+assert "/container/config/get tmpdir" not in installer
