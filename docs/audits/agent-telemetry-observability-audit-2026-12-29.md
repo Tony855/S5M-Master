@@ -87,3 +87,11 @@
 - 已补充 `scripts/tests/dashboard-telemetry-freshness.test.js` 的独立新鲜度组合断言。
 - CI 尚未完成；本条目在同一最新 dev HEAD 的完整 CI 通过前不得标记为验收通过。
 - 未部署、未重启 Agent、未发布镜像。
+
+
+## 2026-12-31 验收补记：Branch Validation
+
+- 验收提交：`ca8201896cae152e98603359a83deb2185a40c62`（dev）。
+- [Branch Validation Run 52869291052](https://github.com/Tony855/S5M-Master/actions/runs/52869291052)：Admin JavaScript syntax/contract/style、Master PostgreSQL 17 完整测试/Race/govulncheck/vet/build、Agent unit tests/Race/build，3 个 Job 全部成功。
+- 该结果仅证明当前 CI 覆盖范围内的自动化检查通过；不等同于真实设备现场根因确认，也不替代 Admin Browser Acceptance、真实 Agent 断线重连和 Mihomo API 故障注入验收。
+- 本轮未部署、未重启 Agent、未发布镜像，未修改 main。
