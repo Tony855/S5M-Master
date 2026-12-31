@@ -86,15 +86,16 @@ const agents=sandbox.window.S5MAdminAgents.createAgents({
  assert.deepEqual(Array.from(agents.sourceRoutingPreviews.A.changed_proxy_ids),[]);
  assert.equal(agents.sourceRoutingPreviewErrors.A,undefined);
 
- // An older in-flight preview must not overwrite a newer local draft.
+ // A device refresh while preview is in flight must invalidate its captured draft version.
  const stalePreviewGate=deferred();sourcePreviewQueue.push(stalePreviewGate);
  const stalePreviewPromise=agents.previewAgentSourceRouting('A');
- agents.setSourceProxyMode('A',12,'pool');
+ await agents.loadAgentSourceRouting('A');
  stalePreviewGate.resolve(response({revision:3,allocations:[],added_proxy_ids:[],removed_proxy_ids:[],changed_proxy_ids:[]}));
  await stalePreviewPromise;
- assert.equal(agents.sourceRoutingPreviews.A,undefined,'preview response for an obsolete draft must be discarded');
+ assert.equal(agents.sourceRoutingPreviews.A,undefined,'preview response captured before a device refresh must be discarded');
  assert.match(agents.sourceRoutingPreviewErrors.A,/草稿或设备版本已变化/,'obsolete preview must request a fresh preview');
 
+ agents.toggleSourceProxy('A',12,true);
  // Edits made while the confirmation dialog is open must invalidate the preview.
  await agents.previewAgentSourceRouting('A');
  const confirmGate=deferred();confirmationQueue.push(confirmGate);
