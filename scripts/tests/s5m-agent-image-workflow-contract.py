@@ -304,6 +304,7 @@ for required in (
     'existingBridgePortId [/interface/bridge/port/find',
     'existingNatId [/ip/firewall/nat/find where comment=$natComment]',
     'expectedMountSource',
+    'normalizedMountSource ("/" . $expectedMountSource)',
     'isInstallerGatewayAddress',
     'existingInterface = $bridgeName',
     'Reusing verified S5M-Agent VETH:',
