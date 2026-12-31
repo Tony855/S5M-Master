@@ -1,0 +1,61 @@
+# S5M-Agent RouterOS IPv4 CIDR overlap self-test
+# Target: RouterOS 7.25.3+
+# Safe: this script performs calculations only; it does not change router configuration.
+
+:local cidrOverlaps do={
+    :local firstText [:tostr $1]
+    :local secondText [:tostr $2]
+    :if (([:find $firstText ":"] != nil) || ([:find $secondText ":"] != nil)) do={
+        :return false
+    }
+    :local firstSlash [:find $firstText "/"]
+    :local secondSlash [:find $secondText "/"]
+    :if (($firstSlash = nil) || ($secondSlash = nil)) do={
+        :return false
+    }
+    :local firstPrefix [:tonum [:pick $firstText ($firstSlash + 1) [:len $firstText]]]
+    :local secondPrefix [:tonum [:pick $secondText ($secondSlash + 1) [:len $secondText]]]
+    :if (($firstPrefix < 0) || ($firstPrefix > 32) || ($secondPrefix < 0) || ($secondPrefix > 32)) do={
+        :return false
+    }
+    :local firstIP [:toip [:pick $firstText 0 $firstSlash]]
+    :local secondIP [:toip [:pick $secondText 0 $secondSlash]]
+    :if (([:typeof $firstIP] != "ip") || ([:typeof $secondIP] != "ip")) do={
+        :return false
+    }
+    :local firstMask (255.255.255.255 << (32 - $firstPrefix))
+    :local secondMask (255.255.255.255 << (32 - $secondPrefix))
+    :local firstNetwork ($firstIP & $firstMask)
+    :local secondNetwork ($secondIP & $secondMask)
+    :local firstNetworkHost [[:parse (":return " . $firstNetwork . "/32")]]
+    :local secondNetworkHost [[:parse (":return " . $secondNetwork . "/32")]]
+    :local firstRangePrefix [[:parse (":return " . $firstNetwork . "/" . $firstPrefix)]]
+    :local secondRangePrefix [[:parse (":return " . $secondNetwork . "/" . $secondPrefix)]]
+    :return (($firstNetworkHost in $secondRangePrefix) || ($secondNetworkHost in $firstRangePrefix))
+}
+
+:if ([$cidrOverlaps "172.30.250.0/24" "172.30.0.0/16"] != true) do={
+    :error "FAIL: /24 inside /16 must overlap"
+}
+:if ([$cidrOverlaps "172.30.250.0/24" "172.30.250.128/25"] != true) do={
+    :error "FAIL: /25 inside /24 must overlap"
+}
+:if ([$cidrOverlaps "10.0.0.0/8" "10.1.0.0/16"] != true) do={
+    :error "FAIL: /16 inside /8 must overlap"
+}
+:if ([$cidrOverlaps "192.168.1.0/24" "192.168.1.0/24"] != true) do={
+    :error "FAIL: identical prefixes must overlap"
+}
+:if ([$cidrOverlaps "172.30.250.0/24" "172.30.251.0/24"] != false) do={
+    :error "FAIL: adjacent /24 networks must not overlap"
+}
+:if ([$cidrOverlaps "10.0.0.0/8" "11.0.0.0/8"] != false) do={
+    :error "FAIL: distinct /8 networks must not overlap"
+}
+:if ([$cidrOverlaps "192.168.1.0/24" "192.168.2.10/32"] != false) do={
+    :error "FAIL: host outside /24 must not overlap"
+}
+:if ([$cidrOverlaps "192.168.1.0/24" "192.168.1.10/32"] != true) do={
+    :error "FAIL: host inside /24 must overlap"
+}
+:put "PASS: all S5M-Agent RouterOS IPv4 CIDR overlap self-tests passed."
