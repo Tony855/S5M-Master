@@ -105,3 +105,8 @@ PASS: all S5M-Agent RouterOS IPv4 CIDR overlap self-tests passed.
 ### CIDR 重叠检测自测失败处理（2027-01-01）
 
 RouterOS 7.25.3 x86 实机曾报告旧版自测中“/24 inside /16 must overlap”失败。旧实现依赖运行时构造的 `ip-prefix` 与 `in` 运算；本次改为纯 IPv4 掩码包含判断，避免该类型/解析路径。重新下载并运行更新后的只读自测，必须看到最终 PASS；失败时停止，不运行安装器。自测只验证 CIDR 计算，不修改路由器配置。
+
+
+### 已有 Agent NAT 规则续装处理（2027-01-01）
+
+重复运行安装器时，若发现 comment 为 `s5m-agent-routeros-nat` 的 NAT 规则，安装器会核验其 `chain=srcnat`、`action=masquerade` 和 `src-address` 是否与当前 Agent 子网完全一致；完全匹配时复用，不再重复创建。若同一所有权 comment 对应多条规则或参数不一致，安装器会停止并保留现场，不会删除或改写规则。不要为绕过预检而手动删除 NAT 规则。
