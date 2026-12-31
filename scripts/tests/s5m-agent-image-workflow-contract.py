@@ -299,6 +299,8 @@ for required in (
     'existingBridgePortId [/interface/bridge/port/find',
     'existingNatId [/ip/firewall/nat/find where comment=$natComment]',
     'expectedMountSource',
+    'isInstallerGatewayAddress',
+    'existingInterface = $bridgeName',
     'Reusing verified S5M-Agent VETH:',
     'Reusing verified S5M-Agent source NAT rule.',
     'if ([:len $existingVethId] = 0) do={',
