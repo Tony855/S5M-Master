@@ -445,7 +445,7 @@ function rpcData(type) {
                 assert.equal(bulkLayout.columns, 1, viewport.name + '/' + theme + ': bulk proxy controls must stack on mobile');
               } else {
                 assert.equal(bulkLayout.display, 'grid', viewport.name + '/' + theme + ': desktop bulk proxy toolbar must use grid layout');
-                assert.ok(bulkLayout.columns >= 3, viewport.name + '/' + theme + ': desktop bulk proxy controls should remain in a compact row');
+                assert.equal(bulkLayout.columns, 2, viewport.name + '/' + theme + ': desktop bulk proxy controls must use a two-column grid with full-width action');
               }
               const proxyModeSelect = page.locator('.agent-proxy-mode-panel .el-select');
               if (await proxyModeSelect.count()) {
