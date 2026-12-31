@@ -256,12 +256,14 @@ func TestMihomoDNSCoreIntegration(t *testing.T) {
 		if !yamlHasPathValue(t, linux, "tun", "enable", true) {
 			t.Fatal("Linux first-boot template must keep TUN enabled")
 		}
-		if !yamlHasPathValue(t, routeros, "tun", "enable", false) {
-			t.Fatal("RouterOS first-boot template must keep TUN disabled")
+		if !yamlHasPathValue(t, routeros, "tun", "enable", true) ||
+			!yamlHasPathValue(t, routeros, "tun", "auto-route", false) ||
+			!yamlHasPathValue(t, routeros, "tun", "auto-redirect", false) {
+			t.Fatal("RouterOS first-boot template must use managed TUN without automatic host routing")
 		}
-		// Run the real pinned Core parser against both platform templates. This
-		// validates Linux DNS-hijack config acceptance and RouterOS TUN-off
-		// acceptance without changing the CI host's routes or interfaces.
+		// Run the real pinned Core parser against both platform templates. RouterOS
+		// TUN is enabled but auto-route/auto-redirect remain disabled, so validation
+		// does not change the CI host's routes or interfaces.
 		validateMihomoConfigWithCore(t, binary, linux)
 		validateMihomoConfigWithCore(t, binary, routeros)
 	})
