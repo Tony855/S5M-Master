@@ -17,17 +17,32 @@ concurrency:
 
 jobs:
   contract:
-    if: ${{ github.event_name == 'pull_request' }}
-    name: Validate dev image publication contract
+    name: Validate dev image, RouterOS TUN, and publication contracts
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout S5M-Master source
+      - name: Checkout PR source or exact dev source for manual publication
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Validate Agent image workflow contracts
-        run: python3 scripts/tests/s5m-agent-image-workflow-contract.py
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'dev' || github.sha }}
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.22.x"
+          cache-dependency-path: agent/go.sum
+      - name: Run Agent and Server runtime capability tests
+        run: |
+          set -Eeuo pipefail
+          (cd agent && go test ./... && go vet ./...)
+          (cd server && go test ./internal/agent ./internal/app && go vet ./internal/agent ./internal/app)
+      - name: Validate RouterOS shell and image publication contracts
+        run: |
+          set -Eeuo pipefail
+          sh -n agent/routeros/cont-init.d/10-mihomo-config agent/routeros/services/mihomo/run agent/healthcheck-routeros.sh
+          python3 scripts/tests/s5m-agent-image-workflow-contract.py
 
   prepare:
     if: ${{ github.event_name == 'workflow_dispatch' }}
+    needs: contract
     name: Resolve main version and immutable dev identity
     runs-on: ubuntu-latest
     outputs:
@@ -79,7 +94,7 @@ jobs:
 
   build:
     if: ${{ github.event_name == 'workflow_dispatch' }}
-    needs: prepare
+    needs: [prepare, contract]
     name: Build and stage ${{ matrix.variant }} AMD64/ARM64
     runs-on: ubuntu-latest
     strategy:
