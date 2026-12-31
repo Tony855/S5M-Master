@@ -431,45 +431,104 @@
         }
     }
     :if ($containerCreated && ([:len $containerId] > 0)) do={
-        :onerror cleanupError in={ /container/stop $containerId } do={ :put ("Container stop during rollback: " . $cleanupError) }
-        :local containerStopped false
-        :for cleanupAttempt from=1 to=15 do={
-            :local stillRunning [/container/print count-only where name=$containerName and running]
-            :local stillStarting [/container/print count-only where name=$containerName and starting]
-            :local stillHealthchecking [/container/print count-only where name=$containerName and starting-with-healthcheck]
-            :local nowStopped [/container/print count-only where name=$containerName and stopped]
-            :put ("Rollback stop wait (" . $cleanupAttempt . "/15): running=" . $stillRunning . "; starting=" . $stillStarting . "; healthcheck=" . $stillHealthchecking . "; stopped=" . $nowStopped)
-            :if (($stillRunning = 0) && ($stillStarting = 0) && ($stillHealthchecking = 0) && ($nowStopped > 0)) do={
-                :set containerStopped true
-                :break
-            }
-            :delay 2s
-        }
-        :if ($containerStopped) do={
-            :onerror cleanupError in={ /container/remove $containerId } do={ :put ("Container removal during rollback: " . $cleanupError) }
-            :local containerRemoved false
-            :for cleanupAttempt from=1 to=10 do={
-                :if ([/container/print count-only where name=$containerName] = 0) do={
-                    :set containerRemoved true
-                    :break
-                }
-                :delay 1s
-            }
-            :if (!$containerRemoved) do={
-                :set containerCleanupSafe false
-                :put "Container record remains after rollback removal; dependent resources will be retained."
-            }
-        } else={
+        # Re-read the live row and verify ownership immediately before destructive rollback.
+        # The captured ID alone is insufficient if an operator changed the container meanwhile.
+        :local liveContainerId [/container/find where name=$containerName]
+        :if ([:len $liveContainerId] != 1) do={
             :set containerCleanupSafe false
-            :put "Container did not reach stopped state; retaining container and dependent resources for diagnosis."
+            :put "Container identity is missing or ambiguous; refusing to stop/remove it or its dependent resources."
+        } else={
+            :local liveRoot [/container/get $liveContainerId root-dir]
+            :local liveImage [/container/get $liveContainerId remote-image]
+            :local liveInterface [/container/get $liveContainerId interface]
+            :if (($liveRoot != $rootPath) || ($liveImage != $image) || ($liveInterface != $vethName)) do={
+                :set containerCleanupSafe false
+                :put "Container identity changed during installation; refusing destructive rollback and retaining dependent resources."
+            } else={
+                :set containerId $liveContainerId
+                :onerror cleanupError in={ /container/stop $containerId } do={ :put ("Container stop during rollback: " . $cleanupError) }
+                :local containerStopped false
+                :for cleanupAttempt from=1 to=15 do={
+                    :local stillRunning [/container/print count-only where name=$containerName and running]
+                    :local stillStarting [/container/print count-only where name=$containerName and starting]
+                    :local stillHealthchecking [/container/print count-only where name=$containerName and starting-with-healthcheck]
+                    :local nowStopped [/container/print count-only where name=$containerName and stopped]
+                    :put ("Rollback stop wait (" . $cleanupAttempt . "/15): running=" . $stillRunning . "; starting=" . $stillStarting . "; healthcheck=" . $stillHealthchecking . "; stopped=" . $nowStopped)
+                    :if (($stillRunning = 0) && ($stillStarting = 0) && ($stillHealthchecking = 0) && ($nowStopped > 0)) do={
+                        :set containerStopped true
+                        :break
+                    }
+                    :delay 2s
+                }
+                :if ($containerStopped) do={
+                    :onerror cleanupError in={ /container/remove $containerId } do={ :put ("Container removal during rollback: " . $cleanupError) }
+                    :local containerRemoved false
+                    :for cleanupAttempt from=1 to=10 do={
+                        :if ([/container/print count-only where name=$containerName] = 0) do={
+                            :set containerRemoved true
+                            :break
+                        }
+                        :delay 1s
+                    }
+                    :if (!$containerRemoved) do={
+                        :set containerCleanupSafe false
+                        :put "Container record remains after rollback removal; dependent resources will be retained."
+                    }
+                } else={
+                    :set containerCleanupSafe false
+                    :put "Container did not reach stopped state; retaining container and dependent resources for diagnosis."
+                }
+            }
         }
     }
-    :if (($containerCleanupSafe) && ([:len $mountId] > 0)) do={ :onerror cleanupError in={ /container/mounts/remove $mountId } do={ :put ("Mount rollback: " . $cleanupError) } }
-    :if (($containerCleanupSafe) && ([:len $natId] > 0)) do={ :onerror cleanupError in={ /ip/firewall/nat/remove $natId } do={ :put ("NAT rollback: " . $cleanupError) } }
-    :if (($containerCleanupSafe) && ([:len $bridgePortId] > 0)) do={ :onerror cleanupError in={ /interface/bridge/port/remove $bridgePortId } do={ :put ("Bridge-port rollback: " . $cleanupError) } }
-    :if (($containerCleanupSafe) && ([:len $vethId] > 0)) do={ :onerror cleanupError in={ /interface/veth/remove $vethId } do={ :put ("VETH rollback: " . $cleanupError) } }
-    :if (($containerCleanupSafe) && ([:len $gatewayAddressId] > 0)) do={ :onerror cleanupError in={ /ip/address/remove $gatewayAddressId } do={ :put ("Gateway-address rollback: " . $cleanupError) } }
-    :if (($containerCleanupSafe) && ([:len $bridgeId] > 0)) do={ :onerror cleanupError in={ /interface/bridge/remove $bridgeId } do={ :put ("Bridge rollback: " . $cleanupError) } }
+    :if ($containerCleanupSafe) do={
+        :if ([:len $mountId] > 0) do={
+            :local mountRemoved true
+            :onerror cleanupError in={ /container/mounts/remove $mountId } do={
+                :set mountRemoved false
+                :put ("Mount rollback failed; inspect the retained mount list: " . $cleanupError)
+            }
+        }
+        :if ([:len $natId] > 0) do={
+            :local natRemoved true
+            :onerror cleanupError in={ /ip/firewall/nat/remove $natId } do={
+                :set natRemoved false
+                :put ("NAT rollback failed; inspect the retained rule: " . $cleanupError)
+            }
+        }
+        # Network objects have dependencies: never remove a parent when its child
+        # could not be removed. Keep the remaining chain for manual inspection.
+        :local bridgePortRemoved true
+        :if ([:len $bridgePortId] > 0) do={
+            :onerror cleanupError in={ /interface/bridge/port/remove $bridgePortId } do={
+                :set bridgePortRemoved false
+                :put ("Bridge-port rollback failed; retaining VETH and bridge: " . $cleanupError)
+            }
+        }
+        :if ($bridgePortRemoved) do={
+            :local vethRemoved true
+            :if ([:len $vethId] > 0) do={
+                :onerror cleanupError in={ /interface/veth/remove $vethId } do={
+                    :set vethRemoved false
+                    :put ("VETH rollback failed; retaining gateway address and bridge: " . $cleanupError)
+                }
+            }
+            :if ($vethRemoved) do={
+                :local gatewayAddressRemoved true
+                :if ([:len $gatewayAddressId] > 0) do={
+                    :onerror cleanupError in={ /ip/address/remove $gatewayAddressId } do={
+                        :set gatewayAddressRemoved false
+                        :put ("Gateway-address rollback failed; retaining bridge: " . $cleanupError)
+                    }
+                }
+                :if ($gatewayAddressRemoved && ([:len $bridgeId] > 0)) do={
+                    :onerror cleanupError in={ /interface/bridge/remove $bridgeId } do={
+                        :put ("Bridge rollback failed; inspect the retained bridge: " . $cleanupError)
+                    }
+                }
+            }
+        }
+    }
     # Restore the previous global tmpdir only if it still points to this installer's value.
     :if ([/container/config/get value-name=tmpdir] = $tmpPath) do={
         :onerror cleanupError in={ /container/config/set tmpdir=$previousTmpdir } do={ :put ("tmpdir restore failed: " . $cleanupError) }
