@@ -153,6 +153,11 @@ assert "selected_digest" in stable_workflow
 assert "old_stable_digest" in stable_workflow
 assert "rollback_stable" in stable_workflow
 assert "Stable digest mismatch" in stable_workflow
+assert "Existing stable alias is required for safe rollback" in stable_workflow
+assert "Existing stable alias is not a valid linux/amd64 + linux/arm64 manifest" in stable_workflow
+assert 'if ! old_raw="$(docker buildx imagetools inspect --raw "$stable_ref" 2>/dev/null)"; then' in stable_workflow
+assert stable_workflow.index("Existing stable alias is required for safe rollback") < stable_workflow.index("trap rollback_stable EXIT")
+assert stable_workflow.index("old_stable_digest[$image]=") < stable_workflow.index("trap rollback_stable EXIT")
 
 
 # RouterOS installer must accept RouterOS's native x86_64 architecture-name
