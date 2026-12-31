@@ -2150,3 +2150,23 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 另需补齐配置生成在授权撤销/分配更新并发下的快照一致性测试，以及 Profile Apply 在候选生成、快照提交、WebSocket 写出各故障边界的回滚/失效测试。当前静态审计确认了保护机制存在，但不将其等同于已完成上述并发故障注入。
 - 建议修复先统一锁顺序，再运行 PostgreSQL 17、Race、完整 Branch Validation 与 Chromium acceptance；不得仅凭 mock 测试或静态合同断言宣称并发安全。
 
+
+
+## 批次 120 — 来源分配与代理撤权数据库锁顺序修复（2026-12-31）
+
+### 120.1 修复内容
+- `ReplaceAgentSourceRoutingContext` 不再先锁 Agent identity 再锁代理。
+- 新顺序：非锁定读取稳定 Agent ID → 读取当前授权代理集合 → 按代理 ID 升序锁定当前/目标代理行 → 锁定已注册 Agent identity → 验证 identity 未变化 → 重读授权集合并要求与锁前集合一致。
+- 代理授权替换路径本来就是先按代理 ID 升序锁代理，再按 machine_code 顺序锁 Agent identity；来源分配现在与其共享 proxy → Agent 的数据库锁顺序。
+- 授权集合在锁后发生变化时 fail-closed 返回刷新冲突；未授权目标仍拒绝分配。来源分配事务的 revision、分配行、pending Apply 失效逻辑未改变。
+
+### 120.2 PostgreSQL 并发回归
+- 新增 `source_cidr_authorization_lock_order_postgres_test.go`。
+- 测试通过独立 PostgreSQL 测试数据库、identity 行锁和 `pg_stat_activity` 等待状态建立确定性锁队列：撤权事务先持有代理行并等待 Agent identity；来源分配必须等待代理行，而不能先占用 Agent identity。
+- 释放 identity 锁后，撤权应成功提交；排队的来源分配必须因授权集合变化而 fail-closed；最终断言无 active grant、无 active source allocation，且存在一个 pending revocation outbox 事件。
+- 测试需要 Branch Validation 提供的 PostgreSQL 17 环境变量；未配置时按既有集成测试约定 Skip，不得把 Skip 报告为通过。
+
+### 120.3 验证与边界
+- 本批改动仅限 `dev`；不修改 `main`，不部署、不重启、不发布镜像。
+- 待最新 SHA 的 Go app 测试、PostgreSQL 17 并发测试、Race/Vet/Build、完整 Branch Validation 和 Chromium acceptance 全部完成后，才能标记批次通过。
+- 后续仍需独立覆盖多个代理批量授权替换、地址池 CRUD 与分配并发，以及配置生成/Apply 故障边界；本次测试只证明来源分配与单代理撤权共享锁顺序并 fail-closed，不扩大为所有数据库并发路径已全面验证。
