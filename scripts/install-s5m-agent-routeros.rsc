@@ -19,7 +19,6 @@
 
 :local requiredVersion "7.25.3"
 :local image "ghcr.io/tony855/s5m-agent-routeros:stable"
-:local registry "https://ghcr.io"
 :local storage "disk1"
 :local containerName "s5m-agent"
 :local bridgeName "br-s5m-agent"
@@ -43,6 +42,9 @@
 
 :if ([:len [/system/package/find where name="container" and disabled=no]] = 0) do={
     :error "Container package is missing or disabled. Install the matching package and reboot."
+}
+:if ([/system/device-mode/get container] != "yes") do={
+    :error "RouterOS Container device-mode is not enabled. Enable it and complete the required physical confirmation first."
 }
 
 :if ([:len [/container/find where name=$containerName]] > 0) do={
@@ -76,7 +78,7 @@
     }
 }
 
-/container/config/set registry-url=$registry tmpdir=($storage . "/tmp")
+/container/config/set tmpdir=($storage . "/tmp")
 
 # Dedicated bridge + VETH + outbound NAT.
 /interface/bridge/add name=$bridgeName protocol-mode=none comment="S5M-Agent RouterOS bridge"
