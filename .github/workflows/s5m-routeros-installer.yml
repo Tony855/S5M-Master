@@ -45,6 +45,12 @@ jobs:
           grep -Fq '/interface/veth/add' "$file"
           grep -Fq '/ip/firewall/nat/add' "$file"
           grep -Fq 'start-on-boot=yes' "$file"
+          grep -Fq '/file/add name=$dirPath type=directory' "$file"
+          grep -Fq 'type="directory"' "$file"
+          if grep -Fq '/file/make-directory' "$file"; then
+            echo "Use the documented RouterOS /file/add directory creation command"
+            exit 1
+          fi
           if grep -Eiq 'alpine|docker (pull|run)|apt-get|#!/(usr/)?bin/(ba)?sh' "$file"; then
             echo "Unexpected Alpine or Linux host installer content"
             exit 1
