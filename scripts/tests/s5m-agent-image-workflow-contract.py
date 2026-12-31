@@ -291,3 +291,11 @@ assert ":set started true" in startup_success
 assert "if (($runningCount > 0) || ($healthyCount > 0))" not in routeros_lifecycle
 assert "Container process is running but its healthcheck has not passed" in routeros_lifecycle
 assert "set s5mAgentRouterOSInstallLock false" in routeros_installer
+
+
+# The selected RouterOS store must pass a real create/find/remove probe before
+# installer state is mutated; free-space is reported but no guessed threshold is enforced.
+assert "s5m-agent-write-probe-" in routeros_installer
+assert "/file/add name=$storageProbeName type=directory" in routeros_installer
+assert "Storage write probe could not be verified" in routeros_installer
+assert "/file/remove $storageProbeId" in routeros_installer
