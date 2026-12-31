@@ -309,3 +309,16 @@ assert "containerAddress prefix must match the configured subnet prefix." in rou
 assert "Gateway and container VETH addresses must both belong to the configured container subnet." in routeros_installer
 assert 'address=($gateway . "/" . $subnetPrefixNumber)' in routeros_installer
 assert 'if ($storage != "") do={' in routeros_installer
+
+
+# RouterOS :toip converts an IP address, not a CIDR string. The installer
+# must construct ip-prefix values via parsed expressions before using "in".
+assert '[[:parse (":return " . $firstNetwork . "/32")]]' in routeros_installer
+assert '[[:parse (":return " . $firstNetwork . "/" . $firstPrefix)]]' in routeros_installer
+assert '[[:parse (":return " . $secondNetwork . "/" . $secondPrefix)]]' in routeros_installer
+assert '[:toip ($firstNetwork . "/32")]' not in routeros_installer
+assert '[:toip ($firstNetwork . "/" . $firstPrefix)]' not in routeros_installer
+assert 'Invalid IPv4 subnet address:' in routeros_installer
+assert 'Invalid IPv4 gateway address:' in routeros_installer
+assert 'Invalid IPv4 container address:' in routeros_installer
+assert 'address=($gateway . "/24")' not in routeros_installer
