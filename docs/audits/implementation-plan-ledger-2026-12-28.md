@@ -2695,3 +2695,8 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 所有改动仅在 dev；不修改 main， 不合并、不发布版本镜像、不晋级 stable。
 - 不删除持久化目录 /data、旧 root-dir 或任何用户数据；唯一 root-dir 只解决新尝试之间的冲突，不自动清理历史失败现场。
 - 以最终 dev HEAD 的 Branch Validation、RouterOS Installer、Agent image contract、Documentation validation 为准。CI 全绿仍不能替代 RouterOS 真机回归。
+
+
+### 批次 144 补充 — RouterOS 启动状态瞬态处理
+- 安装器增加 stopped 连续观察计数：容器启动命令后的短暂 stopped 状态不会立即触发回滚；只有 stopped 且没有 starting/starting-with-healthcheck/running 状态连续持续 10 秒才判定启动提前退出。
+- RouterOS Installer workflow 与 Agent image contract 同步增加 stopped 瞬态保护断言。
