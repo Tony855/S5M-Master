@@ -379,3 +379,11 @@ for required in (
     'PASS: all S5M-Agent RouterOS IPv4 CIDR overlap self-tests passed.',
 ):
     assert required in routeros_cidr_selftest, f"RouterOS CIDR self-test missing: {required}"
+
+
+# Existing S5M-Agent NAT rules must be reused only after exact ownership/config checks.
+assert ':set existingNatId [/ip/firewall/nat/find where comment=$natComment]' in routeros_installer
+assert 'Multiple NAT rules use the S5M-Agent ownership comment; refusing ambiguous reuse.' in routeros_installer
+assert 'Existing S5M-Agent NAT comment is attached to a different rule; refusing to modify it.' in routeros_installer
+assert 'Installer NAT rule already exists. Inspect the previous installation.' not in routeros_installer
+assert ':log info "Reusing verified S5M-Agent source NAT rule."' in routeros_installer
