@@ -58,6 +58,18 @@ jobs:
           grep -Fq '/container/start $containerId' "$file"
           grep -Fq 'Image pull/extraction did not finish within 10 minutes' "$file"
           grep -Fq 'did not reach running state' "$file"
+          grep -Fq ':onerror installError in={' "$file"
+          grep -Fq 'Container stop during rollback' "$file"
+          grep -Fq '/container/mounts/remove $mountId' "$file"
+          grep -Fq '/ip/firewall/nat/remove $natId' "$file"
+          grep -Fq '/interface/bridge/port/remove $bridgePortId' "$file"
+          grep -Fq '/interface/veth/remove $vethId' "$file"
+          grep -Fq '/ip/address/remove $gatewayAddressId' "$file"
+          grep -Fq '/interface/bridge/remove $bridgeId' "$file"
+          grep -Fq 'container/config/set tmpdir=$previousTmpdir' "$file"
+          grep -Fq 'Storage directories and partial image data were retained' "$file"
+          grep -Fq 'A route already exists for ' "$file"
+          grep -Fq 'An interface already uses network ' "$file"
           if grep -Eiq 'usb1|disk1' "$file" && ! grep -Fq 'No USB/disk1 is used' "$file"; then
             echo "Installer must not select removable storage"
             exit 1
