@@ -2606,3 +2606,11 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 139.3 验收边界
 - 仅修改 `dev`；不修改 `main`，不合并、不发布镜像、不晋级 stable。
 - 需在最新 dev HEAD 上重新确认 Branch Validation、RouterOS Installer 与 Documentation validation 的实际结果；当前不宣称 CI 通过或 RouterOS 实机安装成功。
+
+
+## 批次 140 — RouterOS Installer CI 触发范围补齐（2026-12-31）
+
+- 审计发现 RouterOS Installer workflow 的 `push.paths` 仅监听安装脚本和自身；部署手册与契约测试变更不会单独触发 Installer 验证，导致最近提交的手册/断言修复只有 Branch Validation 与 Documentation validation 运行。
+- 将 `scripts/tests/s5m-agent-image-workflow-contract.py` 和 `docs/ROUTEROS_NATIVE_AGENT_CN.md` 纳入 dev push 触发范围，与既有 pull_request 触发范围对齐。
+- 仍保留 `workflow_dispatch` 手动运行入口。
+- 仅修改 dev；不修改 main、不合并、不发布 stable。需检查最新 HEAD 的 Branch Validation、Documentation validation 和 RouterOS Installer 结果，不能以旧 SHA 的结果代替。
