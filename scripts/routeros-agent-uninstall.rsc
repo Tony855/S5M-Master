@@ -42,6 +42,9 @@
 :put "[1/8] Stop and remove container...";
 :foreach id in=[/container/find where name=$containerName] do={
     :set rootDir [/container/get $id root-dir];
+    :if ([:pick $rootDir 0 12] = "/containers/") do={
+        :set rootDir [:pick $rootDir 1 [:len $rootDir]];
+    };
     :if ([:pick $rootDir 0 11] != "containers/") do={
         :error ("Unexpected container root-dir '" . $rootDir . "'; refusing storage deletion.");
     };
