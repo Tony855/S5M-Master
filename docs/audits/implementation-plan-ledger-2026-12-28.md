@@ -2553,3 +2553,22 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 仅修改 `dev`；不修改 `main`，不合并、不部署、不发布镜像、不晋级 GHCR `stable`。
 - 以最终 dev HEAD 的 Agent image contract、RouterOS installer workflow 和 Branch Validation CI 结果为准；静态检查通过不等于 RouterOS 实机安装成功。
 - CI 全绿后再让用户重新获取脚本并实机导入；本次实机确认仅验证 getter 语法，不代表容器安装已完成。
+
+
+## 批次 137 — 修复 RouterOS 安装脚本字符串转义语法错误（2026-12-31）
+
+### 137.1 实机错误与根因
+- 用户从 dev 下载批次 136 脚本后执行 /import，RouterOS 报 expected end of command (line 222 column 151)；错误发生于脚本解析阶段，尚未执行容器创建或镜像拉取。
+- 对照 dev 安装脚本，第 222 行启动超时错误文案及第 251 行日志提示均嵌入 topics~"container" 并使用多重反斜杠转义。第 222 行实际含 8 个反斜杠，导致 RouterOS 解析器无法正确识别字符串边界。
+- 本问题与 tmpdir getter、容器状态 flags、设备存储、网络连通性及镜像拉取无关。
+
+### 137.2 统一修复
+- scripts/install-s5m-agent-routeros.rsc：将第 222 行错误文案和第 251 行日志提示改为不包含嵌套引号的普通文本，分别提示检查容器详情及通过 /log/print 查看容器事件。
+- scripts/tests/s5m-agent-image-workflow-contract.py：增加回归断言，要求两条新提示文案存在并禁止重新引入 topics~ 嵌套引号过滤。
+- .github/workflows/s5m-routeros-installer.yml：同步增加相同脚本契约检查。
+- 不改变启动轮询、60 秒超时、失败回滚、存储目录保留、网络拓扑、镜像版本及 tmpdir 恢复逻辑。
+
+### 137.3 验收边界
+- 仅修改 dev；不修改 main，不合并、不部署、不发布镜像、不晋级 GHCR stable。
+- 必须以最新 dev HEAD 的 RouterOS Installer、Agent image contract、Branch Validation 与文档校验结果为准；CI 通过只证明静态门禁通过，仍需 RouterOS 实机重新导入验证。
+- 用户无需清理目录或容器数据；CI 全绿后再提供新的下载命令。
