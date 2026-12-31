@@ -2961,3 +2961,13 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 本批进一步将该负向 substring 检查改为逐行精确匹配，要求完整、带闭合引号的输出语句恰好出现一次；修复提交：388a94398f00cdb2e2d607c8873e1e5f957c3a89。
 - 修复前验证记录：[Branch Validation #52949990386](https://github.com/Tony855/S5M-Master/actions/runs/52949990386) 中 Agent 单元测试通过，但镜像工作流契约 job 因上述测试断言误报失败；Admin JS/CSS 成功；Master PostgreSQL job 当时仍在运行。文档验证 [#52949990383](https://github.com/Tony855/S5M-Master/actions/runs/52949990383) 成功。以上不计为最终 HEAD 全绿。
 - 本批仅在 dev 修复契约测试并记录台帐；不修改 main，不重新触发 stable 晋级，不改变任何 GHCR 标签。下一步以最新 dev HEAD 检查完整 CI；只有代码验证通过后再按用户明确要求处理合并。真实 GHCR stable 标签更新仍未执行。
+
+### 批次 118：Agent 完整重装备份遇到活动写入（真实 Debian 主机反馈）
+
+- 现场：sqzaqceib2 Debian 13，先将标准版 Agent 2.4.2 完整重装成功并运行，再将镜像选择切换为 RouterOS 版 2.4.3，随后再次完整重装。
+- 第二次重装在备份阶段失败：tar 报 `data: file changed as we read it`。原因是脚本先对仍运行的旧容器数据目录执行归档，Agent/Mihomo 仍可能写入文件；不是镜像身份校验或 RouterOS 镜像拉取失败。
+- 安全行为正确：备份/权限/完整性检查失败后脚本拒绝删除数据目录，保留失败备份现场。日志显示失败发生在停止旧容器之前；旧容器并未因该备份错误而被删除。
+- 修复：在 Host Isolation 等部署前置检查完成后，先通过 `stop_container_checked` 确认旧容器停止，再生成完整重装归档；归档、权限或完整性验证失败时尝试重新启动旧容器，并明确报告数据目录未删除。只有备份验证成功后才删除旧容器并清空数据目录。
+- 新增部署契约检查：验证 prepare -> stop old container -> tar snapshot -> remove old container 的顺序，并检查备份失败路径重新启动旧容器。生产脚本提交 `b9b2750e15c662b206dab2d1ba9ea1e65195e26b`；契约测试提交 `f74d2a03ffe71867601b05378a4ddfcda897d58d`。
+- 用户现场遗留备份 `/opt/s5m-agent/data.backup.20261231T104505Z.848663.hqa94q.tar.gz` 未由助手访问或删除；应保留至确认归档内容可读取、所需数据已安全保全后再人工清理。本修复不需要用户再次运行完整重装来验证 tar 行为。
+- 本批仅在 dev 修改；不改 main、不触发正式镜像发布或 stable 晋级。CI 尚待最新提交完成验证；未在真实主机复测。
