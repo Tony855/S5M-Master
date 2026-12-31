@@ -14,8 +14,10 @@
 #   - This removes the container and its configuration.
 #   - The ONLY S5M-Agent filesystem data retained is /s5m-agent/data
 #     (including all files and subdirectories).
-#   - The exact container store referenced by the removed Agent container is
-#     removed after container deletion. No wildcard directory cleanup is used.
+#   - The exact container root-dir referenced by the removed Agent container
+#     is removed after container deletion. No wildcard directory cleanup is used.
+#   - Only the persistent Agent data volume is retained:
+#       s5m-agent/data (or flash/s5m-agent/data when flash storage is selected).
 #   - Review the resource names before running on a production router.
 #
 # Run:
@@ -41,11 +43,16 @@
 # 1. Stop and remove the container before removing dependencies.
 :put "[1/8] Stop and remove container...";
 :foreach id in=[/container/find where name=$containerName] do={
-    :set rootDir [/container/get $id root-dir];
-    :if ([:pick $rootDir 0 12] = "/containers/") do={
+    :set rootDir [:tostr [/container/get $id root-dir]];
+    # Normalize a single leading slash returned by some RouterOS builds.
+    :if ([:pick $rootDir 0 1] = "/") do={
         :set rootDir [:pick $rootDir 1 [:len $rootDir]];
     };
-    :if ([:pick $rootDir 0 11] != "containers/") do={
+    # The installer creates a unique containers/s5m-agent-* root-dir.
+    # Support both root storage and the built-in flash/ storage layout.
+    :local rootPrefix "containers/s5m-agent-";
+    :local flashRootPrefix "flash/containers/s5m-agent-";
+    :if (([:pick $rootDir 0 [:len $rootPrefix]] != $rootPrefix) && ([:pick $rootDir 0 [:len $flashRootPrefix]] != $flashRootPrefix)) do={
         :error ("Unexpected container root-dir '" . $rootDir . "'; refusing storage deletion.");
     };
     :if ([:len [/container/find where name=$containerName and running=yes]] > 0) do={
@@ -75,8 +82,8 @@
         /file/remove ($storeIds->0);
     };
 };
-:if ([:len [/file/find where name=$rootDir]] > 0) do={
-    :error "Agent container store remains; refusing to continue cleanup.";
+:if (([:len $rootDir] > 0) && ([:len [/file/find where name=$rootDir]] > 0)) do={
+    :error "Agent container root-dir remains; refusing to continue cleanup.";
 };
 
 # 2. Remove the dedicated mount-list entry.
@@ -161,7 +168,8 @@
 :put "------------------------------------------------";
 :if ($errors = 0) do={
     :put "SUCCESS: All S5M-Agent configuration resources removed.";
-    :put "Persistent data and image/root directories were retained.";
+    :put "SUCCESS: Only the persistent S5M-Agent data volume was retained.";
+    :put "The exact container image/root-dir was removed; unrelated files were not targeted.";
 } else={
     :put ("FAILED: " . $errors . " verification check(s) failed.");
     :error "S5M-Agent cleanup incomplete; inspect the errors above.";
