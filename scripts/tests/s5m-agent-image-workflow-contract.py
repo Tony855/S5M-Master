@@ -295,6 +295,7 @@ for required in (
     'existingContainerId [/container/find where name=$containerName]',
     'Existing S5M-Agent container passed configuration ownership checks:',
     'Reusing verified existing S5M-Agent container;',
+    ':set rootPath [/container/get $existingContainerId root-dir]',
     'Existing S5M-Agent container has no readable root-dir',
     'existingBridgeId [/interface/bridge/find where name=$bridgeName]',
     'existingVethId [/interface/veth/find where name=$vethName]',
