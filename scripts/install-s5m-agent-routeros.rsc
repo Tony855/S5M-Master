@@ -19,8 +19,8 @@
 # - Ensure the GHCR package is public, or configure registry credentials manually.
 #
 # This script intentionally refuses to overwrite existing resources.
-# Supported RouterOS architectures: x86 (AMD64) and arm64.
-# 32-bit arm is unsupported by the published image and is rejected.
+# Supported RouterOS architecture-name values: x86_64 (AMD64) and arm64.
+# 32-bit x86 and arm are unsupported by the published image and are rejected.
 
 # ===== User-adjustable installation variables =====
 # Set requiredVersion to "" to skip exact RouterOS version pinning.
@@ -51,7 +51,7 @@
     :error ("RouterOS version mismatch: required " . $requiredVersion . ", current " . $currentVersion)
 }
 
-:if (($architecture != "x86") && ($architecture != "arm64")) do={
+:if (($architecture != "x86_64") && ($architecture != "amd64") && ($architecture != "arm64")) do={
     :error ("Unsupported architecture: " . $architecture . ". S5M-Agent stable supports x86/AMD64 and arm64; 32-bit arm is not supported.")
 }
 
