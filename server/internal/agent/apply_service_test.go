@@ -10,12 +10,14 @@ import (
 
 type applySnapshotRepositoryStub struct {
 	revision int64
+	sourceRoutingRevision int64
 	snapshot *domain.AgentApplySnapshot
 	revisionErr error
 	prepareErr error
 	calls []string
 	gotMachine, gotRequest, gotYAML, gotDraft string
 	gotRevision int64
+	gotSourceRoutingRevision int64
 }
 
 func (s *applySnapshotRepositoryStub) AgentAuthorizationRevision(_ context.Context, machine string) (int64, error) {
@@ -24,18 +26,24 @@ func (s *applySnapshotRepositoryStub) AgentAuthorizationRevision(_ context.Conte
 	return s.revision, s.revisionErr
 }
 
-func (s *applySnapshotRepositoryStub) PrepareAgentApplySnapshotWithFence(
-	_ context.Context, machine, request, yaml string, revision int64, draft string,
+func (s *applySnapshotRepositoryStub) AgentSourceRoutingRevision(_ context.Context, machine string) (int64, error) {
+	s.calls = append(s.calls, "source_revision")
+	s.gotMachine = machine
+	return s.sourceRoutingRevision, nil
+}
+
+func (s *applySnapshotRepositoryStub) PrepareAgentApplySnapshotWithRoutingFence(
+	_ context.Context, machine, request, yaml string, revision, sourceRevision int64, draft string,
 ) (*domain.AgentApplySnapshot, error) {
 	s.calls = append(s.calls, "prepare")
 	s.gotMachine, s.gotRequest, s.gotYAML, s.gotDraft = machine, request, yaml, draft
-	s.gotRevision = revision
+	s.gotRevision, s.gotSourceRoutingRevision = revision, sourceRevision
 	return s.snapshot, s.prepareErr
 }
 
 func TestApplyServiceCreatesFencedSnapshotInOrder(t *testing.T) {
 	want := &domain.AgentApplySnapshot{Generation: 7, RequestID: "apply-7", SHA256: "policy-hash", State: "pending"}
-	repo := &applySnapshotRepositoryStub{revision: 12, snapshot: want}
+	repo := &applySnapshotRepositoryStub{revision: 12, sourceRoutingRevision: 27, snapshot: want}
 	service := NewApplyService(repo)
 	buildCalled := false
 	buildCtx := context.WithValue(context.Background(), struct{}{}, "apply-builder-context")
@@ -48,11 +56,11 @@ func TestApplyServiceCreatesFencedSnapshotInOrder(t *testing.T) {
 		})
 	if err != nil { t.Fatal(err) }
 	if got != want || !buildCalled { t.Fatalf("unexpected result: got=%+v buildCalled=%v", got, buildCalled) }
-	if len(repo.calls) != 2 || repo.calls[0] != "revision" || repo.calls[1] != "prepare" {
+	if len(repo.calls) != 3 || repo.calls[0] != "revision" || repo.calls[1] != "source_revision" || repo.calls[2] != "prepare" {
 		t.Fatalf("repository operation order = %v", repo.calls)
 	}
 	if repo.gotMachine != "agent-1" || repo.gotRequest != "apply-7" ||
-		repo.gotYAML != "mixed-port: 7890\n" || repo.gotDraft != "draft-sha256" || repo.gotRevision != 12 {
+		repo.gotYAML != "mixed-port: 7890\n" || repo.gotDraft != "draft-sha256" || repo.gotRevision != 12 || repo.gotSourceRoutingRevision != 27 {
 		t.Fatalf("fence arguments were not preserved: %+v", repo)
 	}
 }
@@ -71,7 +79,7 @@ func TestApplyServiceDoesNotPersistWhenCandidateBuildFails(t *testing.T) {
 	_, err := NewApplyService(repo).CreateApprovedSnapshot(context.Background(), "agent-1", "r1",
 		func(context.Context, string) (string, string, error) { return "", "", errors.New("policy review required") })
 	if err == nil { t.Fatal("candidate build error was discarded") }
-	if len(repo.calls) != 1 || repo.calls[0] != "revision" {
+	if len(repo.calls) != 2 || repo.calls[0] != "revision" || repo.calls[1] != "source_revision" {
 		t.Fatalf("failed candidate must not allocate snapshot: %v", repo.calls)
 	}
 }
