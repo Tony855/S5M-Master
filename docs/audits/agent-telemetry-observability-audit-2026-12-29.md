@@ -59,3 +59,31 @@
 - 新增回归用例覆盖 `connections: null` 正常归一化为空 slice；原有对象类型、缺字段、计数器非法、尾随 JSON 等拒绝用例保留。
 - 该改动只修复 Agent 响应解析兼容性，不调整心跳在线窗口、遥测 freshness 阈值、Mihomo 健康判定或 Master UI；未部署、未重启真实 Agent、未发布镜像。
 - CI 验证必须以本次修复 PR 的最新 HEAD 为准；尚未通过前不得标记完成。
+
+## 2026-12-31 追加审计：采样新鲜度与传输新鲜度混合呈现
+
+### 新确认的语义缺陷
+
+- Agent 的 `telemetry_stale` 来自本机 Mihomo 采样时间，阈值为 3 × 500ms = 1.5 秒。
+- Master/Browser 的传输新鲜度来自 Master 接收 Telemetry 帧的时间，阈值为 15 秒。
+- 原 `normalizeTelemetryFields` 将这两个独立条件合并成 `telemetryStale`，但没有保留过期来源。
+- 连接详情在 `telemetryStale=true` 且无采集错误时，一律显示“超过 15 秒未收到新的有效遥测数据”。当 Agent 仍持续发送帧、只是本机 Mihomo 采样已过期时，该文案不准确，会把采集停滞误报成 WebSocket/传输中断。
+
+### 本批实施
+
+- 保留既有 `telemetryStale` 兼容语义，同时新增 `telemetryStreamStale` 和 `telemetrySampleStale`。
+- 连接详情区分“超过 15 秒未收到新的遥测帧”与“Master 仍收到 Agent 遥测帧，但 Agent 最近一次 Mihomo 采样已过期”。
+- 新增回归测试覆盖传输新鲜、Agent 采样过期，以及传输接收时间过期的组合。
+- 未改变 15 秒传输新鲜度门槛、Agent 1.5 秒采样新鲜度门槛、Agent 在线判定、Mihomo 健康判定或 WebSocket 协议。
+
+### 根因结论与边界
+
+- 已确认一个后台诊断语义缺陷：采样过期与传输过期被合并，造成遥测说明可能指向错误的故障层。
+- 这项修复可避免误判故障位置，但不能单独证明某台现场 Agent 的采集器或 WebSocket 当前故障。现场根因仍须结合页面显示的采集错误、Master `agent_ws: telemetry rejected` / `agent_ws: telemetry received` 日志，以及 Agent 端 Mihomo `/connections` HTTP/解析日志判定。
+- 历史 `connections: null` 解析兼容修复继续保留；未据此断言现场设备当前仍命中该问题。
+
+### 验收
+
+- 已补充 `scripts/tests/dashboard-telemetry-freshness.test.js` 的独立新鲜度组合断言。
+- CI 尚未完成；本条目在同一最新 dev HEAD 的完整 CI 通过前不得标记为验收通过。
+- 未部署、未重启 Agent、未发布镜像。
