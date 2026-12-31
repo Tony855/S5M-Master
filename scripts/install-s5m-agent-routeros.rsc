@@ -179,19 +179,22 @@
 :set containerId [/container/add name=$containerName remote-image=$image interface=$vethName root-dir=$rootPath mountlists=$mountList start-on-boot=yes logging=yes]
 :set containerCreated true
 
-# Wait for RouterOS to finish pulling and extracting the image.
-# Official RouterOS behavior: the container becomes status=stopped when extraction is complete.
+# RouterOS 7.20+ exposes container lifecycle as flags, not a status property.
+# Wait until image download/extraction finishes and the container is stopped.
 :if ([:len $containerId] = 0) do={ :set containerId [/container/find where name=$containerName] }
 :local pullComplete false
 :for attempt from=1 to=60 do={
-    :local pullStatus [/container/get $containerId status]
-    :put ("Image pull/extraction status (" . $attempt . "/60): " . $pullStatus)
-    :if (($pullStatus = "stopped") || ($pullStatus = "running")) do={
+    :local extractingCount [/container/print count-only where name=$containerName and extracting]
+    :local stoppedCount [/container/print count-only where name=$containerName and stopped]
+    :local runningCount [/container/print count-only where name=$containerName and running]
+    :local failedCount [/container/print count-only where name=$containerName and failed]
+    :put ("Image pull/extraction check (" . $attempt . "/60): extracting=" . $extractingCount . "; stopped=" . $stoppedCount . "; running=" . $runningCount . "; failed=" . $failedCount)
+    :if ($failedCount > 0) do={
+        :error "RouterOS reports image download/extraction failure. Inspect /container/print detail and container logs."
+    }
+    :if (($extractingCount = 0) && (($stoppedCount > 0) || ($runningCount > 0))) do={
         :set pullComplete true
         :break
-    }
-    :if ($pullStatus = "error") do={
-        :error "RouterOS reports container image pull/extraction error. Inspect /container/print detail and container logs."
     }
     :delay 10s
 }
@@ -199,15 +202,26 @@
     :error "Image pull/extraction did not finish within 10 minutes. Container and downloaded data were retained; inspect /container/print detail before retrying."
 }
 
-:local readyStatus [/container/get $containerId status]
-:if ($readyStatus = "stopped") do={
+:local stoppedCount [/container/print count-only where name=$containerName and stopped]
+:if ($stoppedCount > 0) do={
     /container/start $containerId
-    :delay 5s
 }
-:set finalStatus [/container/get $containerId status]
-:if ($finalStatus != "running") do={
-    :error ("Container was created but did not reach running state; current status=" . $finalStatus . ". Inspect /container/print detail and /log/print where topics~\\\"container\\\".")
+:local started false
+:for attempt from=1 to=30 do={
+    :local runningCount [/container/print count-only where name=$containerName and running]
+    :local startingCount [/container/print count-only where name=$containerName and starting]
+    :local healthcheckCount [/container/print count-only where name=$containerName and starting-with-healthcheck]
+    :put ("Container startup check (" . $attempt . "/30): running=" . $runningCount . "; starting=" . $startingCount . "; healthcheck=" . $healthcheckCount)
+    :if ($runningCount > 0) do={
+        :set started true
+        :break
+    }
+    :delay 2s
 }
+:if (!$started) do={
+    :error "Container was created but did not reach running state within 60 seconds. Inspect /container/print detail and /log/print where topics~\\\\"container\\\\"."
+}
+:set finalStatus "running"
 
 } do={
     :log error ("S5M-Agent RouterOS installation failed: " . $installError)
