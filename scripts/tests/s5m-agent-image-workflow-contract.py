@@ -98,7 +98,7 @@ for required in ('tun["enable"] = true', 'tun["stack"] = "gvisor"', 'tun["auto-r
     assert required in routeros_normalizer, f"RouterOS normalizer missing {required}"
 assert 'return "routeros_container", true' in routeros_capability
 assert 'if supported, ok := status["tun_supported"].(bool); !ok || !supported {' in server_capability
-assert "go test ./internal/agent ./internal/app" in dev_workflow
+assert "go test ./internal/agent" in dev_workflow and "TestApplyAgentRuntimeCapabilities|TestDecodeAgentRuntimeCapabilitySnapshot" in dev_workflow
 assert "needs: contract" in dev_workflow and "needs: [prepare, contract]" in dev_workflow
 assert "branches: [dev]" in dev_workflow
 assert "name: Run RouterOS AMD64 managed-TUN smoke test" in dev_workflow
