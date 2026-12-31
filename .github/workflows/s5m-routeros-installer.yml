@@ -123,6 +123,13 @@ jobs:
             exit 1
           fi
           grep -Fq 'This is a liveness probe, not a data-plane readiness probe' "$healthcheck"
+          dockerfile="agent/Dockerfile.routeros"
+          grep -Fq 'COPY agent/cont-init.d/18-mmdb-bootstrap /usr/local/bin/s5m-mmdb-bootstrap' "$dockerfile"
+          if grep -Fq 'COPY agent/cont-init.d/18-mmdb-bootstrap /etc/cont-init.d/' "$dockerfile"; then
+            echo "RouterOS MMDB bootstrap must not block Agent control-plane initialization"
+            exit 1
+          fi
+          grep -Fq 'while ! /usr/local/bin/s5m-mmdb-bootstrap' agent/routeros/services/mihomo/run
           if grep -A8 'if printf.*agent_state' "$healthcheck" | grep -Fq 'exit 1'; then
             echo "Unbound registration must not fail RouterOS container healthcheck"
             exit 1
