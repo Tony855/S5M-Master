@@ -9,7 +9,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestApplyAgentRuntimeCapabilitiesDisablesTUNOnlyForRouterOS(t *testing.T) {
+func TestApplyAgentRuntimeCapabilitiesEnablesManagedTUNOnlyForRouterOS(t *testing.T) {
 	input := `mode: rule
 tun:
   enable: true
@@ -26,7 +26,7 @@ rules:
 `
 	got, err := applyAgentRuntimeCapabilities(input, map[string]any{
 		"runtime_platform": "routeros_container",
-		"tun_supported": false,
+		"tun_supported": true,
 	})
 	if err != nil {
 		t.Fatalf("apply capability policy: %v", err)
@@ -36,8 +36,8 @@ rules:
 		t.Fatalf("decode output: %v", err)
 	}
 	tun, ok := cfg["tun"].(map[string]any)
-	if !ok || tun["enable"] != false {
-		t.Fatalf("RouterOS TUN must be disabled: %#v", cfg["tun"])
+	if !ok || tun["enable"] != true || tun["device"] != "mihomo-tun" || tun["stack"] != "gvisor" || tun["auto-route"] != false || tun["auto-redirect"] != false || tun["auto-detect-interface"] != false || tun["strict-route"] != false {
+		t.Fatalf("RouterOS must receive managed gVisor TUN without automatic host routing: %#v", cfg["tun"])
 	}
 	for _, key := range []string{"auto-route", "auto-redirect", "auto-detect-interface", "dns-hijack", "route-exclude-address", "route-exclude-address6"} {
 		if _, exists := tun[key]; exists {
@@ -70,7 +70,7 @@ func TestApplyAgentRuntimeCapabilitiesFailsClosedOnInconsistentRouterOSReport(t 
 	input := "tun:\n  enable: true\n"
 	cases := []map[string]any{
 		{"runtime_platform": "routeros_container"},
-		{"runtime_platform": "routeros_container", "tun_supported": true},
+		{"runtime_platform": "routeros_container", "tun_supported": false},
 	}
 	for _, status := range cases {
 		if _, err := applyAgentRuntimeCapabilities(input, status); err == nil {
@@ -107,16 +107,16 @@ func TestDecodeAgentRuntimeCapabilitySnapshotPreservesLegacyLinuxStatus(t *testi
 }
 func TestDecodeAgentRuntimeCapabilitySnapshotRejectsAmbiguousAndStaleJSON(t *testing.T) {
 	now := time.Now().Unix()
-	valid := fmt.Sprintf(`{"runtime_platform":"routeros_container","tun_supported":false,"received_at":%d}`, now)
+	valid := fmt.Sprintf(`{"runtime_platform":"routeros_container","tun_supported":true,"received_at":%d}`, now)
 	if _, err := decodeAgentRuntimeCapabilitySnapshot(valid); err != nil {
 		t.Fatalf("valid fresh RouterOS capability snapshot rejected: %v", err)
 	}
 	invalid := []string{
-		fmt.Sprintf(`{"runtime_platform":"routeros_container","runtime_platform":"linux_container","tun_supported":false,"received_at":%d}`, now),
-		fmt.Sprintf(`{"runtime_platform":"routeros_container","Runtime_Platform":"linux_container","tun_supported":false,"received_at":%d}`, now),
-		fmt.Sprintf(`{"runtime_platform":"routeros_container","tun_supported":false,"received_at":%d} {}`, now),
-		fmt.Sprintf(`{"runtime_platform":"routeros_container","tun_supported":false,"received_at":%d}`, now-120),
-		fmt.Sprintf(`{"runtime_platform":"routeros_container","tun_supported":false,"received_at":%d}`, now+60),
+		fmt.Sprintf(`{"runtime_platform":"routeros_container","runtime_platform":"linux_container","tun_supported":true,"received_at":%d}`, now),
+		fmt.Sprintf(`{"runtime_platform":"routeros_container","Runtime_Platform":"linux_container","tun_supported":true,"received_at":%d}`, now),
+		fmt.Sprintf(`{"runtime_platform":"routeros_container","tun_supported":true,"received_at":%d} {}`, now),
+		fmt.Sprintf(`{"runtime_platform":"routeros_container","tun_supported":true,"received_at":%d}`, now-120),
+		fmt.Sprintf(`{"runtime_platform":"routeros_container","tun_supported":true,"received_at":%d}`, now+60),
 		fmt.Sprintf(`{"runtime_platform":"routeros_container","tun_supported":true,"received_at":%d}`, now),
 		fmt.Sprintf(`{"runtime_platform":"routeros_container","received_at":%d}`, now),
 		fmt.Sprintf(`{"runtime_platform":"unknown","tun_supported":false,"received_at":%d}`, now),
