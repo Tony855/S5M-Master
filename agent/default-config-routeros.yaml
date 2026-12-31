@@ -45,6 +45,13 @@ rules:
   - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve
   - IP-CIDR,223.6.6.6/32,DIRECT,no-resolve
   - MATCH,REJECT
-# RouterOS must never request TUN, route installation, or DNS hijacking.
+# RouterOS uses a managed gVisor TUN. RouterOS/Agent own packet steering;
+# Mihomo must not install host routes or redirect rules.
 tun:
-  enable: false
+  enable: true
+  device: mihomo-tun
+  stack: gvisor
+  auto-route: false
+  auto-redirect: false
+  auto-detect-interface: false
+  strict-route: false
