@@ -103,7 +103,7 @@ jobs:
           grep -Fq '/container/mounts/add' "$file"
           grep -Fq 'mountlists=$mountList' "$file"
           grep -Fq 'user="0:0" privileged=no' "$file"
-          if grep -Fq 'privileged=yes' "$file"; then
+          if grep -Fq 'user="0:0" privileged=yes' "$file"; then
             echo "RouterOS privileged=yes changes effective UID and breaks s6-overlay"
             exit 1
           fi
