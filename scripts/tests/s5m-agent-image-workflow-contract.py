@@ -150,3 +150,8 @@ assert '($architecture != "amd64")' in routeros_installer
 assert '($architecture != "arm64")' in routeros_installer
 assert '($architecture != "x86")' not in routeros_installer
 assert "32-bit x86 and arm are unsupported" in routeros_installer
+
+# RouterOS device-mode properties are booleans internally even though the CLI
+# renders enabled values as "yes". Guard against comparing the property to a string.
+assert "[/system/device-mode/get container] != true" in routeros_installer
+assert '[/system/device-mode/get container] != "yes"' not in routeros_installer
