@@ -2040,8 +2040,8 @@ rules:
 				t.Fatalf("candidate TUN = %#v, want enable=%v", doc["tun"], tc.wantTUN)
 			}
 			if tc.platform == "routeros_container" {
-				if _, exists := tun["auto-route"]; exists {
-					t.Fatalf("RouterOS candidate retained Linux auto-route: %#v", tun)
+				if tun["stack"] != "gvisor" || tun["auto-route"] != false || tun["auto-redirect"] != false || tun["auto-detect-interface"] != false || tun["strict-route"] != false {
+					t.Fatalf("RouterOS candidate does not use the managed gVisor TUN policy: %#v", tun)
 				}
 			}
 		})
