@@ -36,10 +36,21 @@ jobs:
           test -s "$file"
           grep -Fq ':local image "ghcr.io/tony855/s5m-agent-routeros:stable"' "$file"
           grep -Fq ':local requiredVersion "7.25.3"' "$file"
-          grep -Fq '($architecture != "x86") && ($architecture != "arm64")' "$file"
+          grep -Fq '($architecture != "x86_64")' "$file"
+          grep -Fq '($architecture != "amd64")' "$file"
+          grep -Fq '($architecture != "arm64")' "$file"
+          if grep -Fq '($architecture != "x86")' "$file"; then
+            echo "32-bit x86 must remain unsupported"
+            exit 1
+          fi
           grep -Fq 'remote-image=$image' "$file"
           grep -Fq 'root-dir=' "$file"
           grep -Fq '/container/mounts/add' "$file"
+          grep -Fq 'mountlists=$mountList' "$file"
+          if grep -Fq 'mounts=$mountList' "$file"; then
+            echo "Use RouterOS container add parameter mountlists=, not mounts="
+            exit 1
+          fi
           grep -Fq 'dst="/data"' "$file"
           grep -Fq '/interface/bridge/add' "$file"
           grep -Fq '/interface/veth/add' "$file"
