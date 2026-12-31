@@ -2352,3 +2352,11 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 
 ### 本批边界
 不新增 API/表/迁移，不修改授权业务，不自动 Apply，不改生产配置；不合并 main、不部署、不发布。
+
+### 实施记录（待最终 CI）
+- 已在 `admin-agents.js` 增加设备级草稿版本；重新加载和每次编辑均使旧预览失效。
+- 预览响应现在必须同时匹配发起时草稿版本、当前设备 revision 和返回 revision，过期响应不会重新写入可保存预览。
+- 保存确认弹窗返回后再次比较草稿版本、revision 与完整 assignments；期间有编辑即拒绝 PUT 并要求重新预览。
+- busy 期间在方法层拒绝编辑，页面层禁用批量选择器、代理勾选框及逐代理选择器。
+- Admin JS 测试加入 deferred preview/confirmation 竞态；Chromium smoke 加入真实 UI pending-preview 状态下所有编辑控件禁用断言。
+- 当前实现 SHA 后续提交及 CI 结果需在最终验收时补记；未完成同一 SHA 全套 CI 前不得标记批次完成。
