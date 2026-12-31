@@ -461,6 +461,8 @@ function rpcData(type) {
                 request.method() === 'POST' && request.url().includes('/source-routing/preview'));
               await page.getByRole('button', { name: '预览分配结果' }).click();
               await previewRequest;
+              // Let Vue flush the busy-state props after the request is observed.
+              await page.waitForTimeout(50);
               const busyEditors = await page.evaluate(() => ({
                 bulkSelects: Array.from(document.querySelectorAll('.agent-source-bulk-toolbar .el-select'))
                   .map(element => element.classList.contains('is-disabled')),
