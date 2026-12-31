@@ -155,7 +155,8 @@ assert 'stoppedChecks >= 5' in routeros_installer
 # base from the latest S5M-Agent release and never touch stable/latest tags.
 assert "workflow_dispatch:" in dev_workflow
 dev_trigger_block = dev_workflow.split("permissions:", 1)[0]
-assert not any(line.strip() == "push:" for line in dev_trigger_block.splitlines()), "dev image publication must not run on ordinary pushes"
+assert "push:" in dev_trigger_block and "branches: [dev]" in dev_trigger_block, "dev pushes must run validation-only checks"
+assert 'if: ${{ github.event_name == \'workflow_dispatch\' }}' in dev_workflow, "image build/publish jobs must remain manual-dispatch-only"
 assert "refs/heads/main" in dev_workflow and "ref: dev" in dev_workflow
 assert "releases?per_page=100" in dev_workflow and "--slurp" in dev_workflow and "s5m-agent-" in dev_workflow
 assert "GITHUB_RUN_NUMBER" in dev_workflow and "GITHUB_RUN_ATTEMPT" in dev_workflow
@@ -163,6 +164,7 @@ assert "git rev-parse --short=7 HEAD" in dev_workflow
 assert "-dev." in dev_workflow
 assert "candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" in dev_workflow
 assert "needs: [prepare, build]" in dev_workflow
+assert "needs: [prepare, build, runtime_smoke]" in dev_workflow
 assert "Refuse to publish a stale dev commit" in dev_workflow
 assert "ghcr.io/tony855/s5m-agent-routeros" in dev_workflow
 assert "ghcr.io/tony855/s5m-agent:" in dev_workflow
