@@ -339,6 +339,9 @@
     :set rootPath ($storage . "/containers/s5m-agent-" . $rootSuffix)
     :set dataPath ($storage . "/s5m-agent/data")
 }
+:if ([:len $existingContainerId] > 0) do={
+    :set rootPath [/container/get $existingContainerId root-dir]
+}
 /container/config/set tmpdir=$tmpPath
 
 # Dedicated bridge + VETH + outbound NAT. Reuse exact S5M-owned resources
