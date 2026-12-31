@@ -2019,3 +2019,28 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 已将合同调整为验证新签名仍请求 `node.config.get`，并新增检查批量调度器及 3 并发上限；不放宽实际行为断言。
 
 - 第三处旧合同位于 `admin-instance-proxy-mode-feedback.test.js`，同样固定要求单行 proxy-mode 延迟加载；已更新为验证 proxy-mode 与配置状态批量读取都保留在实例列表接受后的异步任务中。
+
+### 批次 71 — 遥测采样新鲜度与传输新鲜度分离诊断（2026-12-31）
+
+**审计基线**
+- 在 `dev` 当前源码上复核 Agent 采集、Telemetry 发布、Master WebSocket 接收/校验/事件发布、数据库快照节流、浏览器归一化与详情渲染。
+- Agent 本机采样 stale 阈值为 1.5 秒（3 × 500ms）；Master/Browser 接收帧 freshness 阈值为 15 秒；二者来源不同。
+
+**已确认缺陷**
+- `admin-telemetry.js` 原先将 Agent 的 `telemetry_stale` 与 Master 接收时间过期合并为一个布尔值，没有保留来源。
+- 连接详情把所有 stale 且无采集错误的情况都显示为“超过 15 秒未收到新的有效遥测数据”。如果 Master 仍持续收到 Agent 帧、只是 Agent 本机 Mihomo 采样停止更新，说明文案会错误指向传输链路。
+
+**实施范围**
+- `server/web/admin-telemetry.js`：新增 `telemetryStreamStale` 与 `telemetrySampleStale`，保留原 `telemetryStale` 兼容字段。
+- `server/web/index.html`：按过期来源呈现不同诊断说明。
+- `scripts/tests/dashboard-telemetry-freshness.test.js`：覆盖新鲜帧/过期采样与过期传输时间两类场景。
+- `docs/audits/agent-telemetry-observability-audit-2026-12-29.md`：记录代码证据、根因边界及现场诊断要求。
+
+**明确不做**
+- 不调整 1.5 秒 Agent 采样阈值、15 秒传输阈值、在线判定或 Mihomo 健康判定。
+- 不更改 Agent/Master WebSocket 协议，不把 mock/静态审计描述为现场运行时根因。
+- 不部署、不重启 Agent、不发布镜像，不修改 `main`。
+
+**验收**
+- 先执行遥测 freshness、Admin 页面响应契约、Agent/Master 遥测 Go 测试及 Race，再运行最新 dev HEAD 的完整 8 项 PR workflow。
+- CI run 链接、每个 workflow 结论和精确 HEAD 待 CI 产生后补记；未完成前状态为“实施中 / CI 待验证”。
