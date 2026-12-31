@@ -60,13 +60,18 @@ assert "ProtectSystem=strict" in executor_unit
 assert "ReadWritePaths=/run/s5m-agent-host-isolation" in executor_unit
 
 # Full-reinstall archives are retained on every failure path and cleaned only
-# after the candidate container passes verification.
+# after the candidate container passes verification. The old writer must be
+# stopped only after guards are prepared and before the archive is created.
 recreate=interactive.split("do_recreate() {",1)[1].split("# ---------- 生命周期控制 ----------",1)[0]
 assert 'local -a successful_wipe_backups=("${DATA_DIR}".backup.*.tar.gz)' in recreate
 assert '[[ -f "${backup_file}" && ! -L "${backup_file}" ]] || continue' in recreate
 assert recreate.rindex("if ! verify_container; then") < recreate.index("local -a successful_wipe_backups=")
 assert 'if [[ "${wipe_data}" == "true" ]]; then' in recreate
-assert recreate.index('if [[ "${wipe_data}" == "true" ]]; then') < recreate.index("local -a successful_wipe_backups=")
+assert recreate.index('s5m_host_isolation_prepare "$IMAGE"') < recreate.index('stop_container_checked "${CONTAINER_NAME}"')
+assert recreate.index('stop_container_checked "${CONTAINER_NAME}"') < recreate.index('tar -C "$(dirname -- "${DATA_DIR}")"')
+assert recreate.index('tar -C "$(dirname -- "${DATA_DIR}")"') < recreate.index('docker rm "${CONTAINER_NAME}"')
+assert 'docker start "${CONTAINER_NAME}"' in recreate
+assert "备份失败，旧容器已重新启动；原数据目录未删除" in recreate
 assert "永久保留" not in recreate
 
 print("Host Isolation default-off and opt-in upgrade protection contract passed.")
