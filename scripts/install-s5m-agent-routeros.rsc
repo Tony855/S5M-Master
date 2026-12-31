@@ -113,21 +113,10 @@
     }
 }
 :set existingMountId [/container/mounts/find where list=$mountList]
-:if ([:len $existingMountId] > 0) do={
-    :if (([/container/mounts/get $existingMountId src] != $dataPath) || ([/container/mounts/get $existingMountId dst] != "/data")) do={
-        :error ("Existing mount list " . $mountList . " does not exactly match the Agent /data mount; refusing to modify it.")
-    }
-}
 :set existingNatId [/ip/firewall/nat/find where comment=$natComment]
 :if ([:len $existingNatId] > 0) do={
     :if (([/ip/firewall/nat/get $existingNatId chain] != "srcnat") || ([/ip/firewall/nat/get $existingNatId action] != "masquerade") || ([/ip/firewall/nat/get $existingNatId src-address] != $subnet)) do={
         :error "Existing S5M-Agent NAT comment is attached to a different rule; refusing to modify it."
-    }
-}
-:set existingBridgeAddressId [/ip/address/find where interface=$bridgeName and address=($gateway . "/" . $subnetPrefixNumber)]
-:if ([:len $existingBridgeAddressId] > 0) do={
-    :if ([/ip/address/get $existingBridgeAddressId comment] != "S5M-Agent container gateway") do={
-        :error "Existing bridge gateway address does not carry the S5M-Agent ownership comment; refusing to reuse it."
     }
 }
 :set existingBridgePortId [/interface/bridge/port/find where bridge=$bridgeName and interface=$vethName]
@@ -174,6 +163,12 @@
 }
 :if (($gatewayIP = $containerIP) || ($gatewayIP = $subnetAddress) || ($containerIP = $subnetAddress) || ($gatewayIP = ($subnetAddress | (~$subnetMask))) || ($containerIP = ($subnetAddress | (~$subnetMask)))) do={
     :error "Gateway and container VETH addresses must be distinct usable host addresses, not network or broadcast addresses."
+}
+:set existingBridgeAddressId [/ip/address/find where interface=$bridgeName and address=($gateway . "/" . $subnetPrefixNumber)]
+:if ([:len $existingBridgeAddressId] > 0) do={
+    :if ([/ip/address/get $existingBridgeAddressId comment] != "S5M-Agent container gateway") do={
+        :error "Existing bridge gateway address does not carry the S5M-Agent ownership comment; refusing to reuse it."
+    }
 }
 # Compare IPv4 CIDR ranges by applying each network mask to the other
 # network address; this avoids runtime ip-prefix parsing and "in" semantics.
@@ -255,6 +250,15 @@
 :set rootPath ("containers/s5m-agent-" . $rootSuffix)
 :if ($storage != "") do={
     :set rootPath ($storage . "/containers/s5m-agent-" . $rootSuffix)
+}
+:local expectedMountSource "s5m-agent/data"
+:if ($storage != "") do={
+    :set expectedMountSource ($storage . "/s5m-agent/data")
+}
+:if ([:len $existingMountId] > 0) do={
+    :if (([/container/mounts/get $existingMountId src] != $expectedMountSource) || ([/container/mounts/get $existingMountId dst] != "/data")) do={
+        :error ("Existing mount list " . $mountList . " does not exactly match expected /data path " . $expectedMountSource . "; refusing to modify it.")
+    }
 }
 # RouterOS creates root-dir itself during /container/add. Retain stale image
 # data for diagnosis; refuse to overwrite a directory that may contain layers.
