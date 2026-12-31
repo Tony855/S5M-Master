@@ -292,6 +292,10 @@ assert "No automatic backup or rollback" in routeros_installer
 # Interrupted RouterOS installs are resumable only when every existing resource
 # is marked as S5M-Agent-owned and its complete configuration matches.
 for required in (
+    'existingContainerId [/container/find where name=$containerName]',
+    'Existing S5M-Agent container passed configuration ownership checks:',
+    'Reusing verified existing S5M-Agent container;',
+    'Existing S5M-Agent container has no readable root-dir',
     'existingBridgeId [/interface/bridge/find where name=$bridgeName]',
     'existingVethId [/interface/veth/find where name=$vethName]',
     'Existing VETH ',
