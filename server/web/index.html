@@ -572,7 +572,7 @@
                 <strong>TUN 透明代理</strong>
                 <el-switch v-model="configTunEnabled" @change="applyConfigQuickSettings" :disabled="!selectedConfigNode"></el-switch>
               </div>
-              <p class="section-hint config-network-card-hint">控制当前节点 Mihomo TUN 接口。RouterOS 容器默认保持关闭，除非设备能力已单独验证。</p>
+              <p class="section-hint config-network-card-hint">控制当前节点 Mihomo TUN 接口。RouterOS 使用 gVisor TUN；路由和流量导入由 RouterOS/Agent 管理，不启用 Mihomo 自动改路由。</p>
             </div>
             <div class="card-panel config-network-card">
               <div class="config-network-card-heading">
