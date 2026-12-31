@@ -202,7 +202,7 @@ func TestAgentRuntimeCapabilities(t *testing.T) {
 	t.Setenv("S5M_ROUTEROS", "1")
 	platform, tun := agentRuntimeCapabilities()
 	if platform != "routeros_container" || !tun {
-		t.Fatalf("RouterOS capabilities = (%q, %v), want (routeros_container, false)", platform, tun)
+		t.Fatalf("RouterOS capabilities = (%q, %v), want (routeros_container, true)", platform, tun)
 	}
 	t.Setenv("S5M_ROUTEROS", "0")
 	platform, tun = agentRuntimeCapabilities()
