@@ -334,10 +334,9 @@ func setCentralRouteExclusions(cfg map[string]interface{}, centralURL string) ([
 	if bootstrapErr != nil {
 		return nil, domainRuleChanged, bootstrapErr
 	}
-	// RouterOS keeps Mihomo TUN disabled. It has no TUN route-exclusion
-	// requirement, so resolving the controller hostname here is both
-	// unnecessary and a source of avoidable DNS failures during config
-	// normalization and the periodic route-refresh loop.
+	// RouterOS uses a managed TUN with automatic route installation disabled.
+	// The container default route remains on its VETH, so the control-plane
+	// hostname does not need a Mihomo route-exclusion lookup.
 	if isRouterOSRuntime() {
 		tun, ok := cfg["tun"].(map[string]interface{})
 		if !ok {
