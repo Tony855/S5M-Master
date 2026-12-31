@@ -31,9 +31,11 @@ on:
 permissions:
   contents: read
 
+# All official releases share one lock: different version inputs must never race
+# while updating the moving latest/stable aliases.
 concurrency:
-  group: s5m-agent-image-${{ github.event.pull_request.number || inputs.version || github.ref }}
-  cancel-in-progress: true
+  group: s5m-agent-official-release
+  cancel-in-progress: false
 
 jobs:
   validate:
@@ -445,7 +447,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Promote both staged manifests to release tags
+      - name: Validate candidate manifests and promote immutable version tags
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
@@ -453,15 +455,35 @@ jobs:
         run: |
           set -Eeuo pipefail
           VERSION="${INPUT_VERSION#v}"
-          for image in s5m-agent s5m-agent-routeros; do
-            docker buildx imagetools inspect "ghcr.io/tony855/$image:$CANDIDATE" >/dev/null
+          images=(s5m-agent s5m-agent-routeros)
+
+          # Do not move any public alias until both staged images are confirmed
+          # to contain exactly the required Linux architectures.
+          for image in "${images[@]}"; do
+            ref="ghcr.io/tony855/$image:$CANDIDATE"
+            docker buildx imagetools inspect "$ref" >/dev/null
+            docker buildx imagetools inspect --raw "$ref" |
+              jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' >/dev/null
           done
-          for image in s5m-agent s5m-agent-routeros; do
+
+          # Publish immutable version references first. Verify both before
+          # changing latest/stable, so a failed version promotion leaves the
+          # moving aliases untouched.
+          for image in "${images[@]}"; do
             docker buildx imagetools create \
               --tag "ghcr.io/tony855/$image:$VERSION" \
               "ghcr.io/tony855/$image:$CANDIDATE"
           done
-          for image in s5m-agent s5m-agent-routeros; do
+          for image in "${images[@]}"; do
+            ref="ghcr.io/tony855/$image:$VERSION"
+            docker buildx imagetools inspect "$ref" >/dev/null
+            docker buildx imagetools inspect --raw "$ref" |
+              jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' >/dev/null
+          done
+
+          # Only after both version tags pass manifest checks do we advance
+          # the two public moving aliases for both image variants.
+          for image in "${images[@]}"; do
             docker buildx imagetools create \
               --tag "ghcr.io/tony855/$image:latest" \
               "ghcr.io/tony855/$image:$CANDIDATE"
@@ -469,8 +491,11 @@ jobs:
               --tag "ghcr.io/tony855/$image:stable" \
               "ghcr.io/tony855/$image:$CANDIDATE"
           done
-          for image in s5m-agent s5m-agent-routeros; do
-            docker buildx imagetools inspect "ghcr.io/tony855/$image:$VERSION"
-            docker buildx imagetools inspect "ghcr.io/tony855/$image:latest"
-            docker buildx imagetools inspect "ghcr.io/tony855/$image:stable"
+          for image in "${images[@]}"; do
+            for tag in "$VERSION" latest stable; do
+              ref="ghcr.io/tony855/$image:$tag"
+              docker buildx imagetools inspect "$ref" >/dev/null
+              docker buildx imagetools inspect --raw "$ref" |
+                jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' >/dev/null
+            done
           done
