@@ -287,7 +287,7 @@ assert '.backup-actions>label.el-button:focus-within' in css, "restore picker la
 
 
 # Proxy table and mobile cards must expose useful named regions to assistive technology.
-assert 'class="proxy-table-region" role="region" aria-label="代理节点列表" tabindex="0"' in html, "desktop proxy table needs a named keyboard-scrollable region"
+assert 'class="proxy-table-region proxy-server-table-region" role="region" :aria-label="group.serverLabel + \'代理节点列表\'" tabindex="0"' in html, "each desktop server table needs a named keyboard-scrollable region"
 assert 'class="proxy-mobile-card" role="group" :aria-label="\'代理 \' + item.name"' in html, "mobile proxy cards need a named group role"
 assert '.proxy-table-region:focus-visible' in css, "desktop proxy table region needs a visible focus indicator"
 # The late-loaded theme owns proxy-card presentation; app.css keeps only the desktop hide state and shared row typography.
