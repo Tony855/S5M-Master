@@ -3462,8 +3462,8 @@ func TestRouterOSRouteNormalizationDoesNotResolveControllerForDisabledTUN(t *tes
 		},
 	}
 	// An invalid controller URL would fail immediately if the Linux-only
-	// route-exclusion path attempted to resolve it. RouterOS has TUN disabled,
-	// so normalization must not need a controller DNS lookup at all.
+	// automatic-route exclusion path attempted to resolve it. RouterOS keeps
+	// Mihomo auto-route disabled and leaves control-plane egress on the VETH.
 	cidrs, changed, err := setCentralRouteExclusions(cfg, "not a valid controller URL")
 	if err != nil {
 		t.Fatalf("RouterOS normalization unexpectedly required controller DNS: %v", err)
