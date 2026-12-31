@@ -99,10 +99,15 @@
 
 :set existingContainerId [/container/find where name=$containerName]
 :if ([:len $existingContainerId] > 0) do={
-    :if (([/container/get $existingContainerId remote-image] != $image) || ([/container/get $existingContainerId interface] != $vethName) || ([/container/get $existingContainerId mountlists] != $mountList) || ([/container/get $existingContainerId user] != "0:0") || ([/container/get $existingContainerId privileged] != false)) do={
-        :error ("Existing container " . $containerName . " does not exactly match the requested image, VETH, /data mount, and root-without-privileged settings; refusing to modify it.")
+    :local existingImage [:tostr [/container/get $existingContainerId remote-image]]
+    :local existingInterface [:tostr [/container/get $existingContainerId interface]]
+    :local existingMountLists [:tostr [/container/get $existingContainerId mountlists]]
+    :local existingUser [:tostr [/container/get $existingContainerId user]]
+    :local existingPrivileged [:tostr [/container/get $existingContainerId privileged]]
+    :if (($existingImage != $image) || ($existingInterface != $vethName) || ($existingMountLists != $mountList) || (($existingUser != "") && ($existingUser != "0:0")) || (($existingPrivileged != "false") && ($existingPrivileged != "no"))) do={
+        :error ("Existing container configuration mismatch. image=" . $existingImage . "; interface=" . $existingInterface . "; mountlists=" . $existingMountLists . "; user=" . $existingUser . "; privileged=" . $existingPrivileged . ". Expected image=" . $image . "; interface=" . $vethName . "; mountlists=" . $mountList . "; user empty/default-root or 0:0; privileged=no/false. No resources were modified.")
     }
-    :log info ("Existing S5M-Agent container passed configuration ownership checks: " . $containerName)
+    :log info ("Existing S5M-Agent container passed normalized configuration checks: " . $containerName)
 }
 # Reuse only exact, ownership-marked S5M-Agent resources from an interrupted run.
 :set existingBridgeId [/interface/bridge/find where name=$bridgeName]
