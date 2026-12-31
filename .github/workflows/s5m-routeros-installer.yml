@@ -6,6 +6,7 @@ on:
     paths:
       - "scripts/install-s5m-agent-routeros.rsc"
       - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
+      - "docs/audits/implementation-plan-ledger-2026-12-28.md"
       - ".github/workflows/s5m-routeros-installer.yml"
   push:
     branches: [dev]
