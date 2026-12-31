@@ -2847,3 +2847,20 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 用户实机尚未重新导入安装器验证 RouterOS 7.25.3 接受 `privileged=yes user="0:0"`，也未验证容器内 TUN 行为变化。
 - privileged mode 只提升容器权限，不等于 VETH→Mihomo TUN 双向透明转发已实现；TCP/UDP/QUIC、DNS、回程、IPv6、回环隔离及 Mihomo 故障 fail-closed 仍未完成端到端实现和实机验收。
 - 不修改 LAN/WAN、不执行实机安装、不发布 dev/stable 镜像、不合并 main；安装器仍不自动回滚失败资源。
+
+
+## 批次 151 — 修复 RouterOS 安装器错误启用 privileged 模式（2027-01-01）
+
+### 151.1 实机根因
+- RouterOS 7.25.3 x86 实机上，安装器设置 `privileged=yes user="0:0"` 后容器内 `euid=32768`，`/run` 属主为 UID 32768；s6-overlay 报 `/run belongs to uid 32768 instead of 0` 并以 exit code 100 退出。
+- 将容器恢复为 `privileged=no` 后，容器内 `uid=0/euid=0`，Agent Web、Mihomo API 与 DNS 监听能够启动。该实测不代表 TUN/LAN 透明代理数据面已经通过验收。
+
+### 151.2 修复
+- `scripts/install-s5m-agent-routeros.rsc`：新建容器明确使用 `user="0:0" privileged=no`；删除错误的“privileged=yes 是 TUN 必需权限”注释，说明实机观测到的 UID 与 s6-overlay 失败原因。
+- `scripts/tests/s5m-agent-image-workflow-contract.py` 与 RouterOS Installer workflow：要求安装器显式使用 `privileged=no`，并禁止 `privileged=yes` 回归。
+- `docs/ROUTEROS_NATIVE_AGENT_CN.md`、`docs/AGENT-DEPLOYMENT.md`：同步真实行为、运行边界和实机证据。
+
+### 151.3 验收边界
+- 仅修改 dev；不修改 main，不合并、不发布镜像、不执行 RouterOS 安装或修改实机网络。
+- 必须以同一最终 dev HEAD 的 RouterOS Installer、Agent image contract、Branch Validation 和 Documentation validation 结果为准。
+- `privileged=no` 下 Agent/Mihomo 基础服务启动与 TUN/LAN TCP/UDP 透明转发是不同验收项；不得将前者表述为后者已通过。
