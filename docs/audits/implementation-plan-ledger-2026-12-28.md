@@ -2659,3 +2659,39 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - `scripts/tests/s5m-agent-image-workflow-contract.py` 与 `.github/workflows/s5m-routeros-installer.yml`：增加默认 stable、版本格式校验、镜像引用拼接及最终输出的契约断言。
 - 本批修改范围仅限 `dev`；不改 main、不触发正式镜像构建、不晋级或移动 GHCR stable。
 - 验收以本批最终 dev HEAD 的 Agent image contract、RouterOS Installer workflow、Branch Validation 和 Documentation validation 为准；静态 CI 通过不代表 RouterOS 实机已完成安装。
+
+
+## 批次 144 — RouterOS 首次启动健康检查、重试隔离与安装器生命周期审计（2026-12-31）
+
+### 144.1 现场证据与根因复核
+- 用户现场安装日志：Rollback stop wait (3/15): running=0; starting=0; healthcheck=0; stopped=1，随后报告容器未在 60 秒内进入 running 并触发回滚。
+- 该日志证明回滚阶段容器已经 stopped；它本身不能证明镜像拉取失败、DNS 失败或 Agent 进程崩溃。RouterOS 官方容器状态包含 stopped、starting、running、starting-with-healthcheck、healthy、unhealthy 等独立 flags；健康检查尚未通过期间的 C 状态不能直接等同于进程启动失败。
+- 安装器原先只等待 30×2 秒，并只接受 running；没有单独记录 healthy/unhealthy，超时不足以覆盖 Dockerfile 的 start-period、interval 和 retries 组合。
+- 原 RouterOS 健康检查虽然声称只验证存活，但仍强制要求 MMDB ready 和 Mihomo PID。RouterOS Mihomo 服务本身受数据面策略门控；未绑定设备的控制面需要先开放注册入口，因此这两个条件会把数据面未就绪错误升级为容器不健康。
+- root-dir 冲突预检查在 storage=auto 解析之前执行，存在 flash/ 设备检查错误路径的问题；同时固定 root-dir 名称使失败保留的镜像目录阻塞后续重试。
+- 安装期间设置的 /container/config tmpdir 是全局 RouterOS 设置，成功路径此前没有恢复操作员原始值。
+
+### 144.2 本批统一修复
+- agent/healthcheck-routeros.sh：改为控制面 liveness probe，只验证 Agent API 响应；不再依赖 Mihomo PID、MMDB 或 DNS。未绑定设备可保持健康，注册入口不会被数据面初始化状态阻断。
+- agent/Dockerfile.routeros：健康检查间隔调整为 10 秒、start-period 90 秒、retries 6，给首次启动留出明确的初始化窗口。
+- scripts/install-s5m-agent-routeros.rsc：
+  - 启动等待从 60 秒扩展到最多 240 秒；每轮同时输出 running、healthy、starting、starting-with-healthcheck、unhealthy、stopped。
+  - 明确区分 unhealthy、提前 stopped 与健康检查仍在进行；超时诊断包含 healthcheck-status。
+  - root-dir 预检查移动到 storage 自动识别之后，使用最终存储路径进行判断。
+  - 每次安装使用独立随机 root-dir 后缀，失败保留的部分镜像目录不会阻塞下一次安装；Agent 持久化目录仍独立挂载到 /data，不会因随机 root-dir 改变。
+  - 镜像拉取/解压完成后恢复原有全局 tmpdir；失败回滚仍保留条件恢复逻辑。
+- agent/healthcheck_test.go：拆分标准镜像的数据面健康检查契约与 RouterOS 控制面 liveness 契约；新增断言，防止 RouterOS 再次依赖 Mihomo/MMDB。
+- .github/workflows/s5m-routeros-installer.yml：把 RouterOS Dockerfile、MMDB bootstrap、RouterOS cont-init 和 service 文件纳入 PR/push 触发范围；更新启动等待、状态 flags、随机 root-dir 和 liveness 契约断言。
+- scripts/tests/s5m-agent-image-workflow-contract.py：增加 240 秒启动窗口、健康/不健康 flags、随机 root-dir 和安装输出契约。
+
+### 144.3 本轮进一步审计发现、尚待 CI/实机验证的风险
+- RouterOS installer 当前只做地址/路由的精确网段冲突匹配；尚未证明能检测所有更宽前缀覆盖的重叠网段（例如已有 /16 覆盖默认 /24）。需在不引入误报的前提下补充前缀重叠测试。
+- 资源预检目前只打印 free-memory/free-hdd-space，没有根据架构、镜像大小与 RouterOS remote-image 行为实施硬性容量门槛；应继续审查是否能从可信 manifest/镜像元数据得到安全阈值，避免用臆测阈值拒绝设备。
+- 每次失败都会保留唯一 root-dir 供诊断；这解决重试互相阻塞，但长期失败会积累未引用镜像目录。当前不自动递归删除，避免破坏用户文件；需要补充只读 orphan inventory 与明确的人工清理步骤。
+- RouterOS liveness 只代表 Agent API 控制面存活，不代表 Mihomo/DNS 数据面健康。必须在状态/遥测中独立呈现数据面 readiness；不得把容器 healthy 标签解释为代理转发已经可用。
+- 当前 GitHub CI 为脚本/契约和镜像构建验证，不是 RouterOS 7.25.3 x86 真机测试；仍需用户设备实测安装、未绑定注册、绑定后数据面启动、容器重启、失败回滚与再次安装。
+
+### 144.4 验收边界
+- 所有改动仅在 dev；不修改 main， 不合并、不发布版本镜像、不晋级 stable。
+- 不删除持久化目录 /data、旧 root-dir 或任何用户数据；唯一 root-dir 只解决新尝试之间的冲突，不自动清理历史失败现场。
+- 以最终 dev HEAD 的 Branch Validation、RouterOS Installer、Agent image contract、Documentation validation 为准。CI 全绿仍不能替代 RouterOS 真机回归。
