@@ -23,15 +23,16 @@
     :if (([:typeof $firstIP] != "ip") || ([:typeof $secondIP] != "ip")) do={
         :return false
     }
+    :if (([:typeof $firstIP] != "ip") || ([:typeof $secondIP] != "ip")) do={
+        :return false
+    }
     :local firstMask (255.255.255.255 << (32 - $firstPrefix))
     :local secondMask (255.255.255.255 << (32 - $secondPrefix))
     :local firstNetwork ($firstIP & $firstMask)
     :local secondNetwork ($secondIP & $secondMask)
-    :local firstNetworkHost [[:parse (":return " . $firstNetwork . "/32")]]
-    :local secondNetworkHost [[:parse (":return " . $secondNetwork . "/32")]]
-    :local firstRangePrefix [[:parse (":return " . $firstNetwork . "/" . $firstPrefix)]]
-    :local secondRangePrefix [[:parse (":return " . $secondNetwork . "/" . $secondPrefix)]]
-    :return (($firstNetworkHost in $secondRangePrefix) || ($secondNetworkHost in $firstRangePrefix))
+    # Two canonical IPv4 CIDR ranges overlap iff either network address,
+    # masked with the other range's mask, equals the other's network address.
+    :return (((($firstNetwork & $secondMask) = $secondNetwork)) || ((($secondNetwork & $firstMask) = $firstNetwork)))
 }
 
 :if ([$cidrOverlaps "172.30.250.0/24" "172.30.0.0/16"] != true) do={
@@ -42,6 +43,9 @@
 }
 :if ([$cidrOverlaps "10.0.0.0/8" "10.1.0.0/16"] != true) do={
     :error "FAIL: /16 inside /8 must overlap"
+}
+:if ([$cidrOverlaps "172.30.0.0/16" "172.30.250.0/24"] != true) do={
+    :error "FAIL: /16 containing /24 must overlap in reverse argument order"
 }
 :if ([$cidrOverlaps "192.168.1.0/24" "192.168.1.0/24"] != true) do={
     :error "FAIL: identical prefixes must overlap"
