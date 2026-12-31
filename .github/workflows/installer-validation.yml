@@ -17,10 +17,7 @@ on:
       - ".github/workflows/s5m-server-image.yml"
       - ".github/workflows/s5m-agent-image.yml"
       - "scripts/tests/s5m-server-image-workflow-contract.py"
-      - "scripts/tests/s5m-agent-image-workflow-contract.py"
       - "scripts/tests/server-source-release-contract.py"
-      - "scripts/tests/agent-upgrade-doc-safety.sh"
-      - "scripts/tests/agent-web-bind-contract.py"
       - "scripts/install.sh"
       - "scripts/install-server.sh"
       - "scripts/lib/installer-transaction-journal.sh"
@@ -50,56 +47,16 @@ on:
       - "scripts/tests/test_mihomo_update_lock.py"
       - "scripts/deploy-agent.sh"
       - "scripts/deploy-s5m-agent.sh"
-      - "scripts/tests/test_s5m_agent_interactive_bootstrap.py"
-      - "docs/architecture/linux-docker-agent-host-isolation.md"
-      - "scripts/lib/s5m-agent-host-isolation-events.py"
-      - "scripts/lib/s5m-agent-host-isolation-executor.py"
-      - "scripts/systemd/s5m-agent-host-isolation-*.service"
-      - "scripts/systemd/s5m-agent-host-isolation-*.timer"
-      - "scripts/lib/linux-docker-host-isolation.py"
-      - "scripts/lib/s5m-agent-host-isolation-deploy.py"
-      - "scripts/lib/install-s5m-agent-host-isolation.py"
-      - "scripts/lib/s5m-agent-host-isolation-runtime.sh"
-      - "scripts/tests/test_s5m_agent_host_isolation_deploy.py"
-      - "scripts/tests/test_s5m_agent_host_isolation_installer.py"
-      - "scripts/tests/test_s5m_agent_host_isolation_deploy_contract.py"
-      - "scripts/tests/test_linux_docker_host_isolation.py"
       - "server/docker-compose.yml"
       - "docs/AGENT-DEPLOYMENT.md"
       - "README.md"
       - "scripts/tests/compose-image-overrides.sh"
       - "scripts/tests/verify-workflow-action-pins.sh"
-      - "scripts/tests/proxy-import-parser.test.js"
-      - "scripts/tests/proxy-management-state.test.js"
       - "scripts/tests/dashboard-telemetry-freshness.test.js"
-      - "scripts/tests/admin-page-response-contracts.test.js"
-      - "scripts/tests/admin-loader-concurrency.test.js"
       - "server/web/admin-proxy-import.js"
       - "server/web/admin-agent-snapshot.js"
       - "server/web/admin-ws-rpc.js"
-      - "server/web/admin-ws-transport.js"
       - "server/web/admin-core.js"
-      - "scripts/tests/admin-core.test.js"
-      - "server/web/admin-node-config.js"
-      - "server/web/admin-agents.js"
-      - "server/web/admin-realtime.js"
-      - "scripts/tests/admin-node-config.test.js"
-      - "scripts/tests/admin-agents.test.js"
-      - "scripts/tests/admin-realtime.test.js"
-      - "server/web/admin-templates.js"
-      - "server/web/admin-system.js"
-      - "scripts/tests/admin-templates.test.js"
-      - "scripts/tests/admin-system.test.js"
-      - "server/web/admin-proxies.js"
-      - "scripts/tests/proxy-management-state.test.js"
-      - "server/web/admin-config.js"
-      - "scripts/tests/config-yaml-quick-settings.test.js"
-      - "scripts/tests/admin-ws-transport.test.js"
-      - "scripts/tests/admin-websocket-rpc.test.js"
-      - "server/web/app.js"
-      - "server/web/index.html"
-      - "server/web/admin-theme.css"
-      - "scripts/tests/admin-ui-style-contract.test.py"
       - "docs/audits/implementation-plan-ledger-2026-12-28.md"
       - "docs/audits/repository-audit-2026-12-27.md"
       - ".github/workflows/installer-validation.yml"
@@ -198,9 +155,6 @@ jobs:
 
       - name: Verify pinned Go archive checksums and installer idempotence
         run: sudo bash -Eeuo pipefail -c 'source scripts/lib/go-toolchain.sh; s5m_install_go_toolchain; s5m_install_go_toolchain'
-
-      - name: Verify admin UI stylesheet contract
-        run: python3 scripts/tests/admin-ui-style-contract.test.py
 
       - name: Verify self-contained server installer contract
         run: |
@@ -358,29 +312,6 @@ jobs:
       - name: Verify Compose image reference overrides
         run: bash scripts/tests/compose-image-overrides.sh
 
-      - name: Verify Agent canonical deployment ownership and compatibility wrappers
-        run: bash scripts/tests/agent-upgrade-doc-safety.sh
-
-      - name: Test Linux Docker Host isolation policy primitives
-        run: python3 -m unittest discover -s scripts/tests -p 'test_linux_docker_host_isolation.py'
-
-      - name: Test Linux Docker Host deployment binding guard
-        run: python3 -m unittest discover -s scripts/tests -p 'test_s5m_agent_host_isolation_deploy.py'
-
-      - name: Test Linux Docker Host installer
-        run: python3 -m unittest discover -s scripts/tests -p 'test_s5m_agent_host_isolation_installer.py'
-
-      - name: Test Linux Docker Host policy executor
-        run: python3 -m unittest discover -s scripts/tests -p 'test_s5m_agent_host_isolation_executor.py'
-
-      - name: Verify Linux Docker Agent Host isolation deployment integration
-        run: python3 scripts/tests/test_s5m_agent_host_isolation_deploy_contract.py
-      - name: Test interactive Agent helper bootstrap without traceback
-        run: python3 scripts/tests/test_s5m_agent_interactive_bootstrap.py
-
-      - name: Verify Agent Web bind and saved port mapping contract
-        run: python3 scripts/tests/agent-web-bind-contract.py
-
       - name: Test Mihomo release resolver and verified downloader
         run: python3 -m unittest discover -s scripts/tests -p 'test_mihomo_release.py'
 
@@ -410,8 +341,6 @@ jobs:
         run: bash scripts/tests/verify-workflow-action-pins.sh
       - name: Verify manual S5M-Server image build and publish contract
         run: python3 scripts/tests/s5m-server-image-workflow-contract.py
-      - name: Verify manual S5M-Agent image build and publish contract
-        run: python3 scripts/tests/s5m-agent-image-workflow-contract.py
       - name: Verify canonical Agent deployment scripts
         run: bash scripts/tests/agent-deploy-canonical-ownership.sh
       - name: Verify immutable S5M-Server source release contract
@@ -429,37 +358,8 @@ jobs:
       - name: Test installer rollback failure aggregation
         run: python3 scripts/tests/server-installer-rollback-errors.py
       # Keep dashboard telemetry regression coverage in the installer validation gate.
-      - name: Check embedded web JavaScript syntax
-        run: |
-          node --check server/web/admin-core.js
-          node --check server/web/admin-config.js
-          node --check server/web/admin-node-config.js
-          node --check server/web/admin-agents.js
-          node --check server/web/admin-proxies.js
-          node --check server/web/admin-templates.js
-          node --check server/web/admin-system.js
-          node --check server/web/admin-realtime.js
-          node --check server/web/admin-proxy-import.js
-          node --check server/web/admin-agent-snapshot.js
-          node --check server/web/admin-ws-rpc.js
-          node --check server/web/admin-ws-transport.js
-          node --check server/web/app.js
-          node scripts/tests/admin-core.test.js
-          node scripts/tests/admin-node-config.test.js
-          node scripts/tests/admin-agents.test.js
-          node scripts/tests/admin-templates.test.js
-          node scripts/tests/admin-system.test.js
-          node scripts/tests/admin-realtime.test.js
-          node scripts/tests/config-yaml-quick-settings.test.js
-          node scripts/tests/proxy-import-parser.test.js
-          node scripts/tests/proxy-management-state.test.js
-          node scripts/tests/dashboard-telemetry-freshness.test.js
-          node scripts/tests/admin-websocket-rpc.test.js
-          node scripts/tests/admin-ws-transport.test.js
-          node scripts/tests/admin-page-response-contracts.test.js
-          node scripts/tests/config-yaml-quick-settings.test.js
-          node scripts/tests/admin-instance-proxy-mode-feedback.test.js
-          node scripts/tests/admin-loader-concurrency.test.js
+      - name: Run dashboard telemetry freshness regression
+        run: node scripts/tests/dashboard-telemetry-freshness.test.js
 
       - name: Test and build bundled S5M-Server source
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -553,8 +453,6 @@ jobs:
           sh -n agent/routeros/services/mihomo/run
           sh -n agent/tests/mihomo-s6-lifecycle.sh
           sh -n agent/routeros/tests/persistent-volume-init.sh
-      - name: Validate Mihomo initialization safety
-        run: sh agent/tests/mihomo-init-safety.sh
       - name: Validate RouterOS persistent-volume initialization
         run: sh agent/routeros/tests/persistent-volume-init.sh
       - name: Assert Agent has no SmartDNS command or telemetry entrypoint
@@ -602,8 +500,3 @@ jobs:
           sudo apt-get install -y s6
       - name: Exercise standard and RouterOS s6 Mihomo service lifecycle
         run: sh agent/tests/mihomo-s6-lifecycle.sh
-      - name: Run Agent unit tests
-        working-directory: agent
-        env:
-          GOTOOLCHAIN: local
-        run: go test ./...

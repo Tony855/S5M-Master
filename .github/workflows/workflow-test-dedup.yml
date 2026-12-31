@@ -1,0 +1,29 @@
+name: Workflow test de-duplication guard
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/**"
+      - "scripts/tests/workflow-test-dedup.py"
+  push:
+    branches:
+      - dev
+    paths:
+      - ".github/workflows/**"
+      - "scripts/tests/workflow-test-dedup.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workflow-test-dedup-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Reject duplicate test invocations within workflows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check workflow test invocation uniqueness
+        run: python3 scripts/tests/workflow-test-dedup.py
