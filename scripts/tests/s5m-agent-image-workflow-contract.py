@@ -293,7 +293,10 @@ assert "No automatic backup or rollback" in routeros_installer
 # is marked as S5M-Agent-owned and its complete configuration matches.
 for required in (
     'existingContainerId [/container/find where name=$containerName]',
-    'Existing S5M-Agent container passed configuration ownership checks:',
+    'existingUser != "") && ($existingUser != "0:0"',
+    'existingPrivileged != "false") && ($existingPrivileged != "no"',
+    'Existing container configuration mismatch. image=',
+    'Existing S5M-Agent container passed normalized configuration checks:',
     'Reusing verified existing S5M-Agent container;',
     ':set rootPath [/container/get $existingContainerId root-dir]',
     'Existing S5M-Agent container has no readable root-dir',
