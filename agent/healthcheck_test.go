@@ -126,3 +126,17 @@ func TestRouterOSHealthcheckKeepsUnboundAgentHealthy(t *testing.T) {
   t.Fatal("unbound registration-pending state must not fail the RouterOS container healthcheck")
  }
 }
+
+func TestRouterOSMMDBBootstrapDoesNotBlockAgentControlPlane(t *testing.T) {
+ dockerfile := readAgentContractFile(t, "Dockerfile.routeros")
+ if !strings.Contains(dockerfile, "COPY agent/cont-init.d/18-mmdb-bootstrap /usr/local/bin/s5m-mmdb-bootstrap") {
+  t.Fatal("RouterOS MMDB bootstrap must be packaged as a data-plane helper")
+ }
+ if strings.Contains(dockerfile, "COPY agent/cont-init.d/18-mmdb-bootstrap /etc/cont-init.d/") {
+  t.Fatal("RouterOS MMDB bootstrap must not block global container initialization")
+ }
+ mihomoService := readAgentContractFile(t, "routeros/services/mihomo/run")
+ if !strings.Contains(mihomoService, "while ! /usr/local/bin/s5m-mmdb-bootstrap") || !strings.Contains(mihomoService, "sleep 30") {
+  t.Fatal("RouterOS Mihomo service must retry MMDB bootstrap independently of Agent startup")
+ }
+}
