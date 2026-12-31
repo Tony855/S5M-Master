@@ -432,10 +432,8 @@ jobs:
 
           ## GHCR images
           - Standard: ghcr.io/tony855/s5m-agent:$VERSION
-          - Standard stable: ghcr.io/tony855/s5m-agent:stable
-          - RouterOS: ghcr.io/tony855/s5m-agent-routeros:$VERSION
-          - RouterOS stable: ghcr.io/tony855/s5m-agent-routeros:stable
-
+                    - RouterOS: ghcr.io/tony855/s5m-agent-routeros:$VERSION
+          
           ## Offline Docker archives
           - Standard Linux AMD64: s5m-agent-$VERSION-linux-amd64.tar
           - Standard Linux ARM64: s5m-agent-$VERSION-linux-arm64.tar
@@ -508,18 +506,15 @@ jobs:
               jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' >/dev/null
           done
 
-          # Only after both version tags pass manifest checks do we advance
-          # the two public moving aliases for both image variants.
+          # The latest alias follows each successful official release.
+          # The stable alias is intentionally managed by a separate manual workflow.
           for image in "${images[@]}"; do
             docker buildx imagetools create \
               --tag "ghcr.io/tony855/$image:latest" \
               "ghcr.io/tony855/$image:$CANDIDATE"
-            docker buildx imagetools create \
-              --tag "ghcr.io/tony855/$image:stable" \
-              "ghcr.io/tony855/$image:$CANDIDATE"
           done
           for image in "${images[@]}"; do
-            for tag in "$VERSION" latest stable; do
+            for tag in "$VERSION" latest; do
               ref="ghcr.io/tony855/$image:$tag"
               docker buildx imagetools inspect "$ref" >/dev/null
               docker buildx imagetools inspect --raw "$ref" |
