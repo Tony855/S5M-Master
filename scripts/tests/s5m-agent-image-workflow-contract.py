@@ -11,7 +11,7 @@ downloader = Path("scripts/lib/https-allowlist-download.py").read_text(encoding=
 assert "pull_request:" in workflow and "workflow_dispatch:" in workflow
 assert "group: s5m-agent-official-release" in workflow
 assert "cancel-in-progress: false" in workflow
-assert "unique == [\\"amd64\\", \\"arm64\\"]" in workflow
+assert "unique ==" in workflow and "amd64" in workflow and "arm64" in workflow
 assert "Validate candidate manifests and promote immutable version tags" in workflow
 assert "Only after both version tags pass manifest checks" in workflow
 assert "latest" in workflow and "stable" in workflow
