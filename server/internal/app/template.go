@@ -180,6 +180,12 @@ func (a *App) handleGetMihomoTemplate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleSaveMihomoTemplateDraft(w http.ResponseWriter, r *http.Request) {
+	// Draft saves participate in the template lifecycle lock. The publish
+	// transaction also locks the draft row, so this remains ordered across
+	// multiple Master replicas rather than relying on this in-memory mutex.
+	unlockPublish, ok := lockRequestContext(w, r, &a.configPublishMu, "等待模板生命周期锁超时")
+	if !ok { return }
+	defer unlockPublish()
 	var in struct {
 		YAML string `json:"yaml"`
 	}
@@ -212,21 +218,32 @@ func (a *App) handlePublishMihomoTemplate(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	draft, err := a.store.GetSettingContext(r.Context(), "mihomo_template_draft")
-	if err != nil || strings.TrimSpace(draft) == "" {
-		writeErr(w, 400, "请先保存模板草稿")
-		return
-	}
-	if err := validateMihomoTemplate(draft); err != nil {
-		writeErr(w, 400, err.Error())
-		return
-	}
 	tx, err := a.store.db.BeginTxx(r.Context(), nil)
 	if err != nil {
 		writeErr(w, 500, "创建模板版本失败")
 		return
 	}
 	defer tx.Rollback()
+	// Read and lock the exact draft inside the version-creation transaction.
+	// A concurrent draft save must commit before this read or wait until the
+	// published version is committed; it cannot race an out-of-transaction
+	// read and silently publish a stale draft.
+	var draft string
+	if err := tx.QueryRowContext(r.Context(),
+		"SELECT value FROM settings WHERE key=$1 FOR SHARE",
+		"mihomo_template_draft",
+	).Scan(&draft); err != nil || strings.TrimSpace(draft) == "" {
+		if err != nil && err != sql.ErrNoRows {
+			writeErr(w, http.StatusInternalServerError, "读取模板草稿失败")
+		} else {
+			writeErr(w, http.StatusBadRequest, "请先保存模板草稿")
+		}
+		return
+	}
+	if err := validateMihomoTemplate(draft); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
 	var current int
 	if err := tx.QueryRowContext(r.Context(), "SELECT COALESCE(MAX(version),0) FROM mihomo_template_versions").Scan(&current); err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取当前模板版本失败")
