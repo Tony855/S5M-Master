@@ -106,11 +106,14 @@ func TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline(t *testing.T) {
 
 func TestRouterOSHealthcheckKeepsUnboundAgentHealthy(t *testing.T) {
  body := readAgentContractFile(t, "healthcheck-routeros.sh")
- if !strings.Contains(body, "Container liveness is independent from registration and DNS readiness") {
-  t.Fatal("RouterOS healthcheck must distinguish liveness from readiness")
+ if !strings.Contains(body, "This is a liveness probe, not a data-plane readiness probe") {
+  t.Fatal("RouterOS healthcheck must distinguish liveness from data-plane readiness")
  }
- if !strings.Contains(body, "pidof mihomo") || !strings.Contains(body, "http://127.0.0.1:80/api/config") {
-  t.Fatal("RouterOS healthcheck must verify the Agent API and Mihomo process")
+ if !strings.Contains(body, "http://127.0.0.1:80/api/config") {
+  t.Fatal("RouterOS healthcheck must verify the Agent control-plane API")
+ }
+ if strings.Contains(body, "pidof mihomo") || strings.Contains(body, "verify_mmdb") {
+  t.Fatal("RouterOS liveness must not depend on Mihomo or GeoIP readiness")
  }
  pendingStart := strings.Index(body, "if printf '%s' \"$agent_state\"")
  if pendingStart < 0 { t.Fatal("registration-pending detection is missing") }
