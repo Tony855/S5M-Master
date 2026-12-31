@@ -37,12 +37,11 @@ assert "--provenance=false" in workflow
 assert "Candidate image push failed after three attempts." in workflow
 assert "The public version/stable/latest tags are not touched." in workflow
 assert "needs: [stage, archives]" in workflow
-assert "needs: [promote, archives]" in workflow
 promote_job = workflow.split("\n  promote:\n", 1)[1]
 release_job = workflow.split("\n  release:\n", 1)[1].split("\n  promote:\n", 1)[0]
 assert "needs: [stage, archives]" in promote_job
-assert "needs: [promote, archives]" in release_job
-assert "needs: [stage, archives, release]" not in promote_job
+assert "needs: [stage, archives]" in release_job
+assert "needs: [stage, archives, release]" in promote_job
 release_assets = workflow.split('gh release create "$TAG" \\', 1)[1].split("--repo", 1)[0]
 for asset in (
     'dist/s5m-agent-"$VERSION"-linux-amd64.tar',
@@ -53,7 +52,7 @@ for asset in (
     assert release_assets.count(asset) == 1, f"Release asset must appear exactly once: {asset}"
 assert "needs: build" in workflow  # release_guard must wait for the image build
 assert "needs: [build, release_guard]" in workflow  # staging and offline archives require the release guard
-assert "needs: [stage, archives]" in workflow  # promotion requires staged manifests and verified archives
+assert "needs: [stage, archives, release]" in promote_job  # promotion requires the published Release and verified candidates
 assert "needs: [promote, archives]" in workflow  # Release creation requires promoted images and all verified offline archives
 assert "candidate-${{ github.run_id }}-${{ github.run_attempt }}" in workflow
 assert "Validate candidate manifests and promote immutable version tags" in workflow
@@ -71,7 +70,7 @@ assert "Promote and verify both Agent image variants" in workflow
 assert "permissions:\n      contents: read\n      packages: write" in workflow
 assert "linux/amd64,linux/arm64" in workflow
 assert "latest" in workflow and "s5m-agent-routeros" in workflow
-assert "Release creation requires promotion and all archives" in workflow
+assert "Create the published version release after candidate images and all four" in workflow
 assert "actions/checkout@" in workflow and "docker/build-push-action@" in workflow
 assert "S5M-Agent-SmartDNS" not in workflow
 assert "smartdns" not in workflow.lower()
@@ -124,3 +123,5 @@ assert '--tag "ghcr.io/tony855/$image:stable"' in stable_workflow
 assert '"ghcr.io/tony855/$image:$VERSION"' in stable_workflow
 assert ":latest" not in stable_workflow, "manual stable promotion must not move latest"
 assert "docker buildx build" not in stable_workflow, "stable promotion must reuse an existing version"
+assert "gh release view" in stable_workflow
+assert "isDraft" in stable_workflow and "isPrerelease" in stable_workflow
