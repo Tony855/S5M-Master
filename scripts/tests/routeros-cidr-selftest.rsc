@@ -5,7 +5,9 @@
 :local cidrOverlaps do={
     :local firstText [:tostr $1]
     :local secondText [:tostr $2]
-    :if (([:typeof [:find $firstText ":"]] != "nothing") || ([:typeof [:find $secondText ":"]] != "nothing")) do={
+    :local firstColon [:find $firstText ":"]
+    :local secondColon [:find $secondText ":"]
+    :if (([:typeof $firstColon] != "nothing") || ([:typeof $secondColon] != "nothing")) do={
         :return false
     }
     :local firstSlash [:find $firstText "/"]
