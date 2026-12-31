@@ -51,6 +51,13 @@ jobs:
           grep -Fq 'name="flash"' "$file"
           grep -Fq ':set storage ""' "$file"
           grep -Fq 'built-in root file store' "$file"
+          grep -Fq '/system/resource/get free-memory' "$file"
+          grep -Fq '/system/resource/get free-hdd-space' "$file"
+          grep -Fq 'for attempt from=1 to=60' "$file"
+          grep -Fq '/container/get $containerId status' "$file"
+          grep -Fq '/container/start $containerId' "$file"
+          grep -Fq 'Image pull/extraction did not finish within 10 minutes' "$file"
+          grep -Fq 'did not reach running state' "$file"
           if grep -Eiq 'usb1|disk1' "$file" && ! grep -Fq 'No USB/disk1 is used' "$file"; then
             echo "Installer must not select removable storage"
             exit 1
