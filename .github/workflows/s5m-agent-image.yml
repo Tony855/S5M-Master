@@ -144,9 +144,20 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      packages: read
     steps:
       - name: Checkout S5M-Master source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Docker Buildx for GHCR immutable-tag preflight
+        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3
+
+      - name: Log in to GitHub Container Registry for read-only preflight
+        uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Reject invalid branch, version, or existing release tag
         shell: bash
@@ -169,6 +180,20 @@ jobs:
             echo "Refusing to overwrite existing version tag $TAG." >&2
             exit 1
           fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Refusing to overwrite existing GitHub Release $TAG." >&2
+            exit 1
+          fi
+
+          # Git tags are not sufficient protection: GHCR tags may already exist
+          # independently. Never overwrite either immutable version reference.
+          for image in s5m-agent s5m-agent-routeros; do
+            ref="ghcr.io/tony855/$image:$VERSION"
+            if docker buildx imagetools inspect "$ref" >/dev/null 2>&1; then
+              echo "Refusing to overwrite existing GHCR version tag $ref." >&2
+              exit 1
+            fi
+          done
 
   stage:
     name: Stage S5M-Agent ${{ matrix.variant }} image
@@ -483,18 +508,17 @@ jobs:
           VERSION="${INPUT_VERSION#v}"
           images=(s5m-agent s5m-agent-routeros)
 
-          # Do not move any public alias until both staged images are confirmed
-          # to contain exactly the required Linux architectures.
+          # Verify both staged manifests and capture their immutable digests.
+          declare -A candidate_digest=()
           for image in "${images[@]}"; do
             ref="ghcr.io/tony855/$image:$CANDIDATE"
-            docker buildx imagetools inspect "$ref" >/dev/null
-            docker buildx imagetools inspect --raw "$ref" |
-              jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' >/dev/null
+            raw="$(docker buildx imagetools inspect --raw "$ref")"
+            jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
+            candidate_digest[$image]="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
           done
 
-          # Publish immutable version references first. Verify both before
-          # changing latest/stable, so a failed version promotion leaves the
-          # moving aliases untouched.
+          # The version tags are immutable: the preflight rejected existing
+          # references. Verify every created tag against its candidate digest.
           for image in "${images[@]}"; do
             docker buildx imagetools create \
               --tag "ghcr.io/tony855/$image:$VERSION" \
@@ -502,23 +526,61 @@ jobs:
           done
           for image in "${images[@]}"; do
             ref="ghcr.io/tony855/$image:$VERSION"
-            docker buildx imagetools inspect "$ref" >/dev/null
-            docker buildx imagetools inspect --raw "$ref" |
-              jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' >/dev/null
+            raw="$(docker buildx imagetools inspect --raw "$ref")"
+            actual="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
+            [[ "$actual" == "${candidate_digest[$image]}" ]] || {
+              echo "Version digest mismatch for $ref: expected ${candidate_digest[$image]}, got $actual" >&2
+              exit 1
+            }
+            jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
           done
 
-          # The latest alias follows each successful official release.
-          # The stable alias is intentionally managed by a separate manual workflow.
+          # Snapshot current latest digests so a partial alias update can be
+          # rolled back. GHCR cannot atomically update multiple repositories.
+          declare -A old_latest_digest=()
+          for image in "${images[@]}"; do
+            ref="ghcr.io/tony855/$image:latest"
+            if raw="$(docker buildx imagetools inspect --raw "$ref" 2>/dev/null)"; then
+              old_latest_digest[$image]="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
+            else
+              old_latest_digest[$image]=""
+            fi
+          done
+          rollback_latest() {
+            status=$?
+            if [[ "$status" -ne 0 ]]; then
+              echo "Promotion failed; attempting to restore previously recorded latest aliases." >&2
+              for image in "${images[@]}"; do
+                old="${old_latest_digest[$image]}"
+                if [[ -n "$old" ]]; then
+                  docker buildx imagetools create \
+                    --tag "ghcr.io/tony855/$image:latest" \
+                    "ghcr.io/tony855/$image@$old" || echo "WARNING: could not restore $image:latest" >&2
+                else
+                  echo "WARNING: $image:latest did not exist before promotion; manual cleanup may be required." >&2
+                fi
+              done
+            fi
+            return "$status"
+          }
+          trap rollback_latest EXIT
+
+          # latest moves only after both immutable version tags are verified.
           for image in "${images[@]}"; do
             docker buildx imagetools create \
               --tag "ghcr.io/tony855/$image:latest" \
-              "ghcr.io/tony855/$image:$CANDIDATE"
+              "ghcr.io/tony855/$image:$VERSION"
           done
           for image in "${images[@]}"; do
             for tag in "$VERSION" latest; do
               ref="ghcr.io/tony855/$image:$tag"
-              docker buildx imagetools inspect "$ref" >/dev/null
-              docker buildx imagetools inspect --raw "$ref" |
-                jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' >/dev/null
+              raw="$(docker buildx imagetools inspect --raw "$ref")"
+              actual="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
+              [[ "$actual" == "${candidate_digest[$image]}" ]] || {
+                echo "Final digest mismatch for $ref" >&2
+                exit 1
+              }
+              jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
             done
           done
+          trap - EXIT
