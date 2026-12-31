@@ -33,7 +33,7 @@ RouterOS Agent 镜像、导入脚本、支持架构和容器网络适配均由�
 
 ## 安装过程与成功判定
 
-脚本会依次检查 RouterOS 版本、架构、device-mode、存储路径、网段与同名资源；创建专用 Bridge/VETH/NAT 和 `/data` 持久化挂载；添加远程镜像容器；等待容器记录出现、镜像下载/解压结束；再启动容器并最多等待 240 秒，观察 running、healthy、starting、starting-with-healthcheck、unhealthy 与 stopped 状态；只有 healthy 才算启动检查通过，单独 running 会继续等待；健康检查明确失败时提前回滚。安装过程使用同一 RouterOS 用户作用域的全局锁避免并发安装；异常中断可能留下锁变量，按故障处理章节人工核查后清理。安装期间临时设置的全局容器 tmpdir 会在镜像解压完成后恢复原值。
+脚本会依次检查 RouterOS 版本、架构、device-mode、所选存储的目录创建/删除可写探针、网段与同名资源；创建专用 Bridge/VETH/NAT 和 `/data` 持久化挂载；添加远程镜像容器；等待容器记录出现、镜像下载/解压结束；再启动容器并最多等待 240 秒，观察 running、healthy、starting、starting-with-healthcheck、unhealthy 与 stopped 状态；只有 healthy 才算启动检查通过，单独 running 会继续等待；健康检查明确失败时提前回滚。安装过程使用同一 RouterOS 用户作用域的全局锁避免并发安装；异常中断可能留下锁变量，按故障处理章节人工核查后清理。安装期间临时设置的全局容器 tmpdir 会在镜像解压完成后恢复原值。
 
 **只有终端最终明确输出 `Container status: running` 才能判定容器已通过 RouterOS 启动健康检查（脚本内部必须先观察到 RouterOS `healthy` 标志）。** RouterOS healthcheck 的 `healthy` 只验证 Agent 控制面 API 可响应，不代表 Mihomo/DNS 数据面已就绪；设备未绑定时注册页面应保持可访问。Preflight 成功、镜像下载开始、出现轮询计数或容器记录存在，都不代表安装完成。
 
