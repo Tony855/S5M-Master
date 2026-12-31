@@ -2825,3 +2825,25 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 所有改动仅在 `dev`；不改 `main`，不合并、不发布 stable 镜像。
 - CI 必须验证最终 HEAD；尚未完成 RouterOS 7.25.3 实机失败场景验证。
 - 安装失败后资源会保留并可能继续运行；操作者需根据诊断输出人工检查。该行为是用户明确选择的策略。
+
+
+## 批次 150 — RouterOS S5M-Agent 容器启用原生最高权限（2027-01-01）
+
+### 150.1 需求与官方能力核实
+- 用户明确要求 TUN 使用最高权限。
+- 核实 MikroTik RouterOS 7.24 Stable changelog：新增容器 privileged mode；RouterOS 7.25.3 高于该最低版本。
+- RouterOS CLI 的原生容器参数包含 `privileged`、`user`、`devices`；运行容器时可使用 `privileged=yes`，进程用户可设置为 `user="0:0"`。这不是 Docker `--cap-add` 的等价逐项 capability 配置，而是 RouterOS 宿主级容器特权模式。
+- 官方警告 privileged 容器可访问更多宿主设备和系统资源，存在影响 RouterOS 防火墙、设备及存储的风险；因此权限只针对专用 S5M-Agent 容器，镜像必须来自可信发布链。
+
+### 150.2 实施
+- `scripts/install-s5m-agent-routeros.rsc`：新建容器时设置 `user="0:0" privileged=yes`；不更改已存在容器，不触碰其他容器。
+- `scripts/tests/s5m-agent-image-workflow-contract.py`：新增安装器契约断言，要求 root 用户和 RouterOS 原生 privileged 属性同时存在。
+- `docs/ROUTEROS_NATIVE_AGENT_CN.md`：说明 RouterOS 特权模式的权限范围与风险，纠正残留的“失败时自动回滚网络资源”旧文案，继续明确失败资源保留策略。
+- `docs/AGENT-DEPLOYMENT.md`：同步记录 RouterOS 专用 Agent 容器权限配置。
+
+### 150.3 尚未完成的验证与明确边界
+- 本次 GitHub 更新产生多个连续提交；最终 dev HEAD 为 `9ab8ee73317a5f549ee0c0c94c916bab7b2c99de`。早期提交触发的部分 workflow 因后续 push 被取消，不能算最终 HEAD 验收。
+- 需要对最终 HEAD 运行 RouterOS Installer、Agent dev image validation、Branch Validation 和 Documentation validation；只有同一 SHA 的相关检查完成后才能报告 CI 通过。
+- 用户实机尚未重新导入安装器验证 RouterOS 7.25.3 接受 `privileged=yes user="0:0"`，也未验证容器内 TUN 行为变化。
+- privileged mode 只提升容器权限，不等于 VETH→Mihomo TUN 双向透明转发已实现；TCP/UDP/QUIC、DNS、回程、IPv6、回环隔离及 Mihomo 故障 fail-closed 仍未完成端到端实现和实机验收。
+- 不修改 LAN/WAN、不执行实机安装、不发布 dev/stable 镜像、不合并 main；安装器仍不自动回滚失败资源。
