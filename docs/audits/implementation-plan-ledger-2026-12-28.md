@@ -2532,3 +2532,5 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 仅在 `dev` 修改；不修改 `main`，不合并、不部署、不发布镜像、不晋级 GHCR `stable`。
 - 必须以本批最终 dev HEAD 的 Agent image contract、RouterOS installer workflow 与 Branch Validation 结果为准；静态契约通过不等于 RouterOS 实机安装成功。
 - 用户当前失败发生在容器状态轮询阶段；此前创建的容器、镜像层及存储目录必须保留检查，不得清理或重新导入覆盖。
+
+- 首轮 RouterOS Installer CI 在脚本契约步骤发现独立工作流仍断言旧的 `/container/get $containerId status`，属于门禁未同步；已在 dev 更新 `.github/workflows/s5m-routeros-installer.yml`，改为禁止旧 status 读取并检查 extracting/stopped/running/failed flags。该首轮失败不代表新状态轮询脚本运行失败；以同步门禁后的最终 HEAD 重跑结果为准。
