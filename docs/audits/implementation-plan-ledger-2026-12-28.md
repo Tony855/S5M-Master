@@ -2247,3 +2247,11 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 保留 Agent WebSocket 协议、Generation/ACK/Activated 状态机及 10 秒有界请求上下文，不引入第二套连接注册表或持久化通知队列。
 - 如 PostgreSQL 集成测试、Race、Vet 或构建失败，继续在 `dev` 修复并重跑完整 CI。
 - CI 全部通过后再审查最终 diff 和分支状态；未经用户明确要求，不合并到 `main`，不部署。
+
+
+### 122.6 CI 回归修正（追加记录，2026-12-31）
+- 首轮完整 PostgreSQL 17 CI 失败：`TestAgentWebSocketConfigRequestDoesNotHoldGlobalLockDuringDatabaseIO` 在 3 秒读 deadline 内未收到 config response。
+- 根因：发送屏障持有事务连接后，pending generation 校验再次通过 `GetSettingsContext` 获取独立连接；当连接池只有一个连接时形成连接池自锁。
+- 修正提交：`ec13196db8003ea8bccffa844a46a39c29de4dc8`。新增事务内生命周期设置读取路径，pending generation 校验复用 delivery transaction，避免第二次连接池借用；保留 Agent identity `FOR SHARE` 直到响应写出。
+- 回归测试仍由原有单连接 PostgreSQL WebSocket 测试覆盖；新提交 Branch Validation run `52893283897` 已触发，最终结果待定。
+- 本追加记录不将失败的首轮 CI 记为通过；Race/Vet/Build 需在修正提交对应的完整 CI 中确认。
