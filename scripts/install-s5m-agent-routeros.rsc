@@ -125,7 +125,7 @@
 :local mountId ""
 :local containerId ""
 :local containerCreated false
-:local previousTmpdir [/container/config/get tmpdir]
+:local previousTmpdir [/container/config/get value-name=tmpdir]
 
 :onerror installError in={
 :foreach dir in {"tmp";"containers";"s5m-agent";"s5m-agent/data"} do={
@@ -238,7 +238,7 @@
     :if ([:len $gatewayAddressId] > 0) do={ :onerror cleanupError in={ /ip/address/remove $gatewayAddressId } do={ :put ("Gateway-address rollback: " . $cleanupError) } }
     :if ([:len $bridgeId] > 0) do={ :onerror cleanupError in={ /interface/bridge/remove $bridgeId } do={ :put ("Bridge rollback: " . $cleanupError) } }
     # Restore the previous global tmpdir only if it still points to this installer's value.
-    :if ([/container/config/get tmpdir] = $tmpPath) do={
+    :if ([/container/config/get value-name=tmpdir] = $tmpPath) do={
         :onerror cleanupError in={ /container/config/set tmpdir=$previousTmpdir } do={ :put ("tmpdir restore failed: " . $cleanupError) }
     }
     :put "Rollback attempted for resources created by this run. Storage directories and partial image data were retained; inspect them before retrying."
