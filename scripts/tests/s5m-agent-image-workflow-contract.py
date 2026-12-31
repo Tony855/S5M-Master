@@ -40,6 +40,14 @@ assert "needs: [stage, archives]" in workflow
 promote_job = workflow.split("\n  promote:\n", 1)[1]
 release_job = workflow.split("\n  release:\n", 1)[1].split("\n  promote:\n", 1)[0]
 assert "needs: [stage, archives, release]" in promote_job
+assert "packages: read" in workflow
+assert "Refusing to overwrite existing GitHub Release" in workflow
+assert "Refusing to overwrite existing GHCR version tag" in workflow
+assert "candidate_digest" in promote_job
+assert "Version digest mismatch" in promote_job
+assert "old_latest_digest" in promote_job
+assert "rollback_latest" in promote_job
+assert "Final digest mismatch" in promote_job
 assert "needs: [stage, archives]" in release_job
 assert "needs: [stage, archives, release]" in promote_job
 release_assets = workflow.split('gh release create "$TAG" \\', 1)[1].split("--repo", 1)[0]
@@ -53,7 +61,6 @@ for asset in (
 assert "needs: build" in workflow  # release_guard must wait for the image build
 assert "needs: [build, release_guard]" in workflow  # staging and offline archives require the release guard
 assert "needs: [stage, archives, release]" in promote_job  # promotion requires the published Release and verified candidates
-assert "needs: [promote, archives]" in workflow  # Release creation requires promoted images and all verified offline archives
 assert "candidate-${{ github.run_id }}-${{ github.run_attempt }}" in workflow
 assert "Validate candidate manifests and promote immutable version tags" in workflow
 assert "docker buildx imagetools inspect" in workflow
@@ -127,3 +134,9 @@ assert "gh release view" in stable_workflow
 assert "permissions:\n  contents: read\njobs:" in stable_workflow
 assert "    permissions:\n      contents: read\n      packages: write" in stable_workflow
 assert "isDraft" in stable_workflow and "isPrerelease" in stable_workflow
+assert "Verify Release assets and checksums" in stable_workflow
+assert "sha256sum --check SHA256SUMS" in stable_workflow
+assert "selected_digest" in stable_workflow
+assert "old_stable_digest" in stable_workflow
+assert "rollback_stable" in stable_workflow
+assert "Stable digest mismatch" in stable_workflow
