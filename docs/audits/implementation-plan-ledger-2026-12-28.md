@@ -2626,3 +2626,20 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 141.2 验收边界
 - 仅在 dev 修改；不直接修改 main，不发布镜像、不晋级 stable。
 - 以本批最终 dev HEAD 的 Branch Validation（Admin JS/CSS 等相关检查）和 Installer Validation 结果为准；静态 CI 通过不替代 iOS Safari 实机视觉验收。
+
+
+## 批次 142 — 修复手动晋级 S5M-Agent stable 工作流版本输出 Shell 引号错误（2026-12-31）
+
+### 142.1 失败证据与根因
+- `Promote S5M-Agent stable images #1`（run `52949707050`）失败于 job `Verify selected version and update stable aliases` 的第一步 `Validate manually selected version`。
+- 日志显示输入版本 `2.4.3` 已通过版本格式正则，但脚本在写入 `GITHUB_OUTPUT` 时因结束双引号缺失，触发 Bash：`unexpected EOF while looking for matching '\"'`（exit 2）。
+- 失败发生在任何 Release 资产下载、GHCR 镜像检查或 stable 标签写入之前；本次 run 没有执行 stable 晋级。
+
+### 142.2 修复与防回归
+- `.github/workflows/s5m-agent-stable.yml`：将版本输出修正为完整的 `echo "version=$VERSION" >> "$GITHUB_OUTPUT"`。
+- `scripts/tests/s5m-agent-image-workflow-contract.py`：增加精确正确行断言，并拒绝缺失结束引号的旧写法，避免仅通过 YAML 解析却漏掉运行时 Bash 语法错误。
+- 不改变版本输入规则、Release/资产/SHA256 校验、多架构校验、stable digest 验证或失败回滚逻辑。
+
+### 142.3 验收边界
+- 仅在 dev 修复；不直接修改 main，不触发 stable workflow，不更新 GHCR stable 标签。
+- 以本批最终 dev HEAD 的 Branch Validation、Agent image workflow contract 与 Documentation validation 为准。CI 静态验证通过后，仍需明确选择正式版本并手动触发 main 上的 stable workflow；本批不自动执行该晋级。
