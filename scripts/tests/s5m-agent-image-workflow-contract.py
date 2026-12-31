@@ -43,6 +43,11 @@ assert "steps.validate.outputs.version" in workflow
 assert "ghcr.io/tony855/${{ matrix.image }}:" in workflow
 assert '--tag "ghcr.io/tony855/$image:stable"' in workflow
 assert 'imagetools inspect "ghcr.io/tony855/$image:stable"' in workflow
+assert "Promote and verify both Agent image variants" in workflow
+assert "permissions:\n      contents: read\n      packages: write" in workflow
+assert "linux/amd64,linux/arm64" in workflow
+assert "stable" in workflow and "s5m-agent-routeros" in workflow
+assert "Release creation requires promotion and all archives" in workflow
 assert "s5m-agent-routeros:stable" in workflow
 assert "actions/checkout@" in workflow and "docker/build-push-action@" in workflow
 assert "S5M-Agent-SmartDNS" not in workflow
