@@ -307,6 +307,8 @@ assert "if ($gatewayAddressRemoved && ([:len $bridgeId] > 0)) do={" in routeros_
 assert "Bridge-port rollback failed; retaining VETH and bridge:" in routeros_installer
 assert "VETH rollback failed; retaining gateway address and bridge:" in routeros_installer
 assert "Gateway-address rollback failed; retaining bridge:" in routeros_installer
+assert "Mount rollback failed; inspect the retained mount list:" in routeros_installer
+assert "NAT rollback failed; inspect the retained rule:" in routeros_installer
 
 
 # The selected RouterOS store must pass a real create/find/remove probe before
