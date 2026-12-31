@@ -41,6 +41,9 @@ assert r'"$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' in w
 assert 'echo "version=$VERSION" >> "$GITHUB_OUTPUT"' in workflow
 assert "steps.validate.outputs.version" in workflow
 assert "ghcr.io/tony855/${{ matrix.image }}:" in workflow
+assert '--tag "ghcr.io/tony855/$image:stable"' in workflow
+assert 'imagetools inspect "ghcr.io/tony855/$image:stable"' in workflow
+assert "s5m-agent-routeros:stable" in workflow
 assert "actions/checkout@" in workflow and "docker/build-push-action@" in workflow
 assert "S5M-Agent-SmartDNS" not in workflow
 assert "smartdns" not in workflow.lower()
