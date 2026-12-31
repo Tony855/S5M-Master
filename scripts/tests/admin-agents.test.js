@@ -55,7 +55,13 @@ const agents=sandbox.window.S5MAdminAgents.createAgents({
  const put=apiCalls.find(x=>x.path.endsWith('/host-isolation')&&x.options.method==='PUT');
  const body=JSON.parse(put.options.body);assert.equal(body.expected_generation,7);assert.deepEqual(body.policy.trusted_sources.ipv4,['10.0.0.1']);assert.deepEqual(body.policy.trusted_sources.ipv6,['2001:db8::5/64']);
 
- await agents.loadAgentSourceRouting('A');assert.equal(agents.sourceRoutingDrafts.A[0].proxy_id,11);\n await agents.previewAgentSourceRouting('A');\n assert.deepEqual(Array.from(agents.sourceRoutingPreviews.A.allocations),[],'null allocation arrays must normalize to empty arrays instead of breaking preview rendering');\n assert.deepEqual(Array.from(agents.sourceRoutingPreviews.A.added_proxy_ids),[]);\n assert.deepEqual(Array.from(agents.sourceRoutingPreviews.A.removed_proxy_ids),[]);\n assert.deepEqual(Array.from(agents.sourceRoutingPreviews.A.changed_proxy_ids),[]);\n assert.equal(agents.sourceRoutingPreviewErrors.A,undefined);
+ await agents.loadAgentSourceRouting('A');assert.equal(agents.sourceRoutingDrafts.A[0].proxy_id,11);
+ await agents.previewAgentSourceRouting('A');
+ assert.deepEqual(Array.from(agents.sourceRoutingPreviews.A.allocations),[],'null allocation arrays must normalize to empty arrays instead of breaking preview rendering');
+ assert.deepEqual(Array.from(agents.sourceRoutingPreviews.A.added_proxy_ids),[]);
+ assert.deepEqual(Array.from(agents.sourceRoutingPreviews.A.removed_proxy_ids),[]);
+ assert.deepEqual(Array.from(agents.sourceRoutingPreviews.A.changed_proxy_ids),[]);
+ assert.equal(agents.sourceRoutingPreviewErrors.A,undefined);
  proxyModeResponse={A:'rule',B:'game'};await agents.loadMachineProxyModes([{code:'A'},{code:'B'}]);
  assert.equal(agents.machineProxyModes.A,'rule');assert.equal(agents.machineProxyModes.B,'game');
  proxyModeResponse={A:'rule'};await agents.loadMachineProxyModes([{code:'A'},{code:'B'}]);
