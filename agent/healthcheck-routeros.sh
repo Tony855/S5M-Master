@@ -25,17 +25,19 @@ verify_mmdb() {
 
 verify_mmdb
 
-# Keep the registration page available while unbound, but do not report the container as ready.
+# Container liveness is independent from registration and DNS readiness.
+# An unbound Agent must remain healthy so the registration UI and control-plane
+# connection can complete the binding flow. DNS is intentionally not probed here.
 agent_state="$(wget -q -T 3 -O - http://127.0.0.1:80/api/config)" \
   || fail "Agent API is not ready"
+pidof mihomo >/dev/null 2>&1 \
+  || fail "Mihomo process is not running"
+
 if printf '%s' "$agent_state" | grep -Eq '"config_exists"[[:space:]]*:[[:space:]]*false' &&
    printf '%s' "$agent_state" | grep -Eq '"config_readable"[[:space:]]*:[[:space:]]*true' &&
    printf '%s' "$agent_state" | grep -Eq '"config_valid"[[:space:]]*:[[:space:]]*true' &&
    printf '%s' "$agent_state" | grep -Eq '"has_token"[[:space:]]*:[[:space:]]*false'; then
-  printf 'Registration pending: Agent is not bound; DNS is NOT ready\n' >&2
-  exit 1
+  printf 'Registration pending: Agent is alive; device binding and DNS initialization are pending\\n'
 fi
-pidof mihomo >/dev/null 2>&1 \
-  || fail "Mihomo process is not running"
 
 exit 0

@@ -102,3 +102,21 @@ func TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline(t *testing.T) {
   t.Fatalf("RouterOS first boot must keep TUN disabled: %#v", routerOS["tun"])
  }
 }
+
+
+func TestRouterOSHealthcheckKeepsUnboundAgentHealthy(t *testing.T) {
+ body := readAgentContractFile(t, "healthcheck-routeros.sh")
+ if !strings.Contains(body, "Container liveness is independent from registration and DNS readiness") {
+  t.Fatal("RouterOS healthcheck must distinguish liveness from readiness")
+ }
+ if !strings.Contains(body, "pidof mihomo") || !strings.Contains(body, "http://127.0.0.1:80/api/config") {
+  t.Fatal("RouterOS healthcheck must verify the Agent API and Mihomo process")
+ }
+ pendingStart := strings.Index(body, "if printf '%s' \"$agent_state\"")
+ if pendingStart < 0 { t.Fatal("registration-pending detection is missing") }
+ pendingBlock := body[pendingStart:]
+ if pendingEnd := strings.Index(pendingBlock, "\nfi"); pendingEnd >= 0 { pendingBlock = pendingBlock[:pendingEnd] }
+ if strings.Contains(pendingBlock, "exit 1") {
+  t.Fatal("unbound registration-pending state must not fail the RouterOS container healthcheck")
+ }
+}
