@@ -766,3 +766,28 @@ html,body{background:var(--bg);color:var(--text)}.layout{background:var(--bg)}
 .agent-source-bulk-toolbar>.el-button{grid-column:1/-1;width:100%;max-width:100%;margin:0;min-height:40px;white-space:normal}
 .agent-source-pool-assignments{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
 @media(max-width:760px){.agent-source-bulk-toolbar{grid-template-columns:minmax(0,1fr);align-items:stretch}.agent-source-bulk-toolbar>.el-button{width:100%;min-height:42px}}
+
+/* Keep the bulk-apply label readable across Element Plus themes and mobile overrides. */
+.agent-source-bulk-toolbar > .agent-source-bulk-apply-button,
+.agent-source-bulk-toolbar > .agent-source-bulk-apply-button .agent-source-bulk-apply-label {
+  color: #fff !important;
+  -webkit-text-fill-color: #fff !important;
+  font-size: 15px !important;
+  font-weight: 600;
+  line-height: 1.4 !important;
+  letter-spacing: normal;
+  text-indent: 0;
+  visibility: visible;
+  opacity: 1;
+}
+.agent-source-bulk-toolbar > .agent-source-bulk-apply-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: normal;
+}
+.agent-source-bulk-toolbar > .agent-source-bulk-apply-button .agent-source-bulk-apply-label {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
