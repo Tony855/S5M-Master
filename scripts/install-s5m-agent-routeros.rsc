@@ -73,16 +73,28 @@
 :if ([:len [/ip/firewall/nat/find where comment=$natComment]] > 0) do={
     :error "Installer NAT rule already exists. Inspect the previous installation."
 }
-:if ([:len [/file/find where name=$storage]] = 0) do={
-    :error ("Storage path not found: " . $storage . ". Mount external storage or edit the storage variable.")
+:if ([:len [/file/find where name=$storage and type="directory"]] = 0) do={
+    :error ("Internal storage directory not found: " . $storage . ". Set the storage variable to the router's existing built-in storage directory.")
 }
 
 :log info ("S5M-Agent RouterOS stable install starting; RouterOS=" . $currentVersion . "; architecture=" . $architecture . "; image=" . $image)
 
-# Create persistent storage first. The container root and /data volume are separate.
+# Create persistent storage first. RouterOS creates directories with /file/add.
+# Parents are created before children; existing directories are reused.
+# A same-named regular file is a hard error rather than being overwritten.
 :foreach dir in {"tmp";"containers";"containers/s5m-agent";"s5m-agent";"s5m-agent/data"} do={
-    :if ([:len [/file/find where name=($storage . "/" . $dir)]] = 0) do={
-        /file/make-directory ($storage . "/" . $dir)
+    :local dirPath ($storage . "/" . $dir)
+    :if ([:len [/file/find where name=$dirPath and type="directory"]] = 0) do={
+        :if ([:len [/file/find where name=$dirPath]] > 0) do={
+            :error ("Storage path exists but is not a directory: " . $dirPath)
+        }
+        /file/add name=$dirPath type=directory
+        :if ([:len [/file/find where name=$dirPath and type="directory"]] = 0) do={
+            :error ("Failed to create storage directory: " . $dirPath)
+        }
+        :log info ("Created S5M-Agent storage directory: " . $dirPath)
+    } else={
+        :log info ("Reusing S5M-Agent storage directory: " . $dirPath)
     }
 }
 
