@@ -2284,6 +2284,6 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 
 ### 123.4 回归与验收
 - 扩展 `scripts/tests/proxy-management-state.test.js`、`scripts/tests/admin-page-response-contracts.test.js` 与 `scripts/tests/admin-ui-style-contract.test.py`：覆盖设备+服务器组合筛选、服务器分组键、服务器选项动态生成、失效筛选自动重置、桌面/移动选择状态兼容、分组表格引用、双筛选器无障碍标签、分组表格可访问区域、默认展开分组与移动端布局契约。
-- 扩展 `scripts/tests/admin-browser-smoke.test.js`：在全部桌面/移动视口与四种主题检查双下拉框、分组数量和默认展开状态；桌面 light 组合额外执行服务器筛选及恢复全部的交互验收。
+- 扩展 `scripts/tests/admin-browser-smoke.test.js`：在全部桌面/移动视口与四种主题检查双下拉框、桌面三栏/移动单列布局、分组数量和默认展开状态；桌面 light 组合额外执行服务器筛选及恢复全部的交互验收；移除旧机器码按钮组的浏览器布局断言。
 - 完整 CI 需包含 Admin JS、Master Branch Validation、PostgreSQL 17、Go Race/Vet/Build、Agent runtime、Installer Validation、Chromium browser acceptance 和文档链接检查；以最终 SHA 对应 Actions 结果为准。
 - 代码修改仅在 `dev`；CI 通过后检查最终 diff 与运行链接。未经用户另行明确要求不合并 `main`，不部署、不重启服务、不发布镜像或 Release。

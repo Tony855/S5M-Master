@@ -817,22 +817,32 @@ function rpcData(type) {
                   viewport.name + '/' + theme + ': desktop Agent selector must remain readable');
               }
 
-              const groupTabLayout = await page.locator('.group-tab').first().evaluate(element => ({
-                minHeight: getComputedStyle(element).minHeight,
-                height: Math.round(element.getBoundingClientRect().height),
-                display: getComputedStyle(element).display,
-                flexWrap: getComputedStyle(element.parentElement).flexWrap
-              }));
-              assert.equal(groupTabLayout.minHeight, '40px',
-                viewport.name + '/' + theme + ': proxy group filters must retain 40px touch targets after theme styles load');
-              assert.ok(groupTabLayout.height >= 40,
-                viewport.name + '/' + theme + ': proxy group filter rendered height must be at least 40px');
-              if (viewport.width <= 600) {
-                assert.equal(groupTabLayout.flexWrap, 'nowrap',
-                  viewport.name + '/' + theme + ': mobile proxy group filters must remain in one horizontal scroll row');
+              const proxyFilterLayout = await page.locator('.proxy-filter-bar').evaluate(root => {
+                const style = getComputedStyle(root);
+                const fields = Array.from(root.querySelectorAll('.proxy-filter-field'));
+                return {
+                  display: style.display,
+                  columns: style.gridTemplateColumns,
+                  fieldCount: fields.length,
+                  fieldWidths: fields.map(field => field.getBoundingClientRect().width),
+                  summaryWidth: root.querySelector('.proxy-filter-summary')?.getBoundingClientRect().width || 0,
+                  width: root.getBoundingClientRect().width
+                };
+              });
+              assert.equal(proxyFilterLayout.display, 'grid',
+                viewport.name + '/' + theme + ': proxy filters must use the responsive grid layout');
+              assert.equal(proxyFilterLayout.fieldCount, 2,
+                viewport.name + '/' + theme + ': both device and server filters must remain visible');
+              assert.ok(proxyFilterLayout.fieldWidths.every(width => width > 0),
+                viewport.name + '/' + theme + ': both proxy selector columns must have measurable width');
+              if (viewport.width <= 760) {
+                assert.equal(proxyFilterLayout.columns.split(' ').length, 1,
+                  viewport.name + '/' + theme + ': mobile proxy selectors must stack in one column');
               } else {
-                assert.equal(groupTabLayout.flexWrap, 'wrap',
-                  viewport.name + '/' + theme + ': desktop/tablet proxy group filters must wrap when needed');
+                assert.equal(proxyFilterLayout.columns.split(' ').length, 3,
+                  viewport.name + '/' + theme + ': desktop/tablet proxy selectors and summary must use three columns');
+                assert.ok(proxyFilterLayout.summaryWidth > 0,
+                  viewport.name + '/' + theme + ': desktop proxy filter summary must remain visible');
               }
 
               if (viewport.width <= 600) {
