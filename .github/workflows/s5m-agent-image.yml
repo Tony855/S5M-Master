@@ -16,6 +16,7 @@ on:
       - "scripts/tests/test_s5m_agent_host_isolation_*.py"
       - "scripts/tests/test_linux_docker_host_isolation.py"
       - ".github/workflows/s5m-agent-image.yml"
+      - ".github/workflows/s5m-agent-stable.yml"
   workflow_dispatch:
     inputs:
       version:
@@ -31,9 +32,11 @@ on:
 permissions:
   contents: read
 
+# All official releases share one lock: different version inputs must never race
+# while updating the moving latest/stable aliases.
 concurrency:
-  group: s5m-agent-image-${{ github.event.pull_request.number || inputs.version || github.ref }}
-  cancel-in-progress: true
+  group: s5m-agent-official-release
+  cancel-in-progress: false
 
 jobs:
   validate:
@@ -174,6 +177,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      max-parallel: 1 # Serialize GHCR candidate uploads to avoid concurrent registry layer races.
       matrix:
         include:
           - variant: standard
@@ -218,20 +222,44 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and stage S5M-Agent ${{ matrix.variant }} manifest
-        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6
-        with:
-          context: .
-          file: ./${{ matrix.dockerfile }}
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ghcr.io/tony855/${{ matrix.image }}:candidate-${{ github.run_id }}-${{ github.run_attempt }}
-          labels: |
-            org.opencontainers.image.title=S5M-Agent ${{ matrix.variant }}
-            org.opencontainers.image.description=S5M-Master Agent execution plane
-            org.opencontainers.image.source=https://github.com/Tony855/S5M-Master
-            org.opencontainers.image.version=${{ steps.validate.outputs.version }}
-            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Build and stage S5M-Agent ${{ matrix.variant }} manifest with bounded push retries
+        shell: bash
+        env:
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          IMAGE: ${{ matrix.image }}
+          VARIANT: ${{ matrix.variant }}
+          VERSION: ${{ steps.validate.outputs.version }}
+          CANDIDATE: candidate-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -Eeuo pipefail
+          REF="ghcr.io/tony855/$IMAGE:$CANDIDATE"
+          for attempt in 1 2 3; do
+            echo "Publishing isolated candidate $REF (attempt $attempt/3)"
+            if docker buildx build \
+              --file "./$DOCKERFILE" \
+              --platform linux/amd64,linux/arm64 \
+              --push \
+              --provenance=false \
+              --tag "$REF" \
+              --label "org.opencontainers.image.title=S5M-Agent $VARIANT" \
+              --label "org.opencontainers.image.description=S5M-Master Agent execution plane" \
+              --label "org.opencontainers.image.source=https://github.com/Tony855/S5M-Master" \
+              --label "org.opencontainers.image.version=$VERSION" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              .; then
+              docker buildx imagetools inspect "$REF" >/dev/null
+              docker buildx imagetools inspect --raw "$REF" |
+                jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' >/dev/null
+              exit 0
+            fi
+            if [[ "$attempt" -lt 3 ]]; then
+              delay=$((attempt * 15))
+              echo "Candidate push failed; retrying in ${delay}s. The public version/stable/latest tags are not touched." >&2
+              sleep "$delay"
+            fi
+          done
+          echo "Candidate image push failed after three attempts." >&2
+          exit 1
 
   archives:
     name: Build ${{ matrix.variant }} offline archive (${{ matrix.platform }})
@@ -343,6 +371,8 @@ jobs:
   release:
     name: Create GitHub Release with four offline archives
     if: ${{ inputs.publish }}
+    # Release creation requires promotion and all archives: both GHCR variants
+    # must be promoted and verified, and all four offline archives must exist.
     needs: [promote, archives]
     runs-on: ubuntu-latest
     permissions:
@@ -403,8 +433,8 @@ jobs:
 
           ## GHCR images
           - Standard: ghcr.io/tony855/s5m-agent:$VERSION
-          - RouterOS: ghcr.io/tony855/s5m-agent-routeros:$VERSION
-
+                    - RouterOS: ghcr.io/tony855/s5m-agent-routeros:$VERSION
+          
           ## Offline Docker archives
           - Standard Linux AMD64: s5m-agent-$VERSION-linux-amd64.tar
           - Standard Linux ARM64: s5m-agent-$VERSION-linux-arm64.tar
@@ -443,7 +473,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Promote both staged manifests to release tags
+      - name: Validate candidate manifests and promote immutable version tags
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
@@ -451,20 +481,44 @@ jobs:
         run: |
           set -Eeuo pipefail
           VERSION="${INPUT_VERSION#v}"
-          for image in s5m-agent s5m-agent-routeros; do
-            docker buildx imagetools inspect "ghcr.io/tony855/$image:$CANDIDATE" >/dev/null
+          images=(s5m-agent s5m-agent-routeros)
+
+          # Do not move any public alias until both staged images are confirmed
+          # to contain exactly the required Linux architectures.
+          for image in "${images[@]}"; do
+            ref="ghcr.io/tony855/$image:$CANDIDATE"
+            docker buildx imagetools inspect "$ref" >/dev/null
+            docker buildx imagetools inspect --raw "$ref" |
+              jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' >/dev/null
           done
-          for image in s5m-agent s5m-agent-routeros; do
+
+          # Publish immutable version references first. Verify both before
+          # changing latest/stable, so a failed version promotion leaves the
+          # moving aliases untouched.
+          for image in "${images[@]}"; do
             docker buildx imagetools create \
               --tag "ghcr.io/tony855/$image:$VERSION" \
               "ghcr.io/tony855/$image:$CANDIDATE"
           done
-          for image in s5m-agent s5m-agent-routeros; do
+          for image in "${images[@]}"; do
+            ref="ghcr.io/tony855/$image:$VERSION"
+            docker buildx imagetools inspect "$ref" >/dev/null
+            docker buildx imagetools inspect --raw "$ref" |
+              jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' >/dev/null
+          done
+
+          # The latest alias follows each successful official release.
+          # The stable alias is intentionally managed by a separate manual workflow.
+          for image in "${images[@]}"; do
             docker buildx imagetools create \
               --tag "ghcr.io/tony855/$image:latest" \
               "ghcr.io/tony855/$image:$CANDIDATE"
           done
-          for image in s5m-agent s5m-agent-routeros; do
-            docker buildx imagetools inspect "ghcr.io/tony855/$image:$VERSION"
-            docker buildx imagetools inspect "ghcr.io/tony855/$image:latest"
+          for image in "${images[@]}"; do
+            for tag in "$VERSION" latest; do
+              ref="ghcr.io/tony855/$image:$tag"
+              docker buildx imagetools inspect "$ref" >/dev/null
+              docker buildx imagetools inspect --raw "$ref" |
+                jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' >/dev/null
+            done
           done

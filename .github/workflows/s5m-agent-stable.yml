@@ -1,0 +1,79 @@
+name: Promote S5M-Agent stable images
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Existing S5M-Agent version to promote to stable (X.Y.Z or vX.Y.Z)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: s5m-agent-stable-promotion
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Verify selected version and update stable aliases
+    if: ${{ github.repository == 'Tony855/S5M-Master' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate manually selected version
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -Eeuo pipefail
+          VERSION="${INPUT_VERSION#v}"
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
+            echo "Version must be X.Y.Z or vX.Y.Z." >&2
+            exit 1
+          }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify selected version manifests before moving stable
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          images=(s5m-agent s5m-agent-routeros)
+          for image in "${images[@]}"; do
+            ref="ghcr.io/tony855/$image:$VERSION"
+            docker buildx imagetools inspect "$ref" >/dev/null
+            docker buildx imagetools inspect --raw "$ref" |
+              jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' >/dev/null
+          done
+
+      - name: Promote both variants to the manually selected stable version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          for image in s5m-agent s5m-agent-routeros; do
+            docker buildx imagetools create \
+              --tag "ghcr.io/tony855/$image:stable" \
+              "ghcr.io/tony855/$image:$VERSION"
+          done
+          for image in s5m-agent s5m-agent-routeros; do
+            ref="ghcr.io/tony855/$image:stable"
+            docker buildx imagetools inspect "$ref" >/dev/null
+            docker buildx imagetools inspect --raw "$ref" |
+              jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' >/dev/null
+          done

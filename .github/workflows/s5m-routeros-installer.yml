@@ -1,0 +1,96 @@
+name: S5M-Agent RouterOS stable installer
+
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - "scripts/install-s5m-agent-routeros.rsc"
+      - ".github/workflows/s5m-routeros-installer.yml"
+  push:
+    branches: [dev]
+    paths:
+      - "scripts/install-s5m-agent-routeros.rsc"
+      - ".github/workflows/s5m-routeros-installer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s5m-routeros-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-and-package:
+    name: Validate S5M-Agent RouterOS stable installer
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Validate RouterOS installer contract
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          file="scripts/install-s5m-agent-routeros.rsc"
+          test -s "$file"
+          grep -Fq ':local image "ghcr.io/tony855/s5m-agent-routeros:stable"' "$file"
+          grep -Fq ':local requiredVersion "7.25.3"' "$file"
+          grep -Fq '($architecture != "x86") && ($architecture != "arm64")' "$file"
+          grep -Fq 'remote-image=$image' "$file"
+          grep -Fq 'root-dir=' "$file"
+          grep -Fq '/container/mounts/add' "$file"
+          grep -Fq 'dst="/data"' "$file"
+          grep -Fq '/interface/bridge/add' "$file"
+          grep -Fq '/interface/veth/add' "$file"
+          grep -Fq '/ip/firewall/nat/add' "$file"
+          grep -Fq 'start-on-boot=yes' "$file"
+          grep -Fq '/file/add name=$dirPath type=directory' "$file"
+          grep -Fq 'type="directory"' "$file"
+          grep -Fq ':local storage "auto"' "$file"
+          grep -Fq 'name="flash" and type="disk"' "$file"
+          grep -Fq ':set storage ""' "$file"
+          grep -Fq 'built-in root file store' "$file"
+          grep -Fq '/system/resource/get free-memory' "$file"
+          grep -Fq '/system/resource/get free-hdd-space' "$file"
+          grep -Fq 'for attempt from=1 to=60' "$file"
+          grep -Fq '/container/get $containerId status' "$file"
+          grep -Fq '/container/start $containerId' "$file"
+          grep -Fq 'Image pull/extraction did not finish within 10 minutes' "$file"
+          grep -Fq 'did not reach running state' "$file"
+          grep -Fq ':onerror installError in={' "$file"
+          grep -Fq 'Container stop during rollback' "$file"
+          grep -Fq '/container/mounts/remove $mountId' "$file"
+          grep -Fq '/ip/firewall/nat/remove $natId' "$file"
+          grep -Fq '/interface/bridge/port/remove $bridgePortId' "$file"
+          grep -Fq '/interface/veth/remove $vethId' "$file"
+          grep -Fq '/ip/address/remove $gatewayAddressId' "$file"
+          grep -Fq '/interface/bridge/remove $bridgeId' "$file"
+          grep -Fq 'container/config/set tmpdir=$previousTmpdir' "$file"
+          grep -Fq 'Storage directories and partial image data were retained' "$file"
+          grep -Fq 'A route already exists for ' "$file"
+          grep -Fq 'An interface already uses network ' "$file"
+          if grep -Eiq 'usb1|disk1' "$file" && ! grep -Fq 'No USB/disk1 is used' "$file"; then
+            echo "Installer must not select removable storage"
+            exit 1
+          fi
+          if grep -Fq '/file/make-directory' "$file"; then
+            echo "Use the documented RouterOS /file/add directory creation command"
+            exit 1
+          fi
+          if grep -Eiq 'alpine|docker (pull|run)|apt-get|#!/(usr/)?bin/(ba)?sh' "$file"; then
+            echo "Unexpected Alpine or Linux host installer content"
+            exit 1
+          fi
+          if grep -Eq '(^|[[:space:]])(TODO|FIXME)([[:space:]]|$)' "$file"; then
+            echo "Unresolved TODO/FIXME marker"
+            exit 1
+          fi
+
+      - name: Package downloadable RouterOS script
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: s5m-agent-routeros-stable-installer
+          path: scripts/install-s5m-agent-routeros.rsc
+          if-no-files-found: error
+          retention-days: 30

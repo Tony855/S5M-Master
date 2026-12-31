@@ -9,6 +9,12 @@ routeros = Path("agent/Dockerfile.routeros").read_text(encoding="utf-8")
 downloader = Path("scripts/lib/https-allowlist-download.py").read_text(encoding="utf-8")
 
 assert "pull_request:" in workflow and "workflow_dispatch:" in workflow
+assert "group: s5m-agent-official-release" in workflow
+assert "cancel-in-progress: false" in workflow
+assert "unique ==" in workflow and "amd64" in workflow and "arm64" in workflow
+assert "Validate candidate manifests and promote immutable version tags" in workflow
+assert "The latest alias follows each successful official release." in workflow
+assert "latest" in workflow and ":stable" not in workflow, "official version releases must not move stable"
 trigger_block = workflow.split("on:", 1)[1].split("\npermissions:", 1)[0]
 assert not any(line.strip() == "push:" for line in trigger_block.splitlines()), "Agent image validation must not run on ordinary dev pushes"
 assert "scripts/tests/s5m-agent-image-workflow-contract.py" in workflow
@@ -24,13 +30,33 @@ assert "agent/Dockerfile" in workflow
 assert "agent/Dockerfile.routeros" in workflow
 assert "linux/amd64,linux/arm64" in workflow
 assert "push: false" in workflow
-assert "push: true" in workflow
+assert "docker buildx build" in workflow and "--push" in workflow
+assert "bounded push retries" in workflow
+assert "for attempt in 1 2 3" in workflow
+assert "--provenance=false" in workflow
+assert "Candidate image push failed after three attempts." in workflow
+assert "The public version/stable/latest tags are not touched." in workflow
+assert "needs: [stage, archives]" in workflow
+assert "needs: [promote, archives]" in workflow
+promote_job = workflow.split("\n  promote:\n", 1)[1]
+release_job = workflow.split("\n  release:\n", 1)[1].split("\n  promote:\n", 1)[0]
+assert "needs: [stage, archives]" in promote_job
+assert "needs: [promote, archives]" in release_job
+assert "needs: [stage, archives, release]" not in promote_job
+release_assets = workflow.split('gh release create "$TAG" \\', 1)[1].split("--repo", 1)[0]
+for asset in (
+    'dist/s5m-agent-"$VERSION"-linux-amd64.tar',
+    'dist/s5m-agent-"$VERSION"-linux-arm64.tar',
+    'dist/s5m-agent-routeros-"$VERSION"-linux-amd64.tar',
+    'dist/s5m-agent-routeros-"$VERSION"-linux-arm64.tar',
+):
+    assert release_assets.count(asset) == 1, f"Release asset must appear exactly once: {asset}"
 assert "needs: build" in workflow  # release_guard must wait for the image build
 assert "needs: [build, release_guard]" in workflow  # staging and offline archives require the release guard
-assert "needs: [stage, archives]" in workflow  # promotion requires staged manifests and verified offline archives
-assert "needs: [promote, archives]" in workflow  # Release creation requires promotion and all archives
+assert "needs: [stage, archives]" in workflow  # promotion requires staged manifests and verified archives
+assert "needs: [promote, archives]" in workflow  # Release creation requires promoted images and all verified offline archives
 assert "candidate-${{ github.run_id }}-${{ github.run_attempt }}" in workflow
-assert "Promote both staged manifests to release tags" in workflow
+assert "Validate candidate manifests and promote immutable version tags" in workflow
 assert "docker buildx imagetools inspect" in workflow
 assert "docker buildx imagetools create" in workflow
 assert "if: ${{ inputs.publish }}" in workflow
@@ -41,6 +67,11 @@ assert r'"$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' in w
 assert 'echo "version=$VERSION" >> "$GITHUB_OUTPUT"' in workflow
 assert "steps.validate.outputs.version" in workflow
 assert "ghcr.io/tony855/${{ matrix.image }}:" in workflow
+assert "Promote and verify both Agent image variants" in workflow
+assert "permissions:\n      contents: read\n      packages: write" in workflow
+assert "linux/amd64,linux/arm64" in workflow
+assert "latest" in workflow and "s5m-agent-routeros" in workflow
+assert "Release creation requires promotion and all archives" in workflow
 assert "actions/checkout@" in workflow and "docker/build-push-action@" in workflow
 assert "S5M-Agent-SmartDNS" not in workflow
 assert "smartdns" not in workflow.lower()
@@ -77,3 +108,19 @@ assert "ghcr.io/tony855/s5m-agent-routeros:" in dev_workflow
 assert ":dev" in dev_workflow
 assert ":latest" not in dev_workflow, "dev publication must never move the stable latest tag"
 assert "gh release create" not in dev_workflow, "dev publication must not create a stable GitHub Release"
+
+# Stable is a separate manually invoked promotion of an already-published
+# immutable version. It must validate both architectures before moving aliases.
+stable_workflow = Path(".github/workflows/s5m-agent-stable.yml").read_text(encoding="utf-8")
+assert "workflow_dispatch:" in stable_workflow
+assert "inputs:" in stable_workflow and "version:" in stable_workflow
+assert "required: true" in stable_workflow and "type: string" in stable_workflow
+assert "refs/heads/main" in stable_workflow
+assert "INPUT_VERSION" in stable_workflow and "X.Y.Z or vX.Y.Z" in stable_workflow
+assert "s5m-agent s5m-agent-routeros" in stable_workflow
+assert "imagetools inspect --raw" in stable_workflow
+assert 'unique == ["amd64", "arm64"]' in stable_workflow
+assert '--tag "ghcr.io/tony855/$image:stable"' in stable_workflow
+assert '"ghcr.io/tony855/$image:$VERSION"' in stable_workflow
+assert ":latest" not in stable_workflow, "manual stable promotion must not move latest"
+assert "docker buildx build" not in stable_workflow, "stable promotion must reuse an existing version"
