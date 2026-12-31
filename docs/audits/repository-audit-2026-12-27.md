@@ -2971,3 +2971,15 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 新增部署契约检查：验证 prepare -> 读取旧状态 -> stop old container -> tar snapshot -> remove old container 的顺序，并检查备份失败时只恢复原本运行的容器。生产脚本最终提交 `a1052c017d812af3df3439def90682d350d313d6`；契约测试最终提交 `568938718f450d4e7b90d5779aa7cf47e12a88b4`。
 - 用户现场遗留备份 `/opt/s5m-agent/data.backup.20261231T104505Z.848663.hqa94q.tar.gz` 未由助手访问或删除；应保留至确认归档内容可读取、所需数据已安全保全后再人工清理。本修复不需要用户再次运行完整重装来验证 tar 行为。
 - 本批仅在 dev 修改；不改 main、不触发正式镜像发布或 stable 晋级。CI 尚待最新提交完成验证；未在真实主机复测。
+
+
+### 批次 119：S5M-Agent stable 晋级 #2 失败复审与回滚前置条件加固
+
+- 失败运行：[Promote S5M-Agent stable images #2](https://github.com/Tony855/S5M-Master/actions/runs/52951771809)，运行于 main SHA `eaf0d852d9308be17dad04d6e891d3f4bac07d08`，输入版本 `2.4.3`。
+- Job `Verify selected version and update stable aliases` 的 `Validate manually selected version` 步骤再次因 `.github/workflows/s5m-agent-stable.yml` 中 `echo "version=$VERSION" >> "$GITHUB_OUTPUT` 缺少结束双引号而失败，Runner 报 `unexpected EOF while looking for matching '"'`。失败发生在版本校验/输出阶段，未下载 Release 资产、未检查 GHCR 版本镜像、未执行 stable 标签变更。
+- 对比 dev：dev 已包含正确的 `echo "version=$VERSION" >> "$GITHUB_OUTPUT"`；main 仍运行旧工作流。这是分支未同步导致的重复故障，不是 2.4.3 输入格式问题。
+- 第二层审计发现原回滚设计对“晋级前 stable 标签不存在或读取失败”仅记录空 digest；若晋级部分成功后失败，无法自动删除新建的标签。并且读取失败可能是权限/网络错误，不应等同于标签不存在。
+- 已在 dev 加固：正式修改任一 stable alias 前，必须成功读取两个旧 stable manifest，并验证两者均包含 Linux amd64 与 arm64；缺失、不可读或结构不合格时 fail-closed，禁止进入任何标签修改。这样回滚陷阱始终拥有两个有效的旧 digest。该策略有意要求首次建立 stable 标签时先单独完成受控 bootstrap，不允许工作流在无法回滚的前提下直接晋级。
+- 新增镜像工作流合同断言，检查 stable 旧 manifest 的读取/平台验证发生在 rollback trap 和标签写入之前。
+- dev 变更提交：工作流 `661f93ef9b349300a1d99fd3a7ffe058f96e4fb3`；测试 `e3da30d46408f720a1ee98a952ca3949eaa97cf7`；本台帐提交后续记录。
+- 未修改 main；未重新运行 stable 晋级；没有证据表明 #2 修改过 GHCR stable 标签。最新 dev CI 待验证；首次 stable bootstrap 的独立受控流程仍需设计/确认。
