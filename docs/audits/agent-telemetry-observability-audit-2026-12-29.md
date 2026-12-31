@@ -117,3 +117,14 @@
 - 扩展 Browser realtime 测试覆盖 socket epoch / telemetry sequence 重置和旧事件隔离。
 - 若需真实登录后的页面验收，必须提供隔离测试环境和测试凭据；不得把 no-auth 静态 smoke 误称为真实登录 E2E。
 - 上述缺口是测试覆盖缺口，不是已经确认的生产代码缺陷；在补齐前不应仅为测试而更改生产 freshness 阈值或 WebSocket 协议。
+
+
+## 2026-12-31 补充：故障恢复自动化测试（批次 71.4）
+
+- Agent poller 的生产逻辑现可在内部测试入口注入 HTTP client、secret loader 和 endpoint；生产包装仍固定回环 Mihomo API 与 2 秒 timeout。
+- 新增 httptest 场景覆盖 401 后密钥轮换、非 2xx、非法响应结构、超大响应、请求 timeout 后恢复及连接失败。
+- Master WebSocket 测试覆盖非法 telemetry 被拒绝后，同一 session 接收合法帧、发布 Browser telemetry event 并完成快照持久化。
+- Browser realtime 测试覆盖 socket 重连后清空 telemetry sequence/render watermark，并接受新 epoch 的首帧。
+- 当前验证仍属于自动化测试，不是实际设备现场故障注入或公网网络稳定性验收；没有证据据此确定生产现场的具体根因。
+- 最新最终 SHA 的 Branch Validation 仍需完成；前一 SHA 的成功 run 不替代最终 SHA 验收。
+- 不改变 Agent 1.5 秒采样阈值、Master 15 秒接收 freshness、在线心跳窗口或 WebSocket 消息协议；未部署、未重启、未发布镜像。
