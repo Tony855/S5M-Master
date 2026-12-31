@@ -33,9 +33,9 @@ RouterOS Agent 镜像、导入脚本、支持架构和容器网络适配均由�
 
 ## 安装过程与成功判定
 
-脚本会依次检查 RouterOS 版本、架构、device-mode、存储空间、网段与同名资源；创建专用 Bridge/VETH/NAT 和 `/data` 持久化挂载；添加远程镜像容器；等待容器记录出现、镜像下载/解压结束；再启动容器并确认 `running`。
+脚本会依次检查 RouterOS 版本、架构、device-mode、存储空间、网段与同名资源；创建专用 Bridge/VETH/NAT 和 `/data` 持久化挂载；添加远程镜像容器；等待容器记录出现、镜像下载/解压结束；再启动容器并最多等待 240 秒，观察 running、healthy、starting、starting-with-healthcheck、unhealthy 与 stopped 状态；健康检查明确失败时提前回滚。安装期间临时设置的全局容器 tmpdir 会在镜像解压完成后恢复原值。
 
-**只有终端最终明确输出 `Container status: running` 才能判定容器已进入运行状态。** Preflight 成功、镜像下载开始、出现轮询计数或容器记录存在，都不代表安装完成。
+**只有终端最终明确输出 `Container status: running` 才能判定容器已通过 RouterOS 启动健康检查。** RouterOS healthcheck 的 `healthy` 只验证 Agent 控制面 API 可响应，不代表 Mihomo/DNS 数据面已就绪；设备未绑定时注册页面应保持可访问。Preflight 成功、镜像下载开始、出现轮询计数或容器记录存在，都不代表安装完成。
 
 ## 安装后检查
 
@@ -60,7 +60,8 @@ Agent Web 的容器地址为 `http://172.30.250.2/`。本脚本不发布 Mihomo 
 - 若提示容器记录不存在或生命周期状态均为 0，执行 `/container/print detail` 与 `/log/print`，保留完整输出；不要先删除容器 root-dir、`s5m-agent/data`、tmp 或镜像层。
 - 若出现下载/解压失败，检查 RouterOS DNS、默认路由、HTTPS 出站连通性、GHCR 可访问性及日志。不要通过关闭设备安全限制或放宽防火墙到全网来绕过问题。
 - 若提示 `root-dir already exists`，先检查是否有容器引用该目录及其内容；不得递归删除。只有确认它是空的、未被任何容器使用的遗留目录后，才可由管理员单独处理。
-- 脚本失败时仅尝试回滚本次执行捕获 ID 的网络对象、挂载和容器；持久化目录及部分镜像数据会保留供诊断。重试前先检查现场，不能把保留目录当作安装成功，也不要直接清空。
+- 每次安装为容器镜像 root-dir 生成独立随机目录名；失败时旧目录和部分镜像层会保留供诊断，但不会阻塞下一次尝试。长期失败可能留下未引用的镜像目录；清理前必须核实没有容器引用，且不得触碰 s5m-agent/data 持久化目录。
+- 脚本失败时仅尝试回滚本次执行捕获 ID 的网络对象、挂载和容器；持久化目录及部分镜像数据会保留供诊断。
 - 不要在 issue、截图或聊天中暴露注册授权 Token、主控凭据或其他密钥。
 
 ## 相关官方文档
