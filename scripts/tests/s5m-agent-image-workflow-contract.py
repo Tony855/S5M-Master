@@ -39,7 +39,7 @@ assert "The public version/stable/latest tags are not touched." in workflow
 assert "needs: [stage, archives]" in workflow
 promote_job = workflow.split("\n  promote:\n", 1)[1]
 release_job = workflow.split("\n  release:\n", 1)[1].split("\n  promote:\n", 1)[0]
-assert "needs: [stage, archives]" in promote_job
+assert "needs: [stage, archives, release]" in promote_job
 assert "needs: [stage, archives]" in release_job
 assert "needs: [stage, archives, release]" in promote_job
 release_assets = workflow.split('gh release create "$TAG" \\', 1)[1].split("--repo", 1)[0]
