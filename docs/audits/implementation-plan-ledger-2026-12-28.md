@@ -2764,3 +2764,25 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 147.3 验收边界
 - 仅修改 dev；不修改 main，不合并、不安装、不发布镜像、不晋级 stable。
 - 必须重新在 RouterOS 7.25.3 x86 执行更新后的只读自测并取得完整 PASS 输出；在此之前安装器 CIDR 冲突检测仍未通过实机验收。
+
+
+## 批次 148 — CIDR 实机验收记录与部署手册实现说明校正（2027-01-01）
+
+### 148.1 实机验收证据
+- 用户在 RouterOS 7.25.3 x86 实机执行更新后的只读函数诊断，确认 IPv4 地址、掩码、网络地址及双向包含判断结果正确；/24 位于 /16 时 matches=true，反向参数顺序亦通过。
+- 用户随后执行更新后的 routeros-cidr-selftest.rsc，得到：PASS: all S5M-Agent RouterOS IPv4 CIDR overlap self-tests passed.
+- 以上结果关闭批次 147 的 CIDR 算法实机阻塞项；只证明 CIDR 计算逻辑，不代表安装器完整安装、容器回滚或 LAN 透明代理通过实机验收。
+
+### 148.2 文档一致性修正
+- docs/ROUTEROS_NATIVE_AGENT_CN.md 原先仍描述已废弃的运行时 ip-prefix / :parse / in 算法，与当前安装器及自测实现不一致。
+- 已改为准确说明：CIDR 重叠判断使用 IPv4 地址和掩码按位运算；:toip 仅处理拆分后的 IPv4 地址部分；不再构造 ip-prefix，也不调用 :parse 或 in。
+- 不改变安装器运行逻辑、网络资源、容器、镜像或数据。
+
+### 148.3 下一阶段审计范围
+- 审计 scripts/install-s5m-agent-routeros.rsc 的失败回滚与再次安装路径，重点覆盖 /container/add 部分成功、stop/remove 失败、容器仍运行、mount/NAT/VETH/Bridge 依赖关系、tmpdir 恢复失败及全局安装锁异常中断。
+- 将静态契约升级为隔离的失败注入/状态矩阵；不得调用真实 RouterOS、systemd 或生产主机，不得自动删除用户数据或历史 root-dir。
+- 对不能证明归属的资源必须保留并报告，不能为了“清理干净”扩大回滚范围。
+
+### 148.4 验收边界
+- 仅修改 dev；不修改 main，不合并、不安装、不修改 LAN、不发布镜像或晋级 stable。
+- 本批 CIDR 自测已由用户实机通过；部署手册修正仍需最终 dev HEAD 的 Documentation validation、RouterOS Installer 与 Branch Validation 结果确认。
