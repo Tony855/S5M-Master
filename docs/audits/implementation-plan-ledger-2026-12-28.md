@@ -2714,6 +2714,8 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 145.1 修复内容
 - `scripts/install-s5m-agent-routeros.rsc`：
   - 在创建持久化目录及更改全局 tmpdir 前，对选定内置存储执行随机唯一目录创建/查找/删除探针；容量仍只输出诊断值，不使用未经实测的硬阈值。
+  - 校验 subnet 是规范 IPv4 网络地址（/1–/30），并校验 gateway/containerAddress 属于同一子网、前缀一致且为不同可用主机地址；网关地址前缀从 subnet 派生，不再硬编码 /24。
+  - 修正存储写探针路径在 storage=auto 时提前拼接的问题：现在在 auto 存储识别完成、安装锁取得后再解析 flash/ 前缀。
   - 新增 IPv4 CIDR 范围重叠函数；扫描 RouterOS interface address（包含动态地址）和 IPv4 routes，检查前缀包含关系，不再只比较完全相同的网段。
   - 容器启动成功条件收紧为 RouterOS `healthy`；仅 `running` 时继续等待，避免健康检查尚未通过就输出安装成功。
   - 增加同一 RouterOS 用户作用域的全局安装锁，避免同一安装器并发修改全局 `/container/config tmpdir` 和网络对象；异常中断后需人工确认并清除陈旧锁。
