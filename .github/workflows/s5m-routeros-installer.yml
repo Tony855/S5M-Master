@@ -5,6 +5,8 @@ on:
     branches: [dev]
     paths:
       - "scripts/install-s5m-agent-routeros.rsc"
+      - "agent/healthcheck-routeros.sh"
+      - "agent/healthcheck_test.go"
       - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
       - "docs/audits/implementation-plan-ledger-2026-12-28.md"
       - ".github/workflows/s5m-routeros-installer.yml"
@@ -13,6 +15,8 @@ on:
     paths:
       - "scripts/install-s5m-agent-routeros.rsc"
       - "scripts/tests/s5m-agent-image-workflow-contract.py"
+      - "agent/healthcheck-routeros.sh"
+      - "agent/healthcheck_test.go"
       - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
       - ".github/workflows/s5m-routeros-installer.yml"
   workflow_dispatch:
@@ -88,8 +92,17 @@ jobs:
           grep -Fq 'Inspect /container/print detail and RouterOS container logs.' "$file"
           grep -Fq 'Inspect logs with /log/print and filter for container events.' "$file"
           manual="docs/ROUTEROS_NATIVE_AGENT_CN.md"
-          grep -Fq 'dst-path=install-s5m-agent-routeros-dev.rsc' "$manual"
-          grep -Fq '/import file-name=install-s5m-agent-routeros-dev.rsc' "$manual"
+          grep -Fq 'main/scripts/install-s5m-agent-routeros.rsc' "$manual"
+          grep -Fq 'dst-path=install-s5m-agent-routeros-main.rsc' "$manual"
+          grep -Fq '/import file-name=install-s5m-agent-routeros-main.rsc' "$manual"
+          healthcheck="agent/healthcheck-routeros.sh"
+          grep -Fq 'Container liveness is independent from registration and DNS readiness' "$healthcheck"
+          grep -Fq 'http://127.0.0.1:80/api/config' "$healthcheck"
+          grep -Fq 'pidof mihomo' "$healthcheck"
+          if grep -A8 'if printf.*agent_state' "$healthcheck" | grep -Fq 'exit 1'; then
+            echo "Unbound registration must not fail RouterOS container healthcheck"
+            exit 1
+          fi
           grep -Fq 'Container status: running' "$manual"
           grep -Fq '/container/print detail where name="s5m-agent"' "$manual"
           if grep -Fq 'topics~' "$file"; then
@@ -98,6 +111,9 @@ jobs:
           fi
           grep -Fq ':onerror installError in={' "$file"
           grep -Fq 'Container stop during rollback' "$file"
+          grep -Fq 'Rollback stop wait (' "$file"
+          grep -Fq 'containerCleanupSafe' "$file"
+          grep -Fq 'Container did not reach stopped state; retaining container and dependent resources' "$file"
           grep -Fq '/container/mounts/remove $mountId' "$file"
           grep -Fq '/ip/firewall/nat/remove $natId' "$file"
           grep -Fq '/interface/bridge/port/remove $bridgePortId' "$file"
