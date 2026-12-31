@@ -11,6 +11,8 @@ on:
     branches: [dev]
     paths:
       - "scripts/install-s5m-agent-routeros.rsc"
+      - "scripts/tests/s5m-agent-image-workflow-contract.py"
+      - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
       - ".github/workflows/s5m-routeros-installer.yml"
   workflow_dispatch:
 
