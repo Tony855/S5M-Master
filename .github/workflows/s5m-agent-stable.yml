@@ -80,6 +80,7 @@ jobs:
             exit 1
           }
           (cd release-assets && sha256sum --check SHA256SUMS)
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3
 
@@ -113,53 +114,89 @@ jobs:
           images=(s5m-agent s5m-agent-routeros)
           declare -A selected_digest=()
           declare -A old_stable_digest=()
+          declare -A missing_stable=()
+          missing_count=0
 
-          # Validate the selected version and record its digest before any
-          # mutable stable alias is touched.
+          # Inspect both selected manifests and both stable aliases before
+          # mutating either alias. Only a definitive OCI "not found" response
+          # is treated as a missing alias; auth/network/other errors fail closed.
           for image in "${images[@]}"; do
             ref="ghcr.io/tony855/$image:$VERSION"
             raw="$(docker buildx imagetools inspect --raw "$ref")"
             jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
             selected_digest[$image]="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
+
             stable_ref="ghcr.io/tony855/$image:stable"
-            # Both aliases must already exist and be readable before either is
-            # changed. This makes rollback possible even if the second update
-            # or a later digest verification fails.
-            if ! old_raw="$(docker buildx imagetools inspect --raw "$stable_ref" 2>/dev/null)"; then
-              echo "Existing stable alias is required for safe rollback: $stable_ref" >&2
-              exit 1
+            error_file="$(mktemp)"
+            if old_raw="$(docker buildx imagetools inspect --raw "$stable_ref" 2>"$error_file")"; then
+              rm -f "$error_file"
+              jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$old_raw" >/dev/null || {
+                echo "Existing stable alias is not a valid linux/amd64 + linux/arm64 manifest: $stable_ref" >&2
+                exit 1
+              }
+              old_stable_digest[$image]="sha256:$(printf '%s' "$old_raw" | sha256sum | awk '{print $1}')"
+              missing_stable[$image]="false"
+            else
+              if grep -Eiq 'not found|manifest unknown' "$error_file"; then
+                rm -f "$error_file"
+                missing_stable[$image]="true"
+                missing_count=$((missing_count + 1))
+              else
+                cat "$error_file" >&2
+                rm -f "$error_file"
+                echo "Could not safely determine whether $stable_ref exists; refusing promotion." >&2
+                exit 1
+              fi
             fi
-            jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$old_raw" >/dev/null || {
-              echo "Existing stable alias is not a valid linux/amd64 + linux/arm64 manifest: $stable_ref" >&2
-              exit 1
-            }
-            old_stable_digest[$image]="sha256:$(printf '%s' "$old_raw" | sha256sum | awk '{print $1}')"
           done
 
-          rollback_stable() {
-            status=$?
-            if [[ "$status" -ne 0 ]]; then
-              echo "Stable promotion failed; attempting to restore previous stable digests." >&2
-              for image in "${images[@]}"; do
-                old="${old_stable_digest[$image]}"
-                if [[ -n "$old" ]]; then
+          if [[ "$missing_count" -gt 0 ]]; then
+            # First-time bootstrap (or retry after an interrupted bootstrap):
+            # never overwrite an existing alias unless it already resolves to
+            # the selected immutable version. This makes a partial bootstrap
+            # safely resumable without pretending a missing prior digest exists.
+            for image in "${images[@]}"; do
+              if [[ "${missing_stable[$image]}" == "false" && "${old_stable_digest[$image]}" != "${selected_digest[$image]}" ]]; then
+                echo "Refusing mixed-state bootstrap: existing $image:stable does not match selected version $VERSION." >&2
+                exit 1
+              fi
+            done
+
+            echo "Bootstrapping missing stable aliases for version $VERSION."
+            for image in "${images[@]}"; do
+              if [[ "${missing_stable[$image]}" == "true" ]]; then
+                docker buildx imagetools create \
+                  --tag "ghcr.io/tony855/$image:stable" \
+                  "ghcr.io/tony855/$image:$VERSION"
+              fi
+            done
+          else
+            # Normal promotion: both old aliases exist and have been validated,
+            # so any failed update or final verification can restore both.
+            rollback_stable() {
+              status=$?
+              if [[ "$status" -ne 0 ]]; then
+                echo "Stable promotion failed; attempting to restore previous stable digests." >&2
+                for image in "${images[@]}"; do
+                  old="${old_stable_digest[$image]}"
                   docker buildx imagetools create \
                     --tag "ghcr.io/tony855/$image:stable" \
                     "ghcr.io/tony855/$image@$old" || echo "WARNING: could not restore $image:stable" >&2
-                else
-                  echo "WARNING: $image:stable did not exist before promotion; manual cleanup may be required." >&2
-                fi
-              done
-            fi
-            return "$status"
-          }
-          trap rollback_stable EXIT
+                done
+              fi
+              return "$status"
+            }
+            trap rollback_stable EXIT
 
-          for image in "${images[@]}"; do
-            docker buildx imagetools create \
-              --tag "ghcr.io/tony855/$image:stable" \
-              "ghcr.io/tony855/$image:$VERSION"
-          done
+            for image in "${images[@]}"; do
+              docker buildx imagetools create \
+                --tag "ghcr.io/tony855/$image:stable" \
+                "ghcr.io/tony855/$image:$VERSION"
+            done
+          fi
+
+          # Both bootstrap and normal promotion must end with the exact
+          # selected multi-platform manifest digests.
           for image in "${images[@]}"; do
             ref="ghcr.io/tony855/$image:stable"
             raw="$(docker buildx imagetools inspect --raw "$ref")"
