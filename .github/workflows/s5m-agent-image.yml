@@ -286,6 +286,31 @@ jobs:
           echo "Candidate image push failed after three attempts." >&2
           exit 1
 
+  runtime_smoke:
+    name: Run RouterOS AMD64 managed-TUN smoke test
+    if: ${{ inputs.publish }}
+    needs: [stage]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pull and run RouterOS candidate with only TUN device and NET_ADMIN
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          IMAGE="ghcr.io/tony855/s5m-agent-routeros:candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker pull --platform linux/amd64 "$IMAGE"
+          docker run --rm --platform linux/amd64 \\
+            --device /dev/net/tun --cap-add NET_ADMIN \\
+            --entrypoint /usr/local/bin/s5m-routeros-tun-smoke "$IMAGE"
+
   archives:
     name: Build ${{ matrix.variant }} offline archive (${{ matrix.platform }})
     if: ${{ inputs.publish }}
@@ -398,7 +423,7 @@ jobs:
     if: ${{ inputs.publish }}
     # Create the published version release after candidate images and all four
     # offline archives are verified, but before moving public image aliases.
-    needs: [stage, archives]
+    needs: [stage, archives, runtime_smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -482,7 +507,7 @@ jobs:
   promote:
     name: Promote and verify both Agent image variants
     if: ${{ inputs.publish }}
-    needs: [stage, archives, release]
+    needs: [stage, archives, release, runtime_smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: read
