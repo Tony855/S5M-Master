@@ -67,7 +67,7 @@ jobs:
           grep -Fq '/system/resource/get free-hdd-space' "$file"
           grep -Fq 'Container registration check (' "$file"
           grep -Fq 'where name=$containerName]' "$file"
-          grep -Fq 'container=$containerCount' "$file"
+          grep -Fq 'container=" . $containerCount' "$file"
           grep -Fq 'Container record disappeared during image pull/extraction.' "$file"
           grep -Fq 'No recognized extracting/stopped/running/failed flag was observed' "$file"
           grep -Fq 'for attempt from=1 to=60' "$file"
