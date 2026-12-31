@@ -39,7 +39,7 @@ rules:
 	if !ok || tun["enable"] != true || tun["device"] != "mihomo-tun" || tun["stack"] != "gvisor" || tun["auto-route"] != false || tun["auto-redirect"] != false || tun["auto-detect-interface"] != false || tun["strict-route"] != false {
 		t.Fatalf("RouterOS must receive managed gVisor TUN without automatic host routing: %#v", cfg["tun"])
 	}
-	for _, key := range []string{"auto-route", "auto-redirect", "auto-detect-interface", "dns-hijack", "route-exclude-address", "route-exclude-address6"} {
+	for _, key := range []string{"dns-hijack", "route-exclude-address", "route-exclude-address6"} {
 		if _, exists := tun[key]; exists {
 			t.Errorf("unsafe RouterOS TUN option %q remains", key)
 		}
@@ -84,7 +84,7 @@ func TestApplyAgentRuntimeCapabilitiesRejectsMalformedTUN(t *testing.T) {
 		"defaults: &defaults\n  enable: true\ntun:\n  <<: *defaults\n", "tun:\n  enable: false\n  enable: true\n"} {
 		_, err := applyAgentRuntimeCapabilities(input, map[string]any{
 			"runtime_platform": "routeros_container",
-			"tun_supported": false,
+			"tun_supported": true,
 		})
 		if err == nil {
 			t.Errorf("expected malformed/ambiguous TUN YAML to fail: %q", input)
