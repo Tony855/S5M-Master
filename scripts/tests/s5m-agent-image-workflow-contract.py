@@ -289,6 +289,26 @@ assert "/interface/bridge/port/add bridge=$bridgeName" in routeros_installer
 assert "/ip/firewall/nat/add chain=srcnat" in routeros_installer
 assert '/container/mounts/add list=$mountList src=$dataPath dst="/data"' in routeros_installer
 assert "No automatic backup or rollback" in routeros_installer
+# Interrupted RouterOS installs are resumable only when every existing resource
+# is marked as S5M-Agent-owned and its complete configuration matches.
+for required in (
+    'existingBridgeId [/interface/bridge/find where name=$bridgeName]',
+    'existingVethId [/interface/veth/find where name=$vethName]',
+    'Existing VETH ',
+    'existingBridgeAddressId [/ip/address/find',
+    'existingBridgePortId [/interface/bridge/port/find',
+    'existingNatId [/ip/firewall/nat/find where comment=$natComment]',
+    'expectedMountSource',
+    'Reusing verified S5M-Agent VETH:',
+    'Reusing verified S5M-Agent source NAT rule.',
+    'if ([:len $existingVethId] = 0) do={',
+    'if ([:len $existingMountId] = 0) do={',
+):
+    assert required in routeros_installer, f"RouterOS resume contract missing: {required}"
+assert 'Bridge already exists: ' not in routeros_installer
+assert 'VETH already exists: ' not in routeros_installer
+assert 'Container mount list already exists: ' not in routeros_installer
+
 assert "No resources were automatically stopped or removed" in routeros_installer
 assert "container/config/set tmpdir=$previousTmpdir" in routeros_installer
 for forbidden in (
