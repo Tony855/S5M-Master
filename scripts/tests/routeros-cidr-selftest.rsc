@@ -12,7 +12,7 @@
     }
     :local firstSlash [:find $firstText "/"]
     :local secondSlash [:find $secondText "/"]
-    :if (([:typeof $firstSlash] = "nothing") || ([:typeof $secondSlash] = "nothing")) do={
+    :if (([:typeof $firstSlash] != "num") || ([:typeof $secondSlash] != "num")) do={
         :return false
     }
     :local firstPrefix [:tonum [:pick $firstText ($firstSlash + 1) [:len $firstText]]]
