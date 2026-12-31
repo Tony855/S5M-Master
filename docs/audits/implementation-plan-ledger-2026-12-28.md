@@ -2324,5 +2324,6 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 
 ### 124.3 回归覆盖
 - Admin Agent 模块测试增加多代理选择、批量地址池/模式应用、单个代理编辑不影响其他代理，以及批量控件模板/根组件状态桥接断言。
+- Chromium 验收 fixture 增加两个可配置代理和启用地址池；在四主题、桌面/平板/移动/窄屏矩阵中检查批量工具栏控件可见、宽度不溢出及移动端单列布局。
 - 仍需以本批最终 SHA 对应的 Admin JS/样式合同测试、PostgreSQL 17、Race/Vet/Build、完整 Branch Validation 和 Chromium 桌面/移动端验收结果为准；静态测试不能替代浏览器验收。
 - 本批仅在 `dev` 修改；不修改 `main`，不合并、不部署、不重启服务、不发布镜像或 Release。
