@@ -38,7 +38,7 @@ assert "Candidate image push failed after three attempts." in workflow
 assert "The public version/stable/latest tags are not touched." in workflow
 assert "needs: [stage, archives]" in workflow
 assert "needs: [promote, archives]" in workflow
-assert workflow.index("needs: [stage, archives]") < workflow.index("needs: [promote, archives]")
+promote_job = workflow.split("\\n  promote:\\n", 1)[1]\nrelease_job = workflow.split("\\n  release:\\n", 1)[1].split("\\n  promote:\\n", 1)[0]\nassert "needs: [stage, archives]" in promote_job\nassert "needs: [promote, archives]" in release_job\nassert "needs: [stage, archives, release]" not in promote_job
 release_assets = workflow.split('gh release create "$TAG" \\', 1)[1].split("--repo", 1)[0]
 for asset in (
     'dist/s5m-agent-"$VERSION"-linux-amd64.tar',
