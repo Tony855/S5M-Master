@@ -2732,3 +2732,10 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 145.3 验收边界
 - 仅修改 dev；不改 main、不合并、不发布 stable 镜像。
 - 静态 contract/CI 不能代替 RouterOS 7.25.3 x86 实机验证，尤其是 `ip-prefix` containment、`/container/add` 异常回滚和强制中断锁恢复。
+
+
+### 145.4 RouterOS IP-prefix 类型修正（2027-01-01）
+- 依据 RouterOS 官方 scripting 类型说明，`:toip` 转换目标是 `ip`，而 CIDR containment 的 `in` 运算需要 `ip-prefix`。修复了 CIDR helper 中把 `address/prefix` 字符串错误交给 `:toip` 的问题：先对网络 IP 执行地址运算，再用 `:parse ":return IP/prefix"` 构造真正的 `ip-prefix` 值。
+- 为 subnet、gateway、containerAddress 增加转换类型校验；删除遗留硬编码 gateway `/24` 的重复预检查。
+- 增加 contract assertions，禁止回归到对 CIDR 字符串调用 `:toip`。
+- 依据：MikroTik RouterOS Scripting 文档的数据类型、`in` 运算、IP bitwise 运算与 `:parse` 命令说明。该检查仍需 RouterOS 7.25.3 真机执行确认。
