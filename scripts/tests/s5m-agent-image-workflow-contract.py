@@ -115,6 +115,11 @@ assert 'root-dir=$rootPath mountlists=$mountList' in routeros_installer
 assert 'for attempt from=1 to=120' in routeros_installer
 assert 'within 240 seconds' in routeros_installer
 assert 'and healthy' in routeros_installer and 'and unhealthy' in routeros_installer
+routeros_mihomo_service = Path("agent/routeros/services/mihomo/run").read_text(encoding="utf-8")
+assert "while ! /usr/local/bin/s5m-mmdb-bootstrap" in routeros_mihomo_service
+assert "sleep 30" in routeros_mihomo_service
+assert "COPY agent/cont-init.d/18-mmdb-bootstrap /usr/local/bin/s5m-mmdb-bootstrap" in routeros
+assert "COPY agent/cont-init.d/18-mmdb-bootstrap /etc/cont-init.d/" not in routeros
 assert ':local stoppedChecks 0' in routeros_installer
 assert 'stoppedChecks >= 5' in routeros_installer
 
