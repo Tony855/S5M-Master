@@ -303,7 +303,9 @@
 :put ("Selected unique container root-dir: " . $rootPath)
 :put "Note: MikroTik recommends external storage for containers; internal-flash capacity and endurance are device-dependent."
 
-:set containerId [/container/add name=$containerName remote-image=$image interface=$vethName root-dir=$rootPath mountlists=$mountList start-on-boot=yes logging=yes]
+# RouterOS 7.24+ native privileged mode is required for the Agent-managed TUN dataplane.
+# Keep this scoped to the dedicated S5M-Agent container; run its process as root.
+:set containerId [/container/add name=$containerName remote-image=$image interface=$vethName root-dir=$rootPath mountlists=$mountList user="0:0" privileged=yes start-on-boot=yes logging=yes]
 
 # RouterOS may return from /container/add before the named row is visible to print.
 # Confirm the row exists first; never interpret four zero lifecycle counts as success.
