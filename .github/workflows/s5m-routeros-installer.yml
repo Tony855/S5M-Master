@@ -5,6 +5,7 @@ on:
     branches: [dev]
     paths:
       - "scripts/install-s5m-agent-routeros.rsc"
+      - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
       - ".github/workflows/s5m-routeros-installer.yml"
   push:
     branches: [dev]
@@ -64,6 +65,11 @@ jobs:
           grep -Fq 'built-in root file store' "$file"
           grep -Fq '/system/resource/get free-memory' "$file"
           grep -Fq '/system/resource/get free-hdd-space' "$file"
+          grep -Fq 'Container registration check (' "$file"
+          grep -Fq 'where name=$containerName]' "$file"
+          grep -Fq 'container=$containerCount' "$file"
+          grep -Fq 'Container record disappeared during image pull/extraction.' "$file"
+          grep -Fq 'No recognized extracting/stopped/running/failed flag was observed' "$file"
           grep -Fq 'for attempt from=1 to=60' "$file"
           if grep -Fq '/container/get $containerId status' "$file"; then
             echo "RouterOS 7.20+ container lifecycle must use flags, not the removed status property"
@@ -78,6 +84,11 @@ jobs:
           grep -Fq 'did not reach running state' "$file"
           grep -Fq 'Inspect /container/print detail and RouterOS container logs.' "$file"
           grep -Fq 'Inspect logs with /log/print and filter for container events.' "$file"
+          manual="docs/ROUTEROS_NATIVE_AGENT_CN.md"
+          grep -Fq 'dst-path=install-s5m-agent-routeros-dev.rsc' "$manual"
+          grep -Fq '/import file-name=install-s5m-agent-routeros-dev.rsc' "$manual"
+          grep -Fq 'Container status: running' "$manual"
+          grep -Fq '/container/print detail where name="s5m-agent"' "$manual"
           if grep -Fq 'topics~' "$file"; then
             echo "Avoid nested quoted RouterOS log filters in script strings"
             exit 1
