@@ -303,9 +303,11 @@
 :put ("Selected unique container root-dir: " . $rootPath)
 :put "Note: MikroTik recommends external storage for containers; internal-flash capacity and endurance are device-dependent."
 
-# RouterOS 7.24+ native privileged mode is required for the Agent-managed TUN dataplane.
-# Keep this scoped to the dedicated S5M-Agent container; run its process as root.
-:set containerId [/container/add name=$containerName remote-image=$image interface=$vethName root-dir=$rootPath mountlists=$mountList user="0:0" privileged=yes start-on-boot=yes logging=yes]
+# RouterOS privileged=yes changes the container's effective UID on RouterOS 7.25.3
+# (observed euid=32768), which prevents s6-overlay from starting because /run
+# is no longer owned by root. Keep privileged mode disabled; the container
+# already starts as UID/GID 0 with user="0:0" and privileged=no.
+:set containerId [/container/add name=$containerName remote-image=$image interface=$vethName root-dir=$rootPath mountlists=$mountList user="0:0" privileged=no start-on-boot=yes logging=yes]
 
 # RouterOS may return from /container/add before the named row is visible to print.
 # Confirm the row exists first; never interpret four zero lifecycle counts as success.
