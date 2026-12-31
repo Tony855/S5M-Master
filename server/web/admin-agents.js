@@ -309,6 +309,7 @@
           mode: item.allocation_mode || 'single'
         }));
         delete sourceRoutingPreviews[machineCode];
+        delete sourceRoutingPreviewErrors[machineCode];
       } catch (e) {
         if (agentSourceRoutingGenerations.get(machineCode) === generation) {
           agentSourceRoutingErrors[machineCode] = e.message || '读取设备来源地址池失败';
