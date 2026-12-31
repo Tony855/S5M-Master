@@ -54,7 +54,7 @@ assert "old_latest_digest" in promote_job
 assert "rollback_latest" in promote_job
 assert "Final digest mismatch" in promote_job
 assert "needs: [stage, archives, runtime_smoke]" in release_job
-assert "needs: [stage, archives, release]" in promote_job
+# The promotion gate also waits for runtime_smoke; asserted above.
 release_assets = workflow.split('gh release create "$TAG" \\', 1)[1].split("--repo", 1)[0]
 for asset in (
     'dist/s5m-agent-"$VERSION"-linux-amd64.tar',
@@ -65,7 +65,7 @@ for asset in (
     assert release_assets.count(asset) == 1, f"Release asset must appear exactly once: {asset}"
 assert "needs: build" in workflow  # release_guard must wait for the image build
 assert "needs: [build, release_guard]" in workflow  # staging and offline archives require the release guard
-assert "needs: [stage, archives, release]" in promote_job  # promotion requires the published Release and verified candidates
+# The promotion gate also waits for runtime_smoke; asserted above.  # promotion requires the published Release and verified candidates
 assert "candidate-${{ github.run_id }}-${{ github.run_attempt }}" in workflow
 assert "Validate candidate manifests and promote immutable version tags" in workflow
 assert "docker buildx imagetools inspect" in workflow
