@@ -221,7 +221,7 @@
 :foreach routeId in=[/ip/route/find] do={
     :local existingRoute [/ip/route/get $routeId dst-address]
     :local isInstallerConnectedRoute false
-    :if (($existingBridgeAddressId != "") && ([:tostr $existingRoute] = $subnet)) do={
+    :if (([:len $existingBridgeAddressId] > 0) && ([:tostr $existingRoute] = $subnet)) do={
         :set isInstallerConnectedRoute true
     }
     :if (([:tostr $existingRoute] != "0.0.0.0/0") && (!$isInstallerConnectedRoute)) do={
