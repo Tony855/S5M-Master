@@ -9,7 +9,7 @@
     :local firstColon [:find $firstText ":"]
     :local secondColon [:find $secondText ":"]
     :put ("FUNC colon types=" . [:typeof $firstColon] . "," . [:typeof $secondColon])
-    :if (([:typeof $firstColon] != "nothing") || ([:typeof $secondColon] != "nothing")) do={
+    :if (([:typeof $firstColon] = "num") || ([:typeof $secondColon] = "num")) do={
         :put "FUNC rejected IPv6"
         :return false
     }
