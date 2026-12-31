@@ -158,15 +158,16 @@
     }
     :local firstIP [:toip [:pick $firstText 0 $firstSlash]]
     :local secondIP [:toip [:pick $secondText 0 $secondSlash]]
+    :if (([:typeof $firstIP] != "ip") || ([:typeof $secondIP] != "ip")) do={
+        :return false
+    }
     :local firstMask (255.255.255.255 << (32 - $firstPrefix))
     :local secondMask (255.255.255.255 << (32 - $secondPrefix))
     :local firstNetwork ($firstIP & $firstMask)
     :local secondNetwork ($secondIP & $secondMask)
-    :local firstNetworkHost [[:parse (":return " . $firstNetwork . "/32")]]
-    :local secondNetworkHost [[:parse (":return " . $secondNetwork . "/32")]]
-    :local firstRangePrefix [[:parse (":return " . $firstNetwork . "/" . $firstPrefix)]]
-    :local secondRangePrefix [[:parse (":return " . $secondNetwork . "/" . $secondPrefix)]]
-    :return (($firstNetworkHost in $secondRangePrefix) || ($secondNetworkHost in $firstRangePrefix))
+    # Two canonical IPv4 CIDR ranges overlap iff either network address,
+    # masked with the other range's mask, equals the other's network address.
+    :return (((($firstNetwork & $secondMask) = $secondNetwork)) || ((($secondNetwork & $firstMask) = $firstNetwork)))
 }
 :if ([:len [/ip/address/find where address=$containerAddress]] > 0) do={
     :error ("Container address already exists: " . $containerAddress)
