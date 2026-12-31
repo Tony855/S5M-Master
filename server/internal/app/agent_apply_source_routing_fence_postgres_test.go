@@ -178,7 +178,7 @@ func TestPostgresSourceCIDRPoolRevisionChangeInvalidatesPendingApply(t *testing.
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	machine, _, _, pool, _, _ := seedSourceRoutingApplyFixture(t, store, "pool-mutation")
-	snapshot, err := store.PrepareAgentApplySnapshot(ctx, machine, "pool-revision-pending", "mixed-port: 7890\\n")
+	snapshot, err := store.PrepareAgentApplySnapshot(ctx, machine, "pool-revision-pending", "mixed-port: 7890\n")
 	if err != nil { t.Fatalf("create pending Apply: %v", err) }
 	if _, err := store.UpdateAgentSourceCIDRPoolContext(
 		ctx, machine, pool.ID, pool.Revision, "LAN-renamed", "10.66.0.0/24", true,
