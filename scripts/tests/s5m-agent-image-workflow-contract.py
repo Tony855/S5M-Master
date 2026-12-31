@@ -275,41 +275,31 @@ assert 'Container status: running' in routeros_manual
 assert '/container/print detail where name="s5m-agent"' in routeros_manual
 
 # RouterOS installer hardening: overlapping CIDRs, health-only success,
-# install mutex, and conservative partial-container recovery.
+# install mutex, and explicit no-automatic-rollback failure retention.
 assert "local cidrOverlaps do={" in routeros_installer
 assert "foreach addressId in=[/ip/address/find]" in routeros_installer
 assert "foreach routeId in=[/ip/route/find]" in routeros_installer
 assert "Another S5M-Agent RouterOS installation is already running" in routeros_installer
-assert "Recovered partially-created container record matching this install attempt" in routeros_installer
-assert "partialRoot = $rootPath" in routeros_installer
-assert "partialImage = $image" in routeros_installer
-assert "partialInterface = $vethName" in routeros_installer
-startup_success = routeros_lifecycle.split("if ($healthyCount > 0)", 1)[1].split("if (($runningCount > 0)", 1)[0]
-assert ":set started true" in startup_success
-assert "if (($runningCount > 0) || ($healthyCount > 0))" not in routeros_lifecycle
-assert "Container process is running but its healthcheck has not passed" in routeros_lifecycle
-assert "set s5mAgentRouterOSInstallLock false" in routeros_installer
-
-# Destructive rollback must revalidate the live container identity, then remove
-# network objects in dependency order and retain parents when a child removal fails.
-assert "liveRoot [/container/get $liveContainerId root-dir]" in routeros_installer
-assert "liveImage [/container/get $liveContainerId remote-image]" in routeros_installer
-assert "liveInterface [/container/get $liveContainerId interface]" in routeros_installer
-assert "Container identity is missing or ambiguous" in routeros_installer
-assert "Container identity changed during installation" in routeros_installer
-assert routeros_installer.index("liveRoot [/container/get") < routeros_installer.index("/container/stop $containerId")
-assert routeros_installer.index("/interface/bridge/port/remove $bridgePortId") < routeros_installer.index("/interface/veth/remove $vethId")
-assert routeros_installer.index("/interface/veth/remove $vethId") < routeros_installer.index("/ip/address/remove $gatewayAddressId")
-assert routeros_installer.index("/ip/address/remove $gatewayAddressId") < routeros_installer.index("/interface/bridge/remove $bridgeId")
-assert "if ($bridgePortRemoved) do={" in routeros_installer
-assert "if ($vethRemoved) do={" in routeros_installer
-assert "if ($gatewayAddressRemoved && ([:len $bridgeId] > 0)) do={" in routeros_installer
-assert "Bridge-port rollback failed; retaining VETH and bridge:" in routeros_installer
-assert "VETH rollback failed; retaining gateway address and bridge:" in routeros_installer
-assert "Gateway-address rollback failed; retaining bridge:" in routeros_installer
-assert "Mount rollback failed; inspect the retained mount list:" in routeros_installer
-assert "NAT rollback failed; inspect the retained rule:" in routeros_installer
-
+assert "/interface/bridge/add name=$bridgeName" in routeros_installer
+assert "/ip/address/add address=($gateway . \"/\" . $subnetPrefixNumber)" in routeros_installer
+assert "/interface/veth/add name=$vethName" in routeros_installer
+assert "/interface/bridge/port/add bridge=$bridgeName" in routeros_installer
+assert "/ip/firewall/nat/add chain=srcnat" in routeros_installer
+assert '/container/mounts/add list=$mountList src=$dataPath dst="/data"' in routeros_installer
+assert "No automatic backup or rollback" in routeros_installer
+assert "No resources were automatically stopped or removed" in routeros_installer
+assert "container/config/set tmpdir=$previousTmpdir" in routeros_installer
+for forbidden in (
+    "/container/stop ",
+    "/container/remove ",
+    "/container/mounts/remove ",
+    "/ip/firewall/nat/remove ",
+    "/interface/bridge/port/remove ",
+    "/interface/veth/remove ",
+    "/ip/address/remove ",
+    "/interface/bridge/remove ",
+):
+    assert forbidden not in routeros_installer, f"automatic rollback command remains: {forbidden}"
 
 # The selected RouterOS store must pass a real create/find/remove probe before
 # installer state is mutated; free-space is reported but no guessed threshold is enforced.
