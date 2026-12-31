@@ -93,6 +93,15 @@ assert "retry_max_seconds" in downloader
 assert "SHA-256 does not match" in downloader
 assert "artifact URL is outside the HTTPS host allowlist" in downloader
 print("Independent S5M-Agent image workflow contract verified.")
+# RouterOS creates the container root-dir itself. The installer must create
+# only its parent and must fail closed on a stale pre-existing root-dir.
+routeros_dir_block = routeros.split(':foreach dir in {', 1)[1].split('} do={', 1)[0]
+assert '"containers"' in routeros_dir_block
+assert '"containers/s5m-agent"' not in routeros_dir_block
+assert 'RouterOS creates root-dir as part of /container/add' in routeros
+assert 'Container root-dir already exists:' in routeros
+assert 'root-dir=$rootPath mountlists=$mountList' in routeros
+
 
 
 # Dev publication is a separate, manually dispatched path. It must derive its
