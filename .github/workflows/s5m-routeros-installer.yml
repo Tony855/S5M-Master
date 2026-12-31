@@ -85,6 +85,11 @@ jobs:
           grep -Fq '/ip/address/remove $gatewayAddressId' "$file"
           grep -Fq '/interface/bridge/remove $bridgeId' "$file"
           grep -Fq 'container/config/set tmpdir=$previousTmpdir' "$file"
+          grep -Fq '/container/config/get value-name=tmpdir' "$file"
+          if grep -Fq '/container/config/get tmpdir' "$file"; then
+            echo "RouterOS config getter must use value-name=tmpdir"
+            exit 1
+          fi
           grep -Fq 'Storage directories and partial image data were retained' "$file"
           grep -Fq 'A route already exists for ' "$file"
           grep -Fq 'An interface already uses network ' "$file"
