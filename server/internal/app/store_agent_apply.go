@@ -68,6 +68,52 @@ func (s *Store) AgentAuthorizationRevision(ctx context.Context, machineCode stri
     return postgresstore.NewAgentApplyRepository(s.db.DB).AgentAuthorizationRevision(ctx, machineCode)
 }
 
+func (s *Store) AgentSourceRoutingRevision(ctx context.Context, machineCode string) (int64, error) {
+	machineCode = strings.TrimSpace(machineCode)
+	if machineCode == "" || machineCode == "__GLOBAL__" { return 0, fmt.Errorf("Agent machine_code 无效") }
+	var agentID string
+	if err := s.db.QueryRowContext(ctx,
+		"SELECT agent_id::text FROM agent_identities WHERE machine_code=? AND registered_at IS NOT NULL",
+		machineCode,
+	).Scan(&agentID); err != nil {
+		return 0, fmt.Errorf("读取 Agent 来源路由稳定身份失败: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx,
+		"INSERT INTO agent_source_cidr_state(agent_id) VALUES(?::uuid) ON CONFLICT(agent_id) DO NOTHING", agentID,
+	); err != nil {
+		return 0, fmt.Errorf("初始化 Agent 来源路由版本失败: %w", err)
+	}
+	var revision int64
+	if err := s.db.QueryRowContext(ctx,
+		"SELECT revision FROM agent_source_cidr_state WHERE agent_id=?::uuid", agentID,
+	).Scan(&revision); err != nil {
+		return 0, fmt.Errorf("读取 Agent 来源路由版本失败: %w", err)
+	}
+	return revision, nil
+}
+
+func (s *Store) PrepareAgentApplySnapshotWithRoutingFence(
+	ctx context.Context, machineCode, requestID, policyYAML string,
+	expectedAuthorizationRevision, expectedSourceRoutingRevision int64,
+	expectedDraftSHA256 string,
+) (*AgentApplySnapshot, error) {
+	return postgresstore.NewAgentApplyRepository(s.db.DB).PrepareAgentApplySnapshotWithRoutingFence(
+		ctx, machineCode, requestID, policyYAML, expectedAuthorizationRevision,
+		expectedSourceRoutingRevision, expectedDraftSHA256,
+	)
+}
+
+func (s *Store) PrepareAgentApplySnapshotWithRoutingFenceTx(
+	ctx context.Context, tx *sql.Tx, machineCode, requestID, policyYAML string,
+	expectedAuthorizationRevision, expectedSourceRoutingRevision int64,
+	expectedDraftSHA256 string,
+) (*AgentApplySnapshot, error) {
+	return postgresstore.NewAgentApplyRepository(s.db.DB).PrepareAgentApplySnapshotWithRoutingFenceTx(
+		ctx, tx, machineCode, requestID, policyYAML, expectedAuthorizationRevision,
+		expectedSourceRoutingRevision, expectedDraftSHA256,
+	)
+}
+
 func (s *Store) PrepareAgentApplySnapshot(ctx context.Context, machineCode, requestID, policyYAML string) (*AgentApplySnapshot, error) {
     return postgresstore.NewAgentApplyRepository(s.db.DB).PrepareAgentApplySnapshot(ctx, machineCode, requestID, policyYAML)
 }
