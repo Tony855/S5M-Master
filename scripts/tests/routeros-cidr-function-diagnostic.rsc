@@ -16,7 +16,7 @@
     :local firstSlash [:find $firstText "/"]
     :local secondSlash [:find $secondText "/"]
     :put ("FUNC firstSlash=" . $firstSlash . " secondSlash=" . $secondSlash)
-    :if (([:typeof $firstSlash] = "nothing") || ([:typeof $secondSlash] = "nothing")) do={
+    :if (([:typeof $firstSlash] != "num") || ([:typeof $secondSlash] != "num")) do={
         :put "FUNC rejected missing slash"
         :return false
     }
