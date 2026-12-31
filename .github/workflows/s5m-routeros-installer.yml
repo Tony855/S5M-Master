@@ -162,6 +162,10 @@ jobs:
             exit 1
           fi
           grep -Fq 'Storage directories and partial image data were retained' "$file"
+          grep -Fq 's5m-agent-write-probe-' "$file"
+          grep -Fq '/file/add name=$storageProbeName type=directory' "$file"
+          grep -Fq 'Storage write probe could not be verified' "$file"
+          grep -Fq '/file/remove $storageProbeId' "$file"
           grep -Fq 'local cidrOverlaps do={' "$file"
           grep -Fq 'firstNetworkHost in $secondRangePrefix' "$file"
           grep -Fq 'secondNetworkHost in $firstRangePrefix' "$file"
