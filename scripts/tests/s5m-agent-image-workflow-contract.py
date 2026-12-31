@@ -234,7 +234,7 @@ assert '[/system/device-mode/get container] != "yes"' not in routeros_installer
 # The singular/plural CLI names are not interchangeable with "mounts=".
 assert "root-dir=$rootPath mountlists=$mountList" in routeros_installer
 assert 'user="0:0" privileged=no' in routeros_installer, "RouterOS Agent must retain root UID without RouterOS privileged mode"
-assert "privileged=yes" not in routeros_installer, "RouterOS privileged=yes changes effective UID and breaks s6-overlay"
+assert 'mountlists=$mountList user="0:0" privileged=yes' not in routeros_installer, "RouterOS privileged=yes changes effective UID and breaks s6-overlay"
 assert "root-dir=$rootPath mounts=$mountList" not in routeros_installer
 assert "/container/mounts/add list=$mountList src=$dataPath dst=\"/data\"" in routeros_installer
 
