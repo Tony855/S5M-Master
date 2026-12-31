@@ -85,14 +85,14 @@ func (s *Store) GetAgentSourceRoutingContext(ctx context.Context, machineCode st
 
 	proxyRows, err := s.db.QueryContext(ctx, `
 		SELECT p.id, p.name, p.mode, p.enabled,
-		       (b.proxy_id IS NOT NULL),
+		       (a.proxy_id IS NOT NULL),
 		       COALESCE(a.pool_id, 0),
 		       COALESCE(a.allocation_mode, ''),
 		       COALESCE(a.source_cidr::text, ''),
 		       COALESCE(l.source_cidr, ''),
 		       COALESCE(l.migration_state, '')
 		  FROM proxies p
-		  LEFT JOIN proxy_agent_bindings b
+		  JOIN proxy_agent_bindings b
 		    ON b.proxy_id=p.id AND b.agent_id=?::uuid AND b.state='active'
 		  LEFT JOIN agent_proxy_source_allocations a
 		    ON a.proxy_id=p.id AND a.agent_id=?::uuid AND a.state='active'
