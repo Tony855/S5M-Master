@@ -38,6 +38,10 @@
 :local containerAddress "172.30.250.2/24"
 :local natComment "s5m-agent-routeros-nat"
 :local mountList "s5m-agent-data"
+:local tmpPath "tmp"
+:local rootPath "containers/s5m-agent"
+:local dataPath "s5m-agent/data"
+:local finalStatus ""
 # ===============================================
 
 :local currentVersion [/system/resource/get version]
@@ -137,9 +141,9 @@
     }
 }
 
-:local tmpPath "tmp"
-:local rootPath "containers/s5m-agent"
-:local dataPath "s5m-agent/data"
+:set tmpPath "tmp"
+:set rootPath "containers/s5m-agent"
+:set dataPath "s5m-agent/data"
 :if ($storage != "") do={
     :set tmpPath ($storage . "/tmp")
     :set rootPath ($storage . "/containers/s5m-agent")
@@ -194,7 +198,7 @@
     /container/start $containerId
     :delay 5s
 }
-:local finalStatus [/container/get $containerId status]
+:set finalStatus [/container/get $containerId status]
 :if ($finalStatus != "running") do={
     :error ("Container was created but did not reach running state; current status=" . $finalStatus . ". Inspect /container/print detail and /log/print where topics~\\\"container\\\".")
 }
