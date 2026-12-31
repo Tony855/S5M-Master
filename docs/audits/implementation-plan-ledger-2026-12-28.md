@@ -2572,3 +2572,22 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 仅修改 dev；不修改 main，不合并、不部署、不发布镜像、不晋级 GHCR stable。
 - 必须以最新 dev HEAD 的 RouterOS Installer、Agent image contract、Branch Validation 与文档校验结果为准；CI 通过只证明静态门禁通过，仍需 RouterOS 实机重新导入验证。
 - 用户无需清理目录或容器数据；CI 全绿后再提供新的下载命令。
+
+## 批次 138 — RouterOS 容器创建可见性轮询与部署手册命令补齐（2026-12-31）
+
+### 138.1 现场证据与审计结论
+- 用户在 RouterOS 7.25.3 x86_64 实机已通过脚本导入解析和 Preflight，脚本进入镜像拉取/解压轮询；现场连续输出 `extracting=0; stopped=0; running=0; failed=0`。
+- 原轮询只读取生命周期 flags，没有同时确认 `s5m-agent` 容器记录是否已在 `/container` 菜单中可见。因此四个计数同时为 0 时，脚本无法区分容器记录尚未出现、记录消失或存在未覆盖的状态，可能持续等待十分钟后才超时。
+- 本次不把现场零计数直接推断为 GHCR、DNS 或镜像架构故障；需先把“容器对象存在性”与“对象生命周期 flags”分开观测。MikroTik 官方 CLI Reference 将 downloading/extracting、stopped、running、download/extract failed 列为独立 flags；官方 Container 手册说明添加容器会异步下载/解包，完成后需手动启动。
+
+### 138.2 统一修复
+- `scripts/install-s5m-agent-routeros.rsc`：在镜像轮询前增加最多 60 秒的容器记录可见性检查；只有 `/container/print count-only where name=$containerName` 确认对象存在后，才刷新容器 ID 并读取生命周期 flags。
+- 镜像轮询每次同时输出容器记录数和 extracting/stopped/running/failed 计数；对象在下载期间消失时立即 fail closed，避免把空结果当作下载中状态；十分钟超时文案明确说明未观察到任何认可的生命周期 flag，并保留目录/镜像现场。
+- `docs/ROUTEROS_NATIVE_AGENT_CN.md`：补齐 RouterOS 7.25.3 前置条件、架构、默认稳定镜像标签、内置存储与网段说明、准确 fetch/import 命令、成功判定、检查命令及非破坏性故障处理。
+- `docs/AGENT-DEPLOYMENT.md`：增加 RouterOS 专项手册入口。
+- `scripts/tests/s5m-agent-image-workflow-contract.py` 与 `.github/workflows/s5m-routeros-installer.yml`：新增容器记录可见性和生命周期输出契约；检查手册中 fetch/import 命令和运行成功判据；RouterOS 手册路径纳入独立 Installer workflow 触发范围。
+
+### 138.3 安全与验收边界
+- 仅修改 `dev`；不修改 `main`，不合并、不部署、不发布镜像、不晋级 GHCR `stable`。
+- 不删除或覆盖设备现有容器、root-dir、持久化数据、tmp 或镜像层；实机现场仍需用户提供本次脚本的最终输出及必要的 `/container/print detail`、`/log/print` 结果。
+- CI 通过只证明脚本/文档静态契约通过，不等于 RouterOS 实机安装成功；必须在最终 dev HEAD 上检查 Installer、Agent image contract、Branch Validation 与 Documentation validation。
