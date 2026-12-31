@@ -165,11 +165,44 @@ func (r *AgentApplyRepository) PrepareAgentApplySnapshotWithFenceTx(
 	return r.prepareAgentApplySnapshotTx(ctx, tx, machineCode, requestID, policyYAML, &expectedRevision, expectedDraftSHA256)
 }
 
+func (r *AgentApplyRepository) PrepareAgentApplySnapshotWithRoutingFence(
+	ctx context.Context, machineCode, requestID, policyYAML string,
+	expectedAuthorizationRevision, expectedSourceRoutingRevision int64,
+	expectedDraftSHA256 string,
+) (*domain.AgentApplySnapshot, error) {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil { return nil, fmt.Errorf("启动 Agent Apply 快照事务失败: %w", err) }
+	defer tx.Rollback()
+	snapshot, err := r.prepareAgentApplySnapshotRoutingFenceTx(ctx, tx, machineCode, requestID, policyYAML,
+		&expectedAuthorizationRevision, &expectedSourceRoutingRevision, expectedDraftSHA256)
+	if err != nil { return nil, err }
+	if err := tx.Commit(); err != nil { return nil, fmt.Errorf("提交 Agent Apply 快照事务失败: %w", err) }
+	return snapshot, nil
+}
+
+func (r *AgentApplyRepository) PrepareAgentApplySnapshotWithRoutingFenceTx(
+	ctx context.Context, tx *sql.Tx, machineCode, requestID, policyYAML string,
+	expectedAuthorizationRevision, expectedSourceRoutingRevision int64,
+	expectedDraftSHA256 string,
+) (*domain.AgentApplySnapshot, error) {
+	if tx == nil { return nil, fmt.Errorf("Agent Apply transaction is required") }
+	return r.prepareAgentApplySnapshotRoutingFenceTx(ctx, tx, machineCode, requestID, policyYAML,
+		&expectedAuthorizationRevision, &expectedSourceRoutingRevision, expectedDraftSHA256)
+}
+
 func (r *AgentApplyRepository) prepareAgentApplySnapshotTx(
+	ctx context.Context, tx *sql.Tx, machineCode, requestID, policyYAML string,
+	expectedRevision *int64, expectedDraftSHA256 string,
+) (*domain.AgentApplySnapshot, error) {
+	return r.prepareAgentApplySnapshotRoutingFenceTx(ctx, tx, machineCode, requestID, policyYAML,
+		expectedRevision, nil, expectedDraftSHA256)
+}
+
+func (r *AgentApplyRepository) prepareAgentApplySnapshotRoutingFenceTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	machineCode, requestID, policyYAML string,
-	expectedRevision *int64,
+	expectedRevision, expectedSourceRoutingRevision *int64,
 	expectedDraftSHA256 string,
 ) (*domain.AgentApplySnapshot, error) {
 	machineCode = strings.TrimSpace(machineCode)
@@ -217,6 +250,28 @@ func (r *AgentApplyRepository) prepareAgentApplySnapshotTx(
 	}
 	if !registeredAt.Valid {
 		return nil, fmt.Errorf("Agent 尚未完成注册，拒绝创建 Apply 快照")
+	}
+	// The source-routing revision is part of the candidate's policy inputs.
+	// Lock it only after the stable Agent identity row, matching source-routing
+	// writers' identity -> routing-state order. INSERT handles identities created
+	// after the migration without allowing a missing row to bypass the fence.
+	if expectedSourceRoutingRevision != nil {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO agent_source_cidr_state(agent_id) VALUES($1::uuid)
+			ON CONFLICT(agent_id) DO NOTHING
+		`, agentID); err != nil {
+			return nil, fmt.Errorf("初始化 Agent 来源路由版本失败: %w", err)
+		}
+		var sourceRoutingRevision int64
+		if err := tx.QueryRowContext(ctx, `
+			SELECT revision FROM agent_source_cidr_state
+			WHERE agent_id=$1::uuid FOR UPDATE
+		`, agentID).Scan(&sourceRoutingRevision); err != nil {
+			return nil, fmt.Errorf("锁定 Agent 来源路由版本失败: %w", err)
+		}
+		if sourceRoutingRevision != *expectedSourceRoutingRevision {
+			return nil, fmt.Errorf("Agent 来源路由版本在候选配置生成期间发生变化；拒绝创建快照，请重新复核")
+		}
 	}
 	// A newer Apply changes the Agent lifecycle binding used by the durable
 	// revocation-clear ticket. Do not advance that lifecycle until the exact
