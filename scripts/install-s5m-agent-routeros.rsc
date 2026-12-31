@@ -61,7 +61,8 @@
 :local natComment "s5m-agent-routeros-nat"
 :local mountList "s5m-agent-data"
 :local tmpPath "tmp"
-:local rootPath "containers/s5m-agent"
+:local rootSuffix [:rndstr from="abcdefghijklmnopqrstuvwxyz0123456789" length=8]
+:local rootPath ("containers/s5m-agent-" . $rootSuffix)
 :local dataPath "s5m-agent/data"
 :local finalStatus ""
 # ===============================================
@@ -130,9 +131,9 @@
 
 # Resolve root-dir only after storage auto-detection. The old preflight checked
 # the root store path even when the effective path was flash/containers/....
-:set rootPath "containers/s5m-agent"
+:set rootPath ("containers/s5m-agent-" . $rootSuffix)
 :if ($storage != "") do={
-    :set rootPath ($storage . "/containers/s5m-agent")
+    :set rootPath ($storage . "/containers/s5m-agent-" . $rootSuffix)
 }
 # RouterOS creates root-dir itself during /container/add. Retain stale image
 # data for diagnosis; refuse to overwrite a directory that may contain layers.
@@ -176,11 +177,11 @@
 }
 
 :set tmpPath "tmp"
-:set rootPath "containers/s5m-agent"
+:set rootPath ("containers/s5m-agent-" . $rootSuffix)
 :set dataPath "s5m-agent/data"
 :if ($storage != "") do={
     :set tmpPath ($storage . "/tmp")
-    :set rootPath ($storage . "/containers/s5m-agent")
+    :set rootPath ($storage . "/containers/s5m-agent-" . $rootSuffix)
     :set dataPath ($storage . "/s5m-agent/data")
 }
 /container/config/set tmpdir=$tmpPath
@@ -201,7 +202,7 @@
 :local freeHddSpace [/system/resource/get free-hdd-space]
 :put ("Preflight free memory: " . $freeMemory)
 :put ("Preflight free RouterOS storage: " . $freeHddSpace)
-:put ("Selected storage root: " . $rootPath)
+:put ("Selected unique container root-dir: " . $rootPath)
 :put "Note: MikroTik recommends external storage for containers; internal-flash capacity and endurance are device-dependent."
 
 :set containerId [/container/add name=$containerName remote-image=$image interface=$vethName root-dir=$rootPath mountlists=$mountList start-on-boot=yes logging=yes]
@@ -355,4 +356,5 @@
 }
 :put ("Selected storage: " . $storageLabel)
 :put ("Persistent data: " . $dataPath . " -> /data")
+:put "A failed attempt may leave its uniquely named image directory for diagnosis; the next run uses a new root-dir and does not overwrite it."
 :put "Network: br-s5m-agent + veth-s5m-agent + source NAT"
