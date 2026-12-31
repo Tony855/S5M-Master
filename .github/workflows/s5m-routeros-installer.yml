@@ -21,6 +21,10 @@ on:
       - "scripts/tests/s5m-agent-image-workflow-contract.py"
       - "agent/healthcheck-routeros.sh"
       - "agent/healthcheck_test.go"
+      - "agent/Dockerfile.routeros"
+      - "agent/cont-init.d/18-mmdb-bootstrap"
+      - "agent/routeros/cont-init.d/**"
+      - "agent/routeros/services/**"
       - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
       - ".github/workflows/s5m-routeros-installer.yml"
   workflow_dispatch:
