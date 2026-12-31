@@ -197,7 +197,7 @@ assert 'topics~' not in routeros_installer
 # before interpreting lifecycle flags; zero lifecycle counts alone are not success.
 assert "Container registration check (" in routeros_installer
 assert "where name=$containerName]" in routeros_installer
-assert "container=$containerCount" in routeros_installer
+assert 'container=" . $containerCount' in routeros_installer
 assert "Container record disappeared during image pull/extraction." in routeros_installer
 assert "No recognized extracting/stopped/running/failed flag was observed" in routeros_installer
 
