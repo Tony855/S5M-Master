@@ -199,8 +199,11 @@ function rpcData(type) {
               body: JSON.stringify({
                 machine_code: decodeURIComponent(sourceRoutingMatch[1]),
                 revision: 0,
-                pools: [],
-                proxies: []
+                pools: [{ id: 1, name: 'LAN', cidr: '192.0.2.0/24', enabled: true, revision: 1 }],
+                proxies: [
+                  { proxy_id: 11, name: 'Proxy 11', enabled: true, mode: 'rule', selected: false },
+                  { proxy_id: 12, name: 'Proxy 12', enabled: true, mode: 'rule', selected: false }
+                ]
               })
             });
             return;
@@ -421,6 +424,29 @@ function rpcData(type) {
                 viewport.name + '/' + theme + ': device authorization token card must be the first section at the top of the instances page');
               assert.equal(await page.locator('body').innerText().then(text => text.includes('服务器返回的来源地址池数据格式无效')), false,
                 viewport.name + '/' + theme + ': source-routing mock must satisfy the server response contract');
+              const bulkToolbar = page.locator('.agent-source-bulk-toolbar');
+              await bulkToolbar.waitFor({ state: 'visible' });
+              const bulkLayout = await bulkToolbar.evaluate(element => {
+                const rect = element.getBoundingClientRect();
+                const style = getComputedStyle(element);
+                return { width: rect.width, right: rect.right, viewport: window.innerWidth, display: style.display,
+                  columns: style.gridTemplateColumns.split(' ').length,
+                  controls: [...element.querySelectorAll('.el-select, .el-button')].map(control => {
+                    const box = control.getBoundingClientRect();
+                    return { width: box.width, right: box.right, visible: box.width > 0 && box.height > 0 };
+                  }) };
+              });
+              assert.ok(bulkLayout.width > 0 && bulkLayout.right <= bulkLayout.viewport + 1,
+                viewport.name + '/' + theme + ': bulk proxy toolbar must fit inside the viewport');
+              assert.ok(bulkLayout.controls.length === 3 && bulkLayout.controls.every(control => control.visible && control.right <= bulkLayout.viewport + 1),
+                viewport.name + '/' + theme + ': bulk proxy controls must be visible and not overflow');
+              if (viewport.width <= 760) {
+                assert.equal(bulkLayout.display, 'grid', viewport.name + '/' + theme + ': bulk proxy toolbar must use the mobile grid layout');
+                assert.equal(bulkLayout.columns, 1, viewport.name + '/' + theme + ': bulk proxy controls must stack on mobile');
+              } else {
+                assert.equal(bulkLayout.display, 'grid', viewport.name + '/' + theme + ': desktop bulk proxy toolbar must use grid layout');
+                assert.ok(bulkLayout.columns >= 3, viewport.name + '/' + theme + ': desktop bulk proxy controls should remain in a compact row');
+              }
               const proxyModeSelect = page.locator('.agent-proxy-mode-panel .el-select');
               if (await proxyModeSelect.count()) {
                 await proxyModeSelect.click();
