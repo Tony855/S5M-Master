@@ -122,11 +122,18 @@ jobs:
             jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
             selected_digest[$image]="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
             stable_ref="ghcr.io/tony855/$image:stable"
-            if old_raw="$(docker buildx imagetools inspect --raw "$stable_ref" 2>/dev/null)"; then
-              old_stable_digest[$image]="sha256:$(printf '%s' "$old_raw" | sha256sum | awk '{print $1}')"
-            else
-              old_stable_digest[$image]=""
+            # Both aliases must already exist and be readable before either is
+            # changed. This makes rollback possible even if the second update
+            # or a later digest verification fails.
+            if ! old_raw="$(docker buildx imagetools inspect --raw "$stable_ref" 2>/dev/null)"; then
+              echo "Existing stable alias is required for safe rollback: $stable_ref" >&2
+              exit 1
             fi
+            jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$old_raw" >/dev/null || {
+              echo "Existing stable alias is not a valid linux/amd64 + linux/arm64 manifest: $stable_ref" >&2
+              exit 1
+            }
+            old_stable_digest[$image]="sha256:$(printf '%s' "$old_raw" | sha256sum | awk '{print $1}')"
           done
 
           rollback_stable() {
