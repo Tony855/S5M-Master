@@ -23,7 +23,7 @@ The RouterOS image uses Mihomo Meta gVisor TUN as its managed packet ingress:
 - `auto-route`, `auto-redirect`, `auto-detect-interface` and `strict-route` are forced to `false`; Mihomo must not modify container/host routing automatically.
 - RouterOS Agent reports `tun_supported=true` only for this managed TUN capability. The server applies the same fixed TUN contract to each delivered RouterOS config; user-provided route automation and DNS hijack keys are removed.
 - TUN startup is not proof of end-to-end transparent forwarding. LAN TCP/UDP, DNS, return-path, IPv6, and fail-closed behavior remain separate acceptance gates. No LAN-wide RouterOS route/firewall takeover is enabled by this image change.
-- The dev-image workflow runs Agent Go tests, Server runtime-capability tests, `go vet`, shell syntax checks, and the image publication contract before either building or publishing candidate images.
+- The dev-image workflow runs Agent Go tests, focused Server runtime-capability tests, `go vet`, shell syntax checks, and the image publication contract on every relevant dev push. Manual candidate publication additionally runs an AMD64 RouterOS container smoke test with only `/dev/net/tun` and `NET_ADMIN` (no privileged mode); the test verifies Mihomo gVisor TUN startup and interface cleanup before the `dev` aliases can move. ARM64 is build/manifest-validated; this hosted runtime smoke test is AMD64-only.
 
 ## Build/release status
 
