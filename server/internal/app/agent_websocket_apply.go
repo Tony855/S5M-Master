@@ -265,47 +265,60 @@ func (a *App) sendAgentWSConfig(ctx context.Context, conn *websocket.Conn, machi
 			  AND t.updated_at >= i.registered_at AND t.apply_state='pending'
 			LIMIT 1
 		`, machineCode).Scan(&pending.AgentID,&pending.Generation,&pending.RequestID,&pending.YAML,&pending.SHA256,&pending.State)
-		if pendingErr == sql.ErrNoRows { return nil }
-		if pendingErr != nil { return fmt.Errorf("读取 Agent pending Apply 快照失败: %w", pendingErr) }
-
-		deliveryHandled = true
-		if generationErr := a.validatePendingAgentApplyGeneration(ctx, machineCode, &pending); generationErr != nil {
+		if pendingErr != sql.ErrNoRows && pendingErr != nil {
+			return fmt.Errorf("读取 Agent pending Apply 快照失败: %w", pendingErr)
+		}
+		if pendingErr == nil {
+			deliveryHandled = true
+			if generationErr := a.validatePendingAgentApplyGeneration(ctx, machineCode, &pending); generationErr != nil {
+				return writeAgentWSJSON(conn, machineCode, map[string]any{
+					"type": "config.not_approved", "id": requestID,
+					"code": "generation_conflict",
+					"message": "Master 与 Agent 的策略版本记录不一致，已阻止旧配置下发；请核对 Apply 事务与设备生命周期状态。详细原因: " + sanitizeAgentWebSocketText(generationErr.Error()),
+				})
+			}
+			// The database identity lock remains held until this exact frame has
+			// been written, so another Master replica cannot invalidate the snapshot
+			// between the pending read and config.sync delivery.
 			return writeAgentWSJSON(conn, machineCode, map[string]any{
-				"type": "config.not_approved", "id": requestID,
-				"code": "generation_conflict",
-				"message": "Master 与 Agent 的策略版本记录不一致，已阻止旧配置下发；请核对 Apply 事务与设备生命周期状态。详细原因: " + sanitizeAgentWebSocketText(generationErr.Error()),
+				"type": "config.sync", "id": pending.RequestID,
+				"config_generation": pending.Generation, "sha256": pending.SHA256,
+				"yaml": pending.YAML,
 			})
 		}
-		// The database identity lock remains held until this exact frame has
-		// been written, so another Master replica cannot invalidate the snapshot
-		// between the pending read and config.sync delivery.
+
+		var active AgentApplySnapshot
+		activeErr := tx.QueryRowContext(ctx, `
+			SELECT i.agent_id::text,t.generation,t.request_id,t.policy_yaml,t.policy_sha256,t.apply_state
+			FROM agent_identities i
+			JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
+			WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL
+			  AND t.updated_at >= i.registered_at AND t.apply_state='acknowledged'
+			  AND t.activation_state IN ('activated', 'legacy_unverified')
+			ORDER BY t.generation DESC LIMIT 1
+		`, machineCode).Scan(&active.AgentID,&active.Generation,&active.RequestID,&active.YAML,&active.SHA256,&active.State)
+		if activeErr != nil && activeErr != sql.ErrNoRows {
+			return fmt.Errorf("读取 Agent 最近已确认策略失败: %w", activeErr)
+		}
+		deliveryHandled = true
+		if activeErr == nil && clientHash == active.SHA256 {
+			return writeAgentWSJSON(conn, machineCode, map[string]any{
+				"type": "config.unchanged", "id": requestID,
+				"sha256": active.SHA256, "config_generation": active.Generation,
+			})
+		}
+		message := "没有管理员批准的 pending Apply 快照；普通 config.request 不会创建新 generation。请在主控端节点配置页点击“应用配置”。"
+		if activeErr == sql.ErrNoRows {
+			message = "该 Agent 尚无管理员批准的 Apply 快照；保持 Bootstrap Direct，等待管理员在主控端节点配置页点击“应用配置”。"
+		}
 		return writeAgentWSJSON(conn, machineCode, map[string]any{
-			"type": "config.sync", "id": pending.RequestID,
-			"config_generation": pending.Generation, "sha256": pending.SHA256,
-			"yaml": pending.YAML,
+			"type": "config.not_approved", "id": requestID,
+			"code": "apply_required", "message": message,
 		})
 	})
 	if err != nil { return err }
-	if deliveryHandled { return nil }
-
-	active, err := a.store.LatestAcknowledgedAgentApplySnapshot(ctx, machineCode)
-	if err != nil {
-		return err
-	}
-	if active != nil && clientHash == active.SHA256 {
-		return writeAgentWSJSON(conn, machineCode, map[string]any{
-			"type": "config.unchanged", "id": requestID,
-			"sha256": active.SHA256, "config_generation": active.Generation,
-		})
-	}
-	message := "没有管理员批准的 pending Apply 快照；普通 config.request 不会创建新 generation。请在主控端节点配置页点击“应用配置”。"
-	if active == nil {
-		message = "该 Agent 尚无管理员批准的 Apply 快照；保持 Bootstrap Direct，等待管理员在主控端节点配置页点击“应用配置”。"
-	}
-	return writeAgentWSJSON(conn, machineCode, map[string]any{
-		"type": "config.not_approved", "id": requestID,
-		"code": "apply_required", "message": message,
-	})
+	if !deliveryHandled { return fmt.Errorf("Agent Apply delivery fence completed without a response") }
+	return nil
 }
 
 func (a *App) ackAgentWSApply(machineCode string, msg agentWSMessage) error {
