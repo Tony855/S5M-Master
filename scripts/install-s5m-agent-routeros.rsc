@@ -100,15 +100,56 @@
 :if ([:len [/ip/address/find where address=($gateway . "/24")]] > 0) do={
     :error ("Gateway address already exists: " . $gateway . "/24. Check for subnet conflict.")
 }
-:local subnetNetwork [:pick $subnet 0 [:find $subnet "/"]]
-:if ([:len [/ip/route/find where dst-address=$subnet]] > 0) do={
-    :error ("A route already exists for " . $subnet . ". Choose a non-conflicting container subnet.")
+# Compare IPv4 CIDR ranges, not only identical prefixes. RouterOS 7.25
+# supports ip-prefix values and the "in" operator for prefix containment.
+:local cidrOverlaps do={
+    :local firstText [:tostr $1]
+    :local secondText [:tostr $2]
+    :if (([:find $firstText ":"] != nil) || ([:find $secondText ":"] != nil)) do={
+        :return false
+    }
+    :local firstSlash [:find $firstText "/"]
+    :local secondSlash [:find $secondText "/"]
+    :if (($firstSlash = nil) || ($secondSlash = nil)) do={
+        :return false
+    }
+    :local firstPrefix [:tonum [:pick $firstText ($firstSlash + 1) [:len $firstText]]]
+    :local secondPrefix [:tonum [:pick $secondText ($secondSlash + 1) [:len $secondText]]]
+    :if (($firstPrefix < 0) || ($firstPrefix > 32) || ($secondPrefix < 0) || ($secondPrefix > 32)) do={
+        :return false
+    }
+    :local firstIP [:toip [:pick $firstText 0 $firstSlash]]
+    :local secondIP [:toip [:pick $secondText 0 $secondSlash]]
+    :local firstMask (255.255.255.255 << (32 - $firstPrefix))
+    :local secondMask (255.255.255.255 << (32 - $secondPrefix))
+    :local firstNetwork ($firstIP & $firstMask)
+    :local secondNetwork ($secondIP & $secondMask)
+    :local firstNetworkHost [:toip ($firstNetwork . "/32")]
+    :local secondNetworkHost [:toip ($secondNetwork . "/32")]
+    :local firstRangePrefix [:toip ($firstNetwork . "/" . $firstPrefix)]
+    :local secondRangePrefix [:toip ($secondNetwork . "/" . $secondPrefix)]
+    :return (($firstNetworkHost in $secondRangePrefix) || ($secondNetworkHost in $firstRangePrefix))
+}
+:if ([$cidrOverlaps $subnet "0.0.0.0/0"] = true) do={
+    :error "Invalid container subnet: IPv4 default route prefix is not a valid allocation."
 }
 :if ([:len [/ip/address/find where address=$containerAddress]] > 0) do={
     :error ("Container address already exists: " . $containerAddress)
 }
-:if ([:len [/ip/address/find where network=$subnetNetwork]] > 0) do={
-    :error ("An interface already uses network " . $subnetNetwork . ". Check for overlapping subnet allocation before proceeding.")
+:foreach addressId in=[/ip/address/find] do={
+    :local existingAddress [/ip/address/get $addressId address]
+    :local existingPrefix [:pick $existingAddress 0 [:len $existingAddress]]
+    :if ([$cidrOverlaps $subnet $existingPrefix]) do={
+        :error ("Container subnet " . $subnet . " overlaps existing interface address " . $existingAddress . ". Choose a non-conflicting subnet.")
+    }
+}
+:foreach routeId in=[/ip/route/find] do={
+    :local existingRoute [/ip/route/get $routeId dst-address]
+    :if ([:tostr $existingRoute] != "0.0.0.0/0") do={
+        :if ([$cidrOverlaps $subnet [:tostr $existingRoute]]) do={
+            :error ("Container subnet " . $subnet . " overlaps existing route " . $existingRoute . ". Choose a non-conflicting subnet.")
+        }
+    }
 }
 :if ([:len [/ip/firewall/nat/find where comment=$natComment]] > 0) do={
     :error "Installer NAT rule already exists. Inspect the previous installation."
@@ -155,9 +196,16 @@
 :local mountId ""
 :local containerId ""
 :local containerCreated false
+:local installLockOwned false
+:global s5mAgentRouterOSInstallLock
 :local previousTmpdir [/container/config/get value-name=tmpdir]
 
 :onerror installError in={
+:if ($s5mAgentRouterOSInstallLock = true) do={
+    :error "Another S5M-Agent RouterOS installation is already running. Wait for it to finish; if it was interrupted, reboot or clear the documented stale lock before retrying."
+}
+:set s5mAgentRouterOSInstallLock true
+:set installLockOwned true
 :foreach dir in {"tmp";"containers";"s5m-agent";"s5m-agent/data"} do={
     :local dirPath $dir
     :if ($storage != "") do={
@@ -279,9 +327,12 @@
     :if ($unhealthyCount > 0) do={
         :error "Container healthcheck became unhealthy. Inspect /container/print detail and RouterOS container logs."
     }
-    :if (($runningCount > 0) || ($healthyCount > 0)) do={
+    :if ($healthyCount > 0) do={
         :set started true
         :break
+    }
+    :if (($runningCount > 0) && ($healthyCount = 0)) do={
+        :put "Container process is running but its healthcheck has not passed; continuing to wait."
     }
     :if (($stoppedNow > 0) && ($startingCount = 0) && ($healthcheckCount = 0) && ($runningCount = 0)) do={
         :set stoppedChecks ($stoppedChecks + 1)
@@ -303,6 +354,24 @@
     # Roll back only objects created by this invocation, using captured RouterOS IDs.
     # Keep storage directories and partial image layers for safe diagnosis; never recursively delete user data.
     :local containerCleanupSafe true
+    # /container/add may fail after RouterOS has created the row but before it
+    # returns an ID. Recover only an exact match of this invocation's tuple.
+    :if ((!$containerCreated) && ([:len $containerId] = 0)) do={
+        :local partialContainerId [/container/find where name=$containerName]
+        :if ([:len $partialContainerId] > 0) do={
+            :local partialRoot [/container/get $partialContainerId root-dir]
+            :local partialImage [/container/get $partialContainerId remote-image]
+            :local partialInterface [/container/get $partialContainerId interface]
+            :if (($partialRoot = $rootPath) && ($partialImage = $image) && ($partialInterface = $vethName)) do={
+                :set containerId $partialContainerId
+                :set containerCreated true
+                :put "Recovered partially-created container record matching this install attempt; rollback will handle it."
+            } else={
+                :set containerCleanupSafe false
+                :put "A same-named container exists but does not match this install attempt; refusing to stop or remove it."
+            }
+        }
+    }
     :if ($containerCreated && ([:len $containerId] > 0)) do={
         :onerror cleanupError in={ /container/stop $containerId } do={ :put ("Container stop during rollback: " . $cleanupError) }
         :local containerStopped false
@@ -347,10 +416,18 @@
     :if ([/container/config/get value-name=tmpdir] = $tmpPath) do={
         :onerror cleanupError in={ /container/config/set tmpdir=$previousTmpdir } do={ :put ("tmpdir restore failed: " . $cleanupError) }
     }
+    :if ($installLockOwned) do={
+        :set s5mAgentRouterOSInstallLock false
+        :set installLockOwned false
+    }
     :put "Rollback attempted for resources created by this run. Storage directories and partial image data were retained; inspect them before retrying."
     :error $installError
 }
 
+:if ($installLockOwned) do={
+    :set s5mAgentRouterOSInstallLock false
+    :set installLockOwned false
+}
 :put ("Image: " . $image)
 :put ("Architecture: " . $architecture)
 :put ("Container status: " . $finalStatus)
