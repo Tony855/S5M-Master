@@ -345,7 +345,7 @@ jobs:
   release:
     name: Create GitHub Release with four offline archives
     if: ${{ inputs.publish }}
-    needs: [promote, archives]
+    needs: [archives]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -431,7 +431,7 @@ jobs:
   promote:
     name: Promote and verify both Agent image variants
     if: ${{ inputs.publish }}
-    needs: [stage, archives]
+    needs: [stage, archives, release]
     runs-on: ubuntu-latest
     permissions:
       contents: read
