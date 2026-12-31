@@ -37,6 +37,12 @@ RouterOS Agent 镜像、导入脚本、支持架构和容器网络适配均由�
 
 **只有终端最终明确输出 `Container status: running` 才能判定容器已通过 RouterOS 启动健康检查。** RouterOS healthcheck 的 `healthy` 只验证 Agent 控制面 API 可响应，不代表 Mihomo/DNS 数据面已就绪；设备未绑定时注册页面应保持可访问。Preflight 成功、镜像下载开始、出现轮询计数或容器记录存在，都不代表安装完成。
 
+## Mihomo TUN 数据面边界
+
+RouterOS 专用镜像使用 Mihomo gVisor TUN（设备名 `mihomo-tun`）。Agent 和主控会强制启用该 TUN，同时固定 `auto-route=false`、`auto-redirect=false`、`auto-detect-interface=false` 和 `strict-route=false`。这表示 Mihomo 只创建并接收 TUN 数据包，不自行修改容器路由或 RouterOS 路由。
+
+**TUN 接口启动成功不等于 LAN 透明代理已完成。** LAN TCP/UDP/QUIC、DNS、回程路由、IPv6 和 Mihomo 故障时 fail-closed 必须分别验收。当前镜像配置变更不会自动接管 LAN 默认路由，也不会复制 Mihomo 分流规则到 RouterOS。未经实机验收，不要添加全 LAN 流量导入规则。
+
 ## 安装后检查
 
 ```routeros
