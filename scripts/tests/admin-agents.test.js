@@ -28,9 +28,9 @@ const api=async(path,options={})=>{
  return response({message:'ok'});
 };
 const win={confirm:()=>true,fetch:async()=>({ok:true,status:200,json:async()=>({token:'subscription-token'})}),URL:class{constructor(path){this.path=path;this.searchParams={set(){}}}toString(){return this.path;}},location:{href:'https://master.example/'},console:{warn(){},error(){}}};
-const selectedConfigNode={value:''},configYaml={value:''},pageRef={value:'dashboard'};
+const selectedConfigNode={value:''},configYaml={value:''},pageRef={value:'dashboard'},pageWatchers=[];
 const agents=sandbox.window.S5MAdminAgents.createAgents({
- ref:value=>({value}),reactive:value=>value,computed:getter=>Object.defineProperty({},'value',{get:getter}),watch(){},
+ ref:value=>({value}),reactive:value=>value,computed:getter=>Object.defineProperty({},'value',{get:getter}),watch(source,callback){if(source===pageRef)pageWatchers.push(callback);},
  api,sendBrowserWSControl:async payload=>{wsCalls.push(payload);if(payload.type==='agents.list.get'){const item=listQueue.shift();return item?(item.promise||item):{data:{A:{server_time:1000}}};}if(payload.type==='agent.binding.generate')return {data:{token:'generated-token'}};if(payload.type==='agent.binding.revoke')return {message:'revoked'};if(payload.type==='agent.mihomo.update')return {message:'update queued'};return {data:{ok:true,message:'done'}};},
  showMsg:(...args)=>messages.push(args),ElementPlus:{ElMessageBox:{confirm:async(...args)=>{confirmations.push(args);},prompt:async()=>({value:'remark'})}},
  windowRef:win,adminAgentSnapshot:{project:()=>projectQueue.length?projectQueue.shift():[{code:'A',authorized:true,online:true}]},page:pageRef,
@@ -69,6 +69,13 @@ const agents=sandbox.window.S5MAdminAgents.createAgents({
  assert.deepEqual(Array.from(agents.sourceRoutingPreviews.A.removed_proxy_ids),[]);
  assert.deepEqual(Array.from(agents.sourceRoutingPreviews.A.changed_proxy_ids),[]);
  assert.equal(agents.sourceRoutingPreviewErrors.A,undefined);
+ const beforePageReturn=apiCalls.filter(x=>x.path.endsWith('/source-routing')).length;
+ pageRef.value='proxies';
+ pageRef.value='instances';
+ pageWatchers[0]('instances');
+ await flush();
+ assert.equal(apiCalls.filter(x=>x.path.endsWith('/source-routing')).length,beforePageReturn+1,
+   'returning to device management must refresh authorization-backed proxy candidates');
  proxyModeResponse={A:'rule',B:'game'};await agents.loadMachineProxyModes([{code:'A'},{code:'B'}]);
  assert.equal(agents.machineProxyModes.A,'rule');assert.equal(agents.machineProxyModes.B,'game');
  proxyModeResponse={A:'rule'};await agents.loadMachineProxyModes([{code:'A'},{code:'B'}]);
