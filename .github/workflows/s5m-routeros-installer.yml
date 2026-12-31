@@ -5,6 +5,8 @@ on:
     branches: [dev]
     paths:
       - "scripts/install-s5m-agent-routeros.rsc"
+      - "scripts/tests/routeros-cidr-selftest.rsc"
+      - "scripts/tests/s5m-agent-image-workflow-contract.py"
       - "agent/healthcheck-routeros.sh"
       - "agent/healthcheck_test.go"
       - "agent/Dockerfile.routeros"
@@ -49,7 +51,12 @@ jobs:
         run: |
           set -Eeuo pipefail
           file="scripts/install-s5m-agent-routeros.rsc"
+          selftest="scripts/tests/routeros-cidr-selftest.rsc"
           test -s "$file"
+          test -s "$selftest"
+          grep -Fq 'PASS: all S5M-Agent RouterOS IPv4 CIDR overlap self-tests passed.' "$selftest"
+          grep -Fq '[:parse (":return " . $firstNetwork . "/32")]' "$selftest"
+          grep -Fq 'firstNetworkHost in $secondRangePrefix' "$selftest"
           grep -Fq ':local imageVersion "stable"' "$file"
           grep -Fq 'if ($imageVersion != "stable") do={' "$file"
           grep -Fq 'Invalid imageVersion. Use stable or a published numeric X.Y.Z tag.' "$file"
@@ -225,6 +232,8 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: s5m-agent-routeros-stable-installer
-          path: scripts/install-s5m-agent-routeros.rsc
+          path: |
+            scripts/install-s5m-agent-routeros.rsc
+            scripts/tests/routeros-cidr-selftest.rsc
           if-no-files-found: error
           retention-days: 30
