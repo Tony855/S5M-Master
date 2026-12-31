@@ -458,6 +458,17 @@
                     <div v-if="agentSourceRouting[selectedAgent.code]" class="agent-source-pool-assignments">
                       <strong>设备代理关联与分配</strong>
                       <p class="agent-detail-muted">可在当前设备下选择多个代理。每条关联独立选择一个地址池和分配模式；整段模式会独占所选池，其他不重叠地址池仍可分配给其他代理。</p>
+                      <div class="agent-source-bulk-toolbar" role="group" aria-label="批量配置代理来源地址">
+                        <div class="agent-source-bulk-heading"><strong>批量设置</strong><small>已选择 {{ sourceRoutingSelectedCount(selectedAgent.code) }} 个代理节点；批量设置只修改勾选项，未勾选项保持不变。</small></div>
+                        <el-select v-model="sourceRoutingBulkDrafts[selectedAgent.code].pool_id" placeholder="批量选择地址池" aria-label="批量设置地址池">
+                          <el-option v-for="pool in agentSourceRouting[selectedAgent.code].pools.filter(pool => pool.enabled)" :key="pool.id" :label="pool.name + ' · ' + pool.cidr" :value="pool.id"></el-option>
+                        </el-select>
+                        <el-select v-model="sourceRoutingBulkDrafts[selectedAgent.code].mode" aria-label="批量设置分配模式">
+                          <el-option label="单 IP 自动分配 /32" value="single"></el-option>
+                          <el-option label="独占整段地址池" value="pool"></el-option>
+                        </el-select>
+                        <el-button size="small" type="primary" plain :disabled="sourceRoutingSelectedCount(selectedAgent.code) < 2 || sourceRoutingBusy[selectedAgent.code]" @click="applySourceProxyBulkSettings(selectedAgent.code)">应用到已选代理</el-button>
+                      </div>
                       <div v-for="item in agentSourceRouting[selectedAgent.code].proxies.filter(item => item.selected || (item.enabled && item.mode !== 'direct' && item.mode !== 'reject'))" :key="item.proxy_id" class="agent-source-pool-row agent-source-proxy-assignment">
                         <div class="agent-source-proxy-heading">
                           <el-checkbox :model-value="isSourceProxySelected(selectedAgent.code, item.proxy_id)" @change="toggleSourceProxy(selectedAgent.code, item.proxy_id, $event)">{{ item.name }}</el-checkbox>
