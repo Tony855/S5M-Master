@@ -483,16 +483,12 @@
     }
     :if ($containerCleanupSafe) do={
         :if ([:len $mountId] > 0) do={
-            :local mountRemoved true
             :onerror cleanupError in={ /container/mounts/remove $mountId } do={
-                :set mountRemoved false
                 :put ("Mount rollback failed; inspect the retained mount list: " . $cleanupError)
             }
         }
         :if ([:len $natId] > 0) do={
-            :local natRemoved true
             :onerror cleanupError in={ /ip/firewall/nat/remove $natId } do={
-                :set natRemoved false
                 :put ("NAT rollback failed; inspect the retained rule: " . $cleanupError)
             }
         }
