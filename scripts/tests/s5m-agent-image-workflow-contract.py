@@ -322,3 +322,18 @@ assert 'Invalid IPv4 subnet address:' in routeros_installer
 assert 'Invalid IPv4 gateway address:' in routeros_installer
 assert 'Invalid IPv4 container address:' in routeros_installer
 assert 'address=($gateway . "/24")' not in routeros_installer
+
+
+# Keep the non-destructive RouterOS CIDR self-test aligned with the installer.
+routeros_cidr_selftest = Path("scripts/tests/routeros-cidr-selftest.rsc").read_text(encoding="utf-8")
+for required in (
+    '[:parse (":return " . $firstNetwork . "/32")]',
+    '[:parse (":return " . $firstNetwork . "/" . $firstPrefix)]',
+    'firstNetworkHost in $secondRangePrefix',
+    '172.30.250.0/24" "172.30.0.0/16',
+    '172.30.250.0/24" "172.30.250.128/25',
+    '172.30.250.0/24" "172.30.251.0/24',
+    '192.168.1.0/24" "192.168.1.10/32',
+    'PASS: all S5M-Agent RouterOS IPv4 CIDR overlap self-tests passed.',
+):
+    assert required in routeros_cidr_selftest, f"RouterOS CIDR self-test missing: {required}"
