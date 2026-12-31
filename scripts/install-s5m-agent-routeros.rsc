@@ -99,9 +99,6 @@
 :if ([:len [/container/mounts/find where list=$mountList]] > 0) do={
     :error ("Container mount list already exists: " . $mountList . ". Refusing to overwrite.")
 }
-:if ([:len [/ip/address/find where address=($gateway . "/24")]] > 0) do={
-    :error ("Gateway address already exists: " . $gateway . "/24. Check for subnet conflict.")
-}
 :local subnetSlash [:find $subnet "/"]
 :if ($subnetSlash = nil) do={
     :error "Invalid container subnet: expected an IPv4 CIDR such as 172.30.250.0/24."
@@ -111,17 +108,26 @@
     :error "Invalid container subnet prefix. Use an IPv4 prefix from /1 through /30."
 }
 :local subnetAddress [:toip [:pick $subnet 0 $subnetSlash]]
+:if ([:typeof $subnetAddress] != "ip") do={
+    :error ("Invalid IPv4 subnet address: " . $subnet)
+}
 :local subnetMask (255.255.255.255 << (32 - $subnetPrefixNumber))
 :local subnetCanonical ($subnetAddress & $subnetMask)
 :if ($subnetCanonical != $subnetAddress) do={
     :error ("Container subnet must use its network address: " . $subnetCanonical . "/" . $subnetPrefixNumber)
 }
 :local gatewayIP [:toip $gateway]
+:if ([:typeof $gatewayIP] != "ip") do={
+    :error ("Invalid IPv4 gateway address: " . $gateway)
+}
 :local containerSlash [:find $containerAddress "/"]
 :if ($containerSlash = nil) do={
     :error "Invalid containerAddress: expected an IPv4 address with CIDR prefix."
 }
 :local containerIP [:toip [:pick $containerAddress 0 $containerSlash]]
+:if ([:typeof $containerIP] != "ip") do={
+    :error ("Invalid IPv4 container address: " . $containerAddress)
+}
 :local containerPrefixNumber [:tonum [:pick $containerAddress ($containerSlash + 1) [:len $containerAddress]]]
 :if ($containerPrefixNumber != $subnetPrefixNumber) do={
     :error "containerAddress prefix must match the configured subnet prefix."
@@ -156,10 +162,10 @@
     :local secondMask (255.255.255.255 << (32 - $secondPrefix))
     :local firstNetwork ($firstIP & $firstMask)
     :local secondNetwork ($secondIP & $secondMask)
-    :local firstNetworkHost [:toip ($firstNetwork . "/32")]
-    :local secondNetworkHost [:toip ($secondNetwork . "/32")]
-    :local firstRangePrefix [:toip ($firstNetwork . "/" . $firstPrefix)]
-    :local secondRangePrefix [:toip ($secondNetwork . "/" . $secondPrefix)]
+    :local firstNetworkHost [[:parse (":return " . $firstNetwork . "/32")]]
+    :local secondNetworkHost [[:parse (":return " . $secondNetwork . "/32")]]
+    :local firstRangePrefix [[:parse (":return " . $firstNetwork . "/" . $firstPrefix)]]
+    :local secondRangePrefix [[:parse (":return " . $secondNetwork . "/" . $secondPrefix)]]
     :return (($firstNetworkHost in $secondRangePrefix) || ($secondNetworkHost in $firstRangePrefix))
 }
 :if ([:len [/ip/address/find where address=$containerAddress]] > 0) do={
