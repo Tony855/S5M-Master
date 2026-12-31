@@ -6,7 +6,8 @@ assert.equal(typeof sandbox.window.S5MAdminAgents.createAgents,'function');
 const appSource=fs.readFileSync('server/web/app.js','utf8');
 const sourceRoutingTemplate=fs.readFileSync('server/web/index.html','utf8');
 assert.match(sourceRoutingTemplate,/sourceRoutingPreviewErrors\[selectedAgent\.code\]/);
-assert.match(appSource,/sourceRoutingDrafts, sourceRoutingPreviews, sourceRoutingPreviewErrors, sourceRoutingBusy,/);
+const rootSetupReturn=appSource.slice(appSource.lastIndexOf('    return {'));
+assert.match(rootSetupReturn,/sourceRoutingPreviewErrors,/,'root Vue setup return must expose the state consumed by index.html');
 
 const apiCalls=[],wsCalls=[],messages=[],confirmations=[];let statusRevision=0,bindingRevision=0,projectQueue=[];
 let proxyModeResponse={A:'rule',B:'game'};let hostState={generation:7,enabled:true,policy:{trusted_sources:{ipv4:['192.0.2.1'],ipv6:['2001:db8::1/64']}}};
