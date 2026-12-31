@@ -6,6 +6,7 @@ on:
     paths:
       - "scripts/install-s5m-agent-routeros.rsc"
       - "scripts/tests/routeros-cidr-selftest.rsc"
+      - "scripts/tests/routeros-cidr-function-diagnostic.rsc"
       - "scripts/tests/s5m-agent-image-workflow-contract.py"
       - "agent/healthcheck-routeros.sh"
       - "agent/healthcheck_test.go"
@@ -57,6 +58,19 @@ jobs:
           grep -Fq 'PASS: all S5M-Agent RouterOS IPv4 CIDR overlap self-tests passed.' "$selftest"
           grep -Fq '($firstNetwork & $secondMask) = $secondNetwork' "$selftest"
           grep -Fq '($secondNetwork & $firstMask) = $firstNetwork' "$selftest"
+          grep -Fq '[:typeof [:find $firstText ":"]] != "nil"' "$selftest"
+          grep -Fq '[:typeof $firstSlash] = "nil"' "$selftest"
+          grep -Fq 'IPv6 input must be rejected' "$selftest"
+          grep -Fq 'missing CIDR slash must be rejected' "$selftest"
+          grep -Fq '[:typeof [:find $firstText ":"]] != "nil"' "$file"
+          grep -Fq '[:typeof $subnetSlash] = "nil"' "$file"
+          grep -Fq '[:typeof $containerSlash] = "nil"' "$file"
+          grep -Fq '[:typeof $firstDot] = "nil"' "$file"
+          grep -Fq '[:typeof $secondDot] = "nil"' "$file"
+          if grep -Fq '!= nil' "$file" || grep -Fq '= nil' "$file"; then
+            echo "Use :typeof to test RouterOS :find nil results; bare nil comparisons are invalid"
+            exit 1
+          fi
           grep -Fq ':local imageVersion "stable"' "$file"
           grep -Fq 'if ($imageVersion != "stable") do={' "$file"
           grep -Fq 'Invalid imageVersion. Use stable or a published numeric X.Y.Z tag.' "$file"
@@ -235,5 +249,6 @@ jobs:
           path: |
             scripts/install-s5m-agent-routeros.rsc
             scripts/tests/routeros-cidr-selftest.rsc
+            scripts/tests/routeros-cidr-function-diagnostic.rsc
           if-no-files-found: error
           retention-days: 30
