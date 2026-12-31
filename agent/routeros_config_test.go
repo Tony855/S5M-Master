@@ -8,7 +8,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestNormalizeRouterOSRuntimeYAMLDisablesTUNAndHostRouting(t *testing.T) {
+func TestNormalizeRouterOSRuntimeYAMLEnablesManagedTUNWithoutHostRouting(t *testing.T) {
 	input := []byte(`mode: rule
 tun:
   enable: true
@@ -37,17 +37,18 @@ rules:
 	if !ok {
 		t.Fatalf("tun is not a mapping: %#v", config["tun"])
 	}
-	if tun["enable"] != false {
-		t.Fatalf("tun.enable = %#v, want false; YAML: %s", tun["enable"], got)
+	if tun["enable"] != true {
+		t.Fatalf("tun.enable = %#v, want true; YAML: %s", tun["enable"], got)
 	}
-	for _, key := range []string{"auto-route", "auto-redirect", "auto-detect-interface", "dns-hijack", "route-exclude-address", "route-exclude-address6"} {
+	for key, want := range map[string]any{"device": "mihomo-tun", "stack": "gvisor", "auto-route": false, "auto-redirect": false, "auto-detect-interface": false, "strict-route": false} {
+		if tun[key] != want { t.Errorf("tun.%s = %#v, want %#v", key, tun[key], want) }
+	}
+	for _, key := range []string{"dns-hijack", "route-exclude-address", "route-exclude-address6"} {
 		if _, exists := tun[key]; exists {
 			t.Errorf("unsafe RouterOS TUN option %q remains: %s", key, got)
 		}
 	}
-	if tun["stack"] != "system" {
-		t.Errorf("unrelated TUN field should be preserved, got %#v", tun["stack"])
-	}
+	
 	if !strings.Contains(string(got), "MATCH,DIRECT") {
 		t.Fatalf("unrelated rules were not preserved: %s", got)
 	}
@@ -64,7 +65,7 @@ func TestNormalizeRouterOSRuntimeYAMLPreservesDisabledIPv6(t *testing.T) {
 	if !ok || dns["ipv6"] != false { t.Fatalf("dns ipv6 must remain disabled: %#v", config["dns"]) }
 }
 
-func TestNormalizeRouterOSRuntimeYAMLAddsDisabledTUNWhenMissing(t *testing.T) {
+func TestNormalizeRouterOSRuntimeYAMLAddsManagedTUNWhenMissing(t *testing.T) {
 	got, err := normalizeRouterOSRuntimeYAML([]byte("mode: rule\nrules:\n  - MATCH,DIRECT\n"))
 	if err != nil {
 		t.Fatalf("normalize: %v", err)
@@ -74,8 +75,8 @@ func TestNormalizeRouterOSRuntimeYAMLAddsDisabledTUNWhenMissing(t *testing.T) {
 		t.Fatalf("decode: %v", err)
 	}
 	tun, ok := config["tun"].(map[string]any)
-	if !ok || tun["enable"] != false {
-		t.Fatalf("missing tun must become disabled mapping, got %#v", config["tun"])
+	if !ok || tun["enable"] != true || tun["stack"] != "gvisor" || tun["auto-route"] != false {
+		t.Fatalf("missing tun must become managed gVisor TUN mapping, got %#v", config["tun"])
 	}
 }
 
