@@ -1,6 +1,7 @@
 # S5M-Agent RouterOS stable installer
 # Target: MikroTik RouterOS 7.25.3, Container package enabled
-# Image: ghcr.io/tony855/s5m-agent-routeros:stable
+# Image: ghcr.io/tony855/s5m-agent-routeros:<imageVersion>
+# Default imageVersion is stable; set it to an already-published numeric X.Y.Z tag for a pinned install.
 # The stable tag is advanced only by the official main-branch release workflow.
 #
 # Network topology: dedicated bridge + VETH + source NAT.
@@ -25,7 +26,28 @@
 # ===== User-adjustable installation variables =====
 # Set requiredVersion to "" to skip exact RouterOS version pinning.
 :local requiredVersion "7.25.3"
+:local imageVersion "stable"
 :local image "ghcr.io/tony855/s5m-agent-routeros:stable"
+:if ($imageVersion != "stable") do={
+    :local firstDot [:find $imageVersion "."]
+    :if (($firstDot = nil) || ($firstDot = 0) || ($firstDot = ([:len $imageVersion] - 1))) do={
+        :error "Invalid imageVersion. Use stable or a published numeric X.Y.Z tag."
+    }
+    :local secondDot [:find $imageVersion "." ($firstDot + 1)]
+    :if (($secondDot = nil) || ($secondDot = ($firstDot + 1)) || ($secondDot = ([:len $imageVersion] - 1))) do={
+        :error "Invalid imageVersion. Use stable or a published numeric X.Y.Z tag."
+    }
+    :if ([:find $imageVersion "." ($secondDot + 1)] != nil) do={
+        :error "Invalid imageVersion. Use stable or a published numeric X.Y.Z tag."
+    }
+    :for i from=0 to=([:len $imageVersion] - 1) do={
+        :local ch [:pick $imageVersion $i ($i + 1)]
+        :if ([:find "0123456789." $ch] = nil) do={
+            :error "Invalid imageVersion. Use stable or a published numeric X.Y.Z tag."
+        }
+    }
+    :set image ("ghcr.io/tony855/s5m-agent-routeros:" . $imageVersion)
+}
 # "auto" = use flash/ disk when present; otherwise use the built-in root file store.
 # Never auto-select usb1, disk1, or any other removable disk.
 :local storage "auto"
@@ -39,7 +61,8 @@
 :local natComment "s5m-agent-routeros-nat"
 :local mountList "s5m-agent-data"
 :local tmpPath "tmp"
-:local rootPath "containers/s5m-agent"
+:local rootSuffix [:rndstr from="abcdefghijklmnopqrstuvwxyz0123456789" length=8]
+:local rootPath ("containers/s5m-agent-" . $rootSuffix)
 :local dataPath "s5m-agent/data"
 :local finalStatus ""
 # ===============================================
@@ -106,10 +129,17 @@
     }
 }
 
+# Resolve root-dir only after storage auto-detection. The old preflight checked
+# the root store path even when the effective path was flash/containers/....
 # RouterOS creates root-dir as part of /container/add; it must not pre-exist.
-# Refuse stale paths before creating network resources; never delete possible image data.
+:set rootPath ("containers/s5m-agent-" . $rootSuffix)
+:if ($storage != "") do={
+    :set rootPath ($storage . "/containers/s5m-agent-" . $rootSuffix)
+}
+# RouterOS creates root-dir itself during /container/add. Retain stale image
+# data for diagnosis; refuse to overwrite a directory that may contain layers.
 :if ([:len [/file/find where name=$rootPath]] > 0) do={
-    :error ("Container root-dir already exists: " . $rootPath . ". RouterOS requires this path not to exist before /container/add. Inspect it and remove it only if it is an empty stale directory not used by another container.")
+    :error ("Container root-dir already exists: " . $rootPath . ". Inspect this exact image directory and confirm no container references it before removing it. Persistent Agent data is stored separately.")
 }
 
 :log info ("S5M-Agent RouterOS stable install starting; RouterOS=" . $currentVersion . "; architecture=" . $architecture . "; image=" . $image)
@@ -148,11 +178,11 @@
 }
 
 :set tmpPath "tmp"
-:set rootPath "containers/s5m-agent"
+:set rootPath ("containers/s5m-agent-" . $rootSuffix)
 :set dataPath "s5m-agent/data"
 :if ($storage != "") do={
     :set tmpPath ($storage . "/tmp")
-    :set rootPath ($storage . "/containers/s5m-agent")
+    :set rootPath ($storage . "/containers/s5m-agent-" . $rootSuffix)
     :set dataPath ($storage . "/s5m-agent/data")
 }
 /container/config/set tmpdir=$tmpPath
@@ -173,7 +203,7 @@
 :local freeHddSpace [/system/resource/get free-hdd-space]
 :put ("Preflight free memory: " . $freeMemory)
 :put ("Preflight free RouterOS storage: " . $freeHddSpace)
-:put ("Selected storage root: " . $rootPath)
+:put ("Selected unique container root-dir: " . $rootPath)
 :put "Note: MikroTik recommends external storage for containers; internal-flash capacity and endurance are device-dependent."
 
 :set containerId [/container/add name=$containerName remote-image=$image interface=$vethName root-dir=$rootPath mountlists=$mountList start-on-boot=yes logging=yes]
@@ -226,24 +256,45 @@
     :error "Image pull/extraction did not finish within 10 minutes. No recognized extracting/stopped/running/failed flag was observed; inspect /container/print detail and RouterOS logs. Container and downloaded data were retained."
 }
 
+# tmpdir is global RouterOS configuration. Restore the operator's previous
+# setting immediately after image extraction; it is not needed at runtime.
+:if ([/container/config/get value-name=tmpdir] = $tmpPath) do={
+    /container/config/set tmpdir=$previousTmpdir
+}
+
 :local stoppedCount [/container/print count-only where name=$containerName and stopped]
 :if ($stoppedCount > 0) do={
     /container/start $containerId
 }
 :local started false
-:for attempt from=1 to=30 do={
+:local stoppedChecks 0
+:for attempt from=1 to=120 do={
     :local runningCount [/container/print count-only where name=$containerName and running]
+    :local healthyCount [/container/print count-only where name=$containerName and healthy]
     :local startingCount [/container/print count-only where name=$containerName and starting]
     :local healthcheckCount [/container/print count-only where name=$containerName and starting-with-healthcheck]
-    :put ("Container startup check (" . $attempt . "/30): running=" . $runningCount . "; starting=" . $startingCount . "; healthcheck=" . $healthcheckCount)
-    :if ($runningCount > 0) do={
+    :local unhealthyCount [/container/print count-only where name=$containerName and unhealthy]
+    :local stoppedNow [/container/print count-only where name=$containerName and stopped]
+    :put ("Container startup check (" . $attempt . "/120): running=" . $runningCount . "; healthy=" . $healthyCount . "; starting=" . $startingCount . "; healthcheck=" . $healthcheckCount . "; unhealthy=" . $unhealthyCount . "; stopped=" . $stoppedNow)
+    :if ($unhealthyCount > 0) do={
+        :error "Container healthcheck became unhealthy. Inspect /container/print detail and RouterOS container logs."
+    }
+    :if (($runningCount > 0) || ($healthyCount > 0)) do={
         :set started true
         :break
+    }
+    :if (($stoppedNow > 0) && ($startingCount = 0) && ($healthcheckCount = 0) && ($runningCount = 0)) do={
+        :set stoppedChecks ($stoppedChecks + 1)
+    } else={
+        :set stoppedChecks 0
+    }
+    :if ($stoppedChecks >= 5) do={
+        :error "Container remained stopped for 10 seconds after start and did not enter a startup state. Inspect /container/print detail and RouterOS container logs."
     }
     :delay 2s
 }
 :if (!$started) do={
-    :error "Container was created but did not reach running state within 60 seconds. Inspect /container/print detail and RouterOS container logs."
+    :error "Container did not pass its startup healthcheck within 240 seconds. Inspect /container/print detail, healthcheck-status, and RouterOS container logs."
 }
 :set finalStatus "running"
 
@@ -300,7 +351,7 @@
     :error $installError
 }
 
-:put "Image: ghcr.io/tony855/s5m-agent-routeros:stable"
+:put ("Image: " . $image)
 :put ("Architecture: " . $architecture)
 :put ("Container status: " . $finalStatus)
 :put "Inspect logs with /log/print and filter for container events."
@@ -312,4 +363,5 @@
 }
 :put ("Selected storage: " . $storageLabel)
 :put ("Persistent data: " . $dataPath . " -> /data")
+:put "A failed attempt may leave its uniquely named image directory for diagnosis; the next run uses a new root-dir and does not overwrite it."
 :put "Network: br-s5m-agent + veth-s5m-agent + source NAT"

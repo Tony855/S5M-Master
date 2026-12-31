@@ -43,6 +43,15 @@ esac
 STUB
 chmod 0755 "$TMP/s5m-agent-stub"
 
+# RouterOS data-plane startup retries MMDB bootstrap before the Agent gate.
+# Provide a deterministic success stub so this lifecycle test exercises s6
+# supervision rather than the image's external MMDB bootstrap implementation.
+cat > "$TMP/mmdb-bootstrap-stub" <<'MMDB'
+#!/usr/bin/env sh
+exit 0
+MMDB
+chmod 0755 "$TMP/mmdb-bootstrap-stub"
+
 cat > "$TMP/mihomo" <<'MIHOMO'
 #!/usr/bin/env sh
 echo "$$" > "$S5M_TEST_MIHOMO_PID"
@@ -76,7 +85,7 @@ run_service_case() {
   if [ "$name" = standard ]; then
     sed "s|/usr/local/bin/mihomo|$TMP/mihomo|g; s|/app/s5m-agent|$TMP/s5m-agent-stub|g; s|^#!/command/with-contenv sh$|#!/bin/sh|" "$source" > "$TMP/$name/service/run"
   else
-    sed "s|/app/s5m-agent|$TMP/s5m-agent-stub|g; s|^#!/command/with-contenv sh$|#!/bin/sh|" "$source" > "$TMP/$name/service/run"
+    sed "s|/app/s5m-agent|$TMP/s5m-agent-stub|g; s|/usr/local/bin/s5m-mmdb-bootstrap|$TMP/mmdb-bootstrap-stub|g; s|^#!/command/with-contenv sh$|#!/bin/sh|" "$source" > "$TMP/$name/service/run"
     cp "$TMP/mihomo" "$TMP/$name/data/bin/mihomo"
   fi
   chmod 0755 "$TMP/$name/service/run"

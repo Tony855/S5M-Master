@@ -7,6 +7,10 @@ on:
       - "scripts/install-s5m-agent-routeros.rsc"
       - "agent/healthcheck-routeros.sh"
       - "agent/healthcheck_test.go"
+      - "agent/Dockerfile.routeros"
+      - "agent/cont-init.d/18-mmdb-bootstrap"
+      - "agent/routeros/cont-init.d/**"
+      - "agent/routeros/services/**"
       - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
       - "docs/audits/implementation-plan-ledger-2026-12-28.md"
       - ".github/workflows/s5m-routeros-installer.yml"
@@ -17,6 +21,10 @@ on:
       - "scripts/tests/s5m-agent-image-workflow-contract.py"
       - "agent/healthcheck-routeros.sh"
       - "agent/healthcheck_test.go"
+      - "agent/Dockerfile.routeros"
+      - "agent/cont-init.d/18-mmdb-bootstrap"
+      - "agent/routeros/cont-init.d/**"
+      - "agent/routeros/services/**"
       - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
       - ".github/workflows/s5m-routeros-installer.yml"
   workflow_dispatch:
@@ -42,7 +50,11 @@ jobs:
           set -Eeuo pipefail
           file="scripts/install-s5m-agent-routeros.rsc"
           test -s "$file"
-          grep -Fq ':local image "ghcr.io/tony855/s5m-agent-routeros:stable"' "$file"
+          grep -Fq ':local imageVersion "stable"' "$file"
+          grep -Fq 'if ($imageVersion != "stable") do={' "$file"
+          grep -Fq 'Invalid imageVersion. Use stable or a published numeric X.Y.Z tag.' "$file"
+          grep -Fq ':set image ("ghcr.io/tony855/s5m-agent-routeros:" . $imageVersion)' "$file"
+          grep -Fq ':put ("Image: " . $image)' "$file"
           grep -Fq ':local requiredVersion "7.25.3"' "$file"
           grep -Fq '($architecture != "x86_64")' "$file"
           grep -Fq '($architecture != "amd64")' "$file"
@@ -88,7 +100,15 @@ jobs:
           grep -Fq 'where name=$containerName and failed' "$file"
           grep -Fq '/container/start $containerId' "$file"
           grep -Fq 'Image pull/extraction did not finish within 10 minutes' "$file"
-          grep -Fq 'did not reach running state' "$file"
+          grep -Fq 'did not pass its startup healthcheck within 240 seconds' "$file"
+          grep -Fq 'for attempt from=1 to=120' "$file"
+          grep -Fq 'and healthy' "$file"
+          grep -Fq 'and unhealthy' "$file"
+          grep -Fq 'stoppedChecks >= 5' "$file"
+          grep -Fq 'remained stopped for 10 seconds after start' "$file"
+          grep -Fq ':rndstr from="abcdefghijklmnopqrstuvwxyz0123456789" length=8' "$file"
+          grep -Fq 'Selected unique container root-dir:' "$file"
+          grep -Fq 'container/config/set tmpdir=$previousTmpdir' "$file"
           grep -Fq 'Inspect /container/print detail and RouterOS container logs.' "$file"
           grep -Fq 'Inspect logs with /log/print and filter for container events.' "$file"
           manual="docs/ROUTEROS_NATIVE_AGENT_CN.md"
@@ -96,9 +116,24 @@ jobs:
           grep -Fq 'dst-path=install-s5m-agent-routeros-main.rsc' "$manual"
           grep -Fq '/import file-name=install-s5m-agent-routeros-main.rsc' "$manual"
           healthcheck="agent/healthcheck-routeros.sh"
-          grep -Fq 'Container liveness is independent from registration and DNS readiness' "$healthcheck"
+          grep -Fq 'This is a liveness probe, not a data-plane readiness probe' "$healthcheck"
           grep -Fq 'http://127.0.0.1:80/api/config' "$healthcheck"
-          grep -Fq 'pidof mihomo' "$healthcheck"
+          if grep -Fq 'pidof mihomo' "$healthcheck" || grep -Fq 'verify_mmdb' "$healthcheck"; then
+            echo "RouterOS liveness healthcheck must not depend on data-plane or GeoIP readiness"
+            exit 1
+          fi
+          grep -Fq 'This is a liveness probe, not a data-plane readiness probe' "$healthcheck"
+          dockerfile="agent/Dockerfile.routeros"
+          grep -Fq 'COPY agent/cont-init.d/18-mmdb-bootstrap /usr/local/bin/s5m-mmdb-bootstrap' "$dockerfile"
+          if grep -Fq 'COPY agent/cont-init.d/18-mmdb-bootstrap /etc/cont-init.d/' "$dockerfile"; then
+            echo "RouterOS MMDB bootstrap must not block Agent control-plane initialization"
+            exit 1
+          fi
+          grep -Fq 'while ! /usr/local/bin/s5m-mmdb-bootstrap' agent/routeros/services/mihomo/run
+          grep -Fq 'sleep 30' agent/routeros/services/mihomo/run
+          for script in agent/healthcheck-routeros.sh agent/routeros/cont-init.d/10-mihomo-config agent/routeros/services/mihomo/run agent/routeros/services/agent/run agent/cont-init.d/18-mmdb-bootstrap; do
+            sh -n "$script"
+          done
           if grep -A8 'if printf.*agent_state' "$healthcheck" | grep -Fq 'exit 1'; then
             echo "Unbound registration must not fail RouterOS container healthcheck"
             exit 1

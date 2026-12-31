@@ -96,12 +96,32 @@ print("Independent S5M-Agent image workflow contract verified.")
 # RouterOS creates the container root-dir itself. The installer must create
 # only its parent and must fail closed on a stale pre-existing root-dir.
 routeros_installer = Path("scripts/install-s5m-agent-routeros.rsc").read_text(encoding="utf-8")
+# RouterOS installer defaults to stable but supports a validated, pinned X.Y.Z tag.
+assert ':local imageVersion "stable"' in routeros_installer
+assert 'if ($imageVersion != "stable") do={' in routeros_installer
+assert 'Invalid imageVersion. Use stable or a published numeric X.Y.Z tag.' in routeros_installer
+assert ':set image ("ghcr.io/tony855/s5m-agent-routeros:" . $imageVersion)' in routeros_installer
+assert ':put ("Image: " . $image)' in routeros_installer
+assert ':put "Image: ghcr.io/tony855/s5m-agent-routeros:stable"' not in routeros_installer
 routeros_dir_block = routeros_installer.split(':foreach dir in {', 1)[1].split('} do={', 1)[0]
 assert '"containers"' in routeros_dir_block
 assert '"containers/s5m-agent"' not in routeros_dir_block
 assert 'RouterOS creates root-dir as part of /container/add' in routeros_installer
 assert 'Container root-dir already exists:' in routeros_installer
+assert ':local rootSuffix [:rndstr from="abcdefghijklmnopqrstuvwxyz0123456789" length=8]' in routeros_installer
+assert 'containers/s5m-agent-" . $rootSuffix' in routeros_installer
+assert 'Selected unique container root-dir:' in routeros_installer
 assert 'root-dir=$rootPath mountlists=$mountList' in routeros_installer
+assert 'for attempt from=1 to=120' in routeros_installer
+assert 'within 240 seconds' in routeros_installer
+assert 'and healthy' in routeros_installer and 'and unhealthy' in routeros_installer
+routeros_mihomo_service = Path("agent/routeros/services/mihomo/run").read_text(encoding="utf-8")
+assert "while ! /usr/local/bin/s5m-mmdb-bootstrap" in routeros_mihomo_service
+assert "sleep 30" in routeros_mihomo_service
+assert "COPY agent/cont-init.d/18-mmdb-bootstrap /usr/local/bin/s5m-mmdb-bootstrap" in routeros
+assert "COPY agent/cont-init.d/18-mmdb-bootstrap /etc/cont-init.d/" not in routeros
+assert ':local stoppedChecks 0' in routeros_installer
+assert 'stoppedChecks >= 5' in routeros_installer
 
 
 
@@ -200,7 +220,7 @@ assert ' :set finalStatus "running"' in routeros_lifecycle or ':set finalStatus 
 
 # RouterOS config/get requires the explicit value-name argument. The device
 # confirmed this syntax for tmpdir; reject positional-property regressions.
-assert routeros_installer.count("/container/config/get value-name=tmpdir") == 2
+assert routeros_installer.count("/container/config/get value-name=tmpdir") == 3
 assert "/container/config/get tmpdir" not in routeros_installer
 
 # Avoid nested escaped quotes in RouterOS user-facing script strings.

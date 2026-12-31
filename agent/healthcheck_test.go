@@ -15,12 +15,15 @@ func readAgentContractFile(t *testing.T,path string) string {
  return string(data)
 }
 
-func TestAgentHealthchecksAreMihomoOnly(t *testing.T){
- for _,path:=range []string{"healthcheck.sh","healthcheck-routeros.sh"}{
-  body:=strings.ToLower(readAgentContractFile(t,path))
-  if !strings.Contains(body,"pidof mihomo"){t.Fatalf("%s does not require Mihomo",path)}
-  if strings.Contains(body,"smartdns"){t.Fatalf("%s still contains SmartDNS runtime dependency",path)}
- }
+func TestAgentHealthchecksHavePlatformSpecificLivenessContracts(t *testing.T){
+ standard:=strings.ToLower(readAgentContractFile(t,"healthcheck.sh"))
+ if !strings.Contains(standard,"pidof mihomo"){t.Fatal("standard Agent healthcheck must verify Mihomo")}
+ if strings.Contains(standard,"smartdns"){t.Fatal("standard Agent healthcheck still contains SmartDNS runtime dependency")}
+
+ routeros:=strings.ToLower(readAgentContractFile(t,"healthcheck-routeros.sh"))
+ if !strings.Contains(routeros,"http://127.0.0.1:80/api/config"){t.Fatal("RouterOS healthcheck must verify the Agent API")}
+ if strings.Contains(routeros,"pidof mihomo")||strings.Contains(routeros,"verify_mmdb"){t.Fatal("RouterOS liveness must not depend on data-plane readiness")}
+ if strings.Contains(routeros,"smartdns"){t.Fatal("RouterOS healthcheck still contains SmartDNS runtime dependency")}
 }
 
 func TestAgentImageEntrypointsContainNoSmartDNSBuildOrServiceVariant(t *testing.T){
@@ -106,11 +109,14 @@ func TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline(t *testing.T) {
 
 func TestRouterOSHealthcheckKeepsUnboundAgentHealthy(t *testing.T) {
  body := readAgentContractFile(t, "healthcheck-routeros.sh")
- if !strings.Contains(body, "Container liveness is independent from registration and DNS readiness") {
-  t.Fatal("RouterOS healthcheck must distinguish liveness from readiness")
+ if !strings.Contains(body, "This is a liveness probe, not a data-plane readiness probe") {
+  t.Fatal("RouterOS healthcheck must distinguish liveness from data-plane readiness")
  }
- if !strings.Contains(body, "pidof mihomo") || !strings.Contains(body, "http://127.0.0.1:80/api/config") {
-  t.Fatal("RouterOS healthcheck must verify the Agent API and Mihomo process")
+ if !strings.Contains(body, "http://127.0.0.1:80/api/config") {
+  t.Fatal("RouterOS healthcheck must verify the Agent control-plane API")
+ }
+ if strings.Contains(body, "pidof mihomo") || strings.Contains(body, "verify_mmdb") {
+  t.Fatal("RouterOS liveness must not depend on Mihomo or GeoIP readiness")
  }
  pendingStart := strings.Index(body, "if printf '%s' \"$agent_state\"")
  if pendingStart < 0 { t.Fatal("registration-pending detection is missing") }
@@ -118,5 +124,19 @@ func TestRouterOSHealthcheckKeepsUnboundAgentHealthy(t *testing.T) {
  if pendingEnd := strings.Index(pendingBlock, "\nfi"); pendingEnd >= 0 { pendingBlock = pendingBlock[:pendingEnd] }
  if strings.Contains(pendingBlock, "exit 1") {
   t.Fatal("unbound registration-pending state must not fail the RouterOS container healthcheck")
+ }
+}
+
+func TestRouterOSMMDBBootstrapDoesNotBlockAgentControlPlane(t *testing.T) {
+ dockerfile := readAgentContractFile(t, "Dockerfile.routeros")
+ if !strings.Contains(dockerfile, "COPY agent/cont-init.d/18-mmdb-bootstrap /usr/local/bin/s5m-mmdb-bootstrap") {
+  t.Fatal("RouterOS MMDB bootstrap must be packaged as a data-plane helper")
+ }
+ if strings.Contains(dockerfile, "COPY agent/cont-init.d/18-mmdb-bootstrap /etc/cont-init.d/") {
+  t.Fatal("RouterOS MMDB bootstrap must not block global container initialization")
+ }
+ mihomoService := readAgentContractFile(t, "routeros/services/mihomo/run")
+ if !strings.Contains(mihomoService, "while ! /usr/local/bin/s5m-mmdb-bootstrap") || !strings.Contains(mihomoService, "sleep 30") {
+  t.Fatal("RouterOS Mihomo service must retry MMDB bootstrap independently of Agent startup")
  }
 }
