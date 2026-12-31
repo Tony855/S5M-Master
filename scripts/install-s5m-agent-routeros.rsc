@@ -266,6 +266,7 @@
     /container/start $containerId
 }
 :local started false
+:local stoppedChecks 0
 :for attempt from=1 to=120 do={
     :local runningCount [/container/print count-only where name=$containerName and running]
     :local healthyCount [/container/print count-only where name=$containerName and healthy]
@@ -281,8 +282,13 @@
         :set started true
         :break
     }
-    :if (($stoppedNow > 0) && ($startingCount = 0) && ($healthcheckCount = 0)) do={
-        :error "Container stopped before passing its first healthcheck. Inspect /container/print detail and RouterOS container logs."
+    :if (($stoppedNow > 0) && ($startingCount = 0) && ($healthcheckCount = 0) && ($runningCount = 0)) do={
+        :set stoppedChecks ($stoppedChecks + 1)
+    } else={
+        :set stoppedChecks 0
+    }
+    :if ($stoppedChecks >= 5) do={
+        :error "Container remained stopped for 10 seconds after start and did not enter a startup state. Inspect /container/print detail and RouterOS container logs."
     }
     :delay 2s
 }
