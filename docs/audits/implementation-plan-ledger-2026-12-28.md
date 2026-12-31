@@ -2432,3 +2432,214 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 当前审计扫描确认：基线仅发现 Installer 内 config-yaml-quick-settings.test.js 存在重复直接调用；本批将其所在的重复 Admin 测试组从 Installer 移除。
 - 变更提交后必须以最终 dev HEAD 检查 Branch Validation、Installer 相关路径契约及新增去重守卫结果；本台帐不预先宣称 CI 通过。
 - 不合并 main，不部署、不重启服务、不发布镜像或 Release。
+
+
+## 批次 130 — RouterOS x86_64 架构识别修复（2026-12-31）
+
+### 130.1 现场问题与根因
+- 用户在 MikroTik RouterOS x86_64 设备执行 `/import file-name=install-s5m-agent-routeros.rsc`，脚本在架构预检处报 `Unsupported architecture: x86_64`。
+- 脚本原白名单错误地接受 `x86`，却没有接受 RouterOS 实际返回的 `x86_64`；错误文案将 x86/AMD64 混为一谈，可能误放行 32 位 x86。
+- RouterOS 架构名 `x86_64` 对应镜像平台 `linux/amd64`；32 位 x86 不受发布镜像支持。
+
+### 130.2 修复
+- 安装脚本白名单调整为 RouterOS `x86_64`、兼容别名 `amd64` 和 `arm64`。
+- 明确拒绝 32 位 `x86` 与 `arm`，错误提示与实际支持平台一致。
+- 将架构映射加入 Agent 镜像工作流契约测试，防止后续回归。
+
+### 130.3 验收边界
+- 仅在 `dev` 修改；不修改 `main`，不部署、不触发稳定版晋级、不更新 GHCR `stable` 标签。
+- 需以最终提交 SHA 对应的 Agent image contract / Branch Validation CI 验证通过为准；RouterOS 实机重新导入验证仍需在用户设备上完成。
+
+
+## 批次 131 — RouterOS Container device-mode 布尔判断修复（2026-12-31）
+
+### 131.1 现场证据与根因
+- 用户设备为 RouterOS x86_64；/system/device-mode/print 显示 container: yes，且 features 列表包含 container。
+- 用户已执行 /system/device-mode/update container=yes 并完成设备断电确认；重启后再次查看仍显示启用，但安装脚本持续在 Container device-mode 预检处报错。
+- 审计 dev 当前安装脚本发现：/system/device-mode/get container 的内部属性类型为布尔值，CLI 文本界面将启用状态显示为 yes。原脚本将返回值与字符串 "yes" 比较，导致已启用时仍错误拒绝安装。
+- 该错误发生在创建 bridge、VETH、NAT、挂载目录和容器之前；本次修复不需要清理已创建的网络或容器资源。
+
+### 131.2 统一修复
+- scripts/install-s5m-agent-routeros.rsc：将 Container device-mode 预检改为与布尔值 true 比较，保持 fail-closed；当实际值为 false 时仍拒绝继续安装。
+- scripts/tests/s5m-agent-image-workflow-contract.py：增加静态回归断言，要求脚本使用布尔比较，并禁止重新引入与字符串 "yes" 的比较。
+- 不改变 RouterOS 设备安全设置、不绕过物理确认、不改变镜像、架构白名单、存储目录、网络拓扑、容器参数或 stable 标签。
+
+### 131.3 验收与边界
+- 仅修改 dev；不修改 main，不合并、不部署、不发布镜像、不晋级 GHCR stable。
+- 需以修复后最新 dev HEAD 的 Agent image contract 和 Branch Validation Actions 结果为准；CI 未完成前不宣称验证通过。
+- CI 通过后，用户重新下载 dev 安装脚本并在 RouterOS 实机导入，确认设备模式预检通过；后续若出现错误，再按实际阶段定位。
+
+
+## 批次 132 — RouterOS 容器挂载参数名称修复（2026-12-31）
+
+### 132.1 实机错误与根因
+- 用户在 x86_64 RouterOS 设备重新下载 dev 安装脚本后，架构与 device-mode 预检通过，并成功输出可用内存、RouterOS 存储及所选存储根目录。
+- 安装在 `/container/add` 阶段失败：`bad parameter mounts`，定位到脚本原调用 `/container/add ... mounts=$mountList`。
+- 对照 MikroTik 当前 RouterOS Container CLI Reference：容器引用挂载列表的参数名称为 `mountlists`（复数）；`/container/mounts/add` 中的 `list=` 用于定义挂载列表。原脚本将该引用误写为 `mounts=`，设备因此拒绝创建容器。
+- 本次错误发生在容器创建/镜像拉取之前；此前 mount list 与网络对象由脚本的错误回滚分支按本次运行捕获的 ID 尝试清理。存储目录按设计保留，不应递归删除。
+
+### 132.2 统一修复
+- `scripts/install-s5m-agent-routeros.rsc`：将 `/container/add` 的参数从 `mounts=$mountList` 改为 `mountlists=$mountList`；保留 `/container/mounts/add list=$mountList src=$dataPath dst="/data"` 的定义方式。
+- `scripts/tests/s5m-agent-image-workflow-contract.py`：增加契约断言，要求容器创建使用 `mountlists=`，禁止回归为 `mounts=`，并检查数据挂载列表仍被定义。
+- 依据：MikroTik RouterOS Manual — Container 与 CLI Reference：`https://manual.mikrotik.com/docs/docs/containers/`（Container 文档）及 `https://manual.mikrotik.com/docs/cli-reference/container/`（CLI 参数表）。
+
+### 132.3 验收边界
+- 仅修改 `dev`；不修改 `main`，不合并、不部署、不发布镜像、不晋级 GHCR `stable`。
+- 需以本批最终 SHA 的 Agent installer/image contract 与 Branch Validation Actions 结果为准；CI 未完成前不宣称验证通过。
+- CI 通过后，用户重新下载脚本并在 RouterOS 实机导入；继续按实际失败阶段排查，不要求用户手动删除保留的数据目录。
+
+
+## 批次 133 — RouterOS 安装工作流契约同步（2026-12-31）
+
+- 审计批次 132 的首次 CI 日志发现，独立工作流 `.github/workflows/s5m-routeros-installer.yml` 仍保留过期架构断言：要求旧的 `x86` 字符串，而当前安装脚本正确支持 `x86_64` / `amd64` / `arm64` 并拒绝 32 位 x86。
+- 同一工作流原先只检查挂载定义存在，没有断言 `/container/add` 使用 RouterOS 正确参数 `mountlists=`，因此未能提前捕获本次实机参数错误。
+- 已同步工作流门禁：验证三种受支持架构、显式拒绝 32 位 x86；验证 `mountlists=$mountList`，并禁止 `mounts=$mountList`。
+- 本批只调整 dev 的 RouterOS installer workflow 和台帐，不修改 main，不发布/晋级 stable。需以本次最终 dev HEAD 的 Installer workflow、Branch Validation 与 Agent image contract 全部通过为准。
+
+## 批次 134 — RouterOS root-dir 预创建冲突与安全重试修复（2026-12-31）
+
+### 134.1 实机错误与根因
+- 用户在 RouterOS x86_64 实机完成架构、device-mode、存储预检，并通过 `mountlists=` 参数校验后，`/container/add` 报错：`root-dir /containers/s5m-agent already exists`。
+- 审计发现安装脚本先用 `/file/add` 创建了 `containers/s5m-agent`，随后又把同一路径传给 `/container/add root-dir=`。RouterOS 在创建容器时要求该 root-dir 路径尚不存在，因此脚本自身预创建目录导致必然冲突。
+- 此前失败回滚按设计保留了存储目录；这次失败发生在容器创建/镜像拉取前，现有 root-dir 是脚本预创建的目录，不代表镜像下载成功。
+
+### 134.2 统一修复
+- `scripts/install-s5m-agent-routeros.rsc`：目录创建清单移除 `containers/s5m-agent`，只创建 root-dir 的父目录 `containers`；保留 Agent 持久化数据目录 `s5m-agent/data` 与临时目录创建。
+- 将 root-dir 路径计算提前到资源创建前，并增加 fail-closed 检查：若 root-dir 已存在，明确提示检查并仅在确认是未使用的空目录后清理；脚本不会递归删除任何目录或潜在镜像数据。
+- `scripts/tests/s5m-agent-image-workflow-contract.py`：增加目录清单断言，防止再次预创建 root-dir，并检查 stale root-dir 防护与 `mountlists=` 参数保持正确。
+- 本次不自动删除 RouterOS 现存目录，不改变用户选择的内置存储，不修改网络拓扑、Agent 数据挂载或 stable 镜像标签。
+
+### 134.3 实机重试与验收边界
+- 用户设备当前的 `containers/s5m-agent` 是旧脚本创建的 root-dir；在重新导入修复版之前，必须先检查该目录内容。只有确认目录为空且没有任何容器引用时，才删除这个目录条目；不得递归清理 `s5m-agent/data`。
+- 本批仅在 `dev` 修改；不修改 `main`，不合并、不部署、不发布镜像、不晋级 GHCR `stable`。
+- 需以本批最终 SHA 对应的 Agent image contract、RouterOS installer workflow 与 Branch Validation 结果为准；CI 未通过前不要求用户重新导入，也不宣称安装成功。
+- CI 首轮发现新增契约测试误将 `routeros`（`agent/Dockerfile.routeros`）变量用于检查安装脚本，触发 `IndexError`；已修正为直接读取 `scripts/install-s5m-agent-routeros.rsc` 后再验证目录创建清单。该问题属于测试目标引用错误，不是安装脚本运行逻辑失败；以修正后的最终 SHA 重跑 CI 为准。
+
+## 批次 135 — RouterOS 7.20+ 容器生命周期状态标志兼容修复（2026-12-31）
+
+### 135.1 实机错误与根因
+- 用户在 RouterOS x86_64 实机重新导入 dev 安装脚本后，架构、device-mode、存储目录、挂载列表及 root-dir 预检均通过，执行到镜像拉取状态检查时失败：`input does not match any value of value-name (/container/get (value-name))`。
+- 安装脚本使用旧式 `/container/get $containerId status` 并把生命周期当作 `status` 字段。RouterOS 7.20 起容器生命周期状态已改为 flags；当前 CLI Reference 列出 stopped、starting、running、downloading/extracting、download/extract failed、starting-with-healthcheck、healthy、unhealthy 等标志。
+- 因此不能通过调整 `get` 参数名称解决，必须改用 `/container/print count-only where ...` 检查状态标志。
+
+### 135.2 统一修复
+- `scripts/install-s5m-agent-routeros.rsc`：删除容器 `status` 属性读取；镜像拉取阶段轮询 extracting/stopped/running/failed 标志，下载/解压失败立即 fail closed，十分钟超时保留容器和下载数据供诊断。
+- 镜像就绪后仅在 stopped 标志存在时启动容器；随后轮询 running、starting、starting-with-healthcheck 标志，最长等待 60 秒，未运行则报错并保留现场。最终状态变量只在确认 running 后设为 `running`。
+- `scripts/tests/s5m-agent-image-workflow-contract.py`：增加契约断言，禁止重新引入 `/container/get ... status`，并要求生命周期逻辑检查 extracting/stopped/running/failed/starting/starting-with-healthcheck。
+- 依据：MikroTik RouterOS CLI Reference — Container（状态 flags）；RouterOS 7.20 起容器状态从 status 字段迁移为 flags。官方文档：https://manual.mikrotik.com/docs/cli-reference/container/ 。
+
+### 135.3 验收边界
+- 仅在 `dev` 修改；不修改 `main`，不合并、不部署、不发布镜像、不晋级 GHCR `stable`。
+- 必须以本批最终 dev HEAD 的 Agent image contract、RouterOS installer workflow 与 Branch Validation 结果为准；静态契约通过不等于 RouterOS 实机安装成功。
+- 用户当前失败发生在容器状态轮询阶段；此前创建的容器、镜像层及存储目录必须保留检查，不得清理或重新导入覆盖。
+
+- 首轮 RouterOS Installer CI 在脚本契约步骤发现独立工作流仍断言旧的 `/container/get $containerId status`，属于门禁未同步；已在 dev 更新 `.github/workflows/s5m-routeros-installer.yml`，改为禁止旧 status 读取并检查 extracting/stopped/running/failed flags。该首轮失败不代表新状态轮询脚本运行失败；以同步门禁后的最终 HEAD 重跑结果为准。
+
+
+## 批次 136 — 修复 RouterOS Container 全局 tmpdir 属性读取参数（2026-12-31）
+
+### 136.1 实机证据与根因
+- 用户在 MikroTik RouterOS 7.25.3 x86_64 实机执行 `/container/config/print`，确认当前 `tmpdir: /tmp`。
+- 用户实机执行 `:put [/container/config/get value-name=tmpdir]`，成功返回 `/tmp`，直接确认该版本正确读取语法必须显式使用 `value-name=tmpdir`。
+- 审计 dev 安装脚本发现，安装前保存旧 tmpdir 和失败回滚前比较 tmpdir 的两处调用均写成 `/container/config/get tmpdir`，将属性名作为位置参数，触发 RouterOS `value-name` 参数错误。此前将该错误归因于容器生命周期 flags 的判断不准确；用户实测已证明 extracting/stopped 查询可正常执行，且当前容器表为空。
+
+### 136.2 统一修复
+- `scripts/install-s5m-agent-routeros.rsc`：两处读取统一改为 `/container/config/get value-name=tmpdir`；保留原有 tmpdir 备份、失败回滚时条件比较及恢复逻辑。
+- `scripts/tests/s5m-agent-image-workflow-contract.py`：新增断言，要求恰好存在两处正确读取，并禁止旧式位置参数。
+- `.github/workflows/s5m-routeros-installer.yml`：同步加入相同参数检查，避免独立 RouterOS Installer 工作流漏检。
+- 不改 tmpdir 默认值、不改变用户内置存储选择、不清理任何目录或镜像层、不改变容器生命周期 flags、网络或挂载设计。
+
+### 136.3 验收边界
+- 仅修改 `dev`；不修改 `main`，不合并、不部署、不发布镜像、不晋级 GHCR `stable`。
+- 以最终 dev HEAD 的 Agent image contract、RouterOS installer workflow 和 Branch Validation CI 结果为准；静态检查通过不等于 RouterOS 实机安装成功。
+- CI 全绿后再让用户重新获取脚本并实机导入；本次实机确认仅验证 getter 语法，不代表容器安装已完成。
+
+
+## 批次 137 — 修复 RouterOS 安装脚本字符串转义语法错误（2026-12-31）
+
+### 137.1 实机错误与根因
+- 用户从 dev 下载批次 136 脚本后执行 /import，RouterOS 报 expected end of command (line 222 column 151)；错误发生于脚本解析阶段，尚未执行容器创建或镜像拉取。
+- 对照 dev 安装脚本，第 222 行启动超时错误文案及第 251 行日志提示均嵌入 topics~"container" 并使用多重反斜杠转义。第 222 行实际含 8 个反斜杠，导致 RouterOS 解析器无法正确识别字符串边界。
+- 本问题与 tmpdir getter、容器状态 flags、设备存储、网络连通性及镜像拉取无关。
+
+### 137.2 统一修复
+- scripts/install-s5m-agent-routeros.rsc：将第 222 行错误文案和第 251 行日志提示改为不包含嵌套引号的普通文本，分别提示检查容器详情及通过 /log/print 查看容器事件。
+- scripts/tests/s5m-agent-image-workflow-contract.py：增加回归断言，要求两条新提示文案存在并禁止重新引入 topics~ 嵌套引号过滤。
+- .github/workflows/s5m-routeros-installer.yml：同步增加相同脚本契约检查。
+- 不改变启动轮询、60 秒超时、失败回滚、存储目录保留、网络拓扑、镜像版本及 tmpdir 恢复逻辑。
+
+### 137.3 验收边界
+- 仅修改 dev；不修改 main，不合并、不部署、不发布镜像、不晋级 GHCR stable。
+- 必须以最新 dev HEAD 的 RouterOS Installer、Agent image contract、Branch Validation 与文档校验结果为准；CI 通过只证明静态门禁通过，仍需 RouterOS 实机重新导入验证。
+- 用户无需清理目录或容器数据；CI 全绿后再提供新的下载命令。
+
+## 批次 138 — RouterOS 容器创建可见性轮询与部署手册命令补齐（2026-12-31）
+
+### 138.1 现场证据与审计结论
+- 用户在 RouterOS 7.25.3 x86_64 实机已通过脚本导入解析和 Preflight，脚本进入镜像拉取/解压轮询；现场连续输出 `extracting=0; stopped=0; running=0; failed=0`。
+- 原轮询只读取生命周期 flags，没有同时确认 `s5m-agent` 容器记录是否已在 `/container` 菜单中可见。因此四个计数同时为 0 时，脚本无法区分容器记录尚未出现、记录消失或存在未覆盖的状态，可能持续等待十分钟后才超时。
+- 本次不把现场零计数直接推断为 GHCR、DNS 或镜像架构故障；需先把“容器对象存在性”与“对象生命周期 flags”分开观测。MikroTik 官方 CLI Reference 将 downloading/extracting、stopped、running、download/extract failed 列为独立 flags；官方 Container 手册说明添加容器会异步下载/解包，完成后需手动启动。
+
+### 138.2 统一修复
+- `scripts/install-s5m-agent-routeros.rsc`：在镜像轮询前增加最多 60 秒的容器记录可见性检查；只有 `/container/print count-only where name=$containerName` 确认对象存在后，才刷新容器 ID 并读取生命周期 flags。
+- 镜像轮询每次同时输出容器记录数和 extracting/stopped/running/failed 计数；对象在下载期间消失时立即 fail closed，避免把空结果当作下载中状态；十分钟超时文案明确说明未观察到任何认可的生命周期 flag，并保留目录/镜像现场。
+- `docs/ROUTEROS_NATIVE_AGENT_CN.md`：补齐 RouterOS 7.25.3 前置条件、架构、默认稳定镜像标签、内置存储与网段说明、准确 fetch/import 命令、成功判定、检查命令及非破坏性故障处理。
+- `docs/AGENT-DEPLOYMENT.md`：增加 RouterOS 专项手册入口。
+- `scripts/tests/s5m-agent-image-workflow-contract.py` 与 `.github/workflows/s5m-routeros-installer.yml`：新增容器记录可见性和生命周期输出契约；检查手册中 fetch/import 命令和运行成功判据；RouterOS 手册路径纳入独立 Installer workflow 触发范围。
+
+### 138.3 安全与验收边界
+- 仅修改 `dev`；不修改 `main`，不合并、不部署、不发布镜像、不晋级 GHCR `stable`。
+- 不删除或覆盖设备现有容器、root-dir、持久化数据、tmp 或镜像层；实机现场仍需用户提供本次脚本的最终输出及必要的 `/container/print detail`、`/log/print` 结果。
+- CI 通过只证明脚本/文档静态契约通过，不等于 RouterOS 实机安装成功；必须在最终 dev HEAD 上检查 Installer、Agent image contract、Branch Validation 与 Documentation validation。
+
+## 批次 139 — RouterOS 容器计数输出契约断言校正（2026-12-31）
+
+### 139.1 CI 失败根因
+- 批次 138 的 Branch Validation 中，Agent unit tests/race/build job 在执行 `scripts/tests/s5m-agent-image-workflow-contract.py` 时失败。
+- 失败断言错误地要求脚本源文件包含连续字面量 `container=$containerCount`；实际 RouterOS 输出采用字符串拼接 `"container=" . $containerCount`。这是测试/工作流 grep 断言与真实源码写法不匹配，不是 Go 测试失败，也不构成 RouterOS 执行故障证据。
+
+### 139.2 修复
+- Python 契约测试改为检查实际字符串拼接表达式。
+- RouterOS Installer workflow 的 shell grep 同步检查实际表达式。
+- 保留容器记录可见性检查、生命周期状态轮询及故障保护逻辑，不通过删减测试或删掉运行时检查绕过失败。
+
+### 139.3 验收边界
+- 仅修改 `dev`；不修改 `main`，不合并、不发布镜像、不晋级 stable。
+- 需在最新 dev HEAD 上重新确认 Branch Validation、RouterOS Installer 与 Documentation validation 的实际结果；当前不宣称 CI 通过或 RouterOS 实机安装成功。
+
+
+## 批次 140 — RouterOS Installer CI 触发范围补齐（2026-12-31）
+
+- 审计发现 RouterOS Installer workflow 的 `push.paths` 仅监听安装脚本和自身；部署手册与契约测试变更不会单独触发 Installer 验证，导致最近提交的手册/断言修复只有 Branch Validation 与 Documentation validation 运行。
+- 将 `scripts/tests/s5m-agent-image-workflow-contract.py` 和 `docs/ROUTEROS_NATIVE_AGENT_CN.md` 纳入 dev push 触发范围，与既有 pull_request 触发范围对齐。
+- 仍保留 `workflow_dispatch` 手动运行入口。
+- 仅修改 dev；不修改 main、不合并、不发布 stable。需检查最新 HEAD 的 Branch Validation、Documentation validation 和 RouterOS Installer 结果，不能以旧 SHA 的结果代替。
+
+
+## 批次 141 — S5M-Agent 机器码复制按钮视觉优化（2026-12-31）
+
+### 141.1 调整内容
+- `agent/index.html`：移除“复制机器码”按钮文字前的方框字符，按钮仅显示“复制机器码”。
+- `agent/assets/registration.css`：将按钮由白底改为浅蓝填充背景，调整边框与文字颜色，增加 hover、active 和键盘 focus-visible 状态；保持按钮尺寸紧凑并与设备信息区的浅蓝色系协调。
+- 不修改 `copyMachineId()`、机器码读取逻辑、复制 API、设备授权/连接状态或服务器绑定流程。
+
+### 141.2 验收边界
+- 仅在 dev 修改；不直接修改 main，不发布镜像、不晋级 stable。
+- 以本批最终 dev HEAD 的 Branch Validation（Admin JS/CSS 等相关检查）和 Installer Validation 结果为准；静态 CI 通过不替代 iOS Safari 实机视觉验收。
+
+
+## 批次 142 — 修复手动晋级 S5M-Agent stable 工作流版本输出 Shell 引号错误（2026-12-31）
+
+### 142.1 失败证据与根因
+- `Promote S5M-Agent stable images #1`（run `52949707050`）失败于 job `Verify selected version and update stable aliases` 的第一步 `Validate manually selected version`。
+- 日志显示输入版本 `2.4.3` 已通过版本格式正则，但脚本在写入 `GITHUB_OUTPUT` 时因结束双引号缺失，触发 Bash：`unexpected EOF while looking for matching '\"'`（exit 2）。
+- 失败发生在任何 Release 资产下载、GHCR 镜像检查或 stable 标签写入之前；本次 run 没有执行 stable 晋级。
+
+### 142.2 修复与防回归
+- `.github/workflows/s5m-agent-stable.yml`：将版本输出修正为完整的 `echo "version=$VERSION" >> "$GITHUB_OUTPUT"`。
+- `scripts/tests/s5m-agent-image-workflow-contract.py`：增加精确正确行断言，并拒绝缺失结束引号的旧写法，避免仅通过 YAML 解析却漏掉运行时 Bash 语法错误。
+- 不改变版本输入规则、Release/资产/SHA256 校验、多架构校验、stable digest 验证或失败回滚逻辑。
+
+### 142.3 验收边界
+- 仅在 dev 修复；不直接修改 main，不触发 stable workflow，不更新 GHCR stable 标签。
+- 以本批最终 dev HEAD 的 Branch Validation、Agent image workflow contract 与 Documentation validation 为准。CI 静态验证通过后，仍需明确选择正式版本并手动触发 main 上的 stable workflow；本批不自动执行该晋级。

@@ -694,24 +694,6 @@ do_recreate() {
 
   local -a effective_port_map=("${PORT_MAP[@]}")
 
-  # Full reset creates a root-only recovery archive. It is removed only
-  # after the replacement container has passed all deployment verification.
-  if [[ "${wipe_data}" == "true" && -d "${DATA_DIR}" ]]; then
-    command -v tar >/dev/null 2>&1 || { err "找不到 tar，拒绝删除持久化数据"; return 1; }
-    wipe_backup_path="$(umask 077; mktemp --suffix=.tar.gz "${DATA_DIR}.backup.$(date -u +%Y%m%dT%H%M%SZ).${BASHPID}.XXXXXX")" || {
-      err "无法创建 root 私有数据备份"
-      return 1
-    }
-    log "完整重装前备份持久化数据到 ${wipe_backup_path}"
-    if ! (umask 077; tar -C "$(dirname -- "${DATA_DIR}")" -czf "${wipe_backup_path}" "$(basename -- "${DATA_DIR}")") ||
-       ! chmod 0600 -- "${wipe_backup_path}" ||
-       ! tar -tzf "${wipe_backup_path}" >/dev/null 2>&1; then
-      err "数据备份、权限或完整性校验失败，拒绝删除数据；保留备份现场：${wipe_backup_path}"
-      return 1
-    fi
-    log "数据备份完整性验证通过；仅在完整重装验收成功后自动清理：${wipe_backup_path}"
-  fi
-
   local -a host_publish_args=()
   local host_i
   for ((host_i=0; host_i<${#effective_port_map[@]}; host_i++)); do
@@ -725,19 +707,66 @@ do_recreate() {
   if ! s5m_host_isolation_bootstrap_assets "$SCRIPT_DIR"; then err "Linux Docker Host 执行器组件初始化失败；未停止旧容器"; return 1; fi
   if ! s5m_host_isolation_prepare "$IMAGE" "$CONTAINER_NAME" "$host_bindings_file" "${host_publish_args[@]}"; then err "Host Isolation 执行器或已启用策略准备失败；未停止旧容器"; return 1; fi
 
-  # Fail-stop transition: remove the old container without renaming or restarting it.
+  # Full reset must snapshot a quiescent data directory. Prepare all guards
+  # first, then stop the old writer before creating the recovery archive.
+  local old_container_stopped=false old_container_was_running=false old_container_state
   if container_exists; then
-    log "停止旧容器：${CONTAINER_NAME}"
+    old_container_state="$(docker inspect "${CONTAINER_NAME}" --format '{{.State.Status}}' 2>/dev/null)" || {
+      err "无法读取旧容器状态；拒绝停止容器或操作数据目录"
+      return 1
+    }
+    [[ "${old_container_state}" == "running" ]] && old_container_was_running=true
+    log "停止旧容器：${CONTAINER_NAME}（先静默数据目录，再备份）"
     if ! stop_container_checked "${CONTAINER_NAME}"; then
-      err "无法确认旧容器已停止；部署停止，不执行自动恢复"
+      err "无法确认旧容器已停止；拒绝备份或删除数据"
       return 1
     fi
+    old_container_stopped=true
+  fi
+
+  if [[ "${wipe_data}" == "true" && -d "${DATA_DIR}" ]]; then
+    command -v tar >/dev/null 2>&1 || {
+      err "找不到 tar，拒绝删除持久化数据"
+      if [[ "${old_container_was_running}" == "true" ]] && ! docker start "${CONTAINER_NAME}" >/dev/null; then
+        err "备份前置条件失败，且旧容器重新启动失败；请人工检查容器状态"
+      fi
+      return 1
+    }
+    wipe_backup_path="$(umask 077; mktemp --suffix=.tar.gz "${DATA_DIR}.backup.$(date -u +%Y%m%dT%H%M%SZ).${BASHPID}.XXXXXX")" || {
+      err "无法创建 root 私有数据备份"
+      if [[ "${old_container_was_running}" == "true" ]] && ! docker start "${CONTAINER_NAME}" >/dev/null; then
+        err "备份创建失败，且旧容器重新启动失败；请人工检查容器状态"
+      fi
+      return 1
+    }
+    log "完整重装前备份持久化数据到 ${wipe_backup_path}"
+    if ! (umask 077; tar -C "$(dirname -- "${DATA_DIR}")" -czf "${wipe_backup_path}" "$(basename -- "${DATA_DIR}")") ||
+       ! chmod 0600 -- "${wipe_backup_path}" ||
+       ! tar -tzf "${wipe_backup_path}" >/dev/null 2>&1; then
+      err "数据备份、权限或完整性校验失败，拒绝删除数据；保留备份现场：${wipe_backup_path}"
+      if [[ "${old_container_was_running}" == "true" ]]; then
+        if docker start "${CONTAINER_NAME}" >/dev/null; then
+          log "备份失败，旧容器已重新启动；原数据目录未删除"
+        else
+          err "备份失败且旧容器重新启动失败；请人工检查容器状态，原数据目录仍保留"
+        fi
+      fi
+      return 1
+    fi
+    log "数据备份完整性验证通过；仅在完整重装验收成功后自动清理：${wipe_backup_path}"
+  fi
+
+  # Once the verified snapshot exists, remove the stopped old container.
+  if container_exists; then
     if ! docker rm "${CONTAINER_NAME}" >/dev/null; then
-      err "旧容器删除失败；部署停止，不自动重新启动旧容器"
+      err "旧容器删除失败；部署停止，备份保留：${wipe_backup_path:-无}"
+      if [[ "${old_container_stopped}" == "true" ]]; then
+        warn "旧容器仍保留但已停止；请检查后手动启动，避免覆盖现场"
+      fi
       return 1
     fi
     if docker container inspect "${CONTAINER_NAME}" >/dev/null 2>&1; then
-      err "旧容器删除后仍可见；部署停止，不自动恢复"
+      err "旧容器删除后仍可见；部署停止，备份保留：${wipe_backup_path:-无}"
       return 1
     fi
   fi

@@ -5,11 +5,15 @@ on:
     branches: [dev]
     paths:
       - "scripts/install-s5m-agent-routeros.rsc"
+      - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
+      - "docs/audits/implementation-plan-ledger-2026-12-28.md"
       - ".github/workflows/s5m-routeros-installer.yml"
   push:
     branches: [dev]
     paths:
       - "scripts/install-s5m-agent-routeros.rsc"
+      - "scripts/tests/s5m-agent-image-workflow-contract.py"
+      - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
       - ".github/workflows/s5m-routeros-installer.yml"
   workflow_dispatch:
 
@@ -36,10 +40,21 @@ jobs:
           test -s "$file"
           grep -Fq ':local image "ghcr.io/tony855/s5m-agent-routeros:stable"' "$file"
           grep -Fq ':local requiredVersion "7.25.3"' "$file"
-          grep -Fq '($architecture != "x86") && ($architecture != "arm64")' "$file"
+          grep -Fq '($architecture != "x86_64")' "$file"
+          grep -Fq '($architecture != "amd64")' "$file"
+          grep -Fq '($architecture != "arm64")' "$file"
+          if grep -Fq '($architecture != "x86")' "$file"; then
+            echo "32-bit x86 must remain unsupported"
+            exit 1
+          fi
           grep -Fq 'remote-image=$image' "$file"
           grep -Fq 'root-dir=' "$file"
           grep -Fq '/container/mounts/add' "$file"
+          grep -Fq 'mountlists=$mountList' "$file"
+          if grep -Fq 'mounts=$mountList' "$file"; then
+            echo "Use RouterOS container add parameter mountlists=, not mounts="
+            exit 1
+          fi
           grep -Fq 'dst="/data"' "$file"
           grep -Fq '/interface/bridge/add' "$file"
           grep -Fq '/interface/veth/add' "$file"
@@ -53,11 +68,34 @@ jobs:
           grep -Fq 'built-in root file store' "$file"
           grep -Fq '/system/resource/get free-memory' "$file"
           grep -Fq '/system/resource/get free-hdd-space' "$file"
+          grep -Fq 'Container registration check (' "$file"
+          grep -Fq 'where name=$containerName]' "$file"
+          grep -Fq 'container=" . $containerCount' "$file"
+          grep -Fq 'Container record disappeared during image pull/extraction.' "$file"
+          grep -Fq 'No recognized extracting/stopped/running/failed flag was observed' "$file"
           grep -Fq 'for attempt from=1 to=60' "$file"
-          grep -Fq '/container/get $containerId status' "$file"
+          if grep -Fq '/container/get $containerId status' "$file"; then
+            echo "RouterOS 7.20+ container lifecycle must use flags, not the removed status property"
+            exit 1
+          fi
+          grep -Fq 'where name=$containerName and extracting' "$file"
+          grep -Fq 'where name=$containerName and stopped' "$file"
+          grep -Fq 'where name=$containerName and running' "$file"
+          grep -Fq 'where name=$containerName and failed' "$file"
           grep -Fq '/container/start $containerId' "$file"
           grep -Fq 'Image pull/extraction did not finish within 10 minutes' "$file"
           grep -Fq 'did not reach running state' "$file"
+          grep -Fq 'Inspect /container/print detail and RouterOS container logs.' "$file"
+          grep -Fq 'Inspect logs with /log/print and filter for container events.' "$file"
+          manual="docs/ROUTEROS_NATIVE_AGENT_CN.md"
+          grep -Fq 'dst-path=install-s5m-agent-routeros-dev.rsc' "$manual"
+          grep -Fq '/import file-name=install-s5m-agent-routeros-dev.rsc' "$manual"
+          grep -Fq 'Container status: running' "$manual"
+          grep -Fq '/container/print detail where name="s5m-agent"' "$manual"
+          if grep -Fq 'topics~' "$file"; then
+            echo "Avoid nested quoted RouterOS log filters in script strings"
+            exit 1
+          fi
           grep -Fq ':onerror installError in={' "$file"
           grep -Fq 'Container stop during rollback' "$file"
           grep -Fq '/container/mounts/remove $mountId' "$file"
@@ -67,6 +105,11 @@ jobs:
           grep -Fq '/ip/address/remove $gatewayAddressId' "$file"
           grep -Fq '/interface/bridge/remove $bridgeId' "$file"
           grep -Fq 'container/config/set tmpdir=$previousTmpdir' "$file"
+          grep -Fq '/container/config/get value-name=tmpdir' "$file"
+          if grep -Fq '/container/config/get tmpdir' "$file"; then
+            echo "RouterOS config getter must use value-name=tmpdir"
+            exit 1
+          fi
           grep -Fq 'Storage directories and partial image data were retained' "$file"
           grep -Fq 'A route already exists for ' "$file"
           grep -Fq 'An interface already uses network ' "$file"

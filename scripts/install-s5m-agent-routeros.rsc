@@ -19,8 +19,8 @@
 # - Ensure the GHCR package is public, or configure registry credentials manually.
 #
 # This script intentionally refuses to overwrite existing resources.
-# Supported RouterOS architectures: x86 (AMD64) and arm64.
-# 32-bit arm is unsupported by the published image and is rejected.
+# Supported RouterOS architecture-name values: x86_64 (AMD64) and arm64.
+# 32-bit x86 and arm are unsupported by the published image and are rejected.
 
 # ===== User-adjustable installation variables =====
 # Set requiredVersion to "" to skip exact RouterOS version pinning.
@@ -51,14 +51,14 @@
     :error ("RouterOS version mismatch: required " . $requiredVersion . ", current " . $currentVersion)
 }
 
-:if (($architecture != "x86") && ($architecture != "arm64")) do={
+:if (($architecture != "x86_64") && ($architecture != "amd64") && ($architecture != "arm64")) do={
     :error ("Unsupported architecture: " . $architecture . ". S5M-Agent stable supports x86/AMD64 and arm64; 32-bit arm is not supported.")
 }
 
 :if ([:len [/system/package/find where name="container" and disabled=no]] = 0) do={
     :error "Container package is missing or disabled. Install the matching package and reboot."
 }
-:if ([/system/device-mode/get container] != "yes") do={
+:if ([/system/device-mode/get container] != true) do={
     :error "RouterOS Container device-mode is not enabled. Enable it and complete the required physical confirmation first."
 }
 
@@ -106,11 +106,17 @@
     }
 }
 
+# RouterOS creates root-dir as part of /container/add; it must not pre-exist.
+# Refuse stale paths before creating network resources; never delete possible image data.
+:if ([:len [/file/find where name=$rootPath]] > 0) do={
+    :error ("Container root-dir already exists: " . $rootPath . ". RouterOS requires this path not to exist before /container/add. Inspect it and remove it only if it is an empty stale directory not used by another container.")
+}
+
 :log info ("S5M-Agent RouterOS stable install starting; RouterOS=" . $currentVersion . "; architecture=" . $architecture . "; image=" . $image)
 
-# Create persistent storage first. RouterOS creates directories with /file/add.
-# Parents are created before children; existing directories are reused.
-# A same-named regular file is a hard error rather than being overwritten.
+# Create persistent data and temporary directories first.
+# RouterOS creates root-dir itself during /container/add, so only its parent is created here.
+# Existing persistent data directories are reused; same-named regular files are never overwritten.
 :local bridgeId ""
 :local gatewayAddressId ""
 :local vethId ""
@@ -119,10 +125,10 @@
 :local mountId ""
 :local containerId ""
 :local containerCreated false
-:local previousTmpdir [/container/config/get tmpdir]
+:local previousTmpdir [/container/config/get value-name=tmpdir]
 
 :onerror installError in={
-:foreach dir in {"tmp";"containers";"containers/s5m-agent";"s5m-agent";"s5m-agent/data"} do={
+:foreach dir in {"tmp";"containers";"s5m-agent";"s5m-agent/data"} do={
     :local dirPath $dir
     :if ($storage != "") do={
         :set dirPath ($storage . "/" . $dir)
@@ -170,38 +176,76 @@
 :put ("Selected storage root: " . $rootPath)
 :put "Note: MikroTik recommends external storage for containers; internal-flash capacity and endurance are device-dependent."
 
-:set containerId [/container/add name=$containerName remote-image=$image interface=$vethName root-dir=$rootPath mounts=$mountList start-on-boot=yes logging=yes]
+:set containerId [/container/add name=$containerName remote-image=$image interface=$vethName root-dir=$rootPath mountlists=$mountList start-on-boot=yes logging=yes]
 :set containerCreated true
 
-# Wait for RouterOS to finish pulling and extracting the image.
-# Official RouterOS behavior: the container becomes status=stopped when extraction is complete.
-:if ([:len $containerId] = 0) do={ :set containerId [/container/find where name=$containerName] }
-:local pullComplete false
-:for attempt from=1 to=60 do={
-    :local pullStatus [/container/get $containerId status]
-    :put ("Image pull/extraction status (" . $attempt . "/60): " . $pullStatus)
-    :if (($pullStatus = "stopped") || ($pullStatus = "running")) do={
-        :set pullComplete true
+# RouterOS may return from /container/add before the named row is visible to print.
+# Confirm the row exists first; never interpret four zero lifecycle counts as success.
+:local containerVisible false
+:for attempt from=1 to=12 do={
+    :local containerCount [/container/print count-only where name=$containerName]
+    :put ("Container registration check (" . $attempt . "/12): container=" . $containerCount)
+    :if ($containerCount > 0) do={
+        :set containerVisible true
         :break
     }
-    :if ($pullStatus = "error") do={
-        :error "RouterOS reports container image pull/extraction error. Inspect /container/print detail and container logs."
+    :delay 5s
+}
+:if (!$containerVisible) do={
+    :error "RouterOS did not expose the newly added container record within 60 seconds. Inspect /container/print detail and RouterOS logs; existing storage and image data were retained."
+}
+# Refresh the item ID from the confirmed RouterOS container record.
+:set containerId [/container/find where name=$containerName]
+:if ([:len $containerId] = 0) do={
+    :error "Container record disappeared after creation. Inspect /container/print detail before retrying."
+}
+
+# RouterOS 7.20+ exposes container lifecycle as flags, not a status property.
+# Wait until image download/extraction finishes and the container is stopped.
+:local pullComplete false
+:for attempt from=1 to=60 do={
+    :local containerCount [/container/print count-only where name=$containerName]
+    :local extractingCount [/container/print count-only where name=$containerName and extracting]
+    :local stoppedCount [/container/print count-only where name=$containerName and stopped]
+    :local runningCount [/container/print count-only where name=$containerName and running]
+    :local failedCount [/container/print count-only where name=$containerName and failed]
+    :put ("Image pull/extraction check (" . $attempt . "/60): container=" . $containerCount . "; extracting=" . $extractingCount . "; stopped=" . $stoppedCount . "; running=" . $runningCount . "; failed=" . $failedCount)
+    :if ($containerCount = 0) do={
+        :error "Container record disappeared during image pull/extraction. Inspect /container/print detail and RouterOS logs."
+    }
+    :if ($failedCount > 0) do={
+        :error "RouterOS reports image download/extraction failure. Inspect /container/print detail and container logs."
+    }
+    :if (($extractingCount = 0) && (($stoppedCount > 0) || ($runningCount > 0))) do={
+        :set pullComplete true
+        :break
     }
     :delay 10s
 }
 :if (!$pullComplete) do={
-    :error "Image pull/extraction did not finish within 10 minutes. Container and downloaded data were retained; inspect /container/print detail before retrying."
+    :error "Image pull/extraction did not finish within 10 minutes. No recognized extracting/stopped/running/failed flag was observed; inspect /container/print detail and RouterOS logs. Container and downloaded data were retained."
 }
 
-:local readyStatus [/container/get $containerId status]
-:if ($readyStatus = "stopped") do={
+:local stoppedCount [/container/print count-only where name=$containerName and stopped]
+:if ($stoppedCount > 0) do={
     /container/start $containerId
-    :delay 5s
 }
-:set finalStatus [/container/get $containerId status]
-:if ($finalStatus != "running") do={
-    :error ("Container was created but did not reach running state; current status=" . $finalStatus . ". Inspect /container/print detail and /log/print where topics~\\\"container\\\".")
+:local started false
+:for attempt from=1 to=30 do={
+    :local runningCount [/container/print count-only where name=$containerName and running]
+    :local startingCount [/container/print count-only where name=$containerName and starting]
+    :local healthcheckCount [/container/print count-only where name=$containerName and starting-with-healthcheck]
+    :put ("Container startup check (" . $attempt . "/30): running=" . $runningCount . "; starting=" . $startingCount . "; healthcheck=" . $healthcheckCount)
+    :if ($runningCount > 0) do={
+        :set started true
+        :break
+    }
+    :delay 2s
 }
+:if (!$started) do={
+    :error "Container was created but did not reach running state within 60 seconds. Inspect /container/print detail and RouterOS container logs."
+}
+:set finalStatus "running"
 
 } do={
     :log error ("S5M-Agent RouterOS installation failed: " . $installError)
@@ -218,7 +262,7 @@
     :if ([:len $gatewayAddressId] > 0) do={ :onerror cleanupError in={ /ip/address/remove $gatewayAddressId } do={ :put ("Gateway-address rollback: " . $cleanupError) } }
     :if ([:len $bridgeId] > 0) do={ :onerror cleanupError in={ /interface/bridge/remove $bridgeId } do={ :put ("Bridge rollback: " . $cleanupError) } }
     # Restore the previous global tmpdir only if it still points to this installer's value.
-    :if ([/container/config/get tmpdir] = $tmpPath) do={
+    :if ([/container/config/get value-name=tmpdir] = $tmpPath) do={
         :onerror cleanupError in={ /container/config/set tmpdir=$previousTmpdir } do={ :put ("tmpdir restore failed: " . $cleanupError) }
     }
     :put "Rollback attempted for resources created by this run. Storage directories and partial image data were retained; inspect them before retrying."
@@ -228,7 +272,7 @@
 :put "Image: ghcr.io/tony855/s5m-agent-routeros:stable"
 :put ("Architecture: " . $architecture)
 :put ("Container status: " . $finalStatus)
-:put "Inspect logs: /log/print where topics~\\\"container\\\""
+:put "Inspect logs with /log/print and filter for container events."
 :put "Agent Web: http://172.30.250.2/"
 :put "Mihomo API is internal only: 127.0.0.1:8088 (inside container)"
 :local storageLabel "built-in root file store"

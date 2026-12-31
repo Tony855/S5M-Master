@@ -14,7 +14,7 @@
     .field-copy{min-width:0}.field-label{font-size:11px;color:var(--muted);margin-bottom:3px}
     .field-value{font-size:13px;overflow-wrap:anywhere;line-height:1.4}.machine-value{font:12px ui-monospace,monospace}
     button{border:0;cursor:pointer;font-weight:650}button:disabled{opacity:.5;cursor:not-allowed}
-    .copy{display:flex;align-items:center;gap:5px;padding:9px 10px;background:white;border:1px solid #c8d9f4;border-radius:8px;color:#24558f;font-size:11px;white-space:nowrap}
+    .copy{display:flex;align-items:center;justify-content:center;padding:9px 12px;background:#e5efff;border:1px solid #b8cff3;border-radius:8px;color:#174f91;font-size:11px;font-weight:700;white-space:nowrap;transition:background-color .15s ease,border-color .15s ease}\n    .copy:hover{background:#d8e8ff;border-color:#9dbcf0}.copy:active{background:#cbdfff}.copy:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
     .status-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:11px}
     .status-card{display:flex;align-items:center;gap:9px;padding:12px;border:1px solid var(--line);border-radius:11px}
     .status-icon{display:grid;place-items:center;flex:0 0 32px;width:32px;height:32px;border-radius:9px;background:#eff5ff;color:var(--blue)}

@@ -4,7 +4,66 @@ RouterOS Agent 镜像、导入脚本、支持架构和容器网络适配均由�
 
 - 构建定义：[`agent/Dockerfile.routeros`](../agent/Dockerfile.routeros)
 - 镜像构建工作流：[`s5m-agent-image.yml`](../.github/workflows/s5m-agent-image.yml)
+- 安装脚本：[`scripts/install-s5m-agent-routeros.rsc`](../scripts/install-s5m-agent-routeros.rsc)
 - 通用部署与镜像边界：[`Agent 部署说明`](AGENT-DEPLOYMENT.md)
 - 构建矩阵：[`Agent 构建矩阵`](S5M_AGENT_BUILD_MATRIX_CN.md)
 
-当前 RouterOS 目标为 Mihomo-only Agent，不包含 SmartDNS 服务、镜像变体或 SmartDNS ingress 管理。实际安装步骤以仓库内当前 RouterOS 脚本和对应版本说明为准；本页不再跳转到历史独立仓库。
+当前 RouterOS 目标为 Mihomo-only Agent，不包含 SmartDNS 服务、镜像变体或 SmartDNS ingress 管理。
+
+## 支持范围与前置条件
+
+- RouterOS 7.25.3（脚本默认执行精确版本检查；如需其他版本，必须先审计并调整脚本变量）。
+- 容器包已安装，`container` device-mode 已启用，并已完成 RouterOS 要求的物理确认。
+- 支持 RouterOS `x86_64`（OCI `linux/amd64`）和 `arm64`；不支持 32 位 `x86` / `arm`。
+- 脚本默认使用 `ghcr.io/tony855/s5m-agent-routeros:stable`。该标签必须已经由仓库的稳定版手动晋级工作流发布；PR 或 dev 脚本更新不会自动发布或移动 stable。
+- 安装脚本默认选择 RouterOS 内置 `flash/`（若设备以 disk 项暴露）或内置根文件存储；不会自动选择 USB/`disk1`。MikroTik 推荐容器数据放在外接存储，但本部署明确按设备配置使用内置存储。
+- 默认容器网段为 `172.30.250.0/24`。执行前确认该网段未被 LAN、VPN、其他路由域或现有容器网络使用。
+- 脚本拒绝覆盖同名容器、Bridge、VETH、挂载列表和 NAT 规则；不会递归删除目录、持久化数据或部分镜像层。
+
+## 下载并导入
+
+在 RouterOS Terminal 中逐条执行。使用独立文件名，避免旧文件或缓存造成误判：
+
+```routeros
+/tool fetch url="https://raw.githubusercontent.com/Tony855/S5M-Master/dev/scripts/install-s5m-agent-routeros.rsc" dst-path=install-s5m-agent-routeros-dev.rsc
+/import file-name=install-s5m-agent-routeros-dev.rsc
+```
+
+如需固定到某个已审计提交，将 URL 中的 `dev` 替换为完整 commit SHA；不要在生产安装时依赖会移动的分支引用。上面的命令只下载并运行安装脚本，不会构建或发布镜像。
+
+## 安装过程与成功判定
+
+脚本会依次检查 RouterOS 版本、架构、device-mode、存储空间、网段与同名资源；创建专用 Bridge/VETH/NAT 和 `/data` 持久化挂载；添加远程镜像容器；等待容器记录出现、镜像下载/解压结束；再启动容器并确认 `running`。
+
+**只有终端最终明确输出 `Container status: running` 才能判定容器已进入运行状态。** Preflight 成功、镜像下载开始、出现轮询计数或容器记录存在，都不代表安装完成。
+
+## 安装后检查
+
+```routeros
+/container/print detail where name="s5m-agent"
+/log/print
+/file print detail where name~"s5m-agent"
+/container/config/print
+```
+
+检查容器是否显示 running 标志、镜像 tag 是否正确、数据挂载列表是否指向 `/data`。如需查看实时日志，可使用：
+
+```routeros
+/log/print follow
+```
+
+Agent Web 的容器地址为 `http://172.30.250.2/`。本脚本不发布 Mihomo API 端口；8088 仅在容器内部使用。
+
+## 故障处理与安全边界
+
+- 如果安装脚本仍在轮询，先让本次执行完成，不要重复导入。
+- 若提示容器记录不存在或生命周期状态均为 0，执行 `/container/print detail` 与 `/log/print`，保留完整输出；不要先删除容器 root-dir、`s5m-agent/data`、tmp 或镜像层。
+- 若出现下载/解压失败，检查 RouterOS DNS、默认路由、HTTPS 出站连通性、GHCR 可访问性及日志。不要通过关闭设备安全限制或放宽防火墙到全网来绕过问题。
+- 若提示 `root-dir already exists`，先检查是否有容器引用该目录及其内容；不得递归删除。只有确认它是空的、未被任何容器使用的遗留目录后，才可由管理员单独处理。
+- 脚本失败时仅尝试回滚本次执行捕获 ID 的网络对象、挂载和容器；持久化目录及部分镜像数据会保留供诊断。重试前先检查现场，不能把保留目录当作安装成功，也不要直接清空。
+- 不要在 issue、截图或聊天中暴露注册授权 Token、主控凭据或其他密钥。
+
+## 相关官方文档
+
+- [MikroTik RouterOS Container 手册](https://manual.mikrotik.com/docs/containers/)
+- [MikroTik RouterOS Container CLI Reference](https://manual.mikrotik.com/docs/cli-reference/container/)

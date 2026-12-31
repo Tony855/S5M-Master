@@ -93,6 +93,16 @@ assert "retry_max_seconds" in downloader
 assert "SHA-256 does not match" in downloader
 assert "artifact URL is outside the HTTPS host allowlist" in downloader
 print("Independent S5M-Agent image workflow contract verified.")
+# RouterOS creates the container root-dir itself. The installer must create
+# only its parent and must fail closed on a stale pre-existing root-dir.
+routeros_installer = Path("scripts/install-s5m-agent-routeros.rsc").read_text(encoding="utf-8")
+routeros_dir_block = routeros_installer.split(':foreach dir in {', 1)[1].split('} do={', 1)[0]
+assert '"containers"' in routeros_dir_block
+assert '"containers/s5m-agent"' not in routeros_dir_block
+assert 'RouterOS creates root-dir as part of /container/add' in routeros_installer
+assert 'Container root-dir already exists:' in routeros_installer
+assert 'root-dir=$rootPath mountlists=$mountList' in routeros_installer
+
 
 
 # Dev publication is a separate, manually dispatched path. It must derive its
@@ -123,6 +133,9 @@ assert "inputs:" in stable_workflow and "version:" in stable_workflow
 assert "required: true" in stable_workflow and "type: string" in stable_workflow
 assert "refs/heads/main" in stable_workflow
 assert "INPUT_VERSION" in stable_workflow and "X.Y.Z or vX.Y.Z" in stable_workflow
+assert 'echo "version=$VERSION" >> "$GITHUB_OUTPUT"' in stable_workflow
+stable_output_lines = [line.strip() for line in stable_workflow.splitlines()]
+assert stable_output_lines.count('echo "version=$VERSION" >> "$GITHUB_OUTPUT"') == 1, "stable version output must appear exactly once with balanced shell quotes"
 assert "s5m-agent s5m-agent-routeros" in stable_workflow
 assert "imagetools inspect --raw" in stable_workflow
 assert 'unique == ["amd64", "arm64"]' in stable_workflow
@@ -140,3 +153,65 @@ assert "selected_digest" in stable_workflow
 assert "old_stable_digest" in stable_workflow
 assert "rollback_stable" in stable_workflow
 assert "Stable digest mismatch" in stable_workflow
+assert "Existing stable alias is required for safe rollback" in stable_workflow
+assert "Existing stable alias is not a valid linux/amd64 + linux/arm64 manifest" in stable_workflow
+assert 'if ! old_raw="$(docker buildx imagetools inspect --raw "$stable_ref" 2>/dev/null)"; then' in stable_workflow
+assert stable_workflow.index("Existing stable alias is required for safe rollback") < stable_workflow.index("trap rollback_stable EXIT")
+assert stable_workflow.index("old_stable_digest[$image]=") < stable_workflow.index("trap rollback_stable EXIT")
+
+
+# RouterOS installer must accept RouterOS's native x86_64 architecture-name
+# while rejecting legacy 32-bit x86; the published image is AMD64/ARM64 only.
+routeros_installer = Path("scripts/install-s5m-agent-routeros.rsc").read_text(encoding="utf-8")
+assert '($architecture != "x86_64")' in routeros_installer
+assert '($architecture != "amd64")' in routeros_installer
+assert '($architecture != "arm64")' in routeros_installer
+assert '($architecture != "x86")' not in routeros_installer
+assert "32-bit x86 and arm are unsupported" in routeros_installer
+
+# RouterOS device-mode properties are booleans internally even though the CLI
+# renders enabled values as "yes". Guard against comparing the property to a string.
+assert "[/system/device-mode/get container] != true" in routeros_installer
+assert '[/system/device-mode/get container] != "yes"' not in routeros_installer
+# RouterOS container creation accepts the mount-list reference as mountlists=.
+# The singular/plural CLI names are not interchangeable with "mounts=".
+assert "root-dir=$rootPath mountlists=$mountList" in routeros_installer
+assert "root-dir=$rootPath mounts=$mountList" not in routeros_installer
+assert "/container/mounts/add list=$mountList src=$dataPath dst=\"/data\"" in routeros_installer
+
+# RouterOS 7.20+ removed the container status property; lifecycle is exposed
+# through flags (extracting/stopped/running/failed/starting).
+routeros_lifecycle = routeros_installer.split("# RouterOS 7.20+ exposes container lifecycle", 1)[1]
+assert "/container/get $containerId status" not in routeros_installer
+assert "where name=$containerName and extracting" in routeros_lifecycle
+assert "where name=$containerName and stopped" in routeros_lifecycle
+assert "where name=$containerName and running" in routeros_lifecycle
+assert "where name=$containerName and failed" in routeros_lifecycle
+assert "where name=$containerName and starting" in routeros_lifecycle
+assert "where name=$containerName and starting-with-healthcheck" in routeros_lifecycle
+assert ' :set finalStatus "running"' in routeros_lifecycle or ':set finalStatus "running"' in routeros_lifecycle
+
+# RouterOS config/get requires the explicit value-name argument. The device
+# confirmed this syntax for tmpdir; reject positional-property regressions.
+assert routeros_installer.count("/container/config/get value-name=tmpdir") == 2
+assert "/container/config/get tmpdir" not in routeros_installer
+
+# Avoid nested escaped quotes in RouterOS user-facing script strings.
+assert 'Inspect /container/print detail and RouterOS container logs.' in routeros_installer
+assert 'Inspect logs with /log/print and filter for container events.' in routeros_installer
+assert 'topics~' not in routeros_installer
+
+# RouterOS installer waits for the container row itself to become visible
+# before interpreting lifecycle flags; zero lifecycle counts alone are not success.
+assert "Container registration check (" in routeros_installer
+assert "where name=$containerName]" in routeros_installer
+assert 'container=" . $containerCount' in routeros_installer
+assert "Container record disappeared during image pull/extraction." in routeros_installer
+assert "No recognized extracting/stopped/running/failed flag was observed" in routeros_installer
+
+# Keep the exact RouterOS fetch/import commands in the operator deployment manual.
+routeros_manual = Path("docs/ROUTEROS_NATIVE_AGENT_CN.md").read_text(encoding="utf-8")
+assert 'dst-path=install-s5m-agent-routeros-dev.rsc' in routeros_manual
+assert '/import file-name=install-s5m-agent-routeros-dev.rsc' in routeros_manual
+assert 'Container status: running' in routeros_manual
+assert '/container/print detail where name="s5m-agent"' in routeros_manual
