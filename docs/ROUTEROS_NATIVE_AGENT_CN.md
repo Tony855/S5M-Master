@@ -17,7 +17,7 @@ RouterOS Agent 镜像、导入脚本、支持架构和容器网络适配均由�
 - 支持 RouterOS `x86_64`（OCI `linux/amd64`）和 `arm64`；不支持 32 位 `x86` / `arm`。
 - 脚本默认使用 `ghcr.io/tony855/s5m-agent-routeros:stable`，也可在脚本顶部将 `imageVersion` 改为已正式发布的数字版本（例如 `2.4.4`）进行固定版本安装。脚本只接受 `stable` 或数字 `X.Y.Z` 标签；指定版本必须已在 GHCR 发布。PR 或 dev 脚本更新不会自动发布或移动 stable。
 - 安装脚本默认选择 RouterOS 内置 `flash/`（若设备以 disk 项暴露）或内置根文件存储；不会自动选择 USB/`disk1`。MikroTik 推荐容器数据放在外接存储，但本部署明确按设备配置使用内置存储。
-- 默认容器网段为 `172.30.250.0/24`。自定义时，`subnet`、`gateway`、`containerAddress` 必须保持同一 IPv4 网段及相同前缀；网段必须填写规范网络地址，网关与容器地址必须是不同的可用主机地址。脚本会扫描 RouterOS IPv4 interface addresses（含动态地址）和 IPv4 routes，并按 CIDR 前缀范围检查重叠；冲突时拒绝安装，不会覆盖现有网络。IPv6 路由不参与此 IPv4 容器网段判断。
+- 默认容器网段为 `172.30.250.0/24`。自定义时，`subnet`、`gateway`、`containerAddress` 必须保持同一 IPv4 网段及相同前缀；网段必须填写规范网络地址，网关与容器地址必须是不同的可用主机地址。脚本会扫描 RouterOS IPv4 interface addresses（含动态地址）和 IPv4 routes，并按 CIDR 前缀范围检查重叠；前缀对象使用 RouterOS parser 构造，不能把 CIDR 字符串直接传给 `:toip`；冲突或 IP 类型转换失败时拒绝安装，不会覆盖现有网络。IPv6 路由不参与此 IPv4 容器网段判断。
 - 脚本拒绝覆盖同名容器、Bridge、VETH、挂载列表和 NAT 规则；不会递归删除目录、持久化数据或部分镜像层。
 
 ## 下载并导入
