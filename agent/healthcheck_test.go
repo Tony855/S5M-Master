@@ -15,12 +15,15 @@ func readAgentContractFile(t *testing.T,path string) string {
  return string(data)
 }
 
-func TestAgentHealthchecksAreMihomoOnly(t *testing.T){
- for _,path:=range []string{"healthcheck.sh","healthcheck-routeros.sh"}{
-  body:=strings.ToLower(readAgentContractFile(t,path))
-  if !strings.Contains(body,"pidof mihomo"){t.Fatalf("%s does not require Mihomo",path)}
-  if strings.Contains(body,"smartdns"){t.Fatalf("%s still contains SmartDNS runtime dependency",path)}
- }
+func TestAgentHealthchecksHavePlatformSpecificLivenessContracts(t *testing.T){
+ standard:=strings.ToLower(readAgentContractFile(t,"healthcheck.sh"))
+ if !strings.Contains(standard,"pidof mihomo"){t.Fatal("standard Agent healthcheck must verify Mihomo")}
+ if strings.Contains(standard,"smartdns"){t.Fatal("standard Agent healthcheck still contains SmartDNS runtime dependency")}
+
+ routeros:=strings.ToLower(readAgentContractFile(t,"healthcheck-routeros.sh"))
+ if !strings.Contains(routeros,"http://127.0.0.1:80/api/config"){t.Fatal("RouterOS healthcheck must verify the Agent API")}
+ if strings.Contains(routeros,"pidof mihomo")||strings.Contains(routeros,"verify_mmdb"){t.Fatal("RouterOS liveness must not depend on data-plane readiness")}
+ if strings.Contains(routeros,"smartdns"){t.Fatal("RouterOS healthcheck still contains SmartDNS runtime dependency")}
 }
 
 func TestAgentImageEntrypointsContainNoSmartDNSBuildOrServiceVariant(t *testing.T){
