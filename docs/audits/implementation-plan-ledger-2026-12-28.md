@@ -2874,3 +2874,11 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 验证状态：已检查安装器源文件中的资源复用分支、CIDR 检测顺序、存储路径解析顺序、无自动删除命令，并增加静态契约断言，覆盖已存在容器的精确配置复用。按当前任务约束，本轮未触发 GitHub Actions，也未在 RouterOS 实机导入验证；实机验证仍待执行。
 
 - 2027-01-01 追加修正：实机反馈原有容器被通用配置比较误拒绝。现将容器字段先转换为文本比较，允许 `user` 为空（RouterOS 默认 root）或 `0:0`，允许 `privileged` 返回 `false` 或 `no`；其余字段不匹配时输出逐字段实际值和期望值，不修改现场资源。静态契约同步更新；仍待实机复验。
+
+
+### 2027-01-01 追加修正：复用已存在的 Agent NAT 规则
+
+- 实机反馈：安装器已完成容器配置预检，但在第 244 行因发现已有 `s5m-agent-routeros-nat` 规则而被旧的无条件冲突保护中止。
+- 根因：前置资源核验已支持将唯一且参数完全匹配的 NAT 规则记录到 `existingNatId` 并复用；随后遗留的无条件 guard 却对任何同名规则直接报错，与后续复用分支矛盾。
+- 修复：移除过时的无条件 guard；对同一 ownership comment 多条规则采取 fail-closed；唯一规则必须精确匹配 `chain=srcnat`、`action=masquerade`、`src-address=$subnet`，匹配后复用，不匹配则停止且不修改现场。
+- 同步静态契约测试与 RouterOS 中文手册。仅更新 dev；不改 main、不发布镜像、不触发 CI、不修改 RouterOS 实机资源。实机重新导入结果待用户反馈。
