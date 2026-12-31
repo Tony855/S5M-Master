@@ -102,6 +102,11 @@ jobs:
           grep -Fq 'root-dir=' "$file"
           grep -Fq '/container/mounts/add' "$file"
           grep -Fq 'mountlists=$mountList' "$file"
+          grep -Fq 'user="0:0" privileged=no' "$file"
+          if grep -Fq 'privileged=yes' "$file"; then
+            echo "RouterOS privileged=yes changes effective UID and breaks s6-overlay"
+            exit 1
+          fi
           if grep -Fq 'mounts=$mountList' "$file"; then
             echo "Use RouterOS container add parameter mountlists=, not mounts="
             exit 1
