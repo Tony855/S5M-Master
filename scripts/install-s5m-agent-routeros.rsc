@@ -106,11 +106,17 @@
     }
 }
 
+# RouterOS creates root-dir as part of /container/add; it must not pre-exist.
+# Refuse stale paths before creating network resources; never delete possible image data.
+:if ([:len [/file/find where name=$rootPath]] > 0) do={
+    :error ("Container root-dir already exists: " . $rootPath . ". RouterOS requires this path not to exist before /container/add. Inspect it and remove it only if it is an empty stale directory not used by another container.")
+}
+
 :log info ("S5M-Agent RouterOS stable install starting; RouterOS=" . $currentVersion . "; architecture=" . $architecture . "; image=" . $image)
 
-# Create persistent storage first. RouterOS creates directories with /file/add.
-# Parents are created before children; existing directories are reused.
-# A same-named regular file is a hard error rather than being overwritten.
+# Create persistent data and temporary directories first.
+# RouterOS creates root-dir itself during /container/add, so only its parent is created here.
+# Existing persistent data directories are reused; same-named regular files are never overwritten.
 :local bridgeId ""
 :local gatewayAddressId ""
 :local vethId ""
@@ -122,7 +128,7 @@
 :local previousTmpdir [/container/config/get tmpdir]
 
 :onerror installError in={
-:foreach dir in {"tmp";"containers";"containers/s5m-agent";"s5m-agent";"s5m-agent/data"} do={
+:foreach dir in {"tmp";"containers";"s5m-agent";"s5m-agent/data"} do={
     :local dirPath $dir
     :if ($storage != "") do={
         :set dirPath ($storage . "/" . $dir)
