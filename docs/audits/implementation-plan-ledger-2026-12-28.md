@@ -2707,3 +2707,25 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - RouterOS Dockerfile 现在将 MMDB bootstrap 打包为 /usr/local/bin/s5m-mmdb-bootstrap，不再作为全局 cont-init 脚本。
 - RouterOS Mihomo longrun 服务先独立重试 MMDB bootstrap（失败间隔 30 秒），再等待 Agent 数据面授权门控；Agent longrun 不依赖该服务，因此注册控制面可以先启动。
 - 增加 Go 契约测试、RouterOS Installer workflow 与 Python image contract 断言，防止 MMDB 初始化重新进入全局启动阻塞链。
+
+
+## 批次 145 — RouterOS 安装器 CIDR、健康检查与并发/回滚加固（2027-01-01）
+
+### 145.1 修复内容
+- `scripts/install-s5m-agent-routeros.rsc`：
+  - 新增 IPv4 CIDR 范围重叠函数；扫描 RouterOS interface address（包含动态地址）和 IPv4 routes，检查前缀包含关系，不再只比较完全相同的网段。
+  - 容器启动成功条件收紧为 RouterOS `healthy`；仅 `running` 时继续等待，避免健康检查尚未通过就输出安装成功。
+  - 增加同一 RouterOS 用户作用域的全局安装锁，避免同一安装器并发修改全局 `/container/config tmpdir` 和网络对象；异常中断后需人工确认并清除陈旧锁。
+  - `/container/add` 在返回异常前可能已创建对象；回滚时仅在容器名称、root-dir、镜像引用和 VETH 接口全部匹配本次安装参数时接管清理，否则保留对象并告警。
+- `docs/ROUTEROS_NATIVE_AGENT_CN.md`：同步 CIDR 检测、healthy 成功条件、安装锁恢复方式及现有 forward firewall 规则边界。
+- `scripts/tests/s5m-agent-image-workflow-contract.py`：增加上述脚本契约断言。
+
+### 145.2 保留的安全边界
+- 不自动添加 RouterOS firewall filter accept 规则，不放宽现有 LAN/WAN 转发策略。
+- 不设定未经设备与镜像实测的磁盘/内存硬阈值；脚本保留资源诊断输出。存储容量不足仍由 RouterOS 创建/拉取错误触发安全回滚，不能把诊断性 free-space 值误当成可靠可用容量。
+- 不自动清理旧 root-dir、持久化数据或失败镜像层。
+- LAN 全量 TCP/UDP 透明代理仍为独立实施与实机验收阶段。
+
+### 145.3 验收边界
+- 仅修改 dev；不改 main、不合并、不发布 stable 镜像。
+- 静态 contract/CI 不能代替 RouterOS 7.25.3 x86 实机验证，尤其是 `ip-prefix` containment、`/container/add` 异常回滚和强制中断锁恢复。
