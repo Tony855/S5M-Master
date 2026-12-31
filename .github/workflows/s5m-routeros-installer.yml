@@ -47,6 +47,14 @@ jobs:
           grep -Fq 'start-on-boot=yes' "$file"
           grep -Fq '/file/add name=$dirPath type=directory' "$file"
           grep -Fq 'type="directory"' "$file"
+          grep -Fq ':local storage "auto"' "$file"
+          grep -Fq 'name="flash" and type="disk"' "$file"
+          grep -Fq ':set storage ""' "$file"
+          grep -Fq 'built-in root file store' "$file"
+          if grep -Eiq 'usb1|disk1' "$file" && ! grep -Fq 'No USB/disk1 is used' "$file"; then
+            echo "Installer must not select removable storage"
+            exit 1
+          fi
           if grep -Fq '/file/make-directory' "$file"; then
             echo "Use the documented RouterOS /file/add directory creation command"
             exit 1
