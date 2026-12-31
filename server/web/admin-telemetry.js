@@ -26,7 +26,9 @@
     };
     const normalizeTelemetryFields = (status, receivedAt) => {
       const timestamp = Number(receivedAt) || Number(status.telemetry_received_at_ms) || 0;
-      const stale = status.telemetry_stale === true || !isTelemetryFresh({ telemetryUpdatedAt: timestamp });
+      const telemetryStreamStale = !isTelemetryFresh({ telemetryUpdatedAt: timestamp });
+      const telemetrySampleStale = status.telemetry_stale === true;
+      const stale = telemetrySampleStale || telemetryStreamStale;
       return {
         connections: stale ? 0 : Math.max(0, Number(status.connections) || 0),
         uploadSpeed: stale ? 0 : Math.max(0, Number(status.upload_speed) || 0),
@@ -37,6 +39,8 @@
         connectionsError: String(status.connections_error || ''),
         telemetryError: [status.traffic_error, status.connections_error].filter(Boolean).join('；'),
         telemetryStale: stale,
+        telemetryStreamStale,
+        telemetrySampleStale,
         telemetrySampledAt: Number(status.telemetry_sampled_at_ms) > 0 ? Number(status.telemetry_sampled_at_ms) : 0,
         telemetryUpdatedAt: timestamp
       };
