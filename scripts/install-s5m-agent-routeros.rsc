@@ -19,7 +19,8 @@
 # - Ensure 172.30.250.0/24 is unused.
 # - Ensure the GHCR package is public, or configure registry credentials manually.
 #
-# This script intentionally refuses to overwrite existing resources.
+# The installer reuses only exact, ownership-marked S5M-Agent resources left by
+# an interrupted run; mismatched or unowned resources are never modified.
 # Supported RouterOS architecture-name values: x86_64 (AMD64) and arm64.
 # 32-bit x86 and arm are unsupported by the published image and are rejected.
 
@@ -69,6 +70,12 @@
 :local storageProbeName ("s5m-agent-write-probe-" . $rootSuffix)
 :local storageProbeId ""
 :local finalStatus ""
+:local existingBridgeId ""
+:local existingBridgeAddressId ""
+:local existingVethId ""
+:local existingBridgePortId ""
+:local existingNatId ""
+:local existingMountId ""
 # ===============================================
 
 :local currentVersion [/system/resource/get version]
@@ -90,16 +97,44 @@
 }
 
 :if ([:len [/container/find where name=$containerName]] > 0) do={
-    :error ("Container already exists: " . $containerName . ". Refusing to overwrite.")
+    :error ("Container already exists: " . $containerName . ". This installer resumes incomplete network/storage provisioning only; inspect the existing container before retrying.")
 }
-:if ([:len [/interface/bridge/find where name=$bridgeName]] > 0) do={
-    :error ("Bridge already exists: " . $bridgeName . ". Refusing to overwrite.")
+# Reuse only exact, ownership-marked S5M-Agent resources from an interrupted run.
+:set existingBridgeId [/interface/bridge/find where name=$bridgeName]
+:if ([:len $existingBridgeId] > 0) do={
+    :if (([/interface/bridge/get $existingBridgeId comment] != "S5M-Agent RouterOS bridge") || ([/interface/bridge/get $existingBridgeId protocol-mode] != "none")) do={
+        :error ("Existing bridge " . $bridgeName . " is not an exact S5M-Agent match; refusing to modify it.")
+    }
 }
-:if ([:len [/interface/veth/find where name=$vethName]] > 0) do={
-    :error ("VETH already exists: " . $vethName . ". Refusing to overwrite.")
+:set existingVethId [/interface/veth/find where name=$vethName]
+:if ([:len $existingVethId] > 0) do={
+    :if (([/interface/veth/get $existingVethId comment] != "S5M-Agent container VETH") || ([/interface/veth/get $existingVethId address] != $containerAddress) || ([/interface/veth/get $existingVethId gateway] != $gateway)) do={
+        :error ("Existing VETH " . $vethName . " does not exactly match the requested Agent network; refusing to modify it.")
+    }
 }
-:if ([:len [/container/mounts/find where list=$mountList]] > 0) do={
-    :error ("Container mount list already exists: " . $mountList . ". Refusing to overwrite.")
+:set existingMountId [/container/mounts/find where list=$mountList]
+:if ([:len $existingMountId] > 0) do={
+    :if (([/container/mounts/get $existingMountId src] != $dataPath) || ([/container/mounts/get $existingMountId dst] != "/data")) do={
+        :error ("Existing mount list " . $mountList . " does not exactly match the Agent /data mount; refusing to modify it.")
+    }
+}
+:set existingNatId [/ip/firewall/nat/find where comment=$natComment]
+:if ([:len $existingNatId] > 0) do={
+    :if (([/ip/firewall/nat/get $existingNatId chain] != "srcnat") || ([/ip/firewall/nat/get $existingNatId action] != "masquerade") || ([/ip/firewall/nat/get $existingNatId src-address] != $subnet)) do={
+        :error "Existing S5M-Agent NAT comment is attached to a different rule; refusing to modify it."
+    }
+}
+:set existingBridgeAddressId [/ip/address/find where interface=$bridgeName and address=($gateway . "/" . $subnetPrefixNumber)]
+:if ([:len $existingBridgeAddressId] > 0) do={
+    :if ([/ip/address/get $existingBridgeAddressId comment] != "S5M-Agent container gateway") do={
+        :error "Existing bridge gateway address does not carry the S5M-Agent ownership comment; refusing to reuse it."
+    }
+}
+:set existingBridgePortId [/interface/bridge/port/find where bridge=$bridgeName and interface=$vethName]
+:if ([:len $existingBridgePortId] > 0) do={
+    :if ([/interface/bridge/port/get $existingBridgePortId comment] != "S5M-Agent container bridge port") do={
+        :error "Existing bridge port does not carry the S5M-Agent ownership comment; refusing to reuse it."
+    }
 }
 :local subnetSlash [:find $subnet "/"]
 :if ([:typeof $subnetSlash] != "num") do={
@@ -179,13 +214,17 @@
 :foreach addressId in=[/ip/address/find] do={
     :local existingAddress [/ip/address/get $addressId address]
     :local existingPrefix [:pick $existingAddress 0 [:len $existingAddress]]
-    :if ([$cidrOverlaps $subnet $existingPrefix]) do={
+    :if (($addressId != $existingBridgeAddressId) && ([$cidrOverlaps $subnet $existingPrefix])) do={
         :error ("Container subnet " . $subnet . " overlaps existing interface address " . $existingAddress . ". Choose a non-conflicting subnet.")
     }
 }
 :foreach routeId in=[/ip/route/find] do={
     :local existingRoute [/ip/route/get $routeId dst-address]
-    :if ([:tostr $existingRoute] != "0.0.0.0/0") do={
+    :local isInstallerConnectedRoute false
+    :if (($existingBridgeAddressId != "") && ([:tostr $existingRoute] = $subnet)) do={
+        :set isInstallerConnectedRoute true
+    }
+    :if (([:tostr $existingRoute] != "0.0.0.0/0") && (!$isInstallerConnectedRoute)) do={
         :if ([$cidrOverlaps $subnet [:tostr $existingRoute]]) do={
             :error ("Container subnet " . $subnet . " overlaps existing route " . $existingRoute . ". Choose a non-conflicting subnet.")
         }
@@ -280,16 +319,38 @@
 }
 /container/config/set tmpdir=$tmpPath
 
-# Dedicated bridge + VETH + outbound NAT. Keep created resources on failure;
-# the installer does not automatically stop or remove them.
-/interface/bridge/add name=$bridgeName protocol-mode=none comment="S5M-Agent RouterOS bridge"
-/ip/address/add address=($gateway . "/" . $subnetPrefixNumber) interface=$bridgeName comment="S5M-Agent container gateway"
-/interface/veth/add name=$vethName address=$containerAddress gateway=$gateway comment="S5M-Agent container VETH"
-/interface/bridge/port/add bridge=$bridgeName interface=$vethName comment="S5M-Agent container bridge port"
-/ip/firewall/nat/add chain=srcnat action=masquerade src-address=$subnet comment=$natComment
-
-# Persist the Agent's /data volume across container upgrades and recreation.
-/container/mounts/add list=$mountList src=$dataPath dst="/data"
+# Dedicated bridge + VETH + outbound NAT. Reuse exact S5M-owned resources
+# left by an interrupted run; retain all newly created resources on failure.
+:if ([:len $existingBridgeId] = 0) do={
+    /interface/bridge/add name=$bridgeName protocol-mode=none comment="S5M-Agent RouterOS bridge"
+} else={
+    :log info ("Reusing verified S5M-Agent bridge: " . $bridgeName)
+}
+:if ([:len $existingBridgeAddressId] = 0) do={
+    /ip/address/add address=($gateway . "/" . $subnetPrefixNumber) interface=$bridgeName comment="S5M-Agent container gateway"
+} else={
+    :log info "Reusing verified S5M-Agent bridge gateway address."
+}
+:if ([:len $existingVethId] = 0) do={
+    /interface/veth/add name=$vethName address=$containerAddress gateway=$gateway comment="S5M-Agent container VETH"
+} else={
+    :log info ("Reusing verified S5M-Agent VETH: " . $vethName)
+}
+:if ([:len $existingBridgePortId] = 0) do={
+    /interface/bridge/port/add bridge=$bridgeName interface=$vethName comment="S5M-Agent container bridge port"
+} else={
+    :log info "Reusing verified S5M-Agent bridge port."
+}
+:if ([:len $existingNatId] = 0) do={
+    /ip/firewall/nat/add chain=srcnat action=masquerade src-address=$subnet comment=$natComment
+} else={
+    :log info "Reusing verified S5M-Agent source NAT rule."
+}
+:if ([:len $existingMountId] = 0) do={
+    /container/mounts/add list=$mountList src=$dataPath dst="/data"
+} else={
+    :log info "Reusing verified S5M-Agent /data mount."
+}
 
 
 # Persist the Agent's /data volume across container upgrades and recreation.
