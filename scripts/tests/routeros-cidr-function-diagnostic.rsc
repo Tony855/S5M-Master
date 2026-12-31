@@ -6,14 +6,14 @@
     :local firstText [:tostr $1]
     :local secondText [:tostr $2]
     :put ("FUNC firstText=" . $firstText . " secondText=" . $secondText)
-    :if (([:find $firstText ":"] != nil) || ([:find $secondText ":"] != nil)) do={
+    :if (([:typeof [:find $firstText ":"]] != "nil") || ([:typeof [:find $secondText ":"]] != "nil")) do={
         :put "FUNC rejected IPv6"
         :return false
     }
     :local firstSlash [:find $firstText "/"]
     :local secondSlash [:find $secondText "/"]
     :put ("FUNC firstSlash=" . $firstSlash . " secondSlash=" . $secondSlash)
-    :if (($firstSlash = nil) || ($secondSlash = nil)) do={
+    :if (([:typeof $firstSlash] = "nil") || ([:typeof $secondSlash] = "nil")) do={
         :put "FUNC rejected missing slash"
         :return false
     }
