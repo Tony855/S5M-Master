@@ -115,6 +115,8 @@ assert 'root-dir=$rootPath mountlists=$mountList' in routeros_installer
 assert 'for attempt from=1 to=120' in routeros_installer
 assert 'within 240 seconds' in routeros_installer
 assert 'and healthy' in routeros_installer and 'and unhealthy' in routeros_installer
+assert ':local stoppedChecks 0' in routeros_installer
+assert 'stoppedChecks >= 5' in routeros_installer
 
 
 
