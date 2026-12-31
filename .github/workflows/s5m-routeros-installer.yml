@@ -55,8 +55,8 @@ jobs:
           test -s "$file"
           test -s "$selftest"
           grep -Fq 'PASS: all S5M-Agent RouterOS IPv4 CIDR overlap self-tests passed.' "$selftest"
-          grep -Fq '[:parse (":return " . $firstNetwork . "/32")]' "$selftest"
-          grep -Fq 'firstNetworkHost in $secondRangePrefix' "$selftest"
+          grep -Fq '($firstNetwork & $secondMask) = $secondNetwork' "$selftest"
+          grep -Fq '($secondNetwork & $firstMask) = $firstNetwork' "$selftest"
           grep -Fq ':local imageVersion "stable"' "$file"
           grep -Fq 'if ($imageVersion != "stable") do={' "$file"
           grep -Fq 'Invalid imageVersion. Use stable or a published numeric X.Y.Z tag.' "$file"
@@ -178,9 +178,8 @@ jobs:
           grep -Fq 'containerAddress prefix must match the configured subnet prefix.' "$file"
           grep -Fq 'Gateway and container VETH addresses must both belong to the configured container subnet.' "$file"
           grep -Fq 'address=($gateway . "/" . $subnetPrefixNumber)' "$file"
-          grep -Fq '[[:parse (":return " . $firstNetwork . "/32")]]' "$file"
-          grep -Fq '[[:parse (":return " . $firstNetwork . "/" . $firstPrefix)]]' "$file"
-          grep -Fq '[[:parse (":return " . $secondNetwork . "/" . $secondPrefix)]]' "$file"
+          grep -Fq '($firstNetwork & $secondMask) = $secondNetwork' "$file"
+          grep -Fq '($secondNetwork & $firstMask) = $firstNetwork' "$file"
           if grep -Fq '[:toip ($firstNetwork . "/32")]' "$file"; then
             echo "CIDR prefixes must not be passed to :toip as strings"
             exit 1
@@ -193,7 +192,7 @@ jobs:
             exit 1
           fi
           grep -Fq 'local cidrOverlaps do={' "$file"
-          grep -Fq 'firstNetworkHost in $secondRangePrefix' "$file"
+          if grep -Fq 'firstNetworkHost in $secondRangePrefix' "$file"; then exit 1; fi
           grep -Fq 'secondNetworkHost in $firstRangePrefix' "$file"
           grep -Fq 'foreach addressId in=[/ip/address/find]' "$file"
           grep -Fq 'foreach routeId in=[/ip/route/find]' "$file"
