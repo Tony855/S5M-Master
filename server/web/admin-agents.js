@@ -75,6 +75,7 @@
     const sourcePoolBusy = reactive({});
     const sourceRoutingDrafts = reactive({});
     const sourceRoutingPreviews = reactive({});
+    const sourceRoutingPreviewErrors = reactive({});
     const sourceRoutingBusy = reactive({});
     const agentSessionHistory = ref([]);
     let agentSessionHistorySequence = 0;
@@ -329,7 +330,11 @@
       return list.find(item => Number(item.proxy_id) === Number(proxyID)) || null;
     };
     const isSourceProxySelected = (code, proxyID) => Boolean(sourceProxyAssignment(code, proxyID));
-    const invalidateSourceRoutingPreview = (code) => { delete sourceRoutingPreviews[String(code || '')]; };
+    const invalidateSourceRoutingPreview = (code) => {
+      const machineCode = String(code || '');
+      delete sourceRoutingPreviews[machineCode];
+      delete sourceRoutingPreviewErrors[machineCode];
+    };
     const toggleSourceProxy = (code, proxyID, checked) => {
       const machineCode = String(code || '');
       const list = sourceRoutingDrafts[machineCode] || (sourceRoutingDrafts[machineCode] = []);
@@ -368,10 +373,27 @@
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.error || data.message || '预览来源路由失败');
-        sourceRoutingPreviews[machineCode] = { ...data, assignments };
+        if (!data || typeof data !== 'object' || Array.isArray(data) ||
+            !Number.isFinite(Number(data.revision)) ||
+            (data.allocations != null && !Array.isArray(data.allocations)) ||
+            (data.added_proxy_ids != null && !Array.isArray(data.added_proxy_ids)) ||
+            (data.removed_proxy_ids != null && !Array.isArray(data.removed_proxy_ids)) ||
+            (data.changed_proxy_ids != null && !Array.isArray(data.changed_proxy_ids))) {
+          throw new Error('服务器返回的分配预览数据格式无效，请刷新设备数据后重试');
+        }
+        sourceRoutingPreviews[machineCode] = {
+          revision: Number(data.revision),
+          allocations: Array.isArray(data.allocations) ? data.allocations : [],
+          added_proxy_ids: Array.isArray(data.added_proxy_ids) ? data.added_proxy_ids : [],
+          removed_proxy_ids: Array.isArray(data.removed_proxy_ids) ? data.removed_proxy_ids : [],
+          changed_proxy_ids: Array.isArray(data.changed_proxy_ids) ? data.changed_proxy_ids : [],
+          assignments
+        };
+        delete sourceRoutingPreviewErrors[machineCode];
       } catch (e) {
         delete sourceRoutingPreviews[machineCode];
-        showMsg(e.message || '预览来源路由失败', 'error');
+        sourceRoutingPreviewErrors[machineCode] = e.message || '预览来源路由失败';
+        showMsg(sourceRoutingPreviewErrors[machineCode], 'error');
       } finally {
         sourceRoutingBusy[machineCode] = false;
       }
@@ -382,7 +404,7 @@
       if (!preview || sourceRoutingBusy[machineCode]) return;
       try {
         await ElementPlus.ElMessageBox.confirm(
-          '确认按预览结果更新该设备的代理授权与来源 IP 分配？此操作只更新主控端策略，不会自动保存完整 YAML 或 Apply。',
+          '确认按预览结果更新该设备已授权代理的来源 IP 分配？此操作不会新增或撤销代理授权，也不会自动保存完整 YAML 或 Apply。',
           '确认保存设备代理分流',
           { type: 'warning', confirmButtonText: '确认保存', cancelButtonText: '取消' }
         );
@@ -843,7 +865,7 @@
       agentConfigDetails, agentConfigLoading, agentConfigErrors, agentConfigStatus, agentMihomoStatus,
       loadAgentConfigDetail, loadAgentConfigDetails, invalidateAgentConfigDetail,
       agentSourceRouting, agentSourceRoutingLoading, agentSourceRoutingErrors, sourcePoolDraft, sourcePoolBusy,
-      sourceRoutingDrafts, sourceRoutingPreviews, sourceRoutingBusy, loadAgentSourceRouting,
+      sourceRoutingDrafts, sourceRoutingPreviews, sourceRoutingPreviewErrors, sourceRoutingBusy, loadAgentSourceRouting,
       sourcePoolAllocationCount, sourceProxyAssignment, isSourceProxySelected, invalidateSourceRoutingPreview,
       toggleSourceProxy, setSourceProxyPool, setSourceProxyMode, previewAgentSourceRouting,
       saveAgentSourceRouting, createAgentSourcePool, disableAgentSourcePool,
