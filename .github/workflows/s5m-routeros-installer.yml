@@ -171,6 +171,20 @@ jobs:
           grep -Fq 'containerAddress prefix must match the configured subnet prefix.' "$file"
           grep -Fq 'Gateway and container VETH addresses must both belong to the configured container subnet.' "$file"
           grep -Fq 'address=($gateway . "/" . $subnetPrefixNumber)' "$file"
+          grep -Fq '[[:parse (":return " . $firstNetwork . "/32")]]' "$file"
+          grep -Fq '[[:parse (":return " . $firstNetwork . "/" . $firstPrefix)]]' "$file"
+          grep -Fq '[[:parse (":return " . $secondNetwork . "/" . $secondPrefix)]]' "$file"
+          if grep -Fq '[:toip ($firstNetwork . "/32")]' "$file"; then
+            echo "CIDR prefixes must not be passed to :toip as strings"
+            exit 1
+          fi
+          grep -Fq 'Invalid IPv4 subnet address:' "$file"
+          grep -Fq 'Invalid IPv4 gateway address:' "$file"
+          grep -Fq 'Invalid IPv4 container address:' "$file"
+          if grep -Fq 'address=($gateway . "/24")' "$file"; then
+            echo "Gateway prefix must follow the configurable subnet prefix"
+            exit 1
+          fi
           grep -Fq 'local cidrOverlaps do={' "$file"
           grep -Fq 'firstNetworkHost in $secondRangePrefix' "$file"
           grep -Fq 'secondNetworkHost in $firstRangePrefix' "$file"
