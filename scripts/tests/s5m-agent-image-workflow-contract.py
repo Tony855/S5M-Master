@@ -218,7 +218,8 @@ assert "No recognized extracting/stopped/running/failed flag was observed" in ro
 
 # Keep the exact RouterOS fetch/import commands in the operator deployment manual.
 routeros_manual = Path("docs/ROUTEROS_NATIVE_AGENT_CN.md").read_text(encoding="utf-8")
-assert 'dst-path=install-s5m-agent-routeros-dev.rsc' in routeros_manual
-assert '/import file-name=install-s5m-agent-routeros-dev.rsc' in routeros_manual
+assert 'main/scripts/install-s5m-agent-routeros.rsc' in routeros_manual
+assert 'dst-path=install-s5m-agent-routeros-main.rsc' in routeros_manual
+assert '/import file-name=install-s5m-agent-routeros-main.rsc' in routeros_manual
 assert 'Container status: running' in routeros_manual
 assert '/container/print detail where name="s5m-agent"' in routeros_manual
