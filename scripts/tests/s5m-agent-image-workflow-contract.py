@@ -311,11 +311,12 @@ assert 'address=($gateway . "/" . $subnetPrefixNumber)' in routeros_installer
 assert 'if ($storage != "") do={' in routeros_installer
 
 
-# RouterOS :toip converts an IP address, not a CIDR string. The installer
-# must construct ip-prefix values via parsed expressions before using "in".
-assert '[[:parse (":return " . $firstNetwork . "/32")]]' in routeros_installer
-assert '[[:parse (":return " . $firstNetwork . "/" . $firstPrefix)]]' in routeros_installer
-assert '[[:parse (":return " . $secondNetwork . "/" . $secondPrefix)]]' in routeros_installer
+# CIDR overlap is evaluated with IPv4 masks, avoiding RouterOS parser/
+# ip-prefix containment ambiguities observed on the target RouterOS device.
+assert '($firstNetwork & $secondMask) = $secondNetwork' in routeros_installer
+assert '($secondNetwork & $firstMask) = $firstNetwork' in routeros_installer
+assert '[[:parse (":return " . $firstNetwork . "/" . $firstPrefix)]]' not in routeros_installer
+assert 'firstNetworkHost in $secondRangePrefix' not in routeros_installer
 assert '[:toip ($firstNetwork . "/32")]' not in routeros_installer
 assert '[:toip ($firstNetwork . "/" . $firstPrefix)]' not in routeros_installer
 assert 'Invalid IPv4 subnet address:' in routeros_installer
@@ -327,9 +328,9 @@ assert 'address=($gateway . "/24")' not in routeros_installer
 # Keep the non-destructive RouterOS CIDR self-test aligned with the installer.
 routeros_cidr_selftest = Path("scripts/tests/routeros-cidr-selftest.rsc").read_text(encoding="utf-8")
 for required in (
-    '[:parse (":return " . $firstNetwork . "/32")]',
-    '[:parse (":return " . $firstNetwork . "/" . $firstPrefix)]',
-    'firstNetworkHost in $secondRangePrefix',
+    '($firstNetwork & $secondMask) = $secondNetwork',
+    '($secondNetwork & $firstMask) = $firstNetwork',
+    '172.30.0.0/16" "172.30.250.0/24',
     '172.30.250.0/24" "172.30.0.0/16',
     '172.30.250.0/24" "172.30.250.128/25',
     '172.30.250.0/24" "172.30.251.0/24',
