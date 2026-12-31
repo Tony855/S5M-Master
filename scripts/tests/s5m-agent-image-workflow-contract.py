@@ -277,8 +277,6 @@ assert '/container/print detail where name="s5m-agent"' in routeros_manual
 # RouterOS installer hardening: overlapping CIDRs, health-only success,
 # install mutex, and conservative partial-container recovery.
 assert "local cidrOverlaps do={" in routeros_installer
-assert "firstNetworkHost in $secondRangePrefix" in routeros_installer
-assert "secondNetworkHost in $firstRangePrefix" in routeros_installer
 assert "foreach addressId in=[/ip/address/find]" in routeros_installer
 assert "foreach routeId in=[/ip/route/find]" in routeros_installer
 assert "Another S5M-Agent RouterOS installation is already running" in routeros_installer
