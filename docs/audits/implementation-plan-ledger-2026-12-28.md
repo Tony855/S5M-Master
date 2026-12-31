@@ -2170,3 +2170,45 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 本批改动仅限 `dev`；不修改 `main`，不部署、不重启、不发布镜像。
 - 待最新 SHA 的 Go app 测试、PostgreSQL 17 并发测试、Race/Vet/Build、完整 Branch Validation 和 Chromium acceptance 全部完成后，才能标记批次通过。
 - 后续仍需独立覆盖多个代理批量授权替换、地址池 CRUD 与分配并发，以及配置生成/Apply 故障边界；本次测试只证明来源分配与单代理撤权共享锁顺序并 fail-closed，不扩大为所有数据库并发路径已全面验证。
+
+
+## 批次 121 — 配置快照与 WebSocket 下发并发一致性审计（2026-12-31）
+
+### 121.1 审计范围
+- 仅审查 `dev` 当前实现：`BuildConfigForMachineContext`、节点配置候选合并、来源地址分配读取/写入、Profile Apply V2、普通 Agent Apply 快照创建、Rollback V2，以及 WebSocket pending snapshot 读取和 `config.sync` 写出。
+- 重点验证来源路由 revision 是否参与 Apply fence，以及 pending 快照是否在读取到写出期间具备跨实例撤销保护。
+- 本批只读审计与台帐记录；未修改业务代码、未部署、未重启、未发布镜像，未修改 `main`。
+
+### 121.2 已确认的保护
+1. Profile Apply V2 在候选构建后使用 PostgreSQL SERIALIZABLE 事务；锁定模板版本并校验 SHA、平台范围及 Agent runtime capability 快照；Apply Generation、节点 YAML 和模板绑定在同一事务提交。
+2. Apply Generation 当前会锁定 Agent 专属凭据与稳定身份，并校验注册状态、代理授权 revision、已批准 YAML digest、策略复核标记和生命周期状态；未完成的 Apply/Activation 会阻止被新 Generation 覆盖。
+3. 来源地址分配变更在同一事务内释放/写入 allocation、递增 `agent_source_cidr_state.revision` 并使当时已存在的 pending/待激活 Apply 失效；代理撤权也会在同一事务释放对应 allocation、递增来源路由 revision 并写撤权 outbox。
+4. Agent WebSocket 写出前持有当前 App 实例的 `policyMutationMu`，可保护同一进程内的策略变更与快照发送顺序。
+
+### 121.3 已确认缺口 A：Apply fence 未覆盖来源路由 revision
+- `BuildConfigForMachineContext` 分别读取代理列表/授权、来源地址分配、Secret、Settings 和代理模式；这些读取不在同一个数据库事务快照内。
+- Profile Apply V2 在候选生成前读取 `AgentAuthorizationRevision`，并在最终事务中复核该授权 revision；但没有读取并复核 `agent_source_cidr_state.revision`。
+- `PrepareAgentApplySnapshotWithFenceTx` 当前 fence 只校验授权 revision、已批准 YAML digest、策略复核状态和生命周期报告，不包含来源路由 revision。
+- 来源分配变更仅使事务提交时已经存在的 pending/待激活 Apply 失效。若候选先读取旧 allocation，随后另一实例提交来源分配变更（此时尚无 pending generation 可失效），再由 Apply 事务创建 Generation，则现有授权 revision 仍可能相同，旧来源路由候选缺少数据库 fence 阻止提交。
+- 普通 Agent Apply 快照路径同样依赖候选构建与现有 Apply fence；需一并审计和修复，不能只修 Profile Apply。
+- 定性：这是跨实例并发下候选配置与来源路由输入可能不一致的可复现风险；目前未证明已发生生产错误配置下发或数据损坏。
+
+### 121.4 已确认缺口 B：pending snapshot 读取与 WebSocket 写出缺少跨实例撤销屏障
+- `sendAgentWSConfig` 在当前 App 实例内持有 `policyMutationMu`，随后单独读取 pending Apply snapshot 并直接写出 `config.sync`。
+- 来源分配/授权撤销的事务可在另一 App 实例中提交并将 pending generation 标记失败；它不受当前实例内存互斥锁约束。
+- 因此存在“实例 A 读取 pending snapshot → 实例 B 提交撤销/失效 → 实例 A 仍写出此前读取的 YAML”的窗口。
+- 现有 ACK/Activated 持久化与重连回执机制有助于状态恢复，但不能替代发送前的数据库级有效性屏障。
+- 定性：跨实例的过期快照发送竞态；尚未证明 Agent 已因此激活过期配置。
+
+### 121.5 下一阶段统一修复与回归要求
+1. 为来源路由 revision 增加事务级读取/锁定与候选 fence：候选构建前记录 revision，Apply Generation 提交事务中锁定对应 Agent 来源路由状态行并复核 revision；来源路由变更必须与该锁形成明确先后关系。处理无 state row 的初始化情形，避免缺行绕过 fence。
+2. 将该 fence 同时接入 Profile Apply V2、普通 Agent Apply、Rollback V2 等所有创建 Generation 的路径；不得只修单一路径。
+3. 对候选生成涉及的代理授权与来源分配输入，增加 PostgreSQL 双连接确定性屏障测试：候选读取后暂停、并发提交来源分配变更、恢复 Apply，断言旧候选不能创建 Generation；反向顺序也要证明 Apply 持锁后分配变更只能在 Apply 提交后继续，并按现有逻辑使 pending Generation 失效。
+4. 对 WebSocket 发送增加数据库级发送屏障：读取 pending generation 时取得可阻止并发失效提交的行锁/事务保护，并明确锁持有范围、超时与连接写失败释放策略；避免在慢网络写期间无限持有事务锁。必要时采用可重验证的发送租约/版本令牌，但必须证明失效提交与最终写出之间不存在未检测窗口。
+5. 新增多实例 PostgreSQL 集成测试：实例 A 读取 pending 后暂停；实例 B 撤权/修改来源分配并提交；实例 A 恢复发送时不得写出失效 YAML。另覆盖 ACK/Activated 与撤销并发、写出失败及断线重连。
+6. 只有 PostgreSQL 并发故障注入、完整 Branch Validation、Race/Vet/Build 均通过后，才能标记修复完成；静态 mock 不足以证明跨实例一致性。
+
+### 121.6 边界
+- 本批是审计发现和实施计划，不是修复完成声明。
+- 不修改 Apply 协议字段、Agent 本地生命周期语义或 freshness 阈值，除非后续修复证明确有必要并经过测试。
+- 不部署、不重启服务、不发布镜像或 Release；不修改 `main`。
