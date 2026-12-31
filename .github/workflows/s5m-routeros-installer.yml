@@ -42,7 +42,11 @@ jobs:
           set -Eeuo pipefail
           file="scripts/install-s5m-agent-routeros.rsc"
           test -s "$file"
-          grep -Fq ':local image "ghcr.io/tony855/s5m-agent-routeros:stable"' "$file"
+          grep -Fq ':local imageVersion "stable"' "$file"
+          grep -Fq 'if ($imageVersion != "stable") do={' "$file"
+          grep -Fq 'Invalid imageVersion. Use stable or a published numeric X.Y.Z tag.' "$file"
+          grep -Fq ':set image ("ghcr.io/tony855/s5m-agent-routeros:" . $imageVersion)' "$file"
+          grep -Fq ':put ("Image: " . $image)' "$file"
           grep -Fq ':local requiredVersion "7.25.3"' "$file"
           grep -Fq '($architecture != "x86_64")' "$file"
           grep -Fq '($architecture != "amd64")' "$file"
