@@ -6,7 +6,7 @@ func TestRuntimeCapabilityPolicyAndSnapshot(t *testing.T) {
  var cfg map[string]any; if err := yaml.Unmarshal([]byte(got), &cfg); err != nil { t.Fatal(err) }
  tun := cfg["tun"].(map[string]any); if tun["enable"] != true || tun["stack"] != "gvisor" || tun["auto-route"] != false || tun["auto-redirect"] != false || tun["auto-detect-interface"] != false || tun["strict-route"] != false { t.Fatalf("managed TUN policy mismatch: %#v",tun) }
  if !strings.Contains(got,"MATCH,DIRECT") { t.Fatal("unrelated rules were lost") }
- raw := fmt.Sprintf("{\"runtime_platform\":\"routeros_container\",\"tun_supported\":false,\"received_at\":%d}",time.Now().Unix()); if _,err:=DecodeRuntimeCapabilitySnapshot(raw);err!=nil {t.Fatal(err)}
+ raw := fmt.Sprintf("{\"runtime_platform\":\"routeros_container\",\"tun_supported\":true,\"received_at\":%d}",time.Now().Unix()); if _,err:=DecodeRuntimeCapabilitySnapshot(raw);err!=nil {t.Fatal(err)}
 }
 func TestRejectDuplicateJSONMembers(t *testing.T) {
  for _,raw:=range []string{`{"type":"heartbeat","type":"config.sync"}`,`{"outer":{"x":1,"x":2}}`,`{"bad-key":1}`,`{} {}`} { if err:=RejectDuplicateJSONMembers([]byte(raw));err==nil {t.Errorf("expected rejection: %s",raw)} }
