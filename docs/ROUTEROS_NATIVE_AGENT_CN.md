@@ -74,3 +74,21 @@ Agent Web 的容器地址为 `http://172.30.250.2/`。本脚本不发布 Mihomo 
 
 - [MikroTik RouterOS Container 手册](https://manual.mikrotik.com/docs/containers/)
 - [MikroTik RouterOS Container CLI Reference](https://manual.mikrotik.com/docs/cli-reference/container/)
+
+
+## RouterOS 实机验证：CIDR 检测自测
+
+在正式导入安装器前，建议先在 RouterOS 7.25.3 设备上运行只读 CIDR 自测。该测试只执行 IP 地址与前缀计算，不创建接口、路由、NAT、容器或文件：
+
+```routeros
+/tool fetch url="https://raw.githubusercontent.com/Tony855/S5M-Master/dev/scripts/tests/routeros-cidr-selftest.rsc" dst-path=routeros-cidr-selftest.rsc
+/import file-name=routeros-cidr-selftest.rsc
+```
+
+成功时必须看到：
+
+```
+PASS: all S5M-Agent RouterOS IPv4 CIDR overlap self-tests passed.
+```
+
+测试覆盖：/24 与 /16、/24 与 /25、/8 与 /16、相同网段、相邻网段、不同 /8、/24 外部主机及 /24 内部主机。任何报错都应停止安装，不要继续导入安装器。该自测通过只证明当前 RouterOS 解释器上的 CIDR 计算逻辑，不代表容器安装或 LAN 透明代理已通过验收。
