@@ -187,3 +187,8 @@ assert ' :set finalStatus "running"' in routeros_lifecycle or ':set finalStatus 
 # confirmed this syntax for tmpdir; reject positional-property regressions.
 assert installer.count("/container/config/get value-name=tmpdir") == 2
 assert "/container/config/get tmpdir" not in installer
+
+# Avoid nested escaped quotes in RouterOS user-facing script strings.
+assert 'Inspect /container/print detail and RouterOS container logs.' in installer
+assert 'Inspect logs with /log/print and filter for container events.' in installer
+assert 'topics~' not in installer
