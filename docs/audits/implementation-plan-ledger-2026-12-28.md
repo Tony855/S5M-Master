@@ -2534,3 +2534,22 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 用户当前失败发生在容器状态轮询阶段；此前创建的容器、镜像层及存储目录必须保留检查，不得清理或重新导入覆盖。
 
 - 首轮 RouterOS Installer CI 在脚本契约步骤发现独立工作流仍断言旧的 `/container/get $containerId status`，属于门禁未同步；已在 dev 更新 `.github/workflows/s5m-routeros-installer.yml`，改为禁止旧 status 读取并检查 extracting/stopped/running/failed flags。该首轮失败不代表新状态轮询脚本运行失败；以同步门禁后的最终 HEAD 重跑结果为准。
+
+
+## 批次 136 — 修复 RouterOS Container 全局 tmpdir 属性读取参数（2026-12-31）
+
+### 136.1 实机证据与根因
+- 用户在 MikroTik RouterOS 7.25.3 x86_64 实机执行 `/container/config/print`，确认当前 `tmpdir: /tmp`。
+- 用户实机执行 `:put [/container/config/get value-name=tmpdir]`，成功返回 `/tmp`，直接确认该版本正确读取语法必须显式使用 `value-name=tmpdir`。
+- 审计 dev 安装脚本发现，安装前保存旧 tmpdir 和失败回滚前比较 tmpdir 的两处调用均写成 `/container/config/get tmpdir`，将属性名作为位置参数，触发 RouterOS `value-name` 参数错误。此前将该错误归因于容器生命周期 flags 的判断不准确；用户实测已证明 extracting/stopped 查询可正常执行，且当前容器表为空。
+
+### 136.2 统一修复
+- `scripts/install-s5m-agent-routeros.rsc`：两处读取统一改为 `/container/config/get value-name=tmpdir`；保留原有 tmpdir 备份、失败回滚时条件比较及恢复逻辑。
+- `scripts/tests/s5m-agent-image-workflow-contract.py`：新增断言，要求恰好存在两处正确读取，并禁止旧式位置参数。
+- `.github/workflows/s5m-routeros-installer.yml`：同步加入相同参数检查，避免独立 RouterOS Installer 工作流漏检。
+- 不改 tmpdir 默认值、不改变用户内置存储选择、不清理任何目录或镜像层、不改变容器生命周期 flags、网络或挂载设计。
+
+### 136.3 验收边界
+- 仅修改 `dev`；不修改 `main`，不合并、不部署、不发布镜像、不晋级 GHCR `stable`。
+- 以最终 dev HEAD 的 Agent image contract、RouterOS installer workflow 和 Branch Validation CI 结果为准；静态检查通过不等于 RouterOS 实机安装成功。
+- CI 全绿后再让用户重新获取脚本并实机导入；本次实机确认仅验证 getter 语法，不代表容器安装已完成。
