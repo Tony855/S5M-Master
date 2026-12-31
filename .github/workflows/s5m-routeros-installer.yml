@@ -1,0 +1,63 @@
+name: S5M-Agent RouterOS stable installer
+
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - "scripts/install-s5m-agent-routeros.rsc"
+      - ".github/workflows/s5m-routeros-installer.yml"
+  push:
+    branches: [dev]
+    paths:
+      - "scripts/install-s5m-agent-routeros.rsc"
+      - ".github/workflows/s5m-routeros-installer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s5m-routeros-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-and-package:
+    name: Validate S5M-Agent RouterOS stable installer
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Validate RouterOS installer contract
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          file="scripts/install-s5m-agent-routeros.rsc"
+          test -s "$file"
+          grep -Fq ':local image "ghcr.io/tony855/s5m-agent-routeros:stable"' "$file"
+          grep -Fq ':local requiredVersion "7.25.3"' "$file"
+          grep -Fq '($architecture != "x86") && ($architecture != "arm64")' "$file"
+          grep -Fq 'remote-image=$image' "$file"
+          grep -Fq 'root-dir=' "$file"
+          grep -Fq '/container/mounts/add' "$file"
+          grep -Fq 'dst="/data"' "$file"
+          grep -Fq '/interface/bridge/add' "$file"
+          grep -Fq '/interface/veth/add' "$file"
+          grep -Fq '/ip/firewall/nat/add' "$file"
+          grep -Fq 'start-on-boot=yes' "$file"
+          if grep -Eiq 'alpine|docker (pull|run)|apt-get|#!/(usr/)?bin/(ba)?sh' "$file"; then
+            echo "Unexpected Alpine or Linux host installer content"
+            exit 1
+          fi
+          if grep -Eq '(^|[[:space:]])(TODO|FIXME)([[:space:]]|$)' "$file"; then
+            echo "Unresolved TODO/FIXME marker"
+            exit 1
+          fi
+
+      - name: Package downloadable RouterOS script
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: s5m-agent-routeros-stable-installer
+          path: scripts/install-s5m-agent-routeros.rsc
+          if-no-files-found: error
+          retention-days: 30
