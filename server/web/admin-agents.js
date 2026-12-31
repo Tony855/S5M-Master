@@ -74,6 +74,7 @@
     const sourcePoolDraft = reactive({ name: '', cidr: '' });
     const sourcePoolBusy = reactive({});
     const sourceRoutingDrafts = reactive({});
+    const sourceRoutingBulkDrafts = reactive({});
     const sourceRoutingPreviews = reactive({});
     const sourceRoutingPreviewErrors = reactive({});
     const sourceRoutingBusy = reactive({});
@@ -313,6 +314,11 @@
           pool_id: Number(item.pool_id) || (data.pools.find(pool => pool.enabled) || {}).id || 0,
           mode: item.allocation_mode || 'single'
         }));
+        const firstEnabledPool = data.pools.find(pool => pool.enabled);
+        if (!sourceRoutingBulkDrafts[machineCode]) sourceRoutingBulkDrafts[machineCode] = {
+          pool_id: firstEnabledPool ? Number(firstEnabledPool.id) : 0,
+          mode: 'single'
+        };
         delete sourceRoutingPreviews[machineCode];
         delete sourceRoutingPreviewErrors[machineCode];
       } catch (e) {
@@ -363,6 +369,32 @@
       const item = sourceProxyAssignment(code, proxyID);
       if (item) item.mode = mode;
       invalidateSourceRoutingPreview(code);
+    };
+    const sourceRoutingSelectedCount = (code) => (sourceRoutingDrafts[String(code || '').trim()] || []).length;
+    const applySourceProxyBulkSettings = (code) => {
+      const machineCode = String(code || '').trim();
+      const selected = sourceRoutingDrafts[machineCode] || [];
+      const bulk = sourceRoutingBulkDrafts[machineCode];
+      const view = agentSourceRouting[machineCode];
+      if (!machineCode || !view || !bulk || selected.length < 2) {
+        showMsg('请至少勾选两个已授权代理节点后再批量设置', 'warning');
+        return false;
+      }
+      const poolID = Number(bulk.pool_id);
+      const pool = view.pools.find(item => item.enabled && Number(item.id) === poolID);
+      if (!pool) {
+        showMsg('请选择当前设备已启用的地址池', 'warning');
+        return false;
+      }
+      const mode = String(bulk.mode || '');
+      if (!['single', 'pool'].includes(mode)) {
+        showMsg('地址分配模式无效', 'warning');
+        return false;
+      }
+      selected.forEach(item => { item.pool_id = poolID; item.mode = mode; });
+      invalidateSourceRoutingPreview(machineCode);
+      showMsg('已将地址池和分配模式应用到 ' + selected.length + ' 个代理节点；请预览后统一保存。', 'success');
+      return true;
     };
     const previewAgentSourceRouting = async (code) => {
       const machineCode = String(code || '').trim();
@@ -871,9 +903,9 @@
       agentConfigDetails, agentConfigLoading, agentConfigErrors, agentConfigStatus, agentMihomoStatus,
       loadAgentConfigDetail, loadAgentConfigDetails, invalidateAgentConfigDetail,
       agentSourceRouting, agentSourceRoutingLoading, agentSourceRoutingErrors, sourcePoolDraft, sourcePoolBusy,
-      sourceRoutingDrafts, sourceRoutingPreviews, sourceRoutingPreviewErrors, sourceRoutingBusy, loadAgentSourceRouting,
+      sourceRoutingDrafts, sourceRoutingBulkDrafts, sourceRoutingPreviews, sourceRoutingPreviewErrors, sourceRoutingBusy, loadAgentSourceRouting,
       sourcePoolAllocationCount, sourceProxyAssignment, isSourceProxySelected, invalidateSourceRoutingPreview,
-      toggleSourceProxy, setSourceProxyPool, setSourceProxyMode, previewAgentSourceRouting,
+      toggleSourceProxy, setSourceProxyPool, setSourceProxyMode, sourceRoutingSelectedCount, applySourceProxyBulkSettings, previewAgentSourceRouting,
       saveAgentSourceRouting, createAgentSourcePool, disableAgentSourcePool,
       agentSessionHistory, appendAgentSessionHistory, appendAgentCommandHistory, clearAgentSessionHistory,
       machineProxyModes, savingMachineProxyMode, machineProxyModeLoadErrors, machineProxyModeLoading,
