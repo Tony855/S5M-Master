@@ -25,8 +25,8 @@ RouterOS Agent 镜像、导入脚本、支持架构和容器网络适配均由�
 在 RouterOS Terminal 中逐条执行。使用独立文件名，避免旧文件或缓存造成误判：
 
 ```routeros
-/tool fetch url="https://raw.githubusercontent.com/Tony855/S5M-Master/dev/scripts/install-s5m-agent-routeros.rsc" dst-path=install-s5m-agent-routeros-dev.rsc
-/import file-name=install-s5m-agent-routeros-dev.rsc
+/tool fetch url="https://raw.githubusercontent.com/Tony855/S5M-Master/main/scripts/install-s5m-agent-routeros.rsc" dst-path=install-s5m-agent-routeros-main.rsc
+/import file-name=install-s5m-agent-routeros-main.rsc
 ```
 
 如需固定到某个已审计提交，将 URL 中的 `dev` 替换为完整 commit SHA；不要在生产安装时依赖会移动的分支引用。上面的命令只下载并运行安装脚本，不会构建或发布镜像。
