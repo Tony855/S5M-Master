@@ -12,10 +12,11 @@ import (
 // the authorization revision and the exact reviewed draft digest.
 type ApplySnapshotRepository interface {
 	AgentAuthorizationRevision(ctx context.Context, machineCode string) (int64, error)
-	PrepareAgentApplySnapshotWithFence(
+	AgentSourceRoutingRevision(ctx context.Context, machineCode string) (int64, error)
+	PrepareAgentApplySnapshotWithRoutingFence(
 		ctx context.Context,
 		machineCode, requestID, policyYAML string,
-		expectedRevision int64,
+		expectedAuthorizationRevision, expectedSourceRoutingRevision int64,
 		expectedDraftSHA256 string,
 	) (*domain.AgentApplySnapshot, error)
 }
@@ -53,6 +54,10 @@ func (s *ApplyService) CreateApprovedSnapshot(
 	if err != nil {
 		return nil, fmt.Errorf("read Agent authorization revision: %w", err)
 	}
+	sourceRoutingRevision, err := s.repository.AgentSourceRoutingRevision(ctx, machineCode)
+	if err != nil {
+		return nil, fmt.Errorf("read Agent source routing revision: %w", err)
+	}
 	policyYAML, draftSHA256, err := build(ctx, machineCode)
 	if err != nil {
 		return nil, err
@@ -60,8 +65,8 @@ func (s *ApplyService) CreateApprovedSnapshot(
 	if policyYAML == "" || draftSHA256 == "" {
 		return nil, fmt.Errorf("Agent Apply candidate and reviewed draft digest must not be empty")
 	}
-	snapshot, err := s.repository.PrepareAgentApplySnapshotWithFence(
-		ctx, machineCode, requestID, policyYAML, revision, draftSHA256,
+	snapshot, err := s.repository.PrepareAgentApplySnapshotWithRoutingFence(
+		ctx, machineCode, requestID, policyYAML, revision, sourceRoutingRevision, draftSHA256,
 	)
 	if err != nil {
 		return nil, err
