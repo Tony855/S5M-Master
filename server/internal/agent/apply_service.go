@@ -8,8 +8,8 @@ import (
 )
 
 // ApplySnapshotRepository is the durable boundary for administrator-approved
-// Agent Apply snapshots. Implementations must fence the snapshot against both
-// the authorization revision and the exact reviewed draft digest.
+// Agent Apply snapshots. Implementations must fence the snapshot against the
+// authorization revision, source-routing revision, and exact reviewed draft digest.
 type ApplySnapshotRepository interface {
 	AgentAuthorizationRevision(ctx context.Context, machineCode string) (int64, error)
 	AgentSourceRoutingRevision(ctx context.Context, machineCode string) (int64, error)
@@ -37,8 +37,8 @@ func NewApplyService(repository ApplySnapshotRepository) *ApplyService {
 }
 
 // CreateApprovedSnapshot is the sole use-case entry point for allocating an
-// immutable Apply generation. The repository rechecks both fences inside its
-// serializable transaction to close candidate-build/revocation races.
+// immutable Apply generation. The repository rechecks all captured policy
+// revisions inside its serializable transaction to close candidate-build races.
 func (s *ApplyService) CreateApprovedSnapshot(
 	ctx context.Context,
 	machineCode, requestID string,
