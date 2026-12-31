@@ -2495,3 +2495,21 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 同一工作流原先只检查挂载定义存在，没有断言 `/container/add` 使用 RouterOS 正确参数 `mountlists=`，因此未能提前捕获本次实机参数错误。
 - 已同步工作流门禁：验证三种受支持架构、显式拒绝 32 位 x86；验证 `mountlists=$mountList`，并禁止 `mounts=$mountList`。
 - 本批只调整 dev 的 RouterOS installer workflow 和台帐，不修改 main，不发布/晋级 stable。需以本次最终 dev HEAD 的 Installer workflow、Branch Validation 与 Agent image contract 全部通过为准。
+
+## 批次 134 — RouterOS root-dir 预创建冲突与安全重试修复（2026-12-31）
+
+### 134.1 实机错误与根因
+- 用户在 RouterOS x86_64 实机完成架构、device-mode、存储预检，并通过 `mountlists=` 参数校验后，`/container/add` 报错：`root-dir /containers/s5m-agent already exists`。
+- 审计发现安装脚本先用 `/file/add` 创建了 `containers/s5m-agent`，随后又把同一路径传给 `/container/add root-dir=`。RouterOS 在创建容器时要求该 root-dir 路径尚不存在，因此脚本自身预创建目录导致必然冲突。
+- 此前失败回滚按设计保留了存储目录；这次失败发生在容器创建/镜像拉取前，现有 root-dir 是脚本预创建的目录，不代表镜像下载成功。
+
+### 134.2 统一修复
+- `scripts/install-s5m-agent-routeros.rsc`：目录创建清单移除 `containers/s5m-agent`，只创建 root-dir 的父目录 `containers`；保留 Agent 持久化数据目录 `s5m-agent/data` 与临时目录创建。
+- 将 root-dir 路径计算提前到资源创建前，并增加 fail-closed 检查：若 root-dir 已存在，明确提示检查并仅在确认是未使用的空目录后清理；脚本不会递归删除任何目录或潜在镜像数据。
+- `scripts/tests/s5m-agent-image-workflow-contract.py`：增加目录清单断言，防止再次预创建 root-dir，并检查 stale root-dir 防护与 `mountlists=` 参数保持正确。
+- 本次不自动删除 RouterOS 现存目录，不改变用户选择的内置存储，不修改网络拓扑、Agent 数据挂载或 stable 镜像标签。
+
+### 134.3 实机重试与验收边界
+- 用户设备当前的 `containers/s5m-agent` 是旧脚本创建的 root-dir；在重新导入修复版之前，必须先检查该目录内容。只有确认目录为空且没有任何容器引用时，才删除这个目录条目；不得递归清理 `s5m-agent/data`。
+- 本批仅在 `dev` 修改；不修改 `main`，不合并、不部署、不发布镜像、不晋级 GHCR `stable`。
+- 需以本批最终 SHA 对应的 Agent image contract、RouterOS installer workflow 与 Branch Validation 结果为准；CI 未通过前不要求用户重新导入，也不宣称安装成功。
