@@ -155,3 +155,8 @@ assert "32-bit x86 and arm are unsupported" in routeros_installer
 # renders enabled values as "yes". Guard against comparing the property to a string.
 assert "[/system/device-mode/get container] != true" in routeros_installer
 assert '[/system/device-mode/get container] != "yes"' not in routeros_installer
+# RouterOS container creation accepts the mount-list reference as mountlists=.
+# The singular/plural CLI names are not interchangeable with "mounts=".
+assert "root-dir=$rootPath mountlists=$mountList" in routeros_installer
+assert "root-dir=$rootPath mounts=$mountList" not in routeros_installer
+assert "/container/mounts/add list=$mountList src=$dataPath dst=\"/data\"" in routeros_installer
