@@ -217,65 +217,73 @@
             <el-button size="small" @click="selectedProxyIds = []">清空选择</el-button>
           </div>
 
-          <!-- 机器码分组选项卡 -->
-          <div class="group-tabs" role="group" aria-label="代理节点分组筛选">
-            <button type="button" class="group-tab" :class="{ active: activeGroup === 'ALL' }" :aria-pressed="activeGroup === 'ALL'" @click="activeGroup = 'ALL'">全部节点</button>
-            <button type="button" class="group-tab danger" :class="{ active: activeGroup === 'UNBOUND' }" :aria-pressed="activeGroup === 'UNBOUND'" @click="activeGroup = 'UNBOUND'">未绑定 ({{ getUnboundCount() }})</button>
-            <button v-for="code in proxyGroupCodes" :key="code" type="button" class="group-tab success"
-                    :class="{ active: activeGroup === code }" :aria-pressed="activeGroup === code" @click="activeGroup = code">
-              {{ '机器: ' + code }} ({{ getMachineProxyCount(code) }})
-            </button>
-          </div>
-
-          <!-- 桌面端表格 -->
-          <div v-if="!isCompactViewport" class="proxy-table-region" role="region" aria-label="代理节点列表" tabindex="0">
-          <el-table ref="proxyTableRef" class="desktop-table proxy-desktop-table" :data="filteredProxies" stripe v-loading="loadingProxies" @selection-change="onProxySelectionChange">
-            <el-table-column type="selection" width="48"></el-table-column>
-            <el-table-column prop="id" label="ID" width="70"></el-table-column>
-            <el-table-column prop="name" label="名称" min-width="140"></el-table-column>
-            <el-table-column prop="type" label="类型" width="90"></el-table-column>
-            <el-table-column label="服务器" min-width="180"><template #default="scope">{{ scope.row.server }}:{{ scope.row.port }}</template></el-table-column>
-            <el-table-column label="启用状态" width="110" align="center">
-              <template #default="scope">
-                <el-tag :type="scope.row.enabled === true ? 'success' : 'danger'" effect="light">
-                  {{ scope.row.enabled === true ? '已启用' : '已禁用' }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="关联节点实例" min-width="190">
-              <template #default="scope">
-                <div v-if="scope.row.machine_codes && scope.row.machine_codes.length">
-                  <el-tag v-for="code in scope.row.machine_codes" :key="code" size="small" class="machine-tag">{{ code }}</el-tag>
-                </div>
-                <span v-else class="proxy-unassigned-label">未授权</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" width="160">
-              <template #default="scope">
-                <el-button size="small" class="btn-action-edit" @click="openEditProxy(scope.row)" :disabled="Boolean(proxyLoadError)">编辑</el-button>
-                <el-button size="small" class="btn-action-del proxy-delete-action" @click="deleteProxy(scope.row)" :disabled="Boolean(proxyLoadError)">删除</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-          </div>
-
-          <!-- 手机端卡片 -->
-          <div v-if="isCompactViewport" v-loading="loadingProxies">
-            <div v-for="item in filteredProxies" :key="item.id" class="proxy-mobile-card" role="group" :aria-label="'代理 ' + item.name">
-              <div class="proxy-mobile-row"><div class="proxy-mobile-label">选择</div><div class="proxy-mobile-value"><el-checkbox :model-value="selectedProxyIdSet.has(Number(item.id))" @change="checked => toggleMobileProxySelection(item.id, checked)">选择此代理</el-checkbox></div></div>
-              <div class="proxy-mobile-row"><div class="proxy-mobile-label">名称</div><div class="proxy-mobile-value"><strong>{{ item.name }}</strong></div></div>
-              <div class="proxy-mobile-row"><div class="proxy-mobile-label">类型</div><div class="proxy-mobile-value">{{ item.type }}</div></div>
-              <div class="proxy-mobile-row"><div class="proxy-mobile-label">服务器</div><div class="proxy-mobile-value">{{ item.server }}:{{ item.port }}</div></div>
-              <div class="proxy-mobile-row"><div class="proxy-mobile-label">启用状态</div><div class="proxy-mobile-value"><el-tag :type="item.enabled === true ? 'success' : 'danger'" effect="light">{{ item.enabled === true ? '已启用' : '已禁用' }}</el-tag></div></div>
-              <div class="proxy-mobile-row">
-                <div class="proxy-mobile-label">关联实例</div><div class="proxy-mobile-value"><span v-if="item.machine_codes && item.machine_codes.length">{{ item.machine_codes.join(', ') }}</span><span v-else>未授权</span><div class="section-hint">{{ item.machine_codes && item.machine_codes.length ? '明确授权给所列 Agent' : '未关联 Agent，不会同步到节点配置' }}</div></div>
-              </div>
-              <div class="proxy-mobile-actions">
-                <el-button size="small" class="btn-action-edit" @click="openEditProxy(item)" :disabled="Boolean(proxyLoadError)">编辑</el-button>
-                <el-button size="small" class="btn-action-del" @click="deleteProxy(item)" :disabled="Boolean(proxyLoadError)">删除</el-button>
-              </div>
+          <div class="proxy-filter-bar" role="group" aria-label="代理节点筛选">
+            <div class="proxy-filter-field">
+              <label for="proxy-device-filter">节点设备</label>
+              <el-select id="proxy-device-filter" v-model="activeGroup" filterable placeholder="全部节点设备" aria-label="按节点设备筛选代理">
+                <el-option label="全部节点设备" value="ALL"></el-option>
+                <el-option label="未绑定设备" value="UNBOUND"></el-option>
+                <el-option v-for="code in proxyDeviceCodes" :key="code" :label="machineCodeOptionLabel(code)" :value="code"></el-option>
+              </el-select>
             </div>
-            <div v-if="!filteredProxies.length && !loadingProxies && !proxyLoadError" class="proxy-empty-state">该分组下暂无代理节点</div>
+            <div class="proxy-filter-field">
+              <label for="proxy-server-filter">服务器分类</label>
+              <el-select id="proxy-server-filter" v-model="activeServer" filterable placeholder="全部服务器" aria-label="按服务器分类筛选代理">
+                <el-option label="全部服务器" value="ALL"></el-option>
+                <el-option v-for="server in proxyServerOptions" :key="server" :label="server === '__S5M_UNSPECIFIED_SERVER__' ? '未设置服务器地址' : server" :value="server"></el-option>
+              </el-select>
+            </div>
+            <div class="proxy-filter-summary">当前显示 {{ filteredProxies.length }} / {{ proxies.length }} 个代理节点</div>
+          </div>
+
+          <div v-if="!proxyLoadError && !loadingProxies && !proxyServerGroups.length" class="proxy-empty-state">
+            当前筛选条件下暂无代理节点
+          </div>
+          <div v-for="group in proxyServerGroups" :key="group.key" class="proxy-server-group">
+            <details open class="proxy-server-group-details">
+              <summary class="proxy-server-group-heading">
+                <span class="proxy-server-group-title">{{ group.serverLabel }}</span>
+                <span class="proxy-server-group-count">{{ group.proxies.length }} 个代理节点</span>
+              </summary>
+              <div v-if="!isCompactViewport" class="proxy-table-region proxy-server-table-region" role="region" :aria-label="group.serverLabel + '代理节点列表'" tabindex="0">
+                <el-table :ref="el => setProxyTableRef(group.key, el)" class="desktop-table proxy-desktop-table" :data="group.proxies" stripe v-loading="loadingProxies" @selection-change="rows => onProxySelectionChange(rows, group.key)">
+                  <el-table-column type="selection" width="48"></el-table-column>
+                  <el-table-column prop="id" label="ID" width="70"></el-table-column>
+                  <el-table-column prop="name" label="名称" min-width="140"></el-table-column>
+                  <el-table-column prop="type" label="类型" width="90"></el-table-column>
+                  <el-table-column label="服务器" min-width="180"><template #default="scope">{{ scope.row.server || '未设置' }}:{{ scope.row.port }}</template></el-table-column>
+                  <el-table-column label="启用状态" width="110" align="center">
+                    <template #default="scope"><el-tag :type="scope.row.enabled === true ? 'success' : 'danger'" effect="light">{{ scope.row.enabled === true ? '已启用' : '已禁用' }}</el-tag></template>
+                  </el-table-column>
+                  <el-table-column label="关联节点实例" min-width="190">
+                    <template #default="scope">
+                      <div v-if="scope.row.machine_codes && scope.row.machine_codes.length"><el-tag v-for="code in scope.row.machine_codes" :key="code" size="small" class="machine-tag">{{ code }}</el-tag></div>
+                      <span v-else class="proxy-unassigned-label">未授权</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="操作" width="160">
+                    <template #default="scope">
+                      <el-button size="small" class="btn-action-edit" @click="openEditProxy(scope.row)" :disabled="Boolean(proxyLoadError)">编辑</el-button>
+                      <el-button size="small" class="btn-action-del proxy-delete-action" @click="deleteProxy(scope.row)" :disabled="Boolean(proxyLoadError)">删除</el-button>
+                    </template>
+                  </el-table-column>
+                </el-table>
+              </div>
+              <div v-else class="proxy-mobile-group" v-loading="loadingProxies">
+                <div v-for="item in group.proxies" :key="item.id" class="proxy-mobile-card" role="group" :aria-label="'代理 ' + item.name">
+                  <div class="proxy-mobile-row"><div class="proxy-mobile-label">选择</div><div class="proxy-mobile-value"><el-checkbox :model-value="selectedProxyIdSet.has(Number(item.id))" @change="checked => toggleMobileProxySelection(item.id, checked)">选择此代理</el-checkbox></div></div>
+                  <div class="proxy-mobile-row"><div class="proxy-mobile-label">名称</div><div class="proxy-mobile-value"><strong>{{ item.name }}</strong></div></div>
+                  <div class="proxy-mobile-row"><div class="proxy-mobile-label">类型</div><div class="proxy-mobile-value">{{ item.type }}</div></div>
+                  <div class="proxy-mobile-row"><div class="proxy-mobile-label">服务器</div><div class="proxy-mobile-value">{{ item.server || '未设置' }}:{{ item.port }}</div></div>
+                  <div class="proxy-mobile-row"><div class="proxy-mobile-label">启用状态</div><div class="proxy-mobile-value"><el-tag :type="item.enabled === true ? 'success' : 'danger'" effect="light">{{ item.enabled === true ? '已启用' : '已禁用' }}</el-tag></div></div>
+                  <div class="proxy-mobile-row"><div class="proxy-mobile-label">关联实例</div><div class="proxy-mobile-value"><span v-if="item.machine_codes && item.machine_codes.length">{{ item.machine_codes.join(', ') }}</span><span v-else>未授权</span><div class="section-hint">{{ item.machine_codes && item.machine_codes.length ? '明确授权给所列 Agent' : '未关联 Agent，不会同步到节点配置' }}</div></div></div>
+                  <div class="proxy-mobile-actions">
+                    <el-button size="small" class="btn-action-edit" @click="openEditProxy(item)" :disabled="Boolean(proxyLoadError)">编辑</el-button>
+                    <el-button size="small" class="btn-action-del" @click="deleteProxy(item)" :disabled="Boolean(proxyLoadError)">删除</el-button>
+                  </div>
+                </div>
+              </div>
+            </details>
           </div>
         </div>
 

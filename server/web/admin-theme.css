@@ -726,3 +726,35 @@ html,body{background:var(--bg);color:var(--text)}.layout{background:var(--bg)}
 .admin-account-menu-popper--dark { --account-menu-surface:#1b2535; --account-menu-text:#e7edf7; --account-menu-border:#344257; --account-menu-hover:#26364c; }
 .admin-account-menu-popper--soft { --account-menu-surface:#fbfcf9; --account-menu-text:#29332f; --account-menu-border:#e2e7e0; --account-menu-hover:#f0f3ed; }
 .admin-account-menu-popper--ocean { --account-menu-surface:#fff; --account-menu-text:#142c43; --account-menu-border:#dce8f1; --account-menu-hover:#edf5fa; }
+
+
+/* Proxy management: top-level device/server filters and expanded server groups. */
+.proxy-filter-bar{display:grid;grid-template-columns:minmax(190px,260px) minmax(190px,260px) minmax(0,1fr);align-items:end;gap:12px;margin:4px 0 18px;padding:14px;border:1px solid var(--theme-border,var(--border));border-radius:12px;background:var(--theme-muted,var(--surface-muted))}
+.proxy-filter-field{display:grid;gap:6px;min-width:0}
+.proxy-filter-field>label{color:var(--theme-sub,var(--sub));font-size:12px;font-weight:650}
+.proxy-filter-field .el-select{width:100%;min-width:0}
+.proxy-filter-summary{align-self:center;justify-self:end;color:var(--theme-sub,var(--sub));font-size:12px;text-align:right}
+.proxy-server-group{margin:0 0 14px;border:1px solid var(--theme-border,var(--border));border-radius:12px;background:var(--theme-surface,var(--surface));overflow:hidden}
+.proxy-server-group-details{min-width:0}
+.proxy-server-group-heading{display:flex;align-items:center;gap:10px;min-height:48px;padding:12px 15px;cursor:pointer;list-style:none;color:var(--theme-text,var(--text));background:var(--theme-muted,var(--surface-muted));font-weight:700}
+.proxy-server-group-heading::-webkit-details-marker{display:none}
+.proxy-server-group-heading:after{content:'⌄';margin-left:auto;color:var(--theme-sub,var(--sub));font-size:15px}
+.proxy-server-group-details:not([open]) .proxy-server-group-heading:after{content:'›'}
+.proxy-server-group-title{min-width:0;overflow-wrap:anywhere}
+.proxy-server-group-count{flex:0 0 auto;color:var(--theme-sub,var(--sub));font-size:11px;font-weight:500}
+.proxy-server-table-region{padding:0 10px 10px}
+.proxy-mobile-group{padding:0 10px 10px}
+.proxy-empty-state{padding:24px 14px;text-align:center;color:var(--theme-sub,var(--sub));border:1px dashed var(--theme-border,var(--border));border-radius:10px;background:var(--theme-muted,var(--surface-muted))}
+@media(max-width:760px){
+ .proxy-filter-bar{grid-template-columns:minmax(0,1fr);gap:10px;margin-bottom:14px;padding:12px}
+ .proxy-filter-field .el-select{width:100%}
+ .proxy-filter-summary{justify-self:start;text-align:left}
+ .proxy-server-group{margin-bottom:12px}
+ .proxy-server-group-heading{min-height:46px;padding:11px 12px;align-items:flex-start;flex-wrap:wrap}
+ .proxy-server-group-count{margin-left:auto}
+ .proxy-server-table-region,.proxy-mobile-group{padding:0 8px 8px}
+}
+@media(max-width:380px){
+ .proxy-server-group-heading{gap:6px}
+ .proxy-server-group-count{width:100%;margin-left:0}
+}

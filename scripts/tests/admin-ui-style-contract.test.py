@@ -119,19 +119,15 @@ assert 'dashboard-node-metrics' in html and 'dashboard-traffic-metrics' in html,
 assert re.search(r"\.dashboard-metric-grid\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,1fr\)\)", css), "dashboard desktop metric grid is missing"
 assert re.search(r"@media\s*\(max-width:\s*380px\)[^{]*\{[^}]*\.dashboard-metric-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0,1fr\)", css), "dashboard narrow mobile layout is missing"
 
-# Proxy group filters are native keyboard-operable buttons with an exposed selected state.
-assert 'role="group" aria-label="代理节点分组筛选"' in html, "proxy group filters need an accessible group label"
-assert 'class="group-tab"' in html and ':aria-pressed="activeGroup ===' in html, "proxy group filters must expose their selected state"
-assert '<button type="button" class="group-tab' in html, "proxy group filters must be native buttons"
-assert 'aria-label="代理节点列表"' in html, "desktop proxy table needs an accessible label"
+# Proxy filters use accessible keyboard-operable selectors and expanded server groups.
+assert 'role="group" aria-label="代理节点筛选"' in html, "proxy filters need an accessible group label"
+assert 'id="proxy-device-filter"' in html and 'id="proxy-server-filter"' in html, "device and server filters must both be present"
+assert 'aria-label="按节点设备筛选代理"' in html and 'aria-label="按服务器分类筛选代理"' in html, "proxy selectors need explicit accessible names"
+assert 'class="proxy-server-group-details"' in html and '<details open class="proxy-server-group-details">' in html, "server groups must be expanded by default"
+assert ':aria-label="group.serverLabel + \'代理节点列表\'"' in html, "each desktop server table needs an accessible label"
 assert 'role="region" aria-label="已选代理批量操作"' in html, "bulk proxy actions need a region label"
-assert re.search(r"\.group-tab\s*\{[^}]*min-height:\s*40px", css), "proxy filter tabs need a usable touch target"
-assert ".group-tab{min-height:40px;padding:7px 12px" in theme_css, "theme desktop/tablet proxy filters must retain 40px minimum height"
-assert ".group-tab{min-height:40px;padding:6px 9px" in theme_css, "theme mobile proxy filters must retain 40px minimum height"
-for obsolete in (".group-tab{min-height:36px", ".group-tab{min-height:34px", ".group-tab{min-height:32px"):
-    assert obsolete not in theme_css, f"theme stylesheet must not shrink proxy filter touch targets: {obsolete}"
-assert ".group-tab{min-height:36px;border-radius:8px;background:#f4f6fa;color:#65738a}" not in theme_css, "shadowed legacy proxy filter base rule must be removed"
-
+assert ".proxy-filter-field .el-select{width:100%;min-width:0}" in theme_css, "proxy selectors must fill their responsive filter columns"
+assert "@media(max-width:760px)" in theme_css and ".proxy-filter-bar{grid-template-columns:minmax(0,1fr)" in theme_css, "proxy filters must stack on mobile"
 
 # Proxy editor and import dialogs retain their bindings while exposing responsive structure.
 assert 'class="proxy-editor-dialog"' in html, "proxy editor dialog needs a scoped layout hook"
@@ -291,7 +287,7 @@ assert '.backup-actions>label.el-button:focus-within' in css, "restore picker la
 
 
 # Proxy table and mobile cards must expose useful named regions to assistive technology.
-assert 'class="proxy-table-region" role="region" aria-label="代理节点列表" tabindex="0"' in html, "desktop proxy table needs a named keyboard-scrollable region"
+assert 'class="proxy-table-region proxy-server-table-region" role="region" :aria-label="group.serverLabel + \'代理节点列表\'" tabindex="0"' in html, "each desktop server table needs a named keyboard-scrollable region"
 assert 'class="proxy-mobile-card" role="group" :aria-label="\'代理 \' + item.name"' in html, "mobile proxy cards need a named group role"
 assert '.proxy-table-region:focus-visible' in css, "desktop proxy table region needs a visible focus indicator"
 # The late-loaded theme owns proxy-card presentation; app.css keeps only the desktop hide state and shared row typography.
