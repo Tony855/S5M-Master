@@ -13,6 +13,8 @@
 - 标准版：`ghcr.io/tony855/s5m-agent`。
 - RouterOS 版：`ghcr.io/tony855/s5m-agent-routeros`。
 - 手动工作流：`.github/workflows/s5m-agent-image.yml`。
+- 正式发布会将版本号、`latest` 与 `stable` 标签指向同一份已验证的多架构镜像；RouterOS 稳定镜像为 `ghcr.io/tony855/s5m-agent-routeros:stable`。
+- MikroTik RouterOS 安装脚本：`scripts/install-s5m-agent-routeros.rsc`；静态校验与下载产物工作流：`.github/workflows/s5m-routeros-installer.yml`。脚本支持 x86/AMD64 与 arm64，拒绝 32-bit arm，并将 `/data` 挂载到持久化存储。
 - 支持 AMD64/ARM64；Agent 镜像使用 S5M-Master OCI source/revision 身份，不复用 Server 镜像。
 
 ## 数据与生命周期
