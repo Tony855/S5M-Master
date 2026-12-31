@@ -74,6 +74,10 @@ func (a *App) applyMihomoTemplateProfile(ctx context.Context, templateID, machin
 	if err != nil {
 		return nil, fmt.Errorf("读取 Agent 授权版本失败: %w", err)
 	}
+	sourceRoutingRevision, err := a.store.AgentSourceRoutingRevision(ctx, machineCode)
+	if err != nil {
+		return nil, fmt.Errorf("读取 Agent 来源路由版本失败: %w", err)
+	}
 	settings, err := a.store.GetSettingsContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("读取 Agent 运行能力失败: %w", err)
@@ -126,8 +130,9 @@ func (a *App) applyMihomoTemplateProfile(ctx context.Context, templateID, machin
 		return nil, fmt.Errorf("Agent 运行能力在候选生成期间发生变化，请等待最新心跳后重新应用")
 	}
 
-	snapshot, err := a.store.PrepareAgentApplySnapshotWithFenceTx(
-		ctx, tx.Tx, machineCode, requestID, candidate, revision, digestAgentApplyPayload(approved.YAML),
+	snapshot, err := a.store.PrepareAgentApplySnapshotWithRoutingFenceTx(
+		ctx, tx.Tx, machineCode, requestID, candidate, revision, sourceRoutingRevision,
+		digestAgentApplyPayload(approved.YAML),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("创建 Apply V2 Generation 失败: %w", err)
@@ -419,6 +424,10 @@ func (a *App) rollbackMihomoTemplateProfile(ctx context.Context, machineCode str
 	if err != nil {
 		return nil, fmt.Errorf("读取 Agent 授权版本失败: %w", err)
 	}
+	sourceRoutingRevision, err := a.store.AgentSourceRoutingRevision(ctx, machineCode)
+	if err != nil {
+		return nil, fmt.Errorf("读取 Agent 来源路由版本失败: %w", err)
+	}
 	settings, err := a.store.GetSettingsContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("读取 Agent 运行能力失败: %w", err)
@@ -476,8 +485,8 @@ func (a *App) rollbackMihomoTemplateProfile(ctx context.Context, machineCode str
 		return nil, fmt.Errorf("Agent 运行能力在回滚候选生成期间发生变化，请等待最新心跳后重试")
 	}
 
-	snapshot, err := a.store.PrepareAgentApplySnapshotWithFenceTx(
-		ctx, tx.Tx, machineCode, requestID, candidate, revision,
+	snapshot, err := a.store.PrepareAgentApplySnapshotWithRoutingFenceTx(
+		ctx, tx.Tx, machineCode, requestID, candidate, revision, sourceRoutingRevision,
 		digestAgentApplyPayload(approved.YAML),
 	)
 	if err != nil {
