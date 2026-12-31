@@ -315,6 +315,10 @@ func TestAgentTelemetryPersistenceRejectsSupersededSession(t *testing.T) {
 
 func TestAgentWebSocketAcceptsTelemetryAfterRejectedFrameAndPersistsRecovery(t *testing.T) {
 	app, code, token := websocketTestApp(t)
+	browserClient := &browserEventClient{eventQueue: make(chan map[string]any, 2)}
+	app.browserWSMu.Lock()
+	app.browserWSClients = map[*browserEventClient]struct{}{browserClient: {}}
+	app.browserWSMu.Unlock()
 	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
 	defer server.Close()
 
@@ -339,6 +343,18 @@ func TestAgentWebSocketAcceptsTelemetryAfterRejectedFrameAndPersistsRecovery(t *
 	recovered["connections"] = float64(9)
 	if err := conn.WriteJSON(map[string]any{"type":"telemetry","status":recovered}); err != nil {
 		t.Fatalf("send valid telemetry after rejected frame: %v", err)
+	}
+	select {
+	case event := <-browserClient.eventQueue:
+		if event["type"] != "agent.telemetry.updated" || event["machine_code"] != code || event["event_seq"] != uint64(1) {
+			t.Fatalf("recovered telemetry browser event = %#v", event)
+		}
+		status, ok := event["status"].(map[string]any)
+		if !ok || status["upload_speed"] != float64(777) || status["connections"] != float64(9) {
+			t.Fatalf("browser event did not carry recovered telemetry: %#v", event["status"])
+		}
+	case <-time.After(time.Second):
+		t.Fatal("valid telemetry after rejected frame was not published to browser event queue")
 	}
 
 	deadline := time.Now().Add(2*time.Second)
