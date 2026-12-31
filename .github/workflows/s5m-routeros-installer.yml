@@ -250,6 +250,8 @@ jobs:
           grep -Fq 'Bridge-port rollback failed; retaining VETH and bridge:' "$file"
           grep -Fq 'VETH rollback failed; retaining gateway address and bridge:' "$file"
           grep -Fq 'Gateway-address rollback failed; retaining bridge:' "$file"
+          grep -Fq 'Mount rollback failed; inspect the retained mount list:' "$file"
+          grep -Fq 'NAT rollback failed; inspect the retained rule:' "$file"
           if grep -Eiq 'usb1|disk1' "$file" && ! grep -Fq 'No USB/disk1 is used' "$file"; then
             echo "Installer must not select removable storage"
             exit 1
