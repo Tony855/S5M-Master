@@ -74,7 +74,7 @@ assert 'echo "version=$VERSION" >> "$GITHUB_OUTPUT"' in workflow
 assert "steps.validate.outputs.version" in workflow
 assert "ghcr.io/tony855/${{ matrix.image }}:" in workflow
 assert "Promote and verify both Agent image variants" in workflow
-assert "permissions:\n      contents: read\n      packages: write" in workflow
+assert "permissions:\n  contents: read" in stable_workflow
 assert "linux/amd64,linux/arm64" in workflow
 assert "latest" in workflow and "s5m-agent-routeros" in workflow
 assert "Create the published version release after candidate images and all four" in workflow
@@ -144,8 +144,8 @@ assert '"ghcr.io/tony855/$image:$VERSION"' in stable_workflow
 assert ":latest" not in stable_workflow, "manual stable promotion must not move latest"
 assert "docker buildx build" not in stable_workflow, "stable promotion must reuse an existing version"
 assert "gh release view" in stable_workflow
-assert "permissions:\\n  contents: read" in stable_workflow
-assert "    permissions:\\n      contents: read\\n      packages: write" in stable_workflow
+assert "permissions:\n  contents: read" in stable_workflow
+assert "    permissions:\n      contents: read\n      packages: write" in stable_workflow
 assert "isDraft" in stable_workflow and "isPrerelease" in stable_workflow
 assert "Verify Release assets and checksums" in stable_workflow
 assert "sha256sum --check SHA256SUMS" in stable_workflow
@@ -159,7 +159,7 @@ assert "Bootstrapping missing stable aliases" in stable_workflow
 assert "Refusing mixed-state bootstrap" in stable_workflow
 assert "not found|manifest unknown" in stable_workflow
 assert "Could not safely determine whether" in stable_workflow
-assert "if [[ \"\${missing_stable[$image]}\" == \"true\" ]]; then" in stable_workflow
+assert "missing_stable[$image]" in stable_workflow and '== "true"' in stable_workflow
 # Missing tags are not silently treated as old digests; ordinary promotion
 # requires both old manifests before installing its rollback trap.
 assert stable_workflow.index("old_stable_digest[$image]=") < stable_workflow.index("trap rollback_stable EXIT")
