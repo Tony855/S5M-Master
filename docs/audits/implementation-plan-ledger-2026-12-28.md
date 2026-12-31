@@ -2371,3 +2371,44 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 
 - 补充修复：来源地址分配的“确认保存关联”禁用态背景过浅；统一将确认保存与批量应用两个主操作的禁用背景调整为更清晰的蓝色，文字保持白色，并以轻微透明度区分禁用态。
 - Chromium 验收增加禁用状态、背景色和文字颜色断言；不改变禁用条件及保存流程。
+
+## 批次 127 — S5M-Agent GHCR 发布失败与 Release 顺序修复（2026-12-31）
+
+### 127.1 审计输入与问题
+- 复核 Run #1048：https://github.com/Tony855/S5M-Master/actions/runs/52922792846；源码 SHA bbbf8bfae91f5f19ff21ecc3ea68b027172ef594。
+- Standard candidate manifest 推送报错 `unknown: blob unknown to registry`；Go 测试和双架构构建通过，RouterOS candidate 暂存通过，正式 Promote/Release 未完成。
+- 当前 dev 基线的正式发布 DAG 存在顺序问题：Promote 依赖 Release，而 Release 只依赖离线归档，可能在 GHCR 镜像晋级前创建 GitHub Release；修复为 Promote 依赖 Stage + Archives，Release 依赖 Promote + Archives。
+- GHCR 暂存阶段原先单次 push，无有限重试；两个镜像变体并行推送，增加候选推送三次有界重试及串行矩阵执行。重试仅写入本次 candidate 标签，不接触版本、stable 或 latest；关闭 BuildKit provenance 附加 manifest，随后强制检查候选 manifest 同时包含 linux/amd64 与 linux/arm64。
+- stable / latest 已存在于当前 dev 工作流晋级逻辑，本批保留并强化验证；不是在本批首次新增。
+- 当前 dev 的 GitHub Release 归档清单已包含四个唯一归档（Standard AMD64/ARM64、RouterOS AMD64/ARM64）；与 Run #1048 对应 main 工作流中的历史重复 RouterOS AMD64 清单不同。本批增加自动契约断言，防止缺失或重复归档。
+
+### 127.2 实施范围
+- 仅创建修复分支 fix/agent-image-publish-1048，基于 dev SHA 196db8cf79602bc013a5d64a07a9ef52bc54e512；未修改 dev/main 指针。
+- .github/workflows/s5m-agent-image.yml：GHCR candidate push 改为三次有界重试；两个变体暂存串行；校验 candidate manifest 架构；调整 Promote 与 Release 依赖关系，保证镜像晋级验证成功后才创建 Release。
+- scripts/tests/s5m-agent-image-workflow-contract.py：增加重试、发布依赖顺序及四份 Release 归档恰好各出现一次的静态契约。
+- docs/S5M_AGENT_BUILD_MATRIX_CN.md：补充 stable/latest 与 GHCR 发布门禁说明。
+- 本台帐追加批次 127。
+
+### 127.3 验收状态与边界
+- 目前已提交到修复分支，等待 PR 触发 GitHub Actions；尚未声称 CI 通过。
+- 三次重试是对 Registry 临时上传/Blob 一致性错误的韧性缓解，不足以单独证明 GHCR 服务端根因；若重试仍失败，必须保留完整 BuildKit 日志并继续定位。
+- 本批不重新运行 #1048，不发布 GHCR 镜像，不创建 Release，不部署 Agent，不修改 main；需在 PR 的最终 HEAD 上验证 Branch Validation 与 Agent 镜像工作流契约。
+- stable/latest 多标签更新属于多次 Registry 写操作，不宣称跨镜像真正事务原子；发布前必须完成两种候选镜像和版本 manifest 的双架构验证，任一前置检查失败不得推进移动标签。
+ 
+## 批次 128 — stable 稳定版改为手动指定版本晋级（2026-12-31）
+
+### 128.1 审计与决策
+- 原正式发布工作流虽由 workflow_dispatch 手动输入版本，但每次正式版本发布都会自动将 stable 指向本次版本；这使“发布新版本”与“选择稳定版本”绑定，无法保留旧稳定版。
+- 将稳定版选择从正式版本发布流程解耦：正式版本工作流继续手动指定版本并更新不可变版本标签与 latest，不再写入 stable。
+- 新增独立 s5m-agent-stable.yml 手动晋级工作流，要求输入已发布的 X.Y.Z / vX.Y.Z 版本；不构建、不创建 Release、不修改版本标签或 latest。
+
+### 128.2 实施范围
+- 新增 .github/workflows/s5m-agent-stable.yml：仅允许 main 手动运行；验证输入语义版本；先检查 Standard 和 RouterOS 两个已发布版本的 manifest 均包含 Linux AMD64/ARM64，再分别将 stable 指向指定版本并复核结果。
+- 修改 .github/workflows/s5m-agent-image.yml：正式发布只更新 latest，移除对两个镜像 stable 标签的自动推进；Release notes 不再暗示稳定标签随发布自动变化。
+- 修改 scripts/tests/s5m-agent-image-workflow-contract.py：断言正式发布不移动 stable；新增稳定版手动输入、双镜像双架构预检、stable 更新及不移动 latest 的契约。
+- 更新 docs/S5M_AGENT_BUILD_MATRIX_CN.md 与本台帐。
+
+### 128.3 安全边界与验收
+- 两个镜像的指定版本 manifest 全部验证通过前，不得写入任一 stable 标签；指定版本不存在或架构不完整时 fail closed。
+- stable 标签更新是两个独立 Registry 写操作，不宣称跨镜像事务原子；更新后分别检查 stable manifest 架构。
+- 不自动发布 GHCR、不创建 Release、不部署 Agent、不修改 main；需以 PR 最新 HEAD 的全部相关 CI 通过为合并门槛。
