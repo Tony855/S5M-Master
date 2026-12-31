@@ -112,7 +112,11 @@ func TestRouterOSHealthcheckKeepsUnboundAgentHealthy(t *testing.T) {
  if !strings.Contains(body, "pidof mihomo") || !strings.Contains(body, "http://127.0.0.1:80/api/config") {
   t.Fatal("RouterOS healthcheck must verify the Agent API and Mihomo process")
  }
- if strings.Contains(body, "exit 1") && strings.Contains(body, "Registration pending") {
+ pendingStart := strings.Index(body, "if printf '%s' \"$agent_state\"")
+ if pendingStart < 0 { t.Fatal("registration-pending detection is missing") }
+ pendingBlock := body[pendingStart:]
+ if pendingEnd := strings.Index(pendingBlock, "\nfi"); pendingEnd >= 0 { pendingBlock = pendingBlock[:pendingEnd] }
+ if strings.Contains(pendingBlock, "exit 1") {
   t.Fatal("unbound registration-pending state must not fail the RouterOS container healthcheck")
  }
 }
