@@ -114,7 +114,7 @@ jobs:
           grep -Fq 'dst-path=install-s5m-agent-routeros-main.rsc' "$manual"
           grep -Fq '/import file-name=install-s5m-agent-routeros-main.rsc' "$manual"
           healthcheck="agent/healthcheck-routeros.sh"
-          grep -Fq 'Container liveness is independent from registration and DNS readiness' "$healthcheck"
+          grep -Fq 'This is a liveness probe, not a data-plane readiness probe' "$healthcheck"
           grep -Fq 'http://127.0.0.1:80/api/config' "$healthcheck"
           if grep -Fq 'pidof mihomo' "$healthcheck" || grep -Fq 'verify_mmdb' "$healthcheck"; then
             echo "RouterOS liveness healthcheck must not depend on data-plane or GeoIP readiness"
