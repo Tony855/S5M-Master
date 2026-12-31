@@ -2468,3 +2468,22 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 仅修改 dev；不修改 main，不合并、不部署、不发布镜像、不晋级 GHCR stable。
 - 需以修复后最新 dev HEAD 的 Agent image contract 和 Branch Validation Actions 结果为准；CI 未完成前不宣称验证通过。
 - CI 通过后，用户重新下载 dev 安装脚本并在 RouterOS 实机导入，确认设备模式预检通过；后续若出现错误，再按实际阶段定位。
+
+
+## 批次 132 — RouterOS 容器挂载参数名称修复（2026-12-31）
+
+### 132.1 实机错误与根因
+- 用户在 x86_64 RouterOS 设备重新下载 dev 安装脚本后，架构与 device-mode 预检通过，并成功输出可用内存、RouterOS 存储及所选存储根目录。
+- 安装在 `/container/add` 阶段失败：`bad parameter mounts`，定位到脚本原调用 `/container/add ... mounts=$mountList`。
+- 对照 MikroTik 当前 RouterOS Container CLI Reference：容器引用挂载列表的参数名称为 `mountlists`（复数）；`/container/mounts/add` 中的 `list=` 用于定义挂载列表。原脚本将该引用误写为 `mounts=`，设备因此拒绝创建容器。
+- 本次错误发生在容器创建/镜像拉取之前；此前 mount list 与网络对象由脚本的错误回滚分支按本次运行捕获的 ID 尝试清理。存储目录按设计保留，不应递归删除。
+
+### 132.2 统一修复
+- `scripts/install-s5m-agent-routeros.rsc`：将 `/container/add` 的参数从 `mounts=$mountList` 改为 `mountlists=$mountList`；保留 `/container/mounts/add list=$mountList src=$dataPath dst="/data"` 的定义方式。
+- `scripts/tests/s5m-agent-image-workflow-contract.py`：增加契约断言，要求容器创建使用 `mountlists=`，禁止回归为 `mounts=`，并检查数据挂载列表仍被定义。
+- 依据：MikroTik RouterOS Manual — Container 与 CLI Reference：`https://manual.mikrotik.com/docs/docs/containers/`（Container 文档）及 `https://manual.mikrotik.com/docs/cli-reference/container/`（CLI 参数表）。
+
+### 132.3 验收边界
+- 仅修改 `dev`；不修改 `main`，不合并、不部署、不发布镜像、不晋级 GHCR `stable`。
+- 需以本批最终 SHA 的 Agent installer/image contract 与 Branch Validation Actions 结果为准；CI 未完成前不宣称验证通过。
+- CI 通过后，用户重新下载脚本并在 RouterOS 实机导入；继续按实际失败阶段排查，不要求用户手动删除保留的数据目录。
