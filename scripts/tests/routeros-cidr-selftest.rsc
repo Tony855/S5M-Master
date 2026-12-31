@@ -7,7 +7,7 @@
     :local secondText [:tostr $2]
     :local firstColon [:find $firstText ":"]
     :local secondColon [:find $secondText ":"]
-    :if (([:typeof $firstColon] != "nothing") || ([:typeof $secondColon] != "nothing")) do={
+    :if (([:typeof $firstColon] = "num") || ([:typeof $secondColon] = "num")) do={
         :return false
     }
     :local firstSlash [:find $firstText "/"]
