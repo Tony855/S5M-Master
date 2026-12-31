@@ -33,10 +33,10 @@ assert "push: false" in workflow
 assert "push: true" in workflow
 assert "needs: build" in workflow  # release_guard must wait for the image build
 assert "needs: [build, release_guard]" in workflow  # staging and offline archives require the release guard
-assert "needs: [stage, archives]" in workflow  # promotion requires staged manifests and verified offline archives
-assert "needs: [promote, archives]" in workflow  # Release creation requires promotion and all archives
+assert "needs: [stage, archives, release]" in workflow  # promotion requires staged manifests, verified archives, and a created Release
+assert "needs: [archives]" in workflow  # Release creation requires all verified offline archives
 assert "candidate-${{ github.run_id }}-${{ github.run_attempt }}" in workflow
-assert "Promote both staged manifests to release tags" in workflow
+assert "Validate candidate manifests and promote immutable version tags" in workflow
 assert "docker buildx imagetools inspect" in workflow
 assert "docker buildx imagetools create" in workflow
 assert "if: ${{ inputs.publish }}" in workflow
