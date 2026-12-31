@@ -2449,3 +2449,22 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 130.3 验收边界
 - 仅在 `dev` 修改；不修改 `main`，不部署、不触发稳定版晋级、不更新 GHCR `stable` 标签。
 - 需以最终提交 SHA 对应的 Agent image contract / Branch Validation CI 验证通过为准；RouterOS 实机重新导入验证仍需在用户设备上完成。
+
+
+## 批次 131 — RouterOS Container device-mode 布尔判断修复（2026-12-31）
+
+### 131.1 现场证据与根因
+- 用户设备为 RouterOS x86_64；/system/device-mode/print 显示 container: yes，且 features 列表包含 container。
+- 用户已执行 /system/device-mode/update container=yes 并完成设备断电确认；重启后再次查看仍显示启用，但安装脚本持续在 Container device-mode 预检处报错。
+- 审计 dev 当前安装脚本发现：/system/device-mode/get container 的内部属性类型为布尔值，CLI 文本界面将启用状态显示为 yes。原脚本将返回值与字符串 "yes" 比较，导致已启用时仍错误拒绝安装。
+- 该错误发生在创建 bridge、VETH、NAT、挂载目录和容器之前；本次修复不需要清理已创建的网络或容器资源。
+
+### 131.2 统一修复
+- scripts/install-s5m-agent-routeros.rsc：将 Container device-mode 预检改为与布尔值 true 比较，保持 fail-closed；当实际值为 false 时仍拒绝继续安装。
+- scripts/tests/s5m-agent-image-workflow-contract.py：增加静态回归断言，要求脚本使用布尔比较，并禁止重新引入与字符串 "yes" 的比较。
+- 不改变 RouterOS 设备安全设置、不绕过物理确认、不改变镜像、架构白名单、存储目录、网络拓扑、容器参数或 stable 标签。
+
+### 131.3 验收与边界
+- 仅修改 dev；不修改 main，不合并、不部署、不发布镜像、不晋级 GHCR stable。
+- 需以修复后最新 dev HEAD 的 Agent image contract 和 Branch Validation Actions 结果为准；CI 未完成前不宣称验证通过。
+- CI 通过后，用户重新下载 dev 安装脚本并在 RouterOS 实机导入，确认设备模式预检通过；后续若出现错误，再按实际阶段定位。
