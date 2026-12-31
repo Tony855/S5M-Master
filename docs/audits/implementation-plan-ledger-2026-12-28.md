@@ -2412,3 +2412,23 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 两个镜像的指定版本 manifest 全部验证通过前，不得写入任一 stable 标签；指定版本不存在或架构不完整时 fail closed。
 - stable 标签更新是两个独立 Registry 写操作，不宣称跨镜像事务原子；更新后分别检查 stable manifest 架构。
 - 不自动发布 GHCR、不创建 Release、不部署 Agent、不修改 main；需以 PR 最新 HEAD 的全部相关 CI 通过为合并门槛。
+
+
+## 批次 129 — GitHub Actions 重复测试执行治理（2026-12-31）
+
+### 129.1 审计基线与重复项
+- 基线：dev @ 876631d3fbe0169b5c581228b38fea3c21e653f0；仅在 dev 实施，不修改 main。
+- installer-validation.yml 在同一个 Admin 测试步骤内重复调用 config-yaml-quick-settings.test.js；该文件与 Admin 合约测试组整体由 Server CI / Branch Validation 负责。
+- Installer 工作流还重复执行 Admin 核心合约测试、Agent 镜像/部署合约、Agent Host Isolation 测试及 Agent Go 单测；这些测试已有对应 Server CI 或 Agent 镜像验证入口。
+- 不把不同覆盖目标误判为重复：PostgreSQL 外部服务模式与本地隔离 PostgreSQL 17 集群模式继续保留；Installer 专属事务/回滚、预检、权限、工具链、ShellCheck 和 Agent runtime 生命周期测试继续保留。Race、TUN、真实浏览器、真实登录、镜像构建和发布门禁不在本批删除范围。
+
+### 129.2 统一实施
+- 精简 installer-validation.yml：移除由 Server CI / Agent image workflow 负责的重复 Admin 测试组、重复 Agent Go 单测及重复 Agent 部署/Host Isolation 合约测试；保留唯一的 dashboard-telemetry-freshness.test.js 回归测试。
+- 移除 Installer 对已转交 Server CI / Agent image workflow 的 Admin、Agent 专属测试文件路径触发，避免这些变更无必要地启动 Installer 全量工作流。
+- 新增 scripts/tests/workflow-test-dedup.py，扫描每个工作流中的直接测试脚本和 Python unittest 调用，阻止同一工作流重复调用同一测试目标。
+- 新增 .github/workflows/workflow-test-dedup.yml，在 dev 推送及工作流相关 PR 中执行重复调用检查。不同工作流之间允许为 PR、分支推送和发布阶段保留必要的独立验证。
+
+### 129.3 验收状态与边界
+- 当前审计扫描确认：基线仅发现 Installer 内 config-yaml-quick-settings.test.js 存在重复直接调用；本批将其所在的重复 Admin 测试组从 Installer 移除。
+- 变更提交后必须以最终 dev HEAD 检查 Branch Validation、Installer 相关路径契约及新增去重守卫结果；本台帐不预先宣称 CI 通过。
+- 不合并 main，不部署、不重启服务、不发布镜像或 Release。

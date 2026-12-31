@@ -10,7 +10,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: s5m-agent-stable-promotion
@@ -21,6 +20,9 @@ jobs:
     name: Verify selected version and update stable aliases
     if: ${{ github.repository == 'Tony855/S5M-Master' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Validate manually selected version
         id: version
@@ -34,8 +36,50 @@ jobs:
             echo "Version must be X.Y.Z or vX.Y.Z." >&2
             exit 1
           }
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT
 
+      - name: Require a published non-prerelease GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          TAG="v$VERSION"
+          release="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease)"
+          jq -e --arg tag "$TAG" '.tagName == $tag and (.isDraft | not) and (.isPrerelease | not)' <<<"$release" >/dev/null
+
+      - name: Verify Release assets and checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          TAG="v$VERSION"
+          mkdir -p release-assets
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release-assets
+          expected=(
+            "s5m-agent-$VERSION-linux-amd64.tar"
+            "s5m-agent-$VERSION-linux-arm64.tar"
+            "s5m-agent-routeros-$VERSION-linux-amd64.tar"
+            "s5m-agent-routeros-$VERSION-linux-arm64.tar"
+            "SHA256SUMS"
+          )
+          for file in "${expected[@]}"; do
+            test -s "release-assets/$file" || {
+              echo "Missing or empty Release asset: $file" >&2
+              exit 1
+            }
+          done
+          actual="$(find release-assets -maxdepth 1 -type f -printf '%f\n' | sort)"
+          wanted="$(printf '%s\n' "${expected[@]}" | sort)"
+          [[ "$actual" == "$wanted" ]] || {
+            echo "Unexpected or missing Release assets." >&2
+            printf 'Expected:\n%s\nActual:\n%s\n' "$wanted" "$actual" >&2
+            exit 1
+          }
+          (cd release-assets && sha256sum --check SHA256SUMS)
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3
 
@@ -66,14 +110,57 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          for image in s5m-agent s5m-agent-routeros; do
+          images=(s5m-agent s5m-agent-routeros)
+          declare -A selected_digest=()
+          declare -A old_stable_digest=()
+
+          # Validate the selected version and record its digest before any
+          # mutable stable alias is touched.
+          for image in "${images[@]}"; do
+            ref="ghcr.io/tony855/$image:$VERSION"
+            raw="$(docker buildx imagetools inspect --raw "$ref")"
+            jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
+            selected_digest[$image]="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
+            stable_ref="ghcr.io/tony855/$image:stable"
+            if old_raw="$(docker buildx imagetools inspect --raw "$stable_ref" 2>/dev/null)"; then
+              old_stable_digest[$image]="sha256:$(printf '%s' "$old_raw" | sha256sum | awk '{print $1}')"
+            else
+              old_stable_digest[$image]=""
+            fi
+          done
+
+          rollback_stable() {
+            status=$?
+            if [[ "$status" -ne 0 ]]; then
+              echo "Stable promotion failed; attempting to restore previous stable digests." >&2
+              for image in "${images[@]}"; do
+                old="${old_stable_digest[$image]}"
+                if [[ -n "$old" ]]; then
+                  docker buildx imagetools create \
+                    --tag "ghcr.io/tony855/$image:stable" \
+                    "ghcr.io/tony855/$image@$old" || echo "WARNING: could not restore $image:stable" >&2
+                else
+                  echo "WARNING: $image:stable did not exist before promotion; manual cleanup may be required." >&2
+                fi
+              done
+            fi
+            return "$status"
+          }
+          trap rollback_stable EXIT
+
+          for image in "${images[@]}"; do
             docker buildx imagetools create \
               --tag "ghcr.io/tony855/$image:stable" \
               "ghcr.io/tony855/$image:$VERSION"
           done
-          for image in s5m-agent s5m-agent-routeros; do
+          for image in "${images[@]}"; do
             ref="ghcr.io/tony855/$image:stable"
-            docker buildx imagetools inspect "$ref" >/dev/null
-            docker buildx imagetools inspect --raw "$ref" |
-              jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' >/dev/null
+            raw="$(docker buildx imagetools inspect --raw "$ref")"
+            actual="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
+            [[ "$actual" == "${selected_digest[$image]}" ]] || {
+              echo "Stable digest mismatch for $ref" >&2
+              exit 1
+            }
+            jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
           done
+          trap - EXIT
