@@ -2,7 +2,7 @@
 set -eu
 
 MIHOMO_BIN="/usr/local/bin/mihomo.initial"
-DEVICE="s5m-routeros-ci-tun"
+DEVICE="s5m-ci-tun"
 TMP_DIR="$(mktemp -d /tmp/s5m-routeros-tun-smoke.XXXXXX)"
 PID=""
 
