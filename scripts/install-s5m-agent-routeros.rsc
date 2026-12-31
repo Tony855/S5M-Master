@@ -147,6 +147,10 @@
 :put "Inspect logs: /log/print where topics~\"container\""
 :put "Agent Web: http://172.30.250.2/"
 :put "Mihomo API is internal only: 127.0.0.1:8088 (inside container)"
-:put ("Selected storage: " . ($storage = "" ? "built-in root file store" : $storage))
+:local storageLabel "built-in root file store"
+:if ($storage != "") do={
+    :set storageLabel $storage
+}
+:put ("Selected storage: " . $storageLabel)
 :put ("Persistent data: " . $dataPath . " -> /data")
 :put "Network: br-s5m-agent + veth-s5m-agent + source NAT"
