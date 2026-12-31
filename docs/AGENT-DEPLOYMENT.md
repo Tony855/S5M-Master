@@ -14,7 +14,7 @@
 - RouterOS 版：`ghcr.io/tony855/s5m-agent-routeros`。
 - 手动工作流：`.github/workflows/s5m-agent-image.yml`。
 - 正式发布会将版本号、`latest` 与 `stable` 标签指向同一份已验证的多架构镜像；RouterOS 稳定镜像为 `ghcr.io/tony855/s5m-agent-routeros:stable`。
-- MikroTik RouterOS 安装脚本：`scripts/install-s5m-agent-routeros.rsc`；静态校验与下载产物工作流：`.github/workflows/s5m-routeros-installer.yml`。脚本支持 x86/AMD64 与 arm64，拒绝 32-bit arm，默认使用 RouterOS 内置 `flash/` 存储（无需 USB/`disk1`），并将 `/data` 挂载到 `flash/s5m-agent/data`；脚本顶部提供版本、存储路径、容器名称、网桥/VETH 名称及容器网段等可调整变量。
+- MikroTik RouterOS 安装脚本：`scripts/install-s5m-agent-routeros.rsc`；静态校验与下载产物工作流：`.github/workflows/s5m-routeros-installer.yml`。脚本支持 x86/AMD64 与 arm64，拒绝 32-bit arm，默认使用 RouterOS 内置 `flash/` 存储（无需 USB/`disk1`），并将 `/data` 挂载到 `flash/s5m-agent/data`；脚本使用 RouterOS 原生命令 `/file add name=... type=directory` 按父目录到子目录的顺序自动创建缺失目录，复用已有目录，并在同名路径是普通文件时停止；脚本顶部提供版本、存储路径、容器名称、网桥/VETH 名称及容器网段等可调整变量。
 - 支持 AMD64/ARM64；Agent 镜像使用 S5M-Master OCI source/revision 身份，不复用 Server 镜像。
 
 ## 数据与生命周期
