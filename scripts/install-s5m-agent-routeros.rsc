@@ -58,7 +58,7 @@
 :if ([:len [/system/package/find where name="container" and disabled=no]] = 0) do={
     :error "Container package is missing or disabled. Install the matching package and reboot."
 }
-:if ([/system/device-mode/get container] != "yes") do={
+:if ([/system/device-mode/get container] != true) do={
     :error "RouterOS Container device-mode is not enabled. Enable it and complete the required physical confirmation first."
 }
 
