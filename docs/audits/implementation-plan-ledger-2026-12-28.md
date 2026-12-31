@@ -2643,3 +2643,19 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 142.3 验收边界
 - 仅在 dev 修复；不直接修改 main，不触发 stable workflow，不更新 GHCR stable 标签。
 - 以本批最终 dev HEAD 的 Branch Validation、Agent image workflow contract 与 Documentation validation 为准。CI 静态验证通过后，仍需明确选择正式版本并手动触发 main 上的 stable workflow；本批不自动执行该晋级。
+
+
+## 批次 143 — RouterOS 安装脚本支持固定 Agent 镜像版本（2026-12-31）
+
+### 143.1 需求与行为
+- 用户确认 RouterOS 安装脚本需要支持手动指定 Agent 镜像版本，同时默认使用稳定标签。
+- `scripts/install-s5m-agent-routeros.rsc` 新增顶部变量 `:local imageVersion "stable"`。默认仍拉取 `ghcr.io/tony855/s5m-agent-routeros:stable`；将变量改为已发布的数字版本（例如 `2.4.4`）时，脚本改用对应不可变版本标签。
+- 版本输入仅接受 `stable` 或数字 `X.Y.Z` 格式；拒绝空段、额外点号及非数字/点号字符，避免错误或不安全的镜像引用。安装结束打印实际使用的完整镜像引用，便于核对。
+- 指定版本必须已经由正式发布工作流推送到 GHCR；脚本不会创建版本、发布镜像或移动 stable 标签。
+
+### 143.2 文档与 CI 契约
+- `docs/ROUTEROS_NATIVE_AGENT_CN.md`：说明默认 stable、固定版本变量修改方式、版本必须已发布，并注明安装结束输出实际镜像引用。
+- `docs/AGENT-DEPLOYMENT.md`：同步 RouterOS 镜像版本选择说明。
+- `scripts/tests/s5m-agent-image-workflow-contract.py` 与 `.github/workflows/s5m-routeros-installer.yml`：增加默认 stable、版本格式校验、镜像引用拼接及最终输出的契约断言。
+- 本批修改范围仅限 `dev`；不改 main、不触发正式镜像构建、不晋级或移动 GHCR stable。
+- 验收以本批最终 dev HEAD 的 Agent image contract、RouterOS Installer workflow、Branch Validation 和 Documentation validation 为准；静态 CI 通过不代表 RouterOS 实机已完成安装。
