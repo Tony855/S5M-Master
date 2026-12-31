@@ -77,12 +77,12 @@
     :error "Installer NAT rule already exists. Inspect the previous installation."
 }
 :if ($storage = "auto") do={
-    :if ([:len [/file/find where name="flash"]] > 0) do={
+    :if ([:len [/file/find where name="flash" and type="disk"]] > 0) do={
         :set storage "flash"
         :log info "Detected RouterOS built-in flash disk; persistent files will be stored under flash/."
     } else={
         :set storage ""
-        :log info "No flash disk entry detected; using the built-in root file store. No removable disk will be selected."
+        :log info "No built-in flash disk detected; using the built-in root file store. No removable disk will be selected."
     }
 } else={
     :if ([:len [/file/find where name=$storage and type="disk"]] = 0) do={
@@ -174,13 +174,13 @@
 }
 :local finalStatus [/container/get $containerId status]
 :if ($finalStatus != "running") do={
-    :error ("Container was created but did not reach running state; current status=" . $finalStatus . ". Inspect /container/print detail and /log/print where topics~\\"container\\".")
+    :error ("Container was created but did not reach running state; current status=" . $finalStatus . ". Inspect /container/print detail and /log/print where topics~\\\"container\\\".")
 }
 
 :put "Image: ghcr.io/tony855/s5m-agent-routeros:stable"
 :put ("Architecture: " . $architecture)
 :put ("Container status: " . $finalStatus)
-:put "Inspect logs: /log/print where topics~\\"container\\""
+:put "Inspect logs: /log/print where topics~\\\"container\\\""
 :put "Agent Web: http://172.30.250.2/"
 :put "Mihomo API is internal only: 127.0.0.1:8088 (inside container)"
 :local storageLabel "built-in root file store"
