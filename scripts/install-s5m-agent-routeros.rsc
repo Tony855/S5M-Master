@@ -228,14 +228,7 @@
 # Create persistent data and temporary directories first.
 # RouterOS creates root-dir itself during /container/add, so only its parent is created here.
 # Existing persistent data directories are reused; same-named regular files are never overwritten.
-:local bridgeId ""
-:local gatewayAddressId ""
-:local vethId ""
-:local bridgePortId ""
-:local natId ""
-:local mountId ""
 :local containerId ""
-:local containerCreated false
 :local installLockOwned false
 :global s5mAgentRouterOSInstallLock
 :local previousTmpdir [/container/config/get value-name=tmpdir]
@@ -288,14 +281,8 @@
 /container/config/set tmpdir=$tmpPath
 
 # Dedicated bridge + VETH + outbound NAT.
-:set bridgeId [/interface/bridge/add name=$bridgeName protocol-mode=none comment="S5M-Agent RouterOS bridge"]
-:set gatewayAddressId [/ip/address/add address=($gateway . "/" . $subnetPrefixNumber) interface=$bridgeName comment="S5M-Agent container gateway"]
-:set vethId [/interface/veth/add name=$vethName address=$containerAddress gateway=$gateway comment="S5M-Agent container VETH"]
-:set bridgePortId [/interface/bridge/port/add bridge=$bridgeName interface=$vethName comment="S5M-Agent container bridge port"]
-:set natId [/ip/firewall/nat/add chain=srcnat action=masquerade src-address=$subnet comment=$natComment]
 
 # Persist the Agent's /data volume across container upgrades and recreation.
-:set mountId [/container/mounts/add list=$mountList src=$dataPath dst="/data"]
 
 # remote-image pulls from GHCR. RouterOS selects the matching AMD64/ARM64 manifest.
 # Capture resource diagnostics before the image pull. RouterOS reports these as human-readable values.
@@ -307,7 +294,6 @@
 :put "Note: MikroTik recommends external storage for containers; internal-flash capacity and endurance are device-dependent."
 
 :set containerId [/container/add name=$containerName remote-image=$image interface=$vethName root-dir=$rootPath mountlists=$mountList start-on-boot=yes logging=yes]
-:set containerCreated true
 
 # RouterOS may return from /container/add before the named row is visible to print.
 # Confirm the row exists first; never interpret four zero lifecycle counts as success.
@@ -403,129 +389,8 @@
 
 } do={
     :log error ("S5M-Agent RouterOS installation failed: " . $installError)
-    # Roll back only objects created by this invocation, using captured RouterOS IDs.
-    # Keep storage directories and partial image layers for safe diagnosis; never recursively delete user data.
-    :local containerCleanupSafe true
-    :if ([:len $storageProbeId] = 0) do={
-        :set storageProbeId [/file/find where name=$storageProbeName and type="directory"]
-    }
-    :if ([:len $storageProbeId] > 0) do={
-        :onerror cleanupError in={ /file/remove $storageProbeId } do={ :put ("Storage write-probe cleanup: " . $cleanupError) }
-    }
-    # /container/add may fail after RouterOS has created the row but before it
-    # returns an ID. Recover only an exact match of this invocation's tuple.
-    :if ((!$containerCreated) && ([:len $containerId] = 0)) do={
-        :local partialContainerId [/container/find where name=$containerName]
-        :if ([:len $partialContainerId] > 0) do={
-            :local partialRoot [/container/get $partialContainerId root-dir]
-            :local partialImage [/container/get $partialContainerId remote-image]
-            :local partialInterface [/container/get $partialContainerId interface]
-            :if (($partialRoot = $rootPath) && ($partialImage = $image) && ($partialInterface = $vethName)) do={
-                :set containerId $partialContainerId
-                :set containerCreated true
-                :put "Recovered partially-created container record matching this install attempt; rollback will handle it."
-            } else={
-                :set containerCleanupSafe false
-                :put "A same-named container exists but does not match this install attempt; refusing to stop or remove it."
-            }
-        }
-    }
-    :if ($containerCreated && ([:len $containerId] > 0)) do={
-        # Re-read the live row and verify ownership immediately before destructive rollback.
-        # The captured ID alone is insufficient if an operator changed the container meanwhile.
-        :local liveContainerId [/container/find where name=$containerName]
-        :if ([:len $liveContainerId] != 1) do={
-            :set containerCleanupSafe false
-            :put "Container identity is missing or ambiguous; refusing to stop/remove it or its dependent resources."
-        } else={
-            :local liveRoot [/container/get $liveContainerId root-dir]
-            :local liveImage [/container/get $liveContainerId remote-image]
-            :local liveInterface [/container/get $liveContainerId interface]
-            :if (($liveRoot != $rootPath) || ($liveImage != $image) || ($liveInterface != $vethName)) do={
-                :set containerCleanupSafe false
-                :put "Container identity changed during installation; refusing destructive rollback and retaining dependent resources."
-            } else={
-                :set containerId $liveContainerId
-                :onerror cleanupError in={ /container/stop $containerId } do={ :put ("Container stop during rollback: " . $cleanupError) }
-                :local containerStopped false
-                :for cleanupAttempt from=1 to=15 do={
-                    :local stillRunning [/container/print count-only where name=$containerName and running]
-                    :local stillStarting [/container/print count-only where name=$containerName and starting]
-                    :local stillHealthchecking [/container/print count-only where name=$containerName and starting-with-healthcheck]
-                    :local nowStopped [/container/print count-only where name=$containerName and stopped]
-                    :put ("Rollback stop wait (" . $cleanupAttempt . "/15): running=" . $stillRunning . "; starting=" . $stillStarting . "; healthcheck=" . $stillHealthchecking . "; stopped=" . $nowStopped)
-                    :if (($stillRunning = 0) && ($stillStarting = 0) && ($stillHealthchecking = 0) && ($nowStopped > 0)) do={
-                        :set containerStopped true
-                        :break
-                    }
-                    :delay 2s
-                }
-                :if ($containerStopped) do={
-                    :onerror cleanupError in={ /container/remove $containerId } do={ :put ("Container removal during rollback: " . $cleanupError) }
-                    :local containerRemoved false
-                    :for cleanupAttempt from=1 to=10 do={
-                        :if ([/container/print count-only where name=$containerName] = 0) do={
-                            :set containerRemoved true
-                            :break
-                        }
-                        :delay 1s
-                    }
-                    :if (!$containerRemoved) do={
-                        :set containerCleanupSafe false
-                        :put "Container record remains after rollback removal; dependent resources will be retained."
-                    }
-                } else={
-                    :set containerCleanupSafe false
-                    :put "Container did not reach stopped state; retaining container and dependent resources for diagnosis."
-                }
-            }
-        }
-    }
-    :if ($containerCleanupSafe) do={
-        :if ([:len $mountId] > 0) do={
-            :onerror cleanupError in={ /container/mounts/remove $mountId } do={
-                :put ("Mount rollback failed; inspect the retained mount list: " . $cleanupError)
-            }
-        }
-        :if ([:len $natId] > 0) do={
-            :onerror cleanupError in={ /ip/firewall/nat/remove $natId } do={
-                :put ("NAT rollback failed; inspect the retained rule: " . $cleanupError)
-            }
-        }
-        # Network objects have dependencies: never remove a parent when its child
-        # could not be removed. Keep the remaining chain for manual inspection.
-        :local bridgePortRemoved true
-        :if ([:len $bridgePortId] > 0) do={
-            :onerror cleanupError in={ /interface/bridge/port/remove $bridgePortId } do={
-                :set bridgePortRemoved false
-                :put ("Bridge-port rollback failed; retaining VETH and bridge: " . $cleanupError)
-            }
-        }
-        :if ($bridgePortRemoved) do={
-            :local vethRemoved true
-            :if ([:len $vethId] > 0) do={
-                :onerror cleanupError in={ /interface/veth/remove $vethId } do={
-                    :set vethRemoved false
-                    :put ("VETH rollback failed; retaining gateway address and bridge: " . $cleanupError)
-                }
-            }
-            :if ($vethRemoved) do={
-                :local gatewayAddressRemoved true
-                :if ([:len $gatewayAddressId] > 0) do={
-                    :onerror cleanupError in={ /ip/address/remove $gatewayAddressId } do={
-                        :set gatewayAddressRemoved false
-                        :put ("Gateway-address rollback failed; retaining bridge: " . $cleanupError)
-                    }
-                }
-                :if ($gatewayAddressRemoved && ([:len $bridgeId] > 0)) do={
-                    :onerror cleanupError in={ /interface/bridge/remove $bridgeId } do={
-                        :put ("Bridge rollback failed; inspect the retained bridge: " . $cleanupError)
-                    }
-                }
-            }
-        }
-    }
-    # Restore the previous global tmpdir only if it still points to this installer's value.
+    # No automatic backup or rollback: keep all created resources and partial image data.
+    # Restore only the global temporary setting and release this installer's in-memory lock.
     :if ([/container/config/get value-name=tmpdir] = $tmpPath) do={
         :onerror cleanupError in={ /container/config/set tmpdir=$previousTmpdir } do={ :put ("tmpdir restore failed: " . $cleanupError) }
     }
@@ -533,7 +398,10 @@
         :set s5mAgentRouterOSInstallLock false
         :set installLockOwned false
     }
-    :put "Rollback attempted for resources created by this run. Storage directories and partial image data were retained; inspect them before retrying."
+    :put "Installation failed. No resources were automatically stopped or removed; created resources and partial image data were retained."
+    :put ("Inspect /container/print detail where name=" . $containerName)
+    :put ("Inspect bridge=" . $bridgeName . ", VETH=" . $vethName . ", NAT comment=" . $natComment . ", mount list=" . $mountList)
+    :put ("Inspect persistent data and image root-dir: " . $rootPath . "; data: " . $dataPath)
     :error $installError
 }
 
