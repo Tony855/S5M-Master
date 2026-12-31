@@ -31,10 +31,26 @@ assert "agent/Dockerfile.routeros" in workflow
 assert "linux/amd64,linux/arm64" in workflow
 assert "push: false" in workflow
 assert "push: true" in workflow
+assert "bounded push retries" in workflow
+assert "for attempt in 1 2 3" in workflow
+assert "--provenance=false" in workflow
+assert "Candidate image push failed after three attempts." in workflow
+assert "The public version/stable/latest tags are not touched." in workflow
+assert "needs: [stage, archives]" in workflow
+assert "needs: [promote, archives]" in workflow
+assert workflow.index("needs: [stage, archives]") < workflow.index("needs: [promote, archives]")
+release_assets = workflow.split('gh release create "$TAG" \\', 1)[1].split("--repo", 1)[0]
+for asset in (
+    'dist/s5m-agent-"$VERSION"-linux-amd64.tar',
+    'dist/s5m-agent-"$VERSION"-linux-arm64.tar',
+    'dist/s5m-agent-routeros-"$VERSION"-linux-amd64.tar',
+    'dist/s5m-agent-routeros-"$VERSION"-linux-arm64.tar',
+):
+    assert release_assets.count(asset) == 1, f"Release asset must appear exactly once: {asset}"
 assert "needs: build" in workflow  # release_guard must wait for the image build
 assert "needs: [build, release_guard]" in workflow  # staging and offline archives require the release guard
-assert "needs: [stage, archives, release]" in workflow  # promotion requires staged manifests, verified archives, and a created Release
-assert "needs: [archives]" in workflow  # Release creation requires all verified offline archives
+assert "needs: [stage, archives]" in workflow  # promotion requires staged manifests and verified archives
+assert "needs: [promote, archives]" in workflow  # Release creation requires promoted images and all verified offline archives
 assert "candidate-${{ github.run_id }}-${{ github.run_attempt }}" in workflow
 assert "Validate candidate manifests and promote immutable version tags" in workflow
 assert "docker buildx imagetools inspect" in workflow
