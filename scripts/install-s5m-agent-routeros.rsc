@@ -70,6 +70,7 @@
 :local storageProbeName ("s5m-agent-write-probe-" . $rootSuffix)
 :local storageProbeId ""
 :local finalStatus ""
+:local existingContainerId ""
 :local existingBridgeId ""
 :local existingBridgeAddressId ""
 :local existingVethId ""
@@ -96,8 +97,12 @@
     :error "RouterOS Container device-mode is not enabled. Enable it and complete the required physical confirmation first."
 }
 
-:if ([:len [/container/find where name=$containerName]] > 0) do={
-    :error ("Container already exists: " . $containerName . ". This installer resumes incomplete network/storage provisioning only; inspect the existing container before retrying.")
+:set existingContainerId [/container/find where name=$containerName]
+:if ([:len $existingContainerId] > 0) do={
+    :if (([/container/get $existingContainerId remote-image] != $image) || ([/container/get $existingContainerId interface] != $vethName) || ([/container/get $existingContainerId mountlists] != $mountList) || ([/container/get $existingContainerId user] != "0:0") || ([/container/get $existingContainerId privileged] != false)) do={
+        :error ("Existing container " . $containerName . " does not exactly match the requested image, VETH, /data mount, and root-without-privileged settings; refusing to modify it.")
+    }
+    :log info ("Existing S5M-Agent container passed configuration ownership checks: " . $containerName)
 }
 # Reuse only exact, ownership-marked S5M-Agent resources from an interrupted run.
 :set existingBridgeId [/interface/bridge/find where name=$bridgeName]
@@ -267,8 +272,16 @@
 }
 # RouterOS creates root-dir itself during /container/add. Retain stale image
 # data for diagnosis; refuse to overwrite a directory that may contain layers.
-:if ([:len [/file/find where name=$rootPath]] > 0) do={
-    :error ("Container root-dir already exists: " . $rootPath . ". Inspect this exact image directory and confirm no container references it before removing it. Persistent Agent data is stored separately.")
+:if ([:len $existingContainerId] > 0) do={
+    :set rootPath [/container/get $existingContainerId root-dir]
+    :if ([:len $rootPath] = 0) do={
+        :error "Existing S5M-Agent container has no readable root-dir; refusing to guess or replace its image storage."
+    }
+    :log info ("Reusing existing S5M-Agent container root-dir: " . $rootPath)
+} else={
+    :if ([:len [/file/find where name=$rootPath]] > 0) do={
+        :error ("Container root-dir already exists: " . $rootPath . ". Inspect this exact image directory and confirm no container references it before removing it. Persistent Agent data is stored separately.")
+    }
 }
 
 :log info ("S5M-Agent RouterOS stable install starting; RouterOS=" . $currentVersion . "; architecture=" . $architecture . "; image=" . $image)
@@ -377,7 +390,12 @@
 # (observed euid=32768), which prevents s6-overlay from starting because /run
 # is no longer owned by root. Keep privileged mode disabled; the container
 # already starts as UID/GID 0 with user="0:0" and privileged=no.
-:set containerId [/container/add name=$containerName remote-image=$image interface=$vethName root-dir=$rootPath mountlists=$mountList user="0:0" privileged=no start-on-boot=yes logging=yes]
+:if ([:len $existingContainerId] = 0) do={
+    :set containerId [/container/add name=$containerName remote-image=$image interface=$vethName root-dir=$rootPath mountlists=$mountList user="0:0" privileged=no start-on-boot=yes logging=yes]
+} else={
+    :set containerId $existingContainerId
+    :log info "Reusing verified existing S5M-Agent container; no container replacement will be attempted."
+}
 
 # RouterOS may return from /container/add before the named row is visible to print.
 # Confirm the row exists first; never interpret four zero lifecycle counts as success.
