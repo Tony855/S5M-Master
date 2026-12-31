@@ -214,6 +214,11 @@
     watch(page, pageName => {
       if (pageName === 'instances') {
         loadAgentConfigDetails(filteredAgentEntries.value.slice(0, visibleAgentCount.value));
+        // Proxy grants can change while the administrator is on another page.
+        // Re-read the selected device's authorization-backed candidate list on
+        // every return to Instances so revoked/unbound proxies are not left in
+        // the per-device view from an earlier visit.
+        if (selectedAgentCode.value) loadAgentSourceRouting(selectedAgentCode.value);
       }
     });
     const invalidateAgentConfigDetail = (code) => {
