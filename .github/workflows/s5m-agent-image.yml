@@ -371,9 +371,9 @@ jobs:
   release:
     name: Create GitHub Release with four offline archives
     if: ${{ inputs.publish }}
-    # Release creation requires promotion and all archives: both GHCR variants
-    # must be promoted and verified, and all four offline archives must exist.
-    needs: [promote, archives]
+    # Create the published version release after candidate images and all four
+    # offline archives are verified, but before moving public image aliases.
+    needs: [stage, archives]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -457,7 +457,7 @@ jobs:
   promote:
     name: Promote and verify both Agent image variants
     if: ${{ inputs.publish }}
-    needs: [stage, archives]
+    needs: [stage, archives, release]
     runs-on: ubuntu-latest
     permissions:
       contents: read
