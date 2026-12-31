@@ -128,10 +128,16 @@
     }
 }
 
-# RouterOS creates root-dir as part of /container/add; it must not pre-exist.
-# Refuse stale paths before creating network resources; never delete possible image data.
+# Resolve root-dir only after storage auto-detection. The old preflight checked
+# the root store path even when the effective path was flash/containers/....
+:set rootPath "containers/s5m-agent"
+:if ($storage != "") do={
+    :set rootPath ($storage . "/containers/s5m-agent")
+}
+# RouterOS creates root-dir itself during /container/add. Retain stale image
+# data for diagnosis; refuse to overwrite a directory that may contain layers.
 :if ([:len [/file/find where name=$rootPath]] > 0) do={
-    :error ("Container root-dir already exists: " . $rootPath . ". RouterOS requires this path not to exist before /container/add. Inspect it and remove it only if it is an empty stale directory not used by another container.")
+    :error ("Container root-dir already exists: " . $rootPath . ". Inspect this exact image directory and confirm no container references it before removing it. Persistent Agent data is stored separately.")
 }
 
 :log info ("S5M-Agent RouterOS stable install starting; RouterOS=" . $currentVersion . "; architecture=" . $architecture . "; image=" . $image)
@@ -248,24 +254,39 @@
     :error "Image pull/extraction did not finish within 10 minutes. No recognized extracting/stopped/running/failed flag was observed; inspect /container/print detail and RouterOS logs. Container and downloaded data were retained."
 }
 
+# tmpdir is global RouterOS configuration. Restore the operator's previous
+# setting immediately after image extraction; it is not needed at runtime.
+:if ([/container/config/get value-name=tmpdir] = $tmpPath) do={
+    /container/config/set tmpdir=$previousTmpdir
+}
+
 :local stoppedCount [/container/print count-only where name=$containerName and stopped]
 :if ($stoppedCount > 0) do={
     /container/start $containerId
 }
 :local started false
-:for attempt from=1 to=30 do={
+:for attempt from=1 to=120 do={
     :local runningCount [/container/print count-only where name=$containerName and running]
+    :local healthyCount [/container/print count-only where name=$containerName and healthy]
     :local startingCount [/container/print count-only where name=$containerName and starting]
     :local healthcheckCount [/container/print count-only where name=$containerName and starting-with-healthcheck]
-    :put ("Container startup check (" . $attempt . "/30): running=" . $runningCount . "; starting=" . $startingCount . "; healthcheck=" . $healthcheckCount)
-    :if ($runningCount > 0) do={
+    :local unhealthyCount [/container/print count-only where name=$containerName and unhealthy]
+    :local stoppedNow [/container/print count-only where name=$containerName and stopped]
+    :put ("Container startup check (" . $attempt . "/120): running=" . $runningCount . "; healthy=" . $healthyCount . "; starting=" . $startingCount . "; healthcheck=" . $healthcheckCount . "; unhealthy=" . $unhealthyCount . "; stopped=" . $stoppedNow)
+    :if ($unhealthyCount > 0) do={
+        :error "Container healthcheck became unhealthy. Inspect /container/print detail and RouterOS container logs."
+    }
+    :if (($runningCount > 0) || ($healthyCount > 0)) do={
         :set started true
         :break
+    }
+    :if (($stoppedNow > 0) && ($startingCount = 0) && ($healthcheckCount = 0)) do={
+        :error "Container stopped before passing its first healthcheck. Inspect /container/print detail and RouterOS container logs."
     }
     :delay 2s
 }
 :if (!$started) do={
-    :error "Container was created but did not reach running state within 60 seconds. Inspect /container/print detail and RouterOS container logs."
+    :error "Container did not pass its startup healthcheck within 240 seconds. Inspect /container/print detail, healthcheck-status, and RouterOS container logs."
 }
 :set finalStatus "running"
 
