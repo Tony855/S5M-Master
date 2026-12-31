@@ -170,3 +170,15 @@ assert '[/system/device-mode/get container] != "yes"' not in routeros_installer
 assert "root-dir=$rootPath mountlists=$mountList" in routeros_installer
 assert "root-dir=$rootPath mounts=$mountList" not in routeros_installer
 assert "/container/mounts/add list=$mountList src=$dataPath dst=\"/data\"" in routeros_installer
+
+# RouterOS 7.20+ removed the container status property; lifecycle is exposed
+# through flags (extracting/stopped/running/failed/starting).
+routeros_lifecycle = routeros_installer.split("# RouterOS 7.20+ exposes container lifecycle", 1)[1]
+assert "/container/get $containerId status" not in routeros_installer
+assert "where name=$containerName and extracting" in routeros_lifecycle
+assert "where name=$containerName and stopped" in routeros_lifecycle
+assert "where name=$containerName and running" in routeros_lifecycle
+assert "where name=$containerName and failed" in routeros_lifecycle
+assert "where name=$containerName and starting" in routeros_lifecycle
+assert "where name=$containerName and starting-with-healthcheck" in routeros_lifecycle
+assert ' :set finalStatus "running"' in routeros_lifecycle or ':set finalStatus "running"' in routeros_lifecycle
