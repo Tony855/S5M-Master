@@ -10,7 +10,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: s5m-agent-stable-promotion
@@ -21,6 +20,9 @@ jobs:
     name: Verify selected version and update stable aliases
     if: ${{ github.repository == 'Tony855/S5M-Master' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Validate manually selected version
         id: version
