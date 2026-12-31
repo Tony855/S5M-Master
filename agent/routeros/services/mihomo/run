@@ -1,7 +1,15 @@
 #!/command/with-contenv sh
 set -eu
 
-MIHOMO_HOME="${MIHOMO_HOME:-/data}"
+MIHOMO_HOME="\${MIHOMO_HOME:-/data}"
+
+# GeoIP/MMDB initialization belongs to the data plane. Keep the Agent control
+# plane and registration API available even if the bundled database or
+# persisted Mihomo config needs repair. Retry here without blocking s6 startup.
+while ! /usr/local/bin/s5m-mmdb-bootstrap; do
+  echo "Mihomo data plane is waiting for GeoIP/MMDB bootstrap; Agent control plane remains available" >&2
+  sleep 30
+done
 
 # Agent is an independent s6 service and starts before this data-plane service.
 # Keep this service gated while Pending/Locked; once authorized, replace this
@@ -10,4 +18,4 @@ while ! /app/s5m-agent --validate-data-plane-before-service; do
   sleep 2
 done
 
-exec "${MIHOMO_HOME}/bin/mihomo" -d "$MIHOMO_HOME" -f "$MIHOMO_HOME/config.yaml"
+exec "\${MIHOMO_HOME}/bin/mihomo" -d "$MIHOMO_HOME" -f "$MIHOMO_HOME/config.yaml"
