@@ -2120,3 +2120,33 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 浏览器验收失败产物：`Admin Browser Acceptance` run `52880503884`，已上传截图及诊断 artifact `18295403949`。修复后需重跑 Chromium 和完整 Branch Validation；通过前不得宣告批次最终验收完成。
 
 - 二次浏览器复验确认首轮补丁只把字段补入了 `adminAgents` 解构，未补入 Vue 根 `setup()` 的最终 `return` 对象；静态断言也因此需要收紧为检查最后的根 setup 返回块。此次进一步修正实际暴露位置，并加强测试，明确防止仅解构但未暴露给模板的假阳性。
+
+
+
+## 批次 119 — 代理授权、来源 IP 分配与 Apply 一致性审计（2026-12-31）
+
+### 119.1 审计范围与基线
+- 仅审查 `dev`：来源地址池 CRUD、来源分配事务、代理授权替换、配置生成、Profile Apply V2、Agent WebSocket pending snapshot 发送与 ACK/Activated 持久化。
+- 关键文件：`source_cidr_pools.go`、`source_cidr_routing.go`、`store_proxy_agent_bindings.go`、`source_cidr_store.go`、`configgen.go`、`template_profile_apply.go`、`agent_websocket_apply.go`、`internal/persistence/postgres/agent_apply.go`。
+- 本批为只读审计与台帐记录；未修改业务代码、未部署、未重启、未发布镜像，未修改 `main`。
+
+### 119.2 已确认的数据一致性保护
+1. 配置生成先按 `proxy_agent_bindings.state='active'` 获取授权代理，再读取该 Agent 的 active source allocations；分配读取会拒绝无效授权、停用地址池、CIDR 越界、重复分配及网络重叠，并且发现分配引用未授权代理时 fail-closed。
+2. 撤销代理授权、释放对应 active source allocation、递增授权 revision / 来源路由 revision、写入撤权 outbox、使 pending Apply 失效均在同一数据库事务内；撤权 outbox 失败会使整个事务回滚。
+3. 来源地址分配保存只写分配关系，不修改授权关系；它在同一事务内释放旧分配、写入新分配、使 pending/待激活 Apply 失效并递增来源路由 revision。
+4. Profile Apply V2 在候选生成前持有 `policyMutationMu`，候选生成后以 PostgreSQL SERIALIZABLE 事务锁定模板版本并复核版本 SHA、runtime capability；随后在同一事务内通过 Agent 身份行锁、authorization revision、已批准草稿 digest 和生命周期状态 fence 创建不可变 generation，并提交节点配置/模板绑定/历史记录。失败由事务回滚，不会单独留下 generation。
+5. WebSocket 配置发送路径在读取 pending snapshot 到写出响应期间持有策略变更锁，避免本进程内策略输入在快照读取与 YAML 写出之间被并发修改；ACK 与 Activated 回执分别以持久化事务确认。
+
+### 119.3 并发风险：数据库锁顺序不统一
+- `ReplaceAgentSourceRoutingContext` / 地址池 CRUD 通过 `lockRegisteredAgentTx` 先对 `agent_identities` 执行 `FOR UPDATE`，来源分配随后按代理 ID 排序锁定 `proxies`。
+- `replaceProxyAgentBindingsTx` 当前先按代理 ID 锁定 `proxies`，随后按 machine_code 顺序锁定凭据与 `agent_identities`。
+- 因此同一 Agent/Proxy 的来源分配事务与授权替换事务存在相反锁顺序：事务 A 持有 Agent identity 等待 Proxy；事务 B 持有 Proxy 等待 Agent identity。PostgreSQL 会检测并中止其中一个事务，造成并发请求失败。
+- 当前 HTTP handler 的 `policyMutationMu` 会在单个 App 进程内串行化来源分配保存、代理 CRUD/授权替换与 Profile Apply；这降低了常规单实例 HTTP 路径触发概率，但不是数据库层的全局锁，也不能覆盖多实例部署或绕过 handler 的 Store 调用。因此该锁顺序仍需修正，不能把进程内互斥当作数据库事务锁顺序正确的替代。
+- 尚未发现会静默绕过授权或重复分配的证据；该项当前定性为可恢复死锁/请求失败风险，不夸大为已确认数据损坏。
+
+### 119.4 测试覆盖缺口与下一阶段
+- 现有来源分配测试覆盖授权过滤、未授权代理拒绝、授权撤销释放分配及 revision 行为；Apply 测试覆盖 generation fence 与事务提交/回滚。但尚未发现专门使用两个 PostgreSQL 并发事务、确定性屏障复现“Agent identity ↔ Proxy”反向锁等待的测试。
+- 下一阶段建议统一所有授权/分配写路径的数据库锁顺序，并增加真实 PostgreSQL 并发回归：授权替换 vs 来源分配、授权撤销 vs 来源分配、地址池更新 vs 来源分配；断言操作最终成功/明确冲突、无遗留 active allocation、revision 与 outbox 状态一致。
+- 另需补齐配置生成在授权撤销/分配更新并发下的快照一致性测试，以及 Profile Apply 在候选生成、快照提交、WebSocket 写出各故障边界的回滚/失效测试。当前静态审计确认了保护机制存在，但不将其等同于已完成上述并发故障注入。
+- 建议修复先统一锁顺序，再运行 PostgreSQL 17、Race、完整 Branch Validation 与 Chromium acceptance；不得仅凭 mock 测试或静态合同断言宣称并发安全。
+
