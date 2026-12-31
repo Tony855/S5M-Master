@@ -709,8 +709,13 @@ do_recreate() {
 
   # Full reset must snapshot a quiescent data directory. Prepare all guards
   # first, then stop the old writer before creating the recovery archive.
-  local old_container_stopped=false
+  local old_container_stopped=false old_container_was_running=false old_container_state
   if container_exists; then
+    old_container_state="$(docker inspect "${CONTAINER_NAME}" --format '{{.State.Status}}' 2>/dev/null)" || {
+      err "无法读取旧容器状态；拒绝停止容器或操作数据目录"
+      return 1
+    }
+    [[ "${old_container_state}" == "running" ]] && old_container_was_running=true
     log "停止旧容器：${CONTAINER_NAME}（先静默数据目录，再备份）"
     if ! stop_container_checked "${CONTAINER_NAME}"; then
       err "无法确认旧容器已停止；拒绝备份或删除数据"
@@ -722,14 +727,14 @@ do_recreate() {
   if [[ "${wipe_data}" == "true" && -d "${DATA_DIR}" ]]; then
     command -v tar >/dev/null 2>&1 || {
       err "找不到 tar，拒绝删除持久化数据"
-      if [[ "${old_container_stopped}" == "true" ]] && ! docker start "${CONTAINER_NAME}" >/dev/null; then
+      if [[ "${old_container_was_running}" == "true" ]] && ! docker start "${CONTAINER_NAME}" >/dev/null; then
         err "备份前置条件失败，且旧容器重新启动失败；请人工检查容器状态"
       fi
       return 1
     }
     wipe_backup_path="$(umask 077; mktemp --suffix=.tar.gz "${DATA_DIR}.backup.$(date -u +%Y%m%dT%H%M%SZ).${BASHPID}.XXXXXX")" || {
       err "无法创建 root 私有数据备份"
-      if [[ "${old_container_stopped}" == "true" ]] && ! docker start "${CONTAINER_NAME}" >/dev/null; then
+      if [[ "${old_container_was_running}" == "true" ]] && ! docker start "${CONTAINER_NAME}" >/dev/null; then
         err "备份创建失败，且旧容器重新启动失败；请人工检查容器状态"
       fi
       return 1
@@ -739,7 +744,7 @@ do_recreate() {
        ! chmod 0600 -- "${wipe_backup_path}" ||
        ! tar -tzf "${wipe_backup_path}" >/dev/null 2>&1; then
       err "数据备份、权限或完整性校验失败，拒绝删除数据；保留备份现场：${wipe_backup_path}"
-      if [[ "${old_container_stopped}" == "true" ]]; then
+      if [[ "${old_container_was_running}" == "true" ]]; then
         if docker start "${CONTAINER_NAME}" >/dev/null; then
           log "备份失败，旧容器已重新启动；原数据目录未删除"
         else
