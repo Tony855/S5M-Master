@@ -20,6 +20,10 @@ assert.doesNotMatch(agentMarkup, /statusDot|Agent 在线|Agent 离线|服务器�
   'Agent UI must not show a duplicate top-level connection badge or server address field');
 const instanceMarkup = fs.readFileSync('server/web/index.html', 'utf8');
 const instanceStatusMarkup = instanceMarkup.match(/<div v-if="page === 'instances'" class="agent-workspace">[\s\S]*?<div v-if="page === 'config'">/);
+assert.match(instanceStatusMarkup?.[0] || '', /selectedAgent\.telemetryStreamStale[\s\S]*超过 15 秒未收到新的遥测帧/,
+  'detail copy must reserve the 15-second message for a stale Master receive stream');
+assert.match(instanceStatusMarkup?.[0] || '', /Master 仍收到 Agent 遥测帧，但 Agent 最近一次 Mihomo 采样已过期/,
+  'detail copy must identify Agent-side sampling staleness separately');
 assert.ok(instanceStatusMarkup, 'Master Agent device workspace must exist');
 assert.match(instanceStatusMarkup[0], /授权状态[\s\S]*item\.authorized \? '已授权'/,
   'Master device list must display authorization state, not registration state');
