@@ -123,7 +123,7 @@ createApp({
       agentConfigDetails, agentConfigLoading, agentConfigErrors, agentConfigStatus, agentMihomoStatus,
       loadAgentConfigDetail, invalidateAgentConfigDetail,
       agentSourceRouting, agentSourceRoutingLoading, agentSourceRoutingErrors, sourcePoolDraft, sourcePoolBusy,
-      sourceRoutingDrafts, sourceRoutingPreviews, sourceRoutingBusy, loadAgentSourceRouting,
+      sourceRoutingDrafts, sourceRoutingPreviews, sourceRoutingPreviewErrors, sourceRoutingBusy, loadAgentSourceRouting,
       sourcePoolAllocationCount, sourceProxyAssignment, isSourceProxySelected, invalidateSourceRoutingPreview,
       toggleSourceProxy, setSourceProxyPool, setSourceProxyMode, previewAgentSourceRouting,
       saveAgentSourceRouting, createAgentSourcePool, disableAgentSourcePool,
