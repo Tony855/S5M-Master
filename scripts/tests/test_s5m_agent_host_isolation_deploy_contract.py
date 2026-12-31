@@ -68,6 +68,8 @@ assert '[[ -f "${backup_file}" && ! -L "${backup_file}" ]] || continue' in recre
 assert recreate.rindex("if ! verify_container; then") < recreate.index("local -a successful_wipe_backups=")
 assert 'if [[ "${wipe_data}" == "true" ]]; then' in recreate
 assert recreate.index('s5m_host_isolation_prepare "$IMAGE"') < recreate.index('stop_container_checked "${CONTAINER_NAME}"')
+assert recreate.index('docker inspect "${CONTAINER_NAME}" --format \'{{.State.Status}}\'') < recreate.index('stop_container_checked "${CONTAINER_NAME}"')
+assert 'old_container_was_running=true' in recreate
 assert recreate.index('stop_container_checked "${CONTAINER_NAME}"') < recreate.index('tar -C "$(dirname -- "${DATA_DIR}")"')
 assert recreate.index('tar -C "$(dirname -- "${DATA_DIR}")"') < recreate.index('docker rm "${CONTAINER_NAME}"')
 assert 'docker start "${CONTAINER_NAME}"' in recreate
