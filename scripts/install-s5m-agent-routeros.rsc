@@ -4,13 +4,15 @@
 # The stable tag is advanced only by the official main-branch release workflow.
 #
 # Network topology: dedicated bridge + VETH + source NAT.
-# Persistent Agent data: disk1/s5m-agent/data -> /data inside the container.
+# Persistent Agent data: flash/s5m-agent/data -> /data inside the container (RouterOS internal flash).
 #
 # Run in RouterOS Terminal with full policy permissions.
 # Before running:
 # - Enable Container in /system/device-mode and complete physical confirmation.
 # - Install the matching RouterOS container package and reboot if required.
-# - Attach storage and change $storage if the disk is not named disk1.
+# - Uses the router's built-in flash storage by default (flash/). No external disk is required.
+# - If your RouterOS device exposes internal storage under a different path, change only $storage below.
+# - Review the variables below before running; the defaults reserve 172.30.250.0/24 for this container.
 # - Ensure 172.30.250.0/24 is unused.
 # - Ensure the GHCR package is public, or configure registry credentials manually.
 #
@@ -18,22 +20,24 @@
 # Supported RouterOS architectures: x86 (AMD64) and arm64.
 # 32-bit arm is unsupported by the published image and is rejected.
 
-:local requiredVersion "7.25.3"
+# ===== User-adjustable installation variables =====
+:local requiredVersion "7.25.3"                 ;# Set to "" to skip exact version pinning
 :local image "ghcr.io/tony855/s5m-agent-routeros:stable"
-:local storage "disk1"
+:local storage "flash"                          ;# RouterOS built-in internal flash; no USB/disk1
 :local containerName "s5m-agent"
 :local bridgeName "br-s5m-agent"
 :local vethName "veth-s5m-agent"
-:local subnet "172.30.250.0/24"
+:local subnet "172.30.250.0/24"                 ;# Must not overlap existing LAN/VPN/container networks
 :local gateway "172.30.250.1"
 :local containerAddress "172.30.250.2/24"
 :local natComment "s5m-agent-routeros-nat"
 :local mountList "s5m-agent-data"
+# ===============================================
 
 :local currentVersion [/system/resource/get version]
 :local architecture [/system/resource/get architecture-name]
 
-:if ($currentVersion != $requiredVersion) do={
+:if (($requiredVersion != "") && ($currentVersion != $requiredVersion)) do={
     :error ("RouterOS version mismatch: required " . $requiredVersion . ", current " . $currentVersion)
 }
 
