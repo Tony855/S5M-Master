@@ -335,6 +335,7 @@ createApp({
     });
 
     return {
+      sourceRoutingPreviewErrors,
       page, pageTitle, navItems, isCompactViewport, theme, themeOptions, currentThemeLabel, setTheme, token, loginUser, loginPass, loggingIn, currentUser,
       pwdDialog, pwdSaving, pwdForm, mustChangePassword, handleLoginEnter, handleUserMenu, resetPwdForm, changeAdminPassword,
       overview, loadingOverview, overviewLoadError, traffic, realtimeStatus, connectBrowserEvents, proxies, loadingProxies, proxyLoadError, filteredProxies, availableMachineCodes, proxyGroupCodes, activeGroup,
