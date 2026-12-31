@@ -133,6 +133,8 @@ assert "inputs:" in stable_workflow and "version:" in stable_workflow
 assert "required: true" in stable_workflow and "type: string" in stable_workflow
 assert "refs/heads/main" in stable_workflow
 assert "INPUT_VERSION" in stable_workflow and "X.Y.Z or vX.Y.Z" in stable_workflow
+assert 'echo "version=$VERSION" >> "$GITHUB_OUTPUT"' in stable_workflow
+assert 'echo "version=$VERSION" >> "$GITHUB_OUTPUT' not in stable_workflow, "stable version output must have balanced shell quotes"
 assert "s5m-agent s5m-agent-routeros" in stable_workflow
 assert "imagetools inspect --raw" in stable_workflow
 assert 'unique == ["amd64", "arm64"]' in stable_workflow
