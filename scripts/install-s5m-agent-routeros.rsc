@@ -1,6 +1,7 @@
 # S5M-Agent RouterOS stable installer
 # Target: MikroTik RouterOS 7.25.3, Container package enabled
 # Image: ghcr.io/tony855/s5m-agent-routeros:stable
+# The stable tag is advanced only by the official main-branch release workflow.
 #
 # Network topology: dedicated bridge + VETH + source NAT.
 # Persistent Agent data: disk1/s5m-agent/data -> /data inside the container.
