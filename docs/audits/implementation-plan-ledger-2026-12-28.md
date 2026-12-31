@@ -2432,3 +2432,20 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 当前审计扫描确认：基线仅发现 Installer 内 config-yaml-quick-settings.test.js 存在重复直接调用；本批将其所在的重复 Admin 测试组从 Installer 移除。
 - 变更提交后必须以最终 dev HEAD 检查 Branch Validation、Installer 相关路径契约及新增去重守卫结果；本台帐不预先宣称 CI 通过。
 - 不合并 main，不部署、不重启服务、不发布镜像或 Release。
+
+
+## 批次 130 — RouterOS x86_64 架构识别修复（2026-12-31）
+
+### 130.1 现场问题与根因
+- 用户在 MikroTik RouterOS x86_64 设备执行 `/import file-name=install-s5m-agent-routeros.rsc`，脚本在架构预检处报 `Unsupported architecture: x86_64`。
+- 脚本原白名单错误地接受 `x86`，却没有接受 RouterOS 实际返回的 `x86_64`；错误文案将 x86/AMD64 混为一谈，可能误放行 32 位 x86。
+- RouterOS 架构名 `x86_64` 对应镜像平台 `linux/amd64`；32 位 x86 不受发布镜像支持。
+
+### 130.2 修复
+- 安装脚本白名单调整为 RouterOS `x86_64`、兼容别名 `amd64` 和 `arm64`。
+- 明确拒绝 32 位 `x86` 与 `arm`，错误提示与实际支持平台一致。
+- 将架构映射加入 Agent 镜像工作流契约测试，防止后续回归。
+
+### 130.3 验收边界
+- 仅在 `dev` 修改；不修改 `main`，不部署、不触发稳定版晋级、不更新 GHCR `stable` 标签。
+- 需以最终提交 SHA 对应的 Agent image contract / Branch Validation CI 验证通过为准；RouterOS 实机重新导入验证仍需在用户设备上完成。
