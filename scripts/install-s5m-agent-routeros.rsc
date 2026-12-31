@@ -97,6 +97,22 @@
 # Create persistent storage first. RouterOS creates directories with /file/add.
 # Parents are created before children; existing directories are reused.
 # A same-named regular file is a hard error rather than being overwritten.
+:local tmpCreated false
+:local containersCreated false
+:local containerRootCreated false
+:local agentCreated false
+:local dataCreated false
+:local bridgeId ""
+:local gatewayAddressId ""
+:local vethId ""
+:local bridgePortId ""
+:local natId ""
+:local mountId ""
+:local containerId ""
+:local containerCreated false
+:local previousTmpdir [/container/config/get tmpdir]
+
+:onerror installError in={
 :foreach dir in {"tmp";"containers";"containers/s5m-agent";"s5m-agent";"s5m-agent/data"} do={
     :local dirPath $dir
     :if ($storage != "") do={
@@ -110,6 +126,11 @@
         :if ([:len [/file/find where name=$dirPath and type="directory"]] = 0) do={
             :error ("Failed to create storage directory: " . $dirPath)
         }
+        :if ($dir = "tmp") do={ :set tmpCreated true }
+        :if ($dir = "containers") do={ :set containersCreated true }
+        :if ($dir = "containers/s5m-agent") do={ :set containerRootCreated true }
+        :if ($dir = "s5m-agent") do={ :set agentCreated true }
+        :if ($dir = "s5m-agent/data") do={ :set dataCreated true }
         :log info ("Created S5M-Agent storage directory: " . $dirPath)
     } else={
         :log info ("Reusing S5M-Agent storage directory: " . $dirPath)
@@ -127,14 +148,14 @@
 /container/config/set tmpdir=$tmpPath
 
 # Dedicated bridge + VETH + outbound NAT.
-/interface/bridge/add name=$bridgeName protocol-mode=none comment="S5M-Agent RouterOS bridge"
-/ip/address/add address=($gateway . "/24") interface=$bridgeName comment="S5M-Agent container gateway"
-/interface/veth/add name=$vethName address=$containerAddress gateway=$gateway comment="S5M-Agent container VETH"
-/interface/bridge/port/add bridge=$bridgeName interface=$vethName comment="S5M-Agent container bridge port"
-/ip/firewall/nat/add chain=srcnat action=masquerade src-address=$subnet comment=$natComment
+:set bridgeId [/interface/bridge/add name=$bridgeName protocol-mode=none comment="S5M-Agent RouterOS bridge"]
+:set gatewayAddressId [/ip/address/add address=($gateway . "/24") interface=$bridgeName comment="S5M-Agent container gateway"]
+:set vethId [/interface/veth/add name=$vethName address=$containerAddress gateway=$gateway comment="S5M-Agent container VETH"]
+:set bridgePortId [/interface/bridge/port/add bridge=$bridgeName interface=$vethName comment="S5M-Agent container bridge port"]
+:set natId [/ip/firewall/nat/add chain=srcnat action=masquerade src-address=$subnet comment=$natComment]
 
 # Persist the Agent's /data volume across container upgrades and recreation.
-/container/mounts/add list=$mountList src=$dataPath dst="/data"
+:set mountId [/container/mounts/add list=$mountList src=$dataPath dst="/data"]
 
 # remote-image pulls from GHCR. RouterOS selects the matching AMD64/ARM64 manifest.
 # Capture resource diagnostics before the image pull. RouterOS reports these as human-readable values.
@@ -145,11 +166,12 @@
 :put ("Selected storage root: " . $rootPath)
 :put "Note: MikroTik recommends external storage for containers; internal-flash capacity and endurance are device-dependent."
 
-/container/add name=$containerName remote-image=$image interface=$vethName root-dir=$rootPath mounts=$mountList start-on-boot=yes logging=yes
+:set containerId [/container/add name=$containerName remote-image=$image interface=$vethName root-dir=$rootPath mounts=$mountList start-on-boot=yes logging=yes]
+:set containerCreated true
 
 # Wait for RouterOS to finish pulling and extracting the image.
 # Official RouterOS behavior: the container becomes status=stopped when extraction is complete.
-:local containerId [/container/find where name=$containerName]
+:if ([:len $containerId] = 0) do={ :set containerId [/container/find where name=$containerName] }
 :local pullComplete false
 :for attempt from=1 to=60 do={
     :local pullStatus [/container/get $containerId status]
@@ -175,6 +197,28 @@
 :local finalStatus [/container/get $containerId status]
 :if ($finalStatus != "running") do={
     :error ("Container was created but did not reach running state; current status=" . $finalStatus . ". Inspect /container/print detail and /log/print where topics~\\\"container\\\".")
+}
+
+} do={
+    :log error ("S5M-Agent RouterOS installation failed: " . $installError)
+    # Roll back only objects created by this invocation, using captured RouterOS IDs.
+    # Keep storage directories and partial image layers for safe diagnosis; never recursively delete user data.
+    :if ($containerCreated && ([:len $containerId] > 0)) do={
+        :onerror cleanupError in={ /container/stop $containerId } do={ :put ("Container stop during rollback: " . $cleanupError) }
+        :onerror cleanupError in={ /container/remove $containerId } do={ :put ("Container removal during rollback: " . $cleanupError) }
+    }
+    :if ([:len $mountId] > 0) do={ :onerror cleanupError in={ /container/mounts/remove $mountId } do={ :put ("Mount rollback: " . $cleanupError) } }
+    :if ([:len $natId] > 0) do={ :onerror cleanupError in={ /ip/firewall/nat/remove $natId } do={ :put ("NAT rollback: " . $cleanupError) } }
+    :if ([:len $bridgePortId] > 0) do={ :onerror cleanupError in={ /interface/bridge/port/remove $bridgePortId } do={ :put ("Bridge-port rollback: " . $cleanupError) } }
+    :if ([:len $vethId] > 0) do={ :onerror cleanupError in={ /interface/veth/remove $vethId } do={ :put ("VETH rollback: " . $cleanupError) } }
+    :if ([:len $gatewayAddressId] > 0) do={ :onerror cleanupError in={ /ip/address/remove $gatewayAddressId } do={ :put ("Gateway-address rollback: " . $cleanupError) } }
+    :if ([:len $bridgeId] > 0) do={ :onerror cleanupError in={ /interface/bridge/remove $bridgeId } do={ :put ("Bridge rollback: " . $cleanupError) } }
+    # Restore the previous global tmpdir only if it still points to this installer's value.
+    :if ([/container/config/get tmpdir] = $tmpPath) do={
+        :onerror cleanupError in={ /container/config/set tmpdir=$previousTmpdir } do={ :put ("tmpdir restore failed: " . $cleanupError) }
+    }
+    :put "Rollback attempted for resources created by this run. Storage directories and partial image data were retained; inspect them before retrying."
+    :error $installError
 }
 
 :put "Image: ghcr.io/tony855/s5m-agent-routeros:stable"
