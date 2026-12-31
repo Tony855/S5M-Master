@@ -1,6 +1,6 @@
 # Agent 部署与运行边界
 
-`Tony855/S5M-Master` 是 Agent 的唯一开发、CI 和镜像发布源。`agent/` 是执行平面；`server/` 是主控平面。两者保持独立构建、独立镜像身份。
+`Tony855/S5M-Master` 是 Agent 的唯一开发、CI 和镜像发布源。 `agent/` 是执行平面；`server/` 是主控平面。两者保持独立构建、独立镜像身份。
 
 ## 部署入口
 
@@ -12,9 +12,9 @@
 
 - 标准版：`ghcr.io/tony855/s5m-agent`。
 - RouterOS 版：`ghcr.io/tony855/s5m-agent-routeros`。
-- 手动工作流：`.github/workflows/s5m-agent-image.yml`。
-- 正式发布会将版本号、`latest` 与 `stable` 标签指向同一份已验证的多架构镜像；RouterOS 稳定镜像为 `ghcr.io/tony855/s5m-agent-routeros:stable`。
-- MikroTik RouterOS 安装脚本：`scripts/install-s5m-agent-routeros.rsc`；静态校验与下载产物工作流：`.github/workflows/s5m-routeros-installer.yml`。脚本支持 x86/AMD64 与 arm64，拒绝 32-bit arm，默认自动检测内置存储：若 `/file` 中存在 `name=flash,type=disk`，则使用 `flash/`；否则使用设备内置根文件存储，不会自动选择 USB/`disk1`；并将持久化目录挂载到容器 `/data`；脚本使用 RouterOS 原生命令 `/file add name=... type=directory` 按父目录到子目录的顺序自动创建缺失目录，复用已有目录，并在同名路径是普通文件时停止；创建容器前输出可用内存与 RouterOS 可用存储诊断；镜像拉取/解包后最多等待 10 分钟，完成后自动启动并检查 `running` 状态，超时或启动失败时保留现场供排查，不自动删除目录或网络资源；脚本顶部提供版本、存储策略（默认 `auto`，也可指定内置磁盘/目录）、容器名称、网桥/VETH 名称及容器网段等可调整变量。
+- 正式版稳定标签发布工作流：`.github/workflows/s5m-agent-image.yml`。从 GitHub Actions 的 workflow_dispatch 在 `main` 分支手动启动，输入正式语义版本并启用 publish；工作流先执行 Agent Go 测试、vet、初始化安全测试、部署/隔离契约测试和 AMD64/ARM64 双架构构建，再分阶段推送候选镜像，验证归档与 manifest 后才将版本号、`latest` 和 `stable` 指向同一份多架构镜像。该工作流同时发布标准版和 RouterOS 版，RouterOS 稳定镜像为 `ghcr.io/tony855/s5m-agent-routeros:stable`。PR 阶段只构建验证，不推送稳定标签。
+- 开发版镜像使用独立手动工作流：`.github/workflows/s5m-agent-dev-image.yml`。该流程只发布 `dev` 标签，不修改 `stable`/`latest`。
+- MikroTik RouterOS 安装脚本：`scripts/install-s5m-agent-routeros.rsc`；静态校验与下载产物工作流：`.github/workflows/s5m-routeros-installer.yml`。脚本支持 x86/AMD64 与 arm64，拒绝 32-bit arm。默认只在 `/file` 中检测到 `name=flash,type=disk` 时选择内置 `flash/`；否则使用设备内置根文件存储，不会自动选择 USB/`disk1`。持久化目录挂载到容器 `/data`。脚本使用 RouterOS 原生命令 `/file add name=... type=directory` 按父目录到子目录顺序自动创建缺失目录，复用已有目录，并在同名路径是普通文件时停止。创建容器前输出可用内存与 RouterOS 可用存储诊断；镜像拉取/解包后最多等待 10 分钟，完成后自动启动并检查 `running` 状态。超时或启动失败时保留现场供排查，不自动删除目录或网络资源。脚本顶部提供版本、存储策略（默认 `auto`，也可指定内置磁盘/目录）、容器名称、网桥/VETH 名称及容器网段等可调整变量。
 - 支持 AMD64/ARM64；Agent 镜像使用 S5M-Master OCI source/revision 身份，不复用 Server 镜像。
 
 ## 数据与生命周期
