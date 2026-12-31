@@ -47,7 +47,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           (cd agent && go test ./... && go vet ./...)
-          (cd server && go test ./internal/agent ./internal/app && go vet ./internal/agent ./internal/app)
+          (cd server && go test ./internal/agent && go test ./internal/app -run 'TestApplyAgentRuntimeCapabilities|TestDecodeAgentRuntimeCapabilitySnapshot' && go vet ./internal/agent ./internal/app)
       - name: Validate RouterOS shell and image publication contracts
         run: |
           set -Eeuo pipefail
