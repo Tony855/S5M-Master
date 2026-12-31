@@ -467,7 +467,7 @@
                           <el-option label="单 IP 自动分配 /32" value="single"></el-option>
                           <el-option label="独占整段地址池" value="pool"></el-option>
                         </el-select>
-                        <el-button size="small" type="primary" plain :disabled="sourceRoutingSelectedCount(selectedAgent.code) < 2 || sourceRoutingBusy[selectedAgent.code]" @click="applySourceProxyBulkSettings(selectedAgent.code)">应用到已选代理</el-button>
+                        <el-button class="agent-source-bulk-apply-button" size="small" type="primary" :disabled="sourceRoutingSelectedCount(selectedAgent.code) < 2 || sourceRoutingBusy[selectedAgent.code]" @click="applySourceProxyBulkSettings(selectedAgent.code)"><span class="agent-source-bulk-apply-label">应用到已选代理</span></el-button>
                       </div>
                       <div v-for="item in agentSourceRouting[selectedAgent.code].proxies.filter(item => item.selected || (item.enabled && item.mode !== 'direct' && item.mode !== 'reject'))" :key="item.proxy_id" class="agent-source-pool-row agent-source-proxy-assignment">
                         <div class="agent-source-proxy-heading">
