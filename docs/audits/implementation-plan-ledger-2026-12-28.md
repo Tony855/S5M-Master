@@ -2514,3 +2514,21 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 本批仅在 `dev` 修改；不修改 `main`，不合并、不部署、不发布镜像、不晋级 GHCR `stable`。
 - 需以本批最终 SHA 对应的 Agent image contract、RouterOS installer workflow 与 Branch Validation 结果为准；CI 未通过前不要求用户重新导入，也不宣称安装成功。
 - CI 首轮发现新增契约测试误将 `routeros`（`agent/Dockerfile.routeros`）变量用于检查安装脚本，触发 `IndexError`；已修正为直接读取 `scripts/install-s5m-agent-routeros.rsc` 后再验证目录创建清单。该问题属于测试目标引用错误，不是安装脚本运行逻辑失败；以修正后的最终 SHA 重跑 CI 为准。
+
+## 批次 135 — RouterOS 7.20+ 容器生命周期状态标志兼容修复（2026-12-31）
+
+### 135.1 实机错误与根因
+- 用户在 RouterOS x86_64 实机重新导入 dev 安装脚本后，架构、device-mode、存储目录、挂载列表及 root-dir 预检均通过，执行到镜像拉取状态检查时失败：`input does not match any value of value-name (/container/get (value-name))`。
+- 安装脚本使用旧式 `/container/get $containerId status` 并把生命周期当作 `status` 字段。RouterOS 7.20 起容器生命周期状态已改为 flags；当前 CLI Reference 列出 stopped、starting、running、downloading/extracting、download/extract failed、starting-with-healthcheck、healthy、unhealthy 等标志。
+- 因此不能通过调整 `get` 参数名称解决，必须改用 `/container/print count-only where ...` 检查状态标志。
+
+### 135.2 统一修复
+- `scripts/install-s5m-agent-routeros.rsc`：删除容器 `status` 属性读取；镜像拉取阶段轮询 extracting/stopped/running/failed 标志，下载/解压失败立即 fail closed，十分钟超时保留容器和下载数据供诊断。
+- 镜像就绪后仅在 stopped 标志存在时启动容器；随后轮询 running、starting、starting-with-healthcheck 标志，最长等待 60 秒，未运行则报错并保留现场。最终状态变量只在确认 running 后设为 `running`。
+- `scripts/tests/s5m-agent-image-workflow-contract.py`：增加契约断言，禁止重新引入 `/container/get ... status`，并要求生命周期逻辑检查 extracting/stopped/running/failed/starting/starting-with-healthcheck。
+- 依据：MikroTik RouterOS CLI Reference — Container（状态 flags）；RouterOS 7.20 起容器状态从 status 字段迁移为 flags。官方文档：https://manual.mikrotik.com/docs/cli-reference/container/ 。
+
+### 135.3 验收边界
+- 仅在 `dev` 修改；不修改 `main`，不合并、不部署、不发布镜像、不晋级 GHCR `stable`。
+- 必须以本批最终 dev HEAD 的 Agent image contract、RouterOS installer workflow 与 Branch Validation 结果为准；静态契约通过不等于 RouterOS 实机安装成功。
+- 用户当前失败发生在容器状态轮询阶段；此前创建的容器、镜像层及存储目录必须保留检查，不得清理或重新导入覆盖。
