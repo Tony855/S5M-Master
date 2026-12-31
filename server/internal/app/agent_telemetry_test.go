@@ -311,3 +311,53 @@ func TestAgentTelemetryPersistenceRejectsSupersededSession(t *testing.T) {
 		t.Fatalf("superseded session changed persisted telemetry: before=%q after=%q", initialStatus, after["agent_status_"+code])
 	}
 }
+
+
+func TestAgentWebSocketAcceptsTelemetryAfterRejectedFrameAndPersistsRecovery(t *testing.T) {
+	app, code, token := websocketTestApp(t)
+	server := httptest.NewServer(http.HandlerFunc(app.handleAgentWebSocket))
+	defer server.Close()
+
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+server.URL[len("http"):], header)
+	if err != nil { t.Fatalf("dial Agent WebSocket: %v", err) }
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil { t.Fatalf("read welcome: %v", err) }
+	if welcome["type"] != "welcome" { t.Fatalf("unexpected welcome: %#v", welcome) }
+
+	invalid := validAgentTelemetry()
+	invalid["upload_speed"] = float64(-1)
+	if err := conn.WriteJSON(map[string]any{"type":"telemetry","status":invalid}); err != nil {
+		t.Fatalf("send rejected telemetry: %v", err)
+	}
+	recovered := validAgentTelemetry()
+	recovered["upload_speed"] = float64(777)
+	recovered["download_speed"] = float64(888)
+	recovered["connections"] = float64(9)
+	if err := conn.WriteJSON(map[string]any{"type":"telemetry","status":recovered}); err != nil {
+		t.Fatalf("send valid telemetry after rejected frame: %v", err)
+	}
+
+	deadline := time.Now().Add(2*time.Second)
+	for time.Now().Before(deadline) {
+		app.agentWSMu.Lock()
+		seq := app.agentTelemetrySeq[code]
+		app.agentWSMu.Unlock()
+		settings, readErr := app.store.GetSettings()
+		if readErr != nil { t.Fatalf("read settings: %v", readErr) }
+		var saved map[string]any
+		_ = json.Unmarshal([]byte(settings["agent_status_"+code]), &saved)
+		if seq == 1 && saved["upload_speed"] == float64(777) && saved["download_speed"] == float64(888) && saved["connections"] == float64(9) {
+			if saved["telemetry_received_at_ms"] == nil { t.Fatal("recovered sample missing Master receive timestamp") }
+			return
+		}
+		time.Sleep(10*time.Millisecond)
+	}
+	app.agentWSMu.Lock()
+	seq := app.agentTelemetrySeq[code]
+	app.agentWSMu.Unlock()
+	t.Fatalf("valid frame did not recover after rejected frame: sequence=%d", seq)
+}
