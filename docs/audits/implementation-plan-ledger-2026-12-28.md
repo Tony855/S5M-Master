@@ -2062,3 +2062,31 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 现有 Chromium smoke 是 no-auth 静态 UI 响应式/交互验收，不等同真实登录后的 Agent 详情端到端验收；最近一次成功运行 SHA `14cfa0a`，本批最新 HEAD 未重新执行该 workflow。
 - 下一批在 `dev` 批量完成 Agent poller 可注入测试 seam、HTTP 故障矩阵、Master 拒收后恢复发布、Browser epoch 重置测试；必要时增加隔离登录 E2E fixture。生产默认仍使用回环 Mihomo API，不改变协议和 freshness 阈值。
 - 本次为审计与台帐记录，未改生产代码；未部署、未重启、未发布镜像、未修改 `main`。
+
+
+### 批次 71.4 — 遥测采集与 Master 恢复路径故障注入（2026-12-31）
+
+**Agent poller**
+- 将生产轮询逻辑拆为薄包装与依赖显式的内部执行函数；生产仍固定使用 127.0.0.1:8088、2 秒 HTTP timeout 和现有本地 secret loader。
+- httptest 新增 secret 401 轮换、HTTP 502、非法 JSON 结构、超大响应、请求 timeout 后恢复、连接失败等闭环测试。
+- 该测试 seam 不暴露外部配置入口，不改变生产 Mihomo endpoint、采样间隔或 freshness 阈值。
+
+**Master → Browser 恢复**
+- 新增 WebSocket 恢复用例：非法 telemetry 被拒绝后，同一 Agent session 接收下一条合法 telemetry。
+- 断言恢复帧的 event sequence 从有效帧计数继续，Browser event queue 收到 agent.telemetry.updated，且有效快照最终持久化。
+- 既有 Browser realtime 测试增加 socket onOpen 后首条新 epoch telemetry 的序号重置/接受断言。
+
+**提交与 CI**
+- Agent poller seam 与故障矩阵：a807f2d6b62725d69caff461344df5c5d430a03c。
+- Browser epoch 测试：62eb48b27fd746248f3706bc1caaf61124934659。
+- Master 恢复链路测试：120fa758d5bdbab7926d437ed4eebff12685db74。
+- Browser event queue 断言：b8361d4bc3bfa832419c0a05f11726e03732e3f3。
+- 前一批最新 SHA 62eb48b 的 [Branch Validation #52871889731](https://github.com/Tony855/S5M-Master/actions/runs/52871889731) 3/3 jobs 全部成功，覆盖 Agent poller seam 与 Browser epoch 测试。
+- 当前最终 SHA b8361d4 的 [Branch Validation #52873054277](https://github.com/Tony855/S5M-Master/actions/runs/52873054277) 已触发；本条记录时 workflow 尚在 pending，不能把前一 SHA 的成功结果冒充为当前 SHA 的验收结果。
+- 先前 120fa758 的 [Branch Validation #52872945827](https://github.com/Tony855/S5M-Master/actions/runs/52872945827) 尚未完成，随后被最新提交替代；以最终 SHA 的 run 为准。
+
+**边界与剩余缺口**
+- 这些是确定性单元/集成测试，不是生产 Agent 的现场采集或公网 WebSocket 实测。
+- 尚未构建真实登录后的 Browser E2E；现有 no-auth Chromium smoke 不能替代该验收。
+- 尚未证明真实现场遥测过期根因，也未调整采样阈值、传输阈值或 WebSocket 协议。
+- 未部署、未重启 Agent/Master、未发布镜像或 Release，未修改 main。
