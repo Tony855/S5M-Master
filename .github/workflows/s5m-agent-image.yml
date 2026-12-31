@@ -176,6 +176,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      max-parallel: 1 # Serialize GHCR candidate uploads to avoid concurrent registry layer races.
       matrix:
         include:
           - variant: standard
@@ -369,8 +370,8 @@ jobs:
   release:
     name: Create GitHub Release with four offline archives
     if: ${{ inputs.publish }}
-    # A GitHub Release must not be created until both GHCR image variants
-    # have been promoted and verified, and all four offline archives exist.
+    # Release creation requires promotion and all archives: both GHCR variants
+    # must be promoted and verified, and all four offline archives must exist.
     needs: [promote, archives]
     runs-on: ubuntu-latest
     permissions:
