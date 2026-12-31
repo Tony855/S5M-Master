@@ -2212,3 +2212,38 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 本批是审计发现和实施计划，不是修复完成声明。
 - 不修改 Apply 协议字段、Agent 本地生命周期语义或 freshness 阈值，除非后续修复证明确有必要并经过测试。
 - 不部署、不重启服务、不发布镜像或 Release；不修改 `main`。
+
+
+## 批次 122 — Apply 来源路由版本 fence 与跨实例 WebSocket 发送屏障（2026-12-31）
+
+### 122.1 实施范围
+- 仅在 `dev` 实施；未修改 `main`，未合并、部署、重启服务或发布镜像。
+- 将来源路由 revision 加入 Apply Generation 创建时的数据库 fence。
+- 将 Agent WebSocket 配置响应从仅依赖进程内 `policyMutationMu` 扩展为共享 PostgreSQL Agent identity 行锁，覆盖读取 gate、pending/active 快照及最终响应写出。
+- 统一处理来源地址池 CRUD 对待处理 Apply 的失效语义。
+
+### 122.2 已提交代码
+1. `server/internal/app/store_agent_apply.go` 新增来源路由 revision 读取及 Apply Routing Fence / Tx Fence Store 入口；无状态行时幂等初始化，默认 revision 不允许缺行绕过校验。
+2. `server/internal/persistence/postgres/agent_apply.go` 新增 `PrepareAgentApplySnapshotWithRoutingFence` 与 Tx 版本。Apply 事务先锁定已注册 Agent identity，再初始化并 `FOR UPDATE` 锁定 `agent_source_cidr_state`，复核候选构建前采集的来源路由 revision；旧 API 保留兼容。
+3. `server/internal/agent/apply_service.go` 普通 Apply 在候选构建前采集授权 revision 和来源路由 revision，最终由 SERIALIZABLE 事务同时复核。
+4. `server/internal/app/template_profile_apply.go` Profile Apply 与 Rollback V2 均采集并使用来源路由 revision fence，保持 Generation、配置和模板历史在同一事务提交。
+5. `server/internal/app/agent_websocket_apply.go` 新增 `withAgentApplyDeliveryFence`：在有界 10 秒上下文内持有已注册 Agent identity 的 PostgreSQL `FOR SHARE` 锁，pending/active 查询和响应写出均在锁释放前完成。来源授权、分配、地址池、配置及策略复核写事务通过 identity `FOR UPDATE` 与其跨实例互斥；写出失败时事务回滚并释放锁。进程内策略锁仍保留。
+6. `server/internal/app/source_cidr_pools.go` 的统一 revision bump helper 在同一事务中失效 pending/待激活 Apply，补齐此前地址池创建/更新/删除只递增 revision、未同步失效快照的遗漏。
+
+### 122.3 新增 PostgreSQL 回归测试
+- `agent_apply_source_routing_fence_postgres_test.go`：
+  1. 模拟候选构建读取旧来源路由 revision 后并发提交分配变更；旧候选必须被拒绝，且不得创建 Generation。
+  2. 使用真实 PostgreSQL identity 行锁和双并发操作，模拟另一 Master 实例在 config.sync 写出期间修改来源分配；第二操作必须等待 delivery fence 释放，之后再提交并使 pending Generation 失效。
+  3. 地址池 revision 变更必须在同一事务内使 pending Apply 终结为 failed/policy_changed。
+- 测试使用 PostgreSQL 连接和锁等待观测，不以 mock 锁顺序替代数据库并发验证。
+- 需以 CI 的 PostgreSQL 17 集成测试实际执行结果确认；若测试数据库缺失导致 Skip，不得记录为通过。
+
+### 122.4 当前验证状态
+- 最后代码/测试提交：`3a01161aabf04afdb548af291602f6f2daffbf55`；随后服务契约注释提交：`bc39f218dec11c6d304eb30bdb1958cb18dc6335`。
+- Branch Validation run `52892057770` 已触发，当前等待 CI 结果；尚未宣称 Batch 122 验证通过。
+- 本批没有真实生产多实例网络环境验证；PostgreSQL 锁测试验证的是共享数据库互斥边界，不等同于生产集群端到端演练。
+
+### 122.5 约束与后续
+- 保留 Agent WebSocket 协议、Generation/ACK/Activated 状态机及 10 秒有界请求上下文，不引入第二套连接注册表或持久化通知队列。
+- 如 PostgreSQL 集成测试、Race、Vet 或构建失败，继续在 `dev` 修复并重跑完整 CI。
+- CI 全部通过后再审查最终 diff 和分支状态；未经用户明确要求，不合并到 `main`，不部署。
