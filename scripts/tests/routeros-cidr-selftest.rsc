@@ -5,12 +5,12 @@
 :local cidrOverlaps do={
     :local firstText [:tostr $1]
     :local secondText [:tostr $2]
-    :if (([:typeof [:find $firstText ":"]] != "nil") || ([:typeof [:find $secondText ":"]] != "nil")) do={
+    :if (([:typeof [:find $firstText ":"]] != "nothing") || ([:typeof [:find $secondText ":"]] != "nothing")) do={
         :return false
     }
     :local firstSlash [:find $firstText "/"]
     :local secondSlash [:find $secondText "/"]
-    :if (([:typeof $firstSlash] = "nil") || ([:typeof $secondSlash] = "nil")) do={
+    :if (([:typeof $firstSlash] = "nothing") || ([:typeof $secondSlash] = "nothing")) do={
         :return false
     }
     :local firstPrefix [:tonum [:pick $firstText ($firstSlash + 1) [:len $firstText]]]
