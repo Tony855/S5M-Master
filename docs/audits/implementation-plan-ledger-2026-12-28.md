@@ -2591,3 +2591,18 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 仅修改 `dev`；不修改 `main`，不合并、不部署、不发布镜像、不晋级 GHCR `stable`。
 - 不删除或覆盖设备现有容器、root-dir、持久化数据、tmp 或镜像层；实机现场仍需用户提供本次脚本的最终输出及必要的 `/container/print detail`、`/log/print` 结果。
 - CI 通过只证明脚本/文档静态契约通过，不等于 RouterOS 实机安装成功；必须在最终 dev HEAD 上检查 Installer、Agent image contract、Branch Validation 与 Documentation validation。
+
+## 批次 139 — RouterOS 容器计数输出契约断言校正（2026-12-31）
+
+### 139.1 CI 失败根因
+- 批次 138 的 Branch Validation 中，Agent unit tests/race/build job 在执行 `scripts/tests/s5m-agent-image-workflow-contract.py` 时失败。
+- 失败断言错误地要求脚本源文件包含连续字面量 `container=$containerCount`；实际 RouterOS 输出采用字符串拼接 `"container=" . $containerCount`。这是测试/工作流 grep 断言与真实源码写法不匹配，不是 Go 测试失败，也不构成 RouterOS 执行故障证据。
+
+### 139.2 修复
+- Python 契约测试改为检查实际字符串拼接表达式。
+- RouterOS Installer workflow 的 shell grep 同步检查实际表达式。
+- 保留容器记录可见性检查、生命周期状态轮询及故障保护逻辑，不通过删减测试或删掉运行时检查绕过失败。
+
+### 139.3 验收边界
+- 仅修改 `dev`；不修改 `main`，不合并、不发布镜像、不晋级 stable。
+- 需在最新 dev HEAD 上重新确认 Branch Validation、RouterOS Installer 与 Documentation validation 的实际结果；当前不宣称 CI 通过或 RouterOS 实机安装成功。
