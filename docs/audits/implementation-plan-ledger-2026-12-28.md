@@ -2700,3 +2700,10 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 批次 144 补充 — RouterOS 启动状态瞬态处理
 - 安装器增加 stopped 连续观察计数：容器启动命令后的短暂 stopped 状态不会立即触发回滚；只有 stopped 且没有 starting/starting-with-healthcheck/running 状态连续持续 10 秒才判定启动提前退出。
 - RouterOS Installer workflow 与 Agent image contract 同步增加 stopped 瞬态保护断言。
+
+
+### 批次 144 补充 — MMDB 初始化与 Agent 注册控制面隔离
+- 进一步审计发现，RouterOS 镜像此前把 18-mmdb-bootstrap 放在全局 cont-init.d。即使 healthcheck 不再要求 MMDB ready，只要 MMDB 校验/持久化配置验证失败，s6 服务启动仍会被全局初始化脚本阻断，Agent 注册 API 依然无法启动。
+- RouterOS Dockerfile 现在将 MMDB bootstrap 打包为 /usr/local/bin/s5m-mmdb-bootstrap，不再作为全局 cont-init 脚本。
+- RouterOS Mihomo longrun 服务先独立重试 MMDB bootstrap（失败间隔 30 秒），再等待 Agent 数据面授权门控；Agent longrun 不依赖该服务，因此注册控制面可以先启动。
+- 增加 Go 契约测试、RouterOS Installer workflow 与 Python image contract 断言，防止 MMDB 初始化重新进入全局启动阻塞链。
