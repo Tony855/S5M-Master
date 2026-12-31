@@ -7,7 +7,6 @@ on:
       - "scripts/install-s5m-agent-routeros.rsc"
       - "scripts/tests/routeros-cidr-selftest.rsc"
       - "scripts/tests/routeros-cidr-function-diagnostic.rsc"
-      - "scripts/tests/routeros-cidr-function-diagnostic.rsc"
       - "scripts/tests/s5m-agent-image-workflow-contract.py"
       - "agent/healthcheck-routeros.sh"
       - "agent/healthcheck_test.go"
@@ -22,6 +21,8 @@ on:
     branches: [dev]
     paths:
       - "scripts/install-s5m-agent-routeros.rsc"
+      - "scripts/tests/routeros-cidr-selftest.rsc"
+      - "scripts/tests/routeros-cidr-function-diagnostic.rsc"
       - "scripts/tests/s5m-agent-image-workflow-contract.py"
       - "agent/healthcheck-routeros.sh"
       - "agent/healthcheck_test.go"
@@ -63,12 +64,15 @@ jobs:
           grep -Fq '[:typeof $firstSlash] = "nothing"' "$selftest"
           grep -Fq 'IPv6 input must be rejected' "$selftest"
           grep -Fq 'missing CIDR slash must be rejected' "$selftest"
+          diagnostic="scripts/tests/routeros-cidr-function-diagnostic.rsc"
+          grep -Fq '[:typeof [:find $firstText ":"]] != "nothing"' "$diagnostic"
+          grep -Fq 'PASS: function call reports overlap' "$diagnostic"
           grep -Fq '[:typeof [:find $firstText ":"]] != "nothing"' "$file"
           grep -Fq '[:typeof $subnetSlash] = "nothing"' "$file"
           grep -Fq '[:typeof $containerSlash] = "nothing"' "$file"
           grep -Fq '[:typeof $firstDot] = "nothing"' "$file"
           grep -Fq '[:typeof $secondDot] = "nothing"' "$file"
-          if grep -Fq '"nil"' "$file" || grep -Fq '"nil"' "$selftest"; then
+          if grep -Fq '"nil"' "$file" || grep -Fq '"nil"' "$selftest" || grep -Fq '"nil"' "$diagnostic"; then
             echo "RouterOS :find missing-result type is nothing, not nil"
             exit 1
           fi
@@ -250,7 +254,6 @@ jobs:
           path: |
             scripts/install-s5m-agent-routeros.rsc
             scripts/tests/routeros-cidr-selftest.rsc
-            scripts/tests/routeros-cidr-function-diagnostic.rsc
             scripts/tests/routeros-cidr-function-diagnostic.rsc
           if-no-files-found: error
           retention-days: 30
