@@ -251,6 +251,7 @@
     :log error ("S5M-Agent RouterOS installation failed: " . $installError)
     # Roll back only objects created by this invocation, using captured RouterOS IDs.
     # Keep storage directories and partial image layers for safe diagnosis; never recursively delete user data.
+    :local containerCleanupSafe true
     :if ($containerCreated && ([:len $containerId] > 0)) do={
         :onerror cleanupError in={ /container/stop $containerId } do={ :put ("Container stop during rollback: " . $cleanupError) }
         :local containerStopped false
@@ -276,17 +277,21 @@
                 }
                 :delay 1s
             }
-            :if (!$containerRemoved) do={ :put "Container record remains after rollback removal; dependent VETH/network resources will be retained." }
+            :if (!$containerRemoved) do={
+                :set containerCleanupSafe false
+                :put "Container record remains after rollback removal; dependent resources will be retained."
+            }
         } else={
-            :put "Container did not reach stopped state; retaining container and dependent VETH/network resources for diagnosis."
+            :set containerCleanupSafe false
+            :put "Container did not reach stopped state; retaining container and dependent resources for diagnosis."
         }
     }
-    :if ([:len $mountId] > 0) do={ :onerror cleanupError in={ /container/mounts/remove $mountId } do={ :put ("Mount rollback: " . $cleanupError) } }
-    :if ([:len $natId] > 0) do={ :onerror cleanupError in={ /ip/firewall/nat/remove $natId } do={ :put ("NAT rollback: " . $cleanupError) } }
-    :if ([:len $bridgePortId] > 0) do={ :onerror cleanupError in={ /interface/bridge/port/remove $bridgePortId } do={ :put ("Bridge-port rollback: " . $cleanupError) } }
-    :if (([:len $vethId] > 0) && ([:len [/container/find where name=$containerName]] = 0)) do={ :onerror cleanupError in={ /interface/veth/remove $vethId } do={ :put ("VETH rollback: " . $cleanupError) } } else={ :if ([:len $vethId] > 0) do={ :put "VETH retained because the container still exists." } }
-    :if ([:len $gatewayAddressId] > 0) do={ :onerror cleanupError in={ /ip/address/remove $gatewayAddressId } do={ :put ("Gateway-address rollback: " . $cleanupError) } }
-    :if ([:len $bridgeId] > 0) do={ :onerror cleanupError in={ /interface/bridge/remove $bridgeId } do={ :put ("Bridge rollback: " . $cleanupError) } }
+    :if (($containerCleanupSafe) && ([:len $mountId] > 0)) do={ :onerror cleanupError in={ /container/mounts/remove $mountId } do={ :put ("Mount rollback: " . $cleanupError) } }
+    :if (($containerCleanupSafe) && ([:len $natId] > 0)) do={ :onerror cleanupError in={ /ip/firewall/nat/remove $natId } do={ :put ("NAT rollback: " . $cleanupError) } }
+    :if (($containerCleanupSafe) && ([:len $bridgePortId] > 0)) do={ :onerror cleanupError in={ /interface/bridge/port/remove $bridgePortId } do={ :put ("Bridge-port rollback: " . $cleanupError) } }
+    :if (($containerCleanupSafe) && ([:len $vethId] > 0)) do={ :onerror cleanupError in={ /interface/veth/remove $vethId } do={ :put ("VETH rollback: " . $cleanupError) } }
+    :if (($containerCleanupSafe) && ([:len $gatewayAddressId] > 0)) do={ :onerror cleanupError in={ /ip/address/remove $gatewayAddressId } do={ :put ("Gateway-address rollback: " . $cleanupError) } }
+    :if (($containerCleanupSafe) && ([:len $bridgeId] > 0)) do={ :onerror cleanupError in={ /interface/bridge/remove $bridgeId } do={ :put ("Bridge rollback: " . $cleanupError) } }
     # Restore the previous global tmpdir only if it still points to this installer's value.
     :if ([/container/config/get value-name=tmpdir] = $tmpPath) do={
         :onerror cleanupError in={ /container/config/set tmpdir=$previousTmpdir } do={ :put ("tmpdir restore failed: " . $cleanupError) }
