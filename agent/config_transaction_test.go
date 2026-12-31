@@ -192,10 +192,13 @@ rules:
 		t.Fatalf("decode runtime YAML: %v", err)
 	}
 	tun, ok := runtimeConfig["tun"].(map[string]interface{})
-	if !ok || tun["enable"] != false {
-		t.Fatalf("RouterOS TUN must remain disabled: %#v", runtimeConfig["tun"])
+	if !ok || tun["enable"] != true || tun["device"] != "mihomo-tun" || tun["stack"] != "gvisor" {
+		t.Fatalf("RouterOS must enable the managed gVisor TUN: %#v", runtimeConfig["tun"])
 	}
-	for _, key := range []string{"auto-route", "auto-redirect", "auto-detect-interface", "dns-hijack", "route-exclude-address", "route-exclude-address6"} {
+	for key, want := range map[string]any{"auto-route": false, "auto-redirect": false, "auto-detect-interface": false, "strict-route": false} {
+		if tun[key] != want { t.Errorf("RouterOS TUN %s = %#v, want %#v", key, tun[key], want) }
+	}
+	for _, key := range []string{"dns-hijack", "route-exclude-address", "route-exclude-address6"} {
 		if _, exists := tun[key]; exists {
 			t.Errorf("RouterOS production transaction reintroduced forbidden TUN key %q: %#v", key, tun)
 		}
