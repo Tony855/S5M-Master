@@ -208,8 +208,13 @@
 }
 :foreach addressId in=[/ip/address/find] do={
     :local existingAddress [/ip/address/get $addressId address]
+    :local existingInterface [/ip/address/get $addressId interface]
+    :local isInstallerGatewayAddress false
+    :if (($existingInterface = $bridgeName) && ($existingAddress = ($gateway . "/" . $subnetPrefixNumber)) && ([/ip/address/get $addressId comment] = "S5M-Agent container gateway")) do={
+        :set isInstallerGatewayAddress true
+    }
     :local existingPrefix [:pick $existingAddress 0 [:len $existingAddress]]
-    :if (($addressId != $existingBridgeAddressId) && ([$cidrOverlaps $subnet $existingPrefix])) do={
+    :if ((!$isInstallerGatewayAddress) && ([$cidrOverlaps $subnet $existingPrefix])) do={
         :error ("Container subnet " . $subnet . " overlaps existing interface address " . $existingAddress . ". Choose a non-conflicting subnet.")
     }
 }
