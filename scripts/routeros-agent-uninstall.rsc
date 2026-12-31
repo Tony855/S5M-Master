@@ -12,9 +12,10 @@
 #
 # IMPORTANT:
 #   - This removes the container and its configuration.
-#   - Persistent data (/s5m-agent/data or flash/s5m-agent/data),
-#     container root directories, downloaded image layers, and files are
-#     intentionally retained. Review and remove them manually only if desired.
+#   - The ONLY S5M-Agent filesystem data retained is /s5m-agent/data
+#     (including all files and subdirectories).
+#   - The exact container store referenced by the removed Agent container is
+#     removed after container deletion. No wildcard directory cleanup is used.
 #   - Review the resource names before running on a production router.
 #
 # Run:
@@ -26,6 +27,12 @@
 :local mountList "s5m-agent-data";
 :local natComment "s5m-agent-routeros-nat";
 :local errors 0;
+:local rootDir "";
+:local containerCount [:len [/container/find where name=$containerName]];
+
+:if ($containerCount > 1) do={
+    :error "Multiple s5m-agent containers found; refusing ambiguous cleanup.";
+};
 
 :put "================================================";
 :put " S5M-Agent RouterOS Complete Uninstaller";
@@ -34,17 +41,39 @@
 # 1. Stop and remove the container before removing dependencies.
 :put "[1/8] Stop and remove container...";
 :foreach id in=[/container/find where name=$containerName] do={
-    :do {
-        /container/stop $id;
-    } on-error={
-        :put "Container stop returned an error; attempting removal.";
+    :set rootDir [/container/get $id root-dir];
+    :if ([:pick $rootDir 0 11] != "containers/") do={
+        :error ("Unexpected container root-dir '" . $rootDir . "'; refusing storage deletion.");
     };
-    :delay 3s;
+    :if ([:len [/container/find where name=$containerName and running=yes]] > 0) do={
+        :put "Container is running; sending stop request...";
+        /container/stop $id;
+        :delay 5s;
+    };
+    :if ([:len [/container/find where name=$containerName and running=yes]] > 0) do={
+        :error "Container is still running after stop; refusing removal.";
+    };
     /container/remove $id;
 };
 :if ([:len [/container/find where name=$containerName]] > 0) do={
-    :put "ERROR: Container still exists. Dependent resources will not be removed.";
+    :put "ERROR: Container still exists. No dependent resources or storage will be removed.";
     :error "S5M-Agent container removal failed.";
+};
+
+# Remove only the exact container store discovered from the Agent container.
+# The bind-mounted /s5m-agent/data directory is a different path and is never
+# passed to /file/remove.
+:if ([:len $rootDir] > 0) do={
+    :local storeIds [/file/find where name=$rootDir];
+    :if ([:len $storeIds] > 1) do={
+        :error "Multiple matching container stores found; refusing ambiguous deletion.";
+    };
+    :if ([:len $storeIds] = 1) do={
+        /file/remove ($storeIds->0);
+    };
+};
+:if ([:len [/file/find where name=$rootDir]] > 0) do={
+    :error "Agent container store remains; refusing to continue cleanup.";
 };
 
 # 2. Remove the dedicated mount-list entry.
