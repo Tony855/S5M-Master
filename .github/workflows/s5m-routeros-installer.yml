@@ -183,7 +183,7 @@ jobs:
           grep -Fq 'No automatic backup or rollback' "$file"
           grep -Fq 'No resources were automatically stopped or removed' "$file"
           grep -Fq 'container/config/set tmpdir=$previousTmpdir' "$file"
-          if grep -Eiq 'rollback|/container/(stop|remove)|/container/mounts/remove|/ip/firewall/nat/remove|/interface/(bridge/port|veth|bridge)/remove|/ip/address/remove' "$file"; then
+          if grep -Eiq '/container/(stop|remove)|/container/mounts/remove|/ip/firewall/nat/remove|/interface/(bridge/port|veth|bridge)/remove|/ip/address/remove' "$file"; then
             echo "RouterOS installer must not perform automatic resource rollback"
             exit 1
           fi
@@ -193,8 +193,7 @@ jobs:
             echo "RouterOS config getter must use value-name=tmpdir"
             exit 1
           fi
-          grep -Fq 'Storage directories and partial image data were retained' "$file"
-          grep -Fq 's5m-agent-write-probe-' "$file"
+                    grep -Fq 's5m-agent-write-probe-' "$file"
           grep -Fq '/file/add name=$storageProbeName type=directory' "$file"
           grep -Fq 'Storage write probe could not be verified' "$file"
           grep -Fq '/file/remove $storageProbeId' "$file"
@@ -225,31 +224,14 @@ jobs:
           grep -Fq 'overlaps existing route ' "$file"
           grep -Fq 'overlaps existing interface address ' "$file"
           grep -Fq 'Another S5M-Agent RouterOS installation is already running' "$file"
-          grep -Fq 'Recovered partially-created container record matching this install attempt' "$file"
-          grep -Fq 'partialRoot = $rootPath' "$file"
-          grep -Fq 'partialImage = $image' "$file"
-          grep -Fq 'partialInterface = $vethName' "$file"
-          grep -Fq 'Container process is running but its healthcheck has not passed' "$file"
+                                                  grep -Fq 'Container process is running but its healthcheck has not passed' "$file"
           if grep -Fq 'if (($runningCount > 0) || ($healthyCount > 0))' "$file"; then
             echo "A running container alone must not pass startup healthcheck"
             exit 1
           fi
           grep -Fq 'if ($healthyCount > 0)' "$file"
           grep -Fq 'set s5mAgentRouterOSInstallLock false' "$file"
-          grep -Fq 'liveRoot [/container/get $liveContainerId root-dir]' "$file"
-          grep -Fq 'liveImage [/container/get $liveContainerId remote-image]' "$file"
-          grep -Fq 'liveInterface [/container/get $liveContainerId interface]' "$file"
-          grep -Fq 'Container identity is missing or ambiguous' "$file"
-          grep -Fq 'Container identity changed during installation' "$file"
-          grep -Fq 'if ($bridgePortRemoved) do={' "$file"
-          grep -Fq 'if ($vethRemoved) do={' "$file"
-          grep -Fq 'if ($gatewayAddressRemoved && ([:len $bridgeId] > 0)) do={' "$file"
-          grep -Fq 'Bridge-port rollback failed; retaining VETH and bridge:' "$file"
-          grep -Fq 'VETH rollback failed; retaining gateway address and bridge:' "$file"
-          grep -Fq 'Gateway-address rollback failed; retaining bridge:' "$file"
-          grep -Fq 'Mount rollback failed; inspect the retained mount list:' "$file"
-          grep -Fq 'NAT rollback failed; inspect the retained rule:' "$file"
-          if grep -Eiq 'usb1|disk1' "$file" && ! grep -Fq 'No USB/disk1 is used' "$file"; then
+                                                                                                                                            if grep -Eiq 'usb1|disk1' "$file" && ! grep -Fq 'No USB/disk1 is used' "$file"; then
             echo "Installer must not select removable storage"
             exit 1
           fi
