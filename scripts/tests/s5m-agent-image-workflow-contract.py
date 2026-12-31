@@ -108,7 +108,13 @@ assert '"containers"' in routeros_dir_block
 assert '"containers/s5m-agent"' not in routeros_dir_block
 assert 'RouterOS creates root-dir as part of /container/add' in routeros_installer
 assert 'Container root-dir already exists:' in routeros_installer
+assert ':local rootSuffix [:rndstr from="abcdefghijklmnopqrstuvwxyz0123456789" length=8]' in routeros_installer
+assert 'containers/s5m-agent-" . $rootSuffix' in routeros_installer
+assert 'Selected unique container root-dir:' in routeros_installer
 assert 'root-dir=$rootPath mountlists=$mountList' in routeros_installer
+assert 'for attempt from=1 to=120' in routeros_installer
+assert 'within 240 seconds' in routeros_installer
+assert 'and healthy' in routeros_installer and 'and unhealthy' in routeros_installer
 
 
 
