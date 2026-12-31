@@ -2952,3 +2952,12 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - application BACKUP 尚未与 transaction ID 绑定；PostgreSQL 变更 intent/result 尚未持久化。
 - 没有实际主机断电/重启或每个写操作边界的 SIGKILL 故障注入。
 - 后续必须先绑定应用快照与数据库隔离资源标识，再实现新进程幂等恢复器。
+
+## 批次 117：S5M-Agent stable 手动晋级失败审计与修复
+
+- 目标工作流：[Promote S5M-Agent stable images #1](https://github.com/Tony855/S5M-Master/actions/runs/52949707050)，运行于 main 的合并提交 eaf0d852d9308be17dad04d6e891d3f4bac07d08，手动输入版本 2.4.3。
+- 首次失败的直接原因：.github/workflows/s5m-agent-stable.yml 的版本输出命令误写为未闭合的 "$GITHUB_OUTPUT，Bash 报 unexpected EOF while looking for matching '"'。失败发生在版本校验/输出阶段，尚未下载 Release 资产或更新 GHCR stable 标签。
+- 在 dev 修复版本输出命令，并增加契约断言。后续 CI 发现契约测试自身的负向断言存在逻辑错误：它用不含结束引号的前缀做 substring 排除，因此正确的完整命令也会被判定为错误。
+- 本批进一步将该负向 substring 检查改为逐行精确匹配，要求完整、带闭合引号的输出语句恰好出现一次；修复提交：388a94398f00cdb2e2d607c8873e1e5f957c3a89。
+- 修复前验证记录：[Branch Validation #52949990386](https://github.com/Tony855/S5M-Master/actions/runs/52949990386) 中 Agent 单元测试通过，但镜像工作流契约 job 因上述测试断言误报失败；Admin JS/CSS 成功；Master PostgreSQL job 当时仍在运行。文档验证 [#52949990383](https://github.com/Tony855/S5M-Master/actions/runs/52949990383) 成功。以上不计为最终 HEAD 全绿。
+- 本批仅在 dev 修复契约测试并记录台帐；不修改 main，不重新触发 stable 晋级，不改变任何 GHCR 标签。下一步以最新 dev HEAD 检查完整 CI；只有代码验证通过后再按用户明确要求处理合并。真实 GHCR stable 标签更新仍未执行。
