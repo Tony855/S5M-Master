@@ -2394,3 +2394,21 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 三次重试是对 Registry 临时上传/Blob 一致性错误的韧性缓解，不足以单独证明 GHCR 服务端根因；若重试仍失败，必须保留完整 BuildKit 日志并继续定位。
 - 本批不重新运行 #1048，不发布 GHCR 镜像，不创建 Release，不部署 Agent，不修改 main；需在 PR 的最终 HEAD 上验证 Branch Validation 与 Agent 镜像工作流契约。
 - stable/latest 多标签更新属于多次 Registry 写操作，不宣称跨镜像真正事务原子；发布前必须完成两种候选镜像和版本 manifest 的双架构验证，任一前置检查失败不得推进移动标签。
+ 
+## 批次 128 — stable 稳定版改为手动指定版本晋级（2026-12-31）
+
+### 128.1 审计与决策
+- 原正式发布工作流虽由 workflow_dispatch 手动输入版本，但每次正式版本发布都会自动将 stable 指向本次版本；这使“发布新版本”与“选择稳定版本”绑定，无法保留旧稳定版。
+- 将稳定版选择从正式版本发布流程解耦：正式版本工作流继续手动指定版本并更新不可变版本标签与 latest，不再写入 stable。
+- 新增独立 s5m-agent-stable.yml 手动晋级工作流，要求输入已发布的 X.Y.Z / vX.Y.Z 版本；不构建、不创建 Release、不修改版本标签或 latest。
+
+### 128.2 实施范围
+- 新增 .github/workflows/s5m-agent-stable.yml：仅允许 main 手动运行；验证输入语义版本；先检查 Standard 和 RouterOS 两个已发布版本的 manifest 均包含 Linux AMD64/ARM64，再分别将 stable 指向指定版本并复核结果。
+- 修改 .github/workflows/s5m-agent-image.yml：正式发布只更新 latest，移除对两个镜像 stable 标签的自动推进；Release notes 不再暗示稳定标签随发布自动变化。
+- 修改 scripts/tests/s5m-agent-image-workflow-contract.py：断言正式发布不移动 stable；新增稳定版手动输入、双镜像双架构预检、stable 更新及不移动 latest 的契约。
+- 更新 docs/S5M_AGENT_BUILD_MATRIX_CN.md 与本台帐。
+
+### 128.3 安全边界与验收
+- 两个镜像的指定版本 manifest 全部验证通过前，不得写入任一 stable 标签；指定版本不存在或架构不完整时 fail closed。
+- stable 标签更新是两个独立 Registry 写操作，不宣称跨镜像事务原子；更新后分别检查 stable manifest 架构。
+- 不自动发布 GHCR、不创建 Release、不部署 Agent、不修改 main；需以 PR 最新 HEAD 的全部相关 CI 通过为合并门槛。
