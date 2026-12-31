@@ -77,7 +77,7 @@
     :error "Installer NAT rule already exists. Inspect the previous installation."
 }
 :if ($storage = "auto") do={
-    :if ([:len [/file/find where name="flash" and type="disk"]] > 0) do={
+    :if ([:len [/file/find where name="flash"]] > 0) do={
         :set storage "flash"
         :log info "Detected RouterOS built-in flash disk; persistent files will be stored under flash/."
     } else={
