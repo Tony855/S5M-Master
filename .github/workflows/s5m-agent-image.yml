@@ -403,7 +403,9 @@ jobs:
 
           ## GHCR images
           - Standard: ghcr.io/tony855/s5m-agent:$VERSION
+          - Standard stable: ghcr.io/tony855/s5m-agent:stable
           - RouterOS: ghcr.io/tony855/s5m-agent-routeros:$VERSION
+          - RouterOS stable: ghcr.io/tony855/s5m-agent-routeros:stable
 
           ## Offline Docker archives
           - Standard Linux AMD64: s5m-agent-$VERSION-linux-amd64.tar
@@ -463,8 +465,12 @@ jobs:
             docker buildx imagetools create \
               --tag "ghcr.io/tony855/$image:latest" \
               "ghcr.io/tony855/$image:$CANDIDATE"
+            docker buildx imagetools create \
+              --tag "ghcr.io/tony855/$image:stable" \
+              "ghcr.io/tony855/$image:$CANDIDATE"
           done
           for image in s5m-agent s5m-agent-routeros; do
             docker buildx imagetools inspect "ghcr.io/tony855/$image:$VERSION"
             docker buildx imagetools inspect "ghcr.io/tony855/$image:latest"
+            docker buildx imagetools inspect "ghcr.io/tony855/$image:stable"
           done
