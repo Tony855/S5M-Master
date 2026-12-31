@@ -130,9 +130,6 @@
     :local secondRangePrefix [:toip ($secondNetwork . "/" . $secondPrefix)]
     :return (($firstNetworkHost in $secondRangePrefix) || ($secondNetworkHost in $firstRangePrefix))
 }
-:if ([$cidrOverlaps $subnet "0.0.0.0/0"] = true) do={
-    :error "Invalid container subnet: IPv4 default route prefix is not a valid allocation."
-}
 :if ([:len [/ip/address/find where address=$containerAddress]] > 0) do={
     :error ("Container address already exists: " . $containerAddress)
 }
