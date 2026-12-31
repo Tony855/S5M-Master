@@ -124,4 +124,6 @@ assert '"ghcr.io/tony855/$image:$VERSION"' in stable_workflow
 assert ":latest" not in stable_workflow, "manual stable promotion must not move latest"
 assert "docker buildx build" not in stable_workflow, "stable promotion must reuse an existing version"
 assert "gh release view" in stable_workflow
+assert "permissions:\n  contents: read\njobs:" in stable_workflow
+assert "    permissions:\n      contents: read\n      packages: write" in stable_workflow
 assert "isDraft" in stable_workflow and "isPrerelease" in stable_workflow
