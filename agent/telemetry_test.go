@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"sync/atomic"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -421,4 +423,78 @@ func TestDecodeMihomoConnectionsPayloadRequiresCompleteFields(t *testing.T) {
 			}
 		})
 	}
+}
+
+
+func TestPollMihomoConnectionsRecoversAfterSecretRotation(t *testing.T) {
+	var requests atomic.Int32
+	var loads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/connections" { t.Errorf("request path = %q, want /connections", r.URL.Path) }
+		switch r.Header.Get("Authorization") {
+		case "Bearer old-secret":
+			requests.Add(1); http.Error(w, "rotated", http.StatusUnauthorized)
+		case "Bearer new-secret":
+			requests.Add(1); _, _ = io.WriteString(w, `{"connections":[{"id":"c1"}],"uploadTotal":120,"downloadTotal":240}`)
+		default:
+			t.Errorf("unexpected Authorization header %q", r.Header.Get("Authorization")); http.Error(w, "unauthorized", http.StatusUnauthorized)
+		}
+	}))
+	defer server.Close()
+	state := &mihomoTelemetryState{}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		pollMihomoConnectionsWithDependencies(ctx, state, server.Client(), func() (string, error) {
+			if loads.Add(1) == 1 { return "old-secret", nil }; return "new-secret", nil
+		}, server.URL)
+	}()
+	waitForTelemetryTest(t, done, func() bool {
+		s := state.snapshot()
+		return !s.SampledAt.IsZero() && s.Connections == 1 && s.UploadTotal == 120 && s.TrafficError == "" && loads.Load() >= 2 && requests.Load() >= 2
+	})
+	cancel()
+	select { case <-done: case <-time.After(time.Second): t.Fatal("poller did not stop after cancellation") }
+}
+
+func TestPollMihomoConnectionsMarksHTTPAndDecodeFailures(t *testing.T) {
+	tests := []struct { name string; status int; body string; want string }{
+		{name:"server error",status:http.StatusBadGateway,body:"unavailable",want:"HTTP 502"},
+		{name:"malformed response",status:http.StatusOK,body:`{"connections":{},"uploadTotal":1,"downloadTotal":2}`,want:"connections must be an array"},
+		{name:"oversized response",status:http.StatusOK,body:strings.Repeat("x",maxMihomoConnectionsResponseBytes+1),want:"超过大小限制"},
+	}
+	for _, tc := range tests { t.Run(tc.name,func(t *testing.T) {
+		server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){w.WriteHeader(tc.status);_,_=io.WriteString(w,tc.body)}))
+		defer server.Close()
+		state:=&mihomoTelemetryState{};ctx,cancel:=context.WithCancel(context.Background());done:=make(chan struct{})
+		go func(){defer close(done);pollMihomoConnectionsWithDependencies(ctx,state,server.Client(),func()(string,error){return "test-secret",nil},server.URL)}()
+		waitForTelemetryTest(t,done,func()bool{s:=state.snapshot();return strings.Contains(s.TrafficError,tc.want)&&strings.Contains(s.ConnectionsError,tc.want)})
+		cancel();select{case <-done:case <-time.After(time.Second):t.Fatal("poller did not stop after cancellation")}
+	}) }
+}
+
+func TestPollMihomoConnectionsRecoversAfterRequestTimeout(t *testing.T) {
+	var requests atomic.Int32
+	server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		if requests.Add(1)==1 {time.Sleep(150*time.Millisecond);return}
+		_,_=io.WriteString(w,`{"connections":[],"uploadTotal":10,"downloadTotal":20}`)
+	}))
+	defer server.Close()
+	state:=&mihomoTelemetryState{};ctx,cancel:=context.WithCancel(context.Background());done:=make(chan struct{})
+	go func(){defer close(done);pollMihomoConnectionsWithDependencies(ctx,state,&http.Client{Timeout:30*time.Millisecond},func()(string,error){return "test-secret",nil},server.URL)}()
+	waitForTelemetryTest(t,done,func()bool{s:=state.snapshot();return requests.Load()>=2&&!s.SampledAt.IsZero()&&s.TrafficError==""})
+	cancel();select{case <-done:case <-time.After(time.Second):t.Fatal("poller did not stop after cancellation")}
+}
+
+func TestPollMihomoConnectionsRecordsConnectionFailure(t *testing.T) {
+	state:=&mihomoTelemetryState{};ctx,cancel:=context.WithCancel(context.Background());done:=make(chan struct{})
+	go func(){defer close(done);pollMihomoConnectionsWithDependencies(ctx,state,&http.Client{Timeout:50*time.Millisecond},func()(string,error){return "test-secret",nil},"http://127.0.0.1:1")}()
+	waitForTelemetryTest(t,done,func()bool{return strings.Contains(state.snapshot().TrafficError,"请求失败")})
+	cancel();select{case <-done:case <-time.After(time.Second):t.Fatal("poller did not stop after cancellation")}
+}
+
+func waitForTelemetryTest(t *testing.T, done <-chan struct{}, condition func() bool) {
+	t.Helper();deadline:=time.NewTimer(4*time.Second);defer deadline.Stop();ticker:=time.NewTicker(10*time.Millisecond);defer ticker.Stop()
+	for {if condition(){return};select{case <-done:t.Fatal("poller exited before condition became true");case <-deadline.C:t.Fatal("timed out waiting for telemetry poller condition");case <-ticker.C:}}
 }
