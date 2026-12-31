@@ -140,6 +140,7 @@ func TestPostgresAgentApplyDeliveryFenceBlocksCrossInstanceInvalidation(t *testi
 		mutationDone <- mutationErr
 	}()
 	deadline := time.Now().Add(10*time.Second)
+	waitObserved := false
 	for time.Now().Before(deadline) {
 		var waiting int
 		err := store.db.QueryRowContext(ctx, `
@@ -148,12 +149,13 @@ func TestPostgresAgentApplyDeliveryFenceBlocksCrossInstanceInvalidation(t *testi
 			  AND query LIKE $1
 		`, "%SELECT agent_id::text, registered_at IS NOT NULL FROM agent_identities WHERE machine_code=$1 FOR UPDATE%").Scan(&waiting)
 		if err != nil { t.Fatalf("inspect identity row lock wait: %v", err) }
-		if waiting > 0 { break }
+		if waiting > 0 { waitObserved = true; break }
 		select {
 		case <-ctx.Done(): t.Fatalf("context ended waiting for second replica: %v", ctx.Err())
 		case <-time.After(10*time.Millisecond):
 		}
 	}
+	if !waitObserved { t.Fatal("second replica never entered the expected PostgreSQL identity-row lock wait") }
 	select {
 	case err := <-mutationDone:
 		t.Fatalf("cross-instance mutation completed before config.sync write released identity fence: %v", err)
@@ -167,5 +169,23 @@ func TestPostgresAgentApplyDeliveryFenceBlocksCrossInstanceInvalidation(t *testi
 	if err != nil { t.Fatalf("read invalidated Apply: %v", err) }
 	if terminal == nil || terminal.State != "failed" {
 		t.Fatalf("source mutation did not invalidate delivered pending generation after fence release: %+v", terminal)
+	}
+}
+
+
+func TestPostgresSourceCIDRPoolRevisionChangeInvalidatesPendingApply(t *testing.T) {
+	store := openIsolatedRevocationTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	machine, _, _, pool, _, _ := seedSourceRoutingApplyFixture(t, store, "pool-mutation")
+	snapshot, err := store.PrepareAgentApplySnapshot(ctx, machine, "pool-revision-pending", "mixed-port: 7890\\n")
+	if err != nil { t.Fatalf("create pending Apply: %v", err) }
+	if _, err := store.UpdateAgentSourceCIDRPoolContext(
+		ctx, machine, pool.ID, pool.Revision, "LAN-renamed", "10.66.0.0/24", true,
+	); err != nil { t.Fatalf("update source CIDR pool: %v", err) }
+	terminal, err := store.AgentApplyTransactionByRequestID(ctx, machine, snapshot.RequestID)
+	if err != nil { t.Fatalf("read invalidated pending Apply: %v", err) }
+	if terminal == nil || terminal.State != "failed" || terminal.RollbackState != "policy_changed" {
+		t.Fatalf("source pool revision change did not invalidate pending Apply: %+v", terminal)
 	}
 }
