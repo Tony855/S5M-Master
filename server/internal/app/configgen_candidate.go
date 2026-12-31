@@ -51,7 +51,7 @@ func (a *App) buildMihomoTemplateCandidateForRuntimeContext(
 	}
 	tunSupported, ok := runtimeStatus["tun_supported"].(bool)
 	if !ok || (platform == "linux_container" && !tunSupported) ||
-		(platform == "routeros_container" && tunSupported) {
+		(platform == "routeros_container" && !tunSupported) {
 		return "", fmt.Errorf("Agent 平台与 TUN 能力报告不一致，拒绝应用模板")
 	}
 	switch strings.TrimSpace(platformScope) {
