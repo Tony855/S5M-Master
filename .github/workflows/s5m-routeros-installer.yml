@@ -192,8 +192,9 @@ jobs:
             exit 1
           fi
           grep -Fq 'local cidrOverlaps do={' "$file"
+          grep -Fq '($firstNetwork & $secondMask) = $secondNetwork' "$file"
+          grep -Fq '($secondNetwork & $firstMask) = $firstNetwork' "$file"
           if grep -Fq 'firstNetworkHost in $secondRangePrefix' "$file"; then exit 1; fi
-          grep -Fq 'secondNetworkHost in $firstRangePrefix' "$file"
           grep -Fq 'foreach addressId in=[/ip/address/find]' "$file"
           grep -Fq 'foreach routeId in=[/ip/route/find]' "$file"
           grep -Fq 'overlaps existing route ' "$file"
