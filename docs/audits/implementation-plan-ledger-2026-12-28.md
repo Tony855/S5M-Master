@@ -2614,3 +2614,15 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 将 `scripts/tests/s5m-agent-image-workflow-contract.py` 和 `docs/ROUTEROS_NATIVE_AGENT_CN.md` 纳入 dev push 触发范围，与既有 pull_request 触发范围对齐。
 - 仍保留 `workflow_dispatch` 手动运行入口。
 - 仅修改 dev；不修改 main、不合并、不发布 stable。需检查最新 HEAD 的 Branch Validation、Documentation validation 和 RouterOS Installer 结果，不能以旧 SHA 的结果代替。
+
+
+## 批次 141 — S5M-Agent 机器码复制按钮视觉优化（2026-12-31）
+
+### 141.1 调整内容
+- `agent/index.html`：移除“复制机器码”按钮文字前的方框字符，按钮仅显示“复制机器码”。
+- `agent/assets/registration.css`：将按钮由白底改为浅蓝填充背景，调整边框与文字颜色，增加 hover、active 和键盘 focus-visible 状态；保持按钮尺寸紧凑并与设备信息区的浅蓝色系协调。
+- 不修改 `copyMachineId()`、机器码读取逻辑、复制 API、设备授权/连接状态或服务器绑定流程。
+
+### 141.2 验收边界
+- 仅在 dev 修改；不直接修改 main，不发布镜像、不晋级 stable。
+- 以本批最终 dev HEAD 的 Branch Validation（Admin JS/CSS 等相关检查）和 Installer Validation 结果为准；静态 CI 通过不替代 iOS Safari 实机视觉验收。
