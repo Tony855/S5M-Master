@@ -2112,3 +2112,9 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 代码已提交到 `dev`；CI 需以本批最后台帐提交对应 SHA 的最新 Branch Validation / Installer / Browser / Documentation workflow 为准。
 - 预览白屏的静态根因证据是后端 nil slice 可序列化为 null、前端直接读取 `.length`；真实浏览器交互仍需 CI Chromium acceptance 或登录后 E2E 进一步验收。
 - 不调整 Agent/Master WebSocket 协议，不自动 Apply，不部署、不重启服务、不发布镜像或 Release；本批不合并 main。
+
+
+### 批次 118 浏览器验收补充修复（2026-12-31）
+- Chromium 全屏幕/主题验收发现：设备详情模板读取 `sourceRoutingPreviewErrors[machine_code]`，但 `admin-agents.js` 虽已创建并返回该状态，根 Vue `app.js` 的 setup 返回对象遗漏暴露，导致切换到设备详情时 Vue 渲染异常。
+- 修复：将 `sourceRoutingPreviewErrors` 加入根 setup 返回对象；在 Agent 管理模块回归测试中增加模板消费与根 setup 暴露契约断言，避免模块内部状态存在但未传递到模板的回归。
+- 浏览器验收失败产物：`Admin Browser Acceptance` run `52880503884`，已上传截图及诊断 artifact `18295403949`。修复后需重跑 Chromium 和完整 Branch Validation；通过前不得宣告批次最终验收完成。
