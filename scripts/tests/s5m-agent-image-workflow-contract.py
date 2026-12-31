@@ -299,3 +299,13 @@ assert "s5m-agent-write-probe-" in routeros_installer
 assert "/file/add name=$storageProbeName type=directory" in routeros_installer
 assert "Storage write probe could not be verified" in routeros_installer
 assert "/file/remove $storageProbeId" in routeros_installer
+
+
+# The user-editable IPv4 subnet, gateway, and VETH address must form one
+# canonical subnet; do not silently accept host bits or mismatched prefixes.
+assert "Invalid container subnet prefix. Use an IPv4 prefix from /1 through /30." in routeros_installer
+assert "Container subnet must use its network address:" in routeros_installer
+assert "containerAddress prefix must match the configured subnet prefix." in routeros_installer
+assert "Gateway and container VETH addresses must both belong to the configured container subnet." in routeros_installer
+assert 'address=($gateway . "/" . $subnetPrefixNumber)' in routeros_installer
+assert 'if ($storage != "") do={' in routeros_installer
