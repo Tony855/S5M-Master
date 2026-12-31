@@ -131,6 +131,7 @@
 
 # Resolve root-dir only after storage auto-detection. The old preflight checked
 # the root store path even when the effective path was flash/containers/....
+# RouterOS creates root-dir as part of /container/add; it must not pre-exist.
 :set rootPath ("containers/s5m-agent-" . $rootSuffix)
 :if ($storage != "") do={
     :set rootPath ($storage . "/containers/s5m-agent-" . $rootSuffix)
