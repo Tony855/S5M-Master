@@ -137,14 +137,50 @@
 /container/mounts/add list=$mountList src=$dataPath dst="/data"
 
 # remote-image pulls from GHCR. RouterOS selects the matching AMD64/ARM64 manifest.
+# Capture resource diagnostics before the image pull. RouterOS reports these as human-readable values.
+:local freeMemory [/system/resource/get free-memory]
+:local freeHddSpace [/system/resource/get free-hdd-space]
+:put ("Preflight free memory: " . $freeMemory)
+:put ("Preflight free RouterOS storage: " . $freeHddSpace)
+:put ("Selected storage root: " . $rootPath)
+:put "Note: MikroTik recommends external storage for containers; internal-flash capacity and endurance are device-dependent."
+
 /container/add name=$containerName remote-image=$image interface=$vethName root-dir=$rootPath mounts=$mountList start-on-boot=yes logging=yes
 
-:log warning "S5M-Agent stable image pull requested. Wait until the container image extraction finishes before starting."
+# Wait for RouterOS to finish pulling and extracting the image.
+# Official RouterOS behavior: the container becomes status=stopped when extraction is complete.
+:local containerId [/container/find where name=$containerName]
+:local pullComplete false
+:for attempt from=1 to=60 do={
+    :local pullStatus [/container/get $containerId status]
+    :put ("Image pull/extraction status (" . $attempt . "/60): " . $pullStatus)
+    :if (($pullStatus = "stopped") || ($pullStatus = "running")) do={
+        :set pullComplete true
+        :break
+    }
+    :if ($pullStatus = "error") do={
+        :error "RouterOS reports container image pull/extraction error. Inspect /container/print detail and container logs."
+    }
+    :delay 10s
+}
+:if (!$pullComplete) do={
+    :error "Image pull/extraction did not finish within 10 minutes. Container and downloaded data were retained; inspect /container/print detail before retrying."
+}
+
+:local readyStatus [/container/get $containerId status]
+:if ($readyStatus = "stopped") do={
+    /container/start $containerId
+    :delay 5s
+}
+:local finalStatus [/container/get $containerId status]
+:if ($finalStatus != "running") do={
+    :error ("Container was created but did not reach running state; current status=" . $finalStatus . ". Inspect /container/print detail and /log/print where topics~\\"container\\".")
+}
+
 :put "Image: ghcr.io/tony855/s5m-agent-routeros:stable"
-:put "Architecture: $architecture"
-:put "Check pull state: /container/print detail where name=s5m-agent"
-:put "After pull completes, start: /container/start [find where name=s5m-agent]"
-:put "Inspect logs: /log/print where topics~\"container\""
+:put ("Architecture: " . $architecture)
+:put ("Container status: " . $finalStatus)
+:put "Inspect logs: /log/print where topics~\\"container\\""
 :put "Agent Web: http://172.30.250.2/"
 :put "Mihomo API is internal only: 127.0.0.1:8088 (inside container)"
 :local storageLabel "built-in root file store"
