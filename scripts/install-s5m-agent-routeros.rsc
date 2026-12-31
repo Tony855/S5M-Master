@@ -138,8 +138,8 @@
 :if (($gatewayIP = $containerIP) || ($gatewayIP = $subnetAddress) || ($containerIP = $subnetAddress) || ($gatewayIP = ($subnetAddress | (~$subnetMask))) || ($containerIP = ($subnetAddress | (~$subnetMask)))) do={
     :error "Gateway and container VETH addresses must be distinct usable host addresses, not network or broadcast addresses."
 }
-# Compare IPv4 CIDR ranges, not only identical prefixes. RouterOS 7.25
-# supports ip-prefix values and the "in" operator for prefix containment.
+# Compare IPv4 CIDR ranges by applying each network mask to the other
+# network address; this avoids runtime ip-prefix parsing and "in" semantics.
 :local cidrOverlaps do={
     :local firstText [:tostr $1]
     :local secondText [:tostr $2]
