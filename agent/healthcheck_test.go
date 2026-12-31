@@ -101,8 +101,8 @@ func TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline(t *testing.T) {
   t.Fatalf("standard Agent first boot must retain TUN enabled: %#v", standard["tun"])
  }
  routerOSTUN, ok := routerOS["tun"].(map[string]any)
- if !ok || routerOSTUN["enable"] != false {
-  t.Fatalf("RouterOS first boot must keep TUN disabled: %#v", routerOS["tun"])
+ if !ok || routerOSTUN["enable"] != true || routerOSTUN["stack"] != "gvisor" || routerOSTUN["auto-route"] != false {
+  t.Fatalf("RouterOS first boot must use managed gVisor TUN without automatic host routing: %#v", routerOS["tun"])
  }
 }
 
