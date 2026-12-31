@@ -16,6 +16,7 @@ on:
       - "scripts/tests/test_s5m_agent_host_isolation_*.py"
       - "scripts/tests/test_linux_docker_host_isolation.py"
       - ".github/workflows/s5m-agent-image.yml"
+      - ".github/workflows/s5m-agent-stable.yml"
   workflow_dispatch:
     inputs:
       version:
