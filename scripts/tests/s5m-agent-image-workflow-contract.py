@@ -41,10 +41,10 @@ assert "for attempt in 1 2 3" in workflow
 assert "--provenance=false" in workflow
 assert "Candidate image push failed after three attempts." in workflow
 assert "The public version/stable/latest tags are not touched." in workflow
-assert "needs: [stage, archives]" in workflow
+assert "needs: [stage, archives, runtime_smoke]" in workflow
 promote_job = workflow.split("\n  promote:\n", 1)[1]
 release_job = workflow.split("\n  release:\n", 1)[1].split("\n  promote:\n", 1)[0]
-assert "needs: [stage, archives, release]" in promote_job
+assert "needs: [stage, archives, release, runtime_smoke]" in promote_job
 assert "packages: read" in workflow
 assert "Refusing to overwrite existing GitHub Release" in workflow
 assert "Refusing to overwrite existing GHCR version tag" in workflow
@@ -53,7 +53,7 @@ assert "Version digest mismatch" in promote_job
 assert "old_latest_digest" in promote_job
 assert "rollback_latest" in promote_job
 assert "Final digest mismatch" in promote_job
-assert "needs: [stage, archives]" in release_job
+assert "needs: [stage, archives, runtime_smoke]" in release_job
 assert "needs: [stage, archives, release]" in promote_job
 release_assets = workflow.split('gh release create "$TAG" \\', 1)[1].split("--repo", 1)[0]
 for asset in (
@@ -102,6 +102,8 @@ assert "go test ./internal/agent" in dev_workflow and "TestApplyAgentRuntimeCapa
 assert "needs: contract" in dev_workflow and "needs: [prepare, contract]" in dev_workflow
 assert "branches: [dev]" in dev_workflow
 assert "name: Run RouterOS AMD64 managed-TUN smoke test" in dev_workflow
+assert "name: Run RouterOS AMD64 managed-TUN smoke test" in workflow
+assert "--device /dev/net/tun --cap-add NET_ADMIN" in workflow
 assert "needs: [prepare, build, runtime_smoke]" in dev_workflow
 assert "--device /dev/net/tun --cap-add NET_ADMIN" in dev_workflow
 assert "s5m-routeros-tun-smoke" in routeros
