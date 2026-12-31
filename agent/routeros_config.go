@@ -100,7 +100,15 @@ func normalizeRouterOSRuntimeYAML(data []byte) ([]byte, error) {
 	for key := range blockedTUNKeys {
 		delete(tun, key)
 	}
-	tun["enable"] = false
+	// RouterOS uses an explicitly managed Linux TUN device. Mihomo must
+	// never install routes or redirect rules itself; RouterOS/Agent own steering.
+	tun["enable"] = true
+	tun["device"] = "mihomo-tun"
+	tun["stack"] = "gvisor"
+	tun["auto-route"] = false
+	tun["auto-redirect"] = false
+	tun["auto-detect-interface"] = false
+	tun["strict-route"] = false
 	config["tun"] = tun
 
 	rawDNS, dnsExists := config["dns"]
