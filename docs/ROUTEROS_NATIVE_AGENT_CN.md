@@ -15,21 +15,21 @@ RouterOS Agent 镜像、导入脚本、支持架构和容器网络适配均由�
 - RouterOS 7.25.3（脚本默认执行精确版本检查；如需其他版本，必须先审计并调整脚本变量）。
 - 容器包已安装，`container` device-mode 已启用，并已完成 RouterOS 要求的物理确认。
 - 支持 RouterOS `x86_64`（OCI `linux/amd64`）和 `arm64`；不支持 32 位 `x86` / `arm`。
-- 脚本默认使用 `ghcr.io/tony855/s5m-agent-routeros:stable`。该标签必须已经由仓库的稳定版手动晋级工作流发布；PR 或 dev 脚本更新不会自动发布或移动 stable。
+- 脚本默认使用 `ghcr.io/tony855/s5m-agent-routeros:stable`，也可在脚本顶部将 `imageVersion` 改为已正式发布的数字版本（例如 `2.4.4`）进行固定版本安装。脚本只接受 `stable` 或数字 `X.Y.Z` 标签；指定版本必须已在 GHCR 发布。PR 或 dev 脚本更新不会自动发布或移动 stable。
 - 安装脚本默认选择 RouterOS 内置 `flash/`（若设备以 disk 项暴露）或内置根文件存储；不会自动选择 USB/`disk1`。MikroTik 推荐容器数据放在外接存储，但本部署明确按设备配置使用内置存储。
 - 默认容器网段为 `172.30.250.0/24`。执行前确认该网段未被 LAN、VPN、其他路由域或现有容器网络使用。
 - 脚本拒绝覆盖同名容器、Bridge、VETH、挂载列表和 NAT 规则；不会递归删除目录、持久化数据或部分镜像层。
 
 ## 下载并导入
 
-在 RouterOS Terminal 中逐条执行。使用独立文件名，避免旧文件或缓存造成误判：
+在 RouterOS Terminal 中逐条执行。使用独立文件名，避免旧文件或缓存造成误判。脚本顶部默认 `:local imageVersion "stable"`；如需固定版本，下载后先编辑该变量，例如改为 `:local imageVersion "2.4.4"`，然后再导入。版本必须已由正式镜像发布工作流发布，不能仅凭版本号推断镜像存在：
 
 ```routeros
 /tool fetch url="https://raw.githubusercontent.com/Tony855/S5M-Master/main/scripts/install-s5m-agent-routeros.rsc" dst-path=install-s5m-agent-routeros-main.rsc
 /import file-name=install-s5m-agent-routeros-main.rsc
 ```
 
-如需固定到某个已审计提交，将 URL 中的 `dev` 替换为完整 commit SHA；不要在生产安装时依赖会移动的分支引用。上面的命令只下载并运行安装脚本，不会构建或发布镜像。
+如需固定到某个已审计提交，将 URL 中的 `dev` 替换为完整 commit SHA；不要在生产安装时依赖会移动的分支引用。上面的命令只下载并运行安装脚本，不会构建或发布镜像。安装结束会输出实际使用的完整镜像引用。
 
 ## 安装过程与成功判定
 
