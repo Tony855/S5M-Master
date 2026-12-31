@@ -77,8 +77,7 @@ func DecodeRuntimeCapabilitySnapshot(raw string) (map[string]any, error) {
 	tunValue, tunPresent := status["tun_supported"]
 	if !platformPresent && !tunPresent {
 		// Older Linux Agents predate the explicit capability fields. Preserve
-		// their config sync; RouterOS still enforces TUN-off at its local apply
-		// transaction boundary, independent of this optional projection.
+		// their config sync; RouterOS always reports its explicit managed-TUN capability.
 		return status, nil
 	}
 	platform, platformOK := platformValue.(string)
@@ -91,8 +90,8 @@ func DecodeRuntimeCapabilitySnapshot(raw string) (map[string]any, error) {
 	}
 	switch platform {
 	case "routeros_container":
-		if tunSupported {
-			return nil, fmt.Errorf("RouterOS Agent reported TUN support inconsistently")
+		if !tunSupported {
+			return nil, fmt.Errorf("RouterOS Agent reported managed TUN capability as unavailable")
 		}
 	case "linux_container":
 		if !tunSupported {
@@ -150,25 +149,28 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 	if tun.Kind != yaml.MappingNode {
 		return "", fmt.Errorf("RouterOS TUN configuration must be a mapping")
 	}
-	blocked := map[string]bool{
-		"auto-route": true, "auto-redirect": true,
-		"auto-detect-interface": true, "dns-hijack": true,
-		"route-exclude-address": true, "route-exclude-address6": true,
+	managed := map[string]*yaml.Node{
+		"enable": {Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"},
+		"device": {Kind: yaml.ScalarNode, Tag: "!!str", Value: "mihomo-tun"},
+		"stack": {Kind: yaml.ScalarNode, Tag: "!!str", Value: "gvisor"},
+		"auto-route": {Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"},
+		"auto-redirect": {Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"},
+		"auto-detect-interface": {Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"},
+		"strict-route": {Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"},
 	}
-	filtered := make([]*yaml.Node, 0, len(tun.Content))
+	blocked := map[string]bool{"dns-hijack": true, "route-exclude-address": true, "route-exclude-address6": true}
+	filtered := make([]*yaml.Node, 0, len(tun.Content)+2*len(managed))
 	for i := 0; i+1 < len(tun.Content); i += 2 {
 		key := tun.Content[i]
-		if key.Kind != yaml.ScalarNode {
-			return "", fmt.Errorf("RouterOS TUN mapping contains a non-scalar key")
-		}
-		if key.Value == "enable" || blocked[key.Value] {
-			continue
-		}
+		if key.Kind != yaml.ScalarNode { return "", fmt.Errorf("RouterOS TUN mapping contains a non-scalar key") }
+		if blocked[key.Value] { continue }
+		if _, reserved := managed[key.Value]; reserved { continue }
 		filtered = append(filtered, key, tun.Content[i+1])
 	}
-	tun.Content = append(filtered,
-		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "enable"},
-		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"})
+	for _, name := range []string{"enable", "device", "stack", "auto-route", "auto-redirect", "auto-detect-interface", "strict-route"} {
+		filtered = append(filtered, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name}, managed[name])
+	}
+	tun.Content = filtered
 	encoded, err := yaml.Marshal(&doc)
 	if err != nil {
 		return "", fmt.Errorf("marshal RouterOS runtime YAML: %w", err)
