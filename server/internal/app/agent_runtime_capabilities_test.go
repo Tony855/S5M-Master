@@ -117,7 +117,7 @@ func TestDecodeAgentRuntimeCapabilitySnapshotRejectsAmbiguousAndStaleJSON(t *tes
 		fmt.Sprintf(`{"runtime_platform":"routeros_container","tun_supported":true,"received_at":%d} {}`, now),
 		fmt.Sprintf(`{"runtime_platform":"routeros_container","tun_supported":true,"received_at":%d}`, now-120),
 		fmt.Sprintf(`{"runtime_platform":"routeros_container","tun_supported":true,"received_at":%d}`, now+60),
-		fmt.Sprintf(`{"runtime_platform":"routeros_container","tun_supported":true,"received_at":%d}`, now),
+		fmt.Sprintf(`{"runtime_platform":"routeros_container","tun_supported":false,"received_at":%d}`, now),
 		fmt.Sprintf(`{"runtime_platform":"routeros_container","received_at":%d}`, now),
 		fmt.Sprintf(`{"runtime_platform":"unknown","tun_supported":false,"received_at":%d}`, now),
 	}
