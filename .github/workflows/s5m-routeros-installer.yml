@@ -65,7 +65,14 @@ jobs:
           grep -Fq '/system/resource/get free-memory' "$file"
           grep -Fq '/system/resource/get free-hdd-space' "$file"
           grep -Fq 'for attempt from=1 to=60' "$file"
-          grep -Fq '/container/get $containerId status' "$file"
+          if grep -Fq '/container/get $containerId status' "$file"; then
+            echo "RouterOS 7.20+ container lifecycle must use flags, not the removed status property"
+            exit 1
+          fi
+          grep -Fq 'where name=$containerName and extracting' "$file"
+          grep -Fq 'where name=$containerName and stopped' "$file"
+          grep -Fq 'where name=$containerName and running' "$file"
+          grep -Fq 'where name=$containerName and failed' "$file"
           grep -Fq '/container/start $containerId' "$file"
           grep -Fq 'Image pull/extraction did not finish within 10 minutes' "$file"
           grep -Fq 'did not reach running state' "$file"
