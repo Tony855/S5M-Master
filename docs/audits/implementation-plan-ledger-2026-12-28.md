@@ -2287,3 +2287,21 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 扩展 `scripts/tests/admin-browser-smoke.test.js`：在全部桌面/移动视口与四种主题检查双下拉框、桌面三栏/移动单列布局、分组数量和默认展开状态；桌面 light 组合额外执行服务器筛选及恢复全部的交互验收；通过 Element Plus 输入框键盘 ArrowDown 打开下拉框，验证可访问键盘交互并避免已选文本覆盖内部输入；移除旧机器码按钮组的浏览器布局断言。
 - 完整 CI 需包含 Admin JS、Master Branch Validation、PostgreSQL 17、Go Race/Vet/Build、Agent runtime、Installer Validation、Chromium browser acceptance 和文档链接检查；以最终 SHA 对应 Actions 结果为准。
 - 代码修改仅在 `dev`；CI 通过后检查最终 diff 与运行链接。未经用户另行明确要求不合并 `main`，不部署、不重启服务、不发布镜像或 Release。
+
+## 批次 121 — 设备代理候选列表页面切换刷新（2026-12-31）
+
+### 121.1 追加审计发现
+- 批次 118 的后端授权过滤已经在当前 main/dev 基线中：GetAgentSourceRoutingContext 通过当前 Agent 的 agent_id 与 proxy_agent_bindings.state='active' INNER JOIN 生成候选列表。
+- 但 admin-agents.js 的页面 watcher 在进入“节点设备管理”时只刷新设备配置详情，没有重新读取当前设备的来源路由上下文。
+- 因此管理员在代理管理页面调整代理授权后，再返回设备管理页面，可能继续看到此前缓存的代理候选列表；后端授权过滤正确，但前端缓存未及时刷新，表现为已撤销/未绑定代理仍显示。
+- WebSocket 的 Agent 注册/撤销事件不能替代代理授权关系变化刷新；当前事件处理也没有在页面重新进入时自动重取来源路由。
+
+### 121.2 修复
+- 进入“节点设备管理”页面时，除加载设备配置详情外，若当前已有选中设备，立即重新请求该设备的 /source-routing 数据。
+- 保持服务端 INNER JOIN 授权过滤为最终事实来源；不引入第二套授权字段，不放宽 API，不改变代理授权和来源 IP 分配的职责边界。
+- 增加 Admin 模块回归测试：模拟离开设备管理页面后返回，断言重新请求当前设备来源路由接口，避免旧缓存持续显示。
+
+### 121.3 验收边界
+- 本批仅修改 dev；不修改 main，不部署、不重启、不发布镜像或 Release。
+- 需以本批最终 SHA 的 Admin JS 契约测试、完整 Branch Validation、PostgreSQL 17、Chromium 桌面/移动端验收为准。
+- 页面重新进入时的刷新修复不等同于跨管理员实时推送；若需要在页面停留期间同步其他管理员的授权变更，后续需设计明确的代理授权变更事件并验证其事务提交后发布顺序。
