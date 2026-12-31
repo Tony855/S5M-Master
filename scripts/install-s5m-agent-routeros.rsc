@@ -124,7 +124,10 @@
 }
 :set existingMountId [/container/mounts/find where list=$mountList]
 :set existingNatId [/ip/firewall/nat/find where comment=$natComment]
-:if ([:len $existingNatId] > 0) do={
+:if ([:len $existingNatId] > 1) do={
+    :error "Multiple NAT rules use the S5M-Agent ownership comment; refusing ambiguous reuse."
+}
+:if ([:len $existingNatId] = 1) do={
     :if (([/ip/firewall/nat/get $existingNatId chain] != "srcnat") || ([/ip/firewall/nat/get $existingNatId action] != "masquerade") || ([/ip/firewall/nat/get $existingNatId src-address] != $subnet)) do={
         :error "Existing S5M-Agent NAT comment is attached to a different rule; refusing to modify it."
     }
@@ -239,9 +242,6 @@
             :error ("Container subnet " . $subnet . " overlaps existing route " . $existingRoute . ". Choose a non-conflicting subnet.")
         }
     }
-}
-:if ([:len [/ip/firewall/nat/find where comment=$natComment]] > 0) do={
-    :error "Installer NAT rule already exists. Inspect the previous installation."
 }
 :if ($storage = "auto") do={
     :if ([:len [/file/find where name="flash" and type="disk"]] > 0) do={
