@@ -13,7 +13,7 @@ assert "group: s5m-agent-official-release" in workflow
 assert "cancel-in-progress: false" in workflow
 assert "unique ==" in workflow and "amd64" in workflow and "arm64" in workflow
 assert "Validate candidate manifests and promote immutable version tags" in workflow
-assert "The latest alias follows each successful official release." in workflow
+assert "latest moves only after both immutable version tags are verified." in workflow
 assert "latest" in workflow and ":stable" not in workflow, "official version releases must not move stable"
 trigger_block = workflow.split("on:", 1)[1].split("\npermissions:", 1)[0]
 assert not any(line.strip() == "push:" for line in trigger_block.splitlines()), "Agent image validation must not run on ordinary dev pushes"
