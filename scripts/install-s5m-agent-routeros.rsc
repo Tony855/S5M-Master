@@ -30,19 +30,19 @@
 :local image "ghcr.io/tony855/s5m-agent-routeros:stable"
 :if ($imageVersion != "stable") do={
     :local firstDot [:find $imageVersion "."]
-    :if (([:typeof $firstDot] = "nil") || ($firstDot = 0) || ($firstDot = ([:len $imageVersion] - 1))) do={
+    :if (([:typeof $firstDot] = "nothing") || ($firstDot = 0) || ($firstDot = ([:len $imageVersion] - 1))) do={
         :error "Invalid imageVersion. Use stable or a published numeric X.Y.Z tag."
     }
     :local secondDot [:find $imageVersion "." ($firstDot + 1)]
-    :if (([:typeof $secondDot] = "nil") || ($secondDot = ($firstDot + 1)) || ($secondDot = ([:len $imageVersion] - 1))) do={
+    :if (([:typeof $secondDot] = "nothing") || ($secondDot = ($firstDot + 1)) || ($secondDot = ([:len $imageVersion] - 1))) do={
         :error "Invalid imageVersion. Use stable or a published numeric X.Y.Z tag."
     }
-    :if ([:typeof [:find $imageVersion "." ($secondDot + 1)]] != "nil") do={
+    :if ([:typeof [:find $imageVersion "." ($secondDot + 1)]] != "nothing") do={
         :error "Invalid imageVersion. Use stable or a published numeric X.Y.Z tag."
     }
     :for i from=0 to=([:len $imageVersion] - 1) do={
         :local ch [:pick $imageVersion $i ($i + 1)]
-        :if ([:typeof [:find "0123456789." $ch]] = "nil") do={
+        :if ([:typeof [:find "0123456789." $ch]] = "nothing") do={
             :error "Invalid imageVersion. Use stable or a published numeric X.Y.Z tag."
         }
     }
@@ -100,7 +100,7 @@
     :error ("Container mount list already exists: " . $mountList . ". Refusing to overwrite.")
 }
 :local subnetSlash [:find $subnet "/"]
-:if ([:typeof $subnetSlash] = "nil") do={
+:if ([:typeof $subnetSlash] = "nothing") do={
     :error "Invalid container subnet: expected an IPv4 CIDR such as 172.30.250.0/24."
 }
 :local subnetPrefixNumber [:tonum [:pick $subnet ($subnetSlash + 1) [:len $subnet]]]
@@ -121,7 +121,7 @@
     :error ("Invalid IPv4 gateway address: " . $gateway)
 }
 :local containerSlash [:find $containerAddress "/"]
-:if ([:typeof $containerSlash] = "nil") do={
+:if ([:typeof $containerSlash] = "nothing") do={
     :error "Invalid containerAddress: expected an IPv4 address with CIDR prefix."
 }
 :local containerIP [:toip [:pick $containerAddress 0 $containerSlash]]
@@ -143,12 +143,12 @@
 :local cidrOverlaps do={
     :local firstText [:tostr $1]
     :local secondText [:tostr $2]
-    :if (([:typeof [:find $firstText ":"]] != "nil") || ([:typeof [:find $secondText ":"]] != "nil")) do={
+    :if (([:typeof [:find $firstText ":"]] != "nothing") || ([:typeof [:find $secondText ":"]] != "nothing")) do={
         :return false
     }
     :local firstSlash [:find $firstText "/"]
     :local secondSlash [:find $secondText "/"]
-    :if (([:typeof $firstSlash] = "nil") || ([:typeof $secondSlash] = "nil")) do={
+    :if (([:typeof $firstSlash] = "nothing") || ([:typeof $secondSlash] = "nothing")) do={
         :return false
     }
     :local firstPrefix [:tonum [:pick $firstText ($firstSlash + 1) [:len $firstText]]]
