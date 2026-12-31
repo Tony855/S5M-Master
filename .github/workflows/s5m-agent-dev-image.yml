@@ -51,7 +51,7 @@ jobs:
       - name: Validate RouterOS shell and image publication contracts
         run: |
           set -Eeuo pipefail
-          sh -n agent/routeros/cont-init.d/10-mihomo-config agent/routeros/services/mihomo/run agent/healthcheck-routeros.sh
+          sh -n agent/routeros/cont-init.d/10-mihomo-config agent/routeros/services/mihomo/run agent/healthcheck-routeros.sh agent/tests/routeros-tun-smoke.sh
           python3 scripts/tests/s5m-agent-image-workflow-contract.py
 
   prepare:
