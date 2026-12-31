@@ -290,6 +290,24 @@ assert "if (($runningCount > 0) || ($healthyCount > 0))" not in routeros_lifecyc
 assert "Container process is running but its healthcheck has not passed" in routeros_lifecycle
 assert "set s5mAgentRouterOSInstallLock false" in routeros_installer
 
+# Destructive rollback must revalidate the live container identity, then remove
+# network objects in dependency order and retain parents when a child removal fails.
+assert "liveRoot [/container/get $liveContainerId root-dir]" in routeros_installer
+assert "liveImage [/container/get $liveContainerId remote-image]" in routeros_installer
+assert "liveInterface [/container/get $liveContainerId interface]" in routeros_installer
+assert "Container identity is missing or ambiguous" in routeros_installer
+assert "Container identity changed during installation" in routeros_installer
+assert routeros_installer.index("liveRoot [/container/get") < routeros_installer.index("/container/stop $containerId")
+assert routeros_installer.index("/interface/bridge/port/remove $bridgePortId") < routeros_installer.index("/interface/veth/remove $vethId")
+assert routeros_installer.index("/interface/veth/remove $vethId") < routeros_installer.index("/ip/address/remove $gatewayAddressId")
+assert routeros_installer.index("/ip/address/remove $gatewayAddressId") < routeros_installer.index("/interface/bridge/remove $bridgeId")
+assert "if ($bridgePortRemoved) do={" in routeros_installer
+assert "if ($vethRemoved) do={" in routeros_installer
+assert "if ($gatewayAddressRemoved && ([:len $bridgeId] > 0)) do={" in routeros_installer
+assert "Bridge-port rollback failed; retaining VETH and bridge:" in routeros_installer
+assert "VETH rollback failed; retaining gateway address and bridge:" in routeros_installer
+assert "Gateway-address rollback failed; retaining bridge:" in routeros_installer
+
 
 # The selected RouterOS store must pass a real create/find/remove probe before
 # installer state is mutated; free-space is reported but no guessed threshold is enforced.
