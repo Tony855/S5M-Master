@@ -64,6 +64,11 @@
 :local rootSuffix [:rndstr from="abcdefghijklmnopqrstuvwxyz0123456789" length=8]
 :local rootPath ("containers/s5m-agent-" . $rootSuffix)
 :local dataPath "s5m-agent/data"
+:local storageProbeName ("s5m-agent-write-probe-" . $rootSuffix)
+:if ($storage != "") do={
+    :set storageProbeName ($storage . "/" . $storageProbeName)
+}
+:local storageProbeId ""
 :local finalStatus ""
 # ===============================================
 
@@ -203,6 +208,15 @@
 }
 :set s5mAgentRouterOSInstallLock true
 :set installLockOwned true
+# Prove the selected built-in store accepts directory creation and removal
+# before creating persistent data or changing the global container tmpdir.
+ /file/add name=$storageProbeName type=directory
+:set storageProbeId [/file/find where name=$storageProbeName and type="directory"]
+:if ([:len $storageProbeId] = 0) do={
+    :error ("Storage write probe could not be verified: " . $storageProbeName)
+}
+/file/remove $storageProbeId
+:set storageProbeId ""
 :foreach dir in {"tmp";"containers";"s5m-agent";"s5m-agent/data"} do={
     :local dirPath $dir
     :if ($storage != "") do={
@@ -351,6 +365,12 @@
     # Roll back only objects created by this invocation, using captured RouterOS IDs.
     # Keep storage directories and partial image layers for safe diagnosis; never recursively delete user data.
     :local containerCleanupSafe true
+    :if ([:len $storageProbeId] = 0) do={
+        :set storageProbeId [/file/find where name=$storageProbeName and type="directory"]
+    }
+    :if ([:len $storageProbeId] > 0) do={
+        :onerror cleanupError in={ /file/remove $storageProbeId } do={ :put ("Storage write-probe cleanup: " . $cleanupError) }
+    }
     # /container/add may fail after RouterOS has created the row but before it
     # returns an ID. Recover only an exact match of this invocation's tuple.
     :if ((!$containerCreated) && ([:len $containerId] = 0)) do={
