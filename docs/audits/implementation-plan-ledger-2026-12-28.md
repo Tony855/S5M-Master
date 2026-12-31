@@ -2513,3 +2513,4 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 用户设备当前的 `containers/s5m-agent` 是旧脚本创建的 root-dir；在重新导入修复版之前，必须先检查该目录内容。只有确认目录为空且没有任何容器引用时，才删除这个目录条目；不得递归清理 `s5m-agent/data`。
 - 本批仅在 `dev` 修改；不修改 `main`，不合并、不部署、不发布镜像、不晋级 GHCR `stable`。
 - 需以本批最终 SHA 对应的 Agent image contract、RouterOS installer workflow 与 Branch Validation 结果为准；CI 未通过前不要求用户重新导入，也不宣称安装成功。
+- CI 首轮发现新增契约测试误将 `routeros`（`agent/Dockerfile.routeros`）变量用于检查安装脚本，触发 `IndexError`；已修正为直接读取 `scripts/install-s5m-agent-routeros.rsc` 后再验证目录创建清单。该问题属于测试目标引用错误，不是安装脚本运行逻辑失败；以修正后的最终 SHA 重跑 CI 为准。
