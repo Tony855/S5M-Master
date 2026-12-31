@@ -96,6 +96,13 @@ print("Independent S5M-Agent image workflow contract verified.")
 # RouterOS creates the container root-dir itself. The installer must create
 # only its parent and must fail closed on a stale pre-existing root-dir.
 routeros_installer = Path("scripts/install-s5m-agent-routeros.rsc").read_text(encoding="utf-8")
+# RouterOS installer defaults to stable but supports a validated, pinned X.Y.Z tag.
+assert ':local imageVersion "stable"' in routeros_installer
+assert 'if ($imageVersion != "stable") do={' in routeros_installer
+assert 'Invalid imageVersion. Use stable or a published numeric X.Y.Z tag.' in routeros_installer
+assert ':set image ("ghcr.io/tony855/s5m-agent-routeros:" . $imageVersion)' in routeros_installer
+assert ':put ("Image: " . $image)' in routeros_installer
+assert ':put "Image: ghcr.io/tony855/s5m-agent-routeros:stable"' not in routeros_installer
 routeros_dir_block = routeros_installer.split(':foreach dir in {', 1)[1].split('} do={', 1)[0]
 assert '"containers"' in routeros_dir_block
 assert '"containers/s5m-agent"' not in routeros_dir_block
