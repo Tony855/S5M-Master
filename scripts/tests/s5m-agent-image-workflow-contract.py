@@ -7,6 +7,10 @@ dev_workflow = Path(".github/workflows/s5m-agent-dev-image.yml").read_text(encod
 standard = Path("agent/Dockerfile").read_text(encoding="utf-8")
 routeros = Path("agent/Dockerfile.routeros").read_text(encoding="utf-8")
 downloader = Path("scripts/lib/https-allowlist-download.py").read_text(encoding="utf-8")
+routeros_config = Path("agent/default-config-routeros.yaml").read_text(encoding="utf-8")
+routeros_normalizer = Path("agent/routeros_config.go").read_text(encoding="utf-8")
+routeros_capability = Path("agent/mihomo_status.go").read_text(encoding="utf-8")
+server_capability = Path("server/internal/agent/runtime_capabilities.go").read_text(encoding="utf-8")
 
 assert "pull_request:" in workflow and "workflow_dispatch:" in workflow
 assert "group: s5m-agent-official-release" in workflow
@@ -85,6 +89,17 @@ assert 'org.opencontainers.image.source="https://github.com/Tony855/S5M-Master"'
 assert 'org.opencontainers.image.source="https://github.com/Tony855/S5M-Master"' in routeros
 assert "server/Dockerfile" not in workflow
 assert "ghcr.io/tony855/s5m-server" not in workflow
+
+# RouterOS managed gVisor TUN contract and dev publication validation gate.
+for required in ("enable: true", "device: mihomo-tun", "stack: gvisor", "auto-route: false", "auto-redirect: false", "auto-detect-interface: false", "strict-route: false"):
+    assert required in routeros_config, f"RouterOS default config missing {required}"
+for required in ('tun["enable"] = true', 'tun["stack"] = "gvisor"', 'tun["auto-route"] = false', 'tun["auto-redirect"] = false'):
+    assert required in routeros_normalizer, f"RouterOS normalizer missing {required}"
+assert 'return "routeros_container", true' in routeros_capability
+assert 'if supported, ok := status["tun_supported"].(bool); !ok || !supported {' in server_capability
+assert "go test ./internal/agent ./internal/app" in dev_workflow
+assert "needs: contract" in dev_workflow and "needs: [prepare, contract]" in dev_workflow
+assert "branches: [dev]" in dev_workflow
 
 # Retry policy remains bounded and does not weaken artifact verification.
 assert "Retry-After" in downloader
