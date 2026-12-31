@@ -180,16 +180,13 @@ jobs:
             exit 1
           fi
           grep -Fq ':onerror installError in={' "$file"
-          grep -Fq 'Container stop during rollback' "$file"
-          grep -Fq 'Rollback stop wait (' "$file"
-          grep -Fq 'containerCleanupSafe' "$file"
-          grep -Fq 'Container did not reach stopped state; retaining container and dependent resources' "$file"
-          grep -Fq '/container/mounts/remove $mountId' "$file"
-          grep -Fq '/ip/firewall/nat/remove $natId' "$file"
-          grep -Fq '/interface/bridge/port/remove $bridgePortId' "$file"
-          grep -Fq '/interface/veth/remove $vethId' "$file"
-          grep -Fq '/ip/address/remove $gatewayAddressId' "$file"
-          grep -Fq '/interface/bridge/remove $bridgeId' "$file"
+          grep -Fq 'No automatic backup or rollback' "$file"
+          grep -Fq 'No resources were automatically stopped or removed' "$file"
+          grep -Fq 'container/config/set tmpdir=$previousTmpdir' "$file"
+          if grep -Eiq 'rollback|/container/(stop|remove)|/container/mounts/remove|/ip/firewall/nat/remove|/interface/(bridge/port|veth|bridge)/remove|/ip/address/remove' "$file"; then
+            echo "RouterOS installer must not perform automatic resource rollback"
+            exit 1
+          fi
           grep -Fq 'container/config/set tmpdir=$previousTmpdir' "$file"
           grep -Fq '/container/config/get value-name=tmpdir' "$file"
           if grep -Fq '/container/config/get tmpdir' "$file"; then
