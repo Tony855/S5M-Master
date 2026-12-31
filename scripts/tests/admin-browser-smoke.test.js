@@ -355,12 +355,13 @@ function rpcData(type) {
               assert.equal(await page.locator('.proxy-server-group-count').count(), 2,
                 viewport.name + '/' + theme + ': server group counts must render');
               if (viewport.name === 'desktop' && theme === 'light') {
-                await page.locator('#proxy-server-filter').click();
+                const serverSelectTrigger = page.locator('.proxy-filter-field').nth(1).locator('.el-select__wrapper');
+                await serverSelectTrigger.click();
                 await page.locator('.el-select-dropdown__item').filter({ hasText: '192.0.2.10' }).last().click();
                 await page.waitForFunction(() => document.querySelectorAll('.proxy-server-group-details').length === 1);
                 assert.equal(await page.locator('.proxy-server-group-title').innerText(), '192.0.2.10',
                   'server selector must filter to the selected server group');
-                await page.locator('#proxy-server-filter').click();
+                await serverSelectTrigger.click();
                 await page.locator('.el-select-dropdown__item').filter({ hasText: '全部服务器' }).last().click();
                 await page.waitForFunction(() => document.querySelectorAll('.proxy-server-group-details').length === 2);
               }
