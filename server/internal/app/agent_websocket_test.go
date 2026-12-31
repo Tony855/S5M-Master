@@ -1546,6 +1546,21 @@ func TestAgentWebSocketConfigRequestDoesNotHoldGlobalLockDuringDatabaseIO(t *tes
 }
 
 
+func TestValidatePendingAgentApplyGenerationTxUsesDeliveryConnection(t *testing.T) {
+	app, code, _ := websocketTestApp(t)
+	// The delivery fence already owns the sole pool connection. Lifecycle
+	// validation must use that transaction rather than waiting for a second
+	// connection that can never become available before the fence is released.
+	app.store.db.SetMaxOpenConns(1)
+	tx, err := app.store.db.Begin()
+	if err != nil { t.Fatalf("begin delivery transaction: %v", err) }
+	defer tx.Rollback()
+	pending := &AgentApplySnapshot{Generation: 1}
+	if err := validatePendingAgentApplyGenerationTx(context.Background(), tx, code, pending); err != nil {
+		t.Fatalf("validate lifecycle state through delivery transaction: %v", err)
+	}
+}
+
 func TestAgentWebSocketDatabaseWaitIsBounded(t *testing.T) {
 	for _, messageType := range []string{"heartbeat", "telemetry"} {
 		t.Run(messageType, func(t *testing.T) {

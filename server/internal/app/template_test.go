@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidateMihomoTemplate(t *testing.T) {
@@ -148,6 +149,97 @@ func TestSaveMihomoTemplateDraftPersistsOnlyAfterExplicitSave(t *testing.T) {
 	stored, err := a.store.GetSettingContext(context.Background(), "mihomo_template_draft")
 	if err != nil || stored != defaultMihomoTemplate {
 		t.Fatalf("saved draft = %q, err=%v", stored, err)
+	}
+}
+
+func TestPublishMihomoTemplateReadsDraftUnderDatabaseRowLock(t *testing.T) {
+	a, cleanup := newTemplateRollbackTestApp(t)
+	defer cleanup()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	oldDraft := defaultMihomoTemplate
+	newDraft := strings.Replace(defaultMihomoTemplate, "log-level: info", "log-level: warning", 1)
+	if err := a.store.UpdateSettingsContext(ctx, map[string]string{"mihomo_template_draft": oldDraft}); err != nil {
+		t.Fatalf("seed old template draft: %v", err)
+	}
+
+	// Model a concurrent Save Draft transaction that wins the database row
+	// lock, writes the new YAML, and commits while Publish is waiting.
+	tx, err := a.store.db.BeginTxx(ctx, nil)
+	if err != nil { t.Fatalf("begin draft save transaction: %v", err) }
+	var lockedDraft string
+	if err := tx.QueryRowContext(ctx,
+		"SELECT value FROM settings WHERE key=$1 FOR UPDATE", "mihomo_template_draft",
+	).Scan(&lockedDraft); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("lock template draft row: %v", err)
+	}
+	if lockedDraft != oldDraft { _ = tx.Rollback(); t.Fatalf("locked draft changed unexpectedly") }
+	if _, err := tx.ExecContext(ctx,
+		"UPDATE settings SET value=$1 WHERE key=$2", newDraft, "mihomo_template_draft",
+	); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("write concurrent draft: %v", err)
+	}
+
+	type publishResult struct { status int; body string }
+	published := make(chan publishResult, 1)
+	go func() {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/mihomo/template/publish", strings.NewReader("{}"))
+		a.handlePublishMihomoTemplate(rec, req)
+		published <- publishResult{status: rec.Code, body: rec.Body.String()}
+	}()
+
+	// Assert Publish is actually blocked on the draft row, rather than merely
+	// sleeping and hoping the competing goroutine reached the SQL statement.
+	deadline := time.Now().Add(5 * time.Second)
+	observedWait := false
+	for time.Now().Before(deadline) {
+		var waiting int
+		if err := a.store.db.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM pg_stat_activity
+			WHERE datname=current_database() AND wait_event_type='Lock'
+			  AND query ILIKE '%SELECT value FROM settings%'
+			  AND query ILIKE '%FOR SHARE%'
+		`).Scan(&waiting); err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("inspect template draft row-lock wait: %v", err)
+		}
+		if waiting > 0 { observedWait = true; break }
+		select {
+		case result := <-published:
+			_ = tx.Rollback()
+			t.Fatalf("publish completed before the competing draft transaction committed: %+v", result)
+		case <-ctx.Done():
+			_ = tx.Rollback()
+			t.Fatalf("timed out waiting for Publish row lock: %v", ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if !observedWait {
+		_ = tx.Rollback()
+		t.Fatal("Publish never waited for the draft row lock")
+	}
+	if err := tx.Commit(); err != nil { t.Fatalf("commit concurrent draft save: %v", err) }
+
+	var result publishResult
+	select {
+	case result = <-published:
+	case <-ctx.Done(): t.Fatalf("Publish did not finish after draft commit: %v", ctx.Err())
+	}
+	if result.status != http.StatusOK {
+		t.Fatalf("publish status=%d, want 200; body=%s", result.status, result.body)
+	}
+	var publishedYAML string
+	if err := a.store.db.QueryRowContext(ctx,
+		"SELECT yaml_text FROM mihomo_template_versions WHERE version=1",
+	).Scan(&publishedYAML); err != nil {
+		t.Fatalf("read published version: %v", err)
+	}
+	if publishedYAML != newDraft {
+		t.Fatal("published version did not use the draft committed before Publish acquired its row lock")
 	}
 }
 

@@ -83,6 +83,10 @@ func (s *Store) PreviewAgentSourceRoutingContext(ctx context.Context, machineCod
 	}
 	sort.Slice(added, func(i, j int) bool { return added[i] < added[j] })
 	sort.Slice(removed, func(i, j int) bool { return removed[i] < removed[j] })
+	if desired == nil { desired = make([]SourceCIDRAllocation, 0) }
+	if added == nil { added = make([]int64, 0) }
+	if removed == nil { removed = make([]int64, 0) }
+	if changed == nil { changed = make([]int64, 0) }
 	return &AgentSourceRoutingPlanView{
 		Revision: view.Revision, Allocations: desired,
 		Added: added, Removed: removed, Changed: changed,
@@ -148,30 +152,48 @@ func (s *Store) ReplaceAgentSourceRoutingContext(ctx context.Context, machineCod
 	if err != nil { return 0, fmt.Errorf("开始设备来源路由事务失败: %w", err) }
 	defer tx.Rollback()
 
-	var agentID string
-	if err := tx.QueryRowContext(ctx, "SELECT agent_id::text FROM agent_identities WHERE machine_code=?", machineCode).Scan(&agentID); err != nil {
-		if err == sql.ErrNoRows { return 0, fmt.Errorf("Agent 设备不存在") }
+	// Keep the database lock order identical to proxy authorization writes:
+	// lock proxy rows in ascending ID order first, then lock the Agent identity.
+	// Authorization replacement takes the same proxy -> Agent order. Locking
+	// the identity first here would create an Agent -> proxy cycle and allow a
+	// PostgreSQL deadlock when allocation and grant revocation race.
+	var observedAgentID string
+	if err := tx.QueryRowContext(ctx,
+		"SELECT agent_id::text FROM agent_identities WHERE machine_code=? AND registered_at IS NOT NULL",
+		machineCode,
+	).Scan(&observedAgentID); err != nil {
+		if err == sql.ErrNoRows { return 0, fmt.Errorf("Agent 设备不存在或尚未完成注册") }
 		return 0, fmt.Errorf("读取 Agent 稳定身份失败: %w", err)
 	}
-	currentBeforeLock, err := queryCurrentAgentProxyIDsTx(ctx, tx, agentID)
+	currentProxyIDs, err := queryCurrentAgentProxyIDsTx(ctx, tx, observedAgentID)
 	if err != nil { return 0, fmt.Errorf("读取设备当前代理授权失败: %w", err) }
-	lockProxyIDs := mergeProxyIDs(currentBeforeLock, desiredProxyIDs)
+	lockProxyIDs := mergeProxyIDs(currentProxyIDs, desiredProxyIDs)
 	for _, proxyID := range lockProxyIDs {
 		var found int64
 		if err := tx.QueryRowContext(ctx, "SELECT id FROM proxies WHERE id=? FOR UPDATE", proxyID).Scan(&found); err != nil {
-			if err == sql.ErrNoRows { return 0, fmt.Errorf("代理 %d 不存在", proxyID) }
+			if err == sql.ErrNoRows { return 0, fmt.Errorf("代理 %d 不存在或未授权给当前设备", proxyID) }
 			return 0, fmt.Errorf("锁定代理 %d 失败: %w", proxyID, err)
 		}
 	}
+	// The identity lock is intentionally acquired only after all proxy locks.
+	// If authorization changed while the proxy locks were being acquired, the
+	// locked identity and the post-lock grant set checks below fail closed.
+	agentID, err := lockRegisteredAgentTx(ctx, tx, machineCode)
+	if err != nil { return 0, err }
+	if agentID != observedAgentID {
+		return 0, fmt.Errorf("Agent 稳定身份刚刚发生变化，请刷新后重试")
+	}
+	currentSet := make(map[int64]bool, len(currentProxyIDs))
+	for _, id := range currentProxyIDs { currentSet[id] = true }
+	for _, proxyID := range desiredProxyIDs {
+		if !currentSet[proxyID] { return 0, fmt.Errorf("代理 %d 尚未授权给当前设备，拒绝来源地址分配", proxyID) }
+	}
+	currentAfterLock, err := queryCurrentAgentProxyIDsTx(ctx, tx, agentID)
+	if err != nil { return 0, fmt.Errorf("重新读取设备代理授权失败: %w", err) }
+	if !sameProxyIDs(currentProxyIDs, currentAfterLock) {
+		return 0, fmt.Errorf("设备代理授权关系刚刚发生变化，请刷新后重新预览")
+	}
 
-	var lockedAgentID string
-	var registered bool
-	if err := tx.QueryRowContext(ctx, "SELECT agent_id::text,registered_at IS NOT NULL FROM agent_identities WHERE machine_code=? FOR UPDATE", machineCode).Scan(&lockedAgentID, &registered); err != nil {
-		return 0, fmt.Errorf("锁定 Agent 稳定身份失败: %w", err)
-	}
-	if lockedAgentID != agentID || !registered {
-		return 0, fmt.Errorf("Agent 身份已变化或尚未完成注册，请刷新后重试")
-	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO agent_source_cidr_state(agent_id) VALUES(?::uuid) ON CONFLICT(agent_id) DO NOTHING", agentID); err != nil {
 		return 0, fmt.Errorf("初始化设备来源路由版本失败: %w", err)
 	}
@@ -179,14 +201,7 @@ func (s *Store) ReplaceAgentSourceRoutingContext(ctx context.Context, machineCod
 	if err := tx.QueryRowContext(ctx, "SELECT revision FROM agent_source_cidr_state WHERE agent_id=?::uuid FOR UPDATE", agentID).Scan(&currentRevision); err != nil {
 		return 0, fmt.Errorf("锁定设备来源路由版本失败: %w", err)
 	}
-	if currentRevision != expectedRevision {
-		return 0, fmt.Errorf("设备来源路由版本已变化，请刷新并重新预览")
-	}
-	currentAfterLock, err := queryCurrentAgentProxyIDsTx(ctx, tx, agentID)
-	if err != nil { return 0, fmt.Errorf("重新读取设备代理授权失败: %w", err) }
-	if !sameProxyIDs(currentBeforeLock, currentAfterLock) {
-		return 0, fmt.Errorf("设备代理授权关系刚刚发生变化，请刷新后重新预览")
-	}
+	if currentRevision != expectedRevision { return 0, fmt.Errorf("设备来源路由版本已变化，请刷新并重新预览") }
 
 	pools, err := loadAgentSourcePoolsTx(ctx, tx, agentID)
 	if err != nil { return 0, fmt.Errorf("读取设备地址池失败: %w", err) }
@@ -201,41 +216,21 @@ func (s *Store) ReplaceAgentSourceRoutingContext(ctx context.Context, machineCod
 	if err := allocationRows.Err(); err != nil { _ = allocationRows.Close(); return 0, err }
 	if err := allocationRows.Close(); err != nil { return 0, err }
 
-	enabled := make(map[int64]bool, len(desiredProxyIDs))
-	for _, proxyID := range desiredProxyIDs {
+	enabled := make(map[int64]bool, len(currentAfterLock))
+	for _, proxyID := range currentAfterLock {
 		var proxyEnabled bool
 		var mode string
 		if err := tx.QueryRowContext(ctx, "SELECT enabled,mode FROM proxies WHERE id=?", proxyID).Scan(&proxyEnabled,&mode); err != nil {
-			return 0, fmt.Errorf("读取代理 %d 状态失败: %w", proxyID, err)
+			return 0, fmt.Errorf("读取已授权代理 %d 状态失败: %w", proxyID, err)
 		}
 		enabled[proxyID] = proxyEnabled && mode != "direct" && mode != "reject"
 	}
 	desired, err := planSourceCIDRAllocations(pools, requests, existing, enabled)
 	if err != nil { return 0, err }
-	addedAlloc, removedAlloc, changedAlloc := sourceRoutingPlanChanges(existing, desired)
-	desiredSet := make(map[int64]bool, len(desiredProxyIDs))
-	for _, id := range desiredProxyIDs { desiredSet[id] = true }
-	currentSet := make(map[int64]bool, len(currentAfterLock))
-	for _, id := range currentAfterLock { currentSet[id] = true }
-	bindingAdded := make([]int64,0)
-	bindingRemoved := make([]int64,0)
-	for _, id := range desiredProxyIDs { if !currentSet[id] { bindingAdded=append(bindingAdded,id) } }
-	for _, id := range currentAfterLock { if !desiredSet[id] { bindingRemoved=append(bindingRemoved,id) } }
-
-	if len(addedAlloc)+len(removedAlloc)+len(changedAlloc)+len(bindingAdded)+len(bindingRemoved) == 0 {
+	added, removed, changed := sourceRoutingPlanChanges(existing, desired)
+	if len(added)+len(removed)+len(changed) == 0 {
 		if err := tx.Commit(); err != nil { return 0, fmt.Errorf("提交设备来源路由无变化事务失败: %w", err) }
 		return currentRevision,nil
-	}
-
-	for _, proxyID := range bindingRemoved {
-		if _, err := tx.ExecContext(ctx, "UPDATE proxy_agent_bindings SET state='revoked',revoked_at=CURRENT_TIMESTAMP WHERE proxy_id=? AND agent_id=?::uuid AND state='active'", proxyID, agentID); err != nil {
-			return 0, fmt.Errorf("撤销设备代理 %d 授权失败: %w", proxyID, err)
-		}
-	}
-	for _, proxyID := range bindingAdded {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO proxy_agent_bindings(proxy_id,agent_id,state,revoked_at) VALUES(?,?::uuid,'active',NULL) ON CONFLICT(proxy_id,agent_id) DO UPDATE SET state='active',revoked_at=NULL", proxyID, agentID); err != nil {
-			return 0, fmt.Errorf("新增设备代理 %d 授权失败: %w", proxyID, err)
-		}
 	}
 
 	desiredByProxy := make(map[int64]SourceCIDRAllocation,len(desired))
@@ -261,29 +256,13 @@ func (s *Store) ReplaceAgentSourceRoutingContext(ctx context.Context, machineCod
 			return 0, fmt.Errorf("保存代理 %d 的来源地址分配失败: %w", item.ProxyID, err)
 		}
 	}
-
-	if len(bindingAdded)+len(bindingRemoved) > 0 {
-		var authorizationRevision int64
-		if err := tx.QueryRowContext(ctx, "UPDATE agent_identities SET authorization_revision=authorization_revision+1 WHERE agent_id=?::uuid RETURNING authorization_revision", agentID).Scan(&authorizationRevision); err != nil {
-			return 0, fmt.Errorf("递增 Agent 授权版本失败: %w", err)
-		}
-		if len(bindingRemoved) > 0 {
-			if err := enqueueProxyGrantRevocation(tx, agentID, authorizationRevision, append([]int64(nil), bindingRemoved...)); err != nil {
-				return 0, fmt.Errorf("写入 Agent 代理撤权事件失败: %w", err)
-			}
-		} else if _, err := tx.ExecContext(ctx, "UPDATE agent_apply_transactions SET apply_state='failed',result_message='Agent proxy grant changed; pending Apply invalidated',rollback_state='authorization_changed',updated_at=CURRENT_TIMESTAMP WHERE agent_id=?::uuid AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))", agentID); err != nil {
-			return 0, fmt.Errorf("使授权变更后的 pending Apply 失效失败: %w", err)
-		}
-	} else if _, err := tx.ExecContext(ctx, "UPDATE agent_apply_transactions SET apply_state='failed',result_message='Agent source routing changed; pending Apply invalidated',rollback_state='policy_changed',updated_at=CURRENT_TIMESTAMP WHERE agent_id=?::uuid AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))", agentID); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE agent_apply_transactions SET apply_state='failed',result_message='Agent source routing changed; pending Apply invalidated',rollback_state='policy_changed',updated_at=CURRENT_TIMESTAMP WHERE agent_id=?::uuid AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))", agentID); err != nil {
 		return 0, fmt.Errorf("使来源路由变更后的 pending Apply 失效失败: %w", err)
 	}
-
 	var nextRevision int64
 	if err := tx.QueryRowContext(ctx, "UPDATE agent_source_cidr_state SET revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE agent_id=?::uuid RETURNING revision", agentID).Scan(&nextRevision); err != nil {
 		return 0, fmt.Errorf("递增设备来源路由版本失败: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("提交设备来源路由变更失败: %w", err)
-	}
+	if err := tx.Commit(); err != nil { return 0, fmt.Errorf("提交设备来源路由变更失败: %w", err) }
 	return nextRevision,nil
 }

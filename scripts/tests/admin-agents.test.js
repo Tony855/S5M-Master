@@ -2,6 +2,13 @@
 const assert=require('node:assert/strict');const fs=require('node:fs');const vm=require('node:vm');
 const sandbox={window:{}};vm.runInNewContext(fs.readFileSync('server/web/admin-agents.js','utf8'),sandbox,{filename:'admin-agents.js'});
 assert.equal(typeof sandbox.window.S5MAdminAgents.createAgents,'function');
+// Root Vue setup must expose every source-routing preview state consumed by index.html.
+const appSource=fs.readFileSync('server/web/app.js','utf8');
+const sourceRoutingTemplate=fs.readFileSync('server/web/index.html','utf8');
+assert.match(sourceRoutingTemplate,/sourceRoutingPreviewErrors\[selectedAgent\.code\]/);
+const rootSetupReturn=appSource.slice(appSource.lastIndexOf('    return {'));
+assert.match(rootSetupReturn,/sourceRoutingPreviewErrors,/,'root Vue setup return must expose the state consumed by index.html');
+
 const apiCalls=[],wsCalls=[],messages=[],confirmations=[];let statusRevision=0,bindingRevision=0,projectQueue=[];
 let proxyModeResponse={A:'rule',B:'game'};let hostState={generation:7,enabled:true,policy:{trusted_sources:{ipv4:['192.0.2.1'],ipv6:['2001:db8::1/64']}}};
 const response=data=>({ok:true,status:200,json:async()=>data});
@@ -11,7 +18,8 @@ let listQueue=[];
 const api=async(path,options={})=>{
  apiCalls.push({path,options});
  if(path==='/api/v1/nodes/proxy-modes')return response(proxyModeResponse);
- if(path.endsWith('/source-routing'))return response({pools:[{id:1,name:'LAN',cidr:'192.168.1.0/24',enabled:true}],proxies:[{proxy_id:11,selected:true,pool_id:1,allocation_mode:'single'}]});
+ if(path.endsWith('/source-routing/preview'))return response({revision:3,allocations:null,added_proxy_ids:null,removed_proxy_ids:null,changed_proxy_ids:null});
+ if(path.endsWith('/source-routing'))return response({revision:3,pools:[{id:1,name:'LAN',cidr:'192.168.1.0/24',enabled:true}],proxies:[{proxy_id:11,selected:true,pool_id:1,allocation_mode:'single'}]});
  if(path.includes('/host-isolation/audit'))return response({items:[{event:'enabled'}]});
  if(path.endsWith('/host-isolation')&&options.method==='PUT'){hostState={...hostState,enabled:true};return response({message:'saved'});}
  if(path.endsWith('/host-isolation'))return response(hostState);
@@ -55,6 +63,12 @@ const agents=sandbox.window.S5MAdminAgents.createAgents({
  const body=JSON.parse(put.options.body);assert.equal(body.expected_generation,7);assert.deepEqual(body.policy.trusted_sources.ipv4,['10.0.0.1']);assert.deepEqual(body.policy.trusted_sources.ipv6,['2001:db8::5/64']);
 
  await agents.loadAgentSourceRouting('A');assert.equal(agents.sourceRoutingDrafts.A[0].proxy_id,11);
+ await agents.previewAgentSourceRouting('A');
+ assert.deepEqual(Array.from(agents.sourceRoutingPreviews.A.allocations),[],'null allocation arrays must normalize to empty arrays instead of breaking preview rendering');
+ assert.deepEqual(Array.from(agents.sourceRoutingPreviews.A.added_proxy_ids),[]);
+ assert.deepEqual(Array.from(agents.sourceRoutingPreviews.A.removed_proxy_ids),[]);
+ assert.deepEqual(Array.from(agents.sourceRoutingPreviews.A.changed_proxy_ids),[]);
+ assert.equal(agents.sourceRoutingPreviewErrors.A,undefined);
  proxyModeResponse={A:'rule',B:'game'};await agents.loadMachineProxyModes([{code:'A'},{code:'B'}]);
  assert.equal(agents.machineProxyModes.A,'rule');assert.equal(agents.machineProxyModes.B,'game');
  proxyModeResponse={A:'rule'};await agents.loadMachineProxyModes([{code:'A'},{code:'B'}]);

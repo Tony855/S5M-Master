@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strconv"
 	"strings"
@@ -65,12 +66,39 @@ func (a *App) createAgentApplySnapshot(ctx context.Context, machineCode, request
 }
 
 func (a *App) validatePendingAgentApplyGeneration(ctx context.Context, machineCode string, pending *AgentApplySnapshot) error {
-	if pending == nil || pending.Generation == 0 {
-		return fmt.Errorf("Master pending Apply generation 无效")
-	}
 	settings, err := a.store.GetSettingsContext(ctx)
 	if err != nil {
 		return fmt.Errorf("读取 Agent 生命周期状态失败: %w", err)
+	}
+	return validatePendingAgentApplyGenerationWithSettings(machineCode, pending, settings)
+}
+
+// validatePendingAgentApplyGenerationTx reads lifecycle settings through the
+// delivery transaction itself. Do not acquire another pool connection while
+// the identity fence owns one: small pools (including the one-connection
+// regression fixture) would self-deadlock until the WebSocket deadline.
+func validatePendingAgentApplyGenerationTx(ctx context.Context, tx *sql.Tx, machineCode string, pending *AgentApplySnapshot) error {
+	settings := make(map[string]string, 2)
+	rows, err := tx.QueryContext(ctx,
+		"SELECT key,value FROM settings WHERE key IN ($1,$2)",
+		"agent_lastseen_"+machineCode, "agent_status_"+machineCode,
+	)
+	if err != nil {
+		return fmt.Errorf("读取 Agent 生命周期状态失败: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil { return fmt.Errorf("读取 Agent 生命周期状态失败: %w", err) }
+		settings[key] = value
+	}
+	if err := rows.Err(); err != nil { return fmt.Errorf("读取 Agent 生命周期状态失败: %w", err) }
+	return validatePendingAgentApplyGenerationWithSettings(machineCode, pending, settings)
+}
+
+func validatePendingAgentApplyGenerationWithSettings(machineCode string, pending *AgentApplySnapshot, settings map[string]string) error {
+	if pending == nil || pending.Generation == 0 {
+		return fmt.Errorf("Master pending Apply generation 无效")
 	}
 	lastSeen, parseErr := strconv.ParseInt(strings.TrimSpace(settings["agent_lastseen_"+machineCode]), 10, 64)
 	if parseErr != nil || lastSeen <= 0 {
@@ -132,6 +160,29 @@ func (a *App) validatePendingAgentApplyGeneration(ctx context.Context, machineCo
 	default:
 		return fmt.Errorf("Agent 生命周期模式 %q 不允许接收 pending Apply", mode)
 	}
+	return nil
+}
+
+// withAgentApplyDeliveryFence holds a PostgreSQL shared lock on the stable
+// Agent identity until the delivery callback has completed. Every policy
+// mutation that can invalidate a pending Apply takes FOR UPDATE on this row;
+// this extends the in-process policyMutationMu guarantee across Master replicas.
+// The caller must provide a bounded context because the lock spans the socket write.
+func (a *App) withAgentApplyDeliveryFence(ctx context.Context, machineCode string, deliver func(*sql.Tx) error) error {
+	if deliver == nil { return fmt.Errorf("Agent Apply delivery callback is required") }
+	tx, err := a.store.db.BeginTxx(ctx, nil)
+	if err != nil { return fmt.Errorf("begin Agent Apply delivery fence: %w", err) }
+	defer tx.Rollback()
+	var agentID string
+	if err := tx.Tx.QueryRowContext(ctx, `
+		SELECT agent_id::text FROM agent_identities
+		WHERE machine_code=$1 AND registered_at IS NOT NULL
+		FOR SHARE
+	`, strings.TrimSpace(machineCode)).Scan(&agentID); err != nil {
+		return fmt.Errorf("lock registered Agent identity for Apply delivery: %w", err)
+	}
+	if err := deliver(tx.Tx); err != nil { return err }
+	if err := tx.Commit(); err != nil { return fmt.Errorf("commit Agent Apply delivery fence: %w", err) }
 	return nil
 }
 
@@ -214,58 +265,87 @@ func (a *App) sendAgentWSConfig(ctx context.Context, conn *websocket.Conn, machi
 		return writeAgentWSJSON(conn, machineCode, response)
 	}
 
-	reviewReason, err := a.store.AgentPolicyReviewContext(ctx, machineCode)
-	if err != nil {
-		return err
-	}
-	if reviewReason != "" {
-		return writeAgentWSJSON(conn, machineCode, map[string]any{
-			"type": "config.not_approved", "id": requestID,
-			"code": "policy_review_required",
-			"message": "节点策略待管理员复核并保存；当前保持现有运行配置。",
-		})
-	}
-
-	pending, err := a.store.PendingAgentApplySnapshot(ctx, machineCode)
-	if err != nil {
-		return err
-	}
-	if pending != nil {
-		if generationErr := a.validatePendingAgentApplyGeneration(ctx, machineCode, pending); generationErr != nil {
+	deliveryHandled := false
+	err = a.withAgentApplyDeliveryFence(ctx, machineCode, func(tx *sql.Tx) error {
+		var reviewReason string
+		reviewErr := tx.QueryRowContext(ctx,
+			"SELECT value FROM settings WHERE key=$1", agentPolicyReviewSettingPrefix+machineCode,
+		).Scan(&reviewReason)
+		if reviewErr != nil && reviewErr != sql.ErrNoRows {
+			return fmt.Errorf("读取 Agent 策略复核状态失败: %w", reviewErr)
+		}
+		if strings.TrimSpace(reviewReason) != "" {
+			deliveryHandled = true
 			return writeAgentWSJSON(conn, machineCode, map[string]any{
 				"type": "config.not_approved", "id": requestID,
-				"code": "generation_conflict",
-				"message": "Master 与 Agent 的策略版本记录不一致，已阻止旧配置下发；请核对 Apply 事务与设备生命周期状态。详细原因: " + sanitizeAgentWebSocketText(generationErr.Error()),
+				"code": "policy_review_required",
+				"message": "节点策略待管理员复核并保存；当前保持现有运行配置。",
 			})
 		}
-		// The snapshot's request ID is assigned by the controller at explicit
-		// Apply time. On first delivery the Agent may still have a bootstrap
-		// request ID; the Agent adopts this immutable transaction ID locally.
-		return writeAgentWSJSON(conn, machineCode, map[string]any{
-			"type": "config.sync", "id": pending.RequestID,
-			"config_generation": pending.Generation, "sha256": pending.SHA256,
-			"yaml": pending.YAML,
-		})
-	}
 
-	active, err := a.store.LatestAcknowledgedAgentApplySnapshot(ctx, machineCode)
-	if err != nil {
-		return err
-	}
-	if active != nil && clientHash == active.SHA256 {
+		var pending AgentApplySnapshot
+		pendingErr := tx.QueryRowContext(ctx, `
+			SELECT i.agent_id::text,t.generation,t.request_id,t.policy_yaml,t.policy_sha256,t.apply_state
+			FROM agent_identities i
+			JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
+			WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL
+			  AND t.updated_at >= i.registered_at AND t.apply_state='pending'
+			LIMIT 1
+		`, machineCode).Scan(&pending.AgentID,&pending.Generation,&pending.RequestID,&pending.YAML,&pending.SHA256,&pending.State)
+		if pendingErr != sql.ErrNoRows && pendingErr != nil {
+			return fmt.Errorf("读取 Agent pending Apply 快照失败: %w", pendingErr)
+		}
+		if pendingErr == nil {
+			deliveryHandled = true
+			if generationErr := validatePendingAgentApplyGenerationTx(ctx, tx, machineCode, &pending); generationErr != nil {
+				return writeAgentWSJSON(conn, machineCode, map[string]any{
+					"type": "config.not_approved", "id": requestID,
+					"code": "generation_conflict",
+					"message": "Master 与 Agent 的策略版本记录不一致，已阻止旧配置下发；请核对 Apply 事务与设备生命周期状态。详细原因: " + sanitizeAgentWebSocketText(generationErr.Error()),
+				})
+			}
+			// The database identity lock remains held until this exact frame has
+			// been written, so another Master replica cannot invalidate the snapshot
+			// between the pending read and config.sync delivery.
+			return writeAgentWSJSON(conn, machineCode, map[string]any{
+				"type": "config.sync", "id": pending.RequestID,
+				"config_generation": pending.Generation, "sha256": pending.SHA256,
+				"yaml": pending.YAML,
+			})
+		}
+
+		var active AgentApplySnapshot
+		activeErr := tx.QueryRowContext(ctx, `
+			SELECT i.agent_id::text,t.generation,t.request_id,t.policy_yaml,t.policy_sha256,t.apply_state
+			FROM agent_identities i
+			JOIN agent_apply_transactions t ON t.agent_id=i.agent_id
+			WHERE i.machine_code=$1 AND i.registered_at IS NOT NULL
+			  AND t.updated_at >= i.registered_at AND t.apply_state='acknowledged'
+			  AND t.activation_state IN ('activated', 'legacy_unverified')
+			ORDER BY t.generation DESC LIMIT 1
+		`, machineCode).Scan(&active.AgentID,&active.Generation,&active.RequestID,&active.YAML,&active.SHA256,&active.State)
+		if activeErr != nil && activeErr != sql.ErrNoRows {
+			return fmt.Errorf("读取 Agent 最近已确认策略失败: %w", activeErr)
+		}
+		deliveryHandled = true
+		if activeErr == nil && clientHash == active.SHA256 {
+			return writeAgentWSJSON(conn, machineCode, map[string]any{
+				"type": "config.unchanged", "id": requestID,
+				"sha256": active.SHA256, "config_generation": active.Generation,
+			})
+		}
+		message := "没有管理员批准的 pending Apply 快照；普通 config.request 不会创建新 generation。请在主控端节点配置页点击“应用配置”。"
+		if activeErr == sql.ErrNoRows {
+			message = "该 Agent 尚无管理员批准的 Apply 快照；保持 Bootstrap Direct，等待管理员在主控端节点配置页点击“应用配置”。"
+		}
 		return writeAgentWSJSON(conn, machineCode, map[string]any{
-			"type": "config.unchanged", "id": requestID,
-			"sha256": active.SHA256, "config_generation": active.Generation,
+			"type": "config.not_approved", "id": requestID,
+			"code": "apply_required", "message": message,
 		})
-	}
-	message := "没有管理员批准的 pending Apply 快照；普通 config.request 不会创建新 generation。请在主控端节点配置页点击“应用配置”。"
-	if active == nil {
-		message = "该 Agent 尚无管理员批准的 Apply 快照；保持 Bootstrap Direct，等待管理员在主控端节点配置页点击“应用配置”。"
-	}
-	return writeAgentWSJSON(conn, machineCode, map[string]any{
-		"type": "config.not_approved", "id": requestID,
-		"code": "apply_required", "message": message,
 	})
+	if err != nil { return err }
+	if !deliveryHandled { return fmt.Errorf("Agent Apply delivery fence completed without a response") }
+	return nil
 }
 
 func (a *App) ackAgentWSApply(machineCode string, msg agentWSMessage) error {

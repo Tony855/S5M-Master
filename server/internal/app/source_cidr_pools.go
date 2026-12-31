@@ -36,6 +36,22 @@ func bumpAgentSourceCIDRRevisionTx(ctx context.Context, tx *postgresTx, agentID 
 	if err := tx.QueryRowContext(ctx, "UPDATE agent_source_cidr_state SET revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE agent_id=?::uuid RETURNING revision", agentID).Scan(&revision); err != nil {
 		return 0, fmt.Errorf("递增设备来源路由版本失败: %w", err)
 	}
+	// Pool CRUD is also a source-routing input mutation. Invalidate any
+	// generation that was approved against the previous routing revision in
+	// the same transaction, so a later WebSocket request cannot deliver it.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE agent_apply_transactions
+		   SET apply_state='failed',
+		       rollback_state='policy_changed',
+		       result_message='Agent source routing pool changed; pending Apply invalidated',
+		       activation_state='failed',
+		       activation_failure_message='Agent source routing pool changed; pending Apply invalidated',
+		       updated_at=CURRENT_TIMESTAMP
+		 WHERE agent_id=$1::uuid
+		   AND (apply_state='pending' OR (apply_state='acknowledged' AND activation_state='pending'))
+	`, agentID); err != nil {
+		return 0, fmt.Errorf("来源地址池变更后使 pending Apply 失效失败: %w", err)
+	}
 	return revision, nil
 }
 

@@ -121,6 +121,18 @@ func replaceProxyAgentBindingsTx(ctx context.Context, tx *postgresTx, proxyIDs [
 		revisions[agentID] = revision
 	}
 	for agentID, revokedProxyIDs := range removedByAgent {
+		// A source allocation is only valid while its explicit proxy grant is
+		// active. Release it in the same transaction as the authorization edge
+		// so config generation never observes an ungranted active allocation.
+		for _, proxyID := range revokedProxyIDs {
+			result, err := tx.ExecContext(ctx, "UPDATE agent_proxy_source_allocations SET state='released',released_at=CURRENT_TIMESTAMP WHERE agent_id=?::uuid AND proxy_id=? AND state='active'", agentID, proxyID)
+			if err != nil { return fmt.Errorf("释放已撤销代理 %d 的来源地址分配失败 (%s): %w", proxyID, agentID, err) }
+			count, err := result.RowsAffected()
+			if err != nil { return fmt.Errorf("读取代理 %d 来源地址释放结果失败: %w", proxyID, err) }
+			if count > 0 {
+				if _, err := bumpAgentSourceCIDRRevisionTx(ctx, tx, agentID); err != nil { return fmt.Errorf("递增 Agent 来源路由版本失败 (%s): %w", agentID, err) }
+			}
+		}
 		if err := enqueueProxyGrantRevocationWithMessage(tx, agentID, revisions[agentID], revokedProxyIDs, revokeResultMessage); err != nil {
 			return fmt.Errorf("持久化 Agent 代理授权撤权事件失败 (%s): %w", agentID, err)
 		}

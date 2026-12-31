@@ -2090,3 +2090,168 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 尚未构建真实登录后的 Browser E2E；现有 no-auth Chromium smoke 不能替代该验收。
 - 尚未证明真实现场遥测过期根因，也未调整采样阈值、传输阈值或 WebSocket 协议。
 - 未部署、未重启 Agent/Master、未发布镜像或 Release，未修改 main。
+
+## 批次 118 — Agent 代理授权边界与来源地址分配预览修复（2026-12-31）
+
+### 118.1 审计结论
+- `GetAgentSourceRoutingContext` 原查询从全量 `proxies` 开始并对授权表使用 LEFT JOIN，导致未授权代理也进入设备代理分配视图。
+- 旧 `Selected` 字段实际表达“已授权”，却被前端当作“已有来源地址分配”；授权关系与来源分配状态混淆。
+- `ReplaceAgentSourceRoutingContext` 同时增删 `proxy_agent_bindings`，使来源地址分配页面具备修改代理授权的副作用。
+- 预览计划在无新增/释放/调整项目时可能将切片编码为 JSON null；前端模板直接读取 `.length`，可触发 Vue 渲染异常，导致预览结果区域白屏。前端此前也缺少响应结构校验及空结果/错误状态展示。
+- 代理授权管理的统一替换逻辑撤销 grant 时没有同步释放对应 active source allocation，可能使配置读取遇到“有效分配但授权不是 active”的 fail-closed 错误。
+
+### 118.2 统一实施内容（dev）
+- `source_cidr_view.go`：改为 INNER JOIN 当前 Agent 的 active proxy grant；候选代理只来源于显式授权。`Selected` 改为由 active source allocation 决定，不再把“已授权”误当“已分配”。
+- `source_cidr_routing.go`：预览结果的 allocations/added/removed/changed 始终输出空数组而非 null；保存事务只接受当前 Agent 已 active 授权的代理 ID，未授权 ID 在预览和保存两层拒绝。
+- `ReplaceAgentSourceRoutingContext`：不再新增或撤销代理授权；只增量替换来源地址分配。授权关系变化仍由独立代理授权管理入口负责。
+- `store_proxy_agent_bindings.go`：独立授权管理撤销 grant 时，在同一数据库事务内释放该 Agent 对应代理的 active source allocation，并递增来源路由 revision；失败则整个授权撤销事务回滚。
+- `admin-agents.js` / `index.html`：预览响应做结构校验并将可空切片规范化为空数组；增加计算中、错误、零分配结果状态；保存确认文案明确不会新增/撤销代理授权。
+- 自动化测试新增授权候选过滤、未授权 ID 预览/保存拒绝、来源分配保存不改变授权、撤销授权同步释放来源分配；Admin 模块测试覆盖 JSON null 空结果的规范化与预览可渲染契约。
+
+### 118.3 验收边界
+- 代码已提交到 `dev`；CI 需以本批最后台帐提交对应 SHA 的最新 Branch Validation / Installer / Browser / Documentation workflow 为准。
+- 预览白屏的静态根因证据是后端 nil slice 可序列化为 null、前端直接读取 `.length`；真实浏览器交互仍需 CI Chromium acceptance 或登录后 E2E 进一步验收。
+- 不调整 Agent/Master WebSocket 协议，不自动 Apply，不部署、不重启服务、不发布镜像或 Release；本批不合并 main。
+
+
+### 批次 118 浏览器验收补充修复（2026-12-31）
+- Chromium 全屏幕/主题验收发现：设备详情模板读取 `sourceRoutingPreviewErrors[machine_code]`，但 `admin-agents.js` 虽已创建并返回该状态，根 Vue `app.js` 的 setup 返回对象遗漏暴露，导致切换到设备详情时 Vue 渲染异常。
+- 修复：将 `sourceRoutingPreviewErrors` 加入根 setup 返回对象；在 Agent 管理模块回归测试中增加模板消费与根 setup 暴露契约断言，避免模块内部状态存在但未传递到模板的回归。
+- 浏览器验收失败产物：`Admin Browser Acceptance` run `52880503884`，已上传截图及诊断 artifact `18295403949`。修复后需重跑 Chromium 和完整 Branch Validation；通过前不得宣告批次最终验收完成。
+
+- 二次浏览器复验确认首轮补丁只把字段补入了 `adminAgents` 解构，未补入 Vue 根 `setup()` 的最终 `return` 对象；静态断言也因此需要收紧为检查最后的根 setup 返回块。此次进一步修正实际暴露位置，并加强测试，明确防止仅解构但未暴露给模板的假阳性。
+
+
+
+## 批次 119 — 代理授权、来源 IP 分配与 Apply 一致性审计（2026-12-31）
+
+### 119.1 审计范围与基线
+- 仅审查 `dev`：来源地址池 CRUD、来源分配事务、代理授权替换、配置生成、Profile Apply V2、Agent WebSocket pending snapshot 发送与 ACK/Activated 持久化。
+- 关键文件：`source_cidr_pools.go`、`source_cidr_routing.go`、`store_proxy_agent_bindings.go`、`source_cidr_store.go`、`configgen.go`、`template_profile_apply.go`、`agent_websocket_apply.go`、`internal/persistence/postgres/agent_apply.go`。
+- 本批为只读审计与台帐记录；未修改业务代码、未部署、未重启、未发布镜像，未修改 `main`。
+
+### 119.2 已确认的数据一致性保护
+1. 配置生成先按 `proxy_agent_bindings.state='active'` 获取授权代理，再读取该 Agent 的 active source allocations；分配读取会拒绝无效授权、停用地址池、CIDR 越界、重复分配及网络重叠，并且发现分配引用未授权代理时 fail-closed。
+2. 撤销代理授权、释放对应 active source allocation、递增授权 revision / 来源路由 revision、写入撤权 outbox、使 pending Apply 失效均在同一数据库事务内；撤权 outbox 失败会使整个事务回滚。
+3. 来源地址分配保存只写分配关系，不修改授权关系；它在同一事务内释放旧分配、写入新分配、使 pending/待激活 Apply 失效并递增来源路由 revision。
+4. Profile Apply V2 在候选生成前持有 `policyMutationMu`，候选生成后以 PostgreSQL SERIALIZABLE 事务锁定模板版本并复核版本 SHA、runtime capability；随后在同一事务内通过 Agent 身份行锁、authorization revision、已批准草稿 digest 和生命周期状态 fence 创建不可变 generation，并提交节点配置/模板绑定/历史记录。失败由事务回滚，不会单独留下 generation。
+5. WebSocket 配置发送路径在读取 pending snapshot 到写出响应期间持有策略变更锁，避免本进程内策略输入在快照读取与 YAML 写出之间被并发修改；ACK 与 Activated 回执分别以持久化事务确认。
+
+### 119.3 并发风险：数据库锁顺序不统一
+- `ReplaceAgentSourceRoutingContext` / 地址池 CRUD 通过 `lockRegisteredAgentTx` 先对 `agent_identities` 执行 `FOR UPDATE`，来源分配随后按代理 ID 排序锁定 `proxies`。
+- `replaceProxyAgentBindingsTx` 当前先按代理 ID 锁定 `proxies`，随后按 machine_code 顺序锁定凭据与 `agent_identities`。
+- 因此同一 Agent/Proxy 的来源分配事务与授权替换事务存在相反锁顺序：事务 A 持有 Agent identity 等待 Proxy；事务 B 持有 Proxy 等待 Agent identity。PostgreSQL 会检测并中止其中一个事务，造成并发请求失败。
+- 当前 HTTP handler 的 `policyMutationMu` 会在单个 App 进程内串行化来源分配保存、代理 CRUD/授权替换与 Profile Apply；这降低了常规单实例 HTTP 路径触发概率，但不是数据库层的全局锁，也不能覆盖多实例部署或绕过 handler 的 Store 调用。因此该锁顺序仍需修正，不能把进程内互斥当作数据库事务锁顺序正确的替代。
+- 尚未发现会静默绕过授权或重复分配的证据；该项当前定性为可恢复死锁/请求失败风险，不夸大为已确认数据损坏。
+
+### 119.4 测试覆盖缺口与下一阶段
+- 现有来源分配测试覆盖授权过滤、未授权代理拒绝、授权撤销释放分配及 revision 行为；Apply 测试覆盖 generation fence 与事务提交/回滚。但尚未发现专门使用两个 PostgreSQL 并发事务、确定性屏障复现“Agent identity ↔ Proxy”反向锁等待的测试。
+- 下一阶段建议统一所有授权/分配写路径的数据库锁顺序，并增加真实 PostgreSQL 并发回归：授权替换 vs 来源分配、授权撤销 vs 来源分配、地址池更新 vs 来源分配；断言操作最终成功/明确冲突、无遗留 active allocation、revision 与 outbox 状态一致。
+- 另需补齐配置生成在授权撤销/分配更新并发下的快照一致性测试，以及 Profile Apply 在候选生成、快照提交、WebSocket 写出各故障边界的回滚/失效测试。当前静态审计确认了保护机制存在，但不将其等同于已完成上述并发故障注入。
+- 建议修复先统一锁顺序，再运行 PostgreSQL 17、Race、完整 Branch Validation 与 Chromium acceptance；不得仅凭 mock 测试或静态合同断言宣称并发安全。
+
+
+
+## 批次 120 — 来源分配与代理撤权数据库锁顺序修复（2026-12-31）
+
+### 120.1 修复内容
+- `ReplaceAgentSourceRoutingContext` 不再先锁 Agent identity 再锁代理。
+- 新顺序：非锁定读取稳定 Agent ID → 读取当前授权代理集合 → 按代理 ID 升序锁定当前/目标代理行 → 锁定已注册 Agent identity → 验证 identity 未变化 → 重读授权集合并要求与锁前集合一致。
+- 代理授权替换路径本来就是先按代理 ID 升序锁代理，再按 machine_code 顺序锁 Agent identity；来源分配现在与其共享 proxy → Agent 的数据库锁顺序。
+- 授权集合在锁后发生变化时 fail-closed 返回刷新冲突；未授权目标仍拒绝分配。来源分配事务的 revision、分配行、pending Apply 失效逻辑未改变。
+
+### 120.2 PostgreSQL 并发回归
+- 新增 `source_cidr_authorization_lock_order_postgres_test.go`。
+- 测试通过独立 PostgreSQL 测试数据库、identity 行锁和 `pg_stat_activity` 等待状态建立确定性锁队列：撤权事务先持有代理行并等待 Agent identity；来源分配必须等待代理行，而不能先占用 Agent identity。
+- 释放 identity 锁后，撤权应成功提交；排队的来源分配必须因授权集合变化而 fail-closed；最终断言无 active grant、无 active source allocation，且存在一个 pending revocation outbox 事件。
+- 测试需要 Branch Validation 提供的 PostgreSQL 17 环境变量；未配置时按既有集成测试约定 Skip，不得把 Skip 报告为通过。
+
+### 120.3 验证与边界
+- 本批改动仅限 `dev`；不修改 `main`，不部署、不重启、不发布镜像。
+- 待最新 SHA 的 Go app 测试、PostgreSQL 17 并发测试、Race/Vet/Build、完整 Branch Validation 和 Chromium acceptance 全部完成后，才能标记批次通过。
+- 后续仍需独立覆盖多个代理批量授权替换、地址池 CRUD 与分配并发，以及配置生成/Apply 故障边界；本次测试只证明来源分配与单代理撤权共享锁顺序并 fail-closed，不扩大为所有数据库并发路径已全面验证。
+
+
+## 批次 121 — 配置快照与 WebSocket 下发并发一致性审计（2026-12-31）
+
+### 121.1 审计范围
+- 仅审查 `dev` 当前实现：`BuildConfigForMachineContext`、节点配置候选合并、来源地址分配读取/写入、Profile Apply V2、普通 Agent Apply 快照创建、Rollback V2，以及 WebSocket pending snapshot 读取和 `config.sync` 写出。
+- 重点验证来源路由 revision 是否参与 Apply fence，以及 pending 快照是否在读取到写出期间具备跨实例撤销保护。
+- 本批只读审计与台帐记录；未修改业务代码、未部署、未重启、未发布镜像，未修改 `main`。
+
+### 121.2 已确认的保护
+1. Profile Apply V2 在候选构建后使用 PostgreSQL SERIALIZABLE 事务；锁定模板版本并校验 SHA、平台范围及 Agent runtime capability 快照；Apply Generation、节点 YAML 和模板绑定在同一事务提交。
+2. Apply Generation 当前会锁定 Agent 专属凭据与稳定身份，并校验注册状态、代理授权 revision、已批准 YAML digest、策略复核标记和生命周期状态；未完成的 Apply/Activation 会阻止被新 Generation 覆盖。
+3. 来源地址分配变更在同一事务内释放/写入 allocation、递增 `agent_source_cidr_state.revision` 并使当时已存在的 pending/待激活 Apply 失效；代理撤权也会在同一事务释放对应 allocation、递增来源路由 revision 并写撤权 outbox。
+4. Agent WebSocket 写出前持有当前 App 实例的 `policyMutationMu`，可保护同一进程内的策略变更与快照发送顺序。
+
+### 121.3 已确认缺口 A：Apply fence 未覆盖来源路由 revision
+- `BuildConfigForMachineContext` 分别读取代理列表/授权、来源地址分配、Secret、Settings 和代理模式；这些读取不在同一个数据库事务快照内。
+- Profile Apply V2 在候选生成前读取 `AgentAuthorizationRevision`，并在最终事务中复核该授权 revision；但没有读取并复核 `agent_source_cidr_state.revision`。
+- `PrepareAgentApplySnapshotWithFenceTx` 当前 fence 只校验授权 revision、已批准 YAML digest、策略复核状态和生命周期报告，不包含来源路由 revision。
+- 来源分配变更仅使事务提交时已经存在的 pending/待激活 Apply 失效。若候选先读取旧 allocation，随后另一实例提交来源分配变更（此时尚无 pending generation 可失效），再由 Apply 事务创建 Generation，则现有授权 revision 仍可能相同，旧来源路由候选缺少数据库 fence 阻止提交。
+- 普通 Agent Apply 快照路径同样依赖候选构建与现有 Apply fence；需一并审计和修复，不能只修 Profile Apply。
+- 定性：这是跨实例并发下候选配置与来源路由输入可能不一致的可复现风险；目前未证明已发生生产错误配置下发或数据损坏。
+
+### 121.4 已确认缺口 B：pending snapshot 读取与 WebSocket 写出缺少跨实例撤销屏障
+- `sendAgentWSConfig` 在当前 App 实例内持有 `policyMutationMu`，随后单独读取 pending Apply snapshot 并直接写出 `config.sync`。
+- 来源分配/授权撤销的事务可在另一 App 实例中提交并将 pending generation 标记失败；它不受当前实例内存互斥锁约束。
+- 因此存在“实例 A 读取 pending snapshot → 实例 B 提交撤销/失效 → 实例 A 仍写出此前读取的 YAML”的窗口。
+- 现有 ACK/Activated 持久化与重连回执机制有助于状态恢复，但不能替代发送前的数据库级有效性屏障。
+- 定性：跨实例的过期快照发送竞态；尚未证明 Agent 已因此激活过期配置。
+
+### 121.5 下一阶段统一修复与回归要求
+1. 为来源路由 revision 增加事务级读取/锁定与候选 fence：候选构建前记录 revision，Apply Generation 提交事务中锁定对应 Agent 来源路由状态行并复核 revision；来源路由变更必须与该锁形成明确先后关系。处理无 state row 的初始化情形，避免缺行绕过 fence。
+2. 将该 fence 同时接入 Profile Apply V2、普通 Agent Apply、Rollback V2 等所有创建 Generation 的路径；不得只修单一路径。
+3. 对候选生成涉及的代理授权与来源分配输入，增加 PostgreSQL 双连接确定性屏障测试：候选读取后暂停、并发提交来源分配变更、恢复 Apply，断言旧候选不能创建 Generation；反向顺序也要证明 Apply 持锁后分配变更只能在 Apply 提交后继续，并按现有逻辑使 pending Generation 失效。
+4. 对 WebSocket 发送增加数据库级发送屏障：读取 pending generation 时取得可阻止并发失效提交的行锁/事务保护，并明确锁持有范围、超时与连接写失败释放策略；避免在慢网络写期间无限持有事务锁。必要时采用可重验证的发送租约/版本令牌，但必须证明失效提交与最终写出之间不存在未检测窗口。
+5. 新增多实例 PostgreSQL 集成测试：实例 A 读取 pending 后暂停；实例 B 撤权/修改来源分配并提交；实例 A 恢复发送时不得写出失效 YAML。另覆盖 ACK/Activated 与撤销并发、写出失败及断线重连。
+6. 只有 PostgreSQL 并发故障注入、完整 Branch Validation、Race/Vet/Build 均通过后，才能标记修复完成；静态 mock 不足以证明跨实例一致性。
+
+### 121.6 边界
+- 本批是审计发现和实施计划，不是修复完成声明。
+- 不修改 Apply 协议字段、Agent 本地生命周期语义或 freshness 阈值，除非后续修复证明确有必要并经过测试。
+- 不部署、不重启服务、不发布镜像或 Release；不修改 `main`。
+
+
+## 批次 122 — Apply 来源路由版本 fence 与跨实例 WebSocket 发送屏障（2026-12-31）
+
+### 122.1 实施范围
+- 仅在 `dev` 实施；未修改 `main`，未合并、部署、重启服务或发布镜像。
+- 将来源路由 revision 加入 Apply Generation 创建时的数据库 fence。
+- 将 Agent WebSocket 配置响应从仅依赖进程内 `policyMutationMu` 扩展为共享 PostgreSQL Agent identity 行锁，覆盖读取 gate、pending/active 快照及最终响应写出。
+- 统一处理来源地址池 CRUD 对待处理 Apply 的失效语义。
+
+### 122.2 已提交代码
+1. `server/internal/app/store_agent_apply.go` 新增来源路由 revision 读取及 Apply Routing Fence / Tx Fence Store 入口；无状态行时幂等初始化，默认 revision 不允许缺行绕过校验。
+2. `server/internal/persistence/postgres/agent_apply.go` 新增 `PrepareAgentApplySnapshotWithRoutingFence` 与 Tx 版本。Apply 事务先锁定已注册 Agent identity，再初始化并 `FOR UPDATE` 锁定 `agent_source_cidr_state`，复核候选构建前采集的来源路由 revision；旧 API 保留兼容。
+3. `server/internal/agent/apply_service.go` 普通 Apply 在候选构建前采集授权 revision 和来源路由 revision，最终由 SERIALIZABLE 事务同时复核。
+4. `server/internal/app/template_profile_apply.go` Profile Apply 与 Rollback V2 均采集并使用来源路由 revision fence，保持 Generation、配置和模板历史在同一事务提交。
+5. `server/internal/app/agent_websocket_apply.go` 新增 `withAgentApplyDeliveryFence`：在有界 10 秒上下文内持有已注册 Agent identity 的 PostgreSQL `FOR SHARE` 锁，pending/active 查询和响应写出均在锁释放前完成。来源授权、分配、地址池、配置及策略复核写事务通过 identity `FOR UPDATE` 与其跨实例互斥；写出失败时事务回滚并释放锁。进程内策略锁仍保留。
+6. `server/internal/app/source_cidr_pools.go` 的统一 revision bump helper 在同一事务中失效 pending/待激活 Apply，补齐此前地址池创建/更新/删除只递增 revision、未同步失效快照的遗漏。
+
+### 122.3 新增 PostgreSQL 回归测试
+- `agent_apply_source_routing_fence_postgres_test.go`：
+  1. 模拟候选构建读取旧来源路由 revision 后并发提交分配变更；旧候选必须被拒绝，且不得创建 Generation。
+  2. 使用真实 PostgreSQL identity 行锁和双并发操作，模拟另一 Master 实例在 config.sync 写出期间修改来源分配；第二操作必须等待 delivery fence 释放，之后再提交并使 pending Generation 失效。
+  3. 地址池 revision 变更必须在同一事务内使 pending Apply 终结为 failed/policy_changed。
+- 测试使用 PostgreSQL 连接和锁等待观测，不以 mock 锁顺序替代数据库并发验证。
+- 需以 CI 的 PostgreSQL 17 集成测试实际执行结果确认；若测试数据库缺失导致 Skip，不得记录为通过。
+
+### 122.4 当前验证状态
+- 最后代码/测试提交：`3a01161aabf04afdb548af291602f6f2daffbf55`；随后服务契约注释提交：`bc39f218dec11c6d304eb30bdb1958cb18dc6335`。
+- Branch Validation run `52892057770` 已触发，当前等待 CI 结果；尚未宣称 Batch 122 验证通过。
+- 本批没有真实生产多实例网络环境验证；PostgreSQL 锁测试验证的是共享数据库互斥边界，不等同于生产集群端到端演练。
+
+### 122.5 约束与后续
+- 保留 Agent WebSocket 协议、Generation/ACK/Activated 状态机及 10 秒有界请求上下文，不引入第二套连接注册表或持久化通知队列。
+- 如 PostgreSQL 集成测试、Race、Vet 或构建失败，继续在 `dev` 修复并重跑完整 CI。
+- CI 全部通过后再审查最终 diff 和分支状态；未经用户明确要求，不合并到 `main`，不部署。
+
+
+### 122.6 CI 回归修正（追加记录，2026-12-31）
+- 首轮完整 PostgreSQL 17 CI 失败：`TestAgentWebSocketConfigRequestDoesNotHoldGlobalLockDuringDatabaseIO` 在 3 秒读 deadline 内未收到 config response。
+- 根因：发送屏障持有事务连接后，pending generation 校验再次通过 `GetSettingsContext` 获取独立连接；当连接池只有一个连接时形成连接池自锁。
+- 修正提交：`ec13196db8003ea8bccffa844a46a39c29de4dc8`。新增事务内生命周期设置读取路径，pending generation 校验复用 delivery transaction，避免第二次连接池借用；保留 Agent identity `FOR SHARE` 直到响应写出。
+- 回归测试仍由原有单连接 PostgreSQL WebSocket 测试覆盖；新提交 Branch Validation run `52893283897` 已触发，最终结果待定。
+- 本追加记录不将失败的首轮 CI 记为通过；Race/Vet/Build 需在修正提交对应的完整 CI 中确认。

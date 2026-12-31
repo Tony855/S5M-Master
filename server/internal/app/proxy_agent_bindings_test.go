@@ -519,3 +519,54 @@ func TestNoopProxyAgentBindingReplacementPreservesPendingApply(t *testing.T) {
 		t.Fatalf("pending Apply changed after no-op replacement: before=%+v after=%+v", pending, stillPending)
 	}
 }
+
+
+func TestSourceRoutingListsAndAllocatesOnlyActiveAuthorizedProxies(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "source-routing-authorization.db"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+
+	bound := &Proxy{Name: "authorized-source-proxy", Type: "socks5", Server: "127.0.0.1", Port: 1080, SourceCIDR: "0.0.0.0/0", Extra: map[string]any{}, Enabled: true}
+	unbound := &Proxy{Name: "unbound-source-proxy", Type: "socks5", Server: "127.0.0.2", Port: 1081, SourceCIDR: "0.0.0.0/0", Extra: map[string]any{}, Enabled: true}
+	if err := store.CreateProxy(bound); err != nil { t.Fatalf("CreateProxy bound: %v", err) }
+	if err := store.CreateProxy(unbound); err != nil { t.Fatalf("CreateProxy unbound: %v", err) }
+	grantProxyToAgentForTest(t, store, "source-routing-agent", bound.ID)
+
+	pool, err := store.CreateAgentSourceCIDRPoolContext(context.Background(), "source-routing-agent", "LAN", "192.168.44.0/24")
+	if err != nil { t.Fatalf("CreateAgentSourceCIDRPoolContext: %v", err) }
+	var agentID string
+	if err := store.db.QueryRow("SELECT agent_id::text FROM agent_identities WHERE machine_code=?", "source-routing-agent").Scan(&agentID); err != nil { t.Fatalf("read Agent ID: %v", err) }
+	if _, err := store.db.Exec("INSERT INTO agent_proxy_source_allocations(agent_id,pool_id,proxy_id,source_cidr,allocation_mode,state) VALUES(?::uuid,?,?,?::cidr,?,'active')", agentID, pool.ID, bound.ID, "192.168.44.2/32", "single"); err != nil {
+		t.Fatalf("seed authorized source allocation: %v", err)
+	}
+
+	view, err := store.GetAgentSourceRoutingContext(context.Background(), "source-routing-agent")
+	if err != nil { t.Fatalf("GetAgentSourceRoutingContext: %v", err) }
+	if len(view.Proxies) != 1 || view.Proxies[0].ProxyID != bound.ID {
+		t.Fatalf("source-routing proxy candidates = %#v; want only authorized proxy %d", view.Proxies, bound.ID)
+	}
+	if !view.Proxies[0].Selected || view.Proxies[0].SourceCIDR != "192.168.44.2/32" {
+		t.Fatalf("selected allocation projection = %#v; want active allocation", view.Proxies[0])
+	}
+
+	if _, err := store.PreviewAgentSourceRoutingContext(context.Background(), "source-routing-agent", []SourceCIDRAssignmentRequest{{ProxyID: unbound.ID, PoolID: pool.ID, Mode: "single"}}); err == nil {
+		t.Fatal("preview accepted an unbound proxy ID")
+	}
+	if _, err := store.ReplaceAgentSourceRoutingContext(context.Background(), "source-routing-agent", view.Revision, []SourceCIDRAssignmentRequest{{ProxyID: unbound.ID, PoolID: pool.ID, Mode: "single"}}); err == nil {
+		t.Fatal("save accepted an unbound proxy ID")
+	}
+	activeIDs, err := store.ListActiveProxyIDsForAgent("source-routing-agent")
+	if err != nil || len(activeIDs) != 1 || activeIDs[0] != bound.ID {
+		t.Fatalf("source-routing save mutated proxy authorization: ids=%v err=%v", activeIDs, err)
+	}
+
+	if err := store.ReplaceProxyAgentBindings(bound.ID, nil); err != nil { t.Fatalf("revoke proxy grant: %v", err) }
+	var allocationState string
+	if err := store.db.QueryRow("SELECT state FROM agent_proxy_source_allocations WHERE agent_id=?::uuid AND proxy_id=?", agentID, bound.ID).Scan(&allocationState); err != nil {
+		t.Fatalf("read allocation after grant revocation: %v", err)
+	}
+	if allocationState != "released" { t.Fatalf("allocation state after grant revocation = %q, want released", allocationState) }
+	view, err = store.GetAgentSourceRoutingContext(context.Background(), "source-routing-agent")
+	if err != nil { t.Fatalf("read view after grant revocation: %v", err) }
+	if len(view.Proxies) != 0 { t.Fatalf("revoked proxy remains in source-routing candidates: %#v", view.Proxies) }
+}

@@ -123,7 +123,7 @@ createApp({
       agentConfigDetails, agentConfigLoading, agentConfigErrors, agentConfigStatus, agentMihomoStatus,
       loadAgentConfigDetail, invalidateAgentConfigDetail,
       agentSourceRouting, agentSourceRoutingLoading, agentSourceRoutingErrors, sourcePoolDraft, sourcePoolBusy,
-      sourceRoutingDrafts, sourceRoutingPreviews, sourceRoutingBusy, loadAgentSourceRouting,
+      sourceRoutingDrafts, sourceRoutingPreviews, sourceRoutingPreviewErrors, sourceRoutingBusy, loadAgentSourceRouting,
       sourcePoolAllocationCount, sourceProxyAssignment, isSourceProxySelected, invalidateSourceRoutingPreview,
       toggleSourceProxy, setSourceProxyPool, setSourceProxyMode, previewAgentSourceRouting,
       saveAgentSourceRouting, createAgentSourcePool, disableAgentSourcePool,
@@ -335,6 +335,7 @@ createApp({
     });
 
     return {
+      sourceRoutingPreviewErrors,
       page, pageTitle, navItems, isCompactViewport, theme, themeOptions, currentThemeLabel, setTheme, token, loginUser, loginPass, loggingIn, currentUser,
       pwdDialog, pwdSaving, pwdForm, mustChangePassword, handleLoginEnter, handleUserMenu, resetPwdForm, changeAdminPassword,
       overview, loadingOverview, overviewLoadError, traffic, realtimeStatus, connectBrowserEvents, proxies, loadingProxies, proxyLoadError, filteredProxies, availableMachineCodes, proxyGroupCodes, activeGroup,
