@@ -68,7 +68,7 @@ assert 'echo "version=$VERSION" >> "$GITHUB_OUTPUT"' in workflow
 assert "steps.validate.outputs.version" in workflow
 assert "ghcr.io/tony855/${{ matrix.image }}:" in workflow
 assert '--tag "ghcr.io/tony855/$image:stable"' in workflow
-assert 'imagetools inspect "ghcr.io/tony855/$image:stable"' in workflow
+assert 'for tag in "$VERSION" latest stable; do' in workflow
 assert "Promote and verify both Agent image variants" in workflow
 assert "permissions:\n      contents: read\n      packages: write" in workflow
 assert "linux/amd64,linux/arm64" in workflow
