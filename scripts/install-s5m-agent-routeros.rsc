@@ -77,6 +77,16 @@
 :if ([:len [/ip/address/find where address=($gateway . "/24")]] > 0) do={
     :error ("Gateway address already exists: " . $gateway . "/24. Check for subnet conflict.")
 }
+:local subnetNetwork [:pick $subnet 0 [:find $subnet "/"]]
+:if ([:len [/ip/route/find where dst-address=$subnet]] > 0) do={
+    :error ("A route already exists for " . $subnet . ". Choose a non-conflicting container subnet.")
+}
+:if ([:len [/ip/address/find where address=$containerAddress]] > 0) do={
+    :error ("Container address already exists: " . $containerAddress)
+}
+:if ([:len [/ip/address/find where network=$subnetNetwork]] > 0) do={
+    :error ("An interface already uses network " . $subnetNetwork . ". Check for overlapping subnet allocation before proceeding.")
+}
 :if ([:len [/ip/firewall/nat/find where comment=$natComment]] > 0) do={
     :error "Installer NAT rule already exists. Inspect the previous installation."
 }
@@ -101,11 +111,6 @@
 # Create persistent storage first. RouterOS creates directories with /file/add.
 # Parents are created before children; existing directories are reused.
 # A same-named regular file is a hard error rather than being overwritten.
-:local tmpCreated false
-:local containersCreated false
-:local containerRootCreated false
-:local agentCreated false
-:local dataCreated false
 :local bridgeId ""
 :local gatewayAddressId ""
 :local vethId ""
@@ -130,11 +135,6 @@
         :if ([:len [/file/find where name=$dirPath and type="directory"]] = 0) do={
             :error ("Failed to create storage directory: " . $dirPath)
         }
-        :if ($dir = "tmp") do={ :set tmpCreated true }
-        :if ($dir = "containers") do={ :set containersCreated true }
-        :if ($dir = "containers/s5m-agent") do={ :set containerRootCreated true }
-        :if ($dir = "s5m-agent") do={ :set agentCreated true }
-        :if ($dir = "s5m-agent/data") do={ :set dataCreated true }
         :log info ("Created S5M-Agent storage directory: " . $dirPath)
     } else={
         :log info ("Reusing S5M-Agent storage directory: " . $dirPath)
