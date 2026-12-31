@@ -59,3 +59,72 @@
 - 新增回归用例覆盖 `connections: null` 正常归一化为空 slice；原有对象类型、缺字段、计数器非法、尾随 JSON 等拒绝用例保留。
 - 该改动只修复 Agent 响应解析兼容性，不调整心跳在线窗口、遥测 freshness 阈值、Mihomo 健康判定或 Master UI；未部署、未重启真实 Agent、未发布镜像。
 - CI 验证必须以本次修复 PR 的最新 HEAD 为准；尚未通过前不得标记完成。
+
+## 2026-12-31 追加审计：采样新鲜度与传输新鲜度混合呈现
+
+### 新确认的语义缺陷
+
+- Agent 的 `telemetry_stale` 来自本机 Mihomo 采样时间，阈值为 3 × 500ms = 1.5 秒。
+- Master/Browser 的传输新鲜度来自 Master 接收 Telemetry 帧的时间，阈值为 15 秒。
+- 原 `normalizeTelemetryFields` 将这两个独立条件合并成 `telemetryStale`，但没有保留过期来源。
+- 连接详情在 `telemetryStale=true` 且无采集错误时，一律显示“超过 15 秒未收到新的有效遥测数据”。当 Agent 仍持续发送帧、只是本机 Mihomo 采样已过期时，该文案不准确，会把采集停滞误报成 WebSocket/传输中断。
+
+### 本批实施
+
+- 保留既有 `telemetryStale` 兼容语义，同时新增 `telemetryStreamStale` 和 `telemetrySampleStale`。
+- 连接详情区分“超过 15 秒未收到新的遥测帧”与“Master 仍收到 Agent 遥测帧，但 Agent 最近一次 Mihomo 采样已过期”。
+- 新增回归测试覆盖传输新鲜、Agent 采样过期，以及传输接收时间过期的组合。
+- 未改变 15 秒传输新鲜度门槛、Agent 1.5 秒采样新鲜度门槛、Agent 在线判定、Mihomo 健康判定或 WebSocket 协议。
+
+### 根因结论与边界
+
+- 已确认一个后台诊断语义缺陷：采样过期与传输过期被合并，造成遥测说明可能指向错误的故障层。
+- 这项修复可避免误判故障位置，但不能单独证明某台现场 Agent 的采集器或 WebSocket 当前故障。现场根因仍须结合页面显示的采集错误、Master `agent_ws: telemetry rejected` / `agent_ws: telemetry received` 日志，以及 Agent 端 Mihomo `/connections` HTTP/解析日志判定。
+- 历史 `connections: null` 解析兼容修复继续保留；未据此断言现场设备当前仍命中该问题。
+
+### 验收
+
+- 已补充 `scripts/tests/dashboard-telemetry-freshness.test.js` 的独立新鲜度组合断言。
+- CI 尚未完成；本条目在同一最新 dev HEAD 的完整 CI 通过前不得标记为验收通过。
+- 未部署、未重启 Agent、未发布镜像。
+
+
+## 2026-12-31 验收补记：Branch Validation
+
+- 验收提交：`ca8201896cae152e98603359a83deb2185a40c62`（dev）。
+- [Branch Validation Run 52869291052](https://github.com/Tony855/S5M-Master/actions/runs/52869291052)：Admin JavaScript syntax/contract/style、Master PostgreSQL 17 完整测试/Race/govulncheck/vet/build、Agent unit tests/Race/build，3 个 Job 全部成功。
+- 该结果仅证明当前 CI 覆盖范围内的自动化检查通过；不等同于真实设备现场根因确认，也不替代 Admin Browser Acceptance、真实 Agent 断线重连和 Mihomo API 故障注入验收。
+- 本轮未部署、未重启 Agent、未发布镜像，未修改 main。
+
+
+## 2026-12-31 自动化覆盖复核：剩余故障注入缺口
+
+### 已有自动化覆盖（源码复核）
+- Agent：覆盖最近一次成功样本保留、采样 freshness、API secret 缺失/延迟加载/缓存、`connections:null` 与非法 JSON 字段、Telemetry WebSocket 写失败关闭会话、publisher/poller 生命周期退出同步。
+- Master：覆盖合法 telemetry 接收与快照持久化、诊断字段脱敏、非法 telemetry 拒绝且不污染后续 heartbeat ACK、持久化队列合并最新快照、过期 session 不得覆盖当前 session。
+- Browser：覆盖 telemetry event 更新列表/总览、重复 sequence 拒绝、旧 heartbeat 不回滚状态、Master realtime 断开时状态标记 unknown、恢复连接后过期 heartbeat 再判离线。
+- Chromium workflow：提供独立静态 Admin UI 的 no-auth、响应式和交互 smoke；最近一次成功运行 SHA 为 `14cfa0a`，不是本批最新 HEAD。
+
+### 仍未覆盖 / 不能据此声称已验证
+- Agent `pollMihomoConnections` 生产轮询闭环没有可控 HTTP transport 注入点；现有用例主要测试解析器/状态 helper，未直接驱动真实 poll closure 验证 401/403 后 secret 重新读取、非 2xx、连接拒绝、慢请求 timeout、响应体超限、恢复后 sample timestamp 与速率基线重建。
+- Master 现有测试覆盖非法帧拒绝和正常持久化，但尚未形成完整的“拒收原因可观测 → 后续合法帧恢复发布 → browser 接收新 sequence”跨层故障恢复场景。
+- Browser 的实时协调测试覆盖普通 telemetry、重复 sequence 与 socket reopen 刷新，但尚未直接断言 socket epoch 重建后第一条新 telemetry 可应用、旧 epoch/旧 render timestamp 不能覆盖新 epoch。
+- Chromium smoke 是静态 UI no-auth 测试，不是登录后的真实 Agent 详情/遥测状态端到端测试；最近一次通过不代表本轮最新 SHA 已重新执行浏览器验收。
+
+### 下一批实施要求
+- 给 Agent poller 注入可替换的 HTTP client / secret loader / endpoint，生产默认仍固定回环 Mihomo API；使用 httptest 覆盖鉴权轮换、超时、连接错误、非法/超大响应与恢复路径，避免真实 Mihomo 依赖。
+- 在 Master 测试中构造拒收后合法帧恢复的可观测链路，并验证有效帧继续发布及持久化。
+- 扩展 Browser realtime 测试覆盖 socket epoch / telemetry sequence 重置和旧事件隔离。
+- 若需真实登录后的页面验收，必须提供隔离测试环境和测试凭据；不得把 no-auth 静态 smoke 误称为真实登录 E2E。
+- 上述缺口是测试覆盖缺口，不是已经确认的生产代码缺陷；在补齐前不应仅为测试而更改生产 freshness 阈值或 WebSocket 协议。
+
+
+## 2026-12-31 补充：故障恢复自动化测试（批次 71.4）
+
+- Agent poller 的生产逻辑现可在内部测试入口注入 HTTP client、secret loader 和 endpoint；生产包装仍固定回环 Mihomo API 与 2 秒 timeout。
+- 新增 httptest 场景覆盖 401 后密钥轮换、非 2xx、非法响应结构、超大响应、请求 timeout 后恢复及连接失败。
+- Master WebSocket 测试覆盖非法 telemetry 被拒绝后，同一 session 接收合法帧、发布 Browser telemetry event 并完成快照持久化。
+- Browser realtime 测试覆盖 socket 重连后清空 telemetry sequence/render watermark，并接受新 epoch 的首帧。
+- 当前验证仍属于自动化测试，不是实际设备现场故障注入或公网网络稳定性验收；没有证据据此确定生产现场的具体根因。
+- 最新最终 SHA 的 Branch Validation 仍需完成；前一 SHA 的成功 run 不替代最终 SHA 验收。
+- 不改变 Agent 1.5 秒采样阈值、Master 15 秒接收 freshness、在线心跳窗口或 WebSocket 消息协议；未部署、未重启、未发布镜像。

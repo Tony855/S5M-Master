@@ -91,6 +91,10 @@ const realtime=sandbox.window.S5MAdminRealtime.createRealtime({
  calls.length=0;page.value='templates';realtime.onOpen();
  assert.ok(calls.includes('templates')&&calls.includes('dns'),'template reconnect must refresh both template and Master DNS state');
  calls.length=0;page.value='system';realtime.onOpen();assert.ok(calls.includes('system'));
+ // A new socket epoch resets per-Agent telemetry sequence and render watermarks.
+ realtime.onMessage({data:JSON.stringify({type:'agent.telemetry.updated',machine_code:'node-B',received_at_ms:1000700,event_seq:1,status:{connections:6,upload_speed:56,download_speed:78}})});
+ assert.equal(entries.value[0].connections,6,'first telemetry frame in a new socket epoch must be accepted after sequence reset');
+ assert.equal(entries.value[0].telemetryUpdatedAt,1000700);
 
  entries.value=[{code:'expired',online:true,last_seen:800}];
  overview.value={remote_nodes:[{machine_code:'expired',online:true,last_seen:800}]};

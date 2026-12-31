@@ -87,7 +87,13 @@ func mihomoAPISecretFromConfig(cfg map[string]any) (string, error) {
 }
 
 func newMihomoAPIRequest(ctx context.Context, path, secret string) (*http.Request, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:8088"+path, nil)
+	return newMihomoAPIRequestAt(ctx, "http://127.0.0.1:8088", path, secret)
+}
+
+// newMihomoAPIRequestAt keeps production bound to the loopback controller while
+// allowing deterministic httptest coverage of the poller's HTTP failure paths.
+func newMihomoAPIRequestAt(ctx context.Context, endpoint, path, secret string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(endpoint, "/")+path, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -198,9 +204,21 @@ func decodeMihomoConnectionsPayload(data []byte) (mihomoConnectionsPayload, erro
 }
 
 func pollMihomoConnections(ctx context.Context, state *mihomoTelemetryState) {
+	pollMihomoConnectionsWithDependencies(ctx, state, &http.Client{Timeout: 2 * time.Second}, mihomoControllerSecret, "http://127.0.0.1:8088")
+}
+
+// pollMihomoConnectionsWithDependencies is the production poll loop with its
+// external dependencies explicit. Production still supplies the loopback
+// Mihomo endpoint, bounded HTTP client, and on-disk secret loader.
+func pollMihomoConnectionsWithDependencies(ctx context.Context, state *mihomoTelemetryState, client *http.Client, loadSecret func() (string, error), endpoint string) {
 	ticker := time.NewTicker(defaultConnectionsInterval)
 	defer ticker.Stop()
-	client := &http.Client{Timeout: 2 * time.Second}
+	if client == nil {
+		client = &http.Client{Timeout: 2 * time.Second}
+	}
+	if loadSecret == nil {
+		loadSecret = mihomoControllerSecret
+	}
 	var secret string
 	var previousAt time.Time
 	var previousUpload, previousDownload uint64
@@ -210,14 +228,14 @@ func pollMihomoConnections(ctx context.Context, state *mihomoTelemetryState) {
 		// unavailable. This recovers from startup races where Mihomo config is
 		// generated after the Agent WebSocket session has already connected.
 		var err error
-		secret, err = mihomoAPISecretOrLoad(secret, mihomoControllerSecret)
+		secret, err = mihomoAPISecretOrLoad(secret, loadSecret)
 		if err != nil {
 			previousAt = time.Time{}
 			recordMihomoTelemetryError(state, "读取 Mihomo API secret 失败: "+err.Error())
 			return
 		}
 
-		req, err := newMihomoAPIRequest(ctx, "/connections", secret)
+		req, err := newMihomoAPIRequestAt(ctx, endpoint, "/connections", secret)
 		if err != nil {
 			previousAt = time.Time{}
 			recordMihomoTelemetryError(state, "创建 Mihomo /connections 请求失败: "+err.Error())

@@ -418,7 +418,7 @@
                     <div><dt>活动连接</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? selectedAgent.connections : '暂无数据') }}</dd></div>
                     <div><dt>实时上传</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? fmtSpeed(selectedAgent.uploadSpeed || 0) : '暂无数据') }}</dd></div>
                     <div><dt>实时下载</dt><dd>{{ selectedAgent.telemetryStale ? '数据已过期' : (selectedAgent.telemetryUpdatedAt ? fmtSpeed(selectedAgent.downloadSpeed || 0) : '暂无数据') }}</dd></div>
-                    <div v-if="selectedAgent.telemetryStale && !selectedAgent.telemetryError"><dt>遥测说明</dt><dd>{{ selectedAgent.telemetryUpdatedAt ? '超过 15 秒未收到新的有效遥测数据。' : '尚未收到有效遥测样本。' }}</dd></div>
+                    <div v-if="selectedAgent.telemetryStale && !selectedAgent.telemetryError"><dt>遥测说明</dt><dd>{{ selectedAgent.telemetryStreamStale ? (selectedAgent.telemetryUpdatedAt ? '超过 15 秒未收到新的遥测帧。' : '尚未收到有效遥测样本。') : 'Master 仍收到 Agent 遥测帧，但 Agent 最近一次 Mihomo 采样已过期。' }}</dd></div>
                     <div v-if="selectedAgent.trafficError"><dt>流量采集诊断</dt><dd>{{ selectedAgent.trafficError }}</dd></div>
                     <div v-if="selectedAgent.connectionsError"><dt>连接采集诊断</dt><dd>{{ selectedAgent.connectionsError }}</dd></div>
                     <div><dt>Mihomo 状态</dt><dd>{{ agentMihomoStatus(selectedAgent) }}</dd></div>

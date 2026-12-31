@@ -2019,3 +2019,74 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 已将合同调整为验证新签名仍请求 `node.config.get`，并新增检查批量调度器及 3 并发上限；不放宽实际行为断言。
 
 - 第三处旧合同位于 `admin-instance-proxy-mode-feedback.test.js`，同样固定要求单行 proxy-mode 延迟加载；已更新为验证 proxy-mode 与配置状态批量读取都保留在实例列表接受后的异步任务中。
+
+### 批次 71 — 遥测采样新鲜度与传输新鲜度分离诊断（2026-12-31）
+
+**审计基线**
+- 在 `dev` 当前源码上复核 Agent 采集、Telemetry 发布、Master WebSocket 接收/校验/事件发布、数据库快照节流、浏览器归一化与详情渲染。
+- Agent 本机采样 stale 阈值为 1.5 秒（3 × 500ms）；Master/Browser 接收帧 freshness 阈值为 15 秒；二者来源不同。
+
+**已确认缺陷**
+- `admin-telemetry.js` 原先将 Agent 的 `telemetry_stale` 与 Master 接收时间过期合并为一个布尔值，没有保留来源。
+- 连接详情把所有 stale 且无采集错误的情况都显示为“超过 15 秒未收到新的有效遥测数据”。如果 Master 仍持续收到 Agent 帧、只是 Agent 本机 Mihomo 采样停止更新，说明文案会错误指向传输链路。
+
+**实施范围**
+- `server/web/admin-telemetry.js`：新增 `telemetryStreamStale` 与 `telemetrySampleStale`，保留原 `telemetryStale` 兼容字段。
+- `server/web/index.html`：按过期来源呈现不同诊断说明。
+- `scripts/tests/dashboard-telemetry-freshness.test.js`：覆盖新鲜帧/过期采样与过期传输时间两类场景。
+- `docs/audits/agent-telemetry-observability-audit-2026-12-29.md`：记录代码证据、根因边界及现场诊断要求。
+
+**明确不做**
+- 不调整 1.5 秒 Agent 采样阈值、15 秒传输阈值、在线判定或 Mihomo 健康判定。
+- 不更改 Agent/Master WebSocket 协议，不把 mock/静态审计描述为现场运行时根因。
+- 不部署、不重启 Agent、不发布镜像，不修改 `main`。
+
+**验收**
+- 先执行遥测 freshness、Admin 页面响应契约、Agent/Master 遥测 Go 测试及 Race，再运行最新 dev HEAD 的完整 8 项 PR workflow。
+- CI run 链接、每个 workflow 结论和精确 HEAD 待 CI 产生后补记；未完成前状态为“实施中 / CI 待验证”。
+
+
+### 批次 71.2 — 遥测 freshness CI 验收记录（2026-12-31）
+
+- 验收 HEAD：`ca8201896cae152e98603359a83deb2185a40c62`（dev）。
+- [Branch Validation Run 52869291052](https://github.com/Tony855/S5M-Master/actions/runs/52869291052)：3/3 Jobs 成功。Admin JavaScript syntax、全部 Admin contract tests、stylesheet contract；Master PostgreSQL 17 完整测试、Race、govulncheck、vet、build；Agent unit tests、Race、build 均通过。
+- Admin Job 使用工作流中明确指定的 checkout 步骤；Run 元数据显示触发分支为 dev、head SHA 为上述提交。Master/Agent 测试覆盖该次 dev HEAD。
+- 结论：代码级 CI 验收通过；浏览器真实交互验收、Agent/Mihomo 故障注入与现场运行时根因确认仍未完成，不得将其标记为现场问题已解决。
+- 未部署、未重启 Agent、未发布镜像，未修改 main。
+
+
+### 批次 71.3 — 遥测故障恢复测试覆盖复核（2026-12-31）
+
+- 对 Agent、Master、Browser 现有测试逐项复核，确认已有采样 stale、缓存保留、secret loader helper、JSON 解码、WS 写失败关闭、Master 非法帧拒绝、telemetry 快照持久化、Browser sequence 去重及 realtime 断开状态保护。
+- 发现关键覆盖缺口：生产 `pollMihomoConnections` 闭包没有可注入 HTTP client / secret loader，现有测试未直接覆盖 401/403 secret 轮换、非 2xx、连接拒绝、timeout、超大响应和恢复采样；跨 Master→Browser 的拒收后恢复链路及 browser socket epoch 新帧隔离也未形成完整测试。
+- 现有 Chromium smoke 是 no-auth 静态 UI 响应式/交互验收，不等同真实登录后的 Agent 详情端到端验收；最近一次成功运行 SHA `14cfa0a`，本批最新 HEAD 未重新执行该 workflow。
+- 下一批在 `dev` 批量完成 Agent poller 可注入测试 seam、HTTP 故障矩阵、Master 拒收后恢复发布、Browser epoch 重置测试；必要时增加隔离登录 E2E fixture。生产默认仍使用回环 Mihomo API，不改变协议和 freshness 阈值。
+- 本次为审计与台帐记录，未改生产代码；未部署、未重启、未发布镜像、未修改 `main`。
+
+
+### 批次 71.4 — 遥测采集与 Master 恢复路径故障注入（2026-12-31）
+
+**Agent poller**
+- 将生产轮询逻辑拆为薄包装与依赖显式的内部执行函数；生产仍固定使用 127.0.0.1:8088、2 秒 HTTP timeout 和现有本地 secret loader。
+- httptest 新增 secret 401 轮换、HTTP 502、非法 JSON 结构、超大响应、请求 timeout 后恢复、连接失败等闭环测试。
+- 该测试 seam 不暴露外部配置入口，不改变生产 Mihomo endpoint、采样间隔或 freshness 阈值。
+
+**Master → Browser 恢复**
+- 新增 WebSocket 恢复用例：非法 telemetry 被拒绝后，同一 Agent session 接收下一条合法 telemetry。
+- 断言恢复帧的 event sequence 从有效帧计数继续，Browser event queue 收到 agent.telemetry.updated，且有效快照最终持久化。
+- 既有 Browser realtime 测试增加 socket onOpen 后首条新 epoch telemetry 的序号重置/接受断言。
+
+**提交与 CI**
+- Agent poller seam 与故障矩阵：a807f2d6b62725d69caff461344df5c5d430a03c。
+- Browser epoch 测试：62eb48b27fd746248f3706bc1caaf61124934659。
+- Master 恢复链路测试：120fa758d5bdbab7926d437ed4eebff12685db74。
+- Browser event queue 断言：b8361d4bc3bfa832419c0a05f11726e03732e3f3。
+- 前一批最新 SHA 62eb48b 的 [Branch Validation #52871889731](https://github.com/Tony855/S5M-Master/actions/runs/52871889731) 3/3 jobs 全部成功，覆盖 Agent poller seam 与 Browser epoch 测试。
+- 当前最终 SHA b8361d4 的 [Branch Validation #52873054277](https://github.com/Tony855/S5M-Master/actions/runs/52873054277) 已触发；本条记录时 workflow 尚在 pending，不能把前一 SHA 的成功结果冒充为当前 SHA 的验收结果。
+- 先前 120fa758 的 [Branch Validation #52872945827](https://github.com/Tony855/S5M-Master/actions/runs/52872945827) 尚未完成，随后被最新提交替代；以最终 SHA 的 run 为准。
+
+**边界与剩余缺口**
+- 这些是确定性单元/集成测试，不是生产 Agent 的现场采集或公网 WebSocket 实测。
+- 尚未构建真实登录后的 Browser E2E；现有 no-auth Chromium smoke 不能替代该验收。
+- 尚未证明真实现场遥测过期根因，也未调整采样阈值、传输阈值或 WebSocket 协议。
+- 未部署、未重启 Agent/Master、未发布镜像或 Release，未修改 main。

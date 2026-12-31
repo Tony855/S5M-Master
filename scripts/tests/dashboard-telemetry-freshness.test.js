@@ -20,6 +20,10 @@ assert.doesNotMatch(agentMarkup, /statusDot|Agent 在线|Agent 离线|服务器�
   'Agent UI must not show a duplicate top-level connection badge or server address field');
 const instanceMarkup = fs.readFileSync('server/web/index.html', 'utf8');
 const instanceStatusMarkup = instanceMarkup.match(/<div v-if="page === 'instances'" class="agent-workspace">[\s\S]*?<div v-if="page === 'config'">/);
+assert.match(instanceStatusMarkup?.[0] || '', /selectedAgent\.telemetryStreamStale[\s\S]*超过 15 秒未收到新的遥测帧/,
+  'detail copy must reserve the 15-second message for a stale Master receive stream');
+assert.match(instanceStatusMarkup?.[0] || '', /Master 仍收到 Agent 遥测帧，但 Agent 最近一次 Mihomo 采样已过期/,
+  'detail copy must identify Agent-side sampling staleness separately');
 assert.ok(instanceStatusMarkup, 'Master Agent device workspace must exist');
 assert.match(instanceStatusMarkup[0], /授权状态[\s\S]*item\.authorized \? '已授权'/,
   'Master device list must display authorization state, not registration state');
@@ -121,14 +125,26 @@ assert.equal(staleFields.uploadSpeed, 0);
 assert.equal(staleFields.downloadSpeed, 0);
 assert.equal(staleFields.uploadTotal, 5000, 'stale telemetry retains cumulative totals');
 assert.equal(staleFields.telemetryStale, true);
+assert.equal(staleFields.telemetrySampleStale, true, 'Agent sample freshness is tracked separately');
+assert.equal(staleFields.telemetryStreamStale, false, 'a recently received frame is not a stale transport');
 assert.equal(staleFields.telemetryError, 'timeout');
 assert.equal(staleFields.trafficError, 'timeout', 'traffic collection diagnostics must remain separately available');
 assert.equal(staleFields.connectionsError, '', 'connection collection diagnostics must remain separately available');
+const sourceStaleFields = normalizeTelemetry({
+  connections: 9, upload_speed: 120, download_speed: 240,
+  telemetry_stale: true, telemetry_sampled_at_ms: 1234,
+  traffic_error: '', connections_error: ''
+}, now);
+assert.equal(sourceStaleFields.telemetryStale, true);
+assert.equal(sourceStaleFields.telemetryStreamStale, false, 'freshly received stale frames must not be misreported as a transport outage');
+assert.equal(sourceStaleFields.telemetrySampleStale, true, 'Agent-side stale sampling must be visible independently');
 const expiredFields = normalizeTelemetry({
   connections: 9, upload_speed: 120, download_speed: 240,
   telemetry_stale: false
 }, now - 15001);
 assert.equal(expiredFields.telemetryStale, true, 'persisted telemetry older than the receive-time freshness window is stale');
+assert.equal(expiredFields.telemetryStreamStale, true, 'old server receive time identifies a stale telemetry stream');
+assert.equal(expiredFields.telemetrySampleStale, false, 'missing sample-stale flag does not imply an Agent sampling failure');
 assert.equal(expiredFields.connections, 0);
 assert.equal(expiredFields.uploadSpeed, 0);
 assert.equal(expiredFields.downloadSpeed, 0);
