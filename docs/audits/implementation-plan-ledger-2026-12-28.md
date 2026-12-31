@@ -2090,3 +2090,25 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 尚未构建真实登录后的 Browser E2E；现有 no-auth Chromium smoke 不能替代该验收。
 - 尚未证明真实现场遥测过期根因，也未调整采样阈值、传输阈值或 WebSocket 协议。
 - 未部署、未重启 Agent/Master、未发布镜像或 Release，未修改 main。
+
+## 批次 118 — Agent 代理授权边界与来源地址分配预览修复（2026-12-31）
+
+### 118.1 审计结论
+- `GetAgentSourceRoutingContext` 原查询从全量 `proxies` 开始并对授权表使用 LEFT JOIN，导致未授权代理也进入设备代理分配视图。
+- 旧 `Selected` 字段实际表达“已授权”，却被前端当作“已有来源地址分配”；授权关系与来源分配状态混淆。
+- `ReplaceAgentSourceRoutingContext` 同时增删 `proxy_agent_bindings`，使来源地址分配页面具备修改代理授权的副作用。
+- 预览计划在无新增/释放/调整项目时可能将切片编码为 JSON null；前端模板直接读取 `.length`，可触发 Vue 渲染异常，导致预览结果区域白屏。前端此前也缺少响应结构校验及空结果/错误状态展示。
+- 代理授权管理的统一替换逻辑撤销 grant 时没有同步释放对应 active source allocation，可能使配置读取遇到“有效分配但授权不是 active”的 fail-closed 错误。
+
+### 118.2 统一实施内容（dev）
+- `source_cidr_view.go`：改为 INNER JOIN 当前 Agent 的 active proxy grant；候选代理只来源于显式授权。`Selected` 改为由 active source allocation 决定，不再把“已授权”误当“已分配”。
+- `source_cidr_routing.go`：预览结果的 allocations/added/removed/changed 始终输出空数组而非 null；保存事务只接受当前 Agent 已 active 授权的代理 ID，未授权 ID 在预览和保存两层拒绝。
+- `ReplaceAgentSourceRoutingContext`：不再新增或撤销代理授权；只增量替换来源地址分配。授权关系变化仍由独立代理授权管理入口负责。
+- `store_proxy_agent_bindings.go`：独立授权管理撤销 grant 时，在同一数据库事务内释放该 Agent 对应代理的 active source allocation，并递增来源路由 revision；失败则整个授权撤销事务回滚。
+- `admin-agents.js` / `index.html`：预览响应做结构校验并将可空切片规范化为空数组；增加计算中、错误、零分配结果状态；保存确认文案明确不会新增/撤销代理授权。
+- 自动化测试新增授权候选过滤、未授权 ID 预览/保存拒绝、来源分配保存不改变授权、撤销授权同步释放来源分配；Admin 模块测试覆盖 JSON null 空结果的规范化与预览可渲染契约。
+
+### 118.3 验收边界
+- 代码已提交到 `dev`；CI 需以本批最后台帐提交对应 SHA 的最新 Branch Validation / Installer / Browser / Documentation workflow 为准。
+- 预览白屏的静态根因证据是后端 nil slice 可序列化为 null、前端直接读取 `.length`；真实浏览器交互仍需 CI Chromium acceptance 或登录后 E2E 进一步验收。
+- 不调整 Agent/Master WebSocket 协议，不自动 Apply，不部署、不重启服务、不发布镜像或 Release；本批不合并 main。
