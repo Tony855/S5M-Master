@@ -66,12 +66,39 @@ func (a *App) createAgentApplySnapshot(ctx context.Context, machineCode, request
 }
 
 func (a *App) validatePendingAgentApplyGeneration(ctx context.Context, machineCode string, pending *AgentApplySnapshot) error {
-	if pending == nil || pending.Generation == 0 {
-		return fmt.Errorf("Master pending Apply generation 无效")
-	}
 	settings, err := a.store.GetSettingsContext(ctx)
 	if err != nil {
 		return fmt.Errorf("读取 Agent 生命周期状态失败: %w", err)
+	}
+	return validatePendingAgentApplyGenerationWithSettings(machineCode, pending, settings)
+}
+
+// validatePendingAgentApplyGenerationTx reads lifecycle settings through the
+// delivery transaction itself. Do not acquire another pool connection while
+// the identity fence owns one: small pools (including the one-connection
+// regression fixture) would self-deadlock until the WebSocket deadline.
+func validatePendingAgentApplyGenerationTx(ctx context.Context, tx *sql.Tx, machineCode string, pending *AgentApplySnapshot) error {
+	settings := make(map[string]string, 2)
+	rows, err := tx.QueryContext(ctx,
+		"SELECT key,value FROM settings WHERE key IN ($1,$2)",
+		"agent_lastseen_"+machineCode, "agent_status_"+machineCode,
+	)
+	if err != nil {
+		return fmt.Errorf("读取 Agent 生命周期状态失败: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil { return fmt.Errorf("读取 Agent 生命周期状态失败: %w", err) }
+		settings[key] = value
+	}
+	if err := rows.Err(); err != nil { return fmt.Errorf("读取 Agent 生命周期状态失败: %w", err) }
+	return validatePendingAgentApplyGenerationWithSettings(machineCode, pending, settings)
+}
+
+func validatePendingAgentApplyGenerationWithSettings(machineCode string, pending *AgentApplySnapshot, settings map[string]string) error {
+	if pending == nil || pending.Generation == 0 {
+		return fmt.Errorf("Master pending Apply generation 无效")
 	}
 	lastSeen, parseErr := strconv.ParseInt(strings.TrimSpace(settings["agent_lastseen_"+machineCode]), 10, 64)
 	if parseErr != nil || lastSeen <= 0 {
@@ -270,7 +297,7 @@ func (a *App) sendAgentWSConfig(ctx context.Context, conn *websocket.Conn, machi
 		}
 		if pendingErr == nil {
 			deliveryHandled = true
-			if generationErr := a.validatePendingAgentApplyGeneration(ctx, machineCode, &pending); generationErr != nil {
+			if generationErr := validatePendingAgentApplyGenerationTx(ctx, tx, machineCode, &pending); generationErr != nil {
 				return writeAgentWSJSON(conn, machineCode, map[string]any{
 					"type": "config.not_approved", "id": requestID,
 					"code": "generation_conflict",
