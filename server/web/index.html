@@ -470,12 +470,17 @@
                         <el-button size="small" :loading="sourceRoutingBusy[selectedAgent.code]" :disabled="sourceRoutingBusy[selectedAgent.code]" @click="previewAgentSourceRouting(selectedAgent.code)">预览分配结果</el-button>
                         <el-button size="small" type="primary" :loading="sourceRoutingBusy[selectedAgent.code]" :disabled="sourceRoutingBusy[selectedAgent.code] || !sourceRoutingPreviews[selectedAgent.code]" @click="saveAgentSourceRouting(selectedAgent.code)">确认保存关联</el-button>
                       </div>
-                      <div v-if="sourceRoutingPreviews[selectedAgent.code]" class="agent-source-routing-preview">
+                      <div v-if="sourceRoutingBusy[selectedAgent.code] && !sourceRoutingPreviews[selectedAgent.code]" class="agent-source-routing-preview" role="status">正在计算来源 IP 分配结果…</div>
+                      <div v-else-if="sourceRoutingPreviewErrors[selectedAgent.code]" class="agent-source-routing-preview agent-detail-error" role="alert">{{ sourceRoutingPreviewErrors[selectedAgent.code] }}</div>
+                      <div v-if="sourceRoutingPreviews[selectedAgent.code]" class="agent-source-routing-preview" aria-live="polite">
                         <strong>分配预览</strong>
                         <p>新增 {{ sourceRoutingPreviews[selectedAgent.code].added_proxy_ids.length }} 项 · 释放 {{ sourceRoutingPreviews[selectedAgent.code].removed_proxy_ids.length }} 项 · 调整 {{ sourceRoutingPreviews[selectedAgent.code].changed_proxy_ids.length }} 项</p>
-                        <div v-for="allocation in sourceRoutingPreviews[selectedAgent.code].allocations" :key="allocation.proxy_id" class="agent-source-pool-row">
-                          <span>代理 #{{ allocation.proxy_id }}</span><code>{{ allocation.cidr }}</code><small>{{ allocation.mode === 'pool' ? '整段地址池' : '单 IP' }}</small>
+                        <div v-if="sourceRoutingPreviews[selectedAgent.code].allocations.length">
+                          <div v-for="allocation in sourceRoutingPreviews[selectedAgent.code].allocations" :key="allocation.proxy_id" class="agent-source-pool-row">
+                            <span>代理 #{{ allocation.proxy_id }}</span><code>{{ allocation.cidr }}</code><small>{{ allocation.mode === 'pool' ? '整段地址池' : '单 IP' }}</small>
+                          </div>
                         </div>
+                        <p v-else class="agent-detail-muted">当前没有待分配的来源 IP；确认后将释放已存在的来源地址分配（如有）。</p>
                       </div>
                     </div>
                   </template>
