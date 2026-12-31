@@ -65,9 +65,6 @@
 :local rootPath ("containers/s5m-agent-" . $rootSuffix)
 :local dataPath "s5m-agent/data"
 :local storageProbeName ("s5m-agent-write-probe-" . $rootSuffix)
-:if ($storage != "") do={
-    :set storageProbeName ($storage . "/" . $storageProbeName)
-}
 :local storageProbeId ""
 :local finalStatus ""
 # ===============================================
@@ -104,6 +101,36 @@
 }
 :if ([:len [/ip/address/find where address=($gateway . "/24")]] > 0) do={
     :error ("Gateway address already exists: " . $gateway . "/24. Check for subnet conflict.")
+}
+:local subnetSlash [:find $subnet "/"]
+:if ($subnetSlash = nil) do={
+    :error "Invalid container subnet: expected an IPv4 CIDR such as 172.30.250.0/24."
+}
+:local subnetPrefixNumber [:tonum [:pick $subnet ($subnetSlash + 1) [:len $subnet]]]
+:if (($subnetPrefixNumber < 1) || ($subnetPrefixNumber > 30)) do={
+    :error "Invalid container subnet prefix. Use an IPv4 prefix from /1 through /30."
+}
+:local subnetAddress [:toip [:pick $subnet 0 $subnetSlash]]
+:local subnetMask (255.255.255.255 << (32 - $subnetPrefixNumber))
+:local subnetCanonical ($subnetAddress & $subnetMask)
+:if ($subnetCanonical != $subnetAddress) do={
+    :error ("Container subnet must use its network address: " . $subnetCanonical . "/" . $subnetPrefixNumber)
+}
+:local gatewayIP [:toip $gateway]
+:local containerSlash [:find $containerAddress "/"]
+:if ($containerSlash = nil) do={
+    :error "Invalid containerAddress: expected an IPv4 address with CIDR prefix."
+}
+:local containerIP [:toip [:pick $containerAddress 0 $containerSlash]]
+:local containerPrefixNumber [:tonum [:pick $containerAddress ($containerSlash + 1) [:len $containerAddress]]]
+:if ($containerPrefixNumber != $subnetPrefixNumber) do={
+    :error "containerAddress prefix must match the configured subnet prefix."
+}
+:if ((($gatewayIP & $subnetMask) != $subnetAddress) || (($containerIP & $subnetMask) != $subnetAddress)) do={
+    :error "Gateway and container VETH addresses must both belong to the configured container subnet."
+}
+:if (($gatewayIP = $containerIP) || ($gatewayIP = $subnetAddress) || ($containerIP = $subnetAddress) || ($gatewayIP = ($subnetAddress | (~$subnetMask))) || ($containerIP = ($subnetAddress | (~$subnetMask)))) do={
+    :error "Gateway and container VETH addresses must be distinct usable host addresses, not network or broadcast addresses."
 }
 # Compare IPv4 CIDR ranges, not only identical prefixes. RouterOS 7.25
 # supports ip-prefix values and the "in" operator for prefix containment.
@@ -208,9 +235,12 @@
 }
 :set s5mAgentRouterOSInstallLock true
 :set installLockOwned true
+:if ($storage != "") do={
+    :set storageProbeName ($storage . "/" . $storageProbeName)
+}
 # Prove the selected built-in store accepts directory creation and removal
 # before creating persistent data or changing the global container tmpdir.
- /file/add name=$storageProbeName type=directory
+/file/add name=$storageProbeName type=directory
 :set storageProbeId [/file/find where name=$storageProbeName and type="directory"]
 :if ([:len $storageProbeId] = 0) do={
     :error ("Storage write probe could not be verified: " . $storageProbeName)
@@ -248,7 +278,7 @@
 
 # Dedicated bridge + VETH + outbound NAT.
 :set bridgeId [/interface/bridge/add name=$bridgeName protocol-mode=none comment="S5M-Agent RouterOS bridge"]
-:set gatewayAddressId [/ip/address/add address=($gateway . "/24") interface=$bridgeName comment="S5M-Agent container gateway"]
+:set gatewayAddressId [/ip/address/add address=($gateway . "/" . $subnetPrefixNumber) interface=$bridgeName comment="S5M-Agent container gateway"]
 :set vethId [/interface/veth/add name=$vethName address=$containerAddress gateway=$gateway comment="S5M-Agent container VETH"]
 :set bridgePortId [/interface/bridge/port/add bridge=$bridgeName interface=$vethName comment="S5M-Agent container bridge port"]
 :set natId [/ip/firewall/nat/add chain=srcnat action=masquerade src-address=$subnet comment=$natComment]
