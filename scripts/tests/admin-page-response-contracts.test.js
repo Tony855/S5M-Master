@@ -258,16 +258,28 @@ assert.match(appCss, /\.mihomo-template-workspace[\s\S]*@media\(max-width:680px\
 
 console.log('PASS admin page response contract regression tests');
 
-const desktopProxyLayout = html.match(/<div v-if="!isCompactViewport" class="proxy-table-region"[^>]*>/);
-assert.ok(desktopProxyLayout, 'desktop proxy table must be conditionally mounted only on desktop widths');
-const mobileProxyLayout = html.match(/<div v-if="isCompactViewport" v-loading="loadingProxies">/);
+const desktopProxyLayout = html.match(/<div v-if="!isCompactViewport" class="proxy-table-region proxy-server-table-region"[^>]*>/);
+assert.ok(desktopProxyLayout, 'each server-group proxy table must be conditionally mounted only on desktop widths');
+const mobileProxyLayout = html.match(/<div v-else class="proxy-mobile-group" v-loading="loadingProxies">/);
 assert.ok(mobileProxyLayout, 'mobile proxy cards must be conditionally mounted only on compact widths');
+assert.match(html, /v-for="group in proxyServerGroups"[s\S]*<details open class="proxy-server-group-details">/,
+  'server groups must be rendered as initially expanded sections');
+assert.match(html, /id="proxy-device-filter"[s\S]*id="proxy-server-filter"/,
+  'device and server selectors must be placed together above the grouped list');
+assert.match(html, /:ref="el => setProxyTableRef\(group\.key, el\)"/,
+  'each desktop server group must register its own table ref');
+assert.match(html, /@selection-change="rows => onProxySelectionChange\(rows, group\.key\)"/,
+  'selection changes must be scoped to the active server table');
 assert.match(source, /const isCompactViewport = ref\(typeof window !== 'undefined' && window\.innerWidth <= 760\)/,
   'proxy layout selection must use the same 760px responsive breakpoint as CSS');
 assert.match(source, /window\.addEventListener\('resize', updateCompactViewport, \{ passive: true \}\)/,
   'proxy layout must follow viewport changes without a blocking resize listener');
 assert.match(proxyModuleSource, /watch\(isCompactViewport, compact => \{[\s\S]*if \(!compact\) syncDesktopProxySelection\(\)/,
   'selected mobile proxy IDs must be restored when the desktop table remounts');
+assert.match(proxyModuleSource, /const proxyTableRefs = new Map\(\)/,
+  'grouped desktop tables must maintain per-server table refs for selection restoration');
+assert.match(proxyModuleSource, /watch\(\(\) => \[activeGroup\.value, activeServer\.value\], \(\) => syncDesktopProxySelection\(\)\)/,
+  'changing either filter must restore selected rows in the newly visible server groups');
 assert.match(source, /window\.removeEventListener\('resize', updateCompactViewport\)/,
   'viewport listener must be released when the app unmounts');
 
