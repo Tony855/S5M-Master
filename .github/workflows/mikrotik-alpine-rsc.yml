@@ -1,0 +1,48 @@
+name: RouterOS Alpine RSC
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - "scripts/mikrotik-routeros-alpine-oneclick-7.25.3.rsc"
+      - ".github/workflows/mikrotik-alpine-rsc.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate RouterOS script structure
+        shell: bash
+        run: |
+          set -euo pipefail
+          file="scripts/mikrotik-routeros-alpine-oneclick-7.25.3.rsc"
+          test -s "$file"
+          grep -Fq ':local requiredVersion "7.25.3"' "$file"
+          grep -Fq 'remote-image=$image' "$file"
+          grep -Fq '/container/add' "$file"
+          grep -Fq '/interface/veth/add' "$file"
+          grep -Fq '/ip/firewall/nat/add' "$file"
+          grep -Fq 'start-on-boot=yes' "$file"
+          if grep -Eq 'docker (pull|run)|apt-get|#!/(usr/)?bin/(ba)?sh' "$file"; then
+            echo "Unexpected Linux/Docker host commands in RouterOS .rsc"
+            exit 1
+          fi
+          if grep -Eq '(^|[[:space:]])(TODO|FIXME)([[:space:]]|$)' "$file"; then
+            echo "Unresolved TODO/FIXME marker"
+            exit 1
+          fi
+
+      - name: Package downloadable RSC artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mikrotik-routeros-alpine-7.25.3
+          path: scripts/mikrotik-routeros-alpine-oneclick-7.25.3.rsc
+          if-no-files-found: error
+          retention-days: 30
