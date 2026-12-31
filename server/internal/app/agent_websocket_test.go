@@ -1898,11 +1898,16 @@ func TestAgentWebSocketProjectsRouterOSCapabilitiesWithoutMutatingSavedYAML(t *t
 		t.Fatalf("decode delivered RouterOS YAML: %v", err)
 	}
 	tun, ok := decoded["tun"].(map[string]any)
-	if !ok || tun["enable"] != false {
-		t.Fatalf("RouterOS runtime projection did not disable TUN: %#v", decoded["tun"])
+	if !ok || tun["enable"] != true {
+		t.Fatalf("RouterOS runtime projection did not enable managed TUN: %#v", decoded["tun"])
 	}
-	if _, exists := tun["auto-route"]; exists {
-		t.Fatalf("RouterOS runtime projection retained auto-route: %#v", tun)
+	if tun["stack"] != "gvisor" {
+		t.Fatalf("RouterOS runtime projection stack = %#v, want gvisor", tun["stack"])
+	}
+	for _, key := range []string{"auto-route", "auto-redirect", "auto-detect-interface", "strict-route"} {
+		if tun[key] != false {
+			t.Fatalf("RouterOS runtime projection %s = %#v, want false: %#v", key, tun[key], tun)
+		}
 	}
 	if _, exists := tun["dns-hijack"]; exists {
 		t.Fatalf("RouterOS runtime projection retained dns-hijack: %#v", tun)
