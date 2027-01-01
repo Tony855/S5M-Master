@@ -426,7 +426,7 @@
 :set existingAgentEgressId [/ip/firewall/filter/find where comment="S5M-Agent F Agent WAN egress"]
 :if ([:len $existingLanBypassDropId] = 0) do={
     /ip/firewall/filter/add chain=forward action=drop in-interface=$lanBridgeName src-address=("!" . $lanAgentIPv4 . "/32") out-interface=$wanInterface comment=$lanBypassComment
-} else={ /ip/firewall/filter/move $existingLanBypassDropId destination=0 }
+} else={ :log info "Existing S5M-Agent LAN anti-bypass rule will be ordered with the other IPv4 filter rules." }
 :if ([:len $existingLanBypassDrop6Id] = 0) do={
     /ipv6/firewall/filter/add chain=forward action=drop in-interface=$lanBridgeName out-interface=$wanInterface comment=$lanBypassComment
 }
@@ -434,7 +434,10 @@
 :if ([:len $existingLanBypassDrop6Id] = 0) do={
     :error "S5M-Agent IPv6 LAN anti-bypass rule was not visible after creation."
 }
-/ipv6/firewall/filter/move $existingLanBypassDrop6Id destination=0
+:local lanBypass6Order [/ipv6/firewall/filter/find]
+:local lanBypass6Position [:find $lanBypass6Order $existingLanBypassDrop6Id]
+:if ([:typeof $lanBypass6Position] = "nil") do={ :error "S5M-Agent IPv6 LAN anti-bypass rule position could not be resolved." }
+:if ($lanBypass6Position > 0) do={ /ipv6/firewall/filter/move $existingLanBypassDrop6Id destination=0 }
 :log info "Verified IPv6 F-scheme LAN anti-bypass rule positioned first."
 # RouterOS IPv4 policy routing: route LAN external unicast traffic to Agent.
 # The primary next-hop is ARP-checked via main; the higher-distance blackhole
@@ -456,7 +459,10 @@
 :if ([:len $existingPbrMangleId] = 0) do={
     :error "S5M-Agent IPv4 PBR mangle rule was not visible after creation."
 }
-/ip/firewall/mangle/move $existingPbrMangleId destination=0
+:local pbrMangleOrder [/ip/firewall/mangle/find]
+:local pbrManglePosition [:find $pbrMangleOrder $existingPbrMangleId]
+:if ([:typeof $pbrManglePosition] = "nil") do={ :error "S5M-Agent IPv4 PBR mangle rule position could not be resolved." }
+:if ($pbrManglePosition > 0) do={ /ip/firewall/mangle/move $existingPbrMangleId destination=0 }
 # These filter rules must precede FastTrack and generic forward drops.
 :if ([:len $existingPbrInvalidFilterId] = 0) do={
     /ip/firewall/filter/add chain=forward action=drop routing-mark=$pbrTable connection-state=invalid comment=$pbrInvalidFilterComment
@@ -466,11 +472,23 @@
 }
 :set existingPbrInvalidFilterId [/ip/firewall/filter/find where comment=$pbrInvalidFilterComment]
 :set existingPbrAcceptFilterId [/ip/firewall/filter/find where comment=$pbrAcceptFilterComment]
-/ip/firewall/filter/move $existingPbrInvalidFilterId destination=0
-/ip/firewall/filter/move $existingPbrAcceptFilterId destination=1
-/ip/firewall/filter/move $existingAgentEgressId destination=2
+:local pbrInvalidOrder [/ip/firewall/filter/find]
+:local pbrInvalidPosition [:find $pbrInvalidOrder $existingPbrInvalidFilterId]
+:if ([:typeof $pbrInvalidPosition] = "nil") do={ :error "S5M-Agent PBR invalid filter rule position could not be resolved." }
+:if ($pbrInvalidPosition > 0) do={ /ip/firewall/filter/move $existingPbrInvalidFilterId destination=0 }
+:local pbrAcceptOrder [/ip/firewall/filter/find]
+:local pbrAcceptPosition [:find $pbrAcceptOrder $existingPbrAcceptFilterId]
+:if ([:typeof $pbrAcceptPosition] = "nil") do={ :error "S5M-Agent PBR accept filter rule position could not be resolved." }
+:if ($pbrAcceptPosition != 1) do={ /ip/firewall/filter/move $existingPbrAcceptFilterId destination=1 }
+:local agentEgressOrder [/ip/firewall/filter/find]
+:local agentEgressPosition [:find $agentEgressOrder $existingAgentEgressId]
+:if ([:typeof $agentEgressPosition] = "nil") do={ :error "S5M-Agent Agent egress filter rule position could not be resolved." }
+:if ($agentEgressPosition != 2) do={ /ip/firewall/filter/move $existingAgentEgressId destination=2 }
 :set existingLanBypassDropId [/ip/firewall/filter/find where comment=$lanBypassComment]
-/ip/firewall/filter/move $existingLanBypassDropId destination=3
+:local lanBypassOrder [/ip/firewall/filter/find]
+:local lanBypassPosition [:find $lanBypassOrder $existingLanBypassDropId]
+:if ([:typeof $lanBypassPosition] = "nil") do={ :error "S5M-Agent LAN anti-bypass filter rule position could not be resolved." }
+:if ($lanBypassPosition != 3) do={ /ip/firewall/filter/move $existingLanBypassDropId destination=3 }
 :log info ("S5M IPv4 LAN PBR ready: table=" . $pbrTable . "; Agent=" . $lanAgentIPv4 . "; external unicast only; blackhole fallback enabled.")
 
 :if ([:len $existingLanDhcpNetworkId] > 0) do={
