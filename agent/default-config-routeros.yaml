@@ -3,6 +3,9 @@ allow-lan: false
 mode: rule
 log-level: info
 find-process-mode: strict
+# RouterOS F currently implements IPv4-only TUN/PBR. Keep IPv6 disabled until a complete
+# IPv6 Agent VETH, policy-routing, TUN forwarding and return path is implemented.
+# The RouterOS installer separately blocks LAN IPv6 WAN bypass (fail-closed).
 ipv6: false
 external-controller: 127.0.0.1:8088
 secret: __S5M_GENERATED_SECRET__
@@ -11,6 +14,7 @@ profile:
   store-fake-ip: true
 dns:
   enable: true
+  # Keep DNS AAAA handling disabled with the current IPv4-only transparent dataplane.
   ipv6: false
   listen: 192.168.16.254:53
   enhanced-mode: fake-ip
