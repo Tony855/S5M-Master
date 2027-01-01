@@ -3032,3 +3032,8 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 156.7 手动发布入口断言补齐
 - 最终 HEAD 的 Agent/Branch Validation 暴露契约测试仍要求 dev image workflow 含 push 触发器，与本轮去重设计的 manual-only 入口冲突。
 - 更新契约为明确禁止 push/pull_request 触发，并继续要求 workflow_dispatch、refs/heads/dev 检查及所有镜像构建/晋级 job 仅在手动 dispatch 时运行。
+
+
+### 156.8 去重清单补充 shell 工作目录跟踪
+- 首轮跨 workflow inventory 将 `(cd agent && go test ./...)` 与 source archive 中先切换到临时 Server 目录后执行的 `go test ./...` 误归为同一命令。
+- 去重解析器现在跟踪 run block 内的持久 `cd` 与 scoped subshell `(cd DIR && ...)`，按实际工作目录区分 Go 命令；新增自测覆盖这两种写法。

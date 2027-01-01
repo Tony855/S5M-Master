@@ -8,6 +8,7 @@ filters and distinct execution environments can make those checks intentional.
 """
 from __future__ import annotations
 
+import posixpath
 import re
 import textwrap
 from collections import defaultdict
@@ -74,9 +75,27 @@ def extract_run_blocks(source: str):
             yield index + 1, working_directory, value
 
 
+def _resolve_working_directory(base: str, target: str) -> str:
+    target = target.strip().strip("'\\\"")
+    if target.startswith("/"):
+        return target
+    return posixpath.normpath(posixpath.join(base, target))
+
+
 def invocations(shell: str, working_directory: str):
     found = []
+    current_directory = working_directory
     for offset, line in enumerate(shell.splitlines(), 1):
+        # Track both a persistent cd and a scoped (cd DIR && command) subshell.
+        scoped_cd = re.search(r"\\(\\s*cd\\s+([^\\s;&|)]+)\\s*&&", line)
+        persistent_cd = re.match(r"^\\s*cd\\s+([^\\s;&|]+)", line)
+        line_directory = current_directory
+        if scoped_cd:
+            line_directory = _resolve_working_directory(current_directory, scoped_cd.group(1))
+        elif persistent_cd:
+            current_directory = _resolve_working_directory(current_directory, persistent_cd.group(1))
+            line_directory = current_directory
+
         unit = UNITTEST.search(line)
         if unit:
             if unit.group("file"):
@@ -88,7 +107,7 @@ def invocations(shell: str, working_directory: str):
             found.append(("script:" + _canonical_script(call.group("path")), offset))
         for command in GO_COMMAND.finditer(line):
             args = " ".join(command.group("args").split())
-            found.append((f"go-{command.group('verb')}:{working_directory}:{args}", offset))
+            found.append((f"go-{command.group('verb')}:{line_directory}:{args}", offset))
     return found
 
 
@@ -120,6 +139,10 @@ def self_test() -> None:
         key == "script:scripts/tests/sample.sh"
         for key, _ in invocations("bash scripts/tests/sample.sh", ".")
     )
+    scoped = invocations("(cd agent && go test ./... && go vet ./...)", ".")
+    assert ("go-test:agent:./...", 1) in scoped, scoped
+    archive = invocations("cd /tmp/source\\ngo test ./...", ".")
+    assert ("go-test:/tmp/source:./...", 2) in archive, archive
 
 
 def main() -> int:
