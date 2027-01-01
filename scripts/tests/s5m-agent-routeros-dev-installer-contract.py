@@ -6,7 +6,11 @@ script = Path("scripts/install-s5m-agent-routeros-dev.rsc").read_text(encoding="
 
 required = (
     ':local image "ghcr.io/tony855/s5m-agent-routeros:dev"',
-    ':local lanBridgeName "bridge1-Lan"',
+    ':local lanBridgeName "s5m-agent-Lan"',
+    ':local lanBridgeComment "S5M-Agent LAN bridge"',
+    '/interface/bridge/add name=$lanBridgeName comment=$lanBridgeComment',
+    '/interface/ethernet/find where name!=$wanInterface',
+    'S5M-Agent LAN physical port',
     ':local lanVethName "veth-s5m-lan"',
     ':local lanRouterIPv4 "192.168.16.1"',
     ':local lanAgentIPv4 "192.168.16.254"',
@@ -32,7 +36,6 @@ for forbidden in (
     'veth-s5m-agent',
     'containerInterfaces',
     '172.30.250.',
-    '/interface/bridge/add',
     '/ip/firewall/nat/add',
     '/container/mounts/remove',
     '/container/remove',
@@ -50,6 +53,9 @@ assert 'S5M-Agent F PBR IPv4 fail-closed' in script
 assert 'No resources were automatically stopped or removed' in script
 assert 's5m-agent/data' in script
 uninstaller = Path('scripts/routeros-agent-uninstall.rsc').read_text(encoding='utf-8')
+assert ':local lanBridgeName "s5m-agent-Lan";' in uninstaller
+assert 'S5M-Agent LAN physical port' in uninstaller
+assert 'S5M-Agent LAN bridge' in uninstaller
 assert 'S5M-Agent F Agent WAN egress' in uninstaller
 assert 'where comment=$agentEgressComment' in uninstaller
 print("PASS: S5M-Agent RouterOS dev installer single-VETH contract")
