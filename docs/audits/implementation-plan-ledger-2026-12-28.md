@@ -3227,3 +3227,12 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - PBR 实施前必须为每一项新增路由表、unicast/default route、blackhole route、mangle rule 和 forward filter rule 设置独立且稳定的 ownership comment；预检发现同名但参数不符、重复条目、既有用户 routing-mark 冲突时应停止，不得覆盖。
 - 本批仅完成静态审计与风险记录，未改动安装器/卸载器逻辑、未导入 RouterOS 实机、未修改 `/s5m-agent/data`、未发布镜像、未合并 PR、未修改 `main`。
 - 同 LAN 客户端互访是否也需进入 Mihomo 仍待用户确认；本批 PBR 设计范围暂限 LAN 到 LAN 子网之外的 IPv4 unicast 流量，不宣称包含二层 east-west、广播或组播。
+
+### 批次 167 — RouterOS DHCP 所有权与 LAN 资源安全卸载（2027-01-01）
+
+- 安装器不再对已存在的 `192.168.16.0/24` DHCP network entry 执行 set/覆盖；只有其 gateway 已是 `192.168.16.1` 且 dns-server 已是 `192.168.16.254` 才复用，否则在任何资源变更前报错并要求管理员手动调整。
+- 仅当 LAN bridge 上不存在该 DHCP network entry 且检测到启用的 DHCP server 时，才创建带有 `S5M-Agent F LAN DHCP network` ownership comment 的条目。
+- 安装器现在拒绝把同地址但没有精确 S5M ownership comment 的 RouterOS LAN gateway address 当作自身资源；避免卸载器误删管理员原有地址。
+- 卸载器增加按精确 ownership comment 清理 S5M 创建的 LAN anti-bypass IPv4/IPv6 规则、DHCP network entry、LAN bridge port、LAN gateway address 和 LAN VETH；用户的 `bridge1-Lan` 本身不删除，未带 S5M 标识的 DHCP/address/firewall/bridge-port/VETH 不作为清理目标。
+- 静态 deployment contract 增加上述 DHCP 不覆盖、资源 ownership 和卸载范围断言，并明确检查卸载器不会删除用户 LAN bridge 或其全部地址。
+- 本批仅修改 `dev`；未新增 RouterOS PBR 导流规则，未执行实机导入，未发布镜像，未修改 `main`，未触碰持久化目录 `/s5m-agent/data`。下一步先验证脚本契约与 RouterOS 7.25.3 语法，再继续 PBR 编码。
