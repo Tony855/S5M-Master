@@ -477,6 +477,14 @@ assert 'if ([/container/get $existingContainerId interface] = $vethName)' in rou
 assert 'gateway=$gateway comment="S5M-Agent container VETH"' in routeros_installer
 assert '/interface/veth/add name=$lanVethName address=$lanContainerAddress comment="S5M-Agent LAN VETH"' in routeros_installer
 assert 'Do not silently claim a LAN address already used' in routeros_installer
+# F-scheme gateway handoff and anti-bypass must be explicit and idempotent.
+assert ':local lanSubnet "192.168.88.0/24"' in routeros_installer
+assert ':local lanAgentIPv4 "192.168.88.2"' in routeros_installer
+assert 'gateway=$lanAgentIPv4 dns-server=$lanAgentIPv4' in routeros_installer
+assert '/ip/firewall/filter/add chain=forward action=drop in-interface=$lanBridgeName out-interface=$wanInterface' in routeros_installer
+assert '/ipv6/firewall/filter/add chain=forward action=drop in-interface=$lanBridgeName out-interface=$wanInterface' in routeros_installer
+assert 'Existing IPv4 LAN anti-bypass rule does not match' in routeros_installer
+assert 'Existing IPv6 LAN anti-bypass rule does not match' in routeros_installer
 
 
 # Official release recovery is allowed only for the same source commit.
