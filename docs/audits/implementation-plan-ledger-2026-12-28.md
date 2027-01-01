@@ -3108,3 +3108,29 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - IPv6 是明确功能缺口：当前为 fail-closed 阻断策略，不是 Dual 代理。必须在“完整 IPv6 TUN/PBR 实现”与“继续显式禁止客户端 IPv6 公网并暂缓 Dual”之间制定可验证设计；不能仅新增 IPv6 accept。
 - 继续检查 RouterOS 7.25.3 容器 DNS/resolv.conf 注入行为、Agent 镜像权限与 /dev/net/tun、运行配置生成/策略激活路径、测试目录与 CI workflow。随后设计统一变更集：Agent 专属 NAT、DNS upstream 与容器 resolver 策略、IPv6 明确支持或 fail-closed、TUN/DNS readiness、安装器合同和集成测试。
 - 不对 `allow-lan`、IPv6、FastTrack 或 NAT 做未经证实的宽松修改；不开放 LAN→WAN 直通；不触碰实机与持久化数据。
+
+
+### 批次 198 第三轮：测试覆盖、IPv6 明确限制与服务依赖审计（2027-01-02）
+
+**现有测试确认了哪些行为**
+- `agent/routeros/tests/network-policy.sh` blob `a83dd617dbe73ae1e294c065a06aaf4e7f105d15` 通过 fake ip 验证 IPv4 unreachable 默认路由、iif policy rule、TUN 存在时替换默认路由、monitor 退出时恢复 unreachable 并关闭 IPv4 forwarding。
+- 该测试显式断言 `network-policy.sh` 不得包含 `-6` 或 `net/ipv6` 操作；这意味着当前测试不是遗漏 IPv6，而是主动把 IPv6 排除在功能范围外。
+- `agent/tests/routeros-tun-smoke.sh` 仅验证 gVisor TUN 创建设备、198.18.0.1/30 地址和进程退出清理，不验证真实转发包、DNS hijack、路由回程、LAN 客户端数据流、NAT 或 IPv6。
+- `agent/tests/mihomo-s6-lifecycle.sh` 验证 Pending/Locked 时 Mihomo gate、Managed 时启动、s6 监督实际 Mihomo PID；不验证 TUN 建立成功后 policy route 与服务 readiness 的同步。
+- `scripts/tests/s5m-agent-routeros-dev-installer-contract.py` 当前将 `/ip/firewall/nat/add` 列为 dev 安装器 forbidden 内容；因此 dev 合同明确禁止为 Agent 添加专属 NAT。该合同需要按精确规则所有权/幂等语义重构。
+- `.github/workflows/s5m-routeros-installer.yml` 在 dev push/PR 触发路径中包含 Agent network-policy、services、installer 和 ledger，并运行合同测试与 network-policy shell 测试；`.github/workflows/s5m-agent-dev-image.yml` 是 workflow_dispatch 发布流程，其 contract job 运行 Agent Go 测试与镜像发布合同，但当前所见片段没有将完整 RouterOS network-policy 测试纳入该 job。应依靠 RouterOS installer workflow 对网络脚本的覆盖，并在本批增加数据平面测试。
+
+**重要服务依赖/生命周期事实**
+- RouterOS Mihomo s6 service 依赖 Agent lifecycle gate；Pending/Locked 时 Mihomo 不启动，Agent API 独立可用。该控制面优先原则必须保留。
+- `20-routeros-network-policy` 初始化失败只打印警告并允许控制面启动；routeros-network longrun 后续负责 monitor。数据面必须保持 fail-closed，不可为提高健康状态而绕过 gate。
+- 当前 smoke test 使用 `mihomo.initial` 独立启动，且 CI Docker 镜像是 `privileged=no`；后续必须确认 RouterOS container 的 /dev/net/tun capability、设备访问权限及内核 TUN 支持，不可仅凭 CI Linux runner 创建 TUN 成功推断 RouterOS 7.25.3 x86 实机可用。
+
+**实施前设计决策（形成明确任务，不再把 IPv6 状态描述为“待查”）**
+1. 当前版本明确是 IPv4-only TUN。用户选定 Dual，因此目标设计必须补齐 IPv6 TUN、IPv6 forwarding、IPv6 policy rule/table、Agent IPv6 下一跳与回程，并补齐 RouterOS IPv6 LAN handoff、过滤顺序、故障黑洞与 WAN/Agent 地址自动发现。若 RouterOS 容器/VETH/路由能力无法安全支持，则必须在安装器中显式拒绝 Dual 配置并维持 IPv6 anti-bypass，不得伪装为 Dual。
+2. IPv4 Agent 出站需要独立、精确的源 NAT 规则（仅 Agent 地址，出口绑定自动识别 WAN，精确 comment/字段校验、重复检测、幂等和不覆盖管理员规则）。但在实现前还要确认 Mihomo outbound socket 的实际 source/interface，以及已有 masquerade 是否已经承担此路径，避免重复 NAT 或破坏多 WAN。
+3. LAN→Agent 透明代理数据路径与 Agent 自身出站是两个不同方向：前者由 RouterOS LAN PBR + Agent iif policy rule + TUN 完成；后者由 Agent main table→RouterOS gateway→WAN 完成。NAT 只针对 Agent 出站源地址，不可把 LAN 原始客户端流量直接 masquerade 成 Agent 地址，否则会破坏源客户端识别/策略。
+4. DNS 应拆成三个独立面验证：RouterOS 主机→上游 DNS；容器系统 resolver→RouterOS DNS proxy 或受控上游；LAN 客户端→Agent Mihomo DNS listener。容器注册 HTTPS 也要单独验证 TCP/443 与证书验证。不能通过关闭 DNS/TLS 校验解决。
+5. 增加测试：IPv4/IPv6 两套 policy route fail-closed、TUN ready/removed/restart、源地址保留、LAN anti-bypass、Agent 专属 NAT 不影响非 Agent 流量、FastTrack 排除/顺序、DNS listener LAN 可达、DNS resolver bootstrap、控制面 DNS/HTTPS、容器 TUN 权限和真实包转发。所有测试明确区分 fake、namespace/container、RouterOS 实机层级。
+6. 现场下一次只读采集至少包括完整 `/ip/firewall/nat/print detail`、`/ip/firewall/filter/print detail`、`/ip/firewall/mangle/print detail`、`/ipv6/firewall/filter/print detail`、`/ipv6/route/print detail`、`/ip/route/print detail`、`/interface/veth/print detail`、`/container/print detail`，以及主机和容器 DNS 测试。采集结果用于校验管理员规则冲突，不要求用户手工分析。
+
+本轮仍为源码/测试审计及台帐更新，没有修改安装器、Agent 运行代码或实机配置，没有触碰持久化卷。
