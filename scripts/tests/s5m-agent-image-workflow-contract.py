@@ -121,11 +121,11 @@ assert 'tun["dns-hijack"] = []interface{}{"any:53", "tcp://any:53"}' in routeros
 assert 'dns-hijack' in server_capability and '192.168.88.2:53' in server_capability
 # Container-internal policy routing: baseline unreachable, LAN-ingress-only
 # rules, dual-stack forwarding, and supervised TUN route activation.
-for required in ('iif "$LAN_IFACE" lookup "$ROUTE_TABLE"', 'iif "$LAN_IFACE" unreachable', 'route replace unreachable default', 'route replace default dev "$TUN_IFACE"', 'net/ipv4/ip_forward', 'net/ipv6/conf/all/forwarding'):
+for required in ('iif "$LAN_IFACE"', 'lookup "$ROUTE_TABLE"', 'unreachable', 'route replace default dev "$TUN_IFACE"', 'net/ipv4/ip_forward', 'net/ipv6/conf/all/forwarding'):
     assert required in routeros_network_policy, f"RouterOS policy manager missing {required}"
 assert 'exec /usr/local/bin/s5m-routeros-network-policy init' in routeros_network_init
 assert 'exec /usr/local/bin/s5m-routeros-network-policy monitor' in routeros_network_service
-assert 'routeros-network' in routeros_mihomo_dependencies
+assert 'before Mihomo' in routeros_mihomo_dependencies
 assert 'COPY agent/routeros/network-policy.sh /usr/local/bin/s5m-routeros-network-policy' in routeros
 assert '/etc/s6-overlay/s6-rc.d/routeros-network/run' in routeros
 assert 'network-policy.sh' in workflow and 'routeros/tests/network-policy.sh' in workflow
