@@ -258,6 +258,20 @@
 :local existingLanRouterAddressAnyId [/ip/address/find where address=$lanRouterAddress]
 :if (([:len $existingLanRouterAddressAnyId] > 0) && ([:len $existingLanRouterAddressId] = 0)) do={ :error ("RouterOS LAN gateway address exists outside " . $lanBridgeName . ".") }
 :if ([:len $existingLanRouterAddressId] > 1) do={ :error "Multiple RouterOS LAN gateway addresses found." }
+:set existingLanRouterAddress6Id [/ipv6/address/find where interface=$lanBridgeName and address=$lanRouterAddress6]
+:local existingLanRouterAddress6AnyId [/ipv6/address/find where address=$lanRouterAddress6]
+:if (([:len $existingLanRouterAddress6AnyId] > 0) && ([:len $existingLanRouterAddress6Id] = 0)) do={ :error ("RouterOS LAN IPv6 gateway address exists outside " . $lanBridgeName . ".") }
+:if ([:len $existingLanRouterAddress6Id] > 1) do={ :error "Multiple RouterOS LAN IPv6 gateway addresses found." }
+:set existingLanNDId [/ipv6/nd/find where comment=$lanNDComment]
+:if ([:len $existingLanNDId] > 1) do={ :error "Multiple S5M LAN IPv6 ND/RDNSS entries found." }
+:if ([:len $existingLanNDId] = 0) do={
+    :local existingBridgeND [/ipv6/nd/find where interface=$lanBridgeName]
+    :if ([:len $existingBridgeND] > 0) do={ :error "An administrator-owned IPv6 ND entry already exists on the S5M LAN bridge; add the Agent RDNSS address manually before rerunning." }
+} else={
+    :if (([/ipv6/nd/get $existingLanNDId interface] != $lanBridgeName) || ([:tostr [/ipv6/nd/get $existingLanNDId dns]] != $lanAgentIPv6) || ([:tostr [/ipv6/nd/get $existingLanNDId advertise-dns]] != "yes")) do={
+        :error "Existing S5M IPv6 ND entry does not advertise the Agent ULA as RDNSS."
+    }
+}
 :set existingLanDhcpNetworkId [/ip/dhcp-server/network/find where address=$lanSubnet]
 :if ([:len $existingLanDhcpNetworkId] > 1) do={
     :error ("Multiple DHCP network entries match " . $lanSubnet . "; refusing ambiguous reuse.")
@@ -387,8 +401,8 @@
 # DHCP lease, or observed ARP neighbor.
 :local lanContainerIP [:toip [:pick $lanContainerAddress 0 [:find $lanContainerAddress "/"]]]
 :if ([:typeof $lanContainerIP] != "ip") do={ :error ("Invalid LAN Agent address: " . $lanContainerAddress) }
-:if ([:len [/ip/address/find where address=$lanContainerAddress]] > 0) do={
-    :error ("LAN Agent address is already configured on RouterOS: " . $lanContainerAddress)
+:if ([:len [/ip/address/find where address=($lanAgentIPv4 . "/24")]] > 0) do={
+    :error ("LAN Agent IPv4 address is already configured on RouterOS: " . $lanAgentIPv4)
 }
 :if ([:len [/ip/dhcp-server/lease/find where address=$lanContainerIP]] > 0) do={
     :error ("LAN Agent address is already present in a DHCP lease: " . $lanContainerIP)
@@ -542,13 +556,19 @@
 }
 # Single Agent VETH on the installer-created LAN bridge.
 :if ([:len $existingLanVethId] = 0) do={
-    /interface/veth/add name=$lanVethName address=$lanContainerAddress gateway=$lanRouterIPv4 comment="S5M-Agent LAN VETH"
+    /interface/veth/add name=$lanVethName address=$lanContainerAddress gateway=$lanRouterIPv4 gateway6=$lanRouterIPv6 comment="S5M-Agent LAN VETH"
 }
 :if ([:len $existingLanBridgePortId] = 0) do={
     /interface/bridge/port/add bridge=$lanBridgeName interface=$lanVethName comment="S5M-Agent LAN bridge port"
 }
 :if ([:len $existingLanRouterAddressId] = 0) do={
     /ip/address/add address=$lanRouterAddress interface=$lanBridgeName comment="S5M-Agent F LAN gateway"
+}
+:if ([:len $existingLanRouterAddress6Id] = 0) do={
+    /ipv6/address/add address=$lanRouterAddress6 interface=$lanBridgeName advertise=yes comment="S5M-Agent F LAN IPv6 gateway"
+}
+:if ([:len $existingLanNDId] = 0) do={
+    /ipv6/nd/add interface=$lanBridgeName dns=$lanAgentIPv6 advertise-dns=yes comment=$lanNDComment
 }
 # Allow Agent-originated WAN traffic and exclude Agent source from PBR.
 :if ([:len $existingAgentEgressId] = 0) do={
