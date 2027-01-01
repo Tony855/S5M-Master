@@ -290,11 +290,21 @@
 :set existingPbrTableId [/routing/table/find where name=$pbrTable]
 :set existingPbrAgentRouteId [/ip/route/find where comment=$pbrRouteComment]
 :set existingPbrBlackholeRouteId [/ip/route/find where comment=$pbrBlackholeComment]
+:set existingPbrAgentRoute6Id [/ipv6/route/find where comment=$pbrRoute6Comment]
+:set existingPbrBlackholeRoute6Id [/ipv6/route/find where comment=$pbrBlackhole6Comment]
+:set existingPbrMangle6Id [/ipv6/firewall/mangle/find where comment=$pbrMangle6Comment]
+:set existingPbrInvalidFilter6Id [/ipv6/firewall/filter/find where comment=$pbrInvalidFilter6Comment]
+:set existingPbrAcceptFilter6Id [/ipv6/firewall/filter/find where comment=$pbrAcceptFilter6Comment]
+:set existingAgentEgress6Id [/ipv6/firewall/filter/find where comment=$agentEgress6Comment]
+:set existingAgentNat6Id [/ipv6/firewall/nat/find where comment=$agentNat6Comment]
+:if (([:len $existingPbrAgentRoute6Id] > 1) || ([:len $existingPbrBlackholeRoute6Id] > 1)) do={ :error "Duplicate S5M IPv6 PBR route ownership markers found." }
+:if (([:len $existingPbrMangle6Id] > 1) || ([:len $existingPbrInvalidFilter6Id] > 1) || ([:len $existingPbrAcceptFilter6Id] > 1)) do={ :error "Duplicate S5M IPv6 PBR mangle/filter ownership markers found." }
+:if (([:len $existingAgentEgress6Id] > 1) || ([:len $existingAgentNat6Id] > 1)) do={ :error "Duplicate S5M IPv6 Agent egress/NAT ownership markers found." }
 :if ([:len $existingPbrTableId] > 1) do={ :error "Multiple S5M PBR routing tables found; refusing ambiguous reuse." }
 :if ([:len $existingPbrAgentRouteId] > 1) do={ :error "Multiple S5M Agent default routes found; refusing ambiguous reuse." }
 :if ([:len $existingPbrBlackholeRouteId] > 1) do={ :error "Multiple S5M PBR blackhole routes found; refusing ambiguous reuse." }
 :if ([:len $existingPbrTableId] = 0) do={
-    :if (([:len $existingPbrAgentRouteId] > 0) || ([:len $existingPbrBlackholeRouteId] > 0)) do={
+    :if (([:len $existingPbrAgentRouteId] > 0) || ([:len $existingPbrBlackholeRouteId] > 0) || ([:len $existingPbrAgentRoute6Id] > 0) || ([:len $existingPbrBlackholeRoute6Id] > 0)) do={
         :error "S5M PBR routes exist without their reserved routing table; inspect manually before retrying."
     }
 } else={
@@ -326,6 +336,27 @@
     :local existingBlackholeDisabled [:tostr [/ip/route/get $existingPbrBlackholeRouteId disabled]]
     :if (($existingBlackholeDst != "0.0.0.0/0") || (($existingBlackholeType != "true") && ($existingBlackholeType != "yes")) || ($existingBlackholeTable != $pbrTable) || ($existingBlackholeDistance != "254") || (($existingBlackholeDisabled = "yes") || ($existingBlackholeDisabled = "true"))) do={
         :error ("Existing S5M PBR blackhole route does not match the exact fail-closed design: dst=" . $existingBlackholeDst . "; blackhole=" . $existingBlackholeType . "; table=" . $existingBlackholeTable . "; distance=" . $existingBlackholeDistance . "; disabled=" . $existingBlackholeDisabled)
+    }
+}
+:if ([:len $existingPbrTableId] = 1) do={
+    :if (([:len $existingPbrAgentRoute6Id] != 1) || ([:len $existingPbrBlackholeRoute6Id] != 1)) do={
+        :error "Existing S5M PBR table lacks the complete IPv6 primary/blackhole route pair."
+    }
+    :local existingV6Routes [/ipv6/route/find where routing-table=$pbrTable]
+    :if ([:len $existingV6Routes] != 2) do={ :error "Existing S5M PBR table contains non-S5M IPv6 routes; refusing reuse." }
+    :local existingAgent6Dst [:tostr [/ipv6/route/get $existingPbrAgentRoute6Id dst-address]]
+    :local existingAgent6Gateway [:tostr [/ipv6/route/get $existingPbrAgentRoute6Id gateway]]
+    :local existingAgent6Table [:tostr [/ipv6/route/get $existingPbrAgentRoute6Id routing-table]]
+    :local existingAgent6Distance [:tostr [/ipv6/route/get $existingPbrAgentRoute6Id distance]]
+    :if (($existingAgent6Dst != "::/0") || (($existingAgent6Gateway != $lanAgentIPv6) && ($existingAgent6Gateway != ($lanAgentIPv6 . "@main"))) || ($existingAgent6Table != $pbrTable) || ($existingAgent6Distance != "1")) do={
+        :error "Existing S5M IPv6 Agent default route differs from the required ULA next-hop policy."
+    }
+    :local existingBlackhole6Dst [:tostr [/ipv6/route/get $existingPbrBlackholeRoute6Id dst-address]]
+    :local existingBlackhole6Type [:tostr [/ipv6/route/get $existingPbrBlackholeRoute6Id blackhole]]
+    :local existingBlackhole6Table [:tostr [/ipv6/route/get $existingPbrBlackholeRoute6Id routing-table]]
+    :local existingBlackhole6Distance [:tostr [/ipv6/route/get $existingPbrBlackholeRoute6Id distance]]
+    :if (($existingBlackhole6Dst != "::/0") || (($existingBlackhole6Type != "true") && ($existingBlackhole6Type != "yes")) || ($existingBlackhole6Table != $pbrTable) || ($existingBlackhole6Distance != "254")) do={
+        :error "Existing S5M IPv6 blackhole route differs from the required fail-closed policy."
     }
 }
 :set existingPbrMangleId [/ip/firewall/mangle/find where comment=$pbrMangleComment]
