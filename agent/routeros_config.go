@@ -138,9 +138,9 @@ func normalizeRouterOSRuntimeYAMLWithCapability(data []byte, tunSupported bool) 
 		}
 		dns = map[string]interface{}{}
 	}
-	// This loopback listener belongs to Mihomo's data-plane DNS only.
-	// Agent control-plane DNS uses the container system resolver independently,
-	// so the Agent can recover while this data-plane service is stopped.
+	// Expose Mihomo DNS only on the dedicated LAN VETH address. Agent
+	// control-plane DNS uses the container system resolver independently, so
+	// the Agent can recover while this data-plane service is stopped.
 	dns["enable"] = true
 	dns["ipv6"] = true
 	dns["listen"] = "192.168.88.2:53"
