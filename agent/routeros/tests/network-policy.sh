@@ -76,6 +76,8 @@ grep -Fq -- "-6 route replace default dev mihomo-tun table 2022" "$TMP/ip.log"
 # The monitor's exit trap must restore the unreachable defaults.
 grep -Fq -- "-4 route replace unreachable default table 2022" "$TMP/ip.log"
 grep -Fq -- "-6 route replace unreachable default table 2022" "$TMP/ip.log"
+[ "$(cat "$TMP/sys/net/ipv4/ip_forward")" = "0" ]
+[ "$(cat "$TMP/sys/net/ipv6/conf/all/forwarding")" = "0" ]
 
 printf '0\n' > "$TMP/sys/net/ipv4/ip_forward"
 printf '0\n' > "$TMP/sys/net/ipv6/conf/all/forwarding"
