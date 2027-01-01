@@ -3225,3 +3225,14 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 现场 RouterOS 自身 `/resolve bind.v2net.cc` 曾无结果；若主机上游 DNS 本身不可用，单独补 NAT 不会修复 RouterOS 自身 DNS。必须先按现场只读诊断确认公网 IP 连通性和上游 DNS。
 - 用户选定的 Dual 仍未实现；Agent 仍 IPv4-only，LAN IPv6 继续 fail-closed。
 - 不修改 main、不合并 PR、不发布镜像、不触碰 `/s5m-agent/data`。
+
+
+### 批次 198 第八轮：在线修复前置条件收紧与最终 Installer CI（2027-01-02）
+
+- `scripts/s5m-agent-routeros-f-wan-nat.rsc` 进一步要求容器当前确实处于 running 状态，避免把在线修复脚本误用于未启动或已移除的容器；仍不执行 start/stop/recreate。
+- disabled 属性统一转为字符串后校验，兼容 RouterOS 对布尔字段的 `yes/true` 表示。
+- 合同测试增加 running 前置条件断言。
+- 提交：`6e8bf99b0dcb179e7c1c8fa7050b0c4e821fb6dd`（运行态保护）；`bcc2f92f20e4fd3332edb6f66a0ff22017649d95`（合同测试）。
+- [RouterOS installers push #53174781105](https://github.com/Tony855/S5M-Master/actions/runs/53174781105)：success。
+- [RouterOS installers PR #53174771502](https://github.com/Tony855/S5M-Master/actions/runs/53174771502)：success。日志确认 installer contract、WAN 自动识别、IPv4 policy fake-IP 测试全部通过；artifact 已包含在线 NAT 修复脚本。
+- 上述为合同/模拟测试通过，不是 RouterOS 现场执行成功；在线 NAT 脚本尚未在设备导入。
