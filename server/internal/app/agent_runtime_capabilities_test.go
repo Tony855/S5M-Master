@@ -195,6 +195,35 @@ func TestApplyAgentRuntimeCapabilitiesPreservesIPv6WhenDataplaneIsReady(t *testi
 	if !ok || len(addresses) != 1 || addresses[0] != "fdfe:dcba:9876:1::1/126" { t.Fatalf("TUN IPv6 address missing: %#v", tun["inet6-address"]) }
 }
 
+func TestDecodeAgentRuntimeCapabilitySnapshotAcceptsVerifiedDualStackSchemaV2(t *testing.T) {
+	now := time.Now().Unix()
+	raw := fmt.Sprintf("{\"runtime_platform\":\"routeros_container\",\"tun_supported\":true,\"received_at\":%d,\"capability_schema_version\":2,\"tun_backend\":\"gvisor\",\"tun_runtime_state\":\"active\",\"ipv6_supported\":true,\"ipv6_tun_address_present\":true}", now)
+	status, err := decodeAgentRuntimeCapabilitySnapshot(raw)
+	if err != nil { t.Fatalf("verified dual-stack schema v2 snapshot rejected: %v", err) }
+	if !routerOSIPv6RuntimeCapabilitySupported(status) { t.Fatal("verified schema v2 snapshot must authorize IPv6 projection") }
+	legacy := map[string]any{"runtime_platform":"routeros_container","tun_supported":true,"ipv6_supported":true,"ipv6_tun_address_present":true}
+	if routerOSIPv6RuntimeCapabilitySupported(legacy) { t.Fatal("legacy snapshot must not authorize IPv6 projection") }
+}
+
+func TestApplyAgentRuntimeCapabilitiesDoesNotEnableUnrequestedIPv6(t *testing.T) {
+	input := "ipv6: false\ndns:\n  ipv6: false\ntun:\n  enable: true\n"
+	got, err := applyAgentRuntimeCapabilities(input, map[string]any{
+		"runtime_platform":"routeros_container",
+		"tun_supported":true,
+		"ipv6_supported":true,
+		"capability_schema_version":float64(2),
+		"tun_backend":"gvisor",
+		"tun_runtime_state":"active",
+		"ipv6_tun_address_present":true,
+	})
+	if err != nil { t.Fatalf("apply IPv4-only policy with dual-stack-capable Agent: %v", err) }
+	var cfg map[string]any
+	if err := yaml.Unmarshal([]byte(got), &cfg); err != nil { t.Fatal(err) }
+	if cfg["ipv6"] != false { t.Fatalf("operator IPv6 opt-out was overridden: %#v", cfg["ipv6"]) }
+	dns := cfg["dns"].(map[string]any)
+	if dns["ipv6"] != false { t.Fatalf("DNS IPv6 opt-out was overridden: %#v", dns["ipv6"]) }
+}
+
 func TestDecodeAgentRuntimeCapabilitySnapshotValidatesSchemaV2Consistency(t *testing.T) {
 	now := time.Now().Unix()
 	valid := fmt.Sprintf("{\"runtime_platform\":\"routeros_container\",\"tun_supported\":true,\"received_at\":%d,\"capability_schema_version\":2,\"tun_backend\":\"gvisor\",\"tun_runtime_state\":\"active\",\"ipv6_supported\":false,\"ipv6_tun_address_present\":false}", now)
