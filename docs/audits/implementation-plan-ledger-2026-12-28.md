@@ -2923,3 +2923,43 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 当前已完成 GitHub 文件更新；尚未运行 Python contract、Go tests、Docker multi-arch build 或 GitHub Actions。不得将静态源码修改表述为 CI 通过。
 - 双标签恢复依赖 GHCR 允许从已记录 digest 创建标签；若注册表恢复操作本身失败，工作流会输出 WARNING，仍需人工核验标签状态。不可变版本标签在晋级失败时可能保留，不能覆盖或自动删除。
 - 下一步需在最终 dev HEAD 运行 Agent dev image workflow 的 contract job，并在获得明确授权后再手动触发实际 dev 镜像发布。
+
+
+## 批次 154 — Agent / Server 镜像构建发布链全局审计修复（2027-01-01）
+
+### 154.1 修复范围
+- 仅在 `dev` 修改 Agent 正式镜像、Agent dev 镜像、Server 镜像发布工作流、Server 多架构 PR 验证工作流、Server Dockerfile 及镜像契约测试。
+- RouterOS 安装器脚本未清理、未修改；未触碰生产容器、`/s5m-agent/data` 或其他持久化数据。
+
+### 154.2 Agent 正式发布
+- 修复正式发布工作流 RouterOS TUN smoke test 的 Bash 续行符，确保 `docker run` 的设备、capability 和 entrypoint 参数属于同一条命令。
+- 正式发布现在允许对同一源码 SHA 的中断发布进行恢复：已有 Git tag 必须解析到当前 `GITHUB_SHA`；已有 GHCR 版本标签必须在 AMD64/ARM64 拉取后核对 OCI revision；其他 SHA 的标签仍拒绝覆盖。
+- 已存在的同版本 GitHub Release 使用校验后的离线归档重新上传（`--clobber`）并更新说明；不存在时才创建。GHCR 版本标签仅创建一次，已有同 SHA 标签被复用，不会覆盖不同版本来源。
+- latest 的旧 manifest 检查区分明确的 manifest not found 与认证/网络错误；无法确认旧标签状态时 fail-closed，不开始移动 latest。
+
+### 154.3 Agent dev 首次初始化和中断恢复
+- dev 标签晋级识别两个移动标签均缺失、单个缺失、两个均存在三类状态。
+- 首次初始化或部分中断恢复时只创建缺失标签；任何已有标签必须核验 OCI revision 与本次构建锁定的源码 SHA 一致，不能把未知或旧版本标签当作安全基线。
+- 两个标签均存在时沿用原先的双标签 digest 快照与失败恢复；最终检查两个镜像的 AMD64/ARM64 manifest、实际平台及源码 revision。
+- Agent stable 工作流本身已有缺失标签 bootstrap 与混合状态保护，本批扩展了 Agent contract 对其状态分支、错误分类和 rollback 保护的断言。
+
+### 154.4 Server 正式发布链重构
+- 发布并发锁改为所有版本共享的固定组，`cancel-in-progress: false`，避免不同版本并发争抢 latest，也避免取消进行中的发布事务。
+- build-only 可在任意分支执行；真正 `publish=true` 时强制仓库身份及 `refs/heads/main`，防止从 dev 手动触发正式版本或 latest 发布。
+- 改为先推送 run-id/run-attempt 隔离的 candidate manifest，再验证 AMD64/ARM64 manifest、分别拉取两个架构并核验实际平台及 OCI revision；之后才创建不可变版本标签并晋级 latest。
+- 版本标签如已存在，只在两个架构 OCI revision 都与当前源码 SHA 一致时复用；其他情况拒绝覆盖，支持发布中断后的同 SHA 恢复。
+- 晋级前快照 latest digest；只有明确 not found 才按首次 bootstrap 处理，认证/网络/其他错误 fail-closed。latest 更新后核验版本标签与 latest digest 完全一致及双架构 manifest；失败时尝试恢复旧 latest digest。
+- Server PR 多架构验证 workflow 加入发布契约测试触发路径及执行步骤。
+
+### 154.5 Server 基础镜像供应链固定
+- `server/Dockerfile` 的 Go builder 与 Alpine runtime 从可移动 tag 改为固定 multi-platform manifest index digest：
+  - `golang:1.27.5-alpine@sha256:cf40e1b34de12ac6ed54971f02603801f1ae6071e4cf469d34af8b5f7ac5be3b`
+  - `alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab`
+- 更新策略：基础镜像升级时先核实官方多架构 index digest，再同步更新契约测试并运行 Server 双架构构建验证。
+
+### 154.6 契约测试与未完成验收
+- 扩展 `scripts/tests/s5m-agent-image-workflow-contract.py`，覆盖正式 TUN 命令单反斜杠、同 SHA 发布恢复、GHCR revision 检查、Release 幂等上传、latest fail-closed，以及 Agent dev/stable bootstrap 状态保护。
+- 扩展 `scripts/tests/s5m-server-image-workflow-contract.py`，覆盖 main-only 发布、全局发布锁、candidate→验证→版本标签→latest 晋级、失败恢复和基础镜像 digest pinning。
+- 本批仅完成 GitHub 源文件更新与静态复读；未运行 Python contract、YAML parser、Go tests、Docker AMD64/ARM64 build 或 GitHub Actions。不得宣称 CI 通过、镜像已发布或 latest/stable/dev 标签已改变。
+- 尚需在最终 dev HEAD 运行 Agent image contract、Server image contract、Agent dev validation、Server multi-architecture validation、Branch Validation 与 Documentation validation；再依据 CI 结果修正问题。
+- 本批不修改 main、不合并、不触发发布工作流、不推送 GHCR、不晋级 latest/stable/dev，不执行部署。
