@@ -7,7 +7,7 @@ func TestRuntimeCapabilityPolicyAndSnapshot(t *testing.T) {
  tun := cfg["tun"].(map[string]any); if tun["enable"] != true || tun["stack"] != "gvisor" || tun["auto-route"] != false || tun["auto-redirect"] != false || tun["auto-detect-interface"] != false || tun["strict-route"] != false { t.Fatalf("managed TUN policy mismatch: %#v",tun) }
  if gotDNS := fmt.Sprint(tun["dns-hijack"]); gotDNS != "[any:53 tcp://any:53]" { t.Fatalf("RouterOS DNS hijack mismatch: %s", gotDNS) }
  dns := cfg["dns"].(map[string]any)
- if cfg["ipv6"] != true || dns["enable"] != true || dns["ipv6"] != true || dns["listen"] != "192.168.88.2:53" { t.Fatalf("RouterOS LAN DNS/IPv6 policy mismatch: %#v %#v", cfg["ipv6"], dns) }
+ if cfg["ipv6"] != false || dns["enable"] != true || dns["ipv6"] != false || dns["listen"] != "192.168.88.2:53" { t.Fatalf("RouterOS IPv4 LAN DNS policy mismatch: %#v %#v", cfg["ipv6"], dns) }
  if !strings.Contains(got,"MATCH,DIRECT") { t.Fatal("unrelated rules were lost") }
  raw := fmt.Sprintf("{\"runtime_platform\":\"routeros_container\",\"tun_supported\":true,\"received_at\":%d}",time.Now().Unix()); if _,err:=DecodeRuntimeCapabilitySnapshot(raw);err!=nil {t.Fatal(err)}
 }
