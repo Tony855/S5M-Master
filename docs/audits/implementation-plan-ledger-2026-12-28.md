@@ -2957,3 +2957,8 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 仅修改 Tony855/S5M-Master 的 dev 分支；不修改 main、不合并 PR、不发布镜像、不执行实机操作。
 - 不触碰 /s5m-agent/data，不停止或删除现有容器、VETH、bridge、ARP、路由、挂载或镜像目录；不自动加入物理 LAN 端口。
 - 本批合同测试和 CI 通过不等于 RouterOS 7.25.3 实机完整安装成功；设备侧当前诊断仅证明 PBR 下一跳已收敛。
+
+
+### 批次196 CI 合同断言更新
+- 首轮 RouterOS Installer CI 的 shell 合同检查通过，Python 合同测试因仍引用旧日志标记 `Post-healthcheck PBR route state:` 而失败；安装器已替换为收敛等待日志 `Post-healthcheck PBR convergence check`。
+- 已将顺序断言更新为：启动 healthcheck 完成后才进入 PBR 收敛等待，且只有等待通过后才设置最终 running 状态。该失败属于测试断言未同步，不是 RouterOS 安装器执行逻辑失败。
