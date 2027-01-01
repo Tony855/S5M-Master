@@ -1,8 +1,6 @@
 package main
 
 import (
-	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 )
@@ -65,9 +63,3 @@ func routerOSManagedTUNIPv6AddressPresent() bool {
 	return strings.Contains(string(output), " inet6 ")
 }
 
-func validateRouterOSTUNCapability() error {
-	if isRouterOSRuntime() && !routerOSTUNCapabilityProbe() {
-		return fmt.Errorf("RouterOS managed gVisor TUN interface is not active with the expected 198.18.0.1/30 address")
-	}
-	return nil
-}
