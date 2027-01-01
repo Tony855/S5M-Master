@@ -166,10 +166,10 @@ the Agent. The RouterOS installer now creates an IPv4 policy-routing handoff:
   is unresolved, the marked lookup is discarded instead of falling through to
   the RouterOS main/WAN table.
 - A prerouting mangle rule marks IPv4 unicast packets entering
-  `bridge1-Lan` from `192.168.16.0/24`, excluding the LAN subnet and local,
+  `s5m-agent-Lan` from `192.168.16.0/24`, excluding the LAN subnet and local,
   broadcast, and multicast destination classes.
 - A forward-chain invalid-packet drop and a narrowly scoped accept for marked
-  packets routed from `bridge1-Lan` back out `bridge1-Lan`. These rules are
+  packets routed from `s5m-agent-Lan` back out `s5m-agent-Lan`. These rules are
   positioned before FastTrack and generic forward drops; FastTrack must not
   capture this non-main-table traffic.
 - Preflight rejects overlapping administrator prerouting `mark-routing`
@@ -219,14 +219,14 @@ The intended RouterOS-side handoff is a dedicated FIB table (proposed name
 `s5m-agent-lan`) with a default next hop of Agent `192.168.16.254@main`.
 The gateway route should use ARP reachability checking and have a higher-distance
 blackhole default as the fail-closed fallback. A prerouting mangle rule should
-select only unicast IPv4 packets entering from `bridge1-Lan`, sourced from the
+select only unicast IPv4 packets entering from `s5m-agent-Lan`, sourced from the
 LAN subnet, and destined outside that same LAN subnet; it then marks them for
 the Agent table. RouterOS-local destinations, same-LAN traffic, broadcast, and
 multicast are not policy-routed.
 
 The forward filter needs an explicit invalid-packet drop for the Agent routing
 mark followed by an allow rule restricted to packets entering and leaving
-`bridge1-Lan` with that routing mark. Those rules must precede FastTrack and
+`s5m-agent-Lan` with that routing mark. Those rules must precede FastTrack and
 generic forward drops. This makes the Agent handoff explicit and prevents
 FastTrack from taking the marked packet before it reaches the Agent. It does
 not require rewriting an operator's FastTrack rule, but it does intentionally
