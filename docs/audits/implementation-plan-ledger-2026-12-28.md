@@ -3152,3 +3152,10 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 最新 Agent Go tests、go vet、Mihomo init safety、RouterOS policy routing shell harness、s6 生命周期测试均通过；Mihomo v1.19.35 DNS Core 集成通过。
 - Agent deployment contract 随后失败于旧日志断言 `Reusing verified existing S5M-Agent container;`，安装器当前已明确输出双 VETH 复用日志 `Reusing verified existing S5M-Agent container with both F-scheme VETH interfaces.`。
 - 已更新静态契约断言以匹配新日志；完整 deployment contract 的修正后结果尚待下一轮 CI。
+
+### 批次 160.4 — 旧容器双 VETH 迁移安全门禁（2027-01-01）
+
+- 复核 RouterOS Container 配置变更生命周期后，不再假设修改运行中容器的 `interface` 属性会自动安全重启。
+- 现有 Agent 若仍是旧单 VETH 配置，安装器预检要求容器已经处于 stopped；否则在创建新 VETH、修改 DHCP 或安装防绕过规则之前立即报错。
+- 安装器不会自动执行 `/container/stop`，不会中断正在运行的生产 Agent；管理员需在维护窗口手动停止后重新导入安装脚本。
+- 已更新 Agent workflow contract 和 RouterOS installer workflow 检查，保证该停止边界不被后续改动移除。
