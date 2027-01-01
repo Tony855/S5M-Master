@@ -116,23 +116,26 @@ assert 'routerOSManagedTUNLinkUp' in routeros_tun_capability and 'routerOSManage
 assert 'func validateRouterOSTUNCapability() error' in routeros_normalizer
 assert 'if err := validateRouterOSTUNCapability(); err != nil {' in Path("agent/runtime_lifecycle.go").read_text(encoding="utf-8")
 assert 'probeLinuxTUNDevice' not in routeros_tun_capability and 'linuxTUNSetIFF' not in routeros_tun_capability, "runtime capability must not probe a second kernel TUN device"
-assert 'RouterOS IPv6 transparent dataplane is not yet supported' in server_capability
+assert 'RouterOS IPv6 dual-stack dataplane is not ready' in server_capability
+assert 'routerOSIPv6RuntimeCapabilitySupported' in server_capability
 assert 'routerOSRuntimeYAMLRequestsIPv6' in server_capability
 # RouterOS F data path exposes Mihomo DNS only on the dedicated LAN VETH and
 # hijacks both UDP and TCP port 53 for forwarded clients.
-assert 'listen: 192.168.16.254:53' in routeros_config
-assert 'ipv6: false' in routeros_config and '  ipv6: false' in routeros_config
-assert 'fake-ip-range6:' not in routeros_config
+assert 'listen: "[::]:53"' in routeros_config
+assert 'ipv6: true' in routeros_config and '  ipv6: true' in routeros_config
+assert 'fake-ip-range6: fdfe:dcba:9876::1/64' in routeros_config
+assert 'inet6-address:' in routeros_config and 'fdfe:dcba:9876:1::1/126' in routeros_config
 assert 'dns-hijack:' in routeros_config and '- any:53' in routeros_config and '- tcp://any:53' in routeros_config
-assert 'dns["listen"] = "192.168.16.254:53"' in routeros_normalizer
-assert 'dns["ipv6"] = false' in routeros_normalizer
+assert 'dns["listen"] = "[::]:53"' in routeros_normalizer
+assert 'dns["ipv6"] = true' in routeros_normalizer
 assert 'tun["dns-hijack"] = []interface{}{"any:53", "tcp://any:53"}' in routeros_normalizer
 assert 'dns-hijack' in server_capability and '192.168.16.254:53' in server_capability
-# Container-internal policy routing: baseline unreachable, LAN-ingress-only
-# rules, IPv4-only forwarding, and supervised TUN route activation.
+# Container-internal policy routing: IPv4 and IPv6 baseline unreachable, LAN-ingress-only
+# rules, forwarding sysctls, and supervised TUN route activation.
 for required in ('iif "$LAN_IFACE"', 'lookup "$ROUTE_TABLE"', 'unreachable', 'route replace default dev "$TUN_IFACE"', 'net/ipv4/ip_forward'):
     assert required in routeros_network_policy, f"RouterOS IPv4 policy manager missing {required}"
-assert "ip -6" not in routeros_network_policy and "net/ipv6" not in routeros_network_policy, "IPv6 dataplane must be skipped in this phase"
+for required in ('ip -6 rule add', 'ip -6 route replace unreachable default', 'ip -6 route replace default dev', 'net/ipv6/conf/all/forwarding'):
+    assert required in routeros_network_policy, f"RouterOS IPv6 policy manager missing {required}"
 assert '/usr/local/bin/s5m-routeros-network-policy init' in routeros_network_init
 assert 'keeping the Agent control plane available' in routeros_network_init
 assert Path("agent/routeros/services/user/contents.d/routeros-network").exists()
