@@ -3111,3 +3111,9 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 首轮精确 PR CI 在 Agent Go tests 编译阶段失败，原因是 `agent/config_transaction_test.go` 新增 DNS 断言使用 `fmt.Sprint`，但未导入 `fmt`；已补充导入。
 - RouterOS installer workflow 的 pull_request/push path filters 增加 `agent/routeros/network-policy.sh` 和 `agent/routeros/tests/network-policy.sh`，确保后续改动会触发 RouterOS 专项检查。
 - 最新提交的精确 HEAD CI 尚未全部完成；上一轮 Agent Go 测试失败不能视为修复后结果。无镜像构建/发布、无实机部署。
+
+### 批次 159.2 — Master DNS 劫持 projection 完整性修正（2027-01-01）
+
+- 代码复核发现 Master runtime capability projection 虽然建立了 managed `dns-hijack` YAML 节点，但 managed-key 输出列表遗漏该键；这会导致 Master 投影丢弃 DNS 劫持配置。
+- 已将 `dns-hijack` 纳入 managed TUN 输出字段，确保 Master 下发与 Agent 本地规范化一致。
+- Agent Go 首轮编译缺少 `fmt` 导入已修复；后续 CI 需验证最新提交，不能以旧 run 结果替代。
