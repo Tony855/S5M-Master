@@ -58,7 +58,7 @@ rules:
 }
 
 func TestNormalizeRouterOSRuntimeYAMLDisablesIPv6ForThisPhase(t *testing.T) {
-	input := []byte("ipv6: false\ndns:\n  ipv6: false\n  fake-ip-range6: fdfe:dcba:9876::1/64\ntun:\n  enable: false\n")
+	input := []byte("ipv6: false\ndns:\n  ipv6: false\ntun:\n  enable: false\n")
 	got, err := normalizeRouterOSRuntimeYAMLWithCapability(input, true)
 	if err != nil { t.Fatalf("normalize: %v", err) }
 	var config map[string]any
@@ -67,6 +67,19 @@ func TestNormalizeRouterOSRuntimeYAMLDisablesIPv6ForThisPhase(t *testing.T) {
 	dns, ok := config["dns"].(map[string]any)
 	if !ok || dns["ipv6"] != false { t.Fatalf("DNS IPv6 must remain disabled in this phase: %#v", config["dns"]) }
 	if _, exists := dns["fake-ip-range6"]; exists { t.Fatalf("IPv6 Fake-IP range must be removed in this phase: %#v", dns) }
+}
+
+func TestNormalizeRouterOSRuntimeYAMLRejectsIPv6UntilDualStackDataplaneExists(t *testing.T) {
+	cases := []string{
+		"ipv6: true\ntun:\n  enable: true\n",
+		"dns:\n  ipv6: true\ntun:\n  enable: true\n",
+		"dns:\n  fake-ip-range6: fdfe:dcba:9876::1/64\ntun:\n  enable: true\n",
+	}
+	for _, input := range cases {
+		if _, err := normalizeRouterOSRuntimeYAMLWithCapability([]byte(input), true); err == nil || !strings.Contains(err.Error(), "IPv6 透明代理数据面尚未实现") {
+			t.Errorf("IPv6 policy must be rejected explicitly; input=%q err=%v", input, err)
+		}
+	}
 }
 
 func TestNormalizeRouterOSRuntimeYAMLAddsManagedTUNWhenMissing(t *testing.T) {
