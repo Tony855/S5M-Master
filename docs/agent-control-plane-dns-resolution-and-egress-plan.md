@@ -374,11 +374,11 @@ Files: `agent/docker-compose.yml`, `agent/docker-compose.tun.yml`, `agent/Docker
 
 Standard Compose already grants `NET_ADMIN` and `/dev/net/tun` for Mihomo inside the Agent container namespace. It does not specify host networking or `privileged`. This does not grant authority over host routes and does not prove host-level control-plane bypass. Do not add further capabilities without evidence and explicit approval.
 
-**H. RouterOS boundary exists, but its control-plane DNS defaults to system DNS.**
+**H. RouterOS has a separate host/container network boundary; its control-plane DNS still defaults to system DNS.**
 
-Files: `agent/routeros_config.go`, `agent/default-config-routeros.yaml`, `agent/Dockerfile.routeros`, `agent/routeros/cont-init.d/10-mihomo-config`.
+Files: `agent/routeros_config.go`, `agent/default-config-routeros.yaml`, `agent/Dockerfile.routeros`, `agent/routeros/cont-init.d/10-mihomo-config`, `agent/routeros_tun_capability.go`.
 
-RouterOS normalization forces TUN off and removes Linux route/DNS-hijack keys. Its resolver uses `S5M_ROUTEROS_CONTROL_DNS` only when explicitly set; otherwise it uses `net.DefaultResolver`. The RouterOS image sets `S5M_ROUTEROS=1`, but no dedicated resolver override was found in the inspected image environment. Preserve the TUN-disabled boundary.
+RouterOS host routing/firewall remain owned by RouterOS and must not receive Linux host route, nftables, or iptables changes. The Agent's Alpine container has its own Linux network namespace and may use Mihomo gVisor TUN only after a real `/dev/net/tun` + `TUNSETIFF` capability probe succeeds; runtime YAML and data-plane startup both fail closed when the probe fails. The RouterOS VETH/forwarding/IPv6/DNS policy path is still being implemented and is not yet complete. The control-plane resolver uses `S5M_ROUTEROS_CONTROL_DNS` only when explicitly set; otherwise it uses `net.DefaultResolver`. The RouterOS image sets `S5M_ROUTEROS=1`, but no dedicated resolver override was found in the inspected image environment.
 
 ### 13.3 Master data-plane DNS pipeline confirmed
 
