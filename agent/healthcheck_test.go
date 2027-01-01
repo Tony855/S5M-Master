@@ -62,15 +62,32 @@ func TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline(t *testing.T) {
  if !ok { t.Fatalf("standard Agent dns is not a mapping: %#v", standard["dns"]) }
  routerOSDNS, ok := routerOS["dns"].(map[string]any)
  if !ok { t.Fatalf("RouterOS Agent dns is not a mapping: %#v", routerOS["dns"]) }
+ standardComparableDNS := make(map[string]any, len(standardDNS))
+ for key, value := range standardDNS {
+  standardComparableDNS[key] = value
+ }
  routerOSComparableDNS := make(map[string]any, len(routerOSDNS))
  for key, value := range routerOSDNS {
   routerOSComparableDNS[key] = value
  }
- // RouterOS deliberately exposes DNS on the LAN VETH; all other DNS policy
- // fields must remain identical to the standard fail-closed baseline.
- routerOSComparableDNS["listen"] = standardDNS["listen"]
- if !reflect.DeepEqual(standardDNS, routerOSComparableDNS) {
-  t.Fatalf("standard and RouterOS DNS policy diverged beyond the intended listener address: standard=%#v RouterOS=%#v", standardDNS, routerOSDNS)
+ // RouterOS exposes DNS on the LAN VETH and disables IPv6 for this phase.
+ // Compare all remaining DNS policy fields with the standard fail-closed baseline.
+ standardComparableDNS["listen"] = routerOSDNS["listen"]
+ delete(standardComparableDNS, "ipv6")
+ delete(standardComparableDNS, "fake-ip-range6")
+ delete(routerOSComparableDNS, "ipv6")
+ delete(routerOSComparableDNS, "fake-ip-range6")
+ if !reflect.DeepEqual(standardComparableDNS, routerOSComparableDNS) {
+  t.Fatalf("standard and RouterOS DNS policy diverged beyond the intended listener/IPv6 phase differences: standard=%#v RouterOS=%#v", standardDNS, routerOSDNS)
+ }
+ if routerOSDNS["ipv6"] != false {
+  t.Fatalf("RouterOS DNS IPv6 must remain disabled in this phase: %#v", routerOSDNS["ipv6"])
+ }
+ if _, exists := routerOSDNS["fake-ip-range6"]; exists {
+  t.Fatalf("RouterOS DNS IPv6 Fake-IP range must be absent in this phase: %#v", routerOSDNS)
+ }
+ if routerOS["ipv6"] != false {
+  t.Fatalf("RouterOS root IPv6 must remain disabled in this phase: %#v", routerOS["ipv6"])
  }
  if routerOSDNS["listen"] != "192.168.88.2:53" {
   t.Fatalf("RouterOS DNS must listen on the Agent LAN VETH: %#v", routerOSDNS["listen"])
