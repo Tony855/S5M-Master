@@ -2752,3 +2752,20 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 仅提交到 dev；不修改 main、不合并 PR、不发布/提升镜像、不执行 RouterOS 实机安装。
 - 不触碰或清理 `/s5m-agent/data`；不停止或删除任何已有容器/挂载；不自动添加物理 LAN 端口；保留单 VETH 网络设计。
 - 代码提交不代表 CI 或 RouterOS 7.25.3 实机语法/安装验证已通过；必须以本批最终 SHA 的 RouterOS installer contract、RouterOS installer workflow 和 Branch Validation 结果为准。
+
+## 批次 186 — RouterOS dev 容器注册参数与锁恢复诊断对齐（2027-01-01）
+
+### 审计证据
+- 对照同设备已成功运行的 stable 安装器，stable 的 `/container/add` 仅使用 name、remote-image、interface、root-dir、mountlists、start-on-boot、logging；dev 额外传入 `user="0:0"` 与 `privileged=no`，并非稳定版已验证参数集合。
+- dev 注册失败时 `/container/add` 返回 ID 为空且容器表无记录，现有证据尚不能证明额外参数就是唯一根因；本批先消除这两个非必要差异，保留 dev 镜像、单 LAN VETH、F 网络/PBR 和现有资源保护逻辑。
+- 安装锁在正常完成路径和外层 `:onerror` 失败路径均有释放语句；但 RouterOS 作业被强制中断时错误处理器可能无法运行，布尔全局锁会残留。不能在未确认安装作业停止时自动清锁，否则可能并发运行两个安装器。
+
+### 修复
+- `scripts/install-s5m-agent-routeros-dev.rsc`：将 `/container/add` 参数恢复为 stable 已验证的参数集合，移除显式 `user` 与 `privileged` 覆盖；其余 dev 网络和持久化数据挂载保持不变。
+- 更新锁冲突提示：要求先通过 `/system/script/job/print detail` 确认没有活动安装作业，再手动清除残留全局锁；明确禁止在安装作业仍活动时清锁。
+- `scripts/tests/s5m-agent-routeros-dev-installer-contract.py`：增加容器注册参数与 stable 基线一致性断言，并锁定锁在成功/失败路径的释放语句及安全清锁提示。
+
+### 验证边界
+- 本批仅更新 dev；不修改 main、不合并 PR、不发布镜像、不在 RouterOS 实机执行。
+- 不执行任何清锁、容器停止/删除或文件清理操作；`/s5m-agent/data` 不变。
+- 这项修复用于排除 dev 相对 stable 的两个非必要注册参数差异，不宣称已确认唯一根因。最终结论须结合最终 SHA 的 RouterOS installer CI 与设备侧重新验证；若容器仍未注册，应继续依据 `/container/add` 原始错误和 RouterOS 日志定位。
